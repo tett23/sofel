@@ -60,8 +60,30 @@ pub(crate) fn draw_common(
     let mut scratch = Scratch::default();
     let mut raster = Rasterizer::new();
     draw_positions(&glyphs, out, |glyph| {
-        let bitmap = glyph::render_face(face, glyph, ppem, strike, &mut scratch, &mut raster)
-            .map_err(|e| format!("glyph {}: {e:?}", glyph.0))?;
+        let bitmap = if let Face::Type42(type42) = face {
+            let embedded = type42
+                .embedded_glyph(glyph)
+                .ok_or_else(|| format!("glyph {}: invalid Type 42 glyph", glyph.0))?;
+            let inner = type42.inner_font();
+            let common = Face::Sfnt(&inner);
+            let bitmap_strike = (0..common.strike_count()).find(|&index| {
+                common.strike(index).is_some_and(|(x, y)| {
+                    let ppem = u32::from(ppem);
+                    (x.saturating_add(32) / 64, y.saturating_add(32) / 64) == (ppem, ppem)
+                })
+            });
+            glyph::render_face(
+                common,
+                embedded,
+                ppem,
+                bitmap_strike,
+                &mut scratch,
+                &mut raster,
+            )
+        } else {
+            glyph::render_face(face, glyph, ppem, strike, &mut scratch, &mut raster)
+        }
+        .map_err(|e| format!("glyph {}: {e:?}", glyph.0))?;
         Ok(RasterGlyph {
             left: bitmap.left,
             top: bitmap.top,

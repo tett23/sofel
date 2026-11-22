@@ -106,11 +106,6 @@ pub fn render_face(
         Face::Type42(font) => {
             let embedded = font.embedded_glyph(glyph).ok_or(FaceError::InvalidGlyph)?;
             let inner = font.inner_font();
-            if let Some(index) = bitmap_strike(face, ppem, strike, inner.has_outlines())
-                && let Some(image) = sfnt_bitmap(&inner, embedded, index)?
-            {
-                return Ok(image);
-            }
             if !inner.has_outlines() {
                 return Ok(FaceImage {
                     left: 0,

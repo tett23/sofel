@@ -417,9 +417,13 @@ fn adr0100_i1_i6_c_sfnt_fixed_strike_metrics_and_pixels() {
     let face = unsafe { sofel_face_create(wrapper.as_ptr(), wrapper.len(), 0, &mut error) };
     assert!(!face.is_null());
     // SAFETY: face and output pointer are live.
+    assert_eq!(unsafe { sofel_face_strike_count(face, &mut count) }, 0);
+    assert_eq!(count, 0);
+    // SAFETY: face and output pointers are live and disjoint.
+    assert_ne!(unsafe { sofel_face_strike(face, 0, &mut x, &mut y) }, 0);
+    // SAFETY: face and output pointer are live.
     let advance_status = unsafe { sofel_face_h_advance(face, 1, 16, 0, &mut advance) };
-    assert_eq!(advance_status, 0);
-    assert_eq!(advance, 256);
+    assert_ne!(advance_status, 0);
     let scratch = sofel_outline_scratch_create();
     let raster = sofel_rasterizer_create();
     pixels.fill(0);
@@ -438,8 +442,7 @@ fn adr0100_i1_i6_c_sfnt_fixed_strike_metrics_and_pixels() {
             box_.as_mut_ptr(),
         )
     };
-    assert_eq!(status, 0);
-    assert_eq!(pixels, [255, 255, 255, 255, 0, 255]);
+    assert_ne!(status, 0);
     // SAFETY: each handle is destroyed once.
     unsafe {
         sofel_face_destroy(face);
@@ -806,7 +809,7 @@ fn adr0100_i6_a1_real_all_glyphs_match_c_and_cli_results() {
 }
 
 #[test]
-fn adr0100_i1_i6_a1_real_type42_fixed_strike_matches_c_and_cli() {
+fn adr0100_i1_i6_a1_real_type42_exposes_no_strike_but_cli_keeps_bitmap() {
     let base = std::env::var_os("SOFEL_TESTDATA")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| {
@@ -830,7 +833,15 @@ fn adr0100_i1_i6_a1_real_type42_fixed_strike_matches_c_and_cli() {
     assert_eq!(ids.len(), 9);
     let chars = ids
         .iter()
-        .map(|id| format!("/G{id} {id} def\n"))
+        .enumerate()
+        .map(|(index, id)| {
+            let name = if index == 1 {
+                "A".to_owned()
+            } else {
+                format!("G{id}")
+            };
+            format!("/{name} {id} def\n")
+        })
         .collect::<String>();
     let hex = bytes
         .iter()
@@ -845,10 +856,20 @@ fn adr0100_i1_i6_a1_real_type42_fixed_strike_matches_c_and_cli() {
     let opened = data.open(0).unwrap();
     let face = opened.as_face();
     assert_eq!(face.glyph_count(), 10);
+    assert_eq!(face.strike_count(), 0);
+    assert_eq!(face.strike(0), None);
     let mut error = 0;
     // SAFETY: wrapper bytes and error output are live and disjoint.
     let handle = unsafe { sofel_face_create(wrapper.as_ptr(), wrapper.len(), 0, &mut error) };
     assert!(!handle.is_null());
+    let mut count = u32::MAX;
+    let mut x = 0;
+    let mut y = 0;
+    // SAFETY: handle and output pointers are live and disjoint.
+    assert_eq!(unsafe { sofel_face_strike_count(handle, &mut count) }, 0);
+    assert_eq!(count, 0);
+    // SAFETY: handle and output pointers are live and disjoint.
+    assert_ne!(unsafe { sofel_face_strike(handle, 0, &mut x, &mut y) }, 0);
     let c_scratch = sofel_outline_scratch_create();
     let c_raster = sofel_rasterizer_create();
     let mut rust_scratch = Scratch::default();
@@ -856,14 +877,19 @@ fn adr0100_i1_i6_a1_real_type42_fixed_strike_matches_c_and_cli() {
     for glyph in 0..face.glyph_count() {
         let id = sofel_font::read::GlyphId(glyph);
         let advance = face.h_advance(id, 109, Some(0));
+        assert!(
+            advance.is_err(),
+            "glyph {glyph} must reject explicit strike"
+        );
         let mut c_advance = 0;
         // SAFETY: handle and output are live.
         let status = unsafe { sofel_face_h_advance(handle, glyph, 109, 0, &mut c_advance) };
-        assert_eq!(status == 0, advance.is_ok(), "glyph {glyph} advance");
-        if let Ok(advance) = advance {
-            assert_eq!(c_advance, advance, "glyph {glyph} advance");
-        }
+        assert_ne!(status, 0, "glyph {glyph} C advance");
         let image = render_face(face, id, 109, Some(0), &mut rust_scratch, &mut rust_raster);
+        assert!(
+            image.is_err(),
+            "glyph {glyph} must reject explicit strike image"
+        );
         let mut pixels = vec![0x55; image.as_ref().map_or(1, |image| image.pixels.len().max(1))];
         let mut len = 0;
         let mut box_ = [0; 4];
@@ -882,7 +908,7 @@ fn adr0100_i1_i6_a1_real_type42_fixed_strike_matches_c_and_cli() {
                 box_.as_mut_ptr(),
             )
         };
-        assert_eq!(status == 0, image.is_ok(), "glyph {glyph} image");
+        assert_ne!(status, 0, "glyph {glyph} C image");
         let mut output = Vec::new();
         let mut stderr = Vec::new();
         let args = [
@@ -893,82 +919,59 @@ fn adr0100_i1_i6_a1_real_type42_fixed_strike_matches_c_and_cli() {
             path.clone().into_os_string(),
         ];
         let cli_status = sofel_cli::render::run(&args, &mut output, &mut stderr);
-        if let Ok(image) = image {
-            assert_eq!(
-                pixels.get(..len),
-                Some(image.pixels.as_slice()),
-                "glyph {glyph} pixels"
-            );
-            assert_eq!(
-                box_,
-                [
-                    image.left,
-                    image.top,
-                    i32::try_from(image.width).unwrap(),
-                    i32::try_from(image.rows).unwrap()
-                ]
-            );
-            if image.width > 0 && image.rows > 0 {
-                assert_eq!(
-                    cli_status,
-                    0,
-                    "glyph {glyph}: {}",
-                    String::from_utf8_lossy(&stderr)
-                );
-                if output.starts_with(b"P7\n") {
-                    let marker = b"ENDHDR\n";
-                    let pixel_at = output
-                        .windows(marker.len())
-                        .position(|w| w == marker)
-                        .unwrap()
-                        + marker.len();
-                    let pixels = output.get(pixel_at..).unwrap();
-                    assert_eq!(
-                        pixels.len(),
-                        image.pixels.len() * 4,
-                        "glyph {glyph} CLI length"
-                    );
-                    let alpha = pixels
-                        .as_chunks::<4>()
-                        .0
-                        .iter()
-                        .map(|pixel| pixel.get(3).copied().unwrap())
-                        .collect::<Vec<_>>();
-                    assert_eq!(alpha, image.pixels, "glyph {glyph} CLI alpha");
-                } else {
-                    let marker = b"\n255\n";
-                    let pixel_at = output
-                        .windows(marker.len())
-                        .position(|w| w == marker)
-                        .unwrap()
-                        + marker.len();
-                    let expected = image.pixels.iter().map(|pixel| !pixel).collect::<Vec<_>>();
-                    assert_eq!(
-                        output.get(pixel_at..),
-                        Some(expected.as_slice()),
-                        "glyph {glyph} CLI pixels"
-                    );
-                }
-            }
+        let mut inner_output = Vec::new();
+        let mut inner_stderr = Vec::new();
+        let inner_glyph = if glyph == 0 {
+            0
         } else {
-            let mut inner_output = Vec::new();
-            let mut inner_stderr = Vec::new();
-            let inner_args = [
-                "--ppem".into(),
-                "109".into(),
-                "--glyph".into(),
-                glyph.to_string().into(),
-                source.clone().into_os_string(),
-            ];
-            let inner_status =
-                sofel_cli::render::run(&inner_args, &mut inner_output, &mut inner_stderr);
-            assert_eq!(
-                cli_status, inner_status,
-                "glyph {glyph} CLI fallback status"
-            );
-            assert_eq!(output, inner_output, "glyph {glyph} CLI fallback image");
-        }
+            *ids.get((glyph - 1) as usize).unwrap()
+        };
+        let inner_args = [
+            "--ppem".into(),
+            "109".into(),
+            "--glyph".into(),
+            inner_glyph.to_string().into(),
+            source.clone().into_os_string(),
+        ];
+        let inner_status =
+            sofel_cli::render::run(&inner_args, &mut inner_output, &mut inner_stderr);
+        assert_eq!(
+            cli_status,
+            inner_status,
+            "glyph {glyph} CLI status: {}",
+            String::from_utf8_lossy(&stderr)
+        );
+        assert_eq!(output, inner_output, "glyph {glyph} CLI image");
     }
+    let mut text_output = Vec::new();
+    let mut text_error = Vec::new();
+    let text_args = [
+        "--ppem".into(),
+        "109".into(),
+        "--text".into(),
+        "A".into(),
+        path.clone().into_os_string(),
+    ];
+    assert_eq!(
+        sofel_cli::render::run_unified(&text_args, &mut text_output, &mut text_error),
+        0,
+        "{}",
+        String::from_utf8_lossy(&text_error)
+    );
+    assert!(text_output.starts_with(b"P5\n"));
+    let marker = b"\n255\n";
+    let pixels_at = text_output
+        .windows(marker.len())
+        .position(|w| w == marker)
+        .unwrap()
+        + marker.len();
+    assert!(
+        text_output
+            .get(pixels_at..)
+            .unwrap()
+            .iter()
+            .any(|&pixel| pixel < 255)
+    );
     // SAFETY: each handle is destroyed once.
     unsafe {
         sofel_face_destroy(handle);

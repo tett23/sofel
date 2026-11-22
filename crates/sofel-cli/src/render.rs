@@ -377,7 +377,10 @@ fn run_parsed(args: &[OsString], out: &mut dyn Write, err: &mut dyn Write, unifi
     };
     if !args.no_bitmap
         && location.ft_default()
-        && let Some(image) = bitmap_image(&font, glyph.0, args.ppem)
+        && let Some(image) = type42.as_ref().map_or_else(
+            || bitmap_image(&font, glyph.0, args.ppem),
+            |_| type42_embedded_bitmap_image(&font, glyph, args.ppem),
+        )
     {
         if out.write_all(&image).is_err() {
             return fail(err, "cannot write the image".into());
@@ -841,6 +844,19 @@ pub fn bitmap_image(font: &Font<'_>, glyph: u32, ppem: u16) -> Option<Vec<u8>> {
         }
     }
     Some(image)
+}
+
+fn type42_embedded_bitmap_image(font: &Font<'_>, glyph: GlyphId, ppem: u16) -> Option<Vec<u8>> {
+    let embedded = Face::Sfnt(font);
+    let ppem_26_6 = u32::from(ppem) * 64;
+    let strike = (0..embedded.strike_count()).find(|&index| {
+        embedded
+            .strike(index)
+            .is_some_and(|size| size == (ppem_26_6, ppem_26_6))
+    })?;
+    embedded.h_advance(glyph, ppem, Some(strike)).ok()?;
+    // Preserve the original bitmap encoding, including BGRA-to-PAM color output.
+    bitmap_image(font, glyph.0, ppem)
 }
 
 /// The palette and foreground of `--color`: the font's palette `palette`

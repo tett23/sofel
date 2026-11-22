@@ -189,9 +189,7 @@ impl<'a> Face<'a> {
     pub fn strike_count(self) -> u32 {
         match self {
             Self::Sfnt(face) => u32::try_from(sfnt_strikes(face).len()).unwrap_or(u32::MAX),
-            Self::Type42(face) => {
-                u32::try_from(sfnt_strikes(&face.inner_font()).len()).unwrap_or(u32::MAX)
-            }
+            Self::Type42(_) => 0,
             Self::Bitmap(_) => 1,
             Self::Pfr(face) => face.strike_count(),
             _ => 0,
@@ -204,9 +202,7 @@ impl<'a> Face<'a> {
             Self::Sfnt(face) => sfnt_strikes(face)
                 .get(usize::try_from(index).ok()?)
                 .map(|(_, x, y)| (*x, *y)),
-            Self::Type42(face) => sfnt_strikes(&face.inner_font())
-                .get(usize::try_from(index).ok()?)
-                .map(|(_, x, y)| (*x, *y)),
+            Self::Type42(_) => None,
             Self::Bitmap(face) if index == 0 => Some(face.ppem_26_6()),
             Self::Pfr(face) => face.strike(index),
             _ => None,
@@ -225,7 +221,6 @@ impl<'a> Face<'a> {
             }
         } else if matches!(self, Self::Bitmap(_))
             || matches!(self, Self::Sfnt(face) if !face.has_outlines())
-            || matches!(self, Self::Type42(face) if !face.inner_font().has_outlines())
             || matches!(self, Self::Pfr(face) if face.bitmap_only())
         {
             self.check_size(
@@ -246,9 +241,6 @@ impl<'a> Face<'a> {
         self.check_size(ppem, strike)?;
         let strike = match self {
             Self::Sfnt(face) if strike.is_none() && !face.has_outlines() => {
-                self.default_strike(ppem)
-            }
-            Self::Type42(face) if strike.is_none() && !face.inner_font().has_outlines() => {
                 self.default_strike(ppem)
             }
             Self::Pfr(face) if strike.is_none() && face.bitmap_only() => self.default_strike(ppem),
@@ -287,19 +279,11 @@ impl<'a> Face<'a> {
                     .advance_x,
                 face.units_per_em(),
             ),
-            Self::Type42(face) => {
-                if let Some(index) = strike
-                    && let Some(embedded) = face.embedded_glyph(glyph)
-                    && let Some(value) = sfnt_bitmap_advance(&face.inner_font(), index, embedded)
-                {
-                    return Ok(value);
-                }
-                (
-                    i32::try_from(face.h_advance(glyph).ok_or(FaceError::InvalidGlyph)?)
-                        .map_err(|_| FaceError::Overflow)?,
-                    face.units_per_em(),
-                )
-            }
+            Self::Type42(face) => (
+                i32::try_from(face.h_advance(glyph).ok_or(FaceError::InvalidGlyph)?)
+                    .map_err(|_| FaceError::Overflow)?,
+                face.units_per_em(),
+            ),
             Self::Pfr(face) => {
                 if let Some(index) = strike {
                     let (x, y) = face.strike(index).ok_or(FaceError::InvalidStrike)?;

@@ -611,6 +611,8 @@ Windows ビットマップフォントの検証では、単独の FNT または 
 
 `sofel-type1::type42::Type42Source` は Type42 の `/sfnts` 配列の16進文字列または `RD` バイナリを連結し、展開長と sfnt の表範囲を検査する。`/Encoding` と `/CharStrings` から Type42 のグリフ番号を読み、`.notdef` を先頭に置く。Unicode の文字対応は PostScript のグリフ名を Adobe Glyph List と `uniXXXX`・`uXXXXX` によって変換し、8ビットの Encoding は別に問い合わせる。`Font::from_type42` が返す `Type42Face` は Type42 のグリフ番号を埋め込み TrueType のグリフ番号へ変換し、送りを返す。輪郭を読むときは `embedded_glyph` と `inner_font` の組を使う（[ADR 0065](adr/0065-legacy-faces-and-webfonts.md)）。
 
+共通 `Face::Type42` は固定ストライクを公開せず、明示的なストライク番号を受け取る操作は失敗する。`sofel render` は、従来の画像優先順を保つため、Type42 のグリフ番号を埋め込み sfnt のグリフ番号へ変換した後に、埋め込み sfnt の固定ストライクを使う（[ADR 0100](adr/0100-common-face-api.md)）。
+
 `sofel render` は Type42 の `--glyph` を PostScript のグリフ番号として読み、`--char` と `--text` の Unicode は PostScript のグリフ名から引く。描画には対応する埋め込み TrueType グリフを使う。
 
 ## 素の CFF フェイスと CEF

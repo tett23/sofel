@@ -433,7 +433,7 @@ fn adr0100_i2_real_sfnt_fixed_strike_images_match_freetype() -> Result<(), &'sta
 }
 
 #[test]
-fn adr0100_i1_i2_type42_embedded_sbix_strike_matches_embedded_face() {
+fn adr0100_i1_i2_type42_has_no_public_fixed_strikes() {
     let path = paths::testdata().join("extra-fonts/fonts/color-sbix.ttf");
     let bytes = std::fs::read(&path).unwrap();
     let data = FaceData::new(&bytes).unwrap();
@@ -479,23 +479,19 @@ fn adr0100_i1_i2_type42_embedded_sbix_strike_matches_embedded_face() {
     let opened = wrapped.open(0).unwrap();
     let outer = opened.as_face();
     assert_eq!(outer.glyph_count(), 10);
-    assert_eq!(outer.strike_count(), 1);
+    assert_eq!(outer.strike_count(), 0);
+    assert_eq!(outer.strike(0), None);
     let inner_data = FaceData::new(&packed).unwrap();
     let inner_opened = inner_data.open(0).unwrap();
     let inner = inner_opened.as_face();
     for (outer_index, inner_glyph) in std::iter::once(0).chain(ids.iter().copied()).enumerate() {
         let outer_id = GlyphId(u32::try_from(outer_index).unwrap());
         let inner_id = GlyphId(inner_glyph);
-        assert_eq!(
-            outer.h_advance(outer_id, 109, Some(0)),
-            inner.h_advance(inner_id, 109, Some(0))
-        );
-        let (mut a, mut b) = (Scratch::default(), Scratch::default());
-        let (mut ra, mut rb) = (Rasterizer::new(), Rasterizer::new());
-        assert_eq!(
-            render_face(outer, outer_id, 109, Some(0), &mut a, &mut ra),
-            render_face(inner, inner_id, 109, Some(0), &mut b, &mut rb)
-        );
+        assert!(outer.h_advance(outer_id, 109, Some(0)).is_err());
+        assert!(inner.h_advance(inner_id, 109, Some(0)).is_ok());
+        let mut a = Scratch::default();
+        let mut ra = Rasterizer::new();
+        assert!(render_face(outer, outer_id, 109, Some(0), &mut a, &mut ra).is_err());
     }
     // FreeType's Type42 parser checks the remaining source length after sfnts.
     let mut ft_wrapper = wrapper;
