@@ -191,6 +191,7 @@ enum StyleMetrics {
 #[derive(Clone, Debug)]
 pub struct AutoHintCache {
     glyph_styles: Vec<u16>,
+    fallback_style: u16,
     metrics: Vec<Option<StyleMetrics>>,
     italic: bool,
     fixed_width: bool,
@@ -267,6 +268,7 @@ impl AutoHintCache {
             .is_some_and(|post| post.is_fixed_pitch() != 0);
         AutoHintCache {
             glyph_styles: compute_style_coverage(&face, STYLE_FALLBACK),
+            fallback_style: STYLE_FALLBACK,
             metrics: alloc::vec![None; STYLES.len()],
             italic,
             fixed_width,
@@ -289,7 +291,13 @@ impl AutoHintCache {
             })?;
         let mut cache = AutoHintCache::new(outlines);
         cache.glyph_styles = compute_style_coverage(&Face::new(outlines), fallback);
+        cache.fallback_style = fallback;
         Ok(cache)
+    }
+
+    /// Fallback style used when this cache's coverage was built.
+    pub(crate) fn fallback_style(&self) -> u16 {
+        self.fallback_style
     }
 
     /// Installs shaper results for the HarfBuzz-backed auto-hinter configuration.

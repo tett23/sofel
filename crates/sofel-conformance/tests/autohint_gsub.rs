@@ -7,7 +7,59 @@ mod support;
 use sofel_font::Font;
 use sofel_outline::AutoHintCache;
 use sofel_outline::{HintProperties, Outlines};
+use sofel_outline::{HintTarget, Scratch};
 use std::process::Command;
+
+#[test]
+fn adr0086_i3_gsub_fallback_load_keeps_gsub_style() {
+    let path = sofel_conformance::paths::testdata().join("harfbuzz/perf/fonts/Roboto-Regular.ttf");
+    let bytes = std::fs::read(&path).unwrap();
+    let font = Font::new(&bytes, 0).unwrap();
+    let outlines = Outlines::new(font.default_instance());
+    let cjk_script = (0..60)
+        .find(|&script| AutoHintCache::default_style_for_script(script) == Some(86))
+        .unwrap();
+    let properties = HintProperties {
+        fallback_script: Some(cjk_script),
+        ..HintProperties::default()
+    };
+    let mut cache = sofel_cli::hint::gsub_cache_with_properties(&outlines, &properties).unwrap();
+    let cmap = AutoHintCache::new_with_properties(&outlines, &properties).unwrap();
+    let glyph = sofel_font::read::GlyphId(1856);
+    assert_ne!(cache.glyph_style(glyph), cmap.glyph_style(glyph));
+    let mut scratch = Scratch::default();
+    let (_, advance) = outlines
+        .load_auto_hinted_with_properties(
+            glyph,
+            14,
+            HintTarget::Normal,
+            &mut cache,
+            &mut scratch,
+            &properties,
+        )
+        .unwrap();
+    let mut actual = format!("advance {advance} 0\n");
+    for (point, tag) in scratch.points().iter().zip(scratch.point_tags()) {
+        actual.push_str(&format!("point {} {} {tag}\n", point.x, point.y));
+    }
+    for end in scratch.contour_ends() {
+        actual.push_str(&format!("end {end}\n"));
+    }
+    let reference = Command::new(sofel_conformance::paths::ft_dump_hb())
+        .args(["--hint-slot", "14", "1856", "auto", "normal"])
+        .arg(format!(
+            "--hint-property=autofitter:fallback-script={cjk_script}"
+        ))
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert!(
+        reference.status.success(),
+        "{}",
+        String::from_utf8_lossy(&reference.stderr)
+    );
+    assert_eq!(actual, String::from_utf8(reference.stdout).unwrap());
+}
 
 #[test]
 fn adr0086_i2_gsub_default_script_matches_harfbuzz_reference() {
@@ -43,7 +95,10 @@ fn adr0086_i2_gsub_default_script_matches_harfbuzz_reference() {
     let outlines = Outlines::new(font.default_instance());
     let mut observed = Vec::new();
     for script in [None, Some(9999)] {
-        let properties = HintProperties { default_script: script, ..HintProperties::default() };
+        let properties = HintProperties {
+            default_script: script,
+            ..HintProperties::default()
+        };
         let cache = sofel_cli::hint::gsub_cache_with_properties(&outlines, &properties).unwrap();
         let mut command = Command::new(sofel_conformance::paths::ft_dump_hb());
         command.arg("--auto-styles");

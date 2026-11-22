@@ -740,7 +740,14 @@ impl<'data, 'loc, 'source> Outlines<'data, 'loc, 'source> {
         properties
             .validate()
             .map_err(|_| OutlineError::InvalidHintProperties)?;
-        if properties.fallback_script.is_some() {
+        let fallback_style = match properties.fallback_script {
+            Some(script) => Some(
+                AutoHintCache::default_style_for_script(script)
+                    .ok_or(OutlineError::InvalidHintProperties)?,
+            ),
+            None => None,
+        };
+        if fallback_style.is_some_and(|style| style != cache.fallback_style()) {
             let mut configured = AutoHintCache::new_with_properties(self, properties)
                 .map_err(|_| OutlineError::InvalidHintProperties)?;
             autofit::load(
