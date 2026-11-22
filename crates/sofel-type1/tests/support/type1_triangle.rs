@@ -26,7 +26,9 @@ pub fn with_glyph_program_and_private(program: &[u8], extras: &str) -> (Vec<u8>,
 
 /// A single glyph with BlueValues and extra Private dictionary entries.
 pub fn with_glyph_program_and_blues_private(
-    program: &[u8], blues: &str, extras: &str,
+    program: &[u8],
+    blues: &str,
+    extras: &str,
 ) -> (Vec<u8>, Vec<u8>) {
     with_glyphs_and_blues_private(&[("A", program)], &[(65, "A")], blues, extras)
 }

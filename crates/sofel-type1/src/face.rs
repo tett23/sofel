@@ -283,9 +283,14 @@ fn parse_stem_width(data: &[u8], name: &[u8]) -> Option<i64> {
     };
     let rest = data.get(at.checked_add(name.len())?..)?.trim_ascii_start();
     let rest = rest.strip_prefix(b"[")?.trim_ascii_start();
-    let end = rest.iter().position(|byte| byte.is_ascii_whitespace() || *byte == b']')?;
+    let end = rest
+        .iter()
+        .position(|byte| byte.is_ascii_whitespace() || *byte == b']')?;
     let value = core::str::from_utf8(rest.get(..end)?).ok()?.parse().ok()?;
-    rest.get(end..)?.trim_ascii_start().starts_with(b"]").then_some(value)
+    rest.get(end..)?
+        .trim_ascii_start()
+        .starts_with(b"]")
+        .then_some(value)
 }
 
 fn parse_blue_scalar(data: &[u8], name: &[u8], default: i64, multiplier: i64) -> Option<i64> {

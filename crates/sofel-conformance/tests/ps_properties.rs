@@ -13,8 +13,8 @@ use sofel_outline::{HintProperties, HintTarget, Scale, draw_type1_native_with_pr
 fn adr0086_i2_type1_darkening_matches_freetype_slot() {
     let (pfa, _) = triangle::with_glyph_program_and_blues_private(
         &[
-            139, 248, 136, 13, 239, 189, 1, 239, 239, 21, 239, 139, 5, 139, 239, 5, 39,
-            139, 5, 9, 14,
+            139, 248, 136, 13, 239, 189, 1, 239, 239, 21, 239, 139, 5, 139, 239, 5, 39, 139, 5, 9,
+            14,
         ],
         "[100 120]",
         "/StdHW [20] def\n/StdVW [160] def\n",
@@ -76,13 +76,12 @@ fn adr0086_i2_type1_darkening_curves_and_targets_match_freetype() {
     let samples: &[&[u8]] = &[
         // No stems, closed rectangle.
         &[
-            139, 248, 136, 13, 239, 239, 21, 239, 139, 5, 139, 239, 5, 39, 139,
-            5, 9, 14,
+            139, 248, 136, 13, 239, 239, 21, 239, 139, 5, 139, 239, 5, 39, 139, 5, 9, 14,
         ],
         // One curve followed by a closing line.
         &[
-            139, 248, 136, 13, 239, 239, 21, 239, 139, 239, 239, 139, 239, 8,
-            251, 92, 139, 5, 9, 14,
+            139, 248, 136, 13, 239, 239, 21, 239, 139, 239, 239, 139, 239, 8, 251, 92, 139, 5, 9,
+            14,
         ],
     ];
     let mut properties = HintProperties::default();
@@ -91,7 +90,8 @@ fn adr0086_i2_type1_darkening_curves_and_targets_match_freetype() {
     for (sample, &program) in samples.iter().enumerate() {
         let (pfa, _) = triangle::with_glyph_program(program);
         let path = std::env::temp_dir().join(format!(
-            "sofel-adr0086-type1-darkening-shape-{sample}-{}.pfa", std::process::id()
+            "sofel-adr0086-type1-darkening-shape-{sample}-{}.pfa",
+            std::process::id()
         ));
         std::fs::write(&path, &pfa).unwrap();
         let source = Type1Source::parse_pfa(&pfa, 4096).unwrap();
@@ -107,9 +107,14 @@ fn adr0086_i2_type1_darkening_curves_and_targets_match_freetype() {
             ] {
                 let mut commands = Vec::new();
                 let (_, advance) = draw_type1_native_with_properties(
-                    &face, 1, Scale::Scaled { x: scale, y: scale }, target,
-                    &properties, &mut FnPen(|command| commands.push(command)),
-                ).unwrap();
+                    &face,
+                    1,
+                    Scale::Scaled { x: scale, y: scale },
+                    target,
+                    &properties,
+                    &mut FnPen(|command| commands.push(command)),
+                )
+                .unwrap();
                 let mut points = Vec::new();
                 for command in commands {
                     match command {
@@ -118,7 +123,9 @@ fn adr0086_i2_type1_darkening_curves_and_targets_match_freetype() {
                             points.extend([(c1, 2), (c2, 2), (point, 1)]);
                         }
                         Command::Close => {
-                            if points.last() == points.first() { points.pop(); }
+                            if points.last() == points.first() {
+                                points.pop();
+                            }
                         }
                         other => assert_eq!(other, Command::Close),
                     }
@@ -134,9 +141,19 @@ fn adr0086_i2_type1_darkening_curves_and_targets_match_freetype() {
                         "--hint-property=type1:no-stem-darkening=0",
                         "--hint-property=type1:darkening-parameters=0,500,0,500,0,500,0,500",
                     ])
-                    .arg(&path).output().unwrap();
-                assert!(reference.status.success(), "{}", String::from_utf8_lossy(&reference.stderr));
-                assert_eq!(actual, String::from_utf8(reference.stdout).unwrap(), "shape {sample}, ppem {ppem}, target {name}");
+                    .arg(&path)
+                    .output()
+                    .unwrap();
+                assert!(
+                    reference.status.success(),
+                    "{}",
+                    String::from_utf8_lossy(&reference.stderr)
+                );
+                assert_eq!(
+                    actual,
+                    String::from_utf8(reference.stdout).unwrap(),
+                    "shape {sample}, ppem {ppem}, target {name}"
+                );
             }
         }
         std::fs::remove_file(path).unwrap();
