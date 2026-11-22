@@ -2956,6 +2956,111 @@ pub unsafe extern "C" fn sofel_autohint_cache_create(
     unsafe { sofel_autohint_cache_create_with_properties(font, location, core::ptr::null()) }
 }
 
+/// Creates an automatic-hinter cache with GSUB coverage and shaped blue zones.
+///
+/// # Safety
+///
+/// `font` is NULL or a live font; `location` is NULL or a live location
+/// made for `font`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sofel_autohint_cache_create_with_gsub(
+    font: *const SofelFont,
+    location: *const SofelLocation,
+) -> *mut SofelAutoHintCache {
+    // SAFETY: properties may be NULL and the handles share the same contract.
+    unsafe { sofel_autohint_cache_create_with_gsub_properties(font, location, core::ptr::null()) }
+}
+
+/// `sofel_autohint_cache_create_with_gsub_properties`.
+///
+/// # Safety
+/// The font and location follow [`sofel_autohint_cache_create_with_gsub`];
+/// `properties` is NULL or readable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sofel_autohint_cache_create_with_gsub_properties(
+    font: *const SofelFont,
+    location: *const SofelLocation,
+    properties: *const SofelHintProperties,
+) -> *mut SofelAutoHintCache {
+    // SAFETY: the caller's conditions.
+    let (font, location, properties) = unsafe { (r(font), r(location), r(properties)) };
+    let Some(font) = font else {
+        return core::ptr::null_mut();
+    };
+    let properties = match properties.map_or(Ok(HintProperties::default()), |value| value.parse()) {
+        Ok(properties) => properties,
+        Err(_) => return core::ptr::null_mut(),
+    };
+    let fallback = match properties.fallback_script.map_or(
+        Some(86),
+        sofel_outline::AutoHintCache::default_style_for_script,
+    ) {
+        Some(style) => style,
+        None => return core::ptr::null_mut(),
+    };
+    let default = properties
+        .default_script
+        .map_or(
+            Some(57),
+            sofel_outline::AutoHintCache::default_style_for_script,
+        )
+        .unwrap_or(u16::MAX);
+    let outlines = outlines_at(font, location);
+    let specs = sofel_outline::AutoHintCache::style_specs();
+    let requests: Vec<_> = specs
+        .iter()
+        .map(|style| sofel_shape::AutoHintStyleRequest {
+            index: style.index,
+            script: style.script,
+            ranges: style.ranges,
+            nonbase_ranges: style.nonbase_ranges,
+            feature: style.feature,
+            blue_strings: &style.blue_strings,
+            standard: style.standard,
+        })
+        .collect();
+    let (glyph_styles, clusters) = sofel_shape::auto_hint_shaping_data(
+        outlines.instance(),
+        &|glyph| outlines.glyph_extents(glyph),
+        &requests,
+        fallback,
+        default,
+    );
+    let reverse = sofel_shape::auto_hint_reverse_entries(
+        outlines.font(),
+        &requests,
+        &sofel_outline::AutoHintCache::adjustment_codepoints(),
+    );
+    let data = sofel_outline::AutoHintShapingData {
+        glyph_styles,
+        reverse,
+        clusters: clusters
+            .into_iter()
+            .map(|cluster| sofel_outline::AutoHintShapedCluster {
+                style: cluster.style,
+                text: cluster.text,
+                glyphs: cluster
+                    .glyphs
+                    .into_iter()
+                    .map(|glyph| sofel_outline::AutoHintShapedGlyph {
+                        glyph: glyph.glyph,
+                        x_advance: glyph.x_advance,
+                        y_offset: glyph.y_offset,
+                    })
+                    .collect(),
+            })
+            .collect(),
+    };
+    let Ok(cache) = sofel_outline::AutoHintCache::new_with_properties(&outlines, &properties)
+    else {
+        return core::ptr::null_mut();
+    };
+    let Some(cache) = cache.with_shaping_data(data) else {
+        return core::ptr::null_mut();
+    };
+    Box::into_raw(Box::new(SofelAutoHintCache { cache }))
+}
+
 /// `sofel_autohint_cache_glyph_style`.
 ///
 /// # Safety

@@ -2587,6 +2587,40 @@ static void test_adr0086_i1_i4_hint_properties(const sofel_font_t *font) {
   sofel_outline_scratch_destroy(scratch);
 }
 
+static void test_adr0085_i2_gsub_cache(void) {
+  size_t size = 0;
+  uint8_t *data = read_testdata("harfbuzz/perf/fonts/Roboto-Regular.ttf", &size);
+  if (data == NULL) {
+    CHECK(getenv("SOFEL_REQUIRE_TESTDATA") == NULL);
+    return;
+  }
+  int32_t error;
+  sofel_font_t *font = sofel_font_create(data, size, 0, &error);
+  CHECK(font != NULL && error == SOFEL_OK);
+  if (font != NULL) {
+    sofel_autohint_cache_t *cmap = sofel_autohint_cache_create(font, NULL);
+    sofel_autohint_cache_t *gsub = sofel_autohint_cache_create_with_gsub(font, NULL);
+    sofel_hint_properties_t properties;
+    CHECK(sofel_hint_properties_default(&properties) == SOFEL_OK);
+    sofel_autohint_cache_t *configured = sofel_autohint_cache_create_with_gsub_properties(font, NULL, &properties);
+    uint16_t cmap_style = 0, gsub_style = 0;
+    CHECK(cmap != NULL && gsub != NULL && configured != NULL);
+    CHECK(sofel_autohint_cache_glyph_style(cmap, 1108, &cmap_style) == SOFEL_OK);
+    CHECK(sofel_autohint_cache_glyph_style(gsub, 1108, &gsub_style) == SOFEL_OK);
+    CHECK((cmap_style & 0x1FFF) == 86 && (gsub_style & 0x1FFF) == 57);
+    uint16_t configured_style = 0;
+    CHECK(sofel_autohint_cache_glyph_style(configured, 1108, &configured_style) == SOFEL_OK);
+    CHECK(configured_style == gsub_style);
+    properties.fallback_script = UINT32_MAX - 1;
+    CHECK(sofel_autohint_cache_create_with_gsub_properties(font, NULL, &properties) == NULL);
+    sofel_autohint_cache_destroy(configured);
+    sofel_autohint_cache_destroy(cmap);
+    sofel_autohint_cache_destroy(gsub);
+    sofel_font_destroy(font);
+  }
+  free(data);
+}
+
 static void test_adr0064_i1_control_values(void) {
   const float weights[] = {300, 400, 575, 700};
   const int32_t expected[] = {3008, 4992, 5559, 6464};
@@ -3342,6 +3376,7 @@ int main(void) {
 
   test_font(font);
   test_adr0086_i1_i4_hint_properties(font);
+  test_adr0085_i2_gsub_cache();
   test_layout_queries(font);
   test_math_acceptance();
   inv2_feature_tags_outputs();

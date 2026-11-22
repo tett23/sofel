@@ -209,7 +209,10 @@ fn parse(args: &[OsString], unified: bool) -> Result<Option<Args>, String> {
     }))
 }
 
-fn parse_hint_property(raw: &str, properties: &mut HintProperties) -> Result<(), String> {
+pub(crate) fn parse_hint_property(
+    raw: &str,
+    properties: &mut HintProperties,
+) -> Result<(), String> {
     let (module, rest) = raw.split_once(':').ok_or("bad --hint-property")?;
     let (name, value) = rest.split_once('=').ok_or("bad --hint-property")?;
     if module == "autofitter" {

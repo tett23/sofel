@@ -1833,10 +1833,31 @@ sofel_autohint_cache_t *sofel_autohint_cache_create_with_properties(
     const sofel_hint_properties_t *properties);
 
 /*
+ * Creates an automatic-hinter cache using GSUB style coverage, HarfBuzz
+ * shaping for blue-zone strings, and GSUB accent reverse mappings.
+ * Use sofel_autohint_cache_create for cmap-only coverage.
+ *
+ * Rust: sofel_outline::AutoHintCache::with_shaping_data, sofel_outline::AutoHintCache::style_specs, sofel_outline::AutoHintCache::adjustment_codepoints, sofel_shape::auto_hint_gsub_styles, sofel_shape::auto_hint_reverse_entries, sofel_shape::auto_hint_shape_cluster, sofel_shape::auto_hint_shaping_data
+ * HarfBuzz: hb_shape and hb_ot_layout_lookups_substitute_closure
+ * FreeType: FT_CONFIG_OPTION_USE_HARFBUZZ
+ */
+sofel_autohint_cache_t *sofel_autohint_cache_create_with_gsub(const sofel_font_t *font,
+                                                              const sofel_location_t *location);
+/* As above, with per-load fallback-script and default-script settings.
+ * NULL properties uses FreeType defaults. Invalid fallback-script returns NULL.
+ * Rust: sofel_outline::AutoHintCache::new_with_properties
+ * HarfBuzz: hb_shape
+ * FreeType: FT_CONFIG_OPTION_USE_HARFBUZZ, FT_Property_Set
+ */
+sofel_autohint_cache_t *sofel_autohint_cache_create_with_gsub_properties(
+    const sofel_font_t *font, const sofel_location_t *location,
+    const sofel_hint_properties_t *properties);
+
+/*
  * The raw style word of a glyph: the style index in the low 13 bits, then
  * the cmap, non-base and digit flags (FreeType's glyph-to-script-map).
  *
- * Rust: sofel_outline::AutoHintCache::glyph_style
+ * Rust: sofel_outline::AutoHintCache::glyph_style, sofel_outline::AutoHintCache::glyph_styles
  * HarfBuzz: none
  * FreeType: FT_Property_Get (autofitter, glyph-to-script-map)
  */
