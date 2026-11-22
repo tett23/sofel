@@ -253,12 +253,7 @@ pub(super) fn draw<P: Pen>(
 ) -> Result<(OutlineInfo, i32), OutlineError> {
     let (groups, switches) = type1::darkening_hints(face, glyph)?;
     let mut commands = Vec::new();
-    type1::draw_type1(
-        face,
-        glyph,
-        Scale::Unscaled,
-        &mut FnPen(|command| commands.push(command)),
-    )?;
+    type1::draw_type1_raw(face, glyph, &mut FnPen(|command| commands.push(command)))?;
     let mut private = PrivateDict::defaults();
     if let Some(zones) = face.native_blue_zones() {
         private.blue_values = blue_array(&zones.blue_values)?;
@@ -276,6 +271,7 @@ pub(super) fn draw<P: Pen>(
         .glyph_metrics(glyph)
         .ok_or(OutlineError::InvalidGlyphIndex)?
         .advance_x;
+    let matrix = face.matrix();
     draw_with_data(
         DarkeningInput {
             groups: &groups,
@@ -283,8 +279,10 @@ pub(super) fn draw<P: Pen>(
             commands: &commands,
             private: &private,
             advance,
-            units_per_em: 1000,
-            matrix: [65536, 0, 0, 65536, 0, 0],
+            units_per_em: face.units_per_em(),
+            matrix: [
+                matrix.xx, matrix.yx, matrix.xy, matrix.yy, matrix.dx, matrix.dy,
+            ],
             parameters,
         },
         scale,

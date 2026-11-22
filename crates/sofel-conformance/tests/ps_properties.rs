@@ -497,6 +497,94 @@ fn adr0086_i2_type1_real_corpus_darkening_matches_freetype() {
 }
 
 #[test]
+fn adr0086_i2_type1_font_matrix_darkening_matches_freetype() {
+    let program = [
+        139, 248, 136, 13, 239, 189, 1, 239, 239, 21, 239, 139, 5, 139, 239, 5, 39, 139, 5, 9, 14,
+    ];
+    let (source, _) = triangle::with_glyph_program_and_blues_private(
+        &program,
+        "[100 120]",
+        "/StdHW [20] def\n/StdVW [160] def\n",
+    );
+    let old = b"/FontMatrix [0.001 0 0 0.001 0 0]";
+    for (case, new) in [
+        b"/FontMatrix [0.002 0 0 0.002 0 0]".as_slice(),
+        b"/FontMatrix [0.002 0 0 0.001 0 0]".as_slice(),
+        b"/FontMatrix [0.001 0.0005 0 0.001 0 0]".as_slice(),
+        b"/FontMatrix [0.001 0 0.0005 0.001 0 0]".as_slice(),
+        b"/FontMatrix [0.001 0 0 0.001 0.05 0.02]".as_slice(),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut bytes = source.clone();
+        let at = bytes
+            .windows(old.len())
+            .position(|window| window == old)
+            .unwrap();
+        bytes.splice(at..at + old.len(), new.iter().copied());
+        let path = std::env::temp_dir().join(format!(
+            "sofel-adr0086-type1-matrix-{case}-{}.pfa",
+            std::process::id()
+        ));
+        std::fs::write(&path, &bytes).unwrap();
+        for ppem in [8, 16, 32] {
+            for target in ["normal", "light", "mono", "lcd", "lcd-v"] {
+                for settings in [
+                    None,
+                    Some("type1:no-stem-darkening=0"),
+                    Some("type1:darkening-parameters=0,500,0,500,0,500,0,500"),
+                ] {
+                    let size = ppem.to_string();
+                    let mut args = vec![
+                        "--engine", "native", "--ppem", &size, "--glyph", "1", "--target", target,
+                    ];
+                    if let Some(setting) = settings {
+                        args.extend(["--hint-property", "type1:no-stem-darkening=0"]);
+                        if setting.contains("darkening-parameters") {
+                            args.extend(["--hint-property", setting]);
+                        }
+                    }
+                    args.push(path.to_str().unwrap());
+                    let args = args
+                        .into_iter()
+                        .map(std::ffi::OsString::from)
+                        .collect::<Vec<_>>();
+                    let (mut actual, mut error) = (Vec::new(), Vec::new());
+                    assert_eq!(
+                        sofel_cli::hint::run(&args, &mut actual, &mut error),
+                        0,
+                        "case {case}: {}",
+                        String::from_utf8_lossy(&error)
+                    );
+                    let mut reference = std::process::Command::new(paths::ft_dump());
+                    reference.args(["--hint-slot", &size, "1", "native", target]);
+                    if settings.is_some() {
+                        reference.arg("--hint-property=type1:no-stem-darkening=0");
+                    }
+                    if let Some(setting) =
+                        settings.filter(|value| value.contains("darkening-parameters"))
+                    {
+                        reference.arg(format!("--hint-property={setting}"));
+                    }
+                    let reference = reference.arg(&path).output().unwrap();
+                    assert!(
+                        reference.status.success(),
+                        "FT case {case}: {}",
+                        String::from_utf8_lossy(&reference.stderr)
+                    );
+                    assert_eq!(
+                        actual, reference.stdout,
+                        "case {case}, ppem {ppem}, target {target}, settings {settings:?}"
+                    );
+                }
+            }
+        }
+        std::fs::remove_file(path).unwrap();
+    }
+}
+
+#[test]
 fn adr0086_i2_cid_real_corpus_darkening_matches_freetype_when_available() {
     let Some(root) = std::env::var_os("SOFEL_PS_NATIVE_CORPUS") else {
         return;

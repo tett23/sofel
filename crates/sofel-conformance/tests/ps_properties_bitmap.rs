@@ -18,6 +18,9 @@ use sofel_outline::{
 };
 use sofel_raster::{FillRule, LcdMode, MonoOptions, Rasterizer, RenderOptions};
 
+#[path = "../../sofel-type1/tests/support/type1_triangle.rs"]
+mod triangle;
+
 fn shifted(command: Command, offset: Point, multiplier: i32) -> Command {
     let point = |p: Point| Point {
         x: p.x.saturating_add(offset.x).saturating_mul(multiplier),
@@ -222,8 +225,13 @@ fn compare(
     bytes: &[u8],
     properties: Option<HintProperties>,
 ) -> (usize, usize, usize) {
-    let type1_source =
-        (kind == "type1").then(|| Type1Source::parse_pfb(bytes, bytes.len() * 32).unwrap());
+    let type1_source = (kind == "type1").then(|| {
+        if path.extension().is_some_and(|extension| extension == "pfa") {
+            Type1Source::parse_pfa(bytes, bytes.len() * 32).unwrap()
+        } else {
+            Type1Source::parse_pfb(bytes, bytes.len() * 32).unwrap()
+        }
+    });
     let type1 = type1_source
         .as_ref()
         .map(|source| Type1Face::new(source).unwrap());
@@ -231,9 +239,10 @@ fn compare(
     let count = type1
         .as_ref()
         .map_or_else(|| cid.as_ref().unwrap().num_glyphs(), Type1Face::num_glyphs);
-    let upem = cid
-        .as_ref()
-        .map_or(1000, |face| i32::from(face.units_per_em()));
+    let upem = type1.as_ref().map_or_else(
+        || i32::from(cid.as_ref().unwrap().units_per_em()),
+        |face| i32::from(face.units_per_em()),
+    );
     let factor = Fixed(div_fix(16 * 64, upem));
     let scale = Scale::Scaled {
         x: factor,
@@ -375,5 +384,49 @@ fn adr0086_a1_real_postscript_three_configs_slots_and_bitmaps_all_targets() {
     for properties in [None, Some(darkening), Some(custom)] {
         let result = compare(&cid, "cid", &bytes, properties);
         assert_eq!(result, (540, 0, 0), "CID {properties:?}");
+    }
+}
+
+#[test]
+fn adr0086_a1_type1_font_matrix_three_configs_bitmaps_all_targets() {
+    let program = [
+        139, 248, 136, 13, 239, 189, 1, 239, 239, 21, 239, 139, 5, 139, 239, 5, 39, 139, 5, 9, 14,
+    ];
+    let (source, _) = triangle::with_glyph_program_and_blues_private(
+        &program,
+        "[100 120]",
+        "/StdHW [20] def\n/StdVW [160] def\n",
+    );
+    let old = b"/FontMatrix [0.001 0 0 0.001 0 0]";
+    let mut darkening = HintProperties::default();
+    darkening.type1.no_stem_darkening = false;
+    let mut custom = darkening;
+    custom.type1.darkening_parameters = [0, 500, 0, 500, 0, 500, 0, 500];
+    for (case, new) in [
+        b"/FontMatrix [0.002 0 0 0.002 0 0]".as_slice(),
+        b"/FontMatrix [0.002 0 0 0.001 0 0]".as_slice(),
+        b"/FontMatrix [0.001 0.0005 0 0.001 0 0]".as_slice(),
+        b"/FontMatrix [0.001 0 0.0005 0.001 0 0]".as_slice(),
+        b"/FontMatrix [0.001 0 0 0.001 0.05 0.02]".as_slice(),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut bytes = source.clone();
+        let at = bytes
+            .windows(old.len())
+            .position(|window| window == old)
+            .unwrap();
+        bytes.splice(at..at + old.len(), new.iter().copied());
+        let path = std::env::temp_dir().join(format!(
+            "sofel-adr0086-matrix-bitmap-{case}-{}.pfa",
+            std::process::id()
+        ));
+        std::fs::write(&path, &bytes).unwrap();
+        for settings in [None, Some(darkening), Some(custom)] {
+            let result = compare(&path, "type1", &bytes, settings);
+            assert_eq!(result, (10, 0, 0), "matrix {case}, settings {settings:?}");
+        }
+        std::fs::remove_file(path).unwrap();
     }
 }

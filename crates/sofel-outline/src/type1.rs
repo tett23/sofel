@@ -84,6 +84,19 @@ pub fn draw_type1(
     Ok(state.info())
 }
 
+pub(super) fn draw_type1_raw(
+    face: &Type1Face<'_>,
+    glyph: usize,
+    pen: &mut impl Pen,
+) -> Result<OutlineInfo, OutlineError> {
+    let program = face
+        .glyph_program(glyph)
+        .ok_or(OutlineError::InvalidGlyphIndex)?;
+    let mut state = State::new(Scale::Unscaled, [65536, 0, 0, 65536, 0, 0], false, pen);
+    decode_program(face, &program, &mut state, &mut Vec::new(), 0, false)?;
+    Ok(state.info())
+}
+
 /// Draw a Type 1 glyph at Adobe's native path scale and return its
 /// grid-fitted horizontal advance. Horizontal stems declared before the
 /// path are supported for every load target, including Type 1 blue-zone arrays.
