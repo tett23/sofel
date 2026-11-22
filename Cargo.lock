@@ -204,6 +204,7 @@ version = "0.0.0"
 dependencies = [
  "sofel-font",
  "sofel-geom",
+ "sofel-outline",
  "sofel-unicode",
  "sofel-write",
 ]

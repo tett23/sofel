@@ -25,7 +25,7 @@ use sofel_font::read::cff::Cff1;
 use sofel_font::read::cff::hb::{DictKind, interpret_dict};
 use sofel_font::read::sfnt::Sfnt;
 use sofel_font::{Font, HbCff1, HbCff2};
-use sofel_subset::{Flags, Input, Plan, SetKind, SubsetError, subset};
+use sofel_subset::{Flags, Input, Plan, SetKind, subset};
 
 fn fixed(v: f64) -> [u8; 4] {
     ((v * 65536.0) as i32).to_be_bytes()
@@ -113,6 +113,15 @@ fn font_with_programs(
     lsubrs: Vec<Vec<u8>>,
     programs: Vec<Vec<u8>>,
 ) -> Vec<u8> {
+    font_with_programs_and_var_data(gsubrs, lsubrs, programs, &[vec![0, 1]])
+}
+
+fn font_with_programs_and_var_data(
+    gsubrs: Vec<Vec<u8>>,
+    lsubrs: Vec<Vec<u8>>,
+    programs: Vec<Vec<u8>>,
+    var_data: &[Vec<u16>],
+) -> Vec<u8> {
     let mut top = Vec::new();
     for r in [".001", "0", "0", ".001", "0", "0"] {
         top.extend(d_real(r));
@@ -121,7 +130,7 @@ fn font_with_programs(
     let vstore = item_variation_store(
         1,
         &[vec![(0, 16384, 16384)], vec![(-16384, -16384, 0)]],
-        &[vec![0, 1]],
+        var_data,
     );
     let t = cff2(&Cff2Spec {
         top,
@@ -443,7 +452,10 @@ fn cff2_shared_subroutine_with_conflicting_mask_lengths_retains_original_bytes()
     let bytes = font_with_programs(vec![vec![19, 139, 11]], Vec::new(), programs.clone());
     programs.swap(1, 2);
     let reversed = font_with_programs(vec![vec![19, 139, 11]], Vec::new(), programs.clone());
-    let mask_or_stem = font_with_programs(vec![vec![19, 1, 11]], Vec::new(), programs);
+    let mask_or_stem = font_with_programs(vec![vec![19, 1, 11]], Vec::new(), programs.clone());
+    programs.swap(1, 2);
+    let stem_or_mask = font_with_programs(vec![vec![19, 1, 11]], Vec::new(), programs);
+    fixture_input::export("cff2-stem-or-mask-hb15.otf", &stem_or_mask).unwrap();
     let font = Font::new(&bytes, 0).unwrap();
     let out = subset(&font, &glyphs(&[1, 2])).unwrap();
     fixture_input::export("cff2-context-mask-hb15.otf", &bytes).unwrap();
@@ -461,11 +473,13 @@ fn cff2_shared_subroutine_with_conflicting_mask_lengths_retains_original_bytes()
         out,
         include_bytes!("data/cff2-context-mask-reversed-no-hint-hb15.otf")
     );
+    fixture_input::export("cff2-mask-or-stem-hb15.otf", &mask_or_stem).unwrap();
     let font = Font::new(&mask_or_stem, 0).unwrap();
-    assert!(matches!(
-        subset(&font, &glyphs(&[1, 2]).with_flags(Flags::NO_HINTING)),
-        Err(SubsetError::Unsupported { tag, .. }) if tag == Tag::new(b"CFF2")
-    ));
+    let out = subset(&font, &glyphs(&[1, 2]).with_flags(Flags::NO_HINTING)).unwrap();
+    assert_eq!(out, include_bytes!("data/cff2-mask-or-stem-hb15.otf"));
+    let font = Font::new(&stem_or_mask, 0).unwrap();
+    let out = subset(&font, &glyphs(&[1, 2]).with_flags(Flags::NO_HINTING)).unwrap();
+    assert_eq!(out, include_bytes!("data/cff2-stem-or-mask-hb15.otf"));
 }
 
 #[test]
@@ -783,4 +797,526 @@ fn cff2_no_hinting_removes_nested_calls_to_empty_subroutines() {
     let font = Font::new(&bytes, 0).unwrap();
     let out = subset(&font, &glyphs(&[2]).with_flags(Flags::NO_HINTING)).unwrap();
     assert_eq!(out, include_bytes!("data/cff2-no-hint-empty-subr-hb15.otf"));
+}
+
+#[test]
+fn cff2_contextual_hint_commands_keep_the_shared_path() {
+    for (reverse, name) in [
+        (false, "cff2-context-stem-path-hb15.otf"),
+        (true, "cff2-context-mask-path-hb15.otf"),
+    ] {
+        let mut programs = charstrings();
+        programs[1] = charstring(&[Cs::I(0), Cs::I(10), Cs::Op(1), Cs::I(-107), Cs::Op(29)]);
+        programs[2] = charstring(&[Cs::I(-107), Cs::Op(29)]);
+        if reverse {
+            programs.swap(1, 2);
+        }
+        let shared = vec![19, 1, 139, 139, 21, 149, 139, 5, 11];
+        let bytes = font_with_programs(vec![shared], Vec::new(), programs);
+        fixture_input::export(name, &bytes).unwrap();
+        let font = Font::new(&bytes, 0).unwrap();
+        let out = subset(&font, &glyphs(&[1, 2]).with_flags(Flags::NO_HINTING)).unwrap();
+        let expected: &[u8] = if reverse {
+            include_bytes!("data/cff2-context-mask-path-hb15.otf")
+        } else {
+            include_bytes!("data/cff2-context-stem-path-hb15.otf")
+        };
+        assert_eq!(out, expected, "{name}");
+    }
+}
+
+#[test]
+fn cff2_no_hinting_preserves_blended_paths_in_subroutines() {
+    let mut programs = charstrings();
+    let mut global = programs[1].clone();
+    global.push(11);
+    programs[2] = charstring(&[Cs::I(-107), Cs::Op(29)]);
+    let bytes = font_with_programs(vec![global], Vec::new(), programs);
+    fixture_input::export("cff2-no-hint-blended-path-hb15.otf", &bytes).unwrap();
+    let font = Font::new(&bytes, 0).unwrap();
+    let out = subset(&font, &glyphs(&[2]).with_flags(Flags::NO_HINTING)).unwrap();
+    assert_eq!(
+        out,
+        include_bytes!("data/cff2-no-hint-blended-path-hb15.otf")
+    );
+}
+
+#[test]
+fn cff2_no_hinting_removes_blended_stems_in_subroutines() {
+    let mut programs = charstrings();
+    let global = charstring(&[
+        Cs::I(0),
+        Cs::I(10),
+        Cs::I(1),
+        Cs::I(2),
+        Cs::I(3),
+        Cs::I(4),
+        Cs::I(2),
+        Cs::Op(16),
+        Cs::Op(1),
+        Cs::I(0),
+        Cs::I(0),
+        Cs::Op(21),
+        Cs::I(10),
+        Cs::I(0),
+        Cs::Op(5),
+        Cs::Op(11),
+    ]);
+    programs[2] = charstring(&[Cs::I(-107), Cs::Op(29)]);
+    let bytes = font_with_programs(vec![global], Vec::new(), programs);
+    fixture_input::export("cff2-no-hint-blended-stem-hb15.otf", &bytes).unwrap();
+    let font = Font::new(&bytes, 0).unwrap();
+    let out = subset(&font, &glyphs(&[2]).with_flags(Flags::NO_HINTING)).unwrap();
+    assert_eq!(
+        out,
+        include_bytes!("data/cff2-no-hint-blended-stem-hb15.otf")
+    );
+}
+
+#[test]
+fn cff2_no_hinting_removes_dotsection_before_and_after_paths() {
+    let mut programs = charstrings();
+    let global = charstring(&[
+        Cs::Op(0x0c00),
+        Cs::I(0),
+        Cs::I(0),
+        Cs::Op(21),
+        Cs::Op(0x0c00),
+        Cs::I(10),
+        Cs::I(0),
+        Cs::Op(5),
+        Cs::Op(0x0c00),
+        Cs::Op(11),
+    ]);
+    programs[2] = charstring(&[Cs::I(-107), Cs::Op(29)]);
+    let bytes = font_with_programs(vec![global], Vec::new(), programs);
+    fixture_input::export("cff2-no-hint-dotsection-hb15.otf", &bytes).unwrap();
+    let font = Font::new(&bytes, 0).unwrap();
+    let out = subset(&font, &glyphs(&[2]).with_flags(Flags::NO_HINTING)).unwrap();
+    assert_eq!(out, include_bytes!("data/cff2-no-hint-dotsection-hb15.otf"));
+}
+
+#[test]
+fn cff2_no_hinting_rewrites_nested_calls_after_contextual_masks() {
+    for reverse in [false, true] {
+        let mut programs = charstrings();
+        programs[1] = charstring(&[Cs::I(0), Cs::I(10), Cs::Op(1), Cs::I(-106), Cs::Op(29)]);
+        programs[2] = charstring(&[Cs::I(-106), Cs::Op(29)]);
+        if reverse {
+            programs.swap(1, 2);
+        }
+        let path = charstring(&[
+            Cs::I(0),
+            Cs::I(0),
+            Cs::Op(21),
+            Cs::I(10),
+            Cs::I(0),
+            Cs::Op(5),
+        ]);
+        let bytes = font_with_programs(
+            vec![Vec::new(), vec![19, 1, 34, 29], path],
+            Vec::new(),
+            programs,
+        );
+        let (name, expected): (&str, &[u8]) = if reverse {
+            (
+                "cff2-no-hint-context-call-reverse-hb15.otf",
+                include_bytes!("data/cff2-no-hint-context-call-reverse-hb15.otf"),
+            )
+        } else {
+            (
+                "cff2-no-hint-context-call-hb15.otf",
+                include_bytes!("data/cff2-no-hint-context-call-hb15.otf"),
+            )
+        };
+        fixture_input::export(name, &bytes).unwrap();
+        let font = Font::new(&bytes, 0).unwrap();
+        let out = subset(&font, &glyphs(&[1, 2]).with_flags(Flags::NO_HINTING)).unwrap();
+        assert_eq!(out, expected);
+    }
+}
+
+#[test]
+fn cff2_contextual_nested_call_keep_hints_matches_harfbuzz() {
+    for (reverse, name, expected) in [
+        (
+            false,
+            "cff2-context-call-keep-hb15.otf",
+            include_bytes!("data/cff2-context-call-keep-hb15.otf").as_slice(),
+        ),
+        (
+            true,
+            "cff2-context-call-keep-reverse-hb15.otf",
+            include_bytes!("data/cff2-context-call-keep-reverse-hb15.otf").as_slice(),
+        ),
+    ] {
+        let mut programs = charstrings();
+        programs[1] = charstring(&[Cs::I(0), Cs::I(10), Cs::Op(1), Cs::I(-106), Cs::Op(29)]);
+        programs[2] = charstring(&[Cs::I(-106), Cs::Op(29)]);
+        if reverse {
+            programs.swap(1, 2);
+        }
+        let path = charstring(&[
+            Cs::I(0),
+            Cs::I(0),
+            Cs::Op(21),
+            Cs::I(10),
+            Cs::I(0),
+            Cs::Op(5),
+        ]);
+        let bytes = font_with_programs(
+            vec![Vec::new(), vec![19, 1, 34, 29], path],
+            Vec::new(),
+            programs,
+        );
+        fixture_input::export(name, &bytes).unwrap();
+        let font = Font::new(&bytes, 0).unwrap();
+        let actual = subset(&font, &glyphs(&[1, 2])).unwrap();
+        assert_eq!(actual, expected, "{name}");
+    }
+}
+
+#[test]
+fn cff2_no_hinting_keeps_vsindex_for_blended_subroutine_paths() {
+    let mut programs = charstrings();
+    let mut global = programs[1].clone();
+    global.push(11);
+    programs[2] = charstring(&[Cs::I(0), Cs::Op(15), Cs::I(-107), Cs::Op(29)]);
+    let bytes = font_with_programs(vec![global], Vec::new(), programs);
+    fixture_input::export("cff2-no-hint-vsindex-path-hb15.otf", &bytes).unwrap();
+    let font = Font::new(&bytes, 0).unwrap();
+    let out = subset(&font, &glyphs(&[2]).with_flags(Flags::NO_HINTING)).unwrap();
+    assert_eq!(
+        out,
+        include_bytes!("data/cff2-no-hint-vsindex-path-hb15.otf")
+    );
+}
+
+#[test]
+fn cff2_vsindex_hint_prefix_relocation_matches_harfbuzz() {
+    let cases: Vec<_> = [false, true]
+        .into_iter()
+        .map(|prefix_first| {
+            let mut programs = charstrings();
+            let prefix = charstring(&[Cs::I(0), Cs::Op(15)]);
+            let stem = charstring(&[Cs::I(0), Cs::I(10), Cs::Op(1)]);
+            programs[2] = if prefix_first {
+                [prefix, stem, charstring(&[Cs::I(-107), Cs::Op(29)])].concat()
+            } else {
+                [stem, prefix, charstring(&[Cs::I(-107), Cs::Op(29)])].concat()
+            };
+            let mut global = programs[1].clone();
+            global.push(11);
+            let bytes = font_with_programs(vec![global], Vec::new(), programs);
+            let (name, expected): (&str, &[u8]) = if prefix_first {
+                (
+                    "cff2-vsindex-before-stem-hb15.otf",
+                    include_bytes!("data/cff2-vsindex-before-stem-hb15.otf"),
+                )
+            } else {
+                (
+                    "cff2-vsindex-after-stem-hb15.otf",
+                    include_bytes!("data/cff2-vsindex-after-stem-hb15.otf"),
+                )
+            };
+            fixture_input::export(name, &bytes).unwrap();
+            (name, bytes, expected)
+        })
+        .collect();
+    for (_, bytes, expected) in cases {
+        let font = Font::new(&bytes, 0).unwrap();
+        assert_eq!(
+            subset(&font, &glyphs(&[2]).with_flags(Flags::NO_HINTING)).unwrap(),
+            expected
+        );
+    }
+}
+
+#[test]
+fn cff2_vsindex_in_subroutine_moves_prefix_to_glyph() {
+    let cases: Vec<_> = [false, true]
+        .into_iter()
+        .map(|keep_path| {
+            let mut programs = charstrings();
+            let mut global = charstring(&[Cs::I(0), Cs::Op(15), Cs::I(0), Cs::I(10), Cs::Op(1)]);
+            if keep_path {
+                global.extend_from_slice(&programs[1]);
+            }
+            global.push(11);
+            programs[2] = charstring(&[Cs::I(-107), Cs::Op(29)]);
+            let bytes = font_with_programs(vec![global], Vec::new(), programs);
+            let (name, expected): (&str, &[u8]) = if keep_path {
+                (
+                    "cff2-vsindex-subr-path-hb15.otf",
+                    include_bytes!("data/cff2-vsindex-subr-path-hb15.otf"),
+                )
+            } else {
+                (
+                    "cff2-vsindex-subr-empty-hb15.otf",
+                    include_bytes!("data/cff2-vsindex-subr-empty-hb15.otf"),
+                )
+            };
+            fixture_input::export(name, &bytes).unwrap();
+            (bytes, expected)
+        })
+        .collect();
+    for (bytes, expected) in cases {
+        let font = Font::new(&bytes, 0).unwrap();
+        assert_eq!(
+            subset(&font, &glyphs(&[2]).with_flags(Flags::NO_HINTING)).unwrap(),
+            expected
+        );
+    }
+}
+
+#[test]
+fn cff2_nonzero_vsindex_prefix_matches_harfbuzz() {
+    let mut programs = charstrings();
+    let mut global = programs[1].clone();
+    global.push(11);
+    programs[2] = charstring(&[
+        Cs::I(1),
+        Cs::Op(15),
+        Cs::I(0),
+        Cs::I(10),
+        Cs::Op(1),
+        Cs::I(-107),
+        Cs::Op(29),
+    ]);
+    let bytes = font_with_programs_and_var_data(
+        vec![global],
+        Vec::new(),
+        programs,
+        &[vec![0, 1], vec![0, 1]],
+    );
+    fixture_input::export("cff2-vsindex-nonzero-hb15.otf", &bytes).unwrap();
+    let font = Font::new(&bytes, 0).unwrap();
+    assert_eq!(
+        subset(&font, &glyphs(&[2]).with_flags(Flags::NO_HINTING)).unwrap(),
+        include_bytes!("data/cff2-vsindex-nonzero-hb15.otf")
+    );
+}
+
+#[test]
+fn cff2_path_only_vsindex_accepts_caller_argument() {
+    let mut programs = charstrings();
+    let global = [vec![15], programs[1].clone(), vec![11]].concat();
+    programs[2] = charstring(&[Cs::I(0), Cs::I(-107), Cs::Op(29)]);
+    let bytes = font_with_programs(vec![global], Vec::new(), programs);
+    fixture_input::export("cff2-vsindex-caller-path-hb15.otf", &bytes).unwrap();
+    let font = Font::new(&bytes, 0).unwrap();
+    assert_eq!(
+        subset(&font, &glyphs(&[2]).with_flags(Flags::NO_HINTING)).unwrap(),
+        include_bytes!("data/cff2-vsindex-caller-path-hb15.otf")
+    );
+}
+
+#[test]
+fn cff2_no_hinting_removes_arguments_through_nested_calls() {
+    let mut programs = charstrings();
+    programs[2] = charstring(&[Cs::I(0), Cs::I(10), Cs::I(-107), Cs::Op(29)]);
+    let bytes = font_with_programs(
+        vec![
+            charstring(&[Cs::I(-106), Cs::Op(29), Cs::Op(11)]),
+            vec![1, 11],
+        ],
+        Vec::new(),
+        programs,
+    );
+    fixture_input::export("cff2-hint-args-nested-hb15.otf", &bytes).unwrap();
+    let font = Font::new(&bytes, 0).unwrap();
+    assert_eq!(
+        subset(&font, &glyphs(&[2]).with_flags(Flags::NO_HINTING)).unwrap(),
+        include_bytes!("data/cff2-hint-args-nested-hb15.otf")
+    );
+}
+
+#[test]
+fn cff2_no_hinting_removes_forwarded_blends_but_keeps_path() {
+    let mut programs = charstrings();
+    programs[2] = charstring(&[
+        Cs::I(0),
+        Cs::I(10),
+        Cs::I(1),
+        Cs::I(2),
+        Cs::I(3),
+        Cs::I(4),
+        Cs::I(2),
+        Cs::Op(16),
+        Cs::I(-107),
+        Cs::Op(29),
+    ]);
+    let global = charstring(&[
+        Cs::I(-107),
+        Cs::Op(10),
+        Cs::I(0),
+        Cs::I(0),
+        Cs::Op(21),
+        Cs::I(10),
+        Cs::I(0),
+        Cs::Op(5),
+        Cs::Op(11),
+    ]);
+    let bytes = font_with_programs(vec![global], vec![vec![1, 11]], programs);
+    fixture_input::export("cff2-hint-args-blend-path-hb15.otf", &bytes).unwrap();
+    let font = Font::new(&bytes, 0).unwrap();
+    assert_eq!(
+        subset(&font, &glyphs(&[2]).with_flags(Flags::NO_HINTING)).unwrap(),
+        include_bytes!("data/cff2-hint-args-blend-path-hb15.otf")
+    );
+}
+
+#[test]
+fn cff2_no_hinting_removes_arguments_split_across_callers() {
+    let cases: Vec<_> = [false, true]
+        .into_iter()
+        .map(|leaf_args| {
+            let mut programs = charstrings();
+            programs[2] = charstring(&[Cs::I(0), Cs::I(10), Cs::I(-107), Cs::Op(29)]);
+            let extra = charstring(&[Cs::I(20), Cs::I(10)]);
+            let mut outer = if leaf_args { Vec::new() } else { extra.clone() };
+            outer.extend(charstring(&[Cs::I(-106), Cs::Op(29), Cs::Op(11)]));
+            let mut inner = if leaf_args { extra } else { Vec::new() };
+            inner.extend([1, 11]);
+            let bytes = font_with_programs(vec![outer, inner], Vec::new(), programs);
+            let (name, expected): (&str, &[u8]) = if leaf_args {
+                (
+                    "cff2-hint-args-leaf-hb15.otf",
+                    include_bytes!("data/cff2-hint-args-leaf-hb15.otf"),
+                )
+            } else {
+                (
+                    "cff2-hint-args-middle-hb15.otf",
+                    include_bytes!("data/cff2-hint-args-middle-hb15.otf"),
+                )
+            };
+            fixture_input::export(name, &bytes).unwrap();
+            (bytes, expected)
+        })
+        .collect();
+    for (bytes, expected) in cases {
+        let font = Font::new(&bytes, 0).unwrap();
+        assert_eq!(
+            subset(&font, &glyphs(&[2]).with_flags(Flags::NO_HINTING)).unwrap(),
+            expected
+        );
+    }
+}
+
+#[test]
+fn cff2_no_hinting_relocates_vsindex_argument_from_caller() {
+    let mut programs = charstrings();
+    let global = [
+        charstring(&[Cs::Op(15), Cs::I(0), Cs::I(10), Cs::Op(1)]),
+        programs[1].clone(),
+        vec![11],
+    ]
+    .concat();
+    programs[2] = charstring(&[Cs::I(0), Cs::I(-107), Cs::Op(29)]);
+    let bytes = font_with_programs(vec![global], Vec::new(), programs);
+    fixture_input::export("cff2-hint-vsindex-caller-hb15.otf", &bytes).unwrap();
+    let font = Font::new(&bytes, 0).unwrap();
+    assert_eq!(
+        subset(&font, &glyphs(&[2]).with_flags(Flags::NO_HINTING)).unwrap(),
+        include_bytes!("data/cff2-hint-vsindex-caller-hb15.otf")
+    );
+}
+
+#[test]
+fn cff2_no_hinting_removes_hints_after_argument_return() {
+    let mut programs = charstrings();
+    programs[2] = charstring(&[Cs::I(-107), Cs::Op(29), Cs::Op(1)]);
+    let bytes = font_with_programs(
+        vec![charstring(&[Cs::I(0), Cs::I(10), Cs::Op(11)])],
+        Vec::new(),
+        programs,
+    );
+    fixture_input::export("cff2-hint-args-return-hb15.otf", &bytes).unwrap();
+    let font = Font::new(&bytes, 0).unwrap();
+    assert_eq!(
+        subset(&font, &glyphs(&[2]).with_flags(Flags::NO_HINTING)).unwrap(),
+        include_bytes!("data/cff2-hint-args-return-hb15.otf")
+    );
+}
+
+#[test]
+fn cff2_no_hinting_removes_blend_operands_from_caller() {
+    let mut programs = charstrings();
+    programs[2] = charstring(&[Cs::I(0), Cs::I(10), Cs::I(-107), Cs::Op(29)]);
+    let global = charstring(&[
+        Cs::I(1),
+        Cs::I(2),
+        Cs::I(3),
+        Cs::I(4),
+        Cs::I(2),
+        Cs::Op(16),
+        Cs::Op(1),
+        Cs::I(0),
+        Cs::I(0),
+        Cs::Op(21),
+        Cs::I(10),
+        Cs::I(0),
+        Cs::Op(5),
+        Cs::Op(11),
+    ]);
+    let bytes = font_with_programs(vec![global], Vec::new(), programs);
+    fixture_input::export("cff2-hint-blend-operands-caller-hb15.otf", &bytes).unwrap();
+    let font = Font::new(&bytes, 0).unwrap();
+    assert_eq!(
+        subset(&font, &glyphs(&[2]).with_flags(Flags::NO_HINTING)).unwrap(),
+        include_bytes!("data/cff2-hint-blend-operands-caller-hb15.otf")
+    );
+}
+
+#[test]
+fn cff2_no_hinting_handles_dotsection_arguments() {
+    let mut programs = charstrings();
+    programs[2] = charstring(&[Cs::I(-107), Cs::Op(29)]);
+    let global = charstring(&[
+        Cs::I(20),
+        Cs::I(10),
+        Cs::Op(0x0c00),
+        Cs::I(0),
+        Cs::I(10),
+        Cs::Op(1),
+        Cs::I(0),
+        Cs::I(0),
+        Cs::Op(21),
+        Cs::I(10),
+        Cs::I(0),
+        Cs::Op(5),
+        Cs::Op(11),
+    ]);
+    let bytes = font_with_programs(vec![global], Vec::new(), programs);
+    fixture_input::export("cff2-dotsection-args-hb15.otf", &bytes).unwrap();
+    let font = Font::new(&bytes, 0).unwrap();
+    assert_eq!(
+        subset(&font, &glyphs(&[2]).with_flags(Flags::NO_HINTING)).unwrap(),
+        include_bytes!("data/cff2-dotsection-args-hb15.otf")
+    );
+}
+
+#[test]
+fn cff2_no_hinting_handles_stems_after_moveto() {
+    let mut programs = charstrings();
+    programs[2] = charstring(&[Cs::I(-107), Cs::Op(29)]);
+    let global = charstring(&[
+        Cs::I(0),
+        Cs::I(0),
+        Cs::Op(21),
+        Cs::I(0),
+        Cs::I(10),
+        Cs::Op(1),
+        Cs::I(10),
+        Cs::I(0),
+        Cs::Op(5),
+        Cs::Op(11),
+    ]);
+    let bytes = font_with_programs(vec![global], Vec::new(), programs);
+    fixture_input::export("cff2-stem-after-moveto-hb15.otf", &bytes).unwrap();
+    let font = Font::new(&bytes, 0).unwrap();
+    assert_eq!(
+        subset(&font, &glyphs(&[2]).with_flags(Flags::NO_HINTING)).unwrap(),
+        include_bytes!("data/cff2-stem-after-moveto-hb15.otf")
+    );
 }
