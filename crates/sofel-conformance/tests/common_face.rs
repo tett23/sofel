@@ -483,9 +483,9 @@ fn adr0100_i1_i2_type42_embedded_sbix_strike_matches_embedded_face() {
     let inner_data = FaceData::new(&packed).unwrap();
     let inner_opened = inner_data.open(0).unwrap();
     let inner = inner_opened.as_face();
-    for (outer_id, inner_id) in ids.iter().enumerate() {
-        let outer_id = GlyphId(u32::try_from(outer_id + 1).unwrap());
-        let inner_id = GlyphId(*inner_id);
+    for (outer_index, inner_glyph) in std::iter::once(0).chain(ids.iter().copied()).enumerate() {
+        let outer_id = GlyphId(u32::try_from(outer_index).unwrap());
+        let inner_id = GlyphId(inner_glyph);
         assert_eq!(
             outer.h_advance(outer_id, 109, Some(0)),
             inner.h_advance(inner_id, 109, Some(0))
