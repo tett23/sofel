@@ -115,7 +115,7 @@ TrueType の単純グリフと複合グリフには、`Outlines::load_truetype_v
 
 `Outlines::load_with_hint` と C API の `sofel_outline_load_with_hint` はロード時にヒンティングなし、TrueType v35、TrueType v40、自動ヒンティングとターゲットを選ぶ。既定の自動ヒンティングは FreeType 2.15.0 の自動ヒンタを HarfBuzz なしの構成で移植したもので、Latin、CJK、Indic、dummy の書記体系をすべて扱う。多数のグリフを読むときは、フォントと位置ごとに `AutoHintCache` を作り、`Outlines::load_auto_hinted`（C では `sofel_autohint_cache_create` と `sofel_outline_load_auto_hinted`）に渡す。
 
-`HintProperties` と `Outlines::load_auto_hinted_with_properties`（C では `sofel_hint_properties_default` と `sofel_outline_load_auto_hinted_with_properties`）は、自動ヒンタの stem の太らせ、x-height の引き上げ、fallback script、default script をロードごとに指定する。CFF/CFF2 の stem の太らせは `Outlines::load_with_hint_properties`（C では `sofel_outline_load_with_hint_properties`）で指定する（[ADR 0086](docs/adr/0086-hinting-module-properties.md)）。
+`HintProperties` と `Outlines::load_auto_hinted_with_properties`（C では `sofel_hint_properties_default` と `sofel_outline_load_auto_hinted_with_properties`）は、自動ヒンタの stem の太らせ、x-height の引き上げ、fallback script、default script をロードごとに指定する。CFF/CFF2 の stem の太らせは `Outlines::load_with_hint_properties`（C では `sofel_outline_load_with_hint_properties`）で指定する。Type1 と CID の stem の太らせは Rust の `draw_type1_native_with_properties` と `draw_cid_native_with_properties`、CLI の `sofel hint --engine native --hint-property MODULE:NAME=VALUE` で指定する（[ADR 0086](docs/adr/0086-hinting-module-properties.md)）。
 
 LCD の画像を FreeType と画素まで合わせるには、`Rasterizer::render_harmony_placed`（C では `sofel_outline_render_harmony`）で描く（[ADR 0064](docs/adr/0064-freetype-hinting-and-render-modes.md)）。
 
