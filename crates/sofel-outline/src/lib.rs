@@ -97,7 +97,7 @@ pub use hb_cff::{HbExtents, cff1_extents, cff2_extents, cff2_extents_at};
 pub use slot_synth::SlotMetrics;
 pub use sofel_geom::FloatCommand as HbOutlineCommand;
 pub use stroke::{StrokeBorder, StrokeError, StrokeJoin, StrokeStyle};
-pub use type1_cid::{draw_cid, draw_cid_native};
+pub use type1_cid::{draw_cid, draw_cid_native, draw_cid_native_with_properties};
 
 use alloc::vec::Vec;
 use core::fmt;

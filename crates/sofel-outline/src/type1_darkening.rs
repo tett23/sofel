@@ -6,7 +6,7 @@ use sofel_font::Type1Face;
 use sofel_font::read::cff::charstring::{self, Context, HintWork, NullSink, PathSink, Work};
 use sofel_font::read::cff::dict::{Deltas, NoBlend, PrivateDict};
 use sofel_font::read::cff::{Hinting, Index, Version};
-use sofel_geom::{Command, FnPen, Pen, Point};
+use sofel_geom::{Command, FnPen, Pen, Point, mul_fix};
 
 use crate::{CBox, OutlineError, OutlineInfo, Scale, ps_native, type1};
 
@@ -17,23 +17,53 @@ fn number(value: i32, out: &mut Vec<u8>) -> Result<(), OutlineError> {
     Ok(())
 }
 
-fn blue_array<const N: usize>(values: &[i32]) -> Result<Deltas<N>, OutlineError> {
+pub(super) fn blue_array<const N: usize>(values: &[i32]) -> Result<Deltas<N>, OutlineError> {
     let len = u8::try_from(values.len()).map_err(|_| OutlineError::UnsupportedFormat)?;
     if values.len() > N {
         return Err(OutlineError::UnsupportedFormat);
     }
-    let mut result = Deltas::default();
-    result.len = len;
+    let mut result = Deltas {
+        len,
+        ..Deltas::default()
+    };
     for (&value, slot) in values.iter().zip(result.values.iter_mut()) {
         *slot = i64::from(value) << 16;
     }
     Ok(result)
 }
 
-fn to_type2(stems: &[(i64, i64)], commands: &[Command]) -> Result<Vec<u8>, OutlineError> {
+fn write_mask(bytes: &mut Vec<u8>, stems: &[(i64, i64)], active: &[(i64, i64)]) {
+    bytes.push(19); // hintmask
+    for chunk in stems.chunks(8) {
+        let mut mask = 0u8;
+        for (bit, stem) in chunk.iter().enumerate() {
+            if active.contains(stem) {
+                mask |= 0x80 >> bit;
+            }
+        }
+        bytes.push(mask);
+    }
+}
+
+fn to_type2(
+    groups: &[Vec<(i64, i64)>],
+    switches: &[usize],
+    commands: &[Command],
+) -> Result<Vec<u8>, OutlineError> {
+    let mut stems = Vec::new();
+    for group in groups {
+        for &stem in group {
+            if !stems.contains(&stem) {
+                stems.push(stem);
+            }
+        }
+    }
+    if stems.len() > 96 || switches.len().saturating_add(1) != groups.len() {
+        return Err(OutlineError::UnsupportedFormat);
+    }
     let mut bytes = Vec::new();
     let mut edge = 0i32;
-    for &(position, width) in stems {
+    for &(position, width) in &stems {
         let position =
             i32::try_from(position >> 16).map_err(|_| OutlineError::UnsupportedFormat)?;
         let width = i32::try_from(width >> 16).map_err(|_| OutlineError::UnsupportedFormat)?;
@@ -51,8 +81,22 @@ fn to_type2(stems: &[(i64, i64)], commands: &[Command]) -> Result<Vec<u8>, Outli
     if !stems.is_empty() {
         bytes.push(1); // hstem
     }
+    if groups.len() > 1 && !stems.is_empty() {
+        let first = groups.first().ok_or(OutlineError::UnsupportedFormat)?;
+        write_mask(&mut bytes, &stems, first);
+    }
     let mut current = Point { x: 0, y: 0 };
-    for command in commands {
+    let mut next_switch = 0;
+    for (index, command) in commands.iter().enumerate() {
+        while switches.get(next_switch) == Some(&index) {
+            if !stems.is_empty() {
+                let group = groups
+                    .get(next_switch.saturating_add(1))
+                    .ok_or(OutlineError::UnsupportedFormat)?;
+                write_mask(&mut bytes, &stems, group);
+            }
+            next_switch = next_switch.saturating_add(1);
+        }
         match *command {
             Command::MoveTo(point) => {
                 number(
@@ -110,21 +154,35 @@ fn to_type2(stems: &[(i64, i64)], commands: &[Command]) -> Result<Vec<u8>, Outli
             _ => return Err(OutlineError::UnsupportedFormat),
         }
     }
+    if switches.get(next_switch) == Some(&commands.len()) {
+        next_switch = next_switch.saturating_add(1);
+    }
+    if next_switch != switches.len() {
+        return Err(OutlineError::UnsupportedFormat);
+    }
     bytes.push(14); // endchar closes the last contour.
     Ok(bytes)
 }
 
 struct Sink<'a, P: Pen> {
     pen: &'a mut P,
+    matrix: [i32; 6],
     open: bool,
     box_: Option<CBox>,
 }
 
 impl<P: Pen> Sink<'_, P> {
     fn point(&mut self, value: (i32, i32)) -> Point {
+        let x = value.0 >> 10;
+        let y = value.1 >> 10;
+        let [xx, yx, xy, yy, dx, dy] = self.matrix;
         let p = Point {
-            x: value.0 >> 10,
-            y: value.1 >> 10,
+            x: mul_fix(x, xx)
+                .saturating_add(mul_fix(y, xy))
+                .saturating_add(dx),
+            y: mul_fix(x, yx)
+                .saturating_add(mul_fix(y, yy))
+                .saturating_add(dy),
         };
         self.box_ = Some(match self.box_ {
             Some(b) => CBox {
@@ -193,10 +251,7 @@ pub(super) fn draw<P: Pen>(
     parameters: [i32; 8],
     pen: &mut P,
 ) -> Result<(OutlineInfo, i32), OutlineError> {
-    let Scale::Scaled { x, y } = scale else {
-        return Err(OutlineError::InvalidOutline);
-    };
-    let stems = type1::darkening_stems(face, glyph)?;
+    let (groups, switches) = type1::darkening_hints(face, glyph)?;
     let mut commands = Vec::new();
     type1::draw_type1(
         face,
@@ -204,7 +259,6 @@ pub(super) fn draw<P: Pen>(
         Scale::Unscaled,
         &mut FnPen(|command| commands.push(command)),
     )?;
-    let charstring = to_type2(&stems, &commands)?;
     let mut private = PrivateDict::defaults();
     if let Some(zones) = face.native_blue_zones() {
         private.blue_values = blue_array(&zones.blue_values)?;
@@ -218,13 +272,69 @@ pub(super) fn draw<P: Pen>(
         private.std_hw = zones.std_hw;
         private.std_vw = zones.std_vw;
     }
+    let advance = face
+        .glyph_metrics(glyph)
+        .ok_or(OutlineError::InvalidGlyphIndex)?
+        .advance_x;
+    draw_with_data(
+        DarkeningInput {
+            groups: &groups,
+            switches: &switches,
+            commands: &commands,
+            private: &private,
+            advance,
+            units_per_em: 1000,
+            matrix: [65536, 0, 0, 65536, 0, 0],
+            parameters,
+        },
+        scale,
+        pen,
+    )
+}
+
+pub(super) struct DarkeningInput<'a> {
+    pub groups: &'a [Vec<(i64, i64)>],
+    pub switches: &'a [usize],
+    pub commands: &'a [Command],
+    pub private: &'a PrivateDict,
+    pub advance: i32,
+    pub units_per_em: u16,
+    pub matrix: [i32; 6],
+    pub parameters: [i32; 8],
+}
+
+pub(super) fn draw_with_data<P: Pen>(
+    data: DarkeningInput<'_>,
+    scale: Scale,
+    pen: &mut P,
+) -> Result<(OutlineInfo, i32), OutlineError> {
+    let DarkeningInput {
+        groups,
+        switches,
+        commands,
+        private,
+        advance,
+        units_per_em,
+        matrix,
+        parameters,
+    } = data;
+    let Scale::Scaled { x, y } = scale else {
+        return Err(OutlineError::InvalidOutline);
+    };
+    let charstring = to_type2(groups, switches, commands)?;
     let sx = ps_native::path_scale(x);
     let sy = ps_native::path_scale(y);
-    let ppem = i32::try_from(i64::from(y.0).saturating_mul(1000).saturating_add(32768) >> 16)
-        .unwrap_or(i32::MAX)
+    let ppem = i32::try_from(
+        i64::from(y.0)
+            .saturating_mul(i64::from(units_per_em))
+            .saturating_add(32768)
+            >> 16,
+    )
+    .unwrap_or(i32::MAX)
         / 64;
     let ppem = u16::try_from(ppem).map_err(|_| OutlineError::InvalidOutline)?;
-    let hinting = Hinting::new_with_darkening(&private, sx, sy, 1000, ppem, parameters);
+    let hinting =
+        Hinting::new_with_darkening(private, sx, sy, u32::from(units_per_em), ppem, parameters);
     let ctx = Context {
         version: Version::Cff,
         char_strings: Index::empty(Version::Cff),
@@ -234,11 +344,7 @@ pub(super) fn draw<P: Pen>(
         local_subrs: Index::empty(Version::Cff),
         local_subrs_sorted: true,
         charstring_type: 2,
-        default_width_x: i64::from(
-            face.glyph_metrics(glyph)
-                .ok_or(OutlineError::InvalidGlyphIndex)?
-                .advance_x,
-        ),
+        default_width_x: i64::from(advance),
         nominal_width_x: 0,
         max_stack: 48,
         has_variations: false,
@@ -265,6 +371,7 @@ pub(super) fn draw<P: Pen>(
     };
     let mut sink = Sink {
         pen,
+        matrix,
         open: false,
         box_: None,
     };
@@ -278,11 +385,5 @@ pub(super) fn draw<P: Pen>(
     )
     .map_err(|_| OutlineError::InvalidCharString)?;
     let info = sink.finish();
-    let advance = ps_native::advance(
-        face.glyph_metrics(glyph)
-            .ok_or(OutlineError::InvalidGlyphIndex)?
-            .advance_x,
-        x,
-    );
-    Ok((info, advance))
+    Ok((info, ps_native::advance(advance, x)))
 }

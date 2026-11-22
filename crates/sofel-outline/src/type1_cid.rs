@@ -3,10 +3,93 @@
 use alloc::vec::Vec;
 
 use sofel_font::CidFace;
+use sofel_font::read::cff::dict::PrivateDict;
 use sofel_font::read::cff::{Type1BlueSettings, Type1HorizontalStemMap};
-use sofel_geom::{FnPen, Pen, Point, mul_fix};
+use sofel_geom::{Command, FnPen, Pen, Point, mul_fix};
 
-use crate::{CBox, HintTarget, OutlineError, OutlineInfo, Scale, ps_native};
+use crate::{CBox, HintProperties, HintTarget, OutlineError, OutlineInfo, Scale, ps_native};
+
+/// Draw a CID-keyed Type 1 glyph with the PostScript properties of this load.
+pub fn draw_cid_native_with_properties(
+    face: &CidFace,
+    cid: usize,
+    scale: Scale,
+    target: HintTarget,
+    properties: &HintProperties,
+    pen: &mut impl Pen,
+) -> Result<(OutlineInfo, i32), OutlineError> {
+    properties
+        .validate()
+        .map_err(|_| OutlineError::InvalidHintProperties)?;
+    if properties.t1cid.no_stem_darkening {
+        return draw_cid_native(face, cid, scale, target, pen);
+    }
+    if face.glyph_is_empty(cid) == Some(true) {
+        return Ok((OutlineInfo::default(), 0));
+    }
+    let program = face
+        .glyph_program(cid)
+        .ok_or(OutlineError::InvalidGlyphIndex)?;
+    let matrix = face.matrix(cid).ok_or(OutlineError::InvalidGlyphIndex)?;
+    let affine = [
+        matrix.xx, matrix.yx, matrix.xy, matrix.yy, matrix.dx, matrix.dy,
+    ];
+    let mut commands: Vec<Command> = Vec::new();
+    let mut raw_pen = FnPen(|command| commands.push(command));
+    let mut raw = State::new(
+        Scale::Unscaled,
+        [65536, 0, 0, 65536, 0, 0],
+        false,
+        &mut raw_pen,
+    );
+    decode_program(face, cid, &program, &mut raw, &mut Vec::new(), 0, false)?;
+    if raw.unsupported_stem_map {
+        return Err(OutlineError::UnsupportedFormat);
+    }
+    let mut groups = raw.hint_groups;
+    groups.push(raw.h_stems);
+    let groups = groups
+        .into_iter()
+        .map(|group| {
+            group
+                .into_iter()
+                .map(|(position, width)| (i64::from(position) << 16, i64::from(width) << 16))
+                .collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>();
+    let switches = raw.hint_switches;
+    let mut private = PrivateDict::defaults();
+    if let Some(zones) = face.native_blue_zones(cid) {
+        private.blue_values = crate::type1_darkening::blue_array(&zones.blue_values)?;
+        private.other_blues = crate::type1_darkening::blue_array(&zones.other_blues)?;
+        private.family_blues = crate::type1_darkening::blue_array(&zones.family_blues)?;
+        private.family_other_blues = crate::type1_darkening::blue_array(&zones.family_other_blues)?;
+        private.blue_scale = zones.blue_scale;
+        private.blue_shift = zones.blue_shift;
+        private.blue_fuzz = zones.blue_fuzz;
+        private.language_group = zones.language_group;
+        private.std_hw = zones.std_hw;
+        private.std_vw = zones.std_vw;
+    }
+    let advance = face
+        .glyph_metrics(cid)
+        .ok_or(OutlineError::InvalidCharString)?
+        .advance_x;
+    crate::type1_darkening::draw_with_data(
+        crate::type1_darkening::DarkeningInput {
+            groups: &groups,
+            switches: &switches,
+            commands: &commands,
+            private: &private,
+            advance,
+            units_per_em: face.units_per_em(),
+            matrix: affine,
+            parameters: properties.t1cid.darkening_parameters,
+        },
+        scale,
+        pen,
+    )
+}
 
 /// Draw a CID-keyed Type 1 glyph using its CID as glyph index.
 /// Unsupported Type 1 operators return [`OutlineError::InvalidCharString`].
@@ -329,6 +412,7 @@ fn decode_program<P: Pen>(
                             }
                         } else {
                             state.hint_groups.push(core::mem::take(&mut state.h_stems));
+                            state.hint_switches.push(state.command_count);
                             state.h_stem = None;
                         }
                         state.pending_pops = 1;
@@ -388,6 +472,8 @@ struct State<'a, P: Pen> {
     h_stem: Option<(i32, i32)>,
     h_stems: Vec<(i32, i32)>,
     hint_groups: Vec<Vec<(i32, i32)>>,
+    hint_switches: Vec<usize>,
+    command_count: usize,
     replacement_maps: Vec<Option<Type1HorizontalStemMap>>,
     replacement_index: usize,
     pending_pops: usize,
@@ -414,6 +500,8 @@ impl<'a, P: Pen> State<'a, P> {
             h_stem: None,
             h_stems: Vec::new(),
             hint_groups: Vec::new(),
+            hint_switches: Vec::new(),
+            command_count: 0,
             replacement_maps: Vec::new(),
             replacement_index: 0,
             pending_pops: 0,
@@ -512,6 +600,7 @@ impl<'a, P: Pen> State<'a, P> {
             let p = self.point(x, y);
             self.start_point = Some(p);
             self.pen.move_to(p);
+            self.command_count = self.command_count.saturating_add(1);
             self.emitted = true;
             self.ever_emitted = true;
         }
@@ -530,6 +619,7 @@ impl<'a, P: Pen> State<'a, P> {
             .ok_or(OutlineError::InvalidCharString)?;
         let p = self.point(self.x, self.y);
         self.pen.line_to(p);
+        self.command_count = self.command_count.saturating_add(1);
         Ok(())
     }
 
@@ -559,6 +649,7 @@ impl<'a, P: Pen> State<'a, P> {
         let p2 = self.point(x2, y2);
         let p3 = self.point(self.x, self.y);
         self.pen.cubic_to(p1, p2, p3);
+        self.command_count = self.command_count.saturating_add(1);
         Ok(())
     }
 
@@ -568,8 +659,10 @@ impl<'a, P: Pen> State<'a, P> {
                 if (self.x, self.y) != (x, y) {
                     let p = self.start_point.unwrap_or_else(|| self.point(x, y));
                     self.pen.line_to(p);
+                    self.command_count = self.command_count.saturating_add(1);
                 }
                 self.pen.close();
+                self.command_count = self.command_count.saturating_add(1);
             }
             self.emitted = false;
             self.start_point = None;

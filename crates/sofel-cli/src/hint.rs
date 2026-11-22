@@ -8,8 +8,8 @@ use sofel_font::{CidFace, Font, Type1Face, Type1Source};
 use sofel_geom::{Command, Fixed, FnPen, Point, div_fix, mul_fix};
 use sofel_outline::{
     AutoHintCache, AutoHintShapedCluster, AutoHintShapedGlyph, AutoHintShapingData, HintMode,
-    HintProperties, HintTarget, Outlines, Scale, Scratch, draw_cid, draw_cid_native, draw_type1,
-    draw_type1_native,
+    HintProperties, HintTarget, Outlines, Scale, Scratch, draw_cid,
+    draw_cid_native_with_properties, draw_type1, draw_type1_native_with_properties,
 };
 
 /// Command-line usage for `sofel hint`.
@@ -101,6 +101,15 @@ fn parse(args: &[OsString]) -> Result<Option<Args>, String> {
     }
     if gsub && engine != Engine::Auto {
         return Err("--gsub requires --engine auto".into());
+    }
+    properties
+        .validate()
+        .map_err(|error| format!("{error:?}"))?;
+    if properties
+        .fallback_script
+        .is_some_and(|script| AutoHintCache::default_style_for_script(script).is_none())
+    {
+        return Err("InvalidFallbackScript".into());
     }
     Ok(Some(Args {
         face,
@@ -271,11 +280,12 @@ fn postscript_hint(
         let mut commands = Vec::new();
         let glyph = usize::try_from(args.glyph).unwrap_or(usize::MAX);
         let loaded = match args.engine {
-            Engine::Native => draw_cid_native(
+            Engine::Native => draw_cid_native_with_properties(
                 &face,
                 glyph,
                 scale,
                 args.target,
+                &args.properties,
                 &mut FnPen(|c| commands.push(c)),
             )
             .map(|(_, advance)| advance),
@@ -323,11 +333,12 @@ fn postscript_hint(
     let mut commands = Vec::new();
     let glyph = usize::try_from(args.glyph).unwrap_or(usize::MAX);
     let loaded = match args.engine {
-        Engine::Native => draw_type1_native(
+        Engine::Native => draw_type1_native_with_properties(
             &face,
             glyph,
             scale,
             args.target,
+            &args.properties,
             &mut FnPen(|c| commands.push(c)),
         )
         .map(|(_, advance)| advance),
@@ -392,12 +403,13 @@ pub fn run(args: &[OsString], out: &mut dyn Write, err: &mut dyn Write) -> i32 {
             Engine::Auto => unreachable!(),
         };
         let mut scratch = Scratch::default();
-        let (_, advance) = match outlines.load_with_hint(
+        let (_, advance) = match outlines.load_with_hint_properties(
             GlyphId(args.glyph),
             args.ppem,
             mode,
             args.target,
             &mut scratch,
+            &args.properties,
         ) {
             Ok(result) => result,
             Err(error) => return fail(err, format!("{error:?}")),

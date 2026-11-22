@@ -34,10 +34,10 @@ pub fn draw_type1_native_with_properties(
     draw_type1_native(face, glyph, scale, target, pen)
 }
 
-pub(super) fn darkening_stems(
+pub(super) fn darkening_hints(
     face: &Type1Face<'_>,
     glyph: usize,
-) -> Result<Vec<(i64, i64)>, OutlineError> {
+) -> Result<DarkeningHints, OutlineError> {
     let program = face
         .glyph_program(glyph)
         .ok_or(OutlineError::InvalidGlyphIndex)?;
@@ -49,11 +49,15 @@ pub(super) fn darkening_stems(
         &mut null,
     );
     decode_program(face, &program, &mut scan, &mut Vec::new(), 0, false)?;
-    if !scan.hint_groups.is_empty() || scan.unsupported_stem_map {
+    if scan.unsupported_stem_map {
         return Err(OutlineError::UnsupportedFormat);
     }
-    Ok(scan.h_stems)
+    let mut groups = scan.hint_groups;
+    groups.push(scan.h_stems);
+    Ok((groups, scan.hint_switches))
 }
+
+type DarkeningHints = (Vec<Vec<(i64, i64)>>, Vec<usize>);
 
 /// Draw one PFA or PFB Type 1 glyph by glyph index.
 /// Unsupported Type 1 operators return [`OutlineError::InvalidCharString`].
@@ -414,6 +418,7 @@ fn decode_program<P: Pen>(
                                 }
                             } else {
                                 state.hint_groups.push(core::mem::take(&mut state.h_stems));
+                                state.hint_switches.push(state.command_count);
                                 state.h_stem = None;
                             }
                             state.pending_pops = 1;
@@ -589,6 +594,8 @@ struct State<'a, P: Pen> {
     h_stem: Option<(i64, i64)>,
     h_stems: Vec<(i64, i64)>,
     hint_groups: Vec<Vec<(i64, i64)>>,
+    hint_switches: Vec<usize>,
+    command_count: usize,
     replacement_maps: Vec<Option<Type1HorizontalStemMap>>,
     replacement_index: usize,
     h_stem_shift: i64,
@@ -625,6 +632,8 @@ impl<'a, P: Pen> State<'a, P> {
             h_stem: None,
             h_stems: Vec::new(),
             hint_groups: Vec::new(),
+            hint_switches: Vec::new(),
+            command_count: 0,
             replacement_maps: Vec::new(),
             replacement_index: 0,
             h_stem_shift: 0,
@@ -739,6 +748,7 @@ impl<'a, P: Pen> State<'a, P> {
             let b = self.point(b.0, b.1);
             let c = self.point(c.0, c.1);
             self.pen.cubic_to(a, b, c);
+            self.command_count = self.command_count.saturating_add(1);
         }
         Ok(())
     }
@@ -749,6 +759,7 @@ impl<'a, P: Pen> State<'a, P> {
             let p = self.point(x, y);
             self.start_point = Some(p);
             self.pen.move_to(p);
+            self.command_count = self.command_count.saturating_add(1);
             self.emitted = true;
             self.ever_emitted = true;
         }
@@ -767,6 +778,7 @@ impl<'a, P: Pen> State<'a, P> {
             .ok_or(OutlineError::InvalidCharString)?;
         let p = self.point(self.x, self.y);
         self.pen.line_to(p);
+        self.command_count = self.command_count.saturating_add(1);
         Ok(())
     }
 
@@ -796,6 +808,7 @@ impl<'a, P: Pen> State<'a, P> {
         let p2 = self.point(x2, y2);
         let p3 = self.point(self.x, self.y);
         self.pen.cubic_to(p1, p2, p3);
+        self.command_count = self.command_count.saturating_add(1);
         Ok(())
     }
 
@@ -805,8 +818,10 @@ impl<'a, P: Pen> State<'a, P> {
                 if (self.x, self.y) != (x, y) {
                     let p = self.start_point.unwrap_or_else(|| self.point(x, y));
                     self.pen.line_to(p);
+                    self.command_count = self.command_count.saturating_add(1);
                 }
                 self.pen.close();
+                self.command_count = self.command_count.saturating_add(1);
             }
             self.emitted = false;
             self.start_point = None;
