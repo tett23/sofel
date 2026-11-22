@@ -973,12 +973,13 @@ impl Type1HorizontalStemMap {
         set(&mut private.other_blues, other_blues)?;
         set(&mut private.family_blues, family_blues)?;
         set(&mut private.family_other_blues, family_other_blues)?;
-        let blues = Blues::new(&private, scale);
+        let blues = Blues::new(&private, scale, 0, false);
         let mut stems = Stems {
             h: &mut hints,
             h_count: stems.len(),
             v_count: 0,
             blues: Some(&blues),
+            darken_y: 0,
         };
         let mut map = HintMap::new(scale);
         let mut initial = first.map_or_else(|| HintMap::new(scale), |first| first.map);
