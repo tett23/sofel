@@ -165,43 +165,51 @@ fn adr0086_i2_gsub_default_script_matches_harfbuzz_reference() {
             default_script: script,
             ..HintProperties::default()
         };
-        let mut scratch = Scratch::default();
-        let glyph = sofel_font::read::GlyphId(100);
-        let (_, advance) = outlines
-            .load_auto_hinted_with_properties(
-                glyph,
-                14,
-                HintTarget::Normal,
-                &mut shared_cache,
-                &mut scratch,
-                &properties,
-            )
-            .unwrap();
-        let mut actual = format!("advance {advance} 0\n");
-        for (point, tag) in scratch.points().iter().zip(scratch.point_tags()) {
-            actual.push_str(&format!("point {} {} {tag}\n", point.x, point.y));
+        for (name, target) in [
+            ("normal", HintTarget::Normal),
+            ("light", HintTarget::Light),
+            ("mono", HintTarget::Mono),
+            ("lcd", HintTarget::Lcd),
+            ("lcd-v", HintTarget::VerticalLcd),
+        ] {
+            let mut scratch = Scratch::default();
+            let glyph = sofel_font::read::GlyphId(100);
+            let (_, advance) = outlines
+                .load_auto_hinted_with_properties(
+                    glyph,
+                    14,
+                    target,
+                    &mut shared_cache,
+                    &mut scratch,
+                    &properties,
+                )
+                .unwrap();
+            let mut actual = format!("advance {advance} 0\n");
+            for (point, tag) in scratch.points().iter().zip(scratch.point_tags()) {
+                actual.push_str(&format!("point {} {} {tag}\n", point.x, point.y));
+            }
+            for end in scratch.contour_ends() {
+                actual.push_str(&format!("end {end}\n"));
+            }
+            let mut command = Command::new(sofel_conformance::paths::ft_dump_hb());
+            command.args(["--hint-slot", "14", "100", "auto", name]);
+            if let Some(script) = script {
+                command.arg(format!(
+                    "--hint-property=autofitter:default-script={script}"
+                ));
+            }
+            let reference = command.arg(&path).output().unwrap();
+            assert!(
+                reference.status.success(),
+                "{}",
+                String::from_utf8_lossy(&reference.stderr)
+            );
+            assert_eq!(
+                actual,
+                String::from_utf8(reference.stdout).unwrap(),
+                "script {script:?}, target {name}"
+            );
         }
-        for end in scratch.contour_ends() {
-            actual.push_str(&format!("end {end}\n"));
-        }
-        let mut command = Command::new(sofel_conformance::paths::ft_dump_hb());
-        command.args(["--hint-slot", "14", "100", "auto", "normal"]);
-        if let Some(script) = script {
-            command.arg(format!(
-                "--hint-property=autofitter:default-script={script}"
-            ));
-        }
-        let reference = command.arg(&path).output().unwrap();
-        assert!(
-            reference.status.success(),
-            "{}",
-            String::from_utf8_lossy(&reference.stderr)
-        );
-        assert_eq!(
-            actual,
-            String::from_utf8(reference.stdout).unwrap(),
-            "script {script:?}"
-        );
     }
     std::fs::remove_file(path).unwrap();
 }
