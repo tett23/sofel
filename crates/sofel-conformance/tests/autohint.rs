@@ -32,6 +32,11 @@ use sofel_outline::{
 };
 use sofel_raster::{FillRule, LcdMode, MonoOptions, Rasterizer, RenderOptions};
 
+#[path = "../../sofel-read/tests/support/build.rs"]
+mod build;
+#[path = "../../sofel-shape/tests/support/mod.rs"]
+mod shape_support;
+
 const TARGETS: [(&str, HintTarget); 5] = [
     ("normal", HintTarget::Normal),
     ("light", HintTarget::Light),
@@ -61,6 +66,167 @@ const CORPUS: &[(&str, Option<&str>)] = &[
 /// The sizes of the comparison: small sizes, where the hinter moves points
 /// the most, and a few larger ones.
 const PPEMS: &[u16] = &[6, 7, 8, 9, 10, 11, 12, 13, 14, 16, 18, 20, 24, 36];
+
+#[test]
+fn adr0086_a1_three_property_configs_slots_and_bitmaps_all_targets() {
+    let map: Vec<_> = (32..=126)
+        .map(|codepoint| (codepoint, u16::try_from(codepoint - 31).unwrap()))
+        .collect();
+    let source = u16::from(b'A') - 31;
+    let gsub = shape_support::layout(
+        &[(b"DFLT", vec![shape_support::lang(None, &[0])])],
+        &[(b"liga", vec![0])],
+        &[shape_support::lookup(
+            1,
+            0,
+            vec![shape_support::single_subst(&[(source, 100)])],
+        )],
+    );
+    let mut glyphs = vec![Vec::new(); 101];
+    glyphs[89] = build::simple_glyph(
+        &[&[
+            build::Pt::On(0, 0),
+            build::Pt::On(0, 380),
+            build::Pt::On(500, 380),
+            build::Pt::On(500, 0),
+        ]],
+        false,
+        &[],
+    );
+    glyphs[100] = build::simple_glyph(
+        &[&[
+            build::Pt::On(0, 0),
+            build::Pt::On(0, 700),
+            build::Pt::On(500, 700),
+            build::Pt::On(500, 0),
+        ]],
+        false,
+        &[],
+    );
+    let (glyf, loca) = build::glyf_loca(&glyphs, false);
+    let bytes = shape_support::font(
+        101,
+        &map,
+        &[500; 101],
+        vec![(b"GSUB", gsub), (b"glyf", glyf), (b"loca", loca)],
+    );
+    let path = std::env::temp_dir().join(format!(
+        "sofel-adr0086-gsub-bitmap-{}.ttf",
+        std::process::id()
+    ));
+    std::fs::write(&path, &bytes).unwrap();
+    let font = Font::new(&bytes, 0).unwrap();
+    let outlines = Outlines::new(font.default_instance());
+    let mut cache = sofel_cli::hint::gsub_cache(&outlines).unwrap();
+    let mut raster = Rasterizer::new();
+    let mut default_changed = false;
+    for script in [None, Some(9999), None] {
+        let properties = sofel_outline::HintProperties {
+            default_script: script,
+            ..Default::default()
+        };
+        let property = script.map(|_| "autofitter:default-script=9999");
+        for (name, target) in TARGETS {
+            let expected = reference(&path, None, (14, 14), name, property, true);
+            if script.is_some() {
+                let baseline = reference(&path, None, (14, 14), name, None, true);
+                default_changed |= expected[&(14, 100)] != baseline[&(14, 100)];
+            }
+            let mut scratch = Scratch::default();
+            let (info, advance) = outlines
+                .load_auto_hinted_with_properties(
+                    GlyphId(100),
+                    14,
+                    target,
+                    &mut cache,
+                    &mut scratch,
+                    &properties,
+                )
+                .unwrap();
+            let mut actual = vec![format!("advance {advance} 0")];
+            for (point, tag) in scratch.points().iter().zip(scratch.point_tags()) {
+                actual.push(format!("point {} {} {tag}", point.x, point.y));
+            }
+            actual.extend(
+                scratch
+                    .contour_ends()
+                    .iter()
+                    .map(|end| format!("end {end}")),
+            );
+            actual.extend(render(info, &scratch, 14, target, false, &mut raster));
+            assert_eq!(
+                actual,
+                expected[&(14, 100)],
+                "script {script:?}, target {name}"
+            );
+        }
+    }
+    assert!(
+        default_changed,
+        "default-script had no effect on the fixture"
+    );
+    for (name, glyph, ppem, property, properties) in [
+        (
+            "darkening",
+            89,
+            14,
+            "autofitter:no-stem-darkening=0",
+            sofel_outline::HintProperties {
+                autofitter: sofel_outline::PostScriptHintProperties {
+                    no_stem_darkening: false,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        ),
+        (
+            "xheight",
+            89,
+            6,
+            "autofitter:increase-x-height=10",
+            sofel_outline::HintProperties {
+                increase_x_height: 10,
+                ..Default::default()
+            },
+        ),
+    ] {
+        let mut changed = false;
+        for (target_name, target) in TARGETS {
+            let expected = reference(&path, None, (ppem, ppem), target_name, Some(property), true);
+            let baseline = reference(&path, None, (ppem, ppem), target_name, None, true);
+            changed |= expected[&(ppem, glyph)] != baseline[&(ppem, glyph)];
+            let mut scratch = Scratch::default();
+            let (info, advance) = outlines
+                .load_auto_hinted_with_properties(
+                    GlyphId(glyph),
+                    ppem,
+                    target,
+                    &mut cache,
+                    &mut scratch,
+                    &properties,
+                )
+                .unwrap();
+            let mut actual = vec![format!("advance {advance} 0")];
+            for (point, tag) in scratch.points().iter().zip(scratch.point_tags()) {
+                actual.push(format!("point {} {} {tag}", point.x, point.y));
+            }
+            actual.extend(
+                scratch
+                    .contour_ends()
+                    .iter()
+                    .map(|end| format!("end {end}")),
+            );
+            actual.extend(render(info, &scratch, ppem, target, false, &mut raster));
+            assert_eq!(
+                actual,
+                expected[&(ppem, glyph)],
+                "{name}, target {target_name}"
+            );
+        }
+        assert!(changed, "{name} had no effect on the fixture");
+    }
+    std::fs::remove_file(path).unwrap();
+}
 
 fn ppems() -> Vec<u16> {
     std::env::var("SOFEL_AUTOHINT_PPEMS")
