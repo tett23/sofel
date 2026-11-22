@@ -741,13 +741,29 @@ impl<'data, 'loc, 'source> Outlines<'data, 'loc, 'source> {
             .validate()
             .map_err(|_| OutlineError::InvalidHintProperties)?;
         let fallback_style = match properties.fallback_script {
-            Some(script) => Some(
-                AutoHintCache::default_style_for_script(script)
-                    .ok_or(OutlineError::InvalidHintProperties)?,
-            ),
-            None => None,
+            Some(script) => AutoHintCache::default_style_for_script(script)
+                .ok_or(OutlineError::InvalidHintProperties)?,
+            None => 86,
         };
-        if fallback_style.is_some_and(|style| style != cache.fallback_style()) {
+        let default_style = properties.default_script.map_or(57, |script| {
+            AutoHintCache::default_style_for_script(script).unwrap_or(u16::MAX)
+        });
+        if cache.has_shaping()
+            && (fallback_style != cache.fallback_style() || default_style != cache.default_style())
+        {
+            let mut configured = cache
+                .with_script_styles(fallback_style, default_style)
+                .ok_or(OutlineError::InvalidHintProperties)?;
+            autofit::load(
+                self,
+                glyph,
+                ppem,
+                target,
+                &mut configured,
+                scratch,
+                properties,
+            )
+        } else if fallback_style != cache.fallback_style() {
             let mut configured = AutoHintCache::new_with_properties(self, properties)
                 .map_err(|_| OutlineError::InvalidHintProperties)?;
             autofit::load(

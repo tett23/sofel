@@ -156,6 +156,8 @@ fn adr0085_i2_shaped_blue_zone_slot_matches_harfbuzz_reference() {
     );
     let data = sofel_outline::AutoHintShapingData {
         glyph_styles,
+        default_style: 57,
+        style_maps: Vec::new(),
         reverse,
         clusters: clusters
             .into_iter()

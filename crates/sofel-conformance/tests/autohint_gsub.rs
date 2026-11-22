@@ -1,6 +1,8 @@
 //! Synthetic GSUB feature coverage for root ADR 0085 I2.
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
+#[path = "../../sofel-read/tests/support/build.rs"]
+mod build;
 #[path = "../../sofel-shape/tests/support/mod.rs"]
 mod support;
 
@@ -27,38 +29,55 @@ fn adr0086_i3_gsub_fallback_load_keeps_gsub_style() {
     let cmap = AutoHintCache::new_with_properties(&outlines, &properties).unwrap();
     let glyph = sofel_font::read::GlyphId(1856);
     assert_ne!(cache.glyph_style(glyph), cmap.glyph_style(glyph));
-    let mut scratch = Scratch::default();
-    let (_, advance) = outlines
-        .load_auto_hinted_with_properties(
-            glyph,
-            14,
-            HintTarget::Normal,
-            &mut cache,
-            &mut scratch,
-            &properties,
-        )
+    let alternate = (0..60)
+        .find(|&script| {
+            AutoHintCache::default_style_for_script(script).is_some_and(|style| {
+                style != 86 && style != cache.glyph_style(glyph).unwrap() & 0x1fff
+            })
+        })
         .unwrap();
-    let mut actual = format!("advance {advance} 0\n");
-    for (point, tag) in scratch.points().iter().zip(scratch.point_tags()) {
-        actual.push_str(&format!("point {} {} {tag}\n", point.x, point.y));
+    for script in [cjk_script, alternate, cjk_script] {
+        let requested = HintProperties {
+            fallback_script: Some(script),
+            ..properties
+        };
+        let mut scratch = Scratch::default();
+        let (_, advance) = outlines
+            .load_auto_hinted_with_properties(
+                glyph,
+                14,
+                HintTarget::Normal,
+                &mut cache,
+                &mut scratch,
+                &requested,
+            )
+            .unwrap();
+        let mut actual = format!("advance {advance} 0\n");
+        for (point, tag) in scratch.points().iter().zip(scratch.point_tags()) {
+            actual.push_str(&format!("point {} {} {tag}\n", point.x, point.y));
+        }
+        for end in scratch.contour_ends() {
+            actual.push_str(&format!("end {end}\n"));
+        }
+        let reference = Command::new(sofel_conformance::paths::ft_dump_hb())
+            .args(["--hint-slot", "14", "1856", "auto", "normal"])
+            .arg(format!(
+                "--hint-property=autofitter:fallback-script={script}"
+            ))
+            .arg(&path)
+            .output()
+            .unwrap();
+        assert!(
+            reference.status.success(),
+            "{}",
+            String::from_utf8_lossy(&reference.stderr)
+        );
+        assert_eq!(
+            actual,
+            String::from_utf8(reference.stdout).unwrap(),
+            "script {script}"
+        );
     }
-    for end in scratch.contour_ends() {
-        actual.push_str(&format!("end {end}\n"));
-    }
-    let reference = Command::new(sofel_conformance::paths::ft_dump_hb())
-        .args(["--hint-slot", "14", "1856", "auto", "normal"])
-        .arg(format!(
-            "--hint-property=autofitter:fallback-script={cjk_script}"
-        ))
-        .arg(&path)
-        .output()
-        .unwrap();
-    assert!(
-        reference.status.success(),
-        "{}",
-        String::from_utf8_lossy(&reference.stderr)
-    );
-    assert_eq!(actual, String::from_utf8(reference.stdout).unwrap());
 }
 
 #[test]
@@ -76,15 +95,23 @@ fn adr0086_i2_gsub_default_script_matches_harfbuzz_reference() {
             vec![support::single_subst(&[(source, 100)])],
         )],
     );
+    let mut glyphs = vec![Vec::new(); 101];
+    glyphs[100] = build::simple_glyph(
+        &[&[
+            build::Pt::On(0, 0),
+            build::Pt::On(0, 700),
+            build::Pt::On(500, 700),
+            build::Pt::On(500, 0),
+        ]],
+        false,
+        &[],
+    );
+    let (glyf, loca) = build::glyf_loca(&glyphs, false);
     let bytes = support::font(
         101,
         &map,
         &[500; 101],
-        vec![
-            (b"GSUB", gsub),
-            (b"glyf", Vec::new()),
-            (b"loca", vec![0; 204]),
-        ],
+        vec![(b"GSUB", gsub), (b"glyf", glyf), (b"loca", loca)],
     );
     let path = std::env::temp_dir().join(format!(
         "sofel-adr0086-default-script-{}.ttf",
@@ -94,6 +121,8 @@ fn adr0086_i2_gsub_default_script_matches_harfbuzz_reference() {
     let font = Font::new(&bytes, 0).unwrap();
     let outlines = Outlines::new(font.default_instance());
     let mut observed = Vec::new();
+    let mut shared_cache =
+        sofel_cli::hint::gsub_cache_with_properties(&outlines, &HintProperties::default()).unwrap();
     for script in [None, Some(9999)] {
         let properties = HintProperties {
             default_script: script,
@@ -131,6 +160,49 @@ fn adr0086_i2_gsub_default_script_matches_harfbuzz_reference() {
         observed.push(expected[100]);
     }
     assert_ne!(observed[0], observed[1]);
+    for script in [None, Some(9999), None] {
+        let properties = HintProperties {
+            default_script: script,
+            ..HintProperties::default()
+        };
+        let mut scratch = Scratch::default();
+        let glyph = sofel_font::read::GlyphId(100);
+        let (_, advance) = outlines
+            .load_auto_hinted_with_properties(
+                glyph,
+                14,
+                HintTarget::Normal,
+                &mut shared_cache,
+                &mut scratch,
+                &properties,
+            )
+            .unwrap();
+        let mut actual = format!("advance {advance} 0\n");
+        for (point, tag) in scratch.points().iter().zip(scratch.point_tags()) {
+            actual.push_str(&format!("point {} {} {tag}\n", point.x, point.y));
+        }
+        for end in scratch.contour_ends() {
+            actual.push_str(&format!("end {end}\n"));
+        }
+        let mut command = Command::new(sofel_conformance::paths::ft_dump_hb());
+        command.args(["--hint-slot", "14", "100", "auto", "normal"]);
+        if let Some(script) = script {
+            command.arg(format!(
+                "--hint-property=autofitter:default-script={script}"
+            ));
+        }
+        let reference = command.arg(&path).output().unwrap();
+        assert!(
+            reference.status.success(),
+            "{}",
+            String::from_utf8_lossy(&reference.stderr)
+        );
+        assert_eq!(
+            actual,
+            String::from_utf8(reference.stdout).unwrap(),
+            "script {script:?}"
+        );
+    }
     std::fs::remove_file(path).unwrap();
 }
 

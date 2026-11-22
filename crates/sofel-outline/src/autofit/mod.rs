@@ -134,6 +134,10 @@ pub struct AutoHintShapedCluster {
 pub struct AutoHintShapingData {
     /// Style words, one per glyph, as FreeType's HarfBuzz-backed build assigns.
     pub glyph_styles: Vec<u16>,
+    /// Default style selected when `glyph_styles` was computed.
+    pub default_style: u16,
+    /// Coverage for every default style; unassigned glyphs retain the 0x1fff marker.
+    pub style_maps: Vec<(u16, Vec<u16>)>,
     /// Shaped standard-character, blue-zone, and digit clusters.
     pub clusters: Vec<AutoHintShapedCluster>,
     /// Per-style inverse GSUB entries for the accent adjustment database.
@@ -192,6 +196,7 @@ enum StyleMetrics {
 pub struct AutoHintCache {
     glyph_styles: Vec<u16>,
     fallback_style: u16,
+    default_style: u16,
     metrics: Vec<Option<StyleMetrics>>,
     italic: bool,
     fixed_width: bool,
@@ -269,6 +274,7 @@ impl AutoHintCache {
         AutoHintCache {
             glyph_styles: compute_style_coverage(&face, STYLE_FALLBACK),
             fallback_style: STYLE_FALLBACK,
+            default_style: 57,
             metrics: alloc::vec![None; STYLES.len()],
             italic,
             fixed_width,
@@ -303,12 +309,52 @@ impl AutoHintCache {
     /// Installs shaper results for the HarfBuzz-backed auto-hinter configuration.
     /// Returns `None` when the supplied style array has the wrong length.
     pub fn with_shaping_data(mut self, data: AutoHintShapingData) -> Option<Self> {
-        if data.glyph_styles.len() != self.glyph_styles.len() {
+        if data.glyph_styles.len() != self.glyph_styles.len()
+            || data
+                .style_maps
+                .iter()
+                .any(|(_, map)| map.len() != self.glyph_styles.len())
+        {
             return None;
         }
         self.glyph_styles.clone_from(&data.glyph_styles);
+        self.default_style = data.default_style;
         self.shaping = Some(Arc::new(data));
         Some(self)
+    }
+
+    /// Copies the cache with one selected GSUB coverage and fallback style.
+    pub(crate) fn with_script_styles(&self, fallback: u16, default: u16) -> Option<Self> {
+        let raw = self
+            .shaping
+            .as_ref()?
+            .style_maps
+            .iter()
+            .find(|(style, _)| *style == default)?
+            .1
+            .as_slice();
+        let mut configured = self.clone();
+        configured.glyph_styles = raw
+            .iter()
+            .map(|&word| {
+                if word & 0x1fff == 0x1fff {
+                    (word & !0x1fff) | fallback
+                } else {
+                    word
+                }
+            })
+            .collect();
+        configured.fallback_style = fallback;
+        configured.default_style = default;
+        Some(configured)
+    }
+
+    pub(crate) fn default_style(&self) -> u16 {
+        self.default_style
+    }
+
+    pub(crate) fn has_shaping(&self) -> bool {
+        self.shaping.is_some()
     }
 
     /// The raw style word of `glyph` as FreeType's `glyph-to-script-map`

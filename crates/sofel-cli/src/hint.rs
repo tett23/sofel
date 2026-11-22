@@ -138,8 +138,22 @@ pub fn gsub_cache_with_properties(
         &requests,
         &AutoHintCache::adjustment_codepoints(),
     );
+    let style_maps = requests
+        .iter()
+        .filter(|request| request.feature.is_none())
+        .map(|request| request.index)
+        .chain(core::iter::once(u16::MAX))
+        .map(|style| {
+            (
+                style,
+                sofel_shape::auto_hint_gsub_styles(outlines.font(), &requests, 0x1fff, style),
+            )
+        })
+        .collect();
     let data = AutoHintShapingData {
         glyph_styles,
+        default_style: default,
+        style_maps,
         reverse,
         clusters: clusters
             .into_iter()
