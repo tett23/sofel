@@ -7,7 +7,7 @@ mod triangle;
 use sofel_conformance::paths;
 use sofel_font::{CidFace, Type1Face, Type1Source};
 use sofel_geom::{Command, Fixed, FnPen, div_fix};
-use sofel_outline::{HintTarget, OutlineError, Scale, draw_cid_native, draw_type1_native};
+use sofel_outline::{HintTarget, Scale, draw_cid_native, draw_type1_native};
 
 fn cid_sample(program: &[u8]) -> Vec<u8> {
     let mut source = b"%!PS-Adobe-3.0 Resource-CIDFont\n\
@@ -25,6 +25,18 @@ end put\n%ADOEndFontDict\ndef\n"
     source.extend_from_slice(&[0, 0, 6, 0]);
     source.extend_from_slice(&end.to_be_bytes());
     source.extend_from_slice(program);
+    source
+}
+
+fn cid_sample_with_blue_values(program: &[u8]) -> Vec<u8> {
+    let mut source = cid_sample(program);
+    let old = b"/Private 1 dict begin /lenIV -1 def end";
+    let new = b"/Private 2 dict begin /lenIV -1 def /BlueValues [0 40] def end";
+    let at = source
+        .windows(old.len())
+        .position(|window| window == old)
+        .unwrap();
+    source.splice(at..at.saturating_add(old.len()), new.iter().copied());
     source
 }
 
@@ -90,27 +102,622 @@ fn adr0064_i1_native_cid_without_stems_matches_freetype() {
 }
 
 #[test]
-fn adr0064_i1_native_cid_stems_are_unsupported() {
+fn adr0064_i1_native_cid_duplicate_stems_match_freetype() {
     let bytes = cid_sample(&[
-        139, 248, 136, 13, 239, 189, 1, 239, 239, 21, 239, 139, 5, 139, 239, 5, 39, 39, 5, 9, 14,
+        139, 248, 136, 13, 239, 189, 1, 239, 189, 1, 239, 239, 21, 239, 139, 5, 139, 239, 5, 39,
+        39, 5, 9, 14,
     ]);
+    let path = std::env::temp_dir().join(format!(
+        "sofel-adr0064-cid-duplicate-stems-{}.cid",
+        std::process::id()
+    ));
+    std::fs::write(&path, &bytes).unwrap();
     let face = CidFace::parse(&bytes, 1024).unwrap();
     let factor = Fixed(div_fix(16 * 64, i32::from(face.units_per_em())));
     let mut commands = Vec::new();
-    assert_eq!(
-        draw_cid_native(
+    let (_, advance) = draw_cid_native(
+        &face,
+        0,
+        Scale::Scaled {
+            x: factor,
+            y: factor,
+        },
+        HintTarget::Mono,
+        &mut FnPen(|c| commands.push(c)),
+    )
+    .unwrap();
+    let mut points = Vec::new();
+    for command in commands {
+        match command {
+            Command::MoveTo(point) | Command::LineTo(point) => points.push(point),
+            Command::Close => {
+                if points.last() == points.first() {
+                    points.pop();
+                }
+            }
+            other => assert_eq!(other, Command::Close),
+        }
+    }
+    let mut actual = format!("advance {advance} 0\n");
+    for point in &points {
+        actual.push_str(&format!("point {} {} 1\n", point.x, point.y));
+    }
+    actual.push_str(&format!("end {}\n", points.len() - 1));
+    let reference = std::process::Command::new(paths::ft_dump())
+        .args(["--hint-slot", "16", "0", "native", "mono"])
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert!(reference.status.success());
+    assert_eq!(actual, String::from_utf8(reference.stdout).unwrap());
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn adr0064_i1_native_cid_vertical_stem_matches_freetype() {
+    let bytes = cid_sample(&[
+        139, 248, 136, 13, 239, 189, 3, 239, 239, 21, 239, 139, 5, 139, 239, 5, 39, 39, 5, 9, 14,
+    ]);
+    let path = std::env::temp_dir().join(format!(
+        "sofel-adr0064-cid-vstem-{}.cid",
+        std::process::id()
+    ));
+    std::fs::write(&path, &bytes).unwrap();
+    let face = CidFace::parse(&bytes, 1024).unwrap();
+    let factor = Fixed(div_fix(16 * 64, i32::from(face.units_per_em())));
+    let mut commands = Vec::new();
+    let (_, advance) = draw_cid_native(
+        &face,
+        0,
+        Scale::Scaled {
+            x: factor,
+            y: factor,
+        },
+        HintTarget::Mono,
+        &mut FnPen(|c| commands.push(c)),
+    )
+    .unwrap();
+    let mut points = Vec::new();
+    for command in commands {
+        match command {
+            Command::MoveTo(point) | Command::LineTo(point) => points.push(point),
+            Command::Close => {
+                if points.last() == points.first() {
+                    points.pop();
+                }
+            }
+            other => assert_eq!(other, Command::Close),
+        }
+    }
+    let mut actual = format!("advance {advance} 0\n");
+    for point in &points {
+        actual.push_str(&format!("point {} {} 1\n", point.x, point.y));
+    }
+    actual.push_str(&format!("end {}\n", points.len() - 1));
+    let reference = std::process::Command::new(paths::ft_dump())
+        .args(["--hint-slot", "16", "0", "native", "mono"])
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert!(reference.status.success());
+    assert_eq!(actual, String::from_utf8(reference.stdout).unwrap());
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn adr0064_i1_native_cid_two_horizontal_stems_match_freetype() {
+    let bytes = cid_sample(&[
+        139, 248, 136, 13, 239, 189, 1, 247, 92, 189, 1, 239, 239, 21, 239, 139, 5, 139, 239, 5,
+        39, 39, 5, 9, 14,
+    ]);
+    let path = std::env::temp_dir().join(format!(
+        "sofel-adr0064-cid-two-hstems-{}.cid",
+        std::process::id()
+    ));
+    std::fs::write(&path, &bytes).unwrap();
+    let face = CidFace::parse(&bytes, 1024).unwrap();
+    let factor = Fixed(div_fix(16 * 64, i32::from(face.units_per_em())));
+    let mut commands = Vec::new();
+    let (_, advance) = draw_cid_native(
+        &face,
+        0,
+        Scale::Scaled {
+            x: factor,
+            y: factor,
+        },
+        HintTarget::Mono,
+        &mut FnPen(|c| commands.push(c)),
+    )
+    .unwrap();
+    let mut points = Vec::new();
+    for command in commands {
+        match command {
+            Command::MoveTo(point) | Command::LineTo(point) => points.push(point),
+            Command::Close => {
+                if points.last() == points.first() {
+                    points.pop();
+                }
+            }
+            other => assert_eq!(other, Command::Close),
+        }
+    }
+    let mut actual = format!("advance {advance} 0\n");
+    for point in &points {
+        actual.push_str(&format!("point {} {} 1\n", point.x, point.y));
+    }
+    actual.push_str(&format!("end {}\n", points.len() - 1));
+    let reference = std::process::Command::new(paths::ft_dump())
+        .args(["--hint-slot", "16", "0", "native", "mono"])
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert!(reference.status.success());
+    assert_eq!(actual, String::from_utf8(reference.stdout).unwrap());
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn adr0064_i1_native_cid_multiple_pairs_in_one_hstem_match_freetype() {
+    let bytes = cid_sample(&[
+        139, 248, 136, 13, 239, 189, 239, 189, 1, 239, 239, 21, 239, 139, 5, 139, 239, 5, 39, 39,
+        5, 9, 14,
+    ]);
+    let path = std::env::temp_dir().join(format!(
+        "sofel-adr0064-cid-paired-hstems-{}.cid",
+        std::process::id()
+    ));
+    std::fs::write(&path, &bytes).unwrap();
+    let face = CidFace::parse(&bytes, 1024).unwrap();
+    let factor = Fixed(div_fix(16 * 64, i32::from(face.units_per_em())));
+    let mut commands = Vec::new();
+    let loaded = draw_cid_native(
+        &face,
+        0,
+        Scale::Scaled {
+            x: factor,
+            y: factor,
+        },
+        HintTarget::Mono,
+        &mut FnPen(|c| commands.push(c)),
+    );
+    let reference = std::process::Command::new(paths::ft_dump())
+        .args(["--hint-slot", "16", "0", "native", "mono"])
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert!(reference.status.success());
+    let (_, advance) = loaded.unwrap();
+    let mut points = Vec::new();
+    for command in commands {
+        match command {
+            Command::MoveTo(point) | Command::LineTo(point) => points.push(point),
+            Command::Close => {
+                if points.last() == points.first() {
+                    points.pop();
+                }
+            }
+            other => assert_eq!(other, Command::Close),
+        }
+    }
+    let mut actual = format!("advance {advance} 0\n");
+    for point in &points {
+        actual.push_str(&format!("point {} {} 1\n", point.x, point.y));
+    }
+    actual.push_str(&format!("end {}\n", points.len() - 1));
+    assert_eq!(actual, String::from_utf8(reference.stdout).unwrap());
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn adr0064_i1_native_cid_late_hstem_without_new_contour_matches_freetype() {
+    let bytes = cid_sample(&[
+        139, 248, 136, 13, 239, 239, 21, 239, 139, 5, 239, 189, 1, 139, 239, 5, 39, 139, 5, 9, 14,
+    ]);
+    let path = std::env::temp_dir().join(format!(
+        "sofel-adr0064-cid-late-hstem-{}.cid",
+        std::process::id()
+    ));
+    std::fs::write(&path, &bytes).unwrap();
+    let face = CidFace::parse(&bytes, 1024).unwrap();
+    let factor = Fixed(div_fix(16 * 64, i32::from(face.units_per_em())));
+    let mut commands = Vec::new();
+    let loaded = draw_cid_native(
+        &face,
+        0,
+        Scale::Scaled {
+            x: factor,
+            y: factor,
+        },
+        HintTarget::Mono,
+        &mut FnPen(|c| commands.push(c)),
+    );
+    let reference = std::process::Command::new(paths::ft_dump())
+        .args(["--hint-slot", "16", "0", "native", "mono"])
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert!(reference.status.success());
+    let (_, advance) = loaded.unwrap();
+    let mut points = Vec::new();
+    for command in commands {
+        match command {
+            Command::MoveTo(point) | Command::LineTo(point) => points.push(point),
+            Command::Close => {
+                if points.last() == points.first() {
+                    points.pop();
+                }
+            }
+            other => assert_eq!(other, Command::Close),
+        }
+    }
+    let mut actual = format!("advance {advance} 0\n");
+    for point in &points {
+        actual.push_str(&format!("point {} {} 1\n", point.x, point.y));
+    }
+    actual.push_str(&format!("end {}\n", points.len() - 1));
+    assert_eq!(actual, String::from_utf8(reference.stdout).unwrap());
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn adr0064_i1_native_cid_late_hstem_before_next_contour_matches_freetype() {
+    let bytes = cid_sample(&[
+        139, 248, 136, 13, 239, 239, 21, 239, 139, 5, 139, 239, 5, 39, 139, 5, 9, 247, 192, 189, 1,
+        139, 239, 21, 239, 139, 5, 139, 239, 5, 39, 139, 5, 9, 14,
+    ]);
+    let path = std::env::temp_dir().join(format!(
+        "sofel-adr0064-cid-contour-hstem-{}.cid",
+        std::process::id()
+    ));
+    std::fs::write(&path, &bytes).unwrap();
+    let face = CidFace::parse(&bytes, 1024).unwrap();
+    let factor = Fixed(div_fix(16 * 64, i32::from(face.units_per_em())));
+    let mut commands = Vec::new();
+    let loaded = draw_cid_native(
+        &face,
+        0,
+        Scale::Scaled {
+            x: factor,
+            y: factor,
+        },
+        HintTarget::Mono,
+        &mut FnPen(|c| commands.push(c)),
+    );
+    let reference = std::process::Command::new(paths::ft_dump())
+        .args(["--hint-slot", "16", "0", "native", "mono"])
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert!(reference.status.success());
+    let (_, advance) = loaded.unwrap();
+    let mut actual = format!("advance {advance} 0\n");
+    let (mut contour, mut ends, mut count) = (Vec::new(), Vec::new(), 0usize);
+    for command in commands {
+        match command {
+            Command::MoveTo(point) | Command::LineTo(point) => contour.push(point),
+            Command::Close => {
+                if contour.last() == contour.first() {
+                    contour.pop();
+                }
+                for point in &contour {
+                    actual.push_str(&format!("point {} {} 1\n", point.x, point.y));
+                }
+                count += contour.len();
+                ends.push(count - 1);
+                contour.clear();
+            }
+            other => assert_eq!(other, Command::Close),
+        }
+    }
+    for end in ends {
+        actual.push_str(&format!("end {end}\n"));
+    }
+    assert_eq!(actual, String::from_utf8(reference.stdout).unwrap());
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn adr0064_i1_native_cid_blue_values_capture_stem() {
+    let program = &[
+        139, 248, 136, 13, 169, 149, 1, 139, 169, 21, 239, 139, 5, 139, 239, 5, 39, 139, 5, 9, 14,
+    ];
+    let bytes = cid_sample_with_blue_values(program);
+    let path =
+        std::env::temp_dir().join(format!("sofel-adr0064-cid-blue-{}.cid", std::process::id()));
+    std::fs::write(&path, &bytes).unwrap();
+    let face = CidFace::parse(&bytes, 1024).unwrap();
+    let factor = Fixed(div_fix(16 * 64, i32::from(face.units_per_em())));
+    let mut commands = Vec::new();
+    let (_, advance) = draw_cid_native(
+        &face,
+        0,
+        Scale::Scaled {
+            x: factor,
+            y: factor,
+        },
+        HintTarget::Mono,
+        &mut FnPen(|command| commands.push(command)),
+    )
+    .unwrap();
+    let mut points = Vec::new();
+    for command in commands {
+        match command {
+            Command::MoveTo(point) | Command::LineTo(point) => points.push(point),
+            Command::Close => {
+                if points.last() == points.first() {
+                    points.pop();
+                }
+            }
+            other => assert_eq!(other, Command::Close),
+        }
+    }
+    let mut actual = format!("advance {advance} 0\n");
+    for point in &points {
+        actual.push_str(&format!("point {} {} 1\n", point.x, point.y));
+    }
+    actual.push_str(&format!("end {}\n", points.len() - 1));
+    let reference = std::process::Command::new(paths::ft_dump())
+        .args(["--hint-slot", "16", "0", "native", "mono"])
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert!(reference.status.success());
+    let plain_path = path.with_file_name(format!(
+        "sofel-adr0064-cid-no-blue-{}.cid",
+        std::process::id()
+    ));
+    std::fs::write(&plain_path, cid_sample(program)).unwrap();
+    let without_blue = std::process::Command::new(paths::ft_dump())
+        .args(["--hint-slot", "16", "0", "native", "mono"])
+        .arg(&plain_path)
+        .output()
+        .unwrap();
+    assert!(without_blue.status.success());
+    assert_ne!(reference.stdout, without_blue.stdout);
+    assert_eq!(actual, String::from_utf8(reference.stdout).unwrap());
+    std::fs::remove_file(path).unwrap();
+    std::fs::remove_file(plain_path).unwrap();
+}
+
+#[test]
+fn adr0064_i1_native_cid_hstem3_matches_freetype() {
+    let bytes = cid_sample(&[
+        139, 248, 136, 13, 239, 189, 247, 92, 189, 247, 192, 189, 12, 2, 239, 239, 21, 239, 139, 5,
+        139, 239, 5, 39, 139, 5, 9, 14,
+    ]);
+    let path = std::env::temp_dir().join(format!(
+        "sofel-adr0064-cid-hstem3-{}.cid",
+        std::process::id()
+    ));
+    std::fs::write(&path, &bytes).unwrap();
+    let face = CidFace::parse(&bytes, 1024).unwrap();
+    let factor = Fixed(div_fix(16 * 64, i32::from(face.units_per_em())));
+    let mut commands = Vec::new();
+    let (_, advance) = draw_cid_native(
+        &face,
+        0,
+        Scale::Scaled {
+            x: factor,
+            y: factor,
+        },
+        HintTarget::Mono,
+        &mut FnPen(|command| commands.push(command)),
+    )
+    .unwrap();
+    let mut points = Vec::new();
+    for command in commands {
+        match command {
+            Command::MoveTo(point) | Command::LineTo(point) => points.push(point),
+            Command::Close => {
+                if points.last() == points.first() {
+                    points.pop();
+                }
+            }
+            other => assert_eq!(other, Command::Close),
+        }
+    }
+    let mut actual = format!("advance {advance} 0\n");
+    for point in &points {
+        actual.push_str(&format!("point {} {} 1\n", point.x, point.y));
+    }
+    actual.push_str(&format!("end {}\n", points.len() - 1));
+    let reference = std::process::Command::new(paths::ft_dump())
+        .args(["--hint-slot", "16", "0", "native", "mono"])
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert!(reference.status.success());
+    assert_eq!(actual, String::from_utf8(reference.stdout).unwrap());
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn adr0064_i1_native_cid_vstem3_matches_freetype() {
+    let bytes = cid_sample(&[
+        139, 248, 136, 13, 239, 189, 247, 92, 189, 247, 192, 189, 12, 1, 239, 239, 21, 239, 139, 5,
+        139, 239, 5, 39, 139, 5, 9, 14,
+    ]);
+    let path = std::env::temp_dir().join(format!(
+        "sofel-adr0064-cid-vstem3-{}.cid",
+        std::process::id()
+    ));
+    std::fs::write(&path, &bytes).unwrap();
+    let reference = std::process::Command::new(paths::ft_dump())
+        .args(["--hint-slot", "16", "0", "native", "mono"])
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert!(
+        reference.status.success(),
+        "{}",
+        String::from_utf8_lossy(&reference.stderr)
+    );
+    let face = CidFace::parse(&bytes, 1024).unwrap();
+    let factor = Fixed(div_fix(16 * 64, i32::from(face.units_per_em())));
+    let mut commands = Vec::new();
+    let (_, advance) = draw_cid_native(
+        &face,
+        0,
+        Scale::Scaled {
+            x: factor,
+            y: factor,
+        },
+        HintTarget::Mono,
+        &mut FnPen(|command| commands.push(command)),
+    )
+    .unwrap();
+    let mut points = Vec::new();
+    for command in commands {
+        match command {
+            Command::MoveTo(point) | Command::LineTo(point) => points.push(point),
+            Command::Close => {
+                if points.last() == points.first() {
+                    points.pop();
+                }
+            }
+            other => assert_eq!(other, Command::Close),
+        }
+    }
+    let mut actual = format!("advance {advance} 0\n");
+    for point in &points {
+        actual.push_str(&format!("point {} {} 1\n", point.x, point.y));
+    }
+    actual.push_str(&format!("end {}\n", points.len() - 1));
+    assert_eq!(actual, String::from_utf8(reference.stdout).unwrap());
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn adr0064_i1_native_cid_other_subr3_replaces_hints() {
+    let bytes = cid_sample(&[
+        139, 248, 136, 13, 239, 189, 1, 239, 239, 21, 239, 139, 5, 139, 140, 142, 12, 16, 12, 17,
+        12, 18, 247, 92, 189, 1, 139, 239, 5, 39, 139, 5, 9, 14,
+    ]);
+    let path = std::env::temp_dir().join(format!(
+        "sofel-adr0064-cid-replacement-{}.cid",
+        std::process::id()
+    ));
+    std::fs::write(&path, &bytes).unwrap();
+    let face = CidFace::parse(&bytes, 1024).unwrap();
+    for ppem in [8, 16, 32] {
+        for (name, target) in [
+            ("normal", HintTarget::Normal),
+            ("light", HintTarget::Light),
+            ("mono", HintTarget::Mono),
+            ("lcd", HintTarget::Lcd),
+            ("lcd-v", HintTarget::VerticalLcd),
+        ] {
+            let reference = std::process::Command::new(paths::ft_dump())
+                .args(["--hint-slot", &ppem.to_string(), "0", "native", name])
+                .arg(&path)
+                .output()
+                .unwrap();
+            assert!(
+                reference.status.success(),
+                "{}",
+                String::from_utf8_lossy(&reference.stderr)
+            );
+            let factor = Fixed(div_fix(ppem * 64, i32::from(face.units_per_em())));
+            let mut commands = Vec::new();
+            let (_, advance) = draw_cid_native(
+                &face,
+                0,
+                Scale::Scaled {
+                    x: factor,
+                    y: factor,
+                },
+                target,
+                &mut FnPen(|command| commands.push(command)),
+            )
+            .unwrap();
+            let mut points = Vec::new();
+            for command in commands {
+                match command {
+                    Command::MoveTo(point) | Command::LineTo(point) => points.push(point),
+                    Command::Close => {
+                        if points.last() == points.first() {
+                            points.pop();
+                        }
+                    }
+                    other => assert_eq!(other, Command::Close),
+                }
+            }
+            let mut actual = format!("advance {advance} 0\n");
+            for point in &points {
+                actual.push_str(&format!("point {} {} 1\n", point.x, point.y));
+            }
+            actual.push_str(&format!("end {}\n", points.len() - 1));
+            assert_eq!(
+                actual,
+                String::from_utf8(reference.stdout).unwrap(),
+                "{name} {ppem}"
+            );
+        }
+    }
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn adr0064_i1_native_cid_stems_match_freetype_all_targets() {
+    let bytes = cid_sample(&[
+        139, 248, 136, 13, 239, 189, 1, 239, 239, 21, 239, 139, 5, 139, 239, 5, 39, 39, 5, 9, 14,
+    ]);
+    let path = std::env::temp_dir().join(format!(
+        "sofel-adr0064-cid-stems-{}.cid",
+        std::process::id()
+    ));
+    std::fs::write(&path, &bytes).unwrap();
+    let face = CidFace::parse(&bytes, 1024).unwrap();
+    for (name, target) in [
+        ("normal", HintTarget::Normal),
+        ("light", HintTarget::Light),
+        ("mono", HintTarget::Mono),
+        ("lcd", HintTarget::Lcd),
+        ("lcd-v", HintTarget::VerticalLcd),
+    ] {
+        let factor = Fixed(div_fix(16 * 64, i32::from(face.units_per_em())));
+        let mut commands = Vec::new();
+        let (_, advance) = draw_cid_native(
             &face,
             0,
             Scale::Scaled {
                 x: factor,
-                y: factor
+                y: factor,
             },
-            HintTarget::Mono,
+            target,
             &mut FnPen(|c| commands.push(c)),
-        ),
-        Err(OutlineError::UnsupportedFormat),
-    );
-    assert!(commands.is_empty());
+        )
+        .unwrap();
+        let mut points = Vec::new();
+        for command in commands {
+            match command {
+                Command::MoveTo(point) | Command::LineTo(point) => points.push(point),
+                Command::Close => {
+                    if points.last() == points.first() {
+                        points.pop();
+                    }
+                }
+                other => assert_eq!(other, Command::Close),
+            }
+        }
+        let mut actual = format!("advance {advance} 0\n");
+        for point in &points {
+            actual.push_str(&format!("point {} {} 1\n", point.x, point.y));
+        }
+        actual.push_str(&format!("end {}\n", points.len() - 1));
+        let reference = std::process::Command::new(paths::ft_dump())
+            .args(["--hint-slot", "16", "0", "native", name])
+            .arg(&path)
+            .output()
+            .unwrap();
+        assert!(reference.status.success());
+        assert_eq!(
+            actual,
+            String::from_utf8(reference.stdout).unwrap(),
+            "{name}"
+        );
+    }
+    std::fs::remove_file(path).unwrap();
 }
 
 #[test]
@@ -308,28 +915,824 @@ fn adr0064_i1_native_type1_without_stems_matches_freetype() {
 }
 
 #[test]
-fn adr0064_i1_native_type1_stems_are_unsupported() {
+fn adr0064_i1_native_type1_hstem3_matches_freetype() {
     let (pfa, _) = triangle::with_glyph_program(&[
-        139, 248, 136, 13, 239, 189, 1, 239, 239, 21, 239, 139, 5, 139, 239, 5, 39, 39, 5, 9, 14,
+        139, 248, 136, 13, 239, 189, 247, 92, 189, 247, 192, 189, 12, 2, 239, 239, 21, 239, 139, 5,
+        139, 239, 5, 39, 139, 5, 9, 14,
     ]);
+    let path = std::env::temp_dir().join(format!(
+        "sofel-adr0064-type1-hstem3-{}.pfa",
+        std::process::id()
+    ));
+    std::fs::write(&path, &pfa).unwrap();
     let source = Type1Source::parse_pfa(&pfa, 4096).unwrap();
     let face = Type1Face::new(&source).unwrap();
     let factor = Fixed(div_fix(16 * 64, 1000));
     let mut commands = Vec::new();
-    assert_eq!(
-        draw_type1_native(
+    let (_, advance) = draw_type1_native(
+        &face,
+        1,
+        Scale::Scaled {
+            x: factor,
+            y: factor,
+        },
+        HintTarget::Mono,
+        &mut FnPen(|command| commands.push(command)),
+    )
+    .unwrap();
+    let mut points = Vec::new();
+    for command in commands {
+        match command {
+            Command::MoveTo(point) | Command::LineTo(point) => points.push(point),
+            Command::Close => {
+                if points.last() == points.first() {
+                    points.pop();
+                }
+            }
+            other => assert_eq!(other, Command::Close),
+        }
+    }
+    let mut actual = format!("advance {advance} 0\n");
+    for point in &points {
+        actual.push_str(&format!("point {} {} 1\n", point.x, point.y));
+    }
+    actual.push_str(&format!("end {}\n", points.len() - 1));
+    let reference = std::process::Command::new(paths::ft_dump())
+        .args(["--hint-slot", "16", "1", "native", "mono"])
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert!(reference.status.success());
+    assert_eq!(actual, String::from_utf8(reference.stdout).unwrap());
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn adr0064_i1_native_type1_vstem3_matches_freetype() {
+    let (pfa, _) = triangle::with_glyph_program(&[
+        139, 248, 136, 13, 239, 189, 247, 92, 189, 247, 192, 189, 12, 1, 239, 239, 21, 239, 139, 5,
+        139, 239, 5, 39, 139, 5, 9, 14,
+    ]);
+    let path = std::env::temp_dir().join(format!(
+        "sofel-adr0064-type1-vstem3-{}.pfa",
+        std::process::id()
+    ));
+    std::fs::write(&path, &pfa).unwrap();
+    let reference = std::process::Command::new(paths::ft_dump())
+        .args(["--hint-slot", "16", "1", "native", "mono"])
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert!(
+        reference.status.success(),
+        "{}",
+        String::from_utf8_lossy(&reference.stderr)
+    );
+    let source = Type1Source::parse_pfa(&pfa, 4096).unwrap();
+    let face = Type1Face::new(&source).unwrap();
+    let factor = Fixed(div_fix(16 * 64, 1000));
+    let mut commands = Vec::new();
+    let (_, advance) = draw_type1_native(
+        &face,
+        1,
+        Scale::Scaled {
+            x: factor,
+            y: factor,
+        },
+        HintTarget::Mono,
+        &mut FnPen(|command| commands.push(command)),
+    )
+    .unwrap();
+    let mut points = Vec::new();
+    for command in commands {
+        match command {
+            Command::MoveTo(point) | Command::LineTo(point) => points.push(point),
+            Command::Close => {
+                if points.last() == points.first() {
+                    points.pop();
+                }
+            }
+            other => assert_eq!(other, Command::Close),
+        }
+    }
+    let mut actual = format!("advance {advance} 0\n");
+    for point in &points {
+        actual.push_str(&format!("point {} {} 1\n", point.x, point.y));
+    }
+    actual.push_str(&format!("end {}\n", points.len() - 1));
+    assert_eq!(actual, String::from_utf8(reference.stdout).unwrap());
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn adr0064_i1_native_type1_other_subr3_replaces_hints() {
+    let (pfa, _) = triangle::with_glyph_program(&[
+        139, 248, 136, 13, 239, 189, 1, 239, 239, 21, 239, 139, 5, 139, 140, 142, 12, 16, 12, 17,
+        12, 18, 247, 92, 189, 1, 139, 239, 5, 39, 139, 5, 9, 14,
+    ]);
+    let path = std::env::temp_dir().join(format!(
+        "sofel-adr0064-type1-replacement-{}.pfa",
+        std::process::id()
+    ));
+    std::fs::write(&path, &pfa).unwrap();
+    let source = Type1Source::parse_pfa(&pfa, 4096).unwrap();
+    let face = Type1Face::new(&source).unwrap();
+    for ppem in [8, 16, 32] {
+        for (name, target) in [
+            ("normal", HintTarget::Normal),
+            ("light", HintTarget::Light),
+            ("mono", HintTarget::Mono),
+            ("lcd", HintTarget::Lcd),
+            ("lcd-v", HintTarget::VerticalLcd),
+        ] {
+            let reference = std::process::Command::new(paths::ft_dump())
+                .args(["--hint-slot", &ppem.to_string(), "1", "native", name])
+                .arg(&path)
+                .output()
+                .unwrap();
+            assert!(
+                reference.status.success(),
+                "{}",
+                String::from_utf8_lossy(&reference.stderr)
+            );
+            let factor = Fixed(div_fix(ppem * 64, 1000));
+            let mut commands = Vec::new();
+            let (_, advance) = draw_type1_native(
+                &face,
+                1,
+                Scale::Scaled {
+                    x: factor,
+                    y: factor,
+                },
+                target,
+                &mut FnPen(|command| commands.push(command)),
+            )
+            .unwrap();
+            let mut points = Vec::new();
+            for command in commands {
+                match command {
+                    Command::MoveTo(point) | Command::LineTo(point) => points.push(point),
+                    Command::Close => {
+                        if points.last() == points.first() {
+                            points.pop();
+                        }
+                    }
+                    other => assert_eq!(other, Command::Close),
+                }
+            }
+            let mut actual = format!("advance {advance} 0\n");
+            for point in &points {
+                actual.push_str(&format!("point {} {} 1\n", point.x, point.y));
+            }
+            actual.push_str(&format!("end {}\n", points.len() - 1));
+            assert_eq!(
+                actual,
+                String::from_utf8(reference.stdout).unwrap(),
+                "{name} {ppem}"
+            );
+        }
+    }
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn adr0064_i1_native_type1_replacement_with_blues_matches_freetype() {
+    let program = &[
+        139, 248, 136, 13, 239, 189, 1, 239, 239, 21, 239, 139, 5, 139, 140, 142, 12, 16, 12, 17,
+        12, 18, 247, 92, 189, 1, 139, 239, 5, 39, 139, 5, 9, 14,
+    ];
+    let (pfa, _) = triangle::with_glyph_name_and_blues(program, "A", "[100 150]");
+    let path = std::env::temp_dir().join(format!(
+        "sofel-adr0064-type1-replacement-blue-{}.pfa",
+        std::process::id()
+    ));
+    std::fs::write(&path, &pfa).unwrap();
+    let reference = std::process::Command::new(paths::ft_dump())
+        .args(["--hint-slot", "16", "1", "native", "mono"])
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert!(
+        reference.status.success(),
+        "{}",
+        String::from_utf8_lossy(&reference.stderr)
+    );
+    let source = Type1Source::parse_pfa(&pfa, 4096).unwrap();
+    let face = Type1Face::new(&source).unwrap();
+    let factor = Fixed(div_fix(16 * 64, 1000));
+    let mut commands = Vec::new();
+    let (_, advance) = draw_type1_native(
+        &face,
+        1,
+        Scale::Scaled {
+            x: factor,
+            y: factor,
+        },
+        HintTarget::Mono,
+        &mut FnPen(|command| commands.push(command)),
+    )
+    .unwrap();
+    let mut points = Vec::new();
+    for command in commands {
+        match command {
+            Command::MoveTo(point) | Command::LineTo(point) => points.push(point),
+            Command::Close => {
+                if points.last() == points.first() {
+                    points.pop();
+                }
+            }
+            other => assert_eq!(other, Command::Close),
+        }
+    }
+    let mut actual = format!("advance {advance} 0\n");
+    for point in &points {
+        actual.push_str(&format!("point {} {} 1\n", point.x, point.y));
+    }
+    actual.push_str(&format!("end {}\n", points.len() - 1));
+    assert_eq!(actual, String::from_utf8(reference.stdout).unwrap());
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn adr0064_i1_native_type1_duplicate_stems_match_freetype() {
+    let (pfa, _) = triangle::with_glyph_program(&[
+        139, 248, 136, 13, 239, 189, 1, 239, 189, 1, 239, 239, 21, 239, 139, 5, 139, 239, 5, 39,
+        39, 5, 9, 14,
+    ]);
+    let path = std::env::temp_dir().join(format!(
+        "sofel-adr0064-type1-duplicate-stems-{}.pfa",
+        std::process::id()
+    ));
+    std::fs::write(&path, &pfa).unwrap();
+    let source = Type1Source::parse_pfa(&pfa, 4096).unwrap();
+    let face = Type1Face::new(&source).unwrap();
+    let factor = Fixed(div_fix(16 * 64, 1000));
+    let mut commands = Vec::new();
+    let (_, advance) = draw_type1_native(
+        &face,
+        1,
+        Scale::Scaled {
+            x: factor,
+            y: factor,
+        },
+        HintTarget::Mono,
+        &mut FnPen(|c| commands.push(c)),
+    )
+    .unwrap();
+    let mut points = Vec::new();
+    for command in commands {
+        match command {
+            Command::MoveTo(point) | Command::LineTo(point) => points.push(point),
+            Command::Close => {
+                if points.last() == points.first() {
+                    points.pop();
+                }
+            }
+            other => assert_eq!(other, Command::Close),
+        }
+    }
+    let mut actual = format!("advance {advance} 0\n");
+    for point in &points {
+        actual.push_str(&format!("point {} {} 1\n", point.x, point.y));
+    }
+    actual.push_str(&format!("end {}\n", points.len() - 1));
+    let reference = std::process::Command::new(paths::ft_dump())
+        .args(["--hint-slot", "16", "1", "native", "mono"])
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert!(reference.status.success());
+    assert_eq!(actual, String::from_utf8(reference.stdout).unwrap());
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn adr0064_i1_native_type1_vertical_stem_matches_freetype() {
+    let (pfa, _) = triangle::with_glyph_program(&[
+        139, 248, 136, 13, 239, 189, 3, 239, 239, 21, 239, 139, 5, 139, 239, 5, 39, 39, 5, 9, 14,
+    ]);
+    let path = std::env::temp_dir().join(format!(
+        "sofel-adr0064-type1-vstem-{}.pfa",
+        std::process::id()
+    ));
+    std::fs::write(&path, &pfa).unwrap();
+    let source = Type1Source::parse_pfa(&pfa, 4096).unwrap();
+    let face = Type1Face::new(&source).unwrap();
+    let factor = Fixed(div_fix(16 * 64, 1000));
+    let mut commands = Vec::new();
+    let (_, advance) = draw_type1_native(
+        &face,
+        1,
+        Scale::Scaled {
+            x: factor,
+            y: factor,
+        },
+        HintTarget::Mono,
+        &mut FnPen(|c| commands.push(c)),
+    )
+    .unwrap();
+    let mut points = Vec::new();
+    for command in commands {
+        match command {
+            Command::MoveTo(point) | Command::LineTo(point) => points.push(point),
+            Command::Close => {
+                if points.last() == points.first() {
+                    points.pop();
+                }
+            }
+            other => assert_eq!(other, Command::Close),
+        }
+    }
+    let mut actual = format!("advance {advance} 0\n");
+    for point in &points {
+        actual.push_str(&format!("point {} {} 1\n", point.x, point.y));
+    }
+    actual.push_str(&format!("end {}\n", points.len() - 1));
+    let reference = std::process::Command::new(paths::ft_dump())
+        .args(["--hint-slot", "16", "1", "native", "mono"])
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert!(reference.status.success());
+    assert_eq!(actual, String::from_utf8(reference.stdout).unwrap());
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn adr0064_i1_native_type1_two_horizontal_stems_match_freetype() {
+    let (pfa, _) = triangle::with_glyph_program(&[
+        139, 248, 136, 13, 239, 189, 1, 247, 92, 189, 1, 239, 239, 21, 239, 139, 5, 139, 239, 5,
+        39, 39, 5, 9, 14,
+    ]);
+    let path = std::env::temp_dir().join(format!(
+        "sofel-adr0064-type1-two-hstems-{}.pfa",
+        std::process::id()
+    ));
+    std::fs::write(&path, &pfa).unwrap();
+    let source = Type1Source::parse_pfa(&pfa, 4096).unwrap();
+    let face = Type1Face::new(&source).unwrap();
+    let factor = Fixed(div_fix(16 * 64, 1000));
+    let mut commands = Vec::new();
+    let (_, advance) = draw_type1_native(
+        &face,
+        1,
+        Scale::Scaled {
+            x: factor,
+            y: factor,
+        },
+        HintTarget::Mono,
+        &mut FnPen(|c| commands.push(c)),
+    )
+    .unwrap();
+    let mut points = Vec::new();
+    for command in commands {
+        match command {
+            Command::MoveTo(point) | Command::LineTo(point) => points.push(point),
+            Command::Close => {
+                if points.last() == points.first() {
+                    points.pop();
+                }
+            }
+            other => assert_eq!(other, Command::Close),
+        }
+    }
+    let mut actual = format!("advance {advance} 0\n");
+    for point in &points {
+        actual.push_str(&format!("point {} {} 1\n", point.x, point.y));
+    }
+    actual.push_str(&format!("end {}\n", points.len() - 1));
+    let reference = std::process::Command::new(paths::ft_dump())
+        .args(["--hint-slot", "16", "1", "native", "mono"])
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert!(reference.status.success());
+    assert_eq!(actual, String::from_utf8(reference.stdout).unwrap());
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn adr0064_i1_native_type1_multiple_pairs_in_one_hstem_match_freetype() {
+    // Type 1's Adobe engine accepts delta-encoded stem pairs in one operator.
+    let (pfa, _) = triangle::with_glyph_program(&[
+        139, 248, 136, 13, 239, 189, 239, 189, 1, 239, 239, 21, 239, 139, 5, 139, 239, 5, 39, 39,
+        5, 9, 14,
+    ]);
+    let path = std::env::temp_dir().join(format!(
+        "sofel-adr0064-type1-paired-hstems-{}.pfa",
+        std::process::id()
+    ));
+    std::fs::write(&path, &pfa).unwrap();
+    let source = Type1Source::parse_pfa(&pfa, 4096).unwrap();
+    let face = Type1Face::new(&source).unwrap();
+    let factor = Fixed(div_fix(16 * 64, 1000));
+    let mut commands = Vec::new();
+    let loaded = draw_type1_native(
+        &face,
+        1,
+        Scale::Scaled {
+            x: factor,
+            y: factor,
+        },
+        HintTarget::Mono,
+        &mut FnPen(|c| commands.push(c)),
+    );
+    let reference = std::process::Command::new(paths::ft_dump())
+        .args(["--hint-slot", "16", "1", "native", "mono"])
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert!(reference.status.success());
+    let (_, advance) = loaded.unwrap();
+    let mut points = Vec::new();
+    for command in commands {
+        match command {
+            Command::MoveTo(point) | Command::LineTo(point) => points.push(point),
+            Command::Close => {
+                if points.last() == points.first() {
+                    points.pop();
+                }
+            }
+            other => assert_eq!(other, Command::Close),
+        }
+    }
+    let mut actual = format!("advance {advance} 0\n");
+    for point in &points {
+        actual.push_str(&format!("point {} {} 1\n", point.x, point.y));
+    }
+    actual.push_str(&format!("end {}\n", points.len() - 1));
+    assert_eq!(actual, String::from_utf8(reference.stdout).unwrap());
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn adr0064_i1_native_type1_late_hstem_without_new_contour_matches_freetype() {
+    let (pfa, _) = triangle::with_glyph_program(&[
+        139, 248, 136, 13, 239, 239, 21, 239, 139, 5, 239, 189, 1, 139, 239, 5, 39, 139, 5, 9, 14,
+    ]);
+    let path = std::env::temp_dir().join(format!(
+        "sofel-adr0064-type1-late-hstem-{}.pfa",
+        std::process::id()
+    ));
+    std::fs::write(&path, &pfa).unwrap();
+    let source = Type1Source::parse_pfa(&pfa, 4096).unwrap();
+    let face = Type1Face::new(&source).unwrap();
+    let factor = Fixed(div_fix(16 * 64, 1000));
+    let mut commands = Vec::new();
+    let loaded = draw_type1_native(
+        &face,
+        1,
+        Scale::Scaled {
+            x: factor,
+            y: factor,
+        },
+        HintTarget::Mono,
+        &mut FnPen(|c| commands.push(c)),
+    );
+    let reference = std::process::Command::new(paths::ft_dump())
+        .args(["--hint-slot", "16", "1", "native", "mono"])
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert!(reference.status.success());
+    let (_, advance) = loaded.unwrap();
+    let mut points = Vec::new();
+    for command in commands {
+        match command {
+            Command::MoveTo(point) | Command::LineTo(point) => points.push(point),
+            Command::Close => {
+                if points.last() == points.first() {
+                    points.pop();
+                }
+            }
+            other => assert_eq!(other, Command::Close),
+        }
+    }
+    let mut actual = format!("advance {advance} 0\n");
+    for point in &points {
+        actual.push_str(&format!("point {} {} 1\n", point.x, point.y));
+    }
+    actual.push_str(&format!("end {}\n", points.len() - 1));
+    assert_eq!(actual, String::from_utf8(reference.stdout).unwrap());
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn adr0064_i1_native_type1_late_hstem_before_next_contour_matches_freetype() {
+    let (pfa, _) = triangle::with_glyph_program(&[
+        139, 248, 136, 13, 239, 239, 21, 239, 139, 5, 139, 239, 5, 39, 139, 5, 9, 247, 192, 189, 1,
+        139, 239, 21, 239, 139, 5, 139, 239, 5, 39, 139, 5, 9, 14,
+    ]);
+    let path = std::env::temp_dir().join(format!(
+        "sofel-adr0064-type1-contour-hstem-{}.pfa",
+        std::process::id()
+    ));
+    std::fs::write(&path, &pfa).unwrap();
+    let source = Type1Source::parse_pfa(&pfa, 4096).unwrap();
+    let face = Type1Face::new(&source).unwrap();
+    let factor = Fixed(div_fix(16 * 64, 1000));
+    let mut commands = Vec::new();
+    let loaded = draw_type1_native(
+        &face,
+        1,
+        Scale::Scaled {
+            x: factor,
+            y: factor,
+        },
+        HintTarget::Mono,
+        &mut FnPen(|c| commands.push(c)),
+    );
+    let reference = std::process::Command::new(paths::ft_dump())
+        .args(["--hint-slot", "16", "1", "native", "mono"])
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert!(reference.status.success());
+    let (_, advance) = loaded.unwrap();
+    let mut actual = format!("advance {advance} 0\n");
+    let mut contour = Vec::new();
+    let mut count = 0usize;
+    let mut ends = Vec::new();
+    for command in commands {
+        match command {
+            Command::MoveTo(point) | Command::LineTo(point) => contour.push(point),
+            Command::Close => {
+                if contour.last() == contour.first() {
+                    contour.pop();
+                }
+                for point in &contour {
+                    actual.push_str(&format!("point {} {} 1\n", point.x, point.y));
+                }
+                count += contour.len();
+                ends.push(count - 1);
+                contour.clear();
+            }
+            other => assert_eq!(other, Command::Close),
+        }
+    }
+    for end in ends {
+        actual.push_str(&format!("end {end}\n"));
+    }
+    assert_eq!(actual, String::from_utf8(reference.stdout).unwrap());
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn adr0064_i1_native_type1_blue_values_capture_stem() {
+    let program = &[
+        139, 248, 136, 13, 169, 149, 1, 139, 169, 21, 239, 139, 5, 139, 239, 5, 39, 139, 5, 9, 14,
+    ];
+    let (pfa, _) = triangle::with_glyph_name_and_blues(program, "A", "[0 40]");
+    let path = std::env::temp_dir().join(format!(
+        "sofel-adr0064-type1-blue-{}.pfa",
+        std::process::id()
+    ));
+    std::fs::write(&path, &pfa).unwrap();
+    let source = Type1Source::parse_pfa(&pfa, 4096).unwrap();
+    let face = Type1Face::new(&source).unwrap();
+    let factor = Fixed(div_fix(16 * 64, 1000));
+    let mut commands = Vec::new();
+    let (_, advance) = draw_type1_native(
+        &face,
+        1,
+        Scale::Scaled {
+            x: factor,
+            y: factor,
+        },
+        HintTarget::Mono,
+        &mut FnPen(|c| commands.push(c)),
+    )
+    .unwrap();
+    let mut points = Vec::new();
+    for command in commands {
+        match command {
+            Command::MoveTo(point) | Command::LineTo(point) => points.push(point),
+            Command::Close => {
+                if points.last() == points.first() {
+                    points.pop();
+                }
+            }
+            other => assert_eq!(other, Command::Close),
+        }
+    }
+    let mut actual = format!("advance {advance} 0\n");
+    for point in &points {
+        actual.push_str(&format!("point {} {} 1\n", point.x, point.y));
+    }
+    actual.push_str(&format!("end {}\n", points.len() - 1));
+    let reference = std::process::Command::new(paths::ft_dump())
+        .args(["--hint-slot", "16", "1", "native", "mono"])
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert!(reference.status.success());
+    let (plain, _) = triangle::with_glyph_program(program);
+    let plain_path = path.with_file_name(format!(
+        "sofel-adr0064-type1-no-blue-{}.pfa",
+        std::process::id()
+    ));
+    std::fs::write(&plain_path, plain).unwrap();
+    let without_blue = std::process::Command::new(paths::ft_dump())
+        .args(["--hint-slot", "16", "1", "native", "mono"])
+        .arg(&plain_path)
+        .output()
+        .unwrap();
+    assert!(without_blue.status.success());
+    assert_ne!(reference.stdout, without_blue.stdout);
+    assert_eq!(actual, String::from_utf8(reference.stdout).unwrap());
+    std::fs::remove_file(path).unwrap();
+    std::fs::remove_file(plain_path).unwrap();
+}
+
+#[test]
+fn adr0064_i1_native_type1_other_blues_capture_stem() {
+    let program = &[
+        139, 248, 136, 13, 109, 149, 1, 139, 109, 21, 239, 139, 5, 139, 239, 5, 39, 139, 5, 9, 14,
+    ];
+    let (pfa, _) =
+        triangle::with_glyph_name_and_blues(program, "A", "[] def /OtherBlues [-40 -20]");
+    let path = std::env::temp_dir().join(format!(
+        "sofel-adr0064-type1-other-blue-{}.pfa",
+        std::process::id()
+    ));
+    std::fs::write(&path, &pfa).unwrap();
+    let source = Type1Source::parse_pfa(&pfa, 4096).unwrap();
+    let face = Type1Face::new(&source).unwrap();
+    let factor = Fixed(div_fix(16 * 64, 1000));
+    let mut commands = Vec::new();
+    let (_, advance) = draw_type1_native(
+        &face,
+        1,
+        Scale::Scaled {
+            x: factor,
+            y: factor,
+        },
+        HintTarget::Mono,
+        &mut FnPen(|c| commands.push(c)),
+    )
+    .unwrap();
+    let mut points = Vec::new();
+    for command in commands {
+        match command {
+            Command::MoveTo(point) | Command::LineTo(point) => points.push(point),
+            Command::Close => {
+                if points.last() == points.first() {
+                    points.pop();
+                }
+            }
+            other => assert_eq!(other, Command::Close),
+        }
+    }
+    let mut actual = format!("advance {advance} 0\n");
+    for point in &points {
+        actual.push_str(&format!("point {} {} 1\n", point.x, point.y));
+    }
+    actual.push_str(&format!("end {}\n", points.len() - 1));
+    let reference = std::process::Command::new(paths::ft_dump())
+        .args(["--hint-slot", "16", "1", "native", "mono"])
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert!(
+        reference.status.success(),
+        "{}",
+        String::from_utf8_lossy(&reference.stderr)
+    );
+    let (plain, _) = triangle::with_glyph_program(program);
+    let plain_path = path.with_file_name(format!(
+        "sofel-adr0064-type1-no-other-blue-{}.pfa",
+        std::process::id()
+    ));
+    std::fs::write(&plain_path, plain).unwrap();
+    let without_blue = std::process::Command::new(paths::ft_dump())
+        .args(["--hint-slot", "16", "1", "native", "mono"])
+        .arg(&plain_path)
+        .output()
+        .unwrap();
+    assert!(without_blue.status.success());
+    assert_ne!(reference.stdout, without_blue.stdout);
+    assert_eq!(actual, String::from_utf8(reference.stdout).unwrap());
+    std::fs::remove_file(path).unwrap();
+    std::fs::remove_file(plain_path).unwrap();
+}
+
+#[test]
+fn adr0064_i1_native_type1_explicit_blue_scale_matches_freetype() {
+    let program = &[
+        139, 248, 136, 13, 247, 1, 144, 1, 139, 247, 1, 21, 239, 139, 5, 139, 239, 5, 39, 139, 5,
+        9, 14,
+    ];
+    let (pfa, _) =
+        triangle::with_glyph_name_and_blues(program, "A", "[109 114] def /BlueScale 0.08");
+    let path = std::env::temp_dir().join(format!(
+        "sofel-adr0064-type1-blue-scale-{}.pfa",
+        std::process::id()
+    ));
+    std::fs::write(&path, &pfa).unwrap();
+    let source = Type1Source::parse_pfa(&pfa, 4096).unwrap();
+    let face = Type1Face::new(&source).unwrap();
+    let factor = Fixed(div_fix(50 * 64, 1000));
+    let mut commands = Vec::new();
+    let (_, advance) = draw_type1_native(
+        &face,
+        1,
+        Scale::Scaled {
+            x: factor,
+            y: factor,
+        },
+        HintTarget::Mono,
+        &mut FnPen(|command| commands.push(command)),
+    )
+    .unwrap();
+    let mut points = Vec::new();
+    for command in commands {
+        match command {
+            Command::MoveTo(point) | Command::LineTo(point) => points.push(point),
+            Command::Close => {
+                if points.last() == points.first() {
+                    points.pop();
+                }
+            }
+            other => assert_eq!(other, Command::Close),
+        }
+    }
+    let mut actual = format!("advance {advance} 0\n");
+    for point in &points {
+        actual.push_str(&format!("point {} {} 1\n", point.x, point.y));
+    }
+    actual.push_str(&format!("end {}\n", points.len() - 1));
+    let reference = std::process::Command::new(paths::ft_dump())
+        .args(["--hint-slot", "50", "1", "native", "mono"])
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert!(reference.status.success());
+    assert_eq!(actual, String::from_utf8(reference.stdout).unwrap());
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn adr0064_i1_native_type1_single_stem_matches_freetype_all_targets() {
+    let (pfa, _) = triangle::with_glyph_program(&[
+        139, 248, 136, 13, 239, 189, 1, 239, 239, 21, 239, 139, 5, 139, 239, 5, 39, 39, 5, 9, 14,
+    ]);
+    let path = std::env::temp_dir().join(format!(
+        "sofel-adr0064-type1-stems-{}.pfa",
+        std::process::id()
+    ));
+    std::fs::write(&path, &pfa).unwrap();
+    let source = Type1Source::parse_pfa(&pfa, 4096).unwrap();
+    let face = Type1Face::new(&source).unwrap();
+    for (name, target) in [
+        ("normal", HintTarget::Normal),
+        ("light", HintTarget::Light),
+        ("mono", HintTarget::Mono),
+        ("lcd", HintTarget::Lcd),
+        ("lcd-v", HintTarget::VerticalLcd),
+    ] {
+        let factor = Fixed(div_fix(16 * 64, 1000));
+        let mut commands = Vec::new();
+        let (_, advance) = draw_type1_native(
             &face,
             1,
             Scale::Scaled {
                 x: factor,
-                y: factor
+                y: factor,
             },
-            HintTarget::Mono,
+            target,
             &mut FnPen(|c| commands.push(c)),
-        ),
-        Err(OutlineError::UnsupportedFormat),
-    );
-    assert!(commands.is_empty());
+        )
+        .unwrap();
+        let mut points = Vec::new();
+        for command in commands {
+            match command {
+                Command::MoveTo(point) | Command::LineTo(point) => points.push(point),
+                Command::Close => {
+                    if points.last() == points.first() {
+                        points.pop();
+                    }
+                }
+                other => assert_eq!(other, Command::Close),
+            }
+        }
+        let mut actual = format!("advance {advance} 0\n");
+        for point in &points {
+            actual.push_str(&format!("point {} {} 1\n", point.x, point.y));
+        }
+        actual.push_str(&format!("end {}\n", points.len() - 1));
+        let reference = std::process::Command::new(paths::ft_dump())
+            .args(["--hint-slot", "16", "1", "native", name])
+            .arg(&path)
+            .output()
+            .unwrap();
+        assert!(reference.status.success());
+        assert_eq!(
+            actual,
+            String::from_utf8(reference.stdout).unwrap(),
+            "{name}"
+        );
+    }
+    std::fs::remove_file(path).unwrap();
 }
 
 #[test]
