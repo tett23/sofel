@@ -19,6 +19,18 @@ pub fn with_glyph_name_and_blues(program: &[u8], name: &str, blues: &str) -> (Ve
     with_glyphs_and_blues(&[(name, program)], &[(65, name)], blues)
 }
 
+/// A single glyph with extra Private dictionary entries.
+pub fn with_glyph_program_and_private(program: &[u8], extras: &str) -> (Vec<u8>, Vec<u8>) {
+    with_glyphs_and_blues_private(&[("A", program)], &[(65, "A")], "[]", extras)
+}
+
+/// A single glyph with BlueValues and extra Private dictionary entries.
+pub fn with_glyph_program_and_blues_private(
+    program: &[u8], blues: &str, extras: &str,
+) -> (Vec<u8>, Vec<u8>) {
+    with_glyphs_and_blues_private(&[("A", program)], &[(65, "A")], blues, extras)
+}
+
 /// A face with `.notdef` and the given named glyphs, in this order, and
 /// the given encoding entries (code, name).
 pub fn with_glyphs(glyphs: &[(&str, &[u8])], encoding: &[(u8, &str)]) -> (Vec<u8>, Vec<u8>) {
@@ -31,6 +43,15 @@ pub fn with_glyphs_and_blues(
     encoding: &[(u8, &str)],
     blues: &str,
 ) -> (Vec<u8>, Vec<u8>) {
+    with_glyphs_and_blues_private(glyphs, encoding, blues, "")
+}
+
+fn with_glyphs_and_blues_private(
+    glyphs: &[(&str, &[u8])],
+    encoding: &[(u8, &str)],
+    blues: &str,
+    extras: &str,
+) -> (Vec<u8>, Vec<u8>) {
     let mut header = b"%!PS-AdobeFont-1.0: Test 1.0\n\
 11 dict begin\n/FontName /Test def\n/FontType 1 def\n/PaintType 0 def\n\
 /FontMatrix [0.001 0 0 0.001 0 0] readonly def\n\
@@ -42,11 +63,12 @@ pub fn with_glyphs_and_blues(
     }
     header.extend_from_slice(b"readonly def\ncurrentdict end\ncurrentfile eexec\n");
     let notdef = [139, 248, 136, 13, 14];
+    let private_size = if extras.is_empty() { 8 } else { 12 };
     let mut private = format!(
-        "dup /Private 8 dict dup begin\n\
+        "dup /Private {private_size} dict dup begin\n\
 /RD {{string currentfile exch readstring pop}} executeonly def\n\
 /ND {{noaccess def}} executeonly def\n/NP {{noaccess put}} executeonly def\n\
-/lenIV -1 def\n/BlueValues {blues} def\n/Subrs 0 array\n\
+/lenIV -1 def\n/BlueValues {blues} def\n{extras}/Subrs 0 array\n\
 /CharStrings {} dict dup begin\n/.notdef 5 RD ",
         glyphs.len().saturating_add(1)
     )

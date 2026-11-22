@@ -8,7 +8,52 @@ use sofel_font::Type1Face;
 use sofel_font::read::cff::{Type1BlueSettings, Type1HorizontalStemMap};
 use sofel_geom::{FnPen, Pen, Point, mul_fix};
 
-use crate::{CBox, HintTarget, OutlineError, OutlineInfo, Scale, ps_native};
+use crate::{CBox, HintProperties, HintTarget, OutlineError, OutlineInfo, Scale, ps_native};
+
+/// Draw a Type 1 glyph using the PostScript properties of this load.
+pub fn draw_type1_native_with_properties(
+    face: &Type1Face<'_>,
+    glyph: usize,
+    scale: Scale,
+    target: HintTarget,
+    properties: &HintProperties,
+    pen: &mut impl Pen,
+) -> Result<(OutlineInfo, i32), OutlineError> {
+    properties
+        .validate()
+        .map_err(|_| OutlineError::InvalidHintProperties)?;
+    if !properties.type1.no_stem_darkening {
+        return crate::type1_darkening::draw(
+            face,
+            glyph,
+            scale,
+            properties.type1.darkening_parameters,
+            pen,
+        );
+    }
+    draw_type1_native(face, glyph, scale, target, pen)
+}
+
+pub(super) fn darkening_stems(
+    face: &Type1Face<'_>,
+    glyph: usize,
+) -> Result<Vec<(i64, i64)>, OutlineError> {
+    let program = face
+        .glyph_program(glyph)
+        .ok_or(OutlineError::InvalidGlyphIndex)?;
+    let mut null = FnPen(|_| {});
+    let mut scan = State::new(
+        Scale::Unscaled,
+        [65536, 0, 0, 65536, 0, 0],
+        false,
+        &mut null,
+    );
+    decode_program(face, &program, &mut scan, &mut Vec::new(), 0, false)?;
+    if !scan.hint_groups.is_empty() || scan.unsupported_stem_map {
+        return Err(OutlineError::UnsupportedFormat);
+    }
+    Ok(scan.h_stems)
+}
 
 /// Draw one PFA or PFB Type 1 glyph by glyph index.
 /// Unsupported Type 1 operators return [`OutlineError::InvalidCharString`].
