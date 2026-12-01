@@ -1,16 +1,14 @@
 //! Owned common-face C handles (root ADR 0100).
 
 use sofel_font::{Face, FaceData, FaceError, OpenedFace, read::GlyphId};
-use sofel_geom::{Command, Fixed, FnPen, Point, div_fix, mul_fix};
 use sofel_glyph_render::FaceRenderError;
-use sofel_outline::{CBox, OutlineInfo, Scale};
 use sofel_raster::PixelBox;
 
 use crate::{
     BitmapOut, CPen, CloseFunc, CubicFunc, ERROR_FONT_INDEX, ERROR_INVALID_ARGUMENT,
-    ERROR_INVALID_FONT, ERROR_INVALID_GLYPH, ERROR_NO_GLYPH_DATA, ERROR_NOT_FOUND, ERROR_NULL,
-    ERROR_TOO_LARGE, OK, PointFunc, QuadFunc, SofelOutlineScratch, SofelRasterizer, Status, bytes,
-    ints, outline_error, put_info, r, raster_error, some, status, w,
+    ERROR_INVALID_FONT, ERROR_INVALID_GLYPH, ERROR_NOT_FOUND, ERROR_NULL, ERROR_TOO_LARGE, OK,
+    PointFunc, QuadFunc, SofelOutlineScratch, SofelRasterizer, Status, bytes, ints, outline_error,
+    put_info, r, raster_error, some, status, w,
 };
 
 /// `sofel_face_t`: owns its source and optional Type 1 attachment.
@@ -346,12 +344,7 @@ pub unsafe extern "C" fn sofel_face_render_glyph(
                 &mut scratch.scratch,
                 &mut rasterizer.raster,
             )
-            .map_err(|e| match e {
-                FaceRenderError::Face(e) => face_error(e),
-                FaceRenderError::Render(super::RenderError::Outline(e)) => outline_error(e),
-                FaceRenderError::Render(super::RenderError::Raster(e)) => raster_error(e),
-                FaceRenderError::Bitmap => ERROR_INVALID_FONT,
-            })
+            .map_err(face_render_error)
         })?;
         out.put_bytes(
             PixelBox {
@@ -365,116 +358,12 @@ pub unsafe extern "C" fn sofel_face_render_glyph(
     })())
 }
 
-fn draw_face_outline(
-    face: Face<'_>,
-    glyph: GlyphId,
-    ppem: u16,
-    scratch: &mut SofelOutlineScratch,
-    pen: &mut CPen,
-) -> Result<OutlineInfo, i32> {
-    face.h_advance(glyph, ppem, None).map_err(face_error)?;
-    match face {
-        Face::Sfnt(font) => sofel_outline::draw(
-            font.default_instance(),
-            glyph,
-            Scale::pixels(font, ppem, ppem),
-            &mut scratch.scratch,
-            pen,
-        )
-        .map_err(outline_error),
-        Face::BareCff(font) => {
-            let units = i32::try_from(font.cff().top_matrix().units_per_em)
-                .ok()
-                .filter(|v| *v > 0)
-                .ok_or(ERROR_INVALID_FONT)?;
-            let fixed = Fixed(div_fix(i32::from(ppem).saturating_mul(64), units));
-            sofel_outline::draw_bare_cff(
-                font.cff(),
-                glyph,
-                Scale::Scaled { x: fixed, y: fixed },
-                &mut scratch.scratch,
-                pen,
-            )
-            .map_err(outline_error)
-        }
-        Face::Type1(font) => {
-            let fixed = Fixed(div_fix(i32::from(ppem).saturating_mul(64), 1000));
-            sofel_outline::draw_type1(
-                font,
-                usize::try_from(glyph.0).map_err(|_| ERROR_INVALID_GLYPH)?,
-                Scale::Scaled { x: fixed, y: fixed },
-                pen,
-            )
-            .map_err(outline_error)
-        }
-        Face::Cid(font) => {
-            let fixed = Fixed(div_fix(
-                i32::from(ppem).saturating_mul(64),
-                i32::from(font.units_per_em()),
-            ));
-            sofel_outline::draw_cid(
-                font,
-                usize::try_from(glyph.0).map_err(|_| ERROR_INVALID_GLYPH)?,
-                Scale::Scaled { x: fixed, y: fixed },
-                pen,
-            )
-            .map_err(outline_error)
-        }
-        Face::Type42(font) => {
-            let embedded = font.embedded_glyph(glyph).ok_or(ERROR_INVALID_GLYPH)?;
-            let inner = font.inner_font();
-            sofel_outline::draw(
-                inner.default_instance(),
-                embedded,
-                Scale::pixels(&inner, ppem, ppem),
-                &mut scratch.scratch,
-                pen,
-            )
-            .map_err(outline_error)
-        }
-        Face::Pfr(font) => {
-            let fixed = div_fix(
-                i32::from(ppem).saturating_mul(64),
-                i32::from(font.units_per_em()),
-            );
-            let mut commands = Vec::new();
-            sofel_outline::draw_pfr(font, glyph, &mut FnPen(|cmd| commands.push(cmd)))
-                .map_err(|_| crate::ERROR_INVALID_OUTLINE)?;
-            let mut box_ = CBox {
-                x_min: i32::MAX,
-                y_min: i32::MAX,
-                x_max: i32::MIN,
-                y_max: i32::MIN,
-            };
-            let mut seen = false;
-            let mut visit = |point: Point| {
-                let point = Point {
-                    x: mul_fix(point.x, fixed),
-                    y: mul_fix(point.y, fixed),
-                };
-                box_.x_min = box_.x_min.min(point.x);
-                box_.y_min = box_.y_min.min(point.y);
-                box_.x_max = box_.x_max.max(point.x);
-                box_.y_max = box_.y_max.max(point.y);
-                seen = true;
-                point
-            };
-            for command in commands {
-                let transformed = match command {
-                    Command::MoveTo(p) => Command::MoveTo(visit(p)),
-                    Command::LineTo(p) => Command::LineTo(visit(p)),
-                    Command::QuadTo(c, p) => Command::QuadTo(visit(c), visit(p)),
-                    Command::CubicTo(a, b, c) => Command::CubicTo(visit(a), visit(b), visit(c)),
-                    Command::Close => Command::Close,
-                };
-                transformed.apply(pen);
-            }
-            Ok(OutlineInfo {
-                cbox: if seen { box_ } else { CBox::default() },
-                overlap: false,
-            })
-        }
-        Face::Bitmap(_) => Err(ERROR_NO_GLYPH_DATA),
+fn face_render_error(e: FaceRenderError) -> i32 {
+    match e {
+        FaceRenderError::Face(e) => face_error(e),
+        FaceRenderError::Render(super::RenderError::Outline(e)) => outline_error(e),
+        FaceRenderError::Render(super::RenderError::Raster(e)) => raster_error(e),
+        FaceRenderError::Bitmap => ERROR_INVALID_FONT,
     }
 }
 
@@ -505,8 +394,16 @@ pub unsafe extern "C" fn sofel_face_outline_draw(
         let (face, scratch, cbox, overlap) =
             (some(face)?, some(scratch)?, some(cbox)?, some(overlap)?);
         let mut pen = CPen::new(move_to, line_to, quad_to, cubic_to, close, user)?;
-        let info =
-            face.opened(|f| draw_face_outline(f, GlyphId(glyph), ppem, scratch, &mut pen))?;
+        let info = face.opened(|f| {
+            sofel_glyph_render::draw_face_outline(
+                f,
+                GlyphId(glyph),
+                ppem,
+                &mut scratch.scratch,
+                &mut pen,
+            )
+            .map_err(face_render_error)
+        })?;
         put_info(info, cbox, overlap);
         Ok(())
     })())

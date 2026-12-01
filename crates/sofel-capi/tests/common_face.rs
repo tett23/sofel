@@ -451,8 +451,8 @@ fn adr0100_i1_i6_c_sfnt_fixed_strike_metrics_and_pixels() {
     }
 }
 
-#[test]
-fn adr0100_a1_synthetic_missing_formats_all_glyphs_match_c_and_cli() {
+/// Synthetic inputs for the formats the real corpus lacks (root ADR 0100 A1).
+fn synthetic_samples() -> Vec<(&'static str, Vec<u8>)> {
     let mut cid = b"%!PS-Adobe-3.0 Resource-CIDFont\n\
 /CIDFontName /TestCID def\n/CIDFontType 0 def\n\
 /Registry (Adobe) def\n/Ordering (Identity) def\n/Supplement 0 def\n\
@@ -476,7 +476,7 @@ end put\n%ADOEndFontDict\ndef\n(Binary) 24 StartData\n"
     cef.extend_from_slice(&[
         0, 0, 0, 1, 0, 3, 0, 1, 0, 0, 0, 12, 0, 6, 0, 12, 0, 0, 0, 65, 0, 1, 0, 1,
     ]);
-    let samples = [
+    vec![
         ("CFF", BARE_CFF.to_vec()),
         ("CEF", cef),
         ("CID", cid),
@@ -490,7 +490,12 @@ end put\n%ADOEndFontDict\ndef\n(Binary) 24 StartData\n"
             "FON",
             include_bytes!("../../sofel-bitmapfont/tests/data/two.fon").to_vec(),
         ),
-    ];
+    ]
+}
+
+#[test]
+fn adr0100_a1_synthetic_missing_formats_all_glyphs_match_c_and_cli() {
+    let samples = synthetic_samples();
     let mut checked = 0;
     for (name, bytes) in samples {
         let path = std::env::temp_dir().join(format!(
@@ -979,4 +984,171 @@ fn adr0100_i1_i6_a1_real_type42_exposes_no_strike_but_cli_keeps_bitmap() {
         sofel_rasterizer_destroy(c_raster);
     }
     std::fs::remove_file(path).unwrap();
+}
+
+extern "C" fn record_move(user: *mut core::ffi::c_void, x: i32, y: i32) {
+    // SAFETY: the test passes a live Vec<String> as `user`.
+    unsafe { &mut *user.cast::<Vec<String>>() }.push(format!("M {x} {y}"));
+}
+
+extern "C" fn record_line(user: *mut core::ffi::c_void, x: i32, y: i32) {
+    // SAFETY: the test passes a live Vec<String> as `user`.
+    unsafe { &mut *user.cast::<Vec<String>>() }.push(format!("L {x} {y}"));
+}
+
+extern "C" fn record_quad(user: *mut core::ffi::c_void, cx: i32, cy: i32, x: i32, y: i32) {
+    // SAFETY: the test passes a live Vec<String> as `user`.
+    unsafe { &mut *user.cast::<Vec<String>>() }.push(format!("Q {cx} {cy} {x} {y}"));
+}
+
+#[allow(clippy::too_many_arguments)]
+extern "C" fn record_cubic(
+    user: *mut core::ffi::c_void,
+    ax: i32,
+    ay: i32,
+    bx: i32,
+    by: i32,
+    x: i32,
+    y: i32,
+) {
+    // SAFETY: the test passes a live Vec<String> as `user`.
+    unsafe { &mut *user.cast::<Vec<String>>() }.push(format!("C {ax} {ay} {bx} {by} {x} {y}"));
+}
+
+extern "C" fn record_close(user: *mut core::ffi::c_void) {
+    // SAFETY: the test passes a live Vec<String> as `user`.
+    unsafe { &mut *user.cast::<Vec<String>>() }.push("Z".to_string());
+}
+
+/// The commands, control box and overlap flag of one outline, or the error.
+fn rust_outline(face: sofel_font::Face<'_>, glyph: u32, ppem: u16) -> Result<Vec<String>, ()> {
+    use sofel_geom::{Command, FnPen};
+    let mut lines = Vec::new();
+    let info = sofel_glyph_render::draw_face_outline(
+        face,
+        sofel_font::read::GlyphId(glyph),
+        ppem,
+        &mut Scratch::default(),
+        &mut FnPen(|c| {
+            lines.push(match c {
+                Command::MoveTo(p) => format!("M {} {}", p.x, p.y),
+                Command::LineTo(p) => format!("L {} {}", p.x, p.y),
+                Command::QuadTo(c, p) => format!("Q {} {} {} {}", c.x, c.y, p.x, p.y),
+                Command::CubicTo(a, b, p) => {
+                    format!("C {} {} {} {} {} {}", a.x, a.y, b.x, b.y, p.x, p.y)
+                }
+                Command::Close => "Z".to_string(),
+            });
+        }),
+    )
+    .map_err(|_| ())?;
+    let b = info.cbox;
+    lines.push(format!(
+        "cbox {} {} {} {} overlap {}",
+        b.x_min,
+        b.y_min,
+        b.x_max,
+        b.y_max,
+        u8::from(info.overlap)
+    ));
+    Ok(lines)
+}
+
+fn c_outline(face: *const SofelFace, glyph: u32, ppem: u16) -> Result<Vec<String>, i32> {
+    let mut lines = Vec::<String>::new();
+    let mut cbox = [0x5555_5555i32; 4];
+    let mut overlap = 7u32;
+    let scratch = sofel_outline_scratch_create();
+    // SAFETY: the face, scratch, `lines` and outputs are live and disjoint.
+    let status = unsafe {
+        sofel_face_outline_draw(
+            face,
+            glyph,
+            ppem,
+            scratch,
+            Some(record_move),
+            Some(record_line),
+            Some(record_quad),
+            Some(record_cubic),
+            Some(record_close),
+            (&mut lines as *mut Vec<String>).cast(),
+            cbox.as_mut_ptr(),
+            &mut overlap,
+        )
+    };
+    // SAFETY: scratch is destroyed once.
+    unsafe { sofel_outline_scratch_destroy(scratch) };
+    if status != 0 {
+        return Err(status);
+    }
+    lines.push(format!(
+        "cbox {} {} {} {} overlap {overlap}",
+        cbox[0], cbox[1], cbox[2], cbox[3]
+    ));
+    Ok(lines)
+}
+
+#[test]
+fn adr0100_i1_i6_c_outline_matches_rust_for_every_glyph() {
+    let base = std::env::var_os("SOFEL_TESTDATA")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/testdata")
+        });
+    let mut inputs = synthetic_samples();
+    for name in [
+        "cmr10.pfb",
+        "spleen-8x16.bdf",
+        "spleen-8x16.pcf",
+        "spleen-8x16.fon",
+        "spleen-8x16.dfont",
+        "spleen-8x16.woff",
+        "spleen-8x16.woff2",
+    ] {
+        let path = base.join("extra-fonts/fonts").join(name);
+        if !path.exists() {
+            assert!(
+                std::env::var_os("SOFEL_REQUIRE_TESTDATA").is_none(),
+                "{} missing",
+                path.display()
+            );
+            continue;
+        }
+        inputs.push((name, std::fs::read(path).unwrap()));
+    }
+    let (mut drawn, mut failed) = (0, 0);
+    for (name, bytes) in &inputs {
+        let data = FaceData::new(bytes).unwrap();
+        for index in 0..data.face_count().unwrap() {
+            let opened = data.open(index).unwrap();
+            let face = opened.as_face();
+            let mut error = 0;
+            // SAFETY: input and error output are live and disjoint.
+            let handle =
+                unsafe { sofel_face_create(bytes.as_ptr(), bytes.len(), index, &mut error) };
+            assert!(!handle.is_null(), "{name}/{index}: {error}");
+            for ppem in [1u16, 20] {
+                // One past the last glyph must fail on both sides.
+                for glyph in 0..=face.glyph_count() {
+                    let rust = rust_outline(face, glyph, ppem);
+                    let c = c_outline(handle, glyph, ppem);
+                    assert_eq!(c.is_ok(), rust.is_ok(), "{name}/{index}/{glyph}/{ppem}");
+                    if let (Ok(c), Ok(rust)) = (&c, &rust) {
+                        assert_eq!(c, rust, "{name}/{index}/{glyph}/{ppem}");
+                        drawn += 1;
+                    } else {
+                        failed += 1;
+                    }
+                }
+            }
+            if matches!(face, sofel_font::Face::Bitmap(_)) {
+                // At the strike's own size, fixed-only faces have no outline.
+                let ppem = u16::try_from((face.strike(0).unwrap().1 + 32) / 64).unwrap();
+                assert_eq!(c_outline(handle, 0, ppem), Err(ERROR_NO_GLYPH_DATA));
+            }
+            // SAFETY: handle is destroyed once.
+            unsafe { sofel_face_destroy(handle) };
+        }
+    }
+    assert!(drawn > 0 && failed > 0, "{drawn} {failed}");
 }

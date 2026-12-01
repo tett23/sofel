@@ -117,17 +117,69 @@ fn adr0100_i1_i2_sfnt_fixed_strike_renders_embedded_pixels() {
     let wrapper = format!(
         "%!PS-TrueTypeFont-1.0\n/FontType 42 def\n/Encoding StandardEncoding def\n/CharStrings 2 dict dup begin\n/.notdef 0 def\n/A 1 def\nend readonly def\n/sfnts [<{hex}>] def\n"
     );
+    // FreeType's Type 42 driver exposes no fixed strike of the embedded
+    // sfnt, so an explicit strike fails instead of drawing its image.
     let data = FaceData::new(wrapper.as_bytes()).unwrap();
     let opened = data.open(0).unwrap();
-    let rendered = render_face(
-        opened.as_face(),
+    assert_eq!(opened.as_face().strike_count(), 0);
+    assert_eq!(
+        render_face(
+            opened.as_face(),
+            GlyphId(1),
+            16,
+            Some(0),
+            &mut scratch,
+            &mut raster,
+        ),
+        Err(sofel_glyph_render::FaceRenderError::Face(
+            sofel_font::FaceError::InvalidStrike
+        ))
+    );
+}
+
+#[test]
+fn adr0100_i4_outline_bounds_and_fixed_only_faces() {
+    use sofel_font::FaceError;
+    use sofel_geom::FnPen;
+    use sofel_glyph_render::{FaceRenderError, RenderError, draw_face_outline};
+    use sofel_outline::OutlineError;
+    let mut scratch = Scratch::default();
+    let pfr = pfr_fixture::triangle();
+    let data = FaceData::new(&pfr).unwrap();
+    let opened = data.open(0).unwrap();
+    let face = opened.as_face();
+    let mut commands = 0;
+    let info = draw_face_outline(
+        face,
         GlyphId(1),
-        16,
-        Some(0),
+        20,
         &mut scratch,
-        &mut raster,
+        &mut FnPen(|_| commands += 1),
     )
     .unwrap();
-    assert_eq!((rendered.width, rendered.rows), (3, 2));
-    assert_eq!(rendered.pixels, [255, 255, 255, 255, 0, 255]);
+    assert!(commands > 0);
+    assert!(info.cbox.x_max > info.cbox.x_min);
+    for (glyph, ppem, error) in [
+        (1, 0, FaceError::InvalidSize),
+        (face.glyph_count(), 20, FaceError::InvalidGlyph),
+    ] {
+        assert_eq!(
+            draw_face_outline(face, GlyphId(glyph), ppem, &mut scratch, &mut FnPen(|_| {})),
+            Err(FaceRenderError::Face(error))
+        );
+    }
+    let data = FaceData::new(include_bytes!("../../sofel-bitmapfont/tests/data/mono.bdf")).unwrap();
+    let opened = data.open(0).unwrap();
+    assert_eq!(
+        draw_face_outline(
+            opened.as_face(),
+            GlyphId(1),
+            8,
+            &mut scratch,
+            &mut FnPen(|_| {})
+        ),
+        Err(FaceRenderError::Render(RenderError::Outline(
+            OutlineError::NoGlyphData
+        )))
+    );
 }

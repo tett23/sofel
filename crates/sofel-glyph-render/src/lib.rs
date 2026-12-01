@@ -57,7 +57,7 @@ pub mod color_raster;
 mod colr_raster;
 mod face;
 
-pub use face::{FaceImage, FaceRenderError, render_face};
+pub use face::{FaceImage, FaceRenderError, draw_face_outline, render_face};
 
 use crate::color_raster::SvgImagePainter;
 

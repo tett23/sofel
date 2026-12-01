@@ -4,7 +4,8 @@ use alloc::vec::Vec;
 
 use sofel_bitmap::{PixelMode, bitmap_layout, draw_bitmap, strikes};
 use sofel_font::{Face, FaceError, read::GlyphId};
-use sofel_outline::{Outlines, Scratch};
+use sofel_geom::{Command, Fixed, Pen, Point, div_fix, mul_fix};
+use sofel_outline::{CBox, OutlineError, OutlineInfo, Outlines, Scale, Scratch};
 use sofel_raster::{Bitmap, Rasterizer};
 
 use crate::{RenderError, render, render_bare_cff, render_cid, render_pfr, render_type1};
@@ -166,6 +167,146 @@ pub fn render_face(
                 &bitmap.bitmap,
             )
         }
+    }
+}
+
+/// Draw an unhinted outline of `glyph` at `ppem` in signed 26.6 pixels
+/// (root ADR 0100).
+///
+/// The outline is the one FreeType loads with `FT_LOAD_NO_HINTING |
+/// FT_LOAD_NO_BITMAP` after `FT_Set_Pixel_Sizes(face, 0, ppem)`, scaled by
+/// each format's existing conversion. Fixed-only faces fail with
+/// [`OutlineError::NoGlyphData`], as an sfnt without outlines does; an
+/// invalid glyph or size fails like [`Face::h_advance`].
+pub fn draw_face_outline(
+    face: Face<'_>,
+    glyph: GlyphId,
+    ppem: u16,
+    scratch: &mut Scratch,
+    pen: &mut impl Pen,
+) -> Result<OutlineInfo, FaceRenderError> {
+    face.h_advance(glyph, ppem, None)?;
+    let outline = |e: OutlineError| FaceRenderError::Render(RenderError::Outline(e));
+    let fixed = |units: i32| -> Result<Fixed, FaceRenderError> {
+        if units <= 0 {
+            return Err(FaceError::InvalidSize.into());
+        }
+        Ok(Fixed(div_fix(i32::from(ppem).saturating_mul(64), units)))
+    };
+    let index = |glyph: GlyphId| usize::try_from(glyph.0).map_err(|_| FaceError::Overflow);
+    match face {
+        Face::Sfnt(font) => sofel_outline::draw(
+            font.default_instance(),
+            glyph,
+            Scale::pixels(font, ppem, ppem),
+            scratch,
+            pen,
+        )
+        .map_err(outline),
+        Face::BareCff(font) => {
+            let units = i32::try_from(font.cff().top_matrix().units_per_em)
+                .map_err(|_| outline(OutlineError::InvalidOutline))?;
+            let scale = fixed(units)?;
+            sofel_outline::draw_bare_cff(
+                font.cff(),
+                glyph,
+                Scale::Scaled { x: scale, y: scale },
+                scratch,
+                pen,
+            )
+            .map_err(outline)
+        }
+        Face::Type1(font) => {
+            let scale = fixed(i32::from(font.units_per_em()))?;
+            sofel_outline::draw_type1(
+                font,
+                index(glyph)?,
+                Scale::Scaled { x: scale, y: scale },
+                pen,
+            )
+            .map_err(outline)
+        }
+        Face::Cid(font) => {
+            let scale = fixed(i32::from(font.units_per_em()))?;
+            sofel_outline::draw_cid(
+                font,
+                index(glyph)?,
+                Scale::Scaled { x: scale, y: scale },
+                pen,
+            )
+            .map_err(outline)
+        }
+        Face::Type42(font) => {
+            let embedded = font.embedded_glyph(glyph).ok_or(FaceError::InvalidGlyph)?;
+            let inner = font.inner_font();
+            sofel_outline::draw(
+                inner.default_instance(),
+                embedded,
+                Scale::pixels(&inner, ppem, ppem),
+                scratch,
+                pen,
+            )
+            .map_err(outline)
+        }
+        Face::Pfr(font) => {
+            if !font.inner().has_outlines() {
+                return Err(outline(OutlineError::NoGlyphData));
+            }
+            let scale = fixed(i32::from(font.units_per_em()))?.0;
+            let mut commands = Vec::new();
+            sofel_outline::draw_pfr(
+                font,
+                glyph,
+                &mut sofel_geom::FnPen(|command| commands.push(command)),
+            )
+            .map_err(|_| outline(OutlineError::InvalidOutline))?;
+            let scaled = |p: Point| Point {
+                x: mul_fix(p.x, scale),
+                y: mul_fix(p.y, scale),
+            };
+            let commands = commands
+                .into_iter()
+                .map(|command| match command {
+                    Command::MoveTo(p) => Command::MoveTo(scaled(p)),
+                    Command::LineTo(p) => Command::LineTo(scaled(p)),
+                    Command::QuadTo(c, p) => Command::QuadTo(scaled(c), scaled(p)),
+                    Command::CubicTo(a, b, c) => Command::CubicTo(scaled(a), scaled(b), scaled(c)),
+                    Command::Close => Command::Close,
+                })
+                .collect::<Vec<_>>();
+            let cbox = commands
+                .iter()
+                .flat_map(|command| match *command {
+                    Command::MoveTo(p) | Command::LineTo(p) => [Some(p), None, None],
+                    Command::QuadTo(c, p) => [Some(c), Some(p), None],
+                    Command::CubicTo(a, b, c) => [Some(a), Some(b), Some(c)],
+                    Command::Close => [None, None, None],
+                })
+                .flatten()
+                .fold(None, |acc: Option<CBox>, p| {
+                    Some(acc.map_or(
+                        CBox {
+                            x_min: p.x,
+                            y_min: p.y,
+                            x_max: p.x,
+                            y_max: p.y,
+                        },
+                        |b| CBox {
+                            x_min: b.x_min.min(p.x),
+                            y_min: b.y_min.min(p.y),
+                            x_max: b.x_max.max(p.x),
+                            y_max: b.y_max.max(p.y),
+                        },
+                    ))
+                })
+                .unwrap_or_default();
+            commands.into_iter().for_each(|command| command.apply(pen));
+            Ok(OutlineInfo {
+                cbox,
+                overlap: false,
+            })
+        }
+        Face::Bitmap(_) => Err(outline(OutlineError::NoGlyphData)),
     }
 }
 

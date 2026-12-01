@@ -4232,8 +4232,9 @@ sofel_face_t *sofel_face_with_metrics(const sofel_face_t *face,
                                       const uint8_t *data, size_t len,
                                       uint32_t format, int32_t *error);
 
-/* Draws an unhinted outline in 26.6 pixels; fixed-only faces fail.
- * Rust: sofel_pfr::PfrFace::has_outlines
+/* Draws an unhinted outline in 26.6 pixels; fixed-only faces fail with
+ * SOFEL_ERROR_NO_GLYPH_DATA.
+ * Rust: sofel_glyph_render::draw_face_outline, sofel_pfr::PfrFace::has_outlines
  */
 int32_t sofel_face_outline_draw(const sofel_face_t *face, uint32_t glyph,
                                 uint16_t ppem, sofel_outline_scratch_t *scratch,
