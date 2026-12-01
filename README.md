@@ -307,6 +307,14 @@ sh scripts/test-capi.sh wasm   # wasi-sdk で wasm32-wasip1 にビルドし、wa
 sh scripts/check-capi.sh       # ライブラリの公開の関数がすべてC ABIにあるか、除外の理由があるか
 ```
 
+GHCのwasmのツールチェーン（Golemと同じもの）でC ABIをリンクして走らせる確かめ（[ADR 0105](docs/adr/0105-ghc-wasm-link-check.md)）は、x86-64のLinuxだけで動き、CIでは `crates/sofel-capi/` などを変えたプルリクエストと `main` へのpushのときに走る。手元では次のとおり走らせる。
+
+```sh
+sh tools/ghc-wasm-link/fetch.sh   # ツールチェーンを target/ghc-wasm に入れる
+sh tools/ghc-wasm-link/run.sh     # リンクし、wasmtime で走らせ、出力を expected.txt と比べる
+SOFEL_REQUIRE_GHC_WASM=1 sh scripts/tests/test-adr0105-i1-i2-ghc-wasm-link.sh
+```
+
 ライブラリのクレートは公開の項目すべてにrustdocを書く（`#![warn(missing_docs)]`）。使い方の手引きは [docs/api.md](docs/api.md)。
 
 FreeTypeとの突き合わせ（[ADR 0005](docs/adr/0005-conformance-tests.md)、[0008](docs/adr/0008-validate-command-and-freetype-comparison.md)）には、固定したコミットのHarfBuzzとFreeTypeの取得と、`ft-dump` のビルド（Cのコンパイラが要る）が要る。Vertical_Orientationの照合には、`scripts/fetch-ucd.sh` で取得したUCDのファイルが要る。HarfBuzzとのメトリクスとUnicodeの文字の性質の突き合わせ（[ADR 0016](docs/adr/0016-font-and-vertical-metrics.md)、[ADR 0019](docs/adr/0019-unicode-character-data.md)）、丸めの突き合わせ（[ADR 0026](docs/adr/0026-harfbuzz-rounding.md)）には、HarfBuzzの `src/harfbuzz.cc` を取りこんだ `hb-dump` のビルド（C++のコンパイラが要る）が要る。期待する失敗は `conformance/expected-failures-freetype.txt`、`conformance/expected-failures-otvalid.txt`（[ADR 0020](docs/adr/0020-shaping-foundation.md) のotvalidとの照合）、`conformance/expected-failures-harfbuzz.txt` と `conformance/expected-failures-serialize.txt`（[ADR 0020](docs/adr/0020-shaping-foundation.md) の直列化の照合）に理由を添えて書く。

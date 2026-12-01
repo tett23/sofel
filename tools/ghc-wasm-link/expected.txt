@@ -1,0 +1,16 @@
+font_create 0 True
+units_per_em 0 1000
+nominal_glyph U+0041 0 1
+nominal_glyph U+0042 0 2
+nominal_glyph U+003f -5 12345
+buffer_add_utf8 0
+segment_guess 0 4 Latn
+shape_plan_create 0 True
+shape 0
+buffer_glyphs 2
+glyphs 1 2
+clusters 0 1
+flags 0 0
+positions 510 0 0 0 520 0 0 0
+subset_input 0 0 0
+subset 0 328 46a46ec2324f0a3c

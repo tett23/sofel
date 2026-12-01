@@ -1,0 +1,10 @@
+# The GHC wasm toolchain of ADR 0105, as Golem's scripts/fetch-ghc-wasm.sh
+# pins it (Golem main 867bb1e1): the archives that autogen.json of
+# ghc-wasm-meta names at the commit `meta` for the 9.10 flavour. When Golem
+# raises its versions, raise these to the same.
+# meta <commit>
+# <name> <url> <sha256>
+meta 8079eb96bbc63823d99ad8acaff0765532625474
+ghc https://github.com/haskell-wasm/ghc-wasm-bindists/releases/download/20260731T193144/wasm32-wasi-ghc-9.10.tar.xz 3c78c2f632d516c622dac7efc7b0796322a5cdec8a7f6837bfa83495099ec5f1
+wasi-sdk https://github.com/haskell-wasm/ghc-wasm-bindists/releases/download/20251219T213239/wasi-sdk.tar.gz fa1b236d847fa6ab5abecb08b8c1807178818f68b33029845eb15157d5bdbe47
+libffi-wasm https://github.com/haskell-wasm/ghc-wasm-bindists/releases/download/20250310T060803/libffi-wasm 526f4672ef732a5d29cc560bdd19809f2149a3338f295a2ad4d9d4da38a5234b
