@@ -1,6 +1,6 @@
 # ADR 0103: FreeType のグリフのメトリクスと charmap の一覧を公開する（Golem の組みこみ）
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
