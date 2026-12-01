@@ -1,6 +1,6 @@
 # ADR 0105: GHC の wasm のツールチェーンで C ABI をリンクできることを CI で確かめる
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
