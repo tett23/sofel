@@ -17,6 +17,7 @@ fn cm(
         maps: maps.to_vec(),
         readable,
         validator_error,
+        made: false,
     }
 }
 
@@ -39,10 +40,30 @@ fn results(ft: Face, ours: Face) -> Vec<(String, bool)> {
 #[test]
 fn dropped_subtables_need_a_validator_error() {
     let ft = face(vec![]);
-    let ours = face(vec![cm(3, 1, &[], false, true)]);
+    let ours = Face {
+        records: vec![cm(3, 1, &[], false, true)],
+        ..face(vec![])
+    };
     assert!(results(ft.clone(), ours).contains(&("f#0:cmap-validate:3:1".into(), true)));
-    let ours = face(vec![cm(3, 1, &[], true, false)]);
+    let ours = Face {
+        records: vec![cm(3, 1, &[], true, false)],
+        ..face(vec![])
+    };
     assert!(results(ft, ours).contains(&("f#0:cmap-validate:3:1".into(), false)));
+}
+
+#[test]
+fn adr0103_i3_charmaps_are_compared_in_order() {
+    let ft = face(vec![cm(3, 1, &[], true, false), cm(1, 0, &[], true, false)]);
+    let ours = face(vec![cm(1, 0, &[], true, false), cm(3, 1, &[], true, false)]);
+    let r = results(ft.clone(), ours);
+    assert!(r.contains(&("f#0:charmaps".into(), false)), "{r:?}");
+    assert!(
+        !r.iter().any(|(id, _)| id.starts_with("f#0:cmap:")),
+        "{r:?}"
+    );
+    let r = results(ft.clone(), ft);
+    assert!(r.contains(&("f#0:charmaps".into(), true)), "{r:?}");
 }
 
 #[test]
@@ -68,9 +89,18 @@ fn duplicate_records_are_numbered() {
 }
 
 #[test]
-fn synthesized_adobe_charmaps_are_skipped() {
-    let ft = face(vec![cm(7, 0, &[(65, 1)], true, false)]);
-    let r = results(ft, face(vec![]));
+fn charmaps_freetype_makes_are_not_mapped() {
+    let made = |p, e| Charmap {
+        format: -1,
+        made: true,
+        ..cm(p, e, &[], true, false)
+    };
+    let ft = face(vec![Charmap {
+        maps: vec![(65, 1)],
+        ..made(7, 0)
+    }]);
+    let r = results(ft, face(vec![made(7, 0)]));
+    assert!(r.contains(&("f#0:charmaps".into(), true)), "{r:?}");
     assert!(!r.iter().any(|(id, _)| id.contains("cmap")), "{r:?}");
 }
 

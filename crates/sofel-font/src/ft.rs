@@ -59,7 +59,7 @@ pub(crate) fn ft_hea<'a>(sfnt: &Sfnt<'a>, tags: [Tag; 4]) -> Option<(Hhea<'a>, O
 }
 
 impl<'a> Font<'a> {
-    fn ft_os2(&self) -> Option<Os2<'a>> {
+    pub(crate) fn ft_os2(&self) -> Option<Os2<'a>> {
         self.os2
     }
 

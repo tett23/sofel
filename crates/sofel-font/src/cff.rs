@@ -868,7 +868,11 @@ impl<'a> Cff<'a> {
         self.version == Version::Cff && !self.top.is_cid()
     }
 
-    fn charset_string(&self, index: Option<&CharsetIndex<'_>>, glyph: GlyphId) -> Option<&'a [u8]> {
+    pub(crate) fn charset_string(
+        &self,
+        index: Option<&CharsetIndex<'_>>,
+        glyph: GlyphId,
+    ) -> Option<&'a [u8]> {
         let sid = self.charset_sid(index, glyph.0)?;
         self.sid_name(sid)
     }

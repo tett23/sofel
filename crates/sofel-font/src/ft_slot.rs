@@ -1,0 +1,561 @@
+//! FreeType's glyph slot metrics without hinting or scaling, and the
+//! charmaps of a face (sofel ADR 0103).
+//!
+//! Ported from FreeType 2.15.0 (commit
+//! 37515cf56ba3349656049edbed89ffc6f6466f2d): `src/truetype/ttgload.c`
+//! (`compute_glyph_metrics` and the VARC branch of `TT_Load_Glyph`),
+//! `src/cff/cffgload.c` (`cff_slot_load`), `src/sfnt/ttcmap.c`
+//! (`tt_face_build_cmaps`, `tt_face_build_dmaps` and the functions that
+//! find a DMAP subtable), `src/sfnt/sfobjs.c` (`sfnt_find_encoding` and
+//! the charmaps of `sfnt_load_face`), `src/cff/cffobjs.c` (the charmaps
+//! of `cff_face_init`) and `src/psnames/psmodule.c` (`ps_unicode_value`,
+//! `ps_unicodes_init`). Copyright (C) 1996-2026 by David Turner, Robert
+//! Wilhelm, and Werner Lemberg. Used under the FreeType License (FTL); see
+//! THIRD_PARTY_NOTICES.md.
+
+use alloc::vec::Vec;
+
+use sofel_read::cff::ft;
+use sofel_read::{GlyphId, Severity, Tag, be, cmap, hhea, hmtx};
+
+use crate::var::Instance;
+use crate::{CffMatrix, Font};
+use sofel_read::cff::Version;
+
+/// FreeType's `FT_Glyph_Metrics` after `FT_Load_Glyph` with
+/// `FT_LOAD_NO_SCALE | FT_LOAD_NO_HINTING`, in font units.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct FtGlyphMetrics {
+    /// `width`: the width of the outline's control box.
+    pub width: i32,
+    /// `height`: the height of the outline's control box.
+    pub height: i32,
+    /// `horiBearingX`: the left of the control box.
+    pub hori_bearing_x: i32,
+    /// `horiBearingY`: the top of the control box.
+    pub hori_bearing_y: i32,
+    /// `horiAdvance`.
+    pub hori_advance: i32,
+    /// `vertBearingX`.
+    pub vert_bearing_x: i32,
+    /// `vertBearingY`.
+    pub vert_bearing_y: i32,
+    /// `vertAdvance`.
+    pub vert_advance: i32,
+}
+
+impl FtGlyphMetrics {
+    /// The values in the order of the fields: `width`, `height`,
+    /// `hori_bearing_x`, `hori_bearing_y`, `hori_advance`,
+    /// `vert_bearing_x`, `vert_bearing_y`, `vert_advance`.
+    pub fn to_array(&self) -> [i32; 8] {
+        [
+            self.width,
+            self.height,
+            self.hori_bearing_x,
+            self.hori_bearing_y,
+            self.hori_advance,
+            self.vert_bearing_x,
+            self.vert_bearing_y,
+            self.vert_advance,
+        ]
+    }
+}
+
+/// How FreeType loaded the outline whose control box is given to
+/// [`Instance::ft_glyph_metrics`].
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum FtGlyphOutline {
+    /// A `glyf` (or `GLYF`) glyph, by the TrueType driver.
+    Glyf,
+    /// A glyph of the `VARC` table, by the driver of the font (the CFF
+    /// driver for an `OTTO` font, else the TrueType driver).
+    Varc,
+    /// A CFF or CFF2 charstring, by the CFF driver.
+    Cff {
+        /// The charstring's width in 16.16: `defaultWidthX`, or the
+        /// width operand plus `nominalWidthX`.
+        width: i32,
+        /// The matrix of the glyph's subfont.
+        matrix: CffMatrix,
+        /// `glyph->x_scale` and `glyph->y_scale` of `cff_slot_load`:
+        /// 0x10000, or the ratio of the Top DICT's units per em to the
+        /// subfont's when they differ.
+        scale: (i64, i64),
+    },
+}
+
+/// `(FT_Short) v`.
+fn short(v: i32) -> i16 {
+    let b = v.to_le_bytes();
+    i16::from_le_bytes([b[0], b[1]])
+}
+
+/// `(FT_UShort) v`.
+fn ushort(v: i32) -> u16 {
+    let b = v.to_le_bytes();
+    u16::from_le_bytes([b[0], b[1]])
+}
+
+fn mul_fix(a: i32, b: i64) -> i32 {
+    ft::to_i32(ft::mul_fix(i64::from(a), b))
+}
+
+impl Instance<'_, '_, '_, '_> {
+    /// FreeType's glyph slot metrics after `FT_Load_Glyph(face, glyph,
+    /// FT_LOAD_NO_SCALE | FT_LOAD_NO_HINTING)` on a face at this location
+    /// opened with the CFF driver's `random-seed` property 0, given the control box `cbox`
+    /// (`x_min`, `y_min`, `x_max`, `y_max`) of the outline FreeType loaded
+    /// as `outline` says (sofel ADR 0103). `sofel_outline` loads the
+    /// outline and calls this. `None` when the glyph id is not below the
+    /// glyph count, or the phantom points of a `glyf` glyph cannot be
+    /// read.
+    pub fn ft_glyph_metrics(
+        &self,
+        glyph: GlyphId,
+        outline: FtGlyphOutline,
+        cbox: [i32; 4],
+    ) -> Option<FtGlyphMetrics> {
+        let font = self.font();
+        let [x_min, y_min, x_max, y_max] = cbox;
+        let mut m = FtGlyphMetrics {
+            width: x_max.wrapping_sub(x_min),
+            height: y_max.wrapping_sub(y_min),
+            hori_bearing_x: x_min,
+            hori_bearing_y: y_max,
+            ..FtGlyphMetrics::default()
+        };
+        let vertical = font
+            .ft_vertical()
+            .is_some_and(|(v, _)| v.number_of_h_metrics() > 0);
+        match outline {
+            FtGlyphOutline::Glyf => {
+                let [pp1, pp2, pp3, pp4] = crate::ft_glyf::phantoms(
+                    *self,
+                    glyph,
+                    &mut crate::FtAdvanceScratch::default(),
+                )?;
+                m.hori_advance = pp2.x.wrapping_sub(pp1.x);
+                let (top, advance) = if vertical {
+                    let top = i32::from(short(pp3.y.wrapping_sub(y_max)));
+                    let advance = if pp3.y <= pp4.y {
+                        0
+                    } else {
+                        i32::from(ushort(pp3.y.wrapping_sub(pp4.y)))
+                    };
+                    (top, advance)
+                } else {
+                    let height = i32::from(short(y_max.wrapping_sub(y_min)));
+                    let advance = self.ft_line_advance();
+                    (advance.wrapping_sub(height) / 2, advance)
+                };
+                m.vert_bearing_x = x_min.wrapping_sub(m.hori_advance / 2);
+                m.vert_bearing_y = top;
+                m.vert_advance = advance;
+            }
+            FtGlyphOutline::Varc => {
+                let mut advance = i32::from(self.ft_h_advance_before_gvar(glyph)?);
+                if font.sfnt().version() != u32::from_be_bytes(*b"OTTO") {
+                    // `TT_Load_Glyph` adjusts the advance by HVAR once more
+                    // after `TT_Get_HMetrics` has.
+                    advance = i32::from(ushort(advance.wrapping_add(self.ft_hvar_delta(glyph))));
+                    m.vert_advance = i32::from(self.ft_v_advance_before_gvar(glyph)?);
+                } else if vertical {
+                    m.vert_advance = i32::from(self.ft_v_advance_before_gvar(glyph)?);
+                }
+                m.hori_advance = advance;
+            }
+            FtGlyphOutline::Cff {
+                width,
+                matrix,
+                scale: (x_scale, y_scale),
+            } => {
+                let long_metrics = crate::ft::ft_hea(
+                    &font.sfnt(),
+                    [hhea::TAG, hmtx::TAG, hhea::TAG_WIDE, hmtx::TAG_WIDE],
+                )
+                .map_or(0, |(h, _)| h.number_of_h_metrics());
+                let mut h = if long_metrics != 0 {
+                    i32::from(self.ft_h_advance_before_gvar(glyph)?)
+                } else {
+                    // cf2_fixedToInt
+                    let b = width.cast_unsigned().wrapping_add(0x8000) >> 16;
+                    i32::from(short(b.cast_signed()))
+                };
+                let (mut v, tsb) = if vertical {
+                    (
+                        i32::from(self.ft_v_advance_before_gvar(glyph)?),
+                        i32::from(self.ft_top_side_bearing(glyph, 0)?),
+                    )
+                } else {
+                    (self.ft_line_advance(), 0)
+                };
+                if !matrix.is_identity() {
+                    let [xx, _, _, yy] = matrix.m;
+                    h = mul_fix(h, xx);
+                    v = mul_fix(v, yy);
+                }
+                let (ox, oy) = (ft::to_i32(matrix.offset.0), ft::to_i32(matrix.offset.1));
+                h = h.wrapping_add(ox);
+                v = v.wrapping_add(oy);
+                if (x_scale, y_scale) != (0x1_0000, 0x1_0000) {
+                    h = mul_fix(h, x_scale);
+                    v = mul_fix(v, y_scale);
+                }
+                m.hori_advance = h;
+                m.vert_advance = v;
+                if vertical {
+                    m.vert_bearing_x = x_min.wrapping_sub(h / 2);
+                    m.vert_bearing_y = mul_fix(tsb, y_scale);
+                }
+            }
+        }
+        Some(m)
+    }
+
+    /// The vertical advance FreeType makes up for a face without
+    /// vertical metrics: `sTypoAscender - sTypoDescender` of `OS/2`
+    /// (after MVAR), else `Ascender - Descender` of `hhea`.
+    fn ft_line_advance(&self) -> i32 {
+        let font = self.font();
+        if let Some(o) = font.ft_os2() {
+            let ascender = o.s_typo_ascender().wrapping_add(self.ft_mvar(*b"hasc"));
+            let descender = o.s_typo_descender().wrapping_add(self.ft_mvar(*b"hdsc"));
+            return i32::from(ascender).wrapping_sub(i32::from(descender));
+        }
+        crate::ft::ft_hea(
+            &font.sfnt(),
+            [hhea::TAG, hmtx::TAG, hhea::TAG_WIDE, hmtx::TAG_WIDE],
+        )
+        .map_or(0, |(h, _)| {
+            i32::from(h.ascender()).wrapping_sub(i32::from(h.descender()))
+        })
+    }
+
+    fn ft_mvar(&self, tag: [u8; 4]) -> i16 {
+        self.ft_mvar_delta(Tag::new(&tag))
+    }
+}
+
+// ---------------------------------------------------------------- charmaps
+
+/// Where the mappings of an [`FtCharmap`] come from.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum FtCharmapSource {
+    /// The subtable at this offset in `cmap`.
+    Cmap(u32),
+    /// The subtable at this offset in `DMAP`, which FreeType adds because
+    /// `cmap` has no charmap of its encoding.
+    Dmap(u32),
+    /// Made by FreeType from the glyph names (`post` or the CFF charset).
+    GlyphNames,
+    /// Made by FreeType's CFF driver from the CFF Encoding.
+    CffEncoding,
+}
+
+/// One of FreeType's charmaps of a face (`face->charmaps`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct FtCharmap {
+    /// `platform_id`.
+    pub platform_id: u16,
+    /// `encoding_id`.
+    pub encoding_id: u16,
+    /// `FT_Get_CMap_Format`: the subtable format, or -1 for a charmap
+    /// FreeType makes itself.
+    pub format: i32,
+    /// Where the mappings come from.
+    pub source: FtCharmapSource,
+}
+
+/// `FT_Encoding`, as far as FreeType compares encodings here.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Encoding {
+    None,
+    Unicode,
+    MsSymbol,
+    Other(u16, u16),
+}
+
+/// `sfnt_find_encoding`.
+fn find_encoding(platform: u16, encoding: u16) -> Encoding {
+    match (platform, encoding) {
+        (0 | 2, _) | (3, 1 | 10) => Encoding::Unicode,
+        (3, 0) => Encoding::MsSymbol,
+        (1, 0) | (3, 2..=6) => Encoding::Other(platform, encoding),
+        _ => Encoding::None,
+    }
+}
+
+/// A subtable FreeType keeps from a `cmap`-shaped table.
+#[derive(Clone, Copy, Debug)]
+struct Sub {
+    platform: u16,
+    encoding: u16,
+    format: u16,
+    offset: u32,
+}
+
+impl Sub {
+    fn encoding(&self) -> Encoding {
+        find_encoding(self.platform, self.encoding)
+    }
+
+    /// `tt_cmap_is_variation`.
+    fn is_variation(&self) -> bool {
+        self.format == 14 || self.format == 15
+    }
+}
+
+/// `tt_face_build_cmaps_from_table`: the subtables of a supported format
+/// that pass the validator at `FT_VALIDATE_DEFAULT`, in record order.
+/// `None` when the table is shorter than its header.
+fn build_cmaps(table: &[u8], num_glyphs: u32) -> Option<Vec<Sub>> {
+    if table.len() < 4 {
+        return None;
+    }
+    let declared = usize::from(be::u16_at(table, 2)?);
+    let size = table.len();
+    let subs = (0..declared)
+        .map_while(|i| {
+            let at = i.checked_mul(8)?.checked_add(4)?;
+            (at.checked_add(8)? <= size).then_some(at)
+        })
+        .filter_map(|at| {
+            let platform = be::u16_at(table, at)?;
+            let encoding = be::u16_at(table, at.saturating_add(2))?;
+            let offset = be::u32_at(table, at.saturating_add(4))?;
+            let off = usize::try_from(offset).ok()?;
+            if offset == 0 || off > size.saturating_sub(2) {
+                return None;
+            }
+            let format = be::u16_at(table, off)?;
+            if !matches!(format, 0 | 2 | 4 | 6 | 8 | 10 | 12 | 13 | 14 | 15) {
+                return None;
+            }
+            let mut broken = false;
+            cmap::validate_subtable(table, offset, Some(num_glyphs), &mut |d| {
+                broken |= d.severity == Severity::Error;
+            });
+            (!broken).then_some(Sub {
+                platform,
+                encoding,
+                format,
+                offset,
+            })
+        })
+        .collect();
+    Some(subs)
+}
+
+/// `tt_face_find_unicode_dmap`: the index in `dmaps` of the Unicode
+/// subtable a Unicode charmap takes.
+fn find_unicode_dmap(dmaps: &[Option<Sub>]) -> Option<usize> {
+    let unicode = |d: &Sub| !d.is_variation() && d.encoding() == Encoding::Unicode;
+    let full = |d: &Sub| {
+        matches!(
+            (d.platform, d.encoding, d.format),
+            (3, 10, _) | (0, 4, _) | (0, 6, 13)
+        )
+    };
+    let last =
+        |keep: &dyn Fn(&Sub) -> bool| dmaps.iter().rposition(|d| d.as_ref().is_some_and(keep));
+    last(&|d| unicode(d) && full(d)).or_else(|| last(&unicode))
+}
+
+impl Font<'_> {
+    /// FreeType's charmaps of this face (`face->charmaps`), in FreeType's
+    /// order (sofel ADR 0103): the `cmap` subtables FreeType accepts, those
+    /// of `DMAP` whose encoding `cmap` lacks, the Unicode charmap FreeType
+    /// makes from glyph names when there is none, and for CFF the charmap
+    /// of the CFF Encoding (platform 7). FreeType leaves out the encoding
+    /// records whose subtable it does not read: an offset out of the
+    /// table, an unknown format, or a subtable its validator rejects at
+    /// `FT_VALIDATE_DEFAULT`. The length is FreeType's
+    /// `face->num_charmaps`.
+    pub fn ft_charmaps(&self) -> Vec<FtCharmap> {
+        let charmap = |s: &Sub, source: FtCharmapSource| FtCharmap {
+            platform_id: s.platform,
+            encoding_id: s.encoding,
+            format: i32::from(s.format),
+            source,
+        };
+        let cmaps = self
+            .table(cmap::TAG)
+            .and_then(|t| build_cmaps(t, self.num_glyphs));
+        let mut subs: Vec<(Sub, FtCharmapSource)> = cmaps
+            .iter()
+            .flatten()
+            .map(|s| (*s, FtCharmapSource::Cmap(s.offset)))
+            .collect();
+        if cmaps.is_some()
+            && let Some(dmap) = self.table(Tag::new(b"DMAP"))
+        {
+            let mut dmaps: Vec<Option<Sub>> = build_cmaps(dmap, self.num_glyphs)
+                .unwrap_or_default()
+                .into_iter()
+                .map(Some)
+                .collect();
+            // `tt_face_build_dmaps`: expose a DMAP subtable for each
+            // encoding that no charmap has.
+            for j in 0..dmaps.len() {
+                let Some(d) = dmaps.get(j).copied().flatten() else {
+                    continue;
+                };
+                if d.is_variation() {
+                    continue;
+                }
+                let found = subs
+                    .iter()
+                    .any(|(s, _)| !s.is_variation() && s.encoding() == d.encoding());
+                if found {
+                    continue;
+                }
+                let best = if d.encoding() == Encoding::Unicode {
+                    find_unicode_dmap(&dmaps)
+                } else {
+                    Some(j)
+                };
+                if let Some(slot) = best.and_then(|b| dmaps.get_mut(b))
+                    && let Some(s) = slot.take()
+                {
+                    subs.push((s, FtCharmapSource::Dmap(s.offset)));
+                }
+            }
+            if !subs.iter().any(|(s, _)| s.is_variation())
+                && let Some(s) = dmaps
+                    .iter()
+                    .rev()
+                    .flatten()
+                    .find(|d| d.is_variation())
+                    .copied()
+            {
+                subs.push((s, FtCharmapSource::Dmap(s.offset)));
+            }
+        }
+        let mut out: Vec<FtCharmap> = subs.iter().map(|(s, src)| charmap(s, *src)).collect();
+        let names = FtCharmap {
+            platform_id: 3,
+            encoding_id: 1,
+            format: -1,
+            source: FtCharmapSource::GlyphNames,
+        };
+        // `sfnt_load_face`: a Unicode charmap from the `post` names when
+        // no charmap has a Unicode or symbol encoding.
+        let has_unicode = out.iter().any(|c| {
+            matches!(
+                find_encoding(c.platform_id, c.encoding_id),
+                Encoding::Unicode | Encoding::MsSymbol
+            )
+        });
+        if !has_unicode
+            && (0..self.num_glyphs).any(|g| {
+                self.ft_post_glyph_name(GlyphId(g), self.num_glyphs, &|k| self.ft_post_string(k))
+                    .is_some_and(ps_has_unicode)
+            })
+        {
+            out.push(names);
+        }
+        // `cff_face_init`.
+        if self.sfnt().version() == u32::from_be_bytes(*b"OTTO")
+            && let Ok(cff) = crate::Cff::new(self)
+        {
+            let has_unicode = out
+                .iter()
+                .any(|c| (c.platform_id, c.encoding_id) == (3, 1) || c.platform_id == 0);
+            let charset = (cff.version() == Version::Cff)
+                .then(|| cff.charset())
+                .flatten();
+            if !has_unicode
+                && charset.is_some()
+                && (0..cff.num_glyphs()).any(|g| {
+                    cff.charset_string(None, GlyphId(g))
+                        .is_some_and(|n| ps_has_unicode(n.split(|&b| b == 0).next().unwrap_or(n)))
+                })
+            {
+                out.push(names);
+            }
+            if let (Some(encoding), Some(charset)) = (cff.encoding(), charset)
+                && encoding.ft_has_count(&charset)
+            {
+                let id = match cff.top_dict().encoding {
+                    0 => 0,
+                    1 => 1,
+                    _ => 2,
+                };
+                out.push(FtCharmap {
+                    platform_id: 7,
+                    encoding_id: id,
+                    format: -1,
+                    source: FtCharmapSource::CffEncoding,
+                });
+            }
+        }
+        out
+    }
+}
+
+/// Whether `ps_unicodes_init` maps a glyph of this name: a non-empty name
+/// whose `ps_unicode_value`, without the variant bit, is not 0.
+fn ps_has_unicode(name: &[u8]) -> bool {
+    !name.is_empty() && ps_unicode_value(name) != 0
+}
+
+/// `ps_unicode_value` without the variant bit: `uniXXXX` (four
+/// upper-case hexadecimal digits), `uXXXX` to `uXXXXXX`, each optionally
+/// followed by a suffix after a dot, or a name of the Adobe Glyph List
+/// (without the suffix after a dot that is not the first character); 0
+/// for none.
+fn ps_unicode_value(name: &[u8]) -> u32 {
+    let hex = |digits: &[u8], max: usize| {
+        let mut value = 0u32;
+        let mut count = 0usize;
+        for &c in digits.iter().take(max) {
+            let d = match c {
+                b'0'..=b'9' => c.wrapping_sub(b'0'),
+                b'A'..=b'F' => c.wrapping_sub(b'A').wrapping_add(10),
+                _ => break,
+            };
+            value = value.wrapping_shl(4).wrapping_add(u32::from(d));
+            count = count.saturating_add(1);
+        }
+        (value, count)
+    };
+    let ends = |rest: Option<&u8>| matches!(rest, None | Some(b'.'));
+    if let Some(digits) = name.strip_prefix(b"uni") {
+        let (value, count) = hex(digits, 4);
+        if count == 4 && ends(digits.get(4)) {
+            return value;
+        }
+    }
+    if let Some(digits) = name.strip_prefix(b"u") {
+        let (value, count) = hex(digits, 6);
+        if count >= 4 && ends(digits.get(count)) {
+            return value;
+        }
+    }
+    let base = name
+        .iter()
+        .skip(1)
+        .position(|&b| b == b'.')
+        .and_then(|p| name.get(..p.saturating_add(1)))
+        .unwrap_or(name);
+    sofel_type1::type42::adobe_glyph_list_unicode(base).unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ps_unicode_values() {
+        assert_eq!(ps_unicode_value(b"uni0041"), 0x41);
+        assert_eq!(ps_unicode_value(b"uni0041.sc"), 0x41);
+        assert_eq!(ps_unicode_value(b"uni00410042"), 0);
+        assert_eq!(ps_unicode_value(b"u1F600"), 0x1F600);
+        assert_eq!(ps_unicode_value(b"uacute"), 0xFA);
+        assert_eq!(ps_unicode_value(b"A.swash"), 0x41);
+        assert_eq!(ps_unicode_value(b".notdef"), 0);
+        assert_eq!(ps_unicode_value(b"glyph1"), 0);
+        assert_eq!(ps_unicode_value(b"uni0000"), 0);
+    }
+}

@@ -19,7 +19,11 @@ pub struct Face {
     pub head: Vec<(String, String)>,
     pub hhea: Vec<(String, String)>,
     pub maxp: Vec<(String, String)>,
+    /// FreeType's charmaps in its order (`cmap` lines; for sofel,
+    /// `sofel_font::Font::ft_charmaps`, ADR 0103).
     pub charmaps: Vec<Charmap>,
+    /// sofel only: every encoding record of `cmap`, for `cmap-validate`.
+    pub records: Vec<Charmap>,
     /// `(glyph, advance)`; `None` when sofel could not read it.
     pub advances: Vec<(u32, Option<i64>)>,
     /// ADR 0016: `FT_Get_FSType_Flags`.
@@ -50,6 +54,9 @@ pub struct Charmap {
     pub readable: bool,
     /// sofel only: whether its validator reported an Error.
     pub validator_error: bool,
+    /// sofel only: FreeType makes this charmap itself (from glyph names
+    /// or the CFF Encoding); its mappings are not compared.
+    pub made: bool,
 }
 
 // ---------------------------------------------------------------- ft-dump
@@ -98,6 +105,7 @@ pub fn parse_ft_dump(text: &str) -> Result<Vec<Face>, String> {
                 maps: Vec::new(),
                 readable: true,
                 validator_error: false,
+                made: false,
             }),
             "map" => {
                 let pair = (num(words.next(), line)?, num(words.next(), line)?);
@@ -182,12 +190,12 @@ pub fn sofel_faces(file: &[u8], glyphs_for: &dyn Fn(u32) -> Option<u32>) -> Vec<
                 error: Some(e),
                 ..Face::default()
             },
-            Ok(s) => sofel_face(&s, index, glyphs_for(index)),
+            Ok(s) => sofel_face(&s, file, index, glyphs_for(index)),
         })
         .collect()
 }
 
-fn sofel_face(s: &Sfnt<'_>, index: u32, list_glyphs: Option<u32>) -> Face {
+fn sofel_face(s: &Sfnt<'_>, file: &[u8], index: u32, list_glyphs: Option<u32>) -> Face {
     let maxp = s
         .table(Tag::new(b"maxp"))
         .and_then(|d| Maxp::new(d, CountWidth::U16).ok());
@@ -274,9 +282,11 @@ fn sofel_face(s: &Sfnt<'_>, index: u32, list_glyphs: Option<u32>) -> Face {
         f
     });
 
-    let charmaps = s
+    let records = s
         .table(cmap::TAG)
-        .map_or_else(Vec::new, |data| charmaps(data, num_glyphs));
+        .map_or_else(Vec::new, |data| records(data, num_glyphs));
+    let charmaps =
+        sofel_font::Font::new(file, index).map_or_else(|_| Vec::new(), |font| charmaps(&font));
 
     let advances = match (s.table(Tag::new(b"hmtx")), hhea, num_glyphs, list_glyphs) {
         (Some(d), Some(h), Some(n), Some(list)) => match Hmtx::new(d, h.number_of_h_metrics(), n) {
@@ -297,6 +307,7 @@ fn sofel_face(s: &Sfnt<'_>, index: u32, list_glyphs: Option<u32>) -> Face {
         hhea: hhea_fields,
         maxp: maxp_fields,
         charmaps,
+        records,
         advances,
         ..Face::default()
     }
@@ -383,7 +394,37 @@ pub fn add_font_values(face: &mut Face, font: &sofel_font::Font<'_>, ft: &Face) 
         .collect();
 }
 
-fn charmaps(data: &[u8], num_glyphs: Option<u32>) -> Vec<Charmap> {
+/// FreeType's charmaps as `sofel_font::Font::ft_charmaps` gives them,
+/// with the mappings of the subtable each reads from.
+fn charmaps(font: &sofel_font::Font<'_>) -> Vec<Charmap> {
+    use sofel_font::FtCharmapSource;
+    font.ft_charmaps()
+        .iter()
+        .map(|c| {
+            let sub = match c.source {
+                FtCharmapSource::Cmap(at) => font.table(cmap::TAG).map(|t| (t, at)),
+                FtCharmapSource::Dmap(at) => font.table(Tag::new(b"DMAP")).map(|t| (t, at)),
+                FtCharmapSource::GlyphNames | FtCharmapSource::CffEncoding => None,
+            };
+            let subtable = sub.map(|(t, at)| Subtable::new(t, at));
+            Charmap {
+                platform: c.platform_id,
+                encoding: c.encoding_id,
+                format: i64::from(c.format),
+                maps: subtable
+                    .and_then(Result::ok)
+                    .map(|s| s.mappings().map(|(c, g)| (c, g.0)).collect())
+                    .unwrap_or_default(),
+                readable: subtable.is_none_or(|s| s.is_ok()),
+                validator_error: false,
+                made: sub.is_none(),
+            }
+        })
+        .collect()
+}
+
+/// Every encoding record of the `cmap` table `data`.
+fn records(data: &[u8], num_glyphs: Option<u32>) -> Vec<Charmap> {
     let Ok(c) = Cmap::new(data) else {
         return Vec::new();
     };
@@ -405,6 +446,7 @@ fn charmaps(data: &[u8], num_glyphs: Option<u32>) -> Vec<Charmap> {
                     .unwrap_or_default(),
                 readable: sub.is_ok(),
                 validator_error,
+                made: false,
             }
         })
         .collect()

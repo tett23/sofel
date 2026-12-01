@@ -425,3 +425,70 @@ fn adr0082_a2_golem_fonts() {
             .collect();
     assert_eq!(a2_lines(&testdata), expected);
 }
+
+// ------------------------------------------------------------- ADR 0103
+
+/// FreeType's eight metrics of `glyph` in face 0 of `path` on a fresh
+/// face (`ft-dump --glyph-metrics`), `None` when FreeType cannot load it.
+fn ft_glyph_metrics(path: &Path, glyph: u32) -> Option<[i32; 8]> {
+    let exe = paths::ft_dump();
+    paths::require(&exe, "ft-dump").unwrap_or_else(|e| panic!("{e}"));
+    let out = Command::new(exe)
+        .arg("--glyph-metrics")
+        .arg(path)
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let text = String::from_utf8(out.stdout).unwrap();
+    let prefix = format!("glyph_metrics {glyph} ");
+    let line = text.lines().find(|l| l.starts_with(&prefix)).unwrap();
+    let v: Vec<i32> = line[prefix.len()..]
+        .split(' ')
+        .map(|w| w.parse().unwrap())
+        .collect();
+    (v[0] == 0).then(|| v[1..].try_into().unwrap())
+}
+
+/// I2 (sofel ADR 0103): the glyphs of Golem's fonts whose charstrings run
+/// `random` give the same metrics before and after the other glyphs are
+/// read, and FreeType's values on a fresh face.
+#[test]
+fn adr0103_i2_random_glyph_metrics_do_not_depend_on_order() {
+    let testdata = paths::testdata();
+    paths::require(&testdata, "the test data").unwrap_or_else(|e| panic!("{e}"));
+    let dir = std::env::temp_dir().join(format!("sofel-adr0103-i2-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut compared = 0;
+    for (name, bytes, glyph) in a2_fonts(&testdata) {
+        if name == "intcall" {
+            continue; // no random
+        }
+        let font = sofel_font::Font::new(&bytes, 0).unwrap();
+        let outlines = sofel_outline::Outlines::new(font.default_instance());
+        let mut scratch = sofel_outline::Scratch::default();
+        let mut metrics = |g: u32| {
+            outlines
+                .ft_glyph_metrics(sofel_read::GlyphId(g), &mut scratch)
+                .map(|m| m.to_array())
+                .ok()
+        };
+        let first = metrics(glyph);
+        for g in 0..font.num_glyphs() {
+            metrics(g);
+        }
+        let after = metrics(glyph);
+        let again = metrics(glyph);
+        assert_eq!(first, after, "{name}: glyph {glyph} after the other glyphs");
+        assert_eq!(first, again, "{name}: glyph {glyph} read twice");
+        let p: PathBuf = dir.join(format!("{name}.otf"));
+        std::fs::write(&p, &bytes).unwrap();
+        assert_eq!(
+            first,
+            ft_glyph_metrics(&p, glyph),
+            "{name}: glyph {glyph} against FreeType"
+        );
+        compared += 1;
+    }
+    std::fs::remove_dir_all(&dir).ok();
+    assert!(compared > 10, "only {compared} fonts compared");
+}

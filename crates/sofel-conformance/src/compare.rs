@@ -10,15 +10,18 @@
 //!   fields for its interpreter when loading (`src/sfnt/ttload.c`): it
 //!   raises `maxFunctionDefs` to 64 and caps `maxTwilightPoints` at
 //!   0xFFFB. The same adjustment is applied to sofel's raw values here.
-//! - `cmap:<platform>:<encoding>[:<n>]`: for each charmap FreeType
-//!   accepted, sofel reads the same subtable (the `n`-th with that
-//!   platform and encoding, when there are several) with the same format
-//!   and mappings. Glyphs not below FreeType's numGlyphs are left out, as
-//!   `FT_Get_Next_Char` skips them. Charmaps of platform 7 (Adobe) that
-//!   are not in the `cmap` table are synthesized by FreeType from
-//!   PostScript glyph names and are not compared.
-//! - `cmap-validate:<platform>:<encoding>[:<n>]`: for each subtable
-//!   FreeType dropped, the sofel validator reports an Error.
+//! - `charmaps`: the platform, encoding and format of FreeType's
+//!   charmaps, in FreeType's order, equal those of
+//!   `sofel_font::Font::ft_charmaps` (ADR 0103).
+//! - `cmap:<platform>:<encoding>[:<n>]`: when `charmaps` passes, each
+//!   charmap that reads a subtable (the `n`-th with that platform and
+//!   encoding, when there are several) has the same mappings. Glyphs not
+//!   below FreeType's numGlyphs are left out, as `FT_Get_Next_Char` skips
+//!   them. The charmaps FreeType makes itself, from glyph names or the
+//!   CFF Encoding, are not compared.
+//! - `cmap-validate:<platform>:<encoding>[:<n>]`: for each encoding
+//!   record of `cmap` that FreeType dropped, the sofel validator reports
+//!   an Error.
 //! - `hmtx`: the advances of all glyphs below FreeType's numGlyphs.
 //! - ADR 0016: `fs_type`, `ps_name`, `face_metrics` (the `FT_Face`
 //!   values), `sfnt_names` (every `FT_Get_Sfnt_Name` record),
@@ -179,21 +182,18 @@ pub fn compare(font: &str, ft: &[Face], ours: &[Face]) -> Vec<Item> {
         }
 
         let limit = f.num_glyphs.unwrap_or(0);
-        let ft_maps = keyed(&f.charmaps);
-        let our_maps = keyed(&o.charmaps);
-        for (key, fm) in &ft_maps {
-            if key.0 == 7 && !our_maps.contains_key(key) {
-                continue;
-            }
-            let name = cmap_name("cmap", *key);
-            let (ok, detail) = match our_maps.get(key) {
-                None => (false, "sofel has no such encoding record".to_string()),
-                Some(om) if !om.readable => (false, "sofel cannot read the subtable".to_string()),
-                Some(om) if om.format != fm.format => (
-                    false,
-                    format!("format: FreeType {}, sofel {}", fm.format, om.format),
-                ),
-                Some(om) => {
+        // ADR 0103: FreeType's charmaps in order.
+        let triple = |m: &Charmap| (m.platform, m.encoding, m.format);
+        let ft_list: Vec<_> = f.charmaps.iter().map(triple).collect();
+        let our_list: Vec<_> = o.charmaps.iter().map(triple).collect();
+        items.push(list_item(font, f.index, "charmaps", &ft_list, &our_list));
+        if ft_list == our_list {
+            for ((key, fm), om) in keyed(&f.charmaps).into_iter().zip(&o.charmaps) {
+                if om.made {
+                    continue;
+                }
+                let name = cmap_name("cmap", key);
+                let (ok, detail) = if om.readable {
                     let ours: Vec<(u32, u32)> = om
                         .maps
                         .iter()
@@ -201,11 +201,14 @@ pub fn compare(font: &str, ft: &[Face], ours: &[Face]) -> Vec<Item> {
                         .filter(|&(_, g)| g < limit)
                         .collect();
                     (ours == fm.maps, first_difference(&fm.maps, &ours))
-                }
-            };
-            items.push(item(font, f.index, &name, ok, detail));
+                } else {
+                    (false, "sofel cannot read the subtable".to_string())
+                };
+                items.push(item(font, f.index, &name, ok, detail));
+            }
         }
-        for (key, om) in &our_maps {
+        let ft_maps = keyed(&f.charmaps);
+        for (key, om) in &keyed(&o.records) {
             if !ft_maps.contains_key(key) {
                 let name = cmap_name("cmap-validate", *key);
                 items.push(item(

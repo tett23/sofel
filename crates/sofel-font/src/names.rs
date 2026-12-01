@@ -737,7 +737,7 @@ impl<'a> Font<'a> {
         }
     }
 
-    fn ft_post_glyph_name(
+    pub(crate) fn ft_post_glyph_name(
         &self,
         glyph: GlyphId,
         num_glyphs: u32,
@@ -793,7 +793,7 @@ impl<'a> Font<'a> {
     /// strings are read one after the other up to the end of the table
     /// (the last one cut there), each up to its first 0 byte; missing
     /// ones are empty.
-    fn ft_post_string(&self, k: usize) -> Option<&'a [u8]> {
+    pub(crate) fn ft_post_string(&self, k: usize) -> Option<&'a [u8]> {
         let data = self.table(post::TAG)?;
         let n = usize::from(be::u16_at(data, 32)?);
         let mut at = 34usize.saturating_add(n.saturating_mul(2));
