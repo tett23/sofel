@@ -561,7 +561,7 @@ end put\n%ADOEndFontDict\ndef\n(Binary) 24 StartData\n"
         "%!PS-TrueTypeFont-1.0\n/FontName /TestOutline def\n/FontType 42 def\n/FontMatrix [1 0 0 1 0 0] def\n/FontBBox [0 0 1000 1000] def\n/PaintType 0 def\n/Encoding StandardEncoding def\n/CharStrings {glyphs} dict dup begin\n/.notdef 0 def\n{chars}end readonly def\n/sfnts [\n{hex}] def\n"
     )
     .into_bytes();
-    type42.extend(std::iter::repeat_n(b' ', inner.len() * 3));
+    type42.extend(std::iter::repeat_n(b' ', inner.len().saturating_mul(3)));
     vec![
         ("synthetic.cff", BARE_CFF.to_vec()),
         ("synthetic-cef.otf", cef),
