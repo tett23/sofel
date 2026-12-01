@@ -710,6 +710,16 @@ sofelのC ABIは、`hb_*` と `FT_*` と互換のABIではない（[ADR 0015](ad
 cargo build --release --target wasm32-unknown-unknown -p sofel-font -p sofel-outline -p sofel-raster
 ```
 
+HaskellのプログラムからC ABIを使うときは、GHCのwasmのバックエンドで、`wasm32-wasip1` の静的ライブラリ（`cargo build --release -p sofel-capi --target wasm32-wasip1` でできる `target/wasm32-wasip1/release/libsofel_capi.a`）をリンクできる（[ADR 0105](adr/0105-ghc-wasm-link-check.md)）。
+CIは、Golemと同じGHCのwasmのツールチェーン（ghc-wasm-metaの9.10の版）で、FFIでフォントを開き、シェーピングし、サブセットを作る小さなプログラム（`tools/ghc-wasm-link/Main.hs`）をリンクし、wasmtimeで走らせて確かめている。
+リンクには、静的ライブラリのほかのライブラリを渡さなくてよい。
+
+```sh
+wasm32-wasi-ghc -O -o main.wasm Main.hs target/wasm32-wasip1/release/libsofel_capi.a
+```
+
+x86-64のLinuxでは、`sh tools/ghc-wasm-link/fetch.sh` で同じツールチェーンを `target/ghc-wasm` に入れ、`sh tools/ghc-wasm-link/run.sh` で同じ確かめを手元で走らせられる。
+
 ## 性能
 
 FreeTypeとHarfBuzzとの比較は [benchmarks/](benchmarks/) にある。
