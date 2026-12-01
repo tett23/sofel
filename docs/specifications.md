@@ -573,9 +573,23 @@ PE32 では `RT_FONT` の名前・言語ディレクトリを順にたどり、�
 
 ## 共通フェイス API
 
-`FaceData::new` は入力を保持して圧縮形式を展開し、`FaceData::open` は番号で `OpenedFace` を開く。`OpenedFace::as_face` の `Face` は、sfnt、素の CFF と CEF、Type1、CID、Type42、PFR、BDF、PCF、FNT、FON の文字対応、グリフ数、送り幅、ペアカーニング、固定ストライクを問い合わせる。
+`sofel-font::FaceData::new` は入力を複製して圧縮形式を展開し、`FaceData::open` は番号で `OpenedFace` を開く。`OpenedFace::as_face` の `Face` は、sfnt、素の CFF と CEF、Type1、CID、Type42、PFR、BDF、PCF、FNT、FON の文字対応、グリフ数、送り幅、ペアカーニング、固定ストライクを問い合わせる。
 
-送り幅とカーニングは、指定した 1 以上の ppem で 26.6 ピクセルに換算する。輪郭と画像は `sofel-glyph-render`、通常のシェーピングは `sofel-shape::shape_face` が扱う。既存の `Font` と形式別 API の単位は変えない（[ADR 0100](adr/0100-common-face-api.md)）。
+`FaceData` は入力、展開結果、Type1 の復号結果を持ち、`OpenedFace` は形式別の解析結果を持ち、`Face` はそれらを借りる。外側の gzip、LZW、bzip2、WOFF、WOFF2 は既存のデコーダで展開する。`FaceData::face_count` はフェイスの件数を返し、件数以上の番号を `FaceData::open` に渡すと失敗する。共通フェイスは既存の `Font` と `sofel_font_t` を置き換えず、可変フォントの座標とヒンティングの指定を受け取らない（[ADR 0100](adr/0100-common-face-api.md)）。
+
+サイズは正方形ピクセルの `ppem`（1 以上の `u16`）と、省略できる固定ストライク番号で指定する。ストライクの横と縦の 26.6 ppem は、それぞれ `(値 + 32) / 64` で整数へ丸めて要求 ppem と比べる。ストライク番号を指定したときは、丸めた横と縦の両方が要求 ppem と一致しなければ失敗する。省略したときは、ビットマップだけのフェイス（BDF、PCF、FNT、FON、輪郭の無い sfnt と PFR）はこの条件を満たす最初のストライクを選び、無ければ失敗する。輪郭を持つフェイスでは輪郭を使う。画像は拡大縮小せず、選んだストライクの画像をそのまま返す。Type42 は FreeType の Type42 ドライバと同じく、埋め込み sfnt のストライクを公開しない（[ADR 0100](adr/0100-common-face-api.md)）。
+
+共通フェイスの送り幅、カーニング、輪郭座標、シェーピングの位置は、符号付き整数の 26.6 ピクセルで返す。フォント単位の値は、`FT_DivFix(ppem * 64, UPM)` の 16.16 スケールに `FT_MulFix` を掛けて換算する。固定画像の整数ピクセルの送り幅（BDF、PCF、FNT、FON と、sfnt の EBDT と CBDT のストライク）は 64 倍し、PFR の埋め込み画像の 26.6 ピクセルの送り幅はそのまま使う。sbix のストライクの送り幅は、`hmtx` の値をストライクの ppem で換算する。UPM がゼロのときと、スケールや換算の結果が `i32` に収まらないときは失敗する。形式別 API の単位は変えない（[ADR 0100](adr/0100-common-face-api.md)）。
+
+`Face::kerning` は形式ごとのペア情報を `FT_Get_Kerning`（`FT_KERNING_UNFITTED`）と同じ値で返し、ピクセル格子へ丸めない。sfnt では `TT_CONFIG_OPTION_GPOS_KERNING` が無効の FreeType と同じく旧 `kern` 表の直接のペアだけを引き、GPOS は使わない。Type42 は埋め込み sfnt の `kern` 表を、Type1 は付加した AFM または PFM のペアを、PFR は物理フォントレコードの extra item のうち種類4（ペアのカーニング）を引く。素の CFF と CEF、CID、BDF、PCF、FNT、FON は、FreeType と同じくペア情報を持たないので常に `(0, 0)` を返す。登録の無い有効なペアは `(0, 0)`、範囲外のグリフは失敗する。`OpenedFace::attach_afm` と `attach_pfm` は Type1 の付加メトリクスを置き換え、ほかの形式では失敗する（[ADR 0100](adr/0100-common-face-api.md)）。
+
+輪郭は `sofel_glyph_render::draw_face_outline` が、FreeType の `FT_LOAD_NO_HINTING | FT_LOAD_NO_BITMAP` に相当する条件で、各形式の既存の座標変換と丸めを使って描く。ビットマップだけのフェイスは、ppem に合うストライクがあれば `FaceRenderError::Render(RenderError::Outline(OutlineError::NoGlyphData))` で、無ければ送り幅と同じストライクの誤り（`FaceError::InvalidStrike`）で失敗する。画像は `sofel_glyph_render::render_face` が、選んだストライクか輪郭から、`sofel_render_glyph` と同じ 8 ビットのグレーで返す。`sofel_shape::shape_face` は、sfnt では通常のシェーピングを使う。レイアウト表の無い形式では、`shape_fallback` の fallback のシェーパーと同じ文字順、方向、クラスタの扱いで、共通フェイスの文字対応と送り幅を使い、`kern` 機能が有効な横組みでは `Face::kerning` の横の値を送りに足す。`kern` は既定で有効で、機能の指定で無効にできる。縦組みのフォールバックには横のペアカーニングを足さない（[ADR 0100](adr/0100-common-face-api.md)）。
+
+C ABI の `sofel_face_t` は、入力の複製、展開結果、形式別の解析結果を持つ読み取り専用のハンドルである。作った後に入力を解放してよく、スレッドの間で共有してよい。`sofel_face_with_metrics` は、元のハンドルを変えずに、AFM（`SOFEL_METRICS_AFM`）か PFM（`SOFEL_METRICS_PFM`）を付加した新しいハンドルを返し、元のハンドルと付加データを解放した後も使える。ストライクを指定しないときは `UINT32_MAX` を渡す。`sofel_face_render_glyph` は容量が足りないとき必要な長さを書き、画素の配列を書き換えない。`sofel_face_outline_draw` は、ビットマップだけのフェイスで、ppem に合うストライクがあれば `SOFEL_ERROR_NO_GLYPH_DATA` を、無ければ `SOFEL_ERROR_INVALID_ARGUMENT` を返す。Rust と C は同じ入力で同じ結果と成否を返す（[ADR 0100](adr/0100-common-face-api.md)）。
+
+`sofel render` と `sofel render --text` の旧形式の入口は共通フェイスを使う。既定の画像の優先順位と `--no-bitmap` の扱いは変えず、使うストライクを共通入口へ明示する（[ADR 0100](adr/0100-common-face-api.md)）。
+
+適合テストは、固定版 FreeType 2.15.0 の `ft-dump` を参照にして、[ADR 0090](adr/0090-legacy-format-conformance-fonts.md) の実フォント（cmr10 の PFB と AFM と PFM、Spleen の BDF、PCF、FON、dfont、WOFF、WOFF2）と、不足する形式の合成入力（素の CFF、CEF、CID、Type42、PFR）を照合する。照合するのは、全フェイスと全グリフの文字対応、送り幅、ペアカーニング、ppem 1、8、20、72 の輪郭、sfnt の固定ストライクの画像と送り幅である。C ABI と CLI は、これらに合成の FNT と FON を加えた入力の全グリフで、Rust の共通操作と比べる（[ADR 0100](adr/0100-common-face-api.md)）。
 
 ## PFR フェイス
 

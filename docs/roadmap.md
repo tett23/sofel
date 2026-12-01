@@ -37,11 +37,6 @@
 - **モジュールの設定**：`no-stem-darkening`、`darkening-parameters`、`increase-x-height`、`fallback-script`、`default-script` を FreeType の既定値に固定している。設定を受け取る API は無い。[ADR 0086](adr/0086-hinting-module-properties.md) で、ロード指定で受け取ると採択した（未実装）。
 - **`Outlines` 以外のフェイス**：Type1、CID、Type42、PFR、素の CFF のフェイスは自動ヒンティングできない。
 
-### [ADR 0065](adr/0065-legacy-faces-and-webfonts.md)、[ADR 0100](adr/0100-common-face-api.md): 旧形式を含む共通フェイス API
-
-[ADR 0065](adr/0065-legacy-faces-and-webfonts.md) は修正の ADR により採択（未実装）で、[ADR 0100](adr/0100-common-face-api.md) は採択（未実装）である。
-既存の `Font` と `sofel_font_t` は保ち、旧形式を含む形式別のフェイスを借用する `Face` と `sofel_face_t` で、グリフ数、Unicode 文字対応、送り幅、カーニング、固定ストライクの列挙と選択を共通にする。
-
 ## HarfBuzz のサニタイザの移植
 
 [ADR 0044](adr/0044-shaping-conformance-exceptions.md) で認めた dfont の差は、[ADR 0058](adr/0058-dfont-face-selection.md) に従って解消した。
