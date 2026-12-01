@@ -638,8 +638,8 @@ sofel_segment_t in = {SOFEL_DIRECTION_TTB, 0, NULL}, props; /* 文字体系と�
 sofel_segment_guess(text, len, &in, NULL, &props);
 sofel_feature_t kern;
 sofel_feature_parse("vkrn", 4, &kern);
-sofel_shape_plan_t *plan = sofel_shape_plan_create(font, &props, &kern, 1, &err); /* 覚えて使いまわす */
-sofel_shape(font, NULL, plan, buf); /* scale が NULL ならフォントの単位 */
+sofel_shape_plan_t *plan = sofel_shape_plan_create(font, NULL, &props, &kern, 1, &err); /* 覚えて使いまわす */
+sofel_shape(font, NULL, NULL, plan, buf); /* location が NULL なら既定の位置、scale が NULL ならフォントの単位 */
 uint32_t gids[64], clusters[64];
 int32_t pos[4 * 64]; /* x_advance, y_advance, x_offset, y_offset */
 int64_t n = sofel_buffer_glyphs(buf, gids, clusters, NULL, pos, 64);
@@ -667,6 +667,39 @@ sofel_subset_input_destroy(input);
 
 - `sofel-read` の表のビューは公開しない。表のバイト列を `sofel_font_table` で取り出して読む。公開しない関数とその理由は `crates/sofel-capi/unmapped.txt` にある。
 - `wasm32-wasip1` では、同じ静的ライブラリをwasi-sdkのclangでCのプログラムとリンクできる。例外処理の提案もC++の実行時ライブラリも要らない。
+
+## HarfBuzzとFreeTypeから移る
+
+sofelのC ABIは、`hb_*` と `FT_*` と互換のABIではない（[ADR 0015](adr/0015-c-abi.md)）。
+関数の対応は1対1ではない。
+たとえば、`sofel_font_create` は `hb_blob_create`、`hb_face_create`、`hb_font_create`、`FT_New_Memory_Face` に当たる。
+逆に、`FT_Load_Glyph` のフラグの組み合わせは、`sofel_outline_load`、`sofel_outline_load_truetype_mono` などの関数の選択に分かれる。
+各関数がどのHarfBuzzとFreeTypeの関数に当たるかは、`sofel.h` の各関数の説明の `HarfBuzz:` と `FreeType:` の行にある。
+
+移るときに書き方が変わるのは、次の点である。
+
+| HarfBuzzとFreeType | sofel |
+|---|---|
+| blob、face、font（HarfBuzz）や Library、Face（FreeType）を作り、参照カウントで共有する | `sofel_font_create` の1つを作り、`sofel_font_destroy` で壊す。参照カウントは無い。フォントは不変で、スレッドの間で共有できる |
+| blob の mode でバイト列を複製できる | 複製しない。フォントと位置を壊すまで、バイト列を生かしておき、変えない |
+| `hb_font_set_variations`、`FT_Set_Var_Design_Coordinates`、`hb_font_set_scale`、`FT_Set_Char_Size` でフォントの状態を変える | 位置（`sofel_location_t`）と大きさ（`sofel_scale_t`、ppem、倍率）を値として作り、呼び出しのたびに渡す。NULL なら既定の位置とフォントの単位 |
+| FreeType の顔はスレッドごとに排他が要る | 作業領域（`sofel_outline_scratch_t`、`sofel_rasterizer_t`、`sofel_buffer_t` など）をスレッドごとに持ち、フォントは排他なしで共有する |
+| HarfBuzz は失敗しても空のオブジェクトを返す。FreeType は `FT_Error` を返す | `int32_t` の誤りの番号（`SOFEL_OK` は0、誤りは負）を返す。構築子は NULL を返し、番号を `*error` に書く。戻り値を必ず確かめる |
+| 結果を内部の配列から借りる（`hb_buffer_get_glyph_infos`、グリフスロット） | 呼び出し側の配列に書く。容量が足りなければ `SOFEL_ERROR_BUFFER_TOO_SMALL` と要る長さを返すので、その長さで呼びなおす |
+| `hb_shape` が計画を内部で作る | `sofel_shape_plan_create` で計画を作って持ち、`sofel_shape` に渡す。結果は `sofel_buffer_glyphs` で取り出す |
+| `hb_buffer_guess_segment_properties` はロケールから言語を決める | `sofel_segment_guess` はロケールを読まない。既定の言語を引数で渡す |
+| `hb_draw_funcs` の座標は float | ペンの5つの関数の座標は int32（フォントの単位か26.6） |
+| `hb_paint_funcs` のコールバックで塗りを受けとる | 塗りの命令の配列（`sofel_paint_commands_t`）を受けとり、`sofel_paint_commands_free` で解放する |
+| `hb_subset_input_set` で `hb_set_t` を取り出して操作する | `sofel_subset_input_set_add(input, SOFEL_SUBSET_SET_*, v)` のように、集合の種類を引数で渡す。結果はバイト列（`sofel_bytes_t`）で返る |
+| HarfBuzzの値とFreeTypeの値を、どちらかのライブラリから引く | HarfBuzzと同じ値は `sofel_*`、FreeTypeと同じ値は `sofel_*_ft_*` の関数で引く（[ADR 0015](adr/0015-c-abi.md)） |
+
+次のものには、sofelに当たる関数が無い。
+
+- `FT_Set_Charmap`：`sofel_font_nominal_glyph` は、HarfBuzzが選ぶcmapのサブテーブルで文字を引く。
+- 途中で止める輪郭の分解：ペンの関数は値を返さないので、`sofel_outline_decompose` を途中で止められない。
+- `FT_Property_Set`：ヒンタの設定は、既定の値に固定している（[ADR 0086](adr/0086-hinting-module-properties.md) が、ロードの指定として受けとると決めた。未実装）。
+- `hb_font_funcs`：フォントの値を引く関数は差しかえられない。
+- `FT_Memory`：確保の関数は差しかえられない。Rustから使うときは、`#[global_allocator]` で差しかえられる。
 
 ## wasmで使う
 
