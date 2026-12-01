@@ -60,7 +60,7 @@ pub(super) fn darkening_hints(
 type DarkeningHints = (Vec<Vec<(i64, i64)>>, Vec<usize>);
 
 /// Draw one PFA or PFB Type 1 glyph by glyph index.
-/// Unsupported Type 1 operators return [`OutlineError::InvalidCharString`].
+/// Malformed Type 1 operators return [`OutlineError::InvalidCharString`].
 pub fn draw_type1(
     face: &Type1Face<'_>,
     glyph: usize,
@@ -570,6 +570,7 @@ fn decode_program<P: Pen>(
                                 .ok_or(OutlineError::InvalidCharString)?,
                         );
                     }
+                    38..=255 => stack.clear(), // FreeType psintrp.c ignores reserved escapes.
                     _ => return Err(OutlineError::InvalidCharString),
                 }
             }

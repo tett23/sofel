@@ -22,14 +22,6 @@
 
 すべての機能の実装が終わってから高速化に着手する。実装中は [ADR 0005](adr/0005-conformance-tests.md) に従って出力を照合し、[ADR 0006](adr/0006-performance-measurement.md) に従って性能を記録する。下記の性能差の原因調査と最適化は実装完了後に行う。
 
-### Golem が使う OpenType 機能タグの列挙
-
-Golem はフォントを開くときに GSUB と GPOS の機能タグをすべて読み、指定した機能を持つフォントがない場合に診断を出す。[ADR 0020](adr/0020-shaping-foundation.md) の FeatureList は Rust からタグを読める。Golem の Haskell バインディングからも使えるよう、サニタイズ後の各表のタグを列挙する C API を [ADR 0075](adr/0075-layout-feature-tags.md) で採択した。表がない場合、複数のタグがある場合、同じタグが繰り返される場合の件数と順序を HarfBuzz の `hb_ot_layout_table_get_feature_tags` と照合する。
-
-### FreeType のグリフの縁取り
-
-縁取りした文字を描く用途では、FreeType のグリフストローカが元の輪郭から線幅、端点、接合部の指定に応じて内側と外側の輪郭を作る。閉じたグリフ輪郭を対象に、この操作を [ADR 0076](adr/0076-glyph-outline-stroking.md) で採択した。`FT_Glyph_Stroke` と `FT_Glyph_StrokeBorder` を照合先とする。[FreeType の Glyph Stroker](https://freetype.org/freetype2/docs/reference/ft2-glyph_stroker.html)
-
 ## 未実装の ADR
 
 ### [ADR 0022](adr/0022-subsetting.md): サブセット化
@@ -41,27 +33,19 @@ Golem はフォントを開くときに GSUB と GPOS の機能タグをすべ�
 [ADR 0064](adr/0064-freetype-hinting-and-render-modes.md) は採択（未実装）である。自動ヒンタは、参照ビルドと同じ HarfBuzz なしの構成で、glyf と CFF の輪郭のすべての書記体系を移植した。sfnt の CFF と CFF2、Type1 と CID のネイティブヒンタ（Adobe engine）も移植した。残る作業は次のとおりである。
 
 - **素の CFF のネイティブヒンティング**：素の CFF のフェイス（`load_bare_cff`）にはヒンティングつきのロードが無い。
-- **VARC のグリフのスロット**：FreeType は VARC が覆うグリフを、ヒンティングの指定に関わらず VARC からヒンティングなしで読む。`Outlines::load` と `load_with_hint` は CFF2 の charstring を読み、charstring の無いグリフでは失敗する。`conformance/expected-failures-cff-hint.txt` に該当を記録した。VARC の輪郭を点とタグのスロットに組む処理が要る（[ADR 0067](adr/0067-varc-components.md) と合わせて決める）。
-- **blend を計算できない CFF2 の Private DICT**：領域の軸の数が `fvar` と違う CFF2 では、sofel はヒンティングの有無に関わらずグリフの読み込みに失敗し、FreeType は空の輪郭を返す（[ADR 0021](adr/0021-cff-outlines.md)）。`conformance/expected-failures-cff-hint.txt` に該当を記録した。
 
 - **モジュールの設定の残り**：自動ヒンタ、CFF/CFF2、Type1、CID は、Rust API と CLI で `no-stem-darkening` と `darkening-parameters` を受け取る。自動ヒンタは `increase-x-height`、`fallback-script`、HarfBuzz 構成での `default-script` も受け取る。Type1 と CID の設定付きロードは共通フェイスの C API にまだ接続していない（[ADR 0086](adr/0086-hinting-module-properties.md)）。
 - **`Outlines` 以外のフェイス**：Type1、CID、Type42、PFR、素の CFF のフェイスは自動ヒンティングできない。
-- **SVG グリフの読み込みの優先**：FreeType は自動ヒンティングより先に SVG のグリフを読む。sofel の輪郭のロードでは、この優先順位を判定しない。
 
-### 監査の指摘と旧形式の照合
+### [ADR 0065](adr/0065-legacy-faces-and-webfonts.md)、[ADR 0100](adr/0100-common-face-api.md): 旧形式を含む共通フェイス API
 
-- **グリフを描くクレート**（未実装）：[ADR 0087](adr/0087-glyph-render-crate.md)。描画の関数を `sofel-glyph-render` に移し、`sofel-capi` から `sofel-cli` の依存を外す。
-
-### シェーピング、フォントの検証と描画、照合の記録
-
-cmap のフォーマット2と8は、通常のグリフ検索では読み、シェーピングでは HarfBuzz に合わせて対応なしとする処理を実装済みである。[仕様書](specifications.md) に両方の検索規則を記載している。
-
-[ADR 0057](adr/0057-record-unexcluded-phantom-point-check.md)：[ADR 0018](adr/0018-phantom-point-shift.md) は採択を維持する。ネイティブと wasm の両方で、グリフを除外せずに照合した。[4サイズの照合結果](benchmarks/2026-11-11-unexcluded-phantom-point-check.md)を記録した。
+[ADR 0065](adr/0065-legacy-faces-and-webfonts.md) は修正の ADR により採択（未実装）で、[ADR 0100](adr/0100-common-face-api.md) は採択（未実装）である。
+既存の `Font` と `sofel_font_t` は保ち、旧形式を含む形式別のフェイスを借用する `Face` と `sofel_face_t` で、グリフ数、Unicode 文字対応、送り幅、カーニング、固定ストライクの列挙と選択を共通にする。
 
 ## HarfBuzz のサニタイザの移植
 
 [ADR 0044](adr/0044-shaping-conformance-exceptions.md) で認めた dfont の差は、[ADR 0058](adr/0058-dfont-face-selection.md) に従って解消した。
-固定した `in-house/collections.tests:1` は HarfBuzz と一致した。シェーピングの全5850件では5632件が通り、残る218件は期待する失敗である。dfont を含めた FreeType の654ファイルでは9113項目が一致し、生成した2フェイスの dfont でも cmap とメトリクスの4項目が一致した。
+固定した `in-house/collections.tests:1` は HarfBuzz と一致した。シェーピングの期待する失敗は `conformance/expected-failures.txt` の28件で、すべて範囲外のシェーパーの項目である。dfont を含めた FreeType の654ファイルでは9113項目が一致し、生成した2フェイスの dfont でも cmap とメトリクスの4項目が一致した。
 
 - [ADR 0059](adr/0059-layout-sanitizer-diagnostics.md) に従い、GSUB、GPOS、GDEF のサニタイズを HarfBuzz 15.1.0 に合わせた。シェーピング、レイアウト選択、検証器で表の採否を共有する。`in-house/harfbust.tests:4`、レイアウト選択の3件、無作為な文字列のシェーピングの3件を照合し、7件すべてで HarfBuzz と一致し、`sanitize` の期待失敗を削除した。
 
@@ -100,32 +84,10 @@ Unicode の性質の引きが HarfBuzz の 1.24 倍である。2段または3段
 
 ## 後続の実装と設計
 
-次の項は、各 ADR の「後回しにしたもの」に挙げられたものと、そこから派生するものである。互換機能の設計は次の ADR を採択した。
+互換機能の設計 [ADR 0060](adr/0060-aat-shaping.md) から [ADR 0068](adr/0068-vector-and-gpu-output.md) は実装済みで、振る舞いは[仕様書](specifications.md)に書いてある。次の項は、まだ決まっていない、または着手していないものである。
 
-- [ADR 0060: AAT の置換と位置調整をシェーピングに組み込む](adr/0060-aat-shaping.md)
-- [ADR 0061: 軸を固定または制限して可変フォントを書き出す](adr/0061-subset-axis-instancing.md)
-- [ADR 0062: レイアウトの問い合わせでサイズと軸座標を引き継ぐ](adr/0062-layout-query-device-adjustments.md)
-- [ADR 0063: サブフォントの関数と合成太字、合成斜体を適用する](adr/0063-font-functions-and-synthesis.md)
-- [ADR 0064: ヒンティングと描画モードを独立に指定する](adr/0064-freetype-hinting-and-render-modes.md)
-- [ADR 0065: 旧形式と Web フォントを既存のフェイスとして開く](adr/0065-legacy-faces-and-webfonts.md)
-- [ADR 0066: カラーグリフの画像を復号し、塗りを画素に合成する](adr/0066-color-glyph-pixels.md)
-- [ADR 0067: VARC の条件付き部品を指定座標で展開する](adr/0067-varc-components.md)
-- [ADR 0068: 配置済みグリフ列を SVG、PDF、GPU に出力する](adr/0068-vector-and-gpu-output.md)
-
-先に、可変フォントの [ADR 0027](adr/0027-variable-fonts.md) に依存する項を並べる。
-
-- ppem を使った Device 表の補正（ヒンティングの Device）。GPOS、GDEF のキャレット、BASE、MATH が対象である。[ADR 0017](adr/0017-base-baselines.md) による。変化量の部分は [ADR 0027](adr/0027-variable-fonts.md) に入る。
-- GDEF のリガチャのキャレットの API。[ADR 0027](adr/0027-variable-fonts.md) の一覧にある。
-- スタイルの値 `hb_style_get_value`。[ADR 0027](adr/0027-variable-fonts.md) の一覧にある。
-- MATH の問い合わせ（`hb_ot_math_*`）と、JSTF の扱いの決定。[ADR 0017](adr/0017-base-baselines.md) による。MATH のビューは [ADR 0022](adr/0022-subsetting.md) で入っている。
-- AAT のシェーピング（10段階目）。morx、mort、kerx、ankr、trak、feat、ltag、dumber シェーパー、旧 `kern` 表、`--font-ptem` による trak。[ADR 0020](adr/0020-shaping-foundation.md) による。[ADR 0060](adr/0060-aat-shaping.md) で実装した。固定版 HarfBuzz とのシェーピング比較では `aat` 分類の期待失敗は0件である。
-- ヒンティング（7段階目）。TrueType バイトコード（v35、v40）、cvar、幻の点の丸め（[ADR 0018](adr/0018-phantom-point-shift.md)）、CFF のヒンターとステムの太らせ（[ADR 0021](adr/0021-cff-outlines.md)）、mono と LCD と SDF のラスタライズ。自動ヒンタは [ADR 0064](adr/0064-freetype-hinting-and-render-modes.md) で移植した。
-- 合成の太字と斜体。HarfBuzz の `hb_font_set_synthetic_*`、FreeType の `FT_GlyphSlot_Embolden`、`FT_GlyphSlot_Oblique`、`FT_Bitmap_Embolden`。[ADR 0016](adr/0016-font-and-vertical-metrics.md)、[ADR 0020](adr/0020-shaping-foundation.md)、[ADR 0023](adr/0023-color-glyphs.md) による。適合テストの `synthetic` 分類が消える。
-- カラーの残り（[ADR 0023](adr/0023-color-glyphs.md)）。`sofel-inflate` と `sofel-png` による復号、`sofel-raster` での RGBA の合成（グラデーションと28の合成モード）、`sofel-svg` での OT-SVG の描画、ベクトルと GPU の出力（12段階目）。
-- sfnt 以外の形式（8段階目）。素の CFF と CEF（[ADR 0021](adr/0021-cff-outlines.md)）、Type1、CID、Type42、PFR、BDF、PCF、FNT、gzip、LZW、bzip2。dfont は [ADR 0058](adr/0058-dfont-face-selection.md) に従って実装した。9段階目に WOFF と WOFF2 と Brotli がある。
-- C ABI。HarfBuzz と FreeType の互換層（`hb_*` と `FT_*` の shim）と、バインディングジェネレータ向けのヘッダの規約。[ADR 0015](adr/0015-c-abi.md) による。
-- フォントの関数の差し替え（`hb_font_funcs_t` とサブフォント）。[ADR 0016](adr/0016-font-and-vertical-metrics.md) による。
-- VARC（13段階目）。
+- **JSTF の扱い**：MATH の問い合わせは実装済みだが、JSTF を扱うかどうかは決まっていない。[ADR 0017](adr/0017-base-baselines.md) による。
+- **HarfBuzz と FreeType の互換層**：`hb_*` と `FT_*` の名前の関数の層で、既存のプログラムを作りなおさずに置きかえるためのものである。[ADR 0015](adr/0015-c-abi.md) の「後回しにしたもの」にあり、範囲、可変のオブジェクトの写し方、ABI の版を新しい ADR で決める。
 
 ## 監査とテストの改善
 
@@ -137,5 +99,5 @@ Unicode の性質の引きが HarfBuzz の 1.24 倍である。2段または3段
 
 - ディスクが逼迫している。2026-11-10 の時点で 98% が埋まり、空きは約 18 GiB だった。`target/wt` の worktree とビルドの出力が容量を使う。使い終えた worktree を消す。
 - 共有のツール `target/ft-dump`、`target/hb-dump`、`target/bench-c` は、ツールを変えると古くなる。`tools/*/build.sh` と `bench/build-c.sh` で作りなおす。
-- Golem への移行。切り替えの前後で Golem の出力を比べる。Golem は HarfBuzz 14.6.0 と FreeType 2.14.3 を使い、sofel は 15.1.0 と 2.15.0 を目標にしている。メトリクスは HarfBuzz に従うので、Golem での FreeType 由来の値は変わる可能性がある。GHC のランタイムのロケールの動作は、確かめていない（言語の推定に影響する）。
+- Golem への移行。切り替えの前後で Golem の出力を比べる。Golem と sofel は、どちらも HarfBuzz 15.1.0 と FreeType 2.15.0 を使う。GHC のランタイムのロケールの動作は、確かめていない（言語の推定に影響する）。
 - PDF の移行では、[ADR 0022](adr/0022-subsetting.md) のサブセットを Golem の PDF ライターに渡す。[ADR 0068](adr/0068-vector-and-gpu-output.md) の PDF 出力は文字を輪郭で描く。Golem の横書きと縦書きの原稿で、改行・改ページ、グリフの位置、フォントの埋め込み、ToUnicode と ActualText によるテキスト抽出を切り替え前後で比べる。

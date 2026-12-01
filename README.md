@@ -20,11 +20,15 @@ OpenType タグから得るスクリプト値は、[ADR 0050](docs/adr/0050-pres
 
 2段階目（glyfの輪郭とアンチエイリアスのラスタライズ）まで実装し、6段階目のCFFとCFF2の輪郭、CIDの問い合わせ、PostScriptのフォントの情報（[ADR 0021](docs/adr/0021-cff-outlines.md)）と、CIDとグリフ名を速く引くcharsetの索引（[ADR 0025](docs/adr/0025-cff-charset-index.md)）を実装している。CFF2の輪郭は可変フォントの指定した位置でも取り出せる。
 
-VARC の輪郭は、部品の表示条件、軸座標、変形を評価して指定位置で描く（[ADR 0067](docs/adr/0067-varc-components.md)）。HarfBuzz との比較には、整数の輪郭 API を保ったまま浮動小数点の描画命令を返す経路を使う。
+VARC の輪郭は、部品の表示条件、軸座標、変形を評価して指定位置で描く（[ADR 0067](docs/adr/0067-varc-components.md)）。HarfBuzz との比較には、整数の輪郭 API を保ったまま浮動小数点の描画命令を返す経路を使う。読み込み API では FreeType と同じ点、タグ、輪郭終端のスロットを返し、ネイティブと自動ヒンタの指定でも部品をヒンティングしない（[ADR 0064](docs/adr/0064-freetype-hinting-and-render-modes.md)）。
 
-サブセット化（[ADR 0022](docs/adr/0022-subsetting.md)）は、sfntの組み立てと直列化、オフセットのあふれを解く再配置、glyf系の表、cmap、name、OS/2、post、hdmx、CFF（名前のキーとCIDのキー）、VORG、GDEF（版1.4の拡張オフセットを含む）、GSUB・GPOS（版1.2を含む）、BASEとレイアウトの閉包、COLR（版0、変化量の表を持たない版1、版1の塗りが残らず版0にできるもの、残す版1の塗りとクリップがすべて静的なもの、軸を固定せず変化量ストアを直接またはマップを介して参照するもの、全軸を既定位置に固定したもの）、CPAL、CBLC、CBDT、sbixとCOLRの閉包、MATHとその閉包、軸を指定しないgvarとGVARの書き出し、glyfとCFF2の可変フォントのすべての軸の既定の値への固定（fvar、avar、STATの読み取りと、CFF2をCFFに変換する `DOWNGRADE_CFF2` を含む）、同じフォントを繰り返しサブセット化するための前処理（`Prepared`）、CFFのcharstringの取り出し、グリフ名での指定（`--glyphs`）と、これらのC ABI（`sofel_subset` など）までを実装し、HarfBuzzのサブセット化のテストのうちこれらの表だけを持つ組でバイト単位で一致する。Golemの使い方（グリフIDと `RETAIN_GIDS`）は、HarfBuzzのテストのフォントのうちこれらの表だけを持つものすべてで `hb-subset` と同じバイト列を出す。軸を指定しない HVAR と VVAR は、複数のItemVariationDataから使う行と領域だけを残し、暗黙・明示の送り幅とサイドベアリングのマップを書ける。明示マップの末尾で繰り返す行番号は1項目にまとめる。軸を指定しないGDEF 1.3のItemVariationStoreは、GSUBのFeatureVariationsが軸範囲の条件だけを持つ場合も含めて、残すキャレット、値の記録、アンカー、MATHの定数・斜体補正・上アクセント・カーニング・組み立てが参照する番号と領域を詰めて書く。参照が0件ならストアを除く。GDEFをそのままコピーするときも、サブセット化するMATHの参照番号を詰める。軸を指定しないでMATHをそのままコピーしてGDEFをサブセット化するときは、すべての参照番号が保持される場合に対応する。軸を指定しないでMATHだけをコピーして参照番号を詰め直せない場合と軸範囲以外の条件を持つFeatureVariationsがあるGSUBをそのままコピーする場合のGDEFの変化量の表と、軸を固定しないCFF2の変化量の表は、10段階目で書く。CFF2 のヒント除去では、別のグリフから共有サブルーチンを異なるマスク長で呼ぶ場合も、最初に解析したヒントの範囲と追加呼び出しを使う。同じ charstring 内の数値と `blend` で作る stem 引数はヒントとともに除く。描画に使う `blend` は保持する。ヒントを除くときの `vsindex` は HarfBuzz と同じくグリフの先頭に書く。`dotsection` は命令だけを除く。サブルーチン間で渡す引数、`blend` の結果、戻り値をヒントに使う場合も、それらを作る命令列を除く。 未実装の範囲は[ロードマップ](docs/roadmap.md)に記す。
+サブセット化（[ADR 0022](docs/adr/0022-subsetting.md)）は、sfntの組み立てと直列化、オフセットのあふれを解く再配置、glyf系の表、cmap、name、OS/2、post、hdmx、CFF（名前のキーとCIDのキー）、VORG、GDEF（版1.4の拡張オフセットを含む）、GSUB・GPOS（版1.2を含む）、BASEとレイアウトの閉包、COLR（版0、変化量の表を持たない版1、版1の塗りが残らず版0にできるもの、残す版1の塗りとクリップがすべて静的なもの、軸を固定せず変化量ストアを直接またはマップを介して参照するもの、全軸を既定位置に固定したもの）、CPAL、CBLC、CBDT、sbixとCOLRの閉包、MATHとその閉包、軸を指定しないgvarとGVARの書き出し、glyfとCFF2の可変フォントのすべての軸の既定の値への固定（fvar、avar、STATの読み取りと、CFF2をCFFに変換する `DOWNGRADE_CFF2` を含む）、同じフォントを繰り返しサブセット化するための前処理（`Prepared`）、CFFのcharstringの取り出し、グリフ名での指定（`--glyphs`）と、これらのC ABI（`sofel_subset` など）までを実装し、HarfBuzzのサブセット化のテストのうちこれらの表だけを持つ組でバイト単位で一致する。Golemの使い方（グリフIDと `RETAIN_GIDS`）は、HarfBuzzのテストのフォントのうちこれらの表だけを持つものすべてで `hb-subset` と同じバイト列を出す。軸を指定しない HVAR と VVAR は、複数のItemVariationDataから使う行と領域だけを残し、暗黙・明示の送り幅とサイドベアリングのマップを書ける。明示マップの末尾で繰り返す行番号は1項目にまとめる。軸を指定しないGDEF 1.3のItemVariationStoreは、GSUBのFeatureVariationsが軸範囲の条件だけを持つ場合も含めて、残すキャレット、値の記録、アンカー、MATHの定数・斜体補正・上アクセント・カーニング・組み立てが参照する番号と領域を詰めて書く。参照が0件ならストアを除く。GDEFをそのままコピーするときも、サブセット化するMATHの参照番号を詰める。軸を指定しないでMATHをそのままコピーしてGDEFをサブセット化するときは、MATHの参照番号を元のまま残し、GDEFの行を詰める。CFF2 のヒント除去では、別のグリフから共有サブルーチンを異なるマスク長で呼ぶ場合も、最初に解析したヒントの範囲と追加呼び出しを使う。同じ charstring 内の数値と `blend` で作る stem 引数はヒントとともに除く。描画に使う `blend` は保持する。ヒントを除くときの `vsindex` は HarfBuzz と同じくグリフの先頭に書く。`dotsection` は命令だけを除く。サブルーチン間で渡す引数、`blend` の結果、戻り値をヒントに使う場合も、それらを作る命令列を除く。未実装の範囲は[ロードマップ](docs/roadmap.md)に記す。
+
+軸を指定せず GDEF をサブセット化し、GSUB・GPOS・MATH をそのままコピーするときも、GDEF の変化量ストアを固定版 HarfBuzz と同じく詰めて書く。コピーした表の参照番号は元のまま残る。
 
 軸を指定しない CFF2 では、未使用の行を含む VariationStore と明示的な `vsindex` を固定版 HarfBuzz の出力に合わせて残す。`DESUBROUTINIZE` で使わない `vsindex` は省く。共有 global サブルーチンの local 呼び出しは Font DICT 0 の再採番で書く。このため元と輪郭が異なる場合も固定版と同じ出力を返し、存在しない local を呼ぶ出力になる場合は CFF2 の `Malformed` を返す（[ADR 0102](docs/adr/0102-cff2-pinned-harfbuzz-subroutine-semantics.md)）。
+
+ヒントを残す CFF2 の共有サブルーチンでは、呼び出しごとにマスク長が変わっても、最初に解析した call を再採番して固定版 HarfBuzz と同じバイト列にする。
 
 可変フォントの FreeType 互換メトリクスでは、横と縦の送り幅に指定位置の差分を加える。左と上のサイドベアリングは元のメトリクスを使う（[ADR 0078](docs/adr/0078-freetype-side-bearing-variation-callbacks.md)）。
 
@@ -34,7 +38,7 @@ VARC の輪郭は、部品の表示条件、軸座標、変形を評価して指
 
 avar版2の部分軸指定では、範囲を変えた軸の座標をavarの写像と変化量ストアで補正する。最終座標が一定になる固定軸だけをfvarから除き、残す固定軸は隠して保持する。HVARとgvarでは、指定した範囲から届かない変化量の領域を除く。
 
-GSUBとGPOSのFeatureVariations版1.1は、残すフィーチャのlookup条件を評価して書き直す。GDEFの変化量ストアを条件が参照するときは、使う行を残して参照番号を更新する。軸を固定して条件の差分が分数になる場合は、条件の符号を保つprivate rowを加える。全軸固定では、固定位置で有効なlookupをフィーチャに書く。
+GSUBとGPOSのFeatureVariations版1.1は、残すフィーチャのlookup条件を評価して書き直す。GSUB・GPOSをサブセット化し、条件がGDEFの変化量ストアを参照するときは、使う行を残して参照番号を更新する。軸を固定して条件の差分が分数になる場合は、条件の符号を保つprivate rowを加える。全軸固定では、固定位置で有効なlookupをフィーチャに書く。
 
 また、gvar または GVAR があっても、共有 tuple と全グリフの変化記録が空なら、非既定値への固定と軸の範囲指定を受け付ける。軸を指定した出力から空の gvar または GVAR を除く。
 
@@ -57,7 +61,7 @@ FeatureVariations版1.1以降のlookup条件も読み、軸の位置に合うloo
 `sofel-font::var` には、設計座標と正規化座標からの位置の構築、座標の正規化、ItemVariationStoreの差分の評価の核、軸と名前つきインスタンスの問い合わせ、FreeTypeのMMVarの読み取り、位置ごとのPostScript名を実装した。名前つきインスタンスに専用のPostScript名がない場合は、FreeTypeと同じ規則で名前を組み立てる。
 FreeTypeが合成する既定の名前つきスタイルは、名前が欠ける場合も件数と既定番号を再現する（[ADR 0036](docs/adr/0036-freetype-missing-default-named-style.md)）。
 C ABIには位置の作成、座標の取得、Variationの文字列変換、軸と名前つきインスタンスの問い合わせ、位置ごとのPostScript名を追加した。
-さらに、CFF2の `blend` は指定した位置の係数で評価し、輪郭とグリフの箱に反映する。Private DICTも位置ごとに読みなおす。C ABIの `sofel_cff2_blend_vector` は、既定成分と0の列を含む係数列を返す。
+さらに、CFF2の `blend` は指定した位置の係数で評価し、輪郭とグリフの箱に反映する。Private DICTも位置ごとに読みなおす。FreeType の輪郭読み込みでは、座標を指定しなければ変化量を加えず、Variation Store と `fvar` の軸数が違っても既定の輪郭を読む。座標を指定した場合は軸数の不一致をエラーにする（[ADR 0030](docs/adr/0030-variation-evaluation-corrections.md)）。C ABIの `sofel_cff2_blend_vector` は、既定成分と0の列を含む係数列を返す。
 さらに、メトリクス、基準線、輪郭、シェーピング、塗りの既存関数には位置の引数を追加した。
 C API の `sofel_scale_create_with_ppem` は、シェーピング用スケールに横と縦の ppem を指定する（[ADR 0052](docs/adr/0052-c-shaping-ppem.md)）。従来の `sofel_scale_create` と NULL のスケールでは両軸とも 0 になる。
 Rust の `Font::feature_tags` と C の `sofel_font_feature_tags` は、GSUB と GPOS の機能タグを表ごとに、レコード順と重複を保って部分取得する。C では容量 0 と NULL の配列で総数だけを取得できる（[ADR 0075](docs/adr/0075-layout-feature-tags.md)）。
@@ -115,7 +119,7 @@ PFR（Portable Font Resource）は、Rust API の `Font::from_pfr` でフェイ�
 
 TrueType の単純グリフと複合グリフには、`Outlines::load_truetype_v35` で NORMAL、LIGHT、MONO、LCD、LCD_V のヒンティングターゲットを選べる。対応する命令を FreeType の v35 インタープリターに合わせて実行し、補正後の輪郭を `Scratch` に格納する（[ADR 0064](docs/adr/0064-freetype-hinting-and-render-modes.md)）。 `Outlines::load_truetype_v40` と C API の `sofel_outline_load_truetype_v40` は同じ5種類のターゲットで v40 の補正を適用し、輪郭と補正後の水平アドバンス（26.6 固定小数点）を返す。
 
-`Outlines::load_with_hint` と C API の `sofel_outline_load_with_hint` はロード時にヒンティングなし、TrueType v35、TrueType v40、自動ヒンティングとターゲットを選ぶ。既定の自動ヒンティングは FreeType 2.15.0 の自動ヒンタを HarfBuzz なしの構成で移植したもので、Latin、CJK、Indic、dummy の書記体系をすべて扱う。tricky フォントでは FreeType と同じく自動ヒンタを避け、ネイティブ TrueType v40 で読む。多数のグリフを読むときは、フォントと位置ごとに `AutoHintCache` を作り、`Outlines::load_auto_hinted`（C では `sofel_autohint_cache_create` と `sofel_outline_load_auto_hinted`）に渡す。
+`Outlines::load_with_hint` と C API の `sofel_outline_load_with_hint` はロード時にヒンティングなし、TrueType v35、TrueType v40、自動ヒンティングとターゲットを選ぶ。既定の自動ヒンティングは FreeType 2.15.0 の自動ヒンタを HarfBuzz なしの構成で移植したもので、Latin、CJK、Indic、dummy の書記体系をすべて扱う。多数のグリフを読むときは、フォントと位置ごとに `AutoHintCache` を作り、`Outlines::load_auto_hinted`（C では `sofel_autohint_cache_create` と `sofel_outline_load_auto_hinted`）に渡す。
 
 `HintProperties` と `Outlines::load_auto_hinted_with_properties`（C では `sofel_hint_properties_default` と `sofel_outline_load_auto_hinted_with_properties`）は、自動ヒンタの stem の太らせ、x-height の引き上げ、fallback script、default script をロードごとに指定する。CFF/CFF2 の stem の太らせは `Outlines::load_with_hint_properties`（C では `sofel_outline_load_with_hint_properties`）で指定する。Type1 と CID の stem の太らせは Rust の `draw_type1_native_with_properties` と `draw_cid_native_with_properties`、CLI の `sofel hint --engine native --hint-property MODULE:NAME=VALUE` で指定する（[ADR 0086](docs/adr/0086-hinting-module-properties.md)）。
 
@@ -167,9 +171,12 @@ CID-keyed の素の CFF 1 と CEF は、`--glyph` に CID を指定して描画�
 
 可変フォントの輪郭には `--variations=wght=500` や `--named-instance=0` で位置を指定できる。既定以外の位置では埋め込みビットマップを使わず、輪郭を描く。
 
-1グリフをヒンティングなしで描き、PGM（P5、白地に黒）を標準出力に書く（[ADR 0012](docs/adr/0012-antialiased-rasterizer.md)）。FreeTypeの `FT_Render_Glyph` と同じ画像になる。そのppemの埋め込みビットマップがあれば、FreeTypeと同じく `--no-bitmap` が無いかぎりそれを書く（32bitはPAM。[ADR 0023](docs/adr/0023-color-glyphs.md)）。`--color` では、COLRv0、輪郭でクリップした COLRv1 の線形・放射・扇形グラデーションと、矩形、円、パスを単色や線形・放射グラデーションで塗る OT-SVG のグリフをPAMで書く（[ADR 0072](docs/adr/0072-color-gallery-acceptance.md)）。COLRv1 の単色やグラデーションは、グループを重ねる28種の合成モードで描く。COLRv0の色はFreeTypeの `FT_LOAD_COLOR` と同じで、`--palette N` でパレットを選ぶ。OT-SVG の描画では、選んだグリフの輪郭とクリップパスを重ね、その範囲を `Painter` の単色またはグラデーションの塗り命令で描く。OT-SVG では同じ文書内の図形を `use` で再利用し、`clipPath` で塗る範囲を指定できる（[ADR 0074](docs/adr/0074-svg-feature-conformance.md)）。
+1グリフをヒンティングなしで描き、PGM（P5、白地に黒）を標準出力に書く（[ADR 0012](docs/adr/0012-antialiased-rasterizer.md)）。FreeTypeの `FT_Render_Glyph` と同じ画像になる。そのppemの埋め込みビットマップがあれば、FreeTypeと同じく `--no-bitmap` が無いかぎりそれを書く（32bitはPAM。[ADR 0023](docs/adr/0023-color-glyphs.md)）。`--color` では、COLRv0、輪郭でクリップした COLRv1 の線形・放射・扇形グラデーションと、矩形、円、パスを単色や線形・放射グラデーションで塗る OT-SVG のグリフをPAMで書く（[ADR 0072](docs/adr/0072-color-gallery-acceptance.md)）。COLRv1 の単色やグラデーションは、グループを重ねる28種の合成モードで描く。COLRv0の色はFreeTypeの `FT_LOAD_COLOR` と同じで、`--palette N` でパレットを選ぶ。OT-SVG の描画では、文書で選んだグリフの図形とクリップパスを重ね、その範囲を `Painter` の単色またはグラデーションの塗り命令で描く。OT-SVG では同じ文書内の図形を `use` で再利用し、`clipPath` で塗る範囲を指定できる（[ADR 0074](docs/adr/0074-svg-feature-conformance.md)）。
+
+`sofel-outline::Outlines::load_with_hint` は輪郭だけを読み、SVG の文書を選ばない。SVG グリフの画像は `sofel-render --color` と `sofel-glyph-render::render_color` が読み、対象グリフの輪郭が壊れていても有効な SVG 文書を描く。
 
 要求した ppem に一致するストライクがなくても、`--color` は sbix と CBDT の PNG を双線形補間して描く。`--no-bitmap` はこれらの画像を除く。
+
 COLRv1 の矩形クリップは、回転・せん断・反転した場合にも変換後の四辺で切り抜く。
 
 CLI のレイヤー選択と描画制御は独自実装で、画素合成には `sofel-raster` を使う（[ADR 0055](docs/adr/0055-rewrite-cli-color-rendering.md)）。
@@ -208,13 +215,14 @@ cargo run --release --bin sofel-paint -- --palette 0 --foreground 000000ff --cha
 ### `sofel-subset`
 
 HarfBuzzの `hb-subset` と同じオプションでサブセット化する（[ADR 0022](docs/adr/0022-subsetting.md)）。出力は `hb-subset` 15.1.0とバイト単位で一致させる。まだ書けない表や、変化量の表を持つCOLRを含むフォント（版1の塗りが残らず版0にできる場合と、残す版1の塗りとクリップがすべて静的な場合、軸を固定せず変化量ストアを直接またはマップを介して参照する場合、全軸を既定位置に固定する場合を除く）は、その表を `--drop-tables` で捨てないかぎり誤りとなる（可変フォントの表は、すべての軸を既定の値に固定すれば捨てられる）。`--variations` は、すべての軸を既定の値に固定する指定（`*=drop`、各軸の `drop` か既定の値）と、上記の条件を満たす部分軸固定を受け付ける。`--preprocess` はフォントを前処理してから計画を作る（出力は同じ）。`--glyphs` はグリフ名（postとCFFの名前、`gidDDD`、`uniXXXX`）で指定し、`--gids` などとはコマンドラインの順に働く。
+軸を固定せずにサブセット化した出力は、残したグリフの輪郭と送り幅を、既定・最小・最大の軸位置で元のフォントと照合する。検査では `.notdef` の輪郭を残すフラグを指定し、全グリフと偶数のグリフIDを選ぶ。
 全軸を既定値に固定すると、BASE のベースライン座標を保ち、変化量の表とその参照を除く。
 軸を固定しない場合も、BASE の座標に VariationIndex の参照がなければ、使われない変化量の表を除く。
 適合テストで出力が違えば、表ごとに最初の差の位置を示す。片方だけにある表は、どちらに欠けているかも示す。
 
 CFF2 の全軸を指定した値に固定すると、輪郭と横・縦のメトリクスに変化量を反映する。一部の軸だけを固定する場合と軸の範囲を狭める場合は、残る範囲に合わせて輪郭と Private DICT の変化量を書き直す。`--downgrade-cff2` を併用すると、固定した位置の CFF を書き出す。可変 COLR を併せ持つ場合は、同じ軸指定を色の描画にも適用する（[ADR 0061](docs/adr/0061-subset-axis-instancing.md)）。
 
-軸を固定しない CFF2 は `--desubroutinize` を指定するとサブセット化できる。指定しない場合は、残すグリフがサブルーチンを呼ばなければ未使用のサブルーチンを除き、呼ぶ場合は即値の番号で呼ぶ global/local のサブルーチンを必要な分だけ残して番号を詰める。`blend`、`vsindex` と VariationStore を残す。ヒントを保持する場合は `hintmask` と `cntrmask` のデータバイトを解釈器に従って読み飛ばす。`--no-hinting` では、ヒントが描画命令より前にあり、同じ charstring 内で先行する call がなく、引数が同じ charstring 内の連続した数値だけで、使用するサブルーチンがヒント除去後も空にならず、`blend`、`vsindex`、`dotsection` を含まない場合に限ってヒントを除く。描画を開始した後の `hintmask` と `cntrmask` も、引数が空ならマスクのデータとともに除く。サブルーチン先頭の stem に対しては、呼び出し直前に積んだ連続する数値の引数も除く。空のサブルーチンや、命令列全体がヒントと `return` の除去で空になるサブルーチンは、その呼び出しとともに除く。この除去で呼び出し元のサブルーチンも空になれば、その呼び出しも除く。同じサブルーチンのマスク長が呼び出しごとに異なるときも、ヒントを保持し、そのサブルーチン内に別の呼び出しがなければ元の命令列を保つ。ヒントを除くときは、長さによって解釈が変わる部分が数値のオペランドだけなら、最初の呼び出しで読んだマスク長を使う。
+軸を固定しない CFF2 は `--desubroutinize` を指定するとサブセット化できる。指定しない場合は、残すグリフがサブルーチンを呼ばなければ未使用のサブルーチンを除き、呼ぶ場合は即値の番号で呼ぶ global/local のサブルーチンを必要な分だけ残して番号を詰める。`blend`、`vsindex` と VariationStore を残す。ヒントを保持する場合は `hintmask` と `cntrmask` のデータバイトを解釈器に従って読み飛ばす。`--no-hinting` では、残すグリフとサブルーチンからヒント命令、マスク、関連する数値と `blend` の引数、`dotsection` を除く。描画開始後の stem と、引数が空のマスクも対象とする。引数が呼び出し元にあるときは、その引数も除く。除去後に空になるサブルーチンは、入れ子の呼び出しも含めて呼び出しごと除く。`vsindex` はヒントの位置に応じて移し、描画に必要なものを残す。同じサブルーチンのマスク長が呼び出しごとに異なるときも、ヒントを保持し、最初の解析で記録した call の位置から再採番する。ヒントを除くときも、最初の呼び出しで読んだマスク長と call の位置を使う。
 
 ```sh
 sofel-subset --font-file=Roboto.ttf --unicodes=41-5A -o out.ttf
