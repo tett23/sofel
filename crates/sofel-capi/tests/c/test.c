@@ -3353,6 +3353,31 @@ static void test_layout_queries(const sofel_font_t *font) {
   sofel_font_destroy(variable_font);
 }
 
+/* Root ADR 0107: unwrapping is a separate call; face entries take only
+ * unwrapped bytes. A stored gzip member of "ABC". */
+static void adr0107_i5_i6_container_unwrap(void) {
+  static const uint8_t gz[] = {0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                               0xff, 0x01, 0x03, 0x00, 0xfc, 0xff, 0x41, 0x42, 0x43,
+                               0x48, 0x03, 0x83, 0xa3, 0x03, 0x00, 0x00, 0x00};
+  static const uint8_t plain[] = {0x00, 0x01, 0x02};
+  sofel_bytes_t out = {NULL, 0};
+  uint32_t count = 7;
+  int32_t error = 0;
+  CHECK(sofel_container_unwrap(gz, sizeof gz, 3, &out) == SOFEL_OK);
+  CHECK(out.len == 3 && out.data != NULL && memcmp(out.data, "ABC", 3) == 0);
+  sofel_bytes_destroy(&out);
+  CHECK(out.data == NULL && out.len == 0);
+  CHECK(sofel_container_unwrap(gz, sizeof gz, 2, &out) == SOFEL_ERROR_INVALID_FONT);
+  CHECK(out.data == NULL && out.len == 0);
+  CHECK(sofel_container_unwrap(plain, sizeof plain, 3, &out) == SOFEL_OK);
+  CHECK(out.len == 3 && memcmp(out.data, plain, 3) == 0);
+  sofel_bytes_destroy(&out);
+  CHECK(sofel_container_unwrap(gz, sizeof gz, 3, NULL) == SOFEL_ERROR_NULL);
+  CHECK(sofel_face_count(gz, sizeof gz, &count) == SOFEL_ERROR_INVALID_FONT);
+  CHECK(sofel_face_create(gz, sizeof gz, 0, &error) == NULL);
+  CHECK(error == SOFEL_ERROR_INVALID_FONT);
+}
+
 static void adr0100_i6_common_face(void) {
   static const char source[] =
       "STARTFONT 2.1\n"
@@ -3519,6 +3544,7 @@ int main(void) {
   test_unicode();
   test_open();
   adr0100_i6_common_face();
+  adr0107_i5_i6_container_unwrap();
   adr0100_i3_i5_i6_type1_afm_shapes_through_c();
   adr0100_a1_real_faces_shape_through_c();
 
