@@ -153,7 +153,7 @@ fn adr0107_i2_i4_c_matches_the_reference() {
 }
 
 #[test]
-fn adr0107_i5_c_limit_is_inclusive() {
+fn adr0108_i3_c_limit_is_inclusive() {
     let (_, wrapped, font) = inputs::wrapped_fonts(&repo()).swap_remove(0);
     let font = font.unwrap();
     assert_eq!(c_unwrap(&wrapped, font.len()), Ok(font.clone()));

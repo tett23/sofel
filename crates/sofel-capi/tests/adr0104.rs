@@ -340,92 +340,149 @@ fn adr0104_i3_i4_decompose_until_stops_where_the_pen_says() {
 }
 
 #[test]
-fn adr0104_i5_refused_charmap_numbers_leave_the_outputs() {
+fn adr0108_i1_refused_charmap_numbers_leave_the_outputs() {
     use build::*;
-    let uvs = cmap14_15(
-        false,
-        &[Uvs {
-            selector: 0xFE00,
-            defaults: Some(vec![(0x41, 0)]),
-            mappings: None,
-        }],
-    );
-    // glyph_font's cmap, with a format 14 record before it.
-    let base = glyph_font(&[Vec::new(), Vec::new()], false, false);
-    let sfnt = sofel_font::read::sfnt::Sfnt::new(&base).unwrap();
-    let mut tables: Vec<(&[u8; 4], Vec<u8>)> =
-        [b"glyf", b"head", b"hhea", b"hmtx", b"loca", b"maxp"]
-            .into_iter()
-            .map(|t| {
+    for (wide, format) in [(false, 14), (true, 15)] {
+        let uvs = cmap14_15(
+            wide,
+            &[Uvs {
+                selector: 0xFE00,
+                defaults: Some(vec![(0x41, 0)]),
+                mappings: None,
+            }],
+        );
+        // glyph_font's cmap, with a format 14 or 15 record before it.
+        let base = glyph_font(&[Vec::new(), Vec::new()], false, false);
+        let sfnt = sofel_font::read::sfnt::Sfnt::new(&base).unwrap();
+        let mut tables: Vec<(&[u8; 4], Vec<u8>)> =
+            [b"glyf", b"head", b"hhea", b"hmtx", b"loca", b"maxp"]
+                .into_iter()
+                .map(|t| {
+                    (
+                        t,
+                        sfnt.table(sofel_font::read::Tag::new(t)).unwrap().to_vec(),
+                    )
+                })
+                .collect();
+        tables.push((
+            b"cmap",
+            cmap(&[
+                (0, 5, uvs),
                 (
-                    t,
-                    sfnt.table(sofel_font::read::Tag::new(t)).unwrap().to_vec(),
-                )
-            })
-            .collect();
-    tables.push((
-        b"cmap",
-        cmap(&[
-            (0, 5, uvs),
-            (
-                3,
-                1,
-                cmap4(&[seg(0x41, 0x41, 1 - 0x41), seg(0xFFFF, 0xFFFF, 1)]),
+                    3,
+                    1,
+                    cmap4(&[seg(0x41, 0x41, 1 - 0x41), seg(0xFFFF, 0xFFFF, 1)]),
+                ),
+            ]),
+        ));
+        tables.sort_by_key(|(t, _)| **t);
+        let bytes = build::sfnt(&tables);
+        let mut error = 0;
+        let font = unsafe { sofel_font_create(bytes.as_ptr(), bytes.len(), 0, &mut error) };
+        assert!(!font.is_null());
+        let mut len = 0usize;
+        let mut maps = [0i32; 6];
+        assert_eq!(
+            unsafe { sofel_font_ft_charmaps(font, maps.as_mut_ptr(), 2, &mut len) },
+            OK
+        );
+        assert_eq!((len, maps), (2, [0, 5, format, 3, 1, 4]));
+        for charmap in [0usize, 2, usize::MAX] {
+            let (mut glyph, mut next) = (77u32, 77u32);
+            let s = unsafe { sofel_font_ft_charmap_glyph(font, charmap, 0x41, &mut glyph) };
+            assert_eq!(
+                (s, glyph),
+                (ERROR_INVALID_ARGUMENT, 77),
+                "charmap {charmap}"
+            );
+            let s = unsafe { sofel_font_ft_charmap_next(font, charmap, 0, &mut next, &mut glyph) };
+            assert_eq!(
+                (s, next, glyph),
+                (ERROR_INVALID_ARGUMENT, 77, 77),
+                "charmap {charmap}"
+            );
+        }
+        // The (3, 1) charmap: found, not found, and nothing after the last.
+        let (mut glyph, mut next) = (77u32, 77u32);
+        assert_eq!(
+            unsafe { sofel_font_ft_charmap_glyph(font, 1, 0x41, &mut glyph) },
+            OK
+        );
+        assert_eq!(glyph, 1);
+        glyph = 77;
+        let s = unsafe { sofel_font_ft_charmap_glyph(font, 1, 0x42, &mut glyph) };
+        assert_eq!((s, glyph), (ERROR_NOT_FOUND, 77));
+        assert_eq!(
+            unsafe { sofel_font_ft_charmap_next(font, 1, 0, &mut next, &mut glyph) },
+            OK
+        );
+        assert_eq!((next, glyph), (0x41, 1));
+        let (mut glyph, mut next) = (77u32, 77u32);
+        for code in [0x41, u32::MAX] {
+            let s = unsafe { sofel_font_ft_charmap_next(font, 1, code, &mut next, &mut glyph) };
+            assert_eq!((s, next, glyph), (ERROR_NOT_FOUND, 77, 77), "after {code}");
+        }
+        let s = unsafe { sofel_font_ft_charmap_glyph(core::ptr::null(), 1, 0x41, &mut glyph) };
+        assert_eq!(s, ERROR_NULL);
+        let s = unsafe { sofel_font_ft_charmap_glyph(font, 1, 0x41, core::ptr::null_mut()) };
+        assert_eq!(s, ERROR_NULL);
+        let s =
+            unsafe { sofel_font_ft_charmap_next(font, 1, 0, core::ptr::null_mut(), &mut glyph) };
+        assert_eq!(s, ERROR_NULL);
+        unsafe { sofel_font_destroy(font) };
+    }
+}
+
+#[test]
+fn adr0108_i2_stopped_decomposition_ignores_a_broken_outline_after_it() {
+    use build::Pt::{Cubic, Off, On};
+    // Extended glyf: glyph 1 is a triangle, then a contour whose quadratic
+    // run meets a cubic control point, which decomposition refuses.
+    let bytes = build::glyph_font(
+        &[
+            Vec::new(),
+            build::simple_glyph(
+                &[
+                    &[On(0, 0), On(0, 700), On(500, 0)],
+                    &[Off(600, 0), Cubic(700, 300), On(800, 0)],
+                ],
+                false,
+                &[],
             ),
-        ]),
-    ));
-    tables.sort_by_key(|(t, _)| **t);
-    let bytes = build::sfnt(&tables);
+        ],
+        false,
+        true,
+    );
     let mut error = 0;
     let font = unsafe { sofel_font_create(bytes.as_ptr(), bytes.len(), 0, &mut error) };
     assert!(!font.is_null());
-    let mut len = 0usize;
-    let mut maps = [0i32; 6];
-    assert_eq!(
-        unsafe { sofel_font_ft_charmaps(font, maps.as_mut_ptr(), 2, &mut len) },
-        OK
-    );
-    assert_eq!((len, maps), (2, [0, 5, 14, 3, 1, 4]));
-    for charmap in [0usize, 2, usize::MAX] {
-        let (mut glyph, mut next) = (77u32, 77u32);
-        let s = unsafe { sofel_font_ft_charmap_glyph(font, charmap, 0x41, &mut glyph) };
-        assert_eq!(
-            (s, glyph),
-            (ERROR_INVALID_ARGUMENT, 77),
-            "charmap {charmap}"
-        );
-        let s = unsafe { sofel_font_ft_charmap_next(font, charmap, 0, &mut next, &mut glyph) };
-        assert_eq!(
-            (s, next, glyph),
-            (ERROR_INVALID_ARGUMENT, 77, 77),
-            "charmap {charmap}"
-        );
+    let scratch = sofel_outline_scratch_create();
+    let (mut cbox, mut overlap) = ([0i32; 4], 0u32);
+    let loaded = unsafe {
+        sofel_outline_load(
+            font,
+            core::ptr::null(),
+            1,
+            0,
+            0,
+            0,
+            scratch,
+            cbox.as_mut_ptr(),
+            &mut overlap,
+        )
+    };
+    assert_eq!(loaded, OK);
+    // Without a stop the broken contour is an error, and *pen_result stays.
+    let (s, pen, _) = decompose_until(scratch, 0, 0, 1, None);
+    assert_eq!((s, pen), (ERROR_INVALID_OUTLINE, -99));
+    // Stopping at the first command, or at the last good one, hides it.
+    for (k, v) in [(0usize, 1), (3, -5)] {
+        let (s, pen, got) = decompose_until(scratch, 0, 0, 1, Some((k, v)));
+        assert_eq!((s, pen), (OK, v), "stop at {k}");
+        assert_eq!(got.len(), k + 1, "stop at {k}");
     }
-    // The (3, 1) charmap: found, not found, and nothing after the last.
-    let (mut glyph, mut next) = (77u32, 77u32);
-    assert_eq!(
-        unsafe { sofel_font_ft_charmap_glyph(font, 1, 0x41, &mut glyph) },
-        OK
-    );
-    assert_eq!(glyph, 1);
-    glyph = 77;
-    let s = unsafe { sofel_font_ft_charmap_glyph(font, 1, 0x42, &mut glyph) };
-    assert_eq!((s, glyph), (ERROR_NOT_FOUND, 77));
-    assert_eq!(
-        unsafe { sofel_font_ft_charmap_next(font, 1, 0, &mut next, &mut glyph) },
-        OK
-    );
-    assert_eq!((next, glyph), (0x41, 1));
-    let (mut glyph, mut next) = (77u32, 77u32);
-    for code in [0x41, u32::MAX] {
-        let s = unsafe { sofel_font_ft_charmap_next(font, 1, code, &mut next, &mut glyph) };
-        assert_eq!((s, next, glyph), (ERROR_NOT_FOUND, 77, 77), "after {code}");
+    unsafe {
+        sofel_outline_scratch_destroy(scratch);
+        sofel_font_destroy(font);
     }
-    let s = unsafe { sofel_font_ft_charmap_glyph(core::ptr::null(), 1, 0x41, &mut glyph) };
-    assert_eq!(s, ERROR_NULL);
-    let s = unsafe { sofel_font_ft_charmap_glyph(font, 1, 0x41, core::ptr::null_mut()) };
-    assert_eq!(s, ERROR_NULL);
-    let s = unsafe { sofel_font_ft_charmap_next(font, 1, 0, core::ptr::null_mut(), &mut glyph) };
-    assert_eq!(s, ERROR_NULL);
-    unsafe { sofel_font_destroy(font) };
 }

@@ -3534,7 +3534,7 @@ static void test_layout_queries(const sofel_font_t *font) {
 
 /* Root ADR 0107: unwrapping is a separate call; face entries take only
  * unwrapped bytes. A stored gzip member of "ABC". */
-static void adr0107_i5_i6_container_unwrap(void) {
+static void adr0108_i3_adr0107_i6_container_unwrap(void) {
   static const uint8_t gz[] = {0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
                                0xff, 0x01, 0x03, 0x00, 0xfc, 0xff, 0x41, 0x42, 0x43,
                                0x48, 0x03, 0x83, 0xa3, 0x03, 0x00, 0x00, 0x00};
@@ -3738,7 +3738,7 @@ int main(void) {
   test_unicode();
   test_open();
   adr0100_i6_common_face();
-  adr0107_i5_i6_container_unwrap();
+  adr0108_i3_adr0107_i6_container_unwrap();
   adr0100_i3_i5_i6_type1_afm_shapes_through_c();
   adr0100_a1_real_faces_shape_through_c();
 

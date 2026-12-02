@@ -66,7 +66,7 @@ fn adr0107_i4_results_match_the_former_cli_unpack() {
 }
 
 #[test]
-fn adr0107_i5_output_limit_is_inclusive() {
+fn adr0108_i3_output_limit_is_inclusive() {
     // One wrapper: a WOFF inside gzip passes the limit at both stages.
     for (name, wrapped, _) in inputs::wrapped_fonts(&repo())
         .into_iter()
@@ -81,4 +81,12 @@ fn adr0107_i5_output_limit_is_inclusive() {
             "{name}: {error:?}"
         );
     }
+}
+
+#[test]
+fn adr0108_i4_input_without_a_wrapper_is_returned_whatever_the_limit() {
+    let plain = b"0123456789".to_vec();
+    assert_eq!(unwrap(&plain, 5), Ok(plain.clone()));
+    assert_eq!(unwrap(&plain, 0), Ok(plain.clone()));
+    assert_eq!(unwrap(&plain, plain.len()), Ok(plain));
 }

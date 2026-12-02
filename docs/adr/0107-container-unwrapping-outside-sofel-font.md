@@ -1,6 +1,6 @@
 # ADR 0107: 包みの展開を `sofel-font` の外のクレートに置く（[ADR 0100](0100-common-face-api.md)の修正）
 
-Status: accepted
+Status: superseded [{"part":"上限の掛け方（I5）と包みの無い入力","by":["docs/adr/0108-implementation-readings-of-0102-0104-0107.md"]}]
 
 ## 文脈
 
