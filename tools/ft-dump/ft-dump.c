@@ -59,6 +59,24 @@
  *   advance <h|v> <single|batch> <glyph> <error> <value>
  *   end
  *
+ * Usage: ft-dump --glyph-metrics [--named-instance=N | --variations=TAG=value,...] FILE
+ *
+ * For each face, load every glyph with FT_LOAD_NO_SCALE |
+ * FT_LOAD_NO_HINTING on a fresh face, with the CFF driver's random-seed
+ * property set to 0 as Golem sets it (so the CFF random state starts at
+ * each glyph from initialRandomSeed; sofel ADR 0103), at the location the
+ * options select, and print the slot's
+ * FT_Glyph_Metrics in font units; a failed load reports its error and
+ * nothing else:
+ *
+ *   face <i>
+ *   error <code>                        (the face cannot be opened)
+ *   num_glyphs <n>
+ *   glyph_metrics <glyph> <error> [<width> <height> <horiBearingX>
+ *                 <horiBearingY> <horiAdvance> <vertBearingX>
+ *                 <vertBearingY> <vertAdvance>]
+ *   end
+ *
  * Field names and order:
  *   head: version font_revision checksum_adjustment magic_number flags
  *         units_per_em created (two numbers: high and low 32 bits)
@@ -994,6 +1012,76 @@ static int set_reference_location(FT_Library library, FT_Face face, const char *
   if (reference_has_named && FT_Set_Named_Instance(face, reference_named) != 0)
     return 2;
   return set_design_coordinates(library, face, variations);
+}
+
+/* FT_Glyph_Metrics of every glyph, each on a fresh face (sofel ADR 0103):
+ * the CFF random state and the HVAR/VVAR caches live in the face. */
+static int dump_glyph_metrics(const char *path)
+{
+  FT_Library library;
+  FT_Face face;
+  FT_Long face_count, index, glyph;
+  FT_Error error;
+  FT_Long size = 0;
+  FT_Byte *bytes;
+  FT_Int32 seed = 0;
+
+  if (FT_Init_FreeType(&library) != 0) return 1;
+  /* As Golem does: FT_Open_Face does not apply FT_PARAM_TAG_RANDOM_SEED
+   * (only FT_Face_Properties does, after cff_face_init has seeded the
+   * subfonts), so the driver's seed is set to 0, and each subfont starts
+   * from its initialRandomSeed. */
+  if (FT_Property_Set(library, "cff", "random-seed", &seed) != 0) {
+    FT_Done_FreeType(library);
+    return 1;
+  }
+  bytes = read_font(path, &size);
+  if (!bytes) { FT_Done_FreeType(library); return 1; }
+  error = open_seeded(library, path, bytes, size, -1, &face);
+  if (error != 0) {
+    fprintf(stderr, "ft-dump: %s: FreeType error %d\n", path, (int)error);
+    free(bytes); FT_Done_FreeType(library);
+    return 1;
+  }
+  face_count = face->num_faces;
+  FT_Done_Face(face);
+
+  for (index = 0; index < face_count; index++) {
+    FT_Long count;
+    printf("face %ld\n", (long)index);
+    error = open_seeded(library, path, bytes, size, index, &face);
+    if (error != 0) {
+      printf("error %d\nend\n", (int)error);
+      continue;
+    }
+    count = face->num_glyphs;
+    FT_Done_Face(face);
+    printf("num_glyphs %ld\n", (long)count);
+    for (glyph = 0; glyph < count; glyph++) {
+      FT_Glyph_Metrics m;
+      error = open_seeded(library, path, bytes, size, index, &face);
+      if (error == 0) {
+        if (set_reference_location(library, face, reference_variations) != 0) {
+          FT_Done_Face(face);
+          free(bytes); FT_Done_FreeType(library);
+          return 2;
+        }
+        error = FT_Load_Glyph(face, (FT_UInt)glyph, FT_LOAD_NO_SCALE | FT_LOAD_NO_HINTING);
+        m = face->glyph->metrics;
+        FT_Done_Face(face);
+      }
+      if (error != 0)
+        printf("glyph_metrics %ld %d\n", (long)glyph, (int)error);
+      else
+        printf("glyph_metrics %ld 0 %ld %ld %ld %ld %ld %ld %ld %ld\n", (long)glyph,
+               (long)m.width, (long)m.height, (long)m.horiBearingX, (long)m.horiBearingY,
+               (long)m.horiAdvance, (long)m.vertBearingX, (long)m.vertBearingY,
+               (long)m.vertAdvance);
+    }
+    printf("end\n");
+  }
+  free(bytes); FT_Done_FreeType(library);
+  return 0;
 }
 
 /* A new face is required for each single query: the first query can
@@ -2185,6 +2273,8 @@ int main(int argc, char **argv)
     return auto_hint(argv[2], argv[3], argv[4], argv[5], FT_LOAD_NO_AUTOHINT);
   if (argc == 3 && strcmp(argv[1], "--advances") == 0)
     return dump_advance_queries(argv[2]);
+  if (argc == 3 && strcmp(argv[1], "--glyph-metrics") == 0)
+    return dump_glyph_metrics(argv[2]);
   if (argc == 2 && strcmp(argv[1], "--calc") == 0)
     return calc();
   if (argc == 4 && strcmp(argv[1], "--outline") == 0)
@@ -2231,7 +2321,7 @@ int main(int argc, char **argv)
     argc = 2;
   }
   if (argc != 2) {
-    fprintf(stderr, "usage: ft-dump FILE | ft-dump --hint-slot PPEM GLYPH ENGINE TARGET [--color] [--no-svg] FILE | ft-dump --auto-style GLYPH FILE | ft-dump --auto-styles [--variations=TAG=value,...] FILE | ft-dump --auto-hint FIRST_PPEM LAST_PPEM TARGET [--variations=TAG=value,...] FILE | ft-dump --native-hint FIRST_PPEM LAST_PPEM TARGET [--variations=TAG=value,...] [--face=N] [--glyph-step=N] FILE | ft-dump --advances [--named-instance=N] [--variations=TAG=value,...] FILE | ft-dump --calc | ft-dump --outline SIZE FILE | ft-dump --stroke SIZE GLYPH RADIUS JOIN MITER BORDER FILE | ft-dump --sampled-outline SIZE FILE PLAN | ft-dump --sampled-outline-var SIZE FILE PLAN TAG=value[,TAG=value...] | ft-dump --raster PPEM [--color|--lcd|--lcd-v|--mono|--sdf|--bitmap-sdf] FILE | ft-dump --cid FILE | ft-dump --ps-info FILE | ft-dump --cff2-private FILE | ft-dump --mono-outline FLAGS < OUTLINE | ft-dump --otvalid FILE | ft-dump --colr FILE | ft-dump --sbit FILE\n");
+    fprintf(stderr, "usage: ft-dump FILE | ft-dump --hint-slot PPEM GLYPH ENGINE TARGET [--color] [--no-svg] FILE | ft-dump --auto-style GLYPH FILE | ft-dump --auto-styles [--variations=TAG=value,...] FILE | ft-dump --auto-hint FIRST_PPEM LAST_PPEM TARGET [--variations=TAG=value,...] FILE | ft-dump --native-hint FIRST_PPEM LAST_PPEM TARGET [--variations=TAG=value,...] [--face=N] [--glyph-step=N] FILE | ft-dump --advances [--named-instance=N] [--variations=TAG=value,...] FILE | ft-dump --glyph-metrics [--named-instance=N | --variations=TAG=value,...] FILE | ft-dump --calc | ft-dump --outline SIZE FILE | ft-dump --stroke SIZE GLYPH RADIUS JOIN MITER BORDER FILE | ft-dump --sampled-outline SIZE FILE PLAN | ft-dump --sampled-outline-var SIZE FILE PLAN TAG=value[,TAG=value...] | ft-dump --raster PPEM [--color|--lcd|--lcd-v|--mono|--sdf|--bitmap-sdf] FILE | ft-dump --cid FILE | ft-dump --ps-info FILE | ft-dump --cff2-private FILE | ft-dump --mono-outline FLAGS < OUTLINE | ft-dump --otvalid FILE | ft-dump --colr FILE | ft-dump --sbit FILE\n");
     return 2;
   }
   if (FT_Init_FreeType(&library) != 0) {

@@ -578,6 +578,50 @@ static void test_font(const sofel_font_t *font) {
   CHECK(u32v == 777);
 }
 
+/* sofel ADR 0103: FreeType's slot metrics and charmaps. */
+static void test_ft_glyph_metrics_and_charmaps(const sofel_font_t *font) {
+  int32_t m[8];
+  int32_t cbox[4];
+  uint32_t overlap = 0;
+  uint32_t n = 0;
+  size_t len = 0, needed = 0, i;
+  int32_t maps[3 * 8];
+  sofel_outline_scratch_t *scratch = NULL;
+
+  CHECK(sofel_font_num_glyphs(font, &n) == SOFEL_OK);
+  CHECK(sofel_font_ft_glyph_metrics(font, NULL, n, m) == SOFEL_ERROR_INVALID_GLYPH);
+  CHECK(sofel_font_ft_glyph_metrics(NULL, NULL, 1, m) == SOFEL_ERROR_NULL);
+  CHECK(sofel_font_ft_glyph_metrics(font, NULL, 1, NULL) == SOFEL_ERROR_NULL);
+  /* The box of the metrics is the control box of the unscaled outline. */
+  scratch = sofel_outline_scratch_create();
+  CHECK(scratch != NULL);
+  CHECK(sofel_outline_load(font, NULL, 1, SOFEL_SCALE_NONE, 0, 0, scratch, cbox, &overlap) ==
+        SOFEL_OK);
+  CHECK(sofel_font_ft_glyph_metrics(font, NULL, 1, m) == SOFEL_OK);
+  CHECK(m[0] == cbox[2] - cbox[0] && m[1] == cbox[3] - cbox[1]);
+  CHECK(m[2] == cbox[0] && m[3] == cbox[3]);
+  sofel_outline_scratch_destroy(scratch);
+
+  /* I4: a short array is not written; len is the number of charmaps. */
+  CHECK(sofel_font_ft_charmaps(font, NULL, 0, &needed) == SOFEL_ERROR_BUFFER_TOO_SMALL);
+  CHECK(needed >= 1 && needed <= 8);
+  for (i = 0; i < COUNT(maps); i++) maps[i] = 777;
+  len = 0;
+  CHECK(sofel_font_ft_charmaps(font, maps, needed - 1, &len) == SOFEL_ERROR_BUFFER_TOO_SMALL);
+  CHECK(len == needed);
+  for (i = 0; i < COUNT(maps); i++) CHECK(maps[i] == 777);
+  len = 0;
+  CHECK(sofel_font_ft_charmaps(font, maps, needed, &len) == SOFEL_OK);
+  CHECK(len == needed);
+  /* The fixture font's cmap: (0, 5) format 14, then (3, 1) format 4. */
+  CHECK(needed == 2);
+  CHECK(maps[0] == 0 && maps[1] == 5 && maps[2] == 14);
+  CHECK(maps[3] == 3 && maps[4] == 1 && maps[5] == 4);
+  CHECK(maps[3 * needed] == 777);
+  CHECK(sofel_font_ft_charmaps(NULL, maps, needed, &len) == SOFEL_ERROR_NULL);
+  CHECK(sofel_font_ft_charmaps(font, maps, needed, NULL) == SOFEL_ERROR_NULL);
+}
+
 static void test_outlines(const sofel_font_t *font) {
   size_t i;
   sofel_outline_scratch_t *scratch = sofel_outline_scratch_create();
@@ -3491,6 +3535,7 @@ int main(void) {
   sofel_outline_scratch_destroy(scratch);
 
   test_font(font);
+  test_ft_glyph_metrics_and_charmaps(font);
   test_layout_queries(font);
   test_math_acceptance();
   inv2_feature_tags_outputs();

@@ -105,7 +105,7 @@ use sofel_font::read::loca::{self, Loca};
 use sofel_font::read::{GlyphId, Tag};
 use sofel_font::var::Instance;
 use sofel_font::var::gvar::{self, FtScratch};
-use sofel_font::{Cff, CffError, Font};
+use sofel_font::{Cff, CffError, Font, FtGlyphMetrics, FtGlyphOutline};
 use sofel_geom::{Fixed, Matrix, Pen, Point, div_fix, mul_fix, transform, vector_length};
 
 /// How to scale font units.
@@ -246,6 +246,10 @@ pub struct Scratch {
     varied: Vec<gvar::Point<i32>>,
     /// FreeType's four phantom points for the current glyph.
     phantoms: [Point; 4],
+    /// What `cff_slot_load` keeps of the last CFF glyph for its metrics:
+    /// the charstring's width (16.16), the subfont's matrix and the
+    /// scale (sofel ADR 0103).
+    cff_slot: Option<(i32, sofel_font::CffMatrix, (i64, i64))>,
 }
 
 const TAG_ON: u8 = 1;
@@ -800,6 +804,51 @@ impl<'data, 'loc, 'source> Outlines<'data, 'loc, 'source> {
         self.load_base(glyph, scale, scratch)
     }
 
+    /// FreeType's glyph slot metrics of `glyph` after `FT_Load_Glyph`
+    /// with `FT_LOAD_NO_SCALE | FT_LOAD_NO_HINTING` on a face opened with
+    /// the CFF driver's `random-seed` property 0 (sofel ADR 0103): the outline is loaded into
+    /// `scratch` as [`Outlines::load`] does with [`Scale::Unscaled`], and
+    /// [`sofel_font::var::Instance::ft_glyph_metrics`] makes the metrics
+    /// from its control box. The errors are [`Outlines::load`]'s, except
+    /// that a glyph of a `glyf` font without `glyf` and `loca` is empty,
+    /// as FreeType reads it.
+    pub fn ft_glyph_metrics(
+        &self,
+        glyph: GlyphId,
+        scratch: &mut Scratch,
+    ) -> Result<FtGlyphMetrics, OutlineError> {
+        let varc = self
+            .font
+            .table(Tag::new(b"VARC"))
+            .and_then(|data| sofel_font::read::varc::Varc::new(data).ok())
+            .is_some_and(|varc| varc.coverage().get(glyph).is_some());
+        let info = match self.load(glyph, Scale::Unscaled, scratch) {
+            // FreeType's TrueType driver reads every glyph of a font
+            // without glyf and loca as empty (`tt_face_get_location`).
+            Err(OutlineError::NoGlyphData)
+                if matches!(self.format, Format::Glyf) && glyph.0 < self.font.num_glyphs() =>
+            {
+                OutlineInfo::default()
+            }
+            loaded => loaded?,
+        };
+        let outline = match (&self.format, scratch.cff_slot) {
+            _ if varc => FtGlyphOutline::Varc,
+            (Format::Cff(_), Some((width, matrix, scale))) => FtGlyphOutline::Cff {
+                width,
+                matrix,
+                scale,
+            },
+            (Format::Cff(_), None) => return Err(OutlineError::InvalidCharString),
+            (Format::Glyf, _) => FtGlyphOutline::Glyf,
+            (Format::Unsupported(e), _) => return Err(*e),
+        };
+        let b = info.cbox;
+        self.instance()
+            .ft_glyph_metrics(glyph, outline, [b.x_min, b.y_min, b.x_max, b.y_max])
+            .ok_or(OutlineError::InvalidGlyphIndex)
+    }
+
     fn load_base(
         &self,
         glyph: GlyphId,
@@ -951,6 +1000,7 @@ impl Scratch {
         self.components.clear();
         self.stack.clear();
         self.phantoms = [Point::default(); 4];
+        self.cff_slot = None;
     }
 
     /// Sends the outline last loaded by [`load`] to `pen`, as

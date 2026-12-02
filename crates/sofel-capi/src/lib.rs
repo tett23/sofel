@@ -2164,6 +2164,65 @@ pub unsafe extern "C" fn sofel_font_ft_top_side_bearing(
     })())
 }
 
+/// `sofel_font_ft_glyph_metrics`.
+///
+/// # Safety
+///
+/// `font` is NULL or a live font; `location` is NULL for the default or
+/// live; `out` is NULL or writable for eight `int32_t`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sofel_font_ft_glyph_metrics(
+    font: *const SofelFont,
+    location: *const SofelLocation,
+    glyph: u32,
+    out: *mut i32,
+) -> i32 {
+    // SAFETY: the caller's conditions.
+    let (font, location, out) = unsafe { (font_ref(font), r(location), ints::<8>(out)) };
+    status((|| {
+        let (font, out) = (some(font)?, some(out)?);
+        let location =
+            location.map_or_else(sofel_font::var::Location::default_ref, |v| &v.location);
+        let metrics = sofel_outline::Outlines::new(font.instance(location))
+            .ft_glyph_metrics(GlyphId(glyph), &mut sofel_outline::Scratch::default())
+            .map_err(outline_error)?;
+        *out = metrics.to_array();
+        Ok(())
+    })())
+}
+
+/// `sofel_font_ft_charmaps`.
+///
+/// # Safety
+///
+/// `font` is NULL or a live font; `out` is NULL with zero capacity or
+/// writable for `3 * capacity` `int32_t`; `len` is NULL or writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sofel_font_ft_charmaps(
+    font: *const SofelFont,
+    out: *mut i32,
+    capacity: usize,
+    len: *mut usize,
+) -> i32 {
+    let Some(values) = capacity.checked_mul(3) else {
+        return ERROR_INVALID_ARGUMENT;
+    };
+    // SAFETY: the caller's conditions.
+    let (font, out, len) = unsafe { (font_ref(font), out_array(out, values), w(len)) };
+    status((|| {
+        let (font, out, len) = (some(font)?, some(out)?, some(len)?);
+        let charmaps = font.ft_charmaps();
+        *len = charmaps.len();
+        if charmaps.len() > capacity {
+            return Err(ERROR_BUFFER_TOO_SMALL);
+        }
+        for (slot, c) in out.as_chunks_mut::<3>().0.iter_mut().zip(&charmaps) {
+            *slot = [i32::from(c.platform_id), i32::from(c.encoding_id), c.format];
+        }
+        Ok(())
+    })())
+}
+
 // ---------------------------------------------------------------- CFF
 
 /// `sofel_font_is_cff`.

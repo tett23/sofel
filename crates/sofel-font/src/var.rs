@@ -1827,6 +1827,31 @@ impl<'font, 'data, 'loc, 'source> Instance<'font, 'data, 'loc, 'source> {
         Some(advance)
     }
 
+    /// The HVAR delta of `tt_hadvance_adjust` for `glyph` at this
+    /// location: 0 at FreeType's default location, without a usable
+    /// HVAR, or when it gives none.
+    pub(crate) fn ft_hvar_delta(&self, glyph: GlyphId) -> i32 {
+        if self.location.ft_default() {
+            return 0;
+        }
+        let Some(hvar) = self
+            .font
+            .table(Tag::new(b"HVAR"))
+            .and_then(|data| Hvar::new(data).ok())
+        else {
+            return 0;
+        };
+        let index = match hvar.advance_map() {
+            Ok(Some(map)) => map.map(glyph.0),
+            Ok(None) if glyph.0 <= u32::from(u16::MAX) => glyph.0,
+            _ => return 0,
+        };
+        let outer = u16::try_from(index >> 16).unwrap_or(0);
+        let inner = u16::try_from(index & 0xffff).unwrap_or(0);
+        self.item_delta::<Ft>(StoreKind::Hvar, outer, inner)
+            .unwrap_or(0)
+    }
+
     /// FreeType's unscaled top side bearing; its VVAR callback is absent.
     pub fn ft_top_side_bearing(&self, glyph: GlyphId, y_max: i16) -> Option<i16> {
         self.font.ft_top_side_bearing_default(glyph, y_max)
@@ -1861,7 +1886,7 @@ impl<'font, 'data, 'loc, 'source> Instance<'font, 'data, 'loc, 'source> {
         metrics
     }
 
-    fn ft_mvar_delta(&self, tag: Tag) -> i16 {
+    pub(crate) fn ft_mvar_delta(&self, tag: Tag) -> i16 {
         let record = self
             .font
             .table(Tag::new(b"MVAR"))
