@@ -54,13 +54,12 @@ version = "0.0.0"
 dependencies = [
  "sofel-bitmap",
  "sofel-bitmapfont",
- "sofel-bzip2",
  "sofel-color",
+ "sofel-container",
  "sofel-font",
  "sofel-geom",
  "sofel-glyph-render",
  "sofel-inflate",
- "sofel-lzw",
  "sofel-outline",
  "sofel-pfr",
  "sofel-png",
@@ -90,6 +89,7 @@ dependencies = [
  "sofel-bitmap",
  "sofel-cli",
  "sofel-color",
+ "sofel-container",
  "sofel-font",
  "sofel-geom",
  "sofel-glyph-render",
@@ -102,7 +102,18 @@ dependencies = [
  "sofel-svg",
  "sofel-unicode",
  "sofel-vector",
+ "sofel-woff",
  "sofel-write",
+]
+
+[[package]]
+name = "sofel-container"
+version = "0.0.0"
+dependencies = [
+ "sofel-bzip2",
+ "sofel-inflate",
+ "sofel-lzw",
+ "sofel-woff",
 ]
 
 [[package]]
@@ -124,6 +135,7 @@ version = "0.0.0"
 name = "sofel-glyph-render"
 version = "0.0.0"
 dependencies = [
+ "sofel-bitmap",
  "sofel-color",
  "sofel-font",
  "sofel-geom",

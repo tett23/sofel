@@ -44,7 +44,7 @@ HarfBuzzのシェーピングと、FreeTypeのグリフの読み込み、ヒン�
 
 ## 構成
 
-Cargoのワークスペースで、依存は次のとおりとする（[ADR 0003](adr/0003-crate-layers.md)、`sofel-unicode` は [ADR 0019](adr/0019-unicode-character-data.md)、`sofel-shape`、`sofel-color`、`sofel-subset` の `sofel-geom` への依存は [ADR 0093](adr/0093-geom-dependencies-of-shape-color-subset.md)、`sofel-glyph-render` は [ADR 0087](adr/0087-glyph-render-crate.md) と [ADR 0095](adr/0095-glyph-render-math-and-colrv1.md)）。矢印の先が依存先である。
+Cargoのワークスペースで、依存は次のとおりとする（[ADR 0003](adr/0003-crate-layers.md)、`sofel-unicode` は [ADR 0019](adr/0019-unicode-character-data.md)、`sofel-shape`、`sofel-color`、`sofel-subset` の `sofel-geom` への依存は [ADR 0093](adr/0093-geom-dependencies-of-shape-color-subset.md)、`sofel-glyph-render` は [ADR 0087](adr/0087-glyph-render-crate.md) と [ADR 0095](adr/0095-glyph-render-math-and-colrv1.md)、`sofel-container` の依存、`sofel-capi` の `sofel-container` への依存、`sofel-glyph-render` の `sofel-bitmap` への依存は [ADR 0107](adr/0107-container-unwrapping-outside-sofel-font.md)）。矢印の先が依存先である。
 `sofel-cli` は上の層のすべてに依存してよいので、矢印を省く。`sofel-capi`（C ABI、[ADR 0015](adr/0015-c-abi.md)）はライブラリのクレートに一つずつ依存し、`sofel-cli` にはテストでだけ依存する（[ADR 0087](adr/0087-glyph-render-crate.md)）。矢印は省く。
 
 ```mermaid
@@ -70,6 +70,7 @@ flowchart BT
   end
   subgraph fonts["フォントを扱うクレート"]
     woff[sofel-woff]
+    container[sofel-container]
     font[sofel-font]
     shape[sofel-shape]
     outline[sofel-outline]
@@ -95,6 +96,10 @@ flowchart BT
   woff --> brotli
   woff --> read
   woff --> write
+  container --> inflate
+  container --> lzw
+  container --> bzip2
+  container --> woff
   font --> read
   font --> type1
   font --> pfr
@@ -117,6 +122,7 @@ flowchart BT
   subset --> geom
   subset --> unicode
   glyphrender --> font
+  glyphrender --> bitmap
   glyphrender --> outline
   glyphrender --> raster
   glyphrender --> color
@@ -146,7 +152,8 @@ flowchart BT
 | | `sofel-pfr` | PFR のフェイス、文字の目録、グリフとビットマップのプログラムの読み取りと、破損の位置の報告 |
 | | `sofel-bitmapfont` | BDF、PCF、FNT、FON の読み取りと検証。解析は画素に直したビットマップとグリフの一覧を確保する（[ADR 0094](adr/0094-allocation-in-type1-and-bitmapfont.md)）。検証器は確保しない（[ADR 0096](adr/0096-type1-bitmapfont-validators-and-allocation.md)、[ADR 0098](adr/0098-allocation-free-validator-modules.md)） |
 | フォントを扱う | `sofel-woff` | WOFF と WOFF2 の展開と、単一フェイスの sfnt の WOFF と WOFF2 への書き出し |
-| | `sofel-font` | 形式を判別し、文字からグリフへの対応、メトリクス、軸の正規化を形式によらない形で返す |
+| | `sofel-container` | 外側の包み（gzip、LZW、bzip2 を1段と、その中か単独の WOFF、WOFF2 を1段）を、呼び出し側の出力の上限つきで展開する（[ADR 0107](adr/0107-container-unwrapping-outside-sofel-font.md)） |
+| | `sofel-font` | 展開済みのバイト列の形式を判別し、文字からグリフへの対応、メトリクス、軸の正規化を形式によらない形で返す |
 | | `sofel-shape` | HarfBuzz と同じシェーピング（OT、AAT、GSUB と GPOS を持たないフォント） |
 | | `sofel-outline` | FreeType と同じグリフの輪郭（glyf、CFF、CFF2、VARC、Type1 と CID の charstring、PFR）とヒンティング |
 | | `sofel-bitmap` | 埋め込みビットマップのグリフ（EBDT、CBDT、sbix、PFR のストライクなど） |
@@ -154,13 +161,14 @@ flowchart BT
 | | `sofel-write` | sfnt の組み立てと、HarfBuzz と同じオブジェクトの直列化と再配置 |
 | | `sofel-subset` | HarfBuzz とバイト単位で同じサブセット化と、可変フォントの軸の固定 |
 | グリフを描く | `sofel-glyph-render` | 1グリフを、FreeTypeと同じ灰色のビットマップか、カラーグリフ（COLRv0、COLRv1、SVG、カラーのビットマップ）の画像に描く。道具とC ABIが共有する（[ADR 0087](adr/0087-glyph-render-crate.md)、[ADR 0095](adr/0095-glyph-render-math-and-colrv1.md)） |
-| 道具と C ABI | `sofel-cli` | 小さな道具のバイナリ群（`sofel-validate`、`sofel-render`、`sofel-shape`、`sofel-subset`、`sofel-woff` など）と、包みの判別と展開 |
+| 道具と C ABI | `sofel-cli` | 小さな道具のバイナリ群（`sofel-validate`、`sofel-render`、`sofel-shape`、`sofel-subset`、`sofel-woff` など）。包みの展開には `sofel-container` を呼ぶ |
 | | `sofel-capi` | C ABI（[ADR 0015](adr/0015-c-abi.md)）。`sofel-cli` にはテストでだけ依存し、wasm へのビルドに `sofel-cli` を含めない（[ADR 0087](adr/0087-glyph-render-crate.md)） |
 | テスト | `sofel-conformance` | FreeType と HarfBuzz との突き合わせのテスト（ライブラリの依存には入れない） |
 
 - `sofel-color` と `sofel-subset` の `sofel-geom` への依存は、HarfBuzzの丸め（`sofel_geom::float`）を共有するためである（[ADR 0026](adr/0026-harfbuzz-rounding.md)）。`sofel-shape` の `sofel-geom` への依存は、シェーピングの結果を輪郭として返すときの輪郭の命令とHarfBuzzの丸めのためである。表は依存を許すだけで、求めない。`sofel-color` は今は `sofel-geom` を使わない（[ADR 0093](adr/0093-geom-dependencies-of-shape-color-subset.md)）。
 - `sofel-subset` の `sofel-unicode` への依存は、鏡像の文字（bidiの閉包）のためである（[ADR 0022](adr/0022-subsetting.md)）。
 - `sofel-woff` は WOFF と WOFF2 の展開に加えて書き出し（[ADR 0070](adr/0070-webfont-encoding.md)）を持ち、sfnt の目録を読むために `sofel-read`、チェックサムと sfnt の組み立てのために `sofel-write` に依存する（[ADR 0081](adr/0081-crate-layout-corrections.md)）。
+- 包みの展開は `sofel-container` が受け持ち、`sofel-font` は展開のクレート（`sofel-inflate`、`sofel-lzw`、`sofel-bzip2`、`sofel-woff`、`sofel-brotli`）に、推移的な依存を含めて依存しない。`sofel-font` は展開済みのバイト列を受けとり、`scripts/tests/test-adr0107-i1-font-tree.sh` は `cargo tree -p sofel-font -e normal` に展開のクレートが出ないことを確かめる。`sofel-capi` は C の展開の関数のために `sofel-container` に依存し、`sofel-glyph-render` は固定ストライクの画像のために `sofel-bitmap` に依存する（[ADR 0107](adr/0107-container-unwrapping-outside-sofel-font.md)）。
 - LZW と bzip2 の展開は `sofel-lzw` と `sofel-bzip2` に、PFR の読み取りと検証は `sofel-pfr` に置く。PFR の輪郭は `sofel-outline`、埋め込みビットマップは `sofel-bitmap` が扱う。バイナリは `sofel-cli` だけが持ち、`sofel-woff` コマンドもそこに置く（[ADR 0081](adr/0081-crate-layout-corrections.md)）。
 - `scripts/check-deps.sh` は、`scripts/deps.txt` に無い依存、`!bin` の無いクレートのバイナリ、`!no_std` のクレートの `#![no_std]` の欠落を誤りにする（[ADR 0081](adr/0081-crate-layout-corrections.md)）。`!dev <クレート> <依存先>` の行は、その依存を開発用の依存（`[dev-dependencies]`）としてだけ許し、通常の依存とビルド用の依存には `<クレート> <依存先>` の行が要る（[ADR 0087](adr/0087-glyph-render-crate.md)）。`scripts/tests/test-adr0093-i1-deps-table.sh` は、`scripts/deps.txt` が許す依存の組が、ADRの表から書いた一覧と等しいことを確かめる。依存を変えるADRを実装するときは、この一覧も直す（[ADR 0093](adr/0093-geom-dependencies-of-shape-color-subset.md)）。
 - フォントの形式を読むクレートのうち、`sofel-read` と `sofel-pfr` はコピーも確保もしない。`scripts/deps.txt` はこの2つに `!no_alloc` をつけ、`scripts/check-deps.sh` は、`!no_alloc` のクレートの `src/` に `extern crate alloc` か `alloc::` があれば誤りにする。`sofel-type1` と `sofel-bitmapfont` は `alloc` で確保する。[ADR 0094](adr/0094-allocation-in-type1-and-bitmapfont.md) は、確保してよい場合を、`eexec` とCharStringの復号の結果、PFBの区画をつないだ結果、AFMとPFMの解析の結果、画素に直したビットマップ、グリフの一覧など、元のバイト列のままでは読めないものを作るときに限る。確保する公開の関数は、rustdocに何を確保するかを書く（[ADR 0094](adr/0094-allocation-in-type1-and-bitmapfont.md)）。
@@ -549,7 +557,9 @@ flowchart BT
 
 `sofel_woff::decode_woff2` は、Brotli の圧縮・非圧縮ブロックを使った単一フェイスの WOFF2 を sfnt に戻す。WOFF2 コレクションからはフェイスの順序と共有表を保った TTC を復元する。変換した glyf と loca から単純グリフと複合グリフの輪郭、命令、グリフのオフセットを復元する。hmtx の変換で省略された左サイドベアリングは、復元後の glyf と loca から求める。CLI は外側の圧縮を展開した後に WOFF2 の署名を識別する（[ADR 0065](adr/0065-legacy-faces-and-webfonts.md)）。
 
-`sofel_woff::decode_woff` は出力サイズの上限を受け取り、WOFF 1.0 の表を物理順に展開して sfnt を返す。フォントを読み込む CLI は gzip、UNIX compress（LZW）、bzip2 を先に展開してから WOFF の署名を検査する。検証器は WOFF の不正なフィールドか圧縮表の入力オフセットを報告する。bzip2 はブロックとメンバーの CRC を検査し、破損を検出した入力オフセットを報告する。gzip の破損はメンバーを含むコンテナ先頭で報告する。[ADR 0065](adr/0065-legacy-faces-and-webfonts.md)
+`sofel_woff::decode_woff` は出力サイズの上限を受け取り、WOFF 1.0 の表を物理順に展開して sfnt を返す。検証器は WOFF の不正なフィールドか圧縮表の入力オフセットを報告する（[ADR 0065](adr/0065-legacy-faces-and-webfonts.md)）。
+
+包みの展開は `sofel_container::unwrap(data, limit)` が行う。先頭のバイト列で外側の圧縮を判別し、`BZh` なら bzip2、`1F 9D` なら UNIX compress（LZW）、`1F 8B` なら gzip を1段展開する。その結果（外側の圧縮が無ければ入力）が `wOFF` か `wOF2` で始まれば、WOFF か WOFF2 をもう1段展開する。どちらの包みも無い入力は、写しをそのまま返す。各段の出力は呼び出し側が渡す上限まで受け入れ、上限をちょうど満たす出力は成功し、1バイトでも超えると上限の誤りになる。誤りはバイトの位置と理由を持つ。bzip2 はブロックとメンバーの CRC を検査し、破損を検出した入力オフセットを報告する。gzip の誤りと、外側の圧縮の中の WOFF と WOFF2 の誤りは位置0で、後者の理由は `invalid WOFF in decompressed font data` とする。3段以上（WOFF の中の gzip、gzip の中の gzip など）は展開しない。フォントを読み込む CLI は、上限 `0x7fff_ffff` でこの関数を呼び、誤りを診断として報告する。C ABI では `sofel_container_unwrap` が同じ展開を行い、結果を `sofel_bytes_t` で返す。包みの破損と上限超えの誤りは `SOFEL_ERROR_INVALID_FONT` である（[ADR 0107](adr/0107-container-unwrapping-outside-sofel-font.md)）。
 
 ## 固定サイズのビットマップフェイス
 
@@ -572,6 +582,26 @@ PE32 では `RT_FONT` の名前・言語ディレクトリを順にたどり、�
 `sofel-bitmapfont::pcf::PcfFont` は PCF の文字対応、送り、単一の固定サイズの 1 bit 画像を読む。文字表のグリフ番号は FreeType と同じく 1 から始まり、グリフ番号 0 には既定文字の画像を使う。`sofel-render` は PCF を通常のファイル入力から開き、`--char` と `--glyph` のどちらでも PGM を出す。表の範囲、文字表、ビットマップのオフセットと長さを検査する（[ADR 0065](adr/0065-legacy-faces-and-webfonts.md)）。
 
 `sofel-validate` は PCF の署名を素の CFF より先に判別し、フォントの構造を検査する。ディレクトリの件数、切り詰め、必須表の範囲、ビットマップオフセットが壊れている場合は該当フィールドのファイル内位置を `PCF ` の診断として返す。その他の表内部の構造不正は位置 0 を返す（[ADR 0065](adr/0065-legacy-faces-and-webfonts.md)）。
+
+## 共通フェイス API
+
+`sofel-font::FaceData::new` は展開済みの入力を複製し、`FaceData::open` は番号で `OpenedFace` を開く。`OpenedFace::as_face` の `Face` は、sfnt、素の CFF と CEF、Type1、CID、Type42、PFR、BDF、PCF、FNT、FON の文字対応、グリフ数、送り幅、ペアカーニング、固定ストライクを問い合わせる。
+
+`FaceData` は入力（展開済み）と Type1 の復号結果を持ち、`OpenedFace` は形式別の解析結果を持ち、`Face` はそれらを借りる。`FaceData` は外側の gzip、LZW、bzip2、WOFF、WOFF2 を展開しない。包まれた入力は `FaceData::new` では受理されても、`FaceData::face_count` と `FaceData::open` の形式の判別で失敗するので、呼び出し側が先に `sofel_container::unwrap` で展開する（[ADR 0107](adr/0107-container-unwrapping-outside-sofel-font.md)）。`FaceData::face_count` はフェイスの件数を返し、件数以上の番号を `FaceData::open` に渡すと失敗する。共通フェイスは既存の `Font` と `sofel_font_t` を置き換えず、可変フォントの座標とヒンティングの指定を受け取らない（[ADR 0100](adr/0100-common-face-api.md)）。
+
+サイズは正方形ピクセルの `ppem`（1 以上の `u16`）と、省略できる固定ストライク番号で指定する。ストライクの横と縦の 26.6 ppem は、それぞれ `(値 + 32) / 64` で整数へ丸めて要求 ppem と比べる。ストライク番号を指定したときは、丸めた横と縦の両方が要求 ppem と一致しなければ失敗する。省略したときは、ビットマップだけのフェイス（BDF、PCF、FNT、FON、輪郭の無い sfnt と PFR）はこの条件を満たす最初のストライクを選び、無ければ失敗する。輪郭を持つフェイスでは輪郭を使う。画像は拡大縮小せず、選んだストライクの画像をそのまま返す。Type42 は FreeType の Type42 ドライバと同じく、埋め込み sfnt のストライクを公開しない（[ADR 0100](adr/0100-common-face-api.md)）。
+
+共通フェイスの送り幅、カーニング、輪郭座標、シェーピングの位置は、符号付き整数の 26.6 ピクセルで返す。フォント単位の値は、`FT_DivFix(ppem * 64, UPM)` の 16.16 スケールに `FT_MulFix` を掛けて換算する。固定画像の整数ピクセルの送り幅（BDF、PCF、FNT、FON と、sfnt の EBDT と CBDT のストライク）は 64 倍し、PFR の埋め込み画像の 26.6 ピクセルの送り幅はそのまま使う。sbix のストライクの送り幅は、`hmtx` の値をストライクの ppem で換算する。UPM がゼロのときと、スケールや換算の結果が `i32` に収まらないときは失敗する。形式別 API の単位は変えない（[ADR 0100](adr/0100-common-face-api.md)）。
+
+`Face::kerning` は形式ごとのペア情報を `FT_Get_Kerning`（`FT_KERNING_UNFITTED`）と同じ値で返し、ピクセル格子へ丸めない。sfnt では `TT_CONFIG_OPTION_GPOS_KERNING` が無効の FreeType と同じく旧 `kern` 表の直接のペアだけを引き、GPOS は使わない。Type42 は埋め込み sfnt の `kern` 表を、Type1 は付加した AFM または PFM のペアを、PFR は物理フォントレコードの extra item のうち種類4（ペアのカーニング）を引く。素の CFF と CEF、CID、BDF、PCF、FNT、FON は、FreeType と同じくペア情報を持たないので常に `(0, 0)` を返す。登録の無い有効なペアは `(0, 0)`、範囲外のグリフは失敗する。`OpenedFace::attach_afm` と `attach_pfm` は Type1 の付加メトリクスを置き換え、ほかの形式では失敗する（[ADR 0100](adr/0100-common-face-api.md)）。
+
+輪郭は `sofel_glyph_render::draw_face_outline` が、FreeType の `FT_LOAD_NO_HINTING | FT_LOAD_NO_BITMAP` に相当する条件で、各形式の既存の座標変換と丸めを使って描く。ビットマップだけのフェイスは、ppem に合うストライクがあれば `FaceRenderError::Render(RenderError::Outline(OutlineError::NoGlyphData))` で、無ければ送り幅と同じストライクの誤り（`FaceError::InvalidStrike`）で失敗する。画像は `sofel_glyph_render::render_face` が、選んだストライクか輪郭から、`sofel_render_glyph` と同じ 8 ビットのグレーで返す。`sofel_shape::shape_face` は、sfnt では通常のシェーピングを使う。レイアウト表の無い形式では、`shape_fallback` の fallback のシェーパーと同じ文字順、方向、クラスタの扱いで、共通フェイスの文字対応と送り幅を使い、`kern` 機能が有効な横組みでは `Face::kerning` の横の値を送りに足す。`kern` は既定で有効で、機能の指定で無効にできる。縦組みのフォールバックには横のペアカーニングを足さない（[ADR 0100](adr/0100-common-face-api.md)）。
+
+C ABI の `sofel_face_t` は、展開済みの入力の複製、Type1 の復号結果、形式別の解析結果を持つ読み取り専用のハンドルである。`sofel_face_create` と `sofel_face_count` は展開済みのバイト列を受けとり、包まれたバイト列には `SOFEL_ERROR_INVALID_FONT` を返す。包みは先に `sofel_container_unwrap` で展開する（[ADR 0107](adr/0107-container-unwrapping-outside-sofel-font.md)）。作った後に入力を解放してよく、スレッドの間で共有してよい。`sofel_face_with_metrics` は、元のハンドルを変えずに、AFM（`SOFEL_METRICS_AFM`）か PFM（`SOFEL_METRICS_PFM`）を付加した新しいハンドルを返し、元のハンドルと付加データを解放した後も使える。ストライクを指定しないときは `UINT32_MAX` を渡す。`sofel_face_render_glyph` は容量が足りないとき必要な長さを書き、画素の配列を書き換えない。`sofel_face_outline_draw` は、ビットマップだけのフェイスで、ppem に合うストライクがあれば `SOFEL_ERROR_NO_GLYPH_DATA` を、無ければ `SOFEL_ERROR_INVALID_ARGUMENT` を返す。Rust と C は同じ入力で同じ結果と成否を返す（[ADR 0100](adr/0100-common-face-api.md)）。
+
+`sofel render` と `sofel render --text` の旧形式の入口は共通フェイスを使う。既定の画像の優先順位と `--no-bitmap` の扱いは変えず、使うストライクを共通入口へ明示する（[ADR 0100](adr/0100-common-face-api.md)）。
+
+適合テストは、固定版 FreeType 2.15.0 の `ft-dump` を参照にして、[ADR 0090](adr/0090-legacy-format-conformance-fonts.md) の実フォント（cmr10 の PFB と AFM と PFM、Spleen の BDF、PCF、FON、dfont、WOFF、WOFF2）と、不足する形式の合成入力（素の CFF、CEF、CID、Type42、PFR）を照合する。照合するのは、全フェイスと全グリフの文字対応、送り幅、ペアカーニング、ppem 1、8、20、72 の輪郭、sfnt の固定ストライクの画像と送り幅である。C ABI と CLI は、これらに合成の FNT と FON を加えた入力の全グリフで、Rust の共通操作と比べる（[ADR 0100](adr/0100-common-face-api.md)）。
 
 ## PFR フェイス
 
@@ -613,11 +643,13 @@ Windows ビットマップフォントの検証では、単独の FNT または 
 
 `sofel-type1::type42::Type42Source` は Type42 の `/sfnts` 配列の16進文字列または `RD` バイナリを連結し、展開長と sfnt の表範囲を検査する。`/Encoding` と `/CharStrings` から Type42 のグリフ番号を読み、`.notdef` を先頭に置く。Unicode の文字対応は PostScript のグリフ名を Adobe Glyph List と `uniXXXX`・`uXXXXX` によって変換し、8ビットの Encoding は別に問い合わせる。`Font::from_type42` が返す `Type42Face` は Type42 のグリフ番号を埋め込み TrueType のグリフ番号へ変換し、送りを返す。輪郭を読むときは `embedded_glyph` と `inner_font` の組を使う（[ADR 0065](adr/0065-legacy-faces-and-webfonts.md)）。
 
+共通 `Face::Type42` は固定ストライクを公開せず、明示的なストライク番号を受け取る操作は失敗する。`sofel render` は、従来の画像優先順を保つため、Type42 のグリフ番号を埋め込み sfnt のグリフ番号へ変換した後に、埋め込み sfnt の固定ストライクを使う（[ADR 0100](adr/0100-common-face-api.md)）。
+
 `sofel render` は Type42 の `--glyph` を PostScript のグリフ番号として読み、`--char` と `--text` の Unicode は PostScript のグリフ名から引く。描画には対応する埋め込み TrueType グリフを使う。
 
 ## 素の CFF フェイスと CEF
 
-`sofel-font::Cff::from_bare` は sfnt に包まれていない CFF 1 をフェイス番号で開く。Name INDEX の位置で Top DICT を選び、CharStrings のグリフ数、charset のグリフ名、Encoding を既存の CFF ビューで問い合わせる。`BareCffFace` は Adobe Glyph List を使った Unicode の文字対応、8ビットの Encoding、グリフ名、charstring の送り幅を返す。`sofel-outline::draw_bare_cff` はそのグリフの輪郭をヒンティングなしで描く。`sofel-render` の通常ファイル入力は素の CFF 1 を判別し、`--glyph` または `--char` で輪郭を PGM に描く。`sofel render --text` は `SubFont` の文字対応と送り幅の関数を使って一行をシェーピングし、同じ輪郭で描く。`sofel-validate` は素の CFF 1 の全フェイスを検査し、破損位置を CFF 表からのオフセットで報告する。範囲外のフェイス番号、必須の INDEX や CharStrings の欠落を拒む。共通の `Font` 型への接続は未実装である（[ADR 0065](adr/0065-legacy-faces-and-webfonts.md)）。
+`sofel-font::Cff::from_bare` は sfnt に包まれていない CFF 1 をフェイス番号で開く。Name INDEX の位置で Top DICT を選び、CharStrings のグリフ数、charset のグリフ名、Encoding を既存の CFF ビューで問い合わせる。`BareCffFace` は Adobe Glyph List を使った Unicode の文字対応、8ビットの Encoding、グリフ名、charstring の送り幅を返す。`sofel-outline::draw_bare_cff` はそのグリフの輪郭をヒンティングなしで描く。`sofel-render` の通常ファイル入力は素の CFF 1 を判別し、`--glyph` または `--char` で輪郭を PGM に描く。`sofel render --text` は `SubFont` の文字対応と送り幅の関数を使って一行をシェーピングし、同じ輪郭で描く。`sofel-validate` は素の CFF 1 の全フェイスを検査し、破損位置を CFF 表からのオフセットで報告する。範囲外のフェイス番号、必須の INDEX や CharStrings の欠落を拒む。共通操作には `FaceData::open` から得た `OpenedFace::as_face` を使う（[ADR 0100](adr/0100-common-face-api.md)）。
 CID-keyed の素の CFF 1 と CEF では、フェイスのグリフ数は最大 CID に 1 を加えた値とする。送り幅と輪郭の問い合わせは CID を charset で CharStrings の索引に変換する。charset にない CID の問い合わせは失敗し、Unicode の文字対応は空になる。
 
 CEF（Compact Embedded Font）は `head` がなく `CFF ` 表を持つ `OTTO` ディレクトリから開く。

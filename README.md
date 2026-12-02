@@ -100,7 +100,8 @@ FreeTypeとHarfBuzzとの性能の比較は [docs/benchmarks/](docs/benchmarks/)
 | [`sofel-raster`](crates/sofel-raster) | FreeTypeのsmoothのラスタライザと同じ計算で、8bitのアンチエイリアスの画像を作る。COLRv0の層をFreeTypeと同じ整数の計算でBGRAの画像に重ねる（`blend_layer`）。輪郭またはグレースケール画像から符号付き距離場（SDF）を生成できる。モノクロは1画素1ビットで描き、水平・垂直 LCD は Harmony と5タップフィルタに対応する |
 | [`sofel-glyph-render`](crates/sofel-glyph-render) | 1グリフを、FreeTypeと同じ灰色のビットマップか、カラーグリフ（COLRv0、COLRv1、SVG、カラーのビットマップ）の画像に描く。`sofel-render` と C ABI が共有し、wasm でも使える（[ADR 0087](docs/adr/0087-glyph-render-crate.md)、[ADR 0095](docs/adr/0095-glyph-render-math-and-colrv1.md)） |
 | [`sofel-woff`](crates/sofel-woff) | WOFF・WOFF2 の展開と、単一フェイスの sfnt の WOFF・WOFF2 への書き出し |
-| [`sofel-cli`](crates/sofel-cli) | 小さな道具（`sofel-validate`、`sofel-render`、`sofel-paint`、`sofel-shape`、`sofel-subset`、`sofel-woff`）。包みの判別と展開の呼び出しも持つ |
+| [`sofel-container`](crates/sofel-container) | 外側の包み（gzip、LZW、bzip2 と、WOFF、WOFF2）の、出力上限を指定した展開（[root ADR 0107](docs/adr/0107-container-unwrapping-outside-sofel-font.md)） |
+| [`sofel-cli`](crates/sofel-cli) | 小さな道具（`sofel-validate`、`sofel-render`、`sofel-paint`、`sofel-shape`、`sofel-subset`、`sofel-woff`）。包みの展開には `sofel-container` を呼ぶ |
 | [`sofel-capi`](crates/sofel-capi) | C ABI（ヘッダは [`sofel.h`](crates/sofel-capi/include/sofel.h)、[ADR 0015](docs/adr/0015-c-abi.md)）。`sofel-cli` にはテストでだけ依存する（[ADR 0087](docs/adr/0087-glyph-render-crate.md)） |
 | [`sofel-conformance`](crates/sofel-conformance) | FreeTypeとHarfBuzzとの突き合わせのテスト（`cargo test` では走らない） |
 
@@ -112,6 +113,8 @@ BDF、PCF、FNT、FON は Rust API の `Font::from_bitmap` で開く。文字対
 CEF（Compact Embedded Font）は `BareCffFace::new` のフェイス番号 0 で開く。`sofel-render` でもグリフ番号や文字を指定して描画できる。
 
 PFR（Portable Font Resource）は、Rust API の `Font::from_pfr` でフェイス番号を指定して開く。文字対応と送り幅を取得し、輪郭または指定サイズの埋め込みビットマップを取り出せる。`sofel-render` は PFR を通常入力として開き、グリフ番号または文字から PGM に描く。`sofel-validate` は PFR のフェイス構造とグリフプログラムの範囲を検査し、破損したフィールドの位置を報告する。
+
+旧形式を含むフォントは、Rust の `FaceData::open` と `OpenedFace::as_face`、C の `sofel_face_create` から共通のフェイス操作で読める。どちらも展開済みのバイト列を受けとるので、gzip、LZW、bzip2、WOFF、WOFF2 で包まれたフォントは、先に Rust の `sofel_container::unwrap` か C の `sofel_container_unwrap` で展開する（[root ADR 0107](docs/adr/0107-container-unwrapping-outside-sofel-font.md)）。グリフの送り幅とカーニングは指定した ppem における 26.6 ピクセルで返す。輪郭は `sofel-glyph-render::draw_face_outline`、画像は `sofel-glyph-render::render_face`、文字列は `sofel-shape::shape_face` で扱う（[root ADR 0100](docs/adr/0100-common-face-api.md)）。
 
 サブセットの Rust・C API では、プラットフォーム、エンコーディング、言語、名前 ID を指定して名前レコードを追加・置換できる。空文字列を指定するとそのレコードを削除する。
 
@@ -386,7 +389,7 @@ cargo test --manifest-path tools/gen-machine/Cargo.toml
 wasmでは、`wasm32-unknown-unknown` へのビルドと、`wasm32-wasip1` での単体テストを確かめる（[ADR 0004](docs/adr/0004-wasm-and-no-std.md)）。単体テストには [wasmtime](https://wasmtime.dev/) が要る。
 
 ```sh
-cargo build --release --target wasm32-unknown-unknown -p sofel-read -p sofel-geom -p sofel-unicode -p sofel-font -p sofel-write -p sofel-subset -p sofel-outline -p sofel-bitmap -p sofel-color -p sofel-raster -p sofel-shape -p sofel-vector -p sofel-gpu -p sofel-inflate -p sofel-brotli -p sofel-png -p sofel-svg -p sofel-type1 -p sofel-woff -p sofel-bitmapfont -p sofel-lzw -p sofel-bzip2 -p sofel-pfr -p sofel-glyph-render -p sofel-capi
+cargo build --release --target wasm32-unknown-unknown -p sofel-read -p sofel-geom -p sofel-unicode -p sofel-font -p sofel-write -p sofel-subset -p sofel-outline -p sofel-bitmap -p sofel-color -p sofel-raster -p sofel-shape -p sofel-vector -p sofel-gpu -p sofel-inflate -p sofel-brotli -p sofel-png -p sofel-svg -p sofel-type1 -p sofel-woff -p sofel-container -p sofel-bitmapfont -p sofel-lzw -p sofel-bzip2 -p sofel-pfr -p sofel-glyph-render -p sofel-capi
 CARGO_TARGET_WASM32_WASIP1_RUNNER=wasmtime cargo test --target wasm32-wasip1 -p sofel-read -p sofel-geom -p sofel-unicode -p sofel-font -p sofel-write -p sofel-subset -p sofel-outline -p sofel-bitmap -p sofel-color -p sofel-raster -p sofel-shape -p sofel-vector -p sofel-gpu -p sofel-inflate -p sofel-brotli -p sofel-png -p sofel-svg -p sofel-type1 -p sofel-woff -p sofel-bitmapfont -p sofel-lzw -p sofel-bzip2 -p sofel-pfr -p sofel-glyph-render
 # サブセット化の適合テストをwasmで（リポジトリと target/testdata が見えるように）
 CARGO_TARGET_WASM32_WASIP1_RUNNER="wasmtime --dir=$PWD::$PWD" cargo test --release --target wasm32-wasip1 -p sofel-conformance --test harfbuzz_subset

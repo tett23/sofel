@@ -1757,3 +1757,23 @@ pub fn check_bitmap_validators(data: &[u8]) {
         }
     }
 }
+
+/// Root ADR 0107: unwrapping never panics and never exceeds its limit.
+/// The first byte chooses a small limit so that the limit paths run; a
+/// result without a container is the input itself.
+pub fn check_container(input: &[u8]) {
+    let Some((&first, data)) = input.split_first() else {
+        return;
+    };
+    let limit = usize::from(first) * 256;
+    let wrapped = data.starts_with(&[31, 139])
+        || data.starts_with(&[31, 157])
+        || data.starts_with(b"BZh")
+        || data.starts_with(b"wOFF")
+        || data.starts_with(b"wOF2");
+    match sofel_container::unwrap(data, limit) {
+        Ok(out) if wrapped => assert!(out.len() <= limit),
+        Ok(out) => assert_eq!(out, data),
+        Err(e) => assert!(e.offset <= data.len()),
+    }
+}

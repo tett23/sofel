@@ -21,6 +21,7 @@ sofel-subset = { path = "../crates/sofel-subset" }
 sofel-write = { path = "../crates/sofel-write" }
 sofel-type1 = { path = "../crates/sofel-type1" }
 sofel-bitmapfont = { path = "../crates/sofel-bitmapfont" }
+sofel-container = { path = "../crates/sofel-container" }
 
 # Not part of the main workspace (ADR 0007).
 [workspace]
@@ -190,6 +191,13 @@ bench = false
 [[bin]]
 name = "bitmap_validators"
 path = "fuzz_targets/bitmap_validators.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "container"
+path = "fuzz_targets/container.rs"
 test = false
 doc = false
 bench = false

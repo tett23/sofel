@@ -1,4 +1,4 @@
-//! Decode file wrappers before sfnt face selection (ADR 0065).
+//! Decode file wrappers before sfnt face selection (ADR 0065, ADR 0107).
 use sofel_read::{Diagnostic, Kind, validate};
 
 // FreeType exposes at most a signed 31-bit stream for gzip input
@@ -15,41 +15,21 @@ fn diagnostic(offset: usize, reason: &'static str) -> Diagnostic {
     }
 }
 
-pub(crate) fn unpack(mut data: Vec<u8>) -> Result<Vec<u8>, Diagnostic> {
-    let gzip = data.starts_with(&[31, 139]);
-    let lzw = data.starts_with(&[31, 157]);
-    let bzip = data.starts_with(b"BZh");
-    if bzip {
-        data = sofel_bzip2::decode(&data, MAX_FONT_BYTES)
-            .map_err(|e| diagnostic(e.offset, e.reason))?;
-    } else if lzw {
-        data =
-            sofel_lzw::decode(&data, MAX_FONT_BYTES).map_err(|e| diagnostic(e.offset, e.reason))?;
-    } else if gzip {
-        data = sofel_inflate::gzip(&data, MAX_FONT_BYTES).map_err(|e| {
-            diagnostic(
-                0,
-                match e {
-                    sofel_inflate::Error::Invalid => "malformed gzip member",
-                    sofel_inflate::Error::Checksum => "gzip checksum or size mismatch",
-                    sofel_inflate::Error::Limit => "gzip output exceeds the font size limit",
-                },
-            )
-        })?;
-    }
-    let decoded = match data.get(..4) {
-        Some(b"wOFF") => sofel_woff::decode_woff(&data, MAX_FONT_BYTES),
-        Some(b"wOF2") => sofel_woff::decode_woff2(&data, MAX_FONT_BYTES),
-        _ => return Ok(data),
-    };
-    decoded.map_err(|e| {
-        if gzip || lzw || bzip {
-            diagnostic(0, "invalid WOFF in decompressed font data")
-        } else {
-            diagnostic(e.offset, e.reason)
-        }
-    })
+/// Unwraps the outer container with `sofel-container` (ADR 0107), at the
+/// size limit FreeType allows, and reports failures as diagnostics.
+pub(crate) fn unpack(data: Vec<u8>) -> Result<Vec<u8>, Diagnostic> {
+    sofel_container::unwrap(&data, MAX_FONT_BYTES).map_err(|e| diagnostic(e.offset, e.reason))
 }
+
+#[cfg(test)]
+#[path = "../../sofel-container/tests/support/inputs.rs"]
+#[allow(
+    dead_code,
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    clippy::unwrap_used
+)]
+mod adr0107_inputs;
 
 #[cfg(test)]
 mod tests {
@@ -87,5 +67,35 @@ mod tests {
     fn adr0065_i1_unix_compress_expands_dictionary_references() {
         let encoded = vec![0x1f, 0x9d, 0x90, 0x41, 0x84, 0x04, 0x1c, 0x08];
         assert_eq!(unpack(encoded).as_deref(), Ok(b"ABABABA".as_slice()));
+    }
+
+    use super::adr0107_inputs as inputs;
+
+    /// Root ADR 0107 I4: the reference the replacement must reproduce,
+    /// written by `unpack` with `SOFEL_UPDATE_FIXTURE=1` before it was
+    /// replaced by `sofel-container`.
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn adr0107_i4_unpack_reference_matches_fixture() {
+        let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let fixture = repo.join("crates/sofel-container/tests/data/adr0107-i4-expected.txt");
+        let actual = inputs::i4_inputs(&repo)
+            .into_iter()
+            .map(|(name, bytes)| {
+                let result = unpack(bytes).map_err(|d| match d.kind {
+                    Kind::InvalidFontContainer { reason } => {
+                        (usize::try_from(d.offset).unwrap(), reason)
+                    }
+                    _ => unreachable!("unpack reports container errors only"),
+                });
+                inputs::line(&name, result)
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+            + "\n";
+        if std::env::var_os("SOFEL_UPDATE_FIXTURE").is_some() {
+            std::fs::write(&fixture, &actual).unwrap();
+        }
+        assert_eq!(std::fs::read_to_string(&fixture).unwrap(), actual);
     }
 }
