@@ -4,12 +4,13 @@ use std::ffi::OsString;
 use std::io::Write;
 
 use sofel_font::read::GlyphId;
-use sofel_font::{CidFace, Font, Type1Face, Type1Source};
+use sofel_font::{BareCffFace, CidFace, Font, Type1Face, Type1Source};
 use sofel_geom::{Command, Fixed, FnPen, Point, div_fix, mul_fix};
 use sofel_outline::{
     AutoHintCache, AutoHintShapedCluster, AutoHintShapedGlyph, AutoHintShapingData, HintMode,
     HintProperties, HintTarget, Outlines, Scale, Scratch, draw_cid,
-    draw_cid_native_with_properties, draw_type1, draw_type1_native_with_properties,
+    draw_cid_native_with_properties, draw_type1, draw_type1_native_with_properties, load_bare_cff,
+    load_bare_cff_hinted,
 };
 
 /// Command-line usage for `sofel hint`.
@@ -362,6 +363,49 @@ fn postscript_hint(
     })
 }
 
+/// `sofel hint` on a bare CFF 1 face or a CEF wrapper (root ADR 0064).
+fn bare_cff_hint(args: &Args, bytes: &[u8], out: &mut dyn Write, err: &mut dyn Write) -> i32 {
+    let fail = |err: &mut dyn Write, message: String| {
+        let _ = writeln!(err, "sofel hint: {message}");
+        1
+    };
+    let face = match BareCffFace::new(bytes, args.face) {
+        Ok(face) => face,
+        Err(_) => return fail(err, "invalid bare CFF font or face".into()),
+    };
+    let glyph = GlyphId(args.glyph);
+    let mut scratch = Scratch::default();
+    let loaded = match args.engine {
+        Engine::Native => {
+            load_bare_cff_hinted(&face, glyph, args.ppem, &args.properties, &mut scratch)
+        }
+        Engine::None => {
+            let upem = i32::try_from(face.cff().top_matrix().units_per_em & 0xFFFF).unwrap_or(0);
+            let factor = Fixed(div_fix(i32::from(args.ppem).saturating_mul(64), upem));
+            load_bare_cff(
+                face.cff(),
+                glyph,
+                Scale::Scaled {
+                    x: factor,
+                    y: factor,
+                },
+                &mut scratch,
+            )
+            .map(|info| {
+                let advance = face
+                    .h_advance(glyph)
+                    .map_or(0, |width| mul_fix(width, factor.0));
+                (info, advance)
+            })
+        }
+        Engine::Auto => Err(sofel_outline::OutlineError::AutoHintUnsupported),
+    };
+    match loaded {
+        Ok((_, advance)) => write_slot(out, advance, &scratch),
+        Err(error) => fail(err, format!("{error:?}")),
+    }
+}
+
 /// Runs `sofel hint`, returning a process exit status.
 pub fn run(args: &[OsString], out: &mut dyn Write, err: &mut dyn Write) -> i32 {
     let args = match parse(args) {
@@ -389,6 +433,12 @@ pub fn run(args: &[OsString], out: &mut dyn Write, err: &mut dyn Write) -> i32 {
     };
     if let Some(status) = postscript_hint(&args, &bytes, out, err) {
         return status;
+    }
+    if bytes.first() == Some(&1)
+        || sofel_font::read::sfnt::Sfnt::new(&bytes)
+            .is_ok_and(|sfnt| sofel_font::read::cff::is_cef(&sfnt))
+    {
+        return bare_cff_hint(&args, &bytes, out, err);
     }
     let font = match Font::new(&bytes, args.face) {
         Ok(font) => font,

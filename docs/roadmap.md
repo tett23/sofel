@@ -30,12 +30,10 @@
 
 ### [ADR 0064](adr/0064-freetype-hinting-and-render-modes.md): ヒンティングの残り
 
-[ADR 0064](adr/0064-freetype-hinting-and-render-modes.md) は採択（未実装）である。自動ヒンタは、参照ビルドと同じ HarfBuzz なしの構成で、glyf と CFF の輪郭のすべての書記体系を移植した。sfnt の CFF と CFF2、Type1 と CID のネイティブヒンタ（Adobe engine）も移植した。残る作業は次のとおりである。
-
-- **素の CFF のネイティブヒンティング**：素の CFF のフェイス（`load_bare_cff`）にはヒンティングつきのロードが無い。
+[ADR 0064](adr/0064-freetype-hinting-and-render-modes.md) は採択（未実装）である。自動ヒンタは、参照ビルドと同じ HarfBuzz なしの構成で、glyf と CFF の輪郭のすべての書記体系を移植した。sfnt の CFF と CFF2、素の CFF 1、Type1 と CID のネイティブヒンタ（Adobe engine）も移植した。残る作業は次のとおりである。
 
 - **モジュールの設定の残り**：自動ヒンタ、CFF/CFF2、Type1、CID は、Rust API と CLI で `no-stem-darkening` と `darkening-parameters` を受け取る。自動ヒンタは `increase-x-height`、`fallback-script`、HarfBuzz 構成での `default-script` も受け取る。Type1 と CID の設定付きロードは共通フェイスの C API にまだ接続していない（[ADR 0086](adr/0086-hinting-module-properties.md)）。
-- **`Outlines` 以外のフェイス**：Type1、CID、Type42、PFR、素の CFF のフェイスは自動ヒンティングできない。
+- **`Outlines` 以外のフェイス**：Type1、CID、Type42、PFR、素の CFF のフェイスは自動ヒンティングできない。自動ヒンタは Unicode の文字対応、ヒンティングなしの輪郭、送り幅を形式に依らずに引くので、[ADR 0100](adr/0100-common-face-api.md) の共通フェイスの後に実装する。
 
 ### [ADR 0065](adr/0065-legacy-faces-and-webfonts.md)、[ADR 0100](adr/0100-common-face-api.md): 旧形式を含む共通フェイス API
 

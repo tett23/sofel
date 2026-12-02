@@ -52,3 +52,50 @@ fn adr0065_i1_bare_cff_draws_unscaled_outline() {
         ]
     );
 }
+
+/// The slot that the pinned FreeType's `ft-dump --native-hint 10 10
+/// normal` prints for [`BARE_CFF`] saved as a file.
+#[test]
+fn adr0064_i1_bare_cff_hinted_triangle_matches_freetype_slot() {
+    let face = sofel_font::BareCffFace::new(BARE_CFF, 0);
+    assert!(face.is_ok());
+    let Ok(face) = face else {
+        return;
+    };
+    let mut scratch = Scratch::default();
+    let loaded = sofel_outline::load_bare_cff_hinted(
+        &face,
+        GlyphId(0),
+        10,
+        &sofel_outline::HintProperties::default(),
+        &mut scratch,
+    );
+    assert_eq!(loaded.map(|(_, advance)| advance), Ok(0));
+    assert_eq!(
+        scratch.points(),
+        &[
+            Point { x: 63, y: 63 },
+            Point { x: 127, y: 63 },
+            Point { x: 127, y: 127 },
+        ]
+    );
+    assert_eq!(scratch.point_tags(), &[1, 1, 1]);
+    assert_eq!(scratch.contour_ends(), &[2]);
+}
+
+#[test]
+fn adr0086_i4_bare_cff_rejects_invalid_cff_properties() {
+    let face = sofel_font::BareCffFace::new(BARE_CFF, 0);
+    assert!(face.is_ok());
+    let Ok(face) = face else {
+        return;
+    };
+    let mut properties = sofel_outline::HintProperties::default();
+    properties.cff.darkening_parameters[1] = 501;
+    let mut scratch = Scratch::default();
+    assert_eq!(
+        sofel_outline::load_bare_cff_hinted(&face, GlyphId(0), 10, &properties, &mut scratch)
+            .map(|(_, advance)| advance),
+        Err(sofel_outline::OutlineError::InvalidHintProperties)
+    );
+}

@@ -18,7 +18,7 @@ use sofel_font::read::cff::dict::BlendWeights;
 use sofel_font::read::cff::{Hinting, ft};
 use sofel_font::var::Location;
 use sofel_font::{Cff, Font};
-use sofel_geom::Point;
+use sofel_geom::{Fixed, Point};
 
 use crate::{CBox, OutlineError, OutlineInfo, Scale, Scratch, TAG_CUBIC, TAG_ON, control_box};
 
@@ -179,6 +179,40 @@ pub(crate) fn load_bare_cff(
         .bare_charstring_index(glyph)
         .ok_or(OutlineError::NoGlyphData)?;
     load_cff_with_blend(cff, glyph, scale, &cff.default_blend(), s, None).map(|(info, _)| info)
+}
+
+/// `cff_slot_load` with hinting for a bare CFF 1 face (sofel ADR 0064):
+/// the face's units per em is the Top DICT's (`cffface->units_per_EM`),
+/// and the outline is in 26.6 pixels. Returns `glyph->x_scale` with it.
+pub(crate) fn load_bare_cff_hinted(
+    cff: &Cff<'_>,
+    glyph: GlyphId,
+    ppem: u16,
+    properties: crate::PostScriptHintProperties,
+    s: &mut Scratch,
+) -> Result<(OutlineInfo, i64), OutlineError> {
+    // cff_face_init stores the Top DICT's units per em as an FT_UShort.
+    let upm = i32::try_from(cff.top_matrix().units_per_em & 0xFFFF).unwrap_or(0);
+    if upm == 0 {
+        s.clear();
+        return Err(OutlineError::InvalidOutline);
+    }
+    let index = cff
+        .bare_charstring_index(glyph)
+        .ok_or(OutlineError::NoGlyphData)?;
+    // FT_Set_Pixel_Sizes: x_scale = FT_DivFix(ppem * 64, units_per_EM).
+    let factor = Fixed(sofel_geom::div_fix(i32::from(ppem).saturating_mul(64), upm));
+    load_cff_with_blend(
+        cff,
+        index,
+        Scale::Scaled {
+            x: factor,
+            y: factor,
+        },
+        &cff.default_blend(),
+        s,
+        Some((upm, ppem, properties)),
+    )
 }
 
 /// `cf2_checkTransform` for the hinted path scales: whether the Adobe

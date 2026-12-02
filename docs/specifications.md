@@ -619,6 +619,7 @@ Windows ビットマップフォントの検証では、単独の FNT または 
 
 `sofel-font::Cff::from_bare` は sfnt に包まれていない CFF 1 をフェイス番号で開く。Name INDEX の位置で Top DICT を選び、CharStrings のグリフ数、charset のグリフ名、Encoding を既存の CFF ビューで問い合わせる。`BareCffFace` は Adobe Glyph List を使った Unicode の文字対応、8ビットの Encoding、グリフ名、charstring の送り幅を返す。`sofel-outline::draw_bare_cff` はそのグリフの輪郭をヒンティングなしで描く。`sofel-render` の通常ファイル入力は素の CFF 1 を判別し、`--glyph` または `--char` で輪郭を PGM に描く。`sofel render --text` は `SubFont` の文字対応と送り幅の関数を使って一行をシェーピングし、同じ輪郭で描く。`sofel-validate` は素の CFF 1 の全フェイスを検査し、破損位置を CFF 表からのオフセットで報告する。範囲外のフェイス番号、必須の INDEX や CharStrings の欠落を拒む。共通の `Font` 型への接続は未実装である（[ADR 0065](adr/0065-legacy-faces-and-webfonts.md)）。
 CID-keyed の素の CFF 1 と CEF では、フェイスのグリフ数は最大 CID に 1 を加えた値とする。送り幅と輪郭の問い合わせは CID を charset で CharStrings の索引に変換する。charset にない CID の問い合わせは失敗し、Unicode の文字対応は空になる。
+`sofel-outline::load_bare_cff_hinted` は、素の CFF 1 と CEF のグリフを、sfnt の CFF と同じ FreeType 2.15.0 の Adobe engine のヒンタでロードする。倍率は Top DICT の unitsPerEm（FreeType が FontMatrix から求めてフェイスの `units_per_EM` に入れる値）でピクセルサイズを割って求め、送り幅は charstring の幅に FontMatrix を適用して拡大縮小してから整数画素に丸める。`HintProperties` の `cff` フィールドで `no-stem-darkening` と `darkening-parameters` をロードごとに指定でき、FreeType が拒む値はロードの前に拒む（[ADR 0086](adr/0086-hinting-module-properties.md)）。輪郭はヒンティングターゲットに依らない。`sofel hint --engine native` と `--engine none` は素の CFF 1 と CEF のファイルを読み、`--engine auto` は `AutoHintUnsupported` を返す（[ADR 0064](adr/0064-freetype-hinting-and-render-modes.md)）。
 
 CEF（Compact Embedded Font）は `head` がなく `CFF ` 表を持つ `OTTO` ディレクトリから開く。
 `BareCffFace::new` はフェイス番号 0 を受け付け、CFF のグリフ名から文字を対応付ける。
