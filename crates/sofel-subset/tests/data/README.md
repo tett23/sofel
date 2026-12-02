@@ -495,6 +495,38 @@ cmp "$SOFEL_FIXTURE_OUTPUTS/cff2-shared-global-gid2-hb15.otf" "crates/sofel-subs
 cmp "$SOFEL_FIXTURE_OUTPUTS/cff2-shared-global-equal-hb15.otf" "crates/sofel-subset/tests/data/cff2-shared-global-equal-hb15.otf"
 ```
 
+## cff2-first-visit-no-hinting-hb15.otf
+
+`tests/cff2_shared_global.rs` の `adr0102_a1_export_first_visit_inputs` が組む `cff2-first-visit-hb15.otf` を、`--no-hinting` で gid 1 と 2 だけ残した出力である。
+global 0 を最初に呼ぶのは Font DICT 0 の gid 1 なので、Font DICT 1 は直接呼ぶ local 1 だけを残し、global 0 の local 呼び出しはその local を指す。
+
+```sh
+"$HB_DUMP" --subset --font-file="$SOFEL_FIXTURE_INPUTS/cff2-first-visit-hb15.otf" --output-file="$SOFEL_FIXTURE_OUTPUTS/cff2-first-visit-no-hinting-hb15.otf" --gids=1,2 --no-hinting
+cmp "$SOFEL_FIXTURE_OUTPUTS/cff2-first-visit-no-hinting-hb15.otf" "crates/sofel-subset/tests/data/cff2-first-visit-no-hinting-hb15.otf"
+```
+
+## cff2-first-visit-preprocess-hb15.otf
+
+同じ入力を、ヒントを残して前処理つきで gid 1 と 2 だけ残した出力である。
+CFF2 の表は `cff2-first-visit-no-hinting-hb15.otf` と同じである。
+入力に cmap が無いため、前処理つきの HarfBuzz は空の cmap を書かず、表の目録は前処理の無い出力と異なる。
+
+```sh
+"$HB_DUMP" --subset --font-file="$SOFEL_FIXTURE_INPUTS/cff2-first-visit-hb15.otf" --output-file="$SOFEL_FIXTURE_OUTPUTS/cff2-first-visit-preprocess-hb15.otf" --gids=1,2 --preprocess
+cmp "$SOFEL_FIXTURE_OUTPUTS/cff2-first-visit-preprocess-hb15.otf" "crates/sofel-subset/tests/data/cff2-first-visit-preprocess-hb15.otf"
+```
+
+## cff2-first-visit-invalid-no-hinting-hb15.otf
+
+`cff2-first-visit-invalid-hb15.otf` は、Font DICT 1 の gid 2 が global 0 だけを呼ぶ入力である。
+`--no-hinting` の出力では Font DICT 1 に local が残らず、global 0 は存在しない local を呼ぶ。
+検証器のエラーと sofel の `Malformed` を確かめるために置く。
+
+```sh
+"$HB_DUMP" --subset --font-file="$SOFEL_FIXTURE_INPUTS/cff2-first-visit-invalid-hb15.otf" --output-file="$SOFEL_FIXTURE_OUTPUTS/cff2-first-visit-invalid-no-hinting-hb15.otf" --gids=1,2 --no-hinting
+cmp "$SOFEL_FIXTURE_OUTPUTS/cff2-first-visit-invalid-no-hinting-hb15.otf" "crates/sofel-subset/tests/data/cff2-first-visit-invalid-no-hinting-hb15.otf"
+```
+
 ## cff2-varstore-none-hb15.otf
 
 `tests/cff2_shared_global.rs` が組む、VariationStore の参照が0件の入力。未使用のデータ行と領域も残す。
