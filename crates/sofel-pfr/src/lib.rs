@@ -336,6 +336,17 @@ impl<'a> PfrFace<'a> {
     pub fn face_count(&self) -> u16 {
         self.faces
     }
+    /// The character code of a glyph in the sorted physical character
+    /// directory; the missing glyph 0 has none.
+    pub fn char_code(&self, glyph: u32) -> Option<u32> {
+        let index = usize::try_from(glyph.checked_sub(1)?).ok()?;
+        self.record(index).ok().map(|(code, _, _, _)| code)
+    }
+    /// Whether the physical font stores an advance for every character
+    /// (`PFR_PHY_PROPORTIONAL`); FreeType marks other faces fixed width.
+    pub fn is_proportional(&self) -> bool {
+        self.flags & 4 != 0
+    }
     /// Number of glyphs including the missing glyph.
     pub fn glyph_count(&self) -> u32 {
         u32::from(self.glyphs) + 1

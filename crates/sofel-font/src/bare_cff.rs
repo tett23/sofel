@@ -56,6 +56,27 @@ impl<'a> BareCffFace<'a> {
             .find(|&glyph| self.glyph_name(glyph).and_then(glyph_unicode) == Some(codepoint))
     }
 
+    /// The (code point, glyph) pairs of [`BareCffFace::nominal_glyph`] in
+    /// code point order, as FreeType's `FT_Get_First_Char` and
+    /// `FT_Get_Next_Char` list them on the Unicode charmap; empty for a
+    /// CID-keyed face.
+    ///
+    /// Allocates the returned list.
+    pub fn unicode_mappings(&self) -> alloc::vec::Vec<(u32, GlyphId)> {
+        if self.cff.is_cid_keyed() {
+            return alloc::vec::Vec::new();
+        }
+        let mut codepoints: alloc::vec::Vec<u32> = (1..self.num_glyphs())
+            .filter_map(|glyph| self.glyph_name(GlyphId(glyph)).and_then(glyph_unicode))
+            .collect();
+        codepoints.sort_unstable();
+        codepoints.dedup();
+        codepoints
+            .into_iter()
+            .filter_map(|codepoint| Some((codepoint, self.nominal_glyph(codepoint)?)))
+            .collect()
+    }
+
     /// Glyph selected by the CFF eight-bit Encoding.
     pub fn encoded_glyph(&self, code: u8) -> Option<GlyphId> {
         let glyph = self.cff.encoding()?.glyph(code, &self.cff.charset()?);

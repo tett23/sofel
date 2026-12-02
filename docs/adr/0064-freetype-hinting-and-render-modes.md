@@ -1,6 +1,6 @@
 # ADR 0064: ヒンティングと描画モードを独立に指定する
 
-Status: accepted-pending
+Status: accepted
 
 ## 文脈
 

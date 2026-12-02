@@ -36,6 +36,71 @@ pub struct Type1Face<'a> {
     attached: Option<AttachedMetrics<'a>>,
     native_stem_blues_empty: bool,
     native_blue_zones: Option<NativeBlueZones>,
+    style: FontInfoStyle,
+}
+
+/// The FontInfo entries that set FreeType's style and face flags.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct FontInfoStyle {
+    /// `ItalicAngle` read as a 16.16 number is not zero.
+    pub(crate) italic: bool,
+    /// `isFixedPitch` is `true`.
+    pub(crate) fixed_pitch: bool,
+}
+
+/// The last `/ItalicAngle` and `/isFixedPitch` definitions of a PostScript
+/// font program, as FreeType's Type 1, CID and Type 42 parsers keep them
+/// (`T1_FIELD_FIXED` and `T1_FIELD_BOOL`; later definitions override
+/// earlier ones). A missing or unreadable entry is zero or false.
+pub(crate) fn font_info_style(data: &[u8]) -> FontInfoStyle {
+    let after = |name: &[u8]| {
+        data.windows(name.len())
+            .rposition(|window| window == name)
+            .and_then(|at| data.get(at.checked_add(name.len())?..))
+            .map(<[u8]>::trim_ascii_start)
+    };
+    let italic = after(b"/ItalicAngle").is_some_and(fixed_is_nonzero);
+    let fixed_pitch = after(b"/isFixedPitch").is_some_and(|rest| rest.starts_with(b"true"));
+    FontInfoStyle {
+        italic,
+        fixed_pitch,
+    }
+}
+
+/// Whether a PostScript number at the start of `text` is not zero once
+/// rounded to 16.16 (FreeType's `PS_Conv_ToFixed` with no power of ten).
+fn fixed_is_nonzero(text: &[u8]) -> bool {
+    let text = text
+        .strip_prefix(b"-")
+        .or_else(|| text.strip_prefix(b"+"))
+        .unwrap_or(text);
+    let digits = |s: &[u8]| s.iter().take_while(|b| b.is_ascii_digit()).count();
+    let integer_len = digits(text);
+    let integer = text.get(..integer_len).unwrap_or_default();
+    if integer.iter().any(|&b| b != b'0') {
+        return true;
+    }
+    let Some(fraction) = text
+        .get(integer_len..)
+        .and_then(|rest| rest.strip_prefix(b"."))
+    else {
+        return false;
+    };
+    // The fraction rounds to a non-zero 16.16 value when it is at least
+    // 1/131072; nine digits decide that.
+    let (value, scale) = fraction
+        .iter()
+        .take_while(|b| b.is_ascii_digit())
+        .take(9)
+        .fold((0u64, 1u64), |(value, scale), &b| {
+            (
+                value
+                    .saturating_mul(10)
+                    .saturating_add(u64::from(b.wrapping_sub(b'0'))),
+                scale.saturating_mul(10),
+            )
+        });
+    value.saturating_mul(131_072) >= scale
 }
 
 /// The four Type 1 blue-zone arrays used by the Adobe native hinter.
@@ -101,7 +166,20 @@ impl<'a> Type1Face<'a> {
             attached: None,
             native_stem_blues_empty: blue_zones_empty(source.private()),
             native_blue_zones: native_blue_zones(source.private()),
+            style: font_info_style(source.cleartext()),
         })
+    }
+
+    /// Whether FreeType sets `FT_STYLE_FLAG_ITALIC`: the FontInfo
+    /// `ItalicAngle` is not zero.
+    pub fn is_italic(&self) -> bool {
+        self.style.italic
+    }
+
+    /// Whether FreeType sets `FT_FACE_FLAG_FIXED_WIDTH`: the FontInfo
+    /// `isFixedPitch` is `true`.
+    pub fn is_fixed_pitch(&self) -> bool {
+        self.style.fixed_pitch
     }
 
     /// The normalized Type 1 FontMatrix applied after charstring decoding.
@@ -167,6 +245,25 @@ impl<'a> Type1Face<'a> {
                     || freetype_alias == Some(name)
             })
         })
+    }
+
+    /// The (code point, glyph) pairs of the Unicode mapping synthesized
+    /// from glyph names, in code point order: every code point that
+    /// [`Type1Face::unicode_glyph`] maps, as FreeType's `FT_Get_First_Char`
+    /// and `FT_Get_Next_Char` list them on the Unicode charmap.
+    ///
+    /// Allocates the returned list.
+    pub fn unicode_mappings(&self) -> Vec<(u32, usize)> {
+        let mut codepoints: Vec<u32> = (1..self.num_glyphs())
+            .filter_map(|gid| crate::type42::glyph_unicode(self.glyph_name(gid)?))
+            .chain([0x02C9, 0x0394, 0x03A9])
+            .collect();
+        codepoints.sort_unstable();
+        codepoints.dedup();
+        codepoints
+            .into_iter()
+            .filter_map(|codepoint| Some((codepoint, self.unicode_glyph(codepoint)?)))
+            .collect()
     }
 
     /// The PostScript name of a glyph index.
@@ -376,7 +473,22 @@ fn parse_blue_scalar(data: &[u8], name: &[u8], default: i64, multiplier: i64) ->
 
 #[cfg(test)]
 mod tests {
-    use super::parse_blue_scalar;
+    use super::{FontInfoStyle, font_info_style, parse_blue_scalar};
+
+    #[test]
+    fn adr0064_i1_font_info_style_flags_follow_freetype_fields() {
+        let style = |text: &[u8]| font_info_style(text);
+        assert_eq!(style(b""), FontInfoStyle::default());
+        assert!(style(b"/ItalicAngle -9.5 def").italic);
+        assert!(style(b"/ItalicAngle -0.5 def").italic);
+        assert!(!style(b"/ItalicAngle 0 def").italic);
+        assert!(!style(b"/ItalicAngle 0.000001 def").italic);
+        assert!(style(b"/ItalicAngle 0.00001 def").italic);
+        assert!(!style(b"/ItalicAngle -12 def /ItalicAngle 0 def").italic);
+        assert!(style(b"/isFixedPitch true def").fixed_pitch);
+        assert!(!style(b"/isFixedPitch false def").fixed_pitch);
+        assert!(!style(b"/isFixedPitch true def /isFixedPitch false def").fixed_pitch);
+    }
 
     #[test]
     fn adr0064_i1_type1_blue_scale_fixed_values() {

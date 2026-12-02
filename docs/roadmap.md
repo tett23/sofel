@@ -33,12 +33,11 @@
 - **変化量ストアの不正な参照**：GDEF、COLR、BASE、MATH が、存在しない行を指す VariationIndex や、知らない形式の Device を持つときに `Unsupported` を返す（`crates/sofel-subset/src/plan.rs`、`crates/sofel-subset/src/layout/gdef.rs`、`crates/sofel-subset/src/tables/colr.rs`、`crates/sofel-subset/src/tables/base.rs`）。壊れた表として `Malformed` にするか、HarfBuzz と同じ出力を書くかを決める。
 - **VARC の条件と補助の参照**：単純な形に収まらない VARC の条件の列と、`varc_complex` の補助の参照を書けないときに `Unsupported` を返す（`crates/sofel-subset/src/tables/varc.rs`、`crates/sofel-subset/src/tables/varc_complex.rs`）。正しいフォントで起きるかを、`hb-dump --subset` との突き合わせで確かめる。
 
-### [ADR 0064](adr/0064-freetype-hinting-and-render-modes.md): ヒンティングの残り
+### [ADR 0086](adr/0086-hinting-module-properties.md): ヒンタのモジュールの設定の残り
 
-[ADR 0064](adr/0064-freetype-hinting-and-render-modes.md) は採択（未実装）である。自動ヒンタは、参照ビルドと同じ HarfBuzz なしの構成で、glyf と CFF の輪郭のすべての書記体系を移植した。sfnt の CFF と CFF2、素の CFF 1、Type1 と CID のネイティブヒンタ（Adobe engine）も移植した。残る作業は次のとおりである。
+[ADR 0086](adr/0086-hinting-module-properties.md) は採択（未実装）である。自動ヒンタ、CFF/CFF2、Type1、CID は、Rust API と CLI で `no-stem-darkening` と `darkening-parameters` を受け取る。自動ヒンタは `increase-x-height`、`fallback-script`、HarfBuzz 構成での `default-script` も受け取る。残る作業は次のとおりである。
 
-- **モジュールの設定の残り**：自動ヒンタ、CFF/CFF2、Type1、CID は、Rust API と CLI で `no-stem-darkening` と `darkening-parameters` を受け取る。自動ヒンタは `increase-x-height`、`fallback-script`、HarfBuzz 構成での `default-script` も受け取る。Type1 と CID の設定付きロードは共通フェイスの C API にまだ接続していない（[ADR 0086](adr/0086-hinting-module-properties.md)）。
-- **`Outlines` 以外のフェイス**：Type1、CID、Type42、PFR、素の CFF のフェイスは自動ヒンティングできない。自動ヒンタは Unicode の文字対応、ヒンティングなしの輪郭、送り幅を形式に依らずに引くので、[ADR 0100](adr/0100-common-face-api.md) の共通フェイスの後に実装する。
+- **Type1 と CID の設定付きロードの C API**（未実装）：Type1 と CID のネイティブヒンタの設定付きロードを C から呼べない。C で Type1 と CID を開くハンドルは共通フェイスの `sofel_face_t` だけだが、[ADR 0100](adr/0100-common-face-api.md) は共通フェイスの API にヒンティングの指定を含めないと決めている。進めるには、`sofel_face_t` でヒンティングするかどうかと、その C の関数の名前と形を ADR で決める。
 
 ## HarfBuzz のサニタイザの移植
 
