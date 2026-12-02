@@ -1,6 +1,6 @@
 # ADR 0109: サブセット化に残る `Unsupported` の扱い（[ADR 0022](0022-subsetting.md)の修正）
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 

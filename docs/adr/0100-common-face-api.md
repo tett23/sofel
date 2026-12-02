@@ -1,6 +1,6 @@
 # ADR 0100: 旧形式を含む共通フェイス API とメトリクス単位
 
-Status: superseded [{"part":"共通操作と層（外側の包みの展開）、所有権（展開結果）","by":["docs/adr/0107-container-unwrapping-outside-sofel-font.md"]}]
+Status: superseded [{"part":"共通操作と層（外側の包みの展開）、所有権（展開結果）","by":["docs/adr/0107-container-unwrapping-outside-sofel-font.md"]},{"part":"共通フェイスのヒンティング（:145）","by":["docs/adr/0110-hinted-loads-on-common-face.md"]}]
 
 ## 文脈
 
