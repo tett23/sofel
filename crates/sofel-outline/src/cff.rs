@@ -275,9 +275,9 @@ pub(crate) fn load_cff_with_blend(
         has_variations: cff.variation_store().is_some_and(|v| v.data_count() != 0),
         vsindex: p.vsindex,
         blend,
-        // The face's seed is 0 (ft-dump sets FT_PARAM_TAG_RANDOM_SEED), so
-        // the state starts from the Private DICT's initialRandomSeed; it
-        // restarts at every draw (ADR 0021).
+        // The CFF driver's seed is 0 (ft-dump sets the `random-seed`
+        // property, ADR 0106), so the state starts from the Private DICT's
+        // initialRandomSeed; it restarts at every draw (ADR 0021).
         random_seed: ft::low32(p.initial_random_seed.cast_unsigned()),
         scale: 0x400,
     };

@@ -1,6 +1,6 @@
 # ADR 0103: FreeType のグリフのメトリクスと charmap の一覧を公開する（Golem の組みこみ）
 
-Status: accepted
+Status: superseded [{"part":"実装すること（種の設定、置き場所、誤り）、不変条件 I1 の種の設定、テスト設計（A1）","by":["docs/adr/0106-ft-glyph-metrics-corrections-and-ft-dump-seed.md"]}]
 
 ## 文脈
 

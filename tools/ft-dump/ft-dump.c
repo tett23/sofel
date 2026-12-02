@@ -243,9 +243,10 @@
  * service from the pinned FreeType source; no public CFF2 Private DICT
  * query exists. Non-CFF2 faces have no `private` lines.
  *
- * --outline and --raster open each face with the random seed 0
- * (FT_PARAM_TAG_RANDOM_SEED), so that the CFF `random` operator starts
- * from the font's initialRandomSeed instead of an address (ADR 0021).
+ * --outline, --raster, --advances and --glyph-metrics set the CFF
+ * driver's random seed to 0 (the `random-seed` property) right after
+ * FT_Init_FreeType, so that the CFF `random` operator starts from the
+ * font's initialRandomSeed instead of an address (ADR 0021, ADR 0106).
  *
  * Usage: ft-dump --colr FILE
  *
@@ -718,23 +719,37 @@ static FT_Byte *read_font(const char *path, FT_Long *size)
   return bytes;
 }
 
-/* Opens face `index` with the random seed 0 (ADR 0021). */
+/* A library whose CFF driver has the random seed 0 (sofel ADR 0106), as
+ * Golem sets it: FT_Open_Face does not apply FT_PARAM_TAG_RANDOM_SEED
+ * (only FT_Face_Properties does, after cff_face_init has seeded the
+ * subfonts), so the faces keep the seed -1, and each subfont starts from
+ * the driver's seed; with 0, from its initialRandomSeed (ADR 0021).
+ * Returns nonzero on failure, with no library left. */
+static int init_seeded(FT_Library *library)
+{
+  FT_Int32 seed = 0;
+
+  if (FT_Init_FreeType(library) != 0)
+    return 1;
+  if (FT_Property_Set(*library, "cff", "random-seed", &seed) != 0) {
+    FT_Done_FreeType(*library);
+    return 1;
+  }
+  return 0;
+}
+
+/* Opens face `index` of the file or of `bytes`, in a library made by
+ * init_seeded. */
 static FT_Error open_seeded(FT_Library library, const char *path, const FT_Byte *bytes,
                             FT_Long size, FT_Long index, FT_Face *face)
 {
-  FT_Int32 seed = 0;
-  FT_Parameter param;
   FT_Open_Args args;
 
-  param.tag = FT_PARAM_TAG_RANDOM_SEED;
-  param.data = &seed;
   memset(&args, 0, sizeof args);
-  args.flags = (bytes ? FT_OPEN_MEMORY : FT_OPEN_PATHNAME) | FT_OPEN_PARAMS;
+  args.flags = bytes ? FT_OPEN_MEMORY : FT_OPEN_PATHNAME;
   args.pathname = (char *)path;
   args.memory_base = bytes;
   args.memory_size = size;
-  args.num_params = 1;
-  args.params = &param;
   return FT_Open_Face(library, &args, index, face);
 }
 
@@ -1088,17 +1103,8 @@ static int dump_glyph_metrics(const char *path)
   FT_Error error;
   FT_Long size = 0;
   FT_Byte *bytes;
-  FT_Int32 seed = 0;
 
-  if (FT_Init_FreeType(&library) != 0) return 1;
-  /* As Golem does: FT_Open_Face does not apply FT_PARAM_TAG_RANDOM_SEED
-   * (only FT_Face_Properties does, after cff_face_init has seeded the
-   * subfonts), so the driver's seed is set to 0, and each subfont starts
-   * from its initialRandomSeed. */
-  if (FT_Property_Set(library, "cff", "random-seed", &seed) != 0) {
-    FT_Done_FreeType(library);
-    return 1;
-  }
+  if (init_seeded(&library) != 0) return 1;
   bytes = read_font(path, &size);
   if (!bytes) { FT_Done_FreeType(library); return 1; }
   error = open_seeded(library, path, bytes, size, -1, &face);
@@ -1160,7 +1166,7 @@ static int dump_advance_queries(const char *path)
   FT_Long size = 0;
   FT_Byte *bytes;
 
-  if (FT_Init_FreeType(&library) != 0) return 1;
+  if (init_seeded(&library) != 0) return 1;
   bytes = read_font(path, &size);
   if (!bytes) { FT_Done_FreeType(library); return 1; }
   error = open_seeded(library, path, bytes, size, -1, &face);
@@ -1252,7 +1258,7 @@ static int outlines(const char *size, const char *path, int raster, const char *
     fprintf(stderr, "ft-dump: bad size %s\n", size);
     return 2;
   }
-  if (FT_Init_FreeType(&library) != 0)
+  if (init_seeded(&library) != 0)
     return 1;
   if (FT_New_Face(library, path, -1, &face) != 0) {
     FT_Done_FreeType(library);
