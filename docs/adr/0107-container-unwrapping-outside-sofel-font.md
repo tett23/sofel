@@ -1,6 +1,6 @@
 # ADR 0107: 包みの展開を `sofel-font` の外のクレートに置く（[ADR 0100](0100-common-face-api.md)の修正）
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 

@@ -1,6 +1,6 @@
 # ADR 0106: FreeType のグリフのメトリクスの決まりの訂正と、`ft-dump` の `random` の種（[ADR 0103](0103-freetype-glyph-metrics-and-charmaps.md)と[ADR 0021](0021-cff-outlines.md)の修正）
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
