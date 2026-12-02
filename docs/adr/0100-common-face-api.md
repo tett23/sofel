@@ -1,6 +1,6 @@
 # ADR 0100: 旧形式を含む共通フェイス API とメトリクス単位
 
-Status: accepted
+Status: superseded [{"part":"共通操作と層（外側の包みの展開）、所有権（展開結果）","by":["docs/adr/0107-container-unwrapping-outside-sofel-font.md"]}]
 
 ## 文脈
 
