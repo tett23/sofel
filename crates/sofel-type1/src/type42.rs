@@ -152,6 +152,16 @@ pub fn glyph_unicode(name: &[u8]) -> Option<u32> {
         .and_then(|index| GLYPH_LIST.get(index).map(|(_, value)| *value))
 }
 
+/// The code point of `name` in the Adobe Glyph List 2.0, for names with a
+/// single code point; `None` for other names. The whole name is looked
+/// up: no `uniXXXX` parsing and no suffix stripping.
+pub fn adobe_glyph_list_unicode(name: &[u8]) -> Option<u32> {
+    GLYPH_LIST
+        .binary_search_by(|(candidate, _)| candidate.cmp(&name))
+        .ok()
+        .and_then(|index| GLYPH_LIST.get(index).map(|(_, value)| *value))
+}
+
 fn hex_codepoint(hex: &[u8]) -> Option<u32> {
     let value = hex.iter().try_fold(0u32, |n, byte| {
         let nibble = match byte {

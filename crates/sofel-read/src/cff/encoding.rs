@@ -90,6 +90,22 @@ impl<'a> Encoding<'a> {
         }
     }
 
+    /// Whether FreeType's `encoding->count` is above 0, with `charset`
+    /// the font's charset: always for format 0, with at least one range
+    /// for format 1, and for a predefined encoding when some code's SID
+    /// is a glyph's above 0. The supplements do not count. Only then does
+    /// FreeType's CFF driver add the charmap of platform 7
+    /// (`cff_face_init`; sofel ADR 0103).
+    pub fn ft_has_count(&self, charset: &Charset<'_>) -> bool {
+        match self.kind {
+            Kind::Predefined(set) => set
+                .iter()
+                .any(|&sid| sid != 0 && charset.glyph(sid).is_some_and(|g| g != 0)),
+            Kind::Format0(_) => true,
+            Kind::Format1(ranges) => !ranges.as_chunks::<2>().0.is_empty(),
+        }
+    }
+
     /// The supplements as `(code, SID)`.
     pub fn supplements(&self) -> impl Iterator<Item = (u8, u16)> + 'a {
         self.supplements

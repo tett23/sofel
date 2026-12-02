@@ -356,13 +356,15 @@ jobs:
       # docs/adr/0020, docs/adr/0022: the C shaping and Golem subsetting
       # tests on real fonts of the test data, and their expected values from
       # the Rust API, the subsetting ones checked against hb-dump --subset
-      # (skipped in the rust job, which has no test data).
+      # (skipped in the rust job, which has no test data). docs/adr/0103:
+      # Golem's FreeType metrics from the C ABI against ft-dump.
       - name: Test the C ABI's shaping and subsetting
         env:
           SOFEL_REQUIRE_TESTDATA: '1'
         run: |
           cargo test -p sofel-capi --test fixture
           cargo test -p sofel-capi --test variation adr0027_i03_location_changes_glyf_outline_and_box
+          cargo test -p sofel-capi --test ft_metrics
           sh scripts/test-capi.sh native
 
   # docs/adr/0004, docs/adr/0007

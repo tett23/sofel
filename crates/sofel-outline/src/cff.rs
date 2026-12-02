@@ -280,10 +280,10 @@ pub(crate) fn load_cff_with_blend(
         }
         None => charstring::decode(data, &ctx, &mut s.cff, &mut builder),
     };
-    if decoded.is_err() {
+    let Ok(decoded) = decoded else {
         s.clear();
         return Err(OutlineError::InvalidCharString);
-    }
+    };
     builder.close_contour();
     if !m.is_identity() {
         let [xx, yx, xy, yy] = m.m;
@@ -308,6 +308,7 @@ pub(crate) fn load_cff_with_blend(
             pt.y = mul_fix(pt.y, y_scale);
         }
     }
+    s.cff_slot = Some((decoded.width, m, (x_scale, y_scale)));
     let info = OutlineInfo {
         overlap: false,
         cbox: if s.points.is_empty() {

@@ -85,6 +85,7 @@ HarfBuzzのCFF2の箱は、fvar軸を持つフォントの既定位置でも全�
 | `Font::glyph_name(g)`、`GlyphNames::glyph_from_name(name)` | `hb_font_get_glyph_name`、`hb_font_get_glyph_from_name` |
 | `Font::ft_glyph_name(g)`、`GlyphNames::ft_glyph_from_name(name)` | `FT_Get_Glyph_Name`、`FT_Get_Name_Index` |
 | `Instance::ft_face_metrics()`、`Instance::ft_v_advance(g)` | `FT_Face` の値、`FT_Get_Advance`（縦） |
+| `Instance::ft_glyph_metrics(g, outline, cbox)`、`Font::ft_charmaps()` | `FT_Load_Glyph`（`FT_LOAD_NO_SCALE \| FT_LOAD_NO_HINTING`）の後の `face->glyph->metrics`（輪郭は `Outlines::ft_glyph_metrics` が読んで渡す）、`face->charmaps` と `FT_Get_CMap_Format`（[ADR 0103](adr/0103-freetype-glyph-metrics-and-charmaps.md)） |
 
 - cmapのサブテーブルはHarfBuzzと同じ順で選び、記号フォントとMacのエンコーディングではHarfBuzzと同じく文字を付けかえて引く（[ADR 0016](adr/0016-font-and-vertical-metrics.md)）。送り幅は、hmtxが欠けたり短かったりするときもHarfBuzzと同じ値を返す（[ADR 0010](adr/0010-font-foundation.md)）。
 - `FontError` は、ファイルがsfntでもコレクションでもない、`head` が読めない、番号のフォントが無い、のいずれか。
@@ -607,6 +608,7 @@ sofel_font_destroy(font);
 | `sofel_font_name_*`、`sofel_font_sfnt_name*`、`sofel_font_postscript_name` | `Font::names` など | `hb_ot_name_*`、`FT_Get_Sfnt_Name`、`FT_Get_Postscript_Name` |
 | `sofel_font_glyph_name`、`sofel_font_ft_glyph_name`、`sofel_glyph_names_*` | `Font::glyph_name`、`GlyphNames` | `hb_font_get_glyph_name`、`FT_Get_Glyph_Name`、`FT_Get_Name_Index` |
 | `sofel_font_ft_face_metrics`、`sofel_font_ft_v_advance` | `Instance::ft_face_metrics`、`Instance::ft_v_advance` | `FT_Face`、`FT_Get_Advance` |
+| `sofel_font_ft_glyph_metrics`、`sofel_font_ft_charmaps` | `Outlines::ft_glyph_metrics`、`Font::ft_charmaps` | `face->glyph->metrics`、`face->charmaps` |
 | `sofel_outline_draw`、`sofel_outline_load`、`sofel_outline_decompose` | `draw`、`load`、`Scratch::decompose` | `FT_Load_Glyph` + `FT_Outline_Decompose` |
 | `sofel_rasterizer_*`、`sofel_pixel_box` | `Rasterizer`、`pixel_box` | `FT_Outline_Render` |
 | `sofel_render_glyph` | `sofel_glyph_render::render` | `FT_Render_Glyph` |
