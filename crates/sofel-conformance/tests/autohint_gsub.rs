@@ -123,7 +123,7 @@ fn adr0086_i2_gsub_default_script_matches_harfbuzz_reference() {
     let mut observed = Vec::new();
     let mut shared_cache =
         sofel_cli::hint::gsub_cache_with_properties(&outlines, &HintProperties::default()).unwrap();
-    for script in [None, Some(9999)] {
+    for script in [None, Some(10)] {
         let properties = HintProperties {
             default_script: script,
             ..HintProperties::default()
@@ -160,7 +160,7 @@ fn adr0086_i2_gsub_default_script_matches_harfbuzz_reference() {
         observed.push(expected[100]);
     }
     assert_ne!(observed[0], observed[1]);
-    for script in [None, Some(9999), None] {
+    for script in [None, Some(10), None] {
         let properties = HintProperties {
             default_script: script,
             ..HintProperties::default()

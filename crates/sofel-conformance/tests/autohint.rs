@@ -120,12 +120,12 @@ fn adr0086_a1_three_property_configs_slots_and_bitmaps_all_targets() {
     let mut cache = sofel_cli::hint::gsub_cache(&outlines).unwrap();
     let mut raster = Rasterizer::new();
     let mut default_changed = false;
-    for script in [None, Some(9999), None] {
+    for script in [None, Some(10), None] {
         let properties = sofel_outline::HintProperties {
             default_script: script,
             ..Default::default()
         };
-        let property = script.map(|_| "autofitter:default-script=9999");
+        let property = script.map(|_| "autofitter:default-script=10");
         for (name, target) in TARGETS {
             let expected = reference(&path, None, (14, 14), name, property, true);
             if script.is_some() {
