@@ -1481,6 +1481,43 @@ int32_t sofel_font_ft_top_side_bearing(const sofel_font_t *font,
                                        const sofel_location_t *location, uint32_t glyph,
                                        int16_t y_max, int16_t *bearing);
 
+/*
+ * FreeType's glyph slot metrics after FT_Load_Glyph with
+ * FT_LOAD_NO_SCALE | FT_LOAD_NO_HINTING on a face opened with the CFF
+ * driver's random-seed property 0 (as Golem sets it), in font units, at
+ * `location` (NULL for the default):
+ * out[0..8] = width, height, horiBearingX, horiBearingY, horiAdvance,
+ * vertBearingX, vertBearingY, vertAdvance (FT_Glyph_Metrics). The CFF
+ * random state starts at each call, so the values do not depend on the
+ * glyphs read before (sofel ADR 0103).
+ *
+ * Errors: SOFEL_ERROR_INVALID_GLYPH, and the outline errors of
+ * sofel_outline_load, except that a glyf font without glyf and loca has
+ * empty glyphs, as FreeType reads it.
+ *
+ * Rust: sofel_outline::Outlines::ft_glyph_metrics, sofel_font::var::Instance::ft_glyph_metrics, sofel_font::FtGlyphMetrics::to_array
+ * HarfBuzz: none
+ * FreeType: FT_Load_Glyph (FT_LOAD_NO_SCALE | FT_LOAD_NO_HINTING), face->glyph->metrics
+ */
+int32_t sofel_font_ft_glyph_metrics(const sofel_font_t *font, const sofel_location_t *location,
+                                    uint32_t glyph, int32_t out[8]);
+
+/*
+ * FreeType's charmaps of the face (face->charmaps), in FreeType's order:
+ * for each, out[3 * i .. 3 * i + 3] = platform ID, encoding ID and
+ * FT_Get_CMap_Format (-1 for the charmaps FreeType makes itself: the
+ * Unicode charmap from glyph names and, for CFF, the charmap of the CFF
+ * Encoding). `capacity` and *len count charmaps, so `out` needs room for
+ * 3 * capacity values; *len is face->num_charmaps.
+ * SOFEL_ERROR_BUFFER_TOO_SMALL as for other arrays (sofel ADR 0103).
+ *
+ * Rust: sofel_font::Font::ft_charmaps
+ * HarfBuzz: none
+ * FreeType: face->num_charmaps, face->charmaps, FT_Get_CMap_Format
+ */
+int32_t sofel_font_ft_charmaps(const sofel_font_t *font, int32_t *out, size_t capacity,
+                               size_t *len);
+
 /* ----------------------------------------------------------- outlines */
 
 /*

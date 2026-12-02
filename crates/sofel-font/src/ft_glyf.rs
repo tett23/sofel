@@ -72,6 +72,34 @@ pub(crate) fn advances(
     ))
 }
 
+/// FreeType's four phantom points of `glyph` after the variations
+/// (`load_truetype_glyph`), in font units: those of the last component
+/// with USE_MY_METRICS for a composite glyph.
+///
+/// A font without `glyf` (FreeType reads each glyph as empty, with a
+/// header of zeros) has the points of the metrics tables, without
+/// variations.
+pub(crate) fn phantoms(
+    instance: Instance<'_, '_, '_, '_>,
+    glyph: GlyphId,
+    scratch: &mut FtAdvanceScratch,
+) -> Option<[Point<i32>; 4]> {
+    if instance.font().glyf.is_some() {
+        return phantoms_at(instance, glyph, scratch);
+    }
+    let point = |x: i32, y: i32| Point { x, y, end: false };
+    let left = 0i32.wrapping_sub(i32::from(instance.ft_left_side_bearing(glyph)));
+    let right = left.wrapping_add(i32::from(instance.ft_h_advance_before_gvar(glyph)?));
+    let top = i32::from(instance.ft_top_side_bearing(glyph, 0)?);
+    let bottom = top.wrapping_sub(i32::from(instance.ft_v_advance_before_gvar(glyph)?));
+    Some([
+        point(left, 0),
+        point(right, 0),
+        point(0, top),
+        point(0, bottom),
+    ])
+}
+
 fn phantoms_at(
     instance: Instance<'_, '_, '_, '_>,
     glyph: GlyphId,

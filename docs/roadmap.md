@@ -99,5 +99,5 @@ Unicode の性質の引きが HarfBuzz の 1.24 倍である。2段または3段
 
 - ディスクが逼迫している。2026-11-10 の時点で 98% が埋まり、空きは約 18 GiB だった。`target/wt` の worktree とビルドの出力が容量を使う。使い終えた worktree を消す。
 - 共有のツール `target/ft-dump`、`target/hb-dump`、`target/bench-c` は、ツールを変えると古くなる。`tools/*/build.sh` と `bench/build-c.sh` で作りなおす。
-- Golem への移行。切り替えの前後で Golem の出力を比べる。Golem と sofel は、どちらも HarfBuzz 15.1.0 と FreeType 2.15.0 を使う。GHC のランタイムのロケールの動作は、確かめていない（言語の推定に影響する）。
+- Golem への移行。Golem の C の層（`golem_font.{h,c}`）とそのテストが呼ぶ機能には、すべて sofel の関数がある（グリフのメトリクスと charmap の数は [ADR 0103](adr/0103-freetype-glyph-metrics-and-charmaps.md)）。残るのは Golem 側の束縛の書き直しで、Golem のリポジトリの ADR で決める。切り替えの前後で Golem の出力を比べる。Golem と sofel は、どちらも HarfBuzz 15.1.0 と FreeType 2.15.0 を使う。GHC のランタイムのロケールの動作は、確かめていない（言語の推定に影響する）。
 - PDF の移行では、[ADR 0022](adr/0022-subsetting.md) のサブセットを Golem の PDF ライターに渡す。[ADR 0068](adr/0068-vector-and-gpu-output.md) の PDF 出力は文字を輪郭で描く。Golem の横書きと縦書きの原稿で、改行・改ページ、グリフの位置、フォントの埋め込み、ToUnicode と ActualText によるテキスト抽出を切り替え前後で比べる。

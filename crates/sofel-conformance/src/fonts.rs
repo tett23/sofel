@@ -27,6 +27,31 @@ pub fn harfbuzz_fonts(testdata: &Path) -> Vec<PathBuf> {
     out
 }
 
+/// The fonts of the FreeType comparison (ADR 0008,
+/// `conformance/expected-failures-freetype.txt`): [`harfbuzz_fonts`] and
+/// the Mac resource-fork files (dfont) among HarfBuzz's test fonts,
+/// sorted.
+pub fn freetype_fonts(testdata: &Path) -> Vec<PathBuf> {
+    let hb = testdata.join("harfbuzz/test");
+    let mut dirs = vec![hb.join("subset/data/fonts")];
+    if let Ok(entries) = std::fs::read_dir(hb.join("shape/data")) {
+        dirs.extend(entries.flatten().map(|e| e.path().join("fonts")));
+    }
+    let mut out: Vec<PathBuf> = dirs
+        .iter()
+        .filter_map(|d| std::fs::read_dir(d).ok())
+        .flat_map(|entries| entries.flatten().map(|e| e.path()))
+        .filter(|p| {
+            std::fs::read(p)
+                .ok()
+                .and_then(|b| b.first_chunk::<4>().copied())
+                .is_some_and(|h| SFNT_MAGIC.contains(&h) || h == *b"\x00\x00\x01\x00")
+        })
+        .collect();
+    out.sort();
+    out
+}
+
 /// The path of `font` relative to the test data, for item identifiers.
 pub fn id(font: &Path, testdata: &Path) -> String {
     font.strip_prefix(testdata)
