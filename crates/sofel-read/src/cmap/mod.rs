@@ -231,6 +231,16 @@ impl<'a> Subtable<'a> {
         }
     }
 
+    /// [`Subtable::mappings`] from `code` up: the mapped pairs whose code
+    /// is not below `code`, in ascending code order.
+    pub fn mappings_from(&self, code: u32) -> Mappings<'a> {
+        Mappings {
+            sub: *self,
+            range: 0,
+            next: u64::from(code),
+        }
+    }
+
     /// The `index`-th code range to look at when listing mappings.
     fn range(&self, index: usize) -> Option<(u32, u32)> {
         match self {

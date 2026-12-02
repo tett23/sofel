@@ -77,6 +77,25 @@
  *                 <vertBearingY> <vertAdvance>]
  *   end
  *
+ * Usage: ft-dump --char-index FILE
+ *
+ * For each face and each charmap (in FreeType's order), select the
+ * charmap with FT_Set_Charmap and print FT_Get_Char_Index for a sample of
+ * the codes that FT_Get_First_Char and FT_Get_Next_Char do not give
+ * (the `map` lines of the default output; sofel ADR 0104): 0 to 0x100,
+ * the codes next to (one below and one above) a mapped code, the middle
+ * of each gap between two mapped codes, and 0xFFFF, 0x10000, 0x10FFFF,
+ * 0x110000, 0x7FFFFFFF, 0x80000000 and 0xFFFFFFFF. The codes are in
+ * ascending order, each once. A charmap FT_Set_Charmap refuses (formats
+ * 14 and 15) has only its `cmap` line:
+ *
+ *   face <i>
+ *   error <code>                        (the face cannot be opened)
+ *   num_glyphs <n>
+ *   cmap <platform> <encoding> <format>
+ *   index <code> <glyph>
+ *   end
+ *
  * Field names and order:
  *   head: version font_revision checksum_adjustment magic_number flags
  *         units_per_em created (two numbers: high and low 32 bits)
@@ -1091,6 +1110,114 @@ static int set_reference_location(FT_Library library, FT_Face face, const char *
   if (reference_has_named && FT_Set_Named_Instance(face, reference_named) != 0)
     return 2;
   return set_design_coordinates(library, face, variations);
+}
+
+static int compare_codes(const void *a, const void *b)
+{
+  unsigned long x = *(const unsigned long *)a, y = *(const unsigned long *)b;
+  return x < y ? -1 : x > y;
+}
+
+/* Appends `code` to `codes` (capacity *cap, length *n); 0 on failure. */
+static int push_code(unsigned long **codes, size_t *n, size_t *cap, unsigned long code)
+{
+  if (*n == *cap) {
+    size_t grown = *cap ? *cap * 2 : 1024;
+    unsigned long *more = (unsigned long *)realloc(*codes, grown * sizeof(**codes));
+    if (!more) return 0;
+    *codes = more;
+    *cap = grown;
+  }
+  (*codes)[(*n)++] = code & 0xFFFFFFFFUL;
+  return 1;
+}
+
+/* FT_Get_Char_Index of the codes the `map` lines leave out, for each
+ * charmap (sofel ADR 0104). */
+static int dump_char_index(const char *path)
+{
+  static const unsigned long fixed[] = {
+    0xFFFFUL, 0x10000UL, 0x10FFFFUL, 0x110000UL, 0x7FFFFFFFUL, 0x80000000UL, 0xFFFFFFFFUL
+  };
+  FT_Library library;
+  FT_Face face;
+  FT_Long face_count, index;
+  FT_Error error;
+  FT_Long size = 0;
+  FT_Byte *bytes;
+  unsigned long *mapped = NULL, *sample = NULL;
+  size_t mapped_cap = 0, sample_cap = 0;
+  int ok = 1;
+
+  if (FT_Init_FreeType(&library) != 0) return 1;
+  bytes = read_font(path, &size);
+  if (!bytes) { FT_Done_FreeType(library); return 1; }
+  error = open_seeded(library, path, bytes, size, -1, &face);
+  if (error != 0) {
+    fprintf(stderr, "ft-dump: %s: FreeType error %d\n", path, (int)error);
+    free(bytes); FT_Done_FreeType(library);
+    return 1;
+  }
+  face_count = face->num_faces;
+  FT_Done_Face(face);
+
+  for (index = 0; ok && index < face_count; index++) {
+    FT_Int m;
+    printf("face %ld\n", (long)index);
+    error = open_seeded(library, path, bytes, size, index, &face);
+    if (error != 0) {
+      printf("error %d\nend\n", (int)error);
+      continue;
+    }
+    printf("num_glyphs %ld\n", (long)face->num_glyphs);
+    for (m = 0; ok && m < face->num_charmaps; m++) {
+      FT_CharMap cm = face->charmaps[m];
+      size_t n_mapped = 0, n_sample = 0, i;
+      unsigned long code, k;
+      FT_UInt glyph;
+
+      printf("cmap %u %u %ld\n", (unsigned)cm->platform_id, (unsigned)cm->encoding_id,
+             (long)FT_Get_CMap_Format(cm));
+      if (FT_Set_Charmap(face, cm) != 0)
+        continue;
+      code = FT_Get_First_Char(face, &glyph);
+      while (ok && glyph != 0) {
+        ok = push_code(&mapped, &n_mapped, &mapped_cap, code);
+        code = FT_Get_Next_Char(face, code, &glyph);
+      }
+      qsort(mapped, n_mapped, sizeof(*mapped), compare_codes);
+      for (k = 0; ok && k <= 0x100; k++)
+        ok = push_code(&sample, &n_sample, &sample_cap, k);
+      for (k = 0; ok && k < sizeof(fixed) / sizeof(fixed[0]); k++)
+        ok = push_code(&sample, &n_sample, &sample_cap, fixed[k]);
+      for (i = 0; ok && i < n_mapped; i++) {
+        if (mapped[i] > 0)
+          ok = push_code(&sample, &n_sample, &sample_cap, mapped[i] - 1);
+        if (ok && mapped[i] < 0xFFFFFFFFUL)
+          ok = push_code(&sample, &n_sample, &sample_cap, mapped[i] + 1);
+        if (ok && i + 1 < n_mapped && mapped[i + 1] > mapped[i] + 1)
+          ok = push_code(&sample, &n_sample, &sample_cap,
+                         mapped[i] + (mapped[i + 1] - mapped[i]) / 2);
+      }
+      if (!ok) break;
+      qsort(sample, n_sample, sizeof(*sample), compare_codes);
+      for (i = 0; i < n_sample; i++) {
+        if (i > 0 && sample[i] == sample[i - 1])
+          continue;
+        if (n_mapped &&
+            bsearch(&sample[i], mapped, n_mapped, sizeof(*mapped), compare_codes))
+          continue;
+        printf("index %lu %u\n", sample[i], FT_Get_Char_Index(face, sample[i]));
+      }
+    }
+    printf("end\n");
+    FT_Done_Face(face);
+  }
+  free(mapped);
+  free(sample);
+  free(bytes);
+  FT_Done_FreeType(library);
+  return ok ? 0 : 1;
 }
 
 /* FT_Glyph_Metrics of every glyph, each on a fresh face (sofel ADR 0103):
@@ -2353,6 +2480,8 @@ int main(int argc, char **argv)
     return dump_advance_queries(argv[2]);
   if (argc == 3 && strcmp(argv[1], "--glyph-metrics") == 0)
     return dump_glyph_metrics(argv[2]);
+  if (argc == 3 && strcmp(argv[1], "--char-index") == 0)
+    return dump_char_index(argv[2]);
   if (argc == 2 && strcmp(argv[1], "--calc") == 0)
     return calc();
   if (argc == 4 && strcmp(argv[1], "--outline") == 0)

@@ -83,7 +83,7 @@ pub mod var;
 pub use bare_cff::BareCffFace;
 pub use cff::{Cff, CffError, CffMatrix, CidError, PsFontInfo, Ros, Subfont, fs_type};
 pub use ft::FtFaceMetrics;
-pub use ft_slot::{FtCharmap, FtCharmapSource, FtGlyphMetrics, FtGlyphOutline};
+pub use ft_slot::{FtCharmap, FtCharmapSource, FtGlyphMetrics, FtGlyphOutline, InvalidCharmap};
 pub use hb_cff::{HbCff1, HbCff2};
 pub use layout::Direction;
 pub use metrics::{FontExtents, GlyphExtents, HbScale, MetricsTag};

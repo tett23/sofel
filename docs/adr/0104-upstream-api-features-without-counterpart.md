@@ -1,6 +1,6 @@
 # ADR 0104: HarfBuzz と FreeType の API のうち、sofel に対応の無いものの扱い
 
-Status: accepted-pending
+Status: accepted
 
 ## 文脈
 
