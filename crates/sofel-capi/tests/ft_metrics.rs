@@ -4,12 +4,21 @@
 //! data and `ft-dump` unless `SOFEL_REQUIRE_TESTDATA` is set.
 
 #![allow(
+    clippy::all,
     clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
     clippy::indexing_slicing,
     clippy::undocumented_unsafe_blocks,
     clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss,
     clippy::arithmetic_side_effects
 )]
+
+#[path = "../../sofel-read/tests/support/build.rs"]
+#[allow(dead_code)]
+mod build;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -119,4 +128,95 @@ fn adr0103_a1_golem_values_from_the_c_abi() {
         assert_eq!(len, expected, "{name}: num_charmaps");
         unsafe { sofel_font_destroy(font) };
     }
+}
+
+/// A font without glyf, CFF or CFF2: the sample font's tables and
+/// `extra`.
+fn bitmap_only(extra: Vec<(&'static [u8; 4], Vec<u8>)>) -> Vec<u8> {
+    let mut tables = build::sample_tables();
+    tables.extend(extra);
+    tables.sort_by_key(|(tag, _)| **tag);
+    build::sfnt(&tables)
+}
+
+/// EBLC and EBDT with one strike of glyphs 1 and 2 in image format 1
+/// (small metrics, byte-aligned 1-bit rows).
+fn ebdt_tables() -> Vec<(&'static [u8; 4], Vec<u8>)> {
+    let images: [Vec<u8>; 2] = [
+        vec![3, 5, 1, 3, 6, 0xF8, 0x88, 0xF8],
+        vec![2, 9, 0, 2, 10, 0xFF, 0x80, 0x81, 0x80],
+    ];
+    let mut data = build::Buf::new().u16(2).u16(0).done();
+    let mut offsets = vec![0u32];
+    for img in &images {
+        data.extend(img);
+        offsets.push(data.len() as u32 - 4);
+    }
+    let loc = build::cblc(
+        2,
+        &[build::SizeSpec {
+            ppem_x: 12,
+            ppem_y: 12,
+            start_glyph: 1,
+            end_glyph: 2,
+            subtables: vec![(1, 2, build::index_offsets(1, 1, 4, &offsets))],
+            ..build::SizeSpec::default()
+        }],
+    );
+    vec![(b"EBLC", loc), (b"EBDT", data)]
+}
+
+/// An sbix table with one strike of PNG images for glyphs 1 and 2.
+fn sbix_tables() -> Vec<(&'static [u8; 4], Vec<u8>)> {
+    let mut glyphs: Vec<Option<(i16, i16, [u8; 4], Vec<u8>)>> = vec![None; 28];
+    glyphs[1] = Some((0, -2, *b"png ", build::png_header(5, 7)));
+    glyphs[2] = Some((1, 0, *b"png ", build::png_header(9, 3)));
+    vec![(b"sbix", build::sbix(1, &[(16, 72, glyphs)]))]
+}
+
+/// I4 (sofel ADR 0106): in sfnt fonts without glyf, CFF and CFF2 (with
+/// CBDT, sbix or EBDT only), `sofel_font_ft_glyph_metrics` succeeds for
+/// every glyph with FreeType's values (`ft-dump --glyph-metrics`).
+#[test]
+fn adr0106_i4_bitmap_only_fonts_have_freetype_metrics() {
+    let testdata = std::env::var_os("SOFEL_TESTDATA")
+        .map_or_else(|| root().join("target/testdata"), PathBuf::from);
+    let exe = std::env::var_os("SOFEL_FT_DUMP")
+        .map_or_else(|| root().join("target/ft-dump/ft-dump"), PathBuf::from);
+    let cbdt = testdata.join("harfbuzz/test/api/fonts/NotoColorEmoji.subset.ttf");
+    if !exe.exists() || !cbdt.exists() {
+        assert!(
+            std::env::var_os("SOFEL_REQUIRE_TESTDATA").is_none(),
+            "no test data or ft-dump; run scripts/fetch-testdata.sh and tools/ft-dump/build.sh"
+        );
+        eprintln!("no test data or ft-dump; skipped");
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("sofel-adr0106-i4-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let cases: Vec<(&str, Vec<u8>)> = vec![
+        ("cbdt", std::fs::read(&cbdt).unwrap()),
+        ("sbix", bitmap_only(sbix_tables())),
+        ("ebdt", bitmap_only(ebdt_tables())),
+    ];
+    for (name, bytes) in &cases {
+        let path = dir.join(format!("{name}.ttf"));
+        std::fs::write(&path, bytes).unwrap();
+        let ft = ft_glyph_metrics(&exe, &path);
+        assert!(ft.len() > 2, "{name}: {} glyphs", ft.len());
+        let mut error = -99;
+        let font = unsafe { sofel_font_create(bytes.as_ptr(), bytes.len(), 0, &mut error) };
+        assert_eq!(error, OK, "{name}");
+        for (g, values) in ft.iter().enumerate() {
+            let want = values.unwrap_or_else(|| panic!("{name}: FreeType fails on glyph {g}"));
+            let mut out = [0i32; 8];
+            let status = unsafe {
+                sofel_font_ft_glyph_metrics(font, core::ptr::null(), g as u32, out.as_mut_ptr())
+            };
+            assert_eq!(status, OK, "{name}: glyph {g}");
+            assert_eq!(out, want, "{name}: glyph {g}");
+        }
+        unsafe { sofel_font_destroy(font) };
+    }
+    std::fs::remove_dir_all(&dir).ok();
 }

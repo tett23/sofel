@@ -283,6 +283,8 @@ sofel_outline::draw_type1 Type 1 PFA/PFB outlines are a Rust-only path; the C fo
 sofel_outline::draw_type1_native Type 1 PFA/PFB native outlines use the Rust-only standalone face; the C font handle still accepts sfnt data only (sofel ADR 0064, ADR 0065).
 sofel_outline::draw_cid CID Type 1 outlines are a Rust-only path; the C font handle still accepts sfnt data only (sofel ADR 0065).
 sofel_outline::draw_cid_native CID Type 1 native outlines use the Rust-only standalone face; the C font handle still accepts sfnt data only (sofel ADR 0064, ADR 0065).
+sofel_outline::draw_type1_native_with_properties Type 1 native loads with per-load module properties use the Rust-only standalone face; the C font handle still accepts sfnt data only, so C reaches these properties once the common face of sofel ADR 0100 exists (sofel ADR 0065, ADR 0086, ADR 0100).
+sofel_outline::draw_cid_native_with_properties CID Type 1 native loads with per-load module properties use the Rust-only standalone face; the C font handle still accepts sfnt data only, so C reaches these properties once the common face of sofel ADR 0100 exists (sofel ADR 0065, ADR 0086, ADR 0100).
 sofel_bitmapfont::winfnt::WinFont::* FNT and NE FON parsing and fixed bitmap queries are exposed through Rust and sofel-render (sofel ADR 0065).
 sofel_bitmapfont::noalloc::* The allocation-free BDF, PCF, FNT and FON validators are Rust readers for non-sfnt files, run by sofel-validate; the C font handle and sofel_validate still accept sfnt data only (sofel ADR 0096, ADR 0098).
 sofel_font::var::Instance::ft_metrics_glyph Selects the glyph whose phantom points FreeType keeps for the automatic hinter's advance; C callers receive that advance from sofel_outline_load_auto_hinted (sofel ADR 0064).
@@ -291,5 +293,7 @@ sofel_glyph_render::render_bare_cff Bare CFF files are read by the tools only; t
 sofel_glyph_render::render_cid CID-keyed Type 1 files are read by the tools only; the function moved from sofel-cli unchanged (ADR 0087).
 sofel_glyph_render::render_pfr PFR files are read by the tools only; the function moved from sofel-cli unchanged (ADR 0087).
 sofel_glyph_render::render_mono The monochrome render mode is used by the tools and the conformance tests; the C ABI renders gray bitmaps (sofel_render_glyph), and the function moved from sofel-cli unchanged (ADR 0087).
+sofel_glyph_render::render_loaded Rust helper that rasterizes an already loaded outline; C composes sofel_outline_decompose and sofel_rasterizer_render_placed for this operation (ADR 0086).
+sofel_outline::AutoHintCache::default_style_for_script Converts FreeType script indices to internal styles for GSUB setup; C passes the script property to the hinted load (ADR 0086).
 sofel_glyph_render::render_colr_v0 COLR version 0 only, for the FreeType comparison of the tools; C uses sofel_render_color_glyph, which covers it (ADR 0087).
 sofel_glyph_render::color_raster::* The OT-SVG painter and scene rasterizer that render_color uses internally; C gets their pixels from sofel_render_color_glyph (ADR 0087).

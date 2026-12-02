@@ -1,6 +1,6 @@
 # ADR 0021: CFFとCFF2（`sofel-read` の表、`sofel-font` のCIDとグリフ名とフォントの情報、`sofel-outline` のType 2 charstringの輪郭と箱）
 
-Status: superseded [{"by":["docs/adr/0026-harfbuzz-rounding.md"],"part":"箱の丸め"},{"by":["docs/adr/0027-variable-fonts.md"],"part":"座標つきのCFF2と箱の数の型"}]
+Status: superseded [{"by":["docs/adr/0026-harfbuzz-rounding.md"],"part":"箱の丸め"},{"by":["docs/adr/0027-variable-fonts.md"],"part":"座標つきのCFF2と箱の数の型"},{"part":"ft-dump の random-seed","by":["docs/adr/0106-ft-glyph-metrics-corrections-and-ft-dump-seed.md"]}]
 
 ## 文脈
 
