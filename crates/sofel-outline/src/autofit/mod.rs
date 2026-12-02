@@ -30,6 +30,7 @@
 
 mod calc;
 mod cjk;
+mod darkening;
 mod hints;
 mod latin;
 #[rustfmt::skip]
@@ -45,7 +46,10 @@ use sofel_geom::Point;
 use self::calc::{div_fix, mul_fix, pix_round};
 use self::hints::{GlyphHints, HORZ, OutlineRef, SCALER_FLAG_NO_ADVANCE};
 use self::tables::{SCRIPTS, STYLE_FALLBACK, STYLE_NONE_DFLT, STYLES};
-use super::{Format, HintTarget, OutlineError, OutlineInfo, Outlines, Scale, Scratch};
+use super::{
+    Format, HintProperties, HintPropertyError, HintTarget, OutlineError, OutlineInfo, Outlines,
+    Scale, Scratch,
+};
 
 /// `AF_WritingSystem`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -130,6 +134,10 @@ pub struct AutoHintShapedCluster {
 pub struct AutoHintShapingData {
     /// Style words, one per glyph, as FreeType's HarfBuzz-backed build assigns.
     pub glyph_styles: Vec<u16>,
+    /// Default style selected when `glyph_styles` was computed.
+    pub default_style: u16,
+    /// Coverage for every default style; unassigned glyphs retain the 0x1fff marker.
+    pub style_maps: Vec<(u16, Vec<u16>)>,
     /// Shaped standard-character, blue-zone, and digit clusters.
     pub clusters: Vec<AutoHintShapedCluster>,
     /// Per-style inverse GSUB entries for the accent adjustment database.
@@ -157,6 +165,7 @@ pub(super) struct Scaler {
     pub render_mode: RenderMode,
     pub flags: u32,
     pub x_ppem: u16,
+    pub increase_x_height: u32,
 }
 
 const STYLE_MASK: u16 = 0x1FFF;
@@ -186,6 +195,8 @@ enum StyleMetrics {
 #[derive(Clone, Debug)]
 pub struct AutoHintCache {
     glyph_styles: Vec<u16>,
+    fallback_style: u16,
+    default_style: u16,
     metrics: Vec<Option<StyleMetrics>>,
     italic: bool,
     fixed_width: bool,
@@ -194,6 +205,15 @@ pub struct AutoHintCache {
 }
 
 impl AutoHintCache {
+    /// The default-coverage style for a FreeType `AF_Script` enum value.
+    /// Unknown values and scripts with only feature styles have no default style.
+    pub fn default_style_for_script(script: u32) -> Option<u16> {
+        STYLES
+            .iter()
+            .position(|style| style.default_coverage && u32::from(style.script) == script)
+            .and_then(|index| u16::try_from(index).ok())
+    }
+
     /// Codepoints consulted for accent adjustment in FreeType's database.
     pub fn adjustment_codepoints() -> Vec<u32> {
         tables::ADJUSTMENTS
@@ -252,7 +272,9 @@ impl AutoHintCache {
             .and_then(|data| sofel_font::read::post::Post::new(data).ok())
             .is_some_and(|post| post.is_fixed_pitch() != 0);
         AutoHintCache {
-            glyph_styles: compute_style_coverage(&face),
+            glyph_styles: compute_style_coverage(&face, STYLE_FALLBACK),
+            fallback_style: STYLE_FALLBACK,
+            default_style: 57,
             metrics: alloc::vec![None; STYLES.len()],
             italic,
             fixed_width,
@@ -261,15 +283,78 @@ impl AutoHintCache {
         }
     }
 
+    /// Builds a cache with the requested fallback style for glyphs outside the cmap.
+    pub fn new_with_properties(
+        outlines: &Outlines<'_, '_, '_>,
+        properties: &HintProperties,
+    ) -> Result<AutoHintCache, HintPropertyError> {
+        properties.validate()?;
+        let fallback = properties
+            .fallback_script
+            .map_or(Ok(STYLE_FALLBACK), |script| {
+                Self::default_style_for_script(script)
+                    .ok_or(HintPropertyError::InvalidFallbackScript)
+            })?;
+        let mut cache = AutoHintCache::new(outlines);
+        cache.glyph_styles = compute_style_coverage(&Face::new(outlines), fallback);
+        cache.fallback_style = fallback;
+        Ok(cache)
+    }
+
+    /// Fallback style used when this cache's coverage was built.
+    pub(crate) fn fallback_style(&self) -> u16 {
+        self.fallback_style
+    }
+
     /// Installs shaper results for the HarfBuzz-backed auto-hinter configuration.
     /// Returns `None` when the supplied style array has the wrong length.
     pub fn with_shaping_data(mut self, data: AutoHintShapingData) -> Option<Self> {
-        if data.glyph_styles.len() != self.glyph_styles.len() {
+        if data.glyph_styles.len() != self.glyph_styles.len()
+            || data
+                .style_maps
+                .iter()
+                .any(|(_, map)| map.len() != self.glyph_styles.len())
+        {
             return None;
         }
         self.glyph_styles.clone_from(&data.glyph_styles);
+        self.default_style = data.default_style;
         self.shaping = Some(Arc::new(data));
         Some(self)
+    }
+
+    /// Copies the cache with one selected GSUB coverage and fallback style.
+    pub(crate) fn with_script_styles(&self, fallback: u16, default: u16) -> Option<Self> {
+        let raw = self
+            .shaping
+            .as_ref()?
+            .style_maps
+            .iter()
+            .find(|(style, _)| *style == default)?
+            .1
+            .as_slice();
+        let mut configured = self.clone();
+        configured.glyph_styles = raw
+            .iter()
+            .map(|&word| {
+                if word & 0x1fff == 0x1fff {
+                    (word & !0x1fff) | fallback
+                } else {
+                    word
+                }
+            })
+            .collect();
+        configured.fallback_style = fallback;
+        configured.default_style = default;
+        Some(configured)
+    }
+
+    pub(crate) fn default_style(&self) -> u16 {
+        self.default_style
+    }
+
+    pub(crate) fn has_shaping(&self) -> bool {
+        self.shaping.is_some()
     }
 
     /// The raw style word of `glyph` as FreeType's `glyph-to-script-map`
@@ -497,7 +582,7 @@ fn next_cluster<'p>(
 }
 
 /// `af_face_globals_compute_style_coverage` without HarfBuzz.
-fn compute_style_coverage(face: &Face<'_, '_, '_, '_>) -> Vec<u16> {
+fn compute_style_coverage(face: &Face<'_, '_, '_, '_>, fallback: u16) -> Vec<u16> {
     let n = usize::try_from(face.num_glyphs).unwrap_or(0);
     let mut gstyles = alloc::vec![STYLE_UNASSIGNED; n];
     if let Some(cmap) = face.cmap {
@@ -545,7 +630,7 @@ fn compute_style_coverage(face: &Face<'_, '_, '_, '_>) -> Vec<u16> {
     for g in &mut gstyles {
         if *g & STYLE_MASK == STYLE_UNASSIGNED {
             *g &= !STYLE_MASK;
-            *g |= STYLE_FALLBACK;
+            *g |= fallback;
         }
     }
     gstyles
@@ -622,6 +707,7 @@ pub(super) fn load(
     target: HintTarget,
     cache: &mut AutoHintCache,
     scratch: &mut Scratch,
+    properties: &HintProperties,
 ) -> Result<(OutlineInfo, i32), OutlineError> {
     let fail = |scratch: &mut Scratch, e: OutlineError| {
         scratch.clear();
@@ -664,6 +750,7 @@ pub(super) fn load(
         render_mode: render_mode(target),
         flags: 0,
         x_ppem: ppem,
+        increase_x_height: properties.increase_x_height,
     };
     let italic = cache.italic;
     let fixed_width = cache.fixed_width;
@@ -704,6 +791,17 @@ pub(super) fn load(
             return Err(e);
         }
     };
+    if scaler.render_mode == RenderMode::Light {
+        darkening::apply(
+            &mut scratch.points,
+            &scratch.ends,
+            &metrics,
+            ppem,
+            upem,
+            scale,
+            properties.autofitter,
+        );
+    }
     let hori_advance = unscaled_advance(outlines, glyph);
 
     let mut pp1x = hints.x_delta;

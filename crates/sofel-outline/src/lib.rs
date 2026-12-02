@@ -66,11 +66,14 @@
 extern crate alloc;
 
 mod autofit;
+mod hint_properties;
+pub use hint_properties::{HintProperties, HintPropertyError, PostScriptHintProperties};
 mod hb_cff;
 mod pfr;
 pub use pfr::draw_pfr;
 mod type1;
-pub use type1::{draw_type1, draw_type1_native};
+mod type1_darkening;
+pub use type1::{draw_type1, draw_type1_native, draw_type1_native_with_properties};
 mod hb_draw;
 mod ps_native;
 mod slot_synth;
@@ -94,7 +97,7 @@ pub use hb_cff::{HbExtents, cff1_extents, cff2_extents, cff2_extents_at};
 pub use slot_synth::SlotMetrics;
 pub use sofel_geom::FloatCommand as HbOutlineCommand;
 pub use stroke::{StrokeBorder, StrokeError, StrokeJoin, StrokeStyle};
-pub use type1_cid::{draw_cid, draw_cid_native};
+pub use type1_cid::{draw_cid, draw_cid_native, draw_cid_native_with_properties};
 
 use alloc::vec::Vec;
 use core::fmt;
@@ -200,6 +203,8 @@ pub enum OutlineError {
     /// auto-hints a glyph that VARC covers, and only glyf and CFF
     /// outlines are read through [`Outlines`].
     AutoHintUnsupported,
+    /// The supplied module properties are invalid.
+    InvalidHintProperties,
 }
 
 impl fmt::Display for OutlineError {
@@ -212,6 +217,7 @@ impl fmt::Display for OutlineError {
             OutlineError::UnsupportedFormat => "no outline table",
             OutlineError::InvalidCff => "invalid CFF table",
             OutlineError::InvalidCharString => "invalid charstring",
+            OutlineError::InvalidHintProperties => "invalid hint properties",
             OutlineError::AutoHintUnsupported => {
                 "automatic hinting for this glyph is not implemented"
             }
@@ -662,6 +668,29 @@ impl<'data, 'loc, 'source> Outlines<'data, 'loc, 'source> {
         target: HintTarget,
         scratch: &mut Scratch,
     ) -> Result<(OutlineInfo, i32), OutlineError> {
+        self.load_with_hint_properties(
+            glyph,
+            ppem,
+            mode,
+            target,
+            scratch,
+            &HintProperties::default(),
+        )
+    }
+
+    /// Loads with a hinting mode, target, and module properties supplied for this call.
+    pub fn load_with_hint_properties(
+        &self,
+        glyph: GlyphId,
+        ppem: u16,
+        mode: HintMode,
+        target: HintTarget,
+        scratch: &mut Scratch,
+        properties: &HintProperties,
+    ) -> Result<(OutlineInfo, i32), OutlineError> {
+        properties
+            .validate()
+            .map_err(|_| OutlineError::InvalidHintProperties)?;
         if self.varc_covers(glyph) {
             let scale = Scale::pixels(&self.font, ppem, ppem);
             let info = self.load(glyph, scale, scratch)?;
@@ -697,8 +726,16 @@ impl<'data, 'loc, 'source> Outlines<'data, 'loc, 'source> {
                     return Err(OutlineError::UnsupportedFormat);
                 };
                 let scale = Scale::pixels(&self.font, ppem, ppem);
-                let (info, x_scale) =
-                    cff::load_cff_hinted(&self.font, self.location, &cff, glyph, scale, scratch)?;
+                let (info, x_scale) = cff::load_cff_hinted(
+                    &self.font,
+                    self.location,
+                    &cff,
+                    glyph,
+                    scale,
+                    ppem,
+                    properties.cff,
+                    scratch,
+                )?;
                 let advance = self.instance().ft_h_advance(glyph).map_or(0, |width| {
                     sofel_font::read::cff::ft::to_i32(sofel_font::read::cff::ft::mul_fix(
                         i64::from(width),
@@ -713,7 +750,9 @@ impl<'data, 'loc, 'source> Outlines<'data, 'loc, 'source> {
             HintMode::NativeV40 => self.load_truetype_v40(glyph, ppem, target, scratch),
             HintMode::Auto => {
                 let mut cache = AutoHintCache::new(self);
-                self.load_auto_hinted(glyph, ppem, target, &mut cache, scratch)
+                self.load_auto_hinted_with_properties(
+                    glyph, ppem, target, &mut cache, scratch, properties,
+                )
             }
         }
     }
@@ -742,7 +781,71 @@ impl<'data, 'loc, 'source> Outlines<'data, 'loc, 'source> {
         if self.varc_covers(glyph) {
             return self.load_with_hint(glyph, ppem, HintMode::Auto, target, scratch);
         }
-        autofit::load(self, glyph, ppem, target, cache, scratch)
+        autofit::load(
+            self,
+            glyph,
+            ppem,
+            target,
+            cache,
+            scratch,
+            &HintProperties::default(),
+        )
+    }
+
+    /// Loads with per-call automatic hinting module properties.
+    pub fn load_auto_hinted_with_properties(
+        &self,
+        glyph: GlyphId,
+        ppem: u16,
+        target: HintTarget,
+        cache: &mut AutoHintCache,
+        scratch: &mut Scratch,
+        properties: &HintProperties,
+    ) -> Result<(OutlineInfo, i32), OutlineError> {
+        properties
+            .validate()
+            .map_err(|_| OutlineError::InvalidHintProperties)?;
+        if self.varc_covers(glyph) {
+            return self.load_with_hint(glyph, ppem, HintMode::Auto, target, scratch);
+        }
+        let fallback_style = match properties.fallback_script {
+            Some(script) => AutoHintCache::default_style_for_script(script)
+                .ok_or(OutlineError::InvalidHintProperties)?,
+            None => 86,
+        };
+        let default_style = properties.default_script.map_or(57, |script| {
+            AutoHintCache::default_style_for_script(script).unwrap_or(u16::MAX)
+        });
+        if cache.has_shaping()
+            && (fallback_style != cache.fallback_style() || default_style != cache.default_style())
+        {
+            let mut configured = cache
+                .with_script_styles(fallback_style, default_style)
+                .ok_or(OutlineError::InvalidHintProperties)?;
+            autofit::load(
+                self,
+                glyph,
+                ppem,
+                target,
+                &mut configured,
+                scratch,
+                properties,
+            )
+        } else if fallback_style != cache.fallback_style() {
+            let mut configured = AutoHintCache::new_with_properties(self, properties)
+                .map_err(|_| OutlineError::InvalidHintProperties)?;
+            autofit::load(
+                self,
+                glyph,
+                ppem,
+                target,
+                &mut configured,
+                scratch,
+                properties,
+            )
+        } else {
+            autofit::load(self, glyph, ppem, target, cache, scratch, properties)
+        }
     }
 
     fn load_native_truetype(

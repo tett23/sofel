@@ -85,12 +85,6 @@ pub fn auto_hint_shaping_data(
         auto_hint_gsub_styles(instance.font(), requests, fallback_style, default_style);
     let mut clusters = Vec::new();
     for request in requests {
-        if !glyph_styles
-            .iter()
-            .any(|&word| word & 0x1fff == request.index)
-        {
-            continue;
-        }
         let mut seen = BTreeSet::new();
         for string in core::iter::once(request.standard)
             .chain(request.blue_strings.iter().copied())
