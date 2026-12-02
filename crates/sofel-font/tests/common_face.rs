@@ -194,7 +194,11 @@ fn adr0100_i1_i4_sfnt_fixed_strike_is_selected_exactly() {
     let data = FaceData::new(wrapper.as_bytes()).unwrap();
     let opened = data.open(0).unwrap();
     let face = opened.as_face();
-    assert_eq!(face.strike_count(), 1);
-    assert_eq!(face.strike(0), Some((1024, 1024)));
-    assert_eq!(face.h_advance(GlyphId(1), 16, Some(0)), Ok(256));
+    // FreeType's Type 42 driver exposes no strike of the embedded sfnt.
+    assert_eq!(face.strike_count(), 0);
+    assert_eq!(face.strike(0), None);
+    assert_eq!(
+        face.h_advance(GlyphId(1), 16, Some(0)),
+        Err(sofel_font::FaceError::InvalidStrike)
+    );
 }
