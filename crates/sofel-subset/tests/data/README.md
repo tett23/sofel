@@ -12,7 +12,7 @@
 export HB_DUMP="$PWD/target/hb-dump/hb-dump"
 export SOFEL_FIXTURE_INPUTS=$(mktemp -d)
 export SOFEL_FIXTURE_OUTPUTS=$(mktemp -d)
-cargo test -p sofel-subset --test cff2 --test cff2_shared_global --test instance
+cargo test -p sofel-subset --test cff2 --test cff2_shared_global --test instance --test adr0109
 ```
 
 各節のコマンドは、再生成した参照出力を `SOFEL_FIXTURE_OUTPUTS` に置く。
@@ -597,4 +597,166 @@ cmp "$SOFEL_FIXTURE_OUTPUTS/cff2-context-call-keep-hb15.otf" "crates/sofel-subse
 ```sh
 "$HB_DUMP" --subset --font-file="$SOFEL_FIXTURE_INPUTS/cff2-context-call-keep-reverse-hb15.otf" --output-file="$SOFEL_FIXTURE_OUTPUTS/cff2-context-call-keep-reverse-hb15.otf" --gids=1,2
 cmp "$SOFEL_FIXTURE_OUTPUTS/cff2-context-call-keep-reverse-hb15.otf" "crates/sofel-subset/tests/data/cff2-context-call-keep-reverse-hb15.otf"
+```
+
+## adr0109-gsub13-hb15.ttf
+
+`tests/adr0109.rs` の `adr0109_i3_later_minor_versions_are_read_as_the_last_known` が作る入力である。版 1.3 の GSUB（1.2 の 32 ビットのリストのオフセットは 0）を、HarfBuzz と同じく 1.2 として読む。
+
+```sh
+"$HB_DUMP" --subset --font-file="$SOFEL_FIXTURE_INPUTS/adr0109-gsub13-hb15.ttf" --output-file="$SOFEL_FIXTURE_OUTPUTS/adr0109-gsub13-hb15.ttf" --gids=1-5
+cmp "$SOFEL_FIXTURE_OUTPUTS/adr0109-gsub13-hb15.ttf" "crates/sofel-subset/tests/data/adr0109-gsub13-hb15.ttf"
+```
+
+## adr0109-gdef15-hb15.ttf
+
+同じテストの、版 1.5 の GDEF（38 バイトのヘッダ）である。HarfBuzz と同じく 1.4 として読む。
+
+```sh
+"$HB_DUMP" --subset --font-file="$SOFEL_FIXTURE_INPUTS/adr0109-gdef15-hb15.ttf" --output-file="$SOFEL_FIXTURE_OUTPUTS/adr0109-gdef15-hb15.ttf" --gids=1-5
+cmp "$SOFEL_FIXTURE_OUTPUTS/adr0109-gdef15-hb15.ttf" "crates/sofel-subset/tests/data/adr0109-gdef15-hb15.ttf"
+```
+
+## adr0109-fv12-hb15.ttf
+
+同じテストの、版 1.2 の FeatureVariations を持つ GSUB 1.1 である。HarfBuzz と同じく 1.1 として読む。
+
+```sh
+"$HB_DUMP" --subset --font-file="$SOFEL_FIXTURE_INPUTS/adr0109-fv12-hb15.ttf" --output-file="$SOFEL_FIXTURE_OUTPUTS/adr0109-fv12-hb15.ttf" --gids=1-5
+cmp "$SOFEL_FIXTURE_OUTPUTS/adr0109-fv12-hb15.ttf" "crates/sofel-subset/tests/data/adr0109-fv12-hb15.ttf"
+```
+
+## adr0109-context1-hb15.ttf
+
+`adr0109_i3_narrow_context_rule_with_wide_mapped_glyph` が作る入力である。head、maxp と GSUB だけのフォントで、ContextSubst 形式1の規則のグリフ 3 をグリフ 70000 に対応づける。HarfBuzz は形式1のまま、下位 16 ビットを書く。
+
+```sh
+"$HB_DUMP" --subset --font-file="$SOFEL_FIXTURE_INPUTS/adr0109-context1-hb15.ttf" --output-file="$SOFEL_FIXTURE_OUTPUTS/adr0109-context1-hb15.ttf" --gids=1-3 --gid-map=3:70000
+cmp "$SOFEL_FIXTURE_OUTPUTS/adr0109-context1-hb15.ttf" "crates/sofel-subset/tests/data/adr0109-context1-hb15.ttf"
+```
+
+## adr0109-cond-value-pin-hb15.ttf
+
+`adr0109_i3_pinned_conditions_other_than_format_1` が作る入力である。ConditionValue（形式2）の条件を、すべての軸を既定の値に固定して評価する。
+
+```sh
+"$HB_DUMP" --subset --font-file="$SOFEL_FIXTURE_INPUTS/adr0109-cond-value-pin-hb15.ttf" --output-file="$SOFEL_FIXTURE_OUTPUTS/adr0109-cond-value-pin-hb15.ttf" --gids=1-3 '--instance=*=drop'
+cmp "$SOFEL_FIXTURE_OUTPUTS/adr0109-cond-value-pin-hb15.ttf" "crates/sofel-subset/tests/data/adr0109-cond-value-pin-hb15.ttf"
+```
+
+## adr0109-cond-and-pin-hb15.ttf
+
+同じテストの ConditionAnd（形式3）である。
+
+```sh
+"$HB_DUMP" --subset --font-file="$SOFEL_FIXTURE_INPUTS/adr0109-cond-and-pin-hb15.ttf" --output-file="$SOFEL_FIXTURE_OUTPUTS/adr0109-cond-and-pin-hb15.ttf" --gids=1-3 '--instance=*=drop'
+cmp "$SOFEL_FIXTURE_OUTPUTS/adr0109-cond-and-pin-hb15.ttf" "crates/sofel-subset/tests/data/adr0109-cond-and-pin-hb15.ttf"
+```
+
+## adr0109-cond-or-pin-hb15.ttf
+
+同じテストの ConditionOr（形式4）である。
+
+```sh
+"$HB_DUMP" --subset --font-file="$SOFEL_FIXTURE_INPUTS/adr0109-cond-or-pin-hb15.ttf" --output-file="$SOFEL_FIXTURE_OUTPUTS/adr0109-cond-or-pin-hb15.ttf" --gids=1-3 '--instance=*=drop'
+cmp "$SOFEL_FIXTURE_OUTPUTS/adr0109-cond-or-pin-hb15.ttf" "crates/sofel-subset/tests/data/adr0109-cond-or-pin-hb15.ttf"
+```
+
+## adr0109-cond-not-pin-hb15.ttf
+
+同じテストの ConditionNegate（形式5）である。
+
+```sh
+"$HB_DUMP" --subset --font-file="$SOFEL_FIXTURE_INPUTS/adr0109-cond-not-pin-hb15.ttf" --output-file="$SOFEL_FIXTURE_OUTPUTS/adr0109-cond-not-pin-hb15.ttf" --gids=1-3 '--instance=*=drop'
+cmp "$SOFEL_FIXTURE_OUTPUTS/adr0109-cond-not-pin-hb15.ttf" "crates/sofel-subset/tests/data/adr0109-cond-not-pin-hb15.ttf"
+```
+
+## adr0109-colr-pg-nov-hb15.ttf
+
+`adr0109_i3_base_paint_retained_through_paint_glyph` が作る入力である。PaintGlyph だけが残す base paint の変化量の番号が、NO_VARIATION である。
+
+```sh
+"$HB_DUMP" --subset --font-file="$SOFEL_FIXTURE_INPUTS/adr0109-colr-pg-nov-hb15.ttf" --output-file="$SOFEL_FIXTURE_OUTPUTS/adr0109-colr-pg-nov-hb15.ttf" --gids=1
+cmp "$SOFEL_FIXTURE_OUTPUTS/adr0109-colr-pg-nov-hb15.ttf" "crates/sofel-subset/tests/data/adr0109-colr-pg-nov-hb15.ttf"
+```
+
+## adr0109-colr-pg-static-hb15.ttf
+
+同じテストの、変化量を持たない base paint である。
+
+```sh
+"$HB_DUMP" --subset --font-file="$SOFEL_FIXTURE_INPUTS/adr0109-colr-pg-static-hb15.ttf" --output-file="$SOFEL_FIXTURE_OUTPUTS/adr0109-colr-pg-static-hb15.ttf" --gids=1
+cmp "$SOFEL_FIXTURE_OUTPUTS/adr0109-colr-pg-static-hb15.ttf" "crates/sofel-subset/tests/data/adr0109-colr-pg-static-hb15.ttf"
+```
+
+## adr0109-colr-pg-shared-hb15.ttf
+
+同じテストの、ほかの残る paint と同じ変化量の番号を使う base paint である。
+
+```sh
+"$HB_DUMP" --subset --font-file="$SOFEL_FIXTURE_INPUTS/adr0109-colr-pg-shared-hb15.ttf" --output-file="$SOFEL_FIXTURE_OUTPUTS/adr0109-colr-pg-shared-hb15.ttf" --gids=1
+cmp "$SOFEL_FIXTURE_OUTPUTS/adr0109-colr-pg-shared-hb15.ttf" "crates/sofel-subset/tests/data/adr0109-colr-pg-shared-hb15.ttf"
+```
+
+## adr0109-colr-pg-other-hb15.ttf
+
+同じテストの、HarfBuzz の閉包が集めない変化量の番号を使う base paint である。HarfBuzz は COLR を捨てる。
+
+```sh
+"$HB_DUMP" --subset --font-file="$SOFEL_FIXTURE_INPUTS/adr0109-colr-pg-other-hb15.ttf" --output-file="$SOFEL_FIXTURE_OUTPUTS/adr0109-colr-pg-other-hb15.ttf" --gids=1
+cmp "$SOFEL_FIXTURE_OUTPUTS/adr0109-colr-pg-other-hb15.ttf" "crates/sofel-subset/tests/data/adr0109-colr-pg-other-hb15.ttf"
+```
+
+## adr0109-cff1-cid-hb15.otf
+
+`adr0109_i3_cid_global_subroutine_called_from_two_font_dicts` が作る入力である。2つの Font DICT のグリフが、local サブルーチンを呼ぶ global サブルーチンを共有する CID の CFF である。
+
+```sh
+"$HB_DUMP" --subset --font-file="$SOFEL_FIXTURE_INPUTS/adr0109-cff1-cid-hb15.otf" --output-file="$SOFEL_FIXTURE_OUTPUTS/adr0109-cff1-cid-hb15.otf" --gids=1,2
+cmp "$SOFEL_FIXTURE_OUTPUTS/adr0109-cff1-cid-hb15.otf" "crates/sofel-subset/tests/data/adr0109-cff1-cid-hb15.otf"
+```
+
+## adr0109-cff1-cid-gid2-hb15.otf
+
+同じ入力で、Font DICT 1 のグリフだけを残す。
+
+```sh
+"$HB_DUMP" --subset --font-file="$SOFEL_FIXTURE_INPUTS/adr0109-cff1-cid-gid2-hb15.otf" --output-file="$SOFEL_FIXTURE_OUTPUTS/adr0109-cff1-cid-gid2-hb15.otf" --gids=2
+cmp "$SOFEL_FIXTURE_OUTPUTS/adr0109-cff1-cid-gid2-hb15.otf" "crates/sofel-subset/tests/data/adr0109-cff1-cid-gid2-hb15.otf"
+```
+
+## adr0109-cff1-cid-no-hinting-hb15.otf
+
+同じ入力で、ヒントを捨てる。
+
+```sh
+"$HB_DUMP" --subset --font-file="$SOFEL_FIXTURE_INPUTS/adr0109-cff1-cid-no-hinting-hb15.otf" --output-file="$SOFEL_FIXTURE_OUTPUTS/adr0109-cff1-cid-no-hinting-hb15.otf" --gids=1,2 --no-hinting
+cmp "$SOFEL_FIXTURE_OUTPUTS/adr0109-cff1-cid-no-hinting-hb15.otf" "crates/sofel-subset/tests/data/adr0109-cff1-cid-no-hinting-hb15.otf"
+```
+
+## adr0109-cff1-cid-gid2-no-hinting-hb15.otf
+
+同じ入力で、Font DICT 1 のグリフだけを残し、ヒントを捨てる。
+
+```sh
+"$HB_DUMP" --subset --font-file="$SOFEL_FIXTURE_INPUTS/adr0109-cff1-cid-gid2-no-hinting-hb15.otf" --output-file="$SOFEL_FIXTURE_OUTPUTS/adr0109-cff1-cid-gid2-no-hinting-hb15.otf" --gids=2 --no-hinting
+cmp "$SOFEL_FIXTURE_OUTPUTS/adr0109-cff1-cid-gid2-no-hinting-hb15.otf" "crates/sofel-subset/tests/data/adr0109-cff1-cid-gid2-no-hinting-hb15.otf"
+```
+
+## adr0109-cff1-cid-equal-hb15.otf
+
+同じテストの、2つの Font DICT が同じ local サブルーチンを残す入力である。
+
+```sh
+"$HB_DUMP" --subset --font-file="$SOFEL_FIXTURE_INPUTS/adr0109-cff1-cid-equal-hb15.otf" --output-file="$SOFEL_FIXTURE_OUTPUTS/adr0109-cff1-cid-equal-hb15.otf" --gids=1,2
+cmp "$SOFEL_FIXTURE_OUTPUTS/adr0109-cff1-cid-equal-hb15.otf" "crates/sofel-subset/tests/data/adr0109-cff1-cid-equal-hb15.otf"
+```
+
+## adr0109-cff1-cid-equal-no-hinting-hb15.otf
+
+同じ入力で、ヒントを捨てる。
+
+```sh
+"$HB_DUMP" --subset --font-file="$SOFEL_FIXTURE_INPUTS/adr0109-cff1-cid-equal-no-hinting-hb15.otf" --output-file="$SOFEL_FIXTURE_OUTPUTS/adr0109-cff1-cid-equal-no-hinting-hb15.otf" --gids=1,2 --no-hinting
+cmp "$SOFEL_FIXTURE_OUTPUTS/adr0109-cff1-cid-equal-no-hinting-hb15.otf" "crates/sofel-subset/tests/data/adr0109-cff1-cid-equal-no-hinting-hb15.otf"
 ```

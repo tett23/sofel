@@ -174,11 +174,9 @@ pub(crate) fn subset(
         }
         return subset_identity_range(plan, font, src);
     }
+    // `Avar::new` accepts only versions 1 and 2.
     if avar.major_version() != 1 {
-        return Err(SubsetError::Unsupported {
-            tag: TAG,
-            reason: "avar version 2 instancing",
-        });
+        return Err(SubsetError::Malformed { tag: TAG });
     }
     let count = u16::try_from(plan.var.n.retained_axis_indices.len())
         .map_err(|_| SubsetError::Failed { tag: TAG })?;

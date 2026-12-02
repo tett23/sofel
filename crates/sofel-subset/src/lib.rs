@@ -7,9 +7,12 @@
 //! times, preprocess it once with [`Prepared::new`] and make the plans
 //! with [`Plan::with_prepared`].
 //!
-//! Inputs that this version cannot subset yet are reported as
+//! Inputs that this version does not subset are reported as
 //! [`SubsetError::Unsupported`] rather than written differently from
-//! HarfBuzz.
+//! HarfBuzz: the parts of variable font instancing that ADR 0022 defers,
+//! and inputs that HarfBuzz fails on too. `unsupported.tsv` lists each
+//! place with its basis (ADR 0109). Broken data is
+//! [`SubsetError::Malformed`].
 
 #![no_std]
 #![forbid(unsafe_code)]

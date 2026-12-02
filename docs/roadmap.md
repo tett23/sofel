@@ -24,15 +24,6 @@
 
 ## 未実装の ADR
 
-### [ADR 0022](adr/0022-subsetting.md): サブセット化
-
-[ADR 0022](adr/0022-subsetting.md) は、[ADR 0026](adr/0026-harfbuzz-rounding.md) と [ADR 0102](adr/0102-cff2-pinned-harfbuzz-subroutine-semantics.md) に一部を改められたまま未実装である。可変フォントの読み取りは [ADR 0027](adr/0027-variable-fonts.md) で実装した。軸の固定・範囲変更は [ADR 0061](adr/0061-subset-axis-instancing.md) に従って実装した。表ごとの対応範囲は[仕様書](specifications.md)に記す。
-
-[ADR 0022](adr/0022-subsetting.md) は、すべての段階を終えた後に `Unsupported` を返す入力を「後回しにしたもの」に限る。今の実装には、10段階目の理由で `Unsupported` を返す箇所が残る。
-
-- **変化量ストアの不正な参照**：GDEF、COLR、BASE、MATH が、存在しない行を指す VariationIndex や、知らない形式の Device を持つときに `Unsupported` を返す（`crates/sofel-subset/src/plan.rs`、`crates/sofel-subset/src/layout/gdef.rs`、`crates/sofel-subset/src/tables/colr.rs`、`crates/sofel-subset/src/tables/base.rs`）。壊れた表として `Malformed` にするか、HarfBuzz と同じ出力を書くかを決める。
-- **VARC の条件と補助の参照**：単純な形に収まらない VARC の条件の列と、`varc_complex` の補助の参照を書けないときに `Unsupported` を返す（`crates/sofel-subset/src/tables/varc.rs`、`crates/sofel-subset/src/tables/varc_complex.rs`）。正しいフォントで起きるかを、`hb-dump --subset` との突き合わせで確かめる。
-
 ### [ADR 0086](adr/0086-hinting-module-properties.md): ヒンタのモジュールの設定の残り
 
 [ADR 0086](adr/0086-hinting-module-properties.md) は採択（未実装）である。自動ヒンタ、CFF/CFF2、Type1、CID は、Rust API と CLI で `no-stem-darkening` と `darkening-parameters` を受け取る。自動ヒンタは `increase-x-height`、`fallback-script`、HarfBuzz 構成での `default-script` も受け取る。残る作業は次のとおりである。
@@ -90,7 +81,7 @@ Unicode の性質の引きが HarfBuzz の 1.24 倍である。2段または3段
 
 利用者から、すべての実装が終わった後に行うよう頼まれている作業がある。Fable を使って、ADR と実装とテストの食い違いを調べ、訂正する ADR を書く。セキュリティの監査も行う。その後、足りないテストを足し、弱いテストを直す。
 
-あらかじめ分かっている工程の欠けは、次のとおりである。[ADR 0016](adr/0016-font-and-vertical-metrics.md) のプルリクエスト2〜4と、[ADR 0022](adr/0022-subsetting.md) のいくつかの段階では、テストを実装の後に書いた。これは、先にテストを書いて失敗させるという方針に反している。fuzz のターゲットは、手元では動かしていない（cargo-fuzz が入っていない）。CI は fuzz を動かしている。監査では、この2点を確かめる。
+あらかじめ分かっている工程の欠けは、次のとおりである。[ADR 0016](adr/0016-font-and-vertical-metrics.md) のプルリクエスト2〜4と、[ADR 0022](adr/0022-subsetting.md) のいくつかの段階では、テストを実装の後に書いた。[ADR 0109](adr/0109-subset-remaining-unsupported.md) の I1 と I3 のテストも、HarfBuzz の出力を調べながら、実装の変更の後に書いた。これは、先にテストを書いて失敗させるという方針に反している。fuzz のターゲットは、手元では動かしていない（cargo-fuzz が入っていない）。CI は fuzz を動かしている。監査では、この2点を確かめる。
 
 ## 環境と運用
 

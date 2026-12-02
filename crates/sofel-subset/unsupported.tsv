@@ -1,0 +1,11 @@
+file	marker	category	basis
+src/plan.rs	pinning the axes of avar version 2	後回し	ADR 0022 deferred: variable font instancing。ADR 0022 の「後回しにしたもの」の「可変フォントのインスタンス化」のうち、avar 版2の、自己完結しない固定
+src/plan.rs	instancing these variation tables	後回し	ADR 0022 deferred: variable font instancing。ADR 0022 の「後回しにしたもの」の「可変フォントのインスタンス化」のうち、既定の値への固定でない軸の指定で、書きなおしを実装していない表を残すもの
+src/plan.rs	VARC passthrough without retained glyph IDs	後回し	HarfBuzz rejects it, ADR 0109。HarfBuzz 15.1.0 は、VARC をそのまま写し、グリフ ID を保たないか軸を変える指定で失敗する（src/hb-subset-plan.cc:747-768）
+src/plan.rs	lp.unsupported	後回し	ADR 0022 deferred: variable font instancing。src/layout/plan.rs の applied_record が返す理由（既定でない位置への固定での、形式1でない FeatureVariations の条件の評価）を伝える
+src/plan.rs	instancing VARC (ADR 0022	後回し	ADR 0022 deferred: variable font instancing。ADR 0022 の「後回しにしたもの」の「VARCのインスタンス化」
+src/plan.rs	CFF2 subroutine calls that cannot be renumbered	後回し	HarfBuzz rejects them, ADR 0109。呼び出し元が番号を積む CFF2 のサブルーチンの呼び出しで、HarfBuzz 15.1.0 はサブルーチンを保つサブセット化に失敗する（tests/support/adr0109_fonts.rs の cff2_caller_operand）
+src/layout/common.rs	match self.unsupported	後回し	ADR 0022 deferred: variable font instancing。Sub::finish が Sub::unsupported の理由（src/layout/common.rs の FeatureVariations の行）を伝える
+src/layout/common.rs	instancing FeatureVariations conditions other than format 1	後回し	ADR 0022 deferred: variable font instancing。ADR 0022 の「後回しにしたもの」の「FeatureVariationsの部分的な評価」
+src/tables/varc_complex.rs	instancing VARC auxiliary references	後回し	ADR 0022 deferred: variable font instancing。ADR 0022 の「後回しにしたもの」の「VARCのインスタンス化」
+src/tables/cff/cff2.rs	CFF2 subroutine calls that cannot be renumbered	後回し	HarfBuzz rejects them, ADR 0109。src/plan.rs の同じ理由の行と同じ

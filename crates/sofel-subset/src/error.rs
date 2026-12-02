@@ -13,12 +13,16 @@ pub enum SubsetError {
     /// maps a glyph other than 0 to 0, or is combined with `RETAIN_GIDS`;
     /// an axis the font does not have.
     InvalidInput,
-    /// A table could not be read.
+    /// A table could not be read, or holds broken data such as a Device
+    /// of an unknown format or a VariationIndex of a missing row
+    /// (ADR 0109).
     Malformed {
         /// The table.
         tag: Tag,
     },
-    /// A table, flag or axis setting this version does not subset yet.
+    /// An input this version does not subset: part of the variable font
+    /// instancing that ADR 0022 defers, or one HarfBuzz fails on too
+    /// (ADR 0109, `unsupported.tsv`).
     Unsupported {
         /// The table (`    ` when not about a table).
         tag: Tag,

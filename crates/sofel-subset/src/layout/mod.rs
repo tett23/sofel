@@ -130,7 +130,7 @@ impl<'a> Gsubgpos<'a> {
 
     /// The ScriptList.
     pub fn script_list(self) -> D<'a> {
-        if self.version() == 0x0001_0002 && self.d.u32(14) != 0 {
+        if self.version() >= 0x0001_0002 && self.d.u32(14) != 0 {
             self.d.off32(14)
         } else {
             self.d.off16(4)
@@ -139,7 +139,7 @@ impl<'a> Gsubgpos<'a> {
 
     /// The FeatureList.
     pub fn feature_list(self) -> D<'a> {
-        if self.version() == 0x0001_0002 && self.d.u32(18) != 0 {
+        if self.version() >= 0x0001_0002 && self.d.u32(18) != 0 {
             self.d.off32(18)
         } else {
             self.d.off16(6)
@@ -148,7 +148,7 @@ impl<'a> Gsubgpos<'a> {
 
     /// The LookupList.
     pub fn lookup_list(self) -> D<'a> {
-        if self.version() == 0x0001_0002 && self.d.u32(22) != 0 {
+        if self.version() >= 0x0001_0002 && self.d.u32(22) != 0 {
             self.d.off32(22)
         } else {
             self.d.off16(8)
@@ -174,9 +174,6 @@ impl<'a> Gsubgpos<'a> {
         let Some(fv) = self.feature_variations_view() else {
             return false;
         };
-        if !matches!(fv.version(), 0x0001_0000 | 0x0001_0001) {
-            return false;
-        }
         let mut inspected = BTreeSet::new();
         let mut independent = |condition: Option<Condition<'_>>| {
             condition.is_none_or(|c| condition_is_store_independent(c, &mut inspected))
@@ -256,7 +253,7 @@ impl<'a> Gsubgpos<'a> {
     }
 
     pub fn wide_lookup_offsets(self) -> bool {
-        self.version() == 0x0001_0002 && self.d.u32(22) != 0
+        self.version() >= 0x0001_0002 && self.d.u32(22) != 0
     }
 
     /// The number of lookups.

@@ -87,7 +87,7 @@ impl Plan {
     /// [`SubsetError::Malformed`] for a table that cannot be read,
     /// [`SubsetError::Failed`] where HarfBuzz fails too,
     /// [`SubsetError::OffsetOverflow`] for offsets that do not fit and
-    /// [`SubsetError::Unsupported`] for what is not subset yet.
+    /// [`SubsetError::Unsupported`] for the inputs `unsupported.tsv` lists.
     pub fn execute(&self, font: &Font<'_>) -> Result<Vec<u8>, SubsetError> {
         let tags: Vec<Tag> = font.sfnt().records().map(|r| r.tag).collect();
         let mut pending: BTreeSet<u32> = tags
@@ -303,10 +303,7 @@ fn gdef(
 ) -> Result<bool, SubsetError> {
     let mut c = Sub::new(p, s, false);
     let needed = crate::layout::gdef::subset(&mut c, src);
-    match c.unsupported {
-        Some(reason) => Err(SubsetError::Unsupported { tag, reason }),
-        None => Ok(needed),
-    }
+    c.finish(tag, needed)
 }
 
 /// GSUB and GPOS (`GSUBGPOS::subset`).
@@ -321,10 +318,7 @@ fn gsubgpos(
     let gsub = tag == t(b"GSUB");
     let mut c = Sub::new(p, s, gsub);
     let needed = c.gsubgpos(Gsubgpos::new(src, gsub));
-    match c.unsupported {
-        Some(reason) => Err(SubsetError::Unsupported { tag, reason }),
-        None => Ok(needed),
-    }
+    c.finish(tag, needed)
 }
 
 /// The end of `_hb_subset_table`: the table's bytes from the serializer

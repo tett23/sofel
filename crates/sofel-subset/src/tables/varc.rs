@@ -118,21 +118,18 @@ pub(crate) fn subset(
     _out: &mut Tables,
 ) -> Result<bool, SubsetError> {
     let varc = Varc::new(src).map_err(|_| SubsetError::Malformed { tag })?;
-    if !plan.var.user().is_empty()
-        || simple_condition_bytes(src).is_none()
-        || (0..varc.record_count()).any(|index| {
-            varc.record_at(index).is_some_and(|record| {
-                sofel_font::read::varc::Components::new(record, None)
-                    .any(|part| part.is_none_or(|part| part.flags & 0x0e != 0))
-            })
+    let simple_conditions = simple_condition_bytes(src);
+    let Some(conditions) = simple_conditions.filter(|_| plan.var.user().is_empty()) else {
+        return super::varc_complex::subset(plan, tag, src, s, _out);
+    };
+    if (0..varc.record_count()).any(|index| {
+        varc.record_at(index).is_some_and(|record| {
+            sofel_font::read::varc::Components::new(record, None)
+                .any(|part| part.is_none_or(|part| part.flags & 0x0e != 0))
         })
-    {
+    }) {
         return super::varc_complex::subset(plan, tag, src, s, _out);
     }
-    let conditions = simple_condition_bytes(src).ok_or(SubsetError::Unsupported {
-        tag,
-        reason: "VARC condition format",
-    })?;
     let mut gids = Vec::new();
     let mut records = Vec::new();
     let mut uses_condition = false;
@@ -180,10 +177,7 @@ pub(crate) fn subset(
     }
     let mut context = Sub::new(plan, s, false);
     if !context.coverage(&gids) {
-        return match context.unsupported {
-            Some(reason) => Err(SubsetError::Unsupported { tag, reason }),
-            None => Err(SubsetError::Failed { tag }),
-        };
+        return Err(SubsetError::Failed { tag });
     }
     Ok(true)
 }

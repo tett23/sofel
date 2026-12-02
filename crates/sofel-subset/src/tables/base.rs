@@ -390,11 +390,10 @@ pub(crate) fn subset(
         && !p.var.all_axes_pinned()
         && (p.var.instancing() || !unused_variation_store(src))
     {
+        // A broken store, or a Device that is broken or points at a
+        // missing row (ADR 0109).
         let Some((old_items, new_indices)) = retained_variation_indices(src, p) else {
-            return Err(SubsetError::Unsupported {
-                tag,
-                reason: "the BASE item variation store (ADR 0022 stage 10)",
-            });
+            return Err(SubsetError::Malformed { tag });
         };
         remap = new_indices;
         if p.var.instancing() || !old_items.is_empty() {
@@ -459,8 +458,5 @@ pub(crate) fn subset(
     ret |= c.serialize_subset_opt(4, 2, h, |s| axis(s, h, &remap));
     let v = d.off16(6);
     ret |= c.serialize_subset_opt(6, 2, v, |s| axis(s, v, &remap));
-    if let Some(reason) = c.unsupported {
-        return Err(SubsetError::Unsupported { tag, reason });
-    }
-    Ok(ret)
+    c.finish(tag, ret)
 }

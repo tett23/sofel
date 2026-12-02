@@ -266,7 +266,7 @@ fn unused_gdef_variation_store_is_removed() {
 }
 
 #[test]
-fn referenced_gdef_variation_store_remains_unsupported() {
+fn adr0109_i1_gdef_caret_index_without_row_is_malformed() {
     let varidx = Buf::new().u16(0).u16(0).u16(0x8000).done();
     let caret = link(Buf::new().u16(3).i16(0).u16(0).done(), vec![(4, 2, varidx)]);
     let glyph = link(Buf::new().u16(1).u16(0).done(), vec![(2, 2, caret)]);
@@ -293,8 +293,11 @@ fn referenced_gdef_variation_store_remains_unsupported() {
     );
     let data = font_with(vec![(b"GDEF", gdef)]);
     let font = Font::new(&data, 0).unwrap();
-    assert!(
-        matches!(subset(&font, &chars("A")), Err(SubsetError::Unsupported { tag, .. }) if tag == Tag::new(b"GDEF"))
+    assert_eq!(
+        subset(&font, &chars("A")),
+        Err(SubsetError::Malformed {
+            tag: Tag::new(b"GDEF")
+        })
     );
 }
 
@@ -324,7 +327,7 @@ fn gdef_store_with_math_without_variation_index_is_subset() {
 }
 
 #[test]
-fn gdef_store_with_gpos_variation_index_remains_unsupported() {
+fn adr0109_i1_gpos_index_without_gdef_row_is_malformed() {
     let gdef = gdef_with_unused_store(class_def2(&[(1, 5, 1)]));
     let varidx = Buf::new().u16(0).u16(0).u16(0x8000).done();
     let single = link(
@@ -334,8 +337,11 @@ fn gdef_store_with_gpos_variation_index_remains_unsupported() {
     let gpos = layout_table(&[(b"kern", &[0])], &[(1, single)]);
     let data = font_with(vec![(b"GDEF", gdef), (b"GPOS", gpos)]);
     let font = Font::new(&data, 0).unwrap();
-    assert!(
-        matches!(subset(&font, &chars("A")), Err(SubsetError::Unsupported { tag, .. }) if tag == Tag::new(b"GDEF"))
+    assert_eq!(
+        subset(&font, &chars("A")),
+        Err(SubsetError::Malformed {
+            tag: Tag::new(b"GPOS")
+        })
     );
     let copied_gpos_without_gdef = chars("A")
         .map_set(SetKind::NoSubsetTables, |set| {
@@ -1231,7 +1237,7 @@ fn adr0022_gsub_axis_range_can_survive_gdef_store_subsetting() {
 }
 
 #[test]
-fn gdef_store_with_invalid_math_constant_index_is_rejected() {
+fn adr0109_i1_math_index_without_gdef_row_is_malformed() {
     let gdef = gdef_with_referenced_store(&[0]);
     let varidx = Buf::new().u16(0).u16(3).u16(0x8000).done();
     let constants = link(vec![0; 214], vec![(10, 2, varidx)]);
@@ -1241,10 +1247,12 @@ fn gdef_store_with_invalid_math_constant_index_is_rejected() {
     );
     let data = font_with(vec![(b"GDEF", gdef), (b"MATH", math)]);
     let font = Font::new(&data, 0).unwrap();
-    assert!(matches!(
+    assert_eq!(
         subset(&font, &chars("A")),
-        Err(SubsetError::Unsupported { tag, .. }) if tag == Tag::new(b"GDEF")
-    ));
+        Err(SubsetError::Malformed {
+            tag: Tag::new(b"MATH")
+        })
+    );
 }
 
 #[test]
@@ -1449,7 +1457,7 @@ fn gdef_store_with_math_assembly_variation_index_is_remapped() {
 }
 
 #[test]
-fn gdef_store_with_gsub_feature_variations_remains_unsupported() {
+fn unreadable_feature_variations_with_gdef_store_is_malformed() {
     let gdef = gdef_with_unused_store(class_def2(&[(1, 5, 1)]));
     let gsub = Buf::new()
         .u32(0x0001_0001)
@@ -1460,8 +1468,11 @@ fn gdef_store_with_gsub_feature_variations_remains_unsupported() {
         .done();
     let data = font_with(vec![(b"GDEF", gdef), (b"GSUB", gsub)]);
     let font = Font::new(&data, 0).unwrap();
-    assert!(
-        matches!(subset(&font, &chars("A")), Err(SubsetError::Unsupported { tag, .. }) if tag == Tag::new(b"GDEF"))
+    assert_eq!(
+        subset(&font, &chars("A")),
+        Err(SubsetError::Malformed {
+            tag: Tag::new(b"GSUB")
+        })
     );
 }
 
@@ -1595,7 +1606,7 @@ fn gdef_store_remaps_second_outer_subtable_to_zero() {
 }
 
 #[test]
-fn gdef_store_with_unknown_caret_device_remains_unsupported() {
+fn adr0109_i1_gdef_unknown_device_format_is_malformed() {
     let mut gdef = gdef_with_referenced_store(&[2]);
     let at = gdef
         .windows(6)
@@ -1606,8 +1617,11 @@ fn gdef_store_with_unknown_caret_device_remains_unsupported() {
         .copy_from_slice(&4u16.to_be_bytes());
     let data = font_with(vec![(b"GDEF", gdef)]);
     let font = Font::new(&data, 0).unwrap();
-    assert!(
-        matches!(subset(&font, &chars("A")), Err(SubsetError::Unsupported { tag, .. }) if tag == Tag::new(b"GDEF"))
+    assert_eq!(
+        subset(&font, &chars("A")),
+        Err(SubsetError::Malformed {
+            tag: Tag::new(b"GDEF")
+        })
     );
 }
 

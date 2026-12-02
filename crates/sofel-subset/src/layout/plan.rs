@@ -283,8 +283,10 @@ fn substitutions(fv: Option<FeatureVariations<'_>>) -> Vec<Vec<(u32, D<'_>)>> {
 /// The FeatureVariations record that applies when every axis is pinned
 /// to its requested location (`collect_feature_substitutes_with_variations` with
 /// `all_axes_pinned`): the first record whose conditions all hold at the
-/// normalized location. Only conditions of format 1 (axis ranges) are
-/// evaluated by this version.
+/// normalized location (`ConditionSet::evaluate`). Conditions other than
+/// format 1 are evaluated at the default location only, where every
+/// variation delta is zero; elsewhere they need instancing, which ADR
+/// 0022 defers.
 pub(crate) fn applied_record(
     fv: Option<FeatureVariations<'_>>,
     coords: &[i32],
@@ -292,24 +294,19 @@ pub(crate) fn applied_record(
     let Some(fv) = fv else {
         return Ok(None);
     };
-    if fv.version() != 0x0001_0000 && fv.version() != 0x0001_0001 {
-        return Err("unsupported FeatureVariations version");
-    }
+    let at_default = coords.iter().all(|&coord| coord == 0);
     for i in 0..fv.len() {
         let conditions = fv.record(i).and_then(|r| r.conditions().ok().flatten());
         let mut applies = true;
         if let Some(conditions) = conditions {
             for j in 0..conditions.len() {
                 let condition = conditions.condition(j).ok().flatten();
-                let Some((axis, min, max)) = condition.and_then(|c| c.axis_range()) else {
-                    return Err(
-                        "pinning FeatureVariations conditions other than format 1 (deferred by ADR 0022)",
-                    );
-                };
-                if coords
-                    .get(usize::from(axis))
-                    .is_none_or(|&coord| coord < i32::from(min) || coord > i32::from(max))
-                {
+                if !evaluate(
+                    condition,
+                    coords,
+                    at_default,
+                    crate::limits::MAX_NESTING_LEVEL,
+                )? {
                     applies = false;
                     break;
                 }
@@ -320,6 +317,45 @@ pub(crate) fn applied_record(
         }
     }
     Ok(None)
+}
+
+/// `Condition::evaluate` at `coords`: a null or unknown condition is
+/// false, as HarfBuzz's Null condition and default case are.
+fn evaluate(
+    condition: Option<Condition<'_>>,
+    coords: &[i32],
+    at_default: bool,
+    depth: u32,
+) -> Result<bool, &'static str> {
+    let Some(condition) = condition else {
+        return Ok(false);
+    };
+    if let Some((axis, min, max)) = condition.axis_range() {
+        let coord = coords.get(usize::from(axis)).copied().unwrap_or(0);
+        return Ok(i32::from(min) <= coord && coord <= i32::from(max));
+    }
+    if !matches!(condition.format(), 2..=5) {
+        return Ok(false);
+    }
+    if !at_default {
+        return Err(
+            "pinning FeatureVariations conditions other than format 1 away from the default (ADR 0022 deferred: variable font instancing)",
+        );
+    }
+    if let Some((default, _)) = condition.value() {
+        return Ok(default > 0);
+    }
+    let Some(depth) = depth.checked_sub(1) else {
+        return Ok(false);
+    };
+    let count = condition.children_len().unwrap_or(0);
+    let mut children =
+        (0..count).map(|i| evaluate(condition.child(i).ok().flatten(), coords, at_default, depth));
+    match condition.format() {
+        3 => children.try_fold(true, |all, child| Ok(all && child?)),
+        4 => children.try_fold(false, |any, child| Ok(any || child?)),
+        _ => Ok(!children.next().transpose()?.unwrap_or(false)),
+    }
 }
 
 /// The substitutes of `features` from the record that applies at the

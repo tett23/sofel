@@ -54,11 +54,10 @@ fn retains_no_v1_paints(colr: &Colr<'_>, glyphset: &RangeSet) -> bool {
 
 const TAG: Tag = Tag::new(b"COLR");
 
-fn unsupported_store() -> SubsetError {
-    SubsetError::Unsupported {
-        tag: TAG,
-        reason: "the COLR item variation store (ADR 0022 stage 10)",
-    }
+/// A variation index of a retained paint or clip that the store cannot
+/// resolve, or a paint that cannot be read: broken data (ADR 0109).
+fn malformed_store() -> SubsetError {
+    SubsetError::Malformed { tag: TAG }
 }
 
 fn collect_variations(indices: &mut BTreeSet<u32>, base: u32, count: u32) {
@@ -88,7 +87,7 @@ fn plan_store(
         return Ok(());
     }
     if !complete {
-        return Err(unsupported_store());
+        return Err(malformed_store());
     }
     if pinned {
         return Ok(());
@@ -108,13 +107,13 @@ fn plan_store(
         .collect();
     let mut groups: BTreeMap<u16, Vec<u32>> = BTreeMap::new();
     for idx in rows {
-        let outer = u16::try_from(idx >> 16).map_err(|_| unsupported_store())?;
+        let outer = u16::try_from(idx >> 16).map_err(|_| malformed_store())?;
         let inner = idx & 0xffff;
         if !store
             .and_then(|s| s.item_data(outer))
             .is_some_and(|data| inner < u32::from(data.item_count))
         {
-            return Err(unsupported_store());
+            return Err(malformed_store());
         }
         groups.entry(outer).or_default().push(inner);
     }
@@ -122,8 +121,8 @@ fn plan_store(
     for (major, (outer, rows)) in groups.iter().enumerate() {
         for (minor, inner) in rows.iter().enumerate() {
             let old = (u32::from(*outer) << 16) | inner;
-            let new = (u32::try_from(major).map_err(|_| unsupported_store())? << 16)
-                | u32::try_from(minor).map_err(|_| unsupported_store())?;
+            let new = (u32::try_from(major).map_err(|_| malformed_store())? << 16)
+                | u32::try_from(minor).map_err(|_| malformed_store())?;
             plan.variation_indices.insert(old, new);
         }
     }
@@ -159,9 +158,9 @@ fn plan_store(
             let target = if source == NO_VARIATION {
                 source
             } else {
-                *rows.get(&source).ok_or_else(unsupported_store)?
+                *rows.get(&source).ok_or_else(malformed_store)?
             };
-            let new = u32::try_from(entries.len()).map_err(|_| unsupported_store())?;
+            let new = u32::try_from(entries.len()).map_err(|_| malformed_store())?;
             plan.variation_indices.insert(idx, new);
             entries.push(target);
         }
@@ -251,13 +250,14 @@ pub(crate) fn closure(
         }
         let visited = c.glyphs;
         glyphs.union(&visited);
-        // PaintGlyph may add a glyph with its own base paint to the output.
-        // Accept the store only when every retained base paint was inspected.
+        // A paint of an unknown format, or paints nested deeper than
+        // HarfBuzz's sanitizer accepts, leave the store unresolved: broken
+        // data (ADR 0109). A base paint of a glyph that only a PaintGlyph
+        // retains is not visited, as in HarfBuzz's `closure_forV1`; a
+        // variation index of it outside the collected ones fails while
+        // writing, as `VarIdx::subset` does.
         can_subset_store = (colr.var_store_offset() == 0 && colr.var_index_map_offset() == 0)
-            || c.can_subset_store
-                && (0..colr.num_base_glyph_paints())
-                    .filter_map(|i| colr.base_glyph_paint_record(i))
-                    .all(|(g, at)| !glyphs.contains(u32::from(g)) || c.visited.contains(&at));
+            || c.can_subset_store;
     }
     // closure_V0palette_indices
     if colr.num_base_glyphs() != 0 && num_layers != 0 {

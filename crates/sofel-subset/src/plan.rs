@@ -22,16 +22,6 @@ use crate::tables::colr::{self, ColorPlan};
 use crate::tables::cpal;
 use crate::tables::glyf::GlyfAccel;
 
-/// The tables whose subsetting or closure this version does not write
-/// yet: present and kept, they make [`Plan::new`] return
-/// [`SubsetError::Unsupported`].
-const PENDING: [(&[u8; 4], &str); 1] = [(b"VARC", "variable composites (ADR 0022 stage 10)")];
-
-/// The tables `_should_drop_table` drops when every axis is pinned.
-pub(crate) const PINNED_DROP: [&[u8; 4]; 8] = [
-    b"avar", b"fvar", b"gvar", b"GVAR", b"HVAR", b"VVAR", b"MVAR", b"cvar",
-];
-
 /// An identity avar v1 map needs no rebasing when an axis range changes.
 /// The glyph mapping: new ids in ascending order with their old ids, and
 /// the reverse lookup (ADR 0022's `GlyphMap`).
@@ -176,31 +166,22 @@ fn layout_unsupported(
         font.table(tag)
             .filter(|_| !drop.contains(tag.to_u32()) && !no_subset.contains(tag.to_u32()))
     };
-    for t in [b"GSUB", b"GPOS"] {
-        if kept(t).is_some_and(|d| sofel_font::read::be::u32_at(d, 0).unwrap_or(0) > 0x0001_0002) {
-            return Err(SubsetError::Unsupported {
-                tag: Tag::new(t),
-                reason: "GSUB and GPOS versions newer than 1.2 (ADR 0022 stage 3)",
-            });
-        }
-    }
-    if !pinned
-        && kept(b"GDEF").is_some_and(layout::gdef::has_var_store)
-        && [b"GSUB", b"GPOS"].into_iter().any(|name| {
+    if !pinned && kept(b"GDEF").is_some_and(layout::gdef::has_var_store) {
+        // A FeatureVariations offset that does not lead to a readable
+        // table is broken data (ADR 0109).
+        for name in [b"GSUB", b"GPOS"] {
             let tag = Tag::new(name);
-            !drop.contains(tag.to_u32())
+            if !drop.contains(tag.to_u32())
                 && font.table(tag).is_some_and(|data| {
                     let table = layout::Gsubgpos::new(data, name == b"GSUB");
                     table.version() >= 0x0001_0001
                         && sofel_font::read::be::u32_at(data, 10) != Some(0)
                         && table.feature_variations_view().is_none()
                 })
-        })
-    {
-        return Err(SubsetError::Unsupported {
-            tag: Tag::new(b"GDEF"),
-            reason: "the GDEF item variation store (ADR 0022 stage 10)",
-        });
+            {
+                return Err(SubsetError::Malformed { tag });
+            }
+        }
     }
     Ok(())
 }
@@ -214,8 +195,8 @@ impl Plan {
     /// [`SubsetError::NoGlyphs`] for a font without glyphs,
     /// [`SubsetError::InvalidInput`] for a glyph mapping HarfBuzz refuses,
     /// [`SubsetError::Limit`] when the glyf closure exceeds HarfBuzz's
-    /// budget, and [`SubsetError::Unsupported`] for tables and settings
-    /// not subset yet.
+    /// budget, [`SubsetError::Malformed`] for broken data and
+    /// [`SubsetError::Unsupported`] for the inputs `unsupported.tsv` lists.
     pub fn new(font: &Font<'_>, input: &Input) -> Result<Plan, SubsetError> {
         Plan::build(font, input, None)
     }
@@ -398,7 +379,7 @@ impl Plan {
                             can_instance_layout_conditions(data, &norm.axis_tags, norm.avar2)
                                 || layout::Gsubgpos::new(data, *tag == b"GSUB")
                                     .feature_variations_view()
-                                    .is_some_and(|fv| fv.version() == 0x0001_0001)
+                                    .is_some_and(|fv| fv.version() >= 0x0001_0001)
                         }
                         b"BASE" => sofel_font::read::base::Base::new(data).is_ok_and(|table| {
                             table.item_var_store_offset().unwrap_or(0) == 0
@@ -501,7 +482,7 @@ impl Plan {
             {
                 return Err(SubsetError::Unsupported {
                     tag: Tag::new(b"avar"),
-                    reason: "pinning the axes of avar version 2 (deferred by ADR 0022)",
+                    reason: "pinning the axes of avar version 2 (ADR 0022 deferred: variable font instancing)",
                 });
             }
             if avar2_range {
@@ -568,7 +549,7 @@ impl Plan {
             {
                 return Err(SubsetError::Unsupported {
                     tag: Tag::new(b"fvar"),
-                    reason: "instancing variation data needs ADR 0061",
+                    reason: "instancing these variation tables (ADR 0022 deferred: variable font instancing)",
                 });
             }
         }
@@ -580,23 +561,18 @@ impl Plan {
             && no_subset.contains(varc_tag.to_u32())
             && (!flags.has(Flags::RETAIN_GIDS) || !norm.user.is_empty())
         {
+            // HarfBuzz fails here too (`hb_subset_plan_t` constructor).
             return Err(SubsetError::Unsupported {
                 tag: varc_tag,
-                reason: "VARC passthrough needs retained glyph IDs and unchanged axes",
+                reason: "VARC passthrough without retained glyph IDs or with axis changes (HarfBuzz rejects it, ADR 0109)",
             });
         }
-        for (tag, reason) in PENDING {
-            let t = Tag::new(tag);
-            let passthrough = no_subset.contains(t.to_u32());
-            let dropped = drop.contains(t.to_u32()) || (pinned && PINNED_DROP.contains(&tag));
-            if font.table(t).is_some() && !dropped && !passthrough {
-                if tag == b"VARC" {
-                    let source = font.table(t).unwrap_or(&[]);
-                    Varc::new(source).map_err(|_| SubsetError::Malformed { tag: t })?;
-                    continue;
-                }
-                return Err(SubsetError::Unsupported { tag: t, reason });
-            }
+        // A kept VARC that cannot be read is broken data.
+        if let Some(source) = font.table(varc_tag)
+            && !drop.contains(varc_tag.to_u32())
+            && !no_subset.contains(varc_tag.to_u32())
+        {
+            Varc::new(source).map_err(|_| SubsetError::Malformed { tag: varc_tag })?;
         }
 
         let full_instance = pinned && !norm.normalized_coords.is_empty();
@@ -812,7 +788,7 @@ impl Plan {
         {
             return Err(SubsetError::Unsupported {
                 tag: Tag::new(b"fvar"),
-                reason: "instancing variation data needs ADR 0061",
+                reason: "instancing VARC (ADR 0022 deferred: variable font instancing)",
             });
         }
         p.glyphset_varced = cur.clone();
@@ -899,57 +875,6 @@ impl Plan {
             } else {
                 n
             };
-        if new_to_old.iter().any(|&(new, _)| new > 0xFFFF) {
-            let narrow_rule_glyphs_fit = new_to_old
-                .iter()
-                .all(|&(new, old)| old > u16::MAX as u32 || new <= u16::MAX as u32);
-            for name in [b"GSUB", b"GPOS"] {
-                let tag = Tag::new(name);
-                if drop.contains(tag.to_u32()) || no_subset.contains(tag.to_u32()) {
-                    continue;
-                }
-                let Some(data) = font.table(tag) else {
-                    continue;
-                };
-                let gsub = name == b"GSUB";
-                let table = layout::Gsubgpos::new(data, gsub);
-                let plan = if gsub { &p.layout.gsub } else { &p.layout.gpos };
-                let supported = plan.lookups.keys().all(|&i| {
-                    layout::subtables(table.lookup(i as usize), gsub)
-                        .iter()
-                        .all(|(kind, subtable)| {
-                            (*kind == layout::Kind::PairPos && matches!(subtable.u16(0), 1..=4))
-                                || (matches!(
-                                    kind,
-                                    layout::Kind::Context | layout::Kind::ChainContext
-                                ) && (matches!(subtable.u16(0), 2..=6)
-                                    || (subtable.u16(0) == 1 && narrow_rule_glyphs_fit)))
-                                || (matches!(
-                                    kind,
-                                    layout::Kind::MarkBasePos
-                                        | layout::Kind::MarkLigPos
-                                        | layout::Kind::MarkMarkPos
-                                ) && matches!(subtable.u16(0), 1 | 2))
-                                || matches!(
-                                    kind,
-                                    layout::Kind::SingleSubst
-                                        | layout::Kind::MultipleSubst
-                                        | layout::Kind::LigatureSubst
-                                        | layout::Kind::ReverseChain
-                                        | layout::Kind::AlternateSubst
-                                        | layout::Kind::SinglePos
-                                        | layout::Kind::CursivePos
-                                )
-                        })
-                });
-                if !supported {
-                    return Err(SubsetError::Unsupported {
-                        tag,
-                        reason: "layout subsetting with retained glyph IDs above 65535",
-                    });
-                }
-            }
-        }
         p.glyphs = GlyphMap::new(new_to_old, num_glyphs);
         let cff2 = Tag::new(b"CFF2");
         if font.table(cff2).is_some()
@@ -969,7 +894,7 @@ impl Plan {
         {
             return Err(SubsetError::Unsupported {
                 tag: cff2,
-                reason: "CFF2 subroutines used by retained glyphs (ADR 0022 stage 10)",
+                reason: "CFF2 subroutine calls that cannot be renumbered (HarfBuzz rejects them, ADR 0109)",
             });
         }
         // _create_glyph_map_gsub
@@ -1023,11 +948,12 @@ impl Plan {
                     Some(BTreeSet::new())
                 };
                 let Some(ref mut selected) = indices else {
-                    return Err(SubsetError::Unsupported {
-                        tag: Tag::new(b"GDEF"),
-                        reason: "the GDEF item variation store (ADR 0022 stage 10)",
+                    // A Device of an unknown format (ADR 0109).
+                    return Err(SubsetError::Malformed {
+                        tag: Tag::new(b"GPOS"),
                     });
                 };
+                layout::gdef::check_rows(gdef, selected, Tag::new(b"GPOS"))?;
                 for (tag, layout) in [
                     (Tag::new(b"GSUB"), &p.layout.gsub),
                     (Tag::new(b"GPOS"), &p.layout.gpos),
@@ -1041,10 +967,12 @@ impl Plan {
                         if !no_subset.contains(tag.to_u32())
                             || !table.conditions_are_store_independent()
                         {
-                            selected.extend(layout::plan::feature_variation_var_indices(
+                            let indices = layout::plan::feature_variation_var_indices(
                                 table,
                                 &layout.features_w_dups,
-                            ));
+                            );
+                            layout::gdef::check_rows(gdef, &indices, tag)?;
+                            selected.extend(indices);
                         }
                     }
                 }
@@ -1056,11 +984,12 @@ impl Plan {
                         &p.glyphset_mathed,
                         &p.glyphset_cmaped,
                     ) else {
-                        return Err(SubsetError::Unsupported {
-                            tag: Tag::new(b"GDEF"),
-                            reason: "unsupported MATH VariationIndex (ADR 0022 stage 10)",
+                        // A Device of an unknown format (ADR 0109).
+                        return Err(SubsetError::Malformed {
+                            tag: Tag::new(b"MATH"),
                         });
                     };
+                    layout::gdef::check_rows(gdef, &math_indices, Tag::new(b"MATH"))?;
                     selected.extend(math_indices);
                 }
                 let Some((items, map)) = layout::gdef::retained_variation_indices(
@@ -1068,9 +997,10 @@ impl Plan {
                     &p.layout.glyphset_gsub,
                     selected,
                 ) else {
-                    return Err(SubsetError::Unsupported {
+                    // A broken store, or a Device of GDEF that is broken
+                    // or points at a missing row (ADR 0109).
+                    return Err(SubsetError::Malformed {
                         tag: Tag::new(b"GDEF"),
-                        reason: "the GDEF item variation store (ADR 0022 stage 10)",
                     });
                 };
                 if p.var.n.avar2 {
