@@ -964,6 +964,7 @@ impl Plan {
                 p.glyphs.new_to_old.as_slice(),
                 p.num_output_glyphs,
                 flags.has(Flags::NO_HINTING),
+                flags.has(Flags::NO_HINTING) || prepared.is_some(),
             )
         {
             return Err(SubsetError::Unsupported {
