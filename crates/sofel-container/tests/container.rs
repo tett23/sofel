@@ -68,7 +68,7 @@ fn adr0107_i4_results_match_the_former_cli_unpack() {
 #[test]
 fn adr0107_i5_output_limit_is_inclusive() {
     // One wrapper: a WOFF inside gzip passes the limit at both stages.
-    for (name, wrapped, font) in inputs::wrapped_fonts(&repo())
+    for (name, wrapped, _) in inputs::wrapped_fonts(&repo())
         .into_iter()
         .filter(|(name, _, _)| !name.contains(".woff") || !name.ends_with(".gz"))
     {

@@ -29,6 +29,8 @@ impl core::fmt::Display for Error {
     }
 }
 
+impl core::error::Error for Error {}
+
 const GZIP: [u8; 2] = [31, 139];
 const LZW: [u8; 2] = [31, 157];
 const BZIP2: &[u8] = b"BZh";

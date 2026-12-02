@@ -38,10 +38,10 @@ fn c_unwrap(data: &[u8], limit: usize) -> Result<Vec<u8>, i32> {
         assert!(out.data.is_null() && out.len == 0);
         return Err(status);
     }
-    // SAFETY: sofel wrote `len` readable bytes at `data` (or NULL for none).
     let bytes = if out.len == 0 {
         Vec::new()
     } else {
+        // SAFETY: sofel wrote `len` readable bytes at `data`.
         unsafe { core::slice::from_raw_parts(out.data, out.len) }.to_vec()
     };
     // SAFETY: the bytes came from sofel and are destroyed once.
