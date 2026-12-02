@@ -32,7 +32,7 @@ fn adr0100_i1_i2_real_legacy_face_counts_and_unicode_maps() {
             continue;
         }
         let path = paths::testdata().join("extra-fonts/fonts").join(name);
-        let bytes = std::fs::read(&path).unwrap();
+        let bytes = sofel_container::unwrap(&std::fs::read(&path).unwrap(), 0x7fff_ffff).unwrap();
         let data = FaceData::new(&bytes).unwrap();
         let dump_command = if name.ends_with(".woff2") {
             std::env::var_os("SOFEL_FT_BROTLI_DUMP")
@@ -104,7 +104,10 @@ fn adr0100_i1_i2_real_bitmap_and_type1_advances() {
             continue;
         }
         let path = paths::testdata().join("extra-fonts/fonts").join(name);
-        let data = FaceData::new(&std::fs::read(&path).unwrap()).unwrap();
+        let data = FaceData::new(
+            &sofel_container::unwrap(&std::fs::read(&path).unwrap(), 0x7fff_ffff).unwrap(),
+        )
+        .unwrap();
         let opened = data.open(0).unwrap();
         let face = opened.as_face();
         let dump = if name.ends_with(".woff2") {
@@ -144,7 +147,7 @@ fn adr0100_i1_i2_real_bitmap_and_type1_advances() {
 #[test]
 fn adr0100_i2_real_type1_all_afm_and_pfm_pairs_match_freetype() {
     let path = paths::testdata().join("extra-fonts/fonts/cmr10.pfb");
-    let bytes = std::fs::read(&path).unwrap();
+    let bytes = sofel_container::unwrap(&std::fs::read(&path).unwrap(), 0x7fff_ffff).unwrap();
     let data = FaceData::new(&bytes).unwrap();
     let mut checked = 0;
     for extension in ["afm", "pfm"] {
@@ -240,7 +243,7 @@ fn adr0100_i2_pfr_nonzero_pair_matches_freetype() {
 fn adr0100_i1_i2_real_sfnt_fixed_strike_advances() -> Result<(), &'static str> {
     for name in ["spleen-8x16.dfont", "color-noto-cbdt.ttf", "color-sbix.ttf"] {
         let path = paths::testdata().join("extra-fonts/fonts").join(name);
-        let bytes = std::fs::read(&path).unwrap();
+        let bytes = sofel_container::unwrap(&std::fs::read(&path).unwrap(), 0x7fff_ffff).unwrap();
         let data = FaceData::new(&bytes).unwrap();
         let opened = data.open(0).unwrap();
         let face = opened.as_face();
@@ -323,7 +326,7 @@ fn adr0100_i2_real_sfnt_fixed_strike_images_match_freetype() -> Result<(), &'sta
             continue;
         }
         let path = paths::testdata().join("extra-fonts/fonts").join(name);
-        let bytes = std::fs::read(&path).unwrap();
+        let bytes = sofel_container::unwrap(&std::fs::read(&path).unwrap(), 0x7fff_ffff).unwrap();
         let data = FaceData::new(&bytes).unwrap();
         let opened = data.open(0).unwrap();
         let face = opened.as_face();
@@ -435,7 +438,7 @@ fn adr0100_i2_real_sfnt_fixed_strike_images_match_freetype() -> Result<(), &'sta
 #[test]
 fn adr0100_i1_i2_type42_has_no_public_fixed_strikes() {
     let path = paths::testdata().join("extra-fonts/fonts/color-sbix.ttf");
-    let bytes = std::fs::read(&path).unwrap();
+    let bytes = sofel_container::unwrap(&std::fs::read(&path).unwrap(), 0x7fff_ffff).unwrap();
     let data = FaceData::new(&bytes).unwrap();
     let opened = data.open(0).unwrap();
     let sofel_font::Face::Sfnt(font) = opened.as_face() else {
@@ -648,7 +651,7 @@ fn adr0100_i1_i2_common_face_outlines_match_freetype() {
     let mut drawn = BTreeMap::<&str, usize>::new();
     let mut scratch = Scratch::default();
     for (name, path) in &inputs {
-        let bytes = std::fs::read(path).unwrap();
+        let bytes = sofel_container::unwrap(&std::fs::read(path).unwrap(), 0x7fff_ffff).unwrap();
         let data = FaceData::new(&bytes).unwrap();
         let dump = if name.ends_with(".woff2") {
             std::env::var_os("SOFEL_FT_BROTLI_DUMP")

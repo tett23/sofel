@@ -23,6 +23,7 @@ mod variation;
 mod vector;
 
 pub use face::*;
+pub use subset::{SofelBytes, sofel_bytes_destroy, sofel_container_unwrap};
 pub use variation::*;
 
 use core::ffi::{c_char, c_void};

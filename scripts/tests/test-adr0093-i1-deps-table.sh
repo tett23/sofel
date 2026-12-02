@@ -27,6 +27,11 @@ sofel-woff sofel-read
 sofel-woff sofel-write
 sofel-woff sofel-inflate
 sofel-woff sofel-brotli
+# ADR 0107: unwrapping outer containers
+sofel-container sofel-inflate
+sofel-container sofel-lzw
+sofel-container sofel-bzip2
+sofel-container sofel-woff
 # ADR 0003: crates that handle fonts
 sofel-font sofel-read
 sofel-font sofel-type1
@@ -63,6 +68,8 @@ sofel-glyph-render sofel-svg
 sofel-glyph-render sofel-type1
 sofel-glyph-render sofel-geom
 sofel-glyph-render sofel-png
+# ADR 0107: fixed-strike images (root ADR 0100)
+sofel-glyph-render sofel-bitmap
 # ADR 0003, ADR 0008: the tools and the conformance tests may depend on
 # every crate
 sofel-cli *
@@ -83,6 +90,8 @@ sofel-capi sofel-shape
 sofel-capi sofel-subset
 sofel-capi sofel-write
 sofel-capi sofel-glyph-render
+# ADR 0107: the C unwrapping function
+sofel-capi sofel-container
 sofel-conformance *
 EOF
 

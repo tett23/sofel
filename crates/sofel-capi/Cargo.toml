@@ -21,6 +21,7 @@ sofel-outline = { path = "../sofel-outline" }
 sofel-raster = { path = "../sofel-raster" }
 sofel-bitmap = { path = "../sofel-bitmap" }
 sofel-color = { path = "../sofel-color" }
+sofel-container = { path = "../sofel-container" }
 sofel-unicode = { path = "../sofel-unicode" }
 sofel-shape = { path = "../sofel-shape" }
 sofel-subset = { path = "../sofel-subset" }

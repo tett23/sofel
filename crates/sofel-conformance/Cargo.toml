@@ -27,6 +27,7 @@ sofel-color = { path = "../sofel-color" }
 sofel-unicode = { path = "../sofel-unicode" }
 sofel-shape = { path = "../sofel-shape" }
 sofel-woff = { path = "../sofel-woff" }
+sofel-container = { path = "../sofel-container" }
 
 [lints]
 workspace = true

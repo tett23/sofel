@@ -280,7 +280,7 @@ fn adr0100_a1_real_legacy_c_and_cli_entries() {
             );
             return;
         }
-        let bytes = std::fs::read(&path).unwrap();
+        let bytes = sofel_container::unwrap(&std::fs::read(&path).unwrap(), 0x7fff_ffff).unwrap();
         let data = FaceData::new(&bytes).unwrap();
         let mut count = 0;
         // SAFETY: source bytes and count output are live.
@@ -687,7 +687,7 @@ fn adr0100_i6_a1_real_all_glyphs_match_c_and_cli_results() {
             );
             return;
         }
-        let bytes = std::fs::read(&path).unwrap();
+        let bytes = sofel_container::unwrap(&std::fs::read(&path).unwrap(), 0x7fff_ffff).unwrap();
         let data = FaceData::new(&bytes).unwrap();
         for index in 0..data.face_count().unwrap() {
             let opened = data.open(index).unwrap();
@@ -825,7 +825,7 @@ fn adr0100_i1_i6_a1_real_type42_exposes_no_strike_but_cli_keeps_bitmap() {
         assert!(std::env::var_os("SOFEL_REQUIRE_TESTDATA").is_none());
         return;
     }
-    let bytes = std::fs::read(&source).unwrap();
+    let bytes = sofel_container::unwrap(&std::fs::read(&source).unwrap(), 0x7fff_ffff).unwrap();
     let source_data = FaceData::new(&bytes).unwrap();
     let source_opened = source_data.open(0).unwrap();
     let sofel_font::Face::Sfnt(font) = source_opened.as_face() else {
@@ -1114,7 +1114,10 @@ fn adr0100_i1_i6_c_outline_matches_rust_for_every_glyph() {
             );
             continue;
         }
-        inputs.push((name, std::fs::read(path).unwrap()));
+        inputs.push((
+            name,
+            sofel_container::unwrap(&std::fs::read(path).unwrap(), 0x7fff_ffff).unwrap(),
+        ));
     }
     let (mut drawn, mut failed) = (0, 0);
     for (name, bytes) in &inputs {

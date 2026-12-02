@@ -56,7 +56,11 @@ enum Source {
     Type42(Box<Type42Source>),
 }
 
-/// Owned bytes after container decompression, with owned PostScript source where needed.
+/// Owned unwrapped font bytes, with owned PostScript source where needed.
+///
+/// The bytes must already be unwrapped: a gzip, LZW, bzip2, WOFF or WOFF2
+/// container is not recognized here (root ADR 0107); use
+/// `sofel_container::unwrap` first.
 #[derive(Clone, Debug)]
 pub struct FaceData {
     bytes: Vec<u8>,
@@ -64,29 +68,12 @@ pub struct FaceData {
 }
 
 impl FaceData {
-    /// Copies an input font, expanding its outer compression and web-font container.
+    /// Copies an unwrapped input font and decodes its PostScript source.
     pub fn new(bytes: &[u8]) -> Result<Self, FaceError> {
         if bytes.len() > MAX_FONT_BYTES {
             return Err(FaceError::Overflow);
         }
-        let mut bytes = bytes.to_vec();
-        bytes = if bytes.starts_with(&[31, 139]) {
-            sofel_inflate::gzip(&bytes, MAX_FONT_BYTES).map_err(|_| FaceError::Invalid)?
-        } else if bytes.starts_with(&[31, 157]) {
-            sofel_lzw::decode(&bytes, MAX_FONT_BYTES).map_err(|_| FaceError::Invalid)?
-        } else if bytes.starts_with(b"BZh") {
-            sofel_bzip2::decode(&bytes, MAX_FONT_BYTES).map_err(|_| FaceError::Invalid)?
-        } else {
-            bytes
-        };
-        bytes =
-            match bytes.get(..4) {
-                Some(b"wOFF") => sofel_woff::decode_woff(&bytes, MAX_FONT_BYTES)
-                    .map_err(|_| FaceError::Invalid)?,
-                Some(b"wOF2") => sofel_woff::decode_woff2(&bytes, MAX_FONT_BYTES)
-                    .map_err(|_| FaceError::Invalid)?,
-                _ => bytes,
-            };
+        let bytes = bytes.to_vec();
         let source = if bytes.starts_with(b"%!PS-TrueTypeFont") {
             Source::Type42(Box::new(
                 Type42Source::parse(&bytes, MAX_FONT_BYTES).map_err(|_| FaceError::Invalid)?,

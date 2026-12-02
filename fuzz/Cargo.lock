@@ -94,12 +94,30 @@ name = "sofel-bitmapfont"
 version = "0.0.0"
 
 [[package]]
+name = "sofel-brotli"
+version = "0.0.0"
+
+[[package]]
+name = "sofel-bzip2"
+version = "0.0.0"
+
+[[package]]
 name = "sofel-color"
 version = "0.0.0"
 dependencies = [
  "sofel-bitmap",
  "sofel-outline",
  "sofel-svg",
+]
+
+[[package]]
+name = "sofel-container"
+version = "0.0.0"
+dependencies = [
+ "sofel-bzip2",
+ "sofel-inflate",
+ "sofel-lzw",
+ "sofel-woff",
 ]
 
 [[package]]
@@ -119,6 +137,10 @@ version = "0.0.0"
 
 [[package]]
 name = "sofel-inflate"
+version = "0.0.0"
+
+[[package]]
+name = "sofel-lzw"
 version = "0.0.0"
 
 [[package]]
@@ -158,6 +180,7 @@ dependencies = [
  "libfuzzer-sys",
  "sofel-bitmapfont",
  "sofel-color",
+ "sofel-container",
  "sofel-font",
  "sofel-geom",
  "sofel-outline",
@@ -203,6 +226,16 @@ version = "0.0.0"
 [[package]]
 name = "sofel-unicode"
 version = "0.0.0"
+
+[[package]]
+name = "sofel-woff"
+version = "0.0.0"
+dependencies = [
+ "sofel-brotli",
+ "sofel-inflate",
+ "sofel-read",
+ "sofel-write",
+]
 
 [[package]]
 name = "sofel-write"

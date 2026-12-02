@@ -4211,7 +4211,24 @@ typedef struct sofel_face sofel_face_t;
 #define SOFEL_METRICS_PFM 1
 /* UINT32_MAX selects no fixed strike. All returned metrics are signed 26.6 pixels. */
 
-/* Copies data and opens a numbered face. The caller may free data immediately.
+/*
+ * Unwraps one outer compression (gzip, UNIX compress LZW or bzip2) and
+ * then a WOFF or WOFF2 container, in that order, into newly allocated
+ * bytes (root ADR 0107). Input with neither is copied. Each stage may
+ * produce at most limit bytes. Free out with sofel_bytes_destroy.
+ * SOFEL_ERROR_INVALID_FONT for a broken container or output over limit;
+ * out is left untouched on error. data may be NULL when len is 0.
+ *
+ * Rust: sofel_container::unwrap
+ * HarfBuzz: none
+ * FreeType: FT_Stream_OpenGzip, FT_Stream_OpenLZW, FT_Stream_OpenBzip2
+ */
+int32_t sofel_container_unwrap(const uint8_t *data, size_t len, size_t limit,
+                               sofel_bytes_t *out);
+
+/* Copies unwrapped data and opens a numbered face. The caller may free
+ * data immediately. Wrapped input (gzip, LZW, bzip2, WOFF, WOFF2) fails
+ * with SOFEL_ERROR_INVALID_FONT: unwrap it with sofel_container_unwrap.
  * Rust: sofel_font::FaceData::new, sofel_font::FaceData::open, sofel_font::OpenedFace::as_face
  */
 sofel_face_t *sofel_face_create(const uint8_t *data, size_t len,
@@ -4222,7 +4239,7 @@ sofel_face_t *sofel_face_create(const uint8_t *data, size_t len,
  */
 void sofel_face_destroy(sofel_face_t *face);
 
-/* Counts logical faces in a source, including collections and FON resources.
+/* Counts logical faces in unwrapped data, including collections and FON resources.
  * Rust: sofel_font::FaceData::face_count
  */
 int32_t sofel_face_count(const uint8_t *data, size_t len, uint32_t *count);
