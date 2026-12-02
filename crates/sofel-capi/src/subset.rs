@@ -143,6 +143,29 @@ pub unsafe extern "C" fn sofel_bytes_destroy(bytes: *mut SofelBytes) {
     };
 }
 
+/// `sofel_container_unwrap` (root ADR 0107).
+///
+/// # Safety
+///
+/// `data` is NULL with `len` 0 or readable for `len` bytes; `out` is NULL
+/// or writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sofel_container_unwrap(
+    data: *const u8,
+    len: usize,
+    limit: usize,
+    out: *mut SofelBytes,
+) -> i32 {
+    // SAFETY: the caller's conditions.
+    let (data, out) = unsafe { (in_array(data, len), w(out)) };
+    status((|| {
+        let (data, out) = (some(data)?, some(out)?);
+        let bytes = sofel_container::unwrap(data, limit).map_err(|_| crate::ERROR_INVALID_FONT)?;
+        give(bytes, out);
+        Ok(())
+    })())
+}
+
 // --------------------------------------------------------------- input
 
 /// `sofel_subset_input_create`.

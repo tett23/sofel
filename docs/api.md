@@ -17,6 +17,7 @@ cargo doc --no-deps -p sofel-geom -p sofel-unicode -p sofel-read -p sofel-font -
 | `sofel-geom` | 固定小数点の演算（`FT_MulFix` などと同じ結果）と、輪郭を受け渡す `Pen`、HarfBuzzの丸めを写す浮動小数点の補助（`float`）、カラーグリフの塗りを受け渡す `Painter`（[ADR 0023](adr/0023-color-glyphs.md)） | なし |
 | `sofel-unicode` | Unicode 18.0.0の文字の性質。HarfBuzzの既定のUnicodeの関数と同じ値を返す | なし |
 | `sofel-read` | sfntの表の読み取りと検証。コピーも確保もしない | なし |
+| `sofel-container` | 外側の包み（gzip、LZW、bzip2 と、WOFF、WOFF2）を、出力の上限つきで展開する（[root ADR 0107](adr/0107-container-unwrapping-outside-sofel-font.md)） | `sofel-inflate`、`sofel-lzw`、`sofel-bzip2`、`sofel-woff` |
 | `sofel-font` | フォントを一度だけ読み、グリフの数、文字からグリフへの対応、送り幅を返す | `sofel-read`、`sofel-geom` |
 | `sofel-outline` | glyfとGLYFの輪郭を、ヒンティングなしでFreeTypeと同じ座標で `Pen` に渡す。HarfBuzzと同じグリフの箱（glyf、CFF2、CFF）を求める | `sofel-font`、`sofel-geom` |
 | `sofel-shape` | HarfBuzz 15.1.0のOTシェーパーと同じシェーピング（バッファ、計画、`GSUB` と `GPOS`）と、機能の文字列、直列化、タグ | `sofel-font`、`sofel-unicode`、`sofel-geom` |
@@ -124,6 +125,30 @@ let (extents, from_base) = font.layout_font_extents(Direction::Horizontal, Tag::
 - CFFのcharsetの索引（[ADR 0025](adr/0025-cff-charset-index.md)）：`cid`、`charset_name`、`ft_glyph_name` などは、索引が無いとcharsetの範囲を毎回前から読む。全グリフのように繰り返し引くときは、索引を一度作って `_with` の版に渡す。`let cs = cff.charset()?; let mut starts = vec![0u32; cs.num_ranges()]; let index = cs.index_into(&mut starts).ok()?;` のあと `cff.cid_with(&index, gid)`、`charset_name_with`、`ft_glyph_name_with`、`build_name_index_with`、`glyph_from_name_with` を使う。結果は索引の無い版と同じ。作る費用は範囲の数の配列を1回読むことで、配列は呼び出し側が持つ（`sofel-font` は確保しない）。1回だけ引くなら索引は要らない。C ABIでは `sofel_font_t` が内部に持つので、何もしなくてよい。
 - グリフ名はHarfBuzzと同じく、postに無ければCFFのcharsetから引く（CIDキーのフォントには無い。[ADR 0021](adr/0021-cff-outlines.md)）。名前から引く索引は呼び出し側が持つ。`let mut buf = vec![0u32; font.glyph_names_len()]; let names = font.glyph_names(&mut buf)?;` で作り、`names.glyph_from_name(b"A")` で引く。CFFの名前が同じグリフが複数あれば、グリフIDの小さいものを返す。`glyph_name` は呼び出しごとに `HbCff1` を作るので、繰り返し引くときは作っておいた値を `glyph_name_with(g, cff)` に渡す。名前の文字列は呼び出し側の配列に書く（`name_utf8` など）か、フォントのデータを借りて返す（`glyph_name`、`sfnt_name`）。
 - 下の層が要るときは `sofel_font::read`（`sofel-read` の再公開）と `Font::sfnt()`、`Font::head()` を使う。
+
+## 旧形式を含むフェイスを開く（共通フェイス）
+
+`Font::new` は sfnt だけを開き、ほかの形式には形式ごとの型と入口がある。sfnt と、素の CFF と CEF、Type1、CID、Type42、PFR、BDF、PCF、FNT、FON を同じ操作で扱うときは、共通フェイスを使う（[root ADR 0100](adr/0100-common-face-api.md)）。`FaceData::new` は展開済みの入力を複製して持つ。gzip、LZW、bzip2、WOFF、WOFF2 で包まれた入力は、先に `sofel-container` の `unwrap` で展開する。`unwrap` は外側の圧縮を1段と、その中か単独の WOFF、WOFF2 を1段展開し、包みの無い入力は写しを返す。出力の上限は呼び出し側が渡す（[root ADR 0107](adr/0107-container-unwrapping-outside-sofel-font.md)）。`FaceData::face_count` はフェイスの件数を返し、`FaceData::open` は番号で `OpenedFace` を開く。範囲外の番号は失敗する。
+
+```rust
+use sofel_font::FaceData;
+use sofel_font::read::GlyphId;
+
+let bytes = sofel_container::unwrap(&file, 0x7fff_ffff)?; // 包みが無ければ写し
+let data = FaceData::new(&bytes)?;
+let opened = data.open(0)?;
+let face = opened.as_face();
+let glyph = face.nominal_glyph('A' as u32).unwrap_or(GlyphId(0));
+let advance = face.h_advance(glyph, 16, None)?; // 26.6 ピクセル
+let (kx, ky) = face.kerning(glyph, glyph, 16, None)?;
+```
+
+- 共通フェイスの送り幅、カーニング、輪郭、シェーピングの位置は、すべて符号付きの 26.6 ピクセルである。サイズは 1 以上の `ppem` で指定する。形式別の API（`Font`、`Type1Face` など）の単位は変わらない。
+- 固定ストライクは `strike_count` と `strike` で列挙し、横と縦の 26.6 ppem を返す。ストライク番号を渡すと、丸めた ppem が要求と一致するときだけそのストライクを使い、一致しなければ失敗する。ビットマップだけのフェイスで `None` を渡すと、一致する最初のストライクを選ぶ。画像は拡大縮小しない。Type42 は FreeType と同じく、埋め込み sfnt のストライクを公開しない。
+- `kerning` は形式ごとのペア情報を `FT_KERNING_UNFITTED` と同じ値で返す。sfnt では旧 `kern` 表だけを引き、GPOS は使わない。登録の無いペアは `(0, 0)`、範囲外のグリフは失敗する。
+- 輪郭は `sofel_glyph_render::draw_face_outline`、画像は `sofel_glyph_render::render_face`、文字列は `sofel_shape::shape_face` で扱う。輪郭は `FT_LOAD_NO_HINTING | FT_LOAD_NO_BITMAP` で読んだものと同じである。ビットマップだけのフェイスでは、ppem に合うストライクがあれば `OutlineError::NoGlyphData` で、無ければ `FaceError::InvalidStrike` で失敗する。`shape_face` は、レイアウト表の無い形式で、文字対応、送り幅、`kern` 機能が有効なときの横のペアカーニングを使う。
+- Type1 の AFM と PFM は、`OpenedFace::attach_afm` と `attach_pfm` で付加する。付加メトリクスは置き換わり、Type1 以外では `FaceError::Unsupported` で失敗する。
+- `OpenedFace` は `FaceData` を借りる。C の `sofel_face_t` は入力を複製して持つので、作った後に入力を解放してよい。C でも包まれた入力は `sofel_container_unwrap(data, len, limit, &out)` で展開し、`out.data` と `out.len` を `sofel_face_create` に渡し、`sofel_bytes_destroy(&out)` で解放する。
 
 ## 輪郭を取り出す（`sofel-outline`）
 
@@ -610,6 +635,16 @@ sofel_font_destroy(font);
 | `sofel_font_glyph_name`、`sofel_font_ft_glyph_name`、`sofel_glyph_names_*` | `Font::glyph_name`、`GlyphNames` | `hb_font_get_glyph_name`、`FT_Get_Glyph_Name`、`FT_Get_Name_Index` |
 | `sofel_font_ft_face_metrics`、`sofel_font_ft_v_advance` | `Instance::ft_face_metrics`、`Instance::ft_v_advance` | `FT_Face`、`FT_Get_Advance` |
 | `sofel_font_ft_glyph_metrics`、`sofel_font_ft_charmaps` | `Outlines::ft_glyph_metrics`、`Font::ft_charmaps` | `face->glyph->metrics`、`face->charmaps` |
+| `sofel_container_unwrap` | `sofel_container::unwrap` | `FT_Stream_OpenGzip`、`FT_Stream_OpenLZW`、`FT_Stream_OpenBzip2` |
+| `sofel_face_create` | `FaceData::new`、`FaceData::open`、`OpenedFace::as_face` | `FT_New_Memory_Face` |
+| `sofel_face_count` | `FaceData::face_count` | `FT_Face.num_faces` |
+| `sofel_face_destroy` | なし（値を捨てる） | `FT_Done_Face` |
+| `sofel_face_num_glyphs`、`sofel_face_nominal_glyph` | `Face::glyph_count`、`Face::nominal_glyph` | `FT_Face.num_glyphs`、`FT_Get_Char_Index` |
+| `sofel_face_strike_count`、`sofel_face_strike` | `Face::strike_count`、`Face::strike` | `FT_Face.num_fixed_sizes`、`FT_Face.available_sizes` |
+| `sofel_face_h_advance`、`sofel_face_kerning` | `Face::h_advance`、`Face::kerning` | `FT_Get_Advance`、`FT_Get_Kerning`（`FT_KERNING_UNFITTED`） |
+| `sofel_face_with_metrics` | `OpenedFace::attach_afm`、`OpenedFace::attach_pfm` | `FT_Attach_Stream` |
+| `sofel_face_outline_draw`、`sofel_face_render_glyph` | `sofel_glyph_render::draw_face_outline`、`sofel_glyph_render::render_face` | `FT_Load_Glyph` + `FT_Outline_Decompose`、`FT_Render_Glyph` |
+| `sofel_face_shape` | `sofel_shape::shape_face` | `hb_shape` |
 | `sofel_outline_draw`、`sofel_outline_load`、`sofel_outline_decompose` | `draw`、`load`、`Scratch::decompose` | `FT_Load_Glyph` + `FT_Outline_Decompose` |
 | `sofel_rasterizer_*`、`sofel_pixel_box` | `Rasterizer`、`pixel_box` | `FT_Outline_Render` |
 | `sofel_render_glyph` | `sofel_glyph_render::render` | `FT_Render_Glyph` |
@@ -684,7 +719,7 @@ sofelのC ABIは、`hb_*` と `FT_*` と互換のABIではない（[ADR 0015](ad
 | HarfBuzzとFreeType | sofel |
 |---|---|
 | blob、face、font（HarfBuzz）や Library、Face（FreeType）を作り、参照カウントで共有する | `sofel_font_create` の1つを作り、`sofel_font_destroy` で壊す。参照カウントは無い。フォントは不変で、スレッドの間で共有できる |
-| blob の mode でバイト列を複製できる | 複製しない。フォントと位置を壊すまで、バイト列を生かしておき、変えない |
+| blob の mode でバイト列を複製できる | `sofel_font_t` は複製しない。フォントと位置を壊すまで、バイト列を生かしておき、変えない。共通フェイスの `sofel_face_t` は複製するので、作った後に解放してよい |
 | `hb_font_set_variations`、`FT_Set_Var_Design_Coordinates`、`hb_font_set_scale`、`FT_Set_Char_Size` でフォントの状態を変える | 位置（`sofel_location_t`）と大きさ（`sofel_scale_t`、ppem、倍率）を値として作り、呼び出しのたびに渡す。NULL なら既定の位置とフォントの単位 |
 | FreeType の顔はスレッドごとに排他が要る | 作業領域（`sofel_outline_scratch_t`、`sofel_rasterizer_t`、`sofel_buffer_t` など）をスレッドごとに持ち、フォントは排他なしで共有する |
 | HarfBuzz は失敗しても空のオブジェクトを返す。FreeType は `FT_Error` を返す | `int32_t` の誤りの番号（`SOFEL_OK` は0、誤りは負）を返す。構築子は NULL を返し、番号を `*error` に書く。戻り値を必ず確かめる |

@@ -9,6 +9,11 @@
 //! [`GLYPH_CAP`] glyphs, every nth glyph is compared so that about that
 //! many remain.
 //!
+//! The `CFF ` table of every CFF 1 face is also saved as a bare CFF file
+//! and compared through `load_bare_cff_hinted` at fewer sizes, once
+//! with the defaults and once with the `cff` module's stem darkening
+//! (root ADR 0086).
+//!
 //! `SOFEL_CFF_HINT_FONTS` (paths under the test data, separated by `:`)
 //! and `SOFEL_CFF_HINT_PPEMS` (`FIRST-LAST`) narrow the run while
 //! debugging; `SOFEL_CFF_HINT_GLYPH_CAP` changes the cap (0 compares every
@@ -850,6 +855,269 @@ fn adr0064_i1_cff2_empty_coordinates_match_freetype() {
     assert!(
         stats.failures.is_empty(),
         "{} slot differences",
+        stats.failures.len()
+    );
+}
+
+/// The CFF (version 1) faces of the corpus that ADR 0064 I1 compares,
+/// as bare CFF files: the `CFF ` table of each sfnt face. CID-keyed and
+/// name-keyed fonts are both present.
+fn bare_cff_cases() -> Vec<Case> {
+    cases()
+        .into_iter()
+        .filter(|case| case.variations.is_none())
+        .filter(|case| {
+            let data = std::fs::read(paths::testdata().join(&case.path)).unwrap();
+            Font::new(&data, case.face)
+                .ok()
+                .and_then(|font| font.table(Tag::new(b"CFF ")).map(<[u8]>::len))
+                .is_some()
+        })
+        .collect()
+}
+
+/// Writes the `CFF ` table of `case` to a file under `dir` and returns
+/// its path.
+fn write_bare_cff(case: &Case, dir: &Path) -> Option<PathBuf> {
+    let data = std::fs::read(paths::testdata().join(&case.path)).unwrap();
+    let font = Font::new(&data, case.face).ok()?;
+    let table = font.table(Tag::new(b"CFF "))?;
+    let mut hasher = DefaultHasher::new();
+    case.id().hash(&mut hasher);
+    let path = dir.join(format!("{:016x}.cff", hasher.finish()));
+    std::fs::write(&path, table).unwrap();
+    Some(path)
+}
+
+/// Runs `ft-dump --native-hint` over a bare CFF file and compares each
+/// glyph with [`sofel_outline::load_bare_cff_hinted`].
+fn compare_bare_case(
+    case: &Case,
+    file: &Path,
+    sizes: &[u16],
+    stats: &mut Stats,
+    properties: &HintProperties,
+) {
+    let data = std::fs::read(file).unwrap();
+    let id = format!("bare:{}", case.id());
+    let Ok(face) = sofel_font::BareCffFace::new(&data, 0) else {
+        // sofel rejects the face: FreeType must not load any glyph of it.
+        let output = Command::new(paths::ft_dump())
+            .args(["--native-hint", "9", "9", "normal"])
+            .arg(file)
+            .stderr(Stdio::null())
+            .output()
+            .unwrap();
+        if String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .any(|line| line.starts_with("glyph "))
+        {
+            stats.failures.push(Failure {
+                id: id.clone(),
+                bitmap_rows_only: false,
+                detail: "sofel does not open a face that FreeType loads".into(),
+            });
+        }
+        stats.unopened.push(id);
+        return;
+    };
+    let mut scratch = Scratch::default();
+    let mut raster = Rasterizer::new();
+    let (first, last) = (*sizes.iter().min().unwrap(), *sizes.iter().max().unwrap());
+    let wanted: BTreeSet<u16> = sizes.iter().copied().collect();
+    let defaults = HintProperties::default();
+    for target in TARGETS {
+        let mut command = Command::new(paths::ft_dump());
+        command.args([
+            "--native-hint",
+            &first.to_string(),
+            &last.to_string(),
+            target.0,
+        ]);
+        if properties.cff.no_stem_darkening != defaults.cff.no_stem_darkening {
+            command.arg("--hint-property=cff:no-stem-darkening=0");
+        }
+        if properties.cff.darkening_parameters != defaults.cff.darkening_parameters {
+            let csv = properties
+                .cff
+                .darkening_parameters
+                .map(|value| value.to_string())
+                .join(",");
+            command.arg(format!("--hint-property=cff:darkening-parameters={csv}"));
+        }
+        let cap = glyph_cap();
+        if cap > 0 && face.num_glyphs() > cap {
+            command.arg(format!("--glyph-step={}", face.num_glyphs().div_ceil(cap)));
+        }
+        let mut child = command
+            .arg(file)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let reader = BufReader::new(child.stdout.take().unwrap());
+        let mut any = false;
+        let mut size = 0u16;
+        let mut glyph: Option<u32> = None;
+        let mut lines: Vec<String> = Vec::new();
+        let mut flush = |size: u16, glyph: Option<u32>, expected: &mut Vec<String>| {
+            if let Some(gid) = glyph
+                && wanted.contains(&size)
+            {
+                stats.compared += 1;
+                let mut actual = Vec::new();
+                match sofel_outline::load_bare_cff_hinted(
+                    &face,
+                    GlyphId(gid),
+                    size,
+                    properties,
+                    &mut scratch,
+                ) {
+                    Err(e) => actual.push(format!("error {e:?}")),
+                    Ok((info, advance)) => {
+                        actual.push(format!("advance {advance} 0"));
+                        for (p, tag) in scratch.points().iter().zip(scratch.point_tags()) {
+                            actual.push(format!("point {} {} {tag}", p.x, p.y));
+                        }
+                        for end in scratch.contour_ends() {
+                            actual.push(format!("end {end}"));
+                        }
+                        actual.extend(render(info, &scratch, size, target.1, &mut raster, None));
+                    }
+                }
+                let both_errors = expected.first().is_some_and(|l| l.starts_with("error"))
+                    && actual.first().is_some_and(|l| l.starts_with("error"));
+                if !both_errors {
+                    stats.loaded += 1;
+                    if expected.iter().any(|l| l.starts_with("bitmap")) {
+                        stats.rendered += 1;
+                    }
+                    if actual != *expected {
+                        let at = actual
+                            .iter()
+                            .zip(expected.iter())
+                            .position(|(a, b)| a != b)
+                            .unwrap_or(actual.len().min(expected.len()));
+                        stats.failures.push(Failure {
+                            id: format!("{id}:{}:{size}:{gid}", target.0),
+                            bitmap_rows_only: false,
+                            detail: format!(
+                                "line {at}: sofel {:?} freetype {:?}",
+                                actual.get(at),
+                                expected.get(at)
+                            ),
+                        });
+                    }
+                }
+            }
+            expected.clear();
+        };
+        for line in reader.lines() {
+            let line = line.unwrap();
+            if let Some(rest) = line.strip_prefix("size ") {
+                flush(size, glyph.take(), &mut lines);
+                size = rest.parse().unwrap();
+            } else if let Some(rest) = line.strip_prefix("glyph ") {
+                any = true;
+                flush(size, glyph.replace(rest.parse().unwrap()), &mut lines);
+            } else {
+                lines.push(line);
+            }
+        }
+        flush(size, glyph, &mut lines);
+        let status = child.wait().unwrap();
+        if !status.success() && !any {
+            stats.unopened.push(id);
+            return;
+        }
+        assert!(status.success(), "{id}: ft-dump --native-hint failed");
+    }
+}
+
+fn run_bare_corpus(properties: &HintProperties, sizes: &[u16]) -> Stats {
+    paths::require(&paths::ft_dump(), "ft-dump").unwrap();
+    let cases = bare_cff_cases();
+    assert!(!cases.is_empty());
+    let dir = std::env::temp_dir().join(format!(
+        "sofel-bare-cff-hint-{}-{}",
+        std::process::id(),
+        u8::from(properties.cff.no_stem_darkening)
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let queue = Mutex::new(cases.iter().collect::<Vec<_>>());
+    let total = Mutex::new(Stats::default());
+    let workers = std::thread::available_parallelism().map_or(4, |n| n.get());
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| {
+                loop {
+                    let Some(case) = queue.lock().unwrap().pop() else {
+                        break;
+                    };
+                    let Some(file) = write_bare_cff(case, &dir) else {
+                        continue;
+                    };
+                    let mut stats = Stats::default();
+                    compare_bare_case(case, &file, sizes, &mut stats, properties);
+                    let mut t = total.lock().unwrap();
+                    t.unopened.extend(stats.unopened);
+                    t.compared += stats.compared;
+                    t.loaded += stats.loaded;
+                    t.rendered += stats.rendered;
+                    t.failures.extend(stats.failures);
+                }
+            });
+        }
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut stats = total.into_inner().unwrap();
+    stats.failures.sort_by(|a, b| a.id.cmp(&b.id));
+    eprintln!(
+        "bare cff hint: {} faces, {} unopened, {} slots compared, {} loaded, {} rendered, {} mismatched",
+        cases.len(),
+        stats.unopened.len(),
+        stats.compared,
+        stats.loaded,
+        stats.rendered,
+        stats.failures.len()
+    );
+    for id in &stats.unopened {
+        eprintln!("unopened {id}");
+    }
+    for failure in stats.failures.iter().take(40) {
+        eprintln!("{} {}", failure.id, failure.detail);
+    }
+    stats
+}
+
+#[test]
+fn adr0064_i1_i2_bare_cff_hinted_slots_and_bitmaps_match_freetype() {
+    // The hinter is the sfnt CFF path, which the full size range covers;
+    // these sizes check what the bare face changes (units per em, scale,
+    // advance, CID mapping) at and around the high-precision boundary.
+    let sizes = if std::env::var_os("SOFEL_CFF_HINT_PPEMS").is_some() {
+        ppems()
+    } else {
+        vec![6, 9, 13, 16, 24, 36]
+    };
+    let stats = run_bare_corpus(&HintProperties::default(), &sizes);
+    assert!(stats.loaded > 0);
+    assert!(
+        stats.failures.is_empty(),
+        "{} mismatches",
+        stats.failures.len()
+    );
+}
+
+#[test]
+fn adr0086_i2_bare_cff_darkening_matches_freetype() {
+    let mut properties = HintProperties::default();
+    properties.cff.no_stem_darkening = false;
+    let stats = run_bare_corpus(&properties, &[9, 16]);
+    assert!(stats.loaded > 0);
+    assert!(
+        stats.failures.is_empty(),
+        "{} mismatches",
         stats.failures.len()
     );
 }

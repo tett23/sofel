@@ -26,21 +26,19 @@
 
 ### [ADR 0022](adr/0022-subsetting.md): サブセット化
 
-[ADR 0022](adr/0022-subsetting.md) は採択（未実装）である。可変フォントの読み取りは [ADR 0027](adr/0027-variable-fonts.md) で実装した。サブセット化では、名前レコードの上書きと VARC の部品参照の再採番まで実装した。軸の固定・範囲変更は [ADR 0061](adr/0061-subset-axis-instancing.md) に従って実装した。残る作業には、10段階目の CFF2 サブルーチンのヒント除去がある。表ごとの対応範囲は[仕様書](specifications.md)に記す。
+[ADR 0022](adr/0022-subsetting.md) は、[ADR 0026](adr/0026-harfbuzz-rounding.md) と [ADR 0102](adr/0102-cff2-pinned-harfbuzz-subroutine-semantics.md) に一部を改められたまま未実装である。可変フォントの読み取りは [ADR 0027](adr/0027-variable-fonts.md) で実装した。軸の固定・範囲変更は [ADR 0061](adr/0061-subset-axis-instancing.md) に従って実装した。表ごとの対応範囲は[仕様書](specifications.md)に記す。
+
+[ADR 0022](adr/0022-subsetting.md) は、すべての段階を終えた後に `Unsupported` を返す入力を「後回しにしたもの」に限る。今の実装には、10段階目の理由で `Unsupported` を返す箇所が残る。
+
+- **変化量ストアの不正な参照**：GDEF、COLR、BASE、MATH が、存在しない行を指す VariationIndex や、知らない形式の Device を持つときに `Unsupported` を返す（`crates/sofel-subset/src/plan.rs`、`crates/sofel-subset/src/layout/gdef.rs`、`crates/sofel-subset/src/tables/colr.rs`、`crates/sofel-subset/src/tables/base.rs`）。壊れた表として `Malformed` にするか、HarfBuzz と同じ出力を書くかを決める。
+- **VARC の条件と補助の参照**：単純な形に収まらない VARC の条件の列と、`varc_complex` の補助の参照を書けないときに `Unsupported` を返す（`crates/sofel-subset/src/tables/varc.rs`、`crates/sofel-subset/src/tables/varc_complex.rs`）。正しいフォントで起きるかを、`hb-dump --subset` との突き合わせで確かめる。
 
 ### [ADR 0064](adr/0064-freetype-hinting-and-render-modes.md): ヒンティングの残り
 
-[ADR 0064](adr/0064-freetype-hinting-and-render-modes.md) は採択（未実装）である。自動ヒンタは、参照ビルドと同じ HarfBuzz なしの構成で、glyf と CFF の輪郭のすべての書記体系を移植した。sfnt の CFF と CFF2、Type1 と CID のネイティブヒンタ（Adobe engine）も移植した。残る作業は次のとおりである。
-
-- **素の CFF のネイティブヒンティング**：素の CFF のフェイス（`load_bare_cff`）にはヒンティングつきのロードが無い。
+[ADR 0064](adr/0064-freetype-hinting-and-render-modes.md) は採択（未実装）である。自動ヒンタは、参照ビルドと同じ HarfBuzz なしの構成で、glyf と CFF の輪郭のすべての書記体系を移植した。sfnt の CFF と CFF2、素の CFF 1、Type1 と CID のネイティブヒンタ（Adobe engine）も移植した。残る作業は次のとおりである。
 
 - **モジュールの設定の残り**：自動ヒンタ、CFF/CFF2、Type1、CID は、Rust API と CLI で `no-stem-darkening` と `darkening-parameters` を受け取る。自動ヒンタは `increase-x-height`、`fallback-script`、HarfBuzz 構成での `default-script` も受け取る。Type1 と CID の設定付きロードは共通フェイスの C API にまだ接続していない（[ADR 0086](adr/0086-hinting-module-properties.md)）。
-- **`Outlines` 以外のフェイス**：Type1、CID、Type42、PFR、素の CFF のフェイスは自動ヒンティングできない。
-
-### [ADR 0065](adr/0065-legacy-faces-and-webfonts.md)、[ADR 0100](adr/0100-common-face-api.md): 旧形式を含む共通フェイス API
-
-[ADR 0065](adr/0065-legacy-faces-and-webfonts.md) は修正の ADR により採択（未実装）で、[ADR 0100](adr/0100-common-face-api.md) は採択（未実装）である。
-既存の `Font` と `sofel_font_t` は保ち、旧形式を含む形式別のフェイスを借用する `Face` と `sofel_face_t` で、グリフ数、Unicode 文字対応、送り幅、カーニング、固定ストライクの列挙と選択を共通にする。
+- **`Outlines` 以外のフェイス**：Type1、CID、Type42、PFR、素の CFF のフェイスは自動ヒンティングできない。自動ヒンタは Unicode の文字対応、ヒンティングなしの輪郭、送り幅を形式に依らずに引くので、[ADR 0100](adr/0100-common-face-api.md) の共通フェイスの後に実装する。
 
 ## HarfBuzz のサニタイザの移植
 

@@ -26,6 +26,11 @@ sofel-woff sofel-read
 sofel-woff sofel-write
 sofel-woff sofel-inflate
 sofel-woff sofel-brotli
+# ADR 0107: unwrapping outer containers outside sofel-font
+sofel-container sofel-inflate
+sofel-container sofel-lzw
+sofel-container sofel-bzip2
+sofel-container sofel-woff
 sofel-font sofel-read
 sofel-font sofel-type1
 sofel-font sofel-pfr
@@ -54,6 +59,8 @@ sofel-subset sofel-geom
 # The glyph rendering shared by the tools and the C ABI (ADR 0087,
 # ADR 0095)
 sofel-glyph-render sofel-font
+# ADR 0107 (root ADR 0100 :41): fixed-strike images
+sofel-glyph-render sofel-bitmap
 sofel-glyph-render sofel-outline
 sofel-glyph-render sofel-raster
 sofel-glyph-render sofel-color
@@ -80,6 +87,8 @@ sofel-capi sofel-shape
 sofel-capi sofel-subset
 sofel-capi sofel-write
 sofel-capi sofel-glyph-render
+# ADR 0107: the C unwrapping function
+sofel-capi sofel-container
 !dev sofel-capi sofel-cli
 
 # Crates that may use `unsafe` (ADR 0015): the C ABI turns C pointers
@@ -100,6 +109,7 @@ sofel-conformance *
 !no_std sofel-brotli
 !no_std sofel-bzip2
 !no_std sofel-color
+!no_std sofel-container
 !no_std sofel-font
 !no_std sofel-geom
 !no_std sofel-glyph-render

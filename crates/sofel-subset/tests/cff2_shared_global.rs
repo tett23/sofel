@@ -282,3 +282,119 @@ fn adr0102_i2_vsindex_desubroutinize() {
         }
     }
 }
+
+/// Font DICT 0 reaches local 0 only through global 0. Font DICT 1 has a
+/// different local 0 and calls its local 1 directly when `direct_fd1_call`.
+/// HarfBuzz's closure without the parser (`closure_subroutines`, used
+/// when hints are dropped or the plan is preprocessed) enters global 0
+/// once, from gid 1, so Font DICT 1 does not keep its local 0.
+fn first_visit_font(direct_fd1_call: bool) -> Vec<u8> {
+    let path = |x: i32, y: i32| {
+        charstring(&[
+            Cs::I(x),
+            Cs::I(y),
+            Cs::Op(21),
+            Cs::I(10),
+            Cs::I(0),
+            Cs::Op(5),
+        ])
+    };
+    let global = charstring(&[Cs::I(-107), Cs::Op(10)]);
+    let glyph_1 = charstring(&[Cs::I(-107), Cs::Op(29)]);
+    let glyph_2 = if direct_fd1_call {
+        charstring(&[Cs::I(-106), Cs::Op(10), Cs::I(-107), Cs::Op(29)])
+    } else {
+        charstring(&[Cs::I(-107), Cs::Op(29)])
+    };
+    let spec = Cff2Spec {
+        gsubrs: vec![global],
+        charstrings: vec![vec![], glyph_1, glyph_2],
+        fds: vec![
+            (vec![], vec![path(0, 0)]),
+            (vec![], vec![path(20, 10), path(30, 10)]),
+        ],
+        fd_select: vec![0, 0, 0, 1],
+        ..Cff2Spec::default()
+    };
+    otto_font(3, vec![(b"CFF2", cff2(&spec))])
+}
+
+fn subset_prepared(font: &Font<'_>, input: &Input) -> Result<Vec<u8>, SubsetError> {
+    let prepared = sofel_subset::Prepared::new(font);
+    sofel_subset::Plan::with_prepared(font, &prepared, input)?.execute(font)
+}
+
+#[test]
+fn adr0102_a1_export_first_visit_inputs() {
+    for (name, bytes) in [
+        ("cff2-first-visit-hb15.otf", first_visit_font(true)),
+        ("cff2-first-visit-invalid-hb15.otf", first_visit_font(false)),
+    ] {
+        fixture_input::export(name, &bytes).unwrap();
+    }
+}
+
+#[test]
+fn adr0102_i4_first_visit_closure_matches_harfbuzz() {
+    let bytes = first_visit_font(true);
+    let source = Font::new(&bytes, 0).unwrap();
+    // The source draws gid 2 from its local 1 and then its local 0.
+    assert_eq!(contour_starts(&source, 2), vec![(30, 10), (60, 20)]);
+    for (name, output, reference) in [
+        (
+            "no-hinting",
+            subset(&source, &glyphs(&[1, 2]).with_flags(Flags::NO_HINTING)),
+            include_bytes!("data/cff2-first-visit-no-hinting-hb15.otf").as_slice(),
+        ),
+        (
+            "preprocess",
+            subset_prepared(&source, &glyphs(&[1, 2])),
+            include_bytes!("data/cff2-first-visit-preprocess-hb15.otf").as_slice(),
+        ),
+    ] {
+        let output = output.unwrap();
+        // HarfBuzz's preprocessed face leaves out the empty cmap of this
+        // cmap-less source, so the preprocessed case compares CFF2 only.
+        let cff2_table = |bytes: &[u8]| {
+            Font::new(bytes, 0)
+                .unwrap()
+                .table(Tag::new(b"CFF2"))
+                .unwrap()
+                .to_vec()
+        };
+        if name == "preprocess" {
+            assert_eq!(cff2_table(&output), cff2_table(reference), "{name}");
+        } else {
+            assert_eq!(output, reference, "{name}");
+        }
+        let result = Font::new(&output, 0).unwrap();
+        // HarfBuzz keeps only Font DICT 1's local 1, so global 0 calls it.
+        assert_eq!(
+            contour_starts(&result, 2),
+            vec![(30, 10), (70, 20)],
+            "{name}"
+        );
+        assert!(cff2_errors(&result).is_empty(), "{name}");
+    }
+    // Keeping hints without preprocessing follows every Font DICT's calls.
+    let output = subset(&source, &glyphs(&[1, 2])).unwrap();
+    let result = Font::new(&output, 0).unwrap();
+    assert_eq!(contour_starts(&result, 2), contour_starts(&source, 2));
+}
+
+#[test]
+fn adr0102_i5_first_visit_invalid_reference_is_rejected() {
+    let bytes = first_visit_font(false);
+    let source = Font::new(&bytes, 0).unwrap();
+    let reference = include_bytes!("data/cff2-first-visit-invalid-no-hinting-hb15.otf");
+    assert!(!cff2_errors(&Font::new(reference, 0).unwrap()).is_empty());
+    let malformed = Err(SubsetError::Malformed {
+        tag: Tag::new(b"CFF2"),
+    });
+    assert_eq!(
+        subset(&source, &glyphs(&[1, 2]).with_flags(Flags::NO_HINTING)),
+        malformed
+    );
+    assert_eq!(subset_prepared(&source, &glyphs(&[1, 2])), malformed);
+    assert!(subset(&source, &glyphs(&[1, 2])).is_ok());
+}

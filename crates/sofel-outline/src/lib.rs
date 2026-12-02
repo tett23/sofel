@@ -458,6 +458,40 @@ pub fn load_bare_cff(
     cff::load_bare_cff(cff, glyph, scale, scratch)
 }
 
+/// Loads a glyph of a bare CFF 1 face with FreeType's CFF hinter (the
+/// Adobe engine) at a square pixel size, as `FT_Load_Glyph` with
+/// hinting on the face that `FT_New_Face` opens from the bare CFF data
+/// would (sofel ADR 0064). Returns the outline in 26.6 pixels and the
+/// horizontal advance rounded to whole pixels in 26.6.
+///
+/// The pixel size scales the Top DICT's units per em, as FreeType sets
+/// the face's `units_per_EM` from the FontMatrix. `properties.cff`
+/// holds the `cff` module's `no-stem-darkening` and
+/// `darkening-parameters` for this load (sofel ADR 0086); other fields
+/// are not used. The outline does not depend on the hinting target, as
+/// on the sfnt CFF path. Invalid properties return
+/// [`OutlineError::InvalidHintProperties`] before loading.
+pub fn load_bare_cff_hinted(
+    face: &sofel_font::BareCffFace<'_>,
+    glyph: GlyphId,
+    ppem: u16,
+    properties: &HintProperties,
+    scratch: &mut Scratch,
+) -> Result<(OutlineInfo, i32), OutlineError> {
+    properties
+        .validate()
+        .map_err(|_| OutlineError::InvalidHintProperties)?;
+    let (info, x_scale) =
+        cff::load_bare_cff_hinted(face.cff(), glyph, ppem, properties.cff, scratch)?;
+    let advance = face.h_advance(glyph).map_or(0, |width| {
+        sofel_font::read::cff::ft::to_i32(sofel_font::read::cff::ft::mul_fix(
+            i64::from(width),
+            x_scale,
+        ))
+    });
+    Ok((info, advance.wrapping_add(32) & !63))
+}
+
 /// How a font's outlines are read: chosen as FreeType chooses its driver.
 #[derive(Clone, Copy, Debug)]
 #[allow(clippy::large_enum_variant)]

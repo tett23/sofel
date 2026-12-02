@@ -211,6 +211,7 @@ fn keep_subrs(
     glyphs: &[(u32, u32)],
     output_count: u32,
     drop_hints: bool,
+    first_visit: bool,
 ) -> Option<KeptSubrs> {
     let fd_count = usize::try_from(fonts.fd_count()).ok()?;
     let mut global_used = BTreeSet::new();
@@ -378,6 +379,34 @@ fn keep_subrs(
             pending.extend(sites.values().map(|site| (fd, *site)));
         }
     }
+    // HarfBuzz recomputes the closure without the parser when it drops hints
+    // or uses a preprocessed plan (`closure_subroutines`). That walk enters
+    // each global subroutine once, from the first glyph that calls it, so
+    // the local calls of a shared global count only for that glyph's Font
+    // DICT. `visited` keeps every Font DICT that executes a subroutine, which
+    // the check of invalid local references below needs.
+    if first_visit {
+        global_used.clear();
+        for used in &mut local_used {
+            used.clear();
+        }
+        for (_, _, fd, sites, _, _) in &glyph_sites {
+            let mut stack: Vec<CallSite> = sites.iter().rev().copied().collect();
+            while let Some(site) = stack.pop() {
+                let (fresh, source) = if site.local {
+                    (
+                        local_used.get_mut(*fd)?.insert(site.old),
+                        Source::Local(site.old),
+                    )
+                } else {
+                    (global_used.insert(site.old), Source::Global(site.old))
+                };
+                if fresh && let Some(sites) = subr_sites.get(&(*fd, source)) {
+                    stack.extend(sites.values().rev().copied());
+                }
+            }
+        }
+    }
     let gmap: BTreeMap<_, _> = global_used.iter().copied().zip(0u32..).collect();
     let lmaps: Vec<BTreeMap<_, _>> = local_used
         .iter()
@@ -462,9 +491,18 @@ pub(crate) fn supports_subroutines(
     glyphs: &[(u32, u32)],
     output_count: u32,
     drop_hints: bool,
+    first_visit: bool,
 ) -> bool {
-    HbCff2::new(font)
-        .is_some_and(|hb| keep_subrs(&Fonts::new(hb), glyphs, output_count, drop_hints).is_some())
+    HbCff2::new(font).is_some_and(|hb| {
+        keep_subrs(
+            &Fonts::new(hb),
+            glyphs,
+            output_count,
+            drop_hints,
+            first_visit,
+        )
+        .is_some()
+    })
 }
 
 /// HarfBuzz's subset accelerator (`OT::cff2::accelerator_subset_t`):
@@ -648,12 +686,17 @@ fn create(plan: &Plan, acc: &Acc<'_>, font: &Font<'_>, tag: Tag) -> Result<Cff2P
     };
     let subrs = if called && keep_variations && !plan.flags.has(Flags::DESUBROUTINIZE) {
         Some(
-            keep_subrs(fonts, &plan.glyphs.new_to_old, num_glyphs, drop_hints).ok_or(
-                SubsetError::Unsupported {
-                    tag,
-                    reason: "CFF2 call operand cannot be renumbered",
-                },
-            )?,
+            keep_subrs(
+                fonts,
+                &plan.glyphs.new_to_old,
+                num_glyphs,
+                drop_hints,
+                drop_hints || plan.prepared.is_some(),
+            )
+            .ok_or(SubsetError::Unsupported {
+                tag,
+                reason: "CFF2 call operand cannot be renumbered",
+            })?,
         )
     } else {
         None

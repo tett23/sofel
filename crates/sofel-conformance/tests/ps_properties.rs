@@ -634,3 +634,55 @@ fn adr0086_i2_cid_real_corpus_darkening_matches_freetype_when_available() {
     }
     assert_eq!(compared, count.saturating_mul(5));
 }
+
+/// `sofel hint` on the `CFF ` table of a real OpenType font saved as a
+/// bare CFF file, with each engine and with the `cff` module's stem
+/// darkening, against `ft-dump --hint-slot` on the same file.
+#[test]
+fn adr0064_i1_cli_bare_cff_slots_match_freetype() {
+    let data = std::fs::read(paths::testdata().join("extra-fonts/fonts/stix-math.otf")).unwrap();
+    let font = sofel_font::Font::new(&data, 0).unwrap();
+    let table = font.table(sofel_font::read::Tag::new(b"CFF ")).unwrap();
+    let path =
+        std::env::temp_dir().join(format!("sofel-adr0064-bare-cff-{}.cff", std::process::id()));
+    std::fs::write(&path, table).unwrap();
+    for (engine, property) in [
+        ("native", None),
+        ("native", Some("cff:no-stem-darkening=0")),
+        ("none", None),
+    ] {
+        for glyph in ["0", "10", "500"] {
+            let mut args = vec![
+                "--engine", engine, "--ppem", "16", "--glyph", glyph, "--target", "light",
+            ];
+            if let Some(property) = property {
+                args.extend(["--hint-property", property]);
+            }
+            let args = args
+                .into_iter()
+                .map(std::ffi::OsString::from)
+                .chain(core::iter::once(path.as_os_str().to_owned()))
+                .collect::<Vec<_>>();
+            let (mut actual, mut error) = (Vec::new(), Vec::new());
+            assert_eq!(
+                sofel_cli::hint::run(&args, &mut actual, &mut error),
+                0,
+                "{}",
+                String::from_utf8_lossy(&error)
+            );
+            let mut reference = std::process::Command::new(paths::ft_dump());
+            reference.args(["--hint-slot", "16", glyph, engine, "light"]);
+            if let Some(property) = property {
+                reference.arg(format!("--hint-property={property}"));
+            }
+            let reference = reference.arg(&path).output().unwrap();
+            assert!(reference.status.success());
+            assert_eq!(
+                String::from_utf8_lossy(&actual),
+                String::from_utf8_lossy(&reference.stdout),
+                "{engine} {property:?} glyph {glyph}"
+            );
+        }
+    }
+    std::fs::remove_file(path).unwrap();
+}

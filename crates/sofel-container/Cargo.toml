@@ -1,0 +1,17 @@
+[package]
+name = "sofel-container"
+description = "Bounded unwrapping of outer font containers: gzip, LZW and bzip2, then WOFF and WOFF2 (ADR 0107)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+sofel-bzip2 = { path = "../sofel-bzip2" }
+sofel-inflate = { path = "../sofel-inflate" }
+sofel-lzw = { path = "../sofel-lzw" }
+sofel-woff = { path = "../sofel-woff" }
+
+[lints]
+workspace = true
