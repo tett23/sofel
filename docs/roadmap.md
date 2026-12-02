@@ -26,7 +26,12 @@
 
 ### [ADR 0022](adr/0022-subsetting.md): サブセット化
 
-[ADR 0022](adr/0022-subsetting.md) は採択（未実装）である。可変フォントの読み取りは [ADR 0027](adr/0027-variable-fonts.md) で実装した。サブセット化では、名前レコードの上書きと VARC の部品参照の再採番まで実装した。軸の固定・範囲変更は [ADR 0061](adr/0061-subset-axis-instancing.md) に従って実装した。残る作業には、10段階目の CFF2 サブルーチンのヒント除去がある。表ごとの対応範囲は[仕様書](specifications.md)に記す。
+[ADR 0022](adr/0022-subsetting.md) は、[ADR 0026](adr/0026-harfbuzz-rounding.md) と [ADR 0102](adr/0102-cff2-pinned-harfbuzz-subroutine-semantics.md) に一部を改められたまま未実装である。可変フォントの読み取りは [ADR 0027](adr/0027-variable-fonts.md) で実装した。軸の固定・範囲変更は [ADR 0061](adr/0061-subset-axis-instancing.md) に従って実装した。表ごとの対応範囲は[仕様書](specifications.md)に記す。
+
+[ADR 0022](adr/0022-subsetting.md) は、すべての段階を終えた後に `Unsupported` を返す入力を「後回しにしたもの」に限る。今の実装には、10段階目の理由で `Unsupported` を返す箇所が残る。
+
+- **変化量ストアの不正な参照**：GDEF、COLR、BASE、MATH が、存在しない行を指す VariationIndex や、知らない形式の Device を持つときに `Unsupported` を返す（`crates/sofel-subset/src/plan.rs`、`crates/sofel-subset/src/layout/gdef.rs`、`crates/sofel-subset/src/tables/colr.rs`、`crates/sofel-subset/src/tables/base.rs`）。壊れた表として `Malformed` にするか、HarfBuzz と同じ出力を書くかを決める。
+- **VARC の条件と補助の参照**：単純な形に収まらない VARC の条件の列と、`varc_complex` の補助の参照を書けないときに `Unsupported` を返す（`crates/sofel-subset/src/tables/varc.rs`、`crates/sofel-subset/src/tables/varc_complex.rs`）。正しいフォントで起きるかを、`hb-dump --subset` との突き合わせで確かめる。
 
 ### [ADR 0064](adr/0064-freetype-hinting-and-render-modes.md): ヒンティングの残り
 
