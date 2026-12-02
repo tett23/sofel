@@ -635,6 +635,7 @@ sofel_font_destroy(font);
 | `sofel_font_glyph_name`、`sofel_font_ft_glyph_name`、`sofel_glyph_names_*` | `Font::glyph_name`、`GlyphNames` | `hb_font_get_glyph_name`、`FT_Get_Glyph_Name`、`FT_Get_Name_Index` |
 | `sofel_font_ft_face_metrics`、`sofel_font_ft_v_advance` | `Instance::ft_face_metrics`、`Instance::ft_v_advance` | `FT_Face`、`FT_Get_Advance` |
 | `sofel_font_ft_glyph_metrics`、`sofel_font_ft_charmaps` | `Outlines::ft_glyph_metrics`、`Font::ft_charmaps` | `face->glyph->metrics`、`face->charmaps` |
+| `sofel_font_ft_charmap_glyph`、`sofel_font_ft_charmap_next` | `Font::ft_charmap_glyph`、`Font::ft_charmap_next` | `FT_Set_Charmap` の後の `FT_Get_Char_Index`、`FT_Get_Next_Char` |
 | `sofel_container_unwrap` | `sofel_container::unwrap` | `FT_Stream_OpenGzip`、`FT_Stream_OpenLZW`、`FT_Stream_OpenBzip2` |
 | `sofel_face_create` | `FaceData::new`、`FaceData::open`、`OpenedFace::as_face` | `FT_New_Memory_Face` |
 | `sofel_face_count` | `FaceData::face_count` | `FT_Face.num_faces` |
@@ -646,6 +647,7 @@ sofel_font_destroy(font);
 | `sofel_face_outline_draw`、`sofel_face_render_glyph` | `sofel_glyph_render::draw_face_outline`、`sofel_glyph_render::render_face` | `FT_Load_Glyph` + `FT_Outline_Decompose`、`FT_Render_Glyph` |
 | `sofel_face_shape` | `sofel_shape::shape_face` | `hb_shape` |
 | `sofel_outline_draw`、`sofel_outline_load`、`sofel_outline_decompose` | `draw`、`load`、`Scratch::decompose` | `FT_Load_Glyph` + `FT_Outline_Decompose` |
+| `sofel_outline_decompose_until` | `Scratch::decompose` | 途中で止める `FT_Outline_Decompose` |
 | `sofel_rasterizer_*`、`sofel_pixel_box` | `Rasterizer`、`pixel_box` | `FT_Outline_Render` |
 | `sofel_render_glyph` | `sofel_glyph_render::render` | `FT_Render_Glyph` |
 | `sofel_render_color_glyph`、`sofel_blend_layer` | `sofel_glyph_render::render_color`、`sofel_raster::blend_layer` | `FT_Render_Glyph`（`FT_LOAD_COLOR`）、`tt_face_colr_blend_layer` |
@@ -727,17 +729,62 @@ sofelのC ABIは、`hb_*` と `FT_*` と互換のABIではない（[ADR 0015](ad
 | `hb_shape` が計画を内部で作る | `sofel_shape_plan_create` で計画を作って持ち、`sofel_shape` に渡す。結果は `sofel_buffer_glyphs` で取り出す |
 | `hb_buffer_guess_segment_properties` はロケールから言語を決める | `sofel_segment_guess` はロケールを読まない。既定の言語を引数で渡す |
 | `hb_draw_funcs` の座標は float | ペンの5つの関数の座標は int32（フォントの単位か26.6） |
-| `hb_paint_funcs` のコールバックで塗りを受けとる | 塗りの命令の配列（`sofel_paint_commands_t`）を受けとり、`sofel_paint_commands_free` で解放する |
 | `hb_subset_input_set` で `hb_set_t` を取り出して操作する | `sofel_subset_input_set_add(input, SOFEL_SUBSET_SET_*, v)` のように、集合の種類を引数で渡す。結果はバイト列（`sofel_bytes_t`）で返る |
 | HarfBuzzの値とFreeTypeの値を、どちらかのライブラリから引く | HarfBuzzと同じ値は `sofel_*`、FreeTypeと同じ値は `sofel_*_ft_*` の関数で引く（[ADR 0015](adr/0015-c-abi.md)） |
 
-次のものには、sofelに当たる関数が無い。
+HarfBuzzとFreeTypeの公開のAPIのうち、次の6つには同じ形の関数が無い。sofelでの扱いは、[ADR 0104](adr/0104-upstream-api-features-without-counterpart.md) が決めている。
 
-- `FT_Set_Charmap`：`sofel_font_nominal_glyph` は、HarfBuzzが選ぶcmapのサブテーブルで文字を引く。
-- 途中で止める輪郭の分解：ペンの関数は値を返さないので、`sofel_outline_decompose` を途中で止められない。
-- `FT_Property_Set`：ライブラリやモジュールの状態として持つ設定は無い。ヒンタの設定は `sofel_hint_properties_t` に入れ、`sofel_outline_load_with_hint_properties` や `sofel_outline_load_auto_hinted_with_properties` に、ロードの呼び出しごとに渡す（[ADR 0086](adr/0086-hinting-module-properties.md)）。Type1 と CID のフェイスは C から開けないので、その設定も C からは渡せない。
-- `hb_font_funcs`：フォントの値を引く関数は差しかえられない。
-- `FT_Memory`：確保の関数は差しかえられない。Rustから使うときは、`#[global_allocator]` で差しかえられる。
+| HarfBuzzとFreeType | sofel |
+|---|---|
+| `FT_Set_Charmap` でcharmapを選び、`FT_Get_Char_Index`、`FT_Get_First_Char`、`FT_Get_Next_Char` で引く | `sofel_font_ft_charmaps` の一覧の番号を、呼び出しのたびに `sofel_font_ft_charmap_glyph` と `sofel_font_ft_charmap_next` に渡す。charmapはフォントの状態として選ばないので、選んだ番号は呼び出し側が持つ。FreeTypeが選べない形式14と15のcharmapの番号は `SOFEL_ERROR_INVALID_ARGUMENT` になる |
+| `FT_Outline_Decompose` のコールバックが0以外を返すと分解が止まる | `sofel_outline_decompose_until` に、`int32_t` を返す5つのペンの関数（`sofel_*_until_func_t`）を渡す。0以外を返した関数の後は呼ばれず、その値が `*pen_result` に書かれる。戻り値は `SOFEL_OK` のままで、sofelの誤りの番号と混ざらない |
+| `FT_Property_Set` でモジュールの設定を変える | 足さない。ライブラリやモジュールの状態として持つ設定は無い。ヒンタの設定は `sofel_hint_properties_t` に入れ、`sofel_outline_load_with_hint_properties` や `sofel_outline_load_auto_hinted_with_properties` に、ロードの呼び出しごとに渡す（[ADR 0086](adr/0086-hinting-module-properties.md)）。Type1 と CID のフェイスは C から開けないので、その設定も C からは渡せない |
+| `hb_paint_funcs` のコールバックで塗りを受けとる | 足さない。`sofel_paint_glyph` の命令の配列から、下の手順で同じ呼び出しを作る |
+| `hb_font_funcs` でフォントの値を引く関数を差しかえる | 足さない。フォントは渡したバイト列だけから値を引く不変の値で、同じ入力に同じ結果を返す。合成の太字と斜体のように、sofelが持つものはそれぞれの関数で渡す（[ADR 0063](adr/0063-font-functions-and-synthesis.md)） |
+| `FT_Memory` で確保の関数を差しかえる | 足さない。Rustから使うときは、`#[global_allocator]` で差しかえられる。確保しないことが要る処理には、呼び出し側が持つ作業領域を使う |
+
+FreeTypeの `FT_Get_First_Char` から始まる列は、2つの関数で作る。まず文字0を `sofel_font_ft_charmap_glyph` で引き、引けたら（0、そのグリフ）を列の最初に置く。続けて、`sofel_font_ft_charmap_next` を `code` = 0 から呼び、返った `next_code` を次の `code` にして、`SOFEL_ERROR_NOT_FOUND` まで繰り返す。
+
+```c
+uint32_t glyph, code = 0, next;
+if (sofel_font_ft_charmap_glyph(font, charmap, 0, &glyph) == SOFEL_OK)
+  visit(0, glyph);
+while (sofel_font_ft_charmap_next(font, charmap, code, &next, &glyph) == SOFEL_OK) {
+  visit(next, glyph);
+  code = next;
+}
+```
+
+### 塗りの命令の配列から `hb_paint_funcs` の呼び出しを作る
+
+`sofel_paint_glyph` は、塗りの命令を、`hb_font_paint_glyph_or_fail` が成功したときに `hb_paint_funcs` のコールバックを呼ぶ順に配列に書く。そのため、配列を先頭から読み、命令の種類（`kind`）ごとに当たるコールバックを呼べば、ほぼ同じ呼び出しの列になる。命令の配列は値なので、呼び出し側は保存、比較、並べかえもできる。
+
+| 命令の `kind` | 呼ぶ `hb_paint_funcs` のコールバックと、渡す値 |
+|---|---|
+| `SOFEL_PAINT_PUSH_TRANSFORM` | `push_transform`：`values[0]` から `values[5]`（xx、yx、xy、yy、dx、dy） |
+| `SOFEL_PAINT_POP_TRANSFORM` | `pop_transform` |
+| `SOFEL_PAINT_PUSH_CLIP_GLYPH` | `push_clip_glyph`：`glyph` |
+| `SOFEL_PAINT_PUSH_CLIP_RECTANGLE` | `push_clip_rectangle`：`values[0]` から `values[3]`（xmin、ymin、xmax、ymax） |
+| `SOFEL_PAINT_POP_CLIP` | `pop_clip` |
+| `SOFEL_PAINT_FILL_SOLID` | `color`：`palette_index` が −1 なら `is_foreground` を真にし、色は `color` |
+| `SOFEL_PAINT_FILL_LINEAR` | `linear_gradient`：`values[0]` から `values[5]`（x0、y0、x1、y1、x2、y2） |
+| `SOFEL_PAINT_FILL_RADIAL` | `radial_gradient`：`values[0]` から `values[5]`（x0、y0、r0、x1、y1、r1） |
+| `SOFEL_PAINT_FILL_SWEEP` | `sweep_gradient`：`values[0]` から `values[3]`（x0、y0、start、end。角度はラジアン） |
+| `SOFEL_PAINT_FILL_GLYPH` | `fill_glyph`：`glyph` と、`SOFEL_PAINT_FILL_SOLID` と同じ `is_foreground` と色 |
+| `SOFEL_PAINT_IMAGE` | `image`：`data` と `len` のバイト列、`width`、`height`、形式（`mode` が0なら `HB_PAINT_IMAGE_FORMAT_PNG`、1なら `HB_PAINT_IMAGE_FORMAT_SVG`）、`slant` は0、`has_extents` が1なら `extents` |
+| `SOFEL_PAINT_PUSH_GROUP` | `push_group_for`：`mode` の合成の方法（`hb_paint_composite_mode_t` と同じ番号、0から27）。`push_group` だけを使うなら `mode` は使わない |
+| `SOFEL_PAINT_POP_GROUP` | `pop_group`：`mode` の合成の方法 |
+| `SOFEL_PAINT_COLOR_GLYPH` | `color_glyph`：`glyph`。sofelは、HarfBuzzがこの呼び出しを失敗とした位置に記録する |
+
+3つのグラデーションの `hb_color_line_t` は呼び出し側が作り、`stops` と `n_stops` の色の止まりと、`mode` の延長の方法（`SOFEL_EXTEND_*`）を返す。
+
+命令の列とHarfBuzzの呼び出しの列には、次の違いが残る。
+
+- sofelはフォントの単位で塗る。HarfBuzzが根と、`PaintGlyph` と `PaintColrGlyph` のまわりに置く拡大縮小の `push_transform` と `pop_transform` は命令に無いので、要るなら呼び出し側が足す。
+- カラーグリフでないグリフでは、`sofel_paint_glyph` は `SOFEL_PAINTED_NONE` を返し、命令を書かない。HarfBuzzの `hb_font_paint_glyph` と同じにするには、呼び出し側が前景の色で `fill_glyph` を呼ぶ。
+- `custom_palette_color` に当たる命令は無い。パレットの色の差しかえは、`sofel_paint_glyph` の `custom_colors` で先に渡す。
+
+配列を読み終えたら、`sofel_paint_commands_free` で解放する。`stops` と、gzipから展開したSVGの `data` は配列が持つので、解放の後には使えない。ほかの画像の `data` はフォントのバイト列を借りる。
 
 ## wasmで使う
 
