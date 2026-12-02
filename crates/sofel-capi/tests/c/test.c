@@ -3498,6 +3498,21 @@ static void adr0100_a1_real_faces_shape_through_c(void) {
       CHECK(getenv("SOFEL_REQUIRE_EXTRA_FONTS") == NULL);
       return;
     }
+    {
+      /* WOFF and WOFF2 are unwrapped first (root ADR 0107). */
+      sofel_bytes_t unwrapped = {NULL, 0};
+      CHECK(sofel_container_unwrap(data, len, 0x7fffffff, &unwrapped) == SOFEL_OK);
+      free(data);
+      data = malloc(unwrapped.len);
+      CHECK(data != NULL);
+      if (data == NULL) {
+        sofel_bytes_destroy(&unwrapped);
+        return;
+      }
+      memcpy(data, unwrapped.data, unwrapped.len);
+      len = unwrapped.len;
+      sofel_bytes_destroy(&unwrapped);
+    }
     CHECK(sofel_face_count(data, len, &count) == SOFEL_OK);
     CHECK(count > 0);
     for (index = 0; index < count; ++index) {
