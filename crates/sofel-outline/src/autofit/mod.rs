@@ -33,6 +33,7 @@ mod cjk;
 mod darkening;
 mod hints;
 mod latin;
+mod legacy;
 #[rustfmt::skip]
 mod tables;
 
@@ -301,6 +302,48 @@ impl AutoHintCache {
         Ok(cache)
     }
 
+    /// The cache for a face of root ADR 0100's common face API, with the
+    /// fallback style of `properties.fallback_script`: for an sfnt, the
+    /// cache of [`AutoHintCache::new_with_properties`] at the default
+    /// location; for Type 1, CID-keyed Type 1, Type 42, PFR and bare CFF,
+    /// the style of each glyph from the Unicode charmap that the format's
+    /// FreeType driver makes from glyph names or character codes (a CID
+    /// face has none, so every glyph takes the fallback style), as
+    /// `af_face_globals_compute_style_coverage` does without HarfBuzz.
+    /// Use it with [`crate::load_face_auto_hinted`] on the same face.
+    pub fn for_face(
+        face: sofel_font::Face<'_>,
+        properties: &HintProperties,
+    ) -> Result<AutoHintCache, HintPropertyError> {
+        if let sofel_font::Face::Sfnt(font) = face {
+            return AutoHintCache::new_with_properties(
+                &Outlines::new(font.default_instance()),
+                properties,
+            );
+        }
+        properties.validate()?;
+        let fallback = properties
+            .fallback_script
+            .map_or(Ok(STYLE_FALLBACK), |script| {
+                Self::default_style_for_script(script)
+                    .ok_or(HintPropertyError::InvalidFallbackScript)
+            })?;
+        let glyph_styles = Face::legacy(face).map_or_else(
+            || alloc::vec![fallback; usize::try_from(face.glyph_count()).unwrap_or(0)],
+            |source| compute_style_coverage(&source, fallback),
+        );
+        Ok(AutoHintCache {
+            glyph_styles,
+            fallback_style: fallback,
+            default_style: 57,
+            metrics: alloc::vec![None; STYLES.len()],
+            italic: legacy::italic(face),
+            fixed_width: legacy::fixed_width(face),
+            hints: GlyphHints::default(),
+            shaping: None,
+        })
+    }
+
     /// Fallback style used when this cache's coverage was built.
     pub(crate) fn fallback_style(&self) -> u16 {
         self.fallback_style
@@ -373,10 +416,20 @@ impl AutoHintCache {
     }
 }
 
+/// Where the automatic hinter reads a font's outlines and advances: an
+/// sfnt through its [`Outlines`], or a face of another format through
+/// root ADR 0100's common face (Type 1, CID-keyed Type 1, Type 42, PFR and
+/// bare CFF).
+#[derive(Clone, Copy)]
+enum Source<'o, 'd, 'l, 's> {
+    Outlines(&'o Outlines<'d, 'l, 's>),
+    Legacy(sofel_font::Face<'o>),
+}
+
 /// A font as the automatic hinter queries it (`FT_Face` with its Unicode
 /// charmap selected).
 struct Face<'o, 'd, 'l, 's> {
-    outlines: &'o Outlines<'d, 'l, 's>,
+    source: Source<'o, 'd, 'l, 's>,
     shaping: Option<&'o AutoHintShapingData>,
     cmap: Option<Subtable<'d>>,
     num_glyphs: u32,
@@ -464,12 +517,25 @@ impl<'o, 'd, 'l, 's> Face<'o, 'd, 'l, 's> {
     fn new(outlines: &'o Outlines<'d, 'l, 's>) -> Self {
         let font = outlines.font();
         Face {
-            outlines,
+            source: Source::Outlines(outlines),
             shaping: None,
             cmap: unicode_subtable(font),
             num_glyphs: font.num_glyphs(),
             units_per_em: i64::from(font.units_per_em()),
         }
+    }
+
+    /// The face of another format than sfnt that FreeType's automatic
+    /// hinter serves, or `None` for an sfnt, a fixed-strike face and a PFR
+    /// without outlines.
+    fn legacy(face: sofel_font::Face<'o>) -> Option<Self> {
+        legacy::serves(face).then(|| Face {
+            source: Source::Legacy(face),
+            shaping: None,
+            cmap: None,
+            num_glyphs: face.glyph_count(),
+            units_per_em: legacy::units_per_em(face),
+        })
     }
 
     fn with_shaping(mut self, shaping: Option<&'o AutoHintShapingData>) -> Self {
@@ -488,31 +554,68 @@ impl<'o, 'd, 'l, 's> Face<'o, 'd, 'l, 's> {
 
     /// Whether `FT_Select_Charmap(face, FT_ENCODING_UNICODE)` succeeds.
     fn has_unicode(&self) -> bool {
-        self.cmap.is_some()
+        match self.source {
+            Source::Outlines(_) => self.cmap.is_some(),
+            Source::Legacy(face) => legacy::has_unicode(face),
+        }
+    }
+
+    /// The (code point, glyph) pairs of the Unicode charmap in code point
+    /// order, as `FT_Get_First_Char` and `FT_Get_Next_Char` list them;
+    /// `None` without a Unicode charmap.
+    fn unicode_mappings(&self) -> Option<Vec<(u32, GlyphId)>> {
+        match self.source {
+            Source::Outlines(_) => self.cmap.map(|cmap| cmap.mappings().collect()),
+            Source::Legacy(face) => legacy::unicode_mappings(face),
+        }
     }
 
     /// `FT_Get_Char_Index` on the Unicode charmap.
     fn char_index(&self, c: u32) -> u32 {
-        self.cmap
-            .and_then(|s| s.glyph(c))
-            .map_or(0, |g| if g.0 < self.num_glyphs { g.0 } else { 0 })
+        let glyph = match self.source {
+            Source::Outlines(_) => self.cmap.and_then(|s| s.glyph(c)),
+            Source::Legacy(face) => legacy::char_index(face, c),
+        };
+        glyph.map_or(0, |g| if g.0 < self.num_glyphs { g.0 } else { 0 })
+    }
+
+    /// `FT_Load_Glyph` with `FT_LOAD_NO_SCALE` into `scratch`.
+    fn load_into(
+        &self,
+        glyph: GlyphId,
+        scratch: &mut Scratch,
+    ) -> Result<OutlineInfo, OutlineError> {
+        match self.source {
+            Source::Outlines(outlines) => outlines.load(glyph, Scale::Unscaled, scratch),
+            Source::Legacy(face) => legacy::load_unscaled(face, glyph, scratch),
+        }
     }
 
     /// `FT_Load_Glyph` with `FT_LOAD_NO_SCALE`; `None` on an error.
     fn load_unscaled(&self, glyph: u32) -> Option<Unscaled> {
         let mut scratch = Scratch::default();
-        self.outlines
-            .load(GlyphId(glyph), Scale::Unscaled, &mut scratch)
-            .ok()?;
+        self.load_into(GlyphId(glyph), &mut scratch).ok()?;
         Some(Unscaled::from_scratch(&scratch))
     }
 
     /// `FT_Get_Advance` with `FT_LOAD_NO_SCALE | FT_LOAD_NO_HINTING`.
     fn get_advance(&self, glyph: u32) -> i64 {
-        self.outlines
-            .instance()
-            .ft_h_advance(GlyphId(glyph))
-            .map_or(0, i64::from)
+        match self.source {
+            Source::Outlines(outlines) => outlines
+                .instance()
+                .ft_h_advance(GlyphId(glyph))
+                .map_or(0, i64::from),
+            Source::Legacy(face) => legacy::unscaled_advance(face, GlyphId(glyph)),
+        }
+    }
+
+    /// The horizontal advance of the slot after `FT_Load_Glyph` with
+    /// `FT_LOAD_NO_SCALE` (`slot->metrics.horiAdvance`).
+    fn slot_advance(&self, glyph: GlyphId) -> i64 {
+        match self.source {
+            Source::Outlines(outlines) => unscaled_advance(outlines, glyph),
+            Source::Legacy(face) => legacy::unscaled_advance(face, glyph),
+        }
     }
 }
 
@@ -585,19 +688,28 @@ fn next_cluster<'p>(
 fn compute_style_coverage(face: &Face<'_, '_, '_, '_>, fallback: u16) -> Vec<u16> {
     let n = usize::try_from(face.num_glyphs).unwrap_or(0);
     let mut gstyles = alloc::vec![STYLE_UNASSIGNED; n];
-    if let Some(cmap) = face.cmap {
-        let mappings: Vec<(u32, usize)> = cmap
-            .mappings()
+    if let Some(unicode) = face.unicode_mappings() {
+        let mappings: Vec<(u32, usize)> = unicode
+            .into_iter()
             .filter_map(|(c, g)| {
                 let g = usize::try_from(g.0).ok()?;
                 (g != 0 && g < n).then_some((c, g))
             })
             .collect();
+        // `FT_Get_Char_Index` of the first code point of a range, then
+        // `FT_Get_Next_Char` up to its last.
         let in_range = |first: u32, last: u32| {
-            let start = mappings.partition_point(|&(c, _)| c < first);
-            mappings[start..]
-                .iter()
-                .take_while(move |&&(c, _)| c <= last)
+            let start = mappings.partition_point(|&(c, _)| c <= first);
+            let head = face.char_index(first) as usize;
+            (head != 0 && head < n)
+                .then_some((first, head))
+                .into_iter()
+                .chain(
+                    mappings[start..]
+                        .iter()
+                        .copied()
+                        .take_while(move |&(c, _)| c <= last),
+                )
         };
         for (ss, style) in STYLES.iter().enumerate() {
             if !style.default_coverage {
@@ -606,14 +718,14 @@ fn compute_style_coverage(face: &Face<'_, '_, '_, '_>, fallback: u16) -> Vec<u16
             let ss = ss as u16;
             let script = &SCRIPTS[usize::from(style.script)];
             for &(first, last) in script.ranges {
-                for &(_, g) in in_range(first, last) {
+                for (_, g) in in_range(first, last) {
                     if gstyles[g] & STYLE_MASK == STYLE_UNASSIGNED {
                         gstyles[g] = ss | HAS_CMAP_ENTRY;
                     }
                 }
             }
             for &(first, last) in script.nonbase_ranges {
-                for &(_, g) in in_range(first, last) {
+                for (_, g) in in_range(first, last) {
                     if gstyles[g] & STYLE_MASK == ss {
                         gstyles[g] |= NONBASE;
                     }
@@ -740,6 +852,47 @@ pub(super) fn load(
     }
     let shaping = cache.shaping.clone();
     let face = Face::new(outlines).with_shaping(shaping.as_deref());
+    hint(&face, glyph, ppem, target, cache, scratch, properties)
+}
+
+/// `af_loader_load_glyph` for a face of root ADR 0100's common face API
+/// that is not an sfnt (Type 1, CID-keyed Type 1, Type 42, PFR and bare
+/// CFF), which FreeType's `FT_Load_Glyph` hands to the automatic hinter
+/// with `FT_LOAD_FORCE_AUTOHINT` as it does a glyf or CFF sfnt.
+pub(super) fn load_legacy(
+    face: sofel_font::Face<'_>,
+    glyph: GlyphId,
+    ppem: u16,
+    target: HintTarget,
+    cache: &mut AutoHintCache,
+    scratch: &mut Scratch,
+    properties: &HintProperties,
+) -> Result<(OutlineInfo, i32), OutlineError> {
+    let Some(source) = Face::legacy(face) else {
+        scratch.clear();
+        return Err(OutlineError::AutoHintUnsupported);
+    };
+    let in_range = usize::try_from(glyph.0).is_ok_and(|index| index < cache.glyph_styles.len());
+    if !in_range || glyph.0 >= source.num_glyphs {
+        scratch.clear();
+        return Err(OutlineError::InvalidGlyphIndex);
+    }
+    hint(&source, glyph, ppem, target, cache, scratch, properties)
+}
+
+/// The hinting of `af_loader_load_glyph` once the face is known to be
+/// hinted: scales the style metrics, loads the unscaled outline, hints it
+/// and computes the advance.
+fn hint(
+    face: &Face<'_, '_, '_, '_>,
+    glyph: GlyphId,
+    ppem: u16,
+    target: HintTarget,
+    cache: &mut AutoHintCache,
+    scratch: &mut Scratch,
+    properties: &HintProperties,
+) -> Result<(OutlineInfo, i32), OutlineError> {
+    let index = usize::try_from(glyph.0).map_err(|_| OutlineError::InvalidGlyphIndex)?;
     let upem = face.units_per_em;
     let scale = div_fix(i64::from(ppem) << 6, upem);
     let scaler = Scaler {
@@ -754,7 +907,7 @@ pub(super) fn load(
     };
     let italic = cache.italic;
     let fixed_width = cache.fixed_width;
-    let (style, metrics) = style_metrics(cache, &face, index);
+    let (style, metrics) = style_metrics(cache, face, index);
     let mut metrics = metrics.clone();
     let style_class = STYLES[style];
     let top_to_bottom = SCRIPTS[usize::from(style_class.script)].top_to_bottom;
@@ -784,7 +937,7 @@ pub(super) fn load(
         }
     };
 
-    let unscaled = match outlines.load(glyph, Scale::Unscaled, scratch) {
+    let unscaled = match face.load_into(glyph, scratch) {
         Ok(info) => info,
         Err(e) => {
             cache.hints = hints;
@@ -802,7 +955,7 @@ pub(super) fn load(
             properties.autofitter,
         );
     }
-    let hori_advance = unscaled_advance(outlines, glyph);
+    let hori_advance = face.slot_advance(glyph);
 
     let mut pp1x = hints.x_delta;
     let mut pp2x = mul_fix(hori_advance, hints.x_scale) + hints.x_delta;

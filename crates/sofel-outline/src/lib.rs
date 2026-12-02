@@ -492,6 +492,63 @@ pub fn load_bare_cff_hinted(
     Ok((info, advance.wrapping_add(32) & !63))
 }
 
+/// Loads a glyph of a face of root ADR 0100's common face API through
+/// FreeType's automatic hinter at a square pixel size, as `FT_Load_Glyph`
+/// with `FT_LOAD_FORCE_AUTOHINT | FT_LOAD_NO_BITMAP` and the load target
+/// `target` would after `FT_Set_Pixel_Sizes(face, 0, ppem)` (sofel ADR
+/// 0064), and returns the outline and the horizontal advance in 26.6
+/// pixels. The points and tags in `scratch` are those of the slot before
+/// rendering.
+///
+/// An sfnt face is loaded at its default location as
+/// [`Outlines::load_auto_hinted_with_properties`] loads it. Type 1,
+/// CID-keyed Type 1, Type 42, PFR and bare CFF faces are hinted from the
+/// Unicode charmap, the unscaled outline and the unscaled advance that the
+/// format's FreeType driver gives the automatic hinter. `cache` is made
+/// with [`AutoHintCache::for_face`] from the same face. The automatic
+/// hinter's module properties of `properties` apply to this load (sofel
+/// ADR 0086); a fallback script that differs from the one the cache was
+/// made with is used through a new cache for this load. Fixed-strike
+/// faces and PFR faces without outlines, which FreeType does not hand to
+/// the automatic hinter, return [`OutlineError::AutoHintUnsupported`];
+/// invalid properties return [`OutlineError::InvalidHintProperties`].
+pub fn load_face_auto_hinted(
+    face: sofel_font::Face<'_>,
+    glyph: GlyphId,
+    ppem: u16,
+    target: HintTarget,
+    cache: &mut AutoHintCache,
+    properties: &HintProperties,
+    scratch: &mut Scratch,
+) -> Result<(OutlineInfo, i32), OutlineError> {
+    properties
+        .validate()
+        .map_err(|_| OutlineError::InvalidHintProperties)?;
+    if let sofel_font::Face::Sfnt(font) = face {
+        return Outlines::new(font.default_instance())
+            .load_auto_hinted_with_properties(glyph, ppem, target, cache, scratch, properties);
+    }
+    let fallback_style = match properties.fallback_script {
+        Some(script) => AutoHintCache::default_style_for_script(script)
+            .ok_or(OutlineError::InvalidHintProperties)?,
+        None => 86,
+    };
+    if fallback_style == cache.fallback_style() {
+        return autofit::load_legacy(face, glyph, ppem, target, cache, scratch, properties);
+    }
+    let mut configured = AutoHintCache::for_face(face, properties)
+        .map_err(|_| OutlineError::InvalidHintProperties)?;
+    autofit::load_legacy(
+        face,
+        glyph,
+        ppem,
+        target,
+        &mut configured,
+        scratch,
+        properties,
+    )
+}
+
 /// How a font's outlines are read: chosen as FreeType chooses its driver.
 #[derive(Clone, Copy, Debug)]
 #[allow(clippy::large_enum_variant)]

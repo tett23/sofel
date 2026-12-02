@@ -4,13 +4,13 @@ use std::ffi::OsString;
 use std::io::Write;
 
 use sofel_font::read::GlyphId;
-use sofel_font::{BareCffFace, CidFace, Font, Type1Face, Type1Source};
+use sofel_font::{BareCffFace, CidFace, Face, FaceData, Font, Type1Face, Type1Source};
 use sofel_geom::{Command, Fixed, FnPen, Point, div_fix, mul_fix};
 use sofel_outline::{
     AutoHintCache, AutoHintShapedCluster, AutoHintShapedGlyph, AutoHintShapingData, HintMode,
     HintProperties, HintTarget, Outlines, Scale, Scratch, draw_cid,
     draw_cid_native_with_properties, draw_type1, draw_type1_native_with_properties, load_bare_cff,
-    load_bare_cff_hinted,
+    load_bare_cff_hinted, load_face_auto_hinted,
 };
 
 /// Command-line usage for `sofel hint`.
@@ -406,6 +406,51 @@ fn bare_cff_hint(args: &Args, bytes: &[u8], out: &mut dyn Write, err: &mut dyn W
     }
 }
 
+/// `sofel hint --engine auto` on a Type 1, CID-keyed Type 1, Type 42, PFR
+/// or bare CFF face, through root ADR 0100's common face (sofel ADR 0064).
+/// `None` for an sfnt or an input that is not a face, which the other
+/// paths read.
+fn legacy_auto_hint(
+    args: &Args,
+    bytes: &[u8],
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> Option<i32> {
+    let data = FaceData::new(bytes).ok()?;
+    let fail = |err: &mut dyn Write, message: String| {
+        let _ = writeln!(err, "sofel hint: {message}");
+        Some(1)
+    };
+    let opened = match data.open(args.face) {
+        Ok(opened) => opened,
+        Err(error) => return fail(err, error.to_string()),
+    };
+    let face = opened.as_face();
+    if matches!(face, Face::Sfnt(_)) {
+        return None;
+    }
+    if args.gsub {
+        return fail(err, "--gsub requires an sfnt font".into());
+    }
+    let mut cache = match AutoHintCache::for_face(face, &args.properties) {
+        Ok(cache) => cache,
+        Err(error) => return fail(err, format!("{error:?}")),
+    };
+    let mut scratch = Scratch::default();
+    match load_face_auto_hinted(
+        face,
+        GlyphId(args.glyph),
+        args.ppem,
+        args.target,
+        &mut cache,
+        &args.properties,
+        &mut scratch,
+    ) {
+        Ok((_, advance)) => Some(write_slot(out, advance, &scratch)),
+        Err(error) => fail(err, format!("{error:?}")),
+    }
+}
+
 /// Runs `sofel hint`, returning a process exit status.
 pub fn run(args: &[OsString], out: &mut dyn Write, err: &mut dyn Write) -> i32 {
     let args = match parse(args) {
@@ -431,6 +476,11 @@ pub fn run(args: &[OsString], out: &mut dyn Write, err: &mut dyn Write) -> i32 {
         Ok(bytes) => bytes,
         Err(error) => return fail(err, format!("{} at byte {}", error.kind, error.offset)),
     };
+    if args.engine == Engine::Auto
+        && let Some(status) = legacy_auto_hint(&args, &bytes, out, err)
+    {
+        return status;
+    }
     if let Some(status) = postscript_hint(&args, &bytes, out, err) {
         return status;
     }

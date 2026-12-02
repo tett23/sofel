@@ -34,6 +34,31 @@ impl<'a> Type42Face<'a> {
         self.source.unicode_glyph(codepoint).map(GlyphId)
     }
 
+    /// The (code point, Type 42 glyph) pairs of [`Type42Face::nominal_glyph`]
+    /// in code point order, as FreeType's `FT_Get_First_Char` and
+    /// `FT_Get_Next_Char` list them on the Unicode charmap.
+    ///
+    /// Allocates the returned list.
+    pub fn unicode_mappings(&self) -> alloc::vec::Vec<(u32, GlyphId)> {
+        self.source
+            .unicode_mappings()
+            .into_iter()
+            .map(|(codepoint, glyph)| (codepoint, GlyphId(glyph)))
+            .collect()
+    }
+
+    /// Whether FreeType sets `FT_STYLE_FLAG_ITALIC` from the FontInfo
+    /// `ItalicAngle`.
+    pub fn is_italic(&self) -> bool {
+        self.source.is_italic()
+    }
+
+    /// Whether FreeType sets `FT_FACE_FLAG_FIXED_WIDTH` from the FontInfo
+    /// `isFixedPitch`.
+    pub fn is_fixed_pitch(&self) -> bool {
+        self.source.is_fixed_pitch()
+    }
+
     /// Type 42 glyph from its eight-bit PostScript Encoding.
     pub fn encoded_glyph(&self, code: u8) -> Option<GlyphId> {
         self.source.encoded_glyph(code).map(GlyphId)

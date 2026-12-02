@@ -19,6 +19,7 @@ pub struct CidFace {
     units_per_em: u16,
     native_stem_blues_empty: bool,
     native_blue_zones: Vec<Option<crate::face::NativeBlueZones>>,
+    style: crate::face::FontInfoStyle,
 }
 
 impl CidFace {
@@ -73,7 +74,20 @@ impl CidFace {
             units_per_em: found.units_per_em,
             native_stem_blues_empty: crate::face::blue_zones_empty(found.header),
             native_blue_zones,
+            style: crate::face::font_info_style(found.header),
         })
+    }
+
+    /// Whether FreeType sets `FT_STYLE_FLAG_ITALIC`: the FontInfo
+    /// `ItalicAngle` is not zero.
+    pub fn is_italic(&self) -> bool {
+        self.style.italic
+    }
+
+    /// Whether FreeType sets `FT_FACE_FLAG_FIXED_WIDTH`: the FontInfo
+    /// `isFixedPitch` is `true`.
+    pub fn is_fixed_pitch(&self) -> bool {
+        self.style.fixed_pitch
     }
 
     /// Number of CIDs exposed as glyph indices.

@@ -2,6 +2,8 @@
 //! read by `sofel-pfr`; outlines are decoded by `sofel_outline::draw_pfr` and
 //! embedded strikes by `sofel_bitmap::pfr_bitmap` (sofel ADR 0081).
 
+use alloc::vec::Vec;
+
 use crate::read::{GlyphId, ReadError};
 use sofel_pfr::{BitmapProgram, PfrError};
 
@@ -113,6 +115,26 @@ impl<'a> PfrFace<'a> {
     /// Finds a character in the sorted physical character directory.
     pub fn nominal_glyph(&self, code: u32) -> Option<GlyphId> {
         self.0.nominal_glyph(code).map(GlyphId)
+    }
+    /// The (character code, glyph) pairs of the character directory in
+    /// code order, as FreeType's `FT_Get_First_Char` and
+    /// `FT_Get_Next_Char` list them on the face's Unicode charmap. FreeType's
+    /// `pfr_cmap_char_next` never returns the first entry of the directory,
+    /// so the list has it only when its code is 0, which
+    /// `FT_Get_First_Char` finds with `FT_Get_Char_Index`;
+    /// [`PfrFace::nominal_glyph`] finds every entry.
+    ///
+    /// Allocates the returned list.
+    pub fn unicode_mappings(&self) -> Vec<(u32, GlyphId)> {
+        (1..self.glyph_count())
+            .filter_map(|glyph| Some((self.0.char_code(glyph)?, GlyphId(glyph))))
+            .filter(|&(code, glyph)| glyph.0 != 1 || code == 0)
+            .collect()
+    }
+    /// Whether FreeType sets `FT_FACE_FLAG_FIXED_WIDTH`: the physical font
+    /// is not proportional.
+    pub fn is_fixed_width(&self) -> bool {
+        !self.0.is_proportional()
     }
     /// Unscaled advance along the physical font's writing direction.
     pub fn advance(&self, glyph: GlyphId) -> Option<i32> {

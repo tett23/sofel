@@ -14,6 +14,7 @@ pub struct Type42Source {
     sfnt: Vec<u8>,
     glyphs: Vec<(Vec<u8>, u32)>,
     encoded: [Option<u32>; 256],
+    style: crate::face::FontInfoStyle,
 }
 
 impl Type42Source {
@@ -40,6 +41,7 @@ impl Type42Source {
             sfnt,
             glyphs,
             encoded: [None; 256],
+            style: crate::face::font_info_style(data),
         };
         let declared = encoding(data, at)?;
         if let Declared::IsoLatin1 = declared {
@@ -73,6 +75,18 @@ impl Type42Source {
         Ok(source)
     }
 
+    /// Whether FreeType sets `FT_STYLE_FLAG_ITALIC`: the FontInfo
+    /// `ItalicAngle` is not zero.
+    pub fn is_italic(&self) -> bool {
+        self.style.italic
+    }
+
+    /// Whether FreeType sets `FT_FACE_FLAG_FIXED_WIDTH`: the FontInfo
+    /// `isFixedPitch` is `true`.
+    pub fn is_fixed_pitch(&self) -> bool {
+        self.style.fixed_pitch
+    }
+
     /// Decoded sfnt bytes for the existing font reader.
     pub fn sfnt(&self) -> &[u8] {
         &self.sfnt
@@ -96,6 +110,29 @@ impl Type42Source {
     /// The Type 42 glyph selected by the PostScript encoding.
     pub fn encoded_glyph(&self, code: u8) -> Option<u32> {
         self.encoded.get(usize::from(code)).copied().flatten()
+    }
+
+    /// The (code point, Type 42 glyph) pairs of the Unicode mapping
+    /// synthesized from glyph names, in code point order: every code point
+    /// that [`Type42Source::unicode_glyph`] maps, as FreeType's
+    /// `FT_Get_First_Char` and `FT_Get_Next_Char` list them.
+    ///
+    /// Allocates the returned list.
+    pub fn unicode_mappings(&self) -> Vec<(u32, u32)> {
+        let mut codepoints: Vec<u32> = self
+            .glyphs
+            .iter()
+            .filter_map(|(name, _)| glyph_unicode(name))
+            .chain([
+                0x0394, 0x03A9, 0x2215, 0x00AD, 0x02C9, 0x03BC, 0x2219, 0x00A0, 0x021A, 0x021B,
+            ])
+            .collect();
+        codepoints.sort_unstable();
+        codepoints.dedup();
+        codepoints
+            .into_iter()
+            .filter_map(|codepoint| Some((codepoint, self.unicode_glyph(codepoint)?)))
+            .collect()
     }
 
     /// The Type 42 glyph selected by its PostScript Unicode glyph name.
