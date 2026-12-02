@@ -26,7 +26,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use build::*;
-use sofel_conformance::{fonts, paths};
+use sofel_conformance::{fonts, outline, paths};
 use sofel_read::Tag;
 use sofel_read::cff::charstring::{self, Context, PathSink, Work};
 use sofel_read::cff::dict::{NoBlend, TopDict};
@@ -491,4 +491,170 @@ fn adr0103_i2_random_glyph_metrics_do_not_depend_on_order() {
     }
     std::fs::remove_dir_all(&dir).ok();
     assert!(compared > 10, "only {compared} fonts compared");
+}
+
+// ------------------------------------------------------------- ADR 0106
+
+/// The output of `ft-dump MODE SIZE path`.
+fn ft_dump_text(mode: &str, size: &str, path: &Path) -> String {
+    let exe = paths::ft_dump();
+    paths::require(&exe, "ft-dump").unwrap_or_else(|e| panic!("{e}"));
+    let out = Command::new(exe)
+        .arg(mode)
+        .arg(size)
+        .arg(path)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "ft-dump {mode} {size} {}: {}",
+        path.display(),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8(out.stdout).unwrap()
+}
+
+/// The fonts of A2 whose charstrings run `random`, written to `dir`,
+/// with the first glyph that runs it (`patch` keeps the glyphs before it).
+fn random_fonts(testdata: &Path, dir: &Path) -> Vec<(String, PathBuf, Vec<u8>, u32)> {
+    std::fs::create_dir_all(dir).unwrap();
+    a2_fonts(testdata)
+        .into_iter()
+        .filter(|(name, _, _)| name != "intcall") // no random
+        .map(|(name, bytes, glyph)| {
+            let p = dir.join(format!("{name}.otf"));
+            std::fs::write(&p, &bytes).unwrap();
+            (name, p, bytes, glyph)
+        })
+        .collect()
+}
+
+/// I1 (ADR 0106): on a freshly opened face, the first glyph that runs
+/// `random` has the outline of sofel, which starts `random` from the
+/// Private DICT's `initialRandomSeed` (ADR 0021).
+#[test]
+fn adr0106_i1_first_random_glyph_matches_sofel() {
+    let testdata = paths::testdata();
+    paths::require(&testdata, "the test data").unwrap_or_else(|e| panic!("{e}"));
+    let dir = std::env::temp_dir().join(format!("sofel-adr0106-i1-{}", std::process::id()));
+    let fonts = random_fonts(&testdata, &dir);
+    let mut failures = Vec::new();
+    for (name, path, bytes, glyph) in &fonts {
+        let font = sofel_font::Font::new(bytes, 0).unwrap();
+        let outlines = sofel_outline::Outlines::new(font.default_instance());
+        let mut scratch = sofel_outline::Scratch::default();
+        for size in ["unscaled", "16", "48"] {
+            let ft = outline::parse(&ft_dump_text("--outline", size, path)).unwrap();
+            let theirs = ft[&0].glyphs[glyph].clone();
+            let ours = outline::sofel_glyph(
+                &outlines,
+                *glyph,
+                outline::scale_for(&font, size),
+                &mut scratch,
+            );
+            if theirs != ours {
+                failures.push(format!(
+                    "{name} glyph {glyph} at {size}:\nFreeType {theirs:?}\nsofel    {ours:?}"
+                ));
+            }
+        }
+    }
+    std::fs::remove_dir_all(&dir).ok();
+    assert!(fonts.len() > 10, "only {} fonts", fonts.len());
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// I2 (ADR 0106): two runs of `ft-dump --outline` and `--raster` on a
+/// font that runs `random` give the same output.
+#[test]
+fn adr0106_i2_random_fonts_dump_the_same_twice() {
+    let testdata = paths::testdata();
+    paths::require(&testdata, "the test data").unwrap_or_else(|e| panic!("{e}"));
+    let dir = std::env::temp_dir().join(format!("sofel-adr0106-i2-{}", std::process::id()));
+    let fonts = random_fonts(&testdata, &dir);
+    let mut differ = Vec::new();
+    for (name, path, _, _) in &fonts {
+        for (mode, size) in [("--outline", "unscaled"), ("--raster", "24")] {
+            if ft_dump_text(mode, size, path) != ft_dump_text(mode, size, path) {
+                differ.push(format!("{name} {mode} {size}"));
+            }
+        }
+    }
+    std::fs::remove_dir_all(&dir).ok();
+    assert!(differ.is_empty(), "outputs differ between runs: {differ:?}");
+}
+
+/// The `(mode, size)` pairs of I3.
+const I3_MODES: [(&str, &str); 3] = [
+    ("--outline", "unscaled"),
+    ("--outline", "16"),
+    ("--raster", "24"),
+];
+
+/// The fonts of I3, none of which runs `random`: of the FreeType
+/// comparison's fonts with a CFF or CFF2 table, the first of AOTS (whose
+/// fonts share their glyphs) and every 6th of the others, and every
+/// 200th font without one.
+fn i3_fonts(testdata: &Path) -> Vec<PathBuf> {
+    let (cff, other): (Vec<PathBuf>, Vec<PathBuf>) = fonts::freetype_fonts(testdata)
+        .into_iter()
+        .partition(|p| has_cff(&std::fs::read(p).unwrap()));
+    let (aots, rest): (Vec<PathBuf>, Vec<PathBuf>) = cff
+        .into_iter()
+        .partition(|p| p.to_string_lossy().contains("/aots/"));
+    aots.into_iter()
+        .take(1)
+        .chain(rest.into_iter().step_by(6))
+        .chain(other.into_iter().step_by(200))
+        .collect()
+}
+
+/// `font mode size fnv` of each I3 font with the current `ft-dump`.
+fn i3_lines(testdata: &Path) -> Vec<String> {
+    let prefix = format!("{}/", testdata.display());
+    i3_fonts(testdata)
+        .iter()
+        .flat_map(|font| {
+            let rel = font.display().to_string().replace(&prefix, "");
+            I3_MODES.iter().map(move |(mode, size)| {
+                let text = ft_dump_text(mode, size, font);
+                format!("{rel}\t{mode}\t{size}\t{:016x}", fnv(text.as_bytes()))
+            })
+        })
+        .collect()
+}
+
+/// I3 (ADR 0106): fonts that do not run `random` dump as before the
+/// driver's seed was set: `conformance/ft-dump-before-adr0106.tsv` holds
+/// the FNV-1a 64 of the output of `ft-dump` before ADR 0106.
+/// `SOFEL_WRITE_FT_DUMP_BEFORE_ADR0106=1` rewrites it from the current
+/// `ft-dump`, which must then be one built before ADR 0106.
+#[test]
+fn adr0106_i3_fonts_without_random_dump_as_before() {
+    let testdata = paths::testdata();
+    paths::require(&testdata, "the test data").unwrap_or_else(|e| panic!("{e}"));
+    let file = paths::conformance_file("ft-dump-before-adr0106.tsv");
+    let now = i3_lines(&testdata);
+    if std::env::var_os("SOFEL_WRITE_FT_DUMP_BEFORE_ADR0106").is_some() {
+        assert_eq!(now, i3_lines(&testdata), "the output differs between runs");
+        let mut text = String::from(
+            "# ADR 0106 I3: FNV-1a 64 of the output of ft-dump built before\n\
+             # ADR 0106 (font, mode, size, hash). Written by cff_random.rs\n\
+             # adr0106_i3_fonts_without_random_dump_as_before.\n",
+        );
+        for l in &now {
+            text.push_str(l);
+            text.push('\n');
+        }
+        std::fs::write(&file, text).unwrap();
+        return;
+    }
+    let before: Vec<String> = std::fs::read_to_string(&file)
+        .unwrap()
+        .lines()
+        .filter(|l| !l.starts_with('#') && !l.is_empty())
+        .map(str::to_string)
+        .collect();
+    assert!(before.len() >= 30, "only {} lines", before.len());
+    assert_eq!(now, before);
 }

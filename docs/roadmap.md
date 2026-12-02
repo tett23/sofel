@@ -34,7 +34,7 @@
 
 - **素の CFF のネイティブヒンティング**：素の CFF のフェイス（`load_bare_cff`）にはヒンティングつきのロードが無い。
 
-- **モジュールの設定**：`no-stem-darkening`、`darkening-parameters`、`increase-x-height`、`fallback-script`、`default-script` を FreeType の既定値に固定している。設定を受け取る API は無い。[ADR 0086](adr/0086-hinting-module-properties.md) で、ロード指定で受け取ると採択した（未実装）。
+- **モジュールの設定の残り**：自動ヒンタ、CFF/CFF2、Type1、CID は、Rust API と CLI で `no-stem-darkening` と `darkening-parameters` を受け取る。自動ヒンタは `increase-x-height`、`fallback-script`、HarfBuzz 構成での `default-script` も受け取る。Type1 と CID の設定付きロードは共通フェイスの C API にまだ接続していない（[ADR 0086](adr/0086-hinting-module-properties.md)）。
 - **`Outlines` 以外のフェイス**：Type1、CID、Type42、PFR、素の CFF のフェイスは自動ヒンティングできない。
 
 ## HarfBuzz のサニタイザの移植

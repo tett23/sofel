@@ -57,6 +57,10 @@ pub struct NativeBlueZones {
     pub blue_fuzz: i64,
     /// LanguageGroup.
     pub language_group: i32,
+    /// StdHW, the horizontal standard stem width in font units.
+    pub std_hw: i64,
+    /// StdVW, the vertical standard stem width in font units.
+    pub std_vw: i64,
 }
 
 #[derive(Clone, Debug)]
@@ -305,7 +309,25 @@ pub(crate) fn native_blue_zones(data: &[u8]) -> Option<NativeBlueZones> {
         blue_shift: parse_blue_scalar(data, b"/BlueShift", 7, 1)?,
         blue_fuzz: parse_blue_scalar(data, b"/BlueFuzz", 1, 1)?,
         language_group: i32::try_from(parse_blue_scalar(data, b"/LanguageGroup", 0, 1)?).ok()?,
+        std_hw: parse_stem_width(data, b"/StdHW")?,
+        std_vw: parse_stem_width(data, b"/StdVW")?,
     })
+}
+
+fn parse_stem_width(data: &[u8], name: &[u8]) -> Option<i64> {
+    let Some(at) = data.windows(name.len()).position(|window| window == name) else {
+        return Some(0);
+    };
+    let rest = data.get(at.checked_add(name.len())?..)?.trim_ascii_start();
+    let rest = rest.strip_prefix(b"[")?.trim_ascii_start();
+    let end = rest
+        .iter()
+        .position(|byte| byte.is_ascii_whitespace() || *byte == b']')?;
+    let value = core::str::from_utf8(rest.get(..end)?).ok()?.parse().ok()?;
+    rest.get(end..)?
+        .trim_ascii_start()
+        .starts_with(b"]")
+        .then_some(value)
 }
 
 fn parse_blue_scalar(data: &[u8], name: &[u8], default: i64, multiplier: i64) -> Option<i64> {

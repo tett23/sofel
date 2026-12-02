@@ -174,6 +174,7 @@ let info = outlines.draw(gid, scale, &mut scratch, &mut pen)?;
 - `draw` は `load`（点を `Scratch` に読む）と `Scratch::decompose`（命令を送る）を続けたもの。輪郭を移動してから分解したいとき（ラスタライズ）は、2つを分けて呼ぶ。`decompose(offset, multiplier, pen)` は、`FT_Outline_Translate` で `offset` だけ動かし、各点を `multiplier` 倍してから分解する。暗黙のon-curveの点（2点の中点、0へ切り捨て）がこの順に依存するので、FreeTypeと一致させるには同じ順で行う。
 - HarfBuzzのグリフの箱は `HbExtents`（[ADR 0021](adr/0021-cff-outlines.md)）：`HbExtents::new(instance)` でHarfBuzzのCFFとCFF2のアクセラレータ（`sofel_font::HbCff1`、`HbCff2`）を一度だけ作り、`glyph_extents(g)` で `hb_font_get_glyph_extents` と同じ箱（glyf、CFF2、CFFの順。拡大縮小なし）を、`scaled_glyph_extents(g, &scale)` で `HbScale` の拡大縮小をした箱を返す。位置だけを変えるときは `with_location(&location)` でアクセラレータを再利用する。CFF2の箱はHarfBuzzと同じく位置の係数を `f32`、差分が寄与するときのcharstringの値と積和を `f64` で計算する。すべての係数が0なら、同じ解釈器で16.16の `i64` を使う。CFFの箱はHarfBuzzの解釈器と同じく制御点を含み、FreeTypeの輪郭の `cbox` とは違うことがある。
 - 自動ヒンティング（FreeTypeの `FT_LOAD_FORCE_AUTOHINT`）は、フォントと位置ごとに `AutoHintCache::new(&outlines)` を一度作り、`outlines.load_auto_hinted(gid, ppem, HintTarget::Light, &mut cache, &mut scratch)` で読む。返るのは描画前のスロットの輪郭と26.6の送り幅で、描画モードは描画のときに選ぶ。キャッシュは各グリフのstyleと、styleごとのblue zoneと標準幅を持つ。`load_with_hint(…, HintMode::Auto, …)` は毎回キャッシュを作り直す（[ADR 0064](adr/0064-freetype-hinting-and-render-modes.md)）。
+- ヒンタのモジュールの設定（FreeType の `FT_Property_Set` に当たる）は、`HintProperties` に入れ、`load_with_hint_properties` と `load_auto_hinted_with_properties` にロードごとに渡す。`HintProperties::default()` は FreeType の既定の値を持ち、これを渡したロードは設定を省いたロードと同じ結果を返す。あるロードの設定は、同じキャッシュを使うほかのロードの結果を変えない。FreeType が `Invalid_Argument` で拒む値では、ロードせずに `OutlineError::InvalidHintProperties` を返す（[ADR 0086](adr/0086-hinting-module-properties.md)）。
 - `OutlineError`：グリフIDが範囲外（`InvalidGlyphIndex`）、glyfとlocaが無い（`NoGlyphData`）、グリフのデータが壊れている（`InvalidOutline`）、複合グリフが壊れている・循環している・深すぎる（`InvalidComposite`）、`OTTO` でCFFもCFF2も無い（`UnsupportedFormat`）、FreeTypeが開けないCFF（`InvalidCff`）、解読できないcharstring（`InvalidCharString`）、自動ヒンタが扱わないグリフ（VARCが覆うグリフ、`AutoHintUnsupported`）。エラーの前に送った命令は取り消されない。
 
 ## ラスタライズする（`sofel-raster`）
@@ -734,7 +735,7 @@ sofelのC ABIは、`hb_*` と `FT_*` と互換のABIではない（[ADR 0015](ad
 
 - `FT_Set_Charmap`：`sofel_font_nominal_glyph` は、HarfBuzzが選ぶcmapのサブテーブルで文字を引く。
 - 途中で止める輪郭の分解：ペンの関数は値を返さないので、`sofel_outline_decompose` を途中で止められない。
-- `FT_Property_Set`：ヒンタの設定は、既定の値に固定している（[ADR 0086](adr/0086-hinting-module-properties.md) が、ロードの指定として受けとると決めた。未実装）。
+- `FT_Property_Set`：ライブラリやモジュールの状態として持つ設定は無い。ヒンタの設定は `sofel_hint_properties_t` に入れ、`sofel_outline_load_with_hint_properties` や `sofel_outline_load_auto_hinted_with_properties` に、ロードの呼び出しごとに渡す（[ADR 0086](adr/0086-hinting-module-properties.md)）。Type1 と CID のフェイスは C から開けないので、その設定も C からは渡せない。
 - `hb_font_funcs`：フォントの値を引く関数は差しかえられない。
 - `FT_Memory`：確保の関数は差しかえられない。Rustから使うときは、`#[global_allocator]` で差しかえられる。
 
