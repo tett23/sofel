@@ -313,6 +313,38 @@ impl<'a> Cff<'a> {
         c.map(|c| Cff { post_format, ..c })
     }
 
+    /// [`Cff::num_glyphs`] of [`Cff::new`] without reading the rest of
+    /// the font: the CharStrings count of the Top DICT. When `Cff::new`
+    /// succeeds, the two are equal; `None` when this much cannot be read.
+    pub(crate) fn glyph_count(font: &Font<'a>) -> Option<u32> {
+        if font.sfnt().version() != u32::from_be_bytes(*b"OTTO") {
+            return None;
+        }
+        let (data, version) = match ft_table(font, cff::TAG2) {
+            Some(t) => (t, Version::Cff2),
+            None => (ft_table(font, cff::TAG)?, Version::Cff),
+        };
+        let header = Header::new(data).ok()?;
+        let hdr = usize::from(header.header_size);
+        let top_data = match version {
+            Version::Cff2 => be::slice_at(data, hdr, usize::from(header.top_dict_length))?,
+            Version::Cff => {
+                let names = ft_index(data, hdr as u64, version).ok()?;
+                let top_at = index_end(&names, hdr);
+                let tops = ft_index(data, top_at as u64, version).ok()?;
+                if tops.is_empty() {
+                    &[][..]
+                } else {
+                    tops.ft_element(0)?
+                }
+            }
+        };
+        let top = TopDict::parse(top_data, version).ok()?;
+        ft_index(data, top.char_strings, version)
+            .ok()
+            .map(|i| i.len())
+    }
+
     /// Opens a table of an sfnt font: `data` runs from the start of the
     /// table to the end of the file, `units_per_em` is `head`'s, and
     /// `fvar_axes` the axis count of `fvar` if any (ADR 0021).

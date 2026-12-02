@@ -132,6 +132,15 @@ static void check_declarations(void) {
                        sofel_move_to_func_t, sofel_line_to_func_t, sofel_quad_to_func_t,
                        sofel_cubic_to_func_t, sofel_close_func_t, void *) =
       sofel_outline_decompose;
+  int32_t (*decompose_until)(const sofel_outline_scratch_t *, int32_t, int32_t, int32_t,
+                             sofel_move_to_until_func_t, sofel_line_to_until_func_t,
+                             sofel_quad_to_until_func_t, sofel_cubic_to_until_func_t,
+                             sofel_close_until_func_t, void *, int32_t *) =
+      sofel_outline_decompose_until;
+  int32_t (*ft_charmap_glyph)(const sofel_font_t *, size_t, uint32_t, uint32_t *) =
+      sofel_font_ft_charmap_glyph;
+  int32_t (*ft_charmap_next)(const sofel_font_t *, size_t, uint32_t, uint32_t *, uint32_t *) =
+      sofel_font_ft_charmap_next;
   int32_t (*stroke)(const sofel_outline_scratch_t *, int32_t, uint32_t, int32_t, uint32_t,
                     sofel_move_to_func_t, sofel_line_to_func_t, sofel_quad_to_func_t,
                     sofel_cubic_to_func_t, sofel_close_func_t, void *) = sofel_outline_stroke;
@@ -221,6 +230,8 @@ static void check_declarations(void) {
       (const void *)scratch_create,  (const void *)scratch_destroy,
       (const void *)pixel_scale,     (const void *)load,
       (const void *)decompose,       (const void *)draw,
+      (const void *)decompose_until, (const void *)ft_charmap_glyph,
+      (const void *)ft_charmap_next,
       (const void *)raster_create,   (const void *)raster_create_cells,
       (const void *)raster_destroy,  (const void *)raster_clear,
       (const void *)raster_move_to,  (const void *)raster_line_to,
@@ -620,6 +631,108 @@ static void test_ft_glyph_metrics_and_charmaps(const sofel_font_t *font) {
   CHECK(maps[3 * needed] == 777);
   CHECK(sofel_font_ft_charmaps(NULL, maps, needed, &len) == SOFEL_ERROR_NULL);
   CHECK(sofel_font_ft_charmaps(font, maps, needed, NULL) == SOFEL_ERROR_NULL);
+}
+
+/* sofel ADR 0104: the stoppable pen, which stops at command `stop`. */
+struct until_recorder {
+  struct recorder rec;
+  size_t commands;
+  size_t stop;
+  int32_t value;
+};
+
+static int32_t until_result(struct until_recorder *u) {
+  return u->commands++ == u->stop ? u->value : 0;
+}
+
+static int32_t until_move_to(void *user, int32_t x, int32_t y) {
+  rec_move_to(&((struct until_recorder *)user)->rec, x, y);
+  return until_result(user);
+}
+
+static int32_t until_line_to(void *user, int32_t x, int32_t y) {
+  rec_line_to(&((struct until_recorder *)user)->rec, x, y);
+  return until_result(user);
+}
+
+static int32_t until_quad_to(void *user, int32_t cx, int32_t cy, int32_t x, int32_t y) {
+  rec_quad_to(&((struct until_recorder *)user)->rec, cx, cy, x, y);
+  return until_result(user);
+}
+
+static int32_t until_cubic_to(void *user, int32_t c1x, int32_t c1y, int32_t c2x, int32_t c2y,
+                              int32_t x, int32_t y) {
+  rec_cubic_to(&((struct until_recorder *)user)->rec, c1x, c1y, c2x, c2y, x, y);
+  return until_result(user);
+}
+
+static int32_t until_close(void *user) {
+  rec_close(&((struct until_recorder *)user)->rec);
+  return until_result(user);
+}
+
+/* sofel ADR 0104: lookups in a numbered charmap, and the stoppable
+ * decomposition. */
+static void test_ft_charmap_lookups_and_decompose_until(const sofel_font_t *font) {
+  uint32_t glyph = 777, next = 777, again = 0;
+  size_t charmap;
+  int32_t cbox[4], pen_result = 777;
+  uint32_t overlap = 0;
+  struct recorder all;
+  struct until_recorder u;
+  sofel_outline_scratch_t *scratch = sofel_outline_scratch_create();
+
+  /* I5: charmap 0 has format 14, and there are 2 charmaps. */
+  for (charmap = 0; charmap <= 2; charmap += 2) {
+    CHECK(sofel_font_ft_charmap_glyph(font, charmap, 0x41, &glyph) ==
+          SOFEL_ERROR_INVALID_ARGUMENT);
+    CHECK(sofel_font_ft_charmap_next(font, charmap, 0, &next, &glyph) ==
+          SOFEL_ERROR_INVALID_ARGUMENT);
+    CHECK(glyph == 777 && next == 777);
+  }
+  CHECK(sofel_font_ft_charmap_next(font, 1, 0, &next, &glyph) == SOFEL_OK);
+  CHECK(next > 0 && glyph != 0);
+  CHECK(sofel_font_ft_charmap_glyph(font, 1, next, &again) == SOFEL_OK && again == glyph);
+  glyph = next = 777;
+  CHECK(sofel_font_ft_charmap_next(font, 1, 0xFFFFFFFFu, &next, &glyph) ==
+        SOFEL_ERROR_NOT_FOUND);
+  CHECK(glyph == 777 && next == 777);
+  CHECK(sofel_font_ft_charmap_glyph(NULL, 1, 0x41, &glyph) == SOFEL_ERROR_NULL);
+  CHECK(sofel_font_ft_charmap_glyph(font, 1, 0x41, NULL) == SOFEL_ERROR_NULL);
+  CHECK(sofel_font_ft_charmap_next(font, 1, 0, NULL, &glyph) == SOFEL_ERROR_NULL);
+  CHECK(sofel_font_ft_charmap_next(font, 1, 0, &next, NULL) == SOFEL_ERROR_NULL);
+
+  CHECK(scratch != NULL);
+  CHECK(sofel_outline_load(font, NULL, 1, SOFEL_SCALE_NONE, 0, 0, scratch, cbox, &overlap) ==
+        SOFEL_OK);
+  all.len = 0;
+  CHECK(sofel_outline_decompose(scratch, 0, 0, 1, rec_move_to, rec_line_to, rec_quad_to,
+                                rec_cubic_to, rec_close, &all) == SOFEL_OK);
+  CHECK(all.len > 3 && all.len <= MAX_COMMANDS);
+  /* I3: a pen that returns 0 sees every command. */
+  u.rec.len = 0; u.commands = 0; u.stop = (size_t)-1; u.value = 0;
+  CHECK(sofel_outline_decompose_until(scratch, 0, 0, 1, until_move_to, until_line_to,
+                                      until_quad_to, until_cubic_to, until_close, &u,
+                                      &pen_result) == SOFEL_OK);
+  CHECK(pen_result == 0 && same_commands(&u.rec, all.data, all.len));
+  /* I4: the first move_to returns 1; nothing else is called. */
+  u.rec.len = 0; u.commands = 0; u.stop = 0; u.value = 1;
+  CHECK(sofel_outline_decompose_until(scratch, 0, 0, 1, until_move_to, until_line_to,
+                                      until_quad_to, until_cubic_to, until_close, &u,
+                                      &pen_result) == SOFEL_OK);
+  CHECK(pen_result == 1 && u.commands == 1 && same_commands(&u.rec, all.data, 3));
+  pen_result = 777;
+  CHECK(sofel_outline_decompose_until(NULL, 0, 0, 1, until_move_to, until_line_to,
+                                      until_quad_to, until_cubic_to, until_close, &u,
+                                      &pen_result) == SOFEL_ERROR_NULL);
+  CHECK(sofel_outline_decompose_until(scratch, 0, 0, 1, until_move_to, until_line_to,
+                                      until_quad_to, until_cubic_to, NULL, &u,
+                                      &pen_result) == SOFEL_ERROR_NULL);
+  CHECK(sofel_outline_decompose_until(scratch, 0, 0, 1, until_move_to, until_line_to,
+                                      until_quad_to, until_cubic_to, until_close, &u,
+                                      NULL) == SOFEL_ERROR_NULL);
+  CHECK(pen_result == 777);
+  sofel_outline_scratch_destroy(scratch);
 }
 
 static void test_outlines(const sofel_font_t *font) {
@@ -3381,6 +3494,7 @@ int main(void) {
 
   test_font(font);
   test_ft_glyph_metrics_and_charmaps(font);
+  test_ft_charmap_lookups_and_decompose_until(font);
   test_layout_queries(font);
   test_math_acceptance();
   inv2_feature_tags_outputs();

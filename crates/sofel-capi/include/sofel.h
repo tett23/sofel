@@ -1518,6 +1518,42 @@ int32_t sofel_font_ft_glyph_metrics(const sofel_font_t *font, const sofel_locati
 int32_t sofel_font_ft_charmaps(const sofel_font_t *font, int32_t *out, size_t capacity,
                                size_t *len);
 
+/*
+ * The glyph of `code` in the charmap numbered `charmap` in the list of
+ * sofel_font_ft_charmaps: what FT_Get_Char_Index gives after
+ * FT_Set_Charmap selects that charmap (sofel ADR 0104). The charmap is
+ * passed with each call instead of being kept in the font, so the font
+ * stays immutable. A glyph not below FreeType's glyph count is 0, as in
+ * FT_Get_Char_Index. SOFEL_ERROR_NOT_FOUND when the glyph is 0;
+ * SOFEL_ERROR_INVALID_ARGUMENT when `charmap` is not below the number of
+ * charmaps or names a charmap of format 14 or 15, which FT_Set_Charmap
+ * refuses.
+ *
+ * Rust: sofel_font::Font::ft_charmap_glyph
+ * HarfBuzz: none
+ * FreeType: FT_Set_Charmap, FT_Get_Char_Index
+ */
+int32_t sofel_font_ft_charmap_glyph(const sofel_font_t *font, size_t charmap, uint32_t code,
+                                    uint32_t *glyph);
+
+/*
+ * The first code above `code` that the charmap numbered `charmap` maps to
+ * a glyph other than 0, and that glyph: what FT_Get_Next_Char gives after
+ * FT_Set_Charmap selects that charmap, so codes whose glyph is not below
+ * FreeType's glyph count are skipped (sofel ADR 0104).
+ * SOFEL_ERROR_NOT_FOUND when there is no such code (always after
+ * 0xFFFFFFFF); SOFEL_ERROR_INVALID_ARGUMENT as for
+ * sofel_font_ft_charmap_glyph. FreeType's walk from FT_Get_First_Char is
+ * code 0 with sofel_font_ft_charmap_glyph, when it is found, followed by
+ * this function from `code` = 0 until SOFEL_ERROR_NOT_FOUND.
+ *
+ * Rust: sofel_font::Font::ft_charmap_next
+ * HarfBuzz: none
+ * FreeType: FT_Set_Charmap, FT_Get_First_Char, FT_Get_Next_Char
+ */
+int32_t sofel_font_ft_charmap_next(const sofel_font_t *font, size_t charmap, uint32_t code,
+                                   uint32_t *next_code, uint32_t *glyph);
+
 /* ----------------------------------------------------------- outlines */
 
 /*
@@ -1575,6 +1611,26 @@ typedef void (*sofel_cubic_to_func_t)(void *user, int32_t c1x, int32_t c1y, int3
  * FreeType: none
  */
 typedef void (*sofel_close_func_t)(void *user);
+
+/*
+ * The pen of sofel_outline_decompose_until: the functions above, except
+ * that each returns an int32_t. A value other than 0 stops the
+ * decomposition, as a nonzero return of an FT_Outline_Funcs function
+ * stops FT_Outline_Decompose (sofel ADR 0104).
+ *
+ * Rust: none
+ * HarfBuzz: none
+ * FreeType: FT_Outline_MoveToFunc, FT_Outline_LineToFunc,
+ *           FT_Outline_ConicToFunc, FT_Outline_CubicToFunc
+ */
+typedef int32_t (*sofel_move_to_until_func_t)(void *user, int32_t x, int32_t y);
+typedef int32_t (*sofel_line_to_until_func_t)(void *user, int32_t x, int32_t y);
+typedef int32_t (*sofel_quad_to_until_func_t)(void *user, int32_t cx, int32_t cy, int32_t x,
+                                              int32_t y);
+typedef int32_t (*sofel_cubic_to_until_func_t)(void *user, int32_t c1x, int32_t c1y,
+                                               int32_t c2x, int32_t c2y, int32_t x,
+                                               int32_t y);
+typedef int32_t (*sofel_close_until_func_t)(void *user);
 
 /* Keep font units (FT_LOAD_NO_SCALE); the x and y scales are ignored. */
 #define SOFEL_SCALE_NONE 0
@@ -1894,6 +1950,30 @@ int32_t sofel_outline_decompose(const sofel_outline_scratch_t *scratch, int32_t 
                                 sofel_quad_to_func_t quad_to,
                                 sofel_cubic_to_func_t cubic_to, sofel_close_func_t close,
                                 void *user);
+
+/*
+ * sofel_outline_decompose with a pen that can stop it (sofel ADR 0104).
+ * The commands are those of sofel_outline_decompose with the same
+ * arguments, until a pen function returns a value other than 0: no
+ * function is called after that one, its value is written to
+ * *pen_result, and SOFEL_OK is returned, even when the outline has an
+ * error past that point. When every function returns 0,
+ * *pen_result is 0. The return value stays SOFEL_OK or a negative
+ * SOFEL_ERROR_*, so a pen's value never mixes with sofel's errors;
+ * *pen_result is written only on success.
+ *
+ * Rust: sofel_outline::Scratch::decompose
+ * HarfBuzz: none
+ * FreeType: FT_Outline_Translate, FT_Outline_Decompose
+ */
+int32_t sofel_outline_decompose_until(const sofel_outline_scratch_t *scratch, int32_t dx,
+                                      int32_t dy, int32_t multiplier,
+                                      sofel_move_to_until_func_t move_to,
+                                      sofel_line_to_until_func_t line_to,
+                                      sofel_quad_to_until_func_t quad_to,
+                                      sofel_cubic_to_until_func_t cubic_to,
+                                      sofel_close_until_func_t close, void *user,
+                                      int32_t *pen_result);
 
 /* Corner joins for sofel_outline_stroke. */
 #define SOFEL_STROKE_JOIN_ROUND 0

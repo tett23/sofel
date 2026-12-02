@@ -358,6 +358,8 @@ jobs:
       # the Rust API, the subsetting ones checked against hb-dump --subset
       # (skipped in the rust job, which has no test data). docs/adr/0103:
       # Golem's FreeType metrics from the C ABI against ft-dump.
+      # docs/adr/0104: the stoppable decomposition on every glyph of the
+      # comparison fonts.
       - name: Test the C ABI's shaping and subsetting
         env:
           SOFEL_REQUIRE_TESTDATA: '1'
@@ -365,6 +367,7 @@ jobs:
           cargo test -p sofel-capi --test fixture
           cargo test -p sofel-capi --test variation adr0027_i03_location_changes_glyf_outline_and_box
           cargo test -p sofel-capi --test ft_metrics
+          cargo test --release -p sofel-capi --test adr0104
           sh scripts/test-capi.sh native
 
   # docs/adr/0004, docs/adr/0007

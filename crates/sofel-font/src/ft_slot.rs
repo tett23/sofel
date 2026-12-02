@@ -1,5 +1,6 @@
-//! FreeType's glyph slot metrics without hinting or scaling, and the
-//! charmaps of a face (sofel ADR 0103).
+//! FreeType's glyph slot metrics without hinting or scaling, the
+//! charmaps of a face (sofel ADR 0103), and the lookups in a charmap
+//! (sofel ADR 0104).
 //!
 //! Ported from FreeType 2.15.0 (commit
 //! 37515cf56ba3349656049edbed89ffc6f6466f2d): `src/truetype/ttgload.c`
@@ -8,8 +9,11 @@
 //! (`tt_face_build_cmaps`, `tt_face_build_dmaps` and the functions that
 //! find a DMAP subtable), `src/sfnt/sfobjs.c` (`sfnt_find_encoding` and
 //! the charmaps of `sfnt_load_face`), `src/cff/cffobjs.c` (the charmaps
-//! of `cff_face_init`) and `src/psnames/psmodule.c` (`ps_unicode_value`,
-//! `ps_unicodes_init`). Copyright (C) 1996-2026 by David Turner, Robert
+//! of `cff_face_init`), `src/cff/cffcmap.c` (`cff_cmap_encoding_char_index`
+//! and `cff_cmap_encoding_char_next`), `src/base/ftobjs.c`
+//! (`FT_Set_Charmap`, `FT_Get_Char_Index`, `FT_Get_Next_Char`) and
+//! `src/psnames/psmodule.c` (`ps_unicode_value`, `ps_unicodes_init`,
+//! `ps_unicodes_char_index`, `ps_unicodes_char_next`). Copyright (C) 1996-2026 by David Turner, Robert
 //! Wilhelm, and Werner Lemberg. Used under the FreeType License (FTL); see
 //! THIRD_PARTY_NOTICES.md.
 
@@ -310,11 +314,18 @@ impl Sub {
 /// that pass the validator at `FT_VALIDATE_DEFAULT`, in record order.
 /// `None` when the table is shorter than its header.
 fn build_cmaps(table: &[u8], num_glyphs: u32) -> Option<Vec<Sub>> {
+    build_cmaps_up_to(table, num_glyphs, usize::MAX)
+}
+
+/// [`build_cmaps`], stopping after `limit` subtables. Records that share
+/// a subtable validate it once.
+fn build_cmaps_up_to(table: &[u8], num_glyphs: u32, limit: usize) -> Option<Vec<Sub>> {
     if table.len() < 4 {
         return None;
     }
     let declared = usize::from(be::u16_at(table, 2)?);
     let size = table.len();
+    let mut checked: Vec<(u32, bool)> = Vec::new();
     let subs = (0..declared)
         .map_while(|i| {
             let at = i.checked_mul(8)?.checked_add(4)?;
@@ -332,10 +343,17 @@ fn build_cmaps(table: &[u8], num_glyphs: u32) -> Option<Vec<Sub>> {
             if !matches!(format, 0 | 2 | 4 | 6 | 8 | 10 | 12 | 13 | 14 | 15) {
                 return None;
             }
-            let mut broken = false;
-            cmap::validate_subtable(table, offset, Some(num_glyphs), &mut |d| {
-                broken |= d.severity == Severity::Error;
-            });
+            let broken = match checked.iter().find(|(o, _)| *o == offset) {
+                Some(&(_, b)) => b,
+                None => {
+                    let mut broken = false;
+                    cmap::validate_subtable(table, offset, Some(num_glyphs), &mut |d| {
+                        broken |= d.severity == Severity::Error;
+                    });
+                    checked.push((offset, broken));
+                    broken
+                }
+            };
             (!broken).then_some(Sub {
                 platform,
                 encoding,
@@ -343,6 +361,7 @@ fn build_cmaps(table: &[u8], num_glyphs: u32) -> Option<Vec<Sub>> {
                 offset,
             })
         })
+        .take(limit)
         .collect();
     Some(subs)
 }
@@ -379,6 +398,15 @@ impl Font<'_> {
             format: i32::from(s.format),
             source,
         };
+        let subs = self.ft_table_charmaps();
+        let mut out: Vec<FtCharmap> = subs.iter().map(|(s, src)| charmap(s, *src)).collect();
+        self.ft_add_made_charmaps(&mut out);
+        out
+    }
+
+    /// The first charmaps of [`Font::ft_charmaps`]: those of `cmap` and
+    /// `DMAP` (`tt_face_build_cmaps` and `tt_face_build_dmaps`).
+    fn ft_table_charmaps(&self) -> Vec<(Sub, FtCharmapSource)> {
         let cmaps = self
             .table(cmap::TAG)
             .and_then(|t| build_cmaps(t, self.num_glyphs));
@@ -432,7 +460,11 @@ impl Font<'_> {
                 subs.push((s, FtCharmapSource::Dmap(s.offset)));
             }
         }
-        let mut out: Vec<FtCharmap> = subs.iter().map(|(s, src)| charmap(s, *src)).collect();
+        subs
+    }
+
+    /// The charmaps FreeType makes itself, after those of the tables.
+    fn ft_add_made_charmaps(&self, out: &mut Vec<FtCharmap>) {
         let names = FtCharmap {
             platform_id: 3,
             encoding_id: 1,
@@ -490,7 +522,6 @@ impl Font<'_> {
                 });
             }
         }
-        out
     }
 }
 
@@ -500,12 +531,17 @@ fn ps_has_unicode(name: &[u8]) -> bool {
     !name.is_empty() && ps_unicode_value(name) != 0
 }
 
-/// `ps_unicode_value` without the variant bit: `uniXXXX` (four
-/// upper-case hexadecimal digits), `uXXXX` to `uXXXXXX`, each optionally
-/// followed by a suffix after a dot, or a name of the Adobe Glyph List
-/// (without the suffix after a dot that is not the first character); 0
-/// for none.
+/// `ps_unicode_value` without the variant bit.
 fn ps_unicode_value(name: &[u8]) -> u32 {
+    base_glyph(ps_unicode_value_with_variant(name))
+}
+
+/// `ps_unicode_value`: `uniXXXX` (four upper-case hexadecimal digits),
+/// `uXXXX` to `uXXXXXX`, each optionally followed by a suffix after a
+/// dot, or a name of the Adobe Glyph List up to its first dot, which
+/// must not be the first character; 0 for none. A suffix after a dot
+/// sets [`VARIANT_BIT`].
+fn ps_unicode_value_with_variant(name: &[u8]) -> u32 {
     let hex = |digits: &[u8], max: usize| {
         let mut value = 0u32;
         let mut count = 0usize;
@@ -520,26 +556,379 @@ fn ps_unicode_value(name: &[u8]) -> u32 {
         }
         (value, count)
     };
-    let ends = |rest: Option<&u8>| matches!(rest, None | Some(b'.'));
+    let ends = |value: u32, rest: Option<&u8>| match rest {
+        None => Some(value),
+        Some(b'.') => Some(value | VARIANT_BIT),
+        Some(_) => None,
+    };
     if let Some(digits) = name.strip_prefix(b"uni") {
         let (value, count) = hex(digits, 4);
-        if count == 4 && ends(digits.get(4)) {
-            return value;
+        if count == 4
+            && let Some(v) = ends(value, digits.get(4))
+        {
+            return v;
         }
     }
     if let Some(digits) = name.strip_prefix(b"u") {
         let (value, count) = hex(digits, 6);
-        if count >= 4 && ends(digits.get(count)) {
-            return value;
+        if count >= 4
+            && let Some(v) = ends(value, digits.get(count))
+        {
+            return v;
         }
     }
-    let base = name
-        .iter()
-        .skip(1)
-        .position(|&b| b == b'.')
-        .and_then(|p| name.get(..p.saturating_add(1)))
-        .unwrap_or(name);
-    sofel_type1::type42::adobe_glyph_list_unicode(base).unwrap_or(0)
+    let dot = name.iter().position(|&b| b == b'.');
+    let base = name.get(..dot.unwrap_or(name.len())).unwrap_or(name);
+    if base.is_empty() {
+        return 0;
+    }
+    let value = sofel_type1::type42::adobe_glyph_list_unicode(base).unwrap_or(0);
+    if dot.is_some() {
+        value | VARIANT_BIT
+    } else {
+        value
+    }
+}
+
+// ------------------------------------------- lookups in a charmap
+
+/// The charmap number given to [`Font::ft_charmap_glyph`] or
+/// [`Font::ft_charmap_next`] names no charmap FreeType can select: it is
+/// not below the length of [`Font::ft_charmaps`], or the charmap has
+/// format 14 or 15, which `FT_Set_Charmap` refuses (sofel ADR 0104).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct InvalidCharmap;
+
+impl Font<'_> {
+    /// The glyph of `code` in charmap `charmap` of [`Font::ft_charmaps`]:
+    /// FreeType's `FT_Get_Char_Index` after `FT_Set_Charmap` with that
+    /// charmap (sofel ADR 0104). `None` when FreeType gives 0, which it
+    /// also gives for a glyph not below the face's glyph count.
+    pub fn ft_charmap_glyph(
+        &self,
+        charmap: usize,
+        code: u32,
+    ) -> Result<Option<GlyphId>, InvalidCharmap> {
+        let (lookup, num_glyphs) = self.ft_charmap_lookup(charmap)?;
+        Ok(lookup
+            .char_index(code)
+            .filter(|&g| g != 0 && g < num_glyphs)
+            .map(GlyphId))
+    }
+
+    /// The first code above `code` that charmap `charmap` of
+    /// [`Font::ft_charmaps`] maps to a glyph other than 0, with that
+    /// glyph: FreeType's `FT_Get_Next_Char` after `FT_Set_Charmap`, which
+    /// skips the codes whose glyph is not below the face's glyph count
+    /// (sofel ADR 0104). `None` when there is none, and always after
+    /// 0xFFFFFFFF.
+    pub fn ft_charmap_next(
+        &self,
+        charmap: usize,
+        code: u32,
+    ) -> Result<Option<(u32, GlyphId)>, InvalidCharmap> {
+        let (lookup, num_glyphs) = self.ft_charmap_lookup(charmap)?;
+        if num_glyphs == 0 {
+            return Ok(None);
+        }
+        // `FT_Get_Next_Char`: call `char_next` again while it gives a
+        // glyph not below the glyph count.
+        let mut at = code;
+        while at != u32::MAX {
+            let Some((next, glyph)) = lookup.char_next(at) else {
+                return Ok(None);
+            };
+            if glyph < num_glyphs {
+                return Ok(Some((next, GlyphId(glyph))));
+            }
+            at = next;
+        }
+        Ok(None)
+    }
+
+    /// The lookup of charmap `charmap` and FreeType's `face->num_glyphs`.
+    fn ft_charmap_lookup(&self, charmap: usize) -> Result<(Lookup<'_>, u32), InvalidCharmap> {
+        // The charmaps of the tables come first. When `charmap` is one of
+        // `cmap`'s, only the subtables up to it are validated; the made
+        // charmaps, which read the glyph names or the CFF font, are
+        // listed only when `charmap` is past those of the tables.
+        let first = self
+            .table(cmap::TAG)
+            .and_then(|t| build_cmaps_up_to(t, self.num_glyphs, charmap.saturating_add(1)))
+            .and_then(|subs| subs.get(charmap).copied());
+        let subs = match first {
+            Some(s) => alloc::vec![(s, FtCharmapSource::Cmap(s.offset))],
+            None => self.ft_table_charmaps(),
+        };
+        let index = if first.is_some() { 0 } else { charmap };
+        let source = match subs.get(index) {
+            // `FT_Set_Charmap` refuses formats 14 and 15.
+            Some((s, _)) if s.is_variation() => return Err(InvalidCharmap),
+            Some((_, source)) => *source,
+            None => {
+                let charmaps = self.ft_charmaps();
+                charmaps.get(charmap).ok_or(InvalidCharmap)?.source
+            }
+        };
+        let subtable = |tag: Tag, at: u32| {
+            self.table(tag)
+                .and_then(|t| cmap::Subtable::new(t, at).ok())
+                .map_or(Lookup::Empty, Lookup::Subtable)
+        };
+        let lookup = match source {
+            FtCharmapSource::Cmap(at) => subtable(cmap::TAG, at),
+            FtCharmapSource::Dmap(at) => subtable(Tag::new(b"DMAP"), at),
+            FtCharmapSource::GlyphNames => Lookup::Names(self.ft_names_charmap(&subs)),
+            FtCharmapSource::CffEncoding => Lookup::Codes(self.ft_cff_encoding_codes()),
+        };
+        Ok((lookup, self.ft_face_num_glyphs()))
+    }
+
+    /// FreeType's `face->num_glyphs`: for an `OTTO` font the CFF driver's
+    /// count (`cff_face_init`), except that `maxp`'s stays when CFF2 with
+    /// `VARC` has no more glyphs; else `maxp`'s.
+    fn ft_face_num_glyphs(&self) -> u32 {
+        if self.sfnt().version() != u32::from_be_bytes(*b"OTTO") {
+            return self.num_glyphs;
+        }
+        let cff2 = self.table(sofel_read::cff::TAG2).is_some();
+        match crate::Cff::glyph_count(self) {
+            // VARC can define glyphs beyond the CFF2 CharStrings INDEX.
+            Some(n) if cff2 && self.table(Tag::new(b"VARC")).is_some() && n <= self.num_glyphs => {
+                self.num_glyphs
+            }
+            Some(n) => n,
+            None => self.num_glyphs,
+        }
+    }
+
+    /// The table of the Unicode charmap FreeType makes from glyph names:
+    /// from the `post` names when `sfnt_load_face` made it, else from the
+    /// CFF charset (`cff_face_init`).
+    fn ft_names_charmap(&self, subs: &[(Sub, FtCharmapSource)]) -> Vec<(u32, u32)> {
+        let from_tables = subs
+            .iter()
+            .any(|(s, _)| matches!(s.encoding(), Encoding::Unicode | Encoding::MsSymbol));
+        if !from_tables {
+            // `tt_cmap_unicode_init`: `tt_face_get_ps_name` over the
+            // glyphs of `maxp`.
+            let mut index = alloc::vec![0u32; self.glyph_names_len()];
+            let names = self.glyph_names(&mut index);
+            let string = |k: usize| match &names {
+                Some(n) => self.ft_post_string_indexed(k, n),
+                None => self.ft_post_string(k),
+            };
+            let table = ps_unicodes(
+                (0..self.num_glyphs)
+                    .map(|g| self.ft_post_glyph_name(GlyphId(g), self.num_glyphs, &string)),
+            );
+            if !table.is_empty() {
+                return table;
+            }
+        }
+        // `cff_cmap_unicode_init`: the charset names of the CFF glyphs.
+        match crate::Cff::new(self) {
+            Ok(cff) if cff.version() == Version::Cff && cff.charset().is_some() => {
+                ps_unicodes((0..cff.num_glyphs()).map(|g| cff.charset_string(None, GlyphId(g))))
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// `encoding->codes` of the CFF font: the glyph of each code 0 to 255.
+    fn ft_cff_encoding_codes(&self) -> Vec<u32> {
+        let Ok(cff) = crate::Cff::new(self) else {
+            return Vec::new();
+        };
+        match (cff.encoding(), cff.charset()) {
+            (Some(encoding), Some(charset)) => (0..=255u8)
+                .map(|code| encoding.glyph(code, &charset))
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+}
+
+/// How a charmap maps codes: FreeType's `char_index` and `char_next` of
+/// its class.
+enum Lookup<'a> {
+    /// A charmap whose subtable sofel cannot read (none in practice: FreeType
+    /// keeps only those its validator accepts).
+    Empty,
+    /// A `cmap` or `DMAP` subtable (`src/sfnt/ttcmap.c`).
+    Subtable(cmap::Subtable<'a>),
+    /// FreeType's table of Unicode values and glyphs made from glyph
+    /// names (`PS_Unicodes`), sorted as `ps_unicodes_init` sorts it.
+    Names(Vec<(u32, u32)>),
+    /// The glyph of each code 0 to 255 (`cff_cmap_encoding_class_rec`).
+    Codes(Vec<u32>),
+}
+
+impl Lookup<'_> {
+    /// `char_index`: the glyph of `code`, as stored (0 is none).
+    fn char_index(&self, code: u32) -> Option<u32> {
+        match self {
+            Lookup::Empty => None,
+            Lookup::Subtable(s) => s.glyph(code).map(|g| g.0),
+            Lookup::Names(maps) => ps_unicodes_char_index(maps, code),
+            Lookup::Codes(codes) => codes.get(usize::try_from(code).ok()?).copied(),
+        }
+    }
+
+    /// `char_next`: the first code above `code` with a glyph other than
+    /// 0, with that glyph. `code` is below 0xFFFFFFFF.
+    fn char_next(&self, code: u32) -> Option<(u32, u32)> {
+        let from = code.checked_add(1)?;
+        match self {
+            Lookup::Empty => None,
+            Lookup::Subtable(s) => s.mappings_from(from).next().map(|(c, g)| (c, g.0)),
+            Lookup::Names(maps) => ps_unicodes_char_next(maps, code),
+            Lookup::Codes(codes) => (from..256).find_map(|c| {
+                let g = *codes.get(usize::try_from(c).ok()?)?;
+                (g != 0).then_some((c, g))
+            }),
+        }
+    }
+}
+
+/// `VARIANT_BIT` of `src/psnames/psmodule.c`: set in the value of a glyph
+/// name with a suffix after a dot.
+const VARIANT_BIT: u32 = 0x8000_0000;
+
+/// `BASE_GLYPH`.
+fn base_glyph(unicode: u32) -> u32 {
+    unicode & !VARIANT_BIT
+}
+
+/// The names `ps_unicodes_init` adds when the glyphs of their Unicode
+/// values are missing, with those values (`ft_extra_glyph_names`).
+const EXTRA_GLYPHS: [(&[u8], u32); 10] = [
+    (b"Delta", 0x0394),
+    (b"Omega", 0x03A9),
+    (b"fraction", 0x2215),
+    (b"hyphen", 0x00AD),
+    (b"macron", 0x02C9),
+    (b"mu", 0x03BC),
+    (b"periodcentered", 0x2219),
+    (b"space", 0x00A0),
+    (b"Tcommaaccent", 0x021A),
+    (b"tcommaaccent", 0x021B),
+];
+
+/// `ps_unicodes_init`: the `(unicode, glyph)` pairs of the glyph names
+/// (one per glyph, `None` for none), with the extra glyphs, sorted as
+/// `compare_uni_maps` sorts them. Empty when no name has a Unicode value.
+fn ps_unicodes<'n>(names: impl Iterator<Item = Option<&'n [u8]>>) -> Vec<(u32, u32)> {
+    // 0: not seen, 1: a candidate (with its glyph), 2: its value is mapped.
+    let mut extra = [(0u8, 0u32); 10];
+    let mut maps: Vec<(u32, u32)> = Vec::new();
+    for (glyph, name) in (0u32..).zip(names) {
+        let Some(name) = name.map(|n| n.split(|&b| b == 0).next().unwrap_or(n)) else {
+            continue;
+        };
+        if name.is_empty() {
+            continue;
+        }
+        if let Some(state) = EXTRA_GLYPHS
+            .iter()
+            .position(|(n, _)| *n == name)
+            .and_then(|i| extra.get_mut(i))
+            && state.0 == 0
+        {
+            *state = (1, glyph);
+        }
+        let unicode = ps_unicode_value_with_variant(name);
+        if base_glyph(unicode) != 0 {
+            if let Some(state) = EXTRA_GLYPHS
+                .iter()
+                .position(|&(_, u)| u == unicode)
+                .and_then(|i| extra.get_mut(i))
+            {
+                state.0 = 2;
+            }
+            maps.push((unicode, glyph));
+        }
+    }
+    maps.extend(
+        EXTRA_GLYPHS
+            .iter()
+            .zip(extra)
+            .filter(|(_, (state, _))| *state == 1)
+            .map(|(&(_, unicode), (_, glyph))| (unicode, glyph)),
+    );
+    // `compare_uni_maps`: by base value, the base glyph before its
+    // variants.
+    maps.sort_by(|a, b| {
+        base_glyph(a.0)
+            .cmp(&base_glyph(b.0))
+            .then_with(|| a.0.cmp(&b.0))
+    });
+    maps
+}
+
+/// `ps_unicodes_char_index`: a binary search that prefers the entry
+/// without the variant bit.
+fn ps_unicodes_char_index(maps: &[(u32, u32)], unicode: u32) -> Option<u32> {
+    let mut result = None;
+    let (mut min, mut max) = (0usize, maps.len());
+    let mut mid = max / 2;
+    while min < max {
+        let &(value, glyph) = maps.get(mid)?;
+        if value == unicode {
+            return Some(glyph);
+        }
+        let base = base_glyph(value);
+        if base == unicode {
+            result = Some(glyph);
+        }
+        if base < unicode {
+            min = mid.saturating_add(1);
+        } else {
+            max = mid;
+        }
+        // The prediction in a continuous block: the pointer moves by the
+        // unsigned difference, so a negative one leaves the range.
+        let step = usize::try_from(unicode.wrapping_sub(base)).unwrap_or(usize::MAX);
+        mid = match mid.checked_add(step) {
+            Some(m) if m < max && m >= min => m,
+            _ => min.saturating_add(max.saturating_sub(min) / 2),
+        };
+    }
+    result
+}
+
+/// `ps_unicodes_char_next` for a `code` below 0xFFFFFFFF.
+fn ps_unicodes_char_next(maps: &[(u32, u32)], code: u32) -> Option<(u32, u32)> {
+    let char_code = code.checked_add(1)?;
+    let mut result = 0u32;
+    // `min`, `max` and `mid` are `FT_UInt`: the prediction wraps.
+    let count = u32::try_from(maps.len()).ok()?;
+    let (mut min, mut max) = (0u32, count);
+    let mut mid = max / 2;
+    while min < max {
+        let &(value, glyph) = maps.get(usize::try_from(mid).ok()?)?;
+        if value == char_code {
+            return (glyph != 0).then_some((char_code, glyph));
+        }
+        let base = base_glyph(value);
+        if base == char_code {
+            result = glyph;
+        }
+        if base < char_code {
+            min = mid.saturating_add(1);
+        } else {
+            max = mid;
+        }
+        mid = mid.wrapping_add(char_code.wrapping_sub(base));
+        if mid >= max || mid < min {
+            mid = min.saturating_add(max.saturating_sub(min) / 2);
+        }
+    }
+    if result != 0 {
+        return Some((char_code, result));
+    }
+    let &(value, glyph) = maps.get(usize::try_from(min).ok()?)?;
+    (glyph != 0).then_some((base_glyph(value), glyph))
 }
 
 #[cfg(test)]

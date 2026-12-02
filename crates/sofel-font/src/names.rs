@@ -1104,7 +1104,11 @@ impl<'a> GlyphNames<'a, '_> {
 impl<'a> Font<'a> {
     /// [`Font::ft_post_string`], using the index for the strings
     /// HarfBuzz also has.
-    fn ft_post_string_indexed(&self, k: usize, names: &GlyphNames<'a, '_>) -> Option<&'a [u8]> {
+    pub(crate) fn ft_post_string_indexed(
+        &self,
+        k: usize,
+        names: &GlyphNames<'a, '_>,
+    ) -> Option<&'a [u8]> {
         let complete = names.offsets.len().saturating_sub(1);
         if k < complete && self.hb_post().is_some() {
             let s = names.string(k)?;

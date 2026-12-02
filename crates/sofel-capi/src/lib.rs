@@ -136,6 +136,14 @@ pub type QuadFunc = Option<extern "C" fn(*mut c_void, i32, i32, i32, i32)>;
 pub type CubicFunc = Option<extern "C" fn(*mut c_void, i32, i32, i32, i32, i32, i32)>;
 /// `sofel_close_func_t`.
 pub type CloseFunc = Option<extern "C" fn(*mut c_void)>;
+/// `sofel_move_to_until_func_t` and `sofel_line_to_until_func_t`.
+pub type PointUntilFunc = Option<extern "C" fn(*mut c_void, i32, i32) -> i32>;
+/// `sofel_quad_to_until_func_t`.
+pub type QuadUntilFunc = Option<extern "C" fn(*mut c_void, i32, i32, i32, i32) -> i32>;
+/// `sofel_cubic_to_until_func_t`.
+pub type CubicUntilFunc = Option<extern "C" fn(*mut c_void, i32, i32, i32, i32, i32, i32) -> i32>;
+/// `sofel_close_until_func_t`.
+pub type CloseUntilFunc = Option<extern "C" fn(*mut c_void) -> i32>;
 /// `sofel_diagnostic_func_t`.
 pub type DiagnosticFunc = Option<extern "C" fn(*mut c_void, *const SofelDiagnostic)>;
 /// `sofel_detail_func_t`.
@@ -2221,6 +2229,59 @@ pub unsafe extern "C" fn sofel_font_ft_charmaps(
     })())
 }
 
+/// `sofel_font_ft_charmap_glyph`.
+///
+/// # Safety
+///
+/// `font` is NULL or a live font; `glyph` is NULL or writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sofel_font_ft_charmap_glyph(
+    font: *const SofelFont,
+    charmap: usize,
+    code: u32,
+    glyph: *mut u32,
+) -> i32 {
+    // SAFETY: the caller's conditions.
+    let (font, glyph) = unsafe { (font_ref(font), w(glyph)) };
+    status((|| {
+        let (font, glyph) = (some(font)?, some(glyph)?);
+        let found = font
+            .ft_charmap_glyph(charmap, code)
+            .map_err(|_| ERROR_INVALID_ARGUMENT)?
+            .ok_or(ERROR_NOT_FOUND)?;
+        *glyph = found.0;
+        Ok(())
+    })())
+}
+
+/// `sofel_font_ft_charmap_next`.
+///
+/// # Safety
+///
+/// `font` is NULL or a live font; `next_code` and `glyph` are NULL or
+/// distinct writable locations.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sofel_font_ft_charmap_next(
+    font: *const SofelFont,
+    charmap: usize,
+    code: u32,
+    next_code: *mut u32,
+    glyph: *mut u32,
+) -> i32 {
+    // SAFETY: the caller's conditions.
+    let (font, next_code, glyph) = unsafe { (font_ref(font), w(next_code), w(glyph)) };
+    status((|| {
+        let (font, next_code, glyph) = (some(font)?, some(next_code)?, some(glyph)?);
+        let (next, found) = font
+            .ft_charmap_next(charmap, code)
+            .map_err(|_| ERROR_INVALID_ARGUMENT)?
+            .ok_or(ERROR_NOT_FOUND)?;
+        *next_code = next;
+        *glyph = found.0;
+        Ok(())
+    })())
+}
+
 // ---------------------------------------------------------------- CFF
 
 /// `sofel_font_is_cff`.
@@ -2472,6 +2533,53 @@ impl Pen for CPen {
     }
     fn close(&mut self) {
         (self.close)(self.user);
+    }
+}
+
+/// The C pen functions of `sofel_outline_decompose_until` as a [`Pen`]:
+/// after a function returns a value other than 0, the value is kept and
+/// no function is called again (sofel ADR 0104).
+struct CPenUntil {
+    move_to: extern "C" fn(*mut c_void, i32, i32) -> i32,
+    line_to: extern "C" fn(*mut c_void, i32, i32) -> i32,
+    quad_to: extern "C" fn(*mut c_void, i32, i32, i32, i32) -> i32,
+    cubic_to: extern "C" fn(*mut c_void, i32, i32, i32, i32, i32, i32) -> i32,
+    close: extern "C" fn(*mut c_void) -> i32,
+    user: *mut c_void,
+    /// What the function that stopped the decomposition returned; 0
+    /// while none has.
+    stopped: i32,
+}
+
+impl CPenUntil {
+    /// Calls `f` unless a function has stopped the decomposition.
+    fn call(&mut self, f: impl FnOnce(*mut c_void) -> i32) {
+        if self.stopped == 0 {
+            self.stopped = f(self.user);
+        }
+    }
+}
+
+impl Pen for CPenUntil {
+    fn move_to(&mut self, p: Point) {
+        let f = self.move_to;
+        self.call(|u| f(u, p.x, p.y));
+    }
+    fn line_to(&mut self, p: Point) {
+        let f = self.line_to;
+        self.call(|u| f(u, p.x, p.y));
+    }
+    fn quad_to(&mut self, c: Point, p: Point) {
+        let f = self.quad_to;
+        self.call(|u| f(u, c.x, c.y, p.x, p.y));
+    }
+    fn cubic_to(&mut self, c1: Point, c2: Point, p: Point) {
+        let f = self.cubic_to;
+        self.call(|u| f(u, c1.x, c1.y, c2.x, c2.y, p.x, p.y));
+    }
+    fn close(&mut self) {
+        let f = self.close;
+        self.call(|u| f(u));
     }
 }
 
@@ -3125,6 +3233,53 @@ pub unsafe extern "C" fn sofel_outline_decompose(
         multiplier,
         pen,
     ))
+}
+
+/// `sofel_outline_decompose_until`.
+///
+/// # Safety
+///
+/// `scratch` is NULL or a live work area that no other thread changes.
+/// The pen functions are NULL or functions of the declared types;
+/// `pen_result` is NULL or writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sofel_outline_decompose_until(
+    scratch: *const SofelOutlineScratch,
+    dx: i32,
+    dy: i32,
+    multiplier: i32,
+    move_to: PointUntilFunc,
+    line_to: PointUntilFunc,
+    quad_to: QuadUntilFunc,
+    cubic_to: CubicUntilFunc,
+    close: CloseUntilFunc,
+    user: *mut c_void,
+    pen_result: *mut i32,
+) -> i32 {
+    // SAFETY: the caller's conditions.
+    let (scratch, pen_result) = unsafe { (r(scratch), w(pen_result)) };
+    status((|| {
+        let (scratch, pen_result) = (some(scratch)?, some(pen_result)?);
+        let mut pen = CPenUntil {
+            move_to: some(move_to)?,
+            line_to: some(line_to)?,
+            quad_to: some(quad_to)?,
+            cubic_to: some(cubic_to)?,
+            close: some(close)?,
+            user,
+            stopped: 0,
+        };
+        let decomposed = scratch
+            .scratch
+            .decompose(Point { x: dx, y: dy }, multiplier, &mut pen);
+        // The decomposition ends where the pen stopped it: what is read
+        // after that, errors included, is not looked at.
+        if pen.stopped == 0 {
+            decomposed.map_err(outline_error)?;
+        }
+        *pen_result = pen.stopped;
+        Ok(())
+    })())
 }
 
 /// `sofel_outline_stroke`.
