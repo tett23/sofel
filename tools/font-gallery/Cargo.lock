@@ -40,13 +40,12 @@ version = "0.0.0"
 dependencies = [
  "sofel-bitmap",
  "sofel-bitmapfont",
- "sofel-bzip2",
  "sofel-color",
+ "sofel-container",
  "sofel-font",
  "sofel-geom",
  "sofel-glyph-render",
  "sofel-inflate",
- "sofel-lzw",
  "sofel-outline",
  "sofel-pfr",
  "sofel-png",
@@ -69,18 +68,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "sofel-container"
+version = "0.0.0"
+dependencies = [
+ "sofel-bzip2",
+ "sofel-inflate",
+ "sofel-lzw",
+ "sofel-woff",
+]
+
+[[package]]
 name = "sofel-font"
 version = "0.0.0"
 dependencies = [
  "sofel-bitmapfont",
- "sofel-bzip2",
  "sofel-geom",
- "sofel-inflate",
- "sofel-lzw",
  "sofel-pfr",
  "sofel-read",
  "sofel-type1",
- "sofel-woff",
 ]
 
 [[package]]
