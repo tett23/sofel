@@ -21,8 +21,8 @@ pub enum SubsetError {
         tag: Tag,
     },
     /// An input this version does not subset: part of the variable font
-    /// instancing that ADR 0022 defers, or one HarfBuzz fails on too
-    /// (ADR 0109, `unsupported.tsv`).
+    /// instancing that ADR 0115 has not finished yet, or one HarfBuzz
+    /// fails on too (ADR 0109, `unsupported.tsv`).
     Unsupported {
         /// The table (`    ` when not about a table).
         tag: Tag,

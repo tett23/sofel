@@ -1,7 +1,8 @@
 #!/bin/sh
 # Check that every place sofel-subset creates `Unsupported` has one row
 # in crates/sofel-subset/unsupported.tsv, and that every row is 後回し
-# (ADR 0109 I2).
+# (ADR 0109 I2) and has no basis beginning with `ADR 0022 deferred`
+# (ADR 0115 I3: ADR 0061 does not leave instancing to ADR 0022).
 #
 # Usage: check-subset-unsupported.sh [CRATE]   (default: crates/sofel-subset)
 #
@@ -41,6 +42,12 @@ while IFS="$tab" read -r file marker category basis; do
     echo "check-subset-unsupported: $file: $marker: category is '$category', not 後回し" >&2
     status=1
   fi
+  case $basis in
+    "ADR 0022 deferred"*)
+      echo "check-subset-unsupported: $file: $marker: the basis begins with 'ADR 0022 deferred'" >&2
+      status=1
+      ;;
+  esac
   if [ -z "$marker" ] || [ -z "$basis" ]; then
     echo "check-subset-unsupported: $file: a row without a marker or a basis" >&2
     status=1

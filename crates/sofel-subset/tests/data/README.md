@@ -12,7 +12,7 @@
 export HB_DUMP="$PWD/target/hb-dump/hb-dump"
 export SOFEL_FIXTURE_INPUTS=$(mktemp -d)
 export SOFEL_FIXTURE_OUTPUTS=$(mktemp -d)
-cargo test -p sofel-subset --test cff2 --test cff2_shared_global --test instance --test adr0109
+cargo test -p sofel-subset --test cff2 --test cff2_shared_global --test instance --test adr0109 --test adr0115
 ```
 
 各節のコマンドは、再生成した参照出力を `SOFEL_FIXTURE_OUTPUTS` に置く。
@@ -748,4 +748,112 @@ cmp "$SOFEL_FIXTURE_OUTPUTS/adr0109-cff1-cid-equal-hb15.otf" "crates/sofel-subse
 ```sh
 "$HB_DUMP" --subset --font-file="$SOFEL_FIXTURE_INPUTS/adr0109-cff1-cid-equal-no-hinting-hb15.otf" --output-file="$SOFEL_FIXTURE_OUTPUTS/adr0109-cff1-cid-equal-no-hinting-hb15.otf" --gids=1,2 --no-hinting
 cmp "$SOFEL_FIXTURE_OUTPUTS/adr0109-cff1-cid-equal-no-hinting-hb15.otf" "crates/sofel-subset/tests/data/adr0109-cff1-cid-equal-no-hinting-hb15.otf"
+```
+
+## adr0115-value-pin900-hb15.ttf
+
+`adr0115_i1_conditions_other_than_format_1_match_harfbuzz_away_from_the_default` が作る入力である。GSUB の FeatureVariations に、ConditionValue（形式2）の条件がある。wght を 900 に固定する。
+
+```sh
+"$HB_DUMP" --subset --font-file="$SOFEL_FIXTURE_INPUTS/adr0115-value-pin900-hb15.ttf" --output-file="$SOFEL_FIXTURE_OUTPUTS/adr0115-value-pin900-hb15.ttf" --gids=1-3 --instance=wght=900
+cmp "$SOFEL_FIXTURE_OUTPUTS/adr0115-value-pin900-hb15.ttf" "crates/sofel-subset/tests/data/adr0115-value-pin900-hb15.ttf"
+```
+
+## adr0115-value-pin500-hb15.ttf
+
+同じテストの入力である。GSUB の FeatureVariations に、ConditionValue（形式2）の条件がある。wght を 500 に固定する。
+
+```sh
+"$HB_DUMP" --subset --font-file="$SOFEL_FIXTURE_INPUTS/adr0115-value-pin500-hb15.ttf" --output-file="$SOFEL_FIXTURE_OUTPUTS/adr0115-value-pin500-hb15.ttf" --gids=1-3 --instance=wght=500
+cmp "$SOFEL_FIXTURE_OUTPUTS/adr0115-value-pin500-hb15.ttf" "crates/sofel-subset/tests/data/adr0115-value-pin500-hb15.ttf"
+```
+
+## adr0115-value-range-hb15.ttf
+
+同じテストの入力である。GSUB の FeatureVariations に、ConditionValue（形式2）の条件がある。wght を 400 から 900 の範囲にする。
+
+```sh
+"$HB_DUMP" --subset --font-file="$SOFEL_FIXTURE_INPUTS/adr0115-value-range-hb15.ttf" --output-file="$SOFEL_FIXTURE_OUTPUTS/adr0115-value-range-hb15.ttf" --gids=1-3 --instance=wght=400:900
+cmp "$SOFEL_FIXTURE_OUTPUTS/adr0115-value-range-hb15.ttf" "crates/sofel-subset/tests/data/adr0115-value-range-hb15.ttf"
+```
+
+## adr0115-and-pin900-hb15.ttf
+
+同じテストの入力である。GSUB の FeatureVariations に、ConditionValue（形式2）を子にした ConditionAnd（形式3）の条件がある。wght を 900 に固定する。
+
+```sh
+"$HB_DUMP" --subset --font-file="$SOFEL_FIXTURE_INPUTS/adr0115-and-pin900-hb15.ttf" --output-file="$SOFEL_FIXTURE_OUTPUTS/adr0115-and-pin900-hb15.ttf" --gids=1-3 --instance=wght=900
+cmp "$SOFEL_FIXTURE_OUTPUTS/adr0115-and-pin900-hb15.ttf" "crates/sofel-subset/tests/data/adr0115-and-pin900-hb15.ttf"
+```
+
+## adr0115-and-pin500-hb15.ttf
+
+同じテストの入力である。GSUB の FeatureVariations に、ConditionValue（形式2）を子にした ConditionAnd（形式3）の条件がある。wght を 500 に固定する。
+
+```sh
+"$HB_DUMP" --subset --font-file="$SOFEL_FIXTURE_INPUTS/adr0115-and-pin500-hb15.ttf" --output-file="$SOFEL_FIXTURE_OUTPUTS/adr0115-and-pin500-hb15.ttf" --gids=1-3 --instance=wght=500
+cmp "$SOFEL_FIXTURE_OUTPUTS/adr0115-and-pin500-hb15.ttf" "crates/sofel-subset/tests/data/adr0115-and-pin500-hb15.ttf"
+```
+
+## adr0115-and-range-hb15.ttf
+
+同じテストの入力である。GSUB の FeatureVariations に、ConditionValue（形式2）を子にした ConditionAnd（形式3）の条件がある。wght を 400 から 900 の範囲にする。
+
+```sh
+"$HB_DUMP" --subset --font-file="$SOFEL_FIXTURE_INPUTS/adr0115-and-range-hb15.ttf" --output-file="$SOFEL_FIXTURE_OUTPUTS/adr0115-and-range-hb15.ttf" --gids=1-3 --instance=wght=400:900
+cmp "$SOFEL_FIXTURE_OUTPUTS/adr0115-and-range-hb15.ttf" "crates/sofel-subset/tests/data/adr0115-and-range-hb15.ttf"
+```
+
+## adr0115-or-pin900-hb15.ttf
+
+同じテストの入力である。GSUB の FeatureVariations に、ConditionValue（形式2）を子にした ConditionOr（形式4）の条件がある。wght を 900 に固定する。
+
+```sh
+"$HB_DUMP" --subset --font-file="$SOFEL_FIXTURE_INPUTS/adr0115-or-pin900-hb15.ttf" --output-file="$SOFEL_FIXTURE_OUTPUTS/adr0115-or-pin900-hb15.ttf" --gids=1-3 --instance=wght=900
+cmp "$SOFEL_FIXTURE_OUTPUTS/adr0115-or-pin900-hb15.ttf" "crates/sofel-subset/tests/data/adr0115-or-pin900-hb15.ttf"
+```
+
+## adr0115-or-pin500-hb15.ttf
+
+同じテストの入力である。GSUB の FeatureVariations に、ConditionValue（形式2）を子にした ConditionOr（形式4）の条件がある。wght を 500 に固定する。
+
+```sh
+"$HB_DUMP" --subset --font-file="$SOFEL_FIXTURE_INPUTS/adr0115-or-pin500-hb15.ttf" --output-file="$SOFEL_FIXTURE_OUTPUTS/adr0115-or-pin500-hb15.ttf" --gids=1-3 --instance=wght=500
+cmp "$SOFEL_FIXTURE_OUTPUTS/adr0115-or-pin500-hb15.ttf" "crates/sofel-subset/tests/data/adr0115-or-pin500-hb15.ttf"
+```
+
+## adr0115-or-range-hb15.ttf
+
+同じテストの入力である。GSUB の FeatureVariations に、ConditionValue（形式2）を子にした ConditionOr（形式4）の条件がある。wght を 400 から 900 の範囲にする。
+
+```sh
+"$HB_DUMP" --subset --font-file="$SOFEL_FIXTURE_INPUTS/adr0115-or-range-hb15.ttf" --output-file="$SOFEL_FIXTURE_OUTPUTS/adr0115-or-range-hb15.ttf" --gids=1-3 --instance=wght=400:900
+cmp "$SOFEL_FIXTURE_OUTPUTS/adr0115-or-range-hb15.ttf" "crates/sofel-subset/tests/data/adr0115-or-range-hb15.ttf"
+```
+
+## adr0115-not-pin900-hb15.ttf
+
+同じテストの入力である。GSUB の FeatureVariations に、ConditionValue（形式2）を子にした ConditionNegate（形式5）の条件がある。wght を 900 に固定する。
+
+```sh
+"$HB_DUMP" --subset --font-file="$SOFEL_FIXTURE_INPUTS/adr0115-not-pin900-hb15.ttf" --output-file="$SOFEL_FIXTURE_OUTPUTS/adr0115-not-pin900-hb15.ttf" --gids=1-3 --instance=wght=900
+cmp "$SOFEL_FIXTURE_OUTPUTS/adr0115-not-pin900-hb15.ttf" "crates/sofel-subset/tests/data/adr0115-not-pin900-hb15.ttf"
+```
+
+## adr0115-not-pin500-hb15.ttf
+
+同じテストの入力である。GSUB の FeatureVariations に、ConditionValue（形式2）を子にした ConditionNegate（形式5）の条件がある。wght を 500 に固定する。
+
+```sh
+"$HB_DUMP" --subset --font-file="$SOFEL_FIXTURE_INPUTS/adr0115-not-pin500-hb15.ttf" --output-file="$SOFEL_FIXTURE_OUTPUTS/adr0115-not-pin500-hb15.ttf" --gids=1-3 --instance=wght=500
+cmp "$SOFEL_FIXTURE_OUTPUTS/adr0115-not-pin500-hb15.ttf" "crates/sofel-subset/tests/data/adr0115-not-pin500-hb15.ttf"
+```
+
+## adr0115-not-range-hb15.ttf
+
+同じテストの入力である。GSUB の FeatureVariations に、ConditionValue（形式2）を子にした ConditionNegate（形式5）の条件がある。wght を 400 から 900 の範囲にする。
+
+```sh
+"$HB_DUMP" --subset --font-file="$SOFEL_FIXTURE_INPUTS/adr0115-not-range-hb15.ttf" --output-file="$SOFEL_FIXTURE_OUTPUTS/adr0115-not-range-hb15.ttf" --gids=1-3 --instance=wght=400:900
+cmp "$SOFEL_FIXTURE_OUTPUTS/adr0115-not-range-hb15.ttf" "crates/sofel-subset/tests/data/adr0115-not-range-hb15.ttf"
 ```

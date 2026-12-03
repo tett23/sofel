@@ -36,8 +36,6 @@ pub(crate) struct Sub<'p, 's> {
     feature_index_count: u32,
     lookup_index_count: u32,
     cur_script_index: u32,
-    /// What this version cannot write, found while subsetting.
-    pub unsupported: Option<&'static str>,
     /// Whether the source table was found broken while subsetting.
     pub malformed: bool,
     /// An error from a helper that returns one, found while subsetting.
@@ -56,7 +54,6 @@ impl<'p, 's> Sub<'p, 's> {
             feature_index_count: 0,
             lookup_index_count: 0,
             cur_script_index: 0xFFFF,
-            unsupported: None,
             malformed: false,
             error: None,
         }
@@ -96,14 +93,6 @@ impl<'p, 's> Sub<'p, 's> {
             .unwrap_or(INVALID)
     }
 
-    /// Notes something this version cannot write.
-    pub fn unsupported(&mut self, reason: &'static str) {
-        if self.unsupported.is_none() {
-            self.unsupported = Some(reason);
-        }
-        self.s.err(Errors::OTHER);
-    }
-
     /// Notes broken source data (ADR 0109: [`SubsetError::Malformed`]).
     pub fn malformed(&mut self) {
         self.malformed = true;
@@ -119,7 +108,7 @@ impl<'p, 's> Sub<'p, 's> {
     }
 
     /// The result of subsetting `tag` with this context: what
-    /// [`Sub::fail`], [`Sub::malformed`] or [`Sub::unsupported`] noted,
+    /// [`Sub::fail`] or [`Sub::malformed`] noted,
     /// else `needed`.
     pub fn finish(&self, tag: Tag, needed: bool) -> Result<bool, SubsetError> {
         if let Some(error) = self.error {
@@ -128,10 +117,7 @@ impl<'p, 's> Sub<'p, 's> {
         if self.malformed {
             return Err(SubsetError::Malformed { tag });
         }
-        match self.unsupported {
-            Some(reason) => Err(SubsetError::Unsupported { tag, reason }),
-            None => Ok(needed),
-        }
+        Ok(needed)
     }
 
     /// `OffsetTo::serialize_subset` (and `serialize_serialize`) for an
@@ -690,25 +676,20 @@ impl<'p, 's> Sub<'p, 's> {
                 self.malformed();
                 return false;
             };
-            if self.p.var.user().is_empty()
-                && source.is_none_or(|c| matches!(c.format(), 0 | 2..=5))
-            {
+            // ConditionSet::subset: a range is renormalized; any other
+            // condition goes through subset_lookup_condition, a false one
+            // written as a constant.
+            let Some(c) = source.filter(|c| c.format() == 1) else {
+                if source.is_some_and(|c| c.format() > 5) {
+                    self.malformed();
+                    return false;
+                }
                 if self.offset_append(4, |s| {
                     super::feature_variations11::write_set_condition(s, source)
                 }) {
                     self.bump_u16(count_at, 1);
                 }
                 continue;
-            }
-            let Some(c) = source.filter(|c| c.format() == 1) else {
-                if source.is_some_and(|c| c.format() > 5) {
-                    self.malformed();
-                } else {
-                    self.unsupported(
-                        "instancing FeatureVariations conditions other than format 1 (ADR 0022 deferred: variable font instancing)",
-                    );
-                }
-                return false;
             };
             if self.offset_append(4, |s| {
                 let Some((axis, min, max)) = c.axis_range() else {

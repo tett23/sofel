@@ -28,6 +28,11 @@
 //! - `hb-dump/repack/<tests file>`: the repacking tests of
 //!   `test/subset/data/repack_tests/` with `run-repack-tests.py`'s
 //!   arguments.
+//! - `hb-dump/instance/<font>:<axes>` (sofel ADR 0115, 全数の照合; its own
+//!   test): every font with an `fvar` table under the test data, all
+//!   glyphs (`--gids=*`), with each of four axis specifications
+//!   (`--instance`), the same pair once. Where HarfBuzz writes no font,
+//!   sofel must fail with `Unsupported` or `Malformed`.
 //!
 //! Expected failures are listed with their reasons in
 //! `conformance/expected-failures-subset-hb.txt`. With
@@ -45,7 +50,7 @@
 use std::path::Path;
 use std::process::Command;
 
-use sofel_conformance::{expect, paths, subset};
+use sofel_conformance::{expect, fonts, paths, subset};
 use sofel_font::Font;
 use sofel_read::sfnt::Sfnt;
 use sofel_read::{Diagnostic, Severity, Tag, validate};
@@ -262,9 +267,184 @@ fn subsetting_agrees_with_harfbuzz() {
     if let Ok(path) = std::env::var("SOFEL_SUBSET_HB_REPORT") {
         std::fs::write(path, detail.join("\n")).unwrap();
     }
+    let problems = expect::judge(
+        results.iter().map(|(i, p)| (i.as_str(), *p)),
+        &expected_failures(|id| !id.starts_with(INSTANCE)),
+    );
+    assert!(
+        problems.is_empty(),
+        "{}",
+        expect::report(&problems, "expected-failures-subset-hb.txt")
+    );
+}
+
+/// The prefix of the case identifiers of the full instancing sweep.
+const INSTANCE: &str = "hb-dump/instance/";
+
+/// The expected failures of `expected-failures-subset-hb.txt` whose
+/// identifiers `keep` accepts.
+fn expected_failures(keep: impl Fn(&str) -> bool) -> std::collections::BTreeSet<String> {
     let list = paths::conformance_file("expected-failures-subset-hb.txt");
-    let expected = expect::parse(&std::fs::read_to_string(&list).unwrap_or_default());
-    let problems = expect::judge(results.iter().map(|(i, p)| (i.as_str(), *p)), &expected);
+    expect::parse(&std::fs::read_to_string(&list).unwrap_or_default())
+        .into_iter()
+        .filter(|id| keep(id))
+        .collect()
+}
+
+/// A number of an `--instance` specification: the `Fixed` value of the
+/// `fvar` table in its shortest exact decimal form.
+fn axis_value(v: f64) -> String {
+    format!("{v}")
+}
+
+/// The axis specifications of sofel ADR 0115 (全数の照合) for a font's axes,
+/// in `fvar` order, each once (tags without their padding spaces, which
+/// `hb_tag_from_string` puts back): the first axis pinned to its maximum; the
+/// first axis limited to its minimum through its default; every axis
+/// pinned to its maximum; with two axes or more, the first axis pinned to
+/// its minimum and the second limited to its default through its maximum.
+fn instance_specs(axes: &[fonts::FvarAxis]) -> Vec<String> {
+    let [first, rest @ ..] = axes else {
+        return Vec::new();
+    };
+    let mut specs = vec![
+        format!("{}={}", first.tag.trim_end(), axis_value(first.max)),
+        format!(
+            "{}={}:{}",
+            first.tag.trim_end(),
+            axis_value(first.min),
+            axis_value(first.default)
+        ),
+        axes.iter()
+            .map(|a| format!("{}={}", a.tag.trim_end(), axis_value(a.max)))
+            .collect::<Vec<_>>()
+            .join(","),
+    ];
+    if let [second, ..] = rest {
+        specs.push(format!(
+            "{}={},{}={}:{}",
+            first.tag.trim_end(),
+            axis_value(first.min),
+            second.tag.trim_end(),
+            axis_value(second.default),
+            axis_value(second.max)
+        ));
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    specs.retain(|s| seen.insert(s.clone()));
+    specs
+}
+
+/// Whether sofel agrees with HarfBuzz on an instancing case (sofel ADR
+/// 0115 I1, I2), with the details when not.
+fn compare_instance(
+    ours: &Result<Vec<u8>, subset::Failure>,
+    theirs: &Result<Vec<u8>, String>,
+) -> Option<String> {
+    use sofel_subset::SubsetError;
+    match (ours, theirs) {
+        (Ok(o), Ok(t)) if o == t => None,
+        (Ok(o), Ok(t)) => Some(subset::diff(t, o)),
+        (
+            Err(subset::Failure::Subset(
+                SubsetError::Unsupported { .. } | SubsetError::Malformed { .. },
+            )),
+            Err(_),
+        ) => None,
+        (Err(e), Err(h)) => Some(format!(
+            "both failed, sofel not with Unsupported or Malformed: {e}; HarfBuzz: {h}"
+        )),
+        (Err(e), Ok(_)) => Some(format!("sofel failed: {e}")),
+        (Ok(_), Err(e)) => Some(format!("sofel succeeded, HarfBuzz failed: {e}")),
+    }
+}
+
+/// sofel ADR 0115 I1, I2 (全数の照合): every font with an `fvar` table
+/// under the test data, with each axis specification of
+/// [`instance_specs`] and all glyphs, gives HarfBuzz's bytes, or
+/// `Unsupported` or `Malformed` where HarfBuzz writes no font. The fonts
+/// include the extra fonts (`scripts/fetch-fonts.sh` and the gallery
+/// fonts), which CI fetches before the conformance tests. Cases run on
+/// the available cores; `SOFEL_SUBSET_HB_REPORT` names a file for the
+/// details of every difference, as for [`subsetting_agrees_with_harfbuzz`].
+#[test]
+fn adr0115_i1_i2_instancing_sweep_agrees_with_harfbuzz() {
+    let exe = paths::hb_dump();
+    paths::require(&exe, "hb-dump").unwrap_or_else(|e| panic!("{e}"));
+    paths::require(&data(), "HarfBuzz test data").unwrap_or_else(|e| panic!("{e}"));
+    let testdata = paths::testdata();
+    paths::require(
+        &testdata.join("extra-fonts/fonts"),
+        "extra fonts (scripts/fetch-fonts.sh)",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let cases: Vec<(String, Vec<String>)> = fonts::fvar_fonts(&testdata)
+        .into_iter()
+        .flat_map(|(path, axes)| {
+            let rel = fonts::id(&path, &testdata);
+            instance_specs(&axes).into_iter().map(move |spec| {
+                (
+                    format!("{INSTANCE}{rel}:{spec}"),
+                    vec![
+                        format!("--font-file={}", path.display()),
+                        "--gids=*".to_string(),
+                        format!("--instance={spec}"),
+                    ],
+                )
+            })
+        })
+        .collect();
+    assert!(cases.len() > 500, "{} cases", cases.len());
+    let dir = std::env::temp_dir().join(format!("sofel-subset-instance-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let workers = std::thread::available_parallelism().map_or(1, usize::from);
+    let mut outcomes: Vec<(usize, Option<String>)> = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..workers)
+            .map(|w| {
+                let (next, cases, dir, exe) = (&next, &cases, &dir, &exe);
+                scope.spawn(move || {
+                    let out = dir.join(format!("out{w}"));
+                    let mut done = Vec::new();
+                    loop {
+                        let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some((_, args)) = cases.get(i) else {
+                            return done;
+                        };
+                        let theirs = harfbuzz(exe, args, &out);
+                        let ours = subset::run_sofel_detailed(args);
+                        done.push((i, compare_instance(&ours, &theirs)));
+                    }
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .flat_map(|h| h.join().unwrap())
+            .collect()
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+    outcomes.sort_by_key(|o| o.0);
+    let results: Vec<(&str, bool)> = outcomes
+        .iter()
+        .map(|(i, p)| (cases[*i].0.as_str(), p.is_none()))
+        .collect();
+    let passed = results.iter().filter(|r| r.1).count();
+    eprintln!(
+        "instancing sweep vs hb-dump: {passed} of {} agree",
+        results.len()
+    );
+    if let Ok(path) = std::env::var("SOFEL_SUBSET_HB_REPORT") {
+        let detail: Vec<String> = outcomes
+            .iter()
+            .filter_map(|(i, p)| p.as_ref().map(|p| format!("{}: {p}", cases[*i].0)))
+            .collect();
+        std::fs::write(path, detail.join("\n")).unwrap();
+    }
+    let problems = expect::judge(
+        results.iter().copied(),
+        &expected_failures(|id| id.starts_with(INSTANCE)),
+    );
     assert!(
         problems.is_empty(),
         "{}",
