@@ -135,12 +135,12 @@ while read -r crate; do
   fi
 done <"$tmp/no_alloc"
 
-# ADR 0098 I1, I2: a `!no_alloc_dir` directory exists, names nothing that
+# ADR 0112 I1, I2: a `!no_alloc_dir` directory exists, names nothing that
 # allocates, and its `use` lines and paths start only with `core`,
 # `crate::noalloc`, `self`, `super` (not from its mod.rs), a primitive
 # type, one of its own modules, a name a checked `use` line brings in, a
-# lint tool or a `!no_alloc` crate. Comments and
-# text after ` //` are not read.
+# lint tool or a `!no_alloc` crate. `self::super::` counts as `super::`.
+# Comments and text after ` //` are not read; block comments are.
 tr '-' '_' <"$tmp/no_alloc" >"$tmp/no_alloc_crates"
 while read -r crate dir; do
   manifest=$(jq -r --arg p "$crate" '.packages[] | select(.name == $p) | .manifest_path' "$tmp/meta")
@@ -160,16 +160,16 @@ while read -r crate dir; do
     grep -nE '(^|[^:[:alnum:]_])alloc::|(^|[^[:alnum:]_])(Vec|Box|String|Rc|Arc)([^[:alnum:]_]|$)|(vec|format)!|\.(to_vec|to_string|to_owned)\(|\.collect([^[:alnum:]_]|$)|extern[[:space:]]+crate' \
       "$tmp/code" >"$tmp/names" || true
     if [ -s "$tmp/names" ]; then
-      echo "check-deps.sh: $file names what allocates (ADR 0098):" >&2
+      echo "check-deps.sh: $file names what allocates (ADR 0112):" >&2
       cat "$tmp/names" >&2
       status=1
     fi
     grep -oE '(^|[^:.[:alnum:]_])crate::[[:alnum:]_]*' "$tmp/code" |
       grep -v 'crate::noalloc$' >"$tmp/outside" || true
     if [ "$(basename "$file")" = mod.rs ] && [ "$(dirname "$file")" = "${path%/}" ]; then
-      grep -oE '(^|[^:.[:alnum:]_])super::' "$tmp/code" >>"$tmp/outside" || true
+      grep -oE '(^|[^:.[:alnum:]_])(self::)?super::' "$tmp/code" >>"$tmp/outside" || true
     fi
-    grep -oE '(^|[^:.[:alnum:]_])super::super::' "$tmp/code" >>"$tmp/outside" || true
+    grep -oE '(^|[^:.[:alnum:]_])(self::)?super::super::' "$tmp/code" >>"$tmp/outside" || true
     # Names a `use` line brings in may start paths; the line itself is
     # checked like any other path.
     cp "$tmp/own" "$tmp/names-here"
@@ -182,7 +182,7 @@ while read -r crate dir; do
     grep -oE '(^|[^:.[:alnum:]_])[a-z_][a-z0-9_]*::' "$tmp/code" |
       sed -e 's/^[^a-z_]//' -e 's/::$//' | grep -vxF -e crate -f "$tmp/names-here" >>"$tmp/outside" || true
     if [ -s "$tmp/outside" ]; then
-      echo "check-deps.sh: $file reaches outside its directory (ADR 0098):" >&2
+      echo "check-deps.sh: $file reaches outside its directory (ADR 0112):" >&2
       cat "$tmp/outside" >&2
       status=1
     fi

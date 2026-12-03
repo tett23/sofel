@@ -1,6 +1,6 @@
 # ADR 0098: 検証器が確保しないことを、アロケータではなくモジュールの検査で確かめる（[ADR 0096](0096-type1-bitmapfont-validators-and-allocation.md)と[ADR 0094](0094-allocation-in-type1-and-bitmapfont.md)の修正）
 
-Status: accepted
+Status: superseded [{"part":"確保しないモジュールの拒む名前と許す経路（I1、I2）","by":["docs/adr/0112-noalloc-path-rule-readings.md"]}]
 
 ## 文脈
 

@@ -1,6 +1,6 @@
 # ADR 0112: 確保しないモジュールの検査の決まりを実装に合わせ、`self::super::` の抜け道を塞ぐ（[ADR 0098](0098-allocation-free-validator-modules.md)の修正）
 
-Status: accepted-pending
+Status: accepted
 
 ## 文脈
 
