@@ -1,6 +1,6 @@
 # ADR 0115: 可変フォントのインスタンス化の残りを仕上げ、全数の照合を足す
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
