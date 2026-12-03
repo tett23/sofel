@@ -1,6 +1,6 @@
 # ADR 0086: ヒンタのモジュールの設定をロード指定で受け取る
 
-Status: accepted-pending
+Status: superseded [{"part":"sofel-capi からの指定（共通フェイス）","by":["docs/adr/0110-hinted-loads-on-common-face.md"],"kind":"supplement"}]
 
 ## 文脈
 

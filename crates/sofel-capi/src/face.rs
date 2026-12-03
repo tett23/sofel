@@ -4,11 +4,15 @@ use sofel_font::{Face, FaceData, FaceError, OpenedFace, read::GlyphId};
 use sofel_glyph_render::FaceRenderError;
 use sofel_raster::PixelBox;
 
+use sofel_geom::{Fixed, FnPen, div_fix};
+use sofel_outline::{AutoHintCache, HintProperties, HintTarget, OutlineInfo, Scale, Scratch};
+
 use crate::{
     BitmapOut, CPen, CloseFunc, CubicFunc, ERROR_FONT_INDEX, ERROR_INVALID_ARGUMENT,
     ERROR_INVALID_FONT, ERROR_INVALID_GLYPH, ERROR_NOT_FOUND, ERROR_NULL, ERROR_TOO_LARGE, OK,
-    PointFunc, QuadFunc, SofelOutlineScratch, SofelRasterizer, Status, bytes, ints, outline_error,
-    put_info, r, raster_error, some, status, w,
+    PointFunc, QuadFunc, SofelAutoHintCache, SofelHintProperties, SofelOutlineScratch,
+    SofelRasterizer, Status, bytes, hint_target, ints, outline_error, put_info, r, raster_error,
+    some, status, subset::ERROR_UNSUPPORTED, w,
 };
 
 /// `sofel_face_t`: owns its source and optional Type 1 attachment.
@@ -405,6 +409,250 @@ pub unsafe extern "C" fn sofel_face_outline_draw(
             .map_err(face_render_error)
         })?;
         put_info(info, cbox, overlap);
+        Ok(())
+    })())
+}
+
+/// Whether `face` is one that `sofel_face_outline_load_native` loads:
+/// Type 1, CID-keyed Type 1, bare CFF and CEF (sofel ADR 0110).
+fn native_face(face: Face<'_>) -> bool {
+    matches!(face, Face::Type1(_) | Face::Cid(_) | Face::BareCff(_))
+}
+
+/// Whether `face` is one that the automatic hinter of the common face
+/// loads: Type 1, CID-keyed Type 1, Type 42, PFR, bare CFF and CEF (sofel
+/// ADR 0110). sfnt faces are hinted through `sofel_font_t`.
+fn auto_face(face: Face<'_>) -> bool {
+    matches!(
+        face,
+        Face::Type1(_) | Face::Cid(_) | Face::Type42(_) | Face::Pfr(_) | Face::BareCff(_)
+    )
+}
+
+/// The properties of a load: FreeType's defaults for NULL, and
+/// `SOFEL_ERROR_INVALID_ARGUMENT` for values FreeType rejects.
+fn hint_properties(properties: Option<&SofelHintProperties>) -> Result<HintProperties, i32> {
+    properties.map_or(Ok(HintProperties::default()), |value| value.parse())
+}
+
+/// The target and properties of a load on a face it accepts, checked in
+/// this order before the load: the face, the target, the properties and
+/// a nonzero ppem (root ADR 0100's sizes).
+fn hint_inputs(
+    accepted: bool,
+    target: u32,
+    properties: Option<&SofelHintProperties>,
+    ppem: u16,
+) -> Result<(HintTarget, HintProperties), i32> {
+    if !accepted {
+        return Err(ERROR_UNSUPPORTED);
+    }
+    let target = hint_target(target).ok_or(ERROR_INVALID_ARGUMENT)?;
+    let properties = hint_properties(properties)?;
+    if ppem == 0 {
+        return Err(ERROR_INVALID_ARGUMENT);
+    }
+    Ok((target, properties))
+}
+
+/// The square pixel scale of a PostScript face with `units` per em.
+fn postscript_scale(ppem: u16, units: u16) -> Result<Scale, i32> {
+    if units == 0 {
+        return Err(ERROR_INVALID_ARGUMENT);
+    }
+    let factor = Fixed(div_fix(
+        i32::from(ppem).saturating_mul(64),
+        i32::from(units),
+    ));
+    Ok(Scale::Scaled {
+        x: factor,
+        y: factor,
+    })
+}
+
+/// The native hinted load of one glyph of a Type 1, CID-keyed Type 1,
+/// bare CFF or CEF face into `scratch` (sofel ADR 0110).
+fn load_native(
+    face: Face<'_>,
+    glyph: u32,
+    ppem: u16,
+    target: HintTarget,
+    properties: &HintProperties,
+    scratch: &mut Scratch,
+) -> Result<(OutlineInfo, i32), i32> {
+    let index = || usize::try_from(glyph).map_err(|_| ERROR_INVALID_GLYPH);
+    let mut commands = Vec::new();
+    let mut pen = FnPen(|command| commands.push(command));
+    let drawn = match face {
+        Face::Type1(font) => sofel_outline::draw_type1_native_with_properties(
+            font,
+            index()?,
+            postscript_scale(ppem, font.units_per_em())?,
+            target,
+            properties,
+            &mut pen,
+        ),
+        Face::Cid(font) => sofel_outline::draw_cid_native_with_properties(
+            font,
+            index()?,
+            postscript_scale(ppem, font.units_per_em())?,
+            target,
+            properties,
+            &mut pen,
+        ),
+        // FreeType's CFF result does not depend on the target.
+        Face::BareCff(font) => {
+            return sofel_outline::load_bare_cff_hinted(
+                font,
+                GlyphId(glyph),
+                ppem,
+                properties,
+                scratch,
+            )
+            .map_err(outline_error);
+        }
+        _ => return Err(ERROR_UNSUPPORTED),
+    }
+    .map_err(outline_error)?;
+    scratch.load_commands(&commands);
+    Ok(drawn)
+}
+
+/// The outputs of a hinted load.
+struct HintedOut<'a> {
+    cbox: &'a mut [i32; 4],
+    overlap: &'a mut u32,
+    advance: &'a mut i32,
+}
+
+impl HintedOut<'_> {
+    fn put(self, (info, advance): (OutlineInfo, i32)) {
+        *self.advance = advance;
+        put_info(info, self.cbox, self.overlap);
+    }
+}
+
+/// `sofel_face_outline_load_native`.
+///
+/// # Safety
+/// `face` and `scratch` are live or NULL, and no other thread uses
+/// `scratch`; `properties` is NULL or readable; `cbox` is NULL or writable
+/// for four integers; `overlap` and `advance` are NULL or writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sofel_face_outline_load_native(
+    face: *const SofelFace,
+    glyph: u32,
+    ppem: u16,
+    target: u32,
+    properties: *const SofelHintProperties,
+    scratch: *mut SofelOutlineScratch,
+    cbox: *mut i32,
+    overlap: *mut u32,
+    advance: *mut i32,
+) -> i32 {
+    // SAFETY: the caller's pointer conditions are checked by the helpers.
+    let (face, properties, scratch, cbox, overlap, advance) = unsafe {
+        (
+            r(face),
+            r(properties),
+            w(scratch),
+            ints::<4>(cbox),
+            w(overlap),
+            w(advance),
+        )
+    };
+    status((|| {
+        let (face, scratch) = (some(face)?, some(scratch)?);
+        let out = HintedOut {
+            cbox: some(cbox)?,
+            overlap: some(overlap)?,
+            advance: some(advance)?,
+        };
+        let loaded = face.opened(|f| {
+            let (target, properties) = hint_inputs(native_face(f), target, properties, ppem)?;
+            load_native(f, glyph, ppem, target, &properties, &mut scratch.scratch)
+        })?;
+        out.put(loaded);
+        Ok(())
+    })())
+}
+
+/// `sofel_face_autohint_cache_create`.
+///
+/// # Safety
+/// `face` is live or NULL; `properties` is NULL or readable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sofel_face_autohint_cache_create(
+    face: *const SofelFace,
+    properties: *const SofelHintProperties,
+) -> *mut SofelAutoHintCache {
+    // SAFETY: the caller's pointer conditions are checked by the helpers.
+    let (face, properties) = unsafe { (r(face), r(properties)) };
+    let cache = face.ok_or(ERROR_NULL).and_then(|face| {
+        face.opened(|f| {
+            if !auto_face(f) {
+                return Err(ERROR_UNSUPPORTED);
+            }
+            let properties = hint_properties(properties)?;
+            AutoHintCache::for_face(f, &properties).map_err(|_| ERROR_INVALID_ARGUMENT)
+        })
+    });
+    cache.map_or(core::ptr::null_mut(), |cache| {
+        Box::into_raw(Box::new(SofelAutoHintCache { cache }))
+    })
+}
+
+/// `sofel_face_outline_load_auto_hinted`.
+///
+/// # Safety
+/// The requirements are those of [`sofel_face_outline_load_native`];
+/// `cache` is NULL or a live cache that no other thread uses.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sofel_face_outline_load_auto_hinted(
+    face: *const SofelFace,
+    glyph: u32,
+    ppem: u16,
+    target: u32,
+    cache: *mut SofelAutoHintCache,
+    properties: *const SofelHintProperties,
+    scratch: *mut SofelOutlineScratch,
+    cbox: *mut i32,
+    overlap: *mut u32,
+    advance: *mut i32,
+) -> i32 {
+    // SAFETY: the caller's pointer conditions are checked by the helpers.
+    let (face, cache, properties, scratch, cbox, overlap, advance) = unsafe {
+        (
+            r(face),
+            w(cache),
+            r(properties),
+            w(scratch),
+            ints::<4>(cbox),
+            w(overlap),
+            w(advance),
+        )
+    };
+    status((|| {
+        let (face, cache, scratch) = (some(face)?, some(cache)?, some(scratch)?);
+        let out = HintedOut {
+            cbox: some(cbox)?,
+            overlap: some(overlap)?,
+            advance: some(advance)?,
+        };
+        let loaded = face.opened(|f| {
+            let (target, properties) = hint_inputs(auto_face(f), target, properties, ppem)?;
+            sofel_outline::load_face_auto_hinted(
+                f,
+                GlyphId(glyph),
+                ppem,
+                target,
+                &mut cache.cache,
+                &properties,
+                &mut scratch.scratch,
+            )
+            .map_err(outline_error)
+        })?;
+        out.put(loaded);
         Ok(())
     })())
 }

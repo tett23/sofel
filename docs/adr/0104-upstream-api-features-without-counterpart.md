@@ -1,6 +1,6 @@
 # ADR 0104: HarfBuzz と FreeType の API のうち、sofel に対応の無いものの扱い
 
-Status: accepted
+Status: superseded [{"part":"形式14の扱い（I1、I2、I5）、分解を止めた後の誤り","by":["docs/adr/0108-implementation-readings-of-0102-0104-0107.md"]}]
 
 ## 文脈
 

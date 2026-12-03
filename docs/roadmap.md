@@ -24,12 +24,6 @@
 
 ## 未実装の ADR
 
-### [ADR 0086](adr/0086-hinting-module-properties.md): ヒンタのモジュールの設定の残り
-
-[ADR 0086](adr/0086-hinting-module-properties.md) は採択（未実装）である。自動ヒンタ、CFF/CFF2、Type1、CID は、Rust API と CLI で `no-stem-darkening` と `darkening-parameters` を受け取る。自動ヒンタは `increase-x-height`、`fallback-script`、HarfBuzz 構成での `default-script` も受け取る。残る作業は次のとおりである。
-
-- **Type1 と CID の設定付きロードの C API**（未実装）：Type1 と CID のネイティブヒンタの設定付きロードを C から呼べない。C で Type1 と CID を開くハンドルは共通フェイスの `sofel_face_t` だけだが、[ADR 0100](adr/0100-common-face-api.md) は共通フェイスの API にヒンティングの指定を含めないと決めている。進めるには、`sofel_face_t` でヒンティングするかどうかと、その C の関数の名前と形を ADR で決める。
-
 ### 可変フォントのインスタンス化の残り
 
 [ADR 0022](adr/0022-subsetting.md) が後回しにした可変フォントのインスタンス化のうち、次の入力は `SubsetError::Unsupported` を返す（一覧は `crates/sofel-subset/unsupported.tsv`、[ADR 0109](adr/0109-subset-remaining-unsupported.md)）。着手するときは ADR を作る。

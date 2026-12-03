@@ -1,6 +1,6 @@
 # ADR 0110: 共通フェイスの C ABI でヒンティングつきのロードを受け付ける（[ADR 0100](0100-common-face-api.md)と[ADR 0086](0086-hinting-module-properties.md)の修正）
 
-Status: accepted-pending
+Status: accepted
 
 ## 文脈
 

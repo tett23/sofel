@@ -3534,7 +3534,7 @@ static void test_layout_queries(const sofel_font_t *font) {
 
 /* Root ADR 0107: unwrapping is a separate call; face entries take only
  * unwrapped bytes. A stored gzip member of "ABC". */
-static void adr0107_i5_i6_container_unwrap(void) {
+static void adr0108_i3_adr0107_i6_container_unwrap(void) {
   static const uint8_t gz[] = {0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
                                0xff, 0x01, 0x03, 0x00, 0xfc, 0xff, 0x41, 0x42, 0x43,
                                0x48, 0x03, 0x83, 0xa3, 0x03, 0x00, 0x00, 0x00};
@@ -3724,6 +3724,101 @@ static void adr0100_a1_real_faces_shape_through_c(void) {
   }
 }
 
+/* sofel ADR 0110 I3 and I4: the hinted loads of the common face refuse
+ * faces they do not load and settings FreeType rejects, and write no
+ * output then. */
+static void adr0110_i3_i4_hinted_face_loads(void) {
+  /* The PFR triangle of crates/sofel-cli/tests/support/pfr.rs. */
+  static const uint8_t pfr[] = {
+      80, 70, 82, 48, 0, 4, 13, 10, 0, 58, 0, 7, 0, 58, 0, 18, 0, 0, 18, 0, 0, 65,
+      0, 37, 0, 0, 37, 0, 0, 83, 0, 2, 0, 0, 8, 0, 0, 120, 0, 0, 0, 0, 0, 0, 0, 0,
+      0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 0, 18, 0, 0, 65, 1, 0, 0, 0, 0, 0,
+      0, 0, 0, 1, 0, 0, 0, 0, 37, 0, 0, 83, 0, 0, 3, 232, 3, 232, 0, 0, 0, 0, 0, 0,
+      0, 0, 0, 1, 244, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 65, 7, 0, 1, 0, 0, 0, 0,
+      0, 0, 79, 30, 80, 27, 60, 0};
+  /* One bare CFF glyph: a 100-unit square at (100, 100). */
+  static const uint8_t cff[] = {
+      1, 0, 4, 4, 0, 1, 1, 1, 2, 'A', 0, 1, 1, 1, 3, 160, 17, 0, 0, 0, 0, 0, 2, 1,
+      1, 2, 14, 14, 248, 136, 239, 239, 21, 239, 139, 5, 139, 239, 5, 14};
+  int32_t (*load_native)(const sofel_face_t *, uint32_t, uint16_t, uint32_t,
+                         const sofel_hint_properties_t *, sofel_outline_scratch_t *,
+                         int32_t *, uint32_t *, int32_t *) = sofel_face_outline_load_native;
+  sofel_autohint_cache_t *(*cache_create)(const sofel_face_t *,
+                                          const sofel_hint_properties_t *) =
+      sofel_face_autohint_cache_create;
+  int32_t (*load_auto)(const sofel_face_t *, uint32_t, uint16_t, uint32_t,
+                       sofel_autohint_cache_t *, const sofel_hint_properties_t *,
+                       sofel_outline_scratch_t *, int32_t *, uint32_t *, int32_t *) =
+      sofel_face_outline_load_auto_hinted;
+  sofel_hint_properties_t invalid;
+  int32_t error = 1, box[4] = {7, 7, 7, 7}, advance = 7;
+  uint32_t overlap = 7;
+  sofel_outline_scratch_t *scratch = sofel_outline_scratch_create();
+  sofel_face_t *pfr_face = sofel_face_create(pfr, sizeof pfr, 0, &error);
+  sofel_face_t *sfnt_face = sofel_face_create(font_data, sizeof font_data, 0, &error);
+  sofel_face_t *cff_face = sofel_face_create(cff, sizeof cff, 0, &error);
+  sofel_font_t *font = sofel_font_create(font_data, sizeof font_data, 0, &error);
+  sofel_autohint_cache_t *sfnt_cache = sofel_autohint_cache_create(font, NULL);
+  sofel_autohint_cache_t *cache = cache_create(cff_face, NULL);
+  CHECK(scratch != NULL && pfr_face != NULL && sfnt_face != NULL && cff_face != NULL);
+  CHECK(font != NULL && sfnt_cache != NULL && cache != NULL);
+  if (scratch == NULL || pfr_face == NULL || sfnt_face == NULL || cff_face == NULL ||
+      font == NULL || sfnt_cache == NULL || cache == NULL) {
+    return;
+  }
+  /* I3: PFR to the native load, sfnt to the automatic hinter. */
+  CHECK(load_native(pfr_face, 1, 12, SOFEL_HINT_TARGET_NORMAL, NULL, scratch, box,
+                    &overlap, &advance) == SOFEL_ERROR_UNSUPPORTED);
+  CHECK(load_native(sfnt_face, 1, 12, SOFEL_HINT_TARGET_NORMAL, NULL, scratch, box,
+                    &overlap, &advance) == SOFEL_ERROR_UNSUPPORTED);
+  CHECK(cache_create(sfnt_face, NULL) == NULL);
+  CHECK(load_auto(sfnt_face, 1, 12, SOFEL_HINT_TARGET_NORMAL, sfnt_cache, NULL, scratch,
+                  box, &overlap, &advance) == SOFEL_ERROR_UNSUPPORTED);
+  CHECK(box[0] == 7 && box[3] == 7 && overlap == 7 && advance == 7);
+  /* I4: darkening-parameters out of range. */
+  CHECK(sofel_hint_properties_default(&invalid) == SOFEL_OK);
+  invalid.autofitter.darkening_parameters[1] = 501;
+  invalid.cff.darkening_parameters[1] = 501;
+  CHECK(cache_create(cff_face, &invalid) == NULL);
+  CHECK(load_native(cff_face, 1, 12, SOFEL_HINT_TARGET_NORMAL, &invalid, scratch, box,
+                    &overlap, &advance) == SOFEL_ERROR_INVALID_ARGUMENT);
+  CHECK(load_auto(cff_face, 1, 12, SOFEL_HINT_TARGET_NORMAL, cache, &invalid, scratch,
+                  box, &overlap, &advance) == SOFEL_ERROR_INVALID_ARGUMENT);
+  CHECK(box[0] == 7 && box[3] == 7 && overlap == 7 && advance == 7);
+  /* The defaults, given or as NULL, load the same slot. */
+  CHECK(sofel_hint_properties_default(&invalid) == SOFEL_OK);
+  {
+    int32_t given_box[4], given_advance;
+    uint32_t given_overlap;
+    CHECK(load_native(cff_face, 1, 12, SOFEL_HINT_TARGET_LIGHT, NULL, scratch, box,
+                      &overlap, &advance) == SOFEL_OK);
+    CHECK(load_native(cff_face, 1, 12, SOFEL_HINT_TARGET_LIGHT, &invalid, scratch,
+                      given_box, &given_overlap, &given_advance) == SOFEL_OK);
+    CHECK(memcmp(box, given_box, sizeof box) == 0 && overlap == given_overlap &&
+          advance == given_advance);
+    CHECK(load_auto(cff_face, 1, 12, SOFEL_HINT_TARGET_LIGHT, cache, NULL, scratch, box,
+                    &overlap, &advance) == SOFEL_OK);
+    CHECK(load_auto(cff_face, 1, 12, SOFEL_HINT_TARGET_LIGHT, cache, &invalid, scratch,
+                    given_box, &given_overlap, &given_advance) == SOFEL_OK);
+    CHECK(memcmp(box, given_box, sizeof box) == 0 && overlap == given_overlap &&
+          advance == given_advance);
+  }
+  CHECK(load_native(cff_face, 1, 12, 5, NULL, scratch, box, &overlap, &advance) ==
+        SOFEL_ERROR_INVALID_ARGUMENT);
+  CHECK(load_native(NULL, 1, 12, 0, NULL, scratch, box, &overlap, &advance) ==
+        SOFEL_ERROR_NULL);
+  CHECK(load_auto(cff_face, 1, 12, 0, NULL, NULL, scratch, box, &overlap, &advance) ==
+        SOFEL_ERROR_NULL);
+  CHECK(cache_create(NULL, NULL) == NULL);
+  sofel_autohint_cache_destroy(cache);
+  sofel_autohint_cache_destroy(sfnt_cache);
+  sofel_font_destroy(font);
+  sofel_face_destroy(cff_face);
+  sofel_face_destroy(sfnt_face);
+  sofel_face_destroy(pfr_face);
+  sofel_outline_scratch_destroy(scratch);
+}
+
 int main(void) {
   int32_t e = 12345;
   sofel_font_t *font;
@@ -3738,9 +3833,10 @@ int main(void) {
   test_unicode();
   test_open();
   adr0100_i6_common_face();
-  adr0107_i5_i6_container_unwrap();
+  adr0108_i3_adr0107_i6_container_unwrap();
   adr0100_i3_i5_i6_type1_afm_shapes_through_c();
   adr0100_a1_real_faces_shape_through_c();
+  adr0110_i3_i4_hinted_face_loads();
 
   font = sofel_font_create(font_data, sizeof font_data, 0, &e);
   CHECK(e == SOFEL_OK);

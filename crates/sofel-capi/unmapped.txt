@@ -108,7 +108,6 @@ sofel_font::Cff::bare_charstring_index Standalone CFF glyph IDs are resolved by 
 sofel_font::BareCffFace::* Bare CFF character mapping and metrics use a Rust-owned face; the C font handle accepts sfnt data only (sofel ADR 0065).
 sofel_outline::draw_bare_cff Bare CFF drawing uses a Rust-owned face; the C font handle accepts sfnt data only (sofel ADR 0065).
 sofel_outline::load_bare_cff Bare CFF rasterization uses a Rust-owned face; the C font handle accepts sfnt data only (sofel ADR 0065).
-sofel_outline::load_bare_cff_hinted Bare CFF hinted loads use a Rust-owned face; the C font handle accepts sfnt data only (sofel ADR 0064, ADR 0065).
 sofel_font::Cff::char_strings Rust views of the CFF structures for the outline crate; C reads the bytes with sofel_font_table.
 sofel_font::Cff::charset Rust views of the CFF structures; C reads CIDs with sofel_font_cid.
 sofel_font::Cff::data Rust view of the table; C reads the bytes with sofel_font_table.
@@ -284,10 +283,6 @@ sofel_outline::draw_type1 Type 1 PFA/PFB outlines are a Rust-only path; the C fo
 sofel_outline::draw_type1_native Type 1 PFA/PFB native outlines use the Rust-only standalone face; the C font handle still accepts sfnt data only (sofel ADR 0064, ADR 0065).
 sofel_outline::draw_cid CID Type 1 outlines are a Rust-only path; the C font handle still accepts sfnt data only (sofel ADR 0065).
 sofel_outline::draw_cid_native CID Type 1 native outlines use the Rust-only standalone face; the C font handle still accepts sfnt data only (sofel ADR 0064, ADR 0065).
-sofel_outline::draw_type1_native_with_properties Type 1 native loads with per-load module properties use the Rust-only standalone face; the C font handle still accepts sfnt data only, so C reaches these properties once the common face of sofel ADR 0100 exists (sofel ADR 0065, ADR 0086, ADR 0100).
-sofel_outline::draw_cid_native_with_properties CID Type 1 native loads with per-load module properties use the Rust-only standalone face; the C font handle still accepts sfnt data only, so C reaches these properties once the common face of sofel ADR 0100 exists (sofel ADR 0065, ADR 0086, ADR 0100).
-sofel_outline::load_face_auto_hinted Automatic hinting of non-sfnt common faces is Rust-only: root ADR 0100 leaves hinting out of the sofel_face_t API (docs/adr/0100-common-face-api.md:145), and no ADR names a C function for it (sofel ADR 0015, ADR 0064).
-sofel_outline::AutoHintCache::for_face The automatic hinter cache of a non-sfnt common face serves sofel_outline::load_face_auto_hinted, which is Rust-only (sofel ADR 0064, ADR 0100).
 sofel_bitmapfont::winfnt::WinFont::* FNT and NE FON parsing and fixed bitmap queries are exposed through Rust and sofel-render (sofel ADR 0065).
 sofel_bitmapfont::noalloc::* The allocation-free BDF, PCF, FNT and FON validators are Rust readers for non-sfnt files, run by sofel-validate; the C font handle and sofel_validate still accept sfnt data only (sofel ADR 0096, ADR 0098).
 sofel_font::var::Instance::ft_metrics_glyph Selects the glyph whose phantom points FreeType keeps for the automatic hinter's advance; C callers receive that advance from sofel_outline_load_auto_hinted (sofel ADR 0064).

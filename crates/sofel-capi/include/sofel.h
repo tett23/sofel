@@ -4450,6 +4450,76 @@ int32_t sofel_face_outline_draw(const sofel_face_t *face, uint32_t glyph,
                                 sofel_close_func_t close, void *user,
                                 int32_t *cbox, uint32_t *overlap);
 
+/*
+ * Loads a glyph of a Type 1, CID-keyed Type 1, bare CFF or CEF face with
+ * the format's native hinter at square ppem into the work area, at the
+ * default location, and writes the control box, the overlap flag and the
+ * horizontal advance in 26.6 pixels like sofel_outline_load_with_hint
+ * (sofel ADR 0110). Type 1 and CID use the type1 and t1cid modules of
+ * `properties`, bare CFF and CEF the cff module; NULL properties uses
+ * FreeType's defaults. The bare CFF result does not depend on the
+ * SOFEL_HINT_TARGET_* target, which is only checked. Other faces (sfnt,
+ * Type 42, PFR, fixed strikes only) return SOFEL_ERROR_UNSUPPORTED;
+ * sfnt fonts are loaded through sofel_font_t. Properties FreeType
+ * rejects, an unknown target and ppem 0 return
+ * SOFEL_ERROR_INVALID_ARGUMENT before loading; an unsupported face is
+ * checked first. On error cbox, overlap and advance are not written.
+ * Read the outline with sofel_outline_decompose.
+ *
+ * Rust: sofel_outline::draw_type1_native_with_properties, sofel_outline::draw_cid_native_with_properties, sofel_outline::load_bare_cff_hinted, sofel_outline::Scratch::load_commands
+ * HarfBuzz: none
+ * FreeType: FT_Load_Glyph with FT_LOAD_TARGET_* and FT_Property_Set (type1, t1cid, cff)
+ */
+int32_t sofel_face_outline_load_native(const sofel_face_t *face, uint32_t glyph,
+                                       uint16_t ppem, uint32_t target,
+                                       const sofel_hint_properties_t *properties,
+                                       sofel_outline_scratch_t *scratch,
+                                       int32_t *cbox, uint32_t *overlap,
+                                       int32_t *advance);
+
+/*
+ * The automatic hinter's state for a Type 1, CID-keyed Type 1, Type 42,
+ * PFR, bare CFF or CEF face at its default location, with the fallback
+ * script of `properties` (NULL: FreeType's defaults). Use it only with
+ * the same face; a different face is not detected. NULL for a NULL face,
+ * for sfnt faces (use sofel_autohint_cache_create), for faces with fixed
+ * strikes only, and for properties FreeType rejects. Free it with
+ * sofel_autohint_cache_destroy (sofel ADR 0110).
+ *
+ * Rust: sofel_outline::AutoHintCache::for_face
+ * HarfBuzz: none
+ * FreeType: af_face_globals_new, FT_Property_Set (autofitter)
+ */
+sofel_autohint_cache_t *sofel_face_autohint_cache_create(
+    const sofel_face_t *face, const sofel_hint_properties_t *properties);
+
+/*
+ * Loads a glyph of a Type 1, CID-keyed Type 1, Type 42, PFR, bare CFF or
+ * CEF face through FreeType's automatic hinter at square ppem with a
+ * SOFEL_HINT_TARGET_* load target, using and updating `cache` made by
+ * sofel_face_autohint_cache_create for the same face. Writes the control
+ * box, the overlap flag and the horizontal advance in 26.6 pixels like
+ * sofel_outline_load_auto_hinted_with_properties (sofel ADR 0110). The
+ * autofitter module of `properties` applies to this load (NULL:
+ * FreeType's defaults); a fallback script other than the cache's makes
+ * the style coverage again for this load. sfnt faces and faces with
+ * fixed strikes only return SOFEL_ERROR_UNSUPPORTED, PFR faces without
+ * outlines also do; properties FreeType rejects, an unknown target and
+ * ppem 0 return SOFEL_ERROR_INVALID_ARGUMENT before loading; an
+ * unsupported face is checked first. On error cbox, overlap and advance
+ * are not written, and an invalid glyph or a PFR without outlines leaves
+ * the scratch empty. Read the outline with sofel_outline_decompose.
+ *
+ * Rust: sofel_outline::load_face_auto_hinted
+ * HarfBuzz: none
+ * FreeType: FT_Load_Glyph with FT_LOAD_FORCE_AUTOHINT | FT_LOAD_NO_BITMAP | FT_LOAD_TARGET_*
+ */
+int32_t sofel_face_outline_load_auto_hinted(
+    const sofel_face_t *face, uint32_t glyph, uint16_t ppem, uint32_t target,
+    sofel_autohint_cache_t *cache, const sofel_hint_properties_t *properties,
+    sofel_outline_scratch_t *scratch, int32_t *cbox, uint32_t *overlap,
+    int32_t *advance);
+
 /* Renders an outline or exact fixed strike to gray coverage. On short
  * capacity, writes the needed length and leaves pixels unchanged.
  * Rust: sofel_glyph_render::render_face, sofel_font::Face::bitmap
