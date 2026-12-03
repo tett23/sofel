@@ -20,12 +20,6 @@
   - 両方が成功するのにバイト列が違う入力（`Roboto-Variable.ttf` の `wght=100:400` など）。
 - **MATH の照合と JSTF の問い合わせ**（未実装、[ADR 0114](adr/0114-math-conformance-and-jstf-queries.md)）：Golem v1 の数式の組版のために、MATH の値の問い合わせを HarfBuzz と照合し、JSTF を読んで問い合わせる関数を足す。
 
-### sofel.h の対応の行の欠け
-
-- **`HarfBuzz:` と `FreeType:` の行**（未実装、[ADR 0113](adr/0113-no-harfbuzz-freetype-compat-layer.md)）：`crates/sofel-capi/include/sofel.h` の39個の関数の説明に、相当する HarfBuzz と FreeType の関数を書く `HarfBuzz:` か `FreeType:` の行が無い。
-  - 欠けているのは、`sofel_math_*`、`sofel_face_*`、`sofel_gpu_*`、ヒンタの設定の関数、変化量の関数などである。
-  - `scripts/check-capi.sh` は `Rust:` の行だけを確かめるので、この欠けを見つけない。
-
 ### 性能
 
 [ADR 0006](adr/0006-performance-measurement.md) の目標は、すべての項目で HarfBuzz と FreeType より遅くならないことである。
