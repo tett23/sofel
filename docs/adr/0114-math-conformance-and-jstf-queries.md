@@ -1,6 +1,6 @@
 # ADR 0114: MATH の問い合わせを HarfBuzz と照合し、JSTF の問い合わせを足す（[ADR 0017](0017-base-baselines.md)と[ADR 0091](0091-math-extended-shape.md)の修正）
 
-Status: accepted
+Status: superseded [{"part":"I3 の例外","by":["docs/adr/0116-otvalid-math-jstf-upstream-exceptions.md"],"kind":"supplement"}]
 
 ## 文脈
 

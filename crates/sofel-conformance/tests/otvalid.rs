@@ -5,7 +5,7 @@
 //! failures not listed in conformance/expected-failures-otvalid.txt, and
 //! listed items that pass, fail the test.
 //!
-//! The MATH and JSTF validators likewise (ADR 0114 I3), on the fonts
+//! The MATH and JSTF validators likewise (ADR 0114 I3, ADR 0116 I1), on the fonts
 //! that may have MATH and on the synthetic JSTF fonts of `jstf_fixture`
 //! (items `jstf_fixture/<case>#0:otvalid:JSTF`), and on a synthetic MATH
 //! table with every subtable and a copy whose variant glyph id is not
@@ -173,7 +173,7 @@ fn rejects_what_freetype_rejects() {
 }
 
 #[test]
-fn adr0114_i3_math_and_jstf_rejections_are_errors() {
+fn adr0116_i1_math_and_jstf_rejections_are_errors() {
     let testdata = paths::testdata();
     let ft_dump = paths::ft_dump();
     paths::require(&testdata.join("harfbuzz"), "the HarfBuzz test data")
