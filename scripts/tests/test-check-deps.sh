@@ -123,7 +123,7 @@ sh "$script" "$tmp/ws" "$tmp/noalloc.txt" 2>/dev/null ||
 rm "$tmp/ws/b/src/m.rs"
 echo "ADR 0094 I1: crates marked !no_alloc do not use alloc"
 
-# ADR 0098 I1, I2: a `!no_alloc_dir <crate> <dir>` directory exists, names
+# ADR 0112 I1, I2: a `!no_alloc_dir <crate> <dir>` directory exists, names
 # nothing that allocates, and reaches only core, itself and !no_alloc
 # crates.
 crate b ''
@@ -134,49 +134,71 @@ printf '//! No Vec here: comments may name it.\npub mod walk;\nuse core::fmt;\nu
 printf 'use super::f;\npub fn step(x: &[u8]) -> usize { let _ = f; self::len(x) }\nfn len(x: &[u8]) -> usize { x.iter().count() }\n' >"$tmp/ws/b/src/noalloc/walk.rs"
 printf '# allowed\na b\n!no_alloc_dir b src/noalloc\n' >"$tmp/noallocdir.txt"
 sh "$script" "$tmp/ws" "$tmp/noallocdir.txt" 2>/dev/null ||
-  fail "ADR 0098 I1: an allocation-free directory was rejected"
+  fail "ADR 0112 I1: an allocation-free directory was rejected"
+cp "$tmp/ws/b/src/noalloc/mod.rs" "$tmp/mod.rs"
 cp "$tmp/ws/b/src/noalloc/walk.rs" "$tmp/walk.rs"
 printf 'pub fn g() { let v: Vec<u8> = Vec::new(); let _ = v; }\n' >>"$tmp/ws/b/src/noalloc/walk.rs"
 if sh "$script" "$tmp/ws" "$tmp/noallocdir.txt" 2>/dev/null; then
-  fail "ADR 0098 I1: Vec in a !no_alloc_dir directory was accepted"
+  fail "ADR 0112 I1: Vec in a !no_alloc_dir directory was accepted"
 fi
-for name in 'alloc::vec::Vec<u8>' 'Box<u8>' 'String' ; do
+for name in 'alloc::vec::Vec<u8>' 'Box<u8>' 'String' 'Rc<u8>' 'Arc<u8>'; do
   cp "$tmp/walk.rs" "$tmp/ws/b/src/noalloc/walk.rs"
   printf 'pub type T = %s;\n' "$name" >>"$tmp/ws/b/src/noalloc/walk.rs"
   if sh "$script" "$tmp/ws" "$tmp/noallocdir.txt" 2>/dev/null; then
-    fail "ADR 0098 I1: $name in a !no_alloc_dir directory was accepted"
+    fail "ADR 0112 I1: $name in a !no_alloc_dir directory was accepted"
   fi
 done
 for call in 'x.to_vec()' 'x.iter().collect::<()>()' 'format!("")' 'vec![0u8]'; do
   cp "$tmp/walk.rs" "$tmp/ws/b/src/noalloc/walk.rs"
   printf 'pub fn h(x: &[u8]) { let _ = %s; }\n' "$call" >>"$tmp/ws/b/src/noalloc/walk.rs"
   if sh "$script" "$tmp/ws" "$tmp/noallocdir.txt" 2>/dev/null; then
-    fail "ADR 0098 I1: $call in a !no_alloc_dir directory was accepted"
+    fail "ADR 0112 I1: $call in a !no_alloc_dir directory was accepted"
   fi
 done
-for line in 'use crate::cipher::decrypt;' 'pub fn h() { crate::decrypt(); }' 'extern crate std;' 'use std::vec;'; do
+cp "$tmp/walk.rs" "$tmp/ws/b/src/noalloc/walk.rs"
+printf 'extern crate std;\n' >>"$tmp/ws/b/src/noalloc/walk.rs"
+if sh "$script" "$tmp/ws" "$tmp/noallocdir.txt" 2>/dev/null; then
+  fail "ADR 0112 I1: 'extern crate std;' in a !no_alloc_dir directory was accepted"
+fi
+for line in 'use crate::cipher::decrypt;' 'pub fn h() { crate::decrypt(); }' 'use std::vec;'; do
   cp "$tmp/walk.rs" "$tmp/ws/b/src/noalloc/walk.rs"
   printf '%s\n' "$line" >>"$tmp/ws/b/src/noalloc/walk.rs"
   if sh "$script" "$tmp/ws" "$tmp/noallocdir.txt" 2>/dev/null; then
-    fail "ADR 0098 I2: '$line' in a !no_alloc_dir directory was accepted"
+    fail "ADR 0112 I2: '$line' in a !no_alloc_dir directory was accepted"
+  fi
+done
+# Lint tools and primitive types may start paths.
+cp "$tmp/walk.rs" "$tmp/ws/b/src/noalloc/walk.rs"
+printf '#[allow(clippy::indexing_slicing)]\npub fn m() -> i32 { i32::MAX }\n' >>"$tmp/ws/b/src/noalloc/walk.rs"
+sh "$script" "$tmp/ws" "$tmp/noallocdir.txt" 2>/dev/null ||
+  fail "ADR 0112 I2: clippy:: in an attribute or i32::MAX was rejected"
+# A file in the directory may start paths without a `use` line.
+cp "$tmp/walk.rs" "$tmp/ws/b/src/noalloc/walk.rs"
+printf '//! No Vec here: comments may name it.\npub mod walk;\npub fn f(x: &[u8]) -> usize { walk::step(x) }\n' >"$tmp/ws/b/src/noalloc/mod.rs"
+sh "$script" "$tmp/ws" "$tmp/noallocdir.txt" 2>/dev/null ||
+  fail "ADR 0112 I2: a path starting with a file of the directory was rejected"
+cp "$tmp/mod.rs" "$tmp/ws/b/src/noalloc/mod.rs"
+for line in 'use super::super::cipher;' 'use self::super::super::cipher;'; do
+  cp "$tmp/walk.rs" "$tmp/ws/b/src/noalloc/walk.rs"
+  printf '%s\n' "$line" >>"$tmp/ws/b/src/noalloc/walk.rs"
+  if sh "$script" "$tmp/ws" "$tmp/noallocdir.txt" 2>/dev/null; then
+    fail "ADR 0112 I2: '$line' leaving the directory was accepted"
   fi
 done
 cp "$tmp/walk.rs" "$tmp/ws/b/src/noalloc/walk.rs"
-printf 'use super::super::cipher;\n' >>"$tmp/ws/b/src/noalloc/walk.rs"
-if sh "$script" "$tmp/ws" "$tmp/noallocdir.txt" 2>/dev/null; then
-  fail "ADR 0098 I2: super:: leaving the directory was accepted"
-fi
-cp "$tmp/walk.rs" "$tmp/ws/b/src/noalloc/walk.rs"
-printf 'use super::cipher;\n' >>"$tmp/ws/b/src/noalloc/mod.rs"
-if sh "$script" "$tmp/ws" "$tmp/noallocdir.txt" 2>/dev/null; then
-  fail "ADR 0098 I2: super:: in the directory's mod.rs was accepted"
-fi
+for line in 'use super::cipher;' 'use self::super::cipher;'; do
+  cp "$tmp/mod.rs" "$tmp/ws/b/src/noalloc/mod.rs"
+  printf '%s\n' "$line" >>"$tmp/ws/b/src/noalloc/mod.rs"
+  if sh "$script" "$tmp/ws" "$tmp/noallocdir.txt" 2>/dev/null; then
+    fail "ADR 0112 I2: '$line' in the directory's mod.rs was accepted"
+  fi
+done
 rm -r "$tmp/ws/b/src/noalloc"
 if sh "$script" "$tmp/ws" "$tmp/noallocdir.txt" 2>/dev/null; then
-  fail "ADR 0098 I1: a missing !no_alloc_dir directory was accepted"
+  fail "ADR 0112 I1: a missing !no_alloc_dir directory was accepted"
 fi
 rm "$tmp/ws/b/src/cipher.rs"
-echo "ADR 0098 I1, I2: !no_alloc_dir directories do not allocate"
+echo "ADR 0112 I1, I2: !no_alloc_dir directories do not allocate"
 
 # ADR 0087 I1: `!dev <crate> <dependency>` allows the dependency only as
 # a development dependency; normal and build dependencies still need a
