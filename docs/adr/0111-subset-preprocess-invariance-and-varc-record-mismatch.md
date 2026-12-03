@@ -1,6 +1,6 @@
 # ADR 0111: 前処理の有無で同じ結果に揃え、VARC のレコードの欠けを `Malformed` にする（[ADR 0102](0102-cff2-pinned-harfbuzz-subroutine-semantics.md)と[ADR 0108](0108-implementation-readings-of-0102-0104-0107.md)の修正）
 
-Status: accepted-pending
+Status: accepted
 
 ## 文脈
 

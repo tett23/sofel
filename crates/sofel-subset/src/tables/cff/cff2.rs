@@ -211,7 +211,6 @@ fn keep_subrs(
     glyphs: &[(u32, u32)],
     output_count: u32,
     drop_hints: bool,
-    first_visit: bool,
 ) -> Option<KeptSubrs> {
     let fd_count = usize::try_from(fonts.fd_count()).ok()?;
     let mut global_used = BTreeSet::new();
@@ -380,12 +379,14 @@ fn keep_subrs(
         }
     }
     // HarfBuzz recomputes the closure without the parser when it drops hints
-    // or uses a preprocessed plan (`closure_subroutines`). That walk enters
-    // each global subroutine once, from the first glyph that calls it, so
-    // the local calls of a shared global count only for that glyph's Font
-    // DICT. `visited` keeps every Font DICT that executes a subroutine, which
-    // the check of invalid local references below needs.
-    if first_visit {
+    // (`closure_subroutines`). That walk enters each global subroutine once,
+    // from the first glyph that calls it, so the local calls of a shared
+    // global count only for that glyph's Font DICT. `visited` keeps every
+    // Font DICT that executes a subroutine, which the check of invalid local
+    // references below needs. HarfBuzz also takes this walk for a
+    // preprocessed plan; sofel does not, so a prepared plan gives the
+    // unprepared result (ADR 0111).
+    if drop_hints {
         global_used.clear();
         for used in &mut local_used {
             used.clear();
@@ -491,18 +492,9 @@ pub(crate) fn supports_subroutines(
     glyphs: &[(u32, u32)],
     output_count: u32,
     drop_hints: bool,
-    first_visit: bool,
 ) -> bool {
-    HbCff2::new(font).is_some_and(|hb| {
-        keep_subrs(
-            &Fonts::new(hb),
-            glyphs,
-            output_count,
-            drop_hints,
-            first_visit,
-        )
-        .is_some()
-    })
+    HbCff2::new(font)
+        .is_some_and(|hb| keep_subrs(&Fonts::new(hb), glyphs, output_count, drop_hints).is_some())
 }
 
 /// HarfBuzz's subset accelerator (`OT::cff2::accelerator_subset_t`):
@@ -691,7 +683,6 @@ fn create(plan: &Plan, acc: &Acc<'_>, font: &Font<'_>, tag: Tag) -> Result<Cff2P
                 &plan.glyphs.new_to_old,
                 num_glyphs,
                 drop_hints,
-                drop_hints || plan.prepared.is_some(),
             )
             .ok_or(SubsetError::Unsupported {
                 tag,

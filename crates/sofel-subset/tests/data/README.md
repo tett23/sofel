@@ -505,17 +505,6 @@ global 0 を最初に呼ぶのは Font DICT 0 の gid 1 なので、Font DICT 1 
 cmp "$SOFEL_FIXTURE_OUTPUTS/cff2-first-visit-no-hinting-hb15.otf" "crates/sofel-subset/tests/data/cff2-first-visit-no-hinting-hb15.otf"
 ```
 
-## cff2-first-visit-preprocess-hb15.otf
-
-同じ入力を、ヒントを残して前処理つきで gid 1 と 2 だけ残した出力である。
-CFF2 の表は `cff2-first-visit-no-hinting-hb15.otf` と同じである。
-入力に cmap が無いため、前処理つきの HarfBuzz は空の cmap を書かず、表の目録は前処理の無い出力と異なる。
-
-```sh
-"$HB_DUMP" --subset --font-file="$SOFEL_FIXTURE_INPUTS/cff2-first-visit-hb15.otf" --output-file="$SOFEL_FIXTURE_OUTPUTS/cff2-first-visit-preprocess-hb15.otf" --gids=1,2 --preprocess
-cmp "$SOFEL_FIXTURE_OUTPUTS/cff2-first-visit-preprocess-hb15.otf" "crates/sofel-subset/tests/data/cff2-first-visit-preprocess-hb15.otf"
-```
-
 ## cff2-first-visit-invalid-no-hinting-hb15.otf
 
 `cff2-first-visit-invalid-hb15.otf` は、Font DICT 1 の gid 2 が global 0 だけを呼ぶ入力である。

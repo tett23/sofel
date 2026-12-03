@@ -15,7 +15,8 @@
 //!   `--downgrade-cff2`, for the fonts with a `CFF2` table.
 //! - `hb-dump/golem/<font>:keep+prepared` and `:pin+prepared`: the same
 //!   with `--preprocess` (`hb_subset_preprocess` in HarfBuzz,
-//!   `sofel_subset::Prepared` in sofel).
+//!   `sofel_subset::Prepared` in sofel). sofel's output must also equal
+//!   its own output without `--preprocess` (ADR 0111 I1).
 //! - `hb-dump/cff2/<font>:desubroutinize`: keep a CFF2 VariationStore and
 //!   blends while flattening subroutines in three variable fonts.
 //! - `hb-dump/cff2/<font>:keep`: retain variations in a CFF2 font without
@@ -116,6 +117,52 @@ fn compare(ours: &Result<Vec<u8>, String>, theirs: &Result<Vec<u8>, String>) -> 
     }
 }
 
+/// The `hb-dump/golem/` and `hb-dump/glyphs/` cases: (id, arguments).
+fn golem_cases() -> Vec<(String, Vec<String>)> {
+    let mut cases: Vec<(String, Vec<String>)> = Vec::new();
+    let texts: Vec<String> = subset::GOLEM_TEXTS
+        .iter()
+        .map(|t| std::fs::read_to_string(paths::testdata().join(t)).unwrap())
+        .collect();
+    for path in subset::fonts(&data()).unwrap() {
+        let name = path.file_name().unwrap().to_string_lossy().to_string();
+        let bytes = std::fs::read(&path).unwrap();
+        // A font sofel cannot open gets an empty glyph set; the arguments
+        // are still compared (both must fail).
+        let (glyphs, variable, cff2) = match Font::new(&bytes, 0) {
+            Ok(font) => (
+                subset::golem_glyphs(&font, &texts),
+                font.table(Tag::new(b"fvar")).is_some(),
+                font.table(Tag::new(b"CFF2")).is_some(),
+            ),
+            Err(_) => (vec![1], false, false),
+        };
+        if let Some(args) = Font::new(&bytes, 0)
+            .ok()
+            .and_then(|font| glyph_name_args(&path, &font))
+        {
+            cases.push((format!("hb-dump/glyphs/{name}"), args));
+        }
+        for pin in [false, true].into_iter().filter(|&p| !p || variable) {
+            let kind = if pin { "pin" } else { "keep" };
+            let args = subset::golem_args(&path, &glyphs, pin);
+            let mut preprocessed = args.clone();
+            preprocessed.push("--preprocess".to_string());
+            cases.push((format!("hb-dump/golem/{name}:{kind}"), args));
+            cases.push((
+                format!("hb-dump/golem/{name}:{kind}+prepared"),
+                preprocessed,
+            ));
+        }
+        if variable && cff2 {
+            let mut args = subset::golem_args(&path, &glyphs, true);
+            args.push("--downgrade-cff2".to_string());
+            cases.push((format!("hb-dump/golem/{name}:pin-downgrade"), args));
+        }
+    }
+    cases
+}
+
 #[test]
 fn subsetting_agrees_with_harfbuzz() {
     let exe = paths::hb_dump();
@@ -160,46 +207,7 @@ fn subsetting_agrees_with_harfbuzz() {
         }
     }
 
-    let texts: Vec<String> = subset::GOLEM_TEXTS
-        .iter()
-        .map(|t| std::fs::read_to_string(paths::testdata().join(t)).unwrap())
-        .collect();
-    for path in subset::fonts(&data()).unwrap() {
-        let name = path.file_name().unwrap().to_string_lossy().to_string();
-        let bytes = std::fs::read(&path).unwrap();
-        // A font sofel cannot open gets an empty glyph set; the arguments
-        // are still compared (both must fail).
-        let (glyphs, variable, cff2) = match Font::new(&bytes, 0) {
-            Ok(font) => (
-                subset::golem_glyphs(&font, &texts),
-                font.table(Tag::new(b"fvar")).is_some(),
-                font.table(Tag::new(b"CFF2")).is_some(),
-            ),
-            Err(_) => (vec![1], false, false),
-        };
-        if let Some(args) = Font::new(&bytes, 0)
-            .ok()
-            .and_then(|font| glyph_name_args(&path, &font))
-        {
-            cases.push((format!("hb-dump/glyphs/{name}"), args));
-        }
-        for pin in [false, true].into_iter().filter(|&p| !p || variable) {
-            let kind = if pin { "pin" } else { "keep" };
-            let args = subset::golem_args(&path, &glyphs, pin);
-            let mut preprocessed = args.clone();
-            preprocessed.push("--preprocess".to_string());
-            cases.push((format!("hb-dump/golem/{name}:{kind}"), args));
-            cases.push((
-                format!("hb-dump/golem/{name}:{kind}+prepared"),
-                preprocessed,
-            ));
-        }
-        if variable && cff2 {
-            let mut args = subset::golem_args(&path, &glyphs, true);
-            args.push("--downgrade-cff2".to_string());
-            cases.push((format!("hb-dump/golem/{name}:pin-downgrade"), args));
-        }
-    }
+    cases.extend(golem_cases());
     for font in [
         "AdobeVFPrototype.otf",
         "AdobeVFPrototype_vsindex.otf",
@@ -261,6 +269,36 @@ fn subsetting_agrees_with_harfbuzz() {
         problems.is_empty(),
         "{}",
         expect::report(&problems, "expected-failures-subset-hb.txt")
+    );
+}
+
+/// sofel ADR 0111 I1: every `+prepared` case gives what the same case
+/// without `--preprocess` gives, the output bytes or the error, even
+/// where HarfBuzz's own preprocessed output differs.
+#[test]
+fn adr0111_i1_prepared_cases_match_unprepared_sofel() {
+    paths::require(&data(), "HarfBuzz test data").unwrap_or_else(|e| panic!("{e}"));
+    let mut checked = 0;
+    let mut differ = Vec::new();
+    for (id, args) in golem_cases() {
+        if !id.ends_with("+prepared") {
+            continue;
+        }
+        let plain: Vec<String> = args
+            .iter()
+            .filter(|a| a.as_str() != "--preprocess")
+            .cloned()
+            .collect();
+        assert_eq!(plain.len() + 1, args.len(), "{id}");
+        if subset::run_sofel(&args) != subset::run_sofel(&plain) {
+            differ.push(id);
+        }
+        checked += 1;
+    }
+    assert!(checked > 0);
+    assert!(
+        differ.is_empty(),
+        "prepared differs from unprepared: {differ:?}"
     );
 }
 

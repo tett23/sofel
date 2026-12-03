@@ -1,6 +1,6 @@
 # ADR 0102: CFF2 の共有サブルーチンと変化量ストアを固定版 HarfBuzz に合わせる
 
-Status: superseded [{"part":"共有 global サブルーチン（閉包のたどり方）","by":["docs/adr/0108-implementation-readings-of-0102-0104-0107.md"]}]
+Status: superseded [{"part":"共有 global サブルーチン（閉包のたどり方）","by":["docs/adr/0108-implementation-readings-of-0102-0104-0107.md"]},{"part":"I4、I5 の前処理つきの比べ先","by":["docs/adr/0111-subset-preprocess-invariance-and-varc-record-mismatch.md"]}]
 
 ## 文脈
 

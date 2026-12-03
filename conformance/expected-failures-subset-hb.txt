@@ -5,9 +5,8 @@
 # stores, stage 10), deferred:instance for the instancing ADR 0022
 # defers (avar version 2). A golem case run with --preprocess (id
 # suffixed +prepared) fails for the same reason as the case without it;
-# upstream:preprocess-malformed marks a font whose malformed table
-# HarfBuzz's preprocessing rewrites, so that HarfBuzz's own output with
-# --preprocess differs from its output without it (sofel gives the
-# latter both times; ADR 0022 does not match HarfBuzz on malformed
-# tables).
-hb-dump/golem/bad-gsub.otf:keep+prepared  # upstream:preprocess-malformed
+# upstream:preprocess-differs marks a case where HarfBuzz's own output
+# with --preprocess differs from its output without it, for example a
+# malformed table that its preprocessing rewrites (sofel gives the
+# result without --preprocess both times; ADR 0111).
+hb-dump/golem/bad-gsub.otf:keep+prepared  # upstream:preprocess-differs

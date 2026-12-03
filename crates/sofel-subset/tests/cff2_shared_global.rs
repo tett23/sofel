@@ -286,8 +286,8 @@ fn adr0102_i2_vsindex_desubroutinize() {
 /// Font DICT 0 reaches local 0 only through global 0. Font DICT 1 has a
 /// different local 0 and calls its local 1 directly when `direct_fd1_call`.
 /// HarfBuzz's closure without the parser (`closure_subroutines`, used
-/// when hints are dropped or the plan is preprocessed) enters global 0
-/// once, from gid 1, so Font DICT 1 does not keep its local 0.
+/// when hints are dropped) enters global 0 once, from gid 1, so Font
+/// DICT 1 does not keep its local 0. The font's cmap maps no character.
 fn first_visit_font(direct_fd1_call: bool) -> Vec<u8> {
     let path = |x: i32, y: i32| {
         charstring(&[
@@ -340,43 +340,17 @@ fn adr0102_i4_first_visit_closure_matches_harfbuzz() {
     let source = Font::new(&bytes, 0).unwrap();
     // The source draws gid 2 from its local 1 and then its local 0.
     assert_eq!(contour_starts(&source, 2), vec![(30, 10), (60, 20)]);
-    for (name, output, reference) in [
-        (
-            "no-hinting",
-            subset(&source, &glyphs(&[1, 2]).with_flags(Flags::NO_HINTING)),
-            include_bytes!("data/cff2-first-visit-no-hinting-hb15.otf").as_slice(),
-        ),
-        (
-            "preprocess",
-            subset_prepared(&source, &glyphs(&[1, 2])),
-            include_bytes!("data/cff2-first-visit-preprocess-hb15.otf").as_slice(),
-        ),
-    ] {
-        let output = output.unwrap();
-        // HarfBuzz's preprocessed face leaves out the empty cmap of this
-        // cmap-less source, so the preprocessed case compares CFF2 only.
-        let cff2_table = |bytes: &[u8]| {
-            Font::new(bytes, 0)
-                .unwrap()
-                .table(Tag::new(b"CFF2"))
-                .unwrap()
-                .to_vec()
-        };
-        if name == "preprocess" {
-            assert_eq!(cff2_table(&output), cff2_table(reference), "{name}");
-        } else {
-            assert_eq!(output, reference, "{name}");
-        }
-        let result = Font::new(&output, 0).unwrap();
-        // HarfBuzz keeps only Font DICT 1's local 1, so global 0 calls it.
-        assert_eq!(
-            contour_starts(&result, 2),
-            vec![(30, 10), (70, 20)],
-            "{name}"
-        );
-        assert!(cff2_errors(&result).is_empty(), "{name}");
-    }
-    // Keeping hints without preprocessing follows every Font DICT's calls.
+    let output = subset(&source, &glyphs(&[1, 2]).with_flags(Flags::NO_HINTING)).unwrap();
+    assert_eq!(
+        output,
+        include_bytes!("data/cff2-first-visit-no-hinting-hb15.otf").as_slice()
+    );
+    let result = Font::new(&output, 0).unwrap();
+    // HarfBuzz keeps only Font DICT 1's local 1, so global 0 calls it.
+    assert_eq!(contour_starts(&result, 2), vec![(30, 10), (70, 20)]);
+    assert!(cff2_errors(&result).is_empty());
+    // Keeping hints follows every Font DICT's calls, with or without the
+    // prepared value (ADR 0111 compares the prepared case with this one).
     let output = subset(&source, &glyphs(&[1, 2])).unwrap();
     let result = Font::new(&output, 0).unwrap();
     assert_eq!(contour_starts(&result, 2), contour_starts(&source, 2));
@@ -395,6 +369,33 @@ fn adr0102_i5_first_visit_invalid_reference_is_rejected() {
         subset(&source, &glyphs(&[1, 2]).with_flags(Flags::NO_HINTING)),
         malformed
     );
-    assert_eq!(subset_prepared(&source, &glyphs(&[1, 2])), malformed);
     assert!(subset(&source, &glyphs(&[1, 2])).is_ok());
+}
+
+/// sofel ADR 0111 I1: the first-visit inputs give the same result with
+/// and without the prepared value.
+#[test]
+fn adr0111_i1_first_visit_prepared_matches_unprepared() {
+    for (name, bytes, flags) in [
+        ("keep-hints", first_visit_font(true), Flags::DEFAULT),
+        ("no-hinting", first_visit_font(true), Flags::NO_HINTING),
+        (
+            "invalid-keep-hints",
+            first_visit_font(false),
+            Flags::DEFAULT,
+        ),
+    ] {
+        let source = Font::new(&bytes, 0).unwrap();
+        let input = glyphs(&[1, 2]).with_flags(flags);
+        let plain = subset(&source, &input);
+        assert_eq!(subset_prepared(&source, &input), plain, "{name}");
+        assert!(plain.is_ok(), "{name}");
+    }
+    // The source's cmap maps no character; both write an empty cmap.
+    let bytes = first_visit_font(true);
+    let source = Font::new(&bytes, 0).unwrap();
+    let output = subset_prepared(&source, &glyphs(&[1, 2])).unwrap();
+    assert_eq!(output.len(), 352);
+    let result = Font::new(&output, 0).unwrap();
+    assert_eq!(result.table(Tag::new(b"cmap")).unwrap(), [0, 0, 0, 0]);
 }
