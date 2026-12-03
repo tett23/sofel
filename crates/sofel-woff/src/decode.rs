@@ -67,6 +67,10 @@ pub fn decode_woff(input: &[u8], limit: usize) -> Decoded<Vec<u8>> {
     if total > limit {
         return Err(error(16, "output limit exceeded"));
     }
+    // The header is 44 bytes; report a short one at its first missing byte.
+    if input.len() < 44 {
+        return Err(error(input.len(), "truncated header"));
+    }
     let end = 44usize.saturating_add(20 * usize::from(count));
     let directory = input
         .get(44..end)

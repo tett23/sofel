@@ -90,3 +90,17 @@ fn adr0065_i2_truncated_woff2_reports_first_missing_byte() {
         assert_eq!(diagnostic.offset, end, "{}", diagnostic.reason);
     }
 }
+
+#[test]
+fn adr0065_i2_truncated_woff_header_reports_first_missing_byte() {
+    // The fuzz target `container` found a 20-byte WOFF header whose
+    // length field matches, reported at the table directory (44).
+    let font = build_sfnt_ordered(&[(Tag::new(b"head"), &[0; 54])], &[]).unwrap();
+    let packed = encode(&font, Format::Woff).unwrap();
+    for end in [20, 24, 43] {
+        let mut cut = packed[..end].to_vec();
+        cut[8..12].copy_from_slice(&u32::try_from(end).unwrap().to_be_bytes());
+        let diagnostic = decode_woff(&cut, font.len()).unwrap_err();
+        assert_eq!(diagnostic.offset, end, "{}", diagnostic.reason);
+    }
+}
