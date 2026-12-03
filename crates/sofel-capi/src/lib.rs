@@ -16,6 +16,7 @@
 mod color;
 mod face;
 mod gpu;
+mod jstf;
 mod layout_query;
 mod shape;
 mod subset;

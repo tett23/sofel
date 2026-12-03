@@ -1,6 +1,6 @@
 # ADR 0017: BASEの表と基準線（`baseline_with_fallback`）
 
-Status: superseded [{"by":["docs/adr/0027-variable-fonts.md"],"part":"可変フォントの差分"}]
+Status: superseded [{"by":["docs/adr/0027-variable-fonts.md"],"part":"可変フォントの差分"},{"part":"後回しにしたもの（JSTFの範囲）","by":["docs/adr/0114-math-conformance-and-jstf-queries.md"]}]
 
 ## 文脈
 

@@ -396,9 +396,25 @@ impl<'font, 'data, 'loc, 'source> LayoutQueries<'font, 'data, 'loc, 'source> {
     }
 
     /// A `hb_ot_math_constant_t` value, or zero without MATH.
+    ///
+    /// As HarfBuzz does for Cambria Math (ADR 0114), a MATH table of
+    /// 25722 bytes whose `displayOperatorMinHeight` is 2500 and whose
+    /// `delimitedSubFormulaMinHeight` is 3000 has the two constants (2
+    /// and 3) swapped.
     pub fn math_constant(&self, constant: u32) -> i32 {
-        let Some(constants) = self.math().and_then(|math| math.constants().ok().flatten()) else {
+        let Some(math) = self.math() else {
             return 0;
+        };
+        let Some(constants) = math.constants().ok().flatten() else {
+            return 0;
+        };
+        let bad_cambria = math.data().len() == 25722
+            && constants.display_operator_min_height() == 2500
+            && constants.delimited_sub_formula_min_height() == 3000;
+        let constant = match constant {
+            2 if bad_cambria => 3,
+            3 if bad_cambria => 2,
+            other => other,
         };
         match constant {
             0 => i32::from(constants.script_percent_scale_down()),
@@ -491,20 +507,38 @@ impl<'font, 'data, 'loc, 'source> LayoutQueries<'font, 'data, 'loc, 'source> {
     }
 
     /// The selected scaled MATH kern for a correction height.
+    ///
+    /// The heights are searched as HarfBuzz searches them (ADR 0114): a
+    /// binary search over the scaled correction heights (reversed for a
+    /// negative y scale) that selects the value after an equal height,
+    /// or the value at the insertion point when no height is equal, so
+    /// that tables whose heights do not ascend give HarfBuzz's values.
     pub fn math_kerning(&self, glyph: GlyphId, corner: Corner, correction_height: i32) -> i32 {
         let entries = self.math_kernings(glyph, corner);
+        let Some((last, heights)) = entries.split_last() else {
+            return 0;
+        };
         let reversed = self.scale.y_scale() < 0;
-        entries
-            .iter()
-            .find(|entry| {
-                if reversed {
-                    correction_height > entry.max_correction_height
-                } else {
-                    correction_height < entry.max_correction_height
-                }
-            })
-            .or_else(|| entries.last())
-            .map_or(0, |entry| entry.kern_value)
+        let (mut min, mut max) = (0usize, heights.len());
+        let mut index = None;
+        while min < max {
+            let mid = min.saturating_add(max.saturating_sub(1)) / 2;
+            let height = heights.get(mid).map_or(0, |e| e.max_correction_height);
+            let below = if reversed {
+                height < correction_height
+            } else {
+                correction_height < height
+            };
+            if correction_height == height {
+                index = Some(mid.saturating_add(1));
+                break;
+            } else if below {
+                max = mid;
+            } else {
+                min = mid.saturating_add(1);
+            }
+        }
+        entries.get(index.unwrap_or(min)).unwrap_or(last).kern_value
     }
 
     fn math_construction(

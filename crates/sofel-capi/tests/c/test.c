@@ -3410,6 +3410,74 @@ static void test_math_acceptance(void) {
   CHECK(sofel_math_has_data(NULL, NULL) == SOFEL_ERROR_NULL);
 }
 
+/* ADR 0114 I4, I5: the JSTF queries of the C ABI equal the Rust values
+ * (jstf_expected) on the synthetic sample, read pages from any start,
+ * give empty lists without JSTF of version 1.0, and reject bad
+ * arguments. */
+static void test_jstf(void) {
+  const uint32_t arab = SOFEL_TAG('a', 'r', 'a', 'b');
+  const uint32_t gsub = SOFEL_TAG('G', 'S', 'U', 'B');
+  int32_t error = -99;
+  sofel_font_t *font = sofel_font_create(jstf_sample_data, sizeof jstf_sample_data, 0, &error);
+  CHECK(font != NULL && error == SOFEL_OK);
+  if (font == NULL) return;
+  const uint32_t *e = jstf_expected;
+  int32_t has_data = -7;
+  CHECK(sofel_jstf_has_data(font, &has_data) == SOFEL_OK && (uint32_t)has_data == e[0]);
+  uint32_t tags[4] = {0};
+  size_t stored = 99, total = 99;
+  CHECK(sofel_jstf_scripts(font, 0, NULL, 0, &stored, &total) == SOFEL_OK && stored == 0 &&
+        total == e[1]);
+  CHECK(sofel_jstf_scripts(font, 1, tags, 4, &stored, &total) == SOFEL_OK && stored == 1 &&
+        total == e[1] && tags[0] == e[3]);
+  CHECK(sofel_jstf_scripts(font, 0, tags, 1, &stored, &total) == SOFEL_OK && stored == 1 &&
+        tags[0] == e[2] && tags[0] == arab);
+  uint32_t glyphs[4] = {0};
+  CHECK(sofel_jstf_extender_glyphs(font, arab, 0, glyphs, 4, &stored, &total) == SOFEL_OK &&
+        stored == e[4] && total == e[4] && glyphs[0] == e[5] && glyphs[1] == e[6] &&
+        glyphs[2] == e[7]);
+  CHECK(sofel_jstf_languages(font, arab, 0, tags, 4, &stored, &total) == SOFEL_OK &&
+        stored == e[8] && tags[0] == e[9] && tags[1] == e[10]);
+  size_t count = 99;
+  CHECK(sofel_jstf_priority_count(font, arab, 0, &count) == SOFEL_OK && count == e[11]);
+  CHECK(sofel_jstf_priority_count(font, arab, SOFEL_TAG('U', 'R', 'D', ' '), &count) ==
+            SOFEL_OK && count == e[12]);
+  uint16_t lookups[4] = {0};
+  CHECK(sofel_jstf_priority_lookups(font, arab, 0, 1, SOFEL_JSTF_EXTENSION, gsub, 1, 0,
+                                    lookups, 4, &stored, &total) == SOFEL_OK &&
+        stored == e[13] && total == e[13] && lookups[0] == e[14]);
+  CHECK(sofel_jstf_max_lookup_count(font, arab, 0, 1, SOFEL_JSTF_EXTENSION, &count) ==
+            SOFEL_OK && count == e[15]);
+  /* An unknown script and a priority past the count give empty lists. */
+  CHECK(sofel_jstf_extender_glyphs(font, SOFEL_TAG('c', 'y', 'r', 'l'), 0, glyphs, 4, &stored,
+                                   &total) == SOFEL_OK && stored == 0 && total == 0);
+  CHECK(sofel_jstf_priority_lookups(font, arab, 0, 3, SOFEL_JSTF_SHRINKAGE, gsub, 1, 0,
+                                    lookups, 4, &stored, &total) == SOFEL_OK &&
+        stored == 0 && total == 0);
+  /* Bad arguments. */
+  CHECK(sofel_jstf_priority_lookups(font, arab, 0, 0, 2, gsub, 1, 0, lookups, 4, &stored,
+                                    &total) == SOFEL_ERROR_INVALID_ARGUMENT);
+  CHECK(sofel_jstf_priority_lookups(font, arab, 0, 0, SOFEL_JSTF_SHRINKAGE,
+                                    SOFEL_TAG('G', 'D', 'E', 'F'), 1, 0, lookups, 4, &stored,
+                                    &total) == SOFEL_ERROR_INVALID_ARGUMENT);
+  CHECK(sofel_jstf_max_lookup_count(font, arab, 0, 0, -1, &count) ==
+        SOFEL_ERROR_INVALID_ARGUMENT);
+  CHECK(sofel_jstf_scripts(font, 0, NULL, 1, &stored, &total) == SOFEL_ERROR_NULL);
+  CHECK(sofel_jstf_has_data(NULL, &has_data) == SOFEL_ERROR_NULL);
+  CHECK(sofel_jstf_priority_count(font, arab, 0, NULL) == SOFEL_ERROR_NULL);
+  sofel_font_destroy(font);
+
+  font = sofel_font_create(jstf_version_1_1_data, sizeof jstf_version_1_1_data, 0, &error);
+  CHECK(font != NULL && error == SOFEL_OK);
+  if (font == NULL) return;
+  CHECK(sofel_jstf_has_data(font, &has_data) == SOFEL_OK && (uint32_t)has_data == e[16] &&
+        has_data == 0);
+  CHECK(sofel_jstf_scripts(font, 0, tags, 4, &stored, &total) == SOFEL_OK && stored == 0 &&
+        total == 0);
+  CHECK(sofel_jstf_priority_count(font, arab, 0, &count) == SOFEL_OK && count == 0);
+  sofel_font_destroy(font);
+}
+
 /* ADR 0062 I2: an empty page leaves the caller's sentinel intact. */
 static void test_layout_queries(const sofel_font_t *font) {
   int32_t value = -7;
@@ -3857,6 +3925,7 @@ int main(void) {
   test_ft_charmap_lookups_and_decompose_until(font);
   test_layout_queries(font);
   test_math_acceptance();
+  test_jstf();
   inv2_feature_tags_outputs();
   test_variation_abi(font);
   test_collection();
