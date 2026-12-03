@@ -3413,8 +3413,10 @@ static void test_math_acceptance(void) {
 /* ADR 0114 I4, I5: the JSTF queries of the C ABI equal the Rust values
  * (jstf_expected) on the synthetic sample, read pages from any start,
  * give empty lists without JSTF of version 1.0, and reject bad
- * arguments. */
-static void test_jstf(void) {
+ * arguments. Not inlined: its locals in the frame of main leave too
+ * little of wasi-sdk's 64 KiB stack for the CFF checks of check_validate
+ * on wasm32. */
+__attribute__((noinline)) static void test_jstf(void) {
   const uint32_t arab = SOFEL_TAG('a', 'r', 'a', 'b');
   const uint32_t gsub = SOFEL_TAG('G', 'S', 'U', 'B');
   int32_t error = -99;

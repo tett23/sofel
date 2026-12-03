@@ -253,21 +253,7 @@ fn sfnt_inner(
     if let Some(d) = table(sfnt, gpos::TAG) {
         validate_layout(gpos::TAG, d, mark_sets, axes, report, &mut damage);
     }
-    if let Some(d) = table(sfnt, jstf::TAG) {
-        let lookups = |tag| {
-            table(sfnt, tag)
-                .and_then(|d| crate::layout::LayoutTable::new(d).ok())
-                .and_then(|t| t.lookup_list().ok().flatten())
-                .map_or(0, |l| l.len())
-        };
-        jstf::validate(
-            d,
-            lookups(gsub::TAG),
-            lookups(gpos::TAG),
-            glyphs_wide.or(glyphs_narrow),
-            report,
-        );
-    }
+    validate_jstf(sfnt, glyphs_wide.or(glyphs_narrow), report);
     // GLYF and LOCA replace glyf and loca when GLYF is present (ADR 0011).
     let extended = table(sfnt, glyf::TAG_WIDE).is_some();
     let (glyf_tag, loca_tag) = if extended {
@@ -307,6 +293,23 @@ fn sfnt_inner(
             report,
         );
     }
+}
+
+/// `JSTF` with the lookup counts of `GSUB` and `GPOS` (ADR 0114). Kept
+/// out of `sfnt_inner` so that its frame does not grow the stack of the
+/// CFF checks on wasm32 (64 KiB with wasi-sdk).
+#[inline(never)]
+fn validate_jstf(sfnt: &Sfnt<'_>, glyphs: Option<u32>, report: &mut dyn FnMut(Diagnostic)) {
+    let Some(d) = table(sfnt, jstf::TAG) else {
+        return;
+    };
+    let lookups = |tag| {
+        table(sfnt, tag)
+            .and_then(|d| crate::layout::LayoutTable::new(d).ok())
+            .and_then(|t| t.lookup_list().ok().flatten())
+            .map_or(0, |l| l.len())
+    };
+    jstf::validate(d, lookups(gsub::TAG), lookups(gpos::TAG), glyphs, report);
 }
 
 fn validate_layout(
