@@ -30,6 +30,15 @@
 
 - **Type1 と CID の設定付きロードの C API**（未実装）：Type1 と CID のネイティブヒンタの設定付きロードを C から呼べない。C で Type1 と CID を開くハンドルは共通フェイスの `sofel_face_t` だけだが、[ADR 0100](adr/0100-common-face-api.md) は共通フェイスの API にヒンティングの指定を含めないと決めている。進めるには、`sofel_face_t` でヒンティングするかどうかと、その C の関数の名前と形を ADR で決める。
 
+### 可変フォントのインスタンス化の残り
+
+[ADR 0022](adr/0022-subsetting.md) が後回しにした可変フォントのインスタンス化のうち、次の入力は `SubsetError::Unsupported` を返す（一覧は `crates/sofel-subset/unsupported.tsv`、[ADR 0109](adr/0109-subset-remaining-unsupported.md)）。着手するときは ADR を作る。
+
+- **avar 版2の自己完結しない固定**：avar 版2の軸を、自己完結しない形で固定する入力。
+- **書きなおしを実装していない表**：既定の値への固定でない軸の指定で、書きなおしを実装していない変化量の表を残す入力。
+- **VARC のインスタンス化**：VARC の部品が参照する軸を変える入力と、その補助の参照の書きなおし。
+- **FeatureVariations の条件の評価と書き直し**：FeatureVariationRecord の条件集合にある形式1でない条件を、既定でない位置への固定で評価する入力と、部分的なインスタンス化で書き直す入力。
+
 ## HarfBuzz のサニタイザの移植
 
 [ADR 0044](adr/0044-shaping-conformance-exceptions.md) で認めた dfont の差は、[ADR 0058](adr/0058-dfont-face-selection.md) に従って解消した。

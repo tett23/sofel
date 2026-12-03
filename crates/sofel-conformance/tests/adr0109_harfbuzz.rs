@@ -8,7 +8,8 @@
     clippy::all,
     clippy::unwrap_used,
     clippy::expect_used,
-    clippy::indexing_slicing
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects
 )]
 
 #[path = "../../sofel-read/tests/support/build.rs"]
@@ -119,4 +120,63 @@ fn adr0109_i4_varc_passthrough_without_retained_gids() {
     ));
     let retained = passthrough(glyphs(&[1]).with_flags(Flags::RETAIN_GIDS));
     assert!(subset(&Font::new(&font, 0).unwrap(), &retained).is_ok());
+}
+
+/// HarfBuzz's output for `args`, or `None` when it writes none.
+fn harfbuzz_output(font: &[u8], args: &[&str]) -> Option<Vec<u8>> {
+    let dir = std::env::temp_dir().join(format!(
+        "sofel-adr0109-out-{}-{}",
+        std::process::id(),
+        args.join("_").replace(['=', '*', ','], "-")
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let input = dir.join("input.font");
+    let output = dir.join("output.font");
+    std::fs::write(&input, font).unwrap();
+    let ok = Command::new(paths::hb_dump())
+        .arg("--subset")
+        .arg(format!("--font-file={}", input.display()))
+        .arg(format!("--output-file={}", output.display()))
+        .args(args)
+        .status()
+        .unwrap()
+        .success();
+    let bytes = ok.then(|| std::fs::read(&output).ok()).flatten();
+    let _ = std::fs::remove_dir_all(&dir);
+    bytes
+}
+
+#[test]
+fn adr0109_i3_varc_conditions_and_auxiliary_references() {
+    for name in [
+        "varc-ac01-conditional.ttf",
+        "varc-condition-no-variation-index.ttf",
+    ] {
+        let path = paths::testdata().join("harfbuzz/test/api/fonts").join(name);
+        let font = std::fs::read(path).unwrap();
+        let source = Font::new(&font, 0).unwrap();
+        for (args, input) in [
+            (
+                vec!["--gids=*"],
+                Input::new().map_set(SetKind::Glyphs, |s| s.invert()),
+            ),
+            (vec!["--gids=1-2"], glyphs(&[1, 2])),
+        ] {
+            let expected = harfbuzz_output(&font, &args).expect("HarfBuzz writes a font");
+            assert!(
+                subset(&source, &input).unwrap() == expected,
+                "{name} {args:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn harfbuzz_writes_value_conditions_pinned_away_from_the_default() {
+    // The input that `sofel-subset` reports as deferred instancing.
+    let font = fonts::condition_font(fonts::value_condition(-7, 2));
+    assert!(harfbuzz_writes(
+        &font,
+        &["--gids=1-3", "--instance=wght=500"]
+    ));
 }
