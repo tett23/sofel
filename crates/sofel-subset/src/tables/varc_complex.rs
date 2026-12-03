@@ -758,6 +758,10 @@ pub(super) fn subset(
         subset_conditions(src, &conditions, &var_map, plan).ok_or_else(unsupported)?;
     let mut records = Vec::new();
     for old in old_gids {
+        // A glyph the Coverage lists past the last record (ADR 0111).
+        if varc_view.record(GlyphId(old)).is_none() {
+            return Err(malformed());
+        }
         records.push(
             rewrite_record(&varc_view, old, plan, &condition_map, &axis_map, &var_map)
                 .ok_or_else(failed)?,

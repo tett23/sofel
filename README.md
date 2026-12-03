@@ -220,7 +220,7 @@ cargo run --release --bin sofel-paint -- --palette 0 --foreground 000000ff --cha
 
 ### `sofel-subset`
 
-HarfBuzzの `hb-subset` と同じオプションでサブセット化する（[ADR 0022](docs/adr/0022-subsetting.md)）。出力は `hb-subset` 15.1.0とバイト単位で一致させる。書けない入力は、可変フォントのインスタンス化の一部と、HarfBuzz もサブセット化に失敗する入力だけで、誤りとなる（一覧は `crates/sofel-subset/unsupported.tsv`、[ADR 0109](docs/adr/0109-subset-remaining-unsupported.md)）。壊れた表も誤りとなる。`--variations` は、すべての軸を既定の値に固定する指定（`*=drop`、各軸の `drop` か既定の値）と、上記の条件を満たす部分軸固定を受け付ける。`--preprocess` はフォントを前処理してから計画を作る（出力は同じ）。`--glyphs` はグリフ名（postとCFFの名前、`gidDDD`、`uniXXXX`）で指定し、`--gids` などとはコマンドラインの順に働く。
+HarfBuzzの `hb-subset` と同じオプションでサブセット化する（[ADR 0022](docs/adr/0022-subsetting.md)）。出力は `hb-subset` 15.1.0とバイト単位で一致させる。書けない入力は、可変フォントのインスタンス化の一部と、HarfBuzz もサブセット化に失敗する入力だけで、誤りとなる（一覧は `crates/sofel-subset/unsupported.tsv`、[ADR 0109](docs/adr/0109-subset-remaining-unsupported.md)）。壊れた表も誤りとなる。`--variations` は、すべての軸を既定の値に固定する指定（`*=drop`、各軸の `drop` か既定の値）と、上記の条件を満たす部分軸固定を受け付ける。`--preprocess` はフォントを前処理してから計画を作る。前処理つきの出力か誤りは、前処理なしと同じである。HarfBuzz が前処理の有無で違う出力を書く入力では、`hb-subset --preprocess` の出力と一致しない（[ADR 0111](docs/adr/0111-subset-preprocess-invariance-and-varc-record-mismatch.md)）。`--glyphs` はグリフ名（postとCFFの名前、`gidDDD`、`uniXXXX`）で指定し、`--gids` などとはコマンドラインの順に働く。
 軸を固定せずにサブセット化した出力は、残したグリフの輪郭と送り幅を、既定・最小・最大の軸位置で元のフォントと照合する。検査では `.notdef` の輪郭を残すフラグを指定し、全グリフと偶数のグリフIDを選ぶ。
 全軸を既定値に固定すると、BASE のベースライン座標を保ち、変化量の表とその参照を除く。
 軸を固定しない場合も、BASE の座標に VariationIndex の参照がなければ、使われない変化量の表を除く。
@@ -341,7 +341,7 @@ cargo test --release -p sofel-conformance --test extra_registry --test extra_str
 
 追加テストの固定した参照値は、固定版のFreeTypeとHarfBuzzから生成したテキストである。nativeでは `ft-dump` と `hb-dump` をビルドして参照値を再生成し、wasmでは同じテキストと照合する。フォントやライセンスが一つでも欠ければテストは失敗する。
 
-サブセット化の適合テスト（HarfBuzzの `test/subset` の1123件。[ADR 0022](docs/adr/0022-subsetting.md)）の期待する失敗は、`conformance/expected-failures-subset.txt` に理由（`stage:<段階>`、`deferred:instance`、`deferred:iup`、HarfBuzzの `meson.build` が外していて期待するファイルの無い組の `upstream:disabled`）を添えて書く。各組は `run-tests.py` と同じく前処理の有無で2回走らせ、前処理を使う回の識別子の末尾には `+prepared` を付ける（期待する失敗の理由は前処理の無い回と同じ）。再配置は、固定の種から作ったオブジェクトのグラフ（任意のグラフと、分割や拡張への昇格が要るGSUBとGPOSの表）を `hb-dump --repack` と突き合わせ、出力のバイト列（長さとハッシュ）か失敗の別が一致することを確かめる（`harfbuzz_repack`）。期待する出力の無い組（全フォントでのGolemの使い方とその前処理つき、グリフ名での指定、`repack_tests`）は `hb-dump --subset` の出力と比べ（`harfbuzz_subset_hb`）、期待する失敗は `conformance/expected-failures-subset-hb.txt` に書く。`harfbuzz_subset` は `hb-dump` も `ft-dump` も要らず、`wasm32-wasip1` でも走る。
+サブセット化の適合テスト（HarfBuzzの `test/subset` の1123件。[ADR 0022](docs/adr/0022-subsetting.md)）の期待する失敗は、`conformance/expected-failures-subset.txt` に理由（`stage:<段階>`、`deferred:instance`、`deferred:iup`、HarfBuzzの `meson.build` が外していて期待するファイルの無い組の `upstream:disabled`）を添えて書く。各組は `run-tests.py` と同じく前処理の有無で2回走らせ、前処理を使う回の識別子の末尾には `+prepared` を付ける（期待する失敗の理由は前処理の無い回と同じ）。再配置は、固定の種から作ったオブジェクトのグラフ（任意のグラフと、分割や拡張への昇格が要るGSUBとGPOSの表）を `hb-dump --repack` と突き合わせ、出力のバイト列（長さとハッシュ）か失敗の別が一致することを確かめる（`harfbuzz_repack`）。期待する出力の無い組（全フォントでのGolemの使い方とその前処理つき、グリフ名での指定、`repack_tests`）は `hb-dump --subset` の出力と比べ（`harfbuzz_subset_hb`）、期待する失敗は `conformance/expected-failures-subset-hb.txt` に書く。前処理つきの組は、前処理なしの sofel の出力と等しいことも確かめる（[ADR 0111](docs/adr/0111-subset-preprocess-invariance-and-varc-record-mismatch.md)）。`harfbuzz_subset` は `hb-dump` も `ft-dump` も要らず、`wasm32-wasip1` でも走る。
 
 ```sh
 sh scripts/fetch-testdata.sh
