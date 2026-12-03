@@ -1,6 +1,6 @@
 //! Glyph boxes as HarfBuzz gives them (ADR 0021, "HarfBuzzの箱"):
 //! `hb_ot_get_glyph_extents` without the color and bitmap formats, that
-//! is VARC (not yet), glyf, CFF2, then CFF, with HarfBuzz's own Type 2
+//! is VARC (component-only records, ADR 0067), glyf, CFF2, then CFF, with HarfBuzz's own Type 2
 //! charstring interpreter for the last two.
 //!
 //! HarfBuzz's interpreter is not FreeType's: its operand stack holds 513
