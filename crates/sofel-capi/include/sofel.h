@@ -32,7 +32,10 @@
  *   up.
  *
  * Each function names the Rust function it corresponds to ("Rust:") and
- * the HarfBuzz and FreeType functions closest to it.
+ * the HarfBuzz and FreeType functions closest to it ("HarfBuzz:",
+ * "FreeType:"; "none" when there is none, ADR 0110, ADR 0113).
+ * scripts/tests/test-adr0113-i1-capi-counterparts.sh checks that every
+ * comment with a "Rust:" line has the other two.
  * scripts/check-capi.sh checks the "Rust:" lines against the public
  * functions of the library crates.
  */
@@ -222,6 +225,7 @@ sofel_font_t *sofel_font_create(const uint8_t *data, size_t len, uint32_t index,
  * A missing or unreadable header uses 1000 units per em.
  * Rust: sofel_font::Font::for_shaping
  * HarfBuzz: hb_face_create, hb_face_get_upem
+ * FreeType: none
  */
 sofel_font_t *sofel_font_create_for_shaping(const uint8_t *data, size_t len,
                                             uint32_t index, int32_t *error);
@@ -255,6 +259,8 @@ typedef int32_t sofel_var_store_t;
  * the static default location. An invalid selector returns
  * SOFEL_ERROR_INVALID_ARGUMENT and leaves out unchanged.
  * Rust: sofel_font::var::Instance::item_delta
+ * HarfBuzz: none (internal: OT::ItemVariationStore::get_delta)
+ * FreeType: none
  */
 int32_t sofel_instance_item_delta_hb(const sofel_font_t *font,
                                      const sofel_location_t *location,
@@ -265,6 +271,8 @@ int32_t sofel_instance_item_delta_hb(const sofel_font_t *font,
  * location error returns SOFEL_ERROR_INVALID_ARGUMENT and leaves out unchanged.
  * NULL location selects the static default location.
  * Rust: sofel_font::var::Instance::item_delta
+ * HarfBuzz: none
+ * FreeType: none (internal: tt_var_get_item_delta)
  */
 int32_t sofel_instance_item_delta_ft(const sofel_font_t *font,
                                      const sofel_location_t *location,
@@ -884,18 +892,24 @@ typedef struct sofel_scale_t sofel_scale_t;
 
 /* Returns the unrounded MVAR delta. NULL location selects the default.
  * Rust: sofel_font::var::Instance::metrics_variation
+ * HarfBuzz: hb_ot_metrics_get_variation
+ * FreeType: none
  */
 int32_t sofel_instance_metrics_variation(const sofel_font_t *font,
     const sofel_location_t *location, uint32_t tag, float *out);
 
 /* Returns the scaled MVAR delta. NULL location selects the default.
  * Rust: sofel_font::var::Instance::metrics_x_variation
+ * HarfBuzz: hb_ot_metrics_get_x_variation
+ * FreeType: none
  */
 int32_t sofel_scale_metrics_x_variation(const sofel_scale_t *scale, const sofel_font_t *font,
     const sofel_location_t *location, uint32_t tag, int32_t *out);
 
 /* Returns the scaled MVAR delta. NULL location selects the default.
  * Rust: sofel_font::var::Instance::metrics_y_variation
+ * HarfBuzz: hb_ot_metrics_get_y_variation
+ * FreeType: none
  */
 int32_t sofel_scale_metrics_y_variation(const sofel_scale_t *scale, const sofel_font_t *font,
     const sofel_location_t *location, uint32_t tag, int32_t *out);
@@ -1169,6 +1183,8 @@ int32_t sofel_font_feature_tags(const sofel_font_t *font, uint32_t table_tag,
  * Rust: sofel_font::layout_query::LayoutQueries::y_device_delta
  * Rust: sofel_font::layout_query::LayoutQueries::x_device_fdelta
  * Rust: sofel_font::layout_query::LayoutQueries::y_device_fdelta
+ * HarfBuzz: none (internal: OT::Device::get_x_delta, OT::Device::get_y_delta)
+ * FreeType: none
  */
 typedef struct {
   int32_t max_correction_height;
@@ -1191,38 +1207,52 @@ typedef struct {
 /* MATH values follow hb_ot_math_get_* and hb_ot_math_is_glyph_extended_shape. */
 /*
  * Rust: sofel_font::layout_query::LayoutQueries::has_math
+ * HarfBuzz: hb_ot_math_has_data
+ * FreeType: none
  */
 int32_t sofel_math_has_data(const sofel_font_t *font, int32_t *has_data);
 /*
  * Rust: sofel_font::layout_query::LayoutQueries::math_constant
+ * HarfBuzz: hb_ot_math_get_constant
+ * FreeType: none
  */
 int32_t sofel_math_constant(const sofel_font_t *font, const sofel_location_t *location,
                             const sofel_scale_t *scale, uint32_t constant, int32_t *value);
 /*
  * Rust: sofel_font::layout_query::LayoutQueries::math_italics_correction
+ * HarfBuzz: hb_ot_math_get_glyph_italics_correction
+ * FreeType: none
  */
 int32_t sofel_math_italics_correction(const sofel_font_t *font,
                                       const sofel_location_t *location,
                                       const sofel_scale_t *scale, uint32_t glyph, int32_t *value);
 /*
  * Rust: sofel_font::layout_query::LayoutQueries::math_top_accent_attachment
+ * HarfBuzz: hb_ot_math_get_glyph_top_accent_attachment
+ * FreeType: none
  */
 int32_t sofel_math_top_accent_attachment(const sofel_font_t *font,
                                          const sofel_location_t *location,
                                          const sofel_scale_t *scale, uint32_t glyph, int32_t *value);
 /*
  * Rust: sofel_font::layout_query::LayoutQueries::math_is_extended_shape
+ * HarfBuzz: hb_ot_math_is_glyph_extended_shape
+ * FreeType: none
  */
 int32_t sofel_math_is_extended_shape(const sofel_font_t *font, uint32_t glyph,
                                      int32_t *is_extended);
 /*
  * Rust: sofel_font::layout_query::LayoutQueries::math_kerning
+ * HarfBuzz: hb_ot_math_get_glyph_kerning
+ * FreeType: none
  */
 int32_t sofel_math_kerning(const sofel_font_t *font, const sofel_location_t *location,
                            const sofel_scale_t *scale, uint32_t glyph, int32_t corner,
                            int32_t correction_height, int32_t *value);
 /*
  * Rust: sofel_font::layout_query::LayoutQueries::math_min_connector_overlap
+ * HarfBuzz: hb_ot_math_get_min_connector_overlap
+ * FreeType: none
  */
 int32_t sofel_math_min_connector_overlap(const sofel_font_t *font,
                                           const sofel_location_t *location,
@@ -1232,6 +1262,8 @@ int32_t sofel_math_min_connector_overlap(const sofel_font_t *font,
 /* Each page returns *stored entries and *total entries; capacity may be 0. */
 /*
  * Rust: sofel_font::layout_query::LayoutQueries::ligature_carets
+ * HarfBuzz: hb_ot_layout_get_ligature_carets
+ * FreeType: none
  */
 int32_t sofel_layout_ligature_carets(const sofel_font_t *font,
                                      const sofel_location_t *location,
@@ -1240,6 +1272,8 @@ int32_t sofel_layout_ligature_carets(const sofel_font_t *font,
                                      size_t capacity, size_t *stored, size_t *total);
 /*
  * Rust: sofel_font::layout_query::LayoutQueries::math_kernings
+ * HarfBuzz: hb_ot_math_get_glyph_kernings
+ * FreeType: none
  */
 int32_t sofel_math_kernings(const sofel_font_t *font, const sofel_location_t *location,
                             const sofel_scale_t *scale, uint32_t glyph, int32_t corner,
@@ -1247,6 +1281,8 @@ int32_t sofel_math_kernings(const sofel_font_t *font, const sofel_location_t *lo
                             size_t capacity, size_t *stored, size_t *total);
 /*
  * Rust: sofel_font::layout_query::LayoutQueries::math_variants
+ * HarfBuzz: hb_ot_math_get_glyph_variants
+ * FreeType: none
  */
 int32_t sofel_math_variants(const sofel_font_t *font, const sofel_location_t *location,
                             const sofel_scale_t *scale, uint32_t glyph, int32_t direction,
@@ -1254,6 +1290,8 @@ int32_t sofel_math_variants(const sofel_font_t *font, const sofel_location_t *lo
                             size_t capacity, size_t *stored, size_t *total);
 /*
  * Rust: sofel_font::layout_query::LayoutQueries::math_assembly
+ * HarfBuzz: hb_ot_math_get_glyph_assembly
+ * FreeType: none
  */
 int32_t sofel_math_assembly(const sofel_font_t *font, const sofel_location_t *location,
                             const sofel_scale_t *scale, uint32_t glyph, int32_t direction,
@@ -1263,6 +1301,8 @@ int32_t sofel_math_assembly(const sofel_font_t *font, const sofel_location_t *lo
 /* hb_style_get_value at the same variation location and point size. */
 /*
  * Rust: sofel_font::layout_query::LayoutQueries::style_value
+ * HarfBuzz: hb_style_get_value
+ * FreeType: none
  */
 int32_t sofel_style_value(const sofel_font_t *font, const sofel_location_t *location,
                           const sofel_scale_t *scale, uint32_t tag, float *value);
@@ -1891,11 +1931,15 @@ typedef struct sofel_hint_properties {
 
 /*
  * Rust: sofel_outline::HintProperties::validate
+ * HarfBuzz: none
+ * FreeType: FT_Property_Get (the module defaults)
  */
 int32_t sofel_hint_properties_default(sofel_hint_properties_t *output);
 /* NULL properties uses FreeType defaults. */
 /*
  * Rust: sofel_outline::Outlines::load_with_hint_properties
+ * HarfBuzz: none
+ * FreeType: FT_Property_Set, FT_Load_Glyph
  */
 int32_t sofel_outline_load_with_hint_properties(
     const sofel_font_t *font, const sofel_location_t *location,
@@ -1920,6 +1964,8 @@ sofel_autohint_cache_t *sofel_autohint_cache_create(const sofel_font_t *font,
                                                     const sofel_location_t *location);
 /*
  * Rust: sofel_outline::AutoHintCache::new_with_properties
+ * HarfBuzz: none
+ * FreeType: af_face_globals_new, FT_Property_Set (autofitter)
  */
 sofel_autohint_cache_t *sofel_autohint_cache_create_with_properties(
     const sofel_font_t *font, const sofel_location_t *location,
@@ -1985,6 +2031,8 @@ int32_t sofel_outline_load_auto_hinted(const sofel_font_t *font,
                                        uint32_t *overlap, int32_t *advance);
 /*
  * Rust: sofel_outline::Outlines::load_auto_hinted_with_properties
+ * HarfBuzz: none
+ * FreeType: FT_Property_Set (autofitter), FT_Load_Glyph (FT_LOAD_FORCE_AUTOHINT)
  */
 int32_t sofel_outline_load_auto_hinted_with_properties(
     const sofel_font_t *font, const sofel_location_t *location, uint32_t glyph,
@@ -2739,6 +2787,8 @@ typedef struct sofel_gpu_path_command_t {
  * texels, each four native-endian signed 16-bit values. An empty outline
  * produces zero records. A short buffer returns the required count in len.
  * Rust: sofel_gpu::Outline::move_to, sofel_gpu::Outline::line_to, sofel_gpu::Outline::quad_to, sofel_gpu::Outline::cubic_to, sofel_gpu::Outline::close, sofel_gpu::Outline::encode
+ * HarfBuzz: hb_gpu_draw_get_funcs, hb_gpu_draw_encode
+ * FreeType: none
  */
 int32_t sofel_gpu_outline(const sofel_gpu_path_command_t *commands, size_t count,
                           int32_t x_scale, int32_t y_scale, int16_t (*records)[4],
@@ -2754,6 +2804,8 @@ int32_t sofel_gpu_outline(const sofel_gpu_path_command_t *commands, size_t count
 /* Copy the stage helpers as UTF-8 without a trailing NUL. The caller supplies
  * the stage entry point and atlas bindings. len counts bytes.
  * Rust: sofel_gpu::shader_source
+ * HarfBuzz: hb_gpu_shader_source, hb_gpu_draw_shader_source, hb_gpu_paint_shader_source
+ * FreeType: none
  */
 int32_t sofel_gpu_shader_source(uint32_t language, uint32_t stage, uint8_t *output,
                                 size_t capacity, size_t *len);
@@ -2762,6 +2814,8 @@ int32_t sofel_gpu_shader_source(uint32_t language, uint32_t stage, uint8_t *outp
  * units. Capacity and len count RGBA16I texels. The optional location uses
  * the same convention as sofel_paint_glyph.
  * Rust: sofel_gpu::Paint::new, sofel_gpu::Paint::encode
+ * HarfBuzz: hb_gpu_paint_glyph, hb_gpu_paint_encode
+ * FreeType: none
  */
 int32_t sofel_gpu_paint_glyph(const sofel_font_t *font, const sofel_location_t *location,
                               uint32_t glyph, uint16_t palette,
@@ -2889,6 +2943,8 @@ int32_t sofel_paint_glyph(const sofel_font_t *font, const sofel_location_t *loca
  * and cleared commands are ignored.
  *
  * Rust: none
+ * HarfBuzz: none
+ * FreeType: none
  */
 void sofel_paint_commands_free(sofel_paint_commands_t *commands);
 
@@ -4381,50 +4437,68 @@ int32_t sofel_container_unwrap(const uint8_t *data, size_t len, size_t limit,
  * data immediately. Wrapped input (gzip, LZW, bzip2, WOFF, WOFF2) fails
  * with SOFEL_ERROR_INVALID_FONT: unwrap it with sofel_container_unwrap.
  * Rust: sofel_font::FaceData::new, sofel_font::FaceData::open, sofel_font::OpenedFace::as_face
+ * HarfBuzz: hb_face_create (sfnt only)
+ * FreeType: FT_New_Memory_Face
  */
 sofel_face_t *sofel_face_create(const uint8_t *data, size_t len,
                                 uint32_t index, int32_t *error);
 
 /* Frees an owned common face; accepts NULL.
  * Rust: none
+ * HarfBuzz: hb_face_destroy
+ * FreeType: FT_Done_Face
  */
 void sofel_face_destroy(sofel_face_t *face);
 
 /* Counts logical faces in unwrapped data, including collections and FON resources.
  * Rust: sofel_font::FaceData::face_count
+ * HarfBuzz: hb_face_count (sfnt only)
+ * FreeType: FT_Open_Face (face_index -1, num_faces)
  */
 int32_t sofel_face_count(const uint8_t *data, size_t len, uint32_t *count);
 
 /* Number of glyphs including glyph zero.
  * Rust: sofel_font::Face::glyph_count
+ * HarfBuzz: hb_face_get_glyph_count
+ * FreeType: FT_Face->num_glyphs
  */
 int32_t sofel_face_num_glyphs(const sofel_face_t *face, uint32_t *count);
 
 /* Unicode character mapping; SOFEL_ERROR_NOT_FOUND when unmapped.
  * Rust: sofel_font::Face::nominal_glyph
+ * HarfBuzz: hb_font_get_nominal_glyph
+ * FreeType: FT_Get_Char_Index
  */
 int32_t sofel_face_nominal_glyph(const sofel_face_t *face,
                                  uint32_t codepoint, uint32_t *glyph);
 
 /* Number of exact fixed bitmap strikes.
  * Rust: sofel_font::Face::strike_count
+ * HarfBuzz: none
+ * FreeType: FT_Face->num_fixed_sizes
  */
 int32_t sofel_face_strike_count(const sofel_face_t *face, uint32_t *count);
 
 /* The selected strike's horizontal and vertical ppem, both in 26.6.
  * Rust: sofel_font::Face::strike
+ * HarfBuzz: none
+ * FreeType: FT_Face->available_sizes
  */
 int32_t sofel_face_strike(const sofel_face_t *face, uint32_t index,
                           uint32_t *x_ppem_26_6, uint32_t *y_ppem_26_6);
 
 /* Horizontal advance at ppem and an optional exact strike.
  * Rust: sofel_font::Face::h_advance
+ * HarfBuzz: hb_font_get_glyph_h_advance
+ * FreeType: FT_Select_Size, FT_Get_Advance
  */
 int32_t sofel_face_h_advance(const sofel_face_t *face, uint32_t glyph,
                              uint16_t ppem, uint32_t strike, int32_t *advance_26_6);
 
 /* Unfitted horizontal and vertical pair adjustment.
  * Rust: sofel_font::Face::kerning
+ * HarfBuzz: none
+ * FreeType: FT_Get_Kerning (FT_KERNING_UNFITTED)
  */
 int32_t sofel_face_kerning(const sofel_face_t *face, uint32_t left,
                            uint32_t right, uint16_t ppem, uint32_t strike,
@@ -4432,6 +4506,8 @@ int32_t sofel_face_kerning(const sofel_face_t *face, uint32_t left,
 
 /* Creates an independent Type 1 face with copied AFM or PFM attachment.
  * Rust: sofel_font::OpenedFace::attach_afm, sofel_font::OpenedFace::attach_pfm
+ * HarfBuzz: none
+ * FreeType: FT_Attach_Stream
  */
 sofel_face_t *sofel_face_with_metrics(const sofel_face_t *face,
                                       const uint8_t *data, size_t len,
@@ -4440,6 +4516,8 @@ sofel_face_t *sofel_face_with_metrics(const sofel_face_t *face,
 /* Draws an unhinted outline in 26.6 pixels; fixed-only faces fail with
  * SOFEL_ERROR_NO_GLYPH_DATA.
  * Rust: sofel_glyph_render::draw_face_outline, sofel_pfr::PfrFace::has_outlines
+ * HarfBuzz: hb_font_draw_glyph
+ * FreeType: FT_Load_Glyph (FT_LOAD_NO_HINTING), FT_Outline_Decompose
  */
 int32_t sofel_face_outline_draw(const sofel_face_t *face, uint32_t glyph,
                                 uint16_t ppem, sofel_outline_scratch_t *scratch,
@@ -4523,6 +4601,8 @@ int32_t sofel_face_outline_load_auto_hinted(
 /* Renders an outline or exact fixed strike to gray coverage. On short
  * capacity, writes the needed length and leaves pixels unchanged.
  * Rust: sofel_glyph_render::render_face, sofel_font::Face::bitmap
+ * HarfBuzz: none
+ * FreeType: FT_Select_Size, FT_Load_Glyph, FT_Render_Glyph (FT_RENDER_MODE_NORMAL)
  */
 int32_t sofel_face_render_glyph(const sofel_face_t *face, uint32_t glyph,
                                 uint16_t ppem, uint32_t strike,
@@ -4534,6 +4614,8 @@ int32_t sofel_face_render_glyph(const sofel_face_t *face, uint32_t glyph,
 /* Shapes a segment at 26.6 pixels; kern is enabled unless disabled by
  * a feature. The caller owns the buffer and the feature array.
  * Rust: sofel_shape::shape_face
+ * HarfBuzz: hb_ft_font_create, hb_shape
+ * FreeType: none
  */
 int32_t sofel_face_shape(const sofel_face_t *face, uint16_t ppem, uint32_t strike,
                          const sofel_segment_t *segment,
