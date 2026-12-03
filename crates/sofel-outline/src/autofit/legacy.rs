@@ -11,7 +11,7 @@ use sofel_font::Face;
 use sofel_font::read::GlyphId;
 use sofel_geom::{Command, FnPen, Point};
 
-use crate::{OutlineError, OutlineInfo, Outlines, Scale, Scratch, TAG_CUBIC, TAG_ON};
+use crate::{CBox, OutlineError, OutlineInfo, Outlines, Scale, Scratch, TAG_CUBIC, TAG_ON};
 
 /// Whether the face is one this module serves: scalable and not an sfnt.
 /// FreeType's `FT_Load_Glyph` calls the automatic hinter only for
@@ -146,10 +146,10 @@ pub(super) fn load_unscaled(
         }
         Face::Sfnt(_) | Face::Bitmap(_) => return Err(OutlineError::AutoHintUnsupported),
     }
-    fill_scratch(&commands, scratch);
+    let cbox = scratch.load_commands(&commands);
     Ok(OutlineInfo {
         overlap: false,
-        cbox: crate::control_box(&scratch.points),
+        cbox,
     })
 }
 
@@ -174,46 +174,53 @@ pub(super) fn unscaled_advance(face: Face<'_>, glyph: GlyphId) -> i64 {
     }
 }
 
-/// The points, tags and contour ends of the outline that FreeType's
-/// PostScript and PFR builders make, from the decomposition of that
-/// outline: each segment adds its points, and the segment that closes a
-/// contour back to its first point adds none.
-fn fill_scratch(commands: &[Command], scratch: &mut Scratch) {
-    scratch.clear();
-    let mut start = 0;
-    let push = |scratch: &mut Scratch, point: Point, tag: u8| {
-        scratch.points.push(point);
-        scratch.tags.push(tag);
-    };
-    for &command in commands {
-        match command {
-            Command::MoveTo(point) => {
-                start = scratch.points.len();
-                push(scratch, point, TAG_ON);
-            }
-            Command::LineTo(point) => push(scratch, point, TAG_ON),
-            Command::QuadTo(control, point) => {
-                push(scratch, control, 0);
-                push(scratch, point, TAG_ON);
-            }
-            Command::CubicTo(first, second, point) => {
-                push(scratch, first, TAG_CUBIC);
-                push(scratch, second, TAG_CUBIC);
-                push(scratch, point, TAG_ON);
-            }
-            Command::Close => {
-                if scratch.points.len() > start.saturating_add(1)
-                    && scratch.points.last() == scratch.points.get(start)
-                {
-                    scratch.points.pop();
-                    scratch.tags.pop();
+impl Scratch {
+    /// Replaces the outline with the points, tags and contour ends that
+    /// FreeType's PostScript and PFR builders make for a pen's commands:
+    /// each segment adds its points, and a contour's last point is dropped
+    /// when it repeats the first (`t1_builder_close_contour`), so the
+    /// segment that closes a contour back to its first point adds none.
+    /// Returns the control box of the points. The C ABI loads Type 1 and
+    /// CID-keyed Type 1 native outlines into its work area with it (sofel
+    /// ADR 0110).
+    pub fn load_commands(&mut self, commands: &[Command]) -> CBox {
+        self.clear();
+        let mut start = 0;
+        let push = |scratch: &mut Scratch, point: Point, tag: u8| {
+            scratch.points.push(point);
+            scratch.tags.push(tag);
+        };
+        for &command in commands {
+            match command {
+                Command::MoveTo(point) => {
+                    start = self.points.len();
+                    push(self, point, TAG_ON);
                 }
-                if let Some(end) = scratch.points.len().checked_sub(1)
-                    && end >= start
-                {
-                    scratch.ends.push(end);
+                Command::LineTo(point) => push(self, point, TAG_ON),
+                Command::QuadTo(control, point) => {
+                    push(self, control, 0);
+                    push(self, point, TAG_ON);
+                }
+                Command::CubicTo(first, second, point) => {
+                    push(self, first, TAG_CUBIC);
+                    push(self, second, TAG_CUBIC);
+                    push(self, point, TAG_ON);
+                }
+                Command::Close => {
+                    if self.points.len() > start.saturating_add(1)
+                        && self.points.last() == self.points.get(start)
+                    {
+                        self.points.pop();
+                        self.tags.pop();
+                    }
+                    if let Some(end) = self.points.len().checked_sub(1)
+                        && end >= start
+                    {
+                        self.ends.push(end);
+                    }
                 }
             }
         }
+        crate::control_box(&self.points)
     }
 }

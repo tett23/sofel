@@ -33,12 +33,6 @@
 - **変化量ストアの不正な参照**：GDEF、COLR、BASE、MATH が、存在しない行を指す VariationIndex や、知らない形式の Device を持つときに `Unsupported` を返す（`crates/sofel-subset/src/plan.rs`、`crates/sofel-subset/src/layout/gdef.rs`、`crates/sofel-subset/src/tables/colr.rs`、`crates/sofel-subset/src/tables/base.rs`）。壊れた表として `Malformed` にするか、HarfBuzz と同じ出力を書くかを決める。
 - **VARC の条件と補助の参照**：単純な形に収まらない VARC の条件の列と、`varc_complex` の補助の参照を書けないときに `Unsupported` を返す（`crates/sofel-subset/src/tables/varc.rs`、`crates/sofel-subset/src/tables/varc_complex.rs`）。正しいフォントで起きるかを、`hb-dump --subset` との突き合わせで確かめる。
 
-### [ADR 0086](adr/0086-hinting-module-properties.md): ヒンタのモジュールの設定の残り
-
-[ADR 0086](adr/0086-hinting-module-properties.md) は採択（未実装）である。自動ヒンタ、CFF/CFF2、Type1、CID は、Rust API と CLI で `no-stem-darkening` と `darkening-parameters` を受け取る。自動ヒンタは `increase-x-height`、`fallback-script`、HarfBuzz 構成での `default-script` も受け取る。残る作業は次のとおりである。
-
-- **Type1 と CID の設定付きロードの C API**（未実装）：Type1 と CID のネイティブヒンタの設定付きロードを C から呼べない。C で Type1 と CID を開くハンドルは共通フェイスの `sofel_face_t` だけだが、[ADR 0100](adr/0100-common-face-api.md) は共通フェイスの API にヒンティングの指定を含めないと決めている。進めるには、`sofel_face_t` でヒンティングするかどうかと、その C の関数の名前と形を ADR で決める。
-
 ## HarfBuzz のサニタイザの移植
 
 [ADR 0044](adr/0044-shaping-conformance-exceptions.md) で認めた dfont の差は、[ADR 0058](adr/0058-dfont-face-selection.md) に従って解消した。
