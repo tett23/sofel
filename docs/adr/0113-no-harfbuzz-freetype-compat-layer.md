@@ -1,6 +1,6 @@
 # ADR 0113: HarfBuzz と FreeType の互換の層を作らない（[ADR 0015](0015-c-abi.md)の修正）
 
-Status: accepted-pending
+Status: accepted
 
 ## 文脈
 
