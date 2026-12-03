@@ -695,7 +695,7 @@ pub(super) fn subset(
         } else {
             SubsetError::Unsupported {
                 tag,
-                reason: "instancing VARC auxiliary references (ADR 0022 deferred: variable font instancing)",
+                reason: "instancing VARC auxiliary references (HarfBuzz rejects it)",
             }
         }
     };

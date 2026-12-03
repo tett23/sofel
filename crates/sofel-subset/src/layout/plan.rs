@@ -198,6 +198,17 @@ pub(crate) fn feature_variation_condition_values(
     let Some(fv) = t.feature_variations_view() else {
         return values;
     };
+    // FeatureVariations::collect_variation_indices: every condition set,
+    // then the lookup records.
+    for i in 0..fv.len() {
+        if let Some(set) = fv.record(i).and_then(|r| r.conditions().ok().flatten()) {
+            for j in 0..set.len() {
+                if let Ok(Some(condition)) = set.condition(j) {
+                    collect_condition_values(condition, &mut values, 64);
+                }
+            }
+        }
+    }
     for i in 0..fv.lookup_record_count() {
         let Some(record) = fv.lookup_record(i) else {
             continue;
@@ -280,161 +291,300 @@ fn substitutions(fv: Option<FeatureVariations<'_>>) -> Vec<Vec<(u32, D<'_>)>> {
         .collect()
 }
 
-/// The FeatureVariations record that applies when every axis is pinned
-/// to its requested location (`collect_feature_substitutes_with_variations` with
-/// `all_axes_pinned`): the first record whose conditions all hold at the
-/// normalized location (`ConditionSet::evaluate`). Conditions other than
-/// format 1 are evaluated at the default location only, where every
-/// variation delta is zero; elsewhere they need instancing, which ADR
-/// 0022 defers.
-pub(crate) fn applied_record(
-    fv: Option<FeatureVariations<'_>>,
-    coords: &[i32],
-) -> Result<Option<usize>, &'static str> {
-    let Some(fv) = fv else {
-        return Ok(None);
-    };
-    let at_default = coords.iter().all(|&coord| coord == 0);
-    for i in 0..fv.len() {
-        let conditions = fv.record(i).and_then(|r| r.conditions().ok().flatten());
-        let mut applies = true;
-        if let Some(conditions) = conditions {
-            for j in 0..conditions.len() {
-                let condition = conditions.condition(j).ok().flatten();
-                if !evaluate(
-                    condition,
-                    coords,
-                    at_default,
-                    crate::limits::MAX_NESTING_LEVEL,
-                )? {
-                    applies = false;
-                    break;
-                }
-            }
-        }
-        if applies {
-            return Ok(usize::try_from(i).ok());
-        }
-    }
-    Ok(None)
-}
-
-/// `Condition::evaluate` at `coords`: a null or unknown condition is
-/// false, as HarfBuzz's Null condition and default case are.
+/// `Condition::evaluate` at `coords`, with `deltas` the GDEF deltas of
+/// the condition values there (`ItemVarStoreInstancer::get_condition_delta`).
+/// A null condition is HarfBuzz's Null condition, format 0, which is
+/// true; an unknown format is false.
 fn evaluate(
     condition: Option<Condition<'_>>,
     coords: &[i32],
-    at_default: bool,
+    deltas: &BTreeMap<u32, f64>,
     depth: u32,
-) -> Result<bool, &'static str> {
+) -> bool {
     let Some(condition) = condition else {
-        return Ok(false);
+        return true;
     };
-    if let Some((axis, min, max)) = condition.axis_range() {
-        let coord = coords.get(usize::from(axis)).copied().unwrap_or(0);
-        return Ok(i32::from(min) <= coord && coord <= i32::from(max));
-    }
-    if !matches!(condition.format(), 2..=5) {
-        return Ok(false);
-    }
-    if !at_default {
-        return Err(
-            "pinning FeatureVariations conditions other than format 1 away from the default (ADR 0022 deferred: variable font instancing)",
-        );
-    }
-    if let Some((default, _)) = condition.value() {
-        return Ok(default > 0);
-    }
     let Some(depth) = depth.checked_sub(1) else {
-        return Ok(false);
+        return false;
     };
+    let child = |i: u8| condition.child(i).ok().flatten();
     let count = condition.children_len().unwrap_or(0);
-    let mut children =
-        (0..count).map(|i| evaluate(condition.child(i).ok().flatten(), coords, at_default, depth));
     match condition.format() {
-        3 => children.try_fold(true, |all, child| Ok(all && child?)),
-        4 => children.try_fold(false, |any, child| Ok(any || child?)),
-        _ => Ok(!children.next().transpose()?.unwrap_or(false)),
+        0 => true,
+        1 => condition.axis_range().is_some_and(|(axis, min, max)| {
+            let coord = coords.get(usize::from(axis)).copied().unwrap_or(0);
+            i32::from(min) <= coord && coord <= i32::from(max)
+        }),
+        2 => condition.value().is_some_and(|(default, index)| {
+            f64::from(default) + deltas.get(&index).copied().unwrap_or(0.0) > 0.0
+        }),
+        3 => (0..count).all(|i| evaluate(child(i), coords, deltas, depth)),
+        4 => (0..count).any(|i| evaluate(child(i), coords, deltas, depth)),
+        5 => !evaluate(child(0), coords, deltas, depth),
+        _ => false,
     }
 }
 
-/// The substitutes of `features` from the record that applies at the
-/// pinned location: feature index to the offset of the substitute.
-pub(crate) fn pinned_substitutes(
-    t: Gsubgpos<'_>,
-    features: &BitSet,
-    coords: &[i32],
-) -> Result<BTreeMap<u32, usize>, &'static str> {
-    let fv = t.feature_variations_view();
-    let mut out = BTreeMap::new();
-    if let Some(i) = applied_record(fv, coords)? {
-        let subs = fv
-            .and_then(|f| f.record(u32::try_from(i).ok()?))
-            .and_then(|r| r.substitutions().ok().flatten());
-        if let Some(subs) = subs {
-            for j in 0..subs.len() {
-                let Some(record) = subs.record(j) else {
-                    continue;
-                };
-                let fi = u32::from(record.feature_index());
-                if features.has(fi) {
-                    out.insert(
-                        fi,
-                        t.delta(D(record.feature().ok().flatten().unwrap_or(&[]))),
-                    );
-                }
-            }
+/// `Cond_with_Var_flag_t`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Keep {
+    /// `KEEP_COND_WITH_VAR`: the condition still varies.
+    Condition,
+    /// `KEEP_RECORD_WITH_VAR`: the condition holds over the whole range.
+    Record,
+    /// `DROP_COND_WITH_VAR`: the condition holds at a pinned location.
+    DropCondition,
+    /// `DROP_RECORD_WITH_VAR`: the condition cannot hold.
+    DropRecord,
+}
+
+/// What `keep_with_variations` reads
+/// (`hb_collect_feature_substitutes_with_var_context_t`).
+pub(crate) struct VarContext<'a> {
+    pub axes: &'a crate::instance::Normalized,
+    /// `normalized_coords`.
+    pub coords: &'a [i32],
+    /// The GDEF deltas of the condition values at `coords`.
+    pub deltas: &'a BTreeMap<u32, f64>,
+    /// `ItemVariationStore::has_delta_set` of GDEF's store.
+    pub has_delta_set: &'a dyn Fn(u32) -> bool,
+}
+
+/// `ConditionAxisRange::keep_with_variations`; `map` collects the
+/// ranges that still vary, by axis, for deduplicating condition sets.
+fn keep_axis_range(
+    c: &VarContext<'_>,
+    condition: Condition<'_>,
+    apply: &mut bool,
+    map: &mut BTreeMap<u16, u32>,
+) -> Keep {
+    let Some((axis, min, max)) = condition.axis_range() else {
+        return Keep::DropRecord;
+    };
+    let Some(tag) = c.axes.axis_tags.get(usize::from(axis)) else {
+        return Keep::DropRecord;
+    };
+    let (range, by_user) = c
+        .axes
+        .axes_location
+        .get(tag)
+        .map_or(((-1.0, 0.0, 1.0), false), |r| {
+            ((r.min, r.default, r.max), true)
+        });
+    let (axis_min, axis_default, axis_max) = range;
+    let (filter_min, filter_max) = (f32::from(min) / 16384.0, f32::from(max) / 16384.0);
+    if axis_default < filter_min || axis_default > filter_max {
+        *apply = false;
+    }
+    if axis_min > filter_max || axis_max < filter_min || filter_min > filter_max {
+        return Keep::DropRecord;
+    }
+    if by_user && axis_min == axis_max {
+        return Keep::DropCondition;
+    }
+    if filter_max != axis_max || filter_min != axis_min {
+        let value =
+            (u32::from(max.cast_unsigned()) << 16).wrapping_add(u32::from(min.cast_unsigned()));
+        map.insert(axis, value);
+        return Keep::Condition;
+    }
+    Keep::Record
+}
+
+/// `Condition::keep_with_variations`.
+fn keep(
+    c: &VarContext<'_>,
+    condition: Option<Condition<'_>>,
+    apply: &mut bool,
+    map: &mut BTreeMap<u16, u32>,
+    depth: u32,
+) -> Keep {
+    let Some(depth) = depth.checked_sub(1) else {
+        *apply = false;
+        return Keep::DropRecord;
+    };
+    let Some(condition) = condition else {
+        return Keep::Record;
+    };
+    match condition.format() {
+        0 => return Keep::Record,
+        1 => return keep_axis_range(c, condition, apply, map),
+        2..=5 => {}
+        _ => {
+            *apply = false;
+            return Keep::DropRecord;
         }
     }
-    Ok(out)
+    let applies = evaluate(
+        Some(condition),
+        c.coords,
+        c.deltas,
+        crate::limits::MAX_NESTING_LEVEL,
+    );
+    *apply &= applies;
+    if c.axes.all_axes_pinned {
+        return if applies {
+            Keep::DropCondition
+        } else {
+            Keep::DropRecord
+        };
+    }
+    if let Some((_, index)) = condition.value() {
+        return if index == u32::MAX || !(c.has_delta_set)(index) {
+            if applies {
+                Keep::Record
+            } else {
+                Keep::DropRecord
+            }
+        } else {
+            Keep::Condition
+        };
+    }
+    let mut classify = |i: u8| {
+        let mut child_apply = true;
+        keep(
+            c,
+            condition.child(i).ok().flatten(),
+            &mut child_apply,
+            map,
+            depth,
+        )
+    };
+    if condition.format() == 5 {
+        return match classify(0) {
+            Keep::DropRecord => Keep::Record,
+            Keep::Condition => Keep::Condition,
+            _ => Keep::DropRecord,
+        };
+    }
+    let and = condition.format() == 3;
+    let mut variable = false;
+    for i in 0..condition.children_len().unwrap_or(0) {
+        let result = classify(i);
+        if and && result == Keep::DropRecord {
+            return Keep::DropRecord;
+        }
+        if !and && matches!(result, Keep::DropCondition | Keep::Record) {
+            return Keep::Record;
+        }
+        variable |= result == Keep::Condition;
+    }
+    if variable {
+        Keep::Condition
+    } else if and {
+        Keep::Record
+    } else {
+        Keep::DropRecord
+    }
 }
 
-/// Source records that can match the output design space, in first-match order.
-/// An empty set of condition indices matches everywhere and shadows later records.
-pub(crate) fn retained_conditions(
+/// What `collect_feature_substitutes_with_variations` finds in the
+/// FeatureVariations records for an axis location.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct VariationRecords {
+    /// The first record that applies at the new default location: its
+    /// substitutes replace the features.
+    pub applied: Option<u32>,
+    /// `feature_record_cond_idx_map`: the records kept, in first-match
+    /// order, with the indices of their conditions that still vary. A
+    /// record without such conditions matches everywhere and ends the
+    /// list.
+    pub retained: BTreeMap<u32, Vec<u16>>,
+}
+
+/// `FeatureVariations::collect_feature_substitutes_with_variations`
+/// with `ConditionSet::keep_with_variations` (HarfBuzz 15.1.0
+/// `hb-ot-layout-common.hh`): each condition is classified as varying,
+/// holding over the whole range, holding at a pinned location, or
+/// never holding; a condition set of ranges only (formats 0 and 1) that
+/// equals an earlier one is not kept again. `None` when the records
+/// cannot be read.
+pub(crate) fn variation_records(
     fv: FeatureVariations<'_>,
-    axes: &crate::instance::Normalized,
-) -> Option<BTreeMap<u32, Vec<u16>>> {
-    let mut records = BTreeMap::new();
-    let mut seen = alloc::collections::BTreeSet::new();
-    'record: for i in 0..fv.len() {
-        let mut indices = Vec::new();
-        let mut key = Vec::new();
-        if let Some(set) = fv.record(i)?.conditions().ok()? {
-            for j in 0..set.len() {
-                let (axis, min, max) = set.condition(j).ok()??.axis_range()?;
-                let tag = axes.axis_tags.get(usize::from(axis))?;
-                let (lo, hi) = axes
-                    .axes_location
-                    .get(tag)
-                    .map_or((-1.0, 1.0), |r| (r.min, r.max));
-                let lower = f32::from(min) / 16384.0;
-                let upper = f32::from(max) / 16384.0;
-                if upper < lower || upper < lo || lower > hi {
-                    continue 'record;
+    c: &VarContext<'_>,
+) -> Option<VariationRecords> {
+    let mut out = VariationRecords::default();
+    let mut seen: Vec<BTreeMap<u16, u32>> = Vec::new();
+    for i in 0..fv.len() {
+        let set = fv.record(i)?.conditions().ok()?;
+        let mut apply = true;
+        let mut map = BTreeMap::new();
+        let mut kept = Vec::new();
+        let mut deduplicate = true;
+        let mut dropped = false;
+        let mut should_keep = false;
+        for j in 0..set.map_or(0, |set| set.len()) {
+            let condition = set.and_then(|set| set.condition(j).ok().flatten());
+            deduplicate &= condition.map_or(0, |c| c.format()) <= 1;
+            match keep(
+                c,
+                condition,
+                &mut apply,
+                &mut map,
+                crate::limits::MAX_NESTING_LEVEL,
+            ) {
+                Keep::DropRecord => {
+                    dropped = true;
+                    break;
                 }
-                if lo != hi && (lower != lo || upper != hi) {
-                    indices.push(j);
-                    key.push((axis, min, max));
+                Keep::Condition => {
+                    kept.push(j);
+                    should_keep = true;
                 }
+                Keep::Record => should_keep = true,
+                Keep::DropCondition => {}
             }
         }
-        key.sort_unstable();
-        if !seen.insert(key) {
+        if dropped {
             continue;
         }
-        let universal = indices.is_empty();
-        records.insert(i, indices);
+        if apply && out.applied.is_none() {
+            out.applied = Some(i);
+        }
+        let universal = kept.is_empty();
+        if (should_keep || !c.axes.all_axes_pinned) && !(deduplicate && seen.contains(&map)) {
+            if deduplicate {
+                seen.push(map);
+            }
+            out.retained.insert(i, kept);
+        }
         if universal {
             break;
         }
     }
-    Some(records)
+    Some(out)
+}
+
+/// The substitutes of `features` from `record`: feature index to the
+/// offset of the substitute.
+fn substitutes_of(t: Gsubgpos<'_>, features: &BitSet, record: Option<u32>) -> BTreeMap<u32, usize> {
+    let mut out = BTreeMap::new();
+    let subs = record
+        .and_then(|i| t.feature_variations_view()?.record(i))
+        .and_then(|r| r.substitutions().ok().flatten());
+    if let Some(subs) = subs {
+        for j in 0..subs.len() {
+            let Some(record) = subs.record(j) else {
+                continue;
+            };
+            let fi = u32::from(record.feature_index());
+            if features.has(fi) {
+                out.insert(
+                    fi,
+                    t.delta(D(record.feature().ok().flatten().unwrap_or(&[]))),
+                );
+            }
+        }
+    }
+    out
 }
 
 pub(crate) struct LayoutLocation<'a> {
     pub coords: &'a [i32],
     pub fixed: bool,
+    /// The FeatureVariations record whose substitutes apply, when an
+    /// axis is set ([`VariationRecords::applied`]).
+    pub applied: Option<u32>,
     pub retained_conditions: Option<BTreeMap<u32, Vec<u16>>>,
     pub condition_deltas: &'a BTreeMap<u32, f64>,
 }
@@ -489,14 +639,7 @@ pub(crate) fn closure_glyphs_lookups_features(
     }
     let mut feature_indices = c.out;
     let mut lookup_indices = BitSet::new();
-    let (substitutes, unsupported) = match (!location.coords.is_empty()).then_some(location.coords)
-    {
-        Some(axes) => match pinned_substitutes(t, &feature_indices, axes) {
-            Ok(m) => (m, None),
-            Err(e) => (BTreeMap::new(), Some(e)),
-        },
-        None => (BTreeMap::new(), None),
-    };
+    let substitutes = substitutes_of(t, &feature_indices, location.applied);
     // The feature, or its substitute.
     let feature = |i: u32| {
         substitutes
@@ -722,7 +865,6 @@ pub(crate) fn closure_glyphs_lookups_features(
         features_w_dups: with_dups,
         langsys,
         substitutes,
-        unsupported,
     }
 }
 

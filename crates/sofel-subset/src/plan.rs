@@ -376,7 +376,7 @@ impl Plan {
                 b"GSUB" | b"GPOS" | b"GDEF" | b"BASE" | b"COLR" => {
                     let static_table = font.table(Tag::new(tag)).is_some_and(|data| match *tag {
                         b"GSUB" | b"GPOS" => {
-                            can_instance_layout_conditions(data, &norm.axis_tags, norm.avar2)
+                            can_instance_layout_conditions(data, norm.avar2)
                                 || layout::Gsubgpos::new(data, *tag == b"GSUB")
                                     .feature_variations_view()
                                     .is_some_and(|fv| fv.version() >= 0x0001_0001)
@@ -482,7 +482,7 @@ impl Plan {
             {
                 return Err(SubsetError::Unsupported {
                     tag: Tag::new(b"avar"),
-                    reason: "pinning the axes of avar version 2 (ADR 0022 deferred: variable font instancing)",
+                    reason: "pinning the axes of avar version 2 (ADR 0115, not implemented yet)",
                 });
             }
             if avar2_range {
@@ -549,7 +549,7 @@ impl Plan {
             {
                 return Err(SubsetError::Unsupported {
                     tag: Tag::new(b"fvar"),
-                    reason: "instancing these variation tables (ADR 0022 deferred: variable font instancing)",
+                    reason: "instancing these variation tables (ADR 0115, not implemented yet)",
                 });
             }
         }
@@ -688,6 +688,18 @@ impl Plan {
                 }
             }
         }
+        let gdef_store = font
+            .table(Tag::new(b"GDEF"))
+            .and_then(|data| sofel_font::read::gdef::Gdef::new(data).ok())
+            .and_then(|gdef| gdef.variation_store().ok().flatten());
+        let has_delta_set = |index: u32| {
+            gdef_store.as_ref().is_some_and(|store| {
+                u16::try_from(index >> 16)
+                    .ok()
+                    .and_then(|outer| store.item_data(outer))
+                    .is_some_and(|data| index & 0xffff < u32::from(data.item_count))
+            })
+        };
         for (tag, is_gsub, lp) in [
             (b"GSUB", true, &mut p.layout.gsub),
             (b"GPOS", false, &mut p.layout.gpos),
@@ -702,6 +714,23 @@ impl Plan {
                     && layout_conditions_match(t.d.0, &p.var.n.axis_tags, |axis, min, max| {
                         condition_is_constant(p.var.n.axes_location.get(axis), min, max)
                     }));
+            // collect_feature_substitutes_with_variations, when an axis is set.
+            let records = if p.var.n.normalized_coords.is_empty() {
+                None
+            } else {
+                t.feature_variations_view().and_then(|fv| {
+                    layout::plan::variation_records(
+                        fv,
+                        &layout::plan::VarContext {
+                            axes: &p.var.n,
+                            coords: &p.var.n.normalized_coords,
+                            deltas: &condition_deltas,
+                            has_delta_set: &has_delta_set,
+                        },
+                    )
+                })
+            };
+            let applied = records.as_ref().and_then(|r| r.applied);
             *lp = layout::plan::closure_glyphs_lookups_features(
                 t,
                 num_glyphs,
@@ -712,30 +741,17 @@ impl Plan {
                 layout::plan::LayoutLocation {
                     coords: &p.var.n.normalized_coords,
                     fixed,
-                    retained_conditions: if !fixed && !p.var.n.normalized_coords.is_empty() {
-                        t.feature_variations_view()
-                            .and_then(|fv| layout::plan::retained_conditions(fv, &p.var.n))
-                    } else {
+                    applied,
+                    retained_conditions: if fixed {
                         None
+                    } else {
+                        records.map(|r| r.retained)
                     },
                     condition_deltas: &condition_deltas,
                 },
             );
             if fixed && !pinned {
-                lp.universal_record = layout::plan::applied_record(
-                    t.feature_variations_view(),
-                    &p.var.n.normalized_coords,
-                )
-                .ok()
-                .flatten();
-            }
-        }
-        for (t, lp) in [(b"GSUB", &p.layout.gsub), (b"GPOS", &p.layout.gpos)] {
-            if let Some(reason) = lp.unsupported {
-                return Err(SubsetError::Unsupported {
-                    tag: Tag::new(t),
-                    reason,
-                });
+                lp.universal_record = applied.and_then(|i| usize::try_from(i).ok());
             }
         }
         gsub_glyphs.truncate(num_glyphs);
@@ -788,7 +804,7 @@ impl Plan {
         {
             return Err(SubsetError::Unsupported {
                 tag: Tag::new(b"fvar"),
-                reason: "instancing VARC (ADR 0022 deferred: variable font instancing)",
+                reason: "instancing VARC axes that its components reference (HarfBuzz rejects it)",
             });
         }
         p.glyphset_varced = cur.clone();
@@ -1510,10 +1526,13 @@ fn condition_is_constant(range: Option<&crate::input::AxisRange>, min: i16, max:
     max < min || high < min || low > max || low == high || (min == low && max == high)
 }
 
-fn can_instance_layout_conditions(data: &[u8], axis_tags: &[Tag], avar2: bool) -> bool {
-    !avar2 && layout_conditions_match(data, axis_tags, |_, _, _| true)
-        || sofel_font::read::layout::LayoutTable::new(data)
-            .is_ok_and(|t| t.feature_variations_offset().unwrap_or(0) == 0)
+/// Whether GSUB or GPOS can be instanced: without avar version 2, any
+/// readable FeatureVariations (its conditions are classified and
+/// rewritten as HarfBuzz does); with it, none.
+fn can_instance_layout_conditions(data: &[u8], avar2: bool) -> bool {
+    let table = sofel_font::read::layout::LayoutTable::new(data);
+    !avar2 && table.is_ok_and(|t| t.feature_variations().is_ok())
+        || table.is_ok_and(|t| t.feature_variations_offset().unwrap_or(0) == 0)
 }
 
 fn layout_conditions_match(

@@ -146,15 +146,6 @@ fn adr0109_i3_pinned_conditions_other_than_format_1() {
 }
 
 #[test]
-fn pinning_value_conditions_away_from_the_default_is_deferred() {
-    let font = condition_font(value_condition(-7, 2));
-    let input = glyphs(&[1, 2, 3])
-        .with_axis_pinned(Tag::new(b"wght"), 500.0, &Font::new(&font, 0).unwrap())
-        .unwrap();
-    assert_eq!(unsupported(&font, &input), Some(Tag::new(b"GSUB")));
-}
-
-#[test]
 fn adr0109_i3_base_paint_retained_through_paint_glyph() {
     let cases: [(&str, Vec<u8>, Vec<u8>, &[u8]); 4] = [
         (

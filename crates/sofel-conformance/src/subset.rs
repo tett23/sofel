@@ -354,18 +354,43 @@ pub fn fonts(data: &Path) -> Result<Vec<PathBuf>, String> {
     Ok(v)
 }
 
+/// Why sofel wrote no font for `hb-subset` arguments.
+#[derive(Debug, PartialEq)]
+pub enum Failure {
+    /// The arguments were refused, or the file could not be read.
+    Args(String),
+    /// `sofel_font::Font::new` refused the file.
+    Open(String),
+    /// The subsetting failed.
+    Subset(sofel_subset::SubsetError),
+}
+
+impl core::fmt::Display for Failure {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Args(e) | Self::Open(e) => f.write_str(e),
+            Self::Subset(e) => write!(f, "{e}"),
+        }
+    }
+}
+
 /// sofel's output for `hb-subset` arguments (with `--font-file`), parsed
 /// by `sofel_cli::subset` (with `--preprocess`, through a `Prepared`
 /// value), or why it failed.
-pub fn run_sofel(args: &[String]) -> Result<Vec<u8>, String> {
+pub fn run_sofel_detailed(args: &[String]) -> Result<Vec<u8>, Failure> {
     let font_file = args
         .iter()
         .find_map(|a| a.strip_prefix("--font-file="))
-        .ok_or("no --font-file")?;
-    let opts = sofel_cli::subset::parse(args)?;
-    let bytes = std::fs::read(font_file).map_err(|e| e.to_string())?;
-    let font = sofel_font::Font::new(&bytes, 0).map_err(|e| format!("{e:?}"))?;
-    let input = sofel_cli::subset::resolve(&opts, &font)?;
+        .ok_or_else(|| Failure::Args("no --font-file".into()))?;
+    let opts = sofel_cli::subset::parse(args).map_err(Failure::Args)?;
+    let bytes = std::fs::read(font_file).map_err(|e| Failure::Args(e.to_string()))?;
+    let font = sofel_font::Font::new(&bytes, 0).map_err(|e| Failure::Open(format!("{e:?}")))?;
+    let input = sofel_cli::subset::resolve(&opts, &font).map_err(Failure::Args)?;
     let prepared = sofel_cli::subset::prepare(&opts, &font);
-    sofel_cli::subset::subset_once(&font, &input, prepared.as_ref()).map_err(|e| e.to_string())
+    sofel_cli::subset::subset_once(&font, &input, prepared.as_ref()).map_err(Failure::Subset)
+}
+
+/// [`run_sofel_detailed`] with the failure as a message.
+pub fn run_sofel(args: &[String]) -> Result<Vec<u8>, String> {
+    run_sofel_detailed(args).map_err(|e| e.to_string())
 }

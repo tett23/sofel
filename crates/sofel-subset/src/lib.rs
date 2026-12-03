@@ -9,8 +9,8 @@
 //!
 //! Inputs that this version does not subset are reported as
 //! [`SubsetError::Unsupported`] rather than written differently from
-//! HarfBuzz: the parts of variable font instancing that ADR 0022 defers,
-//! and inputs that HarfBuzz fails on too. `unsupported.tsv` lists each
+//! HarfBuzz: the parts of variable font instancing that ADR 0115 has not
+//! finished yet, and inputs that HarfBuzz fails on too. `unsupported.tsv` lists each
 //! place with its basis (ADR 0109). Broken data is
 //! [`SubsetError::Malformed`].
 

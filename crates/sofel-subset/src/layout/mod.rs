@@ -61,9 +61,6 @@ pub(crate) struct LayoutPlan {
     /// feature that replaces it, from the FeatureVariations record that
     /// applies at the pinned location (`gsub_feature_substitutes_map`).
     pub substitutes: BTreeMap<u32, usize>,
-    /// What this version cannot do with the table's FeatureVariations
-    /// when the axes are pinned.
-    pub unsupported: Option<&'static str>,
 }
 
 /// The kinds of lookup subtables of GSUB and GPOS.
