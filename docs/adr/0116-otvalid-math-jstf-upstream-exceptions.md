@@ -1,6 +1,6 @@
 # ADR 0116: FreeType の otvalid が正しい MATH と JSTF を拒む組を、[ADR 0114](0114-math-conformance-and-jstf-queries.md) I3 の例外にする（[ADR 0114](0114-math-conformance-and-jstf-queries.md)の修正）
 
-Status: proposed
+Status: accepted
 
 ## 文脈
 
