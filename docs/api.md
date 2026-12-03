@@ -121,6 +121,22 @@ let center = font.baseline_with_fallback(
 let (extents, from_base) = font.layout_font_extents(Direction::Horizontal, Tag::new(b"latn"), Tag::new(b"dflt"));
 ```
 
+- 数式の値（[ADR 0062](adr/0062-layout-query-device-adjustments.md)、[ADR 0114](adr/0114-math-conformance-and-jstf-queries.md)）は、`Instance::layout_queries` の `has_math`、`math_constant`、`math_italics_correction`、`math_top_accent_attachment`、`math_is_extended_shape`、`math_kerning`、`math_kernings`、`math_variants`、`math_assembly`、`math_min_connector_overlap` で引く。値は、HarfBuzzの `hb_ot_math_*` と同じである。MATHを持つテストのフォントで、フォントの単位と、upemの2倍の倍率とppem 12の2つの大きさで、既定の位置と各軸の最小と最大で、`hb-dump --math` と照合している。Cambria Mathの2つの定数の入れかえも、HarfBuzzと同じく行う。
+- JSTF（行の両端揃えの表、[ADR 0114](adr/0114-math-conformance-and-jstf-queries.md)）は、`Font::jstf` で引く。値は大きさと位置によらないので、`Font` から引く。版1.0のJSTFが無いか、見出しが表に収まらなければ `None` を返す。`Jstf` は、文字体系のタグ（`scripts`）、伸ばしに使うグリフ（`extender_glyphs`）、言語のタグ（`languages`）、段の数（`priority_count`）と段（`priority`）を返す。言語に `None` を渡すと、既定の言語の段を引く。段の `JstfPriority` は、縮め（`JstfSide::Shrinkage`）と伸ばし（`JstfSide::Extension`）のそれぞれに、有効にするGSUBとGPOSのlookupと、無効にするlookupの番号（`lookups`）と、JstfMaxのlookupの数（`max_lookup_count`）を返す。sofelはJSTFをシェーピングに当てないので、lookupを選んで当てるのは呼び出し側である。
+
+```rust
+use sofel_font::read::Tag;
+use sofel_font::read::jstf::{JstfModKind, JstfSide};
+
+if let Some(jstf) = font.jstf() {
+    let arab = Tag::new(b"arab");
+    for i in 0..jstf.priority_count(arab, None) {
+        let priority = jstf.priority(arab, None, i).unwrap();
+        let enable = priority.lookups(JstfSide::Extension, JstfModKind::EnableGpos);
+    }
+}
+```
+
 - CFFとCFF2（[ADR 0021](adr/0021-cff-outlines.md)）：`Cff::new(&font)` は、FreeTypeがフェイスを開けるときだけ成功する。一度作って持ち続ける。`is_cid_keyed`、`cid(gid)`、`ros()`（`FT_Get_CID_*`）、`charset_name`、`build_name_index` と `glyph_from_name`、`ft_glyph_name`、`ft_glyph_from_name`、`ps_font_info()`（`FT_Get_PS_Font_Info`）、`ps_fs_type()`、`top_dict()`、`font_dict(fd)`、`private_dict(fd)`（PDFの `StemV` などに使う生の値）を持つ。`Font::is_cff`、`is_cff2` は表の有無だけを見る。
 - CFFのcharsetの索引（[ADR 0025](adr/0025-cff-charset-index.md)）：`cid`、`charset_name`、`ft_glyph_name` などは、索引が無いとcharsetの範囲を毎回前から読む。全グリフのように繰り返し引くときは、索引を一度作って `_with` の版に渡す。`let cs = cff.charset()?; let mut starts = vec![0u32; cs.num_ranges()]; let index = cs.index_into(&mut starts).ok()?;` のあと `cff.cid_with(&index, gid)`、`charset_name_with`、`ft_glyph_name_with`、`build_name_index_with`、`glyph_from_name_with` を使う。結果は索引の無い版と同じ。作る費用は範囲の数の配列を1回読むことで、配列は呼び出し側が持つ（`sofel-font` は確保しない）。1回だけ引くなら索引は要らない。C ABIでは `sofel_font_t` が内部に持つので、何もしなくてよい。
 - グリフ名はHarfBuzzと同じく、postに無ければCFFのcharsetから引く（CIDキーのフォントには無い。[ADR 0021](adr/0021-cff-outlines.md)）。名前から引く索引は呼び出し側が持つ。`let mut buf = vec![0u32; font.glyph_names_len()]; let names = font.glyph_names(&mut buf)?;` で作り、`names.glyph_from_name(b"A")` で引く。CFFの名前が同じグリフが複数あれば、グリフIDの小さいものを返す。`glyph_name` は呼び出しごとに `HbCff1` を作るので、繰り返し引くときは作っておいた値を `glyph_name_with(g, cff)` に渡す。名前の文字列は呼び出し側の配列に書く（`name_utf8` など）か、フォントのデータを借りて返す（`glyph_name`、`sfnt_name`）。
@@ -261,7 +277,7 @@ match FontFile::new(&data)? {
 ```
 
 - 検証器は確保をせず、`Diagnostic`（表、オフセット、重大度、種類）をコールバックに渡す。`Kind::details` で種類ごとの値を取り出せる。`sofel-validate` コマンドの出力はこれを並べたもの。
-- 表ごとのモジュール：`head`、`maxp`、`hhea`、`hmtx`、`cmap`、`loca`、`glyf`、`os2`、`name`、`post`、`vhea`、`vmtx`、`vorg`、`base`、`gdef`、`gsub`、`gpos`、`math`。`device` はBASE、GDEF、GPOS、MATHが共有するDeviceの表のビュー（`delta_pixels` で補正を読む）。`layout` はGDEF、GSUB、GPOSが共有する構造（Coverage、ClassDef、ScriptList、FeatureList、LookupList、Lookup、GSUBとGPOSの見出しの `LayoutTable`、文脈のサブテーブル）。`base` と `math` のオフセットをたどる関数は、空のオフセットに `Ok(None)` を、読めない先に `Err` を返す。それぞれにビューの型と `validate` 関数がある。大きい番号の版（`MAXP`、`HHEA`、`HMTX`、`VHEA`、`VMTX`、`GLYF`、`LOCA`）は `CountWidth` や `TAG_WIDE` で扱う。
+- 表ごとのモジュール：`head`、`maxp`、`hhea`、`hmtx`、`cmap`、`loca`、`glyf`、`os2`、`name`、`post`、`vhea`、`vmtx`、`vorg`、`base`、`gdef`、`gsub`、`gpos`、`math`、`jstf`。`device` はBASE、GDEF、GPOS、MATHが共有するDeviceの表のビュー（`delta_pixels` で補正を読む）。`layout` はGDEF、GSUB、GPOSが共有する構造（Coverage、ClassDef、ScriptList、FeatureList、LookupList、Lookup、GSUBとGPOSの見出しの `LayoutTable`、文脈のサブテーブル）。`base` と `math` のオフセットをたどる関数は、空のオフセットに `Ok(None)` を、読めない先に `Err` を返す。それぞれにビューの型と `validate` 関数がある。大きい番号の版（`MAXP`、`HHEA`、`HMTX`、`VHEA`、`VMTX`、`GLYF`、`LOCA`）は `CountWidth` や `TAG_WIDE` で扱う。
 - `vhea` と `vmtx` のビューは `hhea` と `hmtx` のビューそのもの（`Vhea`、`Vmtx` は別名）で、`ascender` は縦のアセンダ、`advance` は縦の送り幅、`left_side_bearing` は上のサイドベアリングを返す。
 - OS/2の版より後の欄（例えば版1の `s_cap_height`）は `None` を返す。nameの文字列が表の外にある記録は `Name::string` が `None` を返す。postの `MAC_GLYPH_NAMES` はMacの標準の258の名前。
 - `be` は、範囲を確かめるビッグエンディアンの読み取りの関数。
@@ -631,6 +647,8 @@ sofel_font_destroy(font);
 | `sofel_font_h_extents`、`sofel_font_v_extents`、`sofel_font_v_advance`、`sofel_font_v_origin`、`sofel_font_glyph_extents` | `Instance::h_extents` など | `hb_font_get_extents_for_direction`、`hb_font_get_glyph_v_advance`、`hb_font_get_glyph_v_origin`、`hb_font_get_glyph_extents` |
 | `sofel_font_metrics_position`、`sofel_font_metrics_position_with_fallback` | `Instance::metrics_position` など | `hb_ot_metrics_get_position` など |
 | `sofel_font_baseline`、`sofel_font_baseline_with_fallback`、`sofel_font_layout_font_extents` | `Instance::baseline` など | `hb_ot_layout_get_baseline`、`hb_ot_layout_get_baseline_with_fallback`、`hb_ot_layout_get_font_extents` |
+| `sofel_math_*` | `LayoutQueries::math_*` | `hb_ot_math_*` |
+| `sofel_jstf_*` | `Font::jstf`、`Jstf`、`JstfPriority` | なし（HarfBuzzは内部の `OT::JSTF` だけで読み、FreeTypeは `FT_OpenType_Validate` で検証するだけ） |
 | `sofel_font_os2_field`、`sofel_font_fs_type` | `Font::os2`、`Font::fs_type` | `FT_Get_Sfnt_Table`、`FT_Get_FSType_Flags` |
 | `sofel_scale_*` | `HbScale` | `hb_font_set_scale` のあとの各関数 |
 | `sofel_font_name_*`、`sofel_font_sfnt_name*`、`sofel_font_postscript_name` | `Font::names` など | `hb_ot_name_*`、`FT_Get_Sfnt_Name`、`FT_Get_Postscript_Name` |

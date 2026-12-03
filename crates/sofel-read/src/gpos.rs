@@ -948,6 +948,19 @@ pub(crate) fn inspect_partial_lookup(
     crate::layout::walk::one_lookup(&mut walker, at, lookup, &mut spec);
 }
 
+/// Walks one GPOS lookup at `at` with `w`, as [`validate`] walks the
+/// lookups of the LookupList: the lookups of JSTF's JstfMax tables (ADR
+/// 0114), reported for the table `w` reports for.
+pub(crate) fn walk_lookup(w: &mut Walker<'_, '_>, at: usize, lookup: &Lookup<'_>) {
+    let mut spec = Layout {
+        extension: EXTENSION,
+        max_type: CHAIN_CONTEXT,
+        mark_sets: None,
+        subtable: &mut validate_subtable,
+    };
+    crate::layout::walk::one_lookup(w, at, lookup, &mut spec);
+}
+
 fn value_format(w: &mut Walker<'_, '_>, at: usize) -> ValueFormat {
     let f = ValueFormat(u16::try_from(w.uint(at, 2)).unwrap_or(0));
     if f.0 & ValueFormat::RESERVED != 0 {

@@ -310,16 +310,17 @@
  *
  * Usage: ft-dump --otvalid FILE
  *
- * Validates GDEF, GSUB and GPOS with FT_OpenType_Validate (ADR 0020).
- * Each table present in a face is validated on its own; GDEF is
- * validated together with those of GSUB and GPOS that passed, because
- * FreeType reads their lookup flags to decide whether a version 1.0 GDEF
- * has MarkAttachClassDef. For each face, `face` and `error` as above,
- * then:
+ * Validates GDEF, GSUB and GPOS (ADR 0020), and MATH and JSTF (ADR
+ * 0114), with FT_OpenType_Validate. Each table present in a face is
+ * validated on its own; GDEF is validated together with those of GSUB
+ * and GPOS that passed, because FreeType reads their lookup flags to
+ * decide whether a version 1.0 GDEF has MarkAttachClassDef, and JSTF
+ * likewise, because FreeType checks its lookup indices against their
+ * lookup counts. For each face, `face` and `error` as above, then:
  *
  *   otvalid <tag> <error>               (one line per table present, in
- *                                       the order GSUB GPOS GDEF; 0 when
- *                                       FreeType accepts it)
+ *                                       the order GSUB GPOS GDEF MATH
+ *                                       JSTF; 0 when FreeType accepts it)
  *   end
  *
  * Exit status: 0 on success, 1 when FreeType cannot be initialized or
@@ -2048,6 +2049,12 @@ static int otvalid(const char *path)
     }
     if (table_present(face, FT_MAKE_TAG('G', 'D', 'E', 'F')))
       printf("otvalid GDEF %d\n", (int)ot_validate(face, gdef_flags));
+    if (table_present(face, FT_MAKE_TAG('M', 'A', 'T', 'H')))
+      printf("otvalid MATH %d\n", (int)ot_validate(face, FT_VALIDATE_MATH));
+    if (table_present(face, FT_MAKE_TAG('J', 'S', 'T', 'F')))
+      printf("otvalid JSTF %d\n",
+             (int)ot_validate(face, (gdef_flags & ~(FT_UInt)FT_VALIDATE_GDEF) |
+                                        FT_VALIDATE_JSTF));
     printf("end\n");
     FT_Done_Face(face);
   }

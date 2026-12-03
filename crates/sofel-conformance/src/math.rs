@@ -7,6 +7,10 @@
 //! them and 0xFFFF for which `hb_ot_math_is_glyph_extended_shape` is
 //! true) and `end`. One item per face, `<font>#<face>:hb:math`, compares
 //! both values.
+//!
+//! For a face with MATH, `hb-dump --math` also writes the values of ADR
+//! 0114 between `case <words>` and `endcase`; [`HbMath::cases`] keeps
+//! the words and the lines of each case for the tests to compare.
 
 use sofel_font::read::GlyphId;
 use sofel_font::{Font, HbScale};
@@ -24,6 +28,8 @@ pub struct HbMath {
     pub num_glyphs: u32,
     /// The extended shapes, ascending.
     pub extended: Vec<u32>,
+    /// The words after `case` and the lines up to `endcase` (ADR 0114).
+    pub cases: Vec<(String, Vec<String>)>,
 }
 
 fn num<T: core::str::FromStr>(s: Option<&str>, line: &str) -> Result<T, String> {
@@ -34,7 +40,20 @@ fn num<T: core::str::FromStr>(s: Option<&str>, line: &str) -> Result<T, String> 
 /// Parses the output of `hb-dump --math`.
 pub fn parse_math(text: &str) -> Result<Vec<HbMath>, String> {
     let mut faces: Vec<HbMath> = Vec::new();
+    let mut in_case = false;
     for line in text.lines() {
+        if in_case {
+            let case = faces
+                .last_mut()
+                .and_then(|f| f.cases.last_mut())
+                .ok_or_else(|| format!("case line outside a case: {line}"))?;
+            if line == "endcase" {
+                in_case = false;
+            } else {
+                case.1.push(line.to_string());
+            }
+            continue;
+        }
         let mut w = line.split(' ');
         let key = w.next().unwrap_or("");
         if key == "face" {
@@ -57,6 +76,11 @@ pub fn parse_math(text: &str) -> Result<Vec<HbMath>, String> {
                     .filter(|s| !s.is_empty())
                     .map(|s| num(Some(s), line))
                     .collect::<Result<_, _>>()?;
+            }
+            "case" => {
+                let words = line.strip_prefix("case ").unwrap_or("").to_string();
+                face.cases.push((words, Vec::new()));
+                in_case = true;
             }
             "end" | "" => {}
             other => return Err(format!("unknown line kind {other}: {line}")),
@@ -81,6 +105,7 @@ pub fn sofel_math(font: &Font<'_>, hb: &HbMath) -> HbMath {
         extended: probes(hb.num_glyphs)
             .filter(|g| query.math_is_extended_shape(GlyphId(*g)))
             .collect(),
+        cases: hb.cases.clone(),
     }
 }
 

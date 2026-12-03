@@ -17,6 +17,8 @@
 
 #[path = "../../sofel-read/tests/support/build.rs"]
 mod build;
+#[path = "../../sofel-font/tests/support/jstf_fixture.rs"]
+mod jstf_fixture;
 #[path = "../../sofel-font/tests/support/layout_query_fixture.rs"]
 mod layout_query_fixture;
 #[path = "../../sofel-font/tests/support/math_acceptance_fixture.rs"]
@@ -905,6 +907,42 @@ fn generate() -> String {
         "math_acceptance_expected",
         &math_expected,
     );
+    // ADR 0114: the JSTF sample and its version 1.1 copy, and the Rust
+    // values of the C test: has_data, the scripts, arab's extender
+    // glyphs and languages, the priority counts of arab's default and
+    // URD, the extension GSUB lookups to enable and the extension JstfMax
+    // count of arab's default priority 1, and has_data of version 1.1.
+    let jstf_sample = jstf_fixture::font(Some(jstf_fixture::sample()));
+    let jstf_version_1_1 = jstf_fixture::font(Some(jstf_fixture::version_1_1()));
+    bytes(&mut out, "jstf_sample_data", &jstf_sample);
+    bytes(&mut out, "jstf_version_1_1_data", &jstf_version_1_1);
+    {
+        use sofel_font::read::jstf::{JstfModKind, JstfSide};
+        let font = Font::new(&jstf_sample, 0).unwrap();
+        let jstf = font.jstf().unwrap();
+        let arab = Tag::new(b"arab");
+        let urd = Tag::new(b"URD ");
+        let scripts: Vec<u32> = jstf.scripts().map(Tag::to_u32).collect();
+        let extender: Vec<u32> = jstf.extender_glyphs(arab).iter().map(|g| g.0).collect();
+        let languages: Vec<u32> = jstf.languages(arab).map(Tag::to_u32).collect();
+        let priority = jstf.priority(arab, None, 1).unwrap();
+        let lookups = priority.lookups(JstfSide::Extension, JstfModKind::EnableGsub);
+        let mut expected = vec![1u32, scripts.len() as u32];
+        expected.extend(&scripts);
+        expected.push(extender.len() as u32);
+        expected.extend(&extender);
+        expected.push(languages.len() as u32);
+        expected.extend(&languages);
+        expected.push(jstf.priority_count(arab, None) as u32);
+        expected.push(jstf.priority_count(arab, Some(urd)) as u32);
+        expected.push(lookups.len() as u32);
+        expected.extend(lookups.iter().map(|&l| u32::from(l)));
+        expected.push(priority.max_lookup_count(JstfSide::Extension) as u32);
+        let old = Font::new(&jstf_version_1_1, 0).unwrap();
+        expected.push(u32::from(old.jstf().is_some()));
+        assert_eq!(expected.len(), 17);
+        ints(&mut out, "uint32_t", "jstf_expected", &expected);
+    }
     let mut layout_query_gdef_tables = sample_tables();
     layout_query_gdef_tables.push((b"GDEF", layout_query_fixture::gdef_with_carets()));
     layout_query_gdef_tables.sort_by_key(|(tag, _)| **tag);

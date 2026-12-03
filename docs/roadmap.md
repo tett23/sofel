@@ -18,7 +18,6 @@
   - avar 版2の軸を、自己完結しない形で固定する入力。
   - 書きなおしを実装していない変化量の表を残す入力。
   - 両方が成功するのにバイト列が違う入力（`Roboto-Variable.ttf` の `wght=100:400` など）。
-- **MATH の照合と JSTF の問い合わせ**（未実装、[ADR 0114](adr/0114-math-conformance-and-jstf-queries.md)）：Golem v1 の数式の組版のために、MATH の値の問い合わせを HarfBuzz と照合し、JSTF を読んで問い合わせる関数を足す。
 
 ### 性能
 

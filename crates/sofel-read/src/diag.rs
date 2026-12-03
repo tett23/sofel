@@ -188,6 +188,14 @@ pub enum Kind {
         /// `numGlyphs`.
         num_glyphs: u32,
     },
+    /// An extender glyph id of JSTF is not below `numGlyphs` (ADR 0114:
+    /// an `Error`, as FreeType's otvalid rejects it).
+    ExtenderGlyphOutOfRange {
+        /// The glyph id.
+        glyph: u32,
+        /// `numGlyphs`.
+        num_glyphs: u32,
+    },
     /// A group or range is out of order or overlaps the previous one.
     GroupsNotSorted {
         /// Index of the offending entry.
@@ -843,6 +851,7 @@ impl Kind {
             | EmptyInputSequence
             | WorkLimitExceeded
             | LayerIndexOutOfRange { .. }
+            | ExtenderGlyphOutOfRange { .. }
             | CffRandomSubroutineOutOfRange { .. } => Severity::Error,
             RecordsNotSorted { .. }
             | DuplicateTable { .. }
@@ -910,6 +919,7 @@ impl Kind {
             RangeOffsetOutOfBounds { .. } => "range_offset_out_of_bounds",
             RangeOffsetFfff { .. } => "range_offset_ffff",
             GlyphIdOutOfRange { .. } => "glyph_id_out_of_range",
+            ExtenderGlyphOutOfRange { .. } => "extender_glyph_out_of_range",
             GroupsNotSorted { .. } => "groups_not_sorted",
             CodepointOutOfRange { .. } => "codepoint_out_of_range",
             SelectorsNotSorted { .. } => "selectors_not_sorted",
@@ -1094,7 +1104,8 @@ impl Kind {
                 f("start", Uint(start));
                 f("end", Uint(end));
             }
-            GlyphIdOutOfRange { glyph, num_glyphs } => {
+            GlyphIdOutOfRange { glyph, num_glyphs }
+            | ExtenderGlyphOutOfRange { glyph, num_glyphs } => {
                 f("glyph", Uint(glyph));
                 f("num_glyphs", Uint(num_glyphs));
             }
@@ -1408,6 +1419,12 @@ impl fmt::Display for Kind {
             }
             GlyphIdOutOfRange { glyph, num_glyphs } => {
                 write!(f, "glyph id {glyph} is not below numGlyphs {num_glyphs}")
+            }
+            ExtenderGlyphOutOfRange { glyph, num_glyphs } => {
+                write!(
+                    f,
+                    "extender glyph id {glyph} is not below numGlyphs {num_glyphs}"
+                )
             }
             GroupsNotSorted { index } => {
                 write!(

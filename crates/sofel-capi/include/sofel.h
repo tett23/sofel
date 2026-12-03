@@ -1307,6 +1307,107 @@ int32_t sofel_math_assembly(const sofel_font_t *font, const sofel_location_t *lo
 int32_t sofel_style_value(const sofel_font_t *font, const sofel_location_t *location,
                           const sofel_scale_t *scale, uint32_t tag, float *value);
 
+/* ------------------------------------------------------------- JSTF */
+
+/*
+ * The JSTF table (sofel ADR 0114), of version 1.0 only. Its values do not
+ * depend on the location or the scale. Scripts and languages are tags
+ * (SOFEL_TAG); language 0 is the default language system. A script or a
+ * language without a record, and a font without a JSTF table of version
+ * 1.0, give *count 0 and *total 0. The list functions copy the page from
+ * start, as sofel_math_kernings does: *total is the length of the whole
+ * list, *stored the number copied (capacity may be 0, and the array NULL
+ * then).
+ */
+#define SOFEL_JSTF_SHRINKAGE 0
+#define SOFEL_JSTF_EXTENSION 1
+
+/*
+ * *has_data is 1 when the font has a JSTF table of version 1.0 whose
+ * header and JstfScriptRecords fit, else 0.
+ *
+ * Rust: sofel_font::Font::jstf
+ * HarfBuzz: none (HarfBuzz 15.1.0 reads JSTF only in its internal OT::JSTF)
+ * FreeType: none (FreeType only validates JSTF with FT_OpenType_Validate)
+ */
+int32_t sofel_jstf_has_data(const sofel_font_t *font, int32_t *has_data);
+
+/*
+ * The script tags of the JstfScriptRecords, in record order.
+ *
+ * Rust: sofel_font::jstf::Jstf::scripts
+ * HarfBuzz: none (HarfBuzz 15.1.0 reads JSTF only in its internal OT::JSTF)
+ * FreeType: none (FreeType only validates JSTF with FT_OpenType_Validate)
+ */
+int32_t sofel_jstf_scripts(const sofel_font_t *font, size_t start, uint32_t *tags,
+                           size_t capacity, size_t *stored, size_t *total);
+
+/*
+ * The glyphs that extend a line of the script, in table order.
+ *
+ * Rust: sofel_font::jstf::Jstf::extender_glyphs
+ * HarfBuzz: none (HarfBuzz 15.1.0 reads JSTF only in its internal OT::JSTF)
+ * FreeType: none (FreeType only validates JSTF with FT_OpenType_Validate)
+ */
+int32_t sofel_jstf_extender_glyphs(const sofel_font_t *font, uint32_t script, size_t start,
+                                   uint32_t *glyphs, size_t capacity, size_t *stored,
+                                   size_t *total);
+
+/*
+ * The language system tags of the JstfLangSysRecords of the script, in
+ * record order; the default language system is not among them.
+ *
+ * Rust: sofel_font::jstf::Jstf::languages
+ * HarfBuzz: none (HarfBuzz 15.1.0 reads JSTF only in its internal OT::JSTF)
+ * FreeType: none (FreeType only validates JSTF with FT_OpenType_Validate)
+ */
+int32_t sofel_jstf_languages(const sofel_font_t *font, uint32_t script, size_t start,
+                             uint32_t *tags, size_t capacity, size_t *stored, size_t *total);
+
+/*
+ * The number of JstfPriority tables of the language system (0 for the
+ * default one) of the script.
+ *
+ * Rust: sofel_font::jstf::Jstf::priority_count
+ * HarfBuzz: none (HarfBuzz 15.1.0 reads JSTF only in its internal OT::JSTF)
+ * FreeType: none (FreeType only validates JSTF with FT_OpenType_Validate)
+ */
+int32_t sofel_jstf_priority_count(const sofel_font_t *font, uint32_t script, uint32_t language,
+                                  size_t *count);
+
+/*
+ * The lookup indices of one JstfModList of priority `priority`: side is
+ * SOFEL_JSTF_SHRINKAGE or SOFEL_JSTF_EXTENSION, table_tag is
+ * SOFEL_TAG('G','S','U','B') or SOFEL_TAG('G','P','O','S'), and enable is
+ * 1 for the lookups to enable and 0 for those to disable; other values
+ * return SOFEL_ERROR_INVALID_ARGUMENT. A priority not below the count of
+ * sofel_jstf_priority_count gives *total 0.
+ *
+ * Rust: sofel_font::jstf::Jstf::priority, sofel_font::jstf::JstfPriority::lookups
+ * HarfBuzz: none (HarfBuzz 15.1.0 reads JSTF only in its internal OT::JSTF)
+ * FreeType: none (FreeType only validates JSTF with FT_OpenType_Validate)
+ */
+int32_t sofel_jstf_priority_lookups(const sofel_font_t *font, uint32_t script,
+                                    uint32_t language, size_t priority, int32_t side,
+                                    uint32_t table_tag, int32_t enable, size_t start,
+                                    uint16_t *lookups, size_t capacity, size_t *stored,
+                                    size_t *total);
+
+/*
+ * The number of GPOS lookups of the JstfMax of one side (side as for
+ * sofel_jstf_priority_lookups; other values return
+ * SOFEL_ERROR_INVALID_ARGUMENT) of priority `priority`; 0 without a
+ * JstfMax and for a priority not below the count of
+ * sofel_jstf_priority_count.
+ *
+ * Rust: sofel_font::jstf::JstfPriority::max_lookup_count
+ * HarfBuzz: none (HarfBuzz 15.1.0 reads JSTF only in its internal OT::JSTF)
+ * FreeType: none (FreeType only validates JSTF with FT_OpenType_Validate)
+ */
+int32_t sofel_jstf_max_lookup_count(const sofel_font_t *font, uint32_t script,
+                                    uint32_t language, size_t priority, int32_t side,
+                                    size_t *count);
+
 /* -------------------------------------------------------------- names */
 
 /*

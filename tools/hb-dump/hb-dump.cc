@@ -99,6 +99,31 @@
  *                     tag in the BASE table)
  *   end
  *
+ * Mode --jstf (ADR 0114): HarfBuzz's internal OT::JSTF, read as
+ * src/test-jstf.cc reads it (HarfBuzz 15.1.0 has no public JSTF
+ * function). For each face index i,
+ *
+ *   face <i>
+ *   jstf <length> <major> <minor>
+ *                     (the length of the sanitized table, 0 when
+ *                     HarfBuzz rejects or lacks it, and the version of
+ *                     the table bytes, 0 0 without them)
+ *
+ * and, for version 1.0 with a nonzero length, for each JstfScriptRecord
+ * in order, with the script found by its tag (find_script_index):
+ *
+ *   script <tag>
+ *   extender <tag> <g>...
+ *   language <script tag> <language tag | -> <priority count>
+ *                     (the default JstfLangSys as -, then each
+ *                     JstfLangSysRecord's tag found by find_lang_sys_index)
+ *   priority <script tag> <language tag | -> <index> <shrinkage> <extension>
+ *                     (each of <shrinkage> and <extension> is
+ *                     <enable GSUB> <disable GSUB> <enable GPOS>
+ *                     <disable GPOS> <JstfMax lookup count>; the lists
+ *                     are lookup indices joined by commas, - when empty)
+ *   end
+ *
  * Mode --math (ADR 0091): for each face index i,
  *
  *   face <i>
@@ -107,6 +132,31 @@
  *   extended <g>...   (the glyphs g from 0 to the glyph count, and
  *                     0xFFFF, for which hb_ot_math_is_glyph_extended_shape
  *                     is true, ascending)
+ *
+ * and, when has_data is 1, the values of ADR 0114 for each case: the
+ * scales `units` (hb_font_set_scale to the upem, no ppem) and `ppem12`
+ * (twice the upem, hb_font_set_ppem 12), each at the default location
+ * and, for every fvar axis, at its minimum and maximum (one
+ * hb_font_set_variations of that axis):
+ *
+ *   case <x scale> <ppem> <axis tag>=<value> | -
+ *   const <v0> ... <v55>  (hb_ot_math_get_constant of every constant)
+ *   overlap <h> <v>       (hb_ot_math_get_min_connector_overlap, LTR, TTB)
+ *   glyph <g> <italics correction> <top accent attachment>
+ *                         (every glyph below the glyph count)
+ *   kerns <g> <corner> <height>:<kern>...
+ *                         (hb_ot_math_get_glyph_kernings, when there is
+ *                         an entry; corner 0..3 as hb_ot_math_kern_t)
+ *   kernat <g> <corner> <height>:<kern>...
+ *                         (hb_ot_math_get_glyph_kerning at 0 and at each
+ *                         finite height of `kerns`, one below and one
+ *                         above it)
+ *   variants <g> <h|v> <glyph>:<advance>...
+ *                         (hb_ot_math_get_glyph_variants, when any)
+ *   assembly <g> <h|v> <italics correction> <glyph>,<start>,<end>,<full>,<flags>...
+ *                         (hb_ot_math_get_glyph_assembly, when it has a
+ *                         part or a nonzero italics correction)
+ *   endcase
  *   end
  *
  * Mode --layout-map (ADR 0020): for each face i,
@@ -1115,6 +1165,239 @@ static int dump_baselines (hb_blob_t *blob)
   }
   return 0;
 }
+/* ADR 0114: the MATH values of one font at one scale and location. */
+static void dump_math_values (hb_font_t *font, unsigned glyphs)
+{
+  printf ("const");
+  for (unsigned c = 0; c <= HB_OT_MATH_CONSTANT_RADICAL_DEGREE_BOTTOM_RAISE_PERCENT; c++)
+    printf (" %d", hb_ot_math_get_constant (font, (hb_ot_math_constant_t) c));
+  printf ("\n");
+  printf ("overlap %d %d\n",
+	  hb_ot_math_get_min_connector_overlap (font, HB_DIRECTION_LTR),
+	  hb_ot_math_get_min_connector_overlap (font, HB_DIRECTION_TTB));
+  const hb_direction_t dirs[2] = {HB_DIRECTION_LTR, HB_DIRECTION_TTB};
+  const char dir_names[2] = {'h', 'v'};
+  for (hb_codepoint_t g = 0; g < glyphs; g++)
+  {
+    printf ("glyph %u %d %d\n", g,
+	    hb_ot_math_get_glyph_italics_correction (font, g),
+	    hb_ot_math_get_glyph_top_accent_attachment (font, g));
+    for (unsigned corner = 0; corner < 4; corner++)
+    {
+      hb_ot_math_kern_t kern = (hb_ot_math_kern_t) corner;
+      unsigned total = hb_ot_math_get_glyph_kernings (font, g, kern, 0, nullptr, nullptr);
+      if (!total) continue;
+      std::vector<hb_ot_math_kern_entry_t> entries (total);
+      unsigned count = total;
+      hb_ot_math_get_glyph_kernings (font, g, kern, 0, &count, entries.data ());
+      printf ("kerns %u %u", g, corner);
+      for (unsigned i = 0; i < count; i++)
+	printf (" %d:%d", entries[i].max_correction_height, entries[i].kern_value);
+      printf ("\n");
+      std::vector<hb_position_t> heights;
+      heights.push_back (0);
+      for (unsigned i = 0; i < count; i++)
+      {
+	hb_position_t h = entries[i].max_correction_height;
+	if (h == INT32_MAX) continue;
+	heights.push_back (h);
+	if (h > INT32_MIN) heights.push_back (h - 1);
+	heights.push_back (h + 1);
+      }
+      printf ("kernat %u %u", g, corner);
+      for (hb_position_t h : heights)
+	printf (" %d:%d", h, hb_ot_math_get_glyph_kerning (font, g, kern, h));
+      printf ("\n");
+    }
+    for (unsigned d = 0; d < 2; d++)
+    {
+      unsigned total = hb_ot_math_get_glyph_variants (font, g, dirs[d], 0, nullptr, nullptr);
+      if (total)
+      {
+	std::vector<hb_ot_math_glyph_variant_t> variants (total);
+	unsigned count = total;
+	hb_ot_math_get_glyph_variants (font, g, dirs[d], 0, &count, variants.data ());
+	printf ("variants %u %c", g, dir_names[d]);
+	for (unsigned i = 0; i < count; i++)
+	  printf (" %u:%d", variants[i].glyph, variants[i].advance);
+	printf ("\n");
+      }
+      hb_position_t italics = 0;
+      unsigned parts_total =
+	  hb_ot_math_get_glyph_assembly (font, g, dirs[d], 0, nullptr, nullptr, &italics);
+      if (!parts_total && !italics) continue;
+      std::vector<hb_ot_math_glyph_part_t> parts (parts_total);
+      unsigned count = parts_total;
+      hb_ot_math_get_glyph_assembly (font, g, dirs[d], 0, &count, parts.data (), &italics);
+      printf ("assembly %u %c %d", g, dir_names[d], italics);
+      for (unsigned i = 0; i < count; i++)
+	printf (" %u,%d,%d,%d,%u", parts[i].glyph, parts[i].start_connector_length,
+		parts[i].end_connector_length, parts[i].full_advance, (unsigned) parts[i].flags);
+      printf ("\n");
+    }
+  }
+}
+
+/* ADR 0114: dump_math_values for the scales `units` and `ppem12`, at the
+ * default location and at each axis's minimum and maximum. */
+static void dump_math_cases (hb_face_t *face, unsigned glyphs)
+{
+  int upem = (int) hb_face_get_upem (face);
+  unsigned axis_count = hb_ot_var_get_axis_count (face);
+  std::vector<hb_ot_var_axis_info_t> axes (axis_count);
+  unsigned actual = axis_count;
+  hb_ot_var_get_axis_infos (face, 0, &actual, axes.data ());
+  axes.resize (actual);
+  struct location_t { bool set; hb_variation_t variation; };
+  std::vector<location_t> locations;
+  locations.push_back ({false, {0, 0.f}});
+  for (const auto &axis : axes)
+  {
+    locations.push_back ({true, {axis.tag, axis.min_value}});
+    locations.push_back ({true, {axis.tag, axis.max_value}});
+  }
+  const int scales[2] = {1, 2};
+  const unsigned ppems[2] = {0, 12};
+  for (unsigned s = 0; s < 2; s++)
+    for (const auto &location : locations)
+    {
+      hb_font_t *font = hb_font_create (face);
+      hb_font_set_scale (font, scales[s] * upem, scales[s] * upem);
+      if (ppems[s])
+	hb_font_set_ppem (font, ppems[s], ppems[s]);
+      if (location.set)
+	hb_font_set_variations (font, &location.variation, 1);
+      printf ("case %d %u ", scales[s] * upem, ppems[s]);
+      if (location.set)
+      {
+	char tag[5];
+	hb_tag_to_string (location.variation.tag, tag);
+	tag[4] = 0;
+	printf ("%s=%.9g\n", tag, (double) location.variation.value);
+      }
+      else
+	printf ("-\n");
+      dump_math_values (font, glyphs);
+      printf ("endcase\n");
+      hb_font_destroy (font);
+    }
+}
+
+/* ADR 0114: the protected fields of HarfBuzz's JSTF structures, read
+ * through pointers to members formed in derived classes. */
+struct jstf_priority_fields : OT::JstfPriority
+{
+  typedef OT::Offset16To<OT::JstfModList> OT::JstfPriority::*list_t;
+  typedef OT::Offset16To<OT::JstfMax> OT::JstfPriority::*max_t;
+  static list_t list (bool extension, unsigned i)
+  {
+    static const list_t shrinkage[4] = {
+      &jstf_priority_fields::shrinkageEnableGSUB, &jstf_priority_fields::shrinkageDisableGSUB,
+      &jstf_priority_fields::shrinkageEnableGPOS, &jstf_priority_fields::shrinkageDisableGPOS};
+    static const list_t extension_[4] = {
+      &jstf_priority_fields::extensionEnableGSUB, &jstf_priority_fields::extensionDisableGSUB,
+      &jstf_priority_fields::extensionEnableGPOS, &jstf_priority_fields::extensionDisableGPOS};
+    return extension ? extension_[i] : shrinkage[i];
+  }
+  static max_t max (bool extension)
+  {
+    return extension ? &jstf_priority_fields::extensionJstfMax
+		     : &jstf_priority_fields::shrinkageJstfMax;
+  }
+};
+
+struct jstf_script_fields : OT::JstfScript<OT::Layout::SmallTypes>
+{
+  typedef OT::JstfScript<OT::Layout::SmallTypes> script_t;
+  typedef decltype (&jstf_script_fields::extenderGlyphs) extender_t;
+  static extender_t extender () { return &jstf_script_fields::extenderGlyphs; }
+};
+
+static void print_jstf_priority (const OT::JstfPriority &priority)
+{
+  for (unsigned e = 0; e < 2; e++)
+  {
+    for (unsigned i = 0; i < 4; i++)
+    {
+      const OT::JstfModList &list = (priority.*jstf_priority_fields::list (e, i)) (&priority);
+      printf (" ");
+      if (!list.len) printf ("-");
+      for (unsigned j = 0; j < list.len; j++)
+	printf ("%s%u", j ? "," : "", (unsigned) list[j]);
+    }
+    const OT::JstfMax &max = (priority.*jstf_priority_fields::max (e)) (&priority);
+    printf (" %u", (unsigned) max.len);
+  }
+}
+
+static void print_jstf_lang_sys (const char *script, const char *language,
+				 const OT::JstfLangSys &lang_sys)
+{
+  printf ("language %s %s %u\n", script, language, (unsigned) lang_sys.len);
+  for (unsigned i = 0; i < lang_sys.len; i++)
+  {
+    printf ("priority %s %s %u", script, language, i);
+    print_jstf_priority (lang_sys[i]);
+    printf ("\n");
+  }
+}
+
+static int dump_jstf (hb_blob_t *blob)
+{
+  unsigned count = hb_face_count (blob);
+  if (!count) count = 1;
+  for (unsigned f = 0; f < count; f++)
+  {
+    hb_face_t *face = hb_face_create (blob, f);
+    hb_blob_t *raw = hb_face_reference_table (face, HB_OT_TAG_JSTF);
+    unsigned raw_length = 0;
+    const char *raw_data = hb_blob_get_data (raw, &raw_length);
+    unsigned major = 0, minor = 0;
+    if (raw_length >= 4)
+    {
+      major = ((unsigned) (uint8_t) raw_data[0] << 8) | (uint8_t) raw_data[1];
+      minor = ((unsigned) (uint8_t) raw_data[2] << 8) | (uint8_t) raw_data[3];
+    }
+    hb_blob_destroy (raw);
+    hb_blob_ptr_t<OT::JSTF> jstf = hb_sanitize_context_t ().reference_table<OT::JSTF> (face);
+    printf ("face %u\n", f);
+    printf ("jstf %u %u %u\n", jstf.get_length (), major, minor);
+    if (jstf.get_length () && major == 1 && minor == 0)
+      for (unsigned i = 0; i < jstf->get_script_count (); i++)
+      {
+	hb_tag_t tag = jstf->get_script_tag (i);
+	char script_tag[5];
+	hb_tag_to_string (tag, script_tag);
+	script_tag[4] = 0;
+	unsigned index;
+	if (!jstf->find_script_index (tag, &index)) continue;
+	const jstf_script_fields::script_t &script =
+	    jstf->get_script<OT::Layout::SmallTypes> (index);
+	printf ("script %s\n", script_tag);
+	const auto &extender = (script.*jstf_script_fields::extender ()) (&script);
+	printf ("extender %s", script_tag);
+	for (unsigned j = 0; j < extender.len; j++)
+	  printf (" %u", (unsigned) extender[j]);
+	printf ("\n");
+	print_jstf_lang_sys (script_tag, "-", script.get_default_lang_sys ());
+	for (unsigned j = 0; j < script.get_lang_sys_count (); j++)
+	{
+	  hb_tag_t language = script.get_lang_sys_tag (j);
+	  char language_tag[5];
+	  hb_tag_to_string (language, language_tag);
+	  language_tag[4] = 0;
+	  unsigned k;
+	  if (!script.find_lang_sys_index (language, &k)) continue;
+	  print_jstf_lang_sys (script_tag, language_tag, script.get_lang_sys (k));
+	}
+      }
+    printf ("end\n");
+    jstf.destroy ();
+    hb_face_destroy (face);
+  }
+  return 0;
+}
+
 /* ADR 0091: whether HarfBuzz keeps the MATH table, and the glyphs that
  * are extended shapes among every glyph of the face, the first id past
  * them and 0xFFFF. */
@@ -1135,6 +1418,8 @@ static int dump_math (hb_blob_t *blob)
     if (glyphs < 0xFFFFu && hb_ot_math_is_glyph_extended_shape (face, 0xFFFFu))
       printf (" %u", 0xFFFFu);
     printf ("\n");
+    if (hb_ot_math_has_data (face))
+      dump_math_cases (face, glyphs);
     printf ("end\n");
     hb_face_destroy (face);
   }
@@ -3522,6 +3807,7 @@ static const dump_mode_t modes[] = {
   {"--cmap-digest", dump_cmap_digest},
   {"--baselines", dump_baselines},
   {"--math", dump_math},
+  {"--jstf", dump_jstf},
   {"--vowel-constraints", dump_vowel_constraints},
   {"--layout-map", dump_layout_map},
   {"--feature-tags", dump_feature_tags},
