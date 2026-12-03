@@ -1,6 +1,6 @@
 # ADR 0102: CFF2 の共有サブルーチンと変化量ストアを固定版 HarfBuzz に合わせる
 
-Status: accepted
+Status: superseded [{"part":"共有 global サブルーチン（閉包のたどり方）","by":["docs/adr/0108-implementation-readings-of-0102-0104-0107.md"]}]
 
 ## 文脈
 

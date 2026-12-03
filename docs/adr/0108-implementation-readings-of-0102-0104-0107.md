@@ -1,6 +1,6 @@
 # ADR 0108: [ADR 0102](0102-cff2-pinned-harfbuzz-subroutine-semantics.md)、[0104](0104-upstream-api-features-without-counterpart.md)、[0107](0107-container-unwrapping-outside-sofel-font.md) の実装で決めた読み方を ADR に書く（[ADR 0102](0102-cff2-pinned-harfbuzz-subroutine-semantics.md)、[ADR 0104](0104-upstream-api-features-without-counterpart.md)、[ADR 0107](0107-container-unwrapping-outside-sofel-font.md)の修正）
 
-Status: accepted-pending
+Status: accepted
 
 ## 文脈
 
