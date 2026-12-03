@@ -7,6 +7,7 @@
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
+use sofel_font::read::Tag;
 use sofel_font::read::feature_variations::{
     ConditionSet, FeatureTableSubstitution, FeatureVariations,
 };
@@ -18,6 +19,7 @@ use super::{
     Gsubgpos, Kind, LayoutPlan, extension_type, feature_params, feature_params_size, kind,
 };
 use super::{context, gpos, gsub};
+use crate::error::SubsetError;
 use crate::plan::Plan;
 use crate::set::INVALID;
 
@@ -36,6 +38,10 @@ pub(crate) struct Sub<'p, 's> {
     cur_script_index: u32,
     /// What this version cannot write, found while subsetting.
     pub unsupported: Option<&'static str>,
+    /// Whether the source table was found broken while subsetting.
+    pub malformed: bool,
+    /// An error from a helper that returns one, found while subsetting.
+    pub error: Option<SubsetError>,
 }
 
 impl<'p, 's> Sub<'p, 's> {
@@ -51,6 +57,8 @@ impl<'p, 's> Sub<'p, 's> {
             lookup_index_count: 0,
             cur_script_index: 0xFFFF,
             unsupported: None,
+            malformed: false,
+            error: None,
         }
     }
 
@@ -94,6 +102,36 @@ impl<'p, 's> Sub<'p, 's> {
             self.unsupported = Some(reason);
         }
         self.s.err(Errors::OTHER);
+    }
+
+    /// Notes broken source data (ADR 0109: [`SubsetError::Malformed`]).
+    pub fn malformed(&mut self) {
+        self.malformed = true;
+        self.s.err(Errors::OTHER);
+    }
+
+    /// Notes an error that a helper returned.
+    pub fn fail(&mut self, error: SubsetError) {
+        if self.error.is_none() {
+            self.error = Some(error);
+        }
+        self.s.err(Errors::OTHER);
+    }
+
+    /// The result of subsetting `tag` with this context: what
+    /// [`Sub::fail`], [`Sub::malformed`] or [`Sub::unsupported`] noted,
+    /// else `needed`.
+    pub fn finish(&self, tag: Tag, needed: bool) -> Result<bool, SubsetError> {
+        if let Some(error) = self.error {
+            return Err(error);
+        }
+        if self.malformed {
+            return Err(SubsetError::Malformed { tag });
+        }
+        match self.unsupported {
+            Some(reason) => Err(SubsetError::Unsupported { tag, reason }),
+            None => Ok(needed),
+        }
     }
 
     /// `OffsetTo::serialize_subset` (and `serialize_serialize`) for an
@@ -535,13 +573,9 @@ impl<'p, 's> Sub<'p, 's> {
     }
 
     // -----------------------------------------------------------------
-    // FeatureVariations (version 1.0, without instancing).
+    // FeatureVariations (version 1.0 and later minor versions).
 
     fn feature_variations(&mut self, t: Gsubgpos<'_>, fv: FeatureVariations<'_>) -> bool {
-        if fv.version() != 0x0001_0000 && fv.version() != 0x0001_0001 {
-            self.unsupported("FeatureVariations 1.1 (ADR 0022 stage 3)");
-            return false;
-        }
         self.s.u32(fv.version());
         let count_at = self.s.u32(0);
         let map = &self.lp().features_w_dups;
@@ -653,7 +687,7 @@ impl<'p, 's> Sub<'p, 's> {
                 continue;
             }
             let Ok(source) = cs.condition(i) else {
-                self.unsupported("FeatureVariations conditions other than format 1");
+                self.malformed();
                 return false;
             };
             if self.p.var.user().is_empty()
@@ -667,7 +701,13 @@ impl<'p, 's> Sub<'p, 's> {
                 continue;
             }
             let Some(c) = source.filter(|c| c.format() == 1) else {
-                self.unsupported("FeatureVariations conditions other than format 1");
+                if source.is_some_and(|c| c.format() > 5) {
+                    self.malformed();
+                } else {
+                    self.unsupported(
+                        "instancing FeatureVariations conditions other than format 1 (ADR 0022 deferred: variable font instancing)",
+                    );
+                }
                 return false;
             };
             if self.offset_append(4, |s| {
@@ -756,12 +796,9 @@ impl<'p, 's> Sub<'p, 's> {
         if version >> 16 != 1 {
             return false;
         }
-        if version > 0x0001_0002 {
-            self.unsupported("GSUB and GPOS versions newer than 1.2 (ADR 0022 stage 3)");
-            return false;
-        }
         self.s.u32(version);
-        let wide = version == 0x0001_0002;
+        // Later minor versions are read as 1.2, as HarfBuzz reads them.
+        let wide = version >= 0x0001_0002;
         let (script_at, feature_at, lookup_at, width) = if wide {
             self.s.zeros(10);
             (self.s.u32(0), self.s.u32(0), self.s.u32(0), 4)

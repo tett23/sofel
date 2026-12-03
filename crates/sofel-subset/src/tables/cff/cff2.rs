@@ -695,7 +695,7 @@ fn create(plan: &Plan, acc: &Acc<'_>, font: &Font<'_>, tag: Tag) -> Result<Cff2P
             )
             .ok_or(SubsetError::Unsupported {
                 tag,
-                reason: "CFF2 call operand cannot be renumbered",
+                reason: "CFF2 subroutine calls that cannot be renumbered (HarfBuzz rejects them, ADR 0109)",
             })?,
         )
     } else {

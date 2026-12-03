@@ -1,4 +1,4 @@
-//! GDEF subsetting (`OT/Layout/GDEF/GDEF.hh`), versions 1.0 to 1.4, and the mark glyph sets the plan keeps
+//! GDEF subsetting (`OT/Layout/GDEF/GDEF.hh`), versions 1.0 to 1.4 and later minor versions, and the mark glyph sets the plan keeps
 //! (`remap_used_mark_sets`).
 
 use alloc::collections::{BTreeMap, BTreeSet};
@@ -12,10 +12,12 @@ use sofel_write::Whence;
 use super::common::Sub;
 use super::data::{Cls, Cov, D, n32};
 use crate::bits::BitSet;
+use crate::error::SubsetError;
 
-// In GDEF 1.4 a nonzero extended offset supersedes its 16-bit counterpart.
+// From GDEF 1.4 on, a nonzero extended offset supersedes its 16-bit
+// counterpart. Later minor versions are read as 1.4, as HarfBuzz reads them.
 fn subtable(d: D<'_>, short: usize, extended: usize) -> (usize, u8, D<'_>) {
-    if d.u32(0) == 0x0001_0004 && d.u32(extended) != 0 {
+    if d.u32(0) >= 0x0001_0004 && d.u32(extended) != 0 {
         (extended, 4, d.off32(extended))
     } else {
         (short, 2, d.off16(short))
@@ -46,6 +48,33 @@ pub(crate) fn used_mark_sets(gdef: &[u8], glyphs: &BitSet) -> BTreeMap<u32, u32>
 pub(crate) fn has_var_store(gdef: &[u8]) -> bool {
     let d = D(gdef);
     d.u32(0) >= 0x0001_0003 && d.u32(14) != 0
+}
+
+/// Fails with [`SubsetError::Malformed`] of `tag` when an index of
+/// `indices` names a row that GDEF's item variation store does not have,
+/// and of GDEF when the store cannot be read (ADR 0109).
+pub(crate) fn check_rows(
+    gdef: &[u8],
+    indices: &BTreeSet<u32>,
+    tag: Tag,
+) -> Result<(), SubsetError> {
+    let store = Gdef::new(gdef)
+        .ok()
+        .and_then(|table| table.variation_store().ok().flatten())
+        .ok_or(SubsetError::Malformed {
+            tag: Tag::new(b"GDEF"),
+        })?;
+    let missing = indices.iter().any(|&index| {
+        u16::try_from(index >> 16)
+            .ok()
+            .and_then(|outer| store.item_data(outer))
+            .is_none_or(|data| index & 0xffff >= u32::from(data.item_count))
+    });
+    if missing {
+        Err(SubsetError::Malformed { tag })
+    } else {
+        Ok(())
+    }
 }
 
 type RetainedVariations = (Vec<(u16, Vec<u32>)>, BTreeMap<u32, u32>);
@@ -198,7 +227,7 @@ fn caret_value(s: &mut Sub<'_, '_>, c: D<'_>, remap: &BTreeMap<u32, u32>) -> boo
                 if is_variation_device(dev) {
                     let old = (u32::from(dev.u16(0)) << 16) | u32::from(dev.u16(2));
                     let Some(&new) = remap.get(&old) else {
-                        s.unsupported("the GDEF variation index (ADR 0022 stage 10)");
+                        s.malformed();
                         return false;
                     };
                     s.s.u16(u16::try_from(new >> 16).unwrap_or(0));
@@ -320,8 +349,8 @@ pub(crate) fn subset(s: &mut Sub<'_, '_>, gdef: &[u8]) -> bool {
     if version >> 16 != 1 {
         return false;
     }
-    if version > 0x0001_0004 || (version == 0x0001_0004 && gdef.len() < 38) {
-        s.unsupported("GDEF 1.4 (ADR 0022 stage 3)");
+    if version >= 0x0001_0004 && gdef.len() < 38 {
+        s.malformed();
         return false;
     }
     let remap = &s.p.layout.gdef_var_map;
@@ -341,7 +370,7 @@ pub(crate) fn subset(s: &mut Sub<'_, '_>, gdef: &[u8]) -> bool {
                 .ok()
                 .and_then(|view| view.variation_store().ok().flatten())
             else {
-                s.unsupported("the GDEF item variation store (ADR 0022 stage 10)");
+                s.malformed();
                 return false;
             };
             let result = if s.p.var.n.avar2 {
@@ -356,8 +385,8 @@ pub(crate) fn subset(s: &mut Sub<'_, '_>, gdef: &[u8]) -> bool {
             };
             match result {
                 Ok(bytes) => store_bytes = Some(bytes),
-                Err(_) => {
-                    s.unsupported("the GDEF item variation store (ADR 0022 stage 10)");
+                Err(error) => {
+                    s.fail(error);
                     return false;
                 }
             }
@@ -372,7 +401,7 @@ pub(crate) fn subset(s: &mut Sub<'_, '_>, gdef: &[u8]) -> bool {
     if version >= 0x0001_0003 {
         s.s.u32(d.u32(14));
     }
-    let extended = version == 0x0001_0004 && [18, 22, 26, 30, 34].iter().any(|&at| d.u32(at) != 0);
+    let extended = version >= 0x0001_0004 && [18, 22, 26, 30, 34].iter().any(|&at| d.u32(at) != 0);
     if extended {
         s.s.set_u32(14, 0);
         s.s.zeros(20);

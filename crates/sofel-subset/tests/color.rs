@@ -263,7 +263,7 @@ fn colr_variation_store_is_stage_10() {
 }
 
 #[test]
-fn retained_variable_paint_or_clip_needs_the_colr_store() {
+fn adr0109_i1_colr_index_without_row_is_malformed() {
     let variable = Buf::new().u8(3).u16(0).u16(0x4000).u32(0).done();
     let clip = Buf::new()
         .u8(2)
@@ -292,8 +292,11 @@ fn retained_variable_paint_or_clip_needs_the_colr_store() {
     assert!(subset(&font, &chars("A")).is_ok());
     assert!(subset(&font, &chars("D")).is_ok());
     for selected in ["B", "C"] {
-        assert!(
-            matches!(subset(&font, &chars(selected)), Err(SubsetError::Unsupported { tag, .. }) if tag == Tag::new(b"COLR"))
+        assert_eq!(
+            subset(&font, &chars(selected)),
+            Err(SubsetError::Malformed {
+                tag: Tag::new(b"COLR")
+            })
         );
     }
 }

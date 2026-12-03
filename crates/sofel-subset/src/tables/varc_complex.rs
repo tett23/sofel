@@ -687,9 +687,17 @@ pub(super) fn subset(
 ) -> Result<bool, SubsetError> {
     let malformed = || SubsetError::Malformed { tag };
     let failed = || SubsetError::Failed { tag };
-    let unsupported = || SubsetError::Unsupported {
-        tag,
-        reason: "VARC auxiliary references",
+    // Without axis changes only broken data, or conditions nested deeper
+    // than HarfBuzz's sanitizer accepts, fail here (ADR 0109).
+    let unsupported = || {
+        if plan.var.user().is_empty() {
+            SubsetError::Malformed { tag }
+        } else {
+            SubsetError::Unsupported {
+                tag,
+                reason: "instancing VARC auxiliary references (ADR 0022 deferred: variable font instancing)",
+            }
+        }
     };
     let varc_view = Varc::new(src).map_err(|_| malformed())?;
     let mut old_gids = Vec::new();

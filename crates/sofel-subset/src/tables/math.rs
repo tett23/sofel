@@ -514,8 +514,5 @@ pub(crate) fn subset(
     c.serialize_subset_opt(6, 2, gi, |s| glyph_info_subset(s, gi));
     let v = variants(m.off16(8));
     c.serialize_subset_opt(8, 2, v, |s| variants_subset(s, v));
-    if let Some(reason) = c.unsupported {
-        return Err(SubsetError::Unsupported { tag, reason });
-    }
-    Ok(true)
+    c.finish(tag, true)
 }

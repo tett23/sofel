@@ -259,7 +259,8 @@ pub(super) fn write_set_condition(s: &mut Sub<'_, '_>, source: Option<Condition<
         Some(ResultNode::True) => Node::Value(1, u32::MAX),
         Some(ResultNode::False) => Node::Value(0, u32::MAX),
         None => {
-            s.unsupported("malformed or deeply nested feature variation condition");
+            // Broken, or nested deeper than HarfBuzz's sanitizer accepts.
+            s.malformed();
             return false;
         }
     };
