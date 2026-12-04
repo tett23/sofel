@@ -323,7 +323,7 @@ struct PinnedTuple<'a> {
     peak: Vec<u8>,
     intermediate: Option<Vec<u8>>,
     points: Cow<'a, [u8]>,
-    deltas: Cow<'a, [u8]>,
+    deltas: Vec<u8>,
 }
 
 // Match the run boundaries chosen by HarfBuzz TupleValues::compile_unsafe.
@@ -370,7 +370,6 @@ fn instance_records(
     records: &[(u32, Cow<'_, [u8]>)],
     serializer: &mut Serializer,
 ) -> Result<bool, SubsetError> {
-    use sofel_font::read::gvar::PackedPoints;
     let bad = SubsetError::Malformed { tag };
     let kept = &plan.var.n.retained_axis_indices;
     let axes = usize::from(table.axis_count());
@@ -385,13 +384,6 @@ fn instance_records(
             continue;
         }
         let glyph = table.glyph_data(old).ok_or(bad)?;
-        let mut points = &[0u8][..];
-        if glyph.has_shared_points() {
-            let offset = tuple_data_offset(raw, tag).ok_or(bad)?;
-            let bytes = raw.get(offset..).ok_or(bad)?;
-            let (_, length) = PackedPoints::parse(bytes).ok_or(bad)?;
-            points = bytes.get(..length).ok_or(bad)?;
-        }
         let mut tuples = Vec::new();
         let mut regions = BTreeMap::new();
         let mut groups: Vec<(_, _, Vec<_>)> = Vec::new();
@@ -404,7 +396,9 @@ fn instance_records(
             let mut source = Vec::with_capacity(axes);
             for i in 0..axes {
                 let peak = peak.axis(i).ok_or(bad)?;
-                let (lower, upper) = if let Some((start, end)) = tuple.intermediate() {
+                let (lower, upper) = if peak == 0 {
+                    (0, 0)
+                } else if let Some((start, end)) = tuple.intermediate() {
                     (start.axis(i).ok_or(bad)?, end.axis(i).ok_or(bad)?)
                 } else {
                     (peak.min(0), peak.max(0))
@@ -454,22 +448,11 @@ fn instance_records(
             }
         }
         for (projected, intermediate, contributors) in groups {
-            let (tuple, scales) = contributors.first().ok_or(bad)?;
             let count = frequencies.entry(projected.clone()).or_default();
             *count = count.saturating_add(1);
-            let (points, deltas) = if tuple.private_points() {
-                let (_, used) = PackedPoints::parse(tuple.data()).ok_or(bad)?;
-                tuple.data().split_at_checked(used).ok_or(bad)?
-            } else {
-                (points, tuple.data())
-            };
-            let (points, deltas) = if !plan.flags.has(Flags::OPTIMIZE_IUP_DELTAS)
-                && contributors.len() == 1
-                && scales.is_empty()
-                && PackedPoints::parse(points).ok_or(bad)?.0.is_all()
-            {
-                (Cow::Borrowed(points), Cow::Borrowed(deltas))
-            } else {
+            // Instancing recompiles the delta runs even when the tuple's
+            // support and deltas are unchanged.
+            let (points, deltas) = {
                 let outline = outlines.glyph(old, false);
                 let simple = (outline.kind == super::glyf::Kind::Simple)
                     .then(|| {
@@ -613,7 +596,7 @@ fn instance_records(
                         encoded = sparse;
                     }
                 }
-                (packed, Cow::Owned(encoded))
+                (packed, encoded)
             };
             if points.is_empty() {
                 continue;
