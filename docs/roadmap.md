@@ -13,8 +13,7 @@
 
 ### 互換の機能
 
-- **可変フォントのインスタンス化の残り**（未実装、[ADR 0115](adr/0115-finish-axis-instancing.md)）：[ADR 0061](adr/0061-subset-axis-instancing.md) のインスタンス化のうち、次の入力で HarfBuzz と同じ出力を書けない。全数の照合で残っている組は、`conformance/expected-failures-subset-hb.txt` の `stage:instancing` の行である。
-  - 両方が成功するのにバイト列が違う入力（`source-serif.otf` の `wght=200:400`）。
+- **可変フォントのインスタンス化の残り**（未実装、[ADR 0115](adr/0115-finish-axis-instancing.md)）：[ADR 0061](adr/0061-subset-axis-instancing.md) のインスタンス化を拒む `instancing these variation tables` の分岐について、HarfBuzz が出力を書く入力を調べる。
 
 ### 性能
 

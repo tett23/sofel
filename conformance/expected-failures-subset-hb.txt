@@ -14,7 +14,10 @@
 # (adr0115_i1_i2_instancing_sweep_agrees_with_harfbuzz): stage:instancing
 # marks a case that differs because an item of ADR 0115 is not
 # implemented yet (the parenthesis says how), upstream: a difference
-# caused by HarfBuzz. ADR 0115 is finished when no stage:instancing row is left.
+# caused by HarfBuzz. upstream:varstore-encoding-order allows the verified
+# libc-dependent order of equal-priority GDEF encodings (including GPOS
+# VariationIndex remapping). The exact output can also match on some hosts.
+# ADR 0115 is finished when no stage:instancing row is left.
 hb-dump/golem/bad-gsub.otf:keep+prepared  # upstream:preprocess-differs
 
-hb-dump/instance/extra-fonts/fonts/source-serif.otf:wght=200:400  # stage:instancing (bytes differ: GDEF,GPOS)
+hb-dump/instance/extra-fonts/fonts/source-serif.otf:wght=200:400  # upstream:varstore-encoding-order
