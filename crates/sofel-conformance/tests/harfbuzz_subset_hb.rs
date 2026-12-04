@@ -591,6 +591,32 @@ fn adr0117_a1_empty_default_lookup_variations_preserve_shaping() {
 }
 
 #[test]
+fn adr0115_i1_pin_all_axes_with_glyf_passthrough() {
+    let exe = paths::hb_dump();
+    let path = paths::testdata().join("harfbuzz/test/subset/data/fonts/Roboto-Variable.ttf");
+    let bytes = std::fs::read(&path).unwrap();
+    let font = sofel_font::Font::new(&bytes, 0).unwrap();
+    let out = std::env::temp_dir().join(format!("sofel-copy-glyf-{}.ttf", std::process::id()));
+    let mut args = vec![
+        format!("--font-file={}", path.display()),
+        "--gids=*".to_string(),
+        "--instance=wght=900,wdth=100".to_string(),
+    ];
+    let opts = sofel_cli::subset::parse(&args).unwrap();
+    let input = sofel_cli::subset::resolve(&opts, &font).unwrap().map_set(
+        sofel_subset::SetKind::NoSubsetTables,
+        |tables| {
+            tables.add(Tag::new(b"glyf").to_u32());
+        },
+    );
+    args.push("--no-subset-tables+=glyf".to_string());
+    let theirs = harfbuzz(&exe, &args, &out).unwrap();
+    std::fs::remove_file(out).unwrap();
+    let ours = sofel_cli::subset::subset_once(&font, &input, None).unwrap();
+    assert_eq!(ours, theirs);
+}
+
+#[test]
 fn adr0115_i1_pin_all_axes_when_dropping_glyf() {
     let exe = paths::hb_dump();
     let out = std::env::temp_dir().join(format!("sofel-drop-glyf-{}.ttf", std::process::id()));
