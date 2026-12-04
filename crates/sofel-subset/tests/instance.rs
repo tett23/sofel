@@ -404,6 +404,33 @@ fn adr0061_i1_subset_instance_default_pin_keeps_avar_and_filters_stat() {
 }
 
 #[test]
+fn adr0115_i1_avar1_shifted_default_agrees_with_harfbuzz() {
+    let shifted = [(-1.0, -1.0), (0.0, 0.25), (1.0, 1.0)];
+    let identity = [(-1.0, -1.0), (0.0, 0.0), (1.0, 1.0)];
+    let data = font_with(vec![
+        (b"fvar", fvar(&AXES)),
+        (b"avar", avar(1, &[&shifted, &identity])),
+    ]);
+    fixture_input::export("adr0115-avar1-shifted-default-hb.ttf", &data).unwrap();
+    fixture_input::export("adr0115-avar1-shifted-default-pinned-hb.ttf", &data).unwrap();
+    let font = Font::new(&data, 0).unwrap();
+    let input = unicodes()
+        .with_axis_range(Tag::new(b"wght"), Some(100.0), Some(700.0), None, &font)
+        .unwrap();
+    // HarfBuzz 15.1.0, --unicodes=41 --instance=wght=100:700.
+    assert_eq!(
+        subset(&font, &input).unwrap(),
+        include_bytes!("data/adr0115-avar1-shifted-default-hb.ttf")
+    );
+    let pinned = unicodes().with_all_axes_pinned_to_default(&font).unwrap();
+    // HarfBuzz 15.1.0, --unicodes=41 --instance=*=drop.
+    assert_eq!(
+        subset(&font, &pinned).unwrap(),
+        include_bytes!("data/adr0115-avar1-shifted-default-pinned-hb.ttf")
+    );
+}
+
+#[test]
 fn adr0061_i1_subset_instance_nondefault_pin_with_identity_avar() {
     let identity = [(-1.0, -1.0), (0.0, 0.0), (1.0, 1.0)];
     let data = font_with(vec![
@@ -574,16 +601,14 @@ fn adr0061_i2_unknown_axis_preserves_previous_axis_range_and_output() {
 }
 
 #[test]
-fn full_pin_accepts_identity_avar_versions_and_rejects_a_moved_v1_default() {
-    let moved = avar(1, &[&[(-1.0, -1.0), (0.0, 0.25), (1.0, 1.0)], &[]]);
+fn full_pin_accepts_identity_avar_versions() {
     let identity = avar(1, &[&[(-1.0, -1.0), (0.0, 0.0), (1.0, 1.0)], &[]]);
     let v2 = avar(2, &[&[], &[]]);
-    for (avar, ok) in [(identity, true), (moved, false), (v2, true)] {
+    for avar in [identity, v2] {
         let data = font_with(vec![(b"fvar", fvar(&AXES)), (b"avar", avar)]);
         let font = Font::new(&data, 0).unwrap();
         let i = unicodes().with_all_axes_pinned_to_default(&font).unwrap();
-        let r = Plan::new(&font, &i);
-        assert_eq!(r.is_ok(), ok, "{r:?}");
+        Plan::new(&font, &i).unwrap();
     }
 }
 
