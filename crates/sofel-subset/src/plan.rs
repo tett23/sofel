@@ -709,6 +709,7 @@ impl Plan {
                 layout::plan::LayoutLocation {
                     coords: &p.var.n.normalized_coords,
                     fixed,
+                    all_axes_pinned: pinned,
                     applied,
                     retained_conditions: if fixed {
                         None

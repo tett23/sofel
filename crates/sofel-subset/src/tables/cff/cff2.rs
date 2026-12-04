@@ -615,6 +615,12 @@ fn create(plan: &Plan, acc: &Acc<'_>, font: &Font<'_>, tag: Tag) -> Result<Cff2P
         if !cs2::interpret(&mut env, &mut u) {
             return Err(fail);
         }
+        if partial && env.has_nested_delta {
+            return Err(SubsetError::Unsupported {
+                tag,
+                reason: "CFF2 partially instanced blend has a variable delta",
+            });
+        }
         used_fds.insert(fd);
         used.extend(u.blend_major);
         called |= env.called_subr();

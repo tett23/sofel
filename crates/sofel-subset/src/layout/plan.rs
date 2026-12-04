@@ -582,6 +582,7 @@ fn substitutes_of(t: Gsubgpos<'_>, features: &BitSet, record: Option<u32>) -> BT
 pub(crate) struct LayoutLocation<'a> {
     pub coords: &'a [i32],
     pub fixed: bool,
+    pub all_axes_pinned: bool,
     /// The FeatureVariations record whose substitutes apply, when an
     /// axis is set ([`VariationRecords::applied`]).
     pub applied: Option<u32>,
@@ -709,10 +710,18 @@ pub(crate) fn closure_glyphs_lookups_features(
         }
     }
     // Pinning drops FeatureVariations: its lookups are not collected.
+    let variations = t.feature_variations_view();
+    let mut variable = BitSet::new();
+    let source_substitutions = substitutions(variations);
+    if !location.all_axes_pinned {
+        for &(fi, _) in source_substitutions.iter().flatten() {
+            variable.add(fi);
+        }
+    }
     let subs = if location.fixed {
         Vec::new()
     } else {
-        substitutions(t.feature_variations_view())
+        source_substitutions
             .into_iter()
             .enumerate()
             .filter_map(|(i, subs)| {
@@ -776,6 +785,30 @@ pub(crate) fn closure_glyphs_lookups_features(
             }
         }
     }
+    if let Some(fv) = variations {
+        for i in 0..fv.lookup_record_count() {
+            let Some(record) = fv.lookup_record(i) else {
+                continue;
+            };
+            let feature = u32::from(record.feature_index());
+            variable.add(feature);
+            let Ok(Some(table)) = record.feature_lookups() else {
+                continue;
+            };
+            let intersects = (0..table.len())
+                .filter_map(|i| table.record(i)?.lookup_indices().ok().flatten())
+                .any(|indices| {
+                    (0..indices.len()).any(|i| {
+                        indices
+                            .get(i)
+                            .is_some_and(|index| lookups.contains_key(&u32::from(index)))
+                    })
+                });
+            if intersects {
+                alternate.add(feature);
+            }
+        }
+    }
     for i in feature_indices.iter().collect::<Vec<_>>() {
         let tag = t.feature_tag(i as usize);
         if tag == u32::from_be_bytes(*b"pref") {
@@ -793,8 +826,6 @@ pub(crate) fn closure_glyphs_lookups_features(
     // _GSUBGPOS_find_duplicate_features
     let mut duplicates: BTreeMap<u32, u32> = BTreeMap::new();
     if !feature_indices.is_empty() {
-        let mut variable = BitSet::new();
-        subs.iter().flatten().for_each(|&(fi, _)| variable.add(fi));
         let mut unique: BTreeMap<u32, BitSet> = BTreeMap::new();
         for i in feature_indices.iter() {
             let tag = t.feature_tag(i as usize);
