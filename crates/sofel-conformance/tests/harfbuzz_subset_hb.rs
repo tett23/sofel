@@ -376,7 +376,10 @@ fn omit_empty_default_lookup_variations(bytes: &[u8]) -> Option<Vec<u8>> {
         return None;
     }
     let features = layout.feature_list().ok()??;
-    let mut end = 12 + usize::try_from(count).ok()? * 6;
+    let mut end = usize::try_from(count)
+        .ok()?
+        .checked_mul(6)?
+        .checked_add(12)?;
     let mut offsets = std::collections::BTreeSet::new();
     for i in 0..count {
         let record = variations.lookup_record(i)?;
@@ -394,24 +397,30 @@ fn omit_empty_default_lookup_variations(bytes: &[u8]) -> Option<Vec<u8>> {
         if offset != end {
             return None;
         }
-        end += 10;
+        end = end.checked_add(10)?;
     }
+    let removed = u32::try_from(end).ok()?;
     let end = start.checked_add(end)?;
     let mut out = bytes.get(..start)?.to_vec();
     out.extend_from_slice(bytes.get(end..)?);
-    let removed = u32::try_from(end - start).ok()?;
     let remap_offset = |offset: u32| {
         let old = usize::try_from(offset).ok()?;
         if (start..end).contains(&old) {
             return None;
         }
         let shift = if old >= end { removed } else { 0 };
-        offset.checked_sub(shift + u32::from(offset != 0 && header_len == 14) * 4)
+        let header_shift = if offset != 0 && header_len == 14 {
+            4
+        } else {
+            0
+        };
+        offset.checked_sub(shift)?.checked_sub(header_shift)
     };
     for at in [4, 6, 8] {
         let old = u32::from(sofel_read::be::u16_at(bytes, at)?);
         let offset = u16::try_from(remap_offset(old)?).ok()?;
-        out[at..at + 2].copy_from_slice(&offset.to_be_bytes());
+        out.get_mut(at..at.checked_add(2)?)?
+            .copy_from_slice(&offset.to_be_bytes());
     }
     if header_len == 14 {
         out[2..4].fill(0);
@@ -420,7 +429,8 @@ fn omit_empty_default_lookup_variations(bytes: &[u8]) -> Option<Vec<u8>> {
         out[10..14].fill(0);
         for at in [14, 18, 22] {
             let offset = remap_offset(sofel_read::be::u32_at(bytes, at)?)?;
-            out[at..at + 4].copy_from_slice(&offset.to_be_bytes());
+            out.get_mut(at..at.checked_add(4)?)?
+                .copy_from_slice(&offset.to_be_bytes());
         }
     }
     Some(out)
@@ -477,7 +487,12 @@ fn adr0117_i2_lookup_variation_exception_excludes_other_records() {
 
         let mut bytes = 0x0001_0001u32.to_be_bytes().to_vec();
         bytes.extend(0u16.to_be_bytes());
-        bytes.extend((14 + variations.len() as u16).to_be_bytes());
+        bytes.extend(
+            (14_u16
+                .checked_add(u16::try_from(variations.len()).unwrap())
+                .unwrap())
+            .to_be_bytes(),
+        );
         bytes.extend(0u16.to_be_bytes());
         bytes.extend(14u32.to_be_bytes());
         bytes.extend(variations);
