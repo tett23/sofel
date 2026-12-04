@@ -1,6 +1,6 @@
 # ADR 0117: 部分インスタンス化で既定の lookup だけを選ぶ空のレコードを省く
 
-Status: accepted-pending
+Status: accepted
 
 ## 文脈
 

@@ -13,11 +13,8 @@
 
 ### 互換の機能
 
-- **可変フォントのインスタンス化の残り**（未実装、[ADR 0115](adr/0115-finish-axis-instancing.md)、[ADR 0117](adr/0117-omit-redundant-lookup-variation-records.md)）：[ADR 0061](adr/0061-subset-axis-instancing.md) のインスタンス化のうち、次の入力で HarfBuzz と同じ出力を書けない。全数の照合で残っている組は、`conformance/expected-failures-subset-hb.txt` の `stage:instancing` の行である。
-  - 既定の lookup だけを選ぶ空のレコードについては、[ADR 0117](adr/0117-omit-redundant-lookup-variation-records.md) が定めたバイト一致の例外を適合テストに反映する。
-  - avar 版2の軸を、自己完結しない形で固定する入力。
-  - 書きなおしを実装していない変化量の表を残す入力。
-  - 両方が成功するのにバイト列が違う入力（`Roboto-Variable.ttf` の `wght=100:400` や、`feature-variation-precision-GSUB-lookup.ttf` の `TEST=-1:0` など）。
+- **可変フォントのインスタンス化の残り**（未実装、[ADR 0115](adr/0115-finish-axis-instancing.md)）：[ADR 0061](adr/0061-subset-axis-instancing.md) のインスタンス化のうち、次の入力で HarfBuzz と同じ出力を書けない。全数の照合で残っている組は、`conformance/expected-failures-subset-hb.txt` の `stage:instancing` の行である。
+  - 両方が成功するのにバイト列が違う入力（`source-serif.otf` の `wght=200:400` や、`AdobeVFPrototype-Subset.otf` の `wght=1000` など）。
   - HarfBuzz が成功するのに、sofel が `limit reached in GDEF` で失敗する入力（`feature-variation-precision-GSUB-lookup-large.ttf` の `TEST=1` など）。
   - 両方が失敗するのに、sofel が `Unsupported` でも `Malformed` でもない誤りを返す入力（`amstelvar.ttf` の全軸を最大に固定する指定）。
   - HarfBuzz が失敗するのに、sofel が出力を書く入力（`cff2-nested-delta.otf`）。
