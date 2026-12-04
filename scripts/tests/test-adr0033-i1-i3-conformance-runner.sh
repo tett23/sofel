@@ -16,8 +16,8 @@ case " $* " in
     [ "${BUILD_EMPTY:-0}" = 0 ] || exit 0
     if [ "${BUILD_BAD_JSON:-0}" = 1 ]; then echo '{bad json'; exit 0; fi
     for n in ${TEST_NAMES:-one two three}; do
-      jq -nc --arg exe "$TEST_STATE/artifacts with spaces/$n" \
-        '{reason:"compiler-artifact",profile:{test:true},executable:$exe}'
+      jq -nc --arg name "$n" --arg exe "$TEST_STATE/artifacts with spaces/$n" \
+        '{reason:"compiler-artifact",profile:{test:true},target:{name:$name},executable:$exe}'
     done
     printf '%s\n' '{"reason":"compiler-artifact","profile":{"test":false},"executable":"/not/a/test"}'
     ;;
@@ -39,7 +39,7 @@ basename "$0" >>"$TEST_STATE/done"
 [ "${TEST_FAIL:-}" != "$(basename "$0")" ] || exit 1
 EOF
 chmod +x "$tmp/bin/cargo" "$tmp/test"
-for n in one two three; do cp "$tmp/test" "$tmp/artifacts with spaces/$n"; done
+for n in one two three autohint cff_hint cff_hint_extra ft_charmap_lookup; do cp "$tmp/test" "$tmp/artifacts with spaces/$n"; done
 export PATH="$tmp/bin:$PATH"
 reset_state() {
   : >"$tmp/events"
@@ -82,4 +82,40 @@ reset_state
 if TEST_FAIL=two sh "$root/scripts/test-conformance.sh" 2; then fail 'ADR 0033 I2: test failure lost'; fi
 reset_state
 if DOC_FAIL=1 sh "$root/scripts/test-conformance.sh" 2; then fail 'ADR 0033 I2: doc failure lost'; fi
+# ADR 0121 I1, I2, I3: the two orders run the same artifacts, including
+# paths with spaces. A serial worker exposes the queue order.
+for names in 'two one three' 'two cff_hint_extra cff_hint one' 'three ft_charmap_lookup two cff_hint autohint one'; do
+  reset_state
+  TEST_NAMES="$names" sh "$root/scripts/test-conformance.sh" 1 cargo || fail 'ADR 0121 I2: Cargo order failed'
+  printf '%s\n' $names doc >"$tmp/expected"
+  cmp "$tmp/expected" "$tmp/done" || fail 'ADR 0121 I2: Cargo order changed'
+  reset_state
+  TEST_NAMES="$names" sh "$root/scripts/test-conformance.sh" 1 || fail 'ADR 0121 I2: default order failed'
+  cmp "$tmp/expected" "$tmp/done" || fail 'ADR 0121 I2: default order differs from Cargo order'
+
+  case "$names" in
+    'two one three') ordered='two one three' ;;
+    'two cff_hint_extra cff_hint one') ordered='cff_hint two cff_hint_extra one' ;;
+    *) ordered='autohint cff_hint ft_charmap_lookup three two one' ;;
+  esac
+  reset_state
+  TEST_NAMES="$names" sh "$root/scripts/test-conformance.sh" 1 priority || fail 'ADR 0121 I1: priority order failed'
+  printf '%s\n' $ordered doc >"$tmp/expected"
+  cmp "$tmp/expected" "$tmp/done" || fail 'ADR 0121 I1, I2, I3: execution order or artifact set changed'
+done
+reset_state
+status=0
+sh "$root/scripts/test-conformance.sh" 1 invalid || status=$?
+[ "$status" = 2 ] && [ ! -s "$tmp/done" ] || fail 'ADR 0121 I4: invalid order accepted'
+reset_state
+if TEST_NAMES='one autohint' TEST_FAIL=autohint sh "$root/scripts/test-conformance.sh" 1 priority; then
+  fail 'ADR 0121 I4: prioritized test failure lost'
+fi
+if grep -qx doc "$tmp/done"; then fail 'ADR 0121 I3: ran doctests after failure'; fi
+reset_state
+if TEST_NAMES=missing sh "$root/scripts/test-conformance.sh" 1 priority; then
+  fail 'ADR 0121 I4: executable launch failure lost'
+fi
+if grep -qx doc "$tmp/done"; then fail 'ADR 0121 I3: ran doctests after launch failure'; fi
 echo 'ADR 0033 I1, I2, I3: conformance runner'
+echo 'ADR 0121 I1, I2, I3, I4: conformance queue orders'

@@ -1,6 +1,6 @@
 # ADR 0121: 長い適合テストを先に起動する
 
-Status: accepted-pending
+Status: accepted
 
 ## 文脈
 
