@@ -52,6 +52,32 @@ fn retains_no_v1_paints(colr: &Colr<'_>, glyphset: &RangeSet) -> bool {
         .all(|(g, _)| !glyphset.contains(u32::from(g)))
 }
 
+/// A partial instance can resolve the radial paint if all axes used by
+/// the source COLR variation regions are pinned.
+fn all_region_axes_pinned(colr: &Colr<'_>, plan: &Plan) -> bool {
+    let Ok(Some(store)) = colr.variation_store() else {
+        return false;
+    };
+    let Some(axes) = plan.var.n.axis_tags.get(..usize::from(store.axis_count())) else {
+        return false;
+    };
+    (0..store.region_count()).all(|i| {
+        let Some(region) = store.region(i) else {
+            return false;
+        };
+        axes.iter().enumerate().all(|(axis, tag)| {
+            region.axis(axis).is_some_and(|(_, peak, _)| {
+                peak == 0
+                    || plan
+                        .var
+                        .user()
+                        .get(tag)
+                        .is_some_and(|range| range.min == range.max)
+            })
+        })
+    })
+}
+
 const TAG: Tag = Tag::new(b"COLR");
 
 /// A variation index of a retained paint or clip that the store cannot
@@ -471,6 +497,7 @@ struct Sub<'a, 'p> {
     t: D<'a>,
     s: &'p mut Serializer,
     delta: Option<&'p dyn Fn(u32) -> f32>,
+    radial_geometry_is_static: bool,
     /// Paints nested in the one being written.
     depth: u32,
 }
@@ -775,10 +802,10 @@ impl Sub<'_, '_> {
             return false;
         };
         if format == 7
-            && self.p.var.all_axes_pinned()
+            && self.radial_geometry_is_static
             && let Some(result) = self.negative_radial(at)
         {
-            return result;
+            return result && self.var_index(at.saturating_add(size));
         }
         if let Some(result) = self.scale_transform(at, format, size) {
             return result;
@@ -1079,6 +1106,9 @@ pub(crate) fn subset(
         .ok()
         .flatten()
         .filter(|map| !map.is_empty());
+    let radial_geometry_is_static = pinned
+        && (plan.var.all_axes_pinned()
+            || (!plan.var.n.avar2 && all_region_axes_pinned(&colr, plan)));
     let delta = |index| {
         let mapped = index_map.map_or(index, |map| map.map(index));
         let [a, b, c, d] = mapped.to_be_bytes();
@@ -1101,6 +1131,7 @@ pub(crate) fn subset(
         s,
         depth: 0,
         delta: pinned.then_some(&delta),
+        radial_geometry_is_static,
     };
     let off = |at: usize| {
         let o = t.u32(at);

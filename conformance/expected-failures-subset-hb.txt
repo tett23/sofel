@@ -30,8 +30,6 @@ hb-dump/instance/harfbuzz/test/api/fonts/Zycon.ttf:T1=0,T2=0:1  # stage:instanci
 hb-dump/instance/harfbuzz/test/api/fonts/cff2-nested-delta.otf:wght=1  # stage:instancing (HarfBuzz fails, sofel writes a font)
 hb-dump/instance/harfbuzz/test/api/fonts/cff2-nested-delta.otf:wght=0:0  # stage:instancing (HarfBuzz fails, sofel writes a font)
 hb-dump/instance/harfbuzz/test/api/fonts/cff2-nested-delta.otf:wght=0,wdth=0:1  # stage:instancing (HarfBuzz fails, sofel writes a font)
-hb-dump/instance/harfbuzz/test/api/fonts/colr-negative-radii-precision.ttf:wght=1  # stage:instancing (bytes differ: COLR)
-hb-dump/instance/harfbuzz/test/api/fonts/colr-negative-radii.ttf:wght=1  # stage:instancing (bytes differ: COLR)
 hb-dump/instance/harfbuzz/test/api/fonts/feature-variation-precision-GPOS-legacy-large.ttf:TEST=1  # stage:instancing (sofel: limit reached in GDEF)
 hb-dump/instance/harfbuzz/test/api/fonts/feature-variation-precision-GPOS-lookup-avar2.ttf:TEST=-1,DUMY=0:1  # stage:instancing (bytes differ: GPOS)
 hb-dump/instance/harfbuzz/test/api/fonts/feature-variation-precision-GPOS-lookup-large.ttf:TEST=1  # stage:instancing (sofel: limit reached in GDEF)
