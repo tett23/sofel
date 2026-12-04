@@ -1,6 +1,6 @@
 # ADR 0119: CFF サブセット化で charset の範囲を順に読む
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 

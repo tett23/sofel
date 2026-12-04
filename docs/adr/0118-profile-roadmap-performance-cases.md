@@ -1,6 +1,6 @@
 # ADR 0118: 性能差を切り分け、まれな入力の互換性を見直す
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
