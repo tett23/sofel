@@ -10,6 +10,7 @@
 //! THIRD_PARTY_NOTICES.md.
 
 use alloc::vec::Vec;
+use core::cell::Cell;
 
 use sofel_font::read::GlyphId;
 use sofel_font::read::layout::{
@@ -41,17 +42,27 @@ pub(crate) enum MatchFn<'a> {
     Glyph(GlyphArray<'a>),
     /// `match_class` against class values.
     Class(GlyphArray<'a>, ClassDef<'a>),
+    ChainedClass(GlyphArray<'a>, ClassDef<'a>),
     /// `match_coverage` against the coverages from an index on.
     Coverage(CoverageArray<'a>, usize),
 }
 
-impl MatchFn<'_> {
+impl<'a> MatchFn<'a> {
+    fn for_chain(self) -> Self {
+        match self {
+            Self::Class(values, class) => Self::ChainedClass(values, class),
+            _ => self,
+        }
+    }
+
     /// Whether `info` matches the value at `pos`.
     pub(super) fn matches(&self, info: &Info, pos: usize) -> bool {
         match self {
             MatchFn::Always => true,
             MatchFn::Glyph(a) => a.get(pos) == Some(info.codepoint),
-            MatchFn::Class(a, c) => a.get(pos) == Some(c.get(GlyphId(info.codepoint))),
+            MatchFn::Class(a, c) | MatchFn::ChainedClass(a, c) => {
+                a.get(pos) == Some(c.get(GlyphId(info.codepoint)))
+            }
             MatchFn::Coverage(a, start) => {
                 matches!(a.get(start.wrapping_add(pos)), Ok(Some(c)) if c.get(GlyphId(info.codepoint)).is_some())
             }
@@ -128,12 +139,58 @@ pub(crate) enum Which {
     Context,
 }
 
+const CLASS_CACHE_SLOTS: usize = 128;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct ClassCacheKey {
+    address: usize,
+    len: usize,
+    glyph: u32,
+}
+
+#[derive(Debug)]
+pub(crate) struct ClassCache([Cell<Option<(ClassCacheKey, u32)>>; CLASS_CACHE_SLOTS]);
+
+impl ClassCache {
+    pub(crate) fn new() -> Self {
+        Self([const { Cell::new(None) }; CLASS_CACHE_SLOTS])
+    }
+
+    #[inline]
+    fn get(&self, class: ClassDef<'_>, glyph: GlyphId) -> u32 {
+        if !matches!(class.format(), 2 | 4) {
+            return class.get(glyph);
+        }
+        let data = class.data();
+        let key = ClassCacheKey {
+            address: data.as_ptr().addr(),
+            len: data.len(),
+            glyph: glyph.0,
+        };
+        let index = ((key.address >> 2)
+            ^ usize::try_from(key.glyph).unwrap_or(0).wrapping_mul(0x9e37))
+            & CLASS_CACHE_SLOTS.wrapping_sub(1);
+        let Some(slot) = self.0.get(index) else {
+            return class.get(glyph);
+        };
+        if let Some((previous, value)) = slot.get()
+            && previous == key
+        {
+            return value;
+        }
+        let value = class.get(glyph);
+        slot.set(Some((key, value)));
+        value
+    }
+}
+
 /// The apply context (`hb_ot_apply_context_t`).
 pub(crate) struct ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
     pub(crate) table: usize,
     pub(crate) plan: &'p ShapePlan<'a>,
     pub(crate) font: &'f ShapeFont<'f, 'g, 'l, 's>,
     pub(crate) buffer: &'b mut Buffer,
+    class_cache: Option<&'b ClassCache>,
     pub(crate) direction: Direction,
     pub(crate) lookup_mask: Mask,
     pub(crate) lookup_index: usize,
@@ -157,6 +214,7 @@ impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
         plan: &'p ShapePlan<'a>,
         font: &'f ShapeFont<'f, 'g, 'l, 's>,
         buffer: &'b mut Buffer,
+        class_cache: Option<&'b ClassCache>,
     ) -> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
         let direction = buffer.direction;
         let mut c = ApplyContext {
@@ -164,6 +222,7 @@ impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
             plan,
             font,
             buffer,
+            class_cache,
             direction,
             lookup_mask: 1,
             lookup_index: usize::MAX,
@@ -299,13 +358,25 @@ impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
         {
             Some(false)
         } else {
-            it.matcher.map(|f| f.matches(info, it.data_pos))
+            it.matcher.map(|f| match f {
+                MatchFn::ChainedClass(values, class) => {
+                    values.get(it.data_pos)
+                        == Some(self.chain_class(class, GlyphId(info.codepoint)))
+                }
+                _ => f.matches(info, it.data_pos),
+            })
         };
         match (m, skip) {
             (Some(true), _) | (None, Skip::No) => Match::Match,
             (_, Skip::No) => Match::NotMatch,
             _ => Match::Skip,
         }
+    }
+
+    #[inline]
+    fn chain_class(&self, class: ClassDef<'_>, glyph: GlyphId) -> u32 {
+        self.class_cache
+            .map_or_else(|| class.get(glyph), |cache| cache.get(class, glyph))
     }
 
     /// The match of iterator `which` at `info` (`skippy_iter.match`).
@@ -859,10 +930,21 @@ impl<'a> RuleMatch<'a> {
             RuleMatch::Classes { input, .. } => input.get(GlyphId(info.codepoint)) == v,
         }
     }
-    fn lookahead_value(&self, info: &Info, v: u32) -> bool {
-        match self {
+    fn chain_value(
+        &self,
+        c: &ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+        info: &Info,
+        v: u32,
+        is_input: bool,
+    ) -> bool {
+        match *self {
             RuleMatch::Glyphs => info.codepoint == v,
-            RuleMatch::Classes { lookahead, .. } => lookahead.get(GlyphId(info.codepoint)) == v,
+            RuleMatch::Classes {
+                input, lookahead, ..
+            } => {
+                let class = if is_input { input } else { lookahead };
+                c.chain_class(class, GlyphId(info.codepoint)) == v
+            }
         }
     }
 }
@@ -1137,9 +1219,9 @@ fn chain_rule_apply<'a>(
 ) -> bool {
     chain_context_apply_lookup(
         c,
-        (r.backtrack.len(), m.backtrack(r.backtrack)),
-        (r.input.len().wrapping_add(1), m.input(r.input)),
-        (r.lookahead.len(), m.lookahead(r.lookahead)),
+        (r.backtrack.len(), m.backtrack(r.backtrack).for_chain()),
+        (r.input.len().wrapping_add(1), m.input(r.input).for_chain()),
+        (r.lookahead.len(), m.lookahead(r.lookahead).for_chain()),
         r.lookups,
     )
 }
@@ -1192,23 +1274,27 @@ fn chain_rule_set_apply<'a>(
         let Some(r) = rules.get(i) else { break };
         let len_p1 = r.input.len().wrapping_add(1);
         let first_ok = if len_p1 > 1 {
-            r.input.get(0).is_some_and(|v| m.input_value(&first, v))
+            r.input
+                .get(0)
+                .is_some_and(|v| m.chain_value(c, &first, v, true))
         } else {
             r.lookahead.is_empty()
                 || r.lookahead
                     .get(0)
-                    .is_some_and(|v| m.lookahead_value(&first, v))
+                    .is_some_and(|v| m.chain_value(c, &first, v, false))
         };
         if first_ok {
             let second_ok = match &second {
                 None => true,
                 Some(s) => {
                     if len_p1 > 2 {
-                        r.input.get(1).is_some_and(|v| m.input_value(s, v))
+                        r.input.get(1).is_some_and(|v| m.chain_value(c, s, v, true))
                     } else {
                         let k = 2usize.wrapping_sub(len_p1);
                         r.lookahead.len() <= k
-                            || r.lookahead.get(k).is_some_and(|v| m.lookahead_value(s, v))
+                            || r.lookahead
+                                .get(k)
+                                .is_some_and(|v| m.chain_value(c, s, v, false))
                     }
                 }
             };
@@ -1277,7 +1363,7 @@ pub(crate) fn apply_chain_context<'a>(
             if coverage.get(glyph).is_none() {
                 return false;
             }
-            let class = input_class_def.get(glyph);
+            let class = c.chain_class(*input_class_def, glyph);
             let m = RuleMatch::Classes {
                 backtrack: *backtrack_class_def,
                 input: *input_class_def,
@@ -1470,6 +1556,7 @@ pub(crate) fn apply_map(
     plan: &ShapePlan<'_>,
     font: &ShapeFont<'_, '_, '_, '_>,
     buffer: &mut Buffer,
+    class_cache: &ClassCache,
 ) {
     let (Some(stages), Some(lookups)) = (plan.map.stages.get(table), plan.map.lookups.get(table))
     else {
@@ -1478,7 +1565,7 @@ pub(crate) fn apply_map(
     let mut i = 0usize;
     for stage in stages {
         {
-            let mut c = ApplyContext::new(table, plan, font, buffer);
+            let mut c = ApplyContext::new(table, plan, font, buffer, Some(class_cache));
             while i < stage.last_lookup {
                 let Some(lookup) = lookups.get(i) else { break };
                 i = i.wrapping_add(1);
@@ -1506,5 +1593,41 @@ pub(crate) fn apply_map(
         {
             buffer.update_digest();
         }
+    }
+}
+
+#[cfg(test)]
+mod class_cache_tests {
+    use super::*;
+
+    #[test]
+    fn adr0120_i1_class_cache_matches_ranges_and_isolates_colliding_keys()
+    -> Result<(), &'static str> {
+        let first = [0, 2, 0, 1, 0, 4, 0, 7, 0, 3, 0];
+        let second = [0, 4, 0, 0, 1, 0, 0, 4, 0, 0, 7, 0, 6];
+        let short = ClassDef::new(&first[..10]).map_err(|_| "short format 2 fixture")?;
+        let full = ClassDef::new(&first).map_err(|_| "full format 2 fixture")?;
+        let wide = ClassDef::new(&second).map_err(|_| "format 4 fixture")?;
+        let cache = ClassCache::new();
+        for class in [short, full, wide] {
+            for glyph in (3..=8).map(GlyphId) {
+                assert_eq!(cache.get(class, glyph), class.get(glyph));
+                assert_eq!(cache.get(class, glyph), class.get(glyph));
+            }
+        }
+        assert_eq!(cache.get(full, GlyphId(4)), 3);
+        let (slot, key) = cache
+            .0
+            .iter()
+            .find_map(|slot| {
+                let (key, _) = slot.get()?;
+                (key.address == first.as_ptr().addr() && key.glyph == 4).then_some((slot, key))
+            })
+            .ok_or("the entry for glyph 4 is missing")?;
+        slot.set(Some((key, 42)));
+        assert_eq!(cache.get(full, GlyphId(4)), 42);
+        assert_eq!(cache.get(short, GlyphId(4)), 3);
+        assert_eq!(ClassCache::new().get(full, GlyphId(4)), 3);
+        Ok(())
     }
 }
