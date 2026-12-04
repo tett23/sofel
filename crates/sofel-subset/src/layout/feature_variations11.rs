@@ -343,7 +343,7 @@ pub(super) fn subset_lookup_records(s: &mut Sub<'_, '_>, fv: FeatureVariations<'
                 records = records.saturating_add(1);
             }
             s.s.set_u32(records_at, records);
-            records != 0
+            records != 0 || table.flags() & 1 == 0
         }) {
             s.s.revert(snapshot);
             continue;

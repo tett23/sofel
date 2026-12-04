@@ -343,7 +343,7 @@ fn compare_instance(
 ) -> Option<String> {
     use sofel_subset::SubsetError;
     match (ours, theirs) {
-        (Ok(o), Ok(t)) if o == t => None,
+        (Ok(o), Ok(t)) if o == t || redundant_lookup_variations_only(o, t) => None,
         (Ok(o), Ok(t)) => Some(subset::diff(t, o)),
         (
             Err(subset::Failure::Subset(
@@ -357,6 +357,222 @@ fn compare_instance(
         (Err(e), Ok(_)) => Some(format!("sofel failed: {e}")),
         (Ok(_), Err(e)) => Some(format!("sofel succeeded, HarfBuzz failed: {e}")),
     }
+}
+
+/// ADR 0117: remove the redundant block from HarfBuzz's layout table.
+/// Require the entire block to be accounted for by its header and records.
+fn omit_empty_default_lookup_variations(bytes: &[u8]) -> Option<Vec<u8>> {
+    use sofel_read::layout::LayoutTable;
+    let layout = LayoutTable::new(bytes).ok()?;
+    let header_len = match layout.version() {
+        0x0001_0001 => 14,
+        0x0001_0002 => 26,
+        _ => return None,
+    };
+    let start = usize::try_from(layout.feature_variations_offset()?).ok()?;
+    let variations = layout.feature_variations().ok()??;
+    let count = variations.lookup_record_count();
+    if start < header_len || !variations.is_empty() || count == 0 {
+        return None;
+    }
+    let features = layout.feature_list().ok()??;
+    let mut end = 12 + usize::try_from(count).ok()? * 6;
+    let mut offsets = std::collections::BTreeSet::new();
+    for i in 0..count {
+        let record = variations.lookup_record(i)?;
+        let lookups = record.feature_lookups().ok()??;
+        if usize::from(record.feature_index()) >= features.len()
+            || lookups.version() != 0x0001_0000
+            || lookups.flags() != 1
+            || !lookups.is_empty()
+        {
+            return None;
+        }
+        offsets.insert(variations.data().len().checked_sub(lookups.data().len())?);
+    }
+    for offset in offsets {
+        if offset != end {
+            return None;
+        }
+        end += 10;
+    }
+    let end = start.checked_add(end)?;
+    let mut out = bytes.get(..start)?.to_vec();
+    out.extend_from_slice(bytes.get(end..)?);
+    let removed = u32::try_from(end - start).ok()?;
+    let remap_offset = |offset: u32| {
+        let old = usize::try_from(offset).ok()?;
+        if (start..end).contains(&old) {
+            return None;
+        }
+        let shift = if old >= end { removed } else { 0 };
+        offset.checked_sub(shift + u32::from(offset != 0 && header_len == 14) * 4)
+    };
+    for at in [4, 6, 8] {
+        let old = u32::from(sofel_read::be::u16_at(bytes, at)?);
+        let offset = u16::try_from(remap_offset(old)?).ok()?;
+        out[at..at + 2].copy_from_slice(&offset.to_be_bytes());
+    }
+    if header_len == 14 {
+        out[2..4].fill(0);
+        out.drain(10..14);
+    } else {
+        out[10..14].fill(0);
+        for at in [14, 18, 22] {
+            let offset = remap_offset(sofel_read::be::u32_at(bytes, at)?)?;
+            out[at..at + 4].copy_from_slice(&offset.to_be_bytes());
+        }
+    }
+    Some(out)
+}
+
+fn redundant_lookup_variations_only(ours: &[u8], reference: &[u8]) -> bool {
+    let (Ok(actual), Ok(expected)) = (Sfnt::new(ours), Sfnt::new(reference)) else {
+        return false;
+    };
+    // The exception applies to partial instancing, which retains fvar.
+    if actual.table(Tag::new(b"fvar")).is_none() || actual.version() != expected.version() {
+        return false;
+    }
+    let mut changed = false;
+    let Some(tables) = expected
+        .records()
+        .map(|entry| {
+            let bytes = expected.table(entry.tag)?;
+            let actual = actual.table(entry.tag)?;
+            let appropriate = match &entry.tag.0 {
+                b"GSUB" | b"GPOS" if actual != bytes => {
+                    changed = true;
+                    omit_empty_default_lookup_variations(bytes).is_some_and(|t| t == actual)
+                }
+                b"head" => actual.get(..8) == bytes.get(..8) && actual.get(12..) == bytes.get(12..),
+                _ => actual == bytes,
+            };
+            appropriate.then_some((entry.tag, actual))
+        })
+        .collect::<Option<Vec<_>>>()
+    else {
+        return false;
+    };
+    let mut order: Vec<_> = actual.records().collect();
+    order.sort_by_key(|record| record.offset);
+    let order: Vec<_> = order.iter().map(|record| record.tag).collect();
+    changed && sofel_write::build_sfnt_ordered(&tables, &order).is_ok_and(|bytes| bytes == ours)
+}
+
+#[test]
+fn adr0117_i2_lookup_variation_exception_excludes_other_records() {
+    let layout = |legacy: u32, conditional: u32, flags: u16| {
+        let mut variations = 0x0001_0001u32.to_be_bytes().to_vec();
+        variations.extend(legacy.to_be_bytes());
+        // A legacy record has a null condition and substitution.
+        variations.resize(8 + legacy as usize * 8, 0);
+        variations.extend(1u32.to_be_bytes());
+        variations.extend(0u16.to_be_bytes());
+        variations.extend((18 + legacy * 8).to_be_bytes());
+        variations.extend(0x0001_0000u32.to_be_bytes());
+        variations.extend(flags.to_be_bytes());
+        variations.extend(conditional.to_be_bytes());
+        variations.resize(variations.len() + conditional as usize * 8, 0);
+
+        let mut bytes = 0x0001_0001u32.to_be_bytes().to_vec();
+        bytes.extend(0u16.to_be_bytes());
+        bytes.extend((14 + variations.len() as u16).to_be_bytes());
+        bytes.extend(0u16.to_be_bytes());
+        bytes.extend(14u32.to_be_bytes());
+        bytes.extend(variations);
+        bytes.extend([0, 1, b'l', b'i', b'g', b'a', 0, 8, 0, 0, 0, 0]);
+        bytes
+    };
+    assert!(omit_empty_default_lookup_variations(&layout(0, 0, 1)).is_some());
+    for bytes in [layout(0, 0, 0), layout(1, 0, 1), layout(0, 1, 1)] {
+        assert!(omit_empty_default_lookup_variations(&bytes).is_none());
+    }
+}
+
+#[test]
+fn adr0117_a1_empty_default_lookup_variations_preserve_shaping() {
+    let dir = std::env::temp_dir().join(format!("sofel-adr0117-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let reference = dir.join("reference.ttf");
+    let output = dir.join("ours.ttf");
+    let input = dir.join("input.txt");
+    let mut lines = String::new();
+    for first in 'A'..='F' {
+        lines.extend([first, '\n']);
+        for second in 'A'..='F' {
+            lines.extend([first, second, '\n']);
+        }
+    }
+    std::fs::write(&input, lines).unwrap();
+    let exe = paths::hb_dump();
+    let fonts = paths::testdata().join("harfbuzz/test/api/fonts");
+    for table in ["GSUB", "GPOS"] {
+        for (kind, spec) in [("lookup", "TEST=-1:0"), ("lookup-third", "TEST=1")] {
+            let font = fonts.join(format!("feature-variation-precision-{table}-{kind}.ttf"));
+            let args = [
+                format!("--font-file={}", font.display()),
+                "--gids=*".to_string(),
+                format!("--instance={spec}"),
+            ];
+            let theirs = harfbuzz(&exe, &args, &reference).unwrap();
+            let ours = subset::run_sofel_detailed(&args).unwrap();
+            assert_ne!(ours, theirs, "{table} {kind}");
+            assert!(
+                compare_instance(&Ok(ours.clone()), &Ok(theirs)).is_none(),
+                "{table} {kind}: the empty record should be the only difference"
+            );
+            std::fs::write(&output, ours).unwrap();
+            for features in ["", "liga=1,kern=1", "liga=0,kern=0"] {
+                let shape = |font: &Path| {
+                    let out = Command::new(&exe)
+                        .arg("--shape")
+                        .arg(font)
+                        .arg(&input)
+                        .args(["ltr", features])
+                        .output()
+                        .unwrap();
+                    assert!(out.status.success(), "{:?}", out.stderr);
+                    out.stdout
+                };
+                assert_eq!(
+                    shape(&output),
+                    shape(&reference),
+                    "{table} {kind} {features}"
+                );
+            }
+            let data = std::fs::read(&output).unwrap();
+            for axis in fonts::fvar_axes(&data).unwrap() {
+                for limit in [axis.min, axis.max] {
+                    let variations = format!("{}={limit}", axis.tag.trim_end());
+                    let shape = |font: &Path| {
+                        let out = Command::new(&exe)
+                            .arg("--corpus-shape")
+                            .arg(font)
+                            .args([
+                                "0",
+                                "41,42,43,44,45,46",
+                                "Latn",
+                                "-",
+                                "ltr",
+                                "liga=1,kern=1",
+                                &variations,
+                            ])
+                            .output()
+                            .unwrap();
+                        assert!(out.status.success(), "{:?}", out.stderr);
+                        out.stdout
+                    };
+                    assert_eq!(
+                        shape(&output),
+                        shape(&reference),
+                        "{table} {kind} {variations}"
+                    );
+                }
+            }
+        }
+    }
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
