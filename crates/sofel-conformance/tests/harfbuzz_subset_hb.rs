@@ -359,6 +359,27 @@ fn compare_instance(
     }
 }
 
+#[test]
+fn adr0115_i1_amstelvar_avar2_pins_agree_with_harfbuzz() {
+    let exe = paths::hb_dump();
+    let font = paths::testdata().join("extra-fonts/fonts/amstelvar.ttf");
+    let out = std::env::temp_dir().join(format!("sofel-amstelvar-{}.ttf", std::process::id()));
+    for spec in ["opsz=144", "opsz=8,wght=400:1000"] {
+        let args = [
+            format!("--font-file={}", font.display()),
+            "--gids=*".to_string(),
+            format!("--instance={spec}"),
+        ];
+        let theirs = harfbuzz(&exe, &args, &out);
+        let _ = std::fs::remove_file(&out);
+        assert!(theirs.is_ok(), "{spec}: {theirs:?}");
+        let ours = subset::run_sofel_detailed(&args);
+        if let Some(problem) = compare_instance(&ours, &theirs) {
+            panic!("{spec}: {problem}");
+        }
+    }
+}
+
 /// sofel ADR 0115 I1, I2 (全数の照合): every font with an `fvar` table
 /// under the test data, with each axis specification of
 /// [`instance_specs`] and all glyphs, gives HarfBuzz's bytes, or

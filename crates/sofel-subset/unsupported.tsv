@@ -1,5 +1,4 @@
 file	marker	category	basis
-src/plan.rs	pinning the axes of avar version 2	後回し	ADR 0115 stage:instancing: ADR 0061 の実装の残りで、ADR 0115 の「avar 版2」の項目で消す。avar 版2の、自己完結しない固定
 src/plan.rs	instancing these variation tables	後回し	ADR 0115 stage:instancing: ADR 0061 の実装の残りで、ADR 0115 の「avar 版2」と「そのほかの表」の項目で消す。既定の値への固定でない軸の指定で、書きなおしを実装していない表を残すもの
 src/plan.rs	VARC passthrough without retained glyph IDs	後回し	HarfBuzz rejects it, ADR 0109。HarfBuzz 15.1.0 は、VARC をそのまま写し、グリフ ID を保たないか軸を変える指定で失敗する（src/hb-subset-plan.cc:747-768）
 src/plan.rs	instancing VARC axes	後回し	HarfBuzz rejects it, ADR 0115。HarfBuzz 15.1.0 は、VARC の部品が参照する軸を変えるインスタンス化に失敗する（src/OT/Var/VARC/VARC-subset.hh:101-110、:176、test/api/test-subset-varc.c:325、:331）
