@@ -946,3 +946,21 @@ fn adr0061_i1_upstream_fixture_exceptions_have_valid_outputs() {
     let _ = std::fs::remove_dir_all(dir);
     assert_eq!(checked, 8);
 }
+
+#[test]
+fn adr0119_i3_reverse_cff_glyph_mapping_matches_with_and_without_preprocessing() {
+    let exe = paths::hb_dump();
+    let path =
+        paths::testdata().join("harfbuzz/test/subset/data/fonts/SourceHanSans-Regular_subset.otf");
+    let out = std::env::temp_dir().join(format!("sofel-adr0119-{}.otf", std::process::id()));
+    let mut args = vec![
+        format!("--font-file={}", path.display()),
+        "--gids=101,3000".to_string(),
+        "--gid-map=101:2,3000:1".to_string(),
+    ];
+    let expected = harfbuzz(&exe, &args, &out).unwrap();
+    std::fs::remove_file(&out).unwrap();
+    assert_eq!(subset::run_sofel(&args).unwrap(), expected);
+    args.push("--preprocess".to_string());
+    assert_eq!(subset::run_sofel(&args).unwrap(), expected);
+}
