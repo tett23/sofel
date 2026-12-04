@@ -126,7 +126,7 @@ cmp "$SOFEL_FIXTURE_OUTPUTS/cff2-no-hint-local-hb15.otf" "crates/sofel-subset/te
 cmp "$SOFEL_FIXTURE_OUTPUTS/adr0061-stat-endpoint-hb15.ttf" "crates/sofel-subset/tests/data/adr0061-stat-endpoint-hb15.ttf"
 ```
 
-## 既定値をずらす avar 版1の参照出力
+## adr0115-avar1-shifted-default-hb.ttf
 
 入力は [avar 版1の回帰テスト](../instance.rs) が組む合成フォントである。
 `wght` の正規化座標 0 を、avar で 0.25 に写す。
@@ -134,6 +134,14 @@ cmp "$SOFEL_FIXTURE_OUTPUTS/adr0061-stat-endpoint-hb15.ttf" "crates/sofel-subset
 ```sh
 "$HB_DUMP" --subset --font-file="$SOFEL_FIXTURE_INPUTS/adr0115-avar1-shifted-default-hb.ttf" --output-file="$SOFEL_FIXTURE_OUTPUTS/adr0115-avar1-shifted-default-hb.ttf" --unicodes=41 --instance=wght=100:700
 cmp "$SOFEL_FIXTURE_OUTPUTS/adr0115-avar1-shifted-default-hb.ttf" "crates/sofel-subset/tests/data/adr0115-avar1-shifted-default-hb.ttf"
+```
+
+## adr0115-avar1-shifted-default-pinned-hb.ttf
+
+入力は [avar 版1の回帰テスト](../instance.rs) が組む同じ合成フォントである。
+すべての軸を既定値に固定した出力を比較する。
+
+```sh
 "$HB_DUMP" --subset --font-file="$SOFEL_FIXTURE_INPUTS/adr0115-avar1-shifted-default-pinned-hb.ttf" --output-file="$SOFEL_FIXTURE_OUTPUTS/adr0115-avar1-shifted-default-pinned-hb.ttf" --unicodes=41 '--instance=*=drop'
 cmp "$SOFEL_FIXTURE_OUTPUTS/adr0115-avar1-shifted-default-pinned-hb.ttf" "crates/sofel-subset/tests/data/adr0115-avar1-shifted-default-pinned-hb.ttf"
 ```
