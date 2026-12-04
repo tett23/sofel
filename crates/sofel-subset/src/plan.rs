@@ -356,11 +356,10 @@ impl Plan {
             && norm.avar2_self_contained.is_empty()
             && (!identity_avar2 || norm.user.values().any(|r| r.min < r.max));
         let point_pins = !norm.user.is_empty() && norm.user.values().all(|r| r.min == r.max);
-        // During a complete glyf instance, HarfBuzz writes hmtx/vmtx from
-        // the four instanced phantom points and drops HVAR/VVAR.
+        // A complete TrueType instance drops HVAR/VVAR, including when
+        // the caller requests an output without the glyf table.
         let pinned_glyf = norm.all_axes_pinned
             && font.table(Tag::new(b"glyf")).is_some()
-            && !drop.contains(Tag::new(b"glyf").to_u32())
             && !input
                 .set(SetKind::NoSubsetTables)
                 .contains(Tag::new(b"glyf").to_u32())

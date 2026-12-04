@@ -591,6 +591,36 @@ fn adr0117_a1_empty_default_lookup_variations_preserve_shaping() {
 }
 
 #[test]
+fn adr0115_i1_pin_all_axes_when_dropping_glyf() {
+    let exe = paths::hb_dump();
+    let out = std::env::temp_dir().join(format!("sofel-drop-glyf-{}.ttf", std::process::id()));
+    for name in ["Roboto-Variable.ttf", "RobotoFlex-Variable.ttf"] {
+        let font = paths::testdata()
+            .join("harfbuzz/test/subset/data/fonts")
+            .join(name);
+        let axes = fonts::fvar_axes(&std::fs::read(&font).unwrap()).unwrap();
+        let spec = axes
+            .iter()
+            .map(|axis| format!("{}={}", axis.tag.trim_end(), axis_value(axis.max)))
+            .collect::<Vec<_>>()
+            .join(",");
+        let args = [
+            format!("--font-file={}", font.display()),
+            "--gids=*".to_string(),
+            format!("--instance={spec}"),
+            "--drop-tables+=glyf".to_string(),
+        ];
+        let theirs = harfbuzz(&exe, &args, &out);
+        let _ = std::fs::remove_file(&out);
+        assert!(theirs.is_ok(), "{name}: {theirs:?}");
+        let ours = subset::run_sofel_detailed(&args);
+        if let Some(problem) = compare_instance(&ours, &theirs) {
+            panic!("{name}: {problem}");
+        }
+    }
+}
+
+#[test]
 fn adr0115_i1_amstelvar_avar2_pins_agree_with_harfbuzz() {
     let exe = paths::hb_dump();
     let font = paths::testdata().join("extra-fonts/fonts/amstelvar.ttf");
