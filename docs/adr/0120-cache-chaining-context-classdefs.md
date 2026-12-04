@@ -1,6 +1,6 @@
 # ADR 0120: 連鎖コンテキストのグリフクラス検索を再利用する
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
