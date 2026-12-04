@@ -1,0 +1,112 @@
+name: Conformance timing ADR 0121
+
+on:
+  push:
+    branches: [codex/measure-adr0121]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+  SOFEL_CACHE_GENERATION: adr0033-v1
+
+jobs:
+  record:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        pair: [1, 2, 3]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target/release
+          key: ${{ env.SOFEL_CACHE_GENERATION }}-${{ runner.os }}-${{ runner.arch }}-conformance-v2-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'tools/*/Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            ${{ env.SOFEL_CACHE_GENERATION }}-${{ runner.os }}-${{ runner.arch }}-conformance-v2-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'tools/*/Cargo.lock') }}-
+      - id: testdata
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            target/testdata/harfbuzz
+            target/testdata/freetype
+            target/testdata/wuffs
+          key: ${{ env.SOFEL_CACHE_GENERATION }}-${{ runner.os }}-testdata-v2-${{ hashFiles('testdata.lock') }}
+      # With a cache hit, the offline mode fails if the cache is incomplete.
+      - name: Fetch test data
+        env:
+          SOFEL_TESTDATA_OFFLINE: ${{ steps.testdata.outputs.cache-hit == 'true' && '1' || '0' }}
+        run: sh scripts/fetch-testdata.sh
+      - id: extra_fonts
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/testdata/extra-fonts
+          key: ${{ env.SOFEL_CACHE_GENERATION }}-${{ runner.os }}-extra-fonts-${{ hashFiles('fonts.lock', 'conformance/fonts.tsv', 'gallery-fonts.lock', 'conformance/gallery-fonts.tsv') }}
+      - name: Fetch extra fonts and licenses
+        env:
+          SOFEL_FONTS_OFFLINE: ${{ steps.extra_fonts.outputs.cache-hit == 'true' && '1' || '0' }}
+        run: |
+          sh scripts/fetch-fonts.sh
+          sh scripts/fetch-fonts.sh gallery-fonts.lock conformance/gallery-fonts.tsv
+      # docs/adr/0019: the UCD files, pinned by SHA-256 in ucd.lock.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/ucd
+          key: ${{ env.SOFEL_CACHE_GENERATION }}-ucd-${{ hashFiles('ucd.lock') }}
+      - name: Fetch the UCD files
+        run: sh scripts/fetch-ucd.sh
+      # ADR 0033: only an exact compiler, runner image and source match
+      # reuses the C reference executables; the comparisons always run.
+      - name: Identify the native toolchain
+        id: native-toolchain
+        shell: bash
+        run: |
+          key=$({ ${CC:-cc} --version; ${CXX:-c++} --version; printf '%s\n' "$ImageOS" "$ImageVersion"; } | shasum -a 256 | cut -d ' ' -f 1)
+          printf 'key=%s\n' "$key" >> "$GITHUB_OUTPUT"
+      - id: reference-tools
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            target/ft-dump
+            target/hb-dump
+          key: ${{ env.SOFEL_CACHE_GENERATION }}-${{ runner.os }}-${{ runner.arch }}-reference-tools-${{ steps.native-toolchain.outputs.key }}-${{ hashFiles('.github/workflows/ci.yml', 'testdata.lock', 'tools/ft-dump/**', 'tools/hb-dump/**', 'tools/variation-sample.h') }}
+      - name: Build ft-dump
+        if: steps.reference-tools.outputs.cache-hit != 'true'
+        run: |
+          sh scripts/measure-process-tree.sh sh tools/ft-dump/build.sh
+          sh scripts/measure-process-tree.sh sh tools/ft-dump/build.sh target/testdata/freetype target/ft-dump/ft-dump-filtered --filtered-lcd
+          sh scripts/measure-process-tree.sh sh tools/ft-dump/build.sh target/testdata/freetype target/ft-dump/ft-dump-harfbuzz --harfbuzz
+      # sofel ADR 0064: the automatic hinter's tables are generated from
+      # the pinned FreeType sources.
+      - name: Regenerate the automatic hinter's tables
+        run: |
+          sh tools/autofit-tables/build.sh
+          git diff --exit-code crates/sofel-outline/src/autofit/tables.rs
+      # docs/adr/0016
+      - name: Build hb-dump
+        if: steps.reference-tools.outputs.cache-hit != 'true'
+        run: sh scripts/measure-process-tree.sh sh tools/hb-dump/build.sh
+      - name: Build VARC outline reference
+        run: sh scripts/measure-process-tree.sh sh tools/hb-varc-reference/build.sh target/testdata/harfbuzz target/hb-varc-reference/hb-varc-reference musl
+      - name: Measure both test orders
+        env:
+          PAIR: ${{ matrix.pair }}
+        run: bash scripts/experiment-adr0121.sh
+      - name: Upload test timing data
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: conformance-${{ matrix.os }}-${{ matrix.pair }}
+          path: ${{ runner.temp }}/adr0121-report
+          if-no-files-found: error
+          retention-days: 30
