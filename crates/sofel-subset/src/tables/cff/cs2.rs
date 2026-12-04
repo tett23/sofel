@@ -309,6 +309,7 @@ pub(crate) struct Env<'a, 'c> {
     seen_blend: bool,
     /// `round_blends`.
     pub round_blends: bool,
+    pub has_nested_delta: Option<bool>,
     /// The operands are `number_t` (the glyph boxes), not `blend_arg_t`.
     numbers: bool,
     /// The current point.
@@ -354,6 +355,7 @@ impl<'a, 'c> Env<'a, 'c> {
             seen_vsindex: false,
             seen_blend: false,
             round_blends: true,
+            has_nested_delta: None,
             numbers: false,
             pt: (0.0, 0.0),
         }
@@ -731,6 +733,9 @@ impl<'a, 'c> Env<'a, 'c> {
         let numbers = self.numbers;
         let have_coords = !self.coords.is_empty();
         let round = self.round_blends;
+        if let Some(found) = &mut self.has_nested_delta {
+            *found |= blends.iter().any(Arg::blending);
+        }
         let d = self.blend_deltas(blends);
         let mut error = false;
         if let Some(arg) = self.args.get_mut(at) {

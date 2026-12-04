@@ -79,17 +79,20 @@ pub(super) fn apply(
             f32::from(base.cast_signed())
         };
         let value = crate::instance::f64_to_i32(sofel_geom::float::hb_roundf32(base + delta));
-        let failed = SubsetError::Failed { tag };
+        let overflow = SubsetError::Unsupported {
+            tag,
+            reason: "MVAR-adjusted metric does not fit the destination field",
+        };
         let word = if unsigned {
-            u16::try_from(value).map_err(|_| failed)?
+            u16::try_from(value).map_err(|_| overflow)?
         } else if sync_typo && offset < 10 {
             crate::instance::lo16(value)
         } else {
-            i16::try_from(value).map_err(|_| failed)?.cast_unsigned()
+            i16::try_from(value).map_err(|_| overflow)?.cast_unsigned()
         };
         bytes
             .get_mut(offset..offset.saturating_add(2))
-            .ok_or(failed)?
+            .ok_or(SubsetError::Malformed { tag })?
             .copy_from_slice(&word.to_be_bytes());
     }
     Ok(())

@@ -171,13 +171,14 @@ fn subset_inner(
             }
             let default_value =
                 crate::instance::f64_to_i32(sofel_geom::float::hb_roundf(value * scale));
-            let default_value = i16::try_from(default_value).map_err(|_| limit)?;
-            let compact = if scale == 1.0 {
+            let stored_default = default_value.clamp(i32::from(i16::MIN), i32::from(i16::MAX));
+            let bias = default_value.saturating_sub(stored_default);
+            let compact = if scale == 1.0 && bias == 0 {
                 (u32::try_from(blocks.len()).map_err(|_| limit)? << 16)
                     | u32::try_from(inner).map_err(|_| limit)?
             } else {
                 let outer = items.len().checked_add(private_blocks.len()).ok_or(limit)?;
-                let columns: Vec<_> = columns
+                let mut columns: Vec<_> = columns
                     .iter()
                     .filter_map(|(region, values)| {
                         let scaled = f64::from(*values.get(inner)?) * scale;
@@ -186,6 +187,13 @@ fn subset_inner(
                         (rounded != 0).then(|| (region.clone(), alloc::vec![rounded]))
                     })
                     .collect();
+                if bias != 0 {
+                    // A neutral region carries the part of the default outside i16.
+                    columns.push((
+                        alloc::vec![[0; 3]; original.first().ok_or(bad)?.len()],
+                        alloc::vec![bias],
+                    ));
+                }
                 for (region, values) in &columns {
                     if seen.insert(region.clone()) {
                         order.push(region.clone());
@@ -196,7 +204,10 @@ fn subset_inner(
                 private_blocks.push((1, columns));
                 u32::try_from(outer).map_err(|_| limit)? << 16
             };
-            pending_conditions.insert((index, default), (compact, default_value));
+            pending_conditions.insert(
+                (index, default),
+                (compact, i16::try_from(stored_default).map_err(|_| limit)?),
+            );
         }
         let mut block = Vec::new();
         for (region, values) in columns {
