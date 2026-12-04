@@ -13,7 +13,8 @@
 
 ### 互換の機能
 
-- **可変フォントのインスタンス化の残り**（未実装、[ADR 0115](adr/0115-finish-axis-instancing.md)）：[ADR 0061](adr/0061-subset-axis-instancing.md) のインスタンス化のうち、次の入力で HarfBuzz と同じ出力を書けない。全数の照合で残っている組は、`conformance/expected-failures-subset-hb.txt` の `stage:instancing` の行である。
+- **可変フォントのインスタンス化の残り**（未実装、[ADR 0115](adr/0115-finish-axis-instancing.md)、[ADR 0117](adr/0117-omit-redundant-lookup-variation-records.md)）：[ADR 0061](adr/0061-subset-axis-instancing.md) のインスタンス化のうち、次の入力で HarfBuzz と同じ出力を書けない。全数の照合で残っている組は、`conformance/expected-failures-subset-hb.txt` の `stage:instancing` の行である。
+  - 既定の lookup だけを選ぶ空のレコードについては、[ADR 0117](adr/0117-omit-redundant-lookup-variation-records.md) が定めたバイト一致の例外を適合テストに反映する。
   - avar 版2の軸を、自己完結しない形で固定する入力。
   - 書きなおしを実装していない変化量の表を残す入力。
   - 両方が成功するのにバイト列が違う入力（`Roboto-Variable.ttf` の `wght=100:400` や、`feature-variation-precision-GSUB-lookup.ttf` の `TEST=-1:0` など）。
@@ -28,6 +29,8 @@
 比は、sofel の時間を参照の時間で割ったもので、ネイティブの値である。
 linux-x64 では、332項目のうち254項目が HarfBuzz か FreeType より遅い。
 どの項目も、プロファイルで原因を確かめ、直し方を決める ADR を書いてから直す。
+計測条件、原因の切り分け、互換性の例外の扱いは [ADR 0118](adr/0118-profile-roadmap-performance-cases.md) に従う（未実装）。
+2026-12-04 に確かめた処理と次に測る箇所は、[性能差の切り分け](research/2026-12-04-performance-investigation.md)にまとめた。
 
 - **シェーピング（長い文章）**：文章全体のシェーピングは、HarfBuzz の1.48〜6.06倍（linux-x64）と1.30〜6.02倍（macos-arm64）の時間がかかる。
   - 遅いのは、Gulzar（6.06倍）、Roboto（5.89倍と5.15倍）、SourceSerif の react-dom（3.12倍）、Mplus1p の日本語（1.76倍と1.58倍）などである（linux-x64）。
@@ -36,6 +39,7 @@ linux-x64 では、332項目のうち254項目が HarfBuzz か FreeType より�
 - **サブセット化**：サブセット化は、HarfBuzz の0.65〜109.65倍の時間がかかる（linux-x64）。
   - 最も遅いのは、SourceHanSans をグリフ番号を保って少ない文字に絞る場合である。
   - 前処理つきの SourceHanSans の CID（グリフ番号の保持）は、7.70倍（linux-x64）と9.11倍（macos-arm64）である。Golem の日本語の経路がこれである。
+  - CFF charset の範囲の再走査を減らす（未実装、[ADR 0119](adr/0119-stream-cff-subset-charset-ranges.md)）。
 - **COLRv0 のラスタライズ**：TwemojiMozilla.subset は、FreeType の1.59〜1.66倍（linux-x64）と1.15〜1.58倍（macos-arm64）の時間がかかる。
   - `render_color` が、レイヤーとパレットの配列を割り当て、グリフごとに COLR を開き直していることが原因と見ている。
 - **RobotoFlex（重なりのある輪郭）のラスタライズ**：12〜96画素のラスタライズは、FreeType の1.05〜1.62倍（linux-x64）、wasm で1.14〜2.08倍の時間がかかる。

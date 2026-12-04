@@ -1,6 +1,6 @@
 # ADR 0061: 軸を固定または制限して可変フォントを書き出す
 
-Status: accepted
+Status: superseded [{"part":"不変条件 I1","by":["docs/adr/0117-omit-redundant-lookup-variation-records.md"]}]
 
 ## 文脈
 
