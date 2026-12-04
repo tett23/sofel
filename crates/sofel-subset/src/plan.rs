@@ -376,10 +376,9 @@ impl Plan {
                 b"GSUB" | b"GPOS" | b"GDEF" | b"BASE" | b"COLR" => {
                     let static_table = font.table(Tag::new(tag)).is_some_and(|data| match *tag {
                         b"GSUB" | b"GPOS" => {
-                            can_instance_layout_conditions(data, norm.avar2)
-                                || layout::Gsubgpos::new(data, *tag == b"GSUB")
-                                    .feature_variations_view()
-                                    .is_some_and(|fv| fv.version() >= 0x0001_0001)
+                            // The normalized plan already limits avar2 to self-contained pins.
+                            sofel_font::read::layout::LayoutTable::new(data)
+                                .is_ok_and(|table| table.feature_variations().is_ok())
                         }
                         b"BASE" => sofel_font::read::base::Base::new(data).is_ok_and(|table| {
                             table.item_var_store_offset().unwrap_or(0) == 0
@@ -474,17 +473,6 @@ impl Plan {
             false
         };
         if !norm.user.is_empty() {
-            if norm.avar2
-                && !norm.all_axes_pinned
-                && !identity_avar2
-                && !avar2_range
-                && norm.avar2_self_contained.is_empty()
-            {
-                return Err(SubsetError::Unsupported {
-                    tag: Tag::new(b"avar"),
-                    reason: "pinning the axes of avar version 2 (ADR 0115, not implemented yet)",
-                });
-            }
             if avar2_range {
                 // An avar2 restriction stays in the output mapping. Only
                 // self-contained pins apply deltas to the source outlines.
@@ -1524,15 +1512,6 @@ fn condition_is_constant(range: Option<&crate::input::AxisRange>, min: i16, max:
     let (low, high) = range.map_or((-1.0, 1.0), |r| (r.min, r.max));
     let (min, max) = (f32::from(min) / 16384.0, f32::from(max) / 16384.0);
     max < min || high < min || low > max || low == high || (min == low && max == high)
-}
-
-/// Whether GSUB or GPOS can be instanced: without avar version 2, any
-/// readable FeatureVariations (its conditions are classified and
-/// rewritten as HarfBuzz does); with it, none.
-fn can_instance_layout_conditions(data: &[u8], avar2: bool) -> bool {
-    let table = sofel_font::read::layout::LayoutTable::new(data);
-    !avar2 && table.is_ok_and(|t| t.feature_variations().is_ok())
-        || table.is_ok_and(|t| t.feature_variations_offset().unwrap_or(0) == 0)
 }
 
 fn layout_conditions_match(

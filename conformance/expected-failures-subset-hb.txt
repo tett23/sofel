@@ -17,9 +17,7 @@
 # caused by HarfBuzz. ADR 0115 is finished when no stage:instancing row is left.
 hb-dump/golem/bad-gsub.otf:keep+prepared  # upstream:preprocess-differs
 
-hb-dump/instance/extra-fonts/fonts/amstelvar.ttf:opsz=144  # stage:instancing (sofel: instancing these variation tables, avar version 2)
 hb-dump/instance/extra-fonts/fonts/amstelvar.ttf:opsz=144,wght=1000,wdth=125,GRAD=500,XTSP=100,XOPQ=310,YOPQ=208,XTRA=1094,XSHA=214,YSHA=150,XSVA=151,YSVA=270,WDSP=1000,XOUC=310,YOUC=208,XOUA=154,YOUA=96,XTUC=668,XTUR=907,XTUD=715,XTUA=437,YTUC=875,YTJD=0,XSHU=154,YSHU=150,XSVU=130,YSVU=225,XVAU=68,XUCS=205,XUCR=100,XUCD=141,XOLC=304,YOLC=149,XOLA=146,YOLA=97,XTLC=500,XTLR=629,XTLD=518,XTLA=470,YTLC=594,YTAS=875,YTDE=-100,XSHL=124,YSHL=140,XSVL=150,YSVL=155,XLCS=182,XLCR=98,XLCD=122,XOFI=302,YOFI=196,XTFI=868,YTFI=896,XSHF=239,YSHF=147,XSVF=131,YSVF=222,XFIR=97,XOET=246,YOET=112,XTET=1336,XETS=104,XDOT=274,YTOS=30,XTTW=30,YTTL=120,TN00=100,TN01=100,TN02=100,TN03=100,TN04=100,TN05=100,TN06=100,TN07=100,TN08=100,TN09=100,TN10=100,TN11=100,TN12=100,TN13=100,TN14=100,TN15=100,TN16=100,TN17=100,TN18=100,TN19=100,TN20=100,TN21=100,TN22=100,TN23=100,TN24=100,TN25=100  # stage:instancing (both fail, sofel with Failed)
-hb-dump/instance/extra-fonts/fonts/amstelvar.ttf:opsz=8,wght=400:1000  # stage:instancing (sofel: instancing these variation tables, avar version 2)
 hb-dump/instance/extra-fonts/fonts/source-serif.otf:wght=200:400  # stage:instancing (bytes differ: GDEF,GPOS)
 hb-dump/instance/harfbuzz/test/api/fonts/AdobeVFPrototype-Subset.otf:wght=1000  # stage:instancing (bytes differ: GSUB)
 hb-dump/instance/harfbuzz/test/api/fonts/AdobeVFPrototype-Subset.otf:wght=0,xxxx=0:100  # stage:instancing (bytes differ: GSUB)
@@ -34,8 +32,6 @@ hb-dump/instance/harfbuzz/test/api/fonts/cff2-nested-delta.otf:wght=0:0  # stage
 hb-dump/instance/harfbuzz/test/api/fonts/cff2-nested-delta.otf:wght=0,wdth=0:1  # stage:instancing (HarfBuzz fails, sofel writes a font)
 hb-dump/instance/harfbuzz/test/api/fonts/colr-negative-radii-precision.ttf:wght=1  # stage:instancing (bytes differ: COLR)
 hb-dump/instance/harfbuzz/test/api/fonts/colr-negative-radii.ttf:wght=1  # stage:instancing (bytes differ: COLR)
-hb-dump/instance/harfbuzz/test/api/fonts/feature-variation-precision-GPOS-legacy-avar2.ttf:TEST=1  # stage:instancing (sofel: instancing these variation tables, avar version 2)
-hb-dump/instance/harfbuzz/test/api/fonts/feature-variation-precision-GPOS-legacy-avar2.ttf:TEST=-1,DUMY=0:1  # stage:instancing (sofel: instancing these variation tables, avar version 2)
 hb-dump/instance/harfbuzz/test/api/fonts/feature-variation-precision-GPOS-legacy-large.ttf:TEST=1  # stage:instancing (sofel: limit reached in GDEF)
 hb-dump/instance/harfbuzz/test/api/fonts/feature-variation-precision-GPOS-lookup-avar2.ttf:TEST=-1,DUMY=0:1  # stage:instancing (bytes differ: GPOS)
 hb-dump/instance/harfbuzz/test/api/fonts/feature-variation-precision-GPOS-lookup-large.ttf:TEST=1  # stage:instancing (sofel: limit reached in GDEF)
@@ -46,8 +42,6 @@ hb-dump/instance/harfbuzz/test/api/fonts/feature-variation-precision-GPOS-lookup
 hb-dump/instance/harfbuzz/test/api/fonts/feature-variation-precision-GPOS-lookup-third.ttf:TEST=-1,DUMY=0:1  # stage:instancing (bytes differ: GPOS)
 hb-dump/instance/harfbuzz/test/api/fonts/feature-variation-precision-GPOS-lookup.ttf:TEST=-1:0  # stage:instancing (bytes differ: GPOS)
 hb-dump/instance/harfbuzz/test/api/fonts/feature-variation-precision-GPOS-lookup.ttf:TEST=-1,DUMY=0:1  # stage:instancing (bytes differ: GPOS)
-hb-dump/instance/harfbuzz/test/api/fonts/feature-variation-precision-GSUB-legacy-avar2.ttf:TEST=1  # stage:instancing (sofel: instancing these variation tables, avar version 2)
-hb-dump/instance/harfbuzz/test/api/fonts/feature-variation-precision-GSUB-legacy-avar2.ttf:TEST=-1,DUMY=0:1  # stage:instancing (sofel: instancing these variation tables, avar version 2)
 hb-dump/instance/harfbuzz/test/api/fonts/feature-variation-precision-GSUB-legacy-large.ttf:TEST=1  # stage:instancing (sofel: limit reached in GDEF)
 hb-dump/instance/harfbuzz/test/api/fonts/feature-variation-precision-GSUB-lookup-avar2.ttf:TEST=-1,DUMY=0:1  # stage:instancing (bytes differ: GSUB)
 hb-dump/instance/harfbuzz/test/api/fonts/feature-variation-precision-GSUB-lookup-large.ttf:TEST=1  # stage:instancing (sofel: limit reached in GDEF)
