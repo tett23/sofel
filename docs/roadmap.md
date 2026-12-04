@@ -24,7 +24,6 @@ linux-x64 では、332項目のうち254項目が HarfBuzz か FreeType より�
 - **シェーピング（長い文章）**：文章全体のシェーピングは、HarfBuzz の1.48〜6.06倍（linux-x64）と1.30〜6.02倍（macos-arm64）の時間がかかる。
   - 遅いのは、Gulzar（6.06倍）、Roboto（5.89倍と5.15倍）、SourceSerif の react-dom（3.12倍）、Mplus1p の日本語（1.76倍と1.58倍）などである（linux-x64）。
   - 最初のシェーピングも、21項目のうち14項目で遅い（linux-x64）。
-  - Gulzar の連鎖コンテキストで ClassDef の検索結果を再利用する（未実装、[ADR 0120](adr/0120-cache-chaining-context-classdefs.md)）。
 - **サブセット化**：サブセット化は、HarfBuzz の0.65〜109.65倍の時間がかかる（linux-x64）。
   - 最も遅いのは、SourceHanSans をグリフ番号を保って少ない文字に絞る場合である。
   - 前処理つきの SourceHanSans の CID（グリフ番号の保持）は、7.70倍（linux-x64）と9.11倍（macos-arm64）である。Golem の日本語の経路がこれである。
