@@ -712,11 +712,13 @@ pub(crate) fn closure_glyphs_lookups_features(
     // Pinning drops FeatureVariations: its lookups are not collected.
     let variations = t.feature_variations_view();
     let mut variable = BitSet::new();
-    let source_substitutions = substitutions(variations);
-    if !location.all_axes_pinned {
-        for &(fi, _) in source_substitutions.iter().flatten() {
-            variable.add(fi);
-        }
+    let source_substitutions = if location.all_axes_pinned {
+        Vec::new()
+    } else {
+        substitutions(variations)
+    };
+    for &(fi, _) in source_substitutions.iter().flatten() {
+        variable.add(fi);
     }
     let subs = if location.fixed {
         Vec::new()

@@ -608,6 +608,7 @@ fn create(plan: &Plan, acc: &Acc<'_>, font: &Font<'_>, tag: Tag) -> Result<Cff2P
             continue;
         };
         let mut env = Env::new(fonts.char_string(old), fonts.programs(fd), &[]);
+        env.has_nested_delta = partial.then_some(false);
         let mut u = Usage {
             drop_hints,
             ..Usage::default()
@@ -615,7 +616,7 @@ fn create(plan: &Plan, acc: &Acc<'_>, font: &Font<'_>, tag: Tag) -> Result<Cff2P
         if !cs2::interpret(&mut env, &mut u) {
             return Err(fail);
         }
-        if partial && env.has_nested_delta {
+        if env.has_nested_delta == Some(true) {
             return Err(SubsetError::Unsupported {
                 tag,
                 reason: "CFF2 partially instanced blend has a variable delta",
