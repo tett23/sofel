@@ -604,3 +604,35 @@ fn adr0060_i1_aat_shape_all_glyph_fields_match_native_harfbuzz() {
         differences.join("\n")
     );
 }
+
+#[test]
+fn adr0120_i2_i3_reusing_the_buffer_across_faces_preserves_shaping() {
+    use sofel_font::Font;
+    use sofel_shape::{Scale, ShapePlan, UnicodeBuffer};
+
+    let root = paths::testdata().join("harfbuzz/perf");
+    let gulzar = std::fs::read(root.join("fonts/Gulzar-Regular.ttf")).unwrap();
+    let nastaliq = std::fs::read(root.join("fonts/NotoNastaliqUrdu-Regular.ttf")).unwrap();
+    let faces = [
+        Font::new(&gulzar, 0).unwrap(),
+        Font::new(&nastaliq, 0).unwrap(),
+    ];
+    let source = std::fs::read_to_string(root.join("texts/fa-thelittleprince.txt")).unwrap();
+    let mut reused = UnicodeBuffer::new();
+    for line in source.lines().filter(|line| !line.is_empty()).take(4) {
+        for face in &faces {
+            let mut fresh = UnicodeBuffer::new();
+            fresh.push_utf8(line.as_bytes(), 0, None);
+            reused.push_utf8(line.as_bytes(), 0, None);
+            let props = SegmentProperties::default().guess(&fresh, None);
+            let instance = face.default_instance();
+            let scale = Scale::unscaled(face);
+            let plan = ShapePlan::new(instance, props, &[]);
+            let expected = sofel_shape::shape(instance, &scale, &plan, fresh);
+            let actual = sofel_shape::shape(instance, &scale, &plan, reused);
+            assert_eq!(actual.glyph_infos(), expected.glyph_infos());
+            assert_eq!(actual.glyph_positions(), expected.glyph_positions());
+            reused = actual.into_unicode();
+        }
+    }
+}

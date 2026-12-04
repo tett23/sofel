@@ -368,7 +368,7 @@ impl FallbackPlan {
                 .collect();
             let mut digest = Digest::default();
             subtables.iter().for_each(|(_, d)| digest.union(d));
-            let mut c = ApplyContext::new(GSUB, plan, font, buffer);
+            let mut c = ApplyContext::new(GSUB, plan, font, buffer, None);
             c.has_glyph_classes = false;
             c.set_lookup_mask(l.mask);
             apply_synthesized_gsub(&mut c, u32::from(l.flag), &subtables, &digest);
