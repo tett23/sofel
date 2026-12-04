@@ -480,45 +480,10 @@ impl Plan {
         } else {
             false
         };
-        if !norm.user.is_empty() {
-            if avar2_range {
-                // An avar2 restriction stays in the output mapping. Only
-                // self-contained pins apply deltas to the source outlines.
-                norm.normalized_coords.clear();
-            }
-            let no_other_variation_data = !other_variation_tags.iter().any(|tag| {
-                if !needs_rebase(tag) {
-                    return false;
-                }
-                let tag = Tag::new(tag);
-                !drop.contains(tag.to_u32())
-            });
-            let avar_axes_match = (point_pins && drop.contains(Tag::new(b"avar").to_u32()))
-                || norm.avar2
-                || font.table(Tag::new(b"avar")).is_none_or(|data| {
-                    sofel_font::read::avar::Avar::new(data).is_ok_and(|table| {
-                        table.major_version() == 1 && table.axis_count() == norm.axis_tags.len()
-                    })
-                });
-            let gvar_full_pin = norm.all_axes_pinned
-                && font.table(Tag::new(b"gvar")).is_some()
-                && font.table(Tag::new(b"GVAR")).is_none()
-                && font.table(Tag::new(b"glyf")).is_some()
-                && font.table(Tag::new(b"avar")).is_none()
-                && !other_variation_tags.iter().any(|tag| {
-                    **tag != *b"gvar" && **tag != *b"GVAR" && font.table(Tag::new(tag)).is_some()
-                });
-            let cff2_full_pin = norm.all_axes_pinned && cff2_outlines && kept(b"VARC").is_none();
-            if !(norm.all_axes_pinned && norm.pinned_at_default)
-                && !(no_other_variation_data && avar_axes_match)
-                && !gvar_full_pin
-                && !cff2_full_pin
-            {
-                return Err(SubsetError::Unsupported {
-                    tag: Tag::new(b"fvar"),
-                    reason: "instancing these variation tables (ADR 0115, not implemented yet)",
-                });
-            }
+        if !norm.user.is_empty() && avar2_range {
+            // An avar2 restriction stays in the output mapping. Only
+            // self-contained pins apply deltas to the source outlines.
+            norm.normalized_coords.clear();
         }
         let pinned = norm.all_axes_pinned;
         let no_subset = input.set(SetKind::NoSubsetTables);

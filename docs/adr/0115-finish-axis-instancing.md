@@ -1,6 +1,6 @@
 # ADR 0115: 可変フォントのインスタンス化の残りを仕上げ、全数の照合を足す
 
-Status: superseded-pending [{"part":"食い違う出力と、ほかの誤り・全数の照合・不変条件 I1","by":["docs/adr/0117-omit-redundant-lookup-variation-records.md"]}]
+Status: superseded [{"part":"食い違う出力と、ほかの誤り・全数の照合・不変条件 I1","by":["docs/adr/0117-omit-redundant-lookup-variation-records.md"]}]
 
 ## 文脈
 

@@ -201,30 +201,27 @@ fn unicodes() -> Input {
 }
 
 #[test]
-fn partial_instancing_with_unrebased_variation_data_remains_unsupported() {
+fn adr0115_i2_partial_instancing_rejects_truncated_hvar() {
     let data = font_with(vec![(b"fvar", fvar(&AXES)), (b"HVAR", vec![0, 1, 0, 0])]);
     let font = Font::new(&data, 0).unwrap();
     let wght = Tag::new(b"wght");
     let pinned = unicodes().with_all_axes_pinned_to_default(&font).unwrap();
     assert!(Plan::new(&font, &pinned).is_ok());
-    let unsupported = |i: &Input| {
-        matches!(
-            Plan::new(&font, i),
-            Err(SubsetError::Unsupported { tag, .. }) if tag == Tag::new(b"fvar")
-        )
+    let malformed_hvar = |i: &Input| {
+        let result = subset(&font, i);
+        assert!(
+            matches!(result, Err(SubsetError::Malformed { tag }) if tag == Tag::new(b"HVAR")),
+            "{result:?}"
+        );
     };
     // Another location, a range, or one axis of two.
-    assert!(unsupported(
-        &unicodes().with_axis_pinned(wght, 500.0, &font).unwrap()
-    ));
-    assert!(unsupported(
+    malformed_hvar(&unicodes().with_axis_pinned(wght, 500.0, &font).unwrap());
+    malformed_hvar(
         &unicodes()
             .with_axis_range(wght, Some(300.0), Some(500.0), None, &font)
-            .unwrap()
-    ));
-    assert!(unsupported(
-        &unicodes().with_axis_pinned_to_default(wght, &font).unwrap()
-    ));
+            .unwrap(),
+    );
+    malformed_hvar(&unicodes().with_axis_pinned_to_default(wght, &font).unwrap());
     // A range equal to fvar's is no setting at all (normalize_axes_location).
     let same = unicodes()
         .with_axis_range(wght, None, None, None, &font)

@@ -11,10 +11,6 @@
 項目は、上から順に実装できるように並べた。
 性能の改善には、互換の機能をすべて実装してから着手する（[ADR 0006](adr/0006-performance-measurement.md)）。
 
-### 互換の機能
-
-- **可変フォントのインスタンス化の残り**（未実装、[ADR 0115](adr/0115-finish-axis-instancing.md)）：[ADR 0061](adr/0061-subset-axis-instancing.md) のインスタンス化を拒む `instancing these variation tables` の分岐について、HarfBuzz が出力を書く入力を調べる。
-
 ### 性能
 
 [ADR 0006](adr/0006-performance-measurement.md) の目標は、すべての項目で HarfBuzz と FreeType より遅くならないことである。
