@@ -5,6 +5,7 @@
 //! (`_add_cff_seac_components`).
 
 mod cff2;
+mod charset;
 pub(crate) mod cs;
 mod cs2;
 mod dict;
@@ -35,6 +36,7 @@ use crate::plan::Plan;
 use crate::set::INVALID;
 use crate::tables::Tables;
 
+use charset::CharsetCursor;
 use cs::{Env, Flatten, Kind, Parsed, Programs, Seac, SubrSubset};
 use dict::{Dict, DictOp};
 
@@ -974,12 +976,21 @@ fn create(plan: &Plan, acc: &Acc<'_>, tag: Tag) -> Result<CffPlan, SubsetError> 
     let mut charset_ranges = Vec::new();
     let mut charset_format = 0u8;
     if subset_charset {
+        let mut source = if identity_charset {
+            None
+        } else {
+            CharsetCursor::new(acc.data, acc.offsets.charset)
+        };
+        let source_glyphs = acc.num_glyphs();
         let mut last_sid = UNDEF_CODE.wrapping_sub(1);
         for (glyph, old) in old_glyphs(plan) {
             let sid = if identity_charset {
                 glyph
             } else {
-                let sid = acc.hb.sid(old);
+                let sid = source
+                    .as_mut()
+                    .and_then(|cursor| cursor.sid(old, source_glyphs))
+                    .unwrap_or_else(|| acc.hb.sid(old));
                 if acc.is_cid() { sid } else { sidmap.add(sid) }
             };
             if sid != last_sid.wrapping_add(1) {

@@ -27,7 +27,6 @@ linux-x64 では、332項目のうち254項目が HarfBuzz か FreeType より�
 - **サブセット化**：サブセット化は、HarfBuzz の0.65〜109.65倍の時間がかかる（linux-x64）。
   - 最も遅いのは、SourceHanSans をグリフ番号を保って少ない文字に絞る場合である。
   - 前処理つきの SourceHanSans の CID（グリフ番号の保持）は、7.70倍（linux-x64）と9.11倍（macos-arm64）である。Golem の日本語の経路がこれである。
-  - CFF charset の範囲の再走査を減らす（未実装、[ADR 0119](adr/0119-stream-cff-subset-charset-ranges.md)）。
 - **COLRv0 のラスタライズ**：TwemojiMozilla.subset は、FreeType の1.59〜1.66倍（linux-x64）と1.15〜1.58倍（macos-arm64）の時間がかかる。
   - `render_color` が、レイヤーとパレットの配列を割り当て、グリフごとに COLR を開き直していることが原因と見ている。
 - **RobotoFlex（重なりのある輪郭）のラスタライズ**：12〜96画素のラスタライズは、FreeType の1.05〜1.62倍（linux-x64）、wasm で1.14〜2.08倍の時間がかかる。
