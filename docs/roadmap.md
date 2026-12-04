@@ -9,37 +9,32 @@
 ## 扱う事項
 
 項目は、上から順に実装できるように並べた。
-性能の改善には、互換の機能をすべて実装してから着手する（[ADR 0006](adr/0006-performance-measurement.md)）。
-
 ### 性能
 
-[ADR 0006](adr/0006-performance-measurement.md) の目標は、すべての項目で HarfBuzz と FreeType より遅くならないことである。
-次の数値は、[ADR 0080](adr/0080-ci-benchmark-records.md) のワークフローで取った 2026-11-17 の記録による（[linux-x64](benchmarks/2026-11-17-stage2-rerun-ci-linux-x64.md)、[macos-arm64](benchmarks/2026-11-17-stage2-rerun-ci-macos-arm64.md)）。
-比は、sofel の時間を参照の時間で割ったもので、ネイティブの値である。
-linux-x64 では、332項目のうち254項目が HarfBuzz か FreeType より遅い。
-どの項目も、プロファイルで原因を確かめ、直し方を決める ADR を書いてから直す。
-計測条件、原因の切り分け、互換性の例外の扱いは [ADR 0118](adr/0118-profile-roadmap-performance-cases.md) に従う（未実装）。
-2026-12-04 に確かめた処理と次に測る箇所は、[性能差の切り分け](research/2026-12-04-performance-investigation.md)にまとめた。
+[ADR 0006](adr/0006-performance-measurement.md) が定める性能の基準は、各項目で対応する参照実装と同じ時間以下である。
+v1 で目指す水準は、下の「v1 の性能目標」に示す。
+[ADR 0118](adr/0118-profile-roadmap-performance-cases.md)（未実装）の手順で、互換機能の完了時点を Linux x64 と macOS arm64 のネイティブおよび wasm で測った。
+同じ時点以降の改善の前後計測と、次の試作は [データ構造を含む高速化の検討](research/2026-12-05-performance-data-structures.md) にまとめた。
+各変更は、出力の照合を通した上で、対象と対照の変更前後を同じ環境で計る。
 
-- **シェーピング（長い文章）**：文章全体のシェーピングは、HarfBuzz の1.48〜6.06倍（linux-x64）と1.30〜6.02倍（macos-arm64）の時間がかかる。
-  - 遅いのは、Gulzar（6.06倍）、Roboto（5.89倍と5.15倍）、SourceSerif の react-dom（3.12倍）、Mplus1p の日本語（1.76倍と1.58倍）などである（linux-x64）。
-  - 最初のシェーピングも、21項目のうち14項目で遅い（linux-x64）。
-- **サブセット化**：サブセット化は、HarfBuzz の0.65〜109.65倍の時間がかかる（linux-x64）。
-  - 最も遅いのは、SourceHanSans をグリフ番号を保って少ない文字に絞る場合である。
-  - 前処理つきの SourceHanSans の CID（グリフ番号の保持）は、7.70倍（linux-x64）と9.11倍（macos-arm64）である。Golem の日本語の経路がこれである。
-- **COLRv0 のラスタライズ**：TwemojiMozilla.subset は、FreeType の1.59〜1.66倍（linux-x64）と1.15〜1.58倍（macos-arm64）の時間がかかる。
-  - `render_color` が、レイヤーとパレットの配列を割り当て、グリフごとに COLR を開き直していることが原因と見ている。
-- **RobotoFlex（重なりのある輪郭）のラスタライズ**：12〜96画素のラスタライズは、FreeType の1.05〜1.62倍（linux-x64）、wasm で1.14〜2.08倍の時間がかかる。
-  - macos-arm64 では、ネイティブで0.84〜0.98倍、wasm で0.82〜1.02倍である。
-  - x64 で時間の内訳を測る。
-- **ほかに遅い区分**：可変フォントの位置（最大1688倍）、フォントの単位の輪郭（HarfBuzz の5.31倍）、カラーのグリフの形式（30.07倍）、COLRv1 の塗り（5.35倍）、インデックスの無い CID（335.40倍）、ビットマップのデータ（約3倍）、AdobeVFPrototype のラスタライズ（2.69倍）、cmap（1.37倍）がある（linux-x64）。
-- **v1 リリースの性能比較**（v1 のリリースで確かめる）：[ADR 0006](adr/0006-performance-measurement.md) に従って、sofel と HarfBuzz、FreeType の対応する処理を同じ条件で測り、比較の結果を `docs/benchmarks/` に記録する。
+- **長文シェーピング**：Gulzar の連鎖ルールの事前準備と、Noto Sans Duployan のマーク集合の検索を優先して検討する。試作が示した全文の短縮に加え、先頭行、プランの準備、保持メモリを測る。Roboto と Mplus1p の横書きと縦書きも対照にする。
+- **CFF の CID 問い合わせとサブセット化**：charset の範囲を読む変更後の残りの処理時間を調べる。CID の問い合わせは、先頭付近の少数、離れた少数、全グリフの順次取得、任意順の取得に分け、索引の構築時間も含めて比べる。Golem の日本語で使う、Source Han Sans の前処理済み1918グリフの番号を保つサブセット化も追う。
+- **可変フォントの位置**：RobotoFlex の位置生成では、座標の変換、差分の表ごとの係数計算、位置を作った後の最初の照会を分けて測る。
+- **カラーとラスタライズ**：TwemojiMozilla のレイヤーの列挙、パレットの参照、合成を分けて測る。RobotoFlex の重なりのある輪郭は Linux のネイティブと wasm で、輪郭の取り出しとセル帯の処理を分ける。
+- **その他の計測項目**：フォント単位の輪郭、カラーグリフの形式と COLRv1 の塗り、ビットマップのデータ、AdobeVFPrototype のラスタライズ、cmap は、計測に含まれる処理を分けて調べる。
+- **v1 の性能目標**：HarfBuzz と FreeType の対応機能すべてで、sofel を参照実装より少なくとも2倍高速にすることを目指す。ネイティブと wasm の両方で、項目ごとに sofel の処理時間を対応する各参照実装の半分以下にする。
+- **v1 リリースの性能比較**（v1 のリリースで確かめる）：[ADR 0006](adr/0006-performance-measurement.md) に従って、sofel と HarfBuzz、FreeType の対応する処理を同じ条件で測り、項目ごとの目標への到達状況を `docs/benchmarks/` に記録する。
+
+### CI の所要時間
+
+- **適合テストの起動順**（未実装）：同じランナーで従来順と長いバイナリを優先する順を比較し、比較した3組すべてで短縮した OS に適用する。[ADR 0121](adr/0121-start-long-conformance-tests-first.md) [CI 実行時間の調査](research/2026-12-05-ci-runtime-variance.md)
+- **実行時間の予算**：同一ランナーでの比較と、バイナリの開始待ち、CPU 時間、I/O の観測をもとに、通常 CI の所要時間予算を決める。
 
 ### 監査とテストの改善
 
 - **監査**：すべての実装が終わった後に、Fable を使って、ADR と実装とテストの食い違いを調べ、訂正する ADR を書く。セキュリティの監査も行う。その後、足りないテストを足し、弱いテストを直す。
   - [ADR 0016](adr/0016-font-and-vertical-metrics.md) のプルリクエスト2〜4、[ADR 0022](adr/0022-subsetting.md) のいくつかの段階、[ADR 0109](adr/0109-subset-remaining-unsupported.md) の I1 と I3 では、テストを実装の後に書いた。先にテストを書いて失敗させるという方針に反しているので、これらのテストの強さを確かめる。
-  - fuzz のターゲットは、手元では動かしていない（cargo-fuzz が入っていない）。CI は fuzz を動かしている。
+  - 手元でも fuzz のターゲットの起動とコーパスの読み込みを確認する。
 
 ### Golem への移行
 
