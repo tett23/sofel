@@ -30,6 +30,7 @@
 linux-x64 では、332項目のうち254項目が HarfBuzz か FreeType より遅い。
 どの項目も、プロファイルで原因を確かめ、直し方を決める ADR を書いてから直す。
 計測条件、原因の切り分け、互換性の例外の扱いは [ADR 0118](adr/0118-profile-roadmap-performance-cases.md) に従う（未実装）。
+2026-12-04 に確かめた処理と次に測る箇所は、[性能差の切り分け](research/2026-12-04-performance-investigation.md)にまとめた。
 
 - **シェーピング（長い文章）**：文章全体のシェーピングは、HarfBuzz の1.48〜6.06倍（linux-x64）と1.30〜6.02倍（macos-arm64）の時間がかかる。
   - 遅いのは、Gulzar（6.06倍）、Roboto（5.89倍と5.15倍）、SourceSerif の react-dom（3.12倍）、Mplus1p の日本語（1.76倍と1.58倍）などである（linux-x64）。
