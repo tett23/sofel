@@ -27,8 +27,7 @@ v1 で目指す水準は、下の「v1 の性能目標」に示す。
 
 ### CI の所要時間
 
-- **適合テストの起動順**（未実装）：同じランナーで従来順と長いバイナリを優先する順を比較し、比較した3組すべてで短縮した OS に適用する。[ADR 0121](adr/0121-start-long-conformance-tests-first.md) [CI 実行時間の調査](research/2026-12-05-ci-runtime-variance.md)
-- **実行時間の予算**：同一ランナーでの比較と、バイナリの開始待ち、CPU 時間、I/O の観測をもとに、通常 CI の所要時間予算を決める。
+- **実行時間の予算**：通常 CI の所要時間予算を決める。macOS で適合テストの起動順を変えた後の分布を、変更前の分布と比べる。[CI 実行時間の調査](research/2026-12-05-ci-runtime-variance.md) [同一ランナーでの計測](benchmarks/2026-12-05-conformance-queue-orders.md)
 
 ### 監査とテストの改善
 

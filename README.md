@@ -360,9 +360,10 @@ cargo test --release -p sofel-conformance
 輪郭の適合テストもグリフごとの比較を共用し、命令、overlap、制御箱を照合する（[ADR 0040](docs/adr/0040-stream-outline-reference.md)）。
 
 適合テストを最大2本の実行ファイルで並列に走らせるには、`sh scripts/test-conformance.sh 2` を使う（`jq` が必要。[ADR 0033](docs/adr/0033-ci-latency-and-ligature-iteration.md)）。
-引数を1にすると直列で実行する。
+第1引数を `1` にすると直列で走る。第2引数の既定値 `cargo` では Cargo が返した順で起動し、`priority` を指定すると、長い適合テストを先に起動する（[root ADR 0121](docs/adr/0121-start-long-conformance-tests-first.md)）。
 計測用の HarfBuzz は、元の include の順序を保った最大4個の翻訳単位に分け、native と wasm のビルドを並行したままコンパイラのメモリ使用量を抑える（[ADR 0038](docs/adr/0038-partition-benchmark-harfbuzz-units.md)）。
-CI ではこの runner を使い、参照ツールと計測用の C ライブラリは入力とツールチェーンが一致する場合にキャッシュから復元する。
+CI の比較工程は macOS で `2 priority`、Linux で `2 cargo` を指定する。[同一ランナーでの計測](docs/benchmarks/2026-12-05-conformance-queue-orders.md)
+参照ツールと計測用の C ライブラリは入力とツールチェーンが一致する場合にキャッシュから復元する。
 直列化の適合テストは、入力を一行ずつ書き、HarfBuzz の参照出力も一行ずつ比較して、全文の重複保持を避ける（[ADR 0035](docs/adr/0035-stream-serialization-reference-output.md)）。
 カラーグリフの適合テストはHarfBuzzの塗りをグリフごとに読み、各本文を比較する（[ADR 0043](docs/adr/0043-stream-harfbuzz-paint-records.md)）。
 SVG の機能別の検査は `sh scripts/test-svg-conformance.sh` で実行する。ギャラリーを生成して入力と出力の全31ケースを表示し、失敗や未実行の観測が残っていれば終了コード 1 を返す（[ADR 0074](docs/adr/0074-svg-feature-conformance.md)）。

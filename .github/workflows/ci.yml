@@ -331,8 +331,12 @@ jobs:
         run: sh scripts/measure-process-tree.sh sh tools/hb-dump/build.sh
       - name: Build VARC outline reference
         run: sh scripts/measure-process-tree.sh sh tools/hb-varc-reference/build.sh target/testdata/harfbuzz target/hb-varc-reference/hb-varc-reference musl
+      # ADR 0121: choose the conformance queue order using same-runner timings.
       - name: Compare with FreeType and HarfBuzz
-        run: sh scripts/measure-process-tree.sh sh scripts/test-conformance.sh 2
+        run: |
+          order=cargo
+          if [ "$RUNNER_OS" = macOS ]; then order=priority; fi
+          sh scripts/measure-process-tree.sh sh scripts/test-conformance.sh 2 "$order"
       - name: Check HarfBuzz-backed FreeType reference
         env:
           SOFEL_FT_DUMP_HB: ${{ github.workspace }}/target/ft-dump/ft-dump-harfbuzz
