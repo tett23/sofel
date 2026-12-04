@@ -380,6 +380,89 @@ fn adr0115_i1_amstelvar_avar2_pins_agree_with_harfbuzz() {
     }
 }
 
+#[test]
+fn adr0115_i1_stat_does_not_block_an_unrelated_varc_axis_pin() {
+    #[rustfmt::skip]
+    let stat = [
+        0, 1, 0, 1, 0, 8, 0, 1, 0, 0, 0, 20, 0, 2, 0, 0, 0, 28, 0, 2,
+        b'D', b'U', b'M', b'Y', 1, 0, 0, 0,
+        0, 4, 0, 16,
+        // Format 1 axis values for DUMY=0 and DUMY=1.
+        0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0,
+        0, 1, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0,
+    ];
+    assert_instanced_variant(
+        "stat",
+        "varc-unrelated-axis.ttf",
+        &[(Tag::new(b"STAT"), &stat)],
+        "--unicodes=U+AC01",
+        "DUMY=1",
+    );
+}
+
+#[test]
+fn adr0115_i1_cff2_and_varc_allow_an_unrelated_axis_range() {
+    #[rustfmt::skip]
+    let fvar = [
+        0, 1, 0, 0, 0, 16, 0, 2, 0, 1, 0, 20, 0, 0, 0, 8,
+        // TEST ranges from -1 to 1 and defaults to 0.
+        b'T', b'E', b'S', b'T', 255, 255, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0,
+    ];
+    #[rustfmt::skip]
+    let avar = [
+        // avar 2 with one identity segment map and null offsets.
+        0, 2, 0, 0, 0, 0, 0, 1, 0, 3, 192, 0, 192, 0, 0, 0, 0, 0, 64, 0, 64, 0,
+        0, 0, 0, 0, 0, 0, 0, 0,
+    ];
+    let fvar = (Tag::new(b"fvar"), fvar.as_slice());
+    for (name, extra) in [
+        (
+            "cff2-avar2",
+            &[fvar, (Tag::new(b"avar"), avar.as_slice())][..],
+        ),
+        ("cff2", &[fvar][..]),
+    ] {
+        assert_instanced_variant(name, "varc-short-cff2.otf", extra, "--gids=*", "TEST=0:1");
+    }
+}
+
+fn assert_instanced_variant(
+    name: &str,
+    source: &str,
+    extra: &[(Tag, &[u8])],
+    selection: &str,
+    spec: &str,
+) {
+    let path = paths::testdata()
+        .join("harfbuzz/test/api/fonts")
+        .join(source);
+    let data = std::fs::read(path).unwrap();
+    let font = Font::new(&data, 0).unwrap();
+    let mut tables: Vec<_> = font
+        .sfnt()
+        .records()
+        .map(|record| (record.tag, font.table(record.tag).unwrap()))
+        .collect();
+    tables.extend_from_slice(extra);
+    let variant = sofel_write::build_sfnt(&tables).unwrap();
+    let dir = std::env::temp_dir().join(format!("sofel-instance-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let source = dir.join("source.ttf");
+    std::fs::write(&source, variant).unwrap();
+    let args = [
+        format!("--font-file={}", source.display()),
+        selection.to_string(),
+        format!("--instance={spec}"),
+    ];
+    let theirs = harfbuzz(&paths::hb_dump(), &args, &dir.join("reference.ttf"));
+    let ours = subset::run_sofel_detailed(&args);
+    std::fs::remove_dir_all(dir).unwrap();
+    assert!(theirs.is_ok(), "{name}: {theirs:?}");
+    if let Some(problem) = compare_instance(&ours, &theirs) {
+        panic!("{name}: {problem}");
+    }
+}
+
 /// sofel ADR 0115 I1, I2 (全数の照合): every font with an `fvar` table
 /// under the test data, with each axis specification of
 /// [`instance_specs`] and all glyphs, gives HarfBuzz's bytes, or

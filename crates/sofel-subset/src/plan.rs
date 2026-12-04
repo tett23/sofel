@@ -233,11 +233,15 @@ impl Plan {
         }
         let flags = input.flags();
         let drop = input.set(SetKind::DropTables);
+        let kept = |tag: &[u8; 4]| {
+            let tag = Tag::new(tag);
+            font.table(tag).filter(|_| !drop.contains(tag.to_u32()))
+        };
         // normalize_axes_location
         let mut norm = instance::normalize(font, input.axes());
         let other_variation_tags = [
             b"gvar", b"GVAR", b"HVAR", b"VVAR", b"MVAR", b"cvar", b"CFF2", b"GDEF", b"GSUB",
-            b"GPOS", b"BASE", b"MATH", b"COLR", b"STAT",
+            b"GPOS", b"BASE", b"MATH", b"COLR",
         ];
         // A gvar/GVAR with no shared tuples and no glyph records has no
         // deltas to rebase. Its axis range can change as metadata alone.
@@ -361,6 +365,10 @@ impl Plan {
                 .set(SetKind::NoSubsetTables)
                 .contains(Tag::new(b"glyf").to_u32())
             && font.table(Tag::new(b"CFF2")).is_none();
+        let cff2_outlines = kept(b"CFF2").is_some()
+            && [b"glyf", b"GLYF", b"gvar", b"GVAR", b"cvar"]
+                .iter()
+                .all(|tag| kept(tag).is_none());
         let needs_rebase = |tag: &&[u8; 4]| {
             if input
                 .set(SetKind::NoSubsetTables)
@@ -445,6 +453,7 @@ impl Plan {
                         || pinned_glyf
                         || !norm.avar2_self_contained.is_empty()
                 }
+                b"CFF2" => cff2_outlines,
                 _ => false,
             };
             !handled && font.table(Tag::new(tag)).is_some()
@@ -478,35 +487,20 @@ impl Plan {
                 // self-contained pins apply deltas to the source outlines.
                 norm.normalized_coords.clear();
             }
-            let varc_tag = Tag::new(b"VARC");
-            let varc_retained = font.table(varc_tag).is_some()
-                && !drop.contains(varc_tag.to_u32())
-                && !varc_unselected;
             let no_other_variation_data = !other_variation_tags.iter().any(|tag| {
-                if *tag == b"STAT" && !varc_retained {
-                    return false;
-                }
                 if !needs_rebase(tag) {
                     return false;
                 }
                 let tag = Tag::new(tag);
                 !drop.contains(tag.to_u32())
             });
-            let simple_avar = (point_pins && drop.contains(Tag::new(b"avar").to_u32()))
+            let avar_axes_match = (point_pins && drop.contains(Tag::new(b"avar").to_u32()))
                 || norm.avar2
-                || (norm.avar2 && norm.all_axes_pinned)
                 || font.table(Tag::new(b"avar")).is_none_or(|data| {
                     sofel_font::read::avar::Avar::new(data).is_ok_and(|table| {
-                        table.major_version() == 1
-                            && table.axis_count() == norm.axis_tags.len()
-                            && (0..table.axis_count()).all(|axis| {
-                                table
-                                    .segment_map(axis)
-                                    .is_some_and(|map| sofel_font::var::map_float(&map, 0.0) == 0.0)
-                            })
+                        table.major_version() == 1 && table.axis_count() == norm.axis_tags.len()
                     })
                 });
-            let metadata_only = no_other_variation_data && simple_avar;
             let gvar_full_pin = norm.all_axes_pinned
                 && font.table(Tag::new(b"gvar")).is_some()
                 && font.table(Tag::new(b"GVAR")).is_none()
@@ -515,25 +509,11 @@ impl Plan {
                 && !other_variation_tags.iter().any(|tag| {
                     **tag != *b"gvar" && **tag != *b"GVAR" && font.table(Tag::new(tag)).is_some()
                 });
-            let kept = |tag: &[u8; 4]| {
-                let tag = Tag::new(tag);
-                font.table(tag).filter(|_| !drop.contains(tag.to_u32()))
-            };
-            let cff2_instance = (norm.all_axes_pinned
-                || (!norm.avar2
-                    && simple_avar
-                    && other_variation_tags
-                        .iter()
-                        .filter(|tag| **tag != b"CFF2" && **tag != b"STAT")
-                        .all(|tag| kept(tag).is_none() || !needs_rebase(tag))))
-                && kept(b"CFF2").is_some()
-                && [b"glyf", b"GLYF", b"gvar", b"GVAR", b"cvar", b"VARC"]
-                    .iter()
-                    .all(|t| kept(t).is_none());
+            let cff2_full_pin = norm.all_axes_pinned && cff2_outlines && kept(b"VARC").is_none();
             if !(norm.all_axes_pinned && norm.pinned_at_default)
-                && !metadata_only
+                && !(no_other_variation_data && avar_axes_match)
                 && !gvar_full_pin
-                && !cff2_instance
+                && !cff2_full_pin
             {
                 return Err(SubsetError::Unsupported {
                     tag: Tag::new(b"fvar"),
