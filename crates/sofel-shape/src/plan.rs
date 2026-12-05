@@ -397,7 +397,6 @@ impl<'a> ShapePlan<'a> {
     /// prepared plan returns it without computing or allocating again.
     #[must_use]
     pub fn with_prepared_chain_rules(mut self) -> Self {
-        crate::layout::apply::keep_probe_prepared_dispatch();
         if self.prepared_chain_rules.is_none() {
             self.prepared_chain_rules =
                 Some(Box::new(PreparedChainRules::new(&self.layout, &self.map)));

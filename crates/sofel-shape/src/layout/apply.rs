@@ -1332,13 +1332,6 @@ fn chain_rule_set_apply<'a>(
     false
 }
 
-// The two probe builds use the same source, types and retained cold body.
-const PROBE_PREPARED_DISPATCH: bool = option_env!("SOFEL_ADR0127_PROBE_DISPATCH").is_some();
-
-pub(crate) fn keep_probe_prepared_dispatch() {
-    core::hint::black_box(apply_prepared_chain_rule_set as *const ());
-}
-
 // Only the caller checks the opt-in state. The plain function above is
 // the original function in full, including rule collection and matching.
 #[inline(always)]
@@ -1348,8 +1341,7 @@ fn dispatch_chain_rule_set<'a>(
     index: usize,
     m: RuleMatch<'a>,
 ) -> bool {
-    if PROBE_PREPARED_DISPATCH
-        && c.plan.prepared_chain_rules.is_some()
+    if c.plan.prepared_chain_rules.is_some()
         && let Some(applied) = apply_prepared_chain_rule_set(c, sets, index, m)
     {
         return applied;
@@ -1473,69 +1465,96 @@ fn apply_chain_rules<'a>(
 }
 
 /// `ChainContextFormat1`..`ChainContextFormat5`.
+#[inline(never)]
 pub(crate) fn apply_chain_context<'a>(
     c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
     s: &ChainedSequenceContext<'a>,
 ) -> bool {
-    let glyph = GlyphId(c.buffer.cur(0).codepoint);
-    match s {
-        ChainedSequenceContext::Glyphs {
-            coverage,
-            rule_sets,
-        } => {
-            let Some(index) = coverage.get(glyph) else {
-                return false;
-            };
-            dispatch_chain_rule_set(
-                c,
-                rule_sets,
-                usize::try_from(index).unwrap_or(usize::MAX),
-                RuleMatch::Glyphs,
-            )
-        }
-        ChainedSequenceContext::Classes {
-            coverage,
-            backtrack_class_def,
-            input_class_def,
-            lookahead_class_def,
-            rule_sets,
-        } => {
-            if coverage.get(glyph).is_none() {
-                return false;
-            }
-            let class = c.chain_class(*input_class_def, glyph);
-            let m = RuleMatch::Classes {
-                backtrack: *backtrack_class_def,
-                input: *input_class_def,
-                lookahead: *lookahead_class_def,
-            };
-            dispatch_chain_rule_set(
-                c,
-                rule_sets,
-                usize::try_from(class).unwrap_or(usize::MAX),
-                m,
-            )
-        }
-        ChainedSequenceContext::Coverages {
-            backtrack,
-            input,
-            lookahead,
-            lookups,
-        } => {
-            let first = input.get(0).ok().flatten();
-            if first.and_then(|f| f.get(glyph)).is_none() {
-                return false;
-            }
-            chain_context_apply_lookup(
-                c,
-                (backtrack.len(), MatchFn::Coverage(*backtrack, 0)),
-                (input.len(), MatchFn::Coverage(*input, 1)),
-                (lookahead.len(), MatchFn::Coverage(*lookahead, 0)),
-                *lookups,
-            )
-        }
-    }
+    apply_chain_context_ordinary(c, s)
 }
+
+// Both alternatives are emitted in one Rust compilation; the experiment
+// makes the same entry jump to the active body in each linked binary.
+macro_rules! probe_chain_caller {
+    ($caller:ident, $apply_rules:ident) => {
+        #[inline(never)]
+        fn $caller<'a>(
+            c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+            s: &ChainedSequenceContext<'a>,
+        ) -> bool {
+            let glyph = GlyphId(c.buffer.cur(0).codepoint);
+            match s {
+                ChainedSequenceContext::Glyphs {
+                    coverage,
+                    rule_sets,
+                } => {
+                    let Some(index) = coverage.get(glyph) else {
+                        return false;
+                    };
+                    $apply_rules(
+                        c,
+                        rule_sets,
+                        usize::try_from(index).unwrap_or(usize::MAX),
+                        RuleMatch::Glyphs,
+                    )
+                }
+                ChainedSequenceContext::Classes {
+                    coverage,
+                    backtrack_class_def,
+                    input_class_def,
+                    lookahead_class_def,
+                    rule_sets,
+                } => {
+                    if coverage.get(glyph).is_none() {
+                        return false;
+                    }
+                    let class = c.chain_class(*input_class_def, glyph);
+                    let m = RuleMatch::Classes {
+                        backtrack: *backtrack_class_def,
+                        input: *input_class_def,
+                        lookahead: *lookahead_class_def,
+                    };
+                    $apply_rules(
+                        c,
+                        rule_sets,
+                        usize::try_from(class).unwrap_or(usize::MAX),
+                        m,
+                    )
+                }
+                ChainedSequenceContext::Coverages {
+                    backtrack,
+                    input,
+                    lookahead,
+                    lookups,
+                } => {
+                    let first = input.get(0).ok().flatten();
+                    if first.and_then(|f| f.get(glyph)).is_none() {
+                        return false;
+                    }
+                    chain_context_apply_lookup(
+                        c,
+                        (backtrack.len(), MatchFn::Coverage(*backtrack, 0)),
+                        (input.len(), MatchFn::Coverage(*input, 1)),
+                        (lookahead.len(), MatchFn::Coverage(*lookahead, 0)),
+                        *lookups,
+                    )
+                }
+            }
+        }
+    };
+}
+
+probe_chain_caller!(apply_chain_context_ordinary, chain_rule_set_apply);
+probe_chain_caller!(apply_chain_context_prepared, dispatch_chain_rule_set);
+
+type ProbeChainCaller =
+    for<'a> fn(&mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>, &ChainedSequenceContext<'a>) -> bool;
+
+// Keep the two bodies in the object even though the compiler sees only
+// the ordinary default entry. The final links select which body is active.
+#[used]
+static PROBE_KEEP_CALLERS: [ProbeChainCaller; 2] =
+    [apply_chain_context_ordinary, apply_chain_context_prepared];
 
 /// `apply_forward`.
 fn apply_forward(c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>, index: usize) -> bool {
