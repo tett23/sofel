@@ -1,0 +1,176 @@
+name: Reference tools cache probe
+
+on:
+  push:
+    branches: [codex/probe-ci-reference-cache]
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Fetch pinned reference sources
+        shell: bash
+        run: |
+          probe="$RUNNER_TEMP/reference-cache-probe"
+          mkdir -p "$probe/results"
+          printf 'PROBE_ROOT=%s\n' "$probe" >> "$GITHUB_ENV"
+          sh scripts/build-ci-reference-tools.sh --pins > "$probe/results/sources.lock"
+          sh scripts/fetch-testdata.sh "$probe/results/sources.lock"
+      - name: Identify the unchanged build inputs
+        id: before
+        shell: bash
+        env:
+          OLD_INPUTS: ${{ hashFiles('.github/workflows/ci.yml', 'testdata.lock', 'tools/ft-dump/**', 'tools/hb-dump/**', 'tools/variation-sample.h') }}
+        run: |
+          test -n "$OLD_INPUTS"
+          # Keep both policies in a probe-only namespace, even on reruns.
+          prefix="sofel-reference-cache-probe-v1-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$RUNNER_OS-$RUNNER_ARCH"
+          printf 'CACHE_PREFIX=%s\n' "$prefix" >> "$GITHUB_ENV"
+          sh scripts/build-ci-reference-tools.sh --cache-inputs > "$PROBE_ROOT/results/build-inputs.txt"
+          inputs=$(shasum -a 256 < "$PROBE_ROOT/results/build-inputs.txt" | cut -d ' ' -f 1)
+          printf 'old=%s-old-%s\nnew=%s-new-%s\n' "$prefix" "$OLD_INPUTS" "$prefix" "$inputs" >> "$GITHUB_OUTPUT"
+      - name: Build and check the four tools before saving
+        shell: bash
+        run: |
+          cat > "$PROBE_ROOT/verify.sh" <<'SH'
+          #!/bin/sh
+          set -eu
+          probe=${PROBE_ROOT:?}
+          result="$probe/results/${1:?}"
+          mkdir -p "$result"
+          font="$GITHUB_WORKSPACE/target/testdata/harfbuzz/test/api/fonts/Roboto-Regular.abcAE.ttf"
+          cd "$probe/bin"
+          shasum -a 256 ft-dump/ft-dump ft-dump/ft-dump-filtered \
+              ft-dump/ft-dump-harfbuzz hb-dump/hb-dump > "$result/sha256.txt"
+          ft-dump/ft-dump --outline 16 "$font" > "$result/ft-outline.txt"
+          ft-dump/ft-dump-filtered --raster 16 --lcd "$font" > "$result/ft-lcd.txt"
+          ft-dump/ft-dump-harfbuzz --auto-style 1 "$font" > "$result/ft-hb-style.txt"
+          printf 'office AV\n' > "$probe/text.txt"
+          hb-dump/hb-dump --shape "$font" "$probe/text.txt" ltr '' > "$result/hb-shape.txt"
+          for output in "$result"/ft-* "$result"/hb-*; do
+              test -s "$output"
+          done
+          SH
+          sh scripts/build-ci-reference-tools.sh "$GITHUB_WORKSPACE/target/testdata" "$PROBE_ROOT/bin"
+          sh "$PROBE_ROOT/verify.sh" seed
+          rm -f "$PROBE_ROOT/bin/ft-dump/psrandom.o" "$PROBE_ROOT/bin/ft-dump/harfbuzz.o"
+      - name: Save the old-style key
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.PROBE_ROOT }}/bin
+          key: ${{ steps.before.outputs.old }}
+      - name: Save the build-input key
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.PROBE_ROOT }}/bin
+          key: ${{ steps.before.outputs.new }}
+      - name: Check that the unchanged old-style key exists
+        id: old-seed
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.PROBE_ROOT }}/bin
+          key: ${{ steps.before.outputs.old }}
+          lookup-only: true
+          fail-on-cache-miss: true
+      - name: Simulate an unrelated workflow edit
+        shell: bash
+        env:
+          OLD_SEED_HIT: ${{ steps.old-seed.outputs.cache-hit }}
+        run: |
+          test "$OLD_SEED_HIT" = true
+          cp .github/workflows/ci.yml "$PROBE_ROOT/ci-original.yml"
+          printf '\n# Probe-only unrelated workflow edit.\n' >> .github/workflows/ci.yml
+      - name: Identify the keys after the edit
+        id: after
+        shell: bash
+        env:
+          OLD_INPUTS: ${{ hashFiles('.github/workflows/ci.yml', 'testdata.lock', 'tools/ft-dump/**', 'tools/hb-dump/**', 'tools/variation-sample.h') }}
+          BEFORE_OLD_KEY: ${{ steps.before.outputs.old }}
+          BEFORE_NEW_KEY: ${{ steps.before.outputs.new }}
+        run: |
+          test -n "$OLD_INPUTS"
+          sh scripts/build-ci-reference-tools.sh --cache-inputs > "$PROBE_ROOT/results/build-inputs-after.txt"
+          cmp "$PROBE_ROOT/results/build-inputs.txt" "$PROBE_ROOT/results/build-inputs-after.txt"
+          inputs=$(shasum -a 256 < "$PROBE_ROOT/results/build-inputs-after.txt" | cut -d ' ' -f 1)
+          old="$CACHE_PREFIX-old-$OLD_INPUTS"
+          new="$CACHE_PREFIX-new-$inputs"
+          test "$old" != "$BEFORE_OLD_KEY"
+          test "$new" = "$BEFORE_NEW_KEY"
+          printf 'old=%s\nnew=%s\n' "$old" "$new" >> "$GITHUB_OUTPUT"
+          printf 'old before=%s\nold after=%s\nnew before=%s\nnew after=%s\n' \
+              "$BEFORE_OLD_KEY" "$old" "$BEFORE_NEW_KEY" "$new" > "$PROBE_ROOT/results/keys.txt"
+          cp "$PROBE_ROOT/ci-original.yml" .github/workflows/ci.yml
+          git diff --exit-code -- .github/workflows/ci.yml
+          rm -rf "$PROBE_ROOT/bin"
+          perl -MTime::HiRes=clock_gettime,CLOCK_MONOTONIC -e 'printf "%.0f\n", 1000 * clock_gettime(CLOCK_MONOTONIC)' > "$PROBE_ROOT/old-start-ms"
+      - name: Look up the changed old-style key
+        id: old
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.PROBE_ROOT }}/bin
+          key: ${{ steps.after.outputs.old }}
+      - name: Time the rebuild after the old-style cache miss
+        shell: bash
+        env:
+          OLD_MATCH: ${{ steps.old.outputs.cache-matched-key }}
+        run: |
+          miss_end=$(perl -MTime::HiRes=clock_gettime,CLOCK_MONOTONIC -e 'printf "%.0f\n", 1000 * clock_gettime(CLOCK_MONOTONIC)')
+          test -z "$OLD_MATCH"
+          test ! -e "$PROBE_ROOT/bin/ft-dump/ft-dump"
+          sh scripts/build-ci-reference-tools.sh "$GITHUB_WORKSPACE/target/testdata" "$PROBE_ROOT/bin"
+          rebuild_end=$(perl -MTime::HiRes=clock_gettime,CLOCK_MONOTONIC -e 'printf "%.0f\n", 1000 * clock_gettime(CLOCK_MONOTONIC)')
+          old_start=$(cat "$PROBE_ROOT/old-start-ms")
+          printf 'Old cache miss: %s ms\nOld rebuild: %s ms\nOld total: %s ms\n' \
+              "$((miss_end - old_start))" "$((rebuild_end - miss_end))" \
+              "$((rebuild_end - old_start))" > "$PROBE_ROOT/results/timings.txt"
+          sh "$PROBE_ROOT/verify.sh" rebuild
+          for output in ft-outline ft-lcd ft-hb-style hb-shape; do
+              cmp "$PROBE_ROOT/results/seed/$output.txt" "$PROBE_ROOT/results/rebuild/$output.txt"
+          done
+          rm -rf "$PROBE_ROOT/bin"
+          perl -MTime::HiRes=clock_gettime,CLOCK_MONOTONIC -e 'printf "%.0f\n", 1000 * clock_gettime(CLOCK_MONOTONIC)' > "$PROBE_ROOT/new-start-ms"
+      - name: Restore the unchanged build-input key
+        id: new
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.PROBE_ROOT }}/bin
+          key: ${{ steps.after.outputs.new }}
+          fail-on-cache-miss: true
+      - name: Verify restored binaries and smoke outputs
+        shell: bash
+        env:
+          NEW_HIT: ${{ steps.new.outputs.cache-hit }}
+        run: |
+          new_end=$(perl -MTime::HiRes=clock_gettime,CLOCK_MONOTONIC -e 'printf "%.0f\n", 1000 * clock_gettime(CLOCK_MONOTONIC)')
+          test "$NEW_HIT" = true
+          new_start=$(cat "$PROBE_ROOT/new-start-ms")
+          printf 'New cache restore: %s ms\n' "$((new_end - new_start))" >> "$PROBE_ROOT/results/timings.txt"
+          sh "$PROBE_ROOT/verify.sh" restore
+          diff -r "$PROBE_ROOT/results/seed" "$PROBE_ROOT/results/restore"
+          {
+              echo '### Reference tools on the same runner'
+              echo
+              cat "$PROBE_ROOT/results/timings.txt"
+              echo
+              echo 'Confirmed an exact old-key miss and new-key hit.'
+              echo 'All four restored binaries and smoke outputs match the seed.'
+              echo 'The four rebuilt tools produced the same smoke outputs as the seed.'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload probe results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reference-cache-${{ runner.os }}-${{ runner.arch }}
+          path: ${{ env.PROBE_ROOT }}/results
+          if-no-files-found: warn
