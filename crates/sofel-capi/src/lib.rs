@@ -45,7 +45,7 @@ use sofel_outline::{
 use sofel_raster::{Bitmap, FillRule, PixelBox, RasterError, Rasterizer, RenderOptions};
 
 /// `SOFEL_VERSION_MAJOR`.
-pub const VERSION_MAJOR: u32 = 0;
+pub const VERSION_MAJOR: u32 = 1;
 /// `SOFEL_VERSION_MINOR`.
 pub const VERSION_MINOR: u32 = 0;
 /// `SOFEL_VERSION_PATCH`.

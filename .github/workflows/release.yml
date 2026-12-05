@@ -1,0 +1,152 @@
+name: Release packages
+
+on:
+  pull_request:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    name: Check release version
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - name: Verify the version and release notes
+        id: version
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            version=$(sh scripts/release-version.sh "$GITHUB_REF_NAME")
+          else
+            version=$(sh scripts/release-version.sh)
+          fi
+          wrong_tag="v${version%%-*}-wrong-$GITHUB_RUN_ID"
+          if sh scripts/release-version.sh "$wrong_tag" 2>mismatch.log; then
+            echo "Release version check accepted a mismatched tag" >&2
+            exit 1
+          fi
+          grep -F "differs from workspace version" mismatch.log
+          tag="v$version"
+          notice=$(grep -m 1 '^Portions of this software are copyright ' THIRD_PARTY_NOTICES.md)
+          grep -Fx -- "$notice" "docs/release-notes/$tag.md"
+          printf 'tag=%s\n' "$tag" >> "$GITHUB_OUTPUT"
+
+  package:
+    name: Package ${{ matrix.target }}
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+          - runner: macos-latest
+            target: aarch64-apple-darwin
+          - runner: ubuntu-latest
+            target: wasm32-wasip1
+    runs-on: ${{ matrix.runner }}
+    env:
+      RELEASE_TAG: ${{ needs.version.outputs.tag }}
+      RELEASE_TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - run: rustup target add "$RELEASE_TARGET"
+      - if: matrix.target == 'wasm32-wasip1'
+        uses: bytecodealliance/actions/wasmtime/setup@9152e710e9f7182e4c29ad218e4f335a7b203613 # v1.1.3
+      - name: Build and inspect the archive
+        run: sh scripts/release-package.sh "$RELEASE_TARGET" dist "$RELEASE_TAG"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package-${{ matrix.target }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  checksums:
+    name: Verify all release assets
+    needs: [version, package]
+    runs-on: ubuntu-latest
+    env:
+      RELEASE_TAG: ${{ needs.version.outputs.tag }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: package-*
+          path: dist
+          merge-multiple: true
+      - name: Verify the complete asset set and generate SHA-256 checksums
+        shell: bash
+        working-directory: dist
+        run: |
+          expected=(
+            "sofel-$RELEASE_TAG-aarch64-apple-darwin.tar.gz"
+            "sofel-$RELEASE_TAG-wasm32-wasip1.tar.gz"
+            "sofel-$RELEASE_TAG-x86_64-unknown-linux-gnu.tar.gz"
+          )
+          diff -u <(printf '%s\n' "${expected[@]}") <(find . -mindepth 1 -printf '%P\n' | LC_ALL=C sort)
+          sha256sum "${expected[@]}" | tee SHA256SUMS
+          sha256sum --check --strict SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-assets
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    name: Publish the GitHub release
+    if: github.ref_type == 'tag'
+    needs: [version, checksums]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RELEASE_TAG: ${{ needs.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-assets
+          path: dist
+      - name: Verify the draft assets before publishing
+        shell: bash
+        run: |
+          (
+            cd dist
+            sha256sum --check --strict SHA256SUMS
+          )
+          flags=()
+          if [[ "$RELEASE_TAG" == *-* ]]; then
+            flags+=(--prerelease)
+          fi
+          notes="docs/release-notes/$RELEASE_TAG.md"
+          if gh release view "$RELEASE_TAG" --json isDraft > existing-release.json 2>/dev/null; then
+            jq -e '.isDraft == true' existing-release.json
+            gh release edit "$RELEASE_TAG" --notes-file "$notes" "${flags[@]}"
+          else
+            gh release create "$RELEASE_TAG" --verify-tag --draft \
+              --title "sofel $RELEASE_TAG" --notes-file "$notes" "${flags[@]}"
+          fi
+          gh release upload "$RELEASE_TAG" --clobber dist/*
+          mkdir verified
+          gh release download "$RELEASE_TAG" --pattern '*' --dir verified
+          diff -u <(ls -1 dist | LC_ALL=C sort) <(ls -1 verified | LC_ALL=C sort)
+          cmp dist/SHA256SUMS verified/SHA256SUMS
+          (
+            cd verified
+            sha256sum --check --strict SHA256SUMS
+          )
+          gh release edit "$RELEASE_TAG" --draft=false "${flags[@]}"
