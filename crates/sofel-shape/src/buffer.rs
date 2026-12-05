@@ -1606,12 +1606,15 @@ pub(crate) const MAX_SYLLABLE_LENGTH: usize = 64;
 #[derive(Clone, Debug, Default)]
 pub struct UnicodeBuffer {
     pub(crate) buf: Buffer,
+    // Empty arrays retained from the previous glyph buffer.
+    pub(crate) recycled_infos: Vec<GlyphInfo>,
+    pub(crate) recycled_positions: Vec<GlyphPosition>,
 }
 
 impl UnicodeBuffer {
     /// An empty buffer with the default settings (`hb_buffer_create`).
     pub fn new() -> UnicodeBuffer {
-        UnicodeBuffer { buf: Buffer::new() }
+        Self::default()
     }
 
     /// Removes the characters and the context, keeping the settings
@@ -1892,10 +1895,15 @@ impl GlyphBuffer {
     /// An empty [`UnicodeBuffer`] with the settings of the buffer that
     /// was shaped and the memory of this one (`hb_buffer_clear_contents`
     /// on the same `hb_buffer_t`).
-    pub fn into_unicode(self) -> UnicodeBuffer {
-        let mut buf = self.spare;
-        buf.clear();
-        UnicodeBuffer { buf }
+    pub fn into_unicode(mut self) -> UnicodeBuffer {
+        self.spare.clear();
+        self.infos.clear();
+        self.positions.clear();
+        UnicodeBuffer {
+            buf: self.spare,
+            recycled_infos: self.infos,
+            recycled_positions: self.positions,
+        }
     }
 
     /// Reorders the glyphs of each cluster into a canonical order and

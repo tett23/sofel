@@ -720,6 +720,73 @@ fn buffers_are_reused() {
 }
 
 #[test]
+fn adr0141_i1_i2_i3_recycles_results_across_empty_and_short_inputs() {
+    let gsub = simple_layout(
+        &[b"liga"],
+        vec![lookup(
+            4,
+            0,
+            vec![ligature_subst(F as u16, &[(&[I as u16], FI as u16)])],
+        )],
+    );
+    let data = make_font(false, vec![(b"GSUB", gsub)]);
+    let font = Font::new(&data, 0).unwrap();
+    let instance = font.default_instance();
+    let scale = Scale::unscaled(&font);
+    let plan = ShapePlan::new(instance, props(Direction::Ltr), &[]);
+    let flags = BufferFlags::BOT.union(BufferFlags::PRODUCE_UNSAFE_TO_CONCAT);
+    let new_input = || {
+        let mut input = UnicodeBuffer::new();
+        input.set_flags(flags);
+        input.set_cluster_level(ClusterLevel::MonotoneCharacters);
+        input.set_replacement_codepoint(u32::from('b'));
+        input.set_invisible_glyph(B);
+        input.set_not_found_glyph(A);
+        input.set_not_found_variation_selector_glyph(Some(FI));
+        input
+    };
+
+    let mut input = new_input();
+    let mut first_pointers = None;
+    for text in ["afifiabafi​", "b", "", "bafiafifi​a"] {
+        let mut fresh = new_input();
+        fresh.push_utf8(text.as_bytes(), 0, None);
+        let expected = shape(instance, &scale, &plan, fresh);
+
+        input.push_utf8(text.as_bytes(), 0, None);
+        input.set_random_state(21);
+        let actual = shape(instance, &scale, &plan, input);
+        assert_eq!(actual.glyph_infos(), expected.glyph_infos(), "{text:?}");
+        assert_eq!(
+            actual.glyph_positions(),
+            expected.glyph_positions(),
+            "{text:?}"
+        );
+        assert_eq!(actual.direction(), expected.direction());
+
+        let pointers = (
+            actual.glyph_infos().as_ptr(),
+            actual.glyph_positions().as_ptr(),
+        );
+        assert_eq!(
+            *first_pointers.get_or_insert(pointers),
+            pointers,
+            "{text:?}"
+        );
+
+        input = actual.into_unicode();
+        assert!(input.is_empty());
+        assert_eq!(input.flags(), flags);
+        assert_eq!(input.cluster_level(), ClusterLevel::MonotoneCharacters);
+        assert_eq!(input.replacement_codepoint(), u32::from('b'));
+        assert_eq!(input.invisible_glyph(), B);
+        assert_eq!(input.not_found_glyph(), A);
+        assert_eq!(input.not_found_variation_selector_glyph(), Some(FI));
+        assert_eq!(input.random_state(), 1);
+    }
+}
+
+#[test]
 fn adr0027_i_gpos_variation_index_applies_without_ppem() {
     use sofel_font::var::{Location, Variation};
 

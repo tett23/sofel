@@ -5,8 +5,6 @@
 //! `src/hb-fallback-shape.cc`, and HarfRust 0.15.0 `src/shape.rs`, MIT;
 //! see THIRD_PARTY_NOTICES.md.
 
-use alloc::vec::Vec;
-
 use sofel_font::read::GlyphId;
 use sofel_font::{GlyphExtents, var::Instance};
 use sofel_unicode::GeneralCategory;
@@ -49,19 +47,19 @@ pub fn shape_with_extents(
     instance: Instance<'_, '_, '_, '_>,
     scale: &Scale,
     plan: &ShapePlan<'_>,
-    buffer: UnicodeBuffer,
+    mut buffer: UnicodeBuffer,
     extents: &dyn Fn(GlyphId) -> Option<GlyphExtents>,
 ) -> GlyphBuffer {
-    let mut buf = buffer.buf;
+    let buf = &mut buffer.buf;
     buf.direction = plan.props.direction;
     buf.script = plan.props.script;
     let mut sf = ShapeFont::new(instance, *scale, extents, None);
     buf.enter();
     if buf.len > 0 {
-        shape_internal(plan, &mut sf, &mut buf);
+        shape_internal(plan, &mut sf, buf);
     }
     buf.leave();
-    into_glyph_buffer(buf)
+    into_glyph_buffer(buffer)
 }
 
 /// Shape with a child font's per-query functions and synthetic settings.
@@ -70,47 +68,43 @@ pub fn shape_with_subfont<'f, 'a, 'l, 's>(
     instance: Instance<'f, 'a, 'l, 's>,
     subfont: &'f SubFont<'f>,
     plan: &ShapePlan<'_>,
-    buffer: UnicodeBuffer,
+    mut buffer: UnicodeBuffer,
 ) -> GlyphBuffer {
-    let mut buf = buffer.buf;
+    let buf = &mut buffer.buf;
     buf.direction = plan.props.direction;
     buf.script = plan.props.script;
     let extents = |g| instance.glyf_extents(g);
     let mut sf = ShapeFont::new(instance, subfont.scale(), &extents, Some(subfont));
     buf.enter();
     if buf.len > 0 {
-        shape_internal(plan, &mut sf, &mut buf);
+        shape_internal(plan, &mut sf, buf);
     }
     buf.leave();
-    into_glyph_buffer(buf)
+    into_glyph_buffer(buffer)
 }
 
 /// Moves the working buffer's glyphs out into a [`GlyphBuffer`].
-fn into_glyph_buffer(mut buf: Buffer) -> GlyphBuffer {
-    let len = buf.len;
-    let infos: Vec<GlyphInfo> = buf
-        .infos()
-        .iter()
-        .map(|i| GlyphInfo {
-            glyph: i.codepoint,
-            cluster: i.cluster,
-            flags: GlyphFlags(i.mask & GlyphFlags::DEFINED.0),
-        })
-        .collect();
-    let positions: Vec<GlyphPosition> = if buf.have_positions {
-        buf.pos
-            .range(0, len)
-            .iter()
-            .map(|p| GlyphPosition {
-                x_advance: p.x_advance,
-                y_advance: p.y_advance,
-                x_offset: p.x_offset,
-                y_offset: p.y_offset,
-            })
-            .collect()
+fn into_glyph_buffer(buffer: UnicodeBuffer) -> GlyphBuffer {
+    let UnicodeBuffer {
+        mut buf,
+        recycled_infos: mut infos,
+        recycled_positions: mut positions,
+    } = buffer;
+    infos.extend(buf.infos().iter().map(|i| GlyphInfo {
+        glyph: i.codepoint,
+        cluster: i.cluster,
+        flags: GlyphFlags(i.mask & GlyphFlags::DEFINED.0),
+    }));
+    if buf.have_positions {
+        positions.extend(buf.pos.range(0, buf.len).iter().map(|p| GlyphPosition {
+            x_advance: p.x_advance,
+            y_advance: p.y_advance,
+            x_offset: p.x_offset,
+            y_offset: p.y_offset,
+        }));
     } else {
-        alloc::vec![GlyphPosition::default(); len]
-    };
+        positions.resize(buf.len, GlyphPosition::default());
+    }
     let direction = buf.direction;
     buf.clear();
     GlyphBuffer {
@@ -760,9 +754,9 @@ pub fn shape_fallback_with_subfont<'f>(
 fn fallback_with_font(
     sf: &mut ShapeFont<'_, '_, '_, '_>,
     props: &ResolvedProperties,
-    buffer: UnicodeBuffer,
+    mut buffer: UnicodeBuffer,
 ) -> GlyphBuffer {
-    let mut buf = buffer.buf;
+    let buf = &mut buffer.buf;
     buf.direction = props.direction;
     buf.script = props.script;
     let space = sf.nominal_glyph(0x20);
@@ -797,5 +791,5 @@ fn fallback_with_font(
         buf.reverse();
     }
     buf.clear_glyph_flags();
-    into_glyph_buffer(buf)
+    into_glyph_buffer(buffer)
 }
