@@ -1,8 +1,8 @@
-name: Raster overlap sweep iterates bitmap of touched cells
+name: Raster hit bitmap warmup and repeat controls
 
 on:
   push:
-    branches: [codex/probe-raster-hit-cells]
+    branches: [codex/recheck-raster-hit-cells]
 
 permissions:
   contents: read
