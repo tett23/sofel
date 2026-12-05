@@ -33,12 +33,10 @@ for platform in native wasm; do
     configure_mode() {
         case "$1" in
             A) side=A; width=999999 ;;
-            O) side=B; width=999999 ;;
             I) side=B; width=0 ;;
-            W32) side=B; width=32 ;;
         esac
     }
-    for mode in A O I W32; do
+    for mode in A I; do
         configure_mode "$mode"
         if [ "$platform" = native ]; then
             SOFEL_PROBE_RASTER_MIN_WIDTH="$width" taskset -c "$cpu" "$out/pixels-$side" > "$out/pixels-$mode.dump"
@@ -61,11 +59,11 @@ for platform in native wasm; do
                 --env "SOFEL_PROBE_RASTER_MIN_WIDTH=$width" "$out/bench-$side.wasm" --filter FreeType-gray-hit-cells "$@"
         fi
     }
-    for mode in A O I W32; do
+    for mode in A I; do
         run_bench "$mode" --once > "$out/warmup-$platform-$mode.log" 2>&1
     done
     round=0
-    for mode in A A O I W32 W32 I O A; do
+    for mode in A A A I I A I A A I; do
         round=$((round+1))
         log="$out/$platform-$round-$mode.log"
         run_bench "$mode" > "$log" 2>&1

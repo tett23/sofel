@@ -1,8 +1,8 @@
-name: Specialized raster band A/B
+name: All-width raster index without std
 
 on:
   push:
-    branches: [codex/probe-raster-specialized-bands]
+    branches: [codex/probe-raster-no-std-index]
 
 permissions:
   contents: read
@@ -72,6 +72,8 @@ jobs:
       - name: Compare the native rasterizer with FreeType
         run: |
           set -o pipefail
+          cargo test --release -p sofel-raster
+          cargo check -p sofel-raster --target wasm32-unknown-unknown
           sh tools/ft-dump/build.sh
           sh tools/ft-dump/build.sh target/testdata/freetype target/ft-dump/ft-dump-filtered --filtered-lcd
           SOFEL_REQUIRE_TESTDATA=1 cargo test --release -p sofel-conformance --test raster -- --nocapture 2>&1 | tee "$RUNNER_TEMP/specialized-raster-bands/freetype-conformance.txt"

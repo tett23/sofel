@@ -55,17 +55,6 @@
 #![forbid(unsafe_code)]
 
 extern crate alloc;
-extern crate std;
-
-fn probe_min_width() -> usize {
-    static WIDTH: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-    *WIDTH.get_or_init(|| {
-        std::env::var("SOFEL_PROBE_RASTER_MIN_WIDTH")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(32)
-    })
-}
 
 mod bitmap_paint;
 mod blend;
@@ -801,7 +790,7 @@ impl Rasterizer {
             } else {
                 1
             };
-            if !self.reference && w >= probe_min_width() {
+            if !self.reference {
                 self.sweep_bands::<TrackHits>(shift.x, shift.y, mul, grid, w, h, options.fill);
             } else {
                 self.sweep_bands::<NoBandHits>(shift.x, shift.y, mul, grid, w, h, options.fill);
@@ -1093,5 +1082,75 @@ fn add_samples(sums: &mut [u16], from: usize, to: usize, v: u16) {
             *d = d.saturating_add(v.saturating_mul(n));
         }
         x = end;
+    }
+}
+
+#[cfg(test)]
+mod indexed_band_tests {
+    use super::*;
+
+    #[test]
+    fn adr0136_i3_band_index_tracks_word_boundaries() {
+        let mut scratch = Vec::new();
+        let mut tracker = TrackedBandHits::new(&mut scratch, 66usize.div_ceil(64), 1);
+        for column in [63, 64, 65] {
+            tracker.mark(0, column);
+        }
+        assert_eq!(tracker.bits, &[1 << 63, 3]);
+        let tracker = TrackedBandHits::new(&mut scratch, 8193usize.div_ceil(64), 1);
+        assert_eq!(tracker.bits.len(), 129);
+        assert!(tracker.bits.iter().all(|bits| *bits == 0));
+    }
+
+    #[test]
+    fn adr0136_i1_i2_indexed_bands_match_reference_across_renders() {
+        fn rectangle(raster: &mut Rasterizer, width: i32) {
+            let point = |x: i32, y: i32| Point {
+                x: x.wrapping_mul(64),
+                y: y.wrapping_mul(64),
+            };
+            raster.clear();
+            raster.move_to(point(0, 0));
+            raster.line_to(point(width, 0));
+            raster.line_to(point(width, 3));
+            raster.line_to(point(0, 3));
+            raster.close();
+        }
+        for capacity in [64, 8192] {
+            let mut trial = Rasterizer::with_band_cells(capacity);
+            let mut reference = Rasterizer::with_band_cells(capacity);
+            reference.set_reference_sweep(true);
+            for width in [0, 1, 65, 64, 63, 800, 1] {
+                for fill in [FillRule::NonZero, FillRule::EvenOdd] {
+                    for overlap in [false, true] {
+                        rectangle(&mut trial, width);
+                        rectangle(&mut reference, width);
+                        let options = RenderOptions {
+                            fill,
+                            overlap,
+                            ppem: None,
+                        };
+                        let actual = trial.render(options).expect("indexed render");
+                        let expected = reference.render(options).expect("reference render");
+                        assert_eq!(
+                            (
+                                actual.left,
+                                actual.top,
+                                actual.width,
+                                actual.rows,
+                                actual.pixels
+                            ),
+                            (
+                                expected.left,
+                                expected.top,
+                                expected.width,
+                                expected.rows,
+                                expected.pixels
+                            )
+                        );
+                    }
+                }
+            }
+        }
     }
 }
