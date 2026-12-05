@@ -40,7 +40,7 @@ impl Default for Config {
         Config {
             min_batch_ns: 10_000_000,
             warmup: 3,
-            samples: 30,
+            samples: 9,
         }
     }
 }
