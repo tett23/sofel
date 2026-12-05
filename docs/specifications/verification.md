@@ -90,6 +90,7 @@ SVG ページ出力では、空のページ、単字、半透明の重なり、�
 - 第2引数の既定値 `cargo` では Cargo が返した順で実行ファイルをキューに入れる。`priority` では Cargo のターゲット名が `autohint`、`cff_hint`、`ft_charmap_lookup` に一致するものをこの順に先に入れ、残りは Cargo が返した順に入れる。ほかの値を指定すると終了コード2となる（[ADR 0121](../adr/0121-start-long-conformance-tests-first.md)）。
 - 通常 CI の `Compare with FreeType and HarfBuzz` では、macOS で `2 priority`、Linux で `2 cargo` を渡す。[同一ランナーでの計測](../benchmarks/2026-12-05-conformance-queue-orders.md)
 - CI の `conformance` はRustのrelease成果物を、`generators` は生成ツールのビルド成果物をそれぞれキャッシュし、更新の判定は Cargo に任せる（[ADR 0033](../adr/0033-ci-latency-and-ligature-iteration.md)）。C の参照ツールと計測用ライブラリは、OS、アーキテクチャ、runner image、コンパイラ、固定した外部ソースとビルド入力が一致するキーだけを復元する。キャッシュの有無によってテストや照合を省かない。
+- `conformance` が復元する参照実行ファイルは標準・LCD用・HarfBuzz組み込み用の `ft-dump` と `hb-dump` の4本である。キーに用いるビルド入力は専用スクリプトが列挙する。FreeTypeとHarfBuzzの固定値、ビルドスクリプト、ソース、共有ヘッダー、OSとツールチェーンを含む。ワークフローの説明だけを変えた場合、同じキャッシュを使う。参照結果の照合と自動ヒンター表の再生成は、実行ファイルを復元した場合も行う。[ADR 0147](../adr/0147-key-ci-reference-caches-by-build-inputs.md)
 - CI の参照ツールのビルド、適合テストと計測用 C ビルドは、`scripts/measure-process-tree.sh` で起動する（[ADR 0033](../adr/0033-ci-latency-and-ligature-iteration.md)）。起動したコマンドと子孫の RSS の合計を採取し、取得の後に0.1秒待って繰り返す。`peak_tree_rss_kib` に最大観測値、`samples` に取得回数を出力する。共有ページも各プロセスで数えるため、物理メモリの使用量や瞬間的な最大値とは限らない。計測に失敗しなければ、起動したコマンドの終了コードをそのまま返す。
 
 生成表の再現検査はLinuxとmacOSで適合テストと並列に実行する（[ADR 0039](../adr/0039-generator-ci-parallelism.md)）。

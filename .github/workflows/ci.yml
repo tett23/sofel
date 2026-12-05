@@ -298,37 +298,32 @@ jobs:
           key: ${{ env.SOFEL_CACHE_GENERATION }}-ucd-${{ hashFiles('ucd.lock') }}
       - name: Fetch the UCD files
         run: sh scripts/fetch-ucd.sh
-      # ADR 0033: only an exact compiler, runner image and source match
-      # reuses the C reference executables; the comparisons always run.
-      - name: Identify the native toolchain
-        id: native-toolchain
+      # ADR 0033 and ADR 0147: reuse reference tools on an exact build
+      # input match. The comparisons always run.
+      - name: Identify the reference tool build inputs
+        id: reference-tool-inputs
         shell: bash
         run: |
-          key=$({ ${CC:-cc} --version; ${CXX:-c++} --version; printf '%s\n' "$ImageOS" "$ImageVersion"; } | shasum -a 256 | cut -d ' ' -f 1)
+          key=$(sh scripts/build-ci-reference-tools.sh --cache-inputs | shasum -a 256 | cut -d ' ' -f 1)
           printf 'key=%s\n' "$key" >> "$GITHUB_OUTPUT"
       - id: reference-tools
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
-            target/ft-dump
-            target/hb-dump
-          key: ${{ env.SOFEL_CACHE_GENERATION }}-${{ runner.os }}-${{ runner.arch }}-reference-tools-${{ steps.native-toolchain.outputs.key }}-${{ hashFiles('.github/workflows/ci.yml', 'testdata.lock', 'tools/ft-dump/**', 'tools/hb-dump/**', 'tools/variation-sample.h') }}
-      - name: Build ft-dump
+            target/ft-dump/ft-dump
+            target/ft-dump/ft-dump-filtered
+            target/ft-dump/ft-dump-harfbuzz
+            target/hb-dump/hb-dump
+          key: ${{ env.SOFEL_CACHE_GENERATION }}-${{ runner.os }}-${{ runner.arch }}-reference-tools-v2-${{ steps.reference-tool-inputs.outputs.key }}
+      - name: Build reference tools
         if: steps.reference-tools.outputs.cache-hit != 'true'
-        run: |
-          sh scripts/measure-process-tree.sh sh tools/ft-dump/build.sh
-          sh scripts/measure-process-tree.sh sh tools/ft-dump/build.sh target/testdata/freetype target/ft-dump/ft-dump-filtered --filtered-lcd
-          sh scripts/measure-process-tree.sh sh tools/ft-dump/build.sh target/testdata/freetype target/ft-dump/ft-dump-harfbuzz --harfbuzz
+        run: sh scripts/measure-process-tree.sh sh scripts/build-ci-reference-tools.sh
       # sofel ADR 0064: the automatic hinter's tables are generated from
       # the pinned FreeType sources.
       - name: Regenerate the automatic hinter's tables
         run: |
           sh tools/autofit-tables/build.sh
           git diff --exit-code crates/sofel-outline/src/autofit/tables.rs
-      # docs/adr/0016
-      - name: Build hb-dump
-        if: steps.reference-tools.outputs.cache-hit != 'true'
-        run: sh scripts/measure-process-tree.sh sh tools/hb-dump/build.sh
       - name: Build VARC outline reference
         run: sh scripts/measure-process-tree.sh sh tools/hb-varc-reference/build.sh target/testdata/harfbuzz target/hb-varc-reference/hb-varc-reference musl
       # ADR 0121: choose the conformance queue order using same-runner timings.
