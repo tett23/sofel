@@ -78,6 +78,41 @@ impl Digest {
     }
 }
 
+/// The same three digest masks transposed into candidates for 64 subtables.
+#[derive(Clone, Debug)]
+pub(crate) struct DigestBlock([[u64; 64]; 3]);
+
+impl DigestBlock {
+    pub(crate) const LEN: usize = u64::BITS as usize;
+
+    pub(crate) fn new(digests: impl Iterator<Item = Digest>) -> Self {
+        let mut rows = [[0u64; 64]; 3];
+        for (index, digest) in digests.take(Self::LEN).enumerate() {
+            let subtable = 1u64 << index;
+            for (row, mut mask) in rows.iter_mut().zip(digest.masks) {
+                while mask != 0 {
+                    let bit = usize::try_from(mask.trailing_zeros()).unwrap_or_default();
+                    if let Some(column) = row.get_mut(bit) {
+                        *column |= subtable;
+                    }
+                    mask &= mask.wrapping_sub(1);
+                }
+            }
+        }
+        Self(rows)
+    }
+
+    pub(crate) fn candidates(&self, glyph: u32) -> u64 {
+        self.0
+            .iter()
+            .zip(SHIFTS)
+            .fold(u64::MAX, |bits, (row, shift)| {
+                let bit = usize::try_from((glyph >> shift) & 63).unwrap_or_default();
+                bits & row.get(bit).copied().unwrap_or_default()
+            })
+    }
+}
+
 #[cfg(test)]
 mod saturation_tests {
     use super::Digest;

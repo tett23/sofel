@@ -636,6 +636,11 @@ pub(crate) fn accel_apply(
         if let [only] = accel.subtables.as_slice() {
             return super::gsub::apply(c, &only.table);
         }
+        if let Some(candidates) = &accel.candidates {
+            return candidates.apply(&accel.subtables, c.buffer.cur(0).codepoint, |table| {
+                (!super::gsub::apply(c, table)).then(|| c.buffer.cur(0).codepoint)
+            });
+        }
         accel.subtables.iter().any(|s| {
             s.digest.may_have(c.buffer.cur(0).codepoint) && super::gsub::apply(c, &s.table)
         })
@@ -645,6 +650,11 @@ pub(crate) fn accel_apply(
         };
         if let [only] = accel.subtables.as_slice() {
             return super::gpos::apply(c, &only.table);
+        }
+        if let Some(candidates) = &accel.candidates {
+            return candidates.apply(&accel.subtables, c.buffer.cur(0).codepoint, |table| {
+                (!super::gpos::apply(c, table)).then(|| c.buffer.cur(0).codepoint)
+            });
         }
         accel.subtables.iter().any(|s| {
             s.digest.may_have(c.buffer.cur(0).codepoint) && super::gpos::apply(c, &s.table)

@@ -20,6 +20,7 @@ pub(crate) mod map;
 pub(crate) mod variations;
 pub(crate) mod would;
 
+use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
@@ -35,7 +36,7 @@ use sofel_font::read::layout::{
 use sofel_font::read::{GlyphId, Tag};
 
 use crate::buffer::gprops;
-use crate::digest::Digest;
+use crate::digest::{Digest, DigestBlock};
 
 /// `GSUB`.
 pub(crate) const GSUB: usize = 0;
@@ -295,6 +296,72 @@ pub(crate) struct LookupAccel<S> {
     pub(crate) reverse: bool,
     pub(crate) subtables: Vec<Sub<S>>,
     pub(crate) digest: Digest,
+    candidates: Option<SubtableCandidates>,
+}
+
+const SUBTABLE_CANDIDATE_BUDGET: usize = 192 * 1024;
+
+#[derive(Clone, Debug)]
+struct SubtableCandidates(Box<[DigestBlock]>);
+
+impl SubtableCandidates {
+    fn new<S>(subtables: &[Sub<S>], budget: &mut usize) -> Option<Self> {
+        if subtables.len() < 24 {
+            return None;
+        }
+        let bytes = subtables
+            .len()
+            .div_ceil(DigestBlock::LEN)
+            .checked_mul(core::mem::size_of::<DigestBlock>())?;
+        *budget = budget.checked_sub(bytes)?;
+        Some(Self(
+            subtables
+                .chunks(DigestBlock::LEN)
+                .map(|chunk| DigestBlock::new(chunk.iter().map(|subtable| subtable.digest)))
+                .collect(),
+        ))
+    }
+
+    /// A failed application returns the current glyph. If it changed, the
+    /// remaining candidates must be selected using the new glyph.
+    #[inline(never)]
+    fn apply<S>(
+        &self,
+        subtables: &[Sub<S>],
+        glyph: u32,
+        mut apply: impl FnMut(&S) -> Option<u32>,
+    ) -> bool {
+        for (block_index, block) in self.0.iter().enumerate() {
+            let mut candidates = block.candidates(glyph);
+            while candidates != 0 {
+                let bit = usize::try_from(candidates.trailing_zeros()).unwrap_or_default();
+                let index = block_index.wrapping_mul(DigestBlock::LEN).wrapping_add(bit);
+                let Some(subtable) = subtables.get(index) else {
+                    break;
+                };
+                let Some(mut current) = apply(&subtable.table) else {
+                    return true;
+                };
+                if current != glyph {
+                    return subtables
+                        .iter()
+                        .skip(index.wrapping_add(1))
+                        .any(|subtable| {
+                            if !subtable.digest.may_have(current) {
+                                return false;
+                            }
+                            let Some(next) = apply(&subtable.table) else {
+                                return true;
+                            };
+                            current = next;
+                            false
+                        });
+                }
+                candidates &= candidates.wrapping_sub(1);
+            }
+        }
+        false
+    }
 }
 
 /// Adds the glyphs of a coverage to a digest (`collect_coverage`).
@@ -391,6 +458,7 @@ impl<'a, S> Table<'a, S> {
         };
         let list: Option<LookupList<'a>> = t.lookup_list().ok().flatten();
         let lookup_count = list.map_or(0, |l| l.len());
+        let mut candidate_budget = SUBTABLE_CANDIDATE_BUDGET;
         let lookups = (0..lookup_count)
             .map(|i| {
                 let lookup = list.and_then(|l| l.lookup(i).ok().flatten());
@@ -400,6 +468,7 @@ impl<'a, S> Table<'a, S> {
                         reverse: false,
                         subtables: Vec::new(),
                         digest: Digest::default(),
+                        candidates: None,
                     };
                 };
                 let flag = u32::from(lookup.flag());
@@ -419,11 +488,13 @@ impl<'a, S> Table<'a, S> {
                 for s in &subtables {
                     digest.union(&s.digest);
                 }
+                let candidates = SubtableCandidates::new(&subtables, &mut candidate_budget);
                 LookupAccel {
                     props,
                     reverse: reverse_type.is_some_and(|r| lookup.effective_type(extension) == r),
                     subtables,
                     digest,
+                    candidates,
                 }
             })
             .collect();
@@ -811,5 +882,92 @@ mod adr0122_tests {
             index.sets.capacity() * core::mem::size_of::<Option<(usize, usize)>>()
                 + index.glyphs.capacity() * core::mem::size_of::<u16>()
         );
+    }
+}
+
+#[cfg(test)]
+#[allow(
+    clippy::arithmetic_side_effects,
+    clippy::cast_possible_truncation,
+    clippy::indexing_slicing,
+    clippy::panic,
+    clippy::unwrap_used
+)]
+mod adr0140_tests {
+    use super::*;
+
+    fn subtable(id: usize, digest: Digest) -> Sub<usize> {
+        Sub { table: id, digest }
+    }
+
+    fn digest(glyph: u32) -> Digest {
+        let mut digest = Digest::default();
+        digest.add(glyph);
+        digest
+    }
+
+    #[test]
+    fn adr0140_i1_candidates_match_digest_across_blocks() {
+        let subtables: Vec<_> = (0..130)
+            .map(|id| {
+                let digest = match id % 3 {
+                    0 => Digest::default(),
+                    1 => Digest::full(),
+                    _ => digest(id as u32 * 63),
+                };
+                subtable(id, digest)
+            })
+            .collect();
+        let mut budget = SUBTABLE_CANDIDATE_BUDGET;
+        let candidates = SubtableCandidates::new(&subtables, &mut budget).unwrap();
+        for glyph in (0..=65535).chain([65536, 0x10ffff, u32::MAX]) {
+            let expected: Vec<_> = subtables
+                .iter()
+                .filter(|subtable| subtable.digest.may_have(glyph))
+                .map(|subtable| subtable.table)
+                .collect();
+            let mut actual = Vec::new();
+            assert!(!candidates.apply(&subtables, glyph, |id| {
+                actual.push(*id);
+                Some(glyph)
+            }));
+            assert_eq!(actual, expected, "glyph {glyph}");
+        }
+    }
+
+    #[test]
+    fn adr0140_i2_rescans_only_the_suffix_when_a_failed_subtable_changes_the_glyph() {
+        let mut subtables: Vec<_> = (0..130).map(|id| subtable(id, Digest::default())).collect();
+        for (id, glyph) in [(3, 4), (63, 4), (64, 17), (100, 4), (127, 17), (128, 17)] {
+            subtables[id].digest = digest(glyph);
+        }
+        let mut budget = SUBTABLE_CANDIDATE_BUDGET;
+        let candidates = SubtableCandidates::new(&subtables, &mut budget).unwrap();
+        let mut called = Vec::new();
+        assert!(candidates.apply(&subtables, 4, |id| {
+            called.push(*id);
+            match id {
+                3 => Some(4),
+                63 | 64 => Some(17),
+                127 => None,
+                _ => panic!("unexpected subtable {id}"),
+            }
+        }));
+        assert_eq!(called, [3, 63, 64, 127]);
+    }
+
+    #[test]
+    fn adr0140_i3_budget_is_shared_and_only_charged_for_an_index() {
+        let subtables: Vec<_> = (0..65).map(|id| subtable(id, Digest::full())).collect();
+        let mut budget = SUBTABLE_CANDIDATE_BUDGET;
+        assert!(SubtableCandidates::new(&subtables[..23], &mut budget).is_none());
+        assert_eq!(budget, 192 * 1024);
+        for _ in 0..63 {
+            assert!(SubtableCandidates::new(&subtables, &mut budget).is_some());
+        }
+        assert_eq!(budget, 3072);
+        assert!(SubtableCandidates::new(&subtables, &mut budget).is_some());
+        assert_eq!(budget, 0);
+        assert!(SubtableCandidates::new(&subtables, &mut budget).is_none());
     }
 }
