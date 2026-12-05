@@ -88,7 +88,8 @@ const TEXTS: [&str; 4] = [
 
 /// The color fonts of ADR 0023: COLRv0, COLRv1 (glyf and CFF layers
 /// alike), CBDT, sbix and SVG.
-const COLOR_FONTS: [(&str, &str); 9] = [
+const COLOR_FONTS: [(&str, &str); 10] = [
+    ("Roboto-Regular", "harfbuzz/perf/fonts/Roboto-Regular.ttf"),
     ("extra/color-cff", "extra-fonts/fonts/color-cff.otf"),
     ("extra/color-sbix", "extra-fonts/fonts/color-sbix.ttf"),
     ("extra/color-svg", "extra-fonts/fonts/color-svg.ttf"),
@@ -176,6 +177,10 @@ impl Bench {
     }
 
     fn wanted(&self, font: &str, item: &str) -> bool {
+        if self.filter.as_deref() == Some("ADR0130") {
+            return matches!(font, "TwemojiMozilla.subset" | "Roboto-Regular")
+                && item.starts_with("COLRv0 raster");
+        }
         self.filter
             .as_ref()
             .is_none_or(|f| item.contains(f.as_str()) || font.contains(f.as_str()))
@@ -1037,7 +1042,7 @@ fn color_items(b: &mut Bench, testdata: &std::path::Path) {
                 )),
             );
         }
-        if formats.has(F::COLR_V0) {
+        if formats.has(F::COLR_V0) || name == "Roboto-Regular" {
             // ADR 0023 (5d): COLRv0 glyphs in color as FT_LOAD_COLOR.
             let outlines = Outlines::new(font.default_instance());
             let options = PaintOptions::default();
