@@ -645,14 +645,15 @@ mod prepared_chain_tests {
 
     #[test]
     #[allow(clippy::indexing_slicing)]
-    fn adr0127_i1_opt_in_preparation_keeps_the_same_allocation() {
+    fn adr0127_i1_opt_in_preparation_keeps_the_same_allocation() -> Result<(), sofel_font::FontError>
+    {
         fn assert_send_sync<T: Send + Sync>() {}
         assert_send_sync::<ShapePlan<'_>>();
 
         let mut bytes = [0; 82];
         let header = b"\0\x01\0\0\0\x01\0\0\0\0\0\0head\0\0\0\0\0\0\0\x1c\0\0\0\x36\0\x01";
         bytes[..header.len()].copy_from_slice(header);
-        let font = Font::new(&bytes, 0).expect("empty sfnt");
+        let font = Font::new(&bytes, 0)?;
         let props = ResolvedProperties {
             direction: Direction::Ltr,
             script: Script::from_iso15924(b"Latn"),
@@ -674,5 +675,6 @@ mod prepared_chain_tests {
                 .as_deref()
                 .map(core::ptr::from_ref)
         );
+        Ok(())
     }
 }

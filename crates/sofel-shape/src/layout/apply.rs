@@ -1249,6 +1249,7 @@ fn chain_rule_set_apply<'a>(
     apply_chain_rules(c, &rules, set.len(), m)
 }
 
+#[inline(always)]
 fn apply_chain_rules<'a>(
     c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
     rules: &[ChainRule<'a>],
