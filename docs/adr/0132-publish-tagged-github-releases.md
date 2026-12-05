@@ -1,6 +1,6 @@
 # ADR 0132: タグからGitHubのリリースを公開する
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
