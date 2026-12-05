@@ -160,6 +160,7 @@ pub struct Rasterizer {
     cells: Vec<(i32, i32)>,
     /// Per band row: the lowest and highest touched column.
     extent: Vec<(usize, usize)>,
+    hit_bits: Vec<u64>,
     /// Per pixel: the sum of the 4x4 supersamples (overlap only).
     sums: Vec<u16>,
     pixels: Vec<u8>,
@@ -317,6 +318,8 @@ struct Band<'a> {
     y: i64,
     /// Per row: the lowest and highest touched column.
     extent: &'a mut [(usize, usize)],
+    hit_bits: &'a mut [u64],
+    hit_stride: usize,
 }
 
 #[inline]
@@ -366,6 +369,12 @@ impl Band<'_> {
             *e = (e.0.min(col), e.1.max(col));
         }
         self.cell = Some(row.wrapping_mul(self.columns).wrapping_add(col));
+        if self.hit_stride != 0 {
+            let word = row.wrapping_mul(self.hit_stride).wrapping_add(col >> 6);
+            if let Some(bits) = self.hit_bits.get_mut(word) {
+                *bits |= 1u64 << (col & 63);
+            }
+        }
     }
 
     /// `FT_INTEGRATE`.
@@ -640,6 +649,7 @@ impl Rasterizer {
             commands: Vec::new(),
             cells: Vec::new(),
             extent: Vec::new(),
+            hit_bits: Vec::new(),
             sums: Vec::new(),
             pixels: Vec::new(),
             lcd_pixels: Vec::new(),
@@ -770,6 +780,11 @@ impl Rasterizer {
         let band_rows = self.band_cells.checked_div(columns).unwrap_or(1).max(1);
         let max_ex = i32::try_from(sw).unwrap_or(i32::MAX);
         let mut row_cov: Vec<u8> = Vec::new();
+        let hit_stride = if scale == 1 && !self.reference {
+            columns.div_ceil(64)
+        } else {
+            0
+        };
         if scale != 1 && !self.reference {
             self.sums.clear();
             self.sums.resize(w.saturating_mul(h), 0);
@@ -787,7 +802,12 @@ impl Rasterizer {
             }
             self.extent.clear();
             self.extent.resize(y1.saturating_sub(y0), (usize::MAX, 0));
+            self.hit_bits.clear();
+            self.hit_bits
+                .resize(hit_stride.saturating_mul(y1.saturating_sub(y0)), 0);
             let mut band = Band {
+                hit_bits: &mut self.hit_bits,
+                hit_stride,
                 extent: &mut self.extent,
                 cells: &mut self.cells,
                 columns,
@@ -892,6 +912,7 @@ impl Rasterizer {
         fill: FillRule,
     ) {
         let samples = columns.saturating_sub(1);
+        let hit_stride = columns.div_ceil(64);
         for (r, &(lo, hi)) in self.extent.iter().enumerate() {
             if lo > hi {
                 continue;
@@ -906,17 +927,31 @@ impl Rasterizer {
             let y = y0.saturating_add(r);
             if scale == 1 {
                 let start = h.saturating_sub(1).saturating_sub(y).saturating_mul(w);
-                if let Some(dst) = self.pixels.get_mut(start..start.saturating_add(w)) {
-                    sweep_row(cells, lo, samples, fill, |from, to, v| {
-                        if let Some(d) = dst.get_mut(from..to).filter(|_| v != 0) {
-                            d.fill(v);
-                        }
-                    });
+                let first_word = lo >> 6;
+                let last_word = hi >> 6;
+                let row = r.saturating_mul(hit_stride);
+                if let Some(dst) = self.pixels.get_mut(start..start.saturating_add(w))
+                    && let Some(bits) = self
+                        .hit_bits
+                        .get(row.saturating_add(first_word)..=row.saturating_add(last_word))
+                {
+                    sweep_row::<true>(
+                        cells,
+                        lo,
+                        samples,
+                        fill,
+                        (first_word, bits),
+                        |from, to, v| {
+                            if let Some(d) = dst.get_mut(from..to).filter(|_| v != 0) {
+                                d.fill(v);
+                            }
+                        },
+                    );
                 }
             } else {
                 let start = h.saturating_sub(1).saturating_sub(y >> 2).saturating_mul(w);
                 if let Some(acc) = self.sums.get_mut(start..start.saturating_add(w)) {
-                    sweep_row(cells, lo, samples, fill, |from, to, v| {
+                    sweep_row::<false>(cells, lo, samples, fill, (0, &[]), |from, to, v| {
                         add_samples(acc, from, to, (u16::from(v) + 8) >> 4);
                     });
                 }
@@ -929,21 +964,22 @@ impl Rasterizer {
 /// `lo`, and sets them back to zero. Calls `put(from, to, coverage)` for
 /// runs of samples `from..to` (sample `x` is column `x + 1`) up to
 /// `samples`; runs of zero coverage may be skipped or passed.
-fn sweep_row(
+fn sweep_row<const INDEXED: bool>(
     cells: &mut [(i32, i32)],
     lo: usize,
     samples: usize,
     fill: FillRule,
+    (first_word, bits): (usize, &[u64]),
     mut put: impl FnMut(usize, usize, u8),
 ) {
     let mut cover: i32 = 0;
     let mut plain: u8 = 0;
     // The first sample not yet passed to `put`.
     let mut next = 0usize;
-    for (k, cell) in cells.iter_mut().enumerate() {
+    let mut sweep_cell = |k: usize, cell: &mut (i32, i32)| {
         let (c, a) = core::mem::take(cell);
         if c == 0 && a == 0 {
-            continue;
+            return;
         }
         let col = lo.saturating_add(k);
         cover = cover.wrapping_add(c.wrapping_mul(512));
@@ -959,6 +995,24 @@ fn sweep_row(
             next = x.saturating_add(1);
         }
         plain = coverage(cover, fill);
+    };
+    if INDEXED {
+        for (offset, &word) in bits.iter().enumerate() {
+            let start = first_word.wrapping_add(offset) << 6;
+            let mut mask = word;
+            while mask != 0 {
+                let col = start.wrapping_add(mask.trailing_zeros() as usize);
+                let k = col.wrapping_sub(lo);
+                if let Some(cell) = cells.get_mut(k) {
+                    sweep_cell(k, cell);
+                }
+                mask &= mask.wrapping_sub(1);
+            }
+        }
+    } else {
+        for (k, cell) in cells.iter_mut().enumerate() {
+            sweep_cell(k, cell);
+        }
     }
     if plain != 0 && next < samples {
         put(next, samples, plain);
