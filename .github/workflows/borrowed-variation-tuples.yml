@@ -4,6 +4,10 @@ on:
   push:
     branches: [codex/probe-streaming-variation-points]
 
+concurrency:
+  group: borrowed-variation-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
@@ -84,6 +88,7 @@ jobs:
         run: |
           set -o pipefail
           sh tools/ft-dump/build.sh
+          sh tools/hb-dump/build.sh
           SOFEL_REQUIRE_TESTDATA=1 cargo test --release -p sofel-conformance \
             --test gvar_instance --test variation_metrics_corpus --test variation_reference 2>&1 |
             tee "$RUNNER_TEMP/borrowed-variation-tuples/conformance.log"
