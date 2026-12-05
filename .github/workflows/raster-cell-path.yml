@@ -1,8 +1,8 @@
-name: Raster hot paths and vertical band clipping
+name: Raster cell indexing and isolated overlap sweeps
 
 on:
   push:
-    branches: [codex/probe-raster-hot-paths]
+    branches: [codex/probe-raster-cell-path]
 
 permissions:
   contents: read

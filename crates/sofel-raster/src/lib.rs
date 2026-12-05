@@ -305,14 +305,13 @@ fn coverage(area: i32, fill: FillRule) -> u8 {
 /// The worker for one band: FreeType's `gray_TWorker` with dense cells.
 struct Band<'a> {
     cells: &'a mut [(i32, i32)],
-    /// Columns: `min_ex - 1 ..= max_ex - 1`.
+    /// Columns: `-1 ..= max_ex - 1`.
     columns: usize,
-    min_ex: i32,
     max_ex: i32,
     min_ey: i32,
     max_ey: i32,
-    /// The current cell, or `None` for FreeType's null cell.
-    cell: Option<usize>,
+    /// The current cell, or `usize::MAX` for FreeType's null cell.
+    cell: usize,
     x: i64,
     y: i64,
     /// Per row: the lowest and highest touched column.
@@ -320,8 +319,11 @@ struct Band<'a> {
 }
 
 #[inline]
+#[allow(clippy::cast_possible_truncation)]
 fn trunc(v: i64) -> i32 {
-    i32::try_from(v >> PIXEL_BITS).unwrap_or(if v < 0 { i32::MIN } else { i32::MAX })
+    // Coordinates come from upscaled i32 points or from subdivision.
+    // Even the upscaled extremes fit in i32 after removing eight bits.
+    (v >> PIXEL_BITS) as i32
 }
 
 #[inline]
@@ -356,22 +358,21 @@ impl Band<'_> {
     /// `gray_set_cell`.
     fn set_cell(&mut self, ex: i32, ey: i32) {
         if ey < self.min_ey || ey >= self.max_ey || ex >= self.max_ex {
-            self.cell = None;
+            self.cell = usize::MAX;
             return;
         }
-        let ex = ex.max(self.min_ex.wrapping_sub(1));
-        let col = usize::try_from(ex.wrapping_sub(self.min_ex.wrapping_sub(1))).unwrap_or(0);
+        let col = usize::try_from(ex.max(-1).wrapping_add(1)).unwrap_or(0);
         let row = usize::try_from(ey.wrapping_sub(self.min_ey)).unwrap_or(0);
         if let Some(e) = self.extent.get_mut(row) {
             *e = (e.0.min(col), e.1.max(col));
         }
-        self.cell = Some(row.wrapping_mul(self.columns).wrapping_add(col));
+        self.cell = row.wrapping_mul(self.columns).wrapping_add(col);
     }
 
     /// `FT_INTEGRATE`.
     #[inline]
     fn integrate(&mut self, a: i32, b: i32) {
-        if let Some(c) = self.cell.and_then(|i| self.cells.get_mut(i)) {
+        if let Some(c) = self.cells.get_mut(self.cell) {
             c.0 = c.0.wrapping_add(a);
             c.1 = c.1.wrapping_add(a.wrapping_mul(b));
         }
@@ -497,7 +498,9 @@ impl Band<'_> {
 
     /// Whether all these y values are on one side outside the band.
     fn outside(&self, ys: &[i64]) -> bool {
-        ys.iter().all(|&y| trunc(y) >= self.max_ey) || ys.iter().all(|&y| trunc(y) < self.min_ey)
+        let bottom = i64::from(self.min_ey) << PIXEL_BITS;
+        let top = i64::from(self.max_ey) << PIXEL_BITS;
+        ys.iter().all(|&y| y >= top) || ys.iter().all(|&y| y < bottom)
     }
 
     /// `gray_render_conic` (the 64-bit version).
@@ -791,11 +794,10 @@ impl Rasterizer {
                 extent: &mut self.extent,
                 cells: &mut self.cells,
                 columns,
-                min_ex: 0,
                 max_ex,
                 min_ey: i32::try_from(y0).unwrap_or(i32::MAX),
                 max_ey: i32::try_from(y1).unwrap_or(i32::MAX),
-                cell: None,
+                cell: usize::MAX,
                 x: 0,
                 y: 0,
             };
@@ -916,9 +918,7 @@ impl Rasterizer {
             } else {
                 let start = h.saturating_sub(1).saturating_sub(y >> 2).saturating_mul(w);
                 if let Some(acc) = self.sums.get_mut(start..start.saturating_add(w)) {
-                    sweep_row(cells, lo, samples, fill, |from, to, v| {
-                        add_samples(acc, from, to, (u16::from(v) + 8) >> 4);
-                    });
+                    sweep_overlap_row(cells, lo, samples, fill, acc);
                 }
             }
         }
@@ -965,20 +965,113 @@ fn sweep_row(
     }
 }
 
+/// Keep overlap arithmetic out of the ordinary touched-row sweep.
+#[inline(never)]
+fn sweep_overlap_row(
+    cells: &mut [(i32, i32)],
+    lo: usize,
+    samples: usize,
+    fill: FillRule,
+    acc: &mut [u16],
+) {
+    sweep_row(cells, lo, samples, fill, |from, to, v| {
+        add_samples(acc, from, to, (u16::from(v) + 8) >> 4);
+    });
+}
+
 /// Adds `v` to the per-pixel sums of samples `from..to`, four samples a
 /// pixel.
 fn add_samples(sums: &mut [u16], from: usize, to: usize, v: u16) {
-    if v == 0 {
+    if v == 0 || from >= to {
         return;
     }
-    let mut x = from;
-    while x < to {
-        let px = x >> 2;
-        let end = px.saturating_add(1).saturating_mul(4).min(to);
-        let n = u16::try_from(end.saturating_sub(x)).unwrap_or(0);
-        if let Some(d) = sums.get_mut(px) {
-            *d = d.saturating_add(v.saturating_mul(n));
+    let first = from >> 2;
+    let first_samples = from & 3;
+    let samples_left = 4usize.saturating_sub(first_samples);
+    let len = to.saturating_sub(from);
+    if len <= samples_left {
+        if let Some(sum) = sums.get_mut(first) {
+            let n = u16::try_from(len).unwrap_or(0);
+            *sum = sum.saturating_add(v.saturating_mul(n));
         }
-        x = end;
+        return;
+    }
+
+    let mut whole_start = first;
+    if first_samples != 0 {
+        if let Some(sum) = sums.get_mut(first) {
+            let n = u16::try_from(samples_left).unwrap_or(0);
+            *sum = sum.saturating_add(v.saturating_mul(n));
+        }
+        whole_start = whole_start.saturating_add(1);
+    }
+    let end_pixel = to >> 2;
+    let whole_end = end_pixel.min(sums.len());
+    if whole_start < whole_end
+        && let Some(whole) = sums.get_mut(whole_start..whole_end)
+    {
+        add_complete_pixels(whole, v.saturating_mul(4));
+    }
+    let end_samples = to & 3;
+    if end_samples != 0
+        && let Some(sum) = sums.get_mut(end_pixel)
+    {
+        let n = u16::try_from(end_samples).unwrap_or(0);
+        *sum = sum.saturating_add(v.saturating_mul(n));
+    }
+}
+
+/// Keeps the vectorized whole-pixel loop out of the row sweep.
+#[inline(never)]
+fn add_complete_pixels(whole: &mut [u16], amount: u16) {
+    for sum in whole {
+        *sum = sum.saturating_add(amount);
+    }
+}
+
+#[cfg(test)]
+mod span_tests {
+    use super::add_samples;
+
+    fn reference(sums: &mut [u16], from: usize, to: usize, v: u16) {
+        let clipped_end = to.min(sums.len().saturating_mul(4));
+        for x in from..clipped_end {
+            if let Some(dst) = sums.get_mut(x >> 2) {
+                *dst = dst.saturating_add(v);
+            }
+        }
+    }
+
+    #[test]
+    fn adr0128_i1_span_boundaries_match_individual_samples() {
+        for (len, from, to) in (0..=5)
+            .flat_map(|len| (0..=24).flat_map(move |from| (0..=24).map(move |to| (len, from, to))))
+        {
+            for v in [0, 1, 16_384, u16::MAX] {
+                let mut actual = [u16::MAX - 1, 1, 2, 0, 3];
+                let mut expected = actual;
+                if let (Some(actual), Some(expected)) =
+                    (actual.get_mut(..len), expected.get_mut(..len))
+                {
+                    reference(expected, from, to, v);
+                    add_samples(actual, from, to, v);
+                    assert_eq!(actual, expected, "{len} pixels, {from}..{to}, +{v}");
+                }
+            }
+        }
+        let mut actual = [0; 257];
+        let mut expected = actual;
+        reference(&mut expected, 3, 1027, 256);
+        add_samples(&mut actual, 3, 1027, 256);
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn adr0128_i1_span_stops_at_the_end_of_the_pixel_row() {
+        let mut sums = [0, 3, u16::MAX - 1];
+        add_samples(&mut sums, 2, usize::MAX, 2);
+        assert_eq!(sums, [4, 11, u16::MAX]);
+        add_samples(&mut sums, usize::MAX - 1, usize::MAX, 2);
+        assert_eq!(sums, [4, 11, u16::MAX]);
     }
 }
