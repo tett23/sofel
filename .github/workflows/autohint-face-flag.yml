@@ -2,7 +2,7 @@ name: Scaled autohint metrics A/B
 
 on:
   push:
-    branches: [codex/probe-autohint-scaled-metrics]
+    branches: [codex/probe-autohint-direct-outline]
 
 permissions:
   contents: read
@@ -69,7 +69,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p target/autohint-base/target
-          git archive 9bc66db6 | tar -xf - -C target/autohint-base
+          git archive c0d52e85 | tar -xf - -C target/autohint-base
           cp bench/src/{main,ffi}.rs target/autohint-base/bench/src/
           ln -s "$GITHUB_WORKSPACE/target/bench-c" target/autohint-base/target/bench-c
       - name: Measure on one pinned CPU
