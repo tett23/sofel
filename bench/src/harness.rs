@@ -39,8 +39,8 @@ impl Default for Config {
     fn default() -> Self {
         Config {
             min_batch_ns: 10_000_000,
-            warmup: 3,
-            samples: 30,
+            warmup: 2,
+            samples: 15,
         }
     }
 }

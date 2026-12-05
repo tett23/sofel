@@ -196,3 +196,22 @@ fn columns_outside_the_box() {
         }
     }
 }
+
+#[test]
+fn adr0128_i2_a2_overlap_spans_preserve_placement_and_pixels() {
+    let shape: Shape = |r| {
+        rect(r, -641, -65, 1249, 799);
+        rect(r, -99, -21, -71, 529);
+        rect(r, -77, 193, 1501, 579);
+    };
+    for fill in [FillRule::NonZero, FillRule::EvenOdd] {
+        let o = options(fill, true);
+        let expected = render(&mut reference(), shape, o);
+        assert!(expected.0 < 0);
+        assert!(expected.4.iter().any(|&v| v > 0));
+        for cells in [8192, 13] {
+            let actual = render(&mut Rasterizer::with_band_cells(cells), shape, o);
+            assert_eq!(actual, expected, "{fill:?}, {cells} cells");
+        }
+    }
+}
