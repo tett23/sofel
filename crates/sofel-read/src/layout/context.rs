@@ -309,6 +309,11 @@ impl<'a> Rule<'a> {
 pub struct ChainRuleSets<'a>(Sets<'a>);
 
 impl<'a> ChainRuleSets<'a> {
+    /// The bytes from the start of the chained subtable.
+    pub fn data(&self) -> &'a [u8] {
+        self.0.base
+    }
+
     /// The number of rule sets.
     pub fn len(&self) -> usize {
         self.0.len()
@@ -337,6 +342,10 @@ impl<'a> ChainRuleSet<'a> {
     /// The bytes from the start of the table.
     pub fn data(&self) -> &'a [u8] {
         self.0.data
+    }
+    /// Byte widths of each rule offset and each glyph or class value.
+    pub fn storage_widths(&self) -> (usize, usize) {
+        (self.0.w.rules, self.0.w.values)
     }
     /// The number of rules.
     pub fn len(&self) -> usize {

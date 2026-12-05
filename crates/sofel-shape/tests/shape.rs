@@ -26,6 +26,109 @@ use support::{
     single_pos_device, single_subst,
 };
 
+fn adr0123_chain_rules(next: &[u16]) -> Vec<u8> {
+    let mut subtable = vec![0, 1, 0, 0, 0, 1, 0, 8];
+    let set_start = subtable.len();
+    subtable.extend_from_slice(&(next.len() as u16).to_be_bytes());
+    subtable.resize(subtable.len() + next.len() * 2, 0);
+    for (i, glyph) in next.iter().enumerate() {
+        let offset = (subtable.len() - set_start) as u16;
+        subtable[set_start + 2 + i * 2..set_start + 4 + i * 2]
+            .copy_from_slice(&offset.to_be_bytes());
+        subtable.extend_from_slice(&[0, 0, 0, 2]);
+        subtable.extend_from_slice(&glyph.to_be_bytes());
+        subtable.extend_from_slice(&[0, 0, 0, 1, 0, 0, 0, 1]);
+    }
+    let coverage_offset = subtable.len() as u16;
+    subtable[2..4].copy_from_slice(&coverage_offset.to_be_bytes());
+    subtable.extend_from_slice(&support::coverage(&[A as u16]));
+    subtable
+}
+
+#[test]
+fn adr0127_i2_i3_a2_adr0123_i2_first_matching_rule_and_nested_lookup_keep_all_fields() {
+    let chain = adr0123_chain_rules(&[B as u16, B as u16, B as u16, B as u16, A as u16]);
+    let failing = adr0123_chain_rules(&[B as u16]);
+    for extension in [false, true] {
+        let wrap = |subtable: &[u8]| {
+            if extension {
+                let mut bytes = vec![0, 1, 0, 6, 0, 0, 0, 8];
+                bytes.extend_from_slice(subtable);
+                bytes
+            } else {
+                subtable.to_vec()
+            }
+        };
+        let gsub = simple_layout(
+            &[b"liga"],
+            vec![
+                lookup(
+                    if extension { 7 } else { 6 },
+                    0,
+                    vec![wrap(&failing), wrap(&chain)],
+                ),
+                lookup(1, 0, vec![single_subst(&[(A as u16, B as u16)])]),
+            ],
+        );
+        let data = make_font(false, vec![(b"GSUB", gsub)]);
+        let output = run(&data, "aa", Run::default());
+        let font = Font::new(&data, 0).unwrap();
+        let instance = font.default_instance();
+        let plan = ShapePlan::new(instance, props(Direction::Ltr), &[])
+            .with_prepared_chain_rules()
+            .with_prepared_chain_rules();
+        for (text, flags) in [
+            ("aa", BufferFlags::DEFAULT),
+            ("aa", BufferFlags::PRODUCE_UNSAFE_TO_CONCAT),
+            ("", BufferFlags::DEFAULT),
+        ] {
+            let mut buffer = UnicodeBuffer::new();
+            buffer.push_utf8(text.as_bytes(), 0, None);
+            buffer.set_flags(flags);
+            let ordinary = run(
+                &data,
+                text,
+                Run {
+                    flags,
+                    ..Run::default()
+                },
+            );
+            let prepared = shape(instance, &Scale::unscaled(&font), &plan, buffer);
+            assert_eq!(prepared.glyph_infos(), ordinary.glyph_infos());
+            assert_eq!(prepared.glyph_positions(), ordinary.glyph_positions());
+        }
+        let info = output.glyph_infos();
+        assert_eq!(info.iter().map(|g| g.glyph).collect::<Vec<_>>(), [B, A]);
+        assert_eq!(info.iter().map(|g| g.cluster).collect::<Vec<_>>(), [0, 1]);
+        assert_eq!(
+            info.iter().map(|g| g.flags).collect::<Vec<_>>(),
+            [GlyphFlags(0), GlyphFlags::UNSAFE_TO_BREAK]
+        );
+        assert_eq!(
+            output
+                .glyph_positions()
+                .iter()
+                .map(|p| (p.x_advance, p.y_advance, p.x_offset, p.y_offset))
+                .collect::<Vec<_>>(),
+            [(520, 0, 0, 0), (510, 0, 0, 0)],
+        );
+        let concat = run(
+            &data,
+            "aa",
+            Run {
+                flags: BufferFlags::PRODUCE_UNSAFE_TO_CONCAT,
+                ..Run::default()
+            },
+        );
+        assert_eq!(concat.glyph_infos()[0].flags, GlyphFlags(0));
+        assert_eq!(
+            concat.glyph_infos()[1].flags,
+            GlyphFlags::UNSAFE_TO_BREAK.union(GlyphFlags::UNSAFE_TO_CONCAT)
+        );
+        assert_eq!(concat.glyph_positions(), output.glyph_positions());
+    }
+}
+
 #[test]
 fn adr0063_i1_subfont_is_send_and_sync() {
     fn assert_send_sync<T: Send + Sync>() {}

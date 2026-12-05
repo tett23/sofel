@@ -17,6 +17,7 @@ pub(crate) mod apply;
 pub(crate) mod gpos;
 pub(crate) mod gsub;
 pub(crate) mod map;
+pub(crate) mod prepared_chain;
 pub(crate) mod variations;
 pub(crate) mod would;
 

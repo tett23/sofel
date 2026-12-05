@@ -8,6 +8,7 @@
 //! HarfRust 0.15.0 `src/plan.rs` and `src/planner.rs`, MIT; see
 //! THIRD_PARTY_NOTICES.md.
 
+use alloc::boxed::Box;
 use alloc::vec::Vec;
 
 use sofel_font::Font;
@@ -21,7 +22,7 @@ use crate::direction::Direction;
 use crate::feature::Feature;
 use crate::font::ShapeFont;
 use crate::layout::map::{Map, MapBuilder, flags};
-use crate::layout::{GPOS, GSUB, Layout};
+use crate::layout::{GPOS, GSUB, Layout, prepared_chain::PreparedChainRules};
 use crate::normalize::NormalizeContext;
 use crate::props::ResolvedProperties;
 use crate::tag::ot_tags_from_script_and_language;
@@ -287,6 +288,7 @@ pub struct ShapePlan<'a> {
     pub(crate) shaper: Shaper,
     pub(crate) map: Map,
     pub(crate) layout: Layout<'a>,
+    pub(crate) prepared_chain_rules: Option<Box<PreparedChainRules<'a>>>,
     pub(crate) data: ShaperData,
 
     pub(crate) frac_mask: Mask,
@@ -390,6 +392,18 @@ fn collect_features(planner: &mut Planner<'_, '_>, user_features: &[Feature]) {
 }
 
 impl<'a> ShapePlan<'a> {
+    /// Prepares chained OpenType rule sets for repeated shaping with this plan.
+    /// The same shaping functions accept either plan. Preparing an already
+    /// prepared plan returns it without computing or allocating again.
+    #[must_use]
+    pub fn with_prepared_chain_rules(mut self) -> Self {
+        if self.prepared_chain_rules.is_none() {
+            self.prepared_chain_rules =
+                Some(Box::new(PreparedChainRules::new(&self.layout, &self.map)));
+        }
+        self
+    }
+
     /// Plans shaping with `font` for `props` and `features` (ADR 0020):
     /// the `GSUB` and `GPOS` script and language system, the shaper,
     /// the features and their mask bits, the lookups of each stage, and
@@ -515,6 +529,7 @@ impl<'a> ShapePlan<'a> {
             fallback_mark_positioning: adjust && script_fallback_position,
             map,
             layout,
+            prepared_chain_rules: None,
             data: ShaperData::None,
         };
         if let Some(f) = funcs.data_create {
@@ -621,5 +636,45 @@ impl<'a> ShapePlan<'a> {
     /// The global mask: the bits every character starts with.
     pub fn global_mask(&self) -> u32 {
         self.map.global_mask
+    }
+}
+
+#[cfg(test)]
+mod prepared_chain_tests {
+    use super::*;
+
+    #[test]
+    #[allow(clippy::indexing_slicing)]
+    fn adr0127_i1_opt_in_preparation_keeps_the_same_allocation() -> Result<(), sofel_font::FontError>
+    {
+        fn assert_send_sync<T: Send + Sync>() {}
+        assert_send_sync::<ShapePlan<'_>>();
+
+        let mut bytes = [0; 82];
+        let header = b"\0\x01\0\0\0\x01\0\0\0\0\0\0head\0\0\0\0\0\0\0\x1c\0\0\0\x36\0\x01";
+        bytes[..header.len()].copy_from_slice(header);
+        let font = Font::new(&bytes, 0)?;
+        let props = ResolvedProperties {
+            direction: Direction::Ltr,
+            script: Script::from_iso15924(b"Latn"),
+            language: None,
+        };
+        let ordinary = ShapePlan::new(font.default_instance(), props, &[]);
+        assert!(ordinary.prepared_chain_rules.is_none());
+        let prepared = ordinary.with_prepared_chain_rules();
+        let pointer = prepared
+            .prepared_chain_rules
+            .as_deref()
+            .map(core::ptr::from_ref);
+        let prepared = prepared.with_prepared_chain_rules();
+        assert!(pointer.is_some());
+        assert_eq!(
+            pointer,
+            prepared
+                .prepared_chain_rules
+                .as_deref()
+                .map(core::ptr::from_ref)
+        );
+        Ok(())
     }
 }
