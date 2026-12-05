@@ -1,0 +1,95 @@
+name: Two prepared native sizes conformance
+
+on:
+  push:
+    branches: [codex/probe-native-two-conformance]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  SOFEL_CACHE_GENERATION: adr0033-v1
+
+jobs:
+  record:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - run: rustup toolchain install
+      - id: testdata
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            target/testdata/harfbuzz
+            target/testdata/freetype
+            target/testdata/wuffs
+          key: ${{ env.SOFEL_CACHE_GENERATION }}-${{ runner.os }}-testdata-v2-${{ hashFiles('testdata.lock') }}
+      - name: Fetch test data
+        env:
+          SOFEL_TESTDATA_OFFLINE: ${{ steps.testdata.outputs.cache-hit == 'true' && '1' || '0' }}
+        run: sh scripts/fetch-testdata.sh
+      - id: extra_fonts
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/testdata/extra-fonts
+          key: ${{ env.SOFEL_CACHE_GENERATION }}-${{ runner.os }}-extra-fonts-${{ hashFiles('fonts.lock', 'conformance/fonts.tsv') }}
+      - name: Fetch extra fonts and licenses
+        env:
+          SOFEL_FONTS_OFFLINE: ${{ steps.extra_fonts.outputs.cache-hit == 'true' && '1' || '0' }}
+        run: sh scripts/fetch-fonts.sh
+      - name: Identify the native toolchain
+        id: native-toolchain
+        shell: bash
+        run: |
+          key=$({ ${CC:-cc} --version; ${CXX:-c++} --version; printf '%s\n' "$ImageOS" "$ImageVersion"; } | shasum -a 256 | cut -d ' ' -f 1)
+          printf 'key=%s\n' "$key" >> "$GITHUB_OUTPUT"
+      - id: reference-tools
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            target/ft-dump
+            target/hb-dump
+          key: ${{ env.SOFEL_CACHE_GENERATION }}-${{ runner.os }}-${{ runner.arch }}-reference-tools-${{ steps.native-toolchain.outputs.key }}-${{ hashFiles('.github/workflows/ci.yml', 'testdata.lock', 'tools/ft-dump/**', 'tools/hb-dump/**', 'tools/variation-sample.h') }}
+      - name: Build both FreeType references when needed
+        if: steps.reference-tools.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/native-two-conformance"
+          set -o pipefail
+          {
+            sh tools/ft-dump/build.sh
+            sh tools/ft-dump/build.sh target/testdata/freetype target/ft-dump/ft-dump-harfbuzz --harfbuzz
+          } 2>&1 | tee "$RUNNER_TEMP/native-two-conformance/reference-build.log"
+      - name: Test the two-slot library including ownership and auto traits
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/native-two-conformance"
+          set -o pipefail
+          cargo test --locked --release -p sofel-outline --lib 2>&1 |
+            tee "$RUNNER_TEMP/native-two-conformance/outline-unit.log"
+      - name: Compare the native slots and hint selection against FreeType
+        shell: bash
+        run: |
+          set -o pipefail
+          SOFEL_REQUIRE_TESTDATA=1 cargo test --locked --release -p sofel-conformance --test hint_slot --test hint_selection -- \
+            --skip adr0064_i1_cli_engine_selects_glyf_native_and_none 2>&1 |
+            tee "$RUNNER_TEMP/native-two-conformance/freetype.log"
+      - name: Build for wasm32-unknown-unknown
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/native-two-conformance"
+          set -o pipefail
+          cargo build --locked --release -p sofel-outline --target wasm32-unknown-unknown 2>&1 |
+            tee "$RUNNER_TEMP/native-two-conformance/wasm-build.log"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: native-two-conformance
+          path: ${{ runner.temp }}/native-two-conformance
+          if-no-files-found: warn
