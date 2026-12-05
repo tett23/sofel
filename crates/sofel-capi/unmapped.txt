@@ -68,6 +68,12 @@ sofel_read::os2::* Zero-copy Rust views and per-table validators; C reads the by
 sofel_read::post::* Zero-copy Rust views and per-table validators; C reads the bytes with sofel_font_table and validates with sofel_validate.
 sofel_read::sfnt::* Views of the table directory and container headers; C opens a font of a collection or dfont by index with sofel_font_create and reads tables with sofel_font_table.
 sofel_font::Font::shaping_table The C shaping entry points select these tables internally; sofel_font_table exposes the original input.
+sofel_font::inspect::FontInspection::new Opens a borrowed container for Rust callers and sofel info (root ADR 0134).
+sofel_font::inspect::FontInspection::face_count Counts faces in the Rust inspection container (root ADR 0134).
+sofel_font::inspect::FontInspection::inspect_face Returns the owned Rust inspection report used by sofel info (root ADR 0134).
+sofel_font::inspect::FontInspection::inspect_license Returns the owned Rust license report for callers such as ktav (root ADR 0134).
+sofel_font::inspect::LayoutInfo::accepted_features Borrows the feature list from the Rust inspection report; C enumerates admitted tags with sofel_font_feature_tags (root ADR 0134).
+sofel_read::validate::sfnt_layout_damage Collects per-table structural events for the Rust inspection report (root ADR 0134).
 sofel_read::validate::sfnt_with_layout_damage The Rust event interface supplies the detailed sofel-validate CLI summary; sofel_validate reports individual diagnostics.
 sofel_read::validate::checksum Part of the directory validation that sofel_validate runs.
 sofel_read::validate::directory Part of sofel_read::validate::sfnt, which sofel_validate runs.
