@@ -369,7 +369,7 @@ impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
             it.matcher.map(|f| match f {
                 MatchFn::ChainedClass(values, class) => {
                     values.get(it.data_pos)
-                        == Some(self.chain_class(class, GlyphId(info.codepoint)))
+                        == Some(self.class_for_glyph(class, GlyphId(info.codepoint)))
                 }
                 _ => f.matches(info, it.data_pos),
             })
@@ -382,7 +382,7 @@ impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
     }
 
     #[inline]
-    fn chain_class(&self, class: ClassDef<'_>, glyph: GlyphId) -> u32 {
+    pub(super) fn class_for_glyph(&self, class: ClassDef<'_>, glyph: GlyphId) -> u32 {
         self.class_cache
             .map_or_else(|| class.get(glyph), |cache| cache.get(class, glyph))
     }
@@ -996,7 +996,7 @@ impl<'a> RuleMatch<'a> {
                 input, lookahead, ..
             } => {
                 let class = if is_input { input } else { lookahead };
-                c.chain_class(class, GlyphId(info.codepoint)) == v
+                c.class_for_glyph(class, GlyphId(info.codepoint)) == v
             }
         }
     }
@@ -1416,7 +1416,7 @@ pub(crate) fn apply_chain_context<'a>(
             if coverage.get(glyph).is_none() {
                 return false;
             }
-            let class = c.chain_class(*input_class_def, glyph);
+            let class = c.class_for_glyph(*input_class_def, glyph);
             let m = RuleMatch::Classes {
                 backtrack: *backtrack_class_def,
                 input: *input_class_def,

@@ -217,8 +217,8 @@ pub(crate) fn apply<'a>(
                 return false;
             }
             let pos = c.iter_input.idx;
-            let k1 = class_def1.get(glyph);
-            let k2 = class_def2.get(GlyphId(c.buffer.info[pos].codepoint));
+            let k1 = c.class_for_glyph(*class_def1, glyph);
+            let k2 = c.class_for_glyph(*class_def2, GlyphId(c.buffer.info[pos].codepoint));
             if k1 >= u32::from(*class1_count) || k2 >= u32::from(*class2_count) {
                 c.buffer.unsafe_to_concat(idx, pos.wrapping_add(1));
                 return false;
