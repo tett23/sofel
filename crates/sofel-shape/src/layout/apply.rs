@@ -14,11 +14,11 @@ use core::cell::Cell;
 
 use sofel_font::read::GlyphId;
 use sofel_font::read::layout::{
-    ChainRule, ChainRuleSets, ChainedSequenceContext, ClassDef, CoverageArray, GlyphArray,
-    LookupRecords, Rule, RuleSets, SequenceContext, lookup_flag,
+    ChainRule, ChainRuleSet, ChainRuleSets, ChainedSequenceContext, ClassDef, CoverageArray,
+    GlyphArray, LookupRecords, Rule, RuleSets, SequenceContext, lookup_flag,
 };
 
-use super::{GPOS, GSUB};
+use super::{GPOS, GSUB, RulePrefix};
 use crate::buffer::{Buffer, Info, Mask, gprops};
 use crate::direction::Direction;
 use crate::font::ShapeFont;
@@ -194,6 +194,7 @@ pub(crate) struct ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
     pub(crate) direction: Direction,
     pub(crate) lookup_mask: Mask,
     pub(crate) lookup_index: usize,
+    pub(crate) subtable_index: usize,
     pub(crate) lookup_props: u32,
     pub(crate) nesting_level_left: u32,
     pub(crate) has_glyph_classes: bool,
@@ -226,6 +227,7 @@ impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
             direction,
             lookup_mask: 1,
             lookup_index: usize::MAX,
+            subtable_index: usize::MAX,
             lookup_props: 0,
             nesting_level_left: MAX_NESTING_LEVEL,
             has_glyph_classes: plan.layout.gdef.has_glyph_classes(),
@@ -581,21 +583,51 @@ pub(crate) fn accel_apply(
             return false;
         };
         if let [only] = accel.subtables.as_slice() {
-            return super::gsub::apply(c, &only.table);
+            let saved = c.subtable_index;
+            c.subtable_index = 0;
+            let result = super::gsub::apply(c, &only.table);
+            c.subtable_index = saved;
+            return result;
         }
-        accel.subtables.iter().any(|s| {
-            s.digest.may_have(c.buffer.cur(0).codepoint) && super::gsub::apply(c, &s.table)
-        })
+        accel
+            .subtables
+            .iter()
+            .enumerate()
+            .any(|(subtable_index, s)| {
+                if !s.digest.may_have(c.buffer.cur(0).codepoint) {
+                    return false;
+                }
+                let saved = c.subtable_index;
+                c.subtable_index = subtable_index;
+                let result = super::gsub::apply(c, &s.table);
+                c.subtable_index = saved;
+                result
+            })
     } else {
         let Some(accel) = plan.layout.gpos.lookup(index) else {
             return false;
         };
         if let [only] = accel.subtables.as_slice() {
-            return super::gpos::apply(c, &only.table);
+            let saved = c.subtable_index;
+            c.subtable_index = 0;
+            let result = super::gpos::apply(c, &only.table);
+            c.subtable_index = saved;
+            return result;
         }
-        accel.subtables.iter().any(|s| {
-            s.digest.may_have(c.buffer.cur(0).codepoint) && super::gpos::apply(c, &s.table)
-        })
+        accel
+            .subtables
+            .iter()
+            .enumerate()
+            .any(|(subtable_index, s)| {
+                if !s.digest.may_have(c.buffer.cur(0).codepoint) {
+                    return false;
+                }
+                let saved = c.subtable_index;
+                c.subtable_index = subtable_index;
+                let result = super::gpos::apply(c, &s.table);
+                c.subtable_index = saved;
+                result
+            })
     }
 }
 
@@ -1237,6 +1269,12 @@ fn chain_rule_set_apply<'a>(
     let Ok(Some(set)) = sets.get(index) else {
         return false;
     };
+    if set.len() > 4 {
+        let key = (c.table, c.lookup_index, c.subtable_index, index);
+        if let Some((rules, original_count)) = c.plan.prepared_chain_rules.get(key) {
+            return chain_rule_set_apply_prepared(c, &set, rules, original_count, m);
+        }
+    }
     let rules: Vec<ChainRule<'a>> = (0..set.len())
         .filter_map(|i| set.get(i).ok().flatten())
         .collect();
@@ -1317,6 +1355,107 @@ fn chain_rule_set_apply<'a>(
                 let v0 = r.input.get(0);
                 while let Some(r2) = rules.get(i.wrapping_add(1)) {
                     if r2.input.is_empty() || r2.input.get(0) != v0 {
+                        break;
+                    }
+                    i = i.wrapping_add(1);
+                }
+            }
+        }
+        i = i.wrapping_add(1);
+    }
+    if let Some(u) = unsafe_to {
+        let idx = c.buffer.idx;
+        c.buffer.unsafe_to_concat(idx, u);
+    }
+    false
+}
+
+/// Use only the prefix needed by the existing fast path. Read the full
+/// borrowed rule from the font only after its prefix has passed.
+fn chain_rule_set_apply_prepared<'a>(
+    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+    set: &ChainRuleSet<'a>,
+    rules: &[RulePrefix],
+    original_count: usize,
+    m: RuleMatch<'a>,
+) -> bool {
+    debug_assert_eq!(original_count, set.len());
+    let slow = |c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>| {
+        rules.iter().any(
+            |p| matches!(set.get(usize::from(p.record)), Ok(Some(r)) if chain_rule_apply(c, &r, m)),
+        )
+    };
+    let Some((first, unsafe_to1, second, unsafe_to2)) = fast_path_glyphs(c) else {
+        return slow(c);
+    };
+    let Some(first) = first else {
+        let mut unsafe_to_concat = false;
+        let mut ret = false;
+        for p in rules {
+            if p.input_len == 0 && p.lookahead_len == 0 {
+                if matches!(set.get(usize::from(p.record)), Ok(Some(r)) if chain_rule_apply(c, &r, m))
+                {
+                    ret = true;
+                    break;
+                }
+            } else {
+                unsafe_to_concat = true;
+            }
+        }
+        if unsafe_to_concat {
+            let idx = c.buffer.idx;
+            c.buffer.unsafe_to_concat(idx, unsafe_to1);
+        }
+        return ret;
+    };
+    let matches_value = |c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+                         glyph: &Info,
+                         value: u32,
+                         input: bool| {
+        value != RulePrefix::ABSENT && m.chain_value(c, glyph, value, input)
+    };
+    let mut unsafe_to: Option<usize> = None;
+    let mut i = 0usize;
+    while let Some(p) = rules.get(i) {
+        let first_ok = if p.input_len > 0 {
+            matches_value(c, &first, p.input0, true)
+        } else {
+            p.lookahead_len == 0 || matches_value(c, &first, p.lookahead0, false)
+        };
+        if first_ok {
+            let second_ok = match &second {
+                None => true,
+                Some(glyph) if p.input_len > 1 => matches_value(c, glyph, p.input1, true),
+                Some(glyph) => {
+                    let k = usize::from(p.input_len == 0);
+                    usize::from(p.lookahead_len) <= k
+                        || matches_value(
+                            c,
+                            glyph,
+                            if k == 0 { p.lookahead0 } else { p.lookahead1 },
+                            false,
+                        )
+                }
+            };
+            if second_ok {
+                if matches!(set.get(usize::from(p.record)), Ok(Some(r)) if chain_rule_apply(c, &r, m))
+                {
+                    if let Some(u) = unsafe_to {
+                        let idx = c.buffer.idx;
+                        c.buffer.unsafe_to_concat(idx, u);
+                    }
+                    return true;
+                }
+            } else {
+                unsafe_to = Some(unsafe_to2);
+            }
+        } else {
+            if unsafe_to.is_none() {
+                unsafe_to = Some(unsafe_to1);
+            }
+            if p.input_len > 0 {
+                while let Some(next) = rules.get(i.wrapping_add(1)) {
+                    if next.input_len == 0 || next.input0 != p.input0 {
                         break;
                     }
                     i = i.wrapping_add(1);

@@ -26,6 +26,84 @@ use support::{
     single_pos_device, single_subst,
 };
 
+fn adr0123_chain_rules(next: &[u16]) -> Vec<u8> {
+    let mut subtable = vec![0, 1, 0, 0, 0, 1, 0, 8];
+    let set_start = subtable.len();
+    subtable.extend_from_slice(&(next.len() as u16).to_be_bytes());
+    subtable.resize(subtable.len() + next.len() * 2, 0);
+    for (i, glyph) in next.iter().enumerate() {
+        let offset = (subtable.len() - set_start) as u16;
+        subtable[set_start + 2 + i * 2..set_start + 4 + i * 2]
+            .copy_from_slice(&offset.to_be_bytes());
+        subtable.extend_from_slice(&[0, 0, 0, 2]);
+        subtable.extend_from_slice(&glyph.to_be_bytes());
+        subtable.extend_from_slice(&[0, 0, 0, 1, 0, 0, 0, 1]);
+    }
+    let coverage_offset = subtable.len() as u16;
+    subtable[2..4].copy_from_slice(&coverage_offset.to_be_bytes());
+    subtable.extend_from_slice(&support::coverage(&[A as u16]));
+    subtable
+}
+
+#[test]
+fn adr0123_i2_first_matching_rule_and_nested_lookup_keep_all_fields() {
+    let chain = adr0123_chain_rules(&[B as u16, B as u16, B as u16, B as u16, A as u16]);
+    let failing = adr0123_chain_rules(&[B as u16]);
+    for extension in [false, true] {
+        let wrap = |subtable: &[u8]| {
+            if extension {
+                let mut bytes = vec![0, 1, 0, 6, 0, 0, 0, 8];
+                bytes.extend_from_slice(subtable);
+                bytes
+            } else {
+                subtable.to_vec()
+            }
+        };
+        let gsub = simple_layout(
+            &[b"liga"],
+            vec![
+                lookup(
+                    if extension { 7 } else { 6 },
+                    0,
+                    vec![wrap(&failing), wrap(&chain)],
+                ),
+                lookup(1, 0, vec![single_subst(&[(A as u16, B as u16)])]),
+            ],
+        );
+        let data = make_font(false, vec![(b"GSUB", gsub)]);
+        let output = run(&data, "aa", Run::default());
+        let info = output.glyph_infos();
+        assert_eq!(info.iter().map(|g| g.glyph).collect::<Vec<_>>(), [B, A]);
+        assert_eq!(info.iter().map(|g| g.cluster).collect::<Vec<_>>(), [0, 1]);
+        assert_eq!(
+            info.iter().map(|g| g.flags).collect::<Vec<_>>(),
+            [GlyphFlags(0), GlyphFlags::UNSAFE_TO_BREAK]
+        );
+        assert_eq!(
+            output
+                .glyph_positions()
+                .iter()
+                .map(|p| (p.x_advance, p.y_advance, p.x_offset, p.y_offset))
+                .collect::<Vec<_>>(),
+            [(520, 0, 0, 0), (510, 0, 0, 0)],
+        );
+        let concat = run(
+            &data,
+            "aa",
+            Run {
+                flags: BufferFlags::PRODUCE_UNSAFE_TO_CONCAT,
+                ..Run::default()
+            },
+        );
+        assert_eq!(concat.glyph_infos()[0].flags, GlyphFlags(0));
+        assert_eq!(
+            concat.glyph_infos()[1].flags,
+            GlyphFlags::UNSAFE_TO_BREAK.union(GlyphFlags::UNSAFE_TO_CONCAT)
+        );
+        assert_eq!(concat.glyph_positions(), output.glyph_positions());
+    }
+}
+
 #[test]
 fn adr0063_i1_subfont_is_send_and_sync() {
     fn assert_send_sync<T: Send + Sync>() {}

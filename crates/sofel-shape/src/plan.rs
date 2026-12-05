@@ -21,7 +21,7 @@ use crate::direction::Direction;
 use crate::feature::Feature;
 use crate::font::ShapeFont;
 use crate::layout::map::{Map, MapBuilder, flags};
-use crate::layout::{GPOS, GSUB, Layout};
+use crate::layout::{GPOS, GSUB, Layout, PreparedChainRules};
 use crate::normalize::NormalizeContext;
 use crate::props::ResolvedProperties;
 use crate::tag::ot_tags_from_script_and_language;
@@ -287,6 +287,7 @@ pub struct ShapePlan<'a> {
     pub(crate) shaper: Shaper,
     pub(crate) map: Map,
     pub(crate) layout: Layout<'a>,
+    pub(crate) prepared_chain_rules: PreparedChainRules,
     pub(crate) data: ShaperData,
 
     pub(crate) frac_mask: Mask,
@@ -482,6 +483,7 @@ impl<'a> ShapePlan<'a> {
         let has_legacy_machine = legacy_kern
             .as_deref()
             .is_some_and(crate::aat::kerning::has_machine);
+        let prepared_chain_rules = PreparedChainRules::new(&layout, &map);
         let mut plan = ShapePlan {
             morx,
             kerx,
@@ -514,6 +516,7 @@ impl<'a> ShapePlan<'a> {
             fallback_mark_positioning: adjust && script_fallback_position,
             map,
             layout,
+            prepared_chain_rules,
             data: ShaperData::None,
         };
         if let Some(f) = funcs.data_create {
