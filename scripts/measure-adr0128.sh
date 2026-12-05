@@ -19,6 +19,11 @@ extract_kernel() {
 {
   extract_kernel base "$out/base.rs"
   extract_kernel trial "$out/trial.rs"
+  awk '
+    /^fn add_complete_pixels\(/ { found = 1; print "#[inline(never)]" }
+    found { print }
+    found && /^}/ { exit }
+  ' "$out/trial.rs"
 } > bench/src/bin/adr0128_kernels.inc
 
 {

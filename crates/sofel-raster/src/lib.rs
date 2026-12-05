@@ -993,11 +993,10 @@ fn add_samples(sums: &mut [u16], from: usize, to: usize, v: u16) {
     }
     let end_pixel = to >> 2;
     let whole_end = end_pixel.min(sums.len());
-    if let Some(whole) = sums.get_mut(whole_start..whole_end) {
-        let amount = v.saturating_mul(4);
-        for sum in whole {
-            *sum = sum.saturating_add(amount);
-        }
+    if whole_start < whole_end
+        && let Some(whole) = sums.get_mut(whole_start..whole_end)
+    {
+        add_complete_pixels(whole, v.saturating_mul(4));
     }
     let end_samples = to & 3;
     if end_samples != 0
@@ -1005,6 +1004,14 @@ fn add_samples(sums: &mut [u16], from: usize, to: usize, v: u16) {
     {
         let n = u16::try_from(end_samples).unwrap_or(0);
         *sum = sum.saturating_add(v.saturating_mul(n));
+    }
+}
+
+/// Keeps the vectorized whole-pixel loop out of the row sweep.
+#[inline(never)]
+fn add_complete_pixels(whole: &mut [u16], amount: u16) {
+    for sum in whole {
+        *sum = sum.saturating_add(amount);
     }
 }
 
