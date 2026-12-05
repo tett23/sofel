@@ -148,7 +148,7 @@ pub(crate) fn apply<'a>(
     let glyph = GlyphId(c.buffer.cur(0).codepoint);
     match s {
         PosSubtable::Single { coverage, value } => {
-            if coverage.get(glyph).is_none() {
+            if c.coverage(*coverage, glyph).is_none() {
                 return false;
             }
             let mut p = *c.buffer.cur_pos_mut();
@@ -158,7 +158,7 @@ pub(crate) fn apply<'a>(
             true
         }
         PosSubtable::SingleArray { coverage, values } => {
-            let Some(index) = coverage.get(glyph) else {
+            let Some(index) = c.coverage(*coverage, glyph) else {
                 return false;
             };
             let Some(v) = usize::try_from(index).ok().and_then(|i| values.get(i)) else {
@@ -176,7 +176,7 @@ pub(crate) fn apply<'a>(
             format2,
             pair_sets,
         } => {
-            let Some(index) = coverage.get(glyph) else {
+            let Some(index) = c.coverage(*coverage, glyph) else {
                 return false;
             };
             let idx = c.buffer.idx;
@@ -207,7 +207,7 @@ pub(crate) fn apply<'a>(
             class2_count,
             values,
         } => {
-            if coverage.get(glyph).is_none() {
+            if c.coverage(*coverage, glyph).is_none() {
                 return false;
             }
             let idx = c.buffer.idx;
@@ -217,8 +217,8 @@ pub(crate) fn apply<'a>(
                 return false;
             }
             let pos = c.iter_input.idx;
-            let k1 = class_def1.get(glyph);
-            let k2 = class_def2.get(GlyphId(c.buffer.info[pos].codepoint));
+            let k1 = c.class(*class_def1, glyph);
+            let k2 = c.class(*class_def2, GlyphId(c.buffer.info[pos].codepoint));
             if k1 >= u32::from(*class1_count) || k2 >= u32::from(*class2_count) {
                 c.buffer.unsafe_to_concat(idx, pos.wrapping_add(1));
                 return false;
@@ -242,13 +242,14 @@ pub(crate) fn apply<'a>(
             coverage,
             entry_exits,
         } => {
-            let record = |g: GlyphId| {
-                coverage
-                    .get(g)
+            let record = |index: Option<u32>| {
+                index
                     .and_then(|i| usize::try_from(i).ok())
                     .and_then(|i| entry_exits.get(i))
             };
-            let Some(entry) = record(glyph).and_then(|(entry, _)| anchor(entry)) else {
+            let Some(entry) =
+                record(c.coverage(*coverage, glyph)).and_then(|(entry, _)| anchor(entry))
+            else {
                 return false;
             };
             let idx = c.buffer.idx;
@@ -262,7 +263,9 @@ pub(crate) fn apply<'a>(
                 }
             };
             let prev_glyph = GlyphId(c.buffer.info[i].codepoint);
-            let Some(exit) = record(prev_glyph).and_then(|(_, exit)| anchor(exit)) else {
+            let Some(exit) =
+                record(c.coverage(*coverage, prev_glyph)).and_then(|(_, exit)| anchor(exit))
+            else {
                 c.buffer
                     .unsafe_to_concat_from_outbuffer(i, idx.wrapping_add(1));
                 return false;
@@ -277,7 +280,7 @@ pub(crate) fn apply<'a>(
             marks,
             bases,
         } => {
-            let Some(mark_index) = mark_coverage.get(glyph) else {
+            let Some(mark_index) = c.coverage(*mark_coverage, glyph) else {
                 return false;
             };
             let accept = |b: &Buffer, i: usize| {
@@ -310,7 +313,7 @@ pub(crate) fn apply<'a>(
             marks,
             ligatures,
         } => {
-            let Some(mark_index) = mark_coverage.get(glyph) else {
+            let Some(mark_index) = c.coverage(*mark_coverage, glyph) else {
                 return false;
             };
             let Some(idx) = find_base(c, |b, i| {
@@ -356,7 +359,7 @@ pub(crate) fn apply<'a>(
             marks,
             mark2s,
         } => {
-            let Some(mark1_index) = mark1_coverage.get(glyph) else {
+            let Some(mark1_index) = c.coverage(*mark1_coverage, glyph) else {
                 return false;
             };
             let idx = c.buffer.idx;

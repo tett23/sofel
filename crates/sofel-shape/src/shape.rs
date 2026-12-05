@@ -18,7 +18,7 @@ use crate::direction::Direction;
 use crate::fallback;
 use crate::font::{ShapeFont, SubFont};
 use crate::glyph::{GlyphFlags, GlyphInfo, GlyphPosition};
-use crate::layout::apply::{ClassCache, apply_map};
+use crate::layout::apply::{LayoutCache, apply_map};
 use crate::layout::gpos;
 use crate::layout::{GPOS, GSUB};
 use crate::normalize::{normalize, set_unicode_props};
@@ -132,9 +132,9 @@ fn shape_internal(plan: &ShapePlan<'_>, font: &mut ShapeFont<'_, '_, '_, '_>, bu
     if let Some(f) = funcs.preprocess_text {
         f(plan, buffer, font);
     }
-    let class_cache = ClassCache::new();
-    substitute_pre(plan, font, buffer, target_direction, &class_cache);
-    position(plan, font, buffer, &class_cache);
+    let layout_cache = LayoutCache::new();
+    substitute_pre(plan, font, buffer, target_direction, &layout_cache);
+    position(plan, font, buffer, &layout_cache);
     substitute_post(plan, font, buffer);
     propagate_flags(buffer);
     buffer.direction = target_direction;
@@ -393,7 +393,7 @@ fn substitute_pre(
     font: &ShapeFont<'_, '_, '_, '_>,
     buffer: &mut Buffer,
     target: Direction,
-    class_cache: &ClassCache,
+    layout_cache: &LayoutCache,
 ) {
     // hb_ot_substitute_default
     rotate_chars(plan, font, buffer, target);
@@ -469,7 +469,7 @@ fn substitute_pre(
         }
         buffer.digest = digest;
     } else {
-        apply_map(GSUB, plan, font, buffer, class_cache);
+        apply_map(GSUB, plan, font, buffer, layout_cache);
     }
 }
 
@@ -608,7 +608,7 @@ fn position(
     plan: &ShapePlan<'_>,
     font: &mut ShapeFont<'_, '_, '_, '_>,
     buffer: &mut Buffer,
-    class_cache: &ClassCache,
+    layout_cache: &LayoutCache,
 ) {
     buffer.clear_positions();
     // hb_ot_position_default
@@ -641,7 +641,7 @@ fn position(
         zero_mark_widths_by_gdef(buffer, adjust);
     }
     if plan.apply_gpos {
-        apply_map(GPOS, plan, font, buffer, class_cache);
+        apply_map(GPOS, plan, font, buffer, layout_cache);
     } else if let Some(tables) = &plan.kerx {
         crate::aat::kerning::apply(tables, buffer, &font.scale.scale, plan.kern_mask);
     }

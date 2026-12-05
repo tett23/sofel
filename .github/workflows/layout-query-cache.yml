@@ -1,8 +1,8 @@
-name: Duployan dense mark filter A/B
+name: Layout query cache A/B
 
 on:
   push:
-    branches: [codex/probe-duployan-dense-only]
+    branches: [codex/probe-layout-query-cache]
 
 permissions:
   contents: read
@@ -69,22 +69,21 @@ jobs:
         shell: bash
         run: |
           mkdir -p target/shaping-base/target
-          git archive 84ffe6d930eecfd2b3bec05e0a1cb513c8cc8ad5 | tar -xf - -C target/shaping-base
-          cp bench/src/{main,harness,shape}.rs target/shaping-base/bench/src/
+          git archive e46d6b2b | tar -xf - -C target/shaping-base
           ln -s "$GITHUB_WORKSPACE/target/bench-c" target/shaping-base/target/bench-c
       - name: Measure on one pinned CPU
         shell: bash
-        run: sh scripts/measure-duployan-dense-only.sh
+        run: sh scripts/measure-layout-query-cache.sh
       - name: Check HarfBuzz shaping outputs
         shell: bash
         run: |
           set -o pipefail
           sh tools/hb-dump/build.sh
           SOFEL_REQUIRE_TESTDATA=1 cargo test --release -p sofel-conformance --test harfbuzz_shape_dump 2>&1 |
-            tee "$RUNNER_TEMP/duployan-dense-only/conformance.log"
+            tee "$RUNNER_TEMP/layout-query-cache/conformance.log"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: duployan-dense-only-${{ runner.os }}
-          path: ${{ runner.temp }}/duployan-dense-only
+          name: layout-query-cache-${{ runner.os }}
+          path: ${{ runner.temp }}/layout-query-cache
           if-no-files-found: warn

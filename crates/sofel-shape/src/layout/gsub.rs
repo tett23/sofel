@@ -27,7 +27,7 @@ pub(crate) fn apply<'a>(
             delta,
             mask,
         } => {
-            if coverage.get(g).is_none() {
+            if c.coverage(*coverage, g).is_none() {
                 return false;
             }
             c.replace_glyph(glyph.wrapping_add(*delta) & mask);
@@ -37,7 +37,7 @@ pub(crate) fn apply<'a>(
             coverage,
             substitutes,
         } => {
-            let Some(index) = coverage.get(g) else {
+            let Some(index) = c.coverage(*coverage, g) else {
                 return false;
             };
             let Some(sub) = usize::try_from(index).ok().and_then(|i| substitutes.get(i)) else {
@@ -50,7 +50,7 @@ pub(crate) fn apply<'a>(
             coverage,
             sequences,
         } => {
-            let Some(index) = coverage.get(g) else {
+            let Some(index) = c.coverage(*coverage, g) else {
                 return false;
             };
             let seq = usize::try_from(index)
@@ -62,7 +62,7 @@ pub(crate) fn apply<'a>(
             coverage,
             alternate_sets,
         } => {
-            let Some(index) = coverage.get(g) else {
+            let Some(index) = c.coverage(*coverage, g) else {
                 return false;
             };
             let set = usize::try_from(index)
@@ -74,7 +74,7 @@ pub(crate) fn apply<'a>(
             coverage,
             ligature_sets,
         } => {
-            let Some(index) = coverage.get(g) else {
+            let Some(index) = c.coverage(*coverage, g) else {
                 return false;
             };
             let Some(set) = usize::try_from(index)
@@ -94,7 +94,7 @@ pub(crate) fn apply<'a>(
             lookahead,
             substitutes,
         } => {
-            let Some(index) = coverage.get(g) else {
+            let Some(index) = c.coverage(*coverage, g) else {
                 return false;
             };
             if c.nesting_level_left != MAX_NESTING_LEVEL {

@@ -1,6 +1,6 @@
 #!/bin/sh
 set -eu
-out="${RUNNER_TEMP:?}/duployan-dense-only"
+out="${RUNNER_TEMP:?}/layout-query-cache"
 data="$PWD/target/testdata"
 cpu=$(awk '$1=="Cpus_allowed_list:" {split($2, cpus, /[-,]/); print cpus[1]}' /proc/self/status)
 mkdir -p "$out"
@@ -22,6 +22,8 @@ for platform in native wasi; do
         'NotoSansDuployan-Regular:shaping duployan.txt' \
         'NotoSansDuployan-Regular:first shaping duployan.txt' \
         'Roboto-Regular:shaping en-thelittleprince.txt' \
+        'Roboto-Regular:first shaping en-thelittleprince.txt' \
+        'Gulzar-Regular:shaping fa-thelittleprince.txt' \
         'Mplus1p-Regular:shaping ja-runs.txt TTB'; do
         case_id=$(printf '%s' "$label" | tr -c 'A-Za-z0-9' '_')
         round=0
@@ -35,7 +37,8 @@ for platform in native wasi; do
                 taskset -c "$cpu" wasmtime run -W exceptions=y --dir "$data" \
                     "$tree/bench/target/wasm32-wasip1/release/sofel-bench.wasm" --filter "$label" --testdata "$data" > "$log" 2>&1
             fi
-            grep -F "| ${label#*:} | ${label%%:*} |" "$log" | awk -v run="$platform-$case_id-$round-$mode" '{print run "\t" $0}' >> "$out/results.tsv"
+            row=$(grep -F "| ${label#*:} | ${label%%:*} |" "$log")
+            printf '%s\t%s\n' "$platform-$case_id-$round-$mode" "$row" >> "$out/results.tsv"
         done
     done
 done

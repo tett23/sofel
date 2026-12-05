@@ -14,8 +14,8 @@ use core::cell::Cell;
 
 use sofel_font::read::GlyphId;
 use sofel_font::read::layout::{
-    ChainRule, ChainRuleSets, ChainedSequenceContext, ClassDef, CoverageArray, GlyphArray,
-    LookupRecords, Rule, RuleSets, SequenceContext, lookup_flag,
+    ChainRule, ChainRuleSets, ChainedSequenceContext, ClassDef, Coverage, CoverageArray,
+    GlyphArray, LookupRecords, Rule, RuleSets, SequenceContext, lookup_flag,
 };
 
 use super::{GPOS, GSUB};
@@ -142,17 +142,17 @@ pub(crate) enum Which {
 const CLASS_CACHE_SLOTS: usize = 128;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct ClassCacheKey {
+struct LayoutQueryKey {
     address: usize,
     len: usize,
     glyph: u32,
 }
 
 #[derive(Debug)]
-pub(crate) struct ClassCache([Cell<Option<(ClassCacheKey, u32)>>; CLASS_CACHE_SLOTS]);
+struct ClassCache([Cell<Option<(LayoutQueryKey, u32)>>; CLASS_CACHE_SLOTS]);
 
 impl ClassCache {
-    pub(crate) fn new() -> Self {
+    fn new() -> Self {
         Self([const { Cell::new(None) }; CLASS_CACHE_SLOTS])
     }
 
@@ -162,7 +162,7 @@ impl ClassCache {
             return class.get(glyph);
         }
         let data = class.data();
-        let key = ClassCacheKey {
+        let key = LayoutQueryKey {
             address: data.as_ptr().addr(),
             len: data.len(),
             glyph: glyph.0,
@@ -184,13 +184,67 @@ impl ClassCache {
     }
 }
 
+const COVERAGE_CACHE_SLOTS: usize = 64;
+const MIN_COVERAGE_CACHE_RECORDS: usize = 8;
+
+type CoverageCacheSlot = Cell<Option<(LayoutQueryKey, Option<u32>)>>;
+
+struct CoverageCache([CoverageCacheSlot; COVERAGE_CACHE_SLOTS]);
+
+impl CoverageCache {
+    fn new() -> Self {
+        Self([const { Cell::new(None) }; COVERAGE_CACHE_SLOTS])
+    }
+
+    #[inline]
+    fn get(&self, coverage: Coverage<'_>, glyph: GlyphId) -> Option<u32> {
+        if coverage.num_records() < MIN_COVERAGE_CACHE_RECORDS {
+            return coverage.get(glyph);
+        }
+        let data = coverage.data();
+        let key = LayoutQueryKey {
+            address: data.as_ptr().addr(),
+            len: data.len(),
+            glyph: glyph.0,
+        };
+        let index = ((key.address >> 2)
+            ^ (key.address >> 8)
+            ^ usize::try_from(key.glyph).unwrap_or(0).wrapping_mul(0x9e37))
+            & COVERAGE_CACHE_SLOTS.wrapping_sub(1);
+        let slot = self.0.get(index)?;
+        if let Some((previous, value)) = slot.get()
+            && previous == key
+        {
+            return value;
+        }
+        let value = coverage.get(glyph);
+        slot.set(Some((key, value)));
+        value
+    }
+}
+
+/// Queries shared by GSUB and GPOS during one shape.
+pub(crate) struct LayoutCache {
+    class: ClassCache,
+    coverage: CoverageCache,
+}
+
+impl LayoutCache {
+    pub(crate) fn new() -> Self {
+        Self {
+            class: ClassCache::new(),
+            coverage: CoverageCache::new(),
+        }
+    }
+}
+
 /// The apply context (`hb_ot_apply_context_t`).
 pub(crate) struct ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
     pub(crate) table: usize,
     pub(crate) plan: &'p ShapePlan<'a>,
     pub(crate) font: &'f ShapeFont<'f, 'g, 'l, 's>,
     pub(crate) buffer: &'b mut Buffer,
-    class_cache: Option<&'b ClassCache>,
+    layout_cache: Option<&'b LayoutCache>,
     pub(crate) direction: Direction,
     pub(crate) lookup_mask: Mask,
     pub(crate) lookup_index: usize,
@@ -214,7 +268,7 @@ impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
         plan: &'p ShapePlan<'a>,
         font: &'f ShapeFont<'f, 'g, 'l, 's>,
         buffer: &'b mut Buffer,
-        class_cache: Option<&'b ClassCache>,
+        layout_cache: Option<&'b LayoutCache>,
     ) -> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
         let direction = buffer.direction;
         let mut c = ApplyContext {
@@ -222,7 +276,7 @@ impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
             plan,
             font,
             buffer,
-            class_cache,
+            layout_cache,
             direction,
             lookup_mask: 1,
             lookup_index: usize::MAX,
@@ -368,8 +422,14 @@ impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
         } else {
             it.matcher.map(|f| match f {
                 MatchFn::ChainedClass(values, class) => {
-                    values.get(it.data_pos)
-                        == Some(self.chain_class(class, GlyphId(info.codepoint)))
+                    values.get(it.data_pos) == Some(self.class(class, GlyphId(info.codepoint)))
+                }
+                MatchFn::Coverage(coverages, start) => {
+                    matches!(
+                        coverages.get(start.wrapping_add(it.data_pos)),
+                        Ok(Some(coverage))
+                            if self.coverage(coverage, GlyphId(info.codepoint)).is_some()
+                    )
                 }
                 _ => f.matches(info, it.data_pos),
             })
@@ -382,9 +442,17 @@ impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
     }
 
     #[inline]
-    fn chain_class(&self, class: ClassDef<'_>, glyph: GlyphId) -> u32 {
-        self.class_cache
-            .map_or_else(|| class.get(glyph), |cache| cache.get(class, glyph))
+    pub(super) fn class(&self, class: ClassDef<'_>, glyph: GlyphId) -> u32 {
+        self.layout_cache
+            .map_or_else(|| class.get(glyph), |cache| cache.class.get(class, glyph))
+    }
+
+    #[inline]
+    pub(super) fn coverage(&self, coverage: Coverage<'_>, glyph: GlyphId) -> Option<u32> {
+        self.layout_cache.map_or_else(
+            || coverage.get(glyph),
+            |cache| cache.coverage.get(coverage, glyph),
+        )
     }
 
     /// The match of iterator `which` at `info` (`skippy_iter.match`).
@@ -996,7 +1064,7 @@ impl<'a> RuleMatch<'a> {
                 input, lookahead, ..
             } => {
                 let class = if is_input { input } else { lookahead };
-                c.chain_class(class, GlyphId(info.codepoint)) == v
+                c.class(class, GlyphId(info.codepoint)) == v
             }
         }
     }
@@ -1174,7 +1242,7 @@ pub(crate) fn apply_context<'a>(
             coverage,
             rule_sets,
         } => {
-            let Some(index) = coverage.get(glyph) else {
+            let Some(index) = c.coverage(*coverage, glyph) else {
                 return false;
             };
             rule_set_apply(
@@ -1189,7 +1257,7 @@ pub(crate) fn apply_context<'a>(
             class_def,
             rule_sets,
         } => {
-            if coverage.get(glyph).is_none() {
+            if c.coverage(*coverage, glyph).is_none() {
                 return false;
             }
             let class = class_def.get(glyph);
@@ -1207,7 +1275,7 @@ pub(crate) fn apply_context<'a>(
         }
         SequenceContext::Coverages { coverages, lookups } => {
             let first = coverages.get(0).ok().flatten();
-            if first.and_then(|f| f.get(glyph)).is_none() {
+            if first.and_then(|f| c.coverage(f, glyph)).is_none() {
                 return false;
             }
             context_apply_lookup(
@@ -1396,7 +1464,7 @@ pub(crate) fn apply_chain_context<'a>(
             coverage,
             rule_sets,
         } => {
-            let Some(index) = coverage.get(glyph) else {
+            let Some(index) = c.coverage(*coverage, glyph) else {
                 return false;
             };
             chain_rule_set_apply(
@@ -1413,10 +1481,10 @@ pub(crate) fn apply_chain_context<'a>(
             lookahead_class_def,
             rule_sets,
         } => {
-            if coverage.get(glyph).is_none() {
+            if c.coverage(*coverage, glyph).is_none() {
                 return false;
             }
-            let class = c.chain_class(*input_class_def, glyph);
+            let class = c.class(*input_class_def, glyph);
             let m = RuleMatch::Classes {
                 backtrack: *backtrack_class_def,
                 input: *input_class_def,
@@ -1436,7 +1504,7 @@ pub(crate) fn apply_chain_context<'a>(
             lookups,
         } => {
             let first = input.get(0).ok().flatten();
-            if first.and_then(|f| f.get(glyph)).is_none() {
+            if first.and_then(|f| c.coverage(f, glyph)).is_none() {
                 return false;
             }
             chain_context_apply_lookup(
@@ -1609,7 +1677,7 @@ pub(crate) fn apply_map(
     plan: &ShapePlan<'_>,
     font: &ShapeFont<'_, '_, '_, '_>,
     buffer: &mut Buffer,
-    class_cache: &ClassCache,
+    layout_cache: &LayoutCache,
 ) {
     let (Some(stages), Some(lookups)) = (plan.map.stages.get(table), plan.map.lookups.get(table))
     else {
@@ -1618,7 +1686,7 @@ pub(crate) fn apply_map(
     let mut i = 0usize;
     for stage in stages {
         {
-            let mut c = ApplyContext::new(table, plan, font, buffer, Some(class_cache));
+            let mut c = ApplyContext::new(table, plan, font, buffer, Some(layout_cache));
             while i < stage.last_lookup {
                 let Some(lookup) = lookups.get(i) else { break };
                 i = i.wrapping_add(1);
@@ -1681,6 +1749,81 @@ mod class_cache_tests {
         assert_eq!(cache.get(full, GlyphId(4)), 42);
         assert_eq!(cache.get(short, GlyphId(4)), 3);
         assert_eq!(ClassCache::new().get(full, GlyphId(4)), 3);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod coverage_cache_tests {
+    use super::CoverageCache;
+    use sofel_font::read::{GlyphId, layout::Coverage};
+
+    #[test]
+    fn adr0142_i1_coverage_cache_matches_hits_misses_and_reversed_ranges()
+    -> Result<(), &'static str> {
+        let glyphs = [
+            0, 1, 0, 8, 0, 1, 0, 3, 0, 5, 0, 7, 0, 9, 0, 11, 0, 13, 0, 15,
+        ];
+        let ranges = [
+            0, 2, 0, 8, 0, 1, 0, 2, 0, 0, 0, 4, 0, 3, 0, 2, 0, 6, 0, 7, 0, 2, 0, 8, 0, 9, 0, 4, 0,
+            10, 0, 11, 0, 6, 0, 12, 0, 13, 0, 8, 0, 14, 0, 15, 0, 10, 0, 16, 0, 17, 0, 12,
+        ];
+        let cache = CoverageCache::new();
+        for data in [&glyphs[..], &ranges[..]] {
+            let coverage = Coverage::new(data).map_err(|_| "invalid fixture")?;
+            for glyph in (0..20).chain([65536, u32::MAX]).map(GlyphId) {
+                assert_eq!(cache.get(coverage, glyph), coverage.get(glyph));
+                assert_eq!(cache.get(coverage, glyph), coverage.get(glyph));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn adr0142_i1_i3_coverage_cache_requires_whole_key_and_skips_small_tables()
+    -> Result<(), &'static str> {
+        let table = [
+            0, 1, 0, 8, 0, 1, 0, 3, 0, 5, 0, 7, 0, 9, 0, 11, 0, 13, 0, 15, 0,
+        ];
+        let small = [0, 1, 0, 7, 0, 1, 0, 3, 0, 5, 0, 7, 0, 9, 0, 11, 0, 13];
+        let table_short = Coverage::new(&table[..20]).map_err(|_| "short coverage")?;
+        let table_full = Coverage::new(&table).map_err(|_| "full coverage")?;
+        let small = Coverage::new(&small).map_err(|_| "small coverage")?;
+        let cache = CoverageCache::new();
+        assert_eq!(cache.0.len(), 64);
+        assert_eq!(cache.get(small, GlyphId(3)), Some(1));
+        assert!(cache.0.iter().all(|slot| slot.get().is_none()));
+
+        let glyph = GlyphId(7);
+        assert_eq!(cache.get(table_full, glyph), Some(3));
+        let (slot, original) = cache
+            .0
+            .iter()
+            .find_map(|slot| slot.get().map(|(key, _)| (slot, key)))
+            .ok_or("cache entry missing")?;
+        slot.set(Some((original, Some(42))));
+        assert_eq!(cache.get(table_full, glyph), Some(42));
+        assert_eq!(cache.get(table_short, glyph), Some(3));
+
+        let mut different_key = original;
+        different_key.address ^= 0x10000;
+        slot.set(Some((different_key, Some(42))));
+        assert_eq!(cache.get(table_full, glyph), Some(3));
+        let mut different_key = original;
+        different_key.glyph ^= 0x1000;
+        slot.set(Some((different_key, Some(42))));
+        assert_eq!(cache.get(table_full, glyph), Some(3));
+
+        let fresh = CoverageCache::new();
+        assert!(fresh.0.iter().all(|slot| slot.get().is_none()));
+        let missing = GlyphId(2);
+        assert_eq!(fresh.get(table_full, missing), None);
+        assert!(
+            fresh
+                .0
+                .iter()
+                .any(|slot| { matches!(slot.get(), Some((key, None)) if key.glyph == missing.0) })
+        );
         Ok(())
     }
 }
