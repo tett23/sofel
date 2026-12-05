@@ -157,7 +157,7 @@ pub(super) enum RenderMode {
 }
 
 /// `AF_ScalerRec`, with the `x_ppem` of the size it was made for.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct Scaler {
     pub x_scale: i64,
     pub y_scale: i64,
@@ -183,6 +183,35 @@ enum StyleMetrics {
     Cjk(cjk::CjkMetrics),
 }
 
+/// Keeps one scaled set of metrics per style. Both scaling implementations
+/// derive their fitted values from the original values on every change.
+#[derive(Clone, Debug)]
+struct CachedStyleMetrics {
+    metrics: StyleMetrics,
+    last_scaler: Option<Scaler>,
+}
+
+impl CachedStyleMetrics {
+    fn new(metrics: StyleMetrics) -> Self {
+        Self {
+            metrics,
+            last_scaler: None,
+        }
+    }
+
+    fn scaled(&mut self, scaler: Scaler) -> &StyleMetrics {
+        if self.last_scaler != Some(scaler) {
+            match &mut self.metrics {
+                StyleMetrics::Dummy => {}
+                StyleMetrics::Latin(metrics) => latin::metrics_scale(metrics, &scaler),
+                StyleMetrics::Cjk(metrics) => cjk::metrics_scale(metrics, &scaler),
+            }
+            self.last_scaler = Some(scaler);
+        }
+        &self.metrics
+    }
+}
+
 /// The automatic hinter's state for one font at one location, which the
 /// caller keeps across glyph loads (FreeType's `face->autohint.data`, the
 /// `AF_FaceGlobals`).
@@ -198,7 +227,7 @@ pub struct AutoHintCache {
     glyph_styles: Vec<u16>,
     fallback_style: u16,
     default_style: u16,
-    metrics: Vec<Option<StyleMetrics>>,
+    metrics: Vec<Option<CachedStyleMetrics>>,
     italic: bool,
     fixed_width: bool,
     hints: GlyphHints,
@@ -750,11 +779,7 @@ fn compute_style_coverage(face: &Face<'_, '_, '_, '_>, fallback: u16) -> Vec<u16
 
 /// `af_face_globals_get_metrics`: the style of `glyph` and its unscaled
 /// metrics, computed on first use.
-fn style_metrics<'c>(
-    cache: &'c mut AutoHintCache,
-    face: &Face<'_, '_, '_, '_>,
-    glyph: usize,
-) -> (usize, &'c StyleMetrics) {
+fn find_style(cache: &mut AutoHintCache, face: &Face<'_, '_, '_, '_>, glyph: usize) -> usize {
     let mut style = usize::from(cache.glyph_styles[glyph] & STYLE_UNASSIGNED);
     loop {
         if cache.metrics[style].is_some() {
@@ -768,7 +793,7 @@ fn style_metrics<'c>(
         };
         match metrics {
             Some(m) => {
-                cache.metrics[style] = Some(m);
+                cache.metrics[style] = Some(CachedStyleMetrics::new(m));
                 break;
             }
             None => {
@@ -783,8 +808,7 @@ fn style_metrics<'c>(
             }
         }
     }
-    let metrics = cache.metrics[style].as_ref();
-    (style, metrics.unwrap_or(&StyleMetrics::Dummy))
+    style
 }
 
 fn render_mode(target: HintTarget) -> RenderMode {
@@ -907,15 +931,17 @@ fn hint(
     };
     let italic = cache.italic;
     let fixed_width = cache.fixed_width;
-    let (style, metrics) = style_metrics(cache, face, index);
-    let mut metrics = metrics.clone();
+    let style = find_style(cache, face, index);
+    let metrics = cache.metrics[style]
+        .as_mut()
+        .map_or(&StyleMetrics::Dummy, |entry| entry.scaled(scaler));
     let style_class = STYLES[style];
     let top_to_bottom = SCRIPTS[usize::from(style_class.script)].top_to_bottom;
     let glyph_style = cache.glyph_styles[index];
     let mut hints = core::mem::take(&mut cache.hints);
     hints.units_per_em = upem;
 
-    let (digits_have_same_width, metrics_scaler) = match &mut metrics {
+    let (digits_have_same_width, metrics_scaler) = match metrics {
         StyleMetrics::Dummy => {
             hints.scaler_flags = scaler.flags;
             hints.other_flags = 0;
@@ -926,12 +952,10 @@ fn hint(
             (false, scaler)
         }
         StyleMetrics::Latin(m) => {
-            latin::metrics_scale(m, &scaler);
             latin::hints_init(&mut hints, m, italic);
             (m.digits_have_same_width, m.scaler)
         }
         StyleMetrics::Cjk(m) => {
-            cjk::metrics_scale(m, &scaler);
             cjk::hints_init(&mut hints, m);
             (m.digits_have_same_width, m.scaler)
         }
@@ -948,7 +972,7 @@ fn hint(
         darkening::apply(
             &mut scratch.points,
             &scratch.ends,
-            &metrics,
+            metrics,
             ppem,
             upem,
             scale,
@@ -969,7 +993,7 @@ fn hint(
             tags: &scratch.tags,
             ends: &scratch.ends,
         };
-        match &metrics {
+        match metrics {
             StyleMetrics::Dummy => hints.reload(&outline, postscript),
             StyleMetrics::Latin(m) => latin::hints_apply(
                 glyph.0,
