@@ -59,6 +59,9 @@ Compile bindings against the header from the same revision. `sofel_font_create` 
 
 Reference tests compare font processing against pinned versions of HarfBuzz and FreeType. The conformance specification lists the coverage and known differences. The benchmark records report the measured platforms and input for each comparison. The v1 performance target is to take at most half the time of the corresponding reference operations on native targets and Wasm. [Conformance](docs/specifications/verification.md) · [Benchmark records](docs/benchmarks/) · [Performance roadmap](docs/roadmap.md#性能)
 
+CFF subsets can retain the original glyph IDs for PDF embedding.
+sofel writes the retained CFF programs into contiguous storage and bounds the auxiliary arrays used to remap subroutine IDs. [CFF subsetting specification](docs/specifications/subsetting.md)
+
 ## Development
 
 ```sh

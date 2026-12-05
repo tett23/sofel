@@ -151,10 +151,13 @@ pub fn build_sfnt_ordered(tables: &[(Tag, &[u8])], order: &[Tag]) -> Result<Vec<
 /// The sfnt checksum of `data`: the sum of its big-endian 32-bit words,
 /// the last one padded with zeros.
 pub fn checksum(data: &[u8]) -> u32 {
-    data.chunks(4).fold(0u32, |acc, c| {
-        let mut w = [0u8; 4];
-        w.iter_mut().zip(c).for_each(|(d, s)| *d = *s);
-        acc.wrapping_add(u32::from_be_bytes(w))
+    let (words, tail) = data.as_chunks::<4>();
+    let mut last = [0; 4];
+    if let Some(prefix) = last.get_mut(..tail.len()) {
+        prefix.copy_from_slice(tail);
+    }
+    words.iter().fold(u32::from_be_bytes(last), |sum, &word| {
+        sum.wrapping_add(u32::from_be_bytes(word))
     })
 }
 
@@ -164,4 +167,25 @@ fn be16(v: u32) -> [u8; 2] {
 
 fn to_u32(v: usize) -> u32 {
     u32::try_from(v).unwrap_or(u32::MAX)
+}
+
+#[cfg(test)]
+mod adr0133_checksum_tests {
+    use super::checksum;
+
+    #[test]
+    fn adr0133_i3_empty_and_every_partial_word() {
+        assert_eq!(checksum(&[]), 0);
+        assert_eq!(checksum(&[0x12]), 0x1200_0000);
+        assert_eq!(checksum(&[0x12, 0x34]), 0x1234_0000);
+        assert_eq!(checksum(&[0x12, 0x34, 0x56]), 0x1234_5600);
+        assert_eq!(checksum(&[0x12, 0x34, 0x56, 0x78]), 0x1234_5678);
+        assert_eq!(checksum(&[0, 0, 0, 1, 0x12, 0x34, 0x56]), 0x1234_5601);
+    }
+
+    #[test]
+    fn adr0133_i3_wrapping_sum_with_unaligned_input_and_trailing_byte() {
+        let data = [0xaa, 255, 255, 255, 255, 0, 0, 0, 2, 0x12];
+        assert_eq!(checksum(data.get(1..).unwrap_or_default()), 0x1200_0001);
+    }
 }

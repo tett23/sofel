@@ -29,6 +29,7 @@ VARC の輪郭は、部品の表示条件、軸座標、変形を評価して指
 軸を指定せず GDEF をサブセット化し、GSUB・GPOS・MATH をそのままコピーするときも、GDEF の変化量ストアを固定版 HarfBuzz と同じく詰めて書く。コピーした表の参照番号は元のまま残る。
 
 CFF のサブセット化では、元の charset の範囲を順に読んで SID と CID を求める（[ADR 0119](adr/0119-stream-cff-subset-charset-ranges.md)）。
+CFFのプログラムは連続領域に書き、サブルーチン番号の振り直しに使う配列には合計件数の上限を設ける（[ADR 0133](adr/0133-pack-cff-subset-programs-contiguously.md)）。
 
 軸を指定しない CFF2 では、未使用の行を含む VariationStore と明示的な `vsindex` を固定版 HarfBuzz の出力に合わせて残す。`DESUBROUTINIZE` で使わない `vsindex` は省く。共有 global サブルーチンの local 呼び出しは Font DICT 0 の再採番で書く。このため元と輪郭が異なる場合も固定版と同じ出力を返し、存在しない local を呼ぶ出力になる場合は CFF2 の `Malformed` を返す（[ADR 0102](adr/0102-cff2-pinned-harfbuzz-subroutine-semantics.md)）。
 
