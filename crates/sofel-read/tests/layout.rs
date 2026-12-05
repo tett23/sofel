@@ -347,3 +347,177 @@ fn layout_header_errors() {
         Err(ReadError::Truncated { .. })
     ));
 }
+
+fn legacy_probe<T>(records: &[T], compare: impl Fn(&T) -> std::cmp::Ordering) -> Option<usize> {
+    use std::cmp::Ordering::*;
+
+    let mut low = 0;
+    let mut high = records.len().checked_sub(1)?;
+    while low <= high {
+        let mid = (low + high) / 2;
+        match compare(&records[mid]) {
+            Less => high = mid.checked_sub(1)?,
+            Equal => return Some(mid),
+            Greater => low = mid + 1,
+        }
+    }
+    None
+}
+
+fn legacy_ranges<T: Copy + Ord>(records: &[(T, T, T)], glyph: T) -> Option<(usize, (T, T, T))> {
+    use std::cmp::Ordering::*;
+
+    let i = legacy_probe(records, |&(first, last, _)| {
+        if glyph < first {
+            Less
+        } else if glyph <= last {
+            Equal
+        } else {
+            Greater
+        }
+    })?;
+    Some((i, records[i]))
+}
+
+#[test]
+fn adr0131_i1_i2_a2_fixed_width_preserves_records_and_search() {
+    const TOP: u16 = u16::MAX;
+    let starts = [0, 1, 3, TOP];
+    let queries = [
+        0,
+        1,
+        2,
+        3,
+        4,
+        u32::from(TOP) - 1,
+        u32::from(TOP),
+        0x10000,
+        u32::MAX,
+    ];
+
+    for (i, first) in starts.into_iter().enumerate() {
+        for (j, second) in starts.into_iter().enumerate() {
+            let words = [first, second, first];
+            let ranges = [
+                (first, second, (i * 100) as u16),
+                (second, second, (j * 100 + 10) as u16),
+                (first, TOP, 20),
+            ];
+            for n in 0..=words.len() {
+                let words = &words[..n];
+                let ranges = &ranges[..n];
+                let bytes = coverage1(words);
+                let cov1 = Coverage::new(&bytes).unwrap();
+                let bytes = coverage2(ranges);
+                let cov2 = Coverage::new(&bytes).unwrap();
+                let bytes = class_def1(first, words);
+                let cls1 = ClassDef::new(&bytes).unwrap();
+                let bytes = class_def2(ranges);
+                let cls2 = ClassDef::new(&bytes).unwrap();
+
+                for k in 0..=n {
+                    let word = words.get(k).copied().map(u32::from);
+                    let range = ranges.get(k).map(|&(first, last, cls)| {
+                        (g(u32::from(first)), g(u32::from(last)), u32::from(cls))
+                    });
+                    assert_eq!(cov1.glyph(k), word.map(g));
+                    assert_eq!(cls1.class_value(k), word);
+                    assert_eq!(cov2.range(k), range);
+                    assert_eq!(cls2.range(k), range);
+                }
+                for glyph in queries {
+                    let expected = legacy_probe(words, |&word| glyph.cmp(&u32::from(word)));
+                    assert_eq!(cov1.get(g(glyph)), expected.map(|i| i as u32));
+
+                    let expected = words
+                        .get(glyph.wrapping_sub(u32::from(first)) as usize)
+                        .copied()
+                        .map_or(0, u32::from);
+                    assert_eq!(cls1.get(g(glyph)), expected);
+
+                    let hit = u16::try_from(glyph)
+                        .ok()
+                        .and_then(|id| legacy_ranges(ranges, id));
+                    let expected = hit.and_then(|(_, (first, last, start))| {
+                        (first <= last).then(|| u32::from(start) + glyph - u32::from(first))
+                    });
+                    assert_eq!(cov2.get(g(glyph)), expected);
+                    assert_eq!(
+                        cls2.get(g(glyph)),
+                        hit.map_or(0, |(_, (_, _, cls))| u32::from(cls))
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn adr0131_i1_i2_a2_truncation_and_wide_records_keep_their_meaning() {
+    let coverages = [
+        (coverage1(&[u16::MAX]), u32::from(u16::MAX), 0),
+        (
+            coverage2(&[(u16::MAX, u16::MAX, 60)]),
+            u32::from(u16::MAX),
+            60,
+        ),
+        (coverage3(&[0x10100]), 0x10100, 0),
+        (coverage4(&[(0x10100, 0x10100, 0x11000)]), 0x10100, 0x11000),
+    ];
+    let classes = [
+        (class_def1(u16::MAX, &[60]), u32::from(u16::MAX), 60),
+        (
+            class_def2(&[(u16::MAX, u16::MAX, 60)]),
+            u32::from(u16::MAX),
+            60,
+        ),
+        (class_def3(0x10100, &[0x11000]), 0x10100, 0x11000),
+        (class_def4(&[(0x10100, 0x10100, 60)]), 0x10100, 60),
+    ];
+
+    for (format, ((mut coverage, glyph, coverage_ix), (mut cls, cls_glyph, class))) in
+        coverages.into_iter().zip(classes).enumerate()
+    {
+        let coverage_len = coverage.len();
+        let class_len = cls.len();
+        assert_eq!(
+            Coverage::new(&coverage[..coverage_len - 1]).unwrap_err(),
+            ReadError::Truncated {
+                needed: coverage_len,
+                available: coverage_len - 1
+            },
+        );
+        assert_eq!(
+            ClassDef::new(&cls[..class_len - 1]).unwrap_err(),
+            ReadError::Truncated {
+                needed: class_len,
+                available: class_len - 1
+            },
+        );
+        let exact = Coverage::new(&coverage).unwrap();
+        assert_eq!(
+            (exact.format() as usize, exact.num_records()),
+            (format + 1, 1)
+        );
+        assert_eq!(exact.get(g(glyph)), Some(coverage_ix));
+        let exact = ClassDef::new(&cls).unwrap();
+        assert_eq!(
+            (exact.format() as usize, exact.num_records()),
+            (format + 1, 1)
+        );
+        assert_eq!(exact.get(g(cls_glyph)), class);
+
+        coverage.extend([0xFF; 9]);
+        cls.extend([0xFF; 9]);
+        let with_trailing = Coverage::new(&coverage).unwrap();
+        assert_eq!(with_trailing.num_records(), 1);
+        assert_eq!(with_trailing.get(g(glyph)), Some(coverage_ix));
+        assert_eq!(with_trailing.glyph(1), None);
+        assert_eq!(with_trailing.range(1), None);
+        let with_trailing = ClassDef::new(&cls).unwrap();
+        assert_eq!(with_trailing.num_records(), 1);
+        assert_eq!(with_trailing.get(g(cls_glyph)), class);
+        assert_eq!(with_trailing.class_value(1), None);
+        assert_eq!(with_trailing.range(1), None);
+    }
+}

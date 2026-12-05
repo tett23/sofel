@@ -8,7 +8,7 @@ use crate::{ReadError, be, gpos, gsub};
 
 fn coverage(data: &[u8], budget: &mut Budget) -> bool {
     match Coverage::new(data) {
-        Ok(c) => budget.take(c.records.len()),
+        Ok(c) => budget.take(c.records.byte_len()),
         Err(ReadError::UnknownFormat(_)) => true,
         Err(_) => false,
     }
@@ -16,7 +16,7 @@ fn coverage(data: &[u8], budget: &mut Budget) -> bool {
 
 pub(super) fn class_bytes(data: &[u8], budget: &mut Budget) -> bool {
     match super::super::ClassDef::new(data) {
-        Ok(c) => budget.take(c.records.len()),
+        Ok(c) => budget.take(c.records.byte_len()),
         Err(ReadError::UnknownFormat(_)) => true,
         Err(_) => false,
     }

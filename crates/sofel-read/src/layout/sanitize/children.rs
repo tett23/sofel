@@ -21,7 +21,7 @@ impl Budget {
 fn covers(array: CoverageArray<'_>, budget: &mut Budget) -> bool {
     budget.take(array.offsets().len())
         && (0..array.len()).all(|i| match array.get(i) {
-            Ok(Some(c)) => budget.take(c.records.len()),
+            Ok(Some(c)) => budget.take(c.records.byte_len()),
             Ok(None) | Err(ReadError::UnknownFormat(_)) => true,
             Err(_) => false,
         })
@@ -95,7 +95,7 @@ fn chain(value: Chain<'_>, fmt: u16, budget: &mut Budget) -> bool {
 pub(super) fn subst(value: SubstSubtable<'_>, fmt: u16, budget: &mut Budget) -> bool {
     match value {
         SubstSubtable::SingleDelta { coverage, .. } => {
-            if !budget.fits(coverage.records.len()) {
+            if !budget.fits(coverage.records.byte_len()) {
                 return false;
             }
             let population = if matches!(coverage.format(), 1 | 3) {

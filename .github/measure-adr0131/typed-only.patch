@@ -1,0 +1,39 @@
+--- a/crates/sofel-read/src/layout/mod.rs
++++ b/crates/sofel-read/src/layout/mod.rs
+@@ -107,19 +107,13 @@
+ /// for which `cmp` (the key compared with entry `i`) is `Equal`, probing
+ /// the middle of `[min, max]` rounded down.
+ pub(crate) fn hb_bsearch(len: usize, cmp: impl Fn(usize) -> Option<Ordering>) -> Option<usize> {
+-    hb_bsearch_with(len, |i| cmp(i).map(|order| (order, i)))
+-}
+-
+-/// Carries the entry returned by the matching probe to the caller.
+-fn hb_bsearch_with<T>(len: usize, probe: impl Fn(usize) -> Option<(Ordering, T)>) -> Option<T> {
+     let (mut min, mut max) = (0usize, len.checked_sub(1)?);
+     while min <= max {
+         let mid = min.saturating_add(max) / 2;
+-        let (order, value) = probe(mid)?;
+-        match order {
++        match cmp(mid)? {
+             Ordering::Less => max = mid.checked_sub(1)?,
+             Ordering::Greater => min = mid.saturating_add(1),
+-            Ordering::Equal => return Some(value),
++            Ordering::Equal => return Some(mid),
+         }
+     }
+     None
+@@ -307,10 +301,11 @@
+                 u32::try_from(i).ok()
+             }
+             LayoutRecords::Ranges(ranges) => {
+-                let (first, last, start) = hb_bsearch_with(ranges.len(), |i| {
+-                    let range = range16(ranges.get(i)?);
+-                    Some((compare_range(glyph, range.0, range.1), range))
++                let i = hb_bsearch(ranges.len(), |i| {
++                    let (first, last, _) = range16(ranges.get(i)?);
++                    Some(compare_range(glyph, first, last))
+                 })?;
++                let (first, last, start) = range16(ranges.get(i)?);
+                 (first <= last).then(|| start.wrapping_add(glyph.0.wrapping_sub(first.0)))
+             }
+             LayoutRecords::WideWords(_) => {

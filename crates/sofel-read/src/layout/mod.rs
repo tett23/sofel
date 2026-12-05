@@ -107,13 +107,19 @@ pub(crate) fn need(data: &[u8], len: usize) -> Result<(), ReadError> {
 /// for which `cmp` (the key compared with entry `i`) is `Equal`, probing
 /// the middle of `[min, max]` rounded down.
 pub(crate) fn hb_bsearch(len: usize, cmp: impl Fn(usize) -> Option<Ordering>) -> Option<usize> {
+    hb_bsearch_with(len, |i| cmp(i).map(|order| (order, i)))
+}
+
+/// Carries the entry returned by the matching probe to the caller.
+fn hb_bsearch_with<T>(len: usize, probe: impl Fn(usize) -> Option<(Ordering, T)>) -> Option<T> {
     let (mut min, mut max) = (0usize, len.checked_sub(1)?);
     while min <= max {
         let mid = min.saturating_add(max) / 2;
-        match cmp(mid)? {
+        let (order, value) = probe(mid)?;
+        match order {
             Ordering::Less => max = mid.checked_sub(1)?,
             Ordering::Greater => min = mid.saturating_add(1),
-            Ordering::Equal => return Some(mid),
+            Ordering::Equal => return Some(value),
         }
     }
     None
@@ -138,15 +144,82 @@ pub(crate) fn or_empty<'a, T>(
     follow(data, offset, make).ok().flatten().unwrap_or(empty)
 }
 
+/// Validated records borrowed from a Coverage or ClassDef table.
+#[derive(Clone, Copy, Debug)]
+enum LayoutRecords<'a> {
+    Empty,
+    Words(&'a [[u8; 2]]),
+    Ranges(&'a [[u8; 6]]),
+    WideWords(&'a [u8]),
+    WideRanges(&'a [u8]),
+}
+
+impl<'a> LayoutRecords<'a> {
+    fn new(format: u16, records: &'a [u8]) -> Self {
+        match format {
+            1 => Self::Words(records.as_chunks().0),
+            2 => Self::Ranges(records.as_chunks().0),
+            3 => Self::WideWords(records),
+            4 => Self::WideRanges(records),
+            _ => Self::Empty,
+        }
+    }
+
+    fn format(self) -> u16 {
+        match self {
+            Self::Empty => 0,
+            Self::Words(_) => 1,
+            Self::Ranges(_) => 2,
+            Self::WideWords(_) => 3,
+            Self::WideRanges(_) => 4,
+        }
+    }
+
+    fn byte_len(self) -> usize {
+        match self {
+            Self::Empty => 0,
+            Self::Words(words) => words.as_flattened().len(),
+            Self::Ranges(ranges) => ranges.as_flattened().len(),
+            Self::WideWords(records) | Self::WideRanges(records) => records.len(),
+        }
+    }
+
+    fn num_records(self, wide_range_size: usize) -> usize {
+        match self {
+            Self::Empty => 0,
+            Self::Words(words) => words.len(),
+            Self::Ranges(ranges) => ranges.len(),
+            Self::WideWords(records) => records.len().saturating_div(3),
+            Self::WideRanges(records) => records.len().saturating_div(wide_range_size),
+        }
+    }
+}
+
+fn range16(&[a, b, c, d, e, f]: &[u8; 6]) -> (GlyphId, GlyphId, u32) {
+    (
+        GlyphId(u32::from(u16::from_be_bytes([a, b]))),
+        GlyphId(u32::from(u16::from_be_bytes([c, d]))),
+        u32::from(u16::from_be_bytes([e, f])),
+    )
+}
+
+fn compare_range(glyph: GlyphId, first: GlyphId, last: GlyphId) -> Ordering {
+    if glyph < first {
+        Ordering::Less
+    } else if glyph <= last {
+        Ordering::Equal
+    } else {
+        Ordering::Greater
+    }
+}
+
 /// A view over a Coverage table: format 1 (glyph array) and 2 (range
 /// records) with 16-bit glyph ids, 3 and 4 with 24-bit glyph ids, counts
 /// and coverage indices.
 #[derive(Clone, Copy, Debug)]
 pub struct Coverage<'a> {
     data: &'a [u8],
-    format: u16,
-    records: &'a [u8],
-    count: usize,
+    records: LayoutRecords<'a>,
 }
 
 impl<'a> Coverage<'a> {
@@ -154,9 +227,7 @@ impl<'a> Coverage<'a> {
     pub const fn empty() -> Coverage<'static> {
         Coverage {
             data: &[],
-            format: 0,
-            records: &[],
-            count: 0,
+            records: LayoutRecords::Empty,
         }
     }
 
@@ -173,12 +244,10 @@ impl<'a> Coverage<'a> {
             4 => (3, 9),
             _ => return Err(ReadError::UnknownFormat(format)),
         };
-        let (count, records) = counted(data, 2, count_width, size)?;
+        let (_, records) = counted(data, 2, count_width, size)?;
         Ok(Coverage {
             data,
-            format,
-            records,
-            count,
+            records: LayoutRecords::new(format, records),
         })
     }
 
@@ -188,45 +257,40 @@ impl<'a> Coverage<'a> {
     }
     /// `coverageFormat`: 1 to 4, or 0 for [`Coverage::empty`].
     pub fn format(&self) -> u16 {
-        self.format
+        self.records.format()
     }
     /// The number of glyph records (formats 1 and 3) or range records
     /// (formats 2 and 4).
     pub fn num_records(&self) -> usize {
-        self.count
-    }
-    fn width(&self) -> usize {
-        if self.format >= 3 { 3 } else { 2 }
-    }
-    fn record_size(&self) -> usize {
-        match self.format {
-            1 => 2,
-            2 => 6,
-            3 => 3,
-            _ => 9,
-        }
+        self.records.num_records(9)
     }
     /// Glyph record `i` of a format 1 or 3 table.
     pub fn glyph(&self, i: usize) -> Option<GlyphId> {
-        if self.format != 1 && self.format != 3 {
-            return None;
+        match self.records {
+            LayoutRecords::Words(words) => words
+                .get(i)
+                .map(|word| GlyphId(u32::from(u16::from_be_bytes(*word)))),
+            LayoutRecords::WideWords(records) => {
+                record(records, i, 3).and_then(|r| be::u24_at(r, 0).map(GlyphId))
+            }
+            _ => None,
         }
-        let w = self.width();
-        record(self.records, i, w).and_then(|r| uint(r, 0, w).map(GlyphId))
     }
     /// Range record `i` of a format 2 or 4 table: the first and last
     /// glyph and `startCoverageIndex`.
     pub fn range(&self, i: usize) -> Option<(GlyphId, GlyphId, u32)> {
-        if self.format != 2 && self.format != 4 {
-            return None;
+        match self.records {
+            LayoutRecords::Ranges(ranges) => ranges.get(i).map(range16),
+            LayoutRecords::WideRanges(records) => {
+                let r = record(records, i, 9)?;
+                Some((
+                    GlyphId(be::u24_at(r, 0)?),
+                    GlyphId(be::u24_at(r, 3)?),
+                    be::u24_at(r, 6)?,
+                ))
+            }
+            _ => None,
         }
-        let w = self.width();
-        let r = record(self.records, i, self.record_size())?;
-        Some((
-            GlyphId(uint(r, 0, w)?),
-            GlyphId(uint(r, w, w)?),
-            uint(r, w.saturating_mul(2), w)?,
-        ))
     }
 
     /// The coverage index of `glyph` (HarfBuzz `get_coverage`), by binary
@@ -234,28 +298,34 @@ impl<'a> Coverage<'a> {
     /// `startCoverageIndex + glyph - start` of the range found, unless
     /// the range starts after its end.
     pub fn get(&self, glyph: GlyphId) -> Option<u32> {
-        let g = glyph.0;
-        match self.format {
-            1 | 3 => {
-                let i = hb_bsearch(self.count, |i| self.glyph(i).map(|x| g.cmp(&x.0)))?;
+        match self.records {
+            LayoutRecords::Words(words) => {
+                let i = hb_bsearch(words.len(), |i| {
+                    let word = words.get(i)?;
+                    Some(glyph.0.cmp(&u32::from(u16::from_be_bytes(*word))))
+                })?;
                 u32::try_from(i).ok()
             }
-            2 | 4 => {
-                let i = hb_bsearch(self.count, |i| {
-                    self.range(i).map(|(first, last, _)| {
-                        if g < first.0 {
-                            Ordering::Less
-                        } else if g <= last.0 {
-                            Ordering::Equal
-                        } else {
-                            Ordering::Greater
-                        }
-                    })
+            LayoutRecords::Ranges(ranges) => {
+                let (first, last, start) = hb_bsearch_with(ranges.len(), |i| {
+                    let range = range16(ranges.get(i)?);
+                    Some((compare_range(glyph, range.0, range.1), range))
+                })?;
+                (first <= last).then(|| start.wrapping_add(glyph.0.wrapping_sub(first.0)))
+            }
+            LayoutRecords::WideWords(_) => {
+                let i = hb_bsearch(self.num_records(), |i| self.glyph(i).map(|x| glyph.cmp(&x)))?;
+                u32::try_from(i).ok()
+            }
+            LayoutRecords::WideRanges(_) => {
+                let i = hb_bsearch(self.num_records(), |i| {
+                    self.range(i)
+                        .map(|(first, last, _)| compare_range(glyph, first, last))
                 })?;
                 let (first, last, start) = self.range(i)?;
-                (first <= last).then(|| start.wrapping_add(g.wrapping_sub(first.0)))
+                (first <= last).then(|| start.wrapping_add(glyph.0.wrapping_sub(first.0)))
             }
-            _ => None,
+            LayoutRecords::Empty => None,
         }
     }
 
@@ -264,7 +334,7 @@ impl<'a> Coverage<'a> {
     /// and 4 (skipping ranges that start after their end).
     pub fn ranges(&self) -> impl Iterator<Item = (GlyphId, GlyphId)> + 'a {
         let c = *self;
-        (0..c.count).filter_map(move |i| match c.format {
+        (0..c.num_records()).filter_map(move |i| match c.format() {
             1 | 3 => c.glyph(i).map(|g| (g, g)),
             _ => c
                 .range(i)
@@ -279,10 +349,8 @@ impl<'a> Coverage<'a> {
 #[derive(Clone, Copy, Debug)]
 pub struct ClassDef<'a> {
     data: &'a [u8],
-    format: u16,
     start: u32,
-    records: &'a [u8],
-    count: usize,
+    records: LayoutRecords<'a>,
 }
 
 impl<'a> ClassDef<'a> {
@@ -291,10 +359,8 @@ impl<'a> ClassDef<'a> {
     pub const fn empty() -> ClassDef<'static> {
         ClassDef {
             data: &[],
-            format: 0,
             start: 0,
-            records: &[],
-            count: 0,
+            records: LayoutRecords::Empty,
         }
     }
 
@@ -304,7 +370,7 @@ impl<'a> ClassDef<'a> {
     /// to 4, and with [`ReadError::Truncated`] if the records do not fit.
     pub fn new(data: &'a [u8]) -> Result<ClassDef<'a>, ReadError> {
         let format = be::u16_at(data, 0).ok_or(ReadError::truncated(2, data.len()))?;
-        let (start, (count, records)) = match format {
+        let (start, (_, records)) = match format {
             1 => (
                 be::u16_at(data, 2)
                     .map(u32::from)
@@ -321,10 +387,8 @@ impl<'a> ClassDef<'a> {
         };
         Ok(ClassDef {
             data,
-            format,
             start,
-            records,
-            count,
+            records: LayoutRecords::new(format, records),
         })
     }
 
@@ -334,7 +398,7 @@ impl<'a> ClassDef<'a> {
     }
     /// `classFormat`: 1 to 4, or 0 for [`ClassDef::empty`].
     pub fn format(&self) -> u16 {
-        self.format
+        self.records.format()
     }
     /// `startGlyphID` of a format 1 or 3 table; 0 for other formats.
     pub fn start_glyph(&self) -> GlyphId {
@@ -343,54 +407,58 @@ impl<'a> ClassDef<'a> {
     /// The number of class values (formats 1 and 3) or range records
     /// (formats 2 and 4).
     pub fn num_records(&self) -> usize {
-        self.count
+        self.records.num_records(8)
     }
     /// Class value `i` of a format 1 or 3 table.
     pub fn class_value(&self, i: usize) -> Option<u32> {
-        match self.format {
-            1 => record(self.records, i, 2).and_then(|r| uint(r, 0, 2)),
-            3 => record(self.records, i, 3).and_then(|r| uint(r, 0, 3)),
+        match self.records {
+            LayoutRecords::Words(words) => words
+                .get(i)
+                .map(|word| u32::from(u16::from_be_bytes(*word))),
+            LayoutRecords::WideWords(records) => {
+                record(records, i, 3).and_then(|r| be::u24_at(r, 0))
+            }
             _ => None,
         }
     }
     /// Range record `i` of a format 2 or 4 table: the first and last
     /// glyph and the class.
     pub fn range(&self, i: usize) -> Option<(GlyphId, GlyphId, u32)> {
-        let (w, size) = match self.format {
-            2 => (2, 6),
-            4 => (3, 8),
-            _ => return None,
-        };
-        let r = record(self.records, i, size)?;
-        Some((
-            GlyphId(uint(r, 0, w)?),
-            GlyphId(uint(r, w, w)?),
-            uint(r, w.saturating_mul(2), 2)?,
-        ))
+        match self.records {
+            LayoutRecords::Ranges(ranges) => ranges.get(i).map(range16),
+            LayoutRecords::WideRanges(records) => {
+                let r = record(records, i, 8)?;
+                Some((
+                    GlyphId(be::u24_at(r, 0)?),
+                    GlyphId(be::u24_at(r, 3)?),
+                    u32::from(be::u16_at(r, 6)?),
+                ))
+            }
+            _ => None,
+        }
     }
 
     /// The class of `glyph`; 0 when it is not listed (HarfBuzz
     /// `get_class`). Format 3 classes are 24 bits wide, so the result is
     /// a `u32`.
     pub fn get(&self, glyph: GlyphId) -> u32 {
-        match self.format {
-            1 | 3 => self
+        match self.records {
+            LayoutRecords::Words(_) | LayoutRecords::WideWords(_) => self
                 .class_value(to_usize(glyph.0.wrapping_sub(self.start)))
                 .unwrap_or(0),
-            2 | 4 => hb_bsearch(self.count, |i| {
-                self.range(i).map(|(first, last, _)| {
-                    if glyph < first {
-                        Ordering::Less
-                    } else if glyph <= last {
-                        Ordering::Equal
-                    } else {
-                        Ordering::Greater
-                    }
-                })
+            LayoutRecords::Ranges(ranges) => hb_bsearch(ranges.len(), |i| {
+                let (first, last, _) = range16(ranges.get(i)?);
+                Some(compare_range(glyph, first, last))
+            })
+            .and_then(|i| ranges.get(i))
+            .map_or(0, |r| range16(r).2),
+            LayoutRecords::WideRanges(_) => hb_bsearch(self.num_records(), |i| {
+                self.range(i)
+                    .map(|(first, last, _)| compare_range(glyph, first, last))
             })
             .and_then(|i| self.range(i))
             .map_or(0, |(_, _, class)| class),
-            _ => 0,
+            LayoutRecords::Empty => 0,
         }
     }
 }
@@ -895,5 +963,55 @@ pub(crate) fn header_size(version: u32) -> usize {
         14
     } else {
         10
+    }
+}
+
+#[cfg(test)]
+mod fixed_records_tests {
+    #![allow(clippy::panic)]
+    use super::{ClassDef, Coverage, LayoutRecords};
+
+    #[test]
+    fn adr0131_i3_fixed_records_borrow_exact_table_bytes() {
+        let coverage1 = [0, 1, 0, 1, 0, 5, 0xff];
+        let coverage2 = [0, 2, 0, 1, 0, 5, 0, 6, 0, 1, 0xff];
+        let class1 = [0, 1, 0, 5, 0, 1, 0, 3, 0xff];
+        let class2 = [0, 2, 0, 1, 0, 5, 0, 6, 0, 3, 0xff];
+
+        let Ok(coverage) = Coverage::new(&coverage1) else {
+            panic!("valid coverage format 1");
+        };
+        let LayoutRecords::Words(words) = coverage.records else {
+            panic!("coverage format 1 must hold fixed-width words");
+        };
+        assert_eq!(words.as_flattened(), [0, 5]);
+        assert_eq!(words.as_ptr().cast(), coverage1.as_ptr().wrapping_add(4));
+
+        let Ok(coverage) = Coverage::new(&coverage2) else {
+            panic!("valid coverage format 2");
+        };
+        let LayoutRecords::Ranges(ranges) = coverage.records else {
+            panic!("coverage format 2 must hold fixed-width ranges");
+        };
+        assert_eq!(ranges.as_flattened(), [0, 5, 0, 6, 0, 1]);
+        assert_eq!(ranges.as_ptr().cast(), coverage2.as_ptr().wrapping_add(4));
+
+        let Ok(class) = ClassDef::new(&class1) else {
+            panic!("valid class definition format 1");
+        };
+        let LayoutRecords::Words(words) = class.records else {
+            panic!("class definition format 1 must hold fixed-width words");
+        };
+        assert_eq!(words.as_flattened(), [0, 3]);
+        assert_eq!(words.as_ptr().cast(), class1.as_ptr().wrapping_add(6));
+
+        let Ok(class) = ClassDef::new(&class2) else {
+            panic!("valid class definition format 2");
+        };
+        let LayoutRecords::Ranges(ranges) = class.records else {
+            panic!("class definition format 2 must hold fixed-width ranges");
+        };
+        assert_eq!(ranges.as_flattened(), [0, 5, 0, 6, 0, 3]);
+        assert_eq!(ranges.as_ptr().cast(), class2.as_ptr().wrapping_add(4));
     }
 }
