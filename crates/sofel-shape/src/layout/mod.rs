@@ -535,6 +535,13 @@ impl<'a> Layout<'a> {
 }
 
 #[cfg(test)]
+#[allow(
+    clippy::unwrap_used,
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    clippy::cast_possible_truncation,
+    clippy::panic
+)]
 mod adr0122_tests {
     extern crate std;
 
@@ -678,8 +685,8 @@ mod adr0122_tests {
         let data = sets(&items);
         let g = indexed(&data);
         let index = g.mark_set_index.as_ref().unwrap();
-        for set in 0..5 {
-            assert!(index.sets[set].is_none(), "{set}");
+        for (set, item) in index.sets.iter().take(5).enumerate() {
+            assert!(item.is_none(), "{set}");
         }
         assert!(index.sets[5].is_some());
         assert!(index.sets[6].is_none());

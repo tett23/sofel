@@ -9,7 +9,7 @@
 mod support;
 
 use sofel_font::Font;
-use sofel_shape::{shape, Direction, ResolvedProperties, Scale, Script, ShapePlan, UnicodeBuffer};
+use sofel_shape::{Direction, ResolvedProperties, Scale, Script, ShapePlan, UnicodeBuffer, shape};
 use support::{font, gdef, lookup, simple_layout, single_pos, single_subst};
 
 #[derive(Debug, PartialEq)]
