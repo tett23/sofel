@@ -102,3 +102,4 @@ v1 の性能目標は、対応する参照実装に対し項目ごとに比0.50�
 - Coverage と ClassDef の読み取り変更は、再試行で Duployan 全文が1.6〜1.7%短縮した。Mplus1p の横書きと縦書きの全文が両組で延びたため、試作は採用条件を満たさなかった。[固定幅ビューの2試行](../benchmarks/2026-12-05-fixed-width-layout-records.md)
 - Gulzar の連鎖ルールを明示的に準備する試作では、再試行で準備込みの全文が21.5〜21.8%短縮した。通常の Mplus1p の横書き全文と縦書き先頭行が両組で延びたため、試作は採用条件を満たさなかった。[初回](../benchmarks/2026-12-05-opt-in-chain-rules-first-trial.md) [再試行](../benchmarks/2026-12-05-opt-in-chain-rules-inline-trial.md)
 - COLRv0 のレイヤーと色を逐次読み、ロード済み輪郭を再利用した版では、TwemojiMozilla 12 ppem が両組で28.2〜29.0%短縮した。全画素と配置の前後比較、および FreeType 適合テストが通った。[COLRv0 の4方式の計測](https://github.com/tett23/sofel/actions/runs/47481813270)
+- CI の適合テストを二分割すると、3組の全体時間の中央値は4,171秒から3,187秒になった。差984秒が分割版の中央絶対偏差1,270秒を超えなかったため、通常CIへの導入を見送った。[CI分割の3組の実測](../benchmarks/2026-12-05-conformance-sharding-ci.md)
