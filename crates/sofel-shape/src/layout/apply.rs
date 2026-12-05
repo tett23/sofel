@@ -1332,6 +1332,13 @@ fn chain_rule_set_apply<'a>(
     false
 }
 
+// The two probe builds use the same source, types and retained cold body.
+const PROBE_PREPARED_DISPATCH: bool = option_env!("SOFEL_ADR0127_PROBE_DISPATCH").is_some();
+
+pub(crate) fn keep_probe_prepared_dispatch() {
+    core::hint::black_box(apply_prepared_chain_rule_set);
+}
+
 // Only the caller checks the opt-in state. The plain function above is
 // the original function in full, including rule collection and matching.
 #[inline(always)]
@@ -1341,7 +1348,8 @@ fn dispatch_chain_rule_set<'a>(
     index: usize,
     m: RuleMatch<'a>,
 ) -> bool {
-    if c.plan.prepared_chain_rules.is_some()
+    if PROBE_PREPARED_DISPATCH
+        && c.plan.prepared_chain_rules.is_some()
         && let Some(applied) = apply_prepared_chain_rule_set(c, sets, index, m)
     {
         return applied;

@@ -1,0 +1,185 @@
+name: ADR 0127 crossed ELF placement
+
+on:
+  push:
+    branches: [codex/probe-adr0127-layout]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  SOFEL_CACHE_GENERATION: adr0033-v1
+
+jobs:
+  compare:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: ${{ env.SOFEL_CACHE_GENERATION }}-${{ runner.os }}-${{ runner.arch }}-adr0123-cargo-${{ hashFiles('Cargo.lock', 'bench/Cargo.lock', 'rust-toolchain.toml') }}
+      - id: testdata
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            target/testdata/harfbuzz
+            target/testdata/freetype
+            target/testdata/wuffs
+          key: ${{ env.SOFEL_CACHE_GENERATION }}-${{ runner.os }}-testdata-v2-${{ hashFiles('testdata.lock') }}
+      - name: Fetch test data
+        env:
+          SOFEL_TESTDATA_OFFLINE: ${{ steps.testdata.outputs.cache-hit == 'true' && '1' || '0' }}
+        run: sh scripts/fetch-testdata.sh
+      - id: extra_fonts
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/testdata/extra-fonts
+          key: ${{ env.SOFEL_CACHE_GENERATION }}-${{ runner.os }}-extra-fonts-${{ hashFiles('fonts.lock', 'conformance/fonts.tsv') }}
+      - name: Fetch extra fonts
+        env:
+          SOFEL_FONTS_OFFLINE: ${{ steps.extra_fonts.outputs.cache-hit == 'true' && '1' || '0' }}
+        run: sh scripts/fetch-fonts.sh
+      - name: Identify native C toolchain
+        id: native-toolchain
+        shell: bash
+        run: |
+          key=$({ ${CC:-cc} --version; ${CXX:-c++} --version; printf '%s\n' "$ImageOS" "$ImageVersion"; } | shasum -a 256 | cut -d ' ' -f 1)
+          printf 'key=%s\n' "$key" >> "$GITHUB_OUTPUT"
+      - id: benchmark-libraries
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/bench-c
+          key: ${{ env.SOFEL_CACHE_GENERATION }}-${{ runner.os }}-${{ runner.arch }}-benchmark-libraries-${{ steps.native-toolchain.outputs.key }}-${{ hashFiles('.github/workflows/bench.yml', 'testdata.lock', 'bench/build-c.sh', 'bench/split-harfbuzz.awk', 'scripts/build-bench-c.sh', 'bench/c/**', 'bench/fetch-wasi-sdk.sh', 'bench/wasi-sdk.lock', 'tools/ft-dump/ftmodule.h') }}-adr0123-native
+          restore-keys: |
+            ${{ env.SOFEL_CACHE_GENERATION }}-${{ runner.os }}-${{ runner.arch }}-benchmark-libraries-${{ steps.native-toolchain.outputs.key }}-${{ hashFiles('.github/workflows/bench.yml', 'testdata.lock', 'bench/build-c.sh', 'bench/split-harfbuzz.awk', 'scripts/build-bench-c.sh', 'bench/c/**', 'bench/fetch-wasi-sdk.sh', 'bench/wasi-sdk.lock', 'tools/ft-dump/ftmodule.h') }}
+      - name: Build native FreeType and HarfBuzz
+        shell: bash
+        run: |
+          target=$(rustc -vV | awk '/^host:/ { print $2 }')
+          if [ ! -f "target/bench-c/$target/libbenchshim.a" ]; then
+            sh bench/build-c.sh
+          fi
+      - name: Build the four ELF variants
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/adr0127-cross"
+          mkdir -p "$out"
+          { uname -a; lscpu; rustc -vV; cc --version; ld --version; } > "$out/environment.txt"
+          for placement in 0 1; do
+            if [[ "$placement" == 0 ]]; then
+              caller=0x1200000
+            else
+              caller=0x1200430
+            fi
+            cat > "$out/placement-$placement.ld" <<EOF
+          SECTIONS {
+            .sofel_probe_caller $caller : { KEEP(*(.text.*19apply_chain_context)) }
+            .sofel_probe_scanner 0x1202000 : { KEEP(*(.text.*20chain_rule_set_apply)) }
+            .sofel_probe_collect 0x1203000 : { KEEP(*(.text.*20chain_rule_set_apply0EE9from_iter*)) }
+            .sofel_probe_prepared 0x1204000 : { KEEP(*(.text.*29apply_prepared_chain_rule_set)) }
+            ASSERT(SIZEOF(.sofel_probe_caller) > 0, "missing caller section")
+            ASSERT(SIZEOF(.sofel_probe_scanner) > 0, "missing scanner section")
+            ASSERT(SIZEOF(.sofel_probe_collect) > 0, "missing collector section")
+            ASSERT(SIZEOF(.sofel_probe_prepared) > 0, "missing prepared section")
+          }
+          INSERT AFTER .text;
+          EOF
+          done
+          trial() {
+            local instructions="$1" placement="$2" tag="$1$2" bin
+            unset SOFEL_ADR0127_PROBE_DISPATCH
+            if [[ "$instructions" == B ]]; then export SOFEL_ADR0127_PROBE_DISPATCH=1; fi
+            cargo rustc --release --manifest-path bench/Cargo.toml --bin sofel-bench -- \
+              "-Clink-arg=-Wl,-T,$out/placement-$placement.ld" \
+              "-Clink-arg=-Wl,-Map,$out/$tag-link.map"
+            bin="$RUNNER_TEMP/$tag"
+            cp bench/target/release/sofel-bench "$bin"
+            shasum -a 256 "$bin" >> "$out/binaries.sha256"
+            readelf -WlS "$bin" > "$out/$tag-elf.txt"
+            nm -S "$bin" > "$out/$tag-symbols.txt"
+            objdump -d -j .sofel_probe_caller -j .sofel_probe_scanner -j .sofel_probe_collect -j .sofel_probe_prepared \
+              "$bin" > "$out/$tag-disassembly.txt"
+          }
+          for insn in A B; do
+            for addr in 0 1; do trial "$insn" "$addr"; done
+          done
+
+          nmva() {
+            awk -v pattern="$2" '$4 ~ pattern { print $1, $2; ++n } END { if (n != 1) exit 1 }' "$out/$1-symbols.txt"
+          }
+          printf 'variant\tsymbol\tva_hex\tsize_hex\tmod64\tmod4096\n' > "$out/placement.tsv"
+          for tag in A0 A1 B0 B1; do
+            for field in caller scanner collect prepared; do
+              case "$field" in
+                caller)
+                  pattern='19apply_chain_context$'
+                  if [[ "$tag" == *0 ]]; then expected=0x1200000; else expected=0x1200430; fi ;;
+                scanner) pattern='20chain_rule_set_apply$'; expected=0x1202000 ;;
+                collect) pattern='20chain_rule_set_apply0EE9from_iter'; expected=0x1203000 ;;
+                prepared) pattern='29apply_prepared_chain_rule_set$'; expected=0x1204000 ;;
+              esac
+              read -r va size <<< "$(nmva "$tag" "$pattern")"
+              if (( 16#$va != expected )); then
+                printf 'unexpected VA for %s %s: %s\n' "$tag" "$field" "$va" >&2
+                exit 1
+              fi
+              printf '%s\t%s\t%s\t%s\t%d\t%d\n' "$tag" "$field" "$va" "$size" "$((16#$va%64))" "$((16#$va%4096))"
+            done
+          done >> "$out/placement.tsv"
+          cat "$out/placement.tsv"
+          # All cells must expose the same target symbols before we start timing.
+          for tag in A0 A1 B0 B1; do
+            "$RUNNER_TEMP/$tag" --once --filter "Mplus1p-Regular:first shaping ja-runs.txt" > "$out/$tag-smoke.txt" 2>&1
+          done
+      - name: Compare the four variants with reverse order and A/A anchors
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/adr0127-cross"
+          cat > "$out/cases.txt" <<'CASES'
+          NotoSansDuployan-Regular|shaping duployan.txt
+          Mplus1p-Regular|shaping ja-runs.txt
+          Mplus1p-Regular|first shaping ja-runs.txt TTB
+          Gulzar-Regular|shaping fa-thelittleprince.txt
+          CASES
+          record() {
+            local tag="$1" variant="$2" font="$3" item="$4" id log row
+            id=$(printf '%s' "$font-$item" | tr -c 'A-Za-z0-9' '_')
+            log="$out/$id-$tag-$variant.log"
+            (
+              if [[ "$tag" == prep-* ]]; then export SOFEL_ADR0127_PREPARE=1; fi
+              if [[ "$tag" == *-total ]]; then export SOFEL_ADR0127_END_TO_END=1; fi
+              "$RUNNER_TEMP/$variant" --filter "$font:$item" --testdata "$GITHUB_WORKSPACE/target/testdata"
+            ) > "$log" 2>&1
+            row=$(grep -F "| $item | $font |" "$log")
+            printf '%s %s %s: %s\n' "$id" "$tag" "$variant" "$row" | tee -a "$out/results.md"
+          }
+          while IFS='|' read -r font item; do
+            for trial in 1:A0 2:A0 3:B0 4:B1 5:A1 6:A1 7:B1 8:B0 9:A0 10:A0; do
+              record "${trial%:*}" "${trial#*:}" "$font" "$item"
+            done
+          done < "$out/cases.txt"
+          for tag in plain-1-total prep-2-total prep-3-total plain-4-total; do
+            record "$tag" B0 Gulzar-Regular 'shaping fa-thelittleprince.txt'
+          done
+          cat "$out/results.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: adr0127-cross-${{ runner.os }}
+          path: ${{ runner.temp }}/adr0127-cross
+          if-no-files-found: warn
