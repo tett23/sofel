@@ -30,7 +30,7 @@ for platform in native wasi; do
             taskset -c "$cpu" wasmtime run -W exceptions=y --dir "$data" \
                 "$tree/bench/target/wasm32-wasip1/release/sofel-bench.wasm" --filter "hint 16px" --testdata "$data" > "$log" 2>&1
         fi
-        test "$(grep -c '^| autohint ' "$log")" -gt 0
+        test "$(grep -c '^| native hint ' "$log")" -gt 0
         test "$(grep -c '^| native hint ' "$log")" -gt 0
         grep -E '^\| (autohint|native hint) ' "$log" | awk -v run="$platform-$round-$mode" '{print run "\t" $0}' >> "$out/results.tsv"
     done

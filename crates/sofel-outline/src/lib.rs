@@ -64,6 +64,7 @@
 #![forbid(unsafe_code)]
 
 extern crate alloc;
+extern crate std; // Trial only: synchronized preparation at a fixed size.
 
 mod autofit;
 mod hint_properties;
@@ -99,8 +100,9 @@ pub use sofel_geom::FloatCommand as HbOutlineCommand;
 pub use stroke::{StrokeBorder, StrokeError, StrokeJoin, StrokeStyle};
 pub use type1_cid::{draw_cid, draw_cid_native, draw_cid_native_with_properties};
 
-use alloc::vec::Vec;
+use alloc::{sync::Arc, vec::Vec};
 use core::fmt;
+use std::sync::OnceLock;
 
 use sofel_font::read::cff::charstring::Work;
 use sofel_font::read::glyf::{self, Component, Glyph, SCALED_COMPONENT_OFFSET, USE_MY_METRICS};
@@ -270,7 +272,7 @@ struct Context<'a, 'loc, 'source> {
     loca: Loca<'a>,
     num_glyphs: u32,
     extended: bool,
-    hint: Option<(tt_hint::Interpreter, usize)>,
+    hint: Option<(Arc<tt_hint::Interpreter>, usize)>,
     scale: Scale,
     native_metrics: bool,
     raw_coords: Option<&'loc [i32]>,
@@ -558,6 +560,22 @@ enum Format<'a> {
     Unsupported(OutlineError),
 }
 
+type NativePreparation = Result<(Arc<tt_hint::Interpreter>, usize), OutlineError>;
+
+#[derive(Clone)]
+struct NativeSize {
+    key: (u16, HintTarget, u8),
+    preparation: NativePreparation,
+}
+
+impl fmt::Debug for NativeSize {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("NativeSize")
+            .field("key", &self.key)
+            .finish_non_exhaustive()
+    }
+}
+
 /// The outlines of a font: the caller's value, made once per font
 /// (ADR 0021). The format is chosen as FreeType chooses its driver: a
 /// font whose sfnt version is `OTTO` is read from `CFF2` or `CFF `
@@ -571,6 +589,7 @@ pub struct Outlines<'data, 'loc, 'source> {
     format: Format<'data>,
     extents: HbExtents<'data, 'loc, 'source>,
     tricky_face: tt_policy::TrickyFace,
+    native_size: OnceLock<NativeSize>,
 }
 
 impl<'data, 'loc, 'source> Outlines<'data, 'loc, 'source> {
@@ -593,6 +612,7 @@ impl<'data, 'loc, 'source> Outlines<'data, 'loc, 'source> {
             format,
             extents: HbExtents::new(instance),
             tricky_face: tt_policy::TrickyFace::default(),
+            native_size: OnceLock::new(),
         }
     }
 
@@ -607,6 +627,7 @@ impl<'data, 'loc, 'source> Outlines<'data, 'loc, 'source> {
             format: self.format,
             extents: self.extents.with_location(location),
             tricky_face: self.tricky_face.clone(),
+            native_size: OnceLock::new(),
         }
     }
 
@@ -960,7 +981,20 @@ impl<'data, 'loc, 'source> Outlines<'data, 'loc, 'source> {
         }
         scratch.clear();
         let tricky = version == 40 && self.tricky_face.get(&self.font);
-        let hint = tt_hint::Interpreter::native(self.instance(), ppem, target, version, tricky)?;
+        let key = (ppem, target, version);
+        let prepare = || {
+            tt_hint::Interpreter::native(self.instance(), ppem, target, version, tricky)
+                .map(|(vm, limit)| (Arc::new(vm), limit))
+        };
+        let size = self.native_size.get_or_init(|| NativeSize {
+            key,
+            preparation: prepare(),
+        });
+        let hint = if size.key == key {
+            size.preparation.clone()?
+        } else {
+            prepare()?
+        };
         let device_width = hint
             .0
             .device_width_allowed()
@@ -1087,7 +1121,7 @@ fn load_glyf(
     glyph: GlyphId,
     scale: Scale,
     scratch: &mut Scratch,
-    hint: Option<(tt_hint::Interpreter, usize)>,
+    hint: Option<(Arc<tt_hint::Interpreter>, usize)>,
 ) -> Result<OutlineInfo, OutlineError> {
     load_glyf_with_coords(instance, glyph, scale, scratch, hint, None)
 }
@@ -1097,7 +1131,7 @@ fn load_glyf_with_coords(
     glyph: GlyphId,
     scale: Scale,
     scratch: &mut Scratch,
-    hint: Option<(tt_hint::Interpreter, usize)>,
+    hint: Option<(Arc<tt_hint::Interpreter>, usize)>,
     raw_coords: Option<&[i32]>,
 ) -> Result<OutlineInfo, OutlineError> {
     let font = instance.font();
