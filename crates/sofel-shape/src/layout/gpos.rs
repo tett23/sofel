@@ -143,10 +143,10 @@ fn get_anchor(
 /// Applies a subtable at the current glyph.
 pub(crate) fn apply<'a>(
     c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
-    s: &PosSubtable<'a>,
+    s: &super::PreparedPosition<'a>,
 ) -> bool {
     let glyph = GlyphId(c.buffer.cur(0).codepoint);
-    match s {
+    match &s.table {
         PosSubtable::Single { coverage, value } => {
             if coverage.get(glyph).is_none() {
                 return false;
@@ -207,9 +207,12 @@ pub(crate) fn apply<'a>(
             class2_count,
             values,
         } => {
-            if coverage.get(glyph).is_none() {
-                return false;
-            }
+            let first_class = match s.first_pair.as_ref().and_then(|index| index.lookup(glyph)) {
+                Some(Some(class)) => Some(class),
+                Some(None) => return false,
+                None if coverage.get(glyph).is_none() => return false,
+                None => None,
+            };
             let idx = c.buffer.idx;
             c.iter_reset_fast(Which::Input, idx);
             if let Err(unsafe_to) = c.iter_next(Which::Input) {
@@ -217,7 +220,7 @@ pub(crate) fn apply<'a>(
                 return false;
             }
             let pos = c.iter_input.idx;
-            let k1 = class_def1.get(glyph);
+            let k1 = first_class.unwrap_or_else(|| class_def1.get(glyph));
             let k2 = class_def2.get(GlyphId(c.buffer.info[pos].codepoint));
             if k1 >= u32::from(*class1_count) || k2 >= u32::from(*class2_count) {
                 c.buffer.unsafe_to_concat(idx, pos.wrapping_add(1));

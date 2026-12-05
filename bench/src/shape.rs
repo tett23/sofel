@@ -303,6 +303,40 @@ fn first_difference(
     first.map(|f| format!("{count} of {} lines differ; {f}", lines.len()))
 }
 
+/// Separates shape-plan construction (and drop) from first-line shaping.
+fn shape_plan_item(
+    b: &mut Bench,
+    font: &str,
+    label: &str,
+    instance: Instance<'_, '_, '_, '_>,
+    text: &[u8],
+    lines: &[(usize, usize)],
+) {
+    let item = format!("shape plan {label}");
+    if !b.wanted(font, &item) {
+        return;
+    }
+    let Some(line) = lines.iter().find_map(|&(start, len)| {
+        let line = &text[start..start + len];
+        line.iter().any(u8::is_ascii_alphabetic).then_some(line)
+    }) else {
+        return;
+    };
+    let mut buffer = UnicodeBuffer::new();
+    buffer.push_utf8(line, 0, None);
+    let props = properties(&buffer, None);
+    b.item(
+        font,
+        item,
+        &mut || {
+            std::hint::black_box(ShapePlan::new(instance, props.clone(), &[]));
+            0
+        },
+        None,
+        None,
+    );
+}
+
 /// Adds the shaping items of every pair.
 pub fn shape_items(b: &mut Bench, testdata: &Path) {
     for p in PAIRS.iter().chain(EXTRA_PAIRS.iter()) {
@@ -360,6 +394,10 @@ pub fn shape_items(b: &mut Bench, testdata: &Path) {
                 Compare::Yes,
             )),
         );
+
+        if p.font == "SourceSerifVariable-Roman" {
+            shape_plan_item(b, p.font, p.text, s.instance(), &text, &lines);
+        }
 
         let Some(&(start, len)) = lines.first() else {
             continue;
@@ -507,6 +545,15 @@ pub fn variable_shape_items(b: &mut Bench, testdata: &Path) {
         ok: diff.is_none(),
         detail: diff.unwrap_or_else(|| format!("{} lines equal", lines.len())),
     });
+
+    shape_plan_item(
+        b,
+        name,
+        "react-dom.txt wght=500",
+        shaper.instance(),
+        &text,
+        &lines,
+    );
 
     let hb_buffer = HbBuffer::new();
     let mut spare = Some(UnicodeBuffer::new());

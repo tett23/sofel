@@ -20,6 +20,7 @@ pub(crate) mod map;
 pub(crate) mod variations;
 pub(crate) mod would;
 
+use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
@@ -563,12 +564,62 @@ impl<'a, S> Table<'a, S> {
     }
 }
 
+const PAIR_FIRST_INDEX_BUDGET: usize = 64 * 1024;
+
+#[derive(Clone, Debug)]
+struct PairFirstIndex(Box<[u32]>);
+
+impl PairFirstIndex {
+    // ClassDef values are at most 24 bits, leaving this value for a miss.
+    const UNCOVERED: u32 = u32::MAX;
+
+    fn new(
+        coverage: Coverage<'_>,
+        class: ClassDef<'_>,
+        glyphs: u32,
+        budget: &mut usize,
+    ) -> Option<Self> {
+        if glyphs == 0 || coverage.num_records() == 0 {
+            return None;
+        }
+        let bytes = usize::try_from(glyphs)
+            .ok()?
+            .checked_mul(core::mem::size_of::<u32>())?
+            .checked_add(core::mem::size_of::<Self>())?;
+        *budget = budget.checked_sub(bytes)?;
+        Some(Self(
+            (0..glyphs)
+                .map(|glyph| {
+                    let glyph = GlyphId(glyph);
+                    coverage
+                        .get(glyph)
+                        .map_or(Self::UNCOVERED, |_| class.get(glyph))
+                })
+                .collect(),
+        ))
+    }
+
+    /// `None` is outside the index, `Some(None)` is outside the coverage.
+    #[inline]
+    fn lookup(&self, glyph: GlyphId) -> Option<Option<u32>> {
+        let index = usize::try_from(glyph.0).ok()?;
+        let first_class = *self.0.get(index)?;
+        Some((first_class != Self::UNCOVERED).then_some(first_class))
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct PreparedPosition<'a> {
+    table: PosSubtable<'a>,
+    first_pair: Option<PairFirstIndex>,
+}
+
 /// The layout tables of a font.
 #[derive(Clone, Debug)]
 pub(crate) struct Layout<'a> {
     pub(crate) gdef: Gdef<'a>,
     pub(crate) gsub: Table<'a, SubstSubtable<'a>>,
-    pub(crate) gpos: Table<'a, PosSubtable<'a>>,
+    pub(crate) gpos: Table<'a, PreparedPosition<'a>>,
 }
 
 impl<'a> Layout<'a> {
@@ -585,10 +636,34 @@ impl<'a> Layout<'a> {
             gpos: Table::new(
                 font.shaping_table(gpos_view::TAG),
                 gpos_view::EXTENSION,
-                |l, i| gpos_view::subtable(l, i).ok(),
-                pos_coverage,
+                |l, i| {
+                    gpos_view::subtable(l, i)
+                        .ok()
+                        .map(|table| PreparedPosition {
+                            table,
+                            first_pair: None,
+                        })
+                },
+                |subtable| pos_coverage(&subtable.table),
                 None,
             ),
+        }
+    }
+
+    pub(crate) fn prepare_pair_classes(&mut self, glyphs: u32) {
+        let mut budget = PAIR_FIRST_INDEX_BUDGET;
+        for lookup in &mut self.gpos.lookups {
+            for subtable in &mut lookup.subtables {
+                let PreparedPosition { table, first_pair } = &mut subtable.table;
+                if let PosSubtable::PairClasses {
+                    coverage,
+                    class_def1,
+                    ..
+                } = table
+                {
+                    *first_pair = PairFirstIndex::new(*coverage, *class_def1, glyphs, &mut budget);
+                }
+            }
         }
     }
 }
@@ -835,5 +910,52 @@ mod adr0122_tests {
             index.sets.capacity() * core::mem::size_of::<Option<(usize, usize)>>()
                 + index.glyphs.capacity() * core::mem::size_of::<u16>()
         );
+    }
+}
+
+#[cfg(test)]
+mod pair_first_tests {
+    use super::*;
+
+    #[test]
+    fn adr0148_i1_pair_first_matches_direct_search_including_wide_classes()
+    -> Result<(), &'static str> {
+        // Glyphs 1, 2, 3, and 8 are covered. 2 has an out-of-range class,
+        // 3 has explicit class 0, and 8 is beyond the index's glyph range.
+        let coverage =
+            Coverage::new(&[0, 1, 0, 4, 0, 1, 0, 2, 0, 3, 0, 8]).map_err(|_| "coverage fixture")?;
+        let class = ClassDef::new(&[0, 3, 0, 0, 2, 0, 0, 2, 0x12, 0x34, 0x56, 0, 0, 0])
+            .map_err(|_| "class fixture")?;
+        let mut budget = 1024;
+        let index = PairFirstIndex::new(coverage, class, 5, &mut budget).ok_or("index")?;
+        for glyph in (0..5).map(GlyphId) {
+            assert_eq!(
+                index.lookup(glyph),
+                Some(coverage.get(glyph).map(|_| class.get(glyph)))
+            );
+        }
+        assert_eq!(index.lookup(GlyphId(2)), Some(Some(0x123456)));
+        assert_eq!(index.lookup(GlyphId(3)), Some(Some(0)));
+        assert_eq!(index.lookup(GlyphId(8)), None);
+        assert!(coverage.get(GlyphId(8)).is_some());
+        assert_eq!(index.lookup(GlyphId(u32::MAX)), None);
+        Ok(())
+    }
+
+    #[test]
+    fn adr0148_i3_pair_first_indexes_share_the_plan_budget() -> Result<(), &'static str> {
+        let coverage = Coverage::new(&[0, 1, 0, 1, 0, 4]).map_err(|_| "coverage fixture")?;
+        let class = ClassDef::empty();
+        let charge = 8 * core::mem::size_of::<u32>() + core::mem::size_of::<PairFirstIndex>();
+        let mut budget = charge.wrapping_sub(1);
+        assert!(PairFirstIndex::new(coverage, class, 8, &mut budget).is_none());
+        assert_eq!(budget, charge.wrapping_sub(1));
+        let mut budget = charge.wrapping_mul(2);
+        for _ in 0..2 {
+            assert!(PairFirstIndex::new(coverage, class, 8, &mut budget).is_some());
+        }
+        assert_eq!(budget, 0);
+        assert!(PairFirstIndex::new(coverage, class, 8, &mut budget).is_none());
+        Ok(())
     }
 }
