@@ -29,12 +29,13 @@ for platform in native wasi; do
             if [ "$mode" = A ]; then tree=target/charset-base; else tree=.; fi
             log="$out/$platform-$case_id-$round-$mode.log"
             if [ "$platform" = native ]; then
-                taskset -c "$cpu" "$tree/bench/target/release/sofel-bench" --filter "$label" --testdata "$data" > "$log" 2>&1
+                taskset -c "$cpu" "$tree/bench/target/release/sofel-bench" --filter "${label#*:}" --testdata "$data" > "$log" 2>&1
             else
                 taskset -c "$cpu" wasmtime run -W exceptions=y --dir "$data" \
-                    "$tree/bench/target/wasm32-wasip1/release/sofel-bench.wasm" --filter "$label" --testdata "$data" > "$log" 2>&1
+                    "$tree/bench/target/wasm32-wasip1/release/sofel-bench.wasm" --filter "${label#*:}" --testdata "$data" > "$log" 2>&1
             fi
-            grep -F "| ${label#*:} | ${label%%:*} |" "$log" | awk -v run="$platform-$case_id-$round-$mode" '{print run "\t" $0}' >> "$out/results.tsv"
+            row=$(grep -F "| ${label#*:} | ${label%%:*} |" "$log")
+            printf '%s\t%s\n' "$platform-$case_id-$round-$mode" "$row" >> "$out/results.tsv"
         done
     done
 done
