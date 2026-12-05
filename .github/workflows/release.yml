@@ -12,10 +12,10 @@ on:
       - 'crates/**/build.rs'
       - 'crates/**/src/**'
       - 'crates/sofel-capi/include/**'
+      - 'crates/sofel-gpu/shaders/**'
       - 'scripts/release-*.sh'
       - 'bench/fetch-wasi-sdk.sh'
       - 'bench/wasi-sdk.lock'
-      - 'docs/release-notes/**'
       - 'LICENSE'
       - 'THIRD_PARTY_NOTICES.md'
   push:
@@ -144,17 +144,17 @@ jobs:
             cd dist
             sha256sum --check --strict SHA256SUMS
           )
-          flags=()
+          prerelease=false
           if [[ "$RELEASE_TAG" == *-* ]]; then
-            flags+=(--prerelease)
+            prerelease=true
           fi
           notes="docs/release-notes/$RELEASE_TAG.md"
           if gh release view "$RELEASE_TAG" --json isDraft > existing-release.json 2>/dev/null; then
             jq -e '.isDraft == true' existing-release.json
-            gh release edit "$RELEASE_TAG" --notes-file "$notes" "${flags[@]}"
+            gh release edit "$RELEASE_TAG" --notes-file "$notes" --prerelease="$prerelease"
           else
             gh release create "$RELEASE_TAG" --verify-tag --draft \
-              --title "sofel $RELEASE_TAG" --notes-file "$notes" "${flags[@]}"
+              --title "sofel $RELEASE_TAG" --notes-file "$notes" --prerelease="$prerelease"
           fi
           gh release upload "$RELEASE_TAG" --clobber dist/*
           mkdir verified
@@ -165,4 +165,4 @@ jobs:
             cd verified
             sha256sum --check --strict SHA256SUMS
           )
-          gh release edit "$RELEASE_TAG" --draft=false "${flags[@]}"
+          gh release edit "$RELEASE_TAG" --draft=false --prerelease="$prerelease"

@@ -46,6 +46,11 @@ if [ -n "$dynamic" ]; then
         cp "$build_dir/$name" "$tree/bin/"
     done
     cp "$build_dir/$dynamic" "$tree/lib/"
+    if [ "$target" = aarch64-apple-darwin ]; then
+        # The compiler sets the build path as the install name.
+        install_name_tool -id "@rpath/$dynamic" "$tree/lib/$dynamic"
+        codesign --force --sign - "$tree/lib/$dynamic"
+    fi
 else
     cargo rustc --locked --release --target "$target" -p sofel-capi --lib --crate-type staticlib
 fi
@@ -79,7 +84,7 @@ C
 
 set -- -std=c11 -Wall -Wextra -Werror -I"$package/include" \
     "-DEXPECT_MAJOR=$major" "-DEXPECT_MINOR=$minor" "-DEXPECT_PATCH=$patch" \
-    "$work/version.c" "$package/lib/libsofel_capi.a"
+    "$work/version.c"
 if [ -n "$dynamic" ]; then
     case $target in
         x86_64-unknown-linux-gnu)
@@ -97,11 +102,13 @@ if [ -n "$dynamic" ]; then
     done
     # The whitespace-separated flags are produced by the invoking rustc.
     # shellcheck disable=SC2086
-    "${CC:-cc}" "$@" -o "$work/version" $native_libs
-    "$work/version"
+    "${CC:-cc}" "$@" "$package/lib/libsofel_capi.a" -o "$work/version-static" $native_libs
+    "$work/version-static"
+    "${CC:-cc}" "$@" -L"$package/lib" -lsofel_capi "-Wl,-rpath,$package/lib" -o "$work/version-dynamic"
+    "$work/version-dynamic"
 else
     sdk=$(sh bench/fetch-wasi-sdk.sh)
-    "$sdk/bin/clang" --target=wasm32-wasip1 "$@" -o "$work/version.wasm"
+    "$sdk/bin/clang" --target=wasm32-wasip1 "$@" "$package/lib/libsofel_capi.a" -o "$work/version.wasm"
     "${WASMTIME:-wasmtime}" run "$work/version.wasm"
 fi
 
