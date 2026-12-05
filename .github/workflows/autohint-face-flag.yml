@@ -1,8 +1,8 @@
-name: Prepared native TrueType size without std A/B
+name: Native size reuse control repeat
 
 on:
   push:
-    branches: [codex/probe-native-prepared-nostd]
+    branches: [codex/probe-native-prepared-repeat]
 
 permissions:
   contents: read
@@ -75,17 +75,6 @@ jobs:
       - name: Measure on one pinned CPU
         shell: bash
         run: sh scripts/measure-autohint-face-flag.sh
-      - name: Compare native TrueType slots with FreeType
-        shell: bash
-        run: |
-          set -o pipefail
-          sh tools/ft-dump/build.sh
-          sh tools/ft-dump/build.sh target/testdata/freetype target/ft-dump/ft-dump-harfbuzz --harfbuzz
-          cargo check -p sofel-outline --target wasm32-unknown-unknown
-          cargo test --lib -p sofel-outline
-          SOFEL_REQUIRE_TESTDATA=1 cargo test --release -p sofel-conformance --test hint_slot --test hint_selection -- \
-            --skip adr0064_i1_cli_engine_selects_glyf_native_and_none 2>&1 |
-            tee "$RUNNER_TEMP/autohint-face-flag/conformance.log"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

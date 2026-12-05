@@ -176,6 +176,13 @@ impl Bench {
     }
 
     fn wanted(&self, font: &str, item: &str) -> bool {
+        if let Some((expected_font, expected_item)) = self
+            .filter
+            .as_deref()
+            .and_then(|value| value.split_once(':'))
+        {
+            return font == expected_font && item == expected_item;
+        }
         self.filter
             .as_ref()
             .is_none_or(|f| item.contains(f.as_str()) || font.contains(f.as_str()))
@@ -841,7 +848,18 @@ fn geometry_items(
                     })
                     .fold(0, u64::wrapping_add)
             },
-            None,
+            Some((
+                &mut || {
+                    (0..n)
+                        .map(|g| {
+                            let ppem = if g % 2 == 0 { 16 } else { 17 };
+                            ft.set_ppem(ppem);
+                            wrap(ft.native_hint(g))
+                        })
+                        .fold(0, u64::wrapping_add)
+                },
+                Compare::No,
+            )),
             None,
         );
     }
