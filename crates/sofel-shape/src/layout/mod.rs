@@ -65,6 +65,49 @@ pub(crate) struct Gdef<'a> {
 struct MarkSetIndex {
     sets: Vec<Option<(usize, usize)>>,
     glyphs: Vec<u16>,
+    dense: Option<DenseMarkSets>,
+}
+
+#[derive(Clone, Debug)]
+struct DenseMarkSets {
+    words: Vec<u64>,
+    stride: usize,
+}
+
+impl DenseMarkSets {
+    const MAX_WORDS: usize = 32_768;
+
+    fn from_sparse(sets: &[Option<(usize, usize)>], glyphs: &[u16]) -> Option<Self> {
+        let max = usize::from(glyphs.iter().copied().max()?);
+        let stride = (max >> 6).wrapping_add(1);
+        let words = sets.len().checked_mul(stride)?;
+        if words > Self::MAX_WORDS {
+            return None;
+        }
+        let mut words = alloc::vec![0; words];
+        for (set, &(start, end)) in sets
+            .iter()
+            .enumerate()
+            .filter_map(|(i, range)| range.as_ref().map(|range| (i, range)))
+        {
+            for &glyph in glyphs.get(start..end)? {
+                let glyph = usize::from(glyph);
+                let word = set.wrapping_mul(stride).wrapping_add(glyph >> 6);
+                *words.get_mut(word)? |= 1u64 << (glyph & 63);
+            }
+        }
+        Some(Self { words, stride })
+    }
+
+    fn covers(&self, set: usize, glyph: u16) -> bool {
+        let glyph = usize::from(glyph);
+        let word = glyph >> 6;
+        word < self.stride
+            && self
+                .words
+                .get(set.wrapping_mul(self.stride).wrapping_add(word))
+                .is_some_and(|bits| bits & (1u64 << (glyph & 63)) != 0)
+    }
 }
 
 impl MarkSetIndex {
@@ -72,6 +115,7 @@ impl MarkSetIndex {
         let mut index = Self {
             sets: Vec::with_capacity(mark_sets.len()),
             glyphs: Vec::new(),
+            dense: None,
         };
         for set in 0..mark_sets.len() {
             let start = index.glyphs.len();
@@ -121,15 +165,20 @@ impl MarkSetIndex {
                 index.sets.push(None);
             }
         }
+        index.dense = DenseMarkSets::from_sparse(&index.sets, &index.glyphs);
         index
     }
 
     fn covers(&self, set: usize, glyph: u32) -> Option<bool> {
         let (start, end) = self.sets.get(set).copied().flatten()?;
         Some(u16::try_from(glyph).is_ok_and(|g| {
-            self.glyphs
-                .get(start..end)
-                .is_some_and(|slice| slice.binary_search(&g).is_ok())
+            match &self.dense {
+                Some(dense) => dense.covers(set, g),
+                None => self
+                    .glyphs
+                    .get(start..end)
+                    .is_some_and(|slice| slice.binary_search(&g).is_ok()),
+            }
         }))
     }
 }
@@ -189,6 +238,16 @@ impl<'a> Gdef<'a> {
             }
             _ => 0,
         }
+    }
+
+    /// The dense membership data for one validated, representable set.
+    pub(crate) fn mark_set_bitmap(&self, set: u32) -> Option<&[u64]> {
+        let set = usize::try_from(set).ok()?;
+        let index = self.mark_set_index.as_ref()?;
+        index.sets.get(set)?.as_ref()?;
+        let dense = index.dense.as_ref()?;
+        let start = set.checked_mul(dense.stride)?;
+        dense.words.get(start..start.checked_add(dense.stride)?)
     }
 
     /// `mark_set_covers`.

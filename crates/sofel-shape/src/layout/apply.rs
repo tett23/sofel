@@ -336,6 +336,10 @@ impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
         if !self.check_glyph_property(info, it.lookup_props) {
             return Skip::Yes;
         }
+        Self::may_skip_ignorable(it, info)
+    }
+
+    fn may_skip_ignorable(it: &Iter<'_>, info: &Info) -> Skip {
         if info.is_default_ignorable()
             && (it.ignore_zwnj || !info.is_zwnj())
             && (it.ignore_zwj || !info.is_zwj())
@@ -352,6 +356,10 @@ impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
         if skip == Skip::Yes {
             return Match::Skip;
         }
+        self.iter_match_after_skip(it, info, skip)
+    }
+
+    fn iter_match_after_skip(&self, it: &Iter<'_>, info: &Info, skip: Skip) -> Match {
         // `may_match`.
         let m = if info.mask & it.mask == 0
             || (it.per_syllable && it.syllable != 0 && it.syllable != info.syllable)
@@ -448,6 +456,14 @@ impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
     /// `Err(unsafe_from)`.
     pub(crate) fn iter_prev(&mut self, which: Which) -> Result<(), usize> {
         let mut it = *self.iter(which);
+        if it.lookup_props & u32::from(lookup_flag::USE_MARK_FILTERING_SET) != 0
+            && it.idx <= self.buffer.out_info().len()
+            && let Some(words) = self.plan.layout.gdef.mark_set_bitmap(it.lookup_props >> 16)
+        {
+            let result = self.iter_prev_dense(&mut it, words);
+            *self.iter(which) = it;
+            return result;
+        }
         let mut result = Err(0);
         while it.idx > 0 {
             it.idx = it.idx.wrapping_sub(1);
@@ -466,6 +482,43 @@ impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
         }
         *self.iter(which) = it;
         result
+    }
+
+    #[inline(never)]
+    fn iter_prev_dense(&self, it: &mut Iter<'a>, words: &[u64]) -> Result<(), usize> {
+        let output = self.buffer.out_info();
+        let ignore = it.lookup_props & IGNORE_FLAGS;
+        let prefix = output.range(0, it.idx);
+        for (index, info) in prefix.iter().enumerate().rev() {
+            let props = u32::from(info.glyph_props);
+            if props & ignore != 0 {
+                continue;
+            }
+            if props & u32::from(gprops::MARK) != 0 {
+                let word = usize::try_from(info.codepoint >> 6).unwrap_or(usize::MAX);
+                if !words
+                    .get(word)
+                    .is_some_and(|bits| bits & (1u64 << (info.codepoint & 63)) != 0)
+                {
+                    continue;
+                }
+            }
+            let skip = Self::may_skip_ignorable(it, info);
+            match self.iter_match_after_skip(it, info, skip) {
+                Match::Match => {
+                    it.idx = index;
+                    it.data_pos = it.data_pos.wrapping_add(1);
+                    return Ok(());
+                }
+                Match::NotMatch => {
+                    it.idx = index;
+                    return Err(index.max(1).wrapping_sub(1));
+                }
+                Match::Skip => {}
+            }
+        }
+        it.idx = 0;
+        Err(0)
     }
 
     /// `_set_glyph_class`.
