@@ -1,4 +1,4 @@
-//! Ownership of one immutable native size preparation (root ADR 0144).
+//! Ownership of immutable native size preparations (root ADR 0144).
 
 use alloc::boxed::Box;
 use core::fmt;
@@ -6,17 +6,44 @@ use core::marker::PhantomData;
 use core::ptr;
 use core::sync::atomic::{AtomicPtr, Ordering};
 
-use super::NativeSize;
+use super::{NativePreparation, NativeSize, NativeSizeKey};
+
+/// Retains the first two distinct configurations used by an outline view.
+#[derive(Clone, Debug)]
+pub(super) struct NativeSizeCache([NativeSizeSlot; 2]);
+
+impl NativeSizeCache {
+    pub(super) const fn new() -> Self {
+        Self([NativeSizeSlot::new(), NativeSizeSlot::new()])
+    }
+
+    pub(super) fn get_or_prepare(
+        &self,
+        key: NativeSizeKey,
+        prepare: impl Fn() -> NativePreparation,
+    ) -> NativePreparation {
+        for slot in &self.0 {
+            let size = slot.get_or_init(|| NativeSize {
+                key,
+                preparation: prepare(),
+            });
+            if size.key == key {
+                return size.preparation.clone();
+            }
+        }
+        prepare()
+    }
+}
 
 /// Owns the published value and never replaces it until exclusive drop.
-pub(super) struct NativeSizeSlot {
+struct NativeSizeSlot {
     value: AtomicPtr<NativeSize>,
     // Match the owned value's auto traits, since AtomicPtr alone does not.
     owns: PhantomData<Box<NativeSize>>,
 }
 
 impl NativeSizeSlot {
-    pub(super) const fn new() -> Self {
+    const fn new() -> Self {
         Self {
             value: AtomicPtr::new(ptr::null_mut()),
             owns: PhantomData,
@@ -30,7 +57,7 @@ impl NativeSizeSlot {
         unsafe { value.as_ref() }
     }
 
-    pub(super) fn get_or_init(&self, init: impl FnOnce() -> NativeSize) -> &NativeSize {
+    fn get_or_init(&self, init: impl FnOnce() -> NativeSize) -> &NativeSize {
         self.get().unwrap_or_else(|| self.publish(init()))
     }
 
@@ -113,6 +140,36 @@ mod tests {
         )
         .unwrap();
         (Arc::new(vm), limit)
+    }
+
+    #[test]
+    fn adr0144_i2_two_keys_are_reused_and_a_third_is_not_cached() {
+        use crate::tt_prepared::NativeSizeCache;
+
+        let cache = NativeSizeCache::new();
+        let keys = [
+            (12, HintTarget::Normal, 40),
+            (12, HintTarget::Light, 40),
+            (12, HintTarget::Light, 35),
+        ];
+        let values = keys.map(|(ppem, _, _)| prepare(ppem));
+        let calls = keys.map(|_| core::cell::Cell::new(0usize));
+
+        for index in [0, 1, 0, 1, 2, 0, 2, 1] {
+            let key = keys.get(index).copied().unwrap();
+            let (expected, limit) = values.get(index).unwrap();
+            let calls = calls.get(index).unwrap();
+            let (vm, actual_limit) = cache
+                .get_or_prepare(key, || {
+                    calls.set(calls.get().wrapping_add(1));
+                    Ok((Arc::clone(expected), *limit))
+                })
+                .unwrap();
+            assert!(Arc::ptr_eq(&vm, expected));
+            assert_eq!(actual_limit, *limit);
+        }
+
+        assert_eq!(calls.map(|calls| calls.get()), [1, 1, 2]);
     }
 
     #[test]

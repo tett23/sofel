@@ -1,8 +1,8 @@
-name: Native size reuse control repeat
+name: One and two prepared native sizes A/B/C
 
 on:
   push:
-    branches: [codex/probe-native-prepared-repeat]
+    branches: [codex/probe-native-prepared-two]
 
 permissions:
   contents: read
@@ -72,6 +72,10 @@ jobs:
           git archive 9bc66db6 | tar -xf - -C target/autohint-base
           cp bench/src/{main,ffi}.rs target/autohint-base/bench/src/
           ln -s "$GITHUB_WORKSPACE/target/bench-c" target/autohint-base/target/bench-c
+          mkdir -p target/autohint-single/target
+          git archive 5591d6bf | tar -xf - -C target/autohint-single
+          cp bench/src/{main,ffi}.rs target/autohint-single/bench/src/
+          ln -s "$GITHUB_WORKSPACE/target/bench-c" target/autohint-single/target/bench-c
       - name: Measure on one pinned CPU
         shell: bash
         run: sh scripts/measure-autohint-face-flag.sh

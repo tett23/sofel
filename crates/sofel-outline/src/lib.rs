@@ -105,7 +105,7 @@ pub use type1_cid::{draw_cid, draw_cid_native, draw_cid_native_with_properties};
 
 use alloc::{sync::Arc, vec::Vec};
 use core::fmt;
-use tt_prepared::NativeSizeSlot;
+use tt_prepared::NativeSizeCache;
 
 use sofel_font::read::cff::charstring::Work;
 use sofel_font::read::glyf::{self, Component, Glyph, SCALED_COMPONENT_OFFSET, USE_MY_METRICS};
@@ -563,11 +563,12 @@ enum Format<'a> {
     Unsupported(OutlineError),
 }
 
+type NativeSizeKey = (u16, HintTarget, u8);
 type NativePreparation = Result<(Arc<tt_hint::Interpreter>, usize), OutlineError>;
 
 #[derive(Clone)]
 struct NativeSize {
-    key: (u16, HintTarget, u8),
+    key: NativeSizeKey,
     preparation: NativePreparation,
 }
 
@@ -592,7 +593,7 @@ pub struct Outlines<'data, 'loc, 'source> {
     format: Format<'data>,
     extents: HbExtents<'data, 'loc, 'source>,
     tricky_face: tt_policy::TrickyFace,
-    native_size: NativeSizeSlot,
+    native_size: NativeSizeCache,
 }
 
 impl<'data, 'loc, 'source> Outlines<'data, 'loc, 'source> {
@@ -615,7 +616,7 @@ impl<'data, 'loc, 'source> Outlines<'data, 'loc, 'source> {
             format,
             extents: HbExtents::new(instance),
             tricky_face: tt_policy::TrickyFace::default(),
-            native_size: NativeSizeSlot::new(),
+            native_size: NativeSizeCache::new(),
         }
     }
 
@@ -630,7 +631,7 @@ impl<'data, 'loc, 'source> Outlines<'data, 'loc, 'source> {
             format: self.format,
             extents: self.extents.with_location(location),
             tricky_face: self.tricky_face.clone(),
-            native_size: NativeSizeSlot::new(),
+            native_size: NativeSizeCache::new(),
         }
     }
 
@@ -989,15 +990,7 @@ impl<'data, 'loc, 'source> Outlines<'data, 'loc, 'source> {
             tt_hint::Interpreter::native(self.instance(), ppem, target, version, tricky)
                 .map(|(vm, limit)| (Arc::new(vm), limit))
         };
-        let size = self.native_size.get_or_init(|| NativeSize {
-            key,
-            preparation: prepare(),
-        });
-        let hint = if size.key == key {
-            size.preparation.clone()?
-        } else {
-            prepare()?
-        };
+        let hint = self.native_size.get_or_prepare(key, prepare)?;
         let device_width = hint
             .0
             .device_width_allowed()
