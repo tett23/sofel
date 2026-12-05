@@ -412,27 +412,27 @@ impl Band<'_> {
             self.set_cell(ex2, ey2);
             return;
         } else if dx == 0 {
+            // Cells outside the current band are null. Keep the initial
+            // integration and the final cell transition, and skip only
+            // the intermediate rows whose integrations would be empty.
+            let twice_x = fx1.wrapping_mul(2);
             if dy > 0 {
-                loop {
-                    self.integrate(one_i.wrapping_sub(fy1), fx1.wrapping_mul(2));
-                    fy1 = 0;
-                    *ey1 = ey1.wrapping_add(1);
-                    self.set_cell(ex1, *ey1);
-                    if *ey1 == ey2 {
-                        break;
-                    }
+                self.integrate(one_i.wrapping_sub(fy1), twice_x);
+                for row in ey1.saturating_add(1).max(self.min_ey)..ey2.min(self.max_ey) {
+                    self.set_cell(ex1, row);
+                    self.integrate(one_i, twice_x);
                 }
+                fy1 = 0;
             } else {
-                loop {
-                    self.integrate(fy1.wrapping_neg(), fx1.wrapping_mul(2));
-                    fy1 = one_i;
-                    *ey1 = ey1.wrapping_sub(1);
-                    self.set_cell(ex1, *ey1);
-                    if *ey1 == ey2 {
-                        break;
-                    }
+                self.integrate(fy1.wrapping_neg(), twice_x);
+                for row in (ey2.saturating_add(1).max(self.min_ey)..(*ey1).min(self.max_ey)).rev() {
+                    self.set_cell(ex1, row);
+                    self.integrate(one_i.wrapping_neg(), twice_x);
                 }
+                fy1 = one_i;
             }
+            self.set_cell(ex1, ey2);
+            *ey1 = ey2;
         } else {
             let mut prod = dx
                 .wrapping_mul(i64::from(fy1))
