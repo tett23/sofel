@@ -1,8 +1,8 @@
-name: Automatic and native TrueType policy A/B
+name: Scaled autohint metrics A/B
 
 on:
   push:
-    branches: [codex/probe-outlines-tt-policy]
+    branches: [codex/probe-autohint-scaled-metrics]
 
 permissions:
   contents: read
@@ -69,7 +69,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p target/autohint-base/target
-          git archive 84ffe6d930eecfd2b3bec05e0a1cb513c8cc8ad5 | tar -xf - -C target/autohint-base
+          git archive 9bc66db6 | tar -xf - -C target/autohint-base
           cp bench/src/{main,ffi}.rs target/autohint-base/bench/src/
           ln -s "$GITHUB_WORKSPACE/target/bench-c" target/autohint-base/target/bench-c
       - name: Measure on one pinned CPU
@@ -81,7 +81,7 @@ jobs:
           set -o pipefail
           sh tools/ft-dump/build.sh
           sh tools/ft-dump/build.sh target/testdata/freetype target/ft-dump/ft-dump-harfbuzz --harfbuzz
-          SOFEL_REQUIRE_TESTDATA=1 cargo test --release -p sofel-conformance --test autohint --test hint_slot --test hint_selection 2>&1 |
+          SOFEL_REQUIRE_TESTDATA=1 cargo test --release -p sofel-conformance --test autohint 2>&1 |
             tee "$RUNNER_TEMP/autohint-face-flag/conformance.log"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
