@@ -16,8 +16,8 @@ use core::cell::Cell;
 
 use sofel_font::read::GlyphId;
 use sofel_font::read::layout::{
-    ChainRule, ChainRuleSets, ChainedSequenceContext, ClassDef, CoverageArray, GlyphArray,
-    LookupRecords, Rule, RuleSets, SequenceContext, lookup_flag,
+    ChainRule, ChainRuleSet, ChainRuleSets, ChainedSequenceContext, ClassDef, CoverageArray,
+    GlyphArray, LookupRecords, Rule, RuleSets, SequenceContext, lookup_flag,
 };
 
 use super::{GPOS, GSUB};
@@ -1365,6 +1365,38 @@ fn apply_indexed_chain_set<'a>(
     false
 }
 
+const CHAIN_INDEX_MIN_RULES: usize = 32;
+
+#[inline(never)]
+fn try_apply_large_chain_set<'a>(
+    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+    sets: &ChainRuleSets<'a>,
+    index: usize,
+    set: &ChainRuleSet<'a>,
+    m: RuleMatch<'a>,
+) -> Option<bool> {
+    let (Some(first), end1, second, end2) = fast_path_glyphs(c)? else {
+        return None;
+    };
+    let key = (core::ptr::from_ref(sets).addr(), index);
+    let cached = if let Some(cached) = c.chain_sets.get(&key) {
+        Rc::clone(cached)
+    } else if set.len() <= 32_768usize.saturating_sub(c.cached_chain_rules) {
+        let rules = (0..set.len())
+            .filter_map(|i| set.get(i).ok().flatten())
+            .collect();
+        c.cached_chain_rules = c.cached_chain_rules.saturating_add(set.len());
+        let indexed = Rc::new(IndexedChainSet::new(rules));
+        c.chain_sets.insert(key, Rc::clone(&indexed));
+        indexed
+    } else {
+        return None;
+    };
+    Some(apply_indexed_chain_set(
+        c, &cached, m, first, end1, second, end2,
+    ))
+}
+
 /// `ChainRuleSet::apply`, with HarfBuzz's fast path for more than four
 /// rules.
 fn chain_rule_set_apply<'a>(
@@ -1376,31 +1408,10 @@ fn chain_rule_set_apply<'a>(
     let Ok(Some(set)) = sets.get(index) else {
         return false;
     };
-    let fast = if set.len() > 4 {
-        fast_path_glyphs(c)
-    } else {
-        None
-    };
-    if let Some((Some(first), end1, second, end2)) = fast
-        && set.len() >= 32
+    if set.len() >= CHAIN_INDEX_MIN_RULES
+        && let Some(result) = try_apply_large_chain_set(c, sets, index, &set, m)
     {
-        let key = (core::ptr::from_ref(sets).addr(), index);
-        let cached = if let Some(cached) = c.chain_sets.get(&key) {
-            Some(Rc::clone(cached))
-        } else if set.len() <= 32_768usize.saturating_sub(c.cached_chain_rules) {
-            let rules: Vec<_> = (0..set.len())
-                .filter_map(|i| set.get(i).ok().flatten())
-                .collect();
-            c.cached_chain_rules = c.cached_chain_rules.saturating_add(set.len());
-            let indexed = Rc::new(IndexedChainSet::new(rules));
-            c.chain_sets.insert(key, Rc::clone(&indexed));
-            Some(indexed)
-        } else {
-            None
-        };
-        if let Some(cached) = cached {
-            return apply_indexed_chain_set(c, &cached, m, first, end1, second, end2);
-        }
+        return result;
     }
     let rules: Vec<ChainRule<'a>> = (0..set.len())
         .filter_map(|i| set.get(i).ok().flatten())
@@ -1411,7 +1422,7 @@ fn chain_rule_set_apply<'a>(
     if set.len() <= 4 {
         return slow(c);
     }
-    let Some((first, unsafe_to1, second, unsafe_to2)) = fast else {
+    let Some((first, unsafe_to1, second, unsafe_to2)) = fast_path_glyphs(c) else {
         return slow(c);
     };
     let Some(first) = first else {

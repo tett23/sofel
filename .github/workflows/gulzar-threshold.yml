@@ -1,8 +1,8 @@
-name: Gulzar staged rule index A/B
+name: Gulzar large-set threshold A/B
 
 on:
   push:
-    branches: [codex/probe-gulzar-index]
+    branches: [codex/probe-gulzar-threshold]
   workflow_dispatch:
 
 permissions:
@@ -92,7 +92,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          out="$RUNNER_TEMP/gulzar-index"
+          out="$RUNNER_TEMP/gulzar-threshold"
           mkdir -p "$out"
           cpu=$(awk '$1=="Cpus_allowed_list:" {split($2, cpus, /[-,]/); print cpus[1]}' /proc/self/status)
           {
@@ -124,12 +124,24 @@ jobs:
               printf '%s %s %s: %s\n' "$id" "$round" "$variant" "$row" | tee -a "$out/results.md"
             done
           done < "$out/cases.txt"
-          taskset -c "$cpu" bench/target/release/sofel-bench --once --filter 'shaping ' \
-            --testdata "$GITHUB_WORKSPACE/target/testdata" > "$out/shape-pairs.log" 2>&1
+          for variant in A B; do
+            if [[ "$variant" == A ]]; then prefix=target/shaping-base/; else prefix=; fi
+            binary="${prefix}bench/target/release/sofel-bench"
+            { nm -S -C "$binary" | grep -E 'chain_rule_set_apply|try_apply_large_chain_set|ApplyContext::iter_match' || true; } > "$out/symbols-$variant.txt"
+          done
           cat "$out/results.md" >> "$GITHUB_STEP_SUMMARY"
+      - name: Compare the HarfBuzz conformance corpus
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/gulzar-threshold"
+          sh tools/hb-dump/build.sh target/testdata/harfbuzz "$out/hb-dump"
+          SOFEL_REQUIRE_TESTDATA=1 SOFEL_HB_DUMP="$out/hb-dump" \
+            cargo test --release -p sofel-conformance --test harfbuzz_shape_dump 2>&1 | tee "$out/harfbuzz-conformance.log"
+          rm -f "$out/hb-dump"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: gulzar-index-${{ runner.os }}
-          path: ${{ runner.temp }}/gulzar-index
+          name: gulzar-threshold-${{ runner.os }}
+          path: ${{ runner.temp }}/gulzar-threshold
           if-no-files-found: warn
