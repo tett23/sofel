@@ -1,5 +1,5 @@
 #!/bin/sh
-# ADR 0147 I1 and I2: reference cache keys follow the build inputs.
+# ADR 0147 I1, I2: reference cache keys follow the build inputs.
 set -eu
 root=$(cd "$(dirname "$0")/../.." && pwd)
 tmp=$(mktemp -d)
@@ -39,4 +39,4 @@ done
 cp "$root/testdata.lock" .
 test "$(ImageVersion="${ImageVersion:-}-other" key)" != "$original"
 test "$(key)" = "$original"
-echo 'ADR 0147 I1 and I2: reference cache keys follow the build inputs'
+echo 'ADR 0147 I1, I2: reference cache keys follow the build inputs'
