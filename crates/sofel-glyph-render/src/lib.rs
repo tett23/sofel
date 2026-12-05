@@ -17,11 +17,15 @@
 extern crate alloc;
 
 use alloc::vec::Vec;
-use core::fmt;
+use core::{fmt, ops::Range};
 
 use sofel_color::{PaintOptions, Palette};
 use sofel_font::geom::Color;
-use sofel_font::read::GlyphId;
+use sofel_font::read::{
+    GlyphId,
+    colr::{self, Colr, FOREGROUND},
+    cpal::{self, Cpal},
+};
 use sofel_font::{BareCffFace, PfrFace, Type1Face};
 use sofel_geom::{Command, Fixed, FnPen, Point, div_fix, mul_fix};
 use sofel_outline::{
@@ -367,37 +371,64 @@ pub enum ColorGlyph<'r> {
     Gray(Bitmap<'r>),
 }
 
+fn colr_layer_range<'a>(
+    font: &sofel_font::Font<'a>,
+    glyph: u32,
+) -> Option<(Colr<'a>, Range<usize>)> {
+    let colr = Colr::new(font.table(colr::TAG)?).ok()?;
+    let base = colr.find_base_glyph(glyph)?;
+    let start = usize::from(base.first_layer);
+    let end = start.checked_add(usize::from(base.num_layers))?;
+    (end <= colr.num_layers()).then_some((colr, start..end))
+}
+
+fn layer_records(
+    colr: Colr<'_>,
+    range: Range<usize>,
+    num_glyphs: u32,
+    palette_entries: u16,
+) -> impl Iterator<Item = (u32, Option<u16>)> {
+    range
+        .map_while(move |index| {
+            let (glyph, entry) = colr.layer(index)?;
+            let glyph = u32::from(glyph);
+            (glyph < num_glyphs && (entry == FOREGROUND || entry < palette_entries))
+                .then_some((glyph, (entry != FOREGROUND).then_some(entry)))
+        })
+        .fuse()
+}
+
 /// The usable prefix of `glyph`'s COLR version 0 layer records.
 /// A range extending past the layer array is rejected as a whole;
 /// invalid glyph or palette indices end the prefix. `None` is the
 /// foreground color.
 pub fn color_layers(font: &sofel_font::Font<'_>, glyph: u32) -> Vec<(u32, Option<u16>)> {
-    use sofel_font::read::colr::{Colr, FOREGROUND, TAG};
-    let Some(colr) = font.table(TAG).and_then(|data| Colr::new(data).ok()) else {
+    let Some((colr, range)) = colr_layer_range(font, glyph) else {
         return Vec::new();
     };
-    let Some(base) = colr.find_base_glyph(glyph) else {
-        return Vec::new();
+    layer_records(
+        colr,
+        range,
+        font.num_glyphs(),
+        sofel_color::palette_entry_count(font),
+    )
+    .collect()
+}
+
+fn layer_color(palette: Palette<'_>, cpal: Option<Cpal<'_>>, entry: u16) -> Color {
+    let color = match palette {
+        Palette::Font(index) => cpal.and_then(|cpal| {
+            let selected = if index < cpal.num_palettes() {
+                index
+            } else {
+                0
+            };
+            let [b, g, r, a] = cpal.color(selected, entry)?;
+            Some(Color::new(r, g, b, a))
+        }),
+        Palette::Custom(colors) => colors.get(usize::from(entry)).copied(),
     };
-    let start = usize::from(base.first_layer);
-    let Some(end) = start.checked_add(usize::from(base.num_layers)) else {
-        return Vec::new();
-    };
-    if end > colr.num_layers() {
-        return Vec::new();
-    }
-    let max_palette = sofel_color::palette_entry_count(font);
-    (start..end)
-        .map_while(|index| {
-            let (layer_glyph, entry) = colr.layer(index)?;
-            (u32::from(layer_glyph) < font.num_glyphs()
-                && (entry == FOREGROUND || entry < max_palette))
-                .then_some((
-                    u32::from(layer_glyph),
-                    (entry != FOREGROUND).then_some(entry),
-                ))
-        })
-        .collect()
+    color.unwrap_or(Color::new(0, 0, 0, 0))
 }
 
 /// Renders a color glyph using its COLRv1 paint, SVG image or COLRv0 layers,
@@ -459,33 +490,24 @@ pub fn render_colr_v0<'r>(
     image: &mut BgraImage,
 ) -> Result<ColorGlyph<'r>, RenderError> {
     image.clear();
-    outlines
-        .load(glyph, Scale::pixels(outlines.font(), ppem, ppem), scratch)
-        .map_err(RenderError::Outline)?;
     let font = outlines.font();
-    let layers = color_layers(font, glyph.0);
-    if layers.is_empty() {
-        return render(outlines, glyph, ppem, scratch, raster).map(ColorGlyph::Gray);
-    }
-    let palette: Vec<Color> = match options.palette {
-        Palette::Font(index) => {
-            let selected = if index < sofel_color::palette_count(font) {
-                index
-            } else {
-                0
-            };
-            sofel_color::palette_colors(font, selected).collect()
-        }
-        Palette::Custom(colors) => colors.to_vec(),
+    let base = outlines
+        .load(glyph, Scale::pixels(font, ppem, ppem), scratch)
+        .map_err(RenderError::Outline)?;
+    let layers = colr_layer_range(font, glyph.0).and_then(|(colr, range)| {
+        let cpal = font.table(cpal::TAG).and_then(|data| Cpal::new(data).ok());
+        let max_palette = cpal.map_or(0, |table| table.num_palette_entries());
+        let mut layers = layer_records(colr, range, font.num_glyphs(), max_palette);
+        let first = layers.next()?;
+        Some((cpal, core::iter::once(first).chain(layers)))
+    });
+    let Some((cpal, layers)) = layers else {
+        return render_loaded(base, ppem, scratch, raster).map(ColorGlyph::Gray);
     };
     for (layer_glyph, entry) in layers {
-        let color = match entry {
-            None => options.foreground,
-            Some(index) => palette
-                .get(usize::from(index))
-                .copied()
-                .unwrap_or(Color::new(0, 0, 0, 0)),
-        };
+        let color = entry.map_or(options.foreground, |index| {
+            layer_color(options.palette, cpal, index)
+        });
         match render(outlines, GlyphId(layer_glyph), ppem, scratch, raster) {
             Ok(bitmap) => blend_layer(image, &bitmap, [color.b, color.g, color.r, color.a]),
             Err(_) => {
@@ -495,4 +517,20 @@ pub fn render_colr_v0<'r>(
         }
     }
     Ok(ColorGlyph::Color)
+}
+
+#[cfg(test)]
+mod colr_v0_tests {
+    use super::layer_records;
+    use sofel_font::read::{ReadError, colr::Colr};
+
+    #[test]
+    fn adr0130_i1_i3_iterator_stops_at_the_first_invalid_color() -> Result<(), ReadError> {
+        let colr = Colr::new(&[
+            0, 0, 0, 0, 0, 0, 0, 14, 0, 0, 0, 14, 0, 3, 0, 1, 0xff, 0xff, 0, 0, 0, 2, 0, 1, 0, 0,
+        ])?;
+        let layers: alloc::vec::Vec<_> = layer_records(colr, 0..3, 2, 2).collect();
+        assert_eq!(layers, [(1, None)]);
+        Ok(())
+    }
 }
