@@ -55,6 +55,17 @@
 #![forbid(unsafe_code)]
 
 extern crate alloc;
+extern crate std;
+
+fn probe_min_width() -> usize {
+    static WIDTH: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *WIDTH.get_or_init(|| {
+        std::env::var("SOFEL_PROBE_RASTER_MIN_WIDTH")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(32)
+    })
+}
 
 mod bitmap_paint;
 mod blend;
@@ -160,6 +171,7 @@ pub struct Rasterizer {
     cells: Vec<(i32, i32)>,
     /// Per band row: the lowest and highest touched column.
     extent: Vec<(usize, usize)>,
+    hit_bits: Vec<u64>,
     /// Per pixel: the sum of the 4x4 supersamples (overlap only).
     sums: Vec<u16>,
     pixels: Vec<u8>,
@@ -303,7 +315,54 @@ fn coverage(area: i32, fill: FillRule) -> u8 {
 }
 
 /// The worker for one band: FreeType's `gray_TWorker` with dense cells.
-struct Band<'a> {
+trait BandHitsFamily<'a> {
+    type Tracker: BandHits<'a>;
+}
+struct TrackHits;
+impl<'a> BandHitsFamily<'a> for TrackHits {
+    type Tracker = TrackedBandHits<'a>;
+}
+impl<'a> BandHitsFamily<'a> for NoBandHits {
+    type Tracker = Self;
+}
+
+trait BandHits<'a> {
+    const TRACKS: bool;
+    fn new(bits: &'a mut Vec<u64>, stride: usize, rows: usize) -> Self;
+    fn mark(&mut self, row: usize, column: usize);
+}
+
+struct NoBandHits;
+impl<'a> BandHits<'a> for NoBandHits {
+    const TRACKS: bool = false;
+    fn new(_: &'a mut Vec<u64>, _: usize, _: usize) -> Self {
+        Self
+    }
+    fn mark(&mut self, _: usize, _: usize) {}
+}
+
+struct TrackedBandHits<'a> {
+    bits: &'a mut [u64],
+    stride: usize,
+}
+impl<'a> BandHits<'a> for TrackedBandHits<'a> {
+    const TRACKS: bool = true;
+    fn new(bits: &'a mut Vec<u64>, stride: usize, rows: usize) -> Self {
+        bits.clear();
+        bits.resize(stride.saturating_mul(rows), 0);
+        Self { bits, stride }
+    }
+
+    #[inline]
+    fn mark(&mut self, row: usize, column: usize) {
+        let word = row.wrapping_mul(self.stride).wrapping_add(column >> 6);
+        if let Some(bits) = self.bits.get_mut(word) {
+            *bits |= 1u64 << (column & 63);
+        }
+    }
+}
+
+struct Band<'a, H> {
     cells: &'a mut [(i32, i32)],
     /// Columns: `min_ex - 1 ..= max_ex - 1`.
     columns: usize,
@@ -317,6 +376,7 @@ struct Band<'a> {
     y: i64,
     /// Per row: the lowest and highest touched column.
     extent: &'a mut [(usize, usize)],
+    hits: H,
 }
 
 #[inline]
@@ -352,7 +412,7 @@ fn udiv(a: i64, r: i64) -> i32 {
     i32::from_ne_bytes(u32::try_from(v & 0xFFFF_FFFF).unwrap_or(0).to_ne_bytes())
 }
 
-impl Band<'_> {
+impl<'a, H: BandHits<'a>> Band<'a, H> {
     /// `gray_set_cell`.
     fn set_cell(&mut self, ex: i32, ey: i32) {
         if ey < self.min_ey || ey >= self.max_ey || ex >= self.max_ex {
@@ -366,6 +426,7 @@ impl Band<'_> {
             *e = (e.0.min(col), e.1.max(col));
         }
         self.cell = Some(row.wrapping_mul(self.columns).wrapping_add(col));
+        self.hits.mark(row, col);
     }
 
     /// `FT_INTEGRATE`.
@@ -640,6 +701,7 @@ impl Rasterizer {
             commands: Vec::new(),
             cells: Vec::new(),
             extent: Vec::new(),
+            hit_bits: Vec::new(),
             sums: Vec::new(),
             pixels: Vec::new(),
             lcd_pixels: Vec::new(),
@@ -739,7 +801,11 @@ impl Rasterizer {
             } else {
                 1
             };
-            self.sweep_bands(shift.x, shift.y, mul, grid, w, h, options.fill);
+            if !self.reference && w >= probe_min_width() {
+                self.sweep_bands::<TrackHits>(shift.x, shift.y, mul, grid, w, h, options.fill);
+            } else {
+                self.sweep_bands::<NoBandHits>(shift.x, shift.y, mul, grid, w, h, options.fill);
+            }
         }
         Ok(Bitmap {
             left: b.left,
@@ -754,7 +820,7 @@ impl Rasterizer {
     /// outline moved by `(dx, dy)` and multiplied by `mul`, and writes
     /// (scale 1) or sums 4x4 samples (scale 4) into the pixels.
     #[allow(clippy::too_many_arguments)]
-    fn sweep_bands(
+    fn sweep_bands<H: for<'a> BandHitsFamily<'a>>(
         &mut self,
         dx: i32,
         dy: i32,
@@ -770,6 +836,11 @@ impl Rasterizer {
         let band_rows = self.band_cells.checked_div(columns).unwrap_or(1).max(1);
         let max_ex = i32::try_from(sw).unwrap_or(i32::MAX);
         let mut row_cov: Vec<u8> = Vec::new();
+        let hit_stride = if H::Tracker::TRACKS {
+            columns.div_ceil(64)
+        } else {
+            0
+        };
         if scale != 1 && !self.reference {
             self.sums.clear();
             self.sums.resize(w.saturating_mul(h), 0);
@@ -787,38 +858,45 @@ impl Rasterizer {
             }
             self.extent.clear();
             self.extent.resize(y1.saturating_sub(y0), (usize::MAX, 0));
-            let mut band = Band {
-                extent: &mut self.extent,
-                cells: &mut self.cells,
-                columns,
-                min_ex: 0,
-                max_ex,
-                min_ey: i32::try_from(y0).unwrap_or(i32::MAX),
-                max_ey: i32::try_from(y1).unwrap_or(i32::MAX),
-                cell: None,
-                x: 0,
-                y: 0,
-            };
-            let tr = |p: Point| Point {
-                x: p.x.wrapping_add(dx).wrapping_mul(mul.x),
-                y: p.y.wrapping_add(dy).wrapping_mul(mul.y),
-            };
-            for c in &self.commands {
-                match *c {
-                    Command::MoveTo(p) => band.move_to(tr(p)),
-                    Command::LineTo(p) => {
-                        let p = tr(p);
-                        band.line(upscale(p.x), upscale(p.y));
+            {
+                let mut band = Band {
+                    hits: H::Tracker::new(&mut self.hit_bits, hit_stride, y1.saturating_sub(y0)),
+                    extent: &mut self.extent,
+                    cells: &mut self.cells,
+                    columns,
+                    min_ex: 0,
+                    max_ex,
+                    min_ey: i32::try_from(y0).unwrap_or(i32::MAX),
+                    max_ey: i32::try_from(y1).unwrap_or(i32::MAX),
+                    cell: None,
+                    x: 0,
+                    y: 0,
+                };
+                let tr = |p: Point| Point {
+                    x: p.x.wrapping_add(dx).wrapping_mul(mul.x),
+                    y: p.y.wrapping_add(dy).wrapping_mul(mul.y),
+                };
+                for c in &self.commands {
+                    match *c {
+                        Command::MoveTo(p) => band.move_to(tr(p)),
+                        Command::LineTo(p) => {
+                            let p = tr(p);
+                            band.line(upscale(p.x), upscale(p.y));
+                        }
+                        Command::QuadTo(c, p) => band.conic(tr(c), tr(p)),
+                        Command::CubicTo(c1, c2, p) => band.cubic(tr(c1), tr(c2), tr(p)),
+                        Command::Close => {}
                     }
-                    Command::QuadTo(c, p) => band.conic(tr(c), tr(p)),
-                    Command::CubicTo(c1, c2, p) => band.cubic(tr(c1), tr(c2), tr(p)),
-                    Command::Close => {}
                 }
             }
             if self.reference {
                 self.sweep_full(y0, columns, scale, w, h, fill, &mut row_cov);
             } else {
-                self.sweep_touched(y0, columns, scale, w, h, fill);
+                if H::Tracker::TRACKS {
+                    self.sweep_touched::<true>(y0, columns, scale, w, h, fill, hit_stride);
+                } else {
+                    self.sweep_touched::<false>(y0, columns, scale, w, h, fill, 0);
+                }
             }
             y0 = y1;
         }
@@ -882,7 +960,7 @@ impl Rasterizer {
     /// coverage is found at touched cells only and holds until the next
     /// one; the touched cells are set back to zero. With `scale` 4, the
     /// samples are summed per pixel into `sums`.
-    fn sweep_touched(
+    fn sweep_touched<const INDEXED: bool>(
         &mut self,
         y0: usize,
         columns: usize,
@@ -890,8 +968,10 @@ impl Rasterizer {
         w: usize,
         h: usize,
         fill: FillRule,
+        hit_stride: usize,
     ) {
         let samples = columns.saturating_sub(1);
+
         for (r, &(lo, hi)) in self.extent.iter().enumerate() {
             if lo > hi {
                 continue;
@@ -904,10 +984,24 @@ impl Rasterizer {
                 continue;
             };
             let y = y0.saturating_add(r);
+            let hit_words = if INDEXED {
+                let first_word = lo >> 6;
+                let last_word = hi >> 6;
+                let row = r.saturating_mul(hit_stride);
+                let Some(bits) = self
+                    .hit_bits
+                    .get(row.saturating_add(first_word)..=row.saturating_add(last_word))
+                else {
+                    continue;
+                };
+                (first_word, bits)
+            } else {
+                (0, &[][..])
+            };
             if scale == 1 {
                 let start = h.saturating_sub(1).saturating_sub(y).saturating_mul(w);
                 if let Some(dst) = self.pixels.get_mut(start..start.saturating_add(w)) {
-                    sweep_row(cells, lo, samples, fill, |from, to, v| {
+                    sweep_row::<INDEXED>(cells, lo, samples, fill, hit_words, |from, to, v| {
                         if let Some(d) = dst.get_mut(from..to).filter(|_| v != 0) {
                             d.fill(v);
                         }
@@ -916,7 +1010,7 @@ impl Rasterizer {
             } else {
                 let start = h.saturating_sub(1).saturating_sub(y >> 2).saturating_mul(w);
                 if let Some(acc) = self.sums.get_mut(start..start.saturating_add(w)) {
-                    sweep_row(cells, lo, samples, fill, |from, to, v| {
+                    sweep_row::<INDEXED>(cells, lo, samples, fill, hit_words, |from, to, v| {
                         add_samples(acc, from, to, (u16::from(v) + 8) >> 4);
                     });
                 }
@@ -929,21 +1023,22 @@ impl Rasterizer {
 /// `lo`, and sets them back to zero. Calls `put(from, to, coverage)` for
 /// runs of samples `from..to` (sample `x` is column `x + 1`) up to
 /// `samples`; runs of zero coverage may be skipped or passed.
-fn sweep_row(
+fn sweep_row<const INDEXED: bool>(
     cells: &mut [(i32, i32)],
     lo: usize,
     samples: usize,
     fill: FillRule,
+    (first_word, bits): (usize, &[u64]),
     mut put: impl FnMut(usize, usize, u8),
 ) {
     let mut cover: i32 = 0;
     let mut plain: u8 = 0;
     // The first sample not yet passed to `put`.
     let mut next = 0usize;
-    for (k, cell) in cells.iter_mut().enumerate() {
+    let mut sweep_cell = |k: usize, cell: &mut (i32, i32)| {
         let (c, a) = core::mem::take(cell);
         if c == 0 && a == 0 {
-            continue;
+            return;
         }
         let col = lo.saturating_add(k);
         cover = cover.wrapping_add(c.wrapping_mul(512));
@@ -959,6 +1054,24 @@ fn sweep_row(
             next = x.saturating_add(1);
         }
         plain = coverage(cover, fill);
+    };
+    if INDEXED {
+        for (offset, &word) in bits.iter().enumerate() {
+            let start = first_word.wrapping_add(offset) << 6;
+            let mut mask = word;
+            while mask != 0 {
+                let col = start.wrapping_add(mask.trailing_zeros() as usize);
+                let k = col.wrapping_sub(lo);
+                if let Some(cell) = cells.get_mut(k) {
+                    sweep_cell(k, cell);
+                }
+                mask &= mask.wrapping_sub(1);
+            }
+        }
+    } else {
+        for (k, cell) in cells.iter_mut().enumerate() {
+            sweep_cell(k, cell);
+        }
     }
     if plain != 0 && next < samples {
         put(next, samples, plain);
