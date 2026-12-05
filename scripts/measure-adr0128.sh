@@ -7,6 +7,18 @@ source=crates/sofel-raster/src/lib.rs
 mkdir -p "$out"
 git show "$base:$source" > "$out/base.rs"
 cp "$source" "$out/trial.rs"
+
+# B isolates only the overlapping sweep and retains A's accumulation.
+awk '
+  FNR == NR && /^fn add_samples\(/ { reading = 1 }
+  FNR == NR && reading { old = old $0 ORS }
+  FNR == NR && reading && /^}/ { reading = 0 }
+  FNR == NR { next }
+  /^fn add_samples\(/ { printf "%s", old; replacing = 1; next }
+  replacing && /^}/ { replacing = 0; next }
+  replacing { next }
+  { print }
+' "$out/base.rs" "$out/trial.rs" > "$out/split-only.rs"
 trap 'cp "$out/trial.rs" "$source"' EXIT
 
 extract_kernel() {
@@ -45,13 +57,15 @@ build_side() {
   cp bench/target/wasm32-wasip1/release/sofel-bench.wasm "$out/bench-$side.wasm"
   cp bench/target/wasm32-wasip1/release/raster-adr0128.wasm "$out/pixels-$side.wasm"
 }
+build_side C
+cp "$out/split-only.rs" "$source"
 build_side B
 cp "$out/base.rs" "$source"
 build_side A
 cp "$out/trial.rs" "$source"
 for platform in native wasm; do
   round=0
-  for side in A B B A; do
+  for side in A B C C B A; do
     round=$((round + 1))
     if [ "$platform" = native ]; then
       "$out/bench-$side" --filter ADR0128-raster > "$out/$platform-$round-$side.log" 2>&1
@@ -59,10 +73,10 @@ for platform in native wasm; do
       wasmtime run -W exceptions=y --dir target/testdata "$out/bench-$side.wasm" --filter ADR0128-raster > "$out/$platform-$round-$side.log" 2>&1
     fi
     rows=$(grep -E '^\| raster (12|24|48|96)px \|' "$out/$platform-$round-$side.log")
-    test "$(printf '%s\n' "$rows" | wc -l)" -eq 8
+    test "$(printf '%s\n' "$rows" | wc -l)" -eq 12
     printf '\n%s %s-%s\n%s\n' "$platform" "$round" "$side" "$rows" >> "$out/results.txt"
   done
-  for side in A B; do
+  for side in A B C; do
     if [ "$platform" = native ]; then
       "$out/pixels-$side" pixels > "$out/pixels-$side.dump"
     else
@@ -70,13 +84,20 @@ for platform in native wasm; do
     fi
   done
   cmp "$out/pixels-A.dump" "$out/pixels-B.dump"
+  cmp "$out/pixels-A.dump" "$out/pixels-C.dump"
   printf '\n%s: %s bytes of glyph IDs, results, placements and pixels match\n' "$platform" "$(wc -c < "$out/pixels-A.dump")" >> "$out/results.txt"
-  shasum -a 256 "$out/pixels-A.dump" "$out/pixels-B.dump" >> "$out/results.txt"
-  rm "$out/pixels-A.dump" "$out/pixels-B.dump"
+  shasum -a 256 "$out/pixels-A.dump" "$out/pixels-B.dump" "$out/pixels-C.dump" >> "$out/results.txt"
+  rm "$out/pixels-A.dump" "$out/pixels-B.dump" "$out/pixels-C.dump"
 done
-"$out/pixels-B" spans > "$out/spans-native.txt"
-wasmtime run -W exceptions=y "$out/pixels-B.wasm" spans > "$out/spans-wasm.txt"
-rm "$out"/bench-[AB] "$out"/bench-[AB].wasm "$out"/pixels-[AB] "$out"/pixels-[AB].wasm
+"$out/pixels-C" spans > "$out/spans-native.txt"
+wasmtime run -W exceptions=y "$out/pixels-C.wasm" spans > "$out/spans-wasm.txt"
+for side in A B C; do
+  nm -S -n -C "$out/bench-$side" |
+    awk '/sofel_raster.*(sweep_|render_|add_samples)/' > "$out/symbols-$side.txt"
+  objdump -d -C --no-addresses --no-show-raw-insn "$out/bench-$side" |
+    awk '/^[[:xdigit:]]*[[:space:]]*<.*>:[[:space:]]*$/ { raster = /sofel_raster.*(sweep_|render_|add_samples)/ } raster' > "$out/sweep-assembly-$side.txt"
+done
+rm "$out"/bench-[ABC] "$out"/bench-[ABC].wasm "$out"/pixels-[ABC] "$out"/pixels-[ABC].wasm
 cat "$out/results.txt"
 
 # Count real span lengths separately, with no timing of this instrumented binary.

@@ -7,13 +7,22 @@ use std::io::{self, Write};
 
 include!("adr0128_kernels.inc");
 
-const FONTS: [&str; 2] = ["RobotoFlex-Variable", "SourceSerifVariable-Roman"];
+const FONTS: [(&str, &str); 3] = [
+    (
+        "RobotoFlex-Variable",
+        "harfbuzz/test/subset/data/fonts/RobotoFlex-Variable.ttf",
+    ),
+    (
+        "SourceSerifVariable-Roman",
+        "harfbuzz/test/subset/data/fonts/SourceSerifVariable-Roman.ttf",
+    ),
+    ("Roboto-Regular", "harfbuzz/perf/fonts/Roboto-Regular.ttf"),
+];
 
 fn pixels(histogram: bool) -> io::Result<()> {
     let mut out = io::BufWriter::new(io::stdout().lock());
-    for name in FONTS {
-        let path = format!("target/testdata/harfbuzz/test/subset/data/fonts/{name}.ttf");
-        let bytes = std::fs::read(path)?;
+    for (name, path) in FONTS {
+        let bytes = std::fs::read(std::path::Path::new("target/testdata").join(path))?;
         let font = Font::new(&bytes, 0).unwrap();
         let outlines = Outlines::new(font.default_instance());
         let mut scratch = Scratch::default();

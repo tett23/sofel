@@ -817,8 +817,10 @@ impl Rasterizer {
             }
             if self.reference {
                 self.sweep_full(y0, columns, scale, w, h, fill, &mut row_cov);
+            } else if scale == 1 {
+                self.sweep_touched(y0, columns, w, h, fill);
             } else {
-                self.sweep_touched(y0, columns, scale, w, h, fill);
+                self.sweep_touched_overlap(y0, columns, w, h, fill);
             }
             y0 = y1;
         }
@@ -878,15 +880,38 @@ impl Rasterizer {
         }
     }
 
-    /// `gray_sweep` over the touched range of each row (ADR 0014):
-    /// coverage is found at touched cells only and holds until the next
-    /// one; the touched cells are set back to zero. With `scale` 4, the
-    /// samples are summed per pixel into `sums`.
-    fn sweep_touched(
+    /// `gray_sweep` over the touched range of each row (ADR 0014).
+    fn sweep_touched(&mut self, y0: usize, columns: usize, w: usize, h: usize, fill: FillRule) {
+        let samples = columns.saturating_sub(1);
+        for (r, &(lo, hi)) in self.extent.iter().enumerate() {
+            if lo > hi {
+                continue;
+            }
+            let base = r.saturating_mul(columns);
+            let Some(cells) = self
+                .cells
+                .get_mut(base.saturating_add(lo)..=base.saturating_add(hi))
+            else {
+                continue;
+            };
+            let y = y0.saturating_add(r);
+            let start = h.saturating_sub(1).saturating_sub(y).saturating_mul(w);
+            if let Some(dst) = self.pixels.get_mut(start..start.saturating_add(w)) {
+                sweep_row(cells, lo, samples, fill, |from, to, v| {
+                    if let Some(d) = dst.get_mut(from..to).filter(|_| v != 0) {
+                        d.fill(v);
+                    }
+                });
+            }
+        }
+    }
+
+    /// Sweeps the 4× grid, adding the subpixel spans to the pixel sums.
+    #[inline(never)]
+    fn sweep_touched_overlap(
         &mut self,
         y0: usize,
         columns: usize,
-        scale: i32,
         w: usize,
         h: usize,
         fill: FillRule,
@@ -904,22 +929,11 @@ impl Rasterizer {
                 continue;
             };
             let y = y0.saturating_add(r);
-            if scale == 1 {
-                let start = h.saturating_sub(1).saturating_sub(y).saturating_mul(w);
-                if let Some(dst) = self.pixels.get_mut(start..start.saturating_add(w)) {
-                    sweep_row(cells, lo, samples, fill, |from, to, v| {
-                        if let Some(d) = dst.get_mut(from..to).filter(|_| v != 0) {
-                            d.fill(v);
-                        }
-                    });
-                }
-            } else {
-                let start = h.saturating_sub(1).saturating_sub(y >> 2).saturating_mul(w);
-                if let Some(acc) = self.sums.get_mut(start..start.saturating_add(w)) {
-                    sweep_row(cells, lo, samples, fill, |from, to, v| {
-                        add_samples(acc, from, to, (u16::from(v) + 8) >> 4);
-                    });
-                }
+            let start = h.saturating_sub(1).saturating_sub(y >> 2).saturating_mul(w);
+            if let Some(acc) = self.sums.get_mut(start..start.saturating_add(w)) {
+                sweep_row(cells, lo, samples, fill, |from, to, v| {
+                    add_samples(acc, from, to, (u16::from(v) + 8) >> 4);
+                });
             }
         }
     }
