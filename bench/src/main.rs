@@ -805,6 +805,47 @@ fn geometry_items(
         );
     }
 
+    if suffix.is_empty() && font.table(sofel_font::read::Tag::new(b"glyf")).is_some() && n > 1 {
+        let mut scratch = Scratch::default();
+        b.item(
+            name,
+            "native first hint 16px".into(),
+            &mut || {
+                let view = Outlines::new(instance);
+                view.load_truetype_v40(
+                    GlyphId(1),
+                    16,
+                    sofel_outline::HintTarget::Normal,
+                    &mut scratch,
+                )
+                .map_or_else(|_| wrap(-1), |(_, advance)| wrap(i64::from(advance)))
+            },
+            None,
+            None,
+        );
+        b.item(
+            name,
+            "native hint alternating 16/17px".into(),
+            &mut || {
+                (0..n)
+                    .map(|g| {
+                        let ppem = if g % 2 == 0 { 16 } else { 17 };
+                        outlines
+                            .load_truetype_v40(
+                                GlyphId(g),
+                                ppem,
+                                sofel_outline::HintTarget::Normal,
+                                &mut scratch,
+                            )
+                            .map_or_else(|_| wrap(-1), |(_, advance)| wrap(i64::from(advance)))
+                    })
+                    .fold(0, u64::wrapping_add)
+            },
+            None,
+            None,
+        );
+    }
+
     // Rendering: the sum of all pixels of every glyph.
     eprintln!("{name}: {n} glyphs");
     for &ppem in raster_sizes {

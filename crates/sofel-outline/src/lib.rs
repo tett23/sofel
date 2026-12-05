@@ -61,10 +61,11 @@
 
 #![no_std]
 #![warn(missing_docs)]
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 
 extern crate alloc;
-extern crate std; // Trial only: synchronized preparation at a fixed size.
+#[cfg(test)]
+extern crate std;
 
 mod autofit;
 mod hint_properties;
@@ -84,6 +85,8 @@ mod stroke_line;
 mod stroke_trig;
 mod tt_hint;
 mod tt_policy;
+#[allow(unsafe_code)] // Owns the atomically published size preparation (root ADR 0144).
+mod tt_prepared;
 mod type1_cid;
 pub use autofit::{
     AutoHintCache, AutoHintShapedCluster, AutoHintShapedGlyph, AutoHintShapingData,
@@ -102,7 +105,7 @@ pub use type1_cid::{draw_cid, draw_cid_native, draw_cid_native_with_properties};
 
 use alloc::{sync::Arc, vec::Vec};
 use core::fmt;
-use std::sync::OnceLock;
+use tt_prepared::NativeSizeSlot;
 
 use sofel_font::read::cff::charstring::Work;
 use sofel_font::read::glyf::{self, Component, Glyph, SCALED_COMPONENT_OFFSET, USE_MY_METRICS};
@@ -589,7 +592,7 @@ pub struct Outlines<'data, 'loc, 'source> {
     format: Format<'data>,
     extents: HbExtents<'data, 'loc, 'source>,
     tricky_face: tt_policy::TrickyFace,
-    native_size: OnceLock<NativeSize>,
+    native_size: NativeSizeSlot,
 }
 
 impl<'data, 'loc, 'source> Outlines<'data, 'loc, 'source> {
@@ -612,7 +615,7 @@ impl<'data, 'loc, 'source> Outlines<'data, 'loc, 'source> {
             format,
             extents: HbExtents::new(instance),
             tricky_face: tt_policy::TrickyFace::default(),
-            native_size: OnceLock::new(),
+            native_size: NativeSizeSlot::new(),
         }
     }
 
@@ -627,7 +630,7 @@ impl<'data, 'loc, 'source> Outlines<'data, 'loc, 'source> {
             format: self.format,
             extents: self.extents.with_location(location),
             tricky_face: self.tricky_face.clone(),
-            native_size: OnceLock::new(),
+            native_size: NativeSizeSlot::new(),
         }
     }
 

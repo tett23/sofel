@@ -91,9 +91,11 @@ sofel-capi sofel-glyph-render
 sofel-capi sofel-container
 !dev sofel-capi sofel-cli
 
-# Crates that may use `unsafe` (ADR 0015): the C ABI turns C pointers
-# into references. Every other crate forbids it.
+# Crates with restricted `unsafe` use. The C ABI turns C pointers into
+# references (ADR 0015). The size-preparation trial publishes its owned
+# state once in a module that works without std.
 !unsafe sofel-capi
+!unsafe sofel-outline
 
 # Test crate (ADR 0005, ADR 0008)
 sofel-conformance *

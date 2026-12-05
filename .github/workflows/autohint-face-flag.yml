@@ -1,8 +1,8 @@
-name: Prepared native TrueType size A/B
+name: Prepared native TrueType size without std A/B
 
 on:
   push:
-    branches: [codex/probe-native-prepared-size]
+    branches: [codex/probe-native-prepared-nostd]
 
 permissions:
   contents: read
@@ -80,6 +80,9 @@ jobs:
         run: |
           set -o pipefail
           sh tools/ft-dump/build.sh
+          sh tools/ft-dump/build.sh target/testdata/freetype target/ft-dump/ft-dump-harfbuzz --harfbuzz
+          cargo check -p sofel-outline --target wasm32-unknown-unknown
+          cargo test --lib -p sofel-outline
           SOFEL_REQUIRE_TESTDATA=1 cargo test --release -p sofel-conformance --test hint_slot --test hint_selection -- \
             --skip adr0064_i1_cli_engine_selects_glyf_native_and_none 2>&1 |
             tee "$RUNNER_TEMP/autohint-face-flag/conformance.log"
