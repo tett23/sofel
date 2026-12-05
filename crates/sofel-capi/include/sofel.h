@@ -52,7 +52,7 @@ extern "C" {
 
 /* ------------------------------------------------------------ version */
 
-#define SOFEL_VERSION_MAJOR 0
+#define SOFEL_VERSION_MAJOR 1
 #define SOFEL_VERSION_MINOR 0
 #define SOFEL_VERSION_PATCH 0
 /* The version as one number; each part below 256. */
