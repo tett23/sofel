@@ -6,6 +6,7 @@
 
 mod font_input;
 pub mod hint;
+pub mod info;
 pub mod json;
 pub mod paint;
 pub mod render;

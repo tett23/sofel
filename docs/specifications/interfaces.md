@@ -4,7 +4,7 @@
 
 ## 道具
 
-統一 CLI `sofel` は render、shape、paint、validate、subset を受け付ける（[ADR 0071](../adr/0071-unified-sofel-cli.md)）。
+統一 CLI `sofel` の操作一覧は `sofel help` で確認できる（[ADR 0071](../adr/0071-unified-sofel-cli.md)）。
 引数なし、`help`、`-h`、`--help` は操作一覧を、`help NAME`、`NAME -h`、`NAME --help` は使用例を含む詳細を標準出力に書く。
 未知の操作やヘルプ対象は終了コード 2 で診断する。
 
@@ -23,6 +23,20 @@ UTF-8 ファイルの末尾から LF または CRLF を一組だけ除き、前�
   - 書式と解釈は `sofel_cli::shape::run_with_input` にあり、適合テストはプロセスを起動せずにこれを呼ぶ。
 - `sofel-subset [オプション]...`：`hb-subset`（`util/hb-subset.cc`）と同じオプションを受け付けてサブセット化する（[ADR 0022](../adr/0022-subsetting.md)）。引数の解析は `sofel_cli::subset` に純粋な関数として置き、適合テストと共有する。`--batch` は、1行に `;` で区切った引数を読み、成功なら `success` を書く。`--preprocess`（`--preprocess-face`）は、フォントを `Prepared::new` で前処理し、`Plan::with_prepared` で計画を作る（出力は前処理の無いときと同じ。`sofel_cli::subset::prepare` と `subset_once`）。軸の指定（`--variations`、`--instance`）は `parse_instancing_spec` と同じくフォントを開いた後に入力に移す（`sofel_cli::subset::resolve`）。`drop`、`*=drop`、既定の値と同じ値は既定の値への固定になる。既定の値以外への固定と範囲の指定は、[ADR 0061](../adr/0061-subset-axis-instancing.md) のインスタンス化として入力に移す。 TrueType の全軸を固定するときは、`--drop-tables+=glyf` で輪郭の表を除く指定も使える（[ADR 0115](../adr/0115-finish-axis-instancing.md)）。 Rust API の `NoSubsetTables` に `glyf` を指定したときは、輪郭の表をコピーしたまま軸を固定する。サブセット化が `Unsupported` などで失敗すると、終了の状態1で終わる。`--glyphs`、`--glyphs+`、`--glyphs-`、`--glyphs-file` の名前も、フォントを開いた後に `resolve` が引く。引き方はHarfBuzzの `hb_font_glyph_from_string` と同じで、postの名前（版1の標準の名前と版2の名前。HarfBuzzと同じ並べ方の二分探索）、CFFのcharsetの名前（`GlyphNames::glyph_from_name`）、10進のグリフID、`gidDDD`、`uniXXXX`（cmapで引いたグリフ）の順に試す。CFFで同じ名前のグリフが複数あるとき、sofelはグリフIDの最も小さいものを返し、HarfBuzzの結果はその並べ方による（[ADR 0021](../adr/0021-cff-outlines.md)）。グリフの集合を変えるオプション（`--gids`、`--glyphs`、`--gid-map`、`--keep-everything` と、その `-file` の形）は、解析のときに変更の列（`GlyphOp`）として記録し、名前があれば `resolve` がコマンドラインの順に再生してグリフの集合を作る。見つからない名前は `Failed parsing glyph name: '...'`（名前から引数の終わりまで）で終了の状態1になり、`--glyphs-file` の中ではHarfBuzzと同じくそのファイルの読み込みだけが止まる。名前の引き方は、`test/subset/data/fonts/` の名前を持つ全フォントで `hb-dump --subset --glyphs` と突き合わせる。
 - `sofel-validate <ファイル>...`：sfntとTTC/OTCの各表を検証する（[ADR 0008](../adr/0008-validate-command-and-freetype-comparison.md)）。1件を1行で `<パス>[#<フォント番号>]: <タグ>+0x<オフセット>: <error|warning>: <説明>` の形で出す。`--json` では、1件を1行のJSONのオブジェクト（JSON Lines）で出す。キーは `path`、`font`、`table`、`offset`、`severity`、`kind`、`message`、`details`。`kind` と `details` のキーは出力の約束の一部とする。終了コードは、`Error` が無ければ0、あれば1、使い方の誤りか読めないファイルがあれば2で、`--json` の有無で変わらない。
+
+### フォント情報の表示
+
+`sofel info [--json] [--face-index N] FONT_FILE` は、展開後の TTF、OTF、TTC、OTC を検査する。
+既定では全フェイスを番号順に表示し、`--face-index N` を指定すると 0 始まりの番号で一件に絞る。
+名前と版、ライセンス記述と URL、著作権表示、埋め込みフラグ、GSUB と GPOS の機能と検査結果を、共有の Rust API から取得する。[フォント情報の検査](fonts.md#フォント情報の検査)、[root ADR 0135](../adr/0135-font-inspection-in-unified-cli.md)
+
+`--json` は単一の JSON オブジェクトを標準出力に書く。
+`faces` 配列の各要素は、フェイス番号 `face_index` と、`full_name`、`version`、`license`、`gsub`、`gpos` を持つ。
+ディレクトリを読めないフェイスは、`face_index`、エラーの種類 `error`、理由 `message` を持つ要素になる。
+`license.fs_type` の `status` は `value`、`missing`、`unreadable` のいずれかで、`value` の場合にだけ数値が付く。
+タグは 4 バイトを同じ値の Unicode コードポイントで表し、末尾の空白を保つ。
+検査結果を書き出せた場合は、診断を含んでいても終了コード 0 を返す。
+引数の誤り、範囲外のフェイス番号、ファイルの読み込みや展開の失敗、出力の失敗では非 0 を返す。[root ADR 0134](../adr/0134-inspect-font-licenses-and-layout-features.md)
 
 ## C ABI（`sofel-capi`）
 

@@ -212,9 +212,7 @@ fn sfnt_inner(
         math::validate(d, glyphs_wide.or(glyphs_narrow), report);
     }
     let fvar_data = table(sfnt, fvar::TAG);
-    let axes = fvar_data
-        .and_then(|f| fvar::Fvar::new(f).ok())
-        .map(|f| u16::try_from(f.axis_count()).unwrap_or(u16::MAX));
+    let axes = axis_count(fvar_data);
     if let Some(d) = fvar_data {
         fvar::validate(d, report);
     }
@@ -241,12 +239,7 @@ fn sfnt_inner(
         validate_layout(gdef::TAG, d, None, axes, report, &mut damage);
     }
     // Lookups may only use mark glyph sets that GDEF defines.
-    let mark_sets = Some(
-        gdef_data
-            .and_then(|d| gdef::Gdef::new(d).ok())
-            .and_then(|g| g.mark_glyph_sets().ok().flatten())
-            .map_or(0, |s| u16::try_from(s.len()).unwrap_or(u16::MAX)),
-    );
+    let mark_sets = Some(mark_set_count(gdef_data));
     if let Some(d) = table(sfnt, gsub::TAG) {
         validate_layout(gsub::TAG, d, mark_sets, axes, report, &mut damage);
     }
@@ -312,6 +305,51 @@ fn validate_jstf(sfnt: &Sfnt<'_>, glyphs: Option<u32>, report: &mut dyn FnMut(Di
     jstf::validate(d, lookups(gsub::TAG), lookups(gpos::TAG), glyphs, report);
 }
 
+fn axis_count(data: Option<&[u8]>) -> Option<u16> {
+    data.and_then(|f| fvar::Fvar::new(f).ok())
+        .map(|f| u16::try_from(f.axis_count()).unwrap_or(u16::MAX))
+}
+
+fn mark_set_count(data: Option<&[u8]>) -> u16 {
+    data.and_then(|d| gdef::Gdef::new(d).ok())
+        .and_then(|g| g.mark_glyph_sets().ok().flatten())
+        .map_or(0, |s| u16::try_from(s.len()).unwrap_or(u16::MAX))
+}
+
+/// Reports structural damage in one GSUB or GPOS table using the same GDEF
+/// mark-set count and fvar axis count as [sfnt_with_layout_damage].
+///
+/// Admission at shaping time is a separate decision, available through
+/// [crate::layout::sanitize::assess].
+pub fn sfnt_layout_damage(sfnt: &Sfnt<'_>, tag: Tag, report: &mut dyn FnMut(DamageEvent)) {
+    if matches!(tag, gsub::TAG | gpos::TAG)
+        && let Some(data) = table(sfnt, tag)
+    {
+        layout_damage(
+            tag,
+            data,
+            Some(mark_set_count(table(sfnt, gdef::TAG))),
+            axis_count(table(sfnt, fvar::TAG)),
+            report,
+        );
+    }
+}
+
+fn layout_damage(
+    tag: Tag,
+    data: &[u8],
+    mark_sets: Option<u16>,
+    axes: Option<u16>,
+    report: &mut dyn FnMut(DamageEvent),
+) {
+    inspect_damage(tag, data, mark_sets, report);
+    if tag != gdef::TAG {
+        layout_variations(data, tag, axes, &mut |diagnostic| {
+            crate::layout::damage::forward(diagnostic, report)
+        });
+    }
+}
+
 fn validate_layout(
     tag: Tag,
     data: &[u8],
@@ -333,12 +371,7 @@ fn validate_layout(
             DamageEvent::Diagnostic(diagnostic) => report(diagnostic),
             other => extra(other),
         };
-        inspect_damage(tag, data, mark_sets, &mut emit);
-        if tag != gdef::TAG {
-            layout_variations(data, tag, axes, &mut |diagnostic| {
-                crate::layout::damage::forward(diagnostic, &mut emit)
-            });
-        }
+        layout_damage(tag, data, mark_sets, axes, &mut emit);
     } else if tag == gdef::TAG {
         gdef::validate(data, report);
     } else if tag == gsub::TAG {

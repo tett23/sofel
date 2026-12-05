@@ -99,6 +99,23 @@
   - JSTFをシェーピングに当てること（段ごとにlookupを有効や無効にしてシェーピングしなおすこと、JstfMaxのlookupを当てること）はしない。HarfBuzzもFreeTypeもしないので、照合の基準が無い。
 - hheaの代わりに `HHEA` を使う条件と `HHEA` の `numberOfLongMetrics` の幅（24bit）は、[ADR 0007](../adr/0007-sfnt-read-foundation.md) の読み方のままとする（HarfBuzzとFreeTypeは32bitで読む）。
 
+## フォント情報の検査
+
+`sofel_font::inspect::FontInspection::new` は、展開済みの単体 sfnt（TTF、OTF）または TTC・OTC を開く。
+`face_count` はフェイス数を返し、`inspect_face` は 0 始まりのフェイス番号を受け取って、名前、版、ライセンス情報、OpenType 機能を返す。
+`inspect_license` は同じライセンス情報を返し、レイアウト表の検査を省く。
+フェイス番号が範囲外の場合と、範囲内のフェイスのディレクトリが読めない場合は別のエラーになる。[root ADR 0134](../adr/0134-inspect-font-licenses-and-layout-features.md)
+
+`name` 表の ID 0、4、5、13、14 を対象とし、同じ言語の複数レコードも元の順序で返す。
+各レコードを厳格にデコードし、レコードの欠落、文字列範囲の破損、未対応エンコード、不正な文字列を区別する。
+対応するエンコードは Unicode と Windows の UTF-16BE、および Macintosh Roman である。
+`OS/2.fsType` は、取得できた 16 ビットの値（0 を含む）、表の欠落、読み取り不能を区別して返す。
+
+`GSUB` と `GPOS` は表ごとに、元の機能タグ、スクリプトとその言語システムの必須機能および任意機能、読み込み時の採否、破損の診断を返す。
+機能の参照には FeatureList のインデックスがあり、解決できる参照には対応するタグが付く。
+sofel の読み込み時の検査を通った機能は、採用した表の機能一覧から取得する。
+この採否は表単位で、実際にどの機能が適用されるかはシェーピングする文字列や設定で決まる。
+
 ## 可変フォントの位置と問い合わせ
 
 [ADR 0027](../adr/0027-variable-fonts.md) の表の読み取りと検証器は実装済みである。

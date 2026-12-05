@@ -68,6 +68,7 @@ mod hb_glyf;
 pub use ft_glyf::FtAdvanceScratch;
 pub use hb_glyf::GlyphScratch;
 mod hb_cff;
+pub mod inspect;
 pub mod jstf;
 mod layout;
 pub mod layout_query;

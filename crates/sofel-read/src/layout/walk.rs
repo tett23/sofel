@@ -22,6 +22,10 @@ const OPS_MAX: usize = 0x3FFF_FFFF;
 /// The most diagnostics one table reports before the walk stops.
 const MAX_REPORTS: usize = 1000;
 
+pub(super) fn work_limit(table_len: usize) -> usize {
+    table_len.saturating_mul(OPS_FACTOR).clamp(OPS_MIN, OPS_MAX)
+}
+
 /// The state of a layout table validation.
 pub(crate) struct Walker<'d, 'r> {
     tag: Tag,
@@ -41,15 +45,11 @@ impl<'d, 'r> Walker<'d, 'r> {
         data: &'d [u8],
         report: &'r mut dyn FnMut(Diagnostic),
     ) -> Walker<'d, 'r> {
-        let budget = data
-            .len()
-            .saturating_mul(OPS_FACTOR)
-            .clamp(OPS_MIN, OPS_MAX);
         Walker {
             tag,
             data,
             report,
-            budget,
+            budget: work_limit(data.len()),
             exhausted: false,
             reports: 0,
             lookup_count: None,
