@@ -1,6 +1,6 @@
 # ADR 0133: CFFサブセットのプログラムを連続領域に書く
 
-Status: accepted-pending
+Status: accepted
 
 ## 文脈
 

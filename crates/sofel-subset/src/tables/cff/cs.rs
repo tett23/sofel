@@ -517,15 +517,15 @@ pub(crate) fn encode_op(out: &mut Vec<u8>, op: u32) {
 
 /// `cff1_cs_opset_flatten_t`: the program with subroutines inlined,
 /// numbers re-encoded, and hints dropped with `drop_hints`.
-pub(crate) struct Flatten {
-    pub out: Vec<u8>,
+pub(crate) struct Flatten<'o> {
+    pub out: &'o mut Vec<u8>,
     pub drop_hints: bool,
 }
 
-impl<'a> Ops<'a> for Flatten {
+impl<'a> Ops<'a> for Flatten<'_> {
     fn flush_args_and_op(&mut self, op: u32, env: &mut Env<'a>) {
         if env.arg_start > 0 {
-            encode_num_cs(&mut self.out, env.width);
+            encode_num_cs(self.out, env.width);
         }
         let hint = matches!(
             op,
@@ -541,14 +541,14 @@ impl<'a> Ops<'a> for Flatten {
 
     fn flush_args(&mut self, env: &mut Env<'a>) {
         for &v in env.args.get(env.arg_start..).unwrap_or(&[]) {
-            encode_num_cs(&mut self.out, v);
+            encode_num_cs(self.out, v);
         }
         env.pop_n_args(env.args.len());
         env.clear_args();
     }
 
     fn flush_op(&mut self, op: u32, _env: &mut Env<'a>) {
-        encode_op(&mut self.out, op);
+        encode_op(self.out, op);
     }
 
     fn flush_hintmask(&mut self, op: u32, env: &mut Env<'a>) {

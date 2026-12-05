@@ -398,24 +398,90 @@ impl FdMap {
     }
 }
 
+/// Maximum aggregate slot count across all CFF subroutine INDEXes.
+const DENSE_SUBR_LIMIT: usize = 1_048_576;
+
+fn dense_subr_budget(global: usize, locals: impl IntoIterator<Item = usize>) -> bool {
+    global <= DENSE_SUBR_LIMIT
+        && locals
+            .into_iter()
+            .try_fold(global, |total, count| {
+                total.checked_add(count).filter(|&n| n <= DENSE_SUBR_LIMIT)
+            })
+            .is_some()
+}
+
+/// Subroutine indices below the INDEX count are dense. Keep outlying
+/// references separately so malformed input retains its existing behavior.
+/// A zero slot count uses only the ordered set.
+struct SubrClosure {
+    marked: Vec<bool>,
+    extra: BTreeSet<u32>,
+}
+
+impl SubrClosure {
+    fn new(count: usize) -> Self {
+        Self {
+            marked: vec![false; count],
+            extra: BTreeSet::new(),
+        }
+    }
+
+    fn insert(&mut self, subr: u32) -> bool {
+        self.marked.get_mut(subr as usize).map_or_else(
+            || self.extra.insert(subr),
+            |slot| !core::mem::replace(slot, true),
+        )
+    }
+
+    fn into_remap(self) -> Remap {
+        let count = self.marked.len();
+        let kept = (0u32..)
+            .zip(self.marked)
+            .filter_map(|(i, kept)| kept.then_some(i))
+            .chain(self.extra);
+        Remap::new(kept, count)
+    }
+}
+
 /// `subr_remap_t`: old subroutine numbers to new ones and the new bias.
+/// When there are no dense slots the ordered map holds every old number.
 #[derive(Default)]
 struct Remap {
-    map: BTreeMap<u32, u32>,
+    map: Vec<u32>,
+    extra: BTreeMap<u32, u32>,
     back: Vec<u32>,
     bias: i32,
 }
 
 impl Remap {
-    fn new(closure: &BTreeSet<u32>) -> Remap {
-        let back: Vec<u32> = closure.iter().copied().collect();
-        let map = back.iter().copied().zip(0u32..).collect();
+    fn new(closure: impl Iterator<Item = u32>, count: usize) -> Remap {
+        let back: Vec<u32> = closure.collect();
+        let mut map = vec![INVALID; count];
+        let mut extra = BTreeMap::new();
+        for (&old, new) in back.iter().zip(0u32..) {
+            if let Some(slot) = map.get_mut(old as usize) {
+                *slot = new;
+            } else {
+                extra.insert(old, new);
+            }
+        }
         let bias = cs::bias(u32::try_from(back.len()).unwrap_or(u32::MAX));
-        Remap { map, back, bias }
+        Remap {
+            map,
+            extra,
+            back,
+            bias,
+        }
     }
 
     fn biased(&self, old: u32) -> i32 {
-        let new = self.map.get(&old).copied().unwrap_or(INVALID);
+        let new = self
+            .map
+            .get(old as usize)
+            .copied()
+            .or_else(|| self.extra.get(&old).copied())
+            .unwrap_or(INVALID);
         i32::from_ne_bytes(new.to_ne_bytes()).wrapping_sub(self.bias)
     }
 }
@@ -440,6 +506,49 @@ fn old_glyphs(plan: &Plan) -> impl Iterator<Item = (u32, u32)> + '_ {
     })
 }
 
+/// Programs stored consecutively, with INDEX item sizes kept separately.
+#[derive(Default)]
+struct ProgramIndex {
+    sizes: Vec<usize>,
+    data: Vec<u8>,
+}
+
+impl ProgramIndex {
+    fn new(count: usize) -> Self {
+        Self {
+            sizes: Vec::with_capacity(count),
+            data: Vec::new(),
+        }
+    }
+
+    fn push_with<T>(&mut self, append: impl FnOnce(&mut Vec<u8>) -> T) -> T {
+        let start = self.data.len();
+        let result = append(&mut self.data);
+        self.sizes.push(self.data.len().saturating_sub(start));
+        result
+    }
+
+    fn push(&mut self, bytes: &[u8]) {
+        self.push_with(|data| data.extend_from_slice(bytes));
+    }
+
+    fn copy_index(source: HbIndex<'_>) -> Self {
+        let mut out = Self::new(source.len() as usize);
+        for i in 0..source.len() {
+            out.push(source.get(i).unwrap_or(&[]));
+        }
+        out
+    }
+
+    fn write(&self, serializer: &mut Serializer, min_offset_size: u32) -> bool {
+        if !index_header(serializer, &self.sizes, min_offset_size) {
+            return false;
+        }
+        serializer.extend(&self.data);
+        !serializer.in_error()
+    }
+}
+
 /// The subsetting plan (`cff1_subset_plan`).
 struct CffPlan {
     num_glyphs: u32,
@@ -459,9 +568,9 @@ struct CffPlan {
     enc_num_codes: u32,
     enc_ranges: Vec<(u32, u32)>,
     enc_supp: Vec<(u32, u32)>,
-    charstrings: Vec<Vec<u8>>,
-    globalsubrs: Vec<Vec<u8>>,
-    localsubrs: Vec<Vec<Vec<u8>>>,
+    charstrings: ProgramIndex,
+    globalsubrs: ProgramIndex,
+    localsubrs: Vec<ProgramIndex>,
     /// `(old Font DICT, FontName)` of each kept Font DICT.
     fontdicts: Vec<(Option<usize>, u32)>,
 }
@@ -672,8 +781,8 @@ fn collect_subr_refs(
     gsubrs: &[Parsed],
     lsubrs: &[Parsed],
     drop_hints: bool,
-    global: &mut BTreeSet<u32>,
-    local: &mut BTreeSet<u32>,
+    global: &mut SubrClosure,
+    local: &mut SubrClosure,
 ) {
     if !p.has_calls {
         return;
@@ -859,11 +968,20 @@ fn subset_subrs<'c>(plan: &'c Plan, acc: &Acc<'_>, tag: Tag) -> Result<Subrs<'c>
             local_remaps: Vec::new(),
         }
     };
+    let dense = dense_subr_budget(subrs.gsubrs.len(), subrs.lsubrs.iter().map(Vec::len));
+    let slots = |count| if dense { count } else { 0 };
+
     // With a cache the closures are computed from the parsed programs;
     // when dropping hints they are computed again without the hints.
     if cache.is_some() || drop_hints {
-        gclosure.clear();
-        lclosures.iter_mut().for_each(BTreeSet::clear);
+        drop(gclosure);
+        drop(lclosures);
+        let mut globals = SubrClosure::new(slots(subrs.gsubrs.len()));
+        let mut locals = subrs
+            .lsubrs
+            .iter()
+            .map(|ls| SubrClosure::new(slots(ls.len())))
+            .collect::<Vec<_>>();
         for &(new, old) in &plan.glyphs.new_to_old {
             let fd = acc.fd(old) as usize;
             if fd >= fd_count {
@@ -872,15 +990,22 @@ fn subset_subrs<'c>(plan: &'c Plan, acc: &Acc<'_>, tag: Tag) -> Result<Subrs<'c>
             let (Some(cs), Some(ls), Some(lc)) = (
                 subrs.charstring(new, old),
                 subrs.lsubrs.get(fd),
-                lclosures.get_mut(fd),
+                locals.get_mut(fd),
             ) else {
                 return Err(fail);
             };
-            collect_subr_refs(cs, &subrs.gsubrs, ls, drop_hints, &mut gclosure, lc);
+            collect_subr_refs(cs, &subrs.gsubrs, ls, drop_hints, &mut globals, lc);
         }
+        subrs.global_remap = globals.into_remap();
+        subrs.local_remaps = locals.into_iter().map(SubrClosure::into_remap).collect();
+    } else {
+        subrs.global_remap = Remap::new(gclosure.into_iter(), slots(subrs.gsubrs.len()));
+        subrs.local_remaps = lclosures
+            .into_iter()
+            .zip(subrs.lsubrs.iter())
+            .map(|(closure, ls)| Remap::new(closure.into_iter(), slots(ls.len())))
+            .collect();
     }
-    subrs.global_remap = Remap::new(&gclosure);
-    subrs.local_remaps = lclosures.iter().map(Remap::new).collect();
     Ok(subrs)
 }
 
@@ -894,26 +1019,22 @@ impl Subrs<'_> {
     }
 
     /// `encode_str`.
-    fn encode(&self, p: &Parsed, src: &[u8], fd: u32, hinting: bool) -> Vec<u8> {
-        let mut out = Vec::new();
+    fn encode(&self, out: &mut Vec<u8>, p: &Parsed, src: &[u8], fd: u32, hinting: bool) {
+        let local_remap = self.local_remaps.get(fd as usize);
         if let Some(w) = p.prefix.filter(|_| !hinting && p.hint_dropped) {
-            cs::encode_num_cs(&mut out, w);
+            cs::encode_num_cs(out, w);
         }
         for t in p.values.iter().filter(|t| hinting || !t.hinting) {
             match t.op {
                 cs::CALLSUBR => {
-                    let n = self
-                        .local_remaps
-                        .get(fd as usize)
-                        .map_or(0, |r| r.biased(t.subr_num));
-                    cs::encode_int(&mut out, n);
+                    let n = local_remap.map_or(0, |r| r.biased(t.subr_num));
+                    cs::encode_int(out, n);
                 }
-                cs::CALLGSUBR => cs::encode_int(&mut out, self.global_remap.biased(t.subr_num)),
+                cs::CALLGSUBR => cs::encode_int(out, self.global_remap.biased(t.subr_num)),
                 _ => {}
             }
             out.extend_from_slice(src.get(t.start..t.end).unwrap_or(&[]));
         }
-        out
     }
 }
 
@@ -1017,13 +1138,14 @@ fn create(plan: &Plan, acc: &Acc<'_>, tag: Tag) -> Result<CffPlan, SubsetError> 
 
     // Programs.
     let fd_count = acc.fd_count;
-    let mut globalsubrs = Vec::new();
-    let mut localsubrs: Vec<Vec<Vec<u8>>> = Vec::new();
-    let charstrings: Vec<Vec<u8>> = if desubroutinize {
-        let mut out = Vec::new();
+    let mut globalsubrs = ProgramIndex::default();
+    let mut localsubrs = Vec::new();
+    const ENDCHAR: &[u8] = &[cs::ENDCHAR_BYTE];
+    let mut charstrings = ProgramIndex::new(num_glyphs as usize);
+    if desubroutinize {
         for i in 0..num_glyphs {
             let Some(old) = plan.glyphs.old_gid(i) else {
-                out.push(vec![cs::ENDCHAR_BYTE]);
+                charstrings.push(ENDCHAR);
                 continue;
             };
             let fd = acc.fd(old);
@@ -1031,16 +1153,12 @@ fn create(plan: &Plan, acc: &Acc<'_>, tag: Tag) -> Result<CffPlan, SubsetError> 
                 return Err(fail);
             }
             let mut env = Env::new(acc.char_string(old), acc.gsubrs, acc.local_subrs(fd));
-            let mut f = Flatten {
-                out: Vec::new(),
-                drop_hints,
-            };
-            if !cs::interpret(&mut env, &mut f) {
+            if !charstrings
+                .push_with(|out| cs::interpret(&mut env, &mut Flatten { out, drop_hints }))
+            {
                 return Err(fail);
             }
-            out.push(f.out);
         }
-        out
     } else {
         let subrs = subset_subrs(plan, acc, tag)?;
         let identity_programs = !drop_hints
@@ -1056,34 +1174,26 @@ fn create(plan: &Plan, acc: &Acc<'_>, tag: Tag) -> Result<CffPlan, SubsetError> 
                     .get(fd as usize)
                     .is_some_and(|r| r.back.len() == acc.local_subrs(fd).len() as usize)
             });
-        let index_items = |ix: HbIndex<'_>| -> Vec<Vec<u8>> {
-            (0..ix.len())
-                .map(|i| ix.get(i).unwrap_or(&[]).to_vec())
-                .collect()
-        };
         if copy {
-            globalsubrs = index_items(acc.gsubrs);
+            globalsubrs = ProgramIndex::copy_index(acc.gsubrs);
             localsubrs = (0..fd_count)
                 .map(|fd| {
                     if fdmap.has(fd) {
-                        index_items(acc.local_subrs(fd))
+                        ProgramIndex::copy_index(acc.local_subrs(fd))
                     } else {
-                        Vec::new()
+                        ProgramIndex::default()
                     }
                 })
                 .collect();
-            (0..acc.num_glyphs())
-                .map(|g| acc.char_string(g).to_vec())
-                .collect()
+            for glyph in 0..acc.num_glyphs() {
+                charstrings.push(acc.char_string(glyph));
+            }
         } else {
             let hinting = !drop_hints;
-            let mut out = vec![Vec::new(); num_glyphs as usize];
             let mut last = 0u32;
             for &(gid, old) in &plan.glyphs.new_to_old {
                 while last < gid {
-                    if let Some(o) = out.get_mut(last as usize) {
-                        *o = vec![cs::ENDCHAR_BYTE];
-                    }
+                    charstrings.push(ENDCHAR);
                     last = last.saturating_add(1);
                 }
                 last = last.saturating_add(1);
@@ -1092,52 +1202,42 @@ fn create(plan: &Plan, acc: &Acc<'_>, tag: Tag) -> Result<CffPlan, SubsetError> 
                     return Err(fail);
                 }
                 let p = subrs.charstring(gid, old).ok_or(fail)?;
-                let e = subrs.encode(p, acc.char_string(old), fd, hinting);
-                if let Some(o) = out.get_mut(gid as usize) {
-                    *o = e;
-                }
+                charstrings
+                    .push_with(|out| subrs.encode(out, p, acc.char_string(old), fd, hinting));
             }
             while last < num_glyphs {
-                if let Some(o) = out.get_mut(last as usize) {
-                    *o = vec![cs::ENDCHAR_BYTE];
-                }
+                charstrings.push(ENDCHAR);
                 last = last.saturating_add(1);
             }
-            globalsubrs = subrs
-                .global_remap
-                .back
-                .iter()
-                .map(|&old| {
-                    let p = subrs.gsubrs.get(old as usize);
-                    let src = acc.gsubrs.get(old).unwrap_or(&[]);
-                    p.map_or_else(Vec::new, |p| subrs.encode(p, src, 0, hinting))
-                })
-                .collect();
+            let encode_index = |source: HbIndex<'_>, parsed: &[Parsed], remap: &Remap, fd| {
+                let mut result = ProgramIndex::new(remap.back.len());
+                for &old in &remap.back {
+                    let src = source.get(old).unwrap_or(&[]);
+                    result.push_with(|out| {
+                        if let Some(p) = parsed.get(old as usize) {
+                            subrs.encode(out, p, src, fd, hinting);
+                        }
+                    });
+                }
+                result
+            };
+            globalsubrs = encode_index(acc.gsubrs, &subrs.gsubrs, &subrs.global_remap, 0);
             localsubrs = (0..fd_count)
                 .map(|fd| {
                     if !fdmap.has(fd) {
-                        return Vec::new();
+                        return ProgramIndex::default();
                     }
-                    let ls = acc.local_subrs(fd);
-                    let parsed = subrs.lsubrs.get(fd as usize);
+                    let parsed = subrs.lsubrs.get(fd as usize).map_or(&[][..], Vec::as_slice);
                     subrs
                         .local_remaps
                         .get(fd as usize)
-                        .map_or_else(Vec::new, |r| {
-                            r.back
-                                .iter()
-                                .map(|&old| {
-                                    let p = parsed.and_then(|v| v.get(old as usize));
-                                    let src = ls.get(old).unwrap_or(&[]);
-                                    p.map_or_else(Vec::new, |p| subrs.encode(p, src, fd, hinting))
-                                })
-                                .collect()
+                        .map_or_else(ProgramIndex::default, |r| {
+                            encode_index(acc.local_subrs(fd), parsed, r, fd)
                         })
                 })
                 .collect();
-            out
         }
-    };
+    }
 
     // plan_subset_encoding
     let mut enc_ranges = Vec::new();
@@ -1184,7 +1284,8 @@ fn create(plan: &Plan, acc: &Acc<'_>, tag: Tag) -> Result<CffPlan, SubsetError> 
     } else {
         vec![(None, UNDEF_SID)]
     };
-    if charstrings.len() != num_glyphs as usize || fontdicts.len() != subset_fdcount as usize {
+    if charstrings.sizes.len() != num_glyphs as usize || fontdicts.len() != subset_fdcount as usize
+    {
         return Err(fail);
     }
     Ok(CffPlan {
@@ -1343,7 +1444,7 @@ fn serialize(s: &mut Serializer, acc: &Acc<'_>, p: &CffPlan) -> bool {
 
     // CharStrings first, so that they are laid out last.
     s.push();
-    if !index(s, &p.charstrings, p.min_charstrings_off_size) {
+    if !p.charstrings.write(s, p.min_charstrings_off_size) {
         s.pop_discard();
         return false;
     }
@@ -1357,10 +1458,9 @@ fn serialize(s: &mut Serializer, acc: &Acc<'_>, p: &CffPlan) -> bool {
             continue;
         }
         let mut subrs_link = 0;
-        let local = p.localsubrs.get(i).map_or(&[][..], Vec::as_slice);
-        if !local.is_empty() {
+        if let Some(local) = p.localsubrs.get(i).filter(|local| !local.sizes.is_empty()) {
             s.push();
-            if !index(s, local, 0) {
+            if !local.write(s, 0) {
                 s.pop_discard();
                 return false;
             }
@@ -1526,7 +1626,7 @@ fn serialize(s: &mut Serializer, acc: &Acc<'_>, p: &CffPlan) -> bool {
 
     // Global subroutines.
     s.push();
-    if !index(s, &p.globalsubrs, 0) {
+    if !p.globalsubrs.write(s, 0) {
         s.pop_discard();
         return false;
     }
@@ -1635,4 +1735,49 @@ pub(crate) fn subset(
         return Err(SubsetError::Failed { tag });
     }
     Ok(true)
+}
+
+#[cfg(test)]
+mod subr_limit_tests {
+    use super::*;
+
+    #[test]
+    fn adr0133_i2_dense_budget_counts_global_and_each_fd() {
+        const HALF: usize = DENSE_SUBR_LIMIT / 2;
+        assert!(dense_subr_budget(HALF, [HALF - 1]));
+        assert!(dense_subr_budget(HALF, [HALF]));
+        assert!(!dense_subr_budget(HALF, [HALF + 1]));
+        assert!(dense_subr_budget(1, [HALF, HALF - 1]));
+        assert!(!dense_subr_budget(1, [HALF, HALF]));
+        assert!(!dense_subr_budget(0, [HALF, HALF + 1]));
+        assert!(!dense_subr_budget(usize::MAX, []));
+        assert!(!dense_subr_budget(1, [usize::MAX]));
+    }
+
+    #[test]
+    fn adr0133_i1_i2_sparse_storage_preserves_order_and_bias_without_dense_slots() {
+        // Every INDEX fits individually. The aggregate crosses the limit.
+        const HALF: usize = DENSE_SUBR_LIMIT / 2;
+        let dense = dense_subr_budget(8, [HALF, HALF]);
+        assert!(!dense);
+        let mut sparse = SubrClosure::new(if dense { 8 } else { 0 });
+        let mut small = SubrClosure::new(8);
+        assert_eq!(sparse.marked.capacity(), 0);
+        for number in [17, 7, 0, 3, 7, u32::MAX] {
+            assert_eq!(sparse.insert(number), small.insert(number));
+        }
+        let sparse = sparse.into_remap();
+        let small = small.into_remap();
+        assert_eq!(sparse.map.capacity(), 0);
+        assert_eq!(sparse.back, [0, 3, 7, 17, u32::MAX]);
+        assert_eq!(sparse.back, small.back);
+        for number in [0, 1, 3, 6, 7, 8, 17, 18, u32::MAX] {
+            assert_eq!(sparse.biased(number), small.biased(number));
+        }
+
+        let explicit = Remap::new([0, 3, 7, 17, u32::MAX].into_iter(), 0);
+        assert_eq!(explicit.map.capacity(), 0);
+        assert_eq!(explicit.back, small.back);
+        assert_eq!(explicit.biased(17), small.biased(17));
+    }
 }
