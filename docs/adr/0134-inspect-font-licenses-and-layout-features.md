@@ -1,6 +1,6 @@
 # ADR 0134: フォントのライセンス情報と OpenType 機能を検査する
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
