@@ -167,6 +167,7 @@ pub struct Rasterizer {
     band_cells: usize,
     /// Sweep every cell as ADR 0012 did (the reference for tests).
     reference: bool,
+    probe_old_samples: bool,
 }
 
 impl Default for Rasterizer {
@@ -645,6 +646,7 @@ impl Rasterizer {
             lcd_pixels: Vec::new(),
             band_cells: cells.max(1),
             reference: false,
+            probe_old_samples: false,
         }
     }
 
@@ -655,6 +657,21 @@ impl Rasterizer {
     pub fn set_reference_sweep(&mut self, on: bool) {
         self.reference = on;
         self.cells.clear();
+    }
+
+    /// Selects the overlap arithmetic for the fixed-layout diagnostic.
+    #[doc(hidden)]
+    pub fn set_probe_old_samples(&mut self, old: bool) {
+        self.probe_old_samples = old;
+    }
+
+    /// Addresses used by both modes in this process.
+    #[doc(hidden)]
+    pub fn probe_entry_addresses(&self) -> (usize, usize) {
+        (
+            Self::render_placed as *const () as usize,
+            Self::render_box as *const () as usize,
+        )
     }
 
     /// Forgets the recorded outline.
@@ -916,7 +933,11 @@ impl Rasterizer {
             } else {
                 let start = h.saturating_sub(1).saturating_sub(y >> 2).saturating_mul(w);
                 if let Some(acc) = self.sums.get_mut(start..start.saturating_add(w)) {
-                    sweep_overlap_row(cells, lo, samples, fill, acc);
+                    if self.probe_old_samples {
+                        sweep_overlap_row::<true>(cells, lo, samples, fill, acc);
+                    } else {
+                        sweep_overlap_row::<false>(cells, lo, samples, fill, acc);
+                    }
                 }
             }
         }
@@ -965,7 +986,7 @@ fn sweep_row(
 
 /// Keep overlap arithmetic out of the ordinary touched-row sweep.
 #[inline(never)]
-fn sweep_overlap_row(
+fn sweep_overlap_row<const OLD: bool>(
     cells: &mut [(i32, i32)],
     lo: usize,
     samples: usize,
@@ -973,8 +994,29 @@ fn sweep_overlap_row(
     acc: &mut [u16],
 ) {
     sweep_row(cells, lo, samples, fill, |from, to, v| {
-        add_samples(acc, from, to, (u16::from(v) + 8) >> 4);
+        let v = (u16::from(v) + 8) >> 4;
+        if OLD {
+            add_samples_old(acc, from, to, v);
+        } else {
+            add_samples(acc, from, to, v);
+        }
     });
+}
+
+fn add_samples_old(sums: &mut [u16], from: usize, to: usize, v: u16) {
+    if v == 0 {
+        return;
+    }
+    let mut x = from;
+    while x < to {
+        let px = x >> 2;
+        let end = px.saturating_add(1).saturating_mul(4).min(to);
+        let n = u16::try_from(end.saturating_sub(x)).unwrap_or(0);
+        if let Some(d) = sums.get_mut(px) {
+            *d = d.saturating_add(v.saturating_mul(n));
+        }
+        x = end;
+    }
 }
 
 /// Adds `v` to the per-pixel sums of samples `from..to`, four samples a
