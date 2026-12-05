@@ -338,6 +338,10 @@ impl<'a> ChainRuleSet<'a> {
     pub fn data(&self) -> &'a [u8] {
         self.0.data
     }
+    /// Byte widths of each rule offset and each glyph or class value.
+    pub fn storage_widths(&self) -> (usize, usize) {
+        (self.0.w.rules, self.0.w.values)
+    }
     /// The number of rules.
     pub fn len(&self) -> usize {
         self.0.len()

@@ -194,6 +194,7 @@ pub(crate) struct ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
     pub(crate) direction: Direction,
     pub(crate) lookup_mask: Mask,
     pub(crate) lookup_index: usize,
+    pub(crate) subtable_index: usize,
     pub(crate) lookup_props: u32,
     pub(crate) nesting_level_left: u32,
     pub(crate) has_glyph_classes: bool,
@@ -226,6 +227,7 @@ impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
             direction,
             lookup_mask: 1,
             lookup_index: usize::MAX,
+            subtable_index: usize::MAX,
             lookup_props: 0,
             nesting_level_left: MAX_NESTING_LEVEL,
             has_glyph_classes: plan.layout.gdef.has_glyph_classes(),
@@ -581,21 +583,51 @@ pub(crate) fn accel_apply(
             return false;
         };
         if let [only] = accel.subtables.as_slice() {
-            return super::gsub::apply(c, &only.table);
+            let saved = c.subtable_index;
+            c.subtable_index = 0;
+            let result = super::gsub::apply(c, &only.table);
+            c.subtable_index = saved;
+            return result;
         }
-        accel.subtables.iter().any(|s| {
-            s.digest.may_have(c.buffer.cur(0).codepoint) && super::gsub::apply(c, &s.table)
-        })
+        accel
+            .subtables
+            .iter()
+            .enumerate()
+            .any(|(subtable_index, s)| {
+                if !s.digest.may_have(c.buffer.cur(0).codepoint) {
+                    return false;
+                }
+                let saved = c.subtable_index;
+                c.subtable_index = subtable_index;
+                let result = super::gsub::apply(c, &s.table);
+                c.subtable_index = saved;
+                result
+            })
     } else {
         let Some(accel) = plan.layout.gpos.lookup(index) else {
             return false;
         };
         if let [only] = accel.subtables.as_slice() {
-            return super::gpos::apply(c, &only.table);
+            let saved = c.subtable_index;
+            c.subtable_index = 0;
+            let result = super::gpos::apply(c, &only.table);
+            c.subtable_index = saved;
+            return result;
         }
-        accel.subtables.iter().any(|s| {
-            s.digest.may_have(c.buffer.cur(0).codepoint) && super::gpos::apply(c, &s.table)
-        })
+        accel
+            .subtables
+            .iter()
+            .enumerate()
+            .any(|(subtable_index, s)| {
+                if !s.digest.may_have(c.buffer.cur(0).codepoint) {
+                    return false;
+                }
+                let saved = c.subtable_index;
+                c.subtable_index = subtable_index;
+                let result = super::gpos::apply(c, &s.table);
+                c.subtable_index = saved;
+                result
+            })
     }
 }
 
@@ -1237,13 +1269,21 @@ fn chain_rule_set_apply<'a>(
     let Ok(Some(set)) = sets.get(index) else {
         return false;
     };
-    let rules: Vec<ChainRule<'a>> = (0..set.len())
-        .filter_map(|i| set.get(i).ok().flatten())
-        .collect();
+    let key = (c.table, c.lookup_index, c.subtable_index, index);
+    let prepared = c.plan.prepared_chain_rules.get(key);
+    let fallback: Option<Vec<ChainRule<'a>>> = prepared.is_none().then(|| {
+        (0..set.len())
+            .filter_map(|i| set.get(i).ok().flatten())
+            .collect()
+    });
+    let (rules, original_count) = match prepared {
+        Some((rules, count)) => (rules, count),
+        None => (fallback.as_deref().unwrap_or(&[]), set.len()),
+    };
     let slow = |c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>| {
         rules.iter().any(|r| chain_rule_apply(c, r, m))
     };
-    if set.len() <= 4 {
+    if original_count <= 4 {
         return slow(c);
     }
     let Some((first, unsafe_to1, second, unsafe_to2)) = fast_path_glyphs(c) else {
@@ -1252,7 +1292,7 @@ fn chain_rule_set_apply<'a>(
     let Some(first) = first else {
         let mut unsafe_to_concat = false;
         let mut ret = false;
-        for r in &rules {
+        for r in rules {
             if r.input.is_empty() && r.lookahead.is_empty() {
                 if chain_rule_apply(c, r, m) {
                     ret = true;
