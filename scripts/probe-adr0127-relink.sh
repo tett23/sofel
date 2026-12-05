@@ -62,20 +62,29 @@ done
 hash_inputs > "$out/objects-after.sha256"
 cmp "$out/objects-before.sha256" "$out/objects-after.sha256"
 
-# Both linked entries are a single x86-64 relative jump. Use the already
-# relocated jump to A's active slot in both binaries. The slot has the
-# same address when it holds B. The entry bytes are therefore identical.
+# The compiler emits a GOT-indirect jump in the freestanding entry.
+# Assemble an equally sized direct jump to the fixed active slot, and
+# use exactly those entry bytes in both executables.
+cat > "$out/entry.S" <<'ASM'
+.text
+.byte 0xe9
+.long 0x1200000 - 0x1205000 - 5
+nop
+ASM
+cc -c "$out/entry.S" -o "$out/entry.o"
+objcopy -O binary -j .text "$out/entry.o" "$out/entry.bin"
 for tag in A B; do
     objdump -d --no-show-raw-insn -j .sofel_probe_entry "$out/$tag" > "$out/$tag-initial-entry.txt"
     awk '/^[[:space:]]+[[:xdigit:]]+:/ {
         ++count
         if ($2 != "jmp") exit 1
     } END { if (count != 1) exit 1 }' "$out/$tag-initial-entry.txt"
+    objcopy --dump-section ".sofel_probe_entry=$out/$tag-original-entry.bin" "$out/$tag" "$out/entry-scratch"
+    (( $(wc -c < "$out/$tag-original-entry.bin") == $(wc -c < "$out/entry.bin") ))
+    objcopy --update-section ".sofel_probe_entry=$out/entry.bin" "$out/$tag" "$out/$tag-updated"
+    mv "$out/$tag-updated" "$out/$tag"
 done
-objcopy --dump-section ".sofel_probe_entry=$out/entry.bin" "$out/A" "$out/entry-scratch"
 rm "$out/entry-scratch"
-objcopy --update-section ".sofel_probe_entry=$out/entry.bin" "$out/B" "$out/B-updated"
-mv "$out/B-updated" "$out/B"
 
 for tag in A B; do
     readelf -WlS "$out/$tag" > "$out/$tag-elf.txt"
