@@ -30,8 +30,9 @@ for path in "$base" "$typed" "$root"; do
   grep -q 'wanted_font' "$path/bench/src/main.rs"
   cargo build --release --manifest-path "$path/bench/Cargo.toml" --bin sofel-bench --bin adr0131-read
 done
-cp "$base/bench/target/release/sofel-bench" "$RUNNER_TEMP/adr0131-baseline-bench"
 
+{ rustc -Vv; uname -a; lscpu; git rev-parse HEAD; } > "$out/environment.txt"
+cargo test --release -p sofel-read --lib --test layout > "$out/reader-tests.txt" 2>&1
 printf 'side\tcase\tmeasurement\n' > "$out/timings.tsv"
 cat > "$out/cases.txt" <<'CASES'
 Gulzar-Regular|shaping fa-thelittleprince.txt

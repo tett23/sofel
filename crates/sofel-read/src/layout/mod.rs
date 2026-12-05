@@ -190,7 +190,7 @@ impl<'a> LayoutRecords<'a> {
             Self::Words(words) => words.len(),
             Self::Ranges(ranges) => ranges.len(),
             Self::WideWords(records) => records.len().saturating_div(3),
-            Self::WideRanges(records) => records.len().saturating_div(wide_range_size),
+            Self::WideRanges(records) => records.len().checked_div(wide_range_size).unwrap_or(0),
         }
     }
 }
