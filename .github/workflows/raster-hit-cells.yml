@@ -1,8 +1,8 @@
-name: Raster cell indexing and isolated overlap sweeps
+name: Raster overlap sweep iterates bitmap of touched cells
 
 on:
   push:
-    branches: [codex/probe-raster-cell-path]
+    branches: [codex/probe-raster-hit-cells]
 
 permissions:
   contents: read
