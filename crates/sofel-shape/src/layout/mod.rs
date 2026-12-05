@@ -56,6 +56,82 @@ pub(crate) struct Gdef<'a> {
     mark_attach: Option<ClassDef<'a>>,
     mark_sets: Option<MarkGlyphSets<'a>>,
     mark_set_count: usize,
+    mark_set_index: Option<MarkSetIndex>,
+}
+
+/// Small mark filtering sets stored consecutively in glyph order.
+/// `None` denotes a set that must use the original Coverage search.
+#[derive(Clone, Debug)]
+struct MarkSetIndex {
+    sets: Vec<Option<(usize, usize)>>,
+    glyphs: Vec<u16>,
+}
+
+impl MarkSetIndex {
+    fn new(mark_sets: MarkGlyphSets<'_>) -> Self {
+        let mut index = Self {
+            sets: Vec::with_capacity(mark_sets.len()),
+            glyphs: Vec::new(),
+        };
+        for set in 0..mark_sets.len() {
+            let start = index.glyphs.len();
+            let mut valid = false;
+            if let Ok(Some(coverage)) = mark_sets.coverage(set) {
+                valid = true;
+                let mut previous_end = None;
+                for record in 0..coverage.num_records() {
+                    let pair = match coverage.format() {
+                        1 | 3 => coverage.glyph(record).map(|g| (g.0, g.0)),
+                        2 | 4 => coverage
+                            .range(record)
+                            .map(|(first, last, _)| (first.0, last.0)),
+                        _ => None,
+                    };
+                    let Some((first, last)) = pair else {
+                        valid = false;
+                        break;
+                    };
+                    let Some(size) = last.checked_sub(first).and_then(|n| n.checked_add(1)) else {
+                        valid = false;
+                        break;
+                    };
+                    let (Ok(size), Ok(first16), Ok(last16)) = (
+                        usize::try_from(size),
+                        u16::try_from(first),
+                        u16::try_from(last),
+                    ) else {
+                        valid = false;
+                        break;
+                    };
+                    if previous_end.is_some_and(|end| first <= end)
+                        || size > 1024usize.saturating_sub(index.glyphs.len().saturating_sub(start))
+                        || size > 65_536usize.saturating_sub(index.glyphs.len())
+                    {
+                        valid = false;
+                        break;
+                    }
+                    index.glyphs.extend(first16..=last16);
+                    previous_end = Some(last);
+                }
+            }
+            if valid {
+                index.sets.push(Some((start, index.glyphs.len())));
+            } else {
+                index.glyphs.truncate(start);
+                index.sets.push(None);
+            }
+        }
+        index
+    }
+
+    fn covers(&self, set: usize, glyph: u32) -> Option<bool> {
+        let (start, end) = self.sets.get(set).copied().flatten()?;
+        Some(u16::try_from(glyph).is_ok_and(|g| {
+            self.glyphs
+                .get(start..end)
+                .is_some_and(|slice| slice.binary_search(&g).is_ok())
+        }))
+    }
 }
 
 impl<'a> Gdef<'a> {
@@ -65,6 +141,7 @@ impl<'a> Gdef<'a> {
             mark_attach: None,
             mark_sets: None,
             mark_set_count: 0,
+            mark_set_index: None,
         }
     }
 
@@ -85,7 +162,12 @@ impl<'a> Gdef<'a> {
             mark_attach: g.mark_attach_class_def().ok().flatten(),
             mark_set_count: mark_sets.map_or(0, |m| m.len()),
             mark_sets,
+            mark_set_index: None,
         }
+    }
+
+    pub(crate) fn prepare_mark_index(&mut self) {
+        self.mark_set_index = self.mark_sets.map(MarkSetIndex::new);
     }
 
     /// `hb_ot_layout_has_glyph_classes`.
@@ -114,8 +196,13 @@ impl<'a> Gdef<'a> {
         let Ok(set) = u16::try_from(set) else {
             return false;
         };
-        self.mark_sets
-            .is_some_and(|m| m.covers(set, GlyphId(glyph)))
+        self.mark_set_index
+            .as_ref()
+            .and_then(|index| index.covers(usize::from(set), glyph))
+            .unwrap_or_else(|| {
+                self.mark_sets
+                    .is_some_and(|m| m.covers(set, GlyphId(glyph)))
+            })
     }
 
     /// `sanitize_lookup_props`: drops a mark filtering set that does not
@@ -444,5 +531,226 @@ impl<'a> Layout<'a> {
                 None,
             ),
         }
+    }
+}
+
+#[cfg(test)]
+#[allow(
+    clippy::unwrap_used,
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    clippy::cast_possible_truncation,
+    clippy::panic
+)]
+mod adr0122_tests {
+    extern crate std;
+
+    use super::{Gdef, MarkGlyphSets};
+    use alloc::vec;
+    use alloc::vec::Vec;
+    use sofel_font::read::GlyphId;
+
+    fn u16be(v: u16) -> [u8; 2] {
+        v.to_be_bytes()
+    }
+    fn u24be(v: u32) -> [u8; 3] {
+        [(v >> 16) as u8, (v >> 8) as u8, v as u8]
+    }
+
+    fn glyphs(ids: &[u32], wide: bool) -> Vec<u8> {
+        let mut b = Vec::new();
+        b.extend(u16be(if wide { 3 } else { 1 }));
+        if wide {
+            b.extend(u24be(ids.len() as u32));
+        } else {
+            b.extend(u16be(ids.len() as u16));
+        }
+        for &id in ids {
+            if wide {
+                b.extend(u24be(id));
+            } else {
+                b.extend(u16be(id as u16));
+            }
+        }
+        b
+    }
+
+    fn ranges(items: &[(u32, u32)], wide: bool) -> Vec<u8> {
+        let mut b = Vec::new();
+        b.extend(u16be(if wide { 4 } else { 2 }));
+        if wide {
+            b.extend(u24be(items.len() as u32));
+        } else {
+            b.extend(u16be(items.len() as u16));
+        }
+        let mut start_index = 0;
+        for &(first, last) in items {
+            if wide {
+                b.extend(u24be(first));
+                b.extend(u24be(last));
+                b.extend(u24be(start_index));
+            } else {
+                b.extend(u16be(first as u16));
+                b.extend(u16be(last as u16));
+                b.extend(u16be(start_index as u16));
+            }
+            start_index += last.saturating_sub(first).saturating_add(1);
+        }
+        b
+    }
+
+    fn sets(items: &[Option<Vec<u8>>]) -> Vec<u8> {
+        let mut b = Vec::from([0, 1]);
+        b.extend(u16be(items.len() as u16));
+        let mut data: Vec<u8> = Vec::new();
+        for item in items {
+            if let Some(coverage) = item {
+                b.extend(((4 + 4 * items.len() + data.len()) as u32).to_be_bytes());
+                data.extend(coverage);
+            } else {
+                b.extend(0u32.to_be_bytes());
+            }
+        }
+        b.extend(data);
+        b
+    }
+
+    fn indexed(data: &[u8]) -> Gdef<'_> {
+        let mut g = Gdef::empty();
+        let marks = MarkGlyphSets::new(data).unwrap();
+        g.mark_set_count = marks.len();
+        g.mark_sets = Some(marks);
+        g.prepare_mark_index();
+        g
+    }
+
+    fn check(g: &Gdef<'_>, glyphs: &[u32]) {
+        let marks = g.mark_sets.unwrap();
+        for set in 0..marks.len() + 1 {
+            for &glyph in glyphs {
+                assert_eq!(
+                    g.mark_set_covers(set as u32, glyph),
+                    marks.covers(set as u16, GlyphId(glyph)),
+                    "set {set} glyph {glyph}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn adr0122_i1_i2_empty_one_and_per_set_boundary() {
+        let all = [
+            Some(glyphs(&[], false)),
+            Some(glyphs(&[9], false)),
+            Some(glyphs(&(0..1024).collect::<Vec<_>>(), false)),
+            Some(glyphs(&(0..1025).collect::<Vec<_>>(), false)),
+        ];
+        let data = sets(&all);
+        let g = indexed(&data);
+        assert!(g.mark_set_index.as_ref().unwrap().sets[0].is_some());
+        assert!(g.mark_set_index.as_ref().unwrap().sets[1].is_some());
+        assert!(g.mark_set_index.as_ref().unwrap().sets[2].is_some());
+        assert!(g.mark_set_index.as_ref().unwrap().sets[3].is_none());
+        assert_eq!(g.mark_set_index.as_ref().unwrap().glyphs.len(), 1025);
+        check(&g, &[0, 1, 9, 1023, 1024, 1025, u32::MAX]);
+    }
+
+    #[test]
+    fn adr0122_i1_i2_total_boundary_and_missing_sets() {
+        let mut items = vec![Some(ranges(&[(0, 1023)], false)); 64];
+        items.push(Some(glyphs(&[1024], false)));
+        items.push(None);
+        let data = sets(&items);
+        let g = indexed(&data);
+        assert_eq!(g.mark_set_index.as_ref().unwrap().glyphs.len(), 65_536);
+        assert!(g.mark_set_index.as_ref().unwrap().sets[64].is_none());
+        assert!(g.mark_set_index.as_ref().unwrap().sets[65].is_none());
+        check(&g, &[0, 1023, 1024, 65535]);
+    }
+
+    #[test]
+    fn adr0122_i1_unsupported_unsorted_duplicate_and_wide_coverage() {
+        let items = [
+            Some(vec![0, 9, 0, 0]),
+            Some(glyphs(&[3, 2], false)),
+            Some(glyphs(&[2, 2], false)),
+            Some(ranges(&[(4, 3)], false)),
+            Some(ranges(&[(1, 3), (3, 4)], false)),
+            Some(glyphs(&[4, 65535], true)),
+            Some(glyphs(&[4, 65536], true)),
+            Some(ranges(&[(5, 6)], true)),
+            Some(ranges(&[(65535, 65536)], true)),
+            Some(vec![0, 1, 0, 2, 0, 1]),
+        ];
+        let data = sets(&items);
+        let g = indexed(&data);
+        let index = g.mark_set_index.as_ref().unwrap();
+        for (set, item) in index.sets.iter().take(5).enumerate() {
+            assert!(item.is_none(), "{set}");
+        }
+        assert!(index.sets[5].is_some());
+        assert!(index.sets[6].is_none());
+        assert!(index.sets[7].is_some());
+        assert!(index.sets[8].is_none());
+        assert!(index.sets[9].is_none());
+        check(&g, &[0, 2, 3, 4, 5, 6, 65535, 65536, u32::MAX]);
+        assert!(!g.mark_set_covers(u32::MAX, 4));
+    }
+
+    #[test]
+    fn adr0122_i2_same_set_number_is_face_local() {
+        let data_a = sets(&[Some(glyphs(&[1], false))]);
+        let data_b = sets(&[Some(glyphs(&[2], false))]);
+        let a = indexed(&data_a);
+        let b = indexed(&data_b);
+        assert!(a.mark_set_covers(0, 1));
+        assert!(!b.mark_set_covers(0, 1));
+        assert!(!a.mark_set_covers(0, 2));
+        assert!(b.mark_set_covers(0, 2));
+    }
+
+    #[test]
+    fn adr0122_i1_i2_duployan_all_marks_match_original() {
+        let path = std::env::var_os("SOFEL_TESTDATA")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| {
+                std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/testdata")
+            })
+            .join("harfbuzz/perf/fonts/NotoSansDuployan-Regular.otf");
+        let bytes = match std::fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(error)
+                if error.kind() == std::io::ErrorKind::NotFound
+                    && std::env::var_os("SOFEL_REQUIRE_TESTDATA").is_none() =>
+            {
+                std::eprintln!("{}: no test data; skipped", path.display());
+                return;
+            }
+            Err(error) => panic!("{}: {error}", path.display()),
+        };
+        let font = sofel_font::Font::new(&bytes, 0).unwrap();
+        let mut g = Gdef::new(&font);
+        g.prepare_mark_index();
+        let marks = g.mark_sets.unwrap();
+        let index = g.mark_set_index.as_ref().unwrap();
+        assert_eq!(marks.len(), 123);
+        assert_eq!(index.sets.iter().filter(|set| set.is_some()).count(), 123);
+        assert_eq!(index.glyphs.len(), 3847);
+        for set in 0..marks.len() {
+            for glyph in 0..font.num_glyphs() {
+                assert_eq!(
+                    g.mark_set_covers(set as u32, glyph),
+                    marks.covers(set as u16, GlyphId(glyph))
+                );
+            }
+        }
+        std::println!(
+            "ADR 0122: sets={} indexed={} glyphs={} capacity_bytes={}",
+            marks.len(),
+            index.sets.iter().filter(|set| set.is_some()).count(),
+            index.glyphs.len(),
+            index.sets.capacity() * core::mem::size_of::<Option<(usize, usize)>>()
+                + index.glyphs.capacity() * core::mem::size_of::<u16>()
+        );
     }
 }
