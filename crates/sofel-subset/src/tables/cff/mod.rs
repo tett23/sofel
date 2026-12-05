@@ -398,8 +398,22 @@ impl FdMap {
     }
 }
 
+/// Maximum aggregate slot count across all CFF subroutine INDEXes.
+const DENSE_SUBR_LIMIT: usize = 1_048_576;
+
+fn dense_subr_budget(global: usize, locals: impl IntoIterator<Item = usize>) -> bool {
+    global <= DENSE_SUBR_LIMIT
+        && locals
+            .into_iter()
+            .try_fold(global, |total, count| {
+                total.checked_add(count).filter(|&n| n <= DENSE_SUBR_LIMIT)
+            })
+            .is_some()
+}
+
 /// Subroutine indices below the INDEX count are dense. Keep outlying
 /// references separately so malformed input retains its existing behavior.
+/// A zero slot count uses only the ordered set.
 struct SubrClosure {
     marked: Vec<bool>,
     extra: BTreeSet<u32>,
@@ -431,6 +445,7 @@ impl SubrClosure {
 }
 
 /// `subr_remap_t`: old subroutine numbers to new ones and the new bias.
+/// When there are no dense slots the ordered map holds every old number.
 #[derive(Default)]
 struct Remap {
     map: Vec<u32>,
@@ -952,14 +967,17 @@ fn subset_subrs<'c>(plan: &'c Plan, acc: &Acc<'_>, tag: Tag) -> Result<Subrs<'c>
             local_remaps: Vec::new(),
         }
     };
+    let dense = dense_subr_budget(subrs.gsubrs.len(), subrs.lsubrs.iter().map(Vec::len));
+    let slots = |count| if dense { count } else { 0 };
+
     // With a cache the closures are computed from the parsed programs;
     // when dropping hints they are computed again without the hints.
     if cache.is_some() || drop_hints {
-        let mut globals = SubrClosure::new(subrs.gsubrs.len());
+        let mut globals = SubrClosure::new(slots(subrs.gsubrs.len()));
         let mut locals = subrs
             .lsubrs
             .iter()
-            .map(|ls| SubrClosure::new(ls.len()))
+            .map(|ls| SubrClosure::new(slots(ls.len())))
             .collect::<Vec<_>>();
         for &(new, old) in &plan.glyphs.new_to_old {
             let fd = acc.fd(old) as usize;
@@ -978,11 +996,11 @@ fn subset_subrs<'c>(plan: &'c Plan, acc: &Acc<'_>, tag: Tag) -> Result<Subrs<'c>
         subrs.global_remap = globals.into_remap();
         subrs.local_remaps = locals.into_iter().map(SubrClosure::into_remap).collect();
     } else {
-        subrs.global_remap = Remap::new(gclosure.into_iter(), subrs.gsubrs.len());
+        subrs.global_remap = Remap::new(gclosure.into_iter(), slots(subrs.gsubrs.len()));
         subrs.local_remaps = lclosures
             .into_iter()
             .zip(subrs.lsubrs.iter())
-            .map(|(closure, ls)| Remap::new(closure.into_iter(), ls.len()))
+            .map(|(closure, ls)| Remap::new(closure.into_iter(), slots(ls.len())))
             .collect();
     }
     Ok(subrs)
@@ -1717,4 +1735,49 @@ pub(crate) fn subset(
         return Err(SubsetError::Failed { tag });
     }
     Ok(true)
+}
+
+#[cfg(test)]
+mod subr_limit_tests {
+    use super::*;
+
+    #[test]
+    fn adr0133_i2_dense_budget_counts_global_and_each_fd() {
+        let half = DENSE_SUBR_LIMIT / 2;
+        assert!(dense_subr_budget(half, [half - 1]));
+        assert!(dense_subr_budget(half, [half]));
+        assert!(!dense_subr_budget(half, [half + 1]));
+        assert!(dense_subr_budget(1, [half, half - 1]));
+        assert!(!dense_subr_budget(1, [half, half]));
+        assert!(!dense_subr_budget(0, [half, half + 1]));
+        assert!(!dense_subr_budget(usize::MAX, []));
+        assert!(!dense_subr_budget(1, [usize::MAX]));
+    }
+
+    #[test]
+    fn adr0133_i1_i2_sparse_storage_preserves_order_and_bias_without_dense_slots() {
+        // Every INDEX fits individually. The aggregate crosses the limit.
+        let half = DENSE_SUBR_LIMIT / 2;
+        let dense = dense_subr_budget(8, [half, half]);
+        assert!(!dense);
+        let mut sparse = SubrClosure::new(if dense { 8 } else { 0 });
+        let mut small = SubrClosure::new(8);
+        assert_eq!(sparse.marked.capacity(), 0);
+        for number in [17, 7, 0, 3, 7, u32::MAX] {
+            assert_eq!(sparse.insert(number), small.insert(number));
+        }
+        let sparse = sparse.into_remap();
+        let small = small.into_remap();
+        assert_eq!(sparse.map.capacity(), 0);
+        assert_eq!(sparse.back, [0, 3, 7, 17, u32::MAX]);
+        assert_eq!(sparse.back, small.back);
+        for number in [0, 1, 3, 6, 7, 8, 17, 18, u32::MAX] {
+            assert_eq!(sparse.biased(number), small.biased(number));
+        }
+
+        let explicit = Remap::new([0, 3, 7, 17, u32::MAX].into_iter(), 0);
+        assert_eq!(explicit.map.capacity(), 0);
+        assert_eq!(explicit.back, small.back);
+        assert_eq!(explicit.biased(17), small.biased(17));
+    }
 }
