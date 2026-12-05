@@ -117,65 +117,66 @@ if TEST_NAMES=missing sh "$root/scripts/test-conformance.sh" 1 priority; then
   fail 'ADR 0121 I4: executable launch failure lost'
 fi
 if grep -qx doc "$tmp/done"; then fail 'ADR 0121 I3: ran doctests after launch failure'; fi
-# prior shard probe I1, I2, I3: partition the Cargo artifacts without changing
+# ADR 0129 I1, I2: partition the Cargo artifacts without changing
 # the queue order or the errors that reach CI.
 names='one cff_hint_extra cff_hint ft_charmap_lookup two autohint three'
+trial() { sh "$root/scripts/run-conformance-trial.sh" "$@" "$tmp/trial"; }
 for shard in all heavy rest; do
   reset_state
-  TEST_NAMES="$names" sh "$root/scripts/test-conformance.sh" 1 priority "$shard" ||
-    fail 'prior shard probe I1: shard failed'
+  TEST_NAMES="$names" trial 1 priority "$shard" ||
+    fail 'ADR 0129 I1: shard failed'
   cp "$tmp/done" "$tmp/$shard"
 done
 printf '%s\n' autohint cff_hint ft_charmap_lookup >"$tmp/expected"
-cmp "$tmp/expected" "$tmp/heavy" || fail 'prior shard probe I1: heavy shard includes the wrong tests or doctests'
+cmp "$tmp/expected" "$tmp/heavy" || fail 'ADR 0129 I1: heavy shard includes the wrong tests or doctests'
 printf '%s\n' one cff_hint_extra two three doc >"$tmp/expected"
-cmp "$tmp/expected" "$tmp/rest" || fail 'prior shard probe I1: rest shard includes the wrong tests or doctests'
+cmp "$tmp/expected" "$tmp/rest" || fail 'ADR 0129 I1: rest shard includes the wrong tests or doctests'
 sort "$tmp/heavy" "$tmp/rest" >"$tmp/sorted"
 sort "$tmp/all" >"$tmp/expected"
-cmp "$tmp/expected" "$tmp/sorted" || fail 'prior shard probe I1: split run differs from the full run'
+cmp "$tmp/expected" "$tmp/sorted" || fail 'ADR 0129 I1: split run differs from the full run'
 
 reset_state
 TEST_NAMES="$names" sh "$root/scripts/test-conformance.sh" 1 priority ||
-  fail 'prior shard probe I3: legacy invocation failed'
-cmp "$tmp/all" "$tmp/done" || fail 'prior shard probe I3: omitted shard changes the run'
+  fail 'ADR 0129 I1: legacy invocation failed'
+cmp "$tmp/all" "$tmp/done" || fail 'ADR 0129 I1: omitted shard changes the run'
 
 reset_state
-TEST_NAMES=one sh "$root/scripts/test-conformance.sh" 1 cargo heavy ||
-  fail 'prior shard probe I1: empty heavy shard failed'
-[ ! -s "$tmp/done" ] || fail 'prior shard probe I1: empty heavy shard ran tests'
-TEST_NAMES=autohint sh "$root/scripts/test-conformance.sh" 1 cargo rest ||
-  fail 'prior shard probe I1: empty rest shard failed'
-printf '%s\n' doc >"$tmp/expected"
-cmp "$tmp/expected" "$tmp/done" || fail 'prior shard probe I1: empty rest shard must run only doctests'
+if TEST_NAMES=one trial 1 cargo heavy; then
+  fail 'ADR 0129 I1: heavy shard accepted absent required targets'
+fi
+if TEST_NAMES=autohint trial 1 cargo rest; then
+  fail 'ADR 0129 I1: rest shard accepted absent required targets'
+fi
+[ ! -s "$tmp/done" ] || fail 'ADR 0129 I1: ran an incomplete shard'
 
 for shard in heavy rest; do
   reset_state
-  if BUILD_FAIL=1 sh "$root/scripts/test-conformance.sh" 1 cargo "$shard"; then
-    fail 'prior shard probe I2: shard build failure lost'
+  if BUILD_FAIL=1 trial 1 cargo "$shard"; then
+    fail 'ADR 0129 I2: shard build failure lost'
   fi
-  if BUILD_EMPTY=1 sh "$root/scripts/test-conformance.sh" 1 cargo "$shard"; then
-    fail 'prior shard probe I2: shard accepted a build without test artifacts'
+  if BUILD_EMPTY=1 trial 1 cargo "$shard"; then
+    fail 'ADR 0129 I2: shard accepted a build without test artifacts'
   fi
-  [ ! -s "$tmp/done" ] || fail 'prior shard probe I2: tests ran after a failed build'
+  [ ! -s "$tmp/done" ] || fail 'ADR 0129 I2: tests ran after a failed build'
   case "$shard" in
     heavy) broken=autohint ;;
     rest) broken=one ;;
   esac
-  if TEST_NAMES="$names" TEST_FAIL="$broken" sh "$root/scripts/test-conformance.sh" 1 cargo "$shard"; then
-    fail 'prior shard probe I2: shard test failure lost'
+  if TEST_NAMES="$names" TEST_FAIL="$broken" trial 1 cargo "$shard"; then
+    fail 'ADR 0129 I2: shard test failure lost'
   fi
-  if grep -qx doc "$tmp/done"; then fail 'prior shard probe I2: doctests ran after failure'; fi
+  if grep -qx doc "$tmp/done"; then fail 'ADR 0129 I2: doctests ran after failure'; fi
 done
 reset_state
-if TEST_NAMES=one DOC_FAIL=1 sh "$root/scripts/test-conformance.sh" 1 cargo rest; then
-  fail 'prior shard probe I2: rest doctest failure lost'
+if TEST_NAMES="$names" DOC_FAIL=1 trial 1 cargo rest; then
+  fail 'ADR 0129 I2: rest doctest failure lost'
 fi
 for invalid in '' other; do
   reset_state
   status=0
-  sh "$root/scripts/test-conformance.sh" 1 cargo "$invalid" || status=$?
-  [ "$status" = 2 ] && [ ! -s "$tmp/done" ] || fail 'prior shard probe I1: invalid shard accepted'
+  trial 1 cargo "$invalid" || status=$?
+  [ "$status" = 2 ] && [ ! -s "$tmp/done" ] || fail 'conformance trial: invalid shard accepted'
 done
 echo 'ADR 0033 I1, I2, I3: conformance runner'
 echo 'ADR 0121 I1, I2, I3, I4: conformance queue orders'
-echo 'prior shard probe I1, I2, I3: conformance shards'
+echo 'ADR 0129 I1, I2: conformance shards'
