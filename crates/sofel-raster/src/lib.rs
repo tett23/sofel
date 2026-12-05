@@ -968,17 +968,89 @@ fn sweep_row(
 /// Adds `v` to the per-pixel sums of samples `from..to`, four samples a
 /// pixel.
 fn add_samples(sums: &mut [u16], from: usize, to: usize, v: u16) {
-    if v == 0 {
+    if v == 0 || from >= to {
         return;
     }
-    let mut x = from;
-    while x < to {
-        let px = x >> 2;
-        let end = px.saturating_add(1).saturating_mul(4).min(to);
-        let n = u16::try_from(end.saturating_sub(x)).unwrap_or(0);
-        if let Some(d) = sums.get_mut(px) {
-            *d = d.saturating_add(v.saturating_mul(n));
+    let first = from >> 2;
+    let first_samples = from & 3;
+    let samples_left = 4usize.saturating_sub(first_samples);
+    let len = to.saturating_sub(from);
+    if len <= samples_left {
+        if let Some(sum) = sums.get_mut(first) {
+            let n = u16::try_from(len).unwrap_or(0);
+            *sum = sum.saturating_add(v.saturating_mul(n));
         }
-        x = end;
+        return;
+    }
+
+    let mut whole_start = first;
+    if first_samples != 0 {
+        if let Some(sum) = sums.get_mut(first) {
+            let n = u16::try_from(samples_left).unwrap_or(0);
+            *sum = sum.saturating_add(v.saturating_mul(n));
+        }
+        whole_start = whole_start.saturating_add(1);
+    }
+    let end_pixel = to >> 2;
+    let whole_end = end_pixel.min(sums.len());
+    if let Some(whole) = sums.get_mut(whole_start..whole_end) {
+        let amount = v.saturating_mul(4);
+        for sum in whole {
+            *sum = sum.saturating_add(amount);
+        }
+    }
+    let end_samples = to & 3;
+    if end_samples != 0
+        && let Some(sum) = sums.get_mut(end_pixel)
+    {
+        let n = u16::try_from(end_samples).unwrap_or(0);
+        *sum = sum.saturating_add(v.saturating_mul(n));
+    }
+}
+
+#[cfg(test)]
+mod span_tests {
+    use super::add_samples;
+
+    fn reference(sums: &mut [u16], from: usize, to: usize, v: u16) {
+        let clipped_end = to.min(sums.len().saturating_mul(4));
+        for x in from..clipped_end {
+            if let Some(dst) = sums.get_mut(x >> 2) {
+                *dst = dst.saturating_add(v);
+            }
+        }
+    }
+
+    #[test]
+    fn adr0128_i1_span_boundaries_match_individual_samples() {
+        for (len, from, to) in (0..=5)
+            .flat_map(|len| (0..=24).flat_map(move |from| (0..=24).map(move |to| (len, from, to))))
+        {
+            for v in [0, 1, 16_384, u16::MAX] {
+                let mut actual = [u16::MAX - 1, 1, 2, 0, 3];
+                let mut expected = actual;
+                if let (Some(actual), Some(expected)) =
+                    (actual.get_mut(..len), expected.get_mut(..len))
+                {
+                    reference(expected, from, to, v);
+                    add_samples(actual, from, to, v);
+                    assert_eq!(actual, expected, "{len} pixels, {from}..{to}, +{v}");
+                }
+            }
+        }
+        let mut actual = [0; 257];
+        let mut expected = actual;
+        reference(&mut expected, 3, 1027, 256);
+        add_samples(&mut actual, 3, 1027, 256);
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn adr0128_i1_span_stops_at_the_end_of_the_pixel_row() {
+        let mut sums = [0, 3, u16::MAX - 1];
+        add_samples(&mut sums, 2, usize::MAX, 2);
+        assert_eq!(sums, [4, 11, u16::MAX]);
+        add_samples(&mut sums, usize::MAX - 1, usize::MAX, 2);
+        assert_eq!(sums, [4, 11, u16::MAX]);
     }
 }
