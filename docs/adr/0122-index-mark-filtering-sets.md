@@ -1,6 +1,6 @@
 # ADR 0122: シェーピングのマーク集合を索引化する
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 

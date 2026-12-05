@@ -1,6 +1,6 @@
 # ADR 0123: 連鎖コンテキストのルール集合をプランで準備する
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
