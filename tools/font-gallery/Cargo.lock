@@ -16,7 +16,7 @@ dependencies = [
 
 [[package]]
 name = "sofel-bitmap"
-version = "1.0.0-rc1"
+version = "1.0.0-rc2"
 dependencies = [
  "sofel-font",
  "sofel-png",
@@ -24,19 +24,19 @@ dependencies = [
 
 [[package]]
 name = "sofel-bitmapfont"
-version = "1.0.0-rc1"
+version = "1.0.0-rc2"
 
 [[package]]
 name = "sofel-brotli"
-version = "1.0.0-rc1"
+version = "1.0.0-rc2"
 
 [[package]]
 name = "sofel-bzip2"
-version = "1.0.0-rc1"
+version = "1.0.0-rc2"
 
 [[package]]
 name = "sofel-cli"
-version = "1.0.0-rc1"
+version = "1.0.0-rc2"
 dependencies = [
  "sofel-bitmap",
  "sofel-bitmapfont",
@@ -60,7 +60,7 @@ dependencies = [
 
 [[package]]
 name = "sofel-color"
-version = "1.0.0-rc1"
+version = "1.0.0-rc2"
 dependencies = [
  "sofel-bitmap",
  "sofel-outline",
@@ -69,7 +69,7 @@ dependencies = [
 
 [[package]]
 name = "sofel-container"
-version = "1.0.0-rc1"
+version = "1.0.0-rc2"
 dependencies = [
  "sofel-bzip2",
  "sofel-inflate",
@@ -79,7 +79,7 @@ dependencies = [
 
 [[package]]
 name = "sofel-font"
-version = "1.0.0-rc1"
+version = "1.0.0-rc2"
 dependencies = [
  "sofel-bitmapfont",
  "sofel-geom",
@@ -90,11 +90,11 @@ dependencies = [
 
 [[package]]
 name = "sofel-geom"
-version = "1.0.0-rc1"
+version = "1.0.0-rc2"
 
 [[package]]
 name = "sofel-glyph-render"
-version = "1.0.0-rc1"
+version = "1.0.0-rc2"
 dependencies = [
  "sofel-bitmap",
  "sofel-color",
@@ -109,15 +109,15 @@ dependencies = [
 
 [[package]]
 name = "sofel-inflate"
-version = "1.0.0-rc1"
+version = "1.0.0-rc2"
 
 [[package]]
 name = "sofel-lzw"
-version = "1.0.0-rc1"
+version = "1.0.0-rc2"
 
 [[package]]
 name = "sofel-outline"
-version = "1.0.0-rc1"
+version = "1.0.0-rc2"
 dependencies = [
  "sofel-font",
  "sofel-geom",
@@ -125,29 +125,29 @@ dependencies = [
 
 [[package]]
 name = "sofel-pfr"
-version = "1.0.0-rc1"
+version = "1.0.0-rc2"
 
 [[package]]
 name = "sofel-png"
-version = "1.0.0-rc1"
+version = "1.0.0-rc2"
 dependencies = [
  "sofel-inflate",
 ]
 
 [[package]]
 name = "sofel-raster"
-version = "1.0.0-rc1"
+version = "1.0.0-rc2"
 dependencies = [
  "sofel-geom",
 ]
 
 [[package]]
 name = "sofel-read"
-version = "1.0.0-rc1"
+version = "1.0.0-rc2"
 
 [[package]]
 name = "sofel-shape"
-version = "1.0.0-rc1"
+version = "1.0.0-rc2"
 dependencies = [
  "sofel-font",
  "sofel-geom",
@@ -156,7 +156,7 @@ dependencies = [
 
 [[package]]
 name = "sofel-subset"
-version = "1.0.0-rc1"
+version = "1.0.0-rc2"
 dependencies = [
  "sofel-font",
  "sofel-geom",
@@ -166,7 +166,7 @@ dependencies = [
 
 [[package]]
 name = "sofel-svg"
-version = "1.0.0-rc1"
+version = "1.0.0-rc2"
 dependencies = [
  "sofel-geom",
  "sofel-inflate",
@@ -174,15 +174,15 @@ dependencies = [
 
 [[package]]
 name = "sofel-type1"
-version = "1.0.0-rc1"
+version = "1.0.0-rc2"
 
 [[package]]
 name = "sofel-unicode"
-version = "1.0.0-rc1"
+version = "1.0.0-rc2"
 
 [[package]]
 name = "sofel-woff"
-version = "1.0.0-rc1"
+version = "1.0.0-rc2"
 dependencies = [
  "sofel-brotli",
  "sofel-inflate",
@@ -192,7 +192,7 @@ dependencies = [
 
 [[package]]
 name = "sofel-write"
-version = "1.0.0-rc1"
+version = "1.0.0-rc2"
 dependencies = [
  "sofel-read",
 ]
