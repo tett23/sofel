@@ -65,6 +65,7 @@ fn run_block(
 }
 
 fn main() {
+    let verify_only = std::env::args().nth(1).as_deref() == Some("verify");
     println!("font\tppem\tblock\tslot\tkernel\tsample\tnanoseconds");
     for (name, path) in CASES {
         let bytes = std::fs::read(std::path::Path::new("target/testdata").join(path)).unwrap();
@@ -76,6 +77,7 @@ fn main() {
         let mut scratch = Scratch::default();
         for ppem in PPEM {
             ft.set_ppem(u32::from(ppem));
+            raster.set_probe_old_samples(false);
             let mut old_raster = Rasterizer::new();
             old_raster.set_probe_old_samples(true);
             let mut old_scratch = Scratch::default();
@@ -151,6 +153,9 @@ fn main() {
                 freetype(),
                 "{name} {ppem}: FreeType pixel sum"
             );
+            if verify_only {
+                continue;
+            }
             run_block(
                 name,
                 ppem,

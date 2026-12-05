@@ -1,4 +1,4 @@
-name: ADR 0128 fixed layout at all four sizes
+name: ADR 0128 verify both kernels at all four sizes
 
 on:
   push:
@@ -65,19 +65,16 @@ jobs:
       - name: Build FreeType and HarfBuzz
         if: steps.benchmark-libraries.outputs.cache-hit != 'true'
         run: sh scripts/build-bench-c.sh
-      - name: Compare fixed and unfixed layouts on one pinned CPU
+      - name: Verify all bitmaps with both kernels after each size change
         run: |
-          sh scripts/measure-fixed-layout-adr0128.sh
-          cat "$RUNNER_TEMP/adr0128-fixed-layout/unfixed-results.txt" >> "$GITHUB_STEP_SUMMARY"
-      - name: Compare the native rasterizer with FreeType
-        run: |
-          set -o pipefail
-          sh tools/ft-dump/build.sh
-          sh tools/ft-dump/build.sh target/testdata/freetype target/ft-dump/ft-dump-filtered --filtered-lcd
-          SOFEL_REQUIRE_TESTDATA=1 cargo test --release -p sofel-conformance --test raster -- --nocapture 2>&1 | tee "$RUNNER_TEMP/adr0128-fixed-layout/freetype-conformance.txt"
+          out="$RUNNER_TEMP/adr0128-fixed-pixels"
+          mkdir -p "$out"
+          cargo build --release --manifest-path bench/Cargo.toml --bin raster-fixed-layout
+          bench/target/release/raster-fixed-layout verify > "$out/output.tsv" 2> "$out/fixed-evidence.txt"
+          cat "$out/fixed-evidence.txt"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: adr0128-fixed-layout-${{ runner.os }}
-          path: ${{ runner.temp }}/adr0128-fixed-layout
+          name: adr0128-fixed-pixels-${{ runner.os }}
+          path: ${{ runner.temp }}/adr0128-fixed-pixels
           if-no-files-found: warn
