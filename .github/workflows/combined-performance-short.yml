@@ -87,22 +87,17 @@ jobs:
           mkdir -p "$base/target"
           ln -s "$GITHUB_WORKSPACE/target/bench-c" "$base/target/bench-c"
           cp bench/src/harness.rs "$base/bench/src/harness.rs"
-          pin=()
+          pin=(env)
           if [ "$(uname -s)" = Linux ]; then
             cpu=$(awk '$1 == "Cpus_allowed_list:" { split($2, cpus, /[-,]/); print cpus[1] }' /proc/self/status)
             test -n "$cpu"
             pin=(taskset -c "$cpu")
           fi
           {
-            printf 'stock=%s
-candidate=%s
-platform=%s
-samples=5
-' "$(git -C "$base" rev-parse HEAD)" "$(git rev-parse HEAD)" "$PLATFORM"
+            printf 'stock=%s\ncandidate=%s\nplatform=%s\nsamples=5\n' "$(git -C "$base" rev-parse HEAD)" "$(git rev-parse HEAD)" "$PLATFORM"
             uname -a
             rustc -Vv
-            printf 'image=%s %s
-' "${ImageOS:-}" "${ImageVersion:-}"
+            printf 'image=%s %s\n' "${ImageOS:-}" "${ImageVersion:-}"
           } > "$out/environment.txt"
           for tree in "$base" "$GITHUB_WORKSPACE"; do
             if [ "$tree" = "$base" ]; then side=stock; else side=candidate; fi
