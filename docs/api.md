@@ -1,14 +1,13 @@
 # APIの手引き
 
-sofelのライブラリのクレートを使うための手引き。
-各項目の詳しい説明はrustdocにある。手元では次で作って開く。
+[English version](api.en.md)
+
+sofelのRustライブラリとC ABIで、フォントの読み取り、シェーピング、グリフの描画、サブセット化を行うための手引きである。
+Rustの公開項目の詳細はrustdocに、Cの宣言と所有権は [sofel.h](../crates/sofel-capi/include/sofel.h) に、振る舞いは [仕様書](specifications.md) にある。
 
 ```sh
-cargo doc --no-deps -p sofel-geom -p sofel-unicode -p sofel-read -p sofel-font -p sofel-outline -p sofel-raster -p sofel-cli --open
+cargo doc --workspace --lib --no-deps
 ```
-
-ここに書くのは、2段階目（[ADR 0009](adr/0009-geom-fixed-point-and-pen.md)〜[ADR 0012](adr/0012-antialiased-rasterizer.md)）までと、Unicodeの文字の性質（[ADR 0019](adr/0019-unicode-character-data.md)）の公開しているAPIである。
-仕様は [specifications.md](specifications.md) にある。
 
 ## クレートの構成
 
@@ -24,7 +23,7 @@ cargo doc --no-deps -p sofel-geom -p sofel-unicode -p sofel-read -p sofel-font -
 | `sofel-bitmap` | 埋め込みビットマップのストライク、その選び方、グリフの画像のデータとメトリクス（[ADR 0023](adr/0023-color-glyphs.md)） | `sofel-font` |
 | `sofel-color` | カラーグリフの塗りの命令、パレット、カラーグリフを含むグリフの箱（[ADR 0023](adr/0023-color-glyphs.md)） | `sofel-outline`、`sofel-bitmap` |
 | `sofel-write` | sfntの組み立て（`build_sfnt`）と、HarfBuzzと同じ詰め方のオブジェクトの直列化（`Serializer`）と再配置（`Packed::repack`、`serialize_objects`。[ADR 0022](adr/0022-subsetting.md)） | `sofel-read` |
-| `sofel-subset` | HarfBuzzの `hb-subset` と同じ出力のサブセット化（`Input`、`Plan`、`subset`、前処理の `Prepared`。[ADR 0022](adr/0022-subsetting.md)） | `sofel-font`、`sofel-write`、`sofel-unicode`、`sofel-geom` |
+| `sofel-subset` | HarfBuzzの `hb-subset` に対応するサブセット化（`Input`、`Plan`、`subset`、前処理の `Prepared`。[ADR 0022](adr/0022-subsetting.md)） | `sofel-font`、`sofel-write`、`sofel-unicode`、`sofel-geom` |
 | `sofel-raster` | FreeTypeのsmoothのラスタライザと同じ計算で、8bitのアンチエイリアスの画像を作る | `sofel-geom` |
 | `sofel-cli` | 小さな道具（`sofel-validate`、`sofel-render`、`sofel-paint`、`sofel-subset`）と、1グリフを描く `glyph::render` | すべて |
 | `sofel-capi` | C ABI（[ADR 0015](adr/0015-c-abi.md)） | すべて |
@@ -526,10 +525,10 @@ buffer.push_utf8("Hello".as_bytes(), 0, None);
 // 区間の性質を推定し、計画を作る。計画は覚えておいて使いまわす。
 let props = SegmentProperties::default().guess(&buffer, None);
 let features = [Feature::parse(b"-liga").unwrap()];
-let plan = ShapePlan::new(&font, props, &features);
+let plan = ShapePlan::new((&font).into(), props, &features);
 
 // 倍率がunitsPerEmなら、位置はフォントの単位になる。
-let glyphs = shape(&font, &Scale::unscaled(&font), &plan, buffer);
+let glyphs = shape((&font).into(), &Scale::unscaled(&font), &plan, buffer);
 for (info, pos) in glyphs.glyph_infos().iter().zip(glyphs.glyph_positions()) {
     println!("{} {} {}", info.glyph, info.cluster, pos.x_advance);
 }
@@ -611,7 +610,9 @@ fn many(font: &Font<'_>, texts: &[&str]) -> Result<Vec<Vec<u8>>, SubsetError> {
 
 `sofel-capi` は、上のAPIをCの呼び出し規約で公開する（[ADR 0015](adr/0015-c-abi.md)）。
 宣言と約束は [`crates/sofel-capi/include/sofel.h`](../crates/sofel-capi/include/sofel.h) にあり、各関数の説明に、対応するRustの関数とHarfBuzzとFreeTypeの関数を書いている。
-静的ライブラリは `cargo build --release -p sofel-capi` で `target/release/libsofel_capi.a` にできる。リンクに要るシステムのライブラリは `cargo rustc -p sofel-capi --lib --crate-type staticlib -- --print native-static-libs` で分かる。
+静的ライブラリは `cargo build --release -p sofel-capi` で `target/release/libsofel_capi.a` にできる。リンクに要るシステムのライブラリは `cargo rustc --release -p sofel-capi --lib --crate-type staticlib -- --print native-static-libs` で分かる。
+同じリビジョンのヘッダーを使い、`crates/sofel-capi/include` をインクルードパスに加える。
+C ABIの互換性の約束は1.0.0から始まる（[C ABIの仕様](specifications.md)）。
 
 ```c
 #include "sofel.h"
@@ -689,51 +690,151 @@ sofel_font_destroy(font);
 | `sofel_subset`、`sofel_bytes_destroy` | `subset` | `hb_subset_or_fail`、`hb_face_reference_blob` |
 | `sofel_serialize_objects` | `sofel_write::serialize_objects` | `hb_subset_serialize_or_fail` |
 
-- 誤りうる関数は `int32_t` を返し、`SOFEL_OK`（0）以外は誤り。`sofel_error_string` で英語の説明を引ける。NULLのポインタは `SOFEL_ERROR_NULL` になり、panicもクラッシュもしない。
+- 戻り値の型と意味は関数ごとに確認する。多くの関数は `SOFEL_OK`（0）か負の `SOFEL_ERROR_*` を返す。ポインタを返す構築子の一部は、失敗時にNULLを返して出力引数に理由を書く。`sofel_font_create` にはエラーの出力先を必ず渡す。`sofel_error_string` で英語の説明を引ける。
 - 輪郭は5つの関数ポインタと `void *user` で受け取る。`sofel_rasterizer_move_to` などはその型を持つので、`sofel_outline_decompose` にそのまま渡してラスタライザに記録できる。
 - シェーピングは、HarfBuzzの `hb_shape` と違い、呼び出し側が計画を作って持つ。計画は区間の性質と機能の組ごとに1つ作り、スレッドの間で共有してよい。バッファはスレッドごとに持ち、`sofel_buffer_clear` で使いまわす。
-
-```c
-sofel_buffer_t *buf = sofel_buffer_create();
-sofel_buffer_add_utf8(buf, text, len, 0, len);
-sofel_segment_t in = {SOFEL_DIRECTION_TTB, 0, NULL}, props; /* 文字体系と言語は不明 */
-sofel_segment_guess(text, len, &in, NULL, &props);
-sofel_feature_t kern;
-sofel_feature_parse("vkrn", 4, &kern);
-sofel_shape_plan_t *plan = sofel_shape_plan_create(font, NULL, &props, &kern, 1, &err); /* 覚えて使いまわす */
-sofel_shape(font, NULL, NULL, plan, buf); /* location が NULL なら既定の位置、scale が NULL ならフォントの単位 */
-uint32_t gids[64], clusters[64];
-int32_t pos[4 * 64]; /* x_advance, y_advance, x_offset, y_offset */
-int64_t n = sofel_buffer_glyphs(buf, gids, clusters, NULL, pos, 64);
-/* n > 64 なら何も書かれていない。n 個の配列で呼びなおす */
-sofel_buffer_clear(buf); /* 次の文字列へ */
-```
-
-- サブセット化は、入力を作って集合とフラグを入れ、`sofel_subset` を呼ぶ。出力はsofelが確保するので、`sofel_bytes_destroy` で解放する。入力は値を変える関数で変わるので、スレッドの間で共有しながら変えない。
-
-```c
-sofel_subset_input_t *input;
-sofel_subset_input_create(&input); /* HarfBuzz の既定の値 */
-for (size_t i = 0; i < n; i++)
-  sofel_subset_input_set_add(input, SOFEL_SUBSET_SET_GLYPHS, gids[i]);
-sofel_subset_input_set_flags(input, SOFEL_SUBSET_FLAGS_RETAIN_GIDS);
-/* 可変フォントなら既定のインスタンスにする（軸が無ければ SOFEL_ERROR_NOT_FOUND） */
-sofel_subset_input_pin_all_axes_to_default(input, font);
-sofel_bytes_t out;
-if (sofel_subset(font, input, &out) == SOFEL_OK) {
-  /* out.data, out.len: hb-subset と同じバイト列 */
-  sofel_bytes_destroy(&out);
-}
-sofel_subset_input_destroy(input);
-```
 
 - `sofel-read` の表のビューは公開しない。表のバイト列を `sofel_font_table` で取り出して読む。公開しない関数とその理由は `crates/sofel-capi/unmapped.txt` にある。
 - `wasm32-wasip1` では、同じ静的ライブラリをwasi-sdkのclangでCのプログラムとリンクできる。例外処理の提案もC++の実行時ライブラリも要らない。
 
+### C ABIの型と主要な宣言
+
+言語バインディングの型は `sofel.h` の宣言から取る。
+`size_t` とポインタの幅、構造体のアラインメントは対象のC ABIに従う。
+Haskellでは、`size_t` に `CSize`、符号付きの固定幅の戻り値に `Int32` と `Int64`、グリフIDとクラスタに `Word32` を使う。
+たとえば、`sofel_segment_t` は `int32_t direction`、`uint32_t script`、`const sofel_language_t *language` の順で、`sofel_bytes_t` は `const uint8_t *data` と `size_t len` を持つ。
+`sofel_font_t`、`sofel_buffer_t`、`sofel_shape_plan_t` などは中身を公開しないハンドルで、呼び出し側はポインタを保持する。
+`sofel_buffer_glyphs` の戻り値は、グリフ数か負のエラー番号を取る `int64_t` である。
+全宣言と定数、構造体、コールバックの定義は [公開ヘッダー](../crates/sofel-capi/include/sofel.h) にある。
+
+```c
+#include "sofel.h"
+
+uint32_t sofel_version(void);
+const char *sofel_error_string(int32_t error);
+sofel_font_t *sofel_font_create(const uint8_t *data, size_t len, uint32_t index,
+                                int32_t *error);
+void sofel_font_destroy(sofel_font_t *font);
+int32_t sofel_font_table(const sofel_font_t *font, uint32_t tag, const uint8_t **data,
+                         size_t *len);
+int32_t sofel_location_create(const sofel_font_t *font, uint32_t named_instance,
+                              const sofel_variation_t *variations, size_t count,
+                              sofel_location_t **out);
+void sofel_location_destroy(sofel_location_t *location);
+
+sofel_buffer_t *sofel_buffer_create(void);
+void sofel_buffer_destroy(sofel_buffer_t *buffer);
+int32_t sofel_buffer_add_utf8(sofel_buffer_t *buffer, const char *text, size_t len,
+                              size_t item_offset, size_t item_len);
+int32_t sofel_segment_guess(const char *utf8, size_t len, const sofel_segment_t *in,
+                            const sofel_language_t *default_language, sofel_segment_t *out);
+sofel_shape_plan_t *sofel_shape_plan_create(const sofel_font_t *font,
+                                            const sofel_location_t *location,
+                                            const sofel_segment_t *segment,
+                                            const sofel_feature_t *features, size_t n,
+                                            int32_t *error);
+void sofel_shape_plan_destroy(sofel_shape_plan_t *plan);
+int32_t sofel_shape(const sofel_font_t *font, const sofel_location_t *location,
+                    const sofel_scale_t *scale,
+                    const sofel_shape_plan_t *plan, sofel_buffer_t *buffer);
+int64_t sofel_buffer_glyphs(const sofel_buffer_t *buffer, uint32_t *glyphs, uint32_t *clusters,
+                            uint32_t *flags, int32_t *positions, size_t capacity);
+
+int32_t sofel_render_glyph(const sofel_font_t *font, const sofel_location_t *location,
+                           uint32_t glyph, uint16_t ppem,
+                           sofel_outline_scratch_t *scratch, sofel_rasterizer_t *rasterizer,
+                           uint8_t *pixels, size_t capacity, size_t *len, int32_t *box);
+int32_t sofel_paint_glyph(const sofel_font_t *font, const sofel_location_t *location,
+                          uint32_t glyph, uint16_t palette,
+                          const sofel_color_t *custom_colors, size_t n_custom,
+                          sofel_color_t foreground, uint16_t ppem,
+                          sofel_paint_commands_t *out);
+void sofel_paint_commands_free(sofel_paint_commands_t *commands);
+int32_t sofel_subset_input_create(sofel_subset_input_t **input);
+void sofel_subset_input_destroy(sofel_subset_input_t *input);
+int32_t sofel_subset(const sofel_font_t *font, const sofel_subset_input_t *input,
+                     sofel_bytes_t *out);
+void sofel_bytes_destroy(sofel_bytes_t *bytes);
+```
+
+### UTF-8のランを1つシェーピングする
+
+方向、文字体系、言語が決まっていれば `sofel_segment_t` に入れる。
+`sofel_segment_guess` は未指定の項目を補う。
+アプリケーションに既定の言語があれば引数で渡す。
+縦書きでは `sofel_segment_t.direction` に `SOFEL_DIRECTION_TTB` を指定し、必要な機能を計画の作成時に渡す。
+HarfBuzzから移る場合は、バッファのフラグとクラスタレベルを `sofel_buffer_set_flags` と `sofel_buffer_set_cluster_level` に引き継ぐ。
+クラスタを元のテキストのUTF-8バイト位置で受け取るには、元のテキスト全体と、ランの開始位置と長さを `sofel_buffer_add_utf8` に渡す。
+
+```c
+#include "sofel.h"
+
+enum { EXAMPLE_BUFFER_ALLOCATION_FAILED = 1 };
+
+int shape_run(const uint8_t *data, size_t size, const char *text, size_t len,
+              size_t run_start, size_t run_len,
+              uint32_t *gids, uint32_t *clusters, int32_t *positions,
+              size_t capacity, size_t *glyph_count) {
+  if (text == NULL || glyph_count == NULL)
+    return SOFEL_ERROR_NULL;
+  if (run_start > len || run_len > len - run_start)
+    return SOFEL_ERROR_INVALID_ARGUMENT;
+
+  int32_t status;
+  sofel_font_t *font = sofel_font_create(data, size, 0, &status);
+  if (font == NULL)
+    return status;
+
+  sofel_buffer_t *buffer = sofel_buffer_create();
+  sofel_shape_plan_t *plan = NULL;
+  if (buffer == NULL) {
+    status = EXAMPLE_BUFFER_ALLOCATION_FAILED;
+    goto done;
+  }
+
+  sofel_segment_t unset = {0}, properties;
+  status = sofel_segment_guess(text + run_start, run_len, &unset, NULL, &properties);
+  if (status != SOFEL_OK)
+    goto done;
+  status = sofel_buffer_add_utf8(buffer, text, len, run_start, run_len);
+  if (status != SOFEL_OK)
+    goto done;
+  plan = sofel_shape_plan_create(font, NULL, &properties, NULL, 0, &status);
+  if (plan == NULL)
+    goto done;
+  status = sofel_shape(font, NULL, NULL, plan, buffer);
+  if (status != SOFEL_OK)
+    goto done;
+
+  int64_t count = sofel_buffer_glyphs(buffer, gids, clusters, NULL, positions, capacity);
+  if (count < 0) {
+    status = (int32_t)count;
+  } else {
+    *glyph_count = (size_t)count;
+    if (*glyph_count > capacity)
+      status = SOFEL_ERROR_BUFFER_TOO_SMALL;
+  }
+
+done:
+  sofel_shape_plan_destroy(plan);
+  sofel_buffer_destroy(buffer);
+  sofel_font_destroy(font);
+  return status;
+}
+```
+
+ランの開始位置と終端はUTF-8の文字境界に合わせる。
+`EXAMPLE_BUFFER_ALLOCATION_FAILED` はこの例が返す独自の正の値である。
+`positions` にはグリフ当たり4要素を用意する。
+各グリフの要素は x advance、y advance、x offset、y offset の順になる。
+この例は呼び出しごとにフォントと計画を作る。
+繰り返し使う場合は、フォント、可変軸の位置、区間の性質、機能が同じランで計画を使い回す。
+改行、双方向テキストのラン分け、フォントのフォールバック、グリフの配置は呼び出し側で行う。
+
 ## HarfBuzzとFreeTypeから移る
 
-sofelのC ABIは、`hb_*` と `FT_*` と互換のABIではない（[ADR 0015](adr/0015-c-abi.md)）。
-関数の対応は1対1ではない。
+sofelは独自のC ABIを持つ。
+移行時は、呼び出し側でsofelの型、ヘッダーと関数を使う（[ADR 0015](adr/0015-c-abi.md)、[ADR 0113](adr/0113-no-harfbuzz-freetype-compat-layer.md)）。
 たとえば、`sofel_font_create` は `hb_blob_create`、`hb_face_create`、`hb_font_create`、`FT_New_Memory_Face` に当たる。
 逆に、`FT_Load_Glyph` のフラグの組み合わせは、`sofel_outline_load`、`sofel_outline_load_truetype_mono` などの関数の選択に分かれる。
 各関数がどのHarfBuzzとFreeTypeの関数に当たるかは、`sofel.h` の各関数の説明の `HarfBuzz:` と `FreeType:` の行にある。
@@ -742,12 +843,12 @@ sofelのC ABIは、`hb_*` と `FT_*` と互換のABIではない（[ADR 0015](ad
 
 | HarfBuzzとFreeType | sofel |
 |---|---|
-| blob、face、font（HarfBuzz）や Library、Face（FreeType）を作り、参照カウントで共有する | `sofel_font_create` の1つを作り、`sofel_font_destroy` で壊す。参照カウントは無い。フォントは不変で、スレッドの間で共有できる |
-| blob の mode でバイト列を複製できる | `sofel_font_t` は複製しない。フォントと位置を壊すまで、バイト列を生かしておき、変えない。共通フェイスの `sofel_face_t` は複製するので、作った後に解放してよい |
+| blob、face、font（HarfBuzz）や Library、Face（FreeType）の寿命を管理する | `sofel_font_create` の1つを作り、`sofel_font_destroy` で壊す。参照カウントは無い。フォントは不変で、スレッドの間で共有できる |
+| blob の mode でバイト列を複製できる | `sofel_font_t` は複製しない。フォントと位置を破棄するまで、バイト列を保持し、変更しない。バイト列が有効な間は、位置をフォントの破棄後も保持できる。共通フェイスの `sofel_face_t` は複製するので、作った後に解放してよい |
 | `hb_font_set_variations`、`FT_Set_Var_Design_Coordinates`、`hb_font_set_scale`、`FT_Set_Char_Size` でフォントの状態を変える | 位置（`sofel_location_t`）と大きさ（`sofel_scale_t`、ppem、倍率）を値として作り、呼び出しのたびに渡す。NULL なら既定の位置とフォントの単位 |
 | FreeType の顔はスレッドごとに排他が要る | 作業領域（`sofel_outline_scratch_t`、`sofel_rasterizer_t`、`sofel_buffer_t` など）をスレッドごとに持ち、フォントは排他なしで共有する |
 | HarfBuzz は失敗しても空のオブジェクトを返す。FreeType は `FT_Error` を返す | `int32_t` の誤りの番号（`SOFEL_OK` は0、誤りは負）を返す。構築子は NULL を返し、番号を `*error` に書く。戻り値を必ず確かめる |
-| 結果を内部の配列から借りる（`hb_buffer_get_glyph_infos`、グリフスロット） | 呼び出し側の配列に書く。容量が足りなければ `SOFEL_ERROR_BUFFER_TOO_SMALL` と要る長さを返すので、その長さで呼びなおす |
+| 結果を内部の配列から借りる（`hb_buffer_get_glyph_infos`、グリフスロット） | 呼び出し側の配列に書く。容量不足の通知は関数ごとに異なる。`sofel_buffer_glyphs` は配列を書き換えずにグリフ数を返す。`sofel_render_glyph` は `SOFEL_ERROR_BUFFER_TOO_SMALL` と要るバイト数を返す |
 | `hb_shape` が計画を内部で作る | `sofel_shape_plan_create` で計画を作って持ち、`sofel_shape` に渡す。結果は `sofel_buffer_glyphs` で取り出す |
 | `hb_buffer_guess_segment_properties` はロケールから言語を決める | `sofel_segment_guess` はロケールを読まない。既定の言語を引数で渡す |
 | `hb_draw_funcs` の座標は float | ペンの5つの関数の座標は int32（フォントの単位か26.6） |
@@ -776,6 +877,60 @@ while (sofel_font_ft_charmap_next(font, charmap, code, &next, &glyph) == SOFEL_O
   code = next;
 }
 ```
+
+HarfBuzzと同じ入力をサブセット化しても、部分インスタンス化で既定のlookupだけを選ぶ空のレコードは省くため、出力のバイト列が異なることがある。
+従来のfeature variationが残らず、残るlookup variationがすべてこの条件を満たす場合が対象である。
+選ばれるlookup列は同じである（[ADR 0117](adr/0117-omit-redundant-lookup-variation-records.md)）。
+
+### PDFへの組み込み
+
+PDFの描画が元のグリフIDを参照する場合は、シェーピングで得たIDを `SOFEL_SUBSET_SET_GLYPHS` に追加し、`SOFEL_SUBSET_FLAGS_RETAIN_GIDS` を指定する。
+IDを振り直す場合は `sofel_subset_plan_old_to_new_glyphs` で対応を得る。
+すべての軸を既定値に固定する関数は、既定のインスタンスを埋め込む場合に使う。
+別の位置で描画した場合は対応する軸固定の関数を選び、`SOFEL_ERROR_UNSUPPORTED` を確認する。
+PDFが単独のCFFを受け取る場合は、サブセットで返るsfntを開き、`sofel_font_table` で `CFF ` の表を取り出す。
+表を使い終え、開いたフォントを破棄してから、サブセットのバイト列を `sofel_bytes_destroy` で解放する。
+
+次の例は元のグリフIDを保ち、可変フォントでは既定のインスタンスを出力する。
+戻り値が `SOFEL_OK` のときは、`out` を使い終えた呼び出し側が `sofel_bytes_destroy(out)` で解放する。
+
+```c
+#include "sofel.h"
+
+int32_t subset_default_instance(const sofel_font_t *font,
+                                const uint32_t *gids, size_t n,
+                                sofel_bytes_t *out) {
+  if (gids == NULL && n != 0)
+    return SOFEL_ERROR_NULL;
+
+  sofel_subset_input_t *input = NULL;
+  int32_t status = sofel_subset_input_create(&input);
+  if (status != SOFEL_OK)
+    return status;
+
+  for (size_t i = 0; i < n; i++) {
+    status = sofel_subset_input_set_add(input, SOFEL_SUBSET_SET_GLYPHS, gids[i]);
+    if (status != SOFEL_OK)
+      goto done;
+  }
+  status = sofel_subset_input_set_flags(input, SOFEL_SUBSET_FLAGS_RETAIN_GIDS);
+  if (status != SOFEL_OK)
+    goto done;
+  status = sofel_subset_input_pin_all_axes_to_default(input, font);
+  if (status == SOFEL_OK || status == SOFEL_ERROR_NOT_FOUND)
+    status = sofel_subset(font, input, out);
+
+done:
+  sofel_subset_input_destroy(input);
+  return status;
+}
+```
+
+GolemのようにHaskellのFFIから借用する場合、最初のFFI呼び出しを抜けた後も、フォントと依存ハンドルを破棄するまで入力バイト列を固定されたアドレスに保持する。
+HarfBuzzの機能タグ一覧は `sofel_font_feature_tags` で読み、GSUBとGPOSのそれぞれでレコードの順序と重複を保つ。
+FreeTypeの `FT_LOAD_NO_SCALE | FT_LOAD_NO_HINTING` によるグリフスロットのメトリクスには `sofel_font_ft_glyph_metrics` を使う。
+この関数ではCFFの乱数のシードを0とし、呼び出しごとに初期化する。
+横書きと縦書きのPDFを実際に生成し、グリフの配置、改ページ、フォントの埋め込み、テキストの抽出を比較する（[組み込みのロードマップ](roadmap.md)）。
 
 ### 塗りの命令の配列から `hb_paint_funcs` の呼び出しを作る
 
@@ -822,12 +977,15 @@ CIは、Golemと同じGHCのwasmのツールチェーン（ghc-wasm-metaの9.10�
 リンクには、静的ライブラリのほかのライブラリを渡さなくてよい。
 
 ```sh
-wasm32-wasi-ghc -O -o main.wasm Main.hs target/wasm32-wasip1/release/libsofel_capi.a
+wasm32-wasi-ghc -O -o main.wasm tools/ghc-wasm-link/Main.hs \
+  target/wasm32-wasip1/release/libsofel_capi.a
 ```
 
 x86-64のLinuxでは、`sh tools/ghc-wasm-link/fetch.sh` で同じツールチェーンを `target/ghc-wasm` に入れ、`sh tools/ghc-wasm-link/run.sh` で同じ確かめを手元で走らせられる。
 
 ## 性能
 
+HarfBuzz 15.1.0、FreeType 2.15.0との適合テストの範囲は [仕様書](specifications.md) にある。
+既知の差は [シェーピング](../conformance/expected-failures.txt)、[FreeTypeとの適合](../conformance/expected-failures-freetype.txt)、[サブセット化](../conformance/expected-failures-subset.txt) の一覧に記録する。
 FreeTypeとHarfBuzzとの比較は [benchmarks/](benchmarks/) にある。
 `Scratch` と `Rasterizer` を使い回すこと、`Font` を一度だけ作ることが、速さの前提である。
