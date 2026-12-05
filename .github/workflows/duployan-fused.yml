@@ -1,8 +1,8 @@
-name: Duployan backtrack skip A/B
+name: Duployan combined backtrack A/B
 
 on:
   push:
-    branches: [codex/probe-duployan-backtrack]
+    branches: [codex/probe-duployan-fused]
   workflow_dispatch:
 
 permissions:
@@ -92,7 +92,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          out="$RUNNER_TEMP/duployan-backtrack"
+          out="$RUNNER_TEMP/duployan-fused"
           mkdir -p "$out"
           cpu=$(awk '$1=="Cpus_allowed_list:" {split($2, cpus, /[-,]/); print cpus[1]}' /proc/self/status)
           {
@@ -123,9 +123,21 @@ jobs:
             done
           done < "$out/cases.txt"
           cat "$out/results.md" >> "$GITHUB_STEP_SUMMARY"
+      - name: Compare the HarfBuzz conformance corpus
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/duployan-fused"
+          sh tools/hb-dump/build.sh target/testdata/harfbuzz "$out/hb-dump"
+          SOFEL_REQUIRE_TESTDATA=1 SOFEL_HB_DUMP="$out/hb-dump" \
+            cargo test --release -p sofel-conformance --test harfbuzz_shape_dump \
+            > "$out/harfbuzz-conformance.log" 2>&1
+          tail -10 "$out/harfbuzz-conformance.log"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: duployan-backtrack-${{ runner.os }}
-          path: ${{ runner.temp }}/duployan-backtrack
+          name: duployan-fused-${{ runner.os }}
+          path: |
+            ${{ runner.temp }}/duployan-fused/**
+            !${{ runner.temp }}/duployan-fused/hb-dump
           if-no-files-found: warn

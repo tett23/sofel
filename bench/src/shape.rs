@@ -334,10 +334,20 @@ pub fn shape_items(b: &mut Bench, testdata: &Path) {
             let mut u = UnicodeBuffer::new();
             u.push_utf8(&text[start..], 0, Some(len));
             let props = properties(&u, p.direction);
-            b.item(p.font, plan_item, &mut || {
-                std::hint::black_box(ShapePlan::new(font.default_instance(), props.clone(), &[]));
-                1
-            }, None, None);
+            b.item(
+                p.font,
+                plan_item,
+                &mut || {
+                    std::hint::black_box(ShapePlan::new(
+                        font.default_instance(),
+                        props.clone(),
+                        &[],
+                    ));
+                    1
+                },
+                None,
+                None,
+            );
             continue;
         }
         let hb = HbFont::open(&bytes).expect("HarfBuzz opens the font");

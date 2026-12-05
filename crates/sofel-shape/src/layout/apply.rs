@@ -459,6 +459,9 @@ impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
         let mut result = Err(0);
         let output = self.buffer.out_info();
         let ignore = it.lookup_props & IGNORE_FLAGS;
+        let dense = (it.lookup_props & u32::from(lookup_flag::USE_MARK_FILTERING_SET) != 0)
+            .then(|| self.plan.layout.gdef.mark_set_bitmap(it.lookup_props >> 16))
+            .flatten();
         while it.idx > 0 {
             it.idx = it.idx.wrapping_sub(1);
             let info = &output[it.idx];
@@ -466,10 +469,19 @@ impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
             if glyph_props & ignore != 0 {
                 continue;
             }
-            if glyph_props & u32::from(gprops::MARK) != 0
-                && !self.match_properties_mark(info, info.glyph_props, it.lookup_props)
-            {
-                continue;
+            if glyph_props & u32::from(gprops::MARK) != 0 {
+                let covered = match dense {
+                    Some(words) => {
+                        let word = usize::try_from(info.codepoint >> 6).unwrap_or(usize::MAX);
+                        words
+                            .get(word)
+                            .is_some_and(|bits| bits & (1u64 << (info.codepoint & 63)) != 0)
+                    }
+                    None => self.match_properties_mark(info, info.glyph_props, it.lookup_props),
+                };
+                if !covered {
+                    continue;
+                }
             }
             let skip = Self::may_skip_ignorable(&it, info);
             match self.iter_match_after_skip(&it, info, skip) {
