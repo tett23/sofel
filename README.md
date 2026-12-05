@@ -201,6 +201,8 @@ cargo run --release --bin sofel-render -- --ppem 48 --color --char U+1F600 emoji
 
 HarfBuzz 15.1.0の `hb-shape` と同じオプションと出力で文字列を形にする（[ADR 0020](docs/adr/0020-shaping-foundation.md)）。文字列は行ごとに形にし、1行に1行を書く。シェーピングでは、読み取れるフォントヘッダーがない場合も 1 em を 1000 単位として置換と位置調整を行う。
 
+GDEF のマーク集合は、プランの構築時に作った索引で調べる。索引に収まらない集合は元のフォントの表から引く（[ADR 0122](docs/adr/0122-index-mark-filtering-sets.md)）。
+
 ```sh
 cargo run --release --bin sofel-shape -- font.ttf 'Hello'
 cargo run --release --bin sofel-shape -- --unicodes U+0041,U+0056 --ned --show-flags font.ttf

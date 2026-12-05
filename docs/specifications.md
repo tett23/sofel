@@ -408,6 +408,7 @@ flowchart BT
 - GSUB と GPOS の連鎖コンテキストで使う形式2・4の ClassDef は、シェーピング呼び出しごとに128スロットのキャッシュで検索結果を再利用する。ClassDef のバイト列の先頭と長さ、およびグリフ番号が一致するときに、キャッシュからクラスを返す。範囲に属さないグリフのクラス0も保持する。別のキーが同じスロットを使うときは、ClassDef を引き直して結果を入れ替える（[ADR 0120](adr/0120-cache-chaining-context-classdefs.md)）。
 - `ShapePlan::key` は計画を作った区間の性質、機能、GSUBとGPOSで選んだFeatureVariationsの記録番号を返す。計画は不変で、`Send` と `Sync` を満たす。
 - `layout_selection(font, script_tags, language_tags)` は、計画と同じ文字体系と言語の選択の結果を返す。
+- `ShapePlan` は GDEF のマーク集合をグリフ ID の整数配列に展開し、GSUB・GPOS のマークフィルターで所属を引く。上限は1集合1,024要素、1プラン65,536要素とする。上限を超える集合や、正しく展開できない Coverage は元の表で検索する（[ADR 0122](adr/0122-index-mark-filtering-sets.md)）。
 - [ADR 0024](adr/0024-complex-shapers.md) のシェーパー（hebrew、hangul、thai、arabic、indic、khmer、myanmar、myanmar_zawgyi、USE）をすべて実装した（下の「文字体系ごとのシェーパー」）。シェーパーの差しこみ口（`collect_features`、`override_features`、`data_create`、`preprocess_text`、`postprocess_glyphs`、`decompose`、`compose`、`setup_masks`、`reorder_marks`、`gpos_tag`、正規化の方式、マークの幅の0化の時期、フォールバックの配置、段の間の関数）は、HarfBuzzの `hb_ot_shaper_t` と同じ位置に置く。
 
 ### 手順
