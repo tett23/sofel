@@ -1,6 +1,6 @@
 # ADR 0128: ラスタの副標本を連続した画素へまとめて加算する
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 

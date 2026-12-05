@@ -1,6 +1,6 @@
 # ADR 0123: 連鎖コンテキストのルール集合をプランで準備する
 
-Status: accepted-pending
+Status: superseded-pending [{"part":"実装すること（通常のプラン構築で準備する起点）","by":["docs/adr/0127-opt-in-chain-rule-preparation.md"]}]
 
 ## 文脈
 

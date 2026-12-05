@@ -1,6 +1,6 @@
 # ADR 0129: 適合テストをバイナリ単位で二つのCIジョブに分ける
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
