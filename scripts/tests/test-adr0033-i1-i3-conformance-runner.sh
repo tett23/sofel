@@ -54,7 +54,7 @@ peak() {
 }
 fail() { echo "FAIL: $*" >&2; exit 1; }
 reset_state
-sh "$root/scripts/test-conformance.sh" 2 || fail 'runner failed'
+sh "$root/scripts/test-conformance.sh" || fail 'default runner failed'
 printf 'doc\none\nthree\ntwo\n' >"$tmp/expected"
 sort "$tmp/done" >"$tmp/sorted"
 cmp "$tmp/expected" "$tmp/sorted" || fail 'ADR 0033 I1: artifacts or doc tests omitted/duplicated'
@@ -117,5 +117,65 @@ if TEST_NAMES=missing sh "$root/scripts/test-conformance.sh" 1 priority; then
   fail 'ADR 0121 I4: executable launch failure lost'
 fi
 if grep -qx doc "$tmp/done"; then fail 'ADR 0121 I3: ran doctests after launch failure'; fi
+# ADR 0146 I1, I2, I3: partition the Cargo artifacts without changing
+# the queue order or the errors that reach CI.
+names='one cff_hint_extra cff_hint ft_charmap_lookup two autohint three'
+for shard in all heavy rest; do
+  reset_state
+  TEST_NAMES="$names" sh "$root/scripts/test-conformance.sh" 1 priority "$shard" ||
+    fail 'ADR 0146 I1: shard failed'
+  cp "$tmp/done" "$tmp/$shard"
+done
+printf '%s\n' autohint cff_hint ft_charmap_lookup >"$tmp/expected"
+cmp "$tmp/expected" "$tmp/heavy" || fail 'ADR 0146 I1: heavy shard includes the wrong tests or doctests'
+printf '%s\n' one cff_hint_extra two three doc >"$tmp/expected"
+cmp "$tmp/expected" "$tmp/rest" || fail 'ADR 0146 I1: rest shard includes the wrong tests or doctests'
+sort "$tmp/heavy" "$tmp/rest" >"$tmp/sorted"
+sort "$tmp/all" >"$tmp/expected"
+cmp "$tmp/expected" "$tmp/sorted" || fail 'ADR 0146 I1: split run differs from the full run'
+
+reset_state
+TEST_NAMES="$names" sh "$root/scripts/test-conformance.sh" 1 priority ||
+  fail 'ADR 0146 I3: legacy invocation failed'
+cmp "$tmp/all" "$tmp/done" || fail 'ADR 0146 I3: omitted shard changes the run'
+
+reset_state
+TEST_NAMES=one sh "$root/scripts/test-conformance.sh" 1 cargo heavy ||
+  fail 'ADR 0146 I1: empty heavy shard failed'
+[ ! -s "$tmp/done" ] || fail 'ADR 0146 I1: empty heavy shard ran tests'
+TEST_NAMES=autohint sh "$root/scripts/test-conformance.sh" 1 cargo rest ||
+  fail 'ADR 0146 I1: empty rest shard failed'
+printf '%s\n' doc >"$tmp/expected"
+cmp "$tmp/expected" "$tmp/done" || fail 'ADR 0146 I1: empty rest shard must run only doctests'
+
+for shard in heavy rest; do
+  reset_state
+  if BUILD_FAIL=1 sh "$root/scripts/test-conformance.sh" 1 cargo "$shard"; then
+    fail 'ADR 0146 I2: shard build failure lost'
+  fi
+  if BUILD_EMPTY=1 sh "$root/scripts/test-conformance.sh" 1 cargo "$shard"; then
+    fail 'ADR 0146 I2: shard accepted a build without test artifacts'
+  fi
+  [ ! -s "$tmp/done" ] || fail 'ADR 0146 I2: tests ran after a failed build'
+  case "$shard" in
+    heavy) broken=autohint ;;
+    rest) broken=one ;;
+  esac
+  if TEST_NAMES="$names" TEST_FAIL="$broken" sh "$root/scripts/test-conformance.sh" 1 cargo "$shard"; then
+    fail 'ADR 0146 I2: shard test failure lost'
+  fi
+  if grep -qx doc "$tmp/done"; then fail 'ADR 0146 I2: doctests ran after failure'; fi
+done
+reset_state
+if TEST_NAMES=one DOC_FAIL=1 sh "$root/scripts/test-conformance.sh" 1 cargo rest; then
+  fail 'ADR 0146 I2: rest doctest failure lost'
+fi
+for invalid in '' other; do
+  reset_state
+  status=0
+  sh "$root/scripts/test-conformance.sh" 1 cargo "$invalid" || status=$?
+  [ "$status" = 2 ] && [ ! -s "$tmp/done" ] || fail 'ADR 0146 I1: invalid shard accepted'
+done
 echo 'ADR 0033 I1, I2, I3: conformance runner'
 echo 'ADR 0121 I1, I2, I3, I4: conformance queue orders'
+echo 'ADR 0146 I1, I2, I3: conformance shards'
