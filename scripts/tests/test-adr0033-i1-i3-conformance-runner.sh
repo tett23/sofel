@@ -119,3 +119,42 @@ fi
 if grep -qx doc "$tmp/done"; then fail 'ADR 0121 I3: ran doctests after launch failure'; fi
 echo 'ADR 0033 I1, I2, I3: conformance runner'
 echo 'ADR 0121 I1, I2, I3, I4: conformance queue orders'
+# ADR 0129 I1, I2, A2: the selected artifacts keep their relative order
+# and each runs once across the two jobs. Only the rest job runs doctests.
+names='one ft_charmap_lookup three cff_hint_extra autohint cff_hint two'
+for order in cargo priority; do
+  case "$order" in
+    cargo) heavy='ft_charmap_lookup autohint cff_hint' ;;
+    priority) heavy='autohint cff_hint ft_charmap_lookup' ;;
+  esac
+  reset_state
+  TEST_NAMES="$names" sh "$root/scripts/test-conformance.sh" 1 "$order" heavy
+  printf '%s\n' $heavy >"$tmp/expected"
+  cmp "$tmp/expected" "$tmp/done" || fail 'ADR 0129 I1, I2: heavy shard'
+  reset_state
+  TEST_NAMES="$names" sh "$root/scripts/test-conformance.sh" 1 "$order" rest
+  printf '%s\n' one three cff_hint_extra two doc >"$tmp/expected"
+  cmp "$tmp/expected" "$tmp/done" || fail 'ADR 0129 I1, I2: rest shard'
+done
+for shard in heavy rest; do
+  reset_state
+  if TEST_NAMES='one autohint cff_hint' sh "$root/scripts/test-conformance.sh" 1 cargo "$shard"; then
+    fail 'ADR 0129 I1, I2: missing heavy target accepted'
+  fi
+  [ ! -s "$tmp/done" ] || fail 'ADR 0129 I1: executed a partial selection'
+  reset_state
+  if BUILD_EMPTY=1 sh "$root/scripts/test-conformance.sh" 1 cargo "$shard"; then
+    fail 'ADR 0129 I1, I2: empty build accepted'
+  fi
+  reset_state
+  case "$shard" in heavy) failure=autohint ;; rest) failure=one ;; esac
+  if TEST_NAMES="$names" TEST_FAIL=$failure sh "$root/scripts/test-conformance.sh" 1 cargo "$shard"; then
+    fail "ADR 0129 I2, A2: $shard test failure lost"
+  fi
+  if grep -qx doc "$tmp/done"; then fail 'ADR 0129 I2: ran doctests after failure'; fi
+done
+reset_state
+if TEST_NAMES="$names" DOC_FAIL=1 sh "$root/scripts/test-conformance.sh" 1 cargo rest; then
+  fail 'ADR 0129 I2, A2: doctest failure lost'
+fi
+echo 'ADR 0129 I1, I2, A2: conformance shards'
