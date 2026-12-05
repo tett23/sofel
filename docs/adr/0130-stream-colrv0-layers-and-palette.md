@@ -1,6 +1,6 @@
 # ADR 0130: COLRv0 の描画でレイヤーと色を必要な分だけ読む
 
-Status: accepted-pending
+Status: accepted
 
 ## 文脈
 
