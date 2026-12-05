@@ -1,6 +1,6 @@
 #!/bin/sh
 set -eu
-out="${RUNNER_TEMP:?}/duployan-dense-only"
+out="${RUNNER_TEMP:?}/duployan-backward-only"
 data="$PWD/target/testdata"
 cpu=$(awk '$1=="Cpus_allowed_list:" {split($2, cpus, /[-,]/); print cpus[1]}' /proc/self/status)
 mkdir -p "$out"
@@ -13,7 +13,7 @@ mkdir -p "$out"
     wasmtime --version
     git -C "$data/harfbuzz" rev-parse HEAD
 } > "$out/environment.txt"
-for tree in . target/shaping-base; do
+for tree in . target/shaping-base target/shaping-dense; do
     cargo build --release --manifest-path "$tree/bench/Cargo.toml"
     cargo build --release --manifest-path "$tree/bench/Cargo.toml" --target wasm32-wasip1
 done
@@ -21,13 +21,19 @@ for platform in native wasi; do
     for label in \
         'NotoSansDuployan-Regular:shaping duployan.txt' \
         'NotoSansDuployan-Regular:first shaping duployan.txt' \
+        'NotoSansDuployan-Regular:plan build duployan.txt' \
         'Roboto-Regular:shaping en-thelittleprince.txt' \
+        'Mplus1p-Regular:shaping ja-runs.txt' \
         'Mplus1p-Regular:shaping ja-runs.txt TTB'; do
         case_id=$(printf '%s' "$label" | tr -c 'A-Za-z0-9' '_')
         round=0
-        for mode in A B B A; do
+        for mode in A B C C B A; do
             round=$((round+1))
-            if [ "$mode" = A ]; then tree=target/shaping-base; else tree=.; fi
+            case "$mode" in
+                A) tree=target/shaping-base ;;
+                B) tree=target/shaping-dense ;;
+                C) tree=. ;;
+            esac
             log="$out/$platform-$case_id-$round-$mode.log"
             if [ "$platform" = native ]; then
                 taskset -c "$cpu" "$tree/bench/target/release/sofel-bench" --filter "$label" --testdata "$data" > "$log" 2>&1
@@ -35,7 +41,8 @@ for platform in native wasi; do
                 taskset -c "$cpu" wasmtime run -W exceptions=y --dir "$data" \
                     "$tree/bench/target/wasm32-wasip1/release/sofel-bench.wasm" --filter "$label" --testdata "$data" > "$log" 2>&1
             fi
-            grep -F "| ${label#*:} | ${label%%:*} |" "$log" | awk -v run="$platform-$case_id-$round-$mode" '{print run "\t" $0}' >> "$out/results.tsv"
+            row=$(grep -F "| ${label#*:} | ${label%%:*} |" "$log")
+            printf '%s\t%s\n' "$platform-$case_id-$round-$mode" "$row" >> "$out/results.tsv"
         done
     done
 done

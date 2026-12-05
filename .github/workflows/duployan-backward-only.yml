@@ -1,8 +1,8 @@
-name: Duployan dense mark filter A/B
+name: Dense backward mark filter isolation A/B/C
 
 on:
   push:
-    branches: [codex/probe-duployan-dense-only]
+    branches: [codex/probe-duployan-backward-only]
 
 permissions:
   contents: read
@@ -72,19 +72,22 @@ jobs:
           git archive 84ffe6d930eecfd2b3bec05e0a1cb513c8cc8ad5 | tar -xf - -C target/shaping-base
           cp bench/src/{main,harness,shape}.rs target/shaping-base/bench/src/
           ln -s "$GITHUB_WORKSPACE/target/bench-c" target/shaping-base/target/bench-c
+          mkdir -p target/shaping-dense/target
+          git archive e46d6b2b | tar -xf - -C target/shaping-dense
+          ln -s "$GITHUB_WORKSPACE/target/bench-c" target/shaping-dense/target/bench-c
       - name: Measure on one pinned CPU
         shell: bash
-        run: sh scripts/measure-duployan-dense-only.sh
+        run: sh scripts/measure-duployan-backward-only.sh
       - name: Check HarfBuzz shaping outputs
         shell: bash
         run: |
           set -o pipefail
           sh tools/hb-dump/build.sh
           SOFEL_REQUIRE_TESTDATA=1 cargo test --release -p sofel-conformance --test harfbuzz_shape_dump 2>&1 |
-            tee "$RUNNER_TEMP/duployan-dense-only/conformance.log"
+            tee "$RUNNER_TEMP/duployan-backward-only/conformance.log"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: duployan-dense-only-${{ runner.os }}
-          path: ${{ runner.temp }}/duployan-dense-only
+          name: duployan-backward-only-${{ runner.os }}
+          path: ${{ runner.temp }}/duployan-backward-only
           if-no-files-found: warn

@@ -98,16 +98,6 @@ impl DenseMarkSets {
         }
         Some(Self { words, stride })
     }
-
-    fn covers(&self, set: usize, glyph: u16) -> bool {
-        let glyph = usize::from(glyph);
-        let word = glyph >> 6;
-        word < self.stride
-            && self
-                .words
-                .get(set.wrapping_mul(self.stride).wrapping_add(word))
-                .is_some_and(|bits| bits & (1u64 << (glyph & 63)) != 0)
-    }
 }
 
 impl MarkSetIndex {
@@ -172,13 +162,9 @@ impl MarkSetIndex {
     fn covers(&self, set: usize, glyph: u32) -> Option<bool> {
         let (start, end) = self.sets.get(set).copied().flatten()?;
         Some(u16::try_from(glyph).is_ok_and(|g| {
-            match &self.dense {
-                Some(dense) => dense.covers(set, g),
-                None => self
-                    .glyphs
-                    .get(start..end)
-                    .is_some_and(|slice| slice.binary_search(&g).is_ok()),
-            }
+            self.glyphs
+                .get(start..end)
+                .is_some_and(|slice| slice.binary_search(&g).is_ok())
         }))
     }
 }
