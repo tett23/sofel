@@ -1,4 +1,4 @@
-name: CFF retain-gids experiment
+name: CFF retain-gids control replay
 
 on:
   push:
@@ -26,7 +26,6 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - run: rustup toolchain install
-      - uses: bytecodealliance/actions/wasmtime/setup@9152e710e9f7182e4c29ad218e4f335a7b203613 # v1.1.3
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -74,87 +73,69 @@ jobs:
           if [ ! -f "target/bench-c/$target/libbenchshim.a" ]; then
             sh bench/build-c.sh
           fi
-          if [ ! -f target/bench-c/wasm32-wasip1/libbenchshim.a ]; then
-            sh bench/build-c.sh wasm32-wasip1
-          fi
-      - name: Build candidate and baseline with the same benchmark code
+      - name: Build baseline, checksum control and contiguous programs
         shell: bash
         run: |
           set -euo pipefail
-          out="$RUNNER_TEMP/cff-probe"
+          out="$RUNNER_TEMP/cff-control"
           mkdir -p "$out"
           {
             cat /etc/os-release
             printf 'ImageVersion=%s\n' "${ImageVersion:-unavailable}"
             grep '^MemTotal:' /proc/meminfo
-            uname -a
             lscpu
             rustc -vV
-            wasmtime --version
             git rev-parse HEAD
           } > "$out/environment.txt"
-          build_both() {
+          build() {
             cargo build --release --manifest-path bench/Cargo.toml
             cp bench/target/release/sofel-bench "$out/$1"
-            cargo build --release --manifest-path bench/Cargo.toml --target wasm32-wasip1
-            cp bench/target/wasm32-wasip1/release/sofel-bench.wasm "$out/$1.wasm"
+            nm -n -S -C "$out/$1" > "$out/$1-symbols.txt"
           }
-          build_both D
+          build D
           git restore --source=17537e10bab1415863df2d053e6fe620b586bcb9 -- crates/sofel-subset
-          build_both C
-          base=05bd908675dd3fb9b45f67d5ee2f336d0e1eecdd
-          git restore --source="$base" -- crates/sofel-write
-          build_both B
-          git restore --source="$base" -- crates/sofel-subset
-          build_both A
+          build C
+          git restore --source=05bd908675dd3fb9b45f67d5ee2f336d0e1eecdd -- crates/sofel-subset crates/sofel-write
+          build A
           git restore --source=HEAD -- crates/sofel-subset crates/sofel-write
-          for id in A B C D; do
-            SOFEL_CFF_PROBE_OUTPUT="$out/$id.otf" "$out/$id" \
-              --once --filter 'subset prepared' --testdata target/testdata > "$out/$id-check.log" 2>&1
+          for id in A C D; do
+            mkdir -p "$out/$id-output"
+            SOFEL_CFF_PROBE_FOCUS=1 SOFEL_CFF_PROBE_DIR="$out/$id-output" "$out/$id" \
+              --once --filter 'subset unicode range 10, retain-gids' --testdata target/testdata > "$out/$id-check.log" 2>&1
           done
-          cmp "$out/A.otf" "$out/B.otf"
-          cmp "$out/B.otf" "$out/C.otf"
-          cmp "$out/C.otf" "$out/D.otf"
-          sha256sum "$out"/[A-D].otf | tee "$out/byte-match.txt"
-          sha256sum "$out"/[A-D] "$out"/[A-D].wasm >> "$out/environment.txt"
-      - name: Compare native and WASI on the same CPU
+          for file in "$out"/A-output/*.subset; do
+            font=${file##*/}
+            cmp "$file" "$out/C-output/$font" || exit 1
+            cmp "$file" "$out/D-output/$font" || exit 1
+            sha256sum "$file"
+          done | tee "$out/byte-match.txt"
+      - name: Compare source and controls with C/C repeat anchors
         shell: bash
         run: |
           set -euo pipefail
-          out="$RUNNER_TEMP/cff-probe"
+          out="$RUNNER_TEMP/cff-control"
           cpu=$(awk '$1=="Cpus_allowed_list:" {split($2, cpus, /[-,]/); print cpus[1]}' /proc/self/status)
           [[ "$cpu" =~ ^[0-9]+$ ]]
           printf 'Bench CPU=%s\n' "$cpu" >> "$out/environment.txt"
-          for runner in native wasm; do
-            for trial in 1:A 2:B 3:C 4:D 5:D 6:C 7:B 8:A; do
-              round=${trial%:*}
-              id=${trial#*:}
-              if [ "$runner" = native ]; then
-                bench=("$out/$id")
-              else
-                bench=(wasmtime run -W exceptions=y --dir "$GITHUB_WORKSPACE" "$out/$id.wasm")
-              fi
-              for filter in 'subset prepared' 'subset unicode range 10, retain-gids'; do
-                log="$out/$runner-$round-$id-${filter// /_}.log"
-                taskset -c "$cpu" "${bench[@]}" --filter "$filter" --testdata "$GITHUB_WORKSPACE/target/testdata" > "$log" 2>&1
-                grep -E '^\| .* (Roboto-Regular|SourceHanSans-Regular_subset)(\.(otf|ttf))? \|' "$log" | tee -a "$GITHUB_STEP_SUMMARY"
-              done
-            done
+          export SOFEL_CFF_PROBE_FOCUS=1
+          for trial in 1:A 2:C 3:C 4:D 5:D 6:C 7:C 8:A; do
+            round=${trial%:*}
+            id=${trial#*:}
+            log="$out/$round-$id.log"
+            taskset -c "$cpu" "$out/$id" --filter 'subset unicode range 10, retain-gids' \
+              --testdata "$GITHUB_WORKSPACE/target/testdata" > "$log" 2>&1
+            printf '%s %s\n' "$round" "$id" | tee -a "$out/results.md"
+            grep -E '^\| .* (Amiri-Regular.ttf|Mplus1p-Regular.ttf|SourceHanSans-Regular_subset.otf) \|' "$log" \
+              | tee -a "$out/results.md"
           done
-      - name: Check candidate against the HarfBuzz subset fixtures
-        shell: bash
-        env:
-          SOFEL_REQUIRE_TESTDATA: "1"
-        run: cargo test --release --locked -p sofel-conformance --test harfbuzz_subset
+          cat "$out/results.md" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: cff-retain-gids-results
+          name: cff-retain-gids-controls
           path: |
-            ${{ runner.temp }}/cff-probe/**
-            !${{ runner.temp }}/cff-probe/A
-            !${{ runner.temp }}/cff-probe/B
-            !${{ runner.temp }}/cff-probe/C
-            !${{ runner.temp }}/cff-probe/D
-            !${{ runner.temp }}/cff-probe/*.otf
-            !${{ runner.temp }}/cff-probe/*.wasm
+            ${{ runner.temp }}/cff-control/**
+            !${{ runner.temp }}/cff-control/A
+            !${{ runner.temp }}/cff-control/C
+            !${{ runner.temp }}/cff-control/D
+            !${{ runner.temp }}/cff-control/*-output/
