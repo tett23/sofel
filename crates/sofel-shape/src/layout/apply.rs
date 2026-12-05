@@ -336,6 +336,10 @@ impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
         if !self.check_glyph_property(info, it.lookup_props) {
             return Skip::Yes;
         }
+        Self::may_skip_ignorable(it, info)
+    }
+
+    fn may_skip_ignorable(it: &Iter<'_>, info: &Info) -> Skip {
         if info.is_default_ignorable()
             && (it.ignore_zwnj || !info.is_zwnj())
             && (it.ignore_zwj || !info.is_zwj())
@@ -352,6 +356,10 @@ impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
         if skip == Skip::Yes {
             return Match::Skip;
         }
+        self.iter_match_after_skip(it, info, skip)
+    }
+
+    fn iter_match_after_skip(&self, it: &Iter<'_>, info: &Info, skip: Skip) -> Match {
         // `may_match`.
         let m = if info.mask & it.mask == 0
             || (it.per_syllable && it.syllable != 0 && it.syllable != info.syllable)
@@ -449,9 +457,22 @@ impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
     pub(crate) fn iter_prev(&mut self, which: Which) -> Result<(), usize> {
         let mut it = *self.iter(which);
         let mut result = Err(0);
+        let output = self.buffer.out_info();
+        let ignore = it.lookup_props & IGNORE_FLAGS;
         while it.idx > 0 {
             it.idx = it.idx.wrapping_sub(1);
-            match self.iter_match(&it, &self.buffer.out_info()[it.idx]) {
+            let info = &output[it.idx];
+            let glyph_props = u32::from(info.glyph_props);
+            if glyph_props & ignore != 0 {
+                continue;
+            }
+            if glyph_props & u32::from(gprops::MARK) != 0
+                && !self.match_properties_mark(info, info.glyph_props, it.lookup_props)
+            {
+                continue;
+            }
+            let skip = Self::may_skip_ignorable(&it, info);
+            match self.iter_match_after_skip(&it, info, skip) {
                 Match::Match => {
                     it.data_pos = it.data_pos.wrapping_add(1);
                     result = Ok(());

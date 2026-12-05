@@ -176,6 +176,9 @@ impl Bench {
     }
 
     fn wanted(&self, font: &str, item: &str) -> bool {
+        if let Some((wanted_font, wanted_item)) = self.filter.as_deref().and_then(|f| f.split_once(':')) {
+            return font == wanted_font && item == wanted_item;
+        }
         self.filter
             .as_ref()
             .is_none_or(|f| item.contains(f.as_str()) || font.contains(f.as_str()))
