@@ -521,10 +521,11 @@ impl ProgramIndex {
         }
     }
 
-    fn push_with(&mut self, append: impl FnOnce(&mut Vec<u8>)) {
+    fn push_with<T>(&mut self, append: impl FnOnce(&mut Vec<u8>) -> T) -> T {
         let start = self.data.len();
-        append(&mut self.data);
+        let result = append(&mut self.data);
         self.sizes.push(self.data.len().saturating_sub(start));
+        result
     }
 
     fn push(&mut self, bytes: &[u8]) {
@@ -973,6 +974,8 @@ fn subset_subrs<'c>(plan: &'c Plan, acc: &Acc<'_>, tag: Tag) -> Result<Subrs<'c>
     // With a cache the closures are computed from the parsed programs;
     // when dropping hints they are computed again without the hints.
     if cache.is_some() || drop_hints {
+        drop(gclosure);
+        drop(lclosures);
         let mut globals = SubrClosure::new(slots(subrs.gsubrs.len()));
         let mut locals = subrs
             .lsubrs
@@ -1150,14 +1153,11 @@ fn create(plan: &Plan, acc: &Acc<'_>, tag: Tag) -> Result<CffPlan, SubsetError> 
                 return Err(fail);
             }
             let mut env = Env::new(acc.char_string(old), acc.gsubrs, acc.local_subrs(fd));
-            let mut f = Flatten {
-                out: Vec::new(),
-                drop_hints,
-            };
-            if !cs::interpret(&mut env, &mut f) {
+            if !charstrings
+                .push_with(|out| cs::interpret(&mut env, &mut Flatten { out, drop_hints }))
+            {
                 return Err(fail);
             }
-            charstrings.push(&f.out);
         }
     } else {
         let subrs = subset_subrs(plan, acc, tag)?;
