@@ -192,7 +192,6 @@ impl<'a> Charset<'a> {
         Ok(CharsetIndex {
             charset: *self,
             starts,
-            buckets: LookupBuckets::new(starts, self.num_glyphs),
         })
     }
 
@@ -291,44 +290,6 @@ impl Iterator for Sids<'_> {
     }
 }
 
-/// Bounds a search to ranges near the requested glyph, without changing
-/// the caller's array of range starts.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-struct LookupBuckets {
-    ends: [u16; 33],
-    shift: u32,
-}
-
-impl LookupBuckets {
-    fn new(starts: &[u32], num_glyphs: u32) -> Option<Self> {
-        if starts.len() < 64 {
-            return None;
-        }
-        let count = u16::try_from(starts.len()).ok()?;
-        let shift = (u32::BITS - num_glyphs.saturating_sub(1).leading_zeros()).saturating_sub(5);
-        let mut ends = [count; 33];
-        let mut starts = starts.iter().peekable();
-        let mut offset = 0u16;
-        for (bucket, end) in ends.iter_mut().take(32).enumerate() {
-            let first = u32::try_from(bucket).ok()? << shift;
-            while starts.peek().is_some_and(|&&start| start < first) {
-                starts.next();
-                offset = offset.saturating_add(1);
-            }
-            *end = offset;
-        }
-        Some(Self { ends, shift })
-    }
-
-    fn bounds(&self, glyph: u32) -> Option<(usize, usize)> {
-        let bucket = to_usize(glyph >> self.shift);
-        // Include the last range that began before this bucket.
-        let start = self.ends.get(bucket)?.saturating_sub(1);
-        let end = *self.ends.get(bucket.saturating_add(1))?;
-        Some((usize::from(start), usize::from(end)))
-    }
-}
-
 /// A charset with the first glyph id of each of its ranges, for fast
 /// lookups (ADR 0025); built by [`Charset::index_into`] over an array
 /// the caller holds. Its answers always equal the [`Charset`] ones.
@@ -337,7 +298,6 @@ pub struct CharsetIndex<'a> {
     charset: Charset<'a>,
     /// The first glyph of each range, ascending.
     starts: &'a [u32],
-    buckets: Option<LookupBuckets>,
 }
 
 impl<'a> CharsetIndex<'a> {
@@ -361,17 +321,10 @@ impl<'a> CharsetIndex<'a> {
         if glyph == 0 {
             return Some(0);
         }
-        let (begin, end) = self
-            .buckets
-            .as_ref()
-            .and_then(|buckets| buckets.bounds(glyph))
-            .unwrap_or((0, self.starts.len()));
         let k = self
             .starts
-            .get(begin..end)?
             .partition_point(|&s| s <= glyph)
-            .checked_sub(1)?
-            .checked_add(begin)?;
+            .checked_sub(1)?;
         let start = *self.starts.get(k)?;
         let first = be::u16_at(b, k.saturating_mul(size))?;
         let sid = u32::from(first).checked_add(glyph.checked_sub(start)?)?;
