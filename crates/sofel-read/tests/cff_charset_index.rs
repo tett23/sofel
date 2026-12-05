@@ -244,3 +244,19 @@ fn random_charsets_agree() {
         check(&c);
     }
 }
+
+#[test]
+fn format2_ranges_cross_lookup_bucket_boundaries() {
+    let mut ranges = vec![(100, 1010); 128];
+    ranges[21] = (u16::MAX - 3, 15);
+    let table = format2(&ranges);
+    let charset = Charset::new(&table, 3, 128_350).unwrap();
+    let mut starts = vec![0; charset.num_ranges()];
+    let index = charset.index_into(&mut starts).unwrap();
+    for (glyph, expected) in charset.sids().enumerate() {
+        let glyph = glyph as u32;
+        assert_eq!(charset.sid(glyph), Some(expected), "linear glyph {glyph}");
+        assert_eq!(index.sid(glyph), Some(expected), "indexed glyph {glyph}");
+    }
+    assert_eq!(index.sid(128_350), None);
+}
