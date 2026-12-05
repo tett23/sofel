@@ -9,6 +9,8 @@
 //! `src/ot/apply.rs` and `src/ot/lookup/context.rs`, MIT; see
 //! THIRD_PARTY_NOTICES.md.
 
+use alloc::collections::BTreeMap;
+use alloc::rc::Rc;
 use alloc::vec::Vec;
 use core::cell::Cell;
 
@@ -191,6 +193,8 @@ pub(crate) struct ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
     pub(crate) font: &'f ShapeFont<'f, 'g, 'l, 's>,
     pub(crate) buffer: &'b mut Buffer,
     class_cache: Option<&'b ClassCache>,
+    chain_sets: BTreeMap<(usize, usize), Rc<IndexedChainSet<'a>>>,
+    cached_chain_rules: usize,
     pub(crate) direction: Direction,
     pub(crate) lookup_mask: Mask,
     pub(crate) lookup_index: usize,
@@ -223,6 +227,8 @@ impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
             font,
             buffer,
             class_cache,
+            chain_sets: BTreeMap::new(),
+            cached_chain_rules: 0,
             direction,
             lookup_mask: 1,
             lookup_index: usize::MAX,
@@ -1226,6 +1232,139 @@ fn chain_rule_apply<'a>(
     )
 }
 
+/// A temporary, bounded index for a heavily reused rule set in this stage.
+struct IndexedChainSet<'a> {
+    rules: Vec<ChainRule<'a>>,
+    input_first: BTreeMap<u32, Vec<usize>>,
+    lookahead_first: BTreeMap<u32, Vec<usize>>,
+    unconditional_first: Vec<usize>,
+}
+
+impl<'a> IndexedChainSet<'a> {
+    fn new(rules: Vec<ChainRule<'a>>) -> Self {
+        let mut index = Self {
+            rules,
+            input_first: BTreeMap::new(),
+            lookahead_first: BTreeMap::new(),
+            unconditional_first: Vec::new(),
+        };
+        for (pos, rule) in index.rules.iter().enumerate() {
+            if !rule.input.is_empty() {
+                if let Some(first) = rule.input.get(0) {
+                    index.input_first.entry(first).or_default().push(pos);
+                }
+            } else if !rule.lookahead.is_empty() {
+                if let Some(first) = rule.lookahead.get(0) {
+                    index.lookahead_first.entry(first).or_default().push(pos);
+                }
+            } else {
+                index.unconditional_first.push(pos);
+            }
+        }
+        index
+    }
+}
+
+fn take_first_rule_position(
+    input: &mut core::iter::Peekable<impl Iterator<Item = usize>>,
+    lookahead: &mut core::iter::Peekable<impl Iterator<Item = usize>>,
+    unconditional: &mut core::iter::Peekable<impl Iterator<Item = usize>>,
+) -> Option<usize> {
+    let heads = [
+        input.peek().copied(),
+        lookahead.peek().copied(),
+        unconditional.peek().copied(),
+    ];
+    let minimum = heads.into_iter().flatten().min()?;
+    if heads[0] == Some(minimum) {
+        input.next()
+    } else if heads[1] == Some(minimum) {
+        lookahead.next()
+    } else {
+        unconditional.next()
+    }
+}
+
+fn apply_indexed_chain_set<'a>(
+    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+    set: &IndexedChainSet<'a>,
+    m: RuleMatch<'a>,
+    first: Info,
+    unsafe_to1: usize,
+    second: Option<Info>,
+    unsafe_to2: usize,
+) -> bool {
+    let (first_input, first_lookahead) = match m {
+        RuleMatch::Glyphs => (first.codepoint, first.codepoint),
+        RuleMatch::Classes {
+            input, lookahead, ..
+        } => {
+            let glyph = GlyphId(first.codepoint);
+            (c.chain_class(input, glyph), c.chain_class(lookahead, glyph))
+        }
+    };
+    let mut input = set
+        .input_first
+        .get(&first_input)
+        .map_or(&[][..], Vec::as_slice)
+        .iter()
+        .copied()
+        .peekable();
+    let mut lookahead = set
+        .lookahead_first
+        .get(&first_lookahead)
+        .map_or(&[][..], Vec::as_slice)
+        .iter()
+        .copied()
+        .peekable();
+    let mut unconditional = set.unconditional_first.iter().copied().peekable();
+    let mut missed_to = None;
+    let mut next = 0usize;
+    while let Some(pos) = take_first_rule_position(&mut input, &mut lookahead, &mut unconditional) {
+        // A skipped run contains first-position mismatches only. Restore its
+        // contribution to the same deferred unsafe-to-concat range.
+        if pos > next && missed_to.is_none() {
+            missed_to = Some(unsafe_to1);
+        }
+        next = pos.wrapping_add(1);
+        let Some(rule) = set.rules.get(pos) else {
+            break;
+        };
+        let second_ok = match &second {
+            None => true,
+            Some(info) if rule.input.len() >= 2 => rule
+                .input
+                .get(1)
+                .is_some_and(|v| m.chain_value(c, info, v, true)),
+            Some(info) => {
+                let lookahead_pos = usize::from(rule.input.is_empty());
+                rule.lookahead.len() <= lookahead_pos
+                    || rule
+                        .lookahead
+                        .get(lookahead_pos)
+                        .is_some_and(|v| m.chain_value(c, info, v, false))
+            }
+        };
+        if !second_ok {
+            missed_to = Some(unsafe_to2);
+        } else if chain_rule_apply(c, rule, m) {
+            if let Some(end) = missed_to {
+                let idx = c.buffer.idx;
+                c.buffer.unsafe_to_concat(idx, end);
+            }
+            return true;
+        }
+    }
+    if next < set.rules.len() && missed_to.is_none() {
+        missed_to = Some(unsafe_to1);
+    }
+    if let Some(end) = missed_to {
+        let idx = c.buffer.idx;
+        c.buffer.unsafe_to_concat(idx, end);
+    }
+    false
+}
+
 /// `ChainRuleSet::apply`, with HarfBuzz's fast path for more than four
 /// rules.
 fn chain_rule_set_apply<'a>(
@@ -1237,6 +1376,32 @@ fn chain_rule_set_apply<'a>(
     let Ok(Some(set)) = sets.get(index) else {
         return false;
     };
+    let fast = if set.len() > 4 {
+        fast_path_glyphs(c)
+    } else {
+        None
+    };
+    if let Some((Some(first), end1, second, end2)) = fast
+        && set.len() >= 32
+    {
+        let key = (core::ptr::from_ref(sets).addr(), index);
+        let cached = if let Some(cached) = c.chain_sets.get(&key) {
+            Some(Rc::clone(cached))
+        } else if set.len() <= 32_768usize.saturating_sub(c.cached_chain_rules) {
+            let rules: Vec<_> = (0..set.len())
+                .filter_map(|i| set.get(i).ok().flatten())
+                .collect();
+            c.cached_chain_rules = c.cached_chain_rules.saturating_add(set.len());
+            let indexed = Rc::new(IndexedChainSet::new(rules));
+            c.chain_sets.insert(key, Rc::clone(&indexed));
+            Some(indexed)
+        } else {
+            None
+        };
+        if let Some(cached) = cached {
+            return apply_indexed_chain_set(c, &cached, m, first, end1, second, end2);
+        }
+    }
     let rules: Vec<ChainRule<'a>> = (0..set.len())
         .filter_map(|i| set.get(i).ok().flatten())
         .collect();
@@ -1246,7 +1411,7 @@ fn chain_rule_set_apply<'a>(
     if set.len() <= 4 {
         return slow(c);
     }
-    let Some((first, unsafe_to1, second, unsafe_to2)) = fast_path_glyphs(c) else {
+    let Some((first, unsafe_to1, second, unsafe_to2)) = fast else {
         return slow(c);
     };
     let Some(first) = first else {
@@ -1630,4 +1795,19 @@ mod class_cache_tests {
         assert_eq!(ClassCache::new().get(full, GlyphId(4)), 3);
         Ok(())
     }
+}
+
+#[cfg(test)]
+#[test]
+fn adr0123_i1_i2_index_merges_source_positions() {
+    let (mut input, mut lookahead, mut unconditional) = (
+        [1, 4, 10].into_iter().peekable(),
+        [2, 9].into_iter().peekable(),
+        [5, 11].into_iter().peekable(),
+    );
+    let mut merged = alloc::vec::Vec::new();
+    while let Some(pos) = take_first_rule_position(&mut input, &mut lookahead, &mut unconditional) {
+        merged.push(pos);
+    }
+    assert_eq!(merged, [1, 2, 4, 5, 9, 10, 11]);
 }
