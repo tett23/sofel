@@ -1336,7 +1336,7 @@ fn chain_rule_set_apply<'a>(
 const PROBE_PREPARED_DISPATCH: bool = option_env!("SOFEL_ADR0127_PROBE_DISPATCH").is_some();
 
 pub(crate) fn keep_probe_prepared_dispatch() {
-    core::hint::black_box(apply_prepared_chain_rule_set);
+    core::hint::black_box(apply_prepared_chain_rule_set as *const ());
 }
 
 // Only the caller checks the opt-in state. The plain function above is
