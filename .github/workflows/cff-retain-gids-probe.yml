@@ -99,6 +99,8 @@ jobs:
             cargo build --release --manifest-path bench/Cargo.toml --target wasm32-wasip1
             cp bench/target/wasm32-wasip1/release/sofel-bench.wasm "$out/$1.wasm"
           }
+          build_both D
+          git restore --source=17537e10bab1415863df2d053e6fe620b586bcb9 -- crates/sofel-subset
           build_both C
           base=05bd908675dd3fb9b45f67d5ee2f336d0e1eecdd
           git restore --source="$base" -- crates/sofel-write
@@ -106,13 +108,15 @@ jobs:
           git restore --source="$base" -- crates/sofel-subset
           build_both A
           git restore --source=HEAD -- crates/sofel-subset crates/sofel-write
-          for id in A B C; do
+          for id in A B C D; do
             SOFEL_CFF_PROBE_OUTPUT="$out/$id.otf" "$out/$id" \
               --once --filter 'subset prepared' --testdata target/testdata > "$out/$id-check.log" 2>&1
           done
           cmp "$out/A.otf" "$out/B.otf"
           cmp "$out/B.otf" "$out/C.otf"
-          sha256sum "$out/A.otf" "$out/B.otf" "$out/C.otf" | tee "$out/byte-match.txt"
+          cmp "$out/C.otf" "$out/D.otf"
+          sha256sum "$out"/[A-D].otf | tee "$out/byte-match.txt"
+          sha256sum "$out"/[A-D] "$out"/[A-D].wasm >> "$out/environment.txt"
       - name: Compare native and WASI on the same CPU
         shell: bash
         run: |
@@ -122,7 +126,7 @@ jobs:
           [[ "$cpu" =~ ^[0-9]+$ ]]
           printf 'Bench CPU=%s\n' "$cpu" >> "$out/environment.txt"
           for runner in native wasm; do
-            for trial in 1:A 2:B 3:C 4:C 5:B 6:A; do
+            for trial in 1:A 2:B 3:C 4:D 5:D 6:C 7:B 8:A; do
               round=${trial%:*}
               id=${trial#*:}
               if [ "$runner" = native ]; then
@@ -151,4 +155,6 @@ jobs:
             !${{ runner.temp }}/cff-probe/A
             !${{ runner.temp }}/cff-probe/B
             !${{ runner.temp }}/cff-probe/C
+            !${{ runner.temp }}/cff-probe/D
+            !${{ runner.temp }}/cff-probe/*.otf
             !${{ runner.temp }}/cff-probe/*.wasm

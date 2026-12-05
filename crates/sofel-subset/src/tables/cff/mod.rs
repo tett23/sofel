@@ -491,8 +491,50 @@ fn old_glyphs(plan: &Plan) -> impl Iterator<Item = (u32, u32)> + '_ {
     })
 }
 
+/// Programs stored consecutively, with INDEX item sizes kept separately.
+#[derive(Default)]
+struct ProgramIndex {
+    sizes: Vec<usize>,
+    data: Vec<u8>,
+}
+
+impl ProgramIndex {
+    fn new(count: usize) -> Self {
+        Self {
+            sizes: Vec::with_capacity(count),
+            data: Vec::new(),
+        }
+    }
+
+    fn push_with(&mut self, append: impl FnOnce(&mut Vec<u8>)) {
+        let start = self.data.len();
+        append(&mut self.data);
+        self.sizes.push(self.data.len().saturating_sub(start));
+    }
+
+    fn push(&mut self, bytes: &[u8]) {
+        self.push_with(|data| data.extend_from_slice(bytes));
+    }
+
+    fn copy_index(source: HbIndex<'_>) -> Self {
+        let mut out = Self::new(source.len() as usize);
+        for i in 0..source.len() {
+            out.push(source.get(i).unwrap_or(&[]));
+        }
+        out
+    }
+
+    fn write(&self, serializer: &mut Serializer, min_offset_size: u32) -> bool {
+        if !index_header(serializer, &self.sizes, min_offset_size) {
+            return false;
+        }
+        serializer.extend(&self.data);
+        !serializer.in_error()
+    }
+}
+
 /// The subsetting plan (`cff1_subset_plan`).
-struct CffPlan<'a> {
+struct CffPlan {
     num_glyphs: u32,
     drop_hints: bool,
     desubroutinize: bool,
@@ -510,9 +552,9 @@ struct CffPlan<'a> {
     enc_num_codes: u32,
     enc_ranges: Vec<(u32, u32)>,
     enc_supp: Vec<(u32, u32)>,
-    charstrings: Vec<Cow<'a, [u8]>>,
-    globalsubrs: Vec<Vec<u8>>,
-    localsubrs: Vec<Vec<Vec<u8>>>,
+    charstrings: ProgramIndex,
+    globalsubrs: ProgramIndex,
+    localsubrs: Vec<ProgramIndex>,
     /// `(old Font DICT, FontName)` of each kept Font DICT.
     fontdicts: Vec<(Option<usize>, u32)>,
 }
@@ -956,29 +998,27 @@ impl Subrs<'_> {
     }
 
     /// `encode_str`.
-    fn encode(&self, p: &Parsed, src: &[u8], fd: u32, hinting: bool) -> Vec<u8> {
-        let mut out = Vec::with_capacity(src.len());
+    fn encode(&self, out: &mut Vec<u8>, p: &Parsed, src: &[u8], fd: u32, hinting: bool) {
         let local_remap = self.local_remaps.get(fd as usize);
         if let Some(w) = p.prefix.filter(|_| !hinting && p.hint_dropped) {
-            cs::encode_num_cs(&mut out, w);
+            cs::encode_num_cs(out, w);
         }
         for t in p.values.iter().filter(|t| hinting || !t.hinting) {
             match t.op {
                 cs::CALLSUBR => {
                     let n = local_remap.map_or(0, |r| r.biased(t.subr_num));
-                    cs::encode_int(&mut out, n);
+                    cs::encode_int(out, n);
                 }
-                cs::CALLGSUBR => cs::encode_int(&mut out, self.global_remap.biased(t.subr_num)),
+                cs::CALLGSUBR => cs::encode_int(out, self.global_remap.biased(t.subr_num)),
                 _ => {}
             }
             out.extend_from_slice(src.get(t.start..t.end).unwrap_or(&[]));
         }
-        out
     }
 }
 
 /// `cff1_subset_plan::create`.
-fn create<'a>(plan: &Plan, acc: &Acc<'a>, tag: Tag) -> Result<CffPlan<'a>, SubsetError> {
+fn create(plan: &Plan, acc: &Acc<'_>, tag: Tag) -> Result<CffPlan, SubsetError> {
     let fail = SubsetError::Failed { tag };
     if plan.glyphs.old_gid(0) != Some(0) {
         return Err(fail);
@@ -1077,14 +1117,14 @@ fn create<'a>(plan: &Plan, acc: &Acc<'a>, tag: Tag) -> Result<CffPlan<'a>, Subse
 
     // Programs.
     let fd_count = acc.fd_count;
-    let mut globalsubrs = Vec::new();
-    let mut localsubrs: Vec<Vec<Vec<u8>>> = Vec::new();
+    let mut globalsubrs = ProgramIndex::default();
+    let mut localsubrs = Vec::new();
     const ENDCHAR: &[u8] = &[cs::ENDCHAR_BYTE];
-    let charstrings: Vec<Cow<'_, [u8]>> = if desubroutinize {
-        let mut out = Vec::new();
+    let mut charstrings = ProgramIndex::new(num_glyphs as usize);
+    if desubroutinize {
         for i in 0..num_glyphs {
             let Some(old) = plan.glyphs.old_gid(i) else {
-                out.push(Cow::Borrowed(ENDCHAR));
+                charstrings.push(ENDCHAR);
                 continue;
             };
             let fd = acc.fd(old);
@@ -1099,9 +1139,8 @@ fn create<'a>(plan: &Plan, acc: &Acc<'a>, tag: Tag) -> Result<CffPlan<'a>, Subse
             if !cs::interpret(&mut env, &mut f) {
                 return Err(fail);
             }
-            out.push(Cow::Owned(f.out));
+            charstrings.push(&f.out);
         }
-        out
     } else {
         let subrs = subset_subrs(plan, acc, tag)?;
         let identity_programs = !drop_hints
@@ -1117,74 +1156,70 @@ fn create<'a>(plan: &Plan, acc: &Acc<'a>, tag: Tag) -> Result<CffPlan<'a>, Subse
                     .get(fd as usize)
                     .is_some_and(|r| r.back.len() == acc.local_subrs(fd).len() as usize)
             });
-        let index_items = |ix: HbIndex<'_>| -> Vec<Vec<u8>> {
-            (0..ix.len())
-                .map(|i| ix.get(i).unwrap_or(&[]).to_vec())
-                .collect()
-        };
         if copy {
-            globalsubrs = index_items(acc.gsubrs);
+            globalsubrs = ProgramIndex::copy_index(acc.gsubrs);
             localsubrs = (0..fd_count)
                 .map(|fd| {
                     if fdmap.has(fd) {
-                        index_items(acc.local_subrs(fd))
+                        ProgramIndex::copy_index(acc.local_subrs(fd))
                     } else {
-                        Vec::new()
+                        ProgramIndex::default()
                     }
                 })
                 .collect();
-            (0..acc.num_glyphs())
-                .map(|g| Cow::Borrowed(acc.char_string(g)))
-                .collect()
+            for glyph in 0..acc.num_glyphs() {
+                charstrings.push(acc.char_string(glyph));
+            }
         } else {
             let hinting = !drop_hints;
-            let mut out = vec![Cow::Borrowed(ENDCHAR); num_glyphs as usize];
+            let mut last = 0u32;
             for &(gid, old) in &plan.glyphs.new_to_old {
+                while last < gid {
+                    charstrings.push(ENDCHAR);
+                    last = last.saturating_add(1);
+                }
+                last = last.saturating_add(1);
                 let fd = acc.fd(old);
                 if fd >= fd_count {
                     return Err(fail);
                 }
                 let p = subrs.charstring(gid, old).ok_or(fail)?;
-                let e = subrs.encode(p, acc.char_string(old), fd, hinting);
-                if let Some(o) = out.get_mut(gid as usize) {
-                    *o = Cow::Owned(e);
-                }
+                charstrings
+                    .push_with(|out| subrs.encode(out, p, acc.char_string(old), fd, hinting));
             }
-            globalsubrs = subrs
-                .global_remap
-                .back
-                .iter()
-                .map(|&old| {
-                    let p = subrs.gsubrs.get(old as usize);
-                    let src = acc.gsubrs.get(old).unwrap_or(&[]);
-                    p.map_or_else(Vec::new, |p| subrs.encode(p, src, 0, hinting))
-                })
-                .collect();
+            while last < num_glyphs {
+                charstrings.push(ENDCHAR);
+                last = last.saturating_add(1);
+            }
+            let encode_index = |source: HbIndex<'_>, parsed: &[Parsed], remap: &Remap, fd| {
+                let mut result = ProgramIndex::new(remap.back.len());
+                for &old in &remap.back {
+                    let src = source.get(old).unwrap_or(&[]);
+                    result.push_with(|out| {
+                        if let Some(p) = parsed.get(old as usize) {
+                            subrs.encode(out, p, src, fd, hinting);
+                        }
+                    });
+                }
+                result
+            };
+            globalsubrs = encode_index(acc.gsubrs, &subrs.gsubrs, &subrs.global_remap, 0);
             localsubrs = (0..fd_count)
                 .map(|fd| {
                     if !fdmap.has(fd) {
-                        return Vec::new();
+                        return ProgramIndex::default();
                     }
-                    let ls = acc.local_subrs(fd);
-                    let parsed = subrs.lsubrs.get(fd as usize);
+                    let parsed = subrs.lsubrs.get(fd as usize).map_or(&[][..], Vec::as_slice);
                     subrs
                         .local_remaps
                         .get(fd as usize)
-                        .map_or_else(Vec::new, |r| {
-                            r.back
-                                .iter()
-                                .map(|&old| {
-                                    let p = parsed.and_then(|v| v.get(old as usize));
-                                    let src = ls.get(old).unwrap_or(&[]);
-                                    p.map_or_else(Vec::new, |p| subrs.encode(p, src, fd, hinting))
-                                })
-                                .collect()
+                        .map_or_else(ProgramIndex::default, |r| {
+                            encode_index(acc.local_subrs(fd), parsed, r, fd)
                         })
                 })
                 .collect();
-            out
         }
-    };
+    }
 
     // plan_subset_encoding
     let mut enc_ranges = Vec::new();
@@ -1231,7 +1266,8 @@ fn create<'a>(plan: &Plan, acc: &Acc<'a>, tag: Tag) -> Result<CffPlan<'a>, Subse
     } else {
         vec![(None, UNDEF_SID)]
     };
-    if charstrings.len() != num_glyphs as usize || fontdicts.len() != subset_fdcount as usize {
+    if charstrings.sizes.len() != num_glyphs as usize || fontdicts.len() != subset_fdcount as usize
+    {
         return Err(fail);
     }
     Ok(CffPlan {
@@ -1390,15 +1426,7 @@ fn serialize(s: &mut Serializer, acc: &Acc<'_>, p: &CffPlan) -> bool {
 
     // CharStrings first, so that they are laid out last.
     s.push();
-    let sizes = p.charstrings.iter().map(|cs| cs.len()).collect::<Vec<_>>();
-    if !index_header(s, &sizes, p.min_charstrings_off_size) {
-        s.pop_discard();
-        return false;
-    }
-    for cs in &p.charstrings {
-        s.extend(cs);
-    }
-    if s.in_error() {
+    if !p.charstrings.write(s, p.min_charstrings_off_size) {
         s.pop_discard();
         return false;
     }
@@ -1412,10 +1440,9 @@ fn serialize(s: &mut Serializer, acc: &Acc<'_>, p: &CffPlan) -> bool {
             continue;
         }
         let mut subrs_link = 0;
-        let local = p.localsubrs.get(i).map_or(&[][..], Vec::as_slice);
-        if !local.is_empty() {
+        if let Some(local) = p.localsubrs.get(i).filter(|local| !local.sizes.is_empty()) {
             s.push();
-            if !index(s, local, 0) {
+            if !local.write(s, 0) {
                 s.pop_discard();
                 return false;
             }
@@ -1581,7 +1608,7 @@ fn serialize(s: &mut Serializer, acc: &Acc<'_>, p: &CffPlan) -> bool {
 
     // Global subroutines.
     s.push();
-    if !index(s, &p.globalsubrs, 0) {
+    if !p.globalsubrs.write(s, 0) {
         s.pop_discard();
         return false;
     }
