@@ -97,6 +97,20 @@ static int count_cubic(const FT_Vector *c1, const FT_Vector *c2, const FT_Vector
 }
 static const FT_Outline_Funcs counting = { count_move, count_line, count_conic, count_cubic, 0, 0 };
 
+/* Same outline checksum as bft_autohint, using the native TrueType driver. */
+long bft_native_hint(void *face, unsigned gid)
+{
+  FT_Face f = (FT_Face)face;
+  long sum;
+  if (FT_Load_Glyph(f, gid, FT_LOAD_NO_AUTOHINT | FT_LOAD_NO_BITMAP) != 0 ||
+      f->glyph->format != FT_GLYPH_FORMAT_OUTLINE)
+    return -1;
+  sum = f->glyph->advance.x;
+  for (int i = 0; i < f->glyph->outline.n_points; i++)
+    sum += f->glyph->outline.points[i].x + f->glyph->outline.points[i].y;
+  return sum;
+}
+
 /* Loads (NO_HINTING | NO_BITMAP, plus NO_SCALE when unscaled) and
  * decomposes a glyph; returns the number of commands, or -1. */
 long bft_outline(void *face, unsigned gid, int unscaled)

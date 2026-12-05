@@ -570,6 +570,7 @@ pub struct Outlines<'data, 'loc, 'source> {
     location: &'loc sofel_font::var::Location<'source>,
     format: Format<'data>,
     extents: HbExtents<'data, 'loc, 'source>,
+    tricky_face: tt_policy::TrickyFace,
 }
 
 impl<'data, 'loc, 'source> Outlines<'data, 'loc, 'source> {
@@ -591,6 +592,7 @@ impl<'data, 'loc, 'source> Outlines<'data, 'loc, 'source> {
             location: instance.location(),
             format,
             extents: HbExtents::new(instance),
+            tricky_face: tt_policy::TrickyFace::default(),
         }
     }
 
@@ -604,6 +606,7 @@ impl<'data, 'loc, 'source> Outlines<'data, 'loc, 'source> {
             location,
             format: self.format,
             extents: self.extents.with_location(location),
+            tricky_face: self.tricky_face.clone(),
         }
     }
 
@@ -956,7 +959,8 @@ impl<'data, 'loc, 'source> Outlines<'data, 'loc, 'source> {
             return self.load_with_hint(glyph, ppem, mode, target, scratch);
         }
         scratch.clear();
-        let hint = tt_hint::Interpreter::native(self.instance(), ppem, target, version)?;
+        let tricky = version == 40 && self.tricky_face.get(&self.font);
+        let hint = tt_hint::Interpreter::native(self.instance(), ppem, target, version, tricky)?;
         let device_width = hint
             .0
             .device_width_allowed()

@@ -1,5 +1,7 @@
 //! FreeType TrueType driver policies for native hinting (sofel ADR 0064).
 //! The known face names and table signatures are from ttobjs.c, FreeType Project License.
+use core::sync::atomic::{AtomicU8, Ordering};
+
 use sofel_font::{
     Font,
     read::{Tag, validate::checksum},
@@ -122,7 +124,34 @@ fn ascii_name(font: &Font<'_>, id: u16) -> Option<alloc::vec::Vec<u8>> {
     })
 }
 
-pub(super) fn tricky(font: &Font<'_>) -> bool {
+/// Lazily classify an immutable font without making the Outlines constructor
+/// validate TrueType hinting policy for callers using only unhinted outlines.
+#[derive(Debug, Default)]
+pub(super) struct TrickyFace(AtomicU8);
+
+impl Clone for TrickyFace {
+    fn clone(&self) -> Self {
+        Self(AtomicU8::new(self.0.load(Ordering::Relaxed)))
+    }
+}
+
+impl TrickyFace {
+    pub(super) fn get(&self, font: &Font<'_>) -> bool {
+        match self.0.load(Ordering::Relaxed) {
+            1 => false,
+            2 => true,
+            _ => {
+                let result = tricky(font);
+                // A concurrent first query can repeat the calculation. Both
+                // queries read the same immutable font and publish one value.
+                self.0.store(if result { 2 } else { 1 }, Ordering::Relaxed);
+                result
+            }
+        }
+    }
+}
+
+fn tricky(font: &Font<'_>) -> bool {
     let wws = font
         .os2()
         .is_some_and(|table| table.fs_selection() & 256 != 0);
