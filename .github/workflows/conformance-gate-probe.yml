@@ -1,0 +1,61 @@
+name: Conformance gate injection trial
+run-name: Conformance gate trial ${{ github.ref_name }}
+
+on:
+  push:
+    branches:
+      - codex/probe-ci-conformance-gate/fail-shard
+      - codex/probe-ci-conformance-gate/cancel-victim
+      - codex/probe-ci-conformance-gate/cancel-kick
+
+permissions:
+  contents: read
+
+jobs:
+  conformance:
+    name: conformance (${{ matrix.shard }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [heavy, rest]
+    # Both cancellation refs use the same group for only the heavy job.
+    concurrency:
+      group: ${{ matrix.shard == 'heavy' && startsWith(github.ref_name, 'codex/probe-ci-conformance-gate/cancel-') && 'sofel-adr0129-gate-injection-heavy' || format('sofel-adr0129-gate-{0}-{1}', github.run_id, matrix.shard) }}
+      cancel-in-progress: true
+    steps:
+      - name: Inject a single shard outcome
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          if [ "$SHARD" = heavy ]; then
+            case "$GITHUB_REF_NAME" in
+              */fail-shard) echo 'Injected heavy-shard failure'; exit 19 ;;
+              */cancel-victim) echo 'Waiting for the other ref to cancel this job'; sleep 300 ;;
+            esac
+          fi
+          echo "$SHARD finished"
+
+  ci-result:
+    name: ci-result (gate injection trial)
+    if: always()
+    needs: [conformance]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check conformance through the existing result gate
+        env:
+          CONFORMANCE_RESULT: ${{ needs.conformance.result }}
+          CHANGES_RESULT: success
+          ADR_RESULT: success
+          DOCS_ONLY: 'false'
+          RUST_RESULT: success
+          GENERATORS_RESULT: success
+          WASM_RESULT: success
+          FUZZ_RESULT: success
+          BENCH_RESULT: success
+          CAPI_WASM_RESULT: success
+        run: bash scripts/ci-result.sh
