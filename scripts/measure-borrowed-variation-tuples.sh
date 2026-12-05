@@ -14,15 +14,19 @@ cpu=$(awk '$1=="Cpus_allowed_list:" {split($2, cpus, /[-,]/); print cpus[1]}' /p
     git -C "$data/harfbuzz" rev-parse HEAD
     git -C "$data/freetype" rev-parse HEAD
 } > "$out/environment.txt"
-for tree in . target/variation-base; do
+for tree in . target/variation-base target/variation-tuples; do
     cargo build --release --manifest-path "$tree/bench/Cargo.toml"
     cargo build --release --manifest-path "$tree/bench/Cargo.toml" --target wasm32-wasip1
 done
 for platform in native wasi; do
     round=0
-    for mode in A B B A; do
+    for mode in A B C C B A; do
         round=$((round+1))
-        if [ "$mode" = A ]; then tree=target/variation-base; else tree=.; fi
+        case "$mode" in
+            A) tree=target/variation-base ;;
+            B) tree=target/variation-tuples ;;
+            C) tree=. ;;
+        esac
         log="$out/$platform-$round-$mode.log"
         if [ "$platform" = native ]; then
             taskset -c "$cpu" "$tree/bench/target/release/sofel-bench" --filter wght= --testdata "$data" > "$log" 2>&1

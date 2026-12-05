@@ -412,22 +412,20 @@ fn glyph_data<'a>(
         .ok_or(GvarError::InvalidData)
 }
 
-fn point_indices(
-    tuple: &TupleVariation<'_>,
-    shared: Option<gvar::PackedPoints<'_>>,
+// An absent point list applies the deltas to every point in order.
+fn point_indices<'a>(
+    tuple: &TupleVariation<'a>,
+    shared: Option<gvar::PackedPoints<'a>>,
     count: usize,
-) -> (Vec<usize>, bool) {
-    let points = tuple.points().or(shared);
-    match points {
-        Some(points) if !points.is_all() => (
-            points
-                .iter()
-                .filter_map(|i| usize::try_from(i).ok())
-                .collect(),
-            false,
-        ),
-        _ => ((0..count).collect(), true),
-    }
+) -> (impl Iterator<Item = usize> + use<'a>, bool) {
+    let points = tuple.points().or(shared).filter(|points| !points.is_all());
+    let all = points.is_none();
+    let selected = points
+        .into_iter()
+        .flat_map(|points| points.iter())
+        .filter_map(|index| usize::try_from(index).ok());
+    let implicit = if all { 0..count } else { 0..0 };
+    (implicit.chain(selected), all)
 }
 
 fn flush_hb(points: &mut [Point<f32>], deltas: &[Point<f32>], start: usize) {
@@ -484,11 +482,11 @@ pub fn apply_hb(
             .ok_or(GvarError::InvalidData)?;
         let (indices, all) = point_indices(&tuple, shared_points, count);
         if all && !private_any {
-            for ((point_index, dx), dy) in indices.iter().zip(x.iter()).zip(y.iter()) {
-                if *point_index >= start {
+            for ((point_index, dx), dy) in indices.zip(x.iter()).zip(y.iter()) {
+                if point_index >= start {
                     let point = scratch
                         .working
-                        .get_mut(*point_index)
+                        .get_mut(point_index)
                         .ok_or(GvarError::InvalidData)?;
                     point.x += f32::from(dx) * scalar;
                     point.y += f32::from(dy) * scalar;
@@ -506,18 +504,18 @@ pub fn apply_hb(
             scratch.pending.fill(Point::default());
             scratch.explicit.fill(false);
         }
-        for ((point_index, dx), dy) in indices.iter().zip(x.iter()).zip(y.iter()) {
-            if *point_index < start {
+        for ((point_index, dx), dy) in indices.zip(x.iter()).zip(y.iter()) {
+            if point_index < start {
                 continue;
             }
             let point = scratch
                 .pending
-                .get_mut(*point_index)
+                .get_mut(point_index)
                 .ok_or(GvarError::InvalidData)?;
             point.x += f32::from(dx) * scalar;
             point.y += f32::from(dy) * scalar;
             if !all {
-                scratch.explicit[*point_index] = true;
+                scratch.explicit[point_index] = true;
             }
         }
         if !all && !phantom_only {
@@ -568,10 +566,10 @@ pub fn apply_ft(
             .ok_or(GvarError::InvalidData)?;
         let (indices, all) = point_indices(&tuple, shared_points, count);
         if all {
-            for ((point_index, dx), dy) in indices.iter().zip(x.iter()).zip(y.iter()) {
+            for ((point_index, dx), dy) in indices.zip(x.iter()).zip(y.iter()) {
                 let point = scratch
                     .deltas
-                    .get_mut(*point_index)
+                    .get_mut(point_index)
                     .ok_or(GvarError::InvalidData)?;
                 point.x = point.x.wrapping_add(mul_fix(i32::from(dx) << 16, scalar));
                 point.y = point.y.wrapping_add(mul_fix(i32::from(dy) << 16, scalar));
@@ -579,14 +577,14 @@ pub fn apply_ft(
         } else {
             scratch.out.copy_from_slice(&scratch.original);
             scratch.explicit.fill(false);
-            for ((point_index, dx), dy) in indices.iter().zip(x.iter()).zip(y.iter()) {
+            for ((point_index, dx), dy) in indices.zip(x.iter()).zip(y.iter()) {
                 let point = scratch
                     .out
-                    .get_mut(*point_index)
+                    .get_mut(point_index)
                     .ok_or(GvarError::InvalidData)?;
                 point.x = point.x.wrapping_add(mul_fix(i32::from(dx) << 16, scalar));
                 point.y = point.y.wrapping_add(mul_fix(i32::from(dy) << 16, scalar));
-                scratch.explicit[*point_index] = true;
+                scratch.explicit[point_index] = true;
             }
             infer_ft(&scratch.original, &mut scratch.out, &scratch.explicit);
             for (delta, (out, original)) in scratch

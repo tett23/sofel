@@ -84,7 +84,13 @@ pub(super) fn items(bench: &mut Bench, data: &Path) {
         );
         if bench.wanted(name, alternate_item) {
             // The setters must see a different design position every time.
-            let weights = [Variation { value: 499.0, ..weight }, weight];
+            let weights = [
+                Variation {
+                    value: 499.0,
+                    ..weight
+                },
+                weight,
+            ];
             let mut pair = weights.map(|setting| {
                 Location::new(&font, None, &[setting])
                     .ft_design_coords()
