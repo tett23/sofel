@@ -1,6 +1,6 @@
 # ADR 0147: CIの参照ツールのキャッシュをビルド入力で識別する
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
