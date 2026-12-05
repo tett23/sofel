@@ -107,19 +107,13 @@ pub(crate) fn need(data: &[u8], len: usize) -> Result<(), ReadError> {
 /// for which `cmp` (the key compared with entry `i`) is `Equal`, probing
 /// the middle of `[min, max]` rounded down.
 pub(crate) fn hb_bsearch(len: usize, cmp: impl Fn(usize) -> Option<Ordering>) -> Option<usize> {
-    hb_bsearch_with(len, |i| cmp(i).map(|order| (order, i)))
-}
-
-/// Carries the entry returned by the matching probe to the caller.
-fn hb_bsearch_with<T>(len: usize, probe: impl Fn(usize) -> Option<(Ordering, T)>) -> Option<T> {
     let (mut min, mut max) = (0usize, len.checked_sub(1)?);
     while min <= max {
         let mid = min.saturating_add(max) / 2;
-        let (order, value) = probe(mid)?;
-        match order {
+        match cmp(mid)? {
             Ordering::Less => max = mid.checked_sub(1)?,
             Ordering::Greater => min = mid.saturating_add(1),
-            Ordering::Equal => return Some(value),
+            Ordering::Equal => return Some(mid),
         }
     }
     None
@@ -201,6 +195,25 @@ fn range16(&[a, b, c, d, e, f]: &[u8; 6]) -> (GlyphId, GlyphId, u32) {
         GlyphId(u32::from(u16::from_be_bytes([c, d]))),
         u32::from(u16::from_be_bytes([e, f])),
     )
+}
+
+fn coverage_range16(ranges: &[[u8; 6]], glyph: GlyphId) -> Option<u32> {
+    let glyph = u16::try_from(glyph.0).ok()?;
+    let (mut min, mut max) = (0usize, ranges.len().checked_sub(1)?);
+    while min <= max {
+        let mid = min.saturating_add(max) / 2;
+        let &[a, b, c, d, e, f] = ranges.get(mid)?;
+        let first = u16::from_be_bytes([a, b]);
+        if glyph < first {
+            max = mid.checked_sub(1)?;
+        } else if glyph <= u16::from_be_bytes([c, d]) {
+            let start = u32::from(u16::from_be_bytes([e, f]));
+            return Some(start.wrapping_add(u32::from(glyph.wrapping_sub(first))));
+        } else {
+            min = mid.saturating_add(1);
+        }
+    }
+    None
 }
 
 fn compare_range(glyph: GlyphId, first: GlyphId, last: GlyphId) -> Ordering {
@@ -306,13 +319,7 @@ impl<'a> Coverage<'a> {
                 })?;
                 u32::try_from(i).ok()
             }
-            LayoutRecords::Ranges(ranges) => {
-                let (first, last, start) = hb_bsearch_with(ranges.len(), |i| {
-                    let range = range16(ranges.get(i)?);
-                    Some((compare_range(glyph, range.0, range.1), range))
-                })?;
-                (first <= last).then(|| start.wrapping_add(glyph.0.wrapping_sub(first.0)))
-            }
+            LayoutRecords::Ranges(ranges) => coverage_range16(ranges, glyph),
             LayoutRecords::WideWords(_) => {
                 let i = hb_bsearch(self.num_records(), |i| self.glyph(i).map(|x| glyph.cmp(&x)))?;
                 u32::try_from(i).ok()
