@@ -1,8 +1,8 @@
-name: Combined performance comparison
+name: Combined full-scope short comparison
 
 on:
   push:
-    branches: [codex/probe-combined-performance]
+    branches: [codex/probe-combined-performance-short]
 
 permissions:
   contents: read
@@ -17,6 +17,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
+        platform: [native, wasi]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     steps:
@@ -72,33 +73,51 @@ jobs:
       - name: Build FreeType and HarfBuzz
         if: steps.benchmark-libraries.outputs.cache-hit != 'true'
         run: sh scripts/build-bench-c.sh
-      - name: Measure full baseline and combined variant on this runner
+      - name: Measure every item with five samples per side
         shell: bash
+        env:
+          PLATFORM: ${{ matrix.platform }}
         run: |
           set -euo pipefail
           base="$RUNNER_TEMP/combined-stock"
           out="$RUNNER_TEMP/bench-record"
+          data="$GITHUB_WORKSPACE/target/testdata"
+          mkdir -p "$out"
           git worktree add --detach "$base" 268fe2e2
           mkdir -p "$base/target"
-          ln -s "$GITHUB_WORKSPACE/target/testdata" "$base/target/testdata"
           ln -s "$GITHUB_WORKSPACE/target/bench-c" "$base/target/bench-c"
-          pin=
+          cp bench/src/harness.rs "$base/bench/src/harness.rs"
+          pin=()
           if [ "$(uname -s)" = Linux ]; then
             cpu=$(awk '$1 == "Cpus_allowed_list:" { split($2, cpus, /[-,]/); print cpus[1] }' /proc/self/status)
             test -n "$cpu"
-            pin="taskset -c $cpu "
+            pin=(taskset -c "$cpu")
           fi
-          export SOFEL_BENCH_NATIVE="${pin}bench/target/release/sofel-bench"
-          export SOFEL_BENCH_WASM="${pin}wasmtime run -W exceptions=y --dir target/testdata bench/target/wasm32-wasip1/release/sofel-bench.wasm"
+          {
+            printf 'stock=%s
+candidate=%s
+platform=%s
+samples=5
+' "$(git -C "$base" rev-parse HEAD)" "$(git rev-parse HEAD)" "$PLATFORM"
+            uname -a
+            rustc -Vv
+            printf 'image=%s %s
+' "${ImageOS:-}" "${ImageVersion:-}"
+          } > "$out/environment.txt"
           for tree in "$base" "$GITHUB_WORKSPACE"; do
-            cargo build --release --manifest-path "$tree/bench/Cargo.toml"
-            cargo build --release --manifest-path "$tree/bench/Cargo.toml" --target wasm32-wasip1
+            if [ "$tree" = "$base" ]; then side=stock; else side=candidate; fi
+            if [ "$PLATFORM" = native ]; then
+              cargo build --release --manifest-path "$tree/bench/Cargo.toml"
+              "${pin[@]}" "$tree/bench/target/release/sofel-bench" --testdata "$data" > "$out/$side.md" 2> "$out/$side.log"
+            else
+              cargo build --release --manifest-path "$tree/bench/Cargo.toml" --target wasm32-wasip1
+              "${pin[@]}" wasmtime run -W exceptions=y --dir "$data" "$tree/bench/target/wasm32-wasip1/release/sofel-bench.wasm" --testdata "$data" > "$out/$side.md" 2> "$out/$side.log"
+            fi
+            grep -q '^| ' "$out/$side.md"
           done
-          (cd "$base" && sh scripts/bench-record.sh --subject combined-stock --out "$out")
-          sh scripts/bench-record.sh --subject combined-candidate --out "$out"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: combined-performance-${{ runner.os }}-${{ runner.arch }}
+          name: combined-short-${{ runner.os }}-${{ runner.arch }}-${{ matrix.platform }}
           path: ${{ runner.temp }}/bench-record
           if-no-files-found: error
