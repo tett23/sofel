@@ -30,7 +30,7 @@ HarfBuzzのシェーピングと、FreeTypeのグリフの読み込み、ヒン�
 
 | 機能 | 記載内容 |
 | --- | --- |
-| [フォント、テーブル、可変軸](specifications/fonts.md) | 形式別の読み込み、検証、メトリクスと可変軸、WOFF・WOFF2の読み書き |
+| [フォント、テーブル、可変軸](specifications/fonts.md) | 形式別の読み込み、検証、フォント情報、メトリクスと可変軸、WOFF・WOFF2の読み書き |
 | [文字の性質とシェーピング](specifications/shaping.md) | Unicode、言語とスクリプト、OpenTypeとAATの置換および位置調整 |
 | [輪郭と描画](specifications/rendering.md) | 輪郭とヒンティング、カラーグリフ、ベクトル出力、ラスタライズ |
 | [サブセット化と直列化](specifications/subsetting.md) | グリフの閉包と再番号付け、テーブルの出力、可変フォントのインスタンス化 |

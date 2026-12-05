@@ -33,6 +33,23 @@ pub struct NameRecord {
     pub offset: u16,
 }
 
+/// Why a name or language-tag string could not be decoded (ADR 0134).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DecodeError {
+    /// The encoding of this record is unsupported.
+    UnsupportedEncoding,
+    /// The bytes are not a well-formed string in the declared encoding.
+    InvalidString,
+    /// The record does not identify a readable range of string storage.
+    UnreadableString,
+}
+
+#[derive(Clone, Copy)]
+enum Encoding {
+    Utf16Be,
+    MacRoman,
+}
+
 /// One language tag record of format 1.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct LangTagRecord {
@@ -141,6 +158,43 @@ impl<'a> Name<'a> {
         self.storage(record.offset, record.length)
     }
 
+    /// Strictly decodes one record from this table without allocating.
+    ///
+    /// Checks the entire string before returning its characters, including
+    /// a valid storage range and paired UTF-16 surrogates.
+    pub fn decode_record(
+        &self,
+        record: &NameRecord,
+    ) -> Result<impl Iterator<Item = char> + use<'a>, DecodeError> {
+        let data = self.strict_storage(record.offset, record.length)?;
+        let encoding = match (record.platform_id, record.encoding_id) {
+            (0, 0..=4) | (3, 0..=2 | 6 | 10) => Encoding::Utf16Be,
+            (1, 0) => Encoding::MacRoman,
+            _ => return Err(DecodeError::UnsupportedEncoding),
+        };
+        decode(data, encoding)
+    }
+
+    /// Strictly decodes a format 1 language tag at its zero-based index.
+    pub fn decode_lang_tag(
+        &self,
+        index: usize,
+    ) -> Result<impl Iterator<Item = char> + use<'a>, DecodeError> {
+        let tag = self.lang_tag(index).ok_or(DecodeError::UnreadableString)?;
+        decode(
+            self.strict_storage(tag.offset, tag.length)?,
+            Encoding::Utf16Be,
+        )
+    }
+
+    fn strict_storage(&self, offset: u16, length: u16) -> Result<&'a [u8], DecodeError> {
+        if usize::from(self.storage_offset) < needed(self.data) {
+            return Err(DecodeError::UnreadableString);
+        }
+        self.storage(offset, length)
+            .ok_or(DecodeError::UnreadableString)
+    }
+
     /// `langTagCount`: the number of language tag records (0 in format 0).
     pub fn lang_tag_count(&self) -> u16 {
         u16::try_from(self.lang_tags.len()).unwrap_or(u16::MAX)
@@ -165,6 +219,55 @@ impl<'a> Name<'a> {
         be::slice_at(self.data, start, usize::from(length))
     }
 }
+
+fn decode(data: &[u8], encoding: Encoding) -> Result<impl Iterator<Item = char>, DecodeError> {
+    let (utf16, roman) = match encoding {
+        Encoding::Utf16Be => {
+            let (units, trailing) = data.as_chunks::<2>();
+            let decoded = char::decode_utf16(units.iter().copied().map(u16::from_be_bytes));
+            if !trailing.is_empty() || decoded.clone().any(|unit| unit.is_err()) {
+                return Err(DecodeError::InvalidString);
+            }
+            (Some(decoded), None)
+        }
+        Encoding::MacRoman => (None, Some(data)),
+    };
+    Ok(utf16
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .chain(roman.into_iter().flatten().copied().map(decode_mac_roman)))
+}
+
+fn decode_mac_roman(byte: u8) -> char {
+    match byte {
+        0..=127 => char::from(byte),
+        _ => MAC_ROMAN
+            .get(usize::from(byte & 0x7f))
+            .copied()
+            .unwrap_or_default(),
+    }
+}
+
+// Macintosh Roman upper half, in byte order. ASCII occupies the lower half.
+// <https://www.unicode.org/Public/MAPPINGS/VENDORS/APPLE/ROMAN.TXT>
+const MAC_ROMAN: [char; 128] = [
+    '\u{c4}', '\u{c5}', '\u{c7}', '\u{c9}', '\u{d1}', '\u{d6}', '\u{dc}', '\u{e1}', '\u{e0}',
+    '\u{e2}', '\u{e4}', '\u{e3}', '\u{e5}', '\u{e7}', '\u{e9}', '\u{e8}', '\u{ea}', '\u{eb}',
+    '\u{ed}', '\u{ec}', '\u{ee}', '\u{ef}', '\u{f1}', '\u{f3}', '\u{f2}', '\u{f4}', '\u{f6}',
+    '\u{f5}', '\u{fa}', '\u{f9}', '\u{fb}', '\u{fc}', '\u{2020}', '\u{b0}', '\u{a2}', '\u{a3}',
+    '\u{a7}', '\u{2022}', '\u{b6}', '\u{df}', '\u{ae}', '\u{a9}', '\u{2122}', '\u{b4}', '\u{a8}',
+    '\u{2260}', '\u{c6}', '\u{d8}', '\u{221e}', '\u{b1}', '\u{2264}', '\u{2265}', '\u{a5}',
+    '\u{b5}', '\u{2202}', '\u{2211}', '\u{220f}', '\u{3c0}', '\u{222b}', '\u{aa}', '\u{ba}',
+    '\u{3a9}', '\u{e6}', '\u{f8}', '\u{bf}', '\u{a1}', '\u{ac}', '\u{221a}', '\u{192}', '\u{2248}',
+    '\u{2206}', '\u{ab}', '\u{bb}', '\u{2026}', '\u{a0}', '\u{c0}', '\u{c3}', '\u{d5}', '\u{152}',
+    '\u{153}', '\u{2013}', '\u{2014}', '\u{201c}', '\u{201d}', '\u{2018}', '\u{2019}', '\u{f7}',
+    '\u{25ca}', '\u{ff}', '\u{178}', '\u{2044}', '\u{20ac}', '\u{2039}', '\u{203a}', '\u{fb01}',
+    '\u{fb02}', '\u{2021}', '\u{b7}', '\u{201a}', '\u{201e}', '\u{2030}', '\u{c2}', '\u{ca}',
+    '\u{c1}', '\u{cb}', '\u{c8}', '\u{cd}', '\u{ce}', '\u{cf}', '\u{cc}', '\u{d3}', '\u{d4}',
+    '\u{f8ff}', '\u{d2}', '\u{da}', '\u{db}', '\u{d9}', '\u{131}', '\u{2c6}', '\u{2dc}', '\u{af}',
+    '\u{2d8}', '\u{2d9}', '\u{2da}', '\u{b8}', '\u{2dd}', '\u{2db}', '\u{2c7}',
+];
 
 /// Checks a `name` table: an unknown format and truncated records (and
 /// nothing else then), strings and language tags outside the table,

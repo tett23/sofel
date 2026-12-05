@@ -2,7 +2,7 @@
 use std::ffi::OsString;
 use std::io::{Write, stderr, stdout};
 
-use sofel_cli::{hint, paint, render, shape, subset, validate};
+use sofel_cli::{hint, info, paint, render, shape, subset, validate};
 
 struct Command {
     name: &'static str,
@@ -15,6 +15,12 @@ const RENDER_EXAMPLE: &str =
     "sofel render --ppem 48 --text \"office & affix\" font.ttf > sample.pgm";
 
 const COMMANDS: &[Command] = &[
+    Command {
+        name: "info",
+        purpose: "Inspect font licenses and OpenType features",
+        help: info::HELP,
+        example: "sofel info --json font.ttc",
+    },
     Command {
         name: "hint",
         purpose: "Inspect an auto-hinted glyph slot",
@@ -113,6 +119,7 @@ fn run(args: &[OsString], out: &mut dyn Write, err: &mut dyn Write) -> std::io::
     }
     Ok(match cmd.name {
         "hint" => hint::run(rest, out, err),
+        "info" => info::run(rest, out, err),
         "render" => render::run_unified(rest, out, err),
         "shape" => shape::run(rest, out, err),
         "paint" => paint::run(rest, out, err),

@@ -267,6 +267,17 @@ sofel-woff --format woff font.ttf -o font.woff
 sofel-subset --font-file=font.ttf --unicodes=41-5A -o - | sofel-woff --format woff2 - -o subset.woff2
 ```
 
+### `sofel info`
+
+フェイス名と版、埋め込みライセンス、埋め込みフラグ、OpenType 機能をフォントから読み出す。
+TTC・OTC は既定で全フェイスを表示する。
+Rust では `sofel_font::inspect::FontInspection` から同じ情報を取得できる。[フォント情報の検査](specifications/fonts.md#フォント情報の検査)
+
+```sh
+sofel info font.otf
+sofel info --json --face-index 0 font.ttc
+```
+
 ### `sofel-validate`
 
 sfnt、TTC/OTC、dfont の各表、素の CFF 1、CEF、PCF、PFR を検証する（[ADR 0008](adr/0008-validate-command-and-freetype-comparison.md)、[ADR 0058](adr/0058-dfont-face-selection.md)、[ADR 0065](adr/0065-legacy-faces-and-webfonts.md)）。誤りを1件1行で出し、`--json` ではJSON Linesで出す。

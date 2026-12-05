@@ -24,7 +24,12 @@ From the repository root, install the combined command and list its operations.
 cargo install --locked --path crates/sofel-cli --bin sofel
 sofel help
 sofel render --ppem 48 --text "office & affix" font.ttf > sample.pgm
+sofel info --json --face-index 0 font.ttc
 ```
+
+Use `sofel info FONT_FILE` to read embedded license records, embedding flags, and OpenType features by face.
+It lists every face of a collection by default.
+The Rust API for the same information is `sofel_font::inspect::FontInspection`. [Font inspection specification](docs/specifications/fonts.md#フォント情報の検査)
 
 You can also build and run the individual commands from a checkout.
 

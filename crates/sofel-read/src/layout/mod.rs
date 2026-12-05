@@ -34,6 +34,12 @@ pub use context::{
     LookupRecords, Rule, RuleSet, RuleSets, SequenceContext, SequenceLookupRecord,
 };
 
+/// Operations available for inspecting one layout table, using the
+/// same size-based limit as the layout validator.
+pub fn inspection_work_limit(table_len: usize) -> usize {
+    walk::work_limit(table_len)
+}
+
 /// The bits of a lookup's `lookupFlag`.
 pub mod lookup_flag {
     /// Cursive attachment goes from right to left.
@@ -413,6 +419,23 @@ impl<'a> TagRecords<'a> {
             count,
         })
     }
+    fn readable_prefix(data: &'a [u8]) -> Result<(Self, bool), ReadError> {
+        let [hi, lo] = data
+            .first_chunk::<2>()
+            .ok_or(ReadError::truncated(2, data.len()))?;
+        let claimed = usize::from(u16::from_be_bytes([*hi, *lo]));
+        let records = data.get(2..).ok_or(ReadError::OutOfBounds)?;
+        let count = claimed.min(records.len() / 6);
+        Ok((
+            Self {
+                data,
+                records,
+                count,
+            },
+            count == claimed,
+        ))
+    }
+
     fn record(&self, i: usize) -> Option<(Tag, u16)> {
         let r = record(self.records, i, 6)?;
         Some((Tag(*be::array_at::<4>(r, 0)?), be::u16_at(r, 4)?))
@@ -855,6 +878,28 @@ impl<'a> LayoutTable<'a> {
     pub fn feature_list(&self) -> Result<Option<FeatureList<'a>>, ReadError> {
         follow(self.data, self.feature_list_offset(), FeatureList::new)
     }
+    /// The readable prefix of the feature records and whether all records fit.
+    ///
+    /// For inspection only. Unlike [Self::feature_list], this can return
+    /// a prefix for a truncated FeatureList.
+    pub fn feature_list_prefix(&self) -> Result<Option<(FeatureList<'a>, bool)>, ReadError> {
+        follow(self.data, self.feature_list_offset(), |data| {
+            let (records, complete) = TagRecords::readable_prefix(data)?;
+            Ok((FeatureList(records), complete))
+        })
+    }
+
+    /// The readable prefix of the script records and whether all records fit.
+    ///
+    /// For inspection only. Unlike [Self::script_list], this can return
+    /// a prefix for a truncated ScriptList.
+    pub fn script_list_prefix(&self) -> Result<Option<(ScriptList<'a>, bool)>, ReadError> {
+        follow(self.data, self.script_list_offset(), |data| {
+            let (records, complete) = TagRecords::readable_prefix(data)?;
+            Ok((ScriptList(records), complete))
+        })
+    }
+
     /// The lookup list.
     pub fn lookup_list(&self) -> Result<Option<LookupList<'a>>, ReadError> {
         let wide = self.has_wide_lookup_list();
