@@ -3,6 +3,7 @@
 mod ffi;
 
 use ffi::FtFace;
+use sofel_bench::harness::median;
 use sofel_font::{Font, read::GlyphId};
 use sofel_glyph_render::render as render_glyph;
 use sofel_outline::{Outlines, Scratch};
@@ -46,6 +47,11 @@ fn run_block(
 ) {
     for (slot, &old) in slots.iter().enumerate() {
         let ns = samples(&mut || render(old), 1, 7);
+        let sample_ns: Vec<_> = ns.iter().map(|&time| time as f64).collect();
+        eprintln!(
+            "{name} {ppem} {block} slot {slot}: {:.1} µs",
+            median(&sample_ns) / 1000.0
+        );
         for (sample, delay) in ns.into_iter().enumerate() {
             println!(
                 "{name}\t{ppem}\t{block}\t{slot}\t{}\t{sample}\t{delay}",
