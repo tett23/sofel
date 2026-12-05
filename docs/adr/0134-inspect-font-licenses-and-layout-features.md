@@ -1,6 +1,6 @@
 # ADR 0134: フォントのライセンス情報と OpenType 機能を検査する
 
-Status: accepted-pending
+Status: superseded-pending [{"part":"CLI の起動方法","by":["docs/adr/0135-font-inspection-in-unified-cli.md"]}]
 
 ## 文脈
 
