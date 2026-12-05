@@ -123,20 +123,23 @@ impl<'a> Charset<'a> {
         match self.kind {
             Kind::Predefined(set) => set.get(to_usize(glyph)).copied(),
             Kind::Format0(b) => be::u16_at(b, to_usize(glyph).saturating_sub(1).saturating_mul(2)),
-            Kind::Format1(_) | Kind::Format2(_) => {
-                let (bytes, size, wide) = self.ranges()?;
-                let mut offset = glyph.saturating_sub(1);
-                for range in bytes.chunks_exact(size) {
-                    let first = be::u16_at(range, 0)?;
-                    let span = trim(first, range_left(range, 0, wide)?).saturating_add(1);
-                    if let Some(remaining) = offset.checked_sub(span) {
-                        offset = remaining;
-                    } else {
-                        return u16::try_from(u32::from(first).saturating_add(offset)).ok();
-                    }
-                }
-                None
-            }
+            Kind::Format1(bytes) => sid_in_ranges(
+                bytes
+                    .as_chunks::<3>()
+                    .0
+                    .iter()
+                    .map(|&[hi, lo, left]| (u16::from_be_bytes([hi, lo]), u32::from(left))),
+                glyph,
+            ),
+            Kind::Format2(bytes) => sid_in_ranges(
+                bytes.as_chunks::<4>().0.iter().map(|&[a, b, c, d]| {
+                    (
+                        u16::from_be_bytes([a, b]),
+                        u32::from(u16::from_be_bytes([c, d])),
+                    )
+                }),
+                glyph,
+            ),
         }
     }
 
@@ -212,6 +215,21 @@ impl<'a> Charset<'a> {
             .find(|&(_, s)| s == sid)
             .map(|(g, _)| g)
     }
+}
+
+/// Searches the validated ranges, which start at glyph 1.
+#[inline(never)]
+fn sid_in_ranges(ranges: impl Iterator<Item = (u16, u32)>, glyph: u32) -> Option<u16> {
+    let mut offset = glyph.checked_sub(1)?;
+    for (first, left) in ranges {
+        let span = trim(first, left).saturating_add(1);
+        if let Some(remaining) = offset.checked_sub(span) {
+            offset = remaining;
+        } else {
+            return u16::try_from(u32::from(first).saturating_add(offset)).ok();
+        }
+    }
+    None
 }
 
 /// The ranges a format 1 or 2 charset uses for `num_glyphs` glyphs, as
@@ -353,5 +371,42 @@ impl<'a> CharsetIndex<'a> {
             let glyph = start.checked_add(offset)?;
             (offset <= left && glyph < c.num_glyphs).then_some(glyph)
         })
+    }
+}
+
+#[cfg(test)]
+#[test]
+#[allow(clippy::unwrap_used)]
+fn adr0143_i1_i2_skips_whole_ranges_like_the_sid_iterator() {
+    let format1 = [
+        0, 0, 0, 1, // charset at offset three, format 1
+        0xff, 0xfe, 6, // clipped to two SIDs
+        0, 5, 2, // three SIDs
+        0, 2, 4, // reaches the glyph count before its last SID
+    ];
+    let format2 = [
+        0, 0, 0, 2, // charset at offset three, format 2
+        0xff, 0xfe, 0xff, 0xff, // clipped to two SIDs
+        1, 0, 1, 2, // 259 SIDs
+        0, 2, 0, 4, // reaches the glyph count before its last SID
+    ];
+
+    let ranges = [(0xfffe, 6), (5, 2), (2, 4)];
+    assert_eq!(sid_in_ranges(ranges.into_iter(), 0), None);
+    assert_eq!(sid_in_ranges(ranges.into_iter(), 1), Some(0xfffe));
+    assert_eq!(sid_in_ranges(ranges.into_iter(), 2), Some(0xffff));
+    assert_eq!(sid_in_ranges(ranges.into_iter(), 3), Some(5));
+    assert_eq!(sid_in_ranges(ranges.into_iter(), 10), Some(6));
+    assert_eq!(sid_in_ranges(ranges.into_iter(), 11), None);
+
+    for (data, num_glyphs) in [(&format1[..], 8), (&format2[..], 264)] {
+        let charset = Charset::new(data, 3, num_glyphs).unwrap();
+        for glyph in (0..=num_glyphs).chain([u32::MAX]) {
+            assert_eq!(charset.sid(glyph), charset.sids().nth(to_usize(glyph)));
+        }
+        assert!(matches!(
+            Charset::new(&data[..data.len().saturating_sub(1)], 3, num_glyphs),
+            Err(ReadError::Truncated { .. })
+        ));
     }
 }
