@@ -1852,3 +1852,9 @@ fn decompose(
 
 mod cff;
 use cff::load_cff_at;
+
+#[test]
+fn prepared_native_size_keeps_outlines_send_and_sync() {
+    fn assert_send_and_sync<T: Send + Sync>() {}
+    assert_send_and_sync::<Outlines<'static, 'static, 'static>>();
+}

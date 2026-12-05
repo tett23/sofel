@@ -12,6 +12,8 @@
 )]
 #![cfg_attr(test, allow(clippy::unwrap_used))]
 
+use alloc::{collections::BTreeMap, sync::Arc};
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -451,9 +453,9 @@ pub(crate) struct Interpreter {
     projection: [i64; 2],
     dual_projection: [i64; 2],
     freedom: [i64; 2],
-    instructions: alloc::collections::BTreeMap<u8, alloc::rc::Rc<[u8]>>,
+    instructions: Arc<BTreeMap<u8, Arc<[u8]>>>,
     instruction_def_limit: Option<u16>,
-    functions: alloc::collections::BTreeMap<u16, alloc::rc::Rc<[u8]>>,
+    functions: Arc<BTreeMap<u16, Arc<[u8]>>>,
     rounding: Rounding,
     storage: alloc::vec::Vec<i64>,
     cvt: alloc::vec::Vec<i64>,
@@ -498,9 +500,9 @@ impl Interpreter {
             projection: [16384, 0],
             dual_projection: [16384, 0],
             freedom: [16384, 0],
-            instructions: alloc::collections::BTreeMap::new(),
+            instructions: Arc::default(),
             instruction_def_limit: None,
-            functions: alloc::collections::BTreeMap::new(),
+            functions: Arc::default(),
             rounding: Rounding::Grid,
             scale,
             cvt: varied_cvt
@@ -1588,11 +1590,11 @@ impl Interpreter {
                         let size = start.len() - code.len();
                         match next(&mut code)?.opcode {
                             0x2d => {
-                                let body = alloc::rc::Rc::from(&start[..size]);
+                                let body = Arc::from(&start[..size]);
                                 if let Some(opcode) = instruction_id {
-                                    self.instructions.insert(opcode, body);
+                                    Arc::make_mut(&mut self.instructions).insert(opcode, body);
                                 } else {
-                                    self.functions.insert(id, body);
+                                    Arc::make_mut(&mut self.functions).insert(id, body);
                                 }
                                 break;
                             }
