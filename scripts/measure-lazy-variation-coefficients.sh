@@ -1,6 +1,6 @@
 #!/bin/sh
 set -eu
-out="${RUNNER_TEMP:?}/borrowed-variation-tuples"
+out="${RUNNER_TEMP:?}/lazy-variation-coefficients"
 mkdir -p "$out"
 data="$PWD/target/testdata"
 cpu=$(awk '$1=="Cpus_allowed_list:" {split($2, cpus, /[-,]/); print cpus[1]}' /proc/self/status)
@@ -31,6 +31,7 @@ for platform in native wasi; do
                 "$tree/bench/target/wasm32-wasip1/release/sofel-bench.wasm" --filter wght= --testdata "$data" > "$log" 2>&1
         fi
         test "$(grep -c '^| location alternating' "$log")" -eq 3
+        test "$(grep -c '^| location and advance alternating' "$log")" -eq 3
         grep -E '^\| (location|box|outline|advance|raster)' "$log" | awk -v run="$platform-$round-$mode" '{print run "\t" $0}' >> "$out/results.tsv"
     done
 done

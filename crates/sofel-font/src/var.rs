@@ -22,6 +22,7 @@ use sofel_read::{
     hvar::{Hvar, Vvar},
     mvar::Mvar,
 };
+use std::sync::OnceLock;
 
 use crate::{Cff, Direction, Font, FontExtents, GlyphExtents, HbScale, MetricsTag};
 
@@ -622,10 +623,11 @@ pub struct Location<'data> {
     ft_coords_supplied: bool,
     ft_error: Option<FtLocationError>,
     source: Option<SourceFont<'data>>,
-    hb_scalars: [Option<StoreScalars<f32>>; STORE_COUNT],
-    ft_scalars: [Option<StoreScalars<i32>>; STORE_COUNT],
-    gvar_hb: Vec<f32>,
-    gvar_ft: Vec<i32>,
+    source_font: Option<Font<'data>>,
+    hb_scalars: [OnceLock<Option<StoreScalars<f32>>>; STORE_COUNT],
+    ft_scalars: [OnceLock<Option<StoreScalars<i32>>>; STORE_COUNT],
+    gvar_hb: OnceLock<Vec<f32>>,
+    gvar_ft: OnceLock<Vec<i32>>,
 }
 
 impl Location<'static> {
@@ -643,10 +645,11 @@ impl Location<'static> {
             ft_coords_supplied: false,
             ft_error: None,
             source: None,
-            hb_scalars: [const { None }; STORE_COUNT],
-            ft_scalars: [const { None }; STORE_COUNT],
-            gvar_hb: Vec::new(),
-            gvar_ft: Vec::new(),
+            source_font: None,
+            hb_scalars: [const { OnceLock::new() }; STORE_COUNT],
+            ft_scalars: [const { OnceLock::new() }; STORE_COUNT],
+            gvar_hb: OnceLock::new(),
+            gvar_ft: OnceLock::new(),
         };
         &DEFAULT
     }
@@ -913,33 +916,8 @@ impl<'data> Location<'data> {
             data: font.sfnt.file(),
             face_index: font.face_index,
         });
-        let hb_scalars = core::array::from_fn(|index| {
-            StoreKind::ALL
-                .get(index)
-                .and_then(|kind| variation_store(font, *kind))
-                .map(|store| StoreScalars::from_store::<HbF32>(&store, &hb_coords, true))
-        });
-        let ft_scalars = core::array::from_fn(|index| {
-            StoreKind::ALL
-                .get(index)
-                .and_then(|kind| variation_store(font, *kind))
-                .map(|store| StoreScalars::from_store::<Ft>(&store, &ft_coords, supplied))
-        });
         let hb_nonzero = hb_coords.iter().any(|c| *c != 0);
         let ft_default = ft_coords.iter().all(|c| c.0 == 0);
-        let gvar = gvar::table(font);
-        let gvar_hb = gvar
-            .as_ref()
-            .map(|table| gvar::shared_hb(table, &hb_coords))
-            .unwrap_or_default();
-        let gvar_ft = gvar
-            .as_ref()
-            .filter(|_| supplied)
-            .map(|table| {
-                let coords: Vec<i32> = ft_coords.iter().map(|coord| coord.0).collect();
-                gvar::shared_ft(table, &coords)
-            })
-            .unwrap_or_default();
         Self {
             hb_coords,
             hb_design: Vec::new(),
@@ -951,11 +929,40 @@ impl<'data> Location<'data> {
             ft_coords_supplied: supplied,
             ft_error: None,
             source,
-            hb_scalars,
-            ft_scalars,
-            gvar_hb,
-            gvar_ft,
+            source_font: Some(*font),
+            hb_scalars: [const { OnceLock::new() }; STORE_COUNT],
+            ft_scalars: [const { OnceLock::new() }; STORE_COUNT],
+            gvar_hb: OnceLock::new(),
+            gvar_ft: OnceLock::new(),
         }
+    }
+
+    fn cached_hb(&self, kind: StoreKind) -> Option<&StoreScalars<f32>> {
+        self.hb_scalars
+            .get(kind.index())?
+            .get_or_init(|| {
+                let store = variation_store(self.source_font.as_ref()?, kind)?;
+                Some(StoreScalars::from_store::<HbF32>(
+                    &store,
+                    &self.hb_coords,
+                    true,
+                ))
+            })
+            .as_ref()
+    }
+
+    fn cached_ft(&self, kind: StoreKind) -> Option<&StoreScalars<i32>> {
+        self.ft_scalars
+            .get(kind.index())?
+            .get_or_init(|| {
+                let store = variation_store(self.source_font.as_ref()?, kind)?;
+                Some(StoreScalars::from_store::<Ft>(
+                    &store,
+                    &self.ft_coords,
+                    self.ft_coords_supplied,
+                ))
+            })
+            .as_ref()
     }
 
     /// FreeType's coordinate-setting error, when that side rejected this location.
@@ -2270,10 +2277,7 @@ impl Arith for HbF32 {
         &location.hb_coords
     }
     fn cached<'a>(location: &'a Location<'_>, kind: StoreKind) -> Option<&'a StoreScalars<f32>> {
-        location
-            .hb_scalars
-            .get(kind.index())
-            .and_then(Option::as_ref)
+        location.cached_hb(kind)
     }
     fn supplied(_: &Location<'_>) -> bool {
         true
@@ -2307,10 +2311,7 @@ impl Arith for HbF64 {
         &location.hb_coords
     }
     fn cached<'a>(location: &'a Location<'_>, kind: StoreKind) -> Option<&'a StoreScalars<f32>> {
-        location
-            .hb_scalars
-            .get(kind.index())
-            .and_then(Option::as_ref)
+        location.cached_hb(kind)
     }
     fn supplied(_: &Location<'_>) -> bool {
         true
@@ -2347,10 +2348,7 @@ impl Arith for Ft {
         &location.ft_coords
     }
     fn cached<'a>(location: &'a Location<'_>, kind: StoreKind) -> Option<&'a StoreScalars<i32>> {
-        location
-            .ft_scalars
-            .get(kind.index())
-            .and_then(Option::as_ref)
+        location.cached_ft(kind)
     }
     fn supplied(location: &Location<'_>) -> bool {
         location.ft_coords_supplied

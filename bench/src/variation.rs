@@ -23,11 +23,13 @@ pub(super) fn items(bench: &mut Bench, data: &Path) {
     let warm = "location with reference queries wght=499/500";
     let item = "location wght=500";
     let alternate_item = "location alternating wght=499/500";
+    let advance_item = "location and advance alternating wght=499/500";
     for (name, file) in FONTS {
         if ![
             item,
             warm,
             alternate_item,
+            advance_item,
             "advance wght=500",
             "box wght=500",
             "outline unscaled wght=500",
@@ -84,7 +86,13 @@ pub(super) fn items(bench: &mut Bench, data: &Path) {
         );
         if bench.wanted(name, alternate_item) {
             // The setters must see a different design position every time.
-            let weights = [Variation { value: 499.0, ..weight }, weight];
+            let weights = [
+                Variation {
+                    value: 499.0,
+                    ..weight
+                },
+                weight,
+            ];
             let mut pair = weights.map(|setting| {
                 Location::new(&font, None, &[setting])
                     .ft_design_coords()
@@ -114,6 +122,51 @@ pub(super) fn items(bench: &mut Bench, data: &Path) {
                         hb.set_weight(weights[hb_index].value);
                         hb_index ^= 1;
                         1
+                    },
+                    Compare::Yes,
+                )),
+            );
+            assert!(ft.set_design(&mut design));
+            hb.set_weight(weight.value);
+        }
+        if bench.wanted(name, advance_item) {
+            let glyph = hb.nominal_glyph(u32::from('A'));
+            let weights = [
+                Variation {
+                    value: 499.0,
+                    ..weight
+                },
+                weight,
+            ];
+            let mut pair = weights.map(|setting| {
+                Location::new(&font, None, &[setting])
+                    .ft_design_coords()
+                    .iter()
+                    .map(|v| c_long::from(v.0))
+                    .collect::<Vec<_>>()
+            });
+            let (mut ours_index, mut ft_index, mut hb_index) = (0, 0, 0);
+            bench.item(
+                name,
+                advance_item.into(),
+                &mut || {
+                    let loc = Location::new(&font, None, &[weights[ours_index]]);
+                    ours_index ^= 1;
+                    u64::from(font.instance(&loc).advance(GlyphId(glyph)))
+                },
+                Some((
+                    &mut || {
+                        assert!(ft.set_design(&mut pair[ft_index]));
+                        ft_index ^= 1;
+                        ft.advance(glyph) as u64
+                    },
+                    Compare::Yes,
+                )),
+                Some((
+                    &mut || {
+                        hb.set_weight(weights[hb_index].value);
+                        hb_index ^= 1;
+                        hb.advance(glyph) as u64
                     },
                     Compare::Yes,
                 )),

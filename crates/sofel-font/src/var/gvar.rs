@@ -211,7 +211,12 @@ impl Instance<'_, '_, '_, '_> {
             .location
             .source
             .filter(|source| source.matches(self.font.sfnt.file(), self.font.face_index))
-            .map_or(&[][..], |_| self.location.gvar_hb.as_slice());
+            .map_or(&[][..], |_| {
+                self.location
+                    .gvar_hb
+                    .get_or_init(|| shared_hb(&table, &self.location.hb_coords))
+                    .as_slice()
+            });
         apply_hb(
             &table,
             glyph,
@@ -242,14 +247,19 @@ impl Instance<'_, '_, '_, '_> {
         let Some(table) = table(self.font) else {
             return Ok(false);
         };
+        let mut coords = core::mem::take(&mut scratch.coords);
+        coords.clear();
+        coords.extend(self.location.ft_coords.iter().map(|coord| coord.0));
         let shared = self
             .location
             .source
             .filter(|source| source.matches(self.font.sfnt.file(), self.font.face_index))
-            .map_or(&[][..], |_| self.location.gvar_ft.as_slice());
-        let mut coords = core::mem::take(&mut scratch.coords);
-        coords.clear();
-        coords.extend(self.location.ft_coords.iter().map(|coord| coord.0));
+            .map_or(&[][..], |_| {
+                self.location
+                    .gvar_ft
+                    .get_or_init(|| shared_ft(&table, &coords))
+                    .as_slice()
+            });
         let result = apply_ft(&table, glyph, &coords, shared, points, scratch);
         scratch.coords = coords;
         result
@@ -274,14 +284,19 @@ impl Instance<'_, '_, '_, '_> {
         let Some(table) = table(self.font) else {
             return Ok(false);
         };
+        let mut coords = core::mem::take(&mut scratch.coords);
+        coords.clear();
+        coords.extend(self.location.ft_coords.iter().map(|coord| coord.0));
         let shared = self
             .location
             .source
             .filter(|source| source.matches(self.font.sfnt.file(), self.font.face_index))
-            .map_or(&[][..], |_| self.location.gvar_ft.as_slice());
-        let mut coords = core::mem::take(&mut scratch.coords);
-        coords.clear();
-        coords.extend(self.location.ft_coords.iter().map(|coord| coord.0));
+            .map_or(&[][..], |_| {
+                self.location
+                    .gvar_ft
+                    .get_or_init(|| shared_ft(&table, &coords))
+                    .as_slice()
+            });
         let result = apply_ft_phantoms(&table, glyph, &coords, shared, outline_count, phantoms);
         scratch.coords = coords;
         result

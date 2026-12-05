@@ -43,6 +43,7 @@
 #![forbid(unsafe_code)]
 
 extern crate alloc;
+extern crate std;
 
 pub use sofel_geom as geom;
 pub use sofel_read as read;

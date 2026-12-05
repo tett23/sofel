@@ -1,8 +1,8 @@
-name: Borrowed variation tuples A/B
+name: Lazy variation coefficients A/B
 
 on:
   push:
-    branches: [codex/probe-borrowed-variation-tuples]
+    branches: [codex/probe-lazy-variation-coefficients]
 
 permissions:
   contents: read
@@ -69,23 +69,24 @@ jobs:
         shell: bash
         run: |
           mkdir -p target/variation-base/target
-          git archive 84ffe6d930eecfd2b3bec05e0a1cb513c8cc8ad5 | tar -xf - -C target/variation-base
+          git archive ca1ea1d2 | tar -xf - -C target/variation-base
           cp bench/src/variation.rs target/variation-base/bench/src/
           ln -s "$GITHUB_WORKSPACE/target/bench-c" target/variation-base/target/bench-c
       - name: Measure on one pinned CPU
         shell: bash
-        run: sh scripts/measure-borrowed-variation-tuples.sh
+        run: sh scripts/measure-lazy-variation-coefficients.sh
       - name: Check variation and outline outputs
         shell: bash
         run: |
           set -o pipefail
           sh tools/ft-dump/build.sh
+          sh tools/hb-dump/build.sh
           SOFEL_REQUIRE_TESTDATA=1 cargo test --release -p sofel-conformance \
             --test gvar_instance --test variation_metrics_corpus --test variation_reference 2>&1 |
-            tee "$RUNNER_TEMP/borrowed-variation-tuples/conformance.log"
+            tee "$RUNNER_TEMP/lazy-variation-coefficients/conformance.log"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: borrowed-variation-tuples-${{ runner.os }}
-          path: ${{ runner.temp }}/borrowed-variation-tuples
+          name: lazy-variation-coefficients-${{ runner.os }}
+          path: ${{ runner.temp }}/lazy-variation-coefficients
           if-no-files-found: warn
