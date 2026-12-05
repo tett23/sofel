@@ -1,0 +1,381 @@
+diff --git a/crates/sofel-shape/src/layout/apply.rs b/crates/sofel-shape/src/layout/apply.rs
+index 6c685f5..b4b0925 100644
+--- a/crates/sofel-shape/src/layout/apply.rs
++++ b/crates/sofel-shape/src/layout/apply.rs
+@@ -581,20 +581,22 @@ pub(crate) fn accel_apply(
+             return false;
+         };
+         if let [only] = accel.subtables.as_slice() {
+-            return super::gsub::apply(c, &only.table);
++            return super::gsub::apply(c, &only.table, &only.chain_digests);
+         }
+         accel.subtables.iter().any(|s| {
+-            s.digest.may_have(c.buffer.cur(0).codepoint) && super::gsub::apply(c, &s.table)
++            s.digest.may_have(c.buffer.cur(0).codepoint)
++                && super::gsub::apply(c, &s.table, &s.chain_digests)
+         })
+     } else {
+         let Some(accel) = plan.layout.gpos.lookup(index) else {
+             return false;
+         };
+         if let [only] = accel.subtables.as_slice() {
+-            return super::gpos::apply(c, &only.table);
++            return super::gpos::apply(c, &only.table, &only.chain_digests);
+         }
+         accel.subtables.iter().any(|s| {
+-            s.digest.may_have(c.buffer.cur(0).codepoint) && super::gpos::apply(c, &s.table)
++            s.digest.may_have(c.buffer.cur(0).codepoint)
++                && super::gpos::apply(c, &s.table, &s.chain_digests)
+         })
+     }
+ }
+@@ -1226,6 +1228,73 @@ fn chain_rule_apply<'a>(
+     )
+ }
+
++// A one-word negative filter like HarfBuzz's ruleset digest. A rule
++// without trailing input may match through its lookahead or backtrack, so
++// its presence disables rejection. A collision merely retains work.
++fn chain_input_digest(values: impl IntoIterator<Item = Option<u32>>) -> u64 {
++    values
++        .into_iter()
++        .try_fold(0, |mask, value| {
++            value.map(|value| mask | (1u64 << (value & 63)))
++        })
++        .unwrap_or(u64::MAX)
++}
++
++fn chain_input_digest_rejects(mask: u64, value: u32) -> bool {
++    mask != 0 && mask & (1u64 << (value & 63)) == 0
++}
++
++pub(super) fn prepare_chain_digests(
++    ctx: &ChainedSequenceContext<'_>,
++    budget: &mut usize,
++) -> Vec<(usize, u64)> {
++    let sets = match ctx {
++        ChainedSequenceContext::Glyphs { rule_sets, .. }
++        | ChainedSequenceContext::Classes { rule_sets, .. } => rule_sets,
++        ChainedSequenceContext::Coverages { .. } => return Vec::new(),
++    };
++    let mut digests = Vec::new();
++    for index in 0..sets.len() {
++        let Some(left) = budget.checked_sub(1) else {
++            break;
++        };
++        *budget = left;
++        let Ok(Some(set)) = sets.get(index) else {
++            continue;
++        };
++        if set.len() < 32 {
++            continue;
++        }
++        let Some(left) = budget.checked_sub(set.len()) else {
++            continue;
++        };
++        *budget = left;
++        let mask = chain_input_digest(
++            (0..set.len())
++                .filter_map(|i| set.get(i).ok().flatten())
++                .map(|rule| rule.input.get(0)),
++        );
++        if mask != 0 && mask != u64::MAX {
++            digests.push((index, mask));
++        }
++    }
++    digests
++}
++
++#[inline(never)]
++fn chain_set_definitely_misses<'a>(
++    c: &ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
++    mask: u64,
++    m: RuleMatch<'a>,
++    first: Info,
++) -> bool {
++    let value = match m {
++        RuleMatch::Glyphs => first.codepoint,
++        RuleMatch::Classes { input, .. } => c.chain_class(input, GlyphId(first.codepoint)),
++    };
++    chain_input_digest_rejects(mask, value)
++}
++
+ /// `ChainRuleSet::apply`, with HarfBuzz's fast path for more than four
+ /// rules.
+ fn chain_rule_set_apply<'a>(
+@@ -1233,10 +1302,28 @@ fn chain_rule_set_apply<'a>(
+     sets: &ChainRuleSets<'a>,
+     index: usize,
+     m: RuleMatch<'a>,
++    digests: &[(usize, u64)],
+ ) -> bool {
+     let Ok(Some(set)) = sets.get(index) else {
+         return false;
+     };
++    let prechecked = if set.len() >= 32
++        && let Ok(entry) = digests.binary_search_by_key(&index, |&(i, _)| i)
++        && let Some(&(_, mask)) = digests.get(entry)
++    {
++        // Retain the baseline fallback when either glyph is skippable.
++        let fast = fast_path_glyphs(c);
++        if let Some((Some(first), unsafe_to, _, _)) = fast
++            && chain_set_definitely_misses(c, mask, m, first)
++        {
++            let idx = c.buffer.idx;
++            c.buffer.unsafe_to_concat(idx, unsafe_to);
++            return false;
++        }
++        Some(fast)
++    } else {
++        None
++    };
+     let rules: Vec<ChainRule<'a>> = (0..set.len())
+         .filter_map(|i| set.get(i).ok().flatten())
+         .collect();
+@@ -1246,7 +1333,9 @@ fn chain_rule_set_apply<'a>(
+     if set.len() <= 4 {
+         return slow(c);
+     }
+-    let Some((first, unsafe_to1, second, unsafe_to2)) = fast_path_glyphs(c) else {
++    let Some((first, unsafe_to1, second, unsafe_to2)) =
++        prechecked.unwrap_or_else(|| fast_path_glyphs(c))
++    else {
+         return slow(c);
+     };
+     let Some(first) = first else {
+@@ -1336,6 +1425,7 @@ fn chain_rule_set_apply<'a>(
+ pub(crate) fn apply_chain_context<'a>(
+     c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+     s: &ChainedSequenceContext<'a>,
++    digests: &[(usize, u64)],
+ ) -> bool {
+     let glyph = GlyphId(c.buffer.cur(0).codepoint);
+     match s {
+@@ -1351,6 +1441,7 @@ pub(crate) fn apply_chain_context<'a>(
+                 rule_sets,
+                 usize::try_from(index).unwrap_or(usize::MAX),
+                 RuleMatch::Glyphs,
++                digests,
+             )
+         }
+         ChainedSequenceContext::Classes {
+@@ -1374,6 +1465,7 @@ pub(crate) fn apply_chain_context<'a>(
+                 rule_sets,
+                 usize::try_from(class).unwrap_or(usize::MAX),
+                 m,
++                digests,
+             )
+         }
+         ChainedSequenceContext::Coverages {
+@@ -1534,10 +1626,10 @@ pub(crate) fn apply_synthesized_gsub<'a>(
+             break;
+         }
+         let applied = match subtables {
+-            [(only, _)] => super::gsub::apply(c, only),
+-            _ => subtables
+-                .iter()
+-                .any(|(s, d)| d.may_have(c.buffer.cur(0).codepoint) && super::gsub::apply(c, s)),
++            [(only, _)] => super::gsub::apply(c, only, &[]),
++            _ => subtables.iter().any(|(s, d)| {
++                d.may_have(c.buffer.cur(0).codepoint) && super::gsub::apply(c, s, &[])
++            }),
+         };
+         if applied {
+             ret = true;
+@@ -1631,3 +1723,17 @@ mod class_cache_tests {
+         Ok(())
+     }
+ }
++
++#[cfg(test)]
++#[test]
++fn chain_input_digest_rejects_only_certain_misses() {
++    let digest = chain_input_digest([Some(3), Some(13)]);
++    assert!(chain_input_digest_rejects(digest, 2));
++    assert!(!chain_input_digest_rejects(digest, 3));
++    assert!(!chain_input_digest_rejects(digest, 67));
++    assert!(!chain_input_digest_rejects(
++        chain_input_digest([Some(3), None]),
++        2
++    ));
++    assert!(!chain_input_digest_rejects(chain_input_digest([]), 2));
++}
+diff --git a/crates/sofel-shape/src/layout/gpos.rs b/crates/sofel-shape/src/layout/gpos.rs
+index dc6a53b..5935a09 100644
+--- a/crates/sofel-shape/src/layout/gpos.rs
++++ b/crates/sofel-shape/src/layout/gpos.rs
+@@ -144,6 +144,7 @@ fn get_anchor(
+ pub(crate) fn apply<'a>(
+     c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+     s: &PosSubtable<'a>,
++    digests: &[(usize, u64)],
+ ) -> bool {
+     let glyph = GlyphId(c.buffer.cur(0).codepoint);
+     match s {
+@@ -398,7 +399,7 @@ pub(crate) fn apply<'a>(
+             mark_array_apply(c, marks, mark1_index, mark2_index, mark2s, *class_count, j)
+         }
+         PosSubtable::Context(ctx) => apply_context(c, ctx),
+-        PosSubtable::ChainContext(ctx) => apply_chain_context(c, ctx),
++        PosSubtable::ChainContext(ctx) => apply_chain_context(c, ctx, digests),
+     }
+ }
+
+diff --git a/crates/sofel-shape/src/layout/gsub.rs b/crates/sofel-shape/src/layout/gsub.rs
+index 5d4ec30..d0b0d39 100644
+--- a/crates/sofel-shape/src/layout/gsub.rs
++++ b/crates/sofel-shape/src/layout/gsub.rs
+@@ -18,6 +18,7 @@ use crate::buffer::gprops;
+ pub(crate) fn apply<'a>(
+     c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+     s: &SubstSubtable<'a>,
++    digests: &[(usize, u64)],
+ ) -> bool {
+     let glyph = c.buffer.cur(0).codepoint;
+     let g = GlyphId(glyph);
+@@ -87,7 +88,7 @@ pub(crate) fn apply<'a>(
+             apply_ligature_set(c, ligs)
+         }
+         SubstSubtable::Context(ctx) => apply_context(c, ctx),
+-        SubstSubtable::ChainContext(ctx) => apply_chain_context(c, ctx),
++        SubstSubtable::ChainContext(ctx) => apply_chain_context(c, ctx, digests),
+         SubstSubtable::ReverseChainSingle {
+             coverage,
+             backtrack,
+diff --git a/crates/sofel-shape/src/layout/mod.rs b/crates/sofel-shape/src/layout/mod.rs
+index b304784..62010b1 100644
+--- a/crates/sofel-shape/src/layout/mod.rs
++++ b/crates/sofel-shape/src/layout/mod.rs
+@@ -20,6 +20,7 @@ pub(crate) mod map;
+ pub(crate) mod variations;
+ pub(crate) mod would;
+
++use alloc::boxed::Box;
+ use alloc::collections::BTreeMap;
+ use alloc::vec::Vec;
+
+@@ -222,6 +223,7 @@ impl<'a> Gdef<'a> {
+ /// A subtable with the digest of the glyphs it may start at.
+ #[derive(Clone, Debug)]
+ pub(crate) struct Sub<S> {
++    pub(crate) chain_digests: Box<[(usize, u64)]>,
+     pub(crate) table: S,
+     pub(crate) digest: Digest,
+ }
+@@ -353,7 +355,11 @@ impl<'a, S> Table<'a, S> {
+                     .map(|table| {
+                         let mut digest = Digest::default();
+                         add_coverage(&mut digest, &coverage(&table));
+-                        Sub { table, digest }
++                        Sub {
++                            table,
++                            digest,
++                            chain_digests: Box::default(),
++                        }
+                     })
+                     .collect();
+                 let mut digest = Digest::default();
+@@ -513,6 +519,27 @@ pub(crate) struct Layout<'a> {
+ }
+
+ impl<'a> Layout<'a> {
++    pub(crate) fn prepare_chain_digests(&mut self) {
++        let mut budget = 32_768;
++        let gsub = self.gsub.lookups.iter_mut().flat_map(|l| &mut l.subtables);
++        let gpos = self.gpos.lookups.iter_mut().flat_map(|l| &mut l.subtables);
++        let contexts = gsub
++            .filter_map(|s| match &s.table {
++                SubstSubtable::ChainContext(ctx) => Some((ctx, &mut s.chain_digests)),
++                _ => None,
++            })
++            .chain(gpos.filter_map(|s| match &s.table {
++                PosSubtable::ChainContext(ctx) => Some((ctx, &mut s.chain_digests)),
++                _ => None,
++            }));
++        for (ctx, digests) in contexts {
++            if budget == 0 {
++                break;
++            }
++            *digests = apply::prepare_chain_digests(ctx, &mut budget).into_boxed_slice();
++        }
++    }
++
+     pub(crate) fn new(font: &Font<'a>) -> Layout<'a> {
+         Layout {
+             gdef: Gdef::new(font),
+diff --git a/crates/sofel-shape/src/plan.rs b/crates/sofel-shape/src/plan.rs
+index 60b4bfe..04b2c59 100644
+--- a/crates/sofel-shape/src/plan.rs
++++ b/crates/sofel-shape/src/plan.rs
+@@ -404,6 +404,7 @@ impl<'a> ShapePlan<'a> {
+         let font = instance.font();
+         let mut layout = Layout::new(font);
+         layout.gdef.prepare_mark_index();
++        layout.prepare_chain_digests();
+         let variations_index = Self::variations_index_for(instance);
+         let (script_tags, language_tags) =
+             ot_tags_from_script_and_language(props.script, props.language.as_ref());
+diff --git a/crates/sofel-shape/tests/shape.rs b/crates/sofel-shape/tests/shape.rs
+index ccfc232..c29be62 100644
+--- a/crates/sofel-shape/tests/shape.rs
++++ b/crates/sofel-shape/tests/shape.rs
+@@ -26,6 +26,59 @@ use support::{
+     single_pos_device, single_subst,
+ };
+
++fn chained_rules_for_input(next: &[u16]) -> Vec<u8> {
++    let mut subtable = vec![0, 1, 0, 0, 0, 1, 0, 8];
++    let set_start = subtable.len();
++    subtable.extend_from_slice(&(next.len() as u16).to_be_bytes());
++    subtable.resize(subtable.len() + next.len() * 2, 0);
++    for (i, glyph) in next.iter().enumerate() {
++        let offset = (subtable.len() - set_start) as u16;
++        subtable[set_start + 2 + i * 2..set_start + 4 + i * 2]
++            .copy_from_slice(&offset.to_be_bytes());
++        subtable.extend_from_slice(&[0, 0, 0, 2]);
++        subtable.extend_from_slice(&glyph.to_be_bytes());
++        subtable.extend_from_slice(&[0, 0, 0, 1, 0, 0, 0, 1]);
++    }
++    let coverage_offset = subtable.len() as u16;
++    subtable[2..4].copy_from_slice(&coverage_offset.to_be_bytes());
++    subtable.extend_from_slice(&support::coverage(&[A as u16]));
++    subtable
++}
++
++#[test]
++fn chain_input_digest_preserves_misses_flags_and_skippable_fallback() {
++    let build = |num_misses| {
++        let miss = chained_rules_for_input(&vec![B as u16; num_misses]);
++        let apply = chained_rules_for_input(&[A as u16]);
++        let gsub = simple_layout(
++            &[b"liga"],
++            vec![
++                lookup(6, 0, vec![miss, apply]),
++                lookup(1, 0, vec![single_subst(&[(A as u16, B as u16)])]),
++            ],
++        );
++        make_font(false, vec![(b"GSUB", gsub)])
++    };
++    let small = build(31);
++    let large = build(40);
++    for text in ["aa", "aaa", "aa\u{200D}"] {
++        let options = || Run {
++            flags: BufferFlags::PRODUCE_UNSAFE_TO_CONCAT,
++            ..Run::default()
++        };
++        let baseline = run(&small, text, options());
++        let indexed = run(&large, text, options());
++        assert_eq!(indexed.glyph_infos(), baseline.glyph_infos());
++        assert_eq!(indexed.glyph_positions(), baseline.glyph_positions());
++        assert_eq!(indexed.glyph_infos()[0].glyph, B);
++        assert!(
++            indexed.glyph_infos()[1]
++                .flags
++                .contains(GlyphFlags::UNSAFE_TO_CONCAT)
++        );
++    }
++}
++
+ #[test]
+ fn adr0063_i1_subfont_is_send_and_sync() {
+     fn assert_send_sync<T: Send + Sync>() {}

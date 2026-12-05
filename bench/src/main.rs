@@ -176,6 +176,17 @@ impl Bench {
     }
 
     fn wanted(&self, font: &str, item: &str) -> bool {
+        if self.filter.as_deref() == Some("FreeType-gray-hit-cells") {
+            return matches!(
+                font,
+                "RobotoFlex-Variable" | "SourceSerifVariable-Roman" | "Roboto-Regular"
+            ) && matches!(item, "raster 24px" | "raster 96px");
+        }
+        if let Some((wanted_font, wanted_item)) =
+            self.filter.as_deref().and_then(|f| f.split_once(':'))
+        {
+            return font == wanted_font && item == wanted_item;
+        }
         self.filter
             .as_ref()
             .is_none_or(|f| item.contains(f.as_str()) || font.contains(f.as_str()))
