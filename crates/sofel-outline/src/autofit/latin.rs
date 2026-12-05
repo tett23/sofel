@@ -139,7 +139,7 @@ pub(super) fn init_widths(
         let Some(outline) = face.load_unscaled(found) else {
             break 'widths;
         };
-        if outline.x.is_empty() {
+        if outline.points.is_empty() {
             break 'widths;
         }
         let mut hints = GlyphHints {
@@ -231,11 +231,11 @@ fn init_blues(
                 let Some(outline) = face.load_unscaled(glyph_index) else {
                     continue;
                 };
-                if outline.x.len() <= 2 {
+                if outline.points.len() <= 2 {
                     continue;
                 }
-                let px = &outline.x;
-                let py = &outline.y;
+                let px = |i: usize| i64::from(outline.points[i].x);
+                let py = |i: usize| i64::from(outline.points[i].y);
                 let tags = &outline.tags;
                 let on = |i: usize| tags[i] & 3 == 1;
                 let mut best_point: i64 = -1;
@@ -251,7 +251,7 @@ fn init_blues(
                     }
                     if is_top || is_sub_top {
                         for pp in first..=last {
-                            let y = py[pp as usize];
+                            let y = py(pp as usize);
                             if best_point < 0 || y > best_y {
                                 best_point = pp;
                                 best_y = y;
@@ -262,7 +262,7 @@ fn init_blues(
                         }
                     } else {
                         for pp in first..=last {
-                            let y = py[pp as usize];
+                            let y = py(pp as usize);
                             if best_point < 0 || y < best_y {
                                 best_point = pp;
                                 best_y = y;
@@ -282,7 +282,7 @@ fn init_blues(
                     let bp = best_point as usize;
                     let bcf = best_contour_first as usize;
                     let bcl = best_contour_last as usize;
-                    let best_x = px[bp];
+                    let best_x = px(bp);
                     let mut best_segment_first = bp;
                     let mut best_segment_last = bp;
                     let (mut best_on_point_first, mut best_on_point_last): (i64, i64) = if on(bp) {
@@ -294,8 +294,8 @@ fn init_blues(
                     let mut next = prev;
                     loop {
                         prev = if prev > bcf { prev - 1 } else { bcl };
-                        let dist = (py[prev] - best_y).abs();
-                        if dist > 5 && (px[prev] - best_x).abs() <= 20 * dist {
+                        let dist = (py(prev) - best_y).abs();
+                        if dist > 5 && (px(prev) - best_x).abs() <= 20 * dist {
                             break;
                         }
                         best_segment_first = prev;
@@ -311,8 +311,8 @@ fn init_blues(
                     }
                     loop {
                         next = if next < bcl { next + 1 } else { bcf };
-                        let dist = (py[next] - best_y).abs();
-                        if dist > 5 && (px[next] - best_x).abs() <= 20 * dist {
+                        let dist = (py(next) - best_y).abs();
+                        if dist > 5 && (px(next) - best_x).abs() <= 20 * dist {
                             break;
                         }
                         best_segment_last = next;
@@ -329,7 +329,7 @@ fn init_blues(
                     let mut skip_glyph = false;
                     if is_long {
                         let length_threshold = metrics.units_per_em / 25;
-                        let dist = (px[best_segment_last] - px[best_segment_first]).abs();
+                        let dist = (px(best_segment_last) - px(best_segment_first)).abs();
                         if dist < length_threshold
                             && best_segment_last as i64 - best_segment_first as i64 + 2
                                 <= best_contour_last - best_contour_first
@@ -340,7 +340,7 @@ fn init_blues(
                             let mut prev = bp;
                             loop {
                                 prev = if prev > bcf { prev - 1 } else { bcl };
-                                if px[prev] != best_x {
+                                if px(prev) != best_x {
                                     break;
                                 }
                                 if prev == bp {
@@ -350,7 +350,7 @@ fn init_blues(
                             if prev == bp {
                                 skip_glyph = true;
                             } else {
-                                let left2right = px[prev] < px[bp];
+                                let left2right = px(prev) < px(bp);
                                 let mut first = best_segment_last;
                                 let mut last = first;
                                 let mut hit = false;
@@ -368,12 +368,12 @@ fn init_blues(
                                             hit = true;
                                         }
                                         last = if last < bcl { last + 1 } else { bcf };
-                                        if (best_y - py[first]).abs() > height_threshold {
+                                        if (best_y - py(first)).abs() > height_threshold {
                                             hit = false;
                                             break 'body;
                                         }
-                                        let dist = (py[last] - py[first]).abs();
-                                        if dist > 5 && (px[last] - px[first]).abs() <= 20 * dist {
+                                        let dist = (py(last) - py(first)).abs();
+                                        if dist > 5 && (px(last) - px(first)).abs() <= 20 * dist {
                                             hit = false;
                                             break 'body;
                                         }
@@ -383,15 +383,15 @@ fn init_blues(
                                                 p_first = last as i64;
                                             }
                                         }
-                                        let l2r = px[first] < px[last];
-                                        let d = (px[last] - px[first]).abs();
+                                        let l2r = px(first) < px(last);
+                                        let d = (px(last) - px(first)).abs();
                                         if l2r == left2right && d >= length_threshold {
                                             loop {
                                                 last = if last < bcl { last + 1 } else { bcf };
-                                                let d = (py[last] - py[first]).abs();
+                                                let d = (py(last) - py(first)).abs();
                                                 // FreeType tests `next` and `dist` here.
                                                 if d > 5
-                                                    && (px[next] - px[first]).abs() <= 20 * dist
+                                                    && (px(next) - px(first)).abs() <= 20 * dist
                                                 {
                                                     last = if last > bcf { last - 1 } else { bcl };
                                                     break;
@@ -407,7 +407,7 @@ fn init_blues(
                                                     break;
                                                 }
                                             }
-                                            best_y = py[first];
+                                            best_y = py(first);
                                             best_segment_first = first;
                                             best_segment_last = last;
                                             best_on_point_first = p_first;
@@ -428,7 +428,7 @@ fn init_blues(
                     best_y += y_offset;
                     round = if best_on_point_first >= 0
                         && best_on_point_last >= 0
-                        && (px[best_on_point_last as usize] - px[best_on_point_first as usize])
+                        && (px(best_on_point_last as usize) - px(best_on_point_first as usize))
                             .abs()
                             > flat_threshold
                     {

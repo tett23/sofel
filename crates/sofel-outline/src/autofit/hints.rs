@@ -178,8 +178,7 @@ pub(super) struct GlyphHints {
 /// An outline in the form `af_glyph_hints_reload` reads: FreeType
 /// coordinates, tags, and inclusive contour ends.
 pub(super) struct OutlineRef<'a> {
-    pub x: &'a [i64],
-    pub y: &'a [i64],
+    pub points: &'a [sofel_geom::Point],
     pub tags: &'a [u8],
     pub ends: &'a [usize],
 }
@@ -291,7 +290,7 @@ impl Axis {
 impl GlyphHints {
     /// `af_glyph_hints_reload`.
     pub(super) fn reload(&mut self, outline: &OutlineRef<'_>, postscript: bool) {
-        let n = outline.x.len();
+        let n = outline.points.len();
         for axis in &mut self.axis {
             axis.segments.clear();
             axis.edges.clear();
@@ -322,8 +321,8 @@ impl GlyphHints {
         let mut prev = end;
         let mut contour_index = 0;
         for i in 0..n {
-            let vx = outline.x[i];
-            let vy = outline.y[i];
+            let vx = i64::from(outline.points[i].x);
+            let vy = i64::from(outline.points[i].y);
             {
                 let point = &mut self.points[i];
                 point.in_dir = DIR_NONE;
@@ -335,8 +334,8 @@ impl GlyphHints {
                 point.oy = mul_fix(vy, y_scale) + y_delta;
                 point.y = point.oy;
             }
-            self.points[end].fx = i64::from(outline.x[endpoint] as i16);
-            self.points[end].fy = i64::from(outline.y[endpoint] as i16);
+            self.points[end].fx = i64::from(outline.points[endpoint].x as i16);
+            self.points[end].fy = i64::from(outline.points[endpoint].y as i16);
             self.points[i].flags = match outline.tags[i] & 3 {
                 0 => FLAG_CONIC,
                 2 => FLAG_CUBIC,
@@ -477,11 +476,11 @@ impl GlyphHints {
     }
 
     /// `af_glyph_hints_save`: the hinted coordinates and FreeType's tags.
-    pub(super) fn save(&self, x: &mut [i64], y: &mut [i64], tags: &mut [u8]) {
-        for (i, point) in self.points.iter().enumerate() {
-            x[i] = point.x;
-            y[i] = point.y;
-            tags[i] = if point.flags & FLAG_CONIC != 0 {
+    pub(super) fn save(&self, outline: &mut [sofel_geom::Point], tags: &mut [u8], x_shift: i64) {
+        for ((output, tag), point) in outline.iter_mut().zip(tags).zip(&self.points) {
+            output.x = (point.x - x_shift) as i32;
+            output.y = point.y as i32;
+            *tag = if point.flags & FLAG_CONIC != 0 {
                 0
             } else if point.flags & FLAG_CUBIC != 0 {
                 2

@@ -467,26 +467,23 @@ struct Face<'o, 'd, 'l, 's> {
 
 /// An outline loaded with `FT_LOAD_NO_SCALE`.
 struct Unscaled {
-    x: Vec<i64>,
-    y: Vec<i64>,
+    points: Vec<Point>,
     tags: Vec<u8>,
     ends: Vec<usize>,
 }
 
 impl Unscaled {
-    fn from_scratch(scratch: &Scratch) -> Unscaled {
+    fn from_scratch(scratch: Scratch) -> Unscaled {
         Unscaled {
-            x: scratch.points.iter().map(|p| i64::from(p.x)).collect(),
-            y: scratch.points.iter().map(|p| i64::from(p.y)).collect(),
-            tags: scratch.tags.clone(),
-            ends: scratch.ends.clone(),
+            points: scratch.points,
+            tags: scratch.tags,
+            ends: scratch.ends,
         }
     }
 
     fn as_ref(&self) -> OutlineRef<'_> {
         OutlineRef {
-            x: &self.x,
-            y: &self.y,
+            points: &self.points,
             tags: &self.tags,
             ends: &self.ends,
         }
@@ -494,22 +491,23 @@ impl Unscaled {
 
     /// `FT_Outline_Get_Orientation(outline) == FT_ORIENTATION_POSTSCRIPT`.
     fn postscript(&self) -> bool {
-        orientation_is_postscript(&self.x, &self.y, &self.ends)
+        orientation_is_postscript(&self.points, &self.ends)
     }
 }
 
-fn orientation_is_postscript(x: &[i64], y: &[i64], ends: &[usize]) -> bool {
+fn orientation_is_postscript(points: &[Point], ends: &[usize]) -> bool {
     let mut area: i64 = 0;
     let mut first = 0;
     for &last in ends {
-        if last >= x.len() || first > last {
+        if last >= points.len() || first > last {
             return false;
         }
-        let (mut prev_x, mut prev_y) = (x[last], y[last]);
-        for n in first..=last {
-            area = area.wrapping_add((y[n] - prev_y).wrapping_mul(x[n] + prev_x));
-            prev_x = x[n];
-            prev_y = y[n];
+        let mut previous = points[last];
+        for &point in &points[first..=last] {
+            let dx = i64::from(point.x) + i64::from(previous.x);
+            let dy = i64::from(point.y) - i64::from(previous.y);
+            area = area.wrapping_add(dy.wrapping_mul(dx));
+            previous = point;
         }
         first = last + 1;
     }
@@ -624,7 +622,7 @@ impl<'o, 'd, 'l, 's> Face<'o, 'd, 'l, 's> {
     fn load_unscaled(&self, glyph: u32) -> Option<Unscaled> {
         let mut scratch = Scratch::default();
         self.load_into(GlyphId(glyph), &mut scratch).ok()?;
-        Some(Unscaled::from_scratch(&scratch))
+        Some(Unscaled::from_scratch(scratch))
     }
 
     /// `FT_Get_Advance` with `FT_LOAD_NO_SCALE | FT_LOAD_NO_HINTING`.
@@ -983,13 +981,10 @@ fn hint(
 
     let mut pp1x = hints.x_delta;
     let mut pp2x = mul_fix(hori_advance, hints.x_scale) + hints.x_delta;
-    let mut x: Vec<i64> = scratch.points.iter().map(|p| i64::from(p.x)).collect();
-    let mut y: Vec<i64> = scratch.points.iter().map(|p| i64::from(p.y)).collect();
-    if !x.is_empty() {
-        let postscript = orientation_is_postscript(&x, &y, &scratch.ends);
+    if !scratch.points.is_empty() {
+        let postscript = orientation_is_postscript(&scratch.points, &scratch.ends);
         let outline = OutlineRef {
-            x: &x,
-            y: &y,
+            points: &scratch.points,
             tags: &scratch.tags,
             ends: &scratch.ends,
         };
@@ -1006,7 +1001,6 @@ fn hint(
             ),
             StyleMetrics::Cjk(m) => cjk::hints_apply(&mut hints, &outline, postscript, m),
         }
-        hints.save(&mut x, &mut y, &mut scratch.tags);
 
         if scaler.render_mode != RenderMode::Light {
             let axis = &hints.axis[HORZ];
@@ -1041,19 +1035,11 @@ fn hint(
             pp2x = pix_round(pp2x);
         }
     }
+    if !scratch.points.is_empty() {
+        hints.save(&mut scratch.points, &mut scratch.tags, pp1x);
+    }
     cache.hints = hints;
 
-    if pp1x != 0 {
-        for v in &mut x {
-            *v -= pp1x;
-        }
-    }
-    for (point, (&px, &py)) in scratch.points.iter_mut().zip(x.iter().zip(&y)) {
-        *point = Point {
-            x: px as i32,
-            y: py as i32,
-        };
-    }
     let mut advance = hori_advance;
     if scaler.render_mode != RenderMode::Light
         && (fixed_width || (glyph_style & DIGIT != 0 && digits_have_same_width))

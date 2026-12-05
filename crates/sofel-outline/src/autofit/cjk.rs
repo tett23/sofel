@@ -107,7 +107,7 @@ fn init_blues(
             let Some(outline) = face.load_unscaled(glyph_index) else {
                 continue;
             };
-            if outline.x.len() <= 2 {
+            if outline.points.len() <= 2 {
                 continue;
             }
             let mut best_point: i64 = -1;
@@ -119,9 +119,9 @@ fn init_blues(
                 if last <= first {
                     continue;
                 }
-                let coords = if is_horiz { &outline.x } else { &outline.y };
                 for pp in first..=last {
-                    let c = coords[pp as usize];
+                    let point = outline.points[pp as usize];
+                    let c = i64::from(if is_horiz { point.x } else { point.y });
                     let better = if is_top { c > best_pos } else { c < best_pos };
                     if best_point < 0 || better {
                         best_point = pp;
