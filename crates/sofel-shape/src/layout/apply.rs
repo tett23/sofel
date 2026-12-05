@@ -9,13 +9,14 @@
 //! `src/ot/apply.rs` and `src/ot/lookup/context.rs`, MIT; see
 //! THIRD_PARTY_NOTICES.md.
 
+use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 use core::cell::Cell;
 
 use sofel_font::read::GlyphId;
 use sofel_font::read::layout::{
-    ChainRule, ChainRuleSets, ChainedSequenceContext, ClassDef, CoverageArray, GlyphArray,
-    LookupRecords, Rule, RuleSets, SequenceContext, lookup_flag,
+    ChainRule, ChainRuleSet, ChainRuleSets, ChainedSequenceContext, ClassDef, CoverageArray,
+    GlyphArray, LookupRecords, Rule, RuleSets, SequenceContext, lookup_flag,
 };
 
 use super::{GPOS, GSUB};
@@ -206,6 +207,8 @@ pub(crate) struct ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
     pub(crate) match_positions: Vec<usize>,
     pub(crate) iter_input: Iter<'a>,
     pub(crate) iter_context: Iter<'a>,
+    chain_input_digests: BTreeMap<(usize, usize), u64>,
+    chain_digest_rules_left: usize,
 }
 
 impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
@@ -238,6 +241,8 @@ impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
             match_positions: Vec::new(),
             iter_input: Iter::empty(),
             iter_context: Iter::empty(),
+            chain_input_digests: BTreeMap::new(),
+            chain_digest_rules_left: 32_768,
         };
         c.init_iters();
         c
@@ -1226,6 +1231,54 @@ fn chain_rule_apply<'a>(
     )
 }
 
+// A one-word negative filter like HarfBuzz's ruleset digest. A rule
+// without trailing input may match through its lookahead or backtrack, so
+// its presence disables rejection. A collision merely retains work.
+fn chain_input_digest(values: impl IntoIterator<Item = Option<u32>>) -> u64 {
+    values
+        .into_iter()
+        .try_fold(0, |mask, value| {
+            value.map(|value| mask | (1u64 << (value & 63)))
+        })
+        .unwrap_or(u64::MAX)
+}
+
+fn chain_input_digest_rejects(mask: u64, value: u32) -> bool {
+    mask != 0 && mask & (1u64 << (value & 63)) == 0
+}
+
+#[inline(never)]
+fn chain_set_definitely_misses<'a>(
+    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+    sets: &ChainRuleSets<'a>,
+    index: usize,
+    set: &ChainRuleSet<'a>,
+    m: RuleMatch<'a>,
+    first: Info,
+) -> bool {
+    // Each stable view belongs to the immutable layout for this apply context.
+    let key = (core::ptr::from_ref(sets).addr(), index);
+    let mask = if let Some(&mask) = c.chain_input_digests.get(&key) {
+        mask
+    } else if set.len() <= c.chain_digest_rules_left {
+        c.chain_digest_rules_left = c.chain_digest_rules_left.saturating_sub(set.len());
+        let mask = chain_input_digest(
+            (0..set.len())
+                .filter_map(|i| set.get(i).ok().flatten())
+                .map(|rule| rule.input.get(0)),
+        );
+        c.chain_input_digests.insert(key, mask);
+        mask
+    } else {
+        return false;
+    };
+    let value = match m {
+        RuleMatch::Glyphs => first.codepoint,
+        RuleMatch::Classes { input, .. } => c.chain_class(input, GlyphId(first.codepoint)),
+    };
+    chain_input_digest_rejects(mask, value)
+}
+
 /// `ChainRuleSet::apply`, with HarfBuzz's fast path for more than four
 /// rules.
 fn chain_rule_set_apply<'a>(
@@ -1237,6 +1290,20 @@ fn chain_rule_set_apply<'a>(
     let Ok(Some(set)) = sets.get(index) else {
         return false;
     };
+    let prechecked = if set.len() >= 32 {
+        // Retain the baseline fallback when either glyph is skippable.
+        let fast = fast_path_glyphs(c);
+        if let Some((Some(first), unsafe_to, _, _)) = fast
+            && chain_set_definitely_misses(c, sets, index, &set, m, first)
+        {
+            let idx = c.buffer.idx;
+            c.buffer.unsafe_to_concat(idx, unsafe_to);
+            return false;
+        }
+        Some(fast)
+    } else {
+        None
+    };
     let rules: Vec<ChainRule<'a>> = (0..set.len())
         .filter_map(|i| set.get(i).ok().flatten())
         .collect();
@@ -1246,7 +1313,9 @@ fn chain_rule_set_apply<'a>(
     if set.len() <= 4 {
         return slow(c);
     }
-    let Some((first, unsafe_to1, second, unsafe_to2)) = fast_path_glyphs(c) else {
+    let Some((first, unsafe_to1, second, unsafe_to2)) =
+        prechecked.unwrap_or_else(|| fast_path_glyphs(c))
+    else {
         return slow(c);
     };
     let Some(first) = first else {
@@ -1630,4 +1699,18 @@ mod class_cache_tests {
         assert_eq!(ClassCache::new().get(full, GlyphId(4)), 3);
         Ok(())
     }
+}
+
+#[cfg(test)]
+#[test]
+fn chain_input_digest_rejects_only_certain_misses() {
+    let digest = chain_input_digest([Some(3), Some(13)]);
+    assert!(chain_input_digest_rejects(digest, 2));
+    assert!(!chain_input_digest_rejects(digest, 3));
+    assert!(!chain_input_digest_rejects(digest, 67));
+    assert!(!chain_input_digest_rejects(
+        chain_input_digest([Some(3), None]),
+        2
+    ));
+    assert!(!chain_input_digest_rejects(chain_input_digest([]), 2));
 }

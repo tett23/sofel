@@ -26,6 +26,59 @@ use support::{
     single_pos_device, single_subst,
 };
 
+fn chained_rules_for_input(next: &[u16]) -> Vec<u8> {
+    let mut subtable = vec![0, 1, 0, 0, 0, 1, 0, 8];
+    let set_start = subtable.len();
+    subtable.extend_from_slice(&(next.len() as u16).to_be_bytes());
+    subtable.resize(subtable.len() + next.len() * 2, 0);
+    for (i, glyph) in next.iter().enumerate() {
+        let offset = (subtable.len() - set_start) as u16;
+        subtable[set_start + 2 + i * 2..set_start + 4 + i * 2]
+            .copy_from_slice(&offset.to_be_bytes());
+        subtable.extend_from_slice(&[0, 0, 0, 2]);
+        subtable.extend_from_slice(&glyph.to_be_bytes());
+        subtable.extend_from_slice(&[0, 0, 0, 1, 0, 0, 0, 1]);
+    }
+    let coverage_offset = subtable.len() as u16;
+    subtable[2..4].copy_from_slice(&coverage_offset.to_be_bytes());
+    subtable.extend_from_slice(&support::coverage(&[A as u16]));
+    subtable
+}
+
+#[test]
+fn chain_input_digest_preserves_misses_flags_and_skippable_fallback() {
+    let build = |num_misses| {
+        let miss = chained_rules_for_input(&vec![B as u16; num_misses]);
+        let apply = chained_rules_for_input(&[A as u16]);
+        let gsub = simple_layout(
+            &[b"liga"],
+            vec![
+                lookup(6, 0, vec![miss, apply]),
+                lookup(1, 0, vec![single_subst(&[(A as u16, B as u16)])]),
+            ],
+        );
+        make_font(false, vec![(b"GSUB", gsub)])
+    };
+    let small = build(31);
+    let large = build(40);
+    for text in ["aa", "aaa", "aa\u{200D}"] {
+        let options = || Run {
+            flags: BufferFlags::PRODUCE_UNSAFE_TO_CONCAT,
+            ..Run::default()
+        };
+        let baseline = run(&small, text, options());
+        let indexed = run(&large, text, options());
+        assert_eq!(indexed.glyph_infos(), baseline.glyph_infos());
+        assert_eq!(indexed.glyph_positions(), baseline.glyph_positions());
+        assert_eq!(indexed.glyph_infos()[0].glyph, B);
+        assert!(
+            indexed.glyph_infos()[1]
+                .flags
+                .contains(GlyphFlags::UNSAFE_TO_CONCAT)
+        );
+    }
+}
+
 #[test]
 fn adr0063_i1_subfont_is_send_and_sync() {
     fn assert_send_sync<T: Send + Sync>() {}

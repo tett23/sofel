@@ -312,7 +312,8 @@ pub fn shape_items(b: &mut Bench, testdata: &Path) {
         };
         let item = format!("shaping {}{dir}", p.text);
         let first = format!("first shaping {}{dir}", p.text);
-        if !b.wanted(p.font, &item) && !b.wanted(p.font, &first) {
+        let plan_item = format!("plan build {}{dir}", p.text);
+        if !b.wanted(p.font, &item) && !b.wanted(p.font, &first) && !b.wanted(p.font, &plan_item) {
             continue;
         }
         let text_path = testdata.join("harfbuzz/perf/texts").join(p.text);
@@ -327,6 +328,28 @@ pub fn shape_items(b: &mut Bench, testdata: &Path) {
             std::process::exit(1);
         };
         let lines = lines(&text);
+        if b.wanted(p.font, &plan_item) {
+            let font = Font::new(&bytes, 0).expect("sofel opens the font");
+            let (start, len) = lines[0];
+            let mut u = UnicodeBuffer::new();
+            u.push_utf8(&text[start..], 0, Some(len));
+            let props = properties(&u, p.direction);
+            b.item(
+                p.font,
+                plan_item,
+                &mut || {
+                    std::hint::black_box(ShapePlan::new(
+                        font.default_instance(),
+                        props.clone(),
+                        &[],
+                    ));
+                    1
+                },
+                None,
+                None,
+            );
+            continue;
+        }
         let hb = HbFont::open(&bytes).expect("HarfBuzz opens the font");
         hb.set_ppem(0);
         let mut s = Shaper::new(&bytes);
