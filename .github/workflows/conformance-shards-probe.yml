@@ -1,30 +1,209 @@
-name: Conformance shard timing trial
+name: Conformance paired timing trial
+run-name: Conformance trial ${{ inputs.mode || github.ref_name }} ${{ inputs.pair }}
 
 on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Test all in one job or split by binary
+        type: choice
+        options: [all, split]
+        default: all
+        required: true
+      pair:
+        description: Pair ID
+        type: string
+      docs_only:
+        description: Exercise the docs-only result path
+        type: boolean
+        default: false
   push:
-    branches: [codex/probe-ci-conformance-shards]
+    branches:
+      - codex/probe-ci-conformance-paired/**
 
 permissions:
   contents: read
 
 env:
   CARGO_TERM_COLOR: always
+  # ADR 0033: the first run starts a fresh Actions cache generation.
   SOFEL_CACHE_GENERATION: adr0033-v1
 
 jobs:
-  conformance:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      docs_only: ${{ steps.classify.outputs.docs_only }}
+      conformance_matrix: ${{ steps.classify.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Select the trial and docs-only fixture
+        id: classify
+        env:
+          PROBE_MODE: ${{ inputs.mode }}
+          PROBE_DOCS_ONLY: ${{ inputs.docs_only || false }}
+        run: |
+          sh scripts/configure-conformance-trial.sh "$PROBE_MODE" "$PROBE_DOCS_ONLY" "$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+
+  # docs/adr/0007
+  rust:
+    needs: changes
+    if: needs.changes.outputs.docs_only == 'false'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # rust-toolchain.toml selects the version, components and targets.
+      - run: rustup toolchain install
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ env.SOFEL_CACHE_GENERATION }}-${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+      - run: cargo fmt --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test
+      # docs/adr/0095 I1: sofel_geom::float::sqrtf on all 2^32 bit patterns.
+      - name: Check sqrtf on every f32
+        run: cargo test --release -p sofel-geom --test float_math -- --ignored adr0095_i1_sqrtf_all_f32
+      # API documentation: every public item documented, no broken links.
+      - name: Build the API documentation
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --no-deps -p sofel-woff -p sofel-geom -p sofel-unicode -p sofel-read -p sofel-type1 -p sofel-font -p sofel-write -p sofel-subset -p sofel-outline -p sofel-bitmap -p sofel-color -p sofel-raster -p sofel-glyph-render -p sofel-shape -p sofel-cli -p sofel-capi
+      # docs/adr/0003, docs/adr/0008
+      - name: Check crate dependencies
+        run: sh scripts/check-deps.sh
+      # docs/adr/0008, docs/adr/0079
+      - name: Install adr-guard for protection regression tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=v0.13.1
+          archive="adr-guard-$version-x86_64-unknown-linux-gnu.tar.gz"
+          url="https://github.com/tett23/adr-guard/releases/download/$version"
+          dir="$RUNNER_TEMP/adr-guard-test"
+          mkdir -p "$dir"
+          cd "$dir"
+          curl -fsSLO "$url/$archive"
+          curl -fsSLO "$url/SHA256SUMS"
+          grep -F " $archive" SHA256SUMS | sha256sum -c -
+          tar -xzf "$archive"
+          printf '%s\n' "$dir/${archive%.tar.gz}" >> "$GITHUB_PATH"
+      - name: Test scripts
+        run: sh scripts/run-tests.sh
+      # docs/adr/0015: the C ABI. The sanitizers of ubuntu-latest need
+      # fewer random bits in mmap addresses than the kernel's default.
+      - name: Test the C ABI
+        run: sh scripts/test-capi.sh
+      - name: Check that the C ABI covers the public API
+        run: sh scripts/check-capi.sh
+      - name: Test the C ABI with sanitizers
+        run: |
+          sudo sysctl vm.mmap_rnd_bits=28
+          sh scripts/test-capi.sh tsan
+          sh scripts/test-capi.sh asan
+
+  # ADR 0039: reproduce the committed tables on each host.
+  generators:
+    needs: changes
+    if: needs.changes.outputs.docs_only == 'false'
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
-        shard: [all, heavy, rest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - run: rustup toolchain install
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            tools/gen-unicode/target
+            tools/gen-ot-tag/target
+            tools/gen-machine/target
+          key: ${{ env.SOFEL_CACHE_GENERATION }}-${{ runner.os }}-${{ runner.arch }}-generators-v1-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'tools/*/Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            ${{ env.SOFEL_CACHE_GENERATION }}-${{ runner.os }}-${{ runner.arch }}-generators-v1-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'tools/*/Cargo.lock') }}-
+      - id: testdata
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            target/testdata/harfbuzz
+            target/testdata/freetype
+            target/testdata/wuffs
+          key: ${{ env.SOFEL_CACHE_GENERATION }}-${{ runner.os }}-testdata-v2-${{ hashFiles('testdata.lock') }}
+      # With a cache hit, the offline mode fails if the cache is incomplete.
+      - name: Fetch test data
+        env:
+          SOFEL_TESTDATA_OFFLINE: ${{ steps.testdata.outputs.cache-hit == 'true' && '1' || '0' }}
+        run: sh scripts/fetch-testdata.sh
+      # docs/adr/0019: the UCD files, pinned by SHA-256 in ucd.lock.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/ucd
+          key: ${{ env.SOFEL_CACHE_GENERATION }}-ucd-${{ hashFiles('ucd.lock') }}
+      - name: Fetch the UCD files
+        run: sh scripts/fetch-ucd.sh
+      # docs/adr/0019: the generated Unicode tables are those committed.
+      - name: Test the Unicode table generator
+        run: |
+          cargo fmt --check --manifest-path tools/gen-unicode/Cargo.toml
+          cargo test --release --manifest-path tools/gen-unicode/Cargo.toml
+      - name: Regenerate the Unicode tables
+        run: |
+          cargo run --release --manifest-path tools/gen-unicode/Cargo.toml
+          git diff --exit-code
+      # docs/adr/0020: the generated language tag table is the one committed.
+      - name: Test the language tag table generator
+        run: |
+          cargo fmt --check --manifest-path tools/gen-ot-tag/Cargo.toml
+          cargo test --release --manifest-path tools/gen-ot-tag/Cargo.toml
+      - name: Regenerate the language tag table
+        run: |
+          cargo run --release --manifest-path tools/gen-ot-tag/Cargo.toml
+          git diff --exit-code
+      # docs/adr/0024: the generated syllable machines are those committed.
+      - name: Test the syllable machine generator
+        run: |
+          cargo fmt --check --manifest-path tools/gen-machine/Cargo.toml
+          cargo test --release --manifest-path tools/gen-machine/Cargo.toml
+      - name: Regenerate the syllable machines
+        run: |
+          cargo run --release --manifest-path tools/gen-machine/Cargo.toml
+          git diff --exit-code
+
+  # docs/adr/0005, docs/adr/0008
+  conformance:
+    needs: changes
+    if: needs.changes.outputs.docs_only == 'false'
+    name: conformance (${{ matrix.os }}, ${{ matrix.shard }})
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.changes.outputs.conformance_matrix) }}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Record the runner image
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/conformance-trial"
+          printf 'runner_os=%s\nrunner_arch=%s\nimage=%s\nimage_version=%s\nsha=%s\n' \
+              "$RUNNER_OS" "$RUNNER_ARCH" "$ImageOS" "$ImageVersion" "$GITHUB_SHA" > "$RUNNER_TEMP/conformance-trial/runner.txt"
+      - run: rustup toolchain install
+      - id: rust-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry
@@ -181,10 +360,17 @@ jobs:
       - name: Compare with FreeType and HarfBuzz
         env:
           SOFEL_SHARD: ${{ matrix.shard }}
+          PROBE_RUST_CACHE: ${{ steps.rust-cache.outputs.cache-hit }}
+          PROBE_REFERENCE_CACHE: ${{ steps.reference-tools.outputs.cache-hit }}
+          PROBE_TESTDATA_CACHE: ${{ steps.testdata.outputs.cache-hit }}
+          PROBE_FONTS_CACHE: ${{ steps.extra_fonts.outputs.cache-hit }}
         run: |
           order=cargo
           if [ "$RUNNER_OS" = macOS ]; then order=priority; fi
-          sh scripts/measure-process-tree.sh sh scripts/test-conformance.sh 2 "$order" "$SOFEL_SHARD"
+          output="$RUNNER_TEMP/conformance-trial"
+          printf 'rust_cache=%s\nreference_cache=%s\ntestdata_cache=%s\nfonts_cache=%s\n' \
+              "$PROBE_RUST_CACHE" "$PROBE_REFERENCE_CACHE" "$PROBE_TESTDATA_CACHE" "$PROBE_FONTS_CACHE" >> "$output/runner.txt"
+          sh scripts/measure-process-tree.sh sh scripts/run-conformance-trial.sh 2 "$order" "$SOFEL_SHARD" "$output"
       - name: Check HarfBuzz-backed FreeType reference
         if: matrix.shard != 'heavy'
         env:
@@ -232,4 +418,274 @@ jobs:
           cargo test -p sofel-capi --test ft_metrics
           cargo test --release -p sofel-capi --test adr0104
           sh scripts/test-capi.sh native
+      - name: Upload the runner and test evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: conformance-trial-${{ matrix.os }}-${{ matrix.shard }}
+          path: ${{ runner.temp }}/conformance-trial
+          if-no-files-found: error
+          retention-days: 14
 
+  wasm:
+    needs: changes
+    if: needs.changes.outputs.docs_only == 'false'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ env.SOFEL_CACHE_GENERATION }}-${{ runner.os }}-wasm-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+      - uses: bytecodealliance/actions/wasmtime/setup@9152e710e9f7182e4c29ad218e4f335a7b203613 # v1.1.3
+      - name: Build libraries for wasm32-unknown-unknown
+        run: cargo build --release --target wasm32-unknown-unknown -p sofel-read -p sofel-geom -p sofel-unicode -p sofel-font -p sofel-write -p sofel-subset -p sofel-outline -p sofel-bitmap -p sofel-color -p sofel-raster -p sofel-shape -p sofel-vector -p sofel-gpu -p sofel-inflate -p sofel-brotli -p sofel-png -p sofel-svg -p sofel-type1 -p sofel-woff -p sofel-container -p sofel-bitmapfont -p sofel-lzw -p sofel-bzip2 -p sofel-pfr -p sofel-glyph-render -p sofel-capi
+      - name: Test libraries on wasm32-wasip1
+        env:
+          CARGO_TARGET_WASM32_WASIP1_RUNNER: wasmtime
+        run: cargo test --target wasm32-wasip1 -p sofel-read -p sofel-geom -p sofel-unicode -p sofel-font -p sofel-write -p sofel-subset -p sofel-outline -p sofel-bitmap -p sofel-color -p sofel-raster -p sofel-shape -p sofel-vector -p sofel-gpu -p sofel-inflate -p sofel-brotli -p sofel-png -p sofel-svg -p sofel-type1 -p sofel-woff -p sofel-bitmapfont -p sofel-lzw -p sofel-bzip2 -p sofel-pfr -p sofel-glyph-render
+      # docs/adr/0021: the CFF outline hash of two test fonts, compared
+      # with the committed value that the conformance job checks natively.
+      - id: testdata
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            target/testdata/harfbuzz
+            target/testdata/freetype
+            target/testdata/wuffs
+          key: ${{ env.SOFEL_CACHE_GENERATION }}-${{ runner.os }}-testdata-v2-${{ hashFiles('testdata.lock') }}
+      - name: Fetch test data
+        env:
+          SOFEL_TESTDATA_OFFLINE: ${{ steps.testdata.outputs.cache-hit == 'true' && '1' || '0' }}
+        run: sh scripts/fetch-testdata.sh
+      - id: extra_fonts
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/testdata/extra-fonts
+          key: ${{ env.SOFEL_CACHE_GENERATION }}-${{ runner.os }}-extra-fonts-${{ hashFiles('fonts.lock', 'conformance/fonts.tsv') }}
+      - name: Fetch extra fonts and licenses
+        env:
+          SOFEL_FONTS_OFFLINE: ${{ steps.extra_fonts.outputs.cache-hit == 'true' && '1' || '0' }}
+        run: sh scripts/fetch-fonts.sh
+      - name: Hash CFF outlines on wasm32-wasip1
+        run: |
+          export CARGO_TARGET_WASM32_WASIP1_RUNNER="wasmtime --dir=$GITHUB_WORKSPACE/target/testdata::/testdata --env SOFEL_TESTDATA=/testdata --env SOFEL_REQUIRE_TESTDATA=1"
+          cargo test --release --target wasm32-wasip1 -p sofel-outline --test cff_hash
+      # docs/adr/0020: the --shape pairs of the HarfBuzz comparison shaped
+      # on wasm32, hashed and compared with the native hash.
+      - name: Hash shaping on wasm32-wasip1
+        run: |
+          export CARGO_TARGET_WASM32_WASIP1_RUNNER="wasmtime --dir=$GITHUB_WORKSPACE/target/testdata::/testdata --env SOFEL_TESTDATA=/testdata --env SOFEL_REQUIRE_TESTDATA=1"
+          cargo test --release --target wasm32-wasip1 -p sofel-shape --test shape_hash
+      # docs/adr/0022: HarfBuzz's subsetting tests (the part that needs
+      # neither hb-dump nor ft-dump) on wasm32, against the same expected
+      # outputs as natively in the conformance job: the bytes do not
+      # depend on the machine.
+      - name: Subset on wasm32-wasip1
+        run: |
+          export CARGO_TARGET_WASM32_WASIP1_RUNNER="wasmtime --dir=$GITHUB_WORKSPACE::$GITHUB_WORKSPACE"
+          cargo test --release --target wasm32-wasip1 -p sofel-conformance --test harfbuzz_subset
+      - name: Check variable-font API fixtures and delta digest on wasm32-wasip1
+        run: |
+          export CARGO_TARGET_WASM32_WASIP1_RUNNER="wasmtime --dir=$GITHUB_WORKSPACE/target/testdata::/testdata --env SOFEL_TESTDATA=/testdata"
+          cargo test --release --target wasm32-wasip1 -p sofel-conformance --test variation_api
+          cargo test --release --target wasm32-wasip1 -p sofel-conformance --test variation_reference adr0029_corpus_delta_digest
+      - name: Test extra font corpus on wasm32-wasip1
+        run: |
+          export CARGO_TARGET_WASM32_WASIP1_RUNNER="wasmtime --dir=$GITHUB_WORKSPACE/target/testdata::/testdata --env SOFEL_TESTDATA=/testdata"
+          cargo test --release --target wasm32-wasip1 -p sofel-conformance --test extra_registry --test extra_structure --test extra_cmap --test extra_metrics --test extra_outline --test extra_shape --test extra_color --test extra_variation
+
+  # docs/adr/0007
+  fuzz:
+    needs: changes
+    if: needs.changes.outputs.docs_only == 'false'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [cmap, metrics, font, outline, os2, name, post, vorg, base, math, gdef, gsub, gpos, cff, shape, deserialize, repack, gvar, feature_variations, location, variation_store, type1_validators, bitmap_validators, container]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install nightly and cargo-fuzz
+        run: |
+          rustup toolchain install nightly --profile minimal
+          cargo +nightly install cargo-fuzz --locked
+      - name: Fuzz for 60 seconds
+        working-directory: fuzz
+        run: cargo +nightly fuzz run ${{ matrix.target }} -- -max_total_time=60 -max_len=20000
+
+  # docs/adr/0013: build the benchmarks natively and for wasm, and check
+  # their results against FreeType and HarfBuzz once (no timing).
+  bench:
+    needs: changes
+    if: needs.changes.outputs.docs_only == 'false'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            bench/target
+          key: ${{ env.SOFEL_CACHE_GENERATION }}-${{ runner.os }}-bench-${{ hashFiles('bench/Cargo.lock', 'Cargo.lock', 'rust-toolchain.toml') }}
+      - id: testdata
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            target/testdata/harfbuzz
+            target/testdata/freetype
+            target/testdata/wuffs
+          key: ${{ env.SOFEL_CACHE_GENERATION }}-${{ runner.os }}-testdata-v2-${{ hashFiles('testdata.lock') }}
+      - name: Fetch test data
+        env:
+          SOFEL_TESTDATA_OFFLINE: ${{ steps.testdata.outputs.cache-hit == 'true' && '1' || '0' }}
+        run: sh scripts/fetch-testdata.sh
+      - id: extra_fonts
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/testdata/extra-fonts
+          key: ${{ env.SOFEL_CACHE_GENERATION }}-${{ runner.os }}-extra-fonts-${{ hashFiles('fonts.lock', 'conformance/fonts.tsv') }}
+      - name: Fetch extra fonts and licenses
+        env:
+          SOFEL_FONTS_OFFLINE: ${{ steps.extra_fonts.outputs.cache-hit == 'true' && '1' || '0' }}
+        run: sh scripts/fetch-fonts.sh
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/wasi-sdk
+          key: ${{ env.SOFEL_CACHE_GENERATION }}-${{ runner.os }}-wasi-sdk-${{ hashFiles('bench/wasi-sdk.lock') }}
+      - uses: bytecodealliance/actions/wasmtime/setup@9152e710e9f7182e4c29ad218e4f335a7b203613 # v1.1.3
+      # ADR 0033: native and wasm C archives are pure build outputs.
+      - name: Identify the native toolchain
+        id: native-toolchain
+        shell: bash
+        run: |
+          key=$({ ${CC:-cc} --version; ${CXX:-c++} --version; printf '%s\n' "$ImageOS" "$ImageVersion"; } | shasum -a 256 | cut -d ' ' -f 1)
+          printf 'key=%s\n' "$key" >> "$GITHUB_OUTPUT"
+      - id: benchmark-libraries
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/bench-c
+          key: ${{ env.SOFEL_CACHE_GENERATION }}-${{ runner.os }}-${{ runner.arch }}-benchmark-libraries-${{ steps.native-toolchain.outputs.key }}-${{ hashFiles('.github/workflows/ci.yml', 'testdata.lock', 'bench/build-c.sh', 'bench/split-harfbuzz.awk', 'scripts/build-bench-c.sh', 'bench/c/**', 'bench/fetch-wasi-sdk.sh', 'bench/wasi-sdk.lock', 'tools/ft-dump/ftmodule.h') }}
+      - name: Build FreeType and HarfBuzz
+        if: steps.benchmark-libraries.outputs.cache-hit != 'true'
+        run: sh scripts/measure-process-tree.sh sh scripts/build-bench-c.sh
+      - name: Compare GPU glyph records with HarfBuzz
+        run: sh tools/gpu-reference/compare.sh
+      - name: Compare bitmap PDFs and sweep gradients with HarfBuzz
+        if: runner.os == 'Linux'
+        run: |
+          if ! command -v pdftoppm >/dev/null || ! command -v rsvg-convert >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y poppler-utils librsvg2-bin
+          fi
+          sh tools/vector-reference/bitmap.sh
+      - name: Test the harness
+        run: |
+          # ADR 0013: bench/ depends on no external crates.
+          if grep -q '^source = ' bench/Cargo.lock; then
+            echo "bench/Cargo.lock lists external crates" >&2
+            exit 1
+          fi
+          cargo fmt --check --manifest-path bench/Cargo.toml
+          cargo test --release --manifest-path bench/Cargo.toml
+      - name: Check results natively
+        run: cargo run --release --manifest-path bench/Cargo.toml -- --once
+      - name: Check results on wasm
+        run: |
+          cargo build --release --manifest-path bench/Cargo.toml --target wasm32-wasip1
+          wasmtime run -W exceptions=y --dir target/testdata bench/target/wasm32-wasip1/release/sofel-bench.wasm --once
+
+  # docs/adr/0015: the C tests of the C ABI on wasm32-wasip1, built with
+  # wasi-sdk like the benchmarks' C libraries.
+  capi-wasm:
+    needs: changes
+    if: needs.changes.outputs.docs_only == 'false'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: ${{ env.SOFEL_CACHE_GENERATION }}-${{ runner.os }}-capi-wasm-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/wasi-sdk
+          key: ${{ env.SOFEL_CACHE_GENERATION }}-${{ runner.os }}-wasi-sdk-${{ hashFiles('bench/wasi-sdk.lock') }}
+      - uses: bytecodealliance/actions/wasmtime/setup@9152e710e9f7182e4c29ad218e4f335a7b203613 # v1.1.3
+      # docs/adr/0020: the fonts of the C shaping tests.
+      - id: testdata
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            target/testdata/harfbuzz
+            target/testdata/freetype
+            target/testdata/wuffs
+          key: ${{ env.SOFEL_CACHE_GENERATION }}-${{ runner.os }}-testdata-v2-${{ hashFiles('testdata.lock') }}
+      - name: Fetch test data
+        env:
+          SOFEL_TESTDATA_OFFLINE: ${{ steps.testdata.outputs.cache-hit == 'true' && '1' || '0' }}
+        run: sh scripts/fetch-testdata.sh
+      - name: Test the C ABI on wasm32-wasip1
+        env:
+          SOFEL_REQUIRE_TESTDATA: '1'
+        run: sh scripts/test-capi.sh wasm
+
+  adr:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check synthetic font fixtures
+        run: sh scripts/check-fixtures.sh
+      - name: Check test names and invariant references
+        run: |
+          sh scripts/check-test-names.sh
+          sh scripts/tests/test-check-test-names.sh
+      - uses: tett23/adr-guard@ab55769152ed0f8a3465ee3435a2df43ab9d067f # v0.13.1
+        with:
+          base: 268fe2e25b7339c1e6fe562439967635c6eb19ac
+          head: ${{ github.sha }}
+          allow-status: true
+          allow-links: true
+
+  ci-result:
+    name: ci-result (conformance trial)
+    if: always()
+    needs: [changes, adr, rust, generators, conformance, wasm, fuzz, bench, capi-wasm]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check all CI results
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          ADR_RESULT: ${{ needs.adr.result }}
+          DOCS_ONLY: ${{ needs.changes.outputs.docs_only }}
+          RUST_RESULT: ${{ needs.rust.result }}
+          GENERATORS_RESULT: ${{ needs.generators.result }}
+          CONFORMANCE_RESULT: ${{ needs.conformance.result }}
+          WASM_RESULT: ${{ needs.wasm.result }}
+          FUZZ_RESULT: ${{ needs.fuzz.result }}
+          BENCH_RESULT: ${{ needs.bench.result }}
+          CAPI_WASM_RESULT: ${{ needs['capi-wasm'].result }}
+        run: bash scripts/ci-result.sh
