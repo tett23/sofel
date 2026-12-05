@@ -176,6 +176,19 @@ impl Bench {
     }
 
     fn wanted(&self, font: &str, item: &str) -> bool {
+        if self.filter.as_deref() == Some("FreeType-raster-coverage") {
+            return matches!(
+                font,
+                "RobotoFlex-Variable"
+                    | "SourceSerifVariable-Roman"
+                    | "Roboto-Regular"
+                    | "NotoNastaliqUrdu-Regular"
+                    | "AdobeVFPrototype"
+            ) && matches!(
+                item,
+                "raster 12px" | "raster 24px" | "raster 48px" | "raster 96px"
+            );
+        }
         self.filter
             .as_ref()
             .is_none_or(|f| item.contains(f.as_str()) || font.contains(f.as_str()))

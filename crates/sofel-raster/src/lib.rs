@@ -937,7 +937,6 @@ fn sweep_row(
     mut put: impl FnMut(usize, usize, u8),
 ) {
     let mut cover: i32 = 0;
-    let mut plain: u8 = 0;
     // The first sample not yet passed to `put`.
     let mut next = 0usize;
     for (k, cell) in cells.iter_mut().enumerate() {
@@ -946,22 +945,23 @@ fn sweep_row(
             continue;
         }
         let col = lo.saturating_add(k);
+        let previous_cover = cover;
         cover = cover.wrapping_add(c.wrapping_mul(512));
         if let Some(x) = col.checked_sub(1) {
-            if plain != 0 && next < x {
-                put(next, x, plain);
+            // Like FreeType's gray_sweep, quantize the running cover only
+            // when it is needed for a span between touched cells.
+            if previous_cover != 0 && next < x {
+                put(next, x, coverage(previous_cover, fill));
             }
-            put(
-                x,
-                x.saturating_add(1),
-                coverage(cover.wrapping_sub(a), fill),
-            );
+            let area = cover.wrapping_sub(a);
+            if area != 0 {
+                put(x, x.saturating_add(1), coverage(area, fill));
+            }
             next = x.saturating_add(1);
         }
-        plain = coverage(cover, fill);
     }
-    if plain != 0 && next < samples {
-        put(next, samples, plain);
+    if cover != 0 && next < samples {
+        put(next, samples, coverage(cover, fill));
     }
 }
 
