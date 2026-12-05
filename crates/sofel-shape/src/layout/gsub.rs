@@ -7,18 +7,24 @@ use sofel_font::read::GlyphId;
 use sofel_font::read::gsub::{Ligature, SubstSubtable};
 use sofel_font::read::layout::GlyphArray;
 
+use super::PreparedLigatures;
 use super::apply::{
     ApplyContext, MAX_CONTEXT_LENGTH, MAX_NESTING_LEVEL, MatchFn, Skip, Which, apply_chain_context,
     apply_context, ligate_input, match_backtrack, match_input, match_lookahead,
 };
 use super::map::MAX_VALUE;
 use crate::buffer::gprops;
+use crate::digest::Digest;
 
 /// Applies a subtable at the current glyph.
-pub(crate) fn apply<'a>(
+pub(super) fn apply<'a, 'p>(
     c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
     s: &SubstSubtable<'a>,
-) -> bool {
+    prepared: impl FnOnce() -> Option<&'p PreparedLigatures<'a>>,
+) -> bool
+where
+    'a: 'p,
+{
     let glyph = c.buffer.cur(0).codepoint;
     let g = GlyphId(glyph);
     match s {
@@ -77,14 +83,20 @@ pub(crate) fn apply<'a>(
             let Some(index) = coverage.get(g) else {
                 return false;
             };
-            let Some(set) = usize::try_from(index)
-                .ok()
-                .and_then(|i| ligature_sets.get(i).ok().flatten())
-            else {
+            let Ok(index) = usize::try_from(index) else {
+                return false;
+            };
+            if let Some(prepared) = prepared() {
+                let Some((ligatures, second)) = prepared.get(index) else {
+                    return false;
+                };
+                return apply_ligature_set(c, ligatures.iter().copied(), second);
+            }
+            let Ok(Some(set)) = ligature_sets.get(index) else {
                 return false;
             };
             let ligs = (0..set.len()).filter_map(|i| set.get(i).ok().flatten());
-            apply_ligature_set(c, ligs)
+            apply_ligature_set(c, ligs, None)
         }
         SubstSubtable::Context(ctx) => apply_context(c, ctx),
         SubstSubtable::ChainContext(ctx) => apply_chain_context(c, ctx),
@@ -226,6 +238,7 @@ fn apply_ligature<'a>(
 fn apply_ligature_set<'a>(
     c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
     ligs: impl Iterator<Item = Ligature<'a>> + Clone,
+    second_digest: Option<&Digest>,
 ) -> bool {
     let slow = |c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>| {
         ligs.clone().any(|l| apply_ligature(c, &l))
@@ -250,6 +263,12 @@ fn apply_ligature_set<'a>(
         }
         Err(_) => return slow(c),
     };
+    // Every readable candidate would fail the same second-glyph check
+    // and leave this unsafe-to-concat range in the regular fast path.
+    if second_digest.is_some_and(|digest| !digest.may_have(second)) {
+        c.buffer.unsafe_to_concat(idx, unsafe_to);
+        return false;
+    }
     let mut unsafe_to_concat = false;
     for l in ligs {
         if l.components.is_empty() || l.components.get(0) == Some(second) {
@@ -269,4 +288,147 @@ fn apply_ligature_set<'a>(
         c.buffer.unsafe_to_concat(idx, unsafe_to);
     }
     false
+}
+
+#[cfg(test)]
+mod prepared_ligature_tests {
+    use super::*;
+    use crate::buffer::{Buffer, Info, gprops, uprops};
+    use crate::font::ShapeFont;
+    use crate::layout::{GSUB, PreparedLigatures};
+    use crate::{BufferFlags, Direction, ResolvedProperties, Scale, ShapePlan};
+    use alloc::vec::Vec;
+    use sofel_font::read::gsub::{LIGATURE, parse};
+    use sofel_font::{Font, HbScale};
+
+    // A malformed offset between two readable candidates, a null set and an empty set.
+    const SUBTABLE: [u8; 44] = [
+        0, 1, 0, 12, 0, 3, 0, 22, 0, 0, 0, 42, 0, 1, 0, 3, 0, 10, 0, 11, 0, 12, 0, 3, 0, 8, 0xff,
+        0xff, 0, 14, 0, 31, 0, 2, 0, 20, 0, 32, 0, 2, 0, 20, 0, 0,
+    ];
+
+    #[test]
+    fn adr0145_i1_i3_prepared_records_match_old_order_and_budget_boundary()
+    -> Result<(), &'static str> {
+        let SubstSubtable::Ligature { ligature_sets, .. } =
+            parse(LIGATURE, &SUBTABLE).map_err(|_| "ligature fixture")?
+        else {
+            return Err("expected ligature subtable");
+        };
+        let capacity =
+            PreparedLigatures::max_storage(ligature_sets, usize::MAX).ok_or("storage estimate")?;
+        let mut remaining = capacity.wrapping_sub(1);
+        assert!(PreparedLigatures::new((0, 0), ligature_sets, &mut remaining).is_none());
+        assert_eq!(remaining, capacity.wrapping_sub(1));
+        let mut remaining = capacity;
+        let prepared = PreparedLigatures::new((0, 0), ligature_sets, &mut remaining)
+            .ok_or("prepare at capacity")?;
+        assert!(remaining < capacity);
+        for i in 0..ligature_sets.len() {
+            let set = ligature_sets.get(i).ok().flatten();
+            let direct: Vec<_> = set
+                .into_iter()
+                .flat_map(|set| (0..set.len()).filter_map(move |i| set.get(i).ok().flatten()))
+                .map(|l| (l.glyph, l.components.get(0)))
+                .collect();
+            let (prepared, _) = prepared.get(i).ok_or("missing set")?;
+            let pre: Vec<_> = prepared
+                .iter()
+                .map(|l| (l.glyph, l.components.get(0)))
+                .collect();
+            assert_eq!(pre, direct);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn adr0145_i2_prepared_gsub_matches_original_glyphs_and_concat_flags()
+    -> Result<(), &'static str> {
+        let sfnt = [0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        let font = Font::for_shaping(&sfnt, 0).map_err(|_| "empty sfnt fixture")?;
+        let instance = font.default_instance();
+        let font = ShapeFont::new(
+            instance,
+            Scale::new(HbScale::for_font(&font, 1000, 1000), 0, 0),
+            &|_| None,
+            None,
+        );
+        let properties = ResolvedProperties {
+            direction: Direction::Ltr,
+            script: None,
+            language: None,
+        };
+        let plan = ShapePlan::new(instance, properties, &[]);
+        let mut no_second = SUBTABLE;
+        // A legal candidate with no following components must never be skipped by the digest.
+        if let Some(count) = no_second.get_mut(33) {
+            *count = 1;
+        }
+        for data in [&SUBTABLE[..], &no_second[..]] {
+            let subtable = parse(LIGATURE, data).map_err(|_| "ligature fixture")?;
+            let SubstSubtable::Ligature { ligature_sets, .. } = subtable else {
+                return Err("expected ligature subtable");
+            };
+            let mut budget = usize::MAX;
+            let prepared = PreparedLigatures::new((0, 0), ligature_sets, &mut budget)
+                .ok_or("prepared fixture")?;
+            for (first, second, unicode_props) in [
+                (10, 20, 0),
+                (10, 21, 0),
+                (10, 21, uprops::IGNORABLE),
+                (11, 20, 0),
+                (12, 20, 0),
+            ] {
+                let mut buffer = Buffer::new();
+                buffer.flags = BufferFlags::PRODUCE_UNSAFE_TO_CONCAT;
+                for (codepoint, cluster, unicode_props) in
+                    [(first, 0, 0), (second, 1, unicode_props)]
+                {
+                    buffer.info.v.push(Info {
+                        codepoint,
+                        mask: 1,
+                        cluster,
+                        glyph_props: gprops::BASE_GLYPH,
+                        unicode_props,
+                        ..Info::default()
+                    });
+                }
+                buffer.len = buffer.info.len();
+                let run = |mut buffer: Buffer, prepared| {
+                    buffer.clear_output();
+                    let mut c = ApplyContext::new(GSUB, &plan, &font, &mut buffer, None);
+                    let applied = apply(&mut c, &subtable, || prepared);
+                    (
+                        applied,
+                        buffer.idx,
+                        buffer.out_len,
+                        buffer.info.v,
+                        buffer.out.v,
+                    )
+                };
+                let regular = run(buffer.clone(), None);
+                if first == 10 && second == 20 {
+                    assert!(regular.0);
+                    assert!(
+                        regular
+                            .3
+                            .iter()
+                            .chain(&regular.4)
+                            .any(|glyph| glyph.codepoint == 31)
+                    );
+                }
+                if data == SUBTABLE && first == 10 && second == 21 && unicode_props == 0 {
+                    assert!(!regular.0);
+                    assert!(
+                        regular
+                            .3
+                            .iter()
+                            .any(|glyph| glyph.mask & crate::GlyphFlags::UNSAFE_TO_CONCAT.0 != 0)
+                    );
+                }
+                assert_eq!(run(buffer, Some(&prepared)), regular);
+            }
+        }
+        Ok(())
+    }
 }

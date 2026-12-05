@@ -20,6 +20,7 @@ pub(crate) mod map;
 pub(crate) mod variations;
 pub(crate) mod would;
 
+use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
@@ -27,7 +28,7 @@ use sofel_font::Font;
 use sofel_font::read::feature_variations::FeatureVariations;
 use sofel_font::read::gdef::{self, Gdef as GdefView, MarkGlyphSets};
 use sofel_font::read::gpos::{self as gpos_view, PosSubtable};
-use sofel_font::read::gsub::{self as gsub_view, SubstSubtable};
+use sofel_font::read::gsub::{self as gsub_view, Ligature, LigatureSets, SubstSubtable};
 use sofel_font::read::layout::{
     ChainedSequenceContext, ClassDef, Coverage, FeatureList, LangSys, LayoutTable, LookupList,
     ScriptList, SequenceContext, lookup_flag,
@@ -563,18 +564,101 @@ impl<'a, S> Table<'a, S> {
     }
 }
 
+const PREPARED_LIGATURE_BUDGET: usize = 256 * 1024;
+
+#[derive(Clone, Debug)]
+struct PreparedLigatureSet {
+    start: usize,
+    end: usize,
+    second: Option<Digest>,
+}
+
+/// The readable ligature records of a GSUB subtable, in offset order.
+#[derive(Clone, Debug)]
+pub(super) struct PreparedLigatures<'a> {
+    key: (usize, usize),
+    sets: Box<[PreparedLigatureSet]>,
+    ligatures: Box<[Ligature<'a>]>,
+}
+
+impl<'a> PreparedLigatures<'a> {
+    fn metadata_size(sets: usize) -> Option<usize> {
+        sets.checked_mul(core::mem::size_of::<PreparedLigatureSet>())?
+            .checked_add(core::mem::size_of::<Self>())
+    }
+
+    // Charge every recorded offset, even when unreadable, to bound the
+    // number of ligature records inspected while preparing the plan.
+    fn max_storage(sets: LigatureSets<'a>, limit: usize) -> Option<usize> {
+        let mut remaining = limit.checked_sub(Self::metadata_size(sets.len())?)?;
+        for set in (0..sets.len()).filter_map(|index| sets.get(index).ok().flatten()) {
+            let bytes = set
+                .len()
+                .checked_mul(core::mem::size_of::<Ligature<'a>>())?;
+            remaining = remaining.checked_sub(bytes)?;
+        }
+        Some(limit.wrapping_sub(remaining))
+    }
+
+    fn new(key: (usize, usize), sets: LigatureSets<'a>, budget: &mut usize) -> Option<Self> {
+        if sets.is_empty() {
+            return None;
+        }
+        let storage = Self::max_storage(sets, *budget)?;
+        let slots = storage
+            .checked_sub(Self::metadata_size(sets.len())?)?
+            .checked_div(core::mem::size_of::<Ligature<'a>>())?;
+        *budget = budget.checked_sub(storage)?;
+        let mut prepared_sets = Vec::with_capacity(sets.len());
+        let mut ligatures = Vec::with_capacity(slots);
+        for index in 0..sets.len() {
+            let start = ligatures.len();
+            let mut second = Some(Digest::default());
+            if let Ok(Some(set)) = sets.get(index) {
+                for ligature in (0..set.len()).filter_map(|i| set.get(i).ok().flatten()) {
+                    if let Some(digest) = second.as_mut() {
+                        if let Some(glyph) = ligature.components.get(0) {
+                            digest.add(glyph);
+                        } else {
+                            second = None;
+                        }
+                    }
+                    ligatures.push(ligature);
+                }
+            }
+            prepared_sets.push(PreparedLigatureSet {
+                start,
+                end: ligatures.len(),
+                second,
+            });
+        }
+        Some(Self {
+            key,
+            sets: prepared_sets.into_boxed_slice(),
+            ligatures: ligatures.into_boxed_slice(),
+        })
+    }
+
+    fn get(&self, index: usize) -> Option<(&[Ligature<'a>], Option<&Digest>)> {
+        let set = self.sets.get(index)?;
+        Some((self.ligatures.get(set.start..set.end)?, set.second.as_ref()))
+    }
+}
+
 /// The layout tables of a font.
 #[derive(Clone, Debug)]
 pub(crate) struct Layout<'a> {
     pub(crate) gdef: Gdef<'a>,
     pub(crate) gsub: Table<'a, SubstSubtable<'a>>,
     pub(crate) gpos: Table<'a, PosSubtable<'a>>,
+    prepared_ligatures: Box<[PreparedLigatures<'a>]>,
 }
 
 impl<'a> Layout<'a> {
     pub(crate) fn new(font: &Font<'a>) -> Layout<'a> {
         Layout {
             gdef: Gdef::new(font),
+            prepared_ligatures: Box::default(),
             gsub: Table::new(
                 font.shaping_table(gsub_view::TAG),
                 gsub_view::EXTENSION,
@@ -590,6 +674,30 @@ impl<'a> Layout<'a> {
                 None,
             ),
         }
+    }
+
+    pub(crate) fn prepare_ligatures(&mut self) {
+        let mut budget = PREPARED_LIGATURE_BUDGET;
+        let mut prepared = Vec::new();
+        for (lookup, accel) in self.gsub.lookups.iter().enumerate() {
+            for (subtable, sub) in accel.subtables.iter().enumerate() {
+                if let SubstSubtable::Ligature { ligature_sets, .. } = sub.table
+                    && let Some(entry) =
+                        PreparedLigatures::new((lookup, subtable), ligature_sets, &mut budget)
+                {
+                    prepared.push(entry);
+                }
+            }
+        }
+        self.prepared_ligatures = prepared.into_boxed_slice();
+    }
+
+    fn prepared_ligatures(&self, key: (usize, usize)) -> Option<&PreparedLigatures<'a>> {
+        let index = self
+            .prepared_ligatures
+            .binary_search_by_key(&key, |entry| entry.key)
+            .ok()?;
+        self.prepared_ligatures.get(index)
     }
 }
 

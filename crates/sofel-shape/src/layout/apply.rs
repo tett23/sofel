@@ -634,10 +634,15 @@ pub(crate) fn accel_apply(
             return false;
         };
         if let [only] = accel.subtables.as_slice() {
-            return super::gsub::apply(c, &only.table);
+            return super::gsub::apply(c, &only.table, || {
+                plan.layout.prepared_ligatures((index, 0))
+            });
         }
-        accel.subtables.iter().any(|s| {
-            s.digest.may_have(c.buffer.cur(0).codepoint) && super::gsub::apply(c, &s.table)
+        accel.subtables.iter().enumerate().any(|(subtable, s)| {
+            s.digest.may_have(c.buffer.cur(0).codepoint)
+                && super::gsub::apply(c, &s.table, || {
+                    plan.layout.prepared_ligatures((index, subtable))
+                })
         })
     } else {
         let Some(accel) = plan.layout.gpos.lookup(index) else {
@@ -1587,10 +1592,10 @@ pub(crate) fn apply_synthesized_gsub<'a>(
             break;
         }
         let applied = match subtables {
-            [(only, _)] => super::gsub::apply(c, only),
-            _ => subtables
-                .iter()
-                .any(|(s, d)| d.may_have(c.buffer.cur(0).codepoint) && super::gsub::apply(c, s)),
+            [(only, _)] => super::gsub::apply(c, only, || None),
+            _ => subtables.iter().any(|(s, d)| {
+                d.may_have(c.buffer.cur(0).codepoint) && super::gsub::apply(c, s, || None)
+            }),
         };
         if applied {
             ret = true;

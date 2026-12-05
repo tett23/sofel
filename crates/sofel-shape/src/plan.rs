@@ -404,6 +404,7 @@ impl<'a> ShapePlan<'a> {
         let font = instance.font();
         let mut layout = Layout::new(font);
         layout.gdef.prepare_mark_index();
+        layout.prepare_ligatures();
         let variations_index = Self::variations_index_for(instance);
         let (script_tags, language_tags) =
             ot_tags_from_script_and_language(props.script, props.language.as_ref());
