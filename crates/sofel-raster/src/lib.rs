@@ -817,10 +817,8 @@ impl Rasterizer {
             }
             if self.reference {
                 self.sweep_full(y0, columns, scale, w, h, fill, &mut row_cov);
-            } else if scale == 1 {
-                self.sweep_touched::<false>(y0, columns, w, h, fill);
             } else {
-                self.sweep_touched::<true>(y0, columns, w, h, fill);
+                self.sweep_touched(y0, columns, scale, w, h, fill);
             }
             y0 = y1;
         }
@@ -884,11 +882,11 @@ impl Rasterizer {
     /// coverage is found at touched cells only and holds until the next
     /// one; the touched cells are set back to zero. With `scale` 4, the
     /// samples are summed per pixel into `sums`.
-    #[inline(never)]
-    fn sweep_touched<const OVERLAP: bool>(
+    fn sweep_touched(
         &mut self,
         y0: usize,
         columns: usize,
+        scale: i32,
         w: usize,
         h: usize,
         fill: FillRule,
@@ -906,7 +904,7 @@ impl Rasterizer {
                 continue;
             };
             let y = y0.saturating_add(r);
-            if !OVERLAP {
+            if scale == 1 {
                 let start = h.saturating_sub(1).saturating_sub(y).saturating_mul(w);
                 if let Some(dst) = self.pixels.get_mut(start..start.saturating_add(w)) {
                     sweep_row(cells, lo, samples, fill, |from, to, v| {
@@ -918,9 +916,7 @@ impl Rasterizer {
             } else {
                 let start = h.saturating_sub(1).saturating_sub(y >> 2).saturating_mul(w);
                 if let Some(acc) = self.sums.get_mut(start..start.saturating_add(w)) {
-                    sweep_row(cells, lo, samples, fill, |from, to, v| {
-                        add_samples(acc, from, to, (u16::from(v) + 8) >> 4);
-                    });
+                    sweep_overlap_row(cells, lo, samples, fill, acc);
                 }
             }
         }
@@ -965,6 +961,20 @@ fn sweep_row(
     if plain != 0 && next < samples {
         put(next, samples, plain);
     }
+}
+
+/// Keep overlap arithmetic out of the ordinary touched-row sweep.
+#[inline(never)]
+fn sweep_overlap_row(
+    cells: &mut [(i32, i32)],
+    lo: usize,
+    samples: usize,
+    fill: FillRule,
+    acc: &mut [u16],
+) {
+    sweep_row(cells, lo, samples, fill, |from, to, v| {
+        add_samples(acc, from, to, (u16::from(v) + 8) >> 4);
+    });
 }
 
 /// Adds `v` to the per-pixel sums of samples `from..to`, four samples a
