@@ -32,11 +32,16 @@ taskset -c "$cpu" wasmtime run -W exceptions=y --dir target/testdata \
   bench/target/wasm32-wasip1/release/raster-probe.wasm > "$out/wasm.tsv" 2> "$out/wasm-pixels.txt"
 if command -v perf >/dev/null; then
   for case in SourceSerif:old SourceSerif:new Roboto:old Roboto:new RobotoFlex:old RobotoFlex:new; do
+    artifact_name=$(printf '%s\n' "$case" | tr ':' '-')
     if ! taskset -c "$cpu" perf stat -x ';' -e instructions,branches,branch-misses,L1-icache-load-misses \
-        -o "$out/perf-$case.txt" -- "$default" "$case" > "$out/perf-$case.stdout" 2>> "$out/perf-$case.txt"; then
+        -o "$out/perf-$artifact_name.txt" -- "$default" "$case" > "$out/perf-$artifact_name.stdout" 2>> "$out/perf-$artifact_name.txt"; then
       printf 'perf returned a failure for %s\n' "$case" >> "$out/perf-status.txt"
     fi
   done
 else
   printf '%s\n' 'perf is unavailable on this runner' > "$out/perf-status.txt"
 fi
+for evidence in "$out"/native-*-default.tsv "$out"/native-*-align64.tsv "$out/wasm.tsv"; do
+  printf '\n%s\n' "${evidence##*/}"
+  awk -F '\t' 'NR == 1 || ($2 == 96 && $6 == 3)' "$evidence"
+done
