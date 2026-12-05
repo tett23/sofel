@@ -2,6 +2,22 @@ name: Release packages
 
 on:
   pull_request:
+    paths:
+      - '.github/workflows/release.yml'
+      - '.cargo/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - 'crates/**/Cargo.toml'
+      - 'crates/**/build.rs'
+      - 'crates/**/src/**'
+      - 'crates/sofel-capi/include/**'
+      - 'scripts/release-*.sh'
+      - 'bench/fetch-wasi-sdk.sh'
+      - 'bench/wasi-sdk.lock'
+      - 'docs/release-notes/**'
+      - 'LICENSE'
+      - 'THIRD_PARTY_NOTICES.md'
   push:
     tags: ['v*']
 
