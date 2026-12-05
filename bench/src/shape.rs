@@ -227,6 +227,7 @@ struct Shaper<'a, 'loc, 'source> {
     boxes: HbExtents<'a, 'loc, 'source>,
     scale: Scale,
     plans: Vec<(ResolvedProperties, ShapePlan<'a>)>,
+    prepare_chain_rules: bool,
 }
 
 impl<'a> Shaper<'a, 'static, 'static> {
@@ -244,6 +245,7 @@ impl<'a, 'loc, 'source> Shaper<'a, 'loc, 'source> {
             boxes: HbExtents::new(font.instance(location)),
             scale: Scale::unscaled(&font),
             plans: Vec::new(),
+            prepare_chain_rules: false,
         }
     }
 
@@ -255,6 +257,7 @@ impl<'a, 'loc, 'source> Shaper<'a, 'loc, 'source> {
     fn plan_for(&mut self, props: &ResolvedProperties) {
         if !self.plans.iter().any(|(k, _)| k == props) {
             let plan = ShapePlan::new(self.instance(), props.clone(), &[]);
+            let plan = prepare_plan(plan, self.prepare_chain_rules);
             self.plans.push((props.clone(), plan));
         }
     }
@@ -303,8 +306,18 @@ fn first_difference(
     first.map(|f| format!("{count} of {} lines differ; {f}", lines.len()))
 }
 
+fn prepare_plan(plan: ShapePlan<'_>, enable: bool) -> ShapePlan<'_> {
+    if enable {
+        plan.with_prepared_chain_rules()
+    } else {
+        plan
+    }
+}
+
 /// Adds the shaping items of every pair.
 pub fn shape_items(b: &mut Bench, testdata: &Path) {
+    let prepare_chain_rules = std::env::var_os("SOFEL_ADR0127_PREPARE").is_some();
+    let end_to_end = std::env::var_os("SOFEL_ADR0127_END_TO_END").is_some();
     for p in PAIRS.iter().chain(EXTRA_PAIRS.iter()) {
         let dir = match p.direction {
             Some(Direction::Ttb) => " TTB",
@@ -312,7 +325,8 @@ pub fn shape_items(b: &mut Bench, testdata: &Path) {
         };
         let item = format!("shaping {}{dir}", p.text);
         let first = format!("first shaping {}{dir}", p.text);
-        if !b.wanted(p.font, &item) && !b.wanted(p.font, &first) {
+        let plan_item = format!("plan build {}{dir}", p.text);
+        if !b.wanted(p.font, &item) && !b.wanted(p.font, &first) && !b.wanted(p.font, &plan_item) {
             continue;
         }
         let text_path = testdata.join("harfbuzz/perf/texts").join(p.text);
@@ -327,9 +341,29 @@ pub fn shape_items(b: &mut Bench, testdata: &Path) {
             std::process::exit(1);
         };
         let lines = lines(&text);
+        if b.wanted(p.font, &plan_item) {
+            let font = Font::new(&bytes, 0).expect("sofel opens the font");
+            let (start, len) = lines[0];
+            let mut u = UnicodeBuffer::new();
+            u.push_utf8(&text[start..], 0, Some(len));
+            let props = properties(&u, p.direction);
+            b.item(
+                p.font,
+                plan_item,
+                &mut || {
+                    let plan = ShapePlan::new(font.default_instance(), props.clone(), &[]);
+                    std::hint::black_box(prepare_plan(plan, prepare_chain_rules));
+                    1
+                },
+                None,
+                None,
+            );
+            continue;
+        }
         let hb = HbFont::open(&bytes).expect("HarfBuzz opens the font");
         hb.set_ppem(0);
         let mut s = Shaper::new(&bytes);
+        s.prepare_chain_rules = prepare_chain_rules;
         let diff = first_difference(&mut s, &hb, &text, &lines, p.direction);
         b.checks.push(Check {
             item: format!("{item} (HarfBuzz, every line)"),
@@ -344,11 +378,22 @@ pub fn shape_items(b: &mut Bench, testdata: &Path) {
             p.font,
             item,
             &mut || {
+                let mut fresh;
+                let active = if end_to_end {
+                    fresh = Shaper::new(&bytes);
+                    fresh.prepare_chain_rules = prepare_chain_rules;
+                    &mut fresh
+                } else {
+                    &mut s
+                };
                 let mut sum = 0u64;
                 for &(start, len) in &lines {
                     let mut u = spare.take().unwrap_or_default();
                     u.push_utf8(&text[start..], 0, Some(len));
-                    let g = s.shape(u, p.direction);
+                    if end_to_end {
+                        active.plan_for(&properties(&u, p.direction));
+                    }
+                    let g = active.shape(u, p.direction);
                     sum = sum.wrapping_add(checksum(&g));
                     spare = Some(g.into_unicode());
                 }
@@ -374,6 +419,7 @@ pub fn shape_items(b: &mut Bench, testdata: &Path) {
                 u.push_utf8(&text[start..], 0, Some(len));
                 let plan =
                     ShapePlan::new(font.default_instance(), properties(&u, p.direction), &[]);
+                let plan = prepare_plan(plan, prepare_chain_rules);
                 let g = sofel_shape::shape_with_extents(
                     font.default_instance(),
                     &Scale::unscaled(&font),

@@ -1234,16 +1234,31 @@ fn chain_rule_set_apply<'a>(
     index: usize,
     m: RuleMatch<'a>,
 ) -> bool {
+    if let Some(prepared) = c.plan.prepared_chain_rules.as_deref() {
+        let key = (c.table, c.lookup_index, sets.data().as_ptr().addr(), index);
+        if let Some((rules, original_count)) = prepared.get(key) {
+            return apply_chain_rules(c, rules, original_count, m);
+        }
+    }
     let Ok(Some(set)) = sets.get(index) else {
         return false;
     };
     let rules: Vec<ChainRule<'a>> = (0..set.len())
         .filter_map(|i| set.get(i).ok().flatten())
         .collect();
+    apply_chain_rules(c, &rules, set.len(), m)
+}
+
+fn apply_chain_rules<'a>(
+    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+    rules: &[ChainRule<'a>],
+    original_count: usize,
+    m: RuleMatch<'a>,
+) -> bool {
     let slow = |c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>| {
         rules.iter().any(|r| chain_rule_apply(c, r, m))
     };
-    if set.len() <= 4 {
+    if original_count <= 4 {
         return slow(c);
     }
     let Some((first, unsafe_to1, second, unsafe_to2)) = fast_path_glyphs(c) else {
@@ -1252,7 +1267,7 @@ fn chain_rule_set_apply<'a>(
     let Some(first) = first else {
         let mut unsafe_to_concat = false;
         let mut ret = false;
-        for r in &rules {
+        for r in rules {
             if r.input.is_empty() && r.lookahead.is_empty() {
                 if chain_rule_apply(c, r, m) {
                     ret = true;

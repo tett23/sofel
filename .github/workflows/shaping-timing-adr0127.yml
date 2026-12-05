@@ -1,0 +1,152 @@
+name: ADR 0127 opt-in shaping comparison
+
+on:
+  push:
+    branches: [codex/measure-adr0127]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  SOFEL_CACHE_GENERATION: adr0033-v1
+
+jobs:
+  compare:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: dba215802e0880bf986a173261bff4224197c9fc
+          path: target/adr0127-base
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: ${{ env.SOFEL_CACHE_GENERATION }}-${{ runner.os }}-${{ runner.arch }}-adr0123-cargo-${{ hashFiles('Cargo.lock', 'bench/Cargo.lock', 'rust-toolchain.toml') }}
+      - id: testdata
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            target/testdata/harfbuzz
+            target/testdata/freetype
+            target/testdata/wuffs
+          key: ${{ env.SOFEL_CACHE_GENERATION }}-${{ runner.os }}-testdata-v2-${{ hashFiles('testdata.lock') }}
+      - name: Fetch test data
+        env:
+          SOFEL_TESTDATA_OFFLINE: ${{ steps.testdata.outputs.cache-hit == 'true' && '1' || '0' }}
+        run: sh scripts/fetch-testdata.sh
+      - id: extra_fonts
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/testdata/extra-fonts
+          key: ${{ env.SOFEL_CACHE_GENERATION }}-${{ runner.os }}-extra-fonts-${{ hashFiles('fonts.lock', 'conformance/fonts.tsv') }}
+      - name: Fetch extra fonts
+        env:
+          SOFEL_FONTS_OFFLINE: ${{ steps.extra_fonts.outputs.cache-hit == 'true' && '1' || '0' }}
+        run: sh scripts/fetch-fonts.sh
+      - name: Identify native C toolchain
+        id: native-toolchain
+        shell: bash
+        run: |
+          key=$({ ${CC:-cc} --version; ${CXX:-c++} --version; printf '%s\n' "$ImageOS" "$ImageVersion"; } | shasum -a 256 | cut -d ' ' -f 1)
+          printf 'key=%s\n' "$key" >> "$GITHUB_OUTPUT"
+      - id: benchmark-libraries
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/bench-c
+          key: ${{ env.SOFEL_CACHE_GENERATION }}-${{ runner.os }}-${{ runner.arch }}-benchmark-libraries-${{ steps.native-toolchain.outputs.key }}-${{ hashFiles('.github/workflows/bench.yml', 'testdata.lock', 'bench/build-c.sh', 'bench/split-harfbuzz.awk', 'scripts/build-bench-c.sh', 'bench/c/**', 'bench/fetch-wasi-sdk.sh', 'bench/wasi-sdk.lock', 'tools/ft-dump/ftmodule.h') }}-adr0123-native
+          restore-keys: |
+            ${{ env.SOFEL_CACHE_GENERATION }}-${{ runner.os }}-${{ runner.arch }}-benchmark-libraries-${{ steps.native-toolchain.outputs.key }}-${{ hashFiles('.github/workflows/bench.yml', 'testdata.lock', 'bench/build-c.sh', 'bench/split-harfbuzz.awk', 'scripts/build-bench-c.sh', 'bench/c/**', 'bench/fetch-wasi-sdk.sh', 'bench/wasi-sdk.lock', 'tools/ft-dump/ftmodule.h') }}
+      - name: Build native FreeType and HarfBuzz
+        shell: bash
+        run: |
+          target=$(rustc -vV | awk '/^host:/ { print $2 }')
+          if [ ! -f "target/bench-c/$target/libbenchshim.a" ]; then
+            sh bench/build-c.sh
+          fi
+      - name: Use the same benchmark harness for both versions
+        shell: bash
+        run: |
+          base=target/adr0127-base
+          cp bench/src/{harness,main,shape}.rs "$base/bench/src/"
+          sed -i 's/plan.with_prepared_chain_rules()/plan/' "$base/bench/src/shape.rs"
+          mkdir -p "$base/target"
+          ln -s "$GITHUB_WORKSPACE/target/bench-c" "$base/target/bench-c"
+      - name: Build both benchmarks and check the plan tests
+        shell: bash
+        run: |
+          cargo build --release --manifest-path bench/Cargo.toml
+          cargo build --release --manifest-path target/adr0127-base/bench/Cargo.toml
+          cargo test --release -p sofel-shape adr0127
+          SOFEL_TESTDATA="$GITHUB_WORKSPACE/target/testdata" cargo test --release -p sofel-shape --lib adr0123_a1_gulzar_plan_storage -- --ignored --nocapture
+      - name: Measure and check all shaping output
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/adr0127"
+          mkdir -p "$out"
+          { uname -a; lscpu; rustc -vV; uptime; } > "$out/environment.txt"
+          cat > "$out/cases.txt" <<'CASES'
+          Gulzar-Regular|shaping fa-thelittleprince.txt
+          Gulzar-Regular|first shaping fa-thelittleprince.txt
+          Gulzar-Regular|plan build fa-thelittleprince.txt
+          NotoSansDuployan-Regular|shaping duployan.txt
+          NotoSansDuployan-Regular|first shaping duployan.txt
+          Roboto-Regular|shaping en-thelittleprince.txt
+          Roboto-Regular|first shaping en-thelittleprince.txt
+          Mplus1p-Regular|shaping ja-runs.txt
+          Mplus1p-Regular|first shaping ja-runs.txt
+          Mplus1p-Regular|shaping ja-runs.txt TTB
+          Mplus1p-Regular|first shaping ja-runs.txt TTB
+          CASES
+
+          base=target/adr0127-base/bench/target/release/sofel-bench
+          current=bench/target/release/sofel-bench
+          record() {
+            local tag="$1" font="$2" item="$3" binary log id
+            id=$(printf '%s' "$font-$item" | tr -c 'A-Za-z0-9' '_')
+            binary="$current"
+            log="$out/$id-$tag.log"
+            if [[ "$tag" == *base* ]]; then binary="$base"; fi
+            (
+              if [[ "$tag" == *prepared* ]]; then export SOFEL_ADR0127_PREPARE=1; fi
+              if [[ "$tag" == *total* ]]; then export SOFEL_ADR0127_END_TO_END=1; fi
+              "$binary" --filter "$font:$item" --testdata "$GITHUB_WORKSPACE/target/testdata"
+            ) > "$log" 2>&1
+            local row
+            row=$(grep -F "| $item | $font |" "$log")
+            printf '%s %s: %s\n' "$id" "$tag" "$row" | tee -a "$out/results.md"
+          }
+          while IFS='|' read -r font item; do
+            for tag in 1-base 2-ordinary 3-ordinary 4-base; do
+              record "$tag" "$font" "$item"
+            done
+            if [[ "$item" == shaping\ * || "$font" == Gulzar-Regular ]]; then
+              for tag in 1-plain 2-prepared 3-prepared 4-plain; do
+                record "$tag" "$font" "$item"
+              done
+            fi
+          done < "$out/cases.txt"
+          for tag in 1-plain-total 2-prepared-total 3-prepared-total 4-plain-total; do
+            record "$tag" Gulzar-Regular 'shaping fa-thelittleprince.txt'
+          done
+          cat "$out/results.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: adr0127-${{ runner.os }}
+          path: ${{ runner.temp }}/adr0127
+          if-no-files-found: warn
