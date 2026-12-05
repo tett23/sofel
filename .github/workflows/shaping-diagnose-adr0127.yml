@@ -1,4 +1,4 @@
-name: ADR 0127 shaping regression diagnosis
+name: ADR 0127 caller dispatch comparison
 
 on:
   push:
@@ -94,7 +94,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          out="$RUNNER_TEMP/adr0127-diagnose"
+          out="$RUNNER_TEMP/adr0127-caller"
           mkdir -p "$out"
           { uname -a; lscpu; rustc -vV; uptime; } > "$out/environment.txt"
           base=target/adr0127-base
@@ -107,20 +107,16 @@ jobs:
           cargo build --release --manifest-path bench/Cargo.toml
           cp "$normal" "$RUNNER_TEMP/candidate"
           cargo test --release -p sofel-shape adr012
-          # Keep the new plan type and restore the entire old apply module.
-          cp "$base/$app" "$app"
-          cargo build --release --manifest-path bench/Cargo.toml
-          cp "$normal" "$RUNNER_TEMP/layout"
           # Recover the previous experiment's inline lookup from its pinned source.
           cp "target/adr0127-inline/$app" "$app"
           cmp "$base/$app" "$app" > /dev/null && exit 1
           cargo build --release --manifest-path bench/Cargo.toml
           cp "$normal" "$RUNNER_TEMP/inline"
-          shasum -a 256 "$RUNNER_TEMP"/{aa,candidate,layout,inline} > "$out/binaries.sha256"
-          for variant in aa candidate layout inline; do
+          shasum -a 256 "$RUNNER_TEMP"/{aa,candidate,inline} > "$out/binaries.sha256"
+          for variant in aa candidate inline; do
             bin="$RUNNER_TEMP/$variant"
-            nm -S -C "$bin" | grep -E 'chain_rule_set_apply|apply_prepared_chain_rule_set|ShapePlan::new' > "$out/$variant-symbols.txt" || true
-            nm "$bin" | awk '/chain_rule_set_apply|apply_prepared_chain_rule_set/ { print $3 }' |
+            nm -S -C "$bin" | grep -E 'chain_rule_set_apply|apply_prepared_chain_rule_set|apply_chain_context|ShapePlan::new' > "$out/$variant-symbols.txt" || true
+            nm "$bin" | awk '/chain_rule_set_apply|apply_prepared_chain_rule_set|apply_chain_context/ { print $3 }' |
               while IFS= read -r symbol; do
                 objdump --disassemble="$symbol" "$bin"
               done > "$out/$variant-disassembly.txt"
@@ -129,15 +125,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          out="$RUNNER_TEMP/adr0127-diagnose"
+          out="$RUNNER_TEMP/adr0127-caller"
           cat > "$out/cases.txt" <<'CASES'
           Gulzar-Regular|shaping fa-thelittleprince.txt
           Gulzar-Regular|first shaping fa-thelittleprince.txt
-          Gulzar-Regular|plan build fa-thelittleprince.txt
           NotoSansDuployan-Regular|shaping duployan.txt
-          NotoSansDuployan-Regular|first shaping duployan.txt
           Roboto-Regular|shaping en-thelittleprince.txt
-          Roboto-Regular|first shaping en-thelittleprince.txt
           Mplus1p-Regular|shaping ja-runs.txt
           Mplus1p-Regular|first shaping ja-runs.txt
           Mplus1p-Regular|shaping ja-runs.txt TTB
@@ -159,20 +152,17 @@ jobs:
             # A/A: both middle observations run the identical baseline file.
             # The forward/reverse ordering compares variants against adjacent
             # same-binary anchors while reusing these anchors for A/A.
-            for trial in 1:aa 2:aa 3:inline 4:layout 5:candidate 6:aa 7:aa 8:candidate 9:layout 10:inline 11:aa 12:aa; do
+            for trial in 1:aa 2:aa 3:inline 4:candidate 5:aa 6:aa 7:candidate 8:inline 9:aa 10:aa; do
               record "${trial%:*}" "${trial#*:}" "$font" "$item"
             done
           done < "$out/cases.txt"
           for tag in plain-1-total prepared-2-total prepared-3-total plain-4-total; do
             record "$tag" candidate Gulzar-Regular 'shaping fa-thelittleprince.txt'
           done
-          for tag in plain-1 prepared-2 prepared-3 plain-4; do
-            record "$tag" candidate Gulzar-Regular 'shaping fa-thelittleprince.txt'
-          done
           cat "$out/results.md" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: adr0127-diagnose-${{ runner.os }}
-          path: ${{ runner.temp }}/adr0127-diagnose
+          name: adr0127-caller-${{ runner.os }}
+          path: ${{ runner.temp }}/adr0127-caller
           if-no-files-found: warn

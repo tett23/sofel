@@ -1234,18 +1234,119 @@ fn chain_rule_set_apply<'a>(
     index: usize,
     m: RuleMatch<'a>,
 ) -> bool {
-    if c.plan.prepared_chain_rules.is_some()
-        && let Some(applied) = apply_prepared_chain_rule_set(c, sets, index, m)
-    {
-        return applied;
-    }
     let Ok(Some(set)) = sets.get(index) else {
         return false;
     };
     let rules: Vec<ChainRule<'a>> = (0..set.len())
         .filter_map(|i| set.get(i).ok().flatten())
         .collect();
-    apply_chain_rules(c, &rules, set.len(), m)
+    let slow = |c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>| {
+        rules.iter().any(|r| chain_rule_apply(c, r, m))
+    };
+    if set.len() <= 4 {
+        return slow(c);
+    }
+    let Some((first, unsafe_to1, second, unsafe_to2)) = fast_path_glyphs(c) else {
+        return slow(c);
+    };
+    let Some(first) = first else {
+        let mut unsafe_to_concat = false;
+        let mut ret = false;
+        for r in &rules {
+            if r.input.is_empty() && r.lookahead.is_empty() {
+                if chain_rule_apply(c, r, m) {
+                    ret = true;
+                    break;
+                }
+            } else {
+                unsafe_to_concat = true;
+            }
+        }
+        if unsafe_to_concat {
+            let idx = c.buffer.idx;
+            c.buffer.unsafe_to_concat(idx, unsafe_to1);
+        }
+        return ret;
+    };
+    let mut unsafe_to: Option<usize> = None;
+    let mut i = 0usize;
+    while i < rules.len() {
+        let Some(r) = rules.get(i) else { break };
+        let len_p1 = r.input.len().wrapping_add(1);
+        let first_ok = if len_p1 > 1 {
+            r.input
+                .get(0)
+                .is_some_and(|v| m.chain_value(c, &first, v, true))
+        } else {
+            r.lookahead.is_empty()
+                || r.lookahead
+                    .get(0)
+                    .is_some_and(|v| m.chain_value(c, &first, v, false))
+        };
+        if first_ok {
+            let second_ok = match &second {
+                None => true,
+                Some(s) => {
+                    if len_p1 > 2 {
+                        r.input.get(1).is_some_and(|v| m.chain_value(c, s, v, true))
+                    } else {
+                        let k = 2usize.wrapping_sub(len_p1);
+                        r.lookahead.len() <= k
+                            || r.lookahead
+                                .get(k)
+                                .is_some_and(|v| m.chain_value(c, s, v, false))
+                    }
+                }
+            };
+            if second_ok {
+                if chain_rule_apply(c, r, m) {
+                    if let Some(u) = unsafe_to {
+                        let idx = c.buffer.idx;
+                        c.buffer.unsafe_to_concat(idx, u);
+                    }
+                    return true;
+                }
+            } else {
+                unsafe_to = Some(unsafe_to2);
+            }
+        } else {
+            if unsafe_to.is_none() {
+                unsafe_to = Some(unsafe_to1);
+            }
+            if len_p1 > 1 {
+                let v0 = r.input.get(0);
+                while let Some(r2) = rules.get(i.wrapping_add(1)) {
+                    if r2.input.is_empty() || r2.input.get(0) != v0 {
+                        break;
+                    }
+                    i = i.wrapping_add(1);
+                }
+            }
+        }
+        i = i.wrapping_add(1);
+    }
+    if let Some(u) = unsafe_to {
+        let idx = c.buffer.idx;
+        c.buffer.unsafe_to_concat(idx, u);
+    }
+    false
+}
+
+// Only the caller checks the opt-in state. The plain function above is
+// the original function in full, including rule collection and matching.
+#[inline(always)]
+fn dispatch_chain_rule_set<'a>(
+    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+    sets: &ChainRuleSets<'a>,
+    index: usize,
+    m: RuleMatch<'a>,
+) -> bool {
+    if c.plan.prepared_chain_rules.is_some()
+        && let Some(applied) = apply_prepared_chain_rule_set(c, sets, index, m)
+    {
+        return applied;
+    }
+    chain_rule_set_apply(c, sets, index, m)
 }
 
 // Keep the optional cache lookup and its prepared rule scan out of the
@@ -1377,7 +1478,7 @@ pub(crate) fn apply_chain_context<'a>(
             let Some(index) = coverage.get(glyph) else {
                 return false;
             };
-            chain_rule_set_apply(
+            dispatch_chain_rule_set(
                 c,
                 rule_sets,
                 usize::try_from(index).unwrap_or(usize::MAX),
@@ -1400,7 +1501,7 @@ pub(crate) fn apply_chain_context<'a>(
                 input: *input_class_def,
                 lookahead: *lookahead_class_def,
             };
-            chain_rule_set_apply(
+            dispatch_chain_rule_set(
                 c,
                 rule_sets,
                 usize::try_from(class).unwrap_or(usize::MAX),
