@@ -64,12 +64,14 @@ done
 rm "$out"/bench-[AB] "$out"/bench-[AB].wasm "$out"/pixels-[AB] "$out"/pixels-[AB].wasm
 cat "$out/results.txt"
 
-# Profile a separate stock binary after the uninstrumented A/B comparison.
-cp "$out/base.rs" "$raster"
+# Instrument separate binaries after the uninstrumented A/B comparison.
 pixel_source=bench/src/bin/raster-pixels.rs
 cp "$pixel_source" "$out/pixels.rs"
 trap 'cp "$out/trial.rs" "$raster"; cp "$out/pixels.rs" "$pixel_source"' EXIT
-awk '
+profile_stage() {
+    probe_source=$1
+    stage_log=$2
+    awk '
 /^extern crate alloc;/ {
     print
     print "extern crate std;"
@@ -109,8 +111,8 @@ active && /^    }/ {
     active = 0
 }
 { print }
-' "$out/base.rs" > "$raster"
-awk '
+' "$probe_source" > "$raster"
+    awk '
 /        for ppem in \[/ {
     print "        let mut setup = std::time::Instant::now();"
 }
@@ -123,11 +125,12 @@ awk '
 /^            }$/ { pending = 1 }
 { print }
 ' "$out/pixels.rs" > "$pixel_source"
-cargo build --release --manifest-path bench/Cargo.toml --bin raster-pixels
-for round in 1 2 3; do
-    {
-        printf 'Round %s: font ppem render+dump-ns band-setup-ns cell-accumulate-ns row-sweep-ns compose-ns\n' "$round"
-        taskset -c "$cpu" bench/target/release/raster-pixels > /dev/null
-    } >> "$out/stages.txt" 2>&1
-done
-cat "$out/stages.txt"
+    cargo build --release --manifest-path bench/Cargo.toml --bin raster-pixels
+    for round in 1 2 3; do
+        printf 'Round %s: font ppem render+dump-ns band-setup-ns cell-accumulate-ns row-sweep-ns compose-ns\n' "$round" >> "$stage_log"
+        taskset -c "$cpu" bench/target/release/raster-pixels > /dev/null 2>> "$stage_log"
+    done
+    cat "$stage_log"
+}
+profile_stage "$out/base.rs" "$out/stages.txt"
+profile_stage "$out/trial.rs" "$out/stages-trial.txt"

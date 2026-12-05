@@ -909,7 +909,7 @@ impl Rasterizer {
             if scale == 1 {
                 let start = h.saturating_sub(1).saturating_sub(y).saturating_mul(w);
                 if let Some(dst) = self.pixels.get_mut(start..start.saturating_add(w)) {
-                    sweep_row(cells, lo, samples, fill, |from, to, v| {
+                    sweep_row::<false>(cells, lo, samples, fill, |from, to, v| {
                         if let Some(d) = dst.get_mut(from..to).filter(|_| v != 0) {
                             d.fill(v);
                         }
@@ -929,7 +929,7 @@ impl Rasterizer {
 /// `lo`, and sets them back to zero. Calls `put(from, to, coverage)` for
 /// runs of samples `from..to` (sample `x` is column `x + 1`) up to
 /// `samples`; runs of zero coverage may be skipped or passed.
-fn sweep_row(
+fn sweep_row<const SKIP_EMPTY_BLOCKS: bool>(
     cells: &mut [(i32, i32)],
     lo: usize,
     samples: usize,
@@ -940,10 +940,17 @@ fn sweep_row(
     let mut plain: u8 = 0;
     // The first sample not yet passed to `put`.
     let mut next = 0usize;
-    for (k, cell) in cells.iter_mut().enumerate() {
-        let (c, a) = core::mem::take(cell);
+    let mut sweep_cell = |k: usize, cell: &mut (i32, i32)| {
+        let (c, a) = if SKIP_EMPTY_BLOCKS {
+            *cell
+        } else {
+            core::mem::take(cell)
+        };
         if c == 0 && a == 0 {
-            continue;
+            return;
+        }
+        if SKIP_EMPTY_BLOCKS {
+            *cell = (0, 0);
         }
         let col = lo.saturating_add(k);
         cover = cover.wrapping_add(c.wrapping_mul(512));
@@ -959,6 +966,27 @@ fn sweep_row(
             next = x.saturating_add(1);
         }
         plain = coverage(cover, fill);
+    };
+    if SKIP_EMPTY_BLOCKS {
+        const CELLS_PER_BLOCK: usize = 4;
+        let (blocks, tail) = cells.as_chunks_mut::<CELLS_PER_BLOCK>();
+        for (i, cells) in blocks.iter_mut().enumerate() {
+            if *cells == [(0, 0); CELLS_PER_BLOCK] {
+                continue;
+            }
+            let offset = i.wrapping_mul(CELLS_PER_BLOCK);
+            for (k, cell) in cells.iter_mut().enumerate() {
+                sweep_cell(offset.wrapping_add(k), cell);
+            }
+        }
+        let offset = blocks.len().wrapping_mul(CELLS_PER_BLOCK);
+        for (k, cell) in tail.iter_mut().enumerate() {
+            sweep_cell(offset.wrapping_add(k), cell);
+        }
+    } else {
+        for (k, cell) in cells.iter_mut().enumerate() {
+            sweep_cell(k, cell);
+        }
     }
     if plain != 0 && next < samples {
         put(next, samples, plain);
@@ -974,7 +1002,7 @@ fn sweep_overlap_row(
     fill: FillRule,
     acc: &mut [u16],
 ) {
-    sweep_row(cells, lo, samples, fill, |from, to, v| {
+    sweep_row::<true>(cells, lo, samples, fill, |from, to, v| {
         add_samples(acc, from, to, (u16::from(v) + 8) >> 4);
     });
 }

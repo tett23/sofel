@@ -1,8 +1,8 @@
-name: Raster cell indexing and isolated overlap sweeps
+name: Raster overlap sweep skips blocks of empty cells
 
 on:
   push:
-    branches: [codex/probe-raster-cell-path]
+    branches: [codex/probe-raster-block-sweep]
 
 permissions:
   contents: read
