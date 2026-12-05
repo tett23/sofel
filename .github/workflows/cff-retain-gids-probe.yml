@@ -99,15 +99,20 @@ jobs:
             cargo build --release --manifest-path bench/Cargo.toml --target wasm32-wasip1
             cp bench/target/wasm32-wasip1/release/sofel-bench.wasm "$out/$1.wasm"
           }
+          build_both C
+          base=05bd908675dd3fb9b45f67d5ee2f336d0e1eecdd
+          git restore --source="$base" -- crates/sofel-write
           build_both B
-          git restore --source=05bd908675dd3fb9b45f67d5ee2f336d0e1eecdd -- crates/sofel-subset
+          git restore --source="$base" -- crates/sofel-subset
           build_both A
-          git restore --source=HEAD -- crates/sofel-subset
-          for id in A B; do
-            SOFEL_CFF_PROBE_OUTPUT="$out/$id.otf" "$out/$id"               --once --filter 'subset prepared' --testdata target/testdata > "$out/$id-check.log" 2>&1
+          git restore --source=HEAD -- crates/sofel-subset crates/sofel-write
+          for id in A B C; do
+            SOFEL_CFF_PROBE_OUTPUT="$out/$id.otf" "$out/$id" \
+              --once --filter 'subset prepared' --testdata target/testdata > "$out/$id-check.log" 2>&1
           done
           cmp "$out/A.otf" "$out/B.otf"
-          sha256sum "$out/A.otf" "$out/B.otf" | tee "$out/byte-match.txt"
+          cmp "$out/B.otf" "$out/C.otf"
+          sha256sum "$out/A.otf" "$out/B.otf" "$out/C.otf" | tee "$out/byte-match.txt"
       - name: Compare native and WASI on the same CPU
         shell: bash
         run: |
@@ -117,7 +122,7 @@ jobs:
           [[ "$cpu" =~ ^[0-9]+$ ]]
           printf 'Bench CPU=%s\n' "$cpu" >> "$out/environment.txt"
           for runner in native wasm; do
-            for trial in 1:A 2:B 3:B 4:A; do
+            for trial in 1:A 2:B 3:C 4:C 5:B 6:A; do
               round=${trial%:*}
               id=${trial#*:}
               if [ "$runner" = native ]; then
@@ -145,4 +150,5 @@ jobs:
             ${{ runner.temp }}/cff-probe/**
             !${{ runner.temp }}/cff-probe/A
             !${{ runner.temp }}/cff-probe/B
+            !${{ runner.temp }}/cff-probe/C
             !${{ runner.temp }}/cff-probe/*.wasm

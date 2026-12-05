@@ -151,10 +151,13 @@ pub fn build_sfnt_ordered(tables: &[(Tag, &[u8])], order: &[Tag]) -> Result<Vec<
 /// The sfnt checksum of `data`: the sum of its big-endian 32-bit words,
 /// the last one padded with zeros.
 pub fn checksum(data: &[u8]) -> u32 {
-    data.chunks(4).fold(0u32, |acc, c| {
-        let mut w = [0u8; 4];
-        w.iter_mut().zip(c).for_each(|(d, s)| *d = *s);
-        acc.wrapping_add(u32::from_be_bytes(w))
+    let (words, tail) = data.as_chunks::<4>();
+    let mut last = [0; 4];
+    if let Some(prefix) = last.get_mut(..tail.len()) {
+        prefix.copy_from_slice(tail);
+    }
+    words.iter().fold(u32::from_be_bytes(last), |sum, &word| {
+        sum.wrapping_add(u32::from_be_bytes(word))
     })
 }
 
