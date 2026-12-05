@@ -834,7 +834,7 @@ pub(super) fn load(
     }
     // ftobjs.c never invokes the automatic hinter for a tricky face,
     // even with FT_LOAD_FORCE_AUTOHINT. The native driver loads it.
-    if matches!(outlines.format, Format::Glyf) && super::tt_policy::tricky(font) {
+    if matches!(outlines.format, Format::Glyf) && outlines.tricky_face.get(font) {
         return outlines.load_truetype_v40(glyph, ppem, target, scratch);
     }
     if !matches!(outlines.format, Format::Glyf | Format::Cff(_)) {

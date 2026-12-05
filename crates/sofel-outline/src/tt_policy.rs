@@ -1,5 +1,7 @@
 //! FreeType TrueType driver policies for native hinting (sofel ADR 0064).
 //! The known face names and table signatures are from ttobjs.c, FreeType Project License.
+use core::sync::atomic::{AtomicU8, Ordering};
+
 use sofel_font::{
     Font,
     read::{Tag, validate::checksum},
@@ -122,7 +124,34 @@ fn ascii_name(font: &Font<'_>, id: u16) -> Option<alloc::vec::Vec<u8>> {
     })
 }
 
-pub(super) fn tricky(font: &Font<'_>) -> bool {
+/// Lazily classify an immutable font without making the Outlines constructor
+/// validate TrueType hinting policy for callers using only unhinted outlines.
+#[derive(Debug, Default)]
+pub(super) struct TrickyFace(AtomicU8);
+
+impl Clone for TrickyFace {
+    fn clone(&self) -> Self {
+        Self(AtomicU8::new(self.0.load(Ordering::Relaxed)))
+    }
+}
+
+impl TrickyFace {
+    pub(super) fn get(&self, font: &Font<'_>) -> bool {
+        match self.0.load(Ordering::Relaxed) {
+            1 => false,
+            2 => true,
+            _ => {
+                let result = tricky(font);
+                // A concurrent first query can repeat the calculation. Both
+                // queries read the same immutable font and publish one value.
+                self.0.store(if result { 2 } else { 1 }, Ordering::Relaxed);
+                result
+            }
+        }
+    }
+}
+
+fn tricky(font: &Font<'_>) -> bool {
     let wws = font
         .os2()
         .is_some_and(|table| table.fs_selection() & 256 != 0);
@@ -196,4 +225,35 @@ pub(super) fn device_width(font: &Font<'_>, glyph: u32, ppem: u16) -> Option<i32
         .take(count)
         .find(|r| r.first().copied().map(u16::from) == Some(ppem))?;
     Some(i32::from(*record.get(usize::try_from(glyph).ok()?.checked_add(2)?)?) << 6)
+}
+
+#[test]
+#[allow(clippy::unwrap_used)]
+fn adr0138_i1_preserves_classification_across_location_changes() {
+    use crate::{GlyphId, HintTarget, Outlines, Scratch};
+    use core::sync::atomic::Ordering;
+    use sofel_font::var::Location;
+
+    // An sfnt with a Windows English family name and no glyph data.
+    let mut data = [
+        0, 1, 0, 0, 0, 1, 0, 16, 0, 0, 0, 0, b'n', b'a', b'm', b'e', 0, 0, 0, 0, 0, 0, 0, 28, 0, 0,
+        0, 32, 0, 0, 0, 1, 0, 18, 0, 3, 0, 1, 4, 9, 0, 1, 0, 14, 0, 0, 0, b'M', 0, b'i', 0, b'n',
+        0, b'g', 0, b'L', 0, b'i', 0, b'U',
+    ];
+    for (first, expected) in [(b'M', 2), (b'N', 1)] {
+        data[47] = first;
+        let font = Font::for_shaping(&data, 0).unwrap();
+        let outlines = Outlines::new(font.default_instance());
+        assert_eq!(outlines.tricky_face.0.load(Ordering::Relaxed), 0);
+
+        let mut scratch = Scratch::default();
+        let _ = outlines.load_truetype_v40(GlyphId(0), 16, HintTarget::Normal, &mut scratch);
+        assert_eq!(outlines.tricky_face.0.load(Ordering::Relaxed), expected);
+
+        let location = Location::new(&font, None, &[]);
+        let moved = outlines.with_location(&location);
+        assert_eq!(moved.tricky_face.0.load(Ordering::Relaxed), expected);
+        let _ = moved.load_truetype_v40(GlyphId(0), 24, HintTarget::Light, &mut scratch);
+        assert_eq!(moved.tricky_face.0.load(Ordering::Relaxed), expected);
+    }
 }
