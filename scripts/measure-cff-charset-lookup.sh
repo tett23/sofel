@@ -13,7 +13,7 @@ mkdir -p "$out"
     wasmtime --version
     git -C "$data/harfbuzz" rev-parse HEAD
 } > "$out/environment.txt"
-for tree in . target/charset-base; do
+for tree in . target/charset-base target/charset-range; do
     cargo build --release --manifest-path "$tree/bench/Cargo.toml"
     cargo build --release --manifest-path "$tree/bench/Cargo.toml" --target wasm32-wasip1
 done
@@ -24,9 +24,13 @@ for platform in native wasi; do
         'SourceHanSans-Regular_subset:open (FreeType)'; do
         case_id=$(printf '%s' "$label" | tr -c 'A-Za-z0-9' '_')
         round=0
-        for mode in A B B A; do
+        for mode in A B C C B A; do
             round=$((round+1))
-            if [ "$mode" = A ]; then tree=target/charset-base; else tree=.; fi
+            case "$mode" in
+                A) tree=target/charset-base ;;
+                B) tree=target/charset-range ;;
+                C) tree=. ;;
+            esac
             log="$out/$platform-$case_id-$round-$mode.log"
             if [ "$platform" = native ]; then
                 taskset -c "$cpu" "$tree/bench/target/release/sofel-bench" --filter "${label#*:}" --testdata "$data" > "$log" 2>&1
