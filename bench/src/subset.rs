@@ -127,6 +127,15 @@ pub fn subset_items(b: &mut Bench, testdata: &Path) {
         );
         let prepared = Prepared::new(&font);
         let preprocessed = HbPreprocessed::new(&hb);
+        if name == "SourceHanSans-Regular_subset"
+            && let Some(file) = std::env::var_os("SOFEL_CFF_PROBE_OUTPUT")
+        {
+            let bytes =
+                Plan::with_prepared(&font, &prepared, &input(&glyphs, &[], Flags::RETAIN_GIDS))
+                    .and_then(|plan| plan.execute(&font))
+                    .expect("prepare SourceHanSans with retained glyph IDs");
+            std::fs::write(file, bytes).expect("write SourceHanSans byte comparison file");
+        }
         b.item(
             name,
             format!("subset prepared ({} glyphs, retain-gids)", glyphs.len()),
@@ -177,6 +186,7 @@ fn subset_sizes(max: u32) -> Vec<u32> {
 
 /// The static fonts and Unicode subset sizes in perf/benchmark-subset.cc.
 pub fn unicode_range_items(b: &mut Bench, testdata: &Path) {
+    let focused = std::env::var_os("SOFEL_CFF_PROBE_FOCUS").is_some();
     for (name, max) in [
         ("Roboto-Regular.ttf", 1000),
         ("Amiri-Regular.ttf", 4096),
@@ -186,6 +196,14 @@ pub fn unicode_range_items(b: &mut Bench, testdata: &Path) {
         ("SourceHanSans-Regular_subset.otf", 10000),
         ("SourceSansPro-Regular.otf", 2000),
     ] {
+        if focused
+            && !matches!(
+                name,
+                "SourceHanSans-Regular_subset.otf" | "Amiri-Regular.ttf" | "Mplus1p-Regular.ttf"
+            )
+        {
+            continue;
+        }
         let items: Vec<_> = subset_sizes(max)
             .into_iter()
             .flat_map(|n| {
@@ -207,6 +225,19 @@ pub fn unicode_range_items(b: &mut Bench, testdata: &Path) {
         assert!(!chars.is_empty(), "{name}: no mapped characters");
         for (n, flags, item) in items {
             let selected = &chars[..chars.len().min(n as usize)];
+            if let Some(dir) = std::env::var_os("SOFEL_CFF_PROBE_DIR") {
+                let result = Plan::with_prepared(&font, &prepared, &input(&[], selected, flags))
+                    .and_then(|plan| plan.execute(&font))
+                    .expect("probe subset succeeds");
+                let tags = font
+                    .sfnt()
+                    .records()
+                    .map(|record| record.tag)
+                    .collect::<Vec<_>>();
+                eprintln!("{name} source table tags: {tags:?}");
+                std::fs::write(Path::new(&dir).join(format!("{name}.subset")), result)
+                    .expect("write probe output for direct comparison");
+            }
             b.item(
                 name,
                 item,
