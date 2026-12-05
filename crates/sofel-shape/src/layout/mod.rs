@@ -95,15 +95,22 @@ impl MarkSetIndex {
                         valid = false;
                         break;
                     };
-                    if last > u32::from(u16::MAX)
-                        || previous_end.is_some_and(|end| first <= end)
-                        || size > 1024usize.saturating_sub(index.glyphs.len() - start) as u32
-                        || size > 65_536usize.saturating_sub(index.glyphs.len()) as u32
+                    let (Ok(size), Ok(first16), Ok(last16)) = (
+                        usize::try_from(size),
+                        u16::try_from(first),
+                        u16::try_from(last),
+                    ) else {
+                        valid = false;
+                        break;
+                    };
+                    if previous_end.is_some_and(|end| first <= end)
+                        || size > 1024usize.saturating_sub(index.glyphs.len().saturating_sub(start))
+                        || size > 65_536usize.saturating_sub(index.glyphs.len())
                     {
                         valid = false;
                         break;
                     }
-                    index.glyphs.extend((first..=last).map(|g| g as u16));
+                    index.glyphs.extend(first16..=last16);
                     previous_end = Some(last);
                 }
             }
@@ -119,7 +126,11 @@ impl MarkSetIndex {
 
     fn covers(&self, set: usize, glyph: u32) -> Option<bool> {
         let (start, end) = self.sets.get(set).copied().flatten()?;
-        Some(u16::try_from(glyph).is_ok_and(|g| self.glyphs[start..end].binary_search(&g).is_ok()))
+        Some(u16::try_from(glyph).is_ok_and(|g| {
+            self.glyphs
+                .get(start..end)
+                .is_some_and(|slice| slice.binary_search(&g).is_ok())
+        }))
     }
 }
 
