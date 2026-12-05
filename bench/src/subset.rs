@@ -127,6 +127,15 @@ pub fn subset_items(b: &mut Bench, testdata: &Path) {
         );
         let prepared = Prepared::new(&font);
         let preprocessed = HbPreprocessed::new(&hb);
+        if name == "SourceHanSans-Regular_subset"
+            && let Some(file) = std::env::var_os("SOFEL_CFF_PROBE_OUTPUT")
+        {
+            let bytes =
+                Plan::with_prepared(&font, &prepared, &input(&glyphs, &[], Flags::RETAIN_GIDS))
+                    .and_then(|plan| plan.execute(&font))
+                    .expect("prepare SourceHanSans with retained glyph IDs");
+            std::fs::write(file, bytes).expect("write SourceHanSans byte comparison file");
+        }
         b.item(
             name,
             format!("subset prepared ({} glyphs, retain-gids)", glyphs.len()),

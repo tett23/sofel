@@ -398,24 +398,75 @@ impl FdMap {
     }
 }
 
+/// Subroutine indices below the INDEX count are dense. Keep outlying
+/// references separately so malformed input retains its existing behavior.
+struct SubrClosure {
+    marked: Vec<bool>,
+    extra: BTreeSet<u32>,
+}
+
+impl SubrClosure {
+    fn new(count: usize) -> Self {
+        Self {
+            marked: vec![false; count],
+            extra: BTreeSet::new(),
+        }
+    }
+
+    fn insert(&mut self, subr: u32) -> bool {
+        self.marked.get_mut(subr as usize).map_or_else(
+            || self.extra.insert(subr),
+            |slot| !core::mem::replace(slot, true),
+        )
+    }
+
+    fn into_remap(self) -> Remap {
+        let count = self.marked.len();
+        let kept = (0u32..)
+            .zip(self.marked)
+            .filter_map(|(i, kept)| kept.then_some(i))
+            .chain(self.extra);
+        Remap::new(kept, count)
+    }
+}
+
 /// `subr_remap_t`: old subroutine numbers to new ones and the new bias.
 #[derive(Default)]
 struct Remap {
-    map: BTreeMap<u32, u32>,
+    map: Vec<u32>,
+    extra: BTreeMap<u32, u32>,
     back: Vec<u32>,
     bias: i32,
 }
 
 impl Remap {
-    fn new(closure: &BTreeSet<u32>) -> Remap {
-        let back: Vec<u32> = closure.iter().copied().collect();
-        let map = back.iter().copied().zip(0u32..).collect();
+    fn new(closure: impl Iterator<Item = u32>, count: usize) -> Remap {
+        let back: Vec<u32> = closure.collect();
+        let mut map = vec![INVALID; count];
+        let mut extra = BTreeMap::new();
+        for (&old, new) in back.iter().zip(0u32..) {
+            if let Some(slot) = map.get_mut(old as usize) {
+                *slot = new;
+            } else {
+                extra.insert(old, new);
+            }
+        }
         let bias = cs::bias(u32::try_from(back.len()).unwrap_or(u32::MAX));
-        Remap { map, back, bias }
+        Remap {
+            map,
+            extra,
+            back,
+            bias,
+        }
     }
 
     fn biased(&self, old: u32) -> i32 {
-        let new = self.map.get(&old).copied().unwrap_or(INVALID);
+        let new = self
+            .map
+            .get(old as usize)
+            .copied()
+            .or_else(|| self.extra.get(&old).copied())
+            .unwrap_or(INVALID);
         i32::from_ne_bytes(new.to_ne_bytes()).wrapping_sub(self.bias)
     }
 }
@@ -441,7 +492,7 @@ fn old_glyphs(plan: &Plan) -> impl Iterator<Item = (u32, u32)> + '_ {
 }
 
 /// The subsetting plan (`cff1_subset_plan`).
-struct CffPlan {
+struct CffPlan<'a> {
     num_glyphs: u32,
     drop_hints: bool,
     desubroutinize: bool,
@@ -459,7 +510,7 @@ struct CffPlan {
     enc_num_codes: u32,
     enc_ranges: Vec<(u32, u32)>,
     enc_supp: Vec<(u32, u32)>,
-    charstrings: Vec<Vec<u8>>,
+    charstrings: Vec<Cow<'a, [u8]>>,
     globalsubrs: Vec<Vec<u8>>,
     localsubrs: Vec<Vec<Vec<u8>>>,
     /// `(old Font DICT, FontName)` of each kept Font DICT.
@@ -672,8 +723,8 @@ fn collect_subr_refs(
     gsubrs: &[Parsed],
     lsubrs: &[Parsed],
     drop_hints: bool,
-    global: &mut BTreeSet<u32>,
-    local: &mut BTreeSet<u32>,
+    global: &mut SubrClosure,
+    local: &mut SubrClosure,
 ) {
     if !p.has_calls {
         return;
@@ -862,8 +913,12 @@ fn subset_subrs<'c>(plan: &'c Plan, acc: &Acc<'_>, tag: Tag) -> Result<Subrs<'c>
     // With a cache the closures are computed from the parsed programs;
     // when dropping hints they are computed again without the hints.
     if cache.is_some() || drop_hints {
-        gclosure.clear();
-        lclosures.iter_mut().for_each(BTreeSet::clear);
+        let mut globals = SubrClosure::new(subrs.gsubrs.len());
+        let mut locals = subrs
+            .lsubrs
+            .iter()
+            .map(|ls| SubrClosure::new(ls.len()))
+            .collect::<Vec<_>>();
         for &(new, old) in &plan.glyphs.new_to_old {
             let fd = acc.fd(old) as usize;
             if fd >= fd_count {
@@ -872,15 +927,22 @@ fn subset_subrs<'c>(plan: &'c Plan, acc: &Acc<'_>, tag: Tag) -> Result<Subrs<'c>
             let (Some(cs), Some(ls), Some(lc)) = (
                 subrs.charstring(new, old),
                 subrs.lsubrs.get(fd),
-                lclosures.get_mut(fd),
+                locals.get_mut(fd),
             ) else {
                 return Err(fail);
             };
-            collect_subr_refs(cs, &subrs.gsubrs, ls, drop_hints, &mut gclosure, lc);
+            collect_subr_refs(cs, &subrs.gsubrs, ls, drop_hints, &mut globals, lc);
         }
+        subrs.global_remap = globals.into_remap();
+        subrs.local_remaps = locals.into_iter().map(SubrClosure::into_remap).collect();
+    } else {
+        subrs.global_remap = Remap::new(gclosure.into_iter(), subrs.gsubrs.len());
+        subrs.local_remaps = lclosures
+            .into_iter()
+            .zip(subrs.lsubrs.iter())
+            .map(|(closure, ls)| Remap::new(closure.into_iter(), ls.len()))
+            .collect();
     }
-    subrs.global_remap = Remap::new(&gclosure);
-    subrs.local_remaps = lclosures.iter().map(Remap::new).collect();
     Ok(subrs)
 }
 
@@ -895,17 +957,15 @@ impl Subrs<'_> {
 
     /// `encode_str`.
     fn encode(&self, p: &Parsed, src: &[u8], fd: u32, hinting: bool) -> Vec<u8> {
-        let mut out = Vec::new();
+        let mut out = Vec::with_capacity(src.len());
+        let local_remap = self.local_remaps.get(fd as usize);
         if let Some(w) = p.prefix.filter(|_| !hinting && p.hint_dropped) {
             cs::encode_num_cs(&mut out, w);
         }
         for t in p.values.iter().filter(|t| hinting || !t.hinting) {
             match t.op {
                 cs::CALLSUBR => {
-                    let n = self
-                        .local_remaps
-                        .get(fd as usize)
-                        .map_or(0, |r| r.biased(t.subr_num));
+                    let n = local_remap.map_or(0, |r| r.biased(t.subr_num));
                     cs::encode_int(&mut out, n);
                 }
                 cs::CALLGSUBR => cs::encode_int(&mut out, self.global_remap.biased(t.subr_num)),
@@ -918,7 +978,7 @@ impl Subrs<'_> {
 }
 
 /// `cff1_subset_plan::create`.
-fn create(plan: &Plan, acc: &Acc<'_>, tag: Tag) -> Result<CffPlan, SubsetError> {
+fn create<'a>(plan: &Plan, acc: &Acc<'a>, tag: Tag) -> Result<CffPlan<'a>, SubsetError> {
     let fail = SubsetError::Failed { tag };
     if plan.glyphs.old_gid(0) != Some(0) {
         return Err(fail);
@@ -1019,11 +1079,12 @@ fn create(plan: &Plan, acc: &Acc<'_>, tag: Tag) -> Result<CffPlan, SubsetError> 
     let fd_count = acc.fd_count;
     let mut globalsubrs = Vec::new();
     let mut localsubrs: Vec<Vec<Vec<u8>>> = Vec::new();
-    let charstrings: Vec<Vec<u8>> = if desubroutinize {
+    const ENDCHAR: &[u8] = &[cs::ENDCHAR_BYTE];
+    let charstrings: Vec<Cow<'_, [u8]>> = if desubroutinize {
         let mut out = Vec::new();
         for i in 0..num_glyphs {
             let Some(old) = plan.glyphs.old_gid(i) else {
-                out.push(vec![cs::ENDCHAR_BYTE]);
+                out.push(Cow::Borrowed(ENDCHAR));
                 continue;
             };
             let fd = acc.fd(old);
@@ -1038,7 +1099,7 @@ fn create(plan: &Plan, acc: &Acc<'_>, tag: Tag) -> Result<CffPlan, SubsetError> 
             if !cs::interpret(&mut env, &mut f) {
                 return Err(fail);
             }
-            out.push(f.out);
+            out.push(Cow::Owned(f.out));
         }
         out
     } else {
@@ -1073,20 +1134,12 @@ fn create(plan: &Plan, acc: &Acc<'_>, tag: Tag) -> Result<CffPlan, SubsetError> 
                 })
                 .collect();
             (0..acc.num_glyphs())
-                .map(|g| acc.char_string(g).to_vec())
+                .map(|g| Cow::Borrowed(acc.char_string(g)))
                 .collect()
         } else {
             let hinting = !drop_hints;
-            let mut out = vec![Vec::new(); num_glyphs as usize];
-            let mut last = 0u32;
+            let mut out = vec![Cow::Borrowed(ENDCHAR); num_glyphs as usize];
             for &(gid, old) in &plan.glyphs.new_to_old {
-                while last < gid {
-                    if let Some(o) = out.get_mut(last as usize) {
-                        *o = vec![cs::ENDCHAR_BYTE];
-                    }
-                    last = last.saturating_add(1);
-                }
-                last = last.saturating_add(1);
                 let fd = acc.fd(old);
                 if fd >= fd_count {
                     return Err(fail);
@@ -1094,14 +1147,8 @@ fn create(plan: &Plan, acc: &Acc<'_>, tag: Tag) -> Result<CffPlan, SubsetError> 
                 let p = subrs.charstring(gid, old).ok_or(fail)?;
                 let e = subrs.encode(p, acc.char_string(old), fd, hinting);
                 if let Some(o) = out.get_mut(gid as usize) {
-                    *o = e;
+                    *o = Cow::Owned(e);
                 }
-            }
-            while last < num_glyphs {
-                if let Some(o) = out.get_mut(last as usize) {
-                    *o = vec![cs::ENDCHAR_BYTE];
-                }
-                last = last.saturating_add(1);
             }
             globalsubrs = subrs
                 .global_remap
@@ -1343,7 +1390,15 @@ fn serialize(s: &mut Serializer, acc: &Acc<'_>, p: &CffPlan) -> bool {
 
     // CharStrings first, so that they are laid out last.
     s.push();
-    if !index(s, &p.charstrings, p.min_charstrings_off_size) {
+    let sizes = p.charstrings.iter().map(|cs| cs.len()).collect::<Vec<_>>();
+    if !index_header(s, &sizes, p.min_charstrings_off_size) {
+        s.pop_discard();
+        return false;
+    }
+    for cs in &p.charstrings {
+        s.extend(cs);
+    }
+    if s.in_error() {
         s.pop_discard();
         return false;
     }
