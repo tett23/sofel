@@ -34,6 +34,61 @@ fn adr0064_i1_composite_mono_points_match_freetype() {
     check_glyphs("Roboto-Regular.abcAE.ttf", 7..8, 0x7ff2_198e_1634_dd43);
 }
 
+#[test]
+fn adr0144_i1_i2_native_outlines_match_fresh_preparation() {
+    use sofel_font::{
+        read::Tag,
+        var::{Location, Variation},
+    };
+
+    let Some(data) = fixture("harfbuzz/test/subset/data/fonts/RobotoFlex-Variable.ttf".into())
+    else {
+        return;
+    };
+    let font = Font::new(&data, 0).unwrap();
+    let default = Location::default_ref();
+    let varied = Location::new(
+        &font,
+        None,
+        &[Variation {
+            tag: Tag::new(b"wght"),
+            value: 730.0,
+        }],
+    );
+    let outlines = Outlines::new(font.default_instance());
+    let load =
+        |view: &Outlines<'_, '_, '_>, glyph, size, target, version, scratch: &mut Scratch| {
+            if version == 35 {
+                view.load_truetype_v35_with_advance(glyph, size, target, scratch)
+            } else {
+                view.load_truetype_v40(glyph, size, target, scratch)
+            }
+        };
+    let mut scratch = Scratch::default();
+    let mut control = Scratch::default();
+    for location in [default, &varied] {
+        let view = outlines.with_location(location);
+        for glyph in [GlyphId(1), GlyphId(2), GlyphId(36)] {
+            for (size, target, version) in [
+                (16, HintTarget::Normal, 40),
+                (17, HintTarget::Light, 40),
+                (16, HintTarget::Normal, 40),
+                (16, HintTarget::Mono, 35),
+                (17, HintTarget::Light, 40),
+                (16, HintTarget::Lcd, 40),
+            ] {
+                let fresh = Outlines::new(font.instance(location));
+                let expected = load(&fresh, glyph, size, target, version, &mut control).unwrap();
+                let actual = load(&view, glyph, size, target, version, &mut scratch).unwrap();
+                assert_eq!(actual, expected);
+                assert_eq!(scratch.points(), control.points());
+                assert_eq!(scratch.point_tags(), control.point_tags());
+                assert_eq!(scratch.contour_ends(), control.contour_ends());
+            }
+        }
+    }
+}
+
 fn check_glyphs(name: &str, glyphs: core::ops::Range<u32>, expected: u64) {
     check_target(name, glyphs, expected, HintTarget::Mono, false);
 }
