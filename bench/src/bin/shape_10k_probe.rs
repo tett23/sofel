@@ -2,6 +2,8 @@ use std::ffi::{CStr, CString, c_char, c_void};
 use std::hint::black_box;
 use std::time::Instant;
 
+// Import the package library so its native benchmark libraries are linked.
+use sofel_bench as _;
 use sofel_font::{Font, var::Location};
 use sofel_outline::HbExtents;
 use sofel_shape::{
