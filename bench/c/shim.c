@@ -698,8 +698,9 @@ void reference_free(Shaper *shaper) {
     free(shaper);
 }
 
-unsigned reference_shape(Shaper *shaper, hb_buffer_t *buffer, const char *utf8, int length, int run_length) {
+unsigned reference_shape(Shaper *shaper, hb_buffer_t *buffer, const char *utf8, int length, int run_length, int concat_flags) {
     hb_buffer_clear_contents(buffer);
+    if (concat_flags) hb_buffer_set_flags(buffer, HB_BUFFER_FLAG_PRODUCE_UNSAFE_TO_CONCAT);
     hb_buffer_set_segment_properties(buffer, &shaper->props);
     hb_buffer_add_utf8(buffer, utf8, length, 0, run_length);
     if (!hb_shape_plan_execute(shaper->plan, shaper->font, buffer, NULL, 0)) abort();

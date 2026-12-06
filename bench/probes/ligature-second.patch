@@ -1,0 +1,84 @@
+diff --git a/crates/sofel-shape/src/layout/apply.rs b/crates/sofel-shape/src/layout/apply.rs
+index 6c685f59..75eee65f 100644
+--- a/crates/sofel-shape/src/layout/apply.rs
++++ b/crates/sofel-shape/src/layout/apply.rs
+@@ -13,6 +13,7 @@ use alloc::vec::Vec;
+ use core::cell::Cell;
+ 
+ use sofel_font::read::GlyphId;
++use sofel_font::read::gsub::SubstSubtable;
+ use sofel_font::read::layout::{
+     ChainRule, ChainRuleSets, ChainedSequenceContext, ClassDef, CoverageArray, GlyphArray,
+     LookupRecords, Rule, RuleSets, SequenceContext, lookup_flag,
+@@ -1549,6 +1550,47 @@ pub(crate) fn apply_synthesized_gsub<'a>(
+     ret
+ }
+ 
++const LIGATURE_SECOND_MIN_RUN: usize = 1024;
++const LIGATURE_SECOND_MAX_SUBTABLES: usize = 8;
++const LIGATURE_SECOND_MAX_SETS: usize = 64;
++const LIGATURE_SECOND_MAX_RULES: usize = 128;
++const LIGATURE_SECOND_MAX_GLYPHS: usize = 4;
++
++// Every rule must require one of the returned glyphs. Unknown tables and
++// unreadable rules use the normal path even when other rules are known.
++fn ligature_seconds(
++    subtables: &[super::Sub<SubstSubtable<'_>>],
++) -> Option<[u32; LIGATURE_SECOND_MAX_GLYPHS]> {
++    if subtables.len() > LIGATURE_SECOND_MAX_SUBTABLES {
++        return None;
++    }
++    // u32::MAX is not a representable ligature component. If it appears
++    // in the input, the unused slots conservatively disable the skip.
++    let mut seconds = [u32::MAX; LIGATURE_SECOND_MAX_GLYPHS];
++    let mut next = 0usize;
++    let mut sets_left = LIGATURE_SECOND_MAX_SETS;
++    let mut rules_left = LIGATURE_SECOND_MAX_RULES;
++    for subtable in subtables {
++        let SubstSubtable::Ligature { ligature_sets, .. } = &subtable.table else {
++            return None;
++        };
++        sets_left = sets_left.checked_sub(ligature_sets.len())?;
++        for i in 0..ligature_sets.len() {
++            let set = ligature_sets.get(i).ok().flatten()?;
++            rules_left = rules_left.checked_sub(set.len())?;
++            for j in 0..set.len() {
++                let ligature = set.get(j).ok().flatten()?;
++                let second = ligature.components.get(0)?;
++                if !seconds.contains(&second) {
++                    *seconds.get_mut(next)? = second;
++                    next = next.wrapping_add(1);
++                }
++            }
++        }
++    }
++    (next != 0).then_some(seconds)
++}
++
+ /// `hb_ot_map_t::apply`: the lookups of every stage of `table`, with the
+ /// pauses between stages.
+ pub(crate) fn apply_map(
+@@ -1579,6 +1621,23 @@ pub(crate) fn apply_map(
+                 if !digest.may_intersect(&c.buffer.digest) {
+                     continue;
+                 }
++                if table == GSUB
++                    && lookup.mask != 0
++                    && c.buffer.len >= LIGATURE_SECOND_MIN_RUN
++                    && !c
++                        .buffer
++                        .flags
++                        .contains(crate::buffer::BufferFlags::PRODUCE_UNSAFE_TO_CONCAT)
++                    && let Some(accel) = plan.layout.gsub.lookup(index)
++                    && let Some(seconds) = ligature_seconds(&accel.subtables)
++                    && !c
++                        .buffer
++                        .infos()
++                        .iter()
++                        .any(|info| seconds.contains(&info.codepoint))
++                {
++                    continue;
++                }
+                 c.lookup_index = index;
+                 c.set_lookup_mask(lookup.mask);
+                 c.auto_zwj = lookup.auto_zwj;

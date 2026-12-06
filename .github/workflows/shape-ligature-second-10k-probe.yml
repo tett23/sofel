@@ -1,0 +1,111 @@
+name: Measure GSUB ligature second glyph filtering
+on:
+  push:
+    branches: [codex/measure-adr0163-ligature-second]
+permissions:
+  contents: read
+jobs:
+  shape:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - id: testdata
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            target/testdata/harfbuzz
+            target/testdata/freetype
+            target/testdata/wuffs
+          key: adr0033-v1-${{ runner.os }}-testdata-v2-${{ hashFiles('testdata.lock') }}
+      - name: Prepare the pinned benchmark corpus
+        env:
+          SOFEL_TESTDATA_OFFLINE: ${{ steps.testdata.outputs.cache-hit == 'true' && '1' || '0' }}
+        run: |
+          sh scripts/fetch-testdata.sh
+          mkdir -p target/testdata/shape-10k
+          ruby - target/testdata <<'RUBY'
+          root = ARGV.fetch(0)
+          { 'ja-runs.txt' => 'japanese.txt', 'react-dom.txt' => 'code.txt' }.each do |source, name|
+            remaining = 10_000
+            prefix = File.foreach(File.join(root, 'harfbuzz/perf/texts', source), encoding: 'UTF-8').take_while do |line|
+              remaining -= line.chomp.length
+              remaining >= 0
+            end
+            File.write(File.join(root, 'shape-10k', name), prefix.join)
+            if name == 'japanese.txt'
+              File.write(File.join(root, 'shape-10k', 'japanese-long.txt'), prefix.map(&:chomp).join)
+            end
+          end
+          File.write(File.join(root, 'shape-10k', 'ligatures-long.txt'), ('office fluff fill final flow ' * 400)[0, 9999])
+          RUBY
+          (cd target/testdata/shape-10k && sha256sum -c <<'SUMS'
+          8742aa8f901008fdc01b07f69adcdf6a0f9b1dbc6dee108345d5994839f88827  japanese.txt
+          1974dab34ee435a1341a1210de8e50cdf4d3a84c8cf71e4ac0eae14f0b840ff6  japanese-long.txt
+          9d3538d8d74186d03a19c9d268c50425ba1be802127af7d5dc24ad4b5e416be3  code.txt
+          920cfb62be3b8a47eb84b3d917413884401dd8d46f02691b5cf28003648a1b05  ligatures-long.txt
+          SUMS
+          )
+      - uses: bytecodealliance/actions/wasmtime/setup@9152e710e9f7182e4c29ad218e4f335a7b203613
+      - name: Build the baseline and candidate native and WASI probes
+        shell: bash
+        run: |
+          sh scripts/build-bench-c.sh
+          for variant in A B; do
+            if [[ "$variant" == B ]]; then
+              git apply bench/probes/ligature-second.patch
+            fi
+            cargo test --locked --release -p sofel-shape --lib
+            cargo build --locked --release --manifest-path bench/Cargo.toml --bin shape_10k_probe
+            cargo build --locked --release --manifest-path bench/Cargo.toml --bin shape_10k_probe --target wasm32-wasip1
+            cp bench/target/release/shape_10k_probe "$RUNNER_TEMP/native-$variant"
+            cp bench/target/wasm32-wasip1/release/shape_10k_probe.wasm "$RUNNER_TEMP/wasi-$variant.wasm"
+          done
+      - name: Compare the variants in ABBA order
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustc -Vv
+          wasmtime --version
+          mkdir -p "$RUNNER_TEMP/shape-10k-results"
+          mplus=target/testdata/harfbuzz/test/api/fonts/Mplus1p-Regular.ttf
+          source_serif=target/testdata/harfbuzz/test/subset/data/fonts/SourceSerifVariable-Roman.ttf
+          inputs=target/testdata/shape-10k
+          cpu=$(awk '$1 == "Cpus_allowed_list:" { split($2, a, /[-,]/); print a[1] }' /proc/self/status)
+          test -n "$cpu"
+          printf "runner CPU %s\n" "$cpu"
+          for mode in native wasi; do
+            for round in A1 B1 B2 A2; do
+              variant=${round:0:1}
+              if [[ "$mode" == native ]]; then
+                cmd=("$RUNNER_TEMP/native-$variant")
+              else
+                cmd=(wasmtime run -W exceptions=y --dir target/testdata "$RUNNER_TEMP/wasi-$variant.wasm")
+              fi
+              taskset -c "$cpu" "${cmd[@]}" "$mplus" "$inputs/japanese-long.txt" Hani ja | tee "$RUNNER_TEMP/shape-10k-results/$mode-$round-japanese-long.tsv"
+              taskset -c "$cpu" "${cmd[@]}" "$mplus" "$inputs/japanese.txt" Hani ja | tee "$RUNNER_TEMP/shape-10k-results/$mode-$round-japanese.tsv"
+              taskset -c "$cpu" "${cmd[@]}" "$source_serif" "$inputs/code.txt" Latn en | tee "$RUNNER_TEMP/shape-10k-results/$mode-$round-code.tsv"
+              taskset -c "$cpu" "${cmd[@]}" "$mplus" "$inputs/japanese-long.txt" Hani ja concat | tee "$RUNNER_TEMP/shape-10k-results/$mode-$round-japanese-long-concat.tsv"
+              taskset -c "$cpu" "${cmd[@]}" "$mplus" "$inputs/ligatures-long.txt" Latn en | tee "$RUNNER_TEMP/shape-10k-results/$mode-$round-ligatures-long.tsv"
+            done
+          done
+      - name: Check output fingerprints across variants and targets
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/shape-10k-results"
+          for scenario in japanese-long japanese code japanese-long-concat ligatures-long; do
+            expected=$(grep '^sofel_fingerprint=' "native-A1-$scenario.tsv")
+            for result in *-"$scenario.tsv"; do
+              test "$(grep '^sofel_fingerprint=' "$result")" = "$expected"
+            done
+          done
+          test "$(find . -name '*.tsv' | wc -l)" -eq 40
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: shape-10k-results
+          path: ${{ runner.temp }}/shape-10k-results
+          if-no-files-found: error

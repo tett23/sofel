@@ -7,7 +7,8 @@ use sofel_bench as _;
 use sofel_font::{Font, var::Location};
 use sofel_outline::HbExtents;
 use sofel_shape::{
-    Direction, GlyphBuffer, Language, ResolvedProperties, Scale, ShapePlan, UnicodeBuffer,
+    BufferFlags, Direction, GlyphBuffer, Language, ResolvedProperties, Scale, ShapePlan,
+    UnicodeBuffer,
 };
 use sofel_unicode::Script;
 
@@ -28,15 +29,21 @@ unsafe extern "C" {
         text: *const u8,
         len: i32,
         run_len: i32,
+        concat_flags: i32,
     ) -> u32;
     fn reference_glyph(buffer: *mut c_void, index: u32, info: *mut u32, pos: *mut i32);
     fn thread_cpu_ns() -> u64;
 }
 
-struct Reference<'a>(*mut c_void, *mut c_void, std::marker::PhantomData<&'a [u8]>);
+struct Reference<'a>(
+    *mut c_void,
+    *mut c_void,
+    bool,
+    std::marker::PhantomData<&'a [u8]>,
+);
 
 impl<'a> Reference<'a> {
-    fn new(bytes: &'a [u8], script: [u8; 4], language: &CStr) -> Self {
+    fn new(bytes: &'a [u8], script: [u8; 4], language: &CStr, concat_flags: bool) -> Self {
         unsafe {
             Self(
                 reference_new(
@@ -46,6 +53,7 @@ impl<'a> Reference<'a> {
                     language.as_ptr(),
                 ),
                 hb_buffer_create(),
+                concat_flags,
                 std::marker::PhantomData,
             )
         }
@@ -59,6 +67,7 @@ impl<'a> Reference<'a> {
                 text.as_ptr(),
                 text.len().try_into().unwrap(),
                 run_len.try_into().unwrap(),
+                i32::from(self.2),
             )
         }
     }
@@ -93,10 +102,11 @@ struct Sofel<'a> {
     scale: Scale,
     plan: ShapePlan<'a>,
     buffer: UnicodeBuffer,
+    concat_flags: bool,
 }
 
 impl<'a> Sofel<'a> {
-    fn new(bytes: &'a [u8], script: [u8; 4], language: &[u8]) -> Self {
+    fn new(bytes: &'a [u8], script: [u8; 4], language: &[u8], concat_flags: bool) -> Self {
         let font = Font::new(bytes, 0).unwrap();
         let instance = font.instance(Location::default_ref());
         let props = ResolvedProperties {
@@ -110,10 +120,14 @@ impl<'a> Sofel<'a> {
             scale: Scale::unscaled(&font),
             plan: ShapePlan::new(instance, props, &[]),
             buffer: UnicodeBuffer::new(),
+            concat_flags,
         }
     }
 
     fn shape(&mut self, text: &[u8], run_len: usize) -> GlyphBuffer {
+        if self.concat_flags {
+            self.buffer.set_flags(BufferFlags::PRODUCE_UNSAFE_TO_CONCAT);
+        }
         self.buffer.push_utf8(text, 0, Some(run_len));
         sofel_shape::shape_with_extents(
             self.font.instance(Location::default_ref()),
@@ -148,6 +162,7 @@ fn main() {
     let text = std::fs::read_to_string(&args[2]).unwrap();
     let script = args[3].as_bytes().try_into().unwrap();
     let language = CString::new(args[4].as_str()).unwrap();
+    let flags = args.get(5).is_some_and(|x| x == "concat");
 
     let mut offset = 0;
     let mut runs = Vec::new();
@@ -159,10 +174,11 @@ fn main() {
         offset += raw.len();
     }
 
-    let mut sofel = Sofel::new(&bytes, script, language.as_bytes());
-    let reference = Reference::new(&bytes, script, &language);
+    let mut sofel = Sofel::new(&bytes, script, language.as_bytes(), flags);
+    let reference = Reference::new(&bytes, script, &language, flags);
     let mut total_glyphs = 0;
     let mut missing = 0;
+    let mut checksum = 0xcbf2_9ce4_8422_2325_u64;
     let mut mismatched_runs = 0;
     let mut mismatched_glyphs = 0;
     let mut first = None;
@@ -179,6 +195,20 @@ fn main() {
             .enumerate()
         {
             missing += usize::from(info.glyph == 0);
+            for word in [
+                info.glyph.to_le_bytes(),
+                info.cluster.to_le_bytes(),
+                info.flags.0.to_le_bytes(),
+                pos.x_advance.to_le_bytes(),
+                pos.y_advance.to_le_bytes(),
+                pos.x_offset.to_le_bytes(),
+                pos.y_offset.to_le_bytes(),
+            ] {
+                for byte in word {
+                    checksum = (checksum ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3);
+                }
+            }
+
             if index < hb_count {
                 let left = (
                     [info.glyph, info.cluster, info.flags.0],
@@ -213,6 +243,7 @@ fn main() {
     );
 
     assert_eq!(mismatched_runs, 0, "HarfBuzz output mismatch");
+    println!("sofel_fingerprint={checksum:016x}");
 
     let mut shape_sofel = || {
         for &(offset, len) in &runs {
@@ -238,7 +269,7 @@ fn main() {
         }
     }
     let mut prep_sofel = || {
-        let mut shaper = Sofel::new(black_box(&bytes), script, language.as_bytes());
+        let mut shaper = Sofel::new(black_box(&bytes), script, language.as_bytes(), flags);
         for &(offset, len) in &runs {
             let glyphs = shaper.shape(black_box(&text.as_bytes()[offset..]), len);
             black_box((glyphs.glyph_infos(), glyphs.glyph_positions()));
@@ -246,7 +277,7 @@ fn main() {
         }
     };
     let mut prep_hb = || {
-        let shaper = Reference::new(black_box(&bytes), script, &language);
+        let shaper = Reference::new(black_box(&bytes), script, &language, flags);
         for &(offset, len) in &runs {
             black_box(shaper.shape(black_box(&text.as_bytes()[offset..]), len));
         }
