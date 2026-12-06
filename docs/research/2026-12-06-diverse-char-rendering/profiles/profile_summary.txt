@@ -1,0 +1,663 @@
+=== profile_freetype_mixed.txt (root=2867) ===
+2867 _RINvNtNtCsi4LIHK2nfKK_3std3sys9backtrace28___rust_begin_short_backtraceFEuuECs2o0cN0ZgTAN_27sofel_diverse_char_research  (in sofe
+  2867 _RNvCs2o0cN0ZgTAN_27sofel_diverse_char_research4main  (in sofel-diverse-char-research) + 3916  [0x10256447c]  main.rs:1708
+    2795 _RNvCs2o0cN0ZgTAN_27sofel_diverse_char_research12run_ft_mixed  (in sofel-diverse-char-research) + 372  [0x10255de0c]  main.rs:1095
+      1630 rft_render  (in sofel-diverse-char-research) + 64  [0x1025784b8]
+        1087 FT_Load_Glyph  (in sofel-diverse-char-research) + 788  [0x1025eb490]
+          718 af_autofitter_load_glyph  (in sofel-diverse-char-research) + 1032  [0x1025e3198]
+            207 af_cjk_hints_apply  (in sofel-diverse-char-research) + 120  [0x1025deaa4]
+            203 af_cjk_hints_apply  (in sofel-diverse-char-research) + 80  [0x1025dea7c]
+            106 af_cjk_hints_apply  (in sofel-diverse-char-research) + 56  [0x1025dea64]
+            64 af_cjk_hints_apply  (in sofel-diverse-char-research) + 192  [0x1025deaec]
+            49 af_cjk_hints_apply  (in sofel-diverse-char-research) + 180  [0x1025deae0]
+            42 af_cjk_hints_apply  (in sofel-diverse-char-research) + 1528,1520,...  [0x1025df024,0x1025df01c,...]
+            11 af_latin_hints_apply  (in sofel-diverse-char-research) + 7180  [0x1025e24f4]
+          238 af_autofitter_load_glyph  (in sofel-diverse-char-research) + 696  [0x1025e3048]
+            237 FT_Load_Glyph  (in sofel-diverse-char-research) + 972  [0x1025eb548]
+          72 af_autofitter_load_glyph  (in sofel-diverse-char-research) + 416  [0x1025e2f30]
+            39 af_cjk_metrics_init  (in sofel-diverse-char-research) + 596  [0x1025de6ac]
+            17 af_latin_metrics_init  (in sofel-diverse-char-research) + 764  [0x1025df938]
+          38 af_autofitter_load_glyph  (in sofel-diverse-char-research) + 524  [0x1025e2f9c]
+            19 af_face_globals_new  (in sofel-diverse-char-research) + 432  [0x1025e83e4]
+        516 FT_Load_Glyph  (in sofel-diverse-char-research) + 972  [0x1025eb548]
+          351 cff_glyph_load  (in sofel-diverse-char-research) + 1504  [0x1025f9388]
+            346 cf2_decoder_parse_charstrings  (in sofel-diverse-char-research) + 2740  [0x102614360]
+          72 tt_glyph_load  (in sofel-diverse-char-research) + 376  [0x102639cc8]
+            50 tt_face_load_sbit_image  (in sofel-diverse-char-research) + 996  [0x10262e220]
+            22 tt_face_load_sbit_image  (in sofel-diverse-char-research) + 844  [0x10262e188]
+          45 tt_glyph_load  (in sofel-diverse-char-research) + 2824  [0x10263a658]
+            19 load_truetype_glyph  (in sofel-diverse-char-research) + 1132  [0x102648094]
+            17 load_truetype_glyph  (in sofel-diverse-char-research) + 1160  [0x1026480b0]
+          17 cff_glyph_load  (in sofel-diverse-char-research) + 2304,2344,...  [0x1025f96a8,0x1025f96d0,...]
+        15 FT_Load_Glyph  (in sofel-diverse-char-research) + 1704  [0x1025eb824]
+          15 ft_glyphslot_preset_bitmap  (in sofel-diverse-char-research) + 576,432,...  [0x1025ea588,0x1025ea4f8,...]
+      1129 rft_render  (in sofel-diverse-char-research) + 124  [0x1025784f4]
+        1129 FT_Render_Glyph_Internal  (in sofel-diverse-char-research) + 212  [0x1025edac0]
+          1096 ft_smooth_render  (in sofel-diverse-char-research) + 496  [0x102638130]
+            1041 gray_raster_render  (in sofel-diverse-char-research) + 524  [0x102637ee0]
+            53 gray_raster_render  (in sofel-diverse-char-research) + 424  [0x102637e7c]
+          13 ft_smooth_render  (in sofel-diverse-char-research) + 324  [0x102638084]
+      35 rft_render  (in sofel-diverse-char-research) + 728,688,...  [0x102578750,0x102578728,...]
+    49 _RNvCs2o0cN0ZgTAN_27sofel_diverse_char_research12run_ft_mixed  (in sofel-diverse-char-research) + 312  [0x10255ddd0]  main.rs:1084
+      48 FT_Get_Char_Index  (in sofel-diverse-char-research) + 40  [0x1025ebb2c]
+        41 tt_cmap12_char_index  (in sofel-diverse-char-research) + 28  [0x102629758]
+          41 tt_cmap12_char_map_binary  (in sofel-diverse-char-research) + 52,108,...  [0x102636e08,0x102636e40,...]
+    20 _RNvCs2o0cN0ZgTAN_27sofel_diverse_char_research12run_ft_mixed  (in sofel-diverse-char-research) + 68  [0x10255dcdc]  main.rs:1071
+      13 _RNvMs2_Cs2o0cN0ZgTAN_27sofel_diverse_char_researchNtB5_8RefCache17prepare_for_items  (in sofel-diverse-char-research) + 572  [0x1
+        13 rft_set_ppem  (in sofel-diverse-char-research) + 32  [0x102578400]
+          13 FT_Set_Pixel_Sizes  (in sofel-diverse-char-research) + 100  [0x1025ed45c]
+
+=== profile_harfbuzz_mixed.txt (root=2910) ===
+2910 _RINvNtNtCsi4LIHK2nfKK_3std3sys9backtrace28___rust_begin_short_backtraceFEuuECs2o0cN0ZgTAN_27sofel_diverse_char_research  (in sofe
+  2910 _RNvCs2o0cN0ZgTAN_27sofel_diverse_char_research4main  (in sofel-diverse-char-research) + 3040  [0x104de0110]  main.rs:1708
+    2540 _RNvCs2o0cN0ZgTAN_27sofel_diverse_char_research12run_hb_mixed  (in sofel-diverse-char-research) + 496  [0x104dda0d8]  main.rs:1194
+      1317 rhb_render_unhinted  (in sofel-diverse-char-research) + 100  [0x104df48f8]
+        1194 hb_raster_draw_render  (in sofel-diverse-char-research) + 1648,2312,...  [0x105079998,0x105079c30,...]
+        59 hb_raster_draw_render  (in sofel-diverse-char-research) + 1304  [0x105079840]
+          57 _platform_memmove  (in libsystem_platform.dylib) + 436,444,...  [0x1898cff14,0x1898cff1c,...]
+        19 hb_raster_draw_render  (in sofel-diverse-char-research) + 932  [0x1050796cc]
+          19 hb_vector_t<unsigned int, false>::push<unsigned int&>(unsigned int&)  (in sofel-diverse-char-research) + 12,40,...  [0x104e55564,0
+        16 hb_vector_t<unsigned int, false>::push<unsigned int&>(unsigned int&)  (in sofel-diverse-char-research) + 52  [0x104e5558c]
+        11 hb_vector_t<unsigned int, false>::alloc(unsigned int, bool)  (in sofel-diverse-char-research) + 240,244  [0x105012734,0x105012738]
+      1172 rhb_render_unhinted  (in sofel-diverse-char-research) + 88  [0x104df48ec]
+        1172 hb_font_draw_glyph_or_fail  (in sofel-diverse-char-research) + 16  [0x104dfb918]
+          1172 hb_font_t::draw_glyph_or_fail(unsigned int, hb_draw_funcs_t*, void*, bool)  (in sofel-diverse-char-research) + 172  [0x104dfb9cc]
+            870 hb_ot_draw_glyph_or_fail(hb_font_t*, void*, unsigned int, hb_draw_funcs_t*, void*, void*)  (in sofel-diverse-char-research) + 576 
+            297 hb_ot_draw_glyph_or_fail(hb_font_t*, void*, unsigned int, hb_draw_funcs_t*, void*, void*)  (in sofel-diverse-char-research) + 436 
+      50 rhb_render_unhinted  (in sofel-diverse-char-research) + 664,624,...  [0x104df4b2c,0x104df4b04,...]
+    278 _RNvCs2o0cN0ZgTAN_27sofel_diverse_char_research12run_hb_mixed  (in sofel-diverse-char-research) + 436  [0x104dda09c]  main.rs:1192
+      277 rhb_render_color  (in sofel-diverse-char-research) + 112  [0x104df4dc0]
+        273 hb_raster_paint_glyph_impl(hb_raster_paint_t*, hb_font_t*, unsigned int, int)  (in sofel-diverse-char-research) + 152  [0x104e5805
+          273 hb_font_paint_glyph_or_fail  (in sofel-diverse-char-research) + 168  [0x104dfbf24]
+            151 hb_ot_paint_glyph_or_fail(hb_font_t*, void*, unsigned int, hb_paint_funcs_t*, void*, unsigned int, unsigned int, void*)  (in sofel
+            66 hb_ot_paint_glyph_or_fail(hb_font_t*, void*, unsigned int, hb_paint_funcs_t*, void*, unsigned int, unsigned int, void*)  (in sofel
+            56 hb_ot_paint_glyph_or_fail(hb_font_t*, void*, unsigned int, hb_paint_funcs_t*, void*, unsigned int, unsigned int, void*)  (in sofel
+    58 _RNvCs2o0cN0ZgTAN_27sofel_diverse_char_research12run_hb_mixed  (in sofel-diverse-char-research) + 352  [0x104dda048]  main.rs:1186
+      58 rhb_nominal_glyph  (in sofel-diverse-char-research) + 24  [0x104df4864]
+        58 hb_ot_get_nominal_glyph(hb_font_t*, void*, unsigned int, unsigned int*, void*)  (in sofel-diverse-char-research) + 60  [0x104e1bb7
+          46 OT::cmap_accelerator_t::get_nominal_glyph(unsigned int, unsigned int*) const  (in sofel-diverse-char-research) + 192  [0x105029b70
+            43 OT::CmapSubtableLongSegmented<OT::CmapSubtableFormat12>::get_glyph(unsigned int, unsigned int*) const  (in sofel-diverse-char-rese
+          12 OT::cmap_accelerator_t::get_nominal_glyph(unsigned int, unsigned int*) const  (in sofel-diverse-char-research) + 240  [0x105029ba0
+    29 _RNvCs2o0cN0ZgTAN_27sofel_diverse_char_research12run_hb_mixed  (in sofel-diverse-char-research) + 76  [0x104dd9f34]  main.rs:1171
+      21 _RNvMs2_Cs2o0cN0ZgTAN_27sofel_diverse_char_researchNtB5_8RefCache17prepare_for_items  (in sofel-diverse-char-research) + 572  [0x1
+        21 rft_set_ppem  (in sofel-diverse-char-research) + 32  [0x104df4400]
+          20 FT_Set_Pixel_Sizes  (in sofel-diverse-char-research) + 100  [0x104e6945c]
+            12 cff_size_request  (in sofel-diverse-char-research) + 120  [0x104e75918]
+
+=== profile_hb_ft_string_mixed.txt (root=3082) ===
+3082 _RINvNtNtCsi4LIHK2nfKK_3std3sys9backtrace28___rust_begin_short_backtraceFEuuECs2o0cN0ZgTAN_27sofel_diverse_char_research  (in sofe
+  3082 _RNvCs2o0cN0ZgTAN_27sofel_diverse_char_research4main  (in sofel-diverse-char-research) + 1988  [0x1009861cc]  main.rs:0
+    3082 _RNvCs2o0cN0ZgTAN_27sofel_diverse_char_research11run_profile  (in sofel-diverse-char-research) + 2272  [0x10097af50]  main.rs:2582
+      3079 _RNvCs2o0cN0ZgTAN_27sofel_diverse_char_research16run_hb_ft_string  (in sofel-diverse-char-research) + 268  [0x10097e9dc]  main.rs:
+        1667 rhb_ft_render_string  (in sofel-diverse-char-research) + 320  [0x1009a18b8]
+          1081 FT_Load_Glyph  (in sofel-diverse-char-research) + 788  [0x100a17b08]
+            737 af_autofitter_load_glyph  (in sofel-diverse-char-research) + 1032  [0x100a0f62c]
+            220 af_autofitter_load_glyph  (in sofel-diverse-char-research) + 696  [0x100a0f4dc]
+            62 af_autofitter_load_glyph  (in sofel-diverse-char-research) + 416  [0x100a0f3c4]
+            41 af_autofitter_load_glyph  (in sofel-diverse-char-research) + 524  [0x100a0f430]
+            12 af_autofitter_load_glyph  (in sofel-diverse-char-research) + 720  [0x100a0f4f4]
+          569 FT_Load_Glyph  (in sofel-diverse-char-research) + 972  [0x100a17bc0]
+            375 cff_glyph_load  (in sofel-diverse-char-research) + 1504  [0x100a26148]
+            94 tt_glyph_load  (in sofel-diverse-char-research) + 376  [0x100a66a88]
+            60 tt_glyph_load  (in sofel-diverse-char-research) + 2824  [0x100a67418]
+            13 cff_glyph_load  (in sofel-diverse-char-research) + 2344,2304,...  [0x100a26490,0x100a26468,...]
+        1144 rhb_ft_render_string  (in sofel-diverse-char-research) + 264  [0x1009a1880]
+          1143 FT_Render_Glyph_Internal  (in sofel-diverse-char-research) + 212  [0x100a1a584]
+            1112 ft_smooth_render  (in sofel-diverse-char-research) + 496  [0x100a64ef0]
+            14 ft_smooth_render  (in sofel-diverse-char-research) + 156  [0x100a64d9c]
+        129 rhb_ft_render_string  (in sofel-diverse-char-research) + 632  [0x1009a19f0]
+          127 rcanvas_composite  (in sofel-diverse-char-research) + 1248,1160,...  [0x1009a2100,0x1009a20a8,...]
+        101 rhb_ft_render_string  (in sofel-diverse-char-research) + 132  [0x1009a17fc]
+          81 hb_shape_full  (in sofel-diverse-char-research) + 188  [0x100bd3058]
+            81 hb_shape_plan_execute  (in sofel-diverse-char-research) + 184  [0x100bd2c68]
+          20 hb_shape_full  (in sofel-diverse-char-research) + 168  [0x100bd3044]
+        28 rhb_ft_render_string  (in sofel-diverse-char-research) + 552  [0x1009a19a0]
+          26 rcanvas_push  (in sofel-diverse-char-research) + 404  [0x1009a1ba4]
+            19 _platform_memmove  (in libsystem_platform.dylib) + 452,428,...  [0x1898cff24,0x1898cff0c,...]
+
+=== profile_hb_ft_string_unhinted.txt (root=3083) ===
+3083 _RINvNtNtCsi4LIHK2nfKK_3std3sys9backtrace28___rust_begin_short_backtraceFEuuECs2o0cN0ZgTAN_27sofel_diverse_char_research  (in sofe
+  3083 _RNvCs2o0cN0ZgTAN_27sofel_diverse_char_research4main  (in sofel-diverse-char-research) + 1988  [0x102c961cc]  main.rs:0
+    3083 _RNvCs2o0cN0ZgTAN_27sofel_diverse_char_research11run_profile  (in sofel-diverse-char-research) + 2908  [0x102c8b1cc]  main.rs:2581
+      3080 _RNvCs2o0cN0ZgTAN_27sofel_diverse_char_research16run_hb_ft_string  (in sofel-diverse-char-research) + 268  [0x102c8e9dc]  main.rs:
+        1710 rhb_ft_render_string  (in sofel-diverse-char-research) + 264  [0x102cb1880]
+          1709 FT_Render_Glyph_Internal  (in sofel-diverse-char-research) + 212  [0x102d2a584]
+            1661 ft_smooth_render  (in sofel-diverse-char-research) + 496  [0x102d74ef0]
+            16 ft_smooth_render  (in sofel-diverse-char-research) + 156  [0x102d74d9c]
+            14 ft_smooth_render  (in sofel-diverse-char-research) + 324  [0x102d74e44]
+        980 rhb_ft_render_string  (in sofel-diverse-char-research) + 320  [0x102cb18b8]
+          946 FT_Load_Glyph  (in sofel-diverse-char-research) + 972  [0x102d27bc0]
+            735 cff_glyph_load  (in sofel-diverse-char-research) + 1504  [0x102d36148]
+            107 tt_glyph_load  (in sofel-diverse-char-research) + 2824  [0x102d77418]
+            42 cff_glyph_load  (in sofel-diverse-char-research) + 2344,2304,...  [0x102d36490,0x102d36468,...]
+            16 cff_glyph_load  (in sofel-diverse-char-research) + 2412  [0x102d364d4]
+            15 cff_glyph_load  (in sofel-diverse-char-research) + 1480  [0x102d36130]
+          25 FT_Load_Glyph  (in sofel-diverse-char-research) + 1704  [0x102d27e9c]
+            25 ft_glyphslot_preset_bitmap  (in sofel-diverse-char-research) + 480,452,...  [0x102d26a9c,0x102d26a80,...]
+        169 rhb_ft_render_string  (in sofel-diverse-char-research) + 632  [0x102cb19f0]
+          165 rcanvas_composite  (in sofel-diverse-char-research) + 1248,1260,...  [0x102cb2100,0x102cb210c,...]
+        167 rhb_ft_render_string  (in sofel-diverse-char-research) + 132  [0x102cb17fc]
+          142 hb_shape_full  (in sofel-diverse-char-research) + 188  [0x102ee3058]
+            142 hb_shape_plan_execute  (in sofel-diverse-char-research) + 184  [0x102ee2c68]
+          25 hb_shape_full  (in sofel-diverse-char-research) + 168  [0x102ee3044]
+            12 hb_shape_plan_create_cached2  (in sofel-diverse-char-research) + 336  [0x102ee2eb0]
+        47 rhb_ft_render_string  (in sofel-diverse-char-research) + 552  [0x102cb19a0]
+          46 rcanvas_push  (in sofel-diverse-char-research) + 404  [0x102cb1ba4]
+            34 _platform_memmove  (in libsystem_platform.dylib) + 428,452,...  [0x1898cff0c,0x1898cff24,...]
+
+=== profile_hb_string_mixed.txt (root=3151) ===
+3151 _RINvNtNtCsi4LIHK2nfKK_3std3sys9backtrace28___rust_begin_short_backtraceFEuuECs2o0cN0ZgTAN_27sofel_diverse_char_research  (in sofe
+  3151 _RNvCs2o0cN0ZgTAN_27sofel_diverse_char_research4main  (in sofel-diverse-char-research) + 1988  [0x1020fa1cc]  main.rs:0
+    3151 _RNvCs2o0cN0ZgTAN_27sofel_diverse_char_research11run_profile  (in sofel-diverse-char-research) + 2084  [0x1020eee94]  main.rs:2583
+      3145 _RNvCs2o0cN0ZgTAN_27sofel_diverse_char_research13run_hb_string  (in sofel-diverse-char-research) + 508  [0x1020f02f8]  main.rs:200
+        1314 rhb_render_string  (in sofel-diverse-char-research) + 460  [0x102116548]
+          1192 hb_raster_draw_render  (in sofel-diverse-char-research) + 1648,2312,...  [0x1023a2a2c,0x1023a2cc4,...]
+          61 hb_raster_draw_render  (in sofel-diverse-char-research) + 1304  [0x1023a28d4]
+            60 _platform_memmove  (in libsystem_platform.dylib) + 436,420,...  [0x1898cff14,0x1898cff04,...]
+          22 hb_vector_t<unsigned int, false>::push<unsigned int&>(unsigned int&)  (in sofel-diverse-char-research) + 52  [0x102179a20]
+        1176 rhb_render_string  (in sofel-diverse-char-research) + 448  [0x10211653c]
+          1176 hb_font_draw_glyph_or_fail  (in sofel-diverse-char-research) + 16  [0x10211d230]
+            1176 hb_font_t::draw_glyph_or_fail(unsigned int, hb_draw_funcs_t*, void*, bool)  (in sofel-diverse-char-research) + 172  [0x10211d2e4]
+        274 rhb_render_string  (in sofel-diverse-char-research) + 412  [0x102116518]
+          272 hb_raster_paint_glyph_impl(hb_raster_paint_t*, hb_font_t*, unsigned int, int)  (in sofel-diverse-char-research) + 152  [0x10217c4e
+            272 hb_font_paint_glyph_or_fail  (in sofel-diverse-char-research) + 168  [0x10211d83c]
+        220 rhb_render_string  (in sofel-diverse-char-research) + 796  [0x102116698]
+          215 rcanvas_composite  (in sofel-diverse-char-research) + 1248,1160,...  [0x102116100,0x1021160a8,...]
+        99 rhb_render_string  (in sofel-diverse-char-research) + 152  [0x102116414]
+          82 hb_shape_full  (in sofel-diverse-char-research) + 188  [0x102347058]
+            82 hb_shape_plan_execute  (in sofel-diverse-char-research) + 184  [0x102346c68]
+          17 hb_shape_full  (in sofel-diverse-char-research) + 168  [0x102347044]
+        53 rhb_render_string  (in sofel-diverse-char-research) + 664  [0x102116614]
+          53 rcanvas_push  (in sofel-diverse-char-research) + 404  [0x102115ba4]
+            38 _platform_memmove  (in libsystem_platform.dylib) + 452,428,...  [0x1898cff24,0x1898cff0c,...]
+
+=== profile_sofel_color.txt (root=2960) ===
+2960 _RINvNtNtCsi4LIHK2nfKK_3std3sys9backtrace28___rust_begin_short_backtraceFEuuECs2o0cN0ZgTAN_27sofel_diverse_char_research  (in sofe
+  2960 _RNvCs2o0cN0ZgTAN_27sofel_diverse_char_research4main  (in sofel-diverse-char-research) + 3528  [0x10225c2f8]  main.rs:1708
+    2958 _RNvCs2o0cN0ZgTAN_27sofel_diverse_char_research21run_sofel_single_mode  (in sofel-diverse-char-research) + 1216  [0x10225875c]  ma
+      2958 _RNvCs6RJYYr9vcbu_18sofel_glyph_render12render_color  (in sofel-diverse-char-research) + 120  [0x1023acd50]
+        2552 _RNvNtCs6RJYYr9vcbu_18sofel_glyph_render11colr_raster6render  (in sofel-diverse-char-research) + 720  [0x1023a8038]
+          2548 _RINvNtCs7MHsiL2HRZp_11sofel_color5paint9paint_anyNtNtB4_6record9RecordingEB4_  (in sofel-diverse-char-research) + 464  [0x1023b48
+            1492 _RNvMs1_NtCsfWuyvcUrfrD_10sofel_read4colrNtB5_4Colr7v1_fits  (in sofel-diverse-char-research) + 564  [0x1024360a4]
+            864 _RNvMs1_NtCsfWuyvcUrfrD_10sofel_read4colrNtB5_4Colr7v1_fits  (in sofel-diverse-char-research) + 184,240,...  [0x102435f28,0x102435
+            192 _RNvMs0_NtCsfWuyvcUrfrD_10sofel_read4colrNtB5_4Colr5paint  (in sofel-diverse-char-research) + 3204,3200,...  [0x102435a20,0x102435
+        196 _RNvNtCs6RJYYr9vcbu_18sofel_glyph_render11colr_raster6render  (in sofel-diverse-char-research) + 3200  [0x1023a89e8]
+          188 _RNvCsglUVRThudLt_9sofel_png16decode_for_paint  (in sofel-diverse-char-research) + 28  [0x1023caea8]
+            90 _RNvCsglUVRThudLt_9sofel_png11decode_rgba  (in sofel-diverse-char-research) + 1980  [0x1023cabdc]
+            80 _RNvCsglUVRThudLt_9sofel_png11decode_rgba  (in sofel-diverse-char-research) + 2192  [0x1023cacb0]
+            18 _RNvCsglUVRThudLt_9sofel_png11decode_rgba  (in sofel-diverse-char-research) + 416,420,...  [0x1023ca5c0,0x1023ca5c4,...]
+        108 _RNvNtCs6RJYYr9vcbu_18sofel_glyph_render11colr_raster6render  (in sofel-diverse-char-research) + 2636  [0x1023a87b4]
+          87 _RNvNtCs6RJYYr9vcbu_18sofel_glyph_render11colr_raster10fill_solid  (in sofel-diverse-char-research) + 176  [0x1023a7920]
+            87 _RINvNtCslbNpnnB0Kca_12sofel_raster9composite15composite_pixelNvNtCslSxCB4VMKIP_10sofel_geom5float5sqrtfECs6RJYYr9vcbu_18sofel_gly
+          21 _RNvNtCs6RJYYr9vcbu_18sofel_glyph_render11colr_raster10fill_solid  (in sofel-diverse-char-research) + 164,180,...  [0x1023a7914,0x
+        52 _RNvNtCs6RJYYr9vcbu_18sofel_glyph_render11colr_raster6render  (in sofel-diverse-char-research) + 2580  [0x1023a877c]
+          47 _RNvMNtCslbNpnnB0Kca_12sofel_raster10paint_maskNtB2_9PaintMask9intersect  (in sofel-diverse-char-research) + 1552,396,...  [0x1023
+        17 _RNvNtCs6RJYYr9vcbu_18sofel_glyph_render11colr_raster6render  (in sofel-diverse-char-research) + 3760  [0x1023a8c18]
+          14 _RINvMNtCslbNpnnB0Kca_12sofel_raster14color_gradientNtB3_13ColorGradient6sampleNvNtCslSxCB4VMKIP_10sofel_geom5float5sqrtfECs6RJYYr
+            14 _RNvNtCslSxCB4VMKIP_10sofel_geom5float5sqrtf  (in sofel-diverse-char-research) + 160,288,...  [0x10244c020,0x10244c0a0,...]
+
+=== profile_sofel_hint_auto.txt (root=2882) ===
+2882 _RINvNtNtCsi4LIHK2nfKK_3std3sys9backtrace28___rust_begin_short_backtraceFEuuECs2o0cN0ZgTAN_27sofel_diverse_char_research  (in sofe
+  2882 _RNvCs2o0cN0ZgTAN_27sofel_diverse_char_research4main  (in sofel-diverse-char-research) + 3744  [0x1022243d0]  main.rs:1708
+    2835 _RNvCs2o0cN0ZgTAN_27sofel_diverse_char_research21run_sofel_single_mode  (in sofel-diverse-char-research) + 1312  [0x1022207bc]  ma
+      2395 _RNvCs6RJYYr9vcbu_18sofel_glyph_render18render_auto_hinted  (in sofel-diverse-char-research) + 56  [0x1023759e0]
+        2393 _RNvMs2_Cs8XMPzBp4LfH_13sofel_outlineNtB5_8Outlines32load_auto_hinted_with_properties  (in sofel-diverse-char-research) + 716  [0x
+          1347 _RNvNtCs8XMPzBp4LfH_13sofel_outline7autofit4load  (in sofel-diverse-char-research) + 504  [0x1023cdb48]
+            677 _RNvNtCs8XMPzBp4LfH_13sofel_outline7autofit4hint  (in sofel-diverse-char-research) + 4532  [0x1023ccef4]
+            273 _RNvNtCs8XMPzBp4LfH_13sofel_outline7autofit4hint  (in sofel-diverse-char-research) + 2544  [0x1023cc730]
+            197 _RNvNtCs8XMPzBp4LfH_13sofel_outline7autofit4hint  (in sofel-diverse-char-research) + 4504  [0x1023cced8]
+            60 _RNvNtCs8XMPzBp4LfH_13sofel_outline7autofit4hint  (in sofel-diverse-char-research) + 660  [0x1023cbfd4]
+            58 _RNvNtCs8XMPzBp4LfH_13sofel_outline7autofit4hint  (in sofel-diverse-char-research) + 4676,4308,...  [0x1023ccf84,0x1023cce14,...]
+            43 _RNvNtCs8XMPzBp4LfH_13sofel_outline7autofit4hint  (in sofel-diverse-char-research) + 324  [0x1023cbe84]
+          1026 _RNvNtCs8XMPzBp4LfH_13sofel_outline7autofit4load  (in sofel-diverse-char-research) + 156  [0x1023cd9ec]
+            433 _RNvNtCs8XMPzBp4LfH_13sofel_outline9tt_policy6tricky  (in sofel-diverse-char-research) + 192  [0x1023bee00]
+            387 _RNvNtCs8XMPzBp4LfH_13sofel_outline9tt_policy6tricky  (in sofel-diverse-char-research) + 664  [0x1023befd8]
+            130 _RNvNtCs8XMPzBp4LfH_13sofel_outline9tt_policy6tricky  (in sofel-diverse-char-research) + 1144  [0x1023bf1b8]
+            26 _RNvNtCs8XMPzBp4LfH_13sofel_outline9tt_policy6tricky  (in sofel-diverse-char-research) + 1764  [0x1023bf424]
+            18 _RNvNtCs8XMPzBp4LfH_13sofel_outline9tt_policy6tricky  (in sofel-diverse-char-research) + 1784,640,...  [0x1023bf438,0x1023befc0,..
+            16 _RNvNtCs8XMPzBp4LfH_13sofel_outline9tt_policy6tricky  (in sofel-diverse-char-research) + 128  [0x1023bedc0]
+          18 _RNvNtCs8XMPzBp4LfH_13sofel_outline7autofit4load  (in sofel-diverse-char-research) + 412  [0x1023cdaec]
+            15 _RNvMs0_NtCs8XMPzBp4LfH_13sofel_outline7autofitNtB5_4Face3new  (in sofel-diverse-char-research) + 96  [0x1023ca908]
+      440 _RNvCs6RJYYr9vcbu_18sofel_glyph_render18render_auto_hinted  (in sofel-diverse-char-research) + 148  [0x102375a3c]
+        402 _RNvCs6RJYYr9vcbu_18sofel_glyph_render13render_loaded  (in sofel-diverse-char-research) + 268  [0x10237522c]
+          201 _RNvMs4_CslbNpnnB0Kca_12sofel_rasterNtB5_10Rasterizer10render_box  (in sofel-diverse-char-research) + 3360,3412,...  [0x102378de0,
+          66 _RNvMs4_CslbNpnnB0Kca_12sofel_rasterNtB5_10Rasterizer10render_box  (in sofel-diverse-char-research) + 2452  [0x102378a54]
+            66 _RNvMs3_CslbNpnnB0Kca_12sofel_rasterNtB5_4Band4line  (in sofel-diverse-char-research) + 896,556,...  [0x102377cc0,0x102377b6c,...]
+          62 _RNvMs4_CslbNpnnB0Kca_12sofel_rasterNtB5_10Rasterizer10render_box  (in sofel-diverse-char-research) + 1960  [0x102378868]
+            62 _RNvMs3_CslbNpnnB0Kca_12sofel_rasterNtB5_4Band4line  (in sofel-diverse-char-research) + 700,144,...  [0x102377bfc,0x1023779d0,...]
+          58 _RNvMs4_CslbNpnnB0Kca_12sofel_rasterNtB5_10Rasterizer10render_box  (in sofel-diverse-char-research) + 2388  [0x102378a14]
+            58 _RNvMs3_CslbNpnnB0Kca_12sofel_rasterNtB5_4Band4line  (in sofel-diverse-char-research) + 144,896,...  [0x1023779d0,0x102377cc0,...]
+        38 _RNvCs6RJYYr9vcbu_18sofel_glyph_render13render_loaded  (in sofel-diverse-char-research) + 172  [0x1023751cc]
+          12 _RINvMs3_Cs8XMPzBp4LfH_13sofel_outlineNtB6_7Scratch9decomposeNtCslbNpnnB0Kca_12sofel_raster10RasterizerECs6RJYYr9vcbu_18sofel_glyp
+            12 _RINvMs3_Cs8XMPzBp4LfH_13sofel_outlineNtB6_7Scratch9decomposeNtCslbNpnnB0Kca_12sofel_raster10RasterizerECs6RJYYr9vcbu_18sofel_glyp
+    26 _RNvCs2o0cN0ZgTAN_27sofel_diverse_char_research21run_sofel_single_mode  (in sofel-diverse-char-research) + 664  [0x102220534]  mai
+      26 _RNvMs3_CscgTK34qA6jq_10sofel_fontNtB5_4Font13nominal_glyph  (in sofel-diverse-char-research) + 20  [0x1023d4ab8]
+        26 _RNvMs3_CscgTK34qA6jq_10sofel_fontNtB5_4Font6lookup  (in sofel-diverse-char-research) + 528  [0x1023d5c84]
+          21 _RNvMs0_NtCsfWuyvcUrfrD_10sofel_read4cmapNtB5_8Subtable5glyph  (in sofel-diverse-char-research) + 184,232,...  [0x1023fcc2c,0x1023
+    18 _RNvCs2o0cN0ZgTAN_27sofel_diverse_char_research21run_sofel_single_mode  (in sofel-diverse-char-research) + 120  [0x102220314]  mai
+
+=== profile_sofel_hint_native.txt (root=2882) ===
+2874 _RINvNtNtCsi4LIHK2nfKK_3std3sys9backtrace28___rust_begin_short_backtraceFEuuECs2o0cN0ZgTAN_27sofel_diverse_char_research  (in sofe
+  2874 _RNvCs2o0cN0ZgTAN_27sofel_diverse_char_research4main  (in sofel-diverse-char-research) + 3300  [0x1041b8214]  main.rs:1708
+    2338 _RNvCs2o0cN0ZgTAN_27sofel_diverse_char_research21run_sofel_single_mode  (in sofel-diverse-char-research) + 988  [0x1041b4678]  mai
+      2086 _RNvMs2_Cs8XMPzBp4LfH_13sofel_outlineNtB5_8Outlines25load_with_hint_properties  (in sofel-diverse-char-research) + 688  [0x1043444
+        1807 _RNvMs2_Cs8XMPzBp4LfH_13sofel_outlineNtB5_8Outlines20load_native_truetype  (in sofel-diverse-char-research) + 376  [0x104344018]
+          1162 _RNvMs0_NtCs8XMPzBp4LfH_13sofel_outline7tt_hintNtB5_11Interpreter6native  (in sofel-diverse-char-research) + 292  [0x104338324]
+            456 _RNvNtCs8XMPzBp4LfH_13sofel_outline9tt_policy6tricky  (in sofel-diverse-char-research) + 664  [0x104352fd8]
+            454 _RNvNtCs8XMPzBp4LfH_13sofel_outline9tt_policy6tricky  (in sofel-diverse-char-research) + 192  [0x104352e00]
+            160 _RNvNtCs8XMPzBp4LfH_13sofel_outline9tt_policy6tricky  (in sofel-diverse-char-research) + 1144  [0x1043531b8]
+            27 _RNvNtCs8XMPzBp4LfH_13sofel_outline9tt_policy6tricky  (in sofel-diverse-char-research) + 1784,1996,...  [0x104353438,0x10435350c,.
+            24 _RNvNtCs8XMPzBp4LfH_13sofel_outline9tt_policy6tricky  (in sofel-diverse-char-research) + 1764  [0x104353424]
+            11 _RNvNtCs8XMPzBp4LfH_13sofel_outline9tt_policy6tricky  (in sofel-diverse-char-research) + 128  [0x104352dc0]
+          516 _RNvMs0_NtCs8XMPzBp4LfH_13sofel_outline7tt_hintNtB5_11Interpreter6native  (in sofel-diverse-char-research) + 1900  [0x10433896c]
+            392 _RNvMs0_NtCs8XMPzBp4LfH_13sofel_outline7tt_hintNtB5_11Interpreter13execute_frame  (in sofel-diverse-char-research) + 8292  [0x1043
+            71 _RNvMs0_NtCs8XMPzBp4LfH_13sofel_outline7tt_hintNtB5_11Interpreter13execute_frame  (in sofel-diverse-char-research) + 7540,252,... 
+            25 _RNvMs0_NtCs8XMPzBp4LfH_13sofel_outline7tt_hintNtB5_11Interpreter13execute_frame  (in sofel-diverse-char-research) + 8192  [0x1043
+            13 _RNvMs0_NtCs8XMPzBp4LfH_13sofel_outline7tt_hintNtB5_11Interpreter13execute_frame  (in sofel-diverse-char-research) + 11668  [0x104
+          102 _RNvMs0_NtCs8XMPzBp4LfH_13sofel_outline7tt_hintNtB5_11Interpreter6native  (in sofel-diverse-char-research) + 1696  [0x1043388a0]
+            64 _RNvMs0_NtCs8XMPzBp4LfH_13sofel_outline7tt_hintNtB5_11Interpreter13execute_frame  (in sofel-diverse-char-research) + 4332,4416,...
+            23 _RNvMs0_NtCs8XMPzBp4LfH_13sofel_outline7tt_hintNtB5_11Interpreter13execute_frame  (in sofel-diverse-char-research) + 9412  [0x1043
+            12 _RNvMs0_NtCs8XMPzBp4LfH_13sofel_outline7tt_hintNtB5_11Interpreter13execute_frame  (in sofel-diverse-char-research) + 9960  [0x1043
+        277 _RNvMs2_Cs8XMPzBp4LfH_13sofel_outlineNtB5_8Outlines20load_native_truetype  (in sofel-diverse-char-research) + 696  [0x104344158]
+          250 _RNvCs8XMPzBp4LfH_13sofel_outline21load_glyf_with_coords  (in sofel-diverse-char-research) + 728  [0x104342c58]
+            124 _RNvCs8XMPzBp4LfH_13sofel_outline10load_glyph  (in sofel-diverse-char-research) + 6156  [0x104341240]
+            60 _RNvCs8XMPzBp4LfH_13sofel_outline10load_glyph  (in sofel-diverse-char-research) + 2048  [0x104340234]
+            22 _RNvCs8XMPzBp4LfH_13sofel_outline10load_glyph  (in sofel-diverse-char-research) + 3460  [0x1043407b8]
+            14 _RNvCs8XMPzBp4LfH_13sofel_outline10load_glyph  (in sofel-diverse-char-research) + 1824  [0x104340154]
+            11 _RNvCs8XMPzBp4LfH_13sofel_outline10load_glyph  (in sofel-diverse-char-research) + 1872  [0x104340184]
+          18 _RNvCs8XMPzBp4LfH_13sofel_outline21load_glyf_with_coords  (in sofel-diverse-char-research) + 816  [0x104342cb0]
+            16 _RINvNtCsjSAAZcmtVt9_4core3ptr9drop_glueTNtNtCs8XMPzBp4LfH_13sofel_outline7tt_hint11InterpreterjEEBG_  (in sofel-diverse-char-rese
+      247 _RNvMs2_Cs8XMPzBp4LfH_13sofel_outlineNtB5_8Outlines25load_with_hint_properties  (in sofel-diverse-char-research) + 916  [0x1043445
+        247 _RNvNtCs8XMPzBp4LfH_13sofel_outline3cff15load_cff_hinted  (in sofel-diverse-char-research) + 192  [0x1043500d8]
+          208 _RNvNtCs8XMPzBp4LfH_13sofel_outline3cff19load_cff_with_blend  (in sofel-diverse-char-research) + 1248  [0x104350660]
+            207 _RNvNtNtCsfWuyvcUrfrD_10sofel_read3cff10charstring13decode_hinted  (in sofel-diverse-char-research) + 132  [0x104383eec]
+          36 _RNvNtCs8XMPzBp4LfH_13sofel_outline3cff19load_cff_with_blend  (in sofel-diverse-char-research) + 160  [0x104350220]
+            19 _RNvMs3_NtCscgTK34qA6jq_10sofel_font3cffNtB5_3Cff21subfont_of_with_blend  (in sofel-diverse-char-research) + 432  [0x10436e030]
+            14 _RNvMs3_NtCscgTK34qA6jq_10sofel_font3cffNtB5_3Cff18subfont_with_blend  (in sofel-diverse-char-research) + 132  [0x10436dd6c]
+    484 _RNvCs2o0cN0ZgTAN_27sofel_diverse_char_research21run_sofel_single_mode  (in sofel-diverse-char-research) + 1104  [0x1041b46ec]  ma
+      439 _RNvCs6RJYYr9vcbu_18sofel_glyph_render13render_loaded  (in sofel-diverse-char-research) + 268  [0x10430922c]
+        211 _RNvMs4_CslbNpnnB0Kca_12sofel_rasterNtB5_10Rasterizer10render_box  (in sofel-diverse-char-research) + 3360,3412,...  [0x10430cde0,
+        86 _RNvMs4_CslbNpnnB0Kca_12sofel_rasterNtB5_10Rasterizer10render_box  (in sofel-diverse-char-research) + 2388  [0x10430ca14]
+          86 _RNvMs3_CslbNpnnB0Kca_12sofel_rasterNtB5_4Band4line  (in sofel-diverse-char-research) + 52,144,...  [0x10430b974,0x10430b9d0,...]
+        71 _RNvMs4_CslbNpnnB0Kca_12sofel_rasterNtB5_10Rasterizer10render_box  (in sofel-diverse-char-research) + 2452  [0x10430ca54]
+          71 _RNvMs3_CslbNpnnB0Kca_12sofel_rasterNtB5_4Band4line  (in sofel-diverse-char-research) + 684,556,...  [0x10430bbec,0x10430bb6c,...]
+        58 _RNvMs4_CslbNpnnB0Kca_12sofel_rasterNtB5_10Rasterizer10render_box  (in sofel-diverse-char-research) + 1960  [0x10430c868]
+          58 _RNvMs3_CslbNpnnB0Kca_12sofel_rasterNtB5_4Band4line  (in sofel-diverse-char-research) + 668,684,...  [0x10430bbdc,0x10430bbec,...]
+      45 _RNvCs6RJYYr9vcbu_18sofel_glyph_render13render_loaded  (in sofel-diverse-char-research) + 172  [0x1043091cc]
+        11 _RINvMs3_Cs8XMPzBp4LfH_13sofel_outlineNtB6_7Scratch9decomposeNtCslbNpnnB0Kca_12sofel_raster10RasterizerECs6RJYYr9vcbu_18sofel_glyp
+        11 _RINvMs3_Cs8XMPzBp4LfH_13sofel_outlineNtB6_7Scratch9decomposeNtCslbNpnnB0Kca_12sofel_raster10RasterizerECs6RJYYr9vcbu_18sofel_glyp
+    26 _RNvCs2o0cN0ZgTAN_27sofel_diverse_char_research21run_sofel_single_mode  (in sofel-diverse-char-research) + 664  [0x1041b4534]  mai
+      26 _RNvMs3_CscgTK34qA6jq_10sofel_fontNtB5_4Font13nominal_glyph  (in sofel-diverse-char-research) + 20  [0x104368ab8]
+        26 _RNvMs3_CscgTK34qA6jq_10sofel_fontNtB5_4Font6lookup  (in sofel-diverse-char-research) + 528  [0x104369c84]
+          22 _RNvMs0_NtCsfWuyvcUrfrD_10sofel_read4cmapNtB5_8Subtable5glyph  (in sofel-diverse-char-research) + 232,184,...  [0x104390c5c,0x1043
+    16 _RNvCs2o0cN0ZgTAN_27sofel_diverse_char_research21run_sofel_single_mode  (in sofel-diverse-char-research) + 120  [0x1041b4314]  mai
+
+=== profile_sofel_mixed_cached.txt (root=2852) ===
+2851 _RINvNtNtCsi4LIHK2nfKK_3std3sys9backtrace28___rust_begin_short_backtraceFEuuECs2o0cN0ZgTAN_27sofel_diverse_char_research  (in sofe
+  2851 _RNvCs2o0cN0ZgTAN_27sofel_diverse_char_research4main  (in sofel-diverse-char-research) + 3632  [0x100660360]  main.rs:1708
+    1033 _RNvCs2o0cN0ZgTAN_27sofel_diverse_char_research15run_sofel_mixed  (in sofel-diverse-char-research) + 1304  [0x10065a734]  main.rs:
+      860 _RNvCs6RJYYr9vcbu_18sofel_glyph_render18render_auto_hinted  (in sofel-diverse-char-research) + 56  [0x1007b19e0]
+        860 _RNvMs2_Cs8XMPzBp4LfH_13sofel_outlineNtB5_8Outlines32load_auto_hinted_with_properties  (in sofel-diverse-char-research) + 716  [0x
+          701 _RNvNtCs8XMPzBp4LfH_13sofel_outline7autofit4load  (in sofel-diverse-char-research) + 504  [0x100809b48]
+            395 _RNvNtCs8XMPzBp4LfH_13sofel_outline7autofit4hint  (in sofel-diverse-char-research) + 4532  [0x100808ef4]
+            128 _RNvNtCs8XMPzBp4LfH_13sofel_outline7autofit4hint  (in sofel-diverse-char-research) + 2544  [0x100808730]
+            85 _RNvNtCs8XMPzBp4LfH_13sofel_outline7autofit4hint  (in sofel-diverse-char-research) + 660  [0x100807fd4]
+            38 _RNvNtCs8XMPzBp4LfH_13sofel_outline7autofit4hint  (in sofel-diverse-char-research) + 324  [0x100807e84]
+            21 _RNvNtCs8XMPzBp4LfH_13sofel_outline7autofit4hint  (in sofel-diverse-char-research) + 4504  [0x100808ed8]
+            18 _RNvNtCs8XMPzBp4LfH_13sofel_outline7autofit4hint  (in sofel-diverse-char-research) + 4676,3120,...  [0x100808f84,0x100808970,...]
+          149 _RNvNtCs8XMPzBp4LfH_13sofel_outline7autofit4load  (in sofel-diverse-char-research) + 156  [0x1008099ec]
+            55 _RNvNtCs8XMPzBp4LfH_13sofel_outline9tt_policy6tricky  (in sofel-diverse-char-research) + 192  [0x1007fae00]
+            55 _RNvNtCs8XMPzBp4LfH_13sofel_outline9tt_policy6tricky  (in sofel-diverse-char-research) + 664  [0x1007fafd8]
+            26 _RNvNtCs8XMPzBp4LfH_13sofel_outline9tt_policy6tricky  (in sofel-diverse-char-research) + 1144  [0x1007fb1b8]
+      173 _RNvCs6RJYYr9vcbu_18sofel_glyph_render18render_auto_hinted  (in sofel-diverse-char-research) + 148  [0x1007b1a3c]
+        159 _RNvCs6RJYYr9vcbu_18sofel_glyph_render13render_loaded  (in sofel-diverse-char-research) + 268  [0x1007b122c]
+          88 _RNvMs4_CslbNpnnB0Kca_12sofel_rasterNtB5_10Rasterizer10render_box  (in sofel-diverse-char-research) + 3360,3412,...  [0x1007b4de0,
+          35 _RNvMs4_CslbNpnnB0Kca_12sofel_rasterNtB5_10Rasterizer10render_box  (in sofel-diverse-char-research) + 1960  [0x1007b4868]
+            35 _RNvMs3_CslbNpnnB0Kca_12sofel_rasterNtB5_4Band4line  (in sofel-diverse-char-research) + 896,144,...  [0x1007b3cc0,0x1007b39d0,...]
+          16 _RNvMs4_CslbNpnnB0Kca_12sofel_rasterNtB5_10Rasterizer10render_box  (in sofel-diverse-char-research) + 2452  [0x1007b4a54]
+            16 _RNvMs3_CslbNpnnB0Kca_12sofel_rasterNtB5_4Band4line  (in sofel-diverse-char-research) + 684,896,...  [0x1007b3bec,0x1007b3cc0,...]
+          14 _RNvMs4_CslbNpnnB0Kca_12sofel_rasterNtB5_10Rasterizer10render_box  (in sofel-diverse-char-research) + 2388  [0x1007b4a14]
+            14 _RNvMs3_CslbNpnnB0Kca_12sofel_rasterNtB5_4Band4line  (in sofel-diverse-char-research) + 52,144,...  [0x1007b3974,0x1007b39d0,...]
+        14 _RNvCs6RJYYr9vcbu_18sofel_glyph_render13render_loaded  (in sofel-diverse-char-research) + 172  [0x1007b11cc]
+    856 _RNvCs2o0cN0ZgTAN_27sofel_diverse_char_research15run_sofel_mixed  (in sofel-diverse-char-research) + 1208  [0x10065a6d4]  main.rs:
+      856 _RNvCs6RJYYr9vcbu_18sofel_glyph_render12render_color  (in sofel-diverse-char-research) + 120  [0x1007b0d50]
+        702 _RNvNtCs6RJYYr9vcbu_18sofel_glyph_render11colr_raster6render  (in sofel-diverse-char-research) + 720  [0x1007ac038]
+          698 _RINvNtCs7MHsiL2HRZp_11sofel_color5paint9paint_anyNtNtB4_6record9RecordingEB4_  (in sofel-diverse-char-research) + 464  [0x1007b88
+            410 _RNvMs1_NtCsfWuyvcUrfrD_10sofel_read4colrNtB5_4Colr7v1_fits  (in sofel-diverse-char-research) + 564  [0x10083a0a4]
+            244 _RNvMs1_NtCsfWuyvcUrfrD_10sofel_read4colrNtB5_4Colr7v1_fits  (in sofel-diverse-char-research) + 588,184,...  [0x10083a0bc,0x100839
+            44 _RNvMs0_NtCsfWuyvcUrfrD_10sofel_read4colrNtB5_4Colr5paint  (in sofel-diverse-char-research) + 3204,3192,...  [0x100839a20,0x100839
+        88 _RNvNtCs6RJYYr9vcbu_18sofel_glyph_render11colr_raster6render  (in sofel-diverse-char-research) + 3200  [0x1007ac9e8]
+          85 _RNvCsglUVRThudLt_9sofel_png16decode_for_paint  (in sofel-diverse-char-research) + 28  [0x1007ceea8]
+            46 _RNvCsglUVRThudLt_9sofel_png11decode_rgba  (in sofel-diverse-char-research) + 1980  [0x1007cebdc]
+            26 _RNvCsglUVRThudLt_9sofel_png11decode_rgba  (in sofel-diverse-char-research) + 2192  [0x1007cecb0]
+            13 _RNvCsglUVRThudLt_9sofel_png11decode_rgba  (in sofel-diverse-char-research) + 416,400,...  [0x1007ce5c0,0x1007ce5b0,...]
+        31 _RNvNtCs6RJYYr9vcbu_18sofel_glyph_render11colr_raster6render  (in sofel-diverse-char-research) + 2636  [0x1007ac7b4]
+          26 _RNvNtCs6RJYYr9vcbu_18sofel_glyph_render11colr_raster10fill_solid  (in sofel-diverse-char-research) + 176  [0x1007ab920]
+            26 _RINvNtCslbNpnnB0Kca_12sofel_raster9composite15composite_pixelNvNtCslSxCB4VMKIP_10sofel_geom5float5sqrtfECs6RJYYr9vcbu_18sofel_gly
+    445 _RNvCs2o0cN0ZgTAN_27sofel_diverse_char_research15run_sofel_mixed  (in sofel-diverse-char-research) + 980  [0x10065a5f0]  main.rs:7
+      307 _RNvMs2_Cs8XMPzBp4LfH_13sofel_outlineNtB5_8Outlines25load_with_hint_properties  (in sofel-diverse-char-research) + 688  [0x1007ec4
+        257 _RNvMs2_Cs8XMPzBp4LfH_13sofel_outlineNtB5_8Outlines20load_native_truetype  (in sofel-diverse-char-research) + 376  [0x1007ec018]
+          166 _RNvMs0_NtCs8XMPzBp4LfH_13sofel_outline7tt_hintNtB5_11Interpreter6native  (in sofel-diverse-char-research) + 292  [0x1007e0324]
+            74 _RNvNtCs8XMPzBp4LfH_13sofel_outline9tt_policy6tricky  (in sofel-diverse-char-research) + 192  [0x1007fae00]
+            61 _RNvNtCs8XMPzBp4LfH_13sofel_outline9tt_policy6tricky  (in sofel-diverse-char-research) + 664  [0x1007fafd8]
+            26 _RNvNtCs8XMPzBp4LfH_13sofel_outline9tt_policy6tricky  (in sofel-diverse-char-research) + 1144  [0x1007fb1b8]
+          75 _RNvMs0_NtCs8XMPzBp4LfH_13sofel_outline7tt_hintNtB5_11Interpreter6native  (in sofel-diverse-char-research) + 1900  [0x1007e096c]
+            58 _RNvMs0_NtCs8XMPzBp4LfH_13sofel_outline7tt_hintNtB5_11Interpreter13execute_frame  (in sofel-diverse-char-research) + 8292  [0x1007
+          12 _RNvMs0_NtCs8XMPzBp4LfH_13sofel_outline7tt_hintNtB5_11Interpreter6native  (in sofel-diverse-char-research) + 1696  [0x1007e08a0]
+        50 _RNvMs2_Cs8XMPzBp4LfH_13sofel_outlineNtB5_8Outlines20load_native_truetype  (in sofel-diverse-char-research) + 696  [0x1007ec158]
+          48 _RNvCs8XMPzBp4LfH_13sofel_outline21load_glyf_with_coords  (in sofel-diverse-char-research) + 728  [0x1007eac58]
+            22 _RNvCs8XMPzBp4LfH_13sofel_outline10load_glyph  (in sofel-diverse-char-research) + 6156  [0x1007e9240]
+      138 _RNvMs2_Cs8XMPzBp4LfH_13sofel_outlineNtB5_8Outlines25load_with_hint_properties  (in sofel-diverse-char-research) + 916  [0x1007ec5
+        137 _RNvNtCs8XMPzBp4LfH_13sofel_outline3cff15load_cff_hinted  (in sofel-diverse-char-research) + 192  [0x1007f80d8]
+          114 _RNvNtCs8XMPzBp4LfH_13sofel_outline3cff19load_cff_with_blend  (in sofel-diverse-char-research) + 1248  [0x1007f8660]
+            114 _RNvNtNtCsfWuyvcUrfrD_10sofel_read3cff10charstring13decode_hinted  (in sofel-diverse-char-research) + 132  [0x10082beec]
+          17 _RNvNtCs8XMPzBp4LfH_13sofel_outline3cff19load_cff_with_blend  (in sofel-diverse-char-research) + 160  [0x1007f8220]
+            11 _RNvMs3_NtCscgTK34qA6jq_10sofel_font3cffNtB5_3Cff18subfont_with_blend  (in sofel-diverse-char-research) + 132  [0x100815d6c]
+    315 _RNvCs2o0cN0ZgTAN_27sofel_diverse_char_research15run_sofel_mixed  (in sofel-diverse-char-research) + 728  [0x10065a4f4]  main.rs:7
+      179 _RNvCs6RJYYr9vcbu_18sofel_glyph_render6render  (in sofel-diverse-char-research) + 176  [0x1007b1b00]
+        161 _RNvCs6RJYYr9vcbu_18sofel_glyph_render13render_loaded  (in sofel-diverse-char-research) + 268  [0x1007b122c]
+          87 _RNvMs4_CslbNpnnB0Kca_12sofel_rasterNtB5_10Rasterizer10render_box  (in sofel-diverse-char-research) + 3412,3360,...  [0x1007b4e14,
+          33 _RNvMs4_CslbNpnnB0Kca_12sofel_rasterNtB5_10Rasterizer10render_box  (in sofel-diverse-char-research) + 1960  [0x1007b4868]
+            33 _RNvMs3_CslbNpnnB0Kca_12sofel_rasterNtB5_4Band4line  (in sofel-diverse-char-research) + 700,68,...  [0x1007b3bfc,0x1007b3984,...]
+          22 _RNvMs4_CslbNpnnB0Kca_12sofel_rasterNtB5_10Rasterizer10render_box  (in sofel-diverse-char-research) + 2452  [0x1007b4a54]
+            22 _RNvMs3_CslbNpnnB0Kca_12sofel_rasterNtB5_4Band4line  (in sofel-diverse-char-research) + 700,144,...  [0x1007b3bfc,0x1007b39d0,...]
+          15 _RNvMs4_CslbNpnnB0Kca_12sofel_rasterNtB5_10Rasterizer10render_box  (in sofel-diverse-char-research) + 2388  [0x1007b4a14]
+            15 _RNvMs3_CslbNpnnB0Kca_12sofel_rasterNtB5_4Band4line  (in sofel-diverse-char-research) + 896,684,...  [0x1007b3cc0,0x1007b3bec,...]
+        18 _RNvCs6RJYYr9vcbu_18sofel_glyph_render13render_loaded  (in sofel-diverse-char-research) + 172  [0x1007b11cc]
+      136 _RNvCs6RJYYr9vcbu_18sofel_glyph_render6render  (in sofel-diverse-char-research) + 84  [0x1007b1aa4]
+        118 _RNvMs2_Cs8XMPzBp4LfH_13sofel_outlineNtB5_8Outlines4load  (in sofel-diverse-char-research) + 300  [0x1007ecefc]
+          118 _RNvNtCs8XMPzBp4LfH_13sofel_outline3cff11load_cff_at  (in sofel-diverse-char-research) + 132  [0x1007f7f6c]
+            98 _RNvNtCs8XMPzBp4LfH_13sofel_outline3cff19load_cff_with_blend  (in sofel-diverse-char-research) + 1112  [0x1007f85d8]
+            17 _RNvNtCs8XMPzBp4LfH_13sofel_outline3cff19load_cff_with_blend  (in sofel-diverse-char-research) + 160  [0x1007f8220]
+        18 _RNvMs2_Cs8XMPzBp4LfH_13sofel_outlineNtB5_8Outlines4load  (in sofel-diverse-char-research) + 348  [0x1007ecf2c]
+          18 _RNvCs8XMPzBp4LfH_13sofel_outline21load_glyf_with_coords  (in sofel-diverse-char-research) + 728  [0x1007eac58]
+    169 _RNvCs2o0cN0ZgTAN_27sofel_diverse_char_research15run_sofel_mixed  (in sofel-diverse-char-research) + 1096  [0x10065a664]  main.rs:
+      150 _RNvCs6RJYYr9vcbu_18sofel_glyph_render13render_loaded  (in sofel-diverse-char-research) + 268  [0x1007b122c]
+        73 _RNvMs4_CslbNpnnB0Kca_12sofel_rasterNtB5_10Rasterizer10render_box  (in sofel-diverse-char-research) + 3412,3360,...  [0x1007b4e14,
+        29 _RNvMs4_CslbNpnnB0Kca_12sofel_rasterNtB5_10Rasterizer10render_box  (in sofel-diverse-char-research) + 1960  [0x1007b4868]
+          29 _RNvMs3_CslbNpnnB0Kca_12sofel_rasterNtB5_4Band4line  (in sofel-diverse-char-research) + 684,896,...  [0x1007b3bec,0x1007b3cc0,...]
+        23 _RNvMs4_CslbNpnnB0Kca_12sofel_rasterNtB5_10Rasterizer10render_box  (in sofel-diverse-char-research) + 2452  [0x1007b4a54]
+          23 _RNvMs3_CslbNpnnB0Kca_12sofel_rasterNtB5_4Band4line  (in sofel-diverse-char-research) + 144,700,...  [0x1007b39d0,0x1007b3bfc,...]
+        21 _RNvMs4_CslbNpnnB0Kca_12sofel_rasterNtB5_10Rasterizer10render_box  (in sofel-diverse-char-research) + 2388  [0x1007b4a14]
+          21 _RNvMs3_CslbNpnnB0Kca_12sofel_rasterNtB5_4Band4line  (in sofel-diverse-char-research) + 52,700,...  [0x1007b3974,0x1007b3bfc,...]
+      19 _RNvCs6RJYYr9vcbu_18sofel_glyph_render13render_loaded  (in sofel-diverse-char-research) + 172  [0x1007b11cc]
+    13 _RNvCs2o0cN0ZgTAN_27sofel_diverse_char_research15run_sofel_mixed  (in sofel-diverse-char-research) + 660  [0x10065a4b0]  main.rs:7
+      13 _RNvMs3_CscgTK34qA6jq_10sofel_fontNtB5_4Font13nominal_glyph  (in sofel-diverse-char-research) + 20  [0x100810ab8]
+        12 _RNvMs3_CscgTK34qA6jq_10sofel_fontNtB5_4Font6lookup  (in sofel-diverse-char-research) + 528  [0x100811c84]
+          12 _RNvMs0_NtCsfWuyvcUrfrD_10sofel_read4cmapNtB5_8Subtable5glyph  (in sofel-diverse-char-research) + 184,232,...  [0x100838c2c,0x1008
+    11 _RNvCs2o0cN0ZgTAN_27sofel_diverse_char_research15run_sofel_mixed  (in sofel-diverse-char-research) + 116  [0x10065a290]  main.rs:7
+
+=== profile_sofel_outline_cached.txt (root=2915) ===
+2915 _RINvNtNtCsi4LIHK2nfKK_3std3sys9backtrace28___rust_begin_short_backtraceFEuuECs2o0cN0ZgTAN_27sofel_diverse_char_research  (in sofe
+  2915 _RNvCs2o0cN0ZgTAN_27sofel_diverse_char_research4main  (in sofel-diverse-char-research) + 3168  [0x100230190]  main.rs:1708
+    2832 _RNvCs2o0cN0ZgTAN_27sofel_diverse_char_research21run_sofel_single_mode  (in sofel-diverse-char-research) + 732  [0x10022c578]  mai
+      1648 _RNvCs6RJYYr9vcbu_18sofel_glyph_render6render  (in sofel-diverse-char-research) + 176  [0x100381b00]
+        1502 _RNvCs6RJYYr9vcbu_18sofel_glyph_render13render_loaded  (in sofel-diverse-char-research) + 268  [0x10038122c]
+          837 _RNvMs4_CslbNpnnB0Kca_12sofel_rasterNtB5_10Rasterizer10render_box  (in sofel-diverse-char-research) + 3412,3360,...  [0x100384e14,
+          263 _RNvMs4_CslbNpnnB0Kca_12sofel_rasterNtB5_10Rasterizer10render_box  (in sofel-diverse-char-research) + 1960  [0x100384868]
+            263 _RNvMs3_CslbNpnnB0Kca_12sofel_rasterNtB5_4Band4line  (in sofel-diverse-char-research) + 684,144,...  [0x100383bec,0x1003839d0,...]
+          200 _RNvMs4_CslbNpnnB0Kca_12sofel_rasterNtB5_10Rasterizer10render_box  (in sofel-diverse-char-research) + 2452  [0x100384a54]
+            200 _RNvMs3_CslbNpnnB0Kca_12sofel_rasterNtB5_4Band4line  (in sofel-diverse-char-research) + 52,684,...  [0x100383974,0x100383bec,...]
+          143 _RNvMs4_CslbNpnnB0Kca_12sofel_rasterNtB5_10Rasterizer10render_box  (in sofel-diverse-char-research) + 2388  [0x100384a14]
+            143 _RNvMs3_CslbNpnnB0Kca_12sofel_rasterNtB5_4Band4line  (in sofel-diverse-char-research) + 216,684,...  [0x100383a18,0x100383bec,...]
+          33 _RNvMs4_CslbNpnnB0Kca_12sofel_rasterNtB5_10Rasterizer10render_box  (in sofel-diverse-char-research) + 3520  [0x100384e80]
+            23 _platform_memset  (in libsystem_platform.dylib) + 200,180,...  [0x1898cfb58,0x1898cfb44,...]
+          23 _RNvMs4_CslbNpnnB0Kca_12sofel_rasterNtB5_10Rasterizer10render_box  (in sofel-diverse-char-research) + 1188  [0x100384564]
+            19 _platform_memset  (in libsystem_platform.dylib) + 140,160  [0x1898cfb1c,0x1898cfb30]
+        146 _RNvCs6RJYYr9vcbu_18sofel_glyph_render13render_loaded  (in sofel-diverse-char-research) + 172  [0x1003811cc]
+          49 _RINvMs3_Cs8XMPzBp4LfH_13sofel_outlineNtB6_7Scratch9decomposeNtCslbNpnnB0Kca_12sofel_raster10RasterizerECs6RJYYr9vcbu_18sofel_glyp
+            45 _RINvMs3_Cs8XMPzBp4LfH_13sofel_outlineNtB6_7Scratch9decomposeNtCslbNpnnB0Kca_12sofel_raster10RasterizerECs6RJYYr9vcbu_18sofel_glyp
+          34 _RINvMs3_Cs8XMPzBp4LfH_13sofel_outlineNtB6_7Scratch9decomposeNtCslbNpnnB0Kca_12sofel_raster10RasterizerECs6RJYYr9vcbu_18sofel_glyp
+            32 _RINvMs3_Cs8XMPzBp4LfH_13sofel_outlineNtB6_7Scratch9decomposeNtCslbNpnnB0Kca_12sofel_raster10RasterizerECs6RJYYr9vcbu_18sofel_glyp
+          20 _RINvMs3_Cs8XMPzBp4LfH_13sofel_outlineNtB6_7Scratch9decomposeNtCslbNpnnB0Kca_12sofel_raster10RasterizerECs6RJYYr9vcbu_18sofel_glyp
+            18 _RINvMs3_Cs8XMPzBp4LfH_13sofel_outlineNtB6_7Scratch9decomposeNtCslbNpnnB0Kca_12sofel_raster10RasterizerECs6RJYYr9vcbu_18sofel_glyp
+      1183 _RNvCs6RJYYr9vcbu_18sofel_glyph_render6render  (in sofel-diverse-char-research) + 84  [0x100381aa4]
+        1030 _RNvMs2_Cs8XMPzBp4LfH_13sofel_outlineNtB5_8Outlines4load  (in sofel-diverse-char-research) + 300  [0x1003bcefc]
+          1028 _RNvNtCs8XMPzBp4LfH_13sofel_outline3cff11load_cff_at  (in sofel-diverse-char-research) + 132  [0x1003c7f6c]
+            845 _RNvNtCs8XMPzBp4LfH_13sofel_outline3cff19load_cff_with_blend  (in sofel-diverse-char-research) + 1112  [0x1003c85d8]
+            147 _RNvNtCs8XMPzBp4LfH_13sofel_outline3cff19load_cff_with_blend  (in sofel-diverse-char-research) + 160  [0x1003c8220]
+            27 _RNvNtCs8XMPzBp4LfH_13sofel_outline3cff19load_cff_with_blend  (in sofel-diverse-char-research) + 2008,160,...  [0x1003c8958,0x1003
+        147 _RNvMs2_Cs8XMPzBp4LfH_13sofel_outlineNtB5_8Outlines4load  (in sofel-diverse-char-research) + 348  [0x1003bcf2c]
+          141 _RNvCs8XMPzBp4LfH_13sofel_outline21load_glyf_with_coords  (in sofel-diverse-char-research) + 728  [0x1003bac58]
+            45 _RNvCs8XMPzBp4LfH_13sofel_outline10load_glyph  (in sofel-diverse-char-research) + 1872  [0x1003b8184]
+            43 _RNvCs8XMPzBp4LfH_13sofel_outline10load_glyph  (in sofel-diverse-char-research) + 3460  [0x1003b87b8]
+            37 _RNvCs8XMPzBp4LfH_13sofel_outline10load_glyph  (in sofel-diverse-char-research) + 500,3564,...  [0x1003b7c28,0x1003b8820,...]
+            11 _RNvCs8XMPzBp4LfH_13sofel_outline10load_glyph  (in sofel-diverse-char-research) + 2048  [0x1003b8234]
+    38 _RNvCs2o0cN0ZgTAN_27sofel_diverse_char_research21run_sofel_single_mode  (in sofel-diverse-char-research) + 664  [0x10022c534]  mai
+      38 _RNvMs3_CscgTK34qA6jq_10sofel_fontNtB5_4Font13nominal_glyph  (in sofel-diverse-char-research) + 20  [0x1003e0ab8]
+        38 _RNvMs3_CscgTK34qA6jq_10sofel_fontNtB5_4Font6lookup  (in sofel-diverse-char-research) + 528  [0x1003e1c84]
+          37 _RNvMs0_NtCsfWuyvcUrfrD_10sofel_read4cmapNtB5_8Subtable5glyph  (in sofel-diverse-char-research) + 184,232,...  [0x100408c2c,0x1004
+    30 _RNvCs2o0cN0ZgTAN_27sofel_diverse_char_research21run_sofel_single_mode  (in sofel-diverse-char-research) + 120  [0x10022c314]  mai
+      25 _RNvMs2_Cs2o0cN0ZgTAN_27sofel_diverse_char_researchNtB5_8RefCache17prepare_for_items  (in sofel-diverse-char-research) + 572  [0x1
+        25 rft_set_ppem  (in sofel-diverse-char-research) + 32  [0x100244400]
+          25 FT_Set_Pixel_Sizes  (in sofel-diverse-char-research) + 100  [0x1002b945c]
+            13 cff_size_request  (in sofel-diverse-char-research) + 120  [0x1002c5918]
+    15 _RNvCs2o0cN0ZgTAN_27sofel_diverse_char_research21run_sofel_single_mode  (in sofel-diverse-char-research) + 2160,2112,...  [0x10022
+
+=== profile_sofel_render_face_cached.txt (root=2920) ===
+2918 _RINvNtNtCsi4LIHK2nfKK_3std3sys9backtrace28___rust_begin_short_backtraceFEuuECs2o0cN0ZgTAN_27sofel_diverse_char_research  (in sofe
+  2918 _RNvCs2o0cN0ZgTAN_27sofel_diverse_char_research4main  (in sofel-diverse-char-research) + 3428  [0x102684294]  main.rs:1708
+    2905 _RNvCs2o0cN0ZgTAN_27sofel_diverse_char_research28run_sofel_render_face_cached  (in sofel-diverse-char-research) + 516  [0x10268323
+      2568 _RNvNtCs6RJYYr9vcbu_18sofel_glyph_render4face11render_face  (in sofel-diverse-char-research) + 2764  [0x1027ce94c]
+        2519 _RNvMs2_Cs8XMPzBp4LfH_13sofel_outlineNtB5_8Outlines3new  (in sofel-diverse-char-research) + 88  [0x102810c1c]
+          2517 _RNvMs3_NtCscgTK34qA6jq_10sofel_font3cffNtB5_3Cff3new  (in sofel-diverse-char-research) + 480  [0x10283a92c]
+            1382 _RNvMs3_NtCscgTK34qA6jq_10sofel_font3cffNtB5_3Cff9from_data  (in sofel-diverse-char-research) + 2640  [0x10283b3d0]
+            1011 _RNvMs3_NtCscgTK34qA6jq_10sofel_font3cffNtB5_3Cff9from_data  (in sofel-diverse-char-research) + 3204  [0x10283b604]
+            51 _RNvMs3_NtCscgTK34qA6jq_10sofel_font3cffNtB5_3Cff9from_data  (in sofel-diverse-char-research) + 1940  [0x10283b114]
+            39 _RNvMs3_NtCscgTK34qA6jq_10sofel_font3cffNtB5_3Cff9from_data  (in sofel-diverse-char-research) + 1888  [0x10283b0e0]
+            14 _RNvMs3_NtCscgTK34qA6jq_10sofel_font3cffNtB5_3Cff9from_data  (in sofel-diverse-char-research) + 2652  [0x10283b3dc]
+            12 _RNvMs3_NtCscgTK34qA6jq_10sofel_font3cffNtB5_3Cff9from_data  (in sofel-diverse-char-research) + 424  [0x10283ab28]
+        47 _RNvMs2_Cs8XMPzBp4LfH_13sofel_outlineNtB5_8Outlines3new  (in sofel-diverse-char-research) + 208  [0x102810c94]
+          26 _RNvMNtCscgTK34qA6jq_10sofel_font6hb_cffNtB2_6HbCff13new  (in sofel-diverse-char-research) + 1332  [0x102840418]
+            16 _RNvNtCscgTK34qA6jq_10sofel_font6hb_cff11top_private  (in sofel-diverse-char-research) + 176  [0x102840bf0]
+      197 _RNvNtCs6RJYYr9vcbu_18sofel_glyph_render4face11render_face  (in sofel-diverse-char-research) + 2896  [0x1027ce9d0]
+        187 _RNvCs6RJYYr9vcbu_18sofel_glyph_render13render_loaded  (in sofel-diverse-char-research) + 268  [0x1027d522c]
+          97 _RNvMs4_CslbNpnnB0Kca_12sofel_rasterNtB5_10Rasterizer10render_box  (in sofel-diverse-char-research) + 3412,3360,...  [0x1027d8e14,
+          33 _RNvMs4_CslbNpnnB0Kca_12sofel_rasterNtB5_10Rasterizer10render_box  (in sofel-diverse-char-research) + 2452  [0x1027d8a54]
+            33 _RNvMs3_CslbNpnnB0Kca_12sofel_rasterNtB5_4Band4line  (in sofel-diverse-char-research) + 152,896,...  [0x1027d79d8,0x1027d7cc0,...]
+          30 _RNvMs4_CslbNpnnB0Kca_12sofel_rasterNtB5_10Rasterizer10render_box  (in sofel-diverse-char-research) + 1960  [0x1027d8868]
+            30 _RNvMs3_CslbNpnnB0Kca_12sofel_rasterNtB5_4Band4line  (in sofel-diverse-char-research) + 144,668,...  [0x1027d79d0,0x1027d7bdc,...]
+          20 _RNvMs4_CslbNpnnB0Kca_12sofel_rasterNtB5_10Rasterizer10render_box  (in sofel-diverse-char-research) + 2388  [0x1027d8a14]
+            20 _RNvMs3_CslbNpnnB0Kca_12sofel_rasterNtB5_4Band4line  (in sofel-diverse-char-research) + 152,216,...  [0x1027d79d8,0x1027d7a18,...]
+      129 _RNvNtCs6RJYYr9vcbu_18sofel_glyph_render4face11render_face  (in sofel-diverse-char-research) + 2808  [0x1027ce978]
+        107 _RNvMs2_Cs8XMPzBp4LfH_13sofel_outlineNtB5_8Outlines4load  (in sofel-diverse-char-research) + 300  [0x102810efc]
+          107 _RNvNtCs8XMPzBp4LfH_13sofel_outline3cff11load_cff_at  (in sofel-diverse-char-research) + 132  [0x10281bf6c]
+            85 _RNvNtCs8XMPzBp4LfH_13sofel_outline3cff19load_cff_with_blend  (in sofel-diverse-char-research) + 1112  [0x10281c5d8]
+            19 _RNvNtCs8XMPzBp4LfH_13sofel_outline3cff19load_cff_with_blend  (in sofel-diverse-char-research) + 160  [0x10281c220]
+        22 _RNvMs2_Cs8XMPzBp4LfH_13sofel_outlineNtB5_8Outlines4load  (in sofel-diverse-char-research) + 348  [0x102810f2c]
+          22 _RNvCs8XMPzBp4LfH_13sofel_outline21load_glyf_with_coords  (in sofel-diverse-char-research) + 728  [0x10280ec58]
+
+=== profile_sofel_shape_unplanned.txt (root=2829) ===
+2727 _RINvNtNtCsi4LIHK2nfKK_3std3sys9backtrace28___rust_begin_short_backtraceFEuuECs2o0cN0ZgTAN_27sofel_diverse_char_research  (in sofe
+  2727 _RNvCs2o0cN0ZgTAN_27sofel_diverse_char_research4main  (in sofel-diverse-char-research) + 3872  [0x1042cc450]  main.rs:1708
+    1869 _RNvCs2o0cN0ZgTAN_27sofel_diverse_char_research15run_sofel_shape  (in sofel-diverse-char-research) + 1780  [0x1042c78c4]  main.rs:
+      823 _RNvMs_NtCsdYvwx3bk0W4_11sofel_shape4planNtB4_9ShapePlan3new  (in sofel-diverse-char-research) + 76  [0x1043f8b0c]
+        324 _RNvMs1_NtCsdYvwx3bk0W4_11sofel_shape6layoutNtB5_6Layout3new  (in sofel-diverse-char-research) + 516  [0x1043d078c]
+          320 _RNvXNtNtCs6eGy9mWPo3p_5alloc3vec14spec_from_iterINtB4_3VecINtNtCsdYvwx3bk0W4_11sofel_shape6layout11LookupAccelNtNtCsfWuyvcUrfrD_1
+            289 _RINvXs0_NtNtNtCsjSAAZcmtVt9_4core4iter8adapters3mapINtB6_3MapINtNtNtBc_3ops5range5RangejENCINvMs0_NtCsdYvwx3bk0W4_11sofel_shape6l
+            20 _RINvXs0_NtNtNtCsjSAAZcmtVt9_4core4iter8adapters3mapINtB6_3MapINtNtNtBc_3ops5range5RangejENCINvMs0_NtCsdYvwx3bk0W4_11sofel_shape6l
+        180 _RNvMs1_NtCsdYvwx3bk0W4_11sofel_shape6layoutNtB5_6Layout3new  (in sofel-diverse-char-research) + 184  [0x1043d0640]
+          180 _RNvMs3_CscgTK34qA6jq_10sofel_fontNtB5_4Font13shaping_table  (in sofel-diverse-char-research) + 56  [0x10447cb0c]
+            171 _RNvNtNtCsfWuyvcUrfrD_10sofel_read6layout8sanitize6assess  (in sofel-diverse-char-research) + 572  [0x1044ba8a4]
+        175 _RNvMs1_NtCsdYvwx3bk0W4_11sofel_shape6layoutNtB5_6Layout3new  (in sofel-diverse-char-research) + 924  [0x1043d0924]
+          175 _RNvXNtNtCs6eGy9mWPo3p_5alloc3vec14spec_from_iterINtB4_3VecINtNtCsdYvwx3bk0W4_11sofel_shape6layout11LookupAccelNtNtCsfWuyvcUrfrD_1
+            155 _RINvXs0_NtNtNtCsjSAAZcmtVt9_4core4iter8adapters3mapINtB6_3MapINtNtNtBc_3ops5range5RangejENCINvMs0_NtCsdYvwx3bk0W4_11sofel_shape6l
+        118 _RNvMs1_NtCsdYvwx3bk0W4_11sofel_shape6layoutNtB5_6Layout3new  (in sofel-diverse-char-research) + 716  [0x1043d0854]
+          116 _RNvMs3_CscgTK34qA6jq_10sofel_fontNtB5_4Font13shaping_table  (in sofel-diverse-char-research) + 56  [0x10447cb0c]
+            114 _RNvNtNtCsfWuyvcUrfrD_10sofel_read6layout8sanitize6assess  (in sofel-diverse-char-research) + 572  [0x1044ba8a4]
+        18 _RNvMs1_NtCsdYvwx3bk0W4_11sofel_shape6layoutNtB5_6Layout3new  (in sofel-diverse-char-research) + 52  [0x1043d05bc]
+      716 _RNvMs_NtCsdYvwx3bk0W4_11sofel_shape4planNtB4_9ShapePlan3new  (in sofel-diverse-char-research) + 1612  [0x1043f910c]
+        705 _RNvNtCsdYvwx3bk0W4_11sofel_shape3aat6chains  (in sofel-diverse-char-research) + 1032  [0x104404170]
+          444 _RNvMNtCsdYvwx3bk0W4_11sofel_shape3aatNtB2_10StateTable9from_kind  (in sofel-diverse-char-research) + 112  [0x1044039f8]
+            441 _RNvMNtCsdYvwx3bk0W4_11sofel_shape3aatNtB2_10StateTable9from_kind  (in sofel-diverse-char-research) + 440  [0x104403b40]
+          257 _RNvMNtCsdYvwx3bk0W4_11sofel_shape3aatNtB2_10StateTable9from_kind  (in sofel-diverse-char-research) + 396,464,...  [0x104403b14,0x
+      98 _RNvMs_NtCsdYvwx3bk0W4_11sofel_shape4planNtB4_9ShapePlan3new  (in sofel-diverse-char-research) + 8120,8104,...  [0x1043faa78,0x104
+      37 _RNvMs_NtCsdYvwx3bk0W4_11sofel_shape4planNtB4_9ShapePlan3new  (in sofel-diverse-char-research) + 14480  [0x1043fc350]
+        36 _RINvNtNtNtCsjSAAZcmtVt9_4core5slice4sort6stable14driftsort_mainNtNtNtCsdYvwx3bk0W4_11sofel_shape6layout3map11FeatureInfoNCINvMNtC
+          22 _RINvNtNtNtNtCsjSAAZcmtVt9_4core5slice4sort6stable5drift4sortNtNtNtCsdYvwx3bk0W4_11sofel_shape6layout3map11FeatureInfoNCINvMNtCs6e
+            22 _RINvNtNtNtNtCsjSAAZcmtVt9_4core5slice4sort6stable9quicksort9quicksortNtNtNtCsdYvwx3bk0W4_11sofel_shape6layout3map11FeatureInfoNCI
+          14 _RINvNtNtNtNtCsjSAAZcmtVt9_4core5slice4sort6stable5drift4sortNtNtNtCsdYvwx3bk0W4_11sofel_shape6layout3map11FeatureInfoNCINvMNtCs6e
+      35 _RNvMs_NtCsdYvwx3bk0W4_11sofel_shape4planNtB4_9ShapePlan3new  (in sofel-diverse-char-research) + 9568  [0x1043fb020]
+        11 _RNvMs_NtNtCsdYvwx3bk0W4_11sofel_shape6layout3mapNtB4_10MapBuilder11add_lookups  (in sofel-diverse-char-research) + 552,640,...  [
+      14 _RNvMs_NtCsdYvwx3bk0W4_11sofel_shape4planNtB4_9ShapePlan3new  (in sofel-diverse-char-research) + 5220  [0x1043f9f24]
+      12 _RNvMs_NtCsdYvwx3bk0W4_11sofel_shape4planNtB4_9ShapePlan3new  (in sofel-diverse-char-research) + 360  [0x1043f8c28]
+      12 _RNvMs_NtCsdYvwx3bk0W4_11sofel_shape4planNtB4_9ShapePlan3new  (in sofel-diverse-char-research) + 10268  [0x1043fb2dc]
+        12 _RNvMs7_NtCs6eGy9mWPo3p_5alloc7raw_vecINtB5_6RawVecNtNtNtCsdYvwx3bk0W4_11sofel_shape6layout3map8StageMapE8grow_oneBS_  (in sofel-d
+      11 _RNvMs_NtCsdYvwx3bk0W4_11sofel_shape4planNtB4_9ShapePlan3new  (in sofel-diverse-char-research) + 9392  [0x1043faf70]
+    666 _RNvCs2o0cN0ZgTAN_27sofel_diverse_char_research15run_sofel_shape  (in sofel-diverse-char-research) + 2072  [0x1042c79e8]  main.rs:
+      407 _RNvCs6RJYYr9vcbu_18sofel_glyph_render6render  (in sofel-diverse-char-research) + 176  [0x10441db00]
+        386 _RNvCs6RJYYr9vcbu_18sofel_glyph_render13render_loaded  (in sofel-diverse-char-research) + 268  [0x10441d22c]
+          190 _RNvMs4_CslbNpnnB0Kca_12sofel_rasterNtB5_10Rasterizer10render_box  (in sofel-diverse-char-research) + 3412,3360,...  [0x104420e14,
+          87 _RNvMs4_CslbNpnnB0Kca_12sofel_rasterNtB5_10Rasterizer10render_box  (in sofel-diverse-char-research) + 2388  [0x104420a14]
+            87 _RNvMs3_CslbNpnnB0Kca_12sofel_rasterNtB5_4Band4line  (in sofel-diverse-char-research) + 144,52,...  [0x10441f9d0,0x10441f974,...]
+          51 _RNvMs4_CslbNpnnB0Kca_12sofel_rasterNtB5_10Rasterizer10render_box  (in sofel-diverse-char-research) + 2452  [0x104420a54]
+            51 _RNvMs3_CslbNpnnB0Kca_12sofel_rasterNtB5_4Band4line  (in sofel-diverse-char-research) + 1216,144,...  [0x10441fe00,0x10441f9d0,...
+          47 _RNvMs4_CslbNpnnB0Kca_12sofel_rasterNtB5_10Rasterizer10render_box  (in sofel-diverse-char-research) + 1960  [0x104420868]
+            47 _RNvMs3_CslbNpnnB0Kca_12sofel_rasterNtB5_4Band4line  (in sofel-diverse-char-research) + 1216,668,...  [0x10441fe00,0x10441fbdc,...
+        21 _RNvCs6RJYYr9vcbu_18sofel_glyph_render13render_loaded  (in sofel-diverse-char-research) + 172  [0x10441d1cc]
+      256 _RNvCs6RJYYr9vcbu_18sofel_glyph_render6render  (in sofel-diverse-char-research) + 84  [0x10441daa4]
+        170 _RNvMs2_Cs8XMPzBp4LfH_13sofel_outlineNtB5_8Outlines4load  (in sofel-diverse-char-research) + 300  [0x104458efc]
+          170 _RNvNtCs8XMPzBp4LfH_13sofel_outline3cff11load_cff_at  (in sofel-diverse-char-research) + 132  [0x104463f6c]
+            128 _RNvNtCs8XMPzBp4LfH_13sofel_outline3cff19load_cff_with_blend  (in sofel-diverse-char-research) + 1112  [0x1044645d8]
+            34 _RNvNtCs8XMPzBp4LfH_13sofel_outline3cff19load_cff_with_blend  (in sofel-diverse-char-research) + 160  [0x104464220]
+        79 _RNvMs2_Cs8XMPzBp4LfH_13sofel_outlineNtB5_8Outlines4load  (in sofel-diverse-char-research) + 348  [0x104458f2c]
+          74 _RNvCs8XMPzBp4LfH_13sofel_outline21load_glyf_with_coords  (in sofel-diverse-char-research) + 728  [0x104456c58]
+            30 _RNvCs8XMPzBp4LfH_13sofel_outline10load_glyph  (in sofel-diverse-char-research) + 1872  [0x104454184]
+            25 _RNvCs8XMPzBp4LfH_13sofel_outline10load_glyph  (in sofel-diverse-char-research) + 3460  [0x1044547b8]
+    126 _RNvCs2o0cN0ZgTAN_27sofel_diverse_char_research15run_sofel_shape  (in sofel-diverse-char-research) + 1880  [0x1042c7928]  main.rs:
+      113 _RNvNtCsdYvwx3bk0W4_11sofel_shape5shape18shape_with_extents  (in sofel-diverse-char-research) + 496  [0x1043cfaf0]
+        34 _RNvNtCsdYvwx3bk0W4_11sofel_shape5shape14shape_internal  (in sofel-diverse-char-research) + 7012  [0x1043cd1e4]
+          18 _RNvNtNtCsdYvwx3bk0W4_11sofel_shape6layout5apply9apply_map  (in sofel-diverse-char-research) + 1576  [0x1043e0c64]
+          12 _RNvNtNtCsdYvwx3bk0W4_11sofel_shape6layout5apply9apply_map  (in sofel-diverse-char-research) + 1492  [0x1043e0c10]
+            11 _RNvNtNtCsdYvwx3bk0W4_11sofel_shape6layout5apply13apply_forward  (in sofel-diverse-char-research) + 580  [0x1043de2c8]
+        21 _RNvNtCsdYvwx3bk0W4_11sofel_shape5shape14shape_internal  (in sofel-diverse-char-research) + 3256  [0x1043cc338]
+          13 _RNvNtCsdYvwx3bk0W4_11sofel_shape9normalize9normalize  (in sofel-diverse-char-research) + 336  [0x1043f4a10]
+            13 _RNvMs3_CscgTK34qA6jq_10sofel_fontNtB5_4Font17nominal_glyph_raw  (in sofel-diverse-char-research) + 44  [0x10447cb7c]
+        21 _RNvNtCsdYvwx3bk0W4_11sofel_shape5shape14shape_internal  (in sofel-diverse-char-research) + 9328  [0x1043cdaf0]
+          19 _RNvNtNtCsdYvwx3bk0W4_11sofel_shape6layout5apply9apply_map  (in sofel-diverse-char-research) + 812  [0x1043e0968]
+            16 _RNvNtNtCsdYvwx3bk0W4_11sofel_shape6layout5apply13apply_forward  (in sofel-diverse-char-research) + 580  [0x1043de2c8]
+        12 _RNvNtCsdYvwx3bk0W4_11sofel_shape5shape14shape_internal  (in sofel-diverse-char-research) + 15736,68,...  [0x1043cf3f8,0x1043cb6c4
+    41 _RNvCs2o0cN0ZgTAN_27sofel_diverse_char_research15run_sofel_shape  (in sofel-diverse-char-research) + 1892  [0x1042c7934]  main.rs:
+      30 _RINvNtCsjSAAZcmtVt9_4core3ptr9drop_glueNtNtCsdYvwx3bk0W4_11sofel_shape4plan9ShapePlanECs2o0cN0ZgTAN_27sofel_diverse_char_research
+        14 _RINvNtCsjSAAZcmtVt9_4core3ptr9drop_glueNtNtCsdYvwx3bk0W4_11sofel_shape6layout6LayoutECs2o0cN0ZgTAN_27sofel_diverse_char_research 
+    11 _RNvCs2o0cN0ZgTAN_27sofel_diverse_char_research15run_sofel_shape  (in sofel-diverse-char-research) + 1428  [0x1042c7764]  main.rs:
+      11 _RNvMNtCsdYvwx3bk0W4_11sofel_shape5propsNtB2_17SegmentProperties5guess  (in sofel-diverse-char-research) + 200  [0x1043f0068]
+        11 _RNvNtCsdYvwx3bk0W4_11sofel_shape5props27script_horizontal_direction  (in sofel-diverse-char-research) + 100,64,...  [0x1043f1ae8,
+
+=== profile_sofel_string_mixed.txt (root=3161) ===
+3155 _RINvNtNtCsi4LIHK2nfKK_3std3sys9backtrace28___rust_begin_short_backtraceFEuuECs2o0cN0ZgTAN_27sofel_diverse_char_research  (in sofe
+  3155 _RNvCs2o0cN0ZgTAN_27sofel_diverse_char_research4main  (in sofel-diverse-char-research) + 1988  [0x1025321cc]  main.rs:0
+    3155 _RNvCs2o0cN0ZgTAN_27sofel_diverse_char_research11run_profile  (in sofel-diverse-char-research) + 3140  [0x1025272b4]  main.rs:2580
+      1128 _RNvCs2o0cN0ZgTAN_27sofel_diverse_char_research16run_sofel_string  (in sofel-diverse-char-research) + 3660  [0x10252bbdc]  main.rs
+        910 _RNvCs6RJYYr9vcbu_18sofel_glyph_render18render_auto_hinted  (in sofel-diverse-char-research) + 56  [0x10268e7a0]
+          909 _RNvMs2_Cs8XMPzBp4LfH_13sofel_outlineNtB5_8Outlines32load_auto_hinted_with_properties  (in sofel-diverse-char-research) + 716  [0x
+            730 _RNvNtCs8XMPzBp4LfH_13sofel_outline7autofit4load  (in sofel-diverse-char-research) + 504  [0x1026e6908]
+            174 _RNvNtCs8XMPzBp4LfH_13sofel_outline7autofit4load  (in sofel-diverse-char-research) + 156  [0x1026e67ac]
+        217 _RNvCs6RJYYr9vcbu_18sofel_glyph_render18render_auto_hinted  (in sofel-diverse-char-research) + 148  [0x10268e7fc]
+          198 _RNvCs6RJYYr9vcbu_18sofel_glyph_render13render_loaded  (in sofel-diverse-char-research) + 268  [0x10268dfec]
+            105 _RNvMs4_CslbNpnnB0Kca_12sofel_rasterNtB5_10Rasterizer10render_box  (in sofel-diverse-char-research) + 3412,3360,...  [0x102691bd4,
+            33 _RNvMs4_CslbNpnnB0Kca_12sofel_rasterNtB5_10Rasterizer10render_box  (in sofel-diverse-char-research) + 1960  [0x102691628]
+            27 _RNvMs4_CslbNpnnB0Kca_12sofel_rasterNtB5_10Rasterizer10render_box  (in sofel-diverse-char-research) + 2452  [0x102691814]
+            23 _RNvMs4_CslbNpnnB0Kca_12sofel_rasterNtB5_10Rasterizer10render_box  (in sofel-diverse-char-research) + 2388  [0x1026917d4]
+          18 _RNvCs6RJYYr9vcbu_18sofel_glyph_render13render_loaded  (in sofel-diverse-char-research) + 172  [0x10268df8c]
+      917 _RNvCs2o0cN0ZgTAN_27sofel_diverse_char_research16run_sofel_string  (in sofel-diverse-char-research) + 3440  [0x10252bb00]  main.rs
+        916 _RNvCs6RJYYr9vcbu_18sofel_glyph_render12render_color  (in sofel-diverse-char-research) + 120  [0x10268db10]
+          720 _RNvNtCs6RJYYr9vcbu_18sofel_glyph_render11colr_raster6render  (in sofel-diverse-char-research) + 720  [0x102688df8]
+            719 _RINvNtCs7MHsiL2HRZp_11sofel_color5paint9paint_anyNtNtB4_6record9RecordingEB4_  (in sofel-diverse-char-research) + 464  [0x1026956
+          136 _RNvNtCs6RJYYr9vcbu_18sofel_glyph_render11colr_raster6render  (in sofel-diverse-char-research) + 3200  [0x1026897a8]
+            128 _RNvCsglUVRThudLt_9sofel_png16decode_for_paint  (in sofel-diverse-char-research) + 28  [0x1026abc68]
+          22 _RNvNtCs6RJYYr9vcbu_18sofel_glyph_render11colr_raster6render  (in sofel-diverse-char-research) + 2636  [0x102689574]
+            21 _RNvNtCs6RJYYr9vcbu_18sofel_glyph_render11colr_raster10fill_solid  (in sofel-diverse-char-research) + 176  [0x1026886e0]
+          13 _RNvNtCs6RJYYr9vcbu_18sofel_glyph_render11colr_raster6render  (in sofel-diverse-char-research) + 2580  [0x10268953c]
+      478 _RNvCs2o0cN0ZgTAN_27sofel_diverse_char_research16run_sofel_string  (in sofel-diverse-char-research) + 3056  [0x10252b980]  main.rs
+        302 _RNvMs2_Cs8XMPzBp4LfH_13sofel_outlineNtB5_8Outlines25load_with_hint_properties  (in sofel-diverse-char-research) + 688  [0x1026c92
+          239 _RNvMs2_Cs8XMPzBp4LfH_13sofel_outlineNtB5_8Outlines20load_native_truetype  (in sofel-diverse-char-research) + 376  [0x1026c8dd8]
+            136 _RNvMs0_NtCs8XMPzBp4LfH_13sofel_outline7tt_hintNtB5_11Interpreter6native  (in sofel-diverse-char-research) + 292  [0x1026bd0e4]
+            79 _RNvMs0_NtCs8XMPzBp4LfH_13sofel_outline7tt_hintNtB5_11Interpreter6native  (in sofel-diverse-char-research) + 1900  [0x1026bd72c]
+            19 _RNvMs0_NtCs8XMPzBp4LfH_13sofel_outline7tt_hintNtB5_11Interpreter6native  (in sofel-diverse-char-research) + 1696  [0x1026bd660]
+          62 _RNvMs2_Cs8XMPzBp4LfH_13sofel_outlineNtB5_8Outlines20load_native_truetype  (in sofel-diverse-char-research) + 696  [0x1026c8f18]
+            61 _RNvCs8XMPzBp4LfH_13sofel_outline21load_glyf_with_coords  (in sofel-diverse-char-research) + 728  [0x1026c7a18]
+        174 _RNvMs2_Cs8XMPzBp4LfH_13sofel_outlineNtB5_8Outlines25load_with_hint_properties  (in sofel-diverse-char-research) + 916  [0x1026c93
+          173 _RNvNtCs8XMPzBp4LfH_13sofel_outline3cff15load_cff_hinted  (in sofel-diverse-char-research) + 192  [0x1026d4e98]
+            145 _RNvNtCs8XMPzBp4LfH_13sofel_outline3cff19load_cff_with_blend  (in sofel-diverse-char-research) + 1248  [0x1026d5420]
+            26 _RNvNtCs8XMPzBp4LfH_13sofel_outline3cff19load_cff_with_blend  (in sofel-diverse-char-research) + 160  [0x1026d4fe0]
+      302 _RNvCs2o0cN0ZgTAN_27sofel_diverse_char_research16run_sofel_string  (in sofel-diverse-char-research) + 2664  [0x10252b7f8]  main.rs
+        171 _RNvCs6RJYYr9vcbu_18sofel_glyph_render6render  (in sofel-diverse-char-research) + 176  [0x10268e8c0]
+          164 _RNvCs6RJYYr9vcbu_18sofel_glyph_render13render_loaded  (in sofel-diverse-char-research) + 268  [0x10268dfec]
+            87 _RNvMs4_CslbNpnnB0Kca_12sofel_rasterNtB5_10Rasterizer10render_box  (in sofel-diverse-char-research) + 3360,3412,...  [0x102691ba0,
+            33 _RNvMs4_CslbNpnnB0Kca_12sofel_rasterNtB5_10Rasterizer10render_box  (in sofel-diverse-char-research) + 1960  [0x102691628]
+            21 _RNvMs4_CslbNpnnB0Kca_12sofel_rasterNtB5_10Rasterizer10render_box  (in sofel-diverse-char-research) + 2452  [0x102691814]
+            17 _RNvMs4_CslbNpnnB0Kca_12sofel_rasterNtB5_10Rasterizer10render_box  (in sofel-diverse-char-research) + 2388  [0x1026917d4]
+        131 _RNvCs6RJYYr9vcbu_18sofel_glyph_render6render  (in sofel-diverse-char-research) + 84  [0x10268e864]
+          113 _RNvMs2_Cs8XMPzBp4LfH_13sofel_outlineNtB5_8Outlines4load  (in sofel-diverse-char-research) + 300  [0x1026c9cbc]
+            113 _RNvNtCs8XMPzBp4LfH_13sofel_outline3cff11load_cff_at  (in sofel-diverse-char-research) + 132  [0x1026d4d2c]
+          17 _RNvMs2_Cs8XMPzBp4LfH_13sofel_outlineNtB5_8Outlines4load  (in sofel-diverse-char-research) + 348  [0x1026c9cec]
+            17 _RNvCs8XMPzBp4LfH_13sofel_outline21load_glyf_with_coords  (in sofel-diverse-char-research) + 728  [0x1026c7a18]
+      184 _RNvCs2o0cN0ZgTAN_27sofel_diverse_char_research16run_sofel_string  (in sofel-diverse-char-research) + 3188  [0x10252ba04]  main.rs
+        160 _RNvCs6RJYYr9vcbu_18sofel_glyph_render13render_loaded  (in sofel-diverse-char-research) + 268  [0x10268dfec]
+          87 _RNvMs4_CslbNpnnB0Kca_12sofel_rasterNtB5_10Rasterizer10render_box  (in sofel-diverse-char-research) + 3360,3412,...  [0x102691ba0,
+          28 _RNvMs4_CslbNpnnB0Kca_12sofel_rasterNtB5_10Rasterizer10render_box  (in sofel-diverse-char-research) + 1960  [0x102691628]
+            28 _RNvMs3_CslbNpnnB0Kca_12sofel_rasterNtB5_4Band4line  (in sofel-diverse-char-research) + 896,216,...  [0x102690a80,0x1026907d8,...]
+          21 _RNvMs4_CslbNpnnB0Kca_12sofel_rasterNtB5_10Rasterizer10render_box  (in sofel-diverse-char-research) + 2452  [0x102691814]
+            21 _RNvMs3_CslbNpnnB0Kca_12sofel_rasterNtB5_4Band4line  (in sofel-diverse-char-research) + 1192,556,...  [0x102690ba8,0x10269092c,...
+          18 _RNvMs4_CslbNpnnB0Kca_12sofel_rasterNtB5_10Rasterizer10render_box  (in sofel-diverse-char-research) + 2388  [0x1026917d4]
+            18 _RNvMs3_CslbNpnnB0Kca_12sofel_rasterNtB5_4Band4line  (in sofel-diverse-char-research) + 144,52,...  [0x102690790,0x102690734,...]
+        24 _RNvCs6RJYYr9vcbu_18sofel_glyph_render13render_loaded  (in sofel-diverse-char-research) + 172  [0x10268df8c]
+      61 _RNvCs2o0cN0ZgTAN_27sofel_diverse_char_research16run_sofel_string  (in sofel-diverse-char-research) + 560  [0x10252afc0]  main.rs:
+        35 _RNvMs_NtCsdYvwx3bk0W4_11sofel_shape4planNtB4_9ShapePlan3new  (in sofel-diverse-char-research) + 1612  [0x102669ecc]
+          35 _RNvNtCsdYvwx3bk0W4_11sofel_shape3aat6chains  (in sofel-diverse-char-research) + 1032  [0x102674f30]
+            21 _RNvMNtCsdYvwx3bk0W4_11sofel_shape3aatNtB2_10StateTable9from_kind  (in sofel-diverse-char-research) + 112  [0x1026747b8]
+            13 _RNvMNtCsdYvwx3bk0W4_11sofel_shape3aatNtB2_10StateTable9from_kind  (in sofel-diverse-char-research) + 396,464,...  [0x1026748d4,0x
+        25 _RNvMs_NtCsdYvwx3bk0W4_11sofel_shape4planNtB4_9ShapePlan3new  (in sofel-diverse-char-research) + 76  [0x1026698cc]
+          12 _RNvMs1_NtCsdYvwx3bk0W4_11sofel_shape6layoutNtB5_6Layout3new  (in sofel-diverse-char-research) + 516  [0x10264154c]
+            12 _RNvXNtNtCs6eGy9mWPo3p_5alloc3vec14spec_from_iterINtB4_3VecINtNtCsdYvwx3bk0W4_11sofel_shape6layout11LookupAccelNtNtCsfWuyvcUrfrD_1
+      36 _RNvCs2o0cN0ZgTAN_27sofel_diverse_char_research16run_sofel_string  (in sofel-diverse-char-research) + 2440  [0x10252b718]  main.rs
+        35 _RNvNtCsdYvwx3bk0W4_11sofel_shape5shape18shape_with_extents  (in sofel-diverse-char-research) + 496  [0x1026408b0]
+          12 _RNvNtCsdYvwx3bk0W4_11sofel_shape5shape14shape_internal  (in sofel-diverse-char-research) + 3256  [0x10263d0f8]
+      34 _RNvCs2o0cN0ZgTAN_27sofel_diverse_char_research16run_sofel_string  (in sofel-diverse-char-research) + 5320  [0x10252c258]  main.rs
+        31 _RNvCs2o0cN0ZgTAN_27sofel_diverse_char_research16run_sofel_string  (in sofel-diverse-char-research) + 7836,5996,...  [0x10252cc2c,
+
+=== profile_sofel_string_unhinted.txt (root=3134) ===
+3127 _RINvNtNtCsi4LIHK2nfKK_3std3sys9backtrace28___rust_begin_short_backtraceFEuuECs2o0cN0ZgTAN_27sofel_diverse_char_research  (in sofe
+  3127 _RNvCs2o0cN0ZgTAN_27sofel_diverse_char_research4main  (in sofel-diverse-char-research) + 1988  [0x1045ca1cc]  main.rs:0
+    3127 _RNvCs2o0cN0ZgTAN_27sofel_diverse_char_research11run_profile  (in sofel-diverse-char-research) + 3184  [0x1045bf2e0]  main.rs:2579
+      2736 _RNvCs2o0cN0ZgTAN_27sofel_diverse_char_research16run_sofel_string  (in sofel-diverse-char-research) + 2664  [0x1045c37f8]  main.rs
+        1601 _RNvCs6RJYYr9vcbu_18sofel_glyph_render6render  (in sofel-diverse-char-research) + 176  [0x1047268c0]
+          1456 _RNvCs6RJYYr9vcbu_18sofel_glyph_render13render_loaded  (in sofel-diverse-char-research) + 268  [0x104725fec]
+            802 _RNvMs4_CslbNpnnB0Kca_12sofel_rasterNtB5_10Rasterizer10render_box  (in sofel-diverse-char-research) + 3412,3360,...  [0x104729bd4,
+            269 _RNvMs4_CslbNpnnB0Kca_12sofel_rasterNtB5_10Rasterizer10render_box  (in sofel-diverse-char-research) + 1960  [0x104729628]
+            177 _RNvMs4_CslbNpnnB0Kca_12sofel_rasterNtB5_10Rasterizer10render_box  (in sofel-diverse-char-research) + 2452  [0x104729814]
+            151 _RNvMs4_CslbNpnnB0Kca_12sofel_rasterNtB5_10Rasterizer10render_box  (in sofel-diverse-char-research) + 2388  [0x1047297d4]
+            34 _RNvMs4_CslbNpnnB0Kca_12sofel_rasterNtB5_10Rasterizer10render_box  (in sofel-diverse-char-research) + 3520  [0x104729c40]
+            18 _RNvMs4_CslbNpnnB0Kca_12sofel_rasterNtB5_10Rasterizer10render_box  (in sofel-diverse-char-research) + 1188  [0x104729324]
+          145 _RNvCs6RJYYr9vcbu_18sofel_glyph_render13render_loaded  (in sofel-diverse-char-research) + 172  [0x104725f8c]
+            48 _RINvMs3_Cs8XMPzBp4LfH_13sofel_outlineNtB6_7Scratch9decomposeNtCslbNpnnB0Kca_12sofel_raster10RasterizerECs6RJYYr9vcbu_18sofel_glyp
+            42 _RINvMs3_Cs8XMPzBp4LfH_13sofel_outlineNtB6_7Scratch9decomposeNtCslbNpnnB0Kca_12sofel_raster10RasterizerECs6RJYYr9vcbu_18sofel_glyp
+            20 _RINvMs3_Cs8XMPzBp4LfH_13sofel_outlineNtB6_7Scratch9decomposeNtCslbNpnnB0Kca_12sofel_raster10RasterizerECs6RJYYr9vcbu_18sofel_glyp
+        1130 _RNvCs6RJYYr9vcbu_18sofel_glyph_render6render  (in sofel-diverse-char-research) + 84  [0x104726864]
+          1004 _RNvMs2_Cs8XMPzBp4LfH_13sofel_outlineNtB5_8Outlines4load  (in sofel-diverse-char-research) + 300  [0x104761cbc]
+            1004 _RNvNtCs8XMPzBp4LfH_13sofel_outline3cff11load_cff_at  (in sofel-diverse-char-research) + 132  [0x10476cd2c]
+          120 _RNvMs2_Cs8XMPzBp4LfH_13sofel_outlineNtB5_8Outlines4load  (in sofel-diverse-char-research) + 348  [0x104761cec]
+            116 _RNvCs8XMPzBp4LfH_13sofel_outline21load_glyf_with_coords  (in sofel-diverse-char-research) + 728  [0x10475fa18]
+      190 _RNvCs2o0cN0ZgTAN_27sofel_diverse_char_research16run_sofel_string  (in sofel-diverse-char-research) + 560  [0x1045c2fc0]  main.rs:
+        115 _RNvMs_NtCsdYvwx3bk0W4_11sofel_shape4planNtB4_9ShapePlan3new  (in sofel-diverse-char-research) + 1612  [0x104701ecc]
+          112 _RNvNtCsdYvwx3bk0W4_11sofel_shape3aat6chains  (in sofel-diverse-char-research) + 1032  [0x10470cf30]
+            59 _RNvMNtCsdYvwx3bk0W4_11sofel_shape3aatNtB2_10StateTable9from_kind  (in sofel-diverse-char-research) + 112  [0x10470c7b8]
+            53 _RNvMNtCsdYvwx3bk0W4_11sofel_shape3aatNtB2_10StateTable9from_kind  (in sofel-diverse-char-research) + 396,420,...  [0x10470c8d4,0x
+        69 _RNvMs_NtCsdYvwx3bk0W4_11sofel_shape4planNtB4_9ShapePlan3new  (in sofel-diverse-char-research) + 76  [0x1047018cc]
+          28 _RNvMs1_NtCsdYvwx3bk0W4_11sofel_shape6layoutNtB5_6Layout3new  (in sofel-diverse-char-research) + 516  [0x1046d954c]
+            28 _RNvXNtNtCs6eGy9mWPo3p_5alloc3vec14spec_from_iterINtB4_3VecINtNtCsdYvwx3bk0W4_11sofel_shape6layout11LookupAccelNtNtCsfWuyvcUrfrD_1
+          21 _RNvMs1_NtCsdYvwx3bk0W4_11sofel_shape6layoutNtB5_6Layout3new  (in sofel-diverse-char-research) + 184  [0x1046d9400]
+            20 _RNvMs3_CscgTK34qA6jq_10sofel_fontNtB5_4Font13shaping_table  (in sofel-diverse-char-research) + 56  [0x1047858cc]
+          13 _RNvMs1_NtCsdYvwx3bk0W4_11sofel_shape6layoutNtB5_6Layout3new  (in sofel-diverse-char-research) + 924  [0x1046d96e4]
+            13 _RNvXNtNtCs6eGy9mWPo3p_5alloc3vec14spec_from_iterINtB4_3VecINtNtCsdYvwx3bk0W4_11sofel_shape6layout11LookupAccelNtNtCsfWuyvcUrfrD_1
+      97 _RNvCs2o0cN0ZgTAN_27sofel_diverse_char_research16run_sofel_string  (in sofel-diverse-char-research) + 2440  [0x1045c3718]  main.rs
+        93 _RNvNtCsdYvwx3bk0W4_11sofel_shape5shape18shape_with_extents  (in sofel-diverse-char-research) + 496  [0x1046d88b0]
+          36 _RNvNtCsdYvwx3bk0W4_11sofel_shape5shape14shape_internal  (in sofel-diverse-char-research) + 3256  [0x1046d50f8]
+            34 _RNvNtCsdYvwx3bk0W4_11sofel_shape9normalize9normalize  (in sofel-diverse-char-research) + 336  [0x1046fd7d0]
+          17 _RNvNtCsdYvwx3bk0W4_11sofel_shape5shape14shape_internal  (in sofel-diverse-char-research) + 7012  [0x1046d5fa4]
+            12 _RNvNtNtCsdYvwx3bk0W4_11sofel_shape6layout5apply9apply_map  (in sofel-diverse-char-research) + 1492  [0x1046e99d0]
+          13 _RNvNtCsdYvwx3bk0W4_11sofel_shape5shape14shape_internal  (in sofel-diverse-char-research) + 9328  [0x1046d68b0]
+      78 _RNvCs2o0cN0ZgTAN_27sofel_diverse_char_research16run_sofel_string  (in sofel-diverse-char-research) + 5320  [0x1045c4258]  main.rs
+        74 _RNvCs2o0cN0ZgTAN_27sofel_diverse_char_research16run_sofel_string  (in sofel-diverse-char-research) + 6344,6084,...  [0x1045c4658,
+

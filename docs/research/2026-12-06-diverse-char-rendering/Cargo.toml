@@ -1,0 +1,23 @@
+[package]
+name = "sofel-diverse-char-research"
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+sofel-font = { path = "../../../crates/sofel-font" }
+sofel-geom = { path = "../../../crates/sofel-geom" }
+sofel-outline = { path = "../../../crates/sofel-outline" }
+sofel-raster = { path = "../../../crates/sofel-raster" }
+sofel-glyph-render = { path = "../../../crates/sofel-glyph-render" }
+sofel-unicode = { path = "../../../crates/sofel-unicode" }
+sofel-color = { path = "../../../crates/sofel-color" }
+sofel-shape = { path = "../../../crates/sofel-shape" }
+
+[profile.release]
+debug = "line-tables-only"
+
+# Standalone research package outside the main workspace (follows bench/ isolation).
+[workspace]
+members = ["."]

@@ -1,0 +1,101 @@
+codepoint	char	script	workload_mode	color_format	font_kind	font_path	face_index	glyph_id
+U+1F960	🥠	Zyyy	color	sbix	glyf_static	$MACOS/SystemFonts/Apple Color Emoji.ttc	0	2801
+U+10489	𐒉	Osma	hinted_auto	none	glyf_static	$MACOS/SystemFonts/Supplemental/NotoSansOsmanya-Regular.ttf	0	13
+U+1081F	𐠟	Cprt	gray_unhinted	none	glyf_static	$MACOS/SystemFonts/Supplemental/NotoSansCypriot-Regular.ttf	0	32
+U+A944	ꥄ	Rjng	hinted_native	none	glyf_static	$MACOS/SystemFonts/Supplemental/NotoSansRejang-Regular.ttf	0	25
+U+10295	𐊕	Lyci	gray_unhinted	none	glyf_static	$MACOS/SystemFonts/Supplemental/NotoSansLycian-Regular.ttf	0	25
+U+16F48	𖽈	Plrd	hinted_native	none	glyf_static	$MACOS/SystemFonts/Supplemental/NotoSansMiao-Regular.ttf	0	315
+U+11F33	𑼳	Kawi	hinted_native	none	cff_static	$TESTDATA/diverse-extra-fonts/Plangothic.ttc	1	14772
+U+11460	𑑠	Newa	hinted_auto	none	cff_static	$TESTDATA/diverse-extra-fonts/PlangothicP2-Regular.otf	0	14076
+U+1A57	ᩗ	Lana	gray_unhinted	none	glyf_static	$MACOS/SystemFonts/Supplemental/NotoSansTaiTham-Regular.ttf	0	59
+U+1F51F	🔟	Zyyy	color	sbix	glyf_static	$MACOS/SystemFonts/Apple Color Emoji.ttc	0	1949
+U+FB87	ﮇ	Arab	hinted_auto	none	glyf_static	$MACOS/SystemFonts/GeezaPro.ttc	1	1049
+U+10B3E	𐬾	Avst	hinted_native	none	glyf_static	$MACOS/SystemFonts/Supplemental/NotoSansAvestan-Regular.ttf	0	70
+U+11C89	𑲉	Marc	hinted_auto	none	glyf_static	$MACOS/SystemFonts/Supplemental/NotoSansMarchen-Regular.ttf	0	31
+U+1B0A	ᬊ	Bali	gray_unhinted	none	glyf_static	$MACOS/SystemFonts/Supplemental/NotoSerifBalinese-Regular.ttf	0	15
+U+114D9	𑓙	Tirh	gray_unhinted	none	cff_static	$TESTDATA/diverse-extra-fonts/PlangothicP2-Regular.otf	0	14159
+U+10936	𐤶	Lydi	hinted_native	none	glyf_static	$MACOS/SystemFonts/Supplemental/NotoSansLydian-Regular.ttf	0	26
+U+0E36	ึ	Thai	hinted_auto	none	glyf_var	$MACOS/SystemFonts/ThonburiUI.ttc	0	19
+U+108E2	𐣢	Hatr	hinted_auto	none	glyf_static	$MACOS/SystemFonts/Supplemental/NotoSansHatran-Regular.ttf	0	8
+U+104F5	𐓵	Osge	gray_unhinted	none	glyf_static	$MACOS/SystemFonts/Supplemental/NotoSansOsage-Regular.ttf	0	75
+U+10942	𐥂	Sidt	hinted_native	none	cff_static	$TESTDATA/diverse-extra-fonts/PlangothicP2-Regular.otf	0	13525
+U+1797	ភ	Khmr	hinted_auto	none	glyf_static	$MACOS/SystemFonts/Supplemental/Khmer MN.ttc	0	136
+U+A8A2	ꢢ	Saur	gray_unhinted	none	glyf_static	$MACOS/SystemFonts/Supplemental/NotoSansSaurashtra-Regular.ttf	0	39
+U+10A54	𐩔	Khar	hinted_native	none	glyf_static	$MACOS/SystemFonts/Supplemental/NotoSansKharoshthi-Regular.ttf	0	67
+U+11C68	𑱨	Bhks	hinted_native	none	glyf_static	$MACOS/SystemFonts/Supplemental/NotoSansBhaiksuki-Regular.ttf	0	105
+U+16AA4	𖪤	Tnsa	hinted_native	none	cff_static	$TESTDATA/diverse-extra-fonts/PlangothicP2-Regular.otf	0	15682
+U+10604	𐘄	Lina	gray_unhinted	none	glyf_static	$MACOS/SystemFonts/Supplemental/NotoSansLinearA-Regular.ttf	0	9
+U+1226A	𒉪	Xsux	gray_unhinted	none	glyf_static	$MACOS/SystemFonts/Supplemental/NotoSansCuneiform-Regular.ttf	0	623
+U+10B6C	𐭬	Phli	hinted_native	none	glyf_static	$MACOS/SystemFonts/Supplemental/NotoSansInscriptionalPahlavi-Regular.ttf	0	16
+U+1F374	🍴	Zyyy	color	sbix	glyf_static	$MACOS/SystemFonts/Apple Color Emoji.ttc	0	757
+U+A5C7	ꗇ	Vaii	gray_unhinted	none	glyf_static	$MACOS/SystemFonts/Supplemental/NotoSansVai-Regular.ttf	0	203
+U+10545	𐕅	Aghb	hinted_native	none	cff_static	$TESTDATA/diverse-extra-fonts/PlangothicP2-Regular.otf	0	13308
+U+16A68	𖩨	Mroo	hinted_auto	none	glyf_static	$MACOS/SystemFonts/Supplemental/NotoSansMro-Regular.ttf	0	43
+U+286C	⡬	Brai	hinted_auto	none	glyf_static	$MACOS/SystemFonts/Apple Braille.ttf	0	112
+U+11ADF	𑫟	Pauc	hinted_auto	none	glyf_static	$MACOS/SystemFonts/Supplemental/NotoSansPauCinHau-Regular.ttf	0	36
+U+1CAE	Ხ	Geor	hinted_native	none	glyf_static	$MACOS/SystemFonts/Helvetica.ttc	2	2184
+U+2C53	ⱓ	Glag	hinted_auto	none	glyf_static	$MACOS/SystemFonts/Supplemental/NotoSansGlagolitic-Regular.ttf	0	91
+U+0DDE	ෞ	Sinh	hinted_native	none	glyf_static	$MACOS/SystemFonts/Supplemental/Sinhala MN.ttc	0	181
+U+2D5D	ⵝ	Tfng	hinted_native	none	cff_static	$MACOS/SystemFonts/Supplemental/NotoSansTifinagh-Regular.otf	0	46
+U+302C	〬	Zinh	gray_unhinted	none	cff_static	$TESTDATA/extra-fonts/fonts/source-han.ttc	40	1445
+U+1128F	𑊏	Mult	hinted_auto	none	glyf_static	$MACOS/SystemFonts/Supplemental/NotoSansMultani-Regular.ttf	0	27
+U+A4D4	ꓔ	Lisu	hinted_native	none	glyf_static	$MACOS/SystemFonts/Supplemental/NotoSansLisu-Regular.ttf	0	15
+U+1740	ᝀ	Buhd	hinted_auto	none	glyf_static	$MACOS/SystemFonts/Supplemental/NotoSansBuhid-Regular.ttf	0	7
+U+1612D	𖄭	Gukh	hinted_native	none	cff_static	$TESTDATA/diverse-extra-fonts/Plangothic.ttc	1	15617
+U+10F0B	𐼋	Sogo	hinted_auto	none	cff_static	$TESTDATA/diverse-extra-fonts/PlangothicP2-Regular.otf	0	13802
+U+11BE1	𑯡	Sunu	hinted_native	none	cff_static	$TESTDATA/diverse-extra-fonts/Plangothic.ttc	1	14632
+U+110D9	𑃙	Sora	hinted_native	none	glyf_static	$MACOS/SystemFonts/Supplemental/NotoSansSoraSompeng-Regular.ttf	0	16
+U+10347	𐍇	Goth	hinted_native	none	glyf_static	$MACOS/SystemFonts/Supplemental/NotoSansGothic-Regular.ttf	0	31
+U+0944	ॄ	Deva	hinted_native	none	glyf_static	$MACOS/SystemFonts/Supplemental/DevanagariMT.ttc	1	131
+U+16AE2	𖫢	Bass	hinted_auto	none	glyf_static	$MACOS/SystemFonts/Supplemental/NotoSansBassaVah-Regular.ttf	0	24
+U+13A1	Ꭱ	Cher	hinted_native	none	glyf_static	$MACOS/SystemFonts/Supplemental/Galvji.ttc	0	229
+U+3092	を	Hira	hinted_auto	none	glyf_static	$MACOS/AssetsV2/com_apple_MobileAsset_Font8/88d6cc32a907955efa1d014207889413890573be.asset/AssetData/Kaiti.ttc	0	21059
+U+13298	𓊘	Egyp	hinted_auto	none	glyf_static	$MACOS/SystemFonts/Supplemental/NotoSansEgyptianHieroglyphs-Regular.ttf	0	668
+U+1131D	𑌝	Gran	gray_unhinted	none	cff_static	$MACOS/SystemFonts/Supplemental/Tamil Sangam MN.ttc	3	780
+U+118D7	𑣗	Wara	gray_unhinted	none	glyf_static	$MACOS/SystemFonts/Supplemental/NotoSansWarangCiti-Regular.ttf	0	63
+U+10855	𐡕	Armi	gray_unhinted	none	glyf_static	$MACOS/SystemFonts/Supplemental/NotoSansImperialAramaic-Regular.ttf	0	25
+U+1E6E6	𞛦	Tayo	hinted_native	none	cff_static	$TESTDATA/diverse-extra-fonts/PlangothicP2-Regular.otf	0	26344
+U+11DA7	𑶧	Gong	gray_unhinted	none	cff_static	$MACOS/SystemFonts/Supplemental/NotoSansGunjalaGondi-Regular.otf	0	64
+U+10A63	𐩣	Sarb	hinted_auto	none	glyf_static	$MACOS/SystemFonts/Supplemental/NotoSansOldSouthArabian-Regular.ttf	0	7
+U+1B1A8	𛆨	Nshu	hinted_native	none	cff_static	$TESTDATA/diverse-extra-fonts/PlangothicP2-Regular.otf	0	23670
+U+1F307	🌇	Zyyy	color	sbix	glyf_static	$MACOS/SystemFonts/Apple Color Emoji.ttc	0	648
+U+1754E	𗕎	Tang	hinted_auto	none	cff_static	$TESTDATA/diverse-extra-fonts/PlangothicP2-Regular.otf	0	17197
+U+1BD5	ᯕ	Batk	gray_unhinted	none	glyf_static	$MACOS/SystemFonts/Supplemental/NotoSansBatak-Regular.ttf	0	46
+U+446A	䑪	Hani	hinted_auto	none	glyf_static	$MACOS/AssetsV2/com_apple_MobileAsset_Font8/4a418d1fa4860652a3241e8ee457806c8557fc64.asset/AssetData/Yuanti.ttc	3	31554
+U+10CC0	𐳀	Hung	hinted_auto	none	cff_static	$TESTDATA/diverse-extra-fonts/PlangothicP2-Regular.otf	0	13636
+U+12B3	ኳ	Ethi	hinted_native	none	glyf_var	$MACOS/SystemFonts/Supplemental/KefaIII.ttf	0	877
+U+10B9B	𐮛	Phlp	hinted_auto	none	cff_static	$TESTDATA/diverse-extra-fonts/PlangothicP2-Regular.otf	0	13575
+U+191D	ᤝ	Limb	gray_unhinted	none	cff_static	$TESTDATA/diverse-extra-fonts/Plangothic.ttc	1	772
+U+1039C	𐎜	Ugar	hinted_native	none	glyf_static	$MACOS/SystemFonts/Supplemental/NotoSansUgaritic-Regular.ttf	0	28
+U+15F3	ᗳ	Cans	hinted_native	none	glyf_static	$MACOS/SystemFonts/Supplemental/EuphemiaCAS.ttc	2	504
+U+1A0C	ᨌ	Bugi	hinted_native	none	glyf_static	$MACOS/SystemFonts/Supplemental/NotoSansBuginese-Regular.ttf	0	17
+U+1C72	ᱲ	Olck	gray_unhinted	none	glyf_static	$MACOS/SystemFonts/Supplemental/NotoSansOlChiki-Regular.ttf	0	38
+U+10D6C	𐵬	Gara	hinted_auto	none	cff_static	$TESTDATA/diverse-extra-fonts/PlangothicP2-Regular.otf	0	13694
+U+A81F	ꠟ	Sylo	gray_unhinted	none	glyf_static	$MACOS/SystemFonts/Supplemental/NotoSansSylotiNagri-Regular.ttf	0	48
+U+18CBD	𘲽	Kits	hinted_auto	none	cff_static	$TESTDATA/diverse-extra-fonts/Plangothic.ttc	1	23104
+U+10B4A	𐭊	Prti	gray_unhinted	none	glyf_static	$MACOS/SystemFonts/Supplemental/NotoSansInscriptionalParthian-Regular.ttf	0	14
+U+2CE1	ⳡ	Copt	gray_unhinted	none	glyf_static	$MACOS/SystemFonts/Supplemental/NotoSansCoptic-Regular.ttf	0	130
+U+1F6F0	🛰	Zyyy	color	sbix	glyf_static	$MACOS/SystemFonts/Apple Color Emoji.ttc	0	2479
+U+03BB	λ	Grek	hinted_native	none	glyf_static	$MACOS/SystemFonts/Supplemental/Arial Narrow Bold Italic.ttf	0	540
+U+12FDF	𒿟	Cpmn	gray_unhinted	none	cff_static	$TESTDATA/diverse-extra-fonts/Plangothic.ttc	1	15514
+U+A906	꤆	Kali	gray_unhinted	none	glyf_static	$MACOS/SystemFonts/Supplemental/NotoSansKayahLi-Regular.ttf	0	12
+U+11603	𑘃	Modi	hinted_native	none	glyf_static	$MACOS/SystemFonts/Supplemental/NotoSansModi-Regular.ttf	0	21
+U+10995	𐦕	Mero	hinted_native	none	glyf_static	$MACOS/SystemFonts/Supplemental/NotoSansMeroitic-Regular.ttf	0	29
+U+1032F	𐌯	Ital	hinted_auto	none	glyf_static	$MACOS/SystemFonts/Supplemental/NotoSansOldItalic-Regular.ttf	0	64
+U+1E814	𞠔	Mend	hinted_auto	none	cff_static	$TESTDATA/diverse-extra-fonts/Plangothic.ttc	1	26410
+U+105C3	𐗃	Todr	gray_unhinted	none	cff_static	$TESTDATA/diverse-extra-fonts/Plangothic.ttc	1	13413
+U+11595	𑖕	Sidd	hinted_auto	none	cff_static	$TESTDATA/diverse-extra-fonts/Plangothic.ttc	1	14181
+U+1109B	𑂛	Kthi	hinted_native	none	glyf_static	$MACOS/SystemFonts/Supplemental/NotoSansKaithi-Regular.ttf	0	32
+U+10D32	𐴲	Rohg	gray_unhinted	none	glyf_static	$MACOS/SystemFonts/Supplemental/NotoSansHanifiRohingya-Regular.ttf	0	160
+U+1058D	𐖍	Vith	hinted_native	none	cff_static	$TESTDATA/diverse-extra-fonts/PlangothicP2-Regular.otf	0	13367
+U+10895	𐢕	Nbat	hinted_auto	none	glyf_static	$MACOS/SystemFonts/Supplemental/NotoSansNabataean-Regular.ttf	0	33
+U+07DD	ߝ	Nkoo	hinted_auto	none	glyf_static	$MACOS/SystemFonts/Supplemental/NotoSansNKo-Regular.ttf	0	37
+U+1E5D4	𞗔	Onao	hinted_native	none	cff_static	$TESTDATA/diverse-extra-fonts/Plangothic.ttc	1	26267
+U+A98A	ꦊ	Java	hinted_auto	none	cff_static	$MACOS/SystemFonts/Supplemental/NotoSansJavanese-Regular.otf	0	19
+U+112C0	𑋀	Sind	hinted_native	none	cff_static	$TESTDATA/diverse-extra-fonts/Plangothic.ttc	1	14020
+U+16EAE	𖺮	Berf	hinted_auto	none	cff_static	$TESTDATA/diverse-extra-fonts/Plangothic.ttc	1	15791
+U+FF3A	Ｚ	Latn	hinted_auto	none	cff_static	$MACOS/AssetsV2/com_apple_MobileAsset_Font8/86ba2c91f017a3749571a82f2c6d890ac7ffb2fb.asset/AssetData/PingFang.ttc	23	1203
+U+11023	𑀣	Brah	gray_unhinted	none	cff_static	$MACOS/SystemFonts/Supplemental/Tamil Sangam MN.ttc	3	398
+U+102D0	𐋐	Cari	hinted_auto	none	glyf_static	$MACOS/SystemFonts/Supplemental/NotoSansCarian-Regular.ttf	0	52
+U+1964	ᥤ	Tale	hinted_auto	none	glyf_static	$MACOS/SystemFonts/Supplemental/NotoSansTaiLe-Regular.ttf	0	25
+U+11192	𑆒	Shrd	hinted_native	none	glyf_static	$MACOS/SystemFonts/Supplemental/NotoSansSharada-Regular.ttf	0	22
