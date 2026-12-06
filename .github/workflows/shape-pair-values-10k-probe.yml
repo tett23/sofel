@@ -1,7 +1,7 @@
-name: Compare in-place cluster flag propagation
+name: Compare direct PairPos value decoding
 on:
   push:
-    branches: [codex/measure-adr0158-flags]
+    branches: [codex/measure-adr0162-pair-values]
 permissions:
   contents: read
 jobs:
@@ -54,7 +54,9 @@ jobs:
           sh scripts/build-bench-c.sh
           for variant in A B; do
             if [[ "$variant" == B ]]; then
-              git apply bench/probes/cluster-flags.patch
+              git apply bench/probes/pair-values.patch
+              cargo test --locked --release -p sofel-read --lib gpos::value_record_tests
+              cargo test --locked --release -p sofel-read --test gpos
             fi
             cargo test --locked --release -p sofel-shape --lib
             cargo build --locked --release --manifest-path bench/Cargo.toml --bin shape_10k_probe
@@ -68,6 +70,10 @@ jobs:
           set -euo pipefail
           rustc -Vv
           wasmtime --version
+          cpu=$(awk '/^Cpus_allowed_list:/ { split($2, ids, /[-,]/); print ids[1] }' /proc/self/status)
+          grep -m1 'model name' /proc/cpuinfo
+          uptime
+          printf 'Pinned CPU: %s\n' "$cpu"
           mkdir -p "$RUNNER_TEMP/shape-10k-results"
           mplus=target/testdata/harfbuzz/test/api/fonts/Mplus1p-Regular.ttf
           source_serif=target/testdata/harfbuzz/test/subset/data/fonts/SourceSerifVariable-Roman.ttf
@@ -76,17 +82,19 @@ jobs:
             for round in A1 B1 B2 A2; do
               variant=${round:0:1}
               if [[ "$mode" == native ]]; then
-                cmd=("$RUNNER_TEMP/native-$variant")
+                cmd=(taskset -c "$cpu" "$RUNNER_TEMP/native-$variant")
               else
-                cmd=(wasmtime run -W exceptions=y --dir target/testdata "$RUNNER_TEMP/wasi-$variant.wasm")
+                cmd=(taskset -c "$cpu" wasmtime run -W exceptions=y --dir target/testdata "$RUNNER_TEMP/wasi-$variant.wasm")
               fi
               "${cmd[@]}" "$mplus" "$inputs/japanese-long.txt" Hani ja | tee "$RUNNER_TEMP/shape-10k-results/$mode-$round-japanese-long.tsv"
               "${cmd[@]}" "$mplus" "$inputs/japanese.txt" Hani ja | tee "$RUNNER_TEMP/shape-10k-results/$mode-$round-japanese.tsv"
               "${cmd[@]}" "$source_serif" "$inputs/code.txt" Latn en | tee "$RUNNER_TEMP/shape-10k-results/$mode-$round-code.tsv"
+              "${cmd[@]}" "$source_serif" "$inputs/code.txt" Latn en 500 | tee "$RUNNER_TEMP/shape-10k-results/$mode-$round-code-wght500.tsv"
             done
           done
+          uptime
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: shape-10k-results
+          name: pair-values-10k-results
           path: ${{ runner.temp }}/shape-10k-results
           if-no-files-found: error

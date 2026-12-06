@@ -676,7 +676,7 @@ const char *reference_version(void) {
     return hb_version_string();
 }
 
-Shaper *reference_new(const char *font_bytes, unsigned length, uint32_t script, const char *language) {
+Shaper *reference_new(const char *font_bytes, unsigned length, uint32_t script, const char *language, float weight) {
     Shaper *shaper = calloc(1, sizeof(*shaper));
     hb_blob_t *blob = hb_blob_create(font_bytes, length, HB_MEMORY_MODE_READONLY, NULL, NULL);
     hb_face_t *face = hb_face_create(blob, 0);
@@ -687,7 +687,14 @@ Shaper *reference_new(const char *font_bytes, unsigned length, uint32_t script, 
     shaper->props.script = (hb_script_t) script;
     shaper->props.language = hb_language_from_string(language, -1);
     const char *shapers[] = {"ot", NULL};
-    shaper->plan = hb_shape_plan_create(face, &shaper->props, NULL, 0, shapers);
+    if (weight != 0.0f) {
+        bhb_set_weight(shaper->font, weight);
+        unsigned coord_count = 0;
+        const int *coords = hb_font_get_var_coords_normalized(shaper->font, &coord_count);
+        shaper->plan = hb_shape_plan_create2(face, &shaper->props, NULL, 0, coords, coord_count, shapers);
+    } else {
+        shaper->plan = hb_shape_plan_create(face, &shaper->props, NULL, 0, shapers);
+    }
     hb_face_destroy(face);
     return shaper;
 }

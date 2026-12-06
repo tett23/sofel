@@ -4,7 +4,11 @@ use std::time::Instant;
 
 // Import the package library so its native benchmark libraries are linked.
 use sofel_bench as _;
-use sofel_font::{Font, var::Location};
+use sofel_font::{
+    Font,
+    read::Tag,
+    var::{Location, Variation},
+};
 use sofel_outline::HbExtents;
 use sofel_shape::{
     Direction, GlyphBuffer, Language, ResolvedProperties, Scale, ShapePlan, UnicodeBuffer,
@@ -18,6 +22,7 @@ unsafe extern "C" {
         len: u32,
         script: u32,
         language: *const c_char,
+        weight: f32,
     ) -> *mut c_void;
     fn reference_free(shaper: *mut c_void);
     fn hb_buffer_create() -> *mut c_void;
@@ -36,7 +41,7 @@ unsafe extern "C" {
 struct Reference<'a>(*mut c_void, *mut c_void, std::marker::PhantomData<&'a [u8]>);
 
 impl<'a> Reference<'a> {
-    fn new(bytes: &'a [u8], script: [u8; 4], language: &CStr) -> Self {
+    fn new(bytes: &'a [u8], script: [u8; 4], language: &CStr, weight: f32) -> Self {
         unsafe {
             Self(
                 reference_new(
@@ -44,6 +49,7 @@ impl<'a> Reference<'a> {
                     bytes.len().try_into().unwrap(),
                     u32::from_be_bytes(script),
                     language.as_ptr(),
+                    weight,
                 ),
                 hb_buffer_create(),
                 std::marker::PhantomData,
@@ -87,18 +93,24 @@ impl Drop for Reference<'_> {
     }
 }
 
-struct Sofel<'a> {
+struct Sofel<'a, 'loc> {
+    location: &'loc Location<'a>,
     font: Font<'a>,
-    extents: HbExtents<'a, 'static, 'static>,
+    extents: HbExtents<'a, 'loc, 'a>,
     scale: Scale,
     plan: ShapePlan<'a>,
     buffer: UnicodeBuffer,
 }
 
-impl<'a> Sofel<'a> {
-    fn new(bytes: &'a [u8], script: [u8; 4], language: &[u8]) -> Self {
+impl<'a, 'loc> Sofel<'a, 'loc> {
+    fn new(
+        bytes: &'a [u8],
+        script: [u8; 4],
+        language: &[u8],
+        location: &'loc Location<'a>,
+    ) -> Self {
         let font = Font::new(bytes, 0).unwrap();
-        let instance = font.instance(Location::default_ref());
+        let instance = font.instance(location);
         let props = ResolvedProperties {
             direction: Direction::Ltr,
             script: Some(Script::from_raw_tag(script)),
@@ -107,6 +119,7 @@ impl<'a> Sofel<'a> {
         Self {
             font,
             extents: HbExtents::new(instance),
+            location,
             scale: Scale::unscaled(&font),
             plan: ShapePlan::new(instance, props, &[]),
             buffer: UnicodeBuffer::new(),
@@ -116,7 +129,7 @@ impl<'a> Sofel<'a> {
     fn shape(&mut self, text: &[u8], run_len: usize) -> GlyphBuffer {
         self.buffer.push_utf8(text, 0, Some(run_len));
         sofel_shape::shape_with_extents(
-            self.font.instance(Location::default_ref()),
+            self.font.instance(self.location),
             &self.scale,
             &self.plan,
             std::mem::take(&mut self.buffer),
@@ -148,6 +161,24 @@ fn main() {
     let text = std::fs::read_to_string(&args[2]).unwrap();
     let script = args[3].as_bytes().try_into().unwrap();
     let language = CString::new(args[4].as_str()).unwrap();
+    let weight = args
+        .get(5)
+        .map_or(0.0, |argument| argument.parse::<f32>().unwrap());
+    let variable_location = (weight != 0.0).then(|| {
+        let font = Font::new(&bytes, 0).unwrap();
+        Location::new(
+            &font,
+            None,
+            &[Variation {
+                tag: Tag::new(b"wght"),
+                value: weight,
+            }],
+        )
+    });
+    let location = match &variable_location {
+        Some(location) => location,
+        None => Location::default_ref(),
+    };
 
     let mut offset = 0;
     let mut runs = Vec::new();
@@ -159,8 +190,8 @@ fn main() {
         offset += raw.len();
     }
 
-    let mut sofel = Sofel::new(&bytes, script, language.as_bytes());
-    let reference = Reference::new(&bytes, script, &language);
+    let mut sofel = Sofel::new(&bytes, script, language.as_bytes(), location);
+    let reference = Reference::new(&bytes, script, &language, weight);
     let mut total_glyphs = 0;
     let mut missing = 0;
     let mut mismatched_runs = 0;
@@ -238,7 +269,7 @@ fn main() {
         }
     }
     let mut prep_sofel = || {
-        let mut shaper = Sofel::new(black_box(&bytes), script, language.as_bytes());
+        let mut shaper = Sofel::new(black_box(&bytes), script, language.as_bytes(), location);
         for &(offset, len) in &runs {
             let glyphs = shaper.shape(black_box(&text.as_bytes()[offset..]), len);
             black_box((glyphs.glyph_infos(), glyphs.glyph_positions()));
@@ -246,7 +277,7 @@ fn main() {
         }
     };
     let mut prep_hb = || {
-        let shaper = Reference::new(black_box(&bytes), script, &language);
+        let shaper = Reference::new(black_box(&bytes), script, &language, weight);
         for &(offset, len) in &runs {
             black_box(shaper.shape(black_box(&text.as_bytes()[offset..]), len));
         }

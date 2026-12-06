@@ -1,0 +1,162 @@
+--- a/crates/sofel-read/src/gpos.rs
++++ b/crates/sofel-read/src/gpos.rs
+@@ -123,6 +123,27 @@
+     /// Reads a record of `format` at the start of `values`, with Device
+     /// offsets from the start of `base`. Missing bytes read as 0.
+     pub fn read(values: &[u8], base: &'a [u8], format: ValueFormat) -> ValueRecord<'a> {
++        const X_ADVANCE_WITH_DEVICE: u16 = ValueFormat::X_ADVANCE | ValueFormat::X_ADVANCE_DEVICE;
++        let (x_advance, x_advance_device) = match format.0 & !ValueFormat::RESERVED {
++            0 => (0, None),
++            ValueFormat::X_ADVANCE => (be::i16_at(values, 0).unwrap_or(0), None),
++            X_ADVANCE_WITH_DEVICE => (
++                be::i16_at(values, 0).unwrap_or(0),
++                value_device(base, be::u16_at(values, 2).unwrap_or(0)),
++            ),
++            _ => return Self::read_fields(values, base, format),
++        };
++        #[cfg(test)]
++        value_record_tests::record_fast_path();
++        ValueRecord {
++            x_advance,
++            x_advance_device,
++            format,
++            ..ValueRecord::default()
++        }
++    }
++
++    fn read_fields(values: &[u8], base: &'a [u8], format: ValueFormat) -> ValueRecord<'a> {
+         let mut r = ValueRecord {
+             format,
+             ..ValueRecord::default()
+@@ -141,14 +162,17 @@
+         r.y_placement = signed(next(ValueFormat::Y_PLACEMENT));
+         r.x_advance = signed(next(ValueFormat::X_ADVANCE));
+         r.y_advance = signed(next(ValueFormat::Y_ADVANCE));
+-        let device =
+-            |o: Option<u16>| o.and_then(|o| follow(base, u32::from(o), Device::new).ok().flatten());
++        let device = |o: Option<u16>| o.and_then(|o| value_device(base, o));
+         r.x_placement_device = device(next(ValueFormat::X_PLACEMENT_DEVICE));
+         r.y_placement_device = device(next(ValueFormat::Y_PLACEMENT_DEVICE));
+         r.x_advance_device = device(next(ValueFormat::X_ADVANCE_DEVICE));
+         r.y_advance_device = device(next(ValueFormat::Y_ADVANCE_DEVICE));
+         r
+     }
++}
++
++fn value_device(base: &[u8], offset: u16) -> Option<Device<'_>> {
++    follow(base, u32::from(offset), Device::new).ok().flatten()
+ }
+
+ /// An Anchor table.
+@@ -1187,5 +1211,111 @@
+             }
+         }
+         PosSubtable::Context(_) | PosSubtable::ChainContext(_) => {}
++    }
++}
++
++#[cfg(test)]
++mod value_record_tests {
++    extern crate std;
++
++    use super::*;
++    use core::cell::Cell;
++
++    std::thread_local! {
++        static FAST_PATHS: Cell<usize> = const { Cell::new(0) };
++    }
++
++    pub(super) fn record_fast_path() {
++        FAST_PATHS.with(|count| count.set(count.get().saturating_add(1)));
++    }
++
++    fn previous_value_record<'a>(
++        values: &[u8],
++        base: &'a [u8],
++        format: ValueFormat,
++    ) -> ValueRecord<'a> {
++        let mut at = 0usize;
++        let mut next = |bit| {
++            if format.0 & bit == 0 {
++                return None;
++            }
++            let value = be::u16_at(values, at).unwrap_or(0);
++            at = at.saturating_add(2);
++            Some(value)
++        };
++        let signed = |value: Option<u16>| value.map_or(0, u16::cast_signed);
++        let device = |offset: Option<u16>| {
++            offset.and_then(|offset| follow(base, u32::from(offset), Device::new).ok().flatten())
++        };
++        ValueRecord {
++            x_placement: signed(next(ValueFormat::X_PLACEMENT)),
++            y_placement: signed(next(ValueFormat::Y_PLACEMENT)),
++            x_advance: signed(next(ValueFormat::X_ADVANCE)),
++            y_advance: signed(next(ValueFormat::Y_ADVANCE)),
++            x_placement_device: device(next(ValueFormat::X_PLACEMENT_DEVICE)),
++            y_placement_device: device(next(ValueFormat::Y_PLACEMENT_DEVICE)),
++            x_advance_device: device(next(ValueFormat::X_ADVANCE_DEVICE)),
++            y_advance_device: device(next(ValueFormat::Y_ADVANCE_DEVICE)),
++            format,
++        }
+     }
++
++    fn comparable(record: ValueRecord<'_>) -> (ValueFormat, [i16; 4], [Option<&[u8]>; 4]) {
++        (
++            record.format,
++            [
++                record.x_placement,
++                record.y_placement,
++                record.x_advance,
++                record.y_advance,
++            ],
++            [
++                record.x_placement_device,
++                record.y_placement_device,
++                record.x_advance_device,
++                record.y_advance_device,
++            ]
++            .map(|device| device.map(|device| device.data())),
++        )
++    }
++
++    #[test]
++    fn adr0162_i1_i2_value_record_matches_previous_decoder() {
++        let base = [
++            0, 0, 1, 0, 2, 0x80, 0, // variation index at 1
++            0, 9, 0, 9, 0, 1, 0x40, 0, // hinting Device at 7
++        ];
++        for reserved in [0, 0x100, 0x8000, 0xff00] {
++            for low in 0..=0xff {
++                let format = ValueFormat(reserved | low);
++                for values in [
++                    [0, 23, 0, 1, 0, 7, 0, 0],
++                    [0xff, 0x80, 0, 7, 0xff, 0xff, 0, 14],
++                    [0, 0, 0, 0, 0, 1, 0, 7],
++                ] {
++                    for end in 0..=values.len() {
++                        let bytes = &values[..end];
++                        assert_eq!(
++                            comparable(ValueRecord::read(bytes, &base, format)),
++                            comparable(previous_value_record(bytes, &base, format)),
++                            "format {format:?}, {bytes:?}",
++                        );
++                    }
++                }
++            }
++        }
++    }
++
++    #[test]
++    fn adr0162_i1_common_formats_use_the_direct_reader() {
++        FAST_PATHS.with(|count| count.set(0));
++        for format in [0, 4, 0x44, 0x8000, 0xff04, 0x1244, 1, 0x40, 0x47] {
++            let _ = ValueRecord::read(&[0xff, 0xfe, 0, 1], &[0; 7], ValueFormat(format));
++        }
++        let actual = FAST_PATHS.with(Cell::get);
++        assert_eq!(
++            actual, 6,
++            "low-byte formats 0, 4, and 0x44 must use the direct reader"
++        );
++    }
+ }
