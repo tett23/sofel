@@ -1,7 +1,7 @@
-name: Measure GSUB ligature second glyph filtering
+name: Measure combined Japanese shaping changes
 on:
   push:
-    branches: [codex/measure-adr0163-ligature-second]
+    branches: [codex/measure-japanese-10k-combined]
 permissions:
   contents: read
 jobs:
@@ -56,7 +56,7 @@ jobs:
           sh scripts/build-bench-c.sh
           for variant in A B; do
             if [[ "$variant" == B ]]; then
-              git apply bench/probes/ligature-second.patch
+              git apply bench/probes/japanese-combined.patch
             fi
             cargo test --locked --release -p sofel-shape --lib
             cargo build --locked --release --manifest-path bench/Cargo.toml --bin shape_10k_probe
