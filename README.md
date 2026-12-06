@@ -79,7 +79,7 @@ sh scripts/test-capi.sh native
 
 The hooks use [adr-guard](https://github.com/tett23/adr-guard) v0.13.1 or later. Decisions are recorded in [docs/adr](docs/adr/). The [verification guide](docs/specifications/verification.md) describes reference data, generators, and CI coverage. The [Japanese README](docs/readme.ja.md) retains the detailed development commands and additional examples.
 
-Conformance CI caches the four native reference executables by their build inputs and runs the comparisons on every code change. [CI reference tools](docs/adr/0147-key-ci-reference-caches-by-build-inputs.md)
+Conformance CI runs the three longest test binaries in a separate job on each host OS. It caches the four native reference executables by their build inputs and runs the comparisons on every code change. [CI reference tools](docs/adr/0147-key-ci-reference-caches-by-build-inputs.md)
 
 ## License
 

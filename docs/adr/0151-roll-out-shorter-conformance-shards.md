@@ -1,6 +1,6 @@
 # ADR 0151: 完了時間が短縮した適合テストの分割を導入する
 
-Status: accepted-pending
+Status: accepted
 
 ## 文脈
 
