@@ -1,0 +1,141 @@
+name: Measure production TrueType size preparation reuse
+
+on:
+  push:
+    branches: [codex/measure-adr0144-production]
+
+permissions:
+  contents: read
+
+env:
+  BASE_SHA: 4ef44da60464ae6675f28045cf0d7dc2105403b9
+  SOFEL_CACHE_GENERATION: adr0033-v1
+
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: rustup toolchain install
+      - id: testdata
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            target/testdata/harfbuzz
+            target/testdata/freetype
+            target/testdata/wuffs
+          key: ${{ env.SOFEL_CACHE_GENERATION }}-${{ runner.os }}-testdata-v2-${{ hashFiles('testdata.lock') }}
+      - name: Fetch fixed FreeType, HarfBuzz and conformance fixtures
+        env:
+          SOFEL_TESTDATA_OFFLINE: ${{ steps.testdata.outputs.cache-hit == 'true' && '1' || '0' }}
+        run: sh scripts/fetch-testdata.sh
+      - id: extra-fonts
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: target/testdata/extra-fonts
+          key: ${{ env.SOFEL_CACHE_GENERATION }}-${{ runner.os }}-extra-fonts-${{ hashFiles('fonts.lock', 'conformance/fonts.tsv', 'gallery-fonts.lock', 'conformance/gallery-fonts.tsv') }}
+      - name: Fetch extra fonts including Caveat
+        env:
+          SOFEL_FONTS_OFFLINE: ${{ steps.extra-fonts.outputs.cache-hit == 'true' && '1' || '0' }}
+        run: |
+          sh scripts/fetch-fonts.sh
+          sh scripts/fetch-fonts.sh gallery-fonts.lock conformance/gallery-fonts.tsv
+          test -s target/testdata/extra-fonts/fonts/caveat.ttf
+      - uses: bytecodealliance/actions/wasmtime/setup@9152e710e9f7182e4c29ad218e4f335a7b203613
+      - name: Build probe libraries and FreeType conformance references
+        run: |
+          sh scripts/build-bench-c.sh
+          sh tools/ft-dump/build.sh
+          SOFEL_HB_SRC="$PWD/target/testdata/harfbuzz"             sh tools/ft-dump/build.sh target/testdata/freetype target/ft-dump/ft-dump-harfbuzz --harfbuzz
+      - name: Build both versions and compare their API inventories
+        shell: bash
+        run: |
+          set -euo pipefail
+          out=$RUNNER_TEMP/native-size-0144
+          mkdir -p "$out"
+          git diff --binary "$BASE_SHA" HEAD -- crates/sofel-outline > "$out/production.patch"
+          test -s "$out/production.patch"
+          git apply --reverse "$out/production.patch"
+          for variant in A B; do
+            if [[ "$variant" == B ]]; then
+              git apply "$out/production.patch"
+            fi
+            cargo build --locked --release --manifest-path bench/Cargo.toml --bin tt_native_0144
+            cargo build --locked --release --manifest-path bench/Cargo.toml --bin tt_native_0144 --target wasm32-wasip1
+            cp bench/target/release/tt_native_0144 "$out/native-$variant"
+            cp bench/target/wasm32-wasip1/release/tt_native_0144.wasm "$out/wasi-$variant.wasm"
+            sh scripts/public-api.sh > "$out/rust-api-$variant.txt"
+            cargo build --locked --release -p sofel-capi
+            nm -D --defined-only target/release/libsofel_capi.so |
+              awk '$3 ~ /^sofel_/ {print $3}' | LC_ALL=C sort -u > "$out/c-api-$variant.txt"
+            test -s "$out/c-api-$variant.txt"
+          done
+          cmp "$out/rust-api-A.txt" "$out/rust-api-B.txt"
+          cmp "$out/c-api-A.txt" "$out/c-api-B.txt"
+          wc -l "$out/rust-api-A.txt" "$out/c-api-A.txt"
+          git diff --exit-code
+      - name: Measure native and WASI with alternating build order
+        shell: bash
+        run: |
+          set -euo pipefail
+          out=$RUNNER_TEMP/native-size-0144
+          data=target/testdata
+          cpu=$(awk '$1 == "Cpus_allowed_list:" {split($2, cpus, /[-,]/); print cpus[1]}' /proc/self/status)
+          {
+            cat /etc/os-release
+            lscpu
+            printf 'Logical CPU: %s\n' "$cpu"
+            rustc -Vv
+            wasmtime --version
+            git rev-parse HEAD
+            git -C "$data/harfbuzz" rev-parse HEAD
+            git -C "$data/freetype" rev-parse HEAD
+          } > "$out/environment.txt"
+          printf 'platform\tfont\tround\tvariant\tmode\tglyphs\tsofel_ns\tfreetype_ns\tfingerprint\n' > "$out/trials.tsv"
+          for platform in native wasi; do
+            for family in Comfortaa-Regular-new RobotoFlex-Variable; do
+              path="$data/harfbuzz/test/subset/data/fonts/$family.ttf"
+              for mode in fixed alternating first; do
+                for round in A1 B1 B2 A2 B3 A3 A4 B4; do
+                  variant=${round:0:1}
+                  if [[ "$platform" == native ]]; then
+                    tool=("$out/native-$variant")
+                  else
+                    tool=(wasmtime run -W exceptions=y --dir "$data" "$out/wasi-$variant.wasm")
+                  fi
+                  value=$(taskset -c "$cpu" "${tool[@]}" "$path" "$mode")
+                  printf '%s\t%s\t%s\t%s\t%s\n' "$platform" "$family" "$round" "$variant" "$value" >> "$out/trials.tsv"
+                done
+              done
+            done
+          done
+          awk -F '\t' 'NR>1 {
+            key=$2 FS $5
+            if (key in digest && digest[key] != $9) exit 1
+            digest[key]=$9
+          } END {if (NR != 97) exit 1}' "$out/trials.tsv"
+          cat "$out/trials.tsv"
+      - name: Check native semantics and no-standard-library build
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          SOFEL_REQUIRE_TESTDATA: "1"
+        run: |
+          set -euo pipefail
+          out=$RUNNER_TEMP/native-size-0144
+          if ! git diff --quiet -- crates/sofel-outline; then
+            git apply "$out/production.patch"
+          fi
+          cargo test --locked --release -p sofel-outline --lib --test tt_hint | tee "$out/outline-tests.log"
+          cargo test --locked --release -p sofel-conformance --test hint_slot --test hint_selection | tee "$out/conformance.log"
+          cargo build --locked --release -p sofel-outline --target wasm32-unknown-unknown | tee "$out/wasm-build.log"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: native-size-0144-results
+          path: ${{ runner.temp }}/native-size-0144
+          if-no-files-found: error

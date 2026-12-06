@@ -659,3 +659,16 @@ void bhb_face_destroy(void *face)
 {
   hb_face_destroy((hb_face_t *)face);
 }
+
+/* Time the native TrueType outline load with the same point sum as sofel. */
+long bft_probe_native_hint(void *face, unsigned gid)
+{
+  FT_Face f = (FT_Face)face;
+  if (FT_Load_Glyph(f, gid, FT_LOAD_NO_AUTOHINT | FT_LOAD_NO_BITMAP) != 0 ||
+      f->glyph->format != FT_GLYPH_FORMAT_OUTLINE)
+    return -1;
+  long sum = f->glyph->advance.x;
+  for (int i = 0; i < f->glyph->outline.n_points; ++i)
+    sum += f->glyph->outline.points[i].x + f->glyph->outline.points[i].y;
+  return sum;
+}
