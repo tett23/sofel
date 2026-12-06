@@ -1,0 +1,43 @@
+name: Measure grouped fuzz builds
+on:
+  push:
+    branches: [codex/measure-adr0154-fuzz-builds]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Prepare nightly and cargo-fuzz
+        run: |
+          rustup toolchain install nightly --profile minimal
+          cargo +nightly install cargo-fuzz --locked
+          rustc +nightly -Vv
+          cargo +nightly fuzz --version
+      - name: Compare independent and shared target directories
+        working-directory: fuzz
+        shell: bash
+        run: |
+          set -euo pipefail
+          targets=(outline cff shape container)
+          cargo +nightly fetch --locked
+          for target in "${targets[@]}"; do
+            for variant in independent grouped; do
+              if [[ "$variant" == independent ]]; then
+                output="$RUNNER_TEMP/independent-$target"
+              else
+                output="$RUNNER_TEMP/grouped"
+              fi
+              timing="$RUNNER_TEMP/$variant-$target.time"
+              CARGO_TARGET_DIR="$output" /usr/bin/time -o "$timing" -f '%e\t%U\t%S' \
+                cargo +nightly fuzz build "$target"
+              path=$(find "$output" -type f -path "*/release/$target" -print -quit)
+              test -x "$path"
+              printf '%s\t%s\t' "$variant" "$target"
+              cat "$timing"
+            done
+          done
