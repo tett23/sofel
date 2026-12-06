@@ -4,6 +4,7 @@
 
 sofel is a Rust font engine for text shaping, font subsetting, glyph loading, hinting, and rasterization.
 It combines work typically done by HarfBuzz and FreeType so that shaping and rendering can share font data and caches.
+With native TrueType hinting, an outline view can reuse initialization for up to two combinations of size, load target, and interpreter version.
 The library crates are designed for `no_std` and WebAssembly, with a separate C ABI for applications that use native or WASI builds.
 
 ## What it supports

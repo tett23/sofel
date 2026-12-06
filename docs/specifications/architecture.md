@@ -152,7 +152,7 @@ flowchart BT
 - `sofel-font` が形式を判別し、形式によらない形でフォントを表す。圧縮で包んだフォントの展開は、`sofel-font` に渡すまえに呼び出し側が行う（`sofel-cli` は自動で展開する）。
 - ライブラリの値は不変で、内部可変性を使わない。キャッシュ（シェーピングの計画など）は、呼び出し側が持つ値とする。
 - 公開の値はすべて `Send` と `Sync` を満たす。ライブラリの中でスレッドを作らない。
-- ライブラリのクレートは `#![forbid(unsafe_code)]` とし、外部のクレートに依存しない。`unsafe` を使ってよいのは、Cから渡されたポインタを参照に変える `sofel-capi` だけである（[ADR 0015](../adr/0015-c-abi.md)）。`scripts/check-deps.sh` が、ほかのクレートが `unsafe` を禁じていることと、`!no_std` のライブラリのクレートが `lib.rs` に `#![forbid(unsafe_code)]` を書いていることを確かめる（[ADR 0003](../adr/0003-crate-layers.md)）。
+- ライブラリのクレートは外部のクレートに依存せず、原則として `#![forbid(unsafe_code)]` を使う。`sofel-capi` はCから渡されたポインタを参照に変換するときに `unsafe` を使う（[ADR 0015](../adr/0015-c-abi.md)）。`sofel-outline` はTrueTypeのサイズ準備を所有し、アトミックに公開する `tt_prepared` モジュールに限って `unsafe` を使う（[ADR 0144](../adr/0144-cache-native-truetype-size-preparation.md)）。`scripts/check-deps.sh` は、例外のないクレートが `unsafe` を禁止し、対象のライブラリが `#![no_std]` を宣言していることを確認する（[ADR 0003](../adr/0003-crate-layers.md)）。
 - ライブラリは `&[u8]` を受け取るだけで、ファイルを読まない。
 - 検査には、必要に応じて形式手法（Kani、Verus、Creusotなど）を使ってよい。道具はライブラリの依存に入れない。
 
