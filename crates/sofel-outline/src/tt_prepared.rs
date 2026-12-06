@@ -26,7 +26,7 @@ impl fmt::Debug for NativeSize {
 }
 
 /// Retains the first two distinct configurations used by an outline view.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(super) struct NativeSizeCache([NativeSizeSlot; 2]);
 
 impl NativeSizeCache {
@@ -49,6 +49,16 @@ impl NativeSizeCache {
             }
         }
         prepare()
+    }
+}
+
+impl Clone for NativeSizeCache {
+    fn clone(&self) -> Self {
+        let [first, second] = &self.0;
+        // Seeing a populated second slot implies the first is already
+        // published. Read in that order to keep that invariant in the clone.
+        let second = second.clone();
+        Self([first.clone(), second])
     }
 }
 
