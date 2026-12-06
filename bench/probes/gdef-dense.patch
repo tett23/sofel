@@ -1,0 +1,243 @@
+diff --git a/crates/sofel-shape/src/layout/mod.rs b/crates/sofel-shape/src/layout/mod.rs
+index b304784e..8278f0d1 100644
+--- a/crates/sofel-shape/src/layout/mod.rs
++++ b/crates/sofel-shape/src/layout/mod.rs
+@@ -54,6 +54,7 @@ const LATN: Tag = Tag(*b"latn");
+ pub(crate) struct Gdef<'a> {
+     glyph_classes: Option<ClassDef<'a>>,
+     mark_attach: Option<ClassDef<'a>>,
++    has_mark_attach_table: bool,
+     mark_sets: Option<MarkGlyphSets<'a>>,
+     mark_set_count: usize,
+     mark_set_index: Option<MarkSetIndex>,
+@@ -139,6 +140,7 @@ impl<'a> Gdef<'a> {
+         Gdef {
+             glyph_classes: None,
+             mark_attach: None,
++            has_mark_attach_table: false,
+             mark_sets: None,
+             mark_set_count: 0,
+             mark_set_index: None,
+@@ -160,6 +162,7 @@ impl<'a> Gdef<'a> {
+         Gdef {
+             glyph_classes: g.glyph_class_def().ok().flatten(),
+             mark_attach: g.mark_attach_class_def().ok().flatten(),
++            has_mark_attach_table: g.mark_attach_class_def_offset() != 0,
+             mark_set_count: mark_sets.map_or(0, |m| m.len()),
+             mark_sets,
+             mark_set_index: None,
+@@ -175,6 +178,45 @@ impl<'a> Gdef<'a> {
+         self.glyph_classes.is_some()
+     }
+ 
++    /// Expands small, sorted GDEF ranges for one long run's initial classification.
++    pub(crate) fn initial_glyph_props(&self, run_len: usize) -> Option<Vec<u16>> {
++        const MIN_RUN: usize = 1024;
++        const MAX_GLYPHS: u32 = 16384;
++        if run_len < MIN_RUN || self.has_mark_attach_table {
++            return None;
++        }
++        let classes = self.glyph_classes?;
++        if !matches!(classes.format(), 2 | 4) || classes.num_records() == 0 {
++            return None;
++        }
++        let mut past_end = 0;
++        for index in 0..classes.num_records() {
++            let (first, last, _) = classes.range(index)?;
++            if first.0 < past_end || last.0 < first.0 || last.0 >= MAX_GLYPHS {
++                return None;
++            }
++            past_end = last.0.wrapping_add(1);
++        }
++
++        let len = usize::try_from(past_end).ok()?;
++        let mut properties = Vec::new();
++        properties.try_reserve_exact(len).ok()?;
++        properties.resize(len, 0);
++        for index in 0..classes.num_records() {
++            let (first, last, class) = classes.range(index)?;
++            let props = match class {
++                1 => gprops::BASE_GLYPH,
++                2 => gprops::LIGATURE,
++                3 => gprops::MARK,
++                _ => 0,
++            };
++            let first = usize::try_from(first.0).ok()?;
++            let last = usize::try_from(last.0).ok()?;
++            properties.get_mut(first..=last)?.fill(props);
++        }
++        Some(properties)
++    }
++
+     /// `GDEF::get_glyph_props`: the class bits, and for marks the mark
+     /// attachment class in the high byte.
+     pub(crate) fn glyph_props(&self, glyph: u32) -> u16 {
+@@ -219,6 +261,119 @@ impl<'a> Gdef<'a> {
+     }
+ }
+ 
++#[cfg(test)]
++#[allow(clippy::unwrap_used)]
++mod adr0164_tests {
++    use super::{ClassDef, Gdef, gprops};
++    use alloc::vec::Vec;
++
++    fn write_gid(out: &mut Vec<u8>, value: u32, wide: bool) {
++        let [_, hi, mid, low] = value.to_be_bytes();
++        if wide {
++            out.push(hi);
++        }
++        out.extend([mid, low]);
++    }
++
++    fn ranges(format: u16, records: &[(u32, u32, u16)]) -> Vec<u8> {
++        let mut out = Vec::from(format.to_be_bytes());
++        let wide = format == 4;
++        write_gid(&mut out, u32::try_from(records.len()).unwrap(), wide);
++        for &(first, last, class) in records {
++            write_gid(&mut out, first, wide);
++            write_gid(&mut out, last, wide);
++            out.extend(class.to_be_bytes());
++        }
++        out
++    }
++
++    fn gdef(bytes: &[u8]) -> Gdef<'_> {
++        let mut gdef = Gdef::empty();
++        gdef.glyph_classes = ClassDef::new(bytes).ok();
++        gdef
++    }
++
++    #[test]
++    fn adr0164_i1_i3_dense_attributes_match_range_search() {
++        let records = [
++            (0, 0, 1),
++            (2, 4, 2),
++            (5, 7, 3),
++            (9, 10, 4),
++            (12, 13, 65535),
++            (16383, 16383, 1),
++        ];
++        for format in [2, 4] {
++            let bytes = ranges(format, &records);
++            let gdef = gdef(&bytes);
++            assert!(gdef.initial_glyph_props(1023).is_none());
++            let dense = gdef.initial_glyph_props(1024).unwrap();
++            assert_eq!(dense.len(), 16384);
++            assert!(dense.capacity() <= 16384);
++            for glyph in (0..=16384).chain([65535, 0x10000, u32::MAX]) {
++                let actual = usize::try_from(glyph)
++                    .ok()
++                    .and_then(|gid| dense.get(gid))
++                    .copied()
++                    .unwrap_or(0);
++                assert_eq!(
++                    actual,
++                    gdef.glyph_props(glyph),
++                    "format {format}, GID {glyph}"
++                );
++            }
++        }
++    }
++
++    #[test]
++    fn adr0164_i2_uses_search_for_ineligible_tables() {
++        let invalid_ranges: &[&[(u32, u32, u16)]] = &[
++            &[],
++            &[(5, 4, 1)],
++            &[(5, 6, 1), (2, 3, 2)],
++            &[(0, 2, 1), (2, 3, 3)],
++            &[(4, 4, 2), (4, 4, 2)],
++            &[(0, 16384, 3)],
++        ];
++        for &records in invalid_ranges {
++            for format in [2, 4] {
++                let bytes = ranges(format, records);
++                assert!(
++                    gdef(&bytes).initial_glyph_props(2048).is_none(),
++                    "format {format}, {records:?}"
++                );
++            }
++        }
++        let mut truncated = ranges(2, &[(0, 2, 1)]);
++        truncated.pop();
++        assert!(gdef(&truncated).initial_glyph_props(2048).is_none());
++        let array_format_1 = [0, 1, 0, 0, 0, 1, 0, 3];
++        let array_format_3 = [0, 3, 0, 0, 0, 0, 0, 1, 0, 0, 3];
++        for bytes in [&array_format_1[..], &array_format_3[..]] {
++            let array = gdef(bytes);
++            assert!(array.has_glyph_classes());
++            assert!(array.initial_glyph_props(2048).is_none());
++        }
++        let wide_id = ranges(4, &[(0x10_000, 0x10_010, 1)]);
++        assert!(gdef(&wide_id).initial_glyph_props(2048).is_none());
++    }
++
++    #[test]
++    fn adr0164_i1_i2_keeps_mark_attachment_lookup() {
++        let bytes = ranges(2, &[(2, 2, 3)]);
++        let mut gdef = gdef(&bytes);
++        let mark_attach = [0, 1, 0, 2, 0, 1, 0, 11];
++        gdef.has_mark_attach_table = true;
++        gdef.mark_attach = ClassDef::new(&mark_attach).ok();
++        assert!(gdef.initial_glyph_props(2048).is_none());
++        assert_eq!(gdef.glyph_props(2), gprops::MARK | (11 << 8));
++
++        gdef.mark_attach = None;
++        assert!(gdef.initial_glyph_props(2048).is_none());
++        assert_eq!(gdef.glyph_props(2), gprops::MARK);
++    }
++}
++
+ /// A subtable with the digest of the glyphs it may start at.
+ #[derive(Clone, Debug)]
+ pub(crate) struct Sub<S> {
+diff --git a/crates/sofel-shape/src/shape.rs b/crates/sofel-shape/src/shape.rs
+index 89187daa..4d65b7c9 100644
+--- a/crates/sofel-shape/src/shape.rs
++++ b/crates/sofel-shape/src/shape.rs
+@@ -387,6 +387,20 @@ fn synthesize_glyph_classes(buffer: &mut Buffer) {
+     }
+ }
+ 
++#[inline]
++fn classify_initial_glyphs(
++    infos: &mut [Info],
++    glyph_props: impl Fn(u32) -> u16,
++) -> crate::digest::Digest {
++    let mut digest = crate::digest::Digest::default();
++    for info in infos {
++        digest.add(info.codepoint);
++        info.glyph_props = glyph_props(info.codepoint);
++        info.lig_props = 0;
++    }
++    digest
++}
++
+ /// `hb_ot_substitute_pre`.
+ fn substitute_pre(
+     plan: &ShapePlan<'_>,
+@@ -407,12 +421,17 @@ fn substitute_pre(
+     }
+     // hb_ot_substitute_plan
+     let gdef = &plan.layout.gdef;
+-    let mut digest = crate::digest::Digest::default();
+-    for info in buffer.infos_mut() {
+-        digest.add(info.codepoint);
+-        info.glyph_props = gdef.glyph_props(info.codepoint);
+-        info.lig_props = 0;
+-    }
++    let mut digest = if let Some(properties) = gdef.initial_glyph_props(buffer.len) {
++        classify_initial_glyphs(buffer.infos_mut(), |glyph| {
++            usize::try_from(glyph)
++                .ok()
++                .and_then(|glyph| properties.get(glyph))
++                .copied()
++                .unwrap_or(0)
++        })
++    } else {
++        classify_initial_glyphs(buffer.infos_mut(), |glyph| gdef.glyph_props(glyph))
++    };
+     buffer.digest = digest;
+     if plan.fallback_glyph_classes {
+         synthesize_glyph_classes(buffer);
