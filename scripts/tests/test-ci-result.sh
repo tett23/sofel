@@ -32,4 +32,25 @@ for value in cancelled skipped ''; do
   RUST_RESULT=$value bash "$root/scripts/ci-result.sh" >/dev/null 2>&1 && exit 1
 done
 DOCS_ONLY= bash "$root/scripts/ci-result.sh" >/dev/null 2>&1 && exit 1
+# ADR 0129 uses GitHub's aggregate result for the conformance matrix.
+for value in failure cancelled skipped ''; do
+  CONFORMANCE_RESULT=$value run >/dev/null 2>&1 && { echo "ADR 0129 I2: accepted conformance $value" >&2; exit 1; }
+done
+for value in success failure cancelled ''; do
+  DOCS_ONLY=true RUST_RESULT=skipped GENERATORS_RESULT=skipped CONFORMANCE_RESULT=$value \
+    WASM_RESULT=skipped FUZZ_RESULT=skipped BENCH_RESULT=skipped CAPI_WASM_RESULT=skipped \
+    run >/dev/null 2>&1 && { echo "ADR 0129 I3: accepted docs-only conformance $value" >&2; exit 1; }
+done
+workflow="$root/.github/workflows/ci.yml"
+conformance=$(awk '/^  conformance:$/ { matched=1; next } matched && /^  [^ ]/ && !/^  #/ { exit } matched { print }' "$workflow")
+for line in "if: needs.changes.outputs.docs_only == 'false'" 'fail-fast: false' \
+  'os: [ubuntu-latest, macos-latest]' 'shard: [heavy, rest]'; do
+  if ! grep -Fq "$line" <<<"$conformance"; then
+    echo "ADR 0129 I2, I3: missing workflow condition $line" >&2; exit 1
+  fi
+done
+if ! grep -Fq 'CONFORMANCE_RESULT: ${{ needs.conformance.result }}' "$workflow"; then
+  echo 'ADR 0129 I2: the conformance matrix is missing from the aggregate' >&2; exit 1
+fi
 echo 'ADR 0032 I4, I6, ADR 0034 I4: required job results'
+echo 'ADR 0129 I2, I3: conformance matrix results'

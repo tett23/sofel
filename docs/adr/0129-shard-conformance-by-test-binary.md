@@ -1,6 +1,6 @@
 # ADR 0129: 適合テストをバイナリ単位で二つのCIジョブに分ける
 
-Status: accepted-pending
+Status: superseded [{"part":"受けいれ条件 A1","by":["docs/adr/0151-roll-out-shorter-conformance-shards.md"]}]
 
 ## 文脈
 
