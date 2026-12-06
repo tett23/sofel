@@ -1,6 +1,6 @@
 # ADR 0136: ラスタライズの帯で接触セルを索引化する
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
