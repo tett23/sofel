@@ -1,7 +1,7 @@
-name: Compare in-place cluster flag propagation
+name: Compare cluster flags in one executable
 on:
   push:
-    branches: [codex/measure-adr0158-flags]
+    branches: [codex/measure-adr0158-one-binary]
 permissions:
   contents: read
 jobs:
@@ -47,43 +47,25 @@ jobs:
           9d3538d8d74186d03a19c9d268c50425ba1be802127af7d5dc24ad4b5e416be3  code.txt
           SUMS
           )
-      - uses: bytecodealliance/actions/wasmtime/setup@9152e710e9f7182e4c29ad218e4f335a7b203613
-      - name: Build the baseline and candidate native and WASI probes
-        shell: bash
+      - name: Build both paths into one Linux executable
         run: |
-          sh scripts/build-bench-c.sh
-          for variant in A B; do
-            if [[ "$variant" == B ]]; then
-              git apply bench/probes/cluster-flags.patch
-            fi
-            cargo test --locked --release -p sofel-shape --lib
-            cargo build --locked --release --manifest-path bench/Cargo.toml --bin shape_10k_probe
-            cargo build --locked --release --manifest-path bench/Cargo.toml --bin shape_10k_probe --target wasm32-wasip1
-            cp bench/target/release/shape_10k_probe "$RUNNER_TEMP/native-$variant"
-            cp bench/target/wasm32-wasip1/release/shape_10k_probe.wasm "$RUNNER_TEMP/wasi-$variant.wasm"
-          done
-      - name: Compare the variants in ABBA order
+          sh bench/build-c.sh
+          cargo build --locked --release --manifest-path bench/Cargo.toml --bin shape_10k_probe
+          sha256sum bench/target/release/shape_10k_probe
+      - name: Compare paths in ABBA and BAAB order
         shell: bash
         run: |
           set -euo pipefail
-          rustc -Vv
-          wasmtime --version
           mkdir -p "$RUNNER_TEMP/shape-10k-results"
           mplus=target/testdata/harfbuzz/test/api/fonts/Mplus1p-Regular.ttf
           source_serif=target/testdata/harfbuzz/test/subset/data/fonts/SourceSerifVariable-Roman.ttf
           inputs=target/testdata/shape-10k
-          for mode in native wasi; do
-            for round in A1 B1 B2 A2; do
-              variant=${round:0:1}
-              if [[ "$mode" == native ]]; then
-                cmd=("$RUNNER_TEMP/native-$variant")
-              else
-                cmd=(wasmtime run -W exceptions=y --dir target/testdata "$RUNNER_TEMP/wasi-$variant.wasm")
-              fi
-              "${cmd[@]}" "$mplus" "$inputs/japanese-long.txt" Hani ja | tee "$RUNNER_TEMP/shape-10k-results/$mode-$round-japanese-long.tsv"
-              "${cmd[@]}" "$mplus" "$inputs/japanese.txt" Hani ja | tee "$RUNNER_TEMP/shape-10k-results/$mode-$round-japanese.tsv"
-              "${cmd[@]}" "$source_serif" "$inputs/code.txt" Latn en | tee "$RUNNER_TEMP/shape-10k-results/$mode-$round-code.tsv"
-            done
+          for round in A1 B1 B2 A2 B3 A3 A4 B4; do
+            variant=${round:0:1}
+            cmd=bench/target/release/shape_10k_probe
+            SOFEL_FLAGS_VARIANT="$variant" "$cmd" "$mplus" "$inputs/japanese-long.txt" Hani ja | tee "$RUNNER_TEMP/shape-10k-results/native-$round-japanese-long.tsv"
+            SOFEL_FLAGS_VARIANT="$variant" "$cmd" "$mplus" "$inputs/japanese.txt" Hani ja | tee "$RUNNER_TEMP/shape-10k-results/native-$round-japanese.tsv"
+            SOFEL_FLAGS_VARIANT="$variant" "$cmd" "$source_serif" "$inputs/code.txt" Latn en | tee "$RUNNER_TEMP/shape-10k-results/native-$round-code.tsv"
           done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:

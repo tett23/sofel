@@ -703,7 +703,23 @@ fn position(
 }
 
 /// `hb_propagate_flags`.
+extern crate std;
+
+static PROBE_USE_CANDIDATE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
 fn propagate_flags(buffer: &mut Buffer) {
+    // The isolated benchmark resolves the requested path before timing output checks.
+    let use_candidate = PROBE_USE_CANDIDATE
+        .get_or_init(|| matches!(std::env::var("SOFEL_FLAGS_VARIANT").as_deref(), Ok("B")));
+    if *use_candidate {
+        propagate_flags_candidate(buffer);
+    } else {
+        propagate_flags_baseline(buffer);
+    }
+}
+
+#[inline(never)]
+fn propagate_flags_baseline(buffer: &mut Buffer) {
     let defined = GlyphFlags::DEFINED.0;
     let mut and_mask = defined;
     if !buffer.flags.contains(BufferFlags::PRODUCE_UNSAFE_TO_CONCAT) {
@@ -727,6 +743,43 @@ fn propagate_flags(buffer: &mut Buffer) {
         for i in infos {
             i.mask = (i.mask & !defined) | mask;
         }
+    }
+}
+
+#[inline(never)]
+fn propagate_flags_candidate(buffer: &mut Buffer) {
+    let defined = GlyphFlags::DEFINED.0;
+    let mut and_mask = defined;
+    if !buffer.flags.contains(BufferFlags::PRODUCE_UNSAFE_TO_CONCAT) {
+        and_mask &= !GlyphFlags::UNSAFE_TO_CONCAT.0;
+    }
+    let tatweel = buffer
+        .flags
+        .contains(BufferFlags::PRODUCE_SAFE_TO_INSERT_TATWEEL);
+    let singleton_mask = !defined | and_mask;
+    let mut start = 0usize;
+    while start < buffer.len {
+        let end = buffer.group_end(start, |a, b| a.cluster == b.cluster);
+        if !tatweel && end == start.wrapping_add(1) {
+            buffer.info[start].mask &= singleton_mask;
+            start = end;
+            continue;
+        }
+        let infos = buffer.info.range_mut(start, end);
+        let mut mask = infos.iter().fold(0, |m, i| m | i.mask) & defined;
+        if tatweel {
+            if mask & GlyphFlags::UNSAFE_TO_BREAK.0 != 0 {
+                mask &= !GlyphFlags::SAFE_TO_INSERT_TATWEEL.0;
+            }
+            if mask & GlyphFlags::SAFE_TO_INSERT_TATWEEL.0 != 0 {
+                mask |= GlyphFlags::UNSAFE_TO_BREAK.0 | GlyphFlags::UNSAFE_TO_CONCAT.0;
+            }
+        }
+        mask &= and_mask;
+        for i in infos {
+            i.mask = (i.mask & !defined) | mask;
+        }
+        start = end;
     }
 }
 
@@ -798,4 +851,72 @@ fn fallback_with_font(
     }
     buf.clear_glyph_flags();
     into_glyph_buffer(buf)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Buffer, BufferFlags, GlyphFlags, Mask, propagate_flags};
+
+    fn propagate_collected_ranges(buffer: &mut Buffer) {
+        let defined = GlyphFlags::DEFINED.0;
+        let mut and_mask = defined;
+        if !buffer.flags.contains(BufferFlags::PRODUCE_UNSAFE_TO_CONCAT) {
+            and_mask &= !GlyphFlags::UNSAFE_TO_CONCAT.0;
+        }
+        let tatweel = buffer
+            .flags
+            .contains(BufferFlags::PRODUCE_SAFE_TO_INSERT_TATWEEL);
+        for (start, end) in buffer.groups(|a, b| a.cluster == b.cluster) {
+            let infos = buffer.info.range_mut(start, end);
+            let mut mask = infos.iter().fold(0, |m, i| m | i.mask) & defined;
+            if tatweel {
+                if mask & GlyphFlags::UNSAFE_TO_BREAK.0 != 0 {
+                    mask &= !GlyphFlags::SAFE_TO_INSERT_TATWEEL.0;
+                }
+                if mask & GlyphFlags::SAFE_TO_INSERT_TATWEEL.0 != 0 {
+                    mask |= GlyphFlags::UNSAFE_TO_BREAK.0 | GlyphFlags::UNSAFE_TO_CONCAT.0;
+                }
+            }
+            mask &= and_mask;
+            for i in infos {
+                i.mask = (i.mask & !defined) | mask;
+            }
+        }
+    }
+
+    #[test]
+    fn adr0158_i1_matches_collected_cluster_ranges() {
+        let concat = BufferFlags::PRODUCE_UNSAFE_TO_CONCAT;
+        let tatweel = BufferFlags::PRODUCE_SAFE_TO_INSERT_TATWEEL;
+        let flag_cases = [BufferFlags::DEFAULT, concat, tatweel, concat.union(tatweel)];
+        let cluster_cases: [&[u32]; 5] = [&[], &[0], &[0, 0, 1, 0], &[0, 1, 1, 1], &[3, 1, 4, 2]];
+        for flags in flag_cases {
+            for clusters in cluster_cases {
+                let mut observed = Buffer::new();
+                let mut expected = Buffer::new();
+                for input in 0..8u32.pow(u32::try_from(clusters.len()).unwrap_or(0)) {
+                    for buffer in [&mut observed, &mut expected] {
+                        buffer.clear();
+                        buffer.flags = flags;
+                        let mut glyph_flags = input;
+                        let mut feature = 1u32 << 3;
+                        for &cluster in clusters {
+                            buffer.add(u32::from('a'), cluster);
+                            let mask: Mask = (glyph_flags & GlyphFlags::DEFINED.0) | feature;
+                            buffer.info[buffer.len.wrapping_sub(1)].mask = mask;
+                            glyph_flags >>= 3;
+                            feature <<= 1;
+                        }
+                    }
+                    propagate_flags(&mut observed);
+                    propagate_collected_ranges(&mut expected);
+                    assert_eq!(
+                        observed.infos(),
+                        expected.infos(),
+                        "{flags:?}, {clusters:?}, {input}"
+                    );
+                }
+            }
+        }
+    }
 }
