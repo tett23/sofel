@@ -1,7 +1,7 @@
-name: Compare bounded cluster flag propagation
+name: Compare bounded cluster flags on WASI
 on:
   push:
-    branches: [codex/measure-adr0158-bounded-flags]
+    branches: [codex/measure-adr0158-bounded-wasi]
 permissions:
   contents: read
 jobs:
@@ -47,11 +47,12 @@ jobs:
           9d3538d8d74186d03a19c9d268c50425ba1be802127af7d5dc24ad4b5e416be3  code.txt
           SUMS
           )
-      - name: Build both paths into one Linux executable
+      - uses: bytecodealliance/actions/wasmtime/setup@9152e710e9f7182e4c29ad218e4f335a7b203613
+      - name: Build both paths into one WASI executable
         run: |
-          sh bench/build-c.sh
-          cargo build --locked --release --manifest-path bench/Cargo.toml --bin shape_10k_probe
-          sha256sum bench/target/release/shape_10k_probe
+          sh bench/build-c.sh wasm32-wasip1
+          cargo build --locked --release --manifest-path bench/Cargo.toml --bin shape_10k_probe --target wasm32-wasip1
+          sha256sum bench/target/wasm32-wasip1/release/shape_10k_probe.wasm
       - name: Compare paths in ABBA and BAAB order
         shell: bash
         run: |
@@ -62,10 +63,10 @@ jobs:
           inputs=target/testdata/shape-10k
           for round in A1 B1 B2 A2 B3 A3 A4 B4; do
             variant=${round:0:1}
-            cmd=bench/target/release/shape_10k_probe
-            SOFEL_FLAGS_VARIANT="$variant" "$cmd" "$mplus" "$inputs/japanese-long.txt" Hani ja | tee "$RUNNER_TEMP/shape-10k-results/native-$round-japanese-long.tsv"
-            SOFEL_FLAGS_VARIANT="$variant" "$cmd" "$mplus" "$inputs/japanese.txt" Hani ja | tee "$RUNNER_TEMP/shape-10k-results/native-$round-japanese.tsv"
-            SOFEL_FLAGS_VARIANT="$variant" "$cmd" "$source_serif" "$inputs/code.txt" Latn en | tee "$RUNNER_TEMP/shape-10k-results/native-$round-code.tsv"
+            cmd=bench/target/wasm32-wasip1/release/shape_10k_probe.wasm
+            wasmtime run -W exceptions=y --dir target/testdata --env "SOFEL_FLAGS_VARIANT=$variant" "$cmd" "$mplus" "$inputs/japanese-long.txt" Hani ja | tee "$RUNNER_TEMP/shape-10k-results/wasi-$round-japanese-long.tsv"
+            wasmtime run -W exceptions=y --dir target/testdata --env "SOFEL_FLAGS_VARIANT=$variant" "$cmd" "$mplus" "$inputs/japanese.txt" Hani ja | tee "$RUNNER_TEMP/shape-10k-results/wasi-$round-japanese.tsv"
+            wasmtime run -W exceptions=y --dir target/testdata --env "SOFEL_FLAGS_VARIANT=$variant" "$cmd" "$source_serif" "$inputs/code.txt" Latn en | tee "$RUNNER_TEMP/shape-10k-results/wasi-$round-code.tsv"
           done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
