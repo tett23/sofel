@@ -882,9 +882,9 @@ impl Rasterizer {
                 self.sweep_full(y0, columns, scale, w, h, fill, &mut row_cov);
             } else {
                 if H::Tracker::TRACKS {
-                    self.sweep_touched::<true>(y0, columns, scale, w, h, fill, hit_stride);
+                    self.sweep_touched::<true>(y0, columns, scale, w, h, fill);
                 } else {
-                    self.sweep_touched::<false>(y0, columns, scale, w, h, fill, 0);
+                    self.sweep_touched::<false>(y0, columns, scale, w, h, fill);
                 }
             }
             y0 = y1;
@@ -957,9 +957,9 @@ impl Rasterizer {
         w: usize,
         h: usize,
         fill: FillRule,
-        hit_stride: usize,
     ) {
         let samples = columns.saturating_sub(1);
+        let hit_stride = columns.div_ceil(64);
 
         for (r, &(lo, hi)) in self.extent.iter().enumerate() {
             if lo > hi {
@@ -1103,7 +1103,7 @@ mod indexed_band_tests {
     }
 
     #[test]
-    fn adr0136_i1_i2_indexed_bands_match_reference_across_renders() {
+    fn adr0136_i1_i2_indexed_bands_match_reference_across_renders() -> Result<(), RasterError> {
         fn rectangle(raster: &mut Rasterizer, width: i32) {
             let point = |x: i32, y: i32| Point {
                 x: x.wrapping_mul(64),
@@ -1130,8 +1130,8 @@ mod indexed_band_tests {
                             overlap,
                             ppem: None,
                         };
-                        let actual = trial.render(options).expect("indexed render");
-                        let expected = reference.render(options).expect("reference render");
+                        let actual = trial.render(options)?;
+                        let expected = reference.render(options)?;
                         assert_eq!(
                             (
                                 actual.left,
@@ -1152,5 +1152,6 @@ mod indexed_band_tests {
                 }
             }
         }
+        Ok(())
     }
 }
