@@ -705,16 +705,25 @@ fn position(
 /// `hb_propagate_flags`.
 extern crate std;
 
-static PROBE_USE_CANDIDATE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+#[derive(Clone, Copy)]
+enum FlagProbe {
+    Baseline,
+    Bounded,
+}
+
+static FLAG_PROBE: std::sync::OnceLock<FlagProbe> = std::sync::OnceLock::new();
 
 fn propagate_flags(buffer: &mut Buffer) {
-    // The isolated benchmark resolves the requested path before timing output checks.
-    let use_candidate = PROBE_USE_CANDIDATE
-        .get_or_init(|| matches!(std::env::var("SOFEL_FLAGS_VARIANT").as_deref(), Ok("B")));
-    if *use_candidate {
-        propagate_flags_candidate(buffer);
-    } else {
-        propagate_flags_baseline(buffer);
+    let mode = FLAG_PROBE.get_or_init(|| {
+        if matches!(std::env::var("SOFEL_FLAGS_VARIANT").as_deref(), Ok("B")) {
+            FlagProbe::Bounded
+        } else {
+            FlagProbe::Baseline
+        }
+    });
+    match mode {
+        FlagProbe::Bounded if buffer.len < 1_024 => propagate_flags_candidate(buffer),
+        _ => propagate_flags_baseline(buffer),
     }
 }
 

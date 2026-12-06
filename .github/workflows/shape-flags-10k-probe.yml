@@ -1,7 +1,7 @@
-name: Compare cluster flags in one executable
+name: Compare bounded cluster flag propagation
 on:
   push:
-    branches: [codex/measure-adr0158-one-binary]
+    branches: [codex/measure-adr0158-bounded-flags]
 permissions:
   contents: read
 jobs:
