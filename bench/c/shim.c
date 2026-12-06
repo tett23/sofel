@@ -659,3 +659,71 @@ void bhb_face_destroy(void *face)
 {
   hb_face_destroy((hb_face_t *)face);
 }
+
+#include <hb.h>
+#include <hb-ot.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <time.h>
+
+typedef struct {
+    hb_font_t *font;
+    hb_shape_plan_t *plan;
+    hb_segment_properties_t props;
+} Shaper;
+
+const char *reference_version(void) {
+    return hb_version_string();
+}
+
+Shaper *reference_new(const char *font_bytes, unsigned length, uint32_t script, const char *language) {
+    Shaper *shaper = calloc(1, sizeof(*shaper));
+    hb_blob_t *blob = hb_blob_create(font_bytes, length, HB_MEMORY_MODE_READONLY, NULL, NULL);
+    hb_face_t *face = hb_face_create(blob, 0);
+    hb_blob_destroy(blob);
+    shaper->font = hb_font_create(face);
+    hb_ot_font_set_funcs(shaper->font);
+    shaper->props.direction = HB_DIRECTION_LTR;
+    shaper->props.script = (hb_script_t) script;
+    shaper->props.language = hb_language_from_string(language, -1);
+    const char *shapers[] = {"ot", NULL};
+    shaper->plan = hb_shape_plan_create(face, &shaper->props, NULL, 0, shapers);
+    hb_face_destroy(face);
+    return shaper;
+}
+
+void reference_free(Shaper *shaper) {
+    hb_shape_plan_destroy(shaper->plan);
+    hb_font_destroy(shaper->font);
+    free(shaper);
+}
+
+unsigned reference_shape(Shaper *shaper, hb_buffer_t *buffer, const char *utf8, int length, int run_length) {
+    hb_buffer_clear_contents(buffer);
+    hb_buffer_set_segment_properties(buffer, &shaper->props);
+    hb_buffer_add_utf8(buffer, utf8, length, 0, run_length);
+    if (!hb_shape_plan_execute(shaper->plan, shaper->font, buffer, NULL, 0)) abort();
+    return hb_buffer_get_length(buffer);
+}
+
+void reference_glyph(hb_buffer_t *buffer, unsigned index, uint32_t *info, int32_t *pos) {
+    const hb_glyph_info_t *glyph = hb_buffer_get_glyph_infos(buffer, NULL) + index;
+    const hb_glyph_position_t *at = hb_buffer_get_glyph_positions(buffer, NULL) + index;
+    info[0] = glyph->codepoint;
+    info[1] = glyph->cluster;
+    info[2] = hb_glyph_info_get_glyph_flags(glyph);
+    pos[0] = at->x_advance;
+    pos[1] = at->y_advance;
+    pos[2] = at->x_offset;
+    pos[3] = at->y_offset;
+}
+
+uint64_t thread_cpu_ns(void) {
+    #if defined(__wasi__)
+  return 0;
+#else
+  struct timespec ts;
+  if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts) != 0) abort();
+  return (uint64_t) ts.tv_sec * 1000000000 + (uint64_t) ts.tv_nsec;
+#endif
+}
