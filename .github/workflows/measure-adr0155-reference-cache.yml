@@ -1,0 +1,110 @@
+name: Reference cache measurement for ADRs 0155 and 0156
+
+on:
+  push:
+    branches: [codex/measure-adr0155-reference-cache]
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      PROBE_KEY: adr0155-measurement-${{ github.run_id }}-${{ github.run_attempt }}-linux
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prepare pinned toolchain, library, and fixtures
+        run: |
+          rustup toolchain install
+          sudo apt-get update -qq
+          sudo apt-get install -y libpng-dev zstd
+          awk '$1 == "harfbuzz" || $1 == "freetype"' testdata.lock > "$RUNNER_TEMP/adr0155-testdata.lock"
+          sh scripts/fetch-testdata.sh "$RUNNER_TEMP/adr0155-testdata.lock"
+          awk '$1 ~ /^(color-cff|color-sbix|color-license|cmr10-pfb|cmr10-license)$/' fonts.lock > "$RUNNER_TEMP/adr0155-fonts.lock"
+          awk '$1 ~ /^(color-cff|color-sbix|cmr10-pfb)$/' conformance/fonts.tsv > "$RUNNER_TEMP/adr0155-fonts.tsv"
+          sh scripts/fetch-fonts.sh "$RUNNER_TEMP/adr0155-fonts.lock" "$RUNNER_TEMP/adr0155-fonts.tsv"
+      - name: Compile and verify freshly built references
+        run: sh scripts/measure-adr0155-reference-cache.sh build
+      - name: Start measuring cache saves
+        run: sh scripts/measure-adr0155-reference-cache.sh stamp
+      - name: Save raster-sofel
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/adr0155-reference-probe/bin/color
+          key: ${{ env.PROBE_KEY }}-raster-sofel
+      - name: Save raster-libm
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/adr0155-reference-probe/bin/color-libm
+          key: ${{ env.PROBE_KEY }}-raster-libm
+      - name: Save varc-musl
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/adr0155-reference-probe/bin/varc
+          key: ${{ env.PROBE_KEY }}-varc-musl
+      - name: Record saves and move freshly built executables aside
+        run: |
+          sh scripts/measure-adr0155-reference-cache.sh elapsed save-three-caches
+          sh scripts/measure-adr0155-reference-cache.sh stash
+          sh scripts/measure-adr0155-reference-cache.sh stamp
+      - name: Restore raster-sofel
+        id: restore-raster-sofel
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/adr0155-reference-probe/bin/color
+          key: ${{ env.PROBE_KEY }}-raster-sofel
+          fail-on-cache-miss: true
+      - name: Record raster-sofel restore
+        env:
+          CACHE_HIT: ${{ steps.restore-raster-sofel.outputs.cache-hit }}
+        run: |
+          test "$CACHE_HIT" = true
+          sh scripts/measure-adr0155-reference-cache.sh elapsed restore-raster-sofel
+          sh scripts/measure-adr0155-reference-cache.sh stamp
+      - name: Restore raster-libm
+        id: restore-raster-libm
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/adr0155-reference-probe/bin/color-libm
+          key: ${{ env.PROBE_KEY }}-raster-libm
+          fail-on-cache-miss: true
+      - name: Record raster-libm restore
+        env:
+          CACHE_HIT: ${{ steps.restore-raster-libm.outputs.cache-hit }}
+        run: |
+          test "$CACHE_HIT" = true
+          sh scripts/measure-adr0155-reference-cache.sh elapsed restore-raster-libm
+          sh scripts/measure-adr0155-reference-cache.sh stamp
+      - name: Restore varc-musl
+        id: restore-varc-musl
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/adr0155-reference-probe/bin/varc
+          key: ${{ env.PROBE_KEY }}-varc-musl
+          fail-on-cache-miss: true
+      - name: Record varc-musl restore
+        env:
+          CACHE_HIT: ${{ steps.restore-varc-musl.outputs.cache-hit }}
+        run: |
+          test "$CACHE_HIT" = true
+          sh scripts/measure-adr0155-reference-cache.sh elapsed restore-varc-musl
+      - name: Compare restored executables and outputs
+        run: sh scripts/measure-adr0155-reference-cache.sh verify
+      - name: Publish timing summary
+        if: always()
+        run: |
+          if [ -f target/adr0155-reference-probe/report/timings.tsv ]; then
+            printf 'Restore and save timings include workflow step boundaries.\n\n' >> "$GITHUB_STEP_SUMMARY"
+            cat target/adr0155-reference-probe/report/timings.tsv >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Upload measurement evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: adr0155-reference-measurement
+          path: target/adr0155-reference-probe/report
+          if-no-files-found: ignore
