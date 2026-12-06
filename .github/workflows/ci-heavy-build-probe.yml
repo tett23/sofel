@@ -1,0 +1,65 @@
+name: Measure conformance target builds
+on:
+  push:
+    branches: [codex/measure-adr0152-builds]
+permissions:
+  contents: read
+jobs:
+  builds:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - name: Compare target sets in ABBA order
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustc -Vv
+          nproc
+          cargo test --locked --release -p sofel-conformance --no-run --test autohint
+          targets=(autohint cff_hint ft_charmap_lookup)
+          limited=()
+          for target in "${targets[@]}"; do
+            limited+=(--test "$target")
+          done
+
+          for round in all-1 heavy-1 heavy-2 all-2; do
+            args=()
+            if [[ "$round" == heavy-* ]]; then
+              args=("${limited[@]}")
+            fi
+            cargo clean --offline --release -p sofel-conformance
+            results="$RUNNER_TEMP/$round"
+            /usr/bin/time -o "$results.time" -f '%e wall s, %U user s, %S system s' \
+              cargo test --locked --offline --release -p sofel-conformance \
+                --no-run --message-format=json "${args[@]}" >"$results.json"
+            jq -r '
+              select(.reason == "compiler-artifact" and .profile.test and .executable != null)
+              | [.target.name, .executable] | @tsv
+            ' "$results.json" >"$results.targets"
+            printf '%s ' "$round"
+            cat "$results.time"
+            wc -l <"$results.targets"
+            expected=3
+            if [[ "$round" == all-* ]]; then
+              expected=97
+            fi
+            test "$(wc -l <"$results.targets")" -eq "$expected"
+            while IFS=$'\t' read -r name executable; do
+              case "$name" in
+                autohint|cff_hint|ft_charmap_lookup)
+                  printf '%s\n' "$name"
+                  printf '%s\t%s\n' "$name" "$(sha256sum "$executable" | cut -d ' ' -f 1)"
+                  ;;
+              esac
+            done <"$results.targets" >"$results.selected"
+            cat "$results.selected"
+            awk 'NF==2' "$results.selected" | LC_ALL=C sort >"$results.sha"
+            test "$(wc -l <"$results.sha")" -eq 3
+            if [[ "$round" != all-1 ]]; then
+              diff -u "$RUNNER_TEMP/all-1.sha" "$results.sha"
+            fi
+          done
