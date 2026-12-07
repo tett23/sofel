@@ -5,11 +5,8 @@ use sofel_png::{
 };
 
 fn adam7() -> Vec<u8> {
-    std::fs::read(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/data/adam7-rgba.png"
-    ))
-    .unwrap()
+    // Embedded so the test also runs on wasm32-wasip1 without file access.
+    include_bytes!("data/adam7-rgba.png").to_vec()
 }
 
 fn filled(scratch: &mut Scratch) {
