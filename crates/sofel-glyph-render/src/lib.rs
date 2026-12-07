@@ -62,8 +62,13 @@ pub fn render_type1<'r>(
 pub mod color_raster;
 mod colr_raster;
 mod face;
+mod text;
 
 pub use face::{FaceImage, FaceRenderError, draw_face_outline, render_face};
+pub use text::{
+    RenderedImage, TextImageError, compose_color_glyphs, compose_gray_glyphs, render_bitmap_strike,
+    render_glyph_color, render_text_color, render_text_gray_face, render_text_gray_sfnt,
+};
 
 use crate::color_raster::SvgImagePainter;
 

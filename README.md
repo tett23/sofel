@@ -24,6 +24,7 @@ From the repository root, install the combined command and list its operations.
 cargo install --locked --path crates/sofel-cli --bin sofel
 sofel help
 sofel render --ppem 48 --text "office & affix" font.ttf > sample.pgm
+sofel render --ppem 48 --color --text "Hello 😀" color-font.ttf > sample.pam
 sofel info --json --face-index 0 font.ttc
 ```
 

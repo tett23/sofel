@@ -144,6 +144,7 @@ dependencies = [
  "sofel-outline",
  "sofel-png",
  "sofel-raster",
+ "sofel-shape",
  "sofel-svg",
  "sofel-type1",
 ]

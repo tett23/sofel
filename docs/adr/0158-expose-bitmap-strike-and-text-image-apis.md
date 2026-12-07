@@ -1,6 +1,6 @@
 # ADR 0158: 埋め込みビットマップグリフと文字列のグレースケールおよびカラー画像合成の公開 API を追加する
 
-Status: accepted-pending
+Status: accepted
 
 ## 文脈
 

@@ -8,11 +8,11 @@
 引数なし、`help`、`-h`、`--help` は操作一覧を、`help NAME`、`NAME -h`、`NAME --help` は使用例を含む詳細を標準出力に書く。
 未知の操作やヘルプ対象は終了コード 2 で診断する。
 
-`sofel render --ppem P (--text TEXT | --text-file PATH) FONT` は一行を一つのランとしてシェーピングし、アウトラインを白地に黒の PGM に描いて標準出力に書く。
-フェイス、可変軸と OpenType フィーチャーを指定できる。
-UTF-8 ファイルの末尾から LF または CRLF を一組だけ除き、前後の空白も送り幅に含める。
-空文字は白い 1 × 1 画素になる。
-入力指定の重複、不正な UTF-8、残った CR や LF は終了コード 2、ファイルの読み込み失敗は終了コード 1 で診断する。
+`sofel render --ppem P [--color [--palette N]] [--no-bitmap] (--text TEXT | --text-file PATH) FONT` は一行を一つのランとしてシェーピングし、通常時は白地に黒の PGM（P5）に、`--color` 指定時は乗算なし RGBA の PAM（P7、`RGB_ALPHA`）に描いて標準出力に書く（[ADR 0071](../adr/0071-unified-sofel-cli.md)、[ADR 0158](../adr/0158-expose-bitmap-strike-and-text-image-apis.md)）。
+フェイス、可変軸、`--palette N`（`--color` 同伴時のみ）、`--no-bitmap`、および OpenType フィーチャーを指定できる。
+UTF-8 ファイルの末尾から LF または CRLF を一組だけ除き、前後の空白や空のグリフも送り幅に含める。
+空文字と空白だけの入力では、通常時は白い PGM（1 × 1 画素、空白は送り幅分の幅）、`--color` 指定時は透明 RGBA の PAM を標準出力に書く。
+入力指定の重複、`--color` を付けない `--palette` の指定、不正な UTF-8、残った CR や LF は終了コード 2、ファイルの読み込み失敗や `Type 42` 以外の旧形式フォントへの `--color --text` 指定は終了コード 1 で診断する。
 
 - `sofel-paint [--face N] [--palette P] [--foreground RRGGBBAA] [--ppem P] [--exact] (--glyph G | --char U+XXXX) FILE`：カラーグリフの塗りの命令を、HarfBuzzの `test/api/test-paint.c` と同じ字下げのテキストで書く。数はCの `%.3g`、`--exact` では `f32` のビットの16進。カラーでないグリフは終了コード1、使い方の誤りは2（[ADR 0023](../adr/0023-color-glyphs.md)）。
 - `sofel-render [--face N] --ppem P [--no-bitmap] [--color [--palette N]] (--glyph G | --char U+XXXX) FILE`：1グリフをヒンティングなしで描き、PGM（P5）を標準出力に書く。位置は注釈の行 `# left <x> top <y>` に書く（[ADR 0012](../adr/0012-antialiased-rasterizer.md)）。そのppemのビットマップがあれば、`--no-bitmap` が無いかぎりそれを書く（32bitはPAM。[ADR 0023](../adr/0023-color-glyphs.md)）。`--color` では、COLRv0のグリフを層の色で描いてPAMで書く。
