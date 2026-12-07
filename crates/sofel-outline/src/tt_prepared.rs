@@ -145,7 +145,9 @@ impl Drop for NativeSizeSlot {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use core::ptr;
+    #[cfg(not(target_os = "wasi"))]
     use std::sync::Barrier;
+    #[cfg(not(target_os = "wasi"))]
     use std::thread;
 
     use super::{Arc, HintTarget, NativeSize, NativeSizeSlot, tt_hint};
@@ -199,24 +201,31 @@ mod tests {
         let slot = NativeSizeSlot::new();
         let (first, first_limit) = prepare(12);
         let (second, second_limit) = prepare(16);
-        let ready = Barrier::new(2);
         let contenders = [(12, &first, first_limit), (16, &second, second_limit)];
+        let candidate = |(ppem, vm, limit): (u16, &Arc<tt_hint::Interpreter>, usize)| NativeSize {
+            key: (ppem, HintTarget::Normal, 40),
+            preparation: Ok((Arc::clone(vm), limit)),
+        };
 
-        let [left, right] = thread::scope(|scope| {
-            let workers = contenders.map(|(ppem, vm, limit)| {
-                let slot = &slot;
-                let ready = &ready;
-                scope.spawn(move || {
-                    let candidate = NativeSize {
-                        key: (ppem, HintTarget::Normal, 40),
-                        preparation: Ok((Arc::clone(vm), limit)),
-                    };
-                    ready.wait();
-                    slot.publish(candidate)
-                })
-            });
-            workers.map(|worker| worker.join().unwrap())
-        });
+        // wasm32-wasip1 has no threads, so the candidates are published in turn there.
+        #[cfg(not(target_os = "wasi"))]
+        let [left, right] = {
+            let ready = Barrier::new(2);
+            thread::scope(|scope| {
+                let workers = contenders.map(|contender| {
+                    let slot = &slot;
+                    let ready = &ready;
+                    scope.spawn(move || {
+                        let candidate = candidate(contender);
+                        ready.wait();
+                        slot.publish(candidate)
+                    })
+                });
+                workers.map(|worker| worker.join().unwrap())
+            })
+        };
+        #[cfg(target_os = "wasi")]
+        let [left, right] = contenders.map(|contender| slot.publish(candidate(contender)));
 
         assert!(ptr::eq(left, right));
         let (winner, loser) = if left.key.0 == 12 {
