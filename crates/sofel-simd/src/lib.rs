@@ -13,10 +13,35 @@
 
 pub mod scalar;
 
+#[cfg(target_arch = "aarch64")]
+mod aarch64;
+#[cfg(any(
+    all(target_arch = "aarch64", target_feature = "aes"),
+    all(target_arch = "x86_64", target_feature = "pclmulqdq")
+))]
+mod crc_fold;
+#[cfg(target_arch = "x86_64")]
+mod x86_64;
+
+#[cfg(all(target_arch = "aarch64", target_feature = "aes"))]
+use aarch64::crc32 as crc32_kernel;
+#[cfg(not(any(
+    all(target_arch = "aarch64", target_feature = "aes"),
+    all(target_arch = "x86_64", target_feature = "pclmulqdq")
+)))]
+use scalar::crc32 as crc32_kernel;
+#[cfg(all(target_arch = "x86_64", target_feature = "pclmulqdq"))]
+use x86_64::crc32 as crc32_kernel;
+
 /// IEEE CRC-32, as stored in PNG chunks and gzip members: the value of
 /// [`scalar::crc32`].
+///
+/// Folds 16-byte blocks with the carry-less multiplication of PMULL on
+/// aarch64 with the `aes` feature and of PCLMULQDQ on x86_64 with the
+/// `pclmulqdq` feature. wasm32 has no such instruction in simd128 and
+/// uses the scalar implementation.
 pub fn crc32(data: &[u8]) -> u32 {
-    scalar::crc32(data)
+    crc32_kernel(data)
 }
 
 /// Adler-32 (RFC 1950), as stored at the end of zlib streams: the value of
