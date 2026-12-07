@@ -1,0 +1,6 @@
+# Additional open-source CJK fonts supplementing macOS system + repo corpora to exceed 100,000 unique codepoints.
+# file_name	archive_url	extracted_member	sha256	bytes	license
+PlangothicP1-Regular.otf	https://github.com/Fitzgerald-Porthmouth-Koenigsegg/Plangothic_Project/releases/download/V2.9.5795/Plangothic-OTF-V2.9.5795.zip	PlangothicP1-Regular.otf	4ebc57d7f49007edbbae623c9ecbd664d95825cd3dd8d75aee4d86da05cfbbd3	18228520	OFL-1.1
+PlangothicP2-Regular.otf	https://github.com/Fitzgerald-Porthmouth-Koenigsegg/Plangothic_Project/releases/download/V2.9.5795/Plangothic-OTF-V2.9.5795.zip	PlangothicP2-Regular.otf	d38f1d56c462cb4c68d20614810a5624e433da40c340edbec29cd3135ffb3b85	10634388	OFL-1.1
+Plangothic.ttc	https://github.com/Fitzgerald-Porthmouth-Koenigsegg/Plangothic_Project/releases/download/V2.9.5795/Plangothic-OTF-V2.9.5795.zip	Plangothic.ttc	1d793601daaad8049814cef8af133739d7dcda0e9a5c0824f718892dccc1b405	28862888	OFL-1.1
+BabelStoneHan.ttf	https://www.babelstone.co.uk/Fonts/Download/BabelStoneHan.zip	BabelStoneHan.ttf	d8bb747b3fdccd84a60bd0aa56bb90937270d0bd15f1101cd8f2a5a3709dd0a3	51971284	BabelStone-Han-1995-Arphic

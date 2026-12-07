@@ -26,6 +26,22 @@ pub struct BgraImage {
     pub pixels: Vec<u8>,
 }
 
+/// An unpremultiplied straight RGBA image placed like [`BgraImage`]: 4 bytes
+/// per pixel (`r`, `g`, `b`, `a`), `4 × width` bytes per row, rows from the top.
+#[derive(Clone, Default, PartialEq, Eq, Debug)]
+pub struct RgbaImage {
+    /// The x of the left column, in pixels from the origin.
+    pub left: i32,
+    /// The y of the top edge, in pixels upwards from the origin.
+    pub top: i32,
+    /// The number of columns.
+    pub width: u32,
+    /// The number of rows.
+    pub rows: u32,
+    /// The straight RGBA pixels.
+    pub pixels: Vec<u8>,
+}
+
 fn usize_of(v: u32) -> usize {
     usize::try_from(v).unwrap_or(usize::MAX)
 }
@@ -33,6 +49,37 @@ fn usize_of(v: u32) -> usize {
 /// `a * b / 255` in `int`, truncated, of values in 0..=255.
 fn mul_div255(a: u32, b: u32) -> u32 {
     a.saturating_mul(b) / 255
+}
+
+/// Converts premultiplied BGRA rows `pitch` bytes apart into tight straight RGBA bytes,
+/// rounding `(c * 255 + a / 2) / a` (`0` when `a == 0`, clamped at `255`).
+pub fn unpremultiply_bgra_to_rgba(pixels: &[u8], width: u32, rows: u32, pitch: usize) -> Vec<u8> {
+    let w = usize_of(width);
+    let h = usize_of(rows);
+    let row_bytes = w.saturating_mul(4).min(pitch);
+    let max_rows = pixels
+        .len()
+        .checked_div(pitch)
+        .map_or(0, |available| h.min(available));
+    let mut out = Vec::with_capacity(max_rows.saturating_mul(row_bytes));
+    for y in 0..h {
+        let start = y.saturating_mul(pitch);
+        let Some(row) = pixels.get(start..start.saturating_add(row_bytes)) else {
+            break;
+        };
+        for &[b, g, r, a] in row.as_chunks::<4>().0.iter().take(w) {
+            let un = |c: u8| {
+                let v = u32::from(c)
+                    .saturating_mul(255)
+                    .saturating_add(u32::from(a) / 2)
+                    .checked_div(u32::from(a))
+                    .unwrap_or(0);
+                u8::try_from(v.min(255)).unwrap_or(255)
+            };
+            out.extend([un(r), un(g), un(b), a]);
+        }
+    }
+    out
 }
 
 impl BgraImage {
@@ -43,6 +90,18 @@ impl BgraImage {
             ..BgraImage::default()
         };
         self.pixels.clear();
+    }
+
+    /// Converts this premultiplied BGRA image into a straight RGBA image.
+    pub fn to_unpremultiplied_rgba(&self) -> RgbaImage {
+        let pitch = usize_of(self.width).saturating_mul(4);
+        RgbaImage {
+            left: self.left,
+            top: self.top,
+            width: self.width,
+            rows: self.rows,
+            pixels: unpremultiply_bgra_to_rgba(&self.pixels, self.width, self.rows, pitch),
+        }
     }
 }
 

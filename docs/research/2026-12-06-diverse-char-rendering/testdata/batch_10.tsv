@@ -1,0 +1,11 @@
+codepoint	char	script	workload_mode	color_format	font_kind	font_path	face_index	glyph_id
+U+1F686	🚆	Zyyy	color	sbix	glyf_static	$MACOS/SystemFonts/Apple Color Emoji.ttc	0	2299
+U+12E5	ዥ	Ethi	hinted_native	none	glyf_var	$MACOS/SystemFonts/Supplemental/KefaIII.ttf	0	946
+U+0D29	ഩ	Mlym	hinted_native	none	glyf_static	$MACOS/SystemFonts/Supplemental/Malayalam MN.ttc	0	152
+U+169EA	𖧪	Bamu	hinted_auto	none	glyf_static	$MACOS/SystemFonts/Supplemental/NotoSansBamum-Regular.ttf	0	582
+U+1DF59	𝽙	Latn	gray_unhinted	none	cff_static	$TESTDATA/diverse-extra-fonts/Plangothic.ttc	1	26012
+U+11115	𑄕	Cakm	hinted_auto	none	glyf_static	$MACOS/SystemFonts/Supplemental/NotoSansChakma-Regular.ttf	0	45
+U+09AB	ফ	Beng	hinted_native	none	cff_static	$MACOS/SystemFonts/KohinoorBangla.ttc	0	53
+U+1BC5C	𛱜	Dupl	hinted_auto	none	cff_static	$TESTDATA/diverse-extra-fonts/Plangothic.ttc	1	24102
+U+0B18	ଘ	Orya	hinted_native	none	glyf_static	$MACOS/SystemFonts/Supplemental/Oriya Sangam MN.ttc	1	134
+U+10F18	𐼘	Sogo	hinted_auto	none	cff_static	$TESTDATA/diverse-extra-fonts/Plangothic.ttc	1	13815

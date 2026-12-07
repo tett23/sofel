@@ -31,6 +31,9 @@ sofel-container sofel-inflate
 sofel-container sofel-lzw
 sofel-container sofel-bzip2
 sofel-container sofel-woff
+# ADR 0157: full-format validation with outer container unwrapping
+sofel-validate sofel-container
+sofel-validate sofel-font
 sofel-font sofel-read
 sofel-font sofel-type1
 sofel-font sofel-pfr
@@ -68,6 +71,8 @@ sofel-glyph-render sofel-svg
 sofel-glyph-render sofel-type1
 sofel-glyph-render sofel-geom
 sofel-glyph-render sofel-png
+# ADR 0158: text shaping for string image composition
+sofel-glyph-render sofel-shape
 sofel-cli *
 # The C ABI (ADR 0015) depends on the library crates one by one, and on
 # sofel-cli only in its tests: sofel-cli is not built for wasm (ADR 0004,
@@ -128,6 +133,7 @@ sofel-conformance *
 !no_std sofel-svg
 !no_std sofel-type1
 !no_std sofel-unicode
+!no_std sofel-validate
 !no_std sofel-vector
 !no_std sofel-woff
 !no_std sofel-write

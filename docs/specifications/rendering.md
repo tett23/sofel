@@ -76,6 +76,8 @@
 - `sofel-raster` の `blend_layer` は、8bitの被覆率の画像を色で重ねて乗算済みのBGRAの画像（`BgraImage`）に足す。FreeTypeの `tt_face_colr_blend_layer` と同じく、最初の画素のある層で画像の箱を決め（画素の無い層では箱を決めず、次の層が決めなおす）、以後の層で箱を広げて写しなおし、画素ごとに整数で重ねる（`fa = alpha × coverage / 255`、`dst × (255 − fa) / 255 + color × fa / 255`）。
 - `sofel_glyph_render::render_color` の COLRv0 経路は、FreeType の `FT_LOAD_COLOR | FT_LOAD_NO_HINTING | FT_LOAD_NO_BITMAP` と `FT_RENDER_MODE_NORMAL` の描画に従う。グリフ自身の輪郭をロードしてから、レイヤーを元の順に読み、`glyph::render` で描いて `blend_layer` で重ねる。基本グリフが指す範囲がレイヤー配列を越えれば、そのグリフにレイヤーは無い。範囲内では、グリフ番号がグリフ数以上か、色番号がパレットの項目数以上で前景色（0xFFFF）でもないレコードの直前までを描く。`color_layers` は同じレイヤー列を配列で返す。描画経路はレイヤーを逐次読み、`PaintOptions` の前景色、フォントの CPAL、またはカスタムパレットの各色を必要なときに取得する。最初から有効なレイヤーが無ければ、ロード済みの本体輪郭を灰色で描く。レイヤーの描画に失敗した場合は、カラー画像を消し、本体輪郭をロードし直して灰色で描く（`ColorGlyph::Gray`）。[root ADR 0130](../adr/0130-stream-colrv0-layers-and-palette.md)
 - 要求 ppem と一致するストライクがなく、`--color` で埋め込み PNG を使う場合、画像のクリップと変換を適用し、乗算済み BGRA を双線形補間する。PNG のアルファの乗算と画像座標は HarfBuzz raster に合わせる。ストライクが一致する場合は従来の FreeType 互換の画像を使う（[ADR 0066](../adr/0066-color-glyph-pixels.md)）。
+- `sofel_glyph_render` は、`FT_Match_Size` に一致する埋め込みストライクを返す `render_bitmap_strike` と、ストライク優先付きの単字カラー描画 `render_glyph_color`、および一行の文字列合成（`compose_gray_glyphs`、`render_text_gray_sfnt`、`render_text_gray_face`、`compose_color_glyphs`、`render_text_color`）を公開する（[ADR 0158](../adr/0158-expose-bitmap-strike-and-text-image-apis.md)）。`render_text_color` は `glyf_extents`、`sofel_color::scaled_glyph_extents`、`outlines.glyph_extents` で配置境界を求め、空白などの空グリフではエラーにせず送り幅だけを進めて、モノクロ輪郭には前景色を乗せてから出力順に `SrcOver` で合成する。
+- `sofel_raster` は、乗算なし RGBA の画像型 `RgbaImage` と、乗算済み BGRA からの変換関数 `unpremultiply_bgra_to_rgba`（および `BgraImage::to_unpremultiplied_rgba`）を公開する（[ADR 0158](../adr/0158-expose-bitmap-strike-and-text-image-apis.md)）。各チャンネルは `a == 0` なら `0`、それ以外は `(c * 255 + a / 2) / a` の `255` 上限値へ変換する。
 - `sofel-render --color [--palette N]` は、COLRv0、輪郭と矩形でクリップした COLRv1 の線形・放射・扇形グラデーションと、`rect`、`circle`、`path` と単色または線形・放射グラデーションからなる OT-SVG のグリフをPAM（乗算済みでない値に直す）で書く。OT-SVG の描画では、文書で選んだグリフの図形とクリップパスを重ね、その範囲を `Painter` の単色またはグラデーションの塗り命令で描く。OT-SVG では対象グリフの要素を選び、`defs` の停止点、`stop-opacity`、図形の境界ボックス、`gradientTransform`、グループの `transform` を適用し、図形の順に重ねる（[ADR 0072](../adr/0072-color-gallery-acceptance.md)）。前景色は、パレットに暗い背景向けの印があれば白、無ければ黒とする。
 - COLRv1 の回転・せん断を含む矩形クリップは、変換後の四辺に対して画素中心の内外を調べ、外側のカバレッジを 0 にする。反転した変換では頂点の巡回方向を逆にして判定する（[ADR 0066](../adr/0066-color-glyph-pixels.md)）。
 - COLRv1 のグループは透明な描画面から始め、描き終えた面を28種の合成モードで直前の面に重ねる。単色の図形とグリフの輪郭にはクリップの被覆率を適用する（[ADR 0066](../adr/0066-color-glyph-pixels.md)）。
@@ -93,3 +95,21 @@
 - 重なりのときは、画素ごとに16個の副標本の `(coverage + 8) / 16` を16bitで合計し、最後に `min(合計, 255)` とする。合計は256以下なので、FreeTypeの標本ごとの `sum - (sum >> 8)` と同じ値になる（[ADR 0014](../adr/0014-raster-sweep-touched-cells.md)）。
 - FreeTypeは、輪郭をビットマップの原点へ動かしてから（重なりの印があればさらに4倍してから）命令に変換する。暗黙の曲線上の点（中点の0への切り捨て）はこの順序で決まるので、完全に一致させるには、`sofel_outline::load` で点を読み、`sofel_raster::pixel_box` で箱を求め、`Scratch::decompose` に `PixelBox::shift()` と倍率を渡して命令に変換し、`Rasterizer::render_placed` で描く。この手順は `sofel_glyph_render::render` にまとめてある。`Rasterizer::render` は、記録した命令をあとから動かすので、中点のある輪郭では1画素の値が1〜2ずれることがある。
 - HarfBuzz 15.1.0のテストのフォントで、FreeTypeが開けるglyf、CFF、CFF2のフェイスを12、24、48画素で比べ、期待する失敗は無い。CFFのグリフは重なりの印を持たず、非ゼロ規則で描く（FreeTypeの `REVERSE_FILL` と `HIGH_PRECISION` はsmoothのラスタライザが見ない）。
+
+## PNGの読み書き（`sofel-png`）
+
+`sofel-png` は静的PNGの復号と符号化を受け持ち、外部のクレートを使わず `sofel-inflate` だけに依存する（[ADR 0066](../adr/0066-color-glyph-pixels.md)、[ADR 0159](../adr/0159-add-grayscale-and-rgba-png-encoder.md)）。
+復号は `decode`、`decode_for_paint`、`decode_rgba` で提供し、呼び出し側が指定した画素数の上限 `max_pixels` の範囲で色型0、2、3、4、6およびAdam7インターレースを読む。
+
+符号化は `encode_gray` と `encode_rgba` の2関数で提供する（[ADR 0159](../adr/0159-add-grayscale-and-rgba-png-encoder.md)）。
+`encode_gray(width, height, pixels)` は1画素1バイトの8ビットグレースケール配列（`0` を黒、`255` を白とし、値は反転しない）を色型0（ビット深度8、フィルタ0）として符号化する。
+`encode_rgba(width, height, pixels)` は1画素4バイトでパディングのないストレートRGBA配列（`[r, g, b, a]`）を色型6（ビット深度8、フィルタ0）として符号化する。
+出力のバイト列はPNGシグネチャに続いて `IHDR`、1つ以上の `IDAT`、`IEND` の順に並び、すべてのチャンクに `sofel_inflate::crc32` のCRC-32を付与する。
+`IDAT` の本体は各走査線の先頭にフィルタバイト0を置いた列をRFC 1950のzlib形式（固定ハフマン、距離1の繰り返し、Adler-32）で圧縮し、チャンク長が `i32::MAX` を超える場合は複数の `IDAT` チャンクに分ける。
+圧縮とチャンク分割の手順は決定的なため、ネイティブと `wasm32` で同一のバイト列を生成する。
+
+不正な寸法や配列長の入力に対してはパニックせずにエラーを返す。
+幅または高さが0の場合、または `i32::MAX` を超える場合は `Error::Invalid` を返す。
+寸法から総バイト数への乗算が `usize` で桁あふれする場合は `Error::Limit` を返し、総バイト数が求まったうえで `pixels.len()` が一致しない場合は `Error::Invalid` を返す。
+
+符号化は最小の構成に限定し、動的ハフマン符号化、フィルタ0以外の探索、パレットPNG、16ビット深度、インターレース書き出し、および補助チャンクの書き込みは行わない。

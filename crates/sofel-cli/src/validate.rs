@@ -1,20 +1,13 @@
-//! `sofel-validate`: validate sfnt, CEF and bare CFF fonts (ADR 0008, 0065).
+//! `sofel-validate`: validate sfnt, CEF, bare CFF, and legacy fonts (ADR 0008, 0065, 0157).
 
-use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::io::Write;
 use std::path::Path;
 
-use sofel_bitmapfont::noalloc::Problem as BitmapProblem;
-use sofel_bitmapfont::pcf::PcfFont;
-use sofel_pfr::PfrFace;
-use sofel_read::layout::damage::DamageEvent;
-use sofel_read::sfnt::{FontFile, Sfnt};
-use sofel_read::{
-    DetailValue, Diagnostic, Kind, ReadError, Severity, Tag, cff, gdef, gpos, gsub, validate,
+use sofel_read::{DetailValue, Diagnostic, Kind, Severity};
+use sofel_validate::{
+    CollectionLayoutDamage, FaceLayoutDamage, FileValidation, LayoutDamageSummary,
 };
-use sofel_type1::noalloc::Problem as Type1Problem;
 
 use crate::json;
 
@@ -63,14 +56,6 @@ Exit status:
      validated
 ";
 
-/// A BDF or PCF validator (ADR 0096).
-type BitmapValidator = fn(&[u8], &mut dyn FnMut(BitmapProblem));
-/// A PFA or PFB validator, with its output limit (ADR 0096).
-type Type1Validator = fn(&[u8], usize, &mut dyn FnMut(Type1Problem));
-
-/// The largest decoded Type 1, CID and Type 42 data the validators accept.
-const MAX_OUTPUT: usize = 67_108_864;
-
 /// Runs the command with `args` (without the program name). Returns the
 /// exit status.
 pub fn run(args: &[OsString], out: &mut dyn Write, err: &mut dyn Write) -> i32 {
@@ -108,170 +93,9 @@ pub fn run(args: &[OsString], out: &mut dyn Write, err: &mut dyn Write) -> i32 {
             }
         };
         let name = path.display().to_string();
-        let bytes = match crate::font_input::unpack(bytes) {
-            Ok(bytes) => bytes,
-            Err(d) => {
-                emit_diagnostic(&name, None, d, as_json, out, &mut errors);
-                continue;
-            }
-        };
-        // Type 1 and bitmap formats: their validators (ADR 0096).
-        let container = |tag: &[u8; 4], offset: usize, reason: &'static str| Diagnostic {
-            table: Tag::new(tag),
-            offset: u32::try_from(offset).unwrap_or(u32::MAX),
-            severity: Severity::Error,
-            kind: Kind::InvalidFontContainer { reason },
-        };
-        if sofel_bitmapfont::winfnt::WinFont::is_win_font(&bytes) {
-            let tag = if bytes.starts_with(b"MZ") {
-                b"FON "
-            } else {
-                b"FNT "
-            };
-            sofel_bitmapfont::winfnt::WinFont::validate(&bytes, &mut |p| {
-                let d = container(tag, p.offset, p.reason);
-                emit_diagnostic(&name, p.face, d, as_json, out, &mut errors);
-            });
-            continue;
-        }
-        let bitmap_validator: Option<(&[u8; 4], BitmapValidator)> =
-            if sofel_bitmapfont::BdfFont::is_bdf(&bytes) {
-                Some((b"BDF ", sofel_bitmapfont::BdfFont::validate))
-            } else if PcfFont::is_pcf(&bytes) {
-                Some((b"PCF ", PcfFont::validate))
-            } else {
-                None
-            };
-        if let Some((tag, validator)) = bitmap_validator {
-            validator(&bytes, &mut |p| {
-                let d = container(tag, p.offset, p.reason);
-                emit_diagnostic(&name, None, d, as_json, out, &mut errors);
-            });
-            continue;
-        }
-        let pfa = sofel_font::Type1Source::has_text_header(&bytes);
-        if pfa || bytes.first() == Some(&0x80) {
-            let (tag, validator): (&[u8; 4], Type1Validator) = if pfa {
-                (b"PFA ", sofel_type1::source::validate_pfa)
-            } else {
-                (b"PFB ", sofel_type1::source::validate_pfb)
-            };
-            validator(&bytes, MAX_OUTPUT, &mut |p| {
-                let d = container(tag, p.offset, p.reason);
-                emit_diagnostic(&name, None, d, as_json, out, &mut errors);
-            });
-            continue;
-        }
-        if bytes.first() == Some(&1) {
-            cff::validate_bare(&bytes, &mut |diagnostic| {
-                emit_diagnostic(&name, None, diagnostic, as_json, out, &mut errors)
-            });
-            continue;
-        }
-        if bytes.starts_with(b"%!PS-TrueTypeFont") {
-            let mut wrapper_ok = true;
-            sofel_type1::type42::validate(&bytes, MAX_OUTPUT, &mut |p| {
-                wrapper_ok = false;
-                let d = container(b"T42 ", p.offset, p.reason);
-                emit_diagnostic(&name, None, d, as_json, out, &mut errors);
-            });
-            // The sfnt inside is validated like any sfnt; joining it is the
-            // caller's allocation, not the validator's.
-            if wrapper_ok
-                && let Ok(source) = sofel_type1::type42::Type42Source::parse(&bytes, MAX_OUTPUT)
-            {
-                match Sfnt::new(source.sfnt()) {
-                    Ok(sfnt) => {
-                        validate_face(&sfnt, &name, None, as_json, out, &mut errors);
-                    }
-                    Err(error) => emit_diagnostic(
-                        &name,
-                        None,
-                        file_diagnostic(error),
-                        as_json,
-                        out,
-                        &mut errors,
-                    ),
-                }
-            }
-            continue;
-        }
-        if bytes.starts_with(b"PFR0") {
-            let report = |font, offset, out: &mut dyn Write, errors: &mut bool| {
-                emit_diagnostic(
-                    &name,
-                    font,
-                    Diagnostic {
-                        table: Tag::new(b"PFR "),
-                        offset: u32::try_from(offset).unwrap_or(u32::MAX),
-                        severity: Severity::Error,
-                        kind: Kind::InvalidFontContainer {
-                            reason: "invalid PFR resource",
-                        },
-                    },
-                    as_json,
-                    out,
-                    errors,
-                );
-            };
-            let count = match PfrFace::read_positioned(&bytes, 0) {
-                Ok(face) => u32::from(face.face_count()),
-                Err((_, offset)) => {
-                    report(None, offset, out, &mut errors);
-                    continue;
-                }
-            };
-            for index in 1..count {
-                if let Err((_, offset)) = PfrFace::read_positioned(&bytes, index) {
-                    report(Some(index), offset, out, &mut errors);
-                }
-            }
-            continue;
-        }
-        if bytes.starts_with(b"%!PS-Adobe-3.0 Resource-CIDFont") {
-            sofel_type1::cid::validate(&bytes, MAX_OUTPUT, &mut |p| {
-                let d = container(b"CID ", p.offset, p.reason);
-                emit_diagnostic(&name, None, d, as_json, out, &mut errors);
-            });
-            continue;
-        }
-        match FontFile::new(&bytes) {
-            Err(e) => emit_diagnostic(&name, None, file_diagnostic(e), as_json, out, &mut errors),
-            Ok(FontFile::Sfnt(s)) if cff::is_cef(&s) => {
-                let mut report = |d| emit_diagnostic(&name, None, d, as_json, out, &mut errors);
-                validate::directory(&s, &mut report);
-                if let Some(data) = s.table(cff::TAG) {
-                    cff::validate_bare(data, &mut report);
-                }
-                if let Some(data) = s.table(sofel_font::read::cmap::TAG) {
-                    sofel_font::read::cmap::validate(data, None, &mut report);
-                }
-            }
-            Ok(FontFile::Sfnt(s)) => {
-                validate_face(&s, &name, None, as_json, out, &mut errors);
-            }
-            Ok(FontFile::Collection(c)) => {
-                validate::collection(&c, &mut |d| {
-                    emit_diagnostic(&name, None, d, as_json, out, &mut errors)
-                });
-                validate_faces(
-                    (0..c.num_fonts()).filter_map(|i| c.font(i).ok().map(|s| (i, s))),
-                    &name,
-                    as_json,
-                    out,
-                    &mut errors,
-                );
-            }
-            Ok(FontFile::Dfont(d)) => {
-                validate_faces(
-                    (0..d.num_fonts()).filter_map(|i| d.font(i).ok().map(|s| (i, s))),
-                    &name,
-                    as_json,
-                    out,
-                    &mut errors,
-                );
-            }
-        }
+        let result = sofel_validate::validate(&bytes);
+        errors |= result.has_errors();
+        emit_validation(&name, &result, as_json, out);
     }
     if unreadable {
         2
@@ -282,278 +106,226 @@ pub fn run(args: &[OsString], out: &mut dyn Write, err: &mut dyn Write) -> i32 {
     }
 }
 
-fn validate_faces<'a>(
-    faces: impl Iterator<Item = (u32, Sfnt<'a>)>,
-    name: &str,
-    as_json: bool,
-    out: &mut dyn Write,
-    errors: &mut bool,
-) {
-    let summaries: Vec<_> = faces
-        .filter_map(|(i, face)| {
-            validate_face(&face, name, Some(i), as_json, out, errors).map(|summary| (i, summary))
-        })
-        .collect();
-    if !summaries.is_empty() {
-        let line = if as_json {
-            total_json(name, &summaries)
-        } else {
-            total_text(name, &summaries)
-        };
-        let _ = writeln!(out, "{line}");
+fn emit_validation(path: &str, result: &FileValidation, as_json: bool, out: &mut dyn Write) {
+    let Some(total) = &result.total_layout_damage else {
+        for d in &result.diagnostics {
+            emit_diagnostic(path, d.font, &d.diagnostic, as_json, out);
+        }
+        for s in &result.layout_damage {
+            emit_summary(path, s.font, &s.summary, as_json, out);
+        }
+        return;
+    };
+
+    let mut diags = result.diagnostics.iter().peekable();
+    let mut summaries = result.layout_damage.iter().peekable();
+    while let Some(d) = diags.peek()
+        && d.font.is_none()
+    {
+        if let Some(d) = diags.next() {
+            emit_diagnostic(path, d.font, &d.diagnostic, as_json, out);
+        }
     }
+    loop {
+        match (
+            diags.peek().and_then(|d| d.font),
+            summaries.peek().and_then(|s| s.font),
+        ) {
+            (Some(df), Some(sf)) if df <= sf => {
+                if let Some(d) = diags.next() {
+                    emit_diagnostic(path, d.font, &d.diagnostic, as_json, out);
+                }
+            }
+            (Some(_), Some(_)) | (None, Some(_)) => {
+                if let Some(s) = summaries.next() {
+                    emit_summary(path, s.font, &s.summary, as_json, out);
+                }
+            }
+            (Some(_), None) => {
+                if let Some(d) = diags.next() {
+                    emit_diagnostic(path, d.font, &d.diagnostic, as_json, out);
+                }
+            }
+            (None, None) => break,
+        }
+    }
+    for s in summaries {
+        emit_summary(path, s.font, &s.summary, as_json, out);
+    }
+    let line = if as_json {
+        total_json(path, total, &result.layout_damage)
+    } else {
+        total_text(path, total, &result.layout_damage)
+    };
+    let _ = writeln!(out, "{line}");
 }
 
 fn emit_diagnostic(
     path: &str,
     font: Option<u32>,
-    diagnostic: Diagnostic,
+    diagnostic: &Diagnostic,
     as_json: bool,
     out: &mut dyn Write,
-    errors: &mut bool,
 ) {
-    *errors |= diagnostic.severity == Severity::Error;
     let line = if as_json {
-        json_line(path, font, &diagnostic)
+        json_line(path, font, diagnostic)
     } else {
-        text_line(path, font, &diagnostic)
+        text_line(path, font, diagnostic)
     };
     let _ = writeln!(out, "{line}");
 }
 
-fn target(tag: Tag) -> bool {
-    tag == gdef::TAG || tag == gsub::TAG || tag == gpos::TAG
-}
-
-#[derive(Default)]
-struct DamageSummary {
-    locations: BTreeMap<(Tag, u32), Vec<Kind>>,
-    unchecked: BTreeMap<(Tag, u32), Vec<Kind>>,
-    limits: BTreeSet<Tag>,
-}
-
-impl DamageSummary {
-    fn record(&mut self, d: Diagnostic) {
-        if target(d.table)
-            && !matches!(
-                d.kind,
-                Kind::LayoutTableDiscarded { .. } | Kind::WorkLimitExceeded
-            )
-        {
-            let reasons = self.locations.entry((d.table, d.offset)).or_default();
-            if !reasons.contains(&d.kind) {
-                reasons.push(d.kind);
-            }
-        }
-    }
-
-    fn extra(&mut self, event: DamageEvent) {
-        match event {
-            DamageEvent::Unchecked {
-                table,
-                source,
-                reason,
-            } => {
-                let reasons = self.unchecked.entry((table, source)).or_default();
-                if !reasons.contains(&reason) {
-                    reasons.push(reason);
-                }
-            }
-            DamageEvent::WorkLimit { table } => {
-                self.limits.insert(table);
-            }
-            DamageEvent::Diagnostic(_) => {}
-        }
-    }
-
-    fn complete(&self) -> bool {
-        self.unchecked.is_empty() && self.limits.is_empty()
-    }
-
-    fn text(&self, path: &str, font: Option<u32>) -> String {
-        let face = font.map(|n| format!("#{n}")).unwrap_or_default();
-        let count = self.locations.len();
-        let status = if self.complete() {
-            format!("{count}")
-        } else {
-            format!("at least {count}")
-        };
-        let mut line = format!(
-            "{path}{face}: layout damage: {status} location(s); {}",
-            if self.complete() {
-                "complete"
-            } else {
-                "incomplete"
-            }
-        );
-        for ((tag, source), reasons) in &self.unchecked {
-            for reason in reasons {
-                line.push_str(&format!("; unchecked {tag}+{source:#x}: {reason}"));
-            }
-        }
-        for tag in &self.limits {
-            line.push_str(&format!("; unchecked {tag}: work limit exceeded"));
-        }
-        line
-    }
-
-    fn json(&self, path: &str, font: Option<u32>) -> String {
-        let reasons = |items: &[Kind]| {
-            format!(
-                "[{}]",
-                items
-                    .iter()
-                    .map(|reason| json::object([
-                        ("kind", json::string(reason.id())),
-                        ("message", json::string(&reason.to_string())),
-                    ]))
-                    .collect::<Vec<_>>()
-                    .join(",")
-            )
-        };
-        let locations = self
-            .locations
-            .iter()
-            .map(|(&(tag, offset), kinds)| {
-                json::object([
-                    ("table", json::string(&tag.to_string())),
-                    ("offset", offset.to_string()),
-                    ("reasons", reasons(kinds)),
-                ])
-            })
-            .collect::<Vec<_>>()
-            .join(",");
-        let unchecked = self
-            .unchecked
-            .iter()
-            .map(|(&(tag, offset), kinds)| {
-                json::object([
-                    ("table", json::string(&tag.to_string())),
-                    ("offset", offset.to_string()),
-                    ("reasons", reasons(kinds)),
-                ])
-            })
-            .collect::<Vec<_>>()
-            .join(",");
-        let limits = self
-            .limits
-            .iter()
-            .map(|tag| json::string(&tag.to_string()))
-            .collect::<Vec<_>>()
-            .join(",");
-        json::object([
-            ("path", json::string(path)),
-            (
-                "font",
-                font.map_or_else(|| "null".to_string(), |n| n.to_string()),
-            ),
-            ("kind", json::string("layout_damage_summary")),
-            ("damage_count", self.locations.len().to_string()),
-            ("complete", self.complete().to_string()),
-            ("locations", format!("[{locations}]")),
-            ("unchecked", format!("[{unchecked}]")),
-            ("work_limit_tables", format!("[{limits}]")),
-        ])
-    }
-}
-
-fn validate_face(
-    sfnt: &Sfnt<'_>,
+fn emit_summary(
     path: &str,
     font: Option<u32>,
+    summary: &LayoutDamageSummary,
     as_json: bool,
     out: &mut dyn Write,
-    errors: &mut bool,
-) -> Option<DamageSummary> {
-    let has_layout = [gdef::TAG, gsub::TAG, gpos::TAG]
-        .iter()
-        .any(|&tag| sfnt.table(tag).is_some());
-    let summary = RefCell::new(DamageSummary::default());
-    validate::sfnt_with_layout_damage(
-        sfnt,
-        &mut |d| {
-            summary.borrow_mut().record(d);
-            emit_diagnostic(path, font, d, as_json, out, errors);
-        },
-        &mut |event| summary.borrow_mut().extra(event),
-    );
-    if has_layout {
-        let summary = summary.into_inner();
-        let line = if as_json {
-            summary.json(path, font)
-        } else {
-            summary.text(path, font)
-        };
-        let _ = writeln!(out, "{line}");
-        Some(summary)
+) {
+    let line = if as_json {
+        summary_json(summary, path, font)
     } else {
-        None
-    }
+        summary_text(summary, path, font)
+    };
+    let _ = writeln!(out, "{line}");
 }
 
-fn total_text(path: &str, faces: &[(u32, DamageSummary)]) -> String {
-    let count: usize = faces.iter().map(|(_, s)| s.locations.len()).sum();
-    let complete = faces.iter().all(|(_, s)| s.complete());
-    let amount = if complete {
-        count.to_string()
+fn reasons_json(items: &[Kind]) -> String {
+    format!(
+        "[{}]",
+        items
+            .iter()
+            .map(|reason| json::object([
+                ("kind", json::string(reason.id())),
+                ("message", json::string(&reason.to_string())),
+            ]))
+            .collect::<Vec<_>>()
+            .join(",")
+    )
+}
+
+fn summary_text(summary: &LayoutDamageSummary, path: &str, font: Option<u32>) -> String {
+    let face = font.map(|n| format!("#{n}")).unwrap_or_default();
+    let count = summary.damage_count();
+    let complete = summary.complete();
+    let status = if complete {
+        format!("{count}")
     } else {
         format!("at least {count}")
     };
     let mut line = format!(
-        "{path}: layout damage total: {amount} location(s) across {} face(s); {}",
-        faces.len(),
+        "{path}{face}: layout damage: {status} location(s); {}",
         if complete { "complete" } else { "incomplete" }
     );
-    for (face, summary) in faces {
-        for ((tag, source), reasons) in &summary.unchecked {
+    for ((tag, source), reasons) in &summary.unchecked {
+        for reason in reasons {
+            line.push_str(&format!("; unchecked {tag}+{source:#x}: {reason}"));
+        }
+    }
+    for tag in &summary.limits {
+        line.push_str(&format!("; unchecked {tag}: work limit exceeded"));
+    }
+    line
+}
+
+fn summary_json(summary: &LayoutDamageSummary, path: &str, font: Option<u32>) -> String {
+    let locations = summary
+        .locations
+        .iter()
+        .map(|(&(tag, offset), kinds)| {
+            json::object([
+                ("table", json::string(&tag.to_string())),
+                ("offset", offset.to_string()),
+                ("reasons", reasons_json(kinds)),
+            ])
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    let unchecked = summary
+        .unchecked
+        .iter()
+        .map(|(&(tag, offset), kinds)| {
+            json::object([
+                ("table", json::string(&tag.to_string())),
+                ("offset", offset.to_string()),
+                ("reasons", reasons_json(kinds)),
+            ])
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    let limits = summary
+        .limits
+        .iter()
+        .map(|tag| json::string(&tag.to_string()))
+        .collect::<Vec<_>>()
+        .join(",");
+    json::object([
+        ("path", json::string(path)),
+        (
+            "font",
+            font.map_or_else(|| "null".to_string(), |n| n.to_string()),
+        ),
+        ("kind", json::string("layout_damage_summary")),
+        ("damage_count", summary.damage_count().to_string()),
+        ("complete", summary.complete().to_string()),
+        ("locations", format!("[{locations}]")),
+        ("unchecked", format!("[{unchecked}]")),
+        ("work_limit_tables", format!("[{limits}]")),
+    ])
+}
+
+fn total_text(path: &str, total: &CollectionLayoutDamage, faces: &[FaceLayoutDamage]) -> String {
+    let amount = if total.complete {
+        total.damage_count.to_string()
+    } else {
+        format!("at least {}", total.damage_count)
+    };
+    let mut line = format!(
+        "{path}: layout damage total: {amount} location(s) across {} face(s); {}",
+        total.face_count,
+        if total.complete {
+            "complete"
+        } else {
+            "incomplete"
+        }
+    );
+    for entry in faces {
+        let face = entry.font.unwrap_or(0);
+        for ((tag, source), reasons) in &entry.summary.unchecked {
             for reason in reasons {
                 line.push_str(&format!("; unchecked #{face} {tag}+{source:#x}: {reason}"));
             }
         }
-        for tag in &summary.limits {
+        for tag in &entry.summary.limits {
             line.push_str(&format!("; unchecked #{face} {tag}: work limit exceeded"));
         }
     }
     line
 }
 
-fn total_json(path: &str, faces: &[(u32, DamageSummary)]) -> String {
-    let count: usize = faces.iter().map(|(_, s)| s.locations.len()).sum();
-    let complete = faces.iter().all(|(_, s)| s.complete());
-    let reasons = |items: &[Kind]| {
-        format!(
-            "[{}]",
-            items
-                .iter()
-                .map(|reason| json::object([
-                    ("kind", json::string(reason.id())),
-                    ("message", json::string(&reason.to_string())),
-                ]))
-                .collect::<Vec<_>>()
-                .join(",")
-        )
-    };
+fn total_json(path: &str, total: &CollectionLayoutDamage, faces: &[FaceLayoutDamage]) -> String {
     let mut locations = Vec::new();
     let mut unchecked = Vec::new();
     let mut limits = Vec::new();
-    for (face, summary) in faces {
-        for (&(tag, offset), kinds) in &summary.locations {
+    for entry in faces {
+        let face = entry.font.unwrap_or(0);
+        for (&(tag, offset), kinds) in &entry.summary.locations {
             locations.push(json::object([
                 ("font", face.to_string()),
                 ("table", json::string(&tag.to_string())),
                 ("offset", offset.to_string()),
-                ("reasons", reasons(kinds)),
+                ("reasons", reasons_json(kinds)),
             ]));
         }
-        for (&(tag, offset), kinds) in &summary.unchecked {
+        for (&(tag, offset), kinds) in &entry.summary.unchecked {
             unchecked.push(json::object([
                 ("font", face.to_string()),
                 ("table", json::string(&tag.to_string())),
                 ("offset", offset.to_string()),
-                ("reasons", reasons(kinds)),
+                ("reasons", reasons_json(kinds)),
             ]));
         }
-        for tag in &summary.limits {
+        for tag in &entry.summary.limits {
             limits.push(json::object([
                 ("font", face.to_string()),
                 ("table", json::string(&tag.to_string())),
@@ -564,37 +336,13 @@ fn total_json(path: &str, faces: &[(u32, DamageSummary)]) -> String {
         ("path", json::string(path)),
         ("font", "null".to_string()),
         ("kind", json::string("layout_damage_total")),
-        ("damage_count", count.to_string()),
-        ("complete", complete.to_string()),
-        ("faces", faces.len().to_string()),
+        ("damage_count", total.damage_count.to_string()),
+        ("complete", total.complete.to_string()),
+        ("faces", total.face_count.to_string()),
         ("locations", format!("[{}]", locations.join(","))),
         ("unchecked", format!("[{}]", unchecked.join(","))),
         ("work_limit_faces", format!("[{}]", limits.join(","))),
     ])
-}
-
-/// A diagnostic for a file that is neither an sfnt nor a collection.
-fn file_diagnostic(e: ReadError) -> Diagnostic {
-    let kind = match e {
-        ReadError::UnknownVersion(found) => Kind::UnknownVersion { found },
-        ReadError::Truncated { needed, available } => Kind::Truncated {
-            needed: u32::try_from(needed).unwrap_or(u32::MAX),
-            available: u32::try_from(available).unwrap_or(u32::MAX),
-        },
-        ReadError::UnknownFormat(f) => Kind::UnknownFormat {
-            found: u32::from(f),
-        },
-        ReadError::OutOfBounds | ReadError::InvalidValue => Kind::Truncated {
-            needed: 0,
-            available: 0,
-        },
-    };
-    Diagnostic {
-        table: validate::DIRECTORY,
-        offset: 0,
-        severity: kind.severity(),
-        kind,
-    }
 }
 
 fn severity(s: Severity) -> &'static str {
@@ -638,74 +386,4 @@ fn json_line(path: &str, font: Option<u32>, d: &Diagnostic) -> String {
         ("message", json::string(&d.kind.to_string())),
         ("details", json::object(details)),
     ])
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn adr0059_i4_structural_warnings_count_as_damage() {
-        let mut summary = DamageSummary::default();
-        for kind in [
-            Kind::ReservedBitsSet { found: 0x20 },
-            Kind::LayoutTableDiscarded { table: gsub::TAG },
-        ] {
-            summary.record(Diagnostic {
-                table: gsub::TAG,
-                offset: 0,
-                severity: kind.severity(),
-                kind,
-            });
-        }
-        assert_eq!(
-            summary.locations.get(&(gsub::TAG, 0)),
-            Some(&vec![Kind::ReservedBitsSet { found: 0x20 }])
-        );
-    }
-
-    #[test]
-    fn adr0059_i4_damage_summary_deduplicates_locations_and_reasons() {
-        let mut summary = DamageSummary::default();
-        for kind in [
-            Kind::UnknownFormat { found: 3 },
-            Kind::UnknownFormat { found: 3 },
-            Kind::OffsetOutOfBounds {
-                offset: 50,
-                length: 2,
-                available: 10,
-            },
-        ] {
-            summary.record(Diagnostic {
-                table: gsub::TAG,
-                offset: 4,
-                severity: kind.severity(),
-                kind,
-            });
-            summary.extra(DamageEvent::Unchecked {
-                table: gsub::TAG,
-                source: 4,
-                reason: kind,
-            });
-        }
-        summary.record(Diagnostic {
-            table: gsub::TAG,
-            offset: 0,
-            severity: Severity::Error,
-            kind: Kind::WorkLimitExceeded,
-        });
-        summary.extra(DamageEvent::WorkLimit { table: gsub::TAG });
-        assert_eq!(summary.locations.len(), 1);
-        assert_eq!(
-            summary.locations.get(&(gsub::TAG, 4)).map(Vec::len),
-            Some(2)
-        );
-        assert_eq!(summary.unchecked.len(), 1);
-        assert_eq!(
-            summary.unchecked.get(&(gsub::TAG, 4)).map(Vec::len),
-            Some(2)
-        );
-        assert_eq!(summary.limits.len(), 1);
-        assert!(!summary.complete());
-    }
 }

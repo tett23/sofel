@@ -93,7 +93,7 @@ FreeTypeとHarfBuzzとの性能の比較は [docs/benchmarks/](benchmarks/) に�
 | [`sofel-lzw`](../crates/sofel-lzw) | 出力上限を指定した UNIX compress（LZW、`.Z`）の展開（[ADR 0081](adr/0081-crate-layout-corrections.md)） |
 | [`sofel-bzip2`](../crates/sofel-bzip2) | 出力上限を指定した bzip2 の展開（[ADR 0081](adr/0081-crate-layout-corrections.md)） |
 | [`sofel-brotli`](../crates/sofel-brotli) | 出力上限を指定した Brotli の展開（WOFF2 のため。[ADR 0003](adr/0003-crate-layers.md)） |
-| [`sofel-png`](../crates/sofel-png) | PNG の各色型と Adam7 をアルファ乗算済み BGRA に復号する（[ADR 0066](adr/0066-color-glyph-pixels.md)） |
+| [`sofel-png`](../crates/sofel-png) | PNG の各色型と Adam7 をアルファ乗算済み BGRA に復号し、8 ビットグレースケールおよび RGBA の静的 PNG を符号化する（[ADR 0066](adr/0066-color-glyph-pixels.md)、[ADR 0159](adr/0159-add-grayscale-and-rgba-png-encoder.md)） |
 | [`sofel-svg`](../crates/sofel-svg) | OpenType の SVG の文書を解析し、輪郭と塗りの命令にする。gzip で圧縮された文書も展開する（[ADR 0066](adr/0066-color-glyph-pixels.md)） |
 | [`sofel-bitmap`](../crates/sofel-bitmap) | 埋め込みビットマップ（CBLC/CBDT、EBLC/EBDT、`bloc`/`bdat`、sbix）のストライク、その選び方（HarfBuzzとFreeTypeの両方）、グリフの画像のデータとメトリクス、EBDTの画素のFreeTypeと同じ書き込み、CBDT と sbix の PNG の復号（[ADR 0023](adr/0023-color-glyphs.md)） |
 | [`sofel-pfr`](../crates/sofel-pfr) | PFR のフェイスの選択、文字対応、送り幅、グリフとビットマップのプログラムの読み取りと、破損の位置の報告。輪郭は `sofel-outline`、埋め込みビットマップは `sofel-bitmap` が扱う（[ADR 0081](adr/0081-crate-layout-corrections.md)） |
@@ -107,6 +107,7 @@ FreeTypeとHarfBuzzとの性能の比較は [docs/benchmarks/](benchmarks/) に�
 | [`sofel-glyph-render`](../crates/sofel-glyph-render) | 1グリフを、FreeTypeと同じ灰色のビットマップか、カラーグリフ（COLRv0、COLRv1、SVG、カラーのビットマップ）の画像に描く。`sofel-render` と C ABI が共有し、wasm でも使える（[ADR 0087](adr/0087-glyph-render-crate.md)、[ADR 0095](adr/0095-glyph-render-math-and-colrv1.md)） |
 | [`sofel-woff`](../crates/sofel-woff) | WOFF・WOFF2 の展開と、単一フェイスの sfnt の WOFF・WOFF2 への書き出し |
 | [`sofel-container`](../crates/sofel-container) | 外側の包み（gzip、LZW、bzip2 と、WOFF、WOFF2）の、出力上限を指定した展開（[root ADR 0107](adr/0107-container-unwrapping-outside-sofel-font.md)） |
+| [`sofel-validate`](../crates/sofel-validate) | 外側の包みの展開から対応全形式の検証とレイアウト損傷まとめを 1 関数で返す（[root ADR 0157](adr/0157-expose-font-validation-and-damage-summary.md)） |
 | [`sofel-cli`](../crates/sofel-cli) | 小さな道具（`sofel-validate`、`sofel-render`、`sofel-paint`、`sofel-shape`、`sofel-subset`、`sofel-woff`）。包みの展開には `sofel-container` を呼ぶ |
 | [`sofel-capi`](../crates/sofel-capi) | C ABI（ヘッダは [`sofel.h`](../crates/sofel-capi/include/sofel.h)、[ADR 0015](adr/0015-c-abi.md)）。`sofel-cli` にはテストでだけ依存する（[ADR 0087](adr/0087-glyph-render-crate.md)） |
 | [`sofel-conformance`](../crates/sofel-conformance) | FreeTypeとHarfBuzzとの突き合わせのテスト（`cargo test` では走らない） |
@@ -159,10 +160,12 @@ sofel help
 
 手元のアウトラインフォントを `font.ttf` に指定すると、一行の文字列を白地に黒の PGM 画像に書き出せます。
 同じ見本を繰り返し使うときは UTF-8 のテキストファイルで渡せます。
+カラーフォントでは `--color`（必要に応じて `--palette N`）を併用すると、乗算なし RGBA の PAM（`P7`、`RGB_ALPHA`）を標準出力に書き出せます（[ADR 0158](adr/0158-expose-bitmap-strike-and-text-image-apis.md)）。
 
 ```sh
 sofel render --ppem 48 --text "office & affix" font.ttf > sample.pgm
 sofel render --ppem 48 --text-file sample.txt font.ttf > sample.pgm
+sofel render --ppem 48 --color --text "Hello 😀" color-font.ttf > sample.pam
 ```
 
 合字の効果は `--features=-liga` を付けた画像と比較できます。
@@ -414,8 +417,8 @@ cargo test --manifest-path tools/gen-machine/Cargo.toml
 wasmでは、`wasm32-unknown-unknown` へのビルドと、`wasm32-wasip1` での単体テストを確かめる（[ADR 0004](adr/0004-wasm-and-no-std.md)）。単体テストには [wasmtime](https://wasmtime.dev/) が要る。
 
 ```sh
-cargo build --release --target wasm32-unknown-unknown -p sofel-read -p sofel-geom -p sofel-unicode -p sofel-font -p sofel-write -p sofel-subset -p sofel-outline -p sofel-bitmap -p sofel-color -p sofel-raster -p sofel-shape -p sofel-vector -p sofel-gpu -p sofel-inflate -p sofel-brotli -p sofel-png -p sofel-svg -p sofel-type1 -p sofel-woff -p sofel-container -p sofel-bitmapfont -p sofel-lzw -p sofel-bzip2 -p sofel-pfr -p sofel-glyph-render -p sofel-capi
-CARGO_TARGET_WASM32_WASIP1_RUNNER=wasmtime cargo test --target wasm32-wasip1 -p sofel-read -p sofel-geom -p sofel-unicode -p sofel-font -p sofel-write -p sofel-subset -p sofel-outline -p sofel-bitmap -p sofel-color -p sofel-raster -p sofel-shape -p sofel-vector -p sofel-gpu -p sofel-inflate -p sofel-brotli -p sofel-png -p sofel-svg -p sofel-type1 -p sofel-woff -p sofel-bitmapfont -p sofel-lzw -p sofel-bzip2 -p sofel-pfr -p sofel-glyph-render
+cargo build --release --target wasm32-unknown-unknown -p sofel-read -p sofel-geom -p sofel-unicode -p sofel-font -p sofel-write -p sofel-subset -p sofel-outline -p sofel-bitmap -p sofel-color -p sofel-raster -p sofel-shape -p sofel-vector -p sofel-gpu -p sofel-inflate -p sofel-brotli -p sofel-png -p sofel-svg -p sofel-type1 -p sofel-woff -p sofel-container -p sofel-validate -p sofel-bitmapfont -p sofel-lzw -p sofel-bzip2 -p sofel-pfr -p sofel-glyph-render -p sofel-capi
+CARGO_TARGET_WASM32_WASIP1_RUNNER=wasmtime cargo test --target wasm32-wasip1 -p sofel-read -p sofel-geom -p sofel-unicode -p sofel-font -p sofel-write -p sofel-subset -p sofel-outline -p sofel-bitmap -p sofel-color -p sofel-raster -p sofel-shape -p sofel-vector -p sofel-gpu -p sofel-inflate -p sofel-brotli -p sofel-png -p sofel-svg -p sofel-type1 -p sofel-woff -p sofel-validate -p sofel-bitmapfont -p sofel-lzw -p sofel-bzip2 -p sofel-pfr -p sofel-glyph-render
 # サブセット化の適合テストをwasmで（リポジトリと target/testdata が見えるように）
 CARGO_TARGET_WASM32_WASIP1_RUNNER="wasmtime --dir=$PWD::$PWD" cargo test --release --target wasm32-wasip1 -p sofel-conformance --test harfbuzz_subset
 ```

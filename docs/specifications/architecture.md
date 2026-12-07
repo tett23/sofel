@@ -4,7 +4,7 @@
 
 ## 構成
 
-Cargoのワークスペースで、依存は次のとおりとする（[ADR 0003](../adr/0003-crate-layers.md)、`sofel-unicode` は [ADR 0019](../adr/0019-unicode-character-data.md)、`sofel-shape`、`sofel-color`、`sofel-subset` の `sofel-geom` への依存は [ADR 0093](../adr/0093-geom-dependencies-of-shape-color-subset.md)、`sofel-glyph-render` は [ADR 0087](../adr/0087-glyph-render-crate.md) と [ADR 0095](../adr/0095-glyph-render-math-and-colrv1.md)、`sofel-container` の依存、`sofel-capi` の `sofel-container` への依存、`sofel-glyph-render` の `sofel-bitmap` への依存は [ADR 0107](../adr/0107-container-unwrapping-outside-sofel-font.md)）。矢印の先が依存先である。
+Cargoのワークスペースで、依存は次のとおりとする（[ADR 0003](../adr/0003-crate-layers.md)、`sofel-unicode` は [ADR 0019](../adr/0019-unicode-character-data.md)、`sofel-shape`、`sofel-color`、`sofel-subset` の `sofel-geom` への依存は [ADR 0093](../adr/0093-geom-dependencies-of-shape-color-subset.md)、`sofel-glyph-render` は [ADR 0087](../adr/0087-glyph-render-crate.md) と [ADR 0095](../adr/0095-glyph-render-math-and-colrv1.md) と [ADR 0158](../adr/0158-expose-bitmap-strike-and-text-image-apis.md)、`sofel-container` の依存、`sofel-capi` の `sofel-container` への依存、`sofel-glyph-render` の `sofel-bitmap` への依存は [ADR 0107](../adr/0107-container-unwrapping-outside-sofel-font.md)、`sofel-validate` とその依存は [ADR 0157](../adr/0157-expose-font-validation-and-damage-summary.md)）。矢印の先が依存先である。
 `sofel-cli` は上の層のすべてに依存してよいので、矢印を省く。`sofel-capi`（C ABI、[ADR 0015](../adr/0015-c-abi.md)）はライブラリのクレートに一つずつ依存し、`sofel-cli` にはテストでだけ依存する（[ADR 0087](../adr/0087-glyph-render-crate.md)）。矢印は省く。
 
 ```mermaid
@@ -32,6 +32,7 @@ flowchart BT
     woff[sofel-woff]
     container[sofel-container]
     font[sofel-font]
+    validate[sofel-validate]
     shape[sofel-shape]
     outline[sofel-outline]
     bitmap[sofel-bitmap]
@@ -65,6 +66,8 @@ flowchart BT
   font --> pfr
   font --> bitmapfont
   font --> geom
+  validate --> container
+  validate --> font
   shape --> font
   shape --> unicode
   shape --> geom
@@ -90,6 +93,7 @@ flowchart BT
   glyphrender --> type1
   glyphrender --> geom
   glyphrender --> png
+  glyphrender --> shape
 ```
 
 各クレートの責務は次のとおりである。
@@ -102,7 +106,7 @@ flowchart BT
 | | `sofel-lzw` | 出力の上限つきの UNIX compress（LZW、`.Z`）の展開 |
 | | `sofel-bzip2` | 出力の上限つきの bzip2 の展開 |
 | | `sofel-brotli` | 出力の上限つきの Brotli の展開 |
-| | `sofel-png` | PNG の復号（アルファ乗算済みの BGRA） |
+| | `sofel-png` | PNGの復号（アルファ乗算済みのBGRA）と、8ビットグレースケールおよびRGBAの静的PNGの符号化（[ADR 0159](../adr/0159-add-grayscale-and-rgba-png-encoder.md)） |
 | | `sofel-svg` | OpenType の SVG の文書を解析し、輪郭と塗りの命令にする |
 | | `sofel-raster` | 輪郭の画素化（アンチエイリアス、モノクロ、LCD、SDF）と塗りの合成 |
 | | `sofel-gpu` | GPU 向けの輪郭と塗りのレコードと、シェーダーのソース |
@@ -113,15 +117,16 @@ flowchart BT
 | | `sofel-bitmapfont` | BDF、PCF、FNT、FON の読み取りと検証。解析は画素に直したビットマップとグリフの一覧を確保する（[ADR 0094](../adr/0094-allocation-in-type1-and-bitmapfont.md)）。検証器は確保しない（[ADR 0096](../adr/0096-type1-bitmapfont-validators-and-allocation.md)、[ADR 0098](../adr/0098-allocation-free-validator-modules.md)） |
 | フォントを扱う | `sofel-woff` | WOFF と WOFF2 の展開と、単一フェイスの sfnt の WOFF と WOFF2 への書き出し |
 | | `sofel-container` | 外側の包み（gzip、LZW、bzip2 を1段と、その中か単独の WOFF、WOFF2 を1段）を、呼び出し側の出力の上限つきで展開する（[ADR 0107](../adr/0107-container-unwrapping-outside-sofel-font.md)） |
-| | `sofel-font` | 展開済みのバイト列の形式を判別し、文字からグリフへの対応、メトリクス、軸の正規化を形式によらない形で返す |
+| | `sofel-font` | 展開済みのバイト列の形式を判別し、文字からグリフへの対応、メトリクス、軸の正規化を形式によらない形で返す。展開済みの全形式の検証とレイアウト損傷まとめは `validate` モジュールに置く |
+| | `sofel-validate` | 外側の包みの展開と展開済みバイト列の検証をつなぎ、生バイト列の検証結果とレイアウト損傷まとめを返す（[ADR 0157](../adr/0157-expose-font-validation-and-damage-summary.md)） |
 | | `sofel-shape` | HarfBuzz と同じシェーピング（OT、AAT、GSUB と GPOS を持たないフォント） |
 | | `sofel-outline` | FreeType と同じグリフの輪郭（glyf、CFF、CFF2、VARC、Type1 と CID の charstring、PFR）とヒンティング |
 | | `sofel-bitmap` | 埋め込みビットマップのグリフ（EBDT、CBDT、sbix、PFR のストライクなど） |
 | | `sofel-color` | カラーグリフ（COLR、CPAL、カラーのビットマップ、SVG）を塗りの命令として `Painter` に渡す |
 | | `sofel-write` | sfnt の組み立てと、HarfBuzz と同じオブジェクトの直列化と再配置 |
 | | `sofel-subset` | HarfBuzz とバイト単位で同じサブセット化と、可変フォントの軸の固定 |
-| グリフを描く | `sofel-glyph-render` | 1グリフを、FreeTypeと同じ灰色のビットマップか、カラーグリフ（COLRv0、COLRv1、SVG、カラーのビットマップ）の画像に描く。道具とC ABIが共有する（[ADR 0087](../adr/0087-glyph-render-crate.md)、[ADR 0095](../adr/0095-glyph-render-math-and-colrv1.md)） |
-| 道具と C ABI | `sofel-cli` | 小さな道具のバイナリ群（`sofel-validate`、`sofel-render`、`sofel-shape`、`sofel-subset`、`sofel-woff` など）。包みの展開には `sofel-container` を呼ぶ |
+| グリフを描く | `sofel-glyph-render` | 単一グリフや一行の文字列を、FreeType と同じ灰色のビットマップか、カラーグリフ（COLRv0、COLRv1、SVG、埋め込みビットマップ、絵文字シーケンスを含む `SrcOver` 合成画像）の画像に描く。道具と C ABI が共有する（[ADR 0087](../adr/0087-glyph-render-crate.md)、[ADR 0095](../adr/0095-glyph-render-math-and-colrv1.md)、[ADR 0158](../adr/0158-expose-bitmap-strike-and-text-image-apis.md)） |
+| 道具と C ABI | `sofel-cli` | 小さな道具のバイナリ群（`sofel-validate`、`sofel-render`、`sofel-shape`、`sofel-subset`、`sofel-woff` など）。フォント検証には `sofel-validate`、包みの展開には `sofel-container` を呼ぶ |
 | | `sofel-capi` | C ABI（[ADR 0015](../adr/0015-c-abi.md)）。`sofel-cli` にはテストでだけ依存し、wasm へのビルドに `sofel-cli` を含めない（[ADR 0087](../adr/0087-glyph-render-crate.md)） |
 | テスト | `sofel-conformance` | FreeType と HarfBuzz との突き合わせのテスト（ライブラリの依存には入れない） |
 
@@ -149,7 +154,7 @@ flowchart BT
 
 - 輪郭と塗りは、`sofel-geom` の `Pen` と `Painter` で受け渡す。`sofel-raster`、`sofel-gpu`、`sofel-vector` はフォントの型を知らない。
 - 形式のビューと検証器は、形式を読むクレートだけに置く。検証器は確保をせず、誤りを呼び出し側の関数に渡す。charstringの解釈とヒンティングは `sofel-outline` が行い、Type1とCFFで共有する。ただし、FreeTypeのType 2 charstringの解読器（演算子から装置の空間の線と曲線まで）は、全グリフを走らせる `CFF ` と `CFF2` の検証器が使うため `sofel-read` に置き、点への変換と仕上げを `sofel-outline` が行う（[ADR 0021](../adr/0021-cff-outlines.md)）。
-- `sofel-font` が形式を判別し、形式によらない形でフォントを表す。圧縮で包んだフォントの展開は、`sofel-font` に渡すまえに呼び出し側が行う（`sofel-cli` は自動で展開する）。
+- `sofel-font` が形式を判別し、形式によらない形でフォントを表す。展開済みの全形式の検証とレイアウト損傷まとめは `sofel_font::validate` が受け持ち、圧縮で包んだフォントの展開は `sofel-font` に渡すまえに呼び出し側が行う（`sofel-validate` と `sofel-cli` は自動で展開する。[ADR 0107](../adr/0107-container-unwrapping-outside-sofel-font.md)、[ADR 0157](../adr/0157-expose-font-validation-and-damage-summary.md)）。
 - ライブラリの値は不変で、内部可変性を使わない。キャッシュ（シェーピングの計画など）は、呼び出し側が持つ値とする。
 - 公開の値はすべて `Send` と `Sync` を満たす。ライブラリの中でスレッドを作らない。
 - ライブラリのクレートは外部のクレートに依存せず、原則として `#![forbid(unsafe_code)]` を使う。`sofel-capi` はCから渡されたポインタを参照に変換するときに `unsafe` を使う（[ADR 0015](../adr/0015-c-abi.md)）。`sofel-outline` はTrueTypeのサイズ準備を所有し、アトミックに公開する `tt_prepared` モジュールに限って `unsafe` を使う（[ADR 0144](../adr/0144-cache-native-truetype-size-preparation.md)）。`scripts/check-deps.sh` は、例外のないクレートが `unsafe` を禁止し、対象のライブラリが `#![no_std]` を宣言していることを確認する（[ADR 0003](../adr/0003-crate-layers.md)）。

@@ -80,7 +80,7 @@ fn detail(cmd: &Command, out: &mut dyn Write) -> std::io::Result<()> {
     if cmd.name == "render" {
         writeln!(
             out,
-            "         sofel render --ppem 48 --text-file sample.txt font.ttf > sample.pgm\n\nText rendering: use --text TEXT or --text-file PATH instead of --glyph/--char.\nWrites an outline-only grayscale PGM. Use --features=LIST to select OpenType features.\nText files contain one UTF-8 line, optionally ending in LF or CRLF."
+            "         sofel render --ppem 48 --text-file sample.txt font.ttf > sample.pgm\n         sofel render --ppem 48 --color --text \"Hello\" font.ttf > hello.pam\n\nText rendering: use --text TEXT or --text-file PATH instead of --glyph/--char.\nWrites an outline-only grayscale PGM, or a P7 RGB_ALPHA PAM with --color [--palette N].\nUse --features=LIST to select OpenType features.\nText files contain one UTF-8 line, optionally ending in LF or CRLF."
         )?;
     }
     Ok(())

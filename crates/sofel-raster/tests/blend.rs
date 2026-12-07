@@ -210,3 +210,75 @@ fn clear_forgets_the_image() {
     image.clear();
     assert_eq!(image, BgraImage::default());
 }
+
+#[test]
+fn adr0158_i1_unpremultiply_bgra_to_rgba_matches_pam_formula() {
+    use sofel_raster::{RgbaImage, unpremultiply_bgra_to_rgba};
+
+    let formula = |c: u8, a: u8| -> u8 {
+        if a == 0 {
+            0
+        } else {
+            ((u32::from(c) * 255 + u32::from(a) / 2) / u32::from(a)).min(255) as u8
+        }
+    };
+
+    // Exhaustively check all (c, a) in 0..=255 x 0..=255 across tight and padded pitches.
+    let width = 256u32;
+    let rows = 256u32;
+    let pad = 7usize;
+    let tight_pitch = (width as usize) * 4;
+    let padded_pitch = tight_pitch + pad;
+    let mut tight = vec![0u8; tight_pitch * (rows as usize)];
+    let mut padded = vec![0xA5u8; padded_pitch * (rows as usize)];
+    let mut expected = vec![0u8; tight_pitch * (rows as usize)];
+    for a in 0..=255u8 {
+        for c in 0..=255u8 {
+            let b = c;
+            let g = c.wrapping_mul(3);
+            let r = 255u8.wrapping_sub(c);
+            let idx = (a as usize) * (width as usize) + (c as usize);
+            let t = idx * 4;
+            tight[t..t + 4].copy_from_slice(&[b, g, r, a]);
+            let p = (a as usize) * padded_pitch + (c as usize) * 4;
+            padded[p..p + 4].copy_from_slice(&[b, g, r, a]);
+            expected[t..t + 4].copy_from_slice(&[formula(r, a), formula(g, a), formula(b, a), a]);
+        }
+    }
+    assert_eq!(
+        unpremultiply_bgra_to_rgba(&tight, width, rows, tight_pitch),
+        expected
+    );
+    assert_eq!(
+        unpremultiply_bgra_to_rgba(&padded, width, rows, padded_pitch),
+        expected
+    );
+
+    let bgra = BgraImage {
+        left: -3,
+        top: 11,
+        width: 2,
+        rows: 2,
+        pixels: vec![
+            0, 0, 128, 128, 255, 0, 0, 255, // row 0
+            0, 64, 0, 128, 10, 20, 30, 0, // row 1 (a=0 zeroes RGB)
+        ],
+    };
+    assert_eq!(
+        bgra.to_unpremultiplied_rgba(),
+        RgbaImage {
+            left: -3,
+            top: 11,
+            width: 2,
+            rows: 2,
+            pixels: vec![
+                255, 0, 0, 128, 0, 0, 255, 255, //
+                0, 128, 0, 128, 0, 0, 0, 0,
+            ],
+        }
+    );
+    assert_eq!(
+        BgraImage::default().to_unpremultiplied_rgba(),
+        RgbaImage::default()
+    );
+}

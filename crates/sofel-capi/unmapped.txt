@@ -73,6 +73,15 @@ sofel_font::inspect::FontInspection::face_count Counts faces in the Rust inspect
 sofel_font::inspect::FontInspection::inspect_face Returns the owned Rust inspection report used by sofel info (root ADR 0134).
 sofel_font::inspect::FontInspection::inspect_license Returns the owned Rust license report for callers such as ktav (root ADR 0134).
 sofel_font::inspect::LayoutInfo::accepted_features Borrows the feature list from the Rust inspection report; C enumerates admitted tags with sofel_font_feature_tags (root ADR 0134).
+sofel_font::validate::FileValidation::error_count Counts Severity::Error diagnostics in a Rust FileValidation result; C receives individual diagnostics through sofel_validate (root ADR 0157).
+sofel_font::validate::FileValidation::has_errors Reports whether a Rust FileValidation result contains any Severity::Error diagnostic; C checks individual diagnostics from sofel_validate (root ADR 0157).
+sofel_font::validate::FileValidation::warning_count Counts Severity::Warning diagnostics in a Rust FileValidation result; C receives individual diagnostics through sofel_validate (root ADR 0157).
+sofel_font::validate::LayoutDamageSummary::complete Reports whether layout traversal finished without unchecked offsets or work limits for Rust callers; C receives individual diagnostics through sofel_validate (root ADR 0157).
+sofel_font::validate::LayoutDamageSummary::damage_count Returns the number of distinct damaged layout locations for Rust callers; C receives individual diagnostics through sofel_validate (root ADR 0157).
+sofel_font::validate::validate_sfnt Validates a single sfnt face and summarizes layout damage for Rust callers; C calls sofel_validate (root ADR 0157).
+sofel_font::validate::validate_unwrapped Validates unwrapped bytes across sfnt and legacy formats for Rust callers such as ktav; C uses sofel_validate for sfnt and collections (root ADR 0157).
+sofel_validate::validate Unwraps outer containers and validates all supported formats for Rust callers such as ktav; C composes sofel_container_unwrap and sofel_validate for sfnt data (root ADR 0157).
+sofel_validate::validate_with_limit Unwraps outer containers with an explicit byte limit and validates all supported formats for Rust callers; C composes sofel_container_unwrap and sofel_validate (root ADR 0157).
 sofel_read::validate::sfnt_layout_damage Collects per-table structural events for the Rust inspection report (root ADR 0134).
 sofel_read::validate::sfnt_with_layout_damage The Rust event interface supplies the detailed sofel-validate CLI summary; sofel_validate reports individual diagnostics.
 sofel_read::validate::checksum Part of the directory validation that sofel_validate runs.
@@ -234,7 +243,7 @@ sofel_svg::parse_shapes Rust view of the rect/circle SVG subset; the C ABI expos
 sofel_svg::parse_glyph Rust glyph scene with inherited paint and clipping for the renderer; C can retrieve the original document with sofel_svg_document (ADR 0074).
 sofel_svg::Shape::draw Rust Pen adapter for SVG geometry; C gets the original document with sofel_svg_document (ADR 0072).
 sofel_svg::Scene::sample Rust gradient sampler for the raster surface; the C ABI exposes the original document with sofel_svg_document (ADR 0072).
-sofel_png::* Embedded PNG decoding is exposed through the C bitmap layout and draw functions.
+sofel_png::* Embedded PNG decoding is exposed through the C bitmap layout and draw functions; static grayscale and RGBA PNG encoding is a Rust utility (ADR 0159).
 sofel_inflate::* Bounded decompression is an implementation detail of the C bitmap drawing path.
 sofel_svg::document The C paint commands expose the expanded SVG document.
 
@@ -302,3 +311,13 @@ sofel_glyph_render::render_loaded Rust helper that rasterizes an already loaded 
 sofel_outline::AutoHintCache::default_style_for_script Converts FreeType script indices to internal styles for GSUB setup; C passes the script property to the hinted load (ADR 0086).
 sofel_glyph_render::render_colr_v0 COLR version 0 only, for the FreeType comparison of the tools; C uses sofel_render_color_glyph, which covers it (ADR 0087).
 sofel_glyph_render::color_raster::* The OT-SVG painter and scene rasterizer that render_color uses internally; C gets their pixels from sofel_render_color_glyph (ADR 0087).
+# root ADR 0158 exposes Rust bitmap-strike, unpremultiplied RGBA, and text-image APIs without adding new C ABI functions.
+sofel_raster::unpremultiply_bgra_to_rgba Straight RGBA conversion helper for Rust callers; C receives RGBA color glyphs from sofel_render_color_glyph (root ADR 0158).
+sofel_raster::BgraImage::to_unpremultiplied_rgba Straight RGBA conversion method for Rust callers; C uses sofel_render_color_glyph (root ADR 0158).
+sofel_glyph_render::render_bitmap_strike Fixed-strike lookup and decoding helper for Rust callers; C uses sofel_bitmap_layout and sofel_bitmap_draw (root ADR 0158).
+sofel_glyph_render::render_glyph_color Unified single-glyph color dispatch for Rust callers; C uses sofel_render_color_glyph (root ADR 0158).
+sofel_glyph_render::compose_gray_glyphs Closure-based grayscale string compositor for Rust callers; root ADR 0158 defines the Rust API only.
+sofel_glyph_render::render_text_gray_sfnt High-level grayscale sfnt text-image helper for Rust callers; C composes sofel_shape and sofel_render_glyph (root ADR 0158).
+sofel_glyph_render::render_text_gray_face High-level grayscale common-face text-image helper for Rust callers; C composes sofel_face_shape and sofel_face_render_glyph (root ADR 0158).
+sofel_glyph_render::compose_color_glyphs Closure-based color string compositor for Rust callers; root ADR 0158 defines the Rust API only.
+sofel_glyph_render::render_text_color High-level color text-image helper for Rust callers; root ADR 0158 defines the Rust API only.

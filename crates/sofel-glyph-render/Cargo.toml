@@ -17,6 +17,7 @@ sofel-type1 = { path = "../sofel-type1" }
 sofel-geom = { path = "../sofel-geom" }
 sofel-png = { path = "../sofel-png" }
 sofel-bitmap = { path = "../sofel-bitmap" }
+sofel-shape = { path = "../sofel-shape" }
 
 [lints]
 workspace = true

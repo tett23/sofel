@@ -1,0 +1,676 @@
+Analysis of sampling sofel-diverse-char-research (pid 11372) every 1 millisecond
+Process:         sofel-diverse-char-research [11372]
+Path:            /Users/USER/*/sofel-diverse-char-research
+Load Address:    0x104dd4000
+Identifier:      sofel-diverse-char-research
+Version:         0
+Code Type:       ARM64
+Platform:        macOS
+Parent Process:  bash [2513]
+Target Type:     live task
+
+Date/Time:       2026-12-06 21:18:31.416 +0900
+Launch Time:     2026-12-06 21:18:28.283 +0900
+OS Version:      macOS 27.0 (26A428)
+Report Version:  7
+Analysis Tool:   /usr/bin/sample
+
+Physical footprint:         2.6G
+Physical footprint (peak):  2.6G
+Idle exit:                  untracked
+----
+
+Call graph:
+    2910 Thread_9083614   DispatchQueue_1: com.apple.main-thread  (serial)
+      2910 start  (in dyld) + 6688  [0x1894efe80]
+        2910 main  (in sofel-diverse-char-research) + 52  [0x104de5318]
+          2910 _RNvNtCsi4LIHK2nfKK_3std2rt19lang_start_internal  (in sofel-diverse-char-research) + 952  [0x104fea564]
+            2910 _RNCINvNtCsi4LIHK2nfKK_3std2rt10lang_startuE0Cs2o0cN0ZgTAN_27sofel_diverse_char_research  (in sofel-diverse-char-research) + 16  [0x104df0330]
+              2910 _RINvNtNtCsi4LIHK2nfKK_3std3sys9backtrace28___rust_begin_short_backtraceFEuuECs2o0cN0ZgTAN_27sofel_diverse_char_research  (in sofel-diverse-char-research) + 12  [0x104defd84]  backtrace.rs:166
+                2910 _RNvCs2o0cN0ZgTAN_27sofel_diverse_char_research4main  (in sofel-diverse-char-research) + 3040  [0x104de0110]  main.rs:1708
+                  2540 _RNvCs2o0cN0ZgTAN_27sofel_diverse_char_research12run_hb_mixed  (in sofel-diverse-char-research) + 496  [0x104dda0d8]  main.rs:1194
+                  + 1317 rhb_render_unhinted  (in sofel-diverse-char-research) + 100  [0x104df48f8]
+                  + ! 1194 hb_raster_draw_render  (in sofel-diverse-char-research) + 1648,2312,...  [0x105079998,0x105079c30,...]
+                  + ! 59 hb_raster_draw_render  (in sofel-diverse-char-research) + 1304  [0x105079840]
+                  + ! : 57 _platform_memmove  (in libsystem_platform.dylib) + 436,444,...  [0x1898cff14,0x1898cff1c,...]
+                  + ! : 2 DYLD-STUB$$memcpy  (in sofel-diverse-char-research) + 4  [0x105086bcc]
+                  + ! 19 hb_raster_draw_render  (in sofel-diverse-char-research) + 932  [0x1050796cc]
+                  + ! : 19 hb_vector_t<unsigned int, false>::push<unsigned int&>(unsigned int&)  (in sofel-diverse-char-research) + 12,40,...  [0x104e55564,0x104e55580,...]
+                  + ! 16 hb_vector_t<unsigned int, false>::push<unsigned int&>(unsigned int&)  (in sofel-diverse-char-research) + 52  [0x104e5558c]
+                  + ! 11 hb_vector_t<unsigned int, false>::alloc(unsigned int, bool)  (in sofel-diverse-char-research) + 240,244  [0x105012734,0x105012738]
+                  + ! 5 hb_raster_draw_render  (in sofel-diverse-char-research) + 4972  [0x10507a694]
+                  + ! : 5 hb_vector_t<unsigned int, false>::alloc(unsigned int, bool)  (in sofel-diverse-char-research) + 16,136,...  [0x105012654,0x1050126cc,...]
+                  + ! 4 hb_raster_draw_render  (in sofel-diverse-char-research) + 1256  [0x105079810]
+                  + ! : 4 hb_vector_t<unsigned int, false>::alloc(unsigned int, bool)  (in sofel-diverse-char-research) + 16,0,...  [0x105012654,0x105012644,...]
+                  + ! 3 hb_raster_draw_render  (in sofel-diverse-char-research) + 324  [0x10507946c]
+                  + ! : 2 hb_raster_draw_render  (in sofel-diverse-char-research) + 324  [0x10507946c]
+                  + ! : | 2 hb_raster_image_t::configure(hb_raster_format_t, hb_raster_extents_t)  (in sofel-diverse-char-research) + 92,108  [0x10507b6b4,0x10507b6c4]
+                  + ! : 1 hb_raster_image_t::configure(hb_raster_format_t, hb_raster_extents_t)  (in sofel-diverse-char-research) + 20  [0x10507b66c]
+                  + ! 2 hb_raster_draw_render  (in sofel-diverse-char-research) + 608  [0x105079588]
+                  + ! : 2 _platform_memset  (in libsystem_platform.dylib) + 180  [0x1898cfb44]
+                  + ! 2 hb_raster_draw_render  (in sofel-diverse-char-research) + 5020  [0x10507a6c4]
+                  + ! : 2 OUTLINED_FUNCTION_1  (in sofel-diverse-char-research) + 0  [0x104e558e0]
+                  + ! 1 hb_raster_draw_render  (in sofel-diverse-char-research) + 336  [0x105079478]
+                  + ! : 1 _platform_memset  (in libsystem_platform.dylib) + 160  [0x1898cfb30]
+                  + ! 1 hb_raster_draw_render  (in sofel-diverse-char-research) + 552  [0x105079550]
+                  + !   1 hb_vector_t<int, false>::alloc(unsigned int, bool)  (in sofel-diverse-char-research) + 16  [0x105020b70]
+                  + 1172 rhb_render_unhinted  (in sofel-diverse-char-research) + 88  [0x104df48ec]
+                  + ! 1172 hb_font_draw_glyph_or_fail  (in sofel-diverse-char-research) + 16  [0x104dfb918]
+                  + !   1172 hb_font_t::draw_glyph_or_fail(unsigned int, hb_draw_funcs_t*, void*, bool)  (in sofel-diverse-char-research) + 172  [0x104dfb9cc]
+                  + !     870 hb_ot_draw_glyph_or_fail(hb_font_t*, void*, unsigned int, hb_draw_funcs_t*, void*, void*)  (in sofel-diverse-char-research) + 576  [0x10502998c]
+                  + !     : 825 _get_path(OT::cff1::accelerator_t const*, hb_font_t*, unsigned int, hb_draw_session_t&, bool, CFF::point_t*, long long*)  (in sofel-diverse-char-research) + 476  [0x105014354]
+                  + !     : | 742 CFF::cs_interpreter_t<CFF::cff1_cs_interp_env_t, cff1_cs_opset_path_t, cff1_path_param_t>::interpret(cff1_path_param_t&, long long*)  (in sofel-diverse-char-research) + 188  [0x104e19c78]
+                  + !     : | + 214 CFF::cs_opset_t<CFF::number_t, cff1_cs_opset_path_t, CFF::cff1_cs_interp_env_t, cff1_path_param_t, cff1_path_procs_path_t>::process_op(unsigned int, CFF::cff1_cs_interp_env_t&, cff1_path_param_t&)  (in sofel-diverse-char-research) + 800  [0x105026fac]
+                  + !     : | + ! 202 CFF::path_procs_t<cff1_path_procs_path_t, CFF::cff1_cs_interp_env_t, cff1_path_param_t>::rrcurveto(CFF::cff1_cs_interp_env_t&, cff1_path_param_t&)  (in sofel-diverse-char-research) + 276  [0x104e1a5c0]
+                  + !     : | + ! : 164 cff1_path_param_t::cubic_to(CFF::point_t const&, CFF::point_t const&, CFF::point_t const&)  (in sofel-diverse-char-research) + 188  [0x104e1b970]
+                  + !     : | + ! : | 125 hb_raster_cubic_to(hb_draw_funcs_t*, void*, hb_draw_state_t*, float, float, float, float, float, float, void*)  (in sofel-diverse-char-research) + 680,528,...  [0x10507b064,0x10507afcc,...]
+                  + !     : | + ! : | 35 hb_raster_cubic_to(hb_draw_funcs_t*, void*, hb_draw_state_t*, float, float, float, float, float, float, void*)  (in sofel-diverse-char-research) + 636  [0x10507b038]
+                  + !     : | + ! : | + 35 emit_segment(hb_raster_draw_t*, float, float, float, float)  (in sofel-diverse-char-research) + 112,204,...  [0x10507b178,0x10507b1d4,...]
+                  + !     : | + ! : | 3 emit_segment(hb_raster_draw_t*, float, float, float, float)  (in sofel-diverse-char-research) + 380  [0x10507b284]
+                  + !     : | + ! : | 1 hb_raster_cubic_to(hb_draw_funcs_t*, void*, hb_draw_state_t*, float, float, float, float, float, float, void*)  (in sofel-diverse-char-research) + 800  [0x10507b0dc]
+                  + !     : | + ! : |   1 OUTLINED_FUNCTION_6  (in sofel-diverse-char-research) + 8  [0x104e55934]
+                  + !     : | + ! : 23 CFF::path_procs_t<cff1_path_procs_path_t, CFF::cff1_cs_interp_env_t, cff1_path_param_t>::rrcurveto(CFF::cff1_cs_interp_env_t&, cff1_path_param_t&)  (in sofel-diverse-char-research) + 76,300,...  [0x104e1a4f8,0x104e1a5d8,...]
+                  + !     : | + ! : 13 cff1_path_param_t::cubic_to(CFF::point_t const&, CFF::point_t const&, CFF::point_t const&)  (in sofel-diverse-char-research) + 44,180,...  [0x104e1b8e0,0x104e1b968,...]
+                  + !     : | + ! : 2 hb_raster_cubic_to(hb_draw_funcs_t*, void*, hb_draw_state_t*, float, float, float, float, float, float, void*)  (in sofel-diverse-char-research) + 836  [0x10507b100]
+                  + !     : | + ! 5 CFF::cs_opset_t<CFF::number_t, cff1_cs_opset_path_t, CFF::cff1_cs_interp_env_t, cff1_path_param_t, cff1_path_procs_path_t>::process_op(unsigned int, CFF::cff1_cs_interp_env_t&, cff1_path_param_t&)  (in sofel-diverse-char-research) + 800  [0x105026fac]
+                  + !     : | + ! : 5 CFF::path_procs_t<cff1_path_procs_path_t, CFF::cff1_cs_interp_env_t, cff1_path_param_t>::rrcurveto(CFF::cff1_cs_interp_env_t&, cff1_path_param_t&)  (in sofel-diverse-char-research) + 84,252,...  [0x104e1a500,0x104e1a5a8,...]
+                  + !     : | + ! 5 cff1_path_param_t::cubic_to(CFF::point_t const&, CFF::point_t const&, CFF::point_t const&)  (in sofel-diverse-char-research) + 220,216  [0x104e1b990,0x104e1b98c]
+                  + !     : | + ! 2 CFF::path_procs_t<cff1_path_procs_path_t, CFF::cff1_cs_interp_env_t, cff1_path_param_t>::rrcurveto(CFF::cff1_cs_interp_env_t&, cff1_path_param_t&)  (in sofel-diverse-char-research) + 0,416  [0x104e1a4ac,0x104e1a64c]
+                  + !     : | + 177 CFF::opset_t<CFF::number_t>::process_op(unsigned int, CFF::interp_env_t<CFF::number_t>&)  (in sofel-diverse-char-research) + 108,0,...  [0x104e19890,0x104e19824,...]
+                  + !     : | + 148 CFF::cs_opset_t<CFF::number_t, cff1_cs_opset_path_t, CFF::cff1_cs_interp_env_t, cff1_path_param_t, cff1_path_procs_path_t>::process_op(unsigned int, CFF::cff1_cs_interp_env_t&, cff1_path_param_t&)  (in sofel-diverse-char-research) + 36,164,...  [0x105026cb0,0x105026d30,...]
+                  + !     : | + 46 CFF::cs_opset_t<CFF::number_t, cff1_cs_opset_path_t, CFF::cff1_cs_interp_env_t, cff1_path_param_t, cff1_path_procs_path_t>::process_op(unsigned int, CFF::cff1_cs_interp_env_t&, cff1_path_param_t&)  (in sofel-diverse-char-research) + 996  [0x105027070]
+                  + !     : | + ! 35 CFF::path_procs_t<cff1_path_procs_path_t, CFF::cff1_cs_interp_env_t, cff1_path_param_t>::rlineto(CFF::cff1_cs_interp_env_t&, cff1_path_param_t&)  (in sofel-diverse-char-research) + 132  [0x104e19e24]
+                  + !     : | + ! : 30 emit_segment(hb_raster_draw_t*, float, float, float, float)  (in sofel-diverse-char-research) + 124,112,...  [0x10507b184,0x10507b178,...]
+                  + !     : | + ! : 3 CFF::path_procs_t<cff1_path_procs_path_t, CFF::cff1_cs_interp_env_t, cff1_path_param_t>::rlineto(CFF::cff1_cs_interp_env_t&, cff1_path_param_t&)  (in sofel-diverse-char-research) + 148,216,...  [0x104e19e34,0x104e19e78,...]
+                  + !     : | + ! : 2 hb_raster_line_to(hb_draw_funcs_t*, void*, hb_draw_state_t*, float, float, void*)  (in sofel-diverse-char-research) + 88,112  [0x10507ab54,0x10507ab6c]
+                  + !     : | + ! 3 CFF::cs_opset_t<CFF::number_t, cff1_cs_opset_path_t, CFF::cff1_cs_interp_env_t, cff1_path_param_t, cff1_path_procs_path_t>::process_op(unsigned int, CFF::cff1_cs_interp_env_t&, cff1_path_param_t&)  (in sofel-diverse-char-research) + 996  [0x105027070]
+                  + !     : | + ! : 3 CFF::path_procs_t<cff1_path_procs_path_t, CFF::cff1_cs_interp_env_t, cff1_path_param_t>::rlineto(CFF::cff1_cs_interp_env_t&, cff1_path_param_t&)  (in sofel-diverse-char-research) + 104,204,...  [0x104e19e08,0x104e19e6c,...]
+                  + !     : | + ! 3 CFF::path_procs_t<cff1_path_procs_path_t, CFF::cff1_cs_interp_env_t, cff1_path_param_t>::rlineto(CFF::cff1_cs_interp_env_t&, cff1_path_param_t&)  (in sofel-diverse-char-research) + 32,372  [0x104e19dc0,0x104e19f14]
+                  + !     : | + ! 2 CFF::path_procs_t<cff1_path_procs_path_t, CFF::cff1_cs_interp_env_t, cff1_path_param_t>::rlineto(CFF::cff1_cs_interp_env_t&, cff1_path_param_t&)  (in sofel-diverse-char-research) + 324  [0x104e19ee4]
+                  + !     : | + ! : 2 hb_draw_funcs_t::start_path(void*, hb_draw_state_t&)  (in sofel-diverse-char-research) + 24  [0x104e16458]
+                  + !     : | + ! 2 emit_segment(hb_raster_draw_t*, float, float, float, float)  (in sofel-diverse-char-research) + 380  [0x10507b284]
+                  + !     : | + ! 1 hb_draw_funcs_t::start_path(void*, hb_draw_state_t&)  (in sofel-diverse-char-research) + 72  [0x104e16488]
+                  + !     : | + 29 CFF::cs_opset_t<CFF::number_t, cff1_cs_opset_path_t, CFF::cff1_cs_interp_env_t, cff1_path_param_t, cff1_path_procs_path_t>::process_op(unsigned int, CFF::cff1_cs_interp_env_t&, cff1_path_param_t&)  (in sofel-diverse-char-research) + 964  [0x105027050]
+                  + !     : | + ! 15 CFF::path_procs_t<cff1_path_procs_path_t, CFF::cff1_cs_interp_env_t, cff1_path_param_t>::vlineto(CFF::cff1_cs_interp_env_t&, cff1_path_param_t&)  (in sofel-diverse-char-research) + 452,56,...  [0x104e1a3a8,0x104e1a21c,...]
+                  + !     : | + ! 5 CFF::path_procs_t<cff1_path_procs_path_t, CFF::cff1_cs_interp_env_t, cff1_path_param_t>::vlineto(CFF::cff1_cs_interp_env_t&, cff1_path_param_t&)  (in sofel-diverse-char-research) + 364  [0x104e1a350]
+                  + !     : | + ! : 5 emit_segment(hb_raster_draw_t*, float, float, float, float)  (in sofel-diverse-char-research) + 92,244,...  [0x10507b164,0x10507b1fc,...]
+                  + !     : | + ! 4 CFF::path_procs_t<cff1_path_procs_path_t, CFF::cff1_cs_interp_env_t, cff1_path_param_t>::vlineto(CFF::cff1_cs_interp_env_t&, cff1_path_param_t&)  (in sofel-diverse-char-research) + 616  [0x104e1a44c]
+                  + !     : | + ! : 3 emit_segment(hb_raster_draw_t*, float, float, float, float)  (in sofel-diverse-char-research) + 72,120,...  [0x10507b150,0x10507b180,...]
+                  + !     : | + ! : 1 hb_raster_line_to(hb_draw_funcs_t*, void*, hb_draw_state_t*, float, float, void*)  (in sofel-diverse-char-research) + 112  [0x10507ab6c]
+                  + !     : | + ! 3 CFF::path_procs_t<cff1_path_procs_path_t, CFF::cff1_cs_interp_env_t, cff1_path_param_t>::vlineto(CFF::cff1_cs_interp_env_t&, cff1_path_param_t&)  (in sofel-diverse-char-research) + 208  [0x104e1a2b4]
+                  + !     : | + ! : 3 emit_segment(hb_raster_draw_t*, float, float, float, float)  (in sofel-diverse-char-research) + 72,92,...  [0x10507b150,0x10507b164,...]
+                  + !     : | + ! 1 CFF::path_procs_t<cff1_path_procs_path_t, CFF::cff1_cs_interp_env_t, cff1_path_param_t>::vlineto(CFF::cff1_cs_interp_env_t&, cff1_path_param_t&)  (in sofel-diverse-char-research) + 516  [0x104e1a3e8]
+                  + !     : | + ! : 1 hb_draw_funcs_t::start_path(void*, hb_draw_state_t&)  (in sofel-diverse-char-research) + 24  [0x104e16458]
+                  + !     : | + ! 1 emit_segment(hb_raster_draw_t*, float, float, float, float)  (in sofel-diverse-char-research) + 380  [0x10507b284]
+                  + !     : | + 27 CFF::cs_opset_t<CFF::number_t, cff1_cs_opset_path_t, CFF::cff1_cs_interp_env_t, cff1_path_param_t, cff1_path_procs_path_t>::process_op(unsigned int, CFF::cff1_cs_interp_env_t&, cff1_path_param_t&)  (in sofel-diverse-char-research) + 980  [0x105027060]
+                  + !     : | + ! 9 CFF::path_procs_t<cff1_path_procs_path_t, CFF::cff1_cs_interp_env_t, cff1_path_param_t>::hlineto(CFF::cff1_cs_interp_env_t&, cff1_path_param_t&)  (in sofel-diverse-char-research) + 28,44,...  [0x104e19f3c,0x104e19f4c,...]
+                  + !     : | + ! 7 CFF::path_procs_t<cff1_path_procs_path_t, CFF::cff1_cs_interp_env_t, cff1_path_param_t>::hlineto(CFF::cff1_cs_interp_env_t&, cff1_path_param_t&)  (in sofel-diverse-char-research) + 212  [0x104e19ff4]
+                  + !     : | + ! : 6 emit_segment(hb_raster_draw_t*, float, float, float, float)  (in sofel-diverse-char-research) + 288,72,...  [0x10507b228,0x10507b150,...]
+                  + !     : | + ! : 1 hb_raster_line_to(hb_draw_funcs_t*, void*, hb_draw_state_t*, float, float, void*)  (in sofel-diverse-char-research) + 60  [0x10507ab38]
+                  + !     : | + ! 6 CFF::path_procs_t<cff1_path_procs_path_t, CFF::cff1_cs_interp_env_t, cff1_path_param_t>::hlineto(CFF::cff1_cs_interp_env_t&, cff1_path_param_t&)  (in sofel-diverse-char-research) + 364  [0x104e1a08c]
+                  + !     : | + ! : 5 emit_segment(hb_raster_draw_t*, float, float, float, float)  (in sofel-diverse-char-research) + 112,20,...  [0x10507b178,0x10507b11c,...]
+                  + !     : | + ! : 1 hb_raster_line_to(hb_draw_funcs_t*, void*, hb_draw_state_t*, float, float, void*)  (in sofel-diverse-char-research) + 116  [0x10507ab70]
+                  + !     : | + ! 2 CFF::path_procs_t<cff1_path_procs_path_t, CFF::cff1_cs_interp_env_t, cff1_path_param_t>::hlineto(CFF::cff1_cs_interp_env_t&, cff1_path_param_t&)  (in sofel-diverse-char-research) + 612  [0x104e1a184]
+                  + !     : | + ! : 1 emit_segment(hb_raster_draw_t*, float, float, float, float)  (in sofel-diverse-char-research) + 96  [0x10507b168]
+                  + !     : | + ! : 1 hb_raster_line_to(hb_draw_funcs_t*, void*, hb_draw_state_t*, float, float, void*)  (in sofel-diverse-char-research) + 60  [0x10507ab38]
+                  + !     : | + ! 1 CFF::path_procs_t<cff1_path_procs_path_t, CFF::cff1_cs_interp_env_t, cff1_path_param_t>::hlineto(CFF::cff1_cs_interp_env_t&, cff1_path_param_t&)  (in sofel-diverse-char-research) + 512  [0x104e1a120]
+                  + !     : | + ! : 1 hb_draw_funcs_t::start_path(void*, hb_draw_state_t&)  (in sofel-diverse-char-research) + 40  [0x104e16468]
+                  + !     : | + ! 1 CFF::path_procs_t<cff1_path_procs_path_t, CFF::cff1_cs_interp_env_t, cff1_path_param_t>::hlineto(CFF::cff1_cs_interp_env_t&, cff1_path_param_t&)  (in sofel-diverse-char-research) + 688  [0x104e1a1d0]
+                  + !     : | + ! : 1 hb_draw_funcs_t::start_path(void*, hb_draw_state_t&)  (in sofel-diverse-char-research) + 0  [0x104e16440]
+                  + !     : | + ! 1 hb_draw_funcs_t::start_path(void*, hb_draw_state_t&)  (in sofel-diverse-char-research) + 72  [0x104e16488]
+                  + !     : | + 19 CFF::cs_opset_t<CFF::number_t, cff1_cs_opset_path_t, CFF::cff1_cs_interp_env_t, cff1_path_param_t, cff1_path_procs_path_t>::process_op(unsigned int, CFF::cff1_cs_interp_env_t&, cff1_path_param_t&)  (in sofel-diverse-char-research) + 1104  [0x1050270dc]
+                  + !     : | + ! 16 cff1_path_param_t::move_to(CFF::point_t const&)  (in sofel-diverse-char-research) + 108  [0x104e1b8ac]
+                  + !     : | + ! : 5 cff1_path_param_t::move_to(CFF::point_t const&) (.cold.1)  (in sofel-diverse-char-research) + 52  [0x105073abc]
+                  + !     : | + ! : | 4 emit_segment(hb_raster_draw_t*, float, float, float, float)  (in sofel-diverse-char-research) + 20,208,...  [0x10507b11c,0x10507b1d8,...]
+                  + !     : | + ! : | 1 hb_raster_line_to(hb_draw_funcs_t*, void*, hb_draw_state_t*, float, float, void*)  (in sofel-diverse-char-research) + 108  [0x10507ab68]
+                  + !     : | + ! : 5 cff1_path_param_t::move_to(CFF::point_t const&) (.cold.1)  (in sofel-diverse-char-research) + 52,44,...  [0x105073abc,0x105073ab4,...]
+                  + !     : | + ! : 3 cff1_path_param_t::move_to(CFF::point_t const&) (.cold.1)  (in sofel-diverse-char-research) + 16  [0x105073a98]
+                  + !     : | + ! : | 3 cff1_path_param_t::move_to(CFF::point_t const&) (.cold.1)  (in sofel-diverse-char-research) + 28,20  [0x105073aa4,0x105073a9c]
+                  + !     : | + ! : 2 cff1_path_param_t::move_to(CFF::point_t const&) (.cold.1)  (in sofel-diverse-char-research) + 56  [0x105073ac0]
+                  + !     : | + ! : | 2 OUTLINED_FUNCTION_297  (in sofel-diverse-char-research) + 4  [0x104e53bac]
+                  + !     : | + ! : 1 OUTLINED_FUNCTION_15  (in sofel-diverse-char-research) + 20  [0x104e529c4]
+                  + !     : | + ! 2 CFF::cs_opset_t<CFF::number_t, cff1_cs_opset_path_t, CFF::cff1_cs_interp_env_t, cff1_path_param_t, cff1_path_procs_path_t>::process_op(unsigned int, CFF::cff1_cs_interp_env_t&, cff1_path_param_t&)  (in sofel-diverse-char-research) + 1104  [0x1050270dc]
+                  + !     : | + ! : 2 cff1_path_param_t::move_to(CFF::point_t const&)  (in sofel-diverse-char-research) + 44,48  [0x104e1b86c,0x104e1b870]
+                  + !     : | + ! 1 cff1_path_param_t::move_to(CFF::point_t const&)  (in sofel-diverse-char-research) + 4  [0x104e1b844]
+                  + !     : | + 16 CFF::cs_opset_t<CFF::number_t, cff1_cs_opset_path_t, CFF::cff1_cs_interp_env_t, cff1_path_param_t, cff1_path_procs_path_t>::process_op(unsigned int, CFF::cff1_cs_interp_env_t&, cff1_path_param_t&)  (in sofel-diverse-char-research) + 1444  [0x105027230]
+                  + !     : | + ! 13 CFF::path_procs_t<cff1_path_procs_path_t, CFF::cff1_cs_interp_env_t, cff1_path_param_t>::rcurveline(CFF::cff1_cs_interp_env_t&, cff1_path_param_t&)  (in sofel-diverse-char-research) + 288  [0x1050273ec]
+                  + !     : | + ! : 13 cff1_path_param_t::cubic_to(CFF::point_t const&, CFF::point_t const&, CFF::point_t const&)  (in sofel-diverse-char-research) + 188  [0x104e1b970]
+                  + !     : | + ! :   9 hb_raster_cubic_to(hb_draw_funcs_t*, void*, hb_draw_state_t*, float, float, float, float, float, float, void*)  (in sofel-diverse-char-research) + 680,152,...  [0x10507b064,0x10507ae54,...]
+                  + !     : | + ! :   4 hb_raster_cubic_to(hb_draw_funcs_t*, void*, hb_draw_state_t*, float, float, float, float, float, float, void*)  (in sofel-diverse-char-research) + 636  [0x10507b038]
+                  + !     : | + ! :     4 emit_segment(hb_raster_draw_t*, float, float, float, float)  (in sofel-diverse-char-research) + 108,204,...  [0x10507b174,0x10507b1d4,...]
+                  + !     : | + ! 2 CFF::path_procs_t<cff1_path_procs_path_t, CFF::cff1_cs_interp_env_t, cff1_path_param_t>::rcurveline(CFF::cff1_cs_interp_env_t&, cff1_path_param_t&)  (in sofel-diverse-char-research) + 592  [0x10502751c]
+                  + !     : | + ! : 2 emit_segment(hb_raster_draw_t*, float, float, float, float)  (in sofel-diverse-char-research) + 20  [0x10507b11c]
+                  + !     : | + ! 1 CFF::cs_opset_t<CFF::number_t, cff1_cs_opset_path_t, CFF::cff1_cs_interp_env_t, cff1_path_param_t, cff1_path_procs_path_t>::process_op(unsigned int, CFF::cff1_cs_interp_env_t&, cff1_path_param_t&)  (in sofel-diverse-char-research) + 1444  [0x105027230]
+                  + !     : | + !   1 CFF::path_procs_t<cff1_path_procs_path_t, CFF::cff1_cs_interp_env_t, cff1_path_param_t>::rcurveline(CFF::cff1_cs_interp_env_t&, cff1_path_param_t&)  (in sofel-diverse-char-research) + 108  [0x105027338]
+                  + !     : | + 15 CFF::cff1_cs_opset_t<cff1_cs_opset_path_t, cff1_path_param_t, cff1_path_procs_path_t>::process_op(unsigned int, CFF::cff1_cs_interp_env_t&, cff1_path_param_t&)  (in sofel-diverse-char-research) + 0,8,...  [0x104e19d14,0x104e19d1c,...]
+                  + !     : | + 15 CFF::cs_opset_t<CFF::number_t, cff1_cs_opset_path_t, CFF::cff1_cs_interp_env_t, cff1_path_param_t, cff1_path_procs_path_t>::process_op(unsigned int, CFF::cff1_cs_interp_env_t&, cff1_path_param_t&)  (in sofel-diverse-char-research) + 1196  [0x105027138]
+                  + !     : | + ! 7 CFF::path_procs_t<cff1_path_procs_path_t, CFF::cff1_cs_interp_env_t, cff1_path_param_t>::hvcurveto(CFF::cff1_cs_interp_env_t&, cff1_path_param_t&)  (in sofel-diverse-char-research) + 1252  [0x104e1b348]
+                  + !     : | + ! : 7 cff1_path_param_t::cubic_to(CFF::point_t const&, CFF::point_t const&, CFF::point_t const&)  (in sofel-diverse-char-research) + 188  [0x104e1b970]
+                  + !     : | + ! :   4 hb_raster_cubic_to(hb_draw_funcs_t*, void*, hb_draw_state_t*, float, float, float, float, float, float, void*)  (in sofel-diverse-char-research) + 636  [0x10507b038]
+                  + !     : | + ! :   | 4 emit_segment(hb_raster_draw_t*, float, float, float, float)  (in sofel-diverse-char-research) + 244,288  [0x10507b1fc,0x10507b228]
+                  + !     : | + ! :   3 hb_raster_cubic_to(hb_draw_funcs_t*, void*, hb_draw_state_t*, float, float, float, float, float, float, void*)  (in sofel-diverse-char-research) + 500,528,...  [0x10507afb0,0x10507afcc,...]
+                  + !     : | + ! 5 CFF::path_procs_t<cff1_path_procs_path_t, CFF::cff1_cs_interp_env_t, cff1_path_param_t>::hvcurveto(CFF::cff1_cs_interp_env_t&, cff1_path_param_t&)  (in sofel-diverse-char-research) + 308  [0x104e1af98]
+                  + !     : | + ! : 5 cff1_path_param_t::cubic_to(CFF::point_t const&, CFF::point_t const&, CFF::point_t const&)  (in sofel-diverse-char-research) + 188  [0x104e1b970]
+                  + !     : | + ! :   3 hb_raster_cubic_to(hb_draw_funcs_t*, void*, hb_draw_state_t*, float, float, float, float, float, float, void*)  (in sofel-diverse-char-research) + 680,772  [0x10507b064,0x10507b0c0]
+                  + !     : | + ! :   1 emit_segment(hb_raster_draw_t*, float, float, float, float)  (in sofel-diverse-char-research) + 388  [0x10507b28c]
+                  + !     : | + ! :   1 hb_raster_cubic_to(hb_draw_funcs_t*, void*, hb_draw_state_t*, float, float, float, float, float, float, void*)  (in sofel-diverse-char-research) + 636  [0x10507b038]
+                  + !     : | + ! :     1 emit_segment(hb_raster_draw_t*, float, float, float, float)  (in sofel-diverse-char-research) + 288  [0x10507b228]
+                  + !     : | + ! 2 CFF::path_procs_t<cff1_path_procs_path_t, CFF::cff1_cs_interp_env_t, cff1_path_param_t>::hvcurveto(CFF::cff1_cs_interp_env_t&, cff1_path_param_t&)  (in sofel-diverse-char-research) + 128  [0x104e1aee4]
+                  + !     : | + ! : 2 cff1_path_param_t::cubic_to(CFF::point_t const&, CFF::point_t const&, CFF::point_t const&)  (in sofel-diverse-char-research) + 188  [0x104e1b970]
+                  + !     : | + ! :   2 hb_raster_cubic_to(hb_draw_funcs_t*, void*, hb_draw_state_t*, float, float, float, float, float, float, void*)  (in sofel-diverse-char-research) + 24,680  [0x10507add4,0x10507b064]
+                  + !     : | + ! 1 cff1_path_param_t::cubic_to(CFF::point_t const&, CFF::point_t const&, CFF::point_t const&)  (in sofel-diverse-char-research) + 220  [0x104e1b990]
+                  + !     : | + 14 CFF::cs_opset_t<CFF::number_t, cff1_cs_opset_path_t, CFF::cff1_cs_interp_env_t, cff1_path_param_t, cff1_path_procs_path_t>::process_op(unsigned int, CFF::cff1_cs_interp_env_t&, cff1_path_param_t&)  (in sofel-diverse-char-research) + 460  [0x105026e58]
+                  + !     : | + ! 7 CFF::path_procs_t<cff1_path_procs_path_t, CFF::cff1_cs_interp_env_t, cff1_path_param_t>::vhcurveto(CFF::cff1_cs_interp_env_t&, cff1_path_param_t&)  (in sofel-diverse-char-research) + 1252  [0x104e1ae3c]
+                  + !     : | + ! : 7 cff1_path_param_t::cubic_to(CFF::point_t const&, CFF::point_t const&, CFF::point_t const&)  (in sofel-diverse-char-research) + 188  [0x104e1b970]
+                  + !     : | + ! :   5 hb_raster_cubic_to(hb_draw_funcs_t*, void*, hb_draw_state_t*, float, float, float, float, float, float, void*)  (in sofel-diverse-char-research) + 680,528,...  [0x10507b064,0x10507afcc,...]
+                  + !     : | + ! :   2 hb_raster_cubic_to(hb_draw_funcs_t*, void*, hb_draw_state_t*, float, float, float, float, float, float, void*)  (in sofel-diverse-char-research) + 636  [0x10507b038]
+                  + !     : | + ! :     2 emit_segment(hb_raster_draw_t*, float, float, float, float)  (in sofel-diverse-char-research) + 244,256  [0x10507b1fc,0x10507b208]
+                  + !     : | + ! 3 CFF::path_procs_t<cff1_path_procs_path_t, CFF::cff1_cs_interp_env_t, cff1_path_param_t>::vhcurveto(CFF::cff1_cs_interp_env_t&, cff1_path_param_t&)  (in sofel-diverse-char-research) + 128  [0x104e1a9d8]
+                  + !     : | + ! : 3 cff1_path_param_t::cubic_to(CFF::point_t const&, CFF::point_t const&, CFF::point_t const&)  (in sofel-diverse-char-research) + 188  [0x104e1b970]
+                  + !     : | + ! :   2 hb_raster_cubic_to(hb_draw_funcs_t*, void*, hb_draw_state_t*, float, float, float, float, float, float, void*)  (in sofel-diverse-char-research) + 680  [0x10507b064]
+                  + !     : | + ! :   1 hb_raster_cubic_to(hb_draw_funcs_t*, void*, hb_draw_state_t*, float, float, float, float, float, float, void*)  (in sofel-diverse-char-research) + 636  [0x10507b038]
+                  + !     : | + ! :     1 emit_segment(hb_raster_draw_t*, float, float, float, float)  (in sofel-diverse-char-research) + 20  [0x10507b11c]
+                  + !     : | + ! 2 CFF::path_procs_t<cff1_path_procs_path_t, CFF::cff1_cs_interp_env_t, cff1_path_param_t>::vhcurveto(CFF::cff1_cs_interp_env_t&, cff1_path_param_t&)  (in sofel-diverse-char-research) + 48,252  [0x104e1a988,0x104e1aa54]
+                  + !     : | + ! 1 CFF::path_procs_t<cff1_path_procs_path_t, CFF::cff1_cs_interp_env_t, cff1_path_param_t>::vhcurveto(CFF::cff1_cs_interp_env_t&, cff1_path_param_t&)  (in sofel-diverse-char-research) + 308  [0x104e1aa8c]
+                  + !     : | + ! : 1 cff1_path_param_t::cubic_to(CFF::point_t const&, CFF::point_t const&, CFF::point_t const&)  (in sofel-diverse-char-research) + 188  [0x104e1b970]
+                  + !     : | + ! :   1 hb_raster_cubic_to(hb_draw_funcs_t*, void*, hb_draw_state_t*, float, float, float, float, float, float, void*)  (in sofel-diverse-char-research) + 680  [0x10507b064]
+                  + !     : | + ! 1 CFF::path_procs_t<cff1_path_procs_path_t, CFF::cff1_cs_interp_env_t, cff1_path_param_t>::vhcurveto(CFF::cff1_cs_interp_env_t&, cff1_path_param_t&)  (in sofel-diverse-char-research) + 764  [0x104e1ac54]
+                  + !     : | + !   1 cff1_path_param_t::cubic_to(CFF::point_t const&, CFF::point_t const&, CFF::point_t const&)  (in sofel-diverse-char-research) + 188  [0x104e1b970]
+                  + !     : | + !     1 hb_raster_cubic_to(hb_draw_funcs_t*, void*, hb_draw_state_t*, float, float, float, float, float, float, void*)  (in sofel-diverse-char-research) + 528  [0x10507afcc]
+                  + !     : | + 8 CFF::cs_opset_t<CFF::number_t, cff1_cs_opset_path_t, CFF::cff1_cs_interp_env_t, cff1_path_param_t, cff1_path_procs_path_t>::process_op(unsigned int, CFF::cff1_cs_interp_env_t&, cff1_path_param_t&)  (in sofel-diverse-char-research) + 816  [0x105026fbc]
+                  + !     : | + ! 7 CFF::path_procs_t<cff1_path_procs_path_t, CFF::cff1_cs_interp_env_t, cff1_path_param_t>::vvcurveto(CFF::cff1_cs_interp_env_t&, cff1_path_param_t&)  (in sofel-diverse-char-research) + 284  [0x104e1a774]
+                  + !     : | + ! : 6 cff1_path_param_t::cubic_to(CFF::point_t const&, CFF::point_t const&, CFF::point_t const&)  (in sofel-diverse-char-research) + 188  [0x104e1b970]
+                  + !     : | + ! : | 6 hb_raster_cubic_to(hb_draw_funcs_t*, void*, hb_draw_state_t*, float, float, float, float, float, float, void*)  (in sofel-diverse-char-research) + 528,680,...  [0x10507afcc,0x10507b064,...]
+                  + !     : | + ! : 1 hb_raster_cubic_to(hb_draw_funcs_t*, void*, hb_draw_state_t*, float, float, float, float, float, float, void*)  (in sofel-diverse-char-research) + 832  [0x10507b0fc]
+                  + !     : | + ! 1 CFF::path_procs_t<cff1_path_procs_path_t, CFF::cff1_cs_interp_env_t, cff1_path_param_t>::vvcurveto(CFF::cff1_cs_interp_env_t&, cff1_path_param_t&)  (in sofel-diverse-char-research) + 232  [0x104e1a740]
+                  + !     : | + 6 CFF::cs_opset_t<CFF::number_t, cff1_cs_opset_path_t, CFF::cff1_cs_interp_env_t, cff1_path_param_t, cff1_path_procs_path_t>::process_op(unsigned int, CFF::cff1_cs_interp_env_t&, cff1_path_param_t&)  (in sofel-diverse-char-research) + 1212  [0x105027148]
+                  + !     : | + ! 6 CFF::path_procs_t<cff1_path_procs_path_t, CFF::cff1_cs_interp_env_t, cff1_path_param_t>::hhcurveto(CFF::cff1_cs_interp_env_t&, cff1_path_param_t&)  (in sofel-diverse-char-research) + 284  [0x104e1a8f4]
+                  + !     : | + !   6 cff1_path_param_t::cubic_to(CFF::point_t const&, CFF::point_t const&, CFF::point_t const&)  (in sofel-diverse-char-research) + 188  [0x104e1b970]
+                  + !     : | + !     6 hb_raster_cubic_to(hb_draw_funcs_t*, void*, hb_draw_state_t*, float, float, float, float, float, float, void*)  (in sofel-diverse-char-research) + 680,528,...  [0x10507b064,0x10507afcc,...]
+                  + !     : | + 3 CFF::cs_opset_t<CFF::number_t, cff1_cs_opset_path_t, CFF::cff1_cs_interp_env_t, cff1_path_param_t, cff1_path_procs_path_t>::process_op(unsigned int, CFF::cff1_cs_interp_env_t&, cff1_path_param_t&)  (in sofel-diverse-char-research) + 1428  [0x105027220]
+                  + !     : | + ! 2 CFF::path_procs_t<cff1_path_procs_path_t, CFF::cff1_cs_interp_env_t, cff1_path_param_t>::rlinecurve(CFF::cff1_cs_interp_env_t&, cff1_path_param_t&)  (in sofel-diverse-char-research) + 564  [0x1050277a4]
+                  + !     : | + ! : 2 cff1_path_param_t::cubic_to(CFF::point_t const&, CFF::point_t const&, CFF::point_t const&)  (in sofel-diverse-char-research) + 188  [0x104e1b970]
+                  + !     : | + ! :   1 hb_raster_cubic_to(hb_draw_funcs_t*, void*, hb_draw_state_t*, float, float, float, float, float, float, void*)  (in sofel-diverse-char-research) + 636  [0x10507b038]
+                  + !     : | + ! :   | 1 emit_segment(hb_raster_draw_t*, float, float, float, float)  (in sofel-diverse-char-research) + 288  [0x10507b228]
+                  + !     : | + ! :   1 hb_raster_cubic_to(hb_draw_funcs_t*, void*, hb_draw_state_t*, float, float, float, float, float, float, void*)  (in sofel-diverse-char-research) + 528  [0x10507afcc]
+                  + !     : | + ! 1 CFF::path_procs_t<cff1_path_procs_path_t, CFF::cff1_cs_interp_env_t, cff1_path_param_t>::rlinecurve(CFF::cff1_cs_interp_env_t&, cff1_path_param_t&)  (in sofel-diverse-char-research) + 288  [0x105027690]
+                  + !     : | + !   1 CFF::path_procs_t<cff1_path_procs_path_t, CFF::cff1_cs_interp_env_t, cff1_path_param_t>::rlinecurve(CFF::cff1_cs_interp_env_t&, cff1_path_param_t&)  (in sofel-diverse-char-research) + 432  [0x105027720]
+                  + !     : | + 2 CFF::path_procs_t<cff1_path_procs_path_t, CFF::cff1_cs_interp_env_t, cff1_path_param_t>::hlineto(CFF::cff1_cs_interp_env_t&, cff1_path_param_t&)  (in sofel-diverse-char-research) + 656  [0x104e1a1b0]
+                  + !     : | + 1 CFF::cs_interp_env_t<CFF::number_t, CFF::Subrs<OT::NumType<true, unsigned short, 2u>>>::call_subr(CFF::biased_subrs_t<CFF::Subrs<OT::NumType<true, unsigned short, 2u>>> const&, CFF::cs_type_t)  (in sofel-diverse-char-research) + 208  [0x104e17dd0]
+                  + !     : | + ! 1 OT::CFFIndex<OT::NumType<true, unsigned short, 2u>>::operator[](unsigned int) const  (in sofel-diverse-char-research) + 184  [0x105014520]
+                  + !     : | + 1 CFF::cs_interp_env_t<CFF::number_t, CFF::Subrs<OT::NumType<true, unsigned short, 2u>>>::call_subr(CFF::biased_subrs_t<CFF::Subrs<OT::NumType<true, unsigned short, 2u>>> const&, CFF::cs_type_t)  (in sofel-diverse-char-research) + 176  [0x104e17db0]
+                  + !     : | + 1 CFF::path_procs_t<cff1_path_procs_path_t, CFF::cff1_cs_interp_env_t, cff1_path_param_t>::hvcurveto(CFF::cff1_cs_interp_env_t&, cff1_path_param_t&)  (in sofel-diverse-char-research) + 1280  [0x104e1b364]
+                  + !     : | 78 CFF::cs_interpreter_t<CFF::cff1_cs_interp_env_t, cff1_cs_opset_path_t, cff1_path_param_t>::interpret(cff1_path_param_t&, long long*)  (in sofel-diverse-char-research) + 232,144,...  [0x104e19ca4,0x104e19c4c,...]
+                  + !     : | 3 CFF::cs_opset_t<CFF::number_t, cff1_cs_opset_path_t, CFF::cff1_cs_interp_env_t, cff1_path_param_t, cff1_path_procs_path_t>::process_op(unsigned int, CFF::cff1_cs_interp_env_t&, cff1_path_param_t&)  (in sofel-diverse-char-research) + 1404  [0x105027208]
+                  + !     : | 2 CFF::cs_interp_env_t<CFF::number_t, CFF::Subrs<OT::NumType<true, unsigned short, 2u>>>::call_subr(CFF::biased_subrs_t<CFF::Subrs<OT::NumType<true, unsigned short, 2u>>> const&, CFF::cs_type_t)  (in sofel-diverse-char-research) + 240,244  [0x104e17df0,0x104e17df4]
+                  + !     : 30 _get_path(OT::cff1::accelerator_t const*, hb_font_t*, unsigned int, hb_draw_session_t&, bool, CFF::point_t*, long long*)  (in sofel-diverse-char-research) + 204  [0x105014244]
+                  + !     : | 29 _platform_memset  (in libsystem_platform.dylib) + 140,144  [0x1898cfb1c,0x1898cfb20]
+                  + !     : | 1 DYLD-STUB$$bzero  (in sofel-diverse-char-research) + 4  [0x105086a64]
+                  + !     : 11 _get_path(OT::cff1::accelerator_t const*, hb_font_t*, unsigned int, hb_draw_session_t&, bool, CFF::point_t*, long long*)  (in sofel-diverse-char-research) + 700,100,...  [0x105014434,0x1050141dc,...]
+                  + !     : 1 CFF::cs_interpreter_t<CFF::cff1_cs_interp_env_t, cff1_cs_opset_path_t, cff1_path_param_t>::interpret(cff1_path_param_t&, long long*)  (in sofel-diverse-char-research) + 308  [0x104e19cf0]
+                  + !     : 1 _get_path(OT::cff1::accelerator_t const*, hb_font_t*, unsigned int, hb_draw_session_t&, bool, CFF::point_t*, long long*)  (in sofel-diverse-char-research) + 36  [0x10501419c]
+                  + !     : | 1 ___chkstk_darwin  (in libsystem_pthread.dylib) + 0  [0x1898c0cf0]
+                  + !     : 1 _get_path(OT::cff1::accelerator_t const*, hb_font_t*, unsigned int, hb_draw_session_t&, bool, CFF::point_t*, long long*)  (in sofel-diverse-char-research) + 160  [0x105014218]
+                  + !     : | 1 OT::CFFIndex<OT::NumType<true, unsigned short, 2u>>::operator[](unsigned int) const  (in sofel-diverse-char-research) + 80  [0x1050144b8]
+                  + !     : 1 _get_path(OT::cff1::accelerator_t const*, hb_font_t*, unsigned int, hb_draw_session_t&, bool, CFF::point_t*, long long*)  (in sofel-diverse-char-research) + 652  [0x105014404]
+                  + !     :   1 OUTLINED_FUNCTION_333  (in sofel-diverse-char-research) + 0  [0x104e53dc8]
+                  + !     297 hb_ot_draw_glyph_or_fail(hb_font_t*, void*, unsigned int, hb_draw_funcs_t*, void*, void*)  (in sofel-diverse-char-research) + 436  [0x105029900]
+                  + !     : 296 OT::glyf_accelerator_t::get_path(hb_font_t*, unsigned int, hb_draw_session_t&, OT::hb_scalar_cache_t*, long long*) const  (in sofel-diverse-char-research) + 184  [0x10502f73c]
+                  + !     : | 105 OT::glyf_accelerator_t::get_points<OT::glyf_impl::path_builder_t>(hb_font_t*, unsigned int, OT::glyf_impl::path_builder_t, hb_array_t<int const>, hb_glyf_scratch_t&, OT::hb_scalar_cache_t*, long long*) const  (in sofel-diverse-char-research) + 252  [0x104e0db78]
+                  + !     : | + 76 OT::glyf_impl::Glyph::get_points<OT::glyf_accelerator_t>(hb_font_t*, OT::glyf_accelerator_t const&, contour_point_vector_t&, hb_glyf_scratch_t&, contour_point_vector_t*, head_maxp_info_t*, unsigned int*, bool, bool, bool, hb_array_t<int const>, OT::hb_scalar_cache_t*, unsigned int, unsigned int*, long long*) const  (in sofel-diverse-char-research) + 2920  [0x105021af0]
+                  + !     : | + ! 58 OT::glyf_impl::SimpleGlyph::get_contour_points(contour_point_vector_t&, bool, bool, long long*) const  (in sofel-diverse-char-research) + 824,656,...  [0x1050234e8,0x105023440,...]
+                  + !     : | + ! 17 OT::glyf_impl::SimpleGlyph::get_contour_points(contour_point_vector_t&, bool, bool, long long*) const  (in sofel-diverse-char-research) + 260  [0x1050232b4]
+                  + !     : | + ! : 17 _platform_memset  (in libsystem_platform.dylib) + 140,160,...  [0x1898cfb1c,0x1898cfb30,...]
+                  + !     : | + ! 1 OT::glyf_impl::SimpleGlyph::get_contour_points(contour_point_vector_t&, bool, bool, long long*) const  (in sofel-diverse-char-research) + 176  [0x105023260]
+                  + !     : | + !   1 hb_vector_t<contour_point_t, false>::alloc(unsigned int, bool)  (in sofel-diverse-char-research) + 184  [0x105023668]
+                  + !     : | + !     1 _realloc  (in libsystem_malloc.dylib) + 456  [0x1896ed358]
+                  + !     : | + !       1 _malloc_zone_realloc  (in libsystem_malloc.dylib) + 60  [0x1896ecad4]
+                  + !     : | + 18 OT::glyf_impl::Glyph::get_points<OT::glyf_accelerator_t>(hb_font_t*, OT::glyf_accelerator_t const&, contour_point_vector_t&, hb_glyf_scratch_t&, contour_point_vector_t*, head_maxp_info_t*, unsigned int*, bool, bool, bool, hb_array_t<int const>, OT::hb_scalar_cache_t*, unsigned int, unsigned int*, long long*) const  (in sofel-diverse-char-research) + 3764  [0x105021e3c]
+                  + !     : | + ! 18 OT::glyf_impl::Glyph::get_points<OT::glyf_accelerator_t>(hb_font_t*, OT::glyf_accelerator_t const&, contour_point_vector_t&, hb_glyf_scratch_t&, contour_point_vector_t*, head_maxp_info_t*, unsigned int*, bool, bool, bool, hb_array_t<int const>, OT::hb_scalar_cache_t*, unsigned int, unsigned int*, long long*) const  (in sofel-diverse-char-research) + 2920  [0x105021af0]
+                  + !     : | + !   11 OT::glyf_impl::SimpleGlyph::get_contour_points(contour_point_vector_t&, bool, bool, long long*) const  (in sofel-diverse-char-research) + 776,468,...  [0x1050234b8,0x105023384,...]
+                  + !     : | + !   7 OT::glyf_impl::SimpleGlyph::get_contour_points(contour_point_vector_t&, bool, bool, long long*) const  (in sofel-diverse-char-research) + 260  [0x1050232b4]
+                  + !     : | + !     7 _platform_memset  (in libsystem_platform.dylib) + 160,140  [0x1898cfb30,0x1898cfb1c]
+                  + !     : | + 9 OT::glyf_impl::Glyph::get_points<OT::glyf_accelerator_t>(hb_font_t*, OT::glyf_accelerator_t const&, contour_point_vector_t&, hb_glyf_scratch_t&, contour_point_vector_t*, head_maxp_info_t*, unsigned int*, bool, bool, bool, hb_array_t<int const>, OT::hb_scalar_cache_t*, unsigned int, unsigned int*, long long*) const  (in sofel-diverse-char-research) + 6056,308,...  [0x105022730,0x1050210bc,...]
+                  + !     : | + 1 OT::glyf_accelerator_t::get_points<OT::glyf_impl::path_builder_t>(hb_font_t*, unsigned int, OT::glyf_impl::path_builder_t, hb_array_t<int const>, hb_glyf_scratch_t&, OT::hb_scalar_cache_t*, long long*) const  (in sofel-diverse-char-research) + 2236  [0x104e0e338]
+                  + !     : | + 1 OT::glyf_impl::Glyph::get_points<OT::glyf_accelerator_t>(hb_font_t*, OT::glyf_accelerator_t const&, contour_point_vector_t&, hb_glyf_scratch_t&, contour_point_vector_t*, head_maxp_info_t*, unsigned int*, bool, bool, bool, hb_array_t<int const>, OT::hb_scalar_cache_t*, unsigned int, unsigned int*, long long*) const  (in sofel-diverse-char-research) + 864  [0x1050212e8]
+                  + !     : | +   1 hb_vector_t<contour_point_t, false>::push<contour_point_t&>(contour_point_t&)  (in sofel-diverse-char-research) + 48  [0x104e0f7b8]
+                  + !     : | 74 OT::glyf_accelerator_t::get_points<OT::glyf_impl::path_builder_t>(hb_font_t*, unsigned int, OT::glyf_impl::path_builder_t, hb_array_t<int const>, hb_glyf_scratch_t&, OT::hb_scalar_cache_t*, long long*) const  (in sofel-diverse-char-research) + 800  [0x104e0dd9c]
+                  + !     : | + 33 hb_raster_quadratic_to(hb_draw_funcs_t*, void*, hb_draw_state_t*, float, float, float, float, void*)  (in sofel-diverse-char-research) + 400,408,...  [0x10507ad10,0x10507ad18,...]
+                  + !     : | + 25 hb_raster_quadratic_to(hb_draw_funcs_t*, void*, hb_draw_state_t*, float, float, float, float, void*)  (in sofel-diverse-char-research) + 412  [0x10507ad1c]
+                  + !     : | + ! 25 emit_segment(hb_raster_draw_t*, float, float, float, float)  (in sofel-diverse-char-research) + 112,256,...  [0x10507b178,0x10507b208,...]
+                  + !     : | + 12 OT::glyf_accelerator_t::get_points<OT::glyf_impl::path_builder_t>(hb_font_t*, unsigned int, OT::glyf_impl::path_builder_t, hb_array_t<int const>, hb_glyf_scratch_t&, OT::hb_scalar_cache_t*, long long*) const  (in sofel-diverse-char-research) + 388,468,...  [0x104e0dc00,0x104e0dc50,...]
+                  + !     : | + 4 emit_segment(hb_raster_draw_t*, float, float, float, float)  (in sofel-diverse-char-research) + 380  [0x10507b284]
+                  + !     : | 50 OT::glyf_accelerator_t::get_points<OT::glyf_impl::path_builder_t>(hb_font_t*, unsigned int, OT::glyf_impl::path_builder_t, hb_array_t<int const>, hb_glyf_scratch_t&, OT::hb_scalar_cache_t*, long long*) const  (in sofel-diverse-char-research) + 736  [0x104e0dd5c]
+                  + !     : | + 28 hb_raster_quadratic_to(hb_draw_funcs_t*, void*, hb_draw_state_t*, float, float, float, float, void*)  (in sofel-diverse-char-research) + 400,408,...  [0x10507ad10,0x10507ad18,...]
+                  + !     : | + 15 hb_raster_quadratic_to(hb_draw_funcs_t*, void*, hb_draw_state_t*, float, float, float, float, void*)  (in sofel-diverse-char-research) + 412  [0x10507ad1c]
+                  + !     : | + ! 15 emit_segment(hb_raster_draw_t*, float, float, float, float)  (in sofel-diverse-char-research) + 288,244,...  [0x10507b228,0x10507b1fc,...]
+                  + !     : | + 4 emit_segment(hb_raster_draw_t*, float, float, float, float)  (in sofel-diverse-char-research) + 380  [0x10507b284]
+                  + !     : | + 3 OT::glyf_accelerator_t::get_points<OT::glyf_impl::path_builder_t>(hb_font_t*, unsigned int, OT::glyf_impl::path_builder_t, hb_array_t<int const>, hb_glyf_scratch_t&, OT::hb_scalar_cache_t*, long long*) const  (in sofel-diverse-char-research) + 416,596,...  [0x104e0dc1c,0x104e0dcd0,...]
+                  + !     : | 29 OT::glyf_accelerator_t::get_points<OT::glyf_impl::path_builder_t>(hb_font_t*, unsigned int, OT::glyf_impl::path_builder_t, hb_array_t<int const>, hb_glyf_scratch_t&, OT::hb_scalar_cache_t*, long long*) const  (in sofel-diverse-char-research) + 2512  [0x104e0e44c]
+                  + !     : | + 14 hb_raster_quadratic_to(hb_draw_funcs_t*, void*, hb_draw_state_t*, float, float, float, float, void*)  (in sofel-diverse-char-research) + 412  [0x10507ad1c]
+                  + !     : | + ! 14 emit_segment(hb_raster_draw_t*, float, float, float, float)  (in sofel-diverse-char-research) + 360,112,...  [0x10507b270,0x10507b178,...]
+                  + !     : | + 14 hb_raster_quadratic_to(hb_draw_funcs_t*, void*, hb_draw_state_t*, float, float, float, float, void*)  (in sofel-diverse-char-research) + 408,400,...  [0x10507ad18,0x10507ad10,...]
+                  + !     : | + 1 OT::glyf_accelerator_t::get_points<OT::glyf_impl::path_builder_t>(hb_font_t*, unsigned int, OT::glyf_impl::path_builder_t, hb_array_t<int const>, hb_glyf_scratch_t&, OT::hb_scalar_cache_t*, long long*) const  (in sofel-diverse-char-research) + 2132  [0x104e0e2d0]
+                  + !     : | 13 OT::glyf_accelerator_t::get_points<OT::glyf_impl::path_builder_t>(hb_font_t*, unsigned int, OT::glyf_impl::path_builder_t, hb_array_t<int const>, hb_glyf_scratch_t&, OT::hb_scalar_cache_t*, long long*) const  (in sofel-diverse-char-research) + 696  [0x104e0dd34]
+                  + !     : | + 9 emit_segment(hb_raster_draw_t*, float, float, float, float)  (in sofel-diverse-char-research) + 20,256,...  [0x10507b11c,0x10507b208,...]
+                  + !     : | + 4 OT::glyf_accelerator_t::get_points<OT::glyf_impl::path_builder_t>(hb_font_t*, unsigned int, OT::glyf_impl::path_builder_t, hb_array_t<int const>, hb_glyf_scratch_t&, OT::hb_scalar_cache_t*, long long*) const  (in sofel-diverse-char-research) + 892,416,...  [0x104e0ddf8,0x104e0dc1c,...]
+                  + !     : | 13 OT::glyf_accelerator_t::get_points<OT::glyf_impl::path_builder_t>(hb_font_t*, unsigned int, OT::glyf_impl::path_builder_t, hb_array_t<int const>, hb_glyf_scratch_t&, OT::hb_scalar_cache_t*, long long*) const  (in sofel-diverse-char-research) + 3076  [0x104e0e680]
+                  + !     : | + 4 OT::glyf_impl::path_builder_t::contour_end()  (in sofel-diverse-char-research) + 992  [0x105022ea8]
+                  + !     : | + ! 2 hb_raster_quadratic_to(hb_draw_funcs_t*, void*, hb_draw_state_t*, float, float, float, float, void*)  (in sofel-diverse-char-research) + 412  [0x10507ad1c]
+                  + !     : | + ! : 2 emit_segment(hb_raster_draw_t*, float, float, float, float)  (in sofel-diverse-char-research) + 252,288  [0x10507b204,0x10507b228]
+                  + !     : | + ! 2 hb_raster_quadratic_to(hb_draw_funcs_t*, void*, hb_draw_state_t*, float, float, float, float, void*)  (in sofel-diverse-char-research) + 400,408  [0x10507ad10,0x10507ad18]
+                  + !     : | + 4 OT::glyf_impl::path_builder_t::contour_end()  (in sofel-diverse-char-research) + 20,532,...  [0x105022adc,0x105022cdc,...]
+                  + !     : | + 3 OT::glyf_impl::path_builder_t::contour_end()  (in sofel-diverse-char-research) + 840  [0x105022e10]
+                  + !     : | + ! 3 emit_segment(hb_raster_draw_t*, float, float, float, float)  (in sofel-diverse-char-research) + 8,20,...  [0x10507b110,0x10507b11c,...]
+                  + !     : | + 2 OT::glyf_accelerator_t::get_points<OT::glyf_impl::path_builder_t>(hb_font_t*, unsigned int, OT::glyf_impl::path_builder_t, hb_array_t<int const>, hb_glyf_scratch_t&, OT::hb_scalar_cache_t*, long long*) const  (in sofel-diverse-char-research) + 3564  [0x104e0e868]
+                  + !     : | 4 OT::glyf_accelerator_t::get_points<OT::glyf_impl::path_builder_t>(hb_font_t*, unsigned int, OT::glyf_impl::path_builder_t, hb_array_t<int const>, hb_glyf_scratch_t&, OT::hb_scalar_cache_t*, long long*) const  (in sofel-diverse-char-research) + 184  [0x104e0db34]
+                  + !     : | + 4 OT::glyf_accelerator_t::glyph_for_gid(unsigned int, bool) const  (in sofel-diverse-char-research) + 188  [0x104e0e92c]
+                  + !     : | 3 OT::glyf_accelerator_t::get_points<OT::glyf_impl::path_builder_t>(hb_font_t*, unsigned int, OT::glyf_impl::path_builder_t, hb_array_t<int const>, hb_glyf_scratch_t&, OT::hb_scalar_cache_t*, long long*) const  (in sofel-diverse-char-research) + 2408  [0x104e0e3e4]
+                  + !     : | + 2 emit_segment(hb_raster_draw_t*, float, float, float, float)  (in sofel-diverse-char-research) + 124,360  [0x10507b184,0x10507b270]
+                  + !     : | + 1 OT::glyf_accelerator_t::get_points<OT::glyf_impl::path_builder_t>(hb_font_t*, unsigned int, OT::glyf_impl::path_builder_t, hb_array_t<int const>, hb_glyf_scratch_t&, OT::hb_scalar_cache_t*, long long*) const  (in sofel-diverse-char-research) + 2192  [0x104e0e30c]
+                  + !     : | 2 OT::glyf_accelerator_t::get_path(hb_font_t*, unsigned int, hb_draw_session_t&, OT::hb_scalar_cache_t*, long long*) const  (in sofel-diverse-char-research) + 184  [0x10502f73c]
+                  + !     : | + 2 OT::glyf_accelerator_t::get_points<OT::glyf_impl::path_builder_t>(hb_font_t*, unsigned int, OT::glyf_impl::path_builder_t, hb_array_t<int const>, hb_glyf_scratch_t&, OT::hb_scalar_cache_t*, long long*) const  (in sofel-diverse-char-research) + 172,176  [0x104e0db28,0x104e0db2c]
+                  + !     : | 1 OT::glyf_accelerator_t::get_points<OT::glyf_impl::path_builder_t>(hb_font_t*, unsigned int, OT::glyf_impl::path_builder_t, hb_array_t<int const>, hb_glyf_scratch_t&, OT::hb_scalar_cache_t*, long long*) const  (in sofel-diverse-char-research) + 1044  [0x104e0de90]
+                  + !     : | + 1 OT::glyf_accelerator_t::get_points<OT::glyf_impl::path_builder_t>(hb_font_t*, unsigned int, OT::glyf_impl::path_builder_t, hb_array_t<int const>, hb_glyf_scratch_t&, OT::hb_scalar_cache_t*, long long*) const  (in sofel-diverse-char-research) + 680  [0x104e0dd24]
+                  + !     : | 1 emit_segment(hb_raster_draw_t*, float, float, float, float)  (in sofel-diverse-char-research) + 380  [0x10507b284]
+                  + !     : | 1 hb_raster_quadratic_to(hb_draw_funcs_t*, void*, hb_draw_state_t*, float, float, float, float, void*)  (in sofel-diverse-char-research) + 564  [0x10507adb4]
+                  + !     : 1 OT::glyf_accelerator_t::get_path(hb_font_t*, unsigned int, hb_draw_session_t&, OT::hb_scalar_cache_t*, long long*) const  (in sofel-diverse-char-research) + 28  [0x10502f6a0]
+                  + !     2 _get_path(OT::cff1::accelerator_t const*, hb_font_t*, unsigned int, hb_draw_session_t&, bool, CFF::point_t*, long long*)  (in sofel-diverse-char-research) + 8  [0x105014180]
+                  + !     : 2 _get_path(OT::cff1::accelerator_t const*, hb_font_t*, unsigned int, hb_draw_session_t&, bool, CFF::point_t*, long long*)  (in sofel-diverse-char-research) + 8  [0x105014180]
+                  + !     1 OT::cff2::accelerator_t::get_path_at(hb_font_t*, unsigned int, hb_draw_session_t&, hb_array_t<int const>, long long*) const  (in sofel-diverse-char-research) + 8  [0x10500e2fc]
+                  + !     : 1 OUTLINED_FUNCTION_394  (in sofel-diverse-char-research) + 16  [0x104e54118]
+                  + !     1 hb_ot_draw_glyph_or_fail(hb_font_t*, void*, unsigned int, hb_draw_funcs_t*, void*, void*)  (in sofel-diverse-char-research) + 228  [0x105029830]
+                  + !     : 1 OT::VARC::accelerator_t::get_path(hb_font_t*, unsigned int, hb_draw_session_t&) const  (in sofel-diverse-char-research) + 60  [0x10502f530]
+                  + !     1 hb_ot_draw_glyph_or_fail(hb_font_t*, void*, unsigned int, hb_draw_funcs_t*, void*, void*)  (in sofel-diverse-char-research) + 520  [0x105029954]
+                  + !       1 OT::cff2::accelerator_t::get_path_at(hb_font_t*, unsigned int, hb_draw_session_t&, hb_array_t<int const>, long long*) const  (in sofel-diverse-char-research) + 36  [0x10500e318]
+                  + !         1 ___chkstk_darwin  (in libsystem_pthread.dylib) + 0  [0x1898c0cf0]
+                  + 50 rhb_render_unhinted  (in sofel-diverse-char-research) + 664,624,...  [0x104df4b2c,0x104df4b04,...]
+                  + 1 hb_raster_draw_render  (in sofel-diverse-char-research) + 5820  [0x10507a9e4]
+                  278 _RNvCs2o0cN0ZgTAN_27sofel_diverse_char_research12run_hb_mixed  (in sofel-diverse-char-research) + 436  [0x104dda09c]  main.rs:1192
+                  + 277 rhb_render_color  (in sofel-diverse-char-research) + 112  [0x104df4dc0]
+                  + ! 273 hb_raster_paint_glyph_impl(hb_raster_paint_t*, hb_font_t*, unsigned int, int)  (in sofel-diverse-char-research) + 152  [0x104e58054]
+                  + ! : 273 hb_font_paint_glyph_or_fail  (in sofel-diverse-char-research) + 168  [0x104dfbf24]
+                  + ! :   151 hb_ot_paint_glyph_or_fail(hb_font_t*, void*, unsigned int, hb_paint_funcs_t*, void*, unsigned int, unsigned int, void*)  (in sofel-diverse-char-research) + 212  [0x104e1cfcc]
+                  + ! :   | 151 OT::CBDT::accelerator_t::paint_glyph(hb_font_t*, unsigned int, hb_paint_funcs_t*, void*) const  (in sofel-diverse-char-research) + 276  [0x104e1e2e8]
+                  + ! :   |   129 hb_raster_paint_image(hb_paint_funcs_t*, void*, hb_blob_t*, unsigned int, unsigned int, unsigned int, float, hb_glyph_extents_t*, void*)  (in sofel-diverse-char-research) + 216  [0x10507cf30]
+                  + ! :   |   + 94 hb_raster_image_t::deserialize_from_png(hb_blob_t*, unsigned int)  (in sofel-diverse-char-research) + 848  [0x104e55c90]
+                  + ! :   |   + ! 94 png_read_image  (in libpng16.16.dylib) + 224  [0x1052b41e8]
+                  + ! :   |   + !   76 png_read_row  (in libpng16.16.dylib) + 196  [0x1052b3c80]
+                  + ! :   |   + !   : 75 png_read_IDAT_data  (in libpng16.16.dylib) + 524  [0x1052c1560]
+                  + ! :   |   + !   : | 57 inflate  (in libz.1.3.2.dylib) + 6712,6720,...  [0x1052931f0,0x1052931f8,...]
+                  + ! :   |   + !   : | 7 inflate  (in libz.1.3.2.dylib) + 2788  [0x10529229c]
+                  + ! :   |   + !   : | + 7 inflate_table  (in libz.1.3.2.dylib) + 84,208,...  [0x105294254,0x1052942d0,...]
+                  + ! :   |   + !   : | 5 inflate  (in libz.1.3.2.dylib) + 7512  [0x105293510]
+                  + ! :   |   + !   : | + 5 inflate  (in libz.1.3.2.dylib) + 7512  [0x105293510]
+                  + ! :   |   + !   : | +   5 adler32_z  (in libz.1.3.2.dylib) + 732,600,...  [0x105289cc4,0x105289c40,...]
+                  + ! :   |   + !   : | 2 inflate  (in libz.1.3.2.dylib) + 7332  [0x10529345c]
+                  + ! :   |   + !   : | + 1 updatewindow  (in libz.1.3.2.dylib) + 128  [0x105293620]
+                  + ! :   |   + !   : | + ! 1 _platform_memmove  (in libsystem_platform.dylib) + 180  [0x1898cfe14]
+                  + ! :   |   + !   : | + 1 updatewindow  (in libz.1.3.2.dylib) + 124  [0x10529361c]
+                  + ! :   |   + !   : | 1 DYLD-STUB$$inflate  (in libpng16.16.dylib) + 4  [0x1052d3674]
+                  + ! :   |   + !   : | 1 inflate  (in libz.1.3.2.dylib) + 1836  [0x105291ee4]
+                  + ! :   |   + !   : | + 1 inflate_table  (in libz.1.3.2.dylib) + 1612  [0x10529484c]
+                  + ! :   |   + !   : | 1 inflate  (in libz.1.3.2.dylib) + 5100  [0x105292ba4]
+                  + ! :   |   + !   : | + 1 inflate_table  (in libz.1.3.2.dylib) + 1392  [0x105294770]
+                  + ! :   |   + !   : | 1 inflate  (in libz.1.3.2.dylib) + 5560  [0x105292d70]
+                  + ! :   |   + !   : |   1 inflate_fast  (in libz.1.3.2.dylib) + 348  [0x1052906cc]
+                  + ! :   |   + !   : 1 png_read_IDAT_data  (in libpng16.16.dylib) + 388  [0x1052c14d8]
+                  + ! :   |   + !   :   1 _platform_memset  (in libsystem_platform.dylib) + 140  [0x1898cfb1c]
+                  + ! :   |   + !   15 png_read_row  (in libpng16.16.dylib) + 836  [0x1052b3f00]
+                  + ! :   |   + !   : 8 png_do_read_transformations  (in libpng16.16.dylib) + 704  [0x1052bb18c]
+                  + ! :   |   + !   : | 8 png_do_expand_palette_rgba8_neon  (in libpng16.16.dylib) + 116,108,...  [0x1052d33c4,0x1052d33bc,...]
+                  + ! :   |   + !   : 7 png_do_read_transformations  (in libpng16.16.dylib) + 948,656,...  [0x1052bb280,0x1052bb15c,...]
+                  + ! :   |   + !   1 png_combine_row  (in libpng16.16.dylib) + 308  [0x1052c084c]
+                  + ! :   |   + !   1 png_read_row  (in libpng16.16.dylib) + 924  [0x1052b3f58]
+                  + ! :   |   + !   : 1 png_combine_row  (in libpng16.16.dylib) + 268  [0x1052c0824]
+                  + ! :   |   + !   1 png_read_row  (in libpng16.16.dylib) + 252  [0x1052b3cb8]
+                  + ! :   |   + 33 hb_raster_image_t::deserialize_from_png(hb_blob_t*, unsigned int)  (in sofel-diverse-char-research) + 1128,1080,...  [0x104e55da8,0x104e55d78,...]
+                  + ! :   |   + 1 hb_raster_image_t::deserialize_from_png(hb_blob_t*, unsigned int)  (in sofel-diverse-char-research) + 104  [0x104e559a8]
+                  + ! :   |   + ! 1 png_create_read_struct  (in libpng16.16.dylib) + 28  [0x1052b36ac]
+                  + ! :   |   + !   1 png_create_png_struct  (in libpng16.16.dylib) + 336  [0x1052a97cc]
+                  + ! :   |   + !     1 png_malloc_warn  (in libpng16.16.dylib) + 88  [0x1052b185c]
+                  + ! :   |   + !       1 DYLD-STUB$$malloc  (in libpng16.16.dylib) + 4  [0x1052d36bc]
+                  + ! :   |   + 1 hb_raster_image_t::deserialize_from_png(hb_blob_t*, unsigned int)  (in sofel-diverse-char-research) + 732  [0x104e55c1c]
+                  + ! :   |   +   1 _xzm_malloc_large_huge  (in libsystem_malloc.dylib) + 968  [0x1896e04ac]
+                  + ! :   |   +     1 xzm_segment_group_alloc_chunk  (in libsystem_malloc.dylib) + 564  [0x1896c092c]
+                  + ! :   |   +       1 _xzm_segment_group_find_and_allocate_chunk  (in libsystem_malloc.dylib) + 508  [0x1896c0f9c]
+                  + ! :   |   +         1 _xzm_segment_group_span_mark_smaller  (in libsystem_malloc.dylib) + 156  [0x1896c23c8]
+                  + ! :   |   10 hb_raster_paint_image(hb_paint_funcs_t*, void*, hb_blob_t*, unsigned int, unsigned int, unsigned int, float, hb_glyph_extents_t*, void*)  (in sofel-diverse-char-research) + 816  [0x10507d188]
+                  + ! :   |   + 8 hb_raster_sample_bilinear_premul(hb_packed_t<unsigned int> const*, unsigned int, unsigned int, float, float)  (in sofel-diverse-char-research) + 68,236,...  [0x104e5997c,0x104e59a24,...]
+                  + ! :   |   + 2 hb_raster_paint_image(hb_paint_funcs_t*, void*, hb_blob_t*, unsigned int, unsigned int, unsigned int, float, hb_glyph_extents_t*, void*)  (in sofel-diverse-char-research) + 816  [0x10507d188]
+                  + ! :   |   9 hb_raster_paint_image(hb_paint_funcs_t*, void*, hb_blob_t*, unsigned int, unsigned int, unsigned int, float, hb_glyph_extents_t*, void*)  (in sofel-diverse-char-research) + 820  [0x10507d18c]
+                  + ! :   |   + 9 hb_raster_paint_image(hb_paint_funcs_t*, void*, hb_blob_t*, unsigned int, unsigned int, unsigned int, float, hb_glyph_extents_t*, void*)  (in sofel-diverse-char-research) + 868,824,...  [0x10507d1bc,0x10507d190,...]
+                  + ! :   |   3 hb_raster_paint_image(hb_paint_funcs_t*, void*, hb_blob_t*, unsigned int, unsigned int, unsigned int, float, hb_glyph_extents_t*, void*)  (in sofel-diverse-char-research) + 720  [0x10507d128]
+                  + ! :   |     3 hb_raster_paint_image(hb_paint_funcs_t*, void*, hb_blob_t*, unsigned int, unsigned int, unsigned int, float, hb_glyph_extents_t*, void*)  (in sofel-diverse-char-research) + 740,804  [0x10507d13c,0x10507d17c]
+                  + ! :   66 hb_ot_paint_glyph_or_fail(hb_font_t*, void*, unsigned int, hb_paint_funcs_t*, void*, unsigned int, unsigned int, void*)  (in sofel-diverse-char-research) + 264  [0x104e1d000]
+                  + ! :   | 66 OT::sbix::accelerator_t::paint_glyph(hb_font_t*, unsigned int, hb_paint_funcs_t*, void*) const  (in sofel-diverse-char-research) + 324  [0x104e1e4c4]
+                  + ! :   |   43 hb_raster_paint_image(hb_paint_funcs_t*, void*, hb_blob_t*, unsigned int, unsigned int, unsigned int, float, hb_glyph_extents_t*, void*)  (in sofel-diverse-char-research) + 216  [0x10507cf30]
+                  + ! :   |   + 37 hb_raster_image_t::deserialize_from_png(hb_blob_t*, unsigned int)  (in sofel-diverse-char-research) + 848  [0x104e55c90]
+                  + ! :   |   + ! 37 png_read_image  (in libpng16.16.dylib) + 224  [0x1052b41e8]
+                  + ! :   |   + !   35 png_read_row  (in libpng16.16.dylib) + 196  [0x1052b3c80]
+                  + ! :   |   + !   : 35 png_read_IDAT_data  (in libpng16.16.dylib) + 524  [0x1052c1560]
+                  + ! :   |   + !   :   29 inflate  (in libz.1.3.2.dylib) + 388,5508,...  [0x10529193c,0x105292d3c,...]
+                  + ! :   |   + !   :   4 inflate  (in libz.1.3.2.dylib) + 2788  [0x10529229c]
+                  + ! :   |   + !   :   | 4 inflate_table  (in libz.1.3.2.dylib) + 84,1508,...  [0x105294254,0x1052947e4,...]
+                  + ! :   |   + !   :   1 inflate  (in libz.1.3.2.dylib) + 5100  [0x105292ba4]
+                  + ! :   |   + !   :   | 1 inflate_table  (in libz.1.3.2.dylib) + 1508  [0x1052947e4]
+                  + ! :   |   + !   :   1 inflate  (in libz.1.3.2.dylib) + 7512  [0x105293510]
+                  + ! :   |   + !   :     1 inflate  (in libz.1.3.2.dylib) + 7512  [0x105293510]
+                  + ! :   |   + !   :       1 adler32_z  (in libz.1.3.2.dylib) + 704  [0x105289ca8]
+                  + ! :   |   + !   2 png_read_row  (in libpng16.16.dylib) + 240  [0x1052b3cac]
+                  + ! :   |   + !     2 png_read_filter_row_paeth4_neon  (in libpng16.16.dylib) + 44,188  [0x1052d3040,0x1052d30d0]
+                  + ! :   |   + 5 hb_raster_image_t::deserialize_from_png(hb_blob_t*, unsigned int)  (in sofel-diverse-char-research) + 1128,612,...  [0x104e55da8,0x104e55ba4,...]
+                  + ! :   |   + 1 hb_raster_image_t::deserialize_from_png(hb_blob_t*, unsigned int)  (in sofel-diverse-char-research) + 340  [0x104e55a94]
+                  + ! :   |   +   1 png_read_info  (in libpng16.16.dylib) + 244  [0x1052b3854]
+                  + ! :   |   +     1 png_handle_chunk  (in libpng16.16.dylib) + 1220  [0x1052c06f0]
+                  + ! :   |   +       1 png_handle_iCCP  (in libpng16.16.dylib) + 816  [0x1052c327c]
+                  + ! :   |   +         1 png_inflate_read  (in libpng16.16.dylib) + 184  [0x1052c4d5c]
+                  + ! :   |   +           1 inflate  (in libz.1.3.2.dylib) + 5560  [0x105292d70]
+                  + ! :   |   +             1 inflate_fast  (in libz.1.3.2.dylib) + 212  [0x105290644]
+                  + ! :   |   11 hb_raster_paint_image(hb_paint_funcs_t*, void*, hb_blob_t*, unsigned int, unsigned int, unsigned int, float, hb_glyph_extents_t*, void*)  (in sofel-diverse-char-research) + 820  [0x10507d18c]
+                  + ! :   |   + 10 hb_raster_paint_image(hb_paint_funcs_t*, void*, hb_blob_t*, unsigned int, unsigned int, unsigned int, float, hb_glyph_extents_t*, void*)  (in sofel-diverse-char-research) + 868,824,...  [0x10507d1bc,0x10507d190,...]
+                  + ! :   |   + 1 OUTLINED_FUNCTION_34  (in sofel-diverse-char-research) + 0  [0x104e5a0cc]
+                  + ! :   |   9 hb_raster_paint_image(hb_paint_funcs_t*, void*, hb_blob_t*, unsigned int, unsigned int, unsigned int, float, hb_glyph_extents_t*, void*)  (in sofel-diverse-char-research) + 816  [0x10507d188]
+                  + ! :   |   + 7 hb_raster_sample_bilinear_premul(hb_packed_t<unsigned int> const*, unsigned int, unsigned int, float, float)  (in sofel-diverse-char-research) + 40,84,...  [0x104e59960,0x104e5998c,...]
+                  + ! :   |   + 2 hb_raster_paint_image(hb_paint_funcs_t*, void*, hb_blob_t*, unsigned int, unsigned int, unsigned int, float, hb_glyph_extents_t*, void*)  (in sofel-diverse-char-research) + 816  [0x10507d188]
+                  + ! :   |   2 hb_raster_paint_image(hb_paint_funcs_t*, void*, hb_blob_t*, unsigned int, unsigned int, unsigned int, float, hb_glyph_extents_t*, void*)  (in sofel-diverse-char-research) + 720  [0x10507d128]
+                  + ! :   |   + 2 hb_raster_paint_image(hb_paint_funcs_t*, void*, hb_blob_t*, unsigned int, unsigned int, unsigned int, float, hb_glyph_extents_t*, void*)  (in sofel-diverse-char-research) + 764,768  [0x10507d154,0x10507d158]
+                  + ! :   |   1 hb_raster_paint_image(hb_paint_funcs_t*, void*, hb_blob_t*, unsigned int, unsigned int, unsigned int, float, hb_glyph_extents_t*, void*)  (in sofel-diverse-char-research) + 836  [0x10507d19c]
+                  + ! :   |     1 OUTLINED_FUNCTION_76  (in sofel-diverse-char-research) + 0  [0x104e5a3a8]
+                  + ! :   56 hb_ot_paint_glyph_or_fail(hb_font_t*, void*, unsigned int, hb_paint_funcs_t*, void*, unsigned int, unsigned int, void*)  (in sofel-diverse-char-research) + 92  [0x104e1cf54]
+                  + ! :     56 OT::COLR::accelerator_t::paint_glyph(hb_font_t*, unsigned int, hb_paint_funcs_t*, void*, unsigned int, unsigned int, bool) const  (in sofel-diverse-char-research) + 228  [0x10502f880]
+                  + ! :       55 OT::COLR::paint_glyph(hb_font_t*, unsigned int, hb_paint_funcs_t*, void*, unsigned int, unsigned int, bool, hb_colr_scratch_t&) const  (in sofel-diverse-char-research) + 1452  [0x10502ffc4]
+                  + ! :       + 54 OT::PaintColrLayers::paint_glyph(OT::hb_paint_context_t*) const  (in sofel-diverse-char-research) + 364  [0x10503059c]
+                  + ! :       + ! 40 OT::PaintGlyph<OT::Layout::SmallTypes>::paint_glyph(OT::hb_paint_context_t*) const  (in sofel-diverse-char-research) + 368  [0x104e1f11c]
+                  + ! :       + ! : 23 hb_raster_paint_fill_glyph(hb_paint_funcs_t*, void*, unsigned int, hb_font_t*, int, unsigned int, void*)  (in sofel-diverse-char-research) + 260  [0x10507c19c]
+                  + ! :       + ! : | 19 hb_raster_draw_render  (in sofel-diverse-char-research) + 1648,1420,...  [0x105079998,0x1050798b4,...]
+                  + ! :       + ! : | 2 hb_vector_t<unsigned int, false>::push<unsigned int&>(unsigned int&)  (in sofel-diverse-char-research) + 52  [0x104e5558c]
+                  + ! :       + ! : | 1 hb_raster_draw_render  (in sofel-diverse-char-research) + 932  [0x1050796cc]
+                  + ! :       + ! : | + 1 hb_vector_t<unsigned int, false>::push<unsigned int&>(unsigned int&)  (in sofel-diverse-char-research) + 12  [0x104e55564]
+                  + ! :       + ! : | 1 hb_raster_draw_render  (in sofel-diverse-char-research) + 1304  [0x105079840]
+                  + ! :       + ! : |   1 _platform_memmove  (in libsystem_platform.dylib) + 420  [0x1898cff04]
+                  + ! :       + ! : 13 hb_raster_paint_fill_glyph(hb_paint_funcs_t*, void*, unsigned int, hb_font_t*, int, unsigned int, void*)  (in sofel-diverse-char-research) + 208  [0x10507c168]
+                  + ! :       + ! : | 13 hb_font_t::draw_glyph_or_fail(unsigned int, hb_draw_funcs_t*, void*, bool)  (in sofel-diverse-char-research) + 172  [0x104dfb9cc]
+                  + ! :       + ! : |   13 hb_ot_draw_glyph_or_fail(hb_font_t*, void*, unsigned int, hb_draw_funcs_t*, void*, void*)  (in sofel-diverse-char-research) + 436  [0x105029900]
+                  + ! :       + ! : |     13 OT::glyf_accelerator_t::get_path(hb_font_t*, unsigned int, hb_draw_session_t&, OT::hb_scalar_cache_t*, long long*) const  (in sofel-diverse-char-research) + 184  [0x10502f73c]
+                  + ! :       + ! : |       7 OT::glyf_accelerator_t::get_points<OT::glyf_impl::path_builder_t>(hb_font_t*, unsigned int, OT::glyf_impl::path_builder_t, hb_array_t<int const>, hb_glyf_scratch_t&, OT::hb_scalar_cache_t*, long long*) const  (in sofel-diverse-char-research) + 800  [0x104e0dd9c]
+                  + ! :       + ! : |       + 4 hb_raster_quadratic_to(hb_draw_funcs_t*, void*, hb_draw_state_t*, float, float, float, float, void*)  (in sofel-diverse-char-research) + 172,284,...  [0x10507ac2c,0x10507ac9c,...]
+                  + ! :       + ! : |       + 1 OT::glyf_accelerator_t::get_points<OT::glyf_impl::path_builder_t>(hb_font_t*, unsigned int, OT::glyf_impl::path_builder_t, hb_array_t<int const>, hb_glyf_scratch_t&, OT::hb_scalar_cache_t*, long long*) const  (in sofel-diverse-char-research) + 388  [0x104e0dc00]
+                  + ! :       + ! : |       + 1 emit_segment(hb_raster_draw_t*, float, float, float, float)  (in sofel-diverse-char-research) + 380  [0x10507b284]
+                  + ! :       + ! : |       + 1 hb_raster_quadratic_to(hb_draw_funcs_t*, void*, hb_draw_state_t*, float, float, float, float, void*)  (in sofel-diverse-char-research) + 412  [0x10507ad1c]
+                  + ! :       + ! : |       +   1 emit_segment(hb_raster_draw_t*, float, float, float, float)  (in sofel-diverse-char-research) + 20  [0x10507b11c]
+                  + ! :       + ! : |       3 OT::glyf_accelerator_t::get_points<OT::glyf_impl::path_builder_t>(hb_font_t*, unsigned int, OT::glyf_impl::path_builder_t, hb_array_t<int const>, hb_glyf_scratch_t&, OT::hb_scalar_cache_t*, long long*) const  (in sofel-diverse-char-research) + 736  [0x104e0dd5c]
+                  + ! :       + ! : |       + 2 hb_raster_quadratic_to(hb_draw_funcs_t*, void*, hb_draw_state_t*, float, float, float, float, void*)  (in sofel-diverse-char-research) + 412  [0x10507ad1c]
+                  + ! :       + ! : |       + ! 2 emit_segment(hb_raster_draw_t*, float, float, float, float)  (in sofel-diverse-char-research) + 208,348  [0x10507b1d8,0x10507b264]
+                  + ! :       + ! : |       + 1 OT::glyf_accelerator_t::get_points<OT::glyf_impl::path_builder_t>(hb_font_t*, unsigned int, OT::glyf_impl::path_builder_t, hb_array_t<int const>, hb_glyf_scratch_t&, OT::hb_scalar_cache_t*, long long*) const  (in sofel-diverse-char-research) + 3068  [0x104e0e678]
+                  + ! :       + ! : |       2 OT::glyf_accelerator_t::get_points<OT::glyf_impl::path_builder_t>(hb_font_t*, unsigned int, OT::glyf_impl::path_builder_t, hb_array_t<int const>, hb_glyf_scratch_t&, OT::hb_scalar_cache_t*, long long*) const  (in sofel-diverse-char-research) + 252  [0x104e0db78]
+                  + ! :       + ! : |       + 1 OT::glyf_impl::Glyph::get_points<OT::glyf_accelerator_t>(hb_font_t*, OT::glyf_accelerator_t const&, contour_point_vector_t&, hb_glyf_scratch_t&, contour_point_vector_t*, head_maxp_info_t*, unsigned int*, bool, bool, bool, hb_array_t<int const>, OT::hb_scalar_cache_t*, unsigned int, unsigned int*, long long*) const  (in sofel-diverse-char-research) + 2920  [0x105021af0]
+                  + ! :       + ! : |       + ! 1 OT::glyf_impl::SimpleGlyph::get_contour_points(contour_point_vector_t&, bool, bool, long long*) const  (in sofel-diverse-char-research) + 468  [0x105023384]
+                  + ! :       + ! : |       + 1 OT::glyf_impl::Glyph::get_points<OT::glyf_accelerator_t>(hb_font_t*, OT::glyf_accelerator_t const&, contour_point_vector_t&, hb_glyf_scratch_t&, contour_point_vector_t*, head_maxp_info_t*, unsigned int*, bool, bool, bool, hb_array_t<int const>, OT::hb_scalar_cache_t*, unsigned int, unsigned int*, long long*) const  (in sofel-diverse-char-research) + 40  [0x105020fb0]
+                  + ! :       + ! : |       1 OT::glyf_accelerator_t::get_points<OT::glyf_impl::path_builder_t>(hb_font_t*, unsigned int, OT::glyf_impl::path_builder_t, hb_array_t<int const>, hb_glyf_scratch_t&, OT::hb_scalar_cache_t*, long long*) const  (in sofel-diverse-char-research) + 3076  [0x104e0e680]
+                  + ! :       + ! : |         1 OT::glyf_impl::path_builder_t::contour_end()  (in sofel-diverse-char-research) + 992  [0x105022ea8]
+                  + ! :       + ! : |           1 hb_raster_quadratic_to(hb_draw_funcs_t*, void*, hb_draw_state_t*, float, float, float, float, void*)  (in sofel-diverse-char-research) + 408  [0x10507ad18]
+                  + ! :       + ! : 4 hb_raster_paint_fill_glyph(hb_paint_funcs_t*, void*, unsigned int, hb_font_t*, int, unsigned int, void*)  (in sofel-diverse-char-research) + 316  [0x10507c1d4]
+                  + ! :       + ! :   4 hb_raster_paint_solid(hb_raster_paint_t*, hb_raster_image_t*, unsigned int, hb_raster_image_t*)  (in sofel-diverse-char-research) + 1132,1196  [0x104e590e0,0x104e59120]
+                  + ! :       + ! 9 OT::PaintGlyph<OT::Layout::SmallTypes>::paint_glyph(OT::hb_paint_context_t*) const  (in sofel-diverse-char-research) + 148  [0x104e1f040]
+                  + ! :       + ! : 5 OT::PaintGlyph<OT::Layout::SmallTypes>::paint_glyph(OT::hb_paint_context_t*) const (.cold.2)  (in sofel-diverse-char-research) + 152  [0x105073e44]
+                  + ! :       + ! : | 3 hb_raster_paint_push_clip_glyph(hb_paint_funcs_t*, void*, unsigned int, hb_font_t*, void*)  (in sofel-diverse-char-research) + 204  [0x10507c2e8]
+                  + ! :       + ! : | + 3 hb_font_t::draw_glyph_or_fail(unsigned int, hb_draw_funcs_t*, void*, bool)  (in sofel-diverse-char-research) + 172  [0x104dfb9cc]
+                  + ! :       + ! : | +   3 hb_ot_draw_glyph_or_fail(hb_font_t*, void*, unsigned int, hb_draw_funcs_t*, void*, void*)  (in sofel-diverse-char-research) + 436  [0x105029900]
+                  + ! :       + ! : | +     3 OT::glyf_accelerator_t::get_path(hb_font_t*, unsigned int, hb_draw_session_t&, OT::hb_scalar_cache_t*, long long*) const  (in sofel-diverse-char-research) + 184  [0x10502f73c]
+                  + ! :       + ! : | +       2 OT::glyf_accelerator_t::get_points<OT::glyf_impl::path_builder_t>(hb_font_t*, unsigned int, OT::glyf_impl::path_builder_t, hb_array_t<int const>, hb_glyf_scratch_t&, OT::hb_scalar_cache_t*, long long*) const  (in sofel-diverse-char-research) + 736  [0x104e0dd5c]
+                  + ! :       + ! : | +       ! 1 hb_raster_quadratic_to(hb_draw_funcs_t*, void*, hb_draw_state_t*, float, float, float, float, void*)  (in sofel-diverse-char-research) + 412  [0x10507ad1c]
+                  + ! :       + ! : | +       ! : 1 emit_segment(hb_raster_draw_t*, float, float, float, float)  (in sofel-diverse-char-research) + 20  [0x10507b11c]
+                  + ! :       + ! : | +       ! 1 hb_raster_quadratic_to(hb_draw_funcs_t*, void*, hb_draw_state_t*, float, float, float, float, void*)  (in sofel-diverse-char-research) + 172  [0x10507ac2c]
+                  + ! :       + ! : | +       1 OT::glyf_accelerator_t::get_points<OT::glyf_impl::path_builder_t>(hb_font_t*, unsigned int, OT::glyf_impl::path_builder_t, hb_array_t<int const>, hb_glyf_scratch_t&, OT::hb_scalar_cache_t*, long long*) const  (in sofel-diverse-char-research) + 800  [0x104e0dd9c]
+                  + ! :       + ! : | +         1 hb_raster_quadratic_to(hb_draw_funcs_t*, void*, hb_draw_state_t*, float, float, float, float, void*)  (in sofel-diverse-char-research) + 412  [0x10507ad1c]
+                  + ! :       + ! : | +           1 emit_segment(hb_raster_draw_t*, float, float, float, float)  (in sofel-diverse-char-research) + 348  [0x10507b264]
+                  + ! :       + ! : | 2 hb_raster_paint_finalize_path_clip(hb_raster_paint_t*, hb_raster_draw_t*, hb_raster_image_t*, unsigned int, unsigned int)  (in sofel-diverse-char-research) + 88  [0x104e59394]
+                  + ! :       + ! : |   1 hb_raster_draw_render  (in sofel-diverse-char-research) + 1304  [0x105079840]
+                  + ! :       + ! : |   ! 1 _platform_memmove  (in libsystem_platform.dylib) + 436  [0x1898cff14]
+                  + ! :       + ! : |   1 hb_raster_draw_render  (in sofel-diverse-char-research) + 1580  [0x105079954]
+                  + ! :       + ! : 4 OT::PaintGlyph<OT::Layout::SmallTypes>::paint_glyph(OT::hb_paint_context_t*) const (.cold.2)  (in sofel-diverse-char-research) + 272  [0x105073ebc]
+                  + ! :       + ! :   2 OT::PaintLinearGradient<OT::NoVariable>::paint_glyph(OT::hb_paint_context_t*, unsigned int) const  (in sofel-diverse-char-research) + 476  [0x105030940]
+                  + ! :       + ! :   + 1 hb_raster_paint_linear_gradient(hb_paint_funcs_t*, void*, hb_color_line_t*, float, float, float, float, float, float, void*)  (in sofel-diverse-char-research) + 164  [0x10507d45c]
+                  + ! :       + ! :   + ! 1 OUTLINED_FUNCTION_49  (in sofel-diverse-char-research) + 8  [0x104e5a228]
+                  + ! :       + ! :   + 1 hb_raster_paint_linear_gradient(hb_paint_funcs_t*, void*, hb_color_line_t*, float, float, float, float, float, float, void*)  (in sofel-diverse-char-research) + 1500  [0x10507d994]
+                  + ! :       + ! :   +   1 evaluate_color_line(hb_color_stop_t const*, unsigned int, float, hb_paint_extend_t)  (in sofel-diverse-char-research) + 132  [0x104e59c04]
+                  + ! :       + ! :   1 OT::PaintRadialGradient<OT::NoVariable>::paint_glyph(OT::hb_paint_context_t*, unsigned int) const  (in sofel-diverse-char-research) + 468  [0x105030ecc]
+                  + ! :       + ! :   + 1 hb_raster_paint_radial_gradient(hb_paint_funcs_t*, void*, hb_color_line_t*, float, float, float, float, float, float, void*)  (in sofel-diverse-char-research) + 1972  [0x10507e204]
+                  + ! :       + ! :   +   1 evaluate_color_line(hb_color_stop_t const*, unsigned int, float, hb_paint_extend_t)  (in sofel-diverse-char-research) + 272  [0x104e59c90]
+                  + ! :       + ! :   1 OT::PaintTransform<OT::NoVariable>::paint_glyph(OT::hb_paint_context_t*) const  (in sofel-diverse-char-research) + 168  [0x1050317f0]
+                  + ! :       + ! :     1 OT::PaintRadialGradient<OT::NoVariable>::paint_glyph(OT::hb_paint_context_t*, unsigned int) const  (in sofel-diverse-char-research) + 468  [0x105030ecc]
+                  + ! :       + ! :       1 hb_raster_paint_radial_gradient(hb_paint_funcs_t*, void*, hb_color_line_t*, float, float, float, float, float, float, void*)  (in sofel-diverse-char-research) + 1972  [0x10507e204]
+                  + ! :       + ! :         1 evaluate_color_line(hb_color_stop_t const*, unsigned int, float, hb_paint_extend_t)  (in sofel-diverse-char-research) + 168  [0x104e59c28]
+                  + ! :       + ! 3 OT::PaintColrLayers::paint_glyph(OT::hb_paint_context_t*) const  (in sofel-diverse-char-research) + 364  [0x10503059c]
+                  + ! :       + ! : 2 OT::PaintGlyph<OT::Layout::SmallTypes>::paint_glyph(OT::hb_paint_context_t*) const  (in sofel-diverse-char-research) + 148  [0x104e1f040]
+                  + ! :       + ! : | 2 OT::PaintGlyph<OT::Layout::SmallTypes>::paint_glyph(OT::hb_paint_context_t*) const (.cold.2)  (in sofel-diverse-char-research) + 272  [0x105073ebc]
+                  + ! :       + ! : |   2 OT::PaintRadialGradient<OT::NoVariable>::paint_glyph(OT::hb_paint_context_t*, unsigned int) const  (in sofel-diverse-char-research) + 468  [0x105030ecc]
+                  + ! :       + ! : |     1 hb_raster_paint_radial_gradient(hb_paint_funcs_t*, void*, hb_color_line_t*, float, float, float, float, float, float, void*)  (in sofel-diverse-char-research) + 1972  [0x10507e204]
+                  + ! :       + ! : |     + 1 evaluate_color_line(hb_color_stop_t const*, unsigned int, float, hb_paint_extend_t)  (in sofel-diverse-char-research) + 176  [0x104e59c30]
+                  + ! :       + ! : |     1 hb_raster_paint_radial_gradient(hb_paint_funcs_t*, void*, hb_color_line_t*, float, float, float, float, float, float, void*)  (in sofel-diverse-char-research) + 2000  [0x10507e220]
+                  + ! :       + ! : 1 OT::PaintTransform<OT::NoVariable>::paint_glyph(OT::hb_paint_context_t*) const  (in sofel-diverse-char-research) + 168  [0x1050317f0]
+                  + ! :       + ! :   1 OT::PaintGlyph<OT::Layout::SmallTypes>::paint_glyph(OT::hb_paint_context_t*) const  (in sofel-diverse-char-research) + 368  [0x104e1f11c]
+                  + ! :       + ! :     1 hb_raster_paint_fill_glyph(hb_paint_funcs_t*, void*, unsigned int, hb_font_t*, int, unsigned int, void*)  (in sofel-diverse-char-research) + 316  [0x10507c1d4]
+                  + ! :       + ! :       1 hb_raster_paint_solid(hb_raster_paint_t*, hb_raster_image_t*, unsigned int, hb_raster_image_t*)  (in sofel-diverse-char-research) + 1156  [0x104e590f8]
+                  + ! :       + ! 1 OT::PaintComposite::paint_glyph(OT::hb_paint_context_t*) const  (in sofel-diverse-char-research) + 304  [0x105032a6c]
+                  + ! :       + ! : 1 OT::PaintColrLayers::paint_glyph(OT::hb_paint_context_t*) const  (in sofel-diverse-char-research) + 364  [0x10503059c]
+                  + ! :       + ! :   1 OT::PaintGlyph<OT::Layout::SmallTypes>::paint_glyph(OT::hb_paint_context_t*) const  (in sofel-diverse-char-research) + 368  [0x104e1f11c]
+                  + ! :       + ! :     1 hb_raster_paint_fill_glyph(hb_paint_funcs_t*, void*, unsigned int, hb_font_t*, int, unsigned int, void*)  (in sofel-diverse-char-research) + 208  [0x10507c168]
+                  + ! :       + ! :       1 hb_font_t::draw_glyph_or_fail(unsigned int, hb_draw_funcs_t*, void*, bool)  (in sofel-diverse-char-research) + 172  [0x104dfb9cc]
+                  + ! :       + ! :         1 hb_ot_draw_glyph_or_fail(hb_font_t*, void*, unsigned int, hb_draw_funcs_t*, void*, void*)  (in sofel-diverse-char-research) + 436  [0x105029900]
+                  + ! :       + ! :           1 OT::glyf_accelerator_t::get_path(hb_font_t*, unsigned int, hb_draw_session_t&, OT::hb_scalar_cache_t*, long long*) const  (in sofel-diverse-char-research) + 184  [0x10502f73c]
+                  + ! :       + ! :             1 OT::glyf_accelerator_t::get_points<OT::glyf_impl::path_builder_t>(hb_font_t*, unsigned int, OT::glyf_impl::path_builder_t, hb_array_t<int const>, hb_glyf_scratch_t&, OT::hb_scalar_cache_t*, long long*) const  (in sofel-diverse-char-research) + 3076  [0x104e0e680]
+                  + ! :       + ! :               1 OT::glyf_impl::path_builder_t::contour_end()  (in sofel-diverse-char-research) + 992  [0x105022ea8]
+                  + ! :       + ! :                 1 hb_raster_quadratic_to(hb_draw_funcs_t*, void*, hb_draw_state_t*, float, float, float, float, void*)  (in sofel-diverse-char-research) + 388  [0x10507ad04]
+                  + ! :       + ! 1 OT::PaintGlyph<OT::Layout::SmallTypes>::paint_glyph(OT::hb_paint_context_t*) const  (in sofel-diverse-char-research) + 320  [0x104e1f0ec]
+                  + ! :       + !   1 hb_transform_t<float>* hb_vector_t<hb_transform_t<float>, false>::push<hb_transform_t<float>&>(hb_transform_t<float>&)  (in sofel-diverse-char-research) + 68  [0x104e51c20]
+                  + ! :       + 1 OT::PaintGlyph<OT::Layout::SmallTypes>::paint_glyph(OT::hb_paint_context_t*) const  (in sofel-diverse-char-research) + 148  [0x104e1f040]
+                  + ! :       +   1 OT::PaintGlyph<OT::Layout::SmallTypes>::paint_glyph(OT::hb_paint_context_t*) const (.cold.2)  (in sofel-diverse-char-research) + 152  [0x105073e44]
+                  + ! :       +     1 hb_raster_paint_push_clip_glyph(hb_paint_funcs_t*, void*, unsigned int, hb_font_t*, void*)  (in sofel-diverse-char-research) + 204  [0x10507c2e8]
+                  + ! :       +       1 hb_font_t::draw_glyph_or_fail(unsigned int, hb_draw_funcs_t*, void*, bool)  (in sofel-diverse-char-research) + 172  [0x104dfb9cc]
+                  + ! :       +         1 hb_ot_draw_glyph_or_fail(hb_font_t*, void*, unsigned int, hb_draw_funcs_t*, void*, void*)  (in sofel-diverse-char-research) + 436  [0x105029900]
+                  + ! :       +           1 OT::glyf_accelerator_t::get_path(hb_font_t*, unsigned int, hb_draw_session_t&, OT::hb_scalar_cache_t*, long long*) const  (in sofel-diverse-char-research) + 184  [0x10502f73c]
+                  + ! :       +             1 OT::glyf_accelerator_t::get_points<OT::glyf_impl::path_builder_t>(hb_font_t*, unsigned int, OT::glyf_impl::path_builder_t, hb_array_t<int const>, hb_glyf_scratch_t&, OT::hb_scalar_cache_t*, long long*) const  (in sofel-diverse-char-research) + 252  [0x104e0db78]
+                  + ! :       +               1 OT::glyf_impl::Glyph::get_points<OT::glyf_accelerator_t>(hb_font_t*, OT::glyf_accelerator_t const&, contour_point_vector_t&, hb_glyf_scratch_t&, contour_point_vector_t*, head_maxp_info_t*, unsigned int*, bool, bool, bool, hb_array_t<int const>, OT::hb_scalar_cache_t*, unsigned int, unsigned int*, long long*) const  (in sofel-diverse-char-research) + 2920  [0x105021af0]
+                  + ! :       +                 1 OT::glyf_impl::SimpleGlyph::get_contour_points(contour_point_vector_t&, bool, bool, long long*) const  (in sofel-diverse-char-research) + 732  [0x10502348c]
+                  + ! :       1 OT::COLR::paint_glyph(hb_font_t*, unsigned int, hb_paint_funcs_t*, void*, unsigned int, unsigned int, bool, hb_colr_scratch_t&) const  (in sofel-diverse-char-research) + 520  [0x10502fc20]
+                  + ! :         1 OT::COLR::get_base_glyph_paint(unsigned int) const  (in sofel-diverse-char-research) + 132  [0x104e1ba38]
+                  + ! 2 hb_raster_paint_glyph_impl(hb_raster_paint_t*, hb_font_t*, unsigned int, int)  (in sofel-diverse-char-research) + 64  [0x104e57ffc]
+                  + ! : 2 hb_font_t::get_glyph_extents(unsigned int, hb_glyph_extents_t*, bool)  (in sofel-diverse-char-research) + 160  [0x104dfb630]
+                  + ! :   1 hb_ot_get_glyph_extents(hb_font_t*, void*, unsigned int, hb_glyph_extents_t*, void*)  (in sofel-diverse-char-research) + 84  [0x104e1d1bc]
+                  + ! :   | 1 OT::sbix::accelerator_t::get_png_extents(hb_font_t*, unsigned int, hb_glyph_extents_t*, bool) const  (in sofel-diverse-char-research) + 172  [0x104e1f4d4]
+                  + ! :   |   1 hb_blob_create_sub_blob  (in sofel-diverse-char-research) + 104  [0x105010068]
+                  + ! :   |     1 _xzm_xzone_malloc_tiny  (in libsystem_malloc.dylib) + 296  [0x1896e0b74]
+                  + ! :   1 hb_ot_get_glyph_extents(hb_font_t*, void*, unsigned int, hb_glyph_extents_t*, void*)  (in sofel-diverse-char-research) + 52  [0x104e1d19c]
+                  + ! 2 hb_raster_paint_glyph_impl(hb_raster_paint_t*, hb_font_t*, unsigned int, int)  (in sofel-diverse-char-research) + 120  [0x104e58034]
+                  + !   2 hb_raster_paint_push_transform(hb_paint_funcs_t*, void*, float, float, float, float, float, float, void*)  (in sofel-diverse-char-research) + 36  [0x10507bfe8]
+                  + !     1 ensure_initialized(hb_raster_paint_t*)  (in sofel-diverse-char-research) + 164  [0x10507ea38]
+                  + !     | 1 _platform_memset  (in libsystem_platform.dylib) + 140  [0x1898cfb1c]
+                  + !     1 ensure_initialized(hb_raster_paint_t*)  (in sofel-diverse-char-research) + 356  [0x10507eaf8]
+                  + 1 rhb_render_color  (in sofel-diverse-char-research) + 480  [0x104df4f30]
+                  58 _RNvCs2o0cN0ZgTAN_27sofel_diverse_char_research12run_hb_mixed  (in sofel-diverse-char-research) + 352  [0x104dda048]  main.rs:1186
+                  + 58 rhb_nominal_glyph  (in sofel-diverse-char-research) + 24  [0x104df4864]
+                  +   58 hb_ot_get_nominal_glyph(hb_font_t*, void*, unsigned int, unsigned int*, void*)  (in sofel-diverse-char-research) + 60  [0x104e1bb70]
+                  +     46 OT::cmap_accelerator_t::get_nominal_glyph(unsigned int, unsigned int*) const  (in sofel-diverse-char-research) + 192  [0x105029b70]
+                  +     ! 43 OT::CmapSubtableLongSegmented<OT::CmapSubtableFormat12>::get_glyph(unsigned int, unsigned int*) const  (in sofel-diverse-char-research) + 64,72,...  [0x10505fe20,0x10505fe28,...]
+                  +     ! 2 OT::CmapSubtableFormat4::accelerator_t::get_glyph(unsigned int, unsigned int*) const  (in sofel-diverse-char-research) + 56  [0x10505fc08]
+                  +     ! 1 OT::cmap::accelerator_t::get_glyph_from<OT::CmapSubtableFormat12>(void const*, unsigned int, unsigned int*)  (in sofel-diverse-char-research) + 0  [0x104e49144]
+                  +     12 OT::cmap_accelerator_t::get_nominal_glyph(unsigned int, unsigned int*) const  (in sofel-diverse-char-research) + 240  [0x105029ba0]
+                  29 _RNvCs2o0cN0ZgTAN_27sofel_diverse_char_research12run_hb_mixed  (in sofel-diverse-char-research) + 76  [0x104dd9f34]  main.rs:1171
+                  + 21 _RNvMs2_Cs2o0cN0ZgTAN_27sofel_diverse_char_researchNtB5_8RefCache17prepare_for_items  (in sofel-diverse-char-research) + 572  [0x104de4cfc]  main.rs:705
+                  + ! 21 rft_set_ppem  (in sofel-diverse-char-research) + 32  [0x104df4400]
+                  + !   20 FT_Set_Pixel_Sizes  (in sofel-diverse-char-research) + 100  [0x104e6945c]
+                  + !   : 12 cff_size_request  (in sofel-diverse-char-research) + 120  [0x104e75918]
+                  + !   : | 8 FT_Get_Module  (in sofel-diverse-char-research) + 72  [0x104e66970]
+                  + !   : | + 6 DYLD-STUB$$_platform_strcmp  (in libsystem_platform.dylib) + 4,8  [0x1898d54bc,0x1898d54c0]
+                  + !   : | + 2 DYLD-STUB$$strcmp  (in sofel-diverse-char-research) + 4  [0x105086ecc]
+                  + !   : | 4 FT_Get_Module  (in sofel-diverse-char-research) + 72,32,...  [0x104e66970,0x104e66948,...]
+                  + !   : 4 tt_size_request  (in sofel-diverse-char-research) + 0  [0x104eb6cd8]
+                  + !   : 2 cff_size_request  (in sofel-diverse-char-research) + 204,224  [0x104e7596c,0x104e75980]
+                  + !   : 1 cff_size_request  (in sofel-diverse-char-research) + 88  [0x104e758f8]
+                  + !   : | 1 FT_Request_Metrics  (in sofel-diverse-char-research) + 336  [0x104e69130]
+                  + !   : 1 cff_size_request  (in sofel-diverse-char-research) + 144  [0x104e75930]
+                  + !   :   1 pshinter_get_globals_funcs  (in sofel-diverse-char-research) + 0  [0x104e9c2b8]
+                  + !   1 tt_size_request  (in sofel-diverse-char-research) + 284  [0x104eb6df4]
+                  + 4 _RNvMs2_Cs2o0cN0ZgTAN_27sofel_diverse_char_researchNtB5_8RefCache17prepare_for_items  (in sofel-diverse-char-research) + 428  [0x104de4c6c]  main.rs:704
+                  + ! 2 _RINvYNtNtNtCsi4LIHK2nfKK_3std4hash6random11RandomStateNtNtCsjSAAZcmtVt9_4core4hash11BuildHasher8hash_oneRjECs2o0cN0ZgTAN_27sofel_diverse_char_research  (in sofel-diverse-char-research) + 88  [0x104def800]  mod.rs:701
+                  + ! : 2 _RNvXs2_NtNtCsi4LIHK2nfKK_3std4hash6randomNtB5_13DefaultHasherNtNtCsjSAAZcmtVt9_4core4hash6Hasher5write  (in sofel-diverse-char-research) + 380,452  [0x104defb5c,0x104defba4]
+                  + ! 1 _RINvYNtNtNtCsi4LIHK2nfKK_3std4hash6random11RandomStateNtNtCsjSAAZcmtVt9_4core4hash11BuildHasher8hash_oneRjECs2o0cN0ZgTAN_27sofel_diverse_char_research  (in sofel-diverse-char-research) + 52  [0x104def7dc]  mod.rs:700
+                  + ! 1 _RINvYNtNtNtCsi4LIHK2nfKK_3std4hash6random11RandomStateNtNtCsjSAAZcmtVt9_4core4hash11BuildHasher8hash_oneRjECs2o0cN0ZgTAN_27sofel_diverse_char_research  (in sofel-diverse-char-research) + 68  [0x104def7ec]  mod.rs:701
+                  + 1 _RINvYNtNtNtCsi4LIHK2nfKK_3std4hash6random11RandomStateNtNtCsjSAAZcmtVt9_4core4hash11BuildHasher8hash_oneRjECs2o0cN0ZgTAN_27sofel_diverse_char_research  (in sofel-diverse-char-research) + 280  [0x104def8c0]  mod.rs:703
+                  + 1 _RNvMs2_Cs2o0cN0ZgTAN_27sofel_diverse_char_researchNtB5_8RefCache17prepare_for_items  (in sofel-diverse-char-research) + 216  [0x104de4b98]  main.rs:699
+                  + ! 1 _RINvYNtNtNtCsi4LIHK2nfKK_3std4hash6random11RandomStateNtNtCsjSAAZcmtVt9_4core4hash11BuildHasher8hash_oneRjECs2o0cN0ZgTAN_27sofel_diverse_char_research  (in sofel-diverse-char-research) + 68  [0x104def7ec]  mod.rs:701
+                  + 1 _RNvMs2_Cs2o0cN0ZgTAN_27sofel_diverse_char_researchNtB5_8RefCache17prepare_for_items  (in sofel-diverse-char-research) + 620  [0x104de4d2c]  main.rs:707
+                  + 1 _RNvMs2_Cs2o0cN0ZgTAN_27sofel_diverse_char_researchNtB5_8RefCache17prepare_for_items  (in sofel-diverse-char-research) + 1028  [0x104de4ec4]  main.rs:715
+                  +   1 _RINvYNtNtNtCsi4LIHK2nfKK_3std4hash6random11RandomStateNtNtCsjSAAZcmtVt9_4core4hash11BuildHasher8hash_oneRjECs2o0cN0ZgTAN_27sofel_diverse_char_research  (in sofel-diverse-char-research) + 272  [0x104def8b8]  mod.rs:703
+                  3 rhb_render_unhinted  (in sofel-diverse-char-research) + 720  [0x104df4b64]
+                  2 _RNvCs2o0cN0ZgTAN_27sofel_diverse_char_research12run_hb_mixed  (in sofel-diverse-char-research) + 196  [0x104dd9fac]  main.rs:1182
+                    1 _RINvYNtNtNtCsi4LIHK2nfKK_3std4hash6random11RandomStateNtNtCsjSAAZcmtVt9_4core4hash11BuildHasher8hash_oneRjECs2o0cN0ZgTAN_27sofel_diverse_char_research  (in sofel-diverse-char-research) + 40  [0x104def7d0]  mod.rs:700
+                    1 _RINvYNtNtNtCsi4LIHK2nfKK_3std4hash6random11RandomStateNtNtCsjSAAZcmtVt9_4core4hash11BuildHasher8hash_oneRjECs2o0cN0ZgTAN_27sofel_diverse_char_research  (in sofel-diverse-char-research) + 88  [0x104def800]  mod.rs:701
+                      1 _RNvXs2_NtNtCsi4LIHK2nfKK_3std4hash6randomNtB5_13DefaultHasherNtNtCsjSAAZcmtVt9_4core4hash6Hasher5write  (in sofel-diverse-char-research) + 348  [0x104defb3c]
+
+Total number in stack (recursive counted multiple, when >=5):
+        35       emit_segment(hb_raster_draw_t*, float, float, float, float)  (in sofel-diverse-char-research) + 0  [0x10507b108]
+        14       hb_raster_cubic_to(hb_draw_funcs_t*, void*, hb_draw_state_t*, float, float, float, float, float, float, void*)  (in sofel-diverse-char-research) + 0  [0x10507adbc]
+        12       cff1_path_param_t::cubic_to(CFF::point_t const&, CFF::point_t const&, CFF::point_t const&)  (in sofel-diverse-char-research) + 188  [0x104e1b970]
+        11       OT::glyf_accelerator_t::get_points<OT::glyf_impl::path_builder_t>(hb_font_t*, unsigned int, OT::glyf_impl::path_builder_t, hb_array_t<int const>, hb_glyf_scratch_t&, OT::hb_scalar_cache_t*, long long*) const  (in sofel-diverse-char-research) + 0  [0x104e0da7c]
+        9       hb_raster_quadratic_to(hb_draw_funcs_t*, void*, hb_draw_state_t*, float, float, float, float, void*)  (in sofel-diverse-char-research) + 0  [0x10507ab80]
+        8       hb_raster_quadratic_to(hb_draw_funcs_t*, void*, hb_draw_state_t*, float, float, float, float, void*)  (in sofel-diverse-char-research) + 412  [0x10507ad1c]
+        7       _platform_memset  (in libsystem_platform.dylib) + 0  [0x1898cfa90]
+        7       hb_raster_cubic_to(hb_draw_funcs_t*, void*, hb_draw_state_t*, float, float, float, float, float, float, void*)  (in sofel-diverse-char-research) + 636  [0x10507b038]
+        6       OT::glyf_accelerator_t::get_path(hb_font_t*, unsigned int, hb_draw_session_t&, OT::hb_scalar_cache_t*, long long*) const  (in sofel-diverse-char-research) + 184  [0x10502f73c]
+        6       hb_draw_funcs_t::start_path(void*, hb_draw_state_t&)  (in sofel-diverse-char-research) + 0  [0x104e16440]
+        6       hb_raster_line_to(hb_draw_funcs_t*, void*, hb_draw_state_t*, float, float, void*)  (in sofel-diverse-char-research) + 0  [0x10507aafc]
+        6       hb_raster_paint_image(hb_paint_funcs_t*, void*, hb_blob_t*, unsigned int, unsigned int, unsigned int, float, hb_glyph_extents_t*, void*)  (in sofel-diverse-char-research) + 0  [0x10507ce58]
+        5       hb_font_t::draw_glyph_or_fail(unsigned int, hb_draw_funcs_t*, void*, bool)  (in sofel-diverse-char-research) + 172  [0x104dfb9cc]
+        5       hb_ot_draw_glyph_or_fail(hb_font_t*, void*, unsigned int, hb_draw_funcs_t*, void*, void*)  (in sofel-diverse-char-research) + 436  [0x105029900]
+        5       inflate_table  (in libz.1.3.2.dylib) + 0  [0x105294200]
+
+Sort by top of stack, same collapsed (when >= 5):
+        hb_raster_draw_render  (in sofel-diverse-char-research)        1215
+        emit_segment(hb_raster_draw_t*, float, float, float, float)  (in sofel-diverse-char-research)        199
+        CFF::opset_t<CFF::number_t>::process_op(unsigned int, CFF::interp_env_t<CFF::number_t>&)  (in sofel-diverse-char-research)        177
+        hb_raster_cubic_to(hb_draw_funcs_t*, void*, hb_draw_state_t*, float, float, float, float, float, float, void*)  (in sofel-diverse-char-research)        167
+        CFF::cs_opset_t<CFF::number_t, cff1_cs_opset_path_t, CFF::cff1_cs_interp_env_t, cff1_path_param_t, cff1_path_procs_path_t>::process_op(unsigned int, CFF::cff1_cs_interp_env_t&, cff1_path_param_t&)  (in sofel-diverse-char-research)        151
+        inflate  (in libz.1.3.2.dylib)        86
+        hb_raster_quadratic_to(hb_draw_funcs_t*, void*, hb_draw_state_t*, float, float, float, float, void*)  (in sofel-diverse-char-research)        85
+        CFF::cs_interpreter_t<CFF::cff1_cs_interp_env_t, cff1_cs_opset_path_t, cff1_path_param_t>::interpret(cff1_path_param_t&, long long*)  (in sofel-diverse-char-research)        79
+        OT::glyf_impl::SimpleGlyph::get_contour_points(contour_point_vector_t&, bool, bool, long long*) const  (in sofel-diverse-char-research)        71
+        _platform_memmove  (in libsystem_platform.dylib)        60
+        _platform_memset  (in libsystem_platform.dylib)        58
+        rhb_render_unhinted  (in sofel-diverse-char-research)        53
+        OT::CmapSubtableLongSegmented<OT::CmapSubtableFormat12>::get_glyph(unsigned int, unsigned int*) const  (in sofel-diverse-char-research)        43
+        hb_raster_image_t::deserialize_from_png(hb_blob_t*, unsigned int)  (in sofel-diverse-char-research)        38
+        hb_vector_t<unsigned int, false>::push<unsigned int&>(unsigned int&)  (in sofel-diverse-char-research)        38
+        CFF::path_procs_t<cff1_path_procs_path_t, CFF::cff1_cs_interp_env_t, cff1_path_param_t>::rrcurveto(CFF::cff1_cs_interp_env_t&, cff1_path_param_t&)  (in sofel-diverse-char-research)        30
+        OT::glyf_accelerator_t::get_points<OT::glyf_impl::path_builder_t>(hb_font_t*, unsigned int, OT::glyf_impl::path_builder_t, hb_array_t<int const>, hb_glyf_scratch_t&, OT::hb_scalar_cache_t*, long long*) const  (in sofel-diverse-char-research)        29
+        hb_raster_paint_image(hb_paint_funcs_t*, void*, hb_blob_t*, unsigned int, unsigned int, unsigned int, float, hb_glyph_extents_t*, void*)  (in sofel-diverse-char-research)        28
+        hb_vector_t<unsigned int, false>::alloc(unsigned int, bool)  (in sofel-diverse-char-research)        20
+        cff1_path_param_t::cubic_to(CFF::point_t const&, CFF::point_t const&, CFF::point_t const&)  (in sofel-diverse-char-research)        19
+        CFF::cff1_cs_opset_t<cff1_cs_opset_path_t, cff1_path_param_t, cff1_path_procs_path_t>::process_op(unsigned int, CFF::cff1_cs_interp_env_t&, cff1_path_param_t&)  (in sofel-diverse-char-research)        15
+        CFF::path_procs_t<cff1_path_procs_path_t, CFF::cff1_cs_interp_env_t, cff1_path_param_t>::vlineto(CFF::cff1_cs_interp_env_t&, cff1_path_param_t&)  (in sofel-diverse-char-research)        15
+        hb_raster_sample_bilinear_premul(hb_packed_t<unsigned int> const*, unsigned int, unsigned int, float, float)  (in sofel-diverse-char-research)        15
+        inflate_table  (in libz.1.3.2.dylib)        14
+        _get_path(OT::cff1::accelerator_t const*, hb_font_t*, unsigned int, hb_draw_session_t&, bool, CFF::point_t*, long long*)  (in sofel-diverse-char-research)        13
+        OT::cmap_accelerator_t::get_nominal_glyph(unsigned int, unsigned int*) const  (in sofel-diverse-char-research)        12
+        CFF::path_procs_t<cff1_path_procs_path_t, CFF::cff1_cs_interp_env_t, cff1_path_param_t>::hlineto(CFF::cff1_cs_interp_env_t&, cff1_path_param_t&)  (in sofel-diverse-char-research)        11
+        OT::glyf_impl::Glyph::get_points<OT::glyf_accelerator_t>(hb_font_t*, OT::glyf_accelerator_t const&, contour_point_vector_t&, hb_glyf_scratch_t&, contour_point_vector_t*, head_maxp_info_t*, unsigned int*, bool, bool, bool, hb_array_t<int const>, OT::hb_scalar_cache_t*, unsigned int, unsigned int*, long long*) const  (in sofel-diverse-char-research)        10
+        CFF::path_procs_t<cff1_path_procs_path_t, CFF::cff1_cs_interp_env_t, cff1_path_param_t>::rlineto(CFF::cff1_cs_interp_env_t&, cff1_path_param_t&)  (in sofel-diverse-char-research)        9
+        cff1_path_param_t::move_to(CFF::point_t const&) (.cold.1)  (in sofel-diverse-char-research)        8
+        png_do_expand_palette_rgba8_neon  (in libpng16.16.dylib)        8
+        hb_draw_funcs_t::start_path(void*, hb_draw_state_t&)  (in sofel-diverse-char-research)        7
+        hb_raster_line_to(hb_draw_funcs_t*, void*, hb_draw_state_t*, float, float, void*)  (in sofel-diverse-char-research)        7
+        png_do_read_transformations  (in libpng16.16.dylib)        7
+        DYLD-STUB$$_platform_strcmp  (in libsystem_platform.dylib)        6
+        _RINvYNtNtNtCsi4LIHK2nfKK_3std4hash6random11RandomStateNtNtCsjSAAZcmtVt9_4core4hash11BuildHasher8hash_oneRjECs2o0cN0ZgTAN_27sofel_diverse_char_research  (in sofel-diverse-char-research)        6
+        adler32_z  (in libz.1.3.2.dylib)        6
+        hb_raster_paint_solid(hb_raster_paint_t*, hb_raster_image_t*, unsigned int, hb_raster_image_t*)  (in sofel-diverse-char-research)        5
+        tt_size_request  (in sofel-diverse-char-research)        5
+
+Binary Images:
+       0x104dd4000 -        0x105127b1f +sofel-diverse-char-research (0) <9F733854-EC53-3CD7-A16A-EDDDED6D4DEA> /Users/*/sofel-diverse-char-research
+       0x105288000 -        0x10529bfff +libz.1.3.2.dylib (0) <B36E9781-9884-344E-A05D-22F86753F201> /Volumes/*/libz.1.3.2.dylib
+       0x1052a8000 -        0x1052d7ff3 +libpng16.16.dylib (0) <CC8D2383-D596-3983-A8CB-92322DF6F286> /Volumes/*/libpng16.16.dylib
+       0x18943c000 -        0x18948b5f7  libobjc.A.dylib (973.1) <C0680DF6-9900-3C29-A071-95A031686EF8> /usr/lib/libobjc.A.dylib
+       0x18948c000 -        0x18949623f  libsharedcache.dylib (0) <117C1ED6-AE11-3D9E-B05B-844F35395552> /usr/lib/libsharedcache.dylib
+       0x189497000 -        0x1894bdd3b  libdyld.dylib (27062) <62863BCA-DD60-3D32-A9DB-89099BA6F3D7> /usr/lib/system/libdyld.dylib
+       0x1894be000 -        0x18957d6e3  dyld (1.0.0 - 27062) <D341DDCB-7969-3A9C-8E03-0CF4751398A9> /usr/lib/dyld
+       0x18957e000 -        0x18958101f  libsystem_blocks.dylib (98.1) <6F304731-D95D-3501-B4AD-F2934F7F2446> /usr/lib/system/libsystem_blocks.dylib
+       0x189582000 -        0x1895d70df  libxpc.dylib (3298.1.1) <0791121F-B5FC-3F84-BF04-115E86D2D882> /usr/lib/system/libxpc.dylib
+       0x1895d8000 -        0x1895f7c13  libsystem_trace.dylib (1966.1.1) <B48A8E3E-A12A-3342-8321-428B555E965E> /usr/lib/system/libsystem_trace.dylib
+       0x1895f8000 -        0x1896acf27  libcorecrypto.dylib (2109.0.22) <807AA6C9-5D8A-3CA5-B4CE-FACE5296EF6A> /usr/lib/system/libcorecrypto.dylib
+       0x1896ad000 -        0x189702c5f  libsystem_malloc.dylib (886.0.8) <2339CB57-FE5A-3154-A206-A76059C749EB> /usr/lib/system/libsystem_malloc.dylib
+       0x189703000 -        0x18974919f  libdispatch.dylib (1605.0.2) <022BF08F-0B3A-3225-9E65-16D1553CE90D> /usr/lib/system/libdispatch.dylib
+       0x18974a000 -        0x18974cd2b  libsystem_featureflags.dylib (108) <20C1CAB2-1F13-3426-8146-9CAE9FF2A33D> /usr/lib/system/libsystem_featureflags.dylib
+       0x18974d000 -        0x1897cfca3  libsystem_c.dylib (1786.0.3) <FBA7B23E-AA60-3A90-9AA4-A7A2E0AD63EE> /usr/lib/system/libsystem_c.dylib
+       0x1897d0000 -        0x189865033  libc++.1.dylib (2200.27) <1E9BA4AA-B5DA-3CF3-80AC-4B880049573F> /usr/lib/libc++.1.dylib
+       0x189866000 -        0x18987feff  libc++abi.dylib (2200.27) <A21743EE-6E1C-3E74-97EA-7AF793DE4BDF> /usr/lib/libc++abi.dylib
+       0x189880000 -        0x1898be9ab  libsystem_kernel.dylib (13432.1.9) <F63BF418-8F75-34A4-AAF1-8CAF2B9B6A05> /usr/lib/system/libsystem_kernel.dylib
+       0x1898bf000 -        0x1898cb91b  libsystem_pthread.dylib (553.0.1) <5A1828C3-CBC2-3B85-BD07-C8ED10021A41> /usr/lib/system/libsystem_pthread.dylib
+       0x1898cc000 -        0x1898d54f3  libsystem_platform.dylib (402.0.1.0.1) <080E4444-A0FB-3913-9756-4E470015F32F> /usr/lib/system/libsystem_platform.dylib
+       0x1898d6000 -        0x189904903  libsystem_info.dylib (603) <BC387AEB-1CEF-3513-92D7-D7F913596711> /usr/lib/system/libsystem_info.dylib
+       0x18da2e000 -        0x18da37b13  libsystem_darwin.dylib (1786.0.3) <4E66C888-993C-3E6A-A8DA-A949C01C5B67> /usr/lib/system/libsystem_darwin.dylib
+       0x18de88000 -        0x18de99b8b  libsystem_notify.dylib (368) <58FD36D8-37A7-311C-80F2-8E64DD8710CF> /usr/lib/system/libsystem_notify.dylib
+       0x18ffe5000 -        0x18ffffd93  libsystem_networkextension.dylib (2340.1.2) <22E1D190-486F-324F-ABA4-F36AB841BFE9> /usr/lib/system/libsystem_networkextension.dylib
+       0x19008d000 -        0x1900a4247  libsystem_asl.dylib (409) <B4D449B7-A821-3A9A-8019-E917B291F10A> /usr/lib/system/libsystem_asl.dylib
+       0x191038000 -        0x191038f2f  libobjcMsgSend.dylib (973.1) <41179EDE-DC97-3BBE-8848-6400D12C1436> /usr/lib/objc/libobjcMsgSend.dylib
+       0x192184000 -        0x19218bedf  libsystem_symptoms.dylib (2394.0.4) <60EE7884-9F4E-3184-A6AC-FA40A7A0297D> /usr/lib/system/libsystem_symptoms.dylib
+       0x19651c000 -        0x196556aeb  libsystem_containermanager.dylib (833.0.8.0.1) <08A57205-555D-3792-8931-9D5B585AF326> /usr/lib/system/libsystem_containermanager.dylib
+       0x197b6f000 -        0x197b73317  libsystem_configuration.dylib (1446) <F3EB66A7-7A24-3AE5-B6E8-9A37BB00F119> /usr/lib/system/libsystem_configuration.dylib
+       0x197b74000 -        0x197b7ae03  libsystem_sandbox.dylib (3051.0.52) <1E892B56-092E-3832-BDE3-DCE356D7A4FA> /usr/lib/system/libsystem_sandbox.dylib
+       0x199038000 -        0x199038f2f  libobjcMsgSend1.dylib (973.1) <B40D9B2A-E1EE-37ED-8004-711A1F263DE1> /usr/lib/objc/libobjcMsgSend1.dylib
+       0x199758000 -        0x19975af93  libquarantine.dylib (217.0.4) <7FD4AE22-86EF-382B-83F5-ADF9336C1160> /usr/lib/system/libquarantine.dylib
+       0x199e6a000 -        0x199e701e7  libsystem_coreservices.dylib (203) <57248E07-11A5-3857-918E-4A3A63B69FE8> /usr/lib/system/libsystem_coreservices.dylib
+       0x19a423000 -        0x19a431b87  libz.1.dylib (105) <09881E57-159D-3E5F-B9EB-B708249AC31E> /usr/lib/libz.1.dylib
+       0x19a432000 -        0x19a46fb27  libsystem_m.dylib (3326.0.1) <A3FB340F-3ED5-30F4-8B64-9D5860F64D35> /usr/lib/system/libsystem_m.dylib
+       0x19a471000 -        0x19a4744f7  libmacho.dylib (27062) <50DEADEC-3E99-3519-AFC3-4A3FEB3F14C3> /usr/lib/system/libmacho.dylib
+       0x19a48e000 -        0x19a49a707  libcommonCrypto.dylib (600041) <41C99F45-C5E6-39DB-B1F2-A1BEA9D242A4> /usr/lib/system/libcommonCrypto.dylib
+       0x19a49b000 -        0x19a4a4c87  libunwind.dylib (2200.5) <3070AB81-B082-39E8-8A00-EF88DDE9AC47> /usr/lib/system/libunwind.dylib
+       0x19a4ac000 -        0x19a4b67eb  libcopyfile.dylib (260.0.3) <72D95AF9-BF5E-3A84-81A6-BCC5BDB99857> /usr/lib/system/libcopyfile.dylib
+       0x19a4b7000 -        0x19a4ba8bf  libcompiler_rt.dylib (103.4) <DFB5CE7F-A36E-36AA-BECE-1392D3D43607> /usr/lib/system/libcompiler_rt.dylib
+       0x19a4bb000 -        0x19a4c0077  libsystem_collections.dylib (1786.0.3) <1E8022D4-5A37-3A7A-8936-603E6FA88358> /usr/lib/system/libsystem_collections.dylib
+       0x19a4c1000 -        0x19a4c3f1f  libsystem_secinit.dylib (182) <DE037464-4C5D-3E96-A33F-2A4557CC6A20> /usr/lib/system/libsystem_secinit.dylib
+       0x19a4c4000 -        0x19a4c697f  libremovefile.dylib (96) <E6E6DFCF-6B2C-3F30-A59D-816CAB1190CE> /usr/lib/system/libremovefile.dylib
+       0x19a4c7000 -        0x19a4c7e27  libkeymgr.dylib (31) <5EC997EF-3ADA-360B-9FCD-5F940C83FA4E> /usr/lib/system/libkeymgr.dylib
+       0x19a4c8000 -        0x19a4d0af7  libsystem_dnssd.dylib (3111.0.5.0.1) <DE22096F-1E5B-3D6E-8164-771582DD6391> /usr/lib/system/libsystem_dnssd.dylib
+       0x19a4d1000 -        0x19a4d5f1b  libcache.dylib (95) <80BAE197-E285-3F6E-A1EE-B77FE37D7E5D> /usr/lib/system/libcache.dylib
+       0x19a4d6000 -        0x19a4d78f3  libSystem.B.dylib (1359) <4FDC9AA6-B344-37FE-B8C6-A4C94A038F57> /usr/lib/libSystem.B.dylib
+       0x1a1038000 -        0x1a1038f2f  libobjcMsgSend2.dylib (973.1) <BD27A84B-C9AE-3282-BBEA-3B6119837B5A> /usr/lib/objc/libobjcMsgSend2.dylib
+       0x1a9038000 -        0x1a9038f2f  libobjcMsgSend3.dylib (973.1) <C0860D68-DDFC-3BD7-8B06-DB0645CBBED4> /usr/lib/objc/libobjcMsgSend3.dylib
+       0x1b1038000 -        0x1b1038f2f  libobjcMsgSend4.dylib (973.1) <A6153BF5-622B-3B01-81B6-F64A365EF613> /usr/lib/objc/libobjcMsgSend4.dylib
+       0x1b9038000 -        0x1b9038f2f  libobjcMsgSend5.dylib (973.1) <3913A71C-B29A-3AEA-820B-BEC40AC1861A> /usr/lib/objc/libobjcMsgSend5.dylib
+       0x1c1038000 -        0x1c1038f2f  libobjcMsgSend6.dylib (973.1) <9BC523A3-E167-3F6C-8CAE-0F3EBA671791> /usr/lib/objc/libobjcMsgSend6.dylib
+       0x1c9038000 -        0x1c9038f2f  libobjcMsgSend7.dylib (973.1) <248B7BCE-5B4C-34C7-A340-43D5228628C5> /usr/lib/objc/libobjcMsgSend7.dylib
+       0x1d1038000 -        0x1d1038f2f  libobjcMsgSend8.dylib (973.1) <3E041BAD-A8E8-3069-B741-78CD1A45B176> /usr/lib/objc/libobjcMsgSend8.dylib
+       0x1d9038000 -        0x1d9038f2f  libobjcMsgSend9.dylib (973.1) <34A67969-21A0-39D6-BB81-8FDA5A2409DB> /usr/lib/objc/libobjcMsgSend9.dylib
+       0x1e1038000 -        0x1e1038f2f  libobjcMsgSend10.dylib (973.1) <678186C0-8EAD-3B35-8CBB-00285B41E4A0> /usr/lib/objc/libobjcMsgSend10.dylib
+       0x1e9038000 -        0x1e9038f2f  libobjcMsgSend11.dylib (973.1) <E05CB08C-E956-36FA-8967-AE8E346A8D2C> /usr/lib/objc/libobjcMsgSend11.dylib
+       0x211038000 -        0x211038f2f  libobjcMsgSend12.dylib (973.1) <10AB03AA-FF1F-3FDC-9DFB-BFC40042C501> /usr/lib/objc/libobjcMsgSend12.dylib
+       0x219038000 -        0x219038f2f  libobjcMsgSend13.dylib (973.1) <ABF53427-FA6F-3D0D-8F9D-7AD795CA5C92> /usr/lib/objc/libobjcMsgSend13.dylib
+       0x221038000 -        0x221038f2f  libobjcMsgSend14.dylib (973.1) <9A844C46-A6DA-34D4-8EBF-2AD775C30684> /usr/lib/objc/libobjcMsgSend14.dylib
+       0x229038000 -        0x229038f2f  libobjcMsgSend15.dylib (973.1) <7C995666-2B2D-3284-AA0A-EBF7C922838E> /usr/lib/objc/libobjcMsgSend15.dylib
+       0x231038000 -        0x231038f2f  libobjcMsgSend16.dylib (973.1) <B6C0E14B-53AE-3E22-9ED5-1729C49F46F2> /usr/lib/objc/libobjcMsgSend16.dylib
+       0x239038000 -        0x239038f2f  libobjcMsgSend17.dylib (973.1) <07B4CF85-251B-301B-832B-20B315A59E19> /usr/lib/objc/libobjcMsgSend17.dylib
+       0x241038000 -        0x241038f2f  libobjcMsgSend18.dylib (973.1) <43E575B7-04DB-3999-A633-1A3B638BA6E3> /usr/lib/objc/libobjcMsgSend18.dylib
+       0x249038000 -        0x249038f2f  libobjcMsgSend19.dylib (973.1) <736F4D85-76F7-3B28-8D87-C07E8F7A0EF4> /usr/lib/objc/libobjcMsgSend19.dylib
+       0x251038000 -        0x251038f2f  libobjcMsgSend20.dylib (973.1) <74E67C8B-6BCA-3184-A18E-A97F370052C6> /usr/lib/objc/libobjcMsgSend20.dylib
+       0x259038000 -        0x259038f2f  libobjcMsgSend21.dylib (973.1) <CC0D732F-98E7-3888-9E15-70984DA2FB04> /usr/lib/objc/libobjcMsgSend21.dylib
+       0x261038000 -        0x261038f2f  libobjcMsgSend22.dylib (973.1) <85A60286-5DE3-32BA-B18C-2A498B065C88> /usr/lib/objc/libobjcMsgSend22.dylib
+       0x269038000 -        0x269038f2f  libobjcMsgSend23.dylib (973.1) <5452A0D2-6B19-39BE-ADDD-80B7BCDE3A98> /usr/lib/objc/libobjcMsgSend23.dylib
+       0x271038000 -        0x271038f2f  libobjcMsgSend24.dylib (973.1) <94BBF2D6-722B-350D-8557-4D25A8E8D53A> /usr/lib/objc/libobjcMsgSend24.dylib
+       0x279038000 -        0x279038f2f  libobjcMsgSend25.dylib (973.1) <35481387-5A8E-3AE4-86A6-94CEB3CC8726> /usr/lib/objc/libobjcMsgSend25.dylib
+       0x291038000 -        0x291038f2f  libobjcMsgSend26.dylib (973.1) <9E0C8664-E7F4-39D1-AAFC-BD92B255E4E8> /usr/lib/objc/libobjcMsgSend26.dylib
+       0x299038000 -        0x299038f2f  libobjcMsgSend27.dylib (973.1) <FD424935-55A9-3650-955A-EED3441A1D19> /usr/lib/objc/libobjcMsgSend27.dylib
+       0x2a1038000 -        0x2a1038f2f  libobjcMsgSend28.dylib (973.1) <09BA7B97-7DF7-3C7F-932A-B6847662FC49> /usr/lib/objc/libobjcMsgSend28.dylib
+       0x2a9038000 -        0x2a9038f2f  libobjcMsgSend29.dylib (973.1) <36D5BA3F-2139-30B0-8558-556764BE9813> /usr/lib/objc/libobjcMsgSend29.dylib
+       0x2b1038000 -        0x2b1038f2f  libobjcMsgSend30.dylib (973.1) <9F05564A-9D12-372C-98FC-E9F0E6BE4F04> /usr/lib/objc/libobjcMsgSend30.dylib
+       0x2b5d52000 -        0x2b5d58fe5  libRosetta.dylib (385) <E359944B-D230-33F9-A04E-0C3B17C3326E> /usr/lib/libRosetta.dylib
+       0x2b6741000 -        0x2b674475b  libsystem_darwindirectory.dylib (129.0.1) <61264923-2AA5-3658-B8C4-550C71E9D4B3> /usr/lib/system/libsystem_darwindirectory.dylib
+       0x2b6745000 -        0x2b674fd9b  libsystem_eligibility.dylib (446.1.3) <EDDE8E9C-A2CF-3931-BBB3-321CB852EB30> /usr/lib/system/libsystem_eligibility.dylib
+       0x2b6750000 -        0x2b675942b  libsystem_sanitizers.dylib (32) <7138ED99-7AA0-34EA-B35B-20EF6ADB1EED> /usr/lib/system/libsystem_sanitizers.dylib
+       0x2b675a000 -        0x2b675aa13  libsystem_trial.dylib (511) <6AE48824-EC44-3A8C-B501-BE57DBE892E7> /usr/lib/system/libsystem_trial.dylib
+       0x2b9038000 -        0x2b9038f2f  libobjcMsgSend31.dylib (973.1) <0985E20F-78C3-3466-A2B2-DBB95F7104A3> /usr/lib/objc/libobjcMsgSend31.dylib
+       0x2c1038000 -        0x2c1038f2f  libobjcMsgSend32.dylib (973.1) <0D309D58-D576-3E5D-AD4B-6D55AB491702> /usr/lib/objc/libobjcMsgSend32.dylib
+       0x2c9038000 -        0x2c9038f2f  libobjcMsgSend33.dylib (973.1) <346E0484-48FA-369B-8A64-93B5F5341CFE> /usr/lib/objc/libobjcMsgSend33.dylib
+       0x2d1038000 -        0x2d1038f2f  libobjcMsgSend34.dylib (973.1) <6A31F809-BCBE-3E01-A367-E91FDACCE324> /usr/lib/objc/libobjcMsgSend34.dylib

@@ -80,6 +80,7 @@ mod name_language;
 mod names;
 pub mod remap;
 mod tables;
+pub mod validate;
 pub mod var;
 
 pub use bare_cff::BareCffFace;

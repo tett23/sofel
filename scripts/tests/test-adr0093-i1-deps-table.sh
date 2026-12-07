@@ -32,6 +32,9 @@ sofel-container sofel-inflate
 sofel-container sofel-lzw
 sofel-container sofel-bzip2
 sofel-container sofel-woff
+# ADR 0157: full-format validation with outer container unwrapping
+sofel-validate sofel-container
+sofel-validate sofel-font
 # ADR 0003: crates that handle fonts
 sofel-font sofel-read
 sofel-font sofel-type1
@@ -70,6 +73,8 @@ sofel-glyph-render sofel-geom
 sofel-glyph-render sofel-png
 # ADR 0107: fixed-strike images (root ADR 0100)
 sofel-glyph-render sofel-bitmap
+# ADR 0158: text shaping for string image composition
+sofel-glyph-render sofel-shape
 # ADR 0003, ADR 0008: the tools and the conformance tests may depend on
 # every crate
 sofel-cli *

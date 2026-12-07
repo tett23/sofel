@@ -8,11 +8,11 @@
 引数なし、`help`、`-h`、`--help` は操作一覧を、`help NAME`、`NAME -h`、`NAME --help` は使用例を含む詳細を標準出力に書く。
 未知の操作やヘルプ対象は終了コード 2 で診断する。
 
-`sofel render --ppem P (--text TEXT | --text-file PATH) FONT` は一行を一つのランとしてシェーピングし、アウトラインを白地に黒の PGM に描いて標準出力に書く。
-フェイス、可変軸と OpenType フィーチャーを指定できる。
-UTF-8 ファイルの末尾から LF または CRLF を一組だけ除き、前後の空白も送り幅に含める。
-空文字は白い 1 × 1 画素になる。
-入力指定の重複、不正な UTF-8、残った CR や LF は終了コード 2、ファイルの読み込み失敗は終了コード 1 で診断する。
+`sofel render --ppem P [--color [--palette N]] [--no-bitmap] (--text TEXT | --text-file PATH) FONT` は一行を一つのランとしてシェーピングし、通常時は白地に黒の PGM（P5）に、`--color` 指定時は乗算なし RGBA の PAM（P7、`RGB_ALPHA`）に描いて標準出力に書く（[ADR 0071](../adr/0071-unified-sofel-cli.md)、[ADR 0158](../adr/0158-expose-bitmap-strike-and-text-image-apis.md)）。
+フェイス、可変軸、`--palette N`（`--color` 同伴時のみ）、`--no-bitmap`、および OpenType フィーチャーを指定できる。
+UTF-8 ファイルの末尾から LF または CRLF を一組だけ除き、前後の空白や空のグリフも送り幅に含める。
+空文字と空白だけの入力では、通常時は白い PGM（1 × 1 画素、空白は送り幅分の幅）、`--color` 指定時は透明 RGBA の PAM を標準出力に書く。
+入力指定の重複、`--color` を付けない `--palette` の指定、不正な UTF-8、残った CR や LF は終了コード 2、ファイルの読み込み失敗や `Type 42` 以外の旧形式フォントへの `--color --text` 指定は終了コード 1 で診断する。
 
 - `sofel-paint [--face N] [--palette P] [--foreground RRGGBBAA] [--ppem P] [--exact] (--glyph G | --char U+XXXX) FILE`：カラーグリフの塗りの命令を、HarfBuzzの `test/api/test-paint.c` と同じ字下げのテキストで書く。数はCの `%.3g`、`--exact` では `f32` のビットの16進。カラーでないグリフは終了コード1、使い方の誤りは2（[ADR 0023](../adr/0023-color-glyphs.md)）。
 - `sofel-render [--face N] --ppem P [--no-bitmap] [--color [--palette N]] (--glyph G | --char U+XXXX) FILE`：1グリフをヒンティングなしで描き、PGM（P5）を標準出力に書く。位置は注釈の行 `# left <x> top <y>` に書く（[ADR 0012](../adr/0012-antialiased-rasterizer.md)）。そのppemのビットマップがあれば、`--no-bitmap` が無いかぎりそれを書く（32bitはPAM。[ADR 0023](../adr/0023-color-glyphs.md)）。`--color` では、COLRv0のグリフを層の色で描いてPAMで書く。
@@ -22,7 +22,7 @@ UTF-8 ファイルの末尾から LF または CRLF を一組だけ除き、前�
   - 終了コードは、成功が0、フォントか文字列のファイルを読めなければ1、使い方の誤りと、解釈しないオプション（`ot` と `fallback` 以外のシェーパーなど）が2、`--verify` の検査が失敗した行があれば3。
   - 書式と解釈は `sofel_cli::shape::run_with_input` にあり、適合テストはプロセスを起動せずにこれを呼ぶ。
 - `sofel-subset [オプション]...`：`hb-subset`（`util/hb-subset.cc`）と同じオプションを受け付けてサブセット化する（[ADR 0022](../adr/0022-subsetting.md)）。引数の解析は `sofel_cli::subset` に純粋な関数として置き、適合テストと共有する。`--batch` は、1行に `;` で区切った引数を読み、成功なら `success` を書く。`--preprocess`（`--preprocess-face`）は、フォントを `Prepared::new` で前処理し、`Plan::with_prepared` で計画を作る（出力は前処理の無いときと同じ。`sofel_cli::subset::prepare` と `subset_once`）。軸の指定（`--variations`、`--instance`）は `parse_instancing_spec` と同じくフォントを開いた後に入力に移す（`sofel_cli::subset::resolve`）。`drop`、`*=drop`、既定の値と同じ値は既定の値への固定になる。既定の値以外への固定と範囲の指定は、[ADR 0061](../adr/0061-subset-axis-instancing.md) のインスタンス化として入力に移す。 TrueType の全軸を固定するときは、`--drop-tables+=glyf` で輪郭の表を除く指定も使える（[ADR 0115](../adr/0115-finish-axis-instancing.md)）。 Rust API の `NoSubsetTables` に `glyf` を指定したときは、輪郭の表をコピーしたまま軸を固定する。サブセット化が `Unsupported` などで失敗すると、終了の状態1で終わる。`--glyphs`、`--glyphs+`、`--glyphs-`、`--glyphs-file` の名前も、フォントを開いた後に `resolve` が引く。引き方はHarfBuzzの `hb_font_glyph_from_string` と同じで、postの名前（版1の標準の名前と版2の名前。HarfBuzzと同じ並べ方の二分探索）、CFFのcharsetの名前（`GlyphNames::glyph_from_name`）、10進のグリフID、`gidDDD`、`uniXXXX`（cmapで引いたグリフ）の順に試す。CFFで同じ名前のグリフが複数あるとき、sofelはグリフIDの最も小さいものを返し、HarfBuzzの結果はその並べ方による（[ADR 0021](../adr/0021-cff-outlines.md)）。グリフの集合を変えるオプション（`--gids`、`--glyphs`、`--gid-map`、`--keep-everything` と、その `-file` の形）は、解析のときに変更の列（`GlyphOp`）として記録し、名前があれば `resolve` がコマンドラインの順に再生してグリフの集合を作る。見つからない名前は `Failed parsing glyph name: '...'`（名前から引数の終わりまで）で終了の状態1になり、`--glyphs-file` の中ではHarfBuzzと同じくそのファイルの読み込みだけが止まる。名前の引き方は、`test/subset/data/fonts/` の名前を持つ全フォントで `hb-dump --subset --glyphs` と突き合わせる。
-- `sofel-validate <ファイル>...`：sfntとTTC/OTCの各表を検証する（[ADR 0008](../adr/0008-validate-command-and-freetype-comparison.md)）。1件を1行で `<パス>[#<フォント番号>]: <タグ>+0x<オフセット>: <error|warning>: <説明>` の形で出す。`--json` では、1件を1行のJSONのオブジェクト（JSON Lines）で出す。キーは `path`、`font`、`table`、`offset`、`severity`、`kind`、`message`、`details`。`kind` と `details` のキーは出力の約束の一部とする。終了コードは、`Error` が無ければ0、あれば1、使い方の誤りか読めないファイルがあれば2で、`--json` の有無で変わらない。
+- `sofel-validate <ファイル>...`：`sofel_validate::validate` を通じて、外側の包みを展開したうえで sfnt、TTC と OTC、dfont と対応する旧形式を検証する（[ADR 0008](../adr/0008-validate-command-and-freetype-comparison.md)、[root ADR 0157](../adr/0157-expose-font-validation-and-damage-summary.md)）。1件を1行で `<パス>[#<フォント番号>]: <タグ>+0x<オフセット>: <error|warning>: <説明>` の形で出す。`--json` では、1件を1行のJSONのオブジェクト（JSON Lines）で出す。キーは `path`、`font`、`table`、`offset`、`severity`、`kind`、`message`、`details`。`kind` と `details` のキーは出力の約束の一部とする。終了コードは、`Error` が無ければ0、あれば1、使い方の誤りか読めないファイルがあれば2で、`--json` の有無で変わらない。
 
 ### フォント情報の表示
 
