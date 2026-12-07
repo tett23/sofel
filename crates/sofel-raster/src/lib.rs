@@ -60,7 +60,7 @@ mod bitmap_paint;
 mod blend;
 mod color_gradient;
 mod composite;
-pub use composite::composite_pixel;
+pub use composite::{composite_pixel, composite_span};
 mod paint_mask;
 pub use color_gradient::ColorGradient;
 pub use paint_mask::{MaskCells, PaintMask};

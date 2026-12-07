@@ -225,61 +225,19 @@ pub fn embolden_bitmap(
         dst.copy_from_slice(src);
     }
     let x_pixels = usize::try_from(x_pixels).map_err(|_| ConvertError::TooLarge)?;
-    for row in 0..old_rows {
-        let at = row_start(
-            row.saturating_add(y_pixels),
+    grow(
+        &mut bytes,
+        &Growth {
+            mode,
+            grays,
+            x_pixels,
+            y_pixels,
+            old_rows,
             new_rows,
-            dst_stride,
-            pitch < 0,
-        )?;
-        for col in (0..dst_stride).rev() {
-            let pos = at.checked_add(col).ok_or(ConvertError::TooLarge)?;
-            let old = *bytes.get(pos).ok_or(ConvertError::TooLarge)?;
-            for step in 1..=x_pixels {
-                if mode == PixelMode::Mono {
-                    let right = old
-                        .checked_shr(u32::try_from(step).map_err(|_| ConvertError::TooLarge)?)
-                        .unwrap_or(0);
-                    let left = if col > 0 {
-                        bytes
-                            .get(pos.saturating_sub(1))
-                            .copied()
-                            .unwrap_or(0)
-                            .checked_shl(
-                                u32::try_from(8usize.saturating_sub(step))
-                                    .map_err(|_| ConvertError::TooLarge)?,
-                            )
-                            .unwrap_or(0)
-                    } else {
-                        0
-                    };
-                    let current = bytes.get_mut(pos).ok_or(ConvertError::TooLarge)?;
-                    *current |= right | left;
-                } else if col >= step {
-                    let previous = *bytes
-                        .get(pos.saturating_sub(step))
-                        .ok_or(ConvertError::TooLarge)?;
-                    let current = bytes.get_mut(pos).ok_or(ConvertError::TooLarge)?;
-                    *current = current
-                        .saturating_add(previous)
-                        .min(u8::try_from(grays.saturating_sub(1)).unwrap_or(u8::MAX));
-                }
-            }
-        }
-        for step in 1..=y_pixels {
-            let above_row = row.saturating_add(y_pixels).saturating_sub(step);
-            let above = row_start(above_row, new_rows, dst_stride, pitch < 0)?;
-            for col in 0..dst_stride {
-                let value = *bytes
-                    .get(at.saturating_add(col))
-                    .ok_or(ConvertError::TooLarge)?;
-                let to = bytes
-                    .get_mut(above.saturating_add(col))
-                    .ok_or(ConvertError::TooLarge)?;
-                *to |= value;
-            }
-        }
-    }
+            stride: dst_stride,
+            reverse: pitch < 0,
+        },
+    )?;
     Ok(EmboldenedBitmap {
         width,
         rows,
@@ -288,6 +246,98 @@ pub fn embolden_bitmap(
         num_grays: grays,
         buffer: bytes,
     })
+}
+
+/// How [`grow`] enlarges the copied rows: by `x_pixels` samples (or
+/// bits for MONO) to the right and `y_pixels` rows upwards.
+#[derive(Clone, Copy)]
+struct Growth {
+    mode: PixelMode,
+    grays: u16,
+    x_pixels: usize,
+    y_pixels: usize,
+    old_rows: usize,
+    new_rows: usize,
+    stride: usize,
+    reverse: bool,
+}
+
+/// FreeType's growth of the rows: each copied row is first widened to the
+/// right (MONO by OR-ing shifted bits, the gray modes by adding the
+/// samples to the left, capped at the gray count), then OR-ed into the
+/// rows above it. Each row is checked once and the loops run over whole
+/// rows, in the order of FreeType's, so that they can be vectorized
+/// (ADR 0168).
+fn grow(bytes: &mut [u8], g: &Growth) -> Result<(), ConvertError> {
+    let max = u8::try_from(g.grays.saturating_sub(1)).unwrap_or(u8::MAX);
+    let mut original = Vec::new();
+    original
+        .try_reserve_exact(g.stride)
+        .map_err(|_| ConvertError::TooLarge)?;
+    for row in 0..g.old_rows {
+        let at = row_start(
+            row.saturating_add(g.y_pixels),
+            g.new_rows,
+            g.stride,
+            g.reverse,
+        )?;
+        let line = at
+            .checked_add(g.stride)
+            .and_then(|end| bytes.get_mut(at..end))
+            .ok_or(ConvertError::TooLarge)?;
+        original.clear();
+        original.extend_from_slice(line);
+        if g.mode == PixelMode::Mono {
+            // The bits shifted in from the left byte: none for the first.
+            let lefts = core::iter::once(0).chain(original.iter().copied());
+            for ((out, &old), left) in line.iter_mut().zip(&original).zip(lefts) {
+                for step in 1..=g.x_pixels {
+                    let right = u32::try_from(step)
+                        .ok()
+                        .and_then(|s| old.checked_shr(s))
+                        .unwrap_or(0);
+                    let left = u32::try_from(8usize.saturating_sub(step))
+                        .ok()
+                        .and_then(|s| left.checked_shl(s))
+                        .unwrap_or(0);
+                    *out |= right | left;
+                }
+            }
+        } else {
+            for step in 1..=g.x_pixels {
+                let to = line.get_mut(step..).unwrap_or_default();
+                for (out, &previous) in to.iter_mut().zip(&original) {
+                    *out = out.saturating_add(previous).min(max);
+                }
+            }
+        }
+        if g.stride == 0 {
+            continue;
+        }
+        for step in 1..=g.y_pixels {
+            let above_row = row.saturating_add(g.y_pixels).saturating_sub(step);
+            let above = row_start(above_row, g.new_rows, g.stride, g.reverse)?;
+            // Distinct rows of one stride never overlap.
+            let (low, high) = (above.min(at), above.max(at));
+            let (first, second) = bytes
+                .split_at_mut_checked(high)
+                .ok_or(ConvertError::TooLarge)?;
+            let first = low
+                .checked_add(g.stride)
+                .and_then(|end| first.get_mut(low..end))
+                .ok_or(ConvertError::TooLarge)?;
+            let second = second.get_mut(..g.stride).ok_or(ConvertError::TooLarge)?;
+            let (from, to) = if above < at {
+                (second, first)
+            } else {
+                (first, second)
+            };
+            for (to, &value) in to.iter_mut().zip(from.iter()) {
+                *to |= value;
+            }
+        }
+    }
+    Ok(())
 }
 
 fn rounded_pixels(strength: i32) -> Result<u32, ConvertError> {
@@ -305,6 +355,142 @@ fn row_start(row: usize, rows: usize, stride: usize, reverse: bool) -> Result<us
         row
     };
     physical.checked_mul(stride).ok_or(ConvertError::TooLarge)
+}
+
+#[cfg(test)]
+#[allow(
+    clippy::arithmetic_side_effects,
+    clippy::cast_possible_truncation,
+    clippy::unwrap_used
+)]
+mod adr0168_tests {
+    use super::*;
+
+    /// The growth loop of `embolden_bitmap` before ADR 0168.
+    fn old_grow(bytes: &mut [u8], g: &Growth) -> Result<(), ConvertError> {
+        let Growth {
+            mode,
+            grays,
+            x_pixels,
+            y_pixels,
+            old_rows,
+            new_rows,
+            stride: dst_stride,
+            reverse,
+        } = *g;
+        for row in 0..old_rows {
+            let at = row_start(row.saturating_add(y_pixels), new_rows, dst_stride, reverse)?;
+            for col in (0..dst_stride).rev() {
+                let pos = at.checked_add(col).ok_or(ConvertError::TooLarge)?;
+                let old = *bytes.get(pos).ok_or(ConvertError::TooLarge)?;
+                for step in 1..=x_pixels {
+                    if mode == PixelMode::Mono {
+                        let right = old
+                            .checked_shr(u32::try_from(step).map_err(|_| ConvertError::TooLarge)?)
+                            .unwrap_or(0);
+                        let left = if col > 0 {
+                            bytes
+                                .get(pos.saturating_sub(1))
+                                .copied()
+                                .unwrap_or(0)
+                                .checked_shl(
+                                    u32::try_from(8usize.saturating_sub(step))
+                                        .map_err(|_| ConvertError::TooLarge)?,
+                                )
+                                .unwrap_or(0)
+                        } else {
+                            0
+                        };
+                        let current = bytes.get_mut(pos).ok_or(ConvertError::TooLarge)?;
+                        *current |= right | left;
+                    } else if col >= step {
+                        let previous = *bytes
+                            .get(pos.saturating_sub(step))
+                            .ok_or(ConvertError::TooLarge)?;
+                        let current = bytes.get_mut(pos).ok_or(ConvertError::TooLarge)?;
+                        *current = current
+                            .saturating_add(previous)
+                            .min(u8::try_from(grays.saturating_sub(1)).unwrap_or(u8::MAX));
+                    }
+                }
+            }
+            for step in 1..=y_pixels {
+                let above_row = row.saturating_add(y_pixels).saturating_sub(step);
+                let above = row_start(above_row, new_rows, dst_stride, reverse)?;
+                for col in 0..dst_stride {
+                    let value = *bytes
+                        .get(at.saturating_add(col))
+                        .ok_or(ConvertError::TooLarge)?;
+                    let to = bytes
+                        .get_mut(above.saturating_add(col))
+                        .ok_or(ConvertError::TooLarge)?;
+                    *to |= value;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn adr0168_i1_growth_matches_the_old_loop() {
+        let mut state = 0xbb67_ae85_84ca_a73bu64;
+        let mut byte = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 32) as u8
+        };
+        let modes = [
+            (PixelMode::Mono, 2u16),
+            (PixelMode::Gray, 4),
+            (PixelMode::Gray, 16),
+            (PixelMode::Gray, 256),
+            (PixelMode::Lcd, 256),
+            (PixelMode::LcdV, 256),
+        ];
+        for (mode, grays) in modes {
+            for stride in [0usize, 1, 2, 7, 16, 17, 40] {
+                for old_rows in [0usize, 1, 2, 5] {
+                    for y_pixels in [0usize, 1, 3] {
+                        for x_pixels in [0usize, 1, 2, 3, 7, 8, 9] {
+                            if mode == PixelMode::Mono && x_pixels > 8 {
+                                continue;
+                            }
+                            for reverse in [false, true] {
+                                let new_rows = old_rows + y_pixels;
+                                let start: Vec<u8> = (0..stride * new_rows)
+                                    .map(|_| {
+                                        let b = byte();
+                                        if grays == 256 || mode == PixelMode::Mono {
+                                            b
+                                        } else {
+                                            b % grays as u8
+                                        }
+                                    })
+                                    .collect();
+                                let g = Growth {
+                                    mode,
+                                    grays,
+                                    x_pixels,
+                                    y_pixels,
+                                    old_rows,
+                                    new_rows,
+                                    stride,
+                                    reverse,
+                                };
+                                let mut old = start.clone();
+                                let a = old_grow(&mut old, &g);
+                                let mut new = start;
+                                let b = grow(&mut new, &g);
+                                assert_eq!(a, b, "{mode:?} {stride} {old_rows} {x_pixels}");
+                                assert_eq!(old, new, "{mode:?} {stride} {old_rows} {x_pixels}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]

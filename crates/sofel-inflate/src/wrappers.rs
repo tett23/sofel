@@ -11,10 +11,16 @@ pub fn crc32(data: &[u8]) -> u32 {
     }
     !crc
 }
+/// Adler-32 with the remainders taken once per 5,552 bytes, as zlib's
+/// `NMAX`: the largest run after which `b` still fits in `u32` when every
+/// byte is 255 (ADR 0168).
 fn adler32(data: &[u8]) -> u32 {
-    let (a, b) = data.iter().fold((1u32, 0u32), |(a, b), byte| {
-        let a = a.wrapping_add(u32::from(*byte)) % 65521;
-        (a, b.wrapping_add(a) % 65521)
+    let (a, b) = data.chunks(5552).fold((1u32, 0u32), |(a, b), chunk| {
+        let (a, b) = chunk.iter().fold((a, b), |(a, b), byte| {
+            let a = a.wrapping_add(u32::from(*byte));
+            (a, b.wrapping_add(a))
+        });
+        (a % 65521, b % 65521)
     });
     b << 16 | a
 }
@@ -117,5 +123,60 @@ pub fn gzip(mut input: &[u8], limit: usize) -> Result<Vec<u8>> {
             return Ok(out);
         }
         input = rest;
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::cast_possible_truncation)]
+mod adr0168_tests {
+    use super::*;
+
+    /// `adler32` before ADR 0168: the remainders at every byte.
+    fn old_adler32(data: &[u8]) -> u32 {
+        let (a, b) = data.iter().fold((1u32, 0u32), |(a, b), byte| {
+            let a = a.wrapping_add(u32::from(*byte)) % 65521;
+            (a, b.wrapping_add(a) % 65521)
+        });
+        b << 16 | a
+    }
+
+    #[test]
+    fn adr0168_i1_adler32_matches_the_byte_remainders() {
+        let mut state = 0xa54f_f53a_5f1d_36f1u64;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 24) as u8
+        };
+        let lengths = [
+            0usize, 1, 2, 5551, 5552, 5553, 11103, 11104, 11105, 16656, 65521, 100_000,
+        ];
+        for len in lengths {
+            for fill in [Some(0u8), Some(255), None] {
+                let data: Vec<u8> = (0..len).map(|_| fill.unwrap_or_else(&mut next)).collect();
+                assert_eq!(adler32(&data), old_adler32(&data), "{len} {fill:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn adr0168_i1_zlib_streams_across_5552_bytes_decode() {
+        // Stored blocks of 0xff bytes, the largest sums, around the
+        // lengths at which the checksum takes its remainders.
+        for len in [5551usize, 5552, 5553, 11104, 11105] {
+            let data = alloc::vec![0xffu8; len];
+            let mut stream = alloc::vec![0x78, 0x01];
+            let chunks: Vec<&[u8]> = data.chunks(65535).collect();
+            for (i, chunk) in chunks.iter().enumerate() {
+                let n = u16::try_from(chunk.len()).unwrap_or(u16::MAX);
+                stream.push(u8::from(i + 1 == chunks.len()));
+                stream.extend(n.to_le_bytes());
+                stream.extend((!n).to_le_bytes());
+                stream.extend_from_slice(chunk);
+            }
+            stream.extend(old_adler32(&data).to_be_bytes());
+            assert_eq!(zlib(&stream, len), Ok(data), "{len}");
+        }
     }
 }

@@ -21,11 +21,14 @@ dependencies = [
  "sofel-font",
  "sofel-geom",
  "sofel-glyph-render",
+ "sofel-inflate",
  "sofel-outline",
+ "sofel-png",
  "sofel-raster",
  "sofel-shape",
  "sofel-subset",
  "sofel-unicode",
+ "sofel-woff",
 ]
 
 [[package]]

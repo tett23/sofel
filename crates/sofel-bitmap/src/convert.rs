@@ -114,6 +114,7 @@ pub fn convert_bitmap(
     let src_pitch = usize::try_from(pitch_abs).map_err(|_| ConvertError::TooLarge)?;
     let dst_pitch = usize::try_from(out_width).map_err(|_| ConvertError::TooLarge)?;
     let width = usize::try_from(source.width).map_err(|_| ConvertError::TooLarge)?;
+    let row_bytes = usize::try_from(row_bytes).map_err(|_| ConvertError::TooLarge)?;
     for logical_row in 0..rows {
         let reversed = rows.saturating_sub(logical_row.saturating_add(1));
         let src_row = if source.pitch < 0 {
@@ -128,30 +129,31 @@ pub fn convert_bitmap(
         let dst_start = dst_row
             .checked_mul(dst_pitch)
             .ok_or(ConvertError::TooLarge)?;
-        for col in 0..width {
-            let value = match source.pixel_mode {
-                PixelMode::Mono => packed(source.buffer, src_start, col, 1)?,
-                PixelMode::Gray2 => packed(source.buffer, src_start, col, 2)?,
-                PixelMode::Gray4 => packed(source.buffer, src_start, col, 4)?,
-                PixelMode::Gray | PixelMode::Lcd | PixelMode::LcdV => *source
-                    .buffer
-                    .get(src_start.saturating_add(col))
-                    .ok_or(ConvertError::Invalid)?,
-                PixelMode::Bgra => {
-                    let at = src_start
-                        .checked_add(col.checked_mul(4).ok_or(ConvertError::TooLarge)?)
-                        .ok_or(ConvertError::TooLarge)?;
-                    gray_bgra(
-                        source
-                            .buffer
-                            .get(at..at.saturating_add(4))
-                            .ok_or(ConvertError::Invalid)?,
-                    )
+        // ADR 0168: each row is checked once, and the pixel format is
+        // chosen once per row, so that the loops over the samples can be
+        // vectorized.
+        let src = src_start
+            .checked_add(row_bytes)
+            .and_then(|end| source.buffer.get(src_start..end))
+            .ok_or(ConvertError::Invalid)?;
+        let dst = dst_start
+            .checked_add(width)
+            .and_then(|end| buffer.get_mut(dst_start..end))
+            .ok_or(ConvertError::TooLarge)?;
+        match source.pixel_mode {
+            PixelMode::Mono => unpack_row::<8>(dst, src),
+            PixelMode::Gray2 => unpack_row::<4>(dst, src),
+            PixelMode::Gray4 => unpack_row::<2>(dst, src),
+            PixelMode::Gray | PixelMode::Lcd | PixelMode::LcdV => {
+                for (d, &s) in dst.iter_mut().zip(src) {
+                    *d = s;
                 }
-            };
-            *buffer
-                .get_mut(dst_start.saturating_add(col))
-                .ok_or(ConvertError::TooLarge)? = value;
+            }
+            PixelMode::Bgra => {
+                for (d, &pixel) in dst.iter_mut().zip(src.as_chunks::<4>().0) {
+                    *d = gray_bgra(pixel);
+                }
+            }
         }
     }
     let num_grays = match source.pixel_mode {
@@ -169,23 +171,27 @@ pub fn convert_bitmap(
     })
 }
 
-#[allow(clippy::arithmetic_side_effects)] // bits is restricted to 1, 2 or 4 at each call site.
-fn packed(bytes: &[u8], start: usize, col: usize, bits: usize) -> Result<u8, ConvertError> {
-    let per_byte = 8 / bits;
-    let byte = *bytes
-        .get(start.saturating_add(col / per_byte))
-        .ok_or(ConvertError::Invalid)?;
-    let shift = 8 - bits * (col % per_byte + 1);
-    Ok((byte >> shift) & ((1 << bits) - 1))
+/// Writes the `N` samples of each byte of `src` (`8 / N` bits each, the
+/// first in the high bits) to `dst`, up to the length of `dst`.
+#[allow(clippy::arithmetic_side_effects)] // N is 2, 4 or 8 at each call site; shifts stay below 8.
+fn unpack_row<const N: usize>(dst: &mut [u8], src: &[u8]) {
+    let bits = 8 / N;
+    let mask = (1u8 << bits) - 1;
+    let sample = |byte: u8, k: usize| (byte >> (8 - bits * (k + 1))) & mask;
+    let (whole, rest) = dst.as_chunks_mut::<N>();
+    let count = whole.len();
+    for (out, &byte) in whole.iter_mut().zip(src) {
+        *out = core::array::from_fn(|k| sample(byte, k));
+    }
+    if let Some(&byte) = src.get(count) {
+        for (k, out) in rest.iter_mut().enumerate() {
+            *out = sample(byte, k);
+        }
+    }
 }
 
 #[allow(clippy::arithmetic_side_effects)] // Products fit u64 for four 8-bit channels.
-fn gray_bgra(pixel: &[u8]) -> u8 {
-    let (Some(&b), Some(&g), Some(&r), Some(&a)) =
-        (pixel.first(), pixel.get(1), pixel.get(2), pixel.get(3))
-    else {
-        return 0;
-    };
+fn gray_bgra([b, g, r, a]: [u8; 4]) -> u8 {
     if a == 0 {
         return 0;
     }
@@ -194,4 +200,133 @@ fn gray_bgra(pixel: &[u8]) -> u8 {
         + 13937u64 * u64::from(r) * u64::from(r))
         >> 16;
     u8::try_from(u64::from(a).saturating_sub(l / u64::from(a))).unwrap_or(0)
+}
+
+#[cfg(test)]
+#[allow(
+    clippy::arithmetic_side_effects,
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::indexing_slicing,
+    clippy::unwrap_used
+)]
+mod adr0168_tests {
+    use super::*;
+
+    /// `packed` before ADR 0168: one sample of a row of 1, 2 or 4 bits.
+    fn old_packed(bytes: &[u8], start: usize, col: usize, bits: usize) -> Result<u8, ConvertError> {
+        let per_byte = 8 / bits;
+        let byte = *bytes
+            .get(start.saturating_add(col / per_byte))
+            .ok_or(ConvertError::Invalid)?;
+        let shift = 8 - bits * (col % per_byte + 1);
+        Ok((byte >> shift) & ((1 << bits) - 1))
+    }
+
+    /// The row loop of `convert_bitmap` before ADR 0168.
+    fn old_rows(source: BitmapView<'_>, out_pitch: i32, dst_pitch: usize) -> Vec<u8> {
+        let rows = source.rows as usize;
+        let src_pitch = source.pitch.unsigned_abs() as usize;
+        let width = source.width as usize;
+        let mut buffer = alloc::vec![0; dst_pitch * rows];
+        for logical_row in 0..rows {
+            let reversed = rows - logical_row - 1;
+            let src_row = if source.pitch < 0 {
+                reversed
+            } else {
+                logical_row
+            };
+            let dst_row = if out_pitch < 0 { reversed } else { logical_row };
+            let (src_start, dst_start) = (src_row * src_pitch, dst_row * dst_pitch);
+            for col in 0..width {
+                let value = match source.pixel_mode {
+                    PixelMode::Mono => old_packed(source.buffer, src_start, col, 1).unwrap(),
+                    PixelMode::Gray2 => old_packed(source.buffer, src_start, col, 2).unwrap(),
+                    PixelMode::Gray4 => old_packed(source.buffer, src_start, col, 4).unwrap(),
+                    PixelMode::Gray | PixelMode::Lcd | PixelMode::LcdV => {
+                        source.buffer[src_start + col]
+                    }
+                    PixelMode::Bgra => {
+                        let at = src_start + col * 4;
+                        let [b, g, r, a] = source.buffer[at..at + 4] else {
+                            unreachable!()
+                        };
+                        gray_bgra([b, g, r, a])
+                    }
+                };
+                buffer[dst_start + col] = value;
+            }
+        }
+        buffer
+    }
+
+    #[test]
+    fn adr0168_i2_unpacked_samples_match_for_all_bytes() {
+        for byte in 0..=255u8 {
+            let mut mono = [0u8; 8];
+            unpack_row::<8>(&mut mono, &[byte]);
+            let mut gray2 = [0u8; 4];
+            unpack_row::<4>(&mut gray2, &[byte]);
+            let mut gray4 = [0u8; 2];
+            unpack_row::<2>(&mut gray4, &[byte]);
+            for (bits, samples) in [(1, &mono[..]), (2, &gray2[..]), (4, &gray4[..])] {
+                for (col, &sample) in samples.iter().enumerate() {
+                    assert_eq!(
+                        Ok(sample),
+                        old_packed(&[byte], 0, col, bits),
+                        "{byte} {bits}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn adr0168_i1_converted_rows_match_the_old_loop() {
+        let mut state = 0x6a09_e667_f3bc_c908u64;
+        let mut byte = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 32) as u8
+        };
+        let modes = [
+            (PixelMode::Mono, 1usize),
+            (PixelMode::Gray2, 2),
+            (PixelMode::Gray4, 4),
+            (PixelMode::Gray, 8),
+            (PixelMode::Lcd, 8),
+            (PixelMode::LcdV, 8),
+            (PixelMode::Bgra, 32),
+        ];
+        for (mode, bits) in modes {
+            for width in [0u32, 1, 2, 3, 7, 8, 9, 15, 16, 17, 33, 64] {
+                for rows in [0u32, 1, 3, 8] {
+                    for extra in [0usize, 3] {
+                        for (sign, alignment, hint) in
+                            [(1, 0, 0), (-1, 4, 0), (1, 3, -1), (-1, -8, 1)]
+                        {
+                            let row_bytes = (width as usize * bits).div_ceil(8) + extra;
+                            let data: Vec<u8> =
+                                (0..row_bytes * rows as usize).map(|_| byte()).collect();
+                            let source = BitmapView {
+                                width,
+                                rows,
+                                pitch: sign * row_bytes as i32,
+                                pixel_mode: mode,
+                                buffer: &data,
+                            };
+                            let new = convert_bitmap(source, alignment, hint).unwrap();
+                            let dst_pitch = new.pitch.unsigned_abs() as usize;
+                            assert_eq!(
+                                new.buffer,
+                                old_rows(source, new.pitch, dst_pitch),
+                                "{mode:?} {width}×{rows} {sign} {alignment}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
