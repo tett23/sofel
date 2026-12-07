@@ -74,6 +74,7 @@ dependencies = [
  "sofel-subset",
  "sofel-svg",
  "sofel-type1",
+ "sofel-validate",
  "sofel-woff",
 ]
 
@@ -106,6 +107,7 @@ dependencies = [
  "sofel-subset",
  "sofel-svg",
  "sofel-unicode",
+ "sofel-validate",
  "sofel-vector",
  "sofel-woff",
  "sofel-write",
@@ -231,6 +233,14 @@ version = "1.0.0-rc2"
 [[package]]
 name = "sofel-unicode"
 version = "1.0.0-rc2"
+
+[[package]]
+name = "sofel-validate"
+version = "1.0.0-rc2"
+dependencies = [
+ "sofel-container",
+ "sofel-font",
+]
 
 [[package]]
 name = "sofel-vector"

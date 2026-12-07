@@ -73,6 +73,15 @@ sofel_font::inspect::FontInspection::face_count Counts faces in the Rust inspect
 sofel_font::inspect::FontInspection::inspect_face Returns the owned Rust inspection report used by sofel info (root ADR 0134).
 sofel_font::inspect::FontInspection::inspect_license Returns the owned Rust license report for callers such as ktav (root ADR 0134).
 sofel_font::inspect::LayoutInfo::accepted_features Borrows the feature list from the Rust inspection report; C enumerates admitted tags with sofel_font_feature_tags (root ADR 0134).
+sofel_font::validate::FileValidation::error_count Counts Severity::Error diagnostics in a Rust FileValidation result; C receives individual diagnostics through sofel_validate (root ADR 0157).
+sofel_font::validate::FileValidation::has_errors Reports whether a Rust FileValidation result contains any Severity::Error diagnostic; C checks individual diagnostics from sofel_validate (root ADR 0157).
+sofel_font::validate::FileValidation::warning_count Counts Severity::Warning diagnostics in a Rust FileValidation result; C receives individual diagnostics through sofel_validate (root ADR 0157).
+sofel_font::validate::LayoutDamageSummary::complete Reports whether layout traversal finished without unchecked offsets or work limits for Rust callers; C receives individual diagnostics through sofel_validate (root ADR 0157).
+sofel_font::validate::LayoutDamageSummary::damage_count Returns the number of distinct damaged layout locations for Rust callers; C receives individual diagnostics through sofel_validate (root ADR 0157).
+sofel_font::validate::validate_sfnt Validates a single sfnt face and summarizes layout damage for Rust callers; C calls sofel_validate (root ADR 0157).
+sofel_font::validate::validate_unwrapped Validates unwrapped bytes across sfnt and legacy formats for Rust callers such as ktav; C uses sofel_validate for sfnt and collections (root ADR 0157).
+sofel_validate::validate Unwraps outer containers and validates all supported formats for Rust callers such as ktav; C composes sofel_container_unwrap and sofel_validate for sfnt data (root ADR 0157).
+sofel_validate::validate_with_limit Unwraps outer containers with an explicit byte limit and validates all supported formats for Rust callers; C composes sofel_container_unwrap and sofel_validate (root ADR 0157).
 sofel_read::validate::sfnt_layout_damage Collects per-table structural events for the Rust inspection report (root ADR 0134).
 sofel_read::validate::sfnt_with_layout_damage The Rust event interface supplies the detailed sofel-validate CLI summary; sofel_validate reports individual diagnostics.
 sofel_read::validate::checksum Part of the directory validation that sofel_validate runs.

@@ -51,6 +51,8 @@ Each command documents its arguments with `--help`. The [command specification](
 | C and language bindings | [Public C header](crates/sofel-capi/include/sofel.h) and [C ABI guide](docs/api.en.md#c-abi) |
 | Haskell on native targets and WASI | [Haskell FFI example and GHC/Wasm link check](tools/ghc-wasm-link/) |
 
+For whole-file validation with container unwrapping and layout damage summaries, call `sofel_validate::validate` (or `sofel_font::validate::validate_unwrapped` for already-unwrapped bytes). [Font validation specification](docs/specifications/fonts.md#フォント全体の検証とレイアウト損傷まとめ)
+
 Build the C ABI as a native static or shared library, or as a WASI static library.
 
 ```sh

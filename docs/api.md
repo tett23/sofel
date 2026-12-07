@@ -17,7 +17,8 @@ cargo doc --workspace --lib --no-deps
 | `sofel-unicode` | Unicode 18.0.0の文字の性質。HarfBuzzの既定のUnicodeの関数と同じ値を返す | なし |
 | `sofel-read` | sfntの表の読み取りと検証。コピーも確保もしない | なし |
 | `sofel-container` | 外側の包み（gzip、LZW、bzip2 と、WOFF、WOFF2）を、出力の上限つきで展開する（[root ADR 0107](adr/0107-container-unwrapping-outside-sofel-font.md)） | `sofel-inflate`、`sofel-lzw`、`sofel-bzip2`、`sofel-woff` |
-| `sofel-font` | フォントを一度だけ読み、グリフの数、文字からグリフへの対応、送り幅を返す | `sofel-read`、`sofel-geom` |
+| `sofel-font` | フォントを一度だけ読み、グリフの数、文字からグリフへの対応、送り幅、展開済み全形式の検証とレイアウト損傷まとめを返す | `sofel-read`、`sofel-geom` |
+| `sofel-validate` | 外側の包みを展開し、対応全形式の検証結果とレイアウト損傷まとめ（`FileValidation`）を返す（[root ADR 0157](adr/0157-expose-font-validation-and-damage-summary.md)） | `sofel-container`、`sofel-font` |
 | `sofel-outline` | glyfとGLYFの輪郭を、ヒンティングなしでFreeTypeと同じ座標で `Pen` に渡す。HarfBuzzと同じグリフの箱（glyf、CFF2、CFF）を求める | `sofel-font`、`sofel-geom` |
 | `sofel-shape` | HarfBuzz 15.1.0のOTシェーパーと同じシェーピング（バッファ、計画、`GSUB` と `GPOS`）と、機能の文字列、直列化、タグ | `sofel-font`、`sofel-unicode`、`sofel-geom` |
 | `sofel-bitmap` | 埋め込みビットマップのストライク、その選び方、グリフの画像のデータとメトリクス（[ADR 0023](adr/0023-color-glyphs.md)） | `sofel-font` |

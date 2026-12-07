@@ -1,6 +1,6 @@
 # ADR 0157: フォントファイルの検証とレイアウト損傷まとめの公開 API を追加する
 
-Status: accepted-pending
+Status: accepted
 
 ## 文脈
 
