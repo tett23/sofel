@@ -32,7 +32,7 @@ use super::latin::{
     compute_segments as latin_compute_segments, init_widths, link_edges, snap_width,
 };
 use super::tables::{BLUE_STRING_MAX, BLUE_STRINGSETS, STYLES};
-use super::{Face, RenderMode, Scaler, next_cluster};
+use super::{Face, RenderMode, Scaler, UnscaledWork, next_cluster};
 
 const BLUE_PROPERTY_CJK_TOP: u16 = 1 << 0;
 const BLUE_PROPERTY_CJK_HORIZ: u16 = 1 << 1;
@@ -42,6 +42,7 @@ const BLUE_TOP: u32 = 1 << 1;
 
 /// `AF_CJKBlueRec`.
 #[derive(Clone, Copy, Debug, Default)]
+#[cfg_attr(test, derive(PartialEq))]
 pub(super) struct Blue {
     pub reference: Width,
     pub shoot: Width,
@@ -50,6 +51,7 @@ pub(super) struct Blue {
 
 /// `AF_CJKAxisRec`.
 #[derive(Clone, Debug, Default)]
+#[cfg_attr(test, derive(PartialEq))]
 pub(super) struct CjkAxis {
     pub scale: i64,
     pub delta: i64,
@@ -62,6 +64,7 @@ pub(super) struct CjkAxis {
 
 /// `AF_CJKMetricsRec`.
 #[derive(Clone, Debug, Default)]
+#[cfg_attr(test, derive(PartialEq))]
 pub(super) struct CjkMetrics {
     pub units_per_em: i64,
     pub axis: [CjkAxis; 2],
@@ -75,6 +78,7 @@ fn init_blues(
     metrics: &mut CjkMetrics,
     style: usize,
     blue_stringset: usize,
+    work: &mut UnscaledWork,
 ) {
     let mut set = blue_stringset;
     while BLUE_STRINGSETS[set].string != BLUE_STRING_MAX {
@@ -104,7 +108,7 @@ fn init_blues(
             if glyph_index == 0 {
                 continue;
             }
-            let Some(outline) = face.load_unscaled(glyph_index) else {
+            let Some(outline) = face.load_unscaled(glyph_index, work) else {
                 continue;
             };
             if outline.x.len() <= 2 {
@@ -168,7 +172,12 @@ fn init_blues(
 }
 
 /// `af_cjk_metrics_init` (`cjk`) or `af_indic_metrics_init`.
-pub(super) fn metrics_init(face: &Face<'_, '_, '_, '_>, style: usize, cjk: bool) -> CjkMetrics {
+pub(super) fn metrics_init(
+    face: &Face<'_, '_, '_, '_>,
+    style: usize,
+    cjk: bool,
+    work: &mut UnscaledWork,
+) -> CjkMetrics {
     let mut metrics = CjkMetrics {
         units_per_em: face.units_per_em,
         ..CjkMetrics::default()
@@ -176,7 +185,7 @@ pub(super) fn metrics_init(face: &Face<'_, '_, '_, '_>, style: usize, cjk: bool)
     if face.has_unicode() {
         let script = usize::from(STYLES[style].script);
         let mut axes = [(Vec::new(), 0, 0), (Vec::new(), 0, 0)];
-        init_widths(face, style, script, metrics.units_per_em, &mut axes);
+        init_widths(face, style, script, metrics.units_per_em, &mut axes, work);
         for (axis, (widths, threshold, standard)) in metrics.axis.iter_mut().zip(axes) {
             axis.widths = widths;
             axis.edge_distance_threshold = threshold;
@@ -188,6 +197,7 @@ pub(super) fn metrics_init(face: &Face<'_, '_, '_, '_>, style: usize, cjk: bool)
                 &mut metrics,
                 style,
                 usize::from(STYLES[style].blue_stringset),
+                work,
             );
         }
         metrics.digits_have_same_width = check_digits(face, style);
