@@ -196,7 +196,7 @@ COLRv1 の矩形クリップは、回転・せん断・反転した場合にも�
 
 CLI のレイヤー選択と描画制御は独自実装で、画素合成には `sofel-raster` を使う（[ADR 0055](adr/0055-rewrite-cli-color-rendering.md)）。
 描く関数は `sofel-glyph-render` にあり、C ABI の `sofel_render_glyph` と `sofel_render_color_glyph` も同じ関数を使う（[ADR 0087](adr/0087-glyph-render-crate.md)）。
-カラーのグリフを続けて描くときは、`sofel_glyph_render::ColorScratch` を1つ作り、`render_color_with` に毎回渡す。COLRv1 の表の検証の結果と、クリップや PNG の展開の作業領域をグリフをまたいで使うので、画素は変わらずに速くなる。C ABI では `sofel_color_scratch_create` で作った作業領域を `sofel_render_color_glyph_with` に渡す。別のフォントを、解放したフォントと同じ番地に読み込んで描く前には、`ColorScratch::clear`（C では `sofel_color_scratch_clear`）を呼ぶ（[root ADR 0165](adr/0165-reuse-color-rendering-work-area.md)）。
+カラーのグリフを続けて描くときは、`sofel_glyph_render::ColorScratch` を1つ作り、`render_color_with` に毎回渡す。COLRv1 の表の検証の結果と、クリップや PNG の展開の作業領域をグリフをまたいで使い回す。描く画素は渡さないときと同じである。C ABI では `sofel_color_scratch_create` で作った作業領域を `sofel_render_color_glyph_with` に渡す。別のフォントを、解放したフォントと同じ番地に読み込んで描く前には、`ColorScratch::clear`（C では `sofel_color_scratch_clear`）を呼ぶ（[root ADR 0165](adr/0165-reuse-color-rendering-work-area.md)）。
 扇形のグラデーションの角度は `sofel_geom::float::atan2f` で求めるので、どのプラットフォームでも同じ画素になる（[ADR 0095](adr/0095-glyph-render-math-and-colrv1.md)）。
 
 ```sh
