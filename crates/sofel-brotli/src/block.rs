@@ -193,9 +193,23 @@ pub(super) fn decode(
             recent.rotate_right(1);
             recent[0] = distance;
         }
-        for _ in 0..copy {
-            out.push(*out.get(out.len().checked_sub(distance)?)?);
-        }
+        backward_copy(out, distance, copy)?;
+    }
+    Some(())
+}
+
+/// Appends the `copy` bytes that start `distance` bytes before the end of
+/// `out`. A copy that does not overlap its own output is one
+/// `extend_from_within`, a memory copy; an overlapping one repeats the
+/// bytes one at a time (ADR 0168).
+fn backward_copy(out: &mut Vec<u8>, distance: usize, copy: usize) -> Option<()> {
+    let from = out.len().checked_sub(distance)?;
+    if distance >= copy {
+        out.extend_from_within(from..from.checked_add(copy)?);
+        return Some(());
+    }
+    for _ in 0..copy {
+        out.push(*out.get(out.len().checked_sub(distance)?)?);
     }
     Some(())
 }
@@ -217,5 +231,55 @@ mod tests {
         assert_eq!(state.next(&mut bits), Some(1));
         assert_eq!(state.next(&mut bits), Some(2));
         assert_eq!(bits.bit, 4);
+    }
+
+    /// The backward copy before ADR 0168: a byte at a time.
+    fn old_copy(out: &mut Vec<u8>, distance: usize, copy: usize) -> Option<()> {
+        for _ in 0..copy {
+            out.push(*out.get(out.len().checked_sub(distance)?)?);
+        }
+        Some(())
+    }
+
+    #[test]
+    #[allow(clippy::arithmetic_side_effects, clippy::cast_possible_truncation)]
+    fn adr0168_i1_backward_copy_matches_the_byte_loop() {
+        let mut state = 0x510e_527f_ade6_82d1u64;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        for history in [1usize, 2, 3, 4, 8, 31, 300, 70000] {
+            let start: Vec<u8> = (0..history).map(|_| (next() >> 24) as u8).collect();
+            let mut cases = alloc::vec![
+                (1, 2),
+                (1, 300),
+                (2, 2),
+                (3, 4),
+                (4, 4),
+                (4, 5),
+                (5, 4),
+                (16, 15),
+                (16, 16),
+                (16, 17),
+                (1000, 999),
+            ];
+            for _ in 0..32 {
+                cases.push((1 + (next() as usize) % history, 2 + (next() as usize) % 500));
+            }
+            for (distance, copy) in cases {
+                if distance > history {
+                    continue;
+                }
+                let mut old = start.clone();
+                let a = old_copy(&mut old, distance, copy);
+                let mut new = start.clone();
+                let b = backward_copy(&mut new, distance, copy);
+                assert_eq!(a, b, "{history} {distance} {copy}");
+                assert_eq!(old, new, "{history} {distance} {copy}");
+            }
+        }
     }
 }
