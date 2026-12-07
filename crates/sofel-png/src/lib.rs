@@ -63,12 +63,68 @@ pub fn decode_into(
     scratch: &mut Scratch,
     image: &mut Image,
 ) -> Result<()> {
-    decode_with(input, max_pixels, scratch, image, |color, alpha| {
-        let t = u32::from(color)
-            .saturating_mul(u32::from(alpha))
-            .saturating_add(128);
-        u8::try_from(t.saturating_add(t >> 8) >> 8).unwrap_or_default()
-    })
+    decode_with(input, max_pixels, scratch, image, premultiply)
+}
+
+// ADR 0168: the products of two bytes and the sums below stay under
+// `u16::MAX` (at most 65,407 here and 65,280 in `premultiply_for_paint`),
+// so `u16` gives the values of the `u32` formulas and lets the loop work
+// on twice as many lanes; the shifted results are at most 255.
+#[allow(clippy::cast_possible_truncation)]
+fn premultiply(color: u8, alpha: u8) -> u8 {
+    let t = u16::from(color)
+        .wrapping_mul(u16::from(alpha))
+        .wrapping_add(128);
+    (t.wrapping_add(t >> 8) >> 8) as u8
+}
+
+#[allow(clippy::cast_possible_truncation)]
+fn premultiply_for_paint(color: u8, alpha: u8) -> u8 {
+    (u16::from(color)
+        .wrapping_mul(u16::from(alpha))
+        .wrapping_add(255)
+        >> 8) as u8
+}
+
+/// Premultiplies RGBA pixels in place into BGRA, four pixels (16 bytes)
+/// at a time so that each group is one store (ADR 0168).
+#[inline(always)]
+fn premultiply_pixels(pixels: &mut [u8], premultiply: impl Fn(u8, u8) -> u8) {
+    let one = |[r, g, b, a]: [u8; 4]| [premultiply(b, a), premultiply(g, a), premultiply(r, a), a];
+    let (groups, rest) = pixels.as_chunks_mut::<16>();
+    for group in groups {
+        let [
+            r0,
+            g0,
+            b0,
+            a0,
+            r1,
+            g1,
+            b1,
+            a1,
+            r2,
+            g2,
+            b2,
+            a2,
+            r3,
+            g3,
+            b3,
+            a3,
+        ] = *group;
+        let [p0, p1, p2, p3] = [
+            one([r0, g0, b0, a0]),
+            one([r1, g1, b1, a1]),
+            one([r2, g2, b2, a2]),
+            one([r3, g3, b3, a3]),
+        ];
+        *group = [
+            p0[0], p0[1], p0[2], p0[3], p1[0], p1[1], p1[2], p1[3], p2[0], p2[1], p2[2], p2[3],
+            p3[0], p3[1], p3[2], p3[3],
+        ];
+    }
+    for pixel in rest.as_chunks_mut::<4>().0 {
+        *pixel = one(*pixel);
+    }
 }
 
 /// Decode pixels with HarfBuzz raster's premultiplication for image painting.
@@ -92,15 +148,7 @@ pub fn decode_for_paint_into(
     scratch: &mut Scratch,
     image: &mut Image,
 ) -> Result<()> {
-    decode_with(input, max_pixels, scratch, image, |color, alpha| {
-        u8::try_from(
-            u32::from(color)
-                .saturating_mul(u32::from(alpha))
-                .saturating_add(255)
-                >> 8,
-        )
-        .unwrap_or_default()
-    })
+    decode_with(input, max_pixels, scratch, image, premultiply_for_paint)
 }
 
 fn decode_with(
@@ -108,13 +156,10 @@ fn decode_with(
     max_pixels: usize,
     scratch: &mut Scratch,
     image: &mut Image,
-    premultiply: fn(u8, u8) -> u8,
+    premultiply: impl Fn(u8, u8) -> u8,
 ) -> Result<()> {
     let (width, height) = decode_pixels(input, max_pixels, scratch, &mut image.bgra)?;
-    for pixel in image.bgra.as_chunks_mut::<4>().0 {
-        let [r, g, b, a] = *pixel;
-        *pixel = [premultiply(b, a), premultiply(g, a), premultiply(r, a), a];
-    }
+    premultiply_pixels(&mut image.bgra, premultiply);
     (image.width, image.height) = (width, height);
     Ok(())
 }
@@ -289,4 +334,79 @@ pub fn encode_gray(width: u32, height: u32, pixels: &[u8]) -> Result<Vec<u8>> {
 /// [`Error::Limit`] if the pixel buffer size overflows `usize`.
 pub fn encode_rgba(width: u32, height: u32, pixels: &[u8]) -> Result<Vec<u8>> {
     encode::encode_png(width, height, 6, 4, pixels)
+}
+
+#[cfg(test)]
+mod adr0168_tests {
+    use super::*;
+
+    /// The premultiplication of `decode` before ADR 0168, in `u32`.
+    fn old_premultiply(color: u8, alpha: u8) -> u8 {
+        let t = u32::from(color)
+            .saturating_mul(u32::from(alpha))
+            .saturating_add(128);
+        u8::try_from(t.saturating_add(t >> 8) >> 8).unwrap_or_default()
+    }
+
+    /// The premultiplication of `decode_for_paint` before ADR 0168.
+    fn old_premultiply_for_paint(color: u8, alpha: u8) -> u8 {
+        u8::try_from(
+            u32::from(color)
+                .saturating_mul(u32::from(alpha))
+                .saturating_add(255)
+                >> 8,
+        )
+        .unwrap_or_default()
+    }
+
+    /// The pixel loop of `decode_with` before ADR 0168.
+    fn old_loop(pixels: &mut [u8], premultiply: fn(u8, u8) -> u8) {
+        for pixel in pixels.as_chunks_mut::<4>().0 {
+            let [r, g, b, a] = *pixel;
+            *pixel = [premultiply(b, a), premultiply(g, a), premultiply(r, a), a];
+        }
+    }
+
+    #[test]
+    fn adr0168_i2_premultiply_matches_u32_for_all_pairs() {
+        for color in 0..=255u8 {
+            for alpha in 0..=255u8 {
+                assert_eq!(
+                    premultiply(color, alpha),
+                    old_premultiply(color, alpha),
+                    "{color} {alpha}"
+                );
+                assert_eq!(
+                    premultiply_for_paint(color, alpha),
+                    old_premultiply_for_paint(color, alpha),
+                    "{color} {alpha}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn adr0168_i1_premultiplied_pixels_match_the_old_loop() {
+        let mut state = 0x9e37_79b9_7f4a_7c15u64;
+        for len in [0usize, 4, 8, 12, 16, 20, 60, 64, 68, 1024, 1028] {
+            let start: Vec<u8> = (0..len)
+                .map(|_| {
+                    state ^= state << 13;
+                    state ^= state >> 7;
+                    state ^= state << 17;
+                    state.to_le_bytes()[3]
+                })
+                .collect();
+            let mut old = start.clone();
+            old_loop(&mut old, old_premultiply);
+            let mut new = start.clone();
+            premultiply_pixels(&mut new, premultiply);
+            assert_eq!(old, new, "decode {len}");
+            let mut old = start.clone();
+            old_loop(&mut old, old_premultiply_for_paint);
+            let mut new = start;
+            premultiply_pixels(&mut new, premultiply_for_paint);
+            assert_eq!(old, new, "decode_for_paint {len}");
+        }
+    }
 }
