@@ -71,7 +71,7 @@ fn ascii_name<'a>(font: &Font<'a>, id: u16) -> Option<AsciiName<'a>> {
     let mut windows = None;
     let mut unicode = None;
     let mut english = false;
-    for record in (0..font.sfnt_name_count()).filter_map(|n| font.sfnt_name(n)) {
+    for record in font.sfnt_names() {
         if record.name_id != id || record.string.is_empty() {
             continue;
         }
@@ -426,6 +426,22 @@ mod tests {
         let font = Font::new(data, index).unwrap();
         let expected = reference::tricky(&font);
         assert_eq!(super::tricky(&font), expected, "{case}");
+        // The single pass yields the records sfnt_name gives one by one.
+        fn fields(r: sofel_font::SfntName<'_>) -> (u16, u16, u16, u16, &[u8]) {
+            (
+                r.platform_id,
+                r.encoding_id,
+                r.language_id,
+                r.name_id,
+                r.string,
+            )
+        }
+        assert!(
+            font.sfnt_names().map(fields).eq((0..font.sfnt_name_count())
+                .filter_map(|n| font.sfnt_name(n))
+                .map(fields)),
+            "{case}"
+        );
         let outlines = crate::Outlines::new(font.default_instance());
         let glyf = matches!(outlines.format, crate::Format::Glyf);
         // The automatic hinter's entry checks the format first.

@@ -794,6 +794,27 @@ fn geometry_items(
             None,
             None,
         );
+        // A fresh view and one glyph: what a caller that loads a face for
+        // a single character pays.
+        let glyph = font.nominal_glyph(u32::from('a')).unwrap_or(GlyphId(1));
+        b.item(
+            name,
+            format!("native hint {ppem}px first load"),
+            &mut || {
+                let outlines = Outlines::new(instance);
+                match outlines.load_truetype_v40(
+                    glyph,
+                    ppem,
+                    sofel_outline::HintTarget::Normal,
+                    &mut scratch,
+                ) {
+                    Ok((_, advance)) => wrap(i64::from(advance)),
+                    Err(_) => wrap(-1),
+                }
+            },
+            None,
+            None,
+        );
     }
 
     // Making the outlines view (root ADR 0166 judges trickiness here).
