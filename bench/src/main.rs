@@ -4,6 +4,7 @@
 //!   cargo run --release --manifest-path bench/Cargo.toml -- [--once] [--filter S] [--testdata DIR]
 
 mod ffi;
+mod pixel_loops;
 mod shape;
 mod subset;
 mod variation;
@@ -1274,6 +1275,7 @@ fn main() {
     cff_items(&mut b, &a.testdata);
     color_items(&mut b, &a.testdata);
     ebdt_items(&mut b);
+    pixel_loops::items(&mut b, &a.testdata);
     for (name, path) in FONTS {
         let bytes = match std::fs::read(a.testdata.join(path)) {
             Ok(b) => b,
