@@ -240,3 +240,26 @@ fi
 grep -qF "sofel-capi depends on sofel-cli (normal)" "$tmp/real.err" ||
   fail "ADR 0087 I1: the check failed for another reason: $(cat "$tmp/real.err")"
 echo "ADR 0087 I1: sofel-capi depends on sofel-cli only in its tests"
+
+# ADR 0169 I2: the `!unsafe` lines of the real deps.txt name only the C
+# ABI, sofel-outline (ADR 0144) and sofel-simd, the one line ADR 0169
+# adds, and a copy of the workspace in which a library
+# crate outside sofel-simd uses `unsafe` fails the check.
+sed -n 's/^!unsafe //p' "$root/scripts/deps.txt" | sort >"$tmp/unsafe-crates"
+printf 'sofel-capi\nsofel-outline\nsofel-simd\n' >"$tmp/unsafe-expected"
+cmp -s "$tmp/unsafe-crates" "$tmp/unsafe-expected" ||
+  fail "ADR 0169 I2: the !unsafe lines are not sofel-capi, sofel-outline and sofel-simd: $(tr '\n' ' ' <"$tmp/unsafe-crates")"
+rm -rf "$tmp/real"
+mkdir -p "$tmp/real"
+cp -R "$root/Cargo.toml" "$root/Cargo.lock" "$root/crates" "$tmp/real/"
+sh "$script" "$tmp/real" "$root/scripts/deps.txt" 2>/dev/null ||
+  fail "ADR 0169 I2: the copy of the workspace failed the check"
+lib=$tmp/real/crates/sofel-inflate/src/lib.rs
+sed 's/^#!\[forbid(unsafe_code)\]$/#![allow(unsafe_code)]/' "$root/crates/sofel-inflate/src/lib.rs" >"$lib"
+printf '/// Reads a byte through a pointer.\npub fn peek(p: *const u8) -> u8 {\n    unsafe { *p }\n}\n' >>"$lib"
+if sh "$script" "$tmp/real" "$root/scripts/deps.txt" 2>"$tmp/real.err"; then
+  fail "ADR 0169 I2: unsafe code in sofel-inflate was accepted"
+fi
+grep -qF "sofel-inflate is marked \`!no_std\` but its library does not declare #![forbid(unsafe_code)]" "$tmp/real.err" ||
+  fail "ADR 0169 I2: the check failed for another reason: $(cat "$tmp/real.err")"
+echo "ADR 0169 I2: only sofel-capi, sofel-outline and sofel-simd may use unsafe"

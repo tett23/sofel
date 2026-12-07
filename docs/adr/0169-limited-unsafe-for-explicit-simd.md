@@ -1,6 +1,6 @@
 # ADR 0169: 明示的な SIMD の命令のために、unsafe を一つのクレートに限って許す（[ADR 0003](0003-crate-layers.md)の修正）
 
-Status: accepted-pending
+Status: accepted
 
 ## 文脈
 

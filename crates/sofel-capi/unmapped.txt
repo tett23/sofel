@@ -246,6 +246,7 @@ sofel_svg::Shape::draw Rust Pen adapter for SVG geometry; C gets the original do
 sofel_svg::Scene::sample Rust gradient sampler for the raster surface; the C ABI exposes the original document with sofel_svg_document (ADR 0072).
 sofel_png::* Embedded PNG decoding is exposed through the C bitmap layout and draw functions; static grayscale and RGBA PNG encoding is a Rust utility (ADR 0159).
 sofel_inflate::* Bounded decompression is an implementation detail of the C bitmap drawing path.
+sofel_simd::* The SIMD kernels are implementation details of the decoding and drawing that the C ABI exposes (ADR 0169).
 sofel_svg::document The C paint commands expose the expanded SVG document.
 
 # sofel ADR 0063 adds Rust font-function callbacks and synthesis helpers. The

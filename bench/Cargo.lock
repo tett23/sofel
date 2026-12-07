@@ -155,6 +155,9 @@ dependencies = [
 [[package]]
 name = "sofel-inflate"
 version = "1.0.0-rc3"
+dependencies = [
+ "sofel-simd",
+]
 
 [[package]]
 name = "sofel-lzw"
@@ -198,6 +201,10 @@ dependencies = [
  "sofel-geom",
  "sofel-unicode",
 ]
+
+[[package]]
+name = "sofel-simd"
+version = "1.0.0-rc3"
 
 [[package]]
 name = "sofel-subset"

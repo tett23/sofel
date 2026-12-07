@@ -96,8 +96,8 @@ SVG ページ出力では、空のページ、単字、半透明の重なり、�
 生成表の再現検査はLinuxとmacOSで適合テストと並列に実行する（[ADR 0039](../adr/0039-generator-ci-parallelism.md)）。
 
 CI の文書だけの変更は、比較起点の `ci/documentation-only.rules` で判定する（[ADR 0032](../adr/0032-documentation-only-ci.md)、[ADR 0034](../adr/0034-ci-document-input-classification.md)）。
-`document` にだけ一致するパスの変更では、Rust、生成器、適合テスト、wasm、fuzz、ベンチマーク、C ABI の七つのビルドとテストのジョブを省く。
-`input` に一致するパス、未知のパス、規則の変更では、七つとも実行する。
+`document` にだけ一致するパスの変更では、Rust、生成器、適合テスト、wasm、wasm（simd128。[ADR 0169](../adr/0169-limited-unsafe-for-explicit-simd.md)）、fuzz、ベンチマーク、C ABI の八つのビルドとテストのジョブを省く。
+`input` に一致するパス、未知のパス、規則の変更では、八つとも実行する。
 文書だけでも `adr` は変更禁止の ADR、監査、計測記録と文書を検査する。
 `ci-result` は判定と保護の成功、および七つのジョブの結果を確認する。
 文書をプログラムの入力にする変更には `input` 規則を追加する。
@@ -120,6 +120,7 @@ CI の文書だけの変更は、比較起点の `ci/documentation-only.rules` �
 - [ADR 0006](../adr/0006-performance-measurement.md) のサブセット化の文字数別の計測は、HarfBuzz 15.1.0 の `perf/benchmark-subset.cc` の静的フォント7個を使う。各フォントを前処理し、文字コード順の先頭10文字からフォント別の上限までを、既定の設定と `RETAIN_GIDS` でそれぞれ残す。件数は両端と、その間の8の累乗とする。フォントの文字数が指定より少ないときは全ての文字を残す。計測には入力集合の作成と出力のハッシュ計算を含む。
 - サブセット化の項目（HarfBuzz。[ADR 0022](../adr/0022-subsetting.md)）：`Roboto-Regular.ttf`（glyf）、`SourceHanSans-Regular_subset.otf`（CIDキーのCFF）、`NotoNastaliqUrdu-Bold.ttf`（大きなGSUBとGPOS）を、グリフIDと `RETAIN_GIDS`（Golemの使い方）、文字と既定のフラグでサブセット化する。グリフと文字は `hb-dump` の突き合わせと同じく `ja-runs.txt` と `en-paragraph.txt` から作る。sofelは `Input` を作って `subset` を呼び、HarfBuzzは `hb_subset_input_t` を作って `hb_subset_or_fail` と `hb_face_reference_blob` を呼ぶ。どちらも出力のFNV-1aのハッシュを求め、計測の前に一致を確かめる。HarfBuzz は、`bench/build-c.sh` が `harfbuzz-subset.cc` の include の内容と順序を保って最大4個の翻訳単位に分割し、同じフラグでコンパイルしてビルドする（[ADR 0038](../adr/0038-partition-benchmark-harfbuzz-units.md)）。native と wasm は並列のまま、ターゲット内のコンパイルは一つずつ実行する。前処理つきの項目は、前処理の段階で足す。
 - CIでは、ネイティブとwasmの両方を `--once` で走らせ、落ちないことと結果の照合だけを確かめる。
+- `sofel-simd` の関数は、`bench/` とは別のワークスペースの外のクレート `bench/simd/` で、スカラーの実装（A）と命令の実装（B）を同じプロセスで A、B、B、A の順に測る。1組の比は B の2回の和を A の2回の和で割った値で、項目ごとに組の比の中央値と範囲を出す。FreeType と HarfBuzz を使わないので、`wasm32-wasip1` にはそのままビルドし、simd128 の有無の両方で wasmtime で走らせる（[ADR 0169](../adr/0169-limited-unsafe-for-explicit-simd.md)）。
 - 記録は、手動で起動するワークフロー `.github/workflows/bench.yml` でも取れる。入力は主題 `subject` と、項目を絞る `filter` である。`ubuntu-latest` と `macos-latest` で、`scripts/bench-record.sh` がネイティブと wasm を計測し、記録を一つずつ書く（[ADR 0080](../adr/0080-ci-benchmark-records.md)）。
 - 記録の名前は `<YYYY-MM-DD>-<主題>-ci-<ランナー>.md`（日付は UTC、ランナーは `linux-x64` や `macos-arm64`）で、「環境」「ネイティブ」「wasm」の節を持つ。「環境」の節は、ランナーのイメージ、OS、CPU、論理 CPU の数、メモリ、計測の直前の負荷平均、Rust、C と C++ のコンパイラ、wasmtime、wasi-sdk、FreeType と HarfBuzz の固定コミット、sofel のコミット、実行の URL を書き、取れなかった値は `未取得` と書く。計測が失敗したときは記録を書かない（[ADR 0080](../adr/0080-ci-benchmark-records.md)）。
 - ワークフローはリポジトリに書き込まず、記録を artifact（`bench-record-<ランナー>`）とジョブの要約に出す。記録は、`gh run download` で取り、変えずに `docs/benchmarks/` に置くプルリクエストで取り込む（[ADR 0080](../adr/0080-ci-benchmark-records.md)）。
