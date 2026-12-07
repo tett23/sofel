@@ -579,6 +579,13 @@ impl<'a> Font<'a> {
         })
     }
 
+    /// The records FreeType keeps, in order: [`Font::sfnt_name`] for
+    /// each index, read in one pass (sofel-outline's TrueType
+    /// trickiness judgment, root ADR 0166).
+    pub fn sfnt_names(&self) -> impl Iterator<Item = SfntName<'a>> + 'a {
+        self.ft_names()
+    }
+
     /// The number of records FreeType keeps (`FT_Get_Sfnt_Name_Count`).
     pub fn sfnt_name_count(&self) -> usize {
         self.ft_names().count()

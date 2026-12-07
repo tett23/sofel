@@ -575,6 +575,9 @@ pub struct Outlines<'data, 'loc, 'source> {
     location: &'loc sofel_font::var::Location<'source>,
     format: Format<'data>,
     extents: HbExtents<'data, 'loc, 'source>,
+    /// Whether the font is a glyf font FreeType calls tricky
+    /// (`FT_FACE_FLAG_TRICKY`), judged once here (ADR 0166).
+    tricky: bool,
     native_sizes: NativeSizeCache,
 }
 
@@ -592,11 +595,14 @@ impl<'data, 'loc, 'source> Outlines<'data, 'loc, 'source> {
         } else {
             Format::Glyf
         };
+        // tt_face_init judges trickiness once per face (ADR 0166).
+        let tricky = matches!(format, Format::Glyf) && tt_policy::tricky(font);
         Outlines {
             font: *font,
             location: instance.location(),
             format,
             extents: HbExtents::new(instance),
+            tricky,
             native_sizes: NativeSizeCache::new(),
         }
     }
@@ -611,7 +617,18 @@ impl<'data, 'loc, 'source> Outlines<'data, 'loc, 'source> {
             location,
             format: self.format,
             extents: self.extents.with_location(location),
+            tricky: self.tricky,
             native_sizes: NativeSizeCache::new(),
+        }
+    }
+
+    /// Whether the native TrueType interpreter treats the face as tricky:
+    /// the value [`Outlines::new`] judged for glyf fonts. The native loader
+    /// reads `glyf` whatever the format, so other fonts are judged per call.
+    fn native_tricky(&self) -> bool {
+        match self.format {
+            Format::Glyf => self.tricky,
+            Format::Cff(_) | Format::Unsupported(_) => tt_policy::tricky(&self.font),
         }
     }
 
@@ -991,7 +1008,8 @@ impl<'data, 'loc, 'source> Outlines<'data, 'loc, 'source> {
     fn prepare_native_size(&self, ppem: u16, target: HintTarget, version: u8) -> NativePreparation {
         #[cfg(test)]
         NATIVE_PREPARATIONS.with(|calls| calls.set(calls.get().saturating_add(1)));
-        tt_hint::Interpreter::native(self.instance(), ppem, target, version)
+        let tricky = version == 40 && self.native_tricky();
+        tt_hint::Interpreter::native(self.instance(), ppem, target, version, tricky)
             .map(|(vm, limit)| (Arc::new(vm), limit))
     }
 

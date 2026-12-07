@@ -160,9 +160,14 @@ mod tests {
             0, 0, 0, 6, 0, 0, 0x50, 0, 0, 0,
         ];
         let font = Font::for_shaping(&data, 0).unwrap();
-        let (vm, limit) =
-            tt_hint::Interpreter::native(font.default_instance(), ppem, HintTarget::Normal, 40)
-                .unwrap();
+        let (vm, limit) = tt_hint::Interpreter::native(
+            font.default_instance(),
+            ppem,
+            HintTarget::Normal,
+            40,
+            false,
+        )
+        .unwrap();
         (Arc::new(vm), limit)
     }
 
