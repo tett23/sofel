@@ -21,6 +21,11 @@ mod aarch64;
 ))]
 mod adler_blocks;
 #[cfg(any(
+    all(target_arch = "aarch64", target_feature = "neon"),
+    all(target_arch = "wasm32", target_feature = "simd128")
+))]
+mod coverage_blocks;
+#[cfg(any(
     all(target_arch = "aarch64", target_feature = "aes"),
     all(target_arch = "x86_64", target_feature = "pclmulqdq")
 ))]
@@ -50,6 +55,16 @@ use scalar::adler32 as adler32_kernel;
 #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
 use wasm32::adler32 as adler32_kernel;
 
+#[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+use aarch64::coverage_row as coverage_row_kernel;
+#[cfg(not(any(
+    all(target_arch = "aarch64", target_feature = "neon"),
+    all(target_arch = "wasm32", target_feature = "simd128")
+)))]
+use scalar::coverage_row as coverage_row_kernel;
+#[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+use wasm32::coverage_row as coverage_row_kernel;
+
 /// IEEE CRC-32, as stored in PNG chunks and gzip members: the value of
 /// [`scalar::crc32`].
 ///
@@ -68,4 +83,13 @@ pub fn crc32(data: &[u8]) -> u32 {
 /// simd128 on wasm32, and takes the remainders once per 5,552 bytes.
 pub fn adler32(data: &[u8]) -> u32 {
     adler32_kernel(data)
+}
+
+/// Multiplies the bytes of `dst` by the coverage of a row of `PaintMask`
+/// cells: the value of [`scalar::coverage_row`].
+///
+/// Accumulates and evaluates eight pixels at a time in `i64` lanes, two
+/// to a vector, with NEON on aarch64 and with simd128 on wasm32.
+pub fn coverage_row(dst: &mut [u8], cells: &[[i64; 2]]) {
+    coverage_row_kernel(dst, cells);
 }

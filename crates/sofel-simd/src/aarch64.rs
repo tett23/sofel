@@ -50,3 +50,60 @@ fn adler_sums(blocks: &[[u8; 16]]) -> crate::adler_blocks::Sums {
         }
     }
 }
+
+/// `coverage_row` in NEON steps ([`crate::coverage_blocks`]).
+#[cfg(target_feature = "neon")]
+pub(crate) fn coverage_row(dst: &mut [u8], cells: &[[i64; 2]]) {
+    crate::coverage_blocks::coverage_row(dst, cells, coverage_step);
+}
+
+/// Eight pixels of `coverage_row` from the coverage `cover`; returns the
+/// coverage after them.
+#[cfg(target_feature = "neon")]
+#[inline(always)]
+fn coverage_step(d: &mut [u8; 8], cells: &[[i64; 2]; 8], cover: i64) -> i64 {
+    use core::arch::aarch64::{
+        int64x2_t, int64x2x2_t, vabsq_s64, vaddq_s64, vaddq_u32, vbslq_s64, vcltq_s64,
+        vcombine_s32, vcombine_u16, vdupq_laneq_s64, vdupq_n_s64, vdupq_n_u32, vextq_s64,
+        vget_high_u16, vget_low_u16, vgetq_lane_s64, vld1_u8, vld2q_s64, vmovl_u8, vmovl_u16,
+        vmovn_s64, vmovn_u16, vmovn_u32, vmulq_u32, vreinterpretq_u32_s32, vshlq_n_s64,
+        vshrq_n_s64, vshrq_n_u32, vst1_u8, vsubq_s64,
+    };
+    let [c0, c1, c2, c3, c4, c5, c6, c7] = *cells;
+    let pairs = [[c0, c1], [c2, c3], [c4, c5], [c6, c7]];
+    // SAFETY: the target has `neon` (this function is compiled only
+    // then); each vld2q_s64 reads the four i64 of a pair of cells, and
+    // vld1_u8 and vst1_u8 read and write the eight bytes of `d`.
+    unsafe {
+        let zero = vdupq_n_s64(0);
+        let [l0, l1, l2, l3] =
+            pairs.map(|pair| -> int64x2x2_t { vld2q_s64(pair.as_ptr().cast::<i64>()) });
+        // [c0, c0 + c1] within each pair.
+        let local = |ch: int64x2_t| vaddq_s64(ch, vextq_s64::<1>(zero, ch));
+        let p0 = local(l0.0);
+        let p1 = vaddq_s64(local(l1.0), vdupq_laneq_s64::<1>(p0));
+        let p2 = vaddq_s64(local(l2.0), vdupq_laneq_s64::<1>(p1));
+        let p3 = vaddq_s64(local(l3.0), vdupq_laneq_s64::<1>(p2));
+        let carry = vdupq_n_s64(cover);
+        let limit = vdupq_n_s64(131_072);
+        let coverage = |prefix: int64x2_t, area: int64x2_t| {
+            let v = vabsq_s64(vsubq_s64(vshlq_n_s64::<9>(vaddq_s64(prefix, carry)), area));
+            let v = vbslq_s64(vcltq_s64(v, limit), v, limit);
+            let v = vsubq_s64(vshlq_n_s64::<8>(v), v);
+            vmovn_s64(vshrq_n_s64::<17>(vaddq_s64(v, vdupq_n_s64(65_536))))
+        };
+        let low = vreinterpretq_u32_s32(vcombine_s32(coverage(p0, l0.1), coverage(p1, l1.1)));
+        let high = vreinterpretq_u32_s32(vcombine_s32(coverage(p2, l2.1), coverage(p3, l3.1)));
+        let bytes = vmovl_u8(vld1_u8(d.as_ptr()));
+        let scale = |d: core::arch::aarch64::uint32x4_t, cov| {
+            vshrq_n_u32::<8>(vaddq_u32(vmulq_u32(d, cov), vdupq_n_u32(255)))
+        };
+        let low = scale(vmovl_u16(vget_low_u16(bytes)), low);
+        let high = scale(vmovl_u16(vget_high_u16(bytes)), high);
+        vst1_u8(
+            d.as_mut_ptr(),
+            vmovn_u16(vcombine_u16(vmovn_u32(low), vmovn_u32(high))),
+        );
+        vgetq_lane_s64::<1>(vaddq_s64(p3, carry))
+    }
+}
