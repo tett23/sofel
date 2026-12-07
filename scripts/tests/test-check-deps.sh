@@ -242,12 +242,13 @@ grep -qF "sofel-capi depends on sofel-cli (normal)" "$tmp/real.err" ||
 echo "ADR 0087 I1: sofel-capi depends on sofel-cli only in its tests"
 
 # ADR 0169 I2: the `!unsafe` lines of the real deps.txt name only the C
-# ABI and sofel-simd, and a copy of the workspace in which a library
+# ABI, sofel-outline (ADR 0144) and sofel-simd, the one line ADR 0169
+# adds, and a copy of the workspace in which a library
 # crate outside sofel-simd uses `unsafe` fails the check.
 sed -n 's/^!unsafe //p' "$root/scripts/deps.txt" | sort >"$tmp/unsafe-crates"
-printf 'sofel-capi\nsofel-simd\n' >"$tmp/unsafe-expected"
+printf 'sofel-capi\nsofel-outline\nsofel-simd\n' >"$tmp/unsafe-expected"
 cmp -s "$tmp/unsafe-crates" "$tmp/unsafe-expected" ||
-  fail "ADR 0169 I2: the !unsafe lines are not sofel-capi and sofel-simd: $(tr '\n' ' ' <"$tmp/unsafe-crates")"
+  fail "ADR 0169 I2: the !unsafe lines are not sofel-capi, sofel-outline and sofel-simd: $(tr '\n' ' ' <"$tmp/unsafe-crates")"
 rm -rf "$tmp/real"
 mkdir -p "$tmp/real"
 cp -R "$root/Cargo.toml" "$root/Cargo.lock" "$root/crates" "$tmp/real/"
@@ -261,4 +262,4 @@ if sh "$script" "$tmp/real" "$root/scripts/deps.txt" 2>"$tmp/real.err"; then
 fi
 grep -qF "sofel-inflate is marked \`!no_std\` but its library does not declare #![forbid(unsafe_code)]" "$tmp/real.err" ||
   fail "ADR 0169 I2: the check failed for another reason: $(cat "$tmp/real.err")"
-echo "ADR 0169 I2: only sofel-capi and sofel-simd may use unsafe"
+echo "ADR 0169 I2: only sofel-capi, sofel-outline and sofel-simd may use unsafe"

@@ -5,6 +5,7 @@
 # <path> <reason>; a path ending in `::*` covers everything under it.
 
 sofel_font::Font::sfnt Returns a sofel-read view of the table directory; C reads tables with sofel_font_table.
+sofel_font::Font::sfnt_names Returns a Rust iterator; C reads the same records with sofel_font_sfnt_name_count and sofel_font_sfnt_name.
 sofel_font::Font::head Returns a sofel-read view of head; C reads the table with sofel_font_table.
 sofel_font::Font::instance C coordinate-dependent queries pair a font and location argument directly; those queries follow in the ADR 0027 query PR.
 sofel_font::Font::default_instance A NULL location will select the static default in C coordinate-dependent queries in the ADR 0027 query PR.

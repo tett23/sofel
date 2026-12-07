@@ -1,6 +1,6 @@
 # ADR 0144: TrueTypeネイティブヒンティングのサイズ準備を再利用する
 
-Status: accepted-pending
+Status: accepted
 
 ## 文脈
 

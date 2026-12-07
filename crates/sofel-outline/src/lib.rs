@@ -61,9 +61,11 @@
 
 #![no_std]
 #![warn(missing_docs)]
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 
 extern crate alloc;
+#[cfg(test)]
+extern crate std;
 
 mod autofit;
 mod hint_properties;
@@ -83,6 +85,8 @@ mod stroke_line;
 mod stroke_trig;
 mod tt_hint;
 mod tt_policy;
+#[allow(unsafe_code)] // Owns the atomically published size preparation (root ADR 0144).
+mod tt_prepared;
 mod type1_cid;
 pub use autofit::{
     AutoHintCache, AutoHintShapedCluster, AutoHintShapedGlyph, AutoHintShapingData,
@@ -99,8 +103,9 @@ pub use sofel_geom::FloatCommand as HbOutlineCommand;
 pub use stroke::{StrokeBorder, StrokeError, StrokeJoin, StrokeStyle};
 pub use type1_cid::{draw_cid, draw_cid_native, draw_cid_native_with_properties};
 
-use alloc::vec::Vec;
+use alloc::{sync::Arc, vec::Vec};
 use core::fmt;
+use tt_prepared::{NativePreparation, NativeSizeCache};
 
 use sofel_font::read::cff::charstring::Work;
 use sofel_font::read::glyf::{self, Component, Glyph, SCALED_COMPONENT_OFFSET, USE_MY_METRICS};
@@ -270,7 +275,7 @@ struct Context<'a, 'loc, 'source> {
     loca: Loca<'a>,
     num_glyphs: u32,
     extended: bool,
-    hint: Option<(tt_hint::Interpreter, usize)>,
+    hint: Option<(Arc<tt_hint::Interpreter>, usize)>,
     scale: Scale,
     native_metrics: bool,
     raw_coords: Option<&'loc [i32]>,
@@ -570,6 +575,10 @@ pub struct Outlines<'data, 'loc, 'source> {
     location: &'loc sofel_font::var::Location<'source>,
     format: Format<'data>,
     extents: HbExtents<'data, 'loc, 'source>,
+    /// Whether the font is a glyf font FreeType calls tricky
+    /// (`FT_FACE_FLAG_TRICKY`), judged once here (ADR 0166).
+    tricky: bool,
+    native_sizes: NativeSizeCache,
 }
 
 impl<'data, 'loc, 'source> Outlines<'data, 'loc, 'source> {
@@ -586,11 +595,15 @@ impl<'data, 'loc, 'source> Outlines<'data, 'loc, 'source> {
         } else {
             Format::Glyf
         };
+        // tt_face_init judges trickiness once per face (ADR 0166).
+        let tricky = matches!(format, Format::Glyf) && tt_policy::tricky(font);
         Outlines {
             font: *font,
             location: instance.location(),
             format,
             extents: HbExtents::new(instance),
+            tricky,
+            native_sizes: NativeSizeCache::new(),
         }
     }
 
@@ -604,6 +617,18 @@ impl<'data, 'loc, 'source> Outlines<'data, 'loc, 'source> {
             location,
             format: self.format,
             extents: self.extents.with_location(location),
+            tricky: self.tricky,
+            native_sizes: NativeSizeCache::new(),
+        }
+    }
+
+    /// Whether the native TrueType interpreter treats the face as tricky:
+    /// the value [`Outlines::new`] judged for glyf fonts. The native loader
+    /// reads `glyf` whatever the format, so other fonts are judged per call.
+    fn native_tricky(&self) -> bool {
+        match self.format {
+            Format::Glyf => self.tricky,
+            Format::Cff(_) | Format::Unsupported(_) => tt_policy::tricky(&self.font),
         }
     }
 
@@ -956,7 +981,11 @@ impl<'data, 'loc, 'source> Outlines<'data, 'loc, 'source> {
             return self.load_with_hint(glyph, ppem, mode, target, scratch);
         }
         scratch.clear();
-        let hint = tt_hint::Interpreter::native(self.instance(), ppem, target, version)?;
+        let hint = self
+            .native_sizes
+            .get_or_prepare((ppem, target, version), || {
+                self.prepare_native_size(ppem, target, version)
+            })?;
         let device_width = hint
             .0
             .device_width_allowed()
@@ -974,6 +1003,14 @@ impl<'data, 'loc, 'source> Outlines<'data, 'loc, 'source> {
             info,
             device_width.unwrap_or_else(|| right.x.wrapping_sub(left.x).wrapping_add(32) & !63),
         ))
+    }
+
+    fn prepare_native_size(&self, ppem: u16, target: HintTarget, version: u8) -> NativePreparation {
+        #[cfg(test)]
+        NATIVE_PREPARATIONS.with(|calls| calls.set(calls.get().saturating_add(1)));
+        let tricky = version == 40 && self.native_tricky();
+        tt_hint::Interpreter::native(self.instance(), ppem, target, version, tricky)
+            .map(|(vm, limit)| (Arc::new(vm), limit))
     }
 
     /// Loads the points of `glyph` into `scratch` as `FT_Load_Glyph` with
@@ -1083,7 +1120,7 @@ fn load_glyf(
     glyph: GlyphId,
     scale: Scale,
     scratch: &mut Scratch,
-    hint: Option<(tt_hint::Interpreter, usize)>,
+    hint: Option<(Arc<tt_hint::Interpreter>, usize)>,
 ) -> Result<OutlineInfo, OutlineError> {
     load_glyf_with_coords(instance, glyph, scale, scratch, hint, None)
 }
@@ -1093,7 +1130,7 @@ fn load_glyf_with_coords(
     glyph: GlyphId,
     scale: Scale,
     scratch: &mut Scratch,
-    hint: Option<(tt_hint::Interpreter, usize)>,
+    hint: Option<(Arc<tt_hint::Interpreter>, usize)>,
     raw_coords: Option<&[i32]>,
 ) -> Result<OutlineInfo, OutlineError> {
     let font = instance.font();
@@ -1814,3 +1851,45 @@ fn decompose(
 
 mod cff;
 use cff::load_cff_at;
+
+#[cfg(test)]
+std::thread_local! {
+    static NATIVE_PREPARATIONS: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
+}
+
+#[test]
+#[allow(clippy::unwrap_used)]
+fn adr0144_i1_i2_retains_two_preparations_for_native_loads() {
+    // A TrueType sfnt that can prepare a size but has no glyph outlines.
+    let data = [
+        0, 1, 0, 0, 0, 1, 0, 16, 0, 0, 0, 0, b'm', b'a', b'x', b'p', 0, 0, 0, 0, 0, 0, 0, 28, 0, 0,
+        0, 6, 0, 0, 0x50, 0, 0, 0,
+    ];
+    let font = Font::for_shaping(&data, 0).unwrap();
+    let outlines = Outlines::new(font.default_instance());
+    let mut scratch = Scratch::default();
+    NATIVE_PREPARATIONS.with(|calls| calls.set(0));
+    for (size, target, version) in [
+        (12, HintTarget::Normal, 40),
+        (12, HintTarget::Light, 40),
+        (12, HintTarget::Normal, 40),
+        (12, HintTarget::Light, 40),
+        (12, HintTarget::Light, 35),
+        (12, HintTarget::Normal, 40),
+        (12, HintTarget::Light, 35),
+        (12, HintTarget::Light, 40),
+    ] {
+        assert!(
+            outlines
+                .load_native_truetype(GlyphId(0), size, target, &mut scratch, version)
+                .is_err()
+        );
+    }
+    NATIVE_PREPARATIONS.with(|calls| assert_eq!(calls.get(), 4));
+}
+
+#[test]
+fn adr0144_i3_outlines_are_send_and_sync() {
+    fn assert_send_and_sync<T: Send + Sync>() {}
+    assert_send_and_sync::<Outlines<'static, 'static, 'static>>();
+}

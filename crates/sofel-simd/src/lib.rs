@@ -1,7 +1,7 @@
 //! Explicit SIMD kernels, each with a scalar counterpart (ADR 0169).
 //!
-//! This is the only library crate that may use `unsafe`, and only to call
-//! the instructions of `core::arch`. Every public function is safe: it
+//! It is the one library crate that may use `unsafe` for SIMD, and only to
+//! call the instructions of `core::arch`. Every public function is safe: it
 //! takes slices and returns values. Each one has a scalar implementation
 //! in [`scalar`] and returns what it returns for every input.
 //!

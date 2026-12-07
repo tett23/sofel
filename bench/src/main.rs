@@ -761,6 +761,77 @@ fn geometry_items(
         }
     }
 
+    // Native TrueType v40 hinting of glyf fonts (sofel ADR 0064), one
+    // glyph per call with the caller-held `Outlines` (root ADR 0166): the
+    // advance plus the sum of the point coordinates of every glyph.
+    if suffix.is_empty() && font.table(sofel_font::read::Tag::new(b"glyf")).is_some() {
+        let ppem = 16u16;
+        let mut scratch = Scratch::default();
+        b.item(
+            name,
+            format!("native hint {ppem}px normal"),
+            &mut || {
+                (0..n)
+                    .map(|g| {
+                        match outlines.load_truetype_v40(
+                            GlyphId(g),
+                            ppem,
+                            sofel_outline::HintTarget::Normal,
+                            &mut scratch,
+                        ) {
+                            Ok((_, advance)) => wrap(
+                                scratch
+                                    .points()
+                                    .iter()
+                                    .map(|p| i64::from(p.x) + i64::from(p.y))
+                                    .sum::<i64>()
+                                    + i64::from(advance),
+                            ),
+                            Err(_) => wrap(-1),
+                        }
+                    })
+                    .fold(0u64, u64::wrapping_add)
+            },
+            None,
+            None,
+        );
+        // A fresh view and one glyph: what a caller that loads a face for
+        // a single character pays.
+        let glyph = font.nominal_glyph(u32::from('a')).unwrap_or(GlyphId(1));
+        b.item(
+            name,
+            format!("native hint {ppem}px first load"),
+            &mut || {
+                let outlines = Outlines::new(instance);
+                match outlines.load_truetype_v40(
+                    glyph,
+                    ppem,
+                    sofel_outline::HintTarget::Normal,
+                    &mut scratch,
+                ) {
+                    Ok((_, advance)) => wrap(i64::from(advance)),
+                    Err(_) => wrap(-1),
+                }
+            },
+            None,
+            None,
+        );
+    }
+
+    // Making the outlines view (root ADR 0166 judges trickiness here).
+    if suffix.is_empty() {
+        b.item(
+            name,
+            "outlines new".into(),
+            &mut || {
+                let outlines = std::hint::black_box(Outlines::new(instance));
+                u64::from(outlines.font().num_glyphs())
+            },
+            None,
+            None,
+        );
+    }
+
     // Rendering: the sum of all pixels of every glyph.
     eprintln!("{name}: {n} glyphs");
     for &ppem in raster_sizes {

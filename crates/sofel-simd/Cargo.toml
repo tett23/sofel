@@ -8,8 +8,9 @@ repository.workspace = true
 rust-version.workspace = true
 
 # The workspace lints, except that `unsafe` is allowed: the kernels call
-# the instructions of core::arch (ADR 0169). Every other library crate
-# keeps `unsafe_code = "forbid"` (scripts/check-deps.sh checks it).
+# the instructions of core::arch (ADR 0169). The other library crates,
+# except sofel-outline (ADR 0144), keep `unsafe_code = "forbid"`
+# (scripts/check-deps.sh checks it).
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
 
