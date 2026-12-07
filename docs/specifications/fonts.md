@@ -116,6 +116,17 @@
 sofel の読み込み時の検査を通った機能は、採用した表の機能一覧から取得する。
 この採否は表単位で、実際にどの機能が適用されるかはシェーピングする文字列や設定で決まる。
 
+## フォント全体の検証とレイアウト損傷まとめ
+
+`sofel_font::validate::validate_unwrapped` は展開済みのバイト列を受け取り、対応する全形式（Windows Bitmap、BDF、PCF、PFA、PFB、裸 CFF、Type 42、PFR、CID Type 1、CEF、sfnt、TTC と OTC、dfont）を判定して `FileValidation` を返す。
+`sofel_font::validate::validate_sfnt` は単一の sfnt フェイスを検証し、診断の列と、GDEF、GSUB、GPOS のいずれかを持つフェイスに限って `LayoutDamageSummary` を返す。
+外側の包み（gzip、LZW、bzip2、WOFF、WOFF2）を含む生バイト列の検証は、`sofel_validate::validate` が `0x7fff_ffff` バイトを上限として展開し、`validate_unwrapped` へ渡す。[root ADR 0157](../adr/0157-expose-font-validation-and-damage-summary.md)
+
+`sofel_validate::validate_with_limit` は展開上限のバイト数を明示して同じ処理を行い、展開失敗時は `font: None` と `DIRECTORY` タグの `InvalidFontContainer` 診断 1 件を返す。
+診断の `font` は TTC、OTC、dfont、PFR の 2 番目以降のフェイス、および FON のフェイス番号つきの診断では 0 始まりの番号になり、単一フォントと入れ物やヘッダの診断では `None` になる。
+`LayoutDamageSummary` は `locations` に `(table, offset)` ごとの重複ない原因種別を集計し、`unchecked` と `limits` がともに空のときだけ `complete()` が真を返す。
+`FileValidation` の `total_layout_damage` は TTC、OTC、dfont のうちレイアウト表を持つフェイスが 1 件以上ある場合だけ集計を返す。
+
 ## 可変フォントの位置と問い合わせ
 
 [ADR 0027](../adr/0027-variable-fonts.md) の表の読み取りと検証器は実装済みである。

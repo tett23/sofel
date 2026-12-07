@@ -32,6 +32,9 @@ sofel-container sofel-inflate
 sofel-container sofel-lzw
 sofel-container sofel-bzip2
 sofel-container sofel-woff
+# ADR 0157: full-format validation with outer container unwrapping
+sofel-validate sofel-container
+sofel-validate sofel-font
 # ADR 0003: crates that handle fonts
 sofel-font sofel-read
 sofel-font sofel-type1

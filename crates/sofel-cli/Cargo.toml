@@ -26,10 +26,13 @@ sofel-color = { path = "../sofel-color" }
 sofel-svg = { path = "../sofel-svg" }
 sofel-subset = { path = "../sofel-subset" }
 sofel-glyph-render = { path = "../sofel-glyph-render" }
+sofel-validate = { path = "../sofel-validate" }
 
 [[bin]]
 name = "sofel-validate"
 path = "src/bin/sofel-validate.rs"
+# Its documentation would overwrite sofel_validate's (the same file name).
+doc = false
 
 [[bin]]
 name = "sofel-render"

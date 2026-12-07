@@ -1,0 +1,15 @@
+[package]
+name = "sofel-validate"
+description = "Outer-container unwrapping and full-format font validation (ADR 0157)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+sofel-container = { path = "../sofel-container" }
+sofel-font = { path = "../sofel-font" }
+
+[lints]
+workspace = true
