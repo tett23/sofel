@@ -234,7 +234,7 @@ sofel_svg::parse_shapes Rust view of the rect/circle SVG subset; the C ABI expos
 sofel_svg::parse_glyph Rust glyph scene with inherited paint and clipping for the renderer; C can retrieve the original document with sofel_svg_document (ADR 0074).
 sofel_svg::Shape::draw Rust Pen adapter for SVG geometry; C gets the original document with sofel_svg_document (ADR 0072).
 sofel_svg::Scene::sample Rust gradient sampler for the raster surface; the C ABI exposes the original document with sofel_svg_document (ADR 0072).
-sofel_png::* Embedded PNG decoding is exposed through the C bitmap layout and draw functions.
+sofel_png::* Embedded PNG decoding is exposed through the C bitmap layout and draw functions; static grayscale and RGBA PNG encoding is a Rust utility (ADR 0159).
 sofel_inflate::* Bounded decompression is an implementation detail of the C bitmap drawing path.
 sofel_svg::document The C paint commands expose the expanded SVG document.
 

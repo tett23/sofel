@@ -1,6 +1,6 @@
 [package]
 name = "sofel-png"
-description = "Decode PNG images to premultiplied BGRA pixels"
+description = "Decode PNG images and encode 8-bit grayscale or RGBA PNGs"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

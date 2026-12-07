@@ -1,8 +1,10 @@
-//! PNG decoding for embedded bitmap strikes (ADR 0066).
+//! PNG decoding for embedded bitmap strikes (ADR 0066) and 8-bit PNG encoding (ADR 0159).
 #![no_std]
 #![forbid(unsafe_code)]
+#![warn(missing_docs)]
 extern crate alloc;
 use alloc::vec::Vec;
+mod encode;
 mod pixels;
 use pixels::Header;
 
@@ -188,4 +190,26 @@ pub fn decode_rgba(input: &[u8], max_pixels: usize) -> Result<RgbaImage> {
         height: header.height,
         rgba: out,
     })
+}
+
+/// Encodes 8-bit grayscale samples (`1` byte per pixel, `0` = black, `255` = white)
+/// into a static PNG (`color type 0`, `bit depth 8`, filter `0`).
+///
+/// # Errors
+/// Returns [`Error::Invalid`] if `width == 0`, `height == 0`, `pixels.len()` mismatches
+/// `width * height`, or dimensions fail PNG header limits (`> i32::MAX`), or
+/// [`Error::Limit`] if the pixel buffer size overflows `usize`.
+pub fn encode_gray(width: u32, height: u32, pixels: &[u8]) -> Result<Vec<u8>> {
+    encode::encode_png(width, height, 0, 1, pixels)
+}
+
+/// Encodes straight 8-bit RGBA samples (`4` bytes per pixel, `[r, g, b, a]`, no padding)
+/// into a static PNG (`color type 6`, `bit depth 8`, filter `0`).
+///
+/// # Errors
+/// Returns [`Error::Invalid`] if `width == 0`, `height == 0`, `pixels.len()` mismatches
+/// `width * height * 4`, or dimensions fail PNG header limits (`> i32::MAX`), or
+/// [`Error::Limit`] if the pixel buffer size overflows `usize`.
+pub fn encode_rgba(width: u32, height: u32, pixels: &[u8]) -> Result<Vec<u8>> {
+    encode::encode_png(width, height, 6, 4, pixels)
 }
