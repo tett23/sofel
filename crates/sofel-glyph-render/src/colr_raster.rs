@@ -11,7 +11,9 @@ use sofel_font::read::GlyphId;
 use sofel_geom::float::{atan2f, ceilf, floorf, sqrtf};
 use sofel_geom::{Brush, CompositeMode, Pen, PointF, Rect, Transform};
 use sofel_outline::{HbOutlineCommand, Outlines, Scale, Scratch};
-use sofel_raster::{BgraImage, ColorGradient, MaskCells, PaintMask, composite_pixel};
+use sofel_raster::{
+    BgraImage, ColorGradient, MaskCells, PaintMask, composite_pixel, composite_span,
+};
 
 use crate::ColorScratch;
 
@@ -147,11 +149,27 @@ fn intersect_rect(
         mask.fill(0);
         return;
     };
-    for (i, coverage) in mask.iter_mut().enumerate() {
-        let x = (i % width) as f32 + 0.5;
-        let y = (rows - 1 - i / width) as f32 + 0.5;
-        if !test.keeps(x, y) {
-            *coverage = 0;
+    // ADR 0168: row by row, without dividing the pixel index. Pixel
+    // centers grow with the column, so an axis-aligned rectangle keeps
+    // one run of columns, the same in every row it keeps.
+    let column = |c: usize| test.keeps_x(c as f32 + 0.5);
+    let kept = (0..width).position(column).map_or(width..width, |x0| {
+        x0..(0..width).rposition(column).map_or(x0, |x1| x1 + 1)
+    });
+    for (r, line) in mask.chunks_exact_mut(width).enumerate() {
+        let y = (rows - 1 - r) as f32 + 0.5;
+        if !test.keeps_y(y) {
+            line.fill(0);
+        } else if test.aligned {
+            let (before, rest) = line.split_at_mut_checked(kept.start).unwrap_or_default();
+            before.fill(0);
+            rest.get_mut(kept.len()..).unwrap_or_default().fill(0);
+        } else {
+            for (c, coverage) in line.iter_mut().enumerate() {
+                if !test.keeps(c as f32 + 0.5, y) {
+                    *coverage = 0;
+                }
+            }
         }
     }
 }
@@ -439,14 +457,12 @@ fn draw(
             PaintCommand::PopGroup(mode) => {
                 budget = budget.checked_sub(n)?;
                 let mut backdrop = groups.pop()?;
-                for (dst, src) in backdrop
-                    .as_chunks_mut::<4>()
-                    .0
-                    .iter_mut()
-                    .zip(image.pixels.as_chunks::<4>().0)
-                {
-                    *dst = composite_pixel(*src, *dst, *mode, sqrtf);
-                }
+                composite_span(
+                    backdrop.as_chunks_mut::<4>().0,
+                    image.pixels.as_chunks::<4>().0,
+                    *mode,
+                    sqrtf,
+                );
                 layers.push(core::mem::replace(&mut image.pixels, backdrop));
             }
             PaintCommand::Fill(brush) => {
@@ -619,6 +635,110 @@ mod tests {
             let mut actual = vec![7u8; 3];
             clip.write_mask(&mut actual, area).unwrap();
             assert_eq!(actual, expected, "case {k}");
+        }
+    }
+
+    /// `intersect_rect` before ADR 0168: one pixel at a time.
+    fn old_intersect_rect(
+        rect: Rect,
+        transform: Transform,
+        left: i32,
+        top: i32,
+        width: usize,
+        mask: &mut [u8],
+    ) {
+        let rows = mask.len() / width;
+        let Some(test) = RectTest::new(rect, transform, left, top, rows) else {
+            mask.fill(0);
+            return;
+        };
+        for (i, coverage) in mask.iter_mut().enumerate() {
+            let x = (i % width) as f32 + 0.5;
+            let y = (rows - 1 - i / width) as f32 + 0.5;
+            if !test.keeps(x, y) {
+                *coverage = 0;
+            }
+        }
+    }
+
+    #[test]
+    fn adr0168_i1_intersect_rect_matches_the_pixel_loop() {
+        let mut state = 0x1234_5678_9abc_def1u64;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        let rotated = Transform {
+            xx: 0.8,
+            yx: 0.6,
+            xy: -0.6,
+            yy: 0.8,
+            dx: 1.,
+            dy: -1.,
+        };
+        let skewed = Transform {
+            xx: 1.,
+            yx: 0.,
+            xy: 0.5,
+            yy: 1.,
+            dx: 0.,
+            dy: 0.,
+        };
+        let aligned = Transform {
+            xx: 1.5,
+            yx: 0.,
+            xy: 0.,
+            yy: 0.75,
+            dx: 0.25,
+            dy: -0.5,
+        };
+        let flipped = Transform {
+            xx: -1.,
+            yx: 0.,
+            xy: 0.,
+            yy: -2.,
+            dx: 4.,
+            dy: 3.,
+        };
+        let transforms = [
+            Transform::scale(1., 1.),
+            aligned,
+            flipped,
+            rotated,
+            skewed,
+            Transform::scale(0., 1.),
+        ];
+        let mut rects = vec![
+            rect(-2.3, -1.6, 4.2, 5.1),
+            rect(0., 0., 1., 1.),
+            rect(0.5, 0.5, 0.5, 3.),
+            rect(-1e30, -1e30, 1e30, 1e30),
+            rect(40., 40., 50., 50.),
+            rect(f32::NAN, 0., 2., 2.),
+        ];
+        for _ in 0..40 {
+            let v = |n: u64| (n % 4000) as f32 / 100. - 20.;
+            let (x0, y0) = (v(next()), v(next()));
+            rects.push(rect(x0, y0, x0 + v(next()).abs(), y0 + v(next()).abs()));
+        }
+        for width in [1usize, 2, 7, 16, 33] {
+            for rows in [1usize, 3, 16] {
+                for (left, top) in [(0, 0), (-3, 7), (5, -2)] {
+                    for &t in &transforms {
+                        for &r in &rects {
+                            let start: Vec<u8> =
+                                (0..width * rows).map(|_| (next() >> 40) as u8).collect();
+                            let mut old = start.clone();
+                            old_intersect_rect(r, t, left, top, width, &mut old);
+                            let mut new = start;
+                            intersect_rect(r, t, left, top, width, &mut new);
+                            assert_eq!(old, new, "{width}×{rows} {r:?} {t:?}");
+                        }
+                    }
+                }
+            }
         }
     }
 }

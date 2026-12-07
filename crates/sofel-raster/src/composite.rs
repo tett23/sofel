@@ -40,6 +40,49 @@ pub fn composite_pixel(
     core::array::from_fn(|i| scale(src[i], factors.0).saturating_add(scale(dst[i], factors.1)))
 }
 
+/// [`composite_pixel`] for each pair of `src` and `dst` pixels, up to the
+/// shorter of the two. The mode is chosen once for the span, so that the
+/// Porter-Duff modes run in loops that can be vectorized (ADR 0168).
+pub fn composite_span(
+    dst: &mut [[u8; 4]],
+    src: &[[u8; 4]],
+    mode: CompositeMode,
+    sqrt: impl Fn(f32) -> f32,
+) {
+    use CompositeMode::*;
+    let pairs = dst.iter_mut().zip(src);
+    match mode {
+        Clear => pairs.for_each(|(d, _)| *d = [0; 4]),
+        Src => pairs.for_each(|(d, s)| *d = *s),
+        Dest => {}
+        SrcOver => porter_duff(pairs, |sa, _| (255, 255 - sa)),
+        DestOver => porter_duff(pairs, |_, da| (255 - da, 255)),
+        SrcIn => porter_duff(pairs, |_, da| (da, 0)),
+        DestIn => porter_duff(pairs, |sa, _| (0, sa)),
+        SrcOut => porter_duff(pairs, |_, da| (255 - da, 0)),
+        DestOut => porter_duff(pairs, |sa, _| (0, 255 - sa)),
+        SrcAtop => porter_duff(pairs, |sa, da| (da, 255 - sa)),
+        DestAtop => porter_duff(pairs, |sa, da| (255 - da, sa)),
+        Xor => porter_duff(pairs, |sa, da| (255 - da, 255 - sa)),
+        Plus => porter_duff(pairs, |_, _| (255, 255)),
+        _ => pairs.for_each(|(d, s)| *d = blend(*s, *d, mode, &sqrt)),
+    }
+}
+
+/// The Porter-Duff part of [`composite_pixel`], with `factors` giving the
+/// source and destination factors from the source and destination alpha.
+#[inline(always)]
+fn porter_duff<'a>(
+    pairs: impl Iterator<Item = (&'a mut [u8; 4], &'a [u8; 4])>,
+    factors: impl Fn(u8, u8) -> (u8, u8),
+) {
+    let scale = |v: u8, a: u8| ((u32::from(v) * u32::from(a) + 255) >> 8) as u8;
+    for (d, s) in pairs {
+        let (fs, fd) = factors(s[3], d[3]);
+        *d = core::array::from_fn(|i| scale(s[i], fs).saturating_add(scale(d[i], fd)));
+    }
+}
+
 fn luminosity([b, g, r]: [f32; 3]) -> f32 {
     0.299 * r + 0.587 * g + 0.114 * b
 }
