@@ -25,8 +25,9 @@ cargo doc --workspace --lib --no-deps
 | `sofel-color` | カラーグリフの塗りの命令、パレット、カラーグリフを含むグリフの箱（[ADR 0023](adr/0023-color-glyphs.md)） | `sofel-outline`、`sofel-bitmap` |
 | `sofel-write` | sfntの組み立て（`build_sfnt`）と、HarfBuzzと同じ詰め方のオブジェクトの直列化（`Serializer`）と再配置（`Packed::repack`、`serialize_objects`。[ADR 0022](adr/0022-subsetting.md)） | `sofel-read` |
 | `sofel-subset` | HarfBuzzの `hb-subset` に対応するサブセット化（`Input`、`Plan`、`subset`、前処理の `Prepared`。[ADR 0022](adr/0022-subsetting.md)） | `sofel-font`、`sofel-write`、`sofel-unicode`、`sofel-geom` |
-| `sofel-raster` | FreeTypeのsmoothのラスタライザと同じ計算で、8bitのアンチエイリアスの画像を作る | `sofel-geom` |
-| `sofel-cli` | 小さな道具（`sofel-validate`、`sofel-render`、`sofel-paint`、`sofel-subset`）と、1グリフを描く `glyph::render` | すべて |
+| `sofel-raster` | FreeTypeのsmoothのラスタライザと同じ計算で、8bitのアンチエイリアスの画像と、乗算済みBGRAの合成・`RgbaImage` への乗算なし変換を行う | `sofel-geom` |
+| `sofel-glyph-render` | 単一グリフと1行の文字列を、グレースケール（`FaceImage`）または乗算なしRGBA（`RgbaImage`）に描く（[ADR 0087](adr/0087-glyph-render-crate.md)、[ADR 0158](adr/0158-expose-bitmap-strike-and-text-image-apis.md)） | `sofel-font`、`sofel-shape`、`sofel-outline`、`sofel-bitmap`、`sofel-color`、`sofel-raster`、`sofel-svg`、`sofel-type1`、`sofel-geom`、`sofel-png` |
+| `sofel-cli` | 小さな道具（`sofel-validate`、`sofel-render`、`sofel-paint`、`sofel-subset`）と統合コマンド `sofel` | すべて |
 | `sofel-capi` | C ABI（[ADR 0015](adr/0015-c-abi.md)） | すべて |
 
 `sofel-cli` と `sofel-capi` 以外は `no_std`（必要なものは `alloc`）で、`wasm32-unknown-unknown` にビルドできる（[ADR 0004](adr/0004-wasm-and-no-std.md)）。
@@ -222,10 +223,13 @@ use sofel_raster::BgraImage;
 let options = PaintOptions { palette: Palette::Font(0), ..PaintOptions::default() };
 let mut image = BgraImage::default();
 match render_color(&outlines, gid, 48, &options, &mut scratch, &mut raster, &mut image)? {
-    ColorGlyph::Color => { /* image.pixels: BGRA、4 × image.width バイトで1行 */ }
+    ColorGlyph::Color => { /* image.to_unpremultiplied_rgba() で乗算なし RGBA の RgbaImage に変換できる */ }
     ColorGlyph::Gray(bitmap) => { /* glyph::render と同じ */ }
 }
 ```
+
+一致する固定ストライク（`FT_Match_Size`）を含めて単字や 1 行の文字列をそのまま描く場合は、`sofel_glyph_render::render_bitmap_strike`、`render_glyph_color`、`render_text_gray_sfnt`、`render_text_gray_face`、`render_text_color` を使う（[ADR 0158](adr/0158-expose-bitmap-strike-and-text-image-apis.md)）。
+自前で位置調整済み `GlyphBuffer` を合成する場合は `compose_gray_glyphs` と `compose_color_glyphs` が使える。
 
 `glyph::render` の中身は次のとおりで、自前で組むときの手本になる。
 

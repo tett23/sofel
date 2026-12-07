@@ -160,10 +160,12 @@ sofel help
 
 手元のアウトラインフォントを `font.ttf` に指定すると、一行の文字列を白地に黒の PGM 画像に書き出せます。
 同じ見本を繰り返し使うときは UTF-8 のテキストファイルで渡せます。
+カラーフォントでは `--color`（必要に応じて `--palette N`）を併用すると、乗算なし RGBA の PAM（`P7`、`RGB_ALPHA`）を標準出力に書き出せます（[ADR 0158](adr/0158-expose-bitmap-strike-and-text-image-apis.md)）。
 
 ```sh
 sofel render --ppem 48 --text "office & affix" font.ttf > sample.pgm
 sofel render --ppem 48 --text-file sample.txt font.ttf > sample.pgm
+sofel render --ppem 48 --color --text "Hello 😀" color-font.ttf > sample.pam
 ```
 
 合字の効果は `--features=-liga` を付けた画像と比較できます。

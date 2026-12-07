@@ -73,6 +73,8 @@ sofel-glyph-render sofel-geom
 sofel-glyph-render sofel-png
 # ADR 0107: fixed-strike images (root ADR 0100)
 sofel-glyph-render sofel-bitmap
+# ADR 0158: text shaping for string image composition
+sofel-glyph-render sofel-shape
 # ADR 0003, ADR 0008: the tools and the conformance tests may depend on
 # every crate
 sofel-cli *

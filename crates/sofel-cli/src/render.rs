@@ -338,12 +338,10 @@ fn run_parsed(args: &[OsString], out: &mut dyn Write, err: &mut dyn Write, unifi
         return 2;
     }
     if matches!(args.target, Target::Text(_) | Target::TextFile(_))
-        && (args.color || args.palette_given)
+        && args.palette_given
+        && !args.color
     {
-        let _ = writeln!(
-            err,
-            "sofel render: text cannot be combined with color or palette"
-        );
+        let _ = writeln!(err, "sofel render: --palette requires --color");
         return 2;
     }
     let text = match &args.target {
@@ -424,6 +422,37 @@ fn run_parsed(args: &[OsString], out: &mut dyn Write, err: &mut dyn Write, unifi
         return fail(err, format!("invalid variation location: {error:?}"));
     }
     if let Some(text) = text {
+        if args.color {
+            let options = sofel_color::PaintOptions {
+                ppem: args.ppem,
+                ..color_options(&font, args.palette)
+            };
+            let result = if let Some(face) = type42.as_ref() {
+                crate::text_image::draw_type42_color(
+                    face,
+                    &location,
+                    &options,
+                    !args.no_bitmap,
+                    &text,
+                    &args.features,
+                    out,
+                )
+            } else {
+                crate::text_image::draw_color(
+                    &font,
+                    &location,
+                    &options,
+                    !args.no_bitmap,
+                    &text,
+                    &args.features,
+                    out,
+                )
+            };
+            return match result {
+                Ok(()) => 0,
+                Err(e) => fail(err, e),
+            };
+        }
         if let Some(face) = type42.as_ref() {
             return match crate::text_image::draw_common(
                 Face::Type42(face),
@@ -514,50 +543,63 @@ fn run_parsed(args: &[OsString], out: &mut dyn Write, err: &mut dyn Write, unifi
     let mut scratch = Scratch::default();
     let mut raster = Rasterizer::new();
     let outlines = Outlines::new(font.instance(&location));
-    let rendered = if args.color {
+    let rendered: Result<glyph::FaceImage, glyph::RenderError> = if args.color {
         let options = sofel_color::PaintOptions {
             ppem: args.ppem,
             ..color_options(&font, args.palette)
         };
-        let mut image = sofel_raster::BgraImage::default();
-        let render = if args.no_bitmap
+        if args.no_bitmap
             && matches!(
                 sofel_color::glyph_color_format(&font, glyph.0),
                 Some(sofel_color::ColorFormat::Sbix | sofel_color::ColorFormat::Cbdt)
+            )
+        {
+            let mut image = sofel_raster::BgraImage::default();
+            match glyph::render_colr_v0(
+                &outlines,
+                glyph,
+                args.ppem,
+                &options,
+                &mut scratch,
+                &mut raster,
+                &mut image,
             ) {
-            glyph::render_colr_v0
-        } else {
-            glyph::render_color
-        };
-        match render(
-            &outlines,
-            glyph,
-            args.ppem,
-            &options,
-            &mut scratch,
-            &mut raster,
-            &mut image,
-        ) {
-            Ok(glyph::ColorGlyph::Color) => {
-                if image.width == 0 || image.rows == 0 {
-                    return fail(err, format!("glyph {} is empty", glyph.0));
+                Ok(glyph::ColorGlyph::Color) => {
+                    if image.width == 0 || image.rows == 0 {
+                        return fail(err, format!("glyph {} is empty", glyph.0));
+                    }
+                    let pam = pam_image_from_rgba(&image.to_unpremultiplied_rgba());
+                    if out.write_all(&pam).is_err() {
+                        return fail(err, "cannot write the image".into());
+                    }
+                    return 0;
                 }
-                let pitch = usize::try_from(image.width).unwrap_or(0).saturating_mul(4);
-                let pam = pam_image(
-                    image.left,
-                    image.top,
-                    image.width,
-                    image.rows,
-                    &image.pixels,
-                    pitch,
-                );
-                if out.write_all(&pam).is_err() {
-                    return fail(err, "cannot write the image".into());
-                }
-                return 0;
+                Ok(glyph::ColorGlyph::Gray(b)) => Ok(glyph::FaceImage::from(b)),
+                Err(e) => Err(e),
             }
-            Ok(glyph::ColorGlyph::Gray(b)) => Ok(b),
-            Err(e) => Err(e),
+        } else {
+            match glyph::render_glyph_color(
+                &outlines,
+                glyph,
+                args.ppem,
+                &options,
+                !args.no_bitmap,
+                &mut scratch,
+                &mut raster,
+            ) {
+                Ok(glyph::RenderedImage::Rgba(rgba)) => {
+                    if rgba.width == 0 || rgba.rows == 0 {
+                        return fail(err, format!("glyph {} is empty", glyph.0));
+                    }
+                    let pam = pam_image_from_rgba(&rgba);
+                    if out.write_all(&pam).is_err() {
+                        return fail(err, "cannot write the image".into());
+                    }
+                    return 0;
+                }
+                Ok(glyph::RenderedImage::Gray(gray)) => Ok(gray),
+                Err(e) => Err(e),
+            }
         }
     } else {
         match args.hint {
@@ -588,6 +630,7 @@ fn run_parsed(args: &[OsString], out: &mut dyn Write, err: &mut dyn Write, unifi
                 }),
             None => glyph::render(&outlines, glyph, args.ppem, &mut scratch, &mut raster),
         }
+        .map(glyph::FaceImage::from)
     };
     let b = match rendered {
         Ok(b) => b,
@@ -635,6 +678,9 @@ fn render_type1(
     };
     let common = Face::Type1(&face);
     if let Some(text) = text {
+        if args.color {
+            return fail("color text rendering is unavailable for Type 1 fonts");
+        }
         return match crate::text_image::draw_type1(&face, args.ppem, text, &args.features, out) {
             Ok(()) => 0,
             Err(message) => fail(&message),
@@ -688,6 +734,12 @@ fn render_bare_cff(
     };
     let common = Face::BareCff(&face);
     if let Some(text) = text {
+        if args.color {
+            return fail(
+                err,
+                "color text rendering is unavailable for bare CFF fonts",
+            );
+        }
         return match crate::text_image::draw_bare_cff(&face, args.ppem, text, &args.features, out) {
             Ok(()) => 0,
             Err(message) => fail(err, &message),
@@ -793,6 +845,9 @@ fn render_pfr(
         })
     };
     if let Some(text) = text {
+        if args.color {
+            return fail("color text rendering is unavailable for PFR fonts");
+        }
         return match crate::text_image::draw_common(
             common,
             args.ppem,
@@ -864,6 +919,9 @@ fn render_fixed(
         return fail(&format!("{name} has no outline"));
     }
     if let Some(text) = text {
+        if args.color {
+            return fail("color text rendering is unavailable for bitmap fonts");
+        }
         return match crate::text_image::draw_common(
             face,
             args.ppem,
@@ -911,58 +969,19 @@ fn render_fixed(
 /// (FreeType's `FT_Match_Size`), as PGM or PAM; `None` when the font has
 /// no such strike or the glyph no bitmap in it.
 pub fn bitmap_image(font: &Font<'_>, glyph: u32, ppem: u16) -> Option<Vec<u8>> {
-    use sofel_bitmap::{PixelMode, bitmap_layout, draw_bitmap, match_strike};
-    let p = u32::from(ppem) * 64;
-    let strike = match_strike(font, p, p)?;
-    let layout = bitmap_layout(font, &strike, glyph).ok()?;
-    let mut buf = vec![0u8; layout.len()];
-    let l = draw_bitmap(font, &strike, glyph, &mut buf).ok()?;
-    let (w, h, pitch) = (
-        usize::from(l.width),
-        usize::from(l.rows),
-        usize::try_from(l.pitch).unwrap_or(0),
-    );
-    let m = l.metrics;
-    let head = |kind: &str| {
-        format!(
-            "{kind}\n# left {} top {}\n",
-            m.hori_bearing_x, m.hori_bearing_y
-        )
-    };
-    let row = |y: usize| {
-        let start = y.saturating_mul(pitch);
-        buf.get(start..start.saturating_add(pitch))
-            .unwrap_or_default()
-    };
-    if l.pixel_mode == PixelMode::Bgra {
-        return Some(pam_image(
-            i32::from(m.hori_bearing_x),
-            i32::from(m.hori_bearing_y),
-            u32::from(l.width),
-            u32::from(l.rows),
-            &buf,
-            pitch,
-        ));
-    }
-    let (bits, scale): (usize, u8) = match l.pixel_mode {
-        PixelMode::Mono => (1, 255),
-        PixelMode::Gray2 => (2, 85),
-        PixelMode::Gray4 => (4, 17),
-        _ => (8, 1),
-    };
-    let mask = u8::try_from((1u16 << bits).saturating_sub(1)).unwrap_or(255);
-    let mut image = format!("{}{w} {h}\n255\n", head("P5")).into_bytes();
-    for y in 0..h {
-        let r = row(y);
-        for x in 0..w {
-            let bit = x.saturating_mul(bits);
-            let byte = r.get(bit / 8).copied().unwrap_or(0);
-            let shift = 8usize.saturating_sub(bits).saturating_sub(bit % 8);
-            let v = (byte >> shift) & mask;
-            image.push(!(v.wrapping_mul(scale)));
+    let image = glyph::render_bitmap_strike(font, GlyphId(glyph), ppem)?;
+    Some(match image {
+        glyph::RenderedImage::Rgba(rgba) => pam_image_from_rgba(&rgba),
+        glyph::RenderedImage::Gray(gray) => {
+            let mut out = format!(
+                "P5\n# left {} top {}\n{} {}\n255\n",
+                gray.left, gray.top, gray.width, gray.rows
+            )
+            .into_bytes();
+            out.extend(gray.pixels.iter().map(|v| !v));
+            out
         }
-    }
-    Some(image)
+    })
 }
 
 fn type42_embedded_bitmap_image(font: &Font<'_>, glyph: GlyphId, ppem: u16) -> Option<Vec<u8>> {
@@ -991,30 +1010,14 @@ fn color_options(font: &Font<'_>, palette: u16) -> sofel_color::PaintOptions<'st
     }
 }
 
-/// A PAM image (P7, `RGB_ALPHA`, not premultiplied) of premultiplied
-/// BGRA rows `pitch` bytes apart, with the position in a comment line.
-fn pam_image(left: i32, top: i32, width: u32, rows: u32, pixels: &[u8], pitch: usize) -> Vec<u8> {
+/// A PAM image (P7, `RGB_ALPHA`, not premultiplied) of a straight RGBA
+/// image, with the position in a comment line.
+fn pam_image_from_rgba(rgba: &sofel_raster::RgbaImage) -> Vec<u8> {
     let mut image = format!(
-        "P7\n# left {left} top {top}\nWIDTH {width}\nHEIGHT {rows}\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n"
+        "P7\n# left {} top {}\nWIDTH {}\nHEIGHT {}\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n",
+        rgba.left, rgba.top, rgba.width, rgba.rows
     )
     .into_bytes();
-    let w = usize::try_from(width).unwrap_or(0);
-    for y in 0..usize::try_from(rows).unwrap_or(0) {
-        let start = y.saturating_mul(pitch);
-        let row = pixels
-            .get(start..start.saturating_add(pitch))
-            .unwrap_or_default();
-        for &[b, g, r, a] in row.as_chunks::<4>().0.iter().take(w) {
-            let un = |c: u8| {
-                let v = u32::from(c)
-                    .saturating_mul(255)
-                    .saturating_add(u32::from(a) / 2)
-                    .checked_div(u32::from(a))
-                    .unwrap_or(0);
-                u8::try_from(v.min(255)).unwrap_or(255)
-            };
-            image.extend([un(r), un(g), un(b), a]);
-        }
-    }
+    image.extend_from_slice(&rgba.pixels);
     image
 }

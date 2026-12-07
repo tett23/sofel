@@ -1,6 +1,6 @@
 # ADR 0071: sofel コマンドから画像の書き出しとフォントの調査を行う
 
-Status: accepted
+Status: superseded [{"by":["docs/adr/0158-expose-bitmap-strike-and-text-image-apis.md"],"part":"文字列の描画（カラー文字列描画）"},{"by":["docs/adr/0158-expose-bitmap-strike-and-text-image-apis.md"],"part":"実装しないこと（文字列のカラー描画）"},{"by":["docs/adr/0158-expose-bitmap-strike-and-text-image-apis.md"],"part":"不変条件 I6（--text と --color 併用禁止部分）"}]
 
 ## 文脈
 

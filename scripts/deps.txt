@@ -71,6 +71,8 @@ sofel-glyph-render sofel-svg
 sofel-glyph-render sofel-type1
 sofel-glyph-render sofel-geom
 sofel-glyph-render sofel-png
+# ADR 0158: text shaping for string image composition
+sofel-glyph-render sofel-shape
 sofel-cli *
 # The C ABI (ADR 0015) depends on the library crates one by one, and on
 # sofel-cli only in its tests: sofel-cli is not built for wasm (ADR 0004,
