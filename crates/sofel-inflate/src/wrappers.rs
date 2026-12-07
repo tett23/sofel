@@ -1,29 +1,14 @@
 use super::*;
 
 /// IEEE CRC-32 as stored in PNG chunks and gzip members.
+///
+/// The value of [`sofel_simd::crc32`] (ADR 0169).
 pub fn crc32(data: &[u8]) -> u32 {
-    let mut crc = u32::MAX;
-    for byte in data {
-        crc ^= u32::from(*byte);
-        for _ in 0..8 {
-            crc = (crc >> 1) ^ (0xedb88320 & (crc & 1).wrapping_neg());
-        }
-    }
-    !crc
+    sofel_simd::crc32(data)
 }
-/// Adler-32 with the remainders taken once per 5,552 bytes, as zlib's
-/// `NMAX`: the largest run after which `b` still fits in `u32` when every
-/// byte is 255 (ADR 0168).
-fn adler32(data: &[u8]) -> u32 {
-    let (a, b) = data.chunks(5552).fold((1u32, 0u32), |(a, b), chunk| {
-        let (a, b) = chunk.iter().fold((a, b), |(a, b), byte| {
-            let a = a.wrapping_add(u32::from(*byte));
-            (a, b.wrapping_add(a))
-        });
-        (a % 65521, b % 65521)
-    });
-    b << 16 | a
-}
+// Adler-32 with the remainders taken once per 5,552 bytes, as zlib's
+// `NMAX` (ADR 0168), from sofel-simd (ADR 0169).
+use sofel_simd::adler32;
 
 /// Decodes a complete zlib stream with an explicit byte limit.
 ///

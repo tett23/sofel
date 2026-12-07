@@ -18,6 +18,15 @@ sofel-raster sofel-geom
 sofel-gpu sofel-geom
 sofel-vector sofel-geom
 
+# ADR 0169: the explicit SIMD kernels (sofel-simd: no dependencies). A
+# crate outside this list adds its line in the PR that starts using a
+# kernel, with the reason.
+sofel-inflate sofel-simd
+sofel-png sofel-simd
+sofel-raster sofel-simd
+sofel-bitmap sofel-simd
+sofel-glyph-render sofel-simd
+
 # Crates that read font formats: no dependencies
 # (sofel-read, sofel-type1, sofel-pfr, sofel-bitmapfont)
 
@@ -99,6 +108,9 @@ sofel-capi sofel-container
 # Crates that may use `unsafe` (ADR 0015): the C ABI turns C pointers
 # into references. Every other crate forbids it.
 !unsafe sofel-capi
+# ADR 0169: sofel-simd calls the instructions of core::arch behind safe
+# functions. No other library crate may use `unsafe`.
+!unsafe sofel-simd
 
 # Test crate (ADR 0005, ADR 0008)
 sofel-conformance *
@@ -127,6 +139,7 @@ sofel-conformance *
 !no_std sofel-raster
 !no_std sofel-read
 !no_std sofel-shape
+!no_std sofel-simd
 !no_std sofel-subset
 !no_std sofel-svg
 !no_std sofel-type1
@@ -140,6 +153,8 @@ sofel-conformance *
 # (ADR 0003, ADR 0094). sofel-type1 and sofel-bitmapfont may allocate.
 !no_alloc sofel-read
 !no_alloc sofel-pfr
+# ADR 0169: the SIMD kernels take slices and return values.
+!no_alloc sofel-simd
 
 # The validators and the charstring metrics of the readers that may
 # allocate live in directories that do not (ADR 0096, ADR 0098).

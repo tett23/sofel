@@ -3,3 +3,4 @@
 /tools/gen-unicode/target/
 /tools/gen-ot-tag/target/
 /tools/gen-machine/target/
+/bench/simd/target/

@@ -75,6 +75,12 @@ sofel-glyph-render sofel-png
 sofel-glyph-render sofel-bitmap
 # ADR 0158: text shaping for string image composition
 sofel-glyph-render sofel-shape
+# ADR 0169: the crates that may use the explicit SIMD kernels
+sofel-inflate sofel-simd
+sofel-png sofel-simd
+sofel-raster sofel-simd
+sofel-bitmap sofel-simd
+sofel-glyph-render sofel-simd
 # ADR 0003, ADR 0008: the tools and the conformance tests may depend on
 # every crate
 sofel-cli *

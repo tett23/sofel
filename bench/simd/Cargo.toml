@@ -1,0 +1,18 @@
+[package]
+name = "sofel-simd-bench"
+description = "The instruction and scalar kernels of sofel-simd, measured in turn (ADR 0169)"
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+sofel-simd = { path = "../../crates/sofel-simd" }
+
+[profile.release]
+debug = "line-tables-only"
+
+# Not part of the main workspace (ADR 0006); unlike bench/, it needs
+# neither FreeType nor HarfBuzz, so it builds for wasm32-wasip1 alone.
+[workspace]
+members = ["."]
