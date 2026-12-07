@@ -46,9 +46,28 @@ fn usize_of(v: u32) -> usize {
     usize::try_from(v).unwrap_or(usize::MAX)
 }
 
-/// `a * b / 255` in `int`, truncated, of values in 0..=255.
-fn mul_div255(a: u32, b: u32) -> u32 {
-    a.saturating_mul(b) / 255
+/// `a * b / 255` in `int`, truncated. With `t = a * b` at most 65,025,
+/// `(t + 1 + (t >> 8)) >> 8` equals the quotient for every pair of bytes
+/// and needs no division, so the pixel loop can be vectorized (ADR 0168).
+#[allow(clippy::cast_possible_truncation)] // The result is at most 255.
+fn mul_div255(a: u8, b: u8) -> u8 {
+    let t = u16::from(a).wrapping_mul(u16::from(b));
+    (t.wrapping_add(1).wrapping_add(t >> 8) >> 8) as u8
+}
+
+/// Blends one row of coverage `line` in color `bgra` over the BGRA
+/// pixels `out`, as [`blend_layer`] describes.
+fn blend_row(line: &[u8], out: &mut [u8], bgra: [u8; 4]) {
+    let [b, g, r, alpha] = bgra;
+    for (&aa, px) in line.iter().zip(out.as_chunks_mut::<4>().0) {
+        let fa = mul_div255(alpha, aa);
+        let (fb, fg, fr) = (mul_div255(b, fa), mul_div255(g, fa), mul_div255(r, fa));
+        let ba2 = 255u8.wrapping_sub(fa);
+        // FreeType adds in `int` and keeps the low byte.
+        let mix = |d: u8, f: u8| mul_div255(d, ba2).wrapping_add(f);
+        let [db, dg, dr, da] = *px;
+        *px = [mix(db, fb), mix(dg, fg), mix(dr, fr), mix(da, fa)];
+    }
 }
 
 /// Converts premultiplied BGRA rows `pitch` bytes apart into tight straight RGBA bytes,
@@ -158,7 +177,6 @@ pub fn blend_layer(dst: &mut BgraImage, src: &Bitmap<'_>, bgra: [u8; 4]) {
             dst.rows = rows;
         }
     }
-    let [b, g, r, alpha] = bgra.map(u32::from);
     let pitch = usize_of(dst.width).saturating_mul(4);
     let oy = usize::try_from(i64::from(dst.top).saturating_sub(i64::from(src.top))).unwrap_or(0);
     let ox = usize::try_from(i64::from(src.left).saturating_sub(i64::from(dst.left)))
@@ -180,16 +198,7 @@ pub fn blend_layer(dst: &mut BgraImage, src: &Bitmap<'_>, bgra: [u8; 4]) {
         else {
             break;
         };
-        for (&aa, px) in line.iter().zip(out.as_chunks_mut::<4>().0) {
-            let fa = mul_div255(alpha, u32::from(aa));
-            let (fb, fg, fr) = (mul_div255(b, fa), mul_div255(g, fa), mul_div255(r, fa));
-            let ba2 = 255u32.saturating_sub(fa);
-            let mix = |d: u8, f: u32| {
-                u8::try_from(mul_div255(u32::from(d), ba2).saturating_add(f) & 0xFF).unwrap_or(0)
-            };
-            let [db, dg, dr, da] = *px;
-            *px = [mix(db, fb), mix(dg, fg), mix(dr, fr), mix(da, fa)];
-        }
+        blend_row(line, out, bgra);
     }
 }
 
@@ -240,6 +249,85 @@ pub fn blend_sampled(
             }
             let background = (u32::from(pixel[3]) * remain + 127) / 255;
             pixel[3] = u8::try_from((alpha + background).min(255)).unwrap_or(255);
+        }
+    }
+}
+
+#[cfg(test)]
+#[allow(
+    clippy::arithmetic_side_effects,
+    clippy::cast_possible_truncation,
+    clippy::indexing_slicing
+)]
+mod adr0168_tests {
+    use super::*;
+
+    /// `mul_div255` before ADR 0168.
+    fn old_mul_div255(a: u32, b: u32) -> u32 {
+        a.saturating_mul(b) / 255
+    }
+
+    /// The pixel loop of `blend_layer` before ADR 0168.
+    fn old_blend_row(line: &[u8], out: &mut [u8], bgra: [u8; 4]) {
+        let [b, g, r, alpha] = bgra.map(u32::from);
+        for (&aa, px) in line.iter().zip(out.as_chunks_mut::<4>().0) {
+            let fa = old_mul_div255(alpha, u32::from(aa));
+            let (fb, fg, fr) = (
+                old_mul_div255(b, fa),
+                old_mul_div255(g, fa),
+                old_mul_div255(r, fa),
+            );
+            let ba2 = 255u32.saturating_sub(fa);
+            let mix = |d: u8, f: u32| {
+                u8::try_from(old_mul_div255(u32::from(d), ba2).saturating_add(f) & 0xFF)
+                    .unwrap_or(0)
+            };
+            let [db, dg, dr, da] = *px;
+            *px = [mix(db, fb), mix(dg, fg), mix(dr, fr), mix(da, fa)];
+        }
+    }
+
+    #[test]
+    fn adr0168_i2_mul_div255_matches_division_for_all_pairs() {
+        for a in 0..=255u8 {
+            for b in 0..=255u8 {
+                assert_eq!(
+                    u32::from(mul_div255(a, b)),
+                    old_mul_div255(u32::from(a), u32::from(b)),
+                    "{a} {b}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn adr0168_i1_blend_row_matches_the_old_loop() {
+        let mut state = 0x2545_f491_4f6c_dd1du64;
+        let mut byte = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 32) as u8
+        };
+        let edges = [0u8, 1, 127, 128, 254, 255];
+        for len in [0usize, 1, 3, 4, 15, 16, 17, 64, 255] {
+            for trial in 0..64usize {
+                let bgra = if trial < 36 {
+                    let e = |i: usize| edges[i % edges.len()];
+                    [e(trial), e(trial / 6), e(trial + 3), e(trial / 6 + 1)]
+                } else {
+                    [byte(), byte(), byte(), byte()]
+                };
+                let line: Vec<u8> = (0..len)
+                    .map(|i| if trial % 2 == 0 { edges[i % 6] } else { byte() })
+                    .collect();
+                let start: Vec<u8> = (0..len * 4).map(|_| byte()).collect();
+                let mut old = start.clone();
+                old_blend_row(&line, &mut old, bgra);
+                let mut new = start;
+                blend_row(&line, &mut new, bgra);
+                assert_eq!(old, new, "{len} {bgra:?}");
+            }
         }
     }
 }
