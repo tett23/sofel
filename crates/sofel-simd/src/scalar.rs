@@ -36,36 +36,3 @@ pub(crate) fn adler_bytes(a: u32, b: u32, bytes: &[u8]) -> (u32, u32) {
         (a, b.wrapping_add(a))
     })
 }
-
-/// Multiplies the bytes of `dst` by the nonzero-winding coverage of a row
-/// of `PaintMask` cells (`[change, area]` in 24.8 units), the cells'
-/// changes accumulating from the left (hb-raster-draw.cc's coverage, as
-/// `sofel_raster::PaintMask::intersect` computes it). Only the first
-/// `min(dst.len(), cells.len())` pixels change.
-///
-/// Every step wraps, so that the result is defined for every input; for
-/// the cells a mask writes nothing wraps and the coverage is 0 to 255.
-pub fn coverage_row(dst: &mut [u8], cells: &[[i64; 2]]) {
-    dst.iter_mut()
-        .zip(cells)
-        .fold(0i64, |cover, (d, &[change, area])| {
-            let cover = cover.wrapping_add(change);
-            *d = coverage_pixel(*d, cover, area);
-            cover
-        });
-}
-
-/// One pixel of [`coverage_row`] at the accumulated `cover`. `as` takes
-/// the low bits, as the instructions' narrowing does.
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-pub(crate) fn coverage_pixel(d: u8, cover: i64, area: i64) -> u8 {
-    let cov = (cover
-        .wrapping_mul(512)
-        .wrapping_sub(area)
-        .wrapping_abs()
-        .min(131_072)
-        .wrapping_mul(255)
-        .wrapping_add(65_536)
-        >> 17) as u32;
-    (u32::from(d).wrapping_mul(cov).wrapping_add(255) >> 8) as u8
-}

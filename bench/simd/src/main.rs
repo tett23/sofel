@@ -62,32 +62,6 @@ fn items() -> Vec<Item> {
             b: Box::new(move || u64::from(sofel_simd::adler32(black_box(&data)))),
         });
     }
-    for width in [32usize, 256, 1024] {
-        // A row as PaintMask writes it: a few edges with changes and
-        // areas, empty cells between them.
-        let cells: Vec<[i64; 2]> = (0..width)
-            .map(|_| match rng.next() % 4 {
-                0 => [0, 0],
-                _ => [
-                    (rng.next() % 513) as i64 - 256,
-                    ((rng.next() % 131_073) as i64 - 65_536) * 2,
-                ],
-            })
-            .collect();
-        let c = cells.clone();
-        let (mut da, mut db) = (rng.bytes(width), rng.bytes(width));
-        out.push(Item {
-            name: format!("coverage_row {width} px"),
-            a: Box::new(move || {
-                sofel_simd::scalar::coverage_row(black_box(&mut da), black_box(&c));
-                u64::from(da[0])
-            }),
-            b: Box::new(move || {
-                sofel_simd::coverage_row(black_box(&mut db), black_box(&cells));
-                u64::from(db[0])
-            }),
-        });
-    }
     out
 }
 
@@ -109,10 +83,7 @@ fn main() {
     let mut clock = SystemClock::default();
     println!("item\tset\tA1 us\tB1 us\tB2 us\tA2 us\tB/A");
     for mut item in items() {
-        if filter
-            .as_ref()
-            .is_some_and(|f| !item.name.contains(f.as_str()))
-        {
+        if filter.as_ref().is_some_and(|f| !item.name.contains(f.as_str())) {
             continue;
         }
         let ratios: Vec<f64> = (0..sets)
