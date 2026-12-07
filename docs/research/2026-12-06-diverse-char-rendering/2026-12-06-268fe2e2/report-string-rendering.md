@@ -6,12 +6,12 @@
 
 ## 文字列ベンチマークの設計とテストデータ
 
-文字列テストデータは [sample_string_runs](./src/main.rs#L721) の前段処理として、(文字体系 `script`, フォントフェイス `face`) ペアのプールから 1 ランあたり `8` から `32` 文字を無作為抽出し、バッチ全体で全ての符号点が重複しないように生成した。
-未ヒント輪郭専用のデータセットは [string_outline_100000.tsv](./testdata/string_outline_100000.tsv)、ヒントとカラーグリフを混在させたデータセットは [string_mixed_100000.tsv](./testdata/string_mixed_100000.tsv) として保存した。
+文字列テストデータは [sample_string_runs](../src/main.rs#L721) の前段処理として、(文字体系 `script`, フォントフェイス `face`) ペアのプールから 1 ランあたり `8` から `32` 文字を無作為抽出し、バッチ全体で全ての符号点が重複しないように生成した。
+未ヒント輪郭専用のデータセットは [string_outline_100000.tsv](../testdata/string_outline_100000.tsv)、ヒントとカラーグリフを混在させたデータセットは [string_mixed_100000.tsv](../testdata/string_mixed_100000.tsv) として保存した。
 
-`sofel` 側の計測関数 [run_sofel_string](./src/main.rs#L1766) は、`sofel-cli` の [text_image.rs](../../../crates/sofel-cli/src/text_image.rs) と同一の手順で `UnicodeBuffer` 構築、`SegmentProperties::default().guess`、`ShapePlan::new`、`shape_with_extents`、グリフ描画、およびベースライン合わせアルファ合成を共通行キャンバスへ実行する。
-比較用の `HB + FT` 連携 [run_hb_ft_string](./src/main.rs#L1922) は [ref_shim.c](./c/ref_shim.c#L451) にて `hb_ft_font_create_referenced` と FreeType グリフ描画を呼び出し、HarfBuzz 単体 [run_hb_string](./src/main.rs#L1977) は [ref_shim.c](./c/ref_shim.c#L524) にて `hb-raster` で同じ行キャンバスへ合成する。
-ビルドスクリプト [build-c.sh](./build-c.sh) には `-DHAVE_FREETYPE` を有効化し、`hb-ft` 連携を含めて静的リンクした。
+`sofel` 側の計測関数 [run_sofel_string](../src/main.rs#L1766) は、`sofel-cli` の [text_image.rs](../../../../crates/sofel-cli/src/text_image.rs) と同一の手順で `UnicodeBuffer` 構築、`SegmentProperties::default().guess`、`ShapePlan::new`、`shape_with_extents`、グリフ描画、およびベースライン合わせアルファ合成を共通行キャンバスへ実行する。
+比較用の `HB + FT` 連携 [run_hb_ft_string](../src/main.rs#L1922) は [ref_shim.c](../c/ref_shim.c#L451) にて `hb_ft_font_create_referenced` と FreeType グリフ描画を呼び出し、HarfBuzz 単体 [run_hb_string](../src/main.rs#L1977) は [ref_shim.c](../c/ref_shim.c#L524) にて `hb-raster` で同じ行キャンバスへ合成する。
+ビルドスクリプト [build-c.sh](../build-c.sh) には `-DHAVE_FREETYPE` を有効化し、`hb-ft` 連携を含めて静的リンクした。
 
 ## 未ヒント文字列と混合文字列の計測結果
 
@@ -63,7 +63,7 @@
 <summary>文字列プロファイル生データおよび参照ファイル一覧</summary>
 
 - `sample` プロファイル: [sofel_string_unhinted](./profiles/profile_sofel_string_unhinted.txt)、[sofel_string_mixed](./profiles/profile_sofel_string_mixed.txt)、[hb_ft_string_unhinted](./profiles/profile_hb_ft_string_unhinted.txt)、[hb_ft_string_mixed](./profiles/profile_hb_ft_string_mixed.txt)、[hb_string_mixed](./profiles/profile_hb_string_mixed.txt)
-- 文字列ベンチマーク実装: [run_sofel_string](./src/main.rs#L1766)、[run_hb_ft_string](./src/main.rs#L1922)、[run_hb_string](./src/main.rs#L1977)、[rhb_ft_render_string](./c/ref_shim.c#L451)、[rhb_render_string](./c/ref_shim.c#L524)
-- 保存済みテストデータ: [string_outline_100000.tsv](./testdata/string_outline_100000.tsv)、[string_mixed_100000.tsv](./testdata/string_mixed_100000.tsv)
+- 文字列ベンチマーク実装: [run_sofel_string](../src/main.rs#L1766)、[run_hb_ft_string](../src/main.rs#L1922)、[run_hb_string](../src/main.rs#L1977)、[rhb_ft_render_string](../c/ref_shim.c#L451)、[rhb_render_string](../c/ref_shim.c#L524)
+- 保存済みテストデータ: [string_outline_100000.tsv](../testdata/string_outline_100000.tsv)、[string_mixed_100000.tsv](../testdata/string_mixed_100000.tsv)
 
 </details>

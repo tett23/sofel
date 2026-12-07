@@ -15,7 +15,7 @@
 v1 で目指す水準は、下の「v1 の性能目標」に示す。
 [ADR 0118](adr/0118-profile-roadmap-performance-cases.md)（未実装）の手順で、互換機能の完了時点を Linux x64 と macOS arm64 のネイティブおよび wasm で測った。
 同じ時点以降の改善の前後計測と、次の試作は [データ構造を含む高速化の検討](research/2026-12-05-performance-data-structures.md) にまとめた。
-多様な文字種の単体と文字列の描画については、計測とプロファイル（[単体描画](research/2026-12-06-diverse-char-rendering/report-single-char.md)、[文字列描画](research/2026-12-06-diverse-char-rendering/report-string-rendering.md)、[ヒープ確保と CPU プロファイル](research/2026-12-06-diverse-char-rendering/report-instruments-alloc-and-cpu.md)）および [HarfBuzz と FreeType の最適化比較](research/2026-12-06-diverse-char-rendering/report-hb-ft-optimizations.md) にまとめた。
+多様な文字種の単体と文字列の描画については、計測とプロファイル（[単体描画](research/2026-12-06-diverse-char-rendering/2026-12-06-268fe2e2/report-single-char.md)、[文字列描画](research/2026-12-06-diverse-char-rendering/2026-12-06-268fe2e2/report-string-rendering.md)、[ヒープ確保と CPU プロファイル](research/2026-12-06-diverse-char-rendering/2026-12-06-268fe2e2/report-instruments-alloc-and-cpu.md)）および [HarfBuzz と FreeType の最適化比較](research/2026-12-06-diverse-char-rendering/2026-12-06-268fe2e2/report-hb-ft-optimizations.md) にまとめた。
 各変更は、出力の照合を通した上で、対象と対照の変更前後を同じ環境で計る。
 
 - **Gulzar の連鎖ルールの事前準備**（未実装）：全文と先頭行を分け、プランの準備時間と保持メモリを測る。Roboto と Mplus1p の横書きと縦書きも対照にする。[ADR 0123](adr/0123-prepare-chained-context-rule-sets.md)
