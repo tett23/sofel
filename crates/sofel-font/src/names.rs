@@ -580,8 +580,9 @@ impl<'a> Font<'a> {
     }
 
     /// The records FreeType keeps, in order: [`Font::sfnt_name`] for
-    /// each index, read in one pass (sofel-outline's TrueType
-    /// trickiness judgment, root ADR 0166).
+    /// each index from 0 to [`Font::sfnt_name_count`] minus 1, read in
+    /// one pass over the `name` table without allocating (root ADR
+    /// 0170).
     pub fn sfnt_names(&self) -> impl Iterator<Item = SfntName<'a>> + 'a {
         self.ft_names()
     }
@@ -592,6 +593,10 @@ impl<'a> Font<'a> {
     }
 
     /// Record `index` of those FreeType keeps, raw (`FT_Get_Sfnt_Name`).
+    ///
+    /// Each call reads the records from the start of the `name` table,
+    /// so reading every record this way takes time quadratic in their
+    /// number; use [`Font::sfnt_names`] to read them all (root ADR 0170).
     pub fn sfnt_name(&self, index: usize) -> Option<SfntName<'a>> {
         self.ft_names().nth(index)
     }

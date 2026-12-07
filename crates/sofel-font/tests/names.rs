@@ -214,6 +214,147 @@ fn sfnt_names_keep_what_freetype_keeps() {
     assert_eq!(f.sfnt_name(2), None);
 }
 
+/// Checks root ADR 0170's I1 and I2 on `f` and returns the records as
+/// `(language id, name id, string)`.
+fn adr0170_records<'a>(case: &str, f: &Font<'a>) -> Vec<(u16, u16, &'a [u8])> {
+    let count = f.sfnt_name_count();
+    let indexed: Vec<_> = (0..count).map(|i| f.sfnt_name(i).unwrap()).collect();
+    let walked: Vec<_> = f.sfnt_names().collect();
+    assert_eq!(walked, indexed, "I1: {case}");
+    assert_eq!(f.sfnt_names().count(), count, "I2: {case}");
+    assert_eq!(f.sfnt_name(count), None, "{case}");
+    walked
+        .iter()
+        .map(|r| (r.language_id, r.name_id, r.string))
+        .collect()
+}
+
+#[test]
+fn adr0170_i1_i2_sfnt_names_match_indexed_records_on_hand_built_fonts() {
+    let records_of = |data: &[u8], case: &str| -> Vec<(u16, u16, Vec<u8>)> {
+        let f = Font::new(data, 0).unwrap();
+        adr0170_records(case, &f)
+            .into_iter()
+            .map(|(l, id, s)| (l, id, s.to_vec()))
+            .collect()
+    };
+
+    // No name table.
+    let data = font_with(&[], &[b"name"]);
+    assert_eq!(records_of(&data, "no name table"), vec![]);
+
+    // A name table with no records.
+    let data = font_with(&[(b"name", name(0, &[], &[]))], &[]);
+    assert_eq!(records_of(&data, "no records"), vec![]);
+
+    // One record that is kept.
+    let data = font_with(&[(b"name", name(0, &[(3, 1, 0x409, 1, b"\0A")], &[]))], &[]);
+    assert_eq!(
+        records_of(&data, "one kept record"),
+        vec![(0x409, 1, b"\0A".to_vec())]
+    );
+
+    // One empty record.
+    let data = font_with(&[(b"name", name(0, &[(3, 1, 0x409, 1, b"")], &[]))], &[]);
+    assert_eq!(records_of(&data, "one empty record"), vec![]);
+
+    // A string that ends exactly at the end of the table, and one that
+    // runs one byte past it.
+    let mut table = name(
+        0,
+        &[(3, 1, 0x409, 1, b"\0A"), (3, 1, 0x409, 2, b"\0B")],
+        &[],
+    );
+    // Record 0: length 3 at offset 2, so it ends one byte past the table.
+    table[14..16].copy_from_slice(&3u16.to_be_bytes());
+    table[16..18].copy_from_slice(&2u16.to_be_bytes());
+    let data = font_with(&[(b"name", table)], &[]);
+    assert_eq!(
+        records_of(&data, "end of the table"),
+        vec![(0x409, 2, b"\0B".to_vec())]
+    );
+
+    // Format 1: a language tag index equal to the number of tags.
+    let data = font_with(
+        &[(
+            b"name",
+            name(
+                1,
+                &[(3, 1, 0x8000, 1, b"\0A"), (3, 1, 0x8001, 2, b"\0B")],
+                &[b"\0e\0n"],
+            ),
+        )],
+        &[],
+    );
+    assert_eq!(
+        records_of(&data, "language tag index out of range"),
+        vec![(0x8000, 1, b"\0A".to_vec())]
+    );
+
+    // Dropped and kept records in turn.
+    let records: Vec<NameRec<'_>> = vec![
+        (3, 1, 0x409, 1, b"\0A"),
+        (3, 1, 0x409, 2, b""),
+        (3, 1, 0x8000, 3, b"\0C"),
+        (3, 1, 0x8001, 4, b"\0D"),
+        (3, 1, 0x409, 5, b"\0E"),
+        (3, 1, 0x409, 6, b""),
+        (3, 1, 0x409, 7, b"\0G"),
+    ];
+    let data = font_with(&[(b"name", name(1, &records, &[b"\0e\0n"]))], &[]);
+    assert_eq!(
+        records_of(&data, "alternating records"),
+        vec![
+            (0x409, 1, b"\0A".to_vec()),
+            (0x8000, 3, b"\0C".to_vec()),
+            (0x409, 5, b"\0E".to_vec()),
+            (0x409, 7, b"\0G".to_vec()),
+        ]
+    );
+}
+
+#[test]
+fn adr0170_i1_i2_sfnt_names_match_indexed_records_on_test_fonts() {
+    use std::path::PathBuf;
+    let root = std::env::var_os("SOFEL_TESTDATA").map_or_else(
+        || PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/testdata"),
+        PathBuf::from,
+    );
+    let mut pending = vec![root.clone()];
+    let mut faces = 0usize;
+    while let Some(dir) = pending.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for path in entries.flatten().map(|e| e.path()) {
+            if path.is_dir() {
+                pending.push(path);
+                continue;
+            }
+            let extension = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(str::to_ascii_lowercase);
+            if !matches!(extension.as_deref(), Some("ttf" | "otf" | "ttc" | "otc")) {
+                continue;
+            }
+            let data = std::fs::read(&path).unwrap();
+            for index in 0..256 {
+                let Ok(f) = Font::new(&data, index) else {
+                    break;
+                };
+                adr0170_records(&format!("{} #{index}", path.display()), &f);
+                faces += 1;
+            }
+        }
+    }
+    assert!(
+        faces > 0 || std::env::var_os("SOFEL_REQUIRE_TESTDATA").is_none(),
+        "no test fonts under {}",
+        root.display()
+    );
+}
+
 // ----------------------------------------------------------- glyph names
 
 #[test]
