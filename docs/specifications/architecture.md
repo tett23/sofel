@@ -102,7 +102,7 @@ flowchart BT
 | | `sofel-lzw` | 出力の上限つきの UNIX compress（LZW、`.Z`）の展開 |
 | | `sofel-bzip2` | 出力の上限つきの bzip2 の展開 |
 | | `sofel-brotli` | 出力の上限つきの Brotli の展開 |
-| | `sofel-png` | PNG の復号（アルファ乗算済みの BGRA） |
+| | `sofel-png` | PNGの復号（アルファ乗算済みのBGRA）と、8ビットグレースケールおよびRGBAの静的PNGの符号化（[ADR 0159](../adr/0159-add-grayscale-and-rgba-png-encoder.md)） |
 | | `sofel-svg` | OpenType の SVG の文書を解析し、輪郭と塗りの命令にする |
 | | `sofel-raster` | 輪郭の画素化（アンチエイリアス、モノクロ、LCD、SDF）と塗りの合成 |
 | | `sofel-gpu` | GPU 向けの輪郭と塗りのレコードと、シェーダーのソース |

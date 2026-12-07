@@ -1,6 +1,6 @@
 # ADR 0159: `sofel-png` に 8 ビットグレースケールと RGBA の PNG エンコーダーを追加する
 
-Status: accepted-pending
+Status: accepted
 
 ## 文脈
 

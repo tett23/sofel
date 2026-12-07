@@ -22,7 +22,7 @@ HarfBuzzのシェーピングと、FreeTypeのグリフの読み込み、ヒン�
 - ラスタライズ：アンチエイリアス、モノクロ、LCD向けのサブピクセル、SDF。
 - カラーグリフと絵文字：COLRv0、COLRv1、埋め込みビットマップ（EBDT、CBDT、sbix）、SVGのグリフ。
 - フォントの書き出し：sfntの書き出し、サブセット化、可変フォントの固定と、単一フェイスのsfntからWOFF・WOFF2への変換（[ADR 0070](adr/0070-webfont-encoding.md)）。
-- 出力：SVGとPDFへの書き出し、GPUでの描画のためのデータとシェーダー（Slugの方式）。GPUの装置とAPIは扱わない。
+- 出力：SVGとPDFへの書き出し、GPUでの描画のためのデータとシェーダー（Slugの方式）、8ビットグレースケールおよびRGBAの静的PNGの書き出し（[ADR 0159](adr/0159-add-grayscale-and-rgba-png-encoder.md)）。GPUの装置とAPIは扱わない。
 - 行分割、双方向テキスト、フォントの選択は扱わない。
 - C言語のAPIは、sofel独自のABI（`sofel-capi`）として持つ（[ADR 0015](adr/0015-c-abi.md)）。HarfBuzzやFreeTypeと互換のABI（`hb_*`、`FT_*`）は扱わず、互換の層も作らない（[ADR 0113](adr/0113-no-harfbuzz-freetype-compat-layer.md)）。
 
