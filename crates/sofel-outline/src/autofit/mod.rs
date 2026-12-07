@@ -193,6 +193,12 @@ enum StyleMetrics {
 /// loaded. Make it with [`AutoHintCache::new`] from the same
 /// [`Outlines`] that [`Outlines::load_auto_hinted`] is called on; at
 /// another location or for another font, make a new cache.
+///
+/// It also keeps, for the glyphs that follow, the metrics scaled for the
+/// last few combinations of style, ppem, load target and
+/// `increase_x_height`, and the work area of the glyph analysis (root ADR
+/// 0167). A glyph loaded with a combination that it does not hold scales
+/// the style's metrics anew; the results never depend on what it holds.
 #[derive(Clone, Debug)]
 pub struct AutoHintCache {
     glyph_styles: Vec<u16>,
@@ -203,6 +209,35 @@ pub struct AutoHintCache {
     fixed_width: bool,
     hints: GlyphHints,
     shaping: Option<Arc<AutoHintShapingData>>,
+    /// The scaled metrics of the last keys, at most [`SCALED_SLOTS`].
+    scaled: Vec<ScaledSlot>,
+    /// The slot that the next new key replaces once all slots are used.
+    next_slot: usize,
+    /// The x and y coordinates of the glyph being hinted.
+    coords: (Vec<i64>, Vec<i64>),
+}
+
+/// The number of scaled metrics an [`AutoHintCache`] keeps (root ADR
+/// 0167).
+const SCALED_SLOTS: usize = 8;
+
+/// What the metrics of a style scaled by `af_*_metrics_scale` depend on:
+/// the style, the scale (from the ppem and the units per em), the ppem,
+/// the render mode and `increase_x_height`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ScaleKey {
+    style: usize,
+    scale: i64,
+    ppem: u16,
+    render_mode: RenderMode,
+    increase_x_height: u32,
+}
+
+/// The metrics of a style scaled for one key.
+#[derive(Clone, Debug)]
+struct ScaledSlot {
+    key: ScaleKey,
+    metrics: StyleMetrics,
 }
 
 impl AutoHintCache {
@@ -261,7 +296,7 @@ impl AutoHintCache {
     /// the Unicode cmap, as FreeType's
     /// `af_face_globals_compute_style_coverage` does without HarfBuzz.
     pub fn new(outlines: &Outlines<'_, '_, '_>) -> AutoHintCache {
-        let face = Face::new(outlines);
+        let face = Face::new(outlines).with_unicode_cmap();
         let font = outlines.font();
         let os2_italic = font.os2().map(|o| o.fs_selection() & (512 | 1) != 0);
         let italic = match (&outlines.format, os2_italic) {
@@ -281,6 +316,9 @@ impl AutoHintCache {
             fixed_width,
             hints: GlyphHints::default(),
             shaping: None,
+            scaled: Vec::new(),
+            next_slot: 0,
+            coords: (Vec::new(), Vec::new()),
         }
     }
 
@@ -297,7 +335,8 @@ impl AutoHintCache {
                     .ok_or(HintPropertyError::InvalidFallbackScript)
             })?;
         let mut cache = AutoHintCache::new(outlines);
-        cache.glyph_styles = compute_style_coverage(&Face::new(outlines), fallback);
+        cache.glyph_styles =
+            compute_style_coverage(&Face::new(outlines).with_unicode_cmap(), fallback);
         cache.fallback_style = fallback;
         Ok(cache)
     }
@@ -341,6 +380,9 @@ impl AutoHintCache {
             fixed_width: legacy::fixed_width(face),
             hints: GlyphHints::default(),
             shaping: None,
+            scaled: Vec::new(),
+            next_slot: 0,
+            coords: (Vec::new(), Vec::new()),
         })
     }
 
@@ -428,10 +470,16 @@ enum Source<'o, 'd, 'l, 's> {
 
 /// A font as the automatic hinter queries it (`FT_Face` with its Unicode
 /// charmap selected).
+///
+/// The Unicode subtable of an sfnt is read only when the cmap is queried
+/// (root ADR 0167): the hinting of a glyph never queries it; the style
+/// coverage and the metrics of a style do.
+#[derive(Clone, Copy)]
 struct Face<'o, 'd, 'l, 's> {
     source: Source<'o, 'd, 'l, 's>,
     shaping: Option<&'o AutoHintShapingData>,
-    cmap: Option<Subtable<'d>>,
+    /// The Unicode subtable once read; `None` before.
+    cmap: Option<Option<Subtable<'d>>>,
     num_glyphs: u32,
     units_per_em: i64,
 }
@@ -491,26 +539,24 @@ fn orientation_is_postscript(x: &[i64], y: &[i64], ends: &[usize]) -> bool {
 /// the last valid Unicode subtable of another format than 14 and 15.
 fn unicode_subtable<'d>(font: &sofel_font::Font<'d>) -> Option<Subtable<'d>> {
     let cmap = Cmap::new(font.table(CMAP_TAG)?).ok()?;
-    let records: Vec<_> = cmap
-        .records()
-        .filter_map(|r| r.subtable().ok().map(|s| (r.platform_id, r.encoding_id, s)))
-        .collect();
+    let records = || {
+        cmap.records()
+            .filter_map(|r| r.subtable().ok().map(|s| (r.platform_id, r.encoding_id, s)))
+    };
     let unicode = |p: u16, e: u16| p == 0 || p == 2 || (p == 3 && matches!(e, 1 | 10));
-    records
-        .iter()
-        .rev()
-        .find(|(p, e, s)| {
+    records()
+        .filter(|(p, e, s)| {
             (*p == 3 && *e == 10)
                 || (*p == 0 && *e == 4)
                 || (*p == 0 && *e == 6 && s.format() == 13)
         })
+        .last()
         .or_else(|| {
-            records
-                .iter()
-                .rev()
-                .find(|(p, e, s)| unicode(*p, *e) && !matches!(s.format(), 14 | 15))
+            records()
+                .filter(|(p, e, s)| unicode(*p, *e) && !matches!(s.format(), 14 | 15))
+                .last()
         })
-        .map(|(_, _, s)| *s)
+        .map(|(_, _, s)| s)
 }
 
 impl<'o, 'd, 'l, 's> Face<'o, 'd, 'l, 's> {
@@ -519,7 +565,7 @@ impl<'o, 'd, 'l, 's> Face<'o, 'd, 'l, 's> {
         Face {
             source: Source::Outlines(outlines),
             shaping: None,
-            cmap: unicode_subtable(font),
+            cmap: None,
             num_glyphs: font.num_glyphs(),
             units_per_em: i64::from(font.units_per_em()),
         }
@@ -532,9 +578,25 @@ impl<'o, 'd, 'l, 's> Face<'o, 'd, 'l, 's> {
         legacy::serves(face).then(|| Face {
             source: Source::Legacy(face),
             shaping: None,
-            cmap: None,
+            cmap: Some(None),
             num_glyphs: face.glyph_count(),
             units_per_em: legacy::units_per_em(face),
+        })
+    }
+
+    /// The face with its Unicode subtable read, for the many queries of
+    /// the style coverage and of the metrics of a style.
+    fn with_unicode_cmap(mut self) -> Self {
+        self.cmap = Some(self.unicode_cmap());
+        self
+    }
+
+    /// The Unicode subtable of an sfnt; `None` for another format, whose
+    /// queries the legacy face serves.
+    fn unicode_cmap(&self) -> Option<Subtable<'d>> {
+        self.cmap.unwrap_or_else(|| match self.source {
+            Source::Outlines(outlines) => unicode_subtable(outlines.font()),
+            Source::Legacy(_) => None,
         })
     }
 
@@ -555,7 +617,7 @@ impl<'o, 'd, 'l, 's> Face<'o, 'd, 'l, 's> {
     /// Whether `FT_Select_Charmap(face, FT_ENCODING_UNICODE)` succeeds.
     fn has_unicode(&self) -> bool {
         match self.source {
-            Source::Outlines(_) => self.cmap.is_some(),
+            Source::Outlines(_) => self.unicode_cmap().is_some(),
             Source::Legacy(face) => legacy::has_unicode(face),
         }
     }
@@ -565,7 +627,7 @@ impl<'o, 'd, 'l, 's> Face<'o, 'd, 'l, 's> {
     /// `None` without a Unicode charmap.
     fn unicode_mappings(&self) -> Option<Vec<(u32, GlyphId)>> {
         match self.source {
-            Source::Outlines(_) => self.cmap.map(|cmap| cmap.mappings().collect()),
+            Source::Outlines(_) => self.unicode_cmap().map(|cmap| cmap.mappings().collect()),
             Source::Legacy(face) => legacy::unicode_mappings(face),
         }
     }
@@ -573,7 +635,7 @@ impl<'o, 'd, 'l, 's> Face<'o, 'd, 'l, 's> {
     /// `FT_Get_Char_Index` on the Unicode charmap.
     fn char_index(&self, c: u32) -> u32 {
         let glyph = match self.source {
-            Source::Outlines(_) => self.cmap.and_then(|s| s.glyph(c)),
+            Source::Outlines(_) => self.unicode_cmap().and_then(|s| s.glyph(c)),
             Source::Legacy(face) => legacy::char_index(face, c),
         };
         glyph.map_or(0, |g| if g.0 < self.num_glyphs { g.0 } else { 0 })
@@ -760,6 +822,7 @@ fn style_metrics<'c>(
         if cache.metrics[style].is_some() {
             break;
         }
+        let face = &face.with_unicode_cmap();
         let metrics = match STYLES[style].writing_system {
             WritingSystem::Dummy => Some(StyleMetrics::Dummy),
             WritingSystem::Latin => latin::metrics_init(face, style).map(StyleMetrics::Latin),
@@ -785,6 +848,37 @@ fn style_metrics<'c>(
     }
     let metrics = cache.metrics[style].as_ref();
     (style, metrics.unwrap_or(&StyleMetrics::Dummy))
+}
+
+/// The slot of `cache` that holds the metrics of `style` scaled by
+/// `scaler`, scaled from the style's unscaled metrics when no slot holds
+/// them; a new key replaces the slots in turn once all are used.
+fn scaled_slot(cache: &mut AutoHintCache, style: usize, scaler: &Scaler) -> usize {
+    let key = ScaleKey {
+        style,
+        scale: scaler.x_scale,
+        ppem: scaler.x_ppem,
+        render_mode: scaler.render_mode,
+        increase_x_height: scaler.increase_x_height,
+    };
+    if let Some(slot) = cache.scaled.iter().position(|slot| slot.key == key) {
+        return slot;
+    }
+    let mut metrics = cache.metrics[style].clone().unwrap_or(StyleMetrics::Dummy);
+    match &mut metrics {
+        StyleMetrics::Dummy => {}
+        StyleMetrics::Latin(m) => latin::metrics_scale(m, scaler),
+        StyleMetrics::Cjk(m) => cjk::metrics_scale(m, scaler),
+    }
+    let scaled = ScaledSlot { key, metrics };
+    if cache.scaled.len() < SCALED_SLOTS {
+        cache.scaled.push(scaled);
+        return cache.scaled.len() - 1;
+    }
+    let slot = cache.next_slot % SCALED_SLOTS;
+    cache.scaled[slot] = scaled;
+    cache.next_slot = (slot + 1) % SCALED_SLOTS;
+    slot
 }
 
 fn render_mode(target: HintTarget) -> RenderMode {
@@ -908,15 +1002,17 @@ fn hint(
     };
     let italic = cache.italic;
     let fixed_width = cache.fixed_width;
-    let (style, metrics) = style_metrics(cache, face, index);
-    let mut metrics = metrics.clone();
+    let (style, _) = style_metrics(cache, face, index);
+    let slot = scaled_slot(cache, style, &scaler);
     let style_class = STYLES[style];
     let top_to_bottom = SCRIPTS[usize::from(style_class.script)].top_to_bottom;
     let glyph_style = cache.glyph_styles[index];
     let mut hints = core::mem::take(&mut cache.hints);
+    let (mut x, mut y) = core::mem::take(&mut cache.coords);
+    let metrics = &cache.scaled[slot].metrics;
     hints.units_per_em = upem;
 
-    let (digits_have_same_width, metrics_scaler) = match &mut metrics {
+    let (digits_have_same_width, metrics_scaler) = match metrics {
         StyleMetrics::Dummy => {
             hints.scaler_flags = scaler.flags;
             hints.other_flags = 0;
@@ -927,12 +1023,10 @@ fn hint(
             (false, scaler)
         }
         StyleMetrics::Latin(m) => {
-            latin::metrics_scale(m, &scaler);
             latin::hints_init(&mut hints, m, italic);
             (m.digits_have_same_width, m.scaler)
         }
         StyleMetrics::Cjk(m) => {
-            cjk::metrics_scale(m, &scaler);
             cjk::hints_init(&mut hints, m);
             (m.digits_have_same_width, m.scaler)
         }
@@ -942,6 +1036,7 @@ fn hint(
         Ok(info) => info,
         Err(e) => {
             cache.hints = hints;
+            cache.coords = (x, y);
             return Err(e);
         }
     };
@@ -949,7 +1044,7 @@ fn hint(
         darkening::apply(
             &mut scratch.points,
             &scratch.ends,
-            &metrics,
+            metrics,
             ppem,
             upem,
             scale,
@@ -960,8 +1055,10 @@ fn hint(
 
     let mut pp1x = hints.x_delta;
     let mut pp2x = mul_fix(hori_advance, hints.x_scale) + hints.x_delta;
-    let mut x: Vec<i64> = scratch.points.iter().map(|p| i64::from(p.x)).collect();
-    let mut y: Vec<i64> = scratch.points.iter().map(|p| i64::from(p.y)).collect();
+    x.clear();
+    x.extend(scratch.points.iter().map(|p| i64::from(p.x)));
+    y.clear();
+    y.extend(scratch.points.iter().map(|p| i64::from(p.y)));
     if !x.is_empty() {
         let postscript = orientation_is_postscript(&x, &y, &scratch.ends);
         let outline = OutlineRef {
@@ -970,7 +1067,7 @@ fn hint(
             tags: &scratch.tags,
             ends: &scratch.ends,
         };
-        match &metrics {
+        match metrics {
             StyleMetrics::Dummy => hints.reload(&outline, postscript),
             StyleMetrics::Latin(m) => latin::hints_apply(
                 glyph.0,
@@ -1031,6 +1128,7 @@ fn hint(
             y: py as i32,
         };
     }
+    cache.coords = (x, y);
     let mut advance = hori_advance;
     if scaler.render_mode != RenderMode::Light
         && (fixed_width || (glyph_style & DIGIT != 0 && digits_have_same_width))
@@ -1048,3 +1146,6 @@ fn hint(
         advance as i32,
     ))
 }
+
+#[cfg(test)]
+mod tests;
