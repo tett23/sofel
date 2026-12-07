@@ -1,6 +1,6 @@
 # ADR 0170: FreeType が残す name の記録を一度の走査で返す `Font::sfnt_names` を公開する
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
