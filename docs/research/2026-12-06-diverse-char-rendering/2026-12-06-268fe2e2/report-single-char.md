@@ -7,13 +7,13 @@
 
 ## 計測条件とコーパス構成
 
-計測コーパスはシステムおよび [取得スクリプト](./fetch-fonts.sh) が取得した 458 ファイルから抽出した 982 フェイスで構成され、描画不能な 1 フェイスを除いた全フェイスが対象である。
+計測コーパスはシステムおよび [取得スクリプト](../fetch-fonts.sh) が取得した 458 ファイルから抽出した 982 フェイスで構成され、描画不能な 1 フェイスを除いた全フェイスが対象である。
 フェイス形式の内訳は `glyf_static` 660、`cff_static` 251、`glyf_var` 58、`cff2_var` 10、`bitmap_or_svg_only` 3 である。
 コーパス全体で描画可能な異なる Unicode 符号点は 154,792 個あり、171 種類の文字体系と 1,439 個の異なるカラーグリフ符号点が含まれる。
 また、カラーグリフのエントリ総数は `cbdt` 2,869、`colrv1` 2,865、`sbix` 2,795、`colrv0` 2 である。
 
-再現用ハーネスは [run-bench.sh](./run-bench.sh) から一括実行でき、Rust 側の計測本体は [main.rs](./src/main.rs)、C 側比較シムは [ref_shim.c](./c/ref_shim.c) と [build-c.sh](./build-c.sh) にある。
-ベンチマークの標準出力は [bench_results.txt](./profiles/bench_results.txt) と [micro_results.txt](./profiles/micro_results.txt) に保存し、入力データセットは [batch_1.tsv](./testdata/batch_1.tsv) から [batch_100000.tsv](./testdata/batch_100000.tsv)、[outline_100000.tsv](./testdata/outline_100000.tsv)、[color_formats.tsv](./testdata/color_formats.tsv) として固定した。
+再現用ハーネスは [run-bench.sh](../run-bench.sh) から一括実行でき、Rust 側の計測本体は [main.rs](../src/main.rs)、C 側比較シムは [ref_shim.c](../c/ref_shim.c) と [build-c.sh](../build-c.sh) にある。
+ベンチマークの標準出力は [bench_results.txt](./profiles/bench_results.txt) と [micro_results.txt](./profiles/micro_results.txt) に保存し、入力データセットは [batch_1.tsv](../testdata/batch_1.tsv) から [batch_100000.tsv](../testdata/batch_100000.tsv)、[outline_100000.tsv](../testdata/outline_100000.tsv)、[color_formats.tsv](../testdata/color_formats.tsv) として固定した。
 解像度はすべて 32 ppem に統一し、比較対象には FreeType 2.15.0 および HarfBuzz 15.1.0 を用いた。
 
 ## 混合ワークロードのスケーリング
@@ -23,7 +23,7 @@
 キャッシュ済みの `sofel_mixed_cached` は、カラーグリフ約 `1.4%` とヒンティング約 `66%` を含む `100,000` 文字の混合処理において、`31.607 us/ch` を記録し、FreeType 2.15.0 (`17.185 us/ch`) の `1.839` 倍となった。
 小規模バッチでは CFF テーブルのキャッシュやフォント面の参照局所性が効くため、`N = 10` から `N = 10,000` までは `16.054` から `21.386 us/ch` の範囲で推移した。
 しかし、`N = 100,000` に達すると `895` フェイスへ拡散し、`COLRv1` 496 文字を含むカラーグリフ 1,365 文字とヒンティング比率の高さが重なり、`31.607 us/ch` まで増加した。
-一方、1 文字ごとに `Outlines::new` を呼び出す [run_sofel_render_face_cached](./src/main.rs#L1226) (`sofel_render_face_cached`) は、`N = 100,000` で `102.725 us/ch` を要した。
+一方、1 文字ごとに `Outlines::new` を呼び出す [run_sofel_render_face_cached](../src/main.rs#L1226) (`sofel_render_face_cached`) は、`N = 100,000` で `102.725 us/ch` を要した。
 
 | 文字数 N | `sofel_mixed_cached` | `sofel_render_face_cached` | `freetype_mixed` | `harfbuzz_mixed` (未ヒント) | `sofel / FreeType` |
 | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -73,22 +73,22 @@ macOS の `sample` コマンドによる 4 秒間、1 ms 間隔のサンプリ�
 
 ### COLRv1 の v1_fits 都度検証
 
-カラーグリフ専用の [profile_sofel_color.txt](./profiles/profile_sofel_color.txt) では、`2,960` サンプルのうち `2,552` サンプル (`86.2%`) が [Colr::v1_fits](../../../crates/sofel-read/src/colr.rs#L1088) に伴うペイントグラフ全走査で消費された。
-[render_color](../../../crates/sofel-glyph-render/src/lib.rs#L440) から呼ばれる [colr_raster.rs](../../../crates/sofel-glyph-render/src/colr_raster.rs#L134) は描画ごとに `v1_fits` 経路を含む検証を再実行するため、1 グリフの描画よりもフォント全体の `COLRv1` 検証コストが支配的になっている。
+カラーグリフ専用の [profile_sofel_color.txt](./profiles/profile_sofel_color.txt) では、`2,960` サンプルのうち `2,552` サンプル (`86.2%`) が [Colr::v1_fits](../../../../crates/sofel-read/src/colr.rs#L1088) に伴うペイントグラフ全走査で消費された。
+[render_color](../../../../crates/sofel-glyph-render/src/lib.rs#L440) から呼ばれる [colr_raster.rs](../../../../crates/sofel-glyph-render/src/colr_raster.rs#L134) は描画ごとに `v1_fits` 経路を含む検証を再実行するため、1 グリフの描画よりもフォント全体の `COLRv1` 検証コストが支配的になっている。
 `COLRv1` が全体の 1.4% しかない混合ベンチマークでも `7.78 us/ch` を単独で押し上げているため、`v1_fits` 結果のフェイス単位キャッシュ化が最優先の最適化対象である。
 
 ### TrueType tricky 判定の線形走査
 
-ヒンティング処理では、`NativeV40` (`2,873` サンプル、[profile_sofel_hint_native.txt](./profiles/profile_sofel_hint_native.txt)) の `40.3%` (`1,159` サンプル)、および `AutoHint` (`2,881` サンプル、[profile_sofel_hint_auto.txt](./profiles/profile_sofel_hint_auto.txt)) の `35.5%` (`1,022` サンプル) を [tt_policy::tricky](../../../crates/sofel-outline/src/tt_policy.rs#L125) が消費した。
-この関数は TrueType インタプリタ準備 ([tt_hint.rs](../../../crates/sofel-outline/src/tt_hint.rs#L633)) と自動ヒント入口 ([autofit/mod.rs](../../../crates/sofel-outline/src/autofit/mod.rs#L837)) の双方から毎グリフ呼び出され、`sfnt` の `name` テーブルを先頭から末尾まで毎回走査している。
+ヒンティング処理では、`NativeV40` (`2,873` サンプル、[profile_sofel_hint_native.txt](./profiles/profile_sofel_hint_native.txt)) の `40.3%` (`1,159` サンプル)、および `AutoHint` (`2,881` サンプル、[profile_sofel_hint_auto.txt](./profiles/profile_sofel_hint_auto.txt)) の `35.5%` (`1,022` サンプル) を [tt_policy::tricky](../../../../crates/sofel-outline/src/tt_policy.rs#L125) が消費した。
+この関数は TrueType インタプリタ準備 ([tt_hint.rs](../../../../crates/sofel-outline/src/tt_hint.rs#L633)) と自動ヒント入口 ([autofit/mod.rs](../../../../crates/sofel-outline/src/autofit/mod.rs#L837)) の双方から毎グリフ呼び出され、`sfnt` の `name` テーブルを先頭から末尾まで毎回走査している。
 この文字列判定を `Outlines` または `AutoHintCache` 構築時に 1 回だけ計算して保持すれば、混合モード全体の `11.0%` (`3.49 us/ch`) を直接削減できる。
 
 ### CFF インスタンス構築および ShapePlan 構築
 
 フェイス都度生成を含む API とシェイプ計画のコストは、単体モードのプロファイルおよびマイクロベンチマーク ([micro_results.txt](./profiles/micro_results.txt)) の双方で明確に裏付けられた。
-`sofel_render_face_cached` ([profile_sofel_render_face_cached.txt](./profiles/profile_sofel_render_face_cached.txt)) では、`2,918` サンプルのうち `2,568` サンプル (`88.0%`) が [Outlines::new](../../../crates/sofel-outline/src/lib.rs#L578) と [Cff::new](../../../crates/sofel-font/src/cff.rs#L298) で占められた。
+`sofel_render_face_cached` ([profile_sofel_render_face_cached.txt](./profiles/profile_sofel_render_face_cached.txt)) では、`2,918` サンプルのうち `2,568` サンプル (`88.0%`) が [Outlines::new](../../../../crates/sofel-outline/src/lib.rs#L578) と [Cff::new](../../../../crates/sofel-font/src/cff.rs#L298) で占められた。
 マイクロベンチマークでも、`Cff::new` の 100,000 回反復は `9047.185 ms` (`90.472 us/ch`) を要したのに対し、`AutoHintCache::new` (895 フェイス) は `228.699 ms` (`255.529 us/face`)、`HbExtents::new` (100,000 回) は `103.582 ms` (`1.036 us/ch`) であった。
-一方、計画未キャッシュの `sofel_shape_unplanned` ([profile_sofel_shape_unplanned.txt](./profiles/profile_sofel_shape_unplanned.txt)) では、`2,727` サンプルのうち [Layout::new](../../../crates/sofel-shape/src/layout/mod.rs#L516) が `30.2%` (`824` サンプル)、AAT 状態表解析が `26.3%` (`716` サンプル) を占め、[ShapePlan::new](../../../crates/sofel-shape/src/plan.rs#L399) を含む計画構築全体がボトルネックとなっていた。
+一方、計画未キャッシュの `sofel_shape_unplanned` ([profile_sofel_shape_unplanned.txt](./profiles/profile_sofel_shape_unplanned.txt)) では、`2,727` サンプルのうち [Layout::new](../../../../crates/sofel-shape/src/layout/mod.rs#L516) が `30.2%` (`824` サンプル)、AAT 状態表解析が `26.3%` (`716` サンプル) を占め、[ShapePlan::new](../../../../crates/sofel-shape/src/plan.rs#L399) を含む計画構築全体がボトルネックとなっていた。
 逆に、計画キャッシュ済みの `GrayUnhinted` ([profile_sofel_outline_cached.txt](./profiles/profile_sofel_outline_cached.txt)) ではラスタライズ (`55.8%`) と CFF ロード (`35.3%`) と `glyf` ロード (`5.0%`) に時間が正しく配分されており、輪郭描画コア自体は非常に高速である。
 
 <details>
@@ -96,6 +96,6 @@ macOS の `sample` コマンドによる 4 秒間、1 ms 間隔のサンプリ�
 
 - 単体混合プロファイル: [sofel_mixed_cached](./profiles/profile_sofel_mixed_cached.txt)、[freetype_mixed](./profiles/profile_freetype_mixed.txt)、[harfbuzz_mixed](./profiles/profile_harfbuzz_mixed.txt)
 - 単体単一モードプロファイル: [outline_cached](./profiles/profile_sofel_outline_cached.txt)、[render_face_cached](./profiles/profile_sofel_render_face_cached.txt)、[shape_unplanned](./profiles/profile_sofel_shape_unplanned.txt)、[hint_native](./profiles/profile_sofel_hint_native.txt)、[hint_auto](./profiles/profile_sofel_hint_auto.txt)、[color](./profiles/profile_sofel_color.txt)
-- 保存済みテストデータ: [batch_1](./testdata/batch_1.tsv)、[batch_10](./testdata/batch_10.tsv)、[batch_100](./testdata/batch_100.tsv)、[batch_1000](./testdata/batch_1000.tsv)、[batch_10000](./testdata/batch_10000.tsv)、[batch_100000](./testdata/batch_100000.tsv)、[outline_100000](./testdata/outline_100000.tsv)、[color_formats](./testdata/color_formats.tsv)
+- 保存済みテストデータ: [batch_1](../testdata/batch_1.tsv)、[batch_10](../testdata/batch_10.tsv)、[batch_100](../testdata/batch_100.tsv)、[batch_1000](../testdata/batch_1000.tsv)、[batch_10000](../testdata/batch_10000.tsv)、[batch_100000](../testdata/batch_100000.tsv)、[outline_100000](../testdata/outline_100000.tsv)、[color_formats](../testdata/color_formats.tsv)
 
 </details>

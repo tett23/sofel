@@ -12,8 +12,8 @@ HarfBuzz は `COLRv1` ペイントグラフの事前全走査を行わず、テ�
 さらに、`PaintGlyph` (`COLR.hh#L3325-L3340`) は単色塗りつぶしのみの子要素を `fill_glyph` へ短絡し、バウンディングボックス取得用の `hb_colr_scratch_t` も `COLR::accelerator_t::cached_scratch` (`COLR.hh#L2672-L2697`) で CAS ベースの lock-free 再利用を行っている。
 
 一方、`sofel` はカラーグリフを描画するたびに `COLR` テーブル全体の再検証を走らせている。
-具体的には、[colr_raster.rs#L134](../../../crates/sofel-glyph-render/src/colr_raster.rs#L134) が毎グリフ `sofel_color::Scratch::default()` を新規生成して [paint_colr](../../../crates/sofel-color/src/paint.rs#L129) へ渡しているため、[Scratch::v1_fits](../../../crates/sofel-color/src/lib.rs#L93) が毎回未評価状態 (`None`) から始まる。
-その結果、[Colr::v1_fits](../../../crates/sofel-read/src/colr.rs#L1088) が対象外のベースグリフやレイヤー記録を含むテーブル全要素を描画のたびに走査し、`colrv1` 単体計測で `47.350` 倍の速度差 (`1834.248` vs `38.738 us/ch`) を生んでいた。
+具体的には、[colr_raster.rs#L134](../../../../crates/sofel-glyph-render/src/colr_raster.rs#L134) が毎グリフ `sofel_color::Scratch::default()` を新規生成して [paint_colr](../../../../crates/sofel-color/src/paint.rs#L129) へ渡しているため、[Scratch::v1_fits](../../../../crates/sofel-color/src/lib.rs#L93) が毎回未評価状態 (`None`) から始まる。
+その結果、[Colr::v1_fits](../../../../crates/sofel-read/src/colr.rs#L1088) が対象外のベースグリフやレイヤー記録を含むテーブル全要素を描画のたびに走査し、`colrv1` 単体計測で `47.350` 倍の速度差 (`1834.248` vs `38.738 us/ch`) を生んでいた。
 
 ## TrueType tricky フォント判定の保持単位
 
@@ -22,7 +22,7 @@ FreeType は TrueType の tricky フォント判定を Face 初期化時の 1 �
 その後はネイティブヒンタ (`src/truetype/ttgload.c#L2313`) もドライバも `FT_IS_TRICKY` マクロでこのフラグを参照するだけである。
 
 対照的に、`sofel` はヒント付きグリフを描画するたびに `sfnt` の `name` テーブルを走査している。
-[tt_policy::tricky](../../../crates/sofel-outline/src/tt_policy.rs#L125) が [tt_hint.rs#L633](../../../crates/sofel-outline/src/tt_hint.rs#L633) と [autofit/mod.rs#L837](../../../crates/sofel-outline/src/autofit/mod.rs#L837) の双方から毎グリフ呼ばれ、さらに下位の `ascii_name` ヘルパーが `name` レコード全件を線形走査して `Vec<u8>` を確保する構造となっている。
+[tt_policy::tricky](../../../../crates/sofel-outline/src/tt_policy.rs#L125) が [tt_hint.rs#L633](../../../../crates/sofel-outline/src/tt_hint.rs#L633) と [autofit/mod.rs#L837](../../../../crates/sofel-outline/src/autofit/mod.rs#L837) の双方から毎グリフ呼ばれ、さらに下位の `ascii_name` ヘルパーが `name` レコード全件を線形走査して `Vec<u8>` を確保する構造となっている。
 この違いだけで、`sofel` 混合モード全体の CPU 時間の約 `10` から `11%` に相当する `3.0` から `3.5 us/ch` の差が生じていた。
 
 ## TrueType ネイティブヒンティングの VM と作業領域再利用
@@ -33,8 +33,8 @@ FreeType はサイズ単位で初回のみ `tt_size_init_bytecode` (`src/truetyp
 さらに輪郭点群も、スロット寿命の `FT_GlyphLoader` が `FT_GlyphLoader_Rewind` (`src/base/ftgloadr.c#L87-L99`) で要素数だけをゼロに戻して 1.5 倍成長済みバッファを維持し (`ftgloadr.c#L205-L261`)、`tt_prepare_zone` (`ttgload.c#L764-L777`) がそれを仮想マシンの通常ゾーン (`zone1`) として直接参照するため、グリフ命令 `exec->glyphIns` 以外のアロケーションが抑えられている。
 
 一方、`sofel` はネイティブヒントを実行するたびに VM の生成と複数回の構造体複製を繰り返している。
-[lib.rs#L959](../../../crates/sofel-outline/src/lib.rs#L959) から毎グリフ呼ばれる [Interpreter::native](../../../crates/sofel-outline/src/tt_hint.rs#L514) 配下の [prepare_programs](../../../crates/sofel-outline/src/tt_hint.rs#L673-L704) は、毎回新規に `Self::new` (`functions` と `instructions` の `BTreeMap` ほか) を確保したのち `vm.clone()` を作って `fpgm` と `prep` を再実行している。
-そのうえで [hint_outline](../../../crates/sofel-outline/src/tt_hint.rs#L561-L584) が `points: Vec<HintPoint>` を `.collect()` し、直後の [execute_glyph](../../../crates/sofel-outline/src/tt_hint.rs#L743-L779) がもう一度 `self.clone()` で `BTreeMap<_, Rc<[u8]>>` ごと複製し、`Vec::new()` の新しいスタックで `execute_frame` を実行する。
+[lib.rs#L959](../../../../crates/sofel-outline/src/lib.rs#L959) から毎グリフ呼ばれる [Interpreter::native](../../../../crates/sofel-outline/src/tt_hint.rs#L514) 配下の [prepare_programs](../../../../crates/sofel-outline/src/tt_hint.rs#L673-L704) は、毎回新規に `Self::new` (`functions` と `instructions` の `BTreeMap` ほか) を確保したのち `vm.clone()` を作って `fpgm` と `prep` を再実行している。
+そのうえで [hint_outline](../../../../crates/sofel-outline/src/tt_hint.rs#L561-L584) が `points: Vec<HintPoint>` を `.collect()` し、直後の [execute_glyph](../../../../crates/sofel-outline/src/tt_hint.rs#L743-L779) がもう一度 `self.clone()` で `BTreeMap<_, Rc<[u8]>>` ごと複製し、`Vec::new()` の新しいスタックで `execute_frame` を実行する。
 これが `sofel_mixed_cached` で `tt_hint::hint_outline` (`210.48 MB`) と `execute_frame` (`65.85 MB`) を中心に計 `276 MB` 超の一時確保を生んだ直接の原因である。
 
 ## 自動ヒンティングと Unicode マッピングの構築頻度
@@ -44,9 +44,9 @@ FreeType の自動ヒンタ (`src/autofit/`) は、フォント全体の Unicode
 同時に `af_face_globals_compute_style_coverage` (`afglobal.c#L131-L327`) が一度だけ `FT_ENCODING_UNICODE` のマップを走査して各グリフの所属文字体系を配列へ確定させるため、2 文字目以降は `globals->glyph_styles[gindex]` (`afglobal.c#L467-L468`) を引くだけで文字体系と遅延生成済み `AF_StyleMetrics` に到達できる。
 さらにグリフ単体の解析用構造体 `AF_GlyphHintsRec` と `AF_AxisHintsRec` (`src/autofit/afhints.h#L311-L375`) は 96 個の点、8 個の輪郭、軸あたり 18 個のセグメントと 12 個のエッジを構造体内部の固定長配列に埋め込んでいるため、`af_autofitter_load_glyph` (`src/autofit/afmodule.c#L489-L504`) でスタックに置かれたまま大多数のグリフをヒープ確保なしで解析できる。
 
-これに対し、`sofel` は [AutoHintCache::new](../../../crates/sofel-outline/src/autofit/mod.rs#L263) を持ちながらも、グリフごとの再構築とクローンが残存している。
-まず [autofit::load](../../../crates/sofel-outline/src/autofit/mod.rs#L854) の `Face::new(outlines)` が毎回 [unicode_subtable](../../../crates/sofel-outline/src/autofit/mod.rs#L492) を呼んで `Cmap` をパースして `Vec` を生成するため、`sofel_mixed_cached` では 100,000 文字あたり `34.10 MB` (`54,377` 回) の確保が発生した。
-加えて [autofit::hint](../../../crates/sofel-outline/src/autofit/mod.rs#L911-L963) 内で毎回 `metrics.clone()` と `x` / `y` 用 `Vec<i64>` を新規確保し、[load_unscaled](../../../crates/sofel-outline/src/autofit/mod.rs#L595) でも `Scratch::default()` を毎回新規作成している点が FreeType との差 (`250.58 MB` / 20,000 文字) に現れている。
+これに対し、`sofel` は [AutoHintCache::new](../../../../crates/sofel-outline/src/autofit/mod.rs#L263) を持ちながらも、グリフごとの再構築とクローンが残存している。
+まず [autofit::load](../../../../crates/sofel-outline/src/autofit/mod.rs#L854) の `Face::new(outlines)` が毎回 [unicode_subtable](../../../../crates/sofel-outline/src/autofit/mod.rs#L492) を呼んで `Cmap` をパースして `Vec` を生成するため、`sofel_mixed_cached` では 100,000 文字あたり `34.10 MB` (`54,377` 回) の確保が発生した。
+加えて [autofit::hint](../../../../crates/sofel-outline/src/autofit/mod.rs#L911-L963) 内で毎回 `metrics.clone()` と `x` / `y` 用 `Vec<i64>` を新規確保し、[load_unscaled](../../../../crates/sofel-outline/src/autofit/mod.rs#L595) でも `Scratch::default()` を毎回新規作成している点が FreeType との差 (`250.58 MB` / 20,000 文字) に現れている。
 
 ## ラスタライザと PaintMask および PNG 展開の再利用
 
@@ -56,8 +56,8 @@ FreeType のグレースケールラスタライザ `gray_raster_render` (`src/s
 同様に `hb_raster_paint_t` (`src/hb-raster-paint.hh#L196-L248`) も `surface_cache` と `clip_cache` をプールし、矩形クリップ時には `hb_raster_clip_t::is_rect` (`src/hb-raster-paint.hh#L44-L46`) によってアルファ配列自体を割り当てない。
 
 `sofel` の通常ラスタライザはキャッシュ時にわずか `170` 回 (`0.56 MB` / 100,000 文字) の確保で動作する優秀な構造を持つ一方、カラー用マスクと PNG 展開のみ再利用経路を持たない。
-具体的には [PaintMask::intersect](../../../crates/sofel-raster/src/paint_mask.rs#L134) がマスク交差ごとに画面全体の `vec![(0i64, 0i64); parent.len()]` を新規確保し、`sofel_color` 計測 (`6,002` 文字集合) で `571.83 MB` (`53.1%`)、混合 100,000 文字でも `151.72 MB` (`16.7%`) を占めた。
-さらに `CBDT` と `sbix` の展開でも、`CBDT.hh#L1038-L1058` や `sbix.hh#L119-L138` がサブブロブ参照から一時 PNG デコードバッファを使い回し、FreeType の `Load_SBit_Png` (`src/sfnt/pngshim.c#L67-L130`) が入力コピーなしのストリーム直読と `vector_size(16)` による 4 画素同時の乗算済みアルファ変換を行うのに対し、`sofel` は [sofel_png](../../../crates/sofel-png/src/lib.rs#L94) と [sofel_inflate](../../../crates/sofel-inflate/src/blocks.rs#L130) がハフマン木と展開バッファを毎回新規確保していた。
+具体的には [PaintMask::intersect](../../../../crates/sofel-raster/src/paint_mask.rs#L134) がマスク交差ごとに画面全体の `vec![(0i64, 0i64); parent.len()]` を新規確保し、`sofel_color` 計測 (`6,002` 文字集合) で `571.83 MB` (`53.1%`)、混合 100,000 文字でも `151.72 MB` (`16.7%`) を占めた。
+さらに `CBDT` と `sbix` の展開でも、`CBDT.hh#L1038-L1058` や `sbix.hh#L119-L138` がサブブロブ参照から一時 PNG デコードバッファを使い回し、FreeType の `Load_SBit_Png` (`src/sfnt/pngshim.c#L67-L130`) が入力コピーなしのストリーム直読と `vector_size(16)` による 4 画素同時の乗算済みアルファ変換を行うのに対し、`sofel` は [sofel_png](../../../../crates/sofel-png/src/lib.rs#L94) と [sofel_inflate](../../../../crates/sofel-inflate/src/blocks.rs#L130) がハフマン木と展開バッファを毎回新規確保していた。
 
 ## CFF 解釈とシェイプ計画のアーキテクチャ
 
@@ -67,14 +67,14 @@ FreeType も `CF2_FontRec` を `cff->cf2_instance` にフェイス単位で保�
 シェイプ処理では、HarfBuzz は `hb_shape_plan_t` 内に `hb_ot_map_t` の平滑化配列 `features`、`lookups[2]`、および `stages[2]` (`src/hb-ot-map.hh#L181-L183`) を格納して `face->last_shape_plan` (`src/hb-shape-plan.cc#L570-L609`) に 1 件 MRU キャッシュし、`hb_buffer_t` (`src/hb-buffer.hh#L98-L105`) も呼び出しを跨いで `info` と `pos` 配列を保持する。
 
 今回の実測で `sofel` の未ヒント文字列描画が `10.890 us/ch` と `HB + FT` (`11.956 us/ch`) を速度面で上回り、ヒープ確保量も `132.93 MB` と `HB + FT` (`254.57 MB`) の約半分に収まった事実は、計画キャッシュ後の `sofel_shape` とラスタライザの基本構造がこれらと遜色ない水準にあることを証明している。
-残る構造上の差は、未ヒントでもフェイス都度構築時に呼ばれる [Outlines::new](../../../crates/sofel-outline/src/lib.rs#L578) 内の [Cff::new](../../../crates/sofel-font/src/cff.rs#L298) 負荷 (`90.472 us/ch`) が大きいため呼び出し側でのキャッシュ依存度が高い点と、上記のカラーおよびヒンティング領域に未再利用の一時確保が集中している点にある。
+残る構造上の差は、未ヒントでもフェイス都度構築時に呼ばれる [Outlines::new](../../../../crates/sofel-outline/src/lib.rs#L578) 内の [Cff::new](../../../../crates/sofel-font/src/cff.rs#L298) 負荷 (`90.472 us/ch`) が大きいため呼び出し側でのキャッシュ依存度が高い点と、上記のカラーおよびヒンティング領域に未再利用の一時確保が集中している点にある。
 
 ## まとめと改善効果の整理
 
 | 対象領域 | HarfBuzz と FreeType の高速化手法 | `sofel` 側の現状と要因 | 改善時に期待される効果 |
 | --- | --- | --- | --- |
-| `COLRv1` 検証 | 描画時のスタック `hb_decycler_t` と `depth_left` で O(訪問ノード) 検査 | `Scratch::default()` 毎文字生成により [v1_fits](../../../crates/sofel-read/src/colr.rs#L1088) が毎回全走査 | 混合 CPU 約 `23` から `25%` 削減、`colrv1` 単体の最大 `47x` 差を解消 |
-| `tricky` 判定 | `tt_face_init` で 1 回計算し `FT_FACE_FLAG_TRICKY` にキャッシュ | [tt_policy::tricky](../../../crates/sofel-outline/src/tt_policy.rs#L125) が毎グリフ `name` テーブルを線形走査 | 混合 CPU 約 `10` から `11%` 削減、ヒント単体 `35` から `40%` 削減 |
-| TrueType VM | `TT_Size` に配列と `fpgm` を保持、`TT_Load_Context` で再利用 | [prepare_programs](../../../crates/sofel-outline/src/tt_hint.rs#L673) と `execute_glyph` が毎文字 `fpgm`、`BTreeMap`、`HintPoint` を確保 | 混合ヒープ確保から `276 MB` 規模の `tt_hint` 割り当てを大幅削減 |
-| 自動ヒンタ | `AF_FaceGlobalsRec` で Unicode マップ保持、固定配列スタック利用 | [unicode_subtable](../../../crates/sofel-outline/src/autofit/mod.rs#L492)、`metrics.clone()`、`x` と `y` を毎文字確保 | 混合ヒープ確保 `34 MB` (`54,377` 回) 超の削減と前処理高速化 |
-| カラーと PNG | プール再利用 (`surface_cache` / `clip_cache`)、矩形短絡、ストリーム直読 | [PaintMask::intersect](../../../crates/sofel-raster/src/paint_mask.rs#L134) と PNG/inflate が都度 `Vec` 確保 | 混合ヒープ確保から `216 MB` 超 (`color` 単体は `900 MB` 超) を削減 |
+| `COLRv1` 検証 | 描画時のスタック `hb_decycler_t` と `depth_left` で O(訪問ノード) 検査 | `Scratch::default()` 毎文字生成により [v1_fits](../../../../crates/sofel-read/src/colr.rs#L1088) が毎回全走査 | 混合 CPU 約 `23` から `25%` 削減、`colrv1` 単体の最大 `47x` 差を解消 |
+| `tricky` 判定 | `tt_face_init` で 1 回計算し `FT_FACE_FLAG_TRICKY` にキャッシュ | [tt_policy::tricky](../../../../crates/sofel-outline/src/tt_policy.rs#L125) が毎グリフ `name` テーブルを線形走査 | 混合 CPU 約 `10` から `11%` 削減、ヒント単体 `35` から `40%` 削減 |
+| TrueType VM | `TT_Size` に配列と `fpgm` を保持、`TT_Load_Context` で再利用 | [prepare_programs](../../../../crates/sofel-outline/src/tt_hint.rs#L673) と `execute_glyph` が毎文字 `fpgm`、`BTreeMap`、`HintPoint` を確保 | 混合ヒープ確保から `276 MB` 規模の `tt_hint` 割り当てを大幅削減 |
+| 自動ヒンタ | `AF_FaceGlobalsRec` で Unicode マップ保持、固定配列スタック利用 | [unicode_subtable](../../../../crates/sofel-outline/src/autofit/mod.rs#L492)、`metrics.clone()`、`x` と `y` を毎文字確保 | 混合ヒープ確保 `34 MB` (`54,377` 回) 超の削減と前処理高速化 |
+| カラーと PNG | プール再利用 (`surface_cache` / `clip_cache`)、矩形短絡、ストリーム直読 | [PaintMask::intersect](../../../../crates/sofel-raster/src/paint_mask.rs#L134) と PNG/inflate が都度 `Vec` 確保 | 混合ヒープ確保から `216 MB` 超 (`color` 単体は `900 MB` 超) を削減 |
