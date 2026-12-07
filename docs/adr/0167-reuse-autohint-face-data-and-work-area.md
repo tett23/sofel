@@ -1,6 +1,6 @@
 # ADR 0167: 自動ヒンタのフェイスの情報と作業領域を、作業領域の値で再利用する
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 

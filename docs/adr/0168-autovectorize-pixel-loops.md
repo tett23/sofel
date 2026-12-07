@@ -1,6 +1,6 @@
 # ADR 0168: 画素と展開のループを、unsafe を使わずに自動ベクトル化できる形に書きかえる
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 

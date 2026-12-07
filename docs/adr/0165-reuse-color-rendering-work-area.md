@@ -1,6 +1,6 @@
 # ADR 0165: カラー描画の検証結果と作業領域を、呼び出し側が持つ値で再利用する
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
