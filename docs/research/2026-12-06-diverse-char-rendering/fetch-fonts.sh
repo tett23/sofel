@@ -48,7 +48,9 @@ while IFS="$tab" read -r fname url member digest bytes _license || [ -n "${fname
   fi
   ex=$stage/extract
   rm -rf "$ex" && mkdir -p "$ex"
-  unzip -q -j "$zip" "*/$member" "$member" -d "$ex" 2>/dev/null || unzip -q -j "$zip" "$member" -d "$ex"
+  # unzip exits 11 when one of the two patterns matches nothing, even if
+  # the other one extracted the member, so check for the file itself.
+  unzip -q -j "$zip" "*/$member" "$member" -d "$ex" 2>/dev/null || [ -f "$ex/$member" ] || unzip -q -j "$zip" "$member" -d "$ex"
   verify "$ex/$fname" "$digest" "$bytes" || {
     echo "fetch-fonts.sh: SHA-256 or byte mismatch for $fname" >&2
     exit 1
