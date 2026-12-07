@@ -516,6 +516,7 @@ impl Interpreter {
         ppem: u16,
         target: HintTarget,
         version: u8,
+        tricky: bool,
     ) -> Result<(Self, usize), super::OutlineError> {
         Self::prepare(
             instance,
@@ -527,7 +528,8 @@ impl Interpreter {
                 stretched: false,
                 variation: !instance.location().ft_default(),
                 symmetric_smoothing: false,
-                tricky: false,
+                // The caller's per-face judgment (ADR 0166).
+                tricky,
             },
         )
         .map_err(|_| super::OutlineError::InvalidOutline)
@@ -630,7 +632,6 @@ impl Interpreter {
             .unwrap_or_default();
         let mut grid_fit = maxima.max_size_of_instructions != 0;
         if engine.version == 40 {
-            engine.tricky = super::tt_policy::tricky(font);
             engine.symmetric_smoothing = !grid_fit || ppem > 20;
             if let Some(flags) = font
                 .table(Tag::new(b"gasp"))
