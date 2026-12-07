@@ -63,7 +63,7 @@ mod composite;
 pub use composite::composite_pixel;
 mod paint_mask;
 pub use color_gradient::ColorGradient;
-pub use paint_mask::PaintMask;
+pub use paint_mask::{MaskCells, PaintMask};
 
 pub use blend::{BgraImage, RgbaImage, blend_layer, blend_sampled, unpremultiply_bgra_to_rgba};
 

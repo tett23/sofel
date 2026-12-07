@@ -5,8 +5,8 @@ use std::io::Write;
 use sofel_color::PaintOptions;
 use sofel_font::{BareCffFace, Face, Font, Type1Face, type42::Type42Face, var::Location};
 use sofel_glyph_render::{
-    self as glyph, FaceImage, RenderedImage, TextImageError, compose_color_glyphs,
-    render_glyph_color, render_text_color, render_text_gray_face, render_text_gray_sfnt,
+    self as glyph, ColorScratch, FaceImage, RenderedImage, TextImageError, compose_color_glyphs,
+    render_glyph_color_with, render_text_color, render_text_gray_face, render_text_gray_sfnt,
 };
 use sofel_outline::{OutlineError, Outlines, Scratch};
 use sofel_raster::{Rasterizer, RgbaImage};
@@ -91,6 +91,7 @@ pub(crate) fn draw_type42_color(
     let inner = face.inner_font();
     let outlines = Outlines::new(inner.instance(location));
     let mut scratch = Scratch::default();
+    let mut color = ColorScratch::default();
     let mut raster = Rasterizer::new();
     let image = compose_color_glyphs(
         &glyphs,
@@ -99,13 +100,14 @@ pub(crate) fn draw_type42_color(
             let embedded = face.embedded_glyph(glyph).ok_or(TextImageError::Render(
                 glyph::RenderError::Outline(OutlineError::InvalidGlyphIndex),
             ))?;
-            render_glyph_color(
+            render_glyph_color_with(
                 &outlines,
                 embedded,
                 options.ppem,
                 options,
                 allow_bitmap_strike,
                 &mut scratch,
+                &mut color,
                 &mut raster,
             )
             .map_err(TextImageError::from)

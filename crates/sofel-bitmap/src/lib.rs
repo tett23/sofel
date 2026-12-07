@@ -529,11 +529,32 @@ pub fn draw_bitmap(
     glyph: u32,
     out: &mut [u8],
 ) -> Result<BitmapLayout, BitmapError> {
+    draw_bitmap_with(
+        font,
+        strike,
+        glyph,
+        out,
+        &mut sofel_png::Scratch::default(),
+        &mut sofel_png::Image::default(),
+    )
+}
+
+/// [`draw_bitmap`] decoding PNG images with the caller's work memory:
+/// `png` and the pixels of `decoded` are reused across glyphs (ADR 0165).
+/// Their previous contents do not change the result.
+pub fn draw_bitmap_with(
+    font: &Font<'_>,
+    strike: &Strike,
+    glyph: u32,
+    out: &mut [u8],
+    png: &mut sofel_png::Scratch,
+    decoded: &mut sofel_png::Image,
+) -> Result<BitmapLayout, BitmapError> {
     if let Some(image) = glyph_bitmap(font, strike, glyph)
         && (matches!(image.format, BitmapFormat::Ebdt(17..=19))
             || image.format == BitmapFormat::Sbix(Tag::new(b"png ")))
     {
-        return png_bitmap(font, strike, glyph, &image, Some(out));
+        return png_bitmap(font, strike, glyph, &image, Some((out, png, decoded)));
     }
     match ft_source(font) {
         Some(Source::Eblc(_, view, data)) => decode::decode(
@@ -578,7 +599,7 @@ fn png_bitmap(
     strike: &Strike,
     glyph: u32,
     image: &GlyphBitmap<'_>,
-    out: Option<&mut [u8]>,
+    out: Option<(&mut [u8], &mut sofel_png::Scratch, &mut sofel_png::Image)>,
 ) -> Result<BitmapLayout, BitmapError> {
     let (width, rows) = png_size(image.data);
     if width == 0
@@ -604,12 +625,12 @@ fn png_bitmap(
         pixel_mode: PixelMode::Bgra,
         metrics,
     };
-    if let Some(out) = out {
+    if let Some((out, png, decoded)) = out {
         let bytes = out
             .get_mut(..layout.len())
             .ok_or(BitmapError::BufferTooSmall(layout.len()))?;
-        let decoded =
-            sofel_png::decode(image.data, layout.len() / 4).map_err(|_| BitmapError::Invalid)?;
+        sofel_png::decode_into(image.data, layout.len() / 4, png, decoded)
+            .map_err(|_| BitmapError::Invalid)?;
         bytes.copy_from_slice(&decoded.bgra);
         if image.flipped {
             for row in bytes.chunks_exact_mut(layout.pitch as usize) {

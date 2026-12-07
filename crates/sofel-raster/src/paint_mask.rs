@@ -6,7 +6,7 @@
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss
 )]
-use alloc::{vec, vec::Vec};
+use alloc::vec::Vec;
 use sofel_geom::{Pen, Point, PointF, Transform};
 
 fn middle(a: PointF, b: PointF) -> PointF {
@@ -29,6 +29,12 @@ struct Edge {
     slope: i64,
     wind: i64,
 }
+/// The cells of [`PaintMask::intersect`]: one change and area for every
+/// pixel. Keep it and reuse it across glyphs (ADR 0165); its contents
+/// never change a result.
+#[derive(Clone, Default, Debug)]
+pub struct MaskCells(Vec<(i64, i64)>);
+
 /// A glyph clip assembled from transformed, unscaled outline points.
 pub struct PaintMask {
     matrix: Transform,
@@ -117,13 +123,15 @@ impl PaintMask {
         self.cubic(a, ab, abc, mid, depth + 1);
         self.cubic(mid, bcd, cd, d, depth + 1);
     }
-    /// Multiply top-down parent coverage by the nonzero-winding glyph coverage.
+    /// Multiply top-down parent coverage by the nonzero-winding glyph
+    /// coverage, accumulating in `cells`.
     pub fn intersect(
         &self,
         left: i32,
         top: i32,
         width: usize,
         parent: &mut [u8],
+        cells: &mut MaskCells,
         budget: &mut usize,
     ) -> Option<()> {
         if self.exhausted || width == 0 || !parent.len().is_multiple_of(width) {
@@ -131,7 +139,9 @@ impl PaintMask {
         }
         let rows = parent.len() / width;
         // Walk only edges whose vertical extent intersects the mask.
-        let mut cells = vec![(0i64, 0i64); parent.len()];
+        let cells = &mut cells.0;
+        cells.clear();
+        cells.resize(parent.len(), (0, 0));
         for e in &self.edges {
             let bottom = i64::from(top) - i64::try_from(rows).ok()?;
             for row in (e.y >> 8).max(bottom)..((e.end + 255) >> 8).min(i64::from(top)) {

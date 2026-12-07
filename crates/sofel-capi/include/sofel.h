@@ -3284,6 +3284,67 @@ int32_t sofel_render_color_glyph(const sofel_font_t *font, const sofel_location_
                                  uint32_t *is_color);
 
 /*
+ * The work memory of color rendering: the remembered COLR version 1
+ * check, the clip masks and group surfaces of COLRv1 paint, and the PNG
+ * and zlib buffers of CBDT and sbix images. Owned by the caller; one per
+ * thread, reused across glyphs and fonts. Its contents never change the
+ * pixels. The COLR check is keyed by the table's address and length:
+ * clear the work area (or make a new one) before drawing from a font
+ * placed where a destroyed font was.
+ */
+typedef struct sofel_color_scratch sofel_color_scratch_t;
+
+/*
+ * Makes an empty color work area.
+ *
+ * Rust: none
+ * HarfBuzz: none
+ * FreeType: none
+ */
+sofel_color_scratch_t *sofel_color_scratch_create(void);
+
+/*
+ * Forgets the remembered COLR check of a color work area, keeping its
+ * buffers.
+ *
+ * Errors: SOFEL_ERROR_NULL for NULL.
+ *
+ * Rust: sofel_glyph_render::ColorScratch::clear, sofel_color::Scratch::clear
+ * HarfBuzz: none
+ * FreeType: none
+ */
+int32_t sofel_color_scratch_clear(sofel_color_scratch_t *scratch);
+
+/*
+ * Frees a color work area. Does nothing for NULL.
+ *
+ * Rust: none
+ * HarfBuzz: none
+ * FreeType: none
+ */
+void sofel_color_scratch_destroy(sofel_color_scratch_t *scratch);
+
+/*
+ * sofel_render_color_glyph with a color work area reused across glyphs
+ * (sofel ADR 0165). The pixels, box and errors are those of
+ * sofel_render_color_glyph; SOFEL_ERROR_NULL also for a NULL `color`.
+ *
+ * Rust: sofel_glyph_render::render_color_with
+ * HarfBuzz: none
+ * FreeType: FT_Load_Glyph (FT_LOAD_COLOR), FT_Render_Glyph
+ */
+int32_t sofel_render_color_glyph_with(const sofel_font_t *font,
+                                      const sofel_location_t *location,
+                                      uint32_t glyph, uint16_t ppem,
+                                      uint16_t palette, const sofel_color_t *custom_colors,
+                                      size_t n_custom, sofel_color_t foreground,
+                                      sofel_outline_scratch_t *scratch,
+                                      sofel_color_scratch_t *color,
+                                      sofel_rasterizer_t *rasterizer, uint8_t *pixels,
+                                      size_t capacity, size_t *len, int32_t *box,
+                                      uint32_t *is_color);
+
+/*
  * Blends an 8-bit coverage bitmap (src_*, rows from the top, src_width
  * bytes a row) in `color` over a premultiplied BGRA image, as FreeType's
  * tt_face_colr_blend_layer: box is the image's left, top, width and rows

@@ -115,6 +115,11 @@ pub struct SofelOutlineScratch {
     scratch: Scratch,
 }
 
+/// `sofel_color_scratch_t`.
+pub struct SofelColorScratch {
+    color: sofel_glyph_render::ColorScratch,
+}
+
 /// C representation of one module's stem darkening properties.
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -4480,11 +4485,12 @@ fn render_color_glyph(
     ppem: u16,
     request: ColorRequest<'_>,
     scratch: Option<&mut SofelOutlineScratch>,
+    color: &mut sofel_glyph_render::ColorScratch,
     rasterizer: Option<&mut SofelRasterizer>,
     out: BitmapOut<'_>,
     is_color: Option<&mut u32>,
 ) -> Status {
-    use sofel_glyph_render::{ColorGlyph, render_color};
+    use sofel_glyph_render::{ColorGlyph, render_color_with};
     let (font, scratch, r) = (some(font)?, some(scratch)?, some(rasterizer)?);
     let is_color = some(is_color)?;
     out.check()?;
@@ -4500,12 +4506,13 @@ fn render_color_glyph(
         ppem: 0,
     };
     let mut image = sofel_raster::BgraImage::default();
-    let drawn = render_color(
+    let drawn = render_color_with(
         &outlines_at(font, location),
         GlyphId(glyph),
         ppem,
         &options,
         &mut scratch.scratch,
+        color,
         &mut r.raster,
         &mut image,
     )
@@ -4575,8 +4582,122 @@ pub unsafe extern "C" fn sofel_render_color_glyph(
         foreground,
     };
     status(render_color_glyph(
-        font, location, glyph, ppem, request, scratch, rasterizer, out, is_color,
+        font,
+        location,
+        glyph,
+        ppem,
+        request,
+        scratch,
+        &mut sofel_glyph_render::ColorScratch::default(),
+        rasterizer,
+        out,
+        is_color,
     ))
+}
+
+/// `sofel_color_scratch_create`.
+#[unsafe(no_mangle)]
+pub extern "C" fn sofel_color_scratch_create() -> *mut SofelColorScratch {
+    Box::into_raw(Box::new(SofelColorScratch {
+        color: sofel_glyph_render::ColorScratch::default(),
+    }))
+}
+
+/// `sofel_color_scratch_clear`.
+///
+/// # Safety
+///
+/// `scratch` is NULL or a live color work area not in use elsewhere.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sofel_color_scratch_clear(scratch: *mut SofelColorScratch) -> i32 {
+    // SAFETY: the caller's conditions.
+    let scratch = unsafe { w(scratch) };
+    status((|| {
+        some(scratch)?.color.clear();
+        Ok(())
+    })())
+}
+
+/// `sofel_color_scratch_destroy`.
+///
+/// # Safety
+///
+/// `scratch` is NULL or from `sofel_color_scratch_create`, not yet
+/// destroyed and not in use.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sofel_color_scratch_destroy(scratch: *mut SofelColorScratch) {
+    if !scratch.is_null() {
+        // SAFETY: the pointer came from Box::into_raw and is dropped once.
+        drop(unsafe { Box::from_raw(scratch) });
+    }
+}
+
+/// `sofel_render_color_glyph_with`.
+///
+/// # Safety
+///
+/// As [`sofel_render_color_glyph`]; `color` is NULL or a live color work
+/// area not in use elsewhere.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sofel_render_color_glyph_with(
+    font: *const SofelFont,
+    location: *const SofelLocation,
+    glyph: u32,
+    ppem: u16,
+    palette: u16,
+    custom_colors: *const color::CColor,
+    n_custom: usize,
+    foreground: color::CColor,
+    scratch: *mut SofelOutlineScratch,
+    color: *mut SofelColorScratch,
+    rasterizer: *mut SofelRasterizer,
+    pixels: *mut u8,
+    capacity: usize,
+    len: *mut usize,
+    box_: *mut i32,
+    is_color: *mut u32,
+) -> i32 {
+    // SAFETY: the caller's conditions.
+    let (font, location, scratch, color_scratch, rasterizer, pixels, len, b, is_color) = unsafe {
+        (
+            r(font),
+            r(location),
+            w(scratch),
+            w(color),
+            w(rasterizer),
+            out_array(pixels, capacity),
+            w(len),
+            ints::<4>(box_),
+            w(is_color),
+        )
+    };
+    let custom = if custom_colors.is_null() {
+        None
+    } else {
+        // SAFETY: not NULL; the caller's conditions.
+        Some(unsafe { core::slice::from_raw_parts(custom_colors, n_custom) })
+    };
+    let out = BitmapOut { pixels, len, b };
+    let request = ColorRequest {
+        palette,
+        custom,
+        foreground,
+    };
+    status((|| {
+        let color_scratch = some(color_scratch)?;
+        render_color_glyph(
+            font,
+            location,
+            glyph,
+            ppem,
+            request,
+            scratch,
+            &mut color_scratch.color,
+            rasterizer,
+            out,
+            is_color,
+        )
+    })())
 }
 
 fn blend(
