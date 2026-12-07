@@ -12,6 +12,76 @@
 )]
 #![cfg_attr(test, allow(clippy::unwrap_used))]
 
+use alloc::{borrow::Cow, boxed::Box, collections::BTreeMap, sync::Arc};
+
+type Bodies<K> = BTreeMap<K, Box<[u8]>>;
+
+/// FDEF or IDEF bodies (root ADR 0144). A finished preparation program
+/// publishes its bodies into `shared`, which clones of the prepared
+/// interpreter share. While a program runs, `execute` lends `shared` to its
+/// frames, so calls borrow those bodies without touching a reference count.
+/// The running program defines into `local`, which shadows `shared`.
+#[derive(Clone)]
+struct Definitions<K> {
+    shared: Option<Arc<Bodies<K>>>,
+    local: Bodies<K>,
+}
+
+impl<K: Ord + Copy> Definitions<K> {
+    const fn new() -> Self {
+        Self {
+            shared: None,
+            local: BTreeMap::new(),
+        }
+    }
+
+    fn define(&mut self, key: K, body: &[u8]) {
+        self.local.insert(key, Box::from(body));
+    }
+
+    /// Moves the bodies defined so far into the shared set.
+    fn publish(&mut self) {
+        if self.local.is_empty() {
+            return;
+        }
+        let local = core::mem::take(&mut self.local);
+        match &mut self.shared {
+            Some(shared) => Arc::make_mut(shared).extend(local),
+            None => self.shared = Some(Arc::new(local)),
+        }
+    }
+
+    /// The body for `key`, given the lent shared set. A local body is
+    /// copied, since the program it runs may redefine `key`.
+    fn body<'a>(&self, shared: Option<&'a Bodies<K>>, key: K) -> Option<Cow<'a, [u8]>> {
+        match self.local.get(&key) {
+            Some(body) => Some(Cow::Owned(body.to_vec())),
+            None => shared?.get(&key).map(|body| Cow::Borrowed(&**body)),
+        }
+    }
+
+    fn contains(&self, shared: Option<&Bodies<K>>, key: K) -> bool {
+        self.local.contains_key(&key) || shared.is_some_and(|shared| shared.contains_key(&key))
+    }
+
+    fn len(&self, shared: Option<&Bodies<K>>) -> usize {
+        let shared_len = shared.map_or(0, BTreeMap::len);
+        let local_only = self
+            .local
+            .keys()
+            .filter(|key| !shared.is_some_and(|shared| shared.contains_key(key)))
+            .count();
+        shared_len.saturating_add(local_only)
+    }
+}
+
+/// The shared definitions that `execute` lends to the frames it runs.
+#[derive(Clone, Copy, Default)]
+struct Published<'a> {
+    functions: Option<&'a Bodies<u16>>,
+    instructions: Option<&'a Bodies<u8>>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -451,9 +521,9 @@ pub(crate) struct Interpreter {
     projection: [i64; 2],
     dual_projection: [i64; 2],
     freedom: [i64; 2],
-    instructions: alloc::collections::BTreeMap<u8, alloc::rc::Rc<[u8]>>,
+    instructions: Definitions<u8>,
     instruction_def_limit: Option<u16>,
-    functions: alloc::collections::BTreeMap<u16, alloc::rc::Rc<[u8]>>,
+    functions: Definitions<u16>,
     rounding: Rounding,
     storage: alloc::vec::Vec<i64>,
     cvt: alloc::vec::Vec<i64>,
@@ -498,9 +568,9 @@ impl Interpreter {
             projection: [16384, 0],
             dual_projection: [16384, 0],
             freedom: [16384, 0],
-            instructions: alloc::collections::BTreeMap::new(),
+            instructions: Definitions::new(),
             instruction_def_limit: None,
-            functions: alloc::collections::BTreeMap::new(),
+            functions: Definitions::new(),
             rounding: Rounding::Grid,
             scale,
             cvt: varied_cvt
@@ -695,11 +765,15 @@ impl Interpreter {
         font_vm.execute(font_program, &mut alloc::vec::Vec::new(), limit)?;
         vm.functions = font_vm.functions;
         vm.instructions = font_vm.instructions;
+        vm.functions.publish();
+        vm.instructions.publish();
         vm.ppem = [ppem; 2];
         vm.point_size = i64::from(ppem) * 64;
         vm.in_prep = true;
         vm.execute(prep, &mut alloc::vec::Vec::new(), limit)?;
         vm.in_prep = false;
+        vm.functions.publish();
+        vm.instructions.publish();
         Ok((vm, limit))
     }
 
@@ -942,13 +1016,23 @@ impl Interpreter {
         stack: &mut alloc::vec::Vec<i64>,
         max_stack: usize,
     ) -> Result<(), Error> {
-        self.execute_frame(code, stack, max_stack, 0, &mut 1_000_000)
+        let functions = self.functions.shared.take();
+        let instructions = self.instructions.shared.take();
+        let published = Published {
+            functions: functions.as_deref(),
+            instructions: instructions.as_deref(),
+        };
+        let result = self.execute_frame(code, published, stack, max_stack, 0, &mut 1_000_000);
+        self.functions.shared = functions;
+        self.instructions.shared = instructions;
+        result
     }
 
     #[allow(clippy::arithmetic_side_effects)]
     fn execute_frame(
         &mut self,
         mut code: &[u8],
+        published: Published<'_>,
         stack: &mut alloc::vec::Vec<i64>,
         max_stack: usize,
         depth: usize,
@@ -1574,8 +1658,8 @@ impl Interpreter {
                     let instruction_id = if op == 0x89 {
                         let opcode = u8::try_from(id).map_err(|_| Error::InvalidReference)?;
                         let limit = self.instruction_def_limit.ok_or(Error::InvalidOpcode)?;
-                        if !self.instructions.contains_key(&opcode)
-                            && self.instructions.len() >= usize::from(limit)
+                        if !self.instructions.contains(published.instructions, opcode)
+                            && self.instructions.len(published.instructions) >= usize::from(limit)
                         {
                             return Err(Error::InvalidReference);
                         }
@@ -1588,11 +1672,11 @@ impl Interpreter {
                         let size = start.len() - code.len();
                         match next(&mut code)?.opcode {
                             0x2d => {
-                                let body = alloc::rc::Rc::from(&start[..size]);
+                                let body = &start[..size];
                                 if let Some(opcode) = instruction_id {
-                                    self.instructions.insert(opcode, body);
+                                    self.instructions.define(opcode, body);
                                 } else {
-                                    self.functions.insert(id, body);
+                                    self.functions.define(id, body);
                                 }
                                 break;
                             }
@@ -1611,8 +1695,7 @@ impl Interpreter {
                     };
                     let body = self
                         .functions
-                        .get(&id)
-                        .cloned()
+                        .body(published.functions, id)
                         .ok_or(Error::InvalidReference)?;
                     if depth >= 32 {
                         return Err(Error::StackOverflow);
@@ -1620,7 +1703,14 @@ impl Interpreter {
                     for _ in 0..count {
                         // ENDF consumes an instruction even for an empty body.
                         *remaining = remaining.checked_sub(1).ok_or(Error::ExecutionLimit)?;
-                        self.execute_frame(&body, stack, max_stack, depth + 1, remaining)?;
+                        self.execute_frame(
+                            &body,
+                            published,
+                            stack,
+                            max_stack,
+                            depth + 1,
+                            remaining,
+                        )?;
                     }
                 }
                 0x40 | 0x41 | 0xb0..=0xbf => {
@@ -1773,14 +1863,13 @@ impl Interpreter {
                 op @ (0x28 | 0x7b | 0x83 | 0x84 | 0x8f..=0xaf) => {
                     let body = self
                         .instructions
-                        .get(&op)
-                        .cloned()
+                        .body(published.instructions, op)
                         .ok_or(Error::InvalidOpcode)?;
                     if depth >= 32 {
                         return Err(Error::StackOverflow);
                     }
                     *remaining = remaining.checked_sub(1).ok_or(Error::ExecutionLimit)?;
-                    self.execute_frame(&body, stack, max_stack, depth + 1, remaining)?;
+                    self.execute_frame(&body, published, stack, max_stack, depth + 1, remaining)?;
                 }
                 _ => return Err(Error::InvalidOpcode),
             }
@@ -1946,6 +2035,41 @@ fn adr0064_i1_control_values_scale_font_units_and_preserve_pixel_units() {
     )
     .unwrap();
     assert_eq!(stack, [11, -11, 5, 9]);
+}
+
+#[test]
+fn adr0144_i1_functions_defined_inside_published_calls_stay_with_the_running_copy() {
+    let mut vm = Interpreter::new(0, &[], 0x10000);
+    let mut stack = alloc::vec::Vec::new();
+    // Function 1 jumps into its own PUSHB data, which reads FDEF, ADD and
+    // ENDF from there, so a call defines the function on the stack as ADD.
+    vm.execute(
+        &[
+            0xb0, 1, 0x2c, 0xb0, 3, 0x1c, 0xb3, 0, 0x2c, 0x60, 0x2d, 0x2d,
+        ],
+        &mut stack,
+        8,
+    )
+    .unwrap();
+    vm.functions.publish();
+    let published = vm.clone();
+    vm.execute(&[0xb1, 9, 1, 0x2b], &mut stack, 8).unwrap();
+    vm.execute(&[0xb2, 2, 3, 9, 0x2b], &mut stack, 8).unwrap();
+    assert_eq!(stack, [5]);
+    let mut other = published.clone();
+    assert_eq!(
+        other.execute(&[0xb0, 9, 0x2b], &mut stack, 8),
+        Err(Error::InvalidReference)
+    );
+    // Redefining function 1 inside its own call leaves the running body.
+    other
+        .execute(&[0xb0, 1, 0xb0, 1, 0x2b], &mut stack, 8)
+        .unwrap();
+    assert_eq!(stack, [5]);
+    other
+        .execute(&[0xb2, 4, 6, 1, 0x2b], &mut stack, 8)
+        .unwrap();
+    assert_eq!(stack, [5, 10]);
 }
 
 #[test]
@@ -2664,7 +2788,14 @@ fn adr0064_i1_relative_jumps_count_from_opcode_and_obey_execution_limit() {
     let mut values = alloc::vec![];
     let mut budget = 7;
     assert_eq!(
-        vm.execute_frame(&[0xb8, 0xff, 0xfd, 0x1c], &mut values, 1, 0, &mut budget),
+        vm.execute_frame(
+            &[0xb8, 0xff, 0xfd, 0x1c],
+            Published::default(),
+            &mut values,
+            1,
+            0,
+            &mut budget
+        ),
         Err(Error::ExecutionLimit)
     );
     assert_eq!(budget, 0);
