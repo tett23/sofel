@@ -24,6 +24,19 @@ fn adler32(data: &[u8]) -> u32 {
 /// # Errors
 /// Rejects preset dictionaries, malformed data, oversized output and invalid checksums.
 pub fn zlib(data: &[u8], limit: usize) -> Result<Vec<u8>> {
+    let mut out = Vec::new();
+    zlib_into(data, limit, &mut out)?;
+    Ok(out)
+}
+
+/// [`zlib`] into `out`, reusing its allocation. `out` is cleared first,
+/// so the result does not depend on its previous contents; after an
+/// error its contents are unspecified.
+///
+/// # Errors
+/// As [`zlib`].
+pub fn zlib_into(data: &[u8], limit: usize, out: &mut Vec<u8>) -> Result<()> {
+    out.clear();
     let (&[cmf, flg], body) = data.split_first_chunk::<2>().ok_or(Error::Invalid)?;
     if cmf & 15 != 8
         || cmf >> 4 > 7
@@ -33,20 +46,14 @@ pub fn zlib(data: &[u8], limit: usize) -> Result<Vec<u8>> {
         return Err(Error::Invalid);
     }
     let (payload, footer) = body.split_last_chunk::<4>().ok_or(Error::Invalid)?;
-    let mut out = Vec::new();
-    if blocks::decode(
-        payload,
-        &mut out,
-        limit,
-        1usize << 8u8.saturating_add(cmf >> 4),
-    )? != payload.len()
+    if blocks::decode(payload, out, limit, 1usize << 8u8.saturating_add(cmf >> 4))? != payload.len()
     {
         return Err(Error::Invalid);
     }
-    if adler32(&out) != u32::from_be_bytes(*footer) {
+    if adler32(out) != u32::from_be_bytes(*footer) {
         return Err(Error::Checksum);
     }
-    Ok(out)
+    Ok(())
 }
 
 fn member_data(header: &[u8]) -> Result<&[u8]> {

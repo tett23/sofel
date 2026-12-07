@@ -9,7 +9,7 @@ mod pixels;
 use pixels::Header;
 
 /// A decoded PNG, in top-down premultiplied BGRA order.
-#[derive(Debug)]
+#[derive(Clone, Default, Debug)]
 pub struct Image {
     /// Width in pixels.
     pub width: u32,
@@ -30,12 +30,40 @@ pub enum Error {
 }
 type Result<T> = core::result::Result<T, Error>;
 
+/// The work memory of the `_into` decoders: the joined `IDAT` data, the
+/// inflated rows and the two unfiltered rows. Keep it and reuse it
+/// across images (ADR 0165); its contents never change a result.
+#[derive(Clone, Default, Debug)]
+pub struct Scratch {
+    compressed: Vec<u8>,
+    raw: Vec<u8>,
+    previous: Vec<u8>,
+    current: Vec<u8>,
+}
+
 /// Decodes a complete static PNG, bounding output by `max_pixels`.
 ///
 /// # Errors
 /// Returns an error for corrupt data, unsupported critical chunks or excess output.
 pub fn decode(input: &[u8], max_pixels: usize) -> Result<Image> {
-    decode_with(input, max_pixels, |color, alpha| {
+    let mut image = Image::default();
+    decode_into(input, max_pixels, &mut Scratch::default(), &mut image)?;
+    Ok(image)
+}
+
+/// [`decode`] into `image`, reusing its pixel allocation and `scratch`.
+/// The result does not depend on the previous contents of either; after
+/// an error `image` is unspecified.
+///
+/// # Errors
+/// As [`decode`].
+pub fn decode_into(
+    input: &[u8],
+    max_pixels: usize,
+    scratch: &mut Scratch,
+    image: &mut Image,
+) -> Result<()> {
+    decode_with(input, max_pixels, scratch, image, |color, alpha| {
         let t = u32::from(color)
             .saturating_mul(u32::from(alpha))
             .saturating_add(128);
@@ -48,7 +76,23 @@ pub fn decode(input: &[u8], max_pixels: usize) -> Result<Image> {
 /// # Errors
 /// Returns the same validation and resource errors as [`decode`].
 pub fn decode_for_paint(input: &[u8], max_pixels: usize) -> Result<Image> {
-    decode_with(input, max_pixels, |color, alpha| {
+    let mut image = Image::default();
+    decode_for_paint_into(input, max_pixels, &mut Scratch::default(), &mut image)?;
+    Ok(image)
+}
+
+/// [`decode_for_paint`] into `image`, reusing its pixel allocation and
+/// `scratch`, as [`decode_into`].
+///
+/// # Errors
+/// As [`decode`].
+pub fn decode_for_paint_into(
+    input: &[u8],
+    max_pixels: usize,
+    scratch: &mut Scratch,
+    image: &mut Image,
+) -> Result<()> {
+    decode_with(input, max_pixels, scratch, image, |color, alpha| {
         u8::try_from(
             u32::from(color)
                 .saturating_mul(u32::from(alpha))
@@ -59,20 +103,24 @@ pub fn decode_for_paint(input: &[u8], max_pixels: usize) -> Result<Image> {
     })
 }
 
-fn decode_with(input: &[u8], max_pixels: usize, premultiply: fn(u8, u8) -> u8) -> Result<Image> {
-    let mut image = decode_rgba(input, max_pixels)?;
-    for pixel in image.rgba.as_chunks_mut::<4>().0 {
+fn decode_with(
+    input: &[u8],
+    max_pixels: usize,
+    scratch: &mut Scratch,
+    image: &mut Image,
+    premultiply: fn(u8, u8) -> u8,
+) -> Result<()> {
+    let (width, height) = decode_pixels(input, max_pixels, scratch, &mut image.bgra)?;
+    for pixel in image.bgra.as_chunks_mut::<4>().0 {
         let [r, g, b, a] = *pixel;
         *pixel = [premultiply(b, a), premultiply(g, a), premultiply(r, a), a];
     }
-    Ok(Image {
-        width: image.width,
-        height: image.height,
-        bgra: image.rgba,
-    })
+    (image.width, image.height) = (width, height);
+    Ok(())
 }
 
 /// A decoded PNG with unassociated color channels, suitable for a PDF soft mask.
+#[derive(Clone, Default, Debug)]
 pub struct RgbaImage {
     /// Width in pixels.
     pub width: u32,
@@ -87,13 +135,43 @@ pub struct RgbaImage {
 /// # Errors
 /// Returns an error for invalid PNG data or dimensions exceeding the given limit.
 pub fn decode_rgba(input: &[u8], max_pixels: usize) -> Result<RgbaImage> {
+    let mut image = RgbaImage::default();
+    decode_rgba_into(input, max_pixels, &mut Scratch::default(), &mut image)?;
+    Ok(image)
+}
+
+/// [`decode_rgba`] into `image`, reusing its pixel allocation and
+/// `scratch`, as [`decode_into`].
+///
+/// # Errors
+/// As [`decode_rgba`].
+pub fn decode_rgba_into(
+    input: &[u8],
+    max_pixels: usize,
+    scratch: &mut Scratch,
+    image: &mut RgbaImage,
+) -> Result<()> {
+    let (width, height) = decode_pixels(input, max_pixels, scratch, &mut image.rgba)?;
+    (image.width, image.height) = (width, height);
+    Ok(())
+}
+
+/// Writes the straight RGBA samples of `input` to `out` and returns the
+/// width and height.
+fn decode_pixels(
+    input: &[u8],
+    max_pixels: usize,
+    scratch: &mut Scratch,
+    out: &mut Vec<u8>,
+) -> Result<(u32, u32)> {
     let mut rest = input
         .strip_prefix(b"\x89PNG\r\n\x1a\n")
         .ok_or(Error::Invalid)?;
     let mut header = None;
     let mut palette = None;
     let mut transparency = None;
-    let mut compressed = Vec::new();
+    let compressed = &mut scratch.compressed;
+    compressed.clear();
     let mut started = false;
     let mut ended = false;
     loop {
@@ -162,7 +240,8 @@ pub fn decode_rgba(input: &[u8], max_pixels: usize) -> Result<RgbaImage> {
         .iter()
         .try_fold(0usize, |n, p| n.checked_add(p.bytes()?))
         .ok_or(Error::Limit)?;
-    let raw = sofel_inflate::zlib(&compressed, length).map_err(|e| match e {
+    let raw = &mut scratch.raw;
+    sofel_inflate::zlib_into(compressed, length, raw).map_err(|e| match e {
         sofel_inflate::Error::Checksum => Error::Checksum,
         sofel_inflate::Error::Limit => Error::Limit,
         sofel_inflate::Error::Invalid => Error::Invalid,
@@ -170,7 +249,8 @@ pub fn decode_rgba(input: &[u8], max_pixels: usize) -> Result<RgbaImage> {
     if raw.len() != length {
         return Err(Error::Invalid);
     }
-    let mut out = alloc::vec![0;header.output_bytes];
+    out.clear();
+    out.resize(header.output_bytes, 0);
     let mut rest = raw.as_slice();
     for pass in passes {
         let (data, tail) = rest
@@ -181,15 +261,12 @@ pub fn decode_rgba(input: &[u8], max_pixels: usize) -> Result<RgbaImage> {
             data,
             palette.unwrap_or(&[]),
             transparency.unwrap_or(&[]),
-            &mut out,
+            out,
+            (&mut scratch.previous, &mut scratch.current),
         )?;
         rest = tail;
     }
-    Ok(RgbaImage {
-        width: header.width,
-        height: header.height,
-        rgba: out,
-    })
+    Ok((header.width, header.height))
 }
 
 /// Encodes 8-bit grayscale samples (`1` byte per pixel, `0` = black, `255` = white)

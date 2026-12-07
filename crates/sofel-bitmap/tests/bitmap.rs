@@ -257,3 +257,46 @@ fn adr0066_i1_sbit_png_decodes_pixels_and_flips_logical_row() {
         assert_eq!(out[8], 99);
     }
 }
+
+#[test]
+fn adr0165_i4_draw_bitmap_with_ignores_previous_work_area() {
+    let png = vec![
+        137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 2, 0, 0, 0, 1, 8, 6,
+        0, 0, 0, 244, 34, 127, 138, 0, 0, 0, 17, 73, 68, 65, 84, 120, 156, 99, 248, 207, 192, 208,
+        192, 240, 159, 225, 63, 0, 14, 125, 3, 126, 234, 246, 147, 192, 0, 0, 0, 0, 73, 69, 78, 68,
+        174, 66, 96, 130,
+    ];
+    let sb = sbix(
+        1,
+        &[(
+            20,
+            72,
+            vec![
+                None,
+                Some((1, -2, *b"png ", png)),
+                Some((0, 0, *b"flip", vec![0, 1])),
+            ],
+        )],
+    );
+    let bytes = glyph_font_with(&vec![Vec::new(); 3], false, false, vec![(b"sbix", sb)]);
+    let font = Font::new(&bytes, 0).unwrap();
+    let strike = strikes(&font).next().unwrap();
+    let mut png = sofel_png::Scratch::default();
+    let mut image = sofel_png::Image {
+        width: 7,
+        height: 7,
+        bgra: vec![0xa5; 300],
+    };
+    for _ in 0..2 {
+        for id in [1, 2] {
+            let mut expected = [99; 9];
+            let layout = sofel_bitmap::draw_bitmap(&font, &strike, id, &mut expected);
+            let mut out = [99; 9];
+            assert_eq!(
+                sofel_bitmap::draw_bitmap_with(&font, &strike, id, &mut out, &mut png, &mut image),
+                layout
+            );
+            assert_eq!(out, expected);
+        }
+    }
+}

@@ -67,7 +67,8 @@ mod text;
 pub use face::{FaceImage, FaceRenderError, draw_face_outline, render_face};
 pub use text::{
     RenderedImage, TextImageError, compose_color_glyphs, compose_gray_glyphs, render_bitmap_strike,
-    render_glyph_color, render_text_color, render_text_gray_face, render_text_gray_sfnt,
+    render_glyph_color, render_glyph_color_with, render_text_color, render_text_gray_face,
+    render_text_gray_sfnt,
 };
 
 use crate::color_raster::SvgImagePainter;
@@ -436,8 +437,33 @@ fn layer_color(palette: Palette<'_>, cpal: Option<Cpal<'_>>, entry: u16) -> Colo
     color.unwrap_or(Color::new(0, 0, 0, 0))
 }
 
+/// The work memory of color rendering (ADR 0165): the remembered `COLR`
+/// version 1 check, the clip masks and group surfaces of COLRv1 paint,
+/// and the PNG and zlib buffers of `CBDT` and `sbix` images. Keep one
+/// per thread and pass it to [`render_color_with`] for every glyph; its
+/// contents never change the pixels.
+///
+/// The `COLR` check is keyed by the table's address and length. Call
+/// [`ColorScratch::clear`] (or use a new value) before drawing from a
+/// font placed where a freed font was.
+#[derive(Clone, Default, Debug)]
+pub struct ColorScratch {
+    pub(crate) paint: sofel_color::Scratch,
+    pub(crate) work: colr_raster::Work,
+    pub(crate) png: sofel_png::Scratch,
+    pub(crate) decoded: sofel_png::Image,
+}
+
+impl ColorScratch {
+    /// Forgets the remembered `COLR` check, keeping the buffers.
+    pub fn clear(&mut self) {
+        self.paint.clear();
+    }
+}
+
 /// Renders a color glyph using its COLRv1 paint, SVG image or COLRv0 layers,
-/// with the glyph's own gray outline as the fallback.
+/// with the glyph's own gray outline as the fallback. A new
+/// [`ColorScratch`] is made for the call; [`render_color_with`] reuses one.
 ///
 /// # Errors
 ///
@@ -451,17 +477,45 @@ pub fn render_color<'r>(
     raster: &'r mut Rasterizer,
     image: &mut BgraImage,
 ) -> Result<ColorGlyph<'r>, RenderError> {
+    render_color_with(
+        outlines,
+        glyph,
+        ppem,
+        options,
+        scratch,
+        &mut ColorScratch::default(),
+        raster,
+        image,
+    )
+}
+
+/// [`render_color`] with the caller's color work memory, reused across
+/// glyphs (ADR 0165). The pixels and errors are those of [`render_color`].
+///
+/// # Errors
+///
+/// Returns an error when the fallback outline cannot be loaded or rendered.
+#[allow(clippy::too_many_arguments)] // render_color's inputs and the color work memory.
+pub fn render_color_with<'r>(
+    outlines: &Outlines<'_, '_, '_>,
+    glyph: GlyphId,
+    ppem: u16,
+    options: &PaintOptions<'_>,
+    scratch: &mut Scratch,
+    color: &mut ColorScratch,
+    raster: &'r mut Rasterizer,
+    image: &mut BgraImage,
+) -> Result<ColorGlyph<'r>, RenderError> {
     let font = outlines.font();
     image.clear();
-    if let Some(color) = crate::colr_raster::render(outlines, glyph, ppem, options, scratch) {
-        *image = color;
+    if crate::colr_raster::render(outlines, glyph, ppem, options, scratch, color, image) {
         return Ok(ColorGlyph::Color);
     }
+    image.clear();
     if sofel_color::glyph_color_format(font, glyph.0) == Some(sofel_color::ColorFormat::Svg) {
         let mut painter = SvgImagePainter::new(glyph.0, ppem, font.units_per_em(), raster, image);
         painter.set_foreground(options.foreground);
-        let mut color_scratch = sofel_color::Scratch::default();
-        if sofel_color::paint(font, glyph.0, options, &mut color_scratch, &mut painter)
+        if sofel_color::paint(font, glyph.0, options, &mut color.paint, &mut painter)
             == sofel_color::Painted::Svg
             && image.width > 0
             && image.rows > 0

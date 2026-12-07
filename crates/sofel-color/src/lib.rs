@@ -88,6 +88,13 @@ pub struct Scratch {
 }
 
 impl Scratch {
+    /// Forgets the remembered `COLR` check. The check is keyed by the
+    /// table's address and length, so call this (or use a new value)
+    /// before drawing from a font placed where a freed one was (ADR 0165).
+    pub fn clear(&mut self) {
+        self.colr_fits = None;
+    }
+
     /// Whether the version 1 paints of `colr` fit, remembered for the
     /// last table.
     pub(crate) fn v1_fits(&mut self, colr: &sofel_outline::font::read::colr::Colr<'_>) -> bool {
@@ -248,13 +255,19 @@ impl ColorFormats {
 
 /// The color and bitmap formats `font` has, for choosing fonts.
 pub fn color_formats(font: &Font<'_>) -> ColorFormats {
+    color_formats_with(font, &mut Scratch::default())
+}
+
+/// [`color_formats`], with the `COLR` version 1 check remembered in
+/// `scratch` as [`paint`] remembers it (ADR 0165).
+pub fn color_formats_with(font: &Font<'_>, scratch: &mut Scratch) -> ColorFormats {
     use sofel_bitmap::StrikeTable;
     let c = colr(font);
     let mut bits = 0u8;
     if c.is_some_and(|c| c.num_base_glyphs() > 0) {
         bits |= ColorFormats::COLR_V0;
     }
-    if c.is_some_and(|c| c.version() >= 1 && c.num_base_glyph_paints() > 0 && c.v1_fits()) {
+    if c.is_some_and(|c| c.version() >= 1 && c.num_base_glyph_paints() > 0 && scratch.v1_fits(&c)) {
         bits |= ColorFormats::COLR_V1;
     }
     if palette_count(font) > 0 {

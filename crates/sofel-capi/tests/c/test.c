@@ -1896,6 +1896,29 @@ static void test_color(void) {
     CHECK(is_color == 0 && n == (size_t)box[2] * box[3]);
     CHECK(sofel_render_color_glyph(font, NULL, 2, 10, 0, NULL, 0, fg, scratch, raster, px, sizeof px, &n,
                                    box, NULL) == SOFEL_ERROR_NULL);
+    {
+      /* One color work area carried across glyphs gives the same pixels
+         (sofel ADR 0165). */
+      sofel_color_scratch_t *color = sofel_color_scratch_create();
+      uint8_t again[1024];
+      int32_t box2[4];
+      size_t n2;
+      uint32_t is_color2 = 9;
+      for (uint32_t g = 1; g <= 2; g++) {
+        CHECK(sofel_render_color_glyph(font, NULL, g, 10, 0, NULL, 0, fg, scratch, raster, px, sizeof px,
+                                       &n, box, &is_color) == SOFEL_OK);
+        CHECK(sofel_render_color_glyph_with(font, NULL, g, 10, 0, NULL, 0, fg, scratch, color, raster,
+                                            again, sizeof again, &n2, box2, &is_color2) == SOFEL_OK);
+        CHECK(n2 == n && is_color2 == is_color && memcmp(box2, box, sizeof box) == 0 &&
+              memcmp(again, px, n) == 0);
+      }
+      CHECK(sofel_color_scratch_clear(color) == SOFEL_OK);
+      CHECK(sofel_color_scratch_clear(NULL) == SOFEL_ERROR_NULL);
+      CHECK(sofel_render_color_glyph_with(font, NULL, 2, 10, 0, NULL, 0, fg, scratch, NULL, raster, again,
+                                          sizeof again, &n2, box2, &is_color2) == SOFEL_ERROR_NULL);
+      sofel_color_scratch_destroy(color);
+      sofel_color_scratch_destroy(NULL);
+    }
     sofel_rasterizer_destroy(raster);
     sofel_outline_scratch_destroy(scratch);
   }

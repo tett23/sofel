@@ -3,8 +3,8 @@
 use alloc::vec::Vec;
 use core::{cell::RefCell, fmt};
 
-use sofel_bitmap::{PixelMode, bitmap_layout, draw_bitmap, match_strike};
-use sofel_color::{PaintOptions, Scratch as ColorScratch, color_formats, scaled_glyph_extents};
+use sofel_bitmap::{PixelMode, bitmap_layout, draw_bitmap_with, match_strike};
+use sofel_color::{PaintOptions, color_formats_with, scaled_glyph_extents};
 use sofel_font::geom::{Color, CompositeMode, float::sqrtf};
 use sofel_font::{Face, FaceError, Font, HbScale, read::GlyphId};
 use sofel_outline::{OutlineError, Outlines, Scratch};
@@ -17,7 +17,8 @@ use sofel_shape::{
 };
 
 use crate::{
-    ColorGlyph, FaceImage, FaceRenderError, RenderError, render, render_color, render_face,
+    ColorGlyph, ColorScratch, FaceImage, FaceRenderError, RenderError, render, render_color_with,
+    render_face,
 };
 
 /// One rendered glyph or composed string image, either 8-bit grayscale coverage or straight RGBA.
@@ -58,6 +59,15 @@ impl From<RenderError> for TextImageError {
 /// Renders an embedded bitmap strike at `ppem` matching FreeType's `FT_Match_Size`.
 /// Returns `None` when no strike matches or `glyph` has no bitmap in the matched strike.
 pub fn render_bitmap_strike(font: &Font<'_>, glyph: GlyphId, ppem: u16) -> Option<RenderedImage> {
+    bitmap_strike(font, glyph, ppem, &mut ColorScratch::default())
+}
+
+fn bitmap_strike(
+    font: &Font<'_>,
+    glyph: GlyphId,
+    ppem: u16,
+    color: &mut ColorScratch,
+) -> Option<RenderedImage> {
     let ppem_26_6 = u32::from(ppem).checked_mul(64)?;
     let strike = match_strike(font, ppem_26_6, ppem_26_6)?;
     let layout = bitmap_layout(font, &strike, glyph.0).ok()?;
@@ -65,7 +75,15 @@ pub fn render_bitmap_strike(font: &Font<'_>, glyph: GlyphId, ppem: u16) -> Optio
     let mut buf = Vec::new();
     buf.try_reserve_exact(byte_len).ok()?;
     buf.resize(byte_len, 0);
-    let drawn = draw_bitmap(font, &strike, glyph.0, &mut buf).ok()?;
+    let drawn = draw_bitmap_with(
+        font,
+        &strike,
+        glyph.0,
+        &mut buf,
+        &mut color.png,
+        &mut color.decoded,
+    )
+    .ok()?;
     let left = i32::from(drawn.metrics.hori_bearing_x);
     let top = i32::from(drawn.metrics.hori_bearing_y);
     let width = u32::from(drawn.width);
@@ -131,20 +149,52 @@ pub fn render_glyph_color(
     scratch: &mut Scratch,
     raster: &mut Rasterizer,
 ) -> Result<RenderedImage, RenderError> {
+    render_glyph_color_with(
+        outlines,
+        glyph,
+        ppem,
+        options,
+        allow_bitmap_strike,
+        scratch,
+        &mut ColorScratch::default(),
+        raster,
+    )
+}
+
+/// [`render_glyph_color`] with the caller's color work memory, reused
+/// across glyphs (ADR 0165). The images and errors are those of
+/// [`render_glyph_color`].
+///
+/// # Errors
+///
+/// Returns [`RenderError`] when outline loading or rasterization fails on non-empty glyphs.
+#[allow(clippy::too_many_arguments)] // render_glyph_color's inputs and the color work memory.
+pub fn render_glyph_color_with(
+    outlines: &Outlines<'_, '_, '_>,
+    glyph: GlyphId,
+    ppem: u16,
+    options: &PaintOptions<'_>,
+    allow_bitmap_strike: bool,
+    scratch: &mut Scratch,
+    color: &mut ColorScratch,
+    raster: &mut Rasterizer,
+) -> Result<RenderedImage, RenderError> {
     let font = outlines.font();
     if allow_bitmap_strike
         && outlines.instance().location().ft_default()
-        && let Some(strike_image) = render_bitmap_strike(font, glyph, ppem)
+        && let Some(strike_image) = bitmap_strike(font, glyph, ppem, color)
     {
         return Ok(strike_image);
     }
     let mut image = BgraImage::default();
-    match render_color(outlines, glyph, ppem, options, scratch, raster, &mut image) {
+    match render_color_with(
+        outlines, glyph, ppem, options, scratch, color, raster, &mut image,
+    ) {
         Ok(ColorGlyph::Color) => Ok(RenderedImage::Rgba(image.to_unpremultiplied_rgba())),
         Ok(ColorGlyph::Gray(bitmap)) => copy_bitmap(bitmap).map(RenderedImage::Gray),
         Err(RenderError::Outline(OutlineError::NoGlyphData))
             if !font.has_outlines()
-                && (font.has_bitmaps() || color_formats(font).0 != 0)
+                && (font.has_bitmaps() || color_formats_with(font, &mut color.paint).0 != 0)
                 && glyph.0 < font.num_glyphs() =>
         {
             Ok(RenderedImage::Gray(FaceImage {
@@ -641,20 +691,22 @@ pub fn render_text_color(
             .glyf_extents(g)
             .or_else(|| {
                 let mut cs = color_scratch.borrow_mut();
-                scaled_glyph_extents(outlines, g.0, &unscaled, &mut cs)
+                scaled_glyph_extents(outlines, g.0, &unscaled, &mut cs.paint)
             })
             .or_else(|| outlines.glyph_extents(g))
     });
     let mut scratch = Scratch::default();
+    let mut color = color_scratch.into_inner();
     let mut raster = Rasterizer::new();
     compose_color_glyphs(&glyphs, options.foreground, |glyph| {
-        render_glyph_color(
+        render_glyph_color_with(
             outlines,
             glyph,
             ppem,
             options,
             allow_bitmap_strike,
             &mut scratch,
+            &mut color,
             &mut raster,
         )
         .map_err(TextImageError::from)

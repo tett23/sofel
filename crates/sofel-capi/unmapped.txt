@@ -276,6 +276,8 @@ sofel_geom::sort::harfbuzz_sort Internal tie ordering for C glyph-name and GPU r
 sofel_gpu::Paint::push_clip_path Rust callers can provide a clip path directly; the C glyph encoder resolves clip glyphs from its font.
 sofel_raster::ColorGradient::* The C entry point sofel_render_color_glyph evaluates the glyph's gradient on the color surface.
 sofel_raster::composite_pixel The C entry point sofel_render_color_glyph composites the recorded COLRv1 groups.
+sofel_bitmap::draw_bitmap_with Rust work-area variant of draw_bitmap; the C sofel_draw_bitmap decodes each PNG with fresh buffers (root ADR 0165).
+sofel_color::color_formats_with Rust variant of color_formats that remembers the COLR check in a caller-held Scratch; C uses sofel_color_formats (root ADR 0165).
 sofel_raster::PaintMask::* The C entry point sofel_render_color_glyph applies outline coverage to the color surface.
 sofel_read::feat::* A validated feature-name view used by the C shaping functions; C reads the table with sofel_font_table.
 sofel_brotli::decompress The WOFF2 reader uses this bounded decoder internally to reconstruct sfnt tables.
@@ -316,6 +318,7 @@ sofel_glyph_render::color_raster::* The OT-SVG painter and scene rasterizer that
 sofel_raster::unpremultiply_bgra_to_rgba Straight RGBA conversion helper for Rust callers; C receives RGBA color glyphs from sofel_render_color_glyph (root ADR 0158).
 sofel_raster::BgraImage::to_unpremultiplied_rgba Straight RGBA conversion method for Rust callers; C uses sofel_render_color_glyph (root ADR 0158).
 sofel_glyph_render::render_bitmap_strike Fixed-strike lookup and decoding helper for Rust callers; C uses sofel_bitmap_layout and sofel_bitmap_draw (root ADR 0158).
+sofel_glyph_render::render_glyph_color_with Rust work-area variant of render_glyph_color for drawing strings; C carries a sofel_color_scratch_t through sofel_render_color_glyph_with (root ADR 0165).
 sofel_glyph_render::render_glyph_color Unified single-glyph color dispatch for Rust callers; C uses sofel_render_color_glyph (root ADR 0158).
 sofel_glyph_render::compose_gray_glyphs Closure-based grayscale string compositor for Rust callers; root ADR 0158 defines the Rust API only.
 sofel_glyph_render::render_text_gray_sfnt High-level grayscale sfnt text-image helper for Rust callers; C composes sofel_shape and sofel_render_glyph (root ADR 0158).

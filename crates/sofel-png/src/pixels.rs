@@ -150,10 +150,13 @@ impl Pass {
         palette: &[u8],
         transparent: &[u8],
         out: &mut [u8],
+        (previous, current): (&mut Vec<u8>, &mut Vec<u8>),
     ) -> Result<()> {
         let pitch = self.row_bytes.checked_add(1).ok_or(Error::Limit)?;
-        let mut previous = alloc::vec![0u8;self.row_bytes];
-        let mut current = previous.clone();
+        previous.clear();
+        previous.resize(self.row_bytes, 0);
+        current.clear();
+        current.resize(self.row_bytes, 0);
         for (y, line) in data.chunks_exact(pitch).enumerate() {
             let (&filter, filtered) = line.split_first().ok_or(Error::Invalid)?;
             for (i, &value) in filtered.iter().enumerate() {
@@ -199,7 +202,7 @@ impl Pass {
                     .ok_or(Error::Invalid)?
                     .copy_from_slice(&h.rgba(samples, palette, transparent)?);
             }
-            core::mem::swap(&mut current, &mut previous);
+            core::mem::swap(current, previous);
         }
         Ok(())
     }
