@@ -16,10 +16,17 @@ pub mod scalar;
 #[cfg(target_arch = "aarch64")]
 mod aarch64;
 #[cfg(any(
+    all(target_arch = "aarch64", target_feature = "neon"),
+    all(target_arch = "wasm32", target_feature = "simd128")
+))]
+mod adler_blocks;
+#[cfg(any(
     all(target_arch = "aarch64", target_feature = "aes"),
     all(target_arch = "x86_64", target_feature = "pclmulqdq")
 ))]
 mod crc_fold;
+#[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+mod wasm32;
 #[cfg(target_arch = "x86_64")]
 mod x86_64;
 
@@ -32,6 +39,16 @@ use aarch64::crc32 as crc32_kernel;
 use scalar::crc32 as crc32_kernel;
 #[cfg(all(target_arch = "x86_64", target_feature = "pclmulqdq"))]
 use x86_64::crc32 as crc32_kernel;
+
+#[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+use aarch64::adler32 as adler32_kernel;
+#[cfg(not(any(
+    all(target_arch = "aarch64", target_feature = "neon"),
+    all(target_arch = "wasm32", target_feature = "simd128")
+)))]
+use scalar::adler32 as adler32_kernel;
+#[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+use wasm32::adler32 as adler32_kernel;
 
 /// IEEE CRC-32, as stored in PNG chunks and gzip members: the value of
 /// [`scalar::crc32`].
@@ -46,6 +63,9 @@ pub fn crc32(data: &[u8]) -> u32 {
 
 /// Adler-32 (RFC 1950), as stored at the end of zlib streams: the value of
 /// [`scalar::adler32`].
+///
+/// Sums 16-byte blocks in four `u32` lanes with NEON on aarch64 and with
+/// simd128 on wasm32, and takes the remainders once per 5,552 bytes.
 pub fn adler32(data: &[u8]) -> u32 {
-    scalar::adler32(data)
+    adler32_kernel(data)
 }
