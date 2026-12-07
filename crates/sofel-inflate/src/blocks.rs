@@ -179,17 +179,31 @@ fn compressed(
                 if length > limit.saturating_sub(out.len()) {
                     return Err(Error::Limit);
                 }
-                for _ in 0..length {
-                    let byte = *out
-                        .get(out.len().saturating_sub(distance))
-                        .ok_or(Error::Invalid)?;
-                    out.push(byte);
-                }
+                copy_match(out, distance, length)?;
             }
             _ => return Err(Error::Invalid),
         }
     }
 }
+/// Appends the `length` bytes that start `distance` bytes before the end
+/// of `out`. A match that does not overlap its own output is one
+/// `extend_from_within`, a memory copy; an overlapping one repeats the
+/// bytes one at a time (ADR 0168).
+fn copy_match(out: &mut Vec<u8>, distance: usize, length: usize) -> Result<()> {
+    let from = out.len().checked_sub(distance).ok_or(Error::Invalid)?;
+    if distance >= length {
+        out.extend_from_within(from..from.saturating_add(length));
+        return Ok(());
+    }
+    for _ in 0..length {
+        let byte = *out
+            .get(out.len().saturating_sub(distance))
+            .ok_or(Error::Invalid)?;
+        out.push(byte);
+    }
+    Ok(())
+}
+
 pub(super) fn decode(
     input: &[u8],
     out: &mut Vec<u8>,
@@ -243,6 +257,67 @@ pub(super) fn decode(
         }
         if last {
             return Ok(input.len().saturating_sub(bits.rest.len()));
+        }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::arithmetic_side_effects, clippy::cast_possible_truncation)]
+mod adr0168_tests {
+    use super::*;
+
+    /// The match copy of `compressed` before ADR 0168: a byte at a time.
+    fn old_copy(out: &mut Vec<u8>, distance: usize, length: usize) -> Result<()> {
+        for _ in 0..length {
+            let byte = *out
+                .get(out.len().saturating_sub(distance))
+                .ok_or(Error::Invalid)?;
+            out.push(byte);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn adr0168_i1_match_copy_matches_the_byte_loop() {
+        let mut state = 0x3c6e_f372_fe94_f82bu64;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        for history in [1usize, 2, 3, 4, 8, 31, 258, 300, 32768] {
+            let start: Vec<u8> = (0..history).map(|_| (next() >> 24) as u8).collect();
+            let mut cases = alloc::vec![
+                (1, 3),
+                (1, 258),
+                (2, 3),
+                (3, 3),
+                (4, 4),
+                (4, 5),
+                (5, 4),
+                (16, 15),
+                (16, 16),
+                (16, 17),
+                (258, 258),
+                (259, 258),
+            ];
+            for _ in 0..32 {
+                let distance = 1 + (next() as usize) % history;
+                let length = 3 + (next() as usize) % 256;
+                cases.push((distance, length));
+            }
+            for (distance, length) in cases {
+                if distance > history {
+                    continue;
+                }
+                let mut old = start.clone();
+                let a = old_copy(&mut old, distance, length);
+                let mut new = start.clone();
+                let b = copy_match(&mut new, distance, length);
+                assert_eq!(a, b, "{history} {distance} {length}");
+                assert_eq!(old, new, "{history} {distance} {length}");
+            }
         }
     }
 }
