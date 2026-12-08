@@ -6,7 +6,7 @@ default-members = ["crates/sofel-geom", "crates/sofel-simd", "crates/sofel-vecto
 exclude = ["fuzz", "tools/font-gallery"]
 
 [workspace.package]
-version = "1.0.0-rc3"
+version = "1.0.0-rc4"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/tett23/sofel"
