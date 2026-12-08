@@ -102,6 +102,15 @@ CI の文書だけの変更は、比較起点の `ci/documentation-only.rules` �
 `ci-result` は判定と保護の成功、および七つのジョブの結果を確認する。
 文書をプログラムの入力にする変更には `input` 規則を追加する。
 
+CI が取り込むツールの版とハッシュは、リポジトリに固定する（[ADR 0178](../adr/0178-pin-ci-tools-and-ignore-agent-files.md)）。
+fuzz のジョブは、`fuzz/nightly.txt` の一行に書いた日付の nightly（今は `nightly-2026-11-01`）を入れ、cargo-fuzz を `ci.yml` に書いた版（今は 0.13.2）で `--locked` を付けて入れる。
+`bytecodealliance/actions/wasmtime/setup` を使うすべてのステップは、`with:` の `version` に wasmtime のタグ（今は `v48.0.11`）を渡す。
+`rust` のジョブで adr-guard のアーカイブを入れる手順は、リリースの `SHA256SUMS` を取得せず、リポジトリの `adr-guard.lock` の行（`<SHA-256>  <アーカイブの名前>`）と `sha256sum -c` で照らす。
+`adr` のジョブの `tett23/adr-guard` のアクションは、SHA で固定したアクションの中の手順でアーカイブを照らし、`adr-guard.lock` を使わない。
+版を上げるときは、ADR を書かずに、これらの場所の値を変える変更で上げ、その版で CI の該当のジョブが通ることを確かめてからマージする。
+adr-guard の版を上げるときは、`ci.yml` の `version` と `adr-guard.lock` のハッシュとアーカイブの名前を同じ変更で変える。
+`fuzz/nightly.txt` と `adr-guard.lock` は `ci/documentation-only.rules` の `document` に一致しないので、これらだけの変更でも八つのジョブを実行する。
+
 ## 性能の計測
 
 - 比較の相手は、HarfBuzz 15.1.0とFreeType 2.15.0とする（[ADR 0006](../adr/0006-performance-measurement.md)）。シェーピング、サブセット化、COLRv1の描画はHarfBuzzと、輪郭、ラスタライズ、埋め込みビットマップ、WOFF2の展開、sfnt以外の形式はFreeTypeと比べる。

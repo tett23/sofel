@@ -452,11 +452,11 @@ gh run download <実行の ID> --pattern 'bench-record-*' --dir "$TMPDIR/records
 mv "$TMPDIR"/records/bench-record-*/*.md docs/benchmarks/
 ```
 
-ファジングには、nightlyのツールチェーンと [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz) が要る。対象は `cmap`、`metrics`、`font`、`outline`、`os2`、`name`、`post`、`vorg`、`base`、`gdef`、`gsub`、`gpos`、`cff`、`shape`（シェーピング）、`deserialize`（直列化の読み込み）。
+ファジングには、nightlyのツールチェーンと [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz) が要る。CI は `fuzz/nightly.txt` に書いた日付の nightly と、cargo-fuzz 0.13.2 を使う（[ADR 0178](adr/0178-pin-ci-tools-and-ignore-agent-files.md)）。対象は `cmap`、`metrics`、`font`、`outline`、`os2`、`name`、`post`、`vorg`、`base`、`gdef`、`gsub`、`gpos`、`cff`、`shape`（シェーピング）、`deserialize`（直列化の読み込み）。
 
 ```sh
 cd fuzz
-cargo +nightly fuzz run cmap -- -max_total_time=60
+cargo +"$(cat nightly.txt)" fuzz run cmap -- -max_total_time=60
 ```
 
 ## License

@@ -68,7 +68,7 @@ jobs:
       # docs/adr/0003, docs/adr/0008
       - name: Check crate dependencies
         run: sh scripts/check-deps.sh
-      # docs/adr/0008, docs/adr/0079
+      # docs/adr/0008, docs/adr/0079, docs/adr/0178
       - name: Install adr-guard for protection regression tests
         shell: bash
         run: |
@@ -80,8 +80,8 @@ jobs:
           mkdir -p "$dir"
           cd "$dir"
           curl -fsSLO "$url/$archive"
-          curl -fsSLO "$url/SHA256SUMS"
-          grep -F " $archive" SHA256SUMS | sha256sum -c -
+          # docs/adr/0178: the expected hash is pinned in adr-guard.lock.
+          sha256sum -c "$GITHUB_WORKSPACE/adr-guard.lock"
           tar -xzf "$archive"
           printf '%s\n' "$dir/${archive%.tar.gz}" >> "$GITHUB_PATH"
       - name: Test scripts
@@ -430,6 +430,8 @@ jobs:
             target
           key: ${{ env.SOFEL_CACHE_GENERATION }}-${{ runner.os }}-wasm-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
       - uses: bytecodealliance/actions/wasmtime/setup@9152e710e9f7182e4c29ad218e4f335a7b203613 # v1.1.3
+        with:
+          version: v48.0.11
       - name: Build libraries for wasm32-unknown-unknown
         run: cargo build --release --target wasm32-unknown-unknown -p sofel-simd -p sofel-read -p sofel-geom -p sofel-unicode -p sofel-font -p sofel-write -p sofel-subset -p sofel-outline -p sofel-bitmap -p sofel-color -p sofel-raster -p sofel-shape -p sofel-vector -p sofel-gpu -p sofel-inflate -p sofel-brotli -p sofel-png -p sofel-svg -p sofel-type1 -p sofel-woff -p sofel-container -p sofel-validate -p sofel-bitmapfont -p sofel-lzw -p sofel-bzip2 -p sofel-pfr -p sofel-glyph-render -p sofel-capi
       - name: Test libraries on wasm32-wasip1
@@ -510,6 +512,8 @@ jobs:
             target
           key: ${{ env.SOFEL_CACHE_GENERATION }}-${{ runner.os }}-wasm-simd128-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
       - uses: bytecodealliance/actions/wasmtime/setup@9152e710e9f7182e4c29ad218e4f335a7b203613 # v1.1.3
+        with:
+          version: v48.0.11
       - name: Build the crates that use sofel-simd for wasm32-unknown-unknown with simd128
         run: cargo build --release --target wasm32-unknown-unknown -p sofel-simd -p sofel-inflate -p sofel-png -p sofel-raster -p sofel-bitmap -p sofel-glyph-render
       - name: Test the crates that use sofel-simd on wasm32-wasip1 with simd128
@@ -529,13 +533,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # docs/adr/0178: the nightly date is pinned in fuzz/nightly.txt.
       - name: Install nightly and cargo-fuzz
         run: |
-          rustup toolchain install nightly --profile minimal
-          cargo +nightly install cargo-fuzz --locked
+          NIGHTLY=$(cat fuzz/nightly.txt)
+          printf 'NIGHTLY=%s\n' "$NIGHTLY" >> "$GITHUB_ENV"
+          rustup toolchain install "$NIGHTLY" --profile minimal
+          cargo +"$NIGHTLY" install cargo-fuzz --version 0.13.2 --locked
       - name: Fuzz for 60 seconds
         working-directory: fuzz
-        run: cargo +nightly fuzz run ${{ matrix.target }} -- -max_total_time=60 -max_len=20000
+        run: cargo +"$NIGHTLY" fuzz run ${{ matrix.target }} -- -max_total_time=60 -max_len=20000
 
   # docs/adr/0013: build the benchmarks natively and for wasm, and check
   # their results against FreeType and HarfBuzz once (no timing).
@@ -581,6 +588,8 @@ jobs:
           path: target/wasi-sdk
           key: ${{ env.SOFEL_CACHE_GENERATION }}-${{ runner.os }}-wasi-sdk-${{ hashFiles('bench/wasi-sdk.lock') }}
       - uses: bytecodealliance/actions/wasmtime/setup@9152e710e9f7182e4c29ad218e4f335a7b203613 # v1.1.3
+        with:
+          version: v48.0.11
       # ADR 0033: native and wasm C archives are pure build outputs.
       - name: Identify the native toolchain
         id: native-toolchain
@@ -644,6 +653,8 @@ jobs:
           path: target/wasi-sdk
           key: ${{ env.SOFEL_CACHE_GENERATION }}-${{ runner.os }}-wasi-sdk-${{ hashFiles('bench/wasi-sdk.lock') }}
       - uses: bytecodealliance/actions/wasmtime/setup@9152e710e9f7182e4c29ad218e4f335a7b203613 # v1.1.3
+        with:
+          version: v48.0.11
       # docs/adr/0020: the fonts of the C shaping tests.
       - id: testdata
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
