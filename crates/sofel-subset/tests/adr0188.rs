@@ -24,7 +24,7 @@ use sofel_subset::{Flags, Input, SetKind, SubsetError, subset};
 /// (`crash-668d8dc0c6f7a6e3f7a97d301823f34d99e6ef99`, 251 bytes) without
 /// its first six bytes of flags and sets: no `glyf`, and a `head` whose
 /// `indexToLocFormat` is 0xF600 (-2560).
-const FUZZ_HEAD_LOC_FORMAT: &[u8] = include_bytes!("data/adr0188-fuzz-head-loc-format.bin");
+const FUZZ_HEAD_LOC_FORMAT: &[u8] = include_bytes!("fuzz-inputs/adr0188-fuzz-head-loc-format.bin");
 
 /// The six bytes that the fuzz target read before the font.
 const FUZZ_CONFIG: [u8; 6] = [0x86, 0x5d, 0x0a, 0xe8, 0x00, 0x00];
