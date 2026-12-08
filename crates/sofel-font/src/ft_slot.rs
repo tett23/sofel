@@ -971,8 +971,12 @@ mod tests {
         assert_eq!(ps_unicode_value(b"uni0000"), 0);
     }
 
+    /// One case: format, groups, glyph count and the walk from 0.
+    type Case = (u16, Vec<(u32, u32, u32)>, u32, Vec<(u32, u32)>);
+
     /// A `cmap` table with one (3, 10) record of format 8, 12 or 13 with
     /// `groups`.
+    #[allow(clippy::unwrap_used, clippy::arithmetic_side_effects)]
     fn groups_cmap(format: u16, groups: &[(u32, u32, u32)]) -> Vec<u8> {
         let head: usize = if format == 8 { 8208 } else { 16 };
         let length = u32::try_from(head + 12 * groups.len()).unwrap();
@@ -1004,7 +1008,7 @@ mod tests {
     #[allow(clippy::unwrap_used, clippy::arithmetic_side_effects)]
     fn adr0175_i4_i6_group_skip() {
         // (format, groups, num_glyphs, the walk from 0)
-        let cases: [(u16, Vec<(u32, u32, u32)>, u32, Vec<(u32, u32)>); 5] = [
+        let cases: [Case; 5] = [
             // Format 12: the glyph reaches the count in a group.
             (
                 12,

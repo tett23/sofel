@@ -656,20 +656,19 @@ fn unicode_subtable<'d>(font: &sofel_font::Font<'d>) -> Option<Subtable<'d>> {
             valid(r.offset).then_some((r.platform_id, r.encoding_id, s))
         })
         .collect();
-    let records = || candidates.iter().copied();
-    records()
-        .filter(|(p, e, s)| {
+    candidates
+        .iter()
+        .rfind(|(p, e, s)| {
             (*p == 3 && *e == 10)
                 || (*p == 0 && *e == 4)
                 || (*p == 0 && *e == 6 && s.format() == 13)
         })
-        .last()
         .or_else(|| {
-            records()
-                .filter(|(_, _, s)| !matches!(s.format(), 14 | 15))
-                .last()
+            candidates
+                .iter()
+                .rfind(|(_, _, s)| !matches!(s.format(), 14 | 15))
         })
-        .map(|(_, _, s)| s)
+        .map(|&(_, _, s)| s)
 }
 
 /// Whether a record of `platform` and `encoding` is a Unicode one for
