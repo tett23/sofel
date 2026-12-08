@@ -261,3 +261,10 @@ path = "fuzz_targets/svg.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "face"
+path = "fuzz_targets/face.rs"
+test = false
+doc = false
+bench = false

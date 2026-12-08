@@ -2014,3 +2014,30 @@ pub fn check_svg(data: &[u8]) {
         let _ = sofel_svg::parse_shapes(&document, glyph);
     }
 }
+
+/// Root ADR 0184: arbitrary bytes read through the common face entry
+/// (`FaceData::new`), the first four faces opened, and the first 256
+/// glyphs of each rendered with `render_face` and drawn with
+/// `draw_face_outline` at 16 ppem. Errors are ignored; must not panic.
+pub fn check_face(data: &[u8]) {
+    let Ok(file) = sofel_font::FaceData::new(data) else { return };
+    let Ok(count) = file.face_count() else { return };
+    let mut scratch = sofel_outline::Scratch::default();
+    let mut raster = sofel_raster::Rasterizer::with_band_cells(512);
+    for index in 0..count.min(4) {
+        let Ok(opened) = file.open(index) else { continue };
+        let face = opened.as_face();
+        for g in 0..face.glyph_count().min(256) {
+            let glyph = GlyphId(g);
+            let _ = sofel_glyph_render::render_face(face, glyph, 16, None, &mut scratch, &mut raster);
+            let mut n = 0usize;
+            let _ = sofel_glyph_render::draw_face_outline(
+                face,
+                glyph,
+                16,
+                &mut scratch,
+                &mut sofel_geom::FnPen(|_| n = n.wrapping_add(1)),
+            );
+        }
+    }
+}

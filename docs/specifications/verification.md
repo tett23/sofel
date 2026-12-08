@@ -18,13 +18,45 @@ CI の `adr` ジョブは、文書だけの変更でもこの検査と検査器�
 置くクレートは、`sofel-outline` と同じく、ワークスペースの lints の `unsafe_code` を `deny` に下げた lints を持ち、ライブラリとバイナリの根の `#![forbid(unsafe_code)]` を残す。今は `sofel-color` と `sofel-outline` がこの形である。
 `scripts/check-deps.sh` は、`#![allow(unsafe_code)]` を含む `crates/*/tests/*.rs` のうち、`GlobalAlloc` と `std::alloc::System` を含まないファイルを誤りにする。
 
-信頼できないフォントが通る経路は、`fuzz/` の cargo-fuzz の対象で、panic しないことを確かめる（[ADR 0007](../adr/0007-sfnt-read-foundation.md)、[ADR 0177](../adr/0177-fuzz-targets-for-untrusted-paths.md)）。
+信頼できないフォントが通る経路は、`fuzz/` の cargo-fuzz の対象で、panic しないことと資源の上限を超えないことを確かめる（[ADR 0007](../adr/0007-sfnt-read-foundation.md)、[ADR 0177](../adr/0177-fuzz-targets-for-untrusted-paths.md)、[ADR 0184](../adr/0184-fuzz-limits-seeds-and-dictionaries.md)）。
+対象は、手元でも CI でも `fuzz/run.sh [--seeds] <対象> <秒>` で動かす。
+このスクリプトは、`fuzz/` で `cargo +"$(cat nightly.txt)" fuzz run <対象> corpus/<対象> [種のディレクトリ…]` を実行し、libFuzzer に次の上限をすべての対象で同じ値で渡す。
+
+- `-max_total_time=<秒>` と `-max_len=20000`。
+- `-timeout=10`：一つの入力に10秒を超えたら失敗にする。
+- `-rss_limit_mb=2048`：常駐の大きさのピークが 2048 MB を超えたら失敗にする。libFuzzer の既定の値だが、明示して渡す（[ADR 0186](../adr/0186-fuzz-default-rss-limit-and-per-change-artifacts.md)）。
+- `-malloc_limit_mb=256`：一回の確保が 256 MB を超えたら失敗にする。
+
+コーパスの一つめの引数は、いつも `corpus/<対象>` とする。
+libFuzzer は新しい入力を一つめのディレクトリに書くので、種のディレクトリには書かない。
+
+辞書は `fuzz/dict/` に三つ置き、`fuzz/run.sh` が対象ごとに一つを `-dict` で渡す。
+
+| 辞書 | 中身 | 渡す対象 |
+| --- | --- | --- |
+| `bitmap.dict` | BDF の鍵、BDF と PCF の性質の名前、PCF の頭、大きな4バイトの値 | `bitmap_validators`、`bitmap_face` |
+| `type1.dict` | Type 1 と CID の鍵と演算子 | `type1_validators`、`type1` |
+| なし | | `container`、`deserialize`、`repack`、`png`、`svg`、`pfr` |
+| `sfnt.dict` | sfnt の表のタグと版の値 | `face` と、ほかのすべての対象 |
+
+`--seeds` を付けると、次の種のディレクトリを二つめ以降のコーパスの引数として、拡張子で絞らずに渡す。
+`target/testdata` は `SOFEL_TESTDATA` で置き換えられる。
+種のディレクトリが無いときは、スクリプトは誤りで終わる。
+
+| 対象 | 種のディレクトリ |
+| --- | --- |
+| `font`、`outline`、`hint`、`color`、`bitmap` | `target/testdata/harfbuzz/test` の `fuzzing/fonts`、`api/fonts`、`shape/data/in-house/fonts`、`subset/data/fonts` |
+| `bitmap_validators`、`bitmap_face` | `crates/sofel-bitmapfont/tests/data` |
+| `face` | 上の二つの行のすべて |
+
 fuzz は、変更ごとの実行と定期の実行の二つで動かす。
-変更ごとの実行は、`ci.yml` の `fuzz` のジョブで、対象ごとに別の runner で60秒ずつ `-max_len=20000` で動かし、コーパスを保存しない。
-定期の実行は、`.github/workflows/fuzz-scheduled.yml` で、月曜と木曜の 03:23（UTC）と `workflow_dispatch` で起動し、対象ごとに600秒ずつ動かす。
+変更ごとの実行は、`ci.yml` の `fuzz` のジョブで、対象ごとに別の runner で `fuzz/run.sh <対象> 60` を動かす。
+種の入力は渡さず、コーパスを保存しない。
+定期の実行は、`.github/workflows/fuzz-scheduled.yml` で、月曜と木曜の 03:23（UTC）と `workflow_dispatch` で起動し、対象ごとに `fuzz/run.sh --seeds <対象> 600` を動かす。
+種の入力のために、`ci.yml` と同じキャッシュのキーで `target/testdata` を取得し、`sh scripts/fetch-testdata.sh` を実行する。
 定期の実行は、対象ごとのコーパスを `actions/cache` のキー `fuzz-corpus-<対象>-<run_id>` で保存し、`fuzz-corpus-<対象>-` で始まる前の実行のものを取得して続きから動かす。
 週に二度とするのは、7日使われないキャッシュを GitHub が消すためである（GitHub の仕様で、リポジトリの中では確かめていない）。
-定期の実行で失敗した入力は、ワークフローの成果物 `fuzz-artifacts-<対象>` に残す。
+変更ごとの実行と定期の実行のどちらでも、失敗した入力（`fuzz/artifacts/<対象>`）を、失敗したときだけワークフローの成果物 `fuzz-artifacts-<対象>` に残す（[ADR 0186](../adr/0186-fuzz-default-rss-limit-and-per-change-artifacts.md)）。
 見つかった入力は、その入力が通った入口の crate の `tests/` に単体テストの入力として足してから直す。
 対象のうち `hint` と `type1` は、まだ実装していない [ADR 0175](../adr/0175-bound-autohint-cmap-mappings.md) の実装の後に、両方の実行に加える。
 

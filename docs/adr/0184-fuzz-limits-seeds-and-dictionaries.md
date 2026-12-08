@@ -1,6 +1,6 @@
 # ADR 0184: fuzz に資源の上限と辞書を置き、定期の実行に種の入力を渡し、共通のフェイスの対象を足す
 
-Status: accepted-pending
+Status: superseded [{"part":"実行のスクリプト（`-rss_limit_mb=512`）とトレードオフ（`-rss_limit_mb=512` の項）","by":["docs/adr/0186-fuzz-default-rss-limit-and-per-change-artifacts.md"]}]
 
 ## 文脈
 
