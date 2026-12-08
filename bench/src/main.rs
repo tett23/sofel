@@ -1213,6 +1213,46 @@ fn color_items(b: &mut Bench, testdata: &std::path::Path) {
                 None,
             );
         }
+        if v1 || formats.has(F::CBDT) || formats.has(F::SBIX) {
+            // ADR 0165 (A2): every glyph through render_color (the base,
+            // before ColorScratch existed).
+            let outlines = Outlines::new(font.default_instance());
+            for ppem in [32u16, 96] {
+                let mut scratch = sofel_outline::Scratch::default();
+                let mut raster = Rasterizer::new();
+                let mut image = sofel_raster::BgraImage::default();
+                b.item(
+                    name,
+                    format!("render_color raster {ppem}px"),
+                    &mut || {
+                        (0..n)
+                            .map(|g| {
+                                use sofel_glyph_render::{ColorGlyph, render_color};
+                                match render_color(
+                                    &outlines,
+                                    GlyphId(g),
+                                    ppem,
+                                    &options,
+                                    &mut scratch,
+                                    &mut raster,
+                                    &mut image,
+                                ) {
+                                    Ok(ColorGlyph::Gray(bm)) => {
+                                        bm.pixels.iter().map(|&v| u64::from(v)).sum()
+                                    }
+                                    Ok(ColorGlyph::Color) => {
+                                        image.pixels.iter().map(|&v| u64::from(v)).sum()
+                                    }
+                                    Err(_) => u64::MAX,
+                                }
+                            })
+                            .fold(0u64, u64::wrapping_add)
+                    },
+                    None,
+                    None,
+                );
+            }
+        }
         if formats.has(F::CBDT) || formats.has(F::SBIX) {
             for ppem in [16u16, 109, 136, 0] {
                 hb.set_bitmap_ppem(u32::from(ppem));
