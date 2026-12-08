@@ -26,6 +26,12 @@ use support::{lookup, pair_pos, simple_layout};
 /// (advance 600), glyph 3 `B.alt` (advance 700); `kern` moves `A`
 /// before `V` by -50. With `names`, `post` names the glyphs.
 fn font_file(name: &str, names: bool) -> PathBuf {
+    // .notdef, A and V are standard Macintosh names.
+    font_file_post(name, names.then(|| post2(&[0, 36, 57, 258], &["B.alt"])))
+}
+
+/// [`font_file`] with the given `post` table, if any.
+fn font_file_post(name: &str, post: Option<Vec<u8>>) -> PathBuf {
     let square = simple_glyph(
         &[&[
             Pt::On(0, 0),
@@ -39,9 +45,8 @@ fn font_file(name: &str, names: bool) -> PathBuf {
     let (glyf, loca) = glyf_loca(&[Vec::new(), square, Vec::new(), Vec::new()], false);
     let gpos = simple_layout(&[b"kern"], vec![lookup(2, 0, vec![pair_pos(1, 2, -50)])]);
     let mut extra = vec![(b"GPOS", gpos), (b"glyf", glyf), (b"loca", loca)];
-    if names {
-        // .notdef, A and V are standard Macintosh names.
-        extra.push((b"post", post2(&[0, 36, 57, 258], &["B.alt"])));
+    if let Some(post) = post {
+        extra.push((b"post", post));
     }
     let font = support::font(
         4,
@@ -199,6 +204,145 @@ fn writes_json() {
     assert_eq!(
         ok(&f, &["--output-format=JSON", "--ned", "B"]),
         "[{\"g\":\"B.alt\",\"dx\":0,\"dy\":0}]\n"
+    );
+}
+
+/// A minimal JSON reader (RFC 8259) for the output of `-O json`: the
+/// value at the start of `s` and the rest, or `None` when it is not JSON.
+/// Strings are read into their bytes; other values into nothing.
+mod json_reader {
+    pub enum Value {
+        String(Vec<u8>),
+        Array(Vec<Value>),
+        Object(Vec<(Vec<u8>, Value)>),
+        Other,
+    }
+
+    fn ws(s: &[u8]) -> &[u8] {
+        let n = s
+            .iter()
+            .take_while(|b| matches!(b, b' ' | b'\t' | b'\n' | b'\r'))
+            .count();
+        &s[n..]
+    }
+
+    fn string(s: &[u8]) -> Option<(Vec<u8>, &[u8])> {
+        let mut s = s.strip_prefix(b"\"")?;
+        let mut out = Vec::new();
+        loop {
+            let (&b, rest) = s.split_first()?;
+            s = rest;
+            match b {
+                b'"' => return Some((out, s)),
+                b'\\' => {
+                    let (&e, rest) = s.split_first()?;
+                    s = rest;
+                    let c = match e {
+                        b'"' | b'\\' | b'/' => char::from(e),
+                        b'b' => '\u{8}',
+                        b'f' => '\u{c}',
+                        b'n' => '\n',
+                        b'r' => '\r',
+                        b't' => '\t',
+                        b'u' => {
+                            let hex = std::str::from_utf8(s.get(..4)?).ok()?;
+                            s = &s[4..];
+                            char::from_u32(u32::from_str_radix(hex, 16).ok()?)?
+                        }
+                        _ => return None,
+                    };
+                    out.extend_from_slice(c.encode_utf8(&mut [0; 4]).as_bytes());
+                }
+                0x00..=0x1f => return None,
+                _ => out.push(b),
+            }
+        }
+    }
+
+    fn sequence<T>(
+        s: &[u8],
+        open: u8,
+        close: u8,
+        item: impl Fn(&[u8]) -> Option<(T, &[u8])>,
+    ) -> Option<(Vec<T>, &[u8])> {
+        let mut s = ws(s.strip_prefix(&[open])?);
+        let mut out = Vec::new();
+        if let Some(rest) = s.strip_prefix(&[close]) {
+            return Some((out, rest));
+        }
+        loop {
+            let (v, rest) = item(s)?;
+            out.push(v);
+            s = ws(rest);
+            if let Some(rest) = s.strip_prefix(&[close]) {
+                return Some((out, rest));
+            }
+            s = ws(s.strip_prefix(b",")?);
+        }
+    }
+
+    pub fn value(s: &[u8]) -> Option<(Value, &[u8])> {
+        let s = ws(s);
+        let (v, rest) = match s.first()? {
+            b'"' => string(s).map(|(v, r)| (Value::String(v), r))?,
+            b'[' => sequence(s, b'[', b']', value).map(|(v, r)| (Value::Array(v), r))?,
+            b'{' => sequence(s, b'{', b'}', |s| {
+                let (k, r) = string(ws(s))?;
+                let (v, r) = value(ws(ws(r).strip_prefix(b":")?))?;
+                Some(((k, v), r))
+            })
+            .map(|(v, r)| (Value::Object(v), r))?,
+            b'-' | b'0'..=b'9' => {
+                let n = s
+                    .iter()
+                    .take_while(|b| matches!(b, b'-' | b'+' | b'.' | b'e' | b'E' | b'0'..=b'9'))
+                    .count();
+                std::str::from_utf8(&s[..n]).ok()?.parse::<f64>().ok()?;
+                (Value::Other, &s[n..])
+            }
+            _ => return None,
+        };
+        Some((v, ws(rest)))
+    }
+}
+
+/// `sofel shape --output-format=json` writes JSON that reads back to the
+/// font's names, also when the names hold control characters (ADR 0183,
+/// I3).
+#[test]
+fn adr0183_i3_json_output_parses() {
+    let names = [
+        "\u{1b}]0;PWNED\u{7}\u{1b}[31mred\nline2",
+        "\u{1}\u{9}\u{7f}\u{1f}",
+        "\u{80}\u{9f}\u{a0}a\"b\\c",
+    ];
+    let f = font_file_post("adr0183", Some(post2(&[0, 258, 259, 260], &names)));
+    let out = ok(&f, &["--output-format=json", "AVB"]);
+    let (value, rest) = json_reader::value(out.as_bytes()).expect(&out);
+    assert!(rest.is_empty(), "{out:?}");
+    let json_reader::Value::Array(glyphs) = value else {
+        panic!("{out:?}");
+    };
+    let read: Vec<Vec<u8>> = glyphs
+        .into_iter()
+        .filter_map(|g| match g {
+            json_reader::Value::Object(fields) => fields
+                .into_iter()
+                .find(|(k, _)| k == b"g")
+                .and_then(|(_, v)| match v {
+                    json_reader::Value::String(s) => Some(s),
+                    _ => None,
+                }),
+            _ => None,
+        })
+        .collect();
+    let expected: Vec<Vec<u8>> = names.iter().map(|n| n.as_bytes().to_vec()).collect();
+    assert_eq!(read, expected, "{out:?}");
+    // The text output holds no control character but the final newline.
+    let text = ok(&f, &["AVB"]);
+    assert!(
+        !text.trim_end_matches('\n').chars().any(|c| c.is_control()),
+        "{text:?}"
     );
 }
 

@@ -1,6 +1,6 @@
 # ADR 0183: 直列化するグリフ名の制御文字をエスケープする
 
-Status: accepted-pending
+Status: accepted
 
 ## 文脈
 
