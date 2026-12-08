@@ -424,7 +424,7 @@ fn adr0173_i9_output_without_glyf_unchanged() {
 }
 
 #[test]
-fn adr0173_flag_value() {
+fn adr0173_a3_flag_value_is_in_all() {
     assert_eq!(Flags::PDF_REQUIRED_TABLES, Flags(0x8000_0000));
     assert_eq!(Flags::ALL, Flags(0x8000_FFFF));
 }
