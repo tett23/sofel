@@ -323,7 +323,7 @@ ADR 番号を含むテスト名は、条件番号とその参照先を `sh scrip
 ```sh
 cargo test
 cargo clippy --workspace --all-targets -- -D warnings
-sh scripts/check-deps.sh   # クレートの依存が ADR 0003 の表に沿い、sofel-capi 以外が unsafe を禁じ、確保しないクレートとディレクトリが確保しないか（jq が要る）
+sh scripts/check-deps.sh   # クレートの依存が ADR 0003 の表に沿い、例外のクレートのほかが unsafe を禁じ、統合テストの unsafe が確保を数えるアロケータに限られ、確保しないクレートとディレクトリが確保しないか（jq が要る）
 sh scripts/run-tests.sh    # シェルのスクリプトのテスト
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p sofel-geom -p sofel-unicode -p sofel-read -p sofel-font -p sofel-write -p sofel-subset -p sofel-outline -p sofel-bitmap -p sofel-color -p sofel-raster -p sofel-glyph-render -p sofel-cli -p sofel-capi
 ```
