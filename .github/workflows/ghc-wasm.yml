@@ -39,6 +39,8 @@ jobs:
           path: target/ghc-wasm
           key: ${{ env.SOFEL_CACHE_GENERATION }}-${{ runner.os }}-ghc-wasm-${{ hashFiles('tools/ghc-wasm-link/ghc-wasm.lock') }}
       - uses: bytecodealliance/actions/wasmtime/setup@9152e710e9f7182e4c29ad218e4f335a7b203613 # v1.1.3
+        with:
+          version: v48.0.11
       - name: Fetch the GHC wasm toolchain
         run: sh tools/ghc-wasm-link/fetch.sh
       - name: 'ADR 0105 I1, I2: link sofel-capi with the GHC wasm toolchain and run it'

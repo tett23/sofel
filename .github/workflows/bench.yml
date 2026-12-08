@@ -69,6 +69,8 @@ jobs:
           path: target/wasi-sdk
           key: ${{ env.SOFEL_CACHE_GENERATION }}-${{ runner.os }}-${{ runner.arch }}-wasi-sdk-${{ hashFiles('bench/wasi-sdk.lock') }}
       - uses: bytecodealliance/actions/wasmtime/setup@9152e710e9f7182e4c29ad218e4f335a7b203613 # v1.1.3
+        with:
+          version: v48.0.11
       - name: Identify the native toolchain
         id: native-toolchain
         shell: bash
