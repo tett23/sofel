@@ -1,6 +1,6 @@
 # ADR 0184: fuzz に資源の上限と辞書を置き、定期の実行に種の入力を渡し、共通のフェイスの対象を足す
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
