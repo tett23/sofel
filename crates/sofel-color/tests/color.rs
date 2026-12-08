@@ -14,6 +14,7 @@
 #[allow(dead_code)]
 mod build;
 #[path = "support/gzip.rs"]
+#[allow(dead_code)]
 mod gzip;
 
 use build::*;

@@ -21,7 +21,7 @@ mod gzip;
 use build::*;
 use sofel_color::{PaintOptions, Painted, Recording, Scratch, paint_recording};
 use sofel_outline::font::Font;
-use std::alloc::{GlobalAlloc, Layout, System};
+use std::alloc::{GlobalAlloc, Layout};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Bytes allocated now, and the most allocated at once since the last
@@ -33,7 +33,7 @@ struct Counting;
 
 fn add(size: usize) {
     let now = CURRENT
-        .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |c| {
+        .try_update(Ordering::SeqCst, Ordering::SeqCst, |c| {
             Some(c.saturating_add(size))
         })
         .unwrap_or(0)
@@ -42,7 +42,7 @@ fn add(size: usize) {
 }
 
 fn sub(size: usize) {
-    let _ = CURRENT.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |c| {
+    let _ = CURRENT.try_update(Ordering::SeqCst, Ordering::SeqCst, |c| {
         Some(c.saturating_sub(size))
     });
 }
@@ -52,7 +52,7 @@ fn sub(size: usize) {
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         // SAFETY: the caller's contract for `alloc` is passed on to `System`.
-        let p = unsafe { System.alloc(layout) };
+        let p = unsafe { std::alloc::System.alloc(layout) };
         if !p.is_null() {
             add(layout.size());
         }
@@ -61,7 +61,7 @@ unsafe impl GlobalAlloc for Counting {
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
         sub(layout.size());
         // SAFETY: `ptr` was allocated by `System` with `layout`.
-        unsafe { System.dealloc(ptr, layout) }
+        unsafe { std::alloc::System.dealloc(ptr, layout) }
     }
 }
 
@@ -88,15 +88,16 @@ fn measured(font: &Font<'_>, glyph: u32) -> (Painted, usize) {
 
 #[test]
 fn adr0181_i3_i4_allocation_bound() {
+    let large = gzip::gzip_run(b"", 0, 1_572_864_000, false);
     let records = [
         // Expanded 16,777,216 bytes, correct ISIZE: painted.
         gzip::gzip_run(b"<svg/>", b' ', LIMIT - 6, true),
         // Expanded 16,777,217 bytes, correct ISIZE.
         gzip::gzip_run(b"", 0, LIMIT + 1, false),
         // Expanded 1,572,864,000 bytes, correct ISIZE.
-        gzip::gzip_run(b"", 0, 1_572_864_000, false),
+        large.clone(),
         // The same with ISIZE rewritten to 100.
-        gzip::with_isize(gzip::gzip_run(b"", 0, 1_572_864_000, false), 100),
+        gzip::with_isize(large, 100),
     ];
     let records: Vec<_> = (1u16..).zip(records).map(|(g, doc)| (g, g, doc)).collect();
     let bytes = glyph_font_with(
