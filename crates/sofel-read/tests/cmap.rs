@@ -353,3 +353,119 @@ fn language() {
     let data = only(cmap6(0, &[1]));
     assert_eq!(subtable(&data).language(), 0);
 }
+
+/// `mappings_in(first, last, num_glyphs)` over `s`: the pairs and the
+/// number of codes the iterator looked at.
+fn mappings_in(s: &Subtable<'_>, first: u32, last: u32, n: u32) -> (Vec<(u32, u32)>, u64) {
+    let mut it = s.mappings_in(first, last, n);
+    let pairs = it.by_ref().map(|(c, gid)| (c, gid.0)).collect();
+    (pairs, it.probes())
+}
+
+/// Root ADR 0175 I4 and I6: on formats 8, 12 and 13, `mappings_in` does
+/// not return the rest of a group whose glyph overflows or reaches the
+/// glyph count, nor a format 13 group of glyph 0 or of a glyph not below
+/// the count, and it looks at no more codes than the groups plus the
+/// pairs it returns.
+#[test]
+fn adr0175_i4_i6_group_skip() {
+    let mut is32 = [0u8; 8192];
+    is32[0x1000 >> 3] |= 0x80 >> (0x1000 & 7);
+    // (subtable, num_glyphs, expected pairs, groups)
+    let cases: Vec<(Vec<u8>, u32, Vec<(u32, u32)>, u64)> = vec![
+        // Format 12: the glyph reaches the count in the middle of a group
+        // of 2^32 - 0x41 codes.
+        (
+            cmap12_13(12, &[(0x41, 0xFFFF_FFFF, 1)]),
+            5,
+            vec![(0x41, 1), (0x42, 2), (0x43, 3), (0x44, 4)],
+            1,
+        ),
+        // Format 12: the glyph overflows in the middle of a group; with
+        // the largest count the codes before it are returned.
+        (
+            cmap12_13(12, &[(0x20, 0x21, 3), (0x50, 0xFFFF_FFFF, 0xFFFF_FFFC)]),
+            u32::MAX,
+            vec![
+                (0x20, 3),
+                (0x21, 4),
+                (0x50, 0xFFFF_FFFC),
+                (0x51, 0xFFFF_FFFD),
+                (0x52, 0xFFFF_FFFE),
+            ],
+            2,
+        ),
+        // Format 12: a group past the count from its first code, then a
+        // good group; glyph 0 at the start of a group is skipped.
+        (
+            cmap12_13(
+                12,
+                &[(0x10, 0x8FFF_FFFF, 700), (0x9000_0000, 0x9000_0002, 0)],
+            ),
+            10,
+            vec![(0x9000_0001, 1), (0x9000_0002, 2)],
+            2,
+        ),
+        // Format 8: a group of 2^31 codes.
+        (
+            cmap8(&is32, &[(0x1000_0000, 0x8FFF_FFFF, 1)]),
+            3,
+            vec![(0x1000_0000, 1), (0x1000_0001, 2)],
+            1,
+        ),
+        // Format 13: 0 to 0xFFFFFFFF to glyph 0, and a group of a glyph
+        // not below the count.
+        (cmap12_13(13, &[(0, 0xFFFF_FFFF, 0)]), 10, vec![], 1),
+        (
+            cmap12_13(13, &[(0x41, 0x42, 3), (0x43, 0xFFFF_FFFF, 10)]),
+            10,
+            vec![(0x41, 3), (0x42, 3)],
+            2,
+        ),
+    ];
+    for (i, (sub, n, want, groups)) in cases.into_iter().enumerate() {
+        let data = only(sub);
+        let s = subtable(&data);
+        let (pairs, probes) = mappings_in(&s, 0, u32::MAX, n);
+        assert_eq!(pairs, want, "case {i}");
+        let bound = groups + pairs.len() as u64;
+        assert!(probes <= bound, "case {i}: {probes} probes, bound {bound}");
+        // Every pair agrees with `glyph`.
+        for (c, g) in &pairs {
+            assert_eq!(s.glyph(*c).map(|g| g.0), Some(*g), "case {i}: {c:#x}");
+        }
+    }
+    // A range stops at `last`, and starts at `first`.
+    let data = only(cmap12_13(12, &[(0x41, 0xFFFF_FFFF, 1)]));
+    let s = subtable(&data);
+    assert_eq!(
+        mappings_in(&s, 0x30, 0x42, 100).0,
+        vec![(0x41, 1), (0x42, 2)]
+    );
+    assert_eq!(mappings_in(&s, 0x43, 0x43, 100).0, vec![(0x43, 3)]);
+    assert_eq!(mappings_in(&s, 0x43, 0x42, 100).0, vec![]);
+    let (pairs, probes) = mappings_in(&s, 0x1_0000, 0x3_3479, 0x100);
+    assert_eq!(pairs, vec![]);
+    assert!(probes <= 1, "{probes}");
+    // On the other formats, `mappings_in` is `mappings` within the range
+    // without the glyphs not below the count.
+    let data = only(cmap4(&[
+        seg(0x41, 0x43, 1 - 0x41),
+        seg_ids(0x60, 0x62, 0, vec![0, 5, 9]),
+        seg(0xFFFF, 0xFFFF, 1),
+    ]));
+    let s = subtable(&data);
+    let all: Vec<(u32, u32)> = s.mappings().map(|(c, g)| (c, g.0)).collect();
+    for (first, last, n) in [(0, u32::MAX, 6), (0x42, 0x61, 100), (0x62, 0x62, 9)] {
+        let want: Vec<(u32, u32)> = all
+            .iter()
+            .copied()
+            .filter(|&(c, g)| c >= first && c <= last && g < n)
+            .collect();
+        assert_eq!(
+            mappings_in(&s, first, last, n).0,
+            want,
+            "{first:#x}..{last:#x}"
+        );
+    }
+}

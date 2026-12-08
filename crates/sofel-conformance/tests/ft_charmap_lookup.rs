@@ -467,6 +467,97 @@ fn adr0104_i1_i2_i5_built_fonts_match_freetype() {
     }
 }
 
+/// Root ADR 0175 I5: `ft_charmap_next` walks the same codes as
+/// `FT_Get_Next_Char` on the cmaps of formats 8, 12 and 13 whose groups
+/// FreeType skips, and on the fonts of the ADR's table and of the
+/// comparison of the automatic hinter.
+#[test]
+fn adr0175_i5_charmap_next_matches_freetype() {
+    let exe = ft_dump();
+    let mut is32 = [0u8; 8192];
+    is32[0x1000 >> 3] |= 0x80 >> (0x1000 & 7);
+    let built_cases: Vec<(&str, Vec<u8>)> = vec![
+        (
+            // The glyph overflows in the middle of a group that passes
+            // the validation.
+            "f12-overflow.ttf",
+            built(
+                5,
+                Some(cmap(&[(
+                    3,
+                    10,
+                    cmap12_13(12, &[(0x20, 0x21, 3), (0x50, 0xFFFF_FFFF, 0xFFFF_FFF0)]),
+                )])),
+                Vec::new(),
+            ),
+        ),
+        (
+            // The glyph reaches the glyph count in the middle of a group.
+            "f12-count.ttf",
+            built(
+                5,
+                Some(cmap(&[(3, 10, cmap12_13(12, &[(0x41, 0xFFFF_FFFF, 1)]))])),
+                Vec::new(),
+            ),
+        ),
+        (
+            // A group of 2^31 codes.
+            "f8-huge.ttf",
+            built(
+                3,
+                Some(cmap(&[(
+                    3,
+                    10,
+                    cmap8(&is32, &[(0x1000_0000, 0x8FFF_FFFF, 1)]),
+                )])),
+                Vec::new(),
+            ),
+        ),
+        (
+            // 0 to 0xFFFFFFFF to glyph 0, and a group past the count.
+            "f13-zero.ttf",
+            built(
+                3,
+                Some(cmap(&[
+                    (0, 6, cmap12_13(13, &[(0, 0xFFFF_FFFF, 0)])),
+                    (
+                        3,
+                        10,
+                        cmap12_13(13, &[(0x41, 0x42, 2), (0x43, 0xFFFF_FFFF, 3)]),
+                    ),
+                ])),
+                Vec::new(),
+            ),
+        ),
+    ];
+    let mut mapped = 0;
+    for (name, bytes) in &built_cases {
+        let path = write_temp(name, bytes);
+        let (problems, cov) = compare(&exe, &path, name);
+        std::fs::remove_file(&path).unwrap();
+        assert!(cov.charmaps > 0, "{name}: FreeType reads no charmap");
+        assert!(problems.is_empty(), "{name}: {}", report(&problems));
+        mapped += cov.mapped;
+    }
+    assert!(mapped > 0);
+    let testdata = paths::testdata();
+    let fuzzing = "harfbuzz/test/fuzzing/fonts";
+    for relative in [
+        format!("{fuzzing}/1746cad6bc3fb2b355db50a5af37c9b58d9ad376"),
+        format!("{fuzzing}/clusterfuzz-testcase-minimized-hb-raster-fuzzer-6344015149858816"),
+        format!("{fuzzing}/375d6ae32a3cbe52fbf81a4e5777e3377675d5a3"),
+        "harfbuzz/test/api/fonts/Roboto-Regular.abcAE.ttf".into(),
+        "harfbuzz/perf/fonts/Roboto-Regular.ttf".into(),
+        "extra-fonts/fonts/source-serif.otf".into(),
+        "extra-fonts/fonts/stix-math.otf".into(),
+    ] {
+        let path = testdata.join(&relative);
+        let (problems, cov) = compare(&exe, &path, &relative);
+        assert!(cov.charmaps > 0, "{relative}: FreeType reads no charmap");
+        assert!(problems.is_empty(), "{relative}: {}", report(&problems));
+    }
+}
+
 // ------------------------------------------- the upstream tag trees
 
 /// `text` with every run of white space made one space.

@@ -358,6 +358,12 @@ fn group(g: &[u8; 12]) -> (u32, u32, u32) {
     )
 }
 
+/// The index of the first group that does not end below `code`, for
+/// groups in ascending order.
+fn first_group(groups: &[[u8; 12]], code: u32) -> usize {
+    groups.partition_point(|g| group(g).1 < code)
+}
+
 fn find_group(groups: &[[u8; 12]], cp: u32) -> Option<(u32, u32, u32)> {
     let (mut min, mut max) = (0usize, groups.len());
     while min < max {
@@ -427,6 +433,16 @@ impl<'a> Format8<'a> {
     pub(crate) fn range(&self, index: usize) -> Option<(u32, u32)> {
         let (s, e, _) = group(self.groups.get(index)?);
         Some((s, e))
+    }
+
+    /// The `(start, end, glyph)` of group `index`.
+    pub(crate) fn group(&self, index: usize) -> Option<(u32, u32, u32)> {
+        self.groups.get(index).map(group)
+    }
+
+    /// See [`first_group`].
+    pub(crate) fn first_group(&self, code: u32) -> usize {
+        first_group(self.groups, code)
     }
 }
 
@@ -539,6 +555,16 @@ impl<'a> Groups<'a> {
     pub(crate) fn range(&self, index: usize) -> Option<(u32, u32)> {
         let (s, e, _) = group(self.groups.get(index)?);
         Some((s, e))
+    }
+
+    /// The `(start, end, glyph)` of group `index`.
+    pub(crate) fn group(&self, index: usize) -> Option<(u32, u32, u32)> {
+        self.groups.get(index).map(group)
+    }
+
+    /// See [`first_group`].
+    pub(crate) fn first_group(&self, code: u32) -> usize {
+        first_group(self.groups, code)
     }
 }
 
