@@ -384,7 +384,7 @@ fn size_of(index: usize) -> (u16, HintTarget) {
 /// checks each load against the reference with a new cache (I1), then
 /// checks the styles of the cache against a cache that loaded without
 /// properties the same glyphs of the steps that read the cache itself
-/// (I2).
+/// (ADR 0174 I1).
 fn check_steps(
     outlines: &Outlines<'_, '_, '_>,
     fresh: &AutoHintCache,
@@ -434,7 +434,7 @@ fn check_steps(
 }
 
 #[test]
-fn adr0172_i1_i2_property_loads_match_fresh_caches() {
+fn adr0172_i1_adr0174_i1_property_loads_match_fresh_caches() {
     let p0 = Some(HintProperties::default());
     let p1 = Some(fallback(b"Cyrl"));
     let p2 = Some(fallback(b"Grek"));
@@ -574,7 +574,7 @@ fn adr0172_i4_same_properties_rebuild_once() {
 }
 
 #[test]
-fn adr0172_i5_failed_rebuild_leaves_cache_usable() {
+fn adr0172_i1_i5_adr0174_i1_failed_rebuild_leaves_cache_usable() {
     let p1 = Some(fallback(b"Cyrl"));
     // The Greek default style has no map in the shaping data.
     let unmapped = default_script(b"Grek");
@@ -623,7 +623,7 @@ fn adr0172_i5_failed_rebuild_leaves_cache_usable() {
 }
 
 #[test]
-fn adr0172_i6_face_loads_reuse_the_slot() {
+fn adr0172_i6_adr0174_i2_face_loads_reuse_the_slot() {
     let Some(data) = testdata_font("extra-fonts/fonts/cmr10.pfb") else {
         return;
     };
@@ -700,7 +700,7 @@ fn adr0172_i6_face_loads_reuse_the_slot() {
     );
     assert_eq!(failed, Err(OutlineError::InvalidHintProperties));
     assert_eq!(load(&mut cache, &p1), (0, 0));
-    // The styles of the cache are those of its one load of P0 (I2).
+    // The styles of the cache are those of its one load of P0 (ADR 0174 I1).
     let mut plain = fresh.clone();
     load(&mut plain, &p0);
     assert_eq!(cache.glyph_styles, plain.glyph_styles);
