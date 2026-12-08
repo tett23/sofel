@@ -117,6 +117,7 @@ impl Plan {
                 tag: Tag::from_u32(tag),
             });
         }
+        check_head_loc_format(&tables)?;
         let added = self.pdf_required_tables(&tables);
         let list: Vec<(Tag, &[u8])> = tables
             .iter()
@@ -372,6 +373,20 @@ fn finish_table(tag: Tag, s: Serializer, needed: bool) -> Result<Option<Vec<u8>>
         _ => SubsetError::OffsetOverflow { tag },
     })?;
     Ok(Some(bytes))
+}
+
+/// Rejects an output head whose `indexToLocFormat` (offset 50) is
+/// neither 0 nor 1, or that is too short to hold it, whichever path
+/// wrote the head (root ADR 0188).
+fn check_head_loc_format(tables: &Tables) -> Result<(), SubsetError> {
+    let tag = t(b"head");
+    match tables.get(&tag) {
+        None => Ok(()),
+        Some(h) => match sofel_font::read::be::u16_at(h, 50) {
+            Some(0 | 1) => Ok(()),
+            _ => Err(SubsetError::Malformed { tag }),
+        },
+    }
 }
 
 /// head without glyf (`head::subset`): copied, with the bounds of the
