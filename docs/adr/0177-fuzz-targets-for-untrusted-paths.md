@@ -1,6 +1,6 @@
 # ADR 0177: ヒンティング、カラー、ビットマップ、PostScript 系のフェイスに fuzz の対象を足し、定期の長い実行を設ける
 
-Status: accepted-pending
+Status: superseded-pending [{"part":"実装しないこと（libFuzzer の `-timeout` と `-rss_limit_mb`）","by":["docs/adr/0184-fuzz-limits-seeds-and-dictionaries.md"]},{"part":"実装すること（定期のワークフローの動かし方、`hint` を加える時期、初めのコーパスの取り込みの手順）","by":["docs/adr/0184-fuzz-limits-seeds-and-dictionaries.md"]}]
 
 ## 文脈
 
