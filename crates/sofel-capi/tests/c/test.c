@@ -3091,6 +3091,22 @@ static void test_subset_input(void) {
   CHECK(sofel_subset_input_set_flags(in, 0x10000u) == SOFEL_ERROR_INVALID_ARGUMENT);
   CHECK(sofel_subset_input_get_flags(in, &flags) == SOFEL_OK &&
         (flags & SOFEL_SUBSET_FLAGS_GLYPH_NAMES) != 0);
+  /* sofel's own PDF_REQUIRED_TABLES is accepted (ADR 0173); the bits
+     between it and HarfBuzz's sixteen are still refused. */
+  {
+    uint32_t kept = flags;
+    uint32_t pdf = 0;
+    CHECK(SOFEL_SUBSET_FLAGS_PDF_REQUIRED_TABLES == 0x80000000u);
+    CHECK(sofel_subset_input_set_flags(in, kept | SOFEL_SUBSET_FLAGS_PDF_REQUIRED_TABLES) ==
+          SOFEL_OK);
+    CHECK(sofel_subset_input_get_flags(in, &pdf) == SOFEL_OK &&
+          pdf == (kept | SOFEL_SUBSET_FLAGS_PDF_REQUIRED_TABLES));
+    CHECK(sofel_subset_input_set_flags(in, 0x40000000u) == SOFEL_ERROR_INVALID_ARGUMENT);
+    CHECK(sofel_subset_input_set_flags(in, 0x80010000u) == SOFEL_ERROR_INVALID_ARGUMENT);
+    CHECK(sofel_subset_input_get_flags(in, &pdf) == SOFEL_OK &&
+          pdf == (kept | SOFEL_SUBSET_FLAGS_PDF_REQUIRED_TABLES));
+    CHECK(sofel_subset_input_set_flags(in, kept) == SOFEL_OK);
+  }
   CHECK(sofel_subset_input_set_add(in, 8, 1) == SOFEL_ERROR_INVALID_ARGUMENT);
   CHECK(sofel_subset_input_set_add_range(in, 99, 1, 2) == SOFEL_ERROR_INVALID_ARGUMENT);
   CHECK(sofel_subset_input_set_remove(in, 8, 1) == SOFEL_ERROR_INVALID_ARGUMENT);

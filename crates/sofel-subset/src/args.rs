@@ -13,7 +13,8 @@ use crate::set::RangeSet;
 
 /// The flag options in HarfBuzz's order, as `hb_subset_input_to_string_or_fail`
 /// with the experimental API writes them. `CFF_IDENTITY_CHARSET` has no
-/// entry there, so it is not written.
+/// entry there, so it is not written. Neither is sofel's own
+/// `PDF_REQUIRED_TABLES` (ADR 0173), which HarfBuzz does not have.
 const FLAG_OPTIONS: [(Flags, &str); 15] = [
     (Flags::NO_HINTING, "no-hinting"),
     (Flags::RETAIN_GIDS, "retain-gids"),

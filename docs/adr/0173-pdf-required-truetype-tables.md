@@ -1,6 +1,6 @@
 # ADR 0173: 部分集合の出力に、PDF が求める TrueType のテーブルを長さ0で足すフラグを設ける
 
-Status: accepted-pending
+Status: accepted
 
 ## 文脈
 

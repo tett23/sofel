@@ -117,8 +117,32 @@ impl Plan {
                 tag: Tag::from_u32(tag),
             });
         }
-        let list: Vec<(Tag, &[u8])> = tables.iter().map(|(t, d)| (*t, d.as_slice())).collect();
+        let added = self.pdf_required_tables(&tables);
+        let list: Vec<(Tag, &[u8])> = tables
+            .iter()
+            .map(|(t, d)| (*t, d.as_slice()))
+            .chain(added.into_iter().map(|t| (t, &[][..])))
+            .collect();
         sofel_write::build_sfnt(&list).map_err(|_| SubsetError::Failed { tag: t(b"sfnt") })
+    }
+
+    /// The hint tables (`cvt `, `fpgm`, `prep`) to add as zero-length
+    /// tables with [`Flags::PDF_REQUIRED_TABLES`] (ADR 0173): those
+    /// missing from a glyf output without `CFF ` or `CFF2`.
+    fn pdf_required_tables(&self, tables: &Tables) -> Vec<Tag> {
+        let has = |tag: &[u8; 4]| tables.contains_key(&t(tag));
+        if !self.flags.has(Flags::PDF_REQUIRED_TABLES)
+            || !has(b"glyf")
+            || has(b"CFF ")
+            || has(b"CFF2")
+        {
+            return Vec::new();
+        }
+        [b"cvt ", b"fpgm", b"prep"]
+            .into_iter()
+            .filter(|tag| !has(tag))
+            .map(t)
+            .collect()
     }
 
     /// `_dependencies_satisfied`: with instancing, the metrics tables

@@ -4167,9 +4167,18 @@ void sofel_bytes_destroy(sofel_bytes_t *bytes);
 typedef struct sofel_subset_input sofel_subset_input_t;
 
 /*
- * The subsetting flags, with HarfBuzz's values (hb_subset_flags_t).
- * IFTB_REQUIREMENTS and RETAIN_NUM_GLYPHS behave as in HarfBuzz built
- * with its experimental API.
+ * The subsetting flags, with HarfBuzz's values (hb_subset_flags_t),
+ * except PDF_REQUIRED_TABLES. IFTB_REQUIREMENTS and RETAIN_NUM_GLYPHS
+ * behave as in HarfBuzz built with its experimental API.
+ *
+ * PDF_REQUIRED_TABLES is sofel's own flag, not in HarfBuzz (sofel ADR
+ * 0173). When the output has a glyf table and no CFF or CFF2 table,
+ * each of the cvt, prep and fpgm tables it lacks is added as a
+ * zero-length table, as PDF Reference 1.6, 5.8 requires of an embedded
+ * TrueType font (FontFile2). Tables the output has are kept as they
+ * are; no other table is added. FreeType reads a zero-length table as
+ * a missing one, but OTS rejects fonts with zero-length tables, so set
+ * the flag only for fonts to embed in PDF.
  */
 #define SOFEL_SUBSET_FLAGS_DEFAULT 0x0u
 #define SOFEL_SUBSET_FLAGS_NO_HINTING 0x1u
@@ -4188,6 +4197,7 @@ typedef struct sofel_subset_input sofel_subset_input_t;
 #define SOFEL_SUBSET_FLAGS_RETAIN_NUM_GLYPHS 0x2000u
 #define SOFEL_SUBSET_FLAGS_DOWNGRADE_CFF2 0x4000u
 #define SOFEL_SUBSET_FLAGS_CFF_IDENTITY_CHARSET 0x8000u
+#define SOFEL_SUBSET_FLAGS_PDF_REQUIRED_TABLES 0x80000000u
 
 /* The sets of an input, with HarfBuzz's numbers (hb_subset_sets_t). */
 typedef uint32_t sofel_subset_set_t;

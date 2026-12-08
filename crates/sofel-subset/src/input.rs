@@ -8,7 +8,9 @@ use sofel_font::read::Tag;
 
 use crate::set::RangeSet;
 
-/// The subsetting flags, with HarfBuzz's bit values (`hb_subset_flags_t`).
+/// The subsetting flags, with HarfBuzz's bit values (`hb_subset_flags_t`),
+/// except [`Flags::PDF_REQUIRED_TABLES`], which HarfBuzz does not have
+/// (ADR 0173).
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Default)]
 pub struct Flags(pub u32);
 
@@ -47,8 +49,14 @@ impl Flags {
     pub const DOWNGRADE_CFF2: Flags = Flags(0x4000);
     /// Use the glyph ids as the CIDs of a CID-keyed CFF.
     pub const CFF_IDENTITY_CHARSET: Flags = Flags(0x8000);
-    /// Every defined bit.
-    pub const ALL: Flags = Flags(0xFFFF);
+    /// sofel's own flag, not in HarfBuzz (ADR 0173): when the output has a
+    /// `glyf` table and no `CFF ` or `CFF2` table, add each of `cvt `,
+    /// `prep` and `fpgm` that it lacks as a zero-length table, as PDF
+    /// Reference 1.6, 5.8 requires of an embedded TrueType font. Tables
+    /// the output has are kept as they are.
+    pub const PDF_REQUIRED_TABLES: Flags = Flags(0x8000_0000);
+    /// Every defined bit: HarfBuzz's sixteen and [`Flags::PDF_REQUIRED_TABLES`].
+    pub const ALL: Flags = Flags(0x8000_FFFF);
 
     /// Whether every bit of `f` is set.
     pub fn has(self, f: Flags) -> bool {

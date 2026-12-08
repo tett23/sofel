@@ -1494,6 +1494,11 @@ pub fn check_deserialize(input: &[u8]) {
 /// Subsets a font with flags, a glyph set and whether to pin every axis
 /// to its default taken from the first bytes (ADR 0022): no panic, and a successful output opens and has no
 /// validator `Error` in the tables that differ from the source's.
+///
+/// The first six bytes are HarfBuzz's flags (bits 0-14 of the first two),
+/// whether to pin every axis (bit 15), the first glyph (two bytes),
+/// `PDF_REQUIRED_TABLES` (ADR 0173, the top bit of the fifth byte) with
+/// the glyph count (its other seven bits), and the character count.
 pub fn check_subset(data: &[u8]) {
     use sofel_subset::{Flags, Input, SetKind};
     let (Some(head), Some(font_data)) = (data.get(..6), data.get(6..)) else {
@@ -1504,10 +1509,15 @@ pub fn check_subset(data: &[u8]) {
     };
     let flags = u32::from(u16::from_be_bytes([head[0], head[1]]));
     let first = u32::from(u16::from_be_bytes([head[2], head[3]]));
-    let count = u32::from(head[4]);
+    let pdf = if head[4] & 0x80 != 0 {
+        Flags::PDF_REQUIRED_TABLES
+    } else {
+        Flags::DEFAULT
+    };
+    let count = u32::from(head[4] & 0x7F);
     let chars = u32::from(head[5]);
     let input = Input::new()
-        .with_flags(Flags(flags & 0x7FFF))
+        .with_flags(Flags(flags & 0x7FFF) | pdf)
         .map_set(SetKind::Glyphs, |s| s.add_range(first, first.saturating_add(count)))
         .map_set(SetKind::Unicodes, |s| s.add_range(0x20, 0x20 + chars));
     // Bit 15 of the flags pins every axis to its default.

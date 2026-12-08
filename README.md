@@ -71,6 +71,7 @@ Reference tests compare font processing against pinned versions of HarfBuzz and 
 
 CFF subsets can retain the original glyph IDs for PDF embedding.
 sofel writes the retained CFF programs into contiguous storage and bounds the auxiliary arrays used to remap subroutine IDs. [CFF subsetting specification](docs/specifications/subsetting.md)
+For TrueType subsets embedded in PDF as `FontFile2`, `sofel-subset --pdf-required-tables` adds the `cvt `, `prep`, and `fpgm` tables that PDF Reference 1.6 requires as zero-length tables when the subset lacks them. The same flag is `Flags::PDF_REQUIRED_TABLES` in Rust and `SOFEL_SUBSET_FLAGS_PDF_REQUIRED_TABLES` in C. OTS rejects fonts with zero-length tables, so set it only for PDF embedding. [Subsetting specification](docs/specifications/subsetting.md)
 
 ## Development
 

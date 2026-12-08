@@ -343,12 +343,13 @@ fn gid_map() {
 
 #[test]
 fn flags() {
-    let cases: [(&str, Flags); 18] = [
+    let cases: [(&str, Flags); 19] = [
         ("--no-hinting", Flags::NO_HINTING),
         ("--retain-gids", Flags::RETAIN_GIDS),
         ("--desubroutinize", Flags::DESUBROUTINIZE),
         ("--downgrade-cff2", Flags::DOWNGRADE_CFF2),
         ("--cff-identity-charset", Flags::CFF_IDENTITY_CHARSET),
+        ("--pdf-required-tables", Flags::PDF_REQUIRED_TABLES),
         ("--name-legacy", Flags::NAME_LEGACY),
         ("--set-overlaps-flag", Flags::SET_OVERLAPS_FLAG),
         ("--notdef-outline", Flags::NOTDEF_OUTLINE),
@@ -825,6 +826,8 @@ fn to_args_format() {
     // HarfBuzz writes no option for CFF_IDENTITY_CHARSET, and the copied
     // tables as --passthrough-tables=.
     assert!(ok(&["--cff-identity-charset"]).input.to_args().is_empty());
+    // Nor for sofel's own PDF_REQUIRED_TABLES (ADR 0173).
+    assert!(ok(&["--pdf-required-tables"]).input.to_args().is_empty());
     let pass = Input::new().map_set(SetKind::NoSubsetTables, |s| s.add(tag(b"BASE")));
     assert_eq!(
         pass.to_args(),
