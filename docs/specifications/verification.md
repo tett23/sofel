@@ -12,6 +12,12 @@ Rust の名前は `adrNNNN_i1_内容`、シェルの名前は `ADR NNNN I1: 内�
 一覧の重複、空の理由、削除や移動によって見つからなくなったテストは検査を失敗させる。
 CI の `adr` ジョブは、文書だけの変更でもこの検査と検査器の回帰テストを実行する。
 
+一回の読み込みや描画の確保の上限は、確保を数えるアロケータを置いたテストで確かめる（[ADR 0185](../adr/0185-unsafe-counting-allocators-in-tests.md)）。
+このアロケータは、統合テストのファイル（`crates/<クレート>/tests/*.rs`）にだけ置き、`std::alloc::System` に処理を渡して確保の量を数える `GlobalAlloc` の実装に限って `unsafe` を使う。
+置くファイルは、先頭に `#![allow(unsafe_code)]` を書き、`unsafe` のブロックと `unsafe impl` に `// SAFETY:` の注記を付け、確保の上限を確かめるテストのほかを置かない。
+置くクレートは、`sofel-outline` と同じく、ワークスペースの lints の `unsafe_code` を `deny` に下げた lints を持ち、ライブラリとバイナリの根の `#![forbid(unsafe_code)]` を残す。今は `sofel-color` と `sofel-outline` がこの形である。
+`scripts/check-deps.sh` は、`#![allow(unsafe_code)]` を含む `crates/*/tests/*.rs` のうち、`GlobalAlloc` と `std::alloc::System` を含まないファイルを誤りにする。
+
 SVG の検査器は [ADR 0074](../adr/0074-svg-feature-conformance.md) の必須ケースと観測を [台帳](../../conformance/svg-cases.tsv) と照合する。欠落、重複、未知の項目を報告し、ケースごとに期待値の出典と結果を出す。OT-SVG 入力では共有文書、選択したグリフの描画、変換後の輪郭、前景色、グラデーション、参照と制限を調べる。図形の描画境界は同じ輪郭を直接ラスタライザーに渡した結果と比較する。検査器を実装していない観測は未実行として扱う。
 
 SVG ページ出力では、空のページ、単字、半透明の重なり、クリップした画像の寸法と描画順を、[固定版 HarfBuzz で生成した参照](../../conformance/svg-page/reference.cc) と比較する。XML の属性順と要素間の空白は比較から除く。
