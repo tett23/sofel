@@ -218,6 +218,18 @@ C ABI の `sofel_face_t` は、展開済みの入力の複製、Type1 の復号�
 `sofel-render` は PFA と PFB を通常入力として開き、`--glyph` またはグリフ名から導いた Unicode の `--char` の Type 1 輪郭をヒンティングなしで PGM に描く。`sofel render --text` では Type1 フェイスの `SubFont` で形にして同じ輪郭を描く。`sofel-outline::draw_type1` は Type 1 の hsbw、sbw、移動、線、曲線、局所サブルーチンを読み、未対応命令または破損した charstring をエラーにする。`closepath` のあとも charstring の現在位置を保持する（[ADR 0065](../adr/0065-legacy-faces-and-webfonts.md)）。
 `seac` は FreeType 2.15.0 の Adobe engine と同じく、StandardEncoding の文字コードからグリフ名を引き、グリフの順に名前の一致する最初のグリフを土台とアクセントにする。土台は原点から、アクセントは `adx` に `seac` を持つグリフの側面のベアリングを足して `asb` を引いた位置と `ady` から描く。文字コードが 0〜255 の外、名前に合うグリフが無い、`seac` の入れ子はエラーにする（[ADR 0065](../adr/0065-legacy-faces-and-webfonts.md)）。
 
+Type 1 と CID の charstring の解釈には、FreeType 2.15.0 の Adobe engine と同じ二つの上限がある（[ADR 0176](../adr/0176-type1-charstring-limits.md)）。
+ここで字句は charstring の数と演算子の一つずつを指し、`escape`（12）とそれに続く1バイトは一つの字句である。
+一回の読み込みは、`draw_type1`、`draw_type1_native`、`draw_type1_native_with_properties`、`draw_cid`、`draw_cid_native`、`draw_cid_native_with_properties` の一回の呼び出しを指す。
+一つ目の上限は字句の数で、主の charstring の字句の重みの和が 20,000,000 以上になると `OutlineError::InvalidCharString` を返す。
+重みは、輪郭の演算子（数でも、`hstem`、`vstem`、`hsbw`、`callsubr`、`return`、`escape`、`endchar` でもない演算子）を1、ほかの字句を2と数える。
+`seac` を実行したグリフでは、`seac` までの字句を、輪郭の演算子を0、ほかの字句を1と数え、土台とアクセントはそれぞれ0から数える。
+`draw_type1_native` と `draw_cid_native` のように一回の読み込みで charstring を二度解釈するときも、解釈ごとに0から同じ重みで数える。
+二つ目の上限はサブルーチンの入れ子の段の数で、主の charstring を0段として16段までを描き、17段目に入る `callsubr` で `InvalidCharString` を返す。
+`seac` の土台とアクセントは、0段から数える。
+一回の読み込みは、各サブルーチンを高々一度だけ復号し、復号したサブルーチンをその読み込みの間だけ持つ。
+CFF の解釈器も、字句の数を同じ 20,000,000 に限り、20,000,000個目の字句で誤りにする。
+
 Type 1 の Multiple Masters では、`Type1Face::multiple_masters` が軸の名前・範囲・既定位置を返す。`Type1Face::set_design_coordinates` は 16.16 固定小数のデザイン座標を選び、`sofel-outline::draw_type1` は OtherSubr 14〜18 の補間を選択した位置で行う。デザインマップと既定位置は FreeType 2.15.0 の Type 1 の計算に合わせる（[ADR 0065](../adr/0065-legacy-faces-and-webfonts.md)）。
 
 横書きでは、Type1 フェイスを `SubFont::from_type1` に渡し、`shape_with_subfont` で文字列を組む。グリフ名から Unicode に対応するグリフを選び、送り幅と付加済みの AFM・PFM のカーニングを使う。送り幅とカーニングの拡大縮小には FontMatrix から求めた units per em を使い、AFM・PFM のカーニング値には行列を重ねて適用しない。`kern=0` を指定した範囲ではカーニングを適用しない（[ADR 0065](../adr/0065-legacy-faces-and-webfonts.md)）。

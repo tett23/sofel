@@ -7,6 +7,7 @@ use sofel_font::read::cff::dict::PrivateDict;
 use sofel_font::read::cff::{Type1BlueSettings, Type1HorizontalStemMap};
 use sofel_geom::{Command, FnPen, Pen, Point, mul_fix};
 
+use crate::type1_limits::{MAX_SUBR_DEPTH, Subrs, Tokens};
 use crate::{CBox, HintProperties, HintTarget, OutlineError, OutlineInfo, Scale, ps_native};
 
 /// Draw a CID-keyed Type 1 glyph with the PostScript properties of this load.
@@ -42,7 +43,8 @@ pub fn draw_cid_native_with_properties(
         false,
         &mut raw_pen,
     );
-    decode_program(face, cid, &program, &mut raw, &mut Vec::new(), 0, false)?;
+    let decrypt = |index| face.subroutine_program(cid, index);
+    run(&mut Subrs::new(&decrypt), &program, &mut raw)?;
     if raw.unsupported_stem_map {
         return Err(OutlineError::UnsupportedFormat);
     }
@@ -111,8 +113,8 @@ pub fn draw_cid(
         false,
         pen,
     );
-    let mut stack = Vec::new();
-    decode_program(face, cid, &program, &mut state, &mut stack, 0, false)?;
+    let decrypt = |index| face.subroutine_program(cid, index);
+    run(&mut Subrs::new(&decrypt), &program, &mut state)?;
     Ok(state.info())
 }
 
@@ -141,7 +143,9 @@ pub fn draw_cid_native(
     ];
     let mut null_pen = FnPen(|_| {});
     let mut scan = State::new(Scale::Unscaled, matrix, false, &mut null_pen);
-    decode_program(face, cid, &program, &mut scan, &mut Vec::new(), 0, false)?;
+    let decrypt = |index| face.subroutine_program(cid, index);
+    let mut subrs = Subrs::new(&decrypt);
+    run(&mut subrs, &program, &mut scan)?;
     let blue_zones = face.native_blue_zones(cid);
     let has_blue_zones = blue_zones.is_some_and(|zones| {
         !zones.blue_values.is_empty()
@@ -222,28 +226,44 @@ pub fn draw_cid_native(
             ps_native::single_hstem_shift(i64::from(position) << 16, i64::from(width) << 16, y)
                 .ok_or(OutlineError::UnsupportedFormat)?;
     }
-    decode_program(face, cid, &program, &mut state, &mut Vec::new(), 0, false)?;
+    run(&mut subrs, &program, &mut state)?;
     let metrics = face
         .glyph_metrics(cid)
         .ok_or(OutlineError::InvalidCharString)?;
     Ok((state.info(), ps_native::advance(metrics.advance_x, x)))
 }
 
+/// Interpret one main charstring, counting its tokens from 0 (ADR 0176).
+fn run<P: Pen>(
+    subrs: &mut Subrs<'_>,
+    program: &[u8],
+    state: &mut State<'_, P>,
+) -> Result<(), OutlineError> {
+    decode_program(
+        subrs,
+        program,
+        state,
+        &mut Vec::new(),
+        &mut Tokens::default(),
+        0,
+    )
+}
+
+/// Interpret a charstring at subroutine nesting `depth`, where the main
+/// charstring is at 0.
 fn decode_program<P: Pen>(
-    face: &CidFace,
-    cid: usize,
+    subrs: &mut Subrs<'_>,
     program: &[u8],
     state: &mut State<'_, P>,
     stack: &mut Vec<i32>,
+    tokens: &mut Tokens,
     depth: usize,
-    subroutine: bool,
 ) -> Result<(), OutlineError> {
-    if depth >= 32 {
-        return Err(OutlineError::InvalidCharString);
-    }
+    let subroutine = depth > 0;
     let mut at = 0usize;
     while let Some(&op) = program.get(at) {
         at = at.checked_add(1).ok_or(OutlineError::InvalidCharString)?;
+        tokens.count(op)?;
         match op {
             32..=246 => stack.push(i32::from(op).saturating_sub(139)),
             247..=250 => {
@@ -355,18 +375,11 @@ fn decode_program<P: Pen>(
             10 => {
                 let index = stack.pop().ok_or(OutlineError::InvalidCharString)?;
                 let index = usize::try_from(index).map_err(|_| OutlineError::InvalidCharString)?;
-                let subr = face
-                    .subroutine_program(cid, index)
-                    .ok_or(OutlineError::InvalidCharString)?;
-                decode_program(
-                    face,
-                    cid,
-                    &subr,
-                    state,
-                    stack,
-                    depth.saturating_add(1),
-                    true,
-                )?;
+                if depth >= MAX_SUBR_DEPTH {
+                    return Err(OutlineError::InvalidCharString);
+                }
+                let subr = subrs.get(index)?;
+                decode_program(subrs, &subr, state, stack, tokens, depth.saturating_add(1))?;
             }
             11 if subroutine => return Ok(()),
             14 => {
@@ -376,6 +389,7 @@ fn decode_program<P: Pen>(
                 if !stack.is_empty() {
                     return Err(OutlineError::InvalidCharString);
                 }
+                tokens.end()?;
                 state.close();
                 return Ok(());
             }

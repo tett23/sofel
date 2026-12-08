@@ -8,6 +8,7 @@ use sofel_font::read::cff::dict::{Deltas, NoBlend, PrivateDict};
 use sofel_font::read::cff::{Hinting, Index, Version};
 use sofel_geom::{Command, FnPen, Pen, Point, mul_fix};
 
+use crate::type1_limits::Subrs;
 use crate::{CBox, OutlineError, OutlineInfo, Scale, ps_native, type1};
 
 fn number(value: i32, out: &mut Vec<u8>) -> Result<(), OutlineError> {
@@ -251,9 +252,16 @@ pub(super) fn draw<P: Pen>(
     parameters: [i32; 8],
     pen: &mut P,
 ) -> Result<(OutlineInfo, i32), OutlineError> {
-    let (groups, switches) = type1::darkening_hints(face, glyph)?;
+    let decrypt = |index| face.subroutine_program(index);
+    let mut subrs = Subrs::new(&decrypt);
+    let (groups, switches) = type1::darkening_hints(face, &mut subrs, glyph)?;
     let mut commands = Vec::new();
-    type1::draw_type1_raw(face, glyph, &mut FnPen(|command| commands.push(command)))?;
+    type1::draw_type1_raw(
+        face,
+        &mut subrs,
+        glyph,
+        &mut FnPen(|command| commands.push(command)),
+    )?;
     let mut private = PrivateDict::defaults();
     if let Some(zones) = face.native_blue_zones() {
         private.blue_values = blue_array(&zones.blue_values)?;
