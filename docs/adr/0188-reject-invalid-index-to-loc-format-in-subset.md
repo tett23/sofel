@@ -1,6 +1,6 @@
 # ADR 0188: サブセット化で、出力の head の indexToLocFormat が 0 でも 1 でもないときに Malformed にする
 
-Status: accepted-pending
+Status: accepted
 
 ## 文脈
 
