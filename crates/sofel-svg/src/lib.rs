@@ -19,12 +19,27 @@ pub use tree::parse_glyph;
 
 /// Reads an SVG document, borrowing plain bytes or expanding a gzip member.
 ///
+/// A gzip document whose ISIZE (its last four bytes) exceeds `limit` is
+/// refused before anything is expanded. Otherwise ISIZE bytes are
+/// reserved for the output first, so a document with a correct ISIZE
+/// expands without reallocating (ADR 0181).
+///
 /// # Errors
 /// Returns a decompression error for invalid gzip data, a failed checksum,
-/// or when the expanded data exceeds the supplied limit.
+/// or when ISIZE or the expanded data exceeds the supplied limit.
 pub fn document(data: &[u8], limit: usize) -> Result<Cow<'_, [u8]>, sofel_inflate::Error> {
     if data.starts_with(&[0x1f, 0x8b]) {
-        sofel_inflate::gzip(data, limit).map(Cow::Owned)
+        let size = data
+            .last_chunk::<4>()
+            .map(|b| u32::from_le_bytes(*b))
+            .and_then(|s| usize::try_from(s).ok())
+            .ok_or(sofel_inflate::Error::Invalid)?;
+        if size > limit {
+            return Err(sofel_inflate::Error::Limit);
+        }
+        let mut out = Vec::with_capacity(size);
+        sofel_inflate::gzip_into(data, limit, &mut out)?;
+        Ok(Cow::Owned(out))
     } else {
         Ok(Cow::Borrowed(data))
     }
