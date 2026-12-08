@@ -700,7 +700,7 @@ fn adr0172_i6_adr0174_i2_face_loads_reuse_the_slot() {
     );
     assert_eq!(failed, Err(OutlineError::InvalidHintProperties));
     assert_eq!(load(&mut cache, &p1), (0, 0));
-    // The styles of the cache are those of its one load of P0 (ADR 0174 I1).
+    // The styles of the cache are those of its one load of P0 (ADR 0174 I2).
     let mut plain = fresh.clone();
     load(&mut plain, &p0);
     assert_eq!(cache.glyph_styles, plain.glyph_styles);
