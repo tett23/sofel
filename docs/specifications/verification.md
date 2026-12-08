@@ -12,6 +12,12 @@ Rust の名前は `adrNNNN_i1_内容`、シェルの名前は `ADR NNNN I1: 内�
 一覧の重複、空の理由、削除や移動によって見つからなくなったテストは検査を失敗させる。
 CI の `adr` ジョブは、文書だけの変更でもこの検査と検査器の回帰テストを実行する。
 
+一回の読み込みや描画の確保の上限は、確保を数えるアロケータを置いたテストで確かめる（[ADR 0185](../adr/0185-unsafe-counting-allocators-in-tests.md)）。
+このアロケータは、統合テストのファイル（`crates/<クレート>/tests/*.rs`）にだけ置き、`std::alloc::System` に処理を渡して確保の量を数える `GlobalAlloc` の実装に限って `unsafe` を使う。
+置くファイルは、先頭に `#![allow(unsafe_code)]` を書き、`unsafe` のブロックと `unsafe impl` に `// SAFETY:` の注記を付け、確保の上限を確かめるテストのほかを置かない。
+置くクレートは、`sofel-outline` と同じく、ワークスペースの lints の `unsafe_code` を `deny` に下げた lints を持ち、ライブラリとバイナリの根の `#![forbid(unsafe_code)]` を残す。今は `sofel-color` と `sofel-outline` がこの形である。
+`scripts/check-deps.sh` は、`#![allow(unsafe_code)]` を含む `crates/*/tests/*.rs` のうち、`GlobalAlloc` と `std::alloc::System` を含まないファイルを誤りにする。
+
 SVG の検査器は [ADR 0074](../adr/0074-svg-feature-conformance.md) の必須ケースと観測を [台帳](../../conformance/svg-cases.tsv) と照合する。欠落、重複、未知の項目を報告し、ケースごとに期待値の出典と結果を出す。OT-SVG 入力では共有文書、選択したグリフの描画、変換後の輪郭、前景色、グラデーション、参照と制限を調べる。図形の描画境界は同じ輪郭を直接ラスタライザーに渡した結果と比較する。検査器を実装していない観測は未実行として扱う。
 
 SVG ページ出力では、空のページ、単字、半透明の重なり、クリップした画像の寸法と描画順を、[固定版 HarfBuzz で生成した参照](../../conformance/svg-page/reference.cc) と比較する。XML の属性順と要素間の空白は比較から除く。
@@ -101,6 +107,15 @@ CI の文書だけの変更は、比較起点の `ci/documentation-only.rules` �
 文書だけでも `adr` は変更禁止の ADR、監査、計測記録と文書を検査する。
 `ci-result` は判定と保護の成功、および七つのジョブの結果を確認する。
 文書をプログラムの入力にする変更には `input` 規則を追加する。
+
+CI が取り込むツールの版とハッシュは、リポジトリに固定する（[ADR 0178](../adr/0178-pin-ci-tools-and-ignore-agent-files.md)）。
+fuzz のジョブは、`fuzz/nightly.txt` の一行に書いた日付の nightly（今は `nightly-2026-11-01`）を入れ、cargo-fuzz を `ci.yml` に書いた版（今は 0.13.2）で `--locked` を付けて入れる。
+`bytecodealliance/actions/wasmtime/setup` を使うすべてのステップは、`with:` の `version` に wasmtime のタグ（今は `v48.0.11`）を渡す。
+`rust` のジョブで adr-guard のアーカイブを入れる手順は、リリースの `SHA256SUMS` を取得せず、リポジトリの `adr-guard.lock` の行（`<SHA-256>  <アーカイブの名前>`）と `sha256sum -c` で照らす。
+`adr` のジョブの `tett23/adr-guard` のアクションは、SHA で固定したアクションの中の手順でアーカイブを照らし、`adr-guard.lock` を使わない。
+版を上げるときは、ADR を書かずに、これらの場所の値を変える変更で上げ、その版で CI の該当のジョブが通ることを確かめてからマージする。
+adr-guard の版を上げるときは、`ci.yml` の `version` と `adr-guard.lock` のハッシュとアーカイブの名前を同じ変更で変える。
+`fuzz/nightly.txt` と `adr-guard.lock` は `ci/documentation-only.rules` の `document` に一致しないので、これらだけの変更でも八つのジョブを実行する。
 
 ## 性能の計測
 

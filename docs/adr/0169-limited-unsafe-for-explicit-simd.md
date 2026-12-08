@@ -1,6 +1,6 @@
 # ADR 0169: 明示的な SIMD の命令のために、unsafe を一つのクレートに限って許す（[ADR 0003](0003-crate-layers.md)の修正）
 
-Status: accepted
+Status: superseded [{"part":"実装しないこと（`sofel-simd` の外のクレートで `unsafe` を使うこと）","by":["docs/adr/0185-unsafe-counting-allocators-in-tests.md"]}]
 
 ## 文脈
 

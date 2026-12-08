@@ -8,6 +8,8 @@ use sofel_font::Type1Face;
 use sofel_font::read::cff::{Type1BlueSettings, Type1HorizontalStemMap};
 use sofel_geom::{FnPen, Pen, Point, mul_fix};
 
+use crate::outline_limits::Count;
+use crate::type1_limits::{MAX_SUBR_DEPTH, Subrs, Tokens};
 use crate::{CBox, HintProperties, HintTarget, OutlineError, OutlineInfo, Scale, ps_native};
 
 /// Draw a Type 1 glyph using the PostScript properties of this load.
@@ -36,6 +38,7 @@ pub fn draw_type1_native_with_properties(
 
 pub(super) fn darkening_hints(
     face: &Type1Face<'_>,
+    subrs: &mut Subrs<'_>,
     glyph: usize,
 ) -> Result<DarkeningHints, OutlineError> {
     let program = face
@@ -48,7 +51,7 @@ pub(super) fn darkening_hints(
         false,
         &mut null,
     );
-    decode_program(face, &program, &mut scan, &mut Vec::new(), 0, false)?;
+    run(face, subrs, &program, &mut scan)?;
     if scan.unsupported_stem_map {
         return Err(OutlineError::UnsupportedFormat);
     }
@@ -79,13 +82,14 @@ pub fn draw_type1(
         false,
         pen,
     );
-    let mut stack = Vec::new();
-    decode_program(face, &program, &mut state, &mut stack, 0, false)?;
+    let decrypt = |index| face.subroutine_program(index);
+    run(face, &mut Subrs::new(&decrypt), &program, &mut state)?;
     Ok(state.info())
 }
 
 pub(super) fn draw_type1_raw(
     face: &Type1Face<'_>,
+    subrs: &mut Subrs<'_>,
     glyph: usize,
     pen: &mut impl Pen,
 ) -> Result<OutlineInfo, OutlineError> {
@@ -93,7 +97,7 @@ pub(super) fn draw_type1_raw(
         .glyph_program(glyph)
         .ok_or(OutlineError::InvalidGlyphIndex)?;
     let mut state = State::new(Scale::Unscaled, [65536, 0, 0, 65536, 0, 0], false, pen);
-    decode_program(face, &program, &mut state, &mut Vec::new(), 0, false)?;
+    run(face, subrs, &program, &mut state)?;
     Ok(state.info())
 }
 
@@ -121,7 +125,9 @@ pub fn draw_type1_native(
         false,
         &mut null_pen,
     );
-    decode_program(face, &program, &mut scan, &mut Vec::new(), 0, false)?;
+    let decrypt = |index| face.subroutine_program(index);
+    let mut subrs = Subrs::new(&decrypt);
+    run(face, &mut subrs, &program, &mut scan)?;
     let blue_zones = face.native_blue_zones();
     let has_blue_zones = blue_zones.is_some_and(|zones| {
         !zones.blue_values.is_empty()
@@ -219,27 +225,47 @@ pub fn draw_type1_native(
         state.h_stem_shift = ps_native::single_hstem_shift(position, width, y)
             .ok_or(OutlineError::UnsupportedFormat)?;
     }
-    decode_program(face, &program, &mut state, &mut Vec::new(), 0, false)?;
+    run(face, &mut subrs, &program, &mut state)?;
     let metrics = face
         .glyph_metrics(glyph)
         .ok_or(OutlineError::InvalidCharString)?;
     Ok((state.info(), ps_native::advance(metrics.advance_x, x)))
 }
 
+/// Interpret one main charstring, counting its tokens from 0 (ADR 0176).
+fn run<P: Pen>(
+    face: &Type1Face<'_>,
+    subrs: &mut Subrs<'_>,
+    program: &[u8],
+    state: &mut State<'_, P>,
+) -> Result<(), OutlineError> {
+    decode_program(
+        face,
+        subrs,
+        program,
+        state,
+        &mut Vec::new(),
+        &mut Tokens::default(),
+        0,
+    )
+}
+
+/// Interpret a charstring at subroutine nesting `depth`, where the main
+/// charstring and the `seac` components are at 0.
 fn decode_program<P: Pen>(
     face: &Type1Face<'_>,
+    subrs: &mut Subrs<'_>,
     program: &[u8],
     state: &mut State<'_, P>,
     stack: &mut Vec<i64>,
+    tokens: &mut Tokens,
     depth: usize,
-    subroutine: bool,
 ) -> Result<(), OutlineError> {
-    if depth >= 32 {
-        return Err(OutlineError::InvalidCharString);
-    }
+    let subroutine = depth > 0;
     let mut at = 0usize;
     while let Some(&op) = program.get(at) {
         at = at.checked_add(1).ok_or(OutlineError::InvalidCharString)?;
+        tokens.count(op)?;
         match op {
             32..=246 => stack.push(i64::from(i32::from(op).saturating_sub(139)) << 16),
             247..=250 => {
@@ -351,16 +377,25 @@ fn decode_program<P: Pen>(
                 if !stack.is_empty() {
                     return Err(OutlineError::InvalidCharString);
                 }
-                state.close();
+                state.close()?;
             }
             10 => {
                 let index = stack.pop().ok_or(OutlineError::InvalidCharString)?;
                 let index =
                     usize::try_from(index >> 16).map_err(|_| OutlineError::InvalidCharString)?;
-                let subr = face
-                    .subroutine_program(index)
-                    .ok_or(OutlineError::InvalidCharString)?;
-                decode_program(face, &subr, state, stack, depth.saturating_add(1), true)?;
+                if depth >= MAX_SUBR_DEPTH {
+                    return Err(OutlineError::InvalidCharString);
+                }
+                let subr = subrs.get(index)?;
+                decode_program(
+                    face,
+                    subrs,
+                    &subr,
+                    state,
+                    stack,
+                    tokens,
+                    depth.saturating_add(1),
+                )?;
             }
             11 if subroutine => return Ok(()),
             14 => {
@@ -370,7 +405,8 @@ fn decode_program<P: Pen>(
                 if !stack.is_empty() {
                     return Err(OutlineError::InvalidCharString);
                 }
-                state.close();
+                tokens.end()?;
+                state.close()?;
                 return Ok(());
             }
             12 => {
@@ -549,12 +585,14 @@ fn decode_program<P: Pen>(
                         let accent = face
                             .glyph_program(accent)
                             .ok_or(OutlineError::InvalidCharString)?;
-                        let depth = depth.saturating_add(1);
+                        // cf2 has no second pass for the seac glyph and
+                        // interprets each component from 0 tokens and depth 0.
+                        tokens.seac();
                         state.in_seac = true;
                         state.origin = (0, 0);
-                        decode_program(face, &base, state, &mut Vec::new(), depth, false)?;
+                        run(face, subrs, &base, state)?;
                         state.origin = (adx.saturating_sub(asb), ady);
-                        decode_program(face, &accent, state, &mut Vec::new(), depth, false)?;
+                        run(face, subrs, &accent, state)?;
                         state.origin = (0, 0);
                         state.in_seac = false;
                         return Ok(());
@@ -632,6 +670,8 @@ struct State<'a, P: Pen> {
     h_stem_map: Option<Type1HorizontalStemMap>,
     unsupported_stem_map: bool,
     flex: Option<Flex>,
+    /// The points and contours FreeType's builder holds (root ADR 0179).
+    count: Count,
 }
 
 #[derive(Default)]
@@ -670,6 +710,7 @@ impl<'a, P: Pen> State<'a, P> {
             h_stem_map: None,
             unsupported_stem_map: false,
             flex: None,
+            count: Count::default(),
         }
     }
 
@@ -738,7 +779,7 @@ impl<'a, P: Pen> State<'a, P> {
 
     fn move_by(&mut self, dx: i64, dy: i64) -> Result<(), OutlineError> {
         if self.flex.is_none() {
-            self.close();
+            self.close()?;
         }
         self.x = self
             .x
@@ -781,6 +822,7 @@ impl<'a, P: Pen> State<'a, P> {
                 .get(offset..)
                 .and_then(|rest| rest.first_chunk::<3>())
                 .ok_or(OutlineError::InvalidCharString)?;
+            self.count.add(3, 0)?;
             let a = self.point(a.0, a.1);
             let b = self.point(b.0, b.1);
             let c = self.point(c.0, c.1);
@@ -793,6 +835,7 @@ impl<'a, P: Pen> State<'a, P> {
     fn ensure_started(&mut self) -> Result<(), OutlineError> {
         let (x, y) = self.start.ok_or(OutlineError::InvalidCharString)?;
         if !self.emitted {
+            self.count.start()?;
             let p = self.point(x, y);
             self.start_point = Some(p);
             self.pen.move_to(p);
@@ -813,6 +856,7 @@ impl<'a, P: Pen> State<'a, P> {
             .y
             .checked_add(dy)
             .ok_or(OutlineError::InvalidCharString)?;
+        self.count.add(1, 0)?;
         let p = self.point(self.x, self.y);
         self.pen.line_to(p);
         self.command_count = self.command_count.saturating_add(1);
@@ -841,6 +885,7 @@ impl<'a, P: Pen> State<'a, P> {
         let y2 = y1.checked_add(dy2).ok_or(OutlineError::InvalidCharString)?;
         self.x = x2.checked_add(dx3).ok_or(OutlineError::InvalidCharString)?;
         self.y = y2.checked_add(dy3).ok_or(OutlineError::InvalidCharString)?;
+        self.count.add(3, 0)?;
         let p1 = self.point(x1, y1);
         let p2 = self.point(x2, y2);
         let p3 = self.point(self.x, self.y);
@@ -849,10 +894,13 @@ impl<'a, P: Pen> State<'a, P> {
         Ok(())
     }
 
-    fn close(&mut self) {
+    /// Closes the open contour. A closing line counts against the point
+    /// limit as FreeType's does, then is dropped again (root ADR 0179).
+    fn close(&mut self) -> Result<(), OutlineError> {
         if let Some((x, y)) = self.start.take() {
             if self.emitted {
                 if (self.x, self.y) != (x, y) {
+                    self.count.close_with_line()?;
                     let p = self.start_point.unwrap_or_else(|| self.point(x, y));
                     self.pen.line_to(p);
                     self.command_count = self.command_count.saturating_add(1);
@@ -863,6 +911,7 @@ impl<'a, P: Pen> State<'a, P> {
             self.emitted = false;
             self.start_point = None;
         }
+        Ok(())
     }
 
     fn info(&self) -> OutlineInfo {

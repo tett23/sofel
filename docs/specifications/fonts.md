@@ -169,6 +169,8 @@ PE32 では `RT_FONT` の名前・言語ディレクトリを順にたどり、�
 
 `sofel-bitmapfont::pcf::PcfFont` は PCF の文字対応、送り、単一の固定サイズの 1 bit 画像を読む。文字表のグリフ番号は FreeType と同じく 1 から始まり、グリフ番号 0 には既定文字の画像を使う。`sofel-render` は PCF を通常のファイル入力から開き、`--char` と `--glyph` のどちらでも PGM を出す。表の範囲、文字表、ビットマップのオフセットと長さを検査する（[ADR 0065](../adr/0065-legacy-faces-and-webfonts.md)）。
 
+`PcfFont::ppem_26_6` が返すストライクの横と縦の 26.6 の ppem は、FreeType の `pcf_load_font` と同じ式で、性質の表の POINT_SIZE、PIXEL_SIZE、RESOLUTION_X、RESOLUTION_Y から 64 ビットの整数で計算する。性質の値は絶対値を使い、無い性質は 0 とする。以下の MulDiv(a, b, c) は `(a * b + c / 2) / c` を表す。点の大きさは、POINT_SIZE が 0x504C2 を超えれば 0x7FFF とし、そうでなければ MulDiv(POINT_SIZE, 64 * 7200, 72270) とする。PIXEL_SIZE、RESOLUTION_X、RESOLUTION_Y は 0x7FFF を超えれば 0x7FFF に切り詰める。縦の ppem は PIXEL_SIZE の 64 倍とし、それが 0 なら、RESOLUTION_Y が 0 のときは点の大きさ、0 でないときは MulDiv(点の大きさ, RESOLUTION_Y, 72) とする。横の ppem は、RESOLUTION_X と RESOLUTION_Y がどちらも 0 でなければ MulDiv(縦の ppem, RESOLUTION_X, RESOLUTION_Y) とし、そうでなければ縦の ppem と同じにする。`u32` に収まらない ppem は `u32::MAX` とする。この計算はどの性質の値でも panic せず、横か縦の ppem が 0 のときだけフェイスを開くのに失敗する（[ADR 0182](../adr/0182-pcf-sizes-like-freetype.md)）。
+
 `sofel-validate` は PCF の署名を素の CFF より先に判別し、フォントの構造を検査する。ディレクトリの件数、切り詰め、必須表の範囲、ビットマップオフセットが壊れている場合は該当フィールドのファイル内位置を `PCF ` の診断として返す。その他の表内部の構造不正は位置 0 を返す（[ADR 0065](../adr/0065-legacy-faces-and-webfonts.md)）。
 
 ## 共通フェイス API
@@ -217,6 +219,19 @@ C ABI の `sofel_face_t` は、展開済みの入力の複製、Type1 の復号�
 
 `sofel-render` は PFA と PFB を通常入力として開き、`--glyph` またはグリフ名から導いた Unicode の `--char` の Type 1 輪郭をヒンティングなしで PGM に描く。`sofel render --text` では Type1 フェイスの `SubFont` で形にして同じ輪郭を描く。`sofel-outline::draw_type1` は Type 1 の hsbw、sbw、移動、線、曲線、局所サブルーチンを読み、未対応命令または破損した charstring をエラーにする。`closepath` のあとも charstring の現在位置を保持する（[ADR 0065](../adr/0065-legacy-faces-and-webfonts.md)）。
 `seac` は FreeType 2.15.0 の Adobe engine と同じく、StandardEncoding の文字コードからグリフ名を引き、グリフの順に名前の一致する最初のグリフを土台とアクセントにする。土台は原点から、アクセントは `adx` に `seac` を持つグリフの側面のベアリングを足して `asb` を引いた位置と `ady` から描く。文字コードが 0〜255 の外、名前に合うグリフが無い、`seac` の入れ子はエラーにする（[ADR 0065](../adr/0065-legacy-faces-and-webfonts.md)）。
+
+Type 1 と CID の charstring の解釈には、FreeType 2.15.0 の Adobe engine と同じ二つの上限がある（[ADR 0176](../adr/0176-type1-charstring-limits.md)）。
+ここで字句は charstring の数と演算子の一つずつを指し、`escape`（12）とそれに続く1バイトは一つの字句である。
+一回の読み込みは、`draw_type1`、`draw_type1_native`、`draw_type1_native_with_properties`、`draw_cid`、`draw_cid_native`、`draw_cid_native_with_properties` の一回の呼び出しを指す。
+一つ目の上限は字句の数で、主の charstring の字句の重みの和が 20,000,000 以上になると `OutlineError::InvalidCharString` を返す。
+重みは、輪郭の演算子（数でも、`hstem`、`vstem`、`hsbw`、`callsubr`、`return`、`escape`、`endchar` でもない演算子）を1、ほかの字句を2と数える。
+`seac` を実行したグリフでは、`seac` までの字句を、輪郭の演算子を0、ほかの字句を1と数え、土台とアクセントはそれぞれ0から数える。
+`draw_type1_native` と `draw_cid_native` のように一回の読み込みで charstring を二度解釈するときも、解釈ごとに0から同じ重みで数える。
+二つ目の上限はサブルーチンの入れ子の段の数で、主の charstring を0段として16段までを描き、17段目に入る `callsubr` で `InvalidCharString` を返す。
+`seac` の土台とアクセントは、0段から数える。
+一回の読み込みは、各サブルーチンを高々一度だけ復号し、復号したサブルーチンをその読み込みの間だけ持つ。
+CFF の解釈器も、字句の数を同じ 20,000,000 に限り、20,000,000個目の字句で誤りにする。
+Type 1 と CID の一回の読み込みは、FreeType の `ps_builder` と同じく、輪郭の始まり、線、曲線、閉じる線のたびに点と輪郭の数を確かめ、どちらかが 65535 を超えると `InvalidCharString` を返す（[ADR 0179](../adr/0179-bound-composite-glyphs-and-outline-points.md)）。
 
 Type 1 の Multiple Masters では、`Type1Face::multiple_masters` が軸の名前・範囲・既定位置を返す。`Type1Face::set_design_coordinates` は 16.16 固定小数のデザイン座標を選び、`sofel-outline::draw_type1` は OtherSubr 14〜18 の補間を選択した位置で行う。デザインマップと既定位置は FreeType 2.15.0 の Type 1 の計算に合わせる（[ADR 0065](../adr/0065-legacy-faces-and-webfonts.md)）。
 

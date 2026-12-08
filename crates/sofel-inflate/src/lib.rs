@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 
 mod blocks;
 mod wrappers;
-pub use wrappers::{crc32, gzip, zlib, zlib_into};
+pub use wrappers::{crc32, gzip, gzip_into, zlib, zlib_into};
 
 /// Failure to decode the entire input.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -98,7 +98,7 @@ FreeTypeとHarfBuzzとの性能の比較は [docs/benchmarks/](benchmarks/) に�
 | [`sofel-bitmap`](../crates/sofel-bitmap) | 埋め込みビットマップ（CBLC/CBDT、EBLC/EBDT、`bloc`/`bdat`、sbix）のストライク、その選び方（HarfBuzzとFreeTypeの両方）、グリフの画像のデータとメトリクス、EBDTの画素のFreeTypeと同じ書き込み、CBDT と sbix の PNG の復号（[ADR 0023](adr/0023-color-glyphs.md)） |
 | [`sofel-pfr`](../crates/sofel-pfr) | PFR のフェイスの選択、文字対応、送り幅、グリフとビットマップのプログラムの読み取りと、破損の位置の報告。輪郭は `sofel-outline`、埋め込みビットマップは `sofel-bitmap` が扱う（[ADR 0081](adr/0081-crate-layout-corrections.md)） |
 | [`sofel-bitmapfont`](../crates/sofel-bitmapfont) | BDF、PCF、Windows FNT と NE・PE32 FON の文字対応、送り幅、固定サイズの画像を読む。BDF は 1、2、4、8 bit、ほかは 1 bit（[ADR 0065](adr/0065-legacy-faces-and-webfonts.md)）。各形式の検証器は確保しない（[ADR 0096](adr/0096-type1-bitmapfont-validators-and-allocation.md)、[ADR 0098](adr/0098-allocation-free-validator-modules.md)） |
-| [`sofel-color`](../crates/sofel-color) | カラーグリフ：CPALのパレット、COLR（版0と版1）、SVG、CBDT、sbixをHarfBuzzと同じ命令で `Painter` に渡す。gzip 圧縮された SVG は展開して渡す。命令の記録（`Recording`）、カラーグリフを含むグリフの箱、フォールバックのための問い合わせ（[ADR 0023](adr/0023-color-glyphs.md)） |
+| [`sofel-color`](../crates/sofel-color) | カラーグリフ：CPALのパレット、COLR（版0と版1）、SVG、CBDT、sbixをHarfBuzzと同じ命令で `Painter` に渡す。gzip 圧縮された SVG は展開して渡す。SVG の文書は 16 MiB までを描く（[root ADR 0181](adr/0181-bound-ot-svg-documents.md)）。命令の記録（`Recording`）、カラーグリフを含むグリフの箱、フォールバックのための問い合わせ（[ADR 0023](adr/0023-color-glyphs.md)） |
 | [`sofel-write`](../crates/sofel-write) | sfntの組み立てと、HarfBuzzと同じ詰め方のオブジェクトの直列化（[ADR 0022](adr/0022-subsetting.md)） |
 | [`sofel-subset`](../crates/sofel-subset) | HarfBuzzの `hb-subset` とバイト単位で同じ出力のサブセット化（[ADR 0022](adr/0022-subsetting.md)。書ける表はglyf系、cmap、name、OS/2、post、hdmx、CFF、VORG、GDEF、GSUB、GPOS、BASE、COLR、CPAL、CBLC、CBDT、sbix、MATH、STAT、軸を固定したり範囲を制限したりしたCFF2など。軸はすべて既定の値に固定できる。前処理（`Prepared`）で同じフォントの計画を速く作れる） |
 | [`sofel-gpu`](../crates/sofel-gpu) | 輪郭とカラーグリフの塗りを GPU で描くための RGBA16I レコードに変換し、WGSL、GLSL、MSL、HLSL のシェーダーを提供する（[ADR 0068](adr/0068-vector-and-gpu-output.md)） |
@@ -206,7 +206,7 @@ cargo run --release --bin sofel-render -- --ppem 48 --color --char U+1F600 emoji
 
 ### `sofel-shape`
 
-HarfBuzz 15.1.0の `hb-shape` と同じオプションと出力で文字列を形にする（[ADR 0020](adr/0020-shaping-foundation.md)）。文字列は行ごとに形にし、1行に1行を書く。シェーピングでは、読み取れるフォントヘッダーがない場合も 1 em を 1000 単位として置換と位置調整を行う。
+HarfBuzz 15.1.0の `hb-shape` と同じオプションと出力で文字列を形にする（[ADR 0020](adr/0020-shaping-foundation.md)）。文字列は行ごとに形にし、1行に1行を書く。ただし、グリフ名の制御文字は、端末を操作させず JSON を正しく保つために `\u001b` の形に置き換えて書く（[ADR 0183](adr/0183-escape-control-characters-in-glyph-names.md)）。シェーピングでは、読み取れるフォントヘッダーがない場合も 1 em を 1000 単位として置換と位置調整を行う。
 
 GDEF のマーク集合は、プランの構築時に作った索引で調べる。索引に収まらない集合は元のフォントの表から引く（[ADR 0122](adr/0122-index-mark-filtering-sets.md)）。
 
@@ -323,7 +323,7 @@ ADR 番号を含むテスト名は、条件番号とその参照先を `sh scrip
 ```sh
 cargo test
 cargo clippy --workspace --all-targets -- -D warnings
-sh scripts/check-deps.sh   # クレートの依存が ADR 0003 の表に沿い、sofel-capi 以外が unsafe を禁じ、確保しないクレートとディレクトリが確保しないか（jq が要る）
+sh scripts/check-deps.sh   # クレートの依存が ADR 0003 の表に沿い、例外のクレートのほかが unsafe を禁じ、統合テストの unsafe が確保を数えるアロケータに限られ、確保しないクレートとディレクトリが確保しないか（jq が要る）
 sh scripts/run-tests.sh    # シェルのスクリプトのテスト
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p sofel-geom -p sofel-unicode -p sofel-read -p sofel-font -p sofel-write -p sofel-subset -p sofel-outline -p sofel-bitmap -p sofel-color -p sofel-raster -p sofel-glyph-render -p sofel-cli -p sofel-capi
 ```
@@ -452,11 +452,11 @@ gh run download <実行の ID> --pattern 'bench-record-*' --dir "$TMPDIR/records
 mv "$TMPDIR"/records/bench-record-*/*.md docs/benchmarks/
 ```
 
-ファジングには、nightlyのツールチェーンと [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz) が要る。対象は `cmap`、`metrics`、`font`、`outline`、`os2`、`name`、`post`、`vorg`、`base`、`gdef`、`gsub`、`gpos`、`cff`、`shape`（シェーピング）、`deserialize`（直列化の読み込み）。
+ファジングには、nightlyのツールチェーンと [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz) が要る。CI は `fuzz/nightly.txt` に書いた日付の nightly と、cargo-fuzz 0.13.2 を使う（[ADR 0178](adr/0178-pin-ci-tools-and-ignore-agent-files.md)）。対象は `cmap`、`metrics`、`font`、`outline`、`os2`、`name`、`post`、`vorg`、`base`、`gdef`、`gsub`、`gpos`、`cff`、`shape`（シェーピング）、`deserialize`（直列化の読み込み）。
 
 ```sh
 cd fuzz
-cargo +nightly fuzz run cmap -- -max_total_time=60
+cargo +"$(cat nightly.txt)" fuzz run cmap -- -max_total_time=60
 ```
 
 ## License

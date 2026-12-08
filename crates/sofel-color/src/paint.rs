@@ -170,6 +170,10 @@ pub(crate) fn paint_colr_only<'a>(
     paint_colr(instance, glyph, &colors, scratch, false, sink)
 }
 
+/// The largest OT-SVG document painted, in bytes, plain or expanded:
+/// HarfBuzz 15.1.0's `HB_SVG_MAX_DOCUMENT_SIZE` (ADR 0181).
+pub(crate) const MAX_SVG_DOCUMENT_BYTES: usize = 16 << 20;
+
 pub(crate) fn svg_image(data: &[u8]) -> Image<'_> {
     Image {
         format: ImageFormat::Svg { gzip: false },
@@ -194,10 +198,15 @@ pub(crate) fn paint_any<'a>(
         return p;
     }
     if let Some((_, doc)) = svg_doc(font, glyph) {
-        let painted = match sofel_svg::document(doc, i32::MAX as usize) {
-            Ok(alloc::borrow::Cow::Owned(data)) => sink.expanded_svg(data),
-            Ok(alloc::borrow::Cow::Borrowed(data)) => sink.image_of(svg_image(data)),
-            Err(_) => false,
+        // A document larger than the limit, plain or expanded, is not
+        // painted, as an expansion error (ADR 0181).
+        let painted = match sofel_svg::document(doc, MAX_SVG_DOCUMENT_BYTES)
+            .ok()
+            .filter(|d| d.len() <= MAX_SVG_DOCUMENT_BYTES)
+        {
+            Some(alloc::borrow::Cow::Owned(data)) => sink.expanded_svg(data),
+            Some(alloc::borrow::Cow::Borrowed(data)) => sink.image_of(svg_image(data)),
+            None => false,
         };
         if painted {
             return Painted::Svg;

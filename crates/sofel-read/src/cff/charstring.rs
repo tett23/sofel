@@ -190,6 +190,9 @@ pub enum CharStringErrorKind {
     BlendWithoutStore,
     /// More than 20,000,000 operators.
     InstructionLimit,
+    /// The sink refused more of the outline ([`PathSink::failed`]): FreeType's
+    /// glyph loader holds no more points or contours (root ADR 0179).
+    OutlineLimit,
 }
 
 /// A decoding error and where it is.
@@ -213,6 +216,13 @@ pub trait PathSink {
     fn line_to(&mut self, from: (i32, i32), to: (i32, i32));
     /// A cubic curve from `from` (the current point).
     fn cubic_to(&mut self, from: (i32, i32), c1: (i32, i32), c2: (i32, i32), to: (i32, i32));
+    /// Whether the sink refused part of the outline. The decoder then stops
+    /// before the next operator or operand with
+    /// [`CharStringErrorKind::OutlineLimit`], as `cf2_interpT2CharString`
+    /// checks its error once per loop (root ADR 0179).
+    fn failed(&self) -> bool {
+        false
+    }
 }
 
 /// A sink that drops everything (for validation).
@@ -1221,6 +1231,9 @@ fn interpret<const S: usize, const N: usize>(
     let mut op_at = 0usize;
     let result = (|| -> Step<()> {
         loop {
+            if r.sink.failed() {
+                return Err(CharStringErrorKind::OutlineLimit);
+            }
             let frame = frames
                 .get(depth)
                 .copied()

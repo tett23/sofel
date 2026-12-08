@@ -75,8 +75,13 @@ mod pfr;
 pub use pfr::draw_pfr;
 mod type1;
 mod type1_darkening;
+mod type1_limits;
 pub use type1::{draw_type1, draw_type1_native, draw_type1_native_with_properties};
+#[cfg(test)]
+mod adr0179_tests;
 mod hb_draw;
+mod outline_limits;
+use outline_limits::Limit;
 mod ps_native;
 mod slot_synth;
 mod stroke;
@@ -247,6 +252,11 @@ pub struct Scratch {
     components: Vec<Component>,
     /// Glyph ids of the composites being loaded, for cycle detection.
     stack: Vec<u32>,
+    /// The component edges the current glyf load has followed (root ADR
+    /// 0179).
+    edges: usize,
+    /// The limit that stopped the last load, if any (root ADR 0179).
+    limit: Option<Limit>,
     /// The work area of the Type 2 charstring decoder (ADR 0021).
     cff: Work,
     /// The stems and hint maps of the CFF hinter (sofel ADR 0064), made
@@ -1169,6 +1179,8 @@ fn load_glyf_with_coords(
     scratch.ends.clear();
     scratch.components.clear();
     scratch.stack.clear();
+    scratch.edges = 0;
+    scratch.limit = None;
     if !ctx.is_default() {
         scratch.phantoms = [Point::default(); 4];
     }
@@ -1239,8 +1251,22 @@ impl Scratch {
         self.ends.clear();
         self.components.clear();
         self.stack.clear();
+        self.edges = 0;
+        self.limit = None;
         self.phantoms = [Point::default(); 4];
         self.cff_slot = None;
+    }
+
+    /// The limit of root ADR 0179 that stopped the last load, if any.
+    #[cfg(test)]
+    pub(crate) fn limit(&self) -> Option<Limit> {
+        self.limit
+    }
+
+    /// Records that `limit` stopped the load and returns `error`.
+    fn stop(&mut self, limit: Limit, error: OutlineError) -> OutlineError {
+        self.limit = Some(limit);
+        error
     }
 
     /// Sends the outline last loaded by [`load`] to `pen`, as
@@ -1396,7 +1422,19 @@ fn load_simple(
     pp1_x: &mut i32,
     overlap: &mut bool,
 ) -> Result<(), OutlineError> {
+    // `TT_Load_Simple_Glyph` checks room for the contours first, then
+    // for the points and the four phantom points (root ADR 0179).
+    let contours = usize::try_from(g.number_of_contours()).unwrap_or(0);
+    if let Err(limit) = outline_limits::check(s.points.len(), s.ends.len(), 0, contours) {
+        return Err(s.stop(limit, OutlineError::InvalidOutline));
+    }
     let simple = g.simple().map_err(|_| OutlineError::InvalidOutline)?;
+    let new_points = usize::try_from(simple.num_points())
+        .unwrap_or(usize::MAX)
+        .saturating_add(4);
+    if let Err(limit) = outline_limits::check(s.points.len(), s.ends.len(), new_points, 0) {
+        return Err(s.stop(limit, OutlineError::InvalidOutline));
+    }
     let base = s.points.len();
     let contour_base = s.ends.len();
     let varied = !ctx.is_default();
@@ -1601,6 +1639,11 @@ fn load_composite(
         let Some(c) = s.components.get(i).copied() else {
             break;
         };
+        // One more component edge in this load (root ADR 0179).
+        s.edges = s.edges.saturating_add(1);
+        if s.edges > outline_limits::MAX_COMPONENT_EDGES {
+            return Err(s.stop(Limit::ComponentEdges, OutlineError::InvalidComposite));
+        }
         let base = s.points.len();
         let saved_pp1 = *pp1_x;
         let saved = s.phantoms;

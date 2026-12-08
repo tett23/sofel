@@ -87,12 +87,25 @@ fn member_data(header: &[u8]) -> Result<&[u8]> {
 ///
 /// # Errors
 /// Returns an error for malformed members, invalid checksums or oversized output.
-pub fn gzip(mut input: &[u8], limit: usize) -> Result<Vec<u8>> {
+pub fn gzip(input: &[u8], limit: usize) -> Result<Vec<u8>> {
     let mut out = Vec::new();
+    gzip_into(input, limit, &mut out)?;
+    Ok(out)
+}
+
+/// [`gzip`] into `out`, reusing its allocation, so that a caller can
+/// reserve the output first (ADR 0181). `out` is cleared first, so the
+/// result does not depend on its previous contents; after an error its
+/// contents are unspecified.
+///
+/// # Errors
+/// As [`gzip`].
+pub fn gzip_into(mut input: &[u8], limit: usize, out: &mut Vec<u8>) -> Result<()> {
+    out.clear();
     loop {
         let payload = member_data(input)?;
         let start = out.len();
-        let used = blocks::decode(payload, &mut out, limit, 32768)?;
+        let used = blocks::decode(payload, out, limit, 32768)?;
         let (trailer, rest) = payload
             .get(used..)
             .and_then(|d| d.split_first_chunk::<8>())
@@ -105,7 +118,7 @@ pub fn gzip(mut input: &[u8], limit: usize) -> Result<Vec<u8>> {
             return Err(Error::Checksum);
         }
         if rest.is_empty() {
-            return Ok(out);
+            return Ok(());
         }
         input = rest;
     }
