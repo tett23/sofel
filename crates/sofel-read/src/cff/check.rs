@@ -419,7 +419,8 @@ fn char_string_error(glyph: u32, position: usize, kind: CharStringErrorKind) -> 
         | E::NestedSeac
         | E::SeacComponentMissing
         | E::VsindexAfterBlend
-        | E::InstructionLimit => Kind::InvalidCharString { glyph, position },
+        | E::InstructionLimit
+        | E::OutlineLimit => Kind::InvalidCharString { glyph, position },
     }
 }
 

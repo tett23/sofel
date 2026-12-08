@@ -7,6 +7,7 @@ use sofel_font::read::cff::dict::PrivateDict;
 use sofel_font::read::cff::{Type1BlueSettings, Type1HorizontalStemMap};
 use sofel_geom::{Command, FnPen, Pen, Point, mul_fix};
 
+use crate::outline_limits::Count;
 use crate::type1_limits::{MAX_SUBR_DEPTH, Subrs, Tokens};
 use crate::{CBox, HintProperties, HintTarget, OutlineError, OutlineInfo, Scale, ps_native};
 
@@ -370,7 +371,7 @@ fn decode_program<P: Pen>(
                 if !stack.is_empty() {
                     return Err(OutlineError::InvalidCharString);
                 }
-                state.close();
+                state.close()?;
             }
             10 => {
                 let index = stack.pop().ok_or(OutlineError::InvalidCharString)?;
@@ -390,7 +391,7 @@ fn decode_program<P: Pen>(
                     return Err(OutlineError::InvalidCharString);
                 }
                 tokens.end()?;
-                state.close();
+                state.close()?;
                 return Ok(());
             }
             12 => {
@@ -495,6 +496,8 @@ struct State<'a, P: Pen> {
     h_stem_shift: i64,
     h_stem_map: Option<Type1HorizontalStemMap>,
     unsupported_stem_map: bool,
+    /// The points and contours FreeType's builder holds (root ADR 0179).
+    count: Count,
 }
 
 impl<'a, P: Pen> State<'a, P> {
@@ -523,6 +526,7 @@ impl<'a, P: Pen> State<'a, P> {
             h_stem_shift: 0,
             h_stem_map: None,
             unsupported_stem_map: false,
+            count: Count::default(),
         }
     }
 
@@ -595,7 +599,7 @@ impl<'a, P: Pen> State<'a, P> {
     }
 
     fn move_by(&mut self, dx: i32, dy: i32) -> Result<(), OutlineError> {
-        self.close();
+        self.close()?;
         self.x = self
             .x
             .checked_add(dx)
@@ -612,6 +616,7 @@ impl<'a, P: Pen> State<'a, P> {
     fn ensure_started(&mut self) -> Result<(), OutlineError> {
         let (x, y) = self.start.ok_or(OutlineError::InvalidCharString)?;
         if !self.emitted {
+            self.count.start()?;
             let p = self.point(x, y);
             self.start_point = Some(p);
             self.pen.move_to(p);
@@ -632,6 +637,7 @@ impl<'a, P: Pen> State<'a, P> {
             .y
             .checked_add(dy)
             .ok_or(OutlineError::InvalidCharString)?;
+        self.count.add(1, 0)?;
         let p = self.point(self.x, self.y);
         self.pen.line_to(p);
         self.command_count = self.command_count.saturating_add(1);
@@ -660,6 +666,7 @@ impl<'a, P: Pen> State<'a, P> {
         let y2 = y1.checked_add(dy2).ok_or(OutlineError::InvalidCharString)?;
         self.x = x2.checked_add(dx3).ok_or(OutlineError::InvalidCharString)?;
         self.y = y2.checked_add(dy3).ok_or(OutlineError::InvalidCharString)?;
+        self.count.add(3, 0)?;
         let p1 = self.point(x1, y1);
         let p2 = self.point(x2, y2);
         let p3 = self.point(self.x, self.y);
@@ -668,10 +675,13 @@ impl<'a, P: Pen> State<'a, P> {
         Ok(())
     }
 
-    fn close(&mut self) {
+    /// Closes the open contour. A closing line counts against the point
+    /// limit as FreeType's does, then is dropped again (root ADR 0179).
+    fn close(&mut self) -> Result<(), OutlineError> {
         if let Some((x, y)) = self.start.take() {
             if self.emitted {
                 if (self.x, self.y) != (x, y) {
+                    self.count.close_with_line()?;
                     let p = self.start_point.unwrap_or_else(|| self.point(x, y));
                     self.pen.line_to(p);
                     self.command_count = self.command_count.saturating_add(1);
@@ -682,6 +692,7 @@ impl<'a, P: Pen> State<'a, P> {
             self.emitted = false;
             self.start_point = None;
         }
+        Ok(())
     }
 
     fn info(&self) -> OutlineInfo {

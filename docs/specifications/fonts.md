@@ -229,6 +229,7 @@ Type 1 と CID の charstring の解釈には、FreeType 2.15.0 の Adobe engine
 `seac` の土台とアクセントは、0段から数える。
 一回の読み込みは、各サブルーチンを高々一度だけ復号し、復号したサブルーチンをその読み込みの間だけ持つ。
 CFF の解釈器も、字句の数を同じ 20,000,000 に限り、20,000,000個目の字句で誤りにする。
+Type 1 と CID の一回の読み込みは、FreeType の `ps_builder` と同じく、輪郭の始まり、線、曲線、閉じる線のたびに点と輪郭の数を確かめ、どちらかが 65535 を超えると `InvalidCharString` を返す（[ADR 0179](../adr/0179-bound-composite-glyphs-and-outline-points.md)）。
 
 Type 1 の Multiple Masters では、`Type1Face::multiple_masters` が軸の名前・範囲・既定位置を返す。`Type1Face::set_design_coordinates` は 16.16 固定小数のデザイン座標を選び、`sofel-outline::draw_type1` は OtherSubr 14〜18 の補間を選択した位置で行う。デザインマップと既定位置は FreeType 2.15.0 の Type 1 の計算に合わせる（[ADR 0065](../adr/0065-legacy-faces-and-webfonts.md)）。
 

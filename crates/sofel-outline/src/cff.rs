@@ -20,6 +20,7 @@ use sofel_font::var::Location;
 use sofel_font::{Cff, Font};
 use sofel_geom::{Fixed, Point};
 
+use crate::outline_limits::{self, Limit};
 use crate::{CBox, OutlineError, OutlineInfo, Scale, Scratch, TAG_CUBIC, TAG_ON, control_box};
 
 /// FreeType's `PS_Builder` over the scratch's point arrays. `ends`
@@ -29,6 +30,8 @@ struct Builder<'s> {
     tags: &'s mut Vec<u8>,
     ends: &'s mut Vec<usize>,
     path_begun: bool,
+    /// The limit of root ADR 0179 that refused a point or a contour.
+    limit: Option<Limit>,
 }
 
 fn point(p: (i32, i32)) -> Point {
@@ -53,13 +56,31 @@ impl Builder<'_> {
         self.ends.push(n.wrapping_sub(1));
     }
 
-    /// `ps_builder_start_point`.
-    fn start_point(&mut self, p: (i32, i32)) {
+    /// `FT_GlyphLoader_CheckPoints` (root ADR 0179): whether the loader
+    /// has room for `points` and `contours` more.
+    fn room(&mut self, points: usize, contours: usize) -> bool {
+        if self.limit.is_some() {
+            return false;
+        }
+        outline_limits::check(self.points.len(), self.ends.len(), points, contours)
+            .map_err(|limit| self.limit = Some(limit))
+            .is_ok()
+    }
+
+    /// `ps_builder_start_point`; false when the loader is full.
+    fn start_point(&mut self, p: (i32, i32)) -> bool {
         if !self.path_begun {
             self.path_begun = true;
+            if !self.room(0, 1) {
+                return false;
+            }
             self.add_contour();
+            if !self.room(1, 0) {
+                return false;
+            }
             self.add_point(p, true);
         }
+        true
     }
 
     /// `ps_builder_close_contour`.
@@ -104,15 +125,21 @@ impl PathSink for Builder<'_> {
     }
 
     fn line_to(&mut self, from: (i32, i32), to: (i32, i32)) {
-        self.start_point(from);
-        self.add_point(to, true);
+        if self.start_point(from) && self.room(1, 0) {
+            self.add_point(to, true);
+        }
     }
 
     fn cubic_to(&mut self, from: (i32, i32), c1: (i32, i32), c2: (i32, i32), to: (i32, i32)) {
-        self.start_point(from);
-        self.add_point(c1, false);
-        self.add_point(c2, false);
-        self.add_point(to, true);
+        if self.start_point(from) && self.room(3, 0) {
+            self.add_point(c1, false);
+            self.add_point(c2, false);
+            self.add_point(to, true);
+        }
+    }
+
+    fn failed(&self) -> bool {
+        self.limit.is_some()
     }
 }
 
@@ -320,6 +347,7 @@ pub(crate) fn load_cff_with_blend(
         tags: &mut s.tags,
         ends: &mut s.ends,
         path_begun: false,
+        limit: None,
     };
     let decoded = match &hinting {
         Some(h) => {
@@ -331,6 +359,7 @@ pub(crate) fn load_cff_with_blend(
                 builder.tags.clear();
                 builder.ends.clear();
                 builder.path_begun = false;
+                builder.limit = None;
                 let reversed = h.with_reverse_winding();
                 charstring::decode_hinted(
                     data,
@@ -346,8 +375,11 @@ pub(crate) fn load_cff_with_blend(
         }
         None => charstring::decode(data, &ctx, &mut s.cff, &mut builder),
     };
-    let Ok(decoded) = decoded else {
+    // The closing line of `endchar` can also find the loader full.
+    let limit = builder.limit;
+    let (Ok(decoded), None) = (decoded, limit) else {
         s.clear();
+        s.limit = limit;
         return Err(OutlineError::InvalidCharString);
     };
     builder.close_contour();
