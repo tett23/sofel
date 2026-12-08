@@ -188,7 +188,7 @@ if [ -n "$pin" ]; then
 elif [ -n "$stub" ]; then
   pinned='固定しない（`SOFEL_COMPARE_RUN` で回を差し替えた）'
 else
-  pinned="固定しない（$os_kernel）"
+  pinned="固定しない（${os_kernel}）"
 fi
 
 # Check out one side, lay the harness of a revision over it, and build it.
