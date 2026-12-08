@@ -1,6 +1,7 @@
 //! Root ADR 0167: the scaled style metrics and the coordinate work area
 //! that an `AutoHintCache` keeps across glyph loads. Root ADR 0171: the
-//! work area of the unscaled loads of the style metrics.
+//! work area of the unscaled loads of the style metrics. Root ADR 0172:
+//! the cache kept for the loads with other script properties.
 
 #![allow(clippy::unwrap_used)]
 
@@ -191,4 +192,516 @@ fn adr0171_i2_metrics_independent_of_build_order() {
             }
         }
     }
+}
+
+// Root ADR 0172: the cache that an `AutoHintCache` keeps for the loads
+// whose script properties differ from its own.
+
+/// The result of a load: the outline information or the error, then the
+/// points, tags and contour ends of the scratch.
+type Loaded = (
+    Result<(OutlineInfo, i32), OutlineError>,
+    Vec<Point>,
+    Vec<u8>,
+    Vec<usize>,
+);
+
+/// A failed load keeps the error only: what the scratch holds after it
+/// is not part of the result.
+fn loaded(result: Result<(OutlineInfo, i32), OutlineError>, scratch: &Scratch) -> Loaded {
+    if result.is_err() {
+        return (result, Vec::new(), Vec::new(), Vec::new());
+    }
+    (
+        result,
+        scratch.points.clone(),
+        scratch.tags.clone(),
+        scratch.ends.clone(),
+    )
+}
+
+/// Whether `step` reads `fresh` itself: the script properties give the
+/// styles that `fresh` was made with.
+fn reads_cache_itself(fresh: &AutoHintCache, step: Step) -> bool {
+    let Some(properties) = step else {
+        return true;
+    };
+    let fallback_style = properties.fallback_script.map_or(
+        Some(STYLE_FALLBACK),
+        AutoHintCache::default_style_for_script,
+    );
+    let default_style = properties.default_script.map_or(57, |script| {
+        AutoHintCache::default_style_for_script(script).unwrap_or(u16::MAX)
+    });
+    fallback_style == Some(fresh.fallback_style())
+        && (!fresh.has_shaping() || default_style == fresh.default_style())
+}
+
+/// FreeType's `AF_Script` value of the script tagged `tag`.
+fn script(tag: &[u8; 4]) -> u32 {
+    u32::try_from(SCRIPTS.iter().position(|s| s.tag == tag).unwrap()).unwrap()
+}
+
+fn fallback(tag: &[u8; 4]) -> HintProperties {
+    HintProperties {
+        fallback_script: Some(script(tag)),
+        ..HintProperties::default()
+    }
+}
+
+fn default_script(tag: &[u8; 4]) -> HintProperties {
+    HintProperties {
+        default_script: Some(script(tag)),
+        ..HintProperties::default()
+    }
+}
+
+/// Shaping data made from the cmap coverage: the default style maps the
+/// cmap coverage, the Cyrillic style maps it with the Latin glyphs moved
+/// to the Cyrillic style. No other default style has a map.
+fn shaping_data(outlines: &Outlines<'_, '_, '_>) -> AutoHintShapingData {
+    let raw = compute_style_coverage(&Face::new(outlines).with_unicode_cmap(), STYLE_UNASSIGNED);
+    let latin = AutoHintCache::default_style_for_script(script(b"Latn")).unwrap();
+    let cyrillic = AutoHintCache::default_style_for_script(script(b"Cyrl")).unwrap();
+    assert_eq!(latin, 57);
+    let moved = raw
+        .iter()
+        .map(|&word| {
+            if word & STYLE_MASK == latin {
+                (word & !STYLE_MASK) | cyrillic
+            } else {
+                word
+            }
+        })
+        .collect();
+    let glyph_styles = raw
+        .iter()
+        .map(|&word| {
+            if word & STYLE_MASK == STYLE_UNASSIGNED {
+                (word & !STYLE_MASK) | STYLE_FALLBACK
+            } else {
+                word
+            }
+        })
+        .collect();
+    AutoHintShapingData {
+        glyph_styles,
+        default_style: latin,
+        style_maps: alloc::vec![(latin, raw), (cyrillic, moved)],
+        clusters: Vec::new(),
+        reverse: Vec::new(),
+    }
+}
+
+/// Glyphs of every style word of the cmap coverage, including glyphs that
+/// the cmap does not cover, at most three of each.
+fn sample_glyphs(outlines: &Outlines<'_, '_, '_>) -> Vec<GlyphId> {
+    let raw = compute_style_coverage(&Face::new(outlines).with_unicode_cmap(), STYLE_UNASSIGNED);
+    let mut seen: Vec<(u16, usize)> = Vec::new();
+    let mut glyphs = Vec::new();
+    for (glyph, &word) in raw.iter().enumerate().skip(1) {
+        let style = word & STYLE_MASK;
+        match seen.iter_mut().find(|(s, _)| *s == style) {
+            Some((_, count)) if *count >= 3 => continue,
+            Some((_, count)) => *count += 1,
+            None => seen.push((style, 1)),
+        }
+        glyphs.push(GlyphId(u32::try_from(glyph).unwrap()));
+    }
+    assert!(
+        seen.iter().any(|&(s, _)| s == STYLE_UNASSIGNED),
+        "no glyph outside the cmap"
+    );
+    glyphs
+}
+
+/// The load of a step: `None` is `load_auto_hinted`, `Some` is
+/// `load_auto_hinted_with_properties`.
+type Step = Option<HintProperties>;
+
+/// The load before root ADR 0172, with a copy of the new cache `fresh`
+/// for this load alone.
+fn reference_load(
+    outlines: &Outlines<'_, '_, '_>,
+    fresh: &AutoHintCache,
+    step: Step,
+    glyph: GlyphId,
+    ppem: u16,
+    target: HintTarget,
+) -> Loaded {
+    let mut scratch = Scratch::default();
+    let properties = step.unwrap_or_default();
+    let result = (|| {
+        properties
+            .validate()
+            .map_err(|_| OutlineError::InvalidHintProperties)?;
+        let fallback_style = match properties.fallback_script {
+            Some(script) => AutoHintCache::default_style_for_script(script)
+                .ok_or(OutlineError::InvalidHintProperties)?,
+            None => 86,
+        };
+        let default_style = properties.default_script.map_or(57, |script| {
+            AutoHintCache::default_style_for_script(script).unwrap_or(u16::MAX)
+        });
+        let mut configured = if fresh.has_shaping()
+            && (fallback_style != fresh.fallback_style() || default_style != fresh.default_style())
+        {
+            fresh
+                .with_script_styles(fallback_style, default_style)
+                .ok_or(OutlineError::InvalidHintProperties)?
+        } else if fallback_style != fresh.fallback_style() {
+            AutoHintCache::new_with_properties(outlines, &properties)
+                .map_err(|_| OutlineError::InvalidHintProperties)?
+        } else {
+            fresh.clone()
+        };
+        load(
+            outlines,
+            glyph,
+            ppem,
+            target,
+            &mut configured,
+            &mut scratch,
+            &properties,
+        )
+    })();
+    if result.is_err() {
+        scratch.clear();
+    }
+    loaded(result, &scratch)
+}
+
+/// The ppem and the target of the `index`th step of a sequence.
+fn size_of(index: usize) -> (u16, HintTarget) {
+    if index.is_multiple_of(2) {
+        (13, HintTarget::Normal)
+    } else {
+        (20, HintTarget::Light)
+    }
+}
+
+/// Loads `glyphs` with each step of `steps` in turn through one cache,
+/// checks each load against the reference with a new cache (I1), then
+/// checks the styles of the cache against a cache that loaded without
+/// properties the same glyphs of the steps that read the cache itself
+/// (I2).
+fn check_steps(
+    outlines: &Outlines<'_, '_, '_>,
+    fresh: &AutoHintCache,
+    glyphs: &[GlyphId],
+    steps: &[Step],
+    label: &str,
+) {
+    let mut cache = fresh.clone();
+    let mut plain = fresh.clone();
+    let mut scratch = Scratch::default();
+    let mut memo: Vec<((Step, GlyphId, usize), Loaded)> = Vec::new();
+    for (index, &step) in steps.iter().enumerate() {
+        let (ppem, target) = size_of(index);
+        for &glyph in glyphs {
+            let result = match step {
+                None => outlines.load_auto_hinted(glyph, ppem, target, &mut cache, &mut scratch),
+                Some(properties) => outlines.load_auto_hinted_with_properties(
+                    glyph,
+                    ppem,
+                    target,
+                    &mut cache,
+                    &mut scratch,
+                    &properties,
+                ),
+            };
+            let actual = loaded(result, &scratch);
+            let key = (step, glyph, index % 2);
+            let expected = match memo.iter().find(|(k, _)| *k == key) {
+                Some((_, expected)) => expected.clone(),
+                None => {
+                    let expected = reference_load(outlines, fresh, step, glyph, ppem, target);
+                    memo.push((key, expected.clone()));
+                    expected
+                }
+            };
+            assert!(
+                actual == expected,
+                "{label}: step {index} {step:?} glyph {}",
+                glyph.0
+            );
+            if reads_cache_itself(fresh, step) {
+                let _ = outlines.load_auto_hinted(glyph, ppem, target, &mut plain, &mut scratch);
+            }
+        }
+    }
+    assert_eq!(cache.glyph_styles, plain.glyph_styles, "{label}: styles");
+}
+
+#[test]
+fn adr0172_i1_i2_property_loads_match_fresh_caches() {
+    let p0 = Some(HintProperties::default());
+    let p1 = Some(fallback(b"Cyrl"));
+    let p2 = Some(fallback(b"Grek"));
+    let cyrillic = Some(default_script(b"Cyrl"));
+    let ten = [p1; 10];
+    let sequences: [&[Step]; 7] = [
+        &[p0],
+        &[p1],
+        &ten,
+        &[p0, p1, p0],
+        &[p1, None, p1],
+        &[p1, p2, p1],
+        &[cyrillic, p1, cyrillic, p0, cyrillic],
+    ];
+    for path in ADR0171_FONTS {
+        let Some(data) = testdata_font(path) else {
+            return;
+        };
+        let font = sofel_font::Font::new(&data, 0).unwrap();
+        let outlines = Outlines::new(font.default_instance());
+        let glyphs = sample_glyphs(&outlines);
+        let plain = AutoHintCache::new(&outlines);
+        let shaped = AutoHintCache::new(&outlines)
+            .with_shaping_data(shaping_data(&outlines))
+            .unwrap();
+        for steps in sequences {
+            check_steps(&outlines, &plain, &glyphs, steps, path);
+            check_steps(&outlines, &shaped, &glyphs, steps, path);
+        }
+    }
+}
+
+#[test]
+fn adr0172_i3_new_with_properties_matches_reference() {
+    for path in ADR0171_FONTS {
+        let Some(data) = testdata_font(path) else {
+            return;
+        };
+        let font = sofel_font::Font::new(&data, 0).unwrap();
+        let outlines = Outlines::new(font.default_instance());
+        for tag in [b"Cyrl", b"Grek", b"Latn", b"Hani"] {
+            let properties = fallback(tag);
+            let style = AutoHintCache::default_style_for_script(script(tag)).unwrap();
+            // The steps before root ADR 0172.
+            let mut reference = AutoHintCache::new(&outlines);
+            reference.glyph_styles =
+                compute_style_coverage(&Face::new(&outlines).with_unicode_cmap(), style);
+            reference.fallback_style = style;
+            let before = builds::counts();
+            let cache = AutoHintCache::new_with_properties(&outlines, &properties).unwrap();
+            let after = builds::counts();
+            assert_eq!(after.0 - before.0, 1, "{path}: one style assignment");
+            assert_eq!(cache.fallback_style, reference.fallback_style);
+            for glyph in 0..font.num_glyphs() {
+                assert_eq!(
+                    cache.glyph_style(GlyphId(glyph)),
+                    reference.glyph_style(GlyphId(glyph)),
+                    "{path}: glyph {glyph}"
+                );
+            }
+        }
+    }
+}
+
+/// Loads `glyphs` with `step` and returns how many style assignments and
+/// style metrics the loads built.
+fn builds_of(
+    outlines: &Outlines<'_, '_, '_>,
+    cache: &mut AutoHintCache,
+    glyphs: &[GlyphId],
+    step: Step,
+) -> (usize, usize) {
+    let mut scratch = Scratch::default();
+    let before = builds::counts();
+    for &glyph in glyphs {
+        let result = match step {
+            None => outlines.load_auto_hinted(glyph, 13, HintTarget::Normal, cache, &mut scratch),
+            Some(properties) => outlines.load_auto_hinted_with_properties(
+                glyph,
+                13,
+                HintTarget::Normal,
+                cache,
+                &mut scratch,
+                &properties,
+            ),
+        };
+        assert!(result.is_ok(), "glyph {}", glyph.0);
+    }
+    let after = builds::counts();
+    (after.0 - before.0, after.1 - before.1)
+}
+
+#[test]
+fn adr0172_i4_same_properties_rebuild_once() {
+    let p0 = Some(HintProperties::default());
+    let p1 = Some(fallback(b"Cyrl"));
+    let cyrillic = Some(default_script(b"Cyrl"));
+    for path in ADR0171_FONTS {
+        let Some(data) = testdata_font(path) else {
+            return;
+        };
+        let font = sofel_font::Font::new(&data, 0).unwrap();
+        let outlines = Outlines::new(font.default_instance());
+        let glyphs = sample_glyphs(&outlines);
+        let plain = AutoHintCache::new(&outlines);
+        let shaped = AutoHintCache::new(&outlines)
+            .with_shaping_data(shaping_data(&outlines))
+            .unwrap();
+        for (fresh, step) in [(&plain, p1), (&shaped, p1), (&shaped, cyrillic)] {
+            // P0 alone builds no style assignment.
+            let mut cache = fresh.clone();
+            assert_eq!(builds_of(&outlines, &mut cache, &glyphs, p0).0, 0, "{path}");
+
+            // P1 ten times: one assignment, and no metrics after the first.
+            let mut cache = fresh.clone();
+            let first = builds_of(&outlines, &mut cache, &glyphs, step);
+            assert_eq!(first.0, 1, "{path}: {step:?}");
+            for _ in 1..10 {
+                assert_eq!(
+                    builds_of(&outlines, &mut cache, &glyphs, step),
+                    (0, 0),
+                    "{path}: {step:?}"
+                );
+            }
+
+            // P1, a load without properties, P1: the third does not rebuild.
+            let mut cache = fresh.clone();
+            builds_of(&outlines, &mut cache, &glyphs, step);
+            builds_of(&outlines, &mut cache, &glyphs, None);
+            assert_eq!(
+                builds_of(&outlines, &mut cache, &glyphs, step),
+                (0, 0),
+                "{path}: {step:?} after a plain load"
+            );
+        }
+    }
+}
+
+#[test]
+fn adr0172_i5_failed_rebuild_leaves_cache_usable() {
+    let p1 = Some(fallback(b"Cyrl"));
+    // The Greek default style has no map in the shaping data.
+    let unmapped = default_script(b"Grek");
+    for path in ADR0171_FONTS {
+        let Some(data) = testdata_font(path) else {
+            return;
+        };
+        let font = sofel_font::Font::new(&data, 0).unwrap();
+        let outlines = Outlines::new(font.default_instance());
+        let glyphs = sample_glyphs(&outlines);
+        let shaped = AutoHintCache::new(&outlines)
+            .with_shaping_data(shaping_data(&outlines))
+            .unwrap();
+        let mut scratch = Scratch::default();
+        let glyph = glyphs[0];
+
+        // The failed load returns the error and leaves the scratch empty.
+        let mut cache = shaped.clone();
+        let failed = outlines.load_auto_hinted_with_properties(
+            glyph,
+            13,
+            HintTarget::Normal,
+            &mut cache,
+            &mut scratch,
+            &unmapped,
+        );
+        assert_eq!(failed, Err(OutlineError::InvalidHintProperties));
+        assert!(scratch.points.is_empty());
+        check_steps(&outlines, &shaped, &glyphs, &[Some(unmapped), p1], path);
+
+        // After P1, the failure keeps the slot of P1.
+        let mut cache = shaped.clone();
+        builds_of(&outlines, &mut cache, &glyphs, p1);
+        let failed = outlines.load_auto_hinted_with_properties(
+            glyph,
+            13,
+            HintTarget::Normal,
+            &mut cache,
+            &mut scratch,
+            &unmapped,
+        );
+        assert_eq!(failed, Err(OutlineError::InvalidHintProperties));
+        assert_eq!(builds_of(&outlines, &mut cache, &glyphs, p1), (0, 0));
+        check_steps(&outlines, &shaped, &glyphs, &[p1, Some(unmapped), p1], path);
+    }
+}
+
+#[test]
+fn adr0172_i6_face_loads_reuse_the_slot() {
+    let Some(data) = testdata_font("extra-fonts/fonts/cmr10.pfb") else {
+        return;
+    };
+    let data = sofel_font::FaceData::new(&data).unwrap();
+    let opened = data.open(0).unwrap();
+    let face = opened.as_face();
+    let p0 = HintProperties::default();
+    let p1 = fallback(b"Cyrl");
+    let p2 = fallback(b"Grek");
+    let fresh = AutoHintCache::for_face(face, &p0).unwrap();
+    let glyphs: Vec<GlyphId> = (1..face.glyph_count().min(40)).map(GlyphId).collect();
+    // The load before root ADR 0172, with a new cache.
+    let reference = |properties: &HintProperties, glyph: GlyphId| {
+        let mut scratch = Scratch::default();
+        let mut cache = AutoHintCache::for_face(face, properties).unwrap();
+        let result = load_legacy(
+            face,
+            glyph,
+            13,
+            HintTarget::Normal,
+            &mut cache,
+            &mut scratch,
+            properties,
+        );
+        loaded(result, &scratch)
+    };
+    let mut scratch = Scratch::default();
+    let mut load = |cache: &mut AutoHintCache, properties: &HintProperties| {
+        let mut built = (0, 0);
+        for &glyph in &glyphs {
+            let before = builds::counts();
+            let result = crate::load_face_auto_hinted(
+                face,
+                glyph,
+                13,
+                HintTarget::Normal,
+                cache,
+                properties,
+                &mut scratch,
+            );
+            let after = builds::counts();
+            built = (built.0 + after.0 - before.0, built.1 + after.1 - before.1);
+            assert!(
+                loaded(result, &scratch) == reference(properties, glyph),
+                "glyph {} {properties:?}",
+                glyph.0
+            );
+        }
+        built
+    };
+    let mut cache = fresh.clone();
+    // P1 ten times builds the slot once (I4, I1).
+    assert_eq!(load(&mut cache, &p1).0, 1);
+    for _ in 1..10 {
+        assert_eq!(load(&mut cache, &p1), (0, 0));
+    }
+    // P0 reads the cache itself; P2 and then P1 rebuild the slot (I1).
+    load(&mut cache, &p0);
+    assert_eq!(load(&mut cache, &p2).0, 1);
+    assert_eq!(load(&mut cache, &p1).0, 1);
+    // The failure of a load leaves the slot as it was (I5).
+    let invalid = HintProperties {
+        fallback_script: Some(u32::MAX),
+        ..HintProperties::default()
+    };
+    let failed = crate::load_face_auto_hinted(
+        face,
+        glyphs[0],
+        13,
+        HintTarget::Normal,
+        &mut cache,
+        &invalid,
+        &mut Scratch::default(),
+    );
+    assert_eq!(failed, Err(OutlineError::InvalidHintProperties));
+    assert_eq!(load(&mut cache, &p1), (0, 0));
+    // The styles of the cache are those of its one load of P0 (I2).
+    let mut plain = fresh.clone();
+    load(&mut plain, &p0);
+    assert_eq!(cache.glyph_styles, plain.glyph_styles);
 }

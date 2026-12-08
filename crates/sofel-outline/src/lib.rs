@@ -513,7 +513,9 @@ pub fn load_bare_cff_hinted(
 /// with [`AutoHintCache::for_face`] from the same face. The automatic
 /// hinter's module properties of `properties` apply to this load (sofel
 /// ADR 0086); a fallback script that differs from the one the cache was
-/// made with is used through a new cache for this load. Fixed-strike
+/// made with is used through the cache that `cache` keeps for the last
+/// such script, as [`Outlines::load_auto_hinted_with_properties`] does
+/// (root ADR 0172). Fixed-strike
 /// faces and PFR faces without outlines, which FreeType does not hand to
 /// the automatic hinter, return [`OutlineError::AutoHintUnsupported`];
 /// invalid properties return [`OutlineError::InvalidHintProperties`].
@@ -538,20 +540,19 @@ pub fn load_face_auto_hinted(
             .ok_or(OutlineError::InvalidHintProperties)?,
         None => 86,
     };
-    if fallback_style == cache.fallback_style() {
-        return autofit::load_legacy(face, glyph, ppem, target, cache, scratch, properties);
-    }
-    let mut configured = AutoHintCache::for_face(face, properties)
-        .map_err(|_| OutlineError::InvalidHintProperties)?;
-    autofit::load_legacy(
-        face,
-        glyph,
-        ppem,
-        target,
-        &mut configured,
-        scratch,
-        properties,
-    )
+    let configured = if fallback_style == cache.fallback_style() {
+        cache
+    } else {
+        let default_style = properties.default_script.map_or(57, |script| {
+            AutoHintCache::default_style_for_script(script).unwrap_or(u16::MAX)
+        });
+        cache
+            .script_variant((fallback_style, default_style), |_| {
+                AutoHintCache::for_face(face, properties).ok()
+            })
+            .ok_or(OutlineError::InvalidHintProperties)?
+    };
+    autofit::load_legacy(face, glyph, ppem, target, configured, scratch, properties)
 }
 
 /// How a font's outlines are read: chosen as FreeType chooses its driver.
@@ -776,6 +777,11 @@ impl<'data, 'loc, 'source> Outlines<'data, 'loc, 'source> {
 
     /// Loads an outline and horizontal advance in 26.6 pixels with the
     /// selected hinting engine and target. Rasterization is a separate step.
+    ///
+    /// With [`HintMode::Auto`], each call makes the style of every glyph
+    /// and the metrics of the glyph's style again (root ADR 0172). To load
+    /// glyphs one after another, make an [`AutoHintCache`] once and load
+    /// with [`Outlines::load_auto_hinted`].
     pub fn load_with_hint(
         &self,
         glyph: GlyphId,
@@ -795,6 +801,12 @@ impl<'data, 'loc, 'source> Outlines<'data, 'loc, 'source> {
     }
 
     /// Loads with a hinting mode, target, and module properties supplied for this call.
+    ///
+    /// With [`HintMode::Auto`], each call makes the style of every glyph
+    /// and the metrics of the glyph's style again (root ADR 0172). To load
+    /// glyphs one after another, make an [`AutoHintCache`] once and load
+    /// with [`Outlines::load_auto_hinted`] or
+    /// [`Outlines::load_auto_hinted_with_properties`].
     pub fn load_with_hint_properties(
         &self,
         glyph: GlyphId,
@@ -909,6 +921,14 @@ impl<'data, 'loc, 'source> Outlines<'data, 'loc, 'source> {
     }
 
     /// Loads with per-call automatic hinting module properties.
+    ///
+    /// When `fallback_script` and `default_script` of `properties` give
+    /// other styles than `cache` was made with, the load reads another
+    /// cache for those styles that `cache` keeps inside: one for the last
+    /// such styles, made again when they change. The styles and the
+    /// metrics of `cache` itself never change for such a load, so a load
+    /// without these properties afterwards reads `cache` as before (root
+    /// ADR 0172).
     pub fn load_auto_hinted_with_properties(
         &self,
         glyph: GlyphId,
@@ -932,36 +952,25 @@ impl<'data, 'loc, 'source> Outlines<'data, 'loc, 'source> {
         let default_style = properties.default_script.map_or(57, |script| {
             AutoHintCache::default_style_for_script(script).unwrap_or(u16::MAX)
         });
-        if cache.has_shaping()
+        let styles = (fallback_style, default_style);
+        let configured = if cache.has_shaping()
             && (fallback_style != cache.fallback_style() || default_style != cache.default_style())
         {
-            let mut configured = cache
-                .with_script_styles(fallback_style, default_style)
-                .ok_or(OutlineError::InvalidHintProperties)?;
-            autofit::load(
-                self,
-                glyph,
-                ppem,
-                target,
-                &mut configured,
-                scratch,
-                properties,
-            )
+            cache
+                .script_variant(styles, |cache| {
+                    cache.with_script_styles(fallback_style, default_style)
+                })
+                .ok_or(OutlineError::InvalidHintProperties)?
         } else if fallback_style != cache.fallback_style() {
-            let mut configured = AutoHintCache::new_with_properties(self, properties)
-                .map_err(|_| OutlineError::InvalidHintProperties)?;
-            autofit::load(
-                self,
-                glyph,
-                ppem,
-                target,
-                &mut configured,
-                scratch,
-                properties,
-            )
+            cache
+                .script_variant(styles, |_| {
+                    AutoHintCache::new_with_properties(self, properties).ok()
+                })
+                .ok_or(OutlineError::InvalidHintProperties)?
         } else {
-            autofit::load(self, glyph, ppem, target, cache, scratch, properties)
-        }
+            cache
+        };
+        autofit::load(self, glyph, ppem, target, configured, scratch, properties)
     }
 
     fn load_native_truetype(

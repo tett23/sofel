@@ -2002,6 +2002,10 @@ enum {
 /*
  * Loads an outline with the selected hint mode and target at square ppem.
  * Writes the horizontal advance in 26.6 pixels.
+ * With SOFEL_HINT_MODE_AUTO, each call makes the style of every glyph and
+ * the metrics of the glyph's style again; to load glyphs one after
+ * another, make a cache with sofel_autohint_cache_create and load with
+ * sofel_outline_load_auto_hinted (root ADR 0172).
  * Rust: sofel_outline::Outlines::load_with_hint
  * HarfBuzz: none
  * FreeType: FT_Load_Glyph
@@ -2038,6 +2042,11 @@ typedef struct sofel_hint_properties {
 int32_t sofel_hint_properties_default(sofel_hint_properties_t *output);
 /* NULL properties uses FreeType defaults. */
 /*
+ * With SOFEL_HINT_MODE_AUTO, each call makes the style of every glyph and
+ * the metrics of the glyph's style again; to load glyphs one after
+ * another, make a cache with sofel_autohint_cache_create and load with
+ * sofel_outline_load_auto_hinted or
+ * sofel_outline_load_auto_hinted_with_properties (root ADR 0172).
  * Rust: sofel_outline::Outlines::load_with_hint_properties
  * HarfBuzz: none
  * FreeType: FT_Property_Set, FT_Load_Glyph
@@ -2131,6 +2140,13 @@ int32_t sofel_outline_load_auto_hinted(const sofel_font_t *font,
                                        sofel_outline_scratch_t *scratch, int32_t cbox[4],
                                        uint32_t *overlap, int32_t *advance);
 /*
+ * As sofel_outline_load_auto_hinted, with the module properties of
+ * `properties` for this load (NULL: FreeType's defaults). When the
+ * fallback script and the default script give other styles than the
+ * cache was made with, the load reads another cache for those styles
+ * that `cache` keeps inside: one for the last such styles, made again
+ * when they change. The styles and metrics of `cache` itself do not
+ * change for such a load (root ADR 0172).
  * Rust: sofel_outline::Outlines::load_auto_hinted_with_properties
  * HarfBuzz: none
  * FreeType: FT_Property_Set (autofitter), FT_Load_Glyph (FT_LOAD_FORCE_AUTOHINT)
@@ -4741,8 +4757,10 @@ sofel_autohint_cache_t *sofel_face_autohint_cache_create(
  * box, the overlap flag and the horizontal advance in 26.6 pixels like
  * sofel_outline_load_auto_hinted_with_properties (sofel ADR 0110). The
  * autofitter module of `properties` applies to this load (NULL:
- * FreeType's defaults); a fallback script other than the cache's makes
- * the style coverage again for this load. sfnt faces and faces with
+ * FreeType's defaults); a fallback script other than the cache's is read
+ * through another cache that `cache` keeps inside for the last such
+ * script, as sofel_outline_load_auto_hinted_with_properties does (root
+ * ADR 0172). sfnt faces and faces with
  * fixed strikes only return SOFEL_ERROR_UNSUPPORTED, PFR faces without
  * outlines also do; properties FreeType rejects, an unknown target and
  * ppem 0 return SOFEL_ERROR_INVALID_ARGUMENT before loading; an
