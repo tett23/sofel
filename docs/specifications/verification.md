@@ -18,6 +18,16 @@ CI の `adr` ジョブは、文書だけの変更でもこの検査と検査器�
 置くクレートは、`sofel-outline` と同じく、ワークスペースの lints の `unsafe_code` を `deny` に下げた lints を持ち、ライブラリとバイナリの根の `#![forbid(unsafe_code)]` を残す。今は `sofel-color` と `sofel-outline` がこの形である。
 `scripts/check-deps.sh` は、`#![allow(unsafe_code)]` を含む `crates/*/tests/*.rs` のうち、`GlobalAlloc` と `std::alloc::System` を含まないファイルを誤りにする。
 
+信頼できないフォントが通る経路は、`fuzz/` の cargo-fuzz の対象で、panic しないことを確かめる（[ADR 0007](../adr/0007-sfnt-read-foundation.md)、[ADR 0177](../adr/0177-fuzz-targets-for-untrusted-paths.md)）。
+fuzz は、変更ごとの実行と定期の実行の二つで動かす。
+変更ごとの実行は、`ci.yml` の `fuzz` のジョブで、対象ごとに別の runner で60秒ずつ `-max_len=20000` で動かし、コーパスを保存しない。
+定期の実行は、`.github/workflows/fuzz-scheduled.yml` で、月曜と木曜の 03:23（UTC）と `workflow_dispatch` で起動し、対象ごとに600秒ずつ動かす。
+定期の実行は、対象ごとのコーパスを `actions/cache` のキー `fuzz-corpus-<対象>-<run_id>` で保存し、`fuzz-corpus-<対象>-` で始まる前の実行のものを取得して続きから動かす。
+週に二度とするのは、7日使われないキャッシュを GitHub が消すためである（GitHub の仕様で、リポジトリの中では確かめていない）。
+定期の実行で失敗した入力は、ワークフローの成果物 `fuzz-artifacts-<対象>` に残す。
+見つかった入力は、その入力が通った入口の crate の `tests/` に単体テストの入力として足してから直す。
+対象のうち `hint` と `type1` は、まだ実装していない [ADR 0175](../adr/0175-bound-autohint-cmap-mappings.md) の実装の後に、両方の実行に加える。
+
 SVG の検査器は [ADR 0074](../adr/0074-svg-feature-conformance.md) の必須ケースと観測を [台帳](../../conformance/svg-cases.tsv) と照合する。欠落、重複、未知の項目を報告し、ケースごとに期待値の出典と結果を出す。OT-SVG 入力では共有文書、選択したグリフの描画、変換後の輪郭、前景色、グラデーション、参照と制限を調べる。図形の描画境界は同じ輪郭を直接ラスタライザーに渡した結果と比較する。検査器を実装していない観測は未実行として扱う。
 
 SVG ページ出力では、空のページ、単字、半透明の重なり、クリップした画像の寸法と描画順を、[固定版 HarfBuzz で生成した参照](../../conformance/svg-page/reference.cc) と比較する。XML の属性順と要素間の空白は比較から除く。

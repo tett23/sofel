@@ -527,8 +527,11 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
+      # docs/adr/0177: the hint and type1 targets join this list and
+      # fuzz-scheduled.yml after ADR 0175 and ADR 0176 (and, for hint,
+      # ADR 0180 per docs/adr/0184) are implemented.
       matrix:
-        target: [cmap, metrics, font, outline, os2, name, post, vorg, base, math, gdef, gsub, gpos, cff, shape, deserialize, repack, gvar, feature_variations, location, variation_store, type1_validators, bitmap_validators, container, subset]
+        target: [cmap, metrics, font, outline, os2, name, post, vorg, base, math, gdef, gsub, gpos, cff, shape, deserialize, repack, gvar, feature_variations, location, variation_store, type1_validators, bitmap_validators, container, subset, pfr, bitmap_face, color, bitmap, png, svg]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
