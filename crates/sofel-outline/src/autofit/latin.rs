@@ -28,7 +28,7 @@ use super::hints::{
     SCALER_FLAG_NO_HORIZONTAL, Segment, VERT, Width, sort_and_quantize_widths, sort_pos,
 };
 use super::tables::{ADJUSTMENTS, BLUE_STRING_MAX, BLUE_STRINGS, BLUE_STRINGSETS, SCRIPTS, STYLES};
-use super::{Face, RenderMode, Scaler, next_cluster};
+use super::{Face, RenderMode, Scaler, UnscaledWork, next_cluster};
 
 const MAX_WIDTHS: usize = 16;
 
@@ -74,6 +74,7 @@ pub(super) fn constant(units_per_em: i64, c: i64) -> i64 {
 
 /// `AF_LatinBlueRec`.
 #[derive(Clone, Copy, Debug, Default)]
+#[cfg_attr(test, derive(PartialEq))]
 pub(super) struct Blue {
     pub reference: Width,
     pub shoot: Width,
@@ -84,6 +85,7 @@ pub(super) struct Blue {
 
 /// `AF_LatinAxisRec`.
 #[derive(Clone, Debug, Default)]
+#[cfg_attr(test, derive(PartialEq))]
 pub(super) struct LatinAxis {
     pub scale: i64,
     pub delta: i64,
@@ -96,6 +98,7 @@ pub(super) struct LatinAxis {
 
 /// `AF_LatinMetricsRec`.
 #[derive(Clone, Debug, Default)]
+#[cfg_attr(test, derive(PartialEq))]
 pub(super) struct LatinMetrics {
     pub units_per_em: i64,
     pub axis: [LatinAxis; 2],
@@ -112,6 +115,7 @@ pub(super) fn init_widths(
     script: usize,
     units_per_em: i64,
     axes: &mut [(Vec<Width>, i64, i64); 2],
+    work: &mut UnscaledWork,
 ) {
     let mut found = 0;
     let mut p = SCRIPTS[script].standard;
@@ -136,7 +140,7 @@ pub(super) fn init_widths(
         if found == 0 {
             break 'widths;
         }
-        let Some(outline) = face.load_unscaled(found) else {
+        let Some(outline) = face.load_unscaled(found, work) else {
             break 'widths;
         };
         if outline.x.is_empty() {
@@ -190,6 +194,7 @@ fn init_blues(
     metrics: &mut LatinMetrics,
     style: usize,
     blue_stringset: usize,
+    work: &mut UnscaledWork,
 ) -> bool {
     let flat_threshold = metrics.units_per_em / 14;
     let axis = &mut metrics.axis[VERT];
@@ -228,7 +233,7 @@ fn init_blues(
                 if glyph_index == 0 {
                     continue;
                 }
-                let Some(outline) = face.load_unscaled(glyph_index) else {
+                let Some(outline) = face.load_unscaled(glyph_index, work) else {
                     continue;
                 };
                 if outline.x.len() <= 2 {
@@ -639,7 +644,11 @@ fn reverse_character_map(face: &Face<'_, '_, '_, '_>, style: usize) -> Vec<(u32,
 /// `af_latin_metrics_init`; `None` for FreeType's internal error -1 (no
 /// blue zones), after which the caller moves the style's glyphs to the
 /// dummy style.
-pub(super) fn metrics_init(face: &Face<'_, '_, '_, '_>, style: usize) -> Option<LatinMetrics> {
+pub(super) fn metrics_init(
+    face: &Face<'_, '_, '_, '_>,
+    style: usize,
+    work: &mut UnscaledWork,
+) -> Option<LatinMetrics> {
     let mut metrics = LatinMetrics {
         units_per_em: face.units_per_em,
         ..LatinMetrics::default()
@@ -647,7 +656,7 @@ pub(super) fn metrics_init(face: &Face<'_, '_, '_, '_>, style: usize) -> Option<
     if face.has_unicode() {
         let script = usize::from(STYLES[style].script);
         let mut axes = [(Vec::new(), 0, 0), (Vec::new(), 0, 0)];
-        init_widths(face, style, script, metrics.units_per_em, &mut axes);
+        init_widths(face, style, script, metrics.units_per_em, &mut axes, work);
         for (axis, (widths, threshold, standard)) in metrics.axis.iter_mut().zip(axes) {
             axis.widths = widths;
             axis.edge_distance_threshold = threshold;
@@ -659,6 +668,7 @@ pub(super) fn metrics_init(face: &Face<'_, '_, '_, '_>, style: usize) -> Option<
             &mut metrics,
             style,
             usize::from(STYLES[style].blue_stringset),
+            work,
         ) {
             return None;
         }

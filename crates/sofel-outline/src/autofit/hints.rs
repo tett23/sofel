@@ -61,6 +61,7 @@ pub(super) const VERT: usize = 1;
 
 /// `AF_WidthRec`.
 #[derive(Clone, Copy, Debug, Default)]
+#[cfg_attr(test, derive(PartialEq))]
 pub(super) struct Width {
     pub org: i64,
     pub cur: i64,

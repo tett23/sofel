@@ -45,6 +45,8 @@ use sofel_font::read::{GlyphId, Tag};
 use sofel_geom::Point;
 
 use self::calc::{div_fix, mul_fix, pix_round};
+#[cfg(test)]
+use self::hints::VERT;
 use self::hints::{GlyphHints, HORZ, OutlineRef, SCALER_FLAG_NO_ADVANCE};
 use self::tables::{SCRIPTS, STYLE_FALLBACK, STYLE_NONE_DFLT, STYLES};
 use super::{
@@ -158,6 +160,7 @@ pub(super) enum RenderMode {
 
 /// `AF_ScalerRec`, with the `x_ppem` of the size it was made for.
 #[derive(Clone, Copy, Debug, Default)]
+#[cfg_attr(test, derive(PartialEq))]
 pub(super) struct Scaler {
     pub x_scale: i64,
     pub y_scale: i64,
@@ -177,6 +180,7 @@ const HAS_CMAP_ENTRY: u16 = 0x2000;
 
 /// The metrics of one style (`AF_StyleMetrics` and the derived records).
 #[derive(Clone, Debug)]
+#[cfg_attr(test, derive(PartialEq))]
 enum StyleMetrics {
     Dummy,
     Latin(latin::LatinMetrics),
@@ -199,6 +203,8 @@ enum StyleMetrics {
 /// `increase_x_height`, and the work area of the glyph analysis (root ADR
 /// 0167). A glyph loaded with a combination that it does not hold scales
 /// the style's metrics anew; the results never depend on what it holds.
+/// The unscaled outlines read to compute the metrics share one work area
+/// too (root ADR 0171).
 #[derive(Clone, Debug)]
 pub struct AutoHintCache {
     glyph_styles: Vec<u16>,
@@ -215,6 +221,8 @@ pub struct AutoHintCache {
     next_slot: usize,
     /// The x and y coordinates of the glyph being hinted.
     coords: (Vec<i64>, Vec<i64>),
+    /// The work area of the unscaled outlines that the metrics read.
+    unscaled: UnscaledWork,
 }
 
 /// The number of scaled metrics an [`AutoHintCache`] keeps (root ADR
@@ -319,6 +327,7 @@ impl AutoHintCache {
             scaled: Vec::new(),
             next_slot: 0,
             coords: (Vec::new(), Vec::new()),
+            unscaled: UnscaledWork::default(),
         }
     }
 
@@ -383,6 +392,7 @@ impl AutoHintCache {
             scaled: Vec::new(),
             next_slot: 0,
             coords: (Vec::new(), Vec::new()),
+            unscaled: UnscaledWork::default(),
         })
     }
 
@@ -485,6 +495,7 @@ struct Face<'o, 'd, 'l, 's> {
 }
 
 /// An outline loaded with `FT_LOAD_NO_SCALE`.
+#[derive(Clone, Debug, Default)]
 struct Unscaled {
     x: Vec<i64>,
     y: Vec<i64>,
@@ -492,14 +503,30 @@ struct Unscaled {
     ends: Vec<usize>,
 }
 
+/// The work area of the unscaled loads of the style metrics: the
+/// `Scratch` that reads the outline and the outline copied from it, both
+/// reused from glyph to glyph (root ADR 0171).
+#[derive(Clone, Debug, Default)]
+struct UnscaledWork {
+    scratch: Scratch,
+    outline: Unscaled,
+}
+
 impl Unscaled {
-    fn from_scratch(scratch: &Scratch) -> Unscaled {
-        Unscaled {
-            x: scratch.points.iter().map(|p| i64::from(p.x)).collect(),
-            y: scratch.points.iter().map(|p| i64::from(p.y)).collect(),
-            tags: scratch.tags.clone(),
-            ends: scratch.ends.clone(),
-        }
+    fn clear(&mut self) {
+        self.x.clear();
+        self.y.clear();
+        self.tags.clear();
+        self.ends.clear();
+    }
+
+    /// Replaces the outline with the one that `scratch` holds.
+    fn fill(&mut self, scratch: &Scratch) {
+        self.clear();
+        self.x.extend(scratch.points.iter().map(|p| i64::from(p.x)));
+        self.y.extend(scratch.points.iter().map(|p| i64::from(p.y)));
+        self.tags.extend_from_slice(&scratch.tags);
+        self.ends.extend_from_slice(&scratch.ends);
     }
 
     fn as_ref(&self) -> OutlineRef<'_> {
@@ -653,11 +680,14 @@ impl<'o, 'd, 'l, 's> Face<'o, 'd, 'l, 's> {
         }
     }
 
-    /// `FT_Load_Glyph` with `FT_LOAD_NO_SCALE`; `None` on an error.
-    fn load_unscaled(&self, glyph: u32) -> Option<Unscaled> {
-        let mut scratch = Scratch::default();
-        self.load_into(GlyphId(glyph), &mut scratch).ok()?;
-        Some(Unscaled::from_scratch(&scratch))
+    /// `FT_Load_Glyph` with `FT_LOAD_NO_SCALE` into `work`, which keeps
+    /// nothing of the glyph loaded before; `None` on an error.
+    fn load_unscaled<'w>(&self, glyph: u32, work: &'w mut UnscaledWork) -> Option<&'w Unscaled> {
+        let UnscaledWork { scratch, outline } = work;
+        outline.clear();
+        self.load_into(GlyphId(glyph), scratch).ok()?;
+        outline.fill(scratch);
+        Some(outline)
     }
 
     /// `FT_Get_Advance` with `FT_LOAD_NO_SCALE | FT_LOAD_NO_HINTING`.
@@ -810,6 +840,25 @@ fn compute_style_coverage(face: &Face<'_, '_, '_, '_>, fallback: u16) -> Vec<u16
     gstyles
 }
 
+/// `af_*_metrics_init` for `style`, reading the unscaled outlines into
+/// `work`; `None` for FreeType's internal error -1 (no blue zones).
+fn init_style_metrics(
+    face: &Face<'_, '_, '_, '_>,
+    style: usize,
+    work: &mut UnscaledWork,
+) -> Option<StyleMetrics> {
+    match STYLES[style].writing_system {
+        WritingSystem::Dummy => Some(StyleMetrics::Dummy),
+        WritingSystem::Latin => latin::metrics_init(face, style, work).map(StyleMetrics::Latin),
+        WritingSystem::Cjk => Some(StyleMetrics::Cjk(cjk::metrics_init(
+            face, style, true, work,
+        ))),
+        WritingSystem::Indic => Some(StyleMetrics::Cjk(cjk::metrics_init(
+            face, style, false, work,
+        ))),
+    }
+}
+
 /// `af_face_globals_get_metrics`: the style of `glyph` and its unscaled
 /// metrics, computed on first use.
 fn style_metrics<'c>(
@@ -823,13 +872,7 @@ fn style_metrics<'c>(
             break;
         }
         let face = &face.with_unicode_cmap();
-        let metrics = match STYLES[style].writing_system {
-            WritingSystem::Dummy => Some(StyleMetrics::Dummy),
-            WritingSystem::Latin => latin::metrics_init(face, style).map(StyleMetrics::Latin),
-            WritingSystem::Cjk => Some(StyleMetrics::Cjk(cjk::metrics_init(face, style, true))),
-            WritingSystem::Indic => Some(StyleMetrics::Cjk(cjk::metrics_init(face, style, false))),
-        };
-        match metrics {
+        match init_style_metrics(face, style, &mut cache.unscaled) {
             Some(m) => {
                 cache.metrics[style] = Some(m);
                 break;
