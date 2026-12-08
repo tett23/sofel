@@ -7,7 +7,8 @@
 #[path = "support/adr0179_fonts.rs"]
 mod fonts;
 
-use std::alloc::{GlobalAlloc, Layout, System};
+use std::alloc::System;
+use std::alloc::{GlobalAlloc, Layout};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use sofel_font::Font;
