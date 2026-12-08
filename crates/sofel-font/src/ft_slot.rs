@@ -628,22 +628,7 @@ impl Font<'_> {
         code: u32,
     ) -> Result<Option<(u32, GlyphId)>, InvalidCharmap> {
         let (lookup, num_glyphs) = self.ft_charmap_lookup(charmap)?;
-        if num_glyphs == 0 {
-            return Ok(None);
-        }
-        // `FT_Get_Next_Char`: call `char_next` again while it gives a
-        // glyph not below the glyph count.
-        let mut at = code;
-        while at != u32::MAX {
-            let Some((next, glyph)) = lookup.char_next(at) else {
-                return Ok(None);
-            };
-            if glyph < num_glyphs {
-                return Ok(Some((next, GlyphId(glyph))));
-            }
-            at = next;
-        }
-        Ok(None)
+        Ok(ft_next(&lookup, num_glyphs, code).0)
     }
 
     /// The lookup of charmap `charmap` and FreeType's `face->num_glyphs`.
@@ -776,19 +761,57 @@ impl Lookup<'_> {
     }
 
     /// `char_next`: the first code above `code` with a glyph other than
-    /// 0, with that glyph. `code` is below 0xFFFFFFFF.
-    fn char_next(&self, code: u32) -> Option<(u32, u32)> {
-        let from = code.checked_add(1)?;
+    /// 0, with that glyph, and the number of codes a `cmap` subtable
+    /// looked at. A subtable skips the glyphs not below `num_glyphs`, as
+    /// `FT_Get_Next_Char` does, and the rest of a group of formats 8, 12
+    /// and 13 as FreeType's `char_next` of those formats does (root ADR
+    /// 0175). `code` is below 0xFFFFFFFF.
+    fn char_next(&self, code: u32, num_glyphs: u32) -> (Option<(u32, u32)>, u64) {
+        let Some(from) = code.checked_add(1) else {
+            return (None, 0);
+        };
         match self {
-            Lookup::Empty => None,
-            Lookup::Subtable(s) => s.mappings_from(from).next().map(|(c, g)| (c, g.0)),
-            Lookup::Names(maps) => ps_unicodes_char_next(maps, code),
-            Lookup::Codes(codes) => (from..256).find_map(|c| {
-                let g = *codes.get(usize::try_from(c).ok()?)?;
-                (g != 0).then_some((c, g))
-            }),
+            Lookup::Empty => (None, 0),
+            Lookup::Subtable(s) => {
+                let mut pairs = s.mappings_in(from, u32::MAX, num_glyphs);
+                let next = pairs.next().map(|(c, g)| (c, g.0));
+                (next, pairs.probes())
+            }
+            Lookup::Names(maps) => (ps_unicodes_char_next(maps, code), 0),
+            Lookup::Codes(codes) => (
+                (from..256).find_map(|c| {
+                    let g = *codes.get(usize::try_from(c).ok()?)?;
+                    (g != 0).then_some((c, g))
+                }),
+                0,
+            ),
         }
     }
+}
+
+/// `FT_Get_Next_Char` on `lookup` for a face of `num_glyphs` glyphs: the
+/// first code above `code` whose glyph is not 0 and is below
+/// `num_glyphs`, calling `char_next` again while it gives a glyph not
+/// below the count, with the number of codes the `cmap` subtable looked
+/// at (root ADR 0175 I6).
+fn ft_next(lookup: &Lookup<'_>, num_glyphs: u32, code: u32) -> (Option<(u32, GlyphId)>, u64) {
+    if num_glyphs == 0 {
+        return (None, 0);
+    }
+    let mut at = code;
+    let mut probes = 0u64;
+    while at != u32::MAX {
+        let (next, looked) = lookup.char_next(at, num_glyphs);
+        probes = probes.saturating_add(looked);
+        let Some((next, glyph)) = next else {
+            return (None, probes);
+        };
+        if glyph < num_glyphs {
+            return (Some((next, GlyphId(glyph))), probes);
+        }
+        at = next;
+    }
+    (None, probes)
 }
 
 /// `VARIANT_BIT` of `src/psnames/psmodule.c`: set in the value of a glyph
@@ -946,5 +969,88 @@ mod tests {
         assert_eq!(ps_unicode_value(b".notdef"), 0);
         assert_eq!(ps_unicode_value(b"glyph1"), 0);
         assert_eq!(ps_unicode_value(b"uni0000"), 0);
+    }
+
+    /// A `cmap` table with one (3, 10) record of format 8, 12 or 13 with
+    /// `groups`.
+    fn groups_cmap(format: u16, groups: &[(u32, u32, u32)]) -> Vec<u8> {
+        let head: usize = if format == 8 { 8208 } else { 16 };
+        let length = u32::try_from(head + 12 * groups.len()).unwrap();
+        let mut sub = Vec::new();
+        sub.extend_from_slice(&format.to_be_bytes());
+        sub.extend_from_slice(&0u16.to_be_bytes());
+        sub.extend_from_slice(&length.to_be_bytes());
+        sub.extend_from_slice(&0u32.to_be_bytes());
+        if format == 8 {
+            sub.extend_from_slice(&[0u8; 8192]);
+        }
+        sub.extend_from_slice(&u32::try_from(groups.len()).unwrap().to_be_bytes());
+        for (s, e, g) in groups {
+            for v in [s, e, g] {
+                sub.extend_from_slice(&v.to_be_bytes());
+            }
+        }
+        let mut table = alloc::vec![0, 0, 0, 1, 0, 3, 0, 10, 0, 0, 0, 12];
+        table.extend_from_slice(&sub);
+        table
+    }
+
+    /// Root ADR 0175 I4 and I6: `FT_Get_Next_Char` over the subtable does
+    /// not return the rest of a group whose glyph overflows or reaches the
+    /// glyph count, nor a format 13 group of glyph 0 or past the count,
+    /// and one call looks at no more codes than the groups plus the valid
+    /// pairs it looks at before the code it returns.
+    #[test]
+    #[allow(clippy::unwrap_used, clippy::arithmetic_side_effects)]
+    fn adr0175_i4_i6_group_skip() {
+        // (format, groups, num_glyphs, the walk from 0)
+        let cases: [(u16, Vec<(u32, u32, u32)>, u32, Vec<(u32, u32)>); 5] = [
+            // Format 12: the glyph reaches the count in a group.
+            (
+                12,
+                alloc::vec![(0x41, 0xFFFF_FFFF, 1)],
+                5,
+                alloc::vec![(0x41, 1), (0x42, 2), (0x43, 3), (0x44, 4)],
+            ),
+            // Format 12: the glyph overflows in a group.
+            (
+                12,
+                alloc::vec![(0x20, 0x21, 3), (0x50, 0xFFFF_FFFF, 0xFFFF_FFF0)],
+                10,
+                alloc::vec![(0x20, 3), (0x21, 4)],
+            ),
+            // Format 8: a group of 2^31 codes.
+            (
+                8,
+                alloc::vec![(0x1000_0000, 0x8FFF_FFFF, 1)],
+                3,
+                alloc::vec![(0x1000_0000, 1), (0x1000_0001, 2)],
+            ),
+            // Format 13: 0 to 0xFFFFFFFF to glyph 0.
+            (13, alloc::vec![(0, 0xFFFF_FFFF, 0)], 10, alloc::vec![]),
+            // Format 13: a group past the count, then a good one.
+            (
+                13,
+                alloc::vec![(0x10, 0x8FFF_FFFF, 10), (0x9000_0000, 0x9000_0001, 2)],
+                10,
+                alloc::vec![(0x9000_0000, 2), (0x9000_0001, 2)],
+            ),
+        ];
+        for (i, (format, groups, n, want)) in cases.into_iter().enumerate() {
+            let table = groups_cmap(format, &groups);
+            let lookup = Lookup::Subtable(cmap::Subtable::new(&table, 12).unwrap());
+            let mut walk = Vec::new();
+            let mut code = 0u32;
+            loop {
+                let (next, probes) = ft_next(&lookup, n, code);
+                // One call returns the first valid pair after `code`.
+                let bound = u64::try_from(groups.len()).unwrap() + u64::from(next.is_some());
+                assert!(probes <= bound, "case {i}: {probes} probes after {code:#x}");
+                let Some((c, g)) = next else { break };
+                walk.push((c, g.0));
+                code = c;
+            }
+            assert_eq!(walk, want, "case {i}");
+        }
     }
 }

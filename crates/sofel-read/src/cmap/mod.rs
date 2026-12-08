@@ -241,6 +241,42 @@ impl<'a> Subtable<'a> {
         }
     }
 
+    /// The mapped `(codepoint, glyph)` pairs whose code is in
+    /// `[first, last]` and whose glyph is neither 0 nor at or above
+    /// `num_glyphs`, in ascending code order; the iterator stops past
+    /// `last` and reads no code outside the range (root ADR 0175).
+    ///
+    /// On formats 8 and 12, as FreeType's `tt_cmap8_char_next` and
+    /// `tt_cmap12_next`, the rest of a group is skipped once its glyph
+    /// overflows or reaches `num_glyphs`; on format 13, as
+    /// `tt_cmap13_next`, a group of glyph 0 or of a glyph not below
+    /// `num_glyphs` is skipped whole. On a subtable that
+    /// [`validate_subtable`] accepts, the pairs are those of
+    /// [`Subtable::mappings_from`]`(first)` up to `last` without the
+    /// glyphs not below `num_glyphs`.
+    pub fn mappings_in(&self, first: u32, last: u32, num_glyphs: u32) -> MappingsIn<'a> {
+        MappingsIn {
+            sub: *self,
+            range: self.first_range(first),
+            next: u64::from(first),
+            last,
+            num_glyphs,
+            probes: 0,
+        }
+    }
+
+    /// The index of the first range that [`Subtable::mappings_in`] looks
+    /// at for codes from `code`: for the groups of formats 8, 12 and 13,
+    /// which a valid subtable keeps in ascending order, the first group
+    /// that does not end below `code`; 0 for the other formats.
+    fn first_range(&self, code: u32) -> usize {
+        match self {
+            Subtable::Format8(s) => s.first_group(code),
+            Subtable::Format12(s) | Subtable::Format13(s) => s.first_group(code),
+            _ => 0,
+        }
+    }
+
     /// The `index`-th code range to look at when listing mappings.
     fn range(&self, index: usize) -> Option<(u32, u32)> {
         match self {
@@ -252,6 +288,115 @@ impl<'a> Subtable<'a> {
             Subtable::Format10(s) => (index == 0).then(|| s.range()).flatten(),
             Subtable::Format12(s) | Subtable::Format13(s) => s.range(index),
             Subtable::Format14(_) | Subtable::Format15(_) => None,
+        }
+    }
+}
+
+/// Iterator returned by [`Subtable::mappings_in`].
+#[derive(Clone, Debug)]
+pub struct MappingsIn<'a> {
+    sub: Subtable<'a>,
+    range: usize,
+    /// The smallest code not yet looked at.
+    next: u64,
+    last: u32,
+    num_glyphs: u32,
+    probes: u64,
+}
+
+impl MappingsIn<'_> {
+    /// The number of codes whose glyph the iterator has looked up so far:
+    /// one for each code of formats 0, 2, 4, 6 and 10 it looks at, and
+    /// one for each group of formats 8, 12 and 13 it skips and for each
+    /// pair it returns from one.
+    pub fn probes(&self) -> u64 {
+        self.probes
+    }
+}
+
+impl Iterator for MappingsIn<'_> {
+    type Item = (u32, GlyphId);
+
+    fn next(&mut self) -> Option<(u32, GlyphId)> {
+        loop {
+            let (start, end) = self.sub.range(self.range)?;
+            let from = self.next.max(u64::from(start));
+            if from > u64::from(end) {
+                self.range = self.range.checked_add(1)?;
+                continue;
+            }
+            let cp = u32::try_from(from).ok().filter(|&cp| cp <= self.last)?;
+            self.probes = self.probes.saturating_add(1);
+            match self.step(cp, end) {
+                Step::Found(code, glyph) => {
+                    if code > self.last {
+                        return None;
+                    }
+                    self.next = u64::from(code).checked_add(1)?;
+                    return Some((code, GlyphId(glyph)));
+                }
+                Step::NextCode => self.next = from.checked_add(1)?,
+                Step::SkipRange => {
+                    self.next = u64::from(end).checked_add(1)?;
+                    self.range = self.range.checked_add(1)?;
+                }
+            }
+        }
+    }
+}
+
+/// What [`MappingsIn`] does after looking up the code `cp` of a range.
+enum Step {
+    /// Return this pair.
+    Found(u32, u32),
+    /// Go on with the code after `cp`.
+    NextCode,
+    /// Skip the rest of the range.
+    SkipRange,
+}
+
+impl MappingsIn<'_> {
+    /// Looks up `cp`, a code of the current range, which ends at `end`.
+    fn step(&self, cp: u32, end: u32) -> Step {
+        let n = self.num_glyphs;
+        let group = match self.sub {
+            Subtable::Format8(s) => s.group(self.range).map(|g| (g, false)),
+            Subtable::Format12(s) => s.group(self.range).map(|g| (g, false)),
+            Subtable::Format13(s) => s.group(self.range).map(|g| (g, true)),
+            _ => None,
+        };
+        match group {
+            // `tt_cmap13_next`: the glyph of the whole group.
+            Some(((_, _, glyph), true)) => match glyph {
+                0 => Step::SkipRange,
+                g if g >= n => Step::SkipRange,
+                g => Step::Found(cp, g),
+            },
+            // `tt_cmap8_char_next` and `tt_cmap12_next`: glyph 0 can only
+            // be that of the first code, when the group starts at glyph 0.
+            Some(((start, _, id), false)) => {
+                let glyph = cp.checked_sub(start).and_then(|off| id.checked_add(off));
+                match glyph {
+                    Some(0) if cp < end => Step::Found(cp.saturating_add(1), 1).within(n),
+                    Some(g) if g != 0 => Step::Found(cp, g).within(n),
+                    _ => Step::SkipRange,
+                }
+            }
+            None => match self.sub.glyph(cp) {
+                Some(g) if g.0 < n => Step::Found(cp, g.0),
+                _ => Step::NextCode,
+            },
+        }
+    }
+}
+
+impl Step {
+    /// The step of a group of formats 8 and 12: once the glyph reaches
+    /// `num_glyphs`, the rest of the group has no valid glyph either.
+    fn within(self, num_glyphs: u32) -> Step {
+        match self {
+            Step::Found(_, g) if g >= num_glyphs => Step::SkipRange,
+            other => other,
         }
     }
 }

@@ -41,8 +41,8 @@ use alloc::boxed::Box;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
-use sofel_font::read::cmap::{Cmap, Subtable, TAG as CMAP_TAG};
-use sofel_font::read::{GlyphId, Tag};
+use sofel_font::read::cmap::{self, Cmap, Subtable, TAG as CMAP_TAG};
+use sofel_font::read::{GlyphId, Severity, Tag};
 use sofel_geom::Point;
 
 use self::calc::{div_fix, mul_fix, pix_round};
@@ -618,15 +618,45 @@ fn orientation_is_postscript(x: &[i64], y: &[i64], ends: &[usize]) -> bool {
     area > 0
 }
 
+/// The Unicode charmap the style assignment reads (see
+/// [`Face::unicode_coverage`]).
+enum UnicodeCoverage<'d> {
+    /// The Unicode subtable of an sfnt.
+    Cmap(Subtable<'d>),
+    /// The pairs of the charmap of another format.
+    Mappings(Vec<(u32, usize)>),
+}
+
 /// FreeType's `find_unicode_charmap`: the last valid UCS-4 subtable, else
 /// the last valid Unicode subtable of another format than 14 and 15.
+/// Like FreeType, which keeps only the subtables its validator accepts at
+/// `FT_VALIDATE_DEFAULT`, the subtables in which
+/// [`cmap::validate_subtable`] finds an error are not candidates (root
+/// ADR 0175); a subtable shared by several records is validated once.
 fn unicode_subtable<'d>(font: &sofel_font::Font<'d>) -> Option<Subtable<'d>> {
-    let cmap = Cmap::new(font.table(CMAP_TAG)?).ok()?;
-    let records = || {
-        cmap.records()
-            .filter_map(|r| r.subtable().ok().map(|s| (r.platform_id, r.encoding_id, s)))
+    let table = font.table(CMAP_TAG)?;
+    let cmap = Cmap::new(table).ok()?;
+    let mut checked: Vec<(u32, bool)> = Vec::new();
+    let mut valid = |offset: u32| match checked.iter().find(|(o, _)| *o == offset) {
+        Some(&(_, valid)) => valid,
+        None => {
+            let mut broken = false;
+            cmap::validate_subtable(table, offset, Some(font.num_glyphs()), &mut |d| {
+                broken |= d.severity == Severity::Error;
+            });
+            checked.push((offset, !broken));
+            !broken
+        }
     };
-    let unicode = |p: u16, e: u16| p == 0 || p == 2 || (p == 3 && matches!(e, 1 | 10));
+    let candidates: Vec<(u16, u16, Subtable<'d>)> = cmap
+        .records()
+        .filter(|r| unicode(r.platform_id, r.encoding_id))
+        .filter_map(|r| {
+            let s = r.subtable().ok()?;
+            valid(r.offset).then_some((r.platform_id, r.encoding_id, s))
+        })
+        .collect();
+    let records = || candidates.iter().copied();
     records()
         .filter(|(p, e, s)| {
             (*p == 3 && *e == 10)
@@ -636,10 +666,16 @@ fn unicode_subtable<'d>(font: &sofel_font::Font<'d>) -> Option<Subtable<'d>> {
         .last()
         .or_else(|| {
             records()
-                .filter(|(p, e, s)| unicode(*p, *e) && !matches!(s.format(), 14 | 15))
+                .filter(|(_, _, s)| !matches!(s.format(), 14 | 15))
                 .last()
         })
         .map(|(_, _, s)| s)
+}
+
+/// Whether a record of `platform` and `encoding` is a Unicode one for
+/// `find_unicode_charmap`.
+fn unicode(platform: u16, encoding: u16) -> bool {
+    platform == 0 || platform == 2 || (platform == 3 && matches!(encoding, 1 | 10))
 }
 
 impl<'o, 'd, 'l, 's> Face<'o, 'd, 'l, 's> {
@@ -705,18 +741,33 @@ impl<'o, 'd, 'l, 's> Face<'o, 'd, 'l, 's> {
         }
     }
 
-    /// The (code point, glyph) pairs of the Unicode charmap in code point
-    /// order, as `FT_Get_First_Char` and `FT_Get_Next_Char` list them;
-    /// `None` without a Unicode charmap.
-    fn unicode_mappings(&self) -> Option<Vec<(u32, GlyphId)>> {
+    /// The Unicode charmap that the style assignment reads; `None`
+    /// without one. An sfnt's subtable is read range by range (root ADR
+    /// 0175); the charmap of another format, which FreeType makes from
+    /// glyph names or character codes, is listed whole as the (code
+    /// point, glyph) pairs whose glyph is neither 0 nor at or above the
+    /// glyph count, in code point order.
+    fn unicode_coverage(&self) -> Option<UnicodeCoverage<'d>> {
         match self.source {
-            Source::Outlines(_) => self.unicode_cmap().map(|cmap| cmap.mappings().collect()),
-            Source::Legacy(face) => legacy::unicode_mappings(face),
+            Source::Outlines(_) => self.unicode_cmap().map(UnicodeCoverage::Cmap),
+            Source::Legacy(face) => {
+                let n = self.num_glyphs;
+                let mappings: Vec<(u32, usize)> = legacy::unicode_mappings(face)?
+                    .into_iter()
+                    .filter(|&(_, g)| g.0 != 0 && g.0 < n)
+                    .filter_map(|(c, g)| Some((c, usize::try_from(g.0).ok()?)))
+                    .collect();
+                #[cfg(test)]
+                builds::vec_len(mappings.len());
+                Some(UnicodeCoverage::Mappings(mappings))
+            }
         }
     }
 
     /// `FT_Get_Char_Index` on the Unicode charmap.
     fn char_index(&self, c: u32) -> u32 {
+        #[cfg(test)]
+        builds::lookups(1);
         let glyph = match self.source {
             Source::Outlines(_) => self.unicode_cmap().and_then(|s| s.glyph(c)),
             Source::Legacy(face) => legacy::char_index(face, c),
@@ -838,28 +889,35 @@ fn compute_style_coverage(face: &Face<'_, '_, '_, '_>, fallback: u16) -> Vec<u16
     builds::coverage();
     let n = usize::try_from(face.num_glyphs).unwrap_or(0);
     let mut gstyles = alloc::vec![STYLE_UNASSIGNED; n];
-    if let Some(unicode) = face.unicode_mappings() {
-        let mappings: Vec<(u32, usize)> = unicode
-            .into_iter()
-            .filter_map(|(c, g)| {
-                let g = usize::try_from(g.0).ok()?;
-                (g != 0 && g < n).then_some((c, g))
-            })
-            .collect();
+    #[cfg(test)]
+    builds::vec_len(n);
+    if let Some(unicode) = face.unicode_coverage() {
         // `FT_Get_Char_Index` of the first code point of a range, then
         // `FT_Get_Next_Char` up to its last.
-        let in_range = |first: u32, last: u32| {
-            let start = mappings.partition_point(|&(c, _)| c <= first);
-            let head = face.char_index(first) as usize;
-            (head != 0 && head < n)
-                .then_some((first, head))
-                .into_iter()
-                .chain(
-                    mappings[start..]
-                        .iter()
-                        .copied()
-                        .take_while(move |&(c, _)| c <= last),
-                )
+        let each_in_range = |first: u32, last: u32, f: &mut dyn FnMut(usize)| match &unicode {
+            UnicodeCoverage::Cmap(cmap) => {
+                let mut pairs = cmap.mappings_in(first, last, face.num_glyphs);
+                pairs
+                    .by_ref()
+                    .filter_map(|(_, g)| usize::try_from(g.0).ok())
+                    .for_each(&mut *f);
+                #[cfg(test)]
+                builds::lookups(pairs.probes());
+            }
+            UnicodeCoverage::Mappings(mappings) => {
+                let start = mappings.partition_point(|&(c, _)| c <= first);
+                let head = face.char_index(first) as usize;
+                (head != 0 && head < n)
+                    .then_some(head)
+                    .into_iter()
+                    .chain(
+                        mappings[start..]
+                            .iter()
+                            .take_while(|&&(c, _)| c <= last)
+                            .map(|&(_, g)| g),
+                    )
+                    .for_each(f);
+            }
         };
         for (ss, style) in STYLES.iter().enumerate() {
             if !style.default_coverage {
@@ -868,18 +926,18 @@ fn compute_style_coverage(face: &Face<'_, '_, '_, '_>, fallback: u16) -> Vec<u16
             let ss = ss as u16;
             let script = &SCRIPTS[usize::from(style.script)];
             for &(first, last) in script.ranges {
-                for (_, g) in in_range(first, last) {
+                each_in_range(first, last, &mut |g| {
                     if gstyles[g] & STYLE_MASK == STYLE_UNASSIGNED {
                         gstyles[g] = ss | HAS_CMAP_ENTRY;
                     }
-                }
+                });
             }
             for &(first, last) in script.nonbase_ranges {
-                for (_, g) in in_range(first, last) {
+                each_in_range(first, last, &mut |g| {
                     if gstyles[g] & STYLE_MASK == ss {
                         gstyles[g] |= NONBASE;
                     }
-                }
+                });
             }
         }
         for c in 0x30..=0x39 {
@@ -1283,6 +1341,32 @@ mod builds {
     /// The style assignments and the style metrics counted so far.
     pub(super) fn counts() -> (usize, usize) {
         COUNTS.with(Cell::get)
+    }
+
+    std::thread_local! {
+        static CMAP: Cell<(u64, usize)> = const { Cell::new((0, 0)) };
+    }
+
+    /// Counts `n` codes looked up in the cmap (root ADR 0175 I1).
+    pub(super) fn lookups(n: u64) {
+        CMAP.with(|c| {
+            let (lookups, lengths) = c.get();
+            c.set((lookups.wrapping_add(n), lengths));
+        });
+    }
+
+    /// Counts a `Vec` of `len` elements that the style assignment makes
+    /// (root ADR 0175 I2).
+    pub(super) fn vec_len(len: usize) {
+        CMAP.with(|c| {
+            let (lookups, lengths) = c.get();
+            c.set((lookups, lengths.wrapping_add(len)));
+        });
+    }
+
+    /// The codes looked up and the `Vec` elements counted so far.
+    pub(super) fn cmap_counts() -> (u64, usize) {
+        CMAP.with(Cell::get)
     }
 }
 

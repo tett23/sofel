@@ -1,6 +1,6 @@
 # ADR 0175: 自動ヒンタのスタイルの割り当てで、cmap を FreeType と同じくスクリプトの範囲ごとに引く
 
-Status: accepted-pending
+Status: accepted
 
 ## 文脈
 
