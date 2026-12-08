@@ -1,6 +1,6 @@
 # ADR 0181: OT-SVG の文書の大きさを、HarfBuzz と同じく 16 MiB に限る
 
-Status: accepted-pending
+Status: accepted
 
 ## 文脈
 

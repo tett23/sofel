@@ -13,6 +13,8 @@
 #[path = "../../sofel-read/tests/support/build.rs"]
 #[allow(dead_code)]
 mod build;
+#[path = "support/gzip.rs"]
+mod gzip;
 
 use build::*;
 use sofel_color::{
@@ -640,4 +642,106 @@ fn adr0066_i3_svg_pixels_gzip_replays_the_expanded_document() {
     let (invalid, rec) = record(&font, 3, &PaintOptions::default());
     assert_eq!(invalid, Painted::None);
     assert!(rec.commands().is_empty());
+}
+
+/// The document size limit of ADR 0181, as in HarfBuzz 15.1.0.
+const LIMIT: usize = 16 << 20;
+
+/// A font whose glyph `g` (from 1) has the SVG document `docs[g - 1]`.
+fn svg_font(docs: Vec<Vec<u8>>) -> Vec<u8> {
+    let records: Vec<_> = (1u16..).zip(docs).map(|(g, doc)| (g, g, doc)).collect();
+    glyph_font_with(
+        &vec![Vec::new(); records.len() + 1],
+        false,
+        false,
+        vec![(b"SVG ", svg_table(&records))],
+    )
+}
+
+/// `<svg/>` padded with spaces to `size` bytes.
+fn padded_svg(size: usize) -> Vec<u8> {
+    let mut doc = b"<svg/>".to_vec();
+    doc.resize(size, b' ');
+    doc
+}
+
+fn paint_log(font: &Font<'_>, glyph: u32) -> (Painted, Vec<String>) {
+    let mut log = Log(Vec::new(), false);
+    let painted = paint(
+        font,
+        glyph,
+        &PaintOptions::default(),
+        &mut Scratch::default(),
+        &mut log,
+    );
+    (painted, log.0)
+}
+
+#[test]
+fn adr0181_i1_i2_document_size_limit() {
+    let bytes = svg_font(vec![
+        padded_svg(LIMIT),
+        padded_svg(LIMIT + 1),
+        gzip::gzip_run(b"<svg/>", b' ', LIMIT - 6, true),
+        gzip::gzip_run(b"<svg/>", b' ', LIMIT + 1 - 6, true),
+    ]);
+    let font = Font::new(&bytes, 0).unwrap();
+    // I1: documents of 16,777,216 bytes are painted, plain or expanded.
+    let image = format!("image Svg {{ gzip: false }} {LIMIT}");
+    assert_eq!(paint_log(&font, 1), (Painted::Svg, vec![image.clone()]));
+    assert_eq!(paint_log(&font, 3), (Painted::Svg, vec![image]));
+    let (painted, rec) = record(&font, 3, &PaintOptions::default());
+    assert_eq!(painted, Painted::Svg);
+    assert!(matches!(rec.commands(), [PaintCommand::ExpandedSvg(d)] if d.len() == LIMIT));
+    // I2: one byte more is not painted.
+    assert_eq!(paint_log(&font, 2), (Painted::None, Vec::new()));
+    assert_eq!(paint_log(&font, 4), (Painted::None, Vec::new()));
+    let (painted, rec) = record(&font, 4, &PaintOptions::default());
+    assert_eq!(painted, Painted::None);
+    assert!(rec.commands().is_empty());
+}
+
+#[test]
+fn adr0181_i2_falls_back_to_bitmaps() {
+    let png = png_header(20, 30);
+    let image = Buf::new()
+        .bytes(&[30, 20, 2, 25, 22])
+        .u32(png.len() as u32)
+        .bytes(&png)
+        .done();
+    let data = Buf::new().u16(3).u16(0).bytes(&image).done();
+    let loc = cblc(
+        3,
+        &[SizeSpec {
+            ppem_x: 109,
+            ppem_y: 109,
+            bit_depth: 32,
+            start_glyph: 1,
+            end_glyph: 2,
+            subtables: vec![(
+                1,
+                2,
+                index_offsets(1, 17, 4, &[0, image.len() as u32, 2 * image.len() as u32]),
+            )],
+            ..SizeSpec::default()
+        }],
+    );
+    let data = [data.as_slice(), &image].concat();
+    let svg = svg_table(&[
+        (1, 1, padded_svg(LIMIT + 1)),
+        (2, 2, gzip::gzip_run(b"<svg/>", b' ', LIMIT + 1 - 6, false)),
+    ]);
+    let bytes = glyph_font_with(
+        &[Vec::new(), Vec::new(), Vec::new()],
+        false,
+        false,
+        vec![(b"CBDT", data), (b"CBLC", loc), (b"SVG ", svg)],
+    );
+    let font = Font::new(&bytes, 0).unwrap();
+    for glyph in [1, 2] {
+        assert_eq!(
+            paint_log(&font, glyph),
+            (Painted::Cbdt, vec!["image Png 29".to_string()])
+        );
+    }
 }
