@@ -22,6 +22,10 @@ sofel-write = { path = "../crates/sofel-write" }
 sofel-type1 = { path = "../crates/sofel-type1" }
 sofel-bitmapfont = { path = "../crates/sofel-bitmapfont" }
 sofel-container = { path = "../crates/sofel-container" }
+sofel-bitmap = { path = "../crates/sofel-bitmap" }
+sofel-png = { path = "../crates/sofel-png" }
+sofel-svg = { path = "../crates/sofel-svg" }
+sofel-glyph-render = { path = "../crates/sofel-glyph-render" }
 
 # Not part of the main workspace (ADR 0007).
 [workspace]
@@ -198,6 +202,62 @@ bench = false
 [[bin]]
 name = "container"
 path = "fuzz_targets/container.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "hint"
+path = "fuzz_targets/hint.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "type1"
+path = "fuzz_targets/type1.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pfr"
+path = "fuzz_targets/pfr.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "bitmap_face"
+path = "fuzz_targets/bitmap_face.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "color"
+path = "fuzz_targets/color.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "bitmap"
+path = "fuzz_targets/bitmap.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "png"
+path = "fuzz_targets/png.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "svg"
+path = "fuzz_targets/svg.rs"
 test = false
 doc = false
 bench = false

@@ -136,6 +136,22 @@ name = "sofel-geom"
 version = "1.0.0-rc3"
 
 [[package]]
+name = "sofel-glyph-render"
+version = "1.0.0-rc3"
+dependencies = [
+ "sofel-bitmap",
+ "sofel-color",
+ "sofel-font",
+ "sofel-geom",
+ "sofel-outline",
+ "sofel-png",
+ "sofel-raster",
+ "sofel-shape",
+ "sofel-svg",
+ "sofel-type1",
+]
+
+[[package]]
 name = "sofel-inflate"
 version = "1.0.0-rc3"
 dependencies = [
@@ -181,16 +197,20 @@ name = "sofel-read-fuzz"
 version = "0.0.0"
 dependencies = [
  "libfuzzer-sys",
+ "sofel-bitmap",
  "sofel-bitmapfont",
  "sofel-color",
  "sofel-container",
  "sofel-font",
  "sofel-geom",
+ "sofel-glyph-render",
  "sofel-outline",
+ "sofel-png",
  "sofel-raster",
  "sofel-read",
  "sofel-shape",
  "sofel-subset",
+ "sofel-svg",
  "sofel-type1",
  "sofel-write",
 ]

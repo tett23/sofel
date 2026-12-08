@@ -558,7 +558,8 @@ pub fn check_feature_variations(data: &[u8]) {
 
 /// A whole font file: every glyph's outline (up to 256 glyphs), unscaled
 /// and at 16 pixels (ADR 0011), and its rendering at 16 pixels with and
-/// without 4x4 supersampling (ADR 0012). Must not panic.
+/// without 4x4 supersampling (ADR 0012), its stroke and its rendering
+/// through `sofel_glyph_render::render` (root ADR 0177). Must not panic.
 pub fn check_outline(data: &[u8]) {
     let Ok(font) = sofel_font::Font::new(data, 0) else { return };
     check_font_queries(&font);
@@ -593,6 +594,28 @@ fn draw_all(font: &sofel_font::Font<'_>) {
                 let _ = raster.render(options);
             }
         }
+        // Root ADR 0177: the stroker on the loaded outline, and the
+        // gray rendering of sofel-glyph-render.
+        if outlines.load(GlyphId(g), scales[1], &mut scratch).is_ok() {
+            for (join, border) in [
+                (sofel_outline::StrokeJoin::Round, sofel_outline::StrokeBorder::Full),
+                (sofel_outline::StrokeJoin::MiterVariable, sofel_outline::StrokeBorder::Outer),
+                (sofel_outline::StrokeJoin::Bevel, sofel_outline::StrokeBorder::Inner),
+            ] {
+                let style = sofel_outline::StrokeStyle {
+                    radius: 64,
+                    join,
+                    miter_limit: sofel_geom::Fixed(4 << 16),
+                };
+                let mut n = 0usize;
+                let _ = scratch.stroke(
+                    style,
+                    border,
+                    &mut sofel_geom::FnPen(|_| n = n.wrapping_add(1)),
+                );
+            }
+        }
+        let _ = sofel_glyph_render::render(&outlines, GlyphId(g), 16, &mut scratch, &mut raster);
     }
 }
 
@@ -1785,5 +1808,209 @@ pub fn check_container(input: &[u8]) {
         Ok(out) if wrapped => assert!(out.len() <= limit),
         Ok(out) => assert_eq!(out, data),
         Err(e) => assert!(e.offset <= data.len()),
+    }
+}
+
+/// Pixel sizes of the `hint` target (root ADR 0177).
+const HINT_PPEMS: [u16; 2] = [12, 16];
+
+/// Root ADR 0177: an sfnt font's first 256 glyphs through the TrueType
+/// v40, v35 and mono interpreters, the automatic hinter and the CFF
+/// hinter at 12 and 16 pixels, and a bare CFF face's first 256 glyphs
+/// through the CFF hinter. Must not panic.
+pub fn check_hint(data: &[u8]) {
+    use sofel_outline::{AutoHintCache, HintMode, HintProperties, HintTarget, Outlines, Scratch};
+    let mut scratch = Scratch::default();
+    if let Ok(font) = sofel_font::Font::new(data, 0) {
+        let outlines = Outlines::new(font.default_instance());
+        let mut cache = AutoHintCache::new(&outlines);
+        let count = font.num_glyphs().max(outlines.cff().map_or(0, |c| c.num_glyphs())).min(256);
+        for g in 0..count {
+            let glyph = GlyphId(g);
+            for ppem in HINT_PPEMS {
+                let _ = outlines.load_truetype_v40(glyph, ppem, HintTarget::Normal, &mut scratch);
+                let _ = outlines.load_truetype_v35(glyph, ppem, HintTarget::Normal, &mut scratch);
+                let _ = outlines.load_truetype_mono(glyph, ppem, &mut scratch);
+                let _ = outlines.load_auto_hinted(
+                    glyph,
+                    ppem,
+                    HintTarget::Normal,
+                    &mut cache,
+                    &mut scratch,
+                );
+                // The CFF hinter for CFF and CFF2 fonts.
+                let _ = outlines.load_with_hint(
+                    glyph,
+                    ppem,
+                    HintMode::NativeV40,
+                    HintTarget::Normal,
+                    &mut scratch,
+                );
+            }
+        }
+    }
+    if let Ok(face) = sofel_font::BareCffFace::new(data, 0) {
+        let properties = HintProperties::default();
+        for g in 0..face.num_glyphs().min(256) {
+            for ppem in HINT_PPEMS {
+                let _ = sofel_outline::load_bare_cff_hinted(
+                    &face,
+                    GlyphId(g),
+                    ppem,
+                    &properties,
+                    &mut scratch,
+                );
+            }
+        }
+    }
+}
+
+/// A square scale of `ppem` pixels for `units_per_em`; `None` for 0.
+fn ps_scale(units_per_em: u16, ppem: u16) -> Option<sofel_outline::Scale> {
+    (units_per_em != 0).then(|| {
+        let s = sofel_geom::Fixed(sofel_geom::div_fix(
+            i32::from(ppem) * 64,
+            i32::from(units_per_em),
+        ));
+        sofel_outline::Scale::Scaled { x: s, y: s }
+    })
+}
+
+/// Root ADR 0177: PFA, PFB, CID-keyed and Type 42 faces, and their first
+/// 256 glyphs without hinting and with the native hinter. Must not panic.
+pub fn check_type1(data: &[u8]) {
+    use sofel_outline::{HintTarget, Outlines, Scale, Scratch};
+    use sofel_type1::source::Type1Source;
+    const LIMIT: usize = 1 << 20;
+    let mut pen = sofel_geom::FnPen(|_| {});
+    for source in [Type1Source::parse_pfa(data, LIMIT), Type1Source::parse_pfb(data, LIMIT)]
+        .into_iter()
+        .flatten()
+    {
+        let Ok(face) = sofel_type1::face::Type1Face::new(&source) else { continue };
+        let scaled = ps_scale(face.units_per_em(), 16);
+        for g in 0..face.num_glyphs().min(256) {
+            let _ = sofel_outline::draw_type1(&face, g, Scale::Unscaled, &mut pen);
+            if let Some(scale) = scaled {
+                let _ = sofel_outline::draw_type1(&face, g, scale, &mut pen);
+                let _ = sofel_outline::draw_type1_native(
+                    &face,
+                    g,
+                    scale,
+                    HintTarget::Normal,
+                    &mut pen,
+                );
+            }
+        }
+    }
+    if let Ok(face) = sofel_type1::cid::CidFace::parse(data, LIMIT) {
+        let scaled = ps_scale(face.units_per_em(), 16);
+        for cid in 0..face.num_glyphs().min(256) {
+            let _ = sofel_outline::draw_cid(&face, cid, Scale::Unscaled, &mut pen);
+            if let Some(scale) = scaled {
+                let _ = sofel_outline::draw_cid(&face, cid, scale, &mut pen);
+                let _ = sofel_outline::draw_cid_native(
+                    &face,
+                    cid,
+                    scale,
+                    HintTarget::Normal,
+                    &mut pen,
+                );
+            }
+        }
+    }
+    if let Ok(source) = sofel_type1::type42::Type42Source::parse(data, LIMIT)
+        && let Ok(face) = sofel_font::type42::Type42Face::new(&source, 0)
+    {
+        let inner = face.inner_font();
+        let outlines = Outlines::new(inner.default_instance());
+        let mut scratch = Scratch::default();
+        let scales = [Scale::Unscaled, Scale::pixels(&inner, 16, 16)];
+        for g in 0..face.num_glyphs().min(256) {
+            let Some(glyph) = face.embedded_glyph(GlyphId(g)) else { continue };
+            for scale in scales {
+                let _ = outlines.draw(glyph, scale, &mut scratch, &mut pen);
+            }
+            let _ = outlines.load_truetype_v40(glyph, 16, HintTarget::Normal, &mut scratch);
+        }
+    }
+}
+
+/// Root ADR 0177: the first 256 glyphs of the first four PFR faces.
+/// Must not panic.
+pub fn check_pfr(data: &[u8]) {
+    let Ok(first) = sofel_font::Font::from_pfr(data, 0) else { return };
+    for index in 0..u32::from(first.face_count()).min(4) {
+        let Ok(face) = sofel_font::Font::from_pfr(data, index) else { continue };
+        for g in 0..face.glyph_count().min(256) {
+            let _ = sofel_outline::draw_pfr(&face, GlyphId(g), &mut sofel_geom::FnPen(|_| {}));
+        }
+    }
+}
+
+/// Root ADR 0177: BDF, PCF and FNT/FON faces (the first four of a FON)
+/// and the bitmaps of their first 256 glyphs. Must not panic.
+pub fn check_bitmap_face(data: &[u8]) {
+    use sofel_font::BitmapFormat;
+    for format in [BitmapFormat::Bdf, BitmapFormat::Pcf, BitmapFormat::Windows] {
+        let Ok(first) = format.open(data, 0) else { continue };
+        for index in 0..first.face_count().min(4) {
+            let Ok(face) = format.open(data, index) else { continue };
+            core::hint::black_box((face.ppem_26_6(), face.bits_per_pixel()));
+            for g in 0..u32::try_from(face.glyph_count()).unwrap_or(u32::MAX).min(256) {
+                core::hint::black_box(face.glyph(GlyphId(g)));
+            }
+        }
+    }
+}
+
+/// Root ADR 0177: the COLR layers of an sfnt font's first 256 glyphs, and
+/// their paint recorded into a `Recording`. Must not panic.
+pub fn check_color(data: &[u8]) {
+    let Ok(font) = sofel_font::Font::new(data, 0) else { return };
+    let options = sofel_color::PaintOptions::default();
+    let mut scratch = sofel_color::Scratch::default();
+    for g in 0..font.num_glyphs().min(256) {
+        for layer in sofel_color::layers(&font, g) {
+            core::hint::black_box(layer);
+        }
+        let mut recording = sofel_color::Recording::new();
+        let _ = sofel_color::paint_recording(
+            font.default_instance(),
+            g,
+            &options,
+            &mut scratch,
+            &mut recording,
+        );
+    }
+}
+
+/// Root ADR 0177: an sfnt font's sbix, CBDT and EBDT strikes, and the
+/// bitmaps of its first 256 glyphs in each. Must not panic.
+pub fn check_bitmap(data: &[u8]) {
+    let Ok(font) = sofel_font::Font::new(data, 0) else { return };
+    let count = font.num_glyphs().min(256);
+    for strike in sofel_bitmap::strikes(&font) {
+        for g in 0..count {
+            if let Some(bitmap) = sofel_bitmap::glyph_bitmap(&font, &strike, g) {
+                core::hint::black_box(bitmap.data.len());
+            }
+        }
+    }
+}
+
+/// Root ADR 0177: arbitrary bytes decoded as a PNG of at most `1 << 24`
+/// pixels. Must not panic.
+pub fn check_png(data: &[u8]) {
+    let _ = sofel_png::decode(data, 1 << 24);
+}
+
+/// Root ADR 0177: arbitrary bytes read as an SVG document of at most
+/// `1 << 24` bytes after decompression, and its shapes for glyphs 0 and
+/// 1. Must not panic.
+pub fn check_svg(data: &[u8]) {
+    let Ok(document) = sofel_svg::document(data, 1 << 24) else { return };
+    for glyph in [0, 1] {
+        let _ = sofel_svg::parse_shapes(&document, glyph);
     }
 }
