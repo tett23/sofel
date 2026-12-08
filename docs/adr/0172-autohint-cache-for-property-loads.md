@@ -1,6 +1,6 @@
 # ADR 0172: スクリプトの設定の違う自動ヒンティングの読み込みで、作ったキャッシュを使い回す
 
-Status: accepted
+Status: superseded [{"part":"不変条件 I2","by":["docs/adr/0174-correct-adr0172-i2-and-adr0173-i4.md"],"kind":"replace"},{"part":"不変条件 I6","by":["docs/adr/0174-correct-adr0172-i2-and-adr0173-i4.md"],"kind":"replace"}]
 
 ## 文脈
 

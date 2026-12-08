@@ -1,6 +1,6 @@
 # ADR 0174: [ADR 0172](0172-autohint-cache-for-property-loads.md) の I2 と [ADR 0173](0173-pdf-required-truetype-tables.md) の I4 を、成り立つ形に書き直す
 
-Status: accepted-pending
+Status: accepted
 
 ## 文脈
 
