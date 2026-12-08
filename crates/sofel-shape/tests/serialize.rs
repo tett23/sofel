@@ -601,3 +601,107 @@ fn round_trips() {
         assert_eq!((c.as_slice(), cl.as_slice()), (&cps[..], &clusters[..]));
     }
 }
+
+/// A font whose glyph `n` is named `names[n]`, as given (ADR 0183).
+struct Named(Vec<Vec<u8>>);
+
+impl SerializeFont for Named {
+    fn glyph_name(&self, glyph: u32) -> Option<&[u8]> {
+        self.0.get(usize::try_from(glyph).ok()?).map(Vec::as_slice)
+    }
+}
+
+/// The text and JSON forms of glyph 0 named `name`, without clusters or
+/// positions.
+fn named_forms(name: &[u8]) -> (Vec<u8>, Vec<u8>) {
+    let font = Named(vec![name.to_vec()]);
+    let flags = SerializeFlags::NO_CLUSTERS.union(SerializeFlags::NO_POSITIONS);
+    let form = |format| {
+        let mut out = Vec::new();
+        serialize_glyphs(&[info(0, 0)], None, &font, format, flags, &mut out);
+        out
+    };
+    (form(Text), form(Json))
+}
+
+/// The text and JSON serializations of a single glyph written as `text`
+/// and `json`.
+fn wrapped(text: &[u8], json: &[u8]) -> (Vec<u8>, Vec<u8>) {
+    (
+        [b"[".as_slice(), text, b"]"].concat(),
+        [b"[{\"g\":\"".as_slice(), json, b"\"}]"].concat(),
+    )
+}
+
+/// The control characters of a name are written as `\u00xx` (ADR 0183,
+/// I1 and I4), in text and in JSON, and a name cut to 127 bytes is cut
+/// before the replacement.
+#[test]
+fn adr0183_i1_i4_control_characters_are_escaped() {
+    let long = |tail: &[u8]| [vec![b'n'; 126], tail.to_vec()].concat();
+    let cases: [(Vec<u8>, Vec<u8>); 7] = [
+        (b"\x01".to_vec(), b"\\u0001".to_vec()),
+        (b"\x1f\x20".to_vec(), b"\\u001f ".to_vec()),
+        (b"\x7e\x7f".to_vec(), b"~\\u007f".to_vec()),
+        (
+            b"\xc2\x80\xc2\x9f\xc2\xa0".to_vec(),
+            b"\\u0080\\u009f\xc2\xa0".to_vec(),
+        ),
+        (
+            b"\x1b]0;PWNED\x07\x1b[31mred\nline2".to_vec(),
+            b"\\u001b]0;PWNED\\u0007\\u001b[31mred\\u000aline2".to_vec(),
+        ),
+        (long(b"\x1bzz"), long(b"\\u001b")),
+        (long(b"\xc2\x80"), long(b"\xc2")),
+    ];
+    for (name, expected) in cases {
+        assert_eq!(
+            named_forms(&name),
+            wrapped(&expected, &expected),
+            "{name:?}"
+        );
+    }
+    // Every control character is replaced.
+    for b in (0x01u8..=0x1f).chain([0x7f]) {
+        let expected = format!("\\u{b:04x}").into_bytes();
+        assert_eq!(named_forms(&[b]), wrapped(&expected, &expected));
+    }
+    for b in 0x80u8..=0x9f {
+        let expected = format!("\\u{b:04x}").into_bytes();
+        assert_eq!(named_forms(&[0xc2, b]), wrapped(&expected, &expected));
+    }
+    // Next to a control character, JSON still escapes `"` and `\`.
+    assert_eq!(
+        named_forms(b"\x1b\"\\"),
+        wrapped(b"\\u001b\"\\", b"\\u001b\\\"\\\\")
+    );
+}
+
+/// Names without control characters, and `gid<n>`, are written as
+/// before ADR 0183, as HarfBuzz writes them (I2).
+#[test]
+fn adr0183_i2_names_without_control_characters_are_unchanged() {
+    let cases: [(&[u8], &[u8], &[u8]); 5] = [
+        (b"a", b"a", b"a"),
+        (b"a\"b\\c", b"a\"b\\c", b"a\\\"b\\\\c"),
+        (b"x|y", b"x|y", b"x|y"),
+        (b"\\u001b", b"\\u001b", b"\\\\u001b"),
+        (
+            b"\x20\x7e\xc2\xa0\xc3\x80",
+            b"\x20\x7e\xc2\xa0\xc3\x80",
+            b"\x20\x7e\xc2\xa0\xc3\x80",
+        ),
+    ];
+    for (name, text, json) in cases {
+        assert_eq!(named_forms(name), wrapped(text, json), "{name:?}");
+    }
+    let flags = SerializeFlags::NO_CLUSTERS.union(SerializeFlags::NO_POSITIONS);
+    assert_eq!(
+        glyphs_string(&[info(5, 0)], None, &Named(Vec::new()), Text, flags),
+        "[gid5]"
+    );
+    assert_eq!(
+        glyphs_string(&[info(5, 0)], None, &Named(Vec::new()), Json, flags),
+        "[{\"g\":\"gid5\"}]"
+    );
+}

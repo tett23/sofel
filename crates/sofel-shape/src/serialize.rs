@@ -151,6 +151,52 @@ pub fn glyph_to_string(font: &dyn SerializeFont, glyph: u32, out: &mut Vec<u8>) 
     }
 }
 
+/// Appends the glyph name `name` with its control characters written as
+/// `\u` and four lower-case hex digits (ADR 0183): the bytes 0x01 to
+/// 0x1F and 0x7F by their value, and the UTF-8 of U+0080 to U+009F
+/// (`C2 80` to `C2 9F`) by the code point. With `json`, `"` and `\` are
+/// preceded by `\` as well. Other bytes, invalid UTF-8 included, are
+/// written as they are.
+fn write_name(name: &[u8], json: bool, out: &mut Vec<u8>) {
+    let mut rest = name;
+    while let Some((&b, tail)) = rest.split_first() {
+        let c1 = tail
+            .first()
+            .copied()
+            .filter(|&n| b == 0xC2 && (0x80..=0x9F).contains(&n));
+        let control = c1.or(((0x01..=0x1F).contains(&b) || b == 0x7F).then_some(b));
+        match control {
+            Some(c) => {
+                out.extend_from_slice(b"\\u00");
+                write_hex_lower_byte(out, c);
+            }
+            None => {
+                if json && (b == b'"' || b == b'\\') {
+                    out.push(b'\\');
+                }
+                out.push(b);
+            }
+        }
+        rest = if c1.is_some() {
+            tail.get(1..).unwrap_or_default()
+        } else {
+            tail
+        };
+    }
+}
+
+/// Appends the two lower-case hex digits of `b`.
+fn write_hex_lower_byte(out: &mut Vec<u8>, b: u8) {
+    let digit = |d: u8| {
+        b"0123456789abcdef"
+            .get(usize::from(d))
+            .copied()
+            .unwrap_or(b'0')
+    };
+    out.push(digit(b >> 4));
+    out.push(digit(b & 0xF));
+}
+
 /// The glyph of a string as `hb_font_glyph_from_string` reads it: a
 /// glyph name of the font, else a glyph id in decimal, `gid<n>`, or
 /// `uni<hex>` mapped through the font's cmap. The numbers are parsed as
@@ -213,7 +259,9 @@ pub fn serialize_glyphs(
 /// `@dx,dy` only when one is not zero, `,ay` only when not zero,
 /// `#flags` in upper-case hex when set. The JSON form is
 /// `[{"g":"name","cl":0,"dx":0,"dy":0,"ax":0,"ay":0,"fl":1,"xb":0,"yb":0,"w":0,"h":0},...]`,
-/// with `"` and `\` in names escaped. `[` and `]` are written before
+/// with `"` and `\` in names escaped. In both forms, the control
+/// characters of names are written as `\u00xx` (ADR 0183), which
+/// HarfBuzz writes as they are. `[` and `]` are written before
 /// glyph 0 and after glyph `end - 1`, so a range is written in pieces
 /// that join into the whole. With [`SerializeFlags::NO_ADVANCES`], the
 /// offsets are summed with the advances of all glyphs before (from
@@ -268,7 +316,9 @@ pub fn serialize_glyphs_range(
                 if flags.contains(SerializeFlags::NO_GLYPH_NAMES) {
                     write_u32(out, info.glyph);
                 } else {
-                    glyph_to_string(font, info.glyph, out);
+                    let mut name = Vec::new();
+                    glyph_to_string(font, info.glyph, &mut name);
+                    write_name(&name, false, out);
                 }
                 if !flags.contains(SerializeFlags::NO_CLUSTERS) {
                     out.push(b'=');
@@ -323,12 +373,7 @@ pub fn serialize_glyphs_range(
                     let mut name = Vec::new();
                     glyph_to_string(font, info.glyph, &mut name);
                     out.push(b'"');
-                    for &b in &name {
-                        if b == b'"' || b == b'\\' {
-                            out.push(b'\\');
-                        }
-                        out.push(b);
-                    }
+                    write_name(&name, true, out);
                     out.push(b'"');
                 }
                 if !flags.contains(SerializeFlags::NO_CLUSTERS) {
