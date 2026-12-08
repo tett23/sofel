@@ -1,5 +1,5 @@
 #!/bin/sh
-# docs/adr/0184: run one fuzz target with the shared resource limits and
+# docs/adr/0184, 0186: run one fuzz target with the shared resource limits and
 # the target's dictionary, and with --seeds, with the seed directories of
 # the target. Usage: fuzz/run.sh [--seeds] <target> <seconds>
 #
@@ -76,4 +76,4 @@ else
 fi
 exec cargo +"$(cat nightly.txt)" fuzz run "$target" "corpus/$target" "$@" \
     "-max_total_time=$seconds" -max_len=20000 \
-    -timeout=10 -rss_limit_mb=512 -malloc_limit_mb=256
+    -timeout=10 -rss_limit_mb=2048 -malloc_limit_mb=256

@@ -24,7 +24,7 @@ CI の `adr` ジョブは、文書だけの変更でもこの検査と検査器�
 
 - `-max_total_time=<秒>` と `-max_len=20000`。
 - `-timeout=10`：一つの入力に10秒を超えたら失敗にする。
-- `-rss_limit_mb=512`：常駐の大きさが 512 MB を超えたら失敗にする。
+- `-rss_limit_mb=2048`：常駐の大きさのピークが 2048 MB を超えたら失敗にする。libFuzzer の既定の値だが、明示して渡す（[ADR 0186](../adr/0186-fuzz-default-rss-limit-and-per-change-artifacts.md)）。
 - `-malloc_limit_mb=256`：一回の確保が 256 MB を超えたら失敗にする。
 
 コーパスの一つめの引数は、いつも `corpus/<対象>` とする。
@@ -56,7 +56,7 @@ fuzz は、変更ごとの実行と定期の実行の二つで動かす。
 種の入力のために、`ci.yml` と同じキャッシュのキーで `target/testdata` を取得し、`sh scripts/fetch-testdata.sh` を実行する。
 定期の実行は、対象ごとのコーパスを `actions/cache` のキー `fuzz-corpus-<対象>-<run_id>` で保存し、`fuzz-corpus-<対象>-` で始まる前の実行のものを取得して続きから動かす。
 週に二度とするのは、7日使われないキャッシュを GitHub が消すためである（GitHub の仕様で、リポジトリの中では確かめていない）。
-定期の実行で失敗した入力は、ワークフローの成果物 `fuzz-artifacts-<対象>` に残す。
+変更ごとの実行と定期の実行のどちらでも、失敗した入力（`fuzz/artifacts/<対象>`）を、失敗したときだけワークフローの成果物 `fuzz-artifacts-<対象>` に残す（[ADR 0186](../adr/0186-fuzz-default-rss-limit-and-per-change-artifacts.md)）。
 見つかった入力は、その入力が通った入口の crate の `tests/` に単体テストの入力として足してから直す。
 対象のうち `hint` と `type1` は、まだ実装していない [ADR 0175](../adr/0175-bound-autohint-cmap-mappings.md) の実装の後に、両方の実行に加える。
 

@@ -464,7 +464,7 @@ mv "$TMPDIR"/records/bench-record-*/*.md docs/benchmarks/
 
 `hint` と `type1` は、まだ実装していない [ADR 0175](adr/0175-bound-autohint-cmap-mappings.md) の実装の後に CI に加える（[ADR 0177](adr/0177-fuzz-targets-for-untrusted-paths.md)）。それまでは、手元でだけ動かす。
 
-対象は、手元でも CI でも `fuzz/run.sh [--seeds] <対象> <秒>` で動かす（[ADR 0184](adr/0184-fuzz-limits-seeds-and-dictionaries.md)）。このスクリプトは、すべての対象に同じ資源の上限（`-timeout=10`、`-rss_limit_mb=512`、`-malloc_limit_mb=256`、`-max_len=20000`）と、対象ごとの `fuzz/dict/` の辞書を渡す。新しい入力は `fuzz/corpus/<対象>` に書く。このディレクトリはリポジトリに足さない。
+対象は、手元でも CI でも `fuzz/run.sh [--seeds] <対象> <秒>` で動かす（[ADR 0184](adr/0184-fuzz-limits-seeds-and-dictionaries.md)、[ADR 0186](adr/0186-fuzz-default-rss-limit-and-per-change-artifacts.md)）。このスクリプトは、すべての対象に同じ資源の上限（`-timeout=10`、`-rss_limit_mb=2048`、`-malloc_limit_mb=256`、`-max_len=20000`）と、対象ごとの `fuzz/dict/` の辞書を渡す。新しい入力は `fuzz/corpus/<対象>` に、失敗した入力は `fuzz/artifacts/<対象>` に書く。どちらのディレクトリもリポジトリに足さない。CI では、変更ごとの実行でも定期の実行でも、失敗した入力を成果物 `fuzz-artifacts-<対象>` に残す。
 
 `--seeds` を付けると、`target/testdata` の HarfBuzz の試験用のフォントと `crates/sofel-bitmapfont/tests/data` を、種の入力（libFuzzer が変異の元にする初めの入力）として読む。種の入力を読む対象は、`font`、`outline`、`hint`、`color`、`bitmap`、`bitmap_validators`、`bitmap_face`、`face` である。`target/testdata` は、先に `sh scripts/fetch-testdata.sh` で取得しておく。`SOFEL_TESTDATA` を設定すると、`target/testdata` の代わりにそのディレクトリを読む。種のディレクトリが無ければ、スクリプトは誤りで終わる。
 
