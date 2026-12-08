@@ -75,6 +75,7 @@ mod pfr;
 pub use pfr::draw_pfr;
 mod type1;
 mod type1_darkening;
+mod type1_limits;
 pub use type1::{draw_type1, draw_type1_native, draw_type1_native_with_properties};
 mod hb_draw;
 mod ps_native;

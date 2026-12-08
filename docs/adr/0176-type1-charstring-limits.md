@@ -1,6 +1,6 @@
 # ADR 0176: Type 1 と CID の charstring の実行に、FreeType と同じ上限を置く
 
-Status: accepted-pending
+Status: accepted
 
 ## 文脈
 
