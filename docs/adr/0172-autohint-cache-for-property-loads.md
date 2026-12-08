@@ -1,6 +1,6 @@
 # ADR 0172: スクリプトの設定の違う自動ヒンティングの読み込みで、作ったキャッシュを使い回す
 
-Status: accepted-pending
+Status: accepted
 
 ## 文脈
 
