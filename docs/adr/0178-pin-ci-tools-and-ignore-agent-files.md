@@ -1,6 +1,6 @@
 # ADR 0178: CI が取り込むツールの版とハッシュを固定し、エージェントの作業ファイルを Git で無視する
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
