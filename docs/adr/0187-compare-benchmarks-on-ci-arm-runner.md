@@ -1,6 +1,6 @@
 # ADR 0187: 変更の前後の計測を、CI の ARM のランナーで交互に取る
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
