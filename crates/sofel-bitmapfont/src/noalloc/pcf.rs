@@ -1,6 +1,7 @@
 // Table sizes and counts are checked before indexing; Clippy cannot follow
-// those relationships through the parsing stages.
-#![allow(clippy::arithmetic_side_effects, clippy::indexing_slicing)]
+// those relationships through the parsing stages. Arithmetic is checked, or
+// allowed per function with the checks that bound it (sofel ADR 0182).
+#![allow(clippy::indexing_slicing)]
 
 use crate::noalloc::{GlyphHead, Problem};
 
@@ -68,8 +69,10 @@ fn table(data: &[u8], kind: u32) -> Result<&[u8], PcfError> {
         if u32_at(data, at, false)? != kind {
             continue;
         }
-        let size = usize::try_from(u32_at(data, at + 8, false)?).map_err(|_| PcfError)?;
-        let offset = usize::try_from(u32_at(data, at + 12, false)?).map_err(|_| PcfError)?;
+        let size = u32_at(data, at.checked_add(8).ok_or(PcfError)?, false)?;
+        let size = usize::try_from(size).map_err(|_| PcfError)?;
+        let offset = u32_at(data, at.checked_add(12).ok_or(PcfError)?, false)?;
+        let offset = usize::try_from(offset).map_err(|_| PcfError)?;
         return data
             .get(offset..offset.checked_add(size).ok_or(PcfError)?)
             .ok_or(PcfError);
@@ -156,6 +159,9 @@ pub(crate) fn directory_error_offset(data: &[u8]) -> usize {
     0
 }
 
+// At most 256 records (checked below), so the record offsets and the
+// padding stay far below `usize::MAX`.
+#[allow(clippy::arithmetic_side_effects)]
 fn property(data: &[u8], name: &[u8]) -> Result<Option<i32>, PcfError> {
     let props = table(data, 1)?;
     let format = u32_at(props, 0, false)?;
@@ -192,8 +198,55 @@ fn property(data: &[u8], name: &[u8]) -> Result<Option<i32>, PcfError> {
     Ok(None)
 }
 
+/// FreeType's `FT_MulDiv` for the non-negative operands of the strike
+/// sizes. After [`strike_ppem`] clamps the properties, `a * b + c / 2` stays
+/// below 2^38, so neither operation saturates.
+fn mul_div(a: u64, b: u64, c: u64) -> u64 {
+    a.saturating_mul(b)
+        .saturating_add(c / 2)
+        .checked_div(c)
+        .unwrap_or(u64::MAX)
+}
+
+/// The x and y ppem in 26.6 pixels, computed and clamped as FreeType's
+/// `pcf_load_font` does (sofel ADR 0182). A ppem above `u32::MAX` becomes
+/// `u32::MAX`; a zero ppem is an error.
+fn strike_ppem(data: &[u8]) -> Result<(u32, u32), PcfError> {
+    let clamped = |value: Option<i32>| u64::from(value.unwrap_or(0).unsigned_abs().min(0x7fff));
+    let point = u64::from(property(data, b"POINT_SIZE")?.unwrap_or(0).unsigned_abs());
+    // 0x504C2 is FreeType's `0x7FFF * 72270 / 7200`.
+    let size = if point > 0x504c2 {
+        0x7fff
+    } else {
+        mul_div(point, 64 * 7200, 72270)
+    };
+    let pixel = clamped(property(data, b"PIXEL_SIZE")?).saturating_mul(64);
+    let res_x = clamped(property(data, b"RESOLUTION_X")?);
+    let res_y = clamped(property(data, b"RESOLUTION_Y")?);
+    let y = match (pixel, res_y) {
+        (0, 0) => size,
+        (0, res_y) => mul_div(size, res_y, 72),
+        (pixel, _) => pixel,
+    };
+    let x = if res_x != 0 && res_y != 0 {
+        mul_div(y, res_x, res_y)
+    } else {
+        y
+    };
+    if x == 0 || y == 0 {
+        return Err(PcfError);
+    }
+    let fit = |v: u64| u32::try_from(v).unwrap_or(u32::MAX);
+    Ok((fit(x), fit(y)))
+}
+
 /// Read a PCF face with a single monochrome strike, passing each glyph to
 /// `glyph` and each `(code, glyph ID)` of the encoding to `mapping`.
+// The arithmetic is bounded by the checks before it: at most 65534 glyphs
+// of 5 or 12 bytes of metrics, metrics values of 16 bits added in `i32`,
+// a row padding and unit of at most 8 bytes, encoding rows and columns of
+// at most 256 with `first <= last`, and glyph indexes below the count.
+#[allow(clippy::arithmetic_side_effects)]
 pub(crate) fn scan(
     data: &[u8],
     glyph: &mut dyn FnMut(GlyphHead, RawBitmap<'_>),
@@ -331,39 +384,7 @@ pub(crate) fn scan(
             | (u32::from(first_col) + u32::try_from(i % cols).map_err(|_| PcfError)?);
         mapping(code, u32::from(index) + 1);
     }
-    let pixel_size = property(data, b"PIXEL_SIZE")?
-        .unwrap_or(0)
-        .unsigned_abs()
-        .min(32767);
-    let point_size = property(data, b"POINT_SIZE")?.unwrap_or(0).unsigned_abs();
-    let res_y = property(data, b"RESOLUTION_Y")?.unwrap_or(0).unsigned_abs();
-    let res_x = property(data, b"RESOLUTION_X")?.unwrap_or(0).unsigned_abs();
-    let y = if pixel_size != 0 {
-        pixel_size.checked_mul(64).ok_or(PcfError)?
-    } else {
-        let size = point_size
-            .checked_mul(64)
-            .and_then(|v| v.checked_mul(7200))
-            .map(|v| (v + 36135) / 72270)
-            .ok_or(PcfError)?;
-        if res_y == 0 {
-            size
-        } else {
-            size.checked_mul(res_y)
-                .map(|v| (v + 36) / 72)
-                .ok_or(PcfError)?
-        }
-    };
-    let x = if res_y != 0 && res_x != 0 {
-        y.checked_mul(res_x)
-            .map(|v| (v + res_y / 2) / res_y)
-            .ok_or(PcfError)?
-    } else {
-        y
-    };
-    if x == 0 || y == 0 {
-        return Err(PcfError);
-    }
+    let (x, y) = strike_ppem(data)?;
     Ok(Summary {
         default_code: u32::from(default),
         x_ppem_26_6: x,

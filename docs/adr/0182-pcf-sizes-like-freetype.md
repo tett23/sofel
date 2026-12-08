@@ -1,6 +1,6 @@
 # ADR 0182: PCF のストライクの大きさを、FreeType と同じく 64 ビットで計算し、範囲の外の値を切り詰める
 
-Status: accepted-pending
+Status: accepted
 
 ## 文脈
 

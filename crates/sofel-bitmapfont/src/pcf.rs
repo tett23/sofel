@@ -1,7 +1,7 @@
 //! Bounds-checked PCF metrics, encoding and bitmap reader (sofel ADR 0065).
 // Table sizes and counts are checked before indexing; Clippy cannot follow
 // those relationships through the parsing stages.
-#![allow(clippy::arithmetic_side_effects, clippy::indexing_slicing)]
+#![allow(clippy::indexing_slicing)]
 use alloc::vec::Vec;
 
 use crate::Glyph;
@@ -47,7 +47,7 @@ impl PcfFont {
         let default_glyph = mappings
             .iter()
             .find(|(code, _)| *code == summary.default_code)
-            .map(|(_, id)| *id as usize - 1)
+            .and_then(|(_, id)| usize::try_from(id.checked_sub(1)?).ok())
             .unwrap_or(0);
         Ok(Self {
             glyphs,
@@ -65,7 +65,8 @@ impl PcfFont {
 
     /// Number of glyph IDs including the missing-glyph slot.
     pub fn num_glyphs(&self) -> usize {
-        self.glyphs.len() + 1
+        // At most 65534 glyphs (checked by the scan).
+        self.glyphs.len().saturating_add(1)
     }
     /// The fixed strike size in 26.6 pixels.
     pub fn ppem_26_6(&self) -> (u32, u32) {
@@ -83,7 +84,7 @@ impl PcfFont {
         self.glyphs.get(if id == 0 {
             self.default_glyph
         } else {
-            usize::try_from(id - 1).ok()?
+            usize::try_from(id.checked_sub(1)?).ok()?
         })
     }
 }
