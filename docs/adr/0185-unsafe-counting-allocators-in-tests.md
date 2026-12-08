@@ -1,6 +1,6 @@
 # ADR 0185: 確保を数えるアロケータのために、テストのターゲットに限って unsafe を許す（[ADR 0169](0169-limited-unsafe-for-explicit-simd.md) の修正）
 
-Status: accepted-pending
+Status: accepted
 
 ## 文脈
 

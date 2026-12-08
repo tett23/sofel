@@ -15,7 +15,9 @@
 # through the workspace lints (`[lints] workspace = true` with
 # `unsafe_code = "forbid"` in the workspace) or `#![forbid(unsafe_code)]`
 # at the root of each library and binary. A line `!unsafe <crate>` in
-# DEPS exempts a crate.
+# DEPS exempts a crate. An integration test (`crates/*/tests/*.rs`) that
+# allows `unsafe` with `#![allow(unsafe_code)]` must name `GlobalAlloc`
+# and `std::alloc::System`: it may only count allocations (ADR 0185).
 #
 # Only crates marked `!bin <crate>` may have binary targets, and crates
 # marked `!no_std <crate>` must declare `#![no_std]` at the root of their
@@ -89,6 +91,16 @@ while read -r crate manifest; do
     status=1
   fi
 done <"$tmp/packages"
+
+# ADR 0185 I2: `unsafe` in integration tests only for counting allocators.
+for file in "$ws"/crates/*/tests/*.rs; do
+  [ -f "$file" ] || continue
+  grep -qF '#![allow(unsafe_code)]' "$file" || continue
+  if ! grep -qF 'GlobalAlloc' "$file" || ! grep -qF 'std::alloc::System' "$file"; then
+    echo "check-deps.sh: $file allows unsafe code but is not a counting allocator test (needs GlobalAlloc and std::alloc::System)" >&2
+    status=1
+  fi
+done
 
 # ADR 0081 I4: binaries only where `!bin` allows them.
 jq -r '.packages[] | .name as $p | .targets[] | select(.kind | any(. == "bin")) | "\($p) \(.name)"' \
