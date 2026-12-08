@@ -1,6 +1,6 @@
 # ADR 0179: 輪郭の点の数を FreeType と同じく 65535 に限り、複合グリフの成分の辺の数を HarfBuzz と同じく 16384 に限る
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
