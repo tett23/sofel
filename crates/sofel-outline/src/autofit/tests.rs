@@ -705,3 +705,99 @@ fn adr0172_i6_adr0174_i2_face_loads_reuse_the_slot() {
     load(&mut plain, &p0);
     assert_eq!(cache.glyph_styles, plain.glyph_styles);
 }
+
+/// `data`, an sfnt, with its `cmap` table replaced by `cmap`.
+#[allow(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
+fn with_cmap(data: &[u8], cmap: &[u8]) -> Vec<u8> {
+    let be32 = |at: usize| u32::from_be_bytes(data[at..at + 4].try_into().unwrap());
+    let count = usize::from(u16::from_be_bytes([data[4], data[5]]));
+    let mut out = data[..12 + 16 * count].to_vec();
+    for i in 0..count {
+        let record = 12 + 16 * i;
+        let table = if &data[record..record + 4] == b"cmap" {
+            cmap
+        } else {
+            let offset = usize::try_from(be32(record + 8)).unwrap();
+            let length = usize::try_from(be32(record + 12)).unwrap();
+            &data[offset..offset + length]
+        };
+        let offset = u32::try_from(out.len()).unwrap();
+        let length = u32::try_from(table.len()).unwrap();
+        out[record + 8..record + 12].copy_from_slice(&offset.to_be_bytes());
+        out[record + 12..record + 16].copy_from_slice(&length.to_be_bytes());
+        out.extend_from_slice(table);
+        out.resize(out.len().next_multiple_of(4), 0);
+    }
+    out
+}
+
+/// A `cmap` table with one (3, 10) record of format 12 with `groups`.
+#[allow(clippy::arithmetic_side_effects)]
+fn format12_cmap(groups: &[(u32, u32, u32)]) -> Vec<u8> {
+    let length = u32::try_from(16 + 12 * groups.len()).unwrap();
+    let mut table = alloc::vec![0, 0, 0, 1, 0, 3, 0, 10, 0, 0, 0, 12, 0, 12, 0, 0];
+    table.extend_from_slice(&length.to_be_bytes());
+    table.extend_from_slice(&0u32.to_be_bytes());
+    table.extend_from_slice(&u32::try_from(groups.len()).unwrap().to_be_bytes());
+    for (s, e, g) in groups {
+        for v in [s, e, g] {
+            table.extend_from_slice(&v.to_be_bytes());
+        }
+    }
+    table
+}
+
+/// Root ADR 0175 I1 and I2: on a cmap whose one group of format 12 maps
+/// 2^31 codes, the style assignment looks up at most 135,202 codes and
+/// makes `Vec`s whose lengths add up to at most the glyph count plus
+/// 135,202. A cmap with no mapping and one with a single character are
+/// read the same way.
+#[test]
+#[allow(clippy::arithmetic_side_effects, clippy::indexing_slicing)]
+fn adr0175_i1_i2_huge_group() {
+    let Some(data) = roboto() else {
+        return;
+    };
+    let ranges: u64 = SCRIPTS
+        .iter()
+        .flat_map(|s| s.ranges.iter().chain(s.nonbase_ranges))
+        .map(|&(first, last)| u64::from(last - first) + 1)
+        .sum();
+    let count = SCRIPTS
+        .iter()
+        .map(|s| s.ranges.len() + s.nonbase_ranges.len())
+        .sum::<usize>();
+    assert_eq!((ranges, count), (134_829, 363));
+    for (name, cmap) in [
+        ("huge", format12_cmap(&[(0, 0x7FFF_FFFF, 1)])),
+        ("empty", format12_cmap(&[])),
+        ("one", format12_cmap(&[(0x41, 0x41, 36)])),
+    ] {
+        let bytes = with_cmap(&data, &cmap);
+        let font = sofel_font::Font::new(&bytes, 0).unwrap();
+        let outlines = Outlines::new(font.default_instance());
+        let n = usize::try_from(font.num_glyphs()).unwrap();
+        let before = builds::cmap_counts();
+        let styles =
+            compute_style_coverage(&Face::new(&outlines).with_unicode_cmap(), STYLE_UNASSIGNED);
+        let after = builds::cmap_counts();
+        let lookups = after.0 - before.0;
+        let lengths = after.1 - before.1;
+        assert!(lookups <= 135_202, "{name}: {lookups} lookups");
+        assert!(lengths <= n + 135_202, "{name}: {lengths} elements");
+        let assigned: Vec<usize> = styles
+            .iter()
+            .enumerate()
+            .filter(|(_, w)| **w & STYLE_MASK != STYLE_UNASSIGNED)
+            .map(|(g, _)| g)
+            .collect();
+        match name {
+            "huge" => assert!(assigned.len() > 100, "{name}: {}", assigned.len()),
+            "empty" => assert!(assigned.is_empty(), "{name}: {assigned:?}"),
+            _ => {
+                assert_eq!(assigned, alloc::vec![36], "{name}");
+                assert_eq!(styles[36] & STYLE_MASK, 57, "{name}: Latin");
+            }
+        }
+    }
+}
