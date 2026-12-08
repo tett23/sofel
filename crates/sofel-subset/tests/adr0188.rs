@@ -7,7 +7,8 @@
     clippy::all,
     clippy::unwrap_used,
     clippy::indexing_slicing,
-    clippy::panic
+    clippy::panic,
+    clippy::cast_possible_truncation
 )]
 
 #[path = "../../sofel-read/tests/support/build.rs"]
