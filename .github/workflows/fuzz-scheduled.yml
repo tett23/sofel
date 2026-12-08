@@ -4,6 +4,8 @@ name: Scheduled fuzzing
 # keep each target's corpus between runs in the Actions cache. GitHub
 # removes a cache entry that is not used for seven days, so the runs are
 # less than seven days apart. Inputs that fail are kept as artifacts.
+# docs/adr/0184: the targets run through fuzz/run.sh --seeds, with the
+# shared limits, the dictionaries and the seeds of target/testdata.
 on:
   schedule:
     - cron: "23 3 * * 1,4"
@@ -14,6 +16,8 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  # The testdata cache key is the one of ci.yml.
+  SOFEL_CACHE_GENERATION: adr0033-v1
 
 jobs:
   fuzz:
@@ -24,7 +28,7 @@ jobs:
       # The hint and type1 targets join after ADR 0175 and ADR 0176 (and,
       # for hint, ADR 0180 per docs/adr/0184), as in ci.yml.
       matrix:
-        target: [cmap, metrics, font, outline, os2, name, post, vorg, base, math, gdef, gsub, gpos, cff, shape, deserialize, repack, gvar, feature_variations, location, variation_store, type1_validators, bitmap_validators, container, subset, pfr, bitmap_face, color, bitmap, png, svg]
+        target: [cmap, metrics, font, outline, os2, name, post, vorg, base, math, gdef, gsub, gpos, cff, shape, deserialize, repack, gvar, feature_variations, location, variation_store, type1_validators, bitmap_validators, container, subset, pfr, bitmap_face, color, bitmap, png, svg, face]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -33,9 +37,21 @@ jobs:
       - name: Install nightly and cargo-fuzz
         run: |
           NIGHTLY=$(cat fuzz/nightly.txt)
-          printf 'NIGHTLY=%s\n' "$NIGHTLY" >> "$GITHUB_ENV"
           rustup toolchain install "$NIGHTLY" --profile minimal
           cargo +"$NIGHTLY" install cargo-fuzz --version 0.13.2 --locked
+      - id: testdata
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            target/testdata/harfbuzz
+            target/testdata/freetype
+            target/testdata/wuffs
+          key: ${{ env.SOFEL_CACHE_GENERATION }}-${{ runner.os }}-testdata-v2-${{ hashFiles('testdata.lock') }}
+      # With a cache hit, the offline mode fails if the cache is incomplete.
+      - name: Fetch test data
+        env:
+          SOFEL_TESTDATA_OFFLINE: ${{ steps.testdata.outputs.cache-hit == 'true' && '1' || '0' }}
+        run: sh scripts/fetch-testdata.sh
       - name: Restore the corpus of the previous run
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -43,8 +59,7 @@ jobs:
           key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}
           restore-keys: fuzz-corpus-${{ matrix.target }}-
       - name: Fuzz for 600 seconds
-        working-directory: fuzz
-        run: cargo +"$NIGHTLY" fuzz run ${{ matrix.target }} -- -max_total_time=600 -max_len=20000
+        run: sh fuzz/run.sh --seeds ${{ matrix.target }} 600
       - name: Save the corpus
         if: always()
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

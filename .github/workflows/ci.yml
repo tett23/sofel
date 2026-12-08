@@ -531,7 +531,7 @@ jobs:
       # fuzz-scheduled.yml after ADR 0175 and ADR 0176 (and, for hint,
       # ADR 0180 per docs/adr/0184) are implemented.
       matrix:
-        target: [cmap, metrics, font, outline, os2, name, post, vorg, base, math, gdef, gsub, gpos, cff, shape, deserialize, repack, gvar, feature_variations, location, variation_store, type1_validators, bitmap_validators, container, subset, pfr, bitmap_face, color, bitmap, png, svg]
+        target: [cmap, metrics, font, outline, os2, name, post, vorg, base, math, gdef, gsub, gpos, cff, shape, deserialize, repack, gvar, feature_variations, location, variation_store, type1_validators, bitmap_validators, container, subset, pfr, bitmap_face, color, bitmap, png, svg, face]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -543,9 +543,9 @@ jobs:
           printf 'NIGHTLY=%s\n' "$NIGHTLY" >> "$GITHUB_ENV"
           rustup toolchain install "$NIGHTLY" --profile minimal
           cargo +"$NIGHTLY" install cargo-fuzz --version 0.13.2 --locked
+      # docs/adr/0184: the shared limits and dictionaries, without seeds.
       - name: Fuzz for 60 seconds
-        working-directory: fuzz
-        run: cargo +"$NIGHTLY" fuzz run ${{ matrix.target }} -- -max_total_time=60 -max_len=20000
+        run: sh fuzz/run.sh ${{ matrix.target }} 60
 
   # docs/adr/0013: build the benchmarks natively and for wasm, and check
   # their results against FreeType and HarfBuzz once (no timing).
