@@ -58,7 +58,7 @@ Subset boolean options:
   --set-overlaps-flag  --notdef-outline  --no-prune-unicode-ranges
   --no-layout-closure  --no-bidi-closure  --glyph-names
   --passthrough-tables  --preprocess  --iftb-requirements
-  --retain-num-glyphs  --optimize
+  --retain-num-glyphs  --optimize  --pdf-required-tables
 
 Other options:
   -n, --num-iterations=N        Run the subsetter N times (default: 1)
@@ -374,6 +374,7 @@ const ENTRIES: &[Entry] = &[
     flag("desubroutinize", Flags::DESUBROUTINIZE),
     flag("downgrade-cff2", Flags::DOWNGRADE_CFF2),
     flag("cff-identity-charset", Flags::CFF_IDENTITY_CHARSET),
+    flag("pdf-required-tables", Flags::PDF_REQUIRED_TABLES),
     flag("name-legacy", Flags::NAME_LEGACY),
     flag("set-overlaps-flag", Flags::SET_OVERLAPS_FLAG),
     flag("notdef-outline", Flags::NOTDEF_OUTLINE),
