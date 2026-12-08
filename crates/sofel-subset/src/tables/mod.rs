@@ -159,8 +159,19 @@ impl Plan {
         }
     }
 
-    fn passthrough(&self, font: &Font<'_>, tag: Tag, tables: &mut Tables) {
-        tables.insert(tag, font.table(tag).unwrap_or(&[]).to_vec());
+    /// Copies `tag` unchanged. A table whose record points outside the
+    /// file is [`SubsetError::Malformed`]: HarfBuzz would copy an empty
+    /// table, which the validator rejects (ADR 0022, `0022:57` and
+    /// `0022:261`).
+    fn passthrough(
+        &self,
+        font: &Font<'_>,
+        tag: Tag,
+        tables: &mut Tables,
+    ) -> Result<(), SubsetError> {
+        let data = font.table(tag).ok_or(SubsetError::Malformed { tag })?;
+        tables.insert(tag, data.to_vec());
+        Ok(())
     }
 
     /// The room of HarfBuzz's buffer after subsetting `tag` from `src`
@@ -194,7 +205,7 @@ impl Plan {
         tables: &mut Tables,
     ) -> Result<u32, SubsetError> {
         if self.no_subset_tables.contains(tag.to_u32()) {
-            self.passthrough(font, tag, tables);
+            self.passthrough(font, tag, tables)?;
             return Ok(room);
         }
         type F = fn(
@@ -233,11 +244,11 @@ impl Plan {
             b"CBDT" => return Ok(room),
             b"hhea" | b"HHEA" | b"vhea" | b"VHEA" | b"loca" | b"LOCA" => return Ok(room),
             b"fvar" | b"avar" | b"cvar" | b"MVAR" | b"STAT" if self.var.user().is_empty() => {
-                self.passthrough(font, tag, tables);
+                self.passthrough(font, tag, tables)?;
                 return Ok(room);
             }
             b"MVAR" if !self.var.instancing() => {
-                self.passthrough(font, tag, tables);
+                self.passthrough(font, tag, tables)?;
                 return Ok(room);
             }
             b"MVAR" => Some(mvar::subset),
@@ -291,14 +302,14 @@ impl Plan {
                 return Ok(room);
             }
             b"cvt " => {
-                self.passthrough(font, tag, tables);
+                self.passthrough(font, tag, tables)?;
                 return Ok(room);
             }
             _ => None,
         };
         let Some(f) = f else {
             if self.flags.has(Flags::PASSTHROUGH_UNRECOGNIZED) {
-                self.passthrough(font, tag, tables);
+                self.passthrough(font, tag, tables)?;
             }
             return Ok(room);
         };
