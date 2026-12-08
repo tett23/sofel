@@ -37,6 +37,7 @@ mod legacy;
 #[rustfmt::skip]
 mod tables;
 
+use alloc::boxed::Box;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
@@ -205,6 +206,12 @@ enum StyleMetrics {
 /// the style's metrics anew; the results never depend on what it holds.
 /// The unscaled outlines read to compute the metrics share one work area
 /// too (root ADR 0171).
+///
+/// A load whose script properties (`fallback_script` and
+/// `default_script`) give other styles than the cache was made with reads
+/// another cache made for those styles. The cache keeps the last one of
+/// them and reads it again for the loads with the same styles; it never
+/// changes its own styles and metrics for them (root ADR 0172).
 #[derive(Clone, Debug)]
 pub struct AutoHintCache {
     glyph_styles: Vec<u16>,
@@ -223,6 +230,17 @@ pub struct AutoHintCache {
     coords: (Vec<i64>, Vec<i64>),
     /// The work area of the unscaled outlines that the metrics read.
     unscaled: UnscaledWork,
+    /// The cache for the last script styles that differ from this
+    /// cache's (root ADR 0172).
+    script_variant: Option<Box<ScriptVariant>>,
+}
+
+/// A cache made for other script styles than the cache that keeps it.
+#[derive(Clone, Debug)]
+struct ScriptVariant {
+    /// The fallback style and the default style it was made for.
+    styles: (u16, u16),
+    cache: AutoHintCache,
 }
 
 /// The number of scaled metrics an [`AutoHintCache`] keeps (root ADR
@@ -304,6 +322,12 @@ impl AutoHintCache {
     /// the Unicode cmap, as FreeType's
     /// `af_face_globals_compute_style_coverage` does without HarfBuzz.
     pub fn new(outlines: &Outlines<'_, '_, '_>) -> AutoHintCache {
+        Self::with_fallback(outlines, STYLE_FALLBACK)
+    }
+
+    /// The cache for `outlines` with `fallback` as the style of the glyphs
+    /// that the cmap does not cover: the style assignment is made once.
+    fn with_fallback(outlines: &Outlines<'_, '_, '_>, fallback: u16) -> AutoHintCache {
         let face = Face::new(outlines).with_unicode_cmap();
         let font = outlines.font();
         let os2_italic = font.os2().map(|o| o.fs_selection() & (512 | 1) != 0);
@@ -316,8 +340,8 @@ impl AutoHintCache {
             .and_then(|data| sofel_font::read::post::Post::new(data).ok())
             .is_some_and(|post| post.is_fixed_pitch() != 0);
         AutoHintCache {
-            glyph_styles: compute_style_coverage(&face, STYLE_FALLBACK),
-            fallback_style: STYLE_FALLBACK,
+            glyph_styles: compute_style_coverage(&face, fallback),
+            fallback_style: fallback,
             default_style: 57,
             metrics: alloc::vec![None; STYLES.len()],
             italic,
@@ -328,6 +352,7 @@ impl AutoHintCache {
             next_slot: 0,
             coords: (Vec::new(), Vec::new()),
             unscaled: UnscaledWork::default(),
+            script_variant: None,
         }
     }
 
@@ -343,11 +368,7 @@ impl AutoHintCache {
                 Self::default_style_for_script(script)
                     .ok_or(HintPropertyError::InvalidFallbackScript)
             })?;
-        let mut cache = AutoHintCache::new(outlines);
-        cache.glyph_styles =
-            compute_style_coverage(&Face::new(outlines).with_unicode_cmap(), fallback);
-        cache.fallback_style = fallback;
-        Ok(cache)
+        Ok(AutoHintCache::with_fallback(outlines, fallback))
     }
 
     /// The cache for a face of root ADR 0100's common face API, with the
@@ -393,6 +414,7 @@ impl AutoHintCache {
             next_slot: 0,
             coords: (Vec::new(), Vec::new()),
             unscaled: UnscaledWork::default(),
+            script_variant: None,
         })
     }
 
@@ -428,7 +450,10 @@ impl AutoHintCache {
             .find(|(style, _)| *style == default)?
             .1
             .as_slice();
+        #[cfg(test)]
+        builds::coverage();
         let mut configured = self.clone();
+        configured.script_variant = None;
         configured.glyph_styles = raw
             .iter()
             .map(|&word| {
@@ -446,6 +471,37 @@ impl AutoHintCache {
 
     pub(crate) fn default_style(&self) -> u16 {
         self.default_style
+    }
+
+    /// The cache for the script styles `styles` (fallback, default) that
+    /// differ from this cache's: the one kept for the last such styles
+    /// when they are the same, else one made by `build` from this cache
+    /// and kept in place of it. When `build` fails, the cache kept before
+    /// stays and `None` is returned (root ADR 0172).
+    pub(crate) fn script_variant(
+        &mut self,
+        styles: (u16, u16),
+        build: impl FnOnce(&AutoHintCache) -> Option<AutoHintCache>,
+    ) -> Option<&mut AutoHintCache> {
+        if self
+            .script_variant
+            .as_ref()
+            .is_none_or(|variant| variant.styles != styles)
+        {
+            let kept = self.script_variant.take();
+            match build(self) {
+                Some(cache) => {
+                    self.script_variant = Some(Box::new(ScriptVariant { styles, cache }));
+                }
+                None => {
+                    self.script_variant = kept;
+                    return None;
+                }
+            }
+        }
+        self.script_variant
+            .as_mut()
+            .map(|variant| &mut variant.cache)
     }
 
     pub(crate) fn has_shaping(&self) -> bool {
@@ -778,6 +834,8 @@ fn next_cluster<'p>(
 
 /// `af_face_globals_compute_style_coverage` without HarfBuzz.
 fn compute_style_coverage(face: &Face<'_, '_, '_, '_>, fallback: u16) -> Vec<u16> {
+    #[cfg(test)]
+    builds::coverage();
     let n = usize::try_from(face.num_glyphs).unwrap_or(0);
     let mut gstyles = alloc::vec![STYLE_UNASSIGNED; n];
     if let Some(unicode) = face.unicode_mappings() {
@@ -847,6 +905,8 @@ fn init_style_metrics(
     style: usize,
     work: &mut UnscaledWork,
 ) -> Option<StyleMetrics> {
+    #[cfg(test)]
+    builds::metrics();
     match STYLES[style].writing_system {
         WritingSystem::Dummy => Some(StyleMetrics::Dummy),
         WritingSystem::Latin => latin::metrics_init(face, style, work).map(StyleMetrics::Latin),
@@ -1188,6 +1248,42 @@ fn hint(
         },
         advance as i32,
     ))
+}
+
+/// The number of style assignments and of style metrics built on this
+/// thread, in test builds only (root ADR 0172 I4). It is not a value of
+/// the library, so root ADR 0003's rule against interior mutability does
+/// not cover it.
+#[cfg(test)]
+mod builds {
+    extern crate std;
+
+    use core::cell::Cell;
+
+    std::thread_local! {
+        static COUNTS: Cell<(usize, usize)> = const { Cell::new((0, 0)) };
+    }
+
+    /// Counts one style assignment.
+    pub(super) fn coverage() {
+        COUNTS.with(|c| {
+            let (coverage, metrics) = c.get();
+            c.set((coverage.wrapping_add(1), metrics));
+        });
+    }
+
+    /// Counts one style metrics.
+    pub(super) fn metrics() {
+        COUNTS.with(|c| {
+            let (coverage, metrics) = c.get();
+            c.set((coverage, metrics.wrapping_add(1)));
+        });
+    }
+
+    /// The style assignments and the style metrics counted so far.
+    pub(super) fn counts() -> (usize, usize) {
+        COUNTS.with(Cell::get)
+    }
 }
 
 #[cfg(test)]
