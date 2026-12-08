@@ -147,6 +147,91 @@ enum Error {
     InvalidReference,
     InvalidArgument,
     ExecutionLimit,
+    /// The sum of LOOPCALL counts or the number of negative jumps passed
+    /// the limit M of one execution (root ADR 0180).
+    LoopLimit,
+}
+
+/// The opcodes one execution may run, FreeType's
+/// `TT_CONFIG_OPTION_MAX_RUNNABLE_OPCODES` (root ADR 0180).
+const MAX_RUNNABLE_OPCODES: usize = 1_000_000;
+
+/// The deepest nesting of CALL, LOOPCALL and IDEF calls, FreeType's call
+/// stack size (root ADR 0180).
+const MAX_CALL_DEPTH: usize = 32;
+
+/// The least room FreeType adds to `maxStackElements` (root ADR 0180).
+const MIN_EXTRA_STACK: usize = 128;
+
+/// The stack size for `maxStackElements`, as FreeType's
+/// `tt_size_init_bytecode` computes it (root ADR 0180).
+fn stack_size(declared: u16) -> usize {
+    let declared = usize::from(declared);
+    declared.saturating_add((declared / 2).max(MIN_EXTRA_STACK))
+}
+
+/// The limit M of FreeType's `TT_Run_Context` on the sum of LOOPCALL counts
+/// and on negative jumps in one execution (root ADR 0180). `points` counts
+/// the glyph zone with its phantoms and is 0 for the font and preparation
+/// programs.
+fn loop_limit(points: usize, cvt: usize, glyphs: u32) -> u64 {
+    let points = u64::try_from(points).unwrap_or(u64::MAX);
+    let cvt = u64::try_from(cvt).unwrap_or(u64::MAX);
+    let limit = if points == 0 {
+        cvt.saturating_mul(22).saturating_add(300)
+    } else {
+        points
+            .saturating_mul(10)
+            .max(50)
+            .saturating_add((cvt / 10).max(50))
+    };
+    limit.min(u64::from(glyphs).saturating_mul(100))
+}
+
+/// What one execution may still spend (root ADR 0180).
+struct Budget {
+    instructions: usize,
+    loop_calls: u64,
+    negative_jumps: u64,
+    limit: u64,
+}
+
+impl Budget {
+    const fn new(instructions: usize, limit: u64) -> Self {
+        Self {
+            instructions,
+            loop_calls: 0,
+            negative_jumps: 0,
+            limit,
+        }
+    }
+
+    /// Spends one opcode.
+    fn step(&mut self) -> Result<(), Error> {
+        self.instructions = self
+            .instructions
+            .checked_sub(1)
+            .ok_or(Error::ExecutionLimit)?;
+        Ok(())
+    }
+
+    /// Adds a positive LOOPCALL count, then checks the sum.
+    fn loop_call(&mut self, count: u64) -> Result<(), Error> {
+        self.loop_calls = self.loop_calls.saturating_add(count);
+        if self.loop_calls > self.limit {
+            return Err(Error::LoopLimit);
+        }
+        Ok(())
+    }
+
+    /// Counts one negative jump.
+    fn negative_jump(&mut self) -> Result<(), Error> {
+        self.negative_jumps = self.negative_jumps.saturating_add(1);
+        if self.negative_jumps > self.limit {
+            return Err(Error::LoopLimit);
+        }
+        Ok(())
+    }
 }
 
 struct Instruction<'a> {
@@ -528,6 +613,8 @@ pub(crate) struct Interpreter {
     storage: alloc::vec::Vec<i64>,
     cvt: alloc::vec::Vec<i64>,
     scale: i64,
+    /// `maxp`'s glyph count, which caps the loop limit (root ADR 0180).
+    glyph_count: u32,
 }
 
 impl Interpreter {
@@ -578,6 +665,7 @@ impl Interpreter {
                 .map(|v| sofel_font::read::cff::ft::mul_fix(i64::from(v / 64), scale))
                 .collect(),
             storage: alloc::vec![0; usize::from(max_storage)],
+            glyph_count: 0,
         }
     }
 
@@ -696,10 +784,8 @@ impl Interpreter {
             .map(|b| (b, CountWidth::U24))
             .or_else(|| font.table(maxp::TAG).map(|b| (b, CountWidth::U16)))
             .ok_or(Error::InvalidReference)?;
-        let maxima = maxp::Maxp::new(bytes, width)
-            .map_err(|_| Error::InvalidReference)?
-            .truetype()
-            .unwrap_or_default();
+        let maxp = maxp::Maxp::new(bytes, width).map_err(|_| Error::InvalidReference)?;
+        let maxima = maxp.truetype().unwrap_or_default();
         let mut grid_fit = maxima.max_size_of_instructions != 0;
         if engine.version == 40 {
             engine.symmetric_smoothing = !grid_fit || ppem > 20;
@@ -723,7 +809,7 @@ impl Interpreter {
             i64::from(font.units_per_em()),
         );
         let (mut vm, limit) = Self::prepare_programs(
-            maxima,
+            (maxima, maxp.num_glyphs()),
             &cvt,
             ppem,
             scale,
@@ -742,7 +828,7 @@ impl Interpreter {
 
     #[allow(clippy::arithmetic_side_effects)]
     fn prepare_programs(
-        maxima: sofel_font::read::maxp::TrueTypeMaxima,
+        (maxima, glyph_count): (sofel_font::read::maxp::TrueTypeMaxima, u32),
         cvt: &[i32],
         ppem: u16,
         scale: i64,
@@ -750,11 +836,11 @@ impl Interpreter {
         coords: &[sofel_font::read::Fixed],
         (font_program, prep): (&[u8], &[u8]),
     ) -> Result<(Self, usize), Error> {
-        let declared = usize::from(maxima.max_stack_elements);
-        let limit = declared + (declared / 2).max(128);
+        let limit = stack_size(maxima.max_stack_elements);
         let twilight_limit = (usize::from(maxima.max_twilight_points) + 4).min(65535);
         let twilight = twilight_limit.min(cvt.len().saturating_mul(2).max(30));
         let mut vm = Self::new(maxima.max_storage, cvt, scale);
+        vm.glyph_count = glyph_count;
         vm.engine = engine;
         vm.twilight_limit = twilight_limit;
         vm.instruction_def_limit = Some(maxima.max_instruction_defs);
@@ -815,6 +901,28 @@ impl Interpreter {
         program: &[u8],
         max_stack: usize,
     ) -> Result<(alloc::vec::Vec<HintPoint>, u16, u8), Error> {
+        let (mut glyph, result) = self.run_glyph(points, contour_ends, program, max_stack);
+        match result {
+            // FreeType's non-pedantic hinting keeps the points moved before
+            // a limit stopped the glyph program (root ADR 0180).
+            Ok(()) | Err(Error::ExecutionLimit | Error::LoopLimit) => Ok((
+                core::mem::take(&mut glyph.points[1]),
+                glyph.scan_type,
+                glyph.backward_compatibility,
+            )),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Runs a glyph program; the interpreter it returns holds the state at
+    /// the end or where an error stopped it.
+    fn run_glyph(
+        &self,
+        points: alloc::vec::Vec<HintPoint>,
+        contour_ends: &[usize],
+        program: &[u8],
+        max_stack: usize,
+    ) -> (Self, Result<(), Error>) {
         let mut glyph = self.clone();
         glyph.in_glyph = true;
         glyph.instruction_def_limit = None;
@@ -851,12 +959,8 @@ impl Interpreter {
         glyph.freedom = glyph.projection;
         glyph.loop_count = 1;
         glyph.rounding = Rounding::Grid;
-        glyph.execute(program, &mut alloc::vec::Vec::new(), max_stack)?;
-        Ok((
-            core::mem::take(&mut glyph.points[1]),
-            glyph.scan_type,
-            glyph.backward_compatibility,
-        ))
+        let result = glyph.execute(program, &mut alloc::vec::Vec::new(), max_stack);
+        (glyph, result)
     }
 
     fn move_relative(&mut self, op: u8, index: u16, cvt: Option<i64>) {
@@ -1011,6 +1115,11 @@ impl Interpreter {
         i64::from(self.ppem[usize::from(self.projection[0] == 0)])
     }
 
+    /// M for an execution in the current zone (root ADR 0180).
+    fn loop_limit(&self) -> u64 {
+        loop_limit(self.points[1].len(), self.cvt.len(), self.glyph_count)
+    }
+
     fn execute(
         &mut self,
         code: &[u8],
@@ -1023,7 +1132,8 @@ impl Interpreter {
             functions: functions.as_deref(),
             instructions: instructions.as_deref(),
         };
-        let result = self.execute_frame(code, published, stack, max_stack, 0, &mut 1_000_000);
+        let mut budget = Budget::new(MAX_RUNNABLE_OPCODES, self.loop_limit());
+        let result = self.execute_frame(code, published, stack, max_stack, 0, &mut budget);
         self.functions.shared = functions;
         self.instructions.shared = instructions;
         result
@@ -1037,11 +1147,11 @@ impl Interpreter {
         stack: &mut alloc::vec::Vec<i64>,
         max_stack: usize,
         depth: usize,
-        remaining: &mut usize,
+        budget: &mut Budget,
     ) -> Result<(), Error> {
         let program = code;
         while !code.is_empty() {
-            *remaining = remaining.checked_sub(1).ok_or(Error::ExecutionLimit)?;
+            budget.step()?;
             let offset = program.len() - code.len();
             let instruction = next(&mut code)?;
             match instruction.opcode {
@@ -1544,7 +1654,6 @@ impl Interpreter {
                     let Some(first) = stack.len().checked_sub(count) else {
                         continue;
                     };
-                    *remaining = remaining.checked_sub(count).ok_or(Error::ExecutionLimit)?;
                     for index in stack.drain(first..).rev() {
                         if self.backward_compatibility != 7
                             && let Some(point) = self.points[1].get_mut(usize::from(index as u16))
@@ -1559,9 +1668,6 @@ impl Interpreter {
                     if self.backward_compatibility != 7
                         && let Some(range) = self.points[1].get_mut(first..=last)
                     {
-                        *remaining = remaining
-                            .checked_sub(range.len())
-                            .ok_or(Error::ExecutionLimit)?;
                         for point in range {
                             point.on_curve = op == 0x81;
                         }
@@ -1698,20 +1804,18 @@ impl Interpreter {
                         .functions
                         .body(published.functions, id)
                         .ok_or(Error::InvalidReference)?;
-                    if depth >= 32 {
+                    if depth >= MAX_CALL_DEPTH {
                         return Err(Error::StackOverflow);
                     }
+                    if op == 0x2a
+                        && let Ok(positive @ 1..) = u64::try_from(count)
+                    {
+                        budget.loop_call(positive)?;
+                    }
                     for _ in 0..count {
-                        // ENDF consumes an instruction even for an empty body.
-                        *remaining = remaining.checked_sub(1).ok_or(Error::ExecutionLimit)?;
-                        self.execute_frame(
-                            &body,
-                            published,
-                            stack,
-                            max_stack,
-                            depth + 1,
-                            remaining,
-                        )?;
+                        self.execute_frame(&body, published, stack, max_stack, depth + 1, budget)?;
+                        // The body's ENDF, an opcode FreeType runs and counts.
+                        budget.step()?;
                     }
                 }
                 0x40 | 0x41 | 0xb0..=0xbf => {
@@ -1857,6 +1961,9 @@ impl Interpreter {
                             return Err(Error::InvalidArgument);
                         }
                         code = program.get(target..).unwrap_or_default();
+                        if relative < 0 {
+                            budget.negative_jump()?;
+                        }
                     }
                 }
                 0x1b => skip_block(&mut code, false)?,
@@ -1866,11 +1973,12 @@ impl Interpreter {
                         .instructions
                         .body(published.instructions, op)
                         .ok_or(Error::InvalidOpcode)?;
-                    if depth >= 32 {
+                    if depth >= MAX_CALL_DEPTH {
                         return Err(Error::StackOverflow);
                     }
-                    *remaining = remaining.checked_sub(1).ok_or(Error::ExecutionLimit)?;
-                    self.execute_frame(&body, published, stack, max_stack, depth + 1, remaining)?;
+                    self.execute_frame(&body, published, stack, max_stack, depth + 1, budget)?;
+                    // The body's ENDF, an opcode FreeType runs and counts.
+                    budget.step()?;
                 }
                 _ => return Err(Error::InvalidOpcode),
             }
@@ -2076,6 +2184,8 @@ fn adr0144_i1_functions_defined_inside_published_calls_stay_with_the_running_cop
 #[test]
 fn adr0064_i1_font_functions_share_the_operand_stack_and_bound_recursion() {
     let mut vm = Interpreter::new(0, &[], 0x10000);
+    // With no glyphs, M would stop any LOOPCALL (root ADR 0180).
+    vm.glyph_count = 1;
     let mut stack = alloc::vec::Vec::new();
     // Function 7 adds 45. Its literal byte is also the ENDF opcode.
     vm.execute(&[0xb0, 7, 0x2c, 0xb0, 0x2d, 0x60, 0x2d], &mut stack, 8)
@@ -2441,7 +2551,7 @@ fn adr0064_i1_prep_retains_font_functions_and_reinitializes_storage() {
     };
     let engine = Interpreter::new(0, &[], 0).engine;
     let (vm, limit) = Interpreter::prepare_programs(
-        maxima,
+        (maxima, 0),
         &[4 * 64],
         16,
         65536,
@@ -2743,7 +2853,7 @@ fn adr0064_i1_static_idef_can_be_redefined_in_prep_within_maxp_limit() {
     let definition = [0xb0, 0x91, 0x89, 0xb0, 2, 0x2d];
     let redefine = [0xb0, 0x91, 0x89, 0xb0, 3, 0x2d];
     let (mut vm, limit) = Interpreter::prepare_programs(
-        maxima,
+        (maxima, 0),
         &[],
         16,
         65536,
@@ -2761,7 +2871,7 @@ fn adr0064_i1_static_idef_can_be_redefined_in_prep_within_maxp_limit() {
     );
     assert!(
         Interpreter::prepare_programs(
-            maxima,
+            (maxima, 0),
             &[],
             16,
             65536,
@@ -2787,7 +2897,9 @@ fn adr0064_i1_relative_jumps_count_from_opcode_and_obey_execution_limit() {
     }
     let mut vm = Interpreter::new(0, &[], 65536);
     let mut values = alloc::vec![];
-    let mut budget = 7;
+    // An M above the three jumps leaves the instruction count to stop the
+    // loop (root ADR 0180).
+    let mut budget = Budget::new(7, u64::MAX);
     assert_eq!(
         vm.execute_frame(
             &[0xb8, 0xff, 0xfd, 0x1c],
@@ -2799,7 +2911,7 @@ fn adr0064_i1_relative_jumps_count_from_opcode_and_obey_execution_limit() {
         ),
         Err(Error::ExecutionLimit)
     );
-    assert_eq!(budget, 0);
+    assert_eq!(budget.instructions, 0);
     assert!(run(&[0xb0, 0, 0x1c], &mut values, 1).is_err());
 }
 
@@ -2828,4 +2940,127 @@ fn adr0064_i1_reverting_prep_state_restores_subpixel_compatibility() {
         assert_eq!(actual, compatibility);
         assert_eq!(vm.device_width_allowed(), device_width);
     }
+}
+
+/// An interpreter for a font of `glyphs` glyphs whose function 0 is
+/// `body` (root ADR 0180).
+#[cfg(test)]
+fn limit_case(glyphs: u32, body: &[u8]) -> Interpreter {
+    let mut vm = Interpreter::new(0, &[], 65536);
+    vm.glyph_count = glyphs;
+    let mut fpgm = alloc::vec![0xb0, 0, 0x2c];
+    fpgm.extend_from_slice(body);
+    fpgm.push(0x2d);
+    vm.execute(&fpgm, &mut alloc::vec![], 16).unwrap();
+    vm
+}
+
+/// Counts down from `start` and jumps back while the count is not zero,
+/// so it takes `start - 1` negative jumps (root ADR 0180).
+#[cfg(test)]
+fn countdown(start: u8) -> [u8; 11] {
+    // PUSHB start; L: PUSHB 1; SUB; DUP; PUSHW -8; SWAP; JROT L
+    [
+        0xb0, start, 0xb0, 1, 0x61, 0x20, 0xb8, 0xff, 0xf8, 0x23, 0x78,
+    ]
+}
+
+#[test]
+fn adr0180_i1_i2_loop_and_jump_limits() {
+    // 11 outline points and 4 phantoms, no cvt, 2 glyphs: M is 200.
+    let points = || alloc::vec![HintPoint::default(); 15];
+    let ends = [10];
+    let vm = limit_case(2, &[]);
+    let glyph = |program: &[u8]| vm.run_glyph(points(), &ends, program, 16).1;
+    // LOOPCALL: the sum of the counts, checked after adding each one.
+    assert_eq!(glyph(&[0xb1, 200, 0, 0x2a]), Ok(()));
+    assert_eq!(glyph(&[0xb1, 199, 0, 0x2a, 0xb1, 1, 0, 0x2a]), Ok(()));
+    assert_eq!(glyph(&[0xb1, 201, 0, 0x2a]), Err(Error::LoopLimit));
+    assert_eq!(
+        glyph(&[0xb1, 200, 0, 0x2a, 0xb1, 1, 0, 0x2a]),
+        Err(Error::LoopLimit)
+    );
+    // Counts that are not positive and CALL add nothing.
+    let mut calls = alloc::vec![0xb1, 200, 0, 0x2a];
+    calls.extend([0xb1, 0, 0, 0x2a, 0xb8, 0xff, 0xff, 0xb0, 0, 0x2a]);
+    calls.extend([0xb0, 0, 0x2b]);
+    assert_eq!(glyph(&calls), Ok(()));
+    // Negative jumps: the 201st stops; forward jumps are not counted.
+    assert_eq!(glyph(&countdown(201)), Ok(()));
+    assert_eq!(glyph(&countdown(202)), Err(Error::LoopLimit));
+    assert_eq!(glyph(&[0xb0, 1, 0x1c].repeat(201)), Ok(()));
+    // A loop and a jump count separately against the same M.
+    let mut both = alloc::vec![0xb1, 200, 0, 0x2a];
+    both.extend(countdown(201));
+    assert_eq!(glyph(&both), Ok(()));
+    // Each execution starts from zero.
+    let mut twice = limit_case(2, &[]);
+    for _ in 0..2 {
+        assert_eq!(
+            twice.execute(&[0xb1, 200, 0, 0x2a], &mut alloc::vec![], 16),
+            Ok(())
+        );
+        assert_eq!(glyph(&[0xb1, 200, 0, 0x2a]), Ok(()));
+    }
+    // A glyph program stopped by a limit still loads with its points.
+    // SVTCA[y] and MDAP[0] touch point 0, so that SHPIX moves it.
+    let mut moved = alloc::vec![0, 0xb0, 0, 0x2e, 0xb1, 200, 1, 0x2a, 0xb1, 1, 1, 0x2a];
+    moved.extend([0xb1, 0, 64, 0x38]);
+    let mut shift = limit_case(2, &[]);
+    shift
+        .execute(
+            &[0xb0, 1, 0x2c, 0xb1, 0, 1, 0x38, 0x2d],
+            &mut alloc::vec![],
+            16,
+        )
+        .unwrap();
+    assert_eq!(
+        shift.run_glyph(points(), &ends, &moved, 16).1,
+        Err(Error::LoopLimit)
+    );
+    let (result, _, _) = shift.execute_glyph(points(), &ends, &moved, 16).unwrap();
+    assert_eq!(result[0].current, [0, 200]);
+}
+
+#[test]
+fn adr0180_i3_limit_matches_freetype_formula() {
+    // The values that FreeType 37515cf5 traced: 1000 outline points and
+    // four phantoms, no cvt.
+    assert_eq!(loop_limit(1004, 0, 2), 200);
+    assert_eq!(loop_limit(1004, 0, 3), 300);
+    assert_eq!(loop_limit(1004, 0, 100), 10_000);
+    assert_eq!(loop_limit(1004, 0, 65535), 10_090);
+    assert_eq!(loop_limit(0, 0, 100), 300);
+    // The formula: max(50, 10n) + max(50, cvt / 10) for a glyph program,
+    // 300 + 22 cvt for the font and preparation programs, both capped at
+    // 100 per glyph.
+    for (points, cvt, glyphs) in [
+        (15, 0, 65535),
+        (4, 499, 65535),
+        (15, 1000, 65535),
+        (60_004, 70_000, 65535),
+        (0, 1000, 65535),
+        (0, 70_000, 0x00ff_ffff),
+        (15, 0, 0),
+        (0, 0, 0),
+    ] {
+        let expected = if points == 0 {
+            300 + 22 * cvt
+        } else {
+            (10 * points).max(50) + (cvt / 10).max(50)
+        }
+        .min(100 * u64::from(glyphs));
+        assert_eq!(
+            loop_limit(points as usize, cvt as usize, glyphs),
+            expected,
+            "{points} {cvt} {glyphs}"
+        );
+    }
+    // The interpreter takes n from its glyph zone, the cvt from its
+    // table and the glyphs from maxp.
+    let mut vm = Interpreter::new(0, &[0; 1000], 65536);
+    vm.glyph_count = 65535;
+    assert_eq!(vm.loop_limit(), 22_300);
+    vm.points[1] = alloc::vec![HintPoint::default(); 15];
+    assert_eq!(vm.loop_limit(), 250);
 }

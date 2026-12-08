@@ -1,6 +1,6 @@
 # ADR 0180: TrueType の命令の実行に、FreeType と同じ LOOPCALL と負のジャンプの上限を置く
 
-Status: accepted-pending
+Status: accepted
 
 ## 文脈
 
