@@ -1,6 +1,6 @@
 # ADR 0173: 部分集合の出力に、PDF が求める TrueType のテーブルを長さ0で足すフラグを設ける
 
-Status: accepted
+Status: superseded [{"part":"不変条件 I4","by":["docs/adr/0174-correct-adr0172-i2-and-adr0173-i4.md"],"kind":"replace"}]
 
 ## 文脈
 

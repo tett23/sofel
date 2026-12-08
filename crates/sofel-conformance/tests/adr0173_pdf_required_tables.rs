@@ -274,7 +274,7 @@ fn adr0173_i1_unflagged_output_matches_harfbuzz() {
 }
 
 #[test]
-fn adr0173_i2_i3_i4_glyf_output_has_nine_tables() {
+fn adr0173_i2_i3_adr0174_i3_glyf_output_has_nine_tables() {
     for case in ADDING {
         let original = case.original();
         let flagged = case.flagged();
@@ -294,7 +294,7 @@ fn adr0173_i2_i3_i4_glyf_output_has_nine_tables() {
         }
         // I3.
         check_directory(name, &flagged);
-        // I4: the original tables unchanged, the added ones empty.
+        // ADR 0174 I3: the original tables unchanged, the added ones empty.
         // `head`'s checkSumAdjustment covers the whole file, so it is
         // left out of the comparison (I3 checks it).
         let orig = records(&original);
