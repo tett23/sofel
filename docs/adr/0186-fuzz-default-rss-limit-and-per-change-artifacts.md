@@ -1,6 +1,6 @@
 # ADR 0186: fuzz の RSS の上限を libFuzzer の既定に戻し、変更ごとの実行でも失敗した入力を残す（[ADR 0184](0184-fuzz-limits-seeds-and-dictionaries.md) の修正）
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
