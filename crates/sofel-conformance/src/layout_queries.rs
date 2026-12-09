@@ -126,10 +126,38 @@ fn full_lines<T: Copy>(
 
 const STARTS: [u32; 3] = [0, 1, 0xFFFF_FFFF];
 
-/// The lines `hb-dump --layout-queries` writes for a face of
-/// `num_glyphs` glyphs (HarfBuzz's count), from sofel's queries;
+/// The glyphs HarfBuzz queried `lookup` of `table` with: the `probe`
+/// line of `hb` (empty without one, which shows as a difference).
+pub fn lookup_probes(hb: &HbFace, table: &str, lookup: u32) -> Vec<u32> {
+    let prefix = format!("probe {table} {lookup} ");
+    hb.lines
+        .iter()
+        .find_map(|l| l.strip_prefix(&prefix))
+        .filter(|list| *list != "-")
+        .map(|list| list.split(',').filter_map(|g| g.parse().ok()).collect())
+        .unwrap_or_default()
+}
+
+fn probe_line(table: &str, lookup: u32, glyphs: &[u32]) -> String {
+    let list = glyphs
+        .iter()
+        .map(u32::to_string)
+        .collect::<Vec<_>>()
+        .join(",");
+    let list = if list.is_empty() {
+        "-".to_string()
+    } else {
+        list
+    };
+    format!("probe {table} {lookup} {list}")
+}
+
+/// The lines `hb-dump --layout-queries` writes for the face `hb` (its
+/// glyph count is HarfBuzz's, and the glyphs of the `alt` and `bound`
+/// lines are those of its `probe` lines), from sofel's queries;
 /// `bounds` adds the `bound` lines.
-pub fn sofel_lines(font: &Font<'_>, num_glyphs: u32, bounds: bool) -> Vec<String> {
+pub fn sofel_lines(font: &Font<'_>, hb: &HbFace, bounds: bool) -> Vec<String> {
+    let num_glyphs = hb.num_glyphs;
     let mut lines = vec![format!("glyphs {num_glyphs}")];
     let probes: Vec<u32> = (0..=num_glyphs)
         .chain((num_glyphs < 0xFFFF).then_some(0xFFFF))
@@ -232,7 +260,9 @@ pub fn sofel_lines(font: &Font<'_>, num_glyphs: u32, bounds: bool) -> Vec<String
 
     // GSUB alternates
     for lookup in 0..lookup_count(font, LayoutTable::Gsub) {
-        for g in 0..num_glyphs {
+        let glyphs = lookup_probes(hb, "GSUB", lookup);
+        lines.push(probe_line("GSUB", lookup, &glyphs));
+        for g in glyphs {
             lines.extend(full_lines(
                 &format!("alt {lookup} {g}"),
                 GlyphId(0),
@@ -243,8 +273,15 @@ pub fn sofel_lines(font: &Font<'_>, num_glyphs: u32, bounds: bool) -> Vec<String
     }
 
     // GPOS optical bounds
+    for lookup in 0..lookup_count(font, LayoutTable::Gpos) {
+        lines.push(probe_line(
+            "GPOS",
+            lookup,
+            &lookup_probes(hb, "GPOS", lookup),
+        ));
+    }
     if bounds {
-        lines.extend(bound_lines(font, num_glyphs));
+        lines.extend(bound_lines(font, hb));
     }
 
     // feat
@@ -282,9 +319,10 @@ pub fn sofel_lines(font: &Font<'_>, num_glyphs: u32, bounds: bool) -> Vec<String
     lines
 }
 
-/// The `bound` lines: every GPOS lookup, glyph and direction, at the
+/// The `bound` lines: every GPOS lookup, glyph of its `probe` line of
+/// `hb` and direction, at the
 /// upem without ppem and at twice the upem with ppem 12, when not 0.
-pub fn bound_lines(font: &Font<'_>, num_glyphs: u32) -> Vec<String> {
+pub fn bound_lines(font: &Font<'_>, hb: &HbFace) -> Vec<String> {
     let lookups = lookup_count(font, LayoutTable::Gpos);
     if lookups == 0 {
         return Vec::new();
@@ -307,12 +345,14 @@ pub fn bound_lines(font: &Font<'_>, num_glyphs: u32) -> Vec<String> {
             );
             (0..lookups)
                 .flat_map(move |lookup| {
-                    (0..num_glyphs).flat_map(move |g| {
-                        directions.into_iter().filter_map(move |(direction, d)| {
-                            let v = query.optical_bound(lookup, direction, GlyphId(g));
-                            (v != 0).then(|| format!("bound {ppem} {lookup} {g} {d} {v}"))
+                    lookup_probes(hb, "GPOS", lookup)
+                        .into_iter()
+                        .flat_map(move |g| {
+                            directions.into_iter().filter_map(move |(direction, d)| {
+                                let v = query.optical_bound(lookup, direction, GlyphId(g));
+                                (v != 0).then(|| format!("bound {ppem} {lookup} {g} {d} {v}"))
+                            })
                         })
-                    })
                 })
                 .collect::<Vec<_>>()
         })

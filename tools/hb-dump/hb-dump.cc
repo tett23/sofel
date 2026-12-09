@@ -478,13 +478,19 @@
  *                     n and 0xFFFF, when the total is not 0, at start 0
  *                     with the total as the capacity and at start 1 with
  *                     capacity 1)
+ *   probe <table> <lookup> <g>,... | -
+ *                     (the glyphs a lookup is queried with, before its alt
+ *                     or bound lines: of the glyphs
+ *                     hb_ot_layout_lookup_collect_glyphs gives as its
+ *                     input, 2048 / lookups (8 to 64) spread over them,
+ *                     and 512 / lookups (4 to 16) spread over the face)
  *   alt <lookup> <g> <start> <capacity> <written> <total> <glyph>...
  *                     (hb_ot_layout_lookup_get_glyph_alternates of every
- *                     GSUB lookup and the glyphs 0 to n - 1, when the
+ *                     GSUB lookup and the glyphs of its probe line, when the
  *                     total is not 0, as for attach)
  *   bound <ppem> <lookup> <g> <direction> <value>
  *                     (hb_ot_layout_lookup_get_optical_bound of every
- *                     GPOS lookup, the glyphs 0 to n - 1 and the
+ *                     GPOS lookup, the glyphs of its probe line and the
  *                     directions LTR, RTL, TTB and BTT (4 to 7), when
  *                     not 0, with the scale of the upem and no ppem
  *                     (ppem 0) and twice the upem with ppem 12)
@@ -3246,6 +3252,39 @@ static void layout_queries_full (const char *prefix, query_t query)
   layout_queries_page<hb_codepoint_t> (prefix, 1, 1, query, layout_queries_print_u);
 }
 
+/* --layout-queries: the glyphs a lookup is queried with, printed as
+ * `probe TABLE LOOKUP g,g,...`: some of the glyphs the lookup takes as
+ * input (spread over them in order) and some glyphs spread over the
+ * face. The counts shrink as the table has more lookups (from 64 and 16
+ * down to 8 and 4), so that a face costs a bounded number of queries. */
+static std::vector<hb_codepoint_t> layout_queries_probes (hb_face_t *face, hb_tag_t table,
+							  unsigned lookup, unsigned lookups,
+							  unsigned glyphs)
+{
+  std::vector<hb_codepoint_t> input, out;
+  hb_set_t *set = hb_set_create ();
+  hb_ot_layout_lookup_collect_glyphs (face, table, lookup, nullptr, set, nullptr, nullptr);
+  for (hb_codepoint_t g = HB_SET_VALUE_INVALID; hb_set_next (set, &g);)
+    if (g < glyphs) input.push_back (g);
+  hb_set_destroy (set);
+  size_t covered = hb_clamp (2048u / lookups, 8u, 64u);
+  unsigned spread = hb_clamp (512u / lookups, 4u, 16u);
+  size_t n = input.size ();
+  size_t take = n < covered ? n : covered;
+  for (size_t k = 0; k < take; k++)
+    out.push_back (input[(size_t) ((uint64_t) k * n / take)]);
+  unsigned even = glyphs < spread ? glyphs : spread;
+  for (unsigned k = 0; k < even; k++)
+    out.push_back ((hb_codepoint_t) ((uint64_t) k * glyphs / even));
+  std::sort (out.begin (), out.end ());
+  out.erase (std::unique (out.begin (), out.end ()), out.end ());
+  printf ("probe %c%c%c%c %u ", HB_UNTAG (table), lookup);
+  for (size_t i = 0; i < out.size (); i++) printf (i ? ",%u" : "%u", out[i]);
+  if (out.empty ()) printf ("-");
+  printf ("\n");
+  return out;
+}
+
 static int dump_layout_queries (hb_blob_t *blob)
 {
   static const hb_tag_t tables[2] = {HB_OT_TAG_GSUB, HB_OT_TAG_GPOS};
@@ -3357,7 +3396,7 @@ static int dump_layout_queries (hb_blob_t *blob)
     /* GSUB alternates */
     unsigned gsub_lookups = hb_ot_layout_table_get_lookup_count (face, HB_OT_TAG_GSUB);
     for (unsigned l = 0; l < gsub_lookups; l++)
-      for (hb_codepoint_t g = 0; g < glyphs; g++)
+      for (hb_codepoint_t g : layout_queries_probes (face, HB_OT_TAG_GSUB, l, gsub_lookups, glyphs))
       {
 	char prefix[48];
 	snprintf (prefix, sizeof prefix, "alt %u %u", l, g);
@@ -3370,13 +3409,16 @@ static int dump_layout_queries (hb_blob_t *blob)
     int upem = (int) hb_face_get_upem (face);
     static const hb_direction_t directions[4] = {HB_DIRECTION_LTR, HB_DIRECTION_RTL,
 						 HB_DIRECTION_TTB, HB_DIRECTION_BTT};
+    std::vector<std::vector<hb_codepoint_t>> gpos_probes;
+    for (unsigned l = 0; l < gpos_lookups; l++)
+      gpos_probes.push_back (layout_queries_probes (face, HB_OT_TAG_GPOS, l, gpos_lookups, glyphs));
     for (unsigned s = 0; s < 2 && gpos_lookups; s++)
     {
       hb_font_t *font = hb_font_create (face);
       hb_font_set_scale (font, (s + 1) * upem, (s + 1) * upem);
       if (s) hb_font_set_ppem (font, 12, 12);
       for (unsigned l = 0; l < gpos_lookups; l++)
-	for (hb_codepoint_t g = 0; g < glyphs; g++)
+	for (hb_codepoint_t g : gpos_probes[l])
 	  for (unsigned d = 0; d < 4; d++)
 	  {
 	    hb_position_t v = hb_ot_layout_lookup_get_optical_bound (font, l, directions[d], g);

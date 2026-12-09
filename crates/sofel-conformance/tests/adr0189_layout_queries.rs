@@ -21,6 +21,9 @@ mod fixture;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Instant;
 
 use sofel_conformance::layout_queries::{HbFace, bound_lines, is_bound, parse, sofel_lines};
 use sofel_conformance::{fonts, paths};
@@ -92,22 +95,40 @@ fn first_difference(hb: &[String], ours: &[String]) -> Option<String> {
         })
 }
 
-/// Compares every face of `path` (whose bytes are `bytes`); `bounds`
-/// selects the `bound` lines (I3) instead of the others (I2).
-fn compare(id: &str, path: &Path, bytes: &[u8], bounds: bool) -> (usize, Vec<String>) {
+/// The failures of the I2 lines and of the I3 (`bound`) lines, from one
+/// `hb-dump` pass per font.
+#[derive(Default)]
+struct Failures {
+    faces: usize,
+    i2: Vec<String>,
+    i3: Vec<String>,
+}
+
+impl Failures {
+    fn merge(mut self, other: Failures) -> Failures {
+        self.faces += other.faces;
+        self.i2.extend(other.i2);
+        self.i3.extend(other.i3);
+        self
+    }
+}
+
+/// Compares every face of `path` (whose bytes are `bytes`) for I2 and I3.
+fn compare(id: &str, path: &Path, bytes: &[u8]) -> Failures {
     let faces = hb_faces(path);
-    let failures = faces
-        .iter()
-        .filter_map(|face| {
-            let hb: Vec<String> = face
-                .lines
-                .iter()
-                .filter(|l| is_bound(l) == bounds)
-                .cloned()
-                .collect();
-            let ours = match Font::new(bytes, face.index) {
-                Ok(font) if bounds => bound_lines(&font, face.num_glyphs),
-                Ok(font) => sofel_lines(&font, face.num_glyphs, false),
+    let side = |face: &HbFace, bounds: bool| -> Option<String> {
+        let hb: Vec<String> = face
+            .lines
+            .iter()
+            .filter(|l| is_bound(l) == bounds)
+            .cloned()
+            .collect();
+        // A face without `head` opens as for shaping, with HarfBuzz's
+        // default upem.
+        let ours =
+            match Font::new(bytes, face.index).or_else(|_| Font::for_shaping(bytes, face.index)) {
+                Ok(font) if bounds => bound_lines(&font, face),
+                Ok(font) => sofel_lines(&font, face, false),
                 Err(e) => {
                     return Some(format!(
                         "{id}#{}: sofel cannot open the face: {e:?}",
@@ -115,10 +136,13 @@ fn compare(id: &str, path: &Path, bytes: &[u8], bounds: bool) -> (usize, Vec<Str
                     ));
                 }
             };
-            first_difference(&hb, &ours).map(|d| format!("{id}#{}: {d}", face.index))
-        })
-        .collect();
-    (faces.len(), failures)
+        first_difference(&hb, &ours).map(|d| format!("{id}#{}: {d}", face.index))
+    };
+    Failures {
+        faces: faces.len(),
+        i2: faces.iter().filter_map(|f| side(f, false)).collect(),
+        i3: faces.iter().filter_map(|f| side(f, true)).collect(),
+    }
 }
 
 fn report(what: &str, faces: usize, failures: &[String]) {
@@ -133,54 +157,92 @@ fn report(what: &str, faces: usize, failures: &[String]) {
     );
 }
 
-fn test_fonts_agree(bounds: bool) -> (usize, Vec<String>) {
-    let testdata = paths::testdata();
-    test_fonts()
-        .iter()
-        .fold((0, Vec::new()), |(n, mut all), path| {
-            let bytes = std::fs::read(path).unwrap();
-            let (faces, failures) = compare(&fonts::id(path, &testdata), path, &bytes, bounds);
-            all.extend(failures);
-            (n + faces, all)
-        })
+/// Runs `check` on every item on all cores and merges the results.
+fn parallel<T: Sync>(items: &[T], check: impl Fn(&T) -> Failures + Sync) -> Failures {
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let next = AtomicUsize::new(0);
+    std::thread::scope(|s| {
+        let workers: Vec<_> = (0..threads)
+            .map(|_| {
+                s.spawn(|| {
+                    let mut all = Failures::default();
+                    while let Some(item) = items.get(next.fetch_add(1, Ordering::Relaxed)) {
+                        all = all.merge(check(item));
+                    }
+                    all
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .map(|w| w.join().unwrap())
+            .fold(Failures::default(), Failures::merge)
+    })
 }
 
-fn fixtures_agree(bounds: bool) -> (usize, Vec<String>) {
-    fixture::cases()
-        .iter()
-        .fold((0, Vec::new()), |(n, mut all), (name, bytes)| {
-            let path = temp_font(&format!("{name}-{bounds}"), bytes);
-            let (faces, failures) = compare(name, &path, bytes, bounds);
+/// The test fonts, compared once for both I2 and I3.
+fn test_fonts_agree() -> &'static Failures {
+    static RESULT: OnceLock<Failures> = OnceLock::new();
+    RESULT.get_or_init(|| {
+        let testdata = paths::testdata();
+        let fonts = test_fonts();
+        let started = Instant::now();
+        let result = parallel(&fonts, |path| {
+            let bytes = std::fs::read(path).unwrap();
+            let t = Instant::now();
+            let failures = compare(&fonts::id(path, &testdata), path, &bytes);
+            if t.elapsed().as_secs() >= 5 {
+                eprintln!("slow: {} in {:.1?}", path.display(), t.elapsed());
+            }
+            failures
+        });
+        eprintln!(
+            "{} fonts, {} faces in {:.1?}",
+            fonts.len(),
+            result.faces,
+            started.elapsed()
+        );
+        result
+    })
+}
+
+/// The boundary fonts, compared once for both I2 and I3.
+fn fixtures_agree() -> &'static Failures {
+    static RESULT: OnceLock<Failures> = OnceLock::new();
+    RESULT.get_or_init(|| {
+        parallel(&fixture::cases(), |(name, bytes)| {
+            let path = temp_font(name, bytes);
+            let failures = compare(name, &path, bytes);
             std::fs::remove_file(path).ok();
-            all.extend(failures);
-            (n + faces, all)
+            failures
         })
+    })
 }
 
 #[test]
 fn adr0189_i2_test_fonts_agree_with_harfbuzz() {
-    let (faces, failures) = test_fonts_agree(false);
-    assert!(faces >= 300, "found only {faces} faces");
-    report("I2 test fonts", faces, &failures);
+    let r = test_fonts_agree();
+    assert!(r.faces >= 300, "found only {} faces", r.faces);
+    report("I2 test fonts", r.faces, &r.i2);
 }
 
 #[test]
 fn adr0189_i3_test_fonts_optical_bounds_agree_with_harfbuzz() {
-    let (faces, failures) = test_fonts_agree(true);
-    assert!(faces >= 300, "found only {faces} faces");
-    report("I3 test fonts", faces, &failures);
+    let r = test_fonts_agree();
+    assert!(r.faces >= 300, "found only {} faces", r.faces);
+    report("I3 test fonts", r.faces, &r.i3);
 }
 
 #[test]
 fn adr0189_i2_boundary_fonts_agree_with_harfbuzz() {
-    let (faces, failures) = fixtures_agree(false);
-    assert_eq!(faces, fixture::cases().len());
-    report("I2 boundary fonts", faces, &failures);
+    let r = fixtures_agree();
+    assert_eq!(r.faces, fixture::cases().len());
+    report("I2 boundary fonts", r.faces, &r.i2);
 }
 
 #[test]
 fn adr0189_i3_boundary_fonts_optical_bounds_agree_with_harfbuzz() {
-    let (faces, failures) = fixtures_agree(true);
-    assert_eq!(faces, fixture::cases().len());
-    report("I3 boundary fonts", faces, &failures);
+    let r = fixtures_agree();
+    assert_eq!(r.faces, fixture::cases().len());
+    report("I3 boundary fonts", r.faces, &r.i3);
 }
