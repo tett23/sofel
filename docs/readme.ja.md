@@ -70,6 +70,7 @@ C ABIには位置の作成、座標の取得、Variationの文字列変換、軸
 さらに、メトリクス、基準線、輪郭、シェーピング、塗りの既存関数には位置の引数を追加した。
 C API の `sofel_scale_create_with_ppem` は、シェーピング用スケールに横と縦の ppem を指定する（[ADR 0052](adr/0052-c-shaping-ppem.md)）。従来の `sofel_scale_create` と NULL のスケールでは両軸とも 0 になる。
 Rust の `Font::feature_tags` と C の `sofel_font_feature_tags` は、GSUB と GPOS の機能タグを表ごとに、レコード順と重複を保って部分取得する。C では容量 0 と NULL の配列で総数だけを取得できる（[ADR 0075](adr/0075-layout-feature-tags.md)）。
+`Font` の表の問い合わせは、`meta` のタグとデータ、GPOS の `size` の値、GDEF のグリフのクラスとクラスのグリフと取り付けの点、`ssXX` と `cvXX` の名前 ID と文字、GSUB の代わりのグリフ、`feat` の機能の種類と設定を返し、`LayoutQueries::optical_bound` は GPOS の光学的な境界を返す。C ABI の `sofel_font_meta_tags` などと `sofel_layout_optical_bound` も同じ値を返す（[ADR 0189](adr/0189-layout-and-aat-query-apis.md)）。
 レイアウト問い合わせ（[ADR 0062](adr/0062-layout-query-device-adjustments.md)）は、Rust の `Instance::layout_queries` に位置、スケール、横と縦の ppem を渡す。GPOS、GDEF の合字キャレット、BASE、MATH は同じ Device 評価を使い、MATH の定数、グリフの値、カーニング、異体グリフと組み立て部品を取得する。C ABI の `sofel_layout_ligature_carets` と `sofel_math_*` は列の開始位置、容量、格納件数、総数を分けて返す。`HbScale::with_ptem` と `sofel_scale_create_with_ptem` は、スタイルの光学サイズを問い合わせるためのポイントサイズを渡す。
 MATH の値は HarfBuzz の `hb_ot_math_*` と照合し、Cambria Math の定数の入れかえも HarfBuzz と同じく行う。JSTF は、Rust の `Font::jstf` と C の `sofel_jstf_*` で、文字体系、伸ばしのグリフ、言語、段ごとの lookup の番号を引ける（[ADR 0114](adr/0114-math-conformance-and-jstf-queries.md)）。
 可変フォントの位置を指定すると、HVARとVVARの送り幅、gvarの幻の点から求める送り幅とグリフの箱、VORGとVVARの縦原点、MVARのメトリクス、BASEのVariationIndexを評価する。FreeTypeの方針ではgvarの輪郭とCFF2の輪郭を位置に応じて描き、HarfBuzzの方針ではFeatureVariationsとGPOSのVariationIndexをシェーピングに適用する。COLRv1の塗りとクリップの箱にも位置を反映する。

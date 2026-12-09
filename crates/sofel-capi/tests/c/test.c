@@ -122,6 +122,33 @@ static void check_declarations(void) {
       sofel_font_table;
   int32_t (*feature_tags)(const sofel_font_t *, uint32_t, uint32_t, uint32_t *, uint32_t,
                           uint32_t *, uint32_t *) = sofel_font_feature_tags;
+  /* sofel ADR 0189 */
+  int32_t (*meta_tags)(const sofel_font_t *, uint32_t, uint32_t *, uint32_t, uint32_t *,
+                       uint32_t *) = sofel_font_meta_tags;
+  int32_t (*meta_entry)(const sofel_font_t *, uint32_t, const uint8_t **, size_t *) =
+      sofel_font_meta_entry;
+  int32_t (*size_params)(const sofel_font_t *, sofel_size_params_t *) = sofel_font_size_params;
+  int32_t (*glyph_class)(const sofel_font_t *, uint32_t, uint16_t *) = sofel_font_glyph_class;
+  int32_t (*glyphs_in_class)(const sofel_font_t *, uint16_t, uint32_t, sofel_glyph_range_t *,
+                             uint32_t, uint32_t *, uint32_t *) = sofel_font_glyphs_in_class;
+  int32_t (*feature_name_ids)(const sofel_font_t *, uint32_t, uint32_t,
+                              sofel_feature_name_ids_t *) = sofel_font_feature_name_ids;
+  int32_t (*feature_characters)(const sofel_font_t *, uint32_t, uint32_t, uint32_t, uint32_t *,
+                                uint32_t, uint32_t *, uint32_t *) =
+      sofel_font_feature_characters;
+  int32_t (*attach_points)(const sofel_font_t *, uint32_t, uint32_t, uint16_t *, uint32_t,
+                           uint32_t *, uint32_t *) = sofel_font_attach_points;
+  int32_t (*glyph_alternates)(const sofel_font_t *, uint32_t, uint32_t, uint32_t, uint32_t *,
+                              uint32_t, uint32_t *, uint32_t *) = sofel_font_glyph_alternates;
+  int32_t (*aat_types)(const sofel_font_t *, uint32_t, uint16_t *, uint32_t, uint32_t *,
+                       uint32_t *) = sofel_font_aat_feature_types;
+  int32_t (*aat_name_id)(const sofel_font_t *, uint16_t, uint16_t *) =
+      sofel_font_aat_feature_name_id;
+  int32_t (*aat_selectors)(const sofel_font_t *, uint16_t, uint32_t, sofel_aat_selector_t *,
+                           uint32_t, uint32_t *, uint32_t *, uint32_t *) =
+      sofel_font_aat_feature_selectors;
+  int32_t (*optical_bound)(const sofel_font_t *, const sofel_location_t *, const sofel_scale_t *,
+                           uint32_t, int32_t, uint32_t, int32_t *) = sofel_layout_optical_bound;
   sofel_outline_scratch_t *(*scratch_create)(void) = sofel_outline_scratch_create;
   void (*scratch_destroy)(sofel_outline_scratch_t *) = sofel_outline_scratch_destroy;
   int32_t (*pixel_scale)(const sofel_font_t *, uint16_t, uint16_t, int32_t *, int32_t *) =
@@ -225,6 +252,13 @@ static void check_declarations(void) {
       (const void *)nominal_glyph,   (const void *)variation_glyph,
       (const void *)h_advance,       (const void *)table,
       (const void *)feature_tags,
+      (const void *)meta_tags,       (const void *)meta_entry,
+      (const void *)size_params,     (const void *)glyph_class,
+      (const void *)glyphs_in_class, (const void *)feature_name_ids,
+      (const void *)feature_characters, (const void *)attach_points,
+      (const void *)glyph_alternates, (const void *)aat_types,
+      (const void *)aat_name_id,     (const void *)aat_selectors,
+      (const void *)optical_bound,
       (const void *)ft_bearing,
       (const void *)ft_h_advance,    (const void *)ft_top_bearing,
       (const void *)scratch_create,  (const void *)scratch_destroy,

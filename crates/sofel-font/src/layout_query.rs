@@ -6,10 +6,8 @@ use sofel_geom::tan;
 use sofel_read::{
     GlyphId, Tag,
     base::BaseCoord,
-    be,
     device::Device,
     gdef::{CaretValue, Gdef},
-    layout::LayoutTable,
     math::{Corner, Math, MathGlyphConstruction, MathValue},
     post::Post,
     stat::{AxisValue, Stat},
@@ -203,17 +201,7 @@ impl<'font, 'data, 'loc, 'source> LayoutQueries<'font, 'data, 'loc, 'source> {
     }
 
     fn gpos_design_size(&self) -> Option<u16> {
-        let table = LayoutTable::new(self.font().table(Tag::new(b"GPOS"))?).ok()?;
-        let features = table.feature_list().ok().flatten()?;
-        (0..features.len()).find_map(|index| {
-            if features.tag(index)? != Tag::new(b"size") {
-                return None;
-            }
-            let feature = features.feature(index).ok().flatten()?;
-            let offset = usize::from(feature.feature_params_offset());
-            let design_size = be::u16_at(feature.data(), offset)?;
-            (design_size != 0).then_some(design_size)
-        })
+        self.font().size_params().map(|params| params.design_size)
     }
 
     /// A HarfBuzz style tag at this font location.
@@ -655,4 +643,136 @@ impl<'font, 'data, 'loc, 'source> LayoutQueries<'font, 'data, 'loc, 'source> {
             })
             .collect()
     }
+
+    /// The optical bound of `glyph` at the margin of a line in
+    /// `direction`, from GPOS lookup `lookup`
+    /// (`hb_ot_layout_lookup_get_optical_bound`, sofel ADR 0189): the
+    /// value of the first SinglePos subtable (through extensions) that
+    /// covers the glyph, scaled and with its Device and variation deltas
+    /// as shaping applies it, then the x placement (left to right), the
+    /// x advance less the x placement (right to left), the y placement
+    /// (top to bottom) or the y advance less the y placement (bottom to
+    /// top). Negative values stick out of the margin. 0 for a lookup past
+    /// the lookups, other lookup types and glyphs no subtable covers.
+    pub fn optical_bound(&self, lookup: u32, direction: TextDirection, glyph: GlyphId) -> i32 {
+        use sofel_read::gpos::{self, PosSubtable};
+        let Some(lookup) = self.font().layout_lookup(crate::LayoutTable::Gpos, lookup) else {
+            return 0;
+        };
+        let value = (0..lookup.num_subtables()).find_map(|i| match gpos::subtable(&lookup, i) {
+            Ok(PosSubtable::Single { coverage, value }) => coverage.get(glyph).map(|_| value),
+            Ok(PosSubtable::SingleArray { coverage, values }) => coverage
+                .get(glyph)
+                .and_then(|index| values.get(sofel_read::be::to_usize(index))),
+            _ => None,
+        });
+        let pos = value.map_or_else(OpticalPos::default, |v| self.single_value(&v, direction));
+        match direction {
+            TextDirection::Ltr => pos.x_offset,
+            TextDirection::Rtl => pos.x_advance.saturating_sub(pos.x_offset),
+            TextDirection::Ttb => pos.y_offset,
+            TextDirection::Btt => pos.y_advance.saturating_sub(pos.y_offset),
+        }
+    }
+
+    /// A SinglePos ValueRecord added to a zero position, as shaping in
+    /// `direction` adds it (`ValueFormat::apply_value`).
+    fn single_value(
+        &self,
+        v: &sofel_read::gpos::ValueRecord<'_>,
+        direction: TextDirection,
+    ) -> OpticalPos {
+        use sofel_read::gpos::ValueFormat as F;
+        let f = v.format.0;
+        let has = |bit: u16| f & bit != 0;
+        let horizontal = matches!(direction, TextDirection::Ltr | TextDirection::Rtl);
+        let scaled = OpticalPos {
+            x_offset: if has(F::X_PLACEMENT) {
+                self.scale.em_scale_x(i32::from(v.x_placement))
+            } else {
+                0
+            },
+            y_offset: if has(F::Y_PLACEMENT) {
+                self.scale.em_scale_y(i32::from(v.y_placement))
+            } else {
+                0
+            },
+            x_advance: if has(F::X_ADVANCE) && horizontal {
+                self.scale.em_scale_x(i32::from(v.x_advance))
+            } else {
+                0
+            },
+            // y advances grow downward, font space upward.
+            y_advance: if has(F::Y_ADVANCE) && !horizontal {
+                0i32.saturating_sub(self.scale.em_scale_y(i32::from(v.y_advance)))
+            } else {
+                0
+            },
+        };
+        let nonzero = self.instance.location().hb_nonzero();
+        let use_x = self.x_ppem != 0 || nonzero;
+        let use_y = self.y_ppem != 0 || nonzero;
+        if !v.format.has_device() || (!use_x && !use_y) {
+            return scaled;
+        }
+        let x = |bit: u16, device: &Option<Device<'_>>, on: bool| {
+            if has(bit) && on {
+                self.x_device_delta(device.as_ref())
+            } else {
+                0
+            }
+        };
+        let y = |bit: u16, device: &Option<Device<'_>>, on: bool| {
+            if has(bit) && on {
+                self.y_device_delta(device.as_ref())
+            } else {
+                0
+            }
+        };
+        OpticalPos {
+            x_offset: scaled.x_offset.saturating_add(x(
+                F::X_PLACEMENT_DEVICE,
+                &v.x_placement_device,
+                use_x,
+            )),
+            y_offset: scaled.y_offset.saturating_add(y(
+                F::Y_PLACEMENT_DEVICE,
+                &v.y_placement_device,
+                use_y,
+            )),
+            x_advance: scaled.x_advance.saturating_add(x(
+                F::X_ADVANCE_DEVICE,
+                &v.x_advance_device,
+                horizontal && use_x,
+            )),
+            y_advance: scaled.y_advance.saturating_sub(y(
+                F::Y_ADVANCE_DEVICE,
+                &v.y_advance_device,
+                !horizontal && use_y,
+            )),
+        }
+    }
+}
+
+/// The direction of a line, whose margin [`LayoutQueries::optical_bound`]
+/// is at the start of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum TextDirection {
+    /// Left to right: the left edge.
+    Ltr,
+    /// Right to left: the right edge.
+    Rtl,
+    /// Top to bottom: the top edge.
+    Ttb,
+    /// Bottom to top: the bottom edge.
+    Btt,
+}
+
+/// The position one SinglePos value gives a glyph.
+#[derive(Clone, Copy, Debug, Default)]
+struct OpticalPos {
+    x_offset: i32,
+    y_offset: i32,
+    x_advance: i32,
+    y_advance: i32,
 }
