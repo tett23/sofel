@@ -114,9 +114,54 @@ pub(crate) struct Gsubgpos<'a> {
     pub gsub: bool,
 }
 
+/// Whether a list's count and records fit in the view (`ArrayOf::sanitize_shallow`).
+fn list_fits(list: D<'_>, record: usize) -> bool {
+    usize::from(list.u16(0))
+        .checked_mul(record)
+        .and_then(|n| n.checked_add(2))
+        .is_some_and(|n| n <= list.0.len())
+}
+
+/// Whether the list at the 16-bit offset at `at16`, or at the 32-bit
+/// offset at `at32` when that is used, is null or fits. As in
+/// `GSUBGPOS::sanitize`, a non-null 32-bit offset of version 1.2 decides
+/// alone, and an offset past the table fails.
+fn list_sanitizes(d: D<'_>, wide: bool, at16: usize, at32: usize, record: usize) -> bool {
+    let off = if wide && d.u32(at32) != 0 {
+        d.u32(at32)
+    } else {
+        u32::from(d.u16(at16))
+    };
+    off == 0 || list_fits(d.at(off as usize), record)
+}
+
+/// Whether HarfBuzz's sanitizer can accept a GSUB or GPOS table: the
+/// version is 1.x, the header fits, and the ScriptList, FeatureList and
+/// LookupList arrays fit in the table (`GSUBGPOS::sanitize`). A table that
+/// fails is the empty blob to HarfBuzz, which fails the subset
+/// (`_hb_subset_table`). The records' targets are not checked here.
+pub(crate) fn sanitizes(data: &[u8]) -> bool {
+    let d = D(data);
+    let version = d.u32(0);
+    let size = match version {
+        0x0001_0000 => 10,
+        0x0001_0001 => 14,
+        v if v >> 16 == 1 => 26,
+        _ => return false,
+    };
+    let wide = version >= 0x0001_0002;
+    let lookup_record = if wide && d.u32(22) != 0 { 4 } else { 2 };
+    data.len() >= size
+        && list_sanitizes(d, wide, 4, 14, 6)
+        && list_sanitizes(d, wide, 6, 18, 6)
+        && list_sanitizes(d, wide, 8, 22, lookup_record)
+}
+
 impl<'a> Gsubgpos<'a> {
-    /// The table read from `data`.
+    /// The table read from `data`: the empty table when HarfBuzz's
+    /// sanitizer rejects it (`sanitizes`), as HarfBuzz's accelerator sees it.
     pub fn new(data: &'a [u8], gsub: bool) -> Gsubgpos<'a> {
+        let data = if sanitizes(data) { data } else { &[] };
         Gsubgpos { d: D(data), gsub }
     }
 
