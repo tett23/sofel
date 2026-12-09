@@ -34,3 +34,11 @@ HarfBuzz 15.1.0 の `GSUBGPOS::sanitize` はこの GSUB を拒み、`hb-subset` 
 このフォントの post の版は 0xFFFFFFFF である。
 HarfBuzz 15.1.0 の `post::sanitize` はこの post を拒み、`hb-subset` はこのフォントのサブセット化に失敗する。
 `tests/adr0022_post_sanitize.rs` が、サブセット化が失敗することを確かめるのに使う（[root ADR 0022](../../../../docs/adr/0022-subsetting.md)）。
+
+## adr0022-fuzz-base-version.bin
+
+`subset` の fuzz の対象が PR #532 の CI の実行 48312773993 で見つけた入力（artifact `fuzz-artifacts-subset` の `crash-4f805bfd80e9c169ace1df231d471fa3ef833108`、166 バイト）から、先頭の 6 バイトの設定を除いたフォントである。
+除いた 6 バイトは `00 00 40 00 00 09` で、fuzz の対象はこれを flags 0、グリフ 0x4000、Unicode 0x20 から 0x29 として読む。
+このフォントの BASE の版は 0xFFFF0000 である。
+HarfBuzz 15.1.0 の `BASE::sanitize` はこの BASE を拒み、`hb-subset` はこのフォントのサブセット化に失敗する（BASE を除くと成功する）。
+`tests/adr0022_header_sanitize.rs` が、サブセット化が BASE の `Malformed` を返すことを確かめるのに使う（[root ADR 0022](../../../../docs/adr/0022-subsetting.md)）。
