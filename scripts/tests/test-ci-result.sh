@@ -41,10 +41,15 @@ for value in success failure cancelled ''; do
     WASM_RESULT=skipped WASM_SIMD128_RESULT=skipped FUZZ_RESULT=skipped BENCH_RESULT=skipped CAPI_WASM_RESULT=skipped \
     run >/dev/null 2>&1 && { echo "ADR 0129 I3: accepted docs-only conformance $value" >&2; exit 1; }
 done
+# ADR 0199 I6: GitHub reports one result for the whole matrix, so one
+# failed or cancelled Linux job of a pull request fails ci-result.
+for value in failure cancelled; do
+  CONFORMANCE_RESULT=$value run >/dev/null 2>&1 && { echo "ADR 0199 I6: accepted conformance $value" >&2; exit 1; }
+done
 workflow="$root/.github/workflows/ci.yml"
 conformance=$(awk '/^  conformance:$/ { matched=1; next } matched && /^  [^ ]/ && !/^  #/ { exit } matched { print }' "$workflow")
-for line in "if: needs.changes.outputs.docs_only == 'false'" 'fail-fast: false' \
-  'os: [ubuntu-latest, macos-latest]' 'shard: [heavy, rest]'; do
+# The jobs of the matrix are checked by the ADR 0199 test.
+for line in "if: needs.changes.outputs.docs_only == 'false'" 'fail-fast: false'; do
   if ! grep -Fq "$line" <<<"$conformance"; then
     echo "ADR 0129 I2, I3: missing workflow condition $line" >&2; exit 1
   fi
@@ -54,3 +59,4 @@ if ! grep -Fq 'CONFORMANCE_RESULT: ${{ needs.conformance.result }}' "$workflow";
 fi
 echo 'ADR 0032 I4, I6, ADR 0034 I4: required job results'
 echo 'ADR 0129 I2, I3: conformance matrix results'
+echo 'ADR 0199 I6: a failed or cancelled conformance job fails ci-result'

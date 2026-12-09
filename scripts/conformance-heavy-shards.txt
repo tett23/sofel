@@ -1,0 +1,42 @@
+# ADR 0199: the heavy tests of scripts/test-conformance.sh split into the
+# Linux CI jobs heavy-1 and heavy-2. Rows are "<shard> <target> <test>";
+# a test missing here runs in heavy-2.
+#
+# Provisional. The seconds are estimates from the timestamps of the
+# ubuntu-latest heavy job of main run 48251557514 (job 148123176905),
+# where each executable ran its tests in one process; output buffering
+# makes them approximate. Sums: heavy-1 about 650 s, heavy-2 about 680 s.
+# Refine this table from the per-test timings of the heavy-1 and heavy-2
+# jobs.
+
+# about 461 s
+heavy-1 autohint adr0086_a1_three_property_configs_slots_and_bitmaps_all_targets
+# about 185 s
+heavy-1 cff_hint adr0064_i1_i2_cff_hinted_slots_and_bitmaps_match_freetype
+# under 2 s each
+heavy-1 autohint adr0064_i1_load_with_hint_auto_uses_the_automatic_hinter
+heavy-1 autohint adr0086_i1_i3_per_load_properties_preserve_defaults_and_do_not_leak
+heavy-1 autohint adr0086_i2_autofitter_darkening_matches_reference
+heavy-1 autohint adr0086_i2_darkening_all_roboto_glyphs_match_reference
+heavy-1 autohint adr0086_i2_equal_darkening_knots_and_y500_match_reference
+heavy-1 autohint adr0086_i2_fallback_style_matches_property_reference
+heavy-1 autohint adr0086_i2_xheight_load_matches_property_reference
+heavy-1 autohint adr0086_i4_invalid_darkening_curves_are_rejected_by_both_engines
+heavy-1 cff_hint adr0064_i1_i2_varc_slots_match_freetype
+heavy-1 cff_hint adr0086_i2_native_cff_darkening_matches_property_reference
+
+# about 165 s
+heavy-2 cff_hint adr0064_i1_i2_bare_cff_hinted_slots_and_bitmaps_match_freetype
+# about 155 s
+heavy-2 autohint adr0064_i1_i2_auto_hinted_slots_and_bitmaps_match_freetype
+heavy-2 ft_charmap_lookup adr0104_i1_i2_i5_charmap_lookups_match_freetype
+# about 80 s
+heavy-2 autohint adr0085_a1_gsub_hinted_slots_and_bitmaps_match_harfbuzz_freetype
+heavy-2 ft_charmap_lookup adr0104_i1_i2_upstream_declarations_hold_on_the_tag_trees
+# about 40 s
+heavy-2 cff_hint adr0086_i2_bare_cff_darkening_matches_freetype
+# under 2 s each
+heavy-2 cff_hint adr0064_i1_cff2_empty_coordinates_match_freetype
+heavy-2 cff_hint adr0086_a1_cff_darkening_corpus_all_targets
+heavy-2 ft_charmap_lookup adr0104_i1_i2_i5_built_fonts_match_freetype
+heavy-2 ft_charmap_lookup adr0175_i5_charmap_next_matches_freetype
