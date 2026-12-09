@@ -8,7 +8,7 @@ objects=$out.objects
 mkdir -p "$objects"
 
 flags="-std=c11 -O2 -ffp-contract=off -Dhidden= -fno-builtin
-  -Dsin=musl_sin -Dcos=musl_cos -Dtan=musl_tan -Dscalbn=musl_scalbn"
+  -Dscalbn=musl_scalbn"
 
 for name in sin cos tan __sin __cos __tan __rem_pio2 __rem_pio2_large scalbn; do
   # shellcheck disable=SC2086

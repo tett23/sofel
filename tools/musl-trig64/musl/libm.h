@@ -11,6 +11,17 @@
 #include <math.h>
 #include "endian.h"
 
+/* Rename the musl functions away from the host's after <math.h>: glibc's
+ * __MATHCALL_VEC pastes the function name into __DECL_SIMD_<name>, so a
+ * command-line -Dsin=musl_sin breaks its declarations. glibc also declares
+ * __sin, __cos and __tan, so the musl kernels are renamed too. */
+#define sin musl_sin
+#define cos musl_cos
+#define tan musl_tan
+#define __sin musl___sin
+#define __cos musl___cos
+#define __tan musl___tan
+
 #ifndef M_PI_2
 #define M_PI_2 1.57079632679489661923
 #endif
