@@ -109,3 +109,92 @@ pub fn check_glyph_coverage(data: &[u8], tables: u32, glyphs: u32) -> Result<(),
     }
     Ok(())
 }
+
+/// Validates a kerx table and reports every problem `Kerx::new` stops at
+/// (ADR 0192): the version, the subtable count, each subtable shorter
+/// than its 12-byte header or past the end of the table, and each
+/// version 3 coverage offset whose bit field does not fit.
+pub fn validate(data: &[u8], glyphs: u32, report: &mut dyn FnMut(Diagnostic)) {
+    if data.len() < 8 {
+        report(truncated(0, 8, data.len()));
+        return;
+    }
+    let version = be::u32_at(data, 0).unwrap_or_default();
+    if version >> 16 < 2 {
+        report(Diagnostic::new(
+            TAG,
+            0,
+            Kind::UnknownVersion { found: version },
+        ));
+    }
+    let count = be::u32_at(data, 4).unwrap_or_default();
+    if count > 1024 {
+        report(Diagnostic::new(TAG, 4, Kind::WorkLimitExceeded));
+        return;
+    }
+    let mut at = 8usize;
+    for _ in 0..count {
+        let Some(length) = be::u32_at(data, at) else {
+            report(truncated(at, 12, data.len().saturating_sub(at)));
+            return;
+        };
+        let length = be::to_usize(length);
+        if length < 12 {
+            report(truncated(at, 12, length));
+            // A length below 4 does not reach the next subtable.
+            if length < 4 {
+                return;
+            }
+        }
+        match at.checked_add(length).filter(|end| *end <= data.len()) {
+            Some(end) => at = end,
+            None => {
+                report(truncated(at, length, data.len().saturating_sub(at)));
+                return;
+            }
+        }
+    }
+    if version >> 16 >= 3 {
+        coverage(data, at, count, glyphs, report);
+    }
+}
+
+/// Every problem of the version 3 coverage array at `base`.
+fn coverage(
+    data: &[u8],
+    base: usize,
+    tables: u32,
+    glyphs: u32,
+    report: &mut dyn FnMut(Diagnostic),
+) {
+    let tail = data.get(base..).unwrap_or(&[]);
+    let Some(offsets) = be::chunks_at::<4>(tail, 0, be::to_usize(tables)) else {
+        report(truncated(
+            base,
+            be::to_usize(tables).saturating_mul(4),
+            tail.len(),
+        ));
+        return;
+    };
+    let length = glyphs.div_ceil(8);
+    for (i, offset) in offsets.iter().enumerate() {
+        let offset = u32::from_be_bytes(*offset);
+        if offset != 0
+            && offset != u32::MAX
+            && tail
+                .get(be::to_usize(offset)..)
+                .and_then(|s| s.get(..be::to_usize(length)))
+                .is_none()
+        {
+            report(Diagnostic::new(
+                TAG,
+                be::to_u32(base.saturating_add(i.saturating_mul(4))),
+                Kind::OffsetOutOfBounds {
+                    offset,
+                    length,
+                    available: be::to_u32(tail.len()),
+                },
+            ));
+        }
+    }
+}
