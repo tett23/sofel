@@ -1705,6 +1705,21 @@ int32_t sofel_font_sfnt_name(const sofel_font_t *font, size_t index, uint16_t id
                              const uint8_t **string, size_t *len);
 
 /*
+ * The language tag of `language_id` in a format 1 `name` table, as UTF-16BE
+ * bytes; *string points into the font's data. The ID must be above 0x8000
+ * and below 0x8000 plus the number of language tags. A tag whose string
+ * starts in the records or ends past the table is empty (root ADR 0193).
+ * SOFEL_ERROR_NOT_FOUND when the table is missing or not format 1, and
+ * SOFEL_ERROR_INVALID_ARGUMENT for any other ID.
+ *
+ * Rust: sofel_font::Font::sfnt_lang_tag
+ * HarfBuzz: none
+ * FreeType: FT_Get_Sfnt_LangTag
+ */
+int32_t sofel_font_sfnt_lang_tag(const sofel_font_t *font, uint16_t language_id,
+                                 const uint8_t **string, size_t *len);
+
+/*
  * The PostScript name as FreeType finds it at `location` (not NUL-terminated).
  * NULL selects the default location. SOFEL_ERROR_NOT_FOUND when there is none.
  *
@@ -4909,6 +4924,77 @@ int32_t sofel_face_h_advance(const sofel_face_t *face, uint32_t glyph,
 int32_t sofel_face_kerning(const sofel_face_t *face, uint32_t left,
                            uint32_t right, uint16_t ppem, uint32_t strike,
                            int32_t *x_26_6, int32_t *y_26_6);
+
+/* The name of the face's format, not NUL-terminated and static: TrueType,
+ * CFF, Type 1, CID Type 1, Type 42, PFR, BDF, PCF or Windows FNT
+ * (root ADR 0193).
+ * Rust: sofel_font::Face::font_format
+ * HarfBuzz: none
+ * FreeType: FT_Get_Font_Format
+ */
+int32_t sofel_face_font_format(const sofel_face_t *face, const uint8_t **name,
+                               size_t *len);
+
+/* The types of a BDF or PCF property, as FreeType's BDF_PROPERTY_TYPE_*. */
+#define SOFEL_BDF_PROPERTY_ATOM 1
+#define SOFEL_BDF_PROPERTY_INTEGER 2
+#define SOFEL_BDF_PROPERTY_CARDINAL 3
+
+/* The BDF or PCF property `name` with FreeType's type (root ADR 0193). An
+ * atom points into the face's data (NULL for a BDF atom without a value)
+ * with *value 0; an integer or cardinal is in *value with *atom NULL. A PCF
+ * face gives only atoms and integers. SOFEL_ERROR_NOT_FOUND for a name the
+ * face lacks and for a face that is not BDF or PCF.
+ * Rust: sofel_font::BitmapFace::bdf_property
+ * HarfBuzz: none
+ * FreeType: FT_Get_BDF_Property
+ */
+int32_t sofel_face_bdf_property(const sofel_face_t *face, const uint8_t *name,
+                                size_t name_len, int32_t *type,
+                                const uint8_t **atom, size_t *atom_len,
+                                int64_t *value);
+
+/* The CHARSET_ENCODING and CHARSET_REGISTRY strings of a BDF or PCF face,
+ * pointing into the face's data. SOFEL_ERROR_NOT_FOUND where FreeType gives
+ * NULL: a pair that is missing or not both strings with a value (a PCF
+ * pair of empty strings is found), and a face that is not BDF or PCF
+ * (root ADR 0193).
+ * Rust: sofel_font::BitmapFace::bdf_charset_id
+ * HarfBuzz: none
+ * FreeType: FT_Get_BDF_Charset_ID
+ */
+int32_t sofel_face_bdf_charset_id(const sofel_face_t *face,
+                                  const uint8_t **encoding, size_t *encoding_len,
+                                  const uint8_t **registry, size_t *registry_len);
+
+/* FreeType's charmaps of a BDF, PCF, FNT or FON face as (platform,
+ * encoding, format) triples: one for BDF and PCF, Unicode (3, 1) for an
+ * ISO 10646, ISO 8859-1 or ISO 646.1991-IRV charset, Adobe Standard (7, 0)
+ * for a BDF face without a charset pair, and (0, 0) otherwise; the format
+ * is -1. None for FNT and FON. *len is the count; SOFEL_ERROR_BUFFER_TOO_SMALL
+ * when it exceeds capacity. SOFEL_ERROR_NOT_FOUND for other faces
+ * (root ADR 0193).
+ * Rust: sofel_font::BitmapFace::ft_charmaps
+ * HarfBuzz: none
+ * FreeType: FT_Face->charmaps, FT_Get_CMap_Format
+ */
+int32_t sofel_face_bitmap_charmaps(const sofel_face_t *face, int32_t *out,
+                                   size_t capacity, size_t *len);
+
+/* Track kerning from the AFM attached to a Type 1 face, in 16.16 points at
+ * a 16.16 point size: of the TrackKern lines with `degree` the last
+ * counts, giving its smallest size's amount below that size, its largest
+ * size's amount above that size, and FreeType's interpolation between. A
+ * result outside 32 bits saturates. SOFEL_ERROR_NOT_FOUND when no line
+ * has the degree, no AFM is attached or the face is not Type 1
+ * (root ADR 0193).
+ * Rust: sofel_font::TrackKerning::track_kerning
+ * HarfBuzz: none
+ * FreeType: FT_Get_Track_Kerning
+ */
+int32_t sofel_face_track_kerning(const sofel_face_t *face,
+                                 int32_t point_size_16_16, int32_t degree,
+                                 int32_t *kerning_16_16);
 
 /* Creates an independent Type 1 face with copied AFM or PFM attachment.
  * Rust: sofel_font::OpenedFace::attach_afm, sofel_font::OpenedFace::attach_pfm

@@ -2,24 +2,37 @@
 
 use alloc::vec::Vec;
 
-pub use crate::noalloc::afm::{AfmError, validate};
+pub use crate::noalloc::afm::{AfmError, TrackKern, validate};
 use crate::noalloc::afm::{Pair, scan};
 
-/// Parsed AFM pair metrics, borrowing glyph names from the input.
+/// Parsed AFM pair metrics and track kerning, borrowing glyph names from
+/// the input.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Afm<'a> {
     pairs: Vec<Pair<'a>>,
+    tracks: Vec<TrackKern>,
 }
 
 impl<'a> Afm<'a> {
     /// Parse an AFM file with checked pair counts and a required end marker.
+    /// A malformed `TrackKern` section fails the whole file, as in FreeType
+    /// (root ADR 0193).
     ///
-    /// Allocates the table of kerning pairs (ADR 0094).
+    /// Allocates the tables of kerning pairs and track kerning lines (ADR 0094).
     pub fn parse(data: &'a [u8]) -> Result<Self, AfmError> {
         let mut pairs = Vec::new();
-        scan(data, &mut |pair| pairs.push(pair)).map_err(|_| AfmError)?;
+        let mut tracks = Vec::new();
+        scan(data, &mut |pair| pairs.push(pair), &mut |track| {
+            tracks.push(track)
+        })
+        .map_err(|_| AfmError)?;
         pairs.sort_by(|a, b| (a.left, a.right).cmp(&(b.left, b.right)));
-        Ok(Self { pairs })
+        Ok(Self { pairs, tracks })
+    }
+
+    /// The lines of the `TrackKern` section in file order (root ADR 0193).
+    pub fn track_kerns(&self) -> &[TrackKern] {
+        &self.tracks
     }
 
     /// Return the horizontal and vertical adjustment for two glyph names.

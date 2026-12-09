@@ -1,5 +1,6 @@
 //! Validators of the AAT tables that FreeType's gxvalid checks (ADR 0192):
-//! `feat`, `trak`, `bsln`, `opbd`, `prop` and `lcar`.
+//! `feat`, `trak`, `bsln`, `opbd`, `prop`, `lcar`, `just`, `mort`, `morx`
+//! and `kern`.
 //!
 //! Each validator reports an `Error` for what gxvalid rejects at its
 //! default level, and an `Warning` ([`Kind::AatStrictValue`] or
@@ -8,9 +9,16 @@
 //! test lists them. The work of each table is bounded by a budget that
 //! grows with its length.
 
+mod just;
+mod kern;
 mod lookup;
+mod morph;
+mod state;
 mod tables;
 
+pub use just::just;
+pub use kern::kern;
+pub use morph::{mort, morx};
 pub use tables::{bsln, feat, lcar, opbd, prop, trak};
 
 use crate::be::{to_u32, to_usize};
@@ -90,6 +98,7 @@ pub(crate) struct Sink<'r> {
     budget: usize,
     exhausted: bool,
     emitted: usize,
+    errors: usize,
 }
 
 impl<'r> Sink<'r> {
@@ -100,12 +109,21 @@ impl<'r> Sink<'r> {
             budget: len.saturating_mul(16).saturating_add(16_384),
             exhausted: false,
             emitted: 0,
+            errors: 0,
         }
     }
 
     pub(crate) fn emit(&mut self, at: usize, kind: Kind) {
         self.emitted = self.emitted.saturating_add(1);
+        if kind.severity() == crate::Severity::Error {
+            self.errors = self.errors.saturating_add(1);
+        }
         (self.report)(Diagnostic::new(self.tag, to_u32(at), kind));
+    }
+
+    /// The number of `Error`s reported so far.
+    pub(crate) fn errors(&self) -> usize {
+        self.errors
     }
 
     /// Spends `n` steps; false once the budget is spent, after one

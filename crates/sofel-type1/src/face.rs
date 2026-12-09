@@ -325,6 +325,15 @@ impl<'a> Type1Face<'a> {
         Ok(())
     }
 
+    /// The track kerning lines of the attached AFM, in file order (root
+    /// ADR 0193). `None` when no AFM is attached; PFM has none.
+    pub fn track_kerns(&self) -> Option<&[crate::afm::TrackKern]> {
+        match &self.attached {
+            Some(AttachedMetrics::Afm(afm)) => Some(afm.track_kerns()),
+            _ => None,
+        }
+    }
+
     /// The unscaled horizontal and vertical adjustment of a glyph pair.
     pub fn kerning(&self, left: usize, right: usize) -> (i32, i32) {
         match &self.attached {

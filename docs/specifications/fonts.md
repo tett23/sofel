@@ -41,18 +41,27 @@
 - BASEの検証器は、表に収まらないオフセットの先、タグで引く記録（BaseTagList、BaseScriptList、BaseLangSys、FeatMinMax）がタグの昇順でないこと、BaseValuesの座標の数とBaseTagListのタグの数の不一致、未知のBaseCoordの形式を `Error` に、`defaultBaselineIndex` がタグの数以上であることを `Warning` にする。ビューの `find` は、並びが乱れていてもHarfBuzzと同じ記録を返すように、HarfBuzzの二分探索（`hb_bsearch_impl`）と同じ順に調べる（[ADR 0017](../adr/0017-base-baselines.md)）。
 - MATHの検証器（[ADR 0022](../adr/0022-subsetting.md)）は、表に収まらないオフセットの先とDeviceの表、Coverageの壊れた形と並び、Coverageの番号で引く配列（MathItalicsCorrectionInfo、MathTopAccentAttachment、MathKernInfo、MathVariantsの縦と横）の長さとCoverageのグリフの数の不一致を `Error` に、変種と部品のグリフIDがグリフの数以上であることと `partFlags` の予約のビットを `Warning` にする。GDEF、GSUB、GPOSと同じく、たどる回数に表の大きさに比例する上限を設ける。
 - JSTFの検証器（[ADR 0114](../adr/0114-math-conformance-and-jstf-queries.md)）は、版が1.0でない表を `unknown_version`（`Error`）、見出しかJstfScriptRecordが表に収まらない表を `truncated`（`Error`）とし、ほかを調べない。版1.0の表では、表に収まらないオフセットの先（JstfScript、ExtenderGlyph、JstfLangSys、JstfPriority、JstfModList、JstfMax、JstfMaxのlookup）と、昇順に並ばないJstfScriptRecordとJstfLangSysRecordのタグ、GSUBとGPOSのlookupの数（表が無ければ0）以上のlookupの番号と、グリフの数以上の伸ばしのグリフID（`extender_glyph_out_of_range`）を `Error` にする。伸ばしのグリフIDは、ほかの表のグリフIDと違って `Warning` にしない。FreeTypeのotvalidが拒むからである（[ADR 0114](../adr/0114-math-conformance-and-jstf-queries.md)のI3）。JstfMaxのlookupは、GPOSのLookupListのlookupと同じく調べる。
-- AATの表の検証器（[ADR 0192](../adr/0192-aat-table-validators-and-gxvalid.md)）は、`sofel_read::aat_validate` の `feat`、`trak`、`bsln`、`opbd`、`prop`、`lcar` と、`kerx::validate` である。
-  `feat` から `lcar` までの6つは、FreeTypeのgxvalidが既定の水準で拒むものを `Error` に、より厳しい水準だけで拒むものを `Warning` にする。
+- AATの表の検証器（[ADR 0192](../adr/0192-aat-table-validators-and-gxvalid.md)）は、`sofel_read::aat_validate` の `feat`、`bsln`、`trak`、`just`、`mort`、`morx`、`kern`、`opbd`、`prop`、`lcar` と、`kerx::validate` である。
+  `feat` から `lcar` までの10は、FreeTypeのgxvalidが既定の水準で拒むものを `Error` に、より厳しい水準だけで拒むものを `Warning` にする。
   `Error` にするのは、表に収まらない読み取り（`truncated`）、未知の版と形式、gxvalidが許さない値（`aat_invalid_value`）、`name` の表に無いか範囲の外の名前ID（`name_id_missing`）、輪郭の点の数以上の制御点（`control_point_out_of_range`）、重なる部分（`subtables_overlap`）である。
-  `Warning` にするのは、グリフの数を超えるグリフID（0xFFFFを除く。`glyph_id_out_of_range`）と、lookupの二分探索の見出しの不一致、範囲や設定の並びの乱れ、Appleの機能の登録との食い違い（`aat_strict_value`）である。
+  `Warning` にするのは、グリフの数を超えるグリフID（0xFFFFを除く。`glyph_id_out_of_range`）と、lookupの二分探索の見出しの不一致、範囲や設定の並びの乱れ、Appleの機能の登録との食い違い、行の頭を指さない状態の移り先（`aat_strict_value`）である。
   lookupは形式0、2、4、6、8を読み、gxvalidと同じく、逆順の範囲は入れかえて読み、終わりの印（0xFFFF）を飛ばす。
+  状態表は、gxvalidと同じく、クラス、状態、項目を先頭から順に調べ、状態の移り先はたどらない。
+  このため、自分を指す状態表でも止まる。
+  `mort` と `morx` は、鎖と部分表の見出し、部分表の型（0から5。`mort` の型3は未知）、各型の状態表と項目と付属の表を調べる。
+  `kern` は、版0と版1の見出しと、形式0の対の並び、形式1の状態表と値の表、形式2のクラスの表と配列、形式3の配列を調べる。
+  `just` は、見出しと、方向ごとの幅の差のクラスタ、後処理の動作、クラスの状態表を調べる。
   制御点は、`glyf` の輪郭の点の数（合成グリフは部品の点の数の和）と比べ、`glyf` の無いフォントでは比べない。
   gxvalidの誤りは真似ない。
   排他的な機能の設定が偶数であることは拒まず、`feat` の未使用のビットが0であることも `Warning` にしない。
+  状態表の状態が2つより少ないことと、`morx` の版3は拒まない（HarfBuzzはどちらも読む）。
+  `morx` の文脈置換の32ビットの置換表のオフセットは32ビットで読み、挿入の表は挿入のグリフの表から数え、合字の動作の索引は動作の表の長さと比べる。
+  鎖の最後の機能が機能を切るものであることは調べない。
+  古い `kern` の形式1の状態表は部分表の見出しの後から読み、形式2のクラスの範囲は16ビットのまま比べる。
+  `just` の幅の差の対は24バイトずつ読み、分解と無条件の加字の動作に余分なバイトを読み飛ばさない。
   たどる値の数は表の長さの16倍に16384を足した数までとし、超えると `work_limit_exceeded` を報告して止める。
   `kerx::validate` は、`Kerx::new` が拒むものをすべて `Error` にし、1つの表の中の誤りをすべて報告する。
   長さ0の表は、FreeTypeと同じく無い表として扱い、報告しない。
-  `just`、`mort`、`morx`、`kern` の検証器はまだ無い。
 - `cff::hb`（[ADR 0021](../adr/0021-cff-outlines.md)）：HarfBuzz 15.1.0が `CFF ` と `CFF2` を読む手順を、FreeTypeの読み方とは別に持つ。サニタイザの範囲の確かめ（`check_point`、`check_range`。オフセットは符号つきで、表の前を指せば失敗）と、範囲ごとに減る操作の予算（表の長さの64倍、16384以上、2^30 − 1以下。尽きれば以後の確かめはすべて失敗）、`CFFIndex` の `sanitize` と `operator []`（逆順や最後を越えるオフセットは空の文字列、オフセット0は1バイト前から）と `get_size`（64bitの和を `int` のオフセットにするときの下位32bit）、charset（フォーマット0〜2をフェイスのグリフの数ちょうどで確かめ、切りつめない）、encoding（補遺は要素が0個なら誤り）、FDSelect（CFFは0と3、CFF2は4も。範囲の始まりはフェイスのグリフの数未満、FDはFDArrayの数未満、番兵はフェイスのグリフの数以下でCFF2ではCharStringsの数以上）、CFF2のItem Variation Storeの確かめと `get_region_index_count`、DICTの解釈器（513の `double` のスタック、`pop_int` の `int` の範囲と0への切り捨て、`pop_uint` の負の誤り、BCDの実数は `hb_number_parser_t` と同じ `double` の計算）である。
 - レイアウトの表（[ADR 0020](../adr/0020-shaping-foundation.md)）：
   - 共通の構造（`sofel_read::layout`）は、ScriptList、Script、LangSys、FeatureList、Feature、LookupList（GSUBとGPOSの版1.2の `lookupList2` は32bitのオフセット）、Lookup、Coverage（形式1〜4）、ClassDef（形式1〜4）、文脈と連鎖文脈のサブテーブル。形式3と4のCoverage、形式3と4のClassDefは24bitのグリフID（ClassDefの形式3はクラスも24bit）を持ち、`ClassDef::get` は `u32` を返す。版1.2は、32bitのオフセットが0でなければそれを、0なら16bitのオフセットを使う。版1.1のFeatureVariationsは、Conditionの形式1〜5とFeatureTableSubstitutionを読む（[ADR 0027](../adr/0027-variable-fonts.md)）。Featureの引数のオフセットは、HarfBuzz 15.1.0と同じく、`size` も含めてFeatureの表から数える（HarfBuzz 15.1.0は、FeatureListから数える古いフォントの例外を持たない）。
@@ -81,6 +90,11 @@
 - 名前（[ADR 0016](../adr/0016-font-and-vertical-metrics.md)）：
   - `names` と `name_utf8`/`16`/`32` はHarfBuzzの `hb_ot_name_list_names` と `hb_ot_name_get_utf*` と同じ。言語はプラットフォーム3と1の言語IDをHarfBuzzの表で、プラットフォーム0は `ltag` で引く。名前IDと言語の組ごとに、エンコーディングの点の良い記録を選ぶ（(3,10)、(0,6)、(0,4)、(3,1)、(0,3)、(0,2)、(0,1)、(0,0)、(3,0)、(1,0) の順。ほかは使わない）。どれか1つの記録の文字列が表の外にあれば、HarfBuzzと同じく名前を1つも返さない。言語の照合は、完全に一致するものを先に、無ければフォントの言語が要求の接頭（`en` と `en-us`）になるものを、HarfBuzzの二分探索と同じ手順で探す。言語の指定が無ければ英語とする。UTF-16BEとASCII（Macの記録。0x80以上はU+FFFD）を変換し、呼び出し側の配列に終端の0の分を残して書く。確保しない。
   - `sfnt_name` と `sfnt_name_count` はFreeTypeの `FT_Get_Sfnt_Name`：長さが0の記録、文字列が記録（と言語タグの記録）より前か表の外にある記録、形式1の無効な言語タグを指す記録を除いた生の記録。`sfnt_names` は同じ記録を同じ順に、確保せず一度の走査で返す。C ABIには出さない（[ADR 0170](../adr/0170-sfnt-names-iterator.md)）。
+  - `sfnt_lang_tag` はFreeTypeの `FT_Get_Sfnt_LangTag` と同じく、形式1の `name` の表の言語タグを、UTF-16BEのバイト列で返す（[ADR 0193](../adr/0193-freetype-face-property-queries.md)）。
+    言語のIDが0x8000より大きく、0x8000を引いた値が言語タグの数より小さいときだけ引ける。
+    文字列が言語タグの記録の終わりより前から始まるときと、表の終わりを越えるときは、長さ0のバイト列を返す。
+    表が無いか形式1でなければ `LangTagError::NotFormat1` を、ほかのIDでは `LangTagError::OutOfRange` を返す。
+    C ABIは `sofel_font_sfnt_lang_tag` である。
   - `postscript_name` はFreeTypeの `sfnt_get_ps_name`：上の記録のうち名前ID 6の、Windows（3、0か1。言語0x409の最後のもの、無ければ最初のもの）の文字のうちPostScript名に使えるもの、1文字も残らなければApple（1、0。言語0の最後のもの、無ければ最初のもの）。
   - `glyph_name` はHarfBuzzの `hb_font_get_glyph_name`（postの版1と2。版1は258個の標準の名前。版2の文字列は65535個まで、表の終わりを越える文字列からは使わない）。postに名前が無ければ、HarfBuzzのCFFのアクセラレータが有効でCIDキーでないフォントで、charsetのSIDの文字列（391未満は標準の文字列、ほかはString INDEX）を返す。空の文字列は名前なしとする（[ADR 0021](../adr/0021-cff-outlines.md)）。`glyph_from_name` は呼び出し側が持つ索引 `GlyphNames`（`glyph_names_len` 語の配列。CFFの名前にはグリフごとに2語）で引く。postの名前はHarfBuzzと同じく `hb_qsort_inline` で並べて二分探索し、同じ名前のグリフが複数あればHarfBuzzと同じものを返す。CFFの名前は、HarfBuzzの `gname_t::cmp`（短いほうの長さまでの `strncmp`、次に短いほうが先）で並べ、同じ名前はグリフIDの小さい順とし、一致したグリフのSIDを持つ最初のグリフ（`sid_to_glyph`、SIDは16bit）を返す。HarfBuzzの `qsort` の順とは一致しないことがあるが、決定性を優先する（[ADR 0021](../adr/0021-cff-outlines.md)）。
 - HarfBuzzのCFFとCFF2のアクセラレータ（`HbCff1`、`HbCff2`、[ADR 0021](../adr/0021-cff-outlines.md)）：HarfBuzzの `accelerator_templ_t` と同じ確かめを同じ順に、同じ操作の予算で行い、HarfBuzzのアクセラレータが無効（`is_valid` が偽）になるときちょうど作れない。表はHarfBuzzの `hb_face_reference_table` と同じく、ファイルの外にはみ出す部分を切って読む。CFFは、Name INDEX、Top DICT INDEX（数0は誤り）、Top DICT、予め定められていないcharset、CIDキーならFDArrayとFDSelect（予め定められたcharsetは誤り）、そうでなければ予め定められていないencoding、String INDEX、Global Subrs（壊れていれば無しとする）、CharStrings（数が `Font::num_glyphs` と違えば誤り）、各Private DICT（ローカルのサブルーチンは壊れていれば無し）を確かめる。CFF2は、Top DICT、Global Subrs、Variation Store（壊れていれば無し）、CharStrings、FDArray（いずれも無ければ誤り）、グリフの数（少ないのは `VARC` の表があるときだけ許す）、FDSelect、各Private DICT（`vsindex` を含む）を確かめる。値は呼び出し側が持つ `Copy` の値で確保をしない。CIDキーのフォントとCFF2では、Font DICTとPrivate DICTをグリフごとに読みなおす（最後のFont DICTのローカルのサブルーチンだけは、予算の尽きた結果を写すため作るときの値を持つ）。
@@ -205,6 +219,31 @@ PE32 では `RT_FONT` の名前・言語ディレクトリを順にたどり、�
 共通フェイスの送り幅、カーニング、輪郭座標、シェーピングの位置は、符号付き整数の 26.6 ピクセルで返す。フォント単位の値は、`FT_DivFix(ppem * 64, UPM)` の 16.16 スケールに `FT_MulFix` を掛けて換算する。固定画像の整数ピクセルの送り幅（BDF、PCF、FNT、FON と、sfnt の EBDT と CBDT のストライク）は 64 倍し、PFR の埋め込み画像の 26.6 ピクセルの送り幅はそのまま使う。sbix のストライクの送り幅は、`hmtx` の値をストライクの ppem で換算する。UPM がゼロのときと、スケールや換算の結果が `i32` に収まらないときは失敗する。形式別 API の単位は変えない（[ADR 0100](../adr/0100-common-face-api.md)）。
 
 `Face::kerning` は形式ごとのペア情報を `FT_Get_Kerning`（`FT_KERNING_UNFITTED`）と同じ値で返し、ピクセル格子へ丸めない。sfnt では `TT_CONFIG_OPTION_GPOS_KERNING` が無効の FreeType と同じく旧 `kern` 表の直接のペアだけを引き、GPOS は使わない。Type42 は埋め込み sfnt の `kern` 表を、Type1 は付加した AFM または PFM のペアを、PFR は物理フォントレコードの extra item のうち種類4（ペアのカーニング）を引く。素の CFF と CEF、CID、BDF、PCF、FNT、FON は、FreeType と同じくペア情報を持たないので常に `(0, 0)` を返す。登録の無い有効なペアは `(0, 0)`、範囲外のグリフは失敗する。`OpenedFace::attach_afm` と `attach_pfm` は Type1 の付加メトリクスを置き換え、ほかの形式では失敗する（[ADR 0100](../adr/0100-common-face-api.md)）。
+
+FreeType のフェイスの問い合わせのうち、属性、文字集合、トラックカーニング、形式名を引く関数を持つ（[ADR 0193](../adr/0193-freetype-face-property-queries.md)）。
+`Face::font_format` は、FreeType の `FT_Get_Font_Format` と同じ形式名を返す。
+sfnt は版が `OTTO` なら `CFF`、ほかは `TrueType` で、素の CFF と CEF は `CFF`、Type1 は `Type 1`、CID は `CID Type 1`、Type42 は `Type 42`、PFR は `PFR`、BDF は `BDF`、PCF は `PCF`、FNT と FON は `Windows FNT` である。
+`sofel-bitmapfont` の BDF と PCF の読み取りは、すべての属性を名前、型、値の組として残す。
+`BitmapFace::bdf_property` は、`FT_Get_BDF_Property` と同じ型と値を `BdfProperty` の `Atom`、`Integer`、`Cardinal` で返す。
+BDF の型は FreeType の既知の属性の表で決め、表に無い名前は `Atom` とする。
+BDF の `Atom` の値は、前後の空白と、その内側の前と後ろの `"` を 1 つずつ外したもので、空なら `Atom(None)` とする。
+BDF の `Integer` と `Cardinal` は、FreeType と同じく 32 ビットに切り詰める。
+BDF で同じ名前が 2 度あれば後の値を、PCF では先の値を返す。
+PCF は文字列を `Atom` に、ほかを `Integer` にし、属性が 256 件を超えれば誤りにせず先頭の 256 件を残す。
+`BitmapFace::bdf_charset_id` は、`CHARSET_ENCODING` と `CHARSET_REGISTRY` の組を返す。
+BDF では両方が値のある `Atom` のとき、PCF では両方が文字列のときに組があり、PCF の空の文字列の組は `Some((b"", b""))` である。
+組が無いときは、FreeType が NULL の組を返すのに合わせて `None` を返す。
+`BitmapFace::ft_charmaps` は、BDF と PCF のフェイスで FreeType と同じ 1 つの charmap を、形式 −1 と `FtCharmapSource::Bitmap` で返す。
+registry が大文字と小文字を問わず `iso` で始まり、続きが `10646` か、`8859` で encoding が `1` か、`646.1991` で encoding が `IRV` なら (3, 1) とし、ほかの組なら (0, 0) とする。
+組が無ければ、BDF は (7, 0)、PCF は (0, 0) とする。
+FNT と FON のフェイスは空の列を返す。
+`TrackKerning::track_kerning` は、`Type1Face` に付加した AFM の `TrackKern` の行から、`FT_Get_Track_Kerning` と同じ 16.16 のポイントの値を返す。
+degree が一致する最後の行を使い、大きさがその行の最小より小さければ最小の値を、最大より大きければ最大の値を、その間は `FT_MulDiv` で補間した値を返す。
+一致する行が無いときと、AFM を付加していないときは `None` を返す。
+FreeType は値を 64 ビットの `long` に持つので、32 ビットを超える値は飽和させる。
+この値は、最小と最大の大きさが等しい行で、大きさがそれに等しいときに起こりうる（`FT_MulDiv` の分母が 0 で `0x7FFFFFFF` になり、最小の値を足すため）。
+`TrackKern` の解析の誤り（数が負、数が残りのバイト数の 1/20 を超える、値が足りない行、数を超える行など）では、FreeType と同じく AFM の付加全体を誤りとし、ペアカーニングも付けない。
+C ABI では、`sofel_face_font_format`、`sofel_face_bdf_property`、`sofel_face_bdf_charset_id`、`sofel_face_bitmap_charmaps`、`sofel_face_track_kerning` が同じ値を返す。
 
 輪郭は `sofel_glyph_render::draw_face_outline` が、FreeType の `FT_LOAD_NO_HINTING | FT_LOAD_NO_BITMAP` に相当する条件で、各形式の既存の座標変換と丸めを使って描く。ビットマップだけのフェイスは、ppem に合うストライクがあれば `FaceRenderError::Render(RenderError::Outline(OutlineError::NoGlyphData))` で、無ければ送り幅と同じストライクの誤り（`FaceError::InvalidStrike`）で失敗する。画像は `sofel_glyph_render::render_face` が、選んだストライクか輪郭から、`sofel_render_glyph` と同じ 8 ビットのグレーで返す。`sofel_shape::shape_face` は、sfnt では通常のシェーピングを使う。レイアウト表の無い形式では、`shape_fallback` の fallback のシェーパーと同じ文字順、方向、クラスタの扱いで、共通フェイスの文字対応と送り幅を使い、`kern` 機能が有効な横組みでは `Face::kerning` の横の値を送りに足す。`kern` は既定で有効で、機能の指定で無効にできる。縦組みのフォールバックには横のペアカーニングを足さない（[ADR 0100](../adr/0100-common-face-api.md)）。
 
