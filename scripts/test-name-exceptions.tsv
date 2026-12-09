@@ -211,3 +211,10 @@ crates/sofel-subset/tests/adr0022_header_sanitize.rs	adr0022_gdef_harfbuzz_rejec
 crates/sofel-subset/tests/adr0022_header_sanitize.rs	adr0022_gdef_harfbuzz_accepts_subsets_without_error	root ADR 0022 に不変条件・受けいれ条件の節と条件番号がなく、GDEF と BASE の sanitize と BASE の書き出しを HarfBuzz 15.1.0 と比べる。
 crates/sofel-subset/tests/adr0022_header_sanitize.rs	adr0022_base_harfbuzz_rejects_fails	root ADR 0022 に不変条件・受けいれ条件の節と条件番号がなく、GDEF と BASE の sanitize と BASE の書き出しを HarfBuzz 15.1.0 と比べる。
 crates/sofel-subset/tests/adr0022_header_sanitize.rs	adr0022_empty_base_is_not_written	root ADR 0022 に不変条件・受けいれ条件の節と条件番号がなく、GDEF と BASE の sanitize と BASE の書き出しを HarfBuzz 15.1.0 と比べる。
+crates/sofel-subset/tests/adr0022_glyph_records.rs	adr0022_fuzz_input_vorg_duplicates_subsets_without_error	root ADR 0022 に不変条件・受けいれ条件の節と条件番号がなく、VORG と COLR の BaseGlyphList の記録の書き出しを HarfBuzz 15.1.0 と比べる。
+crates/sofel-subset/tests/adr0022_glyph_records.rs	adr0022_vorg_repeated_glyph_keeps_the_record_harfbuzz_finds	root ADR 0022 に不変条件・受けいれ条件の節と条件番号がなく、VORG と COLR の BaseGlyphList の記録の書き出しを HarfBuzz 15.1.0 と比べる。
+crates/sofel-subset/tests/adr0022_glyph_records.rs	adr0022_vorg_out_of_order_glyph_keeps_the_records_harfbuzz_finds	root ADR 0022 に不変条件・受けいれ条件の節と条件番号がなく、VORG と COLR の BaseGlyphList の記録の書き出しを HarfBuzz 15.1.0 と比べる。
+crates/sofel-subset/tests/adr0022_glyph_records.rs	adr0022_vorg_ascending_records_match_harfbuzz	root ADR 0022 に不変条件・受けいれ条件の節と条件番号がなく、VORG と COLR の BaseGlyphList の記録の書き出しを HarfBuzz 15.1.0 と比べる。
+crates/sofel-subset/tests/adr0022_glyph_records.rs	adr0022_colr_repeated_base_glyph_keeps_the_record_harfbuzz_finds	root ADR 0022 に不変条件・受けいれ条件の節と条件番号がなく、VORG と COLR の BaseGlyphList の記録の書き出しを HarfBuzz 15.1.0 と比べる。
+crates/sofel-subset/tests/adr0022_glyph_records.rs	adr0022_colr_out_of_order_base_glyph_keeps_the_records_harfbuzz_finds	root ADR 0022 に不変条件・受けいれ条件の節と条件番号がなく、VORG と COLR の BaseGlyphList の記録の書き出しを HarfBuzz 15.1.0 と比べる。
+crates/sofel-subset/tests/adr0022_glyph_records.rs	adr0022_colr_ascending_base_glyphs_match_harfbuzz	root ADR 0022 に不変条件・受けいれ条件の節と条件番号がなく、VORG と COLR の BaseGlyphList の記録の書き出しを HarfBuzz 15.1.0 と比べる。

@@ -885,15 +885,23 @@ impl Sub<'_, '_> {
         ok && (!var || self.var_index(at.saturating_add(size)))
     }
 
-    /// `BaseGlyphList::subset`.
+    /// `BaseGlyphList::subset`. HarfBuzz writes the kept records as they
+    /// are, a repeated or out-of-order glyph included; a record is kept
+    /// here only if `get_base_glyph_paintrecord` (`hb_bsearch`) finds it
+    /// for its glyph, so that the list ascends (root ADR 0022: no
+    /// validator `Error`) and is HarfBuzz's when the source ascends.
     fn base_glyph_list(&mut self, list_at: usize) -> bool {
         let list = self.t.at(list_at);
         self.s.u32(0);
         let mut len = 0u32;
-        for i in 0..list.u32(0) as usize {
+        let n = list.u32(0) as usize;
+        let glyph = |i: usize| u32::from(list.u16(4usize.saturating_add(i.saturating_mul(6))));
+        for i in 0..n {
             let rec = 4usize.saturating_add(i.saturating_mul(6));
-            let gid = u32::from(list.u16(rec));
-            if !self.p.color.glyphset_colred.contains(gid) {
+            let gid = glyph(i);
+            if !self.p.color.glyphset_colred.contains(gid)
+                || bsearch(n, |j| gid.cmp(&glyph(j))) != Some(i)
+            {
                 continue;
             }
             let out = self.embed(list_at.saturating_add(rec), 6);
