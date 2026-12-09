@@ -20,9 +20,11 @@ pub use features::{
 pub enum FileError {
     /// The sfnt directory or collection header could not be read.
     Unreadable(ReadError),
-    /// The input is not a supported sfnt or TTC/OTC container.
+    /// The input is not a supported sfnt, TTC/OTC or dfont container; a
+    /// resource fork with a `POST` type record is unsupported (root
+    /// ADR 0194).
     Unsupported,
-    /// The collection contains no faces.
+    /// The collection or dfont contains no faces.
     EmptyCollection,
 }
 
@@ -30,7 +32,7 @@ impl fmt::Display for FileError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Unreadable(error) => write!(f, "cannot read font file: {error}"),
-            Self::Unsupported => f.write_str("expected a single sfnt or TTC/OTC collection"),
+            Self::Unsupported => f.write_str("expected a single sfnt, TTC/OTC collection or dfont"),
             Self::EmptyCollection => f.write_str("font collection has no faces"),
         }
     }
@@ -58,19 +60,23 @@ impl fmt::Display for FaceError {
 
 impl core::error::Error for FaceError {}
 
-/// A borrowed single sfnt or TTC/OTC collection.
+/// A borrowed single sfnt, TTC/OTC collection or dfont.
 #[derive(Clone, Copy, Debug)]
 pub struct FontInspection<'a> {
     file: FontFile<'a>,
 }
 
 impl<'a> FontInspection<'a> {
-    /// Opens unwrapped sfnt or TTC/OTC bytes. Each collection face is
-    /// opened on demand, so a malformed face does not hide later faces.
+    /// Opens unwrapped sfnt, TTC/OTC or dfont bytes. Each collection or
+    /// dfont face is opened on demand, so a malformed face does not hide
+    /// later faces. dfont faces are numbered as `Font::new` numbers them
+    /// (root ADR 0058); a resource fork with a `POST` type record is
+    /// [`FileError::Unsupported`] (root ADR 0194).
     pub fn new(bytes: &'a [u8]) -> Result<Self, FileError> {
         let file = FontFile::new(bytes).map_err(FileError::Unreadable)?;
         match file {
-            FontFile::Dfont(_) => Err(FileError::Unsupported),
+            FontFile::Dfont(d) if d.has_post() => Err(FileError::Unsupported),
+            FontFile::Dfont(d) if d.num_fonts() == 0 => Err(FileError::EmptyCollection),
             FontFile::Collection(c) if c.num_fonts() == 0 => Err(FileError::EmptyCollection),
             _ => Ok(Self { file }),
         }
@@ -81,7 +87,7 @@ impl<'a> FontInspection<'a> {
         match self.file {
             FontFile::Sfnt(_) => 1,
             FontFile::Collection(collection) => collection.num_fonts(),
-            FontFile::Dfont(_) => 0,
+            FontFile::Dfont(dfont) => dfont.num_fonts(),
         }
     }
 
@@ -113,7 +119,7 @@ impl<'a> FontInspection<'a> {
         match self.file {
             FontFile::Sfnt(sfnt) => Ok(sfnt),
             FontFile::Collection(c) => c.font(index).map_err(FaceError::Unreadable),
-            FontFile::Dfont(_) => Err(FaceError::IndexOutOfRange),
+            FontFile::Dfont(d) => d.font(index).map_err(FaceError::Unreadable),
         }
     }
 }
