@@ -326,10 +326,12 @@ impl<'a> Type1Face<'a> {
     }
 
     /// The track kerning lines of the attached AFM, in file order (root
-    /// ADR 0193). `None` when no AFM is attached; PFM has none.
+    /// ADR 0193). `None` when no AFM is attached and when the AFM has no
+    /// kerning pair, as FreeType keeps no AFM data then (root ADR 0197);
+    /// PFM has none.
     pub fn track_kerns(&self) -> Option<&[crate::afm::TrackKern]> {
         match &self.attached {
-            Some(AttachedMetrics::Afm(afm)) => Some(afm.track_kerns()),
+            Some(AttachedMetrics::Afm(afm)) if afm.has_pairs() => Some(afm.track_kerns()),
             _ => None,
         }
     }

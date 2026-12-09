@@ -35,6 +35,12 @@ impl<'a> Afm<'a> {
         &self.tracks
     }
 
+    /// Whether the file has a kerning pair. FreeType keeps an attached
+    /// AFM only when it has one (root ADR 0197).
+    pub(crate) fn has_pairs(&self) -> bool {
+        !self.pairs.is_empty()
+    }
+
     /// Return the horizontal and vertical adjustment for two glyph names.
     pub fn kerning(&self, left: &[u8], right: &[u8]) -> (i32, i32) {
         self.pairs
