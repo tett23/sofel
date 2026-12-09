@@ -5137,6 +5137,7 @@ stat.woff2/prefix/12.stored.gz	err	0	invalid WOFF in decompressed font data
 stat.woff2/prefix/134.stored.gz	err	0	invalid WOFF in decompressed font data
 stat.woff2/prefix/267.stored.gz	err	0	invalid WOFF in decompressed font data
 fuzz/corpus/cff/private-blend	ok	103	22034a314737e768
+fuzz/corpus/cmap/unsorted-format12-wide-group	ok	275	c2bfd57be2bc0d00
 fuzz/corpus/gpos/null-extension-target	ok	34	e2a3216b947afb65
 fuzz/corpus/gsub/null-extension-target	ok	45	9f0d9bdb205c25b6
 fuzz/corpus/gvar/ft-apply-two-active	ok	105	45d6441640f65542

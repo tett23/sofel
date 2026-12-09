@@ -469,3 +469,260 @@ fn adr0175_i4_i6_group_skip() {
         );
     }
 }
+
+// ------------------------------------------------------------ root ADR 0202
+
+/// The pairs of `mappings_from(code)` over `s`, and its `probes` once
+/// the iterator has run to the end.
+fn mappings_from(s: &Subtable<'_>, code: u32) -> (Vec<(u32, u32)>, u64) {
+    let mut it = s.mappings_from(code);
+    let pairs = it.by_ref().map(|(c, gid)| (c, gid.0)).collect();
+    (pairs, it.probes())
+}
+
+/// The reference listing of root ADR 0202 I1: from `code`, the ranges
+/// in order, every code of a range looked up with `glyph`.
+fn reference(s: &Subtable<'_>, ranges: &[(u32, u32)], code: u32) -> Vec<(u32, u32)> {
+    let mut next = u64::from(code);
+    let mut out = Vec::new();
+    for &(start, end) in ranges {
+        let from = next.max(u64::from(start));
+        if from > u64::from(end) {
+            continue;
+        }
+        for cp in from..=u64::from(end) {
+            if let Some(g) = s.glyph(cp as u32) {
+                out.push((cp as u32, g.0));
+            }
+        }
+        next = u64::from(end) + 1;
+    }
+    out
+}
+
+/// A small xorshift generator.
+struct XorShift(u64);
+
+impl XorShift {
+    fn next(&mut self) -> u32 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 >> 32) as u32
+    }
+
+    fn below(&mut self, n: u32) -> u32 {
+        self.next() % n
+    }
+}
+
+/// One random group in codes 0 to 4095: groups out of order, overlapping
+/// groups, `start > end`, glyph 0 and glyphs that overflow.
+fn random_group(r: &mut XorShift) -> (u32, u32, u32) {
+    let start = r.below(4096);
+    let end = match r.below(4) {
+        0 => r.below(4096),
+        _ => (start + r.below(64)).min(4095),
+    };
+    let glyph = match r.below(5) {
+        0 => 0,
+        1 => u32::MAX - r.below(8),
+        2 => u32::MAX - r.below(64) - (end.saturating_sub(start) / 2),
+        _ => r.below(1000),
+    };
+    (start, end, glyph)
+}
+
+/// The start codes of root ADR 0202's test design: 0, the ends of each
+/// group and the codes around them, and 0xFFFFFFFF.
+fn start_codes(groups: &[(u32, u32, u32)]) -> Vec<u32> {
+    let mut codes = vec![0, u32::MAX];
+    for &(s, e, _) in groups {
+        for c in [s, e] {
+            codes.extend([c.wrapping_sub(1), c, c.wrapping_add(1)]);
+        }
+    }
+    codes.sort_unstable();
+    codes.dedup();
+    codes
+}
+
+/// Root ADR 0202 I1 and I2: on random format 8, 12 and 13 subtables,
+/// `mappings_from` lists what the reference lists, `mappings` is
+/// `mappings_from(0)`, and the lookups that return no pair are at most
+/// n × (2n + 1).
+#[test]
+fn adr0202_i1_i2_random_group_subtables() {
+    let is32 = [0u8; 8192];
+    let mut r = XorShift(0x0202_5eed_cafe_f00d);
+    for case in 0..240 {
+        let n = r.below(9) as usize;
+        let groups: Vec<(u32, u32, u32)> = (0..n).map(|_| random_group(&mut r)).collect();
+        let sub = match case % 3 {
+            0 => cmap8(&is32, &groups),
+            1 => cmap12_13(12, &groups),
+            _ => cmap12_13(13, &groups),
+        };
+        let data = only(sub);
+        let s = subtable(&data);
+        let ranges: Vec<(u32, u32)> = groups.iter().map(|&(a, b, _)| (a, b)).collect();
+        let bound = (n * (2 * n + 1)) as u64;
+        for code in start_codes(&groups) {
+            let (pairs, probes) = mappings_from(&s, code);
+            assert_eq!(
+                pairs,
+                reference(&s, &ranges, code),
+                "case {case} {groups:x?} from {code:#x}"
+            );
+            let idle = probes - pairs.len() as u64;
+            assert!(
+                idle <= bound,
+                "case {case} {groups:x?} from {code:#x}: {idle} > {bound}"
+            );
+        }
+        let all: Vec<(u32, u32)> = s.mappings().map(|(c, g)| (c, g.0)).collect();
+        assert_eq!(all, mappings_from(&s, 0).0, "case {case}");
+    }
+}
+
+/// Root ADR 0202 I1 and I2: the rows of the boundary table whose ranges
+/// run to 0xFFFFFFFF, on hand-built subtables.
+#[test]
+fn adr0202_i1_i2_boundaries() {
+    let is32 = [0u8; 8192];
+    let first4 = |sub: Vec<u8>, code: u32| -> Vec<(u32, u32)> {
+        let data = only(sub);
+        let s = subtable(&data);
+        s.mappings_from(code)
+            .take(4)
+            .map(|(c, g)| (c, g.0))
+            .collect()
+    };
+    let whole = |sub: Vec<u8>, code: u32| -> (Vec<(u32, u32)>, u64) {
+        let data = only(sub);
+        let s = subtable(&data);
+        mappings_from(&s, code)
+    };
+
+    // No group.
+    assert_eq!(whole(cmap12_13(12, &[]), 0), (vec![], 0));
+
+    // One group of every code to glyph 0: code 0 is not returned.
+    let wide = [(0, u32::MAX, 0)];
+    let want = vec![(1, 1), (2, 2), (3, 3), (4, 4)];
+    assert_eq!(first4(cmap12_13(12, &wide), 0), want);
+    assert_eq!(first4(cmap8(&is32, &wide), 0), want);
+
+    // A glyph that overflows at the second code.
+    let over = [(0x10, u32::MAX, u32::MAX)];
+    let want = (vec![(0x10, u32::MAX)], 2);
+    assert_eq!(whole(cmap12_13(12, &over), 0), want);
+    assert_eq!(whole(cmap8(&is32, &over), 0), want);
+
+    // Format 13: a group of glyph 0 and a group of another glyph.
+    let groups = [(0x10, 0x12, 0), (0x20, 0x21, 7)];
+    let (pairs, probes) = whole(cmap12_13(13, &groups), 0);
+    assert_eq!(pairs, vec![(0x20, 7), (0x21, 7)]);
+    assert!(probes - 2 <= 2 * 5, "{probes}");
+
+    // Format 13: every code to glyph 0xFFFFFFFF.
+    assert_eq!(
+        first4(cmap12_13(13, &[(0, u32::MAX, u32::MAX)]), 0),
+        vec![(0, u32::MAX), (1, u32::MAX), (2, u32::MAX), (3, u32::MAX)]
+    );
+
+    // Two overlapping groups.
+    let groups = [(0x10, 0x20, 5), (0x18, 0x30, 100)];
+    let data = only(cmap12_13(12, &groups));
+    let s = subtable(&data);
+    let ranges = [(0x10, 0x20), (0x18, 0x30)];
+    for code in [0, 0x18, 0x21] {
+        assert_eq!(mappings_from(&s, code).0, reference(&s, &ranges, code));
+    }
+
+    // The start code 0xFFFFFFFF.
+    let last = [(0xFFFF_FFF0, u32::MAX, 1)];
+    assert_eq!(
+        whole(cmap12_13(12, &last), u32::MAX).0,
+        vec![(u32::MAX, 16)]
+    );
+    assert_eq!(whole(cmap8(&is32, &last), u32::MAX).0, vec![(u32::MAX, 16)]);
+    assert_eq!(whole(cmap12_13(13, &last), u32::MAX).0, vec![(u32::MAX, 1)]);
+    assert_eq!(whole(cmap12_13(12, &[(0, 0x10, 1)]), u32::MAX).0, vec![]);
+}
+
+/// Root ADR 0202 I1: on formats 0, 2, 4, 6 and 10, whose hand-built
+/// subtables have ascending ranges, `mappings_from` lists the codes
+/// that `glyph` maps, from the start code up.
+#[test]
+fn adr0202_i1_other_formats_match_reference() {
+    let mut ids = [0u8; 256];
+    ids[0] = 3;
+    ids[0x41] = 5;
+    ids[0xFF] = 9;
+    let mut keys = [0u16; 256];
+    keys[0x81] = 1;
+    let subs = vec![
+        cmap0(&ids),
+        cmap2(&keys, &[(0x20, 0, vec![3, 4, 0]), (0x40, 5, vec![10, 11])]),
+        cmap4(&[
+            seg(0x41, 0x43, 10 - 0x41),
+            seg_ids(0x61, 0x63, 0, vec![20, 0, 22]),
+            seg_ids(0x100, 0x100, 5, vec![7]),
+            seg(0xFFFE, 0xFFFF, 1),
+        ]),
+        cmap6(0x30, &[5, 0, 7]),
+        cmap6(0xFFFE, &[5, 6]),
+        cmap10(0x1_0000, &[4, 0, 6]),
+    ];
+    for (i, sub) in subs.into_iter().enumerate() {
+        let data = only(sub);
+        let s = subtable(&data);
+        let all: Vec<(u32, u32)> = (0..=0x2_0000u32)
+            .chain([u32::MAX])
+            .filter_map(|c| s.glyph(c).map(|g| (c, g.0)))
+            .collect();
+        for code in [0, 0x41, 0x62, 0x8141, 0xFFFE, 0xFFFF, 0x1_0001, u32::MAX] {
+            let want: Vec<(u32, u32)> = all.iter().copied().filter(|&(c, _)| c >= code).collect();
+            let (pairs, probes) = mappings_from(&s, code);
+            assert_eq!(pairs, want, "subtable {i} from {code:#x}");
+            assert!(probes >= pairs.len() as u64, "subtable {i} from {code:#x}");
+        }
+    }
+}
+
+/// The input on which `fuzz (cmap)` timed out (root ADR 0202): two bytes
+/// of glyph count, then the cmap table, with a format 12 subtable at
+/// table offset 10 whose two groups are out of order.
+const UNSORTED_FORMAT12_WIDE_GROUP: &str = concat!(
+    "61410a68404c65687e4c5354000c270000000030000000000000000200f7f5ff",
+    "ffffffffff000000000000000000000000000000000000000000000000000000",
+    "00000000000a434f4c5200ffffffffffff5dff47535542ffffd6d6d6d6d6d6d6",
+    "d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d640d6d6d6d6d6",
+    "d6f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7",
+    "f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7",
+    "f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f742f7f7f7f7",
+    "f7f7f7f7dcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcf7f7f7",
+    "f7f7f7f7d6434f4c52d6d6d6ffffffffffff00",
+);
+
+fn unhex(s: &str) -> Vec<u8> {
+    (0..s.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
+        .collect()
+}
+
+/// Root ADR 0202 I3: on the format 12 subtable of the timed-out input,
+/// `mappings` returns no pair and looks up once.
+#[test]
+fn adr0202_i3_unsorted_format12_wide_group() {
+    let input = unhex(UNSORTED_FORMAT12_WIDE_GROUP);
+    assert_eq!(input.len(), 275);
+    let table = &input[2..];
+    let s = Subtable::new(table, 10).unwrap();
+    assert_eq!(s.format(), 12);
+    let mut it = s.mappings();
+    assert_eq!(it.next(), None);
+    assert_eq!(it.probes(), 1);
+}

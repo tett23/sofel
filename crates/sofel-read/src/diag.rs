@@ -201,7 +201,7 @@ pub enum Kind {
     LayoutGlyphIdOutOfRange {
         /// The glyph id.
         glyph: u32,
-        /// The glyph count of `MAXP` or `maxp`, at most 65535.
+        /// The glyph count of `MAXP` or `maxp` (ADR 0198).
         num_glyphs: u32,
     },
     /// A group or range is out of order or overlaps the previous one.

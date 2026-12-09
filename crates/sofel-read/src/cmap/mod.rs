@@ -16,7 +16,7 @@ use crate::be::{self, to_usize};
 use crate::{GlyphId, ReadError, Tag};
 
 pub use check::{validate, validate_subtable};
-use formats::{Format0, Format2, Format4, Format6, Format8, Format10, Groups, Uvs};
+use formats::{Format0, Format2, Format4, Format6, Format8, Format10, Groups, Run, Uvs};
 
 /// The `cmap` tag.
 pub const TAG: Tag = Tag::new(b"cmap");
@@ -228,6 +228,7 @@ impl<'a> Subtable<'a> {
             sub: *self,
             range: 0,
             next: 0,
+            probes: 0,
         }
     }
 
@@ -238,6 +239,7 @@ impl<'a> Subtable<'a> {
             sub: *self,
             range: 0,
             next: u64::from(code),
+            probes: 0,
         }
     }
 
@@ -401,13 +403,47 @@ impl Step {
     }
 }
 
-/// Iterator returned by [`Subtable::mappings`].
+/// Iterator returned by [`Subtable::mappings`] and
+/// [`Subtable::mappings_from`].
+///
+/// On formats 8, 12 and 13 it does not look codes up one by one: one
+/// lookup tells how far the codes from the current one map to no glyph,
+/// and the iterator goes past them at once (root ADR 0202).
 #[derive(Clone, Debug)]
 pub struct Mappings<'a> {
     sub: Subtable<'a>,
     range: usize,
     /// The smallest code not yet looked at.
     next: u64,
+    probes: u64,
+}
+
+impl Mappings<'_> {
+    /// The number of lookups the iterator has made so far: one for each
+    /// code of formats 0, 2, 4, 6 and 10 it looks at, and one for each
+    /// code of formats 8, 12 and 13 from which it returns a pair or goes
+    /// past codes that map to no glyph. Moving on to the next range is
+    /// not counted (root ADR 0202).
+    pub fn probes(&self) -> u64 {
+        self.probes
+    }
+
+    /// Looks up `cp`, a code of the current range, which ends at `end`,
+    /// and returns the glyph of `cp` and the next code to look at.
+    fn look_up(&self, cp: u32, end: u32) -> (Option<GlyphId>, u64) {
+        let after = |last: u32| u64::from(last.min(end)).saturating_add(1);
+        let run = match self.sub {
+            Subtable::Format8(s) => Some(s.run(cp)),
+            Subtable::Format12(s) | Subtable::Format13(s) => Some(s.run(cp)),
+            _ => None,
+        };
+        match run {
+            Some(Run::None { last }) => (None, after(last)),
+            Some(Run::Zero) => (None, after(cp)),
+            Some(Run::Glyph(g)) => (Some(GlyphId(g)), after(cp)),
+            None => (self.sub.glyph(cp), after(cp)),
+        }
+    }
 }
 
 impl Iterator for Mappings<'_> {
@@ -422,8 +458,10 @@ impl Iterator for Mappings<'_> {
                 continue;
             }
             let cp = u32::try_from(from).ok()?;
-            self.next = from.checked_add(1)?;
-            if let Some(g) = self.sub.glyph(cp) {
+            self.probes = self.probes.saturating_add(1);
+            let (glyph, next) = self.look_up(cp, end);
+            self.next = next;
+            if let Some(g) = glyph {
                 return Some((cp, g));
             }
         }

@@ -1,6 +1,6 @@
 # ADR 0198: GDEF、GSUB、GPOS のグリフ番号の確かめで、グリフの数を 65535 で頭打ちにしない
 
-Status: accepted-pending
+Status: accepted
 
 ## 文脈
 
