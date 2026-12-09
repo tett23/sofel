@@ -1,6 +1,6 @@
 # ADR 0189: meta、size、GDEF のクラスと付着点、feature の名前、代わりのグリフ、光学的な境界、feat を引く公開の API を足す
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 

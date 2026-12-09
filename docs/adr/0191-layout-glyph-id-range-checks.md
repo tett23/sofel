@@ -1,6 +1,6 @@
 # ADR 0191: 検証器で、GDEF、GSUB、GPOS のグリフ番号がグリフの数に収まるかを確かめる
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 

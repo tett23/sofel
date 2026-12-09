@@ -1,6 +1,6 @@
 # ADR 0134: フォントのライセンス情報と OpenType 機能を検査する
 
-Status: superseded [{"part":"CLI の起動方法","by":["docs/adr/0135-font-inspection-in-unified-cli.md"]}]
+Status: superseded [{"part":"CLI の起動方法","by":["docs/adr/0135-font-inspection-in-unified-cli.md"]},{"part":"実装すること（共有する Rust API とフォント情報の表示の入力）","by":["docs/adr/0194-resource-map-post-type1-and-info-dfont.md"]}]
 
 ## 文脈
 

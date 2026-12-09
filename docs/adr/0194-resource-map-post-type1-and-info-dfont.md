@@ -1,6 +1,6 @@
 # ADR 0194: リソース形式の POST から Type 1 のフェイスを開き、sofel info で dfont を受け付ける
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 

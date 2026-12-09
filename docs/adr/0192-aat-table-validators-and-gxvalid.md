@@ -1,6 +1,6 @@
 # ADR 0192: AAT の表の検証器を足し、FreeType の gxvalid と照合する
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
