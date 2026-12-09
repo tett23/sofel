@@ -1,7 +1,7 @@
 //! Glyph id range checks of the GDEF, GSUB and GPOS validators (ADR
 //! 0191): glyph ids of Coverage and ClassDef tables and of GSUB
-//! substitutes not below the glyph count of `MAXP` or `maxp` (at most
-//! 65535) are `layout_glyph_id_out_of_range` Errors.
+//! substitutes not below the glyph count of `MAXP` or `maxp` are
+//! `layout_glyph_id_out_of_range` Errors.
 
 #![allow(
     clippy::all,
@@ -316,16 +316,65 @@ fn adr0191_i1_reverse_chain_substitute_at_count_is_error() {
 
 // ---- The glyph count ----
 
+/// GSUB Single format 4 (24-bit substitutes) on `coverage`.
+fn single4(coverage: Vec<u8>, substitutes: &[u32]) -> Vec<u8> {
+    let mut b = Buf::new().u16(4).u32(0).u24(substitutes.len() as u32);
+    for s in substitutes {
+        b = b.u24(*s);
+    }
+    link(b.done(), vec![(2, 4, coverage)])
+}
+
+/// The `layout_glyph_id_out_of_range` diagnostics of a font with a
+/// `MAXP` of `num_glyphs` glyphs and `gsub`.
+fn wide_font(num_glyphs: u32, gsub: Vec<u8>) -> Vec<Diagnostic> {
+    only_range(validate_font(vec![
+        (b"MAXP", maxp_wide05(num_glyphs)),
+        (b"GSUB", gsub),
+    ]))
+}
+
 #[test]
-fn adr0191_i1_i2_wide_maxp_count_is_capped_at_65535() {
-    let font = |g: u16| {
-        only_range(validate_font(vec![
-            (b"MAXP", maxp_wide05(65536)),
-            (b"GSUB", gsub_with(1, single2(coverage1(&[g]), &[1]))),
-        ]))
-    };
-    assert_eq!(font(65534), vec![]);
-    one_error(&font(65535), b"GSUB", 65535, 65535, None);
+fn adr0198_i1_i2_wide_maxp_coverage3_glyph_65535_is_clean() {
+    let d = gsub_with(1, single4(coverage3(&[65535]), &[1]));
+    assert_eq!(wide_font(65536, d), vec![]);
+}
+
+#[test]
+fn adr0198_i1_i2_wide_maxp_coverage1_glyph_65535_is_clean() {
+    let d = gsub_with(1, single2(coverage1(&[65534, 65535]), &[1, 2]));
+    assert_eq!(wide_font(65536, d), vec![]);
+}
+
+#[test]
+fn adr0198_i1_wide_maxp_coverage3_glyph_at_count_is_error() {
+    let d = gsub_with(1, single4(coverage3(&[65536]), &[1]));
+    one_error(&wide_font(65536, d), b"GSUB", 65536, 65536, None);
+}
+
+#[test]
+fn adr0198_i1_i2_wide_maxp_coverage4_end_below_count_is_clean() {
+    let subs: Vec<u32> = (1..=10).collect();
+    let d = gsub_with(1, single4(coverage4(&[(69990, 69999, 0)]), &subs));
+    assert_eq!(wide_font(70000, d), vec![]);
+    let d = gsub_with(1, single4(coverage4(&[(69991, 70000, 0)]), &subs));
+    one_error(&wide_font(70000, d), b"GSUB", 70000, 70000, None);
+}
+
+#[test]
+fn adr0198_i1_i2_wide_maxp_single1_wrap_inside_a_range_is_clean() {
+    // 1 - 2 wraps to 65535 within the range 1 ..= 3; 65535 < 70000.
+    let d = gsub_with(1, single1(coverage2(&[(1, 3, 0)]), -2));
+    assert_eq!(wide_font(70000, d), vec![]);
+}
+
+#[test]
+fn adr0198_i1_narrow_maxp_coverage_glyph_at_count_is_error() {
+    let diags = only_range(validate_font(vec![
+        (b"maxp", maxp05(100)),
+        (b"GSUB", gsub_with(1, single2(coverage1(&[100]), &[1]))),
+    ]));
+    one_error(&diags, b"GSUB", 100, 100, None);
 }
 
 #[test]
