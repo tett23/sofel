@@ -1,6 +1,6 @@
 # ADR 0058: dfont のバイト列からフェイス番号で sfnt を選ぶ
 
-Status: accepted
+Status: superseded [{"part":"不変条件","by":["docs/adr/0194-resource-map-post-type1-and-info-dfont.md"]}]
 
 ## 文脈
 
