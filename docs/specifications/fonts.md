@@ -73,18 +73,21 @@
     位置は、Coverageの形式1と3の各グリフ、Coverageの形式2と4の各範囲の終わり、ClassDefの形式1と3の最後のグリフ（`startGlyphID` にクラスの数を足して1を引いた値で、クラスの数が1以上のとき）、ClassDefの形式2と4の各範囲の終わりである。
     GSUBでは、Singleの形式1と3で覆う各グリフに差分を足した値、Singleの形式2と4の置きかえ先、MultipleとAlternateの置きかえ先、LigatureのLigatureGlyph、ReverseChainSingleの置きかえ先も比べる。
     Singleの差分の加算は、形式1では65536の剰余で折り返す。
-    覆う範囲の中で値が折り返すときは、その範囲の値は65535を含むので、確かめに落ちる。
+    覆う範囲の中で値が折り返すときは、その範囲の最大値を65535として比べるので、グリフの数が65535以下なら確かめに落ちる（[ADR 0198](../adr/0198-layout-glyph-count-without-16-bit-cap.md)）。
     GPOSとGDEFのグリフIDは、CoverageとClassDefを通してだけ比べる。
-    グリフの数は、`MAXP` があればその数、無ければ `maxp` の数を、65535で頭打ちにした値とする。
+    グリフの数は、`MAXP` があればその数、無ければ `maxp` の数とし、65535で頭打ちにしない（[ADR 0198](../adr/0198-layout-glyph-count-without-16-bit-cap.md)）。
+    これはMATHの検証器と同じ選び方である。
     `MAXP` と `maxp` がどちらも無いか読めないときは、この確かめをしない。
     グリフの数以上のグリフIDは、`layout_glyph_id_out_of_range`（`Error`）として、表のタグ、表の中のオフセット、グリフID、グリフの数とともに報告する。
     MATHのグリフIDの `glyph_id_out_of_range` は `Warning` のままだが、レイアウトの表のグリフIDは、FreeTypeのotvalidが拒むので `Error` にする。
     各表の `validate` はグリフIDを比べず、グリフの数を受け取る `validate_with_glyphs` が比べる。
     シェーピングとサブセット化は、この `Error` のある表も今までどおり使う。
-  - otvalidとの照合の例外（[ADR 0191](../adr/0191-layout-glyph-id-range-checks.md)）：次の3つは、otvalidの誤りか、グリフの数の取り方の違いによる食い違いとして、期待失敗の一覧（`conformance/expected-failures-otvalid.txt`）に理由とともに書く。
+  - otvalidとの照合の例外（[ADR 0191](../adr/0191-layout-glyph-id-range-checks.md)、[ADR 0198](../adr/0198-layout-glyph-count-without-16-bit-cap.md)）：次の4つは、otvalidの誤りか、グリフの数の取り方の違いによる食い違いとして、期待失敗の一覧（`conformance/expected-failures-otvalid.txt`）に理由とともに書く。
     1つ目は、クラスの数が0のClassDefの形式1で、otvalidは `startGlyphID` によっては拒むが、空のClassDefは仕様に合う。
     2つ目は、Singleの形式1で差分を足した値が剰余で折り返し、どの値もグリフの数より小さいもので、otvalidは折り返しだけで拒む。
     3つ目は、CFFのsfntでCFFのCharStringsの数と `maxp` の数が違うフォントで、otvalidはCharStringsの数を使う。
+    4つ目は、`MAXP` の数が65535を超えるフォントで、2バイトの形式のグリフID 65535 をotvalidが拒み、sofelが報告しないもので、otvalidはグリフの数を65535で頭打ちにする。
+    24ビットの形式をotvalidが未知の形式として拒む食い違いは、この例外に含めない。
 - 検証器は各表の `validate(data, report)` で、`Diagnostic`（タグ、オフセット、重大度、種類）を1つずつ渡す。重大度は `Error`（ビューを作れない、または読み取りの結果が仕様の意図と異なる）と `Warning`（仕様に反するが読み取りに影響しない）とする。`Error` の無い表は、ビューを作れ、範囲内の読み取りが `None` を返さない。
 
 ## フォント（`sofel-font`）
