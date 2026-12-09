@@ -3806,7 +3806,8 @@ static void adr0100_i3_i5_i6_type1_afm_shapes_through_c(void) {
 static void adr0193_a3_face_properties_through_c(void) {
   static const char afm[] =
       "StartFontMetrics 4.1\nStartKernData\nStartTrackKern 1\n"
-      "TrackKern -1 6 0.5 72 -2.25\nEndTrackKern\nEndKernData\n"
+      "TrackKern -1 6 0.5 72 -2.25\nEndTrackKern\nStartKernPairs 1\n"
+      "KPX A V -80\nEndKernPairs\nEndKernData\n"
       "EndFontMetrics\n";
   static const char *const names[] = {"spleen-8x16.bdf", "spleen-8x16.pcf",
                                       "spleen-8x16.fon", "cmr10.pfb"};
@@ -3858,6 +3859,10 @@ static void adr0193_a3_face_properties_through_c(void) {
             SOFEL_ERROR_NOT_FOUND);
       CHECK(sofel_face_bitmap_charmaps(face, charmaps, 1, &count) ==
             (i == 2 ? SOFEL_OK : SOFEL_ERROR_NOT_FOUND));
+      /* The FON's charset is not 77 (Mac): one (0, 0) charmap
+       * (root ADR 0197). */
+      CHECK(i != 2 ||
+            (count == 1 && charmaps[0] == 0 && charmaps[1] == 0 && charmaps[2] == -1));
     }
     CHECK(sofel_face_track_kerning(face, 12 << 16, -1, &kerning) == SOFEL_ERROR_NOT_FOUND);
     if (i == 3) {

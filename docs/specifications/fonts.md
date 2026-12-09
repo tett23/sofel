@@ -252,11 +252,15 @@ BDF では両方が値のある `Atom` のとき、PCF では両方が文字列�
 `BitmapFace::ft_charmaps` は、BDF と PCF のフェイスで FreeType と同じ 1 つの charmap を、形式 −1 と `FtCharmapSource::Bitmap` で返す。
 registry が大文字と小文字を問わず `iso` で始まり、続きが `10646` か、`8859` で encoding が `1` か、`646.1991` で encoding が `IRV` なら (3, 1) とし、ほかの組なら (0, 0) とする。
 組が無ければ、BDF は (7, 0)、PCF は (0, 0) とする。
-FNT と FON のフェイスは空の列を返す。
+FNT のフェイスと FON の中のフェイスでも、FreeType の Windows FNT のドライバと同じく、1 つの charmap を形式 −1 と `FtCharmapSource::Bitmap` で返す（[ADR 0197](../adr/0197-track-kerning-trait-saturation-and-fnt-charmap.md)）。
+ヘッダーの文字集合が 77（`FT_WinFNT_ID_MAC`）なら (1, 0)、ほかの値なら (0, 0) とする。
+この charmap で文字を引く関数は持たない。
 `TrackKerning::track_kerning` は、`Type1Face` に付加した AFM の `TrackKern` の行から、`FT_Get_Track_Kerning` と同じ 16.16 のポイントの値を返す。
 degree が一致する最後の行を使い、大きさがその行の最小より小さければ最小の値を、最大より大きければ最大の値を、その間は `FT_MulDiv` で補間した値を返す。
 一致する行が無いときと、AFM を付加していないときは `None` を返す。
-FreeType は値を 64 ビットの `long` に持つので、32 ビットを超える値は飽和させる。
+付加した AFM にペアカーニングが 1 つも無いときも、FreeType がその AFM のデータを残さないのに合わせて `None` を返す（[ADR 0197](../adr/0197-track-kerning-trait-saturation-and-fnt-charmap.md)）。
+FreeType は値を 64 ビットの `long` に持つので、32 ビットを超える値は `i32::MIN` か `i32::MAX` に飽和させる（[ADR 0197](../adr/0197-track-kerning-trait-saturation-and-fnt-charmap.md)）。
+`TrackKerning` がトレイトなのは、`Type1Face` が `sofel-geom` に依存しない `sofel-type1` の型だからである。
 この値は、最小と最大の大きさが等しい行で、大きさがそれに等しいときに起こりうる（`FT_MulDiv` の分母が 0 で `0x7FFFFFFF` になり、最小の値を足すため）。
 `TrackKern` の解析の誤り（数が負、数が残りのバイト数の 1/20 を超える、値が足りない行、数を超える行など）では、FreeType と同じく AFM の付加全体を誤りとし、ペアカーニングも付けない。
 C ABI では、`sofel_face_font_format`、`sofel_face_bdf_property`、`sofel_face_bdf_charset_id`、`sofel_face_bitmap_charmaps`、`sofel_face_track_kerning` が同じ値を返す。

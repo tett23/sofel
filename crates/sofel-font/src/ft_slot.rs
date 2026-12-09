@@ -255,8 +255,9 @@ pub enum FtCharmapSource {
     GlyphNames,
     /// Made by FreeType's CFF driver from the CFF Encoding.
     CffEncoding,
-    /// The encoding of a BDF or PCF face, which FreeType's BDF and PCF
-    /// drivers wrap in a charmap (root ADR 0193).
+    /// The encoding of a BDF, PCF or Windows FNT face, which FreeType's
+    /// BDF, PCF and Windows FNT drivers wrap in a charmap (root ADRs 0193
+    /// and 0197).
     Bitmap,
 }
 

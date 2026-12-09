@@ -242,10 +242,9 @@ fn adr0193_i2_built_pcf_charsets_and_charmaps_match_freetype() {
 const TRACKS: &str = "StartFontMetrics 4.1
 FontName CMR10
 StartKernData
-StartTrackKern 5
+StartTrackKern 4
 TrackKern -1 6 0.5 72 -2.25
 TrackKern 0 10 -1 10 3
-TrackKern 2 20 1 20 3
 TrackKern 1 5 -0.1 50 -4.0
 TrackKern 1 8 -1 40 -3 ; extra
 EndTrackKern
@@ -281,18 +280,8 @@ fn track_lines(afm: &[u8], name: &str) -> (String, String) {
             }
         }
     }
-    // FreeType keeps the result in a 64-bit `long`; sofel's 16.16 `Fixed`
-    // saturates a result outside 32 bits.
-    let freetype = freetype
-        .lines()
-        .map(|line| match line.rsplit_once(' ') {
-            Some((head, value)) if line.starts_with("track ") && value != "none" => {
-                let value = value.parse::<i64>().unwrap();
-                format!("{head} {}\n", value.clamp(i32::MIN.into(), i32::MAX.into()))
-            }
-            _ => format!("{line}\n"),
-        })
-        .collect();
+    // No line here goes outside 32 bits; root ADR 0197 tests the lines
+    // that saturate.
     (freetype, ours)
 }
 
@@ -306,15 +295,15 @@ fn adr0193_i3_track_kerning_matches_freetype() {
         ),
         (
             "fewer.afm",
-            TRACKS.replace("StartTrackKern 5", "StartTrackKern 6"),
+            TRACKS.replace("StartTrackKern 4", "StartTrackKern 5"),
         ),
         (
             "negative.afm",
-            TRACKS.replace("StartTrackKern 5", "StartTrackKern -1"),
+            TRACKS.replace("StartTrackKern 4", "StartTrackKern -1"),
         ),
         (
             "more.afm",
-            TRACKS.replace("StartTrackKern 5", "StartTrackKern 3"),
+            TRACKS.replace("StartTrackKern 4", "StartTrackKern 3"),
         ),
         (
             "short.afm",
@@ -358,15 +347,14 @@ fn adr0193_i3_track_kerning_boundaries() {
     assert_eq!(face.track_kerning(at(100), -1), Some(Fixed(-0x2_4000)));
     // 39 points: 0.5 + 33 * -2.75 / 66 = -0.875.
     assert_eq!(face.track_kerning(at(39), -1), Some(Fixed(-0xE000)));
-    // Degrees 0 and 2 have equal sizes: at that size FreeType's
-    // `FT_MulDiv` divides by 0 and gives 0x7FFFFFFF, to which it adds the
-    // smallest size's amount in a 64-bit `long`.
+    // Degree 0 has equal sizes: at that size FreeType's `FT_MulDiv`
+    // divides by 0 and gives 0x7FFFFFFF, to which it adds the smallest
+    // size's amount.
     assert_eq!(face.track_kerning(at(10), 0), Some(Fixed(0x7FFE_FFFF)));
-    assert_eq!(face.track_kerning(at(20), 2), Some(Fixed(i32::MAX)));
     // Degree 1 twice: the later line counts.
     assert_eq!(face.track_kerning(at(1), 1), Some(Fixed(-0x1_0000)));
     assert_eq!(face.track_kerning(at(12), 3), None);
-    let negative = TRACKS.replace("StartTrackKern 5", "StartTrackKern -1");
+    let negative = TRACKS.replace("StartTrackKern 4", "StartTrackKern -1");
     assert!(face.attach_afm(negative.as_bytes()).is_err());
 }
 
