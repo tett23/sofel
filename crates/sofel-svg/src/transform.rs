@@ -10,10 +10,12 @@ pub(crate) fn separator(s: &str) -> &str {
     s.strip_prefix(',').map_or(s, whitespace)
 }
 
-// A sign can begin the next number without whitespace. A sign immediately
-// after an exponent marker belongs to this number instead.
-pub(crate) fn take_number(input: &mut &str) -> Option<f32> {
-    let s = *input;
+/// The length of the number at the start of `s`, if it starts with one.
+///
+/// A sign can begin the next number without whitespace. A sign immediately
+/// after an exponent marker belongs to this number instead. Shared with
+/// `file::value` (root ADR 0200).
+pub(crate) fn number_len(s: &str) -> Option<usize> {
     let mut rest = s.strip_prefix(['-', '+']).unwrap_or(s);
     let integer = rest.trim_start_matches(|c: char| c.is_ascii_digit());
     let has_integer = integer.len() != rest.len();
@@ -33,14 +35,17 @@ pub(crate) fn take_number(input: &mut &str) -> Option<f32> {
             return None;
         }
     }
-    let n = s
-        .get(..s.len().checked_sub(rest.len())?)?
-        .parse::<f32>()
-        .ok()?;
+    s.len().checked_sub(rest.len())
+}
+
+pub(crate) fn take_number(input: &mut &str) -> Option<f32> {
+    let s = *input;
+    let len = number_len(s)?;
+    let n = s.get(..len)?.parse::<f32>().ok()?;
     if !n.is_finite() {
         return None;
     }
-    *input = rest;
+    *input = s.get(len..)?;
     Some(n)
 }
 
