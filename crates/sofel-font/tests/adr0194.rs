@@ -13,8 +13,6 @@ mod build;
 #[path = "../../sofel-type1/tests/support/type1_triangle.rs"]
 mod triangle;
 
-use std::path::PathBuf;
-
 use build::*;
 use sofel_font::inspect::{FileError, FontInspection};
 use sofel_font::read::GlyphId;
@@ -35,11 +33,12 @@ fn post_resources() -> Vec<(u16, Vec<u8>)> {
     resources
 }
 
-fn testdata() -> PathBuf {
-    std::env::var_os("SOFEL_TESTDATA").map_or_else(
-        || PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/testdata"),
-        PathBuf::from,
-    )
+/// `sample_tables()` with a `name` table holding `family`, so that each
+/// face of a built dfont reports different contents.
+fn named_font(family: &str) -> Vec<u8> {
+    let mut tables = sample_tables();
+    tables.push((b"name", name(0, &[(3, 1, 0x409, 4, &utf16be(family))], &[])));
+    sfnt(&tables)
 }
 
 #[test]
@@ -132,21 +131,25 @@ fn adr0194_i3_sfnt_only_resource_forks_are_unchanged() {
     assert_eq!(Font::new(&file, 0).unwrap().num_glyphs(), 28);
 }
 
+/// The HarfBuzz `DFONT.dfont` check lives in `sofel-conformance`
+/// (`adr0194_post_type1.rs`), which runs with the fetched test data.
 #[test]
 fn adr0194_i4_dfont_inspection_matches_each_standalone_sfnt() {
-    let path = testdata().join("harfbuzz/test/shape/data/in-house/fonts/DFONT.dfont");
-    let Ok(bytes) = std::fs::read(&path) else {
-        panic!(
-            "{} is missing (run scripts/fetch-testdata.sh)",
-            path.display()
-        );
-    };
+    // Resource IDs out of file order, and one face without a `name` table.
+    let bytes = dfont(&[(
+        b"sfnt",
+        vec![
+            (130, named_font("Family Two")),
+            (128, sample_font()),
+            (129, named_font("Family One")),
+        ],
+    )]);
     let FontFile::Dfont(dfont) = FontFile::new(&bytes).unwrap() else {
         panic!("not a dfont");
     };
+    assert_eq!(dfont.num_fonts(), 3);
     let inspection = FontInspection::new(&bytes).unwrap();
     assert_eq!(inspection.face_count(), dfont.num_fonts());
-    assert!(inspection.face_count() > 0);
     for index in 0..dfont.num_fonts() {
         let body = dfont.font(index).unwrap().file();
         let alone = FontInspection::new(body).unwrap();

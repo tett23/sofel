@@ -1,5 +1,6 @@
 //! A Type 1 face read from `POST` resources compared with pinned FreeType
-//! (root ADR 0194 I1, A2).
+//! (root ADR 0194 I1, A2), and `sofel info` on HarfBuzz's `DFONT.dfont`
+//! compared with each standalone sfnt (root ADR 0194 I4).
 #![allow(
     clippy::arithmetic_side_effects,
     clippy::indexing_slicing,
@@ -11,10 +12,13 @@
 mod build;
 
 use std::collections::BTreeMap;
+use std::ffi::OsString;
 use std::process::Command;
 
 use sofel_conformance::paths;
+use sofel_font::inspect::FontInspection;
 use sofel_font::read::GlyphId;
+use sofel_font::read::sfnt::FontFile;
 use sofel_font::{FaceData, OpenedFace};
 use sofel_geom::{Command as PathCommand, FnPen};
 use sofel_outline::{Scale, draw_type1};
@@ -142,5 +146,77 @@ fn adr0194_i1_a2_post_type1_outlines_and_metrics_match_freetype() {
     eprintln!(
         "cmr10 POST: {} glyphs, {advances} advances and outlines matched",
         type1.num_glyphs()
+    );
+}
+
+/// Runs `sofel info` on `bytes` written to a file and returns its stdout;
+/// fails unless it exits with 0 and writes nothing to stderr.
+fn info(bytes: &[u8], label: &str, args: &[&str]) -> String {
+    let path =
+        std::env::temp_dir().join(format!("sofel-adr0194-info-{}-{label}", std::process::id()));
+    std::fs::write(&path, bytes).unwrap();
+    let mut argv: Vec<OsString> = args.iter().map(OsString::from).collect();
+    argv.push(path.clone().into_os_string());
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let code = sofel_cli::info::run(&argv, &mut out, &mut err);
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(code, 0, "{}", String::from_utf8_lossy(&err));
+    assert!(err.is_empty(), "{}", String::from_utf8_lossy(&err));
+    String::from_utf8(out).unwrap()
+}
+
+/// The JSON of face 0 of a single-face report with its `face_index` set to
+/// `index`. `face_index` is the first field of each face object.
+fn reindexed_face_json(report: &str, index: u32) -> String {
+    let face = report
+        .strip_prefix("{\"faces\":[{\"face_index\":0,")
+        .and_then(|rest| rest.strip_suffix("]}\n"))
+        .unwrap_or_else(|| panic!("not a single-face report: {report}"));
+    format!("{{\"face_index\":{index},{face}")
+}
+
+#[test]
+fn adr0194_i4_info_on_harfbuzz_dfont_matches_each_standalone_sfnt() {
+    let path = paths::testdata().join("harfbuzz/test/shape/data/in-house/fonts/DFONT.dfont");
+    paths::require(&path, "DFONT.dfont").unwrap();
+    let bytes = std::fs::read(&path).unwrap();
+    let FontFile::Dfont(dfont) = FontFile::new(&bytes).unwrap() else {
+        panic!("not a dfont");
+    };
+    assert!(dfont.num_fonts() > 0);
+
+    let inspection = FontInspection::new(&bytes).unwrap();
+    assert_eq!(inspection.face_count(), dfont.num_fonts());
+    let mut all_text = String::new();
+    let mut all_json = Vec::new();
+    for index in 0..dfont.num_fonts() {
+        let body = dfont.font(index).unwrap().file();
+        let alone = FontInspection::new(body).unwrap();
+        let mut expected = alone.inspect_face(0).unwrap();
+        expected.face_index = index;
+        assert_eq!(inspection.inspect_face(index), Ok(expected));
+        assert_eq!(inspection.inspect_license(index), alone.inspect_license(0));
+
+        let face = index.to_string();
+        let expected_text =
+            info(body, "alone", &[]).replacen("Face 0\n", &format!("Face {index}\n"), 1);
+        assert_eq!(
+            info(&bytes, "dfont", &["--face-index", &face]),
+            expected_text
+        );
+        all_text.push_str(&expected_text);
+
+        let face_json = reindexed_face_json(&info(body, "alone", &["--json"]), index);
+        assert_eq!(
+            info(&bytes, "dfont", &["--json", "--face-index", &face]),
+            format!("{{\"faces\":[{face_json}]}}\n")
+        );
+        all_json.push(face_json);
+    }
+    assert!(inspection.inspect_face(dfont.num_fonts()).is_err());
+    assert_eq!(info(&bytes, "dfont", &[]), all_text);
+    assert_eq!(
+        info(&bytes, "dfont", &["--json"]),
+        format!("{{\"faces\":[{}]}}\n", all_json.join(","))
     );
 }
