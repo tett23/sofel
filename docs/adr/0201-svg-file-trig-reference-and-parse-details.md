@@ -1,6 +1,6 @@
 # ADR 0201: SVG のファイルの読み取りの三角関数の基準と、読み方の細部
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
