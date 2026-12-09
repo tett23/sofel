@@ -41,18 +41,27 @@
 - BASEの検証器は、表に収まらないオフセットの先、タグで引く記録（BaseTagList、BaseScriptList、BaseLangSys、FeatMinMax）がタグの昇順でないこと、BaseValuesの座標の数とBaseTagListのタグの数の不一致、未知のBaseCoordの形式を `Error` に、`defaultBaselineIndex` がタグの数以上であることを `Warning` にする。ビューの `find` は、並びが乱れていてもHarfBuzzと同じ記録を返すように、HarfBuzzの二分探索（`hb_bsearch_impl`）と同じ順に調べる（[ADR 0017](../adr/0017-base-baselines.md)）。
 - MATHの検証器（[ADR 0022](../adr/0022-subsetting.md)）は、表に収まらないオフセットの先とDeviceの表、Coverageの壊れた形と並び、Coverageの番号で引く配列（MathItalicsCorrectionInfo、MathTopAccentAttachment、MathKernInfo、MathVariantsの縦と横）の長さとCoverageのグリフの数の不一致を `Error` に、変種と部品のグリフIDがグリフの数以上であることと `partFlags` の予約のビットを `Warning` にする。GDEF、GSUB、GPOSと同じく、たどる回数に表の大きさに比例する上限を設ける。
 - JSTFの検証器（[ADR 0114](../adr/0114-math-conformance-and-jstf-queries.md)）は、版が1.0でない表を `unknown_version`（`Error`）、見出しかJstfScriptRecordが表に収まらない表を `truncated`（`Error`）とし、ほかを調べない。版1.0の表では、表に収まらないオフセットの先（JstfScript、ExtenderGlyph、JstfLangSys、JstfPriority、JstfModList、JstfMax、JstfMaxのlookup）と、昇順に並ばないJstfScriptRecordとJstfLangSysRecordのタグ、GSUBとGPOSのlookupの数（表が無ければ0）以上のlookupの番号と、グリフの数以上の伸ばしのグリフID（`extender_glyph_out_of_range`）を `Error` にする。伸ばしのグリフIDは、ほかの表のグリフIDと違って `Warning` にしない。FreeTypeのotvalidが拒むからである（[ADR 0114](../adr/0114-math-conformance-and-jstf-queries.md)のI3）。JstfMaxのlookupは、GPOSのLookupListのlookupと同じく調べる。
-- AATの表の検証器（[ADR 0192](../adr/0192-aat-table-validators-and-gxvalid.md)）は、`sofel_read::aat_validate` の `feat`、`trak`、`bsln`、`opbd`、`prop`、`lcar` と、`kerx::validate` である。
-  `feat` から `lcar` までの6つは、FreeTypeのgxvalidが既定の水準で拒むものを `Error` に、より厳しい水準だけで拒むものを `Warning` にする。
+- AATの表の検証器（[ADR 0192](../adr/0192-aat-table-validators-and-gxvalid.md)）は、`sofel_read::aat_validate` の `feat`、`bsln`、`trak`、`just`、`mort`、`morx`、`kern`、`opbd`、`prop`、`lcar` と、`kerx::validate` である。
+  `feat` から `lcar` までの10は、FreeTypeのgxvalidが既定の水準で拒むものを `Error` に、より厳しい水準だけで拒むものを `Warning` にする。
   `Error` にするのは、表に収まらない読み取り（`truncated`）、未知の版と形式、gxvalidが許さない値（`aat_invalid_value`）、`name` の表に無いか範囲の外の名前ID（`name_id_missing`）、輪郭の点の数以上の制御点（`control_point_out_of_range`）、重なる部分（`subtables_overlap`）である。
-  `Warning` にするのは、グリフの数を超えるグリフID（0xFFFFを除く。`glyph_id_out_of_range`）と、lookupの二分探索の見出しの不一致、範囲や設定の並びの乱れ、Appleの機能の登録との食い違い（`aat_strict_value`）である。
+  `Warning` にするのは、グリフの数を超えるグリフID（0xFFFFを除く。`glyph_id_out_of_range`）と、lookupの二分探索の見出しの不一致、範囲や設定の並びの乱れ、Appleの機能の登録との食い違い、行の頭を指さない状態の移り先（`aat_strict_value`）である。
   lookupは形式0、2、4、6、8を読み、gxvalidと同じく、逆順の範囲は入れかえて読み、終わりの印（0xFFFF）を飛ばす。
+  状態表は、gxvalidと同じく、クラス、状態、項目を先頭から順に調べ、状態の移り先はたどらない。
+  このため、自分を指す状態表でも止まる。
+  `mort` と `morx` は、鎖と部分表の見出し、部分表の型（0から5。`mort` の型3は未知）、各型の状態表と項目と付属の表を調べる。
+  `kern` は、版0と版1の見出しと、形式0の対の並び、形式1の状態表と値の表、形式2のクラスの表と配列、形式3の配列を調べる。
+  `just` は、見出しと、方向ごとの幅の差のクラスタ、後処理の動作、クラスの状態表を調べる。
   制御点は、`glyf` の輪郭の点の数（合成グリフは部品の点の数の和）と比べ、`glyf` の無いフォントでは比べない。
   gxvalidの誤りは真似ない。
   排他的な機能の設定が偶数であることは拒まず、`feat` の未使用のビットが0であることも `Warning` にしない。
+  状態表の状態が2つより少ないことと、`morx` の版3は拒まない（HarfBuzzはどちらも読む）。
+  `morx` の文脈置換の32ビットの置換表のオフセットは32ビットで読み、挿入の表は挿入のグリフの表から数え、合字の動作の索引は動作の表の長さと比べる。
+  鎖の最後の機能が機能を切るものであることは調べない。
+  古い `kern` の形式1の状態表は部分表の見出しの後から読み、形式2のクラスの範囲は16ビットのまま比べる。
+  `just` の幅の差の対は24バイトずつ読み、分解と無条件の加字の動作に余分なバイトを読み飛ばさない。
   たどる値の数は表の長さの16倍に16384を足した数までとし、超えると `work_limit_exceeded` を報告して止める。
   `kerx::validate` は、`Kerx::new` が拒むものをすべて `Error` にし、1つの表の中の誤りをすべて報告する。
   長さ0の表は、FreeTypeと同じく無い表として扱い、報告しない。
-  `just`、`mort`、`morx`、`kern` の検証器はまだ無い。
 - `cff::hb`（[ADR 0021](../adr/0021-cff-outlines.md)）：HarfBuzz 15.1.0が `CFF ` と `CFF2` を読む手順を、FreeTypeの読み方とは別に持つ。サニタイザの範囲の確かめ（`check_point`、`check_range`。オフセットは符号つきで、表の前を指せば失敗）と、範囲ごとに減る操作の予算（表の長さの64倍、16384以上、2^30 − 1以下。尽きれば以後の確かめはすべて失敗）、`CFFIndex` の `sanitize` と `operator []`（逆順や最後を越えるオフセットは空の文字列、オフセット0は1バイト前から）と `get_size`（64bitの和を `int` のオフセットにするときの下位32bit）、charset（フォーマット0〜2をフェイスのグリフの数ちょうどで確かめ、切りつめない）、encoding（補遺は要素が0個なら誤り）、FDSelect（CFFは0と3、CFF2は4も。範囲の始まりはフェイスのグリフの数未満、FDはFDArrayの数未満、番兵はフェイスのグリフの数以下でCFF2ではCharStringsの数以上）、CFF2のItem Variation Storeの確かめと `get_region_index_count`、DICTの解釈器（513の `double` のスタック、`pop_int` の `int` の範囲と0への切り捨て、`pop_uint` の負の誤り、BCDの実数は `hb_number_parser_t` と同じ `double` の計算）である。
 - レイアウトの表（[ADR 0020](../adr/0020-shaping-foundation.md)）：
   - 共通の構造（`sofel_read::layout`）は、ScriptList、Script、LangSys、FeatureList、Feature、LookupList（GSUBとGPOSの版1.2の `lookupList2` は32bitのオフセット）、Lookup、Coverage（形式1〜4）、ClassDef（形式1〜4）、文脈と連鎖文脈のサブテーブル。形式3と4のCoverage、形式3と4のClassDefは24bitのグリフID（ClassDefの形式3はクラスも24bit）を持ち、`ClassDef::get` は `u32` を返す。版1.2は、32bitのオフセットが0でなければそれを、0なら16bitのオフセットを使う。版1.1のFeatureVariationsは、Conditionの形式1〜5とFeatureTableSubstitutionを読む（[ADR 0027](../adr/0027-variable-fonts.md)）。Featureの引数のオフセットは、HarfBuzz 15.1.0と同じく、`size` も含めてFeatureの表から数える（HarfBuzz 15.1.0は、FeatureListから数える古いフォントの例外を持たない）。

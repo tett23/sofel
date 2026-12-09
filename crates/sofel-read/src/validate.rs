@@ -345,10 +345,14 @@ fn aat_tables(sfnt: &Sfnt<'_>, glyphs: Option<u32>, report: &mut dyn FnMut(Diagn
         points: &points,
         advance: &advance,
     };
-    let validators: [(&[u8; 4], AatValidator); 6] = [
+    let validators: [(&[u8; 4], AatValidator); 10] = [
         (b"feat", crate::aat_validate::feat),
         (b"bsln", crate::aat_validate::bsln),
         (b"trak", crate::aat_validate::trak),
+        (b"just", crate::aat_validate::just),
+        (b"mort", crate::aat_validate::mort),
+        (b"morx", crate::aat_validate::morx),
+        (b"kern", crate::aat_validate::kern),
         (b"opbd", crate::aat_validate::opbd),
         (b"prop", crate::aat_validate::prop),
         (b"lcar", crate::aat_validate::lcar),

@@ -26,7 +26,7 @@ fn invalid(sink: &mut Sink<'_>, at: usize, found: impl Into<u32>) {
 
 /// Apple's feature registry as gxvalid knows it: `(feature, reserved,
 /// exclusive, settings)`.
-const REGISTRY: [(u16, bool, bool, u16); 31] = [
+pub(crate) const REGISTRY: [(u16, bool, bool, u16); 31] = [
     (0, false, false, 1),
     (1, false, false, 8),
     (2, false, true, 3),
