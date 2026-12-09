@@ -1,6 +1,6 @@
 # ADR 0197: トラックカーニングをトレイトで引き、32 ビットを超える値を飽和させ、Windows FNT の charmap を返す
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 

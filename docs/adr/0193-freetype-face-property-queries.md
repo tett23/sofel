@@ -1,6 +1,6 @@
 # ADR 0193: BDF と PCF の属性、文字集合、トラックカーニング、フォントの形式名、言語タグを引く API を足す
 
-Status: accepted
+Status: superseded [{"part":"実装すること > Rust の API","by":["docs/adr/0197-track-kerning-trait-saturation-and-fnt-charmap.md"],"kind":"supplement","note":"track_kerning を TrackKerning トレイトのメソッドにし、ft_charmaps の対象に Windows FNT を足す"},{"part":"不変条件 > I3","by":["docs/adr/0197-track-kerning-trait-saturation-and-fnt-charmap.md"]}]
 
 ## 文脈
 

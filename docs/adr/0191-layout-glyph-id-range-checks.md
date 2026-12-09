@@ -1,6 +1,6 @@
 # ADR 0191: 検証器で、GDEF、GSUB、GPOS のグリフ番号がグリフの数に収まるかを確かめる
 
-Status: accepted
+Status: superseded [{"part":"実装すること > 確かめる位置","by":["docs/adr/0198-layout-glyph-count-without-16-bit-cap.md"],"kind":"supplement","note":"グリフの数を 65535 で頭打ちにしない"},{"part":"実装すること > otvalid との照合の例外","by":["docs/adr/0198-layout-glyph-count-without-16-bit-cap.md"],"kind":"supplement","note":"MAXP の数が 65535 を超えるフォントの 2 バイトのグリフ番号 65535 を例外に足す"},{"part":"不変条件","by":["docs/adr/0198-layout-glyph-count-without-16-bit-cap.md"],"kind":"supplement","note":"境界の表のグリフの数が 65536 の MAXP の行を置きかえる"}]
 
 ## 文脈
 

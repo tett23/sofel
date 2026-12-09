@@ -1,6 +1,6 @@
 # ADR 0199: プルリクエストの照合を Linux だけで細かく分けて走らせ、macOS の照合を main への push で走らせる
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
