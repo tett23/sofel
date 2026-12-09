@@ -312,6 +312,9 @@ fn single(gsub_table: &[u8], glyph: GlyphId) -> Option<u32> {
 ```
 
 - `gsub::validate` と `gpos::validate` は、GDEFのマークのグリフの集合の数を引数に取る（`None` なら調べない）。`gdef::validate` は表だけを取る。
+- これらの `validate` はグリフIDを確かめない。
+  グリフの数も取る `gdef::validate_with_glyphs`、`gsub::validate_with_glyphs`、`gpos::validate_with_glyphs` は、CoverageとClassDefとGSUBの置きかえ先のグリフIDがグリフの数以上なら `layout_glyph_id_out_of_range`（`Error`）を報告する（[ADR 0191](adr/0191-layout-glyph-id-range-checks.md)）。
+  `validate::sfnt` はこちらを使う。
 
 ## Type 1 とビットマップの形式を検証する（`sofel-type1`、`sofel-bitmapfont`）
 

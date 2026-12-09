@@ -10,3 +10,27 @@ HarfBuzz の参照出力を置く `tests/data/` とは分けて置く。
 元の入力の Base64 は、PR #501 のコメント（https://github.com/tett23/sofel/pull/501#issuecomment-7514878731）にある。
 このフォントには glyf が無く、head の `indexToLocFormat` は 0xF600（-2560）である。
 `tests/adr0188.rs` が、サブセット化が head の `Malformed` を返すことを確かめるのに使う（[root ADR 0188](../../../../docs/adr/0188-reject-invalid-index-to-loc-format-in-subset.md)）。
+
+## adr0195-fuzz-glyf-record-outside-file.bin
+
+`subset` の fuzz の対象が PR #515 の CI の実行 48234786143 で見つけた入力（artifact `fuzz-artifacts-subset` の `crash-5a9c5dd471176f916089573d795f8ff07827eee3`、1663 バイト）から、先頭の 6 バイトの設定を除いたフォントである。
+除いた 6 バイトは `00 01 00 00 2b 3b` で、fuzz の対象はこれを flags 0x1、グリフ 0 から 43、Unicode 0x20 から 0x5B として読む。
+CI の artifact は保持の期限で消えるので、このファイルを入力の記録とする。
+このフォントの glyf と GLYF の記録の範囲はファイルの外を指し、loca の記録は無く、head の `indexToLocFormat` は 1 である。
+`tests/adr0195.rs` が、出力の head の `indexToLocFormat` が出力の loca の形と一致することを確かめるのに使う（[root ADR 0195](../../../../docs/adr/0195-subset-head-skips-by-outline-record.md)）。
+
+## adr0022-fuzz-truncated-script-list.bin
+
+`subset` の fuzz の対象が見つけた入力（`crash-dbee9c4dc8339b1fb42efff0ad240990db597786`、265 バイト）から、先頭の 6 バイトの設定を除いたフォントである。
+除いた 6 バイトは `69 c7 00 8c 00 00` で、fuzz の対象はこれを flags 0x69C7、グリフ 140、Unicode 0x20 として読む。
+このフォントの GSUB は 110 バイトで、オフセット 15 の ScriptList の数は 99 であり、記録が表に収まらない。
+HarfBuzz 15.1.0 の `GSUBGPOS::sanitize` はこの GSUB を拒み、`hb-subset` はこのフォントのサブセット化に失敗する。
+`tests/adr0022_layout_sanitize.rs` が、サブセット化が GSUB の `Malformed` を返すことを確かめるのに使う（[root ADR 0022](../../../../docs/adr/0022-subsetting.md)）。
+
+## adr0022-fuzz-post-version.bin
+
+`subset` の fuzz の対象が PR #531 の CI の実行 48306078473 で見つけた入力（artifact `fuzz-artifacts-subset` の `crash-b41e4b01518cdcbd79b11b76e35d1460c4cc6346`、424 バイト）から、先頭の 6 バイトの設定を除いたフォントである。
+除いた 6 バイトは `f6 00 00 00 00 00` で、fuzz の対象はこれを flags 0x7600、軸の固定、グリフ 0、Unicode 0x20 として読む。
+このフォントの post の版は 0xFFFFFFFF である。
+HarfBuzz 15.1.0 の `post::sanitize` はこの post を拒み、`hb-subset` はこのフォントのサブセット化に失敗する。
+`tests/adr0022_post_sanitize.rs` が、サブセット化が失敗することを確かめるのに使う（[root ADR 0022](../../../../docs/adr/0022-subsetting.md)）。

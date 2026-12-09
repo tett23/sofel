@@ -1,7 +1,9 @@
 //! C ABI for ADR 0062 layout queries.
 
 use sofel_font::LayoutTable;
-use sofel_font::layout_query::{LayoutQueries, MathGlyphPart, MathGlyphVariant, MathKernEntry};
+use sofel_font::layout_query::{
+    LayoutQueries, MathGlyphPart, MathGlyphVariant, MathKernEntry, TextDirection,
+};
 use sofel_font::read::{GlyphId, Tag, math::Corner};
 
 use crate::variation::SofelLocation;
@@ -255,6 +257,39 @@ pub unsafe extern "C" fn sofel_math_min_connector_overlap(
     status((|| -> Status {
         *some(value)? = query(some(font)?, location, scale)
             .math_min_connector_overlap(direction(direction_value)?);
+        Ok(())
+    })())
+}
+
+/// The GPOS optical bound of a glyph at the margin of a line in a
+/// direction (sofel ADR 0189).
+///
+/// # Safety
+///
+/// Handles are NULL or live; `value` is NULL or writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sofel_layout_optical_bound(
+    font: *const SofelFont,
+    location: *const SofelLocation,
+    scale: *const SofelScale,
+    lookup_index: u32,
+    direction_value: i32,
+    glyph: u32,
+    value: *mut i32,
+) -> i32 {
+    // SAFETY: the caller supplies live handles and a writable output.
+    let (font, location, scale, value) = unsafe { (r(font), r(location), r(scale), w(value)) };
+    status((|| -> Status {
+        let (font, value) = (some(font)?, some(value)?);
+        let direction = match direction_value {
+            4 => TextDirection::Ltr,
+            5 => TextDirection::Rtl,
+            6 => TextDirection::Ttb,
+            7 => TextDirection::Btt,
+            _ => return Err(ERROR_INVALID_ARGUMENT),
+        };
+        *value =
+            query(font, location, scale).optical_bound(lookup_index, direction, GlyphId(glyph));
         Ok(())
     })())
 }

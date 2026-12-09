@@ -55,6 +55,18 @@ fn adr0192_i1_i2_boundary_tables() {
         ("opbd-format-0", &[]),
         ("lcar-control-point-2", &[]),
         ("lcar-control-point-3", &[Error]),
+        ("just-version-1", &[]),
+        ("just-format-1", &[Error]),
+        ("mort-rearrangement", &[]),
+        ("mort-version-2", &[Error]),
+        ("morx-subtable-type-5", &[]),
+        ("morx-subtable-type-6", &[Error]),
+        // gxvalid rejects version 3, which HarfBuzz reads.
+        ("morx-version-3", &[]),
+        ("morx-reserved-flags", &[Error]),
+        ("kern-format-0", &[]),
+        ("kern-format-0-unsorted", &[Error]),
+        ("kern-format-0-empty-search", &[Error]),
     ];
     let cases = aat_fixture::cases();
     for (name, want) in expected {
@@ -90,7 +102,8 @@ fn adr0192_i5_lookup_glyph_ids_above_the_count_are_warnings() {
 #[test]
 fn adr0192_i2_i3_zero_length_tables_are_missing() {
     for tag in [
-        b"feat", b"trak", b"bsln", b"opbd", b"prop", b"lcar", b"kerx",
+        b"feat", b"trak", b"bsln", b"opbd", b"prop", b"lcar", b"kerx", b"just", b"mort", b"morx",
+        b"kern",
     ] {
         let font = aat_fixture::font(tag, Vec::new());
         assert!(diagnostics(&font, tag).is_empty(), "{tag:?}");
@@ -126,6 +139,21 @@ fn adr0192_i3_long_lookup_chains_stop_at_the_budget() {
     );
     assert!(got.len() < 1000, "{}", got.len());
     assert!(start.elapsed().as_secs() < 10);
+}
+
+#[test]
+fn adr0192_i3_self_referencing_state_table_stops() {
+    // A morx rearrangement subtable of 2000 states whose every cell uses
+    // entry 0, which goes back to state 0.
+    let body = aat_fixture::xstate(4, 2000, &[(0, 0, &[])], None);
+    let font = aat_fixture::font(b"morx", aat_fixture::morx(0x0002_0000, 0, &body));
+    let start = std::time::Instant::now();
+    let got = diagnostics(&font, b"morx");
+    assert!(got.iter().all(|d| d.severity != Severity::Error), "{got:?}");
+    assert!(start.elapsed().as_secs() < 10);
+    // The same with a classic mort state table that points to itself.
+    let font = aat_fixture::font(b"mort", aat_fixture::mort(0x0001_0000));
+    assert!(diagnostics(&font, b"mort").is_empty());
 }
 
 #[test]

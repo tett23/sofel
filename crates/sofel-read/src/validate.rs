@@ -3,7 +3,7 @@
 
 use crate::be::{self, to_u32, to_usize};
 use crate::hhea::Hhea;
-use crate::layout::damage::{DamageEvent, inspect_damage};
+use crate::layout::damage::{DamageEvent, inspect_damage_with_glyphs};
 use crate::loca::Loca;
 use crate::maxp::Maxp;
 use crate::sfnt::{Collection, Sfnt, TableRecord};
@@ -102,7 +102,8 @@ fn table<'a>(sfnt: &Sfnt<'a>, tag: Tag) -> Option<&'a [u8]> {
 /// `hmtx` is checked with the counts from `hhea` and `maxp`, `HMTX` with
 /// those from `HHEA` and `MAXP` (or `maxp`), `vmtx` and `VMTX` likewise
 /// with `vhea` and `VHEA`, and `cmap` and `VORG` glyph ids against
-/// `MAXP` or `maxp`, `MATH` glyph ids likewise, `JSTF` with the lookup counts of `GSUB` and
+/// `MAXP` or `maxp`, `MATH` glyph ids likewise, `GDEF`, `GSUB` and `GPOS`
+/// glyph ids against that count capped at 65535 (ADR 0191), `JSTF` with the lookup counts of `GSUB` and
 /// `GPOS` and the glyph count (ADR 0114), and `CFF ` and `CFF2` with the glyph count (and,
 /// for `CFF2`, the axis count of `fvar`) (ADR 0021), and `avar` with the
 /// axis count of `fvar` (ADR 0022).
@@ -231,16 +232,24 @@ fn sfnt_inner(
     }
     color_tables(sfnt, glyphs_wide.or(glyphs_narrow), report);
     let gdef_data = table(sfnt, gdef::TAG);
+    let counts = LayoutCounts {
+        mark_sets: None,
+        axes,
+        glyphs: layout_glyph_count(glyphs_wide.or(glyphs_narrow)),
+    };
     if let Some(d) = gdef_data {
-        validate_layout(gdef::TAG, d, None, axes, report, &mut damage);
+        validate_layout(gdef::TAG, d, counts, report, &mut damage);
     }
     // Lookups may only use mark glyph sets that GDEF defines.
-    let mark_sets = Some(mark_set_count(gdef_data));
+    let counts = LayoutCounts {
+        mark_sets: Some(mark_set_count(gdef_data)),
+        ..counts
+    };
     if let Some(d) = table(sfnt, gsub::TAG) {
-        validate_layout(gsub::TAG, d, mark_sets, axes, report, &mut damage);
+        validate_layout(gsub::TAG, d, counts, report, &mut damage);
     }
     if let Some(d) = table(sfnt, gpos::TAG) {
-        validate_layout(gpos::TAG, d, mark_sets, axes, report, &mut damage);
+        validate_layout(gpos::TAG, d, counts, report, &mut damage);
     }
     validate_jstf(sfnt, glyphs_wide.or(glyphs_narrow), report);
     // GLYF and LOCA replace glyf and loca when GLYF is present (ADR 0011).
@@ -345,10 +354,14 @@ fn aat_tables(sfnt: &Sfnt<'_>, glyphs: Option<u32>, report: &mut dyn FnMut(Diagn
         points: &points,
         advance: &advance,
     };
-    let validators: [(&[u8; 4], AatValidator); 6] = [
+    let validators: [(&[u8; 4], AatValidator); 10] = [
         (b"feat", crate::aat_validate::feat),
         (b"bsln", crate::aat_validate::bsln),
         (b"trak", crate::aat_validate::trak),
+        (b"just", crate::aat_validate::just),
+        (b"mort", crate::aat_validate::mort),
+        (b"morx", crate::aat_validate::morx),
+        (b"kern", crate::aat_validate::kern),
         (b"opbd", crate::aat_validate::opbd),
         (b"prop", crate::aat_validate::prop),
         (b"lcar", crate::aat_validate::lcar),
@@ -414,26 +427,48 @@ pub fn sfnt_layout_damage(sfnt: &Sfnt<'_>, tag: Tag, report: &mut dyn FnMut(Dama
     if matches!(tag, gsub::TAG | gpos::TAG)
         && let Some(data) = table(sfnt, tag)
     {
+        let glyphs = |t, width| {
+            table(sfnt, t)
+                .and_then(|d| Maxp::new(d, width).ok())
+                .map(|m| m.num_glyphs())
+        };
         layout_damage(
             tag,
             data,
-            Some(mark_set_count(table(sfnt, gdef::TAG))),
-            axis_count(table(sfnt, fvar::TAG)),
+            LayoutCounts {
+                mark_sets: Some(mark_set_count(table(sfnt, gdef::TAG))),
+                axes: axis_count(table(sfnt, fvar::TAG)),
+                glyphs: layout_glyph_count(
+                    glyphs(maxp::TAG_WIDE, CountWidth::U24)
+                        .or_else(|| glyphs(maxp::TAG, CountWidth::U16)),
+                ),
+            },
             report,
         );
     }
 }
 
-fn layout_damage(
-    tag: Tag,
-    data: &[u8],
+/// What the GDEF, GSUB and GPOS validators check against.
+#[derive(Clone, Copy)]
+struct LayoutCounts {
+    /// The number of mark glyph sets in `GDEF`; `None` for `GDEF` itself.
     mark_sets: Option<u16>,
+    /// The axis count of `fvar`.
     axes: Option<u16>,
-    report: &mut dyn FnMut(DamageEvent),
-) {
-    inspect_damage(tag, data, mark_sets, report);
+    /// The glyph count; `None` without `MAXP` and `maxp` (ADR 0191).
+    glyphs: Option<u32>,
+}
+
+/// The glyph count the layout validators check glyph ids against:
+/// that of `MAXP` or `maxp`, at most 65535 (ADR 0191).
+fn layout_glyph_count(glyphs: Option<u32>) -> Option<u32> {
+    glyphs.map(|n| n.min(u32::from(u16::MAX)))
+}
+
+fn layout_damage(tag: Tag, data: &[u8], counts: LayoutCounts, report: &mut dyn FnMut(DamageEvent)) {
+    inspect_damage_with_glyphs(tag, data, counts.mark_sets, counts.glyphs, report);
     if tag != gdef::TAG {
-        layout_variations(data, tag, axes, &mut |diagnostic| {
+        layout_variations(data, tag, counts.axes, &mut |diagnostic| {
             crate::layout::damage::forward(diagnostic, report)
         });
     }
@@ -442,11 +477,15 @@ fn layout_damage(
 fn validate_layout(
     tag: Tag,
     data: &[u8],
-    mark_sets: Option<u16>,
-    axes: Option<u16>,
+    counts: LayoutCounts,
     report: &mut dyn FnMut(Diagnostic),
     damage: &mut Option<&mut dyn FnMut(DamageEvent)>,
 ) {
+    let LayoutCounts {
+        mark_sets,
+        axes,
+        glyphs,
+    } = counts;
     use crate::layout::sanitize::{Admission, assess};
     if assess(tag, Some(data)) == Admission::Discarded {
         report(Diagnostic::new(
@@ -460,14 +499,14 @@ fn validate_layout(
             DamageEvent::Diagnostic(diagnostic) => report(diagnostic),
             other => extra(other),
         };
-        layout_damage(tag, data, mark_sets, axes, &mut emit);
+        layout_damage(tag, data, counts, &mut emit);
     } else if tag == gdef::TAG {
-        gdef::validate(data, report);
+        gdef::validate_with_glyphs(data, glyphs, report);
     } else if tag == gsub::TAG {
-        gsub::validate(data, mark_sets, report);
+        gsub::validate_with_glyphs(data, mark_sets, glyphs, report);
         layout_variations(data, tag, axes, report);
     } else if tag == gpos::TAG {
-        gpos::validate(data, mark_sets, report);
+        gpos::validate_with_glyphs(data, mark_sets, glyphs, report);
         layout_variations(data, tag, axes, report);
     }
 }

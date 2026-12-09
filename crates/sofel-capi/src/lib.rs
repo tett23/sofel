@@ -20,6 +20,7 @@ mod jstf;
 mod layout_query;
 mod shape;
 mod subset;
+mod table_query;
 mod variation;
 mod vector;
 

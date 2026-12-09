@@ -8,6 +8,7 @@ pub struct WinFontError;
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Summary {
     pub(crate) num_faces: u32,
+    pub(crate) charset: u8,
     pub(crate) first_char: u8,
     pub(crate) last_char: u8,
     pub(crate) default_glyph: usize,
@@ -401,6 +402,7 @@ fn parse_fnt(
     }
     Ok(Summary {
         num_faces,
+        charset: byte(data, 85)?,
         first_char,
         last_char,
         default_glyph,

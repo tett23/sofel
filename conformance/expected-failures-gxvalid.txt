@@ -7,38 +7,37 @@
 #                                        reports an Error.
 # Remove an entry when sofel agrees; the test fails until you do.
 aat_fixture/feat-exclusive-even-setting#0:gxvalid:feat  # gxvalid rejects an even setting of an exclusive feature (gxv_feat_setting_validate); the settings of an exclusive feature count from 0, so sofel does not copy the check
-harfbuzz/test/shape/data/in-house/fonts/007e2c13e6baf28a7f1e8f981c2db0cb850b1f1f.ttf#0:gxvalid:morx  # sofel has no morx validator yet; a later pull request of ADR 0192 adds it
-harfbuzz/test/shape/data/in-house/fonts/33f889c2024c188e23bec1c16a74ebb0c717bd7f.ttf#0:gxvalid:morx  # sofel has no morx validator yet; a later pull request of ADR 0192 adds it
-harfbuzz/test/shape/data/in-house/fonts/561bf77de7a26a5519dc384eddebfdff04c46c39.ttf#0:gxvalid:morx  # sofel has no morx validator yet; a later pull request of ADR 0192 adds it
-harfbuzz/test/shape/data/in-house/fonts/882a555639995ed746c7575416acb689ecb9549d.ttf#0:gxvalid:morx  # sofel has no morx validator yet; a later pull request of ADR 0192 adds it
-harfbuzz/test/shape/data/in-house/fonts/a5baedaf2c0f467d6a08701309a177dbd7e6156d.ttf#0:gxvalid:kern  # sofel has no kern validator yet; a later pull request of ADR 0192 adds it
-harfbuzz/test/shape/data/in-house/fonts/a8b4a746c2d1a1fd5d5d6108e366e79c0ae74ef5.ttf#0:gxvalid:morx  # sofel has no morx validator yet; a later pull request of ADR 0192 adds it
-harfbuzz/test/shape/data/in-house/fonts/e6185e88b04432fbf373594d5971686bb7dd698d.ttf#0:gxvalid:morx  # gxvalid does not finish on this table (ft-dump --gxvalid: timeout); sofel has no morx validator yet, a later pull request of ADR 0192 adds it
-harfbuzz/test/shape/data/text-rendering-tests/fonts/TestAATMort.ttf#0:gxvalid:mort  # sofel has no mort validator yet; a later pull request of ADR 0192 adds it
-harfbuzz/test/shape/data/text-rendering-tests/fonts/TestAATMorx.ttf#0:gxvalid:morx  # sofel has no morx validator yet; a later pull request of ADR 0192 adds it
-harfbuzz/test/shape/data/text-rendering-tests/fonts/TestGVAREight.ttf#0:gxvalid:kern  # sofel has no kern validator yet; a later pull request of ADR 0192 adds it
-harfbuzz/test/shape/data/text-rendering-tests/fonts/TestMORXEighteen.ttf#0:gxvalid:morx  # sofel has no morx validator yet; a later pull request of ADR 0192 adds it
-harfbuzz/test/shape/data/text-rendering-tests/fonts/TestMORXEleven.ttf#0:gxvalid:morx  # sofel has no morx validator yet; a later pull request of ADR 0192 adds it
-harfbuzz/test/shape/data/text-rendering-tests/fonts/TestMORXForty.ttf#0:gxvalid:morx  # sofel has no morx validator yet; a later pull request of ADR 0192 adds it
-harfbuzz/test/shape/data/text-rendering-tests/fonts/TestMORXFour.ttf#0:gxvalid:morx  # sofel has no morx validator yet; a later pull request of ADR 0192 adds it
-harfbuzz/test/shape/data/text-rendering-tests/fonts/TestMORXFourtyone.ttf#0:gxvalid:morx  # sofel has no morx validator yet; a later pull request of ADR 0192 adds it
-harfbuzz/test/shape/data/text-rendering-tests/fonts/TestMORXNine.ttf#0:gxvalid:morx  # sofel has no morx validator yet; a later pull request of ADR 0192 adds it
-harfbuzz/test/shape/data/text-rendering-tests/fonts/TestMORXSeventeen.ttf#0:gxvalid:morx  # sofel has no morx validator yet; a later pull request of ADR 0192 adds it
-harfbuzz/test/shape/data/text-rendering-tests/fonts/TestMORXTen.ttf#0:gxvalid:morx  # sofel has no morx validator yet; a later pull request of ADR 0192 adds it
-harfbuzz/test/shape/data/text-rendering-tests/fonts/TestMORXThirtyeight.ttf#0:gxvalid:morx  # sofel has no morx validator yet; a later pull request of ADR 0192 adds it
-harfbuzz/test/shape/data/text-rendering-tests/fonts/TestMORXThirtyfour.ttf#0:gxvalid:morx  # sofel has no morx validator yet; a later pull request of ADR 0192 adds it
-harfbuzz/test/shape/data/text-rendering-tests/fonts/TestMORXThirtynine.ttf#0:gxvalid:morx  # sofel has no morx validator yet; a later pull request of ADR 0192 adds it
-harfbuzz/test/shape/data/text-rendering-tests/fonts/TestMORXThirtyone.ttf#0:gxvalid:morx  # sofel has no morx validator yet; a later pull request of ADR 0192 adds it
-harfbuzz/test/shape/data/text-rendering-tests/fonts/TestMORXThirtyseven.ttf#0:gxvalid:morx  # sofel has no morx validator yet; a later pull request of ADR 0192 adds it
-harfbuzz/test/shape/data/text-rendering-tests/fonts/TestMORXThirtytwo.ttf#0:gxvalid:morx  # sofel has no morx validator yet; a later pull request of ADR 0192 adds it
-harfbuzz/test/shape/data/text-rendering-tests/fonts/TestMORXThree.ttf#0:gxvalid:morx  # sofel has no morx validator yet; a later pull request of ADR 0192 adds it
-harfbuzz/test/shape/data/text-rendering-tests/fonts/TestMORXTwenty.ttf#0:gxvalid:morx  # sofel has no morx validator yet; a later pull request of ADR 0192 adds it
-harfbuzz/test/shape/data/text-rendering-tests/fonts/TestMORXTwentyfive.ttf#0:gxvalid:morx  # sofel has no morx validator yet; a later pull request of ADR 0192 adds it
-harfbuzz/test/shape/data/text-rendering-tests/fonts/TestMORXTwentyfour.ttf#0:gxvalid:morx  # sofel has no morx validator yet; a later pull request of ADR 0192 adds it
-harfbuzz/test/shape/data/text-rendering-tests/fonts/TestMORXTwentynine.ttf#0:gxvalid:morx  # sofel has no morx validator yet; a later pull request of ADR 0192 adds it
-harfbuzz/test/shape/data/text-rendering-tests/fonts/TestMORXTwentyone.ttf#0:gxvalid:morx  # sofel has no morx validator yet; a later pull request of ADR 0192 adds it
-harfbuzz/test/shape/data/text-rendering-tests/fonts/TestMORXTwentysix.ttf#0:gxvalid:morx  # sofel has no morx validator yet; a later pull request of ADR 0192 adds it
-harfbuzz/test/shape/data/text-rendering-tests/fonts/TestMORXTwentythree.ttf#0:gxvalid:morx  # sofel has no morx validator yet; a later pull request of ADR 0192 adds it
-harfbuzz/test/shape/data/text-rendering-tests/fonts/TestMORXTwentytwo.ttf#0:gxvalid:morx  # sofel has no morx validator yet; a later pull request of ADR 0192 adds it
-harfbuzz/test/shape/data/text-rendering-tests/fonts/TestMORXTwo.ttf#0:gxvalid:morx  # sofel has no morx validator yet; a later pull request of ADR 0192 adds it
-harfbuzz/test/subset/data/fonts/Khmer.ttf#0:gxvalid:morx  # sofel has no morx validator yet; a later pull request of ADR 0192 adds it
+aat_fixture/morx-version-3#0:gxvalid:morx  # gxvalid rejects version 3 of morx, which HarfBuzz reads (ADR 0192)
+harfbuzz/test/shape/data/in-house/fonts/007e2c13e6baf28a7f1e8f981c2db0cb850b1f1f.ttf#0:gxvalid:morx  # gxvalid reads the 32-bit substitution table offset of a morx contextual subtable as 16 bits and validates the lookups at the wrong place; sofel reads the offset as HarfBuzz does and finds no error (ADR 0192)
+harfbuzz/test/shape/data/in-house/fonts/33f889c2024c188e23bec1c16a74ebb0c717bd7f.ttf#0:gxvalid:morx  # gxvalid reads the 32-bit substitution table offset of a morx contextual subtable as 16 bits and validates the lookups at the wrong place; sofel reads the offset as HarfBuzz does and finds no error (ADR 0192)
+harfbuzz/test/shape/data/in-house/fonts/561bf77de7a26a5519dc384eddebfdff04c46c39.ttf#0:gxvalid:morx  # gxvalid reads the 32-bit substitution table offset of a morx contextual subtable as 16 bits and validates the lookups at the wrong place; sofel reads the offset as HarfBuzz does and finds no error (ADR 0192)
+harfbuzz/test/shape/data/in-house/fonts/882a555639995ed746c7575416acb689ecb9549d.ttf#0:gxvalid:morx  # gxvalid rejects the chain because its last feature entry does not turn features off; the test of gxvalid passes when any one field matches, and HarfBuzz reads the chain (ADR 0192)
+harfbuzz/test/shape/data/in-house/fonts/a5baedaf2c0f467d6a08701309a177dbd7e6156d.ttf#0:gxvalid:kern  # gxvalid reads the state table of a kern format 1 subtable from the start of the subtable instead of after its header; sofel reads it after the header and finds no error (ADR 0192)
+harfbuzz/test/shape/data/in-house/fonts/e6185e88b04432fbf373594d5971686bb7dd698d.ttf#0:gxvalid:morx  # gxvalid does not finish (ft-dump --gxvalid: timeout) in the format 2 class lookup of the third subtable; sofel finds no error (ADR 0192)
+harfbuzz/test/shape/data/text-rendering-tests/fonts/TestAATMort.ttf#0:gxvalid:mort  # gxvalid requires the state array to hold the two predefined states, and this one has one; HarfBuzz reads it (ADR 0192)
+harfbuzz/test/shape/data/text-rendering-tests/fonts/TestAATMorx.ttf#0:gxvalid:morx  # gxvalid requires the state array to hold the two predefined states, and this one has one; HarfBuzz reads it (ADR 0192)
+harfbuzz/test/shape/data/text-rendering-tests/fonts/TestMORXEighteen.ttf#0:gxvalid:morx  # gxvalid requires the state array to hold the two predefined states, and this one has one; HarfBuzz reads it (ADR 0192)
+harfbuzz/test/shape/data/text-rendering-tests/fonts/TestMORXEleven.ttf#0:gxvalid:morx  # gxvalid requires the state array to hold the two predefined states, and this one has one; HarfBuzz reads it (ADR 0192)
+harfbuzz/test/shape/data/text-rendering-tests/fonts/TestMORXForty.ttf#0:gxvalid:morx  # gxvalid reads the 32-bit substitution table offset of a morx contextual subtable as 16 bits and validates the lookups at the wrong place; sofel reads the offset as HarfBuzz does and finds no error (ADR 0192)
+harfbuzz/test/shape/data/text-rendering-tests/fonts/TestMORXFour.ttf#0:gxvalid:morx  # gxvalid requires the state array to hold the two predefined states, and this one has one; HarfBuzz reads it (ADR 0192)
+harfbuzz/test/shape/data/text-rendering-tests/fonts/TestMORXFourtyone.ttf#0:gxvalid:morx  # gxvalid requires the state array to hold the two predefined states, and this one has one; HarfBuzz reads it (ADR 0192)
+harfbuzz/test/shape/data/text-rendering-tests/fonts/TestMORXNine.ttf#0:gxvalid:morx  # gxvalid requires the state array to hold the two predefined states, and this one has one; HarfBuzz reads it (ADR 0192)
+harfbuzz/test/shape/data/text-rendering-tests/fonts/TestMORXSeventeen.ttf#0:gxvalid:morx  # gxvalid requires the state array to hold the two predefined states, and this one has one; HarfBuzz reads it (ADR 0192)
+harfbuzz/test/shape/data/text-rendering-tests/fonts/TestMORXTen.ttf#0:gxvalid:morx  # gxvalid requires the state array to hold the two predefined states, and this one has one; HarfBuzz reads it (ADR 0192)
+harfbuzz/test/shape/data/text-rendering-tests/fonts/TestMORXThirtyeight.ttf#0:gxvalid:morx  # gxvalid reads the 32-bit substitution table offset of a morx contextual subtable as 16 bits and validates the lookups at the wrong place; sofel reads the offset as HarfBuzz does and finds no error (ADR 0192)
+harfbuzz/test/shape/data/text-rendering-tests/fonts/TestMORXThirtyfour.ttf#0:gxvalid:morx  # gxvalid requires the state array to hold the two predefined states, and this one has one; HarfBuzz reads it (ADR 0192)
+harfbuzz/test/shape/data/text-rendering-tests/fonts/TestMORXThirtynine.ttf#0:gxvalid:morx  # gxvalid reads the 32-bit substitution table offset of a morx contextual subtable as 16 bits and validates the lookups at the wrong place; sofel reads the offset as HarfBuzz does and finds no error (ADR 0192)
+harfbuzz/test/shape/data/text-rendering-tests/fonts/TestMORXThirtyone.ttf#0:gxvalid:morx  # gxvalid requires the state array to hold the two predefined states, and this one has one; HarfBuzz reads it (ADR 0192)
+harfbuzz/test/shape/data/text-rendering-tests/fonts/TestMORXThirtyseven.ttf#0:gxvalid:morx  # gxvalid reads the 32-bit substitution table offset of a morx contextual subtable as 16 bits and validates the lookups at the wrong place; sofel reads the offset as HarfBuzz does and finds no error (ADR 0192)
+harfbuzz/test/shape/data/text-rendering-tests/fonts/TestMORXThirtytwo.ttf#0:gxvalid:morx  # gxvalid requires the state array to hold the two predefined states, and this one has one; HarfBuzz reads it (ADR 0192)
+harfbuzz/test/shape/data/text-rendering-tests/fonts/TestMORXThree.ttf#0:gxvalid:morx  # gxvalid requires the state array to hold the two predefined states, and this one has one; HarfBuzz reads it (ADR 0192)
+harfbuzz/test/shape/data/text-rendering-tests/fonts/TestMORXTwenty.ttf#0:gxvalid:morx  # gxvalid requires the state array to hold the two predefined states, and this one has one; HarfBuzz reads it (ADR 0192)
+harfbuzz/test/shape/data/text-rendering-tests/fonts/TestMORXTwentyfive.ttf#0:gxvalid:morx  # gxvalid reads the 32-bit substitution table offset of a morx contextual subtable as 16 bits and validates the lookups at the wrong place; sofel reads the offset as HarfBuzz does and finds no error (ADR 0192)
+harfbuzz/test/shape/data/text-rendering-tests/fonts/TestMORXTwentyfour.ttf#0:gxvalid:morx  # gxvalid requires the state array to hold the two predefined states, and this one has one; HarfBuzz reads it (ADR 0192)
+harfbuzz/test/shape/data/text-rendering-tests/fonts/TestMORXTwentynine.ttf#0:gxvalid:morx  # gxvalid requires the state array to hold the two predefined states, and this one has one; HarfBuzz reads it (ADR 0192)
+harfbuzz/test/shape/data/text-rendering-tests/fonts/TestMORXTwentyone.ttf#0:gxvalid:morx  # gxvalid requires the state array to hold the two predefined states, and this one has one; HarfBuzz reads it (ADR 0192)
+harfbuzz/test/shape/data/text-rendering-tests/fonts/TestMORXTwentysix.ttf#0:gxvalid:morx  # gxvalid reads the 32-bit substitution table offset of a morx contextual subtable as 16 bits and validates the lookups at the wrong place; sofel reads the offset as HarfBuzz does and finds no error (ADR 0192)
+harfbuzz/test/shape/data/text-rendering-tests/fonts/TestMORXTwentythree.ttf#0:gxvalid:morx  # gxvalid requires the state array to hold the two predefined states, and this one has one; HarfBuzz reads it (ADR 0192)
+harfbuzz/test/shape/data/text-rendering-tests/fonts/TestMORXTwentytwo.ttf#0:gxvalid:morx  # gxvalid reads the 32-bit substitution table offset of a morx contextual subtable as 16 bits and validates the lookups at the wrong place; sofel reads the offset as HarfBuzz does and finds no error (ADR 0192)
+harfbuzz/test/shape/data/text-rendering-tests/fonts/TestMORXTwo.ttf#0:gxvalid:morx  # gxvalid requires the state array to hold the two predefined states, and this one has one; HarfBuzz reads it (ADR 0192)
+harfbuzz/test/subset/data/fonts/Khmer.ttf#0:gxvalid:morx  # gxvalid reads the 32-bit substitution table offset of a morx contextual subtable as 16 bits and validates the lookups at the wrong place; sofel reads the offset as HarfBuzz does and finds no error (ADR 0192)

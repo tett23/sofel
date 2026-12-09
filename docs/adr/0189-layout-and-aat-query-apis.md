@@ -1,6 +1,6 @@
 # ADR 0189: meta、size、GDEF のクラスと付着点、feature の名前、代わりのグリフ、光学的な境界、feat を引く公開の API を足す
 
-Status: accepted-pending
+Status: superseded [{"part":"調査した事項","by":["docs/adr/0196-layout-queries-follow-harfbuzz-sanitize-and-feat-null.md"]},{"part":"実装すること > Rust の API","by":["docs/adr/0196-layout-queries-follow-harfbuzz-sanitize-and-feat-null.md"]},{"part":"実装すること > 適合の確かめ","by":["docs/adr/0196-layout-queries-follow-harfbuzz-sanitize-and-feat-null.md"]},{"part":"不変条件","by":["docs/adr/0196-layout-queries-follow-harfbuzz-sanitize-and-feat-null.md"]}]
 
 ## 文脈
 

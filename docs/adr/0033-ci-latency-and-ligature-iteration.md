@@ -1,6 +1,6 @@
 # ADR 0033: CI の完了時間と合字候補の走査
 
-Status: accepted
+Status: superseded [{"part":"不変条件 I1","by":["docs/adr/0199-linux-only-conformance-on-pull-requests.md"],"kind":"supplement","note":"heavy-1 と heavy-2 では、heavy の実行ファイルをテストごとに起動し、doctest を走らせない"},{"part":"不変条件 I3","by":["docs/adr/0199-linux-only-conformance-on-pull-requests.md"],"kind":"supplement","note":"heavy-1 と heavy-2 では、同時に起動するのはテストごとのプロセスで、その数は JOBS 以下"}]
 
 ## 文脈
 

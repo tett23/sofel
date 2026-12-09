@@ -115,16 +115,28 @@ fn header(data: &[u8], at: usize, limit: usize, sink: &mut Sink<'_>) -> Option<(
         return None;
     }
     let field = |k: usize| be::u16_at(data, at.saturating_add(k));
-    let (size, units, range, selector, shift) =
-        (field(0)?, field(2)?, field(4)?, field(6)?, field(8)?);
-    if size == 0 || (units == 0 && (range, selector, shift) != (0, 0, 0)) {
+    let (size, units) = (field(0)?, field(2)?);
+    search(sink, at, size, units, [field(4)?, field(6)?, field(8)?]).then_some((size, units))
+}
+
+/// gxvalid's check of a binary search header of `units` units of `size`
+/// bytes with `[searchRange, entrySelector, rangeShift]`: false after an
+/// error, a `Warning` when the last three are inconsistent.
+pub(crate) fn search(
+    sink: &mut Sink<'_>,
+    at: usize,
+    size: u16,
+    units: u16,
+    rest: [u16; 3],
+) -> bool {
+    if size == 0 || (units == 0 && rest != [0, 0, 0]) {
         sink.emit(
             at,
             Kind::AatInvalidValue {
                 found: u32::from(size),
             },
         );
-        return None;
+        return false;
     }
     if units != 0 {
         let mut expect_range: u16 = 1;
@@ -135,16 +147,16 @@ fn header(data: &[u8], at: usize, limit: usize, sink: &mut Sink<'_>) -> Option<(
         }
         let expect_range = expect_range.wrapping_mul(size);
         let expect_shift = units.wrapping_mul(size).wrapping_sub(expect_range);
-        if (expect_range, expect_selector, expect_shift) != (range, selector, shift) {
+        if [expect_range, expect_selector, expect_shift] != rest {
             sink.emit(
                 at,
                 Kind::AatStrictValue {
-                    found: u32::from(range),
+                    found: u32::from(rest[0]),
                 },
             );
         }
     }
-    Some((size, units))
+    true
 }
 
 /// Formats 2, 4 and 6.

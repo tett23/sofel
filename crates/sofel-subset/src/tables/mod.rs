@@ -273,7 +273,7 @@ impl Plan {
                 return Ok(room);
             }
             b"head" => {
-                let present = |t: Tag| font.table(t).is_some() && !self.should_drop(t);
+                let present = |t: Tag| font.sfnt().record(t).is_some() && !self.should_drop(t);
                 if present(Tag::new(b"glyf")) || present(Tag::new(b"GLYF")) {
                     return Ok(room);
                 }
@@ -352,6 +352,11 @@ fn gsubgpos(
     _out: &mut Tables,
 ) -> Result<bool, SubsetError> {
     let gsub = tag == t(b"GSUB");
+    // HarfBuzz's sanitizer gives the empty blob, and `_hb_subset_table`
+    // fails the subset.
+    if !crate::layout::sanitizes(src) {
+        return Err(SubsetError::Malformed { tag });
+    }
     let mut c = Sub::new(p, s, gsub);
     let needed = c.gsubgpos(Gsubgpos::new(src, gsub));
     c.finish(tag, needed)

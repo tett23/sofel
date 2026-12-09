@@ -446,6 +446,66 @@
  * (nothing is written) or a file cannot be read or written, 2 on a wrong
  * option.
  *
+ * Mode --layout-queries (sofel ADR 0189): the table queries of meta,
+ * GPOS size, GDEF, the ssXX and cvXX FeatureParams, GSUB alternates,
+ * GPOS optical bounds and feat. For each face index i,
+ *
+ *   face <i>
+ *   glyphs <n>        (hb_face_get_glyph_count)
+ *   meta <total>      (hb_ot_meta_get_entry_tags)
+ *   meta-page <start> <capacity> <written> <total> <tag>...
+ *                     (start 0, 1 and 0xFFFFFFFF, capacity 0, 1 and 2)
+ *   meta-entry <tag> <length> <hex bytes | ->
+ *                     (hb_ot_meta_reference_entry of each tag in order)
+ *   size <found> <design size> <subfamily id> <subfamily name id>
+ *        <range start> <range end>   (hb_ot_layout_get_size_params)
+ *   class <g> <class> (hb_ot_layout_get_glyph_class of the glyphs 0 to n
+ *                     and 0xFFFF, when not 0)
+ *   in-class <class> <first>-<last>,... | -
+ *                     (hb_ot_layout_get_glyphs_in_class of the classes 0
+ *                     to 16 and 0xFFFF, as the ranges of the set)
+ *   fname <table> <feature> <found> <label> <tooltip> <sample>
+ *         <parameters> <first parameter>
+ *                     (hb_ot_layout_feature_get_name_ids of every feature
+ *                     of GSUB and GPOS and the one past them)
+ *   fchars <table> <feature> <start> <capacity> <written> <total> <c>...
+ *                     (hb_ot_layout_feature_get_characters, when the
+ *                     total is not 0, at start 0 with the total as the
+ *                     capacity, and at start 1 and 0xFFFFFFFF with
+ *                     capacity 1)
+ *   attach <g> <start> <capacity> <written> <total> <point>...
+ *                     (hb_ot_layout_get_attach_points of the glyphs 0 to
+ *                     n and 0xFFFF, when the total is not 0, at start 0
+ *                     with the total as the capacity and at start 1 with
+ *                     capacity 1)
+ *   probe <table> <lookup> <g>,... | -
+ *                     (the glyphs a lookup is queried with, before its alt
+ *                     or bound lines: of the glyphs
+ *                     hb_ot_layout_lookup_collect_glyphs gives as its
+ *                     input, 2048 / lookups (8 to 64) spread over them,
+ *                     and 512 / lookups (4 to 16) spread over the face)
+ *   alt <lookup> <g> <start> <capacity> <written> <total> <glyph>...
+ *                     (hb_ot_layout_lookup_get_glyph_alternates of every
+ *                     GSUB lookup and the glyphs of its probe line, when the
+ *                     total is not 0, as for attach)
+ *   bound <ppem> <lookup> <g> <direction> <value>
+ *                     (hb_ot_layout_lookup_get_optical_bound of every
+ *                     GPOS lookup, the glyphs of its probe line and the
+ *                     directions LTR, RTL, TTB and BTT (4 to 7), when
+ *                     not 0, with the scale of the upem and no ppem
+ *                     (ppem 0) and twice the upem with ppem 12)
+ *   feat <total>      (hb_aat_layout_get_feature_types)
+ *   feat-page <start> <capacity> <written> <total> <type>...
+ *                     (as meta-page)
+ *   feat-type <type> <name id> <default index | -> <written> <total>
+ *             <name id>:<enable>:<disable>...
+ *                     (hb_aat_layout_feature_type_get_name_id, and
+ *                     hb_aat_layout_feature_type_get_selector_infos at
+ *                     start 0 with the total as the capacity, of every
+ *                     type in order and of 0xFFFF; the name id as
+ *                     HarfBuzz returns it, sign-extended)
+ *   end
+ *
  * Exit status: 0 on success, 1 when the file cannot be read, 2 on wrong
  * usage.
  */
@@ -3161,6 +3221,251 @@ static int dump_feature_tags (hb_blob_t *blob)
   return 0;
 }
 
+/* --layout-queries (sofel ADR 0189): one list query at a start and a
+ * capacity, with the values written. */
+template <typename value_t, typename query_t>
+static void layout_queries_page (const char *prefix, unsigned start, unsigned capacity,
+				 query_t query, void (*print) (value_t))
+{
+  std::vector<value_t> values (capacity + 1);
+  unsigned written = capacity;
+  unsigned total = query (start, &written, values.data ());
+  printf ("%s %u %u %u %u", prefix, start, capacity, written, total);
+  for (unsigned i = 0; i < written && i < capacity; i++)
+    print (values[i]);
+  printf ("\n");
+}
+
+static void layout_queries_print_u (unsigned v) { printf (" %u", v); }
+static void layout_queries_print_tag (hb_ot_meta_tag_t v) { printf (" %08x", (unsigned) v); }
+static void layout_queries_print_type (hb_aat_layout_feature_type_t v) { printf (" %u", (unsigned) v); }
+
+/* --layout-queries: the full page at start 0 and the page at start 1
+ * with capacity 1, when the total is not 0. */
+template <typename query_t>
+static void layout_queries_full (const char *prefix, query_t query)
+{
+  unsigned zero = 0;
+  unsigned total = query (0, &zero, (hb_codepoint_t *) nullptr);
+  if (!total) return;
+  layout_queries_page<hb_codepoint_t> (prefix, 0, total, query, layout_queries_print_u);
+  layout_queries_page<hb_codepoint_t> (prefix, 1, 1, query, layout_queries_print_u);
+}
+
+/* --layout-queries: the glyphs a lookup is queried with, printed as
+ * `probe TABLE LOOKUP g,g,...`: some of the glyphs the lookup takes as
+ * input (spread over them in order) and some glyphs spread over the
+ * face. The counts shrink as the table has more lookups (from 64 and 16
+ * down to 8 and 4), so that a face costs a bounded number of queries. */
+static std::vector<hb_codepoint_t> layout_queries_probes (hb_face_t *face, hb_tag_t table,
+							  unsigned lookup, unsigned lookups,
+							  unsigned glyphs)
+{
+  std::vector<hb_codepoint_t> input, out;
+  hb_set_t *set = hb_set_create ();
+  hb_ot_layout_lookup_collect_glyphs (face, table, lookup, nullptr, set, nullptr, nullptr);
+  for (hb_codepoint_t g = HB_SET_VALUE_INVALID; hb_set_next (set, &g);)
+    if (g < glyphs) input.push_back (g);
+  hb_set_destroy (set);
+  size_t covered = hb_clamp (2048u / lookups, 8u, 64u);
+  unsigned spread = hb_clamp (512u / lookups, 4u, 16u);
+  size_t n = input.size ();
+  size_t take = n < covered ? n : covered;
+  for (size_t k = 0; k < take; k++)
+    out.push_back (input[(size_t) ((uint64_t) k * n / take)]);
+  unsigned even = glyphs < spread ? glyphs : spread;
+  for (unsigned k = 0; k < even; k++)
+    out.push_back ((hb_codepoint_t) ((uint64_t) k * glyphs / even));
+  std::sort (out.begin (), out.end ());
+  out.erase (std::unique (out.begin (), out.end ()), out.end ());
+  printf ("probe %c%c%c%c %u ", HB_UNTAG (table), lookup);
+  for (size_t i = 0; i < out.size (); i++) printf (i ? ",%u" : "%u", out[i]);
+  if (out.empty ()) printf ("-");
+  printf ("\n");
+  return out;
+}
+
+static int dump_layout_queries (hb_blob_t *blob)
+{
+  static const hb_tag_t tables[2] = {HB_OT_TAG_GSUB, HB_OT_TAG_GPOS};
+  static const unsigned starts[3] = {0, 1, 0xFFFFFFFFu};
+  unsigned faces = hb_face_count (blob);
+  if (!faces) faces = 1;
+  for (unsigned face_index = 0; face_index < faces; face_index++)
+  {
+    hb_face_t *face = hb_face_create (blob, face_index);
+    unsigned glyphs = hb_face_get_glyph_count (face);
+    printf ("face %u\nglyphs %u\n", face_index, glyphs);
+    std::vector<hb_codepoint_t> probes;
+    for (unsigned g = 0; g <= glyphs; g++) probes.push_back (g);
+    if (glyphs < 0xFFFF) probes.push_back (0xFFFF);
+
+    /* meta */
+    auto meta = [&] (unsigned start, unsigned *count, hb_ot_meta_tag_t *tags)
+    { return hb_ot_meta_get_entry_tags (face, start, count, tags); };
+    unsigned meta_total = hb_ot_meta_get_entry_tags (face, 0, nullptr, nullptr);
+    printf ("meta %u\n", meta_total);
+    for (unsigned s = 0; s < 3; s++)
+      for (unsigned c = 0; c < 3; c++)
+	layout_queries_page<hb_ot_meta_tag_t> ("meta-page", starts[s], c, meta,
+					       layout_queries_print_tag);
+    std::vector<hb_ot_meta_tag_t> meta_tags (meta_total + 1);
+    unsigned meta_count = meta_total;
+    hb_ot_meta_get_entry_tags (face, 0, &meta_count, meta_tags.data ());
+    for (unsigned i = 0; i < meta_count; i++)
+    {
+      hb_blob_t *entry = hb_ot_meta_reference_entry (face, meta_tags[i]);
+      unsigned length = 0;
+      const char *data = hb_blob_get_data (entry, &length);
+      printf ("meta-entry %08x %u ", (unsigned) meta_tags[i], length);
+      if (!length) printf ("-");
+      for (unsigned j = 0; j < length; j++) printf ("%02x", (unsigned) (uint8_t) data[j]);
+      printf ("\n");
+      hb_blob_destroy (entry);
+    }
+
+    /* size */
+    unsigned design = 0, subfamily = 0, range_start = 0, range_end = 0;
+    hb_ot_name_id_t subfamily_name = 0;
+    hb_bool_t found = hb_ot_layout_get_size_params (face, &design, &subfamily, &subfamily_name,
+						    &range_start, &range_end);
+    printf ("size %d %u %u %u %u %u\n", found ? 1 : 0, design, subfamily,
+	    (unsigned) subfamily_name, range_start, range_end);
+
+    /* GDEF */
+    for (hb_codepoint_t g : probes)
+    {
+      unsigned klass = (unsigned) hb_ot_layout_get_glyph_class (face, g);
+      if (klass) printf ("class %u %u\n", g, klass);
+    }
+    std::vector<unsigned> classes;
+    for (unsigned k = 0; k <= 16; k++) classes.push_back (k);
+    classes.push_back (0xFFFF);
+    for (unsigned klass : classes)
+    {
+      hb_set_t *set = hb_set_create ();
+      hb_ot_layout_get_glyphs_in_class (face, (hb_ot_layout_glyph_class_t) klass, set);
+      printf ("in-class %u ", klass);
+      hb_codepoint_t first = HB_SET_VALUE_INVALID, last = HB_SET_VALUE_INVALID;
+      bool any = false;
+      while (hb_set_next_range (set, &first, &last))
+      {
+	printf (any ? ",%u-%u" : "%u-%u", first, last);
+	any = true;
+      }
+      if (!any) printf ("-");
+      printf ("\n");
+      hb_set_destroy (set);
+    }
+    for (hb_codepoint_t g : probes)
+    {
+      char prefix[32];
+      snprintf (prefix, sizeof prefix, "attach %u", g);
+      layout_queries_full (prefix, [&] (unsigned start, unsigned *count, hb_codepoint_t *points)
+      { return hb_ot_layout_get_attach_points (face, g, start, count, points); });
+    }
+
+    /* FeatureParams */
+    for (unsigned t = 0; t < 2; t++)
+    {
+      char table[5];
+      hb_tag_to_string (tables[t], table);
+      table[4] = 0;
+      unsigned count = hb_ot_layout_table_get_feature_tags (face, tables[t], 0, nullptr, nullptr);
+      for (unsigned i = 0; i <= count; i++)
+      {
+	hb_ot_name_id_t label = 0, tooltip = 0, sample = 0, first = 0;
+	unsigned parameters = 0;
+	hb_bool_t ok = hb_ot_layout_feature_get_name_ids (face, tables[t], i, &label, &tooltip,
+							  &sample, &parameters, &first);
+	printf ("fname %s %u %d %u %u %u %u %u\n", table, i, ok ? 1 : 0, (unsigned) label,
+		(unsigned) tooltip, (unsigned) sample, parameters, (unsigned) first);
+	char prefix[32];
+	snprintf (prefix, sizeof prefix, "fchars %s %u", table, i);
+	auto chars = [&] (unsigned start, unsigned *n, hb_codepoint_t *out)
+	{ return hb_ot_layout_feature_get_characters (face, tables[t], i, start, n, out); };
+	unsigned zero = 0;
+	unsigned total = chars (0, &zero, nullptr);
+	if (!total) continue;
+	layout_queries_page<hb_codepoint_t> (prefix, 0, total, chars, layout_queries_print_u);
+	layout_queries_page<hb_codepoint_t> (prefix, 1, 1, chars, layout_queries_print_u);
+	layout_queries_page<hb_codepoint_t> (prefix, 0xFFFFFFFFu, 1, chars, layout_queries_print_u);
+      }
+    }
+
+    /* GSUB alternates */
+    unsigned gsub_lookups = hb_ot_layout_table_get_lookup_count (face, HB_OT_TAG_GSUB);
+    for (unsigned l = 0; l < gsub_lookups; l++)
+      for (hb_codepoint_t g : layout_queries_probes (face, HB_OT_TAG_GSUB, l, gsub_lookups, glyphs))
+      {
+	char prefix[48];
+	snprintf (prefix, sizeof prefix, "alt %u %u", l, g);
+	layout_queries_full (prefix, [&] (unsigned start, unsigned *count, hb_codepoint_t *out)
+	{ return hb_ot_layout_lookup_get_glyph_alternates (face, l, g, start, count, out); });
+      }
+
+    /* GPOS optical bounds */
+    unsigned gpos_lookups = hb_ot_layout_table_get_lookup_count (face, HB_OT_TAG_GPOS);
+    int upem = (int) hb_face_get_upem (face);
+    static const hb_direction_t directions[4] = {HB_DIRECTION_LTR, HB_DIRECTION_RTL,
+						 HB_DIRECTION_TTB, HB_DIRECTION_BTT};
+    std::vector<std::vector<hb_codepoint_t>> gpos_probes;
+    for (unsigned l = 0; l < gpos_lookups; l++)
+      gpos_probes.push_back (layout_queries_probes (face, HB_OT_TAG_GPOS, l, gpos_lookups, glyphs));
+    for (unsigned s = 0; s < 2 && gpos_lookups; s++)
+    {
+      hb_font_t *font = hb_font_create (face);
+      hb_font_set_scale (font, (s + 1) * upem, (s + 1) * upem);
+      if (s) hb_font_set_ppem (font, 12, 12);
+      for (unsigned l = 0; l < gpos_lookups; l++)
+	for (hb_codepoint_t g : gpos_probes[l])
+	  for (unsigned d = 0; d < 4; d++)
+	  {
+	    hb_position_t v = hb_ot_layout_lookup_get_optical_bound (font, l, directions[d], g);
+	    if (v) printf ("bound %u %u %u %u %d\n", s ? 12 : 0, l, g, (unsigned) directions[d], v);
+	  }
+      hb_font_destroy (font);
+    }
+
+    /* feat */
+    auto feat = [&] (unsigned start, unsigned *count, hb_aat_layout_feature_type_t *types)
+    { return hb_aat_layout_get_feature_types (face, start, count, types); };
+    unsigned feat_total = hb_aat_layout_get_feature_types (face, 0, nullptr, nullptr);
+    printf ("feat %u\n", feat_total);
+    for (unsigned s = 0; s < 3; s++)
+      for (unsigned c = 0; c < 3; c++)
+	layout_queries_page<hb_aat_layout_feature_type_t> ("feat-page", starts[s], c, feat,
+							   layout_queries_print_type);
+    std::vector<hb_aat_layout_feature_type_t> types (feat_total + 1);
+    unsigned type_count = feat_total;
+    hb_aat_layout_get_feature_types (face, 0, &type_count, types.data ());
+    types.resize (type_count);
+    types.push_back ((hb_aat_layout_feature_type_t) 0xFFFF);
+    for (hb_aat_layout_feature_type_t type : types)
+    {
+      unsigned default_index = 0;
+      unsigned total = hb_aat_layout_feature_type_get_selector_infos (face, type, 0, nullptr,
+								     nullptr, &default_index);
+      std::vector<hb_aat_layout_feature_selector_info_t> infos (total + 1);
+      unsigned written = total;
+      hb_aat_layout_feature_type_get_selector_infos (face, type, 0, &written, infos.data (),
+						     &default_index);
+      printf ("feat-type %u %u ", (unsigned) type,
+	      (unsigned) hb_aat_layout_feature_type_get_name_id (face, type));
+      if (default_index == HB_AAT_LAYOUT_NO_SELECTOR_INDEX) printf ("-");
+      else printf ("%u", default_index);
+      printf (" %u %u", written, total);
+      for (unsigned i = 0; i < written; i++)
+	printf (" %u:%u:%u", (unsigned) infos[i].name_id, (unsigned) infos[i].enable,
+		(unsigned) infos[i].disable);
+      printf ("\n");
+    }
+    printf ("end\n");
+    hb_face_destroy (face);
+  }
+  return 0;
+}
+
 /* --layout-map: the script and language system hb_ot_map_builder_t picks
  * in GSUB and GPOS. */
 static int dump_layout_map (hb_blob_t *blob)
@@ -3811,6 +4116,7 @@ static const dump_mode_t modes[] = {
   {"--vowel-constraints", dump_vowel_constraints},
   {"--layout-map", dump_layout_map},
   {"--feature-tags", dump_feature_tags},
+  {"--layout-queries", dump_layout_queries},
   {"--paint", dump_paint},
   {"--color", dump_color},
   {"--extents", dump_extents},

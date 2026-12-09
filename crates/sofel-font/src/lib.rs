@@ -80,6 +80,8 @@ pub use sofel_pfr::{self, BitmapProgram as PfrBitmapProgram};
 mod name_language;
 mod names;
 pub mod remap;
+mod table_query;
+pub use table_query::{AatSelector, AatSelectors, FeatureNameIds, GlyphClass, SizeParams};
 mod tables;
 pub mod validate;
 pub mod var;

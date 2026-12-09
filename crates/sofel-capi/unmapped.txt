@@ -282,6 +282,7 @@ sofel_raster::composite_span The C entry point sofel_render_color_glyph composit
 sofel_bitmap::draw_bitmap_with Rust work-area variant of draw_bitmap; the C sofel_draw_bitmap decodes each PNG with fresh buffers (root ADR 0165).
 sofel_color::color_formats_with Rust variant of color_formats that remembers the COLR check in a caller-held Scratch; C uses sofel_color_formats (root ADR 0165).
 sofel_raster::PaintMask::* The C entry point sofel_render_color_glyph applies outline coverage to the color surface.
+sofel_read::meta::* A validated meta view behind sofel_font_meta_tags and sofel_font_meta_entry (sofel ADR 0189); C reads the table with sofel_font_table.
 sofel_read::feat::* A validated feature-name view used by the C shaping functions; C reads the table with sofel_font_table.
 sofel_brotli::decompress The WOFF2 reader uses this bounded decoder internally to reconstruct sfnt tables.
 sofel_woff::decode_woff2 The font input commands reconstruct WOFF2 tables into an sfnt buffer.
