@@ -1,6 +1,6 @@
 # ADR 0129: 適合テストをバイナリ単位で二つのCIジョブに分ける
 
-Status: superseded [{"part":"受けいれ条件 A1","by":["docs/adr/0151-roll-out-shorter-conformance-shards.md"]}]
+Status: superseded [{"part":"受けいれ条件 A1","by":["docs/adr/0151-roll-out-shorter-conformance-shards.md"]},{"part":"不変条件 I1","by":["docs/adr/0199-linux-only-conformance-on-pull-requests.md"]},{"part":"不変条件 I2","by":["docs/adr/0199-linux-only-conformance-on-pull-requests.md"]},{"part":"実装しないこと（OS の削減）","by":["docs/adr/0199-linux-only-conformance-on-pull-requests.md"]}]
 
 ## 文脈
 

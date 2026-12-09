@@ -1,6 +1,6 @@
 # ADR 0151: 完了時間が短縮した適合テストの分割を導入する
 
-Status: accepted
+Status: superseded [{"part":"不変条件 I1","by":["docs/adr/0199-linux-only-conformance-on-pull-requests.md"]},{"part":"受けいれ条件 A2","by":["docs/adr/0199-linux-only-conformance-on-pull-requests.md"]}]
 
 ## 文脈
 

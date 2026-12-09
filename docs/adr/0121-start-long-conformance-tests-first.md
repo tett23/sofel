@@ -1,6 +1,6 @@
 # ADR 0121: 長い適合テストを先に起動する
 
-Status: accepted
+Status: superseded [{"part":"不変条件 I3","by":["docs/adr/0199-linux-only-conformance-on-pull-requests.md"],"kind":"supplement","note":"heavy-1 と heavy-2 では、実行ファイルをテストごとに --exact で起動する"}]
 
 ## 文脈
 
