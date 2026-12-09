@@ -1,6 +1,6 @@
 # ADR 0200: sofel-svg に、一般の SVG のファイルを f64 で読む公開の API を足す
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
