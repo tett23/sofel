@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 extern crate alloc;
+pub mod file;
 mod paint;
 pub use paint::{OutlinePainter, sample_brush};
 mod path;

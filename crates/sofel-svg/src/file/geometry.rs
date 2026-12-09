@@ -306,13 +306,12 @@ pub(crate) fn ellipse(cx: f64, cy: f64, rx: f64, ry: f64) -> Option<Vec<Segment>
 /// A polygon (closed) or a polyline from an even list of coordinates.
 pub(crate) fn poly(values: &[f64], close: bool) -> Vec<Segment> {
     let mut out: Vec<Segment> = values
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .enumerate()
-        .map(|(i, xy)| {
-            let p = match *xy {
-                [x, y] => pt(x, y),
-                _ => pt(0., 0.),
-            };
+        .map(|(i, &[x, y])| {
+            let p = pt(x, y);
             if i == 0 {
                 Segment::Move(p)
             } else {
@@ -331,7 +330,7 @@ struct Extent(Option<Bounds>);
 
 impl Extent {
     fn point(&mut self, p: Point) {
-        self.0 = Some(self.0.map_or(Bounds { min: p, max: p }, |b| Bounds {
+        self.0 = Some(self.0.take().map_or(Bounds { min: p, max: p }, |b| Bounds {
             min: pt(b.min.x.min(p.x), b.min.y.min(p.y)),
             max: pt(b.max.x.max(p.x), b.max.y.max(p.y)),
         }));
@@ -365,10 +364,7 @@ impl Extent {
             .chain(roots(a.y, b.y, c.y, d.y))
         {
             if t > 0. && t < 1. {
-                self.point(pt(
-                    eval(a.x, b.x, c.x, d.x, t),
-                    eval(a.y, b.y, c.y, d.y, t),
-                ));
+                self.point(pt(eval(a.x, b.x, c.x, d.x, t), eval(a.y, b.y, c.y, d.y, t)));
             }
         }
     }

@@ -3,7 +3,8 @@
     clippy::expect_used,
     clippy::indexing_slicing,
     clippy::float_cmp,
-    clippy::arithmetic_side_effects
+    clippy::arithmetic_side_effects,
+    clippy::panic
 )]
 //! `sofel_svg::file::parse` reads general static SVG files in f64
 //! (root ADR 0200 I1-I7, and root ADR 0201 I3-I9).
@@ -1361,4 +1362,29 @@ fn adr0201_i9_cycles_inside_hidden_subtrees_are_ok() {
         .shapes
         .is_empty()
     );
+}
+
+// I10
+
+#[test]
+fn adr0200_i10_prefixes_and_changed_bytes_of_a_document_stop() {
+    // Every 13th prefix and every 17th byte keep the debug build fast.
+    let data: &[u8] = include_bytes!("data/adr0200-ktav-accepted.svg");
+    for end in (0..=data.len()).step_by(13) {
+        let _ = parse(&data[..end]);
+    }
+    for i in (0..data.len()).step_by(17) {
+        let mut changed = data.to_vec();
+        changed[i] ^= 0x20;
+        let _ = parse(&changed);
+    }
+}
+
+#[test]
+fn adr0201_i9_a_cycle_before_an_attribute_error_wins() {
+    let svg =
+        r##"<svg viewBox="0 0 1 1"><use id="a" href="#b"/><use id="b" href="#a" x="bad"/></svg>"##;
+    let e = err(svg);
+    check_error(&e, ErrorKind::CircularReference, "use", None);
+    assert_eq!(e.offset, svg.find("<use").unwrap());
 }

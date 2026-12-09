@@ -2,7 +2,8 @@
     clippy::unwrap_used,
     clippy::indexing_slicing,
     clippy::float_cmp,
-    clippy::arithmetic_side_effects
+    clippy::arithmetic_side_effects,
+    clippy::panic
 )]
 //! The rows of the tables of ktav ADR 0045 ("SVG の読み方", "`fill` の
 //!値", "色の勾配") through `sofel_svg::file::parse` (root ADR 0200 A1,

@@ -1,4 +1,8 @@
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::arithmetic_side_effects
+)]
 //! `parse_glyph` and `parse_shapes` return the same values as in
 //! v1.0.0-rc4 (root ADR 0200 I8).
 //!

@@ -402,7 +402,10 @@ pub(crate) fn sqrt(v: f64) -> f64 {
         let shift = fraction.leading_zeros() - 11;
         (fraction << shift, -1074 - i32::try_from(shift).unwrap_or(0))
     } else {
-        (fraction | (1 << 52), i32::try_from(field).unwrap_or(0) - 1075)
+        (
+            fraction | (1 << 52),
+            i32::try_from(field).unwrap_or(0) - 1075,
+        )
     };
     // Make e even, then scale m so that its square root has 62 or more
     // bits: sqrt(m · 2^(2k)) · 2^((e - 2k) / 2), with m · 2^(2k) < 2^127.
@@ -421,11 +424,16 @@ pub(crate) fn sqrt(v: f64) -> f64 {
 
 #[cfg(test)]
 mod tests {
+    extern crate std;
     use super::*;
 
     #[test]
     fn adr0200_i7_keywords_are_sorted() {
-        assert!(COLOR_KEYWORDS.windows(2).all(|w| w[0].0 < w[1].0));
+        assert!(
+            COLOR_KEYWORDS
+                .windows(2)
+                .all(|w| matches!(w, [a, b] if a.0 < b.0))
+        );
     }
 
     #[test]

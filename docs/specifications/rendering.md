@@ -93,6 +93,42 @@
 - C ABIは `sofel_paint_glyph`（命令の配列。`sofel_paint_commands_free` で解放）、パレット、形式、層、SVGの文書、ストライク、グリフのビットマップ、補助の関数、三角関数、COLRv0の画像（`sofel_render_color_glyph`、`sofel_blend_layer`）を持つ。カラー描画の作業領域のハンドル `sofel_color_scratch_t`（`sofel_color_scratch_create`、`sofel_color_scratch_clear`、`sofel_color_scratch_destroy`）と、それを受けとる `sofel_render_color_glyph_with` は、`render_color_with` と同じく作業領域をグリフをまたいで使い、`sofel_render_color_glyph` と同じ画素を返す（[root ADR 0165](../adr/0165-reuse-color-rendering-work-area.md)）。`sofel_font_glyph_extents` などグリフの箱を使う関数は `sofel_color` の箱を使う。
 - 検査：HarfBuzzの `test/api/results-paint/` の24個（残りの2個はテストの実行の記録で塗りのテキストではない）と一致し、`hb-dump --paint` もこれを再現する。HarfBuzzのテストのカラーのフォント92個で `hb-dump --paint`、`--color`、`--extents` の7万8225項目を比べ、期待する失敗は22項目（理由は一覧）である。`hb-dump --metrics` の箱、縦書きの原点、代わりの基準線もカラーグリフで一致する。FreeTypeとは `ft-dump --colr` の生の塗りの木とCPAL、`--sbit` のストライクの一覧を比べる（2184項目、期待する失敗17項目。残る差分の理由は `conformance/expected-failures-freetype.txt` に記録する）。`FtPaintGraph` は指定位置でFreeTypeの整数差分を計算する。塗りの座標と角度には16.16、色のアルファには2.14、クリップ矩形にはフォント単位を使う。`RawPaintGraph` はFreeTypeの読み込み時に対応する変化量ストアと索引表の検査を行う。データ表数0のストアや、リージョン総数を超える列数を持つストアでは、COLRの生の塗りとクリップ矩形を返さない。FreeTypeの試験の版はlibpngを持たないため、PNGのグリフのメトリクスは比べない。
 
+## 静的な SVG のファイル（`sofel_svg::file`）
+
+`sofel_svg::file::parse` は、OpenType の SVG 表の文書とは別に、一般の静的な SVG のファイルを `f64` で読む（[root ADR 0200](../adr/0200-read-static-svg-files-in-f64.md)、[root ADR 0201](../adr/0201-svg-file-trig-reference-and-parse-details.md)）。
+受ける要素、属性、値は、[ktav ADR 0045](https://github.com/tett23/ktav/blob/206b2a6360c670ffcf899d25be5c0e4927b4d121/docs/adr/0045-build-fonts-from-svg.md) の表と同じで、`fill-rule` の `evenodd` も受ける。
+受けるのは、ルートの `svg`（`viewBox` は必須）、`g`、`defs`、`use`、`path`、`rect`、`circle`、`ellipse`、`polygon`、`polyline`、`linearGradient`、`radialGradient`、`stop` である。
+共通の属性は `transform`、`fill`、`fill-opacity`、`fill-rule`、`stroke`（`none` だけ）、`opacity`（`1` だけ）、`display`（`inline` と `none`）と `style` の宣言である。
+gzip の文書は、呼び出し側が先に `sofel_svg::document` で展開する。
+`parse_glyph` と `parse_shapes` の結果は変わらない。
+
+返す `Document` は、ルートの `viewBox` の 4 つの数と、描く順の図形の列を持つ。
+`use` は参照の先をその位置に展開し、参照の先は `use` から塗りを受け継ぎ、`use` の `transform` の後に `translate(x, y)` を合わせた行列の下に置く。
+図形の区間は、図形と祖先の `transform` と `use` の `x`、`y` を合わせた行列（`Shape::transform`）で写した点を、丸めずに返す。
+`Shape::bounds` は、写す前の幾何の外接の箱で、曲線の極値を含む。
+弧、`rect` の角、`circle` と `ellipse` は、90 度以下ずつの三次の曲線にする。
+`fill`、`fill_opacity`、`fill_rule` は継承を解いた値で、勾配は図形ごとの写しで返す。
+`userSpaceOnUse` の勾配の百分率 `p%` は、`viewBox` の幅、高さ、または `sqrt((w × w + h × h) / 2)` を `ref` として、`(p / 100) × ref` の順に求める。
+`stop` の `offset` は 0 から 1 に収め、前の `stop` より小さければ前と同じにする。
+
+ほかの名前空間の要素、`title`、`desc`、`metadata`、`display` が `none` の要素は、中身を含めて読まない。
+その中では、字句、名前空間、属性の字句、同じ ID の誤り（`Malformed`）だけを確かめ、その中の ID は `use` からも `url(#id)` からも参照できない（`MissingReference`）。
+範囲の外の要素、属性、値は、要素の名前（書かれたまま）、属性か宣言の名前、要素の `<` の位置を持つ `Error` にする。
+誤りの順は次のとおりである。
+
+- 字句の段の誤り（UTF-8 でない入力、空の入力、閉じていないタグと対にならない閉じタグ、DOCTYPE などの宣言、二つ目のルート、64 段を超える入れ子、65,536 個を超える要素）を先に返す。
+- ほかの誤りは、`offset` の最も小さいものを返し、同じ要素では先に書かれた属性の誤りを要素の誤りより先に返す。
+  ルートが `svg` でないこと、同じ ID（後ろの要素で示す）、属性の字句、宣言の無い接頭辞も、要素ごとの誤りである。
+- `style` の中の CSS の注釈は `attribute` が `"style"` の、`!important` はその宣言の名前の `InvalidValue` にする。
+- 図形の要素、`use`、`stop` の子の SVG の要素は、`UnsupportedElement` にする。
+- `use` の参照の循環は、展開の前に、読まない部分木の外のすべての `use` から探し、循環の中で `offset` の最も小さい `use` を示す `CircularReference` にする。
+- 展開は、区間の数、`stop` の写しの数、数える要素の数の和が予算（文書のバイト数の 8 倍か 65,536 の大きい方）を超えるか、`use` が 64 段を超えると `TooComplex` にする。
+  数える要素は、読まない部分木の外の `use` 1 つにつき、その `use` 自身と、参照の先の部分木の `g`、`use`、図形の要素である。
+
+`sofel-geom` の `sin_cos_f64` と `tan_f64` は、musl 1.2.6 の `sin`、`cos`、`tan` を移したもので、変換の `rotate`、`skewX`、`skewY` と弧が使う。
+有限の入力では、`-ffp-contract=off` でビルドした musl の C とビットまで同じ値を返し、非有限の入力では `f64::NAN` を返す。
+`tools/musl-trig64/` の `hash` は、musl の C の結果のハッシュを書き、CI はその値を Rust のテストの定数と比べる。
+
 ## ラスタライズ（`sofel-raster`）
 
 - 8bitのアンチエイリアスの画像を、FreeTypeのsmoothのラスタライザと同じ数値の計算で作る（[ADR 0012](../adr/0012-antialiased-rasterizer.md)）。セルは帯ごとの密な配列（上限64KiB）に積む。重なりの印のある輪郭は4×4の副標本で描く。FreeTypeとの差は0（完全一致）とする。

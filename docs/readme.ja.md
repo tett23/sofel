@@ -95,7 +95,7 @@ FreeTypeとHarfBuzzとの性能の比較は [docs/benchmarks/](benchmarks/) に�
 | [`sofel-bzip2`](../crates/sofel-bzip2) | 出力上限を指定した bzip2 の展開（[ADR 0081](adr/0081-crate-layout-corrections.md)） |
 | [`sofel-brotli`](../crates/sofel-brotli) | 出力上限を指定した Brotli の展開（WOFF2 のため。[ADR 0003](adr/0003-crate-layers.md)） |
 | [`sofel-png`](../crates/sofel-png) | PNG の各色型と Adam7 をアルファ乗算済み BGRA に復号し、8 ビットグレースケールおよび RGBA の静的 PNG を符号化する（[ADR 0066](adr/0066-color-glyph-pixels.md)、[ADR 0159](adr/0159-add-grayscale-and-rgba-png-encoder.md)） |
-| [`sofel-svg`](../crates/sofel-svg) | OpenType の SVG の文書を解析し、輪郭と塗りの命令にする。gzip で圧縮された文書も展開する（[ADR 0066](adr/0066-color-glyph-pixels.md)） |
+| [`sofel-svg`](../crates/sofel-svg) | OpenType の SVG の文書を解析し、輪郭と塗りの命令にする。gzip で圧縮された文書も展開する（[ADR 0066](adr/0066-color-glyph-pixels.md)）。静的な塗りの範囲の一般の SVG のファイルを `f64` で読む（[root ADR 0200](adr/0200-read-static-svg-files-in-f64.md)） |
 | [`sofel-bitmap`](../crates/sofel-bitmap) | 埋め込みビットマップ（CBLC/CBDT、EBLC/EBDT、`bloc`/`bdat`、sbix）のストライク、その選び方（HarfBuzzとFreeTypeの両方）、グリフの画像のデータとメトリクス、EBDTの画素のFreeTypeと同じ書き込み、CBDT と sbix の PNG の復号（[ADR 0023](adr/0023-color-glyphs.md)） |
 | [`sofel-pfr`](../crates/sofel-pfr) | PFR のフェイスの選択、文字対応、送り幅、グリフとビットマップのプログラムの読み取りと、破損の位置の報告。輪郭は `sofel-outline`、埋め込みビットマップは `sofel-bitmap` が扱う（[ADR 0081](adr/0081-crate-layout-corrections.md)） |
 | [`sofel-bitmapfont`](../crates/sofel-bitmapfont) | BDF、PCF、Windows FNT と NE・PE32 FON の文字対応、送り幅、固定サイズの画像を読む。BDF は 1、2、4、8 bit、ほかは 1 bit（[ADR 0065](adr/0065-legacy-faces-and-webfonts.md)）。各形式の検証器は確保しない（[ADR 0096](adr/0096-type1-bitmapfont-validators-and-allocation.md)、[ADR 0098](adr/0098-allocation-free-validator-modules.md)） |

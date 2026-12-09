@@ -2007,12 +2007,14 @@ pub fn check_png(data: &[u8]) {
 
 /// Root ADR 0177: arbitrary bytes read as an SVG document of at most
 /// `1 << 24` bytes after decompression, and its shapes for glyphs 0 and
-/// 1. Must not panic.
+/// 1. Root ADR 0200 I10: the same document read as a static SVG file by
+/// `sofel_svg::file::parse`. Must not panic.
 pub fn check_svg(data: &[u8]) {
     let Ok(document) = sofel_svg::document(data, 1 << 24) else { return };
     for glyph in [0, 1] {
         let _ = sofel_svg::parse_shapes(&document, glyph);
     }
+    let _ = sofel_svg::file::parse(&document);
 }
 
 /// Root ADR 0184: arbitrary bytes read through the common face entry

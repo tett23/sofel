@@ -1,6 +1,6 @@
 [package]
 name = "sofel-svg"
-description = "Read OpenType SVG documents"
+description = "Read OpenType SVG documents and static SVG files"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
