@@ -11,7 +11,8 @@
 //!
 //! Paint values are `f32`, as in HarfBuzz and most 2D renderers. The
 //! arithmetic is IEEE 754 without fused multiply-add, and the sine,
-//! cosine and tangent are this crate's own ([`sin_cos`], [`tan`]), so
+//! cosine and tangent are this crate's own ([`sin_cos`], [`tan`], and in
+//! `f64` [`sin_cos_f64`] and [`tan_f64`]), so
 //! the results are the same on every target.
 
 #![no_std]
@@ -25,6 +26,7 @@ mod paint_util;
 mod pen;
 pub mod sort;
 mod trig;
+mod trig64;
 mod trigf;
 
 pub use fixed::{
@@ -39,4 +41,5 @@ pub use paint_util::{
 };
 pub use pen::{Command, FloatCommand, FnPen, Pen};
 pub use trig::vector_length;
+pub use trig64::{sin_cos_f64, tan_f64};
 pub use trigf::{cos, sin, sin_cos, tan};

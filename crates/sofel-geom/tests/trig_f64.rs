@@ -182,4 +182,4 @@ fn adr0200_i9_f64_trigonometry_is_deterministic() {
     assert_eq!(h, F64_TRIG_HASH, "hash {h:#018x}");
 }
 
-const F64_TRIG_HASH: u64 = 0;
+const F64_TRIG_HASH: u64 = 0x46dc_db84_41bc_962c;
