@@ -1176,6 +1176,205 @@ int32_t sofel_font_feature_tags(const sofel_font_t *font, uint32_t table_tag,
                                 uint32_t start, uint32_t *tags, uint32_t capacity,
                                 uint32_t *written, uint32_t *total);
 
+/*
+ * The table queries of sofel ADR 0189 return HarfBuzz's results. The
+ * paged ones copy *written values from start and give the *total, which
+ * does not depend on start or capacity, and return SOFEL_OK even when
+ * capacity is smaller than the rest, as sofel_font_feature_tags does.
+ * The array may be NULL when capacity is 0. A required NULL pointer
+ * returns SOFEL_ERROR_NULL; errors leave the outputs unchanged. GDEF,
+ * GSUB and GPOS are the tables shaping uses (after the shaping-time
+ * check and HarfBuzz's GDEF blocklist). Lookup, feature and feature
+ * type numbers past the table's give empty pages, SOFEL_ERROR_NOT_FOUND
+ * or 0, not errors.
+ */
+
+/*
+ * Copy a page of the `meta` tags in record order; a table HarfBuzz
+ * rejects (not version 1, or data past the table) has none.
+ *
+ * Rust: sofel_font::Font::meta_tags
+ * HarfBuzz: hb_ot_meta_get_entry_tags
+ * FreeType: none
+ */
+int32_t sofel_font_meta_tags(const sofel_font_t *font, uint32_t start, uint32_t *tags,
+                             uint32_t capacity, uint32_t *written, uint32_t *total);
+
+/*
+ * The data of the first `meta` record with tag, without copying: *data
+ * points into the font's data. SOFEL_ERROR_NOT_FOUND without one.
+ *
+ * Rust: sofel_font::Font::meta_entry
+ * HarfBuzz: hb_ot_meta_reference_entry
+ * FreeType: none
+ */
+int32_t sofel_font_meta_entry(const sofel_font_t *font, uint32_t tag, const uint8_t **data,
+                              size_t *length);
+
+typedef struct sofel_size_params_t {
+  uint16_t design_size;       /* decipoints */
+  uint16_t subfamily_id;
+  uint16_t subfamily_name_id;
+  uint16_t range_start;       /* decipoints, exclusive */
+  uint16_t range_end;         /* decipoints, inclusive */
+} sofel_size_params_t;
+
+/*
+ * The values of the first GPOS `size` feature with a design size.
+ * SOFEL_ERROR_NOT_FOUND without one.
+ *
+ * Rust: sofel_font::Font::size_params
+ * HarfBuzz: hb_ot_layout_get_size_params
+ * FreeType: none
+ */
+int32_t sofel_font_size_params(const sofel_font_t *font, sofel_size_params_t *params);
+
+/* GDEF glyph classes; values past 4 are returned as the ClassDef has them. */
+#define SOFEL_GLYPH_CLASS_UNCLASSIFIED 0
+#define SOFEL_GLYPH_CLASS_BASE 1
+#define SOFEL_GLYPH_CLASS_LIGATURE 2
+#define SOFEL_GLYPH_CLASS_MARK 3
+#define SOFEL_GLYPH_CLASS_COMPONENT 4
+
+/*
+ * The GDEF GlyphClassDef class of a glyph; 0 without a GDEF table.
+ *
+ * Rust: sofel_font::Font::glyph_class
+ * HarfBuzz: hb_ot_layout_get_glyph_class
+ * FreeType: none
+ */
+int32_t sofel_font_glyph_class(const sofel_font_t *font, uint32_t glyph, uint16_t *klass);
+
+typedef struct sofel_glyph_range_t {
+  uint32_t first;
+  uint32_t last; /* inclusive */
+} sofel_glyph_range_t;
+
+/*
+ * Copy a page of the glyphs the GDEF GlyphClassDef lists with klass, as
+ * ascending ranges that neither overlap nor touch. Class 0 holds only
+ * the glyphs listed with 0.
+ *
+ * Rust: sofel_font::Font::glyphs_in_class
+ * HarfBuzz: hb_ot_layout_get_glyphs_in_class
+ * FreeType: none
+ */
+int32_t sofel_font_glyphs_in_class(const sofel_font_t *font, uint16_t klass, uint32_t start,
+                                   sofel_glyph_range_t *ranges, uint32_t capacity,
+                                   uint32_t *written, uint32_t *total);
+
+/* A name the feature does not have (HarfBuzz's HB_OT_NAME_ID_INVALID). */
+#define SOFEL_NAME_ID_NONE 0xFFFFFFFFu
+
+typedef struct sofel_feature_name_ids_t {
+  uint32_t label;
+  uint32_t tooltip;           /* cvXX only */
+  uint32_t sample;            /* cvXX only */
+  uint32_t first_param_label; /* cvXX only */
+  uint32_t num_named_parameters;
+} sofel_feature_name_ids_t;
+
+/*
+ * The `name` IDs of feature feature_index of GSUB or GPOS (table_tag) when
+ * it is ssXX or cvXX with FeatureParams; ssXX has only a label.
+ * SOFEL_ERROR_NOT_FOUND for other features; SOFEL_ERROR_INVALID_ARGUMENT
+ * for another table tag.
+ *
+ * Rust: sofel_font::Font::feature_name_ids
+ * HarfBuzz: hb_ot_layout_feature_get_name_ids
+ * FreeType: none
+ */
+int32_t sofel_font_feature_name_ids(const sofel_font_t *font, uint32_t table_tag,
+                                    uint32_t feature_index, sofel_feature_name_ids_t *ids);
+
+/*
+ * Copy a page of the characters of a cvXX feature: the 24-bit values as
+ * stored, Unicode scalar values or not.
+ *
+ * Rust: sofel_font::Font::feature_characters
+ * HarfBuzz: hb_ot_layout_feature_get_characters
+ * FreeType: none
+ */
+int32_t sofel_font_feature_characters(const sofel_font_t *font, uint32_t table_tag,
+                                      uint32_t feature_index, uint32_t start,
+                                      uint32_t *characters, uint32_t capacity,
+                                      uint32_t *written, uint32_t *total);
+
+/*
+ * Copy a page of the contour point indices of a glyph in the GDEF
+ * AttachList.
+ *
+ * Rust: sofel_font::Font::attach_points
+ * HarfBuzz: hb_ot_layout_get_attach_points
+ * FreeType: none
+ */
+int32_t sofel_font_attach_points(const sofel_font_t *font, uint32_t glyph, uint32_t start,
+                                 uint16_t *points, uint32_t capacity, uint32_t *written,
+                                 uint32_t *total);
+
+/*
+ * Copy a page of the alternates of a glyph in a GSUB lookup, from the
+ * first Single or Alternate subtable that covers it. As in HarfBuzz, a
+ * Single subtable writes its substitute whatever start is, when capacity
+ * is not 0, with a total of 1; after a Single subtable that does not
+ * cover the glyph, nothing is written, only the total.
+ *
+ * Rust: sofel_font::Font::glyph_alternates
+ * HarfBuzz: hb_ot_layout_lookup_get_glyph_alternates
+ * FreeType: none
+ */
+int32_t sofel_font_glyph_alternates(const sofel_font_t *font, uint32_t lookup_index,
+                                    uint32_t glyph, uint32_t start, uint32_t *glyphs,
+                                    uint32_t capacity, uint32_t *written, uint32_t *total);
+
+/*
+ * Copy a page of the `feat` feature types in record order.
+ *
+ * Rust: sofel_font::Font::aat_feature_types
+ * HarfBuzz: hb_aat_layout_get_feature_types
+ * FreeType: none
+ */
+int32_t sofel_font_aat_feature_types(const sofel_font_t *font, uint32_t start, uint16_t *types,
+                                     uint32_t capacity, uint32_t *written, uint32_t *total);
+
+/*
+ * The `name` ID of a `feat` feature type, its 16 bits as stored
+ * (HarfBuzz sign-extends the values from 0x8000); 0 for a type the table
+ * does not have.
+ *
+ * Rust: sofel_font::Font::aat_feature_name_id
+ * HarfBuzz: hb_aat_layout_feature_type_get_name_id
+ * FreeType: none
+ */
+int32_t sofel_font_aat_feature_name_id(const sofel_font_t *font, uint16_t feature_type,
+                                       uint16_t *name_id);
+
+/* The default index of a feature type that is not exclusive. */
+#define SOFEL_AAT_NO_SELECTOR_INDEX 0xFFFFu
+
+typedef struct sofel_aat_selector_t {
+  uint16_t name_id;
+  uint16_t enable;
+  uint16_t disable;
+} sofel_aat_selector_t;
+
+/*
+ * Copy a page of the settings of a `feat` feature type, and the index of
+ * the default setting of an exclusive type (featureFlags & 0xFF with the
+ * NotDefault flag, else 0, even past the settings), or
+ * SOFEL_AAT_NO_SELECTOR_INDEX. A setting is turned off with the default
+ * setting's value, or with its own value plus 1 when the type is not
+ * exclusive or its default index is past the settings.
+ *
+ * Rust: sofel_font::Font::aat_feature_selectors
+ * HarfBuzz: hb_aat_layout_feature_type_get_selector_infos
+ * FreeType: none
+ */
+int32_t sofel_font_aat_feature_selectors(const sofel_font_t *font, uint16_t feature_type,
+                                         uint32_t start, sofel_aat_selector_t *selectors,
+                                         uint32_t capacity, uint32_t *written,
+                                         uint32_t *total, uint32_t *default_index);
+
 /* ADR 0062: pass NULL scale for font units and no pixel-size Device delta. */
 /* The shared evaluator also supplies GPOS positioning and BASE queries.
  * Rust: sofel_font::var::Instance::layout_queries
@@ -1258,6 +1457,25 @@ int32_t sofel_math_min_connector_overlap(const sofel_font_t *font,
                                           const sofel_location_t *location,
                                           const sofel_scale_t *scale, int32_t direction,
                                           int32_t *value);
+
+/*
+ * The optical bound of a glyph at the margin of a line from GPOS lookup
+ * lookup_index (sofel ADR 0189): the value of the first SinglePos subtable
+ * that covers the glyph, with the scale, Device and variation deltas
+ * shaping applies, then the x placement (SOFEL_DIRECTION_LTR), the x
+ * advance less the x placement (SOFEL_DIRECTION_RTL), the y placement
+ * (SOFEL_DIRECTION_TTB) or the y advance less the y placement
+ * (SOFEL_DIRECTION_BTT). Negative values stick out of the margin. 0 for
+ * a lookup past the lookups, other lookup types and uncovered glyphs;
+ * SOFEL_ERROR_INVALID_ARGUMENT for another direction (HarfBuzz returns 0).
+ *
+ * Rust: sofel_font::layout_query::LayoutQueries::optical_bound
+ * HarfBuzz: hb_ot_layout_lookup_get_optical_bound
+ * FreeType: none
+ */
+int32_t sofel_layout_optical_bound(const sofel_font_t *font, const sofel_location_t *location,
+                                   const sofel_scale_t *scale, uint32_t lookup_index,
+                                   int32_t direction, uint32_t glyph, int32_t *value);
 
 /* Each page returns *stored entries and *total entries; capacity may be 0. */
 /*
