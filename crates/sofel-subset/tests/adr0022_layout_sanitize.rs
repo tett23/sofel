@@ -108,7 +108,7 @@ fn errors(out: &[u8]) -> Vec<String> {
 }
 
 #[test]
-fn adr0022_i1_fuzz_input_truncated_script_list_fails_like_harfbuzz() {
+fn adr0022_fuzz_input_truncated_script_list_fails_like_harfbuzz() {
     let font = Font::new(FUZZ_TRUNCATED_SCRIPT_LIST, 0).unwrap();
     assert_eq!(
         subset(&font, &fuzz_input()),
@@ -117,7 +117,7 @@ fn adr0022_i1_fuzz_input_truncated_script_list_fails_like_harfbuzz() {
 }
 
 #[test]
-fn adr0022_i1_truncated_layout_lists_fail_like_harfbuzz() {
+fn adr0022_truncated_layout_lists_fail_like_harfbuzz() {
     for (tag, t) in [(b"GSUB", GSUB), (b"GPOS", GPOS)] {
         for counts in [[1, 0, 0], [0, 1, 0], [0, 0, 1], [99, 0, 0]] {
             assert_eq!(
@@ -130,7 +130,7 @@ fn adr0022_i1_truncated_layout_lists_fail_like_harfbuzz() {
 }
 
 #[test]
-fn adr0022_i1_layout_header_harfbuzz_rejects_fails() {
+fn adr0022_layout_header_harfbuzz_rejects_fails() {
     let mut v2 = layout10([0, 0, 0]);
     v2[1] = 2;
     let short = layout10([0, 0, 0])[..8].to_vec();
@@ -148,7 +148,7 @@ fn adr0022_i1_layout_header_harfbuzz_rejects_fails() {
 }
 
 #[test]
-fn adr0022_i1_fitting_layout_lists_subset_without_error() {
+fn adr0022_fitting_layout_lists_subset_without_error() {
     let fonts = [
         font_with(b"GSUB", layout10([0, 0, 0])),
         font_with(b"GPOS", layout10([0, 0, 0])),
