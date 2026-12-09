@@ -6,7 +6,7 @@
     clippy::arithmetic_side_effects
 )]
 //! `sofel_svg::file::parse` reads general static SVG files in f64
-//! (root ADR 0200 I1-I7).
+//! (root ADR 0200 I1-I7, and root ADR 0201 I3-I9).
 use sofel_svg::file::{
     Bounds, Document, ElementKind, Error, ErrorKind, FillRule, LinearGradient, Paint, Point,
     RadialGradient, Segment, Shape, Spread, StopColor, Units, ViewBox, parse,
@@ -515,7 +515,7 @@ fn adr0200_i5_the_root_must_be_an_svg_element() {
 }
 
 #[test]
-fn adr0200_i5_use_cycles_are_errors() {
+fn adr0200_i5_adr0201_i9_use_cycles_are_errors() {
     for svg in [
         r##"<svg viewBox="0 0 1 1"><g id="a"><use href="#a"/></g></svg>"##,
         r##"<svg viewBox="0 0 1 1"><defs><use id="u1" href="#u2"/><use id="u2" href="#u1"/></defs></svg>"##,
@@ -524,6 +524,7 @@ fn adr0200_i5_use_cycles_are_errors() {
         let e = err(svg);
         assert_eq!(e.kind, ErrorKind::CircularReference, "{svg}");
         assert_eq!(e.element, "use", "{svg}");
+        assert_eq!(e.offset, svg.find("<use").unwrap(), "{svg}");
     }
 }
 
@@ -803,11 +804,7 @@ fn adr0200_i5_fill_colors() {
 
 #[test]
 fn adr0200_i5_style_declarations() {
-    for (style, attr) in [
-        ("fill: red !important", "fill"),
-        ("fill: red /* c */", "fill"),
-        ("fill", "style"),
-    ] {
+    for (style, attr) in [("fill", "style"), ("fill: red; fill-opacity", "style")] {
         check_error(
             &err(&format!(
                 r#"<svg viewBox="0 0 1 1"><rect style="{style}"/></svg>"#
@@ -1116,5 +1113,252 @@ fn adr0200_i7_bounds_include_curve_extrema() {
             min: pt(0.0, -2.0),
             max: pt(4.0, 3.0)
         })
+    );
+}
+
+// Root ADR 0201 I3
+
+#[test]
+fn adr0201_i3_a_lexical_error_wins_over_an_earlier_element_error() {
+    for svg in [
+        r#"<svg viewBox="0 0 1 1"><rect fill="bad"/><g></svg>"#,
+        r#"<svg viewBox="0 0 1 1"><rect fill="bad"/><path d="M0 0""#,
+        r#"<svg viewBox="0 0 1 1"><rect fill="bad"/></svg><svg/>"#,
+        r#"<svg viewBox="0 0 1 1"><rect fill="bad"/><!DOCTYPE x></svg>"#,
+    ] {
+        let e = err(svg);
+        assert_eq!(e.kind, ErrorKind::Malformed, "{svg}");
+        assert!(e.offset > svg.find("<rect").unwrap(), "{svg}: {e:?}");
+    }
+}
+
+#[test]
+fn adr0201_i3_a_duplicate_id_is_an_element_error() {
+    let svg = r#"<svg viewBox="0 0 1 1"><rect id="a" fill="bad"/><g id="a"/></svg>"#;
+    let e = err(svg);
+    check_error(&e, ErrorKind::InvalidValue, "rect", Some("fill"));
+    assert_eq!(e.offset, svg.find("<rect").unwrap());
+    let svg = r#"<svg viewBox="0 0 1 1"><g id="a"/><rect id="a"/><rect fill="bad"/></svg>"#;
+    let e = err(svg);
+    assert_eq!(e.kind, ErrorKind::Malformed);
+    assert_eq!(e.offset, svg.find("<rect").unwrap());
+}
+
+#[test]
+fn adr0201_i3_a_root_that_is_not_svg_is_an_element_error() {
+    // The element error at the root comes first by its offset, and a later
+    // lexical error still wins over it.
+    let e = err(r#"<g viewBox="0 0 1 1"><rect fill="bad"/></g>"#);
+    assert_eq!(e.kind, ErrorKind::Malformed);
+    assert_eq!(e.offset, 0);
+    let e = err(r#"<g viewBox="0 0 1 1"><rect/>"#);
+    assert_eq!(e.kind, ErrorKind::Malformed);
+    assert_ne!(e.offset, 0, "{e:?}");
+}
+
+#[test]
+fn adr0201_i3_without_lexical_errors_the_smaller_offset_wins() {
+    let svg = r#"<svg viewBox="0 0 1 1"><rect stroke="red"/><rect fill="bad"/></svg>"#;
+    let e = err(svg);
+    check_error(&e, ErrorKind::InvalidValue, "rect", Some("stroke"));
+    assert_eq!(e.offset, svg.find("<rect").unwrap());
+}
+
+// Root ADR 0201 I4
+
+/// Groups without segments: `n0` is empty, each `n<i>` holds two uses of
+/// `n<i-1>`, and `extra` uses of `n0` and `ones` uses of `m` (a group with
+/// one child group) follow. Nothing is in `defs`, so every use is drawn.
+/// Returns the document and its count of counted elements.
+fn empty_groups(levels: usize, extra: usize, ones: usize) -> (String, usize) {
+    let mut svg = String::from(r#"<svg viewBox="0 0 1 1"><g id="n0"/><g id="m"><g/></g>"#);
+    // The counted elements of a use: itself, and the g, use and shape
+    // elements of its target's subtree, with nested uses counted again.
+    let mut subtree = 1; // n0
+    let mut count = 0;
+    for i in 1..=levels {
+        svg.push_str(&format!(
+            r##"<g id="n{i}"><use href="#n{0}"/><use href="#n{0}"/></g>"##,
+            i - 1
+        ));
+        let use_count = 1 + subtree;
+        count += 2 * use_count;
+        subtree = 1 + 2 * use_count;
+    }
+    for _ in 0..extra {
+        svg.push_str(r##"<use href="#n0"/>"##);
+        count += 2;
+    }
+    for _ in 0..ones {
+        svg.push_str(r##"<use href="#m"/>"##);
+        count += 3;
+    }
+    svg.push_str("</svg>");
+    (svg, count)
+}
+
+#[test]
+fn adr0201_i4_counted_elements_beyond_the_budget_are_too_complex() {
+    // The documents are shorter than 8,192 bytes: the budget is 65,536.
+    let (svg, count) = empty_groups(13, 29, 1);
+    assert!(svg.len() < 8192);
+    assert_eq!(count, 65_537);
+    let e = err(&svg);
+    assert_eq!(e.kind, ErrorKind::TooComplex, "{e:?}");
+}
+
+#[test]
+fn adr0201_i4_counted_elements_equal_to_the_budget_are_ok() {
+    let (svg, count) = empty_groups(13, 30, 0);
+    assert!(svg.len() < 8192);
+    assert_eq!(count, 65_536);
+    assert!(ok(&svg).shapes.is_empty());
+}
+
+// Root ADR 0201 I5
+
+#[test]
+fn adr0201_i5_svg_children_of_shapes_use_and_stop_are_unsupported() {
+    for (body, name) in [
+        (r#"<path d="M0 0"><rect/></path>"#, "rect"),
+        (
+            r##"<path id="a" d="M0 0"/><use href="#a"><circle/></use>"##,
+            "circle",
+        ),
+        (r#"<linearGradient><stop><g/></stop></linearGradient>"#, "g"),
+    ] {
+        check_error(
+            &err(&format!(r#"<svg viewBox="0 0 1 1">{body}</svg>"#)),
+            ErrorKind::UnsupportedElement,
+            name,
+            None,
+        );
+    }
+}
+
+#[test]
+fn adr0201_i5_title_inside_a_shape_and_hidden_shapes_are_ok() {
+    assert_eq!(
+        ok(r#"<svg viewBox="0 0 1 1"><path d="M0 0"><title>t</title></path></svg>"#)
+            .shapes
+            .len(),
+        1
+    );
+    assert!(
+        ok(r#"<svg viewBox="0 0 1 1"><path display="none" d="M0 0"><rect/></path></svg>"#)
+            .shapes
+            .is_empty()
+    );
+}
+
+// Root ADR 0201 I6
+
+#[test]
+fn adr0201_i6_ids_inside_skipped_subtrees_cannot_be_referenced() {
+    check_error(
+        &err(
+            r##"<svg xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd" viewBox="0 0 1 1"><sodipodi:namedview><rect id="g1" width="1" height="1"/></sodipodi:namedview><use href="#g1"/></svg>"##,
+        ),
+        ErrorKind::MissingReference,
+        "use",
+        Some("href"),
+    );
+    check_error(
+        &err(
+            r##"<svg viewBox="0 0 1 1"><title><linearGradient id="g1"/></title><rect fill="url(#g1)"/></svg>"##,
+        ),
+        ErrorKind::MissingReference,
+        "rect",
+        Some("fill"),
+    );
+}
+
+#[test]
+fn adr0201_i6_references_inside_skipped_subtrees_are_not_checked() {
+    assert!(
+        ok(
+            r##"<svg viewBox="0 0 1 1"><g display="none"><use href="#g1"/></g><title><g id="g1"/></title></svg>"##
+        )
+        .shapes
+        .is_empty()
+    );
+}
+
+// Root ADR 0201 I7
+
+#[test]
+fn adr0201_i7_css_comments_name_style_and_important_names_the_declaration() {
+    for (style, attr) in [
+        ("fill: red /* c */", "style"),
+        ("/* c */ fill: red", "style"),
+        ("fill: red !important", "fill"),
+    ] {
+        check_error(
+            &err(&format!(
+                r#"<svg viewBox="0 0 1 1"><rect style="{style}"/></svg>"#
+            )),
+            ErrorKind::InvalidValue,
+            "rect",
+            Some(attr),
+        );
+    }
+}
+
+// Root ADR 0201 I8
+
+#[test]
+fn adr0201_i8_user_space_percentages_are_p_over_100_times_ref() {
+    let doc = ok(
+        r##"<svg viewBox="0 0 30 40"><radialGradient id="r" gradientUnits="userSpaceOnUse" r="50%"/><rect fill="url(#r)"/></svg>"##,
+    );
+    let Paint::Radial(g) = &doc.shapes[0].fill else {
+        panic!()
+    };
+    assert_eq!(
+        g.r.to_bits(),
+        ((50.0f64 / 100.0) * ((900.0f64 + 1600.0) / 2.0).sqrt()).to_bits()
+    );
+    let doc = ok(
+        r##"<svg viewBox="0 0 7 1"><linearGradient id="l" gradientUnits="userSpaceOnUse" x1="33%"/><rect fill="url(#l)"/></svg>"##,
+    );
+    let Paint::Linear(g) = &doc.shapes[0].fill else {
+        panic!()
+    };
+    assert_eq!(g.x1.to_bits(), ((33.0f64 / 100.0) * 7.0).to_bits());
+}
+
+// Root ADR 0201 I9
+
+#[test]
+fn adr0201_i9_a_cycle_names_its_first_use() {
+    for (svg, first) in [
+        (
+            r##"<svg viewBox="0 0 1 1"><use id="a" href="#b"/><use id="b" href="#a"/></svg>"##,
+            r#"<use id="a""#,
+        ),
+        // A use outside the cycle comes first but is not named.
+        (
+            r##"<svg viewBox="0 0 1 1"><use id="x" href="#b"/><use id="a" href="#b"/><use id="b" href="#a"/></svg>"##,
+            r#"<use id="a""#,
+        ),
+        (
+            r##"<svg viewBox="0 0 1 1"><defs><use id="a" href="#b"/><use id="b" href="#a"/></defs></svg>"##,
+            r#"<use id="a""#,
+        ),
+    ] {
+        let e = err(svg);
+        check_error(&e, ErrorKind::CircularReference, "use", None);
+        assert_eq!(e.offset, svg.find(first).unwrap(), "{svg}");
+    }
+}
+
+#[test]
+fn adr0201_i9_cycles_inside_hidden_subtrees_are_ok() {
+    assert!(
+        ok(
+            r##"<svg viewBox="0 0 1 1"><g display="none"><use id="a" href="#b"/><use id="b" href="#a"/></g></svg>"##
+        )
+        .shapes
+        .is_empty()
     );
 }
