@@ -287,6 +287,29 @@ fn glyphs_out_of_range_are_warnings() {
 }
 
 #[test]
+fn adr0191_i4_math_glyphs_stay_warnings_in_whole_font_validation() {
+    // The variant glyph 16 is not below the 15 glyphs of maxp.
+    let mut tables = vec![(b"maxp", maxp05(15)), (b"MATH", sample())];
+    tables.sort_by_key(|t| *t.0);
+    let file = sfnt(&tables);
+    let font = Sfnt::new(&file).unwrap();
+    let mut out = Vec::new();
+    validate::sfnt(&font, &mut |d| out.push(d));
+    let math: Vec<(&str, Severity)> = out
+        .iter()
+        .filter(|d| d.table == math::TAG)
+        .map(|d| (d.kind.id(), d.severity))
+        .collect();
+    assert_eq!(
+        math,
+        vec![
+            ("glyph_id_out_of_range", Severity::Warning),
+            ("glyph_id_out_of_range", Severity::Warning),
+        ]
+    );
+}
+
+#[test]
 fn reserved_part_flags_are_warnings() {
     let mut d = sample();
     d[ASSEMBLY + 25] = 3;

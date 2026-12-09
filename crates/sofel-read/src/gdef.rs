@@ -481,7 +481,15 @@ impl<'a> MarkGlyphSets<'a> {
 /// and LigCaretList counts that are not those of their Coverage tables,
 /// and unknown CaretValue and MarkGlyphSets formats. Offsets are those
 /// of the fields that point to the bad tables, or of the records.
+/// Glyph ids are not checked; see [`validate_with_glyphs`].
 pub fn validate(data: &[u8], report: &mut dyn FnMut(Diagnostic)) {
+    validate_with_glyphs(data, None, report);
+}
+
+/// Checks a `GDEF` table as [`validate`] does, and the glyph ids of its
+/// Coverage and ClassDef tables against `glyphs`, the glyph count (ADR
+/// 0191; unchecked when `None`).
+pub fn validate_with_glyphs(data: &[u8], glyphs: Option<u32>, report: &mut dyn FnMut(Diagnostic)) {
     let gdef = match Gdef::new(data) {
         Ok(g) => g,
         Err(ReadError::UnknownVersion(found)) => {
@@ -508,6 +516,7 @@ pub fn validate(data: &[u8], report: &mut dyn FnMut(Diagnostic)) {
         report,
     );
     let mut w = Walker::new(TAG, data, report);
+    w.glyphs = glyphs;
     let v = gdef.version();
     let wide = v >= VERSION_1_4;
     let field = |narrow: usize, wide_at: usize| -> (usize, usize) {

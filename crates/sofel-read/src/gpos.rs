@@ -917,10 +917,24 @@ pub fn effective_type(lookup: &Lookup<'_>) -> u16 {
 /// PairSet records whose second glyphs do not ascend, unknown Anchor
 /// formats and Device tables that do not fit, and arrays and matrices
 /// whose length is not the number of glyphs of their Coverage table.
+/// Glyph ids are not checked; see [`validate_with_glyphs`].
 pub fn validate(data: &[u8], mark_sets: Option<u16>, report: &mut dyn FnMut(Diagnostic)) {
+    validate_with_glyphs(data, mark_sets, None, report);
+}
+
+/// Checks a `GPOS` table as [`validate`] does, and the glyph ids of its
+/// Coverage and ClassDef tables against `glyphs`, the glyph count (ADR
+/// 0191; unchecked when `None`).
+pub fn validate_with_glyphs(
+    data: &[u8],
+    mark_sets: Option<u16>,
+    glyphs: Option<u32>,
+    report: &mut dyn FnMut(Diagnostic),
+) {
     layout(
         TAG,
         data,
+        glyphs,
         Layout {
             extension: EXTENSION,
             max_type: CHAIN_CONTEXT,
@@ -936,9 +950,11 @@ pub(crate) fn inspect_partial_lookup(
     at: usize,
     lookup: &Lookup<'_>,
     mark_sets: Option<u16>,
+    glyphs: Option<u32>,
     report: &mut dyn FnMut(Diagnostic),
 ) {
     let mut walker = Walker::new(TAG, data, report);
+    walker.glyphs = glyphs;
     let mut spec = Layout {
         extension: EXTENSION,
         max_type: CHAIN_CONTEXT,

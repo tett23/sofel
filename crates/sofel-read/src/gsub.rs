@@ -382,11 +382,25 @@ pub fn effective_type(lookup: &Lookup<'_>) -> u16 {
 /// past the input, ligatures of no components, reserved lookup flags
 /// (Warning), and mark filtering
 /// sets not below `mark_sets`, the number of mark glyph sets in `GDEF`
-/// (unchecked when `None`).
+/// (unchecked when `None`). Glyph ids are not checked; see
+/// [`validate_with_glyphs`].
 pub fn validate(data: &[u8], mark_sets: Option<u16>, report: &mut dyn FnMut(Diagnostic)) {
+    validate_with_glyphs(data, mark_sets, None, report);
+}
+
+/// Checks a `GSUB` table as [`validate`] does, and the glyph ids of its
+/// Coverage and ClassDef tables and of its substitutes against `glyphs`,
+/// the glyph count (ADR 0191; unchecked when `None`).
+pub fn validate_with_glyphs(
+    data: &[u8],
+    mark_sets: Option<u16>,
+    glyphs: Option<u32>,
+    report: &mut dyn FnMut(Diagnostic),
+) {
     layout(
         TAG,
         data,
+        glyphs,
         Layout {
             extension: EXTENSION,
             max_type: REVERSE_CHAIN_SINGLE,
@@ -402,9 +416,11 @@ pub(crate) fn inspect_partial_lookup(
     at: usize,
     lookup: &Lookup<'_>,
     mark_sets: Option<u16>,
+    glyphs: Option<u32>,
     report: &mut dyn FnMut(Diagnostic),
 ) {
     let mut walker = Walker::new(TAG, data, report);
+    walker.glyphs = glyphs;
     let mut spec = Layout {
         extension: EXTENSION,
         max_type: REVERSE_CHAIN_SINGLE,
@@ -433,10 +449,15 @@ fn validate_subtable(w: &mut Walker<'_, '_>, field: usize, at: usize, ty: u16) {
     let covered = w.coverage(at.saturating_add(2), at, cw);
     let count_at = at.saturating_add(2).saturating_add(cw);
     match view {
-        SubstSubtable::SingleDelta { .. } | SubstSubtable::Context(_) => {}
-        SubstSubtable::ChainContext(_) => {}
+        SubstSubtable::SingleDelta {
+            coverage,
+            delta,
+            mask,
+        } => delta_substitutes(w, count_at, &coverage, delta, mask),
+        SubstSubtable::Context(_) | SubstSubtable::ChainContext(_) => {}
         SubstSubtable::SingleList { substitutes, .. } => {
             w.count_matches(count_at, covered, substitutes.len());
+            w.glyph_array(count_at.saturating_add(gw), substitutes.len(), gw);
         }
         SubstSubtable::Multiple { sequences: a, .. }
         | SubstSubtable::Alternate {
@@ -447,7 +468,11 @@ fn validate_subtable(w: &mut Walker<'_, '_>, field: usize, at: usize, ty: u16) {
                 let f = count_at
                     .saturating_add(gw)
                     .saturating_add(i.saturating_mul(gw));
-                w.follow(f, at, gw, |d| GlyphArray::counted(d, 0, 2, gw));
+                if let Some((array_at, array)) =
+                    w.follow(f, at, gw, |d| GlyphArray::counted(d, 0, 2, gw))
+                {
+                    w.glyph_array(array_at.saturating_add(2), array.len(), gw);
+                }
             }
         }
         SubstSubtable::Ligature { ligature_sets, .. } => {
@@ -463,9 +488,12 @@ fn validate_subtable(w: &mut Walker<'_, '_>, field: usize, at: usize, ty: u16) {
                     let f = set_at
                         .saturating_add(2)
                         .saturating_add(j.saturating_mul(gw));
-                    if let Some((lig_at, _)) = w.follow(f, set_at, gw, |d| Ligature::new(d, gw))
-                        && w.uint(lig_at.saturating_add(gw), 2) == 0
-                    {
+                    let Some((lig_at, lig)) = w.follow(f, set_at, gw, |d| Ligature::new(d, gw))
+                    else {
+                        continue;
+                    };
+                    w.glyph_in_range(lig_at, lig.glyph.0);
+                    if w.uint(lig_at.saturating_add(gw), 2) == 0 {
                         // HarfBuzz applies no ligature of no components.
                         w.emit(lig_at.saturating_add(gw), Kind::EmptyInputSequence);
                     }
@@ -490,6 +518,39 @@ fn validate_subtable(w: &mut Walker<'_, '_>, field: usize, at: usize, ty: u16) {
                 p = p.saturating_add(2).saturating_add(a.offsets().len());
             }
             w.count_matches(p, covered, substitutes.len());
+            w.glyph_array(p.saturating_add(gw), substitutes.len(), gw);
         }
     }
+}
+
+/// Checks the substitutes of Single format 1 or 3, `(g + delta) & mask`
+/// for the covered glyphs `g`, against the glyph count (ADR 0191). The
+/// addition wraps around, so a range whose substitutes wrap holds `mask`.
+/// Reports the largest substitute of each offending glyph or range at
+/// `deltaGlyphID`, at `field`.
+fn delta_substitutes(
+    w: &mut Walker<'_, '_>,
+    field: usize,
+    coverage: &Coverage<'_>,
+    delta: u32,
+    mask: u32,
+) {
+    if w.glyphs.is_none() || !w.spend(coverage.num_records()) {
+        return;
+    }
+    let largest = |first: u32, last: u32| {
+        let low = first.wrapping_add(delta) & mask;
+        let high = last.wrapping_add(delta) & mask;
+        if low <= high { high } else { mask }
+    };
+    (0..coverage.num_records())
+        .filter_map(|i| {
+            coverage
+                .glyph(i)
+                .map(|g| (g, g))
+                .or_else(|| coverage.range(i).map(|(s, e, _)| (s, e)))
+        })
+        .filter(|(first, last)| first <= last)
+        .map(|(first, last)| largest(first.0, last.0))
+        .for_each(|glyph| w.glyph_in_range(field, glyph));
 }

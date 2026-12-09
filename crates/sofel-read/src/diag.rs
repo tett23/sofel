@@ -196,6 +196,14 @@ pub enum Kind {
         /// `numGlyphs`.
         num_glyphs: u32,
     },
+    /// A glyph id of GDEF, GSUB or GPOS is not below the glyph count
+    /// (ADR 0191: an `Error`, as FreeType's otvalid rejects it).
+    LayoutGlyphIdOutOfRange {
+        /// The glyph id.
+        glyph: u32,
+        /// The glyph count of `MAXP` or `maxp`, at most 65535.
+        num_glyphs: u32,
+    },
     /// A group or range is out of order or overlaps the previous one.
     GroupsNotSorted {
         /// Index of the offending entry.
@@ -852,6 +860,7 @@ impl Kind {
             | WorkLimitExceeded
             | LayerIndexOutOfRange { .. }
             | ExtenderGlyphOutOfRange { .. }
+            | LayoutGlyphIdOutOfRange { .. }
             | CffRandomSubroutineOutOfRange { .. } => Severity::Error,
             RecordsNotSorted { .. }
             | DuplicateTable { .. }
@@ -920,6 +929,7 @@ impl Kind {
             RangeOffsetFfff { .. } => "range_offset_ffff",
             GlyphIdOutOfRange { .. } => "glyph_id_out_of_range",
             ExtenderGlyphOutOfRange { .. } => "extender_glyph_out_of_range",
+            LayoutGlyphIdOutOfRange { .. } => "layout_glyph_id_out_of_range",
             GroupsNotSorted { .. } => "groups_not_sorted",
             CodepointOutOfRange { .. } => "codepoint_out_of_range",
             SelectorsNotSorted { .. } => "selectors_not_sorted",
@@ -1105,7 +1115,8 @@ impl Kind {
                 f("end", Uint(end));
             }
             GlyphIdOutOfRange { glyph, num_glyphs }
-            | ExtenderGlyphOutOfRange { glyph, num_glyphs } => {
+            | ExtenderGlyphOutOfRange { glyph, num_glyphs }
+            | LayoutGlyphIdOutOfRange { glyph, num_glyphs } => {
                 f("glyph", Uint(glyph));
                 f("num_glyphs", Uint(num_glyphs));
             }
@@ -1424,6 +1435,12 @@ impl fmt::Display for Kind {
                 write!(
                     f,
                     "extender glyph id {glyph} is not below numGlyphs {num_glyphs}"
+                )
+            }
+            LayoutGlyphIdOutOfRange { glyph, num_glyphs } => {
+                write!(
+                    f,
+                    "glyph id {glyph} is not below the glyph count {num_glyphs}"
                 )
             }
             GroupsNotSorted { index } => {
