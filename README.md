@@ -56,6 +56,8 @@ Each command documents its arguments with `--help`. The [command specification](
 
 For whole-file validation with container unwrapping and layout damage summaries, call `sofel_validate::validate` (or `sofel_font::validate::validate_unwrapped` for already-unwrapped bytes). [Font validation specification](docs/specifications/fonts.md#フォント全体の検証とレイアウト損傷まとめ)
 
+For FreeType face queries without a HarfBuzz counterpart, `sofel_font::Face::font_format` returns FreeType's format name, `BitmapFace::bdf_property` and `BitmapFace::bdf_charset_id` return BDF and PCF properties and charsets, `TrackKerning::track_kerning` returns AFM track kerning, and `Font::sfnt_lang_tag` returns `name` table language tags. The C functions are `sofel_face_font_format`, `sofel_face_bdf_property`, `sofel_face_bdf_charset_id`, `sofel_face_bitmap_charmaps`, `sofel_face_track_kerning`, and `sofel_font_sfnt_lang_tag`. [Common face specification](docs/specifications/fonts.md#共通フェイス-api) · [ADR 0193](docs/adr/0193-freetype-face-property-queries.md)
+
 Build the C ABI as a native static or shared library, or as a WASI static library.
 
 ```sh

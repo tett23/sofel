@@ -28,6 +28,9 @@
 //!   `v_advance` (every glyph, `FT_LOAD_VERTICAL_LAYOUT`), `glyph_names`
 //!   (`FT_Get_Glyph_Name`, every glyph) and `name_index`
 //!   (`FT_Get_Name_Index` of every glyph's name).
+//! - Root ADR 0193: `font_format` (`FT_Get_Font_Format`) and
+//!   `sfnt_langtags` (`FT_Get_Sfnt_LangTag` from 0x8000 to 0x8000 + the
+//!   number of language tags + 1).
 
 use std::collections::BTreeMap;
 
@@ -275,6 +278,20 @@ pub fn compare(font: &str, ft: &[Face], ours: &[Face]) -> Vec<Item> {
                 "sfnt_names",
                 &f.sfnt_names,
                 &o.sfnt_names,
+            ));
+            items.push(item(
+                font,
+                f.index,
+                "font_format",
+                f.font_format == o.font_format,
+                format!("FreeType {:?}, sofel {:?}", f.font_format, o.font_format),
+            ));
+            items.push(list_item(
+                font,
+                f.index,
+                "sfnt_langtags",
+                &f.sfnt_langtags,
+                &o.sfnt_langtags,
             ));
             items.push(list_item(
                 font,

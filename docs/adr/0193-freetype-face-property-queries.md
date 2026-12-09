@@ -1,6 +1,6 @@
 # ADR 0193: BDF と PCF の属性、文字集合、トラックカーニング、フォントの形式名、言語タグを引く API を足す
 
-Status: accepted-pending
+Status: accepted
 
 ## 文脈
 

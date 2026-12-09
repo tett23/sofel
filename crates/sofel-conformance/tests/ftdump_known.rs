@@ -47,6 +47,7 @@ fn sample_expected(face: u32) -> String {
     let mut s = format!(
         "face {face}
 num_glyphs 28
+font_format TrueType
 head version 65536
 head font_revision 163840
 head checksum_adjustment 0
@@ -98,6 +99,8 @@ cmap 3 1 4
     // ADR 0016: no OS/2, name or post; the vertical advance is
     // |ascender - descender| of hhea; no glyph names (Invalid_Argument).
     s.push_str("fs_type 0\nps_name -\nface_metrics 800 -200 1090 1200 1090 0 0 -50 -200 950 800\n");
+    // Root ADR 0193: no `name` table, so Invalid_Table for 0x8000 and 0x8001.
+    s.push_str("sfnt_langtag 32768 8 -\nsfnt_langtag 32769 8 -\n");
     for g in 0..28u32 {
         writeln!(s, "v_advance {g} 1000").unwrap();
     }

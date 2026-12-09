@@ -11,6 +11,7 @@
  *   error <FreeType error code>          (when the face cannot be opened;
  *                                         nothing else follows for it)
  *   num_glyphs <face->num_glyphs>
+ *   font_format <name>                   (FT_Get_Font_Format; root ADR 0193)
  *   head <field> <value>...              (when FT_Get_Sfnt_Table gives head)
  *   hhea <field> <value>                 (likewise for hhea)
  *   maxp <field> <value>                 (likewise for maxp)
@@ -30,6 +31,15 @@
  *   sfnt_name <i> <platform> <encoding> <language> <name> <hex>
  *                                        (FT_Get_Sfnt_Name, every record;
  *                                         `-` for an empty string)
+ *   sfnt_langtag <id> <error> <hex>      (FT_Get_Sfnt_LangTag for each id
+ *                                         from 0x8000 to 0x8000 + the
+ *                                         number of language tags + 1,
+ *                                         that number read from the
+ *                                         `name` table with
+ *                                         FT_Load_Sfnt_Table, 0 for a
+ *                                         table of format 0; sfnt faces
+ *                                         only; `-` for an empty or
+ *                                         failed string; root ADR 0193)
  *   v_advance <glyph> <value>            (FT_Get_Advances,
  *                                         FT_LOAD_NO_SCALE |
  *                                         FT_LOAD_VERTICAL_LAYOUT)
@@ -38,6 +48,31 @@
  *   name_index <glyph> <value>           (FT_Get_Name_Index of that name,
  *                                         for every non-empty name)
  *   end
+ *
+ * Usage: ft-dump --bdf-props FILE [NAME...]
+ *
+ * For face 0 of FILE (root ADR 0193): the format, the charset pair, the
+ * charmaps, and FT_Get_BDF_Property for each property name, in order and
+ * once each. The names are those of the property lines of a BDF file
+ * (the first word of each line between STARTPROPERTIES and
+ * ENDPROPERTIES), or of every record of the properties table of an
+ * uncompressed PCF file, read by ft-dump itself, followed by the NAME
+ * arguments. Strings are hex (`-` when empty, `null` for NULL):
+ *
+ *   font_format <name>
+ *   charset <error> <encoding> <registry>  (FT_Get_BDF_Charset_ID)
+ *   cmap <platform> <encoding> <format>    (face->charmaps)
+ *   prop <name> <error> [atom <hex> | integer <value> | cardinal <value>]
+ *
+ * Usage: ft-dump --track-kerning FONT AFM
+ *
+ * Attaches AFM to face 0 of FONT with FT_Attach_Stream and, when that
+ * succeeds, writes FT_Get_Track_Kerning (16.16 points) for each degree
+ * from -3 to 3 and each size from 1 to 100 points; `none` when FreeType
+ * writes no value (root ADR 0193):
+ *
+ *   attach <error>
+ *   track <degree> <size> <error> <value | none>
  *
  * Usage: ft-dump --legacy-kerning FILE [AFM_OR_PFM]
  *
@@ -345,6 +380,8 @@
 #include FT_STROKER_H
 #include FT_MULTIPLE_MASTERS_H
 #include FT_SFNT_NAMES_H
+#include FT_FONT_FORMATS_H
+#include FT_BDF_H
 #include FT_CID_H
 #include FT_TYPE1_TABLES_H
 #include FT_PARAMETER_TAGS_H
@@ -1670,6 +1707,27 @@ static void print_hex(const unsigned char *s, unsigned long n)
     printf("%02x", s[i]);
 }
 
+/* The number of language tag records of a format 1 `name` table, read
+ * with FT_Load_Sfnt_Table; 0 otherwise (root ADR 0193). */
+static FT_UInt lang_tag_count(FT_Face face)
+{
+  FT_ULong len = 0, at;
+  FT_Byte *name;
+  FT_UInt count = 0;
+
+  if (FT_Load_Sfnt_Table(face, FT_MAKE_TAG('n','a','m','e'), 0, NULL, &len) != 0 || len < 6)
+    return 0;
+  name = (FT_Byte *)malloc((size_t)len);
+  if (name && FT_Load_Sfnt_Table(face, FT_MAKE_TAG('n','a','m','e'), 0, name, &len) == 0 &&
+      ((name[0] << 8) | name[1]) == 1) {
+    at = 6 + 12 * (FT_ULong)((name[2] << 8) | name[3]);
+    if (at + 2 <= len)
+      count = (FT_UInt)((name[at] << 8) | name[at + 1]);
+  }
+  free(name);
+  return count;
+}
+
 static void dump_names_and_metrics(FT_Face face, int with_bearings)
 {
   FT_Long n = face->num_glyphs, g;
@@ -1696,6 +1754,16 @@ static void dump_names_and_metrics(FT_Face face, int with_bearings)
            (unsigned)name.encoding_id, (unsigned)name.language_id, (unsigned)name.name_id);
     print_hex(name.string, name.string_len);
     printf("\n");
+  }
+  if (FT_IS_SFNT(face)) {
+    FT_UInt id, last = 0x8000U + lang_tag_count(face) + 1;
+    for (id = 0x8000U; id <= last; id++) {
+      FT_SfntLangTag tag;
+      FT_Error error = FT_Get_Sfnt_LangTag(face, id, &tag);
+      printf("sfnt_langtag %u %d", id, (int)error);
+      print_hex(error ? NULL : tag.string, error ? 0 : tag.string_len);
+      printf("\n");
+    }
   }
   if (n > 0) {
     advances = (FT_Fixed *)calloc((size_t)n, sizeof(FT_Fixed));
@@ -2364,6 +2432,216 @@ static int auto_style(const char *glyph, const char *path)
   return error ? 1 : 0;
 }
 
+/* A string as hex, `-` when empty and `null` for NULL. */
+static void print_opt_hex(const char *s)
+{
+  if (!s)
+    printf(" null");
+  else
+    print_hex((const unsigned char *)s, (unsigned long)strlen(s));
+}
+
+/* Appends `name` (of `len` bytes) to `names` unless it is there. */
+static int add_name(char ***names, size_t *n, const char *name, size_t len)
+{
+  size_t i;
+  char *copy, **grown;
+
+  if (len == 0)
+    return 0;
+  for (i = 0; i < *n; i++)
+    if (strlen((*names)[i]) == len && memcmp((*names)[i], name, len) == 0)
+      return 0;
+  if (!(copy = (char *)malloc(len + 1)))
+    return 1;
+  memcpy(copy, name, len);
+  copy[len] = 0;
+  if (!(grown = (char **)realloc(*names, (*n + 1) * sizeof *grown))) {
+    free(copy);
+    return 1;
+  }
+  *names = grown;
+  (*names)[(*n)++] = copy;
+  return 0;
+}
+
+static unsigned long pcf_u32(const FT_Byte *p, int big)
+{
+  return big ? ((unsigned long)p[0] << 24) | ((unsigned long)p[1] << 16) |
+                   ((unsigned long)p[2] << 8) | p[3]
+             : ((unsigned long)p[3] << 24) | ((unsigned long)p[2] << 16) |
+                   ((unsigned long)p[1] << 8) | p[0];
+}
+
+/* The property names of a BDF or uncompressed PCF file, read without
+ * FreeType: they only choose what to ask FT_Get_BDF_Property. */
+static int property_names(const FT_Byte *b, FT_Long size, char ***names, size_t *n)
+{
+  size_t len = (size_t)size, at, end;
+
+  if (len >= 9 && memcmp(b, "STARTFONT", 9) == 0) {
+    int inside = 0;
+    for (at = 0; at < len; at = end + 1) {
+      size_t word;
+      for (end = at; end < len && b[end] != '\n' && b[end] != '\r'; end++)
+        ;
+      if (end - at >= 15 && memcmp(b + at, "STARTPROPERTIES", 15) == 0) {
+        inside = 1;
+        continue;
+      }
+      if (end - at >= 13 && memcmp(b + at, "ENDPROPERTIES", 13) == 0)
+        break;
+      if (!inside)
+        continue;
+      for (word = at; word < end && b[word] != ' '; word++)
+        ;
+      if (add_name(names, n, (const char *)b + at, word - at))
+        return 1;
+    }
+  } else if (len >= 8 && memcmp(b, "\1fcp", 4) == 0) {
+    unsigned long tables = pcf_u32(b + 4, 0), i;
+    for (i = 0; i < tables && 8 + 16 * (i + 1) <= len; i++) {
+      const FT_Byte *rec = b + 8 + 16 * i;
+      unsigned long offset = pcf_u32(rec + 12, 0), count, strings, p;
+      int big;
+      if (pcf_u32(rec, 0) != 1 || offset + 8 > len)
+        continue;
+      big = (pcf_u32(b + offset, 0) & 4) != 0;
+      count = pcf_u32(b + offset + 4, big);
+      if (count > len)
+        return 0;
+      strings = offset + 8 + count * 9 + (4 - count % 4) % 4 + 4;
+      for (p = 0; p < count && offset + 8 + p * 9 + 4 <= len; p++) {
+        unsigned long name = strings + pcf_u32(b + offset + 8 + p * 9, big);
+        if (name >= len)
+          continue;
+        for (end = name; end < len && b[end]; end++)
+          ;
+        if (add_name(names, n, (const char *)b + name, end - name))
+          return 1;
+      }
+    }
+  }
+  return 0;
+}
+
+static int bdf_props(const char *path, int count, char **extra)
+{
+  FT_Library library;
+  FT_Face face;
+  FT_Byte *bytes;
+  FT_Long size = 0;
+  FT_Error error;
+  const char *encoding = NULL, *registry = NULL;
+  char **names = NULL;
+  size_t n = 0, i;
+  int k, status = 1;
+
+  if (!(bytes = read_font(path, &size)))
+    return 1;
+  if (property_names(bytes, size, &names, &n))
+    goto done_bytes;
+  for (k = 0; k < count; k++)
+    if (add_name(&names, &n, extra[k], strlen(extra[k])))
+      goto done_bytes;
+  if (FT_Init_FreeType(&library))
+    goto done_bytes;
+  error = FT_New_Memory_Face(library, bytes, size, 0, &face);
+  if (error) {
+    fprintf(stderr, "ft-dump: %s: FreeType error %d\n", path, (int)error);
+    goto done_library;
+  }
+  printf("font_format %s\n", FT_Get_Font_Format(face));
+  error = FT_Get_BDF_Charset_ID(face, &encoding, &registry);
+  printf("charset %d", (int)error);
+  print_opt_hex(error ? NULL : encoding);
+  print_opt_hex(error ? NULL : registry);
+  printf("\n");
+  for (k = 0; k < face->num_charmaps; k++)
+    printf("cmap %u %u %ld\n", (unsigned)face->charmaps[k]->platform_id,
+           (unsigned)face->charmaps[k]->encoding_id,
+           (long)FT_Get_CMap_Format(face->charmaps[k]));
+  for (i = 0; i < n; i++) {
+    BDF_PropertyRec property;
+    error = FT_Get_BDF_Property(face, names[i], &property);
+    printf("prop");
+    print_hex((const unsigned char *)names[i], (unsigned long)strlen(names[i]));
+    printf(" %d", (int)error);
+    if (!error) {
+      switch (property.type) {
+      case BDF_PROPERTY_TYPE_ATOM:
+        printf(" atom");
+        print_opt_hex(property.u.atom);
+        break;
+      case BDF_PROPERTY_TYPE_INTEGER:
+        printf(" integer %ld", (long)property.u.integer);
+        break;
+      case BDF_PROPERTY_TYPE_CARDINAL:
+        printf(" cardinal %lu", (unsigned long)property.u.cardinal);
+        break;
+      default:
+        printf(" none");
+      }
+    }
+    printf("\n");
+  }
+  status = 0;
+  FT_Done_Face(face);
+done_library:
+  FT_Done_FreeType(library);
+done_bytes:
+  for (i = 0; i < n; i++)
+    free(names[i]);
+  free(names);
+  free(bytes);
+  return status;
+}
+
+static int track_kerning(const char *path, const char *afm)
+{
+  FT_Library library;
+  FT_Face face;
+  FT_Byte *bytes;
+  FT_Long size = 0;
+  FT_Error error;
+  FT_Open_Args args;
+  int degree, points, status = 1;
+
+  if (!(bytes = read_font(afm, &size)))
+    return 1;
+  if (FT_Init_FreeType(&library))
+    goto done_bytes;
+  error = FT_New_Face(library, path, 0, &face);
+  if (error) {
+    fprintf(stderr, "ft-dump: %s: FreeType error %d\n", path, (int)error);
+    goto done_library;
+  }
+  memset(&args, 0, sizeof args);
+  args.flags = FT_OPEN_MEMORY;
+  args.memory_base = bytes;
+  args.memory_size = size;
+  error = FT_Attach_Stream(face, &args);
+  printf("attach %d\n", (int)error);
+  for (degree = -3; !error && degree <= 3; degree++)
+    for (points = 1; points <= 100; points++) {
+      /* FreeType writes nothing when no line has the degree. */
+      FT_Fixed kerning = LONG_MIN;
+      FT_Error track = FT_Get_Track_Kerning(face, (FT_Fixed)points * 65536, degree, &kerning);
+      printf("track %d %d %d", degree, points, (int)track);
+      if (kerning == LONG_MIN)
+        printf(" none\n");
+      else
+        printf(" %ld\n", (long)kerning);
+    }
+  status = 0;
+  FT_Done_Face(face);
+done_library:
+  FT_Done_FreeType(library);
+done_bytes:
+  free(bytes);
+  return status;
+}
+
 static int legacy_kerning(const char *path, const char *attachment)
 {
   FT_Library library;
@@ -2461,6 +2739,10 @@ int main(int argc, char **argv)
                     strcmp(argv[1], "--var-random") == 0))
     return dump_var_reference(argc, argv);
   if (argc >= 2 && !reference_options(&argc, argv)) return 2;
+  if (argc >= 3 && !strcmp(argv[1], "--bdf-props"))
+    return bdf_props(argv[2], argc - 3, argv + 3);
+  if (argc == 4 && !strcmp(argv[1], "--track-kerning"))
+    return track_kerning(argv[2], argv[3]);
   if ((argc == 3 || argc == 4) && !strcmp(argv[1], "--legacy-kerning"))
     return legacy_kerning(argv[2], argc == 4 ? argv[3] : NULL);
   if (argc == 3 && !strcmp(argv[1], "--legacy-tables"))
@@ -2572,6 +2854,7 @@ int main(int argc, char **argv)
       return 2;
     }
     printf("num_glyphs %ld\n", (long)face->num_glyphs);
+    printf("font_format %s\n", FT_Get_Font_Format(face));
     if ((table = FT_Get_Sfnt_Table(face, FT_SFNT_HEAD)) != NULL)
       dump_head((const TT_Header *)table);
     if ((table = FT_Get_Sfnt_Table(face, FT_SFNT_HHEA)) != NULL)

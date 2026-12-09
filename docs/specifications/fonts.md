@@ -69,6 +69,11 @@
 - 名前（[ADR 0016](../adr/0016-font-and-vertical-metrics.md)）：
   - `names` と `name_utf8`/`16`/`32` はHarfBuzzの `hb_ot_name_list_names` と `hb_ot_name_get_utf*` と同じ。言語はプラットフォーム3と1の言語IDをHarfBuzzの表で、プラットフォーム0は `ltag` で引く。名前IDと言語の組ごとに、エンコーディングの点の良い記録を選ぶ（(3,10)、(0,6)、(0,4)、(3,1)、(0,3)、(0,2)、(0,1)、(0,0)、(3,0)、(1,0) の順。ほかは使わない）。どれか1つの記録の文字列が表の外にあれば、HarfBuzzと同じく名前を1つも返さない。言語の照合は、完全に一致するものを先に、無ければフォントの言語が要求の接頭（`en` と `en-us`）になるものを、HarfBuzzの二分探索と同じ手順で探す。言語の指定が無ければ英語とする。UTF-16BEとASCII（Macの記録。0x80以上はU+FFFD）を変換し、呼び出し側の配列に終端の0の分を残して書く。確保しない。
   - `sfnt_name` と `sfnt_name_count` はFreeTypeの `FT_Get_Sfnt_Name`：長さが0の記録、文字列が記録（と言語タグの記録）より前か表の外にある記録、形式1の無効な言語タグを指す記録を除いた生の記録。`sfnt_names` は同じ記録を同じ順に、確保せず一度の走査で返す。C ABIには出さない（[ADR 0170](../adr/0170-sfnt-names-iterator.md)）。
+  - `sfnt_lang_tag` はFreeTypeの `FT_Get_Sfnt_LangTag` と同じく、形式1の `name` の表の言語タグを、UTF-16BEのバイト列で返す（[ADR 0193](../adr/0193-freetype-face-property-queries.md)）。
+    言語のIDが0x8000より大きく、0x8000を引いた値が言語タグの数より小さいときだけ引ける。
+    文字列が言語タグの記録の終わりより前から始まるときと、表の終わりを越えるときは、長さ0のバイト列を返す。
+    表が無いか形式1でなければ `LangTagError::NotFormat1` を、ほかのIDでは `LangTagError::OutOfRange` を返す。
+    C ABIは `sofel_font_sfnt_lang_tag` である。
   - `postscript_name` はFreeTypeの `sfnt_get_ps_name`：上の記録のうち名前ID 6の、Windows（3、0か1。言語0x409の最後のもの、無ければ最初のもの）の文字のうちPostScript名に使えるもの、1文字も残らなければApple（1、0。言語0の最後のもの、無ければ最初のもの）。
   - `glyph_name` はHarfBuzzの `hb_font_get_glyph_name`（postの版1と2。版1は258個の標準の名前。版2の文字列は65535個まで、表の終わりを越える文字列からは使わない）。postに名前が無ければ、HarfBuzzのCFFのアクセラレータが有効でCIDキーでないフォントで、charsetのSIDの文字列（391未満は標準の文字列、ほかはString INDEX）を返す。空の文字列は名前なしとする（[ADR 0021](../adr/0021-cff-outlines.md)）。`glyph_from_name` は呼び出し側が持つ索引 `GlyphNames`（`glyph_names_len` 語の配列。CFFの名前にはグリフごとに2語）で引く。postの名前はHarfBuzzと同じく `hb_qsort_inline` で並べて二分探索し、同じ名前のグリフが複数あればHarfBuzzと同じものを返す。CFFの名前は、HarfBuzzの `gname_t::cmp`（短いほうの長さまでの `strncmp`、次に短いほうが先）で並べ、同じ名前はグリフIDの小さい順とし、一致したグリフのSIDを持つ最初のグリフ（`sid_to_glyph`、SIDは16bit）を返す。HarfBuzzの `qsort` の順とは一致しないことがあるが、決定性を優先する（[ADR 0021](../adr/0021-cff-outlines.md)）。
 - HarfBuzzのCFFとCFF2のアクセラレータ（`HbCff1`、`HbCff2`、[ADR 0021](../adr/0021-cff-outlines.md)）：HarfBuzzの `accelerator_templ_t` と同じ確かめを同じ順に、同じ操作の予算で行い、HarfBuzzのアクセラレータが無効（`is_valid` が偽）になるときちょうど作れない。表はHarfBuzzの `hb_face_reference_table` と同じく、ファイルの外にはみ出す部分を切って読む。CFFは、Name INDEX、Top DICT INDEX（数0は誤り）、Top DICT、予め定められていないcharset、CIDキーならFDArrayとFDSelect（予め定められたcharsetは誤り）、そうでなければ予め定められていないencoding、String INDEX、Global Subrs（壊れていれば無しとする）、CharStrings（数が `Font::num_glyphs` と違えば誤り）、各Private DICT（ローカルのサブルーチンは壊れていれば無し）を確かめる。CFF2は、Top DICT、Global Subrs、Variation Store（壊れていれば無し）、CharStrings、FDArray（いずれも無ければ誤り）、グリフの数（少ないのは `VARC` の表があるときだけ許す）、FDSelect、各Private DICT（`vsindex` を含む）を確かめる。値は呼び出し側が持つ `Copy` の値で確保をしない。CIDキーのフォントとCFF2では、Font DICTとPrivate DICTをグリフごとに読みなおす（最後のFont DICTのローカルのサブルーチンだけは、予算の尽きた結果を写すため作るときの値を持つ）。
@@ -184,6 +189,31 @@ PE32 では `RT_FONT` の名前・言語ディレクトリを順にたどり、�
 共通フェイスの送り幅、カーニング、輪郭座標、シェーピングの位置は、符号付き整数の 26.6 ピクセルで返す。フォント単位の値は、`FT_DivFix(ppem * 64, UPM)` の 16.16 スケールに `FT_MulFix` を掛けて換算する。固定画像の整数ピクセルの送り幅（BDF、PCF、FNT、FON と、sfnt の EBDT と CBDT のストライク）は 64 倍し、PFR の埋め込み画像の 26.6 ピクセルの送り幅はそのまま使う。sbix のストライクの送り幅は、`hmtx` の値をストライクの ppem で換算する。UPM がゼロのときと、スケールや換算の結果が `i32` に収まらないときは失敗する。形式別 API の単位は変えない（[ADR 0100](../adr/0100-common-face-api.md)）。
 
 `Face::kerning` は形式ごとのペア情報を `FT_Get_Kerning`（`FT_KERNING_UNFITTED`）と同じ値で返し、ピクセル格子へ丸めない。sfnt では `TT_CONFIG_OPTION_GPOS_KERNING` が無効の FreeType と同じく旧 `kern` 表の直接のペアだけを引き、GPOS は使わない。Type42 は埋め込み sfnt の `kern` 表を、Type1 は付加した AFM または PFM のペアを、PFR は物理フォントレコードの extra item のうち種類4（ペアのカーニング）を引く。素の CFF と CEF、CID、BDF、PCF、FNT、FON は、FreeType と同じくペア情報を持たないので常に `(0, 0)` を返す。登録の無い有効なペアは `(0, 0)`、範囲外のグリフは失敗する。`OpenedFace::attach_afm` と `attach_pfm` は Type1 の付加メトリクスを置き換え、ほかの形式では失敗する（[ADR 0100](../adr/0100-common-face-api.md)）。
+
+FreeType のフェイスの問い合わせのうち、属性、文字集合、トラックカーニング、形式名を引く関数を持つ（[ADR 0193](../adr/0193-freetype-face-property-queries.md)）。
+`Face::font_format` は、FreeType の `FT_Get_Font_Format` と同じ形式名を返す。
+sfnt は版が `OTTO` なら `CFF`、ほかは `TrueType` で、素の CFF と CEF は `CFF`、Type1 は `Type 1`、CID は `CID Type 1`、Type42 は `Type 42`、PFR は `PFR`、BDF は `BDF`、PCF は `PCF`、FNT と FON は `Windows FNT` である。
+`sofel-bitmapfont` の BDF と PCF の読み取りは、すべての属性を名前、型、値の組として残す。
+`BitmapFace::bdf_property` は、`FT_Get_BDF_Property` と同じ型と値を `BdfProperty` の `Atom`、`Integer`、`Cardinal` で返す。
+BDF の型は FreeType の既知の属性の表で決め、表に無い名前は `Atom` とする。
+BDF の `Atom` の値は、前後の空白と、その内側の前と後ろの `"` を 1 つずつ外したもので、空なら `Atom(None)` とする。
+BDF の `Integer` と `Cardinal` は、FreeType と同じく 32 ビットに切り詰める。
+BDF で同じ名前が 2 度あれば後の値を、PCF では先の値を返す。
+PCF は文字列を `Atom` に、ほかを `Integer` にし、属性が 256 件を超えれば誤りにせず先頭の 256 件を残す。
+`BitmapFace::bdf_charset_id` は、`CHARSET_ENCODING` と `CHARSET_REGISTRY` の組を返す。
+BDF では両方が値のある `Atom` のとき、PCF では両方が文字列のときに組があり、PCF の空の文字列の組は `Some((b"", b""))` である。
+組が無いときは、FreeType が NULL の組を返すのに合わせて `None` を返す。
+`BitmapFace::ft_charmaps` は、BDF と PCF のフェイスで FreeType と同じ 1 つの charmap を、形式 −1 と `FtCharmapSource::Bitmap` で返す。
+registry が大文字と小文字を問わず `iso` で始まり、続きが `10646` か、`8859` で encoding が `1` か、`646.1991` で encoding が `IRV` なら (3, 1) とし、ほかの組なら (0, 0) とする。
+組が無ければ、BDF は (7, 0)、PCF は (0, 0) とする。
+FNT と FON のフェイスは空の列を返す。
+`TrackKerning::track_kerning` は、`Type1Face` に付加した AFM の `TrackKern` の行から、`FT_Get_Track_Kerning` と同じ 16.16 のポイントの値を返す。
+degree が一致する最後の行を使い、大きさがその行の最小より小さければ最小の値を、最大より大きければ最大の値を、その間は `FT_MulDiv` で補間した値を返す。
+一致する行が無いときと、AFM を付加していないときは `None` を返す。
+FreeType は値を 64 ビットの `long` に持つので、32 ビットを超える値は飽和させる。
+この値は、最小と最大の大きさが等しい行で、大きさがそれに等しいときに起こりうる（`FT_MulDiv` の分母が 0 で `0x7FFFFFFF` になり、最小の値を足すため）。
+`TrackKern` の解析の誤り（数が負、数が残りのバイト数の 1/20 を超える、値が足りない行、数を超える行など）では、FreeType と同じく AFM の付加全体を誤りとし、ペアカーニングも付けない。
+C ABI では、`sofel_face_font_format`、`sofel_face_bdf_property`、`sofel_face_bdf_charset_id`、`sofel_face_bitmap_charmaps`、`sofel_face_track_kerning` が同じ値を返す。
 
 輪郭は `sofel_glyph_render::draw_face_outline` が、FreeType の `FT_LOAD_NO_HINTING | FT_LOAD_NO_BITMAP` に相当する条件で、各形式の既存の座標変換と丸めを使って描く。ビットマップだけのフェイスは、ppem に合うストライクがあれば `FaceRenderError::Render(RenderError::Outline(OutlineError::NoGlyphData))` で、無ければ送り幅と同じストライクの誤り（`FaceError::InvalidStrike`）で失敗する。画像は `sofel_glyph_render::render_face` が、選んだストライクか輪郭から、`sofel_render_glyph` と同じ 8 ビットのグレーで返す。`sofel_shape::shape_face` は、sfnt では通常のシェーピングを使う。レイアウト表の無い形式では、`shape_fallback` の fallback のシェーパーと同じ文字順、方向、クラスタの扱いで、共通フェイスの文字対応と送り幅を使い、`kern` 機能が有効な横組みでは `Face::kerning` の横の値を送りに足す。`kern` は既定で有効で、機能の指定で無効にできる。縦組みのフォールバックには横のペアカーニングを足さない（[ADR 0100](../adr/0100-common-face-api.md)）。
 
