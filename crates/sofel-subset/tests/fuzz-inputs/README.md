@@ -10,3 +10,11 @@ HarfBuzz の参照出力を置く `tests/data/` とは分けて置く。
 元の入力の Base64 は、PR #501 のコメント（https://github.com/tett23/sofel/pull/501#issuecomment-7514878731）にある。
 このフォントには glyf が無く、head の `indexToLocFormat` は 0xF600（-2560）である。
 `tests/adr0188.rs` が、サブセット化が head の `Malformed` を返すことを確かめるのに使う（[root ADR 0188](../../../../docs/adr/0188-reject-invalid-index-to-loc-format-in-subset.md)）。
+
+## adr0195-fuzz-glyf-record-outside-file.bin
+
+`subset` の fuzz の対象が PR #515 の CI の実行 48234786143 で見つけた入力（artifact `fuzz-artifacts-subset` の `crash-5a9c5dd471176f916089573d795f8ff07827eee3`、1663 バイト）から、先頭の 6 バイトの設定を除いたフォントである。
+除いた 6 バイトは `00 01 00 00 2b 3b` で、fuzz の対象はこれを flags 0x1、グリフ 0 から 43、Unicode 0x20 から 0x5B として読む。
+CI の artifact は保持の期限で消えるので、このファイルを入力の記録とする。
+このフォントの glyf と GLYF の記録の範囲はファイルの外を指し、loca の記録は無く、head の `indexToLocFormat` は 1 である。
+`tests/adr0195.rs` が、出力の head の `indexToLocFormat` が出力の loca の形と一致することを確かめるのに使う（[root ADR 0195](../../../../docs/adr/0195-subset-head-skips-by-outline-record.md)）。
