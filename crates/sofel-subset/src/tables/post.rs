@@ -88,7 +88,24 @@ impl<'a> PostNames<'a> {
     }
 }
 
-/// `post::subset`.
+/// Whether HarfBuzz's sanitizer accepts the table (`post::sanitize`): the
+/// 32-byte header fits, and the version is 1.0, 3.0, or 2.0 with a glyph
+/// name index that fits (`postV2Tail::sanitize`).
+fn sanitizes(src: &[u8]) -> bool {
+    let index_fits = || {
+        u16_at(src, 32)
+            .is_some_and(|n| usize::from(n).saturating_mul(2).saturating_add(34) <= src.len())
+    };
+    src.len() >= 32
+        && match sofel_font::read::be::u32_at(src, 0) {
+            Some(0x0001_0000 | 0x0003_0000) => true,
+            Some(0x0002_0000) => index_fits(),
+            _ => false,
+        }
+}
+
+/// `post::subset`. A table the sanitizer rejects is the empty blob to
+/// HarfBuzz, and `_hb_subset_table` fails the subset.
 pub(crate) fn subset(
     plan: &Plan,
     _font: &Font<'_>,
@@ -97,7 +114,7 @@ pub(crate) fn subset(
     s: &mut Serializer,
     _tables: &mut Tables,
 ) -> Result<bool, SubsetError> {
-    if src.len() < 32 {
+    if !sanitizes(src) {
         return Err(SubsetError::Malformed { tag });
     }
     let glyph_names = plan.flags.has(Flags::GLYPH_NAMES);
