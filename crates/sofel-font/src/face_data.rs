@@ -6,6 +6,7 @@ use sofel_read::{
     cff::Cff1,
     sfnt::{FontFile, Sfnt},
 };
+use sofel_type1::post::{Resource as PostResource, to_pfb};
 use sofel_type1::type42::Type42Source;
 
 use crate::{
@@ -85,6 +86,10 @@ impl FaceData {
         } else if bytes.starts_with(&[0x80, 0x01]) {
             Source::Type1(
                 Type1Source::parse_pfb(&bytes, MAX_FONT_BYTES).map_err(|_| FaceError::Invalid)?,
+            )
+        } else if let Some(pfb) = post_pfb(&bytes)? {
+            Source::Type1(
+                Type1Source::parse_pfb(&pfb, MAX_FONT_BYTES).map_err(|_| FaceError::Invalid)?,
             )
         } else {
             Source::Bytes
@@ -182,6 +187,30 @@ impl FaceData {
             .map(|f| OpenedFace::Sfnt(Box::new(f)))
             .map_err(|_| FaceError::Invalid)
     }
+}
+
+/// The PFB joined from the `POST` resources of a resource fork, or `None`
+/// if `bytes` is not a resource fork with a `POST` type record (root
+/// ADR 0194). A resource that passes the data region, or that FreeType's
+/// joining rules reject, makes the file invalid.
+fn post_pfb(bytes: &[u8]) -> Result<Option<Vec<u8>>, FaceError> {
+    let Ok(FontFile::Dfont(dfont)) = FontFile::new(bytes) else {
+        return Ok(None);
+    };
+    if !dfont.has_post() {
+        return Ok(None);
+    }
+    let resources = dfont
+        .post_resources()
+        .map(|r| {
+            r.map(|r| PostResource {
+                id: r.id,
+                bytes: r.bytes,
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| FaceError::Invalid)?;
+    to_pfb(&resources).map(Some).map_err(|_| FaceError::Invalid)
 }
 
 /// A parsed face, borrowing only the separately owned [`FaceData`].

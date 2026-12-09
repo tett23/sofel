@@ -223,12 +223,25 @@ impl<'a> Collection<'a> {
     }
 }
 
-/// A Mac resource fork containing sfnt resources. Face numbers follow the
-/// reference list of the first `sfnt` type record, without sorting by ID.
+/// A Mac resource fork containing sfnt or `POST` resources. Face numbers
+/// follow the reference list of the first `sfnt` type record, without
+/// sorting by ID. A fork with a `POST` type record holds a Type 1 font
+/// (root ADR 0194) and has no sfnt faces, even if it has `sfnt` resources.
 #[derive(Clone, Copy, Debug)]
 pub struct Dfont<'a> {
     data: &'a [u8],
     references: &'a [[u8; 12]],
+    post: Option<&'a [[u8; 12]]>,
+}
+
+/// One reference of the first `POST` type record (root ADR 0194).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PostResource<'a> {
+    /// The resource ID, as a signed 16-bit value.
+    pub id: i16,
+    /// The resource in the data region: its four-byte length, then as many
+    /// bytes as the length declares, but at least the two flag bytes.
+    pub bytes: &'a [u8],
 }
 
 impl<'a> Dfont<'a> {
@@ -269,6 +282,7 @@ impl<'a> Dfont<'a> {
             .ok_or(ReadError::OutOfBounds)?;
         let records = be::chunks_at::<8>(types, 2, type_count).ok_or(ReadError::OutOfBounds)?;
         let mut references = &[][..];
+        let mut post = None;
         for record in records {
             let count = usize::from(u16::from_be_bytes([record[4], record[5]]))
                 .checked_add(1)
@@ -278,13 +292,49 @@ impl<'a> Dfont<'a> {
             if &record[..4] == b"sfnt" && references.is_empty() {
                 references = list;
             }
+            if &record[..4] == b"POST" && post.is_none() {
+                post = Some(list);
+            }
         }
-        Ok(Dfont { data, references })
+        if post.is_some() {
+            references = &[];
+        }
+        Ok(Dfont {
+            data,
+            references,
+            post,
+        })
     }
 
-    /// Number of sfnt faces in the first `sfnt` type record.
+    /// Number of sfnt faces in the first `sfnt` type record; 0 when the
+    /// fork has a `POST` type record.
     pub fn num_fonts(&self) -> u32 {
         be::to_u32(self.references.len())
+    }
+
+    /// Whether the fork has a `POST` type record, and so holds a Type 1
+    /// font instead of sfnt faces.
+    pub fn has_post(&self) -> bool {
+        self.post.is_some()
+    }
+
+    /// The references of the first `POST` type record, in list order.
+    /// Each fails with [`ReadError::OutOfBounds`] if its length prefix,
+    /// its two flag bytes or its declared body pass the data region.
+    pub fn post_resources(
+        &self,
+    ) -> impl Iterator<Item = Result<PostResource<'a>, ReadError>> + use<'a> {
+        let data = self.data;
+        self.post.unwrap_or(&[]).iter().map(move |reference| {
+            let offset = to_usize(be::u24([reference[5], reference[6], reference[7]]));
+            let length = to_usize(be::u32_at(data, offset).ok_or(ReadError::OutOfBounds)?);
+            let size = length.max(2).checked_add(4).ok_or(ReadError::OutOfBounds)?;
+            let bytes = be::slice_at(data, offset, size).ok_or(ReadError::OutOfBounds)?;
+            Ok(PostResource {
+                id: i16::from_be_bytes([reference[0], reference[1]]),
+                bytes,
+            })
+        })
     }
 
     /// Reads the selected resource body as a standalone sfnt.

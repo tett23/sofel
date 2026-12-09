@@ -171,6 +171,54 @@ pub fn ttc(version2: bool, fonts: &[Vec<(&[u8; 4], Vec<u8>)>]) -> Vec<u8> {
 /// A resource fork containing the given type records in file order.
 /// Each resource body is supplied without its four-byte length prefix.
 pub fn dfont(types: &[(&[u8; 4], Vec<(u16, Vec<u8>)>)]) -> Vec<u8> {
+    let prefixed: Vec<(&[u8; 4], Vec<(u16, Vec<u8>)>)> = types
+        .iter()
+        .map(|(tag, resources)| {
+            let resources = resources
+                .iter()
+                .map(|(id, body)| (*id, Buf::new().u32(body.len() as u32).bytes(body).done()))
+                .collect();
+            (*tag, resources)
+        })
+        .collect();
+    dfont_raw(&prefixed)
+}
+
+/// One `POST` resource as it sits in the data region: the four-byte
+/// length (which counts the two flag bytes), the flags, then the body.
+pub fn post_resource(flags: u16, body: &[u8]) -> Vec<u8> {
+    Buf::new()
+        .u32(body.len() as u32 + 2)
+        .u16(flags)
+        .bytes(body)
+        .done()
+}
+
+/// The `POST` resources of a PFB: each section split into chunks of at
+/// most `chunk` bytes, flagged with the section type, then the end
+/// resource (flags 0x0500). IDs count up from `first_id`.
+pub fn pfb_to_post(pfb: &[u8], chunk: usize, first_id: u16) -> Vec<(u16, Vec<u8>)> {
+    let mut resources = Vec::new();
+    let mut at = 0;
+    while pfb[at] == 0x80 && pfb[at + 1] != 3 {
+        let kind = pfb[at + 1];
+        let len = u32::from_le_bytes(pfb[at + 2..at + 6].try_into().unwrap()) as usize;
+        for part in pfb[at + 6..at + 6 + len].chunks(chunk) {
+            resources.push(post_resource(u16::from(kind) << 8, part));
+        }
+        at += 6 + len;
+    }
+    resources.push(post_resource(0x0500, &[]));
+    resources
+        .into_iter()
+        .enumerate()
+        .map(|(i, r)| (first_id + i as u16, r))
+        .collect()
+}
+
+/// A resource fork like [`dfont`], but each resource is placed in the
+/// data region exactly as given, so the caller writes the length prefix.
+pub fn dfont_raw(types: &[(&[u8; 4], Vec<(u16, Vec<u8>)>)]) -> Vec<u8> {
     assert!(!types.is_empty());
     let mut data = Vec::new();
     let mut records = Vec::new();
@@ -185,7 +233,7 @@ pub fn dfont(types: &[(&[u8; 4], Vec<(u16, Vec<u8>)>)]) -> Vec<u8> {
             .done();
         for (id, body) in resources {
             let data_offset = data.len() as u32;
-            data = Buf(data).u32(body.len() as u32).bytes(body).done();
+            data = Buf(data).bytes(body).done();
             references = Buf(references)
                 .u16(*id)
                 .u16(0xFFFF)

@@ -10,6 +10,7 @@ The library crates are designed for `no_std` and WebAssembly, with a separate C 
 ## What it supports
 
 - Read and validate TrueType, OpenType/CFF and CFF2, collections, dfont, WOFF and WOFF2, and legacy formats such as Type 1, PFR, and bitmap fonts.
+  The common face API (`sofel_font::FaceData`) opens a Mac resource fork that stores a Type 1 font in `POST` resources as a Type 1 face.
 - Shape OpenType and AAT text runs, including vertical text and variable fonts. Applications provide line breaking, bidirectional run segmentation, and font fallback.
 - Load and hint outlines, rasterize glyphs, and work with COLR, embedded bitmaps, and OpenType SVG. The vector and GPU APIs expose data for applications to draw glyphs.
   Grayscale rasterization uses an index of the cells touched by each outline.
@@ -31,7 +32,7 @@ sofel info --json --face-index 0 font.ttc
 ```
 
 Use `sofel info FONT_FILE` to read embedded license records, embedding flags, and OpenType features by face.
-It lists every face of a collection by default.
+It accepts TrueType, OpenType, collections, and dfont (except resource forks that hold a Type 1 font in `POST` resources), and lists every face of a collection or dfont by default.
 The Rust API for the same information is `sofel_font::inspect::FontInspection`. [Font inspection specification](docs/specifications/fonts.md#フォント情報の検査)
 
 You can also build and run the individual commands from a checkout.

@@ -10,6 +10,9 @@ pub mod afm;
 /// Type 1 PFB stream container.
 pub mod pfb;
 
+/// Joining Mac `POST` resources into a PFB (root ADR 0194).
+pub mod post;
+
 /// PFM kerning metrics.
 pub mod pfm;
 
