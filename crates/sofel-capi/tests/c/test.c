@@ -1427,6 +1427,9 @@ static void test_names(const sofel_font_t *font) {
     CHECK(memcmp(ids, sfnt_names[i].ids, sizeof ids) == 0 && len == sfnt_names[i].len);
   }
   CHECK(sofel_font_sfnt_name(font, count, ids, &str, &len) == SOFEL_ERROR_NOT_FOUND);
+  /* The fixture's `name` table is format 0 (root ADR 0193). */
+  CHECK(sofel_font_sfnt_lang_tag(font, 0x8001, &str, &len) == SOFEL_ERROR_NOT_FOUND);
+  CHECK(sofel_font_sfnt_lang_tag(font, 0x8001, NULL, &len) == SOFEL_ERROR_NULL);
 
   names = sofel_glyph_names_create(font, &e);
   CHECK(e == SOFEL_OK && names != NULL);
@@ -3764,6 +3767,85 @@ static void adr0100_i3_i5_i6_type1_afm_shapes_through_c(void) {
   sofel_face_destroy(attached);
 }
 
+/* Root ADR 0193 A3: format names, BDF and PCF properties, charsets and
+ * charmaps, and track kerning give what the Rust functions give. */
+static void adr0193_a3_face_properties_through_c(void) {
+  static const char afm[] =
+      "StartFontMetrics 4.1\nStartKernData\nStartTrackKern 1\n"
+      "TrackKern -1 6 0.5 72 -2.25\nEndTrackKern\nEndKernData\n"
+      "EndFontMetrics\n";
+  static const char *const names[] = {"spleen-8x16.bdf", "spleen-8x16.pcf",
+                                      "spleen-8x16.fon", "cmr10.pfb"};
+  static const char *const formats[] = {"BDF", "PCF", "Windows FNT", "Type 1"};
+  size_t i;
+  for (i = 0; i < sizeof names / sizeof names[0]; ++i) {
+    char path[128];
+    size_t len = 0, name_len = 0, enc_len = 0, reg_len = 0, atom_len = 0, count = 0;
+    const uint8_t *name = NULL, *enc = NULL, *reg = NULL, *atom = NULL;
+    int32_t error = 0, type = 0, charmaps[3] = {0}, kerning = 0;
+    int64_t value = 0;
+    uint8_t *data;
+    sofel_face_t *face, *attached;
+    CHECK(snprintf(path, sizeof path, "extra-fonts/fonts/%s", names[i]) > 0);
+    data = read_testdata(path, &len);
+    if (data == NULL) {
+      CHECK(getenv("SOFEL_REQUIRE_EXTRA_FONTS") == NULL);
+      return;
+    }
+    face = sofel_face_create(data, len, 0, &error);
+    CHECK(face != NULL && error == SOFEL_OK);
+    if (face == NULL) {
+      free(data);
+      return;
+    }
+    CHECK(sofel_face_font_format(face, &name, &name_len) == SOFEL_OK);
+    CHECK(name_len == strlen(formats[i]) && memcmp(name, formats[i], name_len) == 0);
+    CHECK(sofel_face_font_format(face, NULL, &name_len) == SOFEL_ERROR_NULL);
+    if (i < 2) {
+      /* Spleen: ISO10646-1, a Unicode charmap, and FreeType's types. */
+      CHECK(sofel_face_bdf_charset_id(face, &enc, &enc_len, &reg, &reg_len) == SOFEL_OK);
+      CHECK(enc_len == 1 && memcmp(enc, "1", 1) == 0);
+      CHECK(reg_len == 8 && memcmp(reg, "ISO10646", 8) == 0);
+      CHECK(sofel_face_bitmap_charmaps(face, charmaps, 1, &count) == SOFEL_OK);
+      CHECK(count == 1 && charmaps[0] == 3 && charmaps[1] == 1 && charmaps[2] == -1);
+      CHECK(sofel_face_bitmap_charmaps(face, NULL, 0, &count) == SOFEL_ERROR_BUFFER_TOO_SMALL);
+      CHECK(sofel_face_bdf_property(face, (const uint8_t *)"FAMILY_NAME", 11, &type,
+                                    &atom, &atom_len, &value) == SOFEL_OK);
+      CHECK(type == SOFEL_BDF_PROPERTY_ATOM && atom_len == 6 &&
+            memcmp(atom, "Spleen", 6) == 0 && value == 0);
+      CHECK(sofel_face_bdf_property(face, (const uint8_t *)"RESOLUTION_X", 12, &type,
+                                    &atom, &atom_len, &value) == SOFEL_OK);
+      CHECK(type == (i == 0 ? SOFEL_BDF_PROPERTY_CARDINAL : SOFEL_BDF_PROPERTY_INTEGER) &&
+            atom == NULL && value == 72);
+      CHECK(sofel_face_bdf_property(face, (const uint8_t *)"NO_SUCH", 7, &type, &atom,
+                                    &atom_len, &value) == SOFEL_ERROR_NOT_FOUND);
+    } else {
+      CHECK(sofel_face_bdf_charset_id(face, &enc, &enc_len, &reg, &reg_len) ==
+            SOFEL_ERROR_NOT_FOUND);
+      CHECK(sofel_face_bitmap_charmaps(face, charmaps, 1, &count) ==
+            (i == 2 ? SOFEL_OK : SOFEL_ERROR_NOT_FOUND));
+    }
+    CHECK(sofel_face_track_kerning(face, 12 << 16, -1, &kerning) == SOFEL_ERROR_NOT_FOUND);
+    if (i == 3) {
+      attached = sofel_face_with_metrics(face, (const uint8_t *)afm, sizeof afm - 1,
+                                         SOFEL_METRICS_AFM, &error);
+      CHECK(attached != NULL && error == SOFEL_OK);
+      if (attached != NULL) {
+        /* 39 points: 0.5 + 33 * -2.75 / 66 = -0.875. */
+        CHECK(sofel_face_track_kerning(attached, 39 << 16, -1, &kerning) == SOFEL_OK &&
+              kerning == -0xE000);
+        CHECK(sofel_face_track_kerning(attached, 1 << 16, -1, &kerning) == SOFEL_OK &&
+              kerning == 0x8000);
+        CHECK(sofel_face_track_kerning(attached, 39 << 16, 0, &kerning) ==
+              SOFEL_ERROR_NOT_FOUND);
+        sofel_face_destroy(attached);
+      }
+    }
+    sofel_face_destroy(face);
+    free(data);
+  }
+}
+
 static void adr0100_a1_real_faces_shape_through_c(void) {
   static const struct {
     const char *name;
@@ -3944,6 +4026,7 @@ int main(void) {
   adr0100_i6_common_face();
   adr0108_i3_adr0107_i6_container_unwrap();
   adr0100_i3_i5_i6_type1_afm_shapes_through_c();
+  adr0193_a3_face_properties_through_c();
   adr0100_a1_real_faces_shape_through_c();
   adr0110_i3_i4_hinted_face_loads();
 

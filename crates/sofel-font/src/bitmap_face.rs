@@ -1,9 +1,11 @@
 //! Fixed-strike faces from BDF, PCF and Windows font resources.
+use alloc::vec::Vec;
+
 use crate::{
-    Font, FontError,
+    Font, FontError, FtCharmap, FtCharmapSource,
     read::{GlyphId, ReadError},
 };
-use sofel_bitmapfont::{BdfFont, Glyph, pcf::PcfFont, winfnt::WinFont};
+use sofel_bitmapfont::{BdfFont, BdfProperty, Glyph, pcf::PcfFont, winfnt::WinFont};
 
 /// A fixed bitmap format recognized by its file signature.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -123,4 +125,69 @@ impl BitmapFace {
             Self::Windows(f) => f.glyph(id.0),
         }
     }
+
+    /// The BDF or PCF property `name` with FreeType's type and value
+    /// (`FT_Get_BDF_Property`, root ADR 0193). A PCF face gives only
+    /// atoms and integers. `None` for a name the face lacks and for a
+    /// Windows face.
+    pub fn bdf_property(&self, name: &[u8]) -> Option<BdfProperty<'_>> {
+        match self {
+            Self::Bdf(f) => f.property(name),
+            Self::Pcf(f) => f.property(name),
+            Self::Windows(_) => None,
+        }
+    }
+
+    /// The charset encoding and registry, as FreeType's
+    /// `FT_Get_BDF_Charset_ID` gives them (root ADR 0193). `None` where
+    /// FreeType gives NULL: a pair that is missing or not both strings
+    /// (for BDF, not both atoms with a value), and a Windows face. A PCF
+    /// pair of empty strings is `Some((b"", b""))`.
+    pub fn bdf_charset_id(&self) -> Option<(&[u8], &[u8])> {
+        match self {
+            Self::Bdf(f) => f.charset_id(),
+            Self::Pcf(f) => f.charset_id(),
+            Self::Windows(_) => None,
+        }
+    }
+
+    /// FreeType's charmaps of a BDF or PCF face (root ADR 0193): one
+    /// charmap, Unicode (platform 3, encoding 1) for a charset pair whose
+    /// registry starts with `iso` in any case and goes on with `10646`,
+    /// `8859` with encoding `1`, or `646.1991` with encoding `IRV`; with
+    /// no encoding (0, 0) for any other pair; and without a pair, Adobe
+    /// Standard (7, 0) for BDF and (0, 0) for PCF. The format is -1.
+    /// Empty for a Windows face.
+    pub fn ft_charmaps(&self) -> Vec<FtCharmap> {
+        let charmap = |(platform_id, encoding_id)| FtCharmap {
+            platform_id,
+            encoding_id,
+            format: -1,
+            source: FtCharmapSource::Bitmap,
+        };
+        let ids = match (self, self.bdf_charset_id()) {
+            (Self::Windows(_), _) => None,
+            (_, Some((encoding, registry))) if is_unicode_charset(encoding, registry) => {
+                Some((3, 1))
+            }
+            (Self::Bdf(_), None) => Some((7, 0)),
+            _ => Some((0, 0)),
+        };
+        ids.into_iter().map(charmap).collect()
+    }
+}
+
+/// Whether FreeType's BDF and PCF drivers make a Unicode charmap for a
+/// charset pair.
+fn is_unicode_charset(encoding: &[u8], registry: &[u8]) -> bool {
+    let Some((iso, rest)) = registry.split_first_chunk::<3>() else {
+        return false;
+    };
+    iso.eq_ignore_ascii_case(b"iso")
+        && match rest {
+            b"10646" => true,
+            b"8859" => encoding == b"1",
+            b"646.1991" => encoding == b"IRV",
+            _ => false,
+        }
 }

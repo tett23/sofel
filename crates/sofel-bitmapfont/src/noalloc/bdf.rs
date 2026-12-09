@@ -24,9 +24,14 @@ pub(crate) struct Summary {
 }
 
 /// Read a BDF face, passing each glyph's pixel bytes to `byte` and then
-/// the glyph to `glyph`. Fails with the first byte of the failing line,
-/// or the end of the data.
-pub(crate) fn scan(data: &[u8], event: &mut dyn FnMut(Event)) -> Result<Summary, usize> {
+/// the glyph to `glyph`, and each property line, as FreeType splits the
+/// lines of the properties, to `property`. Fails with the first byte of
+/// the failing line, or the end of the data.
+pub(crate) fn scan<'a>(
+    data: &'a [u8],
+    event: &mut dyn FnMut(Event),
+    property: &mut dyn FnMut(&'a str),
+) -> Result<Summary, usize> {
     let text = core::str::from_utf8(data).map_err(|error| error.valid_up_to())?;
     let mut next_offset = 0usize;
     let mut offset = 0usize;
@@ -47,13 +52,14 @@ pub(crate) fn scan(data: &[u8], event: &mut dyn FnMut(Event)) -> Result<Summary,
         next_offset = text.len().saturating_sub(remaining.len());
         Some(line.trim_end())
     });
-    scan_lines(lines, data.len(), event).map_err(|_| offset)
+    scan_lines(lines, data.len(), event, property).map_err(|_| offset)
 }
 
 fn scan_lines<'a>(
     mut lines: impl Iterator<Item = &'a str>,
     input_len: usize,
     event: &mut dyn FnMut(Event),
+    property: &mut dyn FnMut(&'a str),
 ) -> Result<Summary, BdfError> {
     let first = lines.next().ok_or(BdfError)?;
     if !first.starts_with("STARTFONT ") {
@@ -79,6 +85,50 @@ fn scan_lines<'a>(
             ended = true;
             break;
         }
+        if in_properties {
+            if line.starts_with("STARTPROPERTIES ") || line.starts_with("STARTCHAR ") {
+                return Err(BdfError);
+            }
+            // FreeType ends a line at any control character, and skips
+            // empty lines and lines that start with `#` (root ADR 0193).
+            for part in line
+                .split(|c: char| c < ' ')
+                .filter(|part| !part.is_empty() && !part.starts_with('#'))
+            {
+                if !in_properties {
+                    break;
+                }
+                if part.starts_with("ENDPROPERTIES") {
+                    in_properties = false;
+                    continue;
+                }
+                if part.starts_with("COMMENT") || part.starts_with("_XFREE86_GLYPH_RANGES") {
+                    continue;
+                }
+                property(part);
+                if let Some((key, value)) = part.split_once(' ') {
+                    match key {
+                        "POINT_SIZE" => {
+                            point_size = Some(number(Some(value.trim()))?.unsigned_abs());
+                        }
+                        "PIXEL_SIZE" => {
+                            pixel_size = number(Some(value.trim()))?.unsigned_abs().min(32767);
+                        }
+                        "RESOLUTION_X" => {
+                            resolution_x = Some(number(Some(value.trim()))?.unsigned_abs());
+                        }
+                        "RESOLUTION_Y" => {
+                            resolution_y = Some(number(Some(value.trim()))?.unsigned_abs());
+                        }
+                        "DEFAULT_CHAR" => {
+                            default_char = u32::try_from(number(Some(value.trim()))?).ok();
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            continue;
+        }
         if line.starts_with("FONT ") {
             font_name = true;
         } else if let Some(fields) = line.strip_prefix("FONTBOUNDINGBOX ") {
@@ -92,24 +142,9 @@ fn scan_lines<'a>(
             }
             font_box = true;
         } else if line.starts_with("STARTPROPERTIES ") {
-            if in_properties {
-                return Err(BdfError);
-            }
             in_properties = true;
         } else if line == "ENDPROPERTIES" {
-            if !in_properties {
-                return Err(BdfError);
-            }
-            in_properties = false;
-        } else if in_properties && let Some((key, value)) = line.split_once(' ') {
-            match key {
-                "POINT_SIZE" => point_size = Some(number(Some(value.trim()))?.unsigned_abs()),
-                "PIXEL_SIZE" => pixel_size = number(Some(value.trim()))?.unsigned_abs().min(32767),
-                "RESOLUTION_X" => resolution_x = Some(number(Some(value.trim()))?.unsigned_abs()),
-                "RESOLUTION_Y" => resolution_y = Some(number(Some(value.trim()))?.unsigned_abs()),
-                "DEFAULT_CHAR" => default_char = u32::try_from(number(Some(value.trim()))?).ok(),
-                _ => {}
-            }
+            return Err(BdfError);
         } else if let Some(fields) = line.strip_prefix("SIZE ") {
             let mut parts = fields.split_ascii_whitespace();
             let points = number(parts.next())?;
@@ -145,7 +180,7 @@ fn scan_lines<'a>(
         } else if let Some(field) = line.strip_prefix("DEFAULT_CHAR ") {
             default_char = u32::try_from(number(Some(field))?).ok();
         } else if line.starts_with("STARTCHAR ") {
-            if in_properties || declared.is_none_or(|n| glyphs >= n) {
+            if declared.is_none_or(|n| glyphs >= n) {
                 return Err(BdfError);
             }
             let head = parse_glyph(&mut lines, input_len, size.ok_or(BdfError)?.3, event)?;
@@ -192,13 +227,170 @@ fn scan_lines<'a>(
 /// Validate a BDF face: its header, properties, glyph count, and every
 /// glyph's values and hexadecimal rows.
 pub fn validate(data: &[u8], report: &mut dyn FnMut(Problem)) {
-    if let Err(offset) = scan(data, &mut |_| {}) {
+    if let Err(offset) = scan(data, &mut |_| {}, &mut |_| {}) {
         report(Problem {
             face: None,
             offset,
             reason: "invalid BDF font",
         });
     }
+}
+
+/// A BDF property value as FreeType reads it from a line (root ADR 0193).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RawProperty<'a> {
+    /// The value with its spaces and quotes taken off; empty for none.
+    Atom(&'a str),
+    /// A decimal integer, cut to 32 bits.
+    Integer(i32),
+    /// A decimal integer without sign, cut to 32 bits.
+    Cardinal(u32),
+}
+
+/// FreeType's built-in properties of type INTEGER (`bdflib.c`).
+const INTEGERS: &[&str] = &[
+    "AVERAGE_WIDTH",
+    "AVG_CAPITAL_WIDTH",
+    "AVG_LOWERCASE_WIDTH",
+    "CAP_HEIGHT",
+    "END_SPACE",
+    "FIGURE_WIDTH",
+    "FONT_ASCENT",
+    "FONT_DESCENT",
+    "ITALIC_ANGLE",
+    "MAX_SPACE",
+    "MIN_SPACE",
+    "NORM_SPACE",
+    "PIXEL_SIZE",
+    "POINT_SIZE",
+    "QUAD_WIDTH",
+    "RAW_ASCENT",
+    "RAW_AVERAGE_WIDTH",
+    "RAW_AVG_CAPITAL_WIDTH",
+    "RAW_AVG_LOWERCASE_WIDTH",
+    "RAW_CAP_HEIGHT",
+    "RAW_DESCENT",
+    "RAW_END_SPACE",
+    "RAW_FIGURE_WIDTH",
+    "RAW_MAX_SPACE",
+    "RAW_MIN_SPACE",
+    "RAW_NORM_SPACE",
+    "RAW_PIXEL_SIZE",
+    "RAW_POINT_SIZE",
+    "RAW_PIXELSIZE",
+    "RAW_POINTSIZE",
+    "RAW_QUAD_WIDTH",
+    "RAW_SMALL_CAP_SIZE",
+    "RAW_STRIKEOUT_ASCENT",
+    "RAW_STRIKEOUT_DESCENT",
+    "RAW_SUBSCRIPT_SIZE",
+    "RAW_SUBSCRIPT_X",
+    "RAW_SUBSCRIPT_Y",
+    "RAW_SUPERSCRIPT_SIZE",
+    "RAW_SUPERSCRIPT_X",
+    "RAW_SUPERSCRIPT_Y",
+    "RAW_UNDERLINE_POSITION",
+    "RAW_UNDERLINE_THICKNESS",
+    "RAW_X_HEIGHT",
+    "RESOLUTION",
+    "SMALL_CAP_SIZE",
+    "STRIKEOUT_ASCENT",
+    "STRIKEOUT_DESCENT",
+    "SUBSCRIPT_SIZE",
+    "SUBSCRIPT_X",
+    "SUBSCRIPT_Y",
+    "SUPERSCRIPT_SIZE",
+    "SUPERSCRIPT_X",
+    "SUPERSCRIPT_Y",
+    "UNDERLINE_POSITION",
+    "UNDERLINE_THICKNESS",
+    "X_HEIGHT",
+    "_MULE_BASELINE_OFFSET",
+    "_MULE_RELATIVE_COMPOSE",
+];
+
+/// FreeType's built-in properties of type CARDINAL (`bdflib.c`).
+const CARDINALS: &[&str] = &[
+    "DEFAULT_CHAR",
+    "DESTINATION",
+    "RELATIVE_SETWIDTH",
+    "RELATIVE_WEIGHT",
+    "RESOLUTION_X",
+    "RESOLUTION_Y",
+    "WEIGHT",
+];
+
+/// The name and value of one property line, as FreeType's
+/// `bdf_parse_properties_` reads it (root ADR 0193). The name ends at the
+/// first space. A built-in INTEGER or CARDINAL name reads a decimal
+/// number; any other name is an atom, whose value loses the separating
+/// spaces, one leading `"`, the trailing spaces and then one trailing `"`.
+pub(crate) fn property_line(line: &str) -> (&str, RawProperty<'_>) {
+    let (name, rest) = line.split_at(line.find(' ').unwrap_or(line.len()));
+    let digits = rest.trim_start_matches(' ');
+    if INTEGERS.contains(&name) {
+        return (name, RawProperty::Integer(signed_decimal(digits)));
+    }
+    if CARDINALS.contains(&name) {
+        return (name, RawProperty::Cardinal(unsigned_decimal(digits)));
+    }
+    let value = rest.get(1..).unwrap_or_default().trim_start_matches(' ');
+    let value = value
+        .strip_prefix('"')
+        .unwrap_or(value)
+        .trim_end_matches(' ');
+    (
+        name,
+        RawProperty::Atom(value.strip_suffix('"').unwrap_or(value)),
+    )
+}
+
+/// The leading decimal digits of `text`, as FreeType's `bdf_atoul_` and
+/// `bdf_atol_` read them: the value becomes `max` once one more digit
+/// could overflow it.
+fn decimal(text: &str, max: u64) -> u64 {
+    let limit = max.saturating_sub(9) / 10;
+    text.bytes()
+        .take_while(u8::is_ascii_digit)
+        .try_fold(0u64, |value, digit| {
+            if value < limit {
+                value
+                    .checked_mul(10)
+                    .and_then(|v| v.checked_add(u64::from(digit.wrapping_sub(b'0'))))
+                    .ok_or(max)
+            } else {
+                Err(max)
+            }
+        })
+        .unwrap_or_else(|max| max)
+}
+
+/// The low 32 bits, as a C cast to a 32-bit type keeps them.
+fn low_32(value: u64) -> u32 {
+    u32::try_from(value & u64::from(u32::MAX)).unwrap_or_default()
+}
+
+/// FreeType's `bdf_atoul_` cut to 32 bits, as `FT_Get_BDF_Property` cuts
+/// a CARDINAL.
+fn unsigned_decimal(text: &str) -> u32 {
+    low_32(decimal(text, u64::MAX))
+}
+
+/// FreeType's `bdf_atol_` (an optional `-` and decimal digits, at most
+/// `i64::MAX` in size) cut to 32 bits, as `FT_Get_BDF_Property` cuts an
+/// INTEGER.
+fn signed_decimal(text: &str) -> i32 {
+    let (negative, digits) = match text.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, text),
+    };
+    let magnitude = decimal(digits, i64::MAX.unsigned_abs());
+    let value = if negative {
+        0u64.wrapping_sub(magnitude)
+    } else {
+        magnitude
+    };
+    low_32(value).cast_signed()
 }
 
 fn number(field: Option<&str>) -> Result<i32, BdfError> {

@@ -4,10 +4,11 @@
 #![allow(clippy::indexing_slicing)]
 use alloc::vec::Vec;
 
-use crate::Glyph;
+use crate::property::{Properties, Repeat};
+use crate::{BdfProperty, Glyph};
 
 pub use crate::noalloc::pcf::PcfError;
-use crate::noalloc::pcf::{RawBitmap, directory_error_offset, scan};
+use crate::noalloc::pcf::{RawBitmap, RawProperty, directory_error_offset, properties, scan};
 
 /// A single-strike PCF face with one-based glyph IDs.
 #[derive(Clone, Debug)]
@@ -17,6 +18,7 @@ pub struct PcfFont {
     default_glyph: usize,
     x_ppem_26_6: u32,
     y_ppem_26_6: u32,
+    properties: Properties,
 }
 
 impl PcfFont {
@@ -44,6 +46,14 @@ impl PcfFont {
             &mut |head, raw| glyphs.push(Glyph::from_head(head, unpack(raw, head.width))),
             &mut |code, id| mappings.push((code, id)),
         )?;
+        let mut kept = Properties::default();
+        properties(data, &mut |name, value| {
+            let value = match value {
+                RawProperty::Atom(atom) => BdfProperty::Atom(Some(atom)),
+                RawProperty::Integer(value) => BdfProperty::Integer(value),
+            };
+            kept.add(name, value, Repeat::First);
+        })?;
         let default_glyph = mappings
             .iter()
             .find(|(code, _)| *code == summary.default_code)
@@ -55,6 +65,7 @@ impl PcfFont {
             default_glyph,
             x_ppem_26_6: summary.x_ppem_26_6,
             y_ppem_26_6: summary.y_ppem_26_6,
+            properties: kept,
         })
     }
 
@@ -79,6 +90,21 @@ impl PcfFont {
             .find(|(code, _)| *code == codepoint)
             .map(|(_, id)| *id)
     }
+    /// The property `name`, as FreeType's `FT_Get_BDF_Property` gives it
+    /// for PCF (root ADR 0193): strings are atoms and every other value
+    /// an integer; the first of two properties with the same name; only
+    /// the first 256 properties.
+    pub fn property(&self, name: &[u8]) -> Option<BdfProperty<'_>> {
+        self.properties.get(name)
+    }
+
+    /// `CHARSET_ENCODING` and `CHARSET_REGISTRY`, as FreeType's
+    /// `FT_Get_BDF_Charset_ID` gives them for PCF (root ADR 0193): `None`
+    /// unless both are strings; empty strings count.
+    pub fn charset_id(&self) -> Option<(&[u8], &[u8])> {
+        self.properties.charset_id()
+    }
+
     /// Return the glyph for an ID, with ID zero using the default character.
     pub fn glyph(&self, id: u32) -> Option<&Glyph> {
         self.glyphs.get(if id == 0 {

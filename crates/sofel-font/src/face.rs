@@ -2,6 +2,7 @@
 
 use alloc::vec::Vec;
 use sofel_bitmapfont::Glyph;
+use sofel_geom::Fixed;
 use sofel_read::{GlyphId, cbdt, cblc, sbix};
 
 use crate::{
@@ -372,6 +373,83 @@ impl<'a> Face<'a> {
             _ => None,
         }
     }
+
+    /// The name of the face's format, as FreeType's `FT_Get_Font_Format`
+    /// gives it for the driver that opens the face (root ADR 0193):
+    /// `CFF` for an sfnt whose version is `OTTO` and for a bare CFF,
+    /// `TrueType` for any other sfnt, and `Type 1`, `CID Type 1`,
+    /// `Type 42`, `PFR`, `BDF`, `PCF` or `Windows FNT`.
+    pub fn font_format(self) -> &'static str {
+        match self {
+            Self::Sfnt(font) if font.sfnt().version() == u32::from_be_bytes(*b"OTTO") => "CFF",
+            Self::Sfnt(_) => "TrueType",
+            Self::BareCff(_) => "CFF",
+            Self::Type1(_) => "Type 1",
+            Self::Cid(_) => "CID Type 1",
+            Self::Type42(_) => "Type 42",
+            Self::Pfr(_) => "PFR",
+            Self::Bitmap(BitmapFace::Bdf(_)) => "BDF",
+            Self::Bitmap(BitmapFace::Pcf(_)) => "PCF",
+            Self::Bitmap(BitmapFace::Windows(_)) => "Windows FNT",
+        }
+    }
+}
+
+/// Track kerning from an attached AFM (root ADR 0193). It is a trait
+/// because `Type1Face` lives in `sofel-type1`, which does not depend on
+/// `sofel-geom` (root ADR 0003).
+pub trait TrackKerning {
+    /// The track kerning at `point_size` points for `degree`, as
+    /// FreeType's `FT_Get_Track_Kerning` gives it, in 16.16 points. Of
+    /// the `TrackKern` lines with this degree the last one counts: below
+    /// its smallest size the smallest size's amount, above its largest
+    /// size the largest size's amount, and in between the amount
+    /// interpolated with `FT_MulDiv`. `None` when no line has the degree
+    /// and when no AFM is attached. FreeType keeps the result in a
+    /// `long`; a result outside 32 bits saturates.
+    fn track_kerning(&self, point_size: Fixed, degree: i32) -> Option<Fixed>;
+}
+
+impl TrackKerning for Type1Face<'_> {
+    fn track_kerning(&self, point_size: Fixed, degree: i32) -> Option<Fixed> {
+        let size = i64::from(point_size.0);
+        let line = self
+            .track_kerns()?
+            .iter()
+            .rfind(|line| line.degree == degree)?;
+        let value = if size < line.min_point_size {
+            line.min_kern
+        } else if size > line.max_point_size {
+            line.max_kern
+        } else {
+            mul_div_long(
+                size.wrapping_sub(line.min_point_size),
+                line.max_kern.wrapping_sub(line.min_kern),
+                line.max_point_size.wrapping_sub(line.min_point_size),
+            )
+            .wrapping_add(line.min_kern)
+        };
+        Some(Fixed(i32::try_from(value).unwrap_or(if value < 0 {
+            i32::MIN
+        } else {
+            i32::MAX
+        })))
+    }
+}
+
+/// FreeType's `FT_MulDiv` on a 64-bit `FT_Long`: `a * b / c` rounded on
+/// the magnitudes, with the product wrapping in 64 bits, and
+/// `0x7FFFFFFF` with the sign for `c == 0`.
+fn mul_div_long(a: i64, b: i64, c: i64) -> i64 {
+    let negative = (a < 0) ^ (b < 0) ^ (c < 0);
+    let (a, b, c) = (a.unsigned_abs(), b.unsigned_abs(), c.unsigned_abs());
+    let d = a
+        .wrapping_mul(b)
+        .wrapping_add(c >> 1)
+        .checked_div(c)
+        .unwrap_or(0x7FFF_FFFF)
+        .cast_signed();
+    if negative { d.wrapping_neg() } else { d }
 }
 
 impl<'a> From<&'a BitmapFace> for Face<'a> {

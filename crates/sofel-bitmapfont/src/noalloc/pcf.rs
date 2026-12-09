@@ -159,10 +159,38 @@ pub(crate) fn directory_error_offset(data: &[u8]) -> usize {
     0
 }
 
-// At most 256 records (checked below), so the record offsets and the
-// padding stay far below `usize::MAX`.
+/// A PCF property value as FreeType reads it (root ADR 0193).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RawProperty<'a> {
+    /// A string, up to its NUL.
+    Atom(&'a [u8]),
+    /// Any other value, as a signed 32-bit integer.
+    Integer(i32),
+}
+
+/// The bytes of `strings` from `offset` to the first NUL, or to the end.
+/// FreeType fails for an offset below zero or past the end
+/// (`Invalid_Offset`).
+fn string_at(strings: &[u8], offset: u32) -> Result<&[u8], PcfError> {
+    if offset.cast_signed() < 0 {
+        return Err(PcfError);
+    }
+    let rest = strings
+        .get(usize::try_from(offset).map_err(|_| PcfError)?..)
+        .ok_or(PcfError)?;
+    Ok(rest.split(|b| *b == 0).next().unwrap_or(rest))
+}
+
+/// Pass each property of the face to `each`, in file order, as FreeType's
+/// `pcf_get_properties` reads them (root ADR 0193): at most the first 256,
+/// with the record count and the string size checked against the table
+/// size. A repeated name is passed again; FreeType finds the first.
+// The record offsets are bounded by the table size (checked below).
 #[allow(clippy::arithmetic_side_effects)]
-fn property(data: &[u8], name: &[u8]) -> Result<Option<i32>, PcfError> {
+pub(crate) fn properties<'a>(
+    data: &'a [u8],
+    each: &mut dyn FnMut(&'a [u8], RawProperty<'a>),
+) -> Result<(), PcfError> {
     let props = table(data, 1)?;
     let format = u32_at(props, 0, false)?;
     if format & !0x3f != 0 {
@@ -170,32 +198,48 @@ fn property(data: &[u8], name: &[u8]) -> Result<Option<i32>, PcfError> {
     }
     let big = format & 4 != 0;
     let count = usize::try_from(u32_at(props, 4, big)?).map_err(|_| PcfError)?;
-    if count > 256 {
+    if count > props.len() / 9 {
         return Err(PcfError);
     }
-    let records_end = 8usize
-        .checked_add(count.checked_mul(9).ok_or(PcfError)?)
-        .ok_or(PcfError)?;
-    let strings_len_at = records_end
-        .checked_add((4 - count % 4) % 4)
-        .ok_or(PcfError)?;
+    let records_end = 8 + count * 9;
+    let strings_len_at = records_end + (4 - count % 4) % 4;
     let strings_len = usize::try_from(u32_at(props, strings_len_at, big)?).map_err(|_| PcfError)?;
-    let strings_start = strings_len_at.checked_add(4).ok_or(PcfError)?;
+    if strings_len > props.len() - count * 9 {
+        return Err(PcfError);
+    }
+    // FreeType reads at most 256 * (65536 + 1) bytes of strings.
+    let strings_len = strings_len.min(16_777_472);
+    let strings_start = strings_len_at + 4;
     let strings = props
         .get(strings_start..strings_start.checked_add(strings_len).ok_or(PcfError)?)
         .ok_or(PcfError)?;
-    for i in 0..count {
+    for i in 0..count.min(256) {
         let at = 8 + i * 9;
-        let off = usize::try_from(u32_at(props, at, big)?).map_err(|_| PcfError)?;
-        let candidate = strings.get(off..).ok_or(PcfError)?;
-        if candidate.split(|b| *b == 0).next() == Some(name) {
-            if *props.get(at + 4).ok_or(PcfError)? != 0 {
-                return Ok(None);
-            }
-            return Ok(Some(u32_at(props, at + 5, big)?.cast_signed()));
-        }
+        let name = string_at(strings, u32_at(props, at, big)?)?;
+        let value = u32_at(props, at + 5, big)?;
+        let value = if *props.get(at + 4).ok_or(PcfError)? != 0 {
+            RawProperty::Atom(string_at(strings, value)?)
+        } else {
+            RawProperty::Integer(value.cast_signed())
+        };
+        each(name, value);
     }
-    Ok(None)
+    Ok(())
+}
+
+/// The first integer property named `name`; `None` when there is none or
+/// the first is a string.
+fn property(data: &[u8], name: &[u8]) -> Result<Option<i32>, PcfError> {
+    let mut found = None;
+    properties(data, &mut |key, value| {
+        if found.is_none() && key == name {
+            found = Some(value);
+        }
+    })?;
+    Ok(match found {
+        Some(RawProperty::Integer(value)) => Some(value),
+        _ => None,
+    })
 }
 
 /// FreeType's `FT_MulDiv` for the non-negative operands of the strike
