@@ -404,9 +404,10 @@ pub trait TrackKerning {
     /// the `TrackKern` lines with this degree the last one counts: below
     /// its smallest size the smallest size's amount, above its largest
     /// size the largest size's amount, and in between the amount
-    /// interpolated with `FT_MulDiv`. `None` when no line has the degree
-    /// and when no AFM is attached. FreeType keeps the result in a
-    /// `long`; a result outside 32 bits saturates.
+    /// interpolated with `FT_MulDiv`. `None` when no line has the degree,
+    /// when no AFM is attached, and when the AFM has no kerning pair, as
+    /// FreeType then keeps no AFM data. FreeType keeps the result in a
+    /// `long`; a result outside 32 bits saturates (root ADR 0197).
     fn track_kerning(&self, point_size: Fixed, degree: i32) -> Option<Fixed>;
 }
 

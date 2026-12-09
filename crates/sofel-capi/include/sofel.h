@@ -4970,10 +4970,11 @@ int32_t sofel_face_bdf_charset_id(const sofel_face_t *face,
 /* FreeType's charmaps of a BDF, PCF, FNT or FON face as (platform,
  * encoding, format) triples: one for BDF and PCF, Unicode (3, 1) for an
  * ISO 10646, ISO 8859-1 or ISO 646.1991-IRV charset, Adobe Standard (7, 0)
- * for a BDF face without a charset pair, and (0, 0) otherwise; the format
- * is -1. None for FNT and FON. *len is the count; SOFEL_ERROR_BUFFER_TOO_SMALL
- * when it exceeds capacity. SOFEL_ERROR_NOT_FOUND for other faces
- * (root ADR 0193).
+ * for a BDF face without a charset pair, and (0, 0) otherwise; one for
+ * FNT and FON, (1, 0) for the header character set 77 (Mac) and (0, 0)
+ * otherwise; the format is -1. *len is the count;
+ * SOFEL_ERROR_BUFFER_TOO_SMALL when it exceeds capacity.
+ * SOFEL_ERROR_NOT_FOUND for other faces (root ADRs 0193 and 0197).
  * Rust: sofel_font::BitmapFace::ft_charmaps
  * HarfBuzz: none
  * FreeType: FT_Face->charmaps, FT_Get_CMap_Format
@@ -4986,8 +4987,9 @@ int32_t sofel_face_bitmap_charmaps(const sofel_face_t *face, int32_t *out,
  * counts, giving its smallest size's amount below that size, its largest
  * size's amount above that size, and FreeType's interpolation between. A
  * result outside 32 bits saturates. SOFEL_ERROR_NOT_FOUND when no line
- * has the degree, no AFM is attached or the face is not Type 1
- * (root ADR 0193).
+ * has the degree, no AFM is attached, the AFM has no kerning pair (FreeType
+ * then keeps no AFM data) or the face is not Type 1 (root ADRs 0193 and
+ * 0197).
  * Rust: sofel_font::TrackKerning::track_kerning
  * HarfBuzz: none
  * FreeType: FT_Get_Track_Kerning

@@ -151,13 +151,15 @@ impl BitmapFace {
         }
     }
 
-    /// FreeType's charmaps of a BDF or PCF face (root ADR 0193): one
-    /// charmap, Unicode (platform 3, encoding 1) for a charset pair whose
+    /// FreeType's charmaps of a bitmap face. For a BDF or PCF face (root
+    /// ADR 0193), one charmap, Unicode (platform 3, encoding 1) for a charset pair whose
     /// registry starts with `iso` in any case and goes on with `10646`,
     /// `8859` with encoding `1`, or `646.1991` with encoding `IRV`; with
     /// no encoding (0, 0) for any other pair; and without a pair, Adobe
-    /// Standard (7, 0) for BDF and (0, 0) for PCF. The format is -1.
-    /// Empty for a Windows face.
+    /// Standard (7, 0) for BDF and (0, 0) for PCF. For a Windows FNT face
+    /// (root ADR 0197), one charmap as FreeType's Windows FNT driver makes
+    /// it: (1, 0) for the header character set 77 (`FT_WinFNT_ID_MAC`)
+    /// and (0, 0) for any other. The format is -1.
     pub fn ft_charmaps(&self) -> Vec<FtCharmap> {
         let charmap = |(platform_id, encoding_id)| FtCharmap {
             platform_id,
@@ -166,16 +168,19 @@ impl BitmapFace {
             source: FtCharmapSource::Bitmap,
         };
         let ids = match (self, self.bdf_charset_id()) {
-            (Self::Windows(_), _) => None,
-            (_, Some((encoding, registry))) if is_unicode_charset(encoding, registry) => {
-                Some((3, 1))
-            }
-            (Self::Bdf(_), None) => Some((7, 0)),
-            _ => Some((0, 0)),
+            (Self::Windows(f), _) if f.charset() == WINFNT_ID_MAC => (1, 0),
+            (Self::Windows(_), _) => (0, 0),
+            (_, Some((encoding, registry))) if is_unicode_charset(encoding, registry) => (3, 1),
+            (Self::Bdf(_), None) => (7, 0),
+            _ => (0, 0),
         };
-        ids.into_iter().map(charmap).collect()
+        Vec::from([charmap(ids)])
     }
 }
+
+/// FreeType's `FT_WinFNT_ID_MAC`: the Windows FNT character set for which
+/// the driver makes a Macintosh charmap.
+const WINFNT_ID_MAC: u8 = 77;
 
 /// Whether FreeType's BDF and PCF drivers make a Unicode charmap for a
 /// charset pair.
