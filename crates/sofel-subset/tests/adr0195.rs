@@ -10,7 +10,8 @@
     clippy::unwrap_used,
     clippy::indexing_slicing,
     clippy::panic,
-    clippy::cast_possible_truncation
+    clippy::cast_possible_truncation,
+    clippy::arithmetic_side_effects
 )]
 
 #[path = "../../sofel-read/tests/support/build.rs"]
@@ -165,12 +166,7 @@ fn adr0195_i1_i3_fuzz_input_head_matches_loca() {
     let lens: Vec<_> = s.records().map(|r| (r.tag, r.length)).collect();
     assert_eq!(
         lens,
-        vec![
-            (Tag::new(b"glyf"), 1),
-            (HEAD, 71),
-            (LOCA, 90),
-            (MAXP, 32),
-        ]
+        vec![(Tag::new(b"glyf"), 1), (HEAD, 71), (LOCA, 90), (MAXP, 32),]
     );
     let maxp = s.table(MAXP).unwrap();
     assert_eq!(u16::from_be_bytes([maxp[4], maxp[5]]), 44);
@@ -230,7 +226,10 @@ fn adr0195_i2_dropped_glyf_outside_file_copies_head() {
     });
     let out = subset(&f, &input).unwrap();
     let src = f.table(HEAD).unwrap();
-    assert_eq!(output_head_without_adjustment(&out).as_deref(), Some(&src[..54]));
+    assert_eq!(
+        output_head_without_adjustment(&out).as_deref(),
+        Some(&src[..54])
+    );
     assert_eq!(loc_format(src), 1);
 }
 
@@ -240,5 +239,8 @@ fn adr0195_i2_no_glyf_copies_head() {
     let f = Font::new(&font, 0).unwrap();
     let out = subset(&f, &glyphs()).unwrap();
     let src = f.table(HEAD).unwrap();
-    assert_eq!(output_head_without_adjustment(&out).as_deref(), Some(&src[..54]));
+    assert_eq!(
+        output_head_without_adjustment(&out).as_deref(),
+        Some(&src[..54])
+    );
 }
