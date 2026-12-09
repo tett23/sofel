@@ -876,3 +876,101 @@ fn read_string(chars: &mut Chars<'_>) -> String {
         });
     }
 }
+
+#[path = "../../sofel-type1/tests/support/type1_triangle.rs"]
+mod triangle;
+
+fn hb_dfont() -> Vec<u8> {
+    let root = std::env::var_os("SOFEL_TESTDATA").map_or_else(
+        || std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/testdata"),
+        std::path::PathBuf::from,
+    );
+    let path = root.join("harfbuzz/test/shape/data/in-house/fonts/DFONT.dfont");
+    std::fs::read(&path).unwrap_or_else(|_| {
+        panic!(
+            "{} is missing (run scripts/fetch-testdata.sh)",
+            path.display()
+        )
+    })
+}
+
+#[test]
+fn adr0194_i4_info_on_dfont_matches_each_standalone_sfnt() {
+    let bytes = hb_dfont();
+    let sofel_font::read::sfnt::FontFile::Dfont(dfont) =
+        sofel_font::read::sfnt::FontFile::new(&bytes).unwrap()
+    else {
+        panic!("not a dfont");
+    };
+    assert!(dfont.num_fonts() > 0);
+    let mut all_text = Vec::new();
+    let mut all_json = Vec::new();
+    for index in 0..dfont.num_fonts() {
+        let body = dfont.font(index).unwrap().file();
+        let label = format!("adr0194-i4-{index}");
+        let face = index.to_string();
+        let text = with_file(&bytes, "dfont", &label, &["--face-index", &face]);
+        let alone = with_file(body, "ttf", &label, &[]);
+        assert!(text.status.success() && text.stderr.is_empty(), "{text:?}");
+        assert!(alone.status.success(), "{alone:?}");
+        let alone_text = String::from_utf8(alone.stdout).unwrap();
+        let expected = alone_text.replacen("Face 0\n", &format!("Face {index}\n"), 1);
+        assert_eq!(String::from_utf8(text.stdout).unwrap(), expected);
+        all_text.push(expected);
+
+        let json = with_file(&bytes, "dfont", &label, &["--json", "--face-index", &face]);
+        let alone_json = with_file(body, "ttf", &label, &["--json"]);
+        assert!(json.status.success() && json.stderr.is_empty(), "{json:?}");
+        let Json::Object(mut wrapper) = parse(&alone_json.stdout) else {
+            panic!("not an object");
+        };
+        let Some(Json::Array(mut faces)) = wrapper.remove("faces") else {
+            panic!("no faces");
+        };
+        let Json::Object(face_value) = &mut faces[0] else {
+            panic!("face is not an object");
+        };
+        face_value.insert("face_index".to_owned(), int(index));
+        assert_eq!(
+            parse(&json.stdout),
+            obj([("faces", Json::Array(faces.clone()))])
+        );
+        all_json.extend(faces);
+    }
+    let text = with_file(&bytes, "dfont", "adr0194-i4-all", &[]);
+    assert!(text.status.success(), "{text:?}");
+    assert_eq!(String::from_utf8(text.stdout).unwrap(), all_text.concat());
+    let json = with_file(&bytes, "dfont", "adr0194-i4-all", &["--json"]);
+    assert_eq!(parse(&json.stdout), obj([("faces", Json::Array(all_json))]));
+}
+
+#[test]
+fn adr0194_i5_info_rejects_post_resource_forks() {
+    let (_, pfb) = triangle::sample();
+    let body = sample_font();
+    let sfnt_resource = Buf::new().u32(body.len() as u32).bytes(&body).done();
+    for (label, types) in [
+        ("post", vec![(b"POST", pfb_to_post(&pfb, 64, 501))]),
+        (
+            "post-sfnt",
+            vec![
+                (b"sfnt", vec![(1, sfnt_resource.clone())]),
+                (b"POST", pfb_to_post(&pfb, 64, 501)),
+            ],
+        ),
+    ] {
+        let file = dfont_raw(&types);
+        assert_eq!(
+            FontInspection::new(&file).map(|_| ()),
+            Err(sofel_font::inspect::FileError::Unsupported)
+        );
+        let output = with_file(&file, "dfont", label, &[]);
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(output.stdout.is_empty());
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(
+            stderr.contains(&sofel_font::inspect::FileError::Unsupported.to_string()),
+            "{stderr}"
+        );
+    }
+}
