@@ -514,3 +514,257 @@ fn adr0065_i1_gzip_input_uses_the_same_shaping_path_as_sfnt() {
     std::fs::remove_file(wrapped).unwrap();
     std::fs::remove_file(source).unwrap();
 }
+
+/// Runs the library function with `args` as they are and `stdin` as
+/// standard input (ADR 0190, テスト設計).
+fn run_str(args: &[&str], stdin: &[u8]) -> (i32, Vec<u8>, String) {
+    let all: Vec<OsString> = args.iter().map(OsString::from).collect();
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let code = sofel_cli::shape::run_with_input(&all, &mut &stdin[..], &mut out, &mut err);
+    (code, out, String::from_utf8(err).unwrap())
+}
+
+fn tmp_path(name: &str) -> PathBuf {
+    std::env::var_os("TMPDIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join(format!("sofel-shape-adr0190-{}-{name}", std::process::id()))
+}
+
+#[test]
+fn adr0190_i1_font_file_option_matches_positional_font() {
+    let f = font_file("adr0190-i1", true);
+    let fs = f.to_str().unwrap();
+    let expected = run_str(&[fs, "AVB"], b"");
+    assert_eq!(expected.0, 0, "{}", expected.2);
+    let option = format!("--font-file={fs}");
+    assert_eq!(run_str(&[&option, "AVB"], b""), expected);
+    assert_eq!(run_str(&["--font-file", fs, "AVB"], b""), expected);
+    assert_eq!(run_str(&["AVB", &option], b""), expected);
+    let bytes = std::fs::read(&f).unwrap();
+    assert_eq!(run_str(&["--font-file=-", "AVB"], &bytes), expected);
+    // With --font-file, a second positional argument is one too many.
+    assert_eq!(run_str(&[&option, "A", "B"], b"").0, 2);
+}
+
+#[test]
+fn adr0190_i2_num_iterations_keep_the_output() {
+    let f = font_file("adr0190-i2", true);
+    let expected = shape(&f, &["--show-flags", "AVB"]);
+    assert_eq!(expected.0, 0, "{}", expected.2);
+    for args in [
+        &["-n", "1", "--show-flags", "AVB"][..],
+        &["-n", "3", "--show-flags", "AVB"],
+        &["--num-iterations=3", "--show-flags", "AVB"],
+    ] {
+        assert_eq!(shape(&f, args), expected, "{args:?}");
+    }
+    let verified = shape(&f, &["--verify", "AVB"]);
+    assert_eq!(
+        shape(&f, &["--num-iterations", "2", "--verify", "AVB"]),
+        verified
+    );
+}
+
+#[test]
+fn adr0190_i3_output_file_matches_standard_output() {
+    let f = font_file("adr0190-i3", true);
+    let fs = f.to_str().unwrap();
+    let text = ok(&f, &["AVB"]);
+    let json = ok(&f, &["-O", "json", "AVB"]);
+    for (name, expected) in [
+        ("out.txt", &text),
+        ("out.json", &json),
+        ("out.JSON", &json),
+        ("out.jsonl", &json),
+        ("out", &text),
+        ("out.unknown", &text),
+    ] {
+        let p = tmp_path(name);
+        let ps = p.to_str().unwrap();
+        let (code, out, err) = run_str(&[fs, "-o", ps, "AVB"], b"");
+        assert_eq!(code, 0, "{name}: {err}");
+        assert!(out.is_empty(), "{name}");
+        assert_eq!(
+            &String::from_utf8(std::fs::read(&p).unwrap()).unwrap(),
+            expected,
+            "{name}"
+        );
+        std::fs::remove_file(&p).unwrap();
+    }
+    // An explicit --output-format wins over the extension.
+    let p = tmp_path("explicit.json");
+    let o = format!("--output-file={}", p.to_str().unwrap());
+    assert_eq!(run_str(&[fs, &o, "-O", "text", "AVB"], b"").0, 0);
+    assert_eq!(String::from_utf8(std::fs::read(&p).unwrap()).unwrap(), text);
+    std::fs::remove_file(&p).unwrap();
+    let (code, out, _) = run_str(&[fs, "-o", "-", "AVB"], b"");
+    assert_eq!((code, String::from_utf8(out).unwrap()), (0, text));
+}
+
+#[test]
+fn adr0190_i4_batch_runs_each_line() {
+    let f = font_file("adr0190-i4", true);
+    let fs = f.to_str().unwrap();
+    // No lines.
+    assert_eq!(run_str(&["--batch"], b""), (0, Vec::new(), String::new()));
+    // One line.
+    let one = run_str(&[fs, "AVB"], b"");
+    let (code, out, _) = run_str(&["--batch"], format!("{fs};AVB\n").as_bytes());
+    assert_eq!((code, out), (one.0, one.1.clone()));
+    // Lines are concatenated; the status is the largest one.
+    let json = run_str(&[fs, "-O", "json", "AV"], b"");
+    let missing = run_str(&["/nonexistent/font.ttf", "A"], b"");
+    assert_eq!(missing.0, 1);
+    let input = format!("{fs};AVB\n/nonexistent/font.ttf;A\n{fs};-O;;json;AV\n");
+    let (code, out, _) = run_str(&["--batch"], input.as_bytes());
+    assert_eq!(code, 1);
+    assert_eq!(out, [one.1.clone(), json.1.clone()].concat());
+    // A usage error ends the batch with 2 after the earlier lines.
+    let input = format!("{fs};AVB\n{fs};--no-such-option;A\n{fs};AV\n");
+    let (code, out, _) = run_str(&["--batch"], input.as_bytes());
+    assert_eq!((code, out), (2, one.1.clone()));
+    // Leading `;` gives an empty argument; runs of `;` are one separator.
+    let line = format!(";;--font-file={fs};T\n");
+    let direct = run_str(&["", &format!("--font-file={fs}"), "T"], b"");
+    let (code, out, _) = run_str(&["--batch"], line.as_bytes());
+    assert_eq!((code, out), (direct.0, direct.1));
+    let line = format!("--font-file={fs};;;AVB;\n");
+    let direct = run_str(&[&format!("--font-file={fs}"), "AVB", ""], b"");
+    let (code, out, _) = run_str(&["--batch"], line.as_bytes());
+    assert_eq!((code, out), (direct.0, direct.1));
+}
+
+#[test]
+fn adr0190_i5_lists_and_version_ignore_the_other_arguments() {
+    let version = format!("sofel-shape (sofel) {}\n", env!("CARGO_PKG_VERSION"));
+    for (option, expected) in [
+        ("--list-shapers", "ot\nfallback\n"),
+        ("--list-font-funcs", "ot\n"),
+        ("--list-face-loaders", "ot\n"),
+        ("--version", version.as_str()),
+    ] {
+        for args in [
+            &[option][..],
+            &["--no-such-option", option],
+            &[option, "-n", "0", "font.ttf", "A", "B"],
+        ] {
+            let (code, out, err) = run_str(args, b"");
+            assert_eq!(code, 0, "{args:?}: {err}");
+            assert_eq!(String::from_utf8(out).unwrap(), expected, "{args:?}");
+            assert!(err.is_empty(), "{args:?}");
+        }
+    }
+}
+
+#[test]
+fn adr0190_i6_trace_sub_font_justify_and_batch_with_arguments_exit_with_2() {
+    let f = font_file("adr0190-i6", true);
+    let fs = f.to_str().unwrap();
+    for args in [
+        &[fs, "--trace", "A"][..],
+        &[fs, "-V", "A"],
+        &[fs, "--sub-font", "A"],
+        &[fs, "--justify-to=100", "A"],
+        &[fs, "--batch"],
+        &["--batch", fs],
+        &["--batch", "--batch"],
+    ] {
+        let (code, out, err) = run_str(args, b"");
+        assert_eq!(code, 2, "{args:?}: {err}");
+        assert!(out.is_empty() && !err.is_empty(), "{args:?}");
+    }
+}
+
+#[test]
+fn adr0190_i7_bad_iterations_and_load_flags_exit_with_2() {
+    let f = font_file("adr0190-i7", true);
+    for args in [
+        &["-n", "0", "A"][..],
+        &["-n", "x", "A"],
+        &["--num-iterations=-1", "A"],
+        &["--ft-load-flags=x", "A"],
+        &["--ft-load-flags", "", "A"],
+    ] {
+        let (code, out, err) = shape(&f, args);
+        assert_eq!(code, 2, "{args:?}: {out} {err}");
+        assert!(out.is_empty() && !err.is_empty(), "{args:?}");
+    }
+}
+
+#[test]
+fn adr0190_i8_ft_load_flags_do_not_change_the_output() {
+    let f = font_file("adr0190-i8", true);
+    let expected = ok(&f, &["AVB"]);
+    for args in [
+        &["--ft-load-flags=2", "AVB"][..],
+        &["--ft-load-flags", "0x10", "AVB"],
+    ] {
+        assert_eq!(ok(&f, args), expected, "{args:?}");
+    }
+}
+
+#[test]
+fn adr0190_i9_verbose_is_the_three_show_options() {
+    let f = font_file("adr0190-i9", true);
+    assert_eq!(
+        ok(&f, &["--verbose", "AVB"]),
+        ok(
+            &f,
+            &["--show-text", "--show-unicode", "--show-line-num", "AVB"]
+        )
+    );
+}
+
+#[test]
+fn adr0190_i10_unopenable_output_file_exits_with_1() {
+    let f = font_file("adr0190-i10", true);
+    let (code, out, err) = shape(&f, &["-o", "/nonexistent/dir/out.txt", "A"]);
+    assert_eq!(code, 1, "{out} {err}");
+    assert!(out.is_empty() && !err.is_empty());
+}
+
+#[test]
+fn adr0190_a2_run_tests_batch_lines_exit_with_0() {
+    for option in ["--list-shapers", "--list-font-funcs", "--list-face-loaders"] {
+        assert_eq!(run_str(&[option], b"").0, 0, "{option}");
+    }
+    let dir = std::env::var_os("SOFEL_TESTDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/testdata"))
+        .join("harfbuzz/test/shape/data/in-house/tests");
+    let Ok(tests) = std::fs::read_to_string(dir.join("simple.tests")) else {
+        assert!(std::env::var_os("SOFEL_REQUIRE_TESTDATA").is_none());
+        return;
+    };
+    // The lines as run-tests.py writes them: the font, `--unicodes`, the
+    // options and the extra options, joined with `;`.
+    let (input, expected): (Vec<String>, Vec<String>) = tests
+        .lines()
+        .filter(|l| !l.is_empty() && !l.starts_with('#') && !l.starts_with('@'))
+        .map(|l| {
+            let fields: Vec<&str> = l.split(';').collect();
+            let font = dir.join(fields[0]);
+            let cmd: Vec<String> = [font.to_str().unwrap(), "--unicodes", fields[2]]
+                .into_iter()
+                .map(str::to_string)
+                .chain(fields[1].split_whitespace().map(str::to_string))
+                .chain(
+                    [
+                        "--face-loader=ot",
+                        "--font-funcs=ot",
+                        "--verify",
+                        "--unsafe-to-concat",
+                        "--safe-to-insert-tatweel",
+                    ]
+                    .map(str::to_string),
+                )
+                .collect();
+            (cmd.join(";") + "\n", fields[3].to_string() + "\n")
+        })
+        .unzip();
+    assert!(!input.is_empty());
+    let (code, out, err) = run_str(&["--batch"], input.concat().as_bytes());
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(String::from_utf8(out).unwrap(), expected.concat());
+}

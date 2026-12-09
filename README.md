@@ -39,11 +39,13 @@ You can also build and run the individual commands from a checkout.
 ```sh
 cargo run --release --bin sofel-shape -- font.ttf 'Hello'
 cargo run --release --bin sofel-shape -- --direction=ttb --features=vrt2 --output-format=json --text-file=ja.txt font.otf
+cargo run --release --bin sofel-shape -- --font-file=font.ttf 'Hello' -o out.json
 cargo run --release --bin sofel-render -- --ppem 48 --char U+0041 font.ttf > a.pgm
 cargo run --release --bin sofel-subset -- --font-file=font.ttf --unicodes=41-5A -o subset.ttf
 cargo run --release --bin sofel-validate -- --json font.ttf
 ```
 
+`sofel-shape` also accepts `hb-shape`'s `--font-file`, `-o`, `-n`, `--batch`, `--version`, and `--list-*` options ([ADR 0190](docs/adr/0190-sofel-shape-remaining-options.md)).
 Each command documents its arguments with `--help`. The [command specification](docs/specifications/interfaces.md#道具) covers exit codes, input formats, and output conventions. To build the font gallery, run `sh scripts/render-font-gallery.sh` and open `target/font-gallery/index.html`.
 
 ## Use the library

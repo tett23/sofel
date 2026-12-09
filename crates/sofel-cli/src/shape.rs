@@ -13,6 +13,7 @@
 //! The conformance tests call [`run_with_input`] instead of starting a
 //! process.
 
+use std::cell::RefCell;
 use std::ffi::OsString;
 use std::io::{BufRead, Read, Write};
 
@@ -34,11 +35,22 @@ use sofel_shape::{
 /// The usage text, printed for `--help` and after a usage error.
 pub const HELP: &str = "\
 usage: sofel-shape [OPTION...] FONT-FILE [TEXT]
+       sofel-shape [OPTION...] --font-file=FONT-FILE [TEXT]
+       sofel-shape --batch
 
 Shapes text with a font as HarfBuzz 15.1.0's hb-shape does and writes
 the glyphs in hb-shape's text or JSON form, one line of output per line
 of text. Without TEXT, --text, --text-file or --unicodes, the text is
 read from standard input.
+
+With --batch as the only argument, each line of standard input is a
+command line, its arguments separated by `;`.
+
+Information:
+  --version                     the version
+  --list-shapers                the shapers (ot, fallback)
+  --list-font-funcs             the font functions (ot)
+  --list-face-loaders           the face loaders (ot)
 
 Text:
   --text=STRING                 the text
@@ -61,6 +73,8 @@ Features:
   --features=LIST               comma-separated features (`kern,-liga`)
 
 Font:
+  --font-file=FILE              the font (`-` for stdin); TEXT is then
+                                the first positional argument
   -y, --face-index=N            the font in a collection (default 0)
   --font-size=N[,M]|upem        the scale (default: upem, font units)
   --font-ppem=N[,M]             the pixels per em (default 0, none)
@@ -72,6 +86,7 @@ Font:
   --font-grade=X[,Y]            synthetic bold without advance growth
   --font-funcs=NAME             accepted and ignored
   --face-loader=NAME            accepted and ignored
+  --ft-load-flags=INT           accepted and ignored
 
 Buffer:
   --bot, --eot                  beginning and end of paragraph
@@ -89,19 +104,24 @@ Buffer:
   --glyphs                      the text is a glyph string to rewrite
   --shaper=ot|fallback, --shapers=LIST
                                 the shaper (default: ot)
+  -n, --num-iterations=N        shape each line N times (default 1)
 
 Output:
+  -o, --output-file=FILE        write to FILE (`-` for stdout); the
+                                format follows its extension
   -O, --output-format=text|json
   --no-glyph-names, --no-positions, --no-advances, --no-clusters
   --ned                         no clusters and no advances
   --show-text, --show-unicode, --show-line-num
+  --verbose                     all three of the above
   --show-flags, --show-extents
 
 Exit status:
   0  the text was shaped
-  1  the font or the text file cannot be read
+  1  the font or the text file cannot be read, or the output file
+     cannot be opened
   2  wrong usage, or an option sofel-shape does not support
-     (other shapers, ...)
+     (other shapers, --trace, --sub-font, --justify-to, ...)
   3  shaping failed (--verify found a problem)
 ";
 
@@ -163,6 +183,10 @@ struct Options {
     show_line_num: bool,
     show_extents: bool,
     show_flags: bool,
+    /// `-n`: how many times each line is shaped (ADR 0190).
+    num_iterations: u32,
+    /// `-o`: the file the output goes to; `-` or none is standard output.
+    output_file: Option<OsString>,
 }
 
 impl Default for Options {
@@ -214,6 +238,8 @@ impl Default for Options {
             show_line_num: false,
             show_extents: false,
             show_flags: false,
+            num_iterations: 1,
+            output_file: None,
         }
     }
 }
@@ -409,7 +435,6 @@ const OPTIONS: &[(&str, Option<u8>, Kind)] = &[
     ),
     ("show-flags", None, Kind::Flag(|o| o.show_flags = true)),
     ("show-extents", None, Kind::Flag(|o| o.show_extents = true)),
-    // hb-shape's options sofel-shape does not have.
     (
         "variations",
         None,
@@ -433,20 +458,65 @@ const OPTIONS: &[(&str, Option<u8>, Kind)] = &[
     ("font-slant", None, Kind::Value(set_font_slant)),
     ("font-bold", None, Kind::Value(set_font_bold)),
     ("font-grade", None, Kind::Value(set_font_grade)),
-    ("ft-load-flags", None, Kind::Unsupported),
+    // ADR 0190: only FreeType's font functions read the flags, and
+    // sofel's are `ot`; the value must still be an integer.
+    (
+        "ft-load-flags",
+        None,
+        Kind::Value(|_, v| glib_int("ft-load-flags", v).map(|_| ())),
+    ),
+    (
+        "font-file",
+        None,
+        Kind::Value(|o, v| {
+            o.font_file = Some(os_string(v));
+            Ok(())
+        }),
+    ),
+    (
+        "num-iterations",
+        Some(b'n'),
+        Kind::Value(set_num_iterations),
+    ),
+    (
+        "output-file",
+        Some(b'o'),
+        Kind::Value(|o, v| {
+            o.output_file = Some(os_string(v));
+            Ok(())
+        }),
+    ),
+    (
+        "verbose",
+        None,
+        Kind::Flag(|o| {
+            o.show_text = true;
+            o.show_unicode = true;
+            o.show_line_num = true;
+        }),
+    ),
+    // hb-shape's options sofel-shape does not have (ADR 0020, ADR 0190).
     ("sub-font", None, Kind::Unsupported),
-    ("font-file", None, Kind::Unsupported),
-    ("list-shapers", None, Kind::Unsupported),
-    ("list-font-funcs", None, Kind::Unsupported),
-    ("list-face-loaders", None, Kind::Unsupported),
-    ("num-iterations", Some(b'n'), Kind::Unsupported),
-    ("output-file", Some(b'o'), Kind::Unsupported),
     ("trace", Some(b'V'), Kind::Unsupported),
-    ("verbose", None, Kind::Unsupported),
     ("justify-to", None, Kind::Unsupported),
+    // `--batch` works only as the only argument (`batch_main`).
     ("batch", None, Kind::Unsupported),
-    ("version", None, Kind::Unsupported),
 ];
+
+/// The options that print fixed lines and end with 0 whatever the other
+/// arguments are (ADR 0190): `--list-shapers`, `--list-font-funcs`,
+/// `--list-face-loaders` and `--version`. The first one given wins.
+fn listing(args: &[OsString]) -> Option<String> {
+    args.iter().find_map(|a| match a.as_encoded_bytes() {
+        b"--list-shapers" => Some("ot\nfallback\n".to_string()),
+        b"--list-font-funcs" | b"--list-face-loaders" => Some("ot\n".to_string()),
+        b"--version" => Some(format!(
+            "sofel-shape (sofel) {}\n",
+            env!("CARGO_PKG_VERSION")
+        )),
+        _ => None,
+    })
+}
 
 /// A usage error: the message, printed with the usage text.
 struct Usage(String);
@@ -524,7 +594,11 @@ fn parse(args: &[OsString]) -> Result<Option<Options>, Usage> {
         }
     }
     let mut positional = positional.into_iter();
-    o.font_file = positional.next();
+    // With `--font-file`, the first positional argument is the text
+    // (`collect_rest`).
+    if o.font_file.is_none() {
+        o.font_file = positional.next();
+    }
     if let Some(t) = positional.next() {
         if o.text.is_some() || o.text_file.is_some() {
             return Err(Usage("Too many arguments on the command line".into()));
@@ -541,6 +615,15 @@ fn parse(args: &[OsString]) -> Result<Option<Options>, Usage> {
         return Err(Usage("Only one of text and text-file can be set".into()));
     }
     Ok(Some(o))
+}
+
+/// `-n`: a GLib integer, at least 1 (ADR 0190).
+fn set_num_iterations(o: &mut Options, v: &[u8]) -> Result<(), String> {
+    o.num_iterations = u32::try_from(glib_int("num-iterations", v)?)
+        .ok()
+        .filter(|&n| n >= 1)
+        .ok_or_else(|| "--num-iterations must be at least 1".to_string())?;
+    Ok(())
 }
 
 /// `parse_text`.
@@ -1060,10 +1143,72 @@ pub fn run_with_input(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> i32 {
+    if let [only] = args
+        && only == "--batch"
+    {
+        return batch(input, out, err);
+    }
+    run_line(args, input, out, err)
+}
+
+/// `--batch` (ADR 0190): each line of `input` is a command line
+/// ([`crate::batch`]); the outputs follow one another with no status
+/// line. A usage error (2) ends the batch, as HarfBuzz's `fail` ends
+/// `hb-shape`; otherwise the status is the largest one.
+fn batch(input: &mut dyn BufRead, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
+    let stdin = RefCell::new(input);
+    let mut ret = 0;
+    while let Some(args) = crate::batch::next_args(&stdin) {
+        let args: Vec<OsString> = args.into_iter().map(OsString::from).collect();
+        let code = run_line(&args, &mut **stdin.borrow_mut(), out, err);
+        let _ = out.flush();
+        if code == 2 {
+            return code;
+        }
+        ret = ret.max(code);
+    }
+    ret
+}
+
+/// One command line: the fixed listings first, then shaping.
+fn run_line(
+    args: &[OsString],
+    input: &mut dyn BufRead,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> i32 {
+    if let Some(lines) = listing(args) {
+        let _ = out.write_all(lines.as_bytes());
+        return 0;
+    }
+    shape_lines(args, input, out, err)
+}
+
+/// The output format `-o FILE` gives without `--output-format`: the
+/// bytes after the last `.`, compared as HarfBuzz compares format names
+/// (the first four, ignoring case); JSON for `json`, text otherwise.
+fn format_from_file_name(file: &OsString) -> SerializeFormat {
+    let bytes = file.as_encoded_bytes();
+    bytes
+        .iter()
+        .rposition(|&c| c == b'.')
+        .and_then(|i| bytes.get(i.saturating_add(1)..))
+        .and_then(SerializeFormat::from_name)
+        .filter(|&f| f == SerializeFormat::Json)
+        .unwrap_or(SerializeFormat::Text)
+}
+
+/// Parses `args` and shapes the text.
+fn shape_lines(
+    args: &[OsString],
+    input: &mut dyn BufRead,
+    stdout: &mut dyn Write,
+    err: &mut dyn Write,
+) -> i32 {
     let o = match parse(args) {
         Ok(Some(o)) => o,
         Ok(None) => {
-            let _ = out.write_all(HELP.as_bytes());
+            let _ = stdout.write_all(HELP.as_bytes());
             return 0;
         }
         Err(Usage(e)) => {
@@ -1074,8 +1219,9 @@ pub fn run_with_input(
             return 2;
         }
     };
+    let output_file = o.output_file.as_ref().filter(|f| *f != "-");
     let format = match &o.output_format {
-        None => Some(SerializeFormat::Text),
+        None => Some(output_file.map_or(SerializeFormat::Text, format_from_file_name)),
         Some(f) if f.is_empty() => None,
         Some(f) => match SerializeFormat::from_name(f) {
             Some(f) => Some(f),
@@ -1092,6 +1238,19 @@ pub fn run_with_input(
     let fail = |err: &mut dyn Write, msg: String| {
         let _ = writeln!(err, "sofel-shape: {msg}");
         1
+    };
+    // `-o` is opened before the font is read, as `output_options_t`
+    // opens it while parsing.
+    let mut file = match output_file.map(std::fs::File::create).transpose() {
+        Ok(f) => f.map(std::io::BufWriter::new),
+        Err(e) => {
+            let name = output_file.map(|f| f.to_string_lossy()).unwrap_or_default();
+            return fail(err, format!("Cannot open output file `{name}': {e}"));
+        }
+    };
+    let out: &mut dyn Write = match file.as_mut() {
+        Some(f) => f,
+        None => stdout,
     };
     let font_file = o.font_file.clone().unwrap_or_default();
     let data = if font_file == "-" {
@@ -1195,6 +1354,9 @@ pub fn run_with_input(
         if out.write_all(&text_out).is_err() {
             return fail(err, "cannot write the output".into());
         }
+    }
+    if out.flush().is_err() {
+        return fail(err, "cannot write the output".into());
     }
     if failed { 3 } else { 0 }
 }
@@ -1319,6 +1481,8 @@ fn line_output<'a>(
             Shaper::Fallback => shape_fallback(instance, &cx.scale, &props, b),
         }
     };
+    // `-n`: the earlier results are dropped, only the last is written.
+    (1..o.num_iterations).for_each(|_| drop(shape_one(buffer.clone())));
     let text = o.verify.then(|| buffer.clone());
     let mut glyphs = shape_one(buffer);
     if let Some(text) = text
