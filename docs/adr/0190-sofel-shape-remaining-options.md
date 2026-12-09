@@ -1,6 +1,6 @@
 # ADR 0190: sofel-shape で、hb-shape の残りのオプションを受け付ける
 
-Status: accepted-pending
+Status: accepted
 
 ## 文脈
 

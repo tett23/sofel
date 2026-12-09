@@ -724,6 +724,40 @@ pub enum Kind {
         /// The operator (`0x0C00 | b` for `12 b`).
         operator: u32,
     },
+    /// A field of an AAT table holds a value that FreeType's gxvalid
+    /// rejects at its default level (ADR 0192).
+    AatInvalidValue {
+        /// The value found.
+        found: u32,
+    },
+    /// A field of an AAT table holds a value that only the stricter
+    /// levels of gxvalid reject; reading is not affected (ADR 0192).
+    AatStrictValue {
+        /// The value found.
+        found: u32,
+    },
+    /// An AAT table refers to a `name` ID that the `name` table does not
+    /// have, or one outside the range the table allows (ADR 0192).
+    NameIdMissing {
+        /// The name ID.
+        name_id: u32,
+    },
+    /// An AAT control point is not below the number of points of the
+    /// glyph's outline (ADR 0192).
+    ControlPointOutOfRange {
+        /// The glyph id.
+        glyph: u32,
+        /// The control point.
+        point: u32,
+        /// The number of points.
+        count: u32,
+    },
+    /// Two parts of an AAT table that must not share bytes overlap
+    /// (ADR 0192).
+    SubtablesOverlap {
+        /// The offset of the later part.
+        offset: u32,
+    },
 }
 
 /// Why the interval check of a CFF glyph that runs `random` cannot
@@ -852,7 +886,11 @@ impl Kind {
             | WorkLimitExceeded
             | LayerIndexOutOfRange { .. }
             | ExtenderGlyphOutOfRange { .. }
-            | CffRandomSubroutineOutOfRange { .. } => Severity::Error,
+            | CffRandomSubroutineOutOfRange { .. }
+            | AatInvalidValue { .. }
+            | NameIdMissing { .. }
+            | ControlPointOutOfRange { .. }
+            | SubtablesOverlap { .. } => Severity::Error,
             RecordsNotSorted { .. }
             | DuplicateTable { .. }
             | ChecksumMismatch { .. }
@@ -885,7 +923,8 @@ impl Kind {
             | CoverageDuplicate { .. }
             | ColorIndexOutOfRange { .. }
             | CffRandomUnchecked { .. }
-            | CffRandomOperandRejected { .. } => Severity::Warning,
+            | CffRandomOperandRejected { .. }
+            | AatStrictValue { .. } => Severity::Warning,
             UnknownConditionFormat { .. } | LayoutTableDiscarded { .. } => Severity::Warning,
         }
     }
@@ -920,6 +959,11 @@ impl Kind {
             RangeOffsetFfff { .. } => "range_offset_ffff",
             GlyphIdOutOfRange { .. } => "glyph_id_out_of_range",
             ExtenderGlyphOutOfRange { .. } => "extender_glyph_out_of_range",
+            AatInvalidValue { .. } => "aat_invalid_value",
+            AatStrictValue { .. } => "aat_strict_value",
+            NameIdMissing { .. } => "name_id_missing",
+            ControlPointOutOfRange { .. } => "control_point_out_of_range",
+            SubtablesOverlap { .. } => "subtables_overlap",
             GroupsNotSorted { .. } => "groups_not_sorted",
             CodepointOutOfRange { .. } => "codepoint_out_of_range",
             SelectorsNotSorted { .. } => "selectors_not_sorted",
@@ -1025,6 +1069,8 @@ impl Kind {
             }
             UnknownVersion { found }
             | UnknownFormat { found }
+            | AatInvalidValue { found }
+            | AatStrictValue { found }
             | UnknownConditionFormat { found }
             | WeightClassOutOfRange { found }
             | FsSelectionConflict { found }
@@ -1084,6 +1130,17 @@ impl Kind {
             | EmptyInputSequence
             | WorkLimitExceeded
             | LayoutTableDiscarded { .. } => {}
+            NameIdMissing { name_id } => f("name_id", Uint(name_id)),
+            ControlPointOutOfRange {
+                glyph,
+                point,
+                count,
+            } => {
+                f("glyph", Uint(glyph));
+                f("point", Uint(point));
+                f("count", Uint(count));
+            }
+            SubtablesOverlap { offset } => f("offset", Uint(offset)),
             DuplicateTable { tag } => f("tag", DetailValue::Tag(tag)),
             ChecksumMismatch { stored, computed } => {
                 f("stored", Uint(stored));
@@ -1697,6 +1754,24 @@ impl fmt::Display for Kind {
                 write!(f, "layer index {index} is not below the {count} layers")
             }
             LayoutTableDiscarded { table } => write!(f, "shaping ignores the {table} table after sanitization failed"),
+            AatInvalidValue { found } => write!(f, "value {found:#x} is not allowed here"),
+            AatStrictValue { found } => {
+                write!(f, "value {found:#x} is rejected by a stricter validation level")
+            }
+            NameIdMissing { name_id } => {
+                write!(f, "name ID {name_id} is not in the name table or not allowed here")
+            }
+            ControlPointOutOfRange {
+                glyph,
+                point,
+                count,
+            } => write!(
+                f,
+                "glyph {glyph}: control point {point} is not below its {count} points"
+            ),
+            SubtablesOverlap { offset } => {
+                write!(f, "the part at offset {offset} overlaps another part")
+            }
             WorkLimitExceeded => {
                 f.write_str("validation stopped: too many offsets for the size of the table, or too many problems")
             }
