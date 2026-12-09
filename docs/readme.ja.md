@@ -219,7 +219,16 @@ cargo run --release --bin sofel-shape -- --variations=wght=700 --text=Hello vari
 
 AAT の `morx` と旧 `mort` による非文脈置換、並べ替え、マークしたグリフと現在のグリフの文脈置換、挿入、合字に対応する。`feat` を持つフォントでは、指定した OpenType 機能を AAT のセレクターへ変換し、クラスタの範囲ごとに置換を選ぶ。`ltag` を持つフォントでは、指定言語に対応する `morx` の置換を選ぶ。AAT 置換を選ぶ文字体系では、専用の OT シェーパーを HarfBuzz の `dumber` に切り替える。`kerx` の形式 6 によるクラスカーニングと、旧 `kern` の形式 0〜3 に対応する。旧 `kern` では、グリフ対、状態機械、クラスによる位置調整にも対応する。
 `--font-ptem` でポイントサイズを指定すると、`STAT` と `trak` を持つフォントではそのサイズに応じて字間を調整する。
-`--variations` は軸のタグと設計座標を、`--named-instance` は0から数える名前つきインスタンスを指定する（[ADR 0027](adr/0027-variable-fonts.md)）。言語は `--language`、無ければ `--default-language` で、どちらも無ければ「言語なし」とする（`hb-shape` は `$LANG` を読む）。終了コードは、成功が0、フォントか文字列のファイルを読めなければ1、使い方の誤りと解釈しないオプション（`--font-bold` など）が2、`--verify` の検査の失敗が3。オプションの一覧は `sofel-shape --help` で示す。
+`--variations` は軸のタグと設計座標を、`--named-instance` は0から数える名前つきインスタンスを指定する（[ADR 0027](adr/0027-variable-fonts.md)）。言語は `--language`、無ければ `--default-language` で、どちらも無ければ「言語なし」とする（`hb-shape` は `$LANG` を読む）。終了コードは、成功が0、フォントか文字列のファイルを読めないか `-o` のファイルを開けなければ1、使い方の誤りと解釈しないオプション（`--trace` など）が2、`--verify` の検査の失敗が3。オプションの一覧は `sofel-shape --help` で示す。
+
+`hb-shape` の `--font-file`、`-o`、`-n`、`--verbose`、`--ft-load-flags`、`--batch`、`--version`、`--list-shapers`、`--list-font-funcs`、`--list-face-loaders` も受け付ける（[ADR 0190](adr/0190-sofel-shape-remaining-options.md)）。
+`--batch` は、標準入力の各行を `;` で区切った引数として行ごとに形にし、出力をつなげて書く。
+`--list-font-funcs` と `--list-face-loaders` は `ot` だけを書き、`--ft-load-flags` の値は使わない。
+
+```sh
+printf '%s\n' 'font.ttf;--unicodes;U+0041,U+0056' | cargo run --release --bin sofel-shape -- --batch
+```
+
 ### `sofel-paint`
 
 可変フォントの色の描画には、たとえば `--variations=wght=500` を指定する。`--named-instance=0` は先頭の名前つきインスタンスを選ぶ。FreeTypeの輪郭とラスタライズでは、FreeTypeが末尾に補った既定インスタンスの番号も指定できる。

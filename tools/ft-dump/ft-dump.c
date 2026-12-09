@@ -323,11 +323,32 @@
  *                                       JSTF; 0 when FreeType accepts it)
  *   end
  *
+ * Usage: ft-dump --gxvalid FILE
+ *
+ * Validates the AAT tables of ADR 0192 with gxvalid. Each of feat bsln
+ * trak just mort morx kern opbd prop lcar that a face has with a nonzero
+ * length is validated on its own, with FT_TrueTypeGX_Validate and that
+ * table's flag; FreeType treats a table of length 0 as missing. For
+ * each face, `face` and `error` as above, then:
+ *
+ *   gxvalid <tag> <error>               (one line per table, in the order
+ *                                       above; 0 when gxvalid accepts it)
+ *   ckern <error>                       (when kern is validated:
+ *                                       FT_ClassicKern_Validate with
+ *                                       FT_VALIDATE_CKERN, recorded only)
+ *
+ * Each call runs in a child process; <error> is `timeout` when it does
+ * not return within 20 seconds and `crash` when the child dies otherwise.
+ *   end
+ *
  * Exit status: 0 on success, 1 when FreeType cannot be initialized or
  * the file cannot be opened at all, 2 on wrong usage.
  */
 
 #include <limits.h>
+#include <signal.h>
+#include <sys/wait.h>
+#include <unistd.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -349,6 +370,7 @@
 #include FT_TYPE1_TABLES_H
 #include FT_PARAMETER_TAGS_H
 #include FT_OPENTYPE_VALIDATE_H
+#include FT_GX_VALIDATE_H
 #include FT_COLOR_H
 #include FT_OTSVG_H
 #include <freetype/internal/cffotypes.h>
@@ -2062,6 +2084,118 @@ static int otvalid(const char *path)
   return 0;
 }
 
+/* The tables gxvalid validates, with their flags, in gxv_validate's order. */
+static const struct {
+  const char *tag;
+  FT_UInt flag;
+} gx_tables[] = {
+  {"feat", FT_VALIDATE_feat}, {"bsln", FT_VALIDATE_bsln},
+  {"trak", FT_VALIDATE_trak}, {"just", FT_VALIDATE_just},
+  {"mort", FT_VALIDATE_mort}, {"morx", FT_VALIDATE_morx},
+  {"kern", FT_VALIDATE_kern}, {"opbd", FT_VALIDATE_opbd},
+  {"prop", FT_VALIDATE_prop}, {"lcar", FT_VALIDATE_lcar},
+};
+
+/*
+ * One gxvalid call (`ckern` without a tag: FT_ClassicKern_Validate) in a
+ * child process: gxvalid loops without end on some tables (a format 2 or
+ * 4 lookup segment that ends at glyph 0xFFFF) and dereferences a null
+ * pointer on others (a format 1 bsln with a value), so the child gets
+ * GX_SECONDS seconds, and the line then says `timeout`, or `crash` when
+ * the child dies otherwise.
+ */
+#define GX_SECONDS 20
+
+static void gx_run(FT_Face face, const char *what, const char *tag,
+                   FT_UInt flag)
+{
+  pid_t pid;
+  int status = 0;
+
+  fflush(stdout);
+  pid = fork();
+  if (pid == 0) {
+    FT_Error error;
+
+    alarm(GX_SECONDS);
+    if (tag) {
+      FT_Bytes tables[FT_VALIDATE_GX_LENGTH];
+      FT_UInt k;
+
+      for (k = 0; k < FT_VALIDATE_GX_LENGTH; k++)
+        tables[k] = NULL;
+      error = FT_TrueTypeGX_Validate(face, flag, tables,
+                                     FT_VALIDATE_GX_LENGTH);
+      printf("%s %s %d\n", what, tag, (int)error);
+    } else {
+      FT_Bytes ckern = NULL;
+
+      error = FT_ClassicKern_Validate(face, flag, &ckern);
+      printf("%s %d\n", what, (int)error);
+    }
+    fflush(stdout);
+    _exit(0);
+  }
+  if (pid < 0 || waitpid(pid, &status, 0) != pid || !WIFEXITED(status) ||
+      WEXITSTATUS(status) != 0) {
+    const char *how = WIFSIGNALED(status) && WTERMSIG(status) == SIGALRM
+                          ? "timeout"
+                          : "crash";
+
+    if (tag)
+      printf("%s %s %s\n", what, tag, how);
+    else
+      printf("%s %s\n", what, how);
+  }
+}
+
+static int gxvalid(const char *path)
+{
+  FT_Library library;
+  FT_Face face;
+  FT_Long num_faces, i;
+  FT_Error error;
+
+  if (FT_Init_FreeType(&library) != 0) {
+    fprintf(stderr, "ft-dump: cannot initialize FreeType\n");
+    return 1;
+  }
+  error = FT_New_Face(library, path, -1, &face);
+  if (error != 0) {
+    fprintf(stderr, "ft-dump: %s: FreeType error %d\n", path, (int)error);
+    FT_Done_FreeType(library);
+    return 1;
+  }
+  num_faces = face->num_faces;
+  FT_Done_Face(face);
+  for (i = 0; i < num_faces; i++) {
+    size_t t;
+
+    printf("face %ld\n", (long)i);
+    error = FT_New_Face(library, path, i, &face);
+    if (error != 0) {
+      printf("error %d\nend\n", (int)error);
+      continue;
+    }
+    for (t = 0; t < sizeof gx_tables / sizeof gx_tables[0]; t++) {
+      const char *tag = gx_tables[t].tag;
+      FT_ULong len = 0;
+
+      if (FT_Load_Sfnt_Table(face, FT_MAKE_TAG(tag[0], tag[1], tag[2], tag[3]),
+                             0, NULL, &len) != 0 ||
+          len == 0)
+        continue;
+      gx_run(face, "gxvalid", tag, gx_tables[t].flag);
+      if (gx_tables[t].flag == FT_VALIDATE_kern)
+        gx_run(face, "ckern", NULL, FT_VALIDATE_CKERN);
+    }
+    printf("end\n");
+    FT_Done_Face(face);
+  }
+  FT_Done_FreeType(library);
+  return 0;
+}
+
 /*
  * Raw glyph slot before rendering, for ADR 0064 invariant 1.
  * --color adds FT_LOAD_COLOR and reports the format; SVG slots also report
@@ -2529,13 +2663,15 @@ int main(int argc, char **argv)
     return mono_outline(argv[2]);
   if (argc == 3 && strcmp(argv[1], "--otvalid") == 0)
     return otvalid(argv[2]);
+  if (argc == 3 && strcmp(argv[1], "--gxvalid") == 0)
+    return gxvalid(argv[2]);
   if (argc == 3 && strcmp(argv[1], "--metrics") == 0) {
     metrics_mode = 1;
     argv[1] = argv[2];
     argc = 2;
   }
   if (argc != 2) {
-    fprintf(stderr, "usage: ft-dump FILE | ft-dump --hint-slot PPEM GLYPH ENGINE TARGET [--color] [--no-svg] FILE | ft-dump --auto-style GLYPH FILE | ft-dump --auto-styles [--variations=TAG=value,...] FILE | ft-dump --auto-hint FIRST_PPEM LAST_PPEM TARGET [--variations=TAG=value,...] FILE | ft-dump --native-hint FIRST_PPEM LAST_PPEM TARGET [--variations=TAG=value,...] [--face=N] [--glyph-step=N] FILE | ft-dump --advances [--named-instance=N] [--variations=TAG=value,...] FILE | ft-dump --glyph-metrics [--named-instance=N | --variations=TAG=value,...] FILE | ft-dump --calc | ft-dump --outline SIZE FILE | ft-dump --stroke SIZE GLYPH RADIUS JOIN MITER BORDER FILE | ft-dump --sampled-outline SIZE FILE PLAN | ft-dump --sampled-outline-var SIZE FILE PLAN TAG=value[,TAG=value...] | ft-dump --raster PPEM [--color|--lcd|--lcd-v|--mono|--sdf|--bitmap-sdf] FILE | ft-dump --cid FILE | ft-dump --ps-info FILE | ft-dump --cff2-private FILE | ft-dump --mono-outline FLAGS < OUTLINE | ft-dump --otvalid FILE | ft-dump --colr FILE | ft-dump --sbit FILE\n");
+    fprintf(stderr, "usage: ft-dump FILE | ft-dump --hint-slot PPEM GLYPH ENGINE TARGET [--color] [--no-svg] FILE | ft-dump --auto-style GLYPH FILE | ft-dump --auto-styles [--variations=TAG=value,...] FILE | ft-dump --auto-hint FIRST_PPEM LAST_PPEM TARGET [--variations=TAG=value,...] FILE | ft-dump --native-hint FIRST_PPEM LAST_PPEM TARGET [--variations=TAG=value,...] [--face=N] [--glyph-step=N] FILE | ft-dump --advances [--named-instance=N] [--variations=TAG=value,...] FILE | ft-dump --glyph-metrics [--named-instance=N | --variations=TAG=value,...] FILE | ft-dump --calc | ft-dump --outline SIZE FILE | ft-dump --stroke SIZE GLYPH RADIUS JOIN MITER BORDER FILE | ft-dump --sampled-outline SIZE FILE PLAN | ft-dump --sampled-outline-var SIZE FILE PLAN TAG=value[,TAG=value...] | ft-dump --raster PPEM [--color|--lcd|--lcd-v|--mono|--sdf|--bitmap-sdf] FILE | ft-dump --cid FILE | ft-dump --ps-info FILE | ft-dump --cff2-private FILE | ft-dump --mono-outline FLAGS < OUTLINE | ft-dump --otvalid FILE | ft-dump --gxvalid FILE | ft-dump --colr FILE | ft-dump --sbit FILE\n");
     return 2;
   }
   if (FT_Init_FreeType(&library) != 0) {

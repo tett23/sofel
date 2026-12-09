@@ -52,13 +52,13 @@ files="
   base/ftsystem.c base/ftinit.c base/ftdebug.c base/ftbase.c base/ftstroke.c
   base/ftbbox.c base/ftglyph.c base/ftbitmap.c base/ftmm.c
   base/fttype1.c base/ftgasp.c base/ftbdf.c base/ftcid.c base/ftpfr.c
-  base/ftwinfnt.c base/ftfstype.c base/ftotval.c
+  base/ftwinfnt.c base/ftfstype.c base/ftotval.c base/ftgxval.c
   sfnt/sfnt.c truetype/truetype.c cff/cff.c cid/type1cid.c
   type1/type1.c type42/type42.c pfr/pfr.c winfonts/winfnt.c
   pcf/pcf.c bdf/bdf.c psaux/psaux.c psnames/psnames.c
   pshinter/pshinter.c autofit/autofit.c smooth/smooth.c
   raster/raster.c sdf/sdf.c svg/svg.c gzip/ftgzip.c lzw/ftlzw.c
-  otvalid/otvalid.c
+  otvalid/otvalid.c gxvalid/gxvalid.c
 "
 
 sources=
@@ -92,7 +92,7 @@ if [ "$mode" = "--harfbuzz" ]; then
   # Compile FreeType and the driver as C, then link the HarfBuzz object
   # with the C++ linker to include its runtime on each host.
   # shellcheck disable=SC2086 # $sources and $extra are paths without spaces
-  "$cxx" -O2 -w -DFT2_BUILD_LIBRARY -DSOFEL_FT_DUMP_SVG \
+  "$cxx" -O2 -w -DFT2_BUILD_LIBRARY -DSOFEL_FT_DUMP_SVG -DSOFEL_FT_DUMP_GXVALID \
     '-DFT_CONFIG_MODULES_H=<ftmodule.h>' \
     -I "$here" -I "$src/include" "$@" -x c \
     "$driver" $sources -x none $extra "$hb_obj" $png_flags \
@@ -100,7 +100,7 @@ if [ "$mode" = "--harfbuzz" ]; then
 else
   # shellcheck disable=SC2086 # $sources and $extra are paths without spaces
   "$cc" -O2 -w \
-    -DFT2_BUILD_LIBRARY -DSOFEL_FT_DUMP_SVG \
+    -DFT2_BUILD_LIBRARY -DSOFEL_FT_DUMP_SVG -DSOFEL_FT_DUMP_GXVALID \
     '-DFT_CONFIG_MODULES_H=<ftmodule.h>' \
     -I "$here" -I "$src/include" \
     "$driver" $sources $extra $png_flags "$@" \

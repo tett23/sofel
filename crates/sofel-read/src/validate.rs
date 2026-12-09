@@ -151,11 +151,7 @@ fn sfnt_inner(
         .and_then(|d| Maxp::new(d, CountWidth::U24).ok())
         .map(|m| m.num_glyphs());
 
-    if let Some(data) = table(sfnt, crate::kerx::TAG)
-        && let Err(d) = crate::kerx::Kerx::new(data, glyphs_wide.or(glyphs_narrow).unwrap_or(0))
-    {
-        report(d);
-    }
+    aat_tables(sfnt, glyphs_wide.or(glyphs_narrow), report);
     let pairs = [
         (hhea::TAG, hmtx::TAG, CountWidth::U16, glyphs_narrow),
         (
@@ -312,6 +308,99 @@ fn validate_jstf(sfnt: &Sfnt<'_>, glyphs: Option<u32>, report: &mut dyn FnMut(Di
             .map_or(0, |l| l.len())
     };
     jstf::validate(d, lookups(gsub::TAG), lookups(gpos::TAG), glyphs, report);
+}
+
+type AatValidator = fn(&[u8], &crate::aat_validate::AatFace<'_>, &mut dyn FnMut(Diagnostic));
+
+/// The AAT tables (ADR 0192): `kerx`, and the tables FreeType's gxvalid
+/// checks. A table of length 0 is missing, as in FreeType. Kept out of
+/// `sfnt_inner` for the same reason as [`validate_jstf`].
+#[inline(never)]
+fn aat_tables(sfnt: &Sfnt<'_>, glyphs: Option<u32>, report: &mut dyn FnMut(Diagnostic)) {
+    let present = |tag| table(sfnt, tag).filter(|d| !d.is_empty());
+    let num_glyphs = glyphs.unwrap_or(0);
+    if let Some(d) = present(crate::kerx::TAG) {
+        crate::kerx::validate(d, num_glyphs, report);
+    }
+    let extended = table(sfnt, glyf::TAG_WIDE).is_some();
+    let (glyf_tag, loca_tag) = if extended {
+        (glyf::TAG_WIDE, loca::TAG_WIDE)
+    } else {
+        (glyf::TAG, loca::TAG)
+    };
+    let loca_view = table(sfnt, loca_tag)
+        .zip(table(sfnt, head::TAG).and_then(|d| head::Head::new(d).ok()))
+        .and_then(|(bytes, h)| Loca::new(bytes, h.index_to_loc_format()).ok());
+    let glyf_data = table(sfnt, glyf_tag);
+    let points = |glyph: u32| -> Option<u32> {
+        let (g, l) = (glyf_data?, loca_view.as_ref()?);
+        outline_points(g, l, glyph, extended, 0)
+    };
+    let metrics = table(sfnt, hhea::TAG)
+        .and_then(|d| Hhea::new(d, CountWidth::U16).ok())
+        .map(|h| h.number_of_h_metrics());
+    let hmtx_view = table(sfnt, hmtx::TAG)
+        .zip(metrics)
+        .and_then(|(d, m)| hmtx::Hmtx::new(d, m, num_glyphs).ok());
+    let advance = |glyph: u32| -> Option<u32> {
+        hmtx_view
+            .as_ref()?
+            .advance(crate::GlyphId(glyph))
+            .map(u32::from)
+    };
+    let face = crate::aat_validate::AatFace {
+        num_glyphs,
+        name: table(sfnt, name::TAG),
+        points: &points,
+        advance: &advance,
+    };
+    let validators: [(&[u8; 4], AatValidator); 6] = [
+        (b"feat", crate::aat_validate::feat),
+        (b"bsln", crate::aat_validate::bsln),
+        (b"trak", crate::aat_validate::trak),
+        (b"opbd", crate::aat_validate::opbd),
+        (b"prop", crate::aat_validate::prop),
+        (b"lcar", crate::aat_validate::lcar),
+    ];
+    for (tag, validate) in validators {
+        if let Some(d) = present(Tag::new(tag)) {
+            validate(d, &face, report);
+        }
+    }
+}
+
+/// The points of a glyph's outline as FreeType counts them: those of a
+/// simple glyph, the sum of the components' for a composite one.
+fn outline_points(
+    glyf_data: &[u8],
+    loca: &Loca<'_>,
+    glyph: u32,
+    extended: bool,
+    depth: u8,
+) -> Option<u32> {
+    if depth > 8 {
+        return None;
+    }
+    let start = to_usize(loca.offset(to_usize(glyph))?);
+    let end = to_usize(loca.offset(to_usize(glyph).checked_add(1)?)?);
+    let bytes = be::slice_at(glyf_data, start, end.checked_sub(start)?)?;
+    if bytes.is_empty() {
+        return Some(0);
+    }
+    let g = glyf::Glyph::new(bytes).ok()?;
+    if g.number_of_contours() >= 0 {
+        return Some(g.simple().ok()?.num_points());
+    }
+    g.components(extended).try_fold(0u32, |sum, c| {
+        let c = c.ok()?;
+        sum.checked_add(outline_points(
+            glyf_data,
+            loca,
+            c.glyph.0,
+            extended,
+            depth.checked_add(1)?,
+        )?)
+    })
 }
 
 fn axis_count(data: Option<&[u8]>) -> Option<u16> {
