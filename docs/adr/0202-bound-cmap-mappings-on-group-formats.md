@@ -1,6 +1,6 @@
 # ADR 0202: cmap のグループの形式で、対応の列挙の手間を抑える
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
