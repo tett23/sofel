@@ -104,11 +104,13 @@ SVG ページ出力では、空のページ、単字、半透明の重なり、�
     `ft-dump` はFreeTypeのgxvalidのモジュールを入れてビルドし、`feat`、`bsln`、`trak`、`just`、`mort`、`morx`、`kern`、`opbd`、`prop`、`lcar` のうち長さが0でない表ごとに、その表のフラグだけで `FT_TrueTypeGX_Validate` を呼ぶ。
     古い `kern` では `FT_ClassicKern_Validate` の結果も書くが、記録するだけで比べない。
     gxvalidは止まらない表と落ちる表を持つので、呼び出しごとに子のプロセスで20秒まで動かし、終わらなければ `timeout`、落ちれば `crash` と書く。
-    比べるのは、HarfBuzzのテストのフォント、追加のフォント（[ADR 0031](../adr/0031-diverse-font-corpus.md)）、`sofel-read/tests/support/aat_fixture.rs` の境界の17の表である。
+    比べるのは、HarfBuzzのテストのフォント、追加のフォント（[ADR 0031](../adr/0031-diverse-font-corpus.md)）、`sofel-read/tests/support/aat_fixture.rs` の境界の28の表である。
     項目は、gxvalidが拒む表（`timeout` と `crash` を含む）では `<フォント>#<フェイス>:gxvalid:<表>` でsofelが `Error` を報告すること、gxvalidが通す表では `<フォント>#<フェイス>:gxvalid-accepts:<表>` でsofelが `Error` を報告しないことを確かめる。
     期待する失敗は `conformance/expected-failures-gxvalid.txt` に理由とともに書く。
     テストのデータの82の表（`kern` 10、`mort` 1、`morx` 68、`prop` 1、`trak` 2）のうちgxvalidが拒むのは36（`kern` 2、`mort` 1、`morx` 32、`trak` 1）である。
-    期待する失敗は36で、35はsofelにまだ検証器の無い `kern`、`mort`、`morx` の表、1は排他的な機能の偶数の設定を拒むgxvalidの確かめを真似ない境界の表である。
+    期待する失敗は35である。
+    テストのデータの33は、状態表に2つの決まった状態が無いことを拒むもの（19）、`morx` の文脈置換の32ビットの置換表のオフセットを16ビットで読む誤り（11）、鎖の最後の機能が機能を切るかの確かめの誤り（1）、古い `kern` の形式1の状態表を部分表の先頭から読む誤り（1）、終わらないもの（1）である。
+    境界の表の2は、排他的な機能の偶数の設定を拒む確かめと、`morx` の版3を拒む確かめを真似ないものである。
 - テストのデータは、CIでキャッシュが当たったとき `SOFEL_TESTDATA_OFFLINE=1` で取得のスクリプトを走らせ、キャッシュの中身が欠けていれば失敗させる。シェルのスクリプトのテストは `scripts/run-tests.sh` で走らせる。
 - フォント全体と縦書きのメトリクスは、`tools/hb-dump/` の出力と比べる（[ADR 0016](../adr/0016-font-and-vertical-metrics.md)）。`hb-dump` はHarfBuzzの `src/harfbuzz.cc` を取りこむC++の1つの翻訳単位で、`tools/hb-dump/build.sh` でビルドする。FreeTypeとは統合しない。書き出す内容は引数の形（`--metrics` など）で選び、形ごとに関数を1つ足して広げる。
   - 拡大縮小は、(`upem`, `upem`)、(2 `upem`, 2 `upem`)、(`upem` / 2, `upem` / 2)、(768, 768)、(−`upem`, −`upem`)、(768, −1536) の6つ。
