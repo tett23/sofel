@@ -18,3 +18,11 @@ HarfBuzz の参照出力を置く `tests/data/` とは分けて置く。
 CI の artifact は保持の期限で消えるので、このファイルを入力の記録とする。
 このフォントの glyf と GLYF の記録の範囲はファイルの外を指し、loca の記録は無く、head の `indexToLocFormat` は 1 である。
 `tests/adr0195.rs` が、出力の head の `indexToLocFormat` が出力の loca の形と一致することを確かめるのに使う（[root ADR 0195](../../../../docs/adr/0195-subset-head-skips-by-outline-record.md)）。
+
+## adr0022-fuzz-base-version.bin
+
+`subset` の fuzz の対象が PR #532 の CI の実行 48312773993 で見つけた入力（artifact `fuzz-artifacts-subset` の `crash-4f805bfd80e9c169ace1df231d471fa3ef833108`、166 バイト）から、先頭の 6 バイトの設定を除いたフォントである。
+除いた 6 バイトは `00 00 40 00 00 09` で、fuzz の対象はこれを flags 0、グリフ 0x4000、Unicode 0x20 から 0x29 として読む。
+このフォントの BASE の版は 0xFFFF0000 である。
+HarfBuzz 15.1.0 の `BASE::sanitize` はこの BASE を拒み、`hb-subset` はこのフォントのサブセット化に失敗する（BASE を除くと成功する）。
+`tests/adr0022_header_sanitize.rs` が、サブセット化が BASE の `Malformed` を返すことを確かめるのに使う（[root ADR 0022](../../../../docs/adr/0022-subsetting.md)）。
