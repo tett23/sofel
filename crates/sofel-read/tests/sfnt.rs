@@ -216,3 +216,69 @@ fn adr0058_i3_dfont_bounds() {
     };
     assert!(faces.font(0).is_err());
 }
+
+fn dfont_of(file: &[u8]) -> sofel_read::sfnt::Dfont<'_> {
+    let FontFile::Dfont(faces) = FontFile::new(file).unwrap() else {
+        panic!("dfont");
+    };
+    faces
+}
+
+#[test]
+fn adr0194_i2_post_references_in_list_order() {
+    let file = dfont_raw(&[(
+        b"POST",
+        vec![
+            (2, post_resource(0x0100, b"b")),
+            (0xFFFF, post_resource(0x0100, b"a")),
+            (3, vec![0, 0, 0, 0, 0x01, 0x00]),
+        ],
+    )]);
+    let faces = dfont_of(&file);
+    assert!(faces.has_post());
+    let resources: Vec<_> = faces.post_resources().map(Result::unwrap).collect();
+    let ids: Vec<i16> = resources.iter().map(|r| r.id).collect();
+    assert_eq!(ids, [2, -1, 3]);
+    assert_eq!(resources[0].bytes, &post_resource(0x0100, b"b")[..]);
+    assert_eq!(resources[1].bytes, &post_resource(0x0100, b"a")[..]);
+    // A length below two still covers the flags.
+    assert_eq!(resources[2].bytes, &[0, 0, 0, 0, 0x01, 0x00][..]);
+}
+
+#[test]
+fn adr0194_i2_post_body_past_the_data_region_is_an_error() {
+    let fits = dfont_raw(&[(b"POST", vec![(1, post_resource(0x0100, b"abc"))])]);
+    assert!(dfont_of(&fits).post_resources().all(|r| r.is_ok()));
+    let mut over = post_resource(0x0100, b"abc");
+    over[..4].copy_from_slice(&6u32.to_be_bytes());
+    let file = dfont_raw(&[(b"POST", vec![(1, over)])]);
+    let errors: Vec<_> = dfont_of(&file).post_resources().collect();
+    assert_eq!(errors, [Err(ReadError::OutOfBounds)]);
+}
+
+#[test]
+fn adr0194_i5_post_hides_sfnt_resources() {
+    let body = sfnt(&[(b"maxp", maxp05(3))]);
+    let sfnt_resource = Buf::new().u32(body.len() as u32).bytes(&body).done();
+    for types in [
+        vec![
+            (b"sfnt", vec![(1, sfnt_resource.clone())]),
+            (b"POST", vec![(1, post_resource(0x0500, &[]))]),
+        ],
+        vec![
+            (b"POST", vec![(1, post_resource(0x0500, &[]))]),
+            (b"sfnt", vec![(1, sfnt_resource.clone())]),
+        ],
+    ] {
+        let file = dfont_raw(&types);
+        let faces = dfont_of(&file);
+        assert!(faces.has_post());
+        assert_eq!(faces.num_fonts(), 0);
+        assert!(faces.font(0).is_err());
+    }
+    let only_sfnt = dfont_raw(&[(b"sfnt", vec![(1, sfnt_resource)])]);
+    let faces = dfont_of(&only_sfnt);
+    assert!(!faces.has_post());
+    assert_eq!(faces.post_resources().count(), 0);
+    assert_eq!(faces.num_fonts(), 1);
+}

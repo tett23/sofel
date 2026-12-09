@@ -43,7 +43,8 @@ UTF-8 ファイルの末尾から LF または CRLF を一組だけ除き、前�
 
 ### フォント情報の表示
 
-`sofel info [--json] [--face-index N] FONT_FILE` は、展開後の TTF、OTF、TTC、OTC を検査する。
+`sofel info [--json] [--face-index N] FONT_FILE` は、展開後の TTF、OTF、TTC、OTC、dfont を検査する。
+dfont の番号 i のフェイスの内容は、その `sfnt` のリソースの本体を単独の sfnt として渡したときと同じになる。`POST` 型レコードを持つリソース形式（Type 1 の LWFN）は受け付けない（[root ADR 0194](../adr/0194-resource-map-post-type1-and-info-dfont.md)）。
 既定では全フェイスを番号順に表示し、`--face-index N` を指定すると 0 始まりの番号で一件に絞る。
 名前と版、ライセンス記述と URL、著作権表示、埋め込みフラグ、GSUB と GPOS の機能と検査結果を、共有の Rust API から取得する。[フォント情報の検査](fonts.md#フォント情報の検査)、[root ADR 0135](../adr/0135-font-inspection-in-unified-cli.md)
 

@@ -152,10 +152,17 @@
   - C ABIは、`sofel_jstf_has_data`、`sofel_jstf_scripts`、`sofel_jstf_extender_glyphs`、`sofel_jstf_languages`、`sofel_jstf_priority_count`、`sofel_jstf_priority_lookups`、`sofel_jstf_max_lookup_count` の7つである。一覧を返す関数は、`sofel_math_kernings` と同じく `start` から写し、`*stored` と `*total` を書く。既定の言語はタグの0で表す。縮めと伸ばしは `SOFEL_JSTF_SHRINKAGE` と `SOFEL_JSTF_EXTENSION`、表は `SOFEL_TAG('G','S','U','B')` と `SOFEL_TAG('G','P','O','S')`、有効は1、無効は0で選び、ほかの値は `SOFEL_ERROR_INVALID_ARGUMENT` を返す。
   - JSTFをシェーピングに当てること（段ごとにlookupを有効や無効にしてシェーピングしなおすこと、JstfMaxのlookupを当てること）はしない。HarfBuzzもFreeTypeもしないので、照合の基準が無い。
 - hheaの代わりに `HHEA` を使う条件と `HHEA` の `numberOfLongMetrics` の幅（24bit）は、[ADR 0007](../adr/0007-sfnt-read-foundation.md) の読み方のままとする（HarfBuzzとFreeTypeは32bitで読む）。
+- リソース形式は、先頭の 4 バイトが `00 00 01 00` で、データ領域とリソースマップを持つ Mac のファイルである（dfont と、データフォークにリソース形式の内容を持つスーツケースを、同じ規則で読む）。リソース形式では、型レコードの種類でフェイスの開き方が決まる（[ADR 0058](../adr/0058-dfont-face-selection.md)、[ADR 0194](../adr/0194-resource-map-post-type1-and-info-dfont.md)）。
+  - `POST` 型レコードを持たないリソース形式では、最初の `sfnt` 型レコードの参照リストの順に、各 `sfnt` のリソースの本体を単独の sfnt として開く。ID では並べかえず、フェイスの数は参照の数で、範囲の外の番号は `IndexOutOfRange` とする。リソースの長さと本体がデータ領域を越えるときは読み取りの誤りとする。
+  - `POST` 型レコードを持つリソース形式（Type 1 のフォントを `POST` のリソースに持つ Mac の LWFN）は、Type 1 のフォントを 1 つ持つ。`sofel-read` の `Dfont::post_resources` が最初の `POST` 型レコードの参照を確保せずに列挙し、`sofel-type1` の `post::to_pfb` が FreeType 2.15.0 の `Mac_Read_POST_Resource` と同じ規則で PFB の区切りの形につなぐ。各リソースは、4 バイトの長さ、2 バイトの印、本体の順に並び、長さは印の 2 バイトを含む（2 以下なら本体は 0 バイト）。参照は ID を符号つき 16 ビットの値として昇順に並べ（同じ ID は列挙の順を保つ）、種類 1 の区切りを開いた状態から始める。印の上位のバイトが 0 のリソースは飛ばし、開いている区切りの種類と同じならその区切りに本体をつなぎ、違えば新しい区切りを始め、5 ならつなぐのを終える。最後に PFB の終わりの印（`80 03`）を書く。
+  - 次のリソースと入力は読み取りの誤りとする：長さが 0x00FFFFFF を超えるリソース、長さに 6 を足した合計が 0x00FFFFFF を超える入力、区切りが、各リソースの長さに 6 を足した値の合計に 2 を足した大きさの領域を越える入力、本体がデータ領域を越えるリソース。本体がデータ領域を越えるリソースは、FreeType はファイルの残りから読むが、sofel は [ADR 0058](../adr/0058-dfont-face-selection.md) の境界の規則に従う。
+  - `FaceData` は、`POST` 型レコードを持つリソース形式を、つないだ PFB から Type 1 のフェイス（`OpenedFace::Type1`、`Face::font_format` は `Type 1`）として開く。フェイスの数は 1 で、0 でない番号は `IndexOutOfRange` とする。
+  - `POST` 型レコードを持つリソース形式では、`sfnt` 型レコードがあっても使わない。`Dfont::num_fonts` は 0 で、`Font::new` はどの番号でも `FontError::IndexOutOfRange` を返す。
 
 ## フォント情報の検査
 
-`sofel_font::inspect::FontInspection::new` は、展開済みの単体 sfnt（TTF、OTF）または TTC・OTC を開く。
+`sofel_font::inspect::FontInspection::new` は、展開済みの単体 sfnt（TTF、OTF）、TTC・OTC、または dfont を開く。
+dfont のフェイスは、`POST` 型レコードを持たないリソース形式の `sfnt` のリソースで、番号は「フォント（`sofel-font`）」の節のリソース形式の項と同じ規則で決まる。`POST` 型レコードを持つリソース形式は、`sfnt` 型レコードがあっても `FileError::Unsupported` とし、フェイスを 1 つも持たない dfont は TTC・OTC と同じく `FileError::EmptyCollection` とする（[root ADR 0194](../adr/0194-resource-map-post-type1-and-info-dfont.md)）。
 `face_count` はフェイス数を返し、`inspect_face` は 0 始まりのフェイス番号を受け取って、名前、版、ライセンス情報、OpenType 機能を返す。
 `inspect_license` は同じライセンス情報を返し、レイアウト表の検査を省く。
 フェイス番号が範囲外の場合と、範囲内のフェイスのディレクトリが読めない場合は別のエラーになる。[root ADR 0134](../adr/0134-inspect-font-licenses-and-layout-features.md)
