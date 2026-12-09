@@ -1,4 +1,4 @@
-//! ADR 0189 I1, I4 to I9: the table queries of `meta`, GPOS `size`,
+//! ADR 0189 I1, I4 to I9 and ADR 0196 I1 to I3: the table queries of `meta`, GPOS `size`,
 //! GDEF, the `ssXX` and `cvXX` FeatureParams, GSUB alternates, GPOS
 //! optical bounds and `feat` on the synthetic fonts of
 //! `table_query_fixture` (the comparison with HarfBuzz, I2 and I3, is in
@@ -99,11 +99,8 @@ fn adr0189_i2_size_params() {
             range_end: 120,
         })
     );
-    // HarfBuzz drops a GPOS with a `size` FeatureParams that fails its
-    // check (a design size of 0, a subfamily name ID of 255), so there
-    // is no `size` at all.
-    assert_eq!(size("size-zero-then-nonzero"), None);
-    assert_eq!(size("size-name-255"), None);
+    // A `size` without FeatureParams is skipped (ADR 0196).
+    assert_eq!(size("size-null-then-range"), size("size-range"));
 }
 
 #[test]
@@ -232,10 +229,6 @@ fn adr0189_i1_i7_feature_names_and_characters() {
     for index in [0, 2, 3, 4, u32::MAX] {
         assert_eq!(font.feature_characters(gsub, index, 0, &mut chars), (0, 0));
     }
-    // A truncated cvXX drops the whole GSUB.
-    let truncated = case("features-truncated-cv");
-    let truncated = Font::new(&truncated, 0).unwrap();
-    assert_eq!(truncated.feature_name_ids(gsub, 0), None);
 }
 
 #[test]
@@ -314,7 +307,7 @@ fn adr0189_i7_optical_bounds_out_of_range_are_zero() {
 }
 
 #[test]
-fn adr0189_i1_i7_feat_types_and_selectors() {
+fn adr0189_i1_i7_adr0196_i2_feat_types_and_selectors() {
     let bytes = case("feat");
     let font = Font::new(&bytes, 0).unwrap();
     let total = check_pages(0u16, |s, out| font.aat_feature_types(s, out));
@@ -349,10 +342,6 @@ fn adr0189_i1_i7_feat_types_and_selectors() {
         selectors(3),
         (page(2, 2, Some(1)), vec![s(258, 2, 5), s(259, 5, 5)])
     );
-    // A default index past the settings: HarfBuzz's Null setting has the
-    // value 0xFFFF, its invalid selector, so each setting is turned off
-    // with its value plus 1.
-    assert_eq!(selectors(5), (page(1, 1, Some(7)), vec![s(260, 4, 5)]));
     // Not exclusive.
     assert_eq!(
         selectors(10),
@@ -371,4 +360,153 @@ fn adr0189_i1_i7_feat_types_and_selectors() {
     let none = case("none");
     let none = Font::new(&none, 0).unwrap();
     assert_eq!(none.aat_feature_types(0, &mut types), (0, 0));
+}
+
+/// What a font gives for the queries that read GSUB: the FeatureParams
+/// of features 0 to 3 and the alternates of every glyph in lookups 0 to 2.
+fn gsub_view(font: &Font<'_>) -> Vec<String> {
+    let gsub = LayoutTable::Gsub;
+    let mut chars = [0u32; 4];
+    let params = (0..4).map(|i| {
+        format!(
+            "{:?} {:?}",
+            font.feature_name_ids(gsub, i),
+            font.feature_characters(gsub, i, 0, &mut chars)
+        )
+    });
+    let alternates = (0..3).flat_map(|lookup| {
+        (0..u32::from(fixture::NUM_GLYPHS)).map(move |glyph| {
+            let mut out = [GlyphId(0); 4];
+            let (written, total) = font.glyph_alternates(lookup, GlyphId(glyph), 0, &mut out);
+            format!("{lookup} {glyph} {:?} {total}", &out[..written])
+        })
+    });
+    params.chain(alternates).collect()
+}
+
+/// What a font gives for the queries that read GPOS: `size`, the
+/// FeatureParams of features 0 to 3 and the optical bounds of every
+/// glyph in lookups 0 and 1.
+fn gpos_view(font: &Font<'_>) -> Vec<String> {
+    let gpos = LayoutTable::Gpos;
+    let query = font
+        .default_instance()
+        .layout_queries(HbScale::unscaled(font), 0, 0);
+    let params = (0..4).map(|i| format!("{:?}", font.feature_name_ids(gpos, i)));
+    let bounds = (0..2).flat_map(|lookup| {
+        (0..u32::from(fixture::NUM_GLYPHS)).map(move |glyph| {
+            format!(
+                "{lookup} {glyph} {}",
+                query.optical_bound(lookup, TextDirection::Ltr, GlyphId(glyph))
+            )
+        })
+    });
+    std::iter::once(format!("{:?}", font.size_params()))
+        .chain(params)
+        .chain(bounds)
+        .collect()
+}
+
+#[test]
+fn adr0196_i1_failing_size_params_drop_the_gpos() {
+    let none = case("none");
+    let none = gpos_view(&Font::new(&none, 0).unwrap());
+    for name in ["size-zero-then-nonzero", "size-name-255"] {
+        let bytes = case(name);
+        let font = Font::new(&bytes, 0).unwrap();
+        assert_eq!(font.size_params(), None, "{name}");
+        assert_eq!(gpos_view(&font), none, "{name}");
+    }
+    // The GPOS of the cases above is kept with a `size` that passes.
+    let range = case("size-range");
+    assert_ne!(gpos_view(&Font::new(&range, 0).unwrap()), none);
+}
+
+#[test]
+fn adr0196_i1_truncated_cv_drops_the_gsub() {
+    let none = case("none");
+    let none = gsub_view(&Font::new(&none, 0).unwrap());
+    let truncated = case("features-truncated-cv");
+    assert_eq!(gsub_view(&Font::new(&truncated, 0).unwrap()), none);
+    let features = case("features");
+    assert_ne!(gsub_view(&Font::new(&features, 0).unwrap()), none);
+}
+
+#[test]
+fn adr0196_i1_failing_substitute_size_drops_the_gpos() {
+    let none = case("none");
+    let none = gpos_view(&Font::new(&none, 0).unwrap());
+    let failing = case("size-variations-failing");
+    assert_eq!(gpos_view(&Font::new(&failing, 0).unwrap()), none);
+    // The same GPOS with a substitute `size` that passes is kept, and
+    // `size_params` reads the FeatureList, not the substitute.
+    let valid = case("size-variations-valid");
+    let valid = Font::new(&valid, 0).unwrap();
+    assert_eq!(
+        valid.size_params(),
+        Some(SizeParams {
+            design_size: 100,
+            subfamily_id: 1,
+            subfamily_name_id: 256,
+            range_start: 80,
+            range_end: 120,
+        })
+    );
+    assert_ne!(gpos_view(&valid), none);
+}
+
+#[test]
+fn adr0196_i2_disable_follows_the_default_selector() {
+    let s = |name_id, enable, disable| AatSelector {
+        name_id,
+        enable,
+        disable,
+    };
+    let page = |written, total, default_index| AatSelectors {
+        written,
+        total,
+        default_index,
+    };
+    let selectors = |font: &Font<'_>, kind: u16| {
+        let mut out = [AatSelector::default(); 4];
+        let page = font.aat_feature_selectors(kind, 0, &mut out);
+        (page, out[..page.written].to_vec())
+    };
+    // A default index past the settings: the default selector is 0xFFFF,
+    // so each setting is turned off with its value plus 1.
+    let bytes = case("feat");
+    let font = Font::new(&bytes, 0).unwrap();
+    assert_eq!(
+        selectors(&font, 5),
+        (page(1, 1, Some(7)), vec![s(260, 4, 5)])
+    );
+    let bytes = case("feat-null-default");
+    let font = Font::new(&bytes, 0).unwrap();
+    assert_eq!(
+        selectors(&font, 2),
+        (page(2, 2, Some(0)), vec![s(260, 2, 2), s(261, 3, 2)])
+    );
+    assert_eq!(selectors(&font, 4), (page(1, 1, None), vec![s(262, 2, 3)]));
+    // A default setting of 0xFFFF: the low 16 bits of 0xFFFF + 1, where
+    // HarfBuzz gives 0x10000.
+    assert_eq!(
+        selectors(&font, 6),
+        (page(1, 1, Some(0)), vec![s(263, 0xFFFF, 0)])
+    );
+    assert_eq!(
+        selectors(&font, 8),
+        (page(2, 2, Some(0)), vec![s(264, 0xFFFF, 0), s(265, 3, 4)])
+    );
+}
+
+#[test]
+fn adr0196_i3_mismatched_extension_drops_the_gsub() {
+    let none = case("none");
+    let none = gsub_view(&Font::new(&none, 0).unwrap());
+    let bytes = case("mismatched-extension");
+    let font = Font::new(&bytes, 0).unwrap();
+    assert_eq!(gsub_view(&font), none);
+    let mut out = [GlyphId(99); 2];
+    assert_eq!(font.glyph_alternates(0, GlyphId(5), 0, &mut out), (0, 0));
+    assert_eq!(font.glyph_alternates(0, GlyphId(20), 0, &mut out), (0, 0));
 }

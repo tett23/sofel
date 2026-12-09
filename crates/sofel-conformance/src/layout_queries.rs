@@ -5,7 +5,8 @@
 //! lines that [`sofel_lines`] writes from sofel's queries, and `end`
 //! (the format is in `tools/hb-dump/hb-dump.cc`). [`parse`] keeps the
 //! lines of each face; the `name id` of a `feat-type` line, which
-//! HarfBuzz sign-extends, is kept as its low 16 bits (ADR 0189 I2).
+//! HarfBuzz sign-extends, and the disable values of its selectors are
+//! kept as their low 16 bits (ADR 0189 I2, ADR 0196).
 
 use std::fmt::Write as _;
 
@@ -46,12 +47,14 @@ pub fn parse(text: &str) -> Result<Vec<HbFace>, String> {
                 let line = match words.as_slice() {
                     ["feat-type", kind, name, rest @ ..] => {
                         let name: u32 = name.parse().map_err(|_| bad())?;
-                        let mut out = format!("feat-type {kind} {}", name & 0xFFFF);
-                        rest.iter().for_each(|w| {
-                            out.push(' ');
-                            out.push_str(w);
-                        });
-                        out
+                        let rest = rest
+                            .iter()
+                            .map(|w| low_disable(w).ok_or_else(bad))
+                            .collect::<Result<Vec<_>, _>>()?;
+                        std::iter::once(format!("feat-type {kind} {}", name & 0xFFFF))
+                            .chain(rest)
+                            .collect::<Vec<_>>()
+                            .join(" ")
                     }
                     _ => line.to_string(),
                 };
@@ -60,6 +63,20 @@ pub fn parse(text: &str) -> Result<Vec<HbFace>, String> {
         }
     }
     Ok(faces)
+}
+
+/// A word of a `feat-type` line, with the disable value of a
+/// `name:enable:disable` selector kept as its low 16 bits: HarfBuzz gives
+/// 0x10000 for a setting of 0xFFFF, which sofel's 16-bit value cannot
+/// hold (ADR 0196).
+fn low_disable(word: &str) -> Option<String> {
+    match word.split(':').collect::<Vec<_>>().as_slice() {
+        [name, enable, disable] => {
+            let disable: u32 = disable.parse().ok()?;
+            Some(format!("{name}:{enable}:{}", disable & 0xFFFF))
+        }
+        _ => Some(word.to_string()),
+    }
 }
 
 fn tag_hex(tag: Tag) -> String {

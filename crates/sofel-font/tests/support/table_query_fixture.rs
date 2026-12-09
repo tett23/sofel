@@ -359,6 +359,57 @@ pub fn bounds_gpos() -> Vec<u8> {
     )
 }
 
+/// A GPOS 1.1 of the `size` features of `size_gpos(params)` whose
+/// FeatureVariations has one record, without conditions, substituting
+/// feature 0 with a Feature of no lookups and the `size` FeatureParams
+/// `substitute` (ADR 0196 I1).
+pub fn size_variations_gpos(params: Vec<Vec<u8>>, substitute: Vec<u8>) -> Vec<u8> {
+    let plain = size_gpos(params);
+    // The 1.0 header is 10 bytes; a 1.1 header adds the 32-bit
+    // FeatureVariations offset, so the three list offsets move by 4.
+    let shift = |at: usize| {
+        let v = u16::from_be_bytes([plain[at], plain[at + 1]]);
+        v + 4
+    };
+    let head = Buf::new()
+        .u32(0x0001_0001)
+        .u16(shift(4))
+        .u16(shift(6))
+        .u16(shift(8))
+        .u32(0)
+        .done();
+    let mut gpos = head;
+    gpos.extend_from_slice(&plain[10..]);
+    let feature = link(Buf::new().u16(0).u16(0).done(), vec![(0, 2, substitute)]);
+    let substitution = link(
+        Buf::new().u32(0x0001_0000).u16(1).u16(0).u32(0).done(),
+        vec![(8, 4, feature)],
+    );
+    let variations = link(
+        Buf::new().u32(0x0001_0000).u32(1).u32(0).u32(0).done(),
+        vec![(12, 4, substitution)],
+    );
+    let at = gpos.len() as u32;
+    gpos[10..14].copy_from_slice(&at.to_be_bytes());
+    gpos.extend_from_slice(&variations);
+    gpos
+}
+
+/// A GSUB of one Extension lookup whose first subtable is a Single
+/// (glyph 20 to 21) and whose second is an Alternate (glyph 5 to 17 or
+/// 18): the subtable types do not agree (ADR 0196 I3).
+pub fn mismatched_extension_gsub() -> Vec<u8> {
+    simple_layout(vec![lookup(
+        7,
+        0,
+        vec![
+            extension(1, single1(&[20], 1)),
+            extension(3, alternate(&[5], &[&[17, 18]])),
+        ],
+        None,
+    )])
+}
+
 /// One `feat` FeatureName: type, flags, name index and settings of
 /// `(value, name)`.
 pub struct FeatName<'a> {
@@ -425,7 +476,40 @@ pub fn sample_feat() -> Vec<u8> {
     ])
 }
 
-/// The cases of the boundary table of ADR 0189, by name.
+/// The `feat` of the null default selector (ADR 0196 I2): type 2
+/// exclusive with default 0 of settings 2 and 3, type 4 not exclusive,
+/// type 6 exclusive with the one setting 0xFFFF as its default, and
+/// type 8 exclusive with the default 0xFFFF and a setting 3.
+pub fn null_default_feat() -> Vec<u8> {
+    feat(&[
+        FeatName {
+            kind: 2,
+            flags: 0x8000,
+            name: 303,
+            settings: &[(2, 260), (3, 261)],
+        },
+        FeatName {
+            kind: 4,
+            flags: 0,
+            name: 304,
+            settings: &[(2, 262)],
+        },
+        FeatName {
+            kind: 6,
+            flags: 0x8000,
+            name: 305,
+            settings: &[(0xFFFF, 263)],
+        },
+        FeatName {
+            kind: 8,
+            flags: 0x8000,
+            name: 306,
+            settings: &[(0xFFFF, 264), (3, 265)],
+        },
+    ])
+}
+
+/// The cases of the boundary tables of ADR 0189 and ADR 0196, by name.
 pub fn cases() -> Vec<(&'static str, Vec<u8>)> {
     vec![
         ("none", font(vec![])),
@@ -467,6 +551,27 @@ pub fn cases() -> Vec<(&'static str, Vec<u8>)> {
             font(vec![(b"GPOS", size_gpos(vec![size(100, 1, 255, 80, 120)]))]),
         ),
         (
+            "size-null-then-range",
+            font(vec![(
+                b"GPOS",
+                size_gpos(vec![Vec::new(), size(100, 1, 256, 80, 120)]),
+            )]),
+        ),
+        (
+            "size-variations-valid",
+            font(vec![(
+                b"GPOS",
+                size_variations_gpos(vec![size(100, 1, 256, 80, 120)], size(90, 1, 256, 80, 120)),
+            )]),
+        ),
+        (
+            "size-variations-failing",
+            font(vec![(
+                b"GPOS",
+                size_variations_gpos(vec![size(100, 1, 256, 80, 120)], size(0, 1, 256, 80, 120)),
+            )]),
+        ),
+        (
             "size-range",
             font(vec![(b"GPOS", size_gpos(vec![size(100, 1, 256, 80, 120)]))]),
         ),
@@ -490,7 +595,15 @@ pub fn cases() -> Vec<(&'static str, Vec<u8>)> {
             font(vec![(b"GSUB", features_gsub(true))]),
         ),
         ("mixed-alternates", font(vec![(b"GSUB", mixed_gsub())])),
+        (
+            "mismatched-extension",
+            font(vec![(b"GSUB", mismatched_extension_gsub())]),
+        ),
         ("bounds", font(vec![(b"GPOS", bounds_gpos())])),
         ("feat", font(vec![(b"feat", sample_feat())])),
+        (
+            "feat-null-default",
+            font(vec![(b"feat", null_default_feat())]),
+        ),
     ]
 }
