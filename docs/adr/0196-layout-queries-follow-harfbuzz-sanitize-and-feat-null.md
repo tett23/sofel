@@ -1,6 +1,6 @@
 # ADR 0196: 表を引く API で、FeatureParams の検査、feat の無効にする値、I9 の境界の入力、適合の確かめのグリフを HarfBuzz と実装に合わせる
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
