@@ -26,3 +26,11 @@ CI の artifact は保持の期限で消えるので、このファイルを入�
 このフォントの GSUB は 110 バイトで、オフセット 15 の ScriptList の数は 99 であり、記録が表に収まらない。
 HarfBuzz 15.1.0 の `GSUBGPOS::sanitize` はこの GSUB を拒み、`hb-subset` はこのフォントのサブセット化に失敗する。
 `tests/adr0022_layout_sanitize.rs` が、サブセット化が GSUB の `Malformed` を返すことを確かめるのに使う（[root ADR 0022](../../../../docs/adr/0022-subsetting.md)）。
+
+## adr0022-fuzz-post-version.bin
+
+`subset` の fuzz の対象が PR #531 の CI の実行 48306078473 で見つけた入力（artifact `fuzz-artifacts-subset` の `crash-b41e4b01518cdcbd79b11b76e35d1460c4cc6346`、424 バイト）から、先頭の 6 バイトの設定を除いたフォントである。
+除いた 6 バイトは `f6 00 00 00 00 00` で、fuzz の対象はこれを flags 0x7600、軸の固定、グリフ 0、Unicode 0x20 として読む。
+このフォントの post の版は 0xFFFFFFFF である。
+HarfBuzz 15.1.0 の `post::sanitize` はこの post を拒み、`hb-subset` はこのフォントのサブセット化に失敗する。
+`tests/adr0022_post_sanitize.rs` が、サブセット化が失敗することを確かめるのに使う（[root ADR 0022](../../../../docs/adr/0022-subsetting.md)）。
