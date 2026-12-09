@@ -365,19 +365,68 @@ fn first_group(groups: &[[u8; 12]], code: u32) -> usize {
 }
 
 fn find_group(groups: &[[u8; 12]], cp: u32) -> Option<(u32, u32, u32)> {
-    let (mut min, mut max) = (0usize, groups.len());
+    search_group(groups, cp).0
+}
+
+/// The group that the binary search of [`find_group`] finds for `cp`,
+/// and the last code from `cp` up whose search makes the same
+/// comparisons, and so has the same result (root ADR 0202). The search
+/// does not assume the groups are in order; the last code is the
+/// smallest of the starts below which the search went left, less one,
+/// and of the end of the group found.
+fn search_group(groups: &[[u8; 12]], cp: u32) -> (Option<(u32, u32, u32)>, u32) {
+    let (mut min, mut max, mut last) = (0usize, groups.len(), u32::MAX);
     while min < max {
         let mid = min.midpoint(max);
-        let g = group(groups.get(mid)?);
+        let Some(g) = groups.get(mid).map(group) else {
+            return (None, cp);
+        };
         if cp < g.0 {
+            // `g.0 > cp`, so `g.0 - 1` does not wrap.
+            last = last.min(g.0.saturating_sub(1));
             max = mid;
         } else if cp > g.1 {
-            min = mid.checked_add(1)?;
+            min = mid.saturating_add(1);
         } else {
-            return Some(g);
+            return (Some(g), last.min(g.1));
         }
     }
-    None
+    (None, last)
+}
+
+/// What a code of a group subtable maps to, and how far the same answer
+/// holds (root ADR 0202).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Run {
+    /// The codes from the one looked up to `last` all map to no glyph:
+    /// no group holds them, the format 13 group has glyph 0, or the
+    /// glyph of a format 8 or 12 group overflows.
+    None { last: u32 },
+    /// The code looked up maps to glyph 0 (the first code of a format 8
+    /// or 12 group starting at glyph 0); the next code may not.
+    Zero,
+    /// The code looked up maps to this glyph, which is not 0.
+    Glyph(u32),
+}
+
+/// The glyph of `cp` in a format 8 or 12 group from `start` at glyph
+/// `id`, or `None` when it overflows.
+fn glyph_at(start: u32, id: u32, cp: u32) -> Option<u32> {
+    id.checked_add(cp.checked_sub(start)?)
+}
+
+/// The [`Run`] of `cp` in `groups`; `many_to_one` for format 13.
+fn run(groups: &[[u8; 12]], cp: u32, many_to_one: bool) -> Run {
+    match search_group(groups, cp) {
+        (None, last) => Run::None { last },
+        (Some((_, _, 0)), last) if many_to_one => Run::None { last },
+        (Some((_, _, id)), _) if many_to_one => Run::Glyph(id),
+        (Some((start, _, id)), last) => match glyph_at(start, id, cp) {
+            None => Run::None { last },
+            Some(0) => Run::Zero,
+            Some(g) => Run::Glyph(g),
+        },
+    }
 }
 
 // ---------------------------------------------------------------- format 8
@@ -427,7 +476,7 @@ impl<'a> Format8<'a> {
         let Some((start, _, id)) = find_group(self.groups, cp) else {
             return Some(0);
         };
-        id.checked_add(cp.checked_sub(start)?)
+        glyph_at(start, id, cp)
     }
 
     pub(crate) fn range(&self, index: usize) -> Option<(u32, u32)> {
@@ -443,6 +492,11 @@ impl<'a> Format8<'a> {
     /// See [`first_group`].
     pub(crate) fn first_group(&self, code: u32) -> usize {
         first_group(self.groups, code)
+    }
+
+    /// The [`Run`] of `cp`.
+    pub(crate) fn run(&self, cp: u32) -> Run {
+        run(self.groups, cp, false)
     }
 }
 
@@ -548,7 +602,7 @@ impl<'a> Groups<'a> {
         if self.many_to_one {
             Some(id)
         } else {
-            id.checked_add(cp.checked_sub(start)?)
+            glyph_at(start, id, cp)
         }
     }
 
@@ -565,6 +619,11 @@ impl<'a> Groups<'a> {
     /// See [`first_group`].
     pub(crate) fn first_group(&self, code: u32) -> usize {
         first_group(self.groups, code)
+    }
+
+    /// The [`Run`] of `cp`.
+    pub(crate) fn run(&self, cp: u32) -> Run {
+        run(self.groups, cp, self.many_to_one)
     }
 }
 
