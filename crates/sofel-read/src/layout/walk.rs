@@ -37,6 +37,9 @@ pub(crate) struct Walker<'d, 'r> {
     /// The number of lookups, for checking lookup indices; `None` when
     /// unknown.
     pub(crate) lookup_count: Option<usize>,
+    /// The glyph count, for checking glyph ids (ADR 0191); `None` when
+    /// unknown or not checked.
+    pub(crate) glyphs: Option<u32>,
 }
 
 impl<'d, 'r> Walker<'d, 'r> {
@@ -53,6 +56,39 @@ impl<'d, 'r> Walker<'d, 'r> {
             exhausted: false,
             reports: 0,
             lookup_count: None,
+            glyphs: None,
+        }
+    }
+
+    /// Reports `glyph`, read at `at`, when it is not below the glyph
+    /// count (ADR 0191).
+    pub(crate) fn glyph_in_range(&mut self, at: usize, glyph: u32) {
+        if let Some(num_glyphs) = self.glyphs
+            && glyph >= num_glyphs
+        {
+            self.emit(at, Kind::LayoutGlyphIdOutOfRange { glyph, num_glyphs });
+        }
+    }
+
+    /// Checks the `count` glyph ids of `width` bytes at `first`, as many
+    /// as the table holds.
+    pub(crate) fn glyph_array(&mut self, first: usize, count: usize, width: usize) {
+        if self.glyphs.is_none() {
+            return;
+        }
+        let present = self
+            .data
+            .len()
+            .saturating_sub(first)
+            .checked_div(width)
+            .unwrap_or(0)
+            .min(count);
+        if !self.spend(present) {
+            return;
+        }
+        for i in 0..present {
+            let at = first.saturating_add(i.saturating_mul(width));
+            self.glyph_in_range(at, self.uint(at, width));
         }
     }
 
@@ -220,6 +256,7 @@ impl<'d, 'r> Walker<'d, 'r> {
                 for i in 0..c.num_records() {
                     let g = c.glyph(i)?;
                     let at = first.saturating_add(i.saturating_mul(w));
+                    self.glyph_in_range(at, g.0);
                     match previous {
                         Some(p) if g < p => {
                             self.emit(at, Kind::CoverageNotSorted { index: to_u32(i) });
@@ -244,6 +281,7 @@ impl<'d, 'r> Walker<'d, 'r> {
                 for i in 0..c.num_records() {
                     let (start, end, index) = c.range(i)?;
                     let at = first.saturating_add(i.saturating_mul(size));
+                    self.glyph_in_range(at.saturating_add(w), end.0);
                     if start > end {
                         self.emit(
                             at,
@@ -281,6 +319,16 @@ impl<'d, 'r> Walker<'d, 'r> {
         let Some((at, c)) = self.follow(field, base, width, ClassDef::new) else {
             return;
         };
+        if matches!(c.format(), 1 | 3) && c.num_records() > 0 {
+            // The last glyph of a class array; an empty array has none
+            // (ADR 0191 I3). The count follows `startGlyphID`.
+            let last = c
+                .start_glyph()
+                .0
+                .saturating_add(to_u32(c.num_records()).saturating_sub(1));
+            let count_at = if c.format() == 1 { 4 } else { 5 };
+            self.glyph_in_range(at.saturating_add(count_at), last);
+        }
         if !matches!(c.format(), 2 | 4) || !self.spend(c.num_records()) {
             return;
         }
@@ -295,6 +343,8 @@ impl<'d, 'r> Walker<'d, 'r> {
                 return;
             };
             let at = first.saturating_add(i.saturating_mul(size));
+            let end_at = at.saturating_add(if c.format() == 2 { 2 } else { 3 });
+            self.glyph_in_range(end_at, end.0);
             if start > end {
                 self.emit(
                     at,
@@ -543,10 +593,12 @@ pub(crate) struct Layout<'f> {
 }
 
 /// Validates a `GSUB` or `GPOS` table: the header, the lists and every
-/// lookup, with `spec.subtable` for the subtables.
+/// lookup, with `spec.subtable` for the subtables, and glyph ids against
+/// `glyphs` (unchecked when `None`, ADR 0191).
 pub(crate) fn layout(
     tag: Tag,
     data: &[u8],
+    glyphs: Option<u32>,
     mut spec: Layout<'_>,
     report: &mut dyn FnMut(Diagnostic),
 ) {
@@ -568,6 +620,7 @@ pub(crate) fn layout(
         }
     };
     let mut w = Walker::new(tag, data, report);
+    w.glyphs = glyphs;
     let wide = table.version() >= super::VERSION_1_2;
     let field = |narrow: usize, offset_wide: usize| -> (usize, usize) {
         if wide && be::u32_at(data, offset_wide).is_some_and(|o| o != 0) {

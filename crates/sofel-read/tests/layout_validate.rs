@@ -721,6 +721,13 @@ fn kind_ids_are_stable() {
             "sequence_index_out_of_range",
         ),
         (
+            Kind::LayoutGlyphIdOutOfRange {
+                glyph: 0,
+                num_glyphs: 0,
+            },
+            "layout_glyph_id_out_of_range",
+        ),
+        (
             Kind::MarkSetOutOfRange { index: 0, count: 0 },
             "mark_set_out_of_range",
         ),

@@ -47,16 +47,29 @@ pub fn inspect_damage(
     mark_sets: Option<u16>,
     report: &mut dyn FnMut(DamageEvent),
 ) {
+    inspect_damage_with_glyphs(tag, data, mark_sets, None, report);
+}
+
+/// Validates one GSUB, GPOS, or GDEF table as [`inspect_damage`] does,
+/// and checks its glyph ids against `glyphs`, the glyph count, as the
+/// `validate_with_glyphs` functions do (ADR 0191; unchecked when `None`).
+pub fn inspect_damage_with_glyphs(
+    tag: Tag,
+    data: &[u8],
+    mark_sets: Option<u16>,
+    glyphs: Option<u32>,
+    report: &mut dyn FnMut(DamageEvent),
+) {
     let mut forward = |diagnostic: Diagnostic| forward(diagnostic, report);
     if tag == gsub::TAG {
-        gsub::validate(data, mark_sets, &mut forward);
+        gsub::validate_with_glyphs(data, mark_sets, glyphs, &mut forward);
     } else if tag == gpos::TAG {
-        gpos::validate(data, mark_sets, &mut forward);
+        gpos::validate_with_glyphs(data, mark_sets, glyphs, &mut forward);
     } else if tag == gdef::TAG {
-        gdef::validate(data, &mut forward);
+        gdef::validate_with_glyphs(data, glyphs, &mut forward);
     }
     if tag == gsub::TAG || tag == gpos::TAG {
-        scan_partial_lists(tag, data, mark_sets, report);
+        scan_partial_lists(tag, data, mark_sets, glyphs, report);
     }
 }
 
@@ -119,6 +132,7 @@ fn scan_partial_lists(
     tag: Tag,
     data: &[u8],
     mark_sets: Option<u16>,
+    glyphs: Option<u32>,
     report: &mut dyn FnMut(DamageEvent),
 ) {
     let Ok(header) = LayoutTable::new(data) else {
@@ -135,7 +149,7 @@ fn scan_partial_lists(
         ),
     ] {
         if offset != 0 {
-            scan_partial_list(tag, data, to_usize(offset), kind, mark_sets, report);
+            scan_partial_list(tag, data, to_usize(offset), kind, mark_sets, glyphs, report);
         }
     }
 }
@@ -146,6 +160,7 @@ fn scan_partial_list(
     at: usize,
     kind: PartialList,
     mark_sets: Option<u16>,
+    glyphs: Option<u32>,
     report: &mut dyn FnMut(DamageEvent),
 ) {
     let Some(count) = be::u16_at(data, at).map(usize::from) else {
@@ -224,6 +239,7 @@ fn scan_partial_list(
                                 child_at,
                                 &lookup,
                                 mark_sets,
+                                glyphs,
                                 &mut child_report,
                             );
                         } else {
@@ -232,6 +248,7 @@ fn scan_partial_list(
                                 child_at,
                                 &lookup,
                                 mark_sets,
+                                glyphs,
                                 &mut child_report,
                             );
                         }
