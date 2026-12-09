@@ -880,29 +880,31 @@ fn read_string(chars: &mut Chars<'_>) -> String {
 #[path = "../../sofel-type1/tests/support/type1_triangle.rs"]
 mod triangle;
 
-fn hb_dfont() -> Vec<u8> {
-    let root = std::env::var_os("SOFEL_TESTDATA").map_or_else(
-        || std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/testdata"),
-        std::path::PathBuf::from,
-    );
-    let path = root.join("harfbuzz/test/shape/data/in-house/fonts/DFONT.dfont");
-    std::fs::read(&path).unwrap_or_else(|_| {
-        panic!(
-            "{} is missing (run scripts/fetch-testdata.sh)",
-            path.display()
-        )
-    })
+/// A dfont of three `sfnt` resources whose IDs are out of file order. The
+/// HarfBuzz `DFONT.dfont` check lives in `sofel-conformance`
+/// (`adr0194_post_type1.rs`), which runs with the fetched test data.
+fn built_dfont() -> Vec<u8> {
+    let mut second = rich_tables("Family Two", 0x108);
+    replace(&mut second, b"GSUB", broken_substitution());
+    dfont(&[(
+        b"sfnt",
+        vec![
+            (130, sfnt(&second)),
+            (128, sample_font()),
+            (129, sfnt(&rich_tables("Family One", 0))),
+        ],
+    )])
 }
 
 #[test]
 fn adr0194_i4_info_on_dfont_matches_each_standalone_sfnt() {
-    let bytes = hb_dfont();
+    let bytes = built_dfont();
     let sofel_font::read::sfnt::FontFile::Dfont(dfont) =
         sofel_font::read::sfnt::FontFile::new(&bytes).unwrap()
     else {
         panic!("not a dfont");
     };
-    assert!(dfont.num_fonts() > 0);
+    assert_eq!(dfont.num_fonts(), 3);
     let mut all_text = Vec::new();
     let mut all_json = Vec::new();
     for index in 0..dfont.num_fonts() {
