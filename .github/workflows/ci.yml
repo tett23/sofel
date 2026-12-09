@@ -369,9 +369,12 @@ jobs:
         run: cargo test --release -p sofel-shape --test shape_hash
       # docs/adr/0023: the bits of the trigonometry and transforms, as on
       # x86-64 (rust job) and wasm32 (wasm job); macos-latest is aarch64.
+      # docs/adr/0201 I2: the f64 trigonometry against musl's C hash.
       - name: Hash the trigonometry natively
         if: matrix.shard == 'rest'
-        run: cargo test --release -p sofel-geom --test paint -- trigonometry_and_transforms_are_deterministic
+        run: |
+          cargo test --release -p sofel-geom --test paint -- trigonometry_and_transforms_are_deterministic
+          cargo test --release -p sofel-geom --test trig_f64 adr0201_i2
       # docs/adr/0095 I2: the bits of atan2f, as on wasm32 (the wasm job runs
       # the same test with sofel-geom).
       - name: Hash atan2f natively
