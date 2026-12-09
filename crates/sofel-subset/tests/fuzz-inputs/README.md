@@ -42,3 +42,11 @@ HarfBuzz 15.1.0 の `post::sanitize` はこの post を拒み、`hb-subset` は�
 このフォントの BASE の版は 0xFFFF0000 である。
 HarfBuzz 15.1.0 の `BASE::sanitize` はこの BASE を拒み、`hb-subset` はこのフォントのサブセット化に失敗する（BASE を除くと成功する）。
 `tests/adr0022_header_sanitize.rs` が、サブセット化が BASE の `Malformed` を返すことを確かめるのに使う（[root ADR 0022](../../../../docs/adr/0022-subsetting.md)）。
+
+## adr0022-fuzz-vorg-duplicates.bin
+
+`subset` の fuzz の対象が PR #532 の CI の実行 48328271725 で見つけた入力（artifact `fuzz-artifacts-subset` の `crash-074f693ab70e2169277a10b8b5a8edbf53868c5e`、176 バイト）から、先頭の 6 バイトの設定を除いたフォントである。
+除いた 6 バイトは `5b fe 43 42 55 43` で、fuzz の対象はこれを flags 0x5BFE（`RETAIN_GIDS` を含む）、グリフ 0x4342 から 0x4397、Unicode 0x20 から 0x63 として読む。
+このフォントの VORG は、グリフ 0 の記録を 2 つ持つ。
+HarfBuzz 15.1.0 の `VORG::sanitize` は記録の並びを確かめず、`hb-subset` は残したグリフの記録をそのまま書くので、出力の VORG もグリフ 0 の記録を 2 つ持つ。
+`tests/adr0022_glyph_records.rs` が、出力が検証器の `Error` を出さず、HarfBuzz の二分探索が見つける記録だけを持つことを確かめるのに使う（[root ADR 0022](../../../../docs/adr/0022-subsetting.md)）。
