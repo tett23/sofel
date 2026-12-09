@@ -372,7 +372,17 @@ fn axis(s: &mut Sub<'_, '_>, a: D<'_>, remap: &BTreeMap<u32, u32>) -> bool {
     ret
 }
 
-/// `BASE::subset`.
+/// Whether HarfBuzz's sanitizer can accept the table's header
+/// (`BASE::sanitize`): version 1.x, the 8-byte header, and from version
+/// 1.1 the ItemVariationStore offset. The Axis tables are not checked here.
+fn header_sanitizes(src: &[u8]) -> bool {
+    let version = D(src).u32(0);
+    let size = if version >= 0x0001_0001 { 12 } else { 8 };
+    src.len() >= size && version >> 16 == 1
+}
+
+/// `BASE::subset`. A table the sanitizer rejects is the empty blob to
+/// HarfBuzz, and `_hb_subset_table` fails the subset.
 pub(crate) fn subset(
     p: &Plan,
     font: &Font<'_>,
@@ -381,6 +391,9 @@ pub(crate) fn subset(
     s: &mut Serializer,
     _out: &mut Tables,
 ) -> Result<bool, SubsetError> {
+    if !header_sanitizes(src) {
+        return Err(SubsetError::Malformed { tag });
+    }
     let d = D(src);
     let version = d.u32(0);
     let mut remap = BTreeMap::new();
@@ -446,7 +459,9 @@ pub(crate) fn subset(
     if version >= 0x0001_0001 {
         c.s.u32(0);
         // BASE::subset_varstore keeps the offset field even with no Axis.
-        ret = true;
+        // Outside instancing its result is that of
+        // `varStore.serialize_subset`, false for a null offset.
+        ret = p.var.instancing() || d.u32(8) != 0;
         if let Some(bytes) = store_bytes {
             c.serialize_serialize(8, 4, |s| {
                 s.s.extend(&bytes);

@@ -337,6 +337,11 @@ fn gdef(
     s: &mut Serializer,
     _out: &mut Tables,
 ) -> Result<bool, SubsetError> {
+    // HarfBuzz's sanitizer gives the empty blob, and `_hb_subset_table`
+    // fails the subset.
+    if !crate::layout::gdef::header_sanitizes(src) {
+        return Err(SubsetError::Malformed { tag });
+    }
     let mut c = Sub::new(p, s, false);
     let needed = crate::layout::gdef::subset(&mut c, src);
     c.finish(tag, needed)
@@ -352,6 +357,11 @@ fn gsubgpos(
     _out: &mut Tables,
 ) -> Result<bool, SubsetError> {
     let gsub = tag == t(b"GSUB");
+    // HarfBuzz's sanitizer gives the empty blob, and `_hb_subset_table`
+    // fails the subset.
+    if !crate::layout::sanitizes(src) {
+        return Err(SubsetError::Malformed { tag });
+    }
     let mut c = Sub::new(p, s, gsub);
     let needed = c.gsubgpos(Gsubgpos::new(src, gsub));
     c.finish(tag, needed)

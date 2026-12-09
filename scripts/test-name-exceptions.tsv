@@ -199,3 +199,15 @@ crates/sofel-woff/src/woff2/read.rs	i1_hmtx_restores_omitted_bearings_and_empty_
 scripts/tests/test-check-deps.sh	ADR 0003: #![forbid(unsafe_code)] in a !no_std library was not accepted	root ADR 0003 に不変条件・受けいれ条件の節と条件番号がなく、ライブラリの unsafe 禁止を確かめる既存名を維持する。
 scripts/tests/test-check-deps.sh	ADR 0003: a !no_std library without #![forbid(unsafe_code)] was accepted	root ADR 0003 に不変条件・受けいれ条件の節と条件番号がなく、ライブラリの unsafe 禁止を確かめる既存名を維持する。
 scripts/tests/test-check-deps.sh	ok: ADR 0003: library crates forbid unsafe code at their root	root ADR 0003 に不変条件・受けいれ条件の節と条件番号がなく、ライブラリの unsafe 禁止を確かめる既存名を維持する。
+crates/sofel-subset/tests/adr0022_layout_sanitize.rs	adr0022_fuzz_input_truncated_script_list_fails_like_harfbuzz	root ADR 0022 に不変条件・受けいれ条件の節と条件番号がなく、GSUB と GPOS の sanitize を HarfBuzz 15.1.0 と比べる。
+crates/sofel-subset/tests/adr0022_layout_sanitize.rs	adr0022_truncated_layout_lists_fail_like_harfbuzz	root ADR 0022 に不変条件・受けいれ条件の節と条件番号がなく、GSUB と GPOS の sanitize を HarfBuzz 15.1.0 と比べる。
+crates/sofel-subset/tests/adr0022_layout_sanitize.rs	adr0022_layout_header_harfbuzz_rejects_fails	root ADR 0022 に不変条件・受けいれ条件の節と条件番号がなく、GSUB と GPOS の sanitize を HarfBuzz 15.1.0 と比べる。
+crates/sofel-subset/tests/adr0022_layout_sanitize.rs	adr0022_fitting_layout_lists_subset_without_error	root ADR 0022 に不変条件・受けいれ条件の節と条件番号がなく、GSUB と GPOS の sanitize を HarfBuzz 15.1.0 と比べる。
+crates/sofel-subset/tests/adr0022_post_sanitize.rs	adr0022_fuzz_input_post_version_fails_like_harfbuzz	root ADR 0022 に不変条件・受けいれ条件の節と条件番号がなく、post の sanitize を HarfBuzz 15.1.0 と比べる。
+crates/sofel-subset/tests/adr0022_post_sanitize.rs	adr0022_post_harfbuzz_rejects_fails	root ADR 0022 に不変条件・受けいれ条件の節と条件番号がなく、post の sanitize を HarfBuzz 15.1.0 と比べる。
+crates/sofel-subset/tests/adr0022_post_sanitize.rs	adr0022_post_harfbuzz_accepts_subsets_without_error	root ADR 0022 に不変条件・受けいれ条件の節と条件番号がなく、post の sanitize を HarfBuzz 15.1.0 と比べる。
+crates/sofel-subset/tests/adr0022_header_sanitize.rs	adr0022_fuzz_input_base_version_fails_like_harfbuzz	root ADR 0022 に不変条件・受けいれ条件の節と条件番号がなく、GDEF と BASE の sanitize と BASE の書き出しを HarfBuzz 15.1.0 と比べる。
+crates/sofel-subset/tests/adr0022_header_sanitize.rs	adr0022_gdef_harfbuzz_rejects_fails	root ADR 0022 に不変条件・受けいれ条件の節と条件番号がなく、GDEF と BASE の sanitize と BASE の書き出しを HarfBuzz 15.1.0 と比べる。
+crates/sofel-subset/tests/adr0022_header_sanitize.rs	adr0022_gdef_harfbuzz_accepts_subsets_without_error	root ADR 0022 に不変条件・受けいれ条件の節と条件番号がなく、GDEF と BASE の sanitize と BASE の書き出しを HarfBuzz 15.1.0 と比べる。
+crates/sofel-subset/tests/adr0022_header_sanitize.rs	adr0022_base_harfbuzz_rejects_fails	root ADR 0022 に不変条件・受けいれ条件の節と条件番号がなく、GDEF と BASE の sanitize と BASE の書き出しを HarfBuzz 15.1.0 と比べる。
+crates/sofel-subset/tests/adr0022_header_sanitize.rs	adr0022_empty_base_is_not_written	root ADR 0022 に不変条件・受けいれ条件の節と条件番号がなく、GDEF と BASE の sanitize と BASE の書き出しを HarfBuzz 15.1.0 と比べる。

@@ -103,7 +103,7 @@ fn table<'a>(sfnt: &Sfnt<'a>, tag: Tag) -> Option<&'a [u8]> {
 /// those from `HHEA` and `MAXP` (or `maxp`), `vmtx` and `VMTX` likewise
 /// with `vhea` and `VHEA`, and `cmap` and `VORG` glyph ids against
 /// `MAXP` or `maxp`, `MATH` glyph ids likewise, `GDEF`, `GSUB` and `GPOS`
-/// glyph ids against that count capped at 65535 (ADR 0191), `JSTF` with the lookup counts of `GSUB` and
+/// glyph ids against that count (ADR 0191, ADR 0198), `JSTF` with the lookup counts of `GSUB` and
 /// `GPOS` and the glyph count (ADR 0114), and `CFF ` and `CFF2` with the glyph count (and,
 /// for `CFF2`, the axis count of `fvar`) (ADR 0021), and `avar` with the
 /// axis count of `fvar` (ADR 0022).
@@ -235,7 +235,7 @@ fn sfnt_inner(
     let counts = LayoutCounts {
         mark_sets: None,
         axes,
-        glyphs: layout_glyph_count(glyphs_wide.or(glyphs_narrow)),
+        glyphs: glyphs_wide.or(glyphs_narrow),
     };
     if let Some(d) = gdef_data {
         validate_layout(gdef::TAG, d, counts, report, &mut damage);
@@ -438,10 +438,8 @@ pub fn sfnt_layout_damage(sfnt: &Sfnt<'_>, tag: Tag, report: &mut dyn FnMut(Dama
             LayoutCounts {
                 mark_sets: Some(mark_set_count(table(sfnt, gdef::TAG))),
                 axes: axis_count(table(sfnt, fvar::TAG)),
-                glyphs: layout_glyph_count(
-                    glyphs(maxp::TAG_WIDE, CountWidth::U24)
-                        .or_else(|| glyphs(maxp::TAG, CountWidth::U16)),
-                ),
+                glyphs: glyphs(maxp::TAG_WIDE, CountWidth::U24)
+                    .or_else(|| glyphs(maxp::TAG, CountWidth::U16)),
             },
             report,
         );
@@ -455,14 +453,9 @@ struct LayoutCounts {
     mark_sets: Option<u16>,
     /// The axis count of `fvar`.
     axes: Option<u16>,
-    /// The glyph count; `None` without `MAXP` and `maxp` (ADR 0191).
+    /// The glyph count of `MAXP`, or else `maxp`, not capped (ADR 0198);
+    /// `None` without `MAXP` and `maxp` (ADR 0191).
     glyphs: Option<u32>,
-}
-
-/// The glyph count the layout validators check glyph ids against:
-/// that of `MAXP` or `maxp`, at most 65535 (ADR 0191).
-fn layout_glyph_count(glyphs: Option<u32>) -> Option<u32> {
-    glyphs.map(|n| n.min(u32::from(u16::MAX)))
 }
 
 fn layout_damage(tag: Tag, data: &[u8], counts: LayoutCounts, report: &mut dyn FnMut(DamageEvent)) {

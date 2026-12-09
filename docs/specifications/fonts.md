@@ -8,6 +8,7 @@
 - 表のビューは、作るときにヘッダと配列の範囲を一度だけ検査する。作れないほど壊れていれば `Err(ReadError)` を返す。作れたビューの読み取りは、範囲外の入力に `None` を返し、既定の値で埋めない。既定の値の方針は `sofel-font` で決める。
 - どの入力でもpanicしない。clippyの `indexing_slicing`、`arithmetic_side_effects` などを拒否にして強制し、ファジングで確かめる。シェーピングのファジングの対象（[ADR 0020](../adr/0020-shaping-foundation.md)）は、任意のバイト列のフォントと文字列と機能の文字列で計画を作ってシェーピングする `shape`（グリフの数がバッファの長さの上限以下であること、`MonotoneGraphemes` と `MonotoneCharacters` でクラスタが単調であること）と、直列化を読んで書きなおし、読みなおして同じになることを確かめる `deserialize` である。GDEF、GSUB、GPOSは `gdef`、`gsub`、`gpos` で確かめる。
 - 読める形式と表：sfnt（`0x00010000`、`OTTO`、`true`、`typ1`）、TTC/OTC、head、maxp、MAXP、hhea、HHEA、hmtx、HMTX、cmap（フォーマット0、2、4、6、8、10、12、13、14、15）、loca、LOCA、glyf、GLYF（[ADR 0011](../adr/0011-glyf-outlines.md)）、OS/2（版0〜5。版5を超える版は版5の欄まで）、name（形式0と1）、post（版1、2、2.5、3、4とMacの標準の258の名前）、vhea、VHEA、vmtx、VMTX（hheaとhmtxのビューを表の名前だけ変えて使う）、VORG（版1と2）（[ADR 0016](../adr/0016-font-and-vertical-metrics.md)）、BASE（版1.0と1.1。Axis、BaseTagList、BaseScriptList、BaseScript、BaseValues、BaseCoordの形式1〜4、MinMaxとFeatMinMax、Deviceの表の見出し（形式1〜3とVariationIndex）。[ADR 0017](../adr/0017-base-baselines.md)）、CFF、CFF2（[ADR 0021](../adr/0021-cff-outlines.md)）、GDEF（版1.0、1.2、1.3と、HarfBuzzの32bitのオフセットを足した1.4）、GSUBとGPOS（版1.0、1.1、1.2）（[ADR 0020](../adr/0020-shaping-foundation.md)）、MATH（版1.0。MathConstants、MathGlyphInfo、MathItalicsCorrectionInfoとMathTopAccentAttachment、MathKernInfoとMathKern、MathVariants、MathGlyphConstruction、MathGlyphAssembly。[ADR 0022](../adr/0022-subsetting.md)）。glyfの検証器は、各グリフをlocaの項目から次の項目までとして読み、locaの壊れた箇所はlocaの検証器が報告する。
+- cmap の対応の列挙（[ADR 0202](../adr/0202-bound-cmap-mappings-on-group-formats.md)）：`Subtable::mappings_from(c)` は、文字 `c` から subtable の範囲を順にたどり、範囲の中の文字を一つずつ `Subtable::glyph` で引いたときに、グリフ番号が0でない `(文字, グリフ)` の組を返す。`Subtable::mappings()` は `mappings_from(0)` と同じ列を返す。グループが昇順でない subtable や重なる subtable でも、列はこの手順のとおりである。format 8、12、13 では、反復子は文字を一つずつ引かず、一度の二分探索で、対応の無い文字の区間をまとめて飛ばす。そのため、グループの数を n とすると、どの開始の文字からでも、対応を返さない引きは合わせて n × (2n + 1) 回以下である。引いた回数は `Mappings::probes` で読める。format 0、2、4、6、10 では、範囲の文字を一つずつ引く。
 - 大文字の `HHEA` と `VHEA`（[ADR 0054](../adr/0054-wide-metrics-header-count.md)）のメトリクス件数はオフセット34から32ビットで読む。38バイト未満はデータ不足とする。小文字の `hhea` と `vhea` の件数は16ビット、`MAXP` のグリフ数は24ビットを保つ。
 - 可変フォントの表（[ADR 0027](../adr/0027-variable-fonts.md)）：ItemVariationStoreの差分の行（8、16、32bitと`LONG_WORDS`）、DeltaSetIndexMapの形式0と1、HVARとVVARの送り幅やサイドベアリングの写像、MVARのタグ順の値、gvarとGVARの共有の組と圧縮した点や差分、avar版2のDeltaSetIndexMapとItemVariationStoreを読む。BASE、GDEF、COLRのItemVariationStoreとCOLRのDeltaSetIndexMapも同じビューで開く。検証器は、オフセットや数の矛盾、範囲外の番号、未知の条件の形式を診断し、`sofel-validate` から呼ばれる。
 - VARC のビュー（[ADR 0067](../adr/0067-varc-components.md)）は、版1のヘッダ、Coverage、CFF2 INDEX の部品記録、軸の番号、条件、MultiItemVariationStore を開く。ヘッダと各表のオフセットを検査し、範囲外なら `ReadError` を返す。検証器はビューを開けない表を Error として報告し、`sofel-validate` からも呼ばれる。診断の `kind` は長さ不足なら `truncated`、未知の版なら `unknown_version`、それ以外の構造不正なら `invalid_varc` とする。
@@ -73,18 +74,21 @@
     位置は、Coverageの形式1と3の各グリフ、Coverageの形式2と4の各範囲の終わり、ClassDefの形式1と3の最後のグリフ（`startGlyphID` にクラスの数を足して1を引いた値で、クラスの数が1以上のとき）、ClassDefの形式2と4の各範囲の終わりである。
     GSUBでは、Singleの形式1と3で覆う各グリフに差分を足した値、Singleの形式2と4の置きかえ先、MultipleとAlternateの置きかえ先、LigatureのLigatureGlyph、ReverseChainSingleの置きかえ先も比べる。
     Singleの差分の加算は、形式1では65536の剰余で折り返す。
-    覆う範囲の中で値が折り返すときは、その範囲の値は65535を含むので、確かめに落ちる。
+    覆う範囲の中で値が折り返すときは、その範囲の最大値を65535として比べるので、グリフの数が65535以下なら確かめに落ちる（[ADR 0198](../adr/0198-layout-glyph-count-without-16-bit-cap.md)）。
     GPOSとGDEFのグリフIDは、CoverageとClassDefを通してだけ比べる。
-    グリフの数は、`MAXP` があればその数、無ければ `maxp` の数を、65535で頭打ちにした値とする。
+    グリフの数は、`MAXP` があればその数、無ければ `maxp` の数とし、65535で頭打ちにしない（[ADR 0198](../adr/0198-layout-glyph-count-without-16-bit-cap.md)）。
+    これはMATHの検証器と同じ選び方である。
     `MAXP` と `maxp` がどちらも無いか読めないときは、この確かめをしない。
     グリフの数以上のグリフIDは、`layout_glyph_id_out_of_range`（`Error`）として、表のタグ、表の中のオフセット、グリフID、グリフの数とともに報告する。
     MATHのグリフIDの `glyph_id_out_of_range` は `Warning` のままだが、レイアウトの表のグリフIDは、FreeTypeのotvalidが拒むので `Error` にする。
     各表の `validate` はグリフIDを比べず、グリフの数を受け取る `validate_with_glyphs` が比べる。
     シェーピングとサブセット化は、この `Error` のある表も今までどおり使う。
-  - otvalidとの照合の例外（[ADR 0191](../adr/0191-layout-glyph-id-range-checks.md)）：次の3つは、otvalidの誤りか、グリフの数の取り方の違いによる食い違いとして、期待失敗の一覧（`conformance/expected-failures-otvalid.txt`）に理由とともに書く。
+  - otvalidとの照合の例外（[ADR 0191](../adr/0191-layout-glyph-id-range-checks.md)、[ADR 0198](../adr/0198-layout-glyph-count-without-16-bit-cap.md)）：次の4つは、otvalidの誤りか、グリフの数の取り方の違いによる食い違いとして、期待失敗の一覧（`conformance/expected-failures-otvalid.txt`）に理由とともに書く。
     1つ目は、クラスの数が0のClassDefの形式1で、otvalidは `startGlyphID` によっては拒むが、空のClassDefは仕様に合う。
     2つ目は、Singleの形式1で差分を足した値が剰余で折り返し、どの値もグリフの数より小さいもので、otvalidは折り返しだけで拒む。
     3つ目は、CFFのsfntでCFFのCharStringsの数と `maxp` の数が違うフォントで、otvalidはCharStringsの数を使う。
+    4つ目は、`MAXP` の数が65535を超えるフォントで、2バイトの形式のグリフID 65535 をotvalidが拒み、sofelが報告しないもので、otvalidはグリフの数を65535で頭打ちにする。
+    24ビットの形式をotvalidが未知の形式として拒む食い違いは、この例外に含めない。
 - 検証器は各表の `validate(data, report)` で、`Diagnostic`（タグ、オフセット、重大度、種類）を1つずつ渡す。重大度は `Error`（ビューを作れない、または読み取りの結果が仕様の意図と異なる）と `Warning`（仕様に反するが読み取りに影響しない）とする。`Error` の無い表は、ビューを作れ、範囲内の読み取りが `None` を返さない。
 
 ## フォント（`sofel-font`）

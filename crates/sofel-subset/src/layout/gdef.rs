@@ -343,6 +343,21 @@ fn mark_glyph_sets(s: &mut Sub<'_, '_>, m: D<'_>) -> bool {
 }
 
 /// `GDEF::subset` into the root object.
+/// Whether HarfBuzz's sanitizer can accept the table's header
+/// (`GDEF::sanitize`): version 1.x and a header of `GDEF::get_size`
+/// bytes. The subtables are not checked here.
+pub(crate) fn header_sanitizes(gdef: &[u8]) -> bool {
+    let version = D(gdef).u32(0);
+    let size = match version {
+        v if v >> 16 != 1 => return false,
+        0x0001_0000..=0x0001_0001 => 12,
+        0x0001_0002 => 14,
+        0x0001_0003 => 18,
+        _ => 38,
+    };
+    gdef.len() >= size
+}
+
 pub(crate) fn subset(s: &mut Sub<'_, '_>, gdef: &[u8]) -> bool {
     let d = D(gdef);
     let version = d.u32(0);
