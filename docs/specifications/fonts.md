@@ -8,6 +8,7 @@
 - 表のビューは、作るときにヘッダと配列の範囲を一度だけ検査する。作れないほど壊れていれば `Err(ReadError)` を返す。作れたビューの読み取りは、範囲外の入力に `None` を返し、既定の値で埋めない。既定の値の方針は `sofel-font` で決める。
 - どの入力でもpanicしない。clippyの `indexing_slicing`、`arithmetic_side_effects` などを拒否にして強制し、ファジングで確かめる。シェーピングのファジングの対象（[ADR 0020](../adr/0020-shaping-foundation.md)）は、任意のバイト列のフォントと文字列と機能の文字列で計画を作ってシェーピングする `shape`（グリフの数がバッファの長さの上限以下であること、`MonotoneGraphemes` と `MonotoneCharacters` でクラスタが単調であること）と、直列化を読んで書きなおし、読みなおして同じになることを確かめる `deserialize` である。GDEF、GSUB、GPOSは `gdef`、`gsub`、`gpos` で確かめる。
 - 読める形式と表：sfnt（`0x00010000`、`OTTO`、`true`、`typ1`）、TTC/OTC、head、maxp、MAXP、hhea、HHEA、hmtx、HMTX、cmap（フォーマット0、2、4、6、8、10、12、13、14、15）、loca、LOCA、glyf、GLYF（[ADR 0011](../adr/0011-glyf-outlines.md)）、OS/2（版0〜5。版5を超える版は版5の欄まで）、name（形式0と1）、post（版1、2、2.5、3、4とMacの標準の258の名前）、vhea、VHEA、vmtx、VMTX（hheaとhmtxのビューを表の名前だけ変えて使う）、VORG（版1と2）（[ADR 0016](../adr/0016-font-and-vertical-metrics.md)）、BASE（版1.0と1.1。Axis、BaseTagList、BaseScriptList、BaseScript、BaseValues、BaseCoordの形式1〜4、MinMaxとFeatMinMax、Deviceの表の見出し（形式1〜3とVariationIndex）。[ADR 0017](../adr/0017-base-baselines.md)）、CFF、CFF2（[ADR 0021](../adr/0021-cff-outlines.md)）、GDEF（版1.0、1.2、1.3と、HarfBuzzの32bitのオフセットを足した1.4）、GSUBとGPOS（版1.0、1.1、1.2）（[ADR 0020](../adr/0020-shaping-foundation.md)）、MATH（版1.0。MathConstants、MathGlyphInfo、MathItalicsCorrectionInfoとMathTopAccentAttachment、MathKernInfoとMathKern、MathVariants、MathGlyphConstruction、MathGlyphAssembly。[ADR 0022](../adr/0022-subsetting.md)）。glyfの検証器は、各グリフをlocaの項目から次の項目までとして読み、locaの壊れた箇所はlocaの検証器が報告する。
+- cmap の対応の列挙（[ADR 0202](../adr/0202-bound-cmap-mappings-on-group-formats.md)）：`Subtable::mappings_from(c)` は、文字 `c` から subtable の範囲を順にたどり、範囲の中の文字を一つずつ `Subtable::glyph` で引いたときに、グリフ番号が0でない `(文字, グリフ)` の組を返す。`Subtable::mappings()` は `mappings_from(0)` と同じ列を返す。グループが昇順でない subtable や重なる subtable でも、列はこの手順のとおりである。format 8、12、13 では、反復子は文字を一つずつ引かず、一度の二分探索で、対応の無い文字の区間をまとめて飛ばす。そのため、グループの数を n とすると、どの開始の文字からでも、対応を返さない引きは合わせて n × (2n + 1) 回以下である。引いた回数は `Mappings::probes` で読める。format 0、2、4、6、10 では、範囲の文字を一つずつ引く。
 - 大文字の `HHEA` と `VHEA`（[ADR 0054](../adr/0054-wide-metrics-header-count.md)）のメトリクス件数はオフセット34から32ビットで読む。38バイト未満はデータ不足とする。小文字の `hhea` と `vhea` の件数は16ビット、`MAXP` のグリフ数は24ビットを保つ。
 - 可変フォントの表（[ADR 0027](../adr/0027-variable-fonts.md)）：ItemVariationStoreの差分の行（8、16、32bitと`LONG_WORDS`）、DeltaSetIndexMapの形式0と1、HVARとVVARの送り幅やサイドベアリングの写像、MVARのタグ順の値、gvarとGVARの共有の組と圧縮した点や差分、avar版2のDeltaSetIndexMapとItemVariationStoreを読む。BASE、GDEF、COLRのItemVariationStoreとCOLRのDeltaSetIndexMapも同じビューで開く。検証器は、オフセットや数の矛盾、範囲外の番号、未知の条件の形式を診断し、`sofel-validate` から呼ばれる。
 - VARC のビュー（[ADR 0067](../adr/0067-varc-components.md)）は、版1のヘッダ、Coverage、CFF2 INDEX の部品記録、軸の番号、条件、MultiItemVariationStore を開く。ヘッダと各表のオフセットを検査し、範囲外なら `ReadError` を返す。検証器はビューを開けない表を Error として報告し、`sofel-validate` からも呼ばれる。診断の `kind` は長さ不足なら `truncated`、未知の版なら `unknown_version`、それ以外の構造不正なら `invalid_varc` とする。
@@ -255,11 +256,15 @@ BDF では両方が値のある `Atom` のとき、PCF では両方が文字列�
 `BitmapFace::ft_charmaps` は、BDF と PCF のフェイスで FreeType と同じ 1 つの charmap を、形式 −1 と `FtCharmapSource::Bitmap` で返す。
 registry が大文字と小文字を問わず `iso` で始まり、続きが `10646` か、`8859` で encoding が `1` か、`646.1991` で encoding が `IRV` なら (3, 1) とし、ほかの組なら (0, 0) とする。
 組が無ければ、BDF は (7, 0)、PCF は (0, 0) とする。
-FNT と FON のフェイスは空の列を返す。
+FNT のフェイスと FON の中のフェイスでも、FreeType の Windows FNT のドライバと同じく、1 つの charmap を形式 −1 と `FtCharmapSource::Bitmap` で返す（[ADR 0197](../adr/0197-track-kerning-trait-saturation-and-fnt-charmap.md)）。
+ヘッダーの文字集合が 77（`FT_WinFNT_ID_MAC`）なら (1, 0)、ほかの値なら (0, 0) とする。
+この charmap で文字を引く関数は持たない。
 `TrackKerning::track_kerning` は、`Type1Face` に付加した AFM の `TrackKern` の行から、`FT_Get_Track_Kerning` と同じ 16.16 のポイントの値を返す。
 degree が一致する最後の行を使い、大きさがその行の最小より小さければ最小の値を、最大より大きければ最大の値を、その間は `FT_MulDiv` で補間した値を返す。
 一致する行が無いときと、AFM を付加していないときは `None` を返す。
-FreeType は値を 64 ビットの `long` に持つので、32 ビットを超える値は飽和させる。
+付加した AFM にペアカーニングが 1 つも無いときも、FreeType がその AFM のデータを残さないのに合わせて `None` を返す（[ADR 0197](../adr/0197-track-kerning-trait-saturation-and-fnt-charmap.md)）。
+FreeType は値を 64 ビットの `long` に持つので、32 ビットを超える値は `i32::MIN` か `i32::MAX` に飽和させる（[ADR 0197](../adr/0197-track-kerning-trait-saturation-and-fnt-charmap.md)）。
+`TrackKerning` がトレイトなのは、`Type1Face` が `sofel-geom` に依存しない `sofel-type1` の型だからである。
 この値は、最小と最大の大きさが等しい行で、大きさがそれに等しいときに起こりうる（`FT_MulDiv` の分母が 0 で `0x7FFFFFFF` になり、最小の値を足すため）。
 `TrackKern` の解析の誤り（数が負、数が残りのバイト数の 1/20 を超える、値が足りない行、数を超える行など）では、FreeType と同じく AFM の付加全体を誤りとし、ペアカーニングも付けない。
 C ABI では、`sofel_face_font_format`、`sofel_face_bdf_property`、`sofel_face_bdf_charset_id`、`sofel_face_bitmap_charmaps`、`sofel_face_track_kerning` が同じ値を返す。

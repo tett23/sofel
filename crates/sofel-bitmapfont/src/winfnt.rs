@@ -12,6 +12,7 @@ use crate::noalloc::winfnt::{is_win_font, scan};
 pub struct WinFont {
     glyphs: Vec<Glyph>,
     num_faces: u32,
+    charset: u8,
     first_char: u8,
     last_char: u8,
     default_glyph: usize,
@@ -55,6 +56,7 @@ impl WinFont {
         Ok(Self {
             glyphs,
             num_faces: summary.num_faces,
+            charset: summary.charset,
             first_char: summary.first_char,
             last_char: summary.last_char,
             default_glyph: summary.default_glyph,
@@ -66,6 +68,11 @@ impl WinFont {
     /// Number of faces in the raw FNT or NE and PE32 FON container.
     pub fn num_faces(&self) -> u32 {
         self.num_faces
+    }
+    /// The header's character set (`dfCharSet`, offset 85), which picks
+    /// FreeType's charmap (root ADR 0197).
+    pub fn charset(&self) -> u8 {
+        self.charset
     }
     /// Number of glyph IDs, including the default-character slot zero.
     pub fn num_glyphs(&self) -> usize {
