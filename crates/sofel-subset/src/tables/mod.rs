@@ -273,7 +273,7 @@ impl Plan {
                 return Ok(room);
             }
             b"head" => {
-                let present = |t: Tag| font.table(t).is_some() && !self.should_drop(t);
+                let present = |t: Tag| font.sfnt().record(t).is_some() && !self.should_drop(t);
                 if present(Tag::new(b"glyf")) || present(Tag::new(b"GLYF")) {
                     return Ok(room);
                 }

@@ -1,6 +1,6 @@
 # ADR 0195: サブセット化で、glyf が head を書くかを表の記録の有無で決める
 
-Status: accepted-pending
+Status: accepted
 
 ## 文脈
 
