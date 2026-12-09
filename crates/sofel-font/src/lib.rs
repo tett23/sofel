@@ -54,9 +54,10 @@ pub mod baseline;
 mod bitmap_face;
 mod math_sanitize;
 pub use bitmap_face::{BitmapFace, BitmapFormat};
+pub use sofel_bitmapfont::BdfProperty;
 mod cff;
 mod face;
-pub use face::Face;
+pub use face::{Face, TrackKerning};
 mod face_data;
 pub use face_data::{FaceData, FaceError, OpenedFace};
 mod face_kern;
@@ -90,7 +91,7 @@ pub use ft_slot::{FtCharmap, FtCharmapSource, FtGlyphMetrics, FtGlyphOutline, In
 pub use hb_cff::{HbCff1, HbCff2};
 pub use layout::Direction;
 pub use metrics::{FontExtents, GlyphExtents, HbScale, MetricsTag};
-pub use names::{GlyphNames, Language, NameEntry, NameLength, Names, SfntName};
+pub use names::{GlyphNames, LangTagError, Language, NameEntry, NameLength, Names, SfntName};
 pub use sofel_type1::cid::CidFace;
 
 use core::fmt;

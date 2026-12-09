@@ -1914,6 +1914,31 @@ pub unsafe extern "C" fn sofel_font_sfnt_name(
     })())
 }
 
+/// `sofel_font_sfnt_lang_tag`.
+///
+/// # Safety
+///
+/// `font` is NULL or a live font; `string` and `len` are NULL or writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sofel_font_sfnt_lang_tag(
+    font: *const SofelFont,
+    language_id: u16,
+    string: *mut *const u8,
+    len: *mut usize,
+) -> i32 {
+    // SAFETY: the caller's conditions.
+    let (font, string, len) = unsafe { (font_ref(font), w(string), w(len)) };
+    status((|| {
+        let (font, string, len) = (some(font)?, some(string)?, some(len)?);
+        let tag = font.sfnt_lang_tag(language_id).map_err(|e| match e {
+            sofel_font::LangTagError::NotFormat1 => ERROR_NOT_FOUND,
+            sofel_font::LangTagError::OutOfRange => ERROR_INVALID_ARGUMENT,
+        })?;
+        (*string, *len) = (tag.as_ptr(), tag.len());
+        Ok(())
+    })())
+}
+
 /// `sofel_font_postscript_name`.
 ///
 /// # Safety

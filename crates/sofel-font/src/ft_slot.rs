@@ -255,6 +255,9 @@ pub enum FtCharmapSource {
     GlyphNames,
     /// Made by FreeType's CFF driver from the CFF Encoding.
     CffEncoding,
+    /// The encoding of a BDF or PCF face, which FreeType's BDF and PCF
+    /// drivers wrap in a charmap (root ADR 0193).
+    Bitmap,
 }
 
 /// One of FreeType's charmaps of a face (`face->charmaps`).
@@ -665,6 +668,7 @@ impl Font<'_> {
             FtCharmapSource::Dmap(at) => subtable(Tag::new(b"DMAP"), at),
             FtCharmapSource::GlyphNames => Lookup::Names(self.ft_names_charmap(&subs)),
             FtCharmapSource::CffEncoding => Lookup::Codes(self.ft_cff_encoding_codes()),
+            FtCharmapSource::Bitmap => Lookup::Empty,
         };
         Ok((lookup, self.ft_face_num_glyphs()))
     }

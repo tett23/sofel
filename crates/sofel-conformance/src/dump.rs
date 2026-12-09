@@ -42,6 +42,10 @@ pub struct Face {
     pub glyph_names: Vec<(u32, i64, String)>,
     /// `(glyph, FT_Get_Name_Index of its name)`.
     pub name_indices: Vec<(u32, u32)>,
+    /// `FT_Get_Font_Format` (root ADR 0193).
+    pub font_format: Option<String>,
+    /// `FT_Get_Sfnt_LangTag`: `(language ID, error, hex)` (root ADR 0193).
+    pub sfnt_langtags: Vec<(u32, i64, String)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -119,6 +123,12 @@ pub fn parse_ft_dump(text: &str) -> Result<Vec<Face>, String> {
                 .advances
                 .push((num(words.next(), line)?, Some(num(words.next(), line)?))),
             "fs_type" => face.fs_type = Some(num(words.next(), line)?),
+            "font_format" => face.font_format = Some(words.collect::<Vec<_>>().join(" ")),
+            "sfnt_langtag" => face.sfnt_langtags.push((
+                num(words.next(), line)?,
+                num(words.next(), line)?,
+                words.next().unwrap_or("-").to_string(),
+            )),
             "ps_name" => face.ps_name = Some(words.next().unwrap_or("-").to_string()),
             "face_metrics" => {
                 face.face_metrics = words
@@ -368,6 +378,22 @@ pub fn add_font_values(face: &mut Face, font: &sofel_font::Font<'_>, ft: &Face) 
             )
         })
         .collect();
+    face.font_format = Some(sofel_font::Face::Sfnt(font).font_format().to_string());
+    face.sfnt_langtags = ft
+        .sfnt_langtags
+        .iter()
+        .map(|&(id, _, _)| {
+            let tag = u16::try_from(id)
+                .map_err(|_| sofel_font::LangTagError::OutOfRange)
+                .and_then(|id| font.sfnt_lang_tag(id));
+            // FreeType's Invalid_Table and Invalid_Argument.
+            match tag {
+                Ok(bytes) => (id, 0, hex(bytes)),
+                Err(sofel_font::LangTagError::NotFormat1) => (id, 8, "-".to_string()),
+                Err(sofel_font::LangTagError::OutOfRange) => (id, 6, "-".to_string()),
+            }
+        })
+        .collect();
     let mut index = vec![0u32; font.glyph_names_len()];
     let names = font.glyph_names(&mut index);
     face.glyph_names = ft
@@ -404,7 +430,9 @@ fn charmaps(font: &sofel_font::Font<'_>) -> Vec<Charmap> {
             let sub = match c.source {
                 FtCharmapSource::Cmap(at) => font.table(cmap::TAG).map(|t| (t, at)),
                 FtCharmapSource::Dmap(at) => font.table(Tag::new(b"DMAP")).map(|t| (t, at)),
-                FtCharmapSource::GlyphNames | FtCharmapSource::CffEncoding => None,
+                FtCharmapSource::GlyphNames
+                | FtCharmapSource::CffEncoding
+                | FtCharmapSource::Bitmap => None,
             };
             let subtable = sub.map(|(t, at)| Subtable::new(t, at));
             Charmap {

@@ -13,9 +13,14 @@ pub mod winfnt;
 /// Allocation-free readers and validators (sofel ADR 0096, ADR 0098).
 pub mod noalloc;
 
+mod property;
+
 use alloc::vec::Vec;
 
 pub use crate::noalloc::bdf::BdfError;
+use crate::noalloc::bdf::RawProperty;
+pub use crate::property::BdfProperty;
+use crate::property::{Properties, Repeat};
 
 /// One BDF glyph and its packed monochrome bitmap.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -59,6 +64,7 @@ pub struct BdfFont {
     glyphs: Vec<Glyph>,
     default_glyph: usize,
     encoded_count: usize,
+    properties: Properties,
 }
 
 impl BdfFont {
@@ -80,18 +86,34 @@ impl BdfFont {
     pub fn parse_with_offset(data: &[u8]) -> Result<Self, usize> {
         let mut glyphs = Vec::new();
         let mut bitmap = Vec::new();
-        let summary = noalloc::bdf::scan(data, &mut |event| match event {
-            noalloc::Event::Pixel(byte) => bitmap.push(byte),
-            noalloc::Event::Glyph(head) => {
-                let bitmap = core::mem::take(&mut bitmap);
-                // The BDF driver exposes a reserved empty slot for an unencoded glyph.
-                glyphs.push(if head.encoding.is_some() {
-                    Glyph::from_head(head, bitmap)
-                } else {
-                    Glyph::default()
-                });
-            }
-        })?;
+        let mut properties = Properties::default();
+        let mut property = |line| {
+            let (name, value) = noalloc::bdf::property_line(line);
+            let value = match value {
+                RawProperty::Atom(atom) => {
+                    BdfProperty::Atom((!atom.is_empty()).then_some(atom.as_bytes()))
+                }
+                RawProperty::Integer(value) => BdfProperty::Integer(value),
+                RawProperty::Cardinal(value) => BdfProperty::Cardinal(value),
+            };
+            properties.add(name.as_bytes(), value, Repeat::Last);
+        };
+        let summary = noalloc::bdf::scan(
+            data,
+            &mut |event| match event {
+                noalloc::Event::Pixel(byte) => bitmap.push(byte),
+                noalloc::Event::Glyph(head) => {
+                    let bitmap = core::mem::take(&mut bitmap);
+                    // The BDF driver exposes a reserved empty slot for an unencoded glyph.
+                    glyphs.push(if head.encoding.is_some() {
+                        Glyph::from_head(head, bitmap)
+                    } else {
+                        Glyph::default()
+                    });
+                }
+            },
+            &mut property,
+        )?;
         glyphs.sort_by_key(|glyph| glyph.encoding.unwrap_or(u32::MAX));
         let encoded_count = glyphs.partition_point(|g| g.encoding.is_some());
         let default_glyph = summary
@@ -109,6 +131,7 @@ impl BdfFont {
             glyphs,
             default_glyph,
             encoded_count,
+            properties,
         })
     }
 
@@ -155,6 +178,24 @@ impl BdfFont {
         }
         None
     }
+    /// The property `name`, as FreeType's `FT_Get_BDF_Property` gives it
+    /// (root ADR 0193): the type of a built-in name, else an atom; the
+    /// later of two lines with the same name. `None` for a name the face
+    /// does not have, and for the empty name.
+    pub fn property(&self, name: &[u8]) -> Option<BdfProperty<'_>> {
+        if name.is_empty() {
+            return None;
+        }
+        self.properties.get(name)
+    }
+
+    /// `CHARSET_ENCODING` and `CHARSET_REGISTRY`, as FreeType's
+    /// `FT_Get_BDF_Charset_ID` gives them (root ADR 0193): `None` unless
+    /// both are atoms with a value.
+    pub fn charset_id(&self) -> Option<(&[u8], &[u8])> {
+        self.properties.charset_id()
+    }
+
     /// Return a glyph by FreeType glyph ID. ID zero uses the first glyph.
     pub fn glyph(&self, id: u32) -> Option<&Glyph> {
         let index = if id == 0 {

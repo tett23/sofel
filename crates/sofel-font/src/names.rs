@@ -30,6 +30,17 @@ use sofel_read::{GlyphId, Tag};
 use crate::name_language;
 use crate::{Font, HbCff1};
 
+/// Why [`Font::sfnt_lang_tag`] gives no language tag (root ADR 0193).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LangTagError {
+    /// The `name` table is missing or not format 1 (FreeType's
+    /// `Invalid_Table`).
+    NotFormat1,
+    /// The language ID names no language tag that FreeType gives
+    /// (`Invalid_Argument`).
+    OutOfRange,
+}
+
 /// `HB_BUFFER_REPLACEMENT_CODEPOINT_DEFAULT`.
 const REPLACEMENT: u32 = 0xFFFD;
 /// HarfBuzz's score of unsupported encodings.
@@ -599,6 +610,38 @@ impl<'a> Font<'a> {
     /// number; use [`Font::sfnt_names`] to read them all (root ADR 0170).
     pub fn sfnt_name(&self, index: usize) -> Option<SfntName<'a>> {
         self.ft_names().nth(index)
+    }
+
+    /// The language tag of `language_id` in a format 1 `name` table, as
+    /// FreeType's `FT_Get_Sfnt_LangTag` gives it: UTF-16BE bytes (root
+    /// ADR 0193). FreeType takes the record `language_id - 0x8000` only
+    /// for an ID above 0x8000, so the first record is never given. A
+    /// string that starts before the end of the records or ends past the
+    /// table is empty. Fails with [`LangTagError::NotFormat1`] when the
+    /// table is missing or not format 1, and with
+    /// [`LangTagError::OutOfRange`] for any other ID.
+    pub fn sfnt_lang_tag(&self, language_id: u16) -> Result<&'a [u8], LangTagError> {
+        let data = self.table(sofel_read::name::TAG).unwrap_or_default();
+        let name = Name::new(data)
+            .ok()
+            .filter(|n| n.format() == 1)
+            .ok_or(LangTagError::NotFormat1)?;
+        let index = language_id
+            .checked_sub(0x8000)
+            .filter(|index| *index != 0)
+            .ok_or(LangTagError::OutOfRange)?;
+        let tag = name
+            .lang_tag(usize::from(index))
+            .ok_or(LangTagError::OutOfRange)?;
+        let records_end = 6usize
+            .saturating_add(usize::from(name.count()).saturating_mul(12))
+            .saturating_add(2)
+            .saturating_add(usize::from(name.lang_tag_count()).saturating_mul(4));
+        let at = usize::from(name.storage_offset()).saturating_add(usize::from(tag.offset));
+        if at < records_end || at.saturating_add(usize::from(tag.length)) > data.len() {
+            return Ok(&[]);
+        }
+        Ok(name.lang_tag_string(&tag).unwrap_or_default())
     }
 
     /// The PostScript name, as FreeType's `FT_Get_Postscript_Name`

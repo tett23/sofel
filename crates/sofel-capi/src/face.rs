@@ -1,6 +1,6 @@
 //! Owned common-face C handles (root ADR 0100).
 
-use sofel_font::{Face, FaceData, FaceError, OpenedFace, read::GlyphId};
+use sofel_font::{BdfProperty, Face, FaceData, FaceError, OpenedFace, TrackKerning, read::GlyphId};
 use sofel_glyph_render::FaceRenderError;
 use sofel_raster::PixelBox;
 
@@ -653,6 +653,178 @@ pub unsafe extern "C" fn sofel_face_outline_load_auto_hinted(
             .map_err(outline_error)
         })?;
         out.put(loaded);
+        Ok(())
+    })())
+}
+
+/// `sofel_face_font_format`.
+///
+/// # Safety
+/// `face` is live or NULL; both output pointers are writable or NULL.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sofel_face_font_format(
+    face: *const SofelFace,
+    name: *mut *const u8,
+    len: *mut usize,
+) -> i32 {
+    // SAFETY: the caller's pointer conditions are checked by the helpers.
+    let (face, name, len) = unsafe { (r(face), w(name), w(len)) };
+    status((|| {
+        let (face, name, len) = (some(face)?, some(name)?, some(len)?);
+        let format = face.opened(|f| Ok(f.font_format()))?;
+        (*name, *len) = (format.as_ptr(), format.len());
+        Ok(())
+    })())
+}
+
+/// `SOFEL_BDF_PROPERTY_ATOM`, as FreeType's `BDF_PROPERTY_TYPE_ATOM`.
+const BDF_ATOM: i32 = 1;
+/// `SOFEL_BDF_PROPERTY_INTEGER`.
+const BDF_INTEGER: i32 = 2;
+/// `SOFEL_BDF_PROPERTY_CARDINAL`.
+const BDF_CARDINAL: i32 = 3;
+
+/// `sofel_face_bdf_property`.
+///
+/// # Safety
+/// `face` is live or NULL; `name` points to `name_len` readable bytes;
+/// every output pointer is writable or NULL.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sofel_face_bdf_property(
+    face: *const SofelFace,
+    name: *const u8,
+    name_len: usize,
+    kind: *mut i32,
+    atom: *mut *const u8,
+    atom_len: *mut usize,
+    value: *mut i64,
+) -> i32 {
+    // SAFETY: the caller's pointer conditions are checked by the helpers.
+    let (face, name, kind, atom, atom_len, value) = unsafe {
+        (
+            r(face),
+            bytes(name, name_len),
+            w(kind),
+            w(atom),
+            w(atom_len),
+            w(value),
+        )
+    };
+    status((|| {
+        let (face, name) = (some(face)?, some(name)?);
+        let (kind, atom, atom_len, value) =
+            (some(kind)?, some(atom)?, some(atom_len)?, some(value)?);
+        face.opened(|f| {
+            let Face::Bitmap(bitmap) = f else {
+                return Err(ERROR_NOT_FOUND);
+            };
+            let (k, text, number) = match bitmap.bdf_property(name).ok_or(ERROR_NOT_FOUND)? {
+                BdfProperty::Atom(text) => (BDF_ATOM, text, 0),
+                BdfProperty::Integer(n) => (BDF_INTEGER, None, i64::from(n)),
+                BdfProperty::Cardinal(n) => (BDF_CARDINAL, None, i64::from(n)),
+            };
+            *kind = k;
+            (*atom, *atom_len) = text.map_or((core::ptr::null(), 0), |t| (t.as_ptr(), t.len()));
+            *value = number;
+            Ok(())
+        })
+    })())
+}
+
+/// `sofel_face_bdf_charset_id`.
+///
+/// # Safety
+/// `face` is live or NULL; every output pointer is writable or NULL.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sofel_face_bdf_charset_id(
+    face: *const SofelFace,
+    encoding: *mut *const u8,
+    encoding_len: *mut usize,
+    registry: *mut *const u8,
+    registry_len: *mut usize,
+) -> i32 {
+    // SAFETY: the caller's pointer conditions are checked by the helpers.
+    let (face, encoding, encoding_len, registry, registry_len) = unsafe {
+        (
+            r(face),
+            w(encoding),
+            w(encoding_len),
+            w(registry),
+            w(registry_len),
+        )
+    };
+    status((|| {
+        let face = some(face)?;
+        let (encoding, encoding_len) = (some(encoding)?, some(encoding_len)?);
+        let (registry, registry_len) = (some(registry)?, some(registry_len)?);
+        face.opened(|f| {
+            let Face::Bitmap(bitmap) = f else {
+                return Err(ERROR_NOT_FOUND);
+            };
+            let (e, g) = bitmap.bdf_charset_id().ok_or(ERROR_NOT_FOUND)?;
+            (*encoding, *encoding_len) = (e.as_ptr(), e.len());
+            (*registry, *registry_len) = (g.as_ptr(), g.len());
+            Ok(())
+        })
+    })())
+}
+
+/// `sofel_face_bitmap_charmaps`.
+///
+/// # Safety
+/// `face` is live or NULL; `out` is NULL with `capacity` 0 or has room for
+/// `3 * capacity` values; `len` is writable or NULL.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sofel_face_bitmap_charmaps(
+    face: *const SofelFace,
+    out: *mut i32,
+    capacity: usize,
+    len: *mut usize,
+) -> i32 {
+    let Some(values) = capacity.checked_mul(3) else {
+        return ERROR_INVALID_ARGUMENT;
+    };
+    // SAFETY: the caller's pointer conditions are checked by the helpers.
+    let (face, out, len) = unsafe { (r(face), crate::out_array(out, values), w(len)) };
+    status((|| {
+        let (face, out, len) = (some(face)?, some(out)?, some(len)?);
+        let charmaps = face.opened(|f| match f {
+            Face::Bitmap(bitmap) => Ok(bitmap.ft_charmaps()),
+            _ => Err(ERROR_NOT_FOUND),
+        })?;
+        *len = charmaps.len();
+        if charmaps.len() > capacity {
+            return Err(crate::ERROR_BUFFER_TOO_SMALL);
+        }
+        for (slot, c) in out.as_chunks_mut::<3>().0.iter_mut().zip(&charmaps) {
+            *slot = [i32::from(c.platform_id), i32::from(c.encoding_id), c.format];
+        }
+        Ok(())
+    })())
+}
+
+/// `sofel_face_track_kerning`.
+///
+/// # Safety
+/// `face` is live or NULL; `kerning_16_16` is writable or NULL.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sofel_face_track_kerning(
+    face: *const SofelFace,
+    point_size_16_16: i32,
+    degree: i32,
+    kerning_16_16: *mut i32,
+) -> i32 {
+    // SAFETY: the caller's pointer conditions are checked by the helpers.
+    let (face, kerning) = unsafe { (r(face), w(kerning_16_16)) };
+    status((|| {
+        let (face, kerning) = (some(face)?, some(kerning)?);
+        *kerning = face.opened(|f| match f {
+            Face::Type1(type1) => type1
+                .track_kerning(Fixed(point_size_16_16), degree)
+                .map(|k| k.0)
+                .ok_or(ERROR_NOT_FOUND),
+            _ => Err(ERROR_NOT_FOUND),
+        })?;
         Ok(())
     })())
 }
