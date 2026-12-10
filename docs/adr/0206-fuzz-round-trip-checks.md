@@ -1,6 +1,6 @@
 # ADR 0206: fuzz の対象に、書いて読む往復の検査を足す
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 

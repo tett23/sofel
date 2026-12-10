@@ -1,6 +1,6 @@
 # ADR 0022: サブセット化と表の書き出し（`sofel-write` と `sofel-subset`）
 
-Status: superseded [{"by":["docs/adr/0026-harfbuzz-rounding.md"],"part":"丸め"},{"part":"CFF2 の共有サブルーチン、変化量ストアと輪郭保存の例外","by":["docs/adr/0102-cff2-pinned-harfbuzz-subroutine-semantics.md"]},{"part":"目標（:58 の Unsupported の決まり）","by":["docs/adr/0109-subset-remaining-unsupported.md"]}]
+Status: superseded [{"by":["docs/adr/0026-harfbuzz-rounding.md"],"part":"丸め"},{"part":"CFF2 の共有サブルーチン、変化量ストアと輪郭保存の例外","by":["docs/adr/0102-cff2-pinned-harfbuzz-subroutine-semantics.md"]},{"part":"目標（:58 の Unsupported の決まり）","by":["docs/adr/0109-subset-remaining-unsupported.md"]},{"part":"実装しないこと（壊れた表を Malformed とする決まりの、不正な hhea と vhea の例外）","by":["docs/adr/0204-invalid-hhea-vhea-like-harfbuzz.md"],"kind":"supplement"}]
 
 ## 文脈
 

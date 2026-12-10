@@ -1,6 +1,6 @@
 # ADR 0205: サブセット化とシェイピングを HarfBuzz と比べる差分 fuzz を定期の実行に足す
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
