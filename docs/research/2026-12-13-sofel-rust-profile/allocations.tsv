@@ -1,0 +1,9 @@
+mode	calls	requested_bytes	unique_stacks
+sofel_hint_auto	68396	55703116	360
+sofel_shape_unplanned	595570	438831948	153
+
+stack	calls	requested_bytes
+GSUB Table::new, collect	140276	157109120
+GPOS Table::new, collect	76219	85365280
+GSUB Table::new, grow	4690	64146880
+GPOS Table::new, grow	1632	20240640
