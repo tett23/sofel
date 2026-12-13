@@ -68,7 +68,7 @@ for platform in native wasi; do
     esac
     block=0
     # Same baseline, then ABBA and BAAB for each candidate independently.
-    orders=(AAAA ABBA BAAB AAAA BAAB ABBA AAAA ABBA BAAB AAAA)
+    orders=(AAAA ABBA CAAC BAAB ACCA AAAA ACCA ABBA CAAC BAAB AAAA BAAB CAAC ABBA ACCA AAAA)
     for order in "${orders[@]}"; do
       block=$((block + 1))
       for pos in 0 1 2 3; do
