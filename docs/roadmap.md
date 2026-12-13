@@ -18,7 +18,7 @@ v1 で目指す水準は、下の「v1 の性能目標」に示す。
 多様な文字種の単体と文字列の描画については、計測とプロファイル（[単体描画](research/2026-12-06-diverse-char-rendering/2026-12-06-268fe2e2/report-single-char.md)、[文字列描画](research/2026-12-06-diverse-char-rendering/2026-12-06-268fe2e2/report-string-rendering.md)、[ヒープ確保と CPU プロファイル](research/2026-12-06-diverse-char-rendering/2026-12-06-268fe2e2/report-instruments-alloc-and-cpu.md)）および [HarfBuzz と FreeType の最適化比較](research/2026-12-06-diverse-char-rendering/2026-12-06-268fe2e2/report-hb-ft-optimizations.md) にまとめた。
 各変更は、出力の照合を通した上で、対象と対照の変更前後を同じ環境で計る。
 
-- **Gulzar の連鎖ルールの事前準備**（未実装）：全文と先頭行を分け、プランの準備時間と保持メモリを測る。Roboto と Mplus1p の横書きと縦書きも対照にする。[ADR 0123](adr/0123-prepare-chained-context-rule-sets.md)
+- **Gulzar の連鎖ルールの事前準備の計測**（未実装）：`ShapePlan::with_prepared_chain_rules` について、現行、通常プラン、準備済みプランを同じランナーの交互計測で比べる。全文の開始から終了まで、準備済みの全文、準備を含む先頭行、構築単独を分け、準備費用を回収する行数と保持バイト数を記録する。Duployan、Roboto、Mplus1p の横書きと縦書きを対照にする。[ADR 0127](adr/0127-opt-in-chain-rule-preparation.md) [ADR 0123](adr/0123-prepare-chained-context-rule-sets.md)
 - **CFF の CID 問い合わせ**：先頭付近の少数、離れた少数、全グリフの順次取得、任意順の取得に分け、索引の構築時間も含めて比べる。
 - **CFF サブセット化の性能差**：Source Han Sans の前処理済み1918グリフなど、グリフIDを保持してサブセット化する場合に、HarfBuzzとの性能差が残る処理を調べる。
 - **可変フォントの位置**：RobotoFlex の位置生成では、座標の変換、差分の表ごとの係数計算、位置を作った後の最初の照会を分けて測る。

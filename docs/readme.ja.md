@@ -67,6 +67,8 @@ FeatureVariations版1.1以降のlookup条件も読み、軸の位置に合うloo
 
 シェーピング計画は、選んだ GPOS の PairPos 形式2でグリフの所属とクラスを引くための索引を準備し、同じ計画を使うランで再利用する。展開の上限に収まらない表は直接参照する（[ADR 0210](adr/0210-index-gpos-pair-coverage-and-classes.md)）。
 
+同じ計画で多数の行を整形する Rust の呼び出し側は、`ShapePlan::with_prepared_chain_rules` で計画の連鎖コンテキストのルールを最大32,768件まで準備できる。出力は準備しない計画と同じで、通常の計画は準備しない（[ADR 0127](adr/0127-opt-in-chain-rule-preparation.md)）。
+
 フォントが選ぶOpenTypeの文字体系と言語は、`sofel_shape::layout_selection` で調べられる。
 シェーピング計画と同じ規則で、受理されたテーブルのScriptListを直接読む。[シェーピングの仕様](specifications/shaping.md)
 

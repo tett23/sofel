@@ -558,6 +558,7 @@ let buffer = glyphs.into_unicode();
 | `Scale` | `hb_font_set_scale`、`hb_font_set_ppem` |
 
 - 計画は不変で、スレッドの間で共有できる。区間の性質と機能の組ごとに作り、呼び出し側が覚える（`ShapePlan::key` で比べる）。
+- 同じ計画で多数の行を整形するときは、`ShapePlan::with_prepared_chain_rules` で連鎖コンテキストのルールを準備した計画に替えられる。出力は変わらず、準備の時間と保持するメモリと引き換えに、行ごとのルールの読み取りを減らす（[ADR 0127](adr/0127-opt-in-chain-rule-preparation.md)）。
 - CFFのフォントやカラーグリフでは、`sofel_outline` の箱を `shape_with_extents` に渡す（フォールバックのマークの配置と縦書きの原点に使う）。
 - シェーピングは、cmapを `Font::nominal_glyph_raw` と `variation_glyph_raw`（HarfBuzzの `hb_font_get_nominal_glyph` と同じく、グリフの数以上のIDも返し、フォーマット2と8は引かない）で引く。
 - `hb-shape` と同じ道具は `sofel-cli` の `sofel-shape` で、`sofel_cli::shape::run_with_input` をライブラリからも呼べる（[README](../README.md)）。

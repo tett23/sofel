@@ -14,6 +14,7 @@
 //! MIT; see THIRD_PARTY_NOTICES.md.
 
 pub(crate) mod apply;
+pub(crate) mod chain_rules;
 pub(crate) mod gpos;
 pub(crate) mod gsub;
 pub(crate) mod map;
@@ -872,3 +873,6 @@ mod adr0122_tests {
 
 #[cfg(test)]
 mod pair_index_tests;
+
+#[cfg(test)]
+mod chain_rules_tests;
