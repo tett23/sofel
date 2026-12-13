@@ -20,6 +20,8 @@ OpenType タグから得るスクリプト値は、[ADR 0050](adr/0050-preserve-
 
 シェーピングの作業バッファは、[ADR 0051](adr/0051-shaping-buffer-item-size.md) に従い、グリフ情報を1要素28バイト、位置を1要素20バイトで保持する。
 
+フォントの既定の文字対応を使う長いランでは、正規化中に文字からグリフへの対応を再利用する（[ADR 0208](adr/0208-cache-nominal-glyphs-in-long-shaping-runs.md)）。
+
 2段階目（glyfの輪郭とアンチエイリアスのラスタライズ）まで実装し、6段階目のCFFとCFF2の輪郭、CIDの問い合わせ、PostScriptのフォントの情報（[ADR 0021](adr/0021-cff-outlines.md)）と、CIDとグリフ名を速く引くcharsetの索引（[ADR 0025](adr/0025-cff-charset-index.md)）を実装している。CFF2の輪郭は可変フォントの指定した位置でも取り出せる。
 
 VARC の輪郭は、部品の表示条件、軸座標、変形を評価して指定位置で描く（[ADR 0067](adr/0067-varc-components.md)）。HarfBuzz との比較には、整数の輪郭 API を保ったまま浮動小数点の描画命令を返す経路を使う。読み込み API では FreeType と同じ点、タグ、輪郭終端のスロットを返し、ネイティブと自動ヒンタの指定でも部品をヒンティングしない（[ADR 0064](adr/0064-freetype-hinting-and-render-modes.md)）。
