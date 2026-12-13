@@ -313,6 +313,7 @@ mod tests {
             |l, i| gsub_view::subtable(l, i).ok(),
             subst_coverage,
             Some(gsub_view::REVERSE_CHAIN_SINGLE),
+            |_| (),
         );
         let mut c = WouldApply {
             glyphs,
@@ -356,6 +357,7 @@ mod tests {
             |l, i| gsub_view::subtable(l, i).ok(),
             subst_coverage,
             Some(gsub_view::REVERSE_CHAIN_SINGLE),
+            |_| (),
         );
         let mut b = Buffer::new();
         b.max_ops = 3;

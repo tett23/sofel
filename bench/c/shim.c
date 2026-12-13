@@ -488,6 +488,34 @@ void *bhb_buffer_create(void) { return hb_buffer_create(); }
 
 void bhb_buffer_destroy(void *buf) { hb_buffer_destroy((hb_buffer_t *)buf); }
 
+/* Fixed segment properties and a full-field digest for the paired probe. */
+unsigned long long profile_shape(void *font, void *buf, const char *text,
+                                 int len, unsigned script, hb_language_t lang,
+                                 int verify)
+{
+  hb_buffer_t *buffer = (hb_buffer_t *)buf;
+  hb_buffer_clear_contents(buffer);
+  hb_buffer_add_utf8(buffer, text, len, 0, len);
+  hb_buffer_set_direction(buffer, HB_DIRECTION_LTR);
+  hb_buffer_set_script(buffer, (hb_script_t)script);
+  hb_buffer_set_language(buffer, lang);
+  hb_shape((hb_font_t *)font, buffer, NULL, 0);
+  unsigned n = hb_buffer_get_length(buffer);
+  if (!verify)
+    return n;
+  const hb_glyph_info_t *i = hb_buffer_get_glyph_infos(buffer, NULL);
+  const hb_glyph_position_t *p = hb_buffer_get_glyph_positions(buffer, NULL);
+  unsigned long long hash = 0;
+  for (unsigned j = 0; j < n; j++) {
+    unsigned f[] = {i[j].codepoint, i[j].cluster, hb_glyph_info_get_glyph_flags(&i[j]),
+                    (unsigned)p[j].x_advance, (unsigned)p[j].y_advance,
+                    (unsigned)p[j].x_offset, (unsigned)p[j].y_offset};
+    for (unsigned k = 0; k < sizeof(f) / sizeof(f[0]); k++)
+      hash = (hash * 0x100000001b3ULL) ^ f[k];
+  }
+  return n + hash;
+}
+
 /* Shapes the line text[0..line_len] (the rest of the text is its
  * post-context) and writes up to cap glyphs: ids, clusters, flags and
  * four positions each. Returns the glyph count. */

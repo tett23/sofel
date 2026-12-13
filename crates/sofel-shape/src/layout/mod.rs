@@ -17,11 +17,12 @@ pub(crate) mod apply;
 pub(crate) mod gpos;
 pub(crate) mod gsub;
 pub(crate) mod map;
+mod pair_index;
 pub(crate) mod variations;
 pub(crate) mod would;
 
-use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
+use alloc::{boxed::Box, collections::BTreeMap};
 
 use sofel_font::Font;
 use sofel_font::read::feature_variations::FeatureVariations;
@@ -221,20 +222,21 @@ impl<'a> Gdef<'a> {
 
 /// A subtable with the digest of the glyphs it may start at.
 #[derive(Clone, Debug)]
-pub(crate) struct Sub<S> {
+pub(crate) struct Sub<S, I = ()> {
     pub(crate) table: S,
     pub(crate) digest: Digest,
+    pub(crate) index: I,
 }
 
 /// A lookup's accelerator (`hb_ot_layout_lookup_accelerator_t`).
 #[derive(Clone, Debug)]
-pub(crate) struct LookupAccel<S> {
+pub(crate) struct LookupAccel<S, I = ()> {
     /// `get_props`: the lookup flag and the mark filtering set in the
     /// high 16 bits.
     pub(crate) props: u32,
     /// Whether it is a reverse chaining single substitution lookup.
     pub(crate) reverse: bool,
-    pub(crate) subtables: Vec<Sub<S>>,
+    pub(crate) subtables: Vec<Sub<S, I>>,
     pub(crate) digest: Digest,
 }
 
@@ -297,19 +299,19 @@ pub(crate) fn pos_coverage<'a>(s: &PosSubtable<'a>) -> Coverage<'a> {
 /// A `GSUB` or `GPOS` table: its lists for planning and its lookups'
 /// accelerators.
 #[derive(Clone, Debug)]
-pub(crate) struct Table<'a, S> {
+pub(crate) struct Table<'a, S, I = ()> {
     /// `has_data`: the table is there.
     pub(crate) has_data: bool,
     scripts: Option<ScriptList<'a>>,
     features: Option<FeatureList<'a>>,
     pub(crate) variations: Option<FeatureVariations<'a>>,
     lookup_count: usize,
-    pub(crate) lookups: Vec<LookupAccel<S>>,
+    pub(crate) lookups: Vec<LookupAccel<S, I>>,
 }
 
 #[allow(dead_code)] // Some items serve the shapers of ADR 0024.
-impl<'a, S> Table<'a, S> {
-    fn empty() -> Table<'a, S> {
+impl<'a, S, I> Table<'a, S, I> {
+    fn empty() -> Self {
         Table {
             has_data: false,
             scripts: None,
@@ -326,7 +328,8 @@ impl<'a, S> Table<'a, S> {
         subtable: impl Fn(&sofel_font::read::layout::Lookup<'a>, usize) -> Option<S>,
         coverage: impl Fn(&S) -> Coverage<'a>,
         reverse_type: Option<u16>,
-    ) -> Table<'a, S> {
+        mut index_for: impl FnMut(&S) -> I,
+    ) -> Self {
         let Some(t) = data.and_then(|d| LayoutTable::new(d).ok()) else {
             return Table::empty();
         };
@@ -352,12 +355,17 @@ impl<'a, S> Table<'a, S> {
                     Some(set) => flag.wrapping_add(u32::from(set) << 16),
                     None => flag,
                 };
-                let subtables: Vec<Sub<S>> = (0..lookup.num_subtables())
+                let subtables: Vec<Sub<S, I>> = (0..lookup.num_subtables())
                     .filter_map(|k| subtable(&lookup, k))
                     .map(|table| {
                         let mut digest = Digest::default();
                         add_coverage(&mut digest, &coverage(&table));
-                        Sub { table, digest }
+                        let index = index_for(&table);
+                        Sub {
+                            table,
+                            digest,
+                            index,
+                        }
                     })
                     .collect();
                 let mut digest = Digest::default();
@@ -503,7 +511,7 @@ impl<'a, S> Table<'a, S> {
     }
 
     /// The accelerator of lookup `index`.
-    pub(crate) fn lookup(&self, index: usize) -> Option<&LookupAccel<S>> {
+    pub(crate) fn lookup(&self, index: usize) -> Option<&LookupAccel<S, I>> {
         self.lookups.get(index)
     }
 }
@@ -513,11 +521,12 @@ impl<'a, S> Table<'a, S> {
 pub(crate) struct Layout<'a> {
     pub(crate) gdef: Gdef<'a>,
     pub(crate) gsub: Table<'a, SubstSubtable<'a>>,
-    pub(crate) gpos: Table<'a, PosSubtable<'a>>,
+    pub(crate) gpos: Table<'a, PosSubtable<'a>, Option<Box<pair_index::PairIndex>>>,
 }
 
 impl<'a> Layout<'a> {
     pub(crate) fn new(font: &Font<'a>) -> Layout<'a> {
+        let mut gpos_index_budget = pair_index::PLAN_BUDGET;
         Layout {
             gdef: Gdef::new(font),
             gsub: Table::new(
@@ -526,6 +535,7 @@ impl<'a> Layout<'a> {
                 |l, i| gsub_view::subtable(l, i).ok(),
                 subst_coverage,
                 Some(gsub_view::REVERSE_CHAIN_SINGLE),
+                |_| (),
             ),
             gpos: Table::new(
                 font.shaping_table(gpos_view::TAG),
@@ -533,13 +543,14 @@ impl<'a> Layout<'a> {
                 |l, i| gpos_view::subtable(l, i).ok(),
                 pos_coverage,
                 None,
+                |s| pair_index::PairIndex::new(s, &mut gpos_index_budget),
             ),
         }
     }
 
     /// Reads just the script lists needed to choose script and language tags.
     pub(crate) fn for_script_selection(font: &Font<'a>) -> Self {
-        fn scripts_only<'a, S>(font: &Font<'a>, tag: Tag) -> Table<'a, S> {
+        fn scripts_only<'a, S, I>(font: &Font<'a>, tag: Tag) -> Table<'a, S, I> {
             let Some(table) = font
                 .shaping_table(tag)
                 .and_then(|d| LayoutTable::new(d).ok())
