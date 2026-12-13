@@ -139,20 +139,20 @@ fn decompose(
     buffer: &mut Buffer,
     shortest: bool,
     ab: u32,
-    nominal_glyph: &mut impl FnMut(u32) -> Option<u32>,
+    nominal_glyph: &mut impl FnMut(&ShapeFont<'_, '_, '_, '_>, u32) -> Option<u32>,
 ) -> usize {
     let Some((a, b)) = c.decompose(ab) else {
         return 0;
     };
     let b_glyph = if b != 0 {
-        match nominal_glyph(b) {
+        match nominal_glyph(c.font, b) {
             Some(g) => g,
             None => return 0,
         }
     } else {
         0
     };
-    let a_glyph = nominal_glyph(a);
+    let a_glyph = nominal_glyph(c.font, a);
     if shortest && let Some(ag) = a_glyph {
         output_char(buffer, a, ag);
         if b != 0 {
@@ -185,13 +185,13 @@ fn decompose_current_character(
     c: &NormalizeContext<'_, '_, '_, '_, '_>,
     buffer: &mut Buffer,
     shortest: bool,
-    nominal_glyph: &mut impl FnMut(u32) -> Option<u32>,
+    nominal_glyph: &mut impl FnMut(&ShapeFont<'_, '_, '_, '_>, u32) -> Option<u32>,
 ) {
     let u = buffer.cur(0).codepoint;
     let not_found = buffer.not_found;
     let mut glyph = 0u32;
     if shortest {
-        match nominal_glyph(u) {
+        match nominal_glyph(c.font, u) {
             Some(g) => {
                 next_char(buffer, g);
                 return;
@@ -204,7 +204,7 @@ fn decompose_current_character(
         return;
     }
     if !shortest {
-        match nominal_glyph(u) {
+        match nominal_glyph(c.font, u) {
             Some(g) => {
                 next_char(buffer, g);
                 return;
@@ -215,7 +215,7 @@ fn decompose_current_character(
     if buffer.cur(0).is_unicode_space() {
         let space_type = unicode::space_fallback_type(u);
         if space_type != unicode::SpaceFallback::NotSpace {
-            let space_glyph = nominal_glyph(0x20).unwrap_or(buffer.invisible);
+            let space_glyph = nominal_glyph(c.font, 0x20).unwrap_or(buffer.invisible);
             if space_glyph != 0 {
                 buffer.cur_mut(0).set_space_fallback(space_type);
                 next_char(buffer, space_glyph);
@@ -225,7 +225,7 @@ fn decompose_current_character(
         }
     }
     if u == 0x2011
-        && let Some(g) = nominal_glyph(0x2010)
+        && let Some(g) = nominal_glyph(c.font, 0x2010)
     {
         next_char(buffer, g);
         return;
@@ -234,9 +234,13 @@ fn decompose_current_character(
 }
 
 /// `set_glyph`.
-fn set_glyph(buffer: &mut Buffer, nominal_glyph: &mut impl FnMut(u32) -> Option<u32>) {
+fn set_glyph(
+    buffer: &mut Buffer,
+    font: &ShapeFont<'_, '_, '_, '_>,
+    nominal_glyph: &mut impl FnMut(&ShapeFont<'_, '_, '_, '_>, u32) -> Option<u32>,
+) {
     let u = buffer.cur(0).codepoint;
-    buffer.cur_mut(0).glyph_index = nominal_glyph(u).unwrap_or(0);
+    buffer.cur_mut(0).glyph_index = nominal_glyph(font, u).unwrap_or(0);
 }
 
 /// `handle_variation_selector_cluster`.
@@ -244,7 +248,7 @@ fn handle_variation_selector_cluster(
     c: &NormalizeContext<'_, '_, '_, '_, '_>,
     buffer: &mut Buffer,
     end: usize,
-    nominal_glyph: &mut impl FnMut(u32) -> Option<u32>,
+    nominal_glyph: &mut impl FnMut(&ShapeFont<'_, '_, '_, '_>, u32) -> Option<u32>,
 ) {
     let font = c.font;
     while buffer.idx < end.wrapping_sub(1) && buffer.successful {
@@ -254,30 +258,30 @@ fn handle_variation_selector_cluster(
                 buffer.cur_mut(0).glyph_index = g;
                 let _ = buffer.replace_glyphs(2, 1, &[u]);
             } else {
-                set_glyph(buffer, nominal_glyph);
+                set_glyph(buffer, font, nominal_glyph);
                 let _ = buffer.next_glyph();
                 buffer.scratch_flags |= scratch::HAS_VARIATION_SELECTOR_FALLBACK;
                 buffer.cur_mut(0).set_variation_selector(true);
                 if buffer.not_found_variation_selector.is_some() {
                     buffer.cur_mut(0).clear_default_ignorable();
                 }
-                set_glyph(buffer, nominal_glyph);
+                set_glyph(buffer, font, nominal_glyph);
                 let _ = buffer.next_glyph();
             }
             while buffer.idx < end
                 && buffer.successful
                 && unicode::is_variation_selector(buffer.cur(0).codepoint)
             {
-                set_glyph(buffer, nominal_glyph);
+                set_glyph(buffer, font, nominal_glyph);
                 let _ = buffer.next_glyph();
             }
         } else {
-            set_glyph(buffer, nominal_glyph);
+            set_glyph(buffer, font, nominal_glyph);
             let _ = buffer.next_glyph();
         }
     }
     if buffer.idx < end {
-        set_glyph(buffer, nominal_glyph);
+        set_glyph(buffer, font, nominal_glyph);
         let _ = buffer.next_glyph();
     }
 }
@@ -288,7 +292,7 @@ fn decompose_multi_char_cluster(
     buffer: &mut Buffer,
     end: usize,
     short_circuit: bool,
-    nominal_glyph: &mut impl FnMut(u32) -> Option<u32>,
+    nominal_glyph: &mut impl FnMut(&ShapeFont<'_, '_, '_, '_>, u32) -> Option<u32>,
 ) {
     let has_vs =
         (buffer.idx..end).any(|i| unicode::is_variation_selector(buffer.info[i].codepoint));
@@ -313,7 +317,7 @@ pub(crate) fn normalize(
     if use_nominal_glyph_cache(buffer.len, font.has_subfont()) {
         normalize_cached(plan, buffer, font);
     } else {
-        normalize_with(plan, buffer, font, |cp| font.nominal_glyph(cp));
+        normalize_with(plan, buffer, font, |font, cp| font.nominal_glyph(cp));
     }
 }
 
@@ -321,7 +325,7 @@ pub(crate) fn normalize(
 #[inline(never)]
 fn normalize_cached(plan: &ShapePlan<'_>, buffer: &mut Buffer, font: &ShapeFont<'_, '_, '_, '_>) {
     let mut cache = NominalGlyphCache::new();
-    normalize_with(plan, buffer, font, |cp| {
+    normalize_with(plan, buffer, font, |font, cp| {
         cache.get_or_insert_with(cp, |cp| {
             font.font.nominal_glyph_raw(cp).map(|glyph| glyph.0)
         })
@@ -332,7 +336,7 @@ fn normalize_with(
     plan: &ShapePlan<'_>,
     buffer: &mut Buffer,
     font: &ShapeFont<'_, '_, '_, '_>,
-    mut nominal_glyph: impl FnMut(u32) -> Option<u32>,
+    mut nominal_glyph: impl FnMut(&ShapeFont<'_, '_, '_, '_>, u32) -> Option<u32>,
 ) {
     let funcs = plan.funcs();
     let mut mode = funcs.normalization_preference;
@@ -363,7 +367,7 @@ fn normalize_with(
             let mut done = 0usize;
             let mut i = buffer.idx;
             while i < end {
-                match nominal_glyph(buffer.info[i].codepoint) {
+                match nominal_glyph(font, buffer.info[i].codepoint) {
                     Some(g) => buffer.info[i].glyph_index = g,
                     None => break,
                 }
@@ -454,7 +458,7 @@ fn normalize_with(
                 if (starter == buffer.out_len.wrapping_sub(1)
                     || prev_cc < cur.modified_combining_class())
                     && let Some(composed) = c.compose(starter_cp, cur.codepoint)
-                    && let Some(glyph) = nominal_glyph(composed)
+                    && let Some(glyph) = nominal_glyph(font, composed)
                 {
                     if !buffer.next_glyph() {
                         break;
