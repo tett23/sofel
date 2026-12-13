@@ -192,7 +192,7 @@ fn adr0208_i2_normalized_shape_matches_the_uncached_path() {
         0xD800,
         u32::MAX,
     ];
-    for len in [0usize, 1, 255, 256, 257, 1000] {
+    for len in [0usize, 1, 255, 256, 257, 1000, 1024] {
         let buffer = || {
             let mut b = UnicodeBuffer::new();
             for (index, cp) in pattern.into_iter().cycle().take(len).enumerate() {

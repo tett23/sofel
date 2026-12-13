@@ -15,9 +15,40 @@ const MAX_COMBINING_MARKS: usize = 32;
 
 const NOMINAL_GLYPH_CACHE_SLOTS: usize = 512;
 const MIN_NOMINAL_GLYPH_CACHE_RUN: usize = 256;
+const MIN_NOMINAL_GLYPH_PROBE_RUN: usize = 1024;
+const NOMINAL_GLYPH_PROBE_SLOTS: usize = 64;
+const MIN_NOMINAL_GLYPH_PROBE_HITS: usize = 8;
 
-fn use_nominal_glyph_cache(len: usize, has_subfont: bool) -> bool {
-    len >= MIN_NOMINAL_GLYPH_CACHE_RUN && !has_subfont
+fn use_nominal_glyph_cache(buffer: &Buffer, has_subfont: bool) -> bool {
+    buffer.len >= MIN_NOMINAL_GLYPH_CACHE_RUN
+        && !has_subfont
+        && (buffer.len < MIN_NOMINAL_GLYPH_PROBE_RUN || nominal_glyph_probe(buffer))
+}
+
+// Keep the probe off the short path and finish it before allocating the cache.
+#[inline(never)]
+fn nominal_glyph_probe(buffer: &Buffer) -> bool {
+    let mut seen = [u32::MAX; NOMINAL_GLYPH_PROBE_SLOTS];
+    let mut hits = 0usize;
+    for info in buffer.info.range(0, NOMINAL_GLYPH_PROBE_SLOTS) {
+        let codepoint = info.codepoint;
+        if char::from_u32(codepoint).is_none() {
+            continue;
+        }
+        let index = (codepoint as usize) & NOMINAL_GLYPH_PROBE_SLOTS.wrapping_sub(1);
+        let Some(slot) = seen.get_mut(index) else {
+            continue;
+        };
+        if *slot == codepoint {
+            hits = hits.wrapping_add(1);
+            if hits == MIN_NOMINAL_GLYPH_PROBE_HITS {
+                return true;
+            }
+        } else {
+            *slot = codepoint;
+        }
+    }
+    false
 }
 
 /// A fixed-size cmap cache owned by one normalization call.
@@ -314,7 +345,7 @@ pub(crate) fn normalize(
     if buffer.len == 0 {
         return;
     }
-    if use_nominal_glyph_cache(buffer.len, font.has_subfont()) {
+    if use_nominal_glyph_cache(buffer, font.has_subfont()) {
         normalize_cached(plan, buffer, font);
     } else {
         normalize_with(plan, buffer, font, |font, cp| font.nominal_glyph(cp));
@@ -488,7 +519,7 @@ fn normalize_with(
 
 #[cfg(test)]
 mod tests {
-    use super::{NominalGlyphCache, use_nominal_glyph_cache};
+    use super::{Buffer, NominalGlyphCache, use_nominal_glyph_cache};
     use core::cell::Cell;
     use core::mem::size_of;
 
@@ -539,8 +570,32 @@ mod tests {
             (256, true),
             (257, true),
         ] {
-            assert_eq!(use_nominal_glyph_cache(len, false), expected);
-            assert!(!use_nominal_glyph_cache(len, true));
+            let buffer = nominal_glyph_run(len, 0);
+            assert_eq!(use_nominal_glyph_cache(&buffer, false), expected);
+            assert!(!use_nominal_glyph_cache(&buffer, true));
         }
+    }
+
+    // Distinct codepoints collide in the same sample slot.
+    fn nominal_glyph_run(len: u32, repeated: u32) -> Buffer {
+        let mut buffer = Buffer::new();
+        for i in 0..len {
+            let codepoint = if i <= repeated {
+                0x61
+            } else {
+                0x4e00u32.wrapping_add(i.wrapping_mul(64))
+            };
+            buffer.add(codepoint, i);
+        }
+        buffer
+    }
+
+    #[test]
+    fn adr0208_a2_little_reuse_in_long_runs_keeps_direct_lookup() {
+        assert!(use_nominal_glyph_cache(&nominal_glyph_run(1023, 0), false));
+        assert!(!use_nominal_glyph_cache(&nominal_glyph_run(1024, 0), false));
+        assert!(!use_nominal_glyph_cache(&nominal_glyph_run(1024, 7), false));
+        assert!(use_nominal_glyph_cache(&nominal_glyph_run(1024, 8), false));
+        assert!(!use_nominal_glyph_cache(&nominal_glyph_run(1024, 8), true));
     }
 }
