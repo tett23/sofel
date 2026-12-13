@@ -1,6 +1,6 @@
 # ADR 0212: サブセット化で、HarfBuzz の sanitize が拒む BASE の Axis 以下の表を Malformed にする
 
-Status: accepted-pending
+Status: accepted
 
 ## 文脈
 
