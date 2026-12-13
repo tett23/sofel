@@ -65,6 +65,8 @@ FeatureVariations版1.1以降のlookup条件も読み、軸の位置に合うloo
 仕様は [docs/specifications.md](specifications.md) にまとめる。フォントの用語と sofel の型名は[用語集](glossary.md)で引ける。
 シェーピング計画の生成時間は、[Coverageの走査を打ち切る計測](benchmarks/2026-11-11-shape-coverage-digest.md) に記録している。 GSUB・GPOS の連鎖コンテキストでは、同じ ClassDef の検索結果を1回のシェーピング呼び出し内で再利用する（[ADR 0120](adr/0120-cache-chaining-context-classdefs.md)）。
 
+シェーピング計画は、選んだ GPOS の PairPos 形式2でグリフの所属とクラスを引くための索引を準備し、同じ計画を使うランで再利用する。展開の上限に収まらない表は直接参照する（[ADR 0210](adr/0210-index-gpos-pair-coverage-and-classes.md)）。
+
 フォントが選ぶOpenTypeの文字体系と言語は、`sofel_shape::layout_selection` で調べられる。
 シェーピング計画と同じ規則で、受理されたテーブルのScriptListを直接読む。[シェーピングの仕様](specifications/shaping.md)
 

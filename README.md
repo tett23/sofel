@@ -62,6 +62,8 @@ For whole-file validation with container unwrapping and layout damage summaries,
 
 To query which OpenType script and language a font uses, call `sofel_shape::layout_selection`. It uses the same selection rules as a shaping plan and reads the accepted script lists directly. [Shaping specification](docs/specifications/shaping.md)
 
+Reusable shaping plans index glyph membership and classes for eligible OpenType GPOS PairPos format 2 lookups. When a table does not fit the limits, the plan looks it up directly. [ADR 0210](docs/adr/0210-index-gpos-pair-coverage-and-classes.md)
+
 For FreeType face queries without a HarfBuzz counterpart, `sofel_font::Face::font_format` returns FreeType's format name, `BitmapFace::bdf_property` and `BitmapFace::bdf_charset_id` return BDF and PCF properties and charsets, `TrackKerning::track_kerning` returns AFM track kerning, and `Font::sfnt_lang_tag` returns `name` table language tags. The C functions are `sofel_face_font_format`, `sofel_face_bdf_property`, `sofel_face_bdf_charset_id`, `sofel_face_bitmap_charmaps`, `sofel_face_track_kerning`, and `sofel_font_sfnt_lang_tag`. [Common face specification](docs/specifications/fonts.md#共通フェイス-api) · [ADR 0193](docs/adr/0193-freetype-face-property-queries.md)
 
 Build the C ABI as a native static or shared library, or as a WASI static library.

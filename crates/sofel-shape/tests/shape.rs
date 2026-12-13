@@ -658,6 +658,110 @@ fn gpos_and_unsafe_to_break() {
     assert_eq!(advances(&g), [920, 1040]);
 }
 
+fn pair(format: u16, second_class: u16, device: bool) -> Vec<u8> {
+    use support::build::Buf;
+
+    let b = if format == 2 {
+        Buf::new().u16(2).u16(32)
+    } else {
+        Buf::new().u16(4).u32(38)
+    };
+    let b = b
+        .u16(if device { 0x44 } else { 4 })
+        .u16(if device { 0 } else { 4 });
+    let b = if format == 2 {
+        b.u16(38).u16(48)
+    } else {
+        b.u32(44).u32(54)
+    };
+    b.u16(2)
+        .u16(2)
+        .u16(0)
+        .u16(0)
+        .u16(0)
+        .u16(0)
+        .u16(0)
+        .u16(0)
+        .i16(-50)
+        .u16(if device { 65535 } else { 10 })
+        .bytes(&support::coverage(&[1]))
+        .u16(2)
+        .u16(1)
+        .u16(1)
+        .u16(1)
+        .u16(1)
+        .u16(2)
+        .u16(1)
+        .u16(2)
+        .u16(2)
+        .u16(second_class)
+        .done()
+}
+
+#[test]
+fn adr0210_i3_selected_pairs_preserve_shaping_output() {
+    // The contextual lookup invokes lookup 3 alone. Lookup 0 skips the
+    // combining mark and applies a nonzero second ValueRecord. Lookups
+    // 1 and 2 exercise an invalid class and an out-of-bounds Device offset.
+    let contextual = support::build::Buf::new()
+        .u16(3)
+        .u16(1)
+        .u16(1)
+        .u16(12)
+        .u16(0)
+        .u16(3)
+        .bytes(&support::coverage(&[1]))
+        .done();
+    let make_font = |format| {
+        let lookups = [
+            support::lookup(2, 8, vec![pair(format, 1, false)]),
+            support::lookup(2, 8, vec![pair(format, 2, false)]),
+            support::lookup(2, 8, vec![pair(format, 1, true)]),
+            support::lookup(2, 8, vec![pair(2, 1, false)]),
+            support::lookup(7, 0, vec![contextual.clone()]),
+        ];
+        let gpos = support::layout(
+            &[(b"DFLT", vec![support::lang(None, &[0])])],
+            &[(b"kern", vec![0, 1, 2, 4])],
+            &lookups,
+        );
+        support::font(
+            4,
+            &[(u32::from('a'), 1), (u32::from('b'), 2), (0x300, 3)],
+            &[500],
+            vec![
+                (b"GPOS", gpos),
+                (b"GDEF", support::gdef(&[(1, 1), (2, 1), (3, 3)])),
+            ],
+        )
+    };
+    let indexed = make_font(2);
+    let direct = make_font(4);
+    for input in ["ab", "a\u{0300}bab", "aacba", "a\u{0300}a", "a"] {
+        let shape = |bytes| {
+            run(
+                bytes,
+                input,
+                Run {
+                    flags: BufferFlags::PRODUCE_UNSAFE_TO_CONCAT,
+                    ..Run::default()
+                },
+            )
+        };
+        let indexed = shape(&indexed);
+        let direct = shape(&direct);
+        assert_eq!(indexed.glyph_infos(), direct.glyph_infos(), "{input:?}");
+        assert_eq!(
+            indexed.glyph_positions(),
+            direct.glyph_positions(),
+            "{input:?}"
+        );
+        if input == "ab" {
+            assert_ne!(indexed.glyph_positions()[0].x_advance, 500);
+        }
+    }
+}
+
 #[test]
 fn device_tables_need_a_ppem() {
     let gpos = simple_layout(

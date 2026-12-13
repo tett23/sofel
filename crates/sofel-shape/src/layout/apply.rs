@@ -591,10 +591,11 @@ pub(crate) fn accel_apply(
             return false;
         };
         if let [only] = accel.subtables.as_slice() {
-            return super::gpos::apply(c, &only.table);
+            return super::gpos::apply(c, &only.table, only.index.as_deref());
         }
         accel.subtables.iter().any(|s| {
-            s.digest.may_have(c.buffer.cur(0).codepoint) && super::gpos::apply(c, &s.table)
+            s.digest.may_have(c.buffer.cur(0).codepoint)
+                && super::gpos::apply(c, &s.table, s.index.as_deref())
         })
     }
 }
