@@ -75,7 +75,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          version=v0.13.1
+          version=v0.14.0
           archive="adr-guard-$version-x86_64-unknown-linux-gnu.tar.gz"
           url="https://github.com/tett23/adr-guard/releases/download/$version"
           dir="$RUNNER_TEMP/adr-guard-test"
@@ -729,7 +729,7 @@ jobs:
         run: |
           sh scripts/check-test-names.sh
           sh scripts/tests/test-check-test-names.sh
-      - uses: tett23/adr-guard@ab55769152ed0f8a3465ee3435a2df43ab9d067f # v0.13.1
+      - uses: tett23/adr-guard@5d3187d7d8a818c1130a42bffd316f8011de2385 # v0.14.0
         with:
           base: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
           head: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
