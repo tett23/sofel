@@ -462,6 +462,9 @@ impl<'a> ShapePlan<'a> {
         });
         let apply_gpos =
             has_gpos && (candidate.is_none() || (morx.is_none() && layout.gsub.has_data));
+        if apply_gpos {
+            layout.prepare_selected_gpos_indexes(&map.lookups[GPOS]);
+        }
         let kerx = candidate.filter(|_| !apply_gpos || map.feature_index(GPOS, kern_tag).is_none());
         let has_kerx = kerx.is_some();
         let script_fallback_position = script_funcs.fallback_position;

@@ -144,6 +144,7 @@ fn get_anchor(
 pub(crate) fn apply<'a>(
     c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
     s: &PosSubtable<'a>,
+    index: Option<&super::pair_index::PairIndex>,
 ) -> bool {
     let glyph = GlyphId(c.buffer.cur(0).codepoint);
     match s {
@@ -207,7 +208,10 @@ pub(crate) fn apply<'a>(
             class2_count,
             values,
         } => {
-            if coverage.get(glyph).is_none() {
+            if !index.map_or_else(
+                || coverage.get(glyph).is_some(),
+                |p| p.covers(coverage, glyph),
+            ) {
                 return false;
             }
             let idx = c.buffer.idx;
@@ -217,8 +221,11 @@ pub(crate) fn apply<'a>(
                 return false;
             }
             let pos = c.iter_input.idx;
-            let k1 = class_def1.get(glyph);
-            let k2 = class_def2.get(GlyphId(c.buffer.info[pos].codepoint));
+            let second = GlyphId(c.buffer.info[pos].codepoint);
+            let (k1, k2) = index.map_or_else(
+                || (class_def1.get(glyph), class_def2.get(second)),
+                |p| p.classes(class_def1, class_def2, glyph, second),
+            );
             if k1 >= u32::from(*class1_count) || k2 >= u32::from(*class2_count) {
                 c.buffer.unsafe_to_concat(idx, pos.wrapping_add(1));
                 return false;
