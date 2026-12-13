@@ -1,6 +1,6 @@
 # ADR 0213: `head` の無いサブセットを、往復の検査から外す条件を足す
 
-Status: accepted-pending
+Status: accepted
 
 ## 文脈
 
