@@ -345,11 +345,24 @@ pub(crate) fn normalize(
     if buffer.len == 0 {
         return;
     }
-    if use_nominal_glyph_cache(buffer, font.has_subfont()) {
+    let has_subfont = font.has_subfont();
+    if use_nominal_glyph_cache(buffer, has_subfont) {
         normalize_cached(plan, buffer, font);
+    } else if has_subfont {
+        normalize_subfont(plan, buffer, font);
     } else {
-        normalize_with(plan, buffer, font, |font, cp| font.nominal_glyph(cp));
+        normalize_with(plan, buffer, font, raw_nominal_glyph);
     }
+}
+
+#[inline]
+fn raw_nominal_glyph(font: &ShapeFont<'_, '_, '_, '_>, codepoint: u32) -> Option<u32> {
+    font.font.nominal_glyph_raw(codepoint).map(|glyph| glyph.0)
+}
+
+#[inline(never)]
+fn normalize_subfont(plan: &ShapePlan<'_>, buffer: &mut Buffer, font: &ShapeFont<'_, '_, '_, '_>) {
+    normalize_with(plan, buffer, font, |font, cp| font.nominal_glyph(cp));
 }
 
 // Keep the cache's stack frame out of short runs and SubFont calls.
@@ -357,9 +370,7 @@ pub(crate) fn normalize(
 fn normalize_cached(plan: &ShapePlan<'_>, buffer: &mut Buffer, font: &ShapeFont<'_, '_, '_, '_>) {
     let mut cache = NominalGlyphCache::new();
     normalize_with(plan, buffer, font, |font, cp| {
-        cache.get_or_insert_with(cp, |cp| {
-            font.font.nominal_glyph_raw(cp).map(|glyph| glyph.0)
-        })
+        cache.get_or_insert_with(cp, |cp| raw_nominal_glyph(font, cp))
     });
 }
 
