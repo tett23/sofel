@@ -1624,6 +1624,42 @@ pub fn compare_empty(new: u32, ours: &GlyphData) -> Result<(), Mismatch> {
     }
 }
 
+/// Root ADR 0214 I4: glyph `new` of the subset against glyph `old` of
+/// the source, advance only; the outlines do not matter.
+pub fn compare_advance(
+    new: u32,
+    old: u32,
+    ours: &GlyphData,
+    source: &GlyphData,
+) -> Result<(), Mismatch> {
+    if ours.1 == source.1 {
+        Ok(())
+    } else {
+        Err(Mismatch(format!(
+            "glyph {old} -> {new}: subset advance {}, source advance {}",
+            ours.1, source.1
+        )))
+    }
+}
+
+/// Root ADR 0214 P: `source` is not `OTTO`, and of the outline table
+/// pair `sofel-outline` picks by ADR 0011 (`GLYF` and `LOCA` when
+/// `GLYF` is there, `glyf` and `loca` otherwise), at least one table is
+/// missing or has length 0.
+pub fn outline_tables_incomplete(source: &Sfnt<'_>) -> bool {
+    if source.version() == u32::from_be_bytes(*b"OTTO") {
+        return false;
+    }
+    let (glyf, loca) = if source.table(Tag::new(b"GLYF")).is_some() {
+        (Tag::new(b"GLYF"), Tag::new(b"LOCA"))
+    } else {
+        (Tag::new(b"glyf"), Tag::new(b"loca"))
+    };
+    [glyf, loca]
+        .into_iter()
+        .any(|tag| source.table(tag).is_none_or(<[u8]>::is_empty))
+}
+
 /// The glyphs that the round-trip check of a subset compares.
 const COMPARED_GLYPHS: usize = 256;
 
@@ -1633,7 +1669,9 @@ const COMPARED_GLYPHS: usize = 256;
 /// of `new_to_old_glyphs` at the default instance. Glyph 0 of a glyf
 /// font without `NOTDEF_OUTLINE`, and with `RETAIN_GIDS` the glyphs below
 /// 256 that no source glyph maps to, must be empty. A subset without
-/// `head` is skipped where root ADR 0213 expects it.
+/// `head` is skipped where root ADR 0213 expects it. A source without
+/// the outline table pair has only its advances compared (root ADR
+/// 0214).
 pub fn compare_subset(
     font: &sofel_font::Font<'_>,
     input: &sofel_subset::Input,
@@ -1684,6 +1722,14 @@ fn compare_outputs(
         Err(e) => return Err(Mismatch(format!("the subset does not open: {e:?}"))),
     };
     let pairs = plan.new_to_old_glyphs();
+    // Root ADR 0214: without the outline table pair, compare only the
+    // advances.
+    if outline_tables_incomplete(&font.sfnt()) {
+        for &(new, old) in pairs.iter().take(COMPARED_GLYPHS) {
+            compare_advance(new, old, &glyph_data(&subset, new), &glyph_data(font, old))?;
+        }
+        return Ok(Compared::Same);
+    }
     let drop_notdef = glyf && !flags.has(Flags::NOTDEF_OUTLINE);
     for &(new, old) in pairs.iter().take(COMPARED_GLYPHS) {
         let ours = glyph_data(&subset, new);
