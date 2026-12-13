@@ -1632,7 +1632,8 @@ const COMPARED_GLYPHS: usize = 256;
 /// succeeds, compares the outlines and advances of the first 256 pairs
 /// of `new_to_old_glyphs` at the default instance. Glyph 0 of a glyf
 /// font without `NOTDEF_OUTLINE`, and with `RETAIN_GIDS` the glyphs below
-/// 256 that no source glyph maps to, must be empty.
+/// 256 that no source glyph maps to, must be empty. A subset without
+/// `head` is skipped where root ADR 0213 expects it.
 pub fn compare_subset(
     font: &sofel_font::Font<'_>,
     input: &sofel_subset::Input,
@@ -1672,8 +1673,16 @@ fn compare_outputs(
     out: &[u8],
 ) -> Result<Compared, Mismatch> {
     use sofel_subset::Flags;
-    let subset = sofel_font::Font::new(out, 0)
-        .map_err(|e| Mismatch(format!("the subset does not open: {e:?}")))?;
+    let subset = match sofel_font::Font::new(out, 0) {
+        Ok(subset) => subset,
+        // Root ADR 0213: HarfBuzz writes no head for these inputs either.
+        Err(sofel_font::FontError::NoHead)
+            if Sfnt::new(out).is_ok_and(|s| head_less_subset_is_expected(&font.sfnt(), &s)) =>
+        {
+            return Ok(Compared::Skipped);
+        }
+        Err(e) => return Err(Mismatch(format!("the subset does not open: {e:?}"))),
+    };
     let pairs = plan.new_to_old_glyphs();
     let drop_notdef = glyf && !flags.has(Flags::NOTDEF_OUTLINE);
     for &(new, old) in pairs.iter().take(COMPARED_GLYPHS) {
@@ -1693,6 +1702,22 @@ fn compare_outputs(
         }
     }
     Ok(Compared::Same)
+}
+
+/// Root ADR 0213: whether a subset without a readable `head` is what
+/// HarfBuzz writes too. S1: the source has `glyf` or `GLYF` and the
+/// subset has neither (`glyf::subset` dropped the outline table, which
+/// writes `head`). S2: the source has no `head` that `Head::new` reads
+/// (a `bhed` font, whose `bhed` the subset drops as unrecognized).
+pub fn head_less_subset_is_expected(source: &Sfnt<'_>, subset: &Sfnt<'_>) -> bool {
+    let outline = |s: &Sfnt<'_>| {
+        s.record(Tag::new(b"glyf")).is_some() || s.record(Tag::new(b"GLYF")).is_some()
+    };
+    let s1 = outline(source) && !outline(subset);
+    let s2 = source
+        .table(Tag::new(b"head"))
+        .is_none_or(|d| Head::new(d).is_err());
+    s1 || s2
 }
 
 /// Root ADR 0206: the subset of `data` as the `rebuild` target reads it.
