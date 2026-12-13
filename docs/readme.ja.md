@@ -497,7 +497,7 @@ sh scripts/fetch-testdata.sh
 sh fuzz/run.sh --seeds outline 600
 ```
 
-サブセット化とシェイピングを HarfBuzz と比べる差分 fuzz は、`fuzz-hb/` の `diff_subset` と `diff_shape` の二つの対象である（[ADR 0205](adr/0205-differential-fuzz-against-harfbuzz.md)）。先に `sh fuzz-hb/build-c.sh` で、`target/testdata/harfbuzz` の HarfBuzz を `target/fuzz-hb-c/` にビルドする。対象は `fuzz-hb/run.sh [--seeds] <対象> <秒>` で動かす。資源の上限は `fuzz/run.sh` と同じで、辞書は `fuzz/dict/sfnt.dict` である。`--seeds` を付けると、`fuzz-hb/build-seeds.sh` が HarfBuzz の試験用のフォントに前置きを付けた種を `fuzz-hb/seeds/<対象>/` に作って渡す。新しい入力は `fuzz-hb/corpus/<対象>` に、失敗した入力は `fuzz-hb/artifacts/<対象>` に書く。CI では定期の実行だけで動かし、失敗した入力を成果物 `fuzz-hb-artifacts-<対象>` に残す。
+サブセット化とシェーピングを HarfBuzz と比べる差分 fuzz は、`fuzz-hb/` の `diff_subset` と `diff_shape` の二つの対象である（[ADR 0205](adr/0205-differential-fuzz-against-harfbuzz.md)）。先に `sh fuzz-hb/build-c.sh` で、`target/testdata/harfbuzz` の HarfBuzz を `target/fuzz-hb-c/` にビルドする。対象は `fuzz-hb/run.sh [--seeds] <対象> <秒>` で動かす。資源の上限は `fuzz/run.sh` と同じで、辞書は `fuzz/dict/sfnt.dict` である。`--seeds` を付けると、`fuzz-hb/build-seeds.sh` が HarfBuzz の試験用のフォントに前置きを付けた種を `fuzz-hb/seeds/<対象>/` に作って渡す。新しい入力は `fuzz-hb/corpus/<対象>` に、失敗した入力は `fuzz-hb/artifacts/<対象>` に書く。CI では定期の実行だけで動かし、失敗した入力を成果物 `fuzz-hb-artifacts-<対象>` に残す。
 
 ```sh
 sh scripts/fetch-testdata.sh

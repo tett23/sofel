@@ -69,7 +69,7 @@ fuzz は、変更ごとの実行と定期の実行の二つで動かす。
 変更ごとの実行の `subset` の行で、`sh scripts/fetch-testdata.sh` の後に `cargo +"$(cat fuzz/nightly.txt)" test --manifest-path fuzz/Cargo.toml` を動かす。
 対象のうち `hint` と `type1` は、まだ実装していない [ADR 0175](../adr/0175-bound-autohint-cmap-mappings.md) の実装の後に、両方の実行に加える。
 
-サブセット化とシェイピングは、HarfBuzz 15.1.0 と結果を比べる差分 fuzz でも確かめる（[ADR 0205](../adr/0205-differential-fuzz-against-harfbuzz.md)）。
+サブセット化とシェーピングは、HarfBuzz 15.1.0 と結果を比べる差分 fuzz でも確かめる（[ADR 0205](../adr/0205-differential-fuzz-against-harfbuzz.md)）。
 差分 fuzz は、`fuzz/` と別の cargo-fuzz の crate `fuzz-hb/` に置き、cargo-fuzz にはいつも `--fuzz-dir fuzz-hb` を付ける。
 HarfBuzz は、`sh fuzz-hb/build-c.sh` が `target/testdata/harfbuzz` から、`hb-dump` と同じフラグ（`-O2 -DNDEBUG -DHB_EXPERIMENTAL_API -ffp-contract=off`）で、shim の `fuzz-hb/c/shim.c` とともに `target/fuzz-hb-c/<TARGET>/` の静的ライブラリにビルドする。
 HarfBuzz はサニタイザとカバレッジの計装なしでビルドするので、libFuzzer は sofel の側の分岐だけを手がかりにする。
@@ -77,7 +77,7 @@ HarfBuzz はサニタイザとカバレッジの計装なしでビルドする�
 | 対象 | 入力の読み方 | 比べるもの |
 | --- | --- | --- |
 | `diff_subset` | `subset` と同じ先頭の6バイトとフォント。ただし `PDF_REQUIRED_TABLES` は立てない | sofel の `subset` と `hb_subset_or_fail` の成否と、両方が成功したときの出力のバイト列 |
-| `diff_shape` | 先頭の2バイトがフォントの長さで、3バイトめは読み飛ばす。続いてフォント、0 のバイトまでの UTF-8 の文字列。その後ろは読まない | 推定した区間の属性、言語なし、機能なしでシェイプしたときの、グリフごとの番号、クラスタ、x と y の送り幅、x と y のずれ |
+| `diff_shape` | 先頭の2バイトがフォントの長さで、3バイトめは読み飛ばす。続いてフォント、0 のバイトまでの UTF-8 の文字列。その後ろは読まない | 推定した区間の属性、言語なし、機能なしでシェーピングしたときの、グリフごとの番号、クラスタ、x と y の送り幅、x と y のずれ |
 
 比べる関数は `fuzz-hb/src/lib.rs` の `compare_subset` と `compare_shape` で、違いを見つけたら対象が panic し、libFuzzer はその入力を artifact に残す。
 入力のフォントが sfnt として読めないか、検証器が `Error` を一つでも報告するときは、比べない（[ADR 0022](../adr/0022-subsetting.md)、[ADR 0027](../adr/0027-variable-fonts.md)）。
@@ -86,7 +86,7 @@ HarfBuzz はサニタイザとカバレッジの計装なしでビルドする�
 sofel は検証器を通らない出力を作らないからである。
 
 認めた違いは、比べる関数の中に理由の名前を付けて置く（`Allowed`）。
-今の認めた違いは、`upstream:varstore-encoding-order`（すべての軸を既定の値に固定し、元のフォントが `GDEF` を持ち、二つの出力が `GDEF` と `GPOS` だけで違う）の一つで、シェイピングには無い。
+今の認めた違いは、`upstream:varstore-encoding-order`（すべての軸を既定の値に固定し、元のフォントが `GDEF` を持ち、二つの出力が `GDEF` と `GPOS` だけで違う）の一つで、シェーピングには無い。
 新しい違いは、理由とともに足し、HarfBuzz に合わせる直しか、違いを認める ADR で決める。
 
 `sh fuzz-hb/run.sh [--seeds] <対象> <秒>` は、`fuzz/run.sh` と同じ資源の上限と辞書 `fuzz/dict/sfnt.dict` で対象を動かし、新しい入力を `fuzz-hb/corpus/<対象>` に、失敗した入力を `fuzz-hb/artifacts/<対象>` に書く。
