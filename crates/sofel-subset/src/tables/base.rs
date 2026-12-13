@@ -374,15 +374,209 @@ fn axis(s: &mut Sub<'_, '_>, a: D<'_>, remap: &BTreeMap<u32, u32>) -> bool {
 
 /// Whether HarfBuzz's sanitizer can accept the table's header
 /// (`BASE::sanitize`): version 1.x, the 8-byte header, and from version
-/// 1.1 the ItemVariationStore offset. The Axis tables are not checked here.
+/// 1.1 the ItemVariationStore offset. The Axis tables are checked by
+/// [`axes_sanitize`].
 fn header_sanitizes(src: &[u8]) -> bool {
     let version = D(src).u32(0);
     let size = if version >= 0x0001_0001 { 12 } else { 8 };
     src.len() >= size && version >> 16 == 1
 }
 
+/// The structures of the Axis tree, to remember those already checked.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Node {
+    Axis,
+    TagList,
+    ScriptList,
+    Script,
+    Values,
+    MinMax,
+    Coord,
+    Device,
+}
+
+/// The walk of `BASE::sanitize` below the header (root ADR 0212): every
+/// structure fits in the table, every non-null 16-bit offset points to a
+/// structure that passes, whatever the plan keeps. Positions are from the
+/// start of the table. A structure that passed at a position passes
+/// again there, so it is checked once; HarfBuzz checks it at every
+/// offset, within its operation budget.
+struct Sanitize<'a> {
+    table: &'a [u8],
+    passed: BTreeSet<(Node, usize)>,
+}
+
+impl Sanitize<'_> {
+    fn u16(&self, at: usize) -> usize {
+        usize::from(D(self.table).u16(at))
+    }
+
+    /// Whether `count` items of `size` bytes from `at` fit in the table.
+    fn fits(&self, at: usize, count: usize, size: usize) -> bool {
+        count
+            .checked_mul(size)
+            .and_then(|n| n.checked_add(at))
+            .is_some_and(|end| end <= self.table.len())
+    }
+
+    /// `OffsetTo::sanitize`: the offset at `at`, from `base`, is null or
+    /// points to a `node` that passes.
+    fn offset(&mut self, base: usize, at: usize, node: Node) -> bool {
+        let off = self.u16(at);
+        if off == 0 {
+            return true;
+        }
+        let Some(pos) = base.checked_add(off) else {
+            return false;
+        };
+        if self.passed.contains(&(node, pos)) {
+            return true;
+        }
+        let ok = match node {
+            Node::Axis => self.axis(pos),
+            Node::TagList => {
+                self.fits(pos, 1, 2) && self.fits(pos.saturating_add(2), self.u16(pos), 4)
+            }
+            Node::ScriptList => self.script_list(pos),
+            Node::Script => self.script(pos),
+            Node::Values => self.values(pos),
+            Node::MinMax => self.min_max(pos),
+            Node::Coord => self.coord(pos),
+            Node::Device => self.device(pos),
+        };
+        if ok {
+            self.passed.insert((node, pos));
+        }
+        ok
+    }
+
+    /// `Axis::sanitize`.
+    fn axis(&mut self, pos: usize) -> bool {
+        self.fits(pos, 1, 4)
+            && self.offset(pos, pos, Node::TagList)
+            && self.offset(pos, pos.saturating_add(2), Node::ScriptList)
+    }
+
+    /// `BaseScriptList::sanitize`: the BaseScript offsets are from the
+    /// list.
+    fn script_list(&mut self, pos: usize) -> bool {
+        if !self.fits(pos, 1, 2) {
+            return false;
+        }
+        let count = self.u16(pos);
+        let records = pos.saturating_add(2);
+        self.fits(records, count, 6)
+            && (0..count).all(|i| {
+                let at = records
+                    .saturating_add(i.saturating_mul(6))
+                    .saturating_add(4);
+                self.offset(pos, at, Node::Script)
+            })
+    }
+
+    /// `BaseScript::sanitize`: the MinMax offsets of the BaseLangSys
+    /// records are from the BaseScript.
+    fn script(&mut self, pos: usize) -> bool {
+        if !(self.fits(pos, 1, 6)
+            && self.offset(pos, pos, Node::Values)
+            && self.offset(pos, pos.saturating_add(2), Node::MinMax))
+        {
+            return false;
+        }
+        let count = self.u16(pos.saturating_add(4));
+        let records = pos.saturating_add(6);
+        self.fits(records, count, 6)
+            && (0..count).all(|i| {
+                let at = records
+                    .saturating_add(i.saturating_mul(6))
+                    .saturating_add(4);
+                self.offset(pos, at, Node::MinMax)
+            })
+    }
+
+    /// `BaseValues::sanitize`.
+    fn values(&mut self, pos: usize) -> bool {
+        if !self.fits(pos, 1, 4) {
+            return false;
+        }
+        let count = self.u16(pos.saturating_add(2));
+        let offsets = pos.saturating_add(4);
+        self.fits(offsets, count, 2)
+            && (0..count).all(|i| {
+                let at = offsets.saturating_add(i.saturating_mul(2));
+                self.offset(pos, at, Node::Coord)
+            })
+    }
+
+    /// `MinMax::sanitize`: the BaseCoord offsets of the FeatMinMax
+    /// records are from the MinMax.
+    fn min_max(&mut self, pos: usize) -> bool {
+        if !(self.fits(pos, 1, 6)
+            && self.offset(pos, pos, Node::Coord)
+            && self.offset(pos, pos.saturating_add(2), Node::Coord))
+        {
+            return false;
+        }
+        let count = self.u16(pos.saturating_add(4));
+        let records = pos.saturating_add(6);
+        self.fits(records, count, 8)
+            && (0..count).all(|i| {
+                let at = records
+                    .saturating_add(i.saturating_mul(8))
+                    .saturating_add(4);
+                self.offset(pos, at, Node::Coord)
+                    && self.offset(pos, at.saturating_add(2), Node::Coord)
+            })
+    }
+
+    /// `BaseCoord::sanitize`: formats 1 to 4 only.
+    fn coord(&mut self, pos: usize) -> bool {
+        if !self.fits(pos, 1, 2) {
+            return false;
+        }
+        match self.u16(pos) {
+            1 => self.fits(pos, 1, 4),
+            2 => self.fits(pos, 1, 8),
+            3 => self.fits(pos, 1, 6) && self.offset(pos, pos.saturating_add(4), Node::Device),
+            4 => self.fits(pos, 1, 9),
+            _ => false,
+        }
+    }
+
+    /// `Device::sanitize`: a hinting Device fits whole, a VariationIndex
+    /// its 6 bytes, and another format passes once its format is read.
+    fn device(&self, pos: usize) -> bool {
+        if !self.fits(pos, 1, 6) {
+            return false;
+        }
+        let start = self.u16(pos);
+        let end = self.u16(pos.saturating_add(2));
+        // `HintingDevice::get_size`: 2, 4 or 8 bits a size.
+        let words = |shift: u32| end.checked_sub(start).map_or(0, |n| n >> shift);
+        match self.u16(pos.saturating_add(4)) {
+            1 => self.fits(pos, words(3).saturating_add(4), 2),
+            2 => self.fits(pos, words(2).saturating_add(4), 2),
+            3 => self.fits(pos, words(1).saturating_add(4), 2),
+            _ => true,
+        }
+    }
+}
+
+/// Whether the horizontal and vertical Axis trees of a BASE whose header
+/// passed [`header_sanitizes`] pass `BASE::sanitize` (root ADR 0212).
+/// The ItemVariationStore is not checked here (ADR 0109).
+fn axes_sanitize(src: &[u8]) -> bool {
+    let mut c = Sanitize {
+        table: src,
+        passed: BTreeSet::new(),
+    };
+    c.offset(0, 4, Node::Axis) && c.offset(0, 6, Node::Axis)
+}
+
 /// `BASE::subset`. A table the sanitizer rejects is the empty blob to
-/// HarfBuzz, and `_hb_subset_table` fails the subset.
+/// HarfBuzz, and `_hb_subset_table` fails the subset. sofel checks the
+/// header and the Axis trees as `BASE::sanitize` does (root ADR 0212);
+/// a checked table has every array and structure it copies whole.
 pub(crate) fn subset(
     p: &Plan,
     font: &Font<'_>,
@@ -391,7 +585,7 @@ pub(crate) fn subset(
     s: &mut Serializer,
     _out: &mut Tables,
 ) -> Result<bool, SubsetError> {
-    if !header_sanitizes(src) {
+    if !header_sanitizes(src) || !axes_sanitize(src) {
         return Err(SubsetError::Malformed { tag });
     }
     let d = D(src);
