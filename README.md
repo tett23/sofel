@@ -12,6 +12,7 @@ The library crates are designed for `no_std` and WebAssembly, with a separate C 
 - Read and validate TrueType, OpenType/CFF and CFF2, collections, dfont, WOFF and WOFF2, and legacy formats such as Type 1, PFR, and bitmap fonts.
   The common face API (`sofel_font::FaceData`) opens a Mac resource fork that stores a Type 1 font in `POST` resources as a Type 1 face.
 - Shape OpenType and AAT text runs, including vertical text and variable fonts. Applications provide line breaking, bidirectional run segmentation, and font fallback.
+  Normalization reuses character-to-glyph lookups within long runs that use the font's built-in mapping.
 - Load and hint outlines, rasterize glyphs, and work with COLR, embedded bitmaps, and OpenType SVG. The vector and GPU APIs expose data for applications to draw glyphs.
   Grayscale rasterization uses an index of the cells touched by each outline.
 - Subset and instantiate fonts as sfnt, with options to retain glyph IDs and extract CFF data for PDF embedding. Encode single-face sfnt fonts as WOFF or WOFF2.

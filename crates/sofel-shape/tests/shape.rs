@@ -172,6 +172,78 @@ fn advances(g: &GlyphBuffer) -> Vec<i32> {
 }
 
 #[test]
+fn adr0208_i2_normalized_shape_matches_the_uncached_path() {
+    let data = make_font(true, vec![]);
+    let font = Font::new(&data, 0).unwrap();
+    let instance = font.default_instance();
+    let scale = Scale::unscaled(&font);
+    let plan = ShapePlan::new(instance, props(Direction::Ltr), &[]);
+    let mut uncached = SubFont::new(scale);
+    uncached.set_nominal_glyph_func(|cp| font.nominal_glyph_raw(cp).map(|g| g.0));
+
+    let pattern = [
+        0x61,
+        0x0301,
+        0x62,
+        0xFE0F,
+        0x10FFFF,
+        0x2002,
+        0x2011,
+        0xD800,
+        u32::MAX,
+    ];
+    for len in [0usize, 1, 255, 256, 257, 1000, 1024] {
+        let buffer = || {
+            let mut b = UnicodeBuffer::new();
+            for (index, cp) in pattern.into_iter().cycle().take(len).enumerate() {
+                b.push(cp, index as u32);
+            }
+            b
+        };
+        let actual = shape(instance, &scale, &plan, buffer());
+        let expected = shape_with_subfont(instance, &uncached, &plan, buffer());
+        assert_eq!(actual.glyph_infos(), expected.glyph_infos(), "length {len}");
+        assert_eq!(
+            actual.glyph_positions(),
+            expected.glyph_positions(),
+            "length {len}"
+        );
+    }
+}
+
+#[test]
+fn adr0208_i3_long_run_preserves_nominal_callback_sequence() {
+    use std::sync::Mutex;
+
+    let data = make_font(false, vec![]);
+    let font = Font::new(&data, 0).unwrap();
+    let instance = font.default_instance();
+    let scale = Scale::unscaled(&font);
+    let plan = ShapePlan::new(instance, props(Direction::Ltr), &[]);
+    let trace = Mutex::new(Vec::new());
+    let mut subfont = SubFont::new(scale);
+    subfont.set_nominal_glyph_func(|cp| {
+        trace.lock().unwrap().push(cp);
+        match cp {
+            0x61 => Some(A),
+            0x62 => Some(B),
+            _ => None,
+        }
+    });
+    let mut buffer = UnicodeBuffer::new();
+    buffer.push_utf8(&b"ab".repeat(256), 0, None);
+    let shaped = shape_with_subfont(instance, &subfont, &plan, buffer);
+    assert_eq!(shaped.len(), 512);
+    let calls = trace.lock().unwrap();
+    let expected = [0x61, 0x62]
+        .into_iter()
+        .cycle()
+        .take(512)
+        .collect::<Vec<_>>();
+    assert_eq!(*calls, expected);
+}
+
+#[test]
 fn adr0063_i1_subfont_inherits_only_unset_functions_and_scales_parent_advance() {
     let data = make_font(false, vec![]);
     let font = Font::new(&data, 0).unwrap();

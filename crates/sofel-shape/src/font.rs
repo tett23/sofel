@@ -596,6 +596,10 @@ pub(crate) fn round_to_i32(v: f32) -> i32 {
 }
 
 impl<'f, 'a, 'l, 's> ShapeFont<'f, 'a, 'l, 's> {
+    pub(crate) fn has_subfont(&self) -> bool {
+        self.subfont.is_some()
+    }
+
     pub(crate) fn kern_subfont(&self) -> Option<&SubFont<'f>> {
         self.subfont.filter(|s| s.has_h_kerning())
     }
