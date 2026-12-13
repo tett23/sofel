@@ -1,6 +1,6 @@
 # ADR 0215: サブセット化の glyf の処理で、HarfBuzz の sanitize を通らない head を Malformed にし、元のグリフから写した壊れを fuzz の検査で数えない
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
