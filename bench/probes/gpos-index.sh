@@ -68,7 +68,7 @@ for platform in native wasi; do
     esac
     block=0
     # Same baseline, then ABBA and BAAB for each candidate independently.
-    orders=(AAAA AEEA EAAE AAAA EAAE AEEA AAAA AEEA EAAE AAAA)
+    orders=(AAAA ACCA EAAE CAAC AEEA AAAA AEEA ACCA EAAE CAAC AAAA CAAC EAAE ACCA AEEA AAAA)
     for order in "${orders[@]}"; do
       block=$((block + 1))
       for pos in 0 1 2 3; do
@@ -95,3 +95,11 @@ groups.each do |name, rows|
 end
 RUBY
 ruby bench/probes/gpos-index-summary.rb "$out/trials.tsv" | tee "$out/summary.tsv"
+
+# Samples are taken after the uninstrumented timing and never mixed with it.
+for variant in A C E; do
+  taskset -c "$cpu" wasmtime run -W exceptions=y --dir "$data" \
+    --profile="guest,$out/sofel-japanese-long-$variant.json,1ms" "$out/wasi-$variant.wasm" \
+    shape "$mplus" "$inputs/japanese-long.txt" Hani ja single 1700 A sofel |
+    tee "$out/sofel-japanese-long-$variant.txt"
+done
