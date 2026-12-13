@@ -1,0 +1,78 @@
+name: Paired shaping performance for root ADRs 0208 and 0209
+on:
+  push:
+    branches: [codex/measure-adr0208-0209]
+permissions:
+  contents: read
+env:
+  SOFEL_CACHE_GENERATION: adr0033-v1
+jobs:
+  paired:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: rustup toolchain install
+      - id: testdata
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            target/testdata/harfbuzz
+            target/testdata/freetype
+            target/testdata/wuffs
+          key: ${{ env.SOFEL_CACHE_GENERATION }}-${{ runner.os }}-testdata-v2-${{ hashFiles('testdata.lock') }}
+      - name: Fetch locked reference libraries
+        env:
+          SOFEL_TESTDATA_OFFLINE: ${{ steps.testdata.outputs.cache-hit == 'true' && '1' || '0' }}
+        run: sh scripts/fetch-testdata.sh
+      - uses: bytecodealliance/actions/wasmtime/setup@9152e710e9f7182e4c29ad218e4f335a7b203613
+      - id: bench-c
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            target/bench-c
+            target/wasi-sdk
+          key: shape-paired-refs-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('testdata.lock', 'bench/c/**', 'bench/*sh', 'bench/wasi-sdk.lock') }}
+      - name: Build native and WASI reference libraries
+        if: steps.bench-c.outputs.cache-hit != 'true'
+        run: sh scripts/build-bench-c.sh
+      - name: Build all versions and compare API inventories
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/shape-paired"
+          mkdir -p "$out"
+          export CARGO_INCREMENTAL=0
+          cp bench/probes/shape-0208-0209-versions.tsv "$out/versions.tsv"
+          while read -r variant sha; do
+            git cat-file -e "$sha^{commit}"
+            git restore --source "$sha" --staged --worktree -- crates/sofel-shape
+            cargo build --locked --release --manifest-path bench/Cargo.toml --bin shape_0208_0209
+            cargo build --locked --release --manifest-path bench/Cargo.toml --bin shape_0208_0209 --target wasm32-wasip1
+            cp bench/target/release/shape_0208_0209 "$out/native-$variant"
+            cp bench/target/wasm32-wasip1/release/shape_0208_0209.wasm "$out/wasi-$variant.wasm"
+            sh scripts/public-api.sh > "$out/rust-api-$variant.txt"
+            cargo build --locked --release -p sofel-capi
+            nm -D --defined-only target/release/libsofel_capi.so |
+              awk '$3 ~ /^sofel_/ {print $3}' | LC_ALL=C sort -u > "$out/c-api-$variant.txt"
+            test -s "$out/rust-api-$variant.txt"
+            test -s "$out/c-api-$variant.txt"
+            cmp "$out/rust-api-A.txt" "$out/rust-api-$variant.txt"
+            cmp "$out/c-api-A.txt" "$out/c-api-$variant.txt"
+            cargo build --locked --release -p sofel-shape --target wasm32-unknown-unknown
+          done < "$out/versions.tsv"
+          wc -l "$out/rust-api-A.txt" "$out/c-api-A.txt"
+      - name: Record matched samples on one pinned CPU
+        shell: bash
+        run: bash bench/probes/shape-0208-0209.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: shape-0208-0209-results
+          path: |
+            ${{ runner.temp }}/shape-paired/*.tsv
+            ${{ runner.temp }}/shape-paired/*.txt
+          if-no-files-found: error
