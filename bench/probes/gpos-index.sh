@@ -44,28 +44,28 @@ mplus="$hb/test/api/fonts/Mplus1p-Regular.ttf"
 serif="$hb/test/subset/data/fonts/SourceSerifVariable-Roman.ttf"
 printf 'platform\tscenario\tblock\tposition\tvariant\tsofel_ns\thb_ns\tsofel_digest\tallocs\tbytes\thb_digest\n' > "$out/trials.tsv"
 for platform in native wasi; do
-  for scenario in japanese-long japanese code code-long unique marked plan-serif plan-mplus; do
+  for scenario in plan-mplus plan-serif; do
     case "$scenario" in
       japanese-long|unique) set -- shape "$mplus" "$inputs/$scenario.txt" Hani ja single 35 ;;
       japanese) set -- shape "$mplus" "$inputs/$scenario.txt" Hani ja lines 15 ;;
       code) set -- shape "$serif" "$inputs/code.txt" Latn en lines 15 ;;
       code-long|marked) set -- shape "$serif" "$inputs/$scenario.txt" Latn en single 35 ;;
-      plan-serif) set -- plan "$serif" "$inputs/code.txt" Latn en lines 2400 ;;
-      plan-mplus) set -- plan "$mplus" "$inputs/japanese.txt" Hani ja lines 2400 ;;
+      plan-serif) set -- plan "$serif" "$inputs/code.txt" Latn en lines 9000 ;;
+      plan-mplus) set -- plan "$mplus" "$inputs/japanese.txt" Hani ja lines 9000 ;;
     esac
     block=0
     # Same baseline, then ABBA and BAAB for each candidate independently.
-    orders=(AAAA ABBA BAAB AAAA BAAB ABBA AAAA ABBA BAAB AAAA)
+    orders=(AAAA ABBA CAAC BAAB ACCA AAAA ACCA ABBA CAAC BAAB AAAA BAAB CAAC ABBA ACCA AAAA ABBA ACCA BAAB CAAC AAAA)
     for order in "${orders[@]}"; do
       block=$((block + 1))
       for pos in 0 1 2 3; do
         variant=${order:$pos:1}
         order_hint=A
         if ((pos % 2)); then order_hint=B; fi
-        if [[ "$platform" == native ]]; then cmd=("$out/native-$variant"); else
-          cmd=(wasmtime run -W exceptions=y --dir "$data" "$out/wasi-$variant.wasm")
+        if [[ "$platform" == native ]]; then cmd=("$out/native-probe"); else
+          cmd=(wasmtime run -W exceptions=y --dir "$data" "$out/wasi-probe.wasm")
         fi
-        value=$(taskset -c "$cpu" "${cmd[@]}" "$@" "$order_hint")
+        value=$(taskset -c "$cpu" "${cmd[@]}" "$@" "$order_hint" "$variant")
         printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$platform" "$scenario" "$block" "$pos" "$variant" "$value" >> "$out/trials.tsv"
       done
     done

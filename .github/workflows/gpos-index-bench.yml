@@ -1,4 +1,4 @@
-name: Paired production measurements for root ADR 0210
+name: Isolate GPOS plan preparation in one binary
 on:
   push:
     branches: [codex/measure-gpos-indexes]
@@ -39,35 +39,20 @@ jobs:
       - name: Build native and WASI reference libraries
         if: steps.bench-c.outputs.cache-hit != 'true'
         run: sh scripts/build-bench-c.sh
-      - name: Build all versions and compare API inventories
+      - name: Build a single instrumented binary per target
         shell: bash
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/shape-paired"
           mkdir -p "$out"
-          export CARGO_INCREMENTAL=0
-          cp bench/probes/gpos-index-versions.tsv "$out/versions.tsv"
-          base_sha=$(awk '$1 == "A" {print $2}' "$out/versions.tsv")
-          while read -r variant sha; do
-            git cat-file -e "$sha^{commit}"
-            git diff --exit-code "$base_sha" "$sha" -- crates/sofel-capi
-            git restore --source "$sha" --staged --worktree -- crates/sofel-shape
-            cargo test --locked --release -p sofel-shape --lib
-            cargo build --locked --release --manifest-path bench/Cargo.toml --bin gpos_indexes
-            cargo build --locked --release --manifest-path bench/Cargo.toml --bin gpos_indexes --target wasm32-wasip1
-            cp bench/target/release/gpos_indexes "$out/native-$variant"
-            cp bench/target/wasm32-wasip1/release/gpos_indexes.wasm "$out/wasi-$variant.wasm"
-            sh scripts/public-api.sh > "$out/rust-api-$variant.txt"
-            cargo build --locked --release -p sofel-capi
-            nm -D --defined-only target/release/libsofel_capi.so |
-              awk '$3 ~ /^sofel_/ {print $3}' | LC_ALL=C sort -u > "$out/c-api-$variant.txt"
-            test -s "$out/rust-api-$variant.txt"
-            test -s "$out/c-api-$variant.txt"
-            cmp "$out/rust-api-A.txt" "$out/rust-api-$variant.txt"
-            cmp "$out/c-api-A.txt" "$out/c-api-$variant.txt"
-            cargo build --locked --release -p sofel-shape --target wasm32-unknown-unknown
-          done < "$out/versions.tsv"
-          wc -l "$out/rust-api-A.txt" "$out/c-api-A.txt"
+          read -r _ sha < <(tail -n 1 bench/probes/gpos-index-versions.tsv)
+          git restore --source "$sha" --staged --worktree -- crates/sofel-shape
+          ruby bench/probes/install-gpos-plan-probe.rb
+          CARGO_INCREMENTAL=0 cargo build --locked --release --manifest-path bench/Cargo.toml --bin gpos_indexes
+          CARGO_INCREMENTAL=0 cargo build --locked --release --manifest-path bench/Cargo.toml --bin gpos_indexes --target wasm32-wasip1
+          cp bench/target/release/gpos_indexes "$out/native-probe"
+          cp bench/target/wasm32-wasip1/release/gpos_indexes.wasm "$out/wasi-probe.wasm"
+          printf 'A full %s\nB skip-preparation %s\nC skip-classification-and-preparation %s\n' "$sha" "$sha" "$sha" > "$out/versions.tsv"
       - name: Record matched samples on one pinned CPU
         shell: bash
         run: bash bench/probes/gpos-index.sh
