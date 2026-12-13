@@ -56,9 +56,9 @@ for platform in native wasi; do
     esac
     block=0
     # Same baseline, then ABBA and BAAB for each candidate independently.
-    orders=(AAAA ABBA BAAB ABBA BAAB ACCA CAAC ACCA CAAC)
-    if ! grep -q '^B ' "$out/versions.tsv"; then orders=(AAAA ACCA CAAC ACCA CAAC); fi
-    if ! grep -q '^C ' "$out/versions.tsv"; then orders=(AAAA ABBA BAAB ABBA BAAB); fi
+    orders=(AAAA ABBA BAAB ACCA CAAC AAAA BAAB ABBA CAAC ACCA AAAA)
+    if ! grep -q '^B ' "$out/versions.tsv"; then orders=(AAAA ACCA CAAC AAAA CAAC ACCA AAAA); fi
+    if ! grep -q '^C ' "$out/versions.tsv"; then orders=(AAAA ABBA BAAB AAAA BAAB ABBA AAAA); fi
     if ! grep -q '^[BC] ' "$out/versions.tsv"; then orders=(AAAA AAAA); fi
     for order in "${orders[@]}"; do
       block=$((block + 1))
