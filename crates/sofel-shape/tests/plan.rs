@@ -17,7 +17,8 @@ mod support;
 use sofel_font::Font;
 use sofel_font::read::Tag;
 use sofel_shape::{
-    Direction, Feature, Language, ResolvedProperties, Script, ShapePlan, Shaper, layout_selection,
+    Direction, Feature, Language, LayoutSelection, ResolvedProperties, Script, ShapePlan, Shaper,
+    layout_selection,
 };
 use support::{LangSpec, lang, layout, lookup, single_subst};
 
@@ -35,6 +36,89 @@ fn props(
 
 fn gsub_font(gsub: Vec<u8>) -> Vec<u8> {
     support::font(10, &[(0x61, 1)], &[500], vec![(b"GSUB", gsub)])
+}
+
+#[test]
+fn adr0209_i1_i2_positioning_only_preserves_selection_and_lookup_order() {
+    let gpos = layout(
+        &[
+            (b"dflt", vec![lang(None, &[])]),
+            (
+                b"latn",
+                vec![
+                    lang(None, &[1]),
+                    lang(Some(b"TRK "), &[0, 1]),
+                    lang(Some(b"dflt"), &[1]),
+                ],
+            ),
+        ],
+        &[(b"kern", vec![1, 0]), (b"mark", vec![1])],
+        &[
+            lookup(1, 0, vec![support::single_pos(&[1], 5, 0)]),
+            lookup(1, 0, vec![support::single_pos(&[1], 0, 2)]),
+        ],
+    );
+    let data = support::font(10, &[(0x61, 1)], &[500], vec![(b"GPOS", gpos)]);
+    let font = Font::new(&data, 0).unwrap();
+    let latn = Tag(*b"latn");
+    let scripts = [Tag(*b"grek"), latn];
+    let trk = Tag(*b"TRK ");
+    let explicit = layout_selection(&font, &scripts, &[Tag(*b"RUS "), trk]);
+    assert_eq!(
+        explicit,
+        LayoutSelection {
+            found_script: [false, true],
+            script_index: [None, Some(1)],
+            chosen_script: [None, Some(latn)],
+            language_index: [None, Some(0)],
+        }
+    );
+    assert_eq!(
+        layout_selection(&font, &scripts, &[]).language_index,
+        [None, Some(1)]
+    );
+    let fallback = layout_selection(&font, &[Tag(*b"grek")], &[trk]);
+    assert_eq!(fallback.found_script, [false, false]);
+    assert_eq!(fallback.script_index, [None, Some(0)]);
+    assert_eq!(fallback.chosen_script, [None, Some(Tag(*b"dflt"))]);
+    assert_eq!(fallback.language_index, [None, None]);
+
+    let plan = ShapePlan::new(
+        font.default_instance(),
+        props(Direction::Ltr, Some(b"Latn"), Some("tr")),
+        &[],
+    );
+    assert_eq!(plan.chosen_scripts(), explicit.chosen_script);
+    let masks = plan.feature_masks();
+    for tag in [Tag(*b"kern"), Tag(*b"mark")] {
+        assert!(masks.iter().any(|mask| mask.0 == tag && mask.3));
+    }
+    assert!(plan.stage_lookups(0).concat().is_empty());
+    let positioning: Vec<_> = plan.stage_lookups(1).concat().iter().map(|l| l.0).collect();
+    assert_eq!(positioning, [0, 1]);
+}
+
+#[test]
+fn adr0209_i1_absent_rejected_and_null_script_lists_are_empty() {
+    let mut no_script_list = layout(&[(b"latn", vec![lang(None, &[])])], &[], &[]);
+    no_script_list[4..6].fill(0);
+    for tables in [
+        vec![],
+        vec![(b"GSUB", vec![0; 2]), (b"GPOS", vec![0; 2])],
+        vec![(b"GSUB", no_script_list.clone()), (b"GPOS", no_script_list)],
+    ] {
+        let bytes = support::font(10, &[(0x61, 1)], &[500], tables);
+        let font = Font::new(&bytes, 0).unwrap();
+        assert_eq!(
+            layout_selection(&font, &[Tag(*b"latn")], &[Tag(*b"TRK ")]),
+            LayoutSelection {
+                found_script: [false; 2],
+                script_index: [None; 2],
+                chosen_script: [None; 2],
+                language_index: [None; 2],
+            }
+        );
+    }
 }
 
 #[test]

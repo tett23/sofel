@@ -42,13 +42,6 @@ pub(crate) const GSUB: usize = 0;
 /// `GPOS`.
 pub(crate) const GPOS: usize = 1;
 
-/// `HB_OT_TAG_DEFAULT_SCRIPT`.
-const DFLT: Tag = Tag(*b"DFLT");
-/// `HB_OT_TAG_DEFAULT_LANGUAGE`.
-const DFLT_LANG: Tag = Tag(*b"dflt");
-/// `HB_OT_TAG_LATIN_SCRIPT`.
-const LATN: Tag = Tag(*b"latn");
-
 /// The `GDEF` data shaping uses (`GDEF::accelerator_t`).
 #[derive(Clone, Debug)]
 pub(crate) struct Gdef<'a> {
@@ -334,6 +327,10 @@ impl<'a, S> Table<'a, S> {
         let lookup_count = list.map_or(0, |l| l.len());
         let lookups = (0..lookup_count)
             .map(|i| {
+                #[cfg(test)]
+                adr0209_tests::PREPARED_LOOKUPS.with(|count| {
+                    count.set(count.get().saturating_add(1));
+                });
                 let lookup = list.and_then(|l| l.lookup(i).ok().flatten());
                 let Some(lookup) = lookup.filter(|l| l.extension_types_agree(extension)) else {
                     return LookupAccel {
@@ -381,37 +378,6 @@ impl<'a, S> Table<'a, S> {
     /// `get_lookup_count`.
     pub(crate) fn lookup_count(&self) -> usize {
         self.lookup_count
-    }
-
-    /// `find_script_index`.
-    fn find_script(&self, tag: Tag) -> Option<usize> {
-        self.scripts.and_then(|s| s.find(tag))
-    }
-
-    /// `hb_ot_layout_table_select_script`: whether one of `tags` was
-    /// found, the script index and the chosen tag.
-    pub(crate) fn select_script(&self, tags: &[Tag]) -> (bool, Option<usize>, Option<Tag>) {
-        if let Some((i, t)) = tags
-            .iter()
-            .find_map(|&t| self.find_script(t).map(|i| (i, t)))
-        {
-            return (true, Some(i), Some(t));
-        }
-        for t in [DFLT, DFLT_LANG, LATN] {
-            if let Some(i) = self.find_script(t) {
-                return (false, Some(i), Some(t));
-            }
-        }
-        (false, None, None)
-    }
-
-    /// `hb_ot_layout_script_select_language`: the language system
-    /// index; `None` for the default one.
-    pub(crate) fn select_language(&self, script: Option<usize>, tags: &[Tag]) -> Option<usize> {
-        let s = script.and_then(|i| self.scripts.and_then(|l| l.script(i).ok().flatten()))?;
-        tags.iter()
-            .chain(core::iter::once(&DFLT_LANG))
-            .find_map(|&t| s.find_lang_sys(t))
     }
 
     /// `get_script (script).get_lang_sys (language)`.
@@ -531,6 +497,52 @@ impl<'a> Layout<'a> {
                 None,
             ),
         }
+    }
+
+    pub(crate) fn script_lists(&self) -> [Option<ScriptList<'a>>; 2] {
+        [self.gsub.scripts, self.gpos.scripts]
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod adr0209_tests {
+    extern crate std;
+
+    use core::cell::Cell;
+    use sofel_font::{Font, read::Tag};
+
+    use crate::layout_selection;
+
+    std::thread_local! {
+        pub(super) static PREPARED_LOOKUPS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    #[test]
+    fn adr0209_i3_lookup_preparation_is_exclusive_to_shaping_plans() {
+        #[rustfmt::skip]
+        let data = [
+            // A single GSUB table in an sfnt.
+            0, 1, 0, 0, 0, 1, 0, 16, 0, 0, 0, 0,
+            b'G', b'S', b'U', b'B', 0, 0, 0, 0, 0, 0, 0, 28, 0, 0, 0, 54,
+            // GSUB header and ScriptList containing latn.
+            0, 1, 0, 0, 0, 10, 0, 28, 0, 30,
+            0, 1, b'l', b'a', b't', b'n', 0, 8,
+            0, 4, 0, 0, 0, 0, 0xFF, 0xFF, 0, 0,
+            // Empty FeatureList, then a single substitution lookup.
+            0, 0,
+            0, 1, 0, 4, 0, 1, 0, 0, 0, 1, 0, 8,
+            0, 1, 0, 6, 0, 1, 0, 1, 0, 1, 0, 1,
+        ];
+        let font = Font::for_shaping(&data, 0).unwrap();
+        PREPARED_LOOKUPS.set(0);
+        let selection = layout_selection(&font, &[Tag(*b"latn")], &[]);
+        assert_eq!(selection.chosen_script, [Some(Tag(*b"latn")), None]);
+        assert_eq!(PREPARED_LOOKUPS.get(), 0);
+
+        let plan = super::Layout::new(&font);
+        assert_eq!(plan.gsub.lookup(0).map(|l| l.subtables.len()), Some(1));
+        assert_eq!(PREPARED_LOOKUPS.get(), 1);
     }
 }
 
