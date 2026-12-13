@@ -2,8 +2,8 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::ffi::c_void;
 use std::hint::black_box;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
-use std::time::Instant;
 
+use sofel_bench::harness::{Clock, SystemClock};
 use sofel_font::{Font, read::Tag};
 use sofel_outline::HbExtents;
 use sofel_shape::{Direction, Language, ResolvedProperties, Scale, ShapePlan, UnicodeBuffer};
@@ -56,15 +56,15 @@ fn mix(hash: u64, field: u32) -> u64 {
     hash.wrapping_mul(0x100000001b3) ^ u64::from(field)
 }
 
-fn time(iterations: u32, mut call: impl FnMut()) -> u128 {
+fn time(iterations: u32, mut call: impl FnMut()) -> u64 {
     for _ in 0..3 {
         call();
     }
-    let start = Instant::now();
+    let mut clock = SystemClock::default();
     for _ in 0..iterations {
         call();
     }
-    start.elapsed().as_nanos() / u128::from(iterations)
+    clock.now_ns() / u64::from(iterations)
 }
 
 fn main() {
