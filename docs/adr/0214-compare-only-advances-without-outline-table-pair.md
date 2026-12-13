@@ -1,6 +1,6 @@
 # ADR 0214: 輪郭の表の組が欠けた元のフォントでは、往復の検査で送り幅だけを比べる
 
-Status: accepted-pending
+Status: accepted
 
 ## 文脈
 
