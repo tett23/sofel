@@ -6,7 +6,7 @@ def median(values)
 end
 
 def summarize(rows)
-  times = rows.map { |row| Integer(row.fetch("sofel_ns")) }
+  times = rows.map { |row| Integer(row["sofel_ns"]) }
   center = median(times)
   [center, median(times.map { |time| (time - center).abs })]
 end
@@ -25,7 +25,7 @@ runs.group_by { |row| [row["platform"], row["scenario"]] }.each do |(platform, s
     paired = treatments.select { |block| block.any? { |r| r["variant"] == variant } }
     next if paired.empty?
     compare = paired.map { |block| block.partition { |r| r["variant"] == "A" } }
-    base, trial = compare.transpose.map { |parts| parts.flatten }
+    base, trial = compare.transpose.map { |parts| parts.flatten(1) }
     base_median, base_mad = summarize(base)
     trial_median, trial_mad = summarize(trial)
     deltas = compare.map do |a, b|
