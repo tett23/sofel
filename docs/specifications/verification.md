@@ -69,6 +69,38 @@ fuzz は、変更ごとの実行と定期の実行の二つで動かす。
 変更ごとの実行の `subset` の行で、`sh scripts/fetch-testdata.sh` の後に `cargo +"$(cat fuzz/nightly.txt)" test --manifest-path fuzz/Cargo.toml` を動かす。
 対象のうち `hint` と `type1` は、まだ実装していない [ADR 0175](../adr/0175-bound-autohint-cmap-mappings.md) の実装の後に、両方の実行に加える。
 
+サブセット化とシェイピングは、HarfBuzz 15.1.0 と結果を比べる差分 fuzz でも確かめる（[ADR 0205](../adr/0205-differential-fuzz-against-harfbuzz.md)）。
+差分 fuzz は、`fuzz/` と別の cargo-fuzz の crate `fuzz-hb/` に置き、cargo-fuzz にはいつも `--fuzz-dir fuzz-hb` を付ける。
+HarfBuzz は、`sh fuzz-hb/build-c.sh` が `target/testdata/harfbuzz` から、`hb-dump` と同じフラグ（`-O2 -DNDEBUG -DHB_EXPERIMENTAL_API -ffp-contract=off`）で、shim の `fuzz-hb/c/shim.c` とともに `target/fuzz-hb-c/<TARGET>/` の静的ライブラリにビルドする。
+HarfBuzz はサニタイザとカバレッジの計装なしでビルドするので、libFuzzer は sofel の側の分岐だけを手がかりにする。
+
+| 対象 | 入力の読み方 | 比べるもの |
+| --- | --- | --- |
+| `diff_subset` | `subset` と同じ先頭の6バイトとフォント。ただし `PDF_REQUIRED_TABLES` は立てない | sofel の `subset` と `hb_subset_or_fail` の成否と、両方が成功したときの出力のバイト列 |
+| `diff_shape` | 先頭の2バイトがフォントの長さで、3バイトめは読み飛ばす。続いてフォント、0 のバイトまでの UTF-8 の文字列。その後ろは読まない | 推定した区間の属性、言語なし、機能なしでシェイプしたときの、グリフごとの番号、クラスタ、x と y の送り幅、x と y のずれ |
+
+比べる関数は `fuzz-hb/src/lib.rs` の `compare_subset` と `compare_shape` で、違いを見つけたら対象が panic し、libFuzzer はその入力を artifact に残す。
+入力のフォントが sfnt として読めないか、検証器が `Error` を一つでも報告するときは、比べない（[ADR 0022](../adr/0022-subsetting.md)、[ADR 0027](../adr/0027-variable-fonts.md)）。
+コレクションは、先頭のフォントだけを使う。
+サブセット化で sofel が失敗し、HarfBuzz の出力に検証器の `Error` があるときも比べない。
+sofel は検証器を通らない出力を作らないからである。
+
+認めた違いは、比べる関数の中に理由の名前を付けて置く（`Allowed`）。
+今の認めた違いは、`upstream:varstore-encoding-order`（すべての軸を既定の値に固定し、元のフォントが `GDEF` を持ち、二つの出力が `GDEF` と `GPOS` だけで違う）の一つで、シェイピングには無い。
+新しい違いは、理由とともに足し、HarfBuzz に合わせる直しか、違いを認める ADR で決める。
+
+`sh fuzz-hb/run.sh [--seeds] <対象> <秒>` は、`fuzz/run.sh` と同じ資源の上限と辞書 `fuzz/dict/sfnt.dict` で対象を動かし、新しい入力を `fuzz-hb/corpus/<対象>` に、失敗した入力を `fuzz-hb/artifacts/<対象>` に書く。
+`--seeds` を付けると、`fuzz-hb/build-seeds.sh` が `font` の対象と同じ種のディレクトリのフォントに対象の前置きを付け、20000 バイト以下のものを `fuzz-hb/seeds/<対象>/` に書き、それを種として渡す。
+`diff_subset` の前置きは、フラグ 0、軸を固定しない、先頭のグリフ 0、グリフの数 127、文字の数 95 を表す6バイトである。
+`diff_shape` の前置きは、フォントの長さの2バイトと読み飛ばす1バイトの 0 で、フォントの後に文字列 `A` と 0 のバイトを付ける。
+種、コーパス、失敗した入力のディレクトリは、リポジトリに足さない。
+
+差分 fuzz は、定期の実行だけで動かし、変更ごとの実行には足さない。
+`fuzz-scheduled.yml` の `fuzz-hb` のジョブは、`sh scripts/fetch-testdata.sh` と `sh fuzz-hb/build-c.sh` の後に、二つの対象を `fuzz-hb/run.sh --seeds <対象> 600` で動かす。
+コーパスは `actions/cache` のキー `fuzz-hb-corpus-<対象>-<run_id>` で保存して続きから動かし、失敗した入力は、失敗したときだけ成果物 `fuzz-hb-artifacts-<対象>` に残す。
+比べる関数の単体テストは `fuzz-hb/tests/` にあり、`target/testdata` の HarfBuzz のテストのフォントを読む。
+手元で `sh fuzz-hb/build-c.sh` の後に `cargo +"$(cat fuzz/nightly.txt)" test --manifest-path fuzz-hb/Cargo.toml` で動かす。
+
 SVG の検査器は [ADR 0074](../adr/0074-svg-feature-conformance.md) の必須ケースと観測を [台帳](../../conformance/svg-cases.tsv) と照合する。欠落、重複、未知の項目を報告し、ケースごとに期待値の出典と結果を出す。OT-SVG 入力では共有文書、選択したグリフの描画、変換後の輪郭、前景色、グラデーション、参照と制限を調べる。図形の描画境界は同じ輪郭を直接ラスタライザーに渡した結果と比較する。検査器を実装していない観測は未実行として扱う。
 
 SVG ページ出力では、空のページ、単字、半透明の重なり、クリップした画像の寸法と描画順を、[固定版 HarfBuzz で生成した参照](../../conformance/svg-page/reference.cc) と比較する。XML の属性順と要素間の空白は比較から除く。
