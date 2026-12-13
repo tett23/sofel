@@ -1,0 +1,3 @@
+input	shape_samples	lookup_apply_weight_ms	normalize_weight_ms	nominal_glyph_raw_weight_ms	classdef_get_weight_ms	coverage_get_leaf_weight_ms
+ja-long	2077	815	598	452	429	164
+code	1551	1121	130	87	235	325

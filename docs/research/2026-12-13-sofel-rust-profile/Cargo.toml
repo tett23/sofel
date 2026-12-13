@@ -1,0 +1,13 @@
+[package]
+name = "sofel-profile-probe"
+version = "0.0.0"
+edition = "2024"
+publish = false
+[workspace]
+[dependencies]
+sofel-font = {path = "../../../crates/sofel-font"}
+sofel-outline = {path = "../../../crates/sofel-outline"}
+sofel-shape = {path = "../../../crates/sofel-shape"}
+sofel-unicode = {path = "../../../crates/sofel-unicode"}
+[profile.release]
+debug = 1
