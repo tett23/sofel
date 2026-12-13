@@ -1,6 +1,6 @@
 # ADR 0216: サブセット化で、残すグリフが検証器を通らないとき glyf を Malformed にする
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
