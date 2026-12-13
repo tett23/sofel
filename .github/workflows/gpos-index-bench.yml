@@ -46,16 +46,17 @@ jobs:
           out="$RUNNER_TEMP/shape-paired"
           mkdir -p "$out"
           export CARGO_INCREMENTAL=0
-          base=$(git rev-parse HEAD^)
-          printf 'A %s\nB %s\nC %s\nD %s\n' "$base" "$(git rev-parse HEAD)" "$(git rev-parse HEAD)" "$(git rev-parse HEAD)" > "$out/versions.tsv"
-          for variant in A B C D; do
+          base=413da045550c4fabd75beec8204dda52f45d0974
+          printf 'A %s\nD %s\nE %s\n' "$base" "$(git rev-parse HEAD)" "$(git rev-parse HEAD)" > "$out/versions.tsv"
+          for variant in A D E; do
             if [[ "$variant" == A ]]; then
               git restore --source "$base" --staged --worktree -- crates/sofel-shape
             else
               git restore --source HEAD --staged --worktree -- crates/sofel-shape
               module=crates/sofel-shape/src/layout/pair_index.rs
-              if [[ "$variant" == B ]]; then perl -pi -e 's/PROBE_CLASSES: bool = true/PROBE_CLASSES: bool = false/' "$module"; fi
-              if [[ "$variant" == C ]]; then perl -pi -e 's/PROBE_COVERAGE: bool = true/PROBE_COVERAGE: bool = false/' "$module"; fi
+              if [[ "$variant" == E ]]; then
+                perl -pi -e 's/PROBE_SELECTED_ONLY: bool = false/PROBE_SELECTED_ONLY: bool = true/; s/PROBE_FLAT_CLASSES: bool = true/PROBE_FLAT_CLASSES: bool = false/' "$module"
+              fi
             fi
             cargo test --locked --release -p sofel-shape --lib
             cargo build --locked --release --manifest-path bench/Cargo.toml --bin gpos_indexes

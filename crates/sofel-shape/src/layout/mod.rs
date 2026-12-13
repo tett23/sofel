@@ -17,7 +17,7 @@ pub(crate) mod apply;
 pub(crate) mod gpos;
 pub(crate) mod gsub;
 pub(crate) mod map;
-mod pair_index;
+pub(crate) mod pair_index;
 pub(crate) mod variations;
 pub(crate) mod would;
 
@@ -543,8 +543,28 @@ impl<'a> Layout<'a> {
                 |l, i| gpos_view::subtable(l, i).ok(),
                 pos_coverage,
                 None,
-                |s| pair_index::PairIndex::new(s, &mut gpos_index_budget),
+                |s| {
+                    if pair_index::PROBE_SELECTED_ONLY {
+                        None
+                    } else {
+                        pair_index::PairIndex::new(s, &mut gpos_index_budget)
+                    }
+                },
             ),
+        }
+    }
+
+    pub(crate) fn prepare_selected_gpos_indexes(&mut self, lookups: &[map::LookupMap]) {
+        let mut budget = pair_index::PLAN_BUDGET;
+        for entry in lookups {
+            let Some(lookup) = self.gpos.lookups.get_mut(usize::from(entry.index)) else {
+                continue;
+            };
+            for subtable in &mut lookup.subtables {
+                if subtable.index.is_none() {
+                    subtable.index = pair_index::PairIndex::new(&subtable.table, &mut budget);
+                }
+            }
         }
     }
 

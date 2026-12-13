@@ -21,7 +21,7 @@ runs.group_by { |row| [row["platform"], row["scenario"]] }.each do |(platform, s
     ns = control.map { |r| Integer(r["sofel_ns"]) }
     (ns.values_at(1, 2).sum.fdiv(ns.values_at(0, 3).sum) - 1) * 100
   end
-  %w[B C D].each do |variant|
+  %w[B C D E].each do |variant|
     paired = treatments.select { |block| block.any? { |r| r["variant"] == variant } }
     next if paired.empty?
     compare = paired.map { |block| block.partition { |r| r["variant"] == "A" } }

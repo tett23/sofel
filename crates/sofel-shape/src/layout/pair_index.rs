@@ -9,6 +9,8 @@ use sofel_font::read::{
 
 pub(super) const PROBE_COVERAGE: bool = true;
 pub(super) const PROBE_CLASSES: bool = true;
+pub(crate) const PROBE_SELECTED_ONLY: bool = false;
+const PROBE_FLAT_CLASSES: bool = true;
 pub(super) const PLAN_BUDGET: usize = 64 * 1024;
 const MAX_SPAN: usize = 4096;
 
@@ -139,10 +141,10 @@ impl PairIndex {
         let coverage = PROBE_COVERAGE
             .then(|| CoverageBits::new(coverage, &mut remaining))
             .flatten();
-        let first = PROBE_CLASSES
+        let first = (PROBE_CLASSES && (PROBE_FLAT_CLASSES || class_def1.format() == 2))
             .then(|| ClassValues::new(class_def1, &mut remaining))
             .flatten();
-        let second = PROBE_CLASSES
+        let second = (PROBE_CLASSES && (PROBE_FLAT_CLASSES || class_def2.format() == 2))
             .then(|| ClassValues::new(class_def2, &mut remaining))
             .flatten();
         if coverage.is_none() && first.is_none() && second.is_none() {
