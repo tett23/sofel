@@ -317,7 +317,7 @@ CI は、用途を確認して `ci/documentation-only.rules` の `document` に�
 適合テストは、プルリクエストでは Linux だけで 4 つのジョブ（長い 3 つのテストの実行ファイルのテストを分けた 2 つ、残りのテスト、追加の検査）に分けて実行し、main への push では macOS の 2 つのジョブ（長い 3 つの実行ファイルと、残り）も実行する（[ADR 0199](adr/0199-linux-only-conformance-on-pull-requests.md)）。
 `ci-result` は、判定と保護、および全ジョブの結果を確認する。
 
-クローン後、gitのhookを有効化する。コミット済みのADRは [adr-guard](https://github.com/tett23/adr-guard) で保護しており、手元に adr-guard の v0.13.1 以降が要る（[ADR 0079](adr/0079-update-adr-guard-to-v0.13.1.md)）。
+クローン後、gitのhookを有効化する。コミット済みのADRは [adr-guard](https://github.com/tett23/adr-guard) で保護しており、手元に adr-guard の v0.14.0 以降が要る（[ADR 0207](adr/0207-update-adr-guard-to-v0.14.0.md)）。
 ADRのステータスの行は新形式（`Status: <トークン>`）で書き、新しいADRは `Status: proposed` でコミットする。採択は、後のコミットでステータスを `accepted` か `accepted-pending` に変えて記録する。
 
 ```sh
