@@ -58,6 +58,7 @@ pub(crate) struct Gdef<'a> {
     mark_sets: Option<MarkGlyphSets<'a>>,
     mark_set_count: usize,
     mark_set_index: Option<MarkSetIndex>,
+    glyph_class_index: Option<pair_index::ClassValues>,
 }
 
 /// Small mark filtering sets stored consecutively in glyph order.
@@ -143,6 +144,7 @@ impl<'a> Gdef<'a> {
             mark_sets: None,
             mark_set_count: 0,
             mark_set_index: None,
+            glyph_class_index: None,
         }
     }
 
@@ -164,11 +166,19 @@ impl<'a> Gdef<'a> {
             mark_set_count: mark_sets.map_or(0, |m| m.len()),
             mark_sets,
             mark_set_index: None,
+            glyph_class_index: None,
         }
     }
 
     pub(crate) fn prepare_mark_index(&mut self) {
         self.mark_set_index = self.mark_sets.map(MarkSetIndex::new);
+    }
+
+    pub(crate) fn prepare_glyph_class_index(&mut self) {
+        self.glyph_class_index = self
+            .glyph_classes
+            .as_ref()
+            .and_then(pair_index::ClassValues::for_gdef);
     }
 
     /// `hb_ot_layout_has_glyph_classes`.
@@ -179,7 +189,11 @@ impl<'a> Gdef<'a> {
     /// `GDEF::get_glyph_props`: the class bits, and for marks the mark
     /// attachment class in the high byte.
     pub(crate) fn glyph_props(&self, glyph: u32) -> u16 {
-        let class = self.glyph_classes.map_or(0, |c| c.get(GlyphId(glyph)));
+        let class = if let Some(index) = &self.glyph_class_index {
+            index.get(GlyphId(glyph))
+        } else {
+            self.glyph_classes.map_or(0, |c| c.get(GlyphId(glyph)))
+        };
         match class {
             1 => gprops::BASE_GLYPH,
             2 => gprops::LIGATURE,
