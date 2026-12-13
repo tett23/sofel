@@ -1068,20 +1068,98 @@ fn sweep_row<const INDEXED: bool>(
 }
 
 /// Adds `v` to the per-pixel sums of samples `from..to`, four samples a
-/// pixel.
+/// pixel, saturating: once for the pixel of each partly covered end, and
+/// `4 * v` over the slice of fully covered pixels between them (root ADR
+/// 0128). Pixels past `sums` are left out.
 fn add_samples(sums: &mut [u16], from: usize, to: usize, v: u16) {
-    if v == 0 {
+    if v == 0 || from >= to {
         return;
     }
-    let mut x = from;
-    while x < to {
-        let px = x >> 2;
-        let end = px.saturating_add(1).saturating_mul(4).min(to);
-        let n = u16::try_from(end.saturating_sub(x)).unwrap_or(0);
+    let first = from >> 2;
+    let last = to.saturating_sub(1) >> 2;
+    let add = |sums: &mut [u16], px: usize, n: usize| {
         if let Some(d) = sums.get_mut(px) {
-            *d = d.saturating_add(v.saturating_mul(n));
+            *d = d.saturating_add(v.saturating_mul(u16::try_from(n).unwrap_or(0)));
         }
-        x = end;
+    };
+    if first == last {
+        add(sums, first, to.saturating_sub(from));
+        return;
+    }
+    add(
+        sums,
+        first,
+        first
+            .saturating_add(1)
+            .saturating_mul(4)
+            .saturating_sub(from),
+    );
+    let hi = last.min(sums.len());
+    let lo = first.saturating_add(1).min(hi);
+    if let Some(middle) = sums.get_mut(lo..hi) {
+        let full = v.saturating_mul(4);
+        for d in middle {
+            *d = d.saturating_add(full);
+        }
+    }
+    add(sums, last, to.saturating_sub(last.saturating_mul(4)));
+}
+
+#[cfg(test)]
+mod add_samples_tests {
+    use super::add_samples;
+
+    /// `add_samples` before root ADR 0128: one step a pixel.
+    fn reference(sums: &mut [u16], from: usize, to: usize, v: u16) {
+        if v == 0 {
+            return;
+        }
+        let mut x = from;
+        while x < to {
+            let px = x >> 2;
+            let end = px.saturating_add(1).saturating_mul(4).min(to);
+            let n = u16::try_from(end.saturating_sub(x)).unwrap_or(0);
+            if let Some(d) = sums.get_mut(px) {
+                *d = d.saturating_add(v.saturating_mul(n));
+            }
+            x = end;
+        }
+    }
+
+    fn check(len: usize, start: u16, from: usize, to: usize, v: u16) {
+        let mut ours = alloc::vec![start; len];
+        let mut theirs = ours.clone();
+        add_samples(&mut ours, from, to, v);
+        reference(&mut theirs, from, to, v);
+        assert_eq!(ours, theirs, "len {len} start {start} {from}..{to} v {v}");
+    }
+
+    #[test]
+    fn adr0128_i1_short_spans_match_the_per_pixel_loop() {
+        // Every span of up to 24 samples in and past a row of 0 to 4
+        // pixels: both ends at every remainder 0 to 3, spans inside one
+        // pixel, on a boundary and one sample past it, and empty and
+        // reversed spans.
+        for len in 0..=4 {
+            for from in 0..=24 {
+                for to in 0..=24 {
+                    for v in [0, 1, 7, 255] {
+                        check(len, 3, from, to, v);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn adr0128_i1_long_spans_and_saturation() {
+        for (from, to) in [(1, 4001), (0, 4000), (3, 4002), (2, 9000), (5000, 9000)] {
+            check(1000, 0, from, to, 9);
+            check(1000, 0xFFF0, from, to, 9);
+            check(1000, 0, from, to, 0x4000);
+            check(1000, 0, from, to, u16::MAX);
+        }
+        check(3, 0, usize::MAX - 9, usize::MAX, 5);
     }
 }
 
