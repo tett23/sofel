@@ -407,12 +407,17 @@ fn substitute_pre(
     }
     // hb_ot_substitute_plan
     let gdef = &plan.layout.gdef;
-    let mut digest = crate::digest::Digest::default();
-    for info in buffer.infos_mut() {
-        digest.add(info.codepoint);
-        info.glyph_props = gdef.glyph_props(info.codepoint);
-        info.lig_props = 0;
-    }
+    let mut digest = if buffer.len >= 256 && gdef.has_glyph_classes() {
+        prepare_glyph_props_cached(gdef, buffer.infos_mut())
+    } else {
+        let mut digest = crate::digest::Digest::default();
+        for info in buffer.infos_mut() {
+            digest.add(info.codepoint);
+            info.glyph_props = gdef.glyph_props(info.codepoint);
+            info.lig_props = 0;
+        }
+        digest
+    };
     buffer.digest = digest;
     if plan.fallback_glyph_classes {
         synthesize_glyph_classes(buffer);
@@ -471,6 +476,32 @@ fn substitute_pre(
     } else {
         apply_map(GSUB, plan, font, buffer, class_cache);
     }
+}
+
+#[inline(never)]
+fn prepare_glyph_props_cached(
+    gdef: &crate::layout::Gdef<'_>,
+    infos: &mut [Info],
+) -> crate::digest::Digest {
+    const SLOTS: usize = 512;
+    let mut cache = [0u64; SLOTS];
+    let mut digest = crate::digest::Digest::default();
+    for info in infos {
+        let glyph = info.codepoint;
+        let key = 1 + u64::from(glyph);
+        let slot = &mut cache[glyph as usize & (SLOTS - 1)];
+        let props = if *slot >> 16 == key {
+            *slot as u16
+        } else {
+            let props = gdef.glyph_props(glyph);
+            *slot = (key << 16) | u64::from(props);
+            props
+        };
+        digest.add(glyph);
+        info.glyph_props = props;
+        info.lig_props = 0;
+    }
+    digest
 }
 
 /// `hb_ot_deal_with_variation_selectors`.

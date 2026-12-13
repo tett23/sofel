@@ -1,27 +1,69 @@
-//! Bounded prototype indexes for the three inputs of PairPos class lookup.
+//! Bounded indexes for GPOS PairPos format 2.
 
 use alloc::{boxed::Box, vec};
 use sofel_font::read::{
-    GlyphId,
-    gpos::PosSubtable,
-    layout::{ClassDef, Coverage},
+    GlyphId, be,
+    gpos::{self, PosSubtable},
+    layout::{ClassDef, Coverage, Lookup},
 };
 
-pub(super) const PROBE_COVERAGE: bool = true;
-pub(super) const PROBE_CLASSES: bool = true;
-pub(crate) const PROBE_SELECTED_ONLY: bool = false;
-const PROBE_FLAT_CLASSES: bool = true;
 pub(super) const PLAN_BUDGET: usize = 64 * 1024;
 const MAX_SPAN: usize = 4096;
 
+/// GPOS subtable state. Only PairPos format 2 is eligible for preparation.
 #[derive(Clone, Debug)]
-struct CoverageBits {
+pub(crate) enum Index {
+    Direct,
+    Eligible,
+    Prepared(Box<PairIndex>),
+}
+
+impl Index {
+    pub(super) fn read<'a>(lookup: &Lookup<'a>, i: usize) -> Option<(PosSubtable<'a>, Self)> {
+        let table = gpos::subtable(lookup, i).ok()?;
+        let index = if matches!(table, PosSubtable::PairClasses { .. })
+            && pair_format(lookup, i) == Some(2)
+        {
+            Self::Eligible
+        } else {
+            Self::Direct
+        };
+        Some((table, index))
+    }
+
+    pub(super) fn prepare(&mut self, table: &PosSubtable<'_>, budget: &mut usize) {
+        if matches!(self, Self::Eligible) {
+            *self = PairIndex::new(table, budget).map_or(Self::Direct, Self::Prepared);
+        }
+    }
+
+    #[inline]
+    pub(super) fn as_deref(&self) -> Option<&PairIndex> {
+        match self {
+            Self::Prepared(index) => Some(index.as_ref()),
+            _ => None,
+        }
+    }
+}
+
+// The parsed PairClasses variant represents both formats 2 and 4.
+fn pair_format(lookup: &Lookup<'_>, i: usize) -> Option<u16> {
+    let mut data = lookup.subtable_data(i)?;
+    if lookup.lookup_type() == gpos::EXTENSION {
+        let offset = usize::try_from(be::u32_at(data, 4)?).ok()?;
+        data = data.get(offset..)?;
+    }
+    be::u16_at(data, 0)
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct CoverageBits {
     start: u32,
     words: Box<[u64]>,
 }
 
 impl CoverageBits {
-    fn new(coverage: &Coverage<'_>, budget: &mut usize) -> Option<Self> {
+    pub(super) fn new(coverage: &Coverage<'_>, budget: &mut usize) -> Option<Self> {
         let ranges = || {
             (0..coverage.num_records()).map(|i| match coverage.format() {
                 1 => coverage.glyph(i).map(|g| (g.0, g.0, 0)),
@@ -31,14 +73,14 @@ impl CoverageBits {
         };
         let (start, len) = span(ranges())?;
         let words = len.div_ceil(64);
-        let bytes = words * size_of::<u64>();
+        let bytes = words.checked_mul(size_of::<u64>())?;
         let left = budget.checked_sub(bytes)?;
         let mut indexed = vec![0u64; words];
         for range in ranges() {
             let (first, last, _) = range?;
             for id in first..=last {
-                let index = (id - start) as usize;
-                indexed[index / 64] |= 1 << (index % 64);
+                let index = usize::try_from(id.checked_sub(start)?).ok()?;
+                *indexed.get_mut(index / 64)? |= 1 << (index % 64);
             }
         }
         *budget = left;
@@ -49,7 +91,7 @@ impl CoverageBits {
     }
 
     #[inline]
-    fn has(&self, glyph: GlyphId) -> bool {
+    pub(super) fn has(&self, glyph: GlyphId) -> bool {
         let index = glyph.0.wrapping_sub(self.start) as usize;
         self.words
             .get(index / 64)
@@ -58,31 +100,30 @@ impl CoverageBits {
 }
 
 #[derive(Clone, Debug)]
-struct ClassValues {
+pub(super) struct ClassValues {
     start: u32,
     values: Box<[u16]>,
 }
 
 impl ClassValues {
-    fn new(classes: &ClassDef<'_>, budget: &mut usize) -> Option<Self> {
-        let start_glyph = classes.start_glyph().0;
+    pub(super) fn new(classes: &ClassDef<'_>, budget: &mut usize) -> Option<Self> {
+        if classes.format() != 2 {
+            return None;
+        }
         let ranges = || {
-            (0..classes.num_records()).map(|i| match classes.format() {
-                1 => {
-                    let g = start_glyph.checked_add(u32::try_from(i).ok()?)?;
-                    classes.class_value(i).map(|v| (g, g, v))
-                }
-                2 => classes.range(i).map(|(a, b, v)| (a.0, b.0, v)),
-                _ => None,
-            })
+            (0..classes.num_records())
+                .map(|i| classes.range(i).map(|(a, b, class)| (a.0, b.0, class)))
         };
         let (start, len) = span(ranges())?;
-        let bytes = len * size_of::<u16>();
+        let bytes = len.checked_mul(size_of::<u16>())?;
         let left = budget.checked_sub(bytes)?;
         let mut indexed = vec![0u16; len];
         for range in ranges() {
             let (first, last, class) = range?;
-            indexed[(first - start) as usize..=(last - start) as usize]
+            let first = usize::try_from(first.checked_sub(start)?).ok()?;
+            let last = usize::try_from(last.checked_sub(start)?).ok()?;
+            indexed
+                .get_mut(first..=last)?
                 .fill(u16::try_from(class).ok()?);
         }
         *budget = left;
@@ -93,7 +134,7 @@ impl ClassValues {
     }
 
     #[inline]
-    fn get(&self, glyph: GlyphId) -> u32 {
+    pub(super) fn get(&self, glyph: GlyphId) -> u32 {
         self.values
             .get(glyph.0.wrapping_sub(self.start) as usize)
             .copied()
@@ -110,13 +151,16 @@ fn span(ranges: impl Iterator<Item = Option<(u32, u32, u32)>>) -> Option<(u32, u
             return None;
         }
         let start = *first.get_or_insert(lo);
-        if usize::try_from(hi - start).ok()? >= MAX_SPAN {
+        if usize::try_from(hi.checked_sub(start)?).ok()? >= MAX_SPAN {
             return None;
         }
         end = Some(hi);
     }
     let start = first?;
-    Some((start, usize::try_from(end? - start).ok()? + 1))
+    let len = usize::try_from(end?.checked_sub(start)?)
+        .ok()?
+        .checked_add(1)?;
+    Some((start, len))
 }
 
 #[derive(Clone, Debug)]
@@ -127,7 +171,7 @@ pub(crate) struct PairIndex {
 }
 
 impl PairIndex {
-    pub(super) fn new(s: &PosSubtable<'_>, budget: &mut usize) -> Option<Box<Self>> {
+    fn new(s: &PosSubtable<'_>, budget: &mut usize) -> Option<Box<Self>> {
         let PosSubtable::PairClasses {
             coverage,
             class_def1,
@@ -138,15 +182,9 @@ impl PairIndex {
             return None;
         };
         let mut remaining = budget.checked_sub(size_of::<Self>())?;
-        let coverage = PROBE_COVERAGE
-            .then(|| CoverageBits::new(coverage, &mut remaining))
-            .flatten();
-        let first = (PROBE_CLASSES && (PROBE_FLAT_CLASSES || class_def1.format() == 2))
-            .then(|| ClassValues::new(class_def1, &mut remaining))
-            .flatten();
-        let second = (PROBE_CLASSES && (PROBE_FLAT_CLASSES || class_def2.format() == 2))
-            .then(|| ClassValues::new(class_def2, &mut remaining))
-            .flatten();
+        let coverage = CoverageBits::new(coverage, &mut remaining);
+        let first = ClassValues::new(class_def1, &mut remaining);
+        let second = ClassValues::new(class_def2, &mut remaining);
         if coverage.is_none() && first.is_none() && second.is_none() {
             return None;
         }
@@ -181,53 +219,5 @@ impl PairIndex {
                 .as_ref()
                 .map_or_else(|| second.get(glyph2), |i| i.get(glyph2)),
         )
-    }
-}
-
-#[cfg(test)]
-#[allow(clippy::unwrap_used)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn membership_agrees_for_every_glyph() {
-        let format1 = [0, 1, 0, 4, 0, 1, 0, 64, 0, 65, 1, 21];
-        let format2 = [0, 2, 0, 2, 0, 1, 0, 4, 0, 0, 0, 60, 0, 70, 0, 4];
-        for data in [&format1[..], &format2] {
-            let coverage = Coverage::new(data).unwrap();
-            let dense = CoverageBits::new(&coverage, &mut 1024).unwrap();
-            for id in 0..=65537 {
-                let glyph = GlyphId(id);
-                assert_eq!(dense.has(glyph), coverage.get(glyph).is_some());
-            }
-        }
-    }
-
-    #[test]
-    fn classes_agree_for_every_glyph() {
-        let format1 = [0, 1, 0, 249, 0, 3, 0, 1, 0, 0, 255, 255];
-        let format2 = [0, 2, 0, 2, 0, 5, 0, 20, 0, 1, 0, 38, 0, 40, 255, 255];
-        for data in [&format1[..], &format2] {
-            let classes = ClassDef::new(data).unwrap();
-            let indexed = ClassValues::new(&classes, &mut 1024).unwrap();
-            for id in 0..=65537 {
-                let glyph = GlyphId(id);
-                assert_eq!(indexed.get(glyph), classes.get(glyph));
-            }
-        }
-    }
-
-    #[test]
-    fn malformed_sparse_or_overbudget_tables_stay_direct() {
-        let overlapping = [0, 2, 0, 2, 0, 1, 0, 4, 0, 0, 0, 4, 0, 5, 0, 4];
-        let sparse = [0, 1, 0, 2, 0, 0, 16, 0];
-        let small = [0, 1, 0, 1, 0, 12];
-        let mut budget = 8;
-        assert!(CoverageBits::new(&Coverage::new(&overlapping).unwrap(), &mut budget).is_none());
-        assert!(CoverageBits::new(&Coverage::new(&sparse).unwrap(), &mut budget).is_none());
-        assert!(CoverageBits::new(&Coverage::new(&small).unwrap(), &mut budget).is_some());
-        assert_eq!(budget, 0);
-        assert!(CoverageBits::new(&Coverage::new(&small).unwrap(), &mut budget).is_none());
-        assert!(ClassValues::new(&ClassDef::new(&overlapping).unwrap(), &mut 1024).is_none());
     }
 }

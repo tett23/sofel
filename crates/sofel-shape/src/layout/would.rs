@@ -310,10 +310,9 @@ mod tests {
         let table = Table::new(
             Some(gsub),
             gsub_view::EXTENSION,
-            |l, i| gsub_view::subtable(l, i).ok(),
+            |l, i| gsub_view::subtable(l, i).ok().map(|table| (table, ())),
             subst_coverage,
             Some(gsub_view::REVERSE_CHAIN_SINGLE),
-            |_| (),
         );
         let mut c = WouldApply {
             glyphs,
@@ -354,10 +353,9 @@ mod tests {
         let table = Table::new(
             Some(t.as_slice()),
             gsub_view::EXTENSION,
-            |l, i| gsub_view::subtable(l, i).ok(),
+            |l, i| gsub_view::subtable(l, i).ok().map(|table| (table, ())),
             subst_coverage,
             Some(gsub_view::REVERSE_CHAIN_SINGLE),
-            |_| (),
         );
         let mut b = Buffer::new();
         b.max_ops = 3;

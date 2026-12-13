@@ -462,7 +462,7 @@ impl<'a> ShapePlan<'a> {
         });
         let apply_gpos =
             has_gpos && (candidate.is_none() || (morx.is_none() && layout.gsub.has_data));
-        if crate::layout::pair_index::PROBE_SELECTED_ONLY && apply_gpos {
+        if apply_gpos {
             layout.prepare_selected_gpos_indexes(&map.lookups[GPOS]);
         }
         let kerx = candidate.filter(|_| !apply_gpos || map.feature_index(GPOS, kern_tag).is_none());

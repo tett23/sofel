@@ -17,12 +17,12 @@ pub(crate) mod apply;
 pub(crate) mod gpos;
 pub(crate) mod gsub;
 pub(crate) mod map;
-pub(crate) mod pair_index;
+mod pair_index;
 pub(crate) mod variations;
 pub(crate) mod would;
 
+use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
-use alloc::{boxed::Box, collections::BTreeMap};
 
 use sofel_font::Font;
 use sofel_font::read::feature_variations::FeatureVariations;
@@ -325,10 +325,9 @@ impl<'a, S, I> Table<'a, S, I> {
     fn new(
         data: Option<&'a [u8]>,
         extension: u16,
-        subtable: impl Fn(&sofel_font::read::layout::Lookup<'a>, usize) -> Option<S>,
+        subtable: impl Fn(&sofel_font::read::layout::Lookup<'a>, usize) -> Option<(S, I)>,
         coverage: impl Fn(&S) -> Coverage<'a>,
         reverse_type: Option<u16>,
-        mut index_for: impl FnMut(&S) -> I,
     ) -> Self {
         let Some(t) = data.and_then(|d| LayoutTable::new(d).ok()) else {
             return Table::empty();
@@ -357,10 +356,9 @@ impl<'a, S, I> Table<'a, S, I> {
                 };
                 let subtables: Vec<Sub<S, I>> = (0..lookup.num_subtables())
                     .filter_map(|k| subtable(&lookup, k))
-                    .map(|table| {
+                    .map(|(table, index)| {
                         let mut digest = Digest::default();
                         add_coverage(&mut digest, &coverage(&table));
-                        let index = index_for(&table);
                         Sub {
                             table,
                             digest,
@@ -521,49 +519,42 @@ impl<'a, S, I> Table<'a, S, I> {
 pub(crate) struct Layout<'a> {
     pub(crate) gdef: Gdef<'a>,
     pub(crate) gsub: Table<'a, SubstSubtable<'a>>,
-    pub(crate) gpos: Table<'a, PosSubtable<'a>, Option<Box<pair_index::PairIndex>>>,
+    pub(crate) gpos: Table<'a, PosSubtable<'a>, pair_index::Index>,
 }
 
 impl<'a> Layout<'a> {
     pub(crate) fn new(font: &Font<'a>) -> Layout<'a> {
-        let mut gpos_index_budget = pair_index::PLAN_BUDGET;
         Layout {
             gdef: Gdef::new(font),
             gsub: Table::new(
                 font.shaping_table(gsub_view::TAG),
                 gsub_view::EXTENSION,
-                |l, i| gsub_view::subtable(l, i).ok(),
+                |l, i| gsub_view::subtable(l, i).ok().map(|table| (table, ())),
                 subst_coverage,
                 Some(gsub_view::REVERSE_CHAIN_SINGLE),
-                |_| (),
             ),
             gpos: Table::new(
                 font.shaping_table(gpos_view::TAG),
                 gpos_view::EXTENSION,
-                |l, i| gpos_view::subtable(l, i).ok(),
+                pair_index::Index::read,
                 pos_coverage,
                 None,
-                |s| {
-                    if pair_index::PROBE_SELECTED_ONLY {
-                        None
-                    } else {
-                        pair_index::PairIndex::new(s, &mut gpos_index_budget)
-                    }
-                },
             ),
         }
     }
 
     pub(crate) fn prepare_selected_gpos_indexes(&mut self, lookups: &[map::LookupMap]) {
         let mut budget = pair_index::PLAN_BUDGET;
+        self.prepare_gpos_indexes(lookups, &mut budget);
+    }
+
+    fn prepare_gpos_indexes(&mut self, lookups: &[map::LookupMap], budget: &mut usize) {
         for entry in lookups {
             let Some(lookup) = self.gpos.lookups.get_mut(usize::from(entry.index)) else {
                 continue;
             };
             for subtable in &mut lookup.subtables {
-                if subtable.index.is_none() {
-                    subtable.index = pair_index::PairIndex::new(&subtable.table, &mut budget);
-                }
+                subtable.index.prepare(&subtable.table, budget);
             }
         }
     }
@@ -854,3 +845,6 @@ mod adr0122_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod pair_index_tests;
