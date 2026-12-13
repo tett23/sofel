@@ -68,6 +68,9 @@ jobs:
       - name: Record matched samples on one pinned CPU
         shell: bash
         run: bash bench/probes/shape-0208-0209.sh
+      - name: Isolate the repeat probe from native code placement
+        shell: bash
+        run: bash bench/probes/shape-0208-gate-cost.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
