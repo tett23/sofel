@@ -1,7 +1,7 @@
-name: Paired production measurements for root ADR 0210
+name: Profile and benchmark Japanese shaping
 on:
   push:
-    branches: [codex/measure-gpos-indexes]
+    branches: [codex/profile-japanese-wasi]
 permissions:
   contents: read
 env:
@@ -68,7 +68,7 @@ jobs:
             cargo build --locked --release -p sofel-shape --target wasm32-unknown-unknown
           done < "$out/versions.tsv"
           wc -l "$out/rust-api-A.txt" "$out/c-api-A.txt"
-      - name: Record matched samples on one pinned CPU
+      - name: Sample WASI guest stacks and measure on the same pinned CPU
         shell: bash
         run: bash bench/probes/gpos-index.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -78,4 +78,5 @@ jobs:
           path: |
             ${{ runner.temp }}/shape-paired/*.tsv
             ${{ runner.temp }}/shape-paired/*.txt
+            ${{ runner.temp }}/shape-paired/*.json
           if-no-files-found: error

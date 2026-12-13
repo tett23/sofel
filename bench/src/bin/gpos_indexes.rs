@@ -212,6 +212,28 @@ fn main() {
         }
         digest
     };
+    if let Some(engine) = args.get(9) {
+        match engine.as_str() {
+            "sofel" => println!(
+                "sofel_ns {}",
+                time(iterations, || {
+                    black_box(sofel(false));
+                })
+            ),
+            "hb" => println!(
+                "hb_ns {}",
+                time(iterations, || {
+                    black_box(reference(false));
+                })
+            ),
+            _ => unreachable!(),
+        }
+        unsafe {
+            bhb_buffer_destroy(hb_buffer);
+            bhb_close(hb_font);
+        }
+        return;
+    }
     let sofel_hash = sofel(true);
     let hb_hash = reference(true);
     let reverse = args[8] == "B";

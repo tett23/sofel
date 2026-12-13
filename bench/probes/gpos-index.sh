@@ -42,6 +42,19 @@ cpu=$(awk '$1=="Cpus_allowed_list:" {split($2, a, /[-,]/); print a[1]}' /proc/se
 } > "$out/environment.txt"
 mplus="$hb/test/api/fonts/Mplus1p-Regular.ttf"
 serif="$hb/test/subset/data/fonts/SourceSerifVariable-Roman.ttf"
+if [[ ! -f "$out/native-B" ]]; then
+  for engine in sofel hb; do
+    for scenario in japanese-long japanese; do
+      mode=lines
+      if [[ "$scenario" == japanese-long ]]; then mode=single; fi
+      taskset -c "$cpu" wasmtime run -W exceptions=y --dir "$data" \
+        --profile="guest,$out/$engine-$scenario.json,1ms" "$out/wasi-A.wasm" \
+        shape "$mplus" "$inputs/$scenario.txt" Hani ja "$mode" 1700 A "$engine" |
+        tee "$out/$engine-$scenario.txt"
+    done
+  done
+  exit 0
+fi
 printf 'platform\tscenario\tblock\tposition\tvariant\tsofel_ns\thb_ns\tsofel_digest\tallocs\tbytes\thb_digest\n' > "$out/trials.tsv"
 for platform in native wasi; do
   for scenario in japanese-long japanese code code-long unique marked plan-serif plan-mplus; do
