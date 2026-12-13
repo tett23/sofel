@@ -71,7 +71,7 @@ impl CoverageBits {
                 _ => None,
             })
         };
-        let (start, len) = span::<MAX_SPAN>(ranges())?;
+        let (start, len) = span(ranges())?;
         let words = len.div_ceil(64);
         let bytes = words.checked_mul(size_of::<u64>())?;
         let left = budget.checked_sub(bytes)?;
@@ -107,14 +107,6 @@ pub(super) struct ClassValues {
 
 impl ClassValues {
     pub(super) fn new(classes: &ClassDef<'_>, budget: &mut usize) -> Option<Self> {
-        Self::with_span::<MAX_SPAN>(classes, budget)
-    }
-
-    pub(super) fn for_gdef(classes: &ClassDef<'_>) -> Option<Self> {
-        Self::with_span::<16384>(classes, &mut 32768)
-    }
-
-    fn with_span<const LIMIT: usize>(classes: &ClassDef<'_>, budget: &mut usize) -> Option<Self> {
         if classes.format() != 2 {
             return None;
         }
@@ -122,7 +114,7 @@ impl ClassValues {
             (0..classes.num_records())
                 .map(|i| classes.range(i).map(|(a, b, class)| (a.0, b.0, class)))
         };
-        let (start, len) = span::<LIMIT>(ranges())?;
+        let (start, len) = span(ranges())?;
         let bytes = len.checked_mul(size_of::<u16>())?;
         let left = budget.checked_sub(bytes)?;
         let mut indexed = vec![0u16; len];
@@ -150,7 +142,7 @@ impl ClassValues {
     }
 }
 
-fn span<const LIMIT: usize>(ranges: impl Iterator<Item = Option<(u32, u32, u32)>>) -> Option<(u32, usize)> {
+fn span(ranges: impl Iterator<Item = Option<(u32, u32, u32)>>) -> Option<(u32, usize)> {
     let mut first = None;
     let mut end = None;
     for range in ranges {
@@ -159,7 +151,7 @@ fn span<const LIMIT: usize>(ranges: impl Iterator<Item = Option<(u32, u32, u32)>
             return None;
         }
         let start = *first.get_or_insert(lo);
-        if usize::try_from(hi.checked_sub(start)?).ok()? >= LIMIT {
+        if usize::try_from(hi.checked_sub(start)?).ok()? >= MAX_SPAN {
             return None;
         }
         end = Some(hi);
