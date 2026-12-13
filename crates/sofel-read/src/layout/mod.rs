@@ -27,6 +27,7 @@ pub(crate) mod walk;
 use core::cmp::Ordering;
 
 use crate::be::{self, to_usize};
+use crate::search::hb_bsearch_records;
 use crate::{GlyphId, ReadError, Tag};
 
 pub use context::{
@@ -242,11 +243,28 @@ impl<'a> Coverage<'a> {
     pub fn get(&self, glyph: GlyphId) -> Option<u32> {
         let g = glyph.0;
         match self.format {
-            1 | 3 => {
+            // Root ADR 0131: formats 1 and 2 search the records as
+            // fixed-size arrays and decode the record found once.
+            1 => {
+                let (i, _) = hb_bsearch_records(self.records.as_chunks::<2>().0, |&[a, b]| {
+                    g.cmp(&u32::from(u16::from_be_bytes([a, b])))
+                })?;
+                u32::try_from(i).ok()
+            }
+            2 => {
+                let (_, &[a, b, c, d, e, f]) =
+                    hb_bsearch_records(self.records.as_chunks::<6>().0, |&[a, b, c, d, ..]| {
+                        range_order(g, u16::from_be_bytes([a, b]), u16::from_be_bytes([c, d]))
+                    })?;
+                let (first, last) = (u16::from_be_bytes([a, b]), u16::from_be_bytes([c, d]));
+                let start = u32::from(u16::from_be_bytes([e, f]));
+                (first <= last).then(|| start.wrapping_add(g.wrapping_sub(u32::from(first))))
+            }
+            3 => {
                 let i = hb_bsearch(self.count, |i| self.glyph(i).map(|x| g.cmp(&x.0)))?;
                 u32::try_from(i).ok()
             }
-            2 | 4 => {
+            4 => {
                 let i = hb_bsearch(self.count, |i| {
                     self.range(i).map(|(first, last, _)| {
                         if g < first.0 {
@@ -276,6 +294,19 @@ impl<'a> Coverage<'a> {
                 .range(i)
                 .and_then(|(first, last, _)| (first <= last).then_some((first, last))),
         })
+    }
+}
+
+/// Where glyph `g` lies against the range `first..=last` of a 16-bit
+/// range record, as the binary searches compare it.
+#[inline]
+fn range_order(g: u32, first: u16, last: u16) -> Ordering {
+    if g < u32::from(first) {
+        Ordering::Less
+    } else if g <= u32::from(last) {
+        Ordering::Equal
+    } else {
+        Ordering::Greater
     }
 }
 
@@ -380,10 +411,28 @@ impl<'a> ClassDef<'a> {
     /// a `u32`.
     pub fn get(&self, glyph: GlyphId) -> u32 {
         match self.format {
-            1 | 3 => self
+            // Root ADR 0131: format 1 reads its class array as 2-byte
+            // arrays.
+            1 => self
+                .records
+                .as_chunks::<2>()
+                .0
+                .get(to_usize(glyph.0.wrapping_sub(self.start)))
+                .map_or(0, |&r| u32::from(u16::from_be_bytes(r))),
+            3 => self
                 .class_value(to_usize(glyph.0.wrapping_sub(self.start)))
                 .unwrap_or(0),
-            2 | 4 => hb_bsearch(self.count, |i| {
+            // Root ADR 0131: format 2 searches its records as 6-byte
+            // arrays and takes the class from the record found.
+            2 => hb_bsearch_records(self.records.as_chunks::<6>().0, |&[a, b, c, d, ..]| {
+                range_order(
+                    glyph.0,
+                    u16::from_be_bytes([a, b]),
+                    u16::from_be_bytes([c, d]),
+                )
+            })
+            .map_or(0, |(_, &[.., e, f])| u32::from(u16::from_be_bytes([e, f]))),
+            4 => hb_bsearch(self.count, |i| {
                 self.range(i).map(|(first, last, _)| {
                     if glyph < first {
                         Ordering::Less

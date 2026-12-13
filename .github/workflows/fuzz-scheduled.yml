@@ -28,7 +28,7 @@ jobs:
       # The hint and type1 targets join after ADR 0175 and ADR 0176 (and,
       # for hint, ADR 0180 per docs/adr/0184), as in ci.yml.
       matrix:
-        target: [cmap, metrics, font, outline, os2, name, post, vorg, base, math, gdef, gsub, gpos, cff, shape, deserialize, repack, gvar, feature_variations, location, variation_store, type1_validators, bitmap_validators, container, subset, pfr, bitmap_face, color, bitmap, png, svg, face]
+        target: [cmap, metrics, font, outline, os2, name, post, vorg, base, math, gdef, gsub, gpos, cff, shape, deserialize, repack, gvar, feature_variations, location, variation_store, type1_validators, bitmap_validators, container, subset, pfr, bitmap_face, color, bitmap, png, svg, face, validate, cvar, attach, text, rebuild]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -72,4 +72,59 @@ jobs:
         with:
           name: fuzz-artifacts-${{ matrix.target }}
           path: fuzz/artifacts/${{ matrix.target }}
+          if-no-files-found: ignore
+
+  # docs/adr/0205: the differential targets against HarfBuzz, built with
+  # fuzz-hb/build-c.sh from target/testdata, with the seeds of
+  # fuzz-hb/build-seeds.sh. Not run on every change.
+  fuzz-hb:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [diff_subset, diff_shape]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install nightly and cargo-fuzz
+        run: |
+          NIGHTLY=$(cat fuzz/nightly.txt)
+          rustup toolchain install "$NIGHTLY" --profile minimal
+          cargo +"$NIGHTLY" install cargo-fuzz --version 0.13.2 --locked
+      - id: testdata
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            target/testdata/harfbuzz
+            target/testdata/freetype
+            target/testdata/wuffs
+          key: ${{ env.SOFEL_CACHE_GENERATION }}-${{ runner.os }}-testdata-v2-${{ hashFiles('testdata.lock') }}
+      - name: Fetch test data
+        env:
+          SOFEL_TESTDATA_OFFLINE: ${{ steps.testdata.outputs.cache-hit == 'true' && '1' || '0' }}
+        run: sh scripts/fetch-testdata.sh
+      - name: Build HarfBuzz
+        run: sh fuzz-hb/build-c.sh
+      - name: Restore the corpus of the previous run
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: fuzz-hb/corpus/${{ matrix.target }}
+          key: fuzz-hb-corpus-${{ matrix.target }}-${{ github.run_id }}
+          restore-keys: fuzz-hb-corpus-${{ matrix.target }}-
+      - name: Fuzz for 600 seconds
+        run: sh fuzz-hb/run.sh --seeds ${{ matrix.target }} 600
+      - name: Save the corpus
+        if: always()
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: fuzz-hb/corpus/${{ matrix.target }}
+          key: fuzz-hb-corpus-${{ matrix.target }}-${{ github.run_id }}
+      - name: Keep the failing inputs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-hb-artifacts-${{ matrix.target }}
+          path: fuzz-hb/artifacts/${{ matrix.target }}
           if-no-files-found: ignore

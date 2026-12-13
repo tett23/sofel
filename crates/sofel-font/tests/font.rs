@@ -253,13 +253,15 @@ fn advances_follow_harfbuzz() {
             .advance(GlyphId(3)),
         500
     );
-    // hhea missing but hmtx present: no long metrics, but data, so 0.
+    // hhea missing but hmtx present: no long metrics, so HarfBuzz's
+    // `has_data` is false and the advance is unitsPerEm / 2 (root ADR
+    // 0204).
     assert_eq!(
         Font::new(&without(b"hhea"), 0)
             .unwrap()
             .default_instance()
             .advance(GlyphId(3)),
-        0
+        500
     );
     // Out-of-range unitsPerEm counts as 1000 for the default.
     let odd = with(

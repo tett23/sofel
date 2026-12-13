@@ -14,6 +14,7 @@
 //! MIT; see THIRD_PARTY_NOTICES.md.
 
 pub(crate) mod apply;
+pub(crate) mod chain_rules;
 pub(crate) mod gpos;
 pub(crate) mod gsub;
 pub(crate) mod map;
@@ -54,6 +55,8 @@ const LATN: Tag = Tag(*b"latn");
 #[derive(Clone, Debug)]
 pub(crate) struct Gdef<'a> {
     glyph_classes: Option<ClassDef<'a>>,
+    /// The glyph classes expanded by the plan (root ADR 0211).
+    glyph_class_index: Option<pair_index::ClassValues>,
     mark_attach: Option<ClassDef<'a>>,
     mark_sets: Option<MarkGlyphSets<'a>>,
     mark_set_count: usize,
@@ -139,6 +142,7 @@ impl<'a> Gdef<'a> {
     fn empty() -> Gdef<'a> {
         Gdef {
             glyph_classes: None,
+            glyph_class_index: None,
             mark_attach: None,
             mark_sets: None,
             mark_set_count: 0,
@@ -160,6 +164,7 @@ impl<'a> Gdef<'a> {
         let mark_sets = g.mark_glyph_sets().ok().flatten();
         Gdef {
             glyph_classes: g.glyph_class_def().ok().flatten(),
+            glyph_class_index: None,
             mark_attach: g.mark_attach_class_def().ok().flatten(),
             mark_set_count: mark_sets.map_or(0, |m| m.len()),
             mark_sets,
@@ -171,6 +176,26 @@ impl<'a> Gdef<'a> {
         self.mark_set_index = self.mark_sets.map(MarkSetIndex::new);
     }
 
+    /// Expands a format 2 GlyphClassDef of at most 16,384 glyph ids into
+    /// a `u16` array of at most 32 KiB (root ADR 0211). Other tables keep
+    /// the ClassDef lookup.
+    pub(crate) fn prepare_glyph_class_index(&mut self) {
+        let mut budget = pair_index::GDEF_BUDGET;
+        self.glyph_class_index = self.glyph_classes.and_then(|classes| {
+            pair_index::ClassValues::with_span(&classes, &mut budget, pair_index::GDEF_MAX_SPAN)
+        });
+    }
+
+    /// The GDEF glyph class of `glyph`, from the index when the plan
+    /// built one.
+    #[inline]
+    fn glyph_class(&self, glyph: GlyphId) -> u32 {
+        match &self.glyph_class_index {
+            Some(index) => index.get(glyph),
+            None => self.glyph_classes.map_or(0, |c| c.get(glyph)),
+        }
+    }
+
     /// `hb_ot_layout_has_glyph_classes`.
     pub(crate) fn has_glyph_classes(&self) -> bool {
         self.glyph_classes.is_some()
@@ -179,7 +204,7 @@ impl<'a> Gdef<'a> {
     /// `GDEF::get_glyph_props`: the class bits, and for marks the mark
     /// attachment class in the high byte.
     pub(crate) fn glyph_props(&self, glyph: u32) -> u16 {
-        let class = self.glyph_classes.map_or(0, |c| c.get(GlyphId(glyph)));
+        let class = self.glyph_class(GlyphId(glyph));
         match class {
             1 => gprops::BASE_GLYPH,
             2 => gprops::LIGATURE,
@@ -848,3 +873,6 @@ mod adr0122_tests {
 
 #[cfg(test)]
 mod pair_index_tests;
+
+#[cfg(test)]
+mod chain_rules_tests;

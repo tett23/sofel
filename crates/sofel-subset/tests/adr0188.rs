@@ -171,14 +171,17 @@ fn adr0188_i1_no_subset_head_valid_loc_format_is_kept() {
 
 #[test]
 fn adr0188_i1_glyf_writes_its_loca_format() {
-    let out = run(&with_glyf(-1, 0), &glyphs()).unwrap();
+    // Root ADR 0215: a negative `indexToLocFormat` is over 1 as unsigned
+    // and leaves no head, so the source here is 1 over a short loca.
+    let out = run(&with_glyf(1, 0), &glyphs()).unwrap();
     let loc = output_loc_format(&out);
     assert!(matches!(loc, Some(0 | 1)), "{loc:?}");
 }
 
 #[test]
 fn adr0188_i1_glyf_over_one_formats_leave_no_head() {
-    for (loc, data_format) in [(2, 0), (0, 2)] {
+    // Root ADR 0215: -1 is 0xFFFF as unsigned.
+    for (loc, data_format) in [(2, 0), (0, 2), (-1, 0), (0, -1)] {
         let out = run(&with_glyf(loc, data_format), &glyphs()).unwrap();
         assert_eq!(output_loc_format(&out), None, "{loc} {data_format}");
     }

@@ -26,6 +26,8 @@ sofel-bitmap = { path = "../crates/sofel-bitmap" }
 sofel-png = { path = "../crates/sofel-png" }
 sofel-svg = { path = "../crates/sofel-svg" }
 sofel-glyph-render = { path = "../crates/sofel-glyph-render" }
+sofel-validate = { path = "../crates/sofel-validate" }
+sofel-cli = { path = "../crates/sofel-cli" }
 
 # Not part of the main workspace (ADR 0007).
 [workspace]
@@ -265,6 +267,41 @@ bench = false
 [[bin]]
 name = "face"
 path = "fuzz_targets/face.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "validate"
+path = "fuzz_targets/validate.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "cvar"
+path = "fuzz_targets/cvar.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "attach"
+path = "fuzz_targets/attach.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "text"
+path = "fuzz_targets/text.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "rebuild"
+path = "fuzz_targets/rebuild.rs"
 test = false
 doc = false
 bench = false

@@ -16,7 +16,7 @@ awk '
     if (match(label, /^[IA][1-9][0-9]*/)) print adr, substr(label, RSTART, RLENGTH)
   }
 ' docs/adr/*.md >"$index"
-for directory in crates tools scripts/tests; do
+for directory in crates tools scripts/tests fuzz fuzz-hb; do
   if [ -d "$directory" ]; then
     find "$directory" -type d -name target -prune -o -type f \( -name '*.rs' -o -name '*.sh' \) -print
   fi

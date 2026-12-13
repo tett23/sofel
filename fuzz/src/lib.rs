@@ -1549,7 +1549,12 @@ pub fn check_subset(data: &[u8]) {
     } else {
         input
     };
-    let Ok(out) = sofel_subset::subset(&font, &input) else {
+    // Root ADR 0206: the outlines and advances of the subset.
+    let (out, compared) = subset_and_compare(&font, &input);
+    if let Err(mismatch) = compared {
+        panic!("{mismatch:?}");
+    }
+    let Ok(out) = out else {
         return;
     };
     let s = Sfnt::new(&out).expect("the subset is an sfnt");
@@ -1561,6 +1566,313 @@ pub fn check_subset(data: &[u8]) {
         }
     });
     assert!(errors.is_empty(), "{errors:?}");
+}
+
+/// Whether a round-trip check compared (root ADR 0206).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Compared {
+    /// The input is outside what the check compares.
+    Skipped,
+    /// The check compared and found no difference.
+    Same,
+}
+
+/// A difference found by a round-trip check (root ADR 0206).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Mismatch(pub String);
+
+/// The unscaled outline of a glyph (or its error) and its advance, at
+/// the default instance.
+pub type GlyphData = (Result<Vec<sofel_geom::Command>, String>, u32);
+
+/// The outline and advance of `glyph` in `font` at the default instance.
+pub fn glyph_data(font: &sofel_font::Font<'_>, glyph: u32) -> GlyphData {
+    let instance = font.default_instance();
+    let outlines = sofel_outline::Outlines::new(instance);
+    let mut scratch = sofel_outline::Scratch::default();
+    let mut commands = Vec::new();
+    let outline = outlines
+        .draw(
+            GlyphId(glyph),
+            sofel_outline::Scale::Unscaled,
+            &mut scratch,
+            &mut sofel_geom::FnPen(|c| commands.push(c)),
+        )
+        .map(|_| commands)
+        .map_err(|e| format!("{e:?}"));
+    (outline, font.default_instance().advance(GlyphId(glyph)))
+}
+
+/// Root ADR 0206 I1: glyph `new` of the subset against glyph `old` of
+/// the source, outline and advance.
+pub fn compare_glyph(new: u32, old: u32, ours: &GlyphData, source: &GlyphData) -> Result<(), Mismatch> {
+    if ours == source {
+        Ok(())
+    } else {
+        Err(Mismatch(format!(
+            "glyph {old} -> {new}: subset {ours:?}, source {source:?}"
+        )))
+    }
+}
+
+/// Root ADR 0206 I2 and I3: glyph `new` of the subset has an empty
+/// outline.
+pub fn compare_empty(new: u32, ours: &GlyphData) -> Result<(), Mismatch> {
+    match &ours.0 {
+        Ok(commands) if commands.is_empty() => Ok(()),
+        outline => Err(Mismatch(format!("glyph {new} of the subset is not empty: {outline:?}"))),
+    }
+}
+
+/// Root ADR 0214 I4: glyph `new` of the subset against glyph `old` of
+/// the source, advance only; the outlines do not matter.
+pub fn compare_advance(
+    new: u32,
+    old: u32,
+    ours: &GlyphData,
+    source: &GlyphData,
+) -> Result<(), Mismatch> {
+    if ours.1 == source.1 {
+        Ok(())
+    } else {
+        Err(Mismatch(format!(
+            "glyph {old} -> {new}: subset advance {}, source advance {}",
+            ours.1, source.1
+        )))
+    }
+}
+
+/// Root ADR 0214 P: `source` is not `OTTO`, and of the outline table
+/// pair `sofel-outline` picks by ADR 0011 (`GLYF` and `LOCA` when
+/// `GLYF` is there, `glyf` and `loca` otherwise), at least one table is
+/// missing or has length 0.
+pub fn outline_tables_incomplete(source: &Sfnt<'_>) -> bool {
+    if source.version() == u32::from_be_bytes(*b"OTTO") {
+        return false;
+    }
+    let (glyf, loca) = if source.table(Tag::new(b"GLYF")).is_some() {
+        (Tag::new(b"GLYF"), Tag::new(b"LOCA"))
+    } else {
+        (Tag::new(b"glyf"), Tag::new(b"loca"))
+    };
+    [glyf, loca]
+        .into_iter()
+        .any(|tag| source.table(tag).is_none_or(<[u8]>::is_empty))
+}
+
+/// The glyphs that the round-trip check of a subset compares.
+const COMPARED_GLYPHS: usize = 256;
+
+/// Root ADR 0206: subsets `font` once (`Plan::new` and `execute`) and,
+/// when the source has no validator `Error` nor `CFF2` and the subset
+/// succeeds, compares the outlines and advances of the first 256 pairs
+/// of `new_to_old_glyphs` at the default instance. Glyph 0 of a glyf
+/// font without `NOTDEF_OUTLINE`, and with `RETAIN_GIDS` the glyphs below
+/// 256 that no source glyph maps to, must be empty. A subset without
+/// `head` is skipped where root ADR 0213 expects it. A source without
+/// the outline table pair has only its advances compared (root ADR
+/// 0214).
+pub fn compare_subset(
+    font: &sofel_font::Font<'_>,
+    input: &sofel_subset::Input,
+) -> Result<Compared, Mismatch> {
+    subset_and_compare(font, input).1
+}
+
+/// [`compare_subset`] with the subset itself.
+pub fn subset_and_compare(
+    font: &sofel_font::Font<'_>,
+    input: &sofel_subset::Input,
+) -> (
+    Result<Vec<u8>, sofel_subset::SubsetError>,
+    Result<Compared, Mismatch>,
+) {
+    let result = sofel_subset::Plan::new(font, input)
+        .and_then(|plan| plan.execute(font).map(|out| (plan, out)));
+    let (plan, out) = match result {
+        Ok(r) => r,
+        Err(e) => return (Err(e), Ok(Compared::Skipped)),
+    };
+    let src = font.sfnt();
+    let has = |tag: &[u8; 4]| src.record(Tag::new(tag)).is_some();
+    let error = has_error(|r| validate::sfnt(&src, r));
+    if error || has(b"CFF2") {
+        return (Ok(out), Ok(Compared::Skipped));
+    }
+    let compared = compare_outputs(font, &plan, input.flags(), has(b"glyf"), &out);
+    (Ok(out), compared)
+}
+
+fn compare_outputs(
+    font: &sofel_font::Font<'_>,
+    plan: &sofel_subset::Plan,
+    flags: sofel_subset::Flags,
+    glyf: bool,
+    out: &[u8],
+) -> Result<Compared, Mismatch> {
+    use sofel_subset::Flags;
+    let subset = match sofel_font::Font::new(out, 0) {
+        Ok(subset) => subset,
+        // Root ADR 0213: HarfBuzz writes no head for these inputs either.
+        Err(sofel_font::FontError::NoHead)
+            if Sfnt::new(out).is_ok_and(|s| head_less_subset_is_expected(&font.sfnt(), &s)) =>
+        {
+            return Ok(Compared::Skipped);
+        }
+        Err(e) => return Err(Mismatch(format!("the subset does not open: {e:?}"))),
+    };
+    let pairs = plan.new_to_old_glyphs();
+    // Root ADR 0214: without the outline table pair, compare only the
+    // advances.
+    if outline_tables_incomplete(&font.sfnt()) {
+        for &(new, old) in pairs.iter().take(COMPARED_GLYPHS) {
+            compare_advance(new, old, &glyph_data(&subset, new), &glyph_data(font, old))?;
+        }
+        return Ok(Compared::Same);
+    }
+    let drop_notdef = glyf && !flags.has(Flags::NOTDEF_OUTLINE);
+    for &(new, old) in pairs.iter().take(COMPARED_GLYPHS) {
+        let ours = glyph_data(&subset, new);
+        if new == 0 && drop_notdef {
+            compare_empty(new, &ours)?;
+        } else {
+            compare_glyph(new, old, &ours, &glyph_data(font, old))?;
+        }
+    }
+    if flags.has(Flags::RETAIN_GIDS) {
+        let limit = u32::try_from(COMPARED_GLYPHS).unwrap_or(u32::MAX).min(subset.num_glyphs());
+        for new in 0..limit {
+            if pairs.binary_search_by_key(&new, |&(n, _)| n).is_err() {
+                compare_empty(new, &glyph_data(&subset, new))?;
+            }
+        }
+    }
+    Ok(Compared::Same)
+}
+
+/// Root ADR 0213: whether a subset without a readable `head` is what
+/// HarfBuzz writes too. S1: the source has `glyf` or `GLYF` and the
+/// subset has neither (`glyf::subset` dropped the outline table, which
+/// writes `head`). S2: the source has no `head` that `Head::new` reads
+/// (a `bhed` font, whose `bhed` the subset drops as unrecognized).
+pub fn head_less_subset_is_expected(source: &Sfnt<'_>, subset: &Sfnt<'_>) -> bool {
+    let outline = |s: &Sfnt<'_>| {
+        s.record(Tag::new(b"glyf")).is_some() || s.record(Tag::new(b"GLYF")).is_some()
+    };
+    let s1 = outline(source) && !outline(subset);
+    let s2 = source
+        .table(Tag::new(b"head"))
+        .is_none_or(|d| Head::new(d).is_err());
+    s1 || s2
+}
+
+/// Root ADR 0206: the subset of `data` as the `rebuild` target reads it.
+/// Must not panic, and [`compare_rebuild`] must not find a difference.
+pub fn check_rebuild(data: &[u8]) {
+    if let Err(mismatch) = compare_rebuild(data) {
+        panic!("{mismatch:?}");
+    }
+}
+
+/// `head`'s `checkSumAdjustment`, which `build_sfnt` writes.
+const CHECKSUM_ADJUSTMENT: core::ops::Range<usize> = 8..12;
+
+/// Root ADR 0206 I4-I6: each font of `data` (a single sfnt, or the first
+/// four of a collection) rebuilt by `build_sfnt` from the tables of its
+/// directory (those inside the file) reads back with the same tags and
+/// bytes, but for `head`'s `checkSumAdjustment`. With a `head` of 54
+/// bytes or more, the whole file sums to `0xB1B0AFBA`; without a shorter
+/// `head`, the table directory has no validator `Error`.
+pub fn compare_rebuild(data: &[u8]) -> Result<Compared, Mismatch> {
+    let fonts: Vec<Sfnt<'_>> = match FontFile::new(data) {
+        Ok(FontFile::Sfnt(s)) => vec![s],
+        Ok(FontFile::Collection(c)) => (0..c.num_fonts().min(4)).filter_map(|i| c.font(i).ok()).collect(),
+        _ => return Ok(Compared::Skipped),
+    };
+    let mut compared = Compared::Skipped;
+    for sfnt in fonts {
+        let tables: Vec<(Tag, &[u8])> = sfnt
+            .records()
+            .filter_map(|r| r.data(data).map(|d| (r.tag, d)))
+            .collect();
+        if rebuild_matches(&tables)? == Compared::Same {
+            compared = Compared::Same;
+        }
+    }
+    Ok(compared)
+}
+
+/// Root ADR 0206 I4-I6 for one set of tables.
+pub fn rebuild_matches(tables: &[(Tag, &[u8])]) -> Result<Compared, Mismatch> {
+    let Ok(out) = sofel_write::build_sfnt(tables) else {
+        return Ok(Compared::Skipped);
+    };
+    let s = Sfnt::new(&out).map_err(|e| Mismatch(format!("the rebuilt font does not read: {e:?}")))?;
+    let mut ours: Vec<Tag> = s.records().map(|r| r.tag).collect();
+    let mut theirs: Vec<Tag> = tables.iter().map(|t| t.0).collect();
+    ours.sort();
+    theirs.sort();
+    if ours != theirs {
+        return Err(Mismatch(format!("tags {ours:?}, given {theirs:?}")));
+    }
+    let head_tag = Tag::new(b"head");
+    for &(tag, given) in tables {
+        let got = s.table(tag).ok_or_else(|| Mismatch(format!("{tag:?} does not read back")))?;
+        let same = if tag == head_tag {
+            got.len() == given.len()
+                && got.iter().zip(given).enumerate().all(|(i, (a, b))| {
+                    CHECKSUM_ADJUSTMENT.contains(&i) || a == b
+                })
+        } else {
+            got == given
+        };
+        if !same {
+            return Err(Mismatch(format!("{tag:?} changed")));
+        }
+    }
+    let head = tables.iter().find(|t| t.0 == head_tag).map(|t| t.1);
+    if head.is_some_and(|h| h.len() >= 54) {
+        let mut zeroed = out.clone();
+        let at = s
+            .record(head_tag)
+            .map(|r| r.offset as usize)
+            .ok_or_else(|| Mismatch("no head record".into()))?;
+        let adjustment = s
+            .table(head_tag)
+            .and_then(|t| t.get(CHECKSUM_ADJUSTMENT))
+            .map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]))
+            .ok_or_else(|| Mismatch("no checkSumAdjustment".into()))?;
+        for i in CHECKSUM_ADJUSTMENT {
+            if let Some(b) = zeroed.get_mut(at + i) {
+                *b = 0;
+            }
+        }
+        let sum = file_checksum(&zeroed).wrapping_add(adjustment);
+        if sum != 0xB1B0_AFBA {
+            return Err(Mismatch(format!("checksum {sum:08x}")));
+        }
+    }
+    if head.is_none_or(|h| h.len() >= 54) {
+        let mut errors = Vec::new();
+        validate::directory(&s, &mut |d: Diagnostic| {
+            if d.severity == Severity::Error {
+                errors.push(d);
+            }
+        });
+        if !errors.is_empty() {
+            return Err(Mismatch(format!("table directory: {errors:?}")));
+        }
+    }
+    Ok(Compared::Same)
+}
+
+/// The sum of `data` as big-endian 32-bit words, zero-padded.
+fn file_checksum(data: &[u8]) -> u32 {
+    data.chunks(4).fold(0u32, |sum, chunk| {
+        let mut word = [0u8; 4];
+        word[..chunk.len()].copy_from_slice(chunk);
+        sum.wrapping_add(u32::from_be_bytes(word))
+    })
 }
 
 /// An object graph for the repacker (ADR 0022, 再配置): a tag (4 bytes),
@@ -2003,6 +2315,71 @@ pub fn check_bitmap(data: &[u8]) {
 /// pixels. Must not panic.
 pub fn check_png(data: &[u8]) {
     let _ = sofel_png::decode(data, 1 << 24);
+    // Root ADR 0203: the RGBA and paint decoders, with the same limit.
+    let _ = sofel_png::decode_rgba(data, 1 << 24);
+    let _ = sofel_png::decode_for_paint(data, 1 << 24);
+}
+
+/// Root ADR 0203: arbitrary bytes as a font file through
+/// `sofel_validate::validate_with_limit`, which unwraps the containers
+/// and validates every format. Must not panic.
+pub fn check_validate(data: &[u8]) {
+    let _ = sofel_validate::validate_with_limit(data, 1 << 24);
+}
+
+/// Root ADR 0203: `apply_cvar_hb`. The first byte modulo 5 is the axis
+/// count n, the next 2n bytes are n F2Dot14 coordinates (big-endian
+/// i16), the next two bytes are the length L of `cvt `, the next L bytes
+/// are `cvt ` and the rest is `cvar`. Short input does nothing. Must not
+/// panic.
+pub fn check_cvar(input: &[u8]) {
+    let Some((&first, rest)) = input.split_first() else { return };
+    let n = usize::from(first % 5);
+    let Some((coords, rest)) = rest.split_at_checked(2 * n) else { return };
+    let coords: Vec<i32> = coords
+        .chunks_exact(2)
+        .map(|c| i32::from(i16::from_be_bytes([c[0], c[1]])))
+        .collect();
+    let Some((len, rest)) = rest.split_at_checked(2) else { return };
+    let len = usize::from(u16::from_be_bytes([len[0], len[1]]));
+    let Some((cvt, cvar)) = rest.split_at_checked(len) else { return };
+    let mut cvt = cvt.to_vec();
+    let _ = sofel_font::var::gvar::apply_cvar_hb(&mut cvt, cvar, &coords);
+}
+
+/// Root ADR 0203: AFM and PFM metrics attached to a Type 1 face. The
+/// first two bytes are the length N of the font, the next N bytes are
+/// the font and the rest is the metrics data. Short input does nothing.
+/// Must not panic.
+pub fn check_attach(input: &[u8]) {
+    let Some((len, rest)) = input.split_at_checked(2) else { return };
+    let len = usize::from(u16::from_be_bytes([len[0], len[1]]));
+    let Some((font, metrics)) = rest.split_at_checked(len) else { return };
+    let Ok(file) = sofel_font::FaceData::new(font) else { return };
+    if let Ok(mut face) = file.open(0) {
+        let _ = face.attach_afm(metrics);
+    }
+    if let Ok(mut face) = file.open(0) {
+        let _ = face.attach_pfm(metrics);
+    }
+}
+
+/// Root ADR 0203: the parsers of strings and command-line arguments. As
+/// UTF-8: `Variation::parse`, `axis_range_from_string`,
+/// `parse_variations`, `parse_named_instance` and, with the input split
+/// at NUL as the arguments and a file reader that always fails,
+/// `sofel_cli::subset::parse_with`. As bytes, whether UTF-8 or not:
+/// `parse_feature_list` and `Script::from_iso15924`. Must not panic.
+pub fn check_text(data: &[u8]) {
+    let _ = sofel_cli::shape::parse_feature_list(data);
+    let _ = sofel_shape::Script::from_iso15924(data);
+    let Ok(text) = core::str::from_utf8(data) else { return };
+    let _ = sofel_font::var::Variation::parse(text);
+    let _ = sofel_subset::axis_range_from_string(text);
+    let _ = sofel_cli::variation_options::parse_variations(text);
+    let _ = sofel_cli::variation_options::parse_named_instance(text);
+    let args: Vec<String> = text.split('\0').map(String::from).collect();
+    let _ = sofel_cli::subset::parse_with(&args, &|_| Err(String::new()));
 }
 
 /// Root ADR 0177: arbitrary bytes read as an SVG document of at most

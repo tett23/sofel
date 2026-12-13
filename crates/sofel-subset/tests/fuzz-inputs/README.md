@@ -50,3 +50,21 @@ HarfBuzz 15.1.0 の `BASE::sanitize` はこの BASE を拒み、`hb-subset` は�
 このフォントの VORG は、グリフ 0 の記録を 2 つ持つ。
 HarfBuzz 15.1.0 の `VORG::sanitize` は記録の並びを確かめず、`hb-subset` は残したグリフの記録をそのまま書くので、出力の VORG もグリフ 0 の記録を 2 つ持つ。
 `tests/adr0022_glyph_records.rs` が、出力が検証器の `Error` を出さず、HarfBuzz の二分探索が見つける記録だけを持つことを確かめるのに使う（[root ADR 0022](../../../../docs/adr/0022-subsetting.md)）。
+
+## adr0212-fuzz-base-tag-list.bin
+
+`subset` の fuzz の対象が手元の `sh fuzz/run.sh subset 600` で見つけた入力（`crash-8bf1378bca19c1b1efb739c93725120825a9790f`、586 バイト）から、先頭の 6 バイトの設定を除いたフォントである。
+元の入力の Base64 は、[root ADR 0212](../../../../docs/adr/0212-reject-base-axis-subtables-that-do-not-sanitize.md) にある。
+除いた 6 バイトは `f6 50 50 f8 00 00` で、fuzz の対象はこれを flags 0x7650、全軸の固定（fvar が無いので元の入力のまま）、グリフ 20728、Unicode 0x20 として読む。
+このフォントの BASE は 79 バイトで、横の Axis の BaseTagList の件数 70 の配列が表に収まらず、BaseScriptList のオフセットは表の外を指す。
+HarfBuzz 15.1.0 の `BASE::sanitize` は、この形の BASE を拒む。
+`tests/adr0212.rs` が、サブセット化が BASE の `Malformed` を返すことを確かめるのに使う（[root ADR 0212](../../../../docs/adr/0212-reject-base-axis-subtables-that-do-not-sanitize.md)）。
+
+## adr0215-fuzz-head-magic.bin
+
+`subset` の fuzz の対象が手元の実行で見つけた入力（`crash-474f526f737c6e075e265288b6dc2d154bf2f650`、2138 バイト）から、先頭の 6 バイトの設定を除いたフォントである。
+元の入力の Base64 は 1 KB を越えるので、このファイルを入力の記録とする。
+除いた 6 バイトは `00 00 00 01 01 10` で、fuzz の対象はこれを flags 0、全軸の固定なし、グリフ 1 から 2、Unicode 0x20 から 0x30 として読む。
+このフォントの head の `magicNumber` は 0x0328100A で、`indexToLocFormat` は 0xFFFF である。
+HarfBuzz 15.1.0 の `head::sanitize` はこの head を拒み、`hb-subset` はこのフォントのサブセット化に失敗する。
+`tests/adr0215.rs` が、glyf の処理が head の `Malformed` を返すことを確かめるのに使う（[root ADR 0215](../../../../docs/adr/0215-reject-unsanitized-head-in-glyf-subset-and-skip-inherited-glyph-errors.md)）。

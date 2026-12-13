@@ -34,27 +34,27 @@ root=$(dirname "$fuzz")
 testdata=${SOFEL_TESTDATA:-$root/target/testdata}
 cd "$fuzz"
 
-# docs/adr/0184: the dictionary of each target.
+# docs/adr/0184, 0203: the dictionary of each target.
 case $target in
     bitmap_validators | bitmap_face) dict=dict/bitmap.dict ;;
-    type1_validators | type1) dict=dict/type1.dict ;;
-    container | deserialize | repack | png | svg | pfr) dict= ;;
+    type1_validators | type1 | attach) dict=dict/type1.dict ;;
+    container | deserialize | repack | png | svg | pfr | text) dict= ;;
     *) dict=dict/sfnt.dict ;;
 esac
 
-# docs/adr/0184: the seed directories of each target, passed whole.
+# docs/adr/0184, 0203, 0206: the seed directories of each target, passed whole.
 hb=$testdata/harfbuzz/test
 set --
 if [ "$seeds" -eq 1 ]; then
     case $target in
-        font | outline | hint | color | bitmap)
+        font | outline | hint | color | bitmap | rebuild)
             set -- "$hb/fuzzing/fonts" "$hb/api/fonts" \
                 "$hb/shape/data/in-house/fonts" "$hb/subset/data/fonts"
             ;;
         bitmap_validators | bitmap_face)
             set -- "$root/crates/sofel-bitmapfont/tests/data"
             ;;
-        face)
+        face | validate)
             set -- "$hb/fuzzing/fonts" "$hb/api/fonts" \
                 "$hb/shape/data/in-house/fonts" "$hb/subset/data/fonts" \
                 "$root/crates/sofel-bitmapfont/tests/data"

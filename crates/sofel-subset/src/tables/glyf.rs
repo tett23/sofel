@@ -37,17 +37,20 @@ const FLAG_X_SAME: u8 = 0x10;
 const FLAG_Y_SAME: u8 = 0x20;
 const FLAG_OVERLAP_SIMPLE: u8 = 0x40;
 
-/// HarfBuzz's head view: `indexToLocFormat` and `glyphDataFormat`, zero
-/// when head fails the sanitizer (version 1, the magic number).
-pub(crate) fn head_formats(font: &Font<'_>) -> (i16, i16) {
-    let Some(h) = font.table(HEAD).filter(|h| h.len() >= 54) else {
+/// HarfBuzz's `head::sanitize`: 54 bytes, version major 1 and the magic
+/// number.
+fn head_sanitizes(h: &[u8]) -> bool {
+    h.len() >= 54 && u16_at(h, 0) == Some(1) && u32_at(h, 12) == Some(0x5F0F_3CF5)
+}
+
+/// HarfBuzz's head view: `indexToLocFormat` and `glyphDataFormat` as
+/// unsigned 16-bit values (`HBUINT16`), zero when head fails the
+/// sanitizer (root ADR 0215).
+pub(crate) fn head_formats(font: &Font<'_>) -> (u16, u16) {
+    let Some(h) = font.table(HEAD).filter(|h| head_sanitizes(h)) else {
         return (0, 0);
     };
-    let ok = u16_at(h, 0) == Some(1) && u32_at(h, 12) == Some(0x5F0F_3CF5);
-    if !ok {
-        return (0, 0);
-    }
-    let f = |at| sofel_font::read::be::i16_at(h, at).unwrap_or(0);
+    let f = |at| u16_at(h, at).unwrap_or(0);
     (f(50), f(52))
 }
 
@@ -508,6 +511,12 @@ pub(crate) fn subset(
     let (loc, data_format) = head_formats(font);
     if !(loc <= 1 && data_format <= 1) {
         return Ok(false);
+    }
+    // `_add_head_and_set_loca_version` copies the sanitized head blob,
+    // which is empty when head fails the sanitizer, and fails the
+    // subset (root ADR 0215).
+    if !font.table(HEAD).is_some_and(head_sanitizes) {
+        return Err(SubsetError::Malformed { tag: HEAD });
     }
     let notdef_outline = plan.flags.has(Flags::NOTDEF_OUTLINE);
     let no_hinting = plan.flags.has(Flags::NO_HINTING);

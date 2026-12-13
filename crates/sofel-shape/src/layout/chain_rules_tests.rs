@@ -1,0 +1,390 @@
+#![allow(
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    clippy::cast_possible_truncation,
+    clippy::arithmetic_side_effects
+)]
+
+//! Tests of the prepared chained context rule sets (root ADR 0123 and
+//! root ADR 0127), on hand-assembled `GSUB` tables.
+
+use alloc::vec;
+use alloc::vec::Vec;
+
+use sofel_font::Font;
+use sofel_font::read::gsub::SubstSubtable;
+use sofel_font::read::layout::{ChainRule, ChainedSequenceContext};
+
+use super::GSUB;
+use super::chain_rules::{MAX_PREPARED_CHAIN_RULES, PREPARE_RUNS, PreparedChainRules};
+use crate::{Direction, ResolvedProperties, ShapePlan};
+
+fn u16be(v: u16) -> [u8; 2] {
+    v.to_be_bytes()
+}
+
+/// A chained rule of 16-bit glyphs: backtrack, the input after its first
+/// glyph, lookahead and `(sequence index, lookup index)` records.
+fn rule(backtrack: &[u16], input: &[u16], lookahead: &[u16], records: &[(u16, u16)]) -> Vec<u8> {
+    let mut b = Vec::new();
+    b.extend(u16be(backtrack.len() as u16));
+    backtrack.iter().for_each(|&g| b.extend(u16be(g)));
+    b.extend(u16be(input.len() as u16 + 1));
+    input.iter().for_each(|&g| b.extend(u16be(g)));
+    b.extend(u16be(lookahead.len() as u16));
+    lookahead.iter().for_each(|&g| b.extend(u16be(g)));
+    b.extend(u16be(records.len() as u16));
+    for &(s, l) in records {
+        b.extend(u16be(s));
+        b.extend(u16be(l));
+    }
+    b
+}
+
+/// A rule record of a set: a rule or a null offset. (An offset past the
+/// end of its set makes the sanitizer reject the whole table, so a plan
+/// never meets one.)
+enum Record {
+    Rule(Vec<u8>),
+    Null,
+}
+
+/// A rule set from its records.
+fn set(records: &[Record]) -> Vec<u8> {
+    let header = 2 + 2 * records.len();
+    let mut body = Vec::new();
+    let mut offsets = Vec::new();
+    for r in records {
+        offsets.push(match r {
+            Record::Rule(bytes) => {
+                let at = header + body.len();
+                body.extend_from_slice(bytes);
+                at as u16
+            }
+            Record::Null => 0,
+        });
+    }
+    let mut b = Vec::new();
+    b.extend(u16be(records.len() as u16));
+    offsets.iter().for_each(|&o| b.extend(u16be(o)));
+    b.extend(body);
+    b
+}
+
+/// A ChainedSequenceContextFormat1 subtable: the coverage glyphs and
+/// one set per coverage index (`None` for a null offset).
+fn chain_glyphs(coverage: &[u16], sets: &[Option<Vec<u8>>]) -> Vec<u8> {
+    let header = 6 + 2 * sets.len();
+    let mut body = Vec::new();
+    body.extend(u16be(1));
+    body.extend(u16be(coverage.len() as u16));
+    coverage.iter().for_each(|&g| body.extend(u16be(g)));
+    let mut offsets = Vec::new();
+    for s in sets {
+        offsets.push(match s {
+            Some(bytes) => {
+                let at = header + body.len();
+                body.extend_from_slice(bytes);
+                at as u16
+            }
+            None => 0,
+        });
+    }
+    let mut b = Vec::new();
+    b.extend(u16be(1));
+    b.extend(u16be(header as u16));
+    b.extend(u16be(sets.len() as u16));
+    offsets.iter().for_each(|&o| b.extend(u16be(o)));
+    b.extend(body);
+    b
+}
+
+/// A `GSUB` 1.0 table: script `DFLT` whose default language system has
+/// one feature `calt` of the lookups `selected`, and the lookups as
+/// `(type, subtables)`.
+fn gsub(selected: &[u16], lookups: &[(u16, Vec<Vec<u8>>)]) -> Vec<u8> {
+    // ScriptList: DFLT -> Script -> default LangSys with feature 0.
+    let mut script_list = Vec::new();
+    script_list.extend(u16be(1));
+    script_list.extend(b"DFLT");
+    script_list.extend(u16be(8));
+    script_list.extend(u16be(4)); // default LangSys
+    script_list.extend(u16be(0));
+    script_list.extend([0, 0, 0xFF, 0xFF, 0, 1, 0, 0]);
+    // FeatureList: calt -> selected lookups.
+    let mut feature_list = Vec::new();
+    feature_list.extend(u16be(1));
+    feature_list.extend(b"calt");
+    feature_list.extend(u16be(8));
+    feature_list.extend(u16be(0));
+    feature_list.extend(u16be(selected.len() as u16));
+    selected.iter().for_each(|&l| feature_list.extend(u16be(l)));
+    // LookupList.
+    let mut lookup_list = Vec::new();
+    lookup_list.extend(u16be(lookups.len() as u16));
+    let mut body = Vec::new();
+    let header = 2 + 2 * lookups.len();
+    for (ty, subtables) in lookups {
+        let lheader = 6 + 2 * subtables.len();
+        let mut l = Vec::new();
+        l.extend(u16be(*ty));
+        l.extend(u16be(0));
+        l.extend(u16be(subtables.len() as u16));
+        let mut sbody = Vec::new();
+        for s in subtables {
+            l.extend(u16be((lheader + sbody.len()) as u16));
+            sbody.extend_from_slice(s);
+        }
+        l.extend(sbody);
+        lookup_list.extend(u16be((header + body.len()) as u16));
+        body.extend(l);
+    }
+    lookup_list.extend(body);
+    let s_off = 10;
+    let f_off = s_off + script_list.len();
+    let l_off = f_off + feature_list.len();
+    let mut out = vec![0, 1, 0, 0];
+    out.extend(u16be(s_off as u16));
+    out.extend(u16be(f_off as u16));
+    out.extend(u16be(l_off as u16));
+    out.extend(script_list);
+    out.extend(feature_list);
+    out.extend(lookup_list);
+    out
+}
+
+/// An sfnt holding just `GSUB`.
+fn sfnt(gsub: &[u8]) -> Vec<u8> {
+    let mut out = vec![0, 1, 0, 0, 0, 1, 0, 16, 0, 0, 0, 0];
+    out.extend(b"GSUB");
+    out.extend([0, 0, 0, 0, 0, 0, 0, 28]);
+    out.extend((gsub.len() as u32).to_be_bytes());
+    out.extend_from_slice(gsub);
+    out
+}
+
+fn props() -> ResolvedProperties {
+    ResolvedProperties {
+        direction: Direction::Ltr,
+        script: None,
+        language: None,
+    }
+}
+
+/// What a rule matches and applies.
+type Projected = (Vec<u32>, Vec<u32>, Vec<u32>, Vec<(u16, u16)>);
+
+fn project(r: &ChainRule<'_>) -> Projected {
+    (
+        r.backtrack.iter().collect(),
+        r.input.iter().collect(),
+        r.lookahead.iter().collect(),
+        r.lookups
+            .iter()
+            .map(|l| (l.sequence_index, l.lookup_index))
+            .collect(),
+    )
+}
+
+/// The current reading of set `set` of subtable `subtable` of lookup
+/// `lookup`: its readable rules and record count; `None` for a set that
+/// cannot be read.
+fn current(
+    plan: &ShapePlan<'_>,
+    lookup: usize,
+    subtable: usize,
+    set: usize,
+) -> Option<(Vec<Projected>, usize)> {
+    let accel = plan.layout.gsub.lookup(lookup)?;
+    let SubstSubtable::ChainContext(ChainedSequenceContext::Glyphs { rule_sets, .. }) =
+        &accel.subtables.get(subtable)?.table
+    else {
+        return None;
+    };
+    let set = rule_sets.get(set).ok().flatten()?;
+    let rules = (0..set.len())
+        .filter_map(|i| set.get(i).ok().flatten())
+        .map(|r| project(&r))
+        .collect();
+    Some((rules, set.len()))
+}
+
+fn prepared(
+    plan: &ShapePlan<'_>,
+    lookup: usize,
+    subtable: usize,
+    set: usize,
+) -> Option<(Vec<Projected>, usize)> {
+    let (rules, records) = plan
+        .chain_rules
+        .as_ref()?
+        .get(GSUB, lookup, subtable, set)?;
+    Some((rules.iter().map(project).collect(), records))
+}
+
+fn r(input: &[u16], lookup: u16) -> Record {
+    Record::Rule(rule(&[], input, &[], &[(0, lookup)]))
+}
+
+/// Lookup 0 (selected): a subtable of the boundary sets, and a second
+/// subtable whose set 0 holds other rules. Lookup 1 (selected) has one
+/// set; lookup 2 (only nested) is not selected.
+fn boundary_gsub(variant: u16) -> Vec<u8> {
+    let single = vec![0, 1, 0, 6, 0, 0, 0, 1, 0, 0];
+    let sets = vec![
+        // 0: missing.
+        None,
+        // 1: empty.
+        Some(set(&[])),
+        // 2: two null records between two rules.
+        Some(set(&[r(&[2], 3), Record::Null, Record::Null, r(&[3], 3)])),
+        // 3: four rules.
+        Some(set(&[r(&[1], 3), r(&[2], 3), r(&[3], 3), r(&[4], 3)])),
+        // 4: five rules.
+        Some(set(&[
+            r(&[1], 3),
+            r(&[2], 3),
+            r(&[3], 3),
+            r(&[4], 3),
+            r(&[5 + variant], 3),
+        ])),
+        // 5: five records, one of them null.
+        Some(set(&[
+            r(&[1], 3),
+            r(&[2], 3),
+            Record::Null,
+            r(&[4], 3),
+            r(&[5], 3),
+        ])),
+    ];
+    let other = chain_glyphs(&[1], &[Some(set(&[r(&[9, 9], 3)]))]);
+    gsub(
+        &[0, 1],
+        &[
+            (6, vec![chain_glyphs(&[1, 2, 3, 4, 5, 6], &sets), other]),
+            (6, vec![chain_glyphs(&[1], &[Some(set(&[r(&[7], 2)]))])]),
+            (6, vec![chain_glyphs(&[1], &[Some(set(&[r(&[8], 3)]))])]),
+            (1, vec![single]),
+        ],
+    )
+}
+
+#[test]
+fn adr0127_i1_only_the_explicit_request_prepares_once() {
+    fn assert_send_sync<T: Send + Sync>() {}
+    assert_send_sync::<ShapePlan<'static>>();
+
+    let data = sfnt(&boundary_gsub(0));
+    let font = Font::for_shaping(&data, 0).expect("font");
+    PREPARE_RUNS.set(0);
+    let plan = ShapePlan::new(font.default_instance(), props(), &[]);
+    assert_eq!(PREPARE_RUNS.get(), 0);
+    assert!(plan.chain_rules.is_none());
+
+    let once = plan.with_prepared_chain_rules();
+    assert_eq!(PREPARE_RUNS.get(), 1);
+    let count = once
+        .chain_rules
+        .as_ref()
+        .map(PreparedChainRules::rule_count);
+    let sets = once.chain_rules.as_ref().map(PreparedChainRules::set_count);
+    // Sets 1..=5 of the first subtable (0 + 2 + 4 + 5 + 4 rules), set 0
+    // of the second and set 0 of lookup 1.
+    assert_eq!(count, Some(17));
+    assert_eq!(sets, Some(7));
+
+    let twice = once.with_prepared_chain_rules();
+    assert_eq!(PREPARE_RUNS.get(), 1);
+    assert_eq!(
+        twice
+            .chain_rules
+            .as_ref()
+            .map(PreparedChainRules::rule_count),
+        count
+    );
+    assert_eq!(
+        twice
+            .chain_rules
+            .as_ref()
+            .map(PreparedChainRules::set_count),
+        sets
+    );
+}
+
+#[test]
+fn adr0123_i1_i3_prepared_sets_match_the_current_reading() {
+    let faces: Vec<Vec<u8>> = (0..2).map(|v| sfnt(&boundary_gsub(v))).collect();
+    let mut fives = Vec::new();
+    for data in &faces {
+        let font = Font::for_shaping(data, 0).expect("font");
+        let plan =
+            ShapePlan::new(font.default_instance(), props(), &[]).with_prepared_chain_rules();
+        for set in 0..6 {
+            assert_eq!(
+                prepared(&plan, 0, 0, set),
+                current(&plan, 0, 0, set),
+                "{set}"
+            );
+        }
+        assert_eq!(prepared(&plan, 0, 0, 0), None);
+        assert_eq!(prepared(&plan, 0, 0, 1).map(|p| p.1), Some(0));
+        assert_eq!(
+            prepared(&plan, 0, 0, 2).map(|(rules, n)| (rules.len(), n)),
+            Some((2, 4))
+        );
+        assert_eq!(
+            prepared(&plan, 0, 0, 5).map(|(rules, n)| (rules.len(), n)),
+            Some((4, 5))
+        );
+        assert_eq!(prepared(&plan, 0, 0, 6), None);
+        // The same set index in another subtable and another lookup.
+        assert_eq!(prepared(&plan, 0, 1, 0), current(&plan, 0, 1, 0));
+        assert_eq!(prepared(&plan, 1, 0, 0), current(&plan, 1, 0, 0));
+        assert_ne!(prepared(&plan, 0, 1, 0), prepared(&plan, 0, 0, 0));
+        assert_ne!(prepared(&plan, 1, 0, 0), prepared(&plan, 0, 1, 0));
+        // A lookup only reached through nesting is not prepared.
+        assert!(current(&plan, 2, 0, 0).is_some());
+        assert_eq!(prepared(&plan, 2, 0, 0), None);
+        fives.push(prepared(&plan, 0, 0, 4));
+    }
+    // Each face's plan holds that face's rules.
+    assert_ne!(fives[0], fives[1]);
+}
+
+#[test]
+fn adr0123_i1_i3_a_set_past_the_limit_is_left_whole() {
+    assert_eq!(MAX_PREPARED_CHAIN_RULES, 32_768);
+    let data = sfnt(&boundary_gsub(0));
+    let font = Font::for_shaping(&data, 0).expect("font");
+    let plan = ShapePlan::new(font.default_instance(), props(), &[]);
+    let lookups = [&plan.map.lookups[0][..], &plan.map.lookups[1][..]];
+    // Sets 1 to 3 of the first subtable hold 0 + 2 + 4 rules: a limit of
+    // 6 keeps them exactly; set 4 (5 rules) and the later ones do not
+    // fit, and set 0 of the second subtable (1 rule) does not either.
+    let limited = PreparedChainRules::new(&plan.layout, lookups, 6);
+    assert_eq!(limited.rule_count(), 6);
+    for set in 1..=3 {
+        assert_eq!(
+            limited
+                .get(GSUB, 0, 0, set)
+                .map(|(rules, n)| (rules.iter().map(project).collect::<Vec<_>>(), n)),
+            current(&plan, 0, 0, set),
+        );
+    }
+    for (lookup, subtable, set) in [(0, 0, 4), (0, 0, 5), (0, 1, 0), (1, 0, 0)] {
+        assert!(limited.get(GSUB, lookup, subtable, set).is_none());
+    }
+    // With 12, sets 1 to 4 take 11 rules; set 5 (4 rules) is left whole
+    // to the current reading, and the 1-rule set after it still fits.
+    let limited = PreparedChainRules::new(&plan.layout, lookups, 12);
+    assert!(limited.get(GSUB, 0, 0, 4).is_some());
+    assert!(limited.get(GSUB, 0, 0, 5).is_none());
+    assert!(limited.get(GSUB, 0, 1, 0).is_some());
+    assert_eq!(limited.rule_count(), 12);
+    let full = plan.with_prepared_chain_rules();
+    assert!(
+        full.chain_rules
+            .as_ref()
+            .is_some_and(|p| p.rule_count() <= MAX_PREPARED_CHAIN_RULES)
+    );
+}

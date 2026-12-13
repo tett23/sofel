@@ -1301,3 +1301,106 @@ fn adr0060_i1_aat_marks_the_whole_buffer_unsafe_to_concat() {
         }
     }
 }
+
+/// GDEF 1.0 with a format 2 GlyphClassDef of `ranges` and a format 2
+/// MarkAttachClassDef of `attach`.
+fn gdef_with_attach(ranges: &[(u16, u16, u16)], attach: &[(u16, u16, u16)]) -> Vec<u8> {
+    use support::build::Buf;
+    let class_def = |ranges: &[(u16, u16, u16)]| {
+        let mut b = Buf::new().u16(2).u16(ranges.len() as u16);
+        for &(first, last, class) in ranges {
+            b = b.u16(first).u16(last).u16(class);
+        }
+        b.done()
+    };
+    let classes = class_def(ranges);
+    let attach = class_def(attach);
+    Buf::new()
+        .u32(0x0001_0000)
+        .u16(12)
+        .u16(0)
+        .u16(0)
+        .u16(12 + classes.len() as u16)
+        .bytes(&classes)
+        .bytes(&attach)
+        .done()
+}
+
+#[test]
+fn adr0211_i2_indexed_glyph_classes_preserve_shaping_output() {
+    // Glyphs: 1 'a' and 2 'b' are bases, 3 U+0300 is a mark of attach
+    // class 1, 4 U+0301 a mark of attach class 2, and 5 a ligature. GSUB
+    // turns 'b' into the U+0301 mark and the two marks into the
+    // ligature glyph; GPOS attaches marks of attach class 1 only.
+    let make_font = |extra_range: bool| {
+        let mut ranges = vec![(1, 2, 1), (3, 4, 3), (5, 5, 2)];
+        if extra_range {
+            // A class 0 range that widens the table past 16,384 glyph
+            // ids: the plan keeps the ClassDef lookup.
+            ranges.push((20_000, 20_000, 0));
+        }
+        let gsub = simple_layout(
+            &[b"ccmp", b"liga"],
+            vec![
+                support::lookup(1, 0, vec![support::single_subst(&[(2, 4)])]),
+                support::lookup(4, 0, vec![support::ligature_subst(3, &[(&[4], 5)])]),
+            ],
+        );
+        let gpos = simple_layout(
+            &[b"mark"],
+            vec![support::lookup(
+                4,
+                0x0100,
+                vec![support::mark_base(&[(3, 10, 20)], &[(1, 300, 400)])],
+            )],
+        );
+        support::font(
+            6,
+            &[
+                (u32::from('a'), 1),
+                (u32::from('b'), 2),
+                (0x300, 3),
+                (0x301, 4),
+            ],
+            &[500, 600, 0, 0, 700],
+            vec![
+                (b"GDEF", gdef_with_attach(&ranges, &[(3, 3, 1), (4, 4, 2)])),
+                (b"GSUB", gsub),
+                (b"GPOS", gpos),
+            ],
+        )
+    };
+    let indexed = make_font(false);
+    let direct = make_font(true);
+    for input in [
+        "a\u{0300}",
+        "a\u{0301}\u{0300}",
+        "ab\u{0300}",
+        "a\u{0300}\u{0301}",
+        "b",
+        "",
+    ] {
+        let shape = |bytes| {
+            run(
+                bytes,
+                input,
+                Run {
+                    flags: BufferFlags::PRODUCE_UNSAFE_TO_CONCAT,
+                    ..Run::default()
+                },
+            )
+        };
+        let (indexed, direct) = (shape(&indexed), shape(&direct));
+        assert_eq!(indexed.glyph_infos(), direct.glyph_infos(), "{input:?}");
+        assert_eq!(
+            indexed.glyph_positions(),
+            direct.glyph_positions(),
+            "{input:?}"
+        );
+        if input == "a\u{0300}" {
+            // The mark is attached: base anchor 300 minus mark anchor 10,
+            // back over the 600 advance of glyph 1.
+            assert_eq!(indexed.glyph_positions()[1].x_offset, 290 - 600);
+        }
+    }
+}

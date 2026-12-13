@@ -218,3 +218,10 @@ crates/sofel-subset/tests/adr0022_glyph_records.rs	adr0022_vorg_ascending_record
 crates/sofel-subset/tests/adr0022_glyph_records.rs	adr0022_colr_repeated_base_glyph_keeps_the_record_harfbuzz_finds	root ADR 0022 に不変条件・受けいれ条件の節と条件番号がなく、VORG と COLR の BaseGlyphList の記録の書き出しを HarfBuzz 15.1.0 と比べる。
 crates/sofel-subset/tests/adr0022_glyph_records.rs	adr0022_colr_out_of_order_base_glyph_keeps_the_records_harfbuzz_finds	root ADR 0022 に不変条件・受けいれ条件の節と条件番号がなく、VORG と COLR の BaseGlyphList の記録の書き出しを HarfBuzz 15.1.0 と比べる。
 crates/sofel-subset/tests/adr0022_glyph_records.rs	adr0022_colr_ascending_base_glyphs_match_harfbuzz	root ADR 0022 に不変条件・受けいれ条件の節と条件番号がなく、VORG と COLR の BaseGlyphList の記録の書き出しを HarfBuzz 15.1.0 と比べる。
+fuzz/src/lib.rs	adr0029_fuzz_checks_all_moderate_rows_beyond_old_prefix	root ADR 0029 に不変条件・受けいれ条件の節と条件番号がなく、root ADR 0206 で検査の範囲に fuzz を足す前からの既存名を維持する。
+fuzz/src/lib.rs	adr0030_fuzz_large_declared_rows_are_bounded_and_reach_edges	root ADR 0206 で検査の範囲に fuzz を足す前からの既存名で、root ADR 0030 の行の上限の修正を確かめる。
+fuzz/src/lib.rs	adr0030_fuzz_row_limit_exact_and_one_over	root ADR 0206 で検査の範囲に fuzz を足す前からの既存名で、root ADR 0030 の行の上限の修正を確かめる。
+fuzz/src/lib.rs	adr0030_fuzz_empty_first_outer_keeps_limit	root ADR 0206 で検査の範囲に fuzz を足す前からの既存名で、root ADR 0030 の行の上限の修正を確かめる。
+fuzz/src/lib.rs	adr0029_ft_gvar_fixed_seed_reaches_apply	root ADR 0029 に不変条件・受けいれ条件の節と条件番号がなく、root ADR 0206 で検査の範囲に fuzz を足す前からの既存名を維持する。
+fuzz/src/lib.rs	adr0029_ft_gvar_truncation_and_fixed_mutations_do_not_panic	root ADR 0029 に不変条件・受けいれ条件の節と条件番号がなく、root ADR 0206 で検査の範囲に fuzz を足す前からの既存名を維持する。
+fuzz/src/lib.rs	adr0029_ft_gvar_point_and_coordinate_boundaries_reach_apply	root ADR 0029 に不変条件・受けいれ条件の節と条件番号がなく、root ADR 0206 で検査の範囲に fuzz を足す前からの既存名を維持する。

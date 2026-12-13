@@ -1,6 +1,6 @@
 # ADR 0204: 版や長さの不正な hhea と vhea を HarfBuzz と同じく扱う
 
-Status: accepted-pending
+Status: accepted
 
 ## 文脈
 
