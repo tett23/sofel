@@ -51,8 +51,8 @@ jobs:
           while read -r variant sha; do
             git cat-file -e "$sha^{commit}"
             git diff --exit-code "$base_sha" "$sha" -- crates/sofel-capi
-            git restore --source "$sha" --staged --worktree -- crates/sofel-shape
-            cargo test --locked --release -p sofel-shape --lib
+            git restore --source "$sha" --staged --worktree -- crates/sofel-shape crates/sofel-read
+            cargo test --locked --release -p sofel-shape -p sofel-read --lib
             cargo build --locked --release --manifest-path bench/Cargo.toml --bin gpos_indexes
             cargo build --locked --release --manifest-path bench/Cargo.toml --bin gpos_indexes --target wasm32-wasip1
             cp bench/target/release/gpos_indexes "$out/native-$variant"
