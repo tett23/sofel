@@ -1,6 +1,6 @@
 # ADR 0210: GPOSのクラス別ペア調整をプラン内の索引で引く
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
