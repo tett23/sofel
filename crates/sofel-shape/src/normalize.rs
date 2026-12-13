@@ -353,6 +353,7 @@ pub(crate) fn normalize(
 }
 
 // Keep the cache's stack frame out of short runs and SubFont calls.
+#[cold]
 #[inline(never)]
 fn normalize_cached(plan: &ShapePlan<'_>, buffer: &mut Buffer, font: &ShapeFont<'_, '_, '_, '_>) {
     let mut cache = NominalGlyphCache::new();
