@@ -42,12 +42,12 @@ case $target in
     *) dict=dict/sfnt.dict ;;
 esac
 
-# docs/adr/0184, 0203: the seed directories of each target, passed whole.
+# docs/adr/0184, 0203, 0206: the seed directories of each target, passed whole.
 hb=$testdata/harfbuzz/test
 set --
 if [ "$seeds" -eq 1 ]; then
     case $target in
-        font | outline | hint | color | bitmap)
+        font | outline | hint | color | bitmap | rebuild)
             set -- "$hb/fuzzing/fonts" "$hb/api/fonts" \
                 "$hb/shape/data/in-house/fonts" "$hb/subset/data/fonts"
             ;;

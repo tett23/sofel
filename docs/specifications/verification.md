@@ -45,7 +45,7 @@ libFuzzer は新しい入力を一つめのディレクトリに書くので、�
 
 | 対象 | 種のディレクトリ |
 | --- | --- |
-| `font`、`outline`、`hint`、`color`、`bitmap` | `target/testdata/harfbuzz/test` の `fuzzing/fonts`、`api/fonts`、`shape/data/in-house/fonts`、`subset/data/fonts` |
+| `font`、`outline`、`hint`、`color`、`bitmap`、`rebuild`（[ADR 0206](../adr/0206-fuzz-round-trip-checks.md)） | `target/testdata/harfbuzz/test` の `fuzzing/fonts`、`api/fonts`、`shape/data/in-house/fonts`、`subset/data/fonts` |
 | `bitmap_validators`、`bitmap_face` | `crates/sofel-bitmapfont/tests/data` |
 | `face`、`validate`（[ADR 0203](../adr/0203-fuzz-uncovered-entry-points.md)） | 上の二つの行のすべて |
 
@@ -58,6 +58,15 @@ fuzz は、変更ごとの実行と定期の実行の二つで動かす。
 週に二度とするのは、7日使われないキャッシュを GitHub が消すためである（GitHub の仕様で、リポジトリの中では確かめていない）。
 変更ごとの実行と定期の実行のどちらでも、失敗した入力（`fuzz/artifacts/<対象>`）を、失敗したときだけワークフローの成果物 `fuzz-artifacts-<対象>` に残す（[ADR 0186](../adr/0186-fuzz-default-rss-limit-and-per-change-artifacts.md)）。
 見つかった入力は、その入力が通った入口の crate の `tests/` に単体テストの入力として足してから直す。
+
+`subset` と `rebuild` の対象は、panic しないことに加えて、書いて読む往復を比べる（[ADR 0206](../adr/0206-fuzz-round-trip-checks.md)）。
+比べる関数は `fuzz/src/lib.rs` の `compare_subset` と `compare_rebuild` で、違いを見つけたら対象が panic する。
+
+- `subset`：元のフォントに検証器の `Error` が無く、`CFF2` が無く、サブセット化が成功したときに、計画の `new_to_old_glyphs` の先頭の256組について、出力のグリフと元のグリフの、既定のインスタンスの拡大縮小なしの輪郭（誤りなら誤りの値）と送り幅を比べる。元のフォントが `glyf` を持ち `NOTDEF_OUTLINE` が無ければ、グリフ0は出力の輪郭が空であることを比べる。`RETAIN_GIDS` では、出力の番号が256未満で `new_to_old_glyphs` に無いグリフの輪郭が空であることを比べる。
+- `rebuild`：入力の sfnt（コレクションなら先頭の4個）の表の目録から、ファイルに収まる表を `build_sfnt` で書き直し、読み直した表のタグの集合と各表のバイト列が、`head` の8〜11バイト目を除いて等しいことを比べる。54バイト以上の `head` があれば、出力全体の和が `0xB1B0AFBA` になることを、54バイト未満の `head` が無ければ、表の目録に検証器の `Error` が無いことを比べる。dfont と読めない入力は比べない。
+
+比べる関数の単体テストは `fuzz/tests/` にあり、`target/testdata` の HarfBuzz のテストのフォントを読む。
+変更ごとの実行の `subset` の行で、`sh scripts/fetch-testdata.sh` の後に `cargo +"$(cat fuzz/nightly.txt)" test --manifest-path fuzz/Cargo.toml` を動かす。
 対象のうち `hint` と `type1` は、まだ実装していない [ADR 0175](../adr/0175-bound-autohint-cmap-mappings.md) の実装の後に、両方の実行に加える。
 
 SVG の検査器は [ADR 0074](../adr/0074-svg-feature-conformance.md) の必須ケースと観測を [台帳](../../conformance/svg-cases.tsv) と照合する。欠落、重複、未知の項目を報告し、ケースごとに期待値の出典と結果を出す。OT-SVG 入力では共有文書、選択したグリフの描画、変換後の輪郭、前景色、グラデーション、参照と制限を調べる。図形の描画境界は同じ輪郭を直接ラスタライザーに渡した結果と比較する。検査器を実装していない観測は未実行として扱う。

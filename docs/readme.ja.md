@@ -471,11 +471,12 @@ gh run download <実行の ID> --pattern 'bench-record-*' --dir "$TMPDIR/records
 mv "$TMPDIR"/records/bench-record-*/*.md docs/benchmarks/
 ```
 
-ファジングには、nightlyのツールチェーンと [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz) が要る。CI は `fuzz/nightly.txt` に書いた日付の nightly と、cargo-fuzz 0.13.2 を使う（[ADR 0178](adr/0178-pin-ci-tools-and-ignore-agent-files.md)）。対象は `fuzz/fuzz_targets/` の38個で、次のものを受け持つ。
+ファジングには、nightlyのツールチェーンと [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz) が要る。CI は `fuzz/nightly.txt` に書いた日付の nightly と、cargo-fuzz 0.13.2 を使う（[ADR 0178](adr/0178-pin-ci-tools-and-ignore-agent-files.md)）。対象は `fuzz/fuzz_targets/` の39個で、次のものを受け持つ。
 
 - 表の読み取りと検証器：`cmap`、`metrics`、`os2`、`name`、`post`、`vorg`、`base`、`math`、`gdef`、`gsub`、`gpos`、`cff`、`gvar`、`variation_store`、`feature_variations`、`location`。
 - ファイル全体と輪郭：`font`、`outline`（輪郭、ラスタライズ、ストローク、`sofel-glyph-render` の描画）。
-- シェーピング、直列化、部分集合、再配置：`shape`、`deserialize`、`subset`、`repack`。
+- シェーピング、直列化、部分集合、再配置：`shape`、`deserialize`、`subset`（サブセットの輪郭と送り幅を元のフォントと比べる往復の検査を含む）、`repack`。
+- 表の書き直し：`rebuild`（表の目録の表を `build_sfnt` で書き直し、読み直して比べる。種は `font` と同じ）（[ADR 0206](adr/0206-fuzz-round-trip-checks.md)）。
 - ほかの形式の検証器とコンテナ：`type1_validators`、`bitmap_validators`、`container`。
 - ヒンティングと PostScript 系のフェイス：`hint`（TrueType の v40、v35、mono、自動ヒンタ、CFF のヒンタ）、`type1`（PFA、PFB、CID、Type 42）、`pfr`（[ADR 0177](adr/0177-fuzz-targets-for-untrusted-paths.md)）。
 - ビットマップとカラー：`bitmap_face`（BDF、PCF、FNT）、`bitmap`（sbix、CBDT、EBDT）、`color`（COLR）、`png`（`decode` に加え、`decode_rgba` と `decode_for_paint`。[ADR 0203](adr/0203-fuzz-uncovered-entry-points.md)）、`svg`（[ADR 0177](adr/0177-fuzz-targets-for-untrusted-paths.md)）。
@@ -486,7 +487,7 @@ mv "$TMPDIR"/records/bench-record-*/*.md docs/benchmarks/
 
 対象は、手元でも CI でも `fuzz/run.sh [--seeds] <対象> <秒>` で動かす（[ADR 0184](adr/0184-fuzz-limits-seeds-and-dictionaries.md)、[ADR 0186](adr/0186-fuzz-default-rss-limit-and-per-change-artifacts.md)）。このスクリプトは、すべての対象に同じ資源の上限（`-timeout=10`、`-rss_limit_mb=2048`、`-malloc_limit_mb=256`、`-max_len=20000`）と、対象ごとの `fuzz/dict/` の辞書を渡す。新しい入力は `fuzz/corpus/<対象>` に、失敗した入力は `fuzz/artifacts/<対象>` に書く。どちらのディレクトリもリポジトリに足さない。CI では、変更ごとの実行でも定期の実行でも、失敗した入力を成果物 `fuzz-artifacts-<対象>` に残す。
 
-`--seeds` を付けると、`target/testdata` の HarfBuzz の試験用のフォントと `crates/sofel-bitmapfont/tests/data` を、種の入力（libFuzzer が変異の元にする初めの入力）として読む。種の入力を読む対象は、`font`、`outline`、`hint`、`color`、`bitmap`、`bitmap_validators`、`bitmap_face`、`face`、`validate` である。`target/testdata` は、先に `sh scripts/fetch-testdata.sh` で取得しておく。`SOFEL_TESTDATA` を設定すると、`target/testdata` の代わりにそのディレクトリを読む。種のディレクトリが無ければ、スクリプトは誤りで終わる。
+`--seeds` を付けると、`target/testdata` の HarfBuzz の試験用のフォントと `crates/sofel-bitmapfont/tests/data` を、種の入力（libFuzzer が変異の元にする初めの入力）として読む。種の入力を読む対象は、`font`、`outline`、`hint`、`color`、`bitmap`、`bitmap_validators`、`bitmap_face`、`face`、`validate`、`rebuild` である。`target/testdata` は、先に `sh scripts/fetch-testdata.sh` で取得しておく。`SOFEL_TESTDATA` を設定すると、`target/testdata` の代わりにそのディレクトリを読む。種のディレクトリが無ければ、スクリプトは誤りで終わる。
 
 ```sh
 sh fuzz/run.sh cmap 60
