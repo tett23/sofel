@@ -13,7 +13,7 @@ use sofel_font::read::Tag;
 use super::{GPOS, GSUB, Layout};
 use crate::buffer::{Buffer, Mask};
 use crate::font::ShapeFont;
-use crate::plan::{LayoutSelection, ShapePlan, VariationSelection, select_layout};
+use crate::plan::{ShapePlan, VariationSelection};
 
 /// `HB_OT_MAP_MAX_BITS`.
 pub(crate) const MAX_BITS: u32 = 8;
@@ -185,19 +185,18 @@ impl<'l, 'a> MapBuilder<'l, 'a> {
         script_tags: &[Tag],
         language_tags: &[Tag],
     ) -> MapBuilder<'l, 'a> {
-        let LayoutSelection {
-            chosen_script,
-            found_script,
-            script_index,
-            language_index,
-        } = select_layout(layout.script_lists(), script_tags, language_tags);
+        let (found0, script0, chosen0) = layout.gsub.select_script(script_tags);
+        let (found1, script1, chosen1) = layout.gpos.select_script(script_tags);
         MapBuilder {
             layout,
             is_simple: false,
-            chosen_script,
-            found_script,
-            script_index,
-            language_index,
+            chosen_script: [chosen0, chosen1],
+            found_script: [found0, found1],
+            script_index: [script0, script1],
+            language_index: [
+                layout.gsub.select_language(script0, language_tags),
+                layout.gpos.select_language(script1, language_tags),
+            ],
             variations_index: [VariationSelection::default(), VariationSelection::default()],
             current_stage: [0, 0],
             feature_infos: Vec::new(),

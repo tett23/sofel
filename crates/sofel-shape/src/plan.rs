@@ -12,7 +12,7 @@ use alloc::vec::Vec;
 
 use sofel_font::Font;
 use sofel_font::read::Tag;
-use sofel_font::read::layout::{LayoutTable, ScriptList};
+use sofel_font::read::layout::LayoutTable;
 use sofel_font::var::{HbF64, Instance, StoreKind};
 use sofel_unicode::Script;
 
@@ -24,9 +24,7 @@ use crate::layout::map::{Map, MapBuilder, flags};
 use crate::layout::{GPOS, GSUB, Layout};
 use crate::normalize::NormalizeContext;
 use crate::props::ResolvedProperties;
-use crate::tag::{
-    OT_TAG_DEFAULT_LANGUAGE, OT_TAG_DEFAULT_SCRIPT, ot_tags_from_script_and_language,
-};
+use crate::tag::ot_tags_from_script_and_language;
 
 /// The script-specific shaper a plan uses (`hb_ot_shaper_categorize`).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -258,55 +256,13 @@ pub fn layout_selection(
     script_tags: &[Tag],
     language_tags: &[Tag],
 ) -> LayoutSelection {
-    let scripts = [Tag(*b"GSUB"), Tag(*b"GPOS")].map(|tag| {
-        let table = LayoutTable::new(font.shaping_table(tag)?).ok()?;
-        table.script_list().ok().flatten()
-    });
-    select_layout(scripts, script_tags, language_tags)
-}
-
-/// The script and language selection shared by queries and shaping plans.
-pub(crate) fn select_layout(
-    scripts: [Option<ScriptList<'_>>; 2],
-    script_tags: &[Tag],
-    language_tags: &[Tag],
-) -> LayoutSelection {
-    let [
-        (found0, script0, chosen0, language0),
-        (found1, script1, chosen1, language1),
-    ] = scripts.map(|scripts| {
-        let Some(scripts) = scripts else {
-            return (false, None, None, None);
-        };
-        let chosen = script_tags
-            .iter()
-            .map(|&tag| (true, tag))
-            .chain(
-                [
-                    OT_TAG_DEFAULT_SCRIPT,
-                    OT_TAG_DEFAULT_LANGUAGE,
-                    Tag(*b"latn"),
-                ]
-                .into_iter()
-                .map(|tag| (false, tag)),
-            )
-            .find_map(|(found, tag)| scripts.find(tag).map(|index| (found, index, tag)));
-        let Some((found, index, tag)) = chosen else {
-            return (false, None, None, None);
-        };
-        let language = scripts.script(index).ok().flatten().and_then(|script| {
-            language_tags
-                .iter()
-                .chain(core::iter::once(&OT_TAG_DEFAULT_LANGUAGE))
-                .find_map(|&tag| script.find_lang_sys(tag))
-        });
-        (found, Some(index), Some(tag), language)
-    });
+    let layout = Layout::for_script_selection(font);
+    let b = MapBuilder::new(&layout, script_tags, language_tags);
     LayoutSelection {
-        found_script: [found0, found1],
-        script_index: [script0, script1],
-        chosen_script: [chosen0, chosen1],
-        language_index: [language0, language1],
+        found_script: b.found_script,
+        script_index: b.script_index,
+        chosen_script: b.chosen_script,
+        language_index: b.language_index,
     }
 }
 

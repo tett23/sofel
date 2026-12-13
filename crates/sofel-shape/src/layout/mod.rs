@@ -42,6 +42,13 @@ pub(crate) const GSUB: usize = 0;
 /// `GPOS`.
 pub(crate) const GPOS: usize = 1;
 
+/// `HB_OT_TAG_DEFAULT_SCRIPT`.
+const DFLT: Tag = Tag(*b"DFLT");
+/// `HB_OT_TAG_DEFAULT_LANGUAGE`.
+const DFLT_LANG: Tag = Tag(*b"dflt");
+/// `HB_OT_TAG_LATIN_SCRIPT`.
+const LATN: Tag = Tag(*b"latn");
+
 /// The `GDEF` data shaping uses (`GDEF::accelerator_t`).
 #[derive(Clone, Debug)]
 pub(crate) struct Gdef<'a> {
@@ -380,6 +387,37 @@ impl<'a, S> Table<'a, S> {
         self.lookup_count
     }
 
+    /// `find_script_index`.
+    fn find_script(&self, tag: Tag) -> Option<usize> {
+        self.scripts.and_then(|s| s.find(tag))
+    }
+
+    /// `hb_ot_layout_table_select_script`: whether one of `tags` was
+    /// found, the script index and the chosen tag.
+    pub(crate) fn select_script(&self, tags: &[Tag]) -> (bool, Option<usize>, Option<Tag>) {
+        if let Some((i, t)) = tags
+            .iter()
+            .find_map(|&t| self.find_script(t).map(|i| (i, t)))
+        {
+            return (true, Some(i), Some(t));
+        }
+        for t in [DFLT, DFLT_LANG, LATN] {
+            if let Some(i) = self.find_script(t) {
+                return (false, Some(i), Some(t));
+            }
+        }
+        (false, None, None)
+    }
+
+    /// `hb_ot_layout_script_select_language`: the language system
+    /// index; `None` for the default one.
+    pub(crate) fn select_language(&self, script: Option<usize>, tags: &[Tag]) -> Option<usize> {
+        let s = script.and_then(|i| self.scripts.and_then(|l| l.script(i).ok().flatten()))?;
+        tags.iter()
+            .chain(core::iter::once(&DFLT_LANG))
+            .find_map(|&t| s.find_lang_sys(t))
+    }
+
     /// `get_script (script).get_lang_sys (language)`.
     fn lang_sys(&self, script: Option<usize>, language: Option<usize>) -> Option<LangSys<'a>> {
         let s = script.and_then(|i| self.scripts.and_then(|l| l.script(i).ok().flatten()))?;
@@ -499,8 +537,27 @@ impl<'a> Layout<'a> {
         }
     }
 
-    pub(crate) fn script_lists(&self) -> [Option<ScriptList<'a>>; 2] {
-        [self.gsub.scripts, self.gpos.scripts]
+    /// Reads just the script lists needed to choose script and language tags.
+    pub(crate) fn for_script_selection(font: &Font<'a>) -> Self {
+        fn scripts_only<'a, S>(font: &Font<'a>, tag: Tag) -> Table<'a, S> {
+            let Some(table) = font
+                .shaping_table(tag)
+                .and_then(|d| LayoutTable::new(d).ok())
+            else {
+                return Table::empty();
+            };
+            Table {
+                has_data: true,
+                scripts: table.script_list().ok().flatten(),
+                ..Table::empty()
+            }
+        }
+
+        Layout {
+            gdef: Gdef::empty(),
+            gsub: scripts_only(font, gsub_view::TAG),
+            gpos: scripts_only(font, gpos_view::TAG),
+        }
     }
 }
 
