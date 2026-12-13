@@ -42,7 +42,7 @@ cpu=$(awk '$1=="Cpus_allowed_list:" {split($2, a, /[-,]/); print a[1]}' /proc/se
 } > "$out/environment.txt"
 mplus="$hb/test/api/fonts/Mplus1p-Regular.ttf"
 serif="$hb/test/subset/data/fonts/SourceSerifVariable-Roman.ttf"
-if [[ ! -f "$out/native-B" ]]; then
+if [[ ! -f "$out/native-B" && ! -f "$out/native-D" ]]; then
   for engine in sofel hb; do
     for scenario in japanese-long japanese; do
       mode=lines
@@ -68,7 +68,7 @@ for platform in native wasi; do
     esac
     block=0
     # Same baseline, then ABBA and BAAB for each candidate independently.
-    orders=(AAAA ABBA CAAC BAAB ACCA AAAA ACCA ABBA CAAC BAAB AAAA BAAB CAAC ABBA ACCA AAAA)
+    orders=(AAAA ADDA DAAD AAAA DAAD ADDA AAAA ADDA DAAD AAAA)
     for order in "${orders[@]}"; do
       block=$((block + 1))
       for pos in 0 1 2 3; do
