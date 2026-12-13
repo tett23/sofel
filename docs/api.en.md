@@ -24,6 +24,7 @@ cargo doc --workspace --lib --no-deps
 | Work with Unicode and layout metadata | `sofel-unicode` exposes Unicode properties. `sofel-shape` provides feature parsing, language and script tags, and buffer serialization. |
 
 Share immutable fonts and plans, and keep mutable buffers, outline scratch space, and rasterizers per worker.
+A caller that shapes many lines with one plan can replace it with `ShapePlan::with_prepared_chain_rules`, which keeps the chained context rules ready at the cost of preparation time and memory; the output does not change ([ADR 0127](adr/0127-opt-in-chain-rule-preparation.md)).
 Outline coordinates have a positive-up y axis, while raster rows run from top to bottom.
 Use design units for unscaled metrics, 26.6 fixed-point for scaled outline coordinates, and 16.16 fixed-point for outline scale factors.
 Shaping positions use the scale passed to the shaper. `Scale::unscaled(&font)` returns positions in design units.

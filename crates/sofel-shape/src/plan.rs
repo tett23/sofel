@@ -308,6 +308,10 @@ pub struct ShapePlan<'a> {
     pub(crate) has_gpos_mark: bool,
     pub(crate) adjust_mark_positioning_when_zeroing: bool,
     pub(crate) fallback_mark_positioning: bool,
+    /// The chained context rule sets prepared by
+    /// [`ShapePlan::with_prepared_chain_rules`] (root ADR 0127); `None`
+    /// for a plan that did not ask.
+    pub(crate) chain_rules: Option<crate::layout::chain_rules::PreparedChainRules<'a>>,
 }
 
 /// The features every plan starts with (`common_features`).
@@ -520,11 +524,41 @@ impl<'a> ShapePlan<'a> {
             map,
             layout,
             data: ShaperData::None,
+            chain_rules: None,
         };
         if let Some(f) = funcs.data_create {
             plan.data = f(&plan, font);
         }
         plan
+    }
+
+    /// Prepares the rules of the chained context rule sets of the plan's
+    /// `GSUB` and `GPOS` lookups for a caller that shapes many runs with
+    /// the plan (root ADR 0127): the readable rules of each set that
+    /// selects them by glyph or class are kept as views over the font
+    /// data, up to 32,768 rules in all (root ADR 0123). Shaping with the
+    /// returned plan gives the same output as with `self`; a set that
+    /// does not fit is read while shaping, as without preparation. A
+    /// plan already prepared is returned as it is.
+    #[must_use]
+    pub fn with_prepared_chain_rules(self) -> Self {
+        if self.chain_rules.is_some() {
+            return self;
+        }
+        let gpos: &[_] = if self.apply_gpos {
+            &self.map.lookups[GPOS]
+        } else {
+            &[]
+        };
+        let chain_rules = crate::layout::chain_rules::PreparedChainRules::new(
+            &self.layout,
+            [&self.map.lookups[GSUB], gpos],
+            crate::layout::chain_rules::MAX_PREPARED_CHAIN_RULES,
+        );
+        ShapePlan {
+            chain_rules: Some(chain_rules),
+            ..self
+        }
     }
 
     /// The shaper HarfBuzz would pick (`hb_ot_shaper_categorize`).

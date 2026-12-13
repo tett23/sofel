@@ -64,6 +64,8 @@ To query which OpenType script and language a font uses, call `sofel_shape::layo
 
 Reusable shaping plans index glyph membership and classes for eligible OpenType GPOS PairPos format 2 lookups. When a table does not fit the limits, the plan looks it up directly. [ADR 0210](docs/adr/0210-index-gpos-pair-coverage-and-classes.md)
 
+A Rust caller that shapes many lines with one plan can call `ShapePlan::with_prepared_chain_rules` to keep the plan's chained context rules ready, up to 32,768 rules. The output is the same as with the unprepared plan; ordinary plans do not prepare them. [ADR 0127](docs/adr/0127-opt-in-chain-rule-preparation.md)
+
 For FreeType face queries without a HarfBuzz counterpart, `sofel_font::Face::font_format` returns FreeType's format name, `BitmapFace::bdf_property` and `BitmapFace::bdf_charset_id` return BDF and PCF properties and charsets, `TrackKerning::track_kerning` returns AFM track kerning, and `Font::sfnt_lang_tag` returns `name` table language tags. The C functions are `sofel_face_font_format`, `sofel_face_bdf_property`, `sofel_face_bdf_charset_id`, `sofel_face_bitmap_charmaps`, `sofel_face_track_kerning`, and `sofel_font_sfnt_lang_tag`. [Common face specification](docs/specifications/fonts.md#共通フェイス-api) · [ADR 0193](docs/adr/0193-freetype-face-property-queries.md)
 
 Build the C ABI as a native static or shared library, or as a WASI static library.

@@ -67,6 +67,8 @@ FeatureVariations版1.1以降のlookup条件も読み、軸の位置に合うloo
 
 シェーピング計画は、選んだ GPOS の PairPos 形式2でグリフの所属とクラスを引くための索引を準備し、同じ計画を使うランで再利用する。展開の上限に収まらない表は直接参照する（[ADR 0210](adr/0210-index-gpos-pair-coverage-and-classes.md)）。
 
+同じ計画で多数の行を整形する Rust の呼び出し側は、`ShapePlan::with_prepared_chain_rules` で計画の連鎖コンテキストのルールを最大32,768件まで準備できる。出力は準備しない計画と同じで、通常の計画は準備しない（[ADR 0127](adr/0127-opt-in-chain-rule-preparation.md)）。
+
 フォントが選ぶOpenTypeの文字体系と言語は、`sofel_shape::layout_selection` で調べられる。
 シェーピング計画と同じ規則で、受理されたテーブルのScriptListを直接読む。[シェーピングの仕様](specifications/shaping.md)
 
@@ -493,6 +495,15 @@ mv "$TMPDIR"/records/bench-record-*/*.md docs/benchmarks/
 sh fuzz/run.sh cmap 60
 sh scripts/fetch-testdata.sh
 sh fuzz/run.sh --seeds outline 600
+```
+
+サブセット化とシェーピングを HarfBuzz と比べる差分 fuzz は、`fuzz-hb/` の `diff_subset` と `diff_shape` の二つの対象である（[ADR 0205](adr/0205-differential-fuzz-against-harfbuzz.md)）。先に `sh fuzz-hb/build-c.sh` で、`target/testdata/harfbuzz` の HarfBuzz を `target/fuzz-hb-c/` にビルドする。対象は `fuzz-hb/run.sh [--seeds] <対象> <秒>` で動かす。資源の上限は `fuzz/run.sh` と同じで、辞書は `fuzz/dict/sfnt.dict` である。`--seeds` を付けると、`fuzz-hb/build-seeds.sh` が HarfBuzz の試験用のフォントに前置きを付けた種を `fuzz-hb/seeds/<対象>/` に作って渡す。新しい入力は `fuzz-hb/corpus/<対象>` に、失敗した入力は `fuzz-hb/artifacts/<対象>` に書く。CI では定期の実行だけで動かし、失敗した入力を成果物 `fuzz-hb-artifacts-<対象>` に残す。
+
+```sh
+sh scripts/fetch-testdata.sh
+sh fuzz-hb/build-c.sh
+cargo +"$(cat fuzz/nightly.txt)" test --manifest-path fuzz-hb/Cargo.toml
+sh fuzz-hb/run.sh --seeds diff_shape 600
 ```
 
 ## License

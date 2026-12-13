@@ -1,0 +1,36 @@
+[package]
+name = "sofel-read-fuzz-hb"
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+build = "build.rs"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4.13"
+sofel-read = { path = "../crates/sofel-read" }
+sofel-font = { path = "../crates/sofel-font" }
+sofel-outline = { path = "../crates/sofel-outline" }
+sofel-shape = { path = "../crates/sofel-shape" }
+sofel-subset = { path = "../crates/sofel-subset" }
+
+# Not part of the main workspace, nor of fuzz/ (root ADR 0205).
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "diff_subset"
+path = "fuzz_targets/diff_subset.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "diff_shape"
+path = "fuzz_targets/diff_shape.rs"
+test = false
+doc = false
+bench = false

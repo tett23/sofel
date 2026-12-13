@@ -202,6 +202,7 @@ sofel_shape::ShapePlan::chosen_scripts The plan's map, for sofel's conformance t
 sofel_shape::ShapePlan::feature_masks The plan's map, for sofel's conformance tests against hb-dump; HarfBuzz keeps it in the internal hb_ot_map_t.
 sofel_shape::ShapePlan::stage_lookups The plan's map, for sofel's conformance tests against hb-dump; HarfBuzz keeps it in the internal hb_ot_map_t.
 sofel_shape::ShapePlan::global_mask The plan's map, for sofel's conformance tests against hb-dump; HarfBuzz keeps it in the internal hb_ot_map_t.
+sofel_shape::ShapePlan::with_prepared_chain_rules Opt-in preparation for Rust callers that reuse a plan; root ADR 0127 adds no C ABI operation, and C plans shape as unprepared plans.
 sofel_shape::layout_selection The script and language system choice of a plan, for sofel's conformance tests against hb-dump; C reads the plan's result through shaping.
 sofel_font::remap::* HarfBuzz's character remapping tables for crates that read cmap subtables themselves (sofel-subset, ADR 0022); C maps characters with sofel_font_nominal_glyph.
 sofel_write::Errors::* The serializer's error bits, read by Rust table writers only (ADR 0022).
