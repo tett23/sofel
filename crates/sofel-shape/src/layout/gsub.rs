@@ -225,14 +225,17 @@ fn apply_ligature<'a>(
 /// ligature.
 fn apply_ligature_set<'a>(
     c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
-    mut ligs: impl Iterator<Item = Ligature<'a>>,
+    ligs: impl Iterator<Item = Ligature<'a>> + Clone,
 ) -> bool {
-    // The fast path depends on the number of readable ligatures.
-    let Some(first) = ligs.next() else { return false };
-    let Some(second) = ligs.next() else {
-        return apply_ligature(c, &first);
+    let slow = |c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>| {
+        ligs.clone().any(|l| apply_ligature(c, &l))
     };
-    let mut ligs = [first, second].into_iter().chain(ligs);
+    // The fast path depends on the number of readable ligatures, not on
+    // the raw offset count. Inspect only two; do not allocate or parse
+    // the unused tail for every glyph (ADR 0033).
+    if ligs.clone().take(2).count() <= 1 {
+        return slow(c);
+    }
     let idx = c.buffer.idx;
     c.iter_reset(Which::Context, idx);
     c.iter_context.set_match(Some(MatchFn::Always));
@@ -241,11 +244,11 @@ fn apply_ligature_set<'a>(
             let at = c.iter_context.idx;
             let info = c.buffer.info[at];
             if c.may_skip_at(Which::Context, &info) != Skip::No {
-                return ligs.any(|l| apply_ligature(c, &l));
+                return slow(c);
             }
             (info.codepoint, at.wrapping_add(1))
         }
-        Err(_) => return ligs.any(|l| apply_ligature(c, &l)),
+        Err(_) => return slow(c),
     };
     let mut unsafe_to_concat = false;
     for l in ligs {

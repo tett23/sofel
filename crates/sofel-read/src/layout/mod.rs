@@ -383,7 +383,27 @@ impl<'a> ClassDef<'a> {
             1 | 3 => self
                 .class_value(to_usize(glyph.0.wrapping_sub(self.start)))
                 .unwrap_or(0),
-            2 | 4 => hb_bsearch(self.count, |i| {
+            2 => {
+                let Ok(glyph) = u16::try_from(glyph.0) else {
+                    return 0;
+                };
+                let (records, _) = self.records.as_chunks::<6>();
+                hb_bsearch(records.len(), |i| {
+                    let &[first_hi, first_lo, last_hi, last_lo, ..] = records.get(i)?;
+                    let first = u16::from_be_bytes([first_hi, first_lo]);
+                    let last = u16::from_be_bytes([last_hi, last_lo]);
+                    Some(if glyph < first {
+                        Ordering::Less
+                    } else if glyph <= last {
+                        Ordering::Equal
+                    } else {
+                        Ordering::Greater
+                    })
+                })
+                .and_then(|i| records.get(i))
+                .map_or(0, |&[_, _, _, _, hi, lo]| u32::from(u16::from_be_bytes([hi, lo])))
+            }
+            4 => hb_bsearch(self.count, |i| {
                 self.range(i).map(|(first, last, _)| {
                     if glyph < first {
                         Ordering::Less
