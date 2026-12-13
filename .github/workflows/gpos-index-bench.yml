@@ -1,4 +1,4 @@
-name: Paired GPOS Coverage and ClassDef indexes
+name: Paired production measurements for root ADR 0210
 on:
   push:
     branches: [codex/measure-gpos-indexes]
@@ -46,18 +46,12 @@ jobs:
           out="$RUNNER_TEMP/shape-paired"
           mkdir -p "$out"
           export CARGO_INCREMENTAL=0
-          base=413da045550c4fabd75beec8204dda52f45d0974
-          printf 'A %s\nD %s\nE %s\n' "$base" "$(git rev-parse HEAD)" "$(git rev-parse HEAD)" > "$out/versions.tsv"
-          for variant in A D E; do
-            if [[ "$variant" == A ]]; then
-              git restore --source "$base" --staged --worktree -- crates/sofel-shape
-            else
-              git restore --source HEAD --staged --worktree -- crates/sofel-shape
-              module=crates/sofel-shape/src/layout/pair_index.rs
-              if [[ "$variant" == E ]]; then
-                perl -pi -e 's/PROBE_SELECTED_ONLY: bool = false/PROBE_SELECTED_ONLY: bool = true/; s/PROBE_FLAT_CLASSES: bool = true/PROBE_FLAT_CLASSES: bool = false/' "$module"
-              fi
-            fi
+          cp bench/probes/gpos-index-versions.tsv "$out/versions.tsv"
+          base_sha=$(awk '$1 == "A" {print $2}' "$out/versions.tsv")
+          while read -r variant sha; do
+            git cat-file -e "$sha^{commit}"
+            git diff --exit-code "$base_sha" "$sha" -- crates/sofel-capi
+            git restore --source "$sha" --staged --worktree -- crates/sofel-shape
             cargo test --locked --release -p sofel-shape --lib
             cargo build --locked --release --manifest-path bench/Cargo.toml --bin gpos_indexes
             cargo build --locked --release --manifest-path bench/Cargo.toml --bin gpos_indexes --target wasm32-wasip1
@@ -72,7 +66,7 @@ jobs:
             cmp "$out/rust-api-A.txt" "$out/rust-api-$variant.txt"
             cmp "$out/c-api-A.txt" "$out/c-api-$variant.txt"
             cargo build --locked --release -p sofel-shape --target wasm32-unknown-unknown
-          done
+          done < "$out/versions.tsv"
           wc -l "$out/rust-api-A.txt" "$out/c-api-A.txt"
       - name: Record matched samples on one pinned CPU
         shell: bash

@@ -50,12 +50,12 @@ for platform in native wasi; do
       japanese) set -- shape "$mplus" "$inputs/$scenario.txt" Hani ja lines 15 ;;
       code) set -- shape "$serif" "$inputs/code.txt" Latn en lines 15 ;;
       code-long|marked) set -- shape "$serif" "$inputs/$scenario.txt" Latn en single 35 ;;
-      plan-serif) set -- plan "$serif" "$inputs/code.txt" Latn en lines 400 ;;
-      plan-mplus) set -- plan "$mplus" "$inputs/japanese.txt" Hani ja lines 400 ;;
+      plan-serif) set -- plan "$serif" "$inputs/code.txt" Latn en lines 2400 ;;
+      plan-mplus) set -- plan "$mplus" "$inputs/japanese.txt" Hani ja lines 2400 ;;
     esac
     block=0
     # Same baseline, then ABBA and BAAB for each candidate independently.
-    orders=(AAAA ADDA AEEA DAAD EAAE AAAA ADDA AEEA DAAD EAAE AAAA)
+    orders=(AAAA ABBA BAAB AAAA BAAB ABBA AAAA ABBA BAAB AAAA)
     for order in "${orders[@]}"; do
       block=$((block + 1))
       for pos in 0 1 2 3; do
