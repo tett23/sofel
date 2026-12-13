@@ -471,21 +471,22 @@ gh run download <実行の ID> --pattern 'bench-record-*' --dir "$TMPDIR/records
 mv "$TMPDIR"/records/bench-record-*/*.md docs/benchmarks/
 ```
 
-ファジングには、nightlyのツールチェーンと [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz) が要る。CI は `fuzz/nightly.txt` に書いた日付の nightly と、cargo-fuzz 0.13.2 を使う（[ADR 0178](adr/0178-pin-ci-tools-and-ignore-agent-files.md)）。対象は `fuzz/fuzz_targets/` の34個で、次のものを受け持つ。
+ファジングには、nightlyのツールチェーンと [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz) が要る。CI は `fuzz/nightly.txt` に書いた日付の nightly と、cargo-fuzz 0.13.2 を使う（[ADR 0178](adr/0178-pin-ci-tools-and-ignore-agent-files.md)）。対象は `fuzz/fuzz_targets/` の38個で、次のものを受け持つ。
 
 - 表の読み取りと検証器：`cmap`、`metrics`、`os2`、`name`、`post`、`vorg`、`base`、`math`、`gdef`、`gsub`、`gpos`、`cff`、`gvar`、`variation_store`、`feature_variations`、`location`。
 - ファイル全体と輪郭：`font`、`outline`（輪郭、ラスタライズ、ストローク、`sofel-glyph-render` の描画）。
 - シェーピング、直列化、部分集合、再配置：`shape`、`deserialize`、`subset`、`repack`。
 - ほかの形式の検証器とコンテナ：`type1_validators`、`bitmap_validators`、`container`。
 - ヒンティングと PostScript 系のフェイス：`hint`（TrueType の v40、v35、mono、自動ヒンタ、CFF のヒンタ）、`type1`（PFA、PFB、CID、Type 42）、`pfr`（[ADR 0177](adr/0177-fuzz-targets-for-untrusted-paths.md)）。
-- ビットマップとカラー：`bitmap_face`（BDF、PCF、FNT）、`bitmap`（sbix、CBDT、EBDT）、`color`（COLR）、`png`、`svg`（[ADR 0177](adr/0177-fuzz-targets-for-untrusted-paths.md)）。
+- ビットマップとカラー：`bitmap_face`（BDF、PCF、FNT）、`bitmap`（sbix、CBDT、EBDT）、`color`（COLR）、`png`（`decode` に加え、`decode_rgba` と `decode_for_paint`。[ADR 0203](adr/0203-fuzz-uncovered-entry-points.md)）、`svg`（[ADR 0177](adr/0177-fuzz-targets-for-untrusted-paths.md)）。
 - 共通のフェイスの入口：`face`（`FaceData` で開いた sfnt、Type 1、ビットマップなどの面を `render_face` と `draw_face_outline` で描く。[ADR 0184](adr/0184-fuzz-limits-seeds-and-dictionaries.md)）。
+- 直接は届かなかった入口：`validate`（`sofel_validate::validate_with_limit` でコンテナの展開から全形式の検証まで。種は `face` と同じ）、`cvar`（`apply_cvar_hb`）、`attach`（Type 1 のフェイスに付ける AFM と PFM）、`text`（軸の設定、軸の範囲、用字系のタグ、コマンドラインの引数の解析）（[ADR 0203](adr/0203-fuzz-uncovered-entry-points.md)）。
 
 `hint` と `type1` は、まだ実装していない [ADR 0175](adr/0175-bound-autohint-cmap-mappings.md) の実装の後に CI に加える（[ADR 0177](adr/0177-fuzz-targets-for-untrusted-paths.md)）。それまでは、手元でだけ動かす。
 
 対象は、手元でも CI でも `fuzz/run.sh [--seeds] <対象> <秒>` で動かす（[ADR 0184](adr/0184-fuzz-limits-seeds-and-dictionaries.md)、[ADR 0186](adr/0186-fuzz-default-rss-limit-and-per-change-artifacts.md)）。このスクリプトは、すべての対象に同じ資源の上限（`-timeout=10`、`-rss_limit_mb=2048`、`-malloc_limit_mb=256`、`-max_len=20000`）と、対象ごとの `fuzz/dict/` の辞書を渡す。新しい入力は `fuzz/corpus/<対象>` に、失敗した入力は `fuzz/artifacts/<対象>` に書く。どちらのディレクトリもリポジトリに足さない。CI では、変更ごとの実行でも定期の実行でも、失敗した入力を成果物 `fuzz-artifacts-<対象>` に残す。
 
-`--seeds` を付けると、`target/testdata` の HarfBuzz の試験用のフォントと `crates/sofel-bitmapfont/tests/data` を、種の入力（libFuzzer が変異の元にする初めの入力）として読む。種の入力を読む対象は、`font`、`outline`、`hint`、`color`、`bitmap`、`bitmap_validators`、`bitmap_face`、`face` である。`target/testdata` は、先に `sh scripts/fetch-testdata.sh` で取得しておく。`SOFEL_TESTDATA` を設定すると、`target/testdata` の代わりにそのディレクトリを読む。種のディレクトリが無ければ、スクリプトは誤りで終わる。
+`--seeds` を付けると、`target/testdata` の HarfBuzz の試験用のフォントと `crates/sofel-bitmapfont/tests/data` を、種の入力（libFuzzer が変異の元にする初めの入力）として読む。種の入力を読む対象は、`font`、`outline`、`hint`、`color`、`bitmap`、`bitmap_validators`、`bitmap_face`、`face`、`validate` である。`target/testdata` は、先に `sh scripts/fetch-testdata.sh` で取得しておく。`SOFEL_TESTDATA` を設定すると、`target/testdata` の代わりにそのディレクトリを読む。種のディレクトリが無ければ、スクリプトは誤りで終わる。
 
 ```sh
 sh fuzz/run.sh cmap 60

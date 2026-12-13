@@ -35,8 +35,8 @@ libFuzzer は新しい入力を一つめのディレクトリに書くので、�
 | 辞書 | 中身 | 渡す対象 |
 | --- | --- | --- |
 | `bitmap.dict` | BDF の鍵、BDF と PCF の性質の名前、PCF の頭、大きな4バイトの値 | `bitmap_validators`、`bitmap_face` |
-| `type1.dict` | Type 1 と CID の鍵と演算子 | `type1_validators`、`type1` |
-| なし | | `container`、`deserialize`、`repack`、`png`、`svg`、`pfr` |
+| `type1.dict` | Type 1 と CID の鍵と演算子 | `type1_validators`、`type1`、`attach`（[ADR 0203](../adr/0203-fuzz-uncovered-entry-points.md)） |
+| なし | | `container`、`deserialize`、`repack`、`png`、`svg`、`pfr`、`text`（[ADR 0203](../adr/0203-fuzz-uncovered-entry-points.md)） |
 | `sfnt.dict` | sfnt の表のタグと版の値 | `face` と、ほかのすべての対象 |
 
 `--seeds` を付けると、次の種のディレクトリを二つめ以降のコーパスの引数として、拡張子で絞らずに渡す。
@@ -47,7 +47,7 @@ libFuzzer は新しい入力を一つめのディレクトリに書くので、�
 | --- | --- |
 | `font`、`outline`、`hint`、`color`、`bitmap` | `target/testdata/harfbuzz/test` の `fuzzing/fonts`、`api/fonts`、`shape/data/in-house/fonts`、`subset/data/fonts` |
 | `bitmap_validators`、`bitmap_face` | `crates/sofel-bitmapfont/tests/data` |
-| `face` | 上の二つの行のすべて |
+| `face`、`validate`（[ADR 0203](../adr/0203-fuzz-uncovered-entry-points.md)） | 上の二つの行のすべて |
 
 fuzz は、変更ごとの実行と定期の実行の二つで動かす。
 変更ごとの実行は、`ci.yml` の `fuzz` のジョブで、対象ごとに別の runner で `fuzz/run.sh <対象> 60` を動かす。

@@ -102,6 +102,31 @@ name = "sofel-bzip2"
 version = "1.0.0-rc5"
 
 [[package]]
+name = "sofel-cli"
+version = "1.0.0-rc5"
+dependencies = [
+ "sofel-bitmap",
+ "sofel-bitmapfont",
+ "sofel-color",
+ "sofel-container",
+ "sofel-font",
+ "sofel-geom",
+ "sofel-glyph-render",
+ "sofel-inflate",
+ "sofel-outline",
+ "sofel-pfr",
+ "sofel-png",
+ "sofel-raster",
+ "sofel-read",
+ "sofel-shape",
+ "sofel-subset",
+ "sofel-svg",
+ "sofel-type1",
+ "sofel-validate",
+ "sofel-woff",
+]
+
+[[package]]
 name = "sofel-color"
 version = "1.0.0-rc5"
 dependencies = [
@@ -199,6 +224,7 @@ dependencies = [
  "libfuzzer-sys",
  "sofel-bitmap",
  "sofel-bitmapfont",
+ "sofel-cli",
  "sofel-color",
  "sofel-container",
  "sofel-font",
@@ -212,6 +238,7 @@ dependencies = [
  "sofel-subset",
  "sofel-svg",
  "sofel-type1",
+ "sofel-validate",
  "sofel-write",
 ]
 
@@ -253,6 +280,14 @@ version = "1.0.0-rc5"
 [[package]]
 name = "sofel-unicode"
 version = "1.0.0-rc5"
+
+[[package]]
+name = "sofel-validate"
+version = "1.0.0-rc5"
+dependencies = [
+ "sofel-container",
+ "sofel-font",
+]
 
 [[package]]
 name = "sofel-woff"

@@ -2003,6 +2003,71 @@ pub fn check_bitmap(data: &[u8]) {
 /// pixels. Must not panic.
 pub fn check_png(data: &[u8]) {
     let _ = sofel_png::decode(data, 1 << 24);
+    // Root ADR 0203: the RGBA and paint decoders, with the same limit.
+    let _ = sofel_png::decode_rgba(data, 1 << 24);
+    let _ = sofel_png::decode_for_paint(data, 1 << 24);
+}
+
+/// Root ADR 0203: arbitrary bytes as a font file through
+/// `sofel_validate::validate_with_limit`, which unwraps the containers
+/// and validates every format. Must not panic.
+pub fn check_validate(data: &[u8]) {
+    let _ = sofel_validate::validate_with_limit(data, 1 << 24);
+}
+
+/// Root ADR 0203: `apply_cvar_hb`. The first byte modulo 5 is the axis
+/// count n, the next 2n bytes are n F2Dot14 coordinates (big-endian
+/// i16), the next two bytes are the length L of `cvt `, the next L bytes
+/// are `cvt ` and the rest is `cvar`. Short input does nothing. Must not
+/// panic.
+pub fn check_cvar(input: &[u8]) {
+    let Some((&first, rest)) = input.split_first() else { return };
+    let n = usize::from(first % 5);
+    let Some((coords, rest)) = rest.split_at_checked(2 * n) else { return };
+    let coords: Vec<i32> = coords
+        .chunks_exact(2)
+        .map(|c| i32::from(i16::from_be_bytes([c[0], c[1]])))
+        .collect();
+    let Some((len, rest)) = rest.split_at_checked(2) else { return };
+    let len = usize::from(u16::from_be_bytes([len[0], len[1]]));
+    let Some((cvt, cvar)) = rest.split_at_checked(len) else { return };
+    let mut cvt = cvt.to_vec();
+    let _ = sofel_font::var::gvar::apply_cvar_hb(&mut cvt, cvar, &coords);
+}
+
+/// Root ADR 0203: AFM and PFM metrics attached to a Type 1 face. The
+/// first two bytes are the length N of the font, the next N bytes are
+/// the font and the rest is the metrics data. Short input does nothing.
+/// Must not panic.
+pub fn check_attach(input: &[u8]) {
+    let Some((len, rest)) = input.split_at_checked(2) else { return };
+    let len = usize::from(u16::from_be_bytes([len[0], len[1]]));
+    let Some((font, metrics)) = rest.split_at_checked(len) else { return };
+    let Ok(file) = sofel_font::FaceData::new(font) else { return };
+    if let Ok(mut face) = file.open(0) {
+        let _ = face.attach_afm(metrics);
+    }
+    if let Ok(mut face) = file.open(0) {
+        let _ = face.attach_pfm(metrics);
+    }
+}
+
+/// Root ADR 0203: the parsers of strings and command-line arguments. As
+/// UTF-8: `Variation::parse`, `axis_range_from_string`,
+/// `parse_variations`, `parse_named_instance` and, with the input split
+/// at NUL as the arguments and a file reader that always fails,
+/// `sofel_cli::subset::parse_with`. As bytes, whether UTF-8 or not:
+/// `parse_feature_list` and `Script::from_iso15924`. Must not panic.
+pub fn check_text(data: &[u8]) {
+    let _ = sofel_cli::shape::parse_feature_list(data);
+    let _ = sofel_shape::Script::from_iso15924(data);
+    let Ok(text) = core::str::from_utf8(data) else { return };
+    let _ = sofel_font::var::Variation::parse(text);
+    let _ = sofel_subset::axis_range_from_string(text);
+    let _ = sofel_cli::variation_options::parse_variations(text);
+    let _ = sofel_cli::variation_options::parse_named_instance(text);
+    let args: Vec<String> = text.split('\0').map(String::from).collect();
+    let _ = sofel_cli::subset::parse_with(&args, &|_| Err(String::new()));
 }
 
 /// Root ADR 0177: arbitrary bytes read as an SVG document of at most
