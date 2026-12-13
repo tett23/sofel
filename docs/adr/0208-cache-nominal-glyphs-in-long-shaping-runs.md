@@ -1,6 +1,6 @@
 # ADR 0208: 長いシェーピングラン内で文字からグリフへの対応を再利用する
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 

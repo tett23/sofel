@@ -1,6 +1,6 @@
 # ADR 0209: スクリプトと言語の選択に使うOpenTypeの読み取りを軽くする
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
