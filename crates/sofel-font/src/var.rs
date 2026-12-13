@@ -1308,11 +1308,13 @@ impl<'font, 'data, 'loc, 'source> Instance<'font, 'data, 'loc, 'source> {
 
     #[inline]
     fn base_advance(&self, glyph: GlyphId) -> u32 {
-        u32::from(
-            self.font
-                .metrics
-                .advance(glyph, self.font.hb_units_per_em() / 2),
-        )
+        let default = self.font.hb_units_per_em() / 2;
+        // HarfBuzz's `hb_ot_get_glyph_h_advances`: no metrics data (a
+        // missing or unreadable header) gives half the em (root ADR 0204).
+        if !self.font.metrics.has_data() {
+            return u32::from(default);
+        }
+        u32::from(self.font.metrics.advance(glyph, default))
     }
 
     /// Horizontal advance using a reusable glyf variation work area.

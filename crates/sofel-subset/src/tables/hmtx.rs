@@ -192,9 +192,13 @@ pub(crate) fn subset(
             s.write_at(at, &u16::try_from(sb & 0xFFFF).unwrap_or(0).to_be_bytes());
         }
     }
-    let mut h = header(font, htag, wide)
-        .ok_or(SubsetError::Failed { tag: htag })?
-        .to_vec();
+    // `subset_update_header` returns false for a header that fails the
+    // sanitizer, and HarfBuzz drops the header and this table without
+    // failing (root ADR 0204).
+    let Some(h) = header(font, htag, wide) else {
+        return Ok(false);
+    };
+    let mut h = h.to_vec();
     if wide {
         if let Some(f) = h.get_mut(34..38) {
             f.copy_from_slice(&nlm.to_be_bytes());
