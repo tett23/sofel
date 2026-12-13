@@ -9,6 +9,10 @@ use sofel_font::read::{
 
 pub(super) const PLAN_BUDGET: usize = 64 * 1024;
 const MAX_SPAN: usize = 4096;
+/// The widest GDEF GlyphClassDef that a plan expands (root ADR 0211).
+pub(super) const GDEF_MAX_SPAN: usize = 16_384;
+/// The bytes of a GDEF glyph class index: 16,384 `u16` values, 32 KiB.
+pub(super) const GDEF_BUDGET: usize = GDEF_MAX_SPAN * size_of::<u16>();
 
 /// GPOS subtable state. Only PairPos format 2 is eligible for preparation.
 #[derive(Clone, Debug)]
@@ -71,7 +75,7 @@ impl CoverageBits {
                 _ => None,
             })
         };
-        let (start, len) = span(ranges())?;
+        let (start, len) = span(ranges(), MAX_SPAN)?;
         let words = len.div_ceil(64);
         let bytes = words.checked_mul(size_of::<u64>())?;
         let left = budget.checked_sub(bytes)?;
@@ -107,6 +111,17 @@ pub(super) struct ClassValues {
 
 impl ClassValues {
     pub(super) fn new(classes: &ClassDef<'_>, budget: &mut usize) -> Option<Self> {
+        Self::with_span(classes, budget, MAX_SPAN)
+    }
+
+    /// The index of a format 2 ClassDef whose ranges are ascending, do not
+    /// overlap, and span fewer than `max_span` glyph ids; allocated only
+    /// after the ranges pass and when `budget` holds it.
+    pub(super) fn with_span(
+        classes: &ClassDef<'_>,
+        budget: &mut usize,
+        max_span: usize,
+    ) -> Option<Self> {
         if classes.format() != 2 {
             return None;
         }
@@ -114,7 +129,7 @@ impl ClassValues {
             (0..classes.num_records())
                 .map(|i| classes.range(i).map(|(a, b, class)| (a.0, b.0, class)))
         };
-        let (start, len) = span(ranges())?;
+        let (start, len) = span(ranges(), max_span)?;
         let bytes = len.checked_mul(size_of::<u16>())?;
         let left = budget.checked_sub(bytes)?;
         let mut indexed = vec![0u16; len];
@@ -133,6 +148,12 @@ impl ClassValues {
         })
     }
 
+    /// The number of glyph ids in the index.
+    #[cfg(test)]
+    pub(super) fn len(&self) -> usize {
+        self.values.len()
+    }
+
     #[inline]
     pub(super) fn get(&self, glyph: GlyphId) -> u32 {
         self.values
@@ -142,7 +163,10 @@ impl ClassValues {
     }
 }
 
-fn span(ranges: impl Iterator<Item = Option<(u32, u32, u32)>>) -> Option<(u32, usize)> {
+fn span(
+    ranges: impl Iterator<Item = Option<(u32, u32, u32)>>,
+    max_span: usize,
+) -> Option<(u32, usize)> {
     let mut first = None;
     let mut end = None;
     for range in ranges {
@@ -151,7 +175,7 @@ fn span(ranges: impl Iterator<Item = Option<(u32, u32, u32)>>) -> Option<(u32, u
             return None;
         }
         let start = *first.get_or_insert(lo);
-        if usize::try_from(hi.checked_sub(start)?).ok()? >= MAX_SPAN {
+        if usize::try_from(hi.checked_sub(start)?).ok()? >= max_span {
             return None;
         }
         end = Some(hi);

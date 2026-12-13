@@ -1,6 +1,7 @@
 #![allow(clippy::expect_used)]
 
 use super::pair_index::{ClassValues, CoverageBits};
+use alloc::{vec, vec::Vec};
 use sofel_font::read::{
     GlyphId,
     layout::{ClassDef, Coverage},
@@ -187,4 +188,118 @@ fn adr0210_i4_selected_order_spends_budget_once() {
             .index,
         Index::Eligible
     ));
+}
+
+/// A format 2 ClassDef with `ranges` of `(first, last, class)`.
+fn class_def2(ranges: &[(u16, u16, u16)]) -> Vec<u8> {
+    let count = u16::try_from(ranges.len()).expect("few ranges");
+    let mut bytes = [2u16, count]
+        .iter()
+        .flat_map(|v| v.to_be_bytes())
+        .collect::<Vec<_>>();
+    for &(first, last, class) in ranges {
+        for v in [first, last, class] {
+            bytes.extend(v.to_be_bytes());
+        }
+    }
+    bytes
+}
+
+/// GDEF data with `classes` as GlyphClassDef, its index prepared.
+fn gdef_with(classes: &[u8]) -> super::Gdef<'_> {
+    let mut gdef = super::Gdef::empty();
+    gdef.glyph_classes = Some(ClassDef::new(classes).expect("valid class definition"));
+    gdef.prepare_glyph_class_index();
+    gdef
+}
+
+fn assert_same_classes(gdef: &super::Gdef<'_>, what: &str) {
+    let direct = gdef.glyph_classes;
+    let mut plain = gdef.clone();
+    plain.glyph_class_index = None;
+    for glyph in (0..=65537).chain([u32::MAX]) {
+        assert_eq!(
+            gdef.glyph_class(GlyphId(glyph)),
+            direct.map_or(0, |c| c.get(GlyphId(glyph))),
+            "{what}: glyph {glyph}"
+        );
+        assert_eq!(
+            gdef.glyph_props(glyph),
+            plain.glyph_props(glyph),
+            "{what}: glyph {glyph}"
+        );
+    }
+}
+
+#[test]
+fn adr0211_i1_indexed_glyph_classes_match_class_def() {
+    let cases: [(&str, Vec<u8>, bool); 6] = [
+        ("single", class_def2(&[(7, 7, 3)]), true),
+        ("continuous", class_def2(&[(1, 9, 1), (10, 20, 2)]), true),
+        (
+            "holes and class 0",
+            class_def2(&[(5, 8, 1), (12, 12, 0), (30, 31, 3)]),
+            true,
+        ),
+        (
+            "class 65535 at the largest glyph id",
+            class_def2(&[(65_000, 65_534, 2), (65_535, 65_535, 65_535)]),
+            true,
+        ),
+        ("format 1", vec![0, 1, 0, 3, 0, 2, 0, 1, 0, 2, 0, 3], false),
+        ("format 2 without ranges", class_def2(&[]), false),
+    ];
+    for (what, bytes, indexed) in cases {
+        let gdef = gdef_with(&bytes);
+        assert_eq!(gdef.glyph_class_index.is_some(), indexed, "{what}");
+        assert_same_classes(&gdef, what);
+    }
+    let mut none = super::Gdef::empty();
+    none.prepare_glyph_class_index();
+    assert!(none.glyph_class_index.is_none());
+    assert_same_classes(&none, "no GlyphClassDef");
+}
+
+#[test]
+fn adr0211_i1_formats_3_and_4_keep_the_class_def() {
+    // Format 3: glyphs 1 and 2 with classes 1 and 3. Format 4: glyphs 2
+    // to 9 with class 2. Both use 24-bit glyph ids.
+    let format3 = [0, 3, 0, 0, 1, 0, 0, 2, 0, 0, 1, 0, 0, 3];
+    let format4 = [0, 4, 0, 0, 1, 0, 0, 2, 0, 0, 9, 0, 2];
+    for bytes in [&format3[..], &format4] {
+        let classes = ClassDef::new(bytes).expect("valid class definition");
+        assert_ne!(classes.get(GlyphId(2)), 0);
+        let mut gdef = super::Gdef::empty();
+        gdef.glyph_classes = Some(classes);
+        gdef.prepare_glyph_class_index();
+        assert!(gdef.glyph_class_index.is_none());
+        assert_same_classes(&gdef, "format 3 or 4");
+    }
+}
+
+#[test]
+fn adr0211_i3_bounds_and_malformed_ranges_use_the_class_def() {
+    // 16,384 glyph ids: indexed in exactly 32 KiB.
+    let widest = class_def2(&[(100, 100, 1), (16_483, 16_483, 2)]);
+    let gdef = gdef_with(&widest);
+    let index = gdef.glyph_class_index.as_ref().expect("16,384 glyph ids");
+    assert_eq!(index.len(), 16_384);
+    assert!(index.len() * core::mem::size_of::<u16>() <= 32 * 1024);
+    assert_same_classes(&gdef, "16,384");
+    // 16,385 glyph ids: the ClassDef.
+    let too_wide = class_def2(&[(100, 100, 1), (16_484, 16_484, 2)]);
+    let gdef = gdef_with(&too_wide);
+    assert!(gdef.glyph_class_index.is_none());
+    assert_same_classes(&gdef, "16,385");
+    for (what, ranges) in [
+        ("duplicate", &[(5u16, 9u16, 1u16), (5, 9, 2)][..]),
+        ("overlapping", &[(5, 9, 1), (9, 12, 2)]),
+        ("reversed order", &[(20, 30, 1), (5, 9, 2)]),
+        ("start after end", &[(5, 9, 1), (14, 12, 2)]),
+    ] {
+        let bytes = class_def2(ranges);
+        let gdef = gdef_with(&bytes);
+        assert!(gdef.glyph_class_index.is_none(), "{what}");
+        assert_same_classes(&gdef, what);
+    }
 }
