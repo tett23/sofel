@@ -256,7 +256,7 @@ pub fn layout_selection(
     script_tags: &[Tag],
     language_tags: &[Tag],
 ) -> LayoutSelection {
-    let layout = Layout::new(font);
+    let layout = Layout::for_script_selection(font);
     let b = MapBuilder::new(&layout, script_tags, language_tags);
     LayoutSelection {
         found_script: b.found_script,
