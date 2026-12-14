@@ -757,6 +757,13 @@ pub enum Kind {
         /// The value found.
         found: u32,
     },
+    /// A unit of an AAT lookup of format 2, 4 or 6 is below the one
+    /// before it, or is a reversed segment, so the binary search result
+    /// depends on the implementation (root ADR 0228).
+    AatLookupNotSorted {
+        /// The index of the unit, from 0.
+        index: u32,
+    },
     /// An AAT table refers to a `name` ID that the `name` table does not
     /// have, or one outside the range the table allows (ADR 0192).
     NameIdMissing {
@@ -1009,7 +1016,8 @@ impl Kind {
             | ColorIndexOutOfRange { .. }
             | CffRandomUnchecked { .. }
             | CffRandomOperandRejected { .. }
-            | AatStrictValue { .. } => Severity::Warning,
+            | AatStrictValue { .. }
+            | AatLookupNotSorted { .. } => Severity::Warning,
             UnknownConditionFormat { .. } | LayoutTableDiscarded { .. } => Severity::Warning,
             MissingVariationRow { .. }
             | SparseRegionIndexOutOfRange { .. }
@@ -1054,6 +1062,7 @@ impl Kind {
             LayoutGlyphIdOutOfRange { .. } => "layout_glyph_id_out_of_range",
             AatInvalidValue { .. } => "aat_invalid_value",
             AatStrictValue { .. } => "aat_strict_value",
+            AatLookupNotSorted { .. } => "aat_lookup_not_sorted",
             NameIdMissing { .. } => "name_id_missing",
             ControlPointOutOfRange { .. } => "control_point_out_of_range",
             SubtablesOverlap { .. } => "subtables_overlap",
@@ -1206,7 +1215,8 @@ impl Kind {
             | GlyphsNotSorted { index }
             | TagsNotSorted { index }
             | CoverageNotSorted { index }
-            | ClassRangesOverlap { index } => f("index", Uint(index)),
+            | ClassRangesOverlap { index }
+            | AatLookupNotSorted { index } => f("index", Uint(index)),
             UnknownLookupType { found } | ReservedBitsSet { found } => f("found", Uint(found)),
             CoverageIndexMismatch {
                 index,
@@ -1888,6 +1898,10 @@ impl fmt::Display for Kind {
             AatStrictValue { found } => {
                 write!(f, "value {found:#x} is rejected by a stricter validation level")
             }
+            AatLookupNotSorted { index } => write!(
+                f,
+                "lookup unit {index} is out of order or reversed; the binary search result depends on the implementation"
+            ),
             NameIdMissing { name_id } => {
                 write!(f, "name ID {name_id} is not in the name table or not allowed here")
             }

@@ -45,7 +45,8 @@
 - AATの表の検証器（[ADR 0192](../adr/0192-aat-table-validators-and-gxvalid.md)）は、`sofel_read::aat_validate` の `feat`、`bsln`、`trak`、`just`、`mort`、`morx`、`kern`、`opbd`、`prop`、`lcar` と、`kerx::validate` である。
   `feat` から `lcar` までの10は、FreeTypeのgxvalidが既定の水準で拒むものを `Error` に、より厳しい水準だけで拒むものを `Warning` にする。
   `Error` にするのは、表に収まらない読み取り（`truncated`）、未知の版と形式、gxvalidが許さない値（`aat_invalid_value`）、`name` の表に無いか範囲の外の名前ID（`name_id_missing`）、輪郭の点の数以上の制御点（`control_point_out_of_range`）、重なる部分（`subtables_overlap`）である。
-  `Warning` にするのは、グリフの数を超えるグリフID（0xFFFFを除く。`glyph_id_out_of_range`）と、lookupの二分探索の見出しの不一致、範囲や設定の並びの乱れ、Appleの機能の登録との食い違い、行の頭を指さない状態の移り先（`aat_strict_value`）である。
+  `Warning` にするのは、グリフの数を超えるグリフID（0xFFFFを除く。`glyph_id_out_of_range`）と、lookupの二分探索の見出しの不一致、機能と設定の並びの乱れ、Appleの機能の登録との食い違い、行の頭を指さない状態の移り先（`aat_strict_value`）と、並びの乱れたlookupの行（`aat_lookup_not_sorted`）である。
+  並びの乱れたlookupの行は、形式2と4で、lastGlyphが前の行のlastGlyphとfirstGlyphの大きいほうより小さい行か、lastGlyphがfirstGlyphより小さい逆さの区間の行と、形式6で、グリフが前の行のグリフより小さい行である。検証器は、その行の位置に、行の番号（0から数える）を持つ `aat_lookup_not_sorted` を、一つの行に一つだけ報告する（[ADR 0228](../adr/0228-report-unsorted-aat-lookup-segments-as-a-warning.md)）。sofelとHarfBuzzは二分探索の中点の取り方が違い、このlookupでは違う行を引きうるが、sofelは決まった結果で描くので、描画できる表は`Error`にせず`Warning`とする持ち主の方針により、`Warning`とする。
   lookupは形式0、2、4、6、8を読み、gxvalidと同じく、逆順の範囲は入れかえて読み、終わりの印（0xFFFF）を飛ばす。
   状態表は、gxvalidと同じく、クラス、状態、項目を先頭から順に調べ、状態の移り先はたどらない。
   このため、自分を指す状態表でも止まる。

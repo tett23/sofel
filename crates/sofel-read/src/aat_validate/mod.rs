@@ -4,7 +4,9 @@
 //!
 //! Each validator reports an `Error` for what gxvalid rejects at its
 //! default level, and an `Warning` ([`Kind::AatStrictValue`] or
-//! [`Kind::GlyphIdOutOfRange`]) for what only its stricter levels reject.
+//! [`Kind::GlyphIdOutOfRange`]) for what only its stricter levels reject;
+//! an AAT lookup unit out of order gets [`Kind::AatLookupNotSorted`]
+//! (root ADR 0228).
 //! Checks that are mistakes of gxvalid are not copied; the conformance
 //! test lists them. The work of each table is bounded by a budget that
 //! grows with its length.

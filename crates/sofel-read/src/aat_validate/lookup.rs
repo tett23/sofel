@@ -185,9 +185,9 @@ fn segments(
     }
     let mut p = body.checked_add(10)?;
     let mut previous: u16 = 0;
-    for _ in 0..units {
+    for index in 0..units {
         p = if format == 6 {
-            single(data, p, limit, face, &mut previous, sink, value)?
+            single(data, p, limit, face, index, &mut previous, sink, value)?
         } else {
             segment(
                 data,
@@ -197,6 +197,7 @@ fn segments(
                 format,
                 face,
                 fmt4,
+                index,
                 &mut previous,
                 sink,
                 value,
@@ -222,12 +223,14 @@ fn segments(
     Some(p)
 }
 
-/// One unit of format 6; returns the position after it.
+/// One unit of format 6, the unit `index`; returns the position after it.
+#[allow(clippy::too_many_arguments)]
 fn single(
     data: &[u8],
     p: usize,
     limit: usize,
     face: &AatFace<'_>,
+    index: u16,
     previous: &mut u16,
     sink: &mut Sink<'_>,
     value: &mut Value<'_>,
@@ -239,10 +242,12 @@ fn single(
     let v = be::u16_at(data, p.checked_add(2)?)?;
     sink.glyph(p, glyph, face);
     if *previous > glyph {
+        // Root ADR 0228: the binary search result depends on the
+        // implementation.
         sink.emit(
             p,
-            Kind::AatStrictValue {
-                found: u32::from(glyph),
+            Kind::AatLookupNotSorted {
+                index: u32::from(index),
             },
         );
     }
@@ -253,7 +258,8 @@ fn single(
     p.checked_add(4)
 }
 
-/// One segment of format 2 or 4; returns the position after it.
+/// One segment of format 2 or 4, the unit `index`; returns the position
+/// after it.
 #[allow(clippy::too_many_arguments)]
 fn segment(
     data: &[u8],
@@ -263,6 +269,7 @@ fn segment(
     format: u16,
     face: &AatFace<'_>,
     fmt4: Fmt4,
+    index: u16,
     previous: &mut u16,
     sink: &mut Sink<'_>,
     value: &mut Value<'_>,
@@ -274,22 +281,19 @@ fn segment(
     let mut first = be::u16_at(data, p.checked_add(2)?)?;
     sink.glyph(p, first, face);
     sink.glyph(p, last, face);
-    if last < *previous {
+    // Root ADR 0228: a segment below the one before it, or reversed, gets
+    // one report, as the binary search result depends on the
+    // implementation.
+    if last < *previous || last < first {
         sink.emit(
             p,
-            Kind::AatStrictValue {
-                found: u32::from(last),
+            Kind::AatLookupNotSorted {
+                index: u32::from(index),
             },
         );
     }
     if last < first {
         // gxvalid's default level swaps a reversed segment.
-        sink.emit(
-            p,
-            Kind::AatStrictValue {
-                found: u32::from(last),
-            },
-        );
         core::mem::swap(&mut first, &mut last);
     }
     *previous = last;
