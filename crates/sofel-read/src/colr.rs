@@ -334,7 +334,9 @@ impl<'a> Colr<'a> {
 /// the ItemVariationStore opens, also the `varIndexBase` values of the
 /// paints the lists reach, of their color stops and of every format 2
 /// clip box whose rows (through the DeltaSetIndexMap) the store does not
-/// have ([`Kind::MissingVariationRow`], Warning, root ADR 0221).
+/// have ([`Kind::MissingVariationRow`], Warning, root ADR 0221), and
+/// those a DeltaSetIndexMap maps to a row without a store
+/// ([`Kind::VariationIndexWithoutStore`], Warning, root ADR 0225).
 pub fn validate(
     data: &[u8],
     num_glyphs: Option<u32>,
@@ -913,29 +915,34 @@ impl<'a> Colr<'a> {
 
 /// The rows of the ItemVariationStore that `varIndexBase` values refer
 /// to, through the DeltaSetIndexMap when it opens and is not empty (root
-/// ADR 0221).
+/// ADR 0221). Without a store (offset 0), the rows are those of a
+/// DeltaSetIndexMap that opens, none of which a store has (root ADR
+/// 0225).
 struct VarRows<'a> {
-    store: crate::item_variation::ItemVariationStore<'a>,
+    store: Option<crate::item_variation::ItemVariationStore<'a>>,
     map: Option<crate::delta_set_index_map::DeltaSetIndexMap<'a>>,
 }
 
 impl<'a> VarRows<'a> {
-    /// The rows of `colr`'s store; `None` when its offset is 0 or it does
-    /// not open.
+    /// The rows of `colr`'s store; `None` when the store's offset is not 0
+    /// and it does not open, or when its offset is 0 and the
+    /// DeltaSetIndexMap's offset is 0 or the map does not open.
     fn new(colr: &Colr<'a>) -> Option<VarRows<'a>> {
-        let store = colr.variation_store().ok().flatten()?;
-        let map = colr
-            .var_index_map()
-            .ok()
-            .flatten()
-            .filter(|m| !m.is_empty());
+        let map = colr.var_index_map();
+        let (store, map) = match colr.variation_store() {
+            Ok(Some(store)) => (Some(store), map.ok().flatten()),
+            Ok(None) => (None, Some(map.ok().flatten()?)),
+            Err(_) => return None,
+        };
+        let map = map.filter(|m| !m.is_empty());
         Some(VarRows { store, map })
     }
 
-    /// Reports [`Kind::MissingVariationRow`] at `at`, the field of
-    /// `base`, for each of the `n` indices from `base` (below
-    /// 0xFFFFFFFF) whose row, once mapped, is not 0xFFFFFFFF and is
-    /// missing. The counts `n` are those of sofel's subsetting.
+    /// Reports, at `at`, the field of `base`, for each of the `n` indices
+    /// from `base` (below 0xFFFFFFFF) whose row, once mapped, is not
+    /// 0xFFFFFFFF: [`Kind::MissingVariationRow`] when the store does not
+    /// have it, or [`Kind::VariationIndexWithoutStore`] when there is no
+    /// store. The counts `n` are those of sofel's subsetting.
     fn check(&self, emit: &mut dyn FnMut(usize, Kind), at: usize, base: Option<u32>, n: u32) {
         let Some(base) = base.filter(|&b| b != u32::MAX) else {
             return;
@@ -946,8 +953,15 @@ impl<'a> VarRows<'a> {
             };
             let row = self.map.map_or(index, |m| m.map(index));
             let (outer, inner) = (row >> 16, row & 0xFFFF);
-            if row != u32::MAX && crate::item_variation::is_missing_row(&self.store, outer, inner) {
-                emit(at, Kind::MissingVariationRow { outer, inner });
+            if row == u32::MAX {
+                continue;
+            }
+            match &self.store {
+                Some(store) if crate::item_variation::is_missing_row(store, outer, inner) => {
+                    emit(at, Kind::MissingVariationRow { outer, inner });
+                }
+                Some(_) => {}
+                None => emit(at, Kind::VariationIndexWithoutStore { outer, inner }),
             }
         }
     }

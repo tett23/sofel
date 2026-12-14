@@ -89,7 +89,7 @@ sofel は検証器を通らない出力を作らないからである。
 今の認めた違いは、次の七つである。
 
 - `upstream:varstore-encoding-order`：すべての軸を既定の値に固定し、元のフォントが `GDEF` を持ち、二つの出力が `GDEF` と `GPOS` だけで違う。サブセット化だけに効く。
-- `warning:warned_variation_reference`：元のフォントに、[ADR 0221](../adr/0221-report-missing-variation-rows-and-broken-varc-stores.md) が足した `Warning` の種類の診断がある。サブセット化とシェーピングの両方に効き、結果が違うときに比べない。これらの壊れでは、sofel のサブセット化は `Malformed` を返しうるが、HarfBuzz は壊れた部分を黙って捨てるか、表を拒むからである。
+- `warning:warned_variation_reference`：元のフォントに、[ADR 0221](../adr/0221-report-missing-variation-rows-and-broken-varc-stores.md) が足した `Warning` の種類か、[ADR 0225](../adr/0225-report-colr-variation-indices-without-a-store.md) が足した `variation_index_without_store` の診断がある。サブセット化とシェーピングの両方に効き、結果が違うときに比べない。これらの壊れでは、sofel のサブセット化は `Malformed` を返しうるが、HarfBuzz は壊れた部分を黙って捨てるか、表を拒むからである。
 - `warning:gvar_glyph_count_below_num_glyphs`：元のフォントに検証器の `gvar_glyph_count_below_num_glyphs` があれば、サブセット化を比べない（[ADR 0222](../adr/0222-report-gvar-glyph-count-below-num-glyphs-as-a-warning.md)）。シェーピングは比べる。
 - `warning:null_ligature_offset`：元のフォントに検証器の `null_ligature_offset` があれば、サブセット化を比べない（[ADR 0224](../adr/0224-report-null-ligature-offsets-as-a-warning.md)）。シェーピングは比べる。
 - `warning:seg_count_odd`：元のフォントに検証器の `seg_count_odd`（cmap の形式 4 の副表の segCountX2 が奇数）があれば、サブセット化を比べず、シェーピングの違いも報告しない（[ADR 0229](../adr/0229-skip-odd-cmap-segcountx2-in-differential-fuzz.md)）。sofel は segCountX2 を 2 で割った切り捨てを区間の数として読むが、HarfBuzz は副表の検査で segCountX2 をそのまま使って配列の長さを求め、表に足りなければ cmap を拒むからである。`allowed_source_difference` は、この種類を、`warning:unsorted_table_directory` の条件の次に、ほかの種類よりも先に調べる（[ADR 0230](../adr/0230-check-unsorted-table-directories-before-odd-segcountx2.md)）。

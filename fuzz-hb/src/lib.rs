@@ -75,9 +75,11 @@ pub enum Allowed {
     /// `warning:warned_variation_reference`: the source font has a
     /// validator `Warning` of a kind that root ADR 0221 adds (a variation
     /// index to a missing row, or a broken VARC store, INDEX or
-    /// Coverage). sofel's subsetting fails on these as root ADR 0109 and
-    /// ADR 0111 decide, while HarfBuzz drops or rejects them, so any
-    /// difference of subsetting or shaping is allowed.
+    /// Coverage) or that root ADR 0225 adds (a COLR DeltaSetIndexMap
+    /// that maps to a row while the COLR has no ItemVariationStore).
+    /// sofel's subsetting fails on these as root ADR 0109 and ADR 0111
+    /// decide, while HarfBuzz drops or rejects them, so any difference
+    /// of subsetting or shaping is allowed.
     WarnedVariationReference,
     /// `warning:gvar_glyph_count_below_num_glyphs`: the glyphCount of gvar
     /// or GVAR is below the number of glyphs; for the glyphs from
@@ -276,11 +278,13 @@ pub fn compare_subset_results(
     }
 }
 
-/// Whether `kind` is one of the `Warning` kinds of root ADR 0221.
-fn is_adr0221_warning(kind: &Kind) -> bool {
+/// Whether `kind` is one of the `Warning` kinds of a variation reference
+/// that root ADR 0221 and root ADR 0225 add.
+fn is_warned_variation_reference(kind: &Kind) -> bool {
     matches!(
         kind,
         Kind::MissingVariationRow { .. }
+            | Kind::VariationIndexWithoutStore { .. }
             | Kind::SparseRegionIndexOutOfRange { .. }
             | Kind::VarcIndexFirstOffsetNotOne { .. }
             | Kind::VarcIndexOffsetsNotSorted { .. }
@@ -377,7 +381,7 @@ pub fn allowed_source_difference(source: &Font<'_>) -> Option<Allowed> {
     if kinds.iter().any(|k| matches!(k, Kind::NullLigatureOffset)) {
         return Some(Allowed::NullLigatureOffset);
     }
-    if kinds.iter().any(is_adr0221_warning) {
+    if kinds.iter().any(is_warned_variation_reference) {
         return Some(Allowed::WarnedVariationReference);
     }
     kinds

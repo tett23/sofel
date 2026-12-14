@@ -101,3 +101,27 @@ HarfBuzz の二分の引きでは、`cmap`、`fvar`、`head`、`Vea\x07` が見�
 HarfBuzz の二分の引きでは、`head`、`hhea`、`hmtx`、`loca`、`DFF ` が見つからない（線形の引きでは番号 10 から 14）。
 検証器は、目録の Warning として `records_not_sorted`（番号 14、オフセット 236）だけを報告し、`Error` を報告しない。
 `tests/adr0218.rs` が、この目録の Warning と `Error` が無いことを確かめるのに、`fuzz-hb/tests/adr0218.rs` が、差分の fuzz がこのフォントを元の入力のテキスト `A` でも比べないことを確かめるのに使う（[root ADR 0218](../../../../docs/adr/0218-skip-unsorted-table-directories-in-differential-fuzz.md)）。
+
+## adr0225 の fuzz の入力（ファイルを置かない）
+
+`diff_subset` の fuzz の対象が 2026-12-14 に見つけた入力 `crash-8ef78bd91051a93d208225cabefc136c4159be43`（1006 バイト）から、先頭の 6 バイト `00 00 00 00 7f 5f` を除いたフォント（1000 バイト）である。
+fuzz の対象は、この 6 バイトを flags 0、グリフ 0 から 127、Unicode U+0020 から U+007F として読む。
+このフォントは、HarfBuzz のテストのフォント `test/api/fonts/colr-null-store-sentinel-map.ttf` と 17 バイトだけが違う。
+違うのは、OS/2 の 1 バイト（ファイルのオフセット 400、ulUnicodeRange4 の中）、name の文字列の 8 バイト（653 から 660）、COLR の DeltaSetIndexMap の項目 0 と 1 の 8 バイト（880 から 887）である。
+元のフォントのライセンスを確かめられないので、このフォントはファイルとして置かない。
+
+COLR は 768 バイト目から 152 バイトで、ItemVariationStore のオフセットは 0、DeltaSetIndexMap は COLR+108 にある（形式 0、`entryFormat` 0x3F、10 項目）。
+元のフォントでは 10 項目のすべてが 0xFFFFFFFF で、fuzz の入力では項目 0 が (256, 0)、項目 1 が (0, 364) を指す。
+テストは、`scripts/fetch-testdata.sh` が取得する固定版の元のフォントに、次の 8 バイトを書いて作る。
+
+| オフセット | 元の値 | 書く値 |
+| --- | --- | --- |
+| 880 から 883 | `ff ff ff ff` | `01 00 00 00`（項目 0、(256, 0)） |
+| 884 から 887 | `ff ff ff ff` | `00 00 01 6c`（項目 1、(0, 364)） |
+
+OS/2 と name の 9 バイトは、テストでは書かない。
+実装の時に元の入力を取得できず、その値が分からなかったからである。
+この 9 バイトは COLR の外にあり、COLR の確かめもサブセット化の COLR の扱いも読まない。
+
+`tests/adr0225.rs` が、検証器が COLR+60 に `variation_index_without_store` を二つ報告することを確かめるのに使う。
+`crates/sofel-subset/tests/adr0225.rs` が、サブセット化が今と同じく `Malformed` を返すことを、`fuzz-hb/tests/adr0225.rs` が、差分の fuzz がこのフォントの違いを比べないことを確かめるのに使う（[root ADR 0225](../../../../docs/adr/0225-report-colr-variation-indices-without-a-store.md)）。
