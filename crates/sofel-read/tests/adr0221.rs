@@ -1081,12 +1081,9 @@ fn adr0221_i8_no_record_read_by_drawing() {
 
 #[test]
 fn adr0221_i7_i8_fuzz_input_with_region_offsets_outside() {
-    let path = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/fuzz-inputs/adr0221-fuzz-varc-region-offsets.bin"
-    );
-    let data = std::fs::read(path).unwrap();
-    let diags = sfnt_diags(&data);
+    // Compiled in, so the test also runs without a file system (wasm32-wasip1).
+    let data = include_bytes!("fuzz-inputs/adr0221-fuzz-varc-region-offsets.bin");
+    let diags = sfnt_diags(data);
     assert!(
         diags
             .iter()

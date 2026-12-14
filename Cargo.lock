@@ -132,7 +132,6 @@ dependencies = [
  "sofel-pfr",
  "sofel-read",
  "sofel-type1",
- "sofel-write",
 ]
 
 [[package]]

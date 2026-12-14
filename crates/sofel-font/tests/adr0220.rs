@@ -6,7 +6,8 @@
 //! nothing; the encoding records are found by HarfBuzz's binary search
 //! in the order the table lists them.
 //!
-//! The fonts are built here with `sofel_write::build_sfnt`; the fuzz
+//! The fonts are built here with the test support's `sfnt` (tables in
+//! tag order); the fuzz
 //! inputs are in `tests/fuzz-inputs/` (see its README.md).
 
 #![allow(
@@ -24,7 +25,7 @@
 #[path = "../../sofel-read/tests/support/build.rs"]
 mod build;
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use build::{Buf, Os2Spec, Uvs, cmap2, cmap4, cmap8, cmap14_15, hhea, hmtx, maxp05, os2, seg};
 use sofel_font::read::cmap::{Cmap, Subtable};
@@ -193,8 +194,11 @@ impl Spec {
             add(b"glyf", &Some(glyf.clone()));
             add(b"loca", &Some(loca.clone()));
         }
-        let refs: Vec<(Tag, &[u8])> = tables.iter().map(|(t, d)| (*t, d.as_slice())).collect();
-        sofel_write::build_sfnt(&refs).unwrap()
+        tables.sort_by_key(|(t, _)| *t);
+        let tags: Vec<[u8; 4]> = tables.iter().map(|(t, _)| t.0).collect();
+        let refs: Vec<(&[u8; 4], Vec<u8>)> =
+            tags.iter().zip(tables).map(|(t, (_, d))| (t, d)).collect();
+        build::sfnt(&refs)
     }
 }
 
@@ -206,11 +210,30 @@ fn fuzz_font(input: &[u8]) -> &[u8] {
     &rest[..n.min(rest.len())]
 }
 
+/// The fuzz inputs are compiled in, so the tests also run where there is
+/// no file system (wasm32-wasip1).
 fn fuzz_input(name: &str) -> Vec<u8> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fuzz-inputs")
-        .join(name);
-    std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+    match name {
+        "adr0220-fuzz-cmap-version.bin" => {
+            include_bytes!("fuzz-inputs/adr0220-fuzz-cmap-version.bin").to_vec()
+        }
+        "adr0220-fuzz-unsorted-records.bin" => {
+            include_bytes!("fuzz-inputs/adr0220-fuzz-unsorted-records.bin").to_vec()
+        }
+        "adr0220-fuzz-head-magic.bin" => {
+            include_bytes!("fuzz-inputs/adr0220-fuzz-head-magic.bin").to_vec()
+        }
+        "adr0220-min-cmap-version.bin" => {
+            include_bytes!("fuzz-inputs/adr0220-min-cmap-version.bin").to_vec()
+        }
+        "adr0220-min-unsorted-records.bin" => {
+            include_bytes!("fuzz-inputs/adr0220-min-unsorted-records.bin").to_vec()
+        }
+        "adr0220-min-head-magic.bin" => {
+            include_bytes!("fuzz-inputs/adr0220-min-head-magic.bin").to_vec()
+        }
+        _ => panic!("unknown fuzz input {name}"),
+    }
 }
 
 /// A `diff_shape` input of `font` and the text "AB".
