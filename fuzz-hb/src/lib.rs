@@ -286,7 +286,8 @@ pub fn compare_subset_results(
 }
 
 /// Whether `kind` is one of the `Warning` kinds of a variation reference
-/// that root ADR 0221 and root ADR 0225 add.
+/// that root ADR 0221 and root ADR 0225 add, or the
+/// `varc_coverage_not_sorted` of root ADR 0231.
 fn is_warned_variation_reference(kind: &Kind) -> bool {
     matches!(
         kind,
@@ -296,6 +297,7 @@ fn is_warned_variation_reference(kind: &Kind) -> bool {
             | Kind::VarcIndexFirstOffsetNotOne { .. }
             | Kind::VarcIndexOffsetsNotSorted { .. }
             | Kind::VarcCoverageExceedsRecords { .. }
+            | Kind::VarcCoverageNotSorted { .. }
             | Kind::VarcStoreOutOfBounds { .. }
             | Kind::VarcDataSetUnknownFormat { .. }
     )

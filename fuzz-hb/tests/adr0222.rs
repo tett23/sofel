@@ -105,7 +105,13 @@ fn adr0222_i8_shape_still_compares_glyph_count_zero() {
 fn adr0222_i8_subset_still_compares_equal_counts() {
     let data = with_glyph_count(8);
     let font = Font::new(&data, 0).unwrap();
-    assert_eq!(allowed_source_difference(&font), None);
+    // Root ADR 0231: the fixture's VARC Coverage, [8193, 2, 4, 6], is not
+    // in ascending order, so the font falls under root ADR 0221's
+    // allowed difference, not under root ADR 0222's.
+    assert_eq!(
+        allowed_source_difference(&font),
+        Some(Allowed::WarnedVariationReference)
+    );
     assert_eq!(compare_subset(&data, &request()), Ok(Compared::Same));
     assert_eq!(compare_shape(&data, b"AB"), Ok(Compared::Same));
 }

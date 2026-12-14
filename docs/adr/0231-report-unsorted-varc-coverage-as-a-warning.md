@@ -1,6 +1,6 @@
 # ADR 0231: 昇順でない VARC の Coverage に、検証器は Warning を報告し、差分 fuzz は違いを比べない
 
-Status: accepted-pending
+Status: accepted
 
 ## 文脈
 

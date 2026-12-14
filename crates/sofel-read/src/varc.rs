@@ -14,7 +14,8 @@ pub const TAG: Tag = Tag::new(b"VARC");
 /// A table that [`Varc::new`] rejects is reported as `truncated`,
 /// `unknown_version` or `invalid_varc`, and nothing else. A table it
 /// opens is checked further (root ADR 0221): a Coverage that covers more
-/// glyphs than there are glyph records, INDEX offsets that do not start
+/// glyphs than there are glyph records, Coverage entries not above the
+/// one before them (root ADR 0231), INDEX offsets that do not start
 /// at 1 or go down, a MultiItemVariationStore whose regions, axes or data
 /// sets do not fit or whose data sets have another format than 1, and
 /// region indices not below the number of regions (all Warning); and the
@@ -113,6 +114,7 @@ impl<'a, 'r> Checker<'a, 'r> {
             };
             self.emit(at, kind);
         }
+        self.coverage_order(&varc.coverage);
         for field in [20, 16] {
             if let Some(at) = self.u32(field).filter(|&at| at != 0)
                 && let Some(index) = self.index_at(at)
@@ -125,6 +127,40 @@ impl<'a, 'r> Checker<'a, 'r> {
         };
         self.store(store);
         self.drawn_deltas(varc, store, covered.min(records));
+    }
+
+    /// Root ADR 0231: one `varc_coverage_not_sorted` at each glyph of a
+    /// format 1 Coverage, or each startGlyphID of a format 2 one, that is
+    /// not above the one before it.
+    fn coverage_order(&mut self, coverage: &Coverage<'_>) {
+        let size = match coverage.format() {
+            1 => 2,
+            2 => 6,
+            _ => return,
+        };
+        let n = coverage.num_records();
+        if !self.spend(n) {
+            return;
+        }
+        let Some(base) = self.u32(4) else {
+            return;
+        };
+        let glyphs = (0..n).map_while(|i| first_glyph(coverage, i));
+        let previous = (0..n).map_while(|i| first_glyph(coverage, i));
+        for (i, (g, p)) in glyphs.skip(1).zip(previous).enumerate() {
+            if g <= p {
+                let index = i.saturating_add(1);
+                let at = base
+                    .saturating_add(4)
+                    .saturating_add(index.saturating_mul(size));
+                self.emit(
+                    at,
+                    Kind::VarcCoverageNotSorted {
+                        index: to_u32(index),
+                    },
+                );
+            }
+        }
     }
 
     /// The number of glyphs the Coverage covers.
@@ -409,6 +445,15 @@ impl<'a, 'r> Checker<'a, 'r> {
             let relative = self.u32(field).filter(|&r| r != 0)?;
             (region.saturating_add(relative).saturating_add(8) > len).then_some(field)
         })
+    }
+}
+
+/// The glyph of entry `i` of a format 1 Coverage, or the startGlyphID of
+/// range `i` of a format 2 one.
+fn first_glyph(coverage: &Coverage<'_>, i: usize) -> Option<GlyphId> {
+    match coverage.format() {
+        1 => coverage.glyph(i),
+        _ => coverage.range(i).map(|(start, _, _)| start),
     }
 }
 
