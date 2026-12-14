@@ -11,6 +11,9 @@
     clippy::expect_used,
     clippy::panic
 )]
+// wasm32-wasip1 runs these tests without a preopened directory, so the
+// tests that read the committed fuzz inputs are left out there.
+#![cfg_attr(target_os = "wasi", allow(unused_imports, dead_code))]
 
 #[allow(dead_code)]
 #[path = "../../sofel-read/tests/support/build.rs"]
@@ -170,6 +173,9 @@ fn adr0232_i1_same_kind_and_table_sorts_by_offset() {
 }
 
 fn fuzz_inputs() -> Vec<(String, Vec<u8>)> {
+    if cfg!(target_os = "wasi") {
+        return Vec::new();
+    }
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../sofel-read/tests/fuzz-inputs");
     let mut files: Vec<_> = std::fs::read_dir(&dir)
         .unwrap()
@@ -208,6 +214,7 @@ fn render(name: &str, diagnostics: &[FontDiagnostic]) -> String {
 }
 
 #[test]
+#[cfg(not(target_os = "wasi"))]
 fn adr0232_i1_i2_fuzz_inputs_match_expected() {
     let mut actual = String::new();
     for (name, bytes) in fuzz_inputs() {

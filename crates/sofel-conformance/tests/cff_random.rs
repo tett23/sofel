@@ -171,7 +171,12 @@ fn adr0082_i5_cff_faces_validate_as_before() {
     let before =
         std::fs::read_to_string(paths::conformance_file("cff-validate-before-adr0082.jsonl"))
             .unwrap();
-    let (a, b): (Vec<&str>, Vec<&str>) = (before.lines().collect(), now.lines().collect());
+    // docs/adr/0232-sort-validation-diagnostics-by-kind-name-first.md
+    // changed the order of the diagnostics but not the diagnostics, and its
+    // own tests check the order, so the lines are compared as sorted lists.
+    let (mut a, mut b): (Vec<&str>, Vec<&str>) = (before.lines().collect(), now.lines().collect());
+    a.sort_unstable();
+    b.sort_unstable();
     let differ: Vec<String> = a
         .iter()
         .zip(&b)

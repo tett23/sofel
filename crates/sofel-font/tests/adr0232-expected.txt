@@ -21,6 +21,7 @@ adr0222-gvar-glyph-count-zero.bin: checksum_mismatch: sfnt+0x5c: warning: checks
 adr0222-gvar-glyph-count-zero.bin: gvar_glyph_count_below_num_glyphs: gvar+0xc: warning: gvar has variation data for 0 glyphs, but maxp has 8; glyphs from 0 are not varied
 adr0222-gvar-glyph-count-zero.bin: records_not_sorted: name+0x2a: warning: record 3 is not in ascending order
 adr0222-gvar-glyph-count-zero.bin: records_not_sorted: name+0xa2: warning: record 13 is not in ascending order
+adr0222-gvar-glyph-count-zero.bin: varc_coverage_not_sorted: VARC+0x1e: warning: coverage entry 1 is not above the previous one; glyphs after it may not find their records
 adr0224-gsub-null-ligature-offset.bin: checksum_mismatch: sfnt+0x1c: warning: checksum 0xb104b408 does not match the computed 0xb104b404
 adr0224-gsub-null-ligature-offset.bin: null_ligature_offset: GSUB+0x42: warning: a ligature offset is null; HarfBuzz reads it as a ligature of no components
 adr0226-gsub-repeated-script-tags.bin: bad_magic_number: head+0xc: warning: magic number is 0x47676c79, expected 0x5f0f3cf5
@@ -64,3 +65,5 @@ adr0228-morx-unsorted-lookup.bin: glyph_id_out_of_range: morx+0x42: warning: gly
 adr0229-cmap-odd-segcountx2.bin: checksum_mismatch: sfnt+0x3c: warning: checksum 0x000c00c3 does not match the computed 0x000c00c4
 adr0229-cmap-odd-segcountx2.bin: seg_count_odd: cmap+0x1a: warning: segCountX2 5 is odd
 adr0229-cmap-odd-segcountx2.bin: seg_count_odd: cmap+0x1a: warning: segCountX2 5 is odd
+adr0231-varc-coverage-not-sorted.bin: checksum_mismatch: sfnt+0xc: warning: checksum 0x6e6bb55c does not match the computed 0x6f41b55c
+adr0231-varc-coverage-not-sorted.bin: varc_coverage_not_sorted: VARC+0x22: warning: coverage entry 3 is not above the previous one; glyphs after it may not find their records
