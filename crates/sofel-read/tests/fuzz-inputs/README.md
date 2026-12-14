@@ -51,3 +51,12 @@ LigatureSubst（GSUB のオフセット 56）の LigatureSet（オフセット 6
 `diff_subset` に渡すときの先頭の 6 バイトは `00 00 00 00 7f 60` で、fuzz の対象はこれを flags 0、グリフ 0 から 127、Unicode U+0020 から U+0080 として読む。
 `tests/adr0224.rs` が、検証器が `null_ligature_offset` の `Warning` を報告することを確かめるのに使う。
 `crates/sofel-subset/tests/adr0224.rs` が、サブセット化の出力が変わらないことを、`fuzz-hb/tests/adr0224.rs` が、差分の fuzz がこのフォントのサブセット化を比べず、シェーピングは比べることを確かめるのに使う（[root ADR 0224](../../../../docs/adr/0224-report-null-ligature-offsets-as-a-warning.md)）。
+
+## adr0229-cmap-odd-segcountx2.bin
+
+定期の fuzz の実行 [49248959530](https://github.com/tett23/sofel/actions/runs/49248959530) で、差分の fuzz の `diff_subset` の対象が見つけた入力（`crash-0f226cd57777b8ac2342b442d7267d29c89e767e`、1574 バイト）から、先頭の 6 バイトの設定を除いたフォント（1568 バイト）である。
+元の入力の Base64 は 1 KB を越えるので、このファイルを入力の記録とする。
+除いた 6 バイトは `00 00 00 00 7f 5f` で、fuzz の対象はこれを flags 0、グリフ 0 から 127、Unicode U+0020 から U+007F として読む。
+cmap（52 バイト）の二つの記録は、どちらもオフセット 20 の形式 4 の副表（長さ 32 バイト）を指し、その segCountX2 は 5（奇数）である。
+シェーピングの入力（ADR の「組み立てた入力」）は、長さ `06 20`（1568）、読まれない 1 バイト `00`、このフォント、18 バイトのテキスト `20 21 22 23 24 25 26 41 42 43 61 62 63 30 31 32 33 7f`、終わりの `00` をつないで作る。
+`fuzz-hb/tests/adr0229.rs` が、差分の fuzz がこのフォントのサブセット化を比べず、シェーピングの違いを報告しないことと、先頭の 6 バイトとこのファイルをつないだ元の入力を `check_diff_subset` に、組み立てた入力を `check_diff_shape` に渡しても panic しないことを確かめるのに使う（[root ADR 0229](../../../../docs/adr/0229-skip-odd-cmap-segcountx2-in-differential-fuzz.md)）。
