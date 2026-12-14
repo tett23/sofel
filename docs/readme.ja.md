@@ -485,7 +485,7 @@ mv "$TMPDIR"/records/bench-record-*/*.md docs/benchmarks/
 - 共通のフェイスの入口：`face`（`FaceData` で開いた sfnt、Type 1、ビットマップなどの面を `render_face` と `draw_face_outline` で描く。[ADR 0184](adr/0184-fuzz-limits-seeds-and-dictionaries.md)）。
 - 直接は届かなかった入口：`validate`（`sofel_validate::validate_with_limit` でコンテナの展開から全形式の検証まで。種は `face` と同じ）、`cvar`（`apply_cvar_hb`）、`attach`（Type 1 のフェイスに付ける AFM と PFM）、`text`（軸の設定、軸の範囲、用字系のタグ、コマンドラインの引数の解析）（[ADR 0203](adr/0203-fuzz-uncovered-entry-points.md)）。
 
-`hint` と `type1` は、まだ実装していない [ADR 0175](adr/0175-bound-autohint-cmap-mappings.md) の実装の後に CI に加える（[ADR 0177](adr/0177-fuzz-targets-for-untrusted-paths.md)）。それまでは、手元でだけ動かす。
+CI は、変更ごとの実行でも定期の実行でも、39個の対象をすべて動かす（[ADR 0177](adr/0177-fuzz-targets-for-untrusted-paths.md)）。
 
 対象は、手元でも CI でも `fuzz/run.sh [--seeds] <対象> <秒>` で動かす（[ADR 0184](adr/0184-fuzz-limits-seeds-and-dictionaries.md)、[ADR 0186](adr/0186-fuzz-default-rss-limit-and-per-change-artifacts.md)）。このスクリプトは、すべての対象に同じ資源の上限（`-timeout=10`、`-rss_limit_mb=2048`、`-malloc_limit_mb=256`、`-max_len=20000`）と、対象ごとの `fuzz/dict/` の辞書を渡す。新しい入力は `fuzz/corpus/<対象>` に、失敗した入力は `fuzz/artifacts/<対象>` に書く。どちらのディレクトリもリポジトリに足さない。CI では、変更ごとの実行でも定期の実行でも、失敗した入力を成果物 `fuzz-artifacts-<対象>` に残す。
 
