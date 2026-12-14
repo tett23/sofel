@@ -60,3 +60,12 @@ LigatureSubst（GSUB のオフセット 56）の LigatureSet（オフセット 6
 cmap（52 バイト）の二つの記録は、どちらもオフセット 20 の形式 4 の副表（長さ 32 バイト）を指し、その segCountX2 は 5（奇数）である。
 シェーピングの入力（ADR の「組み立てた入力」）は、長さ `06 20`（1568）、読まれない 1 バイト `00`、このフォント、18 バイトのテキスト `20 21 22 23 24 25 26 41 42 43 61 62 63 30 31 32 33 7f`、終わりの `00` をつないで作る。
 `fuzz-hb/tests/adr0229.rs` が、差分の fuzz がこのフォントのサブセット化を比べず、シェーピングの違いを報告しないことと、先頭の 6 バイトとこのファイルをつないだ元の入力を `check_diff_subset` に、組み立てた入力を `check_diff_shape` に渡しても panic しないことを確かめるのに使う（[root ADR 0229](../../../../docs/adr/0229-skip-odd-cmap-segcountx2-in-differential-fuzz.md)）。
+
+## adr0228-morx-unsorted-lookup.bin
+
+差分の fuzz の `diff_shape` の対象が、定期の fuzz の実行 49248959530 で見つけた入力（`crash-de1a99a4b261823df8e6e2a6ad3b2545b28d4263`、3149 バイト）から、フォントの部分を取り出したもの（340 バイト）である。
+除いた前の 3 バイトは `01 54 00` で、fuzz の対象は先頭の 2 バイトをフォントの長さ 340 バイトとして読み、3 バイト目を読み飛ばす。
+除いた後ろの 2806 バイトは、テキスト `12 4f 53 2f 32 45 41 46`、それを終える `00`、読まれない 2797 バイトである。
+このフォントの morx は、noncontextual の副表を一つ持ち、その lookup（形式 2、nUnits 4）の番号 1 の行（morx+0x36）は前の行より小さく、番号 3 の行（morx+0x42）は逆さの区間である。
+`tests/adr0228.rs` が、検証器がこの二つの行に `aat_lookup_not_sorted` の `Warning` を報告することを確かめるのに使う。
+`fuzz-hb/tests/adr0228.rs` が、前の 3 バイト、このファイル、テキストと終わりの `00` をつないだ入力で、差分の fuzz がシェーピングの違いを認めることを確かめるのに使う（[root ADR 0228](../../../../docs/adr/0228-report-unsorted-aat-lookup-segments-as-a-warning.md)）。

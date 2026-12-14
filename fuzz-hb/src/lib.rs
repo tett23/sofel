@@ -94,6 +94,12 @@ pub enum Allowed {
     /// segments (root ADR 0229). Subsetting is not compared, and a
     /// difference of shaping is allowed.
     OddSegCountX2,
+    /// `warning:aat_lookup_not_sorted`: an AAT lookup has a unit out of
+    /// order or reversed; sofel's and HarfBuzz's binary searches take
+    /// their midpoints differently and may find different units (root
+    /// ADR 0228). A difference of shaping is allowed; subsetting is
+    /// compared.
+    UnsortedAatLookup,
 }
 
 /// What to subset: HarfBuzz's flags, whether to pin every axis to its
@@ -328,7 +334,7 @@ pub fn allowed_subset_difference(
 /// root ADR 0229's, which skips subsetting and a difference of shaping,
 /// first; then root ADR 0222's and ADR 0224's, which skip subsetting,
 /// before root ADR 0221's, which skips a difference of subsetting or
-/// shaping.
+/// shaping, before root ADR 0228's, which skips a difference of shaping.
 pub fn allowed_source_difference(source: &Font<'_>) -> Option<Allowed> {
     let mut kinds = Vec::new();
     validate::sfnt(&source.sfnt(), &mut |d| {
@@ -348,10 +354,13 @@ pub fn allowed_source_difference(source: &Font<'_>) -> Option<Allowed> {
     if kinds.iter().any(|k| matches!(k, Kind::NullLigatureOffset)) {
         return Some(Allowed::NullLigatureOffset);
     }
+    if kinds.iter().any(is_adr0221_warning) {
+        return Some(Allowed::WarnedVariationReference);
+    }
     kinds
         .iter()
-        .any(is_adr0221_warning)
-        .then_some(Allowed::WarnedVariationReference)
+        .any(|k| matches!(k, Kind::AatLookupNotSorted { .. }))
+        .then_some(Allowed::UnsortedAatLookup)
 }
 
 /// A shaped glyph: its id, its cluster and its four positions.
@@ -467,7 +476,7 @@ pub fn compare_shape(data: &[u8], text: &[u8]) -> Result<Compared, Mismatch> {
 /// The part of [`compare_shape`] that compares the two glyph runs of
 /// shaping with `source`: [`compare_shaped`], and a difference skipped
 /// when [`allowed_source_difference`] allows it (root ADR 0221 and ADR
-/// 0229).
+/// 0228 and ADR 0229).
 pub fn compare_shape_results(
     source: &Font<'_>,
     ours: &[Glyph],
@@ -477,7 +486,11 @@ pub fn compare_shape_results(
         Err(_)
             if matches!(
                 allowed_source_difference(source),
-                Some(Allowed::WarnedVariationReference | Allowed::OddSegCountX2)
+                Some(
+                    Allowed::WarnedVariationReference
+                        | Allowed::OddSegCountX2
+                        | Allowed::UnsortedAatLookup
+                )
             ) =>
         {
             Ok(Compared::Skipped)
