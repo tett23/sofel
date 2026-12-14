@@ -210,7 +210,11 @@ fn adr0195_i1_glyf_wide_record_outside_file_leaves_no_head() {
 
 #[test]
 fn adr0195_i1_i3_readable_glyf_writes_head() {
-    let font = sfnt(&sample_tables_with_glyf());
+    // A glyf of one byte: subsetting a glyf of length 0 is `Malformed`
+    // (root ADR 0223).
+    let mut t = sample_tables_with_glyf();
+    t.iter_mut().find(|(t, _)| *t == b"glyf").unwrap().1 = vec![0];
+    let font = sfnt(&t);
     let out = subset(&Font::new(&font, 0).unwrap(), &glyphs()).unwrap();
     let head = output_head(&out).unwrap();
     assert_eq!(loc_format(&head), loca_format_of(&out));
