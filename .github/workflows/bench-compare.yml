@@ -3,6 +3,10 @@ name: Benchmark comparison
 # docs/adr/0187: measure two revisions alternately in one job, and write one
 # record that compares them. Started by hand only; the record is uploaded as
 # an artifact and imported into docs/benchmarks/ by pull request.
+# docs/adr/0233: with a condition, the rows of the record that miss it
+# (scripts/bench-verdict.sh) go to the report job, which opens or comments
+# on a ci-failure issue through bin/report-ci-failure of tett23/dotfiles
+# (dotfiles ADR 0166).
 on:
   workflow_dispatch:
     inputs:
@@ -50,6 +54,17 @@ on:
         default: ubuntu-24.04-arm
         type: choice
         options: [ubuntu-24.04-arm, macos-latest, ubuntu-24.04]
+      condition:
+        description: "Acceptance condition compared, as ADR 0165 A2 (empty: the record only)"
+        required: false
+        default: ""
+        type: string
+      expect:
+        description: "What B must be against A for the condition"
+        required: false
+        default: not-longer
+        type: choice
+        options: [not-longer, shorter]
 
 permissions:
   contents: read
@@ -147,8 +162,72 @@ jobs:
             *) runner=unknown ;;
           esac
           printf 'runner=%s\n' "$runner" >> "$GITHUB_OUTPUT"
+          printf 'record=%s\n' "$file" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: bench-compare-${{ inputs.harness }}-${{ steps.record.outputs.runner }}
           path: ${{ runner.temp }}/bench-compare
           if-no-files-found: error
+      # docs/adr/0233: the rows that miss the condition, after one line
+      # naming the comparison; an empty file when the condition holds.
+      - name: Judge the record against the condition
+        if: ${{ !cancelled() && inputs.condition != '' }}
+        env:
+          RECORD: ${{ steps.record.outputs.record }}
+          EXPECT: ${{ inputs.expect }}
+          SUBJECT: ${{ inputs.subject }}
+          BASE: ${{ inputs.base }}
+          HEAD: ${{ inputs.head }}
+          FILTER: ${{ inputs.filter }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/bench-verdict"
+          out=$RUNNER_TEMP/bench-verdict/verdict.txt
+          rows=$(sh scripts/bench-verdict.sh "$RECORD" "$EXPECT")
+          if [ -n "$rows" ]; then
+            printf '比較: subject=%s, base=%s, head=%s, filter=%s, expect=%s\n%s\n' "$SUBJECT" "$BASE" "$HEAD" "$FILTER" "$EXPECT" "$rows" > "$out"
+          else
+            : > "$out"
+          fi
+      - if: ${{ !cancelled() && inputs.condition != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bench-verdict
+          path: ${{ runner.temp }}/bench-verdict/verdict.txt
+          if-no-files-found: error
+
+  # docs/adr/0233: report the rows that miss the condition. No build or
+  # benchmark of sofel runs here.
+  report:
+    needs: compare
+    if: ${{ !cancelled() && inputs.condition != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: tett23/dotfiles
+          ref: DOTFILES_REF_PLACEHOLDER
+          path: .ci-tools
+          persist-credentials: false
+      # No artifact when the compare job left no result; the next step
+      # reports that instead.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with:
+          name: bench-verdict
+          path: ${{ runner.temp }}/bench-verdict
+      - name: Report the rows that miss the condition
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          CONDITION: ${{ inputs.condition }}
+        run: |
+          file=$RUNNER_TEMP/bench-verdict/verdict.txt
+          if [ ! -f "$file" ]; then
+            mkdir -p "$RUNNER_TEMP/bench-verdict"
+            printf '比較のジョブが結果を残さなかった\n' > "$file"
+          fi
+          sh .ci-tools/bin/report-ci-failure bench "$CONDITION" "$file"
