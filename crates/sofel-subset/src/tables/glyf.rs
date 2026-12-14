@@ -501,6 +501,12 @@ pub(crate) fn subset(
     s: &mut Serializer,
     tables: &mut Tables,
 ) -> Result<bool, SubsetError> {
+    // `hb_blob_create_sub_blob` gives the empty blob for a table of length
+    // 0, and `_hb_subset_table` fails on it before `glyf::subset` runs
+    // (root ADR 0223).
+    if font.table(tag).is_some_and(<[u8]>::is_empty) {
+        return Err(SubsetError::Malformed { tag });
+    }
     let accel = GlyfAccel::new(font);
     let extended = font.table(GLYF_WIDE).is_some_and(|g| !g.is_empty())
         && font.table(LOCA_WIDE).is_some_and(|l| !l.is_empty());

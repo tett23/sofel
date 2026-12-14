@@ -548,6 +548,16 @@ pub enum Kind {
         /// The expected value.
         expected: u32,
     },
+    /// A gvar or GVAR whose glyphCount is below the number of glyphs:
+    /// HarfBuzz reads the offsets of the glyphs from glyphCount on beyond
+    /// what the table declares, and sofel does not vary them (root
+    /// ADR 0222).
+    GvarGlyphCountBelowNumGlyphs {
+        /// glyphCount.
+        found: u32,
+        /// The number of glyphs of maxp (or MAXP).
+        expected: u32,
+    },
     /// A charset SID beyond the String INDEX.
     SidOutOfRange {
         /// The glyph id.
@@ -673,6 +683,9 @@ pub enum Kind {
     /// A sequence context with no input glyphs, or a ligature of no
     /// components.
     EmptyInputSequence,
+    /// A null Ligature offset of a LigatureSet, which HarfBuzz reads as a
+    /// ligature of no components and sofel skips (root ADR 0224).
+    NullLigatureOffset,
     /// Reserved bits of a flag field are set (lookup flags, ValueFormat).
     ReservedBitsSet {
         /// The value found.
@@ -985,6 +998,8 @@ impl Kind {
             | OperatorNotAllowed { .. }
             | DuplicateOperator { .. }
             | GlyphCountMismatch { .. }
+            | GvarGlyphCountBelowNumGlyphs { .. }
+            | NullLigatureOffset
             | SidOutOfRange { .. }
             | FdSelectFormat4
             | UnknownCharStringOperator { .. }
@@ -1104,6 +1119,7 @@ impl Kind {
             OperatorNotAllowed { .. } => "operator_not_allowed",
             DuplicateOperator { .. } => "duplicate_operator",
             GlyphCountMismatch { .. } => "glyph_count_mismatch",
+            GvarGlyphCountBelowNumGlyphs { .. } => "gvar_glyph_count_below_num_glyphs",
             SidOutOfRange { .. } => "sid_out_of_range",
             FdSelectFormat4 => "fd_select_format4",
             UnknownCharStringOperator { .. } => "unknown_char_string_operator",
@@ -1123,6 +1139,7 @@ impl Kind {
             ExtensionTypeMismatch { .. } => "extension_type_mismatch",
             NestedExtension => "nested_extension",
             EmptyInputSequence => "empty_input_sequence",
+            NullLigatureOffset => "null_ligature_offset",
             ReservedBitsSet { .. } => "reserved_bits_set",
             LayoutTableDiscarded { .. } => "layout_table_discarded",
             WorkLimitExceeded => "work_limit_exceeded",
@@ -1220,6 +1237,7 @@ impl Kind {
             }
             NestedExtension
             | EmptyInputSequence
+            | NullLigatureOffset
             | WorkLimitExceeded
             | LayoutTableDiscarded { .. } => {}
             NameIdMissing { name_id } => f("name_id", Uint(name_id)),
@@ -1442,7 +1460,8 @@ impl Kind {
             DuplicateOperator { operator } => {
                 f("operator", Uint(operator));
             }
-            GlyphCountMismatch { found, expected } => {
+            GlyphCountMismatch { found, expected }
+            | GvarGlyphCountBelowNumGlyphs { found, expected } => {
                 f("found", Uint(found));
                 f("expected", Uint(expected));
             }
@@ -1785,6 +1804,10 @@ impl fmt::Display for Kind {
             GlyphCountMismatch { found, expected } => {
                 write!(f, "{found} charstrings, but maxp has {expected} glyphs")
             }
+            GvarGlyphCountBelowNumGlyphs { found, expected } => write!(
+                f,
+                "gvar has variation data for {found} glyphs, but maxp has {expected}; glyphs from {found} are not varied"
+            ),
             SidOutOfRange { glyph, sid } => {
                 write!(f, "SID {sid} of glyph {glyph} is beyond the String INDEX")
             }
@@ -1850,6 +1873,9 @@ impl fmt::Display for Kind {
             ),
             NestedExtension => f.write_str("an extension subtable points to an extension"),
             EmptyInputSequence => f.write_str("an input sequence or ligature has no glyphs"),
+            NullLigatureOffset => f.write_str(
+                "a ligature offset is null; HarfBuzz reads it as a ligature of no components",
+            ),
             ReservedBitsSet { found } => write!(f, "reserved bits are set in {found:#06x}"),
             ColorIndexOutOfRange { index, count } => {
                 write!(f, "color index {index} is not below the {count} colors")

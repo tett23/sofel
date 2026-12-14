@@ -77,6 +77,17 @@ pub enum Allowed {
     /// ADR 0111 decide, while HarfBuzz drops or rejects them, so any
     /// difference of subsetting or shaping is allowed.
     WarnedVariationReference,
+    /// `warning:gvar_glyph_count_below_num_glyphs`: the glyphCount of gvar
+    /// or GVAR is below the number of glyphs; for the glyphs from
+    /// glyphCount on, HarfBuzz reads offsets beyond the table by the
+    /// number of glyphs, and sofel does not vary them (root ADR 0222).
+    /// Subsetting is not compared; shaping is.
+    GvarGlyphCountBelowNumGlyphs,
+    /// `warning:null_ligature_offset`: a LigatureSet of GSUB has a null
+    /// Ligature offset; HarfBuzz's subsetting writes a LigatureSubst
+    /// whose Coverage and LigatureSet counts differ, and sofel skips the
+    /// offset (root ADR 0224). Subsetting is not compared; shaping is.
+    NullLigatureOffset,
 }
 
 /// What to subset: HarfBuzz's flags, whether to pin every axis to its
@@ -192,6 +203,12 @@ pub fn compare_subset(data: &[u8], request: &SubsetRequest) -> Result<Compared, 
     let Some(font) = valid_font(data) else {
         return Ok(Compared::Skipped);
     };
+    if matches!(
+        allowed_source_difference(&font),
+        Some(Allowed::GvarGlyphCountBelowNumGlyphs | Allowed::NullLigatureOffset)
+    ) {
+        return Ok(Compared::Skipped);
+    }
     let ours = sofel_subset::subset(&font, &request.input(&font));
     let theirs = hb_subset(data, request);
     compare_subset_results(&font, request, &ours, theirs.as_deref())
@@ -228,20 +245,9 @@ pub fn compare_subset_results(
     };
     // Root ADR 0221: a source with one of its Warnings.
     match allowed_source_difference(source) {
-        Some(_) => Ok(Compared::Skipped),
-        None => Err(mismatch),
+        Some(Allowed::WarnedVariationReference) => Ok(Compared::Skipped),
+        _ => Err(mismatch),
     }
-}
-
-/// The allowed difference of any result for `source`: root ADR 0221's
-/// `warning:warned_variation_reference` when the validator reports a
-/// `Warning` of a kind that ADR adds.
-pub fn allowed_source_difference(source: &Font<'_>) -> Option<Allowed> {
-    let mut warned = false;
-    validate::sfnt(&source.sfnt(), &mut |d| {
-        warned |= d.severity == Severity::Warning && is_adr0221_warning(&d.kind);
-    });
-    warned.then_some(Allowed::WarnedVariationReference)
 }
 
 /// Whether `kind` is one of the `Warning` kinds of root ADR 0221.
@@ -305,6 +311,32 @@ pub fn allowed_subset_difference(
         && !differs.is_empty()
         && differs.iter().all(|&t| t == gdef || t == gpos))
     .then_some(Allowed::VarstoreEncodingOrder)
+}
+
+/// The allowed difference that the source font falls under by a
+/// validator `Warning` (the `warning:` reasons), whatever the results:
+/// root ADR 0222's and ADR 0224's, which skip subsetting, before root
+/// ADR 0221's, which skips a difference of subsetting or shaping.
+pub fn allowed_source_difference(source: &Font<'_>) -> Option<Allowed> {
+    let mut kinds = Vec::new();
+    validate::sfnt(&source.sfnt(), &mut |d| {
+        if d.severity == Severity::Warning {
+            kinds.push(d.kind);
+        }
+    });
+    if kinds
+        .iter()
+        .any(|k| matches!(k, Kind::GvarGlyphCountBelowNumGlyphs { .. }))
+    {
+        return Some(Allowed::GvarGlyphCountBelowNumGlyphs);
+    }
+    if kinds.iter().any(|k| matches!(k, Kind::NullLigatureOffset)) {
+        return Some(Allowed::NullLigatureOffset);
+    }
+    kinds
+        .iter()
+        .any(is_adr0221_warning)
+        .then_some(Allowed::WarnedVariationReference)
 }
 
 /// A shaped glyph: its id, its cluster and its four positions.
@@ -426,7 +458,9 @@ pub fn compare_shape_results(
     theirs: &[Glyph],
 ) -> Result<Compared, Mismatch> {
     match compare_shaped(ours, theirs) {
-        Err(_) if allowed_source_difference(source).is_some() => Ok(Compared::Skipped),
+        Err(_) if allowed_source_difference(source) == Some(Allowed::WarnedVariationReference) => {
+            Ok(Compared::Skipped)
+        }
         result => result,
     }
 }

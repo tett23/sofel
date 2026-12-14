@@ -1,6 +1,6 @@
 # ADR 0222: gvar と GVAR の glyphCount がグリフの数より小さいとき、検証器は gvar に固有の Warning を報告し、差分 fuzz はサブセット化を比べない
 
-Status: accepted-pending
+Status: accepted
 
 ## 文脈
 

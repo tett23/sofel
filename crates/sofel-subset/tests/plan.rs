@@ -232,6 +232,9 @@ fn deterministic() {
 #[test]
 fn adr0022_name_overrides_replace_insert_and_remove_records() {
     let mut tables = sample_tables_with_glyf();
+    // A glyf of one byte: subsetting a glyf of length 0 is `Malformed`
+    // (root ADR 0223).
+    tables.iter_mut().find(|(t, _)| *t == b"glyf").unwrap().1 = vec![0];
     tables.retain(|(tag, _)| **tag != *b"name");
     tables.push((
         b"name",
