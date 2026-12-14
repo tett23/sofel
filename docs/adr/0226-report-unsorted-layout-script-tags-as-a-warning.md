@@ -1,6 +1,6 @@
 # ADR 0226: GSUB と GPOS の ScriptRecord と LangSysRecord のタグの並びの乱れ（同じタグの繰り返しを含む）に、検証器は Warning を報告する
 
-Status: accepted-pending
+Status: accepted
 
 ## 文脈
 

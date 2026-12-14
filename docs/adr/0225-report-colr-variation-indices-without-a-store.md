@@ -1,6 +1,6 @@
 # ADR 0225: ItemVariationStore の無い COLR で DeltaSetIndexMap が行を指すとき、検証器は新しい Warning を報告し、差分 fuzz は違いを比べない
 
-Status: accepted-pending
+Status: accepted
 
 ## 文脈
 
