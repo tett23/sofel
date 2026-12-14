@@ -720,12 +720,14 @@ pub(crate) fn one_feature(w: &mut Walker<'_, '_>, fat: usize, feature: &super::F
     }
 }
 
+/// Reports a ScriptRecord or LangSysRecord whose tag is not above the
+/// previous one as a `Warning` (root ADR 0226).
 fn sorted_tags(w: &mut Walker<'_, '_>, first: usize, tags: impl Iterator<Item = Tag>) {
     let mut previous: Option<Tag> = None;
     for (i, t) in tags.enumerate() {
         if previous.is_some_and(|p| t <= p) {
             let at = first.saturating_add(i.saturating_mul(6));
-            w.emit(at, Kind::TagsNotSorted { index: to_u32(i) });
+            w.emit(at, Kind::LayoutTagsNotSorted { index: to_u32(i) });
         }
         previous = Some(t);
     }

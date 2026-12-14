@@ -435,3 +435,21 @@ fn base_is_validated_with_the_font() {
     });
     assert_eq!(found, vec!["offset_out_of_bounds"]);
 }
+
+#[test]
+fn adr0226_i3_base_tag_order_stays_an_error() {
+    let axis = AxisSpec {
+        tags: Some(vec![*b"romn"]),
+        scripts: Some(vec![(*b"latn", None), (*b"latn", None)]),
+    };
+    let data = base(Some(&axis), None);
+    let order: Vec<_> = collect(&data)
+        .into_iter()
+        .filter(|d| d.kind.id().contains("tags_not_sorted"))
+        .map(|d| (d.kind, d.severity))
+        .collect();
+    assert_eq!(
+        order,
+        vec![(Kind::TagsNotSorted { index: 1 }, Severity::Error)]
+    );
+}

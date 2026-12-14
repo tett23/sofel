@@ -159,7 +159,7 @@ fn header_problems() {
 }
 
 #[test]
-fn list_problems() {
+fn adr0226_i2_list_problems_report_layout_tag_order() {
     let e = Severity::Error;
     // Scripts out of tag order, feature indices past the features,
     // lookup indices past the lookups.
@@ -196,12 +196,14 @@ fn list_problems() {
     let dflt = list + u16::from_be_bytes([d[list + 12], d[list + 13]]) as usize;
     let tags: Vec<&Diagnostic> = diags
         .iter()
-        .filter(|x| matches!(x.kind, Kind::TagsNotSorted { .. }))
+        .filter(|x| x.kind.id().contains("tags_not_sorted"))
         .collect();
     assert_eq!(tags.len(), 2);
+    assert_eq!(tags[0].kind.id(), "layout_tags_not_sorted");
     assert_eq!(tags[0].offset as usize, 10 + 2 + 6);
     assert_eq!(tags[1].offset as usize, dflt + 4 + 6);
-    assert_eq!(tags[0].severity, e);
+    assert_eq!(tags[0].severity, Severity::Warning);
+    assert_eq!(tags[1].severity, Severity::Warning);
     let index = diags
         .iter()
         .find(|x| x.kind == Kind::FeatureIndexOutOfRange { index: 3, count: 1 })
@@ -760,4 +762,68 @@ fn kind_ids_are_stable() {
         };
         assert_eq!(n, expected, "{id}");
     }
+}
+
+/// The tag-order diagnostics of `diags`: id, severity, offset and index.
+fn tag_order(diags: &[Diagnostic]) -> Vec<(&'static str, Severity, usize, u32)> {
+    diags
+        .iter()
+        .filter_map(|d| match d.kind {
+            Kind::TagsNotSorted { index } => {
+                Some((d.kind.id(), d.severity, d.offset as usize, index))
+            }
+            _ if d.kind.id() == "layout_tags_not_sorted" => {
+                let mut index = u32::MAX;
+                d.kind.details(&mut |name, value| {
+                    if let ("index", sofel_read::DetailValue::Uint(i)) = (name, value) {
+                        index = i;
+                    }
+                });
+                Some((d.kind.id(), d.severity, d.offset as usize, index))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn adr0226_i1_i2_layout_tag_order_is_a_warning() {
+    let w = Severity::Warning;
+    let layout = |scripts: Vec<u8>| {
+        gsubgpos(
+            0x0001_0000,
+            scripts,
+            feature_list(&[(b"test", &[])]),
+            lookup_list(vec![], false),
+        )
+    };
+    let lang = || lang_sys(0xFFFF, &[0]);
+    // The ScriptList is at 10; record i starts at 10 + 2 + 6 i.
+    let none = layout(script_list(vec![]));
+    assert_eq!(tag_order(&gsub_diags(&none, None)), vec![]);
+    let one = layout(script_list(vec![(b"latn", script(lang(), vec![]))]));
+    assert_eq!(tag_order(&gsub_diags(&one, None)), vec![]);
+    let sorted = layout(script_list(vec![
+        (b"DFLT", script(lang(), vec![])),
+        (b"latn", script(lang(), vec![])),
+    ]));
+    assert_eq!(tag_order(&gsub_diags(&sorted, None)), vec![]);
+    let repeated = layout(script_list(vec![
+        (b"latn", script(lang(), vec![])),
+        (b"latn", script(lang(), vec![])),
+    ]));
+    assert_eq!(
+        tag_order(&gsub_diags(&repeated, None)),
+        vec![("layout_tags_not_sorted", w, 10 + 2 + 6, 1)]
+    );
+    // A GPOS Script with LangSysRecords in descending tag order.
+    let descending = layout(script_list(vec![(
+        b"latn",
+        script(lang(), vec![(b"TRK ", lang()), (b"DEU ", lang())]),
+    )]));
+    let latn = 10 + u16::from_be_bytes([descending[10 + 6], descending[10 + 7]]) as usize;
+    assert_eq!(
+        tag_order(&gpos_diags(&descending)),
+        vec![("layout_tags_not_sorted", w, latn + 4 + 6, 1)]
+    );
 }
