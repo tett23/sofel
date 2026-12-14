@@ -1,6 +1,6 @@
 # ADR 0217: [ADR 0216](0216-reject-broken-kept-glyphs-in-glyf-subset.md) の境界の表の四つの行を、実装で確かめた値に直す
 
-Status: proposed
+Status: accepted
 
 ## 文脈
 
