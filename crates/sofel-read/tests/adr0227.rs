@@ -12,9 +12,7 @@
 )]
 
 use sofel_read::sfnt::Sfnt;
-use sofel_read::{
-    AvarSegmentMapReason, DetailValue, Diagnostic, Kind, Severity, avar, validate,
-};
+use sofel_read::{AvarSegmentMapReason, DetailValue, Diagnostic, Kind, Severity, avar, validate};
 
 /// The font of `crash-046ca2c4e084ee58ae6baadd61c08c0b6b138906` of the
 /// `diff_shape` target, without the three bytes before it and the text
@@ -99,7 +97,10 @@ fn adr0227_i1_missing_required_map() {
     kind.details(&mut |k, v| details.push((k, v)));
     assert_eq!(
         details,
-        [("axis", DetailValue::Uint(0)), ("reason", DetailValue::Uint(0))]
+        [
+            ("axis", DetailValue::Uint(0)),
+            ("reason", DetailValue::Uint(0))
+        ]
     );
 }
 
@@ -171,13 +172,7 @@ fn adr0227_i2_from_not_increasing() {
 
 #[test]
 fn adr0227_i3_to_decreasing() {
-    let d = table(&[&[
-        (-1.0, -1.0),
-        (0.0, 0.0),
-        (0.5, 0.6),
-        (0.7, 0.5),
-        (1.0, 1.0),
-    ]]);
+    let d = table(&[&[(-1.0, -1.0), (0.0, 0.0), (0.5, 0.6), (0.7, 0.5), (1.0, 1.0)]]);
     assert_eq!(invalid(&d), [(8, 0, Some(3), ToDecreasing)]);
 
     let kind = Kind::AvarSegmentMapInvalid {
@@ -195,13 +190,7 @@ fn adr0227_i4_valid_maps_are_quiet() {
     for maps in [
         &[&[][..]][..],
         &[IDENTITY],
-        &[&[
-            (-1.0, -1.0),
-            (0.0, 0.0),
-            (0.5, 0.5),
-            (0.7, 0.5),
-            (1.0, 1.0),
-        ]],
+        &[&[(-1.0, -1.0), (0.0, 0.0), (0.5, 0.5), (0.7, 0.5), (1.0, 1.0)]],
         &[
             &[(-1.0, -1.0), (-0.5, -0.25), (0.0, 0.0), (1.0, 1.0)],
             &[],
