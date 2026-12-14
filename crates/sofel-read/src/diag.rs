@@ -766,6 +766,66 @@ pub enum Kind {
         /// The offset of the later part.
         offset: u32,
     },
+    /// A COLR, GDEF, GPOS or GSUB variation index points to a row that
+    /// the COLR or GDEF ItemVariationStore does not have; reading takes
+    /// its delta as 0 (root ADR 0221).
+    MissingVariationRow {
+        /// ItemVariationData index.
+        outer: u32,
+        /// Item index in that subtable.
+        inner: u32,
+    },
+    /// A region index of a VARC MultiVarData is not below the number of
+    /// regions of the SparseVarRegionList; reading takes its scalar as 0
+    /// (root ADR 0221).
+    SparseRegionIndexOutOfRange {
+        /// The region index.
+        index: u32,
+        /// The number of regions.
+        count: u32,
+    },
+    /// The first offset of a VARC INDEX is not 1 (root ADR 0221).
+    VarcIndexFirstOffsetNotOne {
+        /// The value found.
+        found: u32,
+    },
+    /// A VARC INDEX offset is below the one before it (root ADR 0221).
+    VarcIndexOffsetsNotSorted {
+        /// Index of the offending offset.
+        index: u32,
+    },
+    /// The VARC Coverage covers more glyphs than there are glyph records;
+    /// the glyphs without a record have no components (root ADR 0221).
+    VarcCoverageExceedsRecords {
+        /// The number of glyphs covered.
+        coverage: u32,
+        /// The number of glyph records.
+        count: u32,
+    },
+    /// A region, axis or data set of the VARC MultiItemVariationStore
+    /// does not fit in the table (root ADR 0221).
+    VarcStoreOutOfBounds {
+        /// The offset of the part, from the start of the table.
+        offset: u32,
+        /// The bytes it needs.
+        length: u32,
+        /// Bytes available.
+        available: u32,
+    },
+    /// A VARC MultiVarData has a format other than 1 (root ADR 0221).
+    VarcDataSetUnknownFormat {
+        /// The value found.
+        found: u32,
+    },
+    /// A variation index of a VARC component that drawing reads points
+    /// to deltas that drawing cannot read, so the component or the
+    /// glyph is not drawn (root ADR 0221).
+    VarcDeltaUnreadable {
+        /// The MultiVarData index.
+        outer: u32,
+        /// The item index in its delta sets.
+        inner: u32,
+    },
 }
 
 /// Why the interval check of a CFF glyph that runs `random` cannot
@@ -899,7 +959,8 @@ impl Kind {
             | AatInvalidValue { .. }
             | NameIdMissing { .. }
             | ControlPointOutOfRange { .. }
-            | SubtablesOverlap { .. } => Severity::Error,
+            | SubtablesOverlap { .. }
+            | VarcDeltaUnreadable { .. } => Severity::Error,
             RecordsNotSorted { .. }
             | DuplicateTable { .. }
             | ChecksumMismatch { .. }
@@ -935,6 +996,13 @@ impl Kind {
             | CffRandomOperandRejected { .. }
             | AatStrictValue { .. } => Severity::Warning,
             UnknownConditionFormat { .. } | LayoutTableDiscarded { .. } => Severity::Warning,
+            MissingVariationRow { .. }
+            | SparseRegionIndexOutOfRange { .. }
+            | VarcIndexFirstOffsetNotOne { .. }
+            | VarcIndexOffsetsNotSorted { .. }
+            | VarcCoverageExceedsRecords { .. }
+            | VarcStoreOutOfBounds { .. }
+            | VarcDataSetUnknownFormat { .. } => Severity::Warning,
         }
     }
 
@@ -1063,6 +1131,14 @@ impl Kind {
             CffRandomSubroutineOutOfRange { .. } => "cff_random_subroutine_out_of_range",
             CffRandomUnchecked { .. } => "cff_random_unchecked",
             CffRandomOperandRejected { .. } => "cff_random_operand_rejected",
+            MissingVariationRow { .. } => "missing_variation_row",
+            SparseRegionIndexOutOfRange { .. } => "sparse_region_index_out_of_range",
+            VarcIndexFirstOffsetNotOne { .. } => "varc_index_first_offset_not_one",
+            VarcIndexOffsetsNotSorted { .. } => "varc_index_offsets_not_sorted",
+            VarcCoverageExceedsRecords { .. } => "varc_coverage_exceeds_records",
+            VarcStoreOutOfBounds { .. } => "varc_store_out_of_bounds",
+            VarcDataSetUnknownFormat { .. } => "varc_data_set_unknown_format",
+            VarcDeltaUnreadable { .. } => "varc_delta_unreadable",
         }
     }
 
@@ -1089,6 +1165,11 @@ impl Kind {
             | SegCountOdd { found }
             | LastSegmentNotFfff { found } => f("found", Uint(found)),
             OffsetOutOfBounds {
+                offset,
+                length,
+                available,
+            }
+            | VarcStoreOutOfBounds {
                 offset,
                 length,
                 available,
@@ -1119,7 +1200,8 @@ impl Kind {
                 f("expected", Uint(expected));
                 f("found", Uint(found));
             }
-            CoverageCountMismatch { coverage, count } => {
+            CoverageCountMismatch { coverage, count }
+            | VarcCoverageExceedsRecords { coverage, count } => {
                 f("coverage", Uint(coverage));
                 f("count", Uint(count));
             }
@@ -1233,10 +1315,12 @@ impl Kind {
             InvalidOffSize { found } => {
                 f("found", Uint(found));
             }
-            FirstOffsetNotOne { found } => {
+            FirstOffsetNotOne { found }
+            | VarcIndexFirstOffsetNotOne { found }
+            | VarcDataSetUnknownFormat { found } => {
                 f("found", Uint(found));
             }
-            OffsetsNotSorted { index } => {
+            OffsetsNotSorted { index } | VarcIndexOffsetsNotSorted { index } => {
                 f("index", Uint(index));
             }
             MultipleNames { count } => {
@@ -1291,7 +1375,8 @@ impl Kind {
                 f("found", Uint(found));
                 f("expected", Uint(expected));
             }
-            RegionIndexOutOfRange { index, count } => {
+            RegionIndexOutOfRange { index, count }
+            | SparseRegionIndexOutOfRange { index, count } => {
                 f("index", Uint(index));
                 f("count", Uint(count));
             }
@@ -1299,7 +1384,9 @@ impl Kind {
                 f("found", Uint(found));
                 f("count", Uint(count));
             }
-            VariationIndexOutOfRange { outer, inner } => {
+            VariationIndexOutOfRange { outer, inner }
+            | MissingVariationRow { outer, inner }
+            | VarcDeltaUnreadable { outer, inner } => {
                 f("outer", Uint(outer));
                 f("inner", Uint(inner));
             }
@@ -1812,6 +1899,39 @@ impl fmt::Display for Kind {
             } => write!(
                 f,
                 "glyph {glyph}: a random-dependent branch gives a 16.16 number to operator {operator:#06x} at byte {position}"
+            ),
+            MissingVariationRow { outer, inner } => write!(
+                f,
+                "variation index ({outer}, {inner}) points to a row the ItemVariationStore does not have"
+            ),
+            SparseRegionIndexOutOfRange { index, count } => write!(
+                f,
+                "VARC region index {index} is not below the {count} sparse regions"
+            ),
+            VarcIndexFirstOffsetNotOne { found } => {
+                write!(f, "the first offset of a VARC INDEX is {found}, not 1")
+            }
+            VarcIndexOffsetsNotSorted { index } => {
+                write!(f, "VARC INDEX offset {index} is below the one before it")
+            }
+            VarcCoverageExceedsRecords { coverage, count } => write!(
+                f,
+                "the VARC Coverage covers {coverage} glyphs, but there are {count} glyph records"
+            ),
+            VarcStoreOutOfBounds {
+                offset,
+                length,
+                available,
+            } => write!(
+                f,
+                "a part of the VARC variation store at {offset} needs {length} bytes, {available} available"
+            ),
+            VarcDataSetUnknownFormat { found } => {
+                write!(f, "unknown VARC MultiVarData format {found}")
+            }
+            VarcDeltaUnreadable { outer, inner } => write!(
+                f,
+                "drawing cannot read the VARC deltas of variation index ({outer}, {inner})"
             ),
         }
     }

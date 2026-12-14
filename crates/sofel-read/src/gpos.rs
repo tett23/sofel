@@ -17,6 +17,7 @@
 
 use crate::be;
 use crate::device::Device;
+use crate::item_variation::ItemVariationStore;
 use crate::layout::context::{class_def_at, coverage_at};
 use crate::layout::walk::{Layout, Walker, layout};
 use crate::layout::{
@@ -931,10 +932,25 @@ pub fn validate_with_glyphs(
     glyphs: Option<u32>,
     report: &mut dyn FnMut(Diagnostic),
 ) {
+    validate_with_store(data, mark_sets, glyphs, None, report);
+}
+
+/// Checks a `GPOS` table as [`validate_with_glyphs`] does, and the rows
+/// of the VariationIndex tables of its ValueRecords and Anchors against
+/// `store`, GDEF's ItemVariationStore (root ADR 0221; unchecked when
+/// `None`).
+pub(crate) fn validate_with_store<'d>(
+    data: &'d [u8],
+    mark_sets: Option<u16>,
+    glyphs: Option<u32>,
+    store: Option<ItemVariationStore<'d>>,
+    report: &mut dyn FnMut(Diagnostic),
+) {
     layout(
         TAG,
         data,
         glyphs,
+        store,
         Layout {
             extension: EXTENSION,
             max_type: CHAIN_CONTEXT,
@@ -945,16 +961,18 @@ pub fn validate_with_glyphs(
     );
 }
 
-pub(crate) fn inspect_partial_lookup(
-    data: &[u8],
+pub(crate) fn inspect_partial_lookup<'d>(
+    data: &'d [u8],
     at: usize,
     lookup: &Lookup<'_>,
     mark_sets: Option<u16>,
     glyphs: Option<u32>,
+    store: Option<ItemVariationStore<'d>>,
     report: &mut dyn FnMut(Diagnostic),
 ) {
     let mut walker = Walker::new(TAG, data, report);
     walker.glyphs = glyphs;
+    walker.var_store = store;
     let mut spec = Layout {
         extension: EXTENSION,
         max_type: CHAIN_CONTEXT,

@@ -518,7 +518,7 @@ mod variation_row_tests {
 
 /// A standalone FeatureVariations condition-tree reader and validator.
 pub fn check_feature_variations(data: &[u8]) {
-    feature_variations::validate(data, Tag::new(b"GSUB"), 0, None, Some(32), Some(32), &mut |_| {});
+    feature_variations::validate(data, Tag::new(b"GSUB"), 0, None, Some(32), Some(32), None, &mut |_| {});
     if let Ok(table) = FeatureVariations::new(data) {
         for i in 0..table.len().min(32) {
             if let Some(record) = table.record(i) {

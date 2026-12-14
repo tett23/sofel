@@ -14,6 +14,7 @@ use super::context::{ChainRule, Rule, chain_widths, context_widths};
 use super::{ClassDef, Coverage, Lookup, LookupList, counted, header_size, lookup_flag, uint};
 use crate::be::{self, to_u32, to_usize};
 use crate::device::Device;
+use crate::item_variation::ItemVariationStore;
 use crate::{Diagnostic, Kind, ReadError, Tag};
 
 const OPS_FACTOR: usize = 64;
@@ -40,6 +41,9 @@ pub(crate) struct Walker<'d, 'r> {
     /// The glyph count, for checking glyph ids (ADR 0191); `None` when
     /// unknown or not checked.
     pub(crate) glyphs: Option<u32>,
+    /// GDEF's ItemVariationStore, for checking the rows of VariationIndex
+    /// tables (root ADR 0221); `None` when it is not checked.
+    pub(crate) var_store: Option<ItemVariationStore<'d>>,
 }
 
 impl<'d, 'r> Walker<'d, 'r> {
@@ -57,6 +61,7 @@ impl<'d, 'r> Walker<'d, 'r> {
             reports: 0,
             lookup_count: None,
             glyphs: None,
+            var_store: None,
         }
     }
 
@@ -364,9 +369,20 @@ impl<'d, 'r> Walker<'d, 'r> {
     }
 
     /// Validates the Device or VariationIndex table pointed to by the
-    /// offset at `field`.
+    /// offset at `field`, and reports a VariationIndex table whose row
+    /// [`Walker::var_store`] does not have (root ADR 0221).
     pub(crate) fn device(&mut self, field: usize, base: usize) {
-        self.follow(field, base, 2, Device::new);
+        let Some((at, device)) = self.follow(field, base, 2, Device::new) else {
+            return;
+        };
+        if device.delta_format() == crate::device::VARIATION_INDEX
+            && let Some(store) = self.var_store
+        {
+            let (outer, inner) = (u32::from(device.start_size()), u32::from(device.end_size()));
+            if crate::item_variation::is_missing_row(&store, outer, inner) {
+                self.emit(at, Kind::MissingVariationRow { outer, inner });
+            }
+        }
     }
 
     /// Checks that `records` (SequenceLookupRecords at `at`) apply
@@ -595,10 +611,11 @@ pub(crate) struct Layout<'f> {
 /// Validates a `GSUB` or `GPOS` table: the header, the lists and every
 /// lookup, with `spec.subtable` for the subtables, and glyph ids against
 /// `glyphs` (unchecked when `None`, ADR 0191).
-pub(crate) fn layout(
+pub(crate) fn layout<'d>(
     tag: Tag,
-    data: &[u8],
+    data: &'d [u8],
     glyphs: Option<u32>,
+    var_store: Option<ItemVariationStore<'d>>,
     mut spec: Layout<'_>,
     report: &mut dyn FnMut(Diagnostic),
 ) {
@@ -621,6 +638,7 @@ pub(crate) fn layout(
     };
     let mut w = Walker::new(tag, data, report);
     w.glyphs = glyphs;
+    w.var_store = var_store;
     let wide = table.version() >= super::VERSION_1_2;
     let field = |narrow: usize, offset_wide: usize| -> (usize, usize) {
         if wide && be::u32_at(data, offset_wide).is_some_and(|o| o != 0) {

@@ -3,7 +3,7 @@
 
 use crate::be::{self, to_u32, to_usize};
 use crate::hhea::Hhea;
-use crate::layout::damage::{DamageEvent, inspect_damage_with_glyphs};
+use crate::layout::damage::{DamageEvent, inspect_damage_with_store};
 use crate::loca::Loca;
 use crate::maxp::Maxp;
 use crate::sfnt::{Collection, Sfnt, TableRecord};
@@ -236,6 +236,7 @@ fn sfnt_inner(
         mark_sets: None,
         axes,
         glyphs: glyphs_wide.or(glyphs_narrow),
+        store: gdef_store(gdef_data),
     };
     if let Some(d) = gdef_data {
         validate_layout(gdef::TAG, d, counts, report, &mut damage);
@@ -412,6 +413,12 @@ fn axis_count(data: Option<&[u8]>) -> Option<u16> {
         .map(|f| u16::try_from(f.axis_count()).unwrap_or(u16::MAX))
 }
 
+/// GDEF's ItemVariationStore when it opens (root ADR 0221).
+fn gdef_store(data: Option<&[u8]>) -> Option<crate::item_variation::ItemVariationStore<'_>> {
+    data.and_then(|d| gdef::Gdef::new(d).ok())
+        .and_then(|g| g.variation_store().ok().flatten())
+}
+
 fn mark_set_count(data: Option<&[u8]>) -> u16 {
     data.and_then(|d| gdef::Gdef::new(d).ok())
         .and_then(|g| g.mark_glyph_sets().ok().flatten())
@@ -440,6 +447,7 @@ pub fn sfnt_layout_damage(sfnt: &Sfnt<'_>, tag: Tag, report: &mut dyn FnMut(Dama
                 axes: axis_count(table(sfnt, fvar::TAG)),
                 glyphs: glyphs(maxp::TAG_WIDE, CountWidth::U24)
                     .or_else(|| glyphs(maxp::TAG, CountWidth::U16)),
+                store: gdef_store(table(sfnt, gdef::TAG)),
             },
             report,
         );
@@ -448,7 +456,7 @@ pub fn sfnt_layout_damage(sfnt: &Sfnt<'_>, tag: Tag, report: &mut dyn FnMut(Dama
 
 /// What the GDEF, GSUB and GPOS validators check against.
 #[derive(Clone, Copy)]
-struct LayoutCounts {
+struct LayoutCounts<'a> {
     /// The number of mark glyph sets in `GDEF`; `None` for `GDEF` itself.
     mark_sets: Option<u16>,
     /// The axis count of `fvar`.
@@ -456,21 +464,36 @@ struct LayoutCounts {
     /// The glyph count of `MAXP`, or else `maxp`, not capped (ADR 0198);
     /// `None` without `MAXP` and `maxp` (ADR 0191).
     glyphs: Option<u32>,
+    /// GDEF's ItemVariationStore when it opens, for the rows of GPOS's
+    /// VariationIndex tables and of FeatureVariations' ConditionValue
+    /// (root ADR 0221).
+    store: Option<crate::item_variation::ItemVariationStore<'a>>,
 }
 
-fn layout_damage(tag: Tag, data: &[u8], counts: LayoutCounts, report: &mut dyn FnMut(DamageEvent)) {
-    inspect_damage_with_glyphs(tag, data, counts.mark_sets, counts.glyphs, report);
+fn layout_damage<'a>(
+    tag: Tag,
+    data: &'a [u8],
+    counts: LayoutCounts<'a>,
+    report: &mut dyn FnMut(DamageEvent),
+) {
+    let LayoutCounts {
+        mark_sets,
+        axes,
+        glyphs,
+        store,
+    } = counts;
+    inspect_damage_with_store(tag, data, mark_sets, glyphs, store, report);
     if tag != gdef::TAG {
-        layout_variations(data, tag, counts.axes, &mut |diagnostic| {
+        layout_variations(data, tag, axes, store, &mut |diagnostic| {
             crate::layout::damage::forward(diagnostic, report)
         });
     }
 }
 
-fn validate_layout(
+fn validate_layout<'a>(
     tag: Tag,
-    data: &[u8],
-    counts: LayoutCounts,
+    data: &'a [u8],
+    counts: LayoutCounts<'a>,
     report: &mut dyn FnMut(Diagnostic),
     damage: &mut Option<&mut dyn FnMut(DamageEvent)>,
 ) {
@@ -478,6 +501,7 @@ fn validate_layout(
         mark_sets,
         axes,
         glyphs,
+        store,
     } = counts;
     use crate::layout::sanitize::{Admission, assess};
     if assess(tag, Some(data)) == Admission::Discarded {
@@ -497,10 +521,10 @@ fn validate_layout(
         gdef::validate_with_glyphs(data, glyphs, report);
     } else if tag == gsub::TAG {
         gsub::validate_with_glyphs(data, mark_sets, glyphs, report);
-        layout_variations(data, tag, axes, report);
+        layout_variations(data, tag, axes, store, report);
     } else if tag == gpos::TAG {
-        gpos::validate_with_glyphs(data, mark_sets, glyphs, report);
-        layout_variations(data, tag, axes, report);
+        gpos::validate_with_store(data, mark_sets, glyphs, store, report);
+        layout_variations(data, tag, axes, store, report);
     }
 }
 
@@ -528,7 +552,13 @@ fn glyph_point_count(
     Some(count)
 }
 
-fn layout_variations(data: &[u8], tag: Tag, axes: Option<u16>, report: &mut dyn FnMut(Diagnostic)) {
+fn layout_variations<'a>(
+    data: &'a [u8],
+    tag: Tag,
+    axes: Option<u16>,
+    store: Option<crate::item_variation::ItemVariationStore<'a>>,
+    report: &mut dyn FnMut(Diagnostic),
+) {
     let Ok(layout) = crate::layout::LayoutTable::new(data) else {
         return;
     };
@@ -545,6 +575,7 @@ fn layout_variations(data: &[u8], tag: Tag, axes: Option<u16>, report: &mut dyn 
             axes,
             feature_count,
             lookup_count,
+            store,
             report,
         );
     } else {

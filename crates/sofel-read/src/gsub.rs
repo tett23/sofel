@@ -401,6 +401,7 @@ pub fn validate_with_glyphs(
         TAG,
         data,
         glyphs,
+        None,
         Layout {
             extension: EXTENSION,
             max_type: REVERSE_CHAIN_SINGLE,
