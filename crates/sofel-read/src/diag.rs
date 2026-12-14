@@ -802,6 +802,15 @@ pub enum Kind {
         /// Item index in that subtable.
         inner: u32,
     },
+    /// A COLR variation index maps through the DeltaSetIndexMap to a row,
+    /// but the COLR has no ItemVariationStore; drawing takes its delta as
+    /// 0 (root ADR 0225).
+    VariationIndexWithoutStore {
+        /// ItemVariationData index of the mapped row.
+        outer: u32,
+        /// Item index of the mapped row.
+        inner: u32,
+    },
     /// A region index of a VARC MultiVarData is not below the number of
     /// regions of the SparseVarRegionList; reading takes its scalar as 0
     /// (root ADR 0221).
@@ -1028,6 +1037,7 @@ impl Kind {
             | AatLookupNotSorted { .. } => Severity::Warning,
             UnknownConditionFormat { .. } | LayoutTableDiscarded { .. } => Severity::Warning,
             MissingVariationRow { .. }
+            | VariationIndexWithoutStore { .. }
             | SparseRegionIndexOutOfRange { .. }
             | VarcIndexFirstOffsetNotOne { .. }
             | VarcIndexOffsetsNotSorted { .. }
@@ -1167,6 +1177,7 @@ impl Kind {
             CffRandomUnchecked { .. } => "cff_random_unchecked",
             CffRandomOperandRejected { .. } => "cff_random_operand_rejected",
             MissingVariationRow { .. } => "missing_variation_row",
+            VariationIndexWithoutStore { .. } => "variation_index_without_store",
             SparseRegionIndexOutOfRange { .. } => "sparse_region_index_out_of_range",
             VarcIndexFirstOffsetNotOne { .. } => "varc_index_first_offset_not_one",
             VarcIndexOffsetsNotSorted { .. } => "varc_index_offsets_not_sorted",
@@ -1424,6 +1435,7 @@ impl Kind {
             }
             VariationIndexOutOfRange { outer, inner }
             | MissingVariationRow { outer, inner }
+            | VariationIndexWithoutStore { outer, inner }
             | VarcDeltaUnreadable { outer, inner } => {
                 f("outer", Uint(outer));
                 f("inner", Uint(inner));
@@ -1957,6 +1969,10 @@ impl fmt::Display for Kind {
             MissingVariationRow { outer, inner } => write!(
                 f,
                 "variation index ({outer}, {inner}) points to a row the ItemVariationStore does not have"
+            ),
+            VariationIndexWithoutStore { outer, inner } => write!(
+                f,
+                "variation index maps to row ({outer}, {inner}), but COLR has no ItemVariationStore"
             ),
             SparseRegionIndexOutOfRange { index, count } => write!(
                 f,
