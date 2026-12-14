@@ -81,12 +81,18 @@ impl<'a> Cmap<'a> {
 
     /// The encoding records that are wholly present, in table order.
     pub fn records(&self) -> impl Iterator<Item = EncodingRecord<'a>> + 'a {
-        let cmap = self.data;
-        self.records.iter().map(move |r| EncodingRecord {
+        let cmap = *self;
+        (0..self.records.len()).filter_map(move |i| cmap.record(i))
+    }
+
+    /// The encoding record at `index` in table order, among those that
+    /// are wholly present; `None` past them.
+    pub fn record(&self, index: usize) -> Option<EncodingRecord<'a>> {
+        self.records.get(index).map(|r| EncodingRecord {
             platform_id: u16::from_be_bytes([r[0], r[1]]),
             encoding_id: u16::from_be_bytes([r[2], r[3]]),
             offset: u32::from_be_bytes([r[4], r[5], r[6], r[7]]),
-            cmap,
+            cmap: self.data,
         })
     }
 

@@ -146,33 +146,40 @@ fn subtables_are_chosen_in_harfbuzz_order() {
         (0, 0),
         (1, 0),
     ];
-    // Each entry beats every later one, whichever comes first in the table.
+    // Each entry beats every later one, wherever it is in a sorted table.
+    // (HarfBuzz's binary search can miss a record of an unsorted table;
+    // root ADR 0220 and tests/adr0220.rs.)
     for (i, &better) in order.iter().enumerate() {
         for &worse in &order[i + 1..] {
-            assert_eq!(chosen(&[worse, better]), g(2), "{better:?} over {worse:?}");
-            assert_eq!(chosen(&[better, worse]), g(1), "{better:?} over {worse:?}");
+            let want = if better < worse { g(1) } else { g(2) };
+            let mut sorted = [worse, better];
+            sorted.sort();
+            assert_eq!(chosen(&sorted), want, "{better:?} over {worse:?}");
         }
     }
     // Any Mac encoding comes last.
     assert_eq!(chosen(&[(1, 7)]), g(1));
-    assert_eq!(chosen(&[(1, 7), (0, 0)]), g(2));
+    assert_eq!(chosen(&[(0, 0), (1, 7)]), g(1));
     // Unknown platforms are not used.
     assert_eq!(chosen(&[(2, 1)]), None);
 }
 
 #[test]
-fn unreadable_subtables_are_skipped() {
+fn unreadable_subtables_are_not_looked_up() {
     let mut broken = cmap6(0x41, &[3]);
     broken[2..4].copy_from_slice(&u16be(0xFFF0)); // length beyond the table
     let table = cmap(&[(3, 1, broken), (3, 10, cmap12_13(12, &[(0x41, 0x41, 4)]))]);
     let data = with(sample_tables(), &[(b"cmap", table)]);
-    // (3,10) wins anyway; check that a broken best candidate is skipped too.
+    // (3,10) wins; a broken subtable of a record that is not chosen does
+    // not matter.
     assert_eq!(Font::new(&data, 0).unwrap().nominal_glyph(0x41), g(4));
     let mut broken = cmap12_13(12, &[(0x41, 0x41, 4)]);
     broken[4..8].copy_from_slice(&0xFFFF_FFF0u32.to_be_bytes());
     let table = cmap(&[(3, 1, cmap6(0x41, &[3])), (3, 10, broken)]);
     let data = with(sample_tables(), &[(b"cmap", table)]);
-    assert_eq!(Font::new(&data, 0).unwrap().nominal_glyph(0x41), g(3));
+    // The search stops at the record it finds, (3,10), even when its
+    // subtable cannot be read (root ADR 0220).
+    assert_eq!(Font::new(&data, 0).unwrap().nominal_glyph(0x41), None);
 }
 
 #[test]

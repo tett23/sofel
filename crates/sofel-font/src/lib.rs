@@ -99,7 +99,7 @@ pub use sofel_type1::cid::CidFace;
 use core::fmt;
 
 use sofel_read::base::Base;
-use sofel_read::cmap::{Cmap, Subtable, VariantGlyph};
+use sofel_read::cmap::{Cmap, EncodingRecord, Subtable, VariantGlyph};
 use sofel_read::head::Head;
 use sofel_read::hhea::Hhea;
 use sofel_read::hmtx::Hmtx;
@@ -290,6 +290,8 @@ pub struct Font<'a> {
     sfnt: Sfnt<'a>,
     face_index: u32,
     head: Head<'a>,
+    /// HarfBuzz's head: `head` when it passes `head::sanitize` (root ADR 0220).
+    hb_head: Option<Head<'a>>,
     num_glyphs: u32,
     metrics: Metrics<'a>,
     vmetrics: Metrics<'a>,
@@ -303,7 +305,12 @@ pub struct Font<'a> {
     vhea: Option<Hhea<'a>>,
     post: Option<Post<'a>>,
     vorg: Option<Vorg<'a>>,
+    /// glyf and loca as FreeType's path reads them, with the formats of
+    /// [`Font::head`].
     glyf: Option<glyf_data::Glyf<'a>>,
+    /// glyf and loca as HarfBuzz's path reads them, with the formats of
+    /// [`Font::hb_head`] (0 without it; root ADR 0220).
+    hb_glyf: Option<glyf_data::Glyf<'a>>,
     /// `BASE`, when HarfBuzz's sanitizer keeps it (ADR 0017).
     base: Option<Base<'a>>,
 }
@@ -364,13 +371,61 @@ enum Remap {
     Ascii,
 }
 
-fn best_subtable<'a>(c: &Cmap<'a>) -> Option<(Subtable<'a>, (u16, u16))> {
-    CMAP_ORDER.iter().find_map(|&(p, e)| {
-        c.records()
-            .filter(|r| r.platform_id == p && (e == ANY || r.encoding_id == e))
-            .find_map(|r| r.subtable().ok().filter(|s| !matches!(s.format(), 14 | 15)))
-            .map(|s| (s, (p, e)))
+/// HarfBuzz's `find_subtable`: the record that `hb_bsearch_impl` finds
+/// for `key` among the `count` records in table order, comparing as
+/// `EncodingRecord::cmp` does (the encoding only when the key's is not
+/// [`ANY`]). `None` when no record is found or the found record's offset
+/// is 0. The records need not be sorted; when they are not, the search
+/// may miss a record that is there, as HarfBuzz's does (root ADR 0220).
+fn find_record<'a>(c: &Cmap<'a>, count: usize, key: (u16, u16)) -> Option<EncodingRecord<'a>> {
+    use core::cmp::Ordering;
+    let (mut min, mut max) = (0i64, i64::try_from(count).ok()?.saturating_sub(1));
+    while min <= max {
+        // Both are in 0..count here, so this is HarfBuzz's unsigned mean.
+        let mid = min.saturating_add(max) / 2;
+        let r = c.record(usize::try_from(mid).ok()?)?;
+        let order = key.0.cmp(&r.platform_id).then_with(|| {
+            if key.1 == ANY {
+                Ordering::Equal
+            } else {
+                key.1.cmp(&r.encoding_id)
+            }
+        });
+        match order {
+            Ordering::Less => max = mid.saturating_sub(1),
+            Ordering::Greater => min = mid.saturating_add(1),
+            Ordering::Equal => return (r.offset != 0).then_some(r),
+        }
+    }
+    None
+}
+
+/// HarfBuzz's `find_best_subtable` (root ADR 0220): nothing for a cmap
+/// whose version is not 0 (`cmap::sanitize` rejects it); otherwise the
+/// first entry of [`CMAP_ORDER`] for which [`find_record`] finds a
+/// record, with that record's subtable, or `None` for the subtable when
+/// it cannot be read or is of format 14 or 15 (HarfBuzz does not go on
+/// to other records then).
+fn best_subtable<'a>(c: &Cmap<'a>) -> Option<(Option<Subtable<'a>>, (u16, u16))> {
+    if c.version() != 0 {
+        return None;
+    }
+    let count = c.records().count();
+    CMAP_ORDER.iter().find_map(|&key| {
+        find_record(c, count, key).map(|r| {
+            let subtable = r.subtable().ok().filter(|s| !matches!(s.format(), 14 | 15));
+            (subtable, key)
+        })
     })
+}
+
+/// HarfBuzz's head (`head::sanitize`): the `head` table, never `bhed`,
+/// when it is at least 54 bytes long, its major version is 1 and its
+/// `magicNumber` is 0x5F0F3CF5 (root ADR 0220).
+fn hb_head<'a>(sfnt: &Sfnt<'a>) -> Option<Head<'a>> {
+    sfnt.table(head::TAG)
+        .and_then(|d| Head::new(d).ok())
+        .filter(|h| h.magic_number() == head::MAGIC_NUMBER)
 }
 
 /// HarfBuzz's `unicode_to_macroman`. Like HarfBuzz on little-endian
@@ -518,8 +573,12 @@ const MACROMAN: [(u16, u8); 128] = [
 ];
 
 /// The (0, 5) variation sequence subtable: format 15 first, otherwise the
-/// last format 14 (`find_variation_selector_subtable`).
+/// last format 14 (`find_variation_selector_subtable`). Nothing for a
+/// cmap whose version is not 0 (root ADR 0220).
 fn uvs_subtable<'a>(c: &Cmap<'a>) -> Option<Subtable<'a>> {
+    if c.version() != 0 {
+        return None;
+    }
     let mut format14 = None;
     for s in c
         .records()
@@ -604,6 +663,7 @@ impl<'a> Font<'a> {
             .or_else(|| sfnt.table(head::TAG).and_then(|d| Head::new(d).ok()))
             .or(fallback)
             .ok_or(FontError::NoHead)?;
+        let hb_head = hb_head(&sfnt);
 
         let glyphs = |tag, width| {
             sfnt.table(tag)
@@ -649,7 +709,7 @@ impl<'a> Font<'a> {
             Some((1, _)) => Remap::Ascii,
             _ => Remap::None,
         };
-        let cmap = best.map(|(s, _)| s);
+        let cmap = best.and_then(|(s, _)| s);
         let uvs = cmap_table.as_ref().and_then(uvs_subtable);
 
         let post = sfnt
@@ -671,10 +731,22 @@ impl<'a> Font<'a> {
                     .any(|tag| mvar.find(Tag::new(tag)).is_some())
             });
 
+        // The two glyf views differ only when the formats differ.
+        let ft_formats = (head.index_to_loc_format(), head.glyph_data_format());
+        let hb_formats =
+            hb_head.map_or((0, 0), |h| (h.index_to_loc_format(), h.glyph_data_format()));
+        let glyf = glyf_data::Glyf::new(&sfnt, ft_formats, num_glyphs);
+        let hb_glyf = if hb_formats == ft_formats {
+            glyf
+        } else {
+            glyf_data::Glyf::new(&sfnt, hb_formats, num_glyphs)
+        };
+
         Ok(Font {
             sfnt,
             face_index: index,
             head,
+            hb_head,
             num_glyphs,
             metrics,
             vmetrics,
@@ -688,7 +760,8 @@ impl<'a> Font<'a> {
             vhea: dual_hea(&sfnt, vhea::TAG, vhea::TAG_WIDE),
             post,
             vorg: sfnt.table(vorg::TAG).and_then(|d| Vorg::new(d).ok()),
-            glyf: glyf_data::Glyf::new(&sfnt, &head, num_glyphs),
+            glyf,
+            hb_glyf,
             base: sfnt
                 .table(base::TAG)
                 .filter(|d| base_sanitize::sane(d))
@@ -725,9 +798,20 @@ impl<'a> Font<'a> {
         self.sfnt
     }
 
-    /// The effective header. [`Font::for_shaping`] supplies a default when needed.
+    /// The effective header, as FreeType reads it: `bhed` first for a
+    /// font without outlines or `sbix`, then `head`.
+    /// [`Font::for_shaping`] supplies a default when needed.
     pub fn head(&self) -> Head<'a> {
         self.head
+    }
+
+    /// The header as HarfBuzz reads it (root ADR 0220): the `head` table
+    /// (never `bhed`) when it passes HarfBuzz's `head::sanitize` (at
+    /// least 54 bytes, major version 1 and `magicNumber` 0x5F0F3CF5),
+    /// whichever of [`Font::new`] and [`Font::for_shaping`] opened the
+    /// font. `None` otherwise: HarfBuzz then reads an all-zero header.
+    pub fn hb_head(&self) -> Option<Head<'a>> {
+        self.hb_head
     }
 
     /// `numGlyphs` of `MAXP` if present, else of `maxp`, else 0.
@@ -778,7 +862,14 @@ impl<'a> Font<'a> {
 
     /// The glyph for a character, from the chosen cmap subtable (in
     /// HarfBuzz's order of preference, `find_best_subtable`), looked up
-    /// as HarfBuzz does (ADR 0016): in a symbol font ((3, 0)), a
+    /// as HarfBuzz does (ADR 0016). As in HarfBuzz (root ADR 0220), a
+    /// cmap whose version is not 0 maps nothing, and each entry of the
+    /// order finds one encoding record by HarfBuzz's binary search over
+    /// the records in table order, so an unsorted record array can hide
+    /// a record; a found record with offset 0 counts as not found, and
+    /// the first record found is used even when its subtable cannot be
+    /// read or is of format 14 or 15 (then nothing is mapped). In a
+    /// symbol font ((3, 0)), a
     /// character without a glyph is looked up again as U+F000 + c for
     /// U+0000..U+00FF, or through HarfBuzz's Arabic PUA maps when OS/2's
     /// font page is simplified or traditional Arabic; with (1, 0),
@@ -792,7 +883,9 @@ impl<'a> Font<'a> {
 
     /// The glyph for a character as HarfBuzz's `hb_font_get_nominal_glyph`
     /// with the `ot` font functions gives it, for shaping (ADR 0020):
-    /// [`Font::nominal_glyph`] with every glyph id the subtable gives,
+    /// [`Font::nominal_glyph`] (with its cmap version check and binary
+    /// search of the records, root ADR 0220) with every glyph id the
+    /// subtable gives,
     /// glyph ids not below the glyph count included (their advances are
     /// 0 and they have no outlines), and nothing from subtables of
     /// formats 2 and 8, which HarfBuzz does not look up
@@ -828,9 +921,11 @@ impl<'a> Font<'a> {
     }
 
     /// The glyph for the variation sequence `c` + `selector`, from the
-    /// (0, 5) subtable: format 15 if present, else the last format 14. A
-    /// default variation falls back to [`Font::nominal_glyph`]; glyph ids
-    /// not below the glyph count count as unmapped.
+    /// (0, 5) subtable: format 15 if present, else the last format 14,
+    /// the records read in table order without a binary search. A cmap
+    /// whose version is not 0 maps nothing (root ADR 0220). A default
+    /// variation falls back to [`Font::nominal_glyph`]'s subtable; glyph
+    /// ids not below the glyph count count as unmapped.
     pub fn variation_glyph(&self, c: u32, selector: u32) -> Option<GlyphId> {
         match self.uvs?.variant(c, selector)? {
             VariantGlyph::Default => self.lookup(c),
@@ -841,7 +936,8 @@ impl<'a> Font<'a> {
 
     /// [`Font::variation_glyph`] with every glyph id, as HarfBuzz's
     /// `hb_font_get_variation_glyph` gives it (see
-    /// [`Font::nominal_glyph_raw`]).
+    /// [`Font::nominal_glyph_raw`]); nothing for a cmap whose version is
+    /// not 0 (root ADR 0220).
     pub fn variation_glyph_raw(&self, c: u32, selector: u32) -> Option<GlyphId> {
         match self.uvs?.variant(c, selector)? {
             VariantGlyph::Default => self.nominal_glyph_raw(c),
@@ -849,16 +945,15 @@ impl<'a> Font<'a> {
         }
     }
 
-    /// `unitsPerEm` as HarfBuzz uses it (`hb_face_get_upem`): 1000 when
-    /// the stored value is outside 16..=16384.
+    /// `unitsPerEm` as HarfBuzz uses it (`hb_face_get_upem`): that of
+    /// [`Font::hb_head`], or 1000 when there is no such header or its
+    /// value is outside 16..=16384 (root ADR 0220).
     #[inline]
     pub fn hb_units_per_em(&self) -> u16 {
-        let upem = self.units_per_em();
-        if (16..=16384).contains(&upem) {
-            upem
-        } else {
-            1000
-        }
+        self.hb_head
+            .map(|h| h.units_per_em())
+            .filter(|upem| (16..=16384).contains(upem))
+            .unwrap_or(1000)
     }
 
     /// The `OS/2` table, if it can be read (ADR 0016).

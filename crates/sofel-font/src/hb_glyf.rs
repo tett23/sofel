@@ -93,7 +93,7 @@ fn outline_at(
     scratch.stack.push(glyph.0);
     let result = (|| {
         let font = instance.font();
-        let glyf = font.glyf?;
+        let glyf = font.hb_glyf?;
         if glyph.0 >= glyf.num_glyphs() {
             return None;
         }
@@ -242,7 +242,7 @@ fn phantoms_at(
     }
     *budget = budget.saturating_sub(16);
     let font = instance.font();
-    let glyf = font.glyf?;
+    let glyf = font.hb_glyf?;
     if glyph.0 >= glyf.num_glyphs() {
         return None;
     }
