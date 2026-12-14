@@ -1,6 +1,6 @@
 # ADR 0131: Coverage と ClassDef の検証済み16ビットレコードを固定幅で読む
 
-Status: accepted-pending
+Status: accepted
 
 ## 文脈
 

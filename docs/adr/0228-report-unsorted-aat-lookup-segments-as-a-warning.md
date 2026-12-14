@@ -1,6 +1,6 @@
 # ADR 0228: 並びの乱れた AAT の lookup の区間に、検証器は専用の Warning を報告し、差分 fuzz はシェーピングの違いを認める
 
-Status: accepted-pending
+Status: accepted
 
 ## 文脈
 
