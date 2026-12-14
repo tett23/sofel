@@ -6,6 +6,7 @@
 //! locations after collecting the events for one face.
 
 use crate::be::{self, to_u32, to_usize};
+use crate::item_variation::ItemVariationStore;
 use crate::layout::walk::{Walker, one_feature, one_script};
 use crate::layout::{Feature, LayoutTable, Lookup, Script, uint};
 use crate::{Diagnostic, Kind, ReadError, Tag, gdef, gpos, gsub};
@@ -60,16 +61,30 @@ pub fn inspect_damage_with_glyphs(
     glyphs: Option<u32>,
     report: &mut dyn FnMut(DamageEvent),
 ) {
+    inspect_damage_with_store(tag, data, mark_sets, glyphs, None, report);
+}
+
+/// Validates one table as [`inspect_damage_with_glyphs`] does, and for
+/// GPOS the rows of its VariationIndex tables against `store`, GDEF's
+/// ItemVariationStore, as `validate::sfnt` does (root ADR 0221).
+pub(crate) fn inspect_damage_with_store<'d>(
+    tag: Tag,
+    data: &'d [u8],
+    mark_sets: Option<u16>,
+    glyphs: Option<u32>,
+    store: Option<ItemVariationStore<'d>>,
+    report: &mut dyn FnMut(DamageEvent),
+) {
     let mut forward = |diagnostic: Diagnostic| forward(diagnostic, report);
     if tag == gsub::TAG {
         gsub::validate_with_glyphs(data, mark_sets, glyphs, &mut forward);
     } else if tag == gpos::TAG {
-        gpos::validate_with_glyphs(data, mark_sets, glyphs, &mut forward);
+        gpos::validate_with_store(data, mark_sets, glyphs, store, &mut forward);
     } else if tag == gdef::TAG {
         gdef::validate_with_glyphs(data, glyphs, &mut forward);
     }
     if tag == gsub::TAG || tag == gpos::TAG {
-        scan_partial_lists(tag, data, mark_sets, glyphs, report);
+        scan_partial_lists(tag, data, mark_sets, glyphs, store, report);
     }
 }
 
@@ -128,11 +143,12 @@ impl PartialList {
     }
 }
 
-fn scan_partial_lists(
+fn scan_partial_lists<'d>(
     tag: Tag,
-    data: &[u8],
+    data: &'d [u8],
     mark_sets: Option<u16>,
     glyphs: Option<u32>,
+    store: Option<ItemVariationStore<'d>>,
     report: &mut dyn FnMut(DamageEvent),
 ) {
     let Ok(header) = LayoutTable::new(data) else {
@@ -149,18 +165,21 @@ fn scan_partial_lists(
         ),
     ] {
         if offset != 0 {
-            scan_partial_list(tag, data, to_usize(offset), kind, mark_sets, glyphs, report);
+            let counts = (mark_sets, glyphs, store);
+            scan_partial_list(tag, data, to_usize(offset), kind, counts, report);
         }
     }
 }
 
-fn scan_partial_list(
+/// The mark set count, the glyph count and GDEF's ItemVariationStore.
+type Counts<'d> = (Option<u16>, Option<u32>, Option<ItemVariationStore<'d>>);
+
+fn scan_partial_list<'d>(
     tag: Tag,
-    data: &[u8],
+    data: &'d [u8],
     at: usize,
     kind: PartialList,
-    mark_sets: Option<u16>,
-    glyphs: Option<u32>,
+    (mark_sets, glyphs, store): Counts<'d>,
     report: &mut dyn FnMut(DamageEvent),
 ) {
     let Some(count) = be::u16_at(data, at).map(usize::from) else {
@@ -249,6 +268,7 @@ fn scan_partial_list(
                                 &lookup,
                                 mark_sets,
                                 glyphs,
+                                store,
                                 &mut child_report,
                             );
                         }

@@ -237,6 +237,22 @@ impl<'a> ItemVariationStore<'a> {
     }
 }
 
+/// Whether `(outer, inner)` points to a row that `store` does not have:
+/// `outer` is not below the number of ItemVariationData subtables, or
+/// `inner` is not below the `itemCount` of that subtable (root ADR
+/// 0221). A subtable that cannot be read is left to [`validate`].
+pub(crate) fn is_missing_row(store: &ItemVariationStore<'_>, outer: u32, inner: u32) -> bool {
+    let Ok(outer) = u16::try_from(outer) else {
+        return true;
+    };
+    if outer >= store.data_count() {
+        return true;
+    }
+    store
+        .item_data(outer)
+        .is_some_and(|d| inner >= u32::from(d.item_count))
+}
+
 /// Validates an Item Variation Store at the start of `data`, which is at
 /// `base` in table `tag`: the format, the header, the region list, each
 /// ItemVariationData header, region indexes and delta rows, and that every region

@@ -12,7 +12,7 @@ use std::os::raw::{c_int, c_long, c_uchar, c_uint, c_void};
 
 use sofel_font::Font;
 use sofel_read::sfnt::Sfnt;
-use sofel_read::{Severity, Tag, validate};
+use sofel_read::{Kind, Severity, Tag, validate};
 use sofel_subset::{Flags, Input, SetKind, SubsetError};
 
 mod ffi {
@@ -70,6 +70,13 @@ pub enum Allowed {
     /// VariationIndex remapping): the outputs differ only in GDEF and
     /// GPOS.
     VarstoreEncodingOrder,
+    /// `warning:warned_variation_reference`: the source font has a
+    /// validator `Warning` of a kind that root ADR 0221 adds (a variation
+    /// index to a missing row, or a broken VARC store, INDEX or
+    /// Coverage). sofel's subsetting fails on these as root ADR 0109 and
+    /// ADR 0111 decide, while HarfBuzz drops or rejects them, so any
+    /// difference of subsetting or shaping is allowed.
+    WarnedVariationReference,
 }
 
 /// What to subset: HarfBuzz's flags, whether to pin every axis to its
@@ -198,30 +205,57 @@ pub fn compare_subset_results(
     ours: &Result<Vec<u8>, SubsetError>,
     theirs: Option<&[u8]>,
 ) -> Result<Compared, Mismatch> {
-    match (ours, theirs) {
-        (Err(_), None) => Ok(Compared::Same),
-        (Ok(a), Some(b)) if a.as_slice() == b => Ok(Compared::Same),
+    let mismatch = match (ours, theirs) {
+        (Err(_), None) => return Ok(Compared::Same),
+        (Ok(a), Some(b)) if a.as_slice() == b => return Ok(Compared::Same),
         (Ok(a), Some(b)) => match allowed_subset_difference(source, request, a, b) {
-            Some(_) => Ok(Compared::Skipped),
-            None => Err(Mismatch(format!(
+            Some(_) => return Ok(Compared::Skipped),
+            None => Mismatch(format!(
                 "the outputs differ ({} and {} bytes) in {}",
                 a.len(),
                 b.len(),
                 differing_tables(a, b)
-            ))),
+            )),
         },
         // Root ADR 0022: sofel's output has no validator Error, so it
         // fails where HarfBuzz's output has one.
-        (Err(_), Some(b)) if output_has_error(b) => Ok(Compared::Skipped),
-        (Err(e), Some(b)) => Err(Mismatch(format!(
+        (Err(_), Some(b)) if output_has_error(b) => return Ok(Compared::Skipped),
+        (Err(e), Some(b)) => Mismatch(format!(
             "sofel fails ({e}), HarfBuzz gives {} bytes",
             b.len()
-        ))),
-        (Ok(a), None) => Err(Mismatch(format!(
-            "sofel gives {} bytes, HarfBuzz fails",
-            a.len()
-        ))),
+        )),
+        (Ok(a), None) => Mismatch(format!("sofel gives {} bytes, HarfBuzz fails", a.len())),
+    };
+    // Root ADR 0221: a source with one of its Warnings.
+    match allowed_source_difference(source) {
+        Some(_) => Ok(Compared::Skipped),
+        None => Err(mismatch),
     }
+}
+
+/// The allowed difference of any result for `source`: root ADR 0221's
+/// `warning:warned_variation_reference` when the validator reports a
+/// `Warning` of a kind that ADR adds.
+pub fn allowed_source_difference(source: &Font<'_>) -> Option<Allowed> {
+    let mut warned = false;
+    validate::sfnt(&source.sfnt(), &mut |d| {
+        warned |= d.severity == Severity::Warning && is_adr0221_warning(&d.kind);
+    });
+    warned.then_some(Allowed::WarnedVariationReference)
+}
+
+/// Whether `kind` is one of the `Warning` kinds of root ADR 0221.
+fn is_adr0221_warning(kind: &Kind) -> bool {
+    matches!(
+        kind,
+        Kind::MissingVariationRow { .. }
+            | Kind::SparseRegionIndexOutOfRange { .. }
+            | Kind::VarcIndexFirstOffsetNotOne { .. }
+            | Kind::VarcIndexOffsetsNotSorted { .. }
+            | Kind::VarcCoverageExceedsRecords { .. }
+            | Kind::VarcStoreOutOfBounds { .. }
+            | Kind::VarcDataSetUnknownFormat { .. }
+    )
 }
 
 fn output_has_error(out: &[u8]) -> bool {
@@ -380,11 +414,25 @@ pub fn compare_shape(data: &[u8], text: &[u8]) -> Result<Compared, Mismatch> {
     let Some(theirs) = hb_shape(data, text) else {
         return Err(Mismatch("HarfBuzz does not take the font".to_string()));
     };
-    compare_shaped(&shape_with_sofel(&font, text), &theirs)
+    compare_shape_results(&font, &shape_with_sofel(&font, text), &theirs)
 }
 
-/// The part of [`compare_shape`] that compares the two glyph runs. No
-/// difference of shaping is allowed yet.
+/// The part of [`compare_shape`] that compares the two glyph runs of
+/// shaping with `source`: [`compare_shaped`], and a difference skipped
+/// when [`allowed_source_difference`] allows it (root ADR 0221).
+pub fn compare_shape_results(
+    source: &Font<'_>,
+    ours: &[Glyph],
+    theirs: &[Glyph],
+) -> Result<Compared, Mismatch> {
+    match compare_shaped(ours, theirs) {
+        Err(_) if allowed_source_difference(source).is_some() => Ok(Compared::Skipped),
+        result => result,
+    }
+}
+
+/// The part of [`compare_shape_results`] that compares the two glyph
+/// runs; it allows no difference.
 pub fn compare_shaped(ours: &[Glyph], theirs: &[Glyph]) -> Result<Compared, Mismatch> {
     if ours == theirs {
         return Ok(Compared::Same);

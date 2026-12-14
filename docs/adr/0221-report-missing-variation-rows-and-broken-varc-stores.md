@@ -1,6 +1,6 @@
 # ADR 0221: 無い行を指す変化量の番号と VARC の壊れを、描画が読み進めるものは `Warning`、読めないものは `Error` として検証器で報告する
 
-Status: accepted-pending
+Status: accepted
 
 ## 文脈
 

@@ -86,7 +86,10 @@ HarfBuzz はサニタイザとカバレッジの計装なしでビルドする�
 sofel は検証器を通らない出力を作らないからである。
 
 認めた違いは、比べる関数の中に理由の名前を付けて置く（`Allowed`）。
-今の認めた違いは、`upstream:varstore-encoding-order`（すべての軸を既定の値に固定し、元のフォントが `GDEF` を持ち、二つの出力が `GDEF` と `GPOS` だけで違う）の一つで、シェーピングには無い。
+今の認めた違いは二つある。
+`upstream:varstore-encoding-order`（すべての軸を既定の値に固定し、元のフォントが `GDEF` を持ち、二つの出力が `GDEF` と `GPOS` だけで違う）は、サブセット化だけに効く。
+`warning:warned_variation_reference`（元のフォントに、[ADR 0221](../adr/0221-report-missing-variation-rows-and-broken-varc-stores.md) が足した `Warning` の種類の診断がある）は、サブセット化とシェーピングの両方に効き、結果が違うときに比べない。
+これらの壊れでは、sofel のサブセット化は `Malformed` を返しうるが、HarfBuzz は壊れた部分を黙って捨てるか、表を拒むからである。
 新しい違いは、理由とともに足し、HarfBuzz に合わせる直しか、違いを認める ADR で決める。
 
 `sh fuzz-hb/run.sh [--seeds] <対象> <秒>` は、`fuzz/run.sh` と同じ資源の上限と辞書 `fuzz/dict/sfnt.dict` で対象を動かし、新しい入力を `fuzz-hb/corpus/<対象>` に、失敗した入力を `fuzz-hb/artifacts/<対象>` に書く。
