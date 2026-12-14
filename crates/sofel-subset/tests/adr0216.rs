@@ -375,7 +375,7 @@ fn adr0216_i5_head_check_comes_first() {
 }
 
 #[test]
-fn adr0216_out_of_scope_no_subset_glyf_copies_broken_glyphs() {
+fn adr0216_i3_glyf_copied_or_dropped_keeps_behaviour() {
     let font = font(&m3(18));
     let copy = input(&[1]).map_set(SetKind::NoSubsetTables, |s| {
         s.add_range(GLYF.to_u32(), GLYF.to_u32())

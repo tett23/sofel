@@ -37,7 +37,7 @@ fn base64(text: &str) -> Vec<u8> {
 }
 
 #[test]
-fn adr0216_fuzz_input_with_truncated_glyphs_does_not_fail() {
+fn adr0216_i2_fuzz_input_with_truncated_glyphs_does_not_fail() {
     let mut data = FUZZ_CONFIG.to_vec();
     data.extend_from_slice(FUZZ_TRUNCATED);
     assert_eq!(data.len(), 2138);
@@ -45,7 +45,7 @@ fn adr0216_fuzz_input_with_truncated_glyphs_does_not_fail() {
 }
 
 #[test]
-fn adr0216_fuzz_input_m3_does_not_fail() {
+fn adr0216_i2_fuzz_input_m3_does_not_fail() {
     let data = base64(INPUT_M3);
     assert_eq!(data.len(), 182);
     check_subset(&data);
