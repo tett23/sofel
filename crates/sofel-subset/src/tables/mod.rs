@@ -405,10 +405,8 @@ fn head(plan: &Plan, font: &Font<'_>) -> Result<Vec<u8>, SubsetError> {
     let h = font
         .table(t(b"head"))
         .ok_or(SubsetError::Failed { tag: t(b"head") })?;
-    let ok = h.len() >= 54
-        && sofel_font::read::be::u16_at(h, 0) == Some(1)
-        && sofel_font::read::be::u32_at(h, 12) == Some(0x5F0F_3CF5);
-    if !ok {
+    // HarfBuzz's `head::sanitize` (root ADR 0215, root ADR 0220).
+    if font.hb_head().is_none() {
         return Err(SubsetError::Malformed { tag: t(b"head") });
     }
     let mut out = h.get(..54).unwrap_or(h).to_vec();

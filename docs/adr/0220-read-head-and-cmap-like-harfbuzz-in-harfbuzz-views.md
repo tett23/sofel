@@ -1,6 +1,6 @@
 # ADR 0220: sofel-font の HarfBuzz に合わせる読み取りで、head と cmap を HarfBuzz の sanitize と二分探索のとおりに読む
 
-Status: accepted-pending
+Status: accepted
 
 ## 文脈
 
