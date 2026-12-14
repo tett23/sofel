@@ -88,6 +88,12 @@ jobs:
           printf '%s\n' "$dir/${archive%.tar.gz}" >> "$GITHUB_PATH"
       - name: Test scripts
         run: sh scripts/run-tests.sh
+      # docs/adr/0233 A1: the report workflows and bench-verdict.sh. yq
+      # (mikefarah) is on the Ubuntu runner image.
+      - name: Test the CI failure reports
+        run: |
+          sh scripts/ci/test-ci-failure-workflow.sh
+          sh scripts/test-bench-verdict.sh
       # docs/adr/0015: the C ABI. The sanitizers of ubuntu-latest need
       # fewer random bits in mmap addresses than the kernel's default.
       - name: Test the C ABI
