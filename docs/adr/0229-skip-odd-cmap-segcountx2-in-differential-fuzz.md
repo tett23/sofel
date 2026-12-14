@@ -1,6 +1,6 @@
 # ADR 0229: cmap の形式 4 の segCountX2 が奇数のフォントでは、差分 fuzz はサブセット化とシェーピングの違いを認める
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 

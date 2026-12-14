@@ -1,6 +1,6 @@
 # ADR 0227: 仕様に合わない avar の segment map に、検証器は Warning を報告し、差分 fuzz はシェーピングの違いを認める
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
