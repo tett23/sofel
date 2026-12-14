@@ -849,6 +849,14 @@ pub enum Kind {
         /// The number of glyph records.
         count: u32,
     },
+    /// An entry of the VARC Coverage (a glyph of format 1, or the
+    /// startGlyphID of a range of format 2) is not above the one before
+    /// it; the binary search may miss the records of the glyphs after it
+    /// (root ADR 0231).
+    VarcCoverageNotSorted {
+        /// Index of the offending entry.
+        index: u32,
+    },
     /// A region, axis or data set of the VARC MultiItemVariationStore
     /// does not fit in the table (root ADR 0221).
     VarcStoreOutOfBounds {
@@ -1090,6 +1098,7 @@ impl Kind {
             | VarcIndexFirstOffsetNotOne { .. }
             | VarcIndexOffsetsNotSorted { .. }
             | VarcCoverageExceedsRecords { .. }
+            | VarcCoverageNotSorted { .. }
             | VarcStoreOutOfBounds { .. }
             | VarcDataSetUnknownFormat { .. } => Severity::Warning,
         }
@@ -1231,6 +1240,7 @@ impl Kind {
             VarcIndexFirstOffsetNotOne { .. } => "varc_index_first_offset_not_one",
             VarcIndexOffsetsNotSorted { .. } => "varc_index_offsets_not_sorted",
             VarcCoverageExceedsRecords { .. } => "varc_coverage_exceeds_records",
+            VarcCoverageNotSorted { .. } => "varc_coverage_not_sorted",
             VarcStoreOutOfBounds { .. } => "varc_store_out_of_bounds",
             VarcDataSetUnknownFormat { .. } => "varc_data_set_unknown_format",
             VarcDeltaUnreadable { .. } => "varc_delta_unreadable",
@@ -1285,6 +1295,7 @@ impl Kind {
             | TagsNotSorted { index }
             | LayoutTagsNotSorted { index }
             | CoverageNotSorted { index }
+            | VarcCoverageNotSorted { index }
             | ClassRangesOverlap { index }
             | AatLookupNotSorted { index } => f("index", Uint(index)),
             UnknownLookupType { found } | ReservedBitsSet { found } => f("found", Uint(found)),
@@ -2054,6 +2065,10 @@ impl fmt::Display for Kind {
             VarcCoverageExceedsRecords { coverage, count } => write!(
                 f,
                 "the VARC Coverage covers {coverage} glyphs, but there are {count} glyph records"
+            ),
+            VarcCoverageNotSorted { index } => write!(
+                f,
+                "coverage entry {index} is not above the previous one; glyphs after it may not find their records"
             ),
             VarcStoreOutOfBounds {
                 offset,

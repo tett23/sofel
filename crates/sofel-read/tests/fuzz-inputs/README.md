@@ -135,3 +135,12 @@ OS/2 と name の 9 バイトは、テストでは書かない。
 このフォントの avar（版 2）の軸 0 の segment map は、0 を 0 に写す写しを持たず、番号 3 の写しの fromCoordinate と toCoordinate は番号 2 より小さい。
 `tests/adr0227.rs` が、検証器が軸 0 に `avar_segment_map_invalid` の `Warning` を三つ報告することを確かめるのに使う。
 `fuzz-hb/tests/adr0227.rs` が、前後のバイトを戻した入力で、差分の fuzz がこのフォントのシェーピングの違いを認め、`check_diff_shape` が戻ることを確かめるのに使う（[root ADR 0227](../../../../docs/adr/0227-report-invalid-avar-segment-maps-as-a-warning.md)）。
+
+## adr0231-varc-coverage-not-sorted.bin
+
+差分の fuzz の `diff_subset` の対象が、手元の実行（`sh fuzz-hb/run.sh --seeds diff_subset 600`）で見つけた入力（`crash-d44a488c732cae8baa55a7d2fb8dec33b7d687e5`、8954 バイト）から、先頭の 6 バイトの設定を除いたフォント（8948 バイト）である。
+除いた 6 バイトは `00 00 00 00 7f 5f` で、fuzz の対象はこれを flags 0、グリフ 0 から 127、Unicode U+0020 から U+007F として読む。
+このフォントの VARC は 1872 バイト目から 3174 バイトで、Coverage は VARC+0x18（ファイルの 1896 バイト目）にある。
+Coverage は形式 1、count 4、glyphArray は [1, 2, 219, 7] で、番号 3 の 7（VARC+0x22）は番号 2 の 219 より小さい。
+`tests/adr0231.rs` が、検証器が番号 3 に `varc_coverage_not_sorted` の `Warning` を一つ報告することを確かめるのに使う。
+`crates/sofel-subset/tests/adr0231.rs` が、サブセット化が今のとおり `Malformed`（VARC）を返すことを、`fuzz-hb/tests/adr0231.rs` が、差分の fuzz がこのフォントの違いを `warning:warned_variation_reference` として認め、先頭の 6 バイトとこのファイルをつないだ元の入力を `check_diff_subset` に渡しても panic しないことを確かめるのに使う（[root ADR 0231](../../../../docs/adr/0231-report-unsorted-varc-coverage-as-a-warning.md)）。
