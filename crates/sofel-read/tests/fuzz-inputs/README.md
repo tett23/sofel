@@ -20,3 +20,26 @@ maxp のグリフの数は 8 である。
 `diff_subset` に渡すときの先頭の 6 バイトは `00 00 00 00 7f 60` で、fuzz の対象はこれを flags 0、グリフ 0 から 127、Unicode U+0020 から U+0080 として読む。
 `tests/adr0222.rs` が、検証器が gvar に `gvar_glyph_count_below_num_glyphs` の `Warning` を報告することを確かめるのに使う。
 `fuzz-hb/tests/adr0222.rs` が、差分の fuzz がこのフォントのサブセット化を比べず、シェーピングは比べることを確かめるのに使う（[root ADR 0222](../../../../docs/adr/0222-report-gvar-glyph-count-below-num-glyphs-as-a-warning.md)）。
+
+## adr0224-gsub-null-ligature-offset.bin
+
+差分の fuzz の `diff_subset` の対象が見つけた入力（`crash-b74ea54030ea159206aefde9c3040010a1a8d8be`、4726 バイト、先頭の 6 バイトは `00 00 00 00 7f 5f`）と同じ形の、最小の入力から作ったフォントである。
+元の入力の Base64 は 1 KB を越えるので、最小の入力をこのファイルにした。
+二つのグリフ（グリフ 1 が A、グリフ 2 が B）の CFF2 のフォントに、次の 80 バイトの GSUB を足した。
+
+```text
+00010000 000a 001e 002c
+0001 44464c54 0008  0004 0000  0000 ffff 0001 0000
+0001 6c696761 0008  0000 0001 0000
+0001 0004  0004 0000 0001 0008
+0001 0012 0001 0008
+0001 0000
+0002 0002 0002
+0001 0001 0001
+```
+
+LigatureSubst（GSUB のオフセット 56）の LigatureSet（オフセット 64）は、値が 0 の Ligature のオフセット（オフセット 66）を一つ持つ。
+入力（938 バイト）から、先頭の 6 バイトの設定を除いた 932 バイトを、このファイルに置いた。
+`diff_subset` に渡すときの先頭の 6 バイトは `00 00 00 00 7f 60` で、fuzz の対象はこれを flags 0、グリフ 0 から 127、Unicode U+0020 から U+0080 として読む。
+`tests/adr0224.rs` が、検証器が `null_ligature_offset` の `Warning` を報告することを確かめるのに使う。
+`crates/sofel-subset/tests/adr0224.rs` が、サブセット化の出力が変わらないことを、`fuzz-hb/tests/adr0224.rs` が、差分の fuzz がこのフォントのサブセット化を比べず、シェーピングは比べることを確かめるのに使う（[root ADR 0224](../../../../docs/adr/0224-report-null-ligature-offsets-as-a-warning.md)）。

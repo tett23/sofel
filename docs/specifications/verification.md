@@ -90,6 +90,7 @@ sofel は検証器を通らない出力を作らないからである。
 
 - `upstream:varstore-encoding-order`：すべての軸を既定の値に固定し、元のフォントが `GDEF` を持ち、二つの出力が `GDEF` と `GPOS` だけで違う。
 - `warning:gvar_glyph_count_below_num_glyphs`：元のフォントに検証器の `gvar_glyph_count_below_num_glyphs` があれば、サブセット化を比べない（[ADR 0222](../adr/0222-report-gvar-glyph-count-below-num-glyphs-as-a-warning.md)）。
+- `warning:null_ligature_offset`：元のフォントに検証器の `null_ligature_offset` があれば、サブセット化を比べない（[ADR 0224](../adr/0224-report-null-ligature-offsets-as-a-warning.md)）。
 
 名前の `warning:` は、元のフォントに検証器の `Warning` の種類があることで決まる違いを表し、後ろにその種類の識別子を続ける。
 新しい違いは、理由とともに足し、HarfBuzz に合わせる直しか、違いを認める ADR で決める。

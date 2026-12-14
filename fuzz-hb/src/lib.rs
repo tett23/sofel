@@ -76,6 +76,11 @@ pub enum Allowed {
     /// number of glyphs, and sofel does not vary them (root ADR 0222).
     /// Subsetting is not compared; shaping is.
     GvarGlyphCountBelowNumGlyphs,
+    /// `warning:null_ligature_offset`: a LigatureSet of GSUB has a null
+    /// Ligature offset; HarfBuzz's subsetting writes a LigatureSubst
+    /// whose Coverage and LigatureSet counts differ, and sofel skips the
+    /// offset (root ADR 0224). Subsetting is not compared; shaping is.
+    NullLigatureOffset,
 }
 
 /// What to subset: HarfBuzz's flags, whether to pin every axis to its
@@ -193,7 +198,7 @@ pub fn compare_subset(data: &[u8], request: &SubsetRequest) -> Result<Compared, 
     };
     if matches!(
         allowed_source_difference(&font),
-        Some(Allowed::GvarGlyphCountBelowNumGlyphs)
+        Some(Allowed::GvarGlyphCountBelowNumGlyphs | Allowed::NullLigatureOffset)
     ) {
         return Ok(Compared::Skipped);
     }
@@ -295,6 +300,9 @@ pub fn allowed_source_difference(source: &Font<'_>) -> Option<Allowed> {
         .any(|k| matches!(k, Kind::GvarGlyphCountBelowNumGlyphs { .. }))
     {
         return Some(Allowed::GvarGlyphCountBelowNumGlyphs);
+    }
+    if kinds.iter().any(|k| matches!(k, Kind::NullLigatureOffset)) {
+        return Some(Allowed::NullLigatureOffset);
     }
     None
 }

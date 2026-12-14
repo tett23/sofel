@@ -683,6 +683,9 @@ pub enum Kind {
     /// A sequence context with no input glyphs, or a ligature of no
     /// components.
     EmptyInputSequence,
+    /// A null Ligature offset of a LigatureSet, which HarfBuzz reads as a
+    /// ligature of no components and sofel skips (root ADR 0224).
+    NullLigatureOffset,
     /// Reserved bits of a flag field are set (lookup flags, ValueFormat).
     ReservedBitsSet {
         /// The value found.
@@ -935,6 +938,7 @@ impl Kind {
             | DuplicateOperator { .. }
             | GlyphCountMismatch { .. }
             | GvarGlyphCountBelowNumGlyphs { .. }
+            | NullLigatureOffset
             | SidOutOfRange { .. }
             | FdSelectFormat4
             | UnknownCharStringOperator { .. }
@@ -1067,6 +1071,7 @@ impl Kind {
             ExtensionTypeMismatch { .. } => "extension_type_mismatch",
             NestedExtension => "nested_extension",
             EmptyInputSequence => "empty_input_sequence",
+            NullLigatureOffset => "null_ligature_offset",
             ReservedBitsSet { .. } => "reserved_bits_set",
             LayoutTableDiscarded { .. } => "layout_table_discarded",
             WorkLimitExceeded => "work_limit_exceeded",
@@ -1150,6 +1155,7 @@ impl Kind {
             }
             NestedExtension
             | EmptyInputSequence
+            | NullLigatureOffset
             | WorkLimitExceeded
             | LayoutTableDiscarded { .. } => {}
             NameIdMissing { name_id } => f("name_id", Uint(name_id)),
@@ -1780,6 +1786,9 @@ impl fmt::Display for Kind {
             ),
             NestedExtension => f.write_str("an extension subtable points to an extension"),
             EmptyInputSequence => f.write_str("an input sequence or ligature has no glyphs"),
+            NullLigatureOffset => f.write_str(
+                "a ligature offset is null; HarfBuzz reads it as a ligature of no components",
+            ),
             ReservedBitsSet { found } => write!(f, "reserved bits are set in {found:#06x}"),
             ColorIndexOutOfRange { index, count } => {
                 write!(f, "color index {index} is not below the {count} colors")
