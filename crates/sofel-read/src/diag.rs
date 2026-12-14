@@ -548,6 +548,16 @@ pub enum Kind {
         /// The expected value.
         expected: u32,
     },
+    /// A gvar or GVAR whose glyphCount is below the number of glyphs:
+    /// HarfBuzz reads the offsets of the glyphs from glyphCount on beyond
+    /// what the table declares, and sofel does not vary them (root
+    /// ADR 0222).
+    GvarGlyphCountBelowNumGlyphs {
+        /// glyphCount.
+        found: u32,
+        /// The number of glyphs of maxp (or MAXP).
+        expected: u32,
+    },
     /// A charset SID beyond the String INDEX.
     SidOutOfRange {
         /// The glyph id.
@@ -924,6 +934,7 @@ impl Kind {
             | OperatorNotAllowed { .. }
             | DuplicateOperator { .. }
             | GlyphCountMismatch { .. }
+            | GvarGlyphCountBelowNumGlyphs { .. }
             | SidOutOfRange { .. }
             | FdSelectFormat4
             | UnknownCharStringOperator { .. }
@@ -1036,6 +1047,7 @@ impl Kind {
             OperatorNotAllowed { .. } => "operator_not_allowed",
             DuplicateOperator { .. } => "duplicate_operator",
             GlyphCountMismatch { .. } => "glyph_count_mismatch",
+            GvarGlyphCountBelowNumGlyphs { .. } => "gvar_glyph_count_below_num_glyphs",
             SidOutOfRange { .. } => "sid_out_of_range",
             FdSelectFormat4 => "fd_select_format4",
             UnknownCharStringOperator { .. } => "unknown_char_string_operator",
@@ -1355,7 +1367,8 @@ impl Kind {
             DuplicateOperator { operator } => {
                 f("operator", Uint(operator));
             }
-            GlyphCountMismatch { found, expected } => {
+            GlyphCountMismatch { found, expected }
+            | GvarGlyphCountBelowNumGlyphs { found, expected } => {
                 f("found", Uint(found));
                 f("expected", Uint(expected));
             }
@@ -1698,6 +1711,10 @@ impl fmt::Display for Kind {
             GlyphCountMismatch { found, expected } => {
                 write!(f, "{found} charstrings, but maxp has {expected} glyphs")
             }
+            GvarGlyphCountBelowNumGlyphs { found, expected } => write!(
+                f,
+                "gvar has variation data for {found} glyphs, but maxp has {expected}; glyphs from {found} are not varied"
+            ),
             SidOutOfRange { glyph, sid } => {
                 write!(f, "SID {sid} of glyph {glyph} is beyond the String INDEX")
             }

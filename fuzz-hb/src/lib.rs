@@ -12,7 +12,7 @@ use std::os::raw::{c_int, c_long, c_uchar, c_uint, c_void};
 
 use sofel_font::Font;
 use sofel_read::sfnt::Sfnt;
-use sofel_read::{Severity, Tag, validate};
+use sofel_read::{Kind, Severity, Tag, validate};
 use sofel_subset::{Flags, Input, SetKind, SubsetError};
 
 mod ffi {
@@ -70,6 +70,12 @@ pub enum Allowed {
     /// VariationIndex remapping): the outputs differ only in GDEF and
     /// GPOS.
     VarstoreEncodingOrder,
+    /// `warning:gvar_glyph_count_below_num_glyphs`: the glyphCount of gvar
+    /// or GVAR is below the number of glyphs; for the glyphs from
+    /// glyphCount on, HarfBuzz reads offsets beyond the table by the
+    /// number of glyphs, and sofel does not vary them (root ADR 0222).
+    /// Subsetting is not compared; shaping is.
+    GvarGlyphCountBelowNumGlyphs,
 }
 
 /// What to subset: HarfBuzz's flags, whether to pin every axis to its
@@ -185,6 +191,12 @@ pub fn compare_subset(data: &[u8], request: &SubsetRequest) -> Result<Compared, 
     let Some(font) = valid_font(data) else {
         return Ok(Compared::Skipped);
     };
+    if matches!(
+        allowed_source_difference(&font),
+        Some(Allowed::GvarGlyphCountBelowNumGlyphs)
+    ) {
+        return Ok(Compared::Skipped);
+    }
     let ours = sofel_subset::subset(&font, &request.input(&font));
     let theirs = hb_subset(data, request);
     compare_subset_results(&font, request, &ours, theirs.as_deref())
@@ -271,6 +283,20 @@ pub fn allowed_subset_difference(
         && !differs.is_empty()
         && differs.iter().all(|&t| t == gdef || t == gpos))
     .then_some(Allowed::VarstoreEncodingOrder)
+}
+
+/// The allowed difference that the source font falls under by a
+/// validator `Warning` (the `warning:` reasons), whatever the results.
+pub fn allowed_source_difference(source: &Font<'_>) -> Option<Allowed> {
+    let mut kinds = Vec::new();
+    validate::sfnt(&source.sfnt(), &mut |d| kinds.push(d.kind));
+    if kinds
+        .iter()
+        .any(|k| matches!(k, Kind::GvarGlyphCountBelowNumGlyphs { .. }))
+    {
+        return Some(Allowed::GvarGlyphCountBelowNumGlyphs);
+    }
+    None
 }
 
 /// A shaped glyph: its id, its cluster and its four positions.

@@ -783,17 +783,20 @@ pub fn validate_with_points(
             report,
         );
     }
-    if let Some(expected) = maxp_glyphs
-        && expected != table.glyphs
-    {
-        emit(
-            12,
-            Kind::GlyphCountMismatch {
-                found: table.glyphs,
-                expected,
-            },
-            report,
-        );
+    // Root ADR 0222: a glyphCount below the number of glyphs is read
+    // differently by HarfBuzz (which reads the number of glyphs of
+    // offsets), so it has its own kind; one above it is read alike.
+    if let Some(expected) = maxp_glyphs {
+        let found = table.glyphs;
+        if found < expected {
+            emit(
+                12,
+                Kind::GvarGlyphCountBelowNumGlyphs { found, expected },
+                report,
+            );
+        } else if found > expected {
+            emit(12, Kind::GlyphCountMismatch { found, expected }, report);
+        }
     }
     for glyph in 0..table.glyphs {
         let first = table.glyph_offset(glyph).unwrap_or(usize::MAX);
