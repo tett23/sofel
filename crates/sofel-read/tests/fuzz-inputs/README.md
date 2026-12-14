@@ -69,3 +69,10 @@ cmap（52 バイト）の二つの記録は、どちらもオフセット 20 の
 このフォントの morx は、noncontextual の副表を一つ持ち、その lookup（形式 2、nUnits 4）の番号 1 の行（morx+0x36）は前の行より小さく、番号 3 の行（morx+0x42）は逆さの区間である。
 `tests/adr0228.rs` が、検証器がこの二つの行に `aat_lookup_not_sorted` の `Warning` を報告することを確かめるのに使う。
 `fuzz-hb/tests/adr0228.rs` が、前の 3 バイト、このファイル、テキストと終わりの `00` をつないだ入力で、差分の fuzz がシェーピングの違いを認めることを確かめるのに使う（[root ADR 0228](../../../../docs/adr/0228-report-unsorted-aat-lookup-segments-as-a-warning.md)）。
+
+## adr0226-gsub-repeated-script-tags.bin
+
+`subset` の fuzz の対象が、定期の fuzz の実行 [49236232761](https://github.com/tett23/sofel/actions/runs/49236232761) で見つけた入力（`crash-85cb63d6b246224073b6305d8065f7f2f47e66e4`、405 バイト）から、先頭の 6 バイトの設定を除いたフォント（399 バイト）である。
+除いた 6 バイトは `43 46 46 20 b4 b4` である。
+このフォントの GSUB の ScriptList は 4 個の記録を持ち、タグは順に `00000000`、`00000000`、`00000000`、`64000000` で、同じタグが続く。
+`fuzz/tests/adr0226.rs` が、元の 6 バイトとともに `check_subset` に渡し、panic しないことを確かめるのに使う（[root ADR 0226](../../../../docs/adr/0226-report-unsorted-layout-script-tags-as-a-warning.md)）。

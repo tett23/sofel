@@ -577,9 +577,16 @@ pub enum Kind {
         operator: u32,
     },
     /// Records searched by tag are not in ascending tag order, or repeat
-    /// a tag (`BASE`).
+    /// a tag (`BASE`, `JSTF`, `MVAR`).
     TagsNotSorted {
         /// Index of the offending entry.
+        index: u32,
+    },
+    /// A ScriptRecord or LangSysRecord of GSUB or GPOS has a tag not
+    /// above the previous one; lookups follow HarfBuzz's binary search
+    /// (root ADR 0226).
+    LayoutTagsNotSorted {
+        /// Index of the offending record.
         index: u32,
     },
     /// A BaseValues table has a different number of coordinates than
@@ -1007,6 +1014,7 @@ impl Kind {
             | GlyphCountMismatch { .. }
             | GvarGlyphCountBelowNumGlyphs { .. }
             | NullLigatureOffset
+            | LayoutTagsNotSorted { .. }
             | SidOutOfRange { .. }
             | FdSelectFormat4
             | UnknownCharStringOperator { .. }
@@ -1133,6 +1141,7 @@ impl Kind {
             FdSelectFormat4 => "fd_select_format4",
             UnknownCharStringOperator { .. } => "unknown_char_string_operator",
             TagsNotSorted { .. } => "tags_not_sorted",
+            LayoutTagsNotSorted { .. } => "layout_tags_not_sorted",
             BaseCoordCountMismatch { .. } => "base_coord_count_mismatch",
             DefaultBaselineOutOfRange { .. } => "default_baseline_out_of_range",
             CoverageNotSorted { .. } => "coverage_not_sorted",
@@ -1214,6 +1223,7 @@ impl Kind {
             | SubHeaderRangeInvalid { index }
             | GlyphsNotSorted { index }
             | TagsNotSorted { index }
+            | LayoutTagsNotSorted { index }
             | CoverageNotSorted { index }
             | ClassRangesOverlap { index }
             | AatLookupNotSorted { index } => f("index", Uint(index)),
@@ -1833,6 +1843,10 @@ impl fmt::Display for Kind {
             TagsNotSorted { index } => {
                 write!(f, "tag of record {index} is not above the previous one")
             }
+            LayoutTagsNotSorted { index } => write!(
+                f,
+                "tag of record {index} is not above the previous one; lookups follow HarfBuzz's binary search"
+            ),
             BaseCoordCountMismatch { tags, coords } => {
                 write!(f, "{coords} base coordinates for {tags} baseline tags")
             }
