@@ -1,6 +1,6 @@
 # ADR 0230: 差分 fuzz の認めた違いは、[ADR 0218](0218-skip-unsorted-table-directories-in-differential-fuzz.md) の目録の条件を [ADR 0229](0229-skip-odd-cmap-segcountx2-in-differential-fuzz.md) の segCountX2 の条件より先に調べる
 
-Status: accepted-pending
+Status: accepted
 
 ## 文脈
 

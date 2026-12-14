@@ -86,16 +86,17 @@ HarfBuzz はサニタイザとカバレッジの計装なしでビルドする�
 sofel は検証器を通らない出力を作らないからである。
 
 認めた違いは、比べる関数の中に理由の名前を付けて置く（`Allowed`）。
-今の認めた違いは、次の六つである。
+今の認めた違いは、次の七つである。
 
 - `upstream:varstore-encoding-order`：すべての軸を既定の値に固定し、元のフォントが `GDEF` を持ち、二つの出力が `GDEF` と `GPOS` だけで違う。サブセット化だけに効く。
 - `warning:warned_variation_reference`：元のフォントに、[ADR 0221](../adr/0221-report-missing-variation-rows-and-broken-varc-stores.md) が足した `Warning` の種類の診断がある。サブセット化とシェーピングの両方に効き、結果が違うときに比べない。これらの壊れでは、sofel のサブセット化は `Malformed` を返しうるが、HarfBuzz は壊れた部分を黙って捨てるか、表を拒むからである。
 - `warning:gvar_glyph_count_below_num_glyphs`：元のフォントに検証器の `gvar_glyph_count_below_num_glyphs` があれば、サブセット化を比べない（[ADR 0222](../adr/0222-report-gvar-glyph-count-below-num-glyphs-as-a-warning.md)）。シェーピングは比べる。
 - `warning:null_ligature_offset`：元のフォントに検証器の `null_ligature_offset` があれば、サブセット化を比べない（[ADR 0224](../adr/0224-report-null-ligature-offsets-as-a-warning.md)）。シェーピングは比べる。
-- `warning:seg_count_odd`：元のフォントに検証器の `seg_count_odd`（cmap の形式 4 の副表の segCountX2 が奇数）があれば、サブセット化を比べず、シェーピングの違いも報告しない（[ADR 0229](../adr/0229-skip-odd-cmap-segcountx2-in-differential-fuzz.md)）。sofel は segCountX2 を 2 で割った切り捨てを区間の数として読むが、HarfBuzz は副表の検査で segCountX2 をそのまま使って配列の長さを求め、表に足りなければ cmap を拒むからである。`allowed_source_difference` は、この種類をほかの種類よりも先に調べる。
+- `warning:seg_count_odd`：元のフォントに検証器の `seg_count_odd`（cmap の形式 4 の副表の segCountX2 が奇数）があれば、サブセット化を比べず、シェーピングの違いも報告しない（[ADR 0229](../adr/0229-skip-odd-cmap-segcountx2-in-differential-fuzz.md)）。sofel は segCountX2 を 2 で割った切り捨てを区間の数として読むが、HarfBuzz は副表の検査で segCountX2 をそのまま使って配列の長さを求め、表に足りなければ cmap を拒むからである。`allowed_source_difference` は、この種類を、`warning:unsorted_table_directory` の条件の次に、ほかの種類よりも先に調べる（[ADR 0230](../adr/0230-check-unsorted-table-directories-before-odd-segcountx2.md)）。
+- `warning:unsorted_table_directory`：元のフォントの表の目録の記録が 16 個以上で、検証器が表のタグ `sfnt` に `records_not_sorted` か `duplicate_table` を報告すれば、サブセット化もシェーピングも、HarfBuzz を呼ぶ前に比べをやめる（[ADR 0218](../adr/0218-skip-unsorted-table-directories-in-differential-fuzz.md)）。HarfBuzz は記録が 16 個以上の目録を二分探索で引き、sofel は線形に引くので、昇順でない目録では違う表を読みうるからである。`allowed_source_difference` は、この条件をどの種類よりも先に調べる（[ADR 0230](../adr/0230-check-unsorted-table-directories-before-odd-segcountx2.md)）。
 - `warning:aat_lookup_not_sorted`：元のフォントに検証器の `aat_lookup_not_sorted` があれば、シェーピングの結果が違うときに比べない（[ADR 0228](../adr/0228-report-unsorted-aat-lookup-segments-as-a-warning.md)）。sofel と HarfBuzz は、並びの乱れた AAT の lookup を引く二分探索の中点の取り方が違い、違う行を引きうるからである。サブセット化は比べる。sofel も HarfBuzz も既定で morx を落とすからである。
 
-名前の `warning:` は、元のフォントに検証器の `Warning` の種類があることで決まる違いを表し、後ろにその種類の識別子を続ける。
+名前の `warning:` は、元のフォントに検証器の `Warning` の種類があることで決まる違いを表し、後ろにその種類の識別子か、いくつかの種類にまたがる条件の名前を続ける。
 新しい違いは、理由とともに足し、HarfBuzz に合わせる直しか、違いを認める ADR で決める。
 
 `sh fuzz-hb/run.sh [--seeds] <対象> <秒>` は、`fuzz/run.sh` と同じ資源の上限と辞書 `fuzz/dict/sfnt.dict` で対象を動かし、新しい入力を `fuzz-hb/corpus/<対象>` に、失敗した入力を `fuzz-hb/artifacts/<対象>` に書く。

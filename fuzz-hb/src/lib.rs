@@ -6,7 +6,9 @@
 //! The comparisons skip a font that does not open as an sfnt or that has
 //! a validator `Error` (root ADR 0022 and ADR 0027 do not promise to agree
 //! with HarfBuzz on broken input), and the differences allowed by name
-//! below.
+//! below. Among these, a font whose table directory has 16 or more
+//! records and is not in ascending order is compared neither by
+//! subsetting nor by shaping (root ADR 0218).
 
 use std::os::raw::{c_int, c_long, c_uchar, c_uint, c_void};
 
@@ -100,6 +102,13 @@ pub enum Allowed {
     /// ADR 0228). A difference of shaping is allowed; subsetting is
     /// compared.
     UnsortedAatLookup,
+    /// `warning:unsorted_table_directory`: the table directory of the
+    /// source font has 16 or more records and a `records_not_sorted` or
+    /// `duplicate_table` with the table tag `sfnt`. HarfBuzz looks up a
+    /// directory of 16 or more records by binary search, so it may read
+    /// another table than sofel's linear lookup. Neither subsetting nor
+    /// shaping is compared (root ADR 0218).
+    UnsortedTableDirectory,
 }
 
 /// What to subset: HarfBuzz's flags, whether to pin every axis to its
@@ -221,6 +230,7 @@ pub fn compare_subset(data: &[u8], request: &SubsetRequest) -> Result<Compared, 
             Allowed::GvarGlyphCountBelowNumGlyphs
                 | Allowed::NullLigatureOffset
                 | Allowed::OddSegCountX2
+                | Allowed::UnsortedTableDirectory
         )
     ) {
         return Ok(Compared::Skipped);
@@ -331,17 +341,30 @@ pub fn allowed_subset_difference(
 
 /// The allowed difference that the source font falls under by a
 /// validator `Warning` (the `warning:` reasons), whatever the results:
-/// root ADR 0229's, which skips subsetting and a difference of shaping,
-/// first; then root ADR 0222's and ADR 0224's, which skip subsetting,
-/// before root ADR 0221's, which skips a difference of subsetting or
-/// shaping, before root ADR 0228's, which skips a difference of shaping.
+/// root ADR 0218's, which skips subsetting and shaping, first; then
+/// root ADR 0229's, which skips subsetting and a difference of shaping
+/// (the order root ADR 0230 decides); then root ADR 0222's and ADR
+/// 0224's, which skip subsetting, before root ADR 0221's, which skips a
+/// difference of subsetting or shaping, before root ADR 0228's, which
+/// skips a difference of shaping.
 pub fn allowed_source_difference(source: &Font<'_>) -> Option<Allowed> {
+    let sfnt = source.sfnt();
     let mut kinds = Vec::new();
-    validate::sfnt(&source.sfnt(), &mut |d| {
+    let mut unsorted_directory = false;
+    validate::sfnt(&sfnt, &mut |d| {
         if d.severity == Severity::Warning {
+            unsorted_directory |= d.table == validate::DIRECTORY
+                && matches!(
+                    d.kind,
+                    Kind::RecordsNotSorted { .. } | Kind::DuplicateTable { .. }
+                );
             kinds.push(d.kind);
         }
     });
+    // Root ADR 0218: HarfBuzz looks up 16 or more records by binary search.
+    if unsorted_directory && sfnt.num_tables() >= 16 {
+        return Some(Allowed::UnsortedTableDirectory);
+    }
     if kinds.iter().any(|k| matches!(k, Kind::SegCountOdd { .. })) {
         return Some(Allowed::OddSegCountX2);
     }
@@ -467,6 +490,10 @@ pub fn compare_shape(data: &[u8], text: &[u8]) -> Result<Compared, Mismatch> {
     let Some(font) = valid_font(data) else {
         return Ok(Compared::Skipped);
     };
+    // Root ADR 0218: HarfBuzz may read other tables than sofel.
+    if allowed_source_difference(&font) == Some(Allowed::UnsortedTableDirectory) {
+        return Ok(Compared::Skipped);
+    }
     let Some(theirs) = hb_shape(data, text) else {
         return Err(Mismatch("HarfBuzz does not take the font".to_string()));
     };
