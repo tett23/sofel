@@ -1,6 +1,6 @@
 # ADR 0203: fuzz の届かない入口に対象を足す
 
-Status: accepted-pending
+Status: accepted
 
 ## 文脈
 
