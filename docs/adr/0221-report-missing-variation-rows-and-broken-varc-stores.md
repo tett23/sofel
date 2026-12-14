@@ -1,6 +1,6 @@
 # ADR 0221: 無い行を指す変化量の番号と VARC の壊れを、描画が読み進めるものは `Warning`、読めないものは `Error` として検証器で報告する
 
-Status: accepted
+Status: superseded [{"part":"実装しないこと（ストアが無いときの確かめ）","by":["docs/adr/0225-report-colr-variation-indices-without-a-store.md"],"kind":"supplement","note":"COLR の DeltaSetIndexMap が開けてストアが無いときは、by の ADR が variation_index_without_store を報告する"},{"part":"実装すること（差分 fuzz の認めた違い）","by":["docs/adr/0225-report-colr-variation-indices-without-a-store.md"],"kind":"supplement","note":"warning:warned_variation_reference の条件に variation_index_without_store を足す"}]
 
 ## 文脈
 

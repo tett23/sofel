@@ -1,6 +1,6 @@
 # ADR 0218: 表の記録が 16 個以上で昇順でない目録のフォントを、差分 fuzz は比べない
 
-Status: accepted-pending
+Status: accepted
 
 ## 文脈
 

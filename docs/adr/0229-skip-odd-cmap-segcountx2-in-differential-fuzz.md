@@ -1,6 +1,6 @@
 # ADR 0229: cmap の形式 4 の segCountX2 が奇数のフォントでは、差分 fuzz はサブセット化とシェーピングの違いを認める
 
-Status: superseded-pending [{"part":"不変条件 I1","by":["docs/adr/0230-check-unsorted-table-directories-before-odd-segcountx2.md"],"kind":"supplement","note":"記録が 16 個以上の昇順でない目録のフォントでは UnsortedTableDirectory を返す"}]
+Status: superseded [{"part":"不変条件 I1","by":["docs/adr/0230-check-unsorted-table-directories-before-odd-segcountx2.md"],"kind":"supplement","note":"記録が 16 個以上の昇順でない目録のフォントでは UnsortedTableDirectory を返す"}]
 
 ## 文脈
 
