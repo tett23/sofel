@@ -1,6 +1,6 @@
 # ADR 0224: GSUB の LigatureSet の null の Ligature のオフセットに、検証器は Warning を報告し、差分 fuzz はサブセット化を比べない
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 

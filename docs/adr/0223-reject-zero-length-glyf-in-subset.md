@@ -1,6 +1,6 @@
 # ADR 0223: サブセット化で、長さ 0 の glyf と GLYF を Malformed にする
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
