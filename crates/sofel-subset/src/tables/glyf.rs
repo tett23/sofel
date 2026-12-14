@@ -6,6 +6,7 @@ use alloc::vec::Vec;
 use sofel_font::Font;
 use sofel_font::read::Tag;
 use sofel_font::read::be::{u16_at, u24_at, u32_at};
+use sofel_font::read::loca::Loca;
 use sofel_write::Serializer;
 
 use crate::error::SubsetError;
@@ -18,6 +19,8 @@ const GLYF_WIDE: Tag = Tag::new(b"GLYF");
 const LOCA: Tag = Tag::new(b"loca");
 const LOCA_WIDE: Tag = Tag::new(b"LOCA");
 const HEAD: Tag = Tag::new(b"head");
+const MAXP: Tag = Tag::new(b"maxp");
+const MAXP_WIDE: Tag = Tag::new(b"MAXP");
 
 const HEADER_SIZE: usize = 10;
 
@@ -570,6 +573,19 @@ pub(crate) fn subset(
         }
     });
     let loca = write_loca(plan, sizes, short);
+    // The output must pass the validator's glyph checks, or the subset is
+    // malformed (root ADR 0216). HarfBuzz copies broken glyphs and succeeds.
+    if !output_glyphs_validate(
+        plan,
+        font,
+        s.current().get(init..).unwrap_or(&[]),
+        &loca,
+        short,
+        extended,
+        tag,
+    ) {
+        return Err(SubsetError::Malformed { tag });
+    }
     tables.insert(if extended { LOCA_WIDE } else { LOCA }, loca);
     let mut head = font
         .table(HEAD)
@@ -606,6 +622,60 @@ pub(crate) fn subset(
     }
     tables.insert(HEAD, head);
     Ok(true)
+}
+
+/// Whether the output glyf (or GLYF) passes `sofel_read::glyf::validate`
+/// with the glyph count the validator uses for the output (root ADR 0216).
+fn output_glyphs_validate(
+    plan: &Plan,
+    font: &Font<'_>,
+    glyf: &[u8],
+    loca: &[u8],
+    short: bool,
+    extended: bool,
+    tag: Tag,
+) -> bool {
+    let Ok(view) = Loca::new(loca, if short { 0 } else { 1 }) else {
+        return false;
+    };
+    let mut ok = true;
+    sofel_font::read::glyf::validate(
+        glyf,
+        &view,
+        output_num_glyphs(plan, font, extended),
+        extended,
+        tag,
+        &mut |_| ok = false,
+    );
+    ok
+}
+
+/// The glyph count of the output maxp table that the validator reads:
+/// MAXP before maxp, the original count of a table copied as is, and the
+/// clamped plan count otherwise (root ADR 0216).
+fn output_num_glyphs(plan: &Plan, font: &Font<'_>, extended: bool) -> u32 {
+    let count = |tag: Tag, wide: bool| -> Option<u32> {
+        let src = font.table(tag).filter(|t| !t.is_empty())?;
+        if plan.should_drop(tag) {
+            return None;
+        }
+        if plan.no_subset_tables.contains(tag.to_u32()) {
+            return if wide {
+                u24_at(src, 4)
+            } else {
+                u16_at(src, 4).map(u32::from)
+            };
+        }
+        Some(clamp_count(plan, wide))
+    };
+    count(MAXP_WIDE, true)
+        .or_else(|| count(MAXP, false))
+        .unwrap_or_else(|| clamp_count(plan, extended))
+}
+
+fn clamp_count(plan: &Plan, wide: bool) -> u32 {
+    plan.num_output_glyphs
+        .min(if wide { 0xFF_FFFF } else { 0xFFFF })
 }
 
 /// `_write_loca`.
