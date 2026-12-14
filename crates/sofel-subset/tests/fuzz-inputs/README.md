@@ -68,3 +68,11 @@ HarfBuzz 15.1.0 の `BASE::sanitize` は、この形の BASE を拒む。
 このフォントの head の `magicNumber` は 0x0328100A で、`indexToLocFormat` は 0xFFFF である。
 HarfBuzz 15.1.0 の `head::sanitize` はこの head を拒み、`hb-subset` はこのフォントのサブセット化に失敗する。
 `tests/adr0215.rs` が、glyf の処理が head の `Malformed` を返すことを確かめるのに使う（[root ADR 0215](../../../../docs/adr/0215-reject-unsanitized-head-in-glyf-subset-and-skip-inherited-glyph-errors.md)）。
+
+## adr0216-fuzz-truncated-glyphs.bin
+
+`subset` の fuzz の対象が手元の実行で見つけた入力（`crash-9fae70de7236cc110e9640c034acb276730dc27d`、2138 バイト）から、先頭の 6 バイトの設定を除いたフォントである。
+元の入力の Base64 は 1 KB を越えるので、このファイルを入力の記録とする。
+除いた 6 バイトは `00 00 00 01 01 10` で、fuzz の対象はこれを flags 0、全軸の固定なし、グリフ 1 から 2、Unicode 0x20 から 0x30 として読む。
+このフォントのグリフ 1 と 2 は検証器の `Error` を持ち、HarfBuzz 15.1.0 の `hb-subset` はそれを写して成功する。
+`tests/adr0216.rs` が、壊れたグリフを残すときに glyf の `Malformed` を返すことと、残さないときに出力を返すことを確かめるのに使う。`fuzz/tests/adr0216.rs` は、元の入力の全体を `check_subset` に通す（[root ADR 0216](../../../../docs/adr/0216-reject-broken-kept-glyphs-in-glyf-subset.md)）。
