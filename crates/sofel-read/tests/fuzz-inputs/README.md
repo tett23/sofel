@@ -125,3 +125,13 @@ OS/2 と name の 9 バイトは、テストでは書かない。
 
 `tests/adr0225.rs` が、検証器が COLR+60 に `variation_index_without_store` を二つ報告することを確かめるのに使う。
 `crates/sofel-subset/tests/adr0225.rs` が、サブセット化が今と同じく `Malformed` を返すことを、`fuzz-hb/tests/adr0225.rs` が、差分の fuzz がこのフォントの違いを比べないことを確かめるのに使う（[root ADR 0225](../../../../docs/adr/0225-report-colr-variation-indices-without-a-store.md)）。
+
+## adr0227-avar-without-zero-map.bin
+
+差分の fuzz の `diff_shape` の対象が、定期の fuzz の実行 [49236232761](https://github.com/tett23/sofel/actions/runs/49236232761) で見つけた入力（`crash-046ca2c4e084ee58ae6baadd61c08c0b6b138906`、2353 バイト）から、フォントの部分（2348 バイト）だけを取り出したものである。
+元の入力の Base64 は 1 KB を越えるので、このファイルを入力の記録とする。
+除いた前の 3 バイトは `09 2c 00` で、fuzz の対象はこれをフォントの長さ 2348（ビッグエンディアン）と、読まない 1 バイトとして読む。
+除いた後ろの 2 バイトは `41 00` で、テキスト `A` と、その終わりの 0 である。
+このフォントの avar（版 2）の軸 0 の segment map は、0 を 0 に写す写しを持たず、番号 3 の写しの fromCoordinate と toCoordinate は番号 2 より小さい。
+`tests/adr0227.rs` が、検証器が軸 0 に `avar_segment_map_invalid` の `Warning` を三つ報告することを確かめるのに使う。
+`fuzz-hb/tests/adr0227.rs` が、前後のバイトを戻した入力で、差分の fuzz がこのフォントのシェーピングの違いを認め、`check_diff_shape` が戻ることを確かめるのに使う（[root ADR 0227](../../../../docs/adr/0227-report-invalid-avar-segment-maps-as-a-warning.md)）。

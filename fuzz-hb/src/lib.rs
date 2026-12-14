@@ -111,6 +111,13 @@ pub enum Allowed {
     /// another table than sofel's linear lookup. Neither subsetting nor
     /// shaping is compared (root ADR 0218).
     UnsortedTableDirectory,
+    /// `warning:avar_segment_map_invalid`: an avar segment map lacks the
+    /// -1, 0 or 1 map or is out of order; HarfBuzz's default position runs
+    /// the default coordinates through it and may map 0 elsewhere, while
+    /// sofel's default instance (the empty `Location`) does not use avar
+    /// (root ADR 0227). A difference of shaping is allowed; subsetting is
+    /// compared.
+    InvalidAvarSegmentMap,
 }
 
 /// What to subset: HarfBuzz's flags, whether to pin every axis to its
@@ -349,8 +356,8 @@ pub fn allowed_subset_difference(
 /// root ADR 0229's, which skips subsetting and a difference of shaping
 /// (the order root ADR 0230 decides); then root ADR 0222's and ADR
 /// 0224's, which skip subsetting, before root ADR 0221's, which skips a
-/// difference of subsetting or shaping, before root ADR 0228's, which
-/// skips a difference of shaping.
+/// difference of subsetting or shaping, before root ADR 0228's and ADR
+/// 0227's, which skip a difference of shaping.
 pub fn allowed_source_difference(source: &Font<'_>) -> Option<Allowed> {
     let sfnt = source.sfnt();
     let mut kinds = Vec::new();
@@ -384,10 +391,16 @@ pub fn allowed_source_difference(source: &Font<'_>) -> Option<Allowed> {
     if kinds.iter().any(is_warned_variation_reference) {
         return Some(Allowed::WarnedVariationReference);
     }
-    kinds
+    if kinds
         .iter()
         .any(|k| matches!(k, Kind::AatLookupNotSorted { .. }))
-        .then_some(Allowed::UnsortedAatLookup)
+    {
+        return Some(Allowed::UnsortedAatLookup);
+    }
+    kinds
+        .iter()
+        .any(|k| matches!(k, Kind::AvarSegmentMapInvalid { .. }))
+        .then_some(Allowed::InvalidAvarSegmentMap)
 }
 
 /// A shaped glyph: its id, its cluster and its four positions.
@@ -506,8 +519,8 @@ pub fn compare_shape(data: &[u8], text: &[u8]) -> Result<Compared, Mismatch> {
 
 /// The part of [`compare_shape`] that compares the two glyph runs of
 /// shaping with `source`: [`compare_shaped`], and a difference skipped
-/// when [`allowed_source_difference`] allows it (root ADR 0221 and ADR
-/// 0228 and ADR 0229).
+/// when [`allowed_source_difference`] allows it (root ADR 0221, ADR
+/// 0227, ADR 0228 and ADR 0229).
 pub fn compare_shape_results(
     source: &Font<'_>,
     ours: &[Glyph],
@@ -521,6 +534,7 @@ pub fn compare_shape_results(
                     Allowed::WarnedVariationReference
                         | Allowed::OddSegCountX2
                         | Allowed::UnsortedAatLookup
+                        | Allowed::InvalidAvarSegmentMap
                 )
             ) =>
         {

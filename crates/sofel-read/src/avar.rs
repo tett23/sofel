@@ -9,7 +9,7 @@
 use crate::be::{self, to_u32, to_usize};
 use crate::delta_set_index_map::{self, DeltaSetIndexMap};
 use crate::item_variation::{self, ItemVariationStore};
-use crate::{Diagnostic, F2Dot14, Kind, ReadError, Tag};
+use crate::{AvarSegmentMapReason, Diagnostic, F2Dot14, Kind, ReadError, Tag};
 
 /// The `avar` tag.
 pub const TAG: Tag = Tag::new(b"avar");
@@ -180,9 +180,39 @@ impl<'a> Avar<'a> {
     }
 }
 
+/// Passes the defects of a segment map with pairs to `defect` (root
+/// ADR 0227): a missing -1, 0 or 1 map, then each pair whose
+/// fromCoordinate is not above the one before and each whose
+/// toCoordinate is below it, in pair order. Allocation-free.
+fn segment_map_defects(
+    map: &SegmentMap<'_>,
+    defect: &mut dyn FnMut(Option<u32>, AvarSegmentMapReason),
+) {
+    let pair = |i: usize| map.pair(i).map(|(from, to)| (from.0, to.0));
+    if map.is_empty() {
+        return;
+    }
+    let has = |v: i16| (0..map.len()).any(|i| pair(i) == Some((v, v)));
+    if !(has(-0x4000) && has(0) && has(0x4000)) {
+        defect(None, AvarSegmentMapReason::MissingRequiredMap);
+    }
+    for i in 1..map.len() {
+        let (Some(before), Some(this)) = (pair(i.saturating_sub(1)), pair(i)) else {
+            continue;
+        };
+        if this.0 <= before.0 {
+            defect(Some(to_u32(i)), AvarSegmentMapReason::FromNotIncreasing);
+        }
+        if this.1 < before.1 {
+            defect(Some(to_u32(i)), AvarSegmentMapReason::ToDecreasing);
+        }
+    }
+}
+
 /// Checks an `avar` table: an unknown version and truncation (and
 /// nothing else then), and an axis count other than `fvar_axes` (when
-/// given), and the optional version 2 map and store, including store axes.
+/// given), the segment maps (root ADR 0227), and the optional version 2
+/// map and store, including store axes.
 pub fn validate(data: &[u8], fvar_axes: Option<u16>, report: &mut dyn FnMut(Diagnostic)) {
     let mut emit = |offset: usize, kind: Kind| report(Diagnostic::new(TAG, to_u32(offset), kind));
     let avar = match Avar::new(data) {
@@ -208,6 +238,25 @@ pub fn validate(data: &[u8], fvar_axes: Option<u16>, report: &mut dyn FnMut(Diag
                 expected: u32::from(expected),
             },
         );
+    }
+    // One walk over the maps: `Avar::new` checked that they all fit.
+    let mut at = HEADER;
+    for axis in 0..avar.axis_count() {
+        let n = be::u16_at(data, at).map_or(0, usize::from);
+        let Some(pairs) = be::chunks_at::<4>(data, at.saturating_add(2), n) else {
+            break;
+        };
+        segment_map_defects(&SegmentMap { pairs }, &mut |pair, reason| {
+            emit(
+                at,
+                Kind::AvarSegmentMapInvalid {
+                    axis: to_u32(axis),
+                    pair,
+                    reason,
+                },
+            );
+        });
+        at = at.saturating_add(2).saturating_add(n.saturating_mul(4));
     }
     if let Some((map_offset, store_offset)) = avar.v2_offsets() {
         for (offset, is_store) in [(map_offset, false), (store_offset, true)] {
