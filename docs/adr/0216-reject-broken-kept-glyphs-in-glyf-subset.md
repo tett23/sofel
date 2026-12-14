@@ -1,6 +1,6 @@
 # ADR 0216: サブセット化で、残すグリフが検証器を通らないとき glyf を Malformed にする
 
-Status: accepted
+Status: superseded [{"part":"不変条件の境界の表の四つの行","by":["docs/adr/0217-correct-adr0216-boundary-rows.md"],"kind":"replace"},{"part":"トレードオフの 19 バイトの例","by":["docs/adr/0217-correct-adr0216-boundary-rows.md"],"kind":"replace"}]
 
 ## 文脈
 
