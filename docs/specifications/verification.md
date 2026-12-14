@@ -50,6 +50,7 @@ libFuzzer は新しい入力を一つめのディレクトリに書くので、�
 | `face`、`validate`（[ADR 0203](../adr/0203-fuzz-uncovered-entry-points.md)） | 上の二つの行のすべて |
 
 fuzz は、変更ごとの実行と定期の実行の二つで動かす。
+どちらの実行も、`fuzz/fuzz_targets/` のすべての対象を動かす。`hint` と `type1` も含む。この二つは、それぞれが通る経路の既知の問題を直す [ADR 0175](../adr/0175-bound-autohint-cmap-mappings.md)、[ADR 0176](../adr/0176-type1-charstring-limits.md)、[ADR 0180](../adr/0180-truetype-loop-and-jump-limits.md) の実装の後に加えた（[ADR 0177](../adr/0177-fuzz-targets-for-untrusted-paths.md)、[ADR 0184](../adr/0184-fuzz-limits-seeds-and-dictionaries.md)）。
 変更ごとの実行は、`ci.yml` の `fuzz` のジョブで、対象ごとに別の runner で `fuzz/run.sh <対象> 60` を動かす。
 種の入力は渡さず、コーパスを保存しない。
 定期の実行は、`.github/workflows/fuzz-scheduled.yml` で、月曜と木曜の 03:23（UTC）と `workflow_dispatch` で起動し、対象ごとに `fuzz/run.sh --seeds <対象> 600` を動かす。
@@ -67,7 +68,6 @@ fuzz は、変更ごとの実行と定期の実行の二つで動かす。
 
 比べる関数の単体テストは `fuzz/tests/` にあり、`target/testdata` の HarfBuzz のテストのフォントを読む。
 変更ごとの実行の `subset` の行で、`sh scripts/fetch-testdata.sh` の後に `cargo +"$(cat fuzz/nightly.txt)" test --manifest-path fuzz/Cargo.toml` を動かす。
-対象のうち `hint` と `type1` は、まだ実装していない [ADR 0175](../adr/0175-bound-autohint-cmap-mappings.md) の実装の後に、両方の実行に加える。
 
 サブセット化とシェーピングは、HarfBuzz 15.1.0 と結果を比べる差分 fuzz でも確かめる（[ADR 0205](../adr/0205-differential-fuzz-against-harfbuzz.md)）。
 差分 fuzz は、`fuzz/` と別の cargo-fuzz の crate `fuzz-hb/` に置き、cargo-fuzz にはいつも `--fuzz-dir fuzz-hb` を付ける。
