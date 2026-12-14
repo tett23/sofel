@@ -189,6 +189,12 @@ sofel の読み込み時の検査を通った機能は、採用した表の機�
 `LayoutDamageSummary` は `locations` に `(table, offset)` ごとの重複ない原因種別を集計し、`unchecked` と `limits` がともに空のときだけ `complete()` が真を返す。
 `FileValidation` の `total_layout_damage` は TTC、OTC、dfont のうちレイアウト表を持つフェイスが 1 件以上ある場合だけ集計を返す。
 
+`validate_unwrapped` は、診断を集め終えてから一度だけ並べ直し、`FileValidation` の `diagnostics` を種類の名前（`Kind::id`）、フォントの番号（`None` を先に、その後は小さい順）、表のタグ（4 バイトの値の順）、オフセット、メッセージ（`Kind` の `Display`）、残りの欄（`Kind` の `Debug`）の順に並べる（[root ADR 0232](../adr/0232-sort-validation-diagnostics-by-kind-name-first.md)）。
+`Error` と `Warning` は区別せずに混ぜて並べ、重大度はキーに入れない。
+したがって、検証の結果の順は検証器が診断を見つける順（表を調べる順）に依らない。
+この比較は `sofel_font::validate::diagnostic_order` で、並べ直しは `sofel_font::validate::sort_diagnostics` で使える。
+検証器 `sofel_read::validate::sfnt` が `report` に渡す順と、`validate_sfnt` が返す診断の列の順は決めない。
+
 ## 可変フォントの位置と問い合わせ
 
 [ADR 0027](../adr/0027-variable-fonts.md) の表の読み取りと検証器は実装済みである。

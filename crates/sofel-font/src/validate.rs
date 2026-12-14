@@ -1,8 +1,12 @@
 //! Whole-font validation across sfnt, collections, and legacy formats, plus
 //! structural layout damage summaries (ADR 0059, ADR 0065, ADR 0096, ADR 0157).
+//! The diagnostics of a result are sorted by kind name first (ADR 0232).
 
 use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::format;
+use alloc::string::ToString;
 use alloc::vec::Vec;
+use core::cmp::Ordering;
 
 use sofel_bitmapfont::BdfFont;
 use sofel_bitmapfont::noalloc::Problem as BitmapProblem;
@@ -102,7 +106,7 @@ pub struct FaceLayoutDamage {
 /// Validation result for one font file.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FileValidation {
-    /// Diagnostics in emission order.
+    /// Diagnostics in the order of [`diagnostic_order`] (ADR 0232).
     pub diagnostics: Vec<FontDiagnostic>,
     /// Layout damage summaries for faces that have GDEF, GSUB, or GPOS tables.
     pub layout_damage: Vec<FaceLayoutDamage>,
@@ -170,8 +174,37 @@ pub fn validate_sfnt(sfnt: &Sfnt<'_>) -> (Vec<Diagnostic>, Option<LayoutDamageSu
     }
 }
 
+/// Orders two diagnostics by kind name ([`Kind::id`]), font index (`None`
+/// first), table tag, offset, message ([`Kind`]'s `Display`), and the rest
+/// of the kind (its `Debug`) (ADR 0232). Severity is not a key.
+pub fn diagnostic_order(a: &FontDiagnostic, b: &FontDiagnostic) -> Ordering {
+    let (x, y) = (&a.diagnostic, &b.diagnostic);
+    x.kind
+        .id()
+        .cmp(y.kind.id())
+        .then_with(|| a.font.cmp(&b.font))
+        .then_with(|| x.table.cmp(&y.table))
+        .then_with(|| x.offset.cmp(&y.offset))
+        .then_with(|| x.kind.to_string().cmp(&y.kind.to_string()))
+        .then_with(|| format!("{:?}", x.kind).cmp(&format!("{:?}", y.kind)))
+}
+
+/// Sorts `diagnostics` by [`diagnostic_order`] (ADR 0232). The result does
+/// not depend on the order the diagnostics are in before.
+pub fn sort_diagnostics(diagnostics: &mut [FontDiagnostic]) {
+    diagnostics.sort_by(diagnostic_order);
+}
+
 /// Validates already-unwrapped font file bytes across all supported formats.
+/// The diagnostics are sorted by [`sort_diagnostics`] (ADR 0232).
 pub fn validate_unwrapped(bytes: &[u8]) -> FileValidation {
+    let mut out = collect_unwrapped(bytes);
+    sort_diagnostics(&mut out.diagnostics);
+    out
+}
+
+/// The diagnostics of [`validate_unwrapped`] in the order the validators find them.
+fn collect_unwrapped(bytes: &[u8]) -> FileValidation {
     let mut out = FileValidation::default();
     let container = |tag: &[u8; 4], offset: usize, reason: &'static str| Diagnostic {
         table: Tag::new(tag),

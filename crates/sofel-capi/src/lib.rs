@@ -36,6 +36,7 @@ use sofel_font::read::cff::{CharsetIndex, Version};
 use sofel_font::read::os2::Os2;
 use sofel_font::read::sfnt::FontFile;
 use sofel_font::read::{DetailValue, Diagnostic, GlyphId, Severity, Tag, validate};
+use sofel_font::validate::{FontDiagnostic, sort_diagnostics};
 use sofel_font::{Cff, CidError, Direction, Font, FontError, GlyphExtents, HbScale, MetricsTag};
 use sofel_geom::{Fixed, Matrix, Pen, Point};
 use sofel_glyph_render::RenderError;
@@ -4820,9 +4821,9 @@ pub unsafe extern "C" fn sofel_blend_layer(
 
 fn validate_data(data: Option<&[u8]>, report: DiagnosticFunc, user: *mut c_void) -> Status {
     let (data, report) = (some(data)?, some(report)?);
-    let emit = |font: Option<u32>, diagnostic: Diagnostic| {
-        let d = SofelDiagnostic { font, diagnostic };
-        report(user, &d);
+    let mut found = Vec::new();
+    let mut emit = |font: Option<u32>, diagnostic: Diagnostic| {
+        found.push(FontDiagnostic { font, diagnostic });
     };
     match FontFile::new(data).map_err(|_| ERROR_INVALID_FONT)? {
         FontFile::Sfnt(s) => validate::sfnt(&s, &mut |d| emit(None, d)),
@@ -4837,6 +4838,11 @@ fn validate_data(data: Option<&[u8]>, report: DiagnosticFunc, user: *mut c_void)
                 .filter_map(|i| d.font(i).ok().map(|s| (i, s)))
                 .for_each(|(i, s)| validate::sfnt(&s, &mut |problem| emit(Some(i), problem)));
         }
+    }
+    // The order of the validation result (ADR 0232).
+    sort_diagnostics(&mut found);
+    for FontDiagnostic { font, diagnostic } in found {
+        report(user, &SofelDiagnostic { font, diagnostic });
     }
     Ok(())
 }

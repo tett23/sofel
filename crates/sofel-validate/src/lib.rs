@@ -12,7 +12,7 @@ use sofel_font::read::{Diagnostic, Kind, validate as read_validate};
 
 pub use sofel_font::validate::{
     CollectionLayoutDamage, FaceLayoutDamage, FileValidation, FontDiagnostic, LayoutDamageSummary,
-    validate_sfnt, validate_unwrapped,
+    diagnostic_order, sort_diagnostics, validate_sfnt, validate_unwrapped,
 };
 
 /// FreeType exposes at most a signed 31-bit stream for gzip input (`ftgzip.c`).

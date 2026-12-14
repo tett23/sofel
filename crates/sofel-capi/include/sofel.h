@@ -2824,12 +2824,14 @@ typedef void (*sofel_diagnostic_func_t)(void *user, const sofel_diagnostic_t *di
  * Validates the sfnt, TTC/OTC collection, or dfont of `len` bytes at
  * `data`: every selected font's table directory and tables that have
  * validators. Calls `report` once per problem; the
- * problems are the lines `sofel-validate` writes.
+ * problems are the lines `sofel-validate` writes, in the same order:
+ * sorted by kind (sofel_diagnostic_kind), font, table, offset and
+ * message, with errors and warnings mixed (docs/adr/0232).
  *
  * Returns SOFEL_ERROR_INVALID_FONT, reporting nothing, when the data is
  * neither an sfnt nor a supported container.
  *
- * Rust: sofel_read::sfnt::FontFile::new, sofel_read::sfnt::Collection::num_fonts, sofel_read::sfnt::Collection::font, sofel_read::sfnt::Dfont::num_fonts, sofel_read::sfnt::Dfont::font, sofel_read::validate::sfnt, sofel_read::validate::collection
+ * Rust: sofel_read::sfnt::FontFile::new, sofel_read::sfnt::Collection::num_fonts, sofel_read::sfnt::Collection::font, sofel_read::sfnt::Dfont::num_fonts, sofel_read::sfnt::Dfont::font, sofel_read::validate::sfnt, sofel_read::validate::collection, sofel_font::validate::sort_diagnostics
  * HarfBuzz: hb_sanitize (internal)
  * FreeType: none (FT_Open_Face checks while loading)
  */

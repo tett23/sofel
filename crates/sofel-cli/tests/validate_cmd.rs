@@ -830,21 +830,21 @@ fn adr0082_cff_random_text_and_json() {
     assert_eq!(lines.len(), 3, "{}", text.stdout);
     assert!(
         lines[0].contains(
-            "error: glyph 1: a random-dependent branch calls a subroutine out of range at byte 13"
+            "warning: glyph 3: a random-dependent branch gives a 16.16 number to operator 0x000a at byte 2"
         ),
         "{}",
         lines[0]
     );
     assert!(
         lines[1].contains(
-            "warning: glyph 2: the random check stops at byte 10: a divisor range contains 0"
+            "error: glyph 1: a random-dependent branch calls a subroutine out of range at byte 13"
         ),
         "{}",
         lines[1]
     );
     assert!(
         lines[2].contains(
-            "warning: glyph 3: a random-dependent branch gives a 16.16 number to operator 0x000a at byte 2"
+            "warning: glyph 2: the random check stops at byte 10: a divisor range contains 0"
         ),
         "{}",
         lines[2]
@@ -860,23 +860,23 @@ fn adr0082_cff_random_text_and_json() {
     assert_eq!(
         kinds,
         vec![
+            &J::Str("cff_random_operand_rejected".into()),
             &J::Str("cff_random_subroutine_out_of_range".into()),
             &J::Str("cff_random_unchecked".into()),
-            &J::Str("cff_random_operand_rejected".into()),
         ]
     );
-    assert_eq!(found[0]["severity"], J::Str("error".into()));
+    assert_eq!(found[1]["severity"], J::Str("error".into()));
     let detail = |i: usize, k: &str| {
         let J::Obj(details) = &found[i]["details"] else {
             panic!("details is not an object")
         };
         details[k].clone()
     };
-    assert_eq!(detail(0, "glyph"), J::Num(1.0));
-    assert_eq!(detail(0, "position"), J::Num(13.0));
-    assert_eq!(detail(1, "reason"), J::Num(0.0));
-    assert_eq!(detail(2, "operator"), J::Num(10.0));
-    assert_eq!(found[2]["severity"], J::Str("warning".into()));
+    assert_eq!(detail(1, "glyph"), J::Num(1.0));
+    assert_eq!(detail(1, "position"), J::Num(13.0));
+    assert_eq!(detail(2, "reason"), J::Num(0.0));
+    assert_eq!(detail(0, "operator"), J::Num(10.0));
+    assert_eq!(found[0]["severity"], J::Str("warning".into()));
 }
 
 #[test]

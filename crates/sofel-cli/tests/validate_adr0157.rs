@@ -459,6 +459,11 @@ fn adr0157_i1_cli_validate_bytes_and_exit_code_match_before() {
 
     let actual = lines.join("\n") + "\n";
     let fixture = repo.join("crates/sofel-cli/tests/data/adr0157-i1-expected.txt");
+    // Root ADR 0232 changed the order of the lines; rewrite with
+    // SOFEL_UPDATE_FIXTURE=1 when the output changes on purpose.
+    if std::env::var_os("SOFEL_UPDATE_FIXTURE").is_some() {
+        std::fs::write(&fixture, &actual).unwrap();
+    }
     let expected = std::fs::read_to_string(&fixture).unwrap();
     assert_eq!(actual.lines().count(), expected.lines().count());
     for (a, e) in actual.lines().zip(expected.lines()) {
