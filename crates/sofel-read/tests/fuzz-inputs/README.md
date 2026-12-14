@@ -76,3 +76,28 @@ cmap（52 バイト）の二つの記録は、どちらもオフセット 20 の
 除いた 6 バイトは `43 46 46 20 b4 b4` である。
 このフォントの GSUB の ScriptList は 4 個の記録を持ち、タグは順に `00000000`、`00000000`、`00000000`、`64000000` で、同じタグが続く。
 `fuzz/tests/adr0226.rs` が、元の 6 バイトとともに `check_subset` に渡し、panic しないことを確かめるのに使う（[root ADR 0226](../../../../docs/adr/0226-report-unsorted-layout-script-tags-as-a-warning.md)）。
+
+## adr0218-diff-subset-duplicate-hmtx.bin
+
+差分の fuzz の `diff_subset` の対象が 2026-12-14 に見つけた入力（`crash-a91159cac476df0bc928c4e2f3480ed241e83c8d`、11399 バイト）から、先頭の 6 バイトの設定 `00 00 00 00 7f 5f` を除いたフォント（11393 バイト）である。
+fuzz の対象は、この 6 バイトを flags 0、グリフ 0 から 127、Unicode U+0020 から U+007F として読む。
+表の目録の記録は 22 個で、`hmtx` を番号 13 と 16 に持ち、番号 14 の `head` で昇順でなくなる。
+HarfBuzz の二分の引きでは、`hmtx` が番号 16 の記録になり、`head` と `hhea` は見つからない（線形の引きでは番号 13、14、15）。
+検証器は、目録の Warning として `records_not_sorted`（番号 14、オフセット 236）だけを報告し、`Error` を報告しない。
+`tests/adr0218.rs` が、この目録の Warning と `Error` が無いことを確かめるのに、`fuzz-hb/tests/adr0218.rs` が、差分の fuzz がこのフォントのサブセット化もシェーピングも比べないことを確かめるのに使う（[root ADR 0218](../../../../docs/adr/0218-skip-unsorted-table-directories-in-differential-fuzz.md)）。
+
+## adr0218-diff-shape-cmap-missed.bin
+
+差分の fuzz の `diff_shape` の対象が 2026-12-14 に見つけた入力（`crash-e389ebf1e2ca48c47b4557ec7b5d196131d0cf0e`、4101 バイト）から、先頭の 3 バイト `10 00 00` と、フォントの後ろの 2 バイト（テキスト `A` と 0）を除いたフォント（4096 バイト）である。
+表の目録の記録は 17 個で、番号 12 の知らないタグ `Vea\x07` で昇順でなくなる。
+HarfBuzz の二分の引きでは、`cmap`、`fvar`、`head`、`Vea\x07` が見つからない（線形の引きでは番号 9 から 12）。
+検証器は、目録の Warning として `records_not_sorted`（番号 12、オフセット 204）だけを報告し、`Error` を報告しない。
+`tests/adr0218.rs` が、この目録の Warning と `Error` が無いことを確かめるのに、`fuzz-hb/tests/adr0218.rs` が、差分の fuzz がこのフォントを元の入力のテキスト `A` でも比べないことを確かめるのに使う（[root ADR 0218](../../../../docs/adr/0218-skip-unsorted-table-directories-in-differential-fuzz.md)）。
+
+## adr0218-diff-shape-head-missed.bin
+
+差分の fuzz の `diff_shape` の対象が見つけた入力（`crash-e4e9e3c2499397e0afd36ac050d71bcb97dea348`、3593 バイト）から、先頭の 3 バイト `0e 04 00` と、フォントの後ろの 2 バイト（テキスト `A` と 0）を除いたフォント（3588 バイト）である。
+表の目録の記録は 19 個で、番号 14 のタグ `DFF ` で昇順でなくなる。
+HarfBuzz の二分の引きでは、`head`、`hhea`、`hmtx`、`loca`、`DFF ` が見つからない（線形の引きでは番号 10 から 14）。
+検証器は、目録の Warning として `records_not_sorted`（番号 14、オフセット 236）だけを報告し、`Error` を報告しない。
+`tests/adr0218.rs` が、この目録の Warning と `Error` が無いことを確かめるのに、`fuzz-hb/tests/adr0218.rs` が、差分の fuzz がこのフォントを元の入力のテキスト `A` でも比べないことを確かめるのに使う（[root ADR 0218](../../../../docs/adr/0218-skip-unsorted-table-directories-in-differential-fuzz.md)）。
