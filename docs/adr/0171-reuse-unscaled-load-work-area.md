@@ -1,6 +1,6 @@
 # ADR 0171: 自動ヒンタのメトリクスを作るときに、未拡大の輪郭の作業領域を使い回す
 
-Status: accepted-pending
+Status: accepted
 
 ## 文脈
 

@@ -1,6 +1,6 @@
 # ADR 0211: シェーピングプランでGDEFのグリフクラスを索引化する
 
-Status: accepted-pending
+Status: accepted
 
 ## 文脈
 

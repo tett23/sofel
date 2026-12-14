@@ -1,6 +1,6 @@
 # ADR 0166: TrueType の tricky の判定を、確保せずに、輪郭のビューを作るときに一度だけ行う
 
-Status: accepted-pending
+Status: accepted
 
 ## 文脈
 
