@@ -1,6 +1,6 @@
 # ADR 0232: 検証の診断を、種類の名前を先にした決まった順に並べる
 
-Status: accepted-pending
+Status: accepted
 
 ## 文脈
 
