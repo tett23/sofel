@@ -33,9 +33,12 @@ fn hb_font(path: &str) -> Vec<u8> {
         .unwrap_or_else(|e| panic!("{path}: {e} (run sh scripts/fetch-testdata.sh)"))
 }
 
-/// The font and the byte changes (position, before, after) of each
-/// reproduction of the ADR but `varc_index1`.
-const REPRODUCTIONS: [(&str, &str, &[(usize, u8, u8)]); 6] = [
+/// A byte change: position, before, after.
+type Patch = (usize, u8, u8);
+
+/// The font and the byte changes of each reproduction of the ADR but
+/// `varc_index1`.
+const REPRODUCTIONS: [(&str, &str, &[Patch]); 6] = [
     (
         "colr_varidx",
         "api/fonts/colr-negative-radii.ttf",
