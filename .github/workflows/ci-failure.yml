@@ -1,0 +1,38 @@
+name: CI failure report
+
+# docs/adr/0233: when a scheduled workflow ends on main, open or comment on
+# a ci-failure issue for each failed job, through bin/report-ci-failure of
+# tett23/dotfiles (dotfiles ADR 0166). The watched workflows are the ones
+# with on.schedule (scripts/ci/test-ci-failure-workflow.sh, ADR 0233 I1).
+on:
+  workflow_run:
+    workflows: [Scheduled fuzzing]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  report:
+    if: >-
+      ${{ (github.event.workflow_run.event == 'schedule' || github.event.workflow_run.event == 'workflow_dispatch')
+          && github.event.workflow_run.head_branch == 'main'
+          && github.event.workflow_run.conclusion != 'cancelled' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: tett23/dotfiles
+          ref: DOTFILES_REF_PLACEHOLDER
+          path: .ci-tools
+          persist-credentials: false
+      - name: Report the failed jobs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: sh .ci-tools/bin/report-ci-failure --run "$RUN_ID" fuzz
