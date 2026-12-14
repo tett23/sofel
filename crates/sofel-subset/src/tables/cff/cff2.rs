@@ -602,13 +602,17 @@ fn create(plan: &Plan, acc: &Acc<'_>, font: &Font<'_>, tag: Tag) -> Result<Cff2P
     // Which charstrings round absolute coordinates: those with a blend
     // a kept operator takes, without flex1.
     let mut round = vec![false; num_glyphs as usize];
-    let mut called = false;
+    let desubroutinize = plan.flags.has(Flags::DESUBROUTINIZE);
+    // HarfBuzz's flattening opset rejects a blend whose delta is another
+    // blend's result when the blends are kept: with partial instancing
+    // (ADR 0115) and, without instancing, with DESUBROUTINIZE (ADR 0219).
+    let check_nested = partial || (keep_variations && desubroutinize);
     for i in 0..num_glyphs {
         let Some((old, fd)) = glyph(i)? else {
             continue;
         };
         let mut env = Env::new(fonts.char_string(old), fonts.programs(fd), &[]);
-        env.has_nested_delta = partial.then_some(false);
+        env.has_nested_delta = check_nested.then_some(false);
         let mut u = Usage {
             drop_hints,
             ..Usage::default()
@@ -616,15 +620,20 @@ fn create(plan: &Plan, acc: &Acc<'_>, font: &Font<'_>, tag: Tag) -> Result<Cff2P
         if !cs2::interpret(&mut env, &mut u) {
             return Err(fail);
         }
-        if env.has_nested_delta == Some(true) {
+        if env.has_nested_delta == Some(true) && partial {
             return Err(SubsetError::Unsupported {
                 tag,
                 reason: "CFF2 partially instanced blend has a variable delta",
             });
         }
+        if env.has_nested_delta == Some(true) {
+            return Err(SubsetError::Unsupported {
+                tag,
+                reason: "CFF2 desubroutinized blend has a variable delta (HarfBuzz rejects it, ADR 0219)",
+            });
+        }
         used_fds.insert(fd);
         used.extend(u.blend_major);
-        called |= env.called_subr();
         if let Some(r) = round.get_mut(i as usize) {
             *r = !keep_variations && u.has_blend && !u.has_flex1;
         }
@@ -651,7 +660,7 @@ fn create(plan: &Plan, acc: &Acc<'_>, font: &Font<'_>, tag: Tag) -> Result<Cff2P
         env.round_blends = !rounds;
         let mut f = Flatten {
             projection: projection.as_ref(),
-            preserve_vsindex: keep_variations && !plan.flags.has(Flags::DESUBROUTINIZE),
+            preserve_vsindex: keep_variations && !desubroutinize,
             drop_hints,
             rounding: rounds.then(Rounding::default),
             commands: Some(Vec::new()),
@@ -683,7 +692,9 @@ fn create(plan: &Plan, acc: &Acc<'_>, font: &Font<'_>, tag: Tag) -> Result<Cff2P
         }
         None => (1, None, FdMap::identity(1)),
     };
-    let subrs = if called && keep_variations && !plan.flags.has(Flags::DESUBROUTINIZE) {
+    // Without instancing and DESUBROUTINIZE, HarfBuzz always keeps the
+    // subroutines and copies the charstrings, calls or not (ADR 0219).
+    let subrs = if keep_variations && !desubroutinize {
         Some(
             keep_subrs(
                 fonts,

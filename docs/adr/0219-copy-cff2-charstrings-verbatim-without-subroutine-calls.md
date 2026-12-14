@@ -1,6 +1,6 @@
 # ADR 0219: 軸を指定しない CFF2 のサブセット化で、サブルーチンを呼ばないグリフの charstring もそのまま写す
 
-Status: accepted-pending
+Status: accepted
 
 ## 文脈
 
