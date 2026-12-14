@@ -10,6 +10,9 @@
 # "<column 1> | <column 2>: <verdict> (<B ÷ A − 1>)". When the record has
 # no verdict row, the one line 「判定の行が無い」 is printed. The exit code
 # is 0 in every case but an unreadable record or a wrong argument.
+#
+# awk reads the record byte by byte (LC_ALL=C): the awk of macOS in a
+# UTF-8 locale takes the table of the environment for a table of verdicts.
 
 set -u
 
@@ -31,7 +34,7 @@ if [ ! -f "$record" ] || [ ! -r "$record" ]; then
   exit 1
 fi
 
-awk -v expect="$expect" '
+LC_ALL=C awk -v expect="$expect" '
   function cells(line, out,    n, i, parts) {
     sub(/^[ \t]*\|/, "", line)
     sub(/\|[ \t]*$/, "", line)

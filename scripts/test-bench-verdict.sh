@@ -109,4 +109,19 @@ else
   fail "$name" "code $code, $(lines) lines, expected $longer_real"
 fi
 
+# The rows do not depend on the locale. The awk of macOS in a UTF-8
+# locale read the table of the environment as a table of verdicts
+# (https://github.com/tett23/sofel/actions/runs/49308377527).
+name='ADR 0233 I5: the rows of the real record are the same in a UTF-8 locale'
+LC_ALL=C sh "$script" "$real" shorter >"$tmp/c.out" 2>&1
+for locale in en_US.UTF-8 C.UTF-8 ja_JP.UTF-8; do
+  LC_ALL=$locale LANG=$locale sh "$script" "$real" shorter >"$tmp/utf8.out" 2>&1
+  if ! cmp -s "$tmp/c.out" "$tmp/utf8.out"; then
+    fail "$name" "LC_ALL=$locale gives $(awk 'END { print NR }' "$tmp/utf8.out") lines, LC_ALL=C $(awk 'END { print NR }' "$tmp/c.out")"
+    locale=failed
+    break
+  fi
+done
+[ "$locale" = failed ] || pass "$name"
+
 exit "$failed"
