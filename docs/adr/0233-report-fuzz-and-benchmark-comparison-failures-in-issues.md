@@ -1,6 +1,6 @@
 # ADR 0233: 定期の fuzz とベンチマークの比較の失敗を issue に記録する
 
-Status: accepted-pending
+Status: accepted
 
 ## 文脈
 
