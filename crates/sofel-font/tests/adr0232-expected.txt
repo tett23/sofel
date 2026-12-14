@@ -1,0 +1,69 @@
+adr0218-diff-shape-cmap-missed.bin: checksum_mismatch: sfnt+0xcc: warning: checksum 0x026868ae does not match the computed 0x075602ae
+adr0218-diff-shape-cmap-missed.bin: records_not_sorted: sfnt+0xcc: warning: record 12 is not in ascending order
+adr0218-diff-shape-head-missed.bin: checksum_mismatch: sfnt+0xfc: warning: checksum 0x9462c0ca does not match the computed 0x9462c1ca
+adr0218-diff-shape-head-missed.bin: records_not_sorted: sfnt+0xec: warning: record 14 is not in ascending order
+adr0218-diff-subset-duplicate-hmtx.bin: checksum_mismatch: sfnt+0x8c: warning: checksum 0x3bf8267d does not match the computed 0x3bf826e5
+adr0218-diff-subset-duplicate-hmtx.bin: checksum_mismatch: sfnt+0x9c: warning: checksum 0xa8058432 does not match the computed 0xec7a35ec
+adr0218-diff-subset-duplicate-hmtx.bin: checksum_mismatch: sfnt+0x13c: warning: checksum 0x6ad95a51 does not match the computed 0x6a1a5e73
+adr0218-diff-subset-duplicate-hmtx.bin: records_not_sorted: sfnt+0xec: warning: record 14 is not in ascending order
+adr0221-fuzz-varc-region-offsets.bin: checksum_mismatch: sfnt+0xc: warning: checksum 0xfbbe0c9e does not match the computed 0x60e86f43
+adr0221-fuzz-varc-region-offsets.bin: checksum_mismatch: sfnt+0x1c: warning: checksum 0x000cac54 does not match the computed 0x737d13b4
+adr0221-fuzz-varc-region-offsets.bin: checksum_mismatch: sfnt+0x2c: warning: checksum 0x0e245240 does not match the computed 0x8295b2a4
+adr0221-fuzz-varc-region-offsets.bin: checksum_mismatch: sfnt+0x4c: warning: checksum 0x7f723b97 does not match the computed 0x323953ce
+adr0221-fuzz-varc-region-offsets.bin: checksum_mismatch: sfnt+0x5c: warning: checksum 0xc1066cff does not match the computed 0xc1066d03
+adr0221-fuzz-varc-region-offsets.bin: checksum_mismatch: sfnt+0xac: warning: checksum 0x349760a2 does not match the computed 0x389760a2
+adr0221-fuzz-varc-region-offsets.bin: records_not_sorted: name+0xa2: warning: record 13 is not in ascending order
+adr0221-fuzz-varc-region-offsets.bin: search_parameters_invalid: cmap+0x1c: warning: searchRange, entrySelector or rangeShift is wrong
+adr0221-fuzz-varc-region-offsets.bin: search_parameters_invalid: cmap+0x1c: warning: searchRange, entrySelector or rangeShift is wrong
+adr0221-fuzz-varc-region-offsets.bin: varc_store_out_of_bounds: VARC+0x38: warning: a part of the VARC variation store at 25757 needs 2 bytes, 276 available
+adr0221-fuzz-varc-region-offsets.bin: varc_store_out_of_bounds: VARC+0x3c: warning: a part of the VARC variation store at 1634598988 needs 2 bytes, 276 available
+adr0222-gvar-glyph-count-zero.bin: checksum_mismatch: sfnt+0x5c: warning: checksum 0x074b7402 does not match the computed 0xc1066cff
+adr0222-gvar-glyph-count-zero.bin: gvar_glyph_count_below_num_glyphs: gvar+0xc: warning: gvar has variation data for 0 glyphs, but maxp has 8; glyphs from 0 are not varied
+adr0222-gvar-glyph-count-zero.bin: records_not_sorted: name+0x2a: warning: record 3 is not in ascending order
+adr0222-gvar-glyph-count-zero.bin: records_not_sorted: name+0xa2: warning: record 13 is not in ascending order
+adr0222-gvar-glyph-count-zero.bin: varc_coverage_not_sorted: VARC+0x1e: warning: coverage entry 1 is not above the previous one; glyphs after it may not find their records
+adr0224-gsub-null-ligature-offset.bin: checksum_mismatch: sfnt+0x1c: warning: checksum 0xb104b408 does not match the computed 0xb104b404
+adr0224-gsub-null-ligature-offset.bin: null_ligature_offset: GSUB+0x42: warning: a ligature offset is null; HarfBuzz reads it as a ligature of no components
+adr0226-gsub-repeated-script-tags.bin: bad_magic_number: head+0xc: warning: magic number is 0x47676c79, expected 0x5f0f3cf5
+adr0226-gsub-repeated-script-tags.bin: checksum_mismatch: sfnt+0x2c: warning: checksum 0xfc000000 does not match the computed 0x6846876b
+adr0226-gsub-repeated-script-tags.bin: checksum_mismatch: sfnt+0x3c: warning: checksum 0x00000900 does not match the computed 0x99600047
+adr0226-gsub-repeated-script-tags.bin: checksum_mismatch: sfnt+0x4c: warning: checksum 0x00000000 does not match the computed 0x22f44bdf
+adr0226-gsub-repeated-script-tags.bin: feature_index_out_of_range: GSUB+0xc: error: feature index 0 is not below the 0 features
+adr0226-gsub-repeated-script-tags.bin: feature_index_out_of_range: GSUB+0x10: error: feature index 6 is not below the 0 features
+adr0226-gsub-repeated-script-tags.bin: feature_index_out_of_range: GSUB+0x10: error: feature index 6 is not below the 0 features
+adr0226-gsub-repeated-script-tags.bin: layout_table_discarded: GSUB+0x0: warning: shaping ignores the GSUB table after sanitization failed
+adr0226-gsub-repeated-script-tags.bin: layout_tags_not_sorted: GSUB+0xc: warning: tag of record 1 is not above the previous one; lookups follow HarfBuzz's binary search
+adr0226-gsub-repeated-script-tags.bin: layout_tags_not_sorted: GSUB+0x12: warning: tag of record 1 is not above the previous one; lookups follow HarfBuzz's binary search
+adr0226-gsub-repeated-script-tags.bin: layout_tags_not_sorted: GSUB+0x12: warning: tag of record 2 is not above the previous one; lookups follow HarfBuzz's binary search
+adr0226-gsub-repeated-script-tags.bin: layout_tags_not_sorted: GSUB+0x1e: warning: tag of record 3 is not above the previous one; lookups follow HarfBuzz's binary search
+adr0226-gsub-repeated-script-tags.bin: offset_out_of_bounds: GSUB+0x16: error: data at offset 71 with length 0 is outside the 38 available bytes
+adr0226-gsub-repeated-script-tags.bin: offset_out_of_bounds: GSUB+0x16: error: data at offset 75 with length 0 is outside the 38 available bytes
+adr0226-gsub-repeated-script-tags.bin: offset_out_of_bounds: sfnt+0xc: error: data at offset 1870266624 with length 0 is outside the 399 available bytes
+adr0226-gsub-repeated-script-tags.bin: offset_out_of_bounds: sfnt+0x1c: error: data at offset 1331846652 with length 67109116 is outside the 399 available bytes
+adr0226-gsub-repeated-script-tags.bin: offset_out_of_bounds: sfnt+0x5c: error: data at offset 3099113656 with length 3099130040 is outside the 399 available bytes
+adr0226-gsub-repeated-script-tags.bin: records_not_sorted: sfnt+0x1c: warning: record 1 is not in ascending order
+adr0226-gsub-repeated-script-tags.bin: records_not_sorted: sfnt+0x3c: warning: record 3 is not in ascending order
+adr0226-gsub-repeated-script-tags.bin: records_not_sorted: sfnt+0x5c: warning: record 5 is not in ascending order
+adr0226-gsub-repeated-script-tags.bin: units_per_em_out_of_range: head+0x12: warning: unitsPerEm 24675 is outside 16..=16384
+adr0227-avar-without-zero-map.bin: avar_segment_map_invalid: avar+0x8: warning: axis 0: pair 3: a fromCoordinate is not above the one before it; coordinates are mapped as HarfBuzz does
+adr0227-avar-without-zero-map.bin: avar_segment_map_invalid: avar+0x8: warning: axis 0: pair 3: a toCoordinate is below the one before it; coordinates are mapped as HarfBuzz does
+adr0227-avar-without-zero-map.bin: avar_segment_map_invalid: avar+0x8: warning: axis 0: the segment map lacks a -1 to -1, 0 to 0 or 1 to 1 map; coordinates are mapped as HarfBuzz does
+adr0227-avar-without-zero-map.bin: checksum_mismatch: sfnt+0x3c: warning: checksum 0xdbfcdd4c does not match the computed 0x4bca3ebf
+adr0228-morx-unsorted-lookup.bin: aat_lookup_not_sorted: morx+0x36: warning: lookup unit 1 is out of order or reversed; the binary search result depends on the implementation
+adr0228-morx-unsorted-lookup.bin: aat_lookup_not_sorted: morx+0x42: warning: lookup unit 3 is out of order or reversed; the binary search result depends on the implementation
+adr0228-morx-unsorted-lookup.bin: aat_strict_value: morx+0x26: warning: value 0x0 is rejected by a stricter validation level
+adr0228-morx-unsorted-lookup.bin: checksum_mismatch: sfnt+0xc: warning: checksum 0x00000000 does not match the computed 0x000c0096
+adr0228-morx-unsorted-lookup.bin: checksum_mismatch: sfnt+0x1c: warning: checksum 0x00000000 does not match the computed 0x62fa44c8
+adr0228-morx-unsorted-lookup.bin: checksum_mismatch: sfnt+0x2c: warning: checksum 0x00000000 does not match the computed 0x070a0325
+adr0228-morx-unsorted-lookup.bin: checksum_mismatch: sfnt+0x3c: warning: checksum 0x00000000 does not match the computed 0x07d00000
+adr0228-morx-unsorted-lookup.bin: checksum_mismatch: sfnt+0x4c: warning: checksum 0x00000000 does not match the computed 0x00045000
+adr0228-morx-unsorted-lookup.bin: checksum_mismatch: sfnt+0x5c: warning: checksum 0x00000000 does not match the computed 0x1c0d008f
+adr0228-morx-unsorted-lookup.bin: glyph_id_out_of_range: morx+0x3c: warning: glyph id 19456 is not below numGlyphs 4
+adr0228-morx-unsorted-lookup.bin: glyph_id_out_of_range: morx+0x40: warning: glyph id 4096 is not below numGlyphs 4
+adr0228-morx-unsorted-lookup.bin: glyph_id_out_of_range: morx+0x42: warning: glyph id 10 is not below numGlyphs 4
+adr0228-morx-unsorted-lookup.bin: glyph_id_out_of_range: morx+0x42: warning: glyph id 49152 is not below numGlyphs 4
+adr0229-cmap-odd-segcountx2.bin: checksum_mismatch: sfnt+0x3c: warning: checksum 0x000c00c3 does not match the computed 0x000c00c4
+adr0229-cmap-odd-segcountx2.bin: seg_count_odd: cmap+0x1a: warning: segCountX2 5 is odd
+adr0229-cmap-odd-segcountx2.bin: seg_count_odd: cmap+0x1a: warning: segCountX2 5 is odd
+adr0231-varc-coverage-not-sorted.bin: checksum_mismatch: sfnt+0xc: warning: checksum 0x6e6bb55c does not match the computed 0x6f41b55c
+adr0231-varc-coverage-not-sorted.bin: varc_coverage_not_sorted: VARC+0x22: warning: coverage entry 3 is not above the previous one; glyphs after it may not find their records

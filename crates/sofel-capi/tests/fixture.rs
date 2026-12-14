@@ -29,6 +29,7 @@ use std::fmt::Write as _;
 use build::*;
 use sofel_font::read::sfnt::FontFile;
 use sofel_font::read::{DetailValue, GlyphId, Severity, Tag, validate};
+use sofel_font::validate::{FontDiagnostic, sort_diagnostics};
 use sofel_font::{Direction, Font, FontError, GlyphExtents, HbScale, MetricsTag};
 use sofel_geom::{Command, Fixed, FnPen, Matrix, Pen, Point};
 use sofel_outline::{HbExtents, OutlineError, Scale, Scratch, draw, load};
@@ -758,32 +759,12 @@ fn cff_random_font() -> Vec<u8> {
     otto_font(8, vec![(b"CFF ", cff1(&spec))])
 }
 
-/// The diagnostics of `data` as `sofel_validate` reports them.
+/// The diagnostics of `data` as `sofel_validate` reports them, in the
+/// order of root ADR 0232.
 fn diagnostics(out: &mut String, name: &str, data: &[u8]) {
-    let mut rows = Vec::new();
-    let mut emit = |font: Option<u32>, d: sofel_font::read::Diagnostic| {
-        let mut details = String::new();
-        d.kind.details(&mut |k, v| {
-            let (kind, value) = match v {
-                DetailValue::Uint(n) => (0, i64::from(n)),
-                DetailValue::Int(n) => (1, i64::from(n)),
-                DetailValue::Tag(t) => (2, i64::from(t.to_u32())),
-            };
-            write!(details, "{k}:{kind}:{value};").unwrap();
-        });
-        rows.push(format!(
-            "{{{}, 0x{:08x}u, {}u, {}, \"{}\", \"{}\", \"{}\"}}",
-            font.map_or(-1, i64::from),
-            d.table.to_u32(),
-            d.offset,
-            severity(d.severity),
-            d.kind.id(),
-            d.kind
-                .to_string()
-                .replace('\\', "\\\\")
-                .replace('"', "\\\""),
-            details
-        ));
+    let mut found = Vec::new();
+    let mut emit = |font: Option<u32>, diagnostic: sofel_font::read::Diagnostic| {
+        found.push(FontDiagnostic { font, diagnostic });
     };
     match FontFile::new(data).unwrap() {
         FontFile::Sfnt(s) => validate::sfnt(&s, &mut |d| emit(None, d)),
@@ -803,6 +784,39 @@ fn diagnostics(out: &mut String, name: &str, data: &[u8]) {
             }
         }
     }
+    sort_diagnostics(&mut found);
+    let rows: Vec<String> = found
+        .iter()
+        .map(
+            |&FontDiagnostic {
+                 font,
+                 diagnostic: d,
+             }| {
+                let mut details = String::new();
+                d.kind.details(&mut |k, v| {
+                    let (kind, value) = match v {
+                        DetailValue::Uint(n) => (0, i64::from(n)),
+                        DetailValue::Int(n) => (1, i64::from(n)),
+                        DetailValue::Tag(t) => (2, i64::from(t.to_u32())),
+                    };
+                    write!(details, "{k}:{kind}:{value};").unwrap();
+                });
+                format!(
+                    "{{{}, 0x{:08x}u, {}u, {}, \"{}\", \"{}\", \"{}\"}}",
+                    font.map_or(-1, i64::from),
+                    d.table.to_u32(),
+                    d.offset,
+                    severity(d.severity),
+                    d.kind.id(),
+                    d.kind
+                        .to_string()
+                        .replace('\\', "\\\\")
+                        .replace('"', "\\\""),
+                    details
+                )
+            },
+        )
+        .collect();
     assert!(!rows.is_empty(), "{name} has no problems to report");
     writeln!(
         out,

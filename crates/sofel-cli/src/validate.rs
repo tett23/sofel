@@ -6,7 +6,7 @@ use std::path::Path;
 
 use sofel_read::{DetailValue, Diagnostic, Kind, Severity};
 use sofel_validate::{
-    CollectionLayoutDamage, FaceLayoutDamage, FileValidation, LayoutDamageSummary,
+    CollectionLayoutDamage, FaceLayoutDamage, FileValidation, FontDiagnostic, LayoutDamageSummary,
 };
 
 use crate::json;
@@ -47,6 +47,11 @@ kind layout_damage_summary, damage_count, complete, locations,
 unchecked and work_limit_tables. Each location retains all its reasons.
 Collections also end with a layout_damage_total summary across faces.
 
+Problems are written after all files are validated, sorted by kind,
+then by the order of the files on the command line, font, table,
+offset and message; errors and warnings are mixed. The layout damage
+summaries follow all problems, in the order of the files and fonts.
+
 Nothing is written for a file without problems or layout tables.
 
 Exit status:
@@ -80,23 +85,22 @@ pub fn run(args: &[OsString], out: &mut dyn Write, err: &mut dyn Write) -> i32 {
         return 2;
     }
 
-    let mut errors = false;
     let mut unreadable = false;
+    let mut results = Vec::new();
     for path in files {
         let path = Path::new(path);
-        let bytes = match std::fs::read(path) {
-            Ok(b) => b,
+        match std::fs::read(path) {
+            Ok(bytes) => {
+                results.push((path.display().to_string(), sofel_validate::validate(&bytes)))
+            }
             Err(e) => {
                 let _ = writeln!(err, "sofel-validate: {}: {e}", path.display());
                 unreadable = true;
-                continue;
             }
-        };
-        let name = path.display().to_string();
-        let result = sofel_validate::validate(&bytes);
-        errors |= result.has_errors();
-        emit_validation(&name, &result, as_json, out);
+        }
     }
+    let errors = results.iter().any(|(_, r)| r.has_errors());
+    emit_validations(&results, as_json, out);
     if unreadable {
         2
     } else if errors {
@@ -106,58 +110,46 @@ pub fn run(args: &[OsString], out: &mut dyn Write, err: &mut dyn Write) -> i32 {
     }
 }
 
-fn emit_validation(path: &str, result: &FileValidation, as_json: bool, out: &mut dyn Write) {
-    let Some(total) = &result.total_layout_damage else {
-        for d in &result.diagnostics {
+/// Writes the diagnostics of all files, sorted by kind name, file, and the
+/// order within the file; then each file's layout damage summaries
+/// (ADR 0232).
+fn emit_validations(results: &[(String, FileValidation)], as_json: bool, out: &mut dyn Write) {
+    let mut diagnostics: Vec<(usize, &FontDiagnostic)> = results
+        .iter()
+        .enumerate()
+        .flat_map(|(file, (_, r))| r.diagnostics.iter().map(move |d| (file, d)))
+        .collect();
+    // Each file's diagnostics are already sorted (ADR 0232); the stable sort
+    // keeps that order within one kind name and file.
+    diagnostics.sort_by(|(fa, a), (fb, b)| {
+        a.diagnostic
+            .kind
+            .id()
+            .cmp(b.diagnostic.kind.id())
+            .then(fa.cmp(fb))
+    });
+    for (file, d) in diagnostics {
+        if let Some((path, _)) = results.get(file) {
             emit_diagnostic(path, d.font, &d.diagnostic, as_json, out);
         }
-        for s in &result.layout_damage {
-            emit_summary(path, s.font, &s.summary, as_json, out);
-        }
-        return;
-    };
+    }
+    for (path, result) in results {
+        emit_summaries(path, result, as_json, out);
+    }
+}
 
-    let mut diags = result.diagnostics.iter().peekable();
-    let mut summaries = result.layout_damage.iter().peekable();
-    while let Some(d) = diags.peek()
-        && d.font.is_none()
-    {
-        if let Some(d) = diags.next() {
-            emit_diagnostic(path, d.font, &d.diagnostic, as_json, out);
-        }
-    }
-    loop {
-        match (
-            diags.peek().and_then(|d| d.font),
-            summaries.peek().and_then(|s| s.font),
-        ) {
-            (Some(df), Some(sf)) if df <= sf => {
-                if let Some(d) = diags.next() {
-                    emit_diagnostic(path, d.font, &d.diagnostic, as_json, out);
-                }
-            }
-            (Some(_), Some(_)) | (None, Some(_)) => {
-                if let Some(s) = summaries.next() {
-                    emit_summary(path, s.font, &s.summary, as_json, out);
-                }
-            }
-            (Some(_), None) => {
-                if let Some(d) = diags.next() {
-                    emit_diagnostic(path, d.font, &d.diagnostic, as_json, out);
-                }
-            }
-            (None, None) => break,
-        }
-    }
-    for s in summaries {
+fn emit_summaries(path: &str, result: &FileValidation, as_json: bool, out: &mut dyn Write) {
+    for s in &result.layout_damage {
         emit_summary(path, s.font, &s.summary, as_json, out);
     }
-    let line = if as_json {
-        total_json(path, total, &result.layout_damage)
-    } else {
-        total_text(path, total, &result.layout_damage)
-    };
-    let _ = writeln!(out, "{line}");
+    if let Some(total) = &result.total_layout_damage {
+        let line = if as_json {
+            total_json(path, total, &result.layout_damage)
+        } else {
+            total_text(path, total, &result.layout_damage)
+        };
+        let _ = writeln!(out, "{line}");
+    }
 }
 
 fn emit_diagnostic(

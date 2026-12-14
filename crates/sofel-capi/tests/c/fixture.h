@@ -843,18 +843,18 @@ static const struct unicode_case unicode_cases[] = {{0x41, 9, 0, 0x4c61746e, 0x4
 static const struct compose_case compose_cases[] = {{0x41, 0x30a, 0, 0xc5}, {0x1100, 0x1161, 0, 0xac00}, {0xac00, 0x11a8, 0, 0xac01}, {0x915, 0x93c, -5, 0}, {0x0, 0x30a, -5, 0}, {0x41, 0x0, -5, 0}};
 static const struct script_case script_cases[] = {{"latn", 0, 0x4c61746e}, {"Qaai", 0, 0x5a696e68}, {"Aran", 0, 0x41726162}, {"Lat", -12, 0}, {"Latnx", -12, 0}, {"La1n", -12, 0}};
 static const struct diagnostic_case invalid_diagnostics[] = {
-  {-1, 0x686d7478u, 0u, 1, "metrics_exceed_glyphs", "40 long metrics for only 28 glyphs", "metrics:0:40;glyphs:0:28;"},
-  {-1, 0x686d7478u, 96u, 0, "truncated", "data ends early: 160 bytes needed, 96 available", "needed:0:160;available:0:96;"},
   {-1, 0x636d6170u, 40u, 1, "glyph_id_out_of_range", "glyph id 81 is not below numGlyphs 28", "glyph:0:81;num_glyphs:0:28;"},
-  {-1, 0x636d6170u, 36u, 0, "segments_not_sorted", "segment 1 is out of order", "index:0:1;"},
   {-1, 0x636d6170u, 42u, 1, "glyph_id_out_of_range", "glyph id 66 is not below numGlyphs 28", "glyph:0:66;num_glyphs:0:28;"},
+  {-1, 0x686d7478u, 0u, 1, "metrics_exceed_glyphs", "40 long metrics for only 28 glyphs", "metrics:0:40;glyphs:0:28;"},
+  {-1, 0x636d6170u, 36u, 0, "segments_not_sorted", "segment 1 is out of order", "index:0:1;"},
+  {-1, 0x686d7478u, 96u, 0, "truncated", "data ends early: 160 bytes needed, 96 available", "needed:0:160;available:0:96;"},
 };
 static const struct diagnostic_case ttc_diagnostics[] = {
-  {0, 0x686d7478u, 0u, 1, "metrics_exceed_glyphs", "40 long metrics for only 28 glyphs", "metrics:0:40;glyphs:0:28;"},
-  {0, 0x686d7478u, 96u, 0, "truncated", "data ends early: 160 bytes needed, 96 available", "needed:0:160;available:0:96;"},
   {0, 0x636d6170u, 40u, 1, "glyph_id_out_of_range", "glyph id 81 is not below numGlyphs 28", "glyph:0:81;num_glyphs:0:28;"},
-  {0, 0x636d6170u, 36u, 0, "segments_not_sorted", "segment 1 is out of order", "index:0:1;"},
   {0, 0x636d6170u, 42u, 1, "glyph_id_out_of_range", "glyph id 66 is not below numGlyphs 28", "glyph:0:66;num_glyphs:0:28;"},
+  {0, 0x686d7478u, 0u, 1, "metrics_exceed_glyphs", "40 long metrics for only 28 glyphs", "metrics:0:40;glyphs:0:28;"},
+  {0, 0x636d6170u, 36u, 0, "segments_not_sorted", "segment 1 is out of order", "index:0:1;"},
+  {0, 0x686d7478u, 96u, 0, "truncated", "data ends early: 160 bytes needed, 96 available", "needed:0:160;available:0:96;"},
   {1, 0x676c7966u, 118u, 0, "truncated", "data ends early: 15 bytes needed, 14 available", "needed:0:15;available:0:14;"},
 };
 static const uint8_t cff_random_data[1144] = {
@@ -932,16 +932,16 @@ static const uint8_t cff_random_data[1144] = {
   0x00, 0x00, 0x50, 0x00, 0x00, 0x08, 0x00, 0x00,
 };
 static const struct diagnostic_case cff_random_diagnostics[] = {
-  {-1, 0x43464620u, 104u, 0, "subroutine_out_of_range", "glyph 1: subroutine out of range at byte 13", "glyph:0:1;position:0:13;"},
+  {-1, 0x43464620u, 123u, 1, "cff_random_operand_rejected", "glyph 3: a random-dependent branch gives a 16.16 number to operator 0x000a at byte 2", "glyph:0:3;position:0:2;operator:0:10;"},
   {-1, 0x43464620u, 104u, 0, "cff_random_subroutine_out_of_range", "glyph 1: a random-dependent branch calls a subroutine out of range at byte 13", "glyph:0:1;position:0:13;"},
   {-1, 0x43464620u, 116u, 1, "cff_random_unchecked", "glyph 2: the random check stops at byte 10: a divisor range contains 0", "glyph:0:2;position:0:10;reason:0:0;"},
-  {-1, 0x43464620u, 123u, 0, "invalid_char_string", "glyph 3: invalid charstring at byte 2", "glyph:0:3;position:0:2;"},
-  {-1, 0x43464620u, 123u, 1, "cff_random_operand_rejected", "glyph 3: a random-dependent branch gives a 16.16 number to operator 0x000a at byte 2", "glyph:0:3;position:0:2;operator:0:10;"},
   {-1, 0x43464620u, 134u, 1, "cff_random_unchecked", "glyph 4: the random check stops at byte 9: a sqrt operand range contains negative numbers", "glyph:0:4;position:0:9;reason:0:1;"},
-  {-1, 0x43464620u, 147u, 0, "invalid_char_string", "glyph 5: invalid charstring at byte 8", "glyph:0:5;position:0:8;"},
   {-1, 0x43464620u, 147u, 1, "cff_random_unchecked", "glyph 5: the random check stops at byte 8: an index or roll range reaches beyond the stack", "glyph:0:5;position:0:8;reason:0:2;"},
   {-1, 0x43464620u, 156u, 1, "cff_random_unchecked", "glyph 6: the random check stops at byte 6: a range with an infinite end is used", "glyph:0:6;position:0:6;reason:0:3;"},
   {-1, 0x43464620u, 263u, 1, "cff_random_unchecked", "glyph 7: the random check stops at byte 102: the branches exceed the work limit", "glyph:0:7;position:0:102;reason:0:4;"},
+  {-1, 0x43464620u, 123u, 0, "invalid_char_string", "glyph 3: invalid charstring at byte 2", "glyph:0:3;position:0:2;"},
+  {-1, 0x43464620u, 147u, 0, "invalid_char_string", "glyph 5: invalid charstring at byte 8", "glyph:0:5;position:0:8;"},
+  {-1, 0x43464620u, 104u, 0, "subroutine_out_of_range", "glyph 1: subroutine out of range at byte 13", "glyph:0:1;position:0:13;"},
 };
 static const uint8_t bitmap_font[504] = {
   0x00, 0x01, 0x00, 0x00, 0x00, 0x07, 0x00, 0x40, 0x00, 0x02, 0x00, 0x30, 0x45, 0x42, 0x44, 0x54,
