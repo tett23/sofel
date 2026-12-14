@@ -111,6 +111,13 @@ pub enum Allowed {
     /// another table than sofel's linear lookup. Neither subsetting nor
     /// shaping is compared (root ADR 0218).
     UnsortedTableDirectory,
+    /// `warning:avar_segment_map_invalid`: an avar segment map lacks the
+    /// -1, 0 or 1 map or is out of order; HarfBuzz's default position runs
+    /// the default coordinates through it and may map 0 elsewhere, while
+    /// sofel's default instance (the empty `Location`) does not use avar
+    /// (root ADR 0227). A difference of shaping is allowed; subsetting is
+    /// compared.
+    InvalidAvarSegmentMap,
 }
 
 /// What to subset: HarfBuzz's flags, whether to pin every axis to its

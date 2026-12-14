@@ -558,6 +558,17 @@ pub enum Kind {
         /// The number of glyphs of maxp (or MAXP).
         expected: u32,
     },
+    /// An avar segment map with pairs that lacks the -1, 0 or 1 map, or
+    /// whose pairs are out of order; sofel and HarfBuzz map coordinates
+    /// with it as HarfBuzz's `map_float` does (root ADR 0227).
+    AvarSegmentMapInvalid {
+        /// The axis index.
+        axis: u32,
+        /// The pair out of order (`None` for a missing map).
+        pair: Option<u32>,
+        /// What is wrong.
+        reason: AvarSegmentMapReason,
+    },
     /// A charset SID beyond the String INDEX.
     SidOutOfRange {
         /// The glyph id.
@@ -906,6 +917,42 @@ impl CffRandomReason {
     }
 }
 
+/// What is wrong with an avar segment map (root ADR 0227).
+/// [`AvarSegmentMapReason::code`] is the `reason` value of
+/// `sofel-validate --json`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum AvarSegmentMapReason {
+    /// One of the -1 to -1, 0 to 0 and 1 to 1 maps is missing.
+    MissingRequiredMap,
+    /// A fromCoordinate is not above the one of the pair before.
+    FromNotIncreasing,
+    /// A toCoordinate is below the one of the pair before.
+    ToDecreasing,
+}
+
+impl AvarSegmentMapReason {
+    /// The stable number of the reason: 0 to 2 in declaration order.
+    pub fn code(self) -> u32 {
+        match self {
+            AvarSegmentMapReason::MissingRequiredMap => 0,
+            AvarSegmentMapReason::FromNotIncreasing => 1,
+            AvarSegmentMapReason::ToDecreasing => 2,
+        }
+    }
+
+    fn describe(self) -> &'static str {
+        match self {
+            AvarSegmentMapReason::MissingRequiredMap => {
+                "the segment map lacks a -1 to -1, 0 to 0 or 1 to 1 map"
+            }
+            AvarSegmentMapReason::FromNotIncreasing => {
+                "a fromCoordinate is not above the one before it"
+            }
+            AvarSegmentMapReason::ToDecreasing => "a toCoordinate is below the one before it",
+        }
+    }
+}
+
 impl Kind {
     /// The severity this kind always has.
     pub fn severity(&self) -> Severity {
@@ -1022,6 +1069,7 @@ impl Kind {
             | DuplicateOperator { .. }
             | GlyphCountMismatch { .. }
             | GvarGlyphCountBelowNumGlyphs { .. }
+            | AvarSegmentMapInvalid { .. }
             | NullLigatureOffset
             | LayoutTagsNotSorted { .. }
             | SidOutOfRange { .. }
@@ -1147,6 +1195,7 @@ impl Kind {
             DuplicateOperator { .. } => "duplicate_operator",
             GlyphCountMismatch { .. } => "glyph_count_mismatch",
             GvarGlyphCountBelowNumGlyphs { .. } => "gvar_glyph_count_below_num_glyphs",
+            AvarSegmentMapInvalid { .. } => "avar_segment_map_invalid",
             SidOutOfRange { .. } => "sid_out_of_range",
             FdSelectFormat4 => "fd_select_format4",
             UnknownCharStringOperator { .. } => "unknown_char_string_operator",
@@ -1497,6 +1546,13 @@ impl Kind {
                 f("found", Uint(found));
                 f("expected", Uint(expected));
             }
+            AvarSegmentMapInvalid { axis, pair, reason } => {
+                f("axis", Uint(axis));
+                if let Some(pair) = pair {
+                    f("pair", Uint(pair));
+                }
+                f("reason", Uint(reason.code()));
+            }
             SidOutOfRange { glyph, sid } => {
                 f("glyph", Uint(glyph));
                 f("sid", Uint(sid));
@@ -1840,6 +1896,17 @@ impl fmt::Display for Kind {
                 f,
                 "gvar has variation data for {found} glyphs, but maxp has {expected}; glyphs from {found} are not varied"
             ),
+            AvarSegmentMapInvalid { axis, pair, reason } => {
+                write!(f, "axis {axis}: ")?;
+                if let Some(pair) = pair {
+                    write!(f, "pair {pair}: ")?;
+                }
+                write!(
+                    f,
+                    "{}; coordinates are mapped as HarfBuzz does",
+                    reason.describe()
+                )
+            }
             SidOutOfRange { glyph, sid } => {
                 write!(f, "SID {sid} of glyph {glyph} is beyond the String INDEX")
             }
