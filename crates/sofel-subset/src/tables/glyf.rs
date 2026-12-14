@@ -40,21 +40,17 @@ const FLAG_X_SAME: u8 = 0x10;
 const FLAG_Y_SAME: u8 = 0x20;
 const FLAG_OVERLAP_SIMPLE: u8 = 0x40;
 
-/// HarfBuzz's `head::sanitize`: 54 bytes, version major 1 and the magic
-/// number.
-fn head_sanitizes(h: &[u8]) -> bool {
-    h.len() >= 54 && u16_at(h, 0) == Some(1) && u32_at(h, 12) == Some(0x5F0F_3CF5)
-}
-
 /// HarfBuzz's head view: `indexToLocFormat` and `glyphDataFormat` as
 /// unsigned 16-bit values (`HBUINT16`), zero when head fails the
-/// sanitizer (root ADR 0215).
+/// sanitizer (root ADR 0215), that is when [`Font::hb_head`] is `None`
+/// (root ADR 0220).
 pub(crate) fn head_formats(font: &Font<'_>) -> (u16, u16) {
-    let Some(h) = font.table(HEAD).filter(|h| head_sanitizes(h)) else {
-        return (0, 0);
-    };
-    let f = |at| u16_at(h, at).unwrap_or(0);
-    (f(50), f(52))
+    font.hb_head().map_or((0, 0), |h| {
+        (
+            h.index_to_loc_format().cast_unsigned(),
+            h.glyph_data_format().cast_unsigned(),
+        )
+    })
 }
 
 /// `glyf_accelerator_t`.
@@ -505,6 +501,12 @@ pub(crate) fn subset(
     s: &mut Serializer,
     tables: &mut Tables,
 ) -> Result<bool, SubsetError> {
+    // `hb_blob_create_sub_blob` gives the empty blob for a table of length
+    // 0, and `_hb_subset_table` fails on it before `glyf::subset` runs
+    // (root ADR 0223).
+    if font.table(tag).is_some_and(<[u8]>::is_empty) {
+        return Err(SubsetError::Malformed { tag });
+    }
     let accel = GlyfAccel::new(font);
     let extended = font.table(GLYF_WIDE).is_some_and(|g| !g.is_empty())
         && font.table(LOCA_WIDE).is_some_and(|l| !l.is_empty());
@@ -518,7 +520,7 @@ pub(crate) fn subset(
     // `_add_head_and_set_loca_version` copies the sanitized head blob,
     // which is empty when head fails the sanitizer, and fails the
     // subset (root ADR 0215).
-    if !font.table(HEAD).is_some_and(head_sanitizes) {
+    if font.hb_head().is_none() {
         return Err(SubsetError::Malformed { tag: HEAD });
     }
     let notdef_outline = plan.flags.has(Flags::NOTDEF_OUTLINE);

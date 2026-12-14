@@ -479,8 +479,11 @@ impl<'a> MarkGlyphSets<'a> {
 /// header (and nothing else then), offsets whose tables do not fit,
 /// unsorted Coverage tables and overlapping ClassDef ranges, AttachList
 /// and LigCaretList counts that are not those of their Coverage tables,
-/// and unknown CaretValue and MarkGlyphSets formats. Offsets are those
-/// of the fields that point to the bad tables, or of the records.
+/// unknown CaretValue and MarkGlyphSets formats, and, when the
+/// ItemVariationStore opens, VariationIndex tables of CaretValue format 3
+/// whose row the store does not have ([`Kind::MissingVariationRow`],
+/// Warning, root ADR 0221). Offsets are those of the fields that point
+/// to the bad tables, or of the records.
 /// Glyph ids are not checked; see [`validate_with_glyphs`].
 pub fn validate(data: &[u8], report: &mut dyn FnMut(Diagnostic)) {
     validate_with_glyphs(data, None, report);
@@ -517,6 +520,8 @@ pub fn validate_with_glyphs(data: &[u8], glyphs: Option<u32>, report: &mut dyn F
     );
     let mut w = Walker::new(TAG, data, report);
     w.glyphs = glyphs;
+    // Root ADR 0221: the rows of CaretValue format 3's VariationIndex.
+    w.var_store = gdef.variation_store().ok().flatten();
     let v = gdef.version();
     let wide = v >= VERSION_1_4;
     let field = |narrow: usize, wide_at: usize| -> (usize, usize) {

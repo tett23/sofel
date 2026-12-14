@@ -548,6 +548,16 @@ pub enum Kind {
         /// The expected value.
         expected: u32,
     },
+    /// A gvar or GVAR whose glyphCount is below the number of glyphs:
+    /// HarfBuzz reads the offsets of the glyphs from glyphCount on beyond
+    /// what the table declares, and sofel does not vary them (root
+    /// ADR 0222).
+    GvarGlyphCountBelowNumGlyphs {
+        /// glyphCount.
+        found: u32,
+        /// The number of glyphs of maxp (or MAXP).
+        expected: u32,
+    },
     /// A charset SID beyond the String INDEX.
     SidOutOfRange {
         /// The glyph id.
@@ -673,6 +683,9 @@ pub enum Kind {
     /// A sequence context with no input glyphs, or a ligature of no
     /// components.
     EmptyInputSequence,
+    /// A null Ligature offset of a LigatureSet, which HarfBuzz reads as a
+    /// ligature of no components and sofel skips (root ADR 0224).
+    NullLigatureOffset,
     /// Reserved bits of a flag field are set (lookup flags, ValueFormat).
     ReservedBitsSet {
         /// The value found.
@@ -765,6 +778,66 @@ pub enum Kind {
     SubtablesOverlap {
         /// The offset of the later part.
         offset: u32,
+    },
+    /// A COLR, GDEF, GPOS or GSUB variation index points to a row that
+    /// the COLR or GDEF ItemVariationStore does not have; reading takes
+    /// its delta as 0 (root ADR 0221).
+    MissingVariationRow {
+        /// ItemVariationData index.
+        outer: u32,
+        /// Item index in that subtable.
+        inner: u32,
+    },
+    /// A region index of a VARC MultiVarData is not below the number of
+    /// regions of the SparseVarRegionList; reading takes its scalar as 0
+    /// (root ADR 0221).
+    SparseRegionIndexOutOfRange {
+        /// The region index.
+        index: u32,
+        /// The number of regions.
+        count: u32,
+    },
+    /// The first offset of a VARC INDEX is not 1 (root ADR 0221).
+    VarcIndexFirstOffsetNotOne {
+        /// The value found.
+        found: u32,
+    },
+    /// A VARC INDEX offset is below the one before it (root ADR 0221).
+    VarcIndexOffsetsNotSorted {
+        /// Index of the offending offset.
+        index: u32,
+    },
+    /// The VARC Coverage covers more glyphs than there are glyph records;
+    /// the glyphs without a record have no components (root ADR 0221).
+    VarcCoverageExceedsRecords {
+        /// The number of glyphs covered.
+        coverage: u32,
+        /// The number of glyph records.
+        count: u32,
+    },
+    /// A region, axis or data set of the VARC MultiItemVariationStore
+    /// does not fit in the table (root ADR 0221).
+    VarcStoreOutOfBounds {
+        /// The offset of the part, from the start of the table.
+        offset: u32,
+        /// The bytes it needs.
+        length: u32,
+        /// Bytes available.
+        available: u32,
+    },
+    /// A VARC MultiVarData has a format other than 1 (root ADR 0221).
+    VarcDataSetUnknownFormat {
+        /// The value found.
+        found: u32,
+    },
+    /// A variation index of a VARC component that drawing reads points
+    /// to deltas that drawing cannot read, so the component or the
+    /// glyph is not drawn (root ADR 0221).
+    VarcDeltaUnreadable {
+        /// The MultiVarData index.
+        outer: u32,
+        /// The item index in its delta sets.
+        inner: u32,
     },
 }
 
@@ -899,7 +972,8 @@ impl Kind {
             | AatInvalidValue { .. }
             | NameIdMissing { .. }
             | ControlPointOutOfRange { .. }
-            | SubtablesOverlap { .. } => Severity::Error,
+            | SubtablesOverlap { .. }
+            | VarcDeltaUnreadable { .. } => Severity::Error,
             RecordsNotSorted { .. }
             | DuplicateTable { .. }
             | ChecksumMismatch { .. }
@@ -924,6 +998,8 @@ impl Kind {
             | OperatorNotAllowed { .. }
             | DuplicateOperator { .. }
             | GlyphCountMismatch { .. }
+            | GvarGlyphCountBelowNumGlyphs { .. }
+            | NullLigatureOffset
             | SidOutOfRange { .. }
             | FdSelectFormat4
             | UnknownCharStringOperator { .. }
@@ -935,6 +1011,13 @@ impl Kind {
             | CffRandomOperandRejected { .. }
             | AatStrictValue { .. } => Severity::Warning,
             UnknownConditionFormat { .. } | LayoutTableDiscarded { .. } => Severity::Warning,
+            MissingVariationRow { .. }
+            | SparseRegionIndexOutOfRange { .. }
+            | VarcIndexFirstOffsetNotOne { .. }
+            | VarcIndexOffsetsNotSorted { .. }
+            | VarcCoverageExceedsRecords { .. }
+            | VarcStoreOutOfBounds { .. }
+            | VarcDataSetUnknownFormat { .. } => Severity::Warning,
         }
     }
 
@@ -1036,6 +1119,7 @@ impl Kind {
             OperatorNotAllowed { .. } => "operator_not_allowed",
             DuplicateOperator { .. } => "duplicate_operator",
             GlyphCountMismatch { .. } => "glyph_count_mismatch",
+            GvarGlyphCountBelowNumGlyphs { .. } => "gvar_glyph_count_below_num_glyphs",
             SidOutOfRange { .. } => "sid_out_of_range",
             FdSelectFormat4 => "fd_select_format4",
             UnknownCharStringOperator { .. } => "unknown_char_string_operator",
@@ -1055,6 +1139,7 @@ impl Kind {
             ExtensionTypeMismatch { .. } => "extension_type_mismatch",
             NestedExtension => "nested_extension",
             EmptyInputSequence => "empty_input_sequence",
+            NullLigatureOffset => "null_ligature_offset",
             ReservedBitsSet { .. } => "reserved_bits_set",
             LayoutTableDiscarded { .. } => "layout_table_discarded",
             WorkLimitExceeded => "work_limit_exceeded",
@@ -1063,6 +1148,14 @@ impl Kind {
             CffRandomSubroutineOutOfRange { .. } => "cff_random_subroutine_out_of_range",
             CffRandomUnchecked { .. } => "cff_random_unchecked",
             CffRandomOperandRejected { .. } => "cff_random_operand_rejected",
+            MissingVariationRow { .. } => "missing_variation_row",
+            SparseRegionIndexOutOfRange { .. } => "sparse_region_index_out_of_range",
+            VarcIndexFirstOffsetNotOne { .. } => "varc_index_first_offset_not_one",
+            VarcIndexOffsetsNotSorted { .. } => "varc_index_offsets_not_sorted",
+            VarcCoverageExceedsRecords { .. } => "varc_coverage_exceeds_records",
+            VarcStoreOutOfBounds { .. } => "varc_store_out_of_bounds",
+            VarcDataSetUnknownFormat { .. } => "varc_data_set_unknown_format",
+            VarcDeltaUnreadable { .. } => "varc_delta_unreadable",
         }
     }
 
@@ -1089,6 +1182,11 @@ impl Kind {
             | SegCountOdd { found }
             | LastSegmentNotFfff { found } => f("found", Uint(found)),
             OffsetOutOfBounds {
+                offset,
+                length,
+                available,
+            }
+            | VarcStoreOutOfBounds {
                 offset,
                 length,
                 available,
@@ -1119,7 +1217,8 @@ impl Kind {
                 f("expected", Uint(expected));
                 f("found", Uint(found));
             }
-            CoverageCountMismatch { coverage, count } => {
+            CoverageCountMismatch { coverage, count }
+            | VarcCoverageExceedsRecords { coverage, count } => {
                 f("coverage", Uint(coverage));
                 f("count", Uint(count));
             }
@@ -1138,6 +1237,7 @@ impl Kind {
             }
             NestedExtension
             | EmptyInputSequence
+            | NullLigatureOffset
             | WorkLimitExceeded
             | LayoutTableDiscarded { .. } => {}
             NameIdMissing { name_id } => f("name_id", Uint(name_id)),
@@ -1233,10 +1333,12 @@ impl Kind {
             InvalidOffSize { found } => {
                 f("found", Uint(found));
             }
-            FirstOffsetNotOne { found } => {
+            FirstOffsetNotOne { found }
+            | VarcIndexFirstOffsetNotOne { found }
+            | VarcDataSetUnknownFormat { found } => {
                 f("found", Uint(found));
             }
-            OffsetsNotSorted { index } => {
+            OffsetsNotSorted { index } | VarcIndexOffsetsNotSorted { index } => {
                 f("index", Uint(index));
             }
             MultipleNames { count } => {
@@ -1291,7 +1393,8 @@ impl Kind {
                 f("found", Uint(found));
                 f("expected", Uint(expected));
             }
-            RegionIndexOutOfRange { index, count } => {
+            RegionIndexOutOfRange { index, count }
+            | SparseRegionIndexOutOfRange { index, count } => {
                 f("index", Uint(index));
                 f("count", Uint(count));
             }
@@ -1299,7 +1402,9 @@ impl Kind {
                 f("found", Uint(found));
                 f("count", Uint(count));
             }
-            VariationIndexOutOfRange { outer, inner } => {
+            VariationIndexOutOfRange { outer, inner }
+            | MissingVariationRow { outer, inner }
+            | VarcDeltaUnreadable { outer, inner } => {
                 f("outer", Uint(outer));
                 f("inner", Uint(inner));
             }
@@ -1355,7 +1460,8 @@ impl Kind {
             DuplicateOperator { operator } => {
                 f("operator", Uint(operator));
             }
-            GlyphCountMismatch { found, expected } => {
+            GlyphCountMismatch { found, expected }
+            | GvarGlyphCountBelowNumGlyphs { found, expected } => {
                 f("found", Uint(found));
                 f("expected", Uint(expected));
             }
@@ -1698,6 +1804,10 @@ impl fmt::Display for Kind {
             GlyphCountMismatch { found, expected } => {
                 write!(f, "{found} charstrings, but maxp has {expected} glyphs")
             }
+            GvarGlyphCountBelowNumGlyphs { found, expected } => write!(
+                f,
+                "gvar has variation data for {found} glyphs, but maxp has {expected}; glyphs from {found} are not varied"
+            ),
             SidOutOfRange { glyph, sid } => {
                 write!(f, "SID {sid} of glyph {glyph} is beyond the String INDEX")
             }
@@ -1763,6 +1873,9 @@ impl fmt::Display for Kind {
             ),
             NestedExtension => f.write_str("an extension subtable points to an extension"),
             EmptyInputSequence => f.write_str("an input sequence or ligature has no glyphs"),
+            NullLigatureOffset => f.write_str(
+                "a ligature offset is null; HarfBuzz reads it as a ligature of no components",
+            ),
             ReservedBitsSet { found } => write!(f, "reserved bits are set in {found:#06x}"),
             ColorIndexOutOfRange { index, count } => {
                 write!(f, "color index {index} is not below the {count} colors")
@@ -1812,6 +1925,39 @@ impl fmt::Display for Kind {
             } => write!(
                 f,
                 "glyph {glyph}: a random-dependent branch gives a 16.16 number to operator {operator:#06x} at byte {position}"
+            ),
+            MissingVariationRow { outer, inner } => write!(
+                f,
+                "variation index ({outer}, {inner}) points to a row the ItemVariationStore does not have"
+            ),
+            SparseRegionIndexOutOfRange { index, count } => write!(
+                f,
+                "VARC region index {index} is not below the {count} sparse regions"
+            ),
+            VarcIndexFirstOffsetNotOne { found } => {
+                write!(f, "the first offset of a VARC INDEX is {found}, not 1")
+            }
+            VarcIndexOffsetsNotSorted { index } => {
+                write!(f, "VARC INDEX offset {index} is below the one before it")
+            }
+            VarcCoverageExceedsRecords { coverage, count } => write!(
+                f,
+                "the VARC Coverage covers {coverage} glyphs, but there are {count} glyph records"
+            ),
+            VarcStoreOutOfBounds {
+                offset,
+                length,
+                available,
+            } => write!(
+                f,
+                "a part of the VARC variation store at {offset} needs {length} bytes, {available} available"
+            ),
+            VarcDataSetUnknownFormat { found } => {
+                write!(f, "unknown VARC MultiVarData format {found}")
+            }
+            VarcDeltaUnreadable { outer, inner } => write!(
+                f,
+                "drawing cannot read the VARC deltas of variation index ({outer}, {inner})"
             ),
         }
     }

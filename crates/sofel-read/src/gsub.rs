@@ -401,6 +401,7 @@ pub fn validate_with_glyphs(
         TAG,
         data,
         glyphs,
+        None,
         Layout {
             extension: EXTENSION,
             max_type: REVERSE_CHAIN_SINGLE,
@@ -488,6 +489,13 @@ fn validate_subtable(w: &mut Walker<'_, '_>, field: usize, at: usize, ty: u16) {
                     let f = set_at
                         .saturating_add(2)
                         .saturating_add(j.saturating_mul(gw));
+                    // HarfBuzz reads a null Ligature offset as `Null
+                    // (Ligature)`, of no components; sofel skips it
+                    // (root ADR 0224).
+                    if w.uint(f, gw) == 0 {
+                        w.emit(f, Kind::NullLigatureOffset);
+                        continue;
+                    }
                     let Some((lig_at, lig)) = w.follow(f, set_at, gw, |d| Ligature::new(d, gw))
                     else {
                         continue;

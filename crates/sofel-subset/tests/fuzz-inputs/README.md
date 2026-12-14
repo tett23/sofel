@@ -76,3 +76,50 @@ HarfBuzz 15.1.0 の `head::sanitize` はこの head を拒み、`hb-subset` は�
 除いた 6 バイトは `00 00 00 01 01 10` で、fuzz の対象はこれを flags 0、全軸の固定なし、グリフ 1 から 2、Unicode 0x20 から 0x30 として読む。
 このフォントのグリフ 1 と 2 は検証器の `Error` を持ち、HarfBuzz 15.1.0 の `hb-subset` はそれを写して成功する。
 `tests/adr0216.rs` が、壊れたグリフを残すときに glyf の `Malformed` を返すことと、残さないときに出力を返すことを確かめるのに使う。`fuzz/tests/adr0216.rs` は、元の入力の全体を `check_subset` に通す（[root ADR 0216](../../../../docs/adr/0216-reject-broken-kept-glyphs-in-glyf-subset.md)）。
+
+## adr0219-fuzz-cff2-*.bin（置かない）
+
+[root ADR 0219](../../../../docs/adr/0219-copy-cff2-charstrings-verbatim-without-subroutine-calls.md) は、`diff_subset` の fuzz の対象が見つけた二つの入力を、このディレクトリに `adr0219-fuzz-cff2-reserved-operator.bin` と `adr0219-fuzz-cff2-nested-delta.bin` として置くと決めた。
+しかし、二つとも HarfBuzz のテストのフォントそのものか、それをわずかに変えたものだった。
+HarfBuzz の `COPYING` は HarfBuzz の全体に Old MIT を当て、`test/COPYING` は OFL 1.1 が「多くの」フォントに当てはまるとだけ述べる。
+どちらのフォントのライセンスも確かめられないので、[root ADR 0002](../../../../docs/adr/0002-license-and-reuse.md) と [root ADR 0088](../../../../docs/adr/0088-synthetic-test-fixtures.md) に従い、ファイルを置かない。
+`tests/adr0219.rs` は、`scripts/fetch-testdata.sh` が取得する固定版の HarfBuzz（コミット `3df40d9b98d6b32f0e4288d4ecfbb158ddb3a372`）のフォントから、二つの入力をテストの中で作る。
+テストのデータが無ければテストを飛ばし、`SOFEL_REQUIRE_TESTDATA` を設定すれば失敗する。
+`target/hb-dump/hb-dump`（`SOFEL_HB_DUMP` で変えられる）があれば、`hb-dump --subset --gids=0-127 --unicodes=20-7f` の出力とも比べる。
+
+- `crash-1e107c55f87b9e6d596a7b580539166ba1bd8f28`（7102 バイト）：先頭の 6 バイト `00 00 00 00 7f 5f` を除いた 7096 バイトのフォントは、`test/api/fonts/AdobeVFPrototype-Subset.otf` と 12 バイトだけ違う。
+  テストは、その 12 バイトの位置と値（`RESERVED_PATCH`）を元のフォントに書いて作る。
+  グリフ `dollar` の charstring は、13 個の数と予約の演算子 9 で終わる。
+  `adr0219_i2_fuzz_reserved_operator_matches_harfbuzz` が I2 に使う。
+- `crash-4905084250fd08fdf25ce6ffdb6171056c77ffd5`（858 バイト）：同じ 6 バイトを除いた 852 バイトのフォントは、`test/api/fonts/cff2-nested-delta.otf` とバイト単位で等しい。
+  グリフ `A` は入れ子の既定値を、グリフ `B` は入れ子の差分を持つ。
+  `adr0219_i1_i2_fuzz_nested_delta_matches_harfbuzz` が I1 と I2 に、`adr0219_i3_fuzz_nested_delta_desubroutinize_is_unsupported` が I3 に使う。
+
+## adr0223-fuzz-zero-length-glyf.bin
+
+差分の fuzz の `diff_subset` の対象が見つけた入力（`crash-7392c2e8df0fc1ba91957f75d26e01eabefdbd09`、322 バイト）から、先頭の 6 バイトの設定を除いた 316 バイトのフォントである。
+除いた 6 バイトは `00 00 00 00 7f 5f` で、fuzz の対象はこれを flags 0、グリフ 0 から 127、Unicode U+0020 から U+007F として読む。
+このフォントの glyf の記録の長さは 0 で、loca の要素はすべて 0 である。
+HarfBuzz 15.1.0 は長さ 0 の表を sanitize の失敗と同じく扱い、このフォントのサブセット化に失敗する。
+フォントの Base64 は次のとおりである。
+
+```text
+AAEAAAAHAEAAAgAwY21hcAAMAHMAAAB8AAAANGdseWYAAAAAAAAAsAAAAABoZWFkCnwWAQAAALAAAAA2aGhlYQ/hB1YAAADoAAAAJGhtdHgE5AAtAAABDAAAAAhsb2NhAAAAAAAAARQAAAAGbWF4cAAWATAAAAEcAAAAIAAAAAIAAAADAAAAFAADAAEAAAAUAAQAIAAAAAQABAABAAAAIP//AAAAIP///+EAAQAAAAAAAQAAAAYAAJT6eFxfDzz1AAsIAAAAAADQj2fMAAAAANCPZ8z7UvvHDucFpQAAAAgAAgAAAAAAAAABAAAFpfvHAAAO4vtS/KoO5wABAAAAAAAAAAAAAAAAAAAAAgK0AC0CMAAAAAAAAAAAAAAAAQAAAAIAvAALAHEABgABAAAAAQAAAAAAAAAAAAIAAQ==
+```
+
+`tests/adr0223.rs` が、サブセット化が glyf の `Malformed` を返すことを確かめるのに使う（[root ADR 0223](../../../../docs/adr/0223-reject-zero-length-glyf-in-subset.md)）。
+`fuzz-hb/tests/adr0223.rs` が、差分の fuzz がこの入力で食い違いを報告しないことを確かめるのに使う。
+
+## adr0223-fuzz-zero-length-glyf-two-loca.bin
+
+差分の fuzz の `diff_subset` の対象が見つけた入力（`crash-7ae746d7d604e0ae7c776717e2245ed501272b4e`、1462 バイト）から、先頭の 6 バイトの設定（`00 00 00 00 7f 5f`）を除いたフォントである。
+元の入力の Base64 は 1 KB を越えるので、このファイルを入力の記録とする。
+glyf の記録の長さは 0 で、loca は 2 個の 0 である。
+`tests/adr0223.rs` と `fuzz-hb/tests/adr0223.rs` が、`adr0223-fuzz-zero-length-glyf.bin` と同じく使う（[root ADR 0223](../../../../docs/adr/0223-reject-zero-length-glyf-in-subset.md)）。
+
+## adr0223-fuzz-zero-length-glyf-three-loca.bin
+
+差分の fuzz の `diff_subset` の対象が見つけた入力（`crash-f90bf7f85640b00c4e6f7241f70943d225179a25`、1554 バイト）から、先頭の 6 バイトの設定（`00 00 00 00 7f 5f`）を除いたフォントである。
+元の入力の Base64 は 1 KB を越えるので、このファイルを入力の記録とする。
+glyf の記録の長さは 0 で、loca は 3 個の 0 である。
+`tests/adr0223.rs` と `fuzz-hb/tests/adr0223.rs` が、`adr0223-fuzz-zero-length-glyf.bin` と同じく使う（[root ADR 0223](../../../../docs/adr/0223-reject-zero-length-glyf-in-subset.md)）。

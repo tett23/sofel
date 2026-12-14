@@ -10,9 +10,20 @@ use crate::{Diagnostic, GlyphId, Kind, ReadError, Tag};
 pub const TAG: Tag = Tag::new(b"VARC");
 
 /// Validates a VARC table, including its referenced stores and components.
+///
+/// A table that [`Varc::new`] rejects is reported as `truncated`,
+/// `unknown_version` or `invalid_varc`, and nothing else. A table it
+/// opens is checked further (root ADR 0221): a Coverage that covers more
+/// glyphs than there are glyph records, INDEX offsets that do not start
+/// at 1 or go down, a MultiItemVariationStore whose regions, axes or data
+/// sets do not fit or whose data sets have another format than 1, and
+/// region indices not below the number of regions (all Warning); and the
+/// variation indices of the components of the glyphs drawing reads
+/// whose deltas drawing cannot read ([`Kind::VarcDeltaUnreadable`],
+/// Error).
 pub fn validate(data: &[u8], report: &mut dyn FnMut(Diagnostic)) {
     let (offset, kind) = match Varc::new(data) {
-        Ok(_) => return,
+        Ok(varc) => return Checker::new(data, report).check(&varc),
         Err(ReadError::UnknownVersion(found)) => (0, Kind::UnknownVersion { found }),
         Err(ReadError::Truncated { needed, available }) => (
             0,
@@ -24,6 +35,385 @@ pub fn validate(data: &[u8], report: &mut dyn FnMut(Diagnostic)) {
         Err(_) => (0, Kind::InvalidVarc),
     };
     report(Diagnostic::new(TAG, offset, kind));
+}
+
+/// The checks of root ADR 0221 over a table that [`Varc::new`] opened.
+/// Positions are from the start of the table. The checks do not
+/// allocate, and they stop, without a report, when a budget of 64 steps
+/// per byte of the table (at least 16384) runs out.
+struct Checker<'a, 'r> {
+    data: &'a [u8],
+    report: &'r mut dyn FnMut(Diagnostic),
+    budget: usize,
+}
+
+/// The position of an INDEX that fits in the table, as HarfBuzz's
+/// `CFFIndex::sanitize` checks it, with its count and offset size.
+#[derive(Clone, Copy)]
+struct IndexAt {
+    at: usize,
+    count: u32,
+    off_size: usize,
+}
+
+impl<'a, 'r> Checker<'a, 'r> {
+    fn new(data: &'a [u8], report: &'r mut dyn FnMut(Diagnostic)) -> Self {
+        let budget = data.len().saturating_mul(64).clamp(16384, 0x3FFF_FFFF);
+        Self {
+            data,
+            report,
+            budget,
+        }
+    }
+
+    fn spend(&mut self, n: usize) -> bool {
+        match self.budget.checked_sub(n.max(1)) {
+            Some(b) => {
+                self.budget = b;
+                true
+            }
+            None => {
+                self.budget = 0;
+                false
+            }
+        }
+    }
+
+    fn emit(&mut self, at: usize, kind: Kind) {
+        if self.spend(1) {
+            (self.report)(Diagnostic::new(TAG, to_u32(at), kind));
+        }
+    }
+
+    fn out_of_bounds(&mut self, field: usize, offset: usize, length: usize) {
+        let kind = Kind::VarcStoreOutOfBounds {
+            offset: to_u32(offset),
+            length: to_u32(length),
+            available: to_u32(self.data.len()),
+        };
+        self.emit(field, kind);
+    }
+
+    fn u16(&self, at: usize) -> Option<usize> {
+        be::u16_at(self.data, at).map(usize::from)
+    }
+
+    fn u32(&self, at: usize) -> Option<usize> {
+        be::u32_at(self.data, at).map(be::to_usize)
+    }
+
+    fn check(&mut self, varc: &Varc<'a>) {
+        let covered = self.covered_glyphs(&varc.coverage);
+        let records = varc.record_count();
+        if covered > records {
+            let at = self.u32(4).unwrap_or(0);
+            let kind = Kind::VarcCoverageExceedsRecords {
+                coverage: covered,
+                count: records,
+            };
+            self.emit(at, kind);
+        }
+        for field in [20, 16] {
+            if let Some(at) = self.u32(field).filter(|&at| at != 0)
+                && let Some(index) = self.index_at(at)
+            {
+                self.index_order(index);
+            }
+        }
+        let Some(store) = varc.store_offset else {
+            return;
+        };
+        self.store(store);
+        self.drawn_deltas(varc, store, covered.min(records));
+    }
+
+    /// The number of glyphs the Coverage covers.
+    fn covered_glyphs(&mut self, coverage: &Coverage<'_>) -> u32 {
+        if !self.spend(coverage.num_records()) {
+            return 0;
+        }
+        coverage.ranges().fold(0u32, |n, (first, last)| {
+            n.saturating_add(last.0.saturating_sub(first.0).saturating_add(1))
+        })
+    }
+
+    /// The INDEX at `at` when it fits; `Err` with the bytes it needs
+    /// otherwise.
+    fn index_fits(&self, at: usize) -> Result<IndexAt, usize> {
+        let len = self.data.len();
+        let count = be::u32_at(self.data, at).ok_or(4usize)?;
+        if count == 0 {
+            return Ok(IndexAt {
+                at,
+                count,
+                off_size: 0,
+            });
+        }
+        let off_size = be::u8_at(self.data, at.saturating_add(4))
+            .map(usize::from)
+            .ok_or(5usize)?;
+        let array = off_size.saturating_mul(be::to_usize(count).saturating_add(1));
+        let header = array.saturating_add(5);
+        let index = IndexAt {
+            at,
+            count,
+            off_size,
+        };
+        let mut sanitizer = Sanitizer::new(len);
+        let position = i64::try_from(at).unwrap_or(i64::MAX);
+        if HbIndex::sanitize(self.data, position, Version::Cff2, &mut sanitizer).is_some() {
+            return Ok(index);
+        }
+        if !(1..=4).contains(&off_size) || at.saturating_add(header) > len {
+            return Err(header);
+        }
+        let last = be::to_usize(self.offset(index, count));
+        Err(header.saturating_add(last.saturating_sub(1)))
+    }
+
+    fn index_at(&self, at: usize) -> Option<IndexAt> {
+        self.index_fits(at).ok()
+    }
+
+    /// Offset `i` of an INDEX that fits.
+    fn offset(&self, index: IndexAt, i: u32) -> u32 {
+        let at = index
+            .at
+            .saturating_add(5)
+            .saturating_add(be::to_usize(i).saturating_mul(index.off_size));
+        be::slice_at(self.data, at, index.off_size)
+            .map_or(0, |b| b.iter().fold(0u32, |v, &x| (v << 8) | u32::from(x)))
+    }
+
+    /// The first offset of an INDEX that is not 1, or else the first
+    /// offset below the one before it, as the CFF validator checks them.
+    fn index_order(&mut self, index: IndexAt) {
+        if index.count == 0 || !self.spend(be::to_usize(index.count)) {
+            return;
+        }
+        let first = self.offset(index, 0);
+        if first != 1 {
+            return self.emit(index.at, Kind::VarcIndexFirstOffsetNotOne { found: first });
+        }
+        let mut previous = first;
+        for i in 1..=index.count {
+            let o = self.offset(index, i);
+            if o < previous {
+                return self.emit(index.at, Kind::VarcIndexOffsetsNotSorted { index: i });
+            }
+            previous = o;
+        }
+    }
+
+    /// The ranges that HarfBuzz's `MultiItemVariationStore::sanitize`
+    /// checks, with 0 offsets of regions and axes read as null, the data
+    /// set formats, the region indices and the order of the delta sets
+    /// INDEX of each data set that opens. [`Varc::new`] checked the header
+    /// and its offset array, the region count and 7 bytes of each data
+    /// set.
+    fn store(&mut self, store: usize) {
+        let len = self.data.len();
+        let list = store.saturating_add(self.u32(store.saturating_add(2)).unwrap_or(0));
+        let regions = self.u32(list).unwrap_or(0);
+        let first = list.saturating_add(4);
+        if first.saturating_add(regions.saturating_mul(4)) > len {
+            self.out_of_bounds(first, first, regions.saturating_mul(4));
+        }
+        let present = regions.min(len.saturating_sub(first) / 4);
+        if !self.spend(present) {
+            return;
+        }
+        for i in 0..present {
+            let field = first.saturating_add(i.saturating_mul(4));
+            match self.u32(field) {
+                Some(0) | None => {}
+                Some(relative) => self.region(field, list.saturating_add(relative)),
+            }
+        }
+        let datasets = self.u16(store.saturating_add(6)).unwrap_or(0);
+        for k in 0..datasets {
+            if self.budget == 0 {
+                return;
+            }
+            let field = store.saturating_add(8).saturating_add(k.saturating_mul(4));
+            let dataset = store.saturating_add(self.u32(field).unwrap_or(0));
+            self.dataset(dataset, regions);
+        }
+    }
+
+    fn region(&mut self, field: usize, region: usize) {
+        let len = self.data.len();
+        let Some(axes) = self.u16(region) else {
+            return self.out_of_bounds(field, region, 2);
+        };
+        let first = region.saturating_add(2);
+        if first.saturating_add(axes.saturating_mul(4)) > len {
+            self.out_of_bounds(first, first, axes.saturating_mul(4));
+        }
+        let present = axes.min(len.saturating_sub(first) / 4);
+        if !self.spend(present) {
+            return;
+        }
+        for j in 0..present {
+            let field = first.saturating_add(j.saturating_mul(4));
+            if let Some(relative) = self.u32(field).filter(|&r| r != 0) {
+                let axis = region.saturating_add(relative);
+                if axis.saturating_add(8) > len {
+                    self.out_of_bounds(field, axis, 8);
+                }
+            }
+        }
+    }
+
+    fn dataset(&mut self, dataset: usize, regions: usize) {
+        let format = be::u8_at(self.data, dataset).unwrap_or(0);
+        if format != 1 {
+            let kind = Kind::VarcDataSetUnknownFormat {
+                found: u32::from(format),
+            };
+            return self.emit(dataset, kind);
+        }
+        let count = self.u16(dataset.saturating_add(1)).unwrap_or(0);
+        let indices = dataset.saturating_add(3);
+        let field = indices.saturating_add(count.saturating_mul(2));
+        if field.saturating_add(4) > self.data.len() {
+            let length = count.saturating_mul(2).saturating_add(4);
+            return self.out_of_bounds(indices, indices, length);
+        }
+        if !self.spend(count) {
+            return;
+        }
+        for i in 0..count {
+            let at = indices.saturating_add(i.saturating_mul(2));
+            let index = self.u16(at).unwrap_or(0);
+            if index >= regions {
+                let kind = Kind::SparseRegionIndexOutOfRange {
+                    index: to_u32(index),
+                    count: to_u32(regions),
+                };
+                self.emit(at, kind);
+            }
+        }
+        let delta_sets = dataset.saturating_add(self.u32(field).unwrap_or(0));
+        match self.index_fits(delta_sets) {
+            Ok(index) => self.index_order(index),
+            Err(length) => self.out_of_bounds(field, delta_sets, length),
+        }
+    }
+
+    /// Reports each component, of the first `records` glyph records, with
+    /// a variation index that drawing reads (the store has its data set)
+    /// and whose deltas `MultiItemVariationStore::add_delta` cannot read
+    /// at some coordinates, leaving out an item index not below the
+    /// count of the delta sets INDEX and values that run short.
+    fn drawn_deltas(&mut self, varc: &Varc<'a>, store: usize, records: u32) {
+        let datasets = self.u16(store.saturating_add(6)).unwrap_or(0);
+        for i in 0..records {
+            let Some(record) = varc.record_at(i) else {
+                continue;
+            };
+            for component in Components::new(record, varc.axis_indices).flatten() {
+                if !self.spend(1) {
+                    return;
+                }
+                // Drawing reads the axis values' deltas only with axis
+                // values.
+                let axis_values = component
+                    .axis_values_var_index
+                    .filter(|_| component.axis_indices_index.is_some());
+                let unreadable = [axis_values, component.transform_var_index]
+                    .into_iter()
+                    .flatten()
+                    .filter(|&index| be::to_usize(index >> 16) < datasets)
+                    .find_map(|index| {
+                        let at = self.unreadable_at(store, index)?;
+                        Some((index, at))
+                    });
+                if let Some((index, at)) = unreadable {
+                    let kind = Kind::VarcDeltaUnreadable {
+                        outer: index >> 16,
+                        inner: index & 0xFFFF,
+                    };
+                    self.emit(at, kind);
+                }
+            }
+        }
+    }
+
+    /// The field at which drawing fails to read the deltas of `index`,
+    /// whose data set the store has.
+    fn unreadable_at(&mut self, store: usize, index: u32) -> Option<usize> {
+        let len = self.data.len();
+        let field = store
+            .saturating_add(8)
+            .saturating_add(be::to_usize(index >> 16).saturating_mul(4));
+        let dataset = store.saturating_add(self.u32(field).unwrap_or(0));
+        if be::u8_at(self.data, dataset) != Some(1) {
+            return Some(dataset);
+        }
+        let count = self.u16(dataset.saturating_add(1)).unwrap_or(0);
+        let indices = dataset.saturating_add(3);
+        let offset_field = indices.saturating_add(count.saturating_mul(2));
+        let Some(relative) = self.u32(offset_field) else {
+            return Some(indices);
+        };
+        let delta_sets = dataset.saturating_add(relative);
+        let mut sanitizer = Sanitizer::new(len);
+        let position = i64::try_from(delta_sets).unwrap_or(i64::MAX);
+        let Some(tuples) = HbIndex::sanitize(self.data, position, Version::Cff2, &mut sanitizer)
+        else {
+            return Some(offset_field);
+        };
+        let inner = index & 0xFFFF;
+        if inner < tuples.len() && tuples.get(inner).is_none() {
+            return Some(delta_sets);
+        }
+        let list = store.saturating_add(self.u32(store.saturating_add(2)).unwrap_or(0));
+        let regions = self.u32(list).unwrap_or(0);
+        if !self.spend(count) {
+            return None;
+        }
+        (0..count).find_map(|i| {
+            let region_index = self.u16(indices.saturating_add(i.saturating_mul(2)))?;
+            if region_index >= regions {
+                return None;
+            }
+            self.unreadable_region(list, region_index)
+        })
+    }
+
+    /// The field at which drawing fails to read region `index` of the
+    /// SparseVarRegionList at `list`: its offset, its axis count, its
+    /// axis offsets, or an axis that a nonzero offset points to.
+    fn unreadable_region(&mut self, list: usize, index: usize) -> Option<usize> {
+        let len = self.data.len();
+        let field = list
+            .saturating_add(4)
+            .saturating_add(index.saturating_mul(4));
+        let Some(relative) = self.u32(field) else {
+            return Some(field);
+        };
+        let region = list.saturating_add(relative);
+        let Some(axes) = self.u16(region) else {
+            return Some(field);
+        };
+        let first = region.saturating_add(2);
+        if first.saturating_add(axes.saturating_mul(4)) > len {
+            return Some(first);
+        }
+        if !self.spend(axes) {
+            return None;
+        }
+        (0..axes).find_map(|j| {
+            let field = first.saturating_add(j.saturating_mul(4));
+            let relative = self.u32(field).filter(|&r| r != 0)?;
+            (region.saturating_add(relative).saturating_add(8) > len).then_some(field)
+        })
+    }
+}
+
+fn to_u32(n: usize) -> u32 {
+    u32::try_from(n).unwrap_or(u32::MAX)
 }
 
 /// A checked view of a VARC table.

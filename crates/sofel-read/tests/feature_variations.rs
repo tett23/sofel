@@ -87,9 +87,16 @@ fn adr0027_feature_variations_validator_diagnoses_axis_and_unknown_format() {
         0, 99, // unknown condition format
     ];
     let mut diagnostics = Vec::new();
-    feature_variations::validate(&data, Tag(*b"GSUB"), 14, Some(2), None, None, &mut |d| {
-        diagnostics.push(d)
-    });
+    feature_variations::validate(
+        &data,
+        Tag(*b"GSUB"),
+        14,
+        Some(2),
+        None,
+        None,
+        None,
+        &mut |d| diagnostics.push(d),
+    );
     assert_eq!(diagnostics.len(), 2);
     assert!(diagnostics.iter().any(|d| d.kind
         == Kind::ConditionAxisOutOfRange { axis: 2, count: 2 }
@@ -105,9 +112,16 @@ fn adr0027_feature_variations_validator_diagnoses_axis_and_unknown_format() {
 
     data[11] = 255;
     diagnostics.clear();
-    feature_variations::validate(&data, Tag(*b"GSUB"), 0, Some(2), None, None, &mut |d| {
-        diagnostics.push(d)
-    });
+    feature_variations::validate(
+        &data,
+        Tag(*b"GSUB"),
+        0,
+        Some(2),
+        None,
+        None,
+        None,
+        &mut |d| diagnostics.push(d),
+    );
     assert!(
         diagnostics
             .iter()
@@ -205,9 +219,16 @@ fn adr0046_i1_validator_reports_lookup_index_boundary() {
     data.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0, 18]);
     data.extend_from_slice(&[0, 2, 0, 4, 0, 5]);
     let mut found = Vec::new();
-    feature_variations::validate(&data, Tag(*b"GSUB"), 0, None, Some(3), Some(5), &mut |d| {
-        found.push(d)
-    });
+    feature_variations::validate(
+        &data,
+        Tag(*b"GSUB"),
+        0,
+        None,
+        Some(3),
+        Some(5),
+        None,
+        &mut |d| found.push(d),
+    );
     assert!(
         found
             .iter()

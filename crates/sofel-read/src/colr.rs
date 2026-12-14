@@ -330,7 +330,11 @@ impl<'a> Colr<'a> {
 /// ([`Kind::LayerIndexOutOfRange`]); glyph ids not below `num_glyphs`
 /// when given; palette indices not below `palette_entries` (the
 /// `numPaletteEntries` of `CPAL`) when given; clip records whose range
-/// is reversed or out of order, and clip boxes of unknown format.
+/// is reversed or out of order, and clip boxes of unknown format. When
+/// the ItemVariationStore opens, also the `varIndexBase` values of the
+/// paints the lists reach, of their color stops and of every format 2
+/// clip box whose rows (through the DeltaSetIndexMap) the store does not
+/// have ([`Kind::MissingVariationRow`], Warning, root ADR 0221).
 pub fn validate(
     data: &[u8],
     num_glyphs: Option<u32>,
@@ -452,7 +456,8 @@ pub fn validate(
             );
         }
     }
-    validate_paints(&colr, num_glyphs, palette_entries, &mut emit);
+    let rows = VarRows::new(&colr);
+    validate_paints(&colr, num_glyphs, palette_entries, rows.as_ref(), &mut emit);
     let clips_at = be::u32_at(data, 22).map_or(0, to_usize);
     let mut prev_end: Option<u16> = None;
     for i in 0..colr.num_clips() {
@@ -478,6 +483,9 @@ pub fn validate(
             emit(at, Kind::RecordsNotSorted { index: to_u32(i) });
         }
         prev_end = Some(end);
+        if let (Some(rows), Some(b)) = (&rows, colr.clip_box_at(off)) {
+            rows.check(&mut emit, off.saturating_add(9), b.var_index_base, 4);
+        }
         match be::u8_at(data, off) {
             Some(1 | 2) if colr.clip_box_at(off).is_some() => {}
             Some(f @ (3..)) | Some(f @ 0) => emit(
@@ -903,6 +911,48 @@ impl<'a> Colr<'a> {
     }
 }
 
+/// The rows of the ItemVariationStore that `varIndexBase` values refer
+/// to, through the DeltaSetIndexMap when it opens and is not empty (root
+/// ADR 0221).
+struct VarRows<'a> {
+    store: crate::item_variation::ItemVariationStore<'a>,
+    map: Option<crate::delta_set_index_map::DeltaSetIndexMap<'a>>,
+}
+
+impl<'a> VarRows<'a> {
+    /// The rows of `colr`'s store; `None` when its offset is 0 or it does
+    /// not open.
+    fn new(colr: &Colr<'a>) -> Option<VarRows<'a>> {
+        let store = colr.variation_store().ok().flatten()?;
+        let map = colr
+            .var_index_map()
+            .ok()
+            .flatten()
+            .filter(|m| !m.is_empty());
+        Some(VarRows { store, map })
+    }
+
+    /// Reports [`Kind::MissingVariationRow`] at `at`, the field of
+    /// `base`, for each of the `n` indices from `base` (below
+    /// 0xFFFFFFFF) whose row, once mapped, is not 0xFFFFFFFF and is
+    /// missing. The counts `n` are those of sofel's subsetting.
+    fn check(&self, emit: &mut dyn FnMut(usize, Kind), at: usize, base: Option<u32>, n: u32) {
+        let Some(base) = base.filter(|&b| b != u32::MAX) else {
+            return;
+        };
+        for k in 0..n {
+            let Some(index) = base.checked_add(k).filter(|&i| i != u32::MAX) else {
+                break;
+            };
+            let row = self.map.map_or(index, |m| m.map(index));
+            let (outer, inner) = (row >> 16, row & 0xFFFF);
+            if row != u32::MAX && crate::item_variation::is_missing_row(&self.store, outer, inner) {
+                emit(at, Kind::MissingVariationRow { outer, inner });
+            }
+        }
+    }
+}
+
 /// Walks the version 1 paints from the base glyph paints and the layer
 /// list: unknown formats and paints or color lines that do not fit,
 /// layer ranges past the LayerList, palette indices and glyph ids out
@@ -913,6 +963,7 @@ fn validate_paints(
     colr: &Colr<'_>,
     num_glyphs: Option<u32>,
     palette_entries: Option<u16>,
+    rows: Option<&VarRows<'_>>,
     emit: &mut dyn FnMut(usize, Kind),
 ) {
     const MAX_DEPTH: usize = 64;
@@ -997,6 +1048,9 @@ fn validate_paints(
                 }
             };
             let line_offset = || be::u24_at(data, offset.saturating_add(1)).map_or(0, to_usize);
+            if let Some(rows) = rows {
+                paint_variations(rows, data, offset, &paint, line_offset(), emit);
+            }
             match paint {
                 Paint::ColrLayers {
                     num_layers,
@@ -1076,6 +1130,69 @@ fn validate_paints(
                 }
             }
         }
+    }
+}
+
+/// Checks the `varIndexBase` of the paint at `offset`, of its
+/// `VarAffine2x3` and of the stops of its `VarColorLine` (at `line` from
+/// the paint) against `rows` (root ADR 0221).
+fn paint_variations(
+    rows: &VarRows<'_>,
+    data: &[u8],
+    offset: usize,
+    paint: &Paint<'_>,
+    line: usize,
+    emit: &mut dyn FnMut(usize, Kind),
+) {
+    let format = be::u8_at(data, offset).unwrap_or(0);
+    let at = |k: usize| offset.saturating_add(k);
+    match *paint {
+        Paint::Solid { var_index_base, .. } => rows.check(emit, at(5), var_index_base, 1),
+        Paint::LinearGradient {
+            color_line,
+            var_index_base,
+            ..
+        }
+        | Paint::RadialGradient {
+            color_line,
+            var_index_base,
+            ..
+        }
+        | Paint::SweepGradient {
+            color_line,
+            var_index_base,
+            ..
+        } => {
+            let (field, n) = if format == 9 { (12, 4) } else { (16, 6) };
+            rows.check(emit, at(field), var_index_base, n);
+            if let Some(l) = color_line {
+                let stops = offset.saturating_add(line).saturating_add(3);
+                for i in 0..l.len() {
+                    let base = l.stop(i).and_then(|st| st.var_index_base);
+                    let field = stops.saturating_add(i.saturating_mul(10)).saturating_add(6);
+                    rows.check(emit, field, base, 2);
+                }
+            }
+        }
+        Paint::Transform {
+            transform: Some(t), ..
+        } => {
+            let affine = be::u24_at(data, at(4)).map_or(0, to_usize);
+            rows.check(emit, at(affine).saturating_add(24), t.var_index_base, 6);
+        }
+        Paint::Translate { var_index_base, .. } => rows.check(emit, at(8), var_index_base, 2),
+        Paint::Scale { var_index_base, .. }
+        | Paint::Rotate { var_index_base, .. }
+        | Paint::Skew { var_index_base, .. } => {
+            let (field, n) = match format {
+                17 | 29 => (8, 2),
+                19 | 31 => (12, 4),
+                21 | 25 => (6, 1),
+                _ => (10, 3),
+            };
+            rows.check(emit, at(field), var_index_base, n);
+        }
+        _ => {}
     }
 }
 

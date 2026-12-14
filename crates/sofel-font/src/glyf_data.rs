@@ -7,7 +7,6 @@
 //! HarfBuzz's "Old MIT" license; see THIRD_PARTY_NOTICES.md.
 
 use sofel_read::be;
-use sofel_read::head::Head;
 use sofel_read::sfnt::Sfnt;
 use sofel_read::{GlyphId, glyf, loca};
 
@@ -64,11 +63,13 @@ impl Glyph<'_> {
 impl<'a> Glyf<'a> {
     /// `None` when HarfBuzz has no glyf data: unknown `indexToLocFormat`
     /// or `glyphDataFormat` (above 1), or no glyph that loca covers.
-    pub(crate) fn new(sfnt: &Sfnt<'a>, head: &Head<'a>, num_glyphs: u32) -> Option<Glyf<'a>> {
-        if head.index_to_loc_format() > 1 || head.glyph_data_format() > 1 {
+    /// `formats` is `(indexToLocFormat, glyphDataFormat)` of the header.
+    pub(crate) fn new(sfnt: &Sfnt<'a>, formats: (i16, i16), num_glyphs: u32) -> Option<Glyf<'a>> {
+        let (index_to_loc_format, glyph_data_format) = formats;
+        if index_to_loc_format > 1 || glyph_data_format > 1 {
             return None;
         }
-        let short = head.index_to_loc_format() == 0;
+        let short = index_to_loc_format == 0;
         let wide = (sfnt.table(glyf::TAG_WIDE), sfnt.table(loca::TAG_WIDE));
         let (glyf, loca, extended) = match wide {
             (Some(g), Some(l)) if !g.is_empty() && !l.is_empty() => (g, l, true),

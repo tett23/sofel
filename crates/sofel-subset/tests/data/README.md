@@ -12,7 +12,7 @@
 export HB_DUMP="$PWD/target/hb-dump/hb-dump"
 export SOFEL_FIXTURE_INPUTS=$(mktemp -d)
 export SOFEL_FIXTURE_OUTPUTS=$(mktemp -d)
-cargo test -p sofel-subset --test cff2 --test cff2_shared_global --test instance --test adr0109 --test adr0115
+cargo test -p sofel-subset --test cff2 --test cff2_shared_global --test instance --test adr0109 --test adr0115 --test adr0219
 ```
 
 各節のコマンドは、再生成した参照出力を `SOFEL_FIXTURE_OUTPUTS` に置く。
@@ -876,4 +876,163 @@ cmp "$SOFEL_FIXTURE_OUTPUTS/adr0115-not-pin500-hb15.ttf" "crates/sofel-subset/te
 ```sh
 "$HB_DUMP" --subset --font-file="$SOFEL_FIXTURE_INPUTS/adr0115-not-range-hb15.ttf" --output-file="$SOFEL_FIXTURE_OUTPUTS/adr0115-not-range-hb15.ttf" --gids=1-3 --instance=wght=400:900
 cmp "$SOFEL_FIXTURE_OUTPUTS/adr0115-not-range-hb15.ttf" "crates/sofel-subset/tests/data/adr0115-not-range-hb15.ttf"
+```
+
+## adr0219-notdef-hb15.otf
+
+入力は `tests/adr0219.rs` の `adr0219_i1_i2_notdef_only` が組むフォントである（[root ADR 0219](../../../../docs/adr/0219-copy-cff2-charstrings-verbatim-without-subroutine-calls.md)）。グリフ 0 だけを残す。
+この ADR の実装の前の sofel の出力も、このファイルと等しかった。
+
+```sh
+"$HB_DUMP" --subset --font-file="$SOFEL_FIXTURE_INPUTS/adr0219-notdef-hb15.otf" --output-file="$SOFEL_FIXTURE_OUTPUTS/adr0219-notdef-hb15.otf" --gids=0
+cmp "$SOFEL_FIXTURE_OUTPUTS/adr0219-notdef-hb15.otf" "crates/sofel-subset/tests/data/adr0219-notdef-hb15.otf"
+```
+
+## adr0219-control-hb15.otf
+
+入力は `tests/adr0219.rs` の `adr0219_i1_i2_control_is_copied` が組むフォントである（[root ADR 0219](../../../../docs/adr/0219-copy-cff2-charstrings-verbatim-without-subroutine-calls.md)）。グリフ 1 の charstring は、数を最短の形で書いた対照である。
+この ADR の実装の前の sofel の出力も、このファイルと等しかった。
+
+```sh
+"$HB_DUMP" --subset --font-file="$SOFEL_FIXTURE_INPUTS/adr0219-control-hb15.otf" --output-file="$SOFEL_FIXTURE_OUTPUTS/adr0219-control-hb15.otf" --gids=1
+cmp "$SOFEL_FIXTURE_OUTPUTS/adr0219-control-hb15.otf" "crates/sofel-subset/tests/data/adr0219-control-hb15.otf"
+```
+
+## adr0219-shortint-0-hb15.otf
+
+入力は `tests/adr0219.rs` の `adr0219_i1_i2_shortint_zero_is_copied` が組むフォントである（[root ADR 0219](../../../../docs/adr/0219-copy-cff2-charstrings-verbatim-without-subroutine-calls.md)）。グリフ 1 の charstring は、0 を `shortint`（`1c 00 00`）で書く。
+この ADR の実装の前の sofel は、この charstring を符号化しなおしたので、出力がこのファイルと異なった。
+
+```sh
+"$HB_DUMP" --subset --font-file="$SOFEL_FIXTURE_INPUTS/adr0219-shortint-0-hb15.otf" --output-file="$SOFEL_FIXTURE_OUTPUTS/adr0219-shortint-0-hb15.otf" --gids=1
+cmp "$SOFEL_FIXTURE_OUTPUTS/adr0219-shortint-0-hb15.otf" "crates/sofel-subset/tests/data/adr0219-shortint-0-hb15.otf"
+```
+
+## adr0219-shortint-107-hb15.otf
+
+入力は `tests/adr0219.rs` の `adr0219_i1_i2_shortint_107_is_copied` が組むフォントである（[root ADR 0219](../../../../docs/adr/0219-copy-cff2-charstrings-verbatim-without-subroutine-calls.md)）。グリフ 1 の charstring は、1 バイトの形にちょうど収まる 107 を `shortint`（`1c 00 6b`）で書く。
+この ADR の実装の前の sofel は、この charstring を符号化しなおしたので、出力がこのファイルと異なった。
+
+```sh
+"$HB_DUMP" --subset --font-file="$SOFEL_FIXTURE_INPUTS/adr0219-shortint-107-hb15.otf" --output-file="$SOFEL_FIXTURE_OUTPUTS/adr0219-shortint-107-hb15.otf" --gids=1
+cmp "$SOFEL_FIXTURE_OUTPUTS/adr0219-shortint-107-hb15.otf" "crates/sofel-subset/tests/data/adr0219-shortint-107-hb15.otf"
+```
+
+## adr0219-shortint-108-hb15.otf
+
+入力は `tests/adr0219.rs` の `adr0219_i1_i2_shortint_108_is_copied` が組むフォントである（[root ADR 0219](../../../../docs/adr/0219-copy-cff2-charstrings-verbatim-without-subroutine-calls.md)）。グリフ 1 の charstring は、1 バイトの形を一つあふれる 108 を `shortint`（`1c 00 6c`）で書く。
+この ADR の実装の前の sofel は、この charstring を符号化しなおしたので、出力がこのファイルと異なった。
+
+```sh
+"$HB_DUMP" --subset --font-file="$SOFEL_FIXTURE_INPUTS/adr0219-shortint-108-hb15.otf" --output-file="$SOFEL_FIXTURE_OUTPUTS/adr0219-shortint-108-hb15.otf" --gids=1
+cmp "$SOFEL_FIXTURE_OUTPUTS/adr0219-shortint-108-hb15.otf" "crates/sofel-subset/tests/data/adr0219-shortint-108-hb15.otf"
+```
+
+## adr0219-fixed-hb15.otf
+
+入力は `tests/adr0219.rs` の `adr0219_i1_i2_fixed_number_is_copied` が組むフォントである（[root ADR 0219](../../../../docs/adr/0219-copy-cff2-charstrings-verbatim-without-subroutine-calls.md)）。グリフ 1 の charstring は、100.0 を 16.16 の数（`ff 00 64 00 00`）で書く。
+この ADR の実装の前の sofel は、この charstring を符号化しなおしたので、出力がこのファイルと異なった。
+
+```sh
+"$HB_DUMP" --subset --font-file="$SOFEL_FIXTURE_INPUTS/adr0219-fixed-hb15.otf" --output-file="$SOFEL_FIXTURE_OUTPUTS/adr0219-fixed-hb15.otf" --gids=1
+cmp "$SOFEL_FIXTURE_OUTPUTS/adr0219-fixed-hb15.otf" "crates/sofel-subset/tests/data/adr0219-fixed-hb15.otf"
+```
+
+## adr0219-nested-default-hb15.otf
+
+入力は `tests/adr0219.rs` の `adr0219_i1_i2_nested_default_is_copied` が組むフォントである（[root ADR 0219](../../../../docs/adr/0219-copy-cff2-charstrings-verbatim-without-subroutine-calls.md)）。グリフ 1 の charstring は、`blend` の結果を次の `blend` の既定値に使う。
+この ADR の実装の前の sofel は、この charstring を符号化しなおしたので、出力がこのファイルと異なった。
+
+```sh
+"$HB_DUMP" --subset --font-file="$SOFEL_FIXTURE_INPUTS/adr0219-nested-default-hb15.otf" --output-file="$SOFEL_FIXTURE_OUTPUTS/adr0219-nested-default-hb15.otf" --gids=1
+cmp "$SOFEL_FIXTURE_OUTPUTS/adr0219-nested-default-hb15.otf" "crates/sofel-subset/tests/data/adr0219-nested-default-hb15.otf"
+```
+
+## adr0219-nested-delta-hb15.otf
+
+入力は `tests/adr0219.rs` の `adr0219_i1_i2_nested_delta_is_copied` が組むフォントである（[root ADR 0219](../../../../docs/adr/0219-copy-cff2-charstrings-verbatim-without-subroutine-calls.md)）。グリフ 2 の charstring は、`blend` の結果を次の `blend` の差分に使う。
+この ADR の実装の前の sofel は、この charstring を符号化しなおしたので、出力がこのファイルと異なった。
+
+```sh
+"$HB_DUMP" --subset --font-file="$SOFEL_FIXTURE_INPUTS/adr0219-nested-delta-hb15.otf" --output-file="$SOFEL_FIXTURE_OUTPUTS/adr0219-nested-delta-hb15.otf" --gids=2
+cmp "$SOFEL_FIXTURE_OUTPUTS/adr0219-nested-delta-hb15.otf" "crates/sofel-subset/tests/data/adr0219-nested-delta-hb15.otf"
+```
+
+## adr0219-reserved-op-hb15.otf
+
+入力は `tests/adr0219.rs` の `adr0219_i1_i2_reserved_operator_is_copied` が組むフォントである（[root ADR 0219](../../../../docs/adr/0219-copy-cff2-charstrings-verbatim-without-subroutine-calls.md)）。グリフ 1 の charstring は、予約の演算子 9 を持つ。
+この ADR の実装の前の sofel は、この charstring を符号化しなおしたので、出力がこのファイルと異なった。
+
+```sh
+"$HB_DUMP" --subset --font-file="$SOFEL_FIXTURE_INPUTS/adr0219-reserved-op-hb15.otf" --output-file="$SOFEL_FIXTURE_OUTPUTS/adr0219-reserved-op-hb15.otf" --gids=1
+cmp "$SOFEL_FIXTURE_OUTPUTS/adr0219-reserved-op-hb15.otf" "crates/sofel-subset/tests/data/adr0219-reserved-op-hb15.otf"
+```
+
+## adr0219-hstem-no-hinting-hb15.otf
+
+入力は `tests/adr0219.rs` の `adr0219_i2_no_hinting_drops_only_the_hints` が組むフォントである（[root ADR 0219](../../../../docs/adr/0219-copy-cff2-charstrings-verbatim-without-subroutine-calls.md)）。グリフ 1 の charstring は、`0 0 hstem` の後に 0 を `shortint` で書く。`--no-hinting` を付ける。
+
+```sh
+"$HB_DUMP" --subset --font-file="$SOFEL_FIXTURE_INPUTS/adr0219-hstem-no-hinting-hb15.otf" --output-file="$SOFEL_FIXTURE_OUTPUTS/adr0219-hstem-no-hinting-hb15.otf" --gids=1 --no-hinting
+cmp "$SOFEL_FIXTURE_OUTPUTS/adr0219-hstem-no-hinting-hb15.otf" "crates/sofel-subset/tests/data/adr0219-hstem-no-hinting-hb15.otf"
+```
+
+## adr0219-uncalled-gsubr-hb15.otf
+
+入力は `tests/adr0219.rs` の `adr0219_i1_i2_uncalled_global_subroutine_is_dropped` が組むフォントである（[root ADR 0219](../../../../docs/adr/0219-copy-cff2-charstrings-verbatim-without-subroutine-calls.md)）。global サブルーチンを一つ持つが、どのグリフも呼ばない。
+この ADR の実装の前の sofel の出力も、このファイルと等しかった。
+
+```sh
+"$HB_DUMP" --subset --font-file="$SOFEL_FIXTURE_INPUTS/adr0219-uncalled-gsubr-hb15.otf" --output-file="$SOFEL_FIXTURE_OUTPUTS/adr0219-uncalled-gsubr-hb15.otf" --gids=1
+cmp "$SOFEL_FIXTURE_OUTPUTS/adr0219-uncalled-gsubr-hb15.otf" "crates/sofel-subset/tests/data/adr0219-uncalled-gsubr-hb15.otf"
+```
+
+## adr0219-called-gsubr-hb15.otf
+
+入力は `tests/adr0219.rs` の `adr0219_i2_i5_called_global_subroutine_is_unchanged` が組むフォントである（[root ADR 0219](../../../../docs/adr/0219-copy-cff2-charstrings-verbatim-without-subroutine-calls.md)）。グリフ 1 だけが global サブルーチンを呼ぶ。
+この ADR の実装の前の sofel の出力も、このファイルと等しかった。
+
+```sh
+"$HB_DUMP" --subset --font-file="$SOFEL_FIXTURE_INPUTS/adr0219-called-gsubr-hb15.otf" --output-file="$SOFEL_FIXTURE_OUTPUTS/adr0219-called-gsubr-hb15.otf" --gids=1
+cmp "$SOFEL_FIXTURE_OUTPUTS/adr0219-called-gsubr-hb15.otf" "crates/sofel-subset/tests/data/adr0219-called-gsubr-hb15.otf"
+```
+
+## adr0219-nested-delta-keep-a-desubr-hb15.otf
+
+入力は `tests/adr0219.rs` の `adr0219_i4_desubroutinize_without_kept_nested_delta_is_unchanged` が組むフォントである（[root ADR 0219](../../../../docs/adr/0219-copy-cff2-charstrings-verbatim-without-subroutine-calls.md)）。グリフ 2 は入れ子の差分を持つが、グリフ 1 だけを残す。`--desubroutinize` を付ける。
+この ADR の実装の前の sofel の出力も、このファイルと等しかった。
+
+```sh
+"$HB_DUMP" --subset --font-file="$SOFEL_FIXTURE_INPUTS/adr0219-nested-delta-keep-a-desubr-hb15.otf" --output-file="$SOFEL_FIXTURE_OUTPUTS/adr0219-nested-delta-keep-a-desubr-hb15.otf" --gids=1 --desubroutinize
+cmp "$SOFEL_FIXTURE_OUTPUTS/adr0219-nested-delta-keep-a-desubr-hb15.otf" "crates/sofel-subset/tests/data/adr0219-nested-delta-keep-a-desubr-hb15.otf"
+```
+
+## adr0219-nested-default-desubr-hb15.otf
+
+入力は `tests/adr0219.rs` の `adr0219_i4_desubroutinize_nested_default_is_unchanged` が組むフォントである（[root ADR 0219](../../../../docs/adr/0219-copy-cff2-charstrings-verbatim-without-subroutine-calls.md)）。グリフ 1 は入れ子の既定値を持つ。`--desubroutinize` を付ける。
+この ADR の実装の前の sofel の出力も、このファイルと等しかった。
+
+```sh
+"$HB_DUMP" --subset --font-file="$SOFEL_FIXTURE_INPUTS/adr0219-nested-default-desubr-hb15.otf" --output-file="$SOFEL_FIXTURE_OUTPUTS/adr0219-nested-default-desubr-hb15.otf" --gids=1 --desubroutinize
+cmp "$SOFEL_FIXTURE_OUTPUTS/adr0219-nested-default-desubr-hb15.otf" "crates/sofel-subset/tests/data/adr0219-nested-default-desubr-hb15.otf"
+```
+
+## adr0219-shortint-0-desubr-hb15.otf
+
+入力は `tests/adr0219.rs` の `adr0219_i4_desubroutinize_reencodes_shortint_zero` が組むフォントである（[root ADR 0219](../../../../docs/adr/0219-copy-cff2-charstrings-verbatim-without-subroutine-calls.md)）。グリフ 1 は 0 を `shortint` で書く。`--desubroutinize` を付ける。
+この ADR の実装の前の sofel の出力も、このファイルと等しかった。
+
+```sh
+"$HB_DUMP" --subset --font-file="$SOFEL_FIXTURE_INPUTS/adr0219-shortint-0-desubr-hb15.otf" --output-file="$SOFEL_FIXTURE_OUTPUTS/adr0219-shortint-0-desubr-hb15.otf" --gids=1 --desubroutinize
+cmp "$SOFEL_FIXTURE_OUTPUTS/adr0219-shortint-0-desubr-hb15.otf" "crates/sofel-subset/tests/data/adr0219-shortint-0-desubr-hb15.otf"
+```
+
+## adr0219-nested-delta-pin-all-hb15.otf
+
+入力は `tests/adr0219.rs` の `adr0219_i5_all_axes_pinned_nested_delta_is_unchanged` が組むフォントである（[root ADR 0219](../../../../docs/adr/0219-copy-cff2-charstrings-verbatim-without-subroutine-calls.md)）。グリフ 2 は入れ子の差分を持つ。二つの軸を既定に固定する。
+この ADR の実装の前の sofel の出力も、このファイルと等しかった。
+
+```sh
+"$HB_DUMP" --subset --font-file="$SOFEL_FIXTURE_INPUTS/adr0219-nested-delta-pin-all-hb15.otf" --output-file="$SOFEL_FIXTURE_OUTPUTS/adr0219-nested-delta-pin-all-hb15.otf" --gids=2 --instance=wght=drop,wdth=drop
+cmp "$SOFEL_FIXTURE_OUTPUTS/adr0219-nested-delta-pin-all-hb15.otf" "crates/sofel-subset/tests/data/adr0219-nested-delta-pin-all-hb15.otf"
 ```

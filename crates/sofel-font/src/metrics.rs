@@ -401,7 +401,7 @@ impl HbScale {
             return (x, self.em_scalef_y(i32_to_f32(vorg_y(&vorg, glyph))));
         }
         if font.vmetrics.has_data()
-            && let Some(glyf) = font.glyf
+            && let Some(glyf) = font.hb_glyf
         {
             let top = if glyph.0 >= glyf.num_glyphs() {
                 0
@@ -426,7 +426,7 @@ impl HbScale {
 
     /// [`crate::var::Instance::glyf_extents`] at this scale.
     pub fn glyf_extents(&self, font: &Font<'_>, glyph: GlyphId) -> Option<GlyphExtents> {
-        let glyf = font.glyf?;
+        let glyf = font.hb_glyf?;
         if glyph.0 >= glyf.num_glyphs() {
             return None;
         }

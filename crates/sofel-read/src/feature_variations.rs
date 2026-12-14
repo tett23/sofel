@@ -5,6 +5,7 @@
 //! without preventing callers from reading unrelated records.
 
 use crate::be::{self, to_u32, to_usize};
+use crate::item_variation::ItemVariationStore;
 use crate::{Diagnostic, Kind, ReadError, Tag};
 
 fn need(data: &[u8], len: usize) -> Result<(), ReadError> {
@@ -485,6 +486,9 @@ struct Validator<'a, 'r> {
     axis_count: Option<u16>,
     feature_count: Option<usize>,
     lookup_count: Option<usize>,
+    /// GDEF's ItemVariationStore, for the rows of ConditionValue (root
+    /// ADR 0221).
+    store: Option<ItemVariationStore<'a>>,
     report: &'r mut dyn FnMut(Diagnostic),
     budget: usize,
     exhausted: bool,
@@ -555,7 +559,19 @@ impl Validator<'_, '_> {
                     );
                 }
             }
-            2 => {}
+            2 => {
+                if let (Some(store), Some((_, index))) = (self.store, c.value())
+                    && index != u32::MAX
+                {
+                    let (outer, inner) = (index >> 16, index & 0xFFFF);
+                    if crate::item_variation::is_missing_row(&store, outer, inner) {
+                        self.emit(
+                            at.saturating_add(4),
+                            Kind::MissingVariationRow { outer, inner },
+                        );
+                    }
+                }
+            }
             3..=5 => {
                 for i in 0..c.children_len().unwrap_or(0) {
                     if !self.spend() {
@@ -692,14 +708,19 @@ impl Validator<'_, '_> {
 }
 
 /// Validates a FeatureVariations table embedded at `base_at` in a GSUB
-/// or GPOS table. The axis and lookup counts are used when available.
-pub fn validate(
-    data: &[u8],
+/// or GPOS table. The axis and lookup counts are used when available,
+/// and so is `store`, GDEF's ItemVariationStore: a ConditionValue whose
+/// variation index is not 0xFFFFFFFF and points to a row the store does
+/// not have is [`Kind::MissingVariationRow`] (Warning, root ADR 0221).
+#[allow(clippy::too_many_arguments)]
+pub fn validate<'a>(
+    data: &'a [u8],
     tag: Tag,
     base_at: u32,
     axis_count: Option<u16>,
     feature_count: Option<usize>,
     lookup_count: Option<usize>,
+    store: Option<ItemVariationStore<'a>>,
     report: &mut dyn FnMut(Diagnostic),
 ) {
     let budget = data.len().saturating_mul(64).clamp(16384, 0x3fff_ffff);
@@ -710,6 +731,7 @@ pub fn validate(
         axis_count,
         feature_count,
         lookup_count,
+        store,
         report,
         budget,
         exhausted: false,

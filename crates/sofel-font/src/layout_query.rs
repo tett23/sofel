@@ -223,7 +223,9 @@ impl<'font, 'data, 'loc, 'source> LayoutQueries<'font, 'data, 'loc, 'source> {
             return value;
         }
         let os2 = self.font().os2();
-        let mac_style = self.font().head().mac_style();
+        // HarfBuzz reads an all-zero header when head fails its check
+        // (root ADR 0220).
+        let mac_style = self.font().hb_head().map_or(0, |h| h.mac_style());
         if tag == Tag::new(b"ital") {
             return f32::from(u8::from(
                 os2.is_some_and(|table| table.fs_selection() & 1 != 0) || mac_style & 2 != 0,
