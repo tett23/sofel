@@ -78,14 +78,14 @@ pub(super) fn items(b: &mut Bench, data: &Path) {
         "bitmap convert",
         "bitmap embolden",
     ];
-    if !names.iter().any(|item| b.wanted("ADR 0168", item)) {
+    if !names.iter().any(|item| b.wanted("pixel loops", item)) {
         return;
     }
     let pngs: Vec<Vec<u8>> = PNGS.iter().map(|f| read(data, f)).collect();
     let mut scratch = sofel_png::Scratch::default();
     let mut image = sofel_png::Image::default();
     b.item(
-        "ADR 0168",
+        "pixel loops",
         "PNG decode".into(),
         &mut || {
             pngs.iter()
@@ -115,7 +115,7 @@ pub(super) fn items(b: &mut Bench, data: &Path) {
         }
     }
     b.item(
-        "ADR 0168",
+        "pixel loops",
         "PNG decode strikes".into(),
         &mut || {
             strikes
@@ -139,7 +139,7 @@ pub(super) fn items(b: &mut Bench, data: &Path) {
     let gzip: Vec<Vec<u8>> = GZIP.iter().map(|f| read(data, f)).collect();
     let mut out = Vec::new();
     b.item(
-        "ADR 0168",
+        "pixel loops",
         "inflate".into(),
         &mut || {
             let z = zlib
@@ -161,7 +161,7 @@ pub(super) fn items(b: &mut Bench, data: &Path) {
     );
     let woff2 = read(data, WOFF2);
     b.item(
-        "ADR 0168",
+        "pixel loops",
         "WOFF2 decode".into(),
         &mut || match sofel_woff::decode_woff2(&woff2, 1 << 26) {
             Ok(v) => sum(&v),
@@ -192,7 +192,7 @@ pub(super) fn items(b: &mut Bench, data: &Path) {
         })
     };
     b.item(
-        "ADR 0168",
+        "pixel loops",
         "bitmap convert".into(),
         &mut || {
             views(1)
@@ -208,7 +208,7 @@ pub(super) fn items(b: &mut Bench, data: &Path) {
         None,
     );
     b.item(
-        "ADR 0168",
+        "pixel loops",
         "bitmap embolden".into(),
         &mut || {
             views(1)
