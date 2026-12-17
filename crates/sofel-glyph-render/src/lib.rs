@@ -69,6 +69,7 @@ pub use text::{
     RenderedImage, TextImageError, compose_color_glyphs, compose_gray_glyphs, render_bitmap_strike,
     render_glyph_color, render_glyph_color_into, render_glyph_color_with, render_text_color,
     render_text_color_with, render_text_gray_face, render_text_gray_sfnt,
+    render_text_gray_sfnt_auto_hinted, render_text_gray_sfnt_auto_hinted_with,
     render_text_gray_sfnt_with,
 };
 

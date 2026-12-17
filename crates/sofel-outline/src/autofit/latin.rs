@@ -618,7 +618,17 @@ fn adjustment_lookup(codepoint: u32) -> u32 {
 /// `af_reverse_character_map_new` without HarfBuzz: the inverted cmap of
 /// the code points in the adjustment database, later entries winning.
 fn reverse_character_map(face: &Face<'_, '_, '_, '_>, style: usize) -> Vec<(u32, u32)> {
-    let mut map: Vec<(u32, u32)> = Vec::new();
+    let sh_count = face.shaping.map_or(0, |data| {
+        data.reverse
+            .iter()
+            .filter(|&&(entry_style, _, _)| usize::from(entry_style) == style)
+            .count()
+    });
+    let cap = ADJUSTMENTS
+        .len()
+        .saturating_add(sh_count)
+        .min(usize::try_from(face.num_glyphs).unwrap_or(0));
+    let mut map: Vec<(u32, u32)> = Vec::with_capacity(cap);
     for &(codepoint, _) in ADJUSTMENTS {
         let glyph = face.char_index(codepoint);
         if glyph == 0 {

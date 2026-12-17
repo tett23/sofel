@@ -262,7 +262,15 @@ impl<'a> Format4<'a> {
         let Some(i) = self.find(cp) else {
             return Some(0);
         };
+        self.glyph_in(i, cp)
+    }
+
+    /// The raw glyph id stored for `cp` within segment `i` when `start <= cp <= end`.
+    pub(crate) fn glyph_in(&self, i: usize, cp: u32) -> Option<u32> {
         let (start, end) = self.segment(i)?;
+        if cp < start || cp > end {
+            return Some(0);
+        }
         let mut delta = i16::from_be_bytes(*self.deltas.get(i)?);
         let mut range_offset = usize::from(u16_of(*self.range_offsets.get(i)?));
         let field = self.range_offsets_at.checked_add(i.checked_mul(2)?)?;
@@ -287,6 +295,16 @@ impl<'a> Format4<'a> {
             .checked_add(to_usize(cp.checked_sub(start)?).checked_mul(2)?)?;
         let g = u32::from(be::u16_at(self.data, pos)?);
         Some(if g == 0 { 0 } else { add_delta(g, delta) })
+    }
+
+    /// The first segment whose end code is not below `code`, for ascending
+    /// format 4 subtables; skips all segments when `code > 0xFFFF`.
+    pub(crate) fn first_segment(&self, code: u32) -> usize {
+        if code > 0xFFFF {
+            return self.ends.len();
+        }
+        self.ends
+            .partition_point(|end| u32::from(u16_of(*end)) < code)
     }
 
     /// The raw glyph id stored for `cp` using HarfBuzz's

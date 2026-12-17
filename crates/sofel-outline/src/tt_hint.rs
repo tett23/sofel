@@ -16,12 +16,12 @@ use alloc::{borrow::Cow, boxed::Box, collections::BTreeMap, sync::Arc};
 
 type Bodies<K> = BTreeMap<K, Box<[u8]>>;
 
-/// FDEF or IDEF bodies (root ADR 0144). A finished preparation program
-/// publishes its bodies into `shared`, which clones of the prepared
-/// interpreter share. While a program runs, `execute` lends `shared` to its
-/// frames, so calls borrow those bodies without touching a reference count.
-/// The running program defines into `local`, which shadows `shared`.
-#[derive(Clone)]
+/// Published FDEF or IDEF bodies (root ADR 0144). A finished preparation
+/// program moves its definitions into `shared`, which clones of the prepared
+/// interpreter share. While a program runs, execution borrows `shared`
+/// without touching a reference count, and local glyph definitions shadow
+/// `shared` inside [`State`].
+#[derive(Clone, Debug)]
 struct Definitions<K> {
     shared: Option<Arc<Bodies<K>>>,
     local: Bodies<K>,
@@ -35,44 +35,49 @@ impl<K: Ord + Copy> Definitions<K> {
         }
     }
 
-    fn define(&mut self, key: K, body: &[u8]) {
-        self.local.insert(key, Box::from(body));
-    }
-
-    /// Moves the bodies defined so far into the shared set.
-    fn publish(&mut self) {
-        if self.local.is_empty() {
+    /// Moves `local` into the shared set.
+    fn publish_from(&mut self, local: &mut Bodies<K>) {
+        if local.is_empty() {
             return;
         }
-        let local = core::mem::take(&mut self.local);
+        let entries = core::mem::take(local);
         match &mut self.shared {
-            Some(shared) => Arc::make_mut(shared).extend(local),
-            None => self.shared = Some(Arc::new(local)),
+            Some(shared) => Arc::make_mut(shared).extend(entries),
+            None => self.shared = Some(Arc::new(entries)),
         }
     }
 
-    /// The body for `key`, given the lent shared set. A local body is
-    /// copied, since the program it runs may redefine `key`.
-    fn body<'a>(&self, shared: Option<&'a Bodies<K>>, key: K) -> Option<Cow<'a, [u8]>> {
-        match self.local.get(&key) {
-            Some(body) => Some(Cow::Owned(body.to_vec())),
-            None => shared?.get(&key).map(|body| Cow::Borrowed(&**body)),
-        }
+    /// Moves the bodies defined on this container into the shared set.
+    fn publish(&mut self) {
+        let mut entries = core::mem::take(&mut self.local);
+        self.publish_from(&mut entries);
     }
+}
 
-    fn contains(&self, shared: Option<&Bodies<K>>, key: K) -> bool {
-        self.local.contains_key(&key) || shared.is_some_and(|shared| shared.contains_key(&key))
+/// The body for `key`, given a local table and the lent shared set. A local
+/// body is copied, since the program it runs may redefine `key`.
+fn def_body<'a, K: Ord + Copy>(
+    local: &Bodies<K>,
+    shared: Option<&'a Bodies<K>>,
+    key: K,
+) -> Option<Cow<'a, [u8]>> {
+    match local.get(&key) {
+        Some(body) => Some(Cow::Owned(body.to_vec())),
+        None => shared?.get(&key).map(|body| Cow::Borrowed(&**body)),
     }
+}
 
-    fn len(&self, shared: Option<&Bodies<K>>) -> usize {
-        let shared_len = shared.map_or(0, BTreeMap::len);
-        let local_only = self
-            .local
-            .keys()
-            .filter(|key| !shared.is_some_and(|shared| shared.contains_key(key)))
-            .count();
-        shared_len.saturating_add(local_only)
-    }
+fn def_contains<K: Ord + Copy>(local: &Bodies<K>, shared: Option<&Bodies<K>>, key: K) -> bool {
+    local.contains_key(&key) || shared.is_some_and(|shared| shared.contains_key(&key))
+}
+
+fn def_len<K: Ord + Copy>(local: &Bodies<K>, shared: Option<&Bodies<K>>) -> usize {
+    let shared_len = shared.map_or(0, BTreeMap::len);
+    let local_only = local
+        .keys()
+        .filter(|key| !shared.is_some_and(|shared| shared.contains_key(key)))
+        .count();
+    shared_len.saturating_add(local_only)
 }
 
 /// The shared definitions that `execute` lends to the frames it runs.
@@ -279,8 +284,9 @@ fn skip_block(code: &mut &[u8], stop_at_else: bool) -> Result<(), Error> {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, Default)]
 enum Rounding {
+    #[default]
     Grid,
     HalfGrid,
     DoubleGrid,
@@ -408,7 +414,7 @@ impl EngineInfo {
     }
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Debug, Default)]
 struct HintPoint {
     unscaled: [i64; 2],
     original: [i64; 2],
@@ -577,8 +583,10 @@ fn interpolate_contour(points: &mut [HintPoint], axis: usize) {
     }
 }
 
-#[derive(Clone)]
-pub(crate) struct Interpreter {
+/// Mutable per-execution TrueType VM state extracted so glyph runs can
+/// execute against [`Work`] without cloning [`Interpreter`] (root ADR 0250).
+#[derive(Clone, Debug)]
+struct State {
     in_prep: bool,
     in_glyph: bool,
     instruction_control: u8,
@@ -586,40 +594,157 @@ pub(crate) struct Interpreter {
     auto_flip: bool,
     minimum_distance: i64,
     backward_compatibility: u8,
-    blend_coords: alloc::vec::Vec<i32>,
     composite: bool,
     loop_count: u16,
     points: [alloc::vec::Vec<HintPoint>; 2],
-    twilight_limit: usize,
     reference: [u16; 3],
-    delta_base: u16,
-    delta_shift: u8,
     zones: [u8; 3],
     control_value_cutin: i64,
     single_width_cutin: i64,
     single_width: i64,
+    delta_base: u16,
+    delta_shift: u8,
     scan_control: bool,
     scan_type: u16,
-    ppem: [u16; 2],
-    point_size: i64,
-    engine: EngineInfo,
     projection: [i64; 2],
     dual_projection: [i64; 2],
     freedom: [i64; 2],
-    instructions: Definitions<u8>,
     instruction_def_limit: Option<u16>,
-    functions: Definitions<u16>,
+    instructions: Bodies<u8>,
+    functions: Bodies<u16>,
     rounding: Rounding,
     storage: alloc::vec::Vec<i64>,
     cvt: alloc::vec::Vec<i64>,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            in_prep: false,
+            in_glyph: false,
+            instruction_control: 0,
+            contour_ends: alloc::vec::Vec::new(),
+            auto_flip: true,
+            minimum_distance: 64,
+            backward_compatibility: 0,
+            composite: false,
+            loop_count: 1,
+            points: Default::default(),
+            reference: [0; 3],
+            zones: [1; 3],
+            control_value_cutin: 68,
+            single_width_cutin: 0,
+            single_width: 0,
+            delta_base: 9,
+            delta_shift: 3,
+            scan_control: false,
+            scan_type: 0,
+            projection: [16384, 0],
+            dual_projection: [16384, 0],
+            freedom: [16384, 0],
+            instruction_def_limit: None,
+            instructions: BTreeMap::new(),
+            functions: BTreeMap::new(),
+            rounding: Rounding::Grid,
+            storage: alloc::vec::Vec::new(),
+            cvt: alloc::vec::Vec::new(),
+        }
+    }
+}
+
+impl State {
+    fn clear_buffers(&mut self) {
+        self.contour_ends.clear();
+        self.points[0].clear();
+        self.points[1].clear();
+        if !self.instructions.is_empty() {
+            self.instructions.clear();
+        }
+        if !self.functions.is_empty() {
+            self.functions.clear();
+        }
+        self.storage.clear();
+        self.cvt.clear();
+    }
+}
+
+/// Reusable per-glyph TrueType hinting work buffers stored inside
+/// [`super::Scratch`] (root ADR 0250).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Work {
+    state: State,
+    stack: alloc::vec::Vec<i64>,
+}
+
+impl Work {
+    /// Empties every buffer while keeping allocated capacities for the next glyph.
+    pub(crate) fn clear(&mut self) {
+        self.state.clear_buffers();
+        self.stack.clear();
+    }
+
+    fn fill_points(
+        &mut self,
+        pairs: impl Iterator<Item = (super::Point, super::Point)>,
+        count: usize,
+        tags: &[u8],
+    ) {
+        self.state.points[1].clear();
+        self.state.points[1].reserve(count);
+        self.state.points[1].extend(pairs.enumerate().map(|(i, (raw, p))| {
+            let scaled = [i64::from(p.x), i64::from(p.y)];
+            HintPoint {
+                unscaled: [i64::from(raw.x), i64::from(raw.y)],
+                original: scaled,
+                current: scaled,
+                touched: [false; 2],
+                on_curve: tags.get(i).is_some_and(|tag| tag & 1 != 0),
+            }
+        }));
+    }
+}
+
+/// Immutable size-level environment lent to [`State`] during execution.
+#[derive(Clone, Copy)]
+struct Context<'a> {
+    ppem: [u16; 2],
+    point_size: i64,
+    engine: EngineInfo,
+    blend_coords: &'a [i32],
+    scale: i64,
+    glyph_count: u32,
+    published: Published<'a>,
+}
+
+#[derive(Clone)]
+pub(crate) struct Interpreter {
+    ppem: [u16; 2],
+    point_size: i64,
+    engine: EngineInfo,
+    blend_coords: alloc::vec::Vec<i32>,
+    functions: Definitions<u16>,
+    instructions: Definitions<u8>,
     scale: i64,
     /// `maxp`'s glyph count, which caps the loop limit (root ADR 0180).
     glyph_count: u32,
+    twilight_limit: usize,
+    state: State,
 }
 
 impl Interpreter {
     fn new(max_storage: u16, varied_cvt: &[i32], scale: i64) -> Self {
+        let mut state = State {
+            cvt: varied_cvt
+                .iter()
+                .map(|v| sofel_font::read::cff::ft::mul_fix(i64::from(v / 64), scale))
+                .collect(),
+            storage: alloc::vec![0; usize::from(max_storage)],
+            ..State::default()
+        };
+        state.instruction_def_limit = None;
         Self {
+            ppem: [0; 2],
+            point_size: 0,
             engine: EngineInfo {
                 version: 40,
                 target: HintTarget::Normal,
@@ -629,43 +754,36 @@ impl Interpreter {
                 symmetric_smoothing: false,
                 tricky: false,
             },
-            points: Default::default(),
-            twilight_limit: 0,
-            reference: [0; 3],
-            loop_count: 1,
-            backward_compatibility: 0,
             blend_coords: alloc::vec::Vec::new(),
-            composite: false,
-            auto_flip: true,
-            minimum_distance: 64,
-            contour_ends: alloc::vec::Vec::new(),
-            in_prep: false,
-            in_glyph: false,
-            instruction_control: 0,
-            delta_base: 9,
-            delta_shift: 3,
-            zones: [1; 3],
-            control_value_cutin: 68,
-            single_width_cutin: 0,
-            single_width: 0,
-            scan_control: false,
-            scan_type: 0,
-            ppem: [0; 2],
-            point_size: 0,
-            projection: [16384, 0],
-            dual_projection: [16384, 0],
-            freedom: [16384, 0],
-            instructions: Definitions::new(),
-            instruction_def_limit: None,
             functions: Definitions::new(),
-            rounding: Rounding::Grid,
+            instructions: Definitions::new(),
             scale,
-            cvt: varied_cvt
-                .iter()
-                .map(|v| sofel_font::read::cff::ft::mul_fix(i64::from(v / 64), scale))
-                .collect(),
-            storage: alloc::vec![0; usize::from(max_storage)],
             glyph_count: 0,
+            twilight_limit: 0,
+            state,
+        }
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
+    fn publish(&mut self) {
+        self.functions.publish_from(&mut self.state.functions);
+        self.instructions.publish_from(&mut self.state.instructions);
+        self.functions.publish();
+        self.instructions.publish();
+    }
+
+    fn context(&self) -> Context<'_> {
+        Context {
+            ppem: self.ppem,
+            point_size: self.point_size,
+            engine: self.engine,
+            blend_coords: &self.blend_coords,
+            scale: self.scale,
+            glyph_count: self.glyph_count,
+            published: Published {
+                functions: self.functions.shared.as_deref(),
+                instructions: self.instructions.shared.as_deref(),
+            },
         }
     }
 
@@ -693,58 +811,73 @@ impl Interpreter {
         .map_err(|_| super::OutlineError::InvalidOutline)
     }
 
-    pub(super) fn hint_composite(
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn hint_composite_with_work(
         &self,
+        work: &mut Work,
         outline: &mut [super::Point],
         tags: &mut [u8],
         phantoms: &mut [super::Point; 4],
         ends: &[usize],
+        end_base: usize,
         code: &[u8],
         limit: usize,
     ) -> Result<(), super::OutlineError> {
-        let mut composite = self.clone();
-        composite.composite = true;
-        let originals: alloc::vec::Vec<_> =
-            outline.iter().chain(phantoms.iter()).copied().collect();
-        composite.hint_outline(
-            originals.into_iter(),
-            outline,
+        let count = outline.len().saturating_add(phantoms.len());
+        work.fill_points(
+            outline
+                .iter()
+                .chain(phantoms.iter())
+                .copied()
+                .map(|p| (p, p)),
+            count,
             tags,
-            phantoms,
-            ends,
-            code,
-            limit,
+        );
+        self.finish_hint_with_work(
+            work, true, outline, tags, phantoms, ends, end_base, code, limit,
         )
     }
 
     #[allow(clippy::too_many_arguments)] // Parallel point and tag buffers share the glyph zone.
-    pub(super) fn hint_outline(
+    pub(super) fn hint_outline_with_work(
         &self,
+        work: &mut Work,
         unscaled: impl Iterator<Item = super::Point>,
         outline: &mut [super::Point],
         tags: &mut [u8],
         phantoms: &mut [super::Point; 4],
         ends: &[usize],
+        end_base: usize,
         code: &[u8],
         limit: usize,
     ) -> Result<(), super::OutlineError> {
-        let points = unscaled
-            .zip(outline.iter().chain(phantoms.iter()))
-            .enumerate()
-            .map(|(i, (raw, p))| {
-                let scaled = [i64::from(p.x), i64::from(p.y)];
-                HintPoint {
-                    unscaled: [i64::from(raw.x), i64::from(raw.y)],
-                    original: scaled,
-                    current: scaled,
-                    touched: [false; 2],
-                    on_curve: tags.get(i).is_some_and(|tag| tag & 1 != 0),
-                }
-            })
-            .collect();
-        let (result, scan_type, compatibility) = self
-            .execute_glyph(points, ends, code, limit)
+        let count = outline.len().saturating_add(phantoms.len());
+        work.fill_points(
+            unscaled.zip(outline.iter().chain(phantoms.iter()).copied()),
+            count,
+            tags,
+        );
+        self.finish_hint_with_work(
+            work, false, outline, tags, phantoms, ends, end_base, code, limit,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn finish_hint_with_work(
+        &self,
+        work: &mut Work,
+        is_composite: bool,
+        outline: &mut [super::Point],
+        tags: &mut [u8],
+        phantoms: &mut [super::Point; 4],
+        ends: &[usize],
+        end_base: usize,
+        code: &[u8],
+        limit: usize,
+    ) -> Result<(), super::OutlineError> {
+        self.execute_glyph_with_work(work, ends, end_base, code, limit, is_composite)
             .map_err(|_| super::OutlineError::InvalidOutline)?;
+        let result = &work.state.points[1];
         for (point, tag) in result.iter().zip(tags.iter_mut()) {
             *tag = (*tag & !0x19)
                 | u8::from(point.on_curve)
@@ -754,17 +887,20 @@ impl Interpreter {
         if !code.is_empty()
             && let Some(tag) = tags.first_mut()
         {
-            *tag |= ((scan_type as u8) << 5) | 4;
+            *tag |= ((work.state.scan_type as u8) << 5) | 4;
         }
-        for (point, out) in result.iter().zip(
-            outline
-                .iter_mut()
-                .chain(
-                    phantoms
-                        .iter_mut()
-                        .take(if compatibility == 0 { 4 } else { 0 }),
-                ),
-        ) {
+        for (point, out) in result
+            .iter()
+            .zip(
+                outline.iter_mut().chain(phantoms.iter_mut().take(
+                    if work.state.backward_compatibility == 0 {
+                        4
+                    } else {
+                        0
+                    },
+                )),
+            )
+        {
             out.x = point.current[0] as i32;
             out.y = point.current[1] as i32;
         }
@@ -821,7 +957,7 @@ impl Interpreter {
             ),
         )?;
         if engine.version == 40 && engine.target == HintTarget::Lcd && !engine.tricky && !grid_fit {
-            vm.instruction_control |= 1;
+            vm.state.instruction_control |= 1;
         }
         Ok((vm, limit))
     }
@@ -843,24 +979,22 @@ impl Interpreter {
         vm.glyph_count = glyph_count;
         vm.engine = engine;
         vm.twilight_limit = twilight_limit;
-        vm.instruction_def_limit = Some(maxima.max_instruction_defs);
+        vm.state.instruction_def_limit = Some(maxima.max_instruction_defs);
         vm.blend_coords
             .extend(coords.iter().map(|coord| coord.0 >> 2));
-        vm.points[0].resize(twilight, HintPoint::default());
+        vm.state.points[0].resize(twilight, HintPoint::default());
         let mut font_vm = vm.clone();
-        font_vm.cvt.fill(0);
+        font_vm.state.cvt.fill(0);
         font_vm.execute(font_program, &mut alloc::vec::Vec::new(), limit)?;
-        vm.functions = font_vm.functions;
-        vm.instructions = font_vm.instructions;
-        vm.functions.publish();
-        vm.instructions.publish();
+        vm.state.functions = font_vm.state.functions;
+        vm.state.instructions = font_vm.state.instructions;
+        vm.publish();
         vm.ppem = [ppem; 2];
         vm.point_size = i64::from(ppem) * 64;
-        vm.in_prep = true;
+        vm.state.in_prep = true;
         vm.execute(prep, &mut alloc::vec::Vec::new(), limit)?;
-        vm.in_prep = false;
-        vm.functions.publish();
-        vm.instructions.publish();
+        vm.state.in_prep = false;
+        vm.publish();
         Ok((vm, limit))
     }
 
@@ -868,17 +1002,9 @@ impl Interpreter {
         self.engine.version == 40 && self.engine.target != HintTarget::Mono && !self.engine.tricky
     }
 
-    fn native_horizontal(&self) -> bool {
-        self.in_glyph
-            && self.subpixel()
-            && self.backward_compatibility == 0
-            && self.freedom[1] == 0
-            && self.projection[1] == 0
-    }
-
     fn initial_backward_compatibility(&self) -> u8 {
         if self.subpixel()
-            && (self.instruction_control & 2 != 0 || self.instruction_control & 4 == 0)
+            && (self.state.instruction_control & 2 != 0 || self.state.instruction_control & 4 == 0)
         {
             4
         } else {
@@ -891,9 +1017,10 @@ impl Interpreter {
     }
 
     pub(super) fn disables_hinting(&self) -> bool {
-        self.instruction_control & 1 != 0
+        self.state.instruction_control & 1 != 0
     }
 
+    #[cfg(test)]
     fn execute_glyph(
         &self,
         points: alloc::vec::Vec<HintPoint>,
@@ -901,70 +1028,199 @@ impl Interpreter {
         program: &[u8],
         max_stack: usize,
     ) -> Result<(alloc::vec::Vec<HintPoint>, u16, u8), Error> {
-        let (mut glyph, result) = self.run_glyph(points, contour_ends, program, max_stack);
+        let mut work = Work::default();
+        work.state.points[1] = points;
+        self.execute_glyph_with_work(&mut work, contour_ends, 0, program, max_stack, false)?;
+        Ok((
+            core::mem::take(&mut work.state.points[1]),
+            work.state.scan_type,
+            work.state.backward_compatibility,
+        ))
+    }
+
+    fn execute_glyph_with_work(
+        &self,
+        work: &mut Work,
+        contour_ends: &[usize],
+        end_base: usize,
+        program: &[u8],
+        max_stack: usize,
+        is_composite: bool,
+    ) -> Result<(), Error> {
+        let result = self.run_glyph_with_work(
+            work,
+            contour_ends,
+            end_base,
+            program,
+            max_stack,
+            is_composite,
+        );
         match result {
             // FreeType's non-pedantic hinting keeps the points moved before
             // a limit stopped the glyph program (root ADR 0180).
-            Ok(()) | Err(Error::ExecutionLimit | Error::LoopLimit) => Ok((
-                core::mem::take(&mut glyph.points[1]),
-                glyph.scan_type,
-                glyph.backward_compatibility,
-            )),
+            Ok(()) | Err(Error::ExecutionLimit | Error::LoopLimit) => Ok(()),
             Err(error) => Err(error),
         }
     }
 
-    /// Runs a glyph program; the interpreter it returns holds the state at
-    /// the end or where an error stopped it.
+    /// Runs a glyph program inside `work`, returning the execution outcome.
+    fn run_glyph_with_work(
+        &self,
+        work: &mut Work,
+        contour_ends: &[usize],
+        end_base: usize,
+        program: &[u8],
+        max_stack: usize,
+        is_composite: bool,
+    ) -> Result<(), Error> {
+        self.reset_work(work, contour_ends, end_base, is_composite);
+        work.state
+            .execute(self.context(), program, &mut work.stack, max_stack)
+    }
+
+    fn reset_work(
+        &self,
+        work: &mut Work,
+        contour_ends: &[usize],
+        end_base: usize,
+        is_composite: bool,
+    ) {
+        let state = &mut work.state;
+        state.in_prep = false;
+        state.in_glyph = true;
+        state.instruction_control = self.state.instruction_control;
+        state.composite = is_composite;
+        state.instruction_def_limit = None;
+        if self.state.instruction_control & 2 != 0 {
+            state.minimum_distance = 64;
+            state.control_value_cutin = 68;
+            state.single_width_cutin = 0;
+            state.single_width = 0;
+            state.delta_base = 9;
+            state.delta_shift = 3;
+            state.auto_flip = true;
+            state.scan_control = false;
+            state.scan_type = 0;
+        } else {
+            state.minimum_distance = self.state.minimum_distance;
+            state.control_value_cutin = self.state.control_value_cutin;
+            state.single_width_cutin = self.state.single_width_cutin;
+            state.single_width = self.state.single_width;
+            state.delta_base = self.state.delta_base;
+            state.delta_shift = self.state.delta_shift;
+            state.auto_flip = self.state.auto_flip;
+            state.scan_control = self.state.scan_control;
+            state.scan_type = self.state.scan_type;
+        }
+        state.backward_compatibility = self.initial_backward_compatibility();
+        let twilight = state.points[1]
+            .len()
+            .saturating_add(self.state.cvt.len())
+            .saturating_mul(2)
+            .max(30)
+            .min(self.twilight_limit);
+        state.points[0].clear();
+        state.points[0].reserve(twilight);
+        let keep = self.state.points[0].len().min(twilight);
+        state.points[0].extend_from_slice(&self.state.points[0][..keep]);
+        state.points[0].resize(twilight, HintPoint::default());
+
+        state.contour_ends.clear();
+        state.contour_ends.reserve(contour_ends.len());
+        state
+            .contour_ends
+            .extend(contour_ends.iter().map(|end| end.saturating_sub(end_base)));
+        let outline_len = state
+            .contour_ends
+            .last()
+            .map_or(0, |end| end.saturating_add(1));
+        if let Some([left, right, top, bottom]) = state.points[1].get_mut(outline_len..) {
+            for (point, axis) in [(left, 0), (right, 0), (top, 1), (bottom, 1)] {
+                point.current[axis] = point.current[axis].wrapping_add(32) & !63;
+            }
+        }
+
+        state.reference = [0; 3];
+        state.zones = [1; 3];
+        state.projection = [16384, 0];
+        state.dual_projection = state.projection;
+        state.freedom = state.projection;
+        state.loop_count = 1;
+        state.rounding = Rounding::Grid;
+
+        if !state.functions.is_empty() {
+            state.functions.clear();
+        }
+        if !self.state.functions.is_empty() {
+            state.functions.clone_from(&self.state.functions);
+        }
+        if !state.instructions.is_empty() {
+            state.instructions.clear();
+        }
+        if !self.state.instructions.is_empty() {
+            state.instructions.clone_from(&self.state.instructions);
+        }
+
+        state.storage.clear();
+        state.storage.extend_from_slice(&self.state.storage);
+        state.cvt.clear();
+        state.cvt.extend_from_slice(&self.state.cvt);
+        work.stack.clear();
+    }
+
+    #[cfg(test)]
     fn run_glyph(
         &self,
         points: alloc::vec::Vec<HintPoint>,
         contour_ends: &[usize],
         program: &[u8],
         max_stack: usize,
-    ) -> (Self, Result<(), Error>) {
-        let mut glyph = self.clone();
-        glyph.in_glyph = true;
-        glyph.instruction_def_limit = None;
-        if self.instruction_control & 2 != 0 {
-            glyph.minimum_distance = 64;
-            glyph.control_value_cutin = 68;
-            glyph.single_width_cutin = 0;
-            glyph.single_width = 0;
-            glyph.delta_base = 9;
-            glyph.delta_shift = 3;
-            glyph.auto_flip = true;
-            glyph.scan_control = false;
-            glyph.scan_type = 0;
-        }
-        glyph.backward_compatibility = self.initial_backward_compatibility();
-        let twilight = points
-            .len()
-            .saturating_add(self.cvt.len())
-            .saturating_mul(2)
-            .max(30);
-        glyph.points[0].resize(twilight.min(self.twilight_limit), HintPoint::default());
-        glyph.points[1] = points;
-        let outline_len = contour_ends.last().map_or(0, |end| end.saturating_add(1));
-        if let Some([left, right, top, bottom]) = glyph.points[1].get_mut(outline_len..) {
-            for (point, axis) in [(left, 0), (right, 0), (top, 1), (bottom, 1)] {
-                point.current[axis] = point.current[axis].wrapping_add(32) & !63;
-            }
-        }
-        glyph.contour_ends = contour_ends.to_vec();
-        glyph.reference = [0; 3];
-        glyph.zones = [1; 3];
-        glyph.projection = [16384, 0];
-        glyph.dual_projection = glyph.projection;
-        glyph.freedom = glyph.projection;
-        glyph.loop_count = 1;
-        glyph.rounding = Rounding::Grid;
-        let result = glyph.execute(program, &mut alloc::vec::Vec::new(), max_stack);
-        (glyph, result)
+    ) -> Result<(), Error> {
+        let mut work = Work::default();
+        work.state.points[1] = points;
+        self.run_glyph_with_work(&mut work, contour_ends, 0, program, max_stack, false)
     }
 
-    fn move_relative(&mut self, op: u8, index: u16, cvt: Option<i64>) {
-        let native = self.native_horizontal();
+    #[cfg(test)]
+    fn loop_limit(&self) -> u64 {
+        self.state.loop_limit(self.context())
+    }
+
+    fn execute(
+        &mut self,
+        code: &[u8],
+        stack: &mut alloc::vec::Vec<i64>,
+        max_stack: usize,
+    ) -> Result<(), Error> {
+        let ctx = Context {
+            ppem: self.ppem,
+            point_size: self.point_size,
+            engine: self.engine,
+            blend_coords: &self.blend_coords,
+            scale: self.scale,
+            glyph_count: self.glyph_count,
+            published: Published {
+                functions: self.functions.shared.as_deref(),
+                instructions: self.instructions.shared.as_deref(),
+            },
+        };
+        self.state.execute(ctx, code, stack, max_stack)
+    }
+}
+
+impl State {
+    fn native_horizontal(&self, ctx: Context<'_>) -> bool {
+        ctx.engine.version == 40
+            && ctx.engine.target != HintTarget::Mono
+            && !ctx.engine.tricky
+            && self.in_glyph
+            && self.backward_compatibility == 0
+            && self.freedom[1] == 0
+            && self.projection[1] == 0
+    }
+
+    fn move_relative(&mut self, ctx: Context<'_>, op: u8, index: u16, cvt: Option<i64>) {
+        let native = self.native_horizontal(ctx);
         let cutin = if native {
             self.control_value_cutin >> 4
         } else {
@@ -1001,7 +1257,7 @@ impl Interpreter {
         } else {
             sofel_font::read::cff::ft::mul_fix(
                 projected_distance(point.unscaled, base.unscaled, self.dual_projection),
-                if self.composite { 65536 } else { self.scale },
+                if self.composite { 65536 } else { ctx.scale },
             )
         };
         if self.single_width_cutin > 0
@@ -1111,39 +1367,31 @@ impl Interpreter {
         stack.truncate(first);
     }
 
-    fn projected_ppem(&self) -> i64 {
-        i64::from(self.ppem[usize::from(self.projection[0] == 0)])
+    fn projected_ppem(&self, ctx: Context<'_>) -> i64 {
+        i64::from(ctx.ppem[usize::from(self.projection[0] == 0)])
     }
 
     /// M for an execution in the current zone (root ADR 0180).
-    fn loop_limit(&self) -> u64 {
-        loop_limit(self.points[1].len(), self.cvt.len(), self.glyph_count)
+    fn loop_limit(&self, ctx: Context<'_>) -> u64 {
+        loop_limit(self.points[1].len(), self.cvt.len(), ctx.glyph_count)
     }
 
     fn execute(
         &mut self,
+        ctx: Context<'_>,
         code: &[u8],
         stack: &mut alloc::vec::Vec<i64>,
         max_stack: usize,
     ) -> Result<(), Error> {
-        let functions = self.functions.shared.take();
-        let instructions = self.instructions.shared.take();
-        let published = Published {
-            functions: functions.as_deref(),
-            instructions: instructions.as_deref(),
-        };
-        let mut budget = Budget::new(MAX_RUNNABLE_OPCODES, self.loop_limit());
-        let result = self.execute_frame(code, published, stack, max_stack, 0, &mut budget);
-        self.functions.shared = functions;
-        self.instructions.shared = instructions;
-        result
+        let mut budget = Budget::new(MAX_RUNNABLE_OPCODES, self.loop_limit(ctx));
+        self.execute_frame(ctx, code, stack, max_stack, 0, &mut budget)
     }
 
     #[allow(clippy::arithmetic_side_effects)]
     fn execute_frame(
         &mut self,
+        ctx: Context<'_>,
         mut code: &[u8],
-        published: Published<'_>,
         stack: &mut alloc::vec::Vec<i64>,
         max_stack: usize,
         depth: usize,
@@ -1246,10 +1494,10 @@ impl Interpreter {
                 }
                 0x0e => self.freedom = self.projection,
                 op @ (0x4b | 0x4c) => {
-                    let value = if op == 0x4c && self.engine.version == 40 {
-                        self.point_size
+                    let value = if op == 0x4c && ctx.engine.version == 40 {
+                        ctx.point_size
                     } else {
-                        self.projected_ppem()
+                        self.projected_ppem(ctx)
                     };
                     push(stack, value, max_stack)?;
                 }
@@ -1273,8 +1521,7 @@ impl Interpreter {
                         0x1d => self.control_value_cutin = value,
                         0x1e => self.single_width_cutin = value,
                         _ => {
-                            self.single_width =
-                                sofel_font::read::cff::ft::mul_fix(value, self.scale)
+                            self.single_width = sofel_font::read::cff::ft::mul_fix(value, ctx.scale)
                         }
                     }
                 }
@@ -1292,7 +1539,7 @@ impl Interpreter {
                         .unwrap_or(usize::MAX)
                         .min(stack.len() / 2);
                     let first = stack.len() - 2 * pairs;
-                    let band = self.projected_ppem()
+                    let band = self.projected_ppem(ctx)
                         - i64::from(self.delta_base)
                         - match op {
                             0x71 | 0x74 => 16,
@@ -1520,7 +1767,7 @@ impl Interpreter {
                     }
                 }
                 op @ (0x2e | 0x2f) => {
-                    let native = self.native_horizontal();
+                    let native = self.native_horizontal(ctx);
                     let index = stack.pop().ok_or(Error::StackUnderflow)? as u16;
                     let zone = usize::from(self.zones[0]);
                     if let Some(point) = self.points[zone].get_mut(usize::from(index)) {
@@ -1541,7 +1788,7 @@ impl Interpreter {
                     }
                 }
                 op @ (0x3e | 0x3f) => {
-                    let native = self.native_horizontal();
+                    let native = self.native_horizontal(ctx);
                     let cutin = if native {
                         self.control_value_cutin >> 4
                     } else {
@@ -1619,7 +1866,7 @@ impl Interpreter {
                                 a.unscaled,
                                 b.unscaled,
                                 self.dual_projection,
-                                if self.composite { 65536 } else { self.scale },
+                                if self.composite { 65536 } else { ctx.scale },
                             )
                         };
                         let delta = [
@@ -1682,7 +1929,7 @@ impl Interpreter {
                         None
                     };
                     let index = stack.pop().ok_or(Error::StackUnderflow)? as u16;
-                    self.move_relative(op, index, cvt);
+                    self.move_relative(ctx, op, index, cvt);
                 }
                 op @ (0x30 | 0x31) => {
                     if self.backward_compatibility == 7 {
@@ -1705,7 +1952,7 @@ impl Interpreter {
                     let selector = stack.pop().ok_or(Error::StackUnderflow)?;
                     let value = stack.pop().ok_or(Error::StackUnderflow)?;
                     if self.in_glyph
-                        && self.engine.version == 40
+                        && ctx.engine.version == 40
                         && selector == 3
                         && (value == 0 || value == 4)
                     {
@@ -1723,19 +1970,19 @@ impl Interpreter {
                 0x85 => {
                     let flags = stack.pop().ok_or(Error::StackUnderflow)?;
                     let limit = flags & 255;
-                    let ppem = i64::from(self.ppem[0].max(self.ppem[1]));
+                    let ppem = i64::from(ctx.ppem[0].max(ctx.ppem[1]));
                     self.scan_control = match limit {
                         0 => false,
                         255 => true,
                         _ if (flags & 0x800 != 0 && ppem > limit)
-                            || (flags & 0x1000 != 0 && self.engine.rotated)
-                            || (flags & 0x2000 != 0 && self.engine.stretched) =>
+                            || (flags & 0x1000 != 0 && ctx.engine.rotated)
+                            || (flags & 0x2000 != 0 && ctx.engine.stretched) =>
                         {
                             false
                         }
                         _ if (flags & 0x100 != 0 && ppem <= limit)
-                            || (flags & 0x200 != 0 && self.engine.rotated)
-                            || (flags & 0x400 != 0 && self.engine.stretched) =>
+                            || (flags & 0x200 != 0 && ctx.engine.rotated)
+                            || (flags & 0x400 != 0 && ctx.engine.stretched) =>
                         {
                             true
                         }
@@ -1748,16 +1995,16 @@ impl Interpreter {
                         self.scan_type = mode as u16;
                     }
                 }
-                0x91 if !self.blend_coords.is_empty() => {
-                    if self.blend_coords.len() > max_stack.saturating_sub(stack.len()) {
+                0x91 if !ctx.blend_coords.is_empty() => {
+                    if ctx.blend_coords.len() > max_stack.saturating_sub(stack.len()) {
                         return Err(Error::StackOverflow);
                     }
-                    stack.extend(self.blend_coords.iter().copied().map(i64::from));
+                    stack.extend(ctx.blend_coords.iter().copied().map(i64::from));
                 }
-                0x92 if !self.blend_coords.is_empty() => push(stack, 17, max_stack)?,
+                0x92 if !ctx.blend_coords.is_empty() => push(stack, 17, max_stack)?,
                 0x88 => {
                     let selector = stack.last_mut().ok_or(Error::StackUnderflow)?;
-                    *selector = self.engine.query(*selector);
+                    *selector = ctx.engine.query(*selector);
                 }
                 op @ (0x2c | 0x89) => {
                     let id = u16::try_from(stack.pop().ok_or(Error::StackUnderflow)?)
@@ -1765,8 +2012,9 @@ impl Interpreter {
                     let instruction_id = if op == 0x89 {
                         let opcode = u8::try_from(id).map_err(|_| Error::InvalidReference)?;
                         let limit = self.instruction_def_limit.ok_or(Error::InvalidOpcode)?;
-                        if !self.instructions.contains(published.instructions, opcode)
-                            && self.instructions.len(published.instructions) >= usize::from(limit)
+                        if !def_contains(&self.instructions, ctx.published.instructions, opcode)
+                            && def_len(&self.instructions, ctx.published.instructions)
+                                >= usize::from(limit)
                         {
                             return Err(Error::InvalidReference);
                         }
@@ -1781,9 +2029,9 @@ impl Interpreter {
                             0x2d => {
                                 let body = &start[..size];
                                 if let Some(opcode) = instruction_id {
-                                    self.instructions.define(opcode, body);
+                                    self.instructions.insert(opcode, Box::from(body));
                                 } else {
-                                    self.functions.define(id, body);
+                                    self.functions.insert(id, Box::from(body));
                                 }
                                 break;
                             }
@@ -1800,9 +2048,7 @@ impl Interpreter {
                     } else {
                         1
                     };
-                    let body = self
-                        .functions
-                        .body(published.functions, id)
+                    let body = def_body(&self.functions, ctx.published.functions, id)
                         .ok_or(Error::InvalidReference)?;
                     if depth >= MAX_CALL_DEPTH {
                         return Err(Error::StackOverflow);
@@ -1813,7 +2059,7 @@ impl Interpreter {
                         budget.loop_call(positive)?;
                     }
                     for _ in 0..count {
-                        self.execute_frame(&body, published, stack, max_stack, depth + 1, budget)?;
+                        self.execute_frame(ctx, &body, stack, max_stack, depth + 1, budget)?;
                         // The body's ENDF, an opcode FreeType runs and counts.
                         budget.step()?;
                     }
@@ -1854,7 +2100,7 @@ impl Interpreter {
                     *value = match op {
                         0x56 => i64::from(self.rounding.apply(*value) & 64 != 0),
                         0x57 => i64::from(self.rounding.apply(*value) & 64 == 0),
-                        0x68..=0x6b if !self.native_horizontal() => self.rounding.apply(*value),
+                        0x68..=0x6b if !self.native_horizontal(ctx) => self.rounding.apply(*value),
                         _ => *value,
                     };
                 }
@@ -1868,7 +2114,7 @@ impl Interpreter {
                     };
                     if let Some(slot) = usize::try_from(index).ok().and_then(|i| table.get_mut(i)) {
                         *slot = if op == 0x70 {
-                            sofel_font::read::cff::ft::mul_fix(value, self.scale)
+                            sofel_font::read::cff::ft::mul_fix(value, ctx.scale)
                         } else {
                             value
                         };
@@ -1969,14 +2215,12 @@ impl Interpreter {
                 0x1b => skip_block(&mut code, false)?,
                 0x59 => {}
                 op @ (0x28 | 0x7b | 0x83 | 0x84 | 0x8f..=0xaf) => {
-                    let body = self
-                        .instructions
-                        .body(published.instructions, op)
+                    let body = def_body(&self.instructions, ctx.published.instructions, op)
                         .ok_or(Error::InvalidOpcode)?;
                     if depth >= MAX_CALL_DEPTH {
                         return Err(Error::StackOverflow);
                     }
-                    self.execute_frame(&body, published, stack, max_stack, depth + 1, budget)?;
+                    self.execute_frame(ctx, &body, stack, max_stack, depth + 1, budget)?;
                     // The body's ENDF, an opcode FreeType runs and counts.
                     budget.step()?;
                 }
@@ -2160,7 +2404,7 @@ fn adr0144_i1_functions_defined_inside_published_calls_stay_with_the_running_cop
         8,
     )
     .unwrap();
-    vm.functions.publish();
+    vm.publish();
     let published = vm.clone();
     vm.execute(&[0xb1, 9, 1, 0x2b], &mut stack, 8).unwrap();
     vm.execute(&[0xb2, 2, 3, 9, 0x2b], &mut stack, 8).unwrap();
@@ -2274,11 +2518,11 @@ fn adr0064_i1_scan_control_prioritizes_disable_and_remembers_unmatched_settings(
         (0x200, false),
     ] {
         vm.execute(&[0x85], &mut alloc::vec![selector], 1).unwrap();
-        assert_eq!(vm.scan_control, expected);
+        assert_eq!(vm.state.scan_control, expected);
     }
     for value in [0x10005, -1] {
         vm.execute(&[0x8d], &mut alloc::vec![value], 1).unwrap();
-        assert_eq!(vm.scan_type, 5);
+        assert_eq!(vm.state.scan_type, 5);
     }
 }
 
@@ -2292,7 +2536,7 @@ fn adr0064_i1_zone_selection_and_cutins_preserve_instruction_units() {
         1,
     )
     .unwrap();
-    assert_eq!(vm.zones, [0, 1, 0]);
+    assert_eq!(vm.state.zones, [0, 1, 0]);
     vm.execute(
         &[0xb0, 17, 0x1d, 0xb0, 19, 0x1e, 0xb0, 21, 0x1f],
         &mut stack,
@@ -2301,9 +2545,9 @@ fn adr0064_i1_zone_selection_and_cutins_preserve_instruction_units() {
     .unwrap();
     assert_eq!(
         (
-            vm.control_value_cutin,
-            vm.single_width_cutin,
-            vm.single_width
+            vm.state.control_value_cutin,
+            vm.state.single_width_cutin,
+            vm.state.single_width
         ),
         (17, 19, 11)
     );
@@ -2323,7 +2567,7 @@ fn adr0064_i1_delta_control_values_obey_ppem_bands_and_signed_steps() {
             )
             .unwrap();
             assert!(stack.is_empty());
-            assert_eq!(vm.cvt, [expected]);
+            assert_eq!(vm.state.cvt, [expected]);
             assert!(vm.execute(&[0xb0, 7, 0x5f], &mut stack, 5).is_err());
         }
     }
@@ -2332,17 +2576,17 @@ fn adr0064_i1_delta_control_values_obey_ppem_bands_and_signed_steps() {
 #[test]
 fn adr0064_i1_miap_sets_original_twilight_coordinates_and_reference_points() {
     let mut vm = Interpreter::new(0, &[70 * 64], 65536);
-    vm.points[0].resize(2, HintPoint::default());
+    vm.state.points[0].resize(2, HintPoint::default());
     vm.execute(
         &[0xb0, 0, 0x16, 0xb1, 1, 0, 0x3f],
         &mut alloc::vec::Vec::new(),
         2,
     )
     .unwrap();
-    assert_eq!(vm.points[0][1].original, [70, 0]);
-    assert_eq!(vm.points[0][1].current, [64, 0]);
-    assert_eq!(vm.points[0][1].touched, [true, false]);
-    assert_eq!(vm.reference, [1, 1, 0]);
+    assert_eq!(vm.state.points[0][1].original, [70, 0]);
+    assert_eq!(vm.state.points[0][1].current, [64, 0]);
+    assert_eq!(vm.state.points[0][1].touched, [true, false]);
+    assert_eq!(vm.state.reference, [1, 1, 0]);
 }
 
 #[test]
@@ -2350,16 +2594,16 @@ fn adr0064_i1_reference_point_registers_take_unsigned_short_indices() {
     let mut vm = Interpreter::new(0, &[], 65536);
     vm.execute(&[0x10, 0x11, 0x12], &mut alloc::vec![-1, 7, 9], 3)
         .unwrap();
-    assert_eq!(vm.reference, [9, 7, 65535]);
+    assert_eq!(vm.state.reference, [9, 7, 65535]);
 }
 
 #[test]
 fn adr0064_i1_ip_interpolates_all_selected_twilight_points() {
     let mut vm = Interpreter::new(0, &[], 65536);
-    vm.zones = [0; 3];
-    vm.reference = [0, 0, 1];
+    vm.state.zones = [0; 3];
+    vm.state.reference = [0, 0, 1];
     for (original, current) in [(0, 10), (100, 210), (25, 25), (75, 75)] {
-        vm.points[0].push(HintPoint {
+        vm.state.points[0].push(HintPoint {
             original: [original, 0],
             current: [current, 0],
             ..Default::default()
@@ -2367,17 +2611,17 @@ fn adr0064_i1_ip_interpolates_all_selected_twilight_points() {
     }
     vm.execute(&[0xb2, 2, 3, 2, 0x17, 0x39], &mut alloc::vec::Vec::new(), 3)
         .unwrap();
-    assert_eq!(vm.points[0][2].current, [60, 0]);
-    assert_eq!(vm.points[0][3].current, [160, 0]);
-    assert_eq!(vm.loop_count, 1);
+    assert_eq!(vm.state.points[0][2].current, [60, 0]);
+    assert_eq!(vm.state.points[0][3].current, [160, 0]);
+    assert_eq!(vm.state.loop_count, 1);
 }
 
 #[test]
 fn adr0064_i1_gc_reads_original_and_current_scfs_updates_twilight() {
     for zone in [0, 1] {
         let mut vm = Interpreter::new(0, &[], 65536);
-        vm.zones[2] = zone;
-        vm.points[usize::from(zone)].push(HintPoint {
+        vm.state.zones[2] = zone;
+        vm.state.points[usize::from(zone)].push(HintPoint {
             original: [13, 7],
             current: [25, 8],
             ..Default::default()
@@ -2399,7 +2643,7 @@ fn adr0064_i1_gc_reads_original_and_current_scfs_updates_twilight() {
 fn adr0064_i1_mdap_rounds_only_when_requested_and_sets_references() {
     for (opcode, expected) in [(0x2e, 37), (0x2f, 64)] {
         let mut vm = Interpreter::new(0, &[], 65536);
-        vm.points[1].resize(
+        vm.state.points[1].resize(
             2,
             HintPoint {
                 current: [37, 9],
@@ -2408,9 +2652,9 @@ fn adr0064_i1_mdap_rounds_only_when_requested_and_sets_references() {
         );
         vm.execute(&[0xb0, 1, opcode], &mut alloc::vec::Vec::new(), 1)
             .unwrap();
-        assert_eq!(vm.points[1][1].current, [expected, 9]);
-        assert_eq!(vm.points[1][1].touched, [true, false]);
-        assert_eq!(vm.reference, [1, 1, 0]);
+        assert_eq!(vm.state.points[1][1].current, [expected, 9]);
+        assert_eq!(vm.state.points[1][1].touched, [true, false]);
+        assert_eq!(vm.state.reference, [1, 1, 0]);
     }
 }
 
@@ -2418,7 +2662,7 @@ fn adr0064_i1_mdap_rounds_only_when_requested_and_sets_references() {
 fn adr0064_i1_deltap_selects_zone_point_and_obeys_compatibility() {
     for (op, ppem) in [(0x5d, 9), (0x71, 25), (0x72, 41)] {
         let mut vm = Interpreter::new(0, &[], 65536);
-        vm.points[1].resize(1, HintPoint::default());
+        vm.state.points[1].resize(1, HintPoint::default());
         vm.ppem = [ppem; 2];
         for (compat, composite, expected) in [
             (1, false, 0),
@@ -2427,11 +2671,11 @@ fn adr0064_i1_deltap_selects_zone_point_and_obeys_compatibility() {
             (7, true, 16),
             (0, false, 24),
         ] {
-            vm.backward_compatibility = compat;
-            vm.composite = composite;
+            vm.state.backward_compatibility = compat;
+            vm.state.composite = composite;
             vm.execute(&[0, 0xb2, 8, 0, 1, op], &mut alloc::vec::Vec::new(), 3)
                 .unwrap();
-            assert_eq!(vm.points[1][0].current, [0, expected]);
+            assert_eq!(vm.state.points[1][0].current, [0, expected]);
         }
     }
 }
@@ -2440,20 +2684,20 @@ fn adr0064_i1_deltap_selects_zone_point_and_obeys_compatibility() {
 fn adr0064_i1_mdrp_measures_before_scaling_and_updates_references() {
     for (opcode, expected, rp0) in [(0xc0, 18, 0), (0xc4, 10, 0), (0xd8, 74, 1)] {
         let mut vm = Interpreter::new(0, &[], 32768);
-        vm.points[1].push(HintPoint {
+        vm.state.points[1].push(HintPoint {
             unscaled: [1, 0],
             current: [10, 0],
             ..Default::default()
         });
-        vm.points[1].push(HintPoint {
+        vm.state.points[1].push(HintPoint {
             unscaled: [16, 0],
             current: [100, 0],
             ..Default::default()
         });
         vm.execute(&[0xb0, 1, opcode], &mut alloc::vec::Vec::new(), 1)
             .unwrap();
-        assert_eq!(vm.points[1][1].current, [expected, 0]);
-        assert_eq!(vm.reference, [rp0, 0, 1]);
+        assert_eq!(vm.state.points[1][1].current, [expected, 0]);
+        assert_eq!(vm.state.reference, [rp0, 0, 1]);
     }
 }
 
@@ -2472,7 +2716,7 @@ fn adr0064_i1_glyph_starts_with_default_vectors_but_keeps_prepared_cvt() {
         .execute_glyph(points, &[], &[0xb1, 0, 0, 0x3f, 0xb1, 0, 17, 0x44], 2)
         .unwrap();
     assert_eq!(result[0].current, [64, 0]);
-    assert_eq!(vm.cvt, [38]);
+    assert_eq!(vm.state.cvt, [38]);
 }
 
 #[test]
@@ -2484,14 +2728,14 @@ fn adr0064_i1_mirp_flips_control_distance_and_observes_cut_in() {
         (0xe0, 0x4d, -1, 0),
     ] {
         let mut vm = Interpreter::new(0, &[80 * 64], 65536);
-        vm.points[1].push(HintPoint::default());
-        vm.points[1].push(HintPoint {
+        vm.state.points[1].push(HintPoint::default());
+        vm.state.points[1].push(HintPoint {
             original: [-50, 0],
             ..Default::default()
         });
         vm.execute(&[flip, op], &mut alloc::vec![1, index], 2)
             .unwrap();
-        assert_eq!(vm.points[1][1].current, [expected, 0]);
+        assert_eq!(vm.state.points[1][1].current, [expected, 0]);
     }
 }
 
@@ -2563,16 +2807,16 @@ fn adr0064_i1_prep_retains_font_functions_and_reinitializes_storage() {
         ),
     )
     .unwrap();
-    assert_eq!(vm.cvt, [4]);
-    assert_eq!(vm.storage, [0]);
-    assert_eq!(vm.points[0].len(), 6);
+    assert_eq!(vm.state.cvt, [4]);
+    assert_eq!(vm.state.storage, [0]);
+    assert_eq!(vm.state.points[0].len(), 6);
     assert_eq!(limit, 128);
 }
 
 #[test]
 fn adr0064_i1_gc_projects_both_coordinates_for_diagonal_vectors() {
     let mut vm = Interpreter::new(0, &[], 65536);
-    vm.points[1].push(HintPoint {
+    vm.state.points[1].push(HintPoint {
         current: [64, 128],
         original: [-64, -128],
         ..HintPoint::default()
@@ -2586,18 +2830,18 @@ fn adr0064_i1_gc_projects_both_coordinates_for_diagonal_vectors() {
 #[test]
 fn adr0064_i1_scfs_moves_along_freedom_and_marks_each_moved_axis() {
     let mut vm = Interpreter::new(0, &[], 65536);
-    vm.points[1].push(HintPoint::default());
+    vm.state.points[1].push(HintPoint::default());
     for (projection, expected, touched) in [
         ([9830, 13107], [60, 80], [true, true]),
         ([16384, 0], [100, 133], [true, true]),
         ([-13107, 9830], [0, 0], [false, false]),
     ] {
-        vm.points[1][0] = HintPoint::default();
-        vm.projection = projection;
-        vm.freedom = [9830, 13107];
+        vm.state.points[1][0] = HintPoint::default();
+        vm.state.projection = projection;
+        vm.state.freedom = [9830, 13107];
         vm.execute(&[0x48], &mut alloc::vec![0, 100], 2).unwrap();
-        assert_eq!(vm.points[1][0].current, expected);
-        assert_eq!(vm.points[1][0].touched, touched);
+        assert_eq!(vm.state.points[1][0].current, expected);
+        assert_eq!(vm.state.points[1][0].touched, touched);
     }
 }
 
@@ -2636,17 +2880,17 @@ fn adr0064_i1_md_uses_current_original_or_unscaled_points_and_selected_zones() {
         unscaled: [50, 60],
         ..HintPoint::default()
     };
-    vm.points[0].push(source);
-    vm.points[1].extend([source, HintPoint::default()]);
-    vm.projection = [0, 16384];
-    vm.dual_projection = [-16384, 0];
+    vm.state.points[0].push(source);
+    vm.state.points[1].extend([source, HintPoint::default()]);
+    vm.state.projection = [0, 16384];
+    vm.state.dual_projection = [-16384, 0];
     for (op, zone, index, expected) in [
         (0x49, 1, 1, 20),
         (0x4a, 1, 1, -100),
         (0x4a, 0, 1, -30),
         (0x49, 1, 2, 0),
     ] {
-        vm.zones[0] = zone;
+        vm.state.zones[0] = zone;
         let mut stack = alloc::vec![0, index];
         vm.execute(&[op], &mut stack, 2).unwrap();
         assert_eq!(stack, [expected]);
@@ -2656,13 +2900,13 @@ fn adr0064_i1_md_uses_current_original_or_unscaled_points_and_selected_zones() {
 #[test]
 fn adr0064_i1_line_vectors_use_zones_rotation_and_original_positions() {
     let mut vm = Interpreter::new(0, &[], 65536);
-    vm.zones = [1, 0, 1];
-    vm.points[0].push(HintPoint {
+    vm.state.zones = [1, 0, 1];
+    vm.state.points[0].push(HintPoint {
         current: [3, 4],
         original: [0, 4],
         ..HintPoint::default()
     });
-    vm.points[1].push(HintPoint::default());
+    vm.state.points[1].push(HintPoint::default());
     for (op, expected) in [
         (0x06, [9830, 13107]),
         (0x07, [-13107, 9830]),
@@ -2673,11 +2917,11 @@ fn adr0064_i1_line_vectors_use_zones_rotation_and_original_positions() {
     ] {
         vm.execute(&[op], &mut alloc::vec![0, 0], 2).unwrap();
         if matches!(op, 0x08 | 0x09) {
-            assert_eq!(vm.freedom, expected);
+            assert_eq!(vm.state.freedom, expected);
         } else {
-            assert_eq!(vm.projection, expected);
+            assert_eq!(vm.state.projection, expected);
             assert_eq!(
-                vm.dual_projection,
+                vm.state.dual_projection,
                 match op {
                     0x86 => [0, 16384],
                     0x87 => [-16384, 0],
@@ -2686,30 +2930,30 @@ fn adr0064_i1_line_vectors_use_zones_rotation_and_original_positions() {
             );
         }
     }
-    vm.points[0][0].original = [0, 0];
+    vm.state.points[0][0].original = [0, 0];
     vm.execute(&[0x87], &mut alloc::vec![0, 0], 2).unwrap();
-    assert_eq!(vm.dual_projection, [16384, 0]);
-    assert_eq!(vm.projection, [9830, 13107]);
+    assert_eq!(vm.state.dual_projection, [16384, 0]);
+    assert_eq!(vm.state.projection, [9830, 13107]);
 }
 
 #[test]
 fn adr0064_i1_alignpts_and_alignrp_move_selected_points_and_reset_loop() {
     let mut vm = Interpreter::new(0, &[], 65536);
-    vm.zones = [0, 1, 1];
-    vm.points[0].push(HintPoint {
+    vm.state.zones = [0, 1, 1];
+    vm.state.points[0].push(HintPoint {
         current: [15, 5],
         ..HintPoint::default()
     });
-    vm.points[1].resize(3, HintPoint::default());
+    vm.state.points[1].resize(3, HintPoint::default());
     vm.execute(&[0x27], &mut alloc::vec![0, 0], 2).unwrap();
-    assert_eq!(vm.points[0][0].current, [8, 5]);
-    assert_eq!(vm.points[1][0].current, [7, 0]);
-    vm.loop_count = 3;
+    assert_eq!(vm.state.points[0][0].current, [8, 5]);
+    assert_eq!(vm.state.points[1][0].current, [7, 0]);
+    vm.state.loop_count = 3;
     let mut stack = alloc::vec![77, 1, 99, 2];
     vm.execute(&[0x3c], &mut stack, 4).unwrap();
-    assert_eq!(vm.loop_count, 1);
+    assert_eq!(vm.state.loop_count, 1);
     assert_eq!(stack, [77]);
-    for point in &vm.points[1][1..] {
+    for point in &vm.state.points[1][1..] {
         assert_eq!(point.current, [8, 0]);
         assert_eq!(point.touched, [true, false]);
     }
@@ -2718,7 +2962,7 @@ fn adr0064_i1_alignpts_and_alignrp_move_selected_points_and_reset_loop() {
 #[test]
 fn adr0064_i1_ip_projects_original_and_current_ranges_before_moving() {
     let mut vm = Interpreter::new(0, &[], 65536);
-    vm.points[1].extend([
+    vm.state.points[1].extend([
         HintPoint::default(),
         HintPoint {
             unscaled: [0, 100],
@@ -2731,53 +2975,53 @@ fn adr0064_i1_ip_projects_original_and_current_ranges_before_moving() {
             ..HintPoint::default()
         },
     ]);
-    vm.reference = [0, 0, 1];
-    vm.dual_projection = [0, 16384];
-    vm.projection = [9830, 13107];
-    vm.freedom = vm.projection;
+    vm.state.reference = [0, 0, 1];
+    vm.state.dual_projection = [0, 16384];
+    vm.state.projection = [9830, 13107];
+    vm.state.freedom = vm.state.projection;
     vm.execute(&[0x39], &mut alloc::vec![2], 1).unwrap();
-    assert_eq!(vm.points[1][2].current, [30, 40]);
-    assert_eq!(vm.points[1][2].touched, [true, true]);
+    assert_eq!(vm.state.points[1][2].current, [30, 40]);
+    assert_eq!(vm.state.points[1][2].touched, [true, true]);
 }
 
 #[test]
 fn adr0064_i1_mdap_and_msirp_move_in_the_projected_direction() {
     let mut vm = Interpreter::new(0, &[], 65536);
-    vm.projection = [9830, 13107];
-    vm.freedom = vm.projection;
-    vm.points[1].push(HintPoint {
+    vm.state.projection = [9830, 13107];
+    vm.state.freedom = vm.state.projection;
+    vm.state.points[1].push(HintPoint {
         current: [30, 40],
         ..HintPoint::default()
     });
     vm.execute(&[0x2f], &mut alloc::vec![0], 1).unwrap();
-    assert_eq!(vm.points[1][0].current, [38, 51]);
-    assert_eq!(vm.points[1][0].touched, [true, true]);
-    vm.points[0].push(HintPoint::default());
-    vm.zones[1] = 0;
+    assert_eq!(vm.state.points[1][0].current, [38, 51]);
+    assert_eq!(vm.state.points[1][0].touched, [true, true]);
+    vm.state.points[0].push(HintPoint::default());
+    vm.state.zones[1] = 0;
     vm.execute(&[0x3b], &mut alloc::vec![0, 100], 2).unwrap();
-    assert_eq!(vm.points[0][0].original, [60, 80]);
-    assert_eq!(vm.points[0][0].current, [98, 131]);
-    assert_eq!(vm.points[0][0].touched, [true, true]);
+    assert_eq!(vm.state.points[0][0].original, [60, 80]);
+    assert_eq!(vm.state.points[0][0].current, [98, 131]);
+    assert_eq!(vm.state.points[0][0].touched, [true, true]);
 }
 
 #[test]
 fn adr0064_i1_zone_shift_excludes_reference_and_phantoms_and_preserves_tags() {
     let mut vm = Interpreter::new(0, &[], 65536);
-    vm.points[1].resize(7, HintPoint::default());
-    vm.points[0].resize(2, HintPoint::default());
-    vm.points[1][1].current = [30, 40];
-    vm.reference[2] = 1;
-    vm.projection = [9830, 13107];
-    vm.freedom = vm.projection;
+    vm.state.points[1].resize(7, HintPoint::default());
+    vm.state.points[0].resize(2, HintPoint::default());
+    vm.state.points[1][1].current = [30, 40];
+    vm.state.reference[2] = 1;
+    vm.state.projection = [9830, 13107];
+    vm.state.freedom = vm.state.projection;
     vm.execute(&[0x36], &mut alloc::vec![1], 1).unwrap();
-    for (i, p) in vm.points[1].iter().enumerate() {
+    for (i, p) in vm.state.points[1].iter().enumerate() {
         assert_eq!(p.current, if i < 3 { [30, 40] } else { [0, 0] });
         assert_eq!(p.touched, [false, false]);
     }
-    vm.reference[1] = 1;
+    vm.state.reference[1] = 1;
     vm.execute(&[0x37], &mut alloc::vec![0], 1).unwrap();
     assert!(
-        vm.points[0]
+        vm.state.points[0]
             .iter()
             .all(|p| p.current == [30, 40] && p.touched == [false, false])
     );
@@ -2787,17 +3031,17 @@ fn adr0064_i1_zone_shift_excludes_reference_and_phantoms_and_preserves_tags() {
 fn adr0064_i1_shp_and_shc_shift_both_axes_with_diagonal_freedom() {
     for op in [0x32, 0x33, 0x34, 0x35] {
         let mut vm = Interpreter::new(0, &[], 65536);
-        vm.points[1].resize(3, HintPoint::default());
-        vm.points[1][0].current = [30, 40];
-        vm.contour_ends.push(2);
-        vm.projection = [9830, 13107];
-        vm.freedom = vm.projection;
+        vm.state.points[1].resize(3, HintPoint::default());
+        vm.state.points[1][0].current = [30, 40];
+        vm.state.contour_ends.push(2);
+        vm.state.projection = [9830, 13107];
+        vm.state.freedom = vm.state.projection;
         vm.execute(&[op], &mut alloc::vec![if op < 0x34 { 1 } else { 0 }], 1)
             .unwrap();
-        assert_eq!(vm.points[1][1].current, [30, 40]);
-        assert_eq!(vm.points[1][1].touched, [true, true]);
-        assert_eq!(vm.points[1][0].touched, [false, false]);
-        assert_eq!(vm.points[1][2].touched, [op >= 0x34; 2]);
+        assert_eq!(vm.state.points[1][1].current, [30, 40]);
+        assert_eq!(vm.state.points[1][1].touched, [true, true]);
+        assert_eq!(vm.state.points[1][0].touched, [false, false]);
+        assert_eq!(vm.state.points[1][2].touched, [op >= 0x34; 2]);
     }
 }
 
@@ -2811,16 +3055,16 @@ fn adr0064_i1_shpix_uses_freedom_and_consumes_loop_indices() {
         (7, true, false, [0, 0]),
     ] {
         let mut vm = Interpreter::new(0, &[], 65536);
-        vm.points[1].resize(2, HintPoint::default());
-        vm.points[1][1].touched[1] = touched;
-        vm.zones[0] = u8::from(!twilight);
-        vm.backward_compatibility = compat;
-        vm.freedom = [9830, 13107];
-        vm.loop_count = 2;
+        vm.state.points[1].resize(2, HintPoint::default());
+        vm.state.points[1][1].touched[1] = touched;
+        vm.state.zones[0] = u8::from(!twilight);
+        vm.state.backward_compatibility = compat;
+        vm.state.freedom = [9830, 13107];
+        vm.state.loop_count = 2;
         let mut stack = alloc::vec![77, 1, 99, -100];
         vm.execute(&[0x38], &mut stack, 4).unwrap();
-        assert_eq!(vm.points[1][1].current, expected);
-        assert_eq!(vm.loop_count, 1);
+        assert_eq!(vm.state.points[1][1].current, expected);
+        assert_eq!(vm.state.loop_count, 1);
         assert_eq!(stack, [77]);
     }
 }
@@ -2895,15 +3139,16 @@ fn adr0064_i1_relative_jumps_count_from_opcode_and_obey_execution_limit() {
         run(&[0xb1, 3, flag, op, 0xb0, 5, 0xb0, 9], &mut values, 3).unwrap();
         assert_eq!(values, expected);
     }
-    let mut vm = Interpreter::new(0, &[], 65536);
+    let vm = Interpreter::new(0, &[], 65536);
+    let mut state = vm.state.clone();
     let mut values = alloc::vec![];
     // An M above the three jumps leaves the instruction count to stop the
     // loop (root ADR 0180).
     let mut budget = Budget::new(7, u64::MAX);
     assert_eq!(
-        vm.execute_frame(
+        state.execute_frame(
+            vm.context(),
             &[0xb8, 0xff, 0xfd, 0x1c],
-            Published::default(),
             &mut values,
             1,
             0,
@@ -2935,7 +3180,7 @@ fn adr0064_i1_reverting_prep_state_restores_subpixel_compatibility() {
     vm.engine.version = 40;
     vm.engine.target = HintTarget::Normal;
     for (control, compatibility, device_width) in [(4, 0, true), (6, 4, false)] {
-        vm.instruction_control = control;
+        vm.state.instruction_control = control;
         let (_, _, actual) = vm.execute_glyph(alloc::vec![], &[], &[], 0).unwrap();
         assert_eq!(actual, compatibility);
         assert_eq!(vm.device_width_allowed(), device_width);
@@ -2971,7 +3216,7 @@ fn adr0180_i1_i2_loop_and_jump_limits() {
     let points = || alloc::vec![HintPoint::default(); 15];
     let ends = [10];
     let vm = limit_case(2, &[]);
-    let glyph = |program: &[u8]| vm.run_glyph(points(), &ends, program, 16).1;
+    let glyph = |program: &[u8]| vm.run_glyph(points(), &ends, program, 16);
     // LOOPCALL: the sum of the counts, checked after adding each one.
     assert_eq!(glyph(&[0xb1, 200, 0, 0x2a]), Ok(()));
     assert_eq!(glyph(&[0xb1, 199, 0, 0x2a, 0xb1, 1, 0, 0x2a]), Ok(()));
@@ -3015,7 +3260,7 @@ fn adr0180_i1_i2_loop_and_jump_limits() {
         )
         .unwrap();
     assert_eq!(
-        shift.run_glyph(points(), &ends, &moved, 16).1,
+        shift.run_glyph(points(), &ends, &moved, 16),
         Err(Error::LoopLimit)
     );
     let (result, _, _) = shift.execute_glyph(points(), &ends, &moved, 16).unwrap();
@@ -3061,6 +3306,6 @@ fn adr0180_i3_limit_matches_freetype_formula() {
     let mut vm = Interpreter::new(0, &[0; 1000], 65536);
     vm.glyph_count = 65535;
     assert_eq!(vm.loop_limit(), 22_300);
-    vm.points[1] = alloc::vec![HintPoint::default(); 15];
+    vm.state.points[1] = alloc::vec![HintPoint::default(); 15];
     assert_eq!(vm.loop_limit(), 250);
 }

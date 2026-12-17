@@ -80,7 +80,7 @@ impl<'a> Cmap<'a> {
     }
 
     /// The encoding records that are wholly present, in table order.
-    pub fn records(&self) -> impl Iterator<Item = EncodingRecord<'a>> + 'a {
+    pub fn records(&self) -> impl DoubleEndedIterator<Item = EncodingRecord<'a>> + 'a {
         let cmap = *self;
         (0..self.records.len()).filter_map(move |i| cmap.record(i))
     }
@@ -294,6 +294,9 @@ impl<'a> Subtable<'a> {
     /// that does not end below `code`; 0 for the other formats.
     fn first_range(&self, code: u32) -> usize {
         match self {
+            Subtable::Format0(_) => usize::from(code > 0xFF),
+            Subtable::Format2(_) | Subtable::Format6(_) if code > 0xFFFF => usize::MAX,
+            Subtable::Format4(s) => s.first_segment(code),
             Subtable::Format8(s) => s.first_group(code),
             Subtable::Format12(s) | Subtable::Format13(s) => s.first_group(code),
             _ => 0,
@@ -405,10 +408,16 @@ impl MappingsIn<'_> {
                     _ => Step::SkipRange,
                 }
             }
-            None => match self.sub.glyph(cp) {
-                Some(g) if g.0 < n => Step::Found(cp, g.0),
-                _ => Step::NextCode,
-            },
+            None => {
+                let glyph = match self.sub {
+                    Subtable::Format4(s) => s.glyph_in(self.range, cp).filter(|&g| g != 0),
+                    other => other.glyph(cp).map(|g| g.0),
+                };
+                match glyph {
+                    Some(g) if g < n => Step::Found(cp, g),
+                    _ => Step::NextCode,
+                }
+            }
         }
     }
 }
