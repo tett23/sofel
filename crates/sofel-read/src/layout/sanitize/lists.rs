@@ -1,6 +1,6 @@
 //! Common layout records checked when HarfBuzz opens GSUB or GPOS.
 use super::children::Budget;
-use crate::be::{u16_at, u32_at};
+use crate::be::u16_at;
 
 struct Records<'a> {
     bytes: &'a [u8],
@@ -17,33 +17,31 @@ impl<'a> Records<'a> {
     }
 
     fn visit(&self, mut check: impl FnMut(u32, &[u8]) -> bool) -> bool {
-        self.bytes.as_chunks::<6>().0.iter().all(|r| {
-            let Some(offset) = u16_at(r, 4) else {
-                return false;
-            };
-            offset == 0
-                || self
-                    .base
-                    .get(usize::from(offset)..)
-                    .is_some_and(|target| check(u32_at(r, 0).unwrap_or(0), target))
-        })
+        self.bytes
+            .as_chunks::<6>()
+            .0
+            .iter()
+            .all(|&[t0, t1, t2, t3, o0, o1]| {
+                let offset = u16::from_be_bytes([o0, o1]);
+                offset == 0
+                    || self
+                        .base
+                        .get(usize::from(offset)..)
+                        .is_some_and(|target| check(u32::from_be_bytes([t0, t1, t2, t3]), target))
+            })
     }
 }
 
-fn array_fits(data: &[u8], at: usize, stride: usize) -> bool {
-    u16_at(data, at).is_some_and(|n| {
-        crate::be::slice_at(
-            data,
-            at.saturating_add(2),
-            stride.saturating_mul(usize::from(n)),
-        )
-        .is_some()
-    })
+fn take_array(data: &[u8], at: usize, stride: usize, budget: &mut Budget) -> bool {
+    let Some(n) = u16_at(data, at) else {
+        return false;
+    };
+    let bytes = stride.saturating_mul(usize::from(n));
+    crate::be::slice_at(data, at.saturating_add(2), bytes).is_some() && budget.take(bytes)
 }
 
 fn lang_sys(data: &[u8], budget: &mut Budget) -> bool {
-    array_fits(data, 4, 2)
-        && budget.take(usize::from(u16_at(data, 4).unwrap_or(0)).saturating_mul(2))
+    take_array(data, 4, 2, budget)
 }
 
 pub(super) fn scripts(data: &[u8], budget: &mut Budget) -> bool {
@@ -69,9 +67,7 @@ pub(super) fn feature(tag: u32, data: &[u8], budget: &mut Budget) -> bool {
     let Some(offset) = u16_at(data, 0) else {
         return false;
     };
-    if !array_fits(data, 2, 2)
-        || !budget.take(usize::from(u16_at(data, 2).unwrap_or(0)).saturating_mul(2))
-    {
+    if !take_array(data, 2, 2, budget) {
         return false;
     }
     if offset == 0 {
@@ -95,10 +91,7 @@ pub(super) fn feature(tag: u32, data: &[u8], budget: &mut Budget) -> bool {
                     || ((start..=end).contains(&design) && (256..=32767).contains(&name)))
         }
         [b's', b's', _, _] => params.len() >= 4,
-        [b'c', b'v', _, _] => {
-            array_fits(params, 12, 3)
-                && budget.take(usize::from(u16_at(params, 12).unwrap_or(0)).saturating_mul(3))
-        }
+        [b'c', b'v', _, _] => take_array(params, 12, 3, budget),
         _ => true,
     }
 }

@@ -144,6 +144,7 @@
 - 表の問い合わせ（[ADR 0189](../adr/0189-layout-and-aat-query-apis.md)、[ADR 0196](../adr/0196-layout-queries-follow-harfbuzz-sanitize-and-feat-null.md)）は、大きさによらないので `Font` に置き、HarfBuzz 15.1.0の同じ名前の関数と同じ値を返す。列を返す関数は、`feature_tags` と同じく開始位置と出力の配列を受けて、書いた数と総数の組を返す。総数は開始位置と容量によらず、範囲の外の番号は空の列か `None` か0になり、パニックしない。
   - `meta_tags` は `meta` の記録のタグを記録の順に返し、`meta_entry` はタグの最初の記録のデータを返す。版が1でない表と、データが表に収まらない記録を持つ表は、HarfBuzzと同じく無いものとする（`sofel_read::meta`）。
   - `size_params` は、シェーピング用に検査したGPOSの `size` feature のうち設計サイズが0でない最初のものの5つの値を返し、`style_value` の光学サイズもこれを使う。FeatureParamsのオフセットが0の `size` は、設計サイズが0のものとして飛ばす。FeatureListかFeatureVariationsの置きかえ先のfeatureのどれか1つのFeatureParamsが検査に落ちる（設計サイズが0の `size`、範囲かサブファミリーの名前IDを持ち、それらがOpenTypeの規則に合わない `size`、表に収まらない `cvXX` など）GSUBとGPOSは、HarfBuzzと同じく表ごと使わず、その表を引く問い合わせは表の無いフォントと同じ結果を返す（[ADR 0196](../adr/0196-layout-queries-follow-harfbuzz-sanitize-and-feat-null.md)）。Extensionのlookupで部分表の型がそろわない表も、同じく使わない。
+  - `Font::shaping_tables` は `GDEF`、`GSUB`、`GPOS` のシェーピング用検査（[ADR 0196](../adr/0196-layout-queries-follow-harfbuzz-sanitize-and-feat-null.md)）を1回ずつ評価して `Copy` 型の `ShapingTables` にまとめ、`ShapePlan::new_with_tables` などの複数呼び出しで表スライスを再利用できるようにする（[root ADR 0244](../adr/0244-zero-copy-container-shaping-table-and-text-work-reuse.md)）。
   - `glyph_class` はシェーピングが使うGDEF（検査と、HarfBuzzのGDEFの除外の一覧を通ったもの）のGlyphClassDefのクラスを返し、GDEFが無ければ0を返す。`glyphs_in_class` はクラスのグリフを昇順の重ならない区間で返す。クラス0は、ClassDefが0と明示したグリフだけを含む。形式2の区間のうち先頭が末尾より後のものに出会うと、HarfBuzzと同じくそこで集めるのをやめる。`attach_points` はAttachListの輪郭の点の番号を返す。
   - `feature_name_ids` は `ssXX` と `cvXX` のFeatureParamsの `name` のIDを、`feature_characters` は `cvXX` の文字を返す。文字は、Unicodeの範囲の外でも格納された24ビットの値のまま返す。
   - `glyph_alternates` はGSUBのlookupでグリフを覆う最初のSingleかAlternateの部分表から代わりのグリフを返す。HarfBuzzと同じく、Singleの部分表は開始位置によらず容量が0でなければ代わりのグリフを1つ書いて総数1を返し、グリフを覆わないSingleの部分表の後では何も書かずに総数だけを返す。
@@ -185,7 +186,7 @@ sofel の読み込み時の検査を通った機能は、採用した表の機�
 `sofel_font::validate::validate_sfnt` は単一の sfnt フェイスを検証し、診断の列と、GDEF、GSUB、GPOS のいずれかを持つフェイスに限って `LayoutDamageSummary` を返す。
 外側の包み（gzip、LZW、bzip2、WOFF、WOFF2）を含む生バイト列の検証は、`sofel_validate::validate` が `0x7fff_ffff` バイトを上限として展開し、`validate_unwrapped` へ渡す。[root ADR 0157](../adr/0157-expose-font-validation-and-damage-summary.md)
 
-`sofel_validate::validate_with_limit` は展開上限のバイト数を明示して同じ処理を行い、展開失敗時は `font: None` と `DIRECTORY` タグの `InvalidFontContainer` 診断 1 件を返す。
+`sofel_validate::validate_with_limit` は展開上限のバイト数を明示して同じ処理を行い、展開失敗時は `font: None` と `DIRECTORY` タグの `InvalidFontContainer` 診断 1 件を返す。展開には `sofel_container::unwrap_cow` を用い、外側の圧縮も WOFF も WOFF2 も無い入力では全バイト列の複製を作らずに借りて検証する（[root ADR 0244](../adr/0244-zero-copy-container-shaping-table-and-text-work-reuse.md)）。
 診断の `font` は TTC、OTC、dfont、PFR の 2 番目以降のフェイス、および FON のフェイス番号つきの診断では 0 始まりの番号になり、単一フォントと入れ物やヘッダの診断では `None` になる。
 `LayoutDamageSummary` は `locations` に `(table, offset)` ごとの重複ない原因種別を集計し、`unchecked` と `limits` がともに空のときだけ `complete()` が真を返す。
 `FileValidation` の `total_layout_damage` は TTC、OTC、dfont のうちレイアウト表を持つフェイスが 1 件以上ある場合だけ集計を返す。
@@ -219,7 +220,7 @@ FreeTypeが合成する既定の名前つきインスタンスは、必要なnam
 
 `sofel_woff::decode_woff` は出力サイズの上限を受け取り、WOFF 1.0 の表を物理順に展開して sfnt を返す。検証器は WOFF の不正なフィールドか圧縮表の入力オフセットを報告する（[ADR 0065](../adr/0065-legacy-faces-and-webfonts.md)）。
 
-包みの展開は `sofel_container::unwrap(data, limit)` が行う。先頭のバイト列で外側の圧縮を判別し、`BZh` なら bzip2、`1F 9D` なら UNIX compress（LZW）、`1F 8B` なら gzip を1段展開する。その結果（外側の圧縮が無ければ入力）が `wOFF` か `wOF2` で始まれば、WOFF か WOFF2 をもう1段展開する。どちらの包みも無い入力は、写しをそのまま返す。各段の出力は呼び出し側が渡す上限まで受け入れ、上限をちょうど満たす出力は成功し、1バイトでも超えると上限の誤りになる。誤りはバイトの位置と理由を持つ。bzip2 はブロックとメンバーの CRC を検査し、破損を検出した入力オフセットを報告する。gzip の誤りと、外側の圧縮の中の WOFF と WOFF2 の誤りは位置0で、後者の理由は `invalid WOFF in decompressed font data` とする。3段以上（WOFF の中の gzip、gzip の中の gzip など）は展開しない。フォントを読み込む CLI は、上限 `0x7fff_ffff` でこの関数を呼び、誤りを診断として報告する。C ABI では `sofel_container_unwrap` が同じ展開を行い、結果を `sofel_bytes_t` で返す。包みの破損と上限超えの誤りは `SOFEL_ERROR_INVALID_FONT` である（[ADR 0107](../adr/0107-container-unwrapping-outside-sofel-font.md)）。
+包みの展開は `sofel_container::unwrap(data, limit)` が行う。先頭のバイト列で外側の圧縮を判別し、`BZh` なら bzip2、`1F 9D` なら UNIX compress（LZW）、`1F 8B` なら gzip を1段展開する。その結果（外側の圧縮が無ければ入力）が `wOFF` か `wOF2` で始まれば、WOFF か WOFF2 をもう1段展開する。どちらの包みも無い入力は、写しをそのまま返す。各段の出力は呼び出し側が渡す上限まで受け入れ、上限をちょうど満たす出力は成功し、1バイトでも超えると上限の誤りになる。誤りはバイトの位置と理由を持つ。bzip2 はブロックとメンバーの CRC を検査し、破損を検出した入力オフセットを報告する。gzip の誤りと、外側の圧縮の中の WOFF と WOFF2 の誤りは位置0で、後者の理由は `invalid WOFF in decompressed font data` とする。3段以上（WOFF の中の gzip、gzip の中の gzip など）は展開しない。フォントを読み込む CLI は、上限 `0x7fff_ffff` でこの関数を呼び、誤りを診断として報告する。C ABI では `sofel_container_unwrap` が同じ展開を行い、結果を `sofel_bytes_t` で返す。包みの破損と上限超えの誤りは `SOFEL_ERROR_INVALID_FONT` である（[ADR 0107](../adr/0107-container-unwrapping-outside-sofel-font.md)）。なお、呼び出し側でゼロコピーに扱いたい場合は `sofel_container::unwrap_cow(data, limit)` を用い、外側の圧縮も WOFF も WOFF2 も無い入力では `limit` にかかわらず `Cow::Borrowed(data)` を、包みがある入力では展開した `Cow::Owned` を返す（[root ADR 0244](../adr/0244-zero-copy-container-shaping-table-and-text-work-reuse.md)）。
 
 ## 固定サイズのビットマップフェイス
 

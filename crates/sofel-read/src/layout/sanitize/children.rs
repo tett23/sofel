@@ -115,7 +115,9 @@ fn single_coverage_budget(coverage: &Coverage<'_>, budget: &mut Budget) -> bool 
 
 pub(super) fn subst(value: SubstSubtable<'_>, fmt: u16, budget: &mut Budget) -> bool {
     match value {
-        SubstSubtable::SingleDelta { coverage, .. } => single_coverage_budget(&coverage, budget),
+        SubstSubtable::SingleDelta { coverage, .. } => {
+            single_coverage_budget(&coverage, budget) && budget.take(coverage.records.len())
+        }
         SubstSubtable::SingleList { substitutes, .. } => budget.take(substitutes.data().len()),
         SubstSubtable::Multiple {
             sequences: arrays, ..
@@ -212,7 +214,9 @@ pub(super) fn pos(value: PosSubtable<'_>, data: &[u8], fmt: u16, budget: &mut Bu
                 })
         }
         PosSubtable::Single { coverage, value } => {
-            single_coverage_budget(&coverage, budget) && budget.take(value.format.size())
+            single_coverage_budget(&coverage, budget)
+                && budget.take(value.format.size())
+                && budget.take(coverage.records.len())
         }
         PosSubtable::SingleArray { values, .. } => {
             let at = if fmt >= 3 { 6 } else { 4 };

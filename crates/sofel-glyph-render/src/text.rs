@@ -8,9 +8,7 @@ use sofel_color::{PaintOptions, color_formats_with, scaled_glyph_extents};
 use sofel_font::geom::{Color, CompositeMode, float::sqrtf};
 use sofel_font::{Face, FaceError, Font, HbScale, read::GlyphId};
 use sofel_outline::{OutlineError, Outlines, Scratch};
-use sofel_raster::{
-    BgraImage, Bitmap, Rasterizer, RgbaImage, composite_pixel, unpremultiply_bgra_to_rgba,
-};
+use sofel_raster::{BgraImage, Bitmap, Rasterizer, RgbaImage, composite_pixel};
 use sofel_shape::{
     Feature, GlyphBuffer, Scale, SegmentProperties, ShapePlan, UnicodeBuffer, shape_face,
     shape_with_extents,
@@ -59,83 +57,202 @@ impl From<RenderError> for TextImageError {
 /// Renders an embedded bitmap strike at `ppem` matching FreeType's `FT_Match_Size`.
 /// Returns `None` when no strike matches or `glyph` has no bitmap in the matched strike.
 pub fn render_bitmap_strike(font: &Font<'_>, glyph: GlyphId, ppem: u16) -> Option<RenderedImage> {
-    bitmap_strike(font, glyph, ppem, &mut ColorScratch::default())
+    let mut color = ColorScratch::default();
+    let mut out = RenderedImage::Rgba(RgbaImage::default());
+    bitmap_strike_into(font, glyph, ppem, &mut color, &mut out)?;
+    Some(out)
 }
 
-fn bitmap_strike(
+fn empty_face_image() -> FaceImage {
+    FaceImage {
+        left: 0,
+        top: 0,
+        width: 0,
+        rows: 0,
+        pixels: Vec::new(),
+    }
+}
+
+fn write_unpremultiplied_rgba(
+    pixels: &[u8],
+    width: u32,
+    rows: u32,
+    pitch: usize,
+    out: &mut Vec<u8>,
+) {
+    let w = usize::try_from(width).unwrap_or(usize::MAX);
+    let h = usize::try_from(rows).unwrap_or(usize::MAX);
+    let row_bytes = w.saturating_mul(4).min(pitch);
+    let max_rows = if pitch == 0 {
+        0
+    } else {
+        pixels
+            .len()
+            .checked_div(pitch)
+            .map_or(0, |available| h.min(available))
+    };
+    out.clear();
+    out.reserve(max_rows.saturating_mul(row_bytes));
+    for y in 0..h {
+        let start = y.saturating_mul(pitch);
+        let Some(row) = pixels.get(start..start.saturating_add(row_bytes)) else {
+            break;
+        };
+        for &[b, g, r, a] in row.as_chunks::<4>().0.iter().take(w) {
+            let un = |c: u8| {
+                let v = u32::from(c)
+                    .saturating_mul(255)
+                    .saturating_add(u32::from(a) / 2)
+                    .checked_div(u32::from(a))
+                    .unwrap_or(0);
+                u8::try_from(v.min(255)).unwrap_or(255)
+            };
+            out.extend([un(r), un(g), un(b), a]);
+        }
+    }
+}
+
+fn bitmap_strike_into(
     font: &Font<'_>,
     glyph: GlyphId,
     ppem: u16,
     color: &mut ColorScratch,
-) -> Option<RenderedImage> {
+    out: &mut RenderedImage,
+) -> Option<()> {
     let ppem_26_6 = u32::from(ppem).checked_mul(64)?;
     let strike = match_strike(font, ppem_26_6, ppem_26_6)?;
     let layout = bitmap_layout(font, &strike, glyph.0).ok()?;
     let byte_len = layout.len();
-    let mut buf = Vec::new();
-    buf.try_reserve_exact(byte_len).ok()?;
-    buf.resize(byte_len, 0);
-    let drawn = draw_bitmap_with(
-        font,
-        &strike,
-        glyph.0,
-        &mut buf,
-        &mut color.png,
-        &mut color.decoded,
-    )
-    .ok()?;
+    let mut buf = core::mem::take(&mut color.bgra.pixels);
+    buf.clear();
+    let drawn_res = if buf.try_reserve_exact(byte_len).is_ok() {
+        buf.resize(byte_len, 0);
+        draw_bitmap_with(
+            font,
+            &strike,
+            glyph.0,
+            &mut buf,
+            &mut color.png,
+            &mut color.decoded,
+        )
+        .ok()
+    } else {
+        None
+    };
+    let Some(drawn) = drawn_res else {
+        buf.clear();
+        color.bgra.pixels = buf;
+        return None;
+    };
     let left = i32::from(drawn.metrics.hori_bearing_x);
     let top = i32::from(drawn.metrics.hori_bearing_y);
     let width = u32::from(drawn.width);
     let rows = u32::from(drawn.rows);
-    let pitch = usize::try_from(drawn.pitch).ok()?;
+    let Ok(pitch) = usize::try_from(drawn.pitch) else {
+        buf.clear();
+        color.bgra.pixels = buf;
+        return None;
+    };
     let (bits, scale): (usize, u8) = match drawn.pixel_mode {
         PixelMode::Bgra => {
-            return Some(RenderedImage::Rgba(RgbaImage {
-                left,
-                top,
-                width,
-                rows,
-                pixels: unpremultiply_bgra_to_rgba(&buf, width, rows, pitch),
-            }));
+            if let RenderedImage::Rgba(rgba) = out {
+                rgba.left = left;
+                rgba.top = top;
+                rgba.width = width;
+                rgba.rows = rows;
+                write_unpremultiplied_rgba(&buf, width, rows, pitch, &mut rgba.pixels);
+            } else {
+                let mut pixels = Vec::new();
+                write_unpremultiplied_rgba(&buf, width, rows, pitch, &mut pixels);
+                *out = RenderedImage::Rgba(RgbaImage {
+                    left,
+                    top,
+                    width,
+                    rows,
+                    pixels,
+                });
+            }
+            buf.clear();
+            color.bgra.pixels = buf;
+            return Some(());
         }
         PixelMode::Mono => (1, 255),
         PixelMode::Gray2 => (2, 85),
         PixelMode::Gray4 => (4, 17),
         PixelMode::Gray => (8, 1),
-        PixelMode::Lcd | PixelMode::LcdV => return None,
+        PixelMode::Lcd | PixelMode::LcdV => {
+            buf.clear();
+            color.bgra.pixels = buf;
+            return None;
+        }
     };
     let w = usize::from(drawn.width);
     let h = usize::from(drawn.rows);
-    let pixel_count = w.checked_mul(h)?;
-    let mut pixels = Vec::new();
-    pixels.try_reserve_exact(pixel_count).ok()?;
+    let Some(pixel_count) = w.checked_mul(h) else {
+        buf.clear();
+        color.bgra.pixels = buf;
+        return None;
+    };
+    let mut pixels = match out {
+        RenderedImage::Gray(img) => core::mem::take(&mut img.pixels),
+        RenderedImage::Rgba(_) => Vec::new(),
+    };
+    pixels.clear();
+    if pixels.try_reserve_exact(pixel_count).is_err() {
+        buf.clear();
+        color.bgra.pixels = buf;
+        return None;
+    }
     let mask = u8::try_from((1u16 << bits).saturating_sub(1)).unwrap_or(255);
     for y in 0..h {
-        let start = y.checked_mul(pitch)?;
-        let row = buf
-            .get(start..start.checked_add(pitch)?)
-            .unwrap_or_default();
+        let Some(start) = y.checked_mul(pitch) else {
+            buf.clear();
+            color.bgra.pixels = buf;
+            return None;
+        };
+        let Some(end) = start.checked_add(pitch) else {
+            buf.clear();
+            color.bgra.pixels = buf;
+            return None;
+        };
+        let row = buf.get(start..end).unwrap_or_default();
         for x in 0..w {
-            let bit = x.checked_mul(bits)?;
+            let Some(bit) = x.checked_mul(bits) else {
+                buf.clear();
+                color.bgra.pixels = buf;
+                return None;
+            };
             let byte = row.get(bit / 8).copied().unwrap_or(0);
-            let shift = 8usize.checked_sub(bits)?.checked_sub(bit % 8)?;
+            let Some(shift) = 8usize
+                .checked_sub(bits)
+                .and_then(|s| s.checked_sub(bit % 8))
+            else {
+                buf.clear();
+                color.bgra.pixels = buf;
+                return None;
+            };
             let v = (byte >> shift) & mask;
             pixels.push(v.wrapping_mul(scale));
         }
     }
-    Some(RenderedImage::Gray(FaceImage {
+    buf.clear();
+    color.bgra.pixels = buf;
+    *out = RenderedImage::Gray(FaceImage {
         left,
         top,
         width,
         rows,
         pixels,
-    }))
+    });
+    Some(())
 }
 
 /// Renders one sfnt glyph in color mode (`COLRv1`, `SVG `, `CBDT`, `sbix`, `COLRv0`, or gray fallback).
 /// When `allow_bitmap_strike` is true and the instance is at default location, exact `match_strike`
 /// bitmaps take priority before `render_color`.
+///
+/// For repeated calls, prefer [`render_glyph_color_with`] or [`render_glyph_color_into`] with a
+/// persistent [`ColorScratch`] so `COLR` checks and pixel buffers are reused.
 ///
 /// # Errors
 ///
@@ -162,8 +279,8 @@ pub fn render_glyph_color(
 }
 
 /// [`render_glyph_color`] with the caller's color work memory, reused
-/// across glyphs (ADR 0165). The images and errors are those of
-/// [`render_glyph_color`].
+/// across glyphs (ADR 0165, root ADR 0244). The images and errors are
+/// those of [`render_glyph_color`].
 ///
 /// # Errors
 ///
@@ -179,34 +296,105 @@ pub fn render_glyph_color_with(
     color: &mut ColorScratch,
     raster: &mut Rasterizer,
 ) -> Result<RenderedImage, RenderError> {
+    let mut out = RenderedImage::Rgba(RgbaImage::default());
+    render_glyph_color_into(
+        outlines,
+        glyph,
+        ppem,
+        options,
+        allow_bitmap_strike,
+        scratch,
+        color,
+        raster,
+        &mut out,
+    )?;
+    Ok(out)
+}
+
+/// [`render_glyph_color_with`] writing into a caller-held
+/// [`RenderedImage`] so both `color`'s intermediate [`BgraImage`] and
+/// `out`'s pixel buffer are reused across glyphs with zero stale pixels
+/// (root ADR 0244).
+///
+/// # Errors
+///
+/// Returns [`RenderError`] when outline loading or rasterization fails on non-empty glyphs.
+#[allow(clippy::too_many_arguments)] // render_glyph_color_with's inputs and the destination image.
+pub fn render_glyph_color_into(
+    outlines: &Outlines<'_, '_, '_>,
+    glyph: GlyphId,
+    ppem: u16,
+    options: &PaintOptions<'_>,
+    allow_bitmap_strike: bool,
+    scratch: &mut Scratch,
+    color: &mut ColorScratch,
+    raster: &mut Rasterizer,
+    out: &mut RenderedImage,
+) -> Result<(), RenderError> {
     let font = outlines.font();
     if allow_bitmap_strike
         && outlines.instance().location().ft_default()
-        && let Some(strike_image) = bitmap_strike(font, glyph, ppem, color)
+        && bitmap_strike_into(font, glyph, ppem, color, out).is_some()
     {
-        return Ok(strike_image);
+        return Ok(());
     }
-    let mut image = BgraImage::default();
-    match render_color_with(
+    let mut image = core::mem::take(&mut color.bgra);
+    let rendered = render_color_with(
         outlines, glyph, ppem, options, scratch, color, raster, &mut image,
-    ) {
-        Ok(ColorGlyph::Color) => Ok(RenderedImage::Rgba(image.to_unpremultiplied_rgba())),
-        Ok(ColorGlyph::Gray(bitmap)) => copy_bitmap(bitmap).map(RenderedImage::Gray),
+    );
+    let result = match rendered {
+        Ok(ColorGlyph::Color) => {
+            let pitch = usize::try_from(image.width)
+                .unwrap_or(usize::MAX)
+                .saturating_mul(4);
+            match out {
+                RenderedImage::Rgba(rgba) => {
+                    rgba.left = image.left;
+                    rgba.top = image.top;
+                    rgba.width = image.width;
+                    rgba.rows = image.rows;
+                    write_unpremultiplied_rgba(
+                        &image.pixels,
+                        image.width,
+                        image.rows,
+                        pitch,
+                        &mut rgba.pixels,
+                    );
+                }
+                RenderedImage::Gray(_) => {
+                    *out = RenderedImage::Rgba(image.to_unpremultiplied_rgba());
+                }
+            }
+            Ok(())
+        }
+        Ok(ColorGlyph::Gray(bitmap)) => {
+            copy_bitmap_into(bitmap, out);
+            Ok(())
+        }
         Err(RenderError::Outline(OutlineError::NoGlyphData))
             if !font.has_outlines()
                 && (font.has_bitmaps() || color_formats_with(font, &mut color.paint).0 != 0)
                 && glyph.0 < font.num_glyphs() =>
         {
-            Ok(RenderedImage::Gray(FaceImage {
-                left: 0,
-                top: 0,
-                width: 0,
-                rows: 0,
-                pixels: Vec::new(),
-            }))
+            match out {
+                RenderedImage::Gray(img) => {
+                    img.left = 0;
+                    img.top = 0;
+                    img.width = 0;
+                    img.rows = 0;
+                    img.pixels.clear();
+                }
+                RenderedImage::Rgba(_) => {
+                    *out = RenderedImage::Gray(empty_face_image());
+                }
+            }
+            Ok(())
         }
         Err(err) => Err(err),
-    }
+    };
+    image.clear();
+    color.bgra = image;
+    result
 }
 
 /// Composites rendered grayscale glyph bitmaps placed by `glyphs` into one coverage `FaceImage`.
@@ -362,6 +550,10 @@ pub fn compose_gray_glyphs(
 
 /// Shapes one line on an sfnt outline instance and composites a grayscale coverage image.
 ///
+/// For repeated calls with the same font, properties, and features, prefer
+/// [`render_text_gray_sfnt_with`] to reuse a [`ShapePlan`], [`Scratch`],
+/// and [`Rasterizer`].
+///
 /// # Errors
 ///
 /// Returns [`TextImageError`] when glyph rendering fails or layout coordinates overflow.
@@ -372,28 +564,59 @@ pub fn render_text_gray_sfnt(
     features: &[Feature],
     props: Option<SegmentProperties>,
 ) -> Result<FaceImage, TextImageError> {
-    let instance = outlines.instance();
-    let font = outlines.font();
     let mut input = UnicodeBuffer::new();
     input.push_utf8(text.as_bytes(), 0, None);
     input.number_clusters();
     let resolved = props.unwrap_or_default().guess(&input, None);
-    let plan = ShapePlan::new(instance, resolved, features);
+    let plan = ShapePlan::new(outlines.instance(), resolved, features);
+    let mut scratch = Scratch::default();
+    let mut raster = Rasterizer::new();
+    render_text_gray_sfnt_buffer(outlines, &plan, ppem, input, &mut scratch, &mut raster)
+}
+
+/// [`render_text_gray_sfnt`] reusing a caller-built [`ShapePlan`], outline
+/// [`Scratch`], and [`Rasterizer`] (root ADR 0244).
+///
+/// # Errors
+///
+/// Returns [`TextImageError`] when glyph rendering fails or layout coordinates overflow.
+pub fn render_text_gray_sfnt_with(
+    outlines: &Outlines<'_, '_, '_>,
+    plan: &ShapePlan<'_>,
+    ppem: u16,
+    text: &str,
+    scratch: &mut Scratch,
+    raster: &mut Rasterizer,
+) -> Result<FaceImage, TextImageError> {
+    let mut input = UnicodeBuffer::new();
+    input.push_utf8(text.as_bytes(), 0, None);
+    input.number_clusters();
+    render_text_gray_sfnt_buffer(outlines, plan, ppem, input, scratch, raster)
+}
+
+fn render_text_gray_sfnt_buffer(
+    outlines: &Outlines<'_, '_, '_>,
+    plan: &ShapePlan<'_>,
+    ppem: u16,
+    input: UnicodeBuffer,
+    scratch: &mut Scratch,
+    raster: &mut Rasterizer,
+) -> Result<FaceImage, TextImageError> {
+    let instance = outlines.instance();
+    let font = outlines.font();
     let scale_value = i32::from(ppem).saturating_mul(64);
     let scale = Scale::new(
         HbScale::for_font(font, scale_value, scale_value),
         u32::from(ppem),
         u32::from(ppem),
     );
-    let glyphs = shape_with_extents(instance, &scale, &plan, input, &|g| {
+    let glyphs = shape_with_extents(instance, &scale, plan, input, &|g| {
         instance
             .glyf_extents(g)
             .or_else(|| outlines.glyph_extents(g))
     });
-    let mut scratch = Scratch::default();
-    let mut raster = Rasterizer::new();
     compose_gray_glyphs(&glyphs, |glyph| {
-        let bitmap = render(outlines, glyph, ppem, &mut scratch, &mut raster)?;
+        let bitmap = render(outlines, glyph, ppem, scratch, raster)?;
         copy_bitmap(bitmap).map_err(TextImageError::from)
     })
 }
@@ -659,6 +882,10 @@ pub fn compose_color_glyphs(
 /// Shapes one line (including emoji ZWJ, skin-tone, flag, and keycap sequences) and composites
 /// one straight RGBA image.
 ///
+/// For repeated calls with the same font, properties, and features, prefer
+/// [`render_text_color_with`] to reuse a [`ShapePlan`], [`Scratch`],
+/// [`ColorScratch`], and [`Rasterizer`].
+///
 /// # Errors
 ///
 /// Returns [`TextImageError`] when glyph rendering fails or layout coordinates overflow.
@@ -671,13 +898,76 @@ pub fn render_text_color(
     features: &[Feature],
     props: Option<SegmentProperties>,
 ) -> Result<RgbaImage, TextImageError> {
-    let instance = outlines.instance();
-    let font = outlines.font();
     let mut input = UnicodeBuffer::new();
     input.push_utf8(text.as_bytes(), 0, None);
     input.number_clusters();
     let resolved = props.unwrap_or_default().guess(&input, None);
-    let plan = ShapePlan::new(instance, resolved, features);
+    let plan = ShapePlan::new(outlines.instance(), resolved, features);
+    let mut scratch = Scratch::default();
+    let mut color = ColorScratch::default();
+    let mut raster = Rasterizer::new();
+    render_text_color_buffer(
+        outlines,
+        &plan,
+        ppem,
+        options,
+        allow_bitmap_strike,
+        input,
+        &mut scratch,
+        &mut color,
+        &mut raster,
+    )
+}
+
+/// [`render_text_color`] reusing a caller-built [`ShapePlan`], outline
+/// [`Scratch`], [`ColorScratch`] (including recycled [`BgraImage`] pixel
+/// buffers), and [`Rasterizer`] (root ADR 0244).
+///
+/// # Errors
+///
+/// Returns [`TextImageError`] when glyph rendering fails or layout coordinates overflow.
+#[allow(clippy::too_many_arguments)] // render_text_color's inputs plus caller-reused work areas.
+pub fn render_text_color_with(
+    outlines: &Outlines<'_, '_, '_>,
+    plan: &ShapePlan<'_>,
+    ppem: u16,
+    options: &PaintOptions<'_>,
+    allow_bitmap_strike: bool,
+    text: &str,
+    scratch: &mut Scratch,
+    color: &mut ColorScratch,
+    raster: &mut Rasterizer,
+) -> Result<RgbaImage, TextImageError> {
+    let mut input = UnicodeBuffer::new();
+    input.push_utf8(text.as_bytes(), 0, None);
+    input.number_clusters();
+    render_text_color_buffer(
+        outlines,
+        plan,
+        ppem,
+        options,
+        allow_bitmap_strike,
+        input,
+        scratch,
+        color,
+        raster,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_text_color_buffer(
+    outlines: &Outlines<'_, '_, '_>,
+    plan: &ShapePlan<'_>,
+    ppem: u16,
+    options: &PaintOptions<'_>,
+    allow_bitmap_strike: bool,
+    input: UnicodeBuffer,
+    scratch: &mut Scratch,
+    color: &mut ColorScratch,
+    raster: &mut Rasterizer,
+) -> Result<RgbaImage, TextImageError> {
+    let instance = outlines.instance();
+    let font = outlines.font();
     let scale_value = i32::from(ppem).saturating_mul(64);
     let scale = Scale::new(
         HbScale::for_font(font, scale_value, scale_value),
@@ -685,19 +975,18 @@ pub fn render_text_color(
         u32::from(ppem),
     );
     let unscaled = HbScale::unscaled(font);
-    let color_scratch = RefCell::new(ColorScratch::default());
-    let glyphs = shape_with_extents(instance, &scale, &plan, input, &|g| {
-        instance
-            .glyf_extents(g)
-            .or_else(|| {
-                let mut cs = color_scratch.borrow_mut();
-                scaled_glyph_extents(outlines, g.0, &unscaled, &mut cs.paint)
-            })
-            .or_else(|| outlines.glyph_extents(g))
-    });
-    let mut scratch = Scratch::default();
-    let mut color = color_scratch.into_inner();
-    let mut raster = Rasterizer::new();
+    let glyphs = {
+        let color_cell = RefCell::new(&mut *color);
+        shape_with_extents(instance, &scale, plan, input, &|g| {
+            instance
+                .glyf_extents(g)
+                .or_else(|| {
+                    let mut cs = color_cell.borrow_mut();
+                    scaled_glyph_extents(outlines, g.0, &unscaled, &mut cs.paint)
+                })
+                .or_else(|| outlines.glyph_extents(g))
+        })
+    };
     compose_color_glyphs(&glyphs, options.foreground, |glyph| {
         render_glyph_color_with(
             outlines,
@@ -705,12 +994,26 @@ pub fn render_text_color(
             ppem,
             options,
             allow_bitmap_strike,
-            &mut scratch,
-            &mut color,
-            &mut raster,
+            scratch,
+            color,
+            raster,
         )
         .map_err(TextImageError::from)
     })
+}
+
+fn copy_bitmap_into(bitmap: Bitmap<'_>, out: &mut RenderedImage) {
+    if let RenderedImage::Gray(img) = out {
+        img.left = bitmap.left;
+        img.top = bitmap.top;
+        img.width = bitmap.width;
+        img.rows = bitmap.rows;
+        img.pixels.clear();
+        let _ = img.pixels.try_reserve_exact(bitmap.pixels.len());
+        img.pixels.extend_from_slice(bitmap.pixels);
+    } else if let Ok(face) = copy_bitmap(bitmap) {
+        *out = RenderedImage::Gray(face);
+    }
 }
 
 fn copy_bitmap(bitmap: Bitmap<'_>) -> Result<FaceImage, RenderError> {

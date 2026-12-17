@@ -11,5 +11,22 @@ rust-version.workspace = true
 sofel-container = { path = "../sofel-container" }
 sofel-font = { path = "../sofel-font" }
 
-[lints]
-workspace = true
+# The workspace lints with `unsafe_code` lowered to deny, as in
+# sofel-color and sofel-outline: an integration test that bounds
+# allocations may implement a counting `GlobalAlloc` (ADR 0185). The
+# library root keeps `#![forbid(unsafe_code)]`.
+[lints.rust]
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+indexing_slicing = "deny"
+arithmetic_side_effects = "deny"
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+cast_possible_truncation = "deny"
+cast_possible_wrap = "deny"
+cast_sign_loss = "deny"
+undocumented_unsafe_blocks = "deny"
+missing_safety_doc = "deny"

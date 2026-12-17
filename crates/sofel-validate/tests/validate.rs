@@ -95,3 +95,21 @@ fn adr0157_i4_validate_never_panics_on_truncated_or_corrupt_containers() {
     assert_eq!(limited.diagnostics.len(), 1);
     assert_eq!(limited.diagnostics[0].font, None);
 }
+
+#[test]
+fn adr0244_i2_validate_with_limit_matches_unwrapped_on_uncompressed() {
+    let inputs: [&[u8]; 6] = [
+        b"",
+        &[0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        b"ttcf\x00\x01\x00\x00\x00\x00\x00\x00",
+        b"OTTO\x00\x00\x00\x00\x00\x00\x00\x00",
+        b"STARTFONT 2.1\n",
+        b"arbitrary non-compressed bytes",
+    ];
+    for input in inputs {
+        let expected = validate_unwrapped(input);
+        for limit in [0, 4, 10, 0x7fff_ffff] {
+            assert_eq!(validate_with_limit(input, limit), expected, "limit={limit}");
+        }
+    }
+}

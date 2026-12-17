@@ -19,9 +19,10 @@ sofel-png = { path = "../sofel-png" }
 sofel-bitmap = { path = "../sofel-bitmap" }
 sofel-shape = { path = "../sofel-shape" }
 
-# The workspace lints with `unsafe_code` lowered to deny so an integration
-# test may implement a counting `GlobalAlloc` (ADR 0185). The library
-# root keeps `#![forbid(unsafe_code)]`.
+# The workspace lints with `unsafe_code` lowered to deny, as in
+# sofel-color and sofel-outline: an integration test that bounds
+# allocations may implement a counting `GlobalAlloc` (ADR 0185). The
+# library root keeps `#![forbid(unsafe_code)]`.
 [lints.rust]
 unsafe_code = "deny"
 unsafe_op_in_unsafe_fn = "deny"

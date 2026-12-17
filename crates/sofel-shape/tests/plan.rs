@@ -14,11 +14,14 @@
 
 mod support;
 
-use sofel_font::Font;
-use sofel_font::read::Tag;
+use sofel_font::{
+    Font, ShapingTables,
+    read::Tag,
+    var::{Location, Variation},
+};
 use sofel_shape::{
     Direction, Feature, Language, LayoutSelection, ResolvedProperties, Script, ShapePlan, Shaper,
-    layout_selection,
+    UnicodeBuffer, layout_selection, shape,
 };
 use support::{LangSpec, lang, layout, lookup, single_subst};
 
@@ -592,4 +595,159 @@ fn adr0060_i2_morx_checks_coverage_and_counts_subtables_across_chains() {
     assert!(selected(3, &[1], &[0, 0, 0, 4, 0, 0]));
     assert!(!selected(3, &[1], &[0, 0, 0, 4, 0]));
     assert!(!selected(3, &[1], &[0, 0, 0]));
+}
+
+#[test]
+fn adr0244_i3_shaping_tables_reuse_avoids_reassess() {
+    use support::build::Buf;
+
+    // GSUB 1.1 with multiple scripts (`latn`, `arab`, `DFLT`), Extension lookup wrapping
+    // SingleSubst, and FeatureVariations referencing a GDEF ItemVariationStore condition.
+    let gsub_base = layout(
+        &[
+            (b"DFLT", vec![lang(None, &[0])]),
+            (b"arab", vec![lang(None, &[0, 1])]),
+            (b"latn", vec![lang(None, &[0])]),
+        ],
+        &[(b"liga", vec![0]), (b"calt", vec![0])],
+        &[lookup(
+            7,
+            0,
+            vec![{
+                let inner = single_subst(&[(1, 2)]);
+                Buf::new().u16(1).u16(1).u32(8).bytes(&inner).done()
+            }],
+        )],
+    );
+    // Upgrade GSUB header from 1.0 (10 bytes) to 1.1 (14 bytes) by shifting offsets +4
+    // and appending a FeatureVariations record at the end with ConditionFormat 2 (GDEF delta).
+    let mut gsub = Buf::new()
+        .u32(0x0001_0001)
+        .u16(u16::from_be_bytes([gsub_base[4], gsub_base[5]]) + 4)
+        .u16(u16::from_be_bytes([gsub_base[6], gsub_base[7]]) + 4)
+        .u16(u16::from_be_bytes([gsub_base[8], gsub_base[9]]) + 4)
+        .u32(u32::try_from(gsub_base.len() - 10 + 14).unwrap())
+        .bytes(&gsub_base[10..])
+        .done();
+    // FeatureVariations: version 1.0, 1 record -> ConditionSet(offset 16), FeatureTableSubst(0).
+    gsub.extend_from_slice(&[
+        0, 1, 0, 0, // version 1.0
+        0, 0, 0, 1, // recordCount = 1
+        0, 0, 0, 16, // conditionSetOffset = 16
+        0, 0, 0, 0, // featureTableSubstitutionOffset = 0
+        0, 1, 0, 0, 0, 6, // ConditionSet: 1 condition at +6
+        0, 2, 0xff, 0xff, 0, 0, 0, 0, // ConditionFormat 2: default -1, varIndex (0, 0)
+    ]);
+
+    let gpos = layout(
+        &[
+            (b"DFLT", vec![lang(None, &[0])]),
+            (b"latn", vec![lang(None, &[0])]),
+        ],
+        &[(b"kern", vec![0])],
+        &[lookup(1, 0, vec![support::single_pos(&[2], 12, 24)])],
+    );
+
+    // GDEF 1.3 with GlyphClassDef + ItemVariationStore (outer=0, inner=0 -> +10 at wght=500).
+    let mut gdef_13 = support::gdef(&[(1, 1), (2, 1)]);
+    // Rewrite GDEF version to 1.3 (header grows from 12 to 18 bytes, so shift glyphClassDefOffset +6).
+    let old_gcd_off = u16::from_be_bytes([gdef_13[4], gdef_13[5]]);
+    let ivs = support::build::item_variation_store(1, &[vec![(0, 0x4000, 0x4000)]], &[vec![10]]);
+    let ivs_off = 18 + (gdef_13.len() - 12);
+    let gdef = Buf::new()
+        .u32(0x0001_0003)
+        .u16(old_gcd_off + 6)
+        .u16(0)
+        .u16(0)
+        .u16(0)
+        .u16(0)
+        .u32(ivs_off as u32)
+        .bytes(&gdef_13[12..])
+        .bytes(&ivs)
+        .done();
+    let _ = &mut gdef_13;
+
+    // 1-axis fvar (`wght` 0..400..900) so non-default Location triggers GDEF store evaluation.
+    let mut fvar = vec![0, 1, 0, 0, 0, 16, 0, 2, 0, 1, 0, 20, 0, 0, 0, 8];
+    fvar.extend_from_slice(b"wght");
+    for value in [0i32, 400 << 16, 900 << 16] {
+        fvar.extend_from_slice(&value.to_be_bytes());
+    }
+    fvar.extend_from_slice(&[0, 0, 1, 0]);
+
+    let bytes = support::font(
+        4,
+        &[(0x61, 1), (0x62, 2)],
+        &[500, 600, 700, 800],
+        vec![
+            (b"fvar", fvar),
+            (b"GDEF", gdef),
+            (b"GPOS", gpos),
+            (b"GSUB", gsub),
+        ],
+    );
+    let font = Font::new(&bytes, 0).unwrap();
+    let tables = ShapingTables::from(&font);
+    fn assert_copy<T: Copy>(v: T) -> T {
+        v
+    }
+    let tables_copy = assert_copy(tables);
+    assert_eq!(tables, font.shaping_tables());
+    assert_eq!(tables_copy.gdef(), font.shaping_table(Tag(*b"GDEF")));
+    assert_eq!(tables_copy.gsub(), font.shaping_table(Tag(*b"GSUB")));
+    assert_eq!(tables_copy.gpos(), font.shaping_table(Tag(*b"GPOS")));
+    for tag in [Tag(*b"GDEF"), Tag(*b"GSUB"), Tag(*b"GPOS"), Tag(*b"head")] {
+        assert_eq!(tables.table(tag), font.shaping_table(tag), "{tag}");
+    }
+
+    let loc = Location::new(&font, None, &[Variation::parse("wght=500").unwrap()]);
+    let scale = sofel_shape::Scale::unscaled(&font);
+    let feature_sets: [&[Feature]; 2] = [&[], &[Feature::new(Tag(*b"liga"), 0)]];
+
+    for inst in [font.default_instance(), font.instance(&loc)] {
+        for (dir, script) in [
+            (Direction::Ltr, Some(b"Latn")),
+            (Direction::Rtl, Some(b"Arab")),
+            (Direction::Ltr, None),
+        ] {
+            for feats in feature_sets {
+                let p = props(dir, script, None);
+                let plan_a = ShapePlan::new(inst, p.clone(), feats);
+                let plan_b = ShapePlan::new_with_tables(inst, tables, p, feats);
+                assert_eq!(plan_b.key(), plan_a.key());
+                assert_eq!(plan_b.shaper(), plan_a.shaper());
+                assert_eq!(plan_b.chosen_scripts(), plan_a.chosen_scripts());
+                assert_eq!(plan_b.feature_masks(), plan_a.feature_masks());
+                assert_eq!(plan_b.stage_lookups(0), plan_a.stage_lookups(0));
+                assert_eq!(plan_b.stage_lookups(1), plan_a.stage_lookups(1));
+                assert_eq!(plan_b.global_mask(), plan_a.global_mask());
+
+                let mut buf_a = UnicodeBuffer::new();
+                buf_a.push_utf8(b"ab", 0, None);
+                let mut buf_b = UnicodeBuffer::new();
+                buf_b.push_utf8(b"ab", 0, None);
+                let out_a = shape(inst, &scale, &plan_a, buf_a);
+                let out_b = shape(inst, &scale, &plan_b, buf_b);
+                assert_eq!(out_b.glyph_infos(), out_a.glyph_infos());
+                assert_eq!(out_b.glyph_positions(), out_a.glyph_positions());
+            }
+        }
+    }
+
+    // Also verify invalid/discarded layout tables match `font.shaping_table(tag)`.
+    let broken_bytes = support::font(
+        2,
+        &[(0x61, 1)],
+        &[500],
+        vec![
+            (b"GDEF", vec![0, 1, 0, 0]),
+            (b"GSUB", vec![0, 1, 0, 0]),
+            (b"GPOS", vec![0, 1, 0, 0]),
+        ],
+    );
+    let broken_font = Font::new(&broken_bytes, 0).unwrap();
+    let broken_tables = ShapingTables::from(&broken_font);
+    assert_eq!(broken_tables.gdef(), None);
+    assert_eq!(broken_tables.gsub(), None);
+    assert_eq!(broken_tables.gpos(), None);
 }

@@ -2331,6 +2331,23 @@ impl<'font, 'data, 'loc, 'source> Instance<'font, 'data, 'loc, 'source> {
         Ok(self.item_delta_from_store::<A>(kind, &store, outer, inner))
     }
 
+    /// Evaluate one ItemVariationStore row with an already-opened store and
+    /// the selected reference arithmetic.
+    pub fn item_delta_with_store<A: Arith>(
+        &self,
+        kind: StoreKind,
+        store: &ItemVariationStore<'_>,
+        outer: u16,
+        inner: u16,
+    ) -> Result<A::Delta, VarError> {
+        if A::checks_ft_error()
+            && let Some(error) = self.location.ft_error
+        {
+            return Err(VarError::FtLocation(error));
+        }
+        Ok(self.item_delta_from_store::<A>(kind, store, outer, inner))
+    }
+
     fn item_delta_from_store<A: Arith>(
         &self,
         kind: StoreKind,

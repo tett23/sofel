@@ -37,9 +37,7 @@ fn layout_ok(data: &[u8], positioning: bool) -> bool {
     // HarfBuzz visits all three narrow lists first. In 1.2 a non-null
     // wide list replaces that result, sharing the same operation budget.
     let mut visited = 0;
-    let mut list = |field, wide| {
-        let width = if wide { 4 } else { 2 };
-        let offset = super::uint(data, field, width).unwrap_or(0);
+    let mut visit_list = |field, offset, wide| {
         target(data, offset, |d| match field {
             4 | 14 => lists::scripts(d, &mut budget),
             6 | 18 => lists::features(d, &mut budget),
@@ -47,13 +45,13 @@ fn layout_ok(data: &[u8], positioning: bool) -> bool {
                 .is_ok_and(|l| lookups::inspect(l, positioning, &mut budget, &mut visited)),
         })
     };
-    let mut scripts = list(4, false);
-    let mut features = list(6, false);
-    let mut lookups = list(8, false);
+    let mut scripts = visit_list(4, u32::from(crate::be::u16_at(data, 4).unwrap_or(0)), false);
+    let mut features = visit_list(6, u32::from(crate::be::u16_at(data, 6).unwrap_or(0)), false);
+    let mut lookups = visit_list(8, u32::from(crate::be::u16_at(data, 8).unwrap_or(0)), false);
     if layout.version() >= VERSION_1_2 {
         for (field, result) in [(14, &mut scripts), (18, &mut features), (22, &mut lookups)] {
-            if crate::be::u32_at(data, field).is_some_and(|offset| offset != 0) {
-                *result = list(field, true);
+            if let Some(offset) = crate::be::u32_at(data, field).filter(|&offset| offset != 0) {
+                *result = visit_list(field, offset, true);
             }
         }
     }
