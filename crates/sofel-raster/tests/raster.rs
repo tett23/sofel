@@ -274,3 +274,67 @@ fn adr0064_i2_filtered_lcd_covers_a_pixel_in_both_orientations() {
         assert_eq!(raw.pixels, &[0, 0, 0, 255, 255, 255, 0, 0, 0]);
     }
 }
+
+#[test]
+fn adr0251_i1_i2_line_fast_paths_and_render_placed_match_reference() {
+    use sofel_raster::PixelBox;
+
+    // Covers horizontal, vertical (up and down), single-subscanline diagonal (both directions),
+    // and steep multi-band diagonals with clipping across band capacities 64 and 8192.
+    let draw_lines = |r: &mut Rasterizer| {
+        r.clear();
+        // Horizontal + vertical + diagonal spanning multiple bands
+        polygon(r, &[(16, -200), (400, -200), (400, 3200), (16, 3200)]);
+        // Single-subscanline gentle diagonals in both x directions + vertical return
+        polygon(r, &[(10, 64), (3900, 72), (3900, 80), (10, 70)]);
+        // Steep slopes entering and exiting band boundaries at fractional coordinates
+        polygon(r, &[(-100, -150), (4200, 3400), (4100, 3450), (-150, -100)]);
+    };
+
+    for capacity in [64usize, 8192] {
+        let mut trial = Rasterizer::with_band_cells(capacity);
+        let mut ref_r = Rasterizer::with_band_cells(capacity);
+        ref_r.set_reference_sweep(true);
+        for fill in [FillRule::NonZero, FillRule::EvenOdd] {
+            for overlap in [false, true] {
+                let o = RenderOptions {
+                    fill,
+                    overlap,
+                    ppem: None,
+                };
+                draw_lines(&mut trial);
+                let got = trial.render(o).unwrap();
+                draw_lines(&mut ref_r);
+                let want = ref_r.render(o).unwrap();
+                assert_eq!(
+                    (got.left, got.top, got.width, got.rows, got.pixels),
+                    (want.left, want.top, want.width, want.rows, want.pixels),
+                    "render cap={capacity} {fill:?} overlap={overlap}"
+                );
+
+                // render_placed clipping to a central sub-box
+                let box_ = PixelBox {
+                    left: 5,
+                    top: 30,
+                    width: 40,
+                    rows: 25,
+                };
+                draw_lines(&mut trial);
+                let got_p = trial.render_placed(box_, o).unwrap();
+                draw_lines(&mut ref_r);
+                let want_p = ref_r.render_placed(box_, o).unwrap();
+                assert_eq!(
+                    (got_p.left, got_p.top, got_p.width, got_p.rows, got_p.pixels),
+                    (
+                        want_p.left,
+                        want_p.top,
+                        want_p.width,
+                        want_p.rows,
+                        want_p.pixels
+                    ),
+                    "render_placed cap={capacity} {fill:?} overlap={overlap}"
+                );
+            }
+        }
+    }
+}

@@ -244,3 +244,29 @@ fn adr0159_a3_encode_is_deterministic() {
     assert_eq!(r1, r2);
     assert_eq!(fnv1a64(&r1), 0x6aa4_aee6_b195_b07b);
 }
+
+#[test]
+fn adr0251_i3_encode_png_nmax_boundaries_and_large_roundtrip() {
+    let mut seed = 0xdead_beefu32;
+    // Boundary lengths around Adler-32 NMAX = 5552 (filtered bytes = h * (1 + row_bytes)):
+    // 1 row of width w has (w + 1) filtered bytes.
+    for w in [5549u32, 5550, 5551, 5552, 5553, 11103] {
+        let pixels: Vec<u8> = (0..w).map(|_| xorshift32(&mut seed)).collect();
+        let png = encode_gray(w, 1, &pixels).unwrap();
+        let mut expected_filtered = Vec::with_capacity(1 + pixels.len());
+        expected_filtered.push(0);
+        expected_filtered.extend_from_slice(&pixels);
+        verify_png_structure(&png, w, 1, 0, &expected_filtered);
+        assert_gray_roundtrip(w, 1, &pixels);
+    }
+
+    // Large dimensions from ADR 0251 invariants (256x256 gray/rgba, 1024x64 gray).
+    let gray_256: Vec<u8> = (0..256 * 256).map(|_| xorshift32(&mut seed)).collect();
+    assert_gray_roundtrip(256, 256, &gray_256);
+
+    let rgba_256: Vec<u8> = (0..256 * 256 * 4).map(|_| xorshift32(&mut seed)).collect();
+    assert_rgba_roundtrip(256, 256, &rgba_256);
+
+    let gray_1024x64: Vec<u8> = (0..1024 * 64).map(|_| xorshift32(&mut seed)).collect();
+    assert_gray_roundtrip(1024, 64, &gray_1024x64);
+}
