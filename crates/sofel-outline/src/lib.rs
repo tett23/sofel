@@ -110,6 +110,7 @@ pub use type1_cid::{draw_cid, draw_cid_native, draw_cid_native_with_properties};
 
 use alloc::{sync::Arc, vec::Vec};
 use core::fmt;
+use tricky_cache::TrickyCache;
 use tt_prepared::{NativePreparation, NativeSizeCache};
 
 use sofel_font::read::cff::charstring::Work;
@@ -574,6 +575,49 @@ enum Format<'a> {
     Unsupported(OutlineError),
 }
 
+#[forbid(unsafe_code)]
+mod tricky_cache {
+    use core::sync::atomic::{AtomicU8, Ordering};
+
+    /// Lazily cached per-face TrueType trickiness (`0` unjudged, `1` not
+    /// tricky, `2` tricky).
+    #[derive(Debug)]
+    pub(super) struct TrickyCache(AtomicU8);
+
+    impl TrickyCache {
+        const UNJUDGED: u8 = 0;
+        const NOT_TRICKY: u8 = 1;
+        const TRICKY: u8 = 2;
+
+        pub(super) const fn new() -> Self {
+            Self(AtomicU8::new(Self::UNJUDGED))
+        }
+
+        pub(super) fn get_or_init(&self, init: impl FnOnce() -> bool) -> bool {
+            match self.0.load(Ordering::Relaxed) {
+                Self::NOT_TRICKY => false,
+                Self::TRICKY => true,
+                _ => {
+                    let tricky = init();
+                    let state = if tricky {
+                        Self::TRICKY
+                    } else {
+                        Self::NOT_TRICKY
+                    };
+                    self.0.store(state, Ordering::Relaxed);
+                    tricky
+                }
+            }
+        }
+    }
+
+    impl Clone for TrickyCache {
+        fn clone(&self) -> Self {
+            Self(AtomicU8::new(self.0.load(Ordering::Relaxed)))
+        }
+    }
+}
+
 /// The outlines of a font: the caller's value, made once per font
 /// (ADR 0021). The format is chosen as FreeType chooses its driver: a
 /// font whose sfnt version is `OTTO` is read from `CFF2` or `CFF `
@@ -586,9 +630,10 @@ pub struct Outlines<'data, 'loc, 'source> {
     location: &'loc sofel_font::var::Location<'source>,
     format: Format<'data>,
     extents: HbExtents<'data, 'loc, 'source>,
-    /// Whether the font is a glyf font FreeType calls tricky
-    /// (`FT_FACE_FLAG_TRICKY`), judged once here (ADR 0166).
-    tricky: bool,
+    /// Whether the face is a face FreeType calls tricky
+    /// (`FT_FACE_FLAG_TRICKY`), judged lazily on first use (ADR 0166,
+    /// ADR 0240).
+    tricky: TrickyCache,
     native_sizes: NativeSizeCache,
 }
 
@@ -606,14 +651,12 @@ impl<'data, 'loc, 'source> Outlines<'data, 'loc, 'source> {
         } else {
             Format::Glyf
         };
-        // tt_face_init judges trickiness once per face (ADR 0166).
-        let tricky = matches!(format, Format::Glyf) && tt_policy::tricky(font);
         Outlines {
             font: *font,
             location: instance.location(),
             format,
             extents: HbExtents::new(instance),
-            tricky,
+            tricky: TrickyCache::new(),
             native_sizes: NativeSizeCache::new(),
         }
     }
@@ -628,19 +671,21 @@ impl<'data, 'loc, 'source> Outlines<'data, 'loc, 'source> {
             location,
             format: self.format,
             extents: self.extents.with_location(location),
-            tricky: self.tricky,
+            tricky: self.tricky.clone(),
             native_sizes: NativeSizeCache::new(),
         }
     }
 
-    /// Whether the native TrueType interpreter treats the face as tricky:
-    /// the value [`Outlines::new`] judged for glyf fonts. The native loader
-    /// reads `glyf` whatever the format, so other fonts are judged per call.
+    /// Whether the native TrueType interpreter treats the face as tricky,
+    /// judged lazily once per `Outlines` (ADR 0166, ADR 0240).
     fn native_tricky(&self) -> bool {
-        match self.format {
-            Format::Glyf => self.tricky,
-            Format::Cff(_) | Format::Unsupported(_) => tt_policy::tricky(&self.font),
-        }
+        self.tricky.get_or_init(|| tt_policy::tricky(&self.font))
+    }
+
+    /// Whether this `Outlines` is a `glyf` face FreeType treats as tricky,
+    /// judged lazily once per `Outlines` (ADR 0166, ADR 0240).
+    fn is_glyf_tricky(&self) -> bool {
+        matches!(self.format, Format::Glyf) && self.native_tricky()
     }
 
     /// HarfBuzz's glyph box of `glyph`, unscaled

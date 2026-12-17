@@ -1,6 +1,6 @@
 # ADR 0240: TrueType の tricky 判定を Outlines::new から遅らせて一度だけ持つ
 
-Status: accepted-pending
+Status: accepted
 
 ## 文脈
 

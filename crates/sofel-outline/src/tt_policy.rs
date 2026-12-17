@@ -163,7 +163,14 @@ impl AsciiName<'_> {
     }
 }
 
+#[cfg(test)]
+std::thread_local! {
+    static TRICKY_JUDGMENTS: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
+}
+
 pub(super) fn tricky(font: &Font<'_>) -> bool {
+    #[cfg(test)]
+    TRICKY_JUDGMENTS.with(|calls| calls.set(calls.get().saturating_add(1)));
     let wws = font
         .os2()
         .is_some_and(|table| table.fs_selection() & 256 != 0);
@@ -445,12 +452,18 @@ mod tests {
         let outlines = crate::Outlines::new(font.default_instance());
         let glyf = matches!(outlines.format, crate::Format::Glyf);
         // The automatic hinter's entry checks the format first.
-        assert_eq!(outlines.tricky, glyf && expected, "{case}");
+        assert_eq!(outlines.is_glyf_tricky(), glyf && expected, "{case}");
         // The native interpreter judged every face it prepared.
         assert_eq!(outlines.native_tricky(), expected, "{case}");
+        let relocated = outlines.with_location(outlines.location);
         assert_eq!(
-            outlines.with_location(outlines.location).tricky,
-            outlines.tricky,
+            relocated.is_glyf_tricky(),
+            outlines.is_glyf_tricky(),
+            "{case}"
+        );
+        assert_eq!(
+            relocated.native_tricky(),
+            outlines.native_tricky(),
             "{case}"
         );
         expected
@@ -721,5 +734,537 @@ mod tests {
             "no test fonts under {}",
             root.display()
         );
+    }
+
+    fn reset_tricky_judgments() {
+        super::TRICKY_JUDGMENTS.with(|calls| calls.set(0));
+    }
+
+    fn tricky_judgments() -> usize {
+        super::TRICKY_JUDGMENTS.with(core::cell::Cell::get)
+    }
+
+    fn glyf_hint_font(family: &str, with_fvar: bool) -> Vec<u8> {
+        let mut head = vec![0; 54];
+        head[1] = 1;
+        head[18] = 0x04;
+
+        let mut maxp = vec![0; 32];
+        maxp[1] = 1;
+        maxp[5] = 2;
+        maxp[7] = 4;
+        maxp[9] = 1;
+
+        let mut hhea = vec![0; 36];
+        hhea[1] = 1;
+        hhea[35] = 2;
+
+        let mut hmtx = Vec::new();
+        for _ in 0..2 {
+            hmtx.extend(500u16.to_be_bytes());
+            hmtx.extend(0i16.to_be_bytes());
+        }
+
+        let mut cmap = Vec::new();
+        cmap.extend(0u16.to_be_bytes());
+        cmap.extend(1u16.to_be_bytes());
+        cmap.extend(3u16.to_be_bytes());
+        cmap.extend(1u16.to_be_bytes());
+        cmap.extend(12u32.to_be_bytes());
+        cmap.extend(4u16.to_be_bytes());
+        cmap.extend(32u16.to_be_bytes());
+        cmap.extend(0u16.to_be_bytes());
+        cmap.extend(4u16.to_be_bytes());
+        cmap.extend(4u16.to_be_bytes());
+        cmap.extend(1u16.to_be_bytes());
+        cmap.extend(0u16.to_be_bytes());
+        cmap.extend(0x41u16.to_be_bytes());
+        cmap.extend(0xFFFFu16.to_be_bytes());
+        cmap.extend(0u16.to_be_bytes());
+        cmap.extend(0x41u16.to_be_bytes());
+        cmap.extend(0xFFFFu16.to_be_bytes());
+        cmap.extend((1i16 - 0x41i16).to_be_bytes());
+        cmap.extend(1i16.to_be_bytes());
+        cmap.extend(0u16.to_be_bytes());
+        cmap.extend(0u16.to_be_bytes());
+
+        // Simple 1-contour, 4-point rectangle glyph.
+        let mut glyph1 = Vec::new();
+        glyph1.extend(1i16.to_be_bytes());
+        glyph1.extend(0i16.to_be_bytes());
+        glyph1.extend(0i16.to_be_bytes());
+        glyph1.extend(500i16.to_be_bytes());
+        glyph1.extend(500i16.to_be_bytes());
+        glyph1.extend(3u16.to_be_bytes());
+        glyph1.extend(0u16.to_be_bytes());
+        glyph1.extend([1u8; 4]);
+        for dx in [0i16, 0, 500, 0] {
+            glyph1.extend(dx.to_be_bytes());
+        }
+        for dy in [0i16, 500, 0, -500] {
+            glyph1.extend(dy.to_be_bytes());
+        }
+
+        let mut loca = Vec::new();
+        loca.extend(0u16.to_be_bytes());
+        loca.extend(0u16.to_be_bytes());
+        loca.extend(u16::try_from(glyph1.len() / 2).unwrap().to_be_bytes());
+
+        let mut tables = vec![
+            (*b"cmap", cmap),
+            (*b"glyf", glyph1),
+            (*b"hhea", hhea),
+            (*b"hmtx", hmtx),
+            (*b"loca", loca),
+            (*b"maxp", maxp),
+            (*b"name", name(&[win(1, family)])),
+        ];
+        if with_fvar {
+            let mut fvar = Vec::new();
+            fvar.extend(1u16.to_be_bytes());
+            fvar.extend(0u16.to_be_bytes());
+            fvar.extend(16u16.to_be_bytes());
+            fvar.extend(2u16.to_be_bytes());
+            fvar.extend(1u16.to_be_bytes());
+            fvar.extend(20u16.to_be_bytes());
+            fvar.extend(0u16.to_be_bytes());
+            fvar.extend(0u16.to_be_bytes());
+            fvar.extend(b"wght");
+            fvar.extend(0x0064_0000i32.to_be_bytes());
+            fvar.extend(0x0190_0000i32.to_be_bytes());
+            fvar.extend(0x0384_0000i32.to_be_bytes());
+            fvar.extend(0u16.to_be_bytes());
+            fvar.extend(256u16.to_be_bytes());
+            tables.push((*b"fvar", fvar));
+        }
+
+        // Assemble sfnt with matching `head` directly so `head` holds `unitsPerEm = 1024`.
+        tables.push((*b"head", head));
+        tables.sort_by_key(|(tag, _)| *tag);
+        let count = tables.len();
+        let mut out = Vec::new();
+        out.extend([0, 1, 0, 0]);
+        out.extend((count as u16).to_be_bytes());
+        out.extend([0; 6]);
+        let start = 12 + 16 * count;
+        let mut data = Vec::new();
+        for (tag, table) in &tables {
+            out.extend(tag);
+            out.extend(checksum(Tag::new(tag), table).to_be_bytes());
+            out.extend(((start + data.len()) as u32).to_be_bytes());
+            out.extend((table.len() as u32).to_be_bytes());
+            data.extend(table);
+            while data.len() % 4 != 0 {
+                data.push(0);
+            }
+        }
+        out.extend(data);
+        out
+    }
+
+    fn otto_hint_font(family: &str, cff2: bool) -> Vec<u8> {
+        let mut maxp = vec![0; 6];
+        maxp[2] = 0x50;
+        maxp[5] = 2;
+
+        let mut hhea = vec![0; 36];
+        hhea[1] = 1;
+        hhea[35] = 2;
+
+        let mut hmtx = Vec::new();
+        for _ in 0..2 {
+            hmtx.extend(500u16.to_be_bytes());
+            hmtx.extend(0i16.to_be_bytes());
+        }
+
+        let (tag, cff_bytes) = if cff2 {
+            // Minimal CFF2 table: Header (5) + Top DICT (5) + Global Subr INDEX (4) = 14,
+            // CharStrings INDEX (20) -> 34, FDArray INDEX (10) -> 44.
+            (
+                *b"CFF2",
+                vec![
+                    2, 0, 5, 0, 5, // Header: CFF2, hdrSize 5, topDictLen 5
+                    153, 17, 173, 12, 36, // Top DICT: CharStrings=14 (153), FDArray=34 (173)
+                    0, 0, 0, 0, // Global Subr INDEX (empty)
+                    0, 0, 0, 2, 1, 1, 1, 13, // CharStrings INDEX: 2 entries
+                    139, 139, 21, 248, 136, 6, 248, 136, 7, 252, 136, 6, // GID 1
+                    0, 0, 0, 1, 1, 1, 4, // FDArray INDEX: 1 entry
+                    139, 183, 18, // Private: size=0, offset=44
+                ],
+            )
+        } else {
+            // Minimal CFF1 table with `.notdef` and a 500x500 rectangle at GID 1.
+            // Header (4) + Name INDEX (6) + Top DICT INDEX (7) + String INDEX (2) + Global Subr INDEX (2) = 21.
+            (
+                *b"CFF ",
+                vec![
+                    1, 0, 4, 1, // Header
+                    0, 1, 1, 1, 2, b'A', // Name INDEX ("A")
+                    0, 1, 1, 1, 3, 160,
+                    17, // Top DICT INDEX: CharStrings offset 21 (139 + 21 = 160)
+                    0, 0, // String INDEX
+                    0, 0, // Global Subr INDEX
+                    0, 2, 1, 1, 2, 15, // CharStrings INDEX: 2 entries
+                    14, // .notdef: endchar
+                    139, 139, 21, 248, 136, 6, 248, 136, 7, 252, 136, 6, 14, // GID 1
+                ],
+            )
+        };
+
+        sfnt(
+            b"OTTO",
+            vec![
+                (tag, cff_bytes),
+                (*b"hhea", hhea),
+                (*b"hmtx", hmtx),
+                (*b"maxp", maxp),
+                (*b"name", name(&[win(1, family)])),
+            ],
+        )
+    }
+
+    #[test]
+    fn adr0240_i1_lazy_trickiness_matches_reference_across_calls() {
+        let signature_tricky = sfnt(
+            &[0, 1, 0, 0],
+            vec![
+                (*b"name", name(&[win(1, "Ordinary")])),
+                (*b"fpgm", summed(0x40C9_2555, 0xE5)),
+                (*b"prep", summed(0xA39B_58E3, 0x117C)),
+            ],
+        );
+        let unsupported_otto = sfnt(b"OTTO", vec![(*b"name", name(&[win(1, "MingLiU")]))]);
+
+        for data in [
+            glyf_hint_font("Ordinary", false),
+            glyf_hint_font("MingLiU", false),
+            signature_tricky,
+            otto_hint_font("Ordinary", false),
+            otto_hint_font("MingLiU", false),
+            otto_hint_font("MingLiU", true),
+            unsupported_otto,
+        ] {
+            let font = Font::new(&data, 0).unwrap();
+            let expected = reference::tricky(&font);
+
+            // Evaluate is_glyf_tricky() first, then native_tricky().
+            let first_glyf = crate::Outlines::new(font.default_instance());
+            let is_glyf = matches!(first_glyf.format, crate::Format::Glyf);
+            assert_eq!(first_glyf.is_glyf_tricky(), is_glyf && expected);
+            assert_eq!(first_glyf.is_glyf_tricky(), is_glyf && expected);
+            assert_eq!(first_glyf.native_tricky(), expected);
+            assert_eq!(first_glyf.native_tricky(), expected);
+
+            // Evaluate native_tricky() first, then is_glyf_tricky().
+            let first_native = crate::Outlines::new(font.default_instance());
+            assert_eq!(first_native.native_tricky(), expected);
+            assert_eq!(first_native.native_tricky(), expected);
+            assert_eq!(first_native.is_glyf_tricky(), is_glyf && expected);
+            assert_eq!(first_native.is_glyf_tricky(), is_glyf && expected);
+        }
+    }
+
+    #[test]
+    fn adr0240_i3_outlines_new_and_unhinted_paths_never_judge_trickiness() {
+        use sofel_font::read::GlyphId;
+        use sofel_geom::FnPen;
+
+        for (family, expected_tricky) in [("Ordinary", false), ("MingLiU", true)] {
+            let data = glyf_hint_font(family, false);
+            let font = Font::new(&data, 0).unwrap();
+
+            reset_tricky_judgments();
+            let outlines = crate::Outlines::new(font.default_instance());
+            assert_eq!(tricky_judgments(), 0, "{family}: Outlines::new");
+
+            let mut scratch = crate::Scratch::default();
+            outlines
+                .load(GlyphId(1), crate::Scale::Unscaled, &mut scratch)
+                .unwrap();
+            assert_eq!(tricky_judgments(), 0, "{family}: Outlines::load");
+
+            outlines
+                .draw(
+                    GlyphId(1),
+                    crate::Scale::pixels(&font, 16, 16),
+                    &mut scratch,
+                    &mut FnPen(|_| {}),
+                )
+                .unwrap();
+            assert_eq!(tricky_judgments(), 0, "{family}: Outlines::draw");
+
+            assert!(outlines.glyph_extents(GlyphId(1)).is_some());
+            assert_eq!(tricky_judgments(), 0, "{family}: glyph_extents");
+
+            // Native v35 preparation does not evaluate trickiness either.
+            outlines
+                .load_truetype_v35(GlyphId(1), 16, crate::HintTarget::Normal, &mut scratch)
+                .unwrap();
+            assert_eq!(tricky_judgments(), 0, "{family}: load_truetype_v35");
+
+            // First hint load evaluates trickiness once.
+            let mut cache = crate::AutoHintCache::new(&outlines);
+            assert_eq!(tricky_judgments(), 0, "{family}: AutoHintCache::new");
+            outlines
+                .load_auto_hinted(
+                    GlyphId(1),
+                    16,
+                    crate::HintTarget::Normal,
+                    &mut cache,
+                    &mut scratch,
+                )
+                .unwrap();
+            assert_eq!(tricky_judgments(), 1, "{family}: first load_auto_hinted");
+            assert_eq!(outlines.is_glyf_tricky(), expected_tricky);
+            assert_eq!(outlines.native_tricky(), expected_tricky);
+            assert_eq!(tricky_judgments(), 1, "{family}: cached after first hint");
+        }
+    }
+
+    #[test]
+    fn adr0240_i2_cached_trickiness_is_reused_across_hints_clones_and_locations() {
+        use sofel_font::{
+            read::{GlyphId, Tag},
+            var::{Location, Variation},
+        };
+
+        for (family, expected_tricky) in [("Ordinary", false), ("MingLiU", true)] {
+            let data = glyf_hint_font(family, true);
+            let font = Font::new(&data, 0).unwrap();
+            let varied = Location::new(
+                &font,
+                None,
+                &[Variation {
+                    tag: Tag::new(b"wght"),
+                    value: 700.0,
+                }],
+            );
+            let mut scratch = crate::Scratch::default();
+
+            // Unjudged clone & with_location do not evaluate; first use on each evaluates once.
+            reset_tricky_judgments();
+            let outlines = crate::Outlines::new(font.default_instance());
+            let cloned_unjudged = outlines.clone();
+            let varied_unjudged = outlines.with_location(&varied);
+            assert_eq!(tricky_judgments(), 0);
+
+            outlines
+                .load_truetype_v40(GlyphId(1), 16, crate::HintTarget::Normal, &mut scratch)
+                .unwrap();
+            assert_eq!(tricky_judgments(), 1);
+            // Misses NativeSizeCache (different sizes/targets) without re-judging trickiness.
+            outlines
+                .load_truetype_v40(GlyphId(1), 17, crate::HintTarget::Light, &mut scratch)
+                .unwrap();
+            outlines
+                .load_truetype_v40(GlyphId(1), 18, crate::HintTarget::Mono, &mut scratch)
+                .unwrap();
+            let mut cache = crate::AutoHintCache::new(&outlines);
+            outlines
+                .load_auto_hinted(
+                    GlyphId(1),
+                    16,
+                    crate::HintTarget::Normal,
+                    &mut cache,
+                    &mut scratch,
+                )
+                .unwrap();
+            assert_eq!(tricky_judgments(), 1);
+
+            // Clones/with_location made AFTER evaluation inherit the cached value.
+            let cloned_judged = outlines.clone();
+            let varied_judged = outlines.with_location(&varied);
+            assert_eq!(cloned_judged.native_tricky(), expected_tricky);
+            assert_eq!(varied_judged.native_tricky(), expected_tricky);
+            varied_judged
+                .load_truetype_v40(GlyphId(1), 20, crate::HintTarget::Normal, &mut scratch)
+                .unwrap();
+            let mut varied_cache = crate::AutoHintCache::new(&varied_judged);
+            varied_judged
+                .load_auto_hinted(
+                    GlyphId(1),
+                    20,
+                    crate::HintTarget::Normal,
+                    &mut varied_cache,
+                    &mut scratch,
+                )
+                .unwrap();
+            assert_eq!(tricky_judgments(), 1);
+
+            // Unjudged copies made before evaluation evaluate lazily once when used.
+            assert_eq!(cloned_unjudged.native_tricky(), expected_tricky);
+            assert_eq!(tricky_judgments(), 2);
+            assert_eq!(cloned_unjudged.native_tricky(), expected_tricky);
+            assert_eq!(tricky_judgments(), 2);
+            varied_unjudged
+                .load_truetype_v40(GlyphId(1), 16, crate::HintTarget::Normal, &mut scratch)
+                .unwrap();
+            assert_eq!(tricky_judgments(), 3);
+            varied_unjudged
+                .load_truetype_v40(GlyphId(1), 21, crate::HintTarget::Light, &mut scratch)
+                .unwrap();
+            assert_eq!(tricky_judgments(), 3);
+        }
+    }
+
+    #[test]
+    fn adr0240_i2_i3_cff_autofit_skips_trickiness_and_native_caches_once() {
+        use sofel_font::{read::GlyphId, var::Location};
+
+        for (cff2, family, expected_native_tricky) in [
+            (false, "Ordinary", false),
+            (false, "MingLiU", true),
+            (true, "Ordinary", false),
+            (true, "MingLiU", true),
+        ] {
+            let data = otto_hint_font(family, cff2);
+            let font = Font::new(&data, 0).unwrap();
+
+            reset_tricky_judgments();
+            let outlines = crate::Outlines::new(font.default_instance());
+            assert_eq!(tricky_judgments(), 0);
+
+            let mut scratch = crate::Scratch::default();
+            let mut cache = crate::AutoHintCache::new(&outlines);
+            outlines
+                .load_auto_hinted(
+                    GlyphId(1),
+                    16,
+                    crate::HintTarget::Normal,
+                    &mut cache,
+                    &mut scratch,
+                )
+                .unwrap();
+            outlines
+                .load_auto_hinted(
+                    GlyphId(1),
+                    20,
+                    crate::HintTarget::Light,
+                    &mut cache,
+                    &mut scratch,
+                )
+                .unwrap();
+            assert_eq!(
+                tricky_judgments(),
+                0,
+                "{family}: OTTO autofit never calls tricky"
+            );
+            assert!(!outlines.is_glyf_tricky());
+            assert_eq!(
+                tricky_judgments(),
+                0,
+                "{family}: OTTO is_glyf_tricky skips tricky"
+            );
+
+            // Direct load_truetype_v40 calls native_tricky; only the first computes it.
+            let _ =
+                outlines.load_truetype_v40(GlyphId(1), 16, crate::HintTarget::Normal, &mut scratch);
+            assert_eq!(tricky_judgments(), 1);
+            let _ =
+                outlines.load_truetype_v40(GlyphId(1), 17, crate::HintTarget::Light, &mut scratch);
+            let _ =
+                outlines.load_truetype_v40(GlyphId(1), 18, crate::HintTarget::Mono, &mut scratch);
+            assert!(!outlines.is_glyf_tricky());
+            assert_eq!(outlines.native_tricky(), expected_native_tricky);
+            assert_eq!(
+                outlines
+                    .with_location(Location::default_ref())
+                    .native_tricky(),
+                expected_native_tricky
+            );
+            assert_eq!(tricky_judgments(), 1, "{family}: OTTO native_tricky cached");
+        }
+    }
+
+    #[test]
+    fn adr0240_i4_concurrent_trickiness_reads_agree_and_outlines_is_send_sync() {
+        use sofel_font::read::GlyphId;
+
+        type WorkerOutcome = (
+            bool,
+            bool,
+            Result<(crate::OutlineInfo, i32), crate::OutlineError>,
+            Result<(crate::OutlineInfo, i32), crate::OutlineError>,
+        );
+
+        fn assert_send_and_sync<T: Send + Sync>() {}
+        assert_send_and_sync::<crate::TrickyCache>();
+        assert_send_and_sync::<crate::Outlines<'static, 'static, 'static>>();
+
+        for (data, expected_glyf_tricky, expected_native_tricky) in [
+            (glyf_hint_font("Ordinary", false), false, false),
+            (glyf_hint_font("MingLiU", false), true, true),
+            (otto_hint_font("MingLiU", false), false, true),
+            (otto_hint_font("MingLiU", true), false, true),
+        ] {
+            let font = Font::new(&data, 0).unwrap();
+            let outlines = crate::Outlines::new(font.default_instance());
+
+            #[cfg(not(target_os = "wasi"))]
+            let results: Vec<WorkerOutcome> = {
+                let ready = std::sync::Barrier::new(4);
+                std::thread::scope(|scope| {
+                    let workers = [0; 4].map(|_| {
+                        let outlines = &outlines;
+                        let ready = &ready;
+                        scope.spawn(move || {
+                            let mut cache = crate::AutoHintCache::new(outlines);
+                            let mut scratch = crate::Scratch::default();
+                            ready.wait();
+                            let glyf = outlines.is_glyf_tricky();
+                            let native = outlines.native_tricky();
+                            let auto_res = outlines.load_auto_hinted(
+                                GlyphId(1),
+                                16,
+                                crate::HintTarget::Normal,
+                                &mut cache,
+                                &mut scratch,
+                            );
+                            let v40_res = outlines.load_truetype_v40(
+                                GlyphId(1),
+                                16,
+                                crate::HintTarget::Normal,
+                                &mut scratch,
+                            );
+                            (glyf, native, auto_res, v40_res)
+                        })
+                    });
+                    workers.map(|w| w.join().unwrap())
+                })
+                .into_iter()
+                .collect()
+            };
+            #[cfg(target_os = "wasi")]
+            let results: Vec<WorkerOutcome> = [0; 4]
+                .map(|_| {
+                    let mut cache = crate::AutoHintCache::new(&outlines);
+                    let mut scratch = crate::Scratch::default();
+                    let glyf = outlines.is_glyf_tricky();
+                    let native = outlines.native_tricky();
+                    let auto_res = outlines.load_auto_hinted(
+                        GlyphId(1),
+                        16,
+                        crate::HintTarget::Normal,
+                        &mut cache,
+                        &mut scratch,
+                    );
+                    let v40_res = outlines.load_truetype_v40(
+                        GlyphId(1),
+                        16,
+                        crate::HintTarget::Normal,
+                        &mut scratch,
+                    );
+                    (glyf, native, auto_res, v40_res)
+                })
+                .into_iter()
+                .collect();
+
+            for (glyf, native, auto_res, v40_res) in &results {
+                assert_eq!(*glyf, expected_glyf_tricky);
+                assert_eq!(*native, expected_native_tricky);
+                assert_eq!(auto_res, &results[0].2);
+                assert_eq!(v40_res, &results[0].3);
+            }
+        }
     }
 }
