@@ -205,13 +205,28 @@ impl<'a> Subtable<'a> {
     /// maps to glyph 0. Glyph ids are returned as stored, even when they
     /// are not below `numGlyphs`.
     pub fn glyph(&self, codepoint: u32) -> Option<GlyphId> {
+        self.lookup(codepoint, false)
+    }
+
+    /// Like [`Subtable::glyph`], using HarfBuzz's `hb_bsearch_impl`
+    /// binary search on formats 4, 12 and 13 (root ADR 0237).
+    ///
+    /// Formats 2 and 8 keep the same lookup as [`Subtable::glyph`];
+    /// HarfBuzz does not implement those formats.
+    pub fn glyph_hb(&self, codepoint: u32) -> Option<GlyphId> {
+        self.lookup(codepoint, true)
+    }
+
+    fn lookup(&self, codepoint: u32, hb: bool) -> Option<GlyphId> {
         let g = match self {
             Subtable::Format0(s) => s.glyph(codepoint),
             Subtable::Format2(s) => s.glyph(codepoint),
+            Subtable::Format4(s) if hb => s.glyph_hb(codepoint),
             Subtable::Format4(s) => s.glyph(codepoint),
             Subtable::Format6(s) => s.glyph(codepoint),
             Subtable::Format8(s) => s.glyph(codepoint),
             Subtable::Format10(s) => s.glyph(codepoint),
+            Subtable::Format12(s) | Subtable::Format13(s) if hb => s.glyph_hb(codepoint),
             Subtable::Format12(s) | Subtable::Format13(s) => s.glyph(codepoint),
             Subtable::Format14(_) | Subtable::Format15(_) => None,
         }?;
