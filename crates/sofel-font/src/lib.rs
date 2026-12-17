@@ -868,8 +868,10 @@ impl<'a> Font<'a> {
     /// the records in table order, so an unsorted record array can hide
     /// a record; a found record with offset 0 counts as not found, and
     /// the first record found is used even when its subtable cannot be
-    /// read or is of format 14 or 15 (then nothing is mapped). In a
-    /// symbol font ((3, 0)), a
+    /// read or is of format 14 or 15 (then nothing is mapped). Formats
+    /// 4, 12 and 13 also search their segments or groups by HarfBuzz's
+    /// binary search (`hb_bsearch_impl`) in stored order (root ADR 0237).
+    /// In a symbol font ((3, 0)), a
     /// character without a glyph is looked up again as U+F000 + c for
     /// U+0000..U+00FF, or through HarfBuzz's Arabic PUA maps when OS/2's
     /// font page is simplified or traditional Arabic; with (1, 0),
@@ -884,7 +886,8 @@ impl<'a> Font<'a> {
     /// The glyph for a character as HarfBuzz's `hb_font_get_nominal_glyph`
     /// with the `ot` font functions gives it, for shaping (ADR 0020):
     /// [`Font::nominal_glyph`] (with its cmap version check and binary
-    /// search of the records, root ADR 0220) with every glyph id the
+    /// search of the records and subtable segments/groups, root ADR 0220,
+    /// root ADR 0237) with every glyph id the
     /// subtable gives,
     /// glyph ids not below the glyph count included (their advances are
     /// 0 and they have no outlines), and nothing from subtables of
@@ -900,23 +903,23 @@ impl<'a> Font<'a> {
     /// The lookup of [`Font::nominal_glyph`], before the glyph count.
     fn lookup(&self, c: u32) -> Option<GlyphId> {
         let s = self.cmap?;
-        let again = |m: u32| (m != 0).then(|| s.glyph(m)).flatten();
+        let again = |m: u32| (m != 0).then(|| s.glyph_hb(m)).flatten();
         match self.remap {
-            Remap::None => s.glyph(c),
+            Remap::None => s.glyph_hb(c),
             Remap::Symbol => s
-                .glyph(c)
-                .or_else(|| (c <= 0xFF).then(|| s.glyph(0xF000 | c)).flatten()),
+                .glyph_hb(c)
+                .or_else(|| (c <= 0xFF).then(|| s.glyph_hb(0xF000 | c)).flatten()),
             Remap::ArabicSimplified => s
-                .glyph(c)
+                .glyph_hb(c)
                 .or_else(|| again(tables::arabic_pua::simp_map(c))),
             Remap::ArabicTraditional => s
-                .glyph(c)
+                .glyph_hb(c)
                 .or_else(|| again(tables::arabic_pua::trad_map(c))),
             Remap::MacRoman => (c < 0x80)
-                .then(|| s.glyph(c))
+                .then(|| s.glyph_hb(c))
                 .flatten()
-                .or_else(|| unicode_to_macroman(c).and_then(|m| s.glyph(m))),
-            Remap::Ascii => (c < 0x80).then(|| s.glyph(c)).flatten(),
+                .or_else(|| unicode_to_macroman(c).and_then(|m| s.glyph_hb(m))),
+            Remap::Ascii => (c < 0x80).then(|| s.glyph_hb(c)).flatten(),
         }
     }
 

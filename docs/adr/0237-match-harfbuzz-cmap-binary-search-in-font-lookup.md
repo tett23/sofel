@@ -1,6 +1,6 @@
 # ADR 0237: HarfBuzz 経路の cmap 形式 4 などの二分探索を hb_bsearch に揃える
 
-Status: accepted-pending
+Status: accepted
 
 ## 文脈
 

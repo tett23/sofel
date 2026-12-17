@@ -4,8 +4,8 @@
 入力の形は、先頭の 2 バイトがフォントの長さ（ビッグエンディアン）、次の 1 バイトは読まず、その後にフォント、その後に 0 のバイトまでの UTF-8 のテキストが続く（`fuzz-hb/src/lib.rs` の `parse_shape`）。
 `fuzz-hb/artifacts/` はコミットしないので、このディレクトリのファイルを入力の記録とする。
 
-`tests/adr0220.rs` は、頭の 3 バイトの後からフォントを切り出して使う。
-`fuzz-hb/tests/adr0220.rs` は、入力をそのまま `compare_shape` にかけ、HarfBuzz と同じ結果になることを確かめる。
+`tests/adr0220.rs` と `tests/adr0237.rs` は、頭の 3 バイトの後からフォントを切り出して使う。
+`fuzz-hb/tests/adr0220.rs` と `fuzz-hb/tests/adr0237.rs` は、入力をそのまま `compare_shape` にかけ、HarfBuzz と同じ結果になることを確かめる。
 
 ## adr0220-fuzz-cmap-version.bin
 
@@ -52,3 +52,19 @@ cmap の版は 2 で、(3,1) の記録の形式 4 のサブテーブルは U+004
 [root ADR 0220](../../../../docs/adr/0220-read-head-and-cmap-like-harfbuzz-in-harfbuzz-views.md) の調査の最小の再現で、テキストは "AB" である。
 `adr0220-min-cmap-version.bin` のフォントから hhea と hmtx を除き、cmap の版を 0 に、head の `magicNumber` を 0x12345678 に変えた。
 `tests/adr0220.rs` が同じフォントを組み、このファイルと等しいことと、I5 の性質を確かめる。
+
+## adr0237-fuzz-cmap4-overlap-8ddab66b.bin
+
+定期の差分 fuzz（実行 49307932960）で `diff_shape` の対象が見つけた入力（`crash-8ddab66b2aa621440b37ee1a5de896e5d2665b13`、669 バイト）である。
+フォントは 664 バイト、テキストは `A` の 1 バイトで、maxp のグリフの数は 3 である。
+このフォントの cmap（版 0）は (0,3) と (3,1) に同じ形式 4 の副表（`segCount == 2`）を持ち、区間 0（0x0000 から 0x0042、delta 192）と区間 1（0x0000 から 0xFF11、delta 1）が重なっている。
+HarfBuzz の `hb_bsearch_impl` は最初の中点 0 で区間 0 を選んで `'A'` にグリフ 257 を返し、FreeType の半開区間二分探索は中点 1 で区間 1 を選んでグリフ 66 を返す（[root ADR 0237](../../../../docs/adr/0237-match-harfbuzz-cmap-binary-search-in-font-lookup.md)）。
+`tests/adr0237.rs` の I1 のテストが `nominal_glyph_raw('A')` が 257、`nominal_glyph('A')` が `None`、`Subtable::glyph('A')` が 66 であることを確かめるのに使う。
+
+## adr0237-fuzz-cmap4-overlap-8324cd06.bin
+
+定期の差分 fuzz（実行 49315524365）で `diff_shape` の対象が見つけた入力（`crash-8324cd06dd2356b970bdb3f85865b9bda57ec6a7`、1037 バイト）である。
+フォントは 1032 バイト、テキストは `A` の 1 バイトで、maxp のグリフの数は 5 である。
+このフォントの cmap（版 0）は (0,3) と (3,1) に同じ形式 4 の副表（`segCount == 2`）を持ち、区間 0（0x0000 から 0x0044、delta 0）と区間 1（0x0000 から 0xFFFF、delta 1）が重なっている。
+HarfBuzz の `hb_bsearch_impl` は最初の中点 0 で区間 0 を選んで `'A'` にグリフ 65 を返し、FreeType の半開区間二分探索は中点 1 で区間 1 を選んでグリフ 66 を返す（[root ADR 0237](../../../../docs/adr/0237-match-harfbuzz-cmap-binary-search-in-font-lookup.md)）。
+`tests/adr0237.rs` の I1 のテストが `nominal_glyph_raw('A')` が 65、`nominal_glyph('A')` が `None`、`Subtable::glyph('A')` が 66 であることを確かめるのに使う。

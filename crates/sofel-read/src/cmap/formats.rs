@@ -1,8 +1,11 @@
 //! Reading of each subtable format. `data` always runs from the start
 //! of the subtable to the end of the `cmap` table.
 
+use core::cmp::Ordering;
+
 use crate::be::{self, to_usize};
 use crate::cmap::VariantGlyph;
+use crate::search::hb_bsearch;
 use crate::{GlyphId, ReadError};
 
 fn u16_of(a: [u8; 2]) -> u16 {
@@ -282,6 +285,51 @@ impl<'a> Format4<'a> {
         let pos = field
             .checked_add(range_offset)?
             .checked_add(to_usize(cp.checked_sub(start)?).checked_mul(2)?)?;
+        let g = u32::from(be::u16_at(self.data, pos)?);
+        Some(if g == 0 { 0 } else { add_delta(g, delta) })
+    }
+
+    /// The raw glyph id stored for `cp` using HarfBuzz's
+    /// `hb_bsearch_impl` and `CmapSubtableFormat4::accelerator_t::get_glyph`
+    /// (`endCode` compared before `startCode`, `rangeOffset / 2` indexing
+    /// into `glyphIdArray`), before [`super::Subtable::glyph_hb`] drops
+    /// glyph 0. Unmapped codes give 0 or `None`.
+    pub fn glyph_hb(&self, cp: u32) -> Option<u32> {
+        if cp > 0xFFFF {
+            return None;
+        }
+        let Some(i) = hb_bsearch(self.ends.len(), |i| {
+            let (start, end) = self.segment(i)?;
+            Some(if cp > end {
+                Ordering::Greater
+            } else if cp < start {
+                Ordering::Less
+            } else {
+                Ordering::Equal
+            })
+        }) else {
+            return Some(0);
+        };
+        let (start, _) = self.segment(i)?;
+        let delta = i16::from_be_bytes(*self.deltas.get(i)?);
+        let range_offset = usize::from(u16_of(*self.range_offsets.get(i)?));
+        if range_offset == 0 {
+            return Some(add_delta(cp, delta));
+        }
+        // HarfBuzz: index = rangeOffset / 2 + (cp - startCount[i]) + i - segCount.
+        let values_offset = 16usize.checked_add(self.ends.len().checked_mul(8)?)?;
+        let glyph_id_array_len = self.data.len().saturating_sub(values_offset) / 2;
+        let Some(index) = (range_offset / 2)
+            .checked_add(to_usize(cp.checked_sub(start)?))?
+            .checked_add(i)?
+            .checked_sub(self.ends.len())
+        else {
+            return Some(0);
+        };
+        if index >= glyph_id_array_len {
+            return Some(0);
+        }
+        let pos = values_offset.checked_add(index.checked_mul(2)?)?;
         let g = u32::from(be::u16_at(self.data, pos)?);
         Some(if g == 0 { 0 } else { add_delta(g, delta) })
     }
@@ -603,6 +651,32 @@ impl<'a> Groups<'a> {
             Some(id)
         } else {
             glyph_at(start, id, cp)
+        }
+    }
+
+    /// The raw glyph id stored for `cp` using HarfBuzz's
+    /// `hb_bsearch_impl` (`CmapSubtableLongGroup::cmp`: `startCharCode`
+    /// compared before `endCharCode`), before
+    /// [`super::Subtable::glyph_hb`] drops glyph 0. Unmapped codes give
+    /// 0 or `None`.
+    pub fn glyph_hb(&self, cp: u32) -> Option<u32> {
+        let Some(i) = hb_bsearch(self.groups.len(), |i| {
+            let (start, end, _) = self.groups.get(i).map(group)?;
+            Some(if cp < start {
+                Ordering::Less
+            } else if cp > end {
+                Ordering::Greater
+            } else {
+                Ordering::Equal
+            })
+        }) else {
+            return Some(0);
+        };
+        let (start, _, id) = self.groups.get(i).map(group)?;
+        if self.many_to_one {
+            Some(id)
+        } else {
+            Some(id.wrapping_add(cp.checked_sub(start)?))
         }
     }
 
