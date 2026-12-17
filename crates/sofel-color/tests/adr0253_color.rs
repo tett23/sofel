@@ -63,15 +63,13 @@ fn colrv1_font_bytes(v1_valid: bool) -> Vec<u8> {
         // Format 4 (PaintLinearGradient) truncated to 11 bytes -> Colr::paint() returns None -> v1_fits() = false.
         vec![4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
     };
-    let colr = colr_v1(
-        &[(2, 0, 1)],
-        &[(1, 1)],
-        &[paint1],
-        &[(2, 0)],
-        &[],
-        &[],
-    );
-    glyph_font_with(&glyphs, false, false, vec![(b"COLR", colr), (b"CPAL", cpal)])
+    let colr = colr_v1(&[(2, 0, 1)], &[(1, 1)], &[paint1], &[(2, 0)], &[], &[]);
+    glyph_font_with(
+        &glyphs,
+        false,
+        false,
+        vec![(b"COLR", colr), (b"CPAL", cpal)],
+    )
 }
 
 #[test]
@@ -294,7 +292,11 @@ fn adr0253_i1_color_tables_matches_unshared_api() {
         let p1 = tables.paint(font.default_instance(), g, &options, &mut s1, &mut r1);
         let p2 = paint(&font, g, &options, &mut s2, &mut r2);
         assert_eq!(p1, p2, "painted mismatch for glyph {g}");
-        assert_eq!(r1.commands(), r2.commands(), "commands mismatch for glyph {g}");
+        assert_eq!(
+            r1.commands(),
+            r2.commands(),
+            "commands mismatch for glyph {g}"
+        );
     }
     // Verify mixed CBDT + sbix glyph 4 detects Cbdt and glyph 5 detects Sbix
     assert_eq!(tables.glyph_color_format(4), Some(ColorFormat::Cbdt));

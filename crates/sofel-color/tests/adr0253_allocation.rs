@@ -101,15 +101,13 @@ fn adr0253_a2_warm_colr_extents_zero_alloc() {
     translate[1..4].copy_from_slice(&t_len.to_be_bytes()[1..]);
     translate.extend(with_child(paint_glyph(2), solid(0, 0x4000)));
     // No ClipList -> colr_extents must walk paint without ClipBox and reuse Scratch::glyph.
-    let colr = colr_v1(
-        &[],
-        &[],
-        &[paint1, translate],
-        &[(1, 0), (2, 1)],
-        &[],
-        &[],
+    let colr = colr_v1(&[], &[], &[paint1, translate], &[(1, 0), (2, 1)], &[], &[]);
+    let bytes = glyph_font_with(
+        &glyphs,
+        false,
+        false,
+        vec![(b"COLR", colr), (b"CPAL", cpal)],
     );
-    let bytes = glyph_font_with(&glyphs, false, false, vec![(b"COLR", colr), (b"CPAL", cpal)]);
     let font = Font::new(&bytes, 0).unwrap();
     let outlines = Outlines::new(font.default_instance());
     let mut scratch = Scratch::default();

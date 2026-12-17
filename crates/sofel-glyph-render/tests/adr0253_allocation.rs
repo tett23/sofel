@@ -110,7 +110,12 @@ fn adr0253_a2_i5_warm_render_and_unpremultiply_zero_alloc() {
         &[1, 2],
         &[(1, 1, clip_big), (2, 2, clip_small)],
     );
-    let bytes = glyph_font_with(&glyphs, false, false, vec![(b"COLR", colr), (b"CPAL", cpal)]);
+    let bytes = glyph_font_with(
+        &glyphs,
+        false,
+        false,
+        vec![(b"COLR", colr), (b"CPAL", cpal)],
+    );
     let font = Font::new(&bytes, 0).unwrap();
     let outlines = Outlines::new(font.default_instance());
 

@@ -119,13 +119,12 @@ pub(crate) fn colr<'a>(font: &Font<'a>) -> Option<Colr<'a>> {
 }
 
 pub(crate) fn svg<'a>(font: &Font<'a>) -> Option<Svg<'a>> {
-    font.table(svg::TAG)
-        .and_then(|d| {
-            d.get(2..6)
-                .is_some_and(|b| b.iter().any(|&x| x != 0))
-                .then(|| Svg::new(d).ok())
-                .flatten()
-        })
+    font.table(svg::TAG).and_then(|d| {
+        d.get(2..6)
+            .is_some_and(|b| b.iter().any(|&x| x != 0))
+            .then(|| Svg::new(d).ok())
+            .flatten()
+    })
 }
 
 /// `COLR`: version 1 paint first, then version 0 layers.
@@ -251,9 +250,13 @@ pub(crate) fn paint_any_tables<'a>(
     }
     if let Some(sbix) = tables.sbix {
         let scale = tables.unscaled_scale();
-        if let Some((p, e)) =
-            sbix.png_and_extents(glyph, options.ppem, tables.hb_upem, tables.num_glyphs, &scale)
-            && sink.image_of(png(p, e))
+        if let Some((p, e)) = sbix.png_and_extents(
+            glyph,
+            options.ppem,
+            tables.hb_upem,
+            tables.num_glyphs,
+            &scale,
+        ) && sink.image_of(png(p, e))
         {
             return Painted::Sbix;
         }

@@ -154,23 +154,12 @@ pub(crate) struct TapeSlot {
     valid: bool,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Default, Debug)]
 pub(crate) struct V1TapeCache {
-    slots: [TapeSlot; V1_TAPE_SLOTS],
+    slots: Vec<TapeSlot>,
     next_slot: usize,
     ops: Vec<Op>,
     tape_stops: Vec<TapeStop>,
-}
-
-impl Default for V1TapeCache {
-    fn default() -> Self {
-        Self {
-            slots: [TapeSlot::default(); V1_TAPE_SLOTS],
-            next_slot: 0,
-            ops: Vec::new(),
-            tape_stops: Vec::new(),
-        }
-    }
 }
 
 impl V1TapeCache {
@@ -190,15 +179,23 @@ impl V1TapeCache {
     }
 
     fn find(&self, colr_ptr: usize, colr_len: usize, glyph: u32) -> Option<TapeSlot> {
+        if self.slots.len() < V1_TAPE_SLOTS {
+            return None;
+        }
         let base = Self::set_base(colr_ptr, glyph);
         self.slots
             .get(base..base.saturating_add(V1_TAPE_WAYS))?
             .iter()
-            .find(|s| s.valid && s.colr_ptr == colr_ptr && s.colr_len == colr_len && s.glyph == glyph)
+            .find(|s| {
+                s.valid && s.colr_ptr == colr_ptr && s.colr_len == colr_len && s.glyph == glyph
+            })
             .copied()
     }
 
     fn insert(&mut self, slot: TapeSlot) {
+        if self.slots.len() < V1_TAPE_SLOTS {
+            self.slots.resize(V1_TAPE_SLOTS, TapeSlot::default());
+        }
         let base = Self::set_base(slot.colr_ptr, slot.glyph);
         if let Some(way) = self
             .slots
@@ -400,7 +397,8 @@ impl<'c, 'a> Compiler<'c, 'a> {
             self.compile_node(o)?;
         }
         self.depth_left = self.depth_left.saturating_add(1);
-        let skip_to = u32::try_from(self.ops.len().saturating_sub(self.ops_base)).map_err(|_| ())?;
+        let skip_to =
+            u32::try_from(self.ops.len().saturating_sub(self.ops_base)).map_err(|_| ())?;
         if let Some(Op::Enter { skip_to: target }) =
             self.ops.get_mut(self.ops_base.saturating_add(enter_idx))
         {
@@ -542,10 +540,11 @@ impl<'c, 'a> Compiler<'c, 'a> {
                     }
                     self.ops.push(Op::EndColrGlyph);
                     self.colr_glyph_depth = self.colr_glyph_depth.saturating_sub(1);
-                    let skip_to =
-                        u32::try_from(self.ops.len().saturating_sub(self.ops_base)).map_err(|_| ())?;
-                    if let Some(Op::BeginColrGlyph { skip_to: target, .. }) =
-                        self.ops.get_mut(self.ops_base.saturating_add(begin_idx))
+                    let skip_to = u32::try_from(self.ops.len().saturating_sub(self.ops_base))
+                        .map_err(|_| ())?;
+                    if let Some(Op::BeginColrGlyph {
+                        skip_to: target, ..
+                    }) = self.ops.get_mut(self.ops_base.saturating_add(begin_idx))
                     {
                         *target = skip_to;
                     }
@@ -726,27 +725,25 @@ fn execute_tape<'a, S: Sink<'a>>(
             f32::from(y) + delta.eval(base, index.saturating_add(1)),
         )
     };
-    let fill_stops = |stops_start: u32,
-                      stops_len: u32,
-                      stops_buf: &mut Vec<ColorStop>,
-                      budget: &mut i64| {
-        stops_buf.clear();
-        let start = stops_start as usize;
-        let end = start.saturating_add(stops_len as usize);
-        if let Some(slice) = tape_stops.get(start..end) {
-            stops_buf.extend(slice.iter().map(|s| ColorStop {
-                offset: f2(s.offset, delta.eval(s.var_index_base, 0)),
-                color: colors.solid(
-                    s.palette_index,
-                    f2(s.alpha, delta.eval(s.var_index_base, 1)),
-                ),
-            }));
-        }
-        if spend {
-            let cost = BUDGET_STOP.saturating_mul(i64::from(stops_len));
-            *budget = budget.saturating_sub(cost);
-        }
-    };
+    let fill_stops =
+        |stops_start: u32, stops_len: u32, stops_buf: &mut Vec<ColorStop>, budget: &mut i64| {
+            stops_buf.clear();
+            let start = stops_start as usize;
+            let end = start.saturating_add(stops_len as usize);
+            if let Some(slice) = tape_stops.get(start..end) {
+                stops_buf.extend(slice.iter().map(|s| ColorStop {
+                    offset: f2(s.offset, delta.eval(s.var_index_base, 0)),
+                    color: colors.solid(
+                        s.palette_index,
+                        f2(s.alpha, delta.eval(s.var_index_base, 1)),
+                    ),
+                }));
+            }
+            if spend {
+                let cost = BUDGET_STOP.saturating_mul(i64::from(stops_len));
+                *budget = budget.saturating_sub(cost);
+            }
+        };
     while let Some(&op) = ops.get(pc) {
         match op {
             Op::Enter { skip_to } => {
@@ -1421,7 +1418,10 @@ pub(crate) fn paint<'a>(
         let clip_box = colr.clip_box(glyph);
         let bounded = clip_box.is_some()
             || tape_is_bounded(
-                s.tape.ops.get(ops_base..ops_base.saturating_add(ops_len)).unwrap_or_default(),
+                s.tape
+                    .ops
+                    .get(ops_base..ops_base.saturating_add(ops_len))
+                    .unwrap_or_default(),
                 &mut s.bounded_groups,
             );
         let Ok(ops_start_u32) = u32::try_from(ops_base) else {
@@ -1467,15 +1467,7 @@ pub(crate) fn paint<'a>(
             .tape_stops
             .get(stops_start..stops_end)
             .unwrap_or_default();
-        execute_tape(
-            ops,
-            stops,
-            colors,
-            &delta,
-            spend,
-            &mut s.stops,
-            sink,
-        );
+        execute_tape(ops, stops, colors, &delta, spend, &mut s.stops, sink);
     }
     if slot.clip_box.is_some() {
         sink.pop_clip();
@@ -1579,7 +1571,14 @@ mod tests {
         colr.extend_from_slice(&0u32.to_be_bytes());
         colr.extend_from_slice(&0u16.to_be_bytes()); // numLayerRecords
         colr.extend_from_slice(&(bgl_at as u32).to_be_bytes());
-        colr.extend_from_slice(&(if layer_paints.is_empty() { 0 } else { ll_at as u32 }).to_be_bytes());
+        colr.extend_from_slice(
+            &(if layer_paints.is_empty() {
+                0
+            } else {
+                ll_at as u32
+            })
+            .to_be_bytes(),
+        );
         colr.extend_from_slice(&(if clips.is_empty() { 0 } else { clip_at as u32 }).to_be_bytes());
         colr.extend_from_slice(&0u32.to_be_bytes()); // varIndexMap
         colr.extend_from_slice(&(store_at as u32).to_be_bytes());
@@ -1618,9 +1617,7 @@ mod tests {
 
     fn build_cpal() -> Vec<u8> {
         vec![
-            0, 0, 0, 2, 0, 1, 0, 2, 0, 0, 0, 14, 0, 0,
-            10, 20, 220, 255,
-            200, 120, 30, 255,
+            0, 0, 0, 2, 0, 1, 0, 2, 0, 0, 0, 14, 0, 0, 10, 20, 220, 255, 200, 120, 30, 255,
         ]
     }
 
@@ -1723,7 +1720,8 @@ mod tests {
                 Brush::Linear { line, .. }
                 | Brush::Radial { line, .. }
                 | Brush::Sweep { line, .. } => {
-                    self.cmds.push(Cmd::FillGrad(line.stops.len(), line.extend as usize));
+                    self.cmds
+                        .push(Cmd::FillGrad(line.stops.len(), line.extend as usize));
                 }
             }
         }
@@ -1768,7 +1766,18 @@ mod tests {
                 bounded: true,
                 ..Bounded::default()
             };
-            walk(&delta, colr, colors, glyph, paint, false, &mut bg, &mut bl, &mut bs, &mut direct(&mut b));
+            walk(
+                &delta,
+                colr,
+                colors,
+                glyph,
+                paint,
+                false,
+                &mut bg,
+                &mut bl,
+                &mut bs,
+                &mut direct(&mut b),
+            );
             b.bounded
         };
         if let Some(b) = &clip {
@@ -1778,7 +1787,9 @@ mod tests {
             bg.clear();
             bl.clear();
             bs.clear();
-            walk(&delta, colr, colors, glyph, paint, spend, &mut bg, &mut bl, &mut bs, sink);
+            walk(
+                &delta, colr, colors, glyph, paint, spend, &mut bg, &mut bl, &mut bs, sink,
+            );
         }
         if clip.is_some() {
             sink.pop_clip();
@@ -1902,17 +1913,42 @@ mod tests {
                             &mut direct(&mut p_ref),
                         );
                         // Call twice to exercise both compile miss and tape cache hit!
-                        let ok_new1 = paint(inst, &colr, g, &colors, &mut scratch, spend, &mut direct(&mut p_new));
-                        assert_eq!(ok_ref, ok_new1, "g={g} spend={spend} override={override_glyph:?}");
-                        assert_eq!(p_ref.cmds, p_new.cmds, "miss g={g} spend={spend} override={override_glyph:?}");
+                        let ok_new1 = paint(
+                            inst,
+                            &colr,
+                            g,
+                            &colors,
+                            &mut scratch,
+                            spend,
+                            &mut direct(&mut p_new),
+                        );
+                        assert_eq!(
+                            ok_ref, ok_new1,
+                            "g={g} spend={spend} override={override_glyph:?}"
+                        );
+                        assert_eq!(
+                            p_ref.cmds, p_new.cmds,
+                            "miss g={g} spend={spend} override={override_glyph:?}"
+                        );
 
                         let mut p_hit = LogPainter {
                             cmds: Vec::new(),
                             override_glyph,
                         };
-                        let ok_new2 = paint(inst, &colr, g, &colors, &mut scratch, spend, &mut direct(&mut p_hit));
+                        let ok_new2 = paint(
+                            inst,
+                            &colr,
+                            g,
+                            &colors,
+                            &mut scratch,
+                            spend,
+                            &mut direct(&mut p_hit),
+                        );
                         assert_eq!(ok_ref, ok_new2);
-                        assert_eq!(p_ref.cmds, p_hit.cmds, "hit g={g} spend={spend} override={override_glyph:?}");
+                        assert_eq!(
+                            p_ref.cmds, p_hit.cmds,
+                            "hit g={g} spend={spend} override={override_glyph:?}"
+                        );
                     }
                 }
             }
@@ -1932,9 +1968,32 @@ mod tests {
                 cmds: Vec::new(),
                 override_glyph: None,
             };
-            assert!(reference_paint(inst, &colr, 7, &colors, true, &mut direct(&mut p_ref)));
-            assert!(paint(inst, &colr, 7, &colors, &mut scratch, true, &mut direct(&mut p_new)));
-            assert!(paint(inst, &colr, 7, &colors, &mut scratch, true, &mut direct(&mut p_hit)));
+            assert!(reference_paint(
+                inst,
+                &colr,
+                7,
+                &colors,
+                true,
+                &mut direct(&mut p_ref)
+            ));
+            assert!(paint(
+                inst,
+                &colr,
+                7,
+                &colors,
+                &mut scratch,
+                true,
+                &mut direct(&mut p_new)
+            ));
+            assert!(paint(
+                inst,
+                &colr,
+                7,
+                &colors,
+                &mut scratch,
+                true,
+                &mut direct(&mut p_hit)
+            ));
             assert_eq!(p_ref.cmds, p_new.cmds);
             assert_eq!(p_ref.cmds, p_hit.cmds);
         }

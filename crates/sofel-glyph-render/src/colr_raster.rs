@@ -670,7 +670,9 @@ pub(crate) fn render(
     image: &mut BgraImage,
 ) -> bool {
     let tables = sofel_color::ColorTables::new(outlines.font());
-    render_tables(&tables, outlines, glyph, ppem, options, scratch, color, image)
+    render_tables(
+        &tables, outlines, glyph, ppem, options, scratch, color, image,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -695,7 +697,10 @@ pub(crate) fn render_tables(
         return false;
     }
     color.work.recycle();
-    let drawn = draw_tables(tables, outlines, glyph, ppem, options, scratch, color, image).is_some();
+    let drawn = draw_tables(
+        tables, outlines, glyph, ppem, options, scratch, color, image,
+    )
+    .is_some();
     color.work.recycle();
     drawn
 }
@@ -835,8 +840,14 @@ fn draw_tables(
                 outline_budget = outline_budget.checked_sub(paint_mask.work_used())?;
                 let mut mask = pop_buffer(masks, n);
                 clips.last()?.write_mask(&mut mask, area)?;
-                let touched =
-                    paint_mask.intersect_bounded(left, top, width, &mut mask, cells, &mut budget)?;
+                let touched = paint_mask.intersect_bounded(
+                    left,
+                    top,
+                    width,
+                    &mut mask,
+                    cells,
+                    &mut budget,
+                )?;
                 if let StaticCommand::FillGlyph(_, solid) = command {
                     budget = budget.checked_sub(n)?;
                     if let Some(bounds) = touched {

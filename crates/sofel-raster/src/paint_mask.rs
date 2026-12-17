@@ -560,8 +560,10 @@ mod tests {
             let mut actual = init;
             let mut b_ref = 1_000_000usize;
             let mut b_act = 1_000_000usize;
-            let r_ref = reference_full_clear_intersect(mask, left, top, width, &mut expected, &mut b_ref);
-            let r_act = mask.intersect_bounded(left, top, width, &mut actual, &mut cells, &mut b_act);
+            let r_ref =
+                reference_full_clear_intersect(mask, left, top, width, &mut expected, &mut b_ref);
+            let r_act =
+                mask.intersect_bounded(left, top, width, &mut actual, &mut cells, &mut b_act);
             assert_eq!(r_ref.is_some(), r_act.is_some(), "case {i}");
             assert_eq!(b_ref, b_act, "budget case {i}");
             assert_eq!(actual, expected, "pixels case {i}");
@@ -570,7 +572,11 @@ mod tests {
                 for y in 0..rows {
                     for x in 0..width {
                         if x < x0 || x >= x1 || y < y0 || y >= y1 {
-                            assert_eq!(actual[y * width + x], 0, "non-zero outside bounds case {i}");
+                            assert_eq!(
+                                actual[y * width + x],
+                                0,
+                                "non-zero outside bounds case {i}"
+                            );
                         }
                     }
                 }

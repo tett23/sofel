@@ -130,11 +130,7 @@ pub fn unpremultiply_bgra_to_rgba_into(
                 let recip = UNPREMUL_RECIP.get(usize::from(a)).copied().unwrap_or(0);
                 #[allow(clippy::cast_possible_truncation)]
                 let un = |c: u8| {
-                    ((u32::from(c)
-                        .wrapping_mul(recip)
-                        .wrapping_add(32768)
-                        >> 16)
-                        .min(255)) as u8
+                    ((u32::from(c).wrapping_mul(recip).wrapping_add(32768) >> 16).min(255)) as u8
                 };
                 [un(r), un(g), un(b), a]
             };
@@ -408,7 +404,9 @@ mod adr0168_tests {
         unpremultiply_bgra_to_rgba_into(&[], 0, 0, 0, &mut actual);
         assert!(actual.is_empty());
 
-        let padded: Vec<u8> = (0..3).flat_map(|y| [10, 20, 30, 128, 99, 99, 99, 99 + y]).collect();
+        let padded: Vec<u8> = (0..3)
+            .flat_map(|y| [10, 20, 30, 128, 99, 99, 99, 99 + y])
+            .collect();
         unpremultiply_bgra_to_rgba_into(&padded, 1, 3, 8, &mut actual);
         assert_eq!(actual, unpremultiply_bgra_to_rgba(&padded, 1, 3, 8));
     }

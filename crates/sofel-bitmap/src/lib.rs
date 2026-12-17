@@ -872,12 +872,7 @@ impl<'a> SbixTable<'a> {
         })
     }
 
-    fn raw_png(
-        &self,
-        glyph: u32,
-        ppem: u16,
-        num_glyphs: u32,
-    ) -> Option<(&'a [u8], i16, i16, u16)> {
+    fn raw_png(&self, glyph: u32, ppem: u16, num_glyphs: u32) -> Option<(&'a [u8], i16, i16, u16)> {
         let idx = if ppem == 0 {
             self.largest_strike?
         } else {
@@ -1070,7 +1065,13 @@ pub fn sbix_extents(
     ppem: u16,
     scale: &HbScale,
 ) -> Option<GlyphExtents> {
-    SbixTable::parse(font)?.extents(glyph, ppem, font.hb_units_per_em(), font.num_glyphs(), scale)
+    SbixTable::parse(font)?.extents(
+        glyph,
+        ppem,
+        font.hb_units_per_em(),
+        font.num_glyphs(),
+        scale,
+    )
 }
 
 /// The PNG of `glyph` in `sbix` as HarfBuzz paints it, with its box in

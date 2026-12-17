@@ -272,10 +272,9 @@ impl<'a> ColorTables<'a> {
         if self.colr.is_some_and(|c| c.num_base_glyphs() > 0) {
             bits |= ColorFormats::COLR_V0;
         }
-        if self
-            .colr
-            .is_some_and(|c| c.version() >= 1 && c.num_base_glyph_paints() > 0 && scratch.v1_fits(&c))
-        {
+        if self.colr.is_some_and(|c| {
+            c.version() >= 1 && c.num_base_glyph_paints() > 0 && scratch.v1_fits(&c)
+        }) {
             bits |= ColorFormats::COLR_V1;
         }
         if self.cpal.is_some_and(|c| c.num_palettes() > 0) {
@@ -305,7 +304,14 @@ impl<'a> ColorTables<'a> {
         scratch: &mut Scratch,
         painter: &mut impl Painter,
     ) -> Painted {
-        paint_any_tables(self, instance, glyph, options, scratch, &mut direct(painter))
+        paint_any_tables(
+            self,
+            instance,
+            glyph,
+            options,
+            scratch,
+            &mut direct(painter),
+        )
     }
 
     /// Paints `glyph` at `instance`, passing borrowed [`Image<'a>`] values
