@@ -44,7 +44,8 @@ pub fn items(b: &mut Bench, testdata: &Path) {
                 tag: Tag::new(b"wght"),
                 value: 500.0,
             }];
-            let location = Location::new(&font, None, &variation);
+            let mut location = Location::new(&font, None, &variation);
+            location.prepare_store(&font, StoreKind::Hvar);
             let copy = bytes.clone();
             let copied = Font::new(&copy, 0).unwrap();
             let source_bytes = std::fs::read(dir.join(FONTS[(i + 1) % FONTS.len()])).unwrap();

@@ -910,3 +910,213 @@ fn adr0064_i1_conditional_jump_reaches_freetype_hint_coordinates() {
         assert_eq!(scratch.point_tags()[1], 8);
     }
 }
+
+#[test]
+fn adr0248_i1_i4_outlines_unprepared_and_foreign_location() {
+    use sofel_font::read::Tag;
+    use sofel_font::var::{Location, Variation};
+
+    let glyf_bytes = {
+        let g1 = simple_glyph(
+            &[&[Pt::On(0, 0), Pt::On(100, 0), Pt::On(50, 100)]],
+            false,
+            &[],
+        );
+        let g2 = simple_glyph(
+            &[&[
+                Pt::On(10, 10),
+                Pt::On(80, 10),
+                Pt::On(80, 90),
+                Pt::On(10, 90),
+            ]],
+            false,
+            &[],
+        );
+        let fvar = Buf::new()
+            .u32(0x0001_0000)
+            .u16(16)
+            .u16(2)
+            .u16(1)
+            .u16(20)
+            .u16(0)
+            .u16(8)
+            .tag(b"wght")
+            .i32(100 << 16)
+            .i32(400 << 16)
+            .i32(900 << 16)
+            .u16(0)
+            .u16(256)
+            .done();
+        let store = item_variation_store(1, &[vec![(0, 0x4000, 0x4000)]], &[vec![0]]);
+        let hvar = Buf::new()
+            .u32(0x0001_0000)
+            .u32(20)
+            .u32(0)
+            .u32(0)
+            .u32(0)
+            .bytes(&store)
+            .done();
+        let gvar = Buf::new()
+            .u32(0x0001_0000)
+            .u16(1) // 1 axis
+            .u16(1) // 1 shared tuple
+            .u32(28) // shared tuples offset
+            .u16(3) // 3 glyphs
+            .u16(0) // short offsets
+            .u32(30) // glyph variation data offset
+            .u16(0)
+            .u16(0)
+            .u16(7) // 14 bytes for glyph 1
+            .u16(7) // 0 bytes for glyph 2
+            .i16(0x4000) // shared tuple 0
+            // glyph 1: 1 tuple referencing shared peak 0, all points +10,+20
+            .u16(1)
+            .u16(6)
+            .u16(0)
+            .u16(0)
+            .u8(2)
+            .u8(10)
+            .u8(10)
+            .u8(10)
+            .u8(2)
+            .u8(20)
+            .u8(20)
+            .u8(20)
+            .done();
+        glyph_font_with(
+            &[vec![], g1, g2],
+            false,
+            false,
+            vec![(b"fvar", fvar), (b"HVAR", hvar), (b"gvar", gvar)],
+        )
+    };
+
+    let cff2_bytes = {
+        let fvar = Buf::new()
+            .u32(0x0001_0000)
+            .u16(16)
+            .u16(2)
+            .u16(1)
+            .u16(20)
+            .u16(0)
+            .u16(8)
+            .tag(b"wght")
+            .i32(100 << 16)
+            .i32(400 << 16)
+            .i32(900 << 16)
+            .u16(0)
+            .u16(256)
+            .done();
+        let store = item_variation_store(1, &[vec![(0, 0x4000, 0x4000)]], &[vec![0]]);
+        let cff2_table = cff2(&Cff2Spec {
+            charstrings: vec![Vec::new(), vec![100, 100, 139, 10, 10, 15, 16, 14]],
+            fds: vec![(Vec::new(), Vec::new())],
+            vstore: Some(store),
+            ..Cff2Spec::default()
+        });
+        otto_font(1, vec![(b"CFF2", cff2_table), (b"fvar", fvar)])
+    };
+
+    let glyf_font = Font::new(&glyf_bytes, 0).unwrap();
+    let mut prepared_loc = Location::new(
+        &glyf_font,
+        None,
+        &[Variation {
+            tag: Tag::new(b"wght"),
+            value: 650.0,
+        }],
+    );
+    let unprepared_loc = prepared_loc.clone();
+    prepared_loc.prepare(&glyf_font);
+
+    let glyf_outlines_raw = sofel_outline::Outlines::new(glyf_font.instance(&unprepared_loc));
+    let glyf_outlines_prep = sofel_outline::Outlines::new(glyf_font.instance(&prepared_loc));
+    let glyf_outlines_with =
+        sofel_outline::Outlines::new(glyf_font.default_instance()).with_location(&unprepared_loc);
+
+    for gid in [GlyphId(1), GlyphId(2), GlyphId(1)] {
+        let mut s_raw = Scratch::default();
+        let mut s_prep = Scratch::default();
+        let mut s_with = Scratch::default();
+        assert_eq!(
+            glyf_outlines_raw.load(gid, Scale::Unscaled, &mut s_raw),
+            glyf_outlines_prep.load(gid, Scale::Unscaled, &mut s_prep)
+        );
+        assert_eq!(s_raw.points(), s_prep.points());
+        assert_eq!(
+            glyf_outlines_with.load(gid, Scale::Unscaled, &mut s_with),
+            glyf_outlines_prep.load(gid, Scale::Unscaled, &mut s_prep)
+        );
+        assert_eq!(s_with.points(), s_prep.points());
+        assert_eq!(
+            glyf_outlines_raw.ft_glyph_metrics(gid, &mut s_raw),
+            glyf_outlines_prep.ft_glyph_metrics(gid, &mut s_prep)
+        );
+        assert_eq!(
+            glyf_outlines_raw.glyph_extents(gid),
+            glyf_outlines_prep.glyph_extents(gid)
+        );
+    }
+
+    // Clone after lazy preparation must preserve equivalence and independence.
+    let cloned = glyf_outlines_raw.clone();
+    let mut s_clone = Scratch::default();
+    let mut s_prep = Scratch::default();
+    assert_eq!(
+        cloned.load(GlyphId(1), Scale::Unscaled, &mut s_clone),
+        glyf_outlines_prep.load(GlyphId(1), Scale::Unscaled, &mut s_prep)
+    );
+    assert_eq!(s_clone.points(), s_prep.points());
+
+    // Foreign location passed into Outlines must match equivalent normalized location on target font.
+    let other_font = Font::new(&cff2_bytes, 0).unwrap();
+    let foreign_loc = Location::new(
+        &other_font,
+        None,
+        &[Variation {
+            tag: Tag::new(b"wght"),
+            value: 650.0,
+        }],
+    );
+    let foreign_outlines = sofel_outline::Outlines::new(glyf_font.instance(&foreign_loc));
+    let mut target_norm =
+        Location::from_normalized_2_14(&glyf_font, foreign_loc.coords_normalized());
+    target_norm.prepare(&glyf_font);
+    let target_outlines = sofel_outline::Outlines::new(glyf_font.instance(&target_norm));
+    let mut s_foreign = Scratch::default();
+    let mut s_target = Scratch::default();
+    assert_eq!(
+        foreign_outlines.load(GlyphId(1), Scale::Unscaled, &mut s_foreign),
+        target_outlines.load(GlyphId(1), Scale::Unscaled, &mut s_target)
+    );
+    assert_eq!(s_foreign.points(), s_target.points());
+    assert_eq!(
+        foreign_outlines.glyph_extents(GlyphId(1)),
+        target_outlines.glyph_extents(GlyphId(1))
+    );
+
+    // CFF2: unprepared vs prepared must match on repeated loads and glyph_extents.
+    let mut cff2_prep_loc = Location::new(
+        &other_font,
+        None,
+        &[Variation {
+            tag: Tag::new(b"wght"),
+            value: 650.0,
+        }],
+    );
+    let cff2_raw_loc = cff2_prep_loc.clone();
+    cff2_prep_loc.prepare(&other_font);
+    let cff2_raw = sofel_outline::Outlines::new(other_font.instance(&cff2_raw_loc));
+    let cff2_prep = sofel_outline::Outlines::new(other_font.instance(&cff2_prep_loc));
+    let mut c_raw = Scratch::default();
+    let mut c_prep = Scratch::default();
+    assert_eq!(
+        cff2_raw.load(GlyphId(1), Scale::Unscaled, &mut c_raw),
+        cff2_prep.load(GlyphId(1), Scale::Unscaled, &mut c_prep)
+    );
+    assert_eq!(c_raw.points(), c_prep.points());
+    assert_eq!(
+        cff2_raw.glyph_extents(GlyphId(1)),
+        cff2_prep.glyph_extents(GlyphId(1))
+    );
+}

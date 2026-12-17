@@ -208,7 +208,15 @@ impl<'data, 'loc, 'source> HbExtents<'data, 'loc, 'source> {
     /// [`HbExtents::glyph_extents`] at `scale` (HarfBuzz's
     /// `scale_glyph_extents` of the unscaled box).
     pub fn scaled_glyph_extents(&self, glyph: GlyphId, scale: &HbScale) -> Option<GlyphExtents> {
-        let instance = self.font.instance(self.location);
+        self.scaled_glyph_extents_with(glyph, scale, self.font.instance(self.location))
+    }
+
+    pub(crate) fn scaled_glyph_extents_with(
+        &self,
+        glyph: GlyphId,
+        scale: &HbScale,
+        instance: Instance<'_, '_, '_, '_>,
+    ) -> Option<GlyphExtents> {
         if let Some(e) = instance
             .glyf_extents(glyph)
             .map(|e| scale.scale_glyph_extents(e))

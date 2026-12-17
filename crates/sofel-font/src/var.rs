@@ -57,6 +57,9 @@ impl StoreKind {
     const fn index(self) -> usize {
         self as usize
     }
+    const fn mask(self) -> u8 {
+        1u8.wrapping_shl(self as u32)
+    }
 }
 
 fn variation_store<'a>(font: &Font<'a>, kind: StoreKind) -> Option<ItemVariationStore<'a>> {
@@ -626,6 +629,8 @@ pub struct Location<'data> {
     ft_scalars: [Option<StoreScalars<i32>>; STORE_COUNT],
     gvar_hb: Vec<f32>,
     gvar_ft: Vec<i32>,
+    prepared_stores: u8,
+    gvar_prepared: bool,
 }
 
 impl Location<'static> {
@@ -647,6 +652,8 @@ impl Location<'static> {
             ft_scalars: [const { None }; STORE_COUNT],
             gvar_hb: Vec::new(),
             gvar_ft: Vec::new(),
+            prepared_stores: 0,
+            gvar_prepared: false,
         };
         &DEFAULT
     }
@@ -913,33 +920,8 @@ impl<'data> Location<'data> {
             data: font.sfnt.file(),
             face_index: font.face_index,
         });
-        let hb_scalars = core::array::from_fn(|index| {
-            StoreKind::ALL
-                .get(index)
-                .and_then(|kind| variation_store(font, *kind))
-                .map(|store| StoreScalars::from_store::<HbF32>(&store, &hb_coords, true))
-        });
-        let ft_scalars = core::array::from_fn(|index| {
-            StoreKind::ALL
-                .get(index)
-                .and_then(|kind| variation_store(font, *kind))
-                .map(|store| StoreScalars::from_store::<Ft>(&store, &ft_coords, supplied))
-        });
         let hb_nonzero = hb_coords.iter().any(|c| *c != 0);
         let ft_default = ft_coords.iter().all(|c| c.0 == 0);
-        let gvar = gvar::table(font);
-        let gvar_hb = gvar
-            .as_ref()
-            .map(|table| gvar::shared_hb(table, &hb_coords))
-            .unwrap_or_default();
-        let gvar_ft = gvar
-            .as_ref()
-            .filter(|_| supplied)
-            .map(|table| {
-                let coords: Vec<i32> = ft_coords.iter().map(|coord| coord.0).collect();
-                gvar::shared_ft(table, &coords)
-            })
-            .unwrap_or_default();
         Self {
             hb_coords,
             hb_design: Vec::new(),
@@ -951,11 +933,148 @@ impl<'data> Location<'data> {
             ft_coords_supplied: supplied,
             ft_error: None,
             source,
-            hb_scalars,
-            ft_scalars,
-            gvar_hb,
-            gvar_ft,
+            hb_scalars: [const { None }; STORE_COUNT],
+            ft_scalars: [const { None }; STORE_COUNT],
+            gvar_hb: Vec::new(),
+            gvar_ft: Vec::new(),
+            prepared_stores: 0,
+            gvar_prepared: false,
         }
+    }
+
+    fn matches_source(&self, font: &Font<'_>) -> bool {
+        self.source
+            .is_some_and(|source| source.matches(font.sfnt.file(), font.face_index))
+    }
+
+    /// Whether `kind`'s Variation Store scalars have been prepared for `font`.
+    pub fn is_store_prepared(&self, font: &Font<'_>, kind: StoreKind) -> bool {
+        self.matches_source(font) && (self.prepared_stores & kind.mask() != 0)
+    }
+
+    /// Whether shared `gvar` tuple scalars have been prepared for `font`.
+    pub fn is_gvar_prepared(&self, font: &Font<'_>) -> bool {
+        self.matches_source(font) && self.gvar_prepared
+    }
+
+    /// Clone this location's coordinates and state bound to `font` with empty caches.
+    pub fn clone_for_font<'f>(&self, font: &Font<'f>) -> Location<'f> {
+        Location {
+            hb_coords: self.hb_coords.clone(),
+            hb_design: self.hb_design.clone(),
+            ft_coords: self.ft_coords.clone(),
+            ft_design: self.ft_design.clone(),
+            named_instance: self.named_instance,
+            hb_nonzero: self.hb_nonzero,
+            ft_default: self.ft_default,
+            ft_coords_supplied: self.ft_coords_supplied,
+            ft_error: self.ft_error,
+            source: Some(SourceFont {
+                data: font.sfnt.file(),
+                face_index: font.face_index,
+            }),
+            hb_scalars: [const { None }; STORE_COUNT],
+            ft_scalars: [const { None }; STORE_COUNT],
+            gvar_hb: Vec::new(),
+            gvar_ft: Vec::new(),
+            prepared_stores: 0,
+            gvar_prepared: false,
+        }
+    }
+
+    fn prepare_store_with(
+        &mut self,
+        font: &Font<'_>,
+        kind: StoreKind,
+        store: Option<ItemVariationStore<'_>>,
+    ) {
+        if !self.matches_source(font) {
+            return;
+        }
+        let mask = kind.mask();
+        if self.prepared_stores & mask != 0 {
+            return;
+        }
+        let index = kind.index();
+        let (hb, ft) = if let Some(store) = store {
+            (
+                Some(StoreScalars::from_store::<HbF32>(
+                    &store,
+                    &self.hb_coords,
+                    true,
+                )),
+                Some(StoreScalars::from_store::<Ft>(
+                    &store,
+                    &self.ft_coords,
+                    self.ft_coords_supplied,
+                )),
+            )
+        } else {
+            (None, None)
+        };
+        if let Some(slot) = self.hb_scalars.get_mut(index) {
+            *slot = hb;
+        }
+        if let Some(slot) = self.ft_scalars.get_mut(index) {
+            *slot = ft;
+        }
+        self.prepared_stores |= mask;
+    }
+
+    /// Precompute region scalars for `kind` on `font`.
+    /// Does nothing when already prepared for `kind` or when `font` is not this location's source.
+    pub fn prepare_store(&mut self, font: &Font<'_>, kind: StoreKind) {
+        if !self.matches_source(font) || self.prepared_stores & kind.mask() != 0 {
+            return;
+        }
+        let store = variation_store(font, kind);
+        self.prepare_store_with(font, kind, store);
+    }
+
+    /// Precompute `CFF2` region scalars from an already-parsed `Cff` table.
+    pub fn prepare_cff2(&mut self, font: &Font<'_>, cff: &Cff<'_>) {
+        if !self.matches_source(font) || self.prepared_stores & StoreKind::Cff2.mask() != 0 {
+            return;
+        }
+        let store = cff.variation_store();
+        self.prepare_store_with(font, StoreKind::Cff2, store);
+    }
+
+    /// Precompute shared `gvar` tuple scalars for `font`.
+    /// Does nothing when already prepared or when `font` is not this location's source.
+    pub fn prepare_gvar(&mut self, font: &Font<'_>) {
+        if !self.matches_source(font) || self.gvar_prepared {
+            return;
+        }
+        let gvar = gvar::table(font);
+        self.gvar_hb = gvar
+            .as_ref()
+            .filter(|_| self.hb_nonzero)
+            .map(|table| gvar::shared_hb(table, &self.hb_coords))
+            .unwrap_or_default();
+        self.gvar_ft = gvar
+            .as_ref()
+            .filter(|_| {
+                self.ft_error.is_none()
+                    && self.ft_coords_supplied
+                    && self.ft_coords.iter().any(|coord| coord.0 != 0)
+            })
+            .map(|table| gvar::shared_ft_fixed(table, &self.ft_coords))
+            .unwrap_or_default();
+        self.gvar_prepared = true;
+    }
+
+    /// Precompute all Variation Store scalars (`HVAR`, `VVAR`, `MVAR`, `GDEF`,
+    /// `BASE`, `COLR`, `CFF2`) and shared `gvar` tuple scalars for `font`.
+    /// Does nothing when `font` is not this location's source.
+    pub fn prepare(&mut self, font: &Font<'_>) {
+        if !self.matches_source(font) {
+            return;
+        }
+        for kind in StoreKind::ALL {
+            self.prepare_store(font, kind);
+        }
+        self.prepare_gvar(font);
     }
 
     /// FreeType's coordinate-setting error, when that side rejected this location.
@@ -1323,10 +1442,10 @@ impl<'font, 'data, 'loc, 'source> Instance<'font, 'data, 'loc, 'source> {
         if !self.font.metrics.has_data() || !self.location.hb_nonzero {
             return base;
         }
-        let Some(hvar) = self
+        let Some((hvar_bytes, hvar)) = self
             .font
             .table(Tag::new(b"HVAR"))
-            .and_then(|data| Hvar::new(data).ok())
+            .and_then(|data| Some((data, Hvar::new(data).ok()?)))
         else {
             let Some(phantoms) = crate::hb_glyf::phantoms(*self, glyph, scratch) else {
                 return base;
@@ -1339,18 +1458,23 @@ impl<'font, 'data, 'loc, 'source> Instance<'font, 'data, 'loc, 'source> {
             glyph,
             base,
             StoreKind::Hvar,
+            hvar_bytes,
             hvar.advance_map(),
             hvar.store(),
+            Some(&mut scratch.cache.hvar),
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn advance_with_delta(
         &self,
         glyph: GlyphId,
         base: u32,
         kind: StoreKind,
+        table_bytes: &[u8],
         map: Result<Option<DeltaSetIndexMap<'_>>, ReadError>,
         store: Result<ItemVariationStore<'_>, ReadError>,
+        cache: Option<&mut StoreCacheEntry<i32, f32>>,
     ) -> u32 {
         let index = match map {
             Ok(Some(map)) => map.map(glyph.0),
@@ -1361,7 +1485,16 @@ impl<'font, 'data, 'loc, 'source> Instance<'font, 'data, 'loc, 'source> {
         let inner = u16::try_from(index & 0xffff).unwrap_or(0);
         let delta = store
             .ok()
-            .map(|store| self.item_delta_from_store::<HbF32>(kind, &store, outer, inner))
+            .map(|store| {
+                self.item_delta_from_store_cached::<HbF32>(
+                    kind,
+                    table_bytes,
+                    &store,
+                    outer,
+                    inner,
+                    cache,
+                )
+            })
             .unwrap_or(0.0);
         // HarfBuzz's `_hb_roundf(float)` returns float, so the unsigned
         // advance and rounded delta are added in float precision.
@@ -1449,29 +1582,28 @@ impl<'font, 'data, 'loc, 'source> Instance<'font, 'data, 'loc, 'source> {
                 .advance(glyph, self.font.hb_units_per_em()),
         );
         let advance = if self.location.hb_nonzero {
-            self.font
+            if let Some((vvar_bytes, vvar)) = self
+                .font
                 .table(Tag::new(b"VVAR"))
-                .and_then(|data| Vvar::new(data).ok())
-                .map_or_else(
-                    || {
-                        let Some(phantoms) = crate::hb_glyf::phantoms(*self, glyph, scratch) else {
-                            return base;
-                        };
-                        let value = hb_roundf32(phantoms[2].y - phantoms[3].y);
-                        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-                        let result = value.clamp(0.0, f64::from(u32::MAX)) as u32;
-                        result
-                    },
-                    |vvar| {
-                        self.advance_with_delta(
-                            glyph,
-                            base,
-                            StoreKind::Vvar,
-                            vvar.advance_map(),
-                            vvar.store(),
-                        )
-                    },
+                .and_then(|data| Some((data, Vvar::new(data).ok()?)))
+            {
+                self.advance_with_delta(
+                    glyph,
+                    base,
+                    StoreKind::Vvar,
+                    vvar_bytes,
+                    vvar.advance_map(),
+                    vvar.store(),
+                    Some(&mut scratch.cache.vvar),
                 )
+            } else {
+                crate::hb_glyf::phantoms(*self, glyph, scratch).map_or(base, |phantoms| {
+                    let value = hb_roundf32(phantoms[2].y - phantoms[3].y);
+                    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                    let result = value.clamp(0.0, f64::from(u32::MAX)) as u32;
+                    result
+                })
+            }
         } else {
             base
         };
@@ -1536,21 +1668,31 @@ impl<'font, 'data, 'loc, 'source> Instance<'font, 'data, 'loc, 'source> {
     ) -> (i32, i32) {
         #[allow(clippy::cast_possible_wrap)]
         // HarfBuzz passes its unsigned advance as hb_position_t.
-        let advance = self.advance(glyph) as i32;
+        let advance = self.advance_with_scratch(glyph, scratch) as i32;
         let x = scale.em_scale_x(advance) / 2;
         if let Some(vorg) = self.font.vorg {
             let base = f32::from(vorg.y_origin(glyph));
             let delta = if self.location.hb_nonzero {
                 self.font
                     .table(Tag::new(b"VVAR"))
-                    .and_then(|data| Vvar::new(data).ok())
-                    .and_then(|vvar| vvar.vorg_map().ok().flatten())
-                    .map_or(0.0, |map| {
+                    .and_then(|data| Some((data, Vvar::new(data).ok()?)))
+                    .and_then(|(vvar_bytes, vvar)| {
+                        let map = vvar.vorg_map().ok().flatten()?;
+                        let store = vvar.store().ok()?;
+                        Some((vvar_bytes, map, store))
+                    })
+                    .map_or(0.0, |(vvar_bytes, map, store)| {
                         let index = map.map(glyph.0);
                         let outer = u16::try_from(index >> 16).unwrap_or(0);
                         let inner = u16::try_from(index & 0xffff).unwrap_or(0);
-                        self.item_delta::<HbF32>(StoreKind::Vvar, outer, inner)
-                            .unwrap_or(0.0)
+                        self.item_delta_from_store_cached::<HbF32>(
+                            StoreKind::Vvar,
+                            vvar_bytes,
+                            &store,
+                            outer,
+                            inner,
+                            Some(&mut scratch.cache.vvar),
+                        )
                     })
             } else {
                 0.0
@@ -1791,25 +1933,33 @@ impl<'font, 'data, 'loc, 'source> Instance<'font, 'data, 'loc, 'source> {
     ) -> Option<u16> {
         if self.font.glyf.is_some() && !self.location.ft_default() && self.ft_hvar_supported() {
             let source = crate::ft_glyf::metrics_source_glyph(*self, glyph)?;
-            return self.ft_h_advance_before_gvar(source);
+            return self.ft_h_advance_before_gvar_cached(source, Some(&mut scratch.cache.hvar));
         }
         if self.font.glyf.is_some() && !self.location.ft_default() {
             return crate::ft_glyf::advances(*self, glyph, scratch)?.0;
         }
-        self.ft_h_advance_before_gvar(glyph)
+        self.ft_h_advance_before_gvar_cached(glyph, Some(&mut scratch.cache.hvar))
     }
 
     /// Horizontal metric used to initialize the outline's gvar phantom points.
     #[doc(hidden)]
     pub fn ft_h_advance_before_gvar(&self, glyph: GlyphId) -> Option<u16> {
+        self.ft_h_advance_before_gvar_cached(glyph, None)
+    }
+
+    pub(crate) fn ft_h_advance_before_gvar_cached(
+        &self,
+        glyph: GlyphId,
+        cache: Option<&mut StoreCacheEntry<Fixed, i32>>,
+    ) -> Option<u16> {
         let base = self.font.ft_h_advance_default(glyph)?;
         if self.location.ft_default() {
             return Some(base);
         }
-        let Some(hvar) = self
+        let Some((hvar_bytes, hvar)) = self
             .font
             .table(Tag::new(b"HVAR"))
-            .and_then(|data| Hvar::new(data).ok())
+            .and_then(|data| Some((data, Hvar::new(data).ok()?)))
         else {
             return Some(base);
         };
@@ -1820,8 +1970,19 @@ impl<'font, 'data, 'loc, 'source> Instance<'font, 'data, 'loc, 'source> {
         };
         let outer = u16::try_from(index >> 16).unwrap_or(0);
         let inner = u16::try_from(index & 0xffff).unwrap_or(0);
-        let delta = self
-            .item_delta::<Ft>(StoreKind::Hvar, outer, inner)
+        let delta = hvar
+            .store()
+            .ok()
+            .map(|store| {
+                self.item_delta_from_store_cached::<Ft>(
+                    StoreKind::Hvar,
+                    hvar_bytes,
+                    &store,
+                    outer,
+                    inner,
+                    cache,
+                )
+            })
             .unwrap_or(0);
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         // `tt_face_get_metrics` stores the adjusted FT_Int as FT_UShort.
@@ -1889,14 +2050,29 @@ impl<'font, 'data, 'loc, 'source> Instance<'font, 'data, 'loc, 'source> {
     }
 
     pub(crate) fn ft_mvar_delta(&self, tag: Tag) -> i16 {
-        let record = self
-            .font
-            .table(Tag::new(b"MVAR"))
-            .and_then(|data| Mvar::new(data).ok())
-            .and_then(|mvar| mvar.find(tag));
-        let value = record.map_or(0, |record| {
-            self.item_delta::<Ft>(StoreKind::Mvar, record.outer, record.inner)
-                .unwrap_or(0)
+        self.ft_mvar_delta_cached(tag, None)
+    }
+
+    pub(crate) fn ft_mvar_delta_cached(
+        &self,
+        tag: Tag,
+        cache: Option<&mut StoreCacheEntry<Fixed, i32>>,
+    ) -> i16 {
+        let found = self.font.table(Tag::new(b"MVAR")).and_then(|data| {
+            let mvar = Mvar::new(data).ok()?;
+            let record = mvar.find(tag)?;
+            let store = mvar.store().ok()?;
+            Some((data, store, record))
+        });
+        let value = found.map_or(0, |(mvar_bytes, store, record)| {
+            self.item_delta_from_store_cached::<Ft>(
+                StoreKind::Mvar,
+                mvar_bytes,
+                &store,
+                record.outer,
+                record.inner,
+                cache,
+            )
         });
         #[allow(clippy::cast_possible_truncation)]
         // FreeType stores each adjusted value as FT_Short.
@@ -1917,7 +2093,11 @@ impl<'font, 'data, 'loc, 'source> Instance<'font, 'data, 'loc, 'source> {
     ) -> Option<u16> {
         if self.font.glyf.is_some() && !self.location.ft_default() && self.ft_vvar_supported() {
             let source = crate::ft_glyf::metrics_source_glyph(*self, glyph)?;
-            return self.ft_v_advance_before_gvar(source);
+            return self.ft_v_advance_before_gvar_cached(
+                source,
+                Some(&mut scratch.cache.vvar),
+                Some(&mut scratch.cache.mvar),
+            );
         }
         if self.font.glyf.is_some()
             && self.font.ft_vertical().is_some()
@@ -1925,7 +2105,11 @@ impl<'font, 'data, 'loc, 'source> Instance<'font, 'data, 'loc, 'source> {
         {
             return crate::ft_glyf::advances(*self, glyph, scratch)?.1;
         }
-        self.ft_v_advance_before_gvar(glyph)
+        self.ft_v_advance_before_gvar_cached(
+            glyph,
+            Some(&mut scratch.cache.vvar),
+            Some(&mut scratch.cache.mvar),
+        )
     }
 
     pub(crate) fn ft_hvar_supported(&self) -> bool {
@@ -1945,10 +2129,20 @@ impl<'font, 'data, 'loc, 'source> Instance<'font, 'data, 'loc, 'source> {
     /// Vertical metric used to initialize the outline's gvar phantom points.
     #[doc(hidden)]
     pub fn ft_v_advance_before_gvar(&self, glyph: GlyphId) -> Option<u16> {
+        self.ft_v_advance_before_gvar_cached(glyph, None, None)
+    }
+
+    pub(crate) fn ft_v_advance_before_gvar_cached(
+        &self,
+        glyph: GlyphId,
+        vvar_cache: Option<&mut StoreCacheEntry<Fixed, i32>>,
+        mvar_cache: Option<&mut StoreCacheEntry<Fixed, i32>>,
+    ) -> Option<u16> {
         let base = self.font.ft_v_advance_default(glyph)?;
         if self.font.ft_vertical().is_none() {
-            let ascender = self.ft_mvar_delta(Tag::new(b"hasc"));
-            let descender = self.ft_mvar_delta(Tag::new(b"hdsc"));
+            let mut mvar_cache = mvar_cache;
+            let ascender = self.ft_mvar_delta_cached(Tag::new(b"hasc"), mvar_cache.as_deref_mut());
+            let descender = self.ft_mvar_delta_cached(Tag::new(b"hdsc"), mvar_cache);
             let adjusted = i32::from(base)
                 .wrapping_add(i32::from(ascender))
                 .wrapping_sub(i32::from(descender));
@@ -1958,8 +2152,8 @@ impl<'font, 'data, 'loc, 'source> Instance<'font, 'data, 'loc, 'source> {
         let vvar = self
             .font
             .table(Tag::new(b"VVAR"))
-            .and_then(|data| Vvar::new(data).ok());
-        let Some(vvar) = vvar else {
+            .and_then(|data| Some((data, Vvar::new(data).ok()?)));
+        let Some((vvar_bytes, vvar)) = vvar else {
             return Some(base);
         };
         let index = match vvar.advance_map() {
@@ -1969,8 +2163,19 @@ impl<'font, 'data, 'loc, 'source> Instance<'font, 'data, 'loc, 'source> {
         };
         let outer = u16::try_from(index >> 16).unwrap_or(0);
         let inner = u16::try_from(index & 0xffff).unwrap_or(0);
-        let delta = self
-            .item_delta::<Ft>(StoreKind::Vvar, outer, inner)
+        let delta = vvar
+            .store()
+            .ok()
+            .map(|store| {
+                self.item_delta_from_store_cached::<Ft>(
+                    StoreKind::Vvar,
+                    vvar_bytes,
+                    &store,
+                    outer,
+                    inner,
+                    vvar_cache,
+                )
+            })
             .unwrap_or(0);
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let advance = i32::from(base).wrapping_add(delta) as u16;
@@ -2113,11 +2318,36 @@ impl<'font, 'data, 'loc, 'source> Instance<'font, 'data, 'loc, 'source> {
         outer: u16,
         inner: u16,
     ) -> A::Delta {
+        self.item_delta_from_store_cached::<A>(kind, &[], store, outer, inner, None)
+    }
+
+    pub(crate) fn item_delta_from_store_cached<A: Arith>(
+        &self,
+        kind: StoreKind,
+        table_bytes: &[u8],
+        store: &ItemVariationStore<'_>,
+        outer: u16,
+        inner: u16,
+        cache: Option<&mut StoreCacheEntry<A::Coord, A::Scalar>>,
+    ) -> A::Delta {
+        if A::checks_ft_error() && self.location.ft_error.is_some() {
+            return A::finish(A::zero());
+        }
         let same = self
             .location
             .source
             .is_some_and(|source| source.matches(self.font.sfnt.file(), self.font.face_index));
         if same && let Some(cached) = A::cached(self.location, kind) {
+            return item_delta::<A>(store, cached, outer, inner);
+        }
+        if let Some(cache) = cache {
+            let cached = cache.resolve::<A>(
+                self.font,
+                table_bytes,
+                store,
+                A::coords(self.location),
+                A::supplied(self.location),
+            );
             return item_delta::<A>(store, cached, outer, inner);
         }
         let live = OnTheFly::<A>::new(store, A::coords(self.location), A::supplied(self.location));
@@ -2152,7 +2382,7 @@ mod sealed {
 /// Arithmetic policy for ItemVariationStore regions and delta rows.
 pub trait Arith: sealed::Sealed {
     /// Normalized coordinate type.
-    type Coord: Copy + Default;
+    type Coord: Copy + Default + PartialEq;
     /// Region scalar type.
     type Scalar: Copy + Default + PartialEq;
     /// Delta accumulation type.
@@ -2363,10 +2593,81 @@ impl Arith for Ft {
 }
 
 /// Dense region scalars, stored once per ItemVariationStore and location.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct StoreScalars<S> {
     regions: Vec<S>,
     all_zero: bool,
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct ScratchKey<C> {
+    active: bool,
+    file_ptr: usize,
+    file_len: usize,
+    face_index: u32,
+    table_ptr: usize,
+    table_len: usize,
+    supplied: bool,
+    coords: Vec<C>,
+}
+
+impl<C: Copy + PartialEq> ScratchKey<C> {
+    pub(crate) fn update_if_miss(
+        &mut self,
+        font: &Font<'_>,
+        table_bytes: &[u8],
+        supplied: bool,
+        coords: &[C],
+    ) -> bool {
+        let file = font.sfnt.file();
+        let file_ptr = file.as_ptr().addr();
+        let file_len = file.len();
+        let table_ptr = table_bytes.as_ptr().addr();
+        let table_len = table_bytes.len();
+        if self.active
+            && self.file_ptr == file_ptr
+            && self.file_len == file_len
+            && self.face_index == font.face_index
+            && self.table_ptr == table_ptr
+            && self.table_len == table_len
+            && self.supplied == supplied
+            && self.coords.as_slice() == coords
+        {
+            return false;
+        }
+        self.active = true;
+        self.file_ptr = file_ptr;
+        self.file_len = file_len;
+        self.face_index = font.face_index;
+        self.table_ptr = table_ptr;
+        self.table_len = table_len;
+        self.supplied = supplied;
+        self.coords.clear();
+        self.coords.extend_from_slice(coords);
+        true
+    }
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct StoreCacheEntry<C, S> {
+    key: ScratchKey<C>,
+    scalars: StoreScalars<S>,
+}
+
+impl<C: Copy + PartialEq, S: Copy + Default + PartialEq> StoreCacheEntry<C, S> {
+    pub(crate) fn resolve<A: Arith<Coord = C, Scalar = S>>(
+        &mut self,
+        font: &Font<'_>,
+        table_bytes: &[u8],
+        store: &ItemVariationStore<'_>,
+        coords: &[C],
+        supplied: bool,
+    ) -> &StoreScalars<S> {
+        if self.key.update_if_miss(font, table_bytes, supplied, coords) {
+            self.scalars = StoreScalars::from_store::<A>(store, coords, supplied);
+        }
+        &self.scalars
+    }
 }
 
 impl<S: Copy + Default + PartialEq> StoreScalars<S> {
@@ -2462,11 +2763,7 @@ impl<A: Arith> ScalarSource<A::Scalar> for OnTheFly<'_, '_, A> {
         region_scalar::<A>(self.store.region(region), self.coords, self.supplied)
     }
     fn all_zero(&self) -> bool {
-        !self.supplied
-            || (0..self.store.region_count()).all(|region| {
-                region_scalar::<A>(self.store.region(region), self.coords, true)
-                    == A::Scalar::default()
-            })
+        !self.supplied || self.store.region_count() == 0
     }
 }
 
@@ -2758,5 +3055,96 @@ mod tests {
         assert!(!source.matches(&data, 0));
         assert!(!source.matches(&data[..3], 1));
         assert!(!source.matches(&copy, 1));
+    }
+
+    #[test]
+    #[allow(clippy::arithmetic_side_effects, clippy::cast_possible_truncation)]
+    fn adr0248_i1_on_the_fly_all_zero_boundaries() {
+        let build_store = |regions: &[(i16, i16, i16)], deltas: &[(u16, i16)]| -> Vec<u8> {
+            let data_offset = 12usize;
+            let region_list_offset = 12 + 6 + deltas.len() * 3;
+            let mut out = Vec::new();
+            out.extend_from_slice(&1u16.to_be_bytes());
+            out.extend_from_slice(&(region_list_offset as u32).to_be_bytes());
+            out.extend_from_slice(&1u16.to_be_bytes());
+            out.extend_from_slice(&(data_offset as u32).to_be_bytes());
+            // ItemVariationData (outer = 0, item_count = 1, short_delta_count = 0)
+            out.extend_from_slice(&1u16.to_be_bytes());
+            out.extend_from_slice(&0u16.to_be_bytes());
+            out.extend_from_slice(&(deltas.len() as u16).to_be_bytes());
+            for (region_idx, _) in deltas {
+                out.extend_from_slice(&region_idx.to_be_bytes());
+            }
+            for (_, delta) in deltas {
+                out.extend_from_slice(&i8::try_from(*delta).unwrap().to_be_bytes());
+            }
+            while out.len() < region_list_offset {
+                out.push(0);
+            }
+            // RegionList: axis_count = 1
+            out.extend_from_slice(&1u16.to_be_bytes());
+            out.extend_from_slice(&(regions.len() as u16).to_be_bytes());
+            for &(start, peak, end) in regions {
+                out.extend_from_slice(&start.to_be_bytes());
+                out.extend_from_slice(&peak.to_be_bytes());
+                out.extend_from_slice(&end.to_be_bytes());
+            }
+            out
+        };
+
+        // Case 1: MVAR peak == 0 region evaluates to 1 even at coords = &[0] / &[] when supplied = true.
+        let mvar_bytes = build_store(&[(0, 0, 0)], &[(0, 42)]);
+        let mvar_view = ItemVariationStore::new(&mvar_bytes).unwrap();
+        compare_sources::<HbF32>(&mvar_view, &[0], true, 0, 0);
+        compare_sources::<HbF32>(&mvar_view, &[], true, 0, 0);
+        compare_sources::<HbF32>(&mvar_view, &[], false, 0, 0);
+        compare_sources::<Ft>(&mvar_view, &[Fixed(0)], true, 0, 0);
+        compare_sources::<Ft>(&mvar_view, &[], false, 0, 0);
+        assert_eq!(
+            item_delta::<HbF32>(
+                &mvar_view,
+                &OnTheFly::<HbF32>::new(&mvar_view, &[0], true),
+                0,
+                0
+            ),
+            42.0
+        );
+        assert_eq!(
+            item_delta::<HbF32>(
+                &mvar_view,
+                &OnTheFly::<HbF32>::new(&mvar_view, &[], false),
+                0,
+                0
+            ),
+            0.0
+        );
+
+        // Case 2: Invalid FT region (start > peak) resets peak=0 in ft_fold -> scalar=1 at coord=0.
+        let invalid_ft_bytes = build_store(&[(0x2000, 0x1000, 0x4000)], &[(0, 17)]);
+        let invalid_ft_view = ItemVariationStore::new(&invalid_ft_bytes).unwrap();
+        compare_sources::<Ft>(&invalid_ft_view, &[Fixed(0)], true, 0, 0);
+        compare_sources::<Ft>(&invalid_ft_view, &[Fixed(0)], false, 0, 0);
+        assert_eq!(
+            item_delta::<Ft>(
+                &invalid_ft_view,
+                &OnTheFly::<Ft>::new(&invalid_ft_view, &[Fixed(0)], true),
+                0,
+                0
+            ),
+            17
+        );
+
+        // Case 3: Empty RegionList (region_count == 0) with corrupt region index returns 0.
+        let empty_regions_bytes = build_store(&[], &[(0, 99)]);
+        let empty_view = ItemVariationStore::new(&empty_regions_bytes).unwrap();
+        compare_sources::<HbF32>(&empty_view, &[0x4000], true, 0, 0);
+        compare_sources::<Ft>(&empty_view, &[Fixed(0x10000)], true, 0, 0);
+
+        // Case 4: Mixed active and zero regions.
+        let mixed_bytes = build_store(&[(0, 0x4000, 0x4000), (-0x4000, -0x4000, 0)], &[(1, -12)]);
+        let mixed_view = ItemVariationStore::new(&mixed_bytes).unwrap();
+        compare_sources::<HbF32>(&mixed_view, &[0x4000], true, 0, 0);
+        compare_sources::<HbF32>(&mixed_view, &[-0x2000], true, 0, 0);
+        compare_sources::<Ft>(&mixed_view, &[Fixed(-0x8000)], true, 0, 0);
     }
 }
