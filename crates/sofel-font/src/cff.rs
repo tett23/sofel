@@ -13,6 +13,8 @@
 //! (C) 1996-2026 by David Turner, Robert Wilhelm, and Werner Lemberg. Used
 //! under the FreeType License (FTL); see THIRD_PARTY_NOTICES.md.
 
+use alloc::vec;
+use alloc::vec::Vec;
 use core::fmt;
 
 use sofel_read::be::{self, to_usize};
@@ -1128,6 +1130,123 @@ fn cut(s: &[u8]) -> &[u8] {
 }
 
 static ZEROS: [i32; 64] = [0; 64];
+
+#[derive(Clone, Debug)]
+enum FdLookup<'a> {
+    SingleZero,
+    Format0(&'a [u8]),
+    Dense(Vec<u8>),
+    Fallback(Option<FdSelect<'a>>),
+}
+
+impl<'a> FdLookup<'a> {
+    fn build(cff: &Cff<'a>) -> Self {
+        if cff.fd_array.is_none() {
+            return Self::SingleZero;
+        }
+        let Some(select) = cff.fd_select else {
+            return Self::SingleZero;
+        };
+        match select {
+            FdSelect::Format0(bytes) => Self::Format0(bytes),
+            FdSelect::Format3(_) => {
+                let n = select.len();
+                let Some((mut first, _)) = select.range(0) else {
+                    return Self::Fallback(Some(select));
+                };
+                let dense_len = to_usize(cff.num_glyphs().min(65536));
+                let mut dense = vec![0u8; dense_len];
+                for i in 0..n {
+                    let Some((_, fd)) = select.range(i) else {
+                        return Self::Fallback(Some(select));
+                    };
+                    let limit = select.range(i.saturating_add(1)).map_or(0, |r| r.0);
+                    if limit < first {
+                        return Self::Fallback(Some(select));
+                    }
+                    let lo = to_usize(first).min(dense_len);
+                    let hi = to_usize(limit).min(dense_len);
+                    if let Some(slice) = dense.get_mut(lo..hi) {
+                        slice.fill(u8::try_from(fd & 0xFF).unwrap_or(0));
+                    }
+                    first = limit;
+                }
+                Self::Dense(dense)
+            }
+            FdSelect::Format4(_) => Self::Fallback(Some(select)),
+        }
+    }
+
+    #[inline]
+    fn fd(&self, glyph: u32) -> u32 {
+        match self {
+            Self::SingleZero => 0,
+            Self::Format0(bytes) => u32::from(bytes.get(to_usize(glyph)).copied().unwrap_or(0)),
+            Self::Dense(dense) => u32::from(dense.get(to_usize(glyph)).copied().unwrap_or(0)),
+            Self::Fallback(select) => select.map_or(0, |s| u32::from(s.fd(glyph) & 0xFF)),
+        }
+    }
+}
+
+/// Immutable cached CFF / CFF2 subfonts, Private DICTs, Local Subrs, and FDSelect lookup (ADR 0254).
+#[derive(Clone, Debug)]
+pub struct CffAccel<'a> {
+    cff: Cff<'a>,
+    fd_lookup: FdLookup<'a>,
+    subfonts: Vec<Option<Subfont<'a>>>,
+    cached_ft_coords: Vec<i32>,
+}
+
+impl<'a> CffAccel<'a> {
+    /// Pre-resolve all subfonts and `FDSelect` for `cff` at its default blend.
+    pub fn new(cff: Cff<'a>) -> Self {
+        Self::new_with_blend(cff, &cff.default_blend(), &[])
+    }
+
+    /// Pre-resolve all subfonts and `FDSelect` for `cff` at `blend` and `ft_coords`.
+    pub fn new_with_blend(cff: Cff<'a>, blend: &dyn BlendWeights, ft_coords: &[i32]) -> Self {
+        let fd_count = cff.fd_array.map_or(1, |fda| fda.len().min(256));
+        let mut subfonts = Vec::with_capacity(to_usize(fd_count));
+        for fd in 0..fd_count {
+            subfonts.push(cff.subfont_of_with_blend(fd, blend));
+        }
+        Self {
+            fd_lookup: FdLookup::build(&cff),
+            cff,
+            subfonts,
+            cached_ft_coords: ft_coords.to_vec(),
+        }
+    }
+
+    /// Pre-resolve all subfonts and `FDSelect` for `cff` at `instance`'s location.
+    pub fn new_with_instance(cff: Cff<'a>, instance: crate::var::Instance<'_, 'a, '_, '_>) -> Self {
+        let blend = instance.ft_blend_weights(&cff);
+        let ft_coords: Vec<i32> = instance.location().ft_coords().iter().map(|c| c.0).collect();
+        Self::new_with_blend(cff, &blend, &ft_coords)
+    }
+
+    /// The underlying opened [`Cff`] view.
+    #[inline]
+    pub fn cff(&self) -> &Cff<'a> {
+        &self.cff
+    }
+
+    /// The FreeType normalized coordinates cached in this accelerator.
+    #[inline]
+    pub fn cached_ft_coords(&self) -> &[i32] {
+        &self.cached_ft_coords
+    }
+
+    /// Pre-resolved subfont of `glyph`, matching [`Cff::subfont_with_blend`].
+    #[inline]
+    pub fn subfont(&self, glyph: GlyphId) -> Option<&Subfont<'a>> {
+        if glyph.0 >= self.cff.num_glyphs() {
+            return None;
+        }
+        let fd = to_usize(self.fd_lookup.fd(glyph.0));
+        self.subfonts.get(fd).and_then(Option::as_ref)
+    }
+}
 
 /// `cff_load_private_dict` at load: parse the Private DICT and read its
 /// local subroutines.

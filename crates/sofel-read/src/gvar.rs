@@ -81,6 +81,10 @@ impl<'a> Gvar<'a> {
     pub fn tag(&self) -> Tag {
         self.tag
     }
+    /// The raw table bytes backing this `gvar`/`GVAR` view.
+    pub fn data(&self) -> &'a [u8] {
+        self.data
+    }
     /// The number of variation axes.
     pub fn axis_count(&self) -> u16 {
         self.axes
@@ -213,6 +217,7 @@ impl<'a> GlyphVariationData<'a> {
             data_at,
             header_at,
         };
+        let tuple_len = usize::from(axes).checked_mul(2)?;
         let mut header = header_at;
         let mut data = data_at;
         if this.shared_points {
@@ -220,12 +225,16 @@ impl<'a> GlyphVariationData<'a> {
             data = data.checked_add(used)?;
         }
         for _ in 0..this.count {
-            let (next, size, _) = this.header(header)?;
-            header = next;
+            let size = usize::from(be::u16_at(bytes, header)?);
+            let index = be::u16_at(bytes, header.checked_add(2)?)?;
+            let extra = usize::from(index & 0x8000 != 0)
+                .saturating_add(2usize.saturating_mul(usize::from(index & 0x4000 != 0)));
+            header = header
+                .checked_add(4)?
+                .checked_add(extra.checked_mul(tuple_len)?)?;
             data = data.checked_add(size)?;
-            be::tail_at(bytes, data)?;
         }
-        (header <= data_at).then_some(this)
+        (header <= data_at && data <= bytes.len()).then_some(this)
     }
 
     fn header(&self, at: usize) -> Option<(usize, usize, u16)> {
@@ -254,6 +263,21 @@ impl<'a> GlyphVariationData<'a> {
         self.shared_points
             .then(|| PackedPoints::parse(be::tail_at(self.bytes, self.data_at)?).map(|p| p.0))
             .flatten()
+    }
+
+    /// Whether any tuple variation record in this glyph has a private point list.
+    pub fn has_private_points(&self) -> bool {
+        let mut header = self.header_at;
+        for _ in 0..self.count {
+            let Ok((next, _, index)) = self.header(header).ok_or(()) else {
+                break;
+            };
+            if index & 0x2000 != 0 {
+                return true;
+            }
+            header = next;
+        }
+        false
     }
 
     /// Tuple variations in serialized order, without restarting the header scan.
@@ -371,6 +395,130 @@ impl<'a> Iterator for TupleVariations<'a> {
     fn size_hint(&self) -> (usize, Option<usize>) {
         let remaining = usize::from(self.remaining);
         (0, Some(remaining))
+    }
+}
+
+impl<'a> TupleVariations<'a> {
+    /// Advances to the next active tuple variation, skipping `TupleVariation`
+    /// byte and tuple slicing for tuples whose scalar is zero.
+    pub fn next_with_scalar<S: Copy>(
+        &mut self,
+        table: &Gvar<'a>,
+        shared: &[S],
+        is_zero: fn(S) -> bool,
+        mut eval: impl FnMut(Tuple<'a>, Option<(Tuple<'a>, Tuple<'a>)>) -> S,
+    ) -> Option<Result<(TupleVariation<'a>, S), ()>> {
+        let tuple_len = usize::from(self.glyph.axes).checked_mul(2)?;
+        while self.remaining != 0 {
+            self.remaining = self.remaining.saturating_sub(1);
+            let Some(data) = self.data_at else {
+                self.remaining = 0;
+                return Some(Err(()));
+            };
+            let header = self.header_at;
+            let Some(size) = be::u16_at(self.glyph.bytes, header).map(usize::from) else {
+                self.remaining = 0;
+                return Some(Err(()));
+            };
+            let Some(index) = be::u16_at(self.glyph.bytes, header.saturating_add(2)) else {
+                self.remaining = 0;
+                return Some(Err(()));
+            };
+            let embedded = index & 0x8000 != 0;
+            let has_inter = index & 0x4000 != 0;
+            let extra = usize::from(embedded)
+                .saturating_add(2usize.saturating_mul(usize::from(has_inter)));
+            let Some(next_header) = header
+                .checked_add(4)
+                .and_then(|h| h.checked_add(extra.checked_mul(tuple_len)?))
+            else {
+                self.remaining = 0;
+                return Some(Err(()));
+            };
+            if next_header > self.glyph.data_at {
+                self.remaining = 0;
+                return Some(Err(()));
+            }
+            let next_data = data.checked_add(size);
+            self.header_at = next_header;
+            self.data_at = next_data;
+
+            if !embedded
+                && !has_inter
+                && let Some(&scalar) = shared.get(usize::from(index & 0x0fff))
+            {
+                if is_zero(scalar) {
+                    continue;
+                }
+                let Some(bytes) = be::slice_at(self.glyph.bytes, data, size) else {
+                    self.remaining = 0;
+                    return Some(Err(()));
+                };
+                return Some(Ok((
+                    TupleVariation {
+                        bytes,
+                        index,
+                        peak: None,
+                        intermediate: None,
+                    },
+                    scalar,
+                )));
+            }
+
+            let coordinate_at = header.saturating_add(4);
+            let peak = if embedded {
+                let Some(slice) = be::slice_at(self.glyph.bytes, coordinate_at, tuple_len) else {
+                    self.remaining = 0;
+                    return Some(Err(()));
+                };
+                Some(Tuple { bytes: slice })
+            } else {
+                None
+            };
+            let resolved_peak = match peak.or_else(|| table.shared_tuple(index & 0x0fff)) {
+                Some(p) => p,
+                None => {
+                    self.remaining = 0;
+                    return Some(Err(()));
+                }
+            };
+            let intermediate = if has_inter {
+                let mid = coordinate_at.saturating_add(if embedded { tuple_len } else { 0 });
+                let Some(start) = be::slice_at(self.glyph.bytes, mid, tuple_len) else {
+                    self.remaining = 0;
+                    return Some(Err(()));
+                };
+                let Some(end) = be::slice_at(
+                    self.glyph.bytes,
+                    mid.saturating_add(tuple_len),
+                    tuple_len,
+                ) else {
+                    self.remaining = 0;
+                    return Some(Err(()));
+                };
+                Some((Tuple { bytes: start }, Tuple { bytes: end }))
+            } else {
+                None
+            };
+            let scalar = eval(resolved_peak, intermediate);
+            if is_zero(scalar) {
+                continue;
+            }
+            let Some(bytes) = be::slice_at(self.glyph.bytes, data, size) else {
+                self.remaining = 0;
+                return Some(Err(()));
+            };
+            return Some(Ok((
+                TupleVariation {
+                    bytes,
+                    index,
+                    peak,
+                    intermediate,
+                },
+                scalar,
+            )));
+        }
+        None
     }
 }
 

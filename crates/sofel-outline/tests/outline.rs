@@ -1120,3 +1120,153 @@ fn adr0248_i1_i4_outlines_unprepared_and_foreign_location() {
         cff2_prep.glyph_extents(GlyphId(1))
     );
 }
+
+#[test]
+fn adr0254_i3_one_pass_streaming_draw_matches_load_decompose() {
+    let assert_draw_matches_load = |bytes: &[u8], loc_wght: Option<f32>, scale: Scale| {
+        let font = Font::new(bytes, 0).unwrap();
+        let mut loc = match loc_wght {
+            Some(w) => sofel_font::var::Location::new(
+                &font,
+                None,
+                &[sofel_font::var::Variation {
+                    tag: sofel_font::read::Tag::new(b"wght"),
+                    value: w,
+                }],
+            ),
+            None => sofel_font::var::Location::default_ref().clone(),
+        };
+        if loc_wght.is_some() {
+            loc.prepare(&font);
+        }
+        let inst = if loc_wght.is_some() {
+            font.instance(&loc)
+        } else {
+            font.default_instance()
+        };
+        let outlines = sofel_outline::Outlines::new(inst);
+        let mut s_draw = Scratch::default();
+        let mut s_load = Scratch::default();
+        for g in 0..font.num_glyphs() {
+            let gid = GlyphId(g);
+            let mut cmd_draw = Vec::new();
+            let mut cmd_load = Vec::new();
+            let res_draw = outlines.draw(gid, scale, &mut s_draw, &mut FnPen(|c| cmd_draw.push(c)));
+            let res_load = outlines.load(gid, scale, &mut s_load).and_then(|info| {
+                s_load.decompose(Point::default(), 1, &mut FnPen(|c| cmd_load.push(c)))?;
+                Ok(info)
+            });
+            assert_eq!(res_draw, res_load, "glyph {g}");
+            assert_eq!(cmd_draw, cmd_load, "commands glyph {g}");
+        }
+    };
+
+    // Static glyf: empty, 1-point contour, off-curve only contour, multi-contour, composite, overlap.
+    let glyf_bytes = glyph_font(
+        &[
+            Vec::new(),
+            simple_glyph(&[&[Pt::On(50, 50)]], false, &[]),
+            simple_glyph(&[&[Pt::Off(0, 0), Pt::Off(100, 100), Pt::Off(200, 0)]], true, &[]),
+            simple_glyph(
+                &[
+                    &[Pt::On(0, 0), Pt::On(100, 0), Pt::On(100, 100)],
+                    &[Pt::Off(200, 200), Pt::On(300, 200), Pt::Off(250, 300)],
+                ],
+                false,
+                &[],
+            ),
+            composite_glyph(
+                &[comp(1, Args::Xy(10, 20)), comp(2, Args::Xy(30, 40))],
+                [0, 0, 300, 300],
+                false,
+            ),
+        ],
+        false,
+        false,
+    );
+    assert_draw_matches_load(&glyf_bytes, None, Scale::Unscaled);
+    assert_draw_matches_load(
+        &glyf_bytes,
+        None,
+        Scale::pixels(&Font::new(&glyf_bytes, 0).unwrap(), 48, 48),
+    );
+
+    // Variable glyf.
+    let fvar = Buf::new()
+        .u32(0x0001_0000)
+        .u16(16)
+        .u16(2)
+        .u16(1)
+        .u16(20)
+        .u16(0)
+        .u16(8)
+        .tag(b"wght")
+        .i32(400 << 16)
+        .i32(400 << 16)
+        .i32(900 << 16)
+        .u16(0)
+        .u16(256)
+        .done();
+    let gvar = Buf::new()
+        .u32(0x0001_0000)
+        .u16(1)
+        .u16(0)
+        .u32(20)
+        .u16(2)
+        .u16(0)
+        .u32(26)
+        .u16(0)
+        .u16(0)
+        .u16(12)
+        // Glyph 1: 1 tuple, embedded peak 1.0, all points (4 outline + 4 phantom = 8 points)
+        .u16(1)
+        .u16(10)
+        .u16(14)
+        .u16(0x8000)
+        .i16(0x4000)
+        .bytes(&[0, 7, 20, 20, 20, 20, 0, 0, 0, 0, 0, 0x87])
+        .done();
+    let var_glyf = glyph_font_with(
+        &[
+            Vec::new(),
+            simple_glyph(
+                &[&[Pt::On(0, 0), Pt::On(100, 0), Pt::On(100, 100), Pt::On(0, 100)]],
+                false,
+                &[],
+            ),
+        ],
+        false,
+        false,
+        vec![(b"fvar", fvar), (b"gvar", gvar)],
+    );
+    assert_draw_matches_load(&var_glyf, Some(650.0), Scale::Unscaled);
+    assert_draw_matches_load(
+        &var_glyf,
+        Some(650.0),
+        Scale::pixels(&Font::new(&var_glyf, 0).unwrap(), 48, 48),
+    );
+
+    // Static CFF: 1-point degenerate contour, closed line, closed cubic, multi-contour.
+    use Cs::{I, Op};
+    let cff_spec = Cff1Spec::new(vec![
+        charstring(&[Op(14)]),
+        // 1-point degenerate + valid contour
+        charstring(&[
+            I(10), I(10), Op(21), I(0), Op(6), // move(10,10), line(10,10) -> dropped
+            I(50), I(50), Op(21), I(100), Op(6), I(100), Op(7), I(-100), Op(6), Op(14),
+        ]),
+        // closed cubic back to start
+        charstring(&[
+            I(0), I(0), Op(21),
+            I(30), I(50), I(70), I(50), I(0), I(-100), Op(8),
+            Op(14),
+        ]),
+    ]);
+    let cff_bytes = otto_font(3, vec![(b"CFF ", cff1(&cff_spec))]);
+    assert_draw_matches_load(&cff_bytes, None, Scale::Unscaled);
+    assert_draw_matches_load(
+        &cff_bytes,
+        None,
+        Scale::pixels(&Font::new(&cff_bytes, 0).unwrap(), 48, 48),
+    );
+}

@@ -111,7 +111,7 @@ pub use type1_cid::{draw_cid, draw_cid_native, draw_cid_native_with_properties};
 use alloc::{sync::Arc, vec::Vec};
 use core::fmt;
 use tricky_cache::TrickyCache;
-use tt_prepared::{NativePreparation, NativeSizeCache, PreparedLocationSlot};
+use tt_prepared::{CffAccelSlot, NativePreparation, NativeSizeCache, PreparedLocationSlot};
 
 use sofel_font::read::cff::charstring::Work;
 use sofel_font::read::glyf::{self, Component, Glyph, SCALED_COMPONENT_OFFSET, USE_MY_METRICS};
@@ -119,7 +119,7 @@ use sofel_font::read::loca::{self, Loca};
 use sofel_font::read::{GlyphId, Tag};
 use sofel_font::var::Instance;
 use sofel_font::var::gvar::{self, FtScratch};
-use sofel_font::{Cff, CffError, Font, FtGlyphMetrics, FtGlyphOutline};
+use sofel_font::{Cff, CffAccel, CffError, Font, FtGlyphMetrics, FtGlyphOutline};
 use sofel_geom::{Fixed, Matrix, Pen, Point, div_fix, mul_fix, transform, vector_length};
 
 /// How to scale font units.
@@ -263,6 +263,8 @@ pub struct Scratch {
     /// The stems and hint maps of the CFF hinter (sofel ADR 0064), made
     /// at the first hinted CFF load.
     cff_hints: Option<alloc::boxed::Box<sofel_font::read::cff::charstring::HintWork>>,
+    /// Recorded un-darkened CFF path ops for single-pass reverse-winding replay (ADR 0254).
+    darkening_tape: cff::DarkeningTape,
     /// FreeType's reusable gvar buffers.
     gvar: FtScratch,
     varied: Vec<gvar::Point<i32>>,
@@ -288,6 +290,8 @@ struct Context<'a, 'loc, 'source> {
     loca: Loca<'a>,
     num_glyphs: u32,
     extended: bool,
+    has_hvar: bool,
+    has_vvar: bool,
     hint: Option<(Arc<tt_hint::Interpreter>, usize)>,
     scale: Scale,
     native_metrics: bool,
@@ -461,9 +465,7 @@ pub fn draw_bare_cff(
     scratch: &mut Scratch,
     pen: &mut impl Pen,
 ) -> Result<OutlineInfo, OutlineError> {
-    let info = load_bare_cff(cff, glyph, scale, scratch)?;
-    scratch.decompose(Point::default(), 1, pen)?;
-    Ok(info)
+    cff::draw_bare_cff(cff, glyph, scale, scratch, pen)
 }
 
 /// Loads a bare CFF 1 glyph into `scratch` for decomposition or rasterization.
@@ -631,6 +633,9 @@ pub struct Outlines<'data, 'loc, 'source> {
     font: Font<'data>,
     location: &'loc sofel_font::var::Location<'source>,
     format: Format<'data>,
+    has_varc: bool,
+    has_hvar: bool,
+    has_vvar: bool,
     extents: HbExtents<'data, 'loc, 'source>,
     /// Whether the face is a face FreeType calls tricky
     /// (`FT_FACE_FLAG_TRICKY`), judged lazily on first use (ADR 0166,
@@ -638,6 +643,7 @@ pub struct Outlines<'data, 'loc, 'source> {
     tricky: TrickyCache,
     native_sizes: NativeSizeCache,
     prepared_location: PreparedLocationSlot<'data>,
+    cff_accel: CffAccelSlot<'data>,
 }
 
 impl<'data, 'loc, 'source> Outlines<'data, 'loc, 'source> {
@@ -654,14 +660,28 @@ impl<'data, 'loc, 'source> Outlines<'data, 'loc, 'source> {
         } else {
             Format::Glyf
         };
+        let has_varc = font.table(Tag::new(b"VARC")).is_some();
+        let vt = font.var_tables();
+        let (has_hvar, has_vvar) = if vt.has_fvar() {
+            (vt.has_hvar(), vt.has_vvar())
+        } else {
+            (
+                font.table(Tag::new(b"HVAR")).is_some(),
+                font.table(Tag::new(b"VVAR")).is_some(),
+            )
+        };
         Outlines {
             font: *font,
             location: instance.location(),
             format,
+            has_varc,
+            has_hvar,
+            has_vvar,
             extents: HbExtents::new(instance),
             tricky: TrickyCache::new(),
             native_sizes: NativeSizeCache::new(),
             prepared_location: PreparedLocationSlot::new(),
+            cff_accel: CffAccelSlot::new(),
         }
     }
 
@@ -670,15 +690,32 @@ impl<'data, 'loc, 'source> Outlines<'data, 'loc, 'source> {
         &self,
         location: &'new_loc sofel_font::var::Location<'new_source>,
     ) -> Outlines<'data, 'new_loc, 'new_source> {
+        let cff_accel = if matches!(
+            self.format,
+            Format::Cff(c) if c.version() == sofel_font::read::cff::Version::Cff
+        ) {
+            self.cff_accel.clone()
+        } else {
+            CffAccelSlot::new()
+        };
         Outlines {
             font: self.font,
             location,
             format: self.format,
+            has_varc: self.has_varc,
+            has_hvar: self.has_hvar,
+            has_vvar: self.has_vvar,
             extents: self.extents.with_location(location),
             tricky: self.tricky.clone(),
             native_sizes: NativeSizeCache::new(),
             prepared_location: PreparedLocationSlot::new(),
+            cff_accel,
         }
+    }
+
+    pub(crate) fn cff_accel(&self, cff: Cff<'data>) -> &Arc<CffAccel<'data>> {
+        self.cff_accel
+            .get_or_init(|| Arc::new(CffAccel::new_with_instance(cff, self.prepared_instance())))
     }
 
     fn is_location_prepared(&self) -> bool {
@@ -739,10 +776,11 @@ impl<'data, 'loc, 'source> Outlines<'data, 'loc, 'source> {
     /// HarfBuzz's own interpreter and may differ from the control box of
     /// [`Outlines::draw`], which follows FreeType.
     pub fn glyph_extents(&self, glyph: GlyphId) -> Option<sofel_font::GlyphExtents> {
-        if let Some(varc) = self
-            .font
-            .table(Tag::new(b"VARC"))
-            .and_then(|data| sofel_font::read::varc::Varc::new(data).ok())
+        if self.has_varc
+            && let Some(varc) = self
+                .font
+                .table(Tag::new(b"VARC"))
+                .and_then(|data| sofel_font::read::varc::Varc::new(data).ok())
             && varc.coverage().get(glyph).is_some()
         {
             let mut scratch = Scratch::default();
@@ -813,17 +851,53 @@ impl<'data, 'loc, 'source> Outlines<'data, 'loc, 'source> {
         scratch: &mut Scratch,
         pen: &mut impl Pen,
     ) -> Result<OutlineInfo, OutlineError> {
-        if let Some(varc) = self
-            .font
-            .table(Tag::new(b"VARC"))
-            .and_then(|data| sofel_font::read::varc::Varc::new(data).ok())
+        self.draw_streaming::<true>(glyph, scale, scratch, pen)
+    }
+
+    #[allow(dead_code)] // Called with `true` by `draw` and available with `false` for box-free callers (ADR 0254).
+    pub(crate) fn draw_streaming<const COMPUTE_CBOX: bool>(
+        &self,
+        glyph: GlyphId,
+        scale: Scale,
+        scratch: &mut Scratch,
+        pen: &mut impl Pen,
+    ) -> Result<OutlineInfo, OutlineError> {
+        if self.has_varc
+            && let Some(varc) = self
+                .font
+                .table(Tag::new(b"VARC"))
+                .and_then(|data| sofel_font::read::varc::Varc::new(data).ok())
             && varc.coverage().get(glyph).is_some()
         {
             return varc_draw::draw(self, &varc, glyph, scale, scratch, pen);
         }
-        let info = self.load(glyph, scale, scratch)?;
-        scratch.decompose(Point::default(), 1, pen)?;
-        Ok(info)
+        match &self.format {
+            Format::Glyf => draw_glyf::<_, COMPUTE_CBOX>(
+                self.prepared_instance(),
+                self.has_hvar,
+                self.has_vvar,
+                glyph,
+                scale,
+                scratch,
+                pen,
+            ),
+            Format::Cff(c) => {
+                let accel = self.cff_accel(*c);
+                cff::draw_cff_at_accel::<_, COMPUTE_CBOX>(
+                    &self.font,
+                    self.prepared_location(),
+                    accel,
+                    glyph,
+                    scale,
+                    scratch,
+                    pen,
+                )
+            }
+            Format::Unsupported(e) => {
+                scratch.clear();
+                Err(*e)
+            }
+        }
     }
 
     /// Loads a TrueType outline with the v35 interpreter and monochrome target.
@@ -957,10 +1031,10 @@ impl<'data, 'loc, 'source> Outlines<'data, 'loc, 'source> {
                     return Err(OutlineError::UnsupportedFormat);
                 };
                 let scale = Scale::pixels(&self.font, ppem, ppem);
-                let (info, x_scale) = cff::load_cff_hinted(
+                let (info, x_scale) = cff::load_cff_hinted_accel(
                     &self.font,
                     self.prepared_location(),
-                    &cff,
+                    self.cff_accel(cff),
                     glyph,
                     scale,
                     ppem,
@@ -1203,10 +1277,10 @@ impl<'data, 'loc, 'source> Outlines<'data, 'loc, 'source> {
     ) -> Result<OutlineInfo, OutlineError> {
         match &self.format {
             Format::Glyf => load_glyf(self.prepared_instance(), glyph, scale, scratch, None),
-            Format::Cff(c) => load_cff_at(
+            Format::Cff(c) => load_cff_at_accel(
                 &self.font,
                 self.prepared_location(),
-                c,
+                self.cff_accel(*c),
                 glyph,
                 scale,
                 scratch,
@@ -1247,14 +1321,13 @@ fn load_glyf(
     load_glyf_with_coords(instance, glyph, scale, scratch, hint, None)
 }
 
-fn load_glyf_with_coords(
-    instance: Instance<'_, '_, '_, '_>,
-    glyph: GlyphId,
-    scale: Scale,
-    scratch: &mut Scratch,
+fn glyf_context<'a, 'loc, 'source>(
+    instance: Instance<'a, 'a, 'loc, 'source>,
     hint: Option<(Arc<tt_hint::Interpreter>, usize)>,
-    raw_coords: Option<&[i32]>,
-) -> Result<OutlineInfo, OutlineError> {
+    scale: Scale,
+    raw_coords: Option<&'loc [i32]>,
+    cached_var: Option<(bool, bool)>,
+) -> Result<Context<'a, 'loc, 'source>, OutlineError> {
     let font = instance.font();
     let extended = font.table(glyf::TAG_WIDE).is_some();
     let (glyf_tag, loca_tag): (Tag, Tag) = if extended {
@@ -1265,18 +1338,120 @@ fn load_glyf_with_coords(
     let loca_data = font.table(loca_tag).ok_or(OutlineError::NoGlyphData)?;
     let loca = Loca::new(loca_data, font.head().index_to_loc_format())
         .map_err(|_| OutlineError::NoGlyphData)?;
-    let ctx = Context {
+    let (has_hvar, has_vvar) = if let Some(pair) = cached_var {
+        pair
+    } else {
+        let vt = font.var_tables();
+        if vt.has_fvar() {
+            (vt.has_hvar(), vt.has_vvar())
+        } else {
+            (
+                font.table(Tag::new(b"HVAR")).is_some(),
+                font.table(Tag::new(b"VVAR")).is_some(),
+            )
+        }
+    };
+    Ok(Context {
         font,
         location: instance.location(),
         glyf: font.table(glyf_tag).unwrap_or(&[]),
         loca,
         num_glyphs: font.num_glyphs(),
         extended,
+        has_hvar,
+        has_vvar,
         native_metrics: hint.is_some(),
         raw_coords,
         hint: hint.filter(|(vm, _)| !vm.disables_hinting()),
         scale,
+    })
+}
+
+fn draw_glyf<P: Pen, const COMPUTE_CBOX: bool>(
+    instance: Instance<'_, '_, '_, '_>,
+    has_hvar: bool,
+    has_vvar: bool,
+    glyph: GlyphId,
+    scale: Scale,
+    scratch: &mut Scratch,
+    pen: &mut P,
+) -> Result<OutlineInfo, OutlineError> {
+    let ctx = glyf_context(instance, None, scale, None, Some((has_hvar, has_vvar)))?;
+    scratch.limit = None;
+    if !ctx.is_default() {
+        scratch.phantoms = [Point::default(); 4];
+    }
+    if glyph.0 >= ctx.num_glyphs {
+        return Err(OutlineError::InvalidGlyphIndex);
+    }
+    let (offset, len) = ctx.location(glyph.0);
+    if len == 0 {
+        if !ctx.is_default() {
+            scratch.phantoms = ctx.phantoms(glyph.0, 0, 0);
+            let mut pp1_x = ctx.pp1_x(glyph.0, 0);
+            vary_empty_phantoms(&ctx, scratch, glyph.0, &mut pp1_x)?;
+        }
+        return Ok(OutlineInfo::default());
+    }
+    let data = ctx
+        .glyf
+        .get(offset..offset.saturating_add(len))
+        .ok_or(OutlineError::InvalidOutline)?;
+    let g = Glyph::new(data).map_err(|_| OutlineError::InvalidOutline)?;
+    let n = g.number_of_contours();
+    if n == 0 {
+        if !ctx.is_default() {
+            scratch.phantoms = ctx.phantoms(glyph.0, 0, 0);
+            let mut pp1_x = ctx.pp1_x(glyph.0, 0);
+            vary_empty_phantoms(&ctx, scratch, glyph.0, &mut pp1_x)?;
+        }
+        return Ok(OutlineInfo::default());
+    }
+    if n > 0 {
+        return draw_simple_streaming::<P, COMPUTE_CBOX>(&ctx, scratch, &g, glyph.0, pen);
+    }
+    // Composite glyph: reuse Scratch point assembly, then decompose.
+    scratch.points.clear();
+    scratch.tags.clear();
+    scratch.ends.clear();
+    scratch.components.clear();
+    scratch.stack.clear();
+    scratch.edges = 0;
+    let mut overlap = false;
+    let mut pp1_x = ctx.pp1_x(glyph.0, g.x_min());
+    if !ctx.is_default() {
+        scratch.phantoms = ctx.phantoms(glyph.0, g.x_min(), g.y_max());
+    }
+    if let Err(e) = load_composite(&ctx, scratch, &g, glyph.0, 0, &mut overlap, &mut pp1_x) {
+        scratch.points.clear();
+        scratch.tags.clear();
+        scratch.ends.clear();
+        scratch.phantoms = [Point::default(); 4];
+        return Err(e);
+    }
+    if pp1_x != 0 {
+        for p in &mut scratch.points {
+            p.x = p.x.saturating_sub(pp1_x);
+        }
+    }
+    let cbox = if COMPUTE_CBOX {
+        control_box(&scratch.points)
+    } else {
+        CBox::default()
     };
+    scratch.decompose(Point::default(), 1, pen)?;
+    Ok(OutlineInfo { overlap, cbox })
+}
+
+fn load_glyf_with_coords(
+    instance: Instance<'_, '_, '_, '_>,
+    glyph: GlyphId,
+    scale: Scale,
+    scratch: &mut Scratch,
+    hint: Option<(Arc<tt_hint::Interpreter>, usize)>,
+    raw_coords: Option<&[i32]>,
+) -> Result<OutlineInfo, OutlineError> {
+    let ctx = glyf_context(instance, hint, scale, raw_coords, None)?;
     scratch.points.clear();
     scratch.tags.clear();
     scratch.ends.clear();
@@ -1497,8 +1672,8 @@ fn vary_empty_phantoms(
     }));
     ctx.apply_gvar(glyph, &mut s.varied, &mut s.gvar)
         .map_err(|_| OutlineError::InvalidOutline)?;
-    let hvar = ctx.font.table(Tag::new(b"HVAR")).is_some();
-    let vvar = ctx.font.table(Tag::new(b"VVAR")).is_some();
+    let hvar = ctx.has_hvar;
+    let vvar = ctx.has_vvar;
     for (index, (phantom, varied)) in s.phantoms.iter_mut().zip(&s.varied).enumerate() {
         if (index < 2 && hvar) || (index >= 2 && vvar) {
             continue;
@@ -1562,11 +1737,17 @@ fn load_simple(
     if varied {
         let outline_len = s.points.len() - base;
         s.varied.clear();
+        let mut end_cursor = contour_base;
         for (index, point) in s.points[base..].iter().enumerate() {
+            let pt_index = base + index;
+            while end_cursor < s.ends.len() && s.ends[end_cursor] < pt_index {
+                end_cursor += 1;
+            }
+            let end = end_cursor < s.ends.len() && s.ends[end_cursor] == pt_index;
             s.varied.push(gvar::Point {
                 x: point.x.wrapping_shl(16),
                 y: point.y.wrapping_shl(16),
-                end: s.ends[0..].contains(&(base + index)),
+                end,
             });
         }
         s.varied.extend(s.phantoms.map(|p| gvar::Point {
@@ -1576,8 +1757,8 @@ fn load_simple(
         }));
         ctx.apply_gvar(glyph, &mut s.varied, &mut s.gvar)
             .map_err(|_| OutlineError::InvalidOutline)?;
-        let hvar = ctx.font.table(Tag::new(b"HVAR")).is_some();
-        let vvar = ctx.font.table(Tag::new(b"VVAR")).is_some();
+        let hvar = ctx.has_hvar;
+        let vvar = ctx.has_vvar;
         for (index, (phantom, varied)) in s
             .phantoms
             .iter_mut()
@@ -1719,8 +1900,8 @@ fn load_composite(
                 component.arg2 = i32::from((varied.y.wrapping_add(0x8000) >> 16) as i16);
             }
         }
-        let hvar = ctx.font.table(Tag::new(b"HVAR")).is_some();
-        let vvar = ctx.font.table(Tag::new(b"VVAR")).is_some();
+        let hvar = ctx.has_hvar;
+        let vvar = ctx.has_vvar;
         for (index, (phantom, varied)) in s
             .phantoms
             .iter_mut()
@@ -1883,6 +2064,362 @@ fn mid(a: Point, b: Point) -> Point {
     }
 }
 
+fn extend_cbox(cbox: &mut Option<CBox>, pt: Point) {
+    *cbox = Some(match *cbox {
+        None => CBox {
+            x_min: pt.x,
+            y_min: pt.y,
+            x_max: pt.x,
+            y_max: pt.y,
+        },
+        Some(b) => CBox {
+            x_min: b.x_min.min(pt.x),
+            y_min: b.y_min.min(pt.y),
+            x_max: b.x_max.max(pt.x),
+            y_max: b.y_max.max(pt.y),
+        },
+    });
+}
+
+#[allow(clippy::arithmetic_side_effects, clippy::indexing_slicing)]
+fn draw_simple_streaming<P: Pen, const COMPUTE_CBOX: bool>(
+    ctx: &Context<'_, '_, '_>,
+    s: &mut Scratch,
+    g: &Glyph<'_>,
+    glyph: u32,
+    pen: &mut P,
+) -> Result<OutlineInfo, OutlineError> {
+    let contours = usize::try_from(g.number_of_contours()).unwrap_or(0);
+    if let Err(limit) = outline_limits::check(0, 0, 0, contours) {
+        return Err(s.stop(limit, OutlineError::InvalidOutline));
+    }
+    let simple = g.simple().map_err(|_| OutlineError::InvalidOutline)?;
+    let num_points = simple.num_points() as usize;
+    let new_points = num_points.saturating_add(4);
+    if let Err(limit) = outline_limits::check(0, 0, new_points, 0) {
+        return Err(s.stop(limit, OutlineError::InvalidOutline));
+    }
+    let overlap = simple.overlap();
+    if ctx.is_default() {
+        let pp1_x = ctx.pp1_x(glyph, g.x_min());
+        let mut points_iter = simple.points(ctx.extended);
+        let mut cbox: Option<CBox> = None;
+        let mut cursor = 0usize;
+        let mut stack_pts = [Point::default(); 256];
+        let mut stack_tags = [0u8; 256];
+        for end in simple.end_points() {
+            let end_idx = usize::from(end);
+            if end_idx < cursor || end_idx >= num_points {
+                return Err(OutlineError::InvalidOutline);
+            }
+            let len = end_idx + 1 - cursor;
+            cursor = end_idx + 1;
+            if len <= stack_pts.len() {
+                for i in 0..len {
+                    let Some(p) = points_iter.next() else {
+                        return Err(OutlineError::InvalidOutline);
+                    };
+                    let mut pt = ctx.scale_point(p.x, p.y);
+                    if pp1_x != 0 {
+                        pt.x = pt.x.saturating_sub(pp1_x);
+                    }
+                    if COMPUTE_CBOX {
+                        extend_cbox(&mut cbox, pt);
+                    }
+                    stack_pts[i] = pt;
+                    stack_tags[i] =
+                        if p.on_curve { TAG_ON } else { 0 } | if p.cubic { TAG_CUBIC } else { 0 };
+                }
+                decompose_contour(
+                    &stack_pts[..len],
+                    &stack_tags[..len],
+                    Point::default(),
+                    1,
+                    pen,
+                )?;
+            } else {
+                s.points.clear();
+                s.tags.clear();
+                for _ in 0..len {
+                    let Some(p) = points_iter.next() else {
+                        return Err(OutlineError::InvalidOutline);
+                    };
+                    let mut pt = ctx.scale_point(p.x, p.y);
+                    if pp1_x != 0 {
+                        pt.x = pt.x.saturating_sub(pp1_x);
+                    }
+                    if COMPUTE_CBOX {
+                        extend_cbox(&mut cbox, pt);
+                    }
+                    s.points.push(pt);
+                    s.tags.push(
+                        if p.on_curve { TAG_ON } else { 0 } | if p.cubic { TAG_CUBIC } else { 0 },
+                    );
+                }
+                decompose_contour(&s.points, &s.tags, Point::default(), 1, pen)?;
+            }
+        }
+        if cursor != num_points || points_iter.next().is_some() {
+            return Err(OutlineError::InvalidOutline);
+        }
+        return Ok(OutlineInfo {
+            overlap,
+            cbox: cbox.unwrap_or_default(),
+        });
+    }
+
+    // Variable non-hinted simple glyf: populate Scratch::varied & tags once, apply gvar,
+    // transform in-place, and decompose each contour directly to pen without Scratch::points/ends writes.
+    s.phantoms = ctx.phantoms(glyph, g.x_min(), g.y_max());
+    s.varied.clear();
+    s.tags.clear();
+    let need_original = matches!(ctx.scale, Scale::Scaled { .. });
+    if need_original {
+        s.points.clear();
+    }
+    let mut ends = simple.end_points();
+    let mut next_end = ends.next().map(usize::from);
+    for (index, p) in simple.points(ctx.extended).enumerate() {
+        let end = if next_end == Some(index) {
+            next_end = ends.next().map(usize::from);
+            true
+        } else {
+            false
+        };
+        if need_original {
+            s.points.push(Point { x: p.x, y: p.y });
+        }
+        s.tags
+            .push(if p.on_curve { TAG_ON } else { 0 } | if p.cubic { TAG_CUBIC } else { 0 });
+        s.varied.push(gvar::Point {
+            x: p.x.wrapping_shl(16),
+            y: p.y.wrapping_shl(16),
+            end,
+        });
+    }
+    let outline_len = s.varied.len();
+    if outline_len != num_points {
+        return Err(OutlineError::InvalidOutline);
+    }
+    s.varied.extend(s.phantoms.map(|p| gvar::Point {
+        x: p.x.wrapping_shl(16),
+        y: p.y.wrapping_shl(16),
+        end: false,
+    }));
+    ctx.apply_gvar(glyph, &mut s.varied, &mut s.gvar)
+        .map_err(|_| OutlineError::InvalidOutline)?;
+    let hvar = ctx.has_hvar;
+    let vvar = ctx.has_vvar;
+    for (index, (phantom, varied)) in s
+        .phantoms
+        .iter_mut()
+        .zip(s.varied.iter().skip(outline_len))
+        .enumerate()
+    {
+        let apply = !((index < 2 && hvar) || (index >= 2 && vvar));
+        let original = *phantom;
+        let scale_coord = |original: i32, fixed: i32, factor: Fixed| {
+            if !apply {
+                return mul_fix(original, factor.0);
+            }
+            let delta = fixed.wrapping_sub(original.wrapping_shl(16));
+            let unrounded = original
+                .wrapping_shl(6)
+                .wrapping_add(delta.wrapping_add(0x200) >> 10);
+            (mul_fix(unrounded, factor.0).wrapping_add(32)) >> 6
+        };
+        if apply {
+            phantom.x = varied.x.wrapping_add(0x8000) >> 16;
+            phantom.y = varied.y.wrapping_add(0x8000) >> 16;
+        }
+        if let Scale::Scaled { x, y } = ctx.scale {
+            phantom.x = scale_coord(original.x, varied.x, x);
+            phantom.y = scale_coord(original.y, varied.y, y);
+        }
+    }
+    let pp1_x = s.phantoms.first().map_or(0, |p| p.x);
+    let mut cbox: Option<CBox> = None;
+    match ctx.scale {
+        Scale::Unscaled => {
+            for varied in &mut s.varied[..outline_len] {
+                let x = (varied.x.wrapping_add(0x8000) >> 16).saturating_sub(pp1_x);
+                let y = varied.y.wrapping_add(0x8000) >> 16;
+                varied.x = x;
+                varied.y = y;
+                if COMPUTE_CBOX {
+                    extend_cbox(&mut cbox, Point { x, y });
+                }
+            }
+        }
+        Scale::Scaled { x: sx, y: sy } => {
+            let scale_fn = |original: i32, fixed: i32, factor: Fixed| {
+                let delta = fixed.wrapping_sub(original.wrapping_shl(16));
+                let unrounded = original
+                    .wrapping_shl(6)
+                    .wrapping_add(delta.wrapping_add(0x200) >> 10);
+                (mul_fix(unrounded, factor.0).wrapping_add(32)) >> 6
+            };
+            for (varied, &orig) in s.varied[..outline_len]
+                .iter_mut()
+                .zip(&s.points[..outline_len])
+            {
+                let x = scale_fn(orig.x, varied.x, sx).saturating_sub(pp1_x);
+                let y = scale_fn(orig.y, varied.y, sy);
+                varied.x = x;
+                varied.y = y;
+                if COMPUTE_CBOX {
+                    extend_cbox(&mut cbox, Point { x, y });
+                }
+            }
+        }
+    }
+    let mut contour_start = 0usize;
+    for (i, varied) in s.varied[..outline_len].iter().enumerate() {
+        if varied.end {
+            decompose_contour(
+                &s.varied[contour_start..=i],
+                &s.tags[contour_start..=i],
+                Point::default(),
+                1,
+                pen,
+            )?;
+            contour_start = i + 1;
+        }
+    }
+    Ok(OutlineInfo {
+        overlap,
+        cbox: cbox.unwrap_or_default(),
+    })
+}
+
+trait ContourPoint {
+    fn pt(&self) -> Point;
+}
+
+impl ContourPoint for Point {
+    #[inline]
+    fn pt(&self) -> Point {
+        *self
+    }
+}
+
+impl ContourPoint for gvar::Point<i32> {
+    #[inline]
+    fn pt(&self) -> Point {
+        Point { x: self.x, y: self.y }
+    }
+}
+
+fn decompose_contour<Pt: ContourPoint>(
+    points: &[Pt],
+    tags: &[u8],
+    offset: Point,
+    multiplier: i32,
+    pen: &mut impl Pen,
+) -> Result<(), OutlineError> {
+    let invalid = OutlineError::InvalidOutline;
+    if points.is_empty() || points.len() != tags.len() {
+        return Err(invalid);
+    }
+    let place = |p: Point| Point {
+        x: p.x.saturating_add(offset.x).saturating_mul(multiplier),
+        y: p.y.saturating_add(offset.y).saturating_mul(multiplier),
+    };
+    let pt = |i: i64| {
+        usize::try_from(i)
+            .ok()
+            .and_then(|i| points.get(i))
+            .map(|p| place(p.pt()))
+            .ok_or(invalid)
+    };
+    let tg = |i: i64| {
+        usize::try_from(i)
+            .ok()
+            .and_then(|i| tags.get(i))
+            .map(|t| t & 3)
+            .ok_or(invalid)
+    };
+    let last = i64::try_from(points.len().saturating_sub(1)).map_err(|_| invalid)?;
+    let mut limit = last;
+    let mut v_start = pt(0)?;
+    let v_last = pt(last)?;
+    let mut point: i64 = 0;
+    let tag = tg(0)?;
+    if tag != TAG_ON {
+        let last_tag = tg(last)?;
+        if last_tag == TAG_ON {
+            v_start = v_last;
+            limit = limit.saturating_sub(1);
+        } else {
+            if last_tag != tag {
+                return Err(invalid);
+            }
+            v_start = mid(v_start, v_last);
+        }
+        point = point.saturating_sub(1);
+    }
+    pen.move_to(v_start);
+    let mut closed = false;
+    'contour: while point < limit {
+        point = point.saturating_add(1);
+        match tg(point)? {
+            TAG_ON => pen.line_to(pt(point)?),
+            0 => {
+                let mut v_control = pt(point)?;
+                loop {
+                    if point < limit {
+                        point = point.saturating_add(1);
+                        let vec = pt(point)?;
+                        let t = tg(point)?;
+                        if t == TAG_ON {
+                            pen.quad_to(v_control, vec);
+                            continue 'contour;
+                        }
+                        if t != 0 {
+                            return Err(invalid);
+                        }
+                        pen.quad_to(v_control, mid(v_control, vec));
+                        v_control = vec;
+                    } else {
+                        pen.quad_to(v_control, v_start);
+                        closed = true;
+                        break 'contour;
+                    }
+                }
+            }
+            _ => {
+                if point.saturating_add(1) > limit || tg(point.saturating_add(1))? != TAG_CUBIC {
+                    return Err(invalid);
+                }
+                point = point.saturating_add(2);
+                let vec1 = pt(point.saturating_sub(2))?;
+                let vec2 = pt(point.saturating_sub(1))?;
+                if point <= limit {
+                    let t = tg(point)?;
+                    let vec = match t {
+                        TAG_CUBIC => mid(vec2, pt(point)?),
+                        TAG_ON => pt(point)?,
+                        _ => return Err(invalid),
+                    };
+                    pen.cubic_to(vec1, vec2, vec);
+                    if t == TAG_CUBIC {
+                        point = point.saturating_sub(1);
+                    }
+                } else {
+                    pen.cubic_to(vec1, vec2, v_start);
+                    closed = true;
+                    break 'contour;
+                }
+            }
+        }
+    }
+    if !closed {
+        pen.line_to(v_start);
+    }
+    pen.close();
+    Ok(())
+}
+
 /// `FT_Outline_Decompose` with shift 0 and delta 0, plus `close` at the
 /// end of each contour. `point` mirrors FreeType's pointer: the index of
 /// the last point consumed, which starts one before `first` when the
@@ -1896,115 +2433,23 @@ fn decompose(
     pen: &mut impl Pen,
 ) -> Result<(), OutlineError> {
     let invalid = OutlineError::InvalidOutline;
-    let at = |i: i64| usize::try_from(i).ok();
-    let place = |p: Point| Point {
-        x: p.x.saturating_add(offset.x).saturating_mul(multiplier),
-        y: p.y.saturating_add(offset.y).saturating_mul(multiplier),
-    };
-    let pt = |i: i64| {
-        at(i)
-            .and_then(|i| points.get(i))
-            .copied()
-            .map(place)
-            .ok_or(invalid)
-    };
-    let tg = |i: i64| {
-        at(i)
-            .and_then(|i| tags.get(i))
-            .map(|t| t & 3)
-            .ok_or(invalid)
-    };
     let mut last: i64 = -1;
     for &end in ends {
-        let first = last.saturating_add(1);
+        let first = usize::try_from(last.saturating_add(1)).map_err(|_| invalid)?;
         last = i64::try_from(end).map_err(|_| invalid)?;
-        if last < first {
+        let last_u = usize::try_from(last).map_err(|_| invalid)?;
+        if last_u < first {
             return Err(invalid);
         }
-        let mut limit = last;
-        let mut v_start = pt(first)?;
-        let v_last = pt(last)?;
-        let mut point = first;
-        let tag = tg(first)?;
-        if tag != TAG_ON {
-            let last_tag = tg(last)?;
-            if last_tag == TAG_ON {
-                v_start = v_last;
-                limit = limit.saturating_sub(1);
-            } else {
-                if last_tag != tag {
-                    return Err(invalid);
-                }
-                v_start = mid(v_start, v_last);
-            }
-            point = point.saturating_sub(1);
-        }
-        pen.move_to(v_start);
-        let mut closed = false;
-        'contour: while point < limit {
-            point = point.saturating_add(1);
-            match tg(point)? {
-                TAG_ON => pen.line_to(pt(point)?),
-                0 => {
-                    let mut v_control = pt(point)?;
-                    loop {
-                        if point < limit {
-                            point = point.saturating_add(1);
-                            let vec = pt(point)?;
-                            let t = tg(point)?;
-                            if t == TAG_ON {
-                                pen.quad_to(v_control, vec);
-                                continue 'contour;
-                            }
-                            if t != 0 {
-                                return Err(invalid);
-                            }
-                            pen.quad_to(v_control, mid(v_control, vec));
-                            v_control = vec;
-                        } else {
-                            pen.quad_to(v_control, v_start);
-                            closed = true;
-                            break 'contour;
-                        }
-                    }
-                }
-                _ => {
-                    if point.saturating_add(1) > limit || tg(point.saturating_add(1))? != TAG_CUBIC
-                    {
-                        return Err(invalid);
-                    }
-                    point = point.saturating_add(2);
-                    let vec1 = pt(point.saturating_sub(2))?;
-                    let vec2 = pt(point.saturating_sub(1))?;
-                    if point <= limit {
-                        let t = tg(point)?;
-                        let vec = match t {
-                            TAG_CUBIC => mid(vec2, pt(point)?),
-                            TAG_ON => pt(point)?,
-                            _ => return Err(invalid),
-                        };
-                        pen.cubic_to(vec1, vec2, vec);
-                        if t == TAG_CUBIC {
-                            point = point.saturating_sub(1);
-                        }
-                    } else {
-                        pen.cubic_to(vec1, vec2, v_start);
-                        closed = true;
-                        break 'contour;
-                    }
-                }
-            }
-        }
-        if !closed {
-            pen.line_to(v_start);
-        }
-        pen.close();
+        let contour_pts = points.get(first..=last_u).ok_or(invalid)?;
+        let contour_tags = tags.get(first..=last_u).ok_or(invalid)?;
+        decompose_contour(contour_pts, contour_tags, offset, multiplier, pen)?;
     }
     Ok(())
 }
 
 mod cff;
-use cff::load_cff_at;
+use cff::load_cff_at_accel;
 
 #[cfg(test)]
 std::thread_local! {

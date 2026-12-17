@@ -79,6 +79,9 @@ sofel_read::name::* Zero-copy Rust views and per-table validators; C reads the b
 sofel_read::os2::* Zero-copy Rust views and per-table validators; C reads the bytes with sofel_font_table and validates with sofel_validate.
 sofel_read::post::* Zero-copy Rust views and per-table validators; C reads the bytes with sofel_font_table and validates with sofel_validate.
 sofel_read::sfnt::* Views of the table directory and container headers; C opens a font of a collection or dfont by index with sofel_font_create and reads tables with sofel_font_table.
+sofel_font::Font::var_tables Pre-opened variation table handles for Rust callers avoiding per-glyph sfnt lookups (ADR 0254).
+sofel_font::var::VarTables::* Pre-opened variation table handles borrowed from Font (ADR 0254).
+sofel_font::CffAccel::* Pre-resolved immutable CFF/CFF2 subfont and FDSelect accelerator for Rust outline drawing (ADR 0254).
 sofel_font::Font::shaping_table The C shaping entry points select these tables internally; sofel_font_table exposes the original input.
 sofel_font::Font::shaping_tables Evaluates GDEF, GSUB, and GPOS admission once into a Copy Rust handle for ShapePlan::new_with_tables; C builds plans through sofel_shape_plan_create (root ADR 0244).
 sofel_font::ShapingTables::* Borrowed Rust handle holding pre-assessed shaping table slices; C builds plans through sofel_shape_plan_create (root ADR 0244).

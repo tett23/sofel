@@ -1940,3 +1940,188 @@ fn adr0248_i4_foreign_font_and_idempotent_prepare() {
         Ok(0)
     );
 }
+
+#[test]
+fn adr0254_i1_i2_gvar_zero_alloc_matches_reference() {
+    use sofel_font::var::gvar::{FtScratch, HbScratch, Point};
+
+    // Multi-contour glyph with both shared all-points tuple and private sparse tuple.
+    let tuple0_data = [0u8, 7, 10, 0, 10, 0, 10, 0, 10, 0, 0x87];
+    let tuple1_data = [
+        4u8, 3, 0, 2, 2, 2, // points 0, 2, 4, 6
+        3, 5, 6, 7, 8, // x deltas
+        3, 1, 2, 3, 4, // y deltas
+    ];
+    let data_offset = 14usize; // 4-byte header + 4-byte tuple0 + 6-byte tuple1
+    let glyph_len = data_offset + tuple0_data.len() + tuple1_data.len();
+    // 14 + 11 + 16 = 41 -> pad 1 byte to 42
+    let gvar = Buf::new()
+        .u32(0x0001_0000)
+        .u16(1)
+        .u16(1)
+        .u32(24)
+        .u16(1)
+        .u16(0)
+        .u32(26)
+        .u16(0)
+        .u16(u16::try_from(glyph_len.div_ceil(2)).unwrap())
+        .i16(0x4000)
+        .u16(2)
+        .u16(u16::try_from(data_offset).unwrap())
+        .u16(u16::try_from(tuple0_data.len()).unwrap())
+        .u16(0x2000)
+        .u16(u16::try_from(tuple1_data.len()).unwrap())
+        .u16(0x8000 | 0x2000)
+        .i16(0x4000)
+        .bytes(&tuple0_data)
+        .bytes(&tuple1_data)
+        .u8(0)
+        .done();
+    let mut tables = sample_tables_with_glyf();
+    tables.push((b"fvar", fvar_one_axis()));
+    tables.push((b"gvar", gvar));
+    tables.sort_by_key(|(tag, _)| **tag);
+    let bytes = sfnt(&tables);
+    let font = Font::new(&bytes, 0).unwrap();
+    let raw_loc = Location::from_normalized_16_16(&font, &[Fixed(0x8000)]);
+    let mut prep_loc = raw_loc.clone();
+    prep_loc.prepare(&font);
+
+    let base_ft = [
+        Point { x: 0, y: 0, end: false },
+        Point { x: 100 << 16, y: 0, end: false },
+        Point { x: 100 << 16, y: 100 << 16, end: true },
+        Point { x: 200 << 16, y: 200 << 16, end: false },
+        Point { x: 300 << 16, y: 200 << 16, end: false },
+        Point { x: 300 << 16, y: 300 << 16, end: true },
+        Point { x: 0, y: 0, end: false },
+        Point { x: 500 << 16, y: 0, end: false },
+    ];
+    let base_hb = [
+        Point { x: 0.0, y: 0.0, end: false },
+        Point { x: 100.0, y: 0.0, end: false },
+        Point { x: 100.0, y: 100.0, end: true },
+        Point { x: 200.0, y: 200.0, end: false },
+        Point { x: 300.0, y: 200.0, end: false },
+        Point { x: 300.0, y: 300.0, end: true },
+        Point { x: 0.0, y: 0.0, end: false },
+        Point { x: 500.0, y: 0.0, end: false },
+    ];
+
+    let mut ft_scratch = FtScratch::default();
+    let mut hb_scratch = HbScratch::default();
+    let mut expected_ft = base_ft;
+    assert_eq!(
+        font.instance(&raw_loc)
+            .apply_gvar_ft(0, &mut expected_ft, &mut FtScratch::default()),
+        Ok(true)
+    );
+    let mut expected_hb = base_hb;
+    let mut budget = 10_000;
+    assert_eq!(
+        font.instance(&raw_loc)
+            .apply_gvar_hb(0, &mut expected_hb, &mut HbScratch::default(), false, &mut budget),
+        Ok(true)
+    );
+    for _ in 0..4 {
+        let mut got_ft = base_ft;
+        assert_eq!(
+            font.instance(&prep_loc)
+                .apply_gvar_ft(0, &mut got_ft, &mut ft_scratch),
+            Ok(true)
+        );
+        assert_eq!(got_ft, expected_ft);
+        let mut got_hb = base_hb;
+        let mut b = 10_000;
+        assert_eq!(
+            font.instance(&prep_loc)
+                .apply_gvar_hb(0, &mut got_hb, &mut hb_scratch, false, &mut b),
+            Ok(true)
+        );
+        assert_eq!(got_hb, expected_hb);
+    }
+}
+
+#[test]
+fn adr0254_i1_i2_var_tables_and_active_cols_advance_parity() {
+    // Two-axis store with sparse active columns (region 0 active, region 1 zero) and outer > 0.
+    let fvar = Buf::new()
+        .u32(0x0001_0000)
+        .u16(16)
+        .u16(2)
+        .u16(2)
+        .u16(20)
+        .u16(0)
+        .u16(12)
+        .tag(b"wght")
+        .i32(100 << 16)
+        .i32(400 << 16)
+        .i32(900 << 16)
+        .u16(0)
+        .u16(256)
+        .tag(b"wdth")
+        .i32(75 << 16)
+        .i32(100 << 16)
+        .i32(125 << 16)
+        .u16(0)
+        .u16(256)
+        .done();
+    let regions = vec![
+        vec![(0, 0x4000, 0x4000), (0, 0, 0)],
+        vec![(0, 0, 0), (0, 0x4000, 0x4000)],
+        vec![(0, 0x2000, 0x4000), (0, 0x2000, 0x4000)],
+    ];
+    let store = item_variation_store(2, &regions, &[vec![0, 1], vec![1, 2]]);
+    let hvar = Buf::new()
+        .u32(0x0001_0000)
+        .u32(20)
+        .u32(0)
+        .u32(0)
+        .u32(0)
+        .bytes(&store)
+        .done();
+    let mut tables = sample_tables_with_glyf();
+    tables.push((b"fvar", fvar));
+    tables.push((b"HVAR", hvar));
+    tables.sort_by_key(|(tag, _)| **tag);
+    let bytes = sfnt(&tables);
+    let font = Font::new(&bytes, 0).unwrap();
+    let foreign_font = Font::new(&bytes, 0).unwrap();
+
+    let raw_loc = Location::new(
+        &font,
+        None,
+        &[Variation {
+            tag: Tag::new(b"wght"),
+            value: 650.0,
+        }],
+    );
+    let mut prep_loc = raw_loc.clone();
+    prep_loc.prepare(&font);
+    let foreign_loc = Location::new(
+        &foreign_font,
+        None,
+        &[Variation {
+            tag: Tag::new(b"wght"),
+            value: 650.0,
+        }],
+    );
+
+    let mut scratch = GlyphScratch::default();
+    let mut ft_scratch = FtAdvanceScratch::default();
+    for g in 0..font.num_glyphs() {
+        let gid = GlyphId(g);
+        let a_raw = font.instance(&raw_loc).advance(gid);
+        let a_prep = font.instance(&prep_loc).advance(gid);
+        let a_scratch = font.instance(&prep_loc).advance_with_scratch(gid, &mut scratch);
+        let a_foreign = font.instance(&foreign_loc).advance(gid);
+        assert_eq!(a_raw, a_prep);
+        assert_eq!(a_raw, a_scratch);
+        assert_eq!(a_raw, a_foreign);
+
+        assert_eq!(
+            font.instance(&raw_loc).ft_h_advance(gid),
+            font.instance(&prep_loc).ft_h_advance_with_scratch(gid, &mut ft_scratch)
+        );
+    }
+}
