@@ -1,0 +1,5 @@
+
+=== Micro Breakdown (mixed 100k batch) ===
+AutoHintCache::new (895 faces): 101.003 ms (112.852 us/face)
+Cff::new (100k items):         9275.110 ms (92.751 us/ch)
+HbExtents::new (100k items):   105.252 ms (1.053 us/ch)
