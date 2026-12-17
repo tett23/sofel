@@ -7,7 +7,7 @@ use sofel_bitmap::{PixelMode, bitmap_layout, draw_bitmap_with, match_strike};
 use sofel_color::{PaintOptions, color_formats_with, scaled_glyph_extents};
 use sofel_font::geom::{Color, CompositeMode, float::sqrtf};
 use sofel_font::{Face, FaceError, Font, HbScale, read::GlyphId};
-use sofel_outline::{OutlineError, Outlines, Scratch};
+use sofel_outline::{AutoHintCache, HintProperties, OutlineError, Outlines, Scratch};
 use sofel_raster::{BgraImage, Bitmap, Rasterizer, RgbaImage, composite_pixel};
 use sofel_shape::{
     Feature, GlyphBuffer, Scale, SegmentProperties, ShapePlan, UnicodeBuffer, shape_face,
@@ -15,8 +15,8 @@ use sofel_shape::{
 };
 
 use crate::{
-    ColorGlyph, ColorScratch, FaceImage, FaceRenderError, RenderError, render, render_color_with,
-    render_face,
+    ColorGlyph, ColorScratch, FaceImage, FaceRenderError, RenderError, render, render_auto_hinted,
+    render_color_with, render_face,
 };
 
 /// One rendered glyph or composed string image, either 8-bit grayscale coverage or straight RGBA.
@@ -571,7 +571,15 @@ pub fn render_text_gray_sfnt(
     let plan = ShapePlan::new(outlines.instance(), resolved, features);
     let mut scratch = Scratch::default();
     let mut raster = Rasterizer::new();
-    render_text_gray_sfnt_buffer(outlines, &plan, ppem, input, &mut scratch, &mut raster)
+    render_text_gray_sfnt_buffer(
+        outlines,
+        &plan,
+        ppem,
+        input,
+        &mut scratch,
+        &mut raster,
+        GrayHint::None,
+    )
 }
 
 /// [`render_text_gray_sfnt`] reusing a caller-built [`ShapePlan`], outline
@@ -591,7 +599,108 @@ pub fn render_text_gray_sfnt_with(
     let mut input = UnicodeBuffer::new();
     input.push_utf8(text.as_bytes(), 0, None);
     input.number_clusters();
-    render_text_gray_sfnt_buffer(outlines, plan, ppem, input, scratch, raster)
+    render_text_gray_sfnt_buffer(outlines, plan, ppem, input, scratch, raster, GrayHint::None)
+}
+
+fn validate_hint_properties(properties: &HintProperties) -> Result<(), TextImageError> {
+    let invalid =
+        || TextImageError::Render(RenderError::Outline(OutlineError::InvalidHintProperties));
+    properties.validate().map_err(|_| invalid())?;
+    if let Some(script) = properties.fallback_script
+        && AutoHintCache::default_style_for_script(script).is_none()
+    {
+        return Err(invalid());
+    }
+    Ok(())
+}
+
+/// Shapes one line on an sfnt outline instance and composites a grayscale
+/// coverage image using automatic hinting, constructing one [`AutoHintCache`]
+/// and sharing it across all glyphs in `text` (root ADR 0250).
+///
+/// For repeated lines with the same font, properties, and features, prefer
+/// [`render_text_gray_sfnt_auto_hinted_with`] to reuse a [`ShapePlan`],
+/// [`AutoHintCache`], [`Scratch`], and [`Rasterizer`].
+///
+/// # Errors
+///
+/// Returns [`TextImageError`] when `properties` is invalid, hinting or
+/// rendering fails, or layout coordinates overflow.
+pub fn render_text_gray_sfnt_auto_hinted(
+    outlines: &Outlines<'_, '_, '_>,
+    ppem: u16,
+    text: &str,
+    features: &[Feature],
+    props: Option<SegmentProperties>,
+    properties: &HintProperties,
+) -> Result<FaceImage, TextImageError> {
+    validate_hint_properties(properties)?;
+    let mut input = UnicodeBuffer::new();
+    input.push_utf8(text.as_bytes(), 0, None);
+    input.number_clusters();
+    let resolved = props.unwrap_or_default().guess(&input, None);
+    let plan = ShapePlan::new(outlines.instance(), resolved, features);
+    let mut cache = None;
+    let mut scratch = Scratch::default();
+    let mut raster = Rasterizer::new();
+    render_text_gray_sfnt_buffer(
+        outlines,
+        &plan,
+        ppem,
+        input,
+        &mut scratch,
+        &mut raster,
+        GrayHint::AutoOnDemand {
+            cache: &mut cache,
+            properties,
+        },
+    )
+}
+
+/// [`render_text_gray_sfnt_auto_hinted`] reusing a caller-built [`ShapePlan`],
+/// [`AutoHintCache`], outline [`Scratch`], and [`Rasterizer`] (root ADR 0244,
+/// root ADR 0250).
+///
+/// # Errors
+///
+/// Returns [`TextImageError`] when `properties` is invalid, hinting or
+/// rendering fails, or layout coordinates overflow.
+#[allow(clippy::too_many_arguments)] // render_text_gray_sfnt_with inputs plus AutoHintCache and HintProperties.
+pub fn render_text_gray_sfnt_auto_hinted_with(
+    outlines: &Outlines<'_, '_, '_>,
+    plan: &ShapePlan<'_>,
+    ppem: u16,
+    text: &str,
+    cache: &mut AutoHintCache,
+    properties: &HintProperties,
+    scratch: &mut Scratch,
+    raster: &mut Rasterizer,
+) -> Result<FaceImage, TextImageError> {
+    validate_hint_properties(properties)?;
+    let mut input = UnicodeBuffer::new();
+    input.push_utf8(text.as_bytes(), 0, None);
+    input.number_clusters();
+    render_text_gray_sfnt_buffer(
+        outlines,
+        plan,
+        ppem,
+        input,
+        scratch,
+        raster,
+        GrayHint::Auto { cache, properties },
+    )
+}
+
+enum GrayHint<'a> {
+    None,
+    Auto {
+        cache: &'a mut AutoHintCache,
+        properties: &'a HintProperties,
+    },
+    AutoOnDemand {
+        cache: &'a mut Option<AutoHintCache>,
+        properties: &'a HintProperties,
+    },
 }
 
 fn render_text_gray_sfnt_buffer(
@@ -601,6 +710,7 @@ fn render_text_gray_sfnt_buffer(
     input: UnicodeBuffer,
     scratch: &mut Scratch,
     raster: &mut Rasterizer,
+    mut hint: GrayHint<'_>,
 ) -> Result<FaceImage, TextImageError> {
     let instance = outlines.instance();
     let font = outlines.font();
@@ -616,7 +726,25 @@ fn render_text_gray_sfnt_buffer(
             .or_else(|| outlines.glyph_extents(g))
     });
     compose_gray_glyphs(&glyphs, |glyph| {
-        let bitmap = render(outlines, glyph, ppem, scratch, raster)?;
+        let bitmap = match &mut hint {
+            GrayHint::None => render(outlines, glyph, ppem, scratch, raster)?,
+            GrayHint::Auto { cache, properties } => {
+                render_auto_hinted(outlines, glyph, ppem, cache, properties, scratch, raster)?
+            }
+            GrayHint::AutoOnDemand { cache, properties } => {
+                let shared = match cache {
+                    Some(existing) => existing,
+                    None => cache.insert(
+                        AutoHintCache::new_with_properties(outlines, properties).map_err(|_| {
+                            TextImageError::Render(RenderError::Outline(
+                                OutlineError::InvalidHintProperties,
+                            ))
+                        })?,
+                    ),
+                };
+                render_auto_hinted(outlines, glyph, ppem, shared, properties, scratch, raster)?
+            }
+        };
         copy_bitmap(bitmap).map_err(TextImageError::from)
     })
 }

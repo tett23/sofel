@@ -217,7 +217,10 @@ pub struct AutoHintCache {
     glyph_styles: Vec<u16>,
     fallback_style: u16,
     default_style: u16,
-    metrics: Vec<Option<StyleMetrics>>,
+    /// Slot index inside `metrics` for each style in `STYLES`, or `u8::MAX`
+    /// until that style's metrics are initialized (root ADR 0250).
+    metric_slots: [u8; STYLES.len()],
+    metrics: Vec<StyleMetrics>,
     italic: bool,
     fixed_width: bool,
     hints: GlyphHints,
@@ -343,7 +346,8 @@ impl AutoHintCache {
             glyph_styles: compute_style_coverage(&face, fallback),
             fallback_style: fallback,
             default_style: 57,
-            metrics: alloc::vec![None; STYLES.len()],
+            metric_slots: [u8::MAX; STYLES.len()],
+            metrics: Vec::new(),
             italic,
             fixed_width,
             hints: GlyphHints::default(),
@@ -405,7 +409,8 @@ impl AutoHintCache {
             glyph_styles,
             fallback_style: fallback,
             default_style: 57,
-            metrics: alloc::vec![None; STYLES.len()],
+            metric_slots: [u8::MAX; STYLES.len()],
+            metrics: Vec::new(),
             italic: legacy::italic(face),
             fixed_width: legacy::fixed_width(face),
             hints: GlyphHints::default(),
@@ -636,39 +641,51 @@ enum UnicodeCoverage<'d> {
 fn unicode_subtable<'d>(font: &sofel_font::Font<'d>) -> Option<Subtable<'d>> {
     let table = font.table(CMAP_TAG)?;
     let cmap = Cmap::new(table).ok()?;
-    let mut checked: Vec<(u32, bool)> = Vec::new();
-    let mut valid = |offset: u32| match checked.iter().find(|(o, _)| *o == offset) {
-        Some(&(_, valid)) => valid,
-        None => {
-            let mut broken = false;
-            cmap::validate_subtable(table, offset, Some(font.num_glyphs()), &mut |d| {
-                broken |= d.severity == Severity::Error;
-            });
-            checked.push((offset, !broken));
-            !broken
+    let mut checked: [Option<(u32, bool)>; 16] = [None; 16];
+    let mut checked_len = 0usize;
+    let mut valid = |offset: u32| {
+        if let Some(&(_, is_valid)) = checked[..checked_len]
+            .iter()
+            .flatten()
+            .find(|(o, _)| *o == offset)
+        {
+            return is_valid;
         }
+        let mut broken = false;
+        cmap::validate_subtable(table, offset, Some(font.num_glyphs()), &mut |d| {
+            broken |= d.severity == Severity::Error;
+        });
+        let ok = !broken;
+        if let Some(slot) = checked.get_mut(checked_len) {
+            *slot = Some((offset, ok));
+            checked_len = checked_len.saturating_add(1);
+        }
+        ok
     };
-    let candidates: Vec<(u16, u16, Subtable<'d>)> = cmap
-        .records()
-        .filter(|r| unicode(r.platform_id, r.encoding_id))
-        .filter_map(|r| {
-            let s = r.subtable().ok()?;
-            valid(r.offset).then_some((r.platform_id, r.encoding_id, s))
-        })
-        .collect();
-    candidates
-        .iter()
-        .rfind(|(p, e, s)| {
-            (*p == 3 && *e == 10)
-                || (*p == 0 && *e == 4)
-                || (*p == 0 && *e == 6 && s.format() == 13)
-        })
-        .or_else(|| {
-            candidates
-                .iter()
-                .rfind(|(_, _, s)| !matches!(s.format(), 14 | 15))
-        })
-        .map(|&(_, _, s)| s)
+    let mut fallback: Option<Subtable<'d>> = None;
+    for r in cmap.records().rev() {
+        if !unicode(r.platform_id, r.encoding_id) {
+            continue;
+        }
+        let Ok(s) = r.subtable() else {
+            continue;
+        };
+        let is_ucs4 = (r.platform_id == 3 && r.encoding_id == 10)
+            || (r.platform_id == 0 && r.encoding_id == 4)
+            || (r.platform_id == 0 && r.encoding_id == 6 && s.format() == 13);
+        let is_usable = !matches!(s.format(), 14 | 15);
+        if !is_ucs4 && (!is_usable || fallback.is_some()) {
+            continue;
+        }
+        if !valid(r.offset) {
+            continue;
+        }
+        if is_ucs4 {
+            return Some(s);
+        }
+        fallback = Some(s);
+    }
+    fallback
 }
 
 /// Whether a record of `platform` and `encoding` is a Unicode one for
@@ -983,15 +1000,23 @@ fn style_metrics<'c>(
     face: &Face<'_, '_, '_, '_>,
     glyph: usize,
 ) -> (usize, &'c StyleMetrics) {
+    const _: () = assert!(STYLES.len() < u8::MAX as usize);
     let mut style = usize::from(cache.glyph_styles[glyph] & STYLE_UNASSIGNED);
     loop {
-        if cache.metrics[style].is_some() {
+        let slot = cache.metric_slots.get(style).copied().unwrap_or(u8::MAX);
+        if usize::from(slot) < cache.metrics.len() {
             break;
         }
         let face = &face.with_unicode_cmap();
         match init_style_metrics(face, style, &mut cache.unscaled) {
             Some(m) => {
-                cache.metrics[style] = Some(m);
+                let idx = cache.metrics.len();
+                cache.metrics.push(m);
+                if let (Some(dest), Ok(slot)) =
+                    (cache.metric_slots.get_mut(style), u8::try_from(idx))
+                {
+                    *dest = slot;
+                }
                 break;
             }
             None => {
@@ -1006,8 +1031,12 @@ fn style_metrics<'c>(
             }
         }
     }
-    let metrics = cache.metrics[style].as_ref();
-    (style, metrics.unwrap_or(&StyleMetrics::Dummy))
+    let slot = cache.metric_slots.get(style).copied().unwrap_or(u8::MAX);
+    let metrics = cache
+        .metrics
+        .get(usize::from(slot))
+        .unwrap_or(&StyleMetrics::Dummy);
+    (style, metrics)
 }
 
 /// The slot of `cache` that holds the metrics of `style` scaled by
@@ -1024,7 +1053,12 @@ fn scaled_slot(cache: &mut AutoHintCache, style: usize, scaler: &Scaler) -> usiz
     if let Some(slot) = cache.scaled.iter().position(|slot| slot.key == key) {
         return slot;
     }
-    let mut metrics = cache.metrics[style].clone().unwrap_or(StyleMetrics::Dummy);
+    let slot = cache.metric_slots.get(style).copied().unwrap_or(u8::MAX);
+    let mut metrics = cache
+        .metrics
+        .get(usize::from(slot))
+        .cloned()
+        .unwrap_or(StyleMetrics::Dummy);
     match &mut metrics {
         StyleMetrics::Dummy => {}
         StyleMetrics::Latin(m) => latin::metrics_scale(m, scaler),

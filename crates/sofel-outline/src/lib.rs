@@ -268,6 +268,8 @@ pub struct Scratch {
     varied: Vec<gvar::Point<i32>>,
     /// FreeType's four phantom points for the current glyph.
     phantoms: [Point; 4],
+    /// Reusable TrueType glyph-hinting buffers (root ADR 0250).
+    tt_hint: tt_hint::Work,
     /// What `cff_slot_load` keeps of the last CFF glyph for its metrics:
     /// the charstring's width (16.16), the subfont's matrix and the
     /// scale (sofel ADR 0103).
@@ -1355,6 +1357,7 @@ impl Scratch {
         self.edges = 0;
         self.limit = None;
         self.phantoms = [Point::default(); 4];
+        self.tt_hint.clear();
         self.cff_slot = None;
     }
 
@@ -1628,9 +1631,10 @@ fn load_simple(
         if !varied {
             s.phantoms = raw_phantoms.map(|p| ctx.scale_point(p.x, p.y));
         }
+        let varied_points = &s.varied;
         let raw = simple.points(ctx.extended).enumerate().map(|(i, p)| {
             if varied {
-                let v = s.varied[i];
+                let v = varied_points[i];
                 Point {
                     x: v.x.wrapping_add(0x8000) >> 16,
                     y: v.y.wrapping_add(0x8000) >> 16,
@@ -1639,15 +1643,14 @@ fn load_simple(
                 Point { x: p.x, y: p.y }
             }
         });
-        vm.hint_outline(
+        vm.hint_outline_with_work(
+            &mut s.tt_hint,
             raw.chain(raw_phantoms),
             &mut s.points[base..],
             &mut s.tags[base..],
             &mut s.phantoms,
-            &s.ends[contour_base..]
-                .iter()
-                .map(|end| end - base)
-                .collect::<Vec<_>>(),
+            &s.ends[contour_base..],
+            base,
             simple.instructions(),
             *limit,
         )?;
@@ -1783,15 +1786,13 @@ fn load_composite(
             .composite_instructions(ctx.extended)
             .map_err(|_| OutlineError::InvalidComposite)?;
         if !code.is_empty() && s.points.len() > start_point {
-            let ends: Vec<_> = s.ends[start_contour..]
-                .iter()
-                .map(|end| end - start_point)
-                .collect();
-            vm.hint_composite(
+            vm.hint_composite_with_work(
+                &mut s.tt_hint,
                 &mut s.points[start_point..],
                 &mut s.tags[start_point..],
                 &mut s.phantoms,
-                &ends,
+                &s.ends[start_contour..],
+                start_point,
                 code,
                 *limit,
             )?;

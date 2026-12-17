@@ -24,16 +24,19 @@ use sofel_font::geom::Color;
 use sofel_font::read::GlyphId;
 use sofel_font::{Face, Font, HbScale};
 use sofel_glyph_render::{
-    ColorScratch, FaceImage, RenderedImage, compose_color_glyphs, compose_gray_glyphs,
-    render_bitmap_strike, render_glyph_color, render_glyph_color_into, render_text_color,
-    render_text_color_with, render_text_gray_face, render_text_gray_sfnt,
-    render_text_gray_sfnt_with,
+    ColorScratch, FaceImage, RenderError, RenderedImage, TextImageError, compose_color_glyphs,
+    compose_gray_glyphs, render_bitmap_strike, render_glyph_color, render_glyph_color_into,
+    render_loaded, render_text_color, render_text_color_with, render_text_gray_face,
+    render_text_gray_sfnt, render_text_gray_sfnt_auto_hinted,
+    render_text_gray_sfnt_auto_hinted_with, render_text_gray_sfnt_with,
 };
-use sofel_outline::{Outlines, Scratch};
+use sofel_outline::{
+    AutoHintCache, HintMode, HintProperties, HintTarget, OutlineError, Outlines, Scratch,
+};
 use sofel_raster::{Rasterizer, RgbaImage};
 use sofel_shape::{
     Direction, GlyphBuffer, ResolvedProperties, Scale, Script, SegmentProperties, ShapePlan,
-    UnicodeBuffer,
+    UnicodeBuffer, shape_with_extents,
 };
 
 fn encode_rgba_png(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
@@ -892,5 +895,188 @@ fn adr0244_i4_i5_render_text_with_reuses_plan_and_bgra_pixels() {
         )
         .unwrap();
         assert_eq!(reused, expected, "glyph {}", gid.0);
+    }
+}
+
+#[test]
+fn adr0250_i4_text_render_autohint_matches_per_glyph() {
+    let g_empty: Vec<u8> = Vec::new();
+    let g_m = simple_glyph(
+        &[&[
+            Pt::On(50, 0),
+            Pt::On(50, 700),
+            Pt::On(200, 700),
+            Pt::On(200, 500),
+            Pt::On(600, 500),
+            Pt::On(600, 0),
+        ]],
+        false,
+        &[],
+    );
+    let g_i = simple_glyph(
+        &[&[
+            Pt::On(100, 0),
+            Pt::On(100, 520),
+            Pt::On(220, 520),
+            Pt::On(220, 0),
+        ]],
+        false,
+        &[],
+    );
+    let (glyf, loca) = glyf_loca(&[g_empty.clone(), g_empty, g_m, g_i], false);
+    let cmap_sub = cmap12_13(12, &[(0x20, 0x20, 1), (0x49, 0x49, 3), (0x4D, 0x4D, 2)]);
+    let mut tables: Vec<(&[u8; 4], Vec<u8>)> = vec![
+        (b"cmap", cmap(&[(3, 10, cmap_sub)])),
+        (b"glyf", glyf),
+        (b"head", head(HeadSpec::default())),
+        (b"hhea", hhea(4)),
+        (
+            b"hmtx",
+            hmtx(&[(500, 0), (250, 0), (700, 50), (320, 100)], &[]),
+        ),
+        (b"loca", loca),
+        (b"maxp", maxp05(4)),
+    ];
+    tables.sort_by_key(|(tag, _)| **tag);
+    let font_bytes = sfnt(&tables);
+
+    let per_glyph_reference = |outlines: &Outlines<'_, '_, '_>,
+                               ppem: u16,
+                               text: &str,
+                               props: Option<SegmentProperties>,
+                               hint_props: &HintProperties| {
+        let mut input = UnicodeBuffer::new();
+        input.push_utf8(text.as_bytes(), 0, None);
+        input.number_clusters();
+        let resolved = props.unwrap_or_default().guess(&input, None);
+        let plan = ShapePlan::new(outlines.instance(), resolved, &[]);
+        let scale_val = i32::from(ppem) * 64;
+        let scale = Scale::new(
+            HbScale::for_font(outlines.font(), scale_val, scale_val),
+            u32::from(ppem),
+            u32::from(ppem),
+        );
+        let glyphs = shape_with_extents(outlines.instance(), &scale, &plan, input, &|g| {
+            outlines
+                .instance()
+                .glyf_extents(g)
+                .or_else(|| outlines.glyph_extents(g))
+        });
+        compose_gray_glyphs(&glyphs, |glyph| {
+            // Fresh AutoHintCache + Outlines::load_with_hint_properties per glyph.
+            let mut fresh_scratch = Scratch::default();
+            let mut fresh_raster = Rasterizer::new();
+            let (info, _) = outlines
+                .load_with_hint_properties(
+                    glyph,
+                    ppem,
+                    HintMode::Auto,
+                    HintTarget::Normal,
+                    &mut fresh_scratch,
+                    hint_props,
+                )
+                .map_err(RenderError::Outline)?;
+            let bmp = render_loaded(info, ppem, &mut fresh_scratch, &mut fresh_raster)?;
+            Ok(FaceImage {
+                left: bmp.left,
+                top: bmp.top,
+                width: bmp.width,
+                rows: bmp.rows,
+                pixels: bmp.pixels.to_vec(),
+            })
+        })
+        .unwrap()
+    };
+
+    let check_font = |bytes: &[u8], ppem: u16, texts: &[&str], hint_props: &HintProperties| {
+        let font = Font::new(bytes, 0).unwrap();
+        let outlines = Outlines::new(font.default_instance());
+        let resolved = ResolvedProperties {
+            direction: Direction::Ltr,
+            script: Some(Script::from_iso15924(b"Latn").unwrap()),
+            language: None,
+        };
+        let seg_props = Some(SegmentProperties {
+            direction: Some(Direction::Ltr),
+            script: resolved.script,
+            language: None,
+        });
+        let plan = ShapePlan::new(font.default_instance(), resolved, &[]);
+        let mut cache = AutoHintCache::new_with_properties(&outlines, hint_props).unwrap();
+        let mut scratch = Scratch::default();
+        let mut raster = Rasterizer::new();
+
+        for &text in texts {
+            let expected =
+                per_glyph_reference(&outlines, ppem, text, seg_props.clone(), hint_props);
+            let actual_text = render_text_gray_sfnt_auto_hinted(
+                &outlines,
+                ppem,
+                text,
+                &[],
+                seg_props.clone(),
+                hint_props,
+            )
+            .unwrap();
+            let expected_guessed = per_glyph_reference(&outlines, ppem, text, None, hint_props);
+            let actual_guessed =
+                render_text_gray_sfnt_auto_hinted(&outlines, ppem, text, &[], None, hint_props)
+                    .unwrap();
+            assert_eq!(actual_guessed, expected_guessed, "guessed {text:?}");
+            let actual_with = render_text_gray_sfnt_auto_hinted_with(
+                &outlines,
+                &plan,
+                ppem,
+                text,
+                &mut cache,
+                hint_props,
+                &mut scratch,
+                &mut raster,
+            )
+            .unwrap();
+            assert_eq!(actual_text, expected, "auto_hinted {text:?}");
+            assert_eq!(actual_with, expected, "auto_hinted_with {text:?}");
+        }
+    };
+
+    let default_props = HintProperties::default();
+    let custom_props = HintProperties {
+        increase_x_height: 24,
+        ..HintProperties::default()
+    };
+    check_font(
+        &font_bytes,
+        16,
+        &["M", "I", "MIIM", " M I M ", ""],
+        &default_props,
+    );
+    check_font(&font_bytes, 16, &["MIIM", " M "], &custom_props);
+
+    let font = Font::new(&font_bytes, 0).unwrap();
+    let outlines = Outlines::new(font.default_instance());
+    let invalid = HintProperties {
+        fallback_script: Some(u32::MAX),
+        ..HintProperties::default()
+    };
+    assert_eq!(
+        render_text_gray_sfnt_auto_hinted(&outlines, 16, "", &[], None, &invalid),
+        Err(TextImageError::Render(RenderError::Outline(
+            OutlineError::InvalidHintProperties
+        )))
+    );
+
+    let testdata = std::env::var_os("SOFEL_TESTDATA")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/testdata")
+        });
+    if let Ok(roboto) = std::fs::read(testdata.join("harfbuzz/perf/fonts/Roboto-Regular.ttf")) {
+        check_font(
+            &roboto,
+            16,
+            &["Hello, Hello! 012345", "ffffi fl", "  ", ""],
+            &default_props,
+        );
+        check_font(&roboto, 14, &["abcdefg ABCDEFG"], &custom_props);
     }
 }
