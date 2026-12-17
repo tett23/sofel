@@ -1,0 +1,234 @@
+Analysis of sampling sofel-alloc-hot-profile (pid 95637) every 1 millisecond
+Process:         sofel-alloc-hot-profile [95637]
+Path:            /Users/USER/*/sofel-alloc-hot-profile
+Load Address:    0x102330000
+Identifier:      sofel-alloc-hot-profile
+Version:         0
+Code Type:       ARM64
+Platform:        macOS
+Parent Process:  zsh [90954]
+Target Type:     live task
+
+Date/Time:       2026-12-17 15:32:15.891 +0900
+Launch Time:     2026-12-17 15:32:15.658 +0900
+OS Version:      macOS 27.0 (26A428)
+Report Version:  7
+Analysis Tool:   /usr/bin/sample
+----
+
+Call graph:
+    1967 Thread_122330344   DispatchQueue_1: com.apple.main-thread  (serial)
+      1967 start  (in dyld) + 6688  [0x1894efe80]
+        1967 main  (in sofel-alloc-hot-profile) + 52  [0x10237995c]
+          1967 _RNvNtCsdnanKjkF2cC_3std2rt19lang_start_internal  (in sofel-alloc-hot-profile) + 936  [0x10268a5a4]
+            1967 _RNCINvNtCsdnanKjkF2cC_3std2rt10lang_startuE0Cs3IMuyHZvNPI_23sofel_alloc_hot_profile  (in sofel-alloc-hot-profile) + 16  [0x10237e2a8]
+              1967 _RINvNtNtCsdnanKjkF2cC_3std3sys9backtrace28___rust_begin_short_backtraceFEuuECs3IMuyHZvNPI_23sofel_alloc_hot_profile  (in sofel-alloc-hot-profile) + 12  [0x102387a34]  backtrace.rs:166
+                1966 _RNvCs3IMuyHZvNPI_23sofel_alloc_hot_profile4main  (in sofel-alloc-hot-profile) + 7128  [0x10237865c]  main.rs:216
+                + 1946 _RNCNCNvNtNtCs3IMuyHZvNPI_23sofel_alloc_hot_profile5cases12color_raster22register_colrv1_bitmaps3_00B9_  (in sofel-alloc-hot-profile) + 172  [0x10233bef8]  color_raster.rs:659
+                + ! 1940 _RNvCs6dZTdCfpLte_18sofel_glyph_render17render_color_with  (in sofel-alloc-hot-profile) + 108  [0x102507ec8]
+                + ! : 1077 _RNvNtCs6dZTdCfpLte_18sofel_glyph_render11colr_raster6render  (in sofel-alloc-hot-profile) + 2812  [0x102505414]
+                + ! : | 1001 _RNvCsl0kCl30daZ4_9sofel_png21decode_for_paint_into  (in sofel-alloc-hot-profile) + 56  [0x10256e128]
+                + ! : | + 545 _RNvCsl0kCl30daZ4_9sofel_png13decode_pixels  (in sofel-alloc-hot-profile) + 1900  [0x10256e028]
+                + ! : | + ! 544 _RNvMs_NtCsl0kCl30daZ4_9sofel_png6pixelsNtB4_4Pass4draw  (in sofel-alloc-hot-profile) + 2352,2312,...  [0x10256b5f0,0x10256b5c8,...]
+                + ! : | + ! 1 _RNvMs_NtCsl0kCl30daZ4_9sofel_png6pixelsNtB4_4Pass4draw  (in sofel-alloc-hot-profile) + 160  [0x10256ad60]
+                + ! : | + !   1 _platform_memset  (in libsystem_platform.dylib) + 108  [0x1898cfafc]
+                + ! : | + 452 _RNvCsl0kCl30daZ4_9sofel_png13decode_pixels  (in sofel-alloc-hot-profile) + 1672  [0x10256df44]
+                + ! : | + ! 452 _RNvNtCsk3QfOORopHS_13sofel_inflate8wrappers9zlib_into  (in sofel-alloc-hot-profile) + 172  [0x102573720]
+                + ! : | + !   330 _RNvNtCsk3QfOORopHS_13sofel_inflate6blocks6decode  (in sofel-alloc-hot-profile) + 2660  [0x102572748]
+                + ! : | + !   : 306 _RNvNtCsk3QfOORopHS_13sofel_inflate6blocks10compressed  (in sofel-alloc-hot-profile) + 416,1080,...  [0x1025718e0,0x102571b78,...]
+                + ! : | + !   : 24 _RNvNtCsk3QfOORopHS_13sofel_inflate6blocks10compressed  (in sofel-alloc-hot-profile) + 1204  [0x102571bf4]
+                + ! : | + !   :   24 _platform_memmove  (in libsystem_platform.dylib) + 460,428,...  [0x1898cff2c,0x1898cff0c,...]
+                + ! : | + !   50 _RNvNtCsk3QfOORopHS_13sofel_inflate6blocks6decode  (in sofel-alloc-hot-profile) + 1200  [0x102572194]
+                + ! : | + !   : 26 _RNvMs_NtCsk3QfOORopHS_13sofel_inflate6blocksNtB4_4Tree3new  (in sofel-alloc-hot-profile) + 184  [0x102571440]
+                + ! : | + !   : | 26 _RNvMs4_NtCs8Hh7wWMBHrQ_5alloc7raw_vecINtB5_6RawVecThtEE8grow_oneCsk3QfOORopHS_13sofel_inflate  (in sofel-alloc-hot-profile) + 60  [0x1026b00f0]
+                + ! : | + !   : |   26 _RNvMs5_NtCs8Hh7wWMBHrQ_5alloc7raw_vecNtB5_11RawVecInner11finish_growCsk3QfOORopHS_13sofel_inflate  (in sofel-alloc-hot-profile) + 92  [0x1026b0174]
+                + ! : | + !   : |     26 _RNvXs_NtCs3IMuyHZvNPI_23sofel_alloc_hot_profile13alloc_trackerNtB4_12TracingAllocNtNtNtCs3bJEMBXHbwl_4core5alloc6global11GlobalAlloc7realloc  (in sofel-alloc-hot-profile) + 144  [0x102388a00]  alloc_tracker.rs:172
+                + ! : | + !   : |       26 _realloc  (in libsystem_malloc.dylib) + 456  [0x1896ed358]
+                + ! : | + !   : |         13 _malloc_zone_realloc  (in libsystem_malloc.dylib) + 148  [0x1896ecb2c]
+                + ! : | + !   : |         + 6 xzm_malloc_zone_malloc_type_realloc  (in libsystem_malloc.dylib) + 1248,8  [0x1896dd4f0,0x1896dd018]
+                + ! : | + !   : |         + 3 xzm_malloc_zone_realloc  (in libsystem_malloc.dylib) + 0  [0x1896dc778]
+                + ! : | + !   : |         + 2 xzm_malloc_zone_malloc_type_realloc  (in libsystem_malloc.dylib) + 996  [0x1896dd3f4]
+                + ! : | + !   : |         + ! 2 _platform_memmove  (in libsystem_platform.dylib) + 0  [0x1898cfd60]
+                + ! : | + !   : |         + 2 xzm_malloc_zone_malloc_type_realloc  (in libsystem_malloc.dylib) + 1028  [0x1896dd414]
+                + ! : | + !   : |         +   1 __xzm_xzone_free_to_freelist_chunk  (in libsystem_malloc.dylib) + 424  [0x1896e582c]
+                + ! : | + !   : |         +   : 1 mach_absolute_time  (in libsystem_kernel.dylib) + 28  [0x1898810a8]
+                + ! : | + !   : |         +   1 _xzm_free  (in libsystem_malloc.dylib) + 208  [0x1896e47d0]
+                + ! : | + !   : |         13 _malloc_zone_realloc  (in libsystem_malloc.dylib) + 60,84  [0x1896ecad4,0x1896ecaec]
+                + ! : | + !   : 24 _RNvMs_NtCsk3QfOORopHS_13sofel_inflate6blocksNtB4_4Tree3new  (in sofel-alloc-hot-profile) + 864  [0x1025716e8]
+                + ! : | + !   :   24 _RINvNtNtNtNtCs3bJEMBXHbwl_4core5slice4sort6shared9smallsort25insertion_sort_shift_leftThtENvYB1m_NtNtBa_3cmp10PartialOrd2ltECsk3QfOORopHS_13sofel_inflate  (in sofel-alloc-hot-profile) + 68  [0x1025712cc]
+                + ! : | + !   49 _RNvNtCsk3QfOORopHS_13sofel_inflate6blocks6decode  (in sofel-alloc-hot-profile) + 2408  [0x10257264c]
+                + ! : | + !   : 27 _RNvMs_NtCsk3QfOORopHS_13sofel_inflate6blocksNtB4_4Tree3new  (in sofel-alloc-hot-profile) + 884  [0x1025716fc]
+                + ! : | + !   : | 16 _RINvNtNtNtNtCs3bJEMBXHbwl_4core5slice4sort6shared9smallsort18small_sort_networkThtENvYB1f_NtNtBa_3cmp10PartialOrd2ltECsk3QfOORopHS_13sofel_inflate  (in sofel-alloc-hot-profile) + 3184,3204  [0x1025709f0,0x102570a04]
+                + ! : | + !   : | 10 _RINvNtNtNtNtCs3bJEMBXHbwl_4core5slice4sort8unstable9quicksort9quicksortThtENvYB17_NtNtBa_3cmp10PartialOrd2ltECsk3QfOORopHS_13sofel_inflate  (in sofel-alloc-hot-profile) + 656  [0x102573158]
+                + ! : | + !   : | + 7 _RINvNtNtNtNtCs3bJEMBXHbwl_4core5slice4sort8unstable9quicksort9quicksortThtENvYB17_NtNtBa_3cmp10PartialOrd2ltECsk3QfOORopHS_13sofel_inflate  (in sofel-alloc-hot-profile) + 508,400  [0x1025730c4,0x102573058]
+                + ! : | + !   : | + 2 _RINvNtNtNtNtCs3bJEMBXHbwl_4core5slice4sort6shared9smallsort18small_sort_networkThtENvYB1f_NtNtBa_3cmp10PartialOrd2ltECsk3QfOORopHS_13sofel_inflate  (in sofel-alloc-hot-profile) + 96,3080  [0x10256fde0,0x102570988]
+                + ! : | + !   : | + 1 _RINvNtNtNtNtCs3bJEMBXHbwl_4core5slice4sort8unstable9quicksort9quicksortThtENvYB17_NtNtBa_3cmp10PartialOrd2ltECsk3QfOORopHS_13sofel_inflate  (in sofel-alloc-hot-profile) + 656  [0x102573158]
+                + ! : | + !   : | +   1 _RINvNtNtNtNtCs3bJEMBXHbwl_4core5slice4sort6shared9smallsort18small_sort_networkThtENvYB1f_NtNtBa_3cmp10PartialOrd2ltECsk3QfOORopHS_13sofel_inflate  (in sofel-alloc-hot-profile) + 5344  [0x102571260]
+                + ! : | + !   : | 1 _RINvNtNtNtNtCs3bJEMBXHbwl_4core5slice4sort8unstable9quicksort9quicksortThtENvYB17_NtNtBa_3cmp10PartialOrd2ltECsk3QfOORopHS_13sofel_inflate  (in sofel-alloc-hot-profile) + 492  [0x1025730b4]
+                + ! : | + !   : 17 _RNvMs_NtCsk3QfOORopHS_13sofel_inflate6blocksNtB4_4Tree3new  (in sofel-alloc-hot-profile) + 184  [0x102571440]
+                + ! : | + !   : | 17 _RNvMs4_NtCs8Hh7wWMBHrQ_5alloc7raw_vecINtB5_6RawVecThtEE8grow_oneCsk3QfOORopHS_13sofel_inflate  (in sofel-alloc-hot-profile) + 60  [0x1026b00f0]
+                + ! : | + !   : |   17 _RNvMs5_NtCs8Hh7wWMBHrQ_5alloc7raw_vecNtB5_11RawVecInner11finish_growCsk3QfOORopHS_13sofel_inflate  (in sofel-alloc-hot-profile) + 92  [0x1026b0174]
+                + ! : | + !   : |     17 _RNvXs_NtCs3IMuyHZvNPI_23sofel_alloc_hot_profile13alloc_trackerNtB4_12TracingAllocNtNtNtCs3bJEMBXHbwl_4core5alloc6global11GlobalAlloc7realloc  (in sofel-alloc-hot-profile) + 144  [0x102388a00]  alloc_tracker.rs:172
+                + ! : | + !   : |       14 _realloc  (in libsystem_malloc.dylib) + 456  [0x1896ed358]
+                + ! : | + !   : |       + 13 _malloc_zone_realloc  (in libsystem_malloc.dylib) + 44  [0x1896ecac4]
+                + ! : | + !   : |       + 1 _malloc_zone_realloc  (in libsystem_malloc.dylib) + 148  [0x1896ecb2c]
+                + ! : | + !   : |       +   1 xzm_malloc_zone_malloc_type_realloc  (in libsystem_malloc.dylib) + 896  [0x1896dd390]
+                + ! : | + !   : |       +     1 _xzm_xzone_malloc_tiny  (in libsystem_malloc.dylib) + 96  [0x1896e0aac]
+                + ! : | + !   : |       3 _realloc  (in libsystem_malloc.dylib) + 252  [0x1896ed28c]
+                + ! : | + !   : |         3 xzm_malloc_zone_size  (in libsystem_malloc.dylib) + 0  [0x1896dc304]
+                + ! : | + !   : 5 _RNvMs_NtCsk3QfOORopHS_13sofel_inflate6blocksNtB4_4Tree3new  (in sofel-alloc-hot-profile) + 100,136,...  [0x1025713ec,0x102571410,...]
+                + ! : | + !   12 _RNvNtCsk3QfOORopHS_13sofel_inflate6blocks6decode  (in sofel-alloc-hot-profile) + 1720,1400,...  [0x10257239c,0x10257225c,...]
+                + ! : | + !   5 _RNvNtCsk3QfOORopHS_13sofel_inflate8wrappers9zlib_into  (in sofel-alloc-hot-profile) + 208  [0x102573744]
+                + ! : | + !   : 5 _RNvCs8JnArp7MEbv_10sofel_simd7adler32  (in sofel-alloc-hot-profile) + 140,108  [0x102573bbc,0x102573b9c]
+                + ! : | + !   3 _RNvNtCsk3QfOORopHS_13sofel_inflate6blocks6decode  (in sofel-alloc-hot-profile) + 2476  [0x102572690]
+                + ! : | + !   : 2 _RNvMs_NtCsk3QfOORopHS_13sofel_inflate6blocksNtB4_4Tree3new  (in sofel-alloc-hot-profile) + 864  [0x1025716e8]
+                + ! : | + !   : | 2 _RINvNtNtNtNtCs3bJEMBXHbwl_4core5slice4sort6shared9smallsort25insertion_sort_shift_leftThtENvYB1m_NtNtBa_3cmp10PartialOrd2ltECsk3QfOORopHS_13sofel_inflate  (in sofel-alloc-hot-profile) + 112,172  [0x1025712f8,0x102571334]
+                + ! : | + !   : 1 _RNvMs_NtCsk3QfOORopHS_13sofel_inflate6blocksNtB4_4Tree3new  (in sofel-alloc-hot-profile) + 188  [0x102571444]
+                + ! : | + !   2 _RNvNtCsk3QfOORopHS_13sofel_inflate6blocks6decode  (in sofel-alloc-hot-profile) + 1940  [0x102572478]
+                + ! : | + !   : 2 _platform_memset  (in libsystem_platform.dylib) + 0,188  [0x1898cfa90,0x1898cfb4c]
+                + ! : | + !   1 _RNvNtCsk3QfOORopHS_13sofel_inflate6blocks6decode  (in sofel-alloc-hot-profile) + 2696  [0x10257276c]
+                + ! : | + !     1 _RNvCs5fGHjzWXRav_7___rustc14___rust_dealloc  (in sofel-alloc-hot-profile) + 100  [0x102379010]  main.rs:14
+                + ! : | + !       1 __xzm_xzone_free_to_freelist_chunk  (in libsystem_malloc.dylib) + 424  [0x1896e582c]
+                + ! : | + !         1 mach_absolute_time  (in libsystem_kernel.dylib) + 28  [0x1898810a8]
+                + ! : | + 3 _RNvCsl0kCl30daZ4_9sofel_png13decode_pixels  (in sofel-alloc-hot-profile) + 1716  [0x10256df70]
+                + ! : | + ! 3 _RNvMs1_NtCs8Hh7wWMBHrQ_5alloc3vecINtB5_3VechE6resizeCsl0kCl30daZ4_9sofel_png  (in sofel-alloc-hot-profile) + 92  [0x10256ede0]
+                + ! : | + !   3 __bzero  (in libsystem_platform.dylib) + 68  [0x1898cfa74]
+                + ! : | + 1 _RNvCsl0kCl30daZ4_9sofel_png13decode_pixels  (in sofel-alloc-hot-profile) + 1356  [0x10256de08]
+                + ! : | 76 _RNvCsl0kCl30daZ4_9sofel_png21decode_for_paint_into  (in sofel-alloc-hot-profile) + 352,100,...  [0x10256e250,0x10256e154,...]
+                + ! : 839 _RNvNtCs6dZTdCfpLte_18sofel_glyph_render11colr_raster6render  (in sofel-alloc-hot-profile) + 2952  [0x1025054a0]
+                + ! : | 830 _RNCNvNtCs6dZTdCfpLte_18sofel_glyph_render11colr_raster4draws_0B5_  (in sofel-alloc-hot-profile) + 168  [0x102504218]
+                + ! : | + 830 _RNvMNtCs2Clwg7RcHFJ_12sofel_raster12bitmap_paintNtNtB4_5blend9BgraImage12paint_bitmap  (in sofel-alloc-hot-profile) + 352  [0x102517a24]
+                + ! : | +   830 _RNvMNtCs2Clwg7RcHFJ_12sofel_raster12bitmap_paintNtNtB4_5blend9BgraImage12paint_bitmap  (in sofel-alloc-hot-profile) + 664,968,...  [0x102517b5c,0x102517c8c,...]
+                + ! : | 5 _RNCNvNtCs6dZTdCfpLte_18sofel_glyph_render11colr_raster4draws_0B5_  (in sofel-alloc-hot-profile) + 104  [0x1025041d8]
+                + ! : | + 4 _RNvMs_NtCs6dZTdCfpLte_18sofel_glyph_render11colr_rasterNtB4_4Clip10write_mask  (in sofel-alloc-hot-profile) + 176  [0x1025046c4]
+                + ! : | + ! 4 _platform_memset  (in libsystem_platform.dylib) + 152,140  [0x1898cfb28,0x1898cfb1c]
+                + ! : | + 1 _RNvMs_NtCs6dZTdCfpLte_18sofel_glyph_render11colr_rasterNtB4_4Clip10write_mask  (in sofel-alloc-hot-profile) + 220  [0x1025046f0]
+                + ! : | 3 _RNvNtCs6dZTdCfpLte_18sofel_glyph_render11colr_raster6render  (in sofel-alloc-hot-profile) + 2960  [0x1025054a8]
+                + ! : | 1 _RNCNvNtCs6dZTdCfpLte_18sofel_glyph_render11colr_raster4draws_0B5_  (in sofel-alloc-hot-profile) + 168  [0x102504218]
+                + ! : 10 _RNvNtCs6dZTdCfpLte_18sofel_glyph_render11colr_raster6render  (in sofel-alloc-hot-profile) + 292  [0x102504a3c]
+                + ! : | 10 _RINvNtCsaegqOyXLaLW_11sofel_color5paint9paint_anyNtNtB4_6record9RecordingEB4_  (in sofel-alloc-hot-profile) + 1048  [0x102519340]
+                + ! : |   10 _RNvCsjZz7nRxWn6S_12sofel_bitmap8cbdt_png  (in sofel-alloc-hot-profile) + 64  [0x10256816c]
+                + ! : |     10 _RNvCsjZz7nRxWn6S_12sofel_bitmap7hb_cbdt  (in sofel-alloc-hot-profile) + 284  [0x102568070]
+                + ! : 8 _RNvNtCs6dZTdCfpLte_18sofel_glyph_render11colr_raster6render  (in sofel-alloc-hot-profile) + 688  [0x102504bc8]
+                + ! : | 8 _RNvCs5fGHjzWXRav_7___rustc14___rust_dealloc  (in sofel-alloc-hot-profile) + 100  [0x102379010]  main.rs:14
+                + ! : |   7 _free  (in libsystem_malloc.dylib) + 12  [0x1896ed11c]
+                + ! : |   1 _xzm_free_tc  (in libsystem_malloc.dylib) + 32  [0x1896e9898]
+                + ! : 6 _RNvNtCs6dZTdCfpLte_18sofel_glyph_render11colr_raster6render  (in sofel-alloc-hot-profile) + 1008  [0x102504d08]
+                + ! :   6 __bzero  (in libsystem_platform.dylib) + 68  [0x1898cfa74]
+                + ! 6 _RNvCs6dZTdCfpLte_18sofel_glyph_render17render_color_with  (in sofel-alloc-hot-profile) + 300  [0x102507f88]
+                + !   6 _RNvCs6dZTdCfpLte_18sofel_glyph_render14render_colr_v0  (in sofel-alloc-hot-profile) + 604  [0x10250797c]
+                + !     6 _RNvCs6dZTdCfpLte_18sofel_glyph_render13render_loaded  (in sofel-alloc-hot-profile) + 268  [0x1025076e0]
+                + !       6 _RNvMs8_Cs2Clwg7RcHFJ_12sofel_rasterNtB5_10Rasterizer10render_box  (in sofel-alloc-hot-profile) + 8224  [0x102514c60]
+                + !         6 _RNvMs7_Cs2Clwg7RcHFJ_12sofel_rasterINtB5_4BandNtB5_15TrackedBandHitsE4lineB5_  (in sofel-alloc-hot-profile) + 1764,1680  [0x102512ae4,0x102512a90]
+                + 19 _RNCNCNvNtNtCs3IMuyHZvNPI_23sofel_alloc_hot_profile5cases12color_raster22register_colrv1_bitmaps3_00B9_  (in sofel-alloc-hot-profile) + 836,884,...  [0x10233c190,0x10233c1c0,...]  color_raster.rs:671
+                + 1 _RNCNCNvNtNtCs3IMuyHZvNPI_23sofel_alloc_hot_profile5cases12color_raster22register_colrv1_bitmaps3_00B9_  (in sofel-alloc-hot-profile) + 464  [0x10233c01c]  color_raster.rs:676
+                1 _RNvCs3IMuyHZvNPI_23sofel_alloc_hot_profile4main  (in sofel-alloc-hot-profile) + 7092  [0x102378638]  main.rs:215
+                  1 _RNvMNtNtNtNtCsdnanKjkF2cC_3std3sys3pal4unix4timeNtB2_8Timespec3now  (in sofel-alloc-hot-profile) + 24  [0x102679ebc]
+                    1 clock_gettime  (in libsystem_c.dylib) + 0  [0x18975c0c4]
+
+Total number in stack (recursive counted multiple, when >=5):
+
+Sort by top of stack, same collapsed (when >= 5):
+        _RNvMNtCs2Clwg7RcHFJ_12sofel_raster12bitmap_paintNtNtB4_5blend9BgraImage12paint_bitmap  (in sofel-alloc-hot-profile)        830
+        _RNvMs_NtCsl0kCl30daZ4_9sofel_png6pixelsNtB4_4Pass4draw  (in sofel-alloc-hot-profile)        544
+        _RNvNtCsk3QfOORopHS_13sofel_inflate6blocks10compressed  (in sofel-alloc-hot-profile)        306
+        _RNvCsl0kCl30daZ4_9sofel_png21decode_for_paint_into  (in sofel-alloc-hot-profile)        76
+        _RINvNtNtNtNtCs3bJEMBXHbwl_4core5slice4sort6shared9smallsort25insertion_sort_shift_leftThtENvYB1m_NtNtBa_3cmp10PartialOrd2ltECsk3QfOORopHS_13sofel_inflate  (in sofel-alloc-hot-profile)        26
+        _malloc_zone_realloc  (in libsystem_malloc.dylib)        26
+        _platform_memmove  (in libsystem_platform.dylib)        26
+        _RNCNCNvNtNtCs3IMuyHZvNPI_23sofel_alloc_hot_profile5cases12color_raster22register_colrv1_bitmaps3_00B9_  (in sofel-alloc-hot-profile)        20
+        _RINvNtNtNtNtCs3bJEMBXHbwl_4core5slice4sort6shared9smallsort18small_sort_networkThtENvYB1f_NtNtBa_3cmp10PartialOrd2ltECsk3QfOORopHS_13sofel_inflate  (in sofel-alloc-hot-profile)        19
+        _RNvNtCsk3QfOORopHS_13sofel_inflate6blocks6decode  (in sofel-alloc-hot-profile)        12
+        _RNvCsjZz7nRxWn6S_12sofel_bitmap7hb_cbdt  (in sofel-alloc-hot-profile)        10
+        __bzero  (in libsystem_platform.dylib)        9
+        _RINvNtNtNtNtCs3bJEMBXHbwl_4core5slice4sort8unstable9quicksort9quicksortThtENvYB17_NtNtBa_3cmp10PartialOrd2ltECsk3QfOORopHS_13sofel_inflate  (in sofel-alloc-hot-profile)        8
+        _free  (in libsystem_malloc.dylib)        7
+        _platform_memset  (in libsystem_platform.dylib)        7
+        _RNvMs7_Cs2Clwg7RcHFJ_12sofel_rasterINtB5_4BandNtB5_15TrackedBandHitsE4lineB5_  (in sofel-alloc-hot-profile)        6
+        _RNvMs_NtCsk3QfOORopHS_13sofel_inflate6blocksNtB4_4Tree3new  (in sofel-alloc-hot-profile)        6
+        xzm_malloc_zone_malloc_type_realloc  (in libsystem_malloc.dylib)        6
+        _RNvCs8JnArp7MEbv_10sofel_simd7adler32  (in sofel-alloc-hot-profile)        5
+
+Binary Images:
+       0x102330000 -        0x102791833 +sofel-alloc-hot-profile (0) <CBA342F3-EE4A-3D04-97D4-C953FA9C35B4> /Users/*/sofel-alloc-hot-profile
+       0x18943c000 -        0x18948b5f7  libobjc.A.dylib (973.1) <C0680DF6-9900-3C29-A071-95A031686EF8> /usr/lib/libobjc.A.dylib
+       0x18948c000 -        0x18949623f  libsharedcache.dylib (0) <117C1ED6-AE11-3D9E-B05B-844F35395552> /usr/lib/libsharedcache.dylib
+       0x189497000 -        0x1894bdd3b  libdyld.dylib (27062) <62863BCA-DD60-3D32-A9DB-89099BA6F3D7> /usr/lib/system/libdyld.dylib
+       0x1894be000 -        0x18957d6e3  dyld (1.0.0 - 27062) <D341DDCB-7969-3A9C-8E03-0CF4751398A9> /usr/lib/dyld
+       0x18957e000 -        0x18958101f  libsystem_blocks.dylib (98.1) <6F304731-D95D-3501-B4AD-F2934F7F2446> /usr/lib/system/libsystem_blocks.dylib
+       0x189582000 -        0x1895d70df  libxpc.dylib (3298.1.1) <0791121F-B5FC-3F84-BF04-115E86D2D882> /usr/lib/system/libxpc.dylib
+       0x1895d8000 -        0x1895f7c13  libsystem_trace.dylib (1966.1.1) <B48A8E3E-A12A-3342-8321-428B555E965E> /usr/lib/system/libsystem_trace.dylib
+       0x1895f8000 -        0x1896acf27  libcorecrypto.dylib (2109.0.22) <807AA6C9-5D8A-3CA5-B4CE-FACE5296EF6A> /usr/lib/system/libcorecrypto.dylib
+       0x1896ad000 -        0x189702c5f  libsystem_malloc.dylib (886.0.8) <2339CB57-FE5A-3154-A206-A76059C749EB> /usr/lib/system/libsystem_malloc.dylib
+       0x189703000 -        0x18974919f  libdispatch.dylib (1605.0.2) <022BF08F-0B3A-3225-9E65-16D1553CE90D> /usr/lib/system/libdispatch.dylib
+       0x18974a000 -        0x18974cd2b  libsystem_featureflags.dylib (108) <20C1CAB2-1F13-3426-8146-9CAE9FF2A33D> /usr/lib/system/libsystem_featureflags.dylib
+       0x18974d000 -        0x1897cfca3  libsystem_c.dylib (1786.0.3) <FBA7B23E-AA60-3A90-9AA4-A7A2E0AD63EE> /usr/lib/system/libsystem_c.dylib
+       0x1897d0000 -        0x189865033  libc++.1.dylib (2200.27) <1E9BA4AA-B5DA-3CF3-80AC-4B880049573F> /usr/lib/libc++.1.dylib
+       0x189866000 -        0x18987feff  libc++abi.dylib (2200.27) <A21743EE-6E1C-3E74-97EA-7AF793DE4BDF> /usr/lib/libc++abi.dylib
+       0x189880000 -        0x1898be9ab  libsystem_kernel.dylib (13432.1.9) <F63BF418-8F75-34A4-AAF1-8CAF2B9B6A05> /usr/lib/system/libsystem_kernel.dylib
+       0x1898bf000 -        0x1898cb91b  libsystem_pthread.dylib (553.0.1) <5A1828C3-CBC2-3B85-BD07-C8ED10021A41> /usr/lib/system/libsystem_pthread.dylib
+       0x1898cc000 -        0x1898d54f3  libsystem_platform.dylib (402.0.1.0.1) <080E4444-A0FB-3913-9756-4E470015F32F> /usr/lib/system/libsystem_platform.dylib
+       0x1898d6000 -        0x189904903  libsystem_info.dylib (603) <BC387AEB-1CEF-3513-92D7-D7F913596711> /usr/lib/system/libsystem_info.dylib
+       0x18da2e000 -        0x18da37b13  libsystem_darwin.dylib (1786.0.3) <4E66C888-993C-3E6A-A8DA-A949C01C5B67> /usr/lib/system/libsystem_darwin.dylib
+       0x18de88000 -        0x18de99b8b  libsystem_notify.dylib (368) <58FD36D8-37A7-311C-80F2-8E64DD8710CF> /usr/lib/system/libsystem_notify.dylib
+       0x18ffe5000 -        0x18ffffd93  libsystem_networkextension.dylib (2340.1.2) <22E1D190-486F-324F-ABA4-F36AB841BFE9> /usr/lib/system/libsystem_networkextension.dylib
+       0x19008d000 -        0x1900a4247  libsystem_asl.dylib (409) <B4D449B7-A821-3A9A-8019-E917B291F10A> /usr/lib/system/libsystem_asl.dylib
+       0x191038000 -        0x191038f2f  libobjcMsgSend.dylib (973.1) <41179EDE-DC97-3BBE-8848-6400D12C1436> /usr/lib/objc/libobjcMsgSend.dylib
+       0x192184000 -        0x19218bedf  libsystem_symptoms.dylib (2394.0.4) <60EE7884-9F4E-3184-A6AC-FA40A7A0297D> /usr/lib/system/libsystem_symptoms.dylib
+       0x19651c000 -        0x196556aeb  libsystem_containermanager.dylib (833.0.8.0.1) <08A57205-555D-3792-8931-9D5B585AF326> /usr/lib/system/libsystem_containermanager.dylib
+       0x197b6f000 -        0x197b73317  libsystem_configuration.dylib (1446) <F3EB66A7-7A24-3AE5-B6E8-9A37BB00F119> /usr/lib/system/libsystem_configuration.dylib
+       0x197b74000 -        0x197b7ae03  libsystem_sandbox.dylib (3051.0.52) <1E892B56-092E-3832-BDE3-DCE356D7A4FA> /usr/lib/system/libsystem_sandbox.dylib
+       0x199038000 -        0x199038f2f  libobjcMsgSend1.dylib (973.1) <B40D9B2A-E1EE-37ED-8004-711A1F263DE1> /usr/lib/objc/libobjcMsgSend1.dylib
+       0x199758000 -        0x19975af93  libquarantine.dylib (217.0.4) <7FD4AE22-86EF-382B-83F5-ADF9336C1160> /usr/lib/system/libquarantine.dylib
+       0x199e6a000 -        0x199e701e7  libsystem_coreservices.dylib (203) <57248E07-11A5-3857-918E-4A3A63B69FE8> /usr/lib/system/libsystem_coreservices.dylib
+       0x19a432000 -        0x19a46fb27  libsystem_m.dylib (3326.0.1) <A3FB340F-3ED5-30F4-8B64-9D5860F64D35> /usr/lib/system/libsystem_m.dylib
+       0x19a471000 -        0x19a4744f7  libmacho.dylib (27062) <50DEADEC-3E99-3519-AFC3-4A3FEB3F14C3> /usr/lib/system/libmacho.dylib
+       0x19a48e000 -        0x19a49a707  libcommonCrypto.dylib (600041) <41C99F45-C5E6-39DB-B1F2-A1BEA9D242A4> /usr/lib/system/libcommonCrypto.dylib
+       0x19a49b000 -        0x19a4a4c87  libunwind.dylib (2200.5) <3070AB81-B082-39E8-8A00-EF88DDE9AC47> /usr/lib/system/libunwind.dylib
+       0x19a4ac000 -        0x19a4b67eb  libcopyfile.dylib (260.0.3) <72D95AF9-BF5E-3A84-81A6-BCC5BDB99857> /usr/lib/system/libcopyfile.dylib
+       0x19a4b7000 -        0x19a4ba8bf  libcompiler_rt.dylib (103.4) <DFB5CE7F-A36E-36AA-BECE-1392D3D43607> /usr/lib/system/libcompiler_rt.dylib
+       0x19a4bb000 -        0x19a4c0077  libsystem_collections.dylib (1786.0.3) <1E8022D4-5A37-3A7A-8936-603E6FA88358> /usr/lib/system/libsystem_collections.dylib
+       0x19a4c1000 -        0x19a4c3f1f  libsystem_secinit.dylib (182) <DE037464-4C5D-3E96-A33F-2A4557CC6A20> /usr/lib/system/libsystem_secinit.dylib
+       0x19a4c4000 -        0x19a4c697f  libremovefile.dylib (96) <E6E6DFCF-6B2C-3F30-A59D-816CAB1190CE> /usr/lib/system/libremovefile.dylib
+       0x19a4c7000 -        0x19a4c7e27  libkeymgr.dylib (31) <5EC997EF-3ADA-360B-9FCD-5F940C83FA4E> /usr/lib/system/libkeymgr.dylib
+       0x19a4c8000 -        0x19a4d0af7  libsystem_dnssd.dylib (3111.0.5.0.1) <DE22096F-1E5B-3D6E-8164-771582DD6391> /usr/lib/system/libsystem_dnssd.dylib
+       0x19a4d1000 -        0x19a4d5f1b  libcache.dylib (95) <80BAE197-E285-3F6E-A1EE-B77FE37D7E5D> /usr/lib/system/libcache.dylib
+       0x19a4d6000 -        0x19a4d78f3  libSystem.B.dylib (1359) <4FDC9AA6-B344-37FE-B8C6-A4C94A038F57> /usr/lib/libSystem.B.dylib
+       0x1a1038000 -        0x1a1038f2f  libobjcMsgSend2.dylib (973.1) <BD27A84B-C9AE-3282-BBEA-3B6119837B5A> /usr/lib/objc/libobjcMsgSend2.dylib
+       0x1a9038000 -        0x1a9038f2f  libobjcMsgSend3.dylib (973.1) <C0860D68-DDFC-3BD7-8B06-DB0645CBBED4> /usr/lib/objc/libobjcMsgSend3.dylib
+       0x1b1038000 -        0x1b1038f2f  libobjcMsgSend4.dylib (973.1) <A6153BF5-622B-3B01-81B6-F64A365EF613> /usr/lib/objc/libobjcMsgSend4.dylib
+       0x1b9038000 -        0x1b9038f2f  libobjcMsgSend5.dylib (973.1) <3913A71C-B29A-3AEA-820B-BEC40AC1861A> /usr/lib/objc/libobjcMsgSend5.dylib
+       0x1c1038000 -        0x1c1038f2f  libobjcMsgSend6.dylib (973.1) <9BC523A3-E167-3F6C-8CAE-0F3EBA671791> /usr/lib/objc/libobjcMsgSend6.dylib
+       0x1c9038000 -        0x1c9038f2f  libobjcMsgSend7.dylib (973.1) <248B7BCE-5B4C-34C7-A340-43D5228628C5> /usr/lib/objc/libobjcMsgSend7.dylib
+       0x1d1038000 -        0x1d1038f2f  libobjcMsgSend8.dylib (973.1) <3E041BAD-A8E8-3069-B741-78CD1A45B176> /usr/lib/objc/libobjcMsgSend8.dylib
+       0x1d9038000 -        0x1d9038f2f  libobjcMsgSend9.dylib (973.1) <34A67969-21A0-39D6-BB81-8FDA5A2409DB> /usr/lib/objc/libobjcMsgSend9.dylib
+       0x1e1038000 -        0x1e1038f2f  libobjcMsgSend10.dylib (973.1) <678186C0-8EAD-3B35-8CBB-00285B41E4A0> /usr/lib/objc/libobjcMsgSend10.dylib
+       0x1e9038000 -        0x1e9038f2f  libobjcMsgSend11.dylib (973.1) <E05CB08C-E956-36FA-8967-AE8E346A8D2C> /usr/lib/objc/libobjcMsgSend11.dylib
+       0x211038000 -        0x211038f2f  libobjcMsgSend12.dylib (973.1) <10AB03AA-FF1F-3FDC-9DFB-BFC40042C501> /usr/lib/objc/libobjcMsgSend12.dylib
+       0x219038000 -        0x219038f2f  libobjcMsgSend13.dylib (973.1) <ABF53427-FA6F-3D0D-8F9D-7AD795CA5C92> /usr/lib/objc/libobjcMsgSend13.dylib
+       0x221038000 -        0x221038f2f  libobjcMsgSend14.dylib (973.1) <9A844C46-A6DA-34D4-8EBF-2AD775C30684> /usr/lib/objc/libobjcMsgSend14.dylib
+       0x229038000 -        0x229038f2f  libobjcMsgSend15.dylib (973.1) <7C995666-2B2D-3284-AA0A-EBF7C922838E> /usr/lib/objc/libobjcMsgSend15.dylib
+       0x231038000 -        0x231038f2f  libobjcMsgSend16.dylib (973.1) <B6C0E14B-53AE-3E22-9ED5-1729C49F46F2> /usr/lib/objc/libobjcMsgSend16.dylib
+       0x239038000 -        0x239038f2f  libobjcMsgSend17.dylib (973.1) <07B4CF85-251B-301B-832B-20B315A59E19> /usr/lib/objc/libobjcMsgSend17.dylib
+       0x241038000 -        0x241038f2f  libobjcMsgSend18.dylib (973.1) <43E575B7-04DB-3999-A633-1A3B638BA6E3> /usr/lib/objc/libobjcMsgSend18.dylib
+       0x249038000 -        0x249038f2f  libobjcMsgSend19.dylib (973.1) <736F4D85-76F7-3B28-8D87-C07E8F7A0EF4> /usr/lib/objc/libobjcMsgSend19.dylib
+       0x251038000 -        0x251038f2f  libobjcMsgSend20.dylib (973.1) <74E67C8B-6BCA-3184-A18E-A97F370052C6> /usr/lib/objc/libobjcMsgSend20.dylib
+       0x259038000 -        0x259038f2f  libobjcMsgSend21.dylib (973.1) <CC0D732F-98E7-3888-9E15-70984DA2FB04> /usr/lib/objc/libobjcMsgSend21.dylib
+       0x261038000 -        0x261038f2f  libobjcMsgSend22.dylib (973.1) <85A60286-5DE3-32BA-B18C-2A498B065C88> /usr/lib/objc/libobjcMsgSend22.dylib
+       0x269038000 -        0x269038f2f  libobjcMsgSend23.dylib (973.1) <5452A0D2-6B19-39BE-ADDD-80B7BCDE3A98> /usr/lib/objc/libobjcMsgSend23.dylib
+       0x271038000 -        0x271038f2f  libobjcMsgSend24.dylib (973.1) <94BBF2D6-722B-350D-8557-4D25A8E8D53A> /usr/lib/objc/libobjcMsgSend24.dylib
+       0x279038000 -        0x279038f2f  libobjcMsgSend25.dylib (973.1) <35481387-5A8E-3AE4-86A6-94CEB3CC8726> /usr/lib/objc/libobjcMsgSend25.dylib
+       0x291038000 -        0x291038f2f  libobjcMsgSend26.dylib (973.1) <9E0C8664-E7F4-39D1-AAFC-BD92B255E4E8> /usr/lib/objc/libobjcMsgSend26.dylib
+       0x299038000 -        0x299038f2f  libobjcMsgSend27.dylib (973.1) <FD424935-55A9-3650-955A-EED3441A1D19> /usr/lib/objc/libobjcMsgSend27.dylib
+       0x2a1038000 -        0x2a1038f2f  libobjcMsgSend28.dylib (973.1) <09BA7B97-7DF7-3C7F-932A-B6847662FC49> /usr/lib/objc/libobjcMsgSend28.dylib
+       0x2a9038000 -        0x2a9038f2f  libobjcMsgSend29.dylib (973.1) <36D5BA3F-2139-30B0-8558-556764BE9813> /usr/lib/objc/libobjcMsgSend29.dylib
+       0x2b1038000 -        0x2b1038f2f  libobjcMsgSend30.dylib (973.1) <9F05564A-9D12-372C-98FC-E9F0E6BE4F04> /usr/lib/objc/libobjcMsgSend30.dylib
+       0x2b5d52000 -        0x2b5d58fe5  libRosetta.dylib (385) <E359944B-D230-33F9-A04E-0C3B17C3326E> /usr/lib/libRosetta.dylib
+       0x2b6741000 -        0x2b674475b  libsystem_darwindirectory.dylib (129.0.1) <61264923-2AA5-3658-B8C4-550C71E9D4B3> /usr/lib/system/libsystem_darwindirectory.dylib
+       0x2b6745000 -        0x2b674fd9b  libsystem_eligibility.dylib (446.1.3) <EDDE8E9C-A2CF-3931-BBB3-321CB852EB30> /usr/lib/system/libsystem_eligibility.dylib
+       0x2b6750000 -        0x2b675942b  libsystem_sanitizers.dylib (32) <7138ED99-7AA0-34EA-B35B-20EF6ADB1EED> /usr/lib/system/libsystem_sanitizers.dylib
+       0x2b675a000 -        0x2b675aa13  libsystem_trial.dylib (511) <6AE48824-EC44-3A8C-B501-BE57DBE892E7> /usr/lib/system/libsystem_trial.dylib
+       0x2b9038000 -        0x2b9038f2f  libobjcMsgSend31.dylib (973.1) <0985E20F-78C3-3466-A2B2-DBB95F7104A3> /usr/lib/objc/libobjcMsgSend31.dylib
+       0x2c1038000 -        0x2c1038f2f  libobjcMsgSend32.dylib (973.1) <0D309D58-D576-3E5D-AD4B-6D55AB491702> /usr/lib/objc/libobjcMsgSend32.dylib
+       0x2c9038000 -        0x2c9038f2f  libobjcMsgSend33.dylib (973.1) <346E0484-48FA-369B-8A64-93B5F5341CFE> /usr/lib/objc/libobjcMsgSend33.dylib
+       0x2d1038000 -        0x2d1038f2f  libobjcMsgSend34.dylib (973.1) <6A31F809-BCBE-3E01-A367-E91FDACCE324> /usr/lib/objc/libobjcMsgSend34.dylib

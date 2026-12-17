@@ -1,0 +1,265 @@
+category	case	units	unit_desc	batch_iters	samples	median_ns	mad_ns	median_us	mad_us	ns_per_unit
+subsetting	subset/shs/prepare_new	1	1 Prepared::new	1	7	658812625.0	102197291.0	658812.625	102197.291	658812625.000
+subsetting	subset/shs/10c_default_unprepared/full	1	1 subset	4	15	8941739.8	7259958.5	8941.740	7259.958	8941739.750
+subsetting	subset/shs/10c_default_unprepared/stage_plan	1	1 subset	512	15	402516.0	66602.0	402.516	66.602	402516.033
+subsetting	subset/shs/10c_default_unprepared/stage_execute	1	1 subset	8	15	12129239.5	10011239.5	12129.239	10011.239	12129239.500
+subsetting	subset/shs/10c_default_prepared/full	1	1 subset	16	15	138393.2	2929.7	138.393	2.930	138393.250
+subsetting	subset/shs/10c_default_prepared/stage_plan	1	1 subset	32	15	217846.4	182862.0	217.846	182.862	217846.375
+subsetting	subset/shs/10c_default_prepared/stage_execute	1	1 subset	16	15	176216.1	65768.2	176.216	65.768	176216.125
+subsetting	subset/shs/10c_retain_unprepared/full	1	1 subset	8	15	14360604.2	5201015.5	14360.604	5201.016	14360604.250
+subsetting	subset/shs/10c_retain_unprepared/stage_plan	1	1 subset	32	15	78059.9	28076.8	78.060	28.077	78059.906
+subsetting	subset/shs/10c_retain_unprepared/stage_execute	1	1 subset	4	15	10612604.2	9030823.0	10612.604	9030.823	10612604.250
+subsetting	subset/shs/10c_retain_prepared/full	1	1 subset	32	15	3407507.8	1258811.2	3407.508	1258.811	3407507.812
+subsetting	subset/shs/10c_retain_prepared/stage_plan	1	1 subset	128	15	41027.0	7818.4	41.027	7.818	41027.016
+subsetting	subset/shs/10c_retain_prepared/stage_execute	1	1 subset	16	15	279690.1	5166.6	279.690	5.167	279690.062
+subsetting	subset/shs/1918g_default_unprepared/full	1	1 subset	1	7	254253500.0	59909500.0	254253.500	59909.500	254253500.000
+subsetting	subset/shs/1918g_default_unprepared/stage_plan	1	1 subset	4	15	10928802.0	9109395.8	10928.802	9109.396	10928802.000
+subsetting	subset/shs/1918g_default_unprepared/stage_execute	1	1 subset	1	7	206687208.0	74681625.0	206687.208	74681.625	206687208.000
+subsetting	subset/shs/1918g_default_prepared/full	1	1 subset	2	15	38528229.5	20556188.0	38528.230	20556.188	38528229.500
+subsetting	subset/shs/1918g_default_prepared/stage_plan	1	1 subset	4	15	859416.8	81177.2	859.417	81.177	859416.750
+subsetting	subset/shs/1918g_default_prepared/stage_execute	1	1 subset	1	7	10293375.0	6203667.0	10293.375	6203.667	10293375.000
+subsetting	subset/shs/1918g_retain_unprepared/full	1	1 subset	1	7	216246667.0	139574791.0	216246.667	139574.791	216246667.000
+subsetting	subset/shs/1918g_retain_unprepared/stage_plan	1	1 subset	8	15	9967541.8	5521333.2	9967.542	5521.333	9967541.750
+subsetting	subset/shs/1918g_retain_unprepared/stage_execute	1	1 subset	1	7	200185333.0	25857333.0	200185.333	25857.333	200185333.000
+subsetting	subset/shs/1918g_retain_prepared/full	1	1 subset	1	15	24546792.0	19245875.0	24546.792	19245.875	24546792.000
+subsetting	subset/shs/1918g_retain_prepared/stage_plan	1	1 subset	4	15	1195510.5	249708.5	1195.511	249.708	1195510.500
+subsetting	subset/shs/1918g_retain_prepared/stage_execute	1	1 subset	2	15	49337667.0	24099771.0	49337.667	24099.771	49337667.000
+subsetting	subset/shs/1918g_retain_unprepared/iso_drop_layout	1	1 subset	1	7	70570000.0	54910833.0	70570.000	54910.833	70570000.000
+subsetting	subset/shs/1918g_retain_unprepared/iso_drop_cff	1	1 subset	4	15	31872500.0	12709687.5	31872.500	12709.688	31872500.000
+subsetting	subset/shs/1918g_retain_unprepared/iso_drop_cff_layout	1	1 subset	4	15	21694333.5	10170573.2	21694.334	10170.573	21694333.500
+subsetting	subset/shs/1918g_retain_unprepared/iso_no_layout_closure	1	1 subset	1	15	231129041.0	63000708.0	231129.041	63000.708	231129041.000
+subsetting	subset/shs/1918g_retain_prepared/iso_drop_layout	1	1 subset	1	15	24142750.0	20112292.0	24142.750	20112.292	24142750.000
+subsetting	subset/shs/1918g_retain_prepared/iso_drop_cff	1	1 subset	4	15	5020875.0	2949281.2	5020.875	2949.281	5020875.000
+subsetting	subset/shs/1918g_retain_prepared/iso_drop_cff_layout	1	1 subset	4	15	4747093.8	3257406.2	4747.094	3257.406	4747093.750
+subsetting	subset/shs/1918g_retain_prepared/iso_no_layout_closure	1	1 subset	4	15	33441427.0	9728979.2	33441.427	9728.979	33441427.000
+subsetting	subset/shs/1918g_default_prepared/iso_drop_layout	1	1 subset	1	15	3157792.0	107124.0	3157.792	107.124	3157792.000
+subsetting	subset/shs/1918g_default_prepared/iso_drop_cff	1	1 subset	2	15	16625146.0	14291083.5	16625.146	14291.084	16625146.000
+subsetting	subset/shs/1918g_default_prepared/iso_drop_cff_layout	1	1 subset	1	15	1470250.0	166000.0	1470.250	166.000	1470250.000
+subsetting	subset/shs/1918g_default_prepared/iso_no_layout_closure	1	1 subset	4	15	29341114.8	14721250.2	29341.115	14721.250	29341114.750
+subsetting	subset/shs/10c_retain_unprepared/iso_drop_layout	1	1 subset	2	15	1435166.5	24020.5	1435.167	24.020	1435166.500
+subsetting	subset/shs/10c_retain_unprepared/iso_drop_cff	1	1 subset	1	15	3885250.0	2458000.0	3885.250	2458.000	3885250.000
+subsetting	subset/shs/10c_retain_unprepared/iso_drop_cff_layout	1	1 subset	4	15	4194177.0	2730562.2	4194.177	2730.562	4194177.000
+subsetting	subset/shs/10c_retain_unprepared/iso_no_layout_closure	1	1 subset	4	15	6025395.8	4521427.0	6025.396	4521.427	6025395.750
+subsetting	subset/shs/10c_default_unprepared/iso_drop_layout	1	1 subset	4	15	10775208.2	9194468.8	10775.208	9194.469	10775208.250
+subsetting	subset/shs/10c_default_unprepared/iso_drop_cff	1	1 subset	2	15	1433375.0	32437.5	1433.375	32.438	1433375.000
+subsetting	subset/shs/10c_default_unprepared/iso_drop_cff_layout	1	1 subset	1	15	2917709.0	1497793.0	2917.709	1497.793	2917709.000
+subsetting	subset/shs/10c_default_unprepared/iso_no_layout_closure	1	1 subset	4	15	8386635.5	6842510.5	8386.636	6842.511	8386635.500
+subsetting	subset/roboto/retain_unprepared_full	1	1 subset	16	15	2620796.9	2330468.8	2620.797	2330.469	2620796.875
+subsetting	subset/nastaliq/retain_unprepared_full	1	1 subset	16	15	108036.5	15010.5	108.037	15.011	108036.500
+color_raster	color/twemoji/stage_layers_vec_and_palette	7	glyphs	8192	15	4534.2	3607.2	4.534	3.607	647.739
+color_raster	color/twemoji/stage_layers_iter_and_palette	7	glyphs	8192	15	2031.9	1211.4	2.032	1.211	290.267
+color_raster	color/twemoji/full_12px	7	glyphs	64	15	20068.4	66.4	20.068	0.066	2866.908
+color_raster	color/twemoji/stage_base_outline_load_12px	7	glyphs	2048	15	6462.1	3157.5	6.462	3.157	923.154
+color_raster	color/twemoji/stage_layer_outlines_12px	7	glyphs	512	15	12456.4	5843.3	12.456	5.843	1779.483
+color_raster	color/twemoji/stage_layer_raster_no_blend_12px	7	glyphs	32	15	21279.9	246.1	21.280	0.246	3039.991
+color_raster	color/twemoji/stage_blend_only_12px	7	glyphs	4096	15	4250.6	2696.2	4.251	2.696	607.234
+color_raster	color/twemoji/full_24px	7	glyphs	32	15	28518.2	494.8	28.518	0.495	4074.036
+color_raster	color/twemoji/stage_base_outline_load_24px	7	glyphs	2048	15	14226.5	10926.9	14.226	10.927	2032.354
+color_raster	color/twemoji/stage_layer_outlines_24px	7	glyphs	2048	15	53299.1	20539.7	53.299	20.540	7614.162
+color_raster	color/twemoji/stage_layer_raster_no_blend_24px	7	glyphs	128	15	95295.2	69591.1	95.295	69.591	13613.606
+color_raster	color/twemoji/stage_blend_only_24px	7	glyphs	2048	15	2823.8	1182.5	2.824	1.182	403.393
+color_raster	color/twemoji/full_48px	7	glyphs	128	15	354465.2	246772.1	354.465	246.772	50637.882
+color_raster	color/twemoji/stage_base_outline_load_48px	7	glyphs	2048	15	18440.6	14744.1	18.441	14.744	2634.370
+color_raster	color/twemoji/stage_layer_outlines_48px	7	glyphs	512	15	55380.3	30968.4	55.380	30.968	7911.470
+color_raster	color/twemoji/stage_layer_raster_no_blend_48px	7	glyphs	256	15	307670.6	158248.2	307.671	158.248	43952.939
+color_raster	color/twemoji/stage_blend_only_48px	7	glyphs	1024	15	29641.1	23347.5	29.641	23.347	4234.445
+color_raster	color/colrv1_test_glyphs/paint_reused_scratch	221	glyphs	128	15	564458.0	375844.1	564.458	375.844	2554.109
+color_raster	color/colrv1_test_glyphs/paint_recording_reused	221	glyphs	16	15	80182.3	4697.9	80.182	4.698	362.816
+color_raster	color/colrv1_test_glyphs/paint_fresh_scratch	221	glyphs	4	15	27745291.8	7299312.5	27745.292	7299.312	125544.307
+color_raster	color/colrv1_test_glyphs/extents_reused_scratch	221	glyphs	32	15	91858.1	197.9	91.858	0.198	415.647
+color_raster	color/colrv1_test_glyphs/render_color_with_32px	221	glyphs	1	15	6043167.0	976125.0	6043.167	976.125	27344.647
+color_raster	color/colrv1_test_glyphs/render_color_with_96px	221	glyphs	1	7	358809583.0	42371583.0	358809.583	42371.583	1623572.774
+color_raster	color/colrv1_test_glyphs/render_color_fresh_32px	221	glyphs	1	15	82051125.0	34268292.0	82051.125	34268.292	371272.059
+color_raster	color/colrv1_noto_hw/paint_reused_scratch	23	glyphs	1024	15	79452.1	31806.9	79.452	31.807	3454.438
+color_raster	color/colrv1_noto_hw/paint_recording_reused	23	glyphs	256	15	31895.0	23551.4	31.895	23.551	1386.740
+color_raster	color/colrv1_noto_hw/paint_fresh_scratch	23	glyphs	4	15	38864.8	3322.8	38.865	3.323	1689.772
+color_raster	color/colrv1_noto_hw/extents_reused_scratch	23	glyphs	256	15	23020.0	6972.3	23.020	6.972	1000.870
+color_raster	color/colrv1_noto_hw/render_color_with_32px	23	glyphs	16	15	11982695.3	3946106.8	11982.695	3946.107	520986.753
+color_raster	color/colrv1_noto_hw/render_color_with_96px	23	glyphs	1	15	58324292.0	24616625.0	58324.292	24616.625	2535838.783
+color_raster	color/colrv1_noto_hw/render_color_fresh_32px	23	glyphs	4	15	1197604.2	91916.8	1197.604	91.917	52069.750
+color_raster	color/colrv1_noto_emoji/paint_reused_scratch	512	glyphs	16	15	6079841.2	1855893.2	6079.841	1855.893	11874.690
+color_raster	color/colrv1_noto_emoji/paint_recording_reused	512	glyphs	4	15	2098229.2	1293166.8	2098.229	1293.167	4098.104
+color_raster	color/colrv1_noto_emoji/paint_fresh_scratch	512	glyphs	1	3	8020553416.0	22904333.0	8020553.416	22904.333	15665143.391
+color_raster	color/colrv1_noto_emoji/extents_reused_scratch	512	glyphs	128	15	83623.0	29299.8	83.623	29.300	163.326
+color_raster	color/colrv1_noto_emoji/render_color_with_32px	512	glyphs	1	3	617249875.0	105772250.0	617249.875	105772.250	1205566.162
+color_raster	color/colrv1_noto_emoji/render_color_with_96px	512	glyphs	1	3	4264004834.0	46098166.0	4264004.834	46098.166	8328134.441
+color_raster	color/colrv1_noto_emoji/render_color_fresh_32px	512	glyphs	1	3	6064781416.0	470501458.0	6064781.416	470501.458	11845276.203
+color_raster	color/cbdt_noto_subset/bitmap_data_16px	6	glyphs	8192	15	7291.9	1304.2	7.292	1.304	1215.322
+color_raster	color/cbdt_noto_subset/bitmap_data_109px	6	glyphs	8192	15	8908.1	3193.1	8.908	3.193	1484.681
+color_raster	color/cbdt_noto_subset/stage_png_decode_reused	6	pngs	4	15	906093.8	44052.0	906.094	44.052	151015.625
+color_raster	color/cbdt_noto_subset/render_color_with_32px	6	glyphs	2	15	1171604.0	224125.0	1171.604	224.125	195267.333
+color_raster	color/cbdt_noto_subset/render_color_with_96px	6	glyphs	4	15	3592302.0	2024552.0	3592.302	2024.552	598717.000
+color_raster	color/cbdt_noto_subset/render_color_fresh_32px	6	glyphs	8	15	2350718.8	812604.1	2350.719	812.604	391786.458
+color_raster	color/cbdt_noto_full/bitmap_data_16px	512	glyphs	64	15	638230.5	394535.8	638.230	394.536	1246.544
+color_raster	color/cbdt_noto_full/bitmap_data_109px	512	glyphs	32	15	808803.4	685382.8	808.803	685.383	1579.694
+color_raster	color/cbdt_noto_full/stage_png_decode_reused	512	pngs	1	7	288238333.0	57557208.0	288238.333	57557.208	562965.494
+color_raster	color/cbdt_noto_full/render_color_with_32px	512	glyphs	1	7	230130792.0	14147209.0	230130.792	14147.209	449474.203
+color_raster	color/cbdt_noto_full/render_color_with_96px	512	glyphs	1	7	512579167.0	51101542.0	512579.167	51101.542	1001131.186
+color_raster	color/cbdt_noto_full/render_color_fresh_32px	512	glyphs	1	7	495358917.0	93342750.0	495358.917	93342.750	967497.885
+color_raster	color/sbix_noto_hw/bitmap_data_16px	13	glyphs	8192	15	13388.0	5185.6	13.388	5.186	1029.847
+color_raster	color/sbix_noto_hw/bitmap_data_109px	13	glyphs	4096	15	11070.2	6269.8	11.070	6.270	851.554
+color_raster	color/sbix_noto_hw/stage_png_decode_reused	13	pngs	4	15	3302791.8	2311021.0	3302.792	2311.021	254060.904
+color_raster	color/sbix_noto_hw/render_color_with_32px	13	glyphs	4	15	1963958.5	787031.5	1963.958	787.032	151073.731
+color_raster	color/sbix_noto_hw/render_color_with_96px	13	glyphs	4	15	6543156.2	2954229.2	6543.156	2954.229	503319.712
+color_raster	color/sbix_noto_hw/render_color_fresh_32px	13	glyphs	16	15	3693502.6	1191916.7	3693.503	1191.917	284115.587
+color_raster	color/sbix_extra/bitmap_data_16px	28	glyphs	2048	15	7280.2	1262.4	7.280	1.262	260.008
+color_raster	color/sbix_extra/bitmap_data_109px	28	glyphs	4096	15	6400.2	1739.6	6.400	1.740	228.580
+color_raster	color/sbix_extra/stage_png_decode_reused	28	pngs	8	15	3334552.1	808864.6	3334.552	808.865	119091.147
+color_raster	color/sbix_extra/render_color_with_32px	28	glyphs	8	15	2654015.6	978765.6	2654.016	978.766	94786.272
+color_raster	color/sbix_extra/render_color_with_96px	28	glyphs	4	15	6407729.0	1972020.8	6407.729	1972.021	228847.464
+color_raster	color/sbix_extra/render_color_fresh_32px	28	glyphs	2	15	2783083.5	797229.5	2783.084	797.230	99395.839
+color_raster	color/ebdt_200/draw_bitmap_16px	201	glyphs	128	15	206499.7	44935.5	206.500	44.936	1027.362
+overlap_raster	raster/robotoflex/full_12px	947	glyphs	2	15	11928854.5	7586146.0	11928.854	7586.146	12596.467
+overlap_raster	raster/robotoflex/stage_load_12px	947	glyphs	32	15	2590119.8	2059793.0	2590.120	2059.793	2735.079
+overlap_raster	raster/robotoflex/stage_load_decompose_12px	947	glyphs	16	15	3688544.3	2760593.8	3688.544	2760.594	3894.978
+overlap_raster	raster/robotoflex/stage_sweep_only_12px	947	glyphs	2	15	9729708.0	5581729.0	9729.708	5581.729	10274.243
+overlap_raster	raster/robotoflex/no_overlap_12px	947	glyphs	4	15	8800843.8	4318979.2	8800.844	4318.979	9293.394
+overlap_raster	raster/robotoflex/full_24px	947	glyphs	2	7	47594625.0	27915271.0	47594.625	27915.271	50258.316
+overlap_raster	raster/robotoflex/stage_load_24px	947	glyphs	16	15	3384783.9	2827140.6	3384.784	2827.141	3574.217
+overlap_raster	raster/robotoflex/stage_load_decompose_24px	947	glyphs	1	15	1166000.0	402042.0	1166.000	402.042	1231.257
+overlap_raster	raster/robotoflex/stage_sweep_only_24px	947	glyphs	1	15	75265417.0	48949250.0	75265.417	48949.250	79477.737
+overlap_raster	raster/robotoflex/full_48px	947	glyphs	1	15	111813500.0	26852000.0	111813.500	26852.000	118071.278
+overlap_raster	raster/robotoflex/stage_load_48px	947	glyphs	4	15	1381802.0	828677.0	1381.802	828.677	1459.136
+overlap_raster	raster/robotoflex/stage_load_decompose_48px	947	glyphs	16	15	4155750.0	2024468.8	4155.750	2024.469	4388.332
+overlap_raster	raster/robotoflex/stage_sweep_only_48px	947	glyphs	1	7	195656583.0	57676541.0	195656.583	57676.541	206606.740
+overlap_raster	raster/robotoflex/full_96px	947	glyphs	1	7	420653167.0	94244000.0	420653.167	94244.000	444195.530
+overlap_raster	raster/robotoflex/stage_load_96px	947	glyphs	2	15	495271.0	2437.5	495.271	2.438	522.989
+overlap_raster	raster/robotoflex/stage_load_decompose_96px	947	glyphs	8	15	1801776.0	1126182.2	1801.776	1126.182	1902.615
+overlap_raster	raster/robotoflex/stage_sweep_only_96px	947	glyphs	1	7	435412792.0	85485583.0	435412.792	85485.583	459781.195
+overlap_raster	raster/robotoflex/no_overlap_96px	947	glyphs	1	7	21750750.0	14801208.0	21750.750	14801.208	22968.057
+hint_other	hint_other/outlines_new/roboto	1	calls	8192	15	3802.1	2981.3	3.802	2.981	3802.058
+hint_other	hint_other/outlines_new/gulzar	1	calls	4096	15	3510.4	2781.6	3.510	2.782	3510.366
+hint_other	hint_other/outlines_new/adobevf	1	calls	512	15	92787.8	71065.6	92.788	71.066	92787.842
+hint_other	hint_other/outlines_new/sourcehansans	1	calls	128	15	484133.5	268290.4	484.133	268.290	484133.469
+hint_other	hint_other/outlines_new/robotoflex	1	calls	256	15	7029.8	126.8	7.030	0.127	7029.785
+hint_other	hint_other/tt_hint_warm_16px/roboto	3359	glyphs	2	15	50107375.0	16965167.0	50107.375	16965.167	14917.349
+hint_other	hint_other/tt_hint_cold_first_16px/roboto	1	calls	2048	15	7576.6	5664.4	7.577	5.664	7576.579
+hint_other	hint_other/tt_hint_warm_16px/robotoflex_wght500	947	glyphs	1	15	57774834.0	34056584.0	57774.834	34056.584	61008.272
+hint_other	hint_other/autofit_cache_new/roboto	1	calls	128	15	304173.8	220104.8	304.174	220.105	304173.828
+hint_other	hint_other/autofit_warm_16px_normal/roboto	3359	glyphs	1	15	126780416.0	24872041.0	126780.416	24872.041	37743.500
+hint_other	hint_other/autofit_warm_16px_light/roboto	3359	glyphs	1	15	132518209.0	54925375.0	132518.209	54925.375	39451.685
+hint_other	hint_other/autofit_cache_new/gulzar	1	calls	256	15	336478.5	114172.9	336.479	114.173	336478.516
+hint_other	hint_other/autofit_warm_16px_normal/gulzar	1245	glyphs	2	15	58987729.0	48831708.5	58987.729	48831.709	47379.702
+hint_other	hint_other/autofit_cache_new/sourcehansans	1	calls	64	15	864331.4	676373.7	864.331	676.374	864331.391
+hint_other	hint_other/autofit_warm_16px_normal/sourcehansans	10452	glyphs	1	3	1646036791.0	8165624.0	1646036.791	8165.624	157485.342
+hint_other	hint_other/autofit_warm_16px_light/sourcehansans	10452	glyphs	1	3	2023795625.0	285615292.0	2023795.625	285615.292	193627.595
+hint_other	hint_other/autofit_uncached_100g_16px/roboto	100	glyphs	1	7	198354334.0	39101959.0	198354.334	39101.959	1983543.340
+hint_other	hint_other/adobevf/unscaled_draw_default	313	glyphs	2	15	51213292.0	19619896.0	51213.292	19619.896	163620.741
+hint_other	hint_other/adobevf/raster_24px_default	313	glyphs	1	15	37857250.0	31566000.0	37857.250	31566.000	120949.681
+hint_other	hint_other/adobevf/unscaled_draw_wght500	313	glyphs	1	15	40072708.0	34819041.0	40072.708	34819.041	128027.821
+hint_other	hint_other/adobevf/raster_24px_wght500	313	glyphs	1	7	19034375.0	13430625.0	19034.375	13430.625	60812.700
+hint_other	hint_other/cff_new/sourcehansans	1	calls	128	15	390635.4	317085.9	390.635	317.086	390635.414
+hint_other	hint_other/cff_cid_lookup_with_index/sourcehansans	10452	glyphs	64	15	1353318.4	1162535.2	1353.318	1162.535	129.479
+hint_other	hint_other/cff_cid_lookup_raw/sourcehansans	10452	glyphs	1	3	2388848750.0	107552042.0	2388848.750	107552.042	228554.224
+hint_other	hint_other/hb_extents_new/sourcehansans	1	calls	1024	15	85859.5	46493.4	85.859	46.493	85859.497
+hint_other	hint_other/hb_extents_all/sourcehansans	10452	glyphs	1	7	280442291.0	44153541.0	280442.291	44153.541	26831.448
+hint_other	hint_other/hb_extents_all/adobevf_wght500	313	glyphs	2	15	7305812.5	5610229.5	7305.812	5610.230	23341.254
+hint_other	hint_other/font_new/roboto	1	calls	32768	15	1881.0	1589.7	1.881	1.590	1880.979
+hint_other	hint_other/font_new/gulzar	1	calls	65536	15	1866.0	692.4	1.866	0.692	1865.996
+hint_other	hint_other/font_new/sourcehansans	1	calls	32768	15	1853.4	1605.9	1.853	1.606	1853.401
+hint_other	hint_other/font_new/babelstone	1	calls	32768	15	2023.1	1205.8	2.023	1.206	2023.076
+hint_other	hint_other/cmap_1000/roboto	1000	cps	512	15	149558.4	51535.0	149.558	51.535	149.558
+hint_other	hint_other/cmap_1000/babelstone	1000	cps	512	15	195339.3	112221.2	195.339	112.221	195.339
+hint_other	hint_other/location_new/robotoflex	1	calls	512	15	104294.3	57046.9	104.294	57.047	104294.270
+hint_other	hint_other/location_new/adobevf	1	calls	512	15	174216.4	115083.0	174.216	115.083	174216.391
+hint_other	hint_other/var_advance_uncached/robotoflex_wght500	947	glyphs	64	15	757461.6	646168.0	757.462	646.168	799.854
+hint_other	hint_other/var_advance_cached/robotoflex_wght500	947	glyphs	128	15	863547.5	327596.7	863.548	327.597	911.877
+diverse	diverse/mixed_2000_32px_cached	2000	glyphs	1	7	671012292.0	103622374.0	671012.292	103622.374	335506.146
+diverse	diverse/unhinted_render_color_cached_2000_32px	2000	glyphs	1	7	618585333.0	83776458.0	618585.333	83776.458	309292.666
+ktav	ktav/validate/roboto	1	calls	16	15	564421.9	197179.7	564.422	197.180	564421.875
+ktav	ktav/inspect/roboto	1	calls	64	15	658779.9	505281.2	658.780	505.281	658779.938
+ktav	ktav/validate/gulzar	1	calls	2	15	6164146.0	3216416.5	6164.146	3216.416	6164146.000
+ktav	ktav/inspect/gulzar	1	calls	1	15	7569916.0	4788458.0	7569.916	4788.458	7569916.000
+ktav	ktav/validate/sourcehansans	1	calls	1	7	369036834.0	24496625.0	369036.834	24496.625	369036834.000
+ktav	ktav/inspect/sourcehansans	1	calls	128	15	285201.8	238196.3	285.202	238.196	285201.820
+ktav	ktav/validate/colrv1_noto	1	calls	1	15	99996000.0	49279083.0	99996.000	49279.083	99996000.000
+ktav	ktav/inspect/colrv1_noto	1	calls	128	15	190198.2	155183.3	190.198	155.183	190198.242
+ktav	ktav/validate/spleen_woff2	1	calls	4	15	19272166.8	16844906.2	19272.167	16844.906	19272166.750
+ktav	ktav/shape_probe/roboto_line	55	chars	32	15	2367546.9	2063588.5	2367.547	2063.589	43046.307
+ktav	ktav/shape_probe/gulzar_line	26	chars	2	15	54727187.5	36603729.0	54727.188	36603.729	2104891.827
+ktav	ktav/shape_probe/noto_colrv1_emoji	9	chars	128	15	573959.3	439755.2	573.959	439.755	63773.257
+ktav	ktav/render_text_gray/roboto_sentence	44	chars	128	15	1465383.5	408514.0	1465.383	408.514	33304.170
+ktav	ktav/render_text_gray/roboto_sentence_plus_png	44	chars	16	15	1739031.2	1385026.1	1739.031	1385.026	39523.438
+ktav	ktav/render_text_gray/gulzar_line	21	chars	4	15	10077645.8	7591666.5	10077.646	7591.667	479887.893
+ktav	ktav/render_text_gray/gulzar_line_plus_png	21	chars	4	15	22146197.8	12015739.8	22146.198	12015.740	1054580.845
+ktav	ktav/render_text_color/twemoji_seq	5	chars	2048	15	24484.2	18275.3	24.484	18.275	4896.842
+ktav	ktav/render_text_color/noto_colrv1_seq	5	chars	4	15	32488114.5	17913291.5	32488.114	17913.291	6497622.900
+ktav	ktav/render_glyph_color/noto_colrv1_200_uncached	200	glyphs	1	7	433974750.0	61755375.0	433974.750	61755.375	2169873.750
+ktav	ktav/render_glyph_color/noto_colrv1_200_cached	200	glyphs	1	15	25088250.0	20693083.0	25088.250	20693.083	125441.250
+ktav	ktav/render_face/roboto_200_32px	200	glyphs	16	15	5836898.4	4715164.1	5836.898	4715.164	29184.492
+ktav	ktav/render_direct/roboto_200_32px	200	glyphs	16	15	1736731.8	1229658.9	1736.732	1229.659	8683.659
+ktav	ktav/render_face/spleen_bdf_200	200	glyphs	128	15	622891.3	498241.9	622.891	498.242	3114.456
+ktav	ktav/png_encode/gray_256x256	65536	bytes_in	8	15	4615364.6	3850724.0	4615.365	3850.724	70.425
+ktav	ktav/png_encode/rgba_256x256	262144	bytes_in	2	15	10334187.5	4693729.0	10334.188	4693.729	39.422
+ktav	ktav/png_encode/gray_1024x64	65536	bytes_in	1	15	4269875.0	2874583.0	4269.875	2874.583	65.153
+ktav	ktav/inflate/svgz_noto_picosvg	1	docs	32	15	581294.2	473199.2	581.294	473.199	581294.250
+shaping	shape/gulzar/stage_font_new	1	1 Font::new+HbExtents	16384	15	2996.5	1391.9	2.997	1.392	2996.518
+shaping	shape/gulzar/stage_plan_new	1	unique plans	2	15	6493146.0	3359146.0	6493.146	3359.146	6493146.000
+shaping	shape/gulzar/stage_plan_chain_prep	1	unique plans	1	15	4764709.0	675042.0	4764.709	675.042	4764709.000
+shaping	shape/gulzar/stage_buffer_guess	74975	chars	8	15	4220953.1	3527135.4	4220.953	3527.135	56.298
+shaping	shape/gulzar/full_planned	74975	chars	1	3	36150885167.0	1002016083.0	36150885.167	1002016.083	482172.526
+shaping	shape/gulzar/full_planned_chain	74975	chars	1	3	23859761167.0	188527959.0	23859761.167	188527.959	318236.228
+shaping	shape/gulzar/full_unplanned	74975	chars	1	3	50467492708.0	3839085042.0	50467492.708	3839085.042	673124.278
+shaping	shape/gulzar/first_line_cold	12	chars	4	15	11072156.2	9352708.2	11072.156	9352.708	922679.688
+shaping	shape/gulzar/stage_fallback_shape	74975	chars	2	15	48063958.5	11900000.0	48063.959	11900.000	641.066
+shaping	shape/gulzar/stage_normalize_only	74975	chars	1	15	68805042.0	18993833.0	68805.042	18993.833	917.706
+shaping	shape/gulzar/stage_gsub_only	74975	chars	1	3	7593243708.0	43321833.0	7593243.708	43321.833	101277.008
+shaping	shape/gulzar/stage_gsub_only_chain	74975	chars	1	3	2985960625.0	307783459.0	2985960.625	307783.459	39826.084
+shaping	shape/mplus1p_lines/stage_font_new	1	1 Font::new+HbExtents	65536	15	1031.3	293.8	1.031	0.294	1031.251
+shaping	shape/mplus1p_lines/stage_plan_new	1	unique plans	512	15	268783.0	140054.0	268.783	140.054	268783.041
+shaping	shape/mplus1p_lines/stage_buffer_guess	145245	chars	1	15	5486417.0	258959.0	5486.417	258.959	37.774
+shaping	shape/mplus1p_lines/full_planned	145245	chars	1	15	175535625.0	83261458.0	175535.625	83261.458	1208.548
+shaping	shape/mplus1p_lines/full_unplanned	145245	chars	1	3	5107791625.0	590849917.0	5107791.625	590849.917	35166.729
+shaping	shape/mplus1p_lines/first_line_cold	1	chars	1024	15	64109.8	45402.8	64.110	45.403	64109.823
+shaping	shape/mplus1p_lines/stage_fallback_shape	145245	chars	1	15	88394042.0	13561292.0	88394.042	13561.292	608.586
+shaping	shape/mplus1p_lines/stage_normalize_only	145245	chars	1	15	153525750.0	51128667.0	153525.750	51128.667	1057.012
+shaping	shape/mplus1p_lines/stage_gsub_only	145245	chars	1	15	189717458.0	54319501.0	189717.458	54319.501	1306.189
+shaping	shape/mplus1p_lines_ttb/stage_font_new	1	1 Font::new+HbExtents	16384	15	1209.1	812.1	1.209	0.812	1209.114
+shaping	shape/mplus1p_lines_ttb/stage_plan_new	1	unique plans	32	15	59130.2	847.7	59.130	0.848	59130.219
+shaping	shape/mplus1p_lines_ttb/stage_buffer_guess	145245	chars	2	15	17277791.5	11397937.5	17277.791	11397.938	118.956
+shaping	shape/mplus1p_lines_ttb/full_planned	145245	chars	1	7	163223417.0	65178583.0	163223.417	65178.583	1123.780
+shaping	shape/mplus1p_lines_ttb/full_unplanned	145245	chars	1	3	3250977500.0	715339292.0	3250977.500	715339.292	22382.715
+shaping	shape/mplus1p_lines_ttb/first_line_cold	1	chars	256	15	20514.0	2138.5	20.514	2.139	20514.000
+shaping	shape/mplus1p_lines_ttb/stage_fallback_shape	145245	chars	1	15	80982208.0	58656666.0	80982.208	58656.666	557.556
+shaping	shape/mplus1p_lines_ttb/stage_normalize_only	145245	chars	1	15	90054042.0	28939583.0	90054.042	28939.583	620.015
+shaping	shape/mplus1p_lines_ttb/stage_gsub_only	145245	chars	1	15	261230750.0	61974167.0	261230.750	61974.167	1798.552
+shaping	shape/mplus1p_single/stage_font_new	1	1 Font::new+HbExtents	16384	15	3006.3	2182.3	3.006	2.182	3006.254
+shaping	shape/mplus1p_single/stage_plan_new	1	unique plans	512	15	171559.7	71135.6	171.560	71.136	171559.652
+shaping	shape/mplus1p_single/stage_buffer_guess	145245	chars	16	15	9186432.3	3216583.3	9186.432	3216.583	63.248
+shaping	shape/mplus1p_single/full_planned	145245	chars	1	7	67538750.0	48148208.0	67538.750	48148.208	464.999
+shaping	shape/mplus1p_single/full_unplanned	145245	chars	1	15	20784834.0	8288125.0	20784.834	8288.125	143.102
+shaping	shape/mplus1p_single/first_line_cold	1	chars	1	15	111747666.0	50825918.0	111747.666	50825.918	111747666.000
+shaping	shape/mplus1p_single/stage_fallback_shape	145245	chars	1	15	8634250.0	1743000.0	8634.250	1743.000	59.446
+shaping	shape/mplus1p_single/stage_normalize_only	145245	chars	2	15	50919541.5	23477333.5	50919.541	23477.334	350.577
+shaping	shape/mplus1p_single/stage_gsub_only	145245	chars	1	15	60256250.0	34926250.0	60256.250	34926.250	414.859
+shaping	shape/sourceserif/stage_font_new	1	1 Font::new+HbExtents	16384	15	2356.7	1872.9	2.357	1.873	2356.748
+shaping	shape/sourceserif/stage_plan_new	1	unique plans	256	15	364809.6	205699.1	364.810	205.699	364809.570
+shaping	shape/sourceserif/stage_buffer_guess	1077000	chars	2	15	30400896.0	22587333.5	30400.896	22587.334	28.227
+shaping	shape/sourceserif/full_planned	1077000	chars	1	3	1789615666.0	154850792.0	1789615.666	154850.792	1661.667
+shaping	shape/sourceserif/full_unplanned	1077000	chars	1	3	8049637000.0	730291167.0	8049637.000	730291.167	7474.129
+shaping	shape/sourceserif/first_line_cold	3	chars	128	15	170115.6	127813.8	170.116	127.814	56705.188
+shaping	shape/sourceserif/stage_fallback_shape	1077000	chars	1	7	356015542.0	67635167.0	356015.542	67635.167	330.562
+shaping	shape/sourceserif/stage_normalize_only	1077000	chars	1	7	589224917.0	58630167.0	589224.917	58630.167	547.098
+shaping	shape/sourceserif/stage_gsub_only	1077000	chars	1	3	906935291.0	130913791.0	906935.291	130913.791	842.094
+shaping	shape/sourceserif/full_planned_wght500	1077000	chars	1	3	2356281500.0	301648208.0	2356281.500	301648.208	2187.819
+shaping	shape/roboto/stage_font_new	1	1 Font::new+HbExtents	32768	15	1827.9	1518.0	1.828	1.518	1827.943
+shaping	shape/roboto/stage_plan_new	1	unique plans	16	15	115364.6	6252.7	115.365	6.253	115364.625
+shaping	shape/roboto/stage_buffer_guess	90616	chars	2	15	585708.5	61854.0	585.708	61.854	6.464
+shaping	shape/roboto/full_planned	90616	chars	1	7	177910000.0	55854750.0	177910.000	55854.750	1963.340
+shaping	shape/roboto/full_unplanned	90616	chars	1	7	487576125.0	150580542.0	487576.125	150580.542	5380.685
+shaping	shape/roboto/first_line_cold	67	chars	128	15	118097.7	37603.2	118.098	37.603	1762.652
+shaping	shape/roboto/stage_fallback_shape	90616	chars	4	15	8869687.5	3293062.5	8869.688	3293.062	97.882
+shaping	shape/roboto/stage_normalize_only	90616	chars	2	15	10879687.5	2796417.0	10879.688	2796.417	120.064
+shaping	shape/roboto/stage_gsub_only	90616	chars	1	15	22264416.0	1986916.0	22264.416	1986.916	245.701
+shaping	shape/duployan/stage_font_new	1	1 Font::new+HbExtents	16384	15	1101.6	171.9	1.102	0.172	1101.562
+shaping	shape/duployan/stage_plan_new	1	unique plans	8	15	2480161.5	530505.2	2480.162	530.505	2480161.500
+shaping	shape/duployan/stage_plan_chain_prep	1	unique plans	32	15	393598.9	107861.9	393.599	107.862	393598.938
+shaping	shape/duployan/stage_buffer_guess	8230	chars	128	15	158249.4	36470.7	158.249	36.471	19.228
+shaping	shape/duployan/full_planned	8230	chars	1	3	21785090083.0	1110312251.0	21785090.083	1110312.251	2647034.032
+shaping	shape/duployan/full_planned_chain	8230	chars	1	3	22547118167.0	1334071374.0	22547118.167	1334071.374	2739625.537
+shaping	shape/duployan/full_unplanned	8230	chars	1	3	17805616709.0	369399043.0	17805616.709	369399.043	2163501.423
+shaping	shape/duployan/first_line_cold	29	chars	1	15	70002125.0	20032084.0	70002.125	20032.084	2413866.379
+shaping	shape/duployan/stage_fallback_shape	8230	chars	16	15	1345247.4	826536.4	1345.247	826.536	163.457
+shaping	shape/duployan/stage_normalize_only	8230	chars	8	15	3590573.0	2439802.1	3590.573	2439.802	436.279
+shaping	shape/duployan/stage_gsub_only	8230	chars	1	3	22399635834.0	668021876.0	22399635.834	668021.876	2721705.448
+shaping	shape/duployan/stage_gsub_only_chain	8230	chars	1	3	21648467750.0	1344084417.0	21648467.750	1344084.417	2630433.505

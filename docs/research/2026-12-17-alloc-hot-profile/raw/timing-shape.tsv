@@ -1,0 +1,59 @@
+category	case	units	unit_desc	batch_iters	samples	median_ns	mad_ns	median_us	mad_us	ns_per_unit
+shaping	shape/gulzar/stage_font_new	1	1 Font::new+HbExtents	16384	15	2996.5	1391.9	2.997	1.392	2996.518
+shaping	shape/gulzar/stage_plan_new	1	unique plans	2	15	6493146.0	3359146.0	6493.146	3359.146	6493146.000
+shaping	shape/gulzar/stage_plan_chain_prep	1	unique plans	1	15	4764709.0	675042.0	4764.709	675.042	4764709.000
+shaping	shape/gulzar/stage_buffer_guess	74975	chars	8	15	4220953.1	3527135.4	4220.953	3527.135	56.298
+shaping	shape/gulzar/full_planned	74975	chars	1	3	36150885167.0	1002016083.0	36150885.167	1002016.083	482172.526
+shaping	shape/gulzar/full_planned_chain	74975	chars	1	3	23859761167.0	188527959.0	23859761.167	188527.959	318236.228
+shaping	shape/gulzar/full_unplanned	74975	chars	1	3	50467492708.0	3839085042.0	50467492.708	3839085.042	673124.278
+shaping	shape/gulzar/first_line_cold	12	chars	4	15	11072156.2	9352708.2	11072.156	9352.708	922679.688
+shaping	shape/gulzar/stage_fallback_shape	74975	chars	2	15	48063958.5	11900000.0	48063.959	11900.000	641.066
+shaping	shape/gulzar/stage_normalize_only	74975	chars	1	15	68805042.0	18993833.0	68805.042	18993.833	917.706
+shaping	shape/gulzar/stage_gsub_only	74975	chars	1	3	7593243708.0	43321833.0	7593243.708	43321.833	101277.008
+shaping	shape/gulzar/stage_gsub_only_chain	74975	chars	1	3	2985960625.0	307783459.0	2985960.625	307783.459	39826.084
+shaping	shape/mplus1p_lines/stage_font_new	1	1 Font::new+HbExtents	65536	15	1031.3	293.8	1.031	0.294	1031.251
+shaping	shape/mplus1p_lines/stage_plan_new	1	unique plans	512	15	268783.0	140054.0	268.783	140.054	268783.041
+shaping	shape/mplus1p_lines/stage_buffer_guess	145245	chars	1	15	5486417.0	258959.0	5486.417	258.959	37.774
+shaping	shape/mplus1p_lines/full_planned	145245	chars	1	15	175535625.0	83261458.0	175535.625	83261.458	1208.548
+shaping	shape/mplus1p_lines/full_unplanned	145245	chars	1	3	5107791625.0	590849917.0	5107791.625	590849.917	35166.729
+shaping	shape/mplus1p_lines/first_line_cold	1	chars	1024	15	64109.8	45402.8	64.110	45.403	64109.823
+shaping	shape/mplus1p_lines/stage_fallback_shape	145245	chars	1	15	88394042.0	13561292.0	88394.042	13561.292	608.586
+shaping	shape/mplus1p_lines/stage_normalize_only	145245	chars	1	15	153525750.0	51128667.0	153525.750	51128.667	1057.012
+shaping	shape/mplus1p_lines/stage_gsub_only	145245	chars	1	15	189717458.0	54319501.0	189717.458	54319.501	1306.189
+shaping	shape/mplus1p_lines_ttb/stage_font_new	1	1 Font::new+HbExtents	16384	15	1209.1	812.1	1.209	0.812	1209.114
+shaping	shape/mplus1p_lines_ttb/stage_plan_new	1	unique plans	32	15	59130.2	847.7	59.130	0.848	59130.219
+shaping	shape/mplus1p_lines_ttb/stage_buffer_guess	145245	chars	2	15	17277791.5	11397937.5	17277.791	11397.938	118.956
+shaping	shape/mplus1p_lines_ttb/full_planned	145245	chars	1	7	163223417.0	65178583.0	163223.417	65178.583	1123.780
+shaping	shape/mplus1p_lines_ttb/full_unplanned	145245	chars	1	3	3250977500.0	715339292.0	3250977.500	715339.292	22382.715
+shaping	shape/mplus1p_lines_ttb/first_line_cold	1	chars	256	15	20514.0	2138.5	20.514	2.139	20514.000
+shaping	shape/mplus1p_lines_ttb/stage_fallback_shape	145245	chars	1	15	80982208.0	58656666.0	80982.208	58656.666	557.556
+shaping	shape/mplus1p_lines_ttb/stage_normalize_only	145245	chars	1	15	90054042.0	28939583.0	90054.042	28939.583	620.015
+shaping	shape/mplus1p_lines_ttb/stage_gsub_only	145245	chars	1	15	261230750.0	61974167.0	261230.750	61974.167	1798.552
+shaping	shape/mplus1p_single/stage_font_new	1	1 Font::new+HbExtents	16384	15	3006.3	2182.3	3.006	2.182	3006.254
+shaping	shape/mplus1p_single/stage_plan_new	1	unique plans	512	15	171559.7	71135.6	171.560	71.136	171559.652
+shaping	shape/mplus1p_single/stage_buffer_guess	145245	chars	16	15	9186432.3	3216583.3	9186.432	3216.583	63.248
+shaping	shape/mplus1p_single/full_planned	145245	chars	1	7	67538750.0	48148208.0	67538.750	48148.208	464.999
+shaping	shape/mplus1p_single/full_unplanned	145245	chars	1	15	20784834.0	8288125.0	20784.834	8288.125	143.102
+shaping	shape/mplus1p_single/first_line_cold	1	chars	1	15	111747666.0	50825918.0	111747.666	50825.918	111747666.000
+shaping	shape/mplus1p_single/stage_fallback_shape	145245	chars	1	15	8634250.0	1743000.0	8634.250	1743.000	59.446
+shaping	shape/mplus1p_single/stage_normalize_only	145245	chars	2	15	50919541.5	23477333.5	50919.541	23477.334	350.577
+shaping	shape/mplus1p_single/stage_gsub_only	145245	chars	1	15	60256250.0	34926250.0	60256.250	34926.250	414.859
+shaping	shape/sourceserif/stage_font_new	1	1 Font::new+HbExtents	16384	15	2356.7	1872.9	2.357	1.873	2356.748
+shaping	shape/sourceserif/stage_plan_new	1	unique plans	256	15	364809.6	205699.1	364.810	205.699	364809.570
+shaping	shape/sourceserif/stage_buffer_guess	1077000	chars	2	15	30400896.0	22587333.5	30400.896	22587.334	28.227
+shaping	shape/sourceserif/full_planned	1077000	chars	1	3	1789615666.0	154850792.0	1789615.666	154850.792	1661.667
+shaping	shape/sourceserif/full_unplanned	1077000	chars	1	3	8049637000.0	730291167.0	8049637.000	730291.167	7474.129
+shaping	shape/sourceserif/first_line_cold	3	chars	128	15	170115.6	127813.8	170.116	127.814	56705.188
+shaping	shape/sourceserif/stage_fallback_shape	1077000	chars	1	7	356015542.0	67635167.0	356015.542	67635.167	330.562
+shaping	shape/sourceserif/stage_normalize_only	1077000	chars	1	7	589224917.0	58630167.0	589224.917	58630.167	547.098
+shaping	shape/sourceserif/stage_gsub_only	1077000	chars	1	3	906935291.0	130913791.0	906935.291	130913.791	842.094
+shaping	shape/sourceserif/full_planned_wght500	1077000	chars	1	3	2356281500.0	301648208.0	2356281.500	301648.208	2187.819
+shaping	shape/roboto/stage_font_new	1	1 Font::new+HbExtents	32768	15	1827.9	1518.0	1.828	1.518	1827.943
+shaping	shape/roboto/stage_plan_new	1	unique plans	16	15	115364.6	6252.7	115.365	6.253	115364.625
+shaping	shape/roboto/stage_buffer_guess	90616	chars	2	15	585708.5	61854.0	585.708	61.854	6.464
+shaping	shape/roboto/full_planned	90616	chars	1	7	177910000.0	55854750.0	177910.000	55854.750	1963.340
+shaping	shape/roboto/full_unplanned	90616	chars	1	7	487576125.0	150580542.0	487576.125	150580.542	5380.685
+shaping	shape/roboto/first_line_cold	67	chars	128	15	118097.7	37603.2	118.098	37.603	1762.652
+shaping	shape/roboto/stage_fallback_shape	90616	chars	4	15	8869687.5	3293062.5	8869.688	3293.062	97.882
+shaping	shape/roboto/stage_normalize_only	90616	chars	2	15	10879687.5	2796417.0	10879.688	2796.417	120.064
+shaping	shape/roboto/stage_gsub_only	90616	chars	1	15	22264416.0	1986916.0	22264.416	1986.916	245.701

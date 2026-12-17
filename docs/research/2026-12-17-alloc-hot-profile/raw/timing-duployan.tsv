@@ -1,0 +1,13 @@
+category	case	units	unit_desc	batch_iters	samples	median_ns	mad_ns	median_us	mad_us	ns_per_unit
+shaping	shape/duployan/stage_font_new	1	1 Font::new+HbExtents	16384	15	1101.6	171.9	1.102	0.172	1101.562
+shaping	shape/duployan/stage_plan_new	1	unique plans	8	15	2480161.5	530505.2	2480.162	530.505	2480161.500
+shaping	shape/duployan/stage_plan_chain_prep	1	unique plans	32	15	393598.9	107861.9	393.599	107.862	393598.938
+shaping	shape/duployan/stage_buffer_guess	8230	chars	128	15	158249.4	36470.7	158.249	36.471	19.228
+shaping	shape/duployan/full_planned	8230	chars	1	3	21785090083.0	1110312251.0	21785090.083	1110312.251	2647034.032
+shaping	shape/duployan/full_planned_chain	8230	chars	1	3	22547118167.0	1334071374.0	22547118.167	1334071.374	2739625.537
+shaping	shape/duployan/full_unplanned	8230	chars	1	3	17805616709.0	369399043.0	17805616.709	369399.043	2163501.423
+shaping	shape/duployan/first_line_cold	29	chars	1	15	70002125.0	20032084.0	70002.125	20032.084	2413866.379
+shaping	shape/duployan/stage_fallback_shape	8230	chars	16	15	1345247.4	826536.4	1345.247	826.536	163.457
+shaping	shape/duployan/stage_normalize_only	8230	chars	8	15	3590573.0	2439802.1	3590.573	2439.802	436.279
+shaping	shape/duployan/stage_gsub_only	8230	chars	1	3	22399635834.0	668021876.0	22399635.834	668021.876	2721705.448
+shaping	shape/duployan/stage_gsub_only_chain	8230	chars	1	3	21648467750.0	1344084417.0	21648467.750	1344084.417	2630433.505
