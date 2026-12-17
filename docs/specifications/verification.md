@@ -15,8 +15,10 @@ CI の `adr` ジョブは、文書だけの変更でもこの検査と検査器�
 一回の読み込みや描画の確保の上限は、確保を数えるアロケータを置いたテストで確かめる（[ADR 0185](../adr/0185-unsafe-counting-allocators-in-tests.md)）。
 このアロケータは、統合テストのファイル（`crates/<クレート>/tests/*.rs`）にだけ置き、`std::alloc::System` に処理を渡して確保の量を数える `GlobalAlloc` の実装に限って `unsafe` を使う。
 置くファイルは、先頭に `#![allow(unsafe_code)]` を書き、`unsafe` のブロックと `unsafe impl` に `// SAFETY:` の注記を付け、確保の上限を確かめるテストのほかを置かない。
-置くクレートは、`sofel-outline` と同じく、ワークスペースの lints の `unsafe_code` を `deny` に下げた lints を持ち、ライブラリとバイナリの根の `#![forbid(unsafe_code)]` を残す。今は `sofel-color`、`sofel-font`、`sofel-inflate`、`sofel-outline`、`sofel-png`、`sofel-raster`、`sofel-shape`、`sofel-subset` がこの形である（[root ADR 0246](../adr/0246-stack-allocate-inflate-trees-and-png-passes.md)、[root ADR 0248](../adr/0248-defer-variation-store-and-gvar-scalars-in-location.md)、[root ADR 0249](../adr/0249-optimize-cff-subset-subr-closure-fdselect-and-parsed-buffers.md)）。
-`scripts/check-deps.sh` は、`#![allow(unsafe_code)]` を含む `crates/*/tests/*.rs` のうち、`GlobalAlloc` と `std::alloc::System` を含まないファイルを誤りにする。
+
+上記のテストを置くクレートは、`sofel-outline` と同じく、ワークスペースの lints の `unsafe_code` を `deny` に下げた lints を持ち、ライブラリとバイナリの根の `#![forbid(unsafe_code)]` を残す。
+今は `sofel-color`、`sofel-container`、`sofel-font`、`sofel-glyph-render`、`sofel-inflate`、`sofel-outline`、`sofel-png`、`sofel-raster`、`sofel-shape`、`sofel-subset`、`sofel-validate` がこの形である（[ADR 0244](../adr/0244-zero-copy-container-shaping-table-and-text-work-reuse.md)、[ADR 0246](../adr/0246-stack-allocate-inflate-trees-and-png-passes.md)、[ADR 0248](../adr/0248-defer-variation-store-and-gvar-scalars-in-location.md)、[ADR 0249](../adr/0249-optimize-cff-subset-subr-closure-fdselect-and-parsed-buffers.md)）。
+また、`scripts/check-deps.sh` は、`#![allow(unsafe_code)]` を含む `crates/*/tests/*.rs` のうち、`GlobalAlloc` と `std::alloc::System` を含まないファイルを誤りにする。
 
 信頼できないフォントが通る経路は、`fuzz/` の cargo-fuzz の対象で、panic しないことと資源の上限を超えないことを確かめる（[ADR 0007](../adr/0007-sfnt-read-foundation.md)、[ADR 0177](../adr/0177-fuzz-targets-for-untrusted-paths.md)、[ADR 0184](../adr/0184-fuzz-limits-seeds-and-dictionaries.md)）。
 対象は、手元でも CI でも `fuzz/run.sh [--seeds] <対象> <秒>` で動かす。

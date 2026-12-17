@@ -1,0 +1,265 @@
+category	case	units	unit_desc	alloc_calls	alloc_zeroed_calls	realloc_calls	dealloc_calls	total_alloc_events	alloc_bytes	realloc_new_bytes	realloc_growth_bytes	total_requested_bytes	peak_live_bytes	end_live_bytes
+shaping	shape/gulzar/stage_font_new	1	1 Font::new+HbExtents	0	0	0	0	0	0	0	0	0	0	0
+shaping	shape/gulzar/stage_plan_new	1	unique plans	1593	2481	473	4074	4547	1573198	11693280	5846808	13266478	2468302	0
+shaping	shape/gulzar/stage_plan_chain_prep	1	unique plans	3638	0	15	3638	3653	13929254	24768	12384	13954022	4649698	0
+shaping	shape/gulzar/stage_buffer_guess	74975	chars	0	0	0	0	0	0	0	0	0	0	0
+shaping	shape/gulzar/full_planned	74975	chars	0	0	0	0	0	0	0	0	0	0	0
+shaping	shape/gulzar/full_planned_chain	74975	chars	0	0	0	0	0	0	0	0	0	0	0
+shaping	shape/gulzar/full_unplanned	74975	chars	505219	763321	149225	1268540	1417765	493444202	3600007024	1800055200	4093451226	2468302	0
+shaping	shape/gulzar/first_line_cold	12	chars	558	827	163	1385	1548	540842	3901184	1950648	4442026	2469838	0
+shaping	shape/gulzar/stage_fallback_shape	74975	chars	0	0	0	0	0	0	0	0	0	0	0
+shaping	shape/gulzar/stage_normalize_only	74975	chars	1	0	2	0	3	7280	43680	21840	50960	29120	29120
+shaping	shape/gulzar/stage_gsub_only	74975	chars	0	0	0	0	0	0	0	0	0	0	0
+shaping	shape/gulzar/stage_gsub_only_chain	74975	chars	0	0	0	0	0	0	0	0	0	0	0
+shaping	shape/mplus1p_lines/stage_font_new	1	1 Font::new+HbExtents	0	0	0	0	0	0	0	0	0	0	0
+shaping	shape/mplus1p_lines/stage_plan_new	1	unique plans	125	3	18	128	146	90982	8448	4224	99430	28482	0
+shaping	shape/mplus1p_lines/stage_buffer_guess	145245	chars	0	0	0	0	0	0	0	0	0	0	0
+shaping	shape/mplus1p_lines/full_planned	145245	chars	0	0	0	0	0	0	0	0	0	0	0
+shaping	shape/mplus1p_lines/full_unplanned	145245	chars	1879204	45245	271470	1924449	2195919	1365051066	127409920	63704960	1492460986	28482	0
+shaping	shape/mplus1p_lines/first_line_cold	1	chars	45	1	6	46	52	31186	2816	1408	34002	28866	0
+shaping	shape/mplus1p_lines/stage_fallback_shape	145245	chars	0	0	0	0	0	0	0	0	0	0	0
+shaping	shape/mplus1p_lines/stage_normalize_only	145245	chars	0	0	0	0	0	0	0	0	0	0	0
+shaping	shape/mplus1p_lines/stage_gsub_only	145245	chars	0	0	0	0	0	0	0	0	0	0	0
+shaping	shape/mplus1p_lines_ttb/stage_font_new	1	1 Font::new+HbExtents	0	0	0	0	0	0	0	0	0	0	0
+shaping	shape/mplus1p_lines_ttb/stage_plan_new	1	unique plans	119	3	9	122	131	85838	6720	3360	92558	27010	0
+shaping	shape/mplus1p_lines_ttb/stage_buffer_guess	145245	chars	0	0	0	0	0	0	0	0	0	0	0
+shaping	shape/mplus1p_lines_ttb/full_planned	145245	chars	0	0	0	0	0	0	0	0	0	0	0
+shaping	shape/mplus1p_lines_ttb/full_unplanned	145245	chars	1788714	45245	135735	1833959	1969694	1287567042	101348800	50674400	1388915842	27010	0
+shaping	shape/mplus1p_lines_ttb/first_line_cold	1	chars	43	1	3	44	47	29482	2240	1120	31722	27394	0
+shaping	shape/mplus1p_lines_ttb/stage_fallback_shape	145245	chars	0	0	0	0	0	0	0	0	0	0	0
+shaping	shape/mplus1p_lines_ttb/stage_normalize_only	145245	chars	0	0	0	0	0	0	0	0	0	0	0
+shaping	shape/mplus1p_lines_ttb/stage_gsub_only	145245	chars	0	0	0	0	0	0	0	0	0	0	0
+shaping	shape/mplus1p_single/stage_font_new	1	1 Font::new+HbExtents	0	0	0	0	0	0	0	0	0	0	0
+shaping	shape/mplus1p_single/stage_plan_new	1	unique plans	41	1	6	42	48	29538	2816	1408	32354	27330	0
+shaping	shape/mplus1p_single/stage_buffer_guess	145245	chars	0	0	0	0	0	0	0	0	0	0	0
+shaping	shape/mplus1p_single/full_planned	145245	chars	0	0	0	0	0	0	0	0	0	0	0
+shaping	shape/mplus1p_single/full_unplanned	145245	chars	41	1	6	42	48	29538	2816	1408	32354	27330	0
+shaping	shape/mplus1p_single/first_line_cold	1	chars	45	1	8	46	54	7361458	9066656	4533328	16428114	11891006	0
+shaping	shape/mplus1p_single/stage_fallback_shape	145245	chars	0	0	0	0	0	0	0	0	0	0	0
+shaping	shape/mplus1p_single/stage_normalize_only	145245	chars	0	0	0	0	0	0	0	0	0	0	0
+shaping	shape/mplus1p_single/stage_gsub_only	145245	chars	0	0	0	0	0	0	0	0	0	0	0
+shaping	shape/sourceserif/stage_font_new	1	1 Font::new+HbExtents	0	0	0	0	0	0	0	0	0	0	0
+shaping	shape/sourceserif/stage_plan_new	1	unique plans	128	34	34	162	196	88968	14816	7520	103784	43678	0
+shaping	shape/sourceserif/stage_buffer_guess	1077000	chars	0	0	0	0	0	0	0	0	0	0	0
+shaping	shape/sourceserif/full_planned	1077000	chars	0	0	0	0	0	0	0	0	0	0	0
+shaping	shape/sourceserif/full_unplanned	1077000	chars	1920453	507773	507773	2428226	2935999	1328780966	221269552	112307440	1550050518	43678	0
+shaping	shape/sourceserif/first_line_cold	3	chars	67	17	17	84	101	46122	7408	3760	53530	45210	0
+shaping	shape/sourceserif/stage_fallback_shape	1077000	chars	0	0	0	0	0	0	0	0	0	0	0
+shaping	shape/sourceserif/stage_normalize_only	1077000	chars	0	0	0	0	0	0	0	0	0	0	0
+shaping	shape/sourceserif/stage_gsub_only	1077000	chars	0	0	0	0	0	0	0	0	0	0	0
+shaping	shape/sourceserif/full_planned_wght500	1077000	chars	56193	0	0	56193	56193	19929784	0	0	19929784	1064	0
+shaping	shape/roboto/stage_font_new	1	1 Font::new+HbExtents	0	0	0	0	0	0	0	0	0	0	0
+shaping	shape/roboto/stage_plan_new	1	unique plans	153	66	70	219	289	125088	66200	33212	191288	75500	0
+shaping	shape/roboto/stage_buffer_guess	90616	chars	0	0	0	0	0	0	0	0	0	0	0
+shaping	shape/roboto/full_planned	90616	chars	0	0	2	0	2	0	5880	2940	5880	2940	2940
+shaping	shape/roboto/full_unplanned	90616	chars	145937	62469	66257	208406	274663	118958838	62664180	31438098	181623018	78440	2940
+shaping	shape/roboto/first_line_cold	67	chars	83	33	37	116	153	67210	36940	18910	104150	79500	0
+shaping	shape/roboto/stage_fallback_shape	90616	chars	0	0	2	0	2	0	5880	2940	5880	2940	2940
+shaping	shape/roboto/stage_normalize_only	90616	chars	0	0	2	0	2	0	5880	2940	5880	2940	2940
+shaping	shape/roboto/stage_gsub_only	90616	chars	0	0	2	0	2	0	5880	2940	5880	2940	2940
+shaping	shape/duployan/stage_font_new	1	1 Font::new+HbExtents	0	0	0	0	0	0	0	0	0	0	0
+shaping	shape/duployan/stage_plan_new	1	unique plans	1246	1102	1035	2348	3383	1204692	9367240	4683736	10571932	2929404	0
+shaping	shape/duployan/stage_plan_chain_prep	1	unique plans	1990	0	6	1990	1996	4039148	15344	7672	4054492	2025174	0
+shaping	shape/duployan/stage_buffer_guess	8230	chars	0	0	0	0	0	0	0	0	0	0	0
+shaping	shape/duployan/full_planned	8230	chars	42	0	91	42	133	16854	177536	88768	194390	19398	0
+shaping	shape/duployan/full_planned_chain	8230	chars	42	0	91	42	133	16854	177536	88768	194390	19398	0
+shaping	shape/duployan/full_unplanned	8230	chars	16872	14877	14066	31749	45815	16286494	126636996	63320064	142923490	2929404	0
+shaping	shape/duployan/first_line_cold	29	chars	640	551	541	1191	1732	659690	5068828	2535080	5728518	3136372	0
+shaping	shape/duployan/stage_fallback_shape	8230	chars	0	0	0	0	0	0	0	0	0	0	0
+shaping	shape/duployan/stage_normalize_only	8230	chars	42	0	91	42	133	16854	177536	88768	194390	19398	0
+shaping	shape/duployan/stage_gsub_only	8230	chars	42	0	91	42	133	16854	177536	88768	194390	19398	0
+shaping	shape/duployan/stage_gsub_only_chain	8230	chars	42	0	91	42	133	16854	177536	88768	194390	19398	0
+subsetting	subset/shs/prepare_new	1	1 Prepared::new	51351	0	32809	51351	84160	80940640	6201280	3100640	87141920	79497632	0
+subsetting	subset/shs/10c_default_unprepared/full	1	1 subset	733	6	263	739	1002	184384	442699	227136	627083	157622	0
+subsetting	subset/shs/10c_default_unprepared/stage_plan	1	1 subset	158	0	31	158	189	101184	11536	10024	112720	87296	0
+subsetting	subset/shs/10c_default_unprepared/stage_execute	1	1 subset	575	6	232	581	813	83200	431163	217112	514363	70398	0
+subsetting	subset/shs/10c_default_prepared/full	1	1 subset	660	6	185	666	851	142136	46475	29024	188611	103131	0
+subsetting	subset/shs/10c_default_prepared/stage_plan	1	1 subset	158	0	31	158	189	101184	11536	10024	112720	87296	0
+subsetting	subset/shs/10c_default_prepared/stage_execute	1	1 subset	502	6	154	508	662	40952	34939	19000	75891	15907	0
+subsetting	subset/shs/10c_retain_unprepared/full	1	1 subset	787	6	315	793	1108	703084	612210	311521	1315294	420754	0
+subsetting	subset/shs/10c_retain_unprepared/stage_plan	1	1 subset	158	0	31	158	189	182600	11536	10024	194136	168712	0
+subsetting	subset/shs/10c_retain_unprepared/stage_execute	1	1 subset	629	6	284	635	919	520484	600674	301497	1121158	252114	0
+subsetting	subset/shs/10c_retain_prepared/full	1	1 subset	714	6	237	720	957	660836	215986	113409	876822	420754	0
+subsetting	subset/shs/10c_retain_prepared/stage_plan	1	1 subset	158	0	31	158	189	182600	11536	10024	194136	168712	0
+subsetting	subset/shs/10c_retain_prepared/stage_execute	1	1 subset	556	6	206	562	768	478236	204450	103385	682686	252114	0
+subsetting	subset/shs/1918g_default_unprepared/full	1	1 subset	21573	6	13478	21579	35057	34239042	5769179	3310712	40008221	31751525	0
+subsetting	subset/shs/1918g_default_unprepared/stage_plan	1	1 subset	1362	0	190	1362	1552	387224	403104	202368	790328	327440	0
+subsetting	subset/shs/1918g_default_unprepared/stage_execute	1	1 subset	20211	6	13288	20217	33505	33851818	5366075	3108344	39217893	31456853	0
+subsetting	subset/shs/1918g_default_prepared/full	1	1 subset	2117	6	935	2123	3058	3833566	2061083	1456664	5894649	2547784	0
+subsetting	subset/shs/1918g_default_prepared/stage_plan	1	1 subset	720	0	180	720	900	317568	337632	169632	655200	327440	0
+subsetting	subset/shs/1918g_default_prepared/stage_execute	1	1 subset	1397	6	755	1403	2158	3515998	1723451	1287032	5239449	2253112	0
+subsetting	subset/shs/1918g_retain_unprepared/full	1	1 subset	21582	6	13498	21588	35086	34600400	5879381	3362372	40479781	31878300	0
+subsetting	subset/shs/1918g_retain_unprepared/stage_plan	1	1 subset	1362	0	190	1362	1552	438992	403104	202368	842096	379208	0
+subsetting	subset/shs/1918g_retain_unprepared/stage_execute	1	1 subset	20220	6	13308	20226	33534	34161408	5476277	3160004	39637685	31531860	0
+subsetting	subset/shs/1918g_retain_prepared/full	1	1 subset	2126	6	955	2132	3087	4194924	2171285	1508324	6366209	2717829	0
+subsetting	subset/shs/1918g_retain_prepared/stage_plan	1	1 subset	720	0	180	720	900	369336	337632	169632	706968	379208	0
+subsetting	subset/shs/1918g_retain_prepared/stage_execute	1	1 subset	1406	6	775	1412	2187	3825588	1833653	1338692	5659241	2371389	0
+subsetting	subset/shs/1918g_retain_unprepared/iso_drop_layout	1	1 subset	11036	4	6374	11040	17414	16465764	3285817	1836112	19751581	15122512	0
+subsetting	subset/shs/1918g_retain_unprepared/iso_drop_cff	1	1 subset	2507	4	840	2511	3351	891342	1318036	660658	2209378	576380	0
+subsetting	subset/shs/1918g_retain_unprepared/iso_drop_cff_layout	1	1 subset	1257	2	221	1259	1480	673240	935652	468226	1608892	529966	0
+subsetting	subset/shs/1918g_retain_unprepared/iso_no_layout_closure	1	1 subset	11807	6	6695	11813	18508	16542914	3363097	1875236	19906011	15125080	0
+subsetting	subset/shs/1918g_retain_prepared/iso_drop_layout	1	1 subset	870	4	320	874	1194	2318916	1197305	791856	3516221	1553379	0
+subsetting	subset/shs/1918g_retain_prepared/iso_drop_cff	1	1 subset	1859	4	770	1863	2633	821494	859732	431506	1681226	576380	0
+subsetting	subset/shs/1918g_retain_prepared/iso_drop_cff_layout	1	1 subset	609	2	151	611	762	603392	477348	239074	1080740	529966	0
+subsetting	subset/shs/1918g_retain_prepared/iso_no_layout_closure	1	1 subset	1641	6	641	1647	2288	2396066	1274585	830980	3670651	1555947	0
+subsetting	subset/shs/1918g_default_prepared/iso_drop_layout	1	1 subset	843	4	305	847	1152	1851828	1054533	727978	2906361	1332862	0
+subsetting	subset/shs/1918g_default_prepared/iso_drop_cff	1	1 subset	1862	4	759	1866	2625	588406	858356	430818	1446762	403682	0
+subsetting	subset/shs/1918g_default_prepared/iso_drop_cff_layout	1	1 subset	609	2	151	611	762	304486	477348	239074	781834	355152	0
+subsetting	subset/shs/1918g_default_prepared/iso_no_layout_closure	1	1 subset	1614	6	617	1620	2237	1928296	1130477	766418	3058773	1335430	0
+subsetting	subset/shs/10c_retain_unprepared/iso_drop_layout	1	1 subset	306	4	157	310	467	105226	410760	206413	515986	112760	0
+subsetting	subset/shs/10c_retain_unprepared/iso_drop_cff	1	1 subset	500	4	186	504	690	447028	427120	218622	874148	336922	0
+subsetting	subset/shs/10c_retain_unprepared/iso_drop_cff_layout	1	1 subset	118	2	94	120	214	52202	397428	199114	449630	111164	0
+subsetting	subset/shs/10c_retain_unprepared/iso_no_layout_closure	1	1 subset	619	6	232	625	857	120270	427268	215073	547538	115056	0
+subsetting	subset/shs/10c_default_unprepared/iso_drop_layout	1	1 subset	306	4	157	310	467	105226	410760	206413	515986	112760	0
+subsetting	subset/shs/10c_default_unprepared/iso_drop_cff	1	1 subset	500	4	186	504	690	121296	427120	218622	548416	155862	0
+subsetting	subset/shs/10c_default_unprepared/iso_drop_cff_layout	1	1 subset	118	2	94	120	214	52202	397428	199114	449630	111164	0
+subsetting	subset/shs/10c_default_unprepared/iso_no_layout_closure	1	1 subset	619	6	232	625	857	120270	427268	215073	547538	115056	0
+subsetting	subset/roboto/retain_unprepared_full	1	1 subset	892	5	252	897	1149	132686	79083	41284	211769	66793	0
+subsetting	subset/nastaliq/retain_unprepared_full	1	1 subset	464	5	89	469	558	82004	23878	13035	105882	43723	0
+color_raster	color/twemoji/stage_layers_vec_and_palette	7	glyphs	2	0	0	2	2	64	0	0	64	32	0
+color_raster	color/twemoji/stage_layers_iter_and_palette	7	glyphs	0	0	0	0	0	0	0	0	0	0	0
+color_raster	color/twemoji/full_12px	7	glyphs	0	0	0	0	0	0	0	0	0	0	0
+color_raster	color/twemoji/stage_base_outline_load_12px	7	glyphs	0	0	0	0	0	0	0	0	0	0	0
+color_raster	color/twemoji/stage_layer_outlines_12px	7	glyphs	0	0	0	0	0	0	0	0	0	0	0
+color_raster	color/twemoji/stage_layer_raster_no_blend_12px	7	glyphs	0	0	0	0	0	0	0	0	0	0	0
+color_raster	color/twemoji/stage_blend_only_12px	7	glyphs	0	0	0	0	0	0	0	0	0	0	0
+color_raster	color/twemoji/full_24px	7	glyphs	0	0	0	0	0	0	0	0	0	0	0
+color_raster	color/twemoji/stage_base_outline_load_24px	7	glyphs	0	0	0	0	0	0	0	0	0	0	0
+color_raster	color/twemoji/stage_layer_outlines_24px	7	glyphs	0	0	0	0	0	0	0	0	0	0	0
+color_raster	color/twemoji/stage_layer_raster_no_blend_24px	7	glyphs	0	0	0	0	0	0	0	0	0	0	0
+color_raster	color/twemoji/stage_blend_only_24px	7	glyphs	0	0	0	0	0	0	0	0	0	0	0
+color_raster	color/twemoji/full_48px	7	glyphs	0	0	0	0	0	0	0	0	0	0	0
+color_raster	color/twemoji/stage_base_outline_load_48px	7	glyphs	0	0	0	0	0	0	0	0	0	0	0
+color_raster	color/twemoji/stage_layer_outlines_48px	7	glyphs	0	0	0	0	0	0	0	0	0	0	0
+color_raster	color/twemoji/stage_layer_raster_no_blend_48px	7	glyphs	0	0	0	0	0	0	0	0	0	0	0
+color_raster	color/twemoji/stage_blend_only_48px	7	glyphs	0	0	0	0	0	0	0	0	0	0	0
+color_raster	color/colrv1_test_glyphs/paint_reused_scratch	221	glyphs	27	0	0	27	27	216	0	0	216	8	0
+color_raster	color/colrv1_test_glyphs/paint_recording_reused	221	glyphs	27	0	0	27	27	216	0	0	216	8	0
+color_raster	color/colrv1_test_glyphs/paint_fresh_scratch	221	glyphs	427	0	0	427	427	13336	0	0	13336	96	0
+color_raster	color/colrv1_test_glyphs/extents_reused_scratch	221	glyphs	27	0	0	27	27	216	0	0	216	8	0
+color_raster	color/colrv1_test_glyphs/render_color_with_32px	221	glyphs	198	1	1	199	200	10768	4608	2304	15376	2304	0
+color_raster	color/colrv1_test_glyphs/render_color_with_96px	221	glyphs	198	1	1	199	200	27232	37536	18768	64768	18768	0
+color_raster	color/colrv1_test_glyphs/render_color_fresh_32px	221	glyphs	2564	1	831	2565	3396	3604267	649184	324592	4253451	43936	0
+color_raster	color/colrv1_noto_hw/paint_reused_scratch	23	glyphs	0	0	0	0	0	0	0	0	0	0	0
+color_raster	color/colrv1_noto_hw/paint_recording_reused	23	glyphs	0	0	0	0	0	0	0	0	0	0	0
+color_raster	color/colrv1_noto_hw/paint_fresh_scratch	23	glyphs	18	0	1	18	19	576	128	64	704	160	0
+color_raster	color/colrv1_noto_hw/extents_reused_scratch	23	glyphs	0	0	0	0	0	0	0	0	0	0	0
+color_raster	color/colrv1_noto_hw/render_color_with_32px	23	glyphs	24	0	0	24	24	1056	0	0	1056	80	0
+color_raster	color/colrv1_noto_hw/render_color_with_96px	23	glyphs	24	0	0	24	24	1056	0	0	1056	80	0
+color_raster	color/colrv1_noto_hw/render_color_fresh_32px	23	glyphs	99	0	84	99	183	149820	167928	83964	317748	48692	0
+color_raster	color/colrv1_noto_emoji/paint_reused_scratch	512	glyphs	0	0	0	0	0	0	0	0	0	0	0
+color_raster	color/colrv1_noto_emoji/paint_recording_reused	512	glyphs	0	0	0	0	0	0	0	0	0	0	0
+color_raster	color/colrv1_noto_emoji/paint_fresh_scratch	512	glyphs	1195	0	61	1195	1256	29488	8352	4176	37840	288	0
+color_raster	color/colrv1_noto_emoji/extents_reused_scratch	512	glyphs	0	0	0	0	0	0	0	0	0	0	0
+color_raster	color/colrv1_noto_emoji/render_color_with_32px	512	glyphs	1641	0	0	1641	1641	66656	0	0	66656	160	0
+color_raster	color/colrv1_noto_emoji/render_color_with_96px	512	glyphs	1641	0	0	1641	1641	66656	0	0	66656	160	0
+color_raster	color/colrv1_noto_emoji/render_color_fresh_32px	512	glyphs	6652	0	4330	6652	10982	10450673	7149864	3575848	17600537	66272	0
+color_raster	color/cbdt_noto_subset/bitmap_data_16px	6	glyphs	0	0	0	0	0	0	0	0	0	0	0
+color_raster	color/cbdt_noto_subset/bitmap_data_109px	6	glyphs	0	0	0	0	0	0	0	0	0	0	0
+color_raster	color/cbdt_noto_subset/stage_png_decode_reused	6	pngs	0	0	0	0	0	0	0	0	0	0	0
+color_raster	color/cbdt_noto_subset/render_color_with_32px	6	glyphs	0	0	0	0	0	0	0	0	0	0	0
+color_raster	color/cbdt_noto_subset/render_color_with_96px	6	glyphs	0	0	0	0	0	0	0	0	0	0	0
+color_raster	color/cbdt_noto_subset/render_color_fresh_32px	6	glyphs	41	0	0	41	41	452872	0	0	452872	96974	0
+color_raster	color/cbdt_noto_full/bitmap_data_16px	512	glyphs	0	0	0	0	0	0	0	0	0	0	0
+color_raster	color/cbdt_noto_full/bitmap_data_109px	512	glyphs	0	0	0	0	0	0	0	0	0	0	0
+color_raster	color/cbdt_noto_full/stage_png_decode_reused	512	pngs	0	0	0	0	0	0	0	0	0	0	0
+color_raster	color/cbdt_noto_full/render_color_with_32px	512	glyphs	0	0	0	0	0	0	0	0	0	0	0
+color_raster	color/cbdt_noto_full/render_color_with_96px	512	glyphs	0	0	0	0	0	0	0	0	0	0	0
+color_raster	color/cbdt_noto_full/render_color_fresh_32px	512	glyphs	4097	0	0	4097	4097	45579254	0	0	45579254	147352	0
+color_raster	color/sbix_noto_hw/bitmap_data_16px	13	glyphs	0	0	0	0	0	0	0	0	0	0	0
+color_raster	color/sbix_noto_hw/bitmap_data_109px	13	glyphs	0	0	0	0	0	0	0	0	0	0	0
+color_raster	color/sbix_noto_hw/stage_png_decode_reused	13	pngs	0	0	0	0	0	0	0	0	0	0	0
+color_raster	color/sbix_noto_hw/render_color_with_32px	13	glyphs	0	0	0	0	0	0	0	0	0	0	0
+color_raster	color/sbix_noto_hw/render_color_with_96px	13	glyphs	0	0	0	0	0	0	0	0	0	0	0
+color_raster	color/sbix_noto_hw/render_color_fresh_32px	13	glyphs	57	0	3	57	60	521839	736	368	522575	97386	0
+color_raster	color/sbix_extra/bitmap_data_16px	28	glyphs	0	0	0	0	0	0	0	0	0	0	0
+color_raster	color/sbix_extra/bitmap_data_109px	28	glyphs	0	0	0	0	0	0	0	0	0	0	0
+color_raster	color/sbix_extra/stage_png_decode_reused	28	pngs	0	0	0	0	0	0	0	0	0	0	0
+color_raster	color/sbix_extra/render_color_with_32px	28	glyphs	0	0	0	0	0	0	0	0	0	0	0
+color_raster	color/sbix_extra/render_color_with_96px	28	glyphs	0	0	0	0	0	0	0	0	0	0	0
+color_raster	color/sbix_extra/render_color_fresh_32px	28	glyphs	81	0	3	81	84	771409	736	368	772145	99681	0
+color_raster	color/ebdt_200/draw_bitmap_16px	201	glyphs	0	0	0	0	0	0	0	0	0	0	0
+overlap_raster	raster/robotoflex/full_12px	947	glyphs	0	0	0	0	0	0	0	0	0	0	0
+overlap_raster	raster/robotoflex/stage_load_12px	947	glyphs	0	0	0	0	0	0	0	0	0	0	0
+overlap_raster	raster/robotoflex/stage_load_decompose_12px	947	glyphs	0	0	0	0	0	0	0	0	0	0	0
+overlap_raster	raster/robotoflex/stage_sweep_only_12px	947	glyphs	0	0	0	0	0	0	0	0	0	0	0
+overlap_raster	raster/robotoflex/no_overlap_12px	947	glyphs	0	0	0	0	0	0	0	0	0	0	0
+overlap_raster	raster/robotoflex/full_24px	947	glyphs	0	0	0	0	0	0	0	0	0	0	0
+overlap_raster	raster/robotoflex/stage_load_24px	947	glyphs	0	0	0	0	0	0	0	0	0	0	0
+overlap_raster	raster/robotoflex/stage_load_decompose_24px	947	glyphs	0	0	0	0	0	0	0	0	0	0	0
+overlap_raster	raster/robotoflex/stage_sweep_only_24px	947	glyphs	0	0	0	0	0	0	0	0	0	0	0
+overlap_raster	raster/robotoflex/full_48px	947	glyphs	0	0	0	0	0	0	0	0	0	0	0
+overlap_raster	raster/robotoflex/stage_load_48px	947	glyphs	0	0	0	0	0	0	0	0	0	0	0
+overlap_raster	raster/robotoflex/stage_load_decompose_48px	947	glyphs	0	0	0	0	0	0	0	0	0	0	0
+overlap_raster	raster/robotoflex/stage_sweep_only_48px	947	glyphs	0	0	0	0	0	0	0	0	0	0	0
+overlap_raster	raster/robotoflex/full_96px	947	glyphs	0	0	0	0	0	0	0	0	0	0	0
+overlap_raster	raster/robotoflex/stage_load_96px	947	glyphs	0	0	0	0	0	0	0	0	0	0	0
+overlap_raster	raster/robotoflex/stage_load_decompose_96px	947	glyphs	0	0	0	0	0	0	0	0	0	0	0
+overlap_raster	raster/robotoflex/stage_sweep_only_96px	947	glyphs	0	0	0	0	0	0	0	0	0	0	0
+overlap_raster	raster/robotoflex/no_overlap_96px	947	glyphs	0	0	0	0	0	0	0	0	0	0	0
+hint_other	hint_other/outlines_new/roboto	1	calls	0	0	0	0	0	0	0	0	0	0	0
+hint_other	hint_other/outlines_new/gulzar	1	calls	0	0	0	0	0	0	0	0	0	0	0
+hint_other	hint_other/outlines_new/adobevf	1	calls	2	0	0	2	2	40	0	0	40	40	0
+hint_other	hint_other/outlines_new/sourcehansans	1	calls	0	0	0	0	0	0	0	0	0	0	0
+hint_other	hint_other/outlines_new/robotoflex	1	calls	0	0	0	0	0	0	0	0	0	0	0
+hint_other	hint_other/tt_hint_warm_16px/roboto	3359	glyphs	12	0	22	1	34	2504	39440	19720	41944	22000	22000
+hint_other	hint_other/tt_hint_cold_first_16px/roboto	1	calls	10	0	3	4	13	2096	208	104	2304	1976	1272
+hint_other	hint_other/tt_hint_warm_16px/robotoflex_wght500	947	glyphs	2493	0	512	2466	3005	278492	68202	35156	346694	17956	16932
+hint_other	hint_other/autofit_cache_new/roboto	1	calls	1	0	0	1	1	6718	0	0	6718	6718	0
+hint_other	hint_other/autofit_warm_16px_normal/roboto	3359	glyphs	157	0	76	91	233	103395	102342	51171	205737	136262	136262
+hint_other	hint_other/autofit_warm_16px_light/roboto	3359	glyphs	157	0	76	91	233	103395	102342	51171	205737	136262	136262
+hint_other	hint_other/autofit_cache_new/gulzar	1	calls	1	0	0	1	1	2490	0	0	2490	2490	0
+hint_other	hint_other/autofit_warm_16px_normal/gulzar	1245	glyphs	78	0	80	32	158	41756	334328	178500	376084	211552	211552
+hint_other	hint_other/autofit_cache_new/sourcehansans	1	calls	1	0	0	1	1	20904	0	0	20904	20904	0
+hint_other	hint_other/autofit_warm_16px_normal/sourcehansans	10452	glyphs	123	0	93	67	216	60496	153896	77152	214392	121064	121064
+hint_other	hint_other/autofit_warm_16px_light/sourcehansans	10452	glyphs	123	0	93	67	216	60496	153896	77152	214392	121064	121064
+hint_other	hint_other/autofit_uncached_100g_16px/roboto	100	glyphs	4455	0	1183	4450	5638	3148533	352682	176341	3501215	37180	728
+hint_other	hint_other/adobevf/unscaled_draw_default	313	glyphs	316	0	11	313	327	6332	2416	1208	8748	1300	1280
+hint_other	hint_other/adobevf/raster_24px_default	313	glyphs	321	0	22	313	343	8977	22926	11463	31903	14200	14180
+hint_other	hint_other/adobevf/unscaled_draw_wght500	313	glyphs	14	0	11	0	25	856	2416	1208	3272	2064	2064
+hint_other	hint_other/adobevf/raster_24px_wght500	313	glyphs	19	0	22	0	41	3352	22128	11064	25480	14416	14416
+hint_other	hint_other/cff_new/sourcehansans	1	calls	0	0	0	0	0	0	0	0	0	0	0
+hint_other	hint_other/cff_cid_lookup_with_index/sourcehansans	10452	glyphs	0	0	0	0	0	0	0	0	0	0	0
+hint_other	hint_other/cff_cid_lookup_raw/sourcehansans	10452	glyphs	0	0	0	0	0	0	0	0	0	0	0
+hint_other	hint_other/hb_extents_new/sourcehansans	1	calls	0	0	0	0	0	0	0	0	0	0	0
+hint_other	hint_other/hb_extents_all/sourcehansans	10452	glyphs	0	0	0	0	0	0	0	0	0	0	0
+hint_other	hint_other/hb_extents_all/adobevf_wght500	313	glyphs	623	0	310	623	933	9968	9920	4960	19888	32	0
+hint_other	hint_other/font_new/roboto	1	calls	0	0	0	0	0	0	0	0	0	0	0
+hint_other	hint_other/font_new/gulzar	1	calls	0	0	0	0	0	0	0	0	0	0	0
+hint_other	hint_other/font_new/sourcehansans	1	calls	0	0	0	0	0	0	0	0	0	0	0
+hint_other	hint_other/font_new/babelstone	1	calls	0	0	0	0	0	0	0	0	0	0	0
+hint_other	hint_other/cmap_1000/roboto	1000	cps	0	0	0	0	0	0	0	0	0	0	0
+hint_other	hint_other/cmap_1000/babelstone	1000	cps	0	0	0	0	0	0	0	0	0	0	0
+hint_other	hint_other/location_new/robotoflex	1	calls	5	0	10	5	15	80	480	240	560	320	0
+hint_other	hint_other/location_new/adobevf	1	calls	5	0	0	5	5	80	0	0	80	80	0
+hint_other	hint_other/var_advance_uncached/robotoflex_wght500	947	glyphs	2	0	0	0	2	388	0	0	388	388	388
+hint_other	hint_other/var_advance_cached/robotoflex_wght500	947	glyphs	2	0	0	0	2	388	0	0	388	388	388
+diverse	diverse/mixed_2000_32px_cached	2000	glyphs	2746	0	333	2452	3079	3111018	584183	314705	3695201	706144	700064
+diverse	diverse/unhinted_render_color_cached_2000_32px	2000	glyphs	2187	0	68	2155	2255	2771245	280340	162554	3051585	289420	283340
+ktav	ktav/validate/roboto	1	calls	1	0	0	1	1	320	0	0	320	320	0
+ktav	ktav/inspect/roboto	1	calls	37	0	48	37	85	3464	6528	3264	9992	6728	0
+ktav	ktav/validate/gulzar	1	calls	1	0	0	1	1	320	0	0	320	320	0
+ktav	ktav/inspect/gulzar	1	calls	26	0	30	26	56	2200	3472	1736	5672	3936	0
+ktav	ktav/validate/sourcehansans	1	calls	1	0	0	1	1	320	0	0	320	320	0
+ktav	ktav/inspect/sourcehansans	1	calls	58	0	30	58	88	4504	7504	3752	12008	8256	0
+ktav	ktav/validate/colrv1_noto	1	calls	1	0	0	1	1	320	0	0	320	320	0
+ktav	ktav/inspect/colrv1_noto	1	calls	16	0	15	16	31	1896	1360	680	3256	2576	0
+ktav	ktav/validate/spleen_woff2	1	calls	155	6	210	161	371	90273	337712	168856	427985	202220	0
+ktav	ktav/shape_probe/roboto_line	55	chars	120	33	83	153	236	72642	39628	19870	112270	86068	0
+ktav	ktav/shape_probe/gulzar_line	26	chars	584	827	196	1411	1607	543574	3910736	1956032	4454310	2473774	0
+ktav	ktav/shape_probe/noto_colrv1_emoji	9	chars	49	2	20	51	71	13448	3888	2000	17336	12392	0
+ktav	ktav/render_text_gray/roboto_sentence	44	chars	129	33	53	162	215	102409	46444	23662	148853	119451	0
+ktav	ktav/render_text_gray/roboto_sentence_plus_png	44	chars	131	33	53	164	217	146098	46444	23662	192542	119451	0
+ktav	ktav/render_text_gray/gulzar_line	21	chars	595	827	179	1422	1601	568054	3927410	1963761	4495464	2479843	0
+ktav	ktav/render_text_gray/gulzar_line_plus_png	21	chars	597	827	179	1424	1603	590062	3927410	1963761	4517472	2479843	0
+ktav	ktav/render_text_color/twemoji_seq	5	chars	17	1	3	18	21	4486	2240	1120	6726	4318	0
+ktav	ktav/render_text_color/noto_colrv1_seq	5	chars	69	2	33	71	104	90448	95344	47728	185792	118736	0
+ktav	ktav/render_glyph_color/noto_colrv1_200_uncached	200	glyphs	520	0	210	512	730	652787	431104	215692	1083891	74580	36056
+ktav	ktav/render_glyph_color/noto_colrv1_200_cached	200	glyphs	316	0	50	290	366	166843	199456	99868	366299	153287	153272
+ktav	ktav/render_face/roboto_200_32px	200	glyphs	205	0	17	195	222	72365	21544	10772	93909	15133	14296
+ktav	ktav/render_direct/roboto_200_32px	200	glyphs	10	0	17	0	27	3524	21544	10772	25068	14296	14296
+ktav	ktav/render_face/spleen_bdf_200	200	glyphs	200	0	0	200	200	25600	0	0	25600	128	0
+ktav	ktav/png_encode/gray_256x256	65536	bytes_in	1	0	0	1	1	74081	0	0	74081	74081	0
+ktav	ktav/png_encode/rgba_256x256	262144	bytes_in	1	0	0	1	1	295265	0	0	295265	295265	0
+ktav	ktav/png_encode/gray_1024x64	65536	bytes_in	1	0	0	1	1	73865	0	0	73865	73865	0
+ktav	ktav/inflate/svgz_noto_picosvg	1	docs	1	0	0	1	1	19675	0	0	19675	19675	0
