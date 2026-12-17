@@ -1,6 +1,6 @@
 # ADR 0234: サブセット化の CPAL でオフセット 0 の色配列を先頭から読む
 
-Status: accepted-pending
+Status: accepted
 
 ## 文脈
 

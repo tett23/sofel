@@ -131,3 +131,11 @@ glyf の記録の長さは 0 で、loca は 3 個の 0 である。
 HarfBuzz 15.1.0 の `GDEF::sanitize` はこの GDEF を拒み、`hb-subset` はこのフォントのサブセット化に失敗する。
 `tests/adr0236.rs` が、サブセット化が GDEF の `Malformed` を返すことを確かめるのに使う（[root ADR 0236](../../../../docs/adr/0236-sanitize-gdef-subtables-in-subset.md)）。
 `fuzz/tests/adr0236.rs` は、元の入力の全体を `check_subset` に通す。
+
+## adr0234-fuzz-cpal-zero-offset.bin
+
+定期の差分 fuzz の `fuzz-hb (diff_subset)` が実行 `49315524365` で見つけた入力（`crash-610dc001e956680c070e37e748e1f65abf982d57`、2562 バイト）から、`COLR` と `CPAL` の構造を抽出して最小の合成フォント（256 バイト、表は `COLR`、`CPAL`、`head`、`maxp`）に縮小した入力である。
+元の入力から除いた先頭の 6 バイトは `00 00 00 00 7f 5f` で、fuzz の対象はこれを flags 0、グリフ 0 から 127、Unicode U+0020 から U+007F として読む。
+`crash-610dc001` と実行 `49374219948` の `crash-ba70238654b04ae6f126a1d45bf56de9d3d69e36` はライセンスを確かめられない HarfBuzz のテスト用フォントを数バイト変えたものなので、ファイルとして置かずに同じ構造を合成したこの入力を置く。
+このフォントの `CPAL`（版 1、76 バイト、5 色、2 パレット、10 記録）は `colorRecordsArrayOffset` が 0、開始番号が 9216 と 5、`paletteFlags`（オフセット 28）が `[1, 2]` である。
+`tests/adr0234.rs` の `adr0234_i1_cpal_color_records_at_zero_offset` と `fuzz-hb/tests/adr0234.rs` の `adr0234_a3_diff_subset_matches_harfbuzz` が、パレット 1 の色の記録が `CPAL` の先頭から読まれて 76 バイトの出力になり、HarfBuzz と一致することを確かめるのに使う（[root ADR 0234](../../../../docs/adr/0234-read-cpal-color-records-at-zero-offset-in-subset.md)）。
