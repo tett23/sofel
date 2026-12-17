@@ -1,6 +1,6 @@
 # ADR 0251: sofel-raster の 4x4 overlap 掃引と sofel-png のビット出力と Adler32 を高速化する
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 

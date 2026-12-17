@@ -1,6 +1,6 @@
 # ADR 0244: 非圧縮コンテナのゼロコピー参照、shaping_table の判定再利用、テキスト描画ワークの引き渡し
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 

@@ -1,6 +1,6 @@
 # ADR 0249: CFF サブセット化のサブルーチン閉包、FDSelect 走査、および Parsed バッファの確保を削減する
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 

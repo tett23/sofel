@@ -1,6 +1,6 @@
 # ADR 0030: 変化量の評価の修正（丸めの順序とキャッシュの同一性）
 
-Status: accepted
+Status: superseded [{"part":"実装すること（変化量キャッシュの構築時点）","by":["docs/adr/0248-defer-variation-store-and-gvar-scalars-in-location.md"],"kind":"supplement","note":"Location::new では正規化座標のみ計算し、StoreScalars と gvar 共有タプル係数は明示的 prepare または作業領域で遅延計算する"}]
 
 ## 文脈
 

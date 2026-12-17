@@ -1,6 +1,6 @@
 # ADR 0252: 検証専用の CFF CharString 解釈と ShapePlan に応じた Layout ルックアップ構築
 
-Status: proposed
+Status: accepted-pending {"depends":["docs/adr/0242-include-nested-lookups-in-prepared-chain-rules.md"]}
 
 ## 文脈
 

@@ -1,6 +1,6 @@
 # ADR 0246: sofel-inflate のハフマン木と sofel-png のパス記述子をスタック固定配列化する
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 

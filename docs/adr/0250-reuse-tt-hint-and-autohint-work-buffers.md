@@ -1,6 +1,6 @@
 # ADR 0250: tt_hint の作業領域再利用と AutoHintCache の共有経路拡大
 
-Status: proposed
+Status: accepted-pending {"depends":["docs/adr/0244-zero-copy-container-shaping-table-and-text-work-reuse.md"]}
 
 ## 文脈
 
