@@ -558,6 +558,50 @@ fn parent_scale_distance(value: i32, parent: i32, child: i32) -> i32 {
     i32::from_le_bytes([b[0], b[1], b[2], b[3]])
 }
 
+/// Query/glyph threshold above which a variable font allocates the 128-slot `AdvanceCache`.
+const ADVANCE_CACHE_THRESHOLD: usize = 16;
+
+/// Deferred 128-slot horizontal advance cache for variable fonts (ADR 0247).
+struct DeferredAdvanceCache<'f, 'a, 'l, 's> {
+    cache: Option<Box<AdvanceCache<'f, 'a, 'l, 's>>>,
+    queries: usize,
+    min_glyphs: usize,
+}
+
+impl<'f, 'a, 'l, 's> DeferredAdvanceCache<'f, 'a, 'l, 's> {
+    fn new() -> Self {
+        Self {
+            cache: None,
+            queries: 0,
+            min_glyphs: 0,
+        }
+    }
+
+    fn hint_horizontal_glyphs(&mut self, len: usize) {
+        self.min_glyphs = self.min_glyphs.max(len);
+    }
+
+    fn advance_with_scratch(
+        &mut self,
+        instance: &Instance<'f, 'a, 'l, 's>,
+        scratch: &mut GlyphScratch,
+        glyph: GlyphId,
+    ) -> u32 {
+        if !instance.location().hb_nonzero() {
+            return instance.advance(glyph);
+        }
+        if let Some(cache) = self.cache.as_deref_mut() {
+            return cache.advance_with_scratch(glyph, scratch);
+        }
+        self.queries = self.queries.saturating_add(1);
+        if self.queries >= ADVANCE_CACHE_THRESHOLD || self.min_glyphs >= ADVANCE_CACHE_THRESHOLD {
+            let cache = self.cache.insert(Box::new(AdvanceCache::new(*instance)));
+            return cache.advance_with_scratch(glyph, scratch);
+        }
+        instance.advance_with_scratch(glyph, scratch)
+    }
+}
+
 /// A font with its scale and a source of glyph boxes in font units.
 pub(crate) struct ShapeFont<'f, 'a, 'l, 's> {
     pub(crate) instance: Instance<'f, 'a, 'l, 's>,
@@ -567,25 +611,23 @@ pub(crate) struct ShapeFont<'f, 'a, 'l, 's> {
     y_multf: f32,
     extents: &'f dyn Fn(GlyphId) -> Option<GlyphExtents>,
     glyph_scratch: GlyphScratch,
-    advance_cache: Option<Box<AdvanceCache<'f, 'a, 'l, 's>>>,
+    advance_cache: DeferredAdvanceCache<'f, 'a, 'l, 's>,
     subfont: Option<&'f SubFont<'f>>,
 }
 
 pub(crate) use sofel_geom::float::i32_to_f32;
 
-/// The horizontal advance through the caller's advance cache when the
-/// location varies advances, else directly; both use `scratch`.
-fn base_h_advance(
-    instance: &Instance<'_, '_, '_, '_>,
-    cache: Option<&mut AdvanceCache<'_, '_, '_, '_>>,
+/// The horizontal advance through the deferred advance cache when the
+/// location varies advances past the line threshold, else directly; both
+/// reuse `scratch`.
+fn base_h_advance<'f, 'a, 'l, 's>(
+    instance: &Instance<'f, 'a, 'l, 's>,
+    cache: &mut DeferredAdvanceCache<'f, 'a, 'l, 's>,
     scratch: &mut GlyphScratch,
     scale: Scale,
     glyph: u32,
 ) -> i32 {
-    let advance = match cache {
-        Some(cache) => cache.advance_with_scratch(GlyphId(glyph), scratch),
-        None => instance.advance(GlyphId(glyph)),
-    };
+    let advance = cache.advance_with_scratch(instance, scratch, GlyphId(glyph));
     scale.scale.em_scale_x(advance.cast_signed())
 }
 
@@ -612,10 +654,6 @@ impl<'f, 'a, 'l, 's> ShapeFont<'f, 'a, 'l, 's> {
     ) -> ShapeFont<'f, 'a, 'l, 's> {
         let font = instance.font();
         let upem = f32::from(font.hb_units_per_em());
-        let advance_cache = instance
-            .location()
-            .hb_nonzero()
-            .then(|| Box::new(AdvanceCache::new(instance)));
         ShapeFont {
             instance,
             font,
@@ -624,9 +662,13 @@ impl<'f, 'a, 'l, 's> ShapeFont<'f, 'a, 'l, 's> {
             y_multf: i32_to_f32(scale.scale.y_scale()) / upem,
             extents,
             glyph_scratch: GlyphScratch::default(),
-            advance_cache,
+            advance_cache: DeferredAdvanceCache::new(),
             subfont,
         }
+    }
+
+    pub(crate) fn hint_horizontal_glyphs(&mut self, len: usize) {
+        self.advance_cache.hint_horizontal_glyphs(len);
     }
 
     /// `x_scale`.
@@ -673,7 +715,7 @@ impl<'f, 'a, 'l, 's> ShapeFont<'f, 'a, 'l, 's> {
     fn base_h_advance(&mut self, scale: Scale, glyph: u32) -> i32 {
         base_h_advance(
             &self.instance,
-            self.advance_cache.as_deref_mut(),
+            &mut self.advance_cache,
             &mut self.glyph_scratch,
             scale,
             glyph,
@@ -764,7 +806,7 @@ impl<'f, 'a, 'l, 's> ShapeFont<'f, 'a, 'l, 's> {
         let font = self.font;
         let shape_scale = self.scale;
         let extents = self.extents;
-        let mut cache = self.advance_cache.as_deref_mut();
+        let advance_cache = &mut self.advance_cache;
         let scratch = &mut self.glyph_scratch;
         let mut base = |owner: Option<&SubFont>, glyph: u32| {
             let scale = owner.map_or(shape_scale, SubFont::scale);
@@ -778,7 +820,7 @@ impl<'f, 'a, 'l, 's> ShapeFont<'f, 'a, 'l, 's> {
                 // HarfBuzz's OpenType vertical origin asks the font for
                 // synthetic horizontal advances before halving them.
                 x = subfont.synthetic_h_advance(subfont.raw_h_advance(glyph, &mut |s, g| {
-                    base_h_advance(&instance, cache.as_deref_mut(), scratch, s, g)
+                    base_h_advance(&instance, advance_cache, scratch, s, g)
                 })) / 2;
                 if !font.has_vertical_metrics() {
                     let mut font_extents = instance.scaled_h_extents(&scale.scale);

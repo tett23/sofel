@@ -5,8 +5,6 @@
 //! `src/hb-fallback-shape.cc`, and HarfRust 0.15.0 `src/shape.rs`, MIT;
 //! see THIRD_PARTY_NOTICES.md.
 
-use alloc::vec::Vec;
-
 use sofel_font::read::GlyphId;
 use sofel_font::{GlyphExtents, var::Instance};
 use sofel_unicode::GeneralCategory;
@@ -55,11 +53,12 @@ pub fn shape_with_extents(
     let mut buf = buffer.buf;
     buf.direction = plan.props.direction;
     buf.script = plan.props.script;
+    if buf.info.is_empty() || buf.len == 0 {
+        return into_glyph_buffer(buf);
+    }
     let mut sf = ShapeFont::new(instance, *scale, extents, None);
     buf.enter();
-    if buf.len > 0 {
-        shape_internal(plan, &mut sf, &mut buf);
-    }
+    shape_internal(plan, &mut sf, &mut buf);
     buf.leave();
     into_glyph_buffer(buf)
 }
@@ -75,42 +74,42 @@ pub fn shape_with_subfont<'f, 'a, 'l, 's>(
     let mut buf = buffer.buf;
     buf.direction = plan.props.direction;
     buf.script = plan.props.script;
+    if buf.info.is_empty() || buf.len == 0 {
+        return into_glyph_buffer(buf);
+    }
     let extents = |g| instance.glyf_extents(g);
     let mut sf = ShapeFont::new(instance, subfont.scale(), &extents, Some(subfont));
     buf.enter();
-    if buf.len > 0 {
-        shape_internal(plan, &mut sf, &mut buf);
-    }
+    shape_internal(plan, &mut sf, &mut buf);
     buf.leave();
     into_glyph_buffer(buf)
 }
 
-/// Moves the working buffer's glyphs out into a [`GlyphBuffer`].
+/// Moves the working buffer's glyphs out into a [`GlyphBuffer`],
+/// reusing recycled output vectors when available.
 fn into_glyph_buffer(mut buf: Buffer) -> GlyphBuffer {
     let len = buf.len;
-    let infos: Vec<GlyphInfo> = buf
-        .infos()
-        .iter()
-        .map(|i| GlyphInfo {
-            glyph: i.codepoint,
-            cluster: i.cluster,
-            flags: GlyphFlags(i.mask & GlyphFlags::DEFINED.0),
-        })
-        .collect();
-    let positions: Vec<GlyphPosition> = if buf.have_positions {
-        buf.pos
-            .range(0, len)
-            .iter()
-            .map(|p| GlyphPosition {
-                x_advance: p.x_advance,
-                y_advance: p.y_advance,
-                x_offset: p.x_offset,
-                y_offset: p.y_offset,
-            })
-            .collect()
+    let mut infos = core::mem::take(&mut buf.recycled_infos);
+    infos.clear();
+    infos.reserve(len);
+    infos.extend(buf.infos().iter().map(|i| GlyphInfo {
+        glyph: i.codepoint,
+        cluster: i.cluster,
+        flags: GlyphFlags(i.mask & GlyphFlags::DEFINED.0),
+    }));
+    let mut positions = core::mem::take(&mut buf.recycled_positions);
+    positions.clear();
+    if buf.have_positions {
+        positions.reserve(len);
+        positions.extend(buf.pos.range(0, len).iter().map(|p| GlyphPosition {
+            x_advance: p.x_advance,
+            y_advance: p.y_advance,
+            x_offset: p.x_offset,
+            y_offset: p.y_offset,
+        }));
     } else {
-        alloc::vec![GlyphPosition::default(); len]
-    };
+        positions.resize(len, GlyphPosition::default());
+    }
     let direction = buf.direction;
     buf.clear();
     GlyphBuffer {
@@ -240,9 +239,9 @@ fn form_clusters(buffer: &mut Buffer) {
     if buffer.scratch_flags & scratch::HAS_CONTINUATIONS == 0 {
         return;
     }
-    for (start, end) in buffer.groups(grapheme_group) {
+    buffer.for_each_group(grapheme_group, |buffer, start, end| {
         buffer.merge_grapheme_clusters(start, end);
-    }
+    });
 }
 
 /// `hb_ensure_native_direction`.
@@ -615,6 +614,9 @@ fn position(
     let horizontal = buffer.direction.is_horizontal();
     {
         let (infos, pos) = buffer.infos_and_pos_mut();
+        if horizontal {
+            font.hint_horizontal_glyphs(infos.len());
+        }
         for (info, p) in infos.iter().zip(pos) {
             if horizontal {
                 p.x_advance = font.h_advance(info.codepoint);
@@ -659,16 +661,7 @@ fn position(
             scale.em_scalef_y(delta)
         };
         if advance != 0 {
-            for (start, _) in buffer.groups(grapheme_group) {
-                if let Some(p) = buffer.positions_mut().get_mut(start) {
-                    let value = if horizontal {
-                        &mut p.x_advance
-                    } else {
-                        &mut p.y_advance
-                    };
-                    *value = value.saturating_add(advance);
-                }
-            }
+            apply_tracking(buffer, advance, horizontal);
         }
     }
     if horizontal
@@ -702,6 +695,19 @@ fn position(
     }
 }
 
+fn apply_tracking(buffer: &mut Buffer, advance: i32, horizontal: bool) {
+    buffer.for_each_group(grapheme_group, |buffer, start, _| {
+        if let Some(p) = buffer.positions_mut().get_mut(start) {
+            let value = if horizontal {
+                &mut p.x_advance
+            } else {
+                &mut p.y_advance
+            };
+            *value = value.saturating_add(advance);
+        }
+    });
+}
+
 /// `hb_propagate_flags`.
 fn propagate_flags(buffer: &mut Buffer) {
     let defined = GlyphFlags::DEFINED.0;
@@ -712,22 +718,25 @@ fn propagate_flags(buffer: &mut Buffer) {
     let tatweel = buffer
         .flags
         .contains(BufferFlags::PRODUCE_SAFE_TO_INSERT_TATWEEL);
-    for (start, end) in buffer.groups(|a, b| a.cluster == b.cluster) {
-        let infos = buffer.info.range_mut(start, end);
-        let mut mask = infos.iter().fold(0, |m, i| m | i.mask) & defined;
-        if tatweel {
-            if mask & GlyphFlags::UNSAFE_TO_BREAK.0 != 0 {
-                mask &= !GlyphFlags::SAFE_TO_INSERT_TATWEEL.0;
+    buffer.for_each_group(
+        |a, b| a.cluster == b.cluster,
+        |buffer, start, end| {
+            let infos = buffer.info.range_mut(start, end);
+            let mut mask = infos.iter().fold(0, |m, i| m | i.mask) & defined;
+            if tatweel {
+                if mask & GlyphFlags::UNSAFE_TO_BREAK.0 != 0 {
+                    mask &= !GlyphFlags::SAFE_TO_INSERT_TATWEEL.0;
+                }
+                if mask & GlyphFlags::SAFE_TO_INSERT_TATWEEL.0 != 0 {
+                    mask |= GlyphFlags::UNSAFE_TO_BREAK.0 | GlyphFlags::UNSAFE_TO_CONCAT.0;
+                }
             }
-            if mask & GlyphFlags::SAFE_TO_INSERT_TATWEEL.0 != 0 {
-                mask |= GlyphFlags::UNSAFE_TO_BREAK.0 | GlyphFlags::UNSAFE_TO_CONCAT.0;
+            mask &= and_mask;
+            for i in infos {
+                i.mask = (i.mask & !defined) | mask;
             }
-        }
-        mask &= and_mask;
-        for i in infos {
-            i.mask = (i.mask & !defined) | mask;
-        }
-    }
+        },
+    );
 }
 
 /// Shapes with HarfBuzz's `fallback` shaper (`_hb_fallback_shape`): the
@@ -740,6 +749,12 @@ pub fn shape_fallback(
     props: &ResolvedProperties,
     buffer: UnicodeBuffer,
 ) -> GlyphBuffer {
+    if buffer.is_empty() {
+        let mut buf = buffer.buf;
+        buf.direction = props.direction;
+        buf.script = props.script;
+        return into_glyph_buffer(buf);
+    }
     let extents = |g: GlyphId| instance.glyf_extents(g);
     let mut sf = ShapeFont::new(instance, *scale, &extents, None);
     fallback_with_font(&mut sf, props, buffer)
@@ -752,6 +767,12 @@ pub fn shape_fallback_with_subfont<'f>(
     props: &ResolvedProperties,
     buffer: UnicodeBuffer,
 ) -> GlyphBuffer {
+    if buffer.is_empty() {
+        let mut buf = buffer.buf;
+        buf.direction = props.direction;
+        buf.script = props.script;
+        return into_glyph_buffer(buf);
+    }
     let extents = |g: GlyphId| instance.glyf_extents(g);
     let mut sf = ShapeFont::new(instance, subfont.scale(), &extents, Some(subfont));
     fallback_with_font(&mut sf, props, buffer)
@@ -769,6 +790,9 @@ fn fallback_with_font(
     buf.clear_positions();
     let direction = buf.direction;
     let (infos, pos) = buf.infos_and_pos_mut();
+    if direction.is_horizontal() {
+        sf.hint_horizontal_glyphs(infos.len());
+    }
     for (info, p) in infos.iter_mut().zip(pos) {
         if let Some(space) = space
             && unicode::is_default_ignorable(info.codepoint)
@@ -798,4 +822,168 @@ fn fallback_with_font(
     }
     buf.clear_glyph_flags();
     into_glyph_buffer(buf)
+}
+
+#[cfg(test)]
+mod tests {
+    use alloc::vec::Vec;
+
+    use super::*;
+    use crate::buffer::uprops;
+
+    fn vec_groups(buffer: &Buffer, group: impl Fn(&Info, &Info) -> bool) -> Vec<(usize, usize)> {
+        let mut out = Vec::new();
+        let mut start = 0usize;
+        while start < buffer.len {
+            let end = buffer.group_end(start, &group);
+            out.push((start, end));
+            start = end;
+        }
+        out
+    }
+
+    fn make_buffer(
+        items: &[(u32, u32, u32, bool)],
+        cluster_level: ClusterLevel,
+        flags: BufferFlags,
+    ) -> Buffer {
+        let mut b = Buffer::new();
+        b.cluster_level = cluster_level;
+        b.flags = flags;
+        b.scratch_flags = scratch::HAS_CONTINUATIONS;
+        for &(cp, cluster, mask, cont) in items {
+            let mut info = Info {
+                codepoint: cp,
+                cluster,
+                mask,
+                ..Info::default()
+            };
+            if cont {
+                info.unicode_props |= uprops::CONTINUATION;
+            }
+            b.add_info(info);
+        }
+        b
+    }
+
+    #[test]
+    fn adr0247_i1_cursor_groups_matches_vec_groups() {
+        // Cases: empty, single cluster, consecutive continuations, non-monotone clusters.
+        let patterns: &[&[(u32, u32, u32, bool)]] = &[
+            &[],
+            &[(0x61, 0, GlyphFlags::UNSAFE_TO_BREAK.0, false)],
+            &[
+                (0x61, 0, 0x100, false),
+                (0x301, 1, GlyphFlags::UNSAFE_TO_BREAK.0, true),
+                (0x302, 2, GlyphFlags::SAFE_TO_INSERT_TATWEEL.0, true),
+                (0x62, 3, GlyphFlags::UNSAFE_TO_CONCAT.0, false),
+            ],
+            &[
+                (
+                    0x61,
+                    5,
+                    GlyphFlags::SAFE_TO_INSERT_TATWEEL.0 | 0x8000_0000,
+                    false,
+                ),
+                (0x301, 2, 0, true),
+                (0x302, 2, GlyphFlags::UNSAFE_TO_CONCAT.0, true),
+                (0x62, 4, GlyphFlags::UNSAFE_TO_BREAK.0, false),
+                (0x300, 1, 0, true),
+                (0x63, 1, GlyphFlags::SAFE_TO_INSERT_TATWEEL.0, false),
+            ],
+            &[
+                (0x61, 7, GlyphFlags::UNSAFE_TO_BREAK.0, false),
+                (0x62, 7, GlyphFlags::SAFE_TO_INSERT_TATWEEL.0, false),
+                (0x63, 7, 0, false),
+            ],
+        ];
+
+        for &items in patterns {
+            for level in [
+                ClusterLevel::MonotoneGraphemes,
+                ClusterLevel::MonotoneCharacters,
+                ClusterLevel::Characters,
+                ClusterLevel::Graphemes,
+            ] {
+                for flags in [
+                    BufferFlags::DEFAULT,
+                    BufferFlags::PRODUCE_UNSAFE_TO_CONCAT,
+                    BufferFlags::PRODUCE_SAFE_TO_INSERT_TATWEEL,
+                    BufferFlags::PRODUCE_UNSAFE_TO_CONCAT
+                        .union(BufferFlags::PRODUCE_SAFE_TO_INSERT_TATWEEL),
+                ] {
+                    // 1. Direct group boundary equivalence.
+                    let probe = make_buffer(items, level, flags);
+                    let expected_graphemes = vec_groups(&probe, grapheme_group);
+                    let mut actual_graphemes = Vec::new();
+                    let mut probe_mut = probe.clone();
+                    probe_mut.for_each_group(grapheme_group, |_, s, e| {
+                        actual_graphemes.push((s, e));
+                    });
+                    assert_eq!(actual_graphemes, expected_graphemes);
+
+                    // 2. `form_clusters` equivalence.
+                    let mut actual_fc = make_buffer(items, level, flags);
+                    let mut expected_fc = actual_fc.clone();
+                    for (start, end) in vec_groups(&expected_fc, grapheme_group) {
+                        expected_fc.merge_grapheme_clusters(start, end);
+                    }
+                    form_clusters(&mut actual_fc);
+                    assert_eq!(actual_fc.infos(), expected_fc.infos());
+
+                    // 3. `tracking` equivalence (horizontal and vertical).
+                    for horizontal in [true, false] {
+                        let mut actual_tr = make_buffer(items, level, flags);
+                        actual_tr.clear_positions();
+                        let mut expected_tr = actual_tr.clone();
+                        for (start, _) in vec_groups(&expected_tr, grapheme_group) {
+                            if let Some(p) = expected_tr.positions_mut().get_mut(start) {
+                                if horizontal {
+                                    p.x_advance = p.x_advance.saturating_add(42);
+                                } else {
+                                    p.y_advance = p.y_advance.saturating_add(42);
+                                }
+                            }
+                        }
+                        apply_tracking(&mut actual_tr, 42, horizontal);
+                        assert_eq!(actual_tr.positions_mut(), expected_tr.positions_mut());
+                    }
+
+                    // 4. `propagate_flags` equivalence.
+                    let mut actual_pf = make_buffer(items, level, flags);
+                    let mut expected_pf = actual_pf.clone();
+                    let defined = GlyphFlags::DEFINED.0;
+                    let mut and_mask = defined;
+                    if !expected_pf
+                        .flags
+                        .contains(BufferFlags::PRODUCE_UNSAFE_TO_CONCAT)
+                    {
+                        and_mask &= !GlyphFlags::UNSAFE_TO_CONCAT.0;
+                    }
+                    let tatweel = expected_pf
+                        .flags
+                        .contains(BufferFlags::PRODUCE_SAFE_TO_INSERT_TATWEEL);
+                    for (start, end) in vec_groups(&expected_pf, |a, b| a.cluster == b.cluster) {
+                        let infos = expected_pf.info.range_mut(start, end);
+                        let mut mask = infos.iter().fold(0, |m, i| m | i.mask) & defined;
+                        if tatweel {
+                            if mask & GlyphFlags::UNSAFE_TO_BREAK.0 != 0 {
+                                mask &= !GlyphFlags::SAFE_TO_INSERT_TATWEEL.0;
+                            }
+                            if mask & GlyphFlags::SAFE_TO_INSERT_TATWEEL.0 != 0 {
+                                mask |=
+                                    GlyphFlags::UNSAFE_TO_BREAK.0 | GlyphFlags::UNSAFE_TO_CONCAT.0;
+                            }
+                        }
+                        mask &= and_mask;
+                        for i in infos {
+                            i.mask = (i.mask & !defined) | mask;
+                        }
+                    }
+                    propagate_flags(&mut actual_pf);
+                    assert_eq!(actual_pf.infos(), expected_pf.infos());
+                }
+            }
+        }
+    }
 }

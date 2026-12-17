@@ -422,6 +422,9 @@ impl<T: Copy + Default> Items<T> {
     pub(crate) fn len(&self) -> usize {
         self.v.len()
     }
+    pub(crate) fn is_empty(&self) -> bool {
+        self.v.is_empty()
+    }
     /// Items `start..end`, clamped to the array.
     pub(crate) fn range(&self, start: usize, end: usize) -> &[T] {
         let end = end.min(self.v.len());
@@ -479,6 +482,8 @@ pub(crate) struct Buffer {
     /// The output array while it is separate from `info`.
     pub(crate) out: Items<Info>,
     pub(crate) pos: Items<Pos>,
+    pub(crate) recycled_infos: Vec<GlyphInfo>,
+    pub(crate) recycled_positions: Vec<GlyphPosition>,
 
     /// Pre-context (outward, index 0 nearest) and post-context.
     pub(crate) context: [[u32; CONTEXT_LENGTH]; 2],
@@ -521,6 +526,8 @@ impl Buffer {
             info: Items::new(),
             out: Items::new(),
             pos: Items::new(),
+            recycled_infos: Vec::new(),
+            recycled_positions: Vec::new(),
             context: [[0; CONTEXT_LENGTH]; 2],
             context_len: [0; 2],
             serial: 0,
@@ -545,6 +552,8 @@ impl Buffer {
         self.info.v.clear();
         self.out.v.clear();
         self.pos.v.clear();
+        self.recycled_infos.clear();
+        self.recycled_positions.clear();
         self.context = [[0; CONTEXT_LENGTH]; 2];
         self.context_len = [0; 2];
         self.serial = 0;
@@ -1325,16 +1334,18 @@ impl Buffer {
         start
     }
 
-    /// The groups of `foreach_group` as `(start, end)` pairs, collected.
-    pub(crate) fn groups(&self, group: impl Fn(&Info, &Info) -> bool) -> Vec<(usize, usize)> {
-        let mut v = Vec::new();
+    /// Visits each group `(start, end)` of `foreach_group` in forward order without allocating.
+    pub(crate) fn for_each_group(
+        &mut self,
+        group: impl Fn(&Info, &Info) -> bool,
+        mut f: impl FnMut(&mut Self, usize, usize),
+    ) {
         let mut start = 0usize;
         while start < self.len {
             let end = self.group_end(start, &group);
-            v.push((start, end));
+            f(self, start, end);
             start = end;
         }
-        v
     }
 
     /// `sort`: an insertion sort of `start..end` that merges the
@@ -1892,8 +1903,16 @@ impl GlyphBuffer {
     /// An empty [`UnicodeBuffer`] with the settings of the buffer that
     /// was shaped and the memory of this one (`hb_buffer_clear_contents`
     /// on the same `hb_buffer_t`).
-    pub fn into_unicode(self) -> UnicodeBuffer {
+    pub fn into_unicode(mut self) -> UnicodeBuffer {
         let mut buf = self.spare;
+        self.infos.clear();
+        if self.infos.capacity() >= buf.recycled_infos.capacity() {
+            buf.recycled_infos = self.infos;
+        }
+        self.positions.clear();
+        if self.positions.capacity() >= buf.recycled_positions.capacity() {
+            buf.recycled_positions = self.positions;
+        }
         buf.clear();
         UnicodeBuffer { buf }
     }
