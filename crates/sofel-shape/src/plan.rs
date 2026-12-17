@@ -401,8 +401,8 @@ impl<'a> ShapePlan<'a> {
     /// the `GSUB` and `GPOS` script and language system, the shaper,
     /// the features and their mask bits, the lookups of each stage, and
     /// how to position (`hb_ot_shape_plan_t::init0` and
-    /// `hb_ot_shape_planner_t::compile`, including AAT substitution and positioning). The lookups' subtables are read
-    /// and their digests built here, once.
+    /// `hb_ot_shape_planner_t::compile`, including AAT substitution and positioning). The reachable lookups' subtables are read
+    /// and their digests built here, once (ADR 0252).
     pub fn new(
         instance: Instance<'_, 'a, '_, '_>,
         props: ResolvedProperties,
@@ -420,8 +420,38 @@ impl<'a> ShapePlan<'a> {
         props: ResolvedProperties,
         features: &[Feature],
     ) -> ShapePlan<'a> {
+        Self::new_inner(instance, tables, props, features, true)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn new_with_full_layout(
+        instance: Instance<'_, 'a, '_, '_>,
+        props: ResolvedProperties,
+        features: &[Feature],
+    ) -> ShapePlan<'a> {
+        Self::new_inner(
+            instance,
+            instance.font().shaping_tables(),
+            props,
+            features,
+            false,
+        )
+    }
+
+    fn new_inner(
+        instance: Instance<'_, 'a, '_, '_>,
+        tables: ShapingTables<'a>,
+        props: ResolvedProperties,
+        features: &[Feature],
+        selective: bool,
+    ) -> ShapePlan<'a> {
         let font = instance.font();
-        let mut layout = Layout::from_shaping_tables(font, tables);
+        let (mut layout, lists) = if selective {
+            let (layout, lists) = Layout::for_planning_with_tables(font, tables);
+            (layout, Some(lists))
+        } else {
+            (Layout::from_shaping_tables(font, tables), None)
+        };
         layout.gdef.prepare_mark_index();
         layout.gdef.prepare_glyph_class_index();
         let variations_index = Self::variations_index_with_gdef(instance, || tables.gdef());
@@ -482,7 +512,13 @@ impl<'a> ShapePlan<'a> {
         });
         let apply_gpos =
             has_gpos && (candidate.is_none() || (morx.is_none() && layout.gsub.has_data));
-        if apply_gpos {
+        if let Some(lists) = lists {
+            layout.prepare_selected_lookups(
+                lists,
+                &map.lookups[GSUB],
+                apply_gpos.then_some(&map.lookups[GPOS][..]),
+            );
+        } else if apply_gpos {
             layout.prepare_selected_gpos_indexes(&map.lookups[GPOS]);
         }
         layout.prepare_context_coverages(
@@ -696,5 +732,307 @@ impl<'a> ShapePlan<'a> {
     /// The global mask: the bits every character starts with.
     pub fn global_mask(&self) -> u32 {
         self.map.global_mask
+    }
+}
+
+#[cfg(test)]
+#[allow(
+    clippy::unwrap_used,
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    clippy::cast_possible_truncation
+)]
+mod adr0252_tests {
+    extern crate std;
+
+    use alloc::vec;
+    use alloc::vec::Vec;
+    use sofel_font::Font;
+    use sofel_font::read::Tag;
+    use sofel_unicode::Script;
+
+    use super::{Direction, Feature, ResolvedProperties, ShapePlan};
+    use crate::{Scale, UnicodeBuffer, shape};
+
+    fn assert_shape_parity(
+        font: &Font<'_>,
+        props: ResolvedProperties,
+        features: &[Feature],
+        text: &str,
+    ) {
+        let selective = ShapePlan::new(font.default_instance(), props.clone(), features);
+        let full = ShapePlan::new_with_full_layout(font.default_instance(), props, features);
+        for prepared in [false, true] {
+            let (s_plan, f_plan) = if prepared {
+                (
+                    selective.clone().with_prepared_chain_rules(),
+                    full.clone().with_prepared_chain_rules(),
+                )
+            } else {
+                (selective.clone(), full.clone())
+            };
+            let run = |plan: &ShapePlan<'_>| {
+                let mut buf = UnicodeBuffer::new();
+                buf.push_utf8(text.as_bytes(), 0, None);
+                let out = shape(font.default_instance(), &Scale::unscaled(font), plan, buf);
+                (out.glyph_infos().to_vec(), out.glyph_positions().to_vec())
+            };
+            assert_eq!(
+                run(&s_plan),
+                run(&f_plan),
+                "prepared={prepared} text={text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn adr0252_i4_i5_corpus_selective_plans_match_full_layout_and_skip_unused_lookups() {
+        let root = std::env::var_os("SOFEL_TESTDATA").map_or_else(
+            || std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/testdata"),
+            std::path::PathBuf::from,
+        );
+        let cases: [(&str, Direction, &[u8; 4], &str); 6] = [
+            (
+                "harfbuzz/perf/fonts/Gulzar-Regular.ttf",
+                Direction::Rtl,
+                b"Arab",
+                "بسم الله الرحمن الرحيم",
+            ),
+            (
+                "harfbuzz/test/subset/data/fonts/SourceSerifVariable-Roman.ttf",
+                Direction::Ltr,
+                b"Latn",
+                "office first",
+            ),
+            (
+                "harfbuzz/perf/fonts/NotoSansDuployan-Regular.otf",
+                Direction::Ltr,
+                b"Dupl",
+                "\u{1BC00}\u{1BC20}\u{1BC41}",
+            ),
+            (
+                "harfbuzz/perf/fonts/Amiri-Regular.ttf",
+                Direction::Rtl,
+                b"Arab",
+                "سلام عليكم",
+            ),
+            (
+                "harfbuzz/test/subset/data/fonts/NotoSansDevanagari-Regular.ttf",
+                Direction::Ltr,
+                b"Deva",
+                "क्षत्रिय",
+            ),
+            (
+                "harfbuzz/test/subset/data/fonts/NotoSerifMyanmar-Regular.otf",
+                Direction::Ltr,
+                b"Mymr",
+                "မြန်မာ",
+            ),
+        ];
+        let mut checked = 0usize;
+        for (rel, dir, script, text) in cases {
+            let path = root.join(rel);
+            let Ok(bytes) = std::fs::read(&path) else {
+                assert!(
+                    std::env::var_os("SOFEL_REQUIRE_TESTDATA").is_none(),
+                    "missing {}; run scripts/fetch-testdata.sh",
+                    path.display()
+                );
+                continue;
+            };
+            checked += 1;
+            let font = Font::new(&bytes, 0).unwrap();
+            let props = ResolvedProperties {
+                direction: dir,
+                script: Script::from_iso15924(script),
+                language: None,
+            };
+            let selective = ShapePlan::new(font.default_instance(), props.clone(), &[]);
+            assert_shape_parity(&font, props.clone(), &[], text);
+            assert_shape_parity(
+                &font,
+                props,
+                &[
+                    Feature::new(Tag(*b"liga"), 0),
+                    Feature::new(Tag(*b"kern"), 0),
+                ],
+                text,
+            );
+            // Verify selective construction leaves at least some unused lookups as None on
+            // multi-script / multi-feature fonts when lookup_count exceeds reachable lookups.
+            let unbuilt_gsub = (0..selective.layout.gsub.lookup_count())
+                .filter(|&i| selective.layout.gsub.lookup(i).is_none())
+                .count();
+            let unbuilt_gpos = (0..selective.layout.gpos.lookup_count())
+                .filter(|&i| selective.layout.gpos.lookup(i).is_none())
+                .count();
+            assert!(
+                unbuilt_gsub + unbuilt_gpos > 0,
+                "{rel}: expected selective plan to leave unused lookups unbuilt"
+            );
+        }
+        if root.exists() {
+            assert!(
+                checked > 0,
+                "expected corpus fonts under {}",
+                root.display()
+            );
+        }
+    }
+
+    #[test]
+    fn adr0252_i4_i5_unselected_lookups_stay_none_in_plan_and_match_full() {
+        // Minimal multi-script sfnt with GSUB lookups:
+        // 0 (latn liga -> ChainedContext calling 2), 1 (arab ccmp -> SingleSubst),
+        // 2 (nested -> SingleSubst), 3 (unreachable self-cyclic ChainedContext -> 3).
+        fn u16be(v: u16) -> [u8; 2] {
+            v.to_be_bytes()
+        }
+        fn single_subst(from: u16, to: u16) -> Vec<u8> {
+            let mut b = Vec::new();
+            b.extend(u16be(2)); // format 2
+            b.extend(u16be(8)); // coverage offset
+            b.extend(u16be(1)); // count
+            b.extend(u16be(to));
+            b.extend(u16be(1)); // cov format 1
+            b.extend(u16be(1));
+            b.extend(u16be(from));
+            b
+        }
+        fn chain_f1(cov_g: u16, input_g: u16, rec_lookup: u16) -> Vec<u8> {
+            let mut b = Vec::new();
+            b.extend(u16be(1)); // format 1
+            b.extend(u16be(8)); // coverage offset
+            b.extend(u16be(1)); // set count
+            b.extend(u16be(14)); // set offset
+            // coverage at 8 (6 bytes)
+            b.extend(u16be(1));
+            b.extend(u16be(1));
+            b.extend(u16be(cov_g));
+            // set at 14: count 1, rule offset 4
+            b.extend(u16be(1));
+            b.extend(u16be(4));
+            // rule: bt=0, inp_count=2, inp[1]=input_g, la=0, rec_count=1, (0, rec_lookup)
+            b.extend(u16be(0));
+            b.extend(u16be(2));
+            b.extend(u16be(input_g));
+            b.extend(u16be(0));
+            b.extend(u16be(1));
+            b.extend(u16be(0));
+            b.extend(u16be(rec_lookup));
+            b
+        }
+        let lookup_tables = [
+            (6u16, chain_f1(1, 2, 2)),
+            (1u16, single_subst(1, 9)),
+            (1u16, single_subst(1, 5)),
+            (6u16, chain_f1(1, 2, 3)),
+        ];
+        // ScriptList: arab (feature 1), latn (feature 0)
+        let mut sl = Vec::new();
+        sl.extend(u16be(2));
+        sl.extend(b"arab");
+        sl.extend(u16be(14));
+        sl.extend(b"latn");
+        sl.extend(u16be(26));
+        // arab script at 14 (12 bytes): feature 0 (ccmp -> lookup 1)
+        sl.extend([0, 4, 0, 0, 0, 0, 0xFF, 0xFF, 0, 1, 0, 0]);
+        // latn script at 26 (12 bytes): feature 1 (liga -> lookup 0)
+        sl.extend([0, 4, 0, 0, 0, 0, 0xFF, 0xFF, 0, 1, 0, 1]);
+        // FeatureList: feature 0 = ccmp (lookup 1 at off 14), feature 1 = liga (lookup 0 at off 20)
+        let mut fl = Vec::new();
+        fl.extend(u16be(2));
+        fl.extend(b"ccmp");
+        fl.extend(u16be(14));
+        fl.extend(b"liga");
+        fl.extend(u16be(20));
+        // feature 0 (ccmp) -> lookup 1
+        fl.extend(u16be(0));
+        fl.extend(u16be(1));
+        fl.extend(u16be(1));
+        // feature 1 (liga) -> lookup 0
+        fl.extend(u16be(0));
+        fl.extend(u16be(1));
+        fl.extend(u16be(0));
+        // LookupList
+        let mut ll = Vec::new();
+        ll.extend(u16be(lookup_tables.len() as u16));
+        let mut lbody = Vec::new();
+        let lhdr = 2 + 2 * lookup_tables.len();
+        for (ty, sub) in &lookup_tables {
+            ll.extend(u16be((lhdr + lbody.len()) as u16));
+            lbody.extend(u16be(*ty));
+            lbody.extend(u16be(0));
+            lbody.extend(u16be(1));
+            lbody.extend(u16be(8));
+            lbody.extend(sub);
+        }
+        ll.extend(lbody);
+        let s_off = 10u16;
+        let f_off = s_off + sl.len() as u16;
+        let l_off = f_off + fl.len() as u16;
+        let mut gsub = vec![0, 1, 0, 0];
+        gsub.extend(u16be(s_off));
+        gsub.extend(u16be(f_off));
+        gsub.extend(u16be(l_off));
+        gsub.extend(sl);
+        gsub.extend(fl);
+        gsub.extend(ll);
+
+        // Minimal sfnt with cmap (0x61->1, 0x62->2), GSUB, head, hhea, hmtx, maxp.
+        let mut cmap = vec![0, 0, 0, 1, 0, 3, 0, 10, 0, 0, 0, 12];
+        cmap.extend([0, 12, 0, 0]);
+        cmap.extend(40u32.to_be_bytes()); // length
+        cmap.extend(0u32.to_be_bytes());
+        cmap.extend(2u32.to_be_bytes()); // 2 groups
+        cmap.extend([0x61u32, 0x61, 1].into_iter().flat_map(u32::to_be_bytes));
+        cmap.extend([0x62u32, 0x62, 2].into_iter().flat_map(u32::to_be_bytes));
+        let mut head = vec![0u8; 54];
+        head[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+        head[12..16].copy_from_slice(&0x5F0F_3CF5u32.to_be_bytes());
+        head[18..20].copy_from_slice(&1000u16.to_be_bytes());
+        let mut hhea = vec![0u8; 36];
+        hhea[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+        hhea[34..36].copy_from_slice(&1u16.to_be_bytes());
+        let hmtx = vec![1, 0xF4, 0, 0];
+        let maxp = vec![0, 0, 0x50, 0, 0, 10];
+        let tables: [(&[u8; 4], &[u8]); 6] = [
+            (b"GSUB", &gsub),
+            (b"cmap", &cmap),
+            (b"head", &head),
+            (b"hhea", &hhea),
+            (b"hmtx", &hmtx),
+            (b"maxp", &maxp),
+        ];
+        let mut sfnt = Vec::new();
+        sfnt.extend(0x0001_0000u32.to_be_bytes());
+        sfnt.extend(u16be(tables.len() as u16));
+        sfnt.extend([0, 64, 0, 2, 0, 32]);
+        let mut body = Vec::new();
+        let dir_end = 12 + 16 * tables.len();
+        for (tag, data) in tables {
+            sfnt.extend(tag);
+            sfnt.extend(0u32.to_be_bytes());
+            sfnt.extend(((dir_end + body.len()) as u32).to_be_bytes());
+            sfnt.extend((data.len() as u32).to_be_bytes());
+            body.extend_from_slice(data);
+            while !body.len().is_multiple_of(4) {
+                body.push(0);
+            }
+        }
+        sfnt.extend(body);
+
+        let font = Font::new(&sfnt, 0).unwrap();
+        let props = ResolvedProperties {
+            direction: Direction::Ltr,
+            script: Script::from_iso15924(b"Latn"),
+            language: None,
+        };
+        let selective = ShapePlan::new(font.default_instance(), props.clone(), &[]);
+        assert!(selective.layout.gsub.lookup(0).is_some());
+        assert!(selective.layout.gsub.lookup(1).is_none());
+        assert!(selective.layout.gsub.lookup(2).is_some());
+        assert!(selective.layout.gsub.lookup(3).is_none());
+        assert_shape_parity(&font, props, &[], "ab");
     }
 }

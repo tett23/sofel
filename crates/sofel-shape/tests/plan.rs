@@ -751,3 +751,193 @@ fn adr0244_i3_shaping_tables_reuse_avoids_reassess() {
     assert_eq!(broken_tables.gsub(), None);
     assert_eq!(broken_tables.gpos(), None);
 }
+
+type ChainRuleSpec<'a> = (&'a [u16], &'a [u16], &'a [u16], &'a [(u16, u16)]);
+
+fn chain_format1_subtable(coverage: &[u16], rules: &[ChainRuleSpec<'_>]) -> Vec<u8> {
+    let mut b = Vec::new();
+    b.extend_from_slice(&1u16.to_be_bytes());
+    let header = 6 + 2 * rules.len();
+    let mut body = Vec::new();
+    body.extend_from_slice(&1u16.to_be_bytes());
+    body.extend_from_slice(&(coverage.len() as u16).to_be_bytes());
+    for &g in coverage {
+        body.extend_from_slice(&g.to_be_bytes());
+    }
+    let mut set_offsets = Vec::new();
+    for &(bt, inp, la, recs) in rules {
+        let mut r = Vec::new();
+        r.extend_from_slice(&(bt.len() as u16).to_be_bytes());
+        for &g in bt {
+            r.extend_from_slice(&g.to_be_bytes());
+        }
+        r.extend_from_slice(&(inp.len() as u16 + 1).to_be_bytes());
+        for &g in inp {
+            r.extend_from_slice(&g.to_be_bytes());
+        }
+        r.extend_from_slice(&(la.len() as u16).to_be_bytes());
+        for &g in la {
+            r.extend_from_slice(&g.to_be_bytes());
+        }
+        r.extend_from_slice(&(recs.len() as u16).to_be_bytes());
+        for &(seq_idx, lookup_idx) in recs {
+            r.extend_from_slice(&seq_idx.to_be_bytes());
+            r.extend_from_slice(&lookup_idx.to_be_bytes());
+        }
+        let mut set = Vec::new();
+        set.extend_from_slice(&1u16.to_be_bytes());
+        set.extend_from_slice(&4u16.to_be_bytes());
+        set.extend_from_slice(&r);
+        set_offsets.push((header + body.len()) as u16);
+        body.extend_from_slice(&set);
+    }
+    b.extend_from_slice(&(header as u16).to_be_bytes());
+    b.extend_from_slice(&(rules.len() as u16).to_be_bytes());
+    for off in set_offsets {
+        b.extend_from_slice(&off.to_be_bytes());
+    }
+    b.extend_from_slice(&body);
+    b
+}
+
+#[test]
+fn adr0252_i4_i5_selective_layout_matches_full_table() {
+    use sofel_shape::{Scale, UnicodeBuffer, shape};
+
+    // Multi-script GSUB and GPOS where `latn` uses lookup 0 -> nested lookup 2 -> nested lookup 4
+    // (with a cycle back to lookup 2 on an unmatched glyph), while `arab`/`deva` lookups
+    // (including cyclic unreachable lookups 5 <-> 6) are not selected for `Latn`.
+    let gsub = layout(
+        &[
+            (b"arab", vec![lang(None, &[1])]),
+            (b"deva", vec![lang(None, &[2])]),
+            (b"latn", vec![lang(None, &[0])]),
+        ],
+        &[(b"liga", vec![0]), (b"ccmp", vec![1]), (b"akhn", vec![3])],
+        &[
+            // 0 (selected): ChainedContext on gid 1 -> nested lookup 2
+            lookup(
+                6,
+                0,
+                vec![chain_format1_subtable(&[1], &[(&[], &[2], &[], &[(0, 2)])])],
+            ),
+            // 1 (unselected arab): SingleSubst 1 -> 9
+            lookup(1, 0, vec![single_subst(&[(1, 9)])]),
+            // 2 (nested reachable): ChainedContext on gid 1 -> lookup 4, plus gid 8 cycle -> lookup 2
+            lookup(
+                6,
+                0,
+                vec![chain_format1_subtable(
+                    &[1, 8],
+                    &[(&[], &[2], &[], &[(0, 4)]), (&[], &[8], &[], &[(0, 2)])],
+                )],
+            ),
+            // 3 (unselected deva): self-cyclic ChainedContext -> lookup 3
+            lookup(
+                6,
+                0,
+                vec![chain_format1_subtable(&[1], &[(&[], &[2], &[], &[(0, 3)])])],
+            ),
+            // 4 (nested reachable leaf): SingleSubst 1 -> 5
+            lookup(1, 0, vec![single_subst(&[(1, 5)])]),
+            // 5, 6 (unselected cyclic pair): 5 -> 6 -> 5
+            lookup(
+                6,
+                0,
+                vec![chain_format1_subtable(&[2], &[(&[], &[], &[], &[(0, 6)])])],
+            ),
+            lookup(
+                6,
+                0,
+                vec![chain_format1_subtable(&[2], &[(&[], &[], &[], &[(0, 5)])])],
+            ),
+        ],
+    );
+
+    let gpos = layout(
+        &[
+            (b"arab", vec![lang(None, &[1])]),
+            (b"latn", vec![lang(None, &[0])]),
+        ],
+        &[(b"kern", vec![0]), (b"dist", vec![1])],
+        &[
+            // 0 (selected): ChainedContext on gid 5 followed by gid 2 -> nested lookup 2
+            lookup(
+                8,
+                0,
+                vec![chain_format1_subtable(&[5], &[(&[], &[2], &[], &[(0, 2)])])],
+            ),
+            // 1 (unselected arab): PairPos on substituted gid 9 + 2 -> -50
+            lookup(2, 0, vec![support::pair_pos(9, 2, -50)]),
+            // 2 (nested reachable): PairPos 5+2 -> -80
+            lookup(2, 0, vec![support::pair_pos(5, 2, -80)]),
+            // 3, 4 (unselected cyclic pair): 3 -> 4 -> 3
+            lookup(
+                8,
+                0,
+                vec![chain_format1_subtable(&[1], &[(&[], &[], &[], &[(0, 4)])])],
+            ),
+            lookup(
+                8,
+                0,
+                vec![chain_format1_subtable(&[1], &[(&[], &[], &[], &[(0, 3)])])],
+            ),
+        ],
+    );
+
+    let bytes = support::font(
+        12,
+        &[
+            (0x61, 1),
+            (0x62, 2),
+            (0x63, 3),
+            (0x64, 4),
+            (0x65, 5),
+            (0x68, 8),
+        ],
+        &[500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500],
+        vec![(b"GSUB", gsub), (b"GPOS", gpos)],
+    );
+    let font = Font::new(&bytes, 0).unwrap();
+
+    let run = |script: &[u8; 4], dir: Direction, text: &str, prepared: bool| {
+        let mut plan = ShapePlan::new(font.default_instance(), props(dir, Some(script), None), &[]);
+        if prepared {
+            plan = plan.with_prepared_chain_rules();
+        }
+        let mut buf = UnicodeBuffer::new();
+        buf.push_utf8(text.as_bytes(), 0, None);
+        let out = shape(font.default_instance(), &Scale::unscaled(&font), &plan, buf);
+        let gids: Vec<u32> = out.glyph_infos().iter().map(|i| i.glyph).collect();
+        let x_adv: Vec<i32> = out.glyph_positions().iter().map(|p| p.x_advance).collect();
+        (gids, x_adv)
+    };
+
+    // Latn: gid 1 substituted to gid 5 via nested 0 -> 2 -> 4, then GPOS 0 -> 2 adjusts x_advance by -80.
+    assert_eq!(
+        run(b"Latn", Direction::Ltr, "ab", false),
+        (vec![5, 2], vec![420, 500])
+    );
+    assert_eq!(
+        run(b"Latn", Direction::Ltr, "ab", true),
+        (vec![5, 2], vec![420, 500])
+    );
+    // Unmatched cycle glyph 8 stays unchanged and terminates.
+    assert_eq!(
+        run(b"Latn", Direction::Ltr, "hb", false),
+        (vec![8, 2], vec![500, 500])
+    );
+    assert_eq!(
+        run(b"Latn", Direction::Ltr, "hb", true),
+        (vec![8, 2], vec![500, 500])
+    );
+    // Arab selects lookup 1 (1 -> 9) and GPOS lookup 1 (-50).
+    assert_eq!(
+        run(b"Arab", Direction::Rtl, "ab", false),
+        (vec![2, 9], vec![500, 450])
+    );
+    assert_eq!(
+        run(b"Arab", Direction::Rtl, "ab", true),
+        (vec![2, 9], vec![500, 450])
+    );
+}

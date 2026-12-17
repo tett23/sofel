@@ -65,93 +65,72 @@ impl<'a> CharStringTokens<'a> {
     }
 
     /// Whether every byte has been read.
+    #[inline]
     pub fn at_end(&self) -> bool {
         self.pos >= self.data.len()
     }
 
     /// Skips `n` bytes. `None`, without moving, when fewer are left.
+    #[inline]
     pub fn skip(&mut self, n: usize) -> Option<&'a [u8]> {
         let s = be::slice_at(self.data, self.pos, n)?;
         self.pos = self.pos.saturating_add(n);
         Some(s)
     }
 
-    // FreeType's decoder buffer has no error pointer. Its readByte returns
-    // zero past the end, so a truncated number or escape is zero-padded.
-    // Keep the public lexer strict for callers that diagnose malformed data.
-    fn next_ft_token(&mut self) -> Option<Result<CharStringToken, usize>> {
-        match self.next_token() {
-            Some(Err(at)) => {
-                let tail = self.data.get(at..)?;
-                let mut padded = [0; 5];
-                for (dest, source) in padded.iter_mut().zip(tail) {
-                    *dest = *source;
-                }
-                let token = CharStringTokens::new(&padded, self.version).next_token();
-                self.pos = self.data.len();
-                token
-            }
-            token => token,
-        }
-    }
-
     /// The next token, or `Err` with its position when it is cut by the
     /// end of the data. `None` at the end.
+    #[inline]
     pub fn next_token(&mut self) -> Option<Result<CharStringToken, usize>> {
         let at = self.pos;
-        let b = be::u8_at(self.data, at)?;
-        let bytes = |n: usize| be::slice_at(self.data, at.saturating_add(1), n);
+        let tail = self.data.get(at..)?;
+        let (&b, rest) = tail.split_first()?;
         let (token, len) = match b {
-            28 => match bytes(2) {
+            32..=246 => (CharStringToken::Integer(i32::from(b).wrapping_sub(139)), 1),
+            247..=250 => match rest.first() {
+                Some(&x) => (
+                    CharStringToken::Integer(
+                        i32::from(b)
+                            .wrapping_sub(247)
+                            .wrapping_mul(256)
+                            .wrapping_add(i32::from(x))
+                            .wrapping_add(108),
+                    ),
+                    2,
+                ),
+                None => return Some(Err(at)),
+            },
+            251..=254 => match rest.first() {
+                Some(&x) => (
+                    CharStringToken::Integer(
+                        i32::from(b)
+                            .wrapping_sub(251)
+                            .wrapping_mul(-256)
+                            .wrapping_sub(i32::from(x))
+                            .wrapping_sub(108),
+                    ),
+                    2,
+                ),
+                None => return Some(Err(at)),
+            },
+            28 => match rest.first_chunk::<2>() {
                 Some(&[x, y]) => (
                     CharStringToken::Integer(i32::from(i16::from_be_bytes([x, y]))),
                     3,
                 ),
-                _ => return Some(Err(at)),
+                None => return Some(Err(at)),
             },
-            32..=246 => (
-                CharStringToken::Integer(i32::from(b).saturating_sub(139)),
-                1,
-            ),
-            247..=250 => match bytes(1) {
-                Some(&[x]) => (
-                    CharStringToken::Integer(
-                        i32::from(b)
-                            .wrapping_sub(247)
-                            .saturating_mul(256)
-                            .saturating_add(i32::from(x))
-                            .saturating_add(108),
-                    ),
-                    2,
-                ),
-                _ => return Some(Err(at)),
+            255 => match rest.first_chunk::<4>() {
+                Some(&bytes) => (CharStringToken::Fixed(i32::from_be_bytes(bytes)), 5),
+                None => return Some(Err(at)),
             },
-            251..=254 => match bytes(1) {
-                Some(&[x]) => (
-                    CharStringToken::Integer(
-                        i32::from(b)
-                            .wrapping_sub(251)
-                            .saturating_mul(-256)
-                            .saturating_sub(i32::from(x))
-                            .saturating_sub(108),
-                    ),
-                    2,
-                ),
-                _ => return Some(Err(at)),
-            },
-            255 => match bytes(4) {
-                Some(&[w, x, y, z]) => {
-                    (CharStringToken::Fixed(i32::from_be_bytes([w, x, y, z])), 5)
-                }
-                _ => return Some(Err(at)),
-            },
-            12 => match bytes(1) {
-                Some(&[x]) => (CharStringToken::Operator(0x0C00 | u16::from(x)), 2),
-                _ => return Some(Err(at)),
+            12 => match rest.first() {
+                Some(&x) => (CharStringToken::Operator(0x0C00 | u16::from(x)), 2),
+                None => return Some(Err(at)),
             },
             _ => (CharStringToken::Operator(u16::from(b)), 1),
         };
-        self.pos = at.saturating_add(len);
+        self.pos = at.wrapping_add(len);
         Some(Ok(token))
     }
 }
@@ -210,6 +189,12 @@ pub struct CharStringError {
 /// (`cf2_builder_moveTo`, `lineTo` and `cubeTo`), with points in
 /// FreeType's device space (16.16 times the decoder's scale).
 pub trait PathSink {
+    /// Whether the decoder needs to accumulate glyph path geometry and
+    /// contour winding momentum. Validation-only sinks such as
+    /// [`NullSink`] set this to `false` so geometry calculations and
+    /// sink callbacks are omitted at compile time (ADR 0252).
+    const COLLECT_GEOMETRY: bool = true;
+
     /// A new contour starts; the open one, if any, is closed.
     fn move_to(&mut self);
     /// A line from `from` (the current point) to `to`.
@@ -230,6 +215,7 @@ pub trait PathSink {
 pub struct NullSink;
 
 impl PathSink for NullSink {
+    const COLLECT_GEOMETRY: bool = false;
     fn move_to(&mut self) {}
     fn line_to(&mut self, _: (i32, i32), _: (i32, i32)) {}
     fn cubic_to(&mut self, _: (i32, i32), _: (i32, i32), _: (i32, i32), _: (i32, i32)) {}
@@ -543,18 +529,19 @@ struct GlyphPath {
     start1: (i32, i32),
 }
 
-struct Run<'s, 'c, const S: usize, const N: usize> {
+struct Run<'s, 'c, P: PathSink + ?Sized, const S: usize, const N: usize> {
     ctx: &'s Context<'c>,
     hinting: Option<&'s Hinting>,
     work: &'s mut Work,
     hints: &'s mut HintState<S>,
     maps: &'s mut Maps<N>,
-    sink: &'s mut dyn PathSink,
+    sink: &'s mut P,
+    max_stack: usize,
 }
 
 type Step<T> = Result<T, CharStringErrorKind>;
 
-impl<const S: usize, const N: usize> Run<'_, '_, S, N> {
+impl<P: PathSink + ?Sized, const S: usize, const N: usize> Run<'_, '_, P, S, N> {
     fn add_winding_momentum(&mut self, from: (i32, i32), to: (i32, i32)) {
         let dx = to.0.wrapping_sub(from.0);
         let dy = to.1.wrapping_sub(from.1);
@@ -702,8 +689,35 @@ impl<const S: usize, const N: usize> Run<'_, '_, S, N> {
         .map_err(|_| CharStringErrorKind::TooManyHints)
     }
 
+    /// Stem-count and mask validation for `COLLECT_GEOMETRY == false` without
+    /// constructing `HintMap`s or touching `StemHint`s.
+    fn build_map_no_geom(&mut self) -> Step<()> {
+        if !self.maps.initial.valid {
+            if self.hints.total() > MAX_HINTS {
+                return Err(CharStringErrorKind::TooManyHints);
+            }
+            self.maps.initial.valid = true;
+        }
+        if !self.hints.mask.valid {
+            self.hints
+                .mask
+                .set_counts(self.hints.total())
+                .map_err(|_| CharStringErrorKind::TooManyHints)?;
+        }
+        self.maps.map.valid = true;
+        self.hints.mask.new = false;
+        Ok(())
+    }
+
     /// `cntrmask`: a counter map built only to place and lock its stems.
     fn counter_mask(&mut self, bytes: &[u8]) -> Step<()> {
+        if !P::COLLECT_GEOMETRY {
+            if self.hints.total() > MAX_HINTS {
+                return Err(CharStringErrorKind::TooManyHints);
+            }
+            self.maps.initial.valid = true;
+            return Ok(());
+        }
         let scale_y = self.scales().1;
         let mut mask = HintMask::default();
         mask.read(self.hints.total(), bytes)
@@ -722,6 +736,12 @@ impl<const S: usize, const N: usize> Run<'_, '_, S, N> {
 
     /// `cf2_glyphpath_moveTo`.
     fn move_to(&mut self, x: i32, y: i32) -> Step<()> {
+        if !P::COLLECT_GEOMETRY {
+            if !self.maps.map.valid || self.hints.mask.new {
+                self.build_map_no_geom()?;
+            }
+            return Ok(());
+        }
         self.close_open_path()?;
         let p = &mut self.work.path;
         p.current = (x, y);
@@ -802,6 +822,17 @@ impl<const S: usize, const N: usize> Run<'_, '_, S, N> {
 
     /// `cf2_glyphpath_lineTo`.
     fn line_to(&mut self, x: i32, y: i32) -> Step<()> {
+        if !P::COLLECT_GEOMETRY {
+            let new_map = self.hints.mask.new;
+            if self.work.path.current == (x, y) && !new_map {
+                return Ok(());
+            }
+            if !self.maps.map.valid || new_map {
+                self.build_map_no_geom()?;
+            }
+            self.work.path.current = (x, y);
+            return Ok(());
+        }
         let new_map = self.hints.mask.new && !self.work.path.closing;
         if self.work.path.current == (x, y) && !new_map {
             return Ok(());
@@ -835,6 +866,13 @@ impl<const S: usize, const N: usize> Run<'_, '_, S, N> {
 
     /// `cf2_glyphpath_curveTo`.
     fn curve_to(&mut self, c1: (i32, i32), c2: (i32, i32), to: (i32, i32)) -> Step<()> {
+        if !P::COLLECT_GEOMETRY {
+            if !self.maps.map.valid || self.hints.mask.new {
+                self.build_map_no_geom()?;
+            }
+            self.work.path.current = to;
+            return Ok(());
+        }
         let p0 = self.work.path.current;
         let first = self.darkening_offset(p0, c1);
         let last = self.darkening_offset(c2, to);
@@ -868,6 +906,9 @@ impl<const S: usize, const N: usize> Run<'_, '_, S, N> {
 
     /// `cf2_glyphpath_closeOpenPath`.
     fn close_open_path(&mut self) -> Step<()> {
+        if !P::COLLECT_GEOMETRY {
+            return Ok(());
+        }
         if self.work.path.open {
             self.work.path.closing = true;
             let s = self.work.path.start;
@@ -888,13 +929,9 @@ impl<const S: usize, const N: usize> Run<'_, '_, S, N> {
 
     // The operand stack (`psstack.c`).
 
+    #[inline]
     fn push(&mut self, n: Number) -> Step<()> {
-        let max = match self.ctx.version {
-            Version::Cff => 48,
-            Version::Cff2 => usize::try_from(self.ctx.max_stack).unwrap_or(MAX_STACK),
-        }
-        .min(MAX_STACK);
-        if self.work.len >= max {
+        if self.work.len >= self.max_stack {
             return Err(CharStringErrorKind::StackOverflow);
         }
         if let Some(slot) = self.work.stack.get_mut(self.work.len) {
@@ -1004,17 +1041,21 @@ impl<const S: usize, const N: usize> Run<'_, '_, S, N> {
         }
         let pairs = count.saturating_sub(usize::from(has_width)) / 2;
         if horizontal {
-            let mut position = 0i32;
-            for k in 0..pairs {
-                let i = usize::from(has_width).saturating_add(k.saturating_mul(2));
-                let min = add(position, self.get(i)?);
-                let max = add(min, self.get(i.saturating_add(1))?);
-                position = max;
-                let n = self.hints.h_stems;
-                if let Some(slot) = self.hints.h.get_mut(n) {
-                    *slot = StemHint::new(min, max);
+            if !P::COLLECT_GEOMETRY {
+                self.hints.h_stems = self.hints.h_stems.saturating_add(pairs);
+            } else {
+                let mut position = 0i32;
+                for k in 0..pairs {
+                    let i = usize::from(has_width).saturating_add(k.saturating_mul(2));
+                    let min = add(position, self.get(i)?);
+                    let max = add(min, self.get(i.saturating_add(1))?);
+                    position = max;
+                    let n = self.hints.h_stems;
+                    if let Some(slot) = self.hints.h.get_mut(n) {
+                        *slot = StemHint::new(min, max);
+                    }
+                    self.hints.h_stems = n.saturating_add(1);
                 }
-                self.hints.h_stems = n.saturating_add(1);
             }
         } else {
             self.hints.v_stems = self.hints.v_stems.saturating_add(pairs);
@@ -1031,6 +1072,21 @@ impl<const S: usize, const N: usize> Run<'_, '_, S, N> {
         read: &[bool; 12],
         conditional_last: bool,
     ) -> Step<()> {
+        if !P::COLLECT_GEOMETRY {
+            let needed = if conditional_last {
+                11
+            } else {
+                read.iter().filter(|&&b| b).count()
+            };
+            if self.count() < needed {
+                return Err(CharStringErrorKind::StackUnderflow);
+            }
+            if !self.maps.map.valid || self.hints.mask.new {
+                self.build_map_no_geom()?;
+            }
+            self.clear();
+            return Ok(());
+        }
         let mut vals = [0i32; 14];
         vals[0] = cur.0;
         vals[1] = cur.1;
@@ -1133,11 +1189,11 @@ pub struct Decoded {
 /// Decodes `charstring` (a glyph of the font `ctx` describes) as
 /// FreeType's Adobe engine does without hinting, sending the outline to
 /// `sink`. `work` is reset first. On an error, what was sent stays sent.
-pub fn decode(
+pub fn decode<P: PathSink + ?Sized>(
     charstring: &[u8],
     ctx: &Context<'_>,
     work: &mut Work,
-    sink: &mut dyn PathSink,
+    sink: &mut P,
 ) -> Result<Decoded, CharStringError> {
     let mut hints = HintState::<0>::default();
     let mut maps = Maps::<0>::new(ctx.scale);
@@ -1149,26 +1205,26 @@ pub fn decode(
 /// maps built from the horizontal stems, the hint masks and the blue
 /// zones; x is only scaled. The scales of `hinting` replace
 /// [`Context::scale`]. `hint_work` holds the stems and the hint maps.
-pub fn decode_hinted(
+pub fn decode_hinted<P: PathSink + ?Sized>(
     charstring: &[u8],
     ctx: &Context<'_>,
     hinting: &Hinting,
     work: &mut Work,
     hint_work: &mut HintWork,
-    sink: &mut dyn PathSink,
+    sink: &mut P,
 ) -> Result<Decoded, CharStringError> {
     let HintWork { hints, maps } = hint_work;
     run_decode(charstring, ctx, Some(hinting), work, hints, maps, sink)
 }
 
-fn run_decode<const S: usize, const N: usize>(
+fn run_decode<P: PathSink + ?Sized, const S: usize, const N: usize>(
     charstring: &[u8],
     ctx: &Context<'_>,
     hinting: Option<&Hinting>,
     work: &mut Work,
     hints: &mut HintState<S>,
     maps: &mut Maps<N>,
-    sink: &mut dyn PathSink,
+    sink: &mut P,
 ) -> Result<Decoded, CharStringError> {
     work.random = ctx.random_seed;
     work.winding_momentum = 0;
@@ -1177,6 +1233,11 @@ fn run_decode<const S: usize, const N: usize>(
     work.unknown = None;
     work.implicit_end = false;
     work.ran_random = false;
+    let max_stack = match ctx.version {
+        Version::Cff => 48,
+        Version::Cff2 => usize::try_from(ctx.max_stack).unwrap_or(MAX_STACK),
+    }
+    .min(MAX_STACK);
     let mut run = Run {
         ctx,
         hinting,
@@ -1184,6 +1245,7 @@ fn run_decode<const S: usize, const N: usize>(
         hints,
         maps,
         sink,
+        max_stack,
     };
     let mut width = int_to_fixed(ft::to_i32(ctx.default_width_x));
     let result = interpret(&mut run, charstring, false, (0, 0), &mut width);
@@ -1198,9 +1260,107 @@ struct Frame<'a> {
     pos: usize,
 }
 
+// FreeType's decoder buffer has no error pointer. Its readByte returns
+// zero past the end, so a truncated number or escape is zero-padded.
+#[inline]
+fn next_ft_token_slice(data: &[u8], pos: &mut usize) -> CharStringToken {
+    let at = *pos;
+    let Some(tail) = data.get(at..) else {
+        return CharStringToken::Operator(14);
+    };
+    let Some((&b, rest)) = tail.split_first() else {
+        return CharStringToken::Operator(14);
+    };
+    match b {
+        32..=246 => {
+            *pos = at.wrapping_add(1);
+            CharStringToken::Integer(i32::from(b).wrapping_sub(139))
+        }
+        247..=250 => {
+            if let Some(&x) = rest.first() {
+                *pos = at.wrapping_add(2);
+                CharStringToken::Integer(
+                    i32::from(b)
+                        .wrapping_sub(247)
+                        .wrapping_mul(256)
+                        .wrapping_add(i32::from(x))
+                        .wrapping_add(108),
+                )
+            } else {
+                *pos = data.len();
+                CharStringToken::Integer(
+                    i32::from(b)
+                        .wrapping_sub(247)
+                        .wrapping_mul(256)
+                        .wrapping_add(108),
+                )
+            }
+        }
+        251..=254 => {
+            if let Some(&x) = rest.first() {
+                *pos = at.wrapping_add(2);
+                CharStringToken::Integer(
+                    i32::from(b)
+                        .wrapping_sub(251)
+                        .wrapping_mul(-256)
+                        .wrapping_sub(i32::from(x))
+                        .wrapping_sub(108),
+                )
+            } else {
+                *pos = data.len();
+                CharStringToken::Integer(
+                    i32::from(b)
+                        .wrapping_sub(251)
+                        .wrapping_mul(-256)
+                        .wrapping_sub(108),
+                )
+            }
+        }
+        28 => {
+            if let Some(&[x, y]) = rest.first_chunk::<2>() {
+                *pos = at.wrapping_add(3);
+                CharStringToken::Integer(i32::from(i16::from_be_bytes([x, y])))
+            } else {
+                let mut padded = [0u8; 2];
+                for (dst, src) in padded.iter_mut().zip(rest) {
+                    *dst = *src;
+                }
+                *pos = data.len();
+                CharStringToken::Integer(i32::from(i16::from_be_bytes(padded)))
+            }
+        }
+        255 => {
+            if let Some(&bytes) = rest.first_chunk::<4>() {
+                *pos = at.wrapping_add(5);
+                CharStringToken::Fixed(i32::from_be_bytes(bytes))
+            } else {
+                let mut padded = [0u8; 4];
+                for (dst, src) in padded.iter_mut().zip(rest) {
+                    *dst = *src;
+                }
+                *pos = data.len();
+                CharStringToken::Fixed(i32::from_be_bytes(padded))
+            }
+        }
+        12 => {
+            if let Some(&x) = rest.first() {
+                *pos = at.wrapping_add(2);
+                CharStringToken::Operator(0x0C00 | u16::from(x))
+            } else {
+                *pos = data.len();
+                CharStringToken::Operator(0x0C00)
+            }
+        }
+        _ => {
+            *pos = at.wrapping_add(1);
+            CharStringToken::Operator(u16::from(b))
+        }
+    }
+}
+
 /// `cf2_interpT2CharString`.
-fn interpret<const S: usize, const N: usize>(
-    r: &mut Run<'_, '_, S, N>,
+fn interpret<P: PathSink + ?Sized, const S: usize, const N: usize>(
+    r: &mut Run<'_, '_, P, S, N>,
     charstring: &[u8],
     doing_seac: bool,
     origin: (i32, i32),
@@ -1210,41 +1370,36 @@ fn interpret<const S: usize, const N: usize>(
     r.work.len = 0;
     r.work.storage = [0; STORAGE_SIZE];
     *r.hints = HintState::default();
-    r.work.path = GlyphPath {
-        move_pending: true,
-        origin_y: origin.1,
-        ..GlyphPath::default()
-    };
-    let scale_y = r.scales().1;
-    r.maps.reset(scale_y);
+    if P::COLLECT_GEOMETRY {
+        r.work.path = GlyphPath {
+            move_pending: true,
+            origin_y: origin.1,
+            ..GlyphPath::default()
+        };
+        let scale_y = r.scales().1;
+        r.maps.reset(scale_y);
+    } else {
+        r.work.path.current = (0, 0);
+        r.maps.map.valid = false;
+        r.maps.initial.valid = false;
+    }
     let cff2 = r.ctx.version == Version::Cff2;
     let mut have_width = cff2;
     let mut cur = origin;
     let mut frames: [Frame<'_>; MAX_SUBR + 1] = [Frame { data: &[], pos: 0 }; MAX_SUBR + 1];
-    frames[0] = Frame {
-        data: charstring,
-        pos: 0,
-    };
+    let mut data = charstring;
+    let mut pos = 0usize;
     let mut depth = 0usize;
     let mut limit: u32 = 20_000_000;
     let mut seac: Option<(i32, i32, i32, i32)> = None;
     let mut op_at = 0usize;
     let result = (|| -> Step<()> {
         loop {
-            if r.sink.failed() {
+            if P::COLLECT_GEOMETRY && r.sink.failed() {
                 return Err(CharStringErrorKind::OutlineLimit);
             }
-            let frame = frames
-                .get(depth)
-                .copied()
-                .unwrap_or(Frame { data: &[], pos: 0 });
-            op_at = frame.pos;
-            let mut tokens = CharStringTokens {
-                data: frame.data,
-                pos: frame.pos,
-                version: r.ctx.version,
-            };
-            let op: u16 = if tokens.at_end() {
+            op_at = pos;
+            let op: u16 = if pos >= data.len() {
                 if depth > 0 {
                     11
                 } else {
@@ -1254,29 +1409,25 @@ fn interpret<const S: usize, const N: usize>(
                     14
                 }
             } else {
-                match tokens.next_ft_token() {
-                    Some(Ok(CharStringToken::Integer(v))) => {
-                        save(&mut frames, depth, tokens.pos);
+                match next_ft_token_slice(data, &mut pos) {
+                    CharStringToken::Integer(v) => {
                         count_down(&mut limit)?;
                         r.push(Number::Int(v))?;
                         continue;
                     }
-                    Some(Ok(CharStringToken::Fixed(v))) => {
-                        save(&mut frames, depth, tokens.pos);
+                    CharStringToken::Fixed(v) => {
                         count_down(&mut limit)?;
                         r.push(Number::Fixed(v))?;
                         continue;
                     }
-                    Some(Ok(CharStringToken::Operator(o))) => {
-                        if !known(o, cff2) && r.work.unknown.is_none() {
-                            r.work.unknown = Some((frame.pos, o));
+                    CharStringToken::Operator(o) => {
+                        if r.work.unknown.is_none() && !known(o, cff2) {
+                            r.work.unknown = Some((op_at, o));
                         }
                         if cff2 && (o == 11 || o == 14) { 0 } else { o }
                     }
-                    Some(Err(_)) | None => return Err(CharStringErrorKind::Truncated),
                 }
             };
-            save(&mut frames, depth, tokens.pos);
             count_down(&mut limit)?;
             let mut clear = true;
             match op {
@@ -1316,46 +1467,64 @@ fn interpret<const S: usize, const N: usize>(
                         *width = add(r.get(0)?, int_to_fixed(ft::to_i32(r.ctx.nominal_width_x)));
                     }
                     have_width = true;
-                    cur.1 = add(cur.1, r.pop_fixed()?);
+                    if P::COLLECT_GEOMETRY {
+                        cur.1 = add(cur.1, r.pop_fixed()?);
+                    } else {
+                        r.pop_fixed()?;
+                    }
                     r.move_to(cur.0, cur.1)?;
                 }
                 // rlineto
                 5 => {
                     let n = r.count();
-                    let mut i = 0usize;
-                    while i < n {
-                        cur.0 = add(cur.0, r.get(i)?);
-                        cur.1 = add(cur.1, r.get(i.saturating_add(1))?);
-                        r.line_to(cur.0, cur.1)?;
-                        i = i.saturating_add(2);
+                    if !P::COLLECT_GEOMETRY && r.maps.map.valid {
+                        if !n.is_multiple_of(2) {
+                            return Err(CharStringErrorKind::StackUnderflow);
+                        }
+                    } else {
+                        let mut i = 0usize;
+                        while i < n {
+                            cur.0 = add(cur.0, r.get(i)?);
+                            cur.1 = add(cur.1, r.get(i.saturating_add(1))?);
+                            r.line_to(cur.0, cur.1)?;
+                            i = i.saturating_add(2);
+                        }
                     }
                 }
                 // hlineto, vlineto
                 6 | 7 => {
-                    let mut is_x = op == 6;
-                    for i in 0..r.count() {
-                        let v = r.get(i)?;
-                        if is_x {
-                            cur.0 = add(cur.0, v);
-                        } else {
-                            cur.1 = add(cur.1, v);
+                    if P::COLLECT_GEOMETRY || !r.maps.map.valid {
+                        let mut is_x = op == 6;
+                        for i in 0..r.count() {
+                            let v = r.get(i)?;
+                            if is_x {
+                                cur.0 = add(cur.0, v);
+                            } else {
+                                cur.1 = add(cur.1, v);
+                            }
+                            is_x = !is_x;
+                            r.line_to(cur.0, cur.1)?;
                         }
-                        is_x = !is_x;
-                        r.line_to(cur.0, cur.1)?;
                     }
                 }
                 // rrcurveto, rcurveline
                 8 | 24 => {
                     let n = r.count();
-                    let mut i = 0usize;
-                    while i.saturating_add(6) <= n {
-                        curve6(r, &mut cur, i)?;
-                        i = i.saturating_add(6);
-                    }
-                    if op == 24 {
-                        cur.0 = add(cur.0, r.get(i)?);
-                        cur.1 = add(cur.1, r.get(i.saturating_add(1))?);
-                        r.line_to(cur.0, cur.1)?;
+                    if !P::COLLECT_GEOMETRY && r.maps.map.valid {
+                        if op == 24 && n % 6 < 2 {
+                            return Err(CharStringErrorKind::StackUnderflow);
+                        }
+                    } else {
+                        let mut i = 0usize;
+                        while i.saturating_add(6) <= n {
+                            curve6(r, &mut cur, i)?;
+                            i = i.saturating_add(6);
+                        }
+                        if op == 24 {
+                            cur.0 = add(cur.0, r.get(i)?);
+                            cur.1 = add(cur.1, r.get(i.saturating_add(1))?);
+                            r.line_to(cur.0, cur.1)?;
+                        }
                     }
                 }
                 // callsubr, callgsubr
@@ -1375,13 +1544,15 @@ fn interpret<const S: usize, const N: usize>(
                         super::subr_bias(index.len())
                     };
                     let i = n.wrapping_add(bias).cast_unsigned();
-                    let data = index
+                    let subr_data = index
                         .ft_pointer(i, sorted)
                         .ok_or(CharStringErrorKind::SubroutineOutOfRange)?;
-                    depth = depth.saturating_add(1);
                     if let Some(f) = frames.get_mut(depth) {
-                        *f = Frame { data, pos: 0 };
+                        *f = Frame { data, pos };
                     }
+                    depth = depth.saturating_add(1);
+                    data = subr_data;
+                    pos = 0;
                     clear = false;
                 }
                 // return
@@ -1390,6 +1561,12 @@ fn interpret<const S: usize, const N: usize>(
                         return Err(CharStringErrorKind::ReturnOutsideSubroutine);
                     }
                     depth = depth.saturating_sub(1);
+                    let f = frames
+                        .get(depth)
+                        .copied()
+                        .unwrap_or(Frame { data: &[], pos: 0 });
+                    data = f.data;
+                    pos = f.pos;
                     clear = false;
                 }
                 // endchar
@@ -1398,7 +1575,9 @@ fn interpret<const S: usize, const N: usize>(
                     if (n == 1 || n == 5) && !have_width {
                         *width = add(r.get(0)?, int_to_fixed(ft::to_i32(r.ctx.nominal_width_x)));
                     }
-                    r.close_open_path()?;
+                    if P::COLLECT_GEOMETRY {
+                        r.close_open_path()?;
+                    }
                     if !cff2 && r.count() > 1 {
                         if doing_seac {
                             return Err(CharStringErrorKind::NestedSeac);
@@ -1420,18 +1599,21 @@ fn interpret<const S: usize, const N: usize>(
                             return Err(CharStringErrorKind::TooManyHints);
                         }
                         let bytes = bits.saturating_add(7) / 8;
-                        let mut t = CharStringTokens {
-                            data: frame.data,
-                            pos: tokens.pos,
-                            version: r.ctx.version,
-                        };
-                        let mask = t.skip(bytes).ok_or(CharStringErrorKind::Truncated)?;
-                        save(&mut frames, depth, t.pos);
+                        let mask =
+                            be::slice_at(data, pos, bytes).ok_or(CharStringErrorKind::Truncated)?;
+                        pos = pos.saturating_add(bytes);
                         if op == 19 {
-                            r.hints
-                                .mask
-                                .read(bits, mask)
-                                .map_err(|_| CharStringErrorKind::TooManyHints)?;
+                            if P::COLLECT_GEOMETRY {
+                                r.hints
+                                    .mask
+                                    .read(bits, mask)
+                                    .map_err(|_| CharStringErrorKind::TooManyHints)?;
+                            } else {
+                                r.hints
+                                    .mask
+                                    .set_counts(bits)
+                                    .map_err(|_| CharStringErrorKind::TooManyHints)?;
+                            }
                         } else {
                             // The counter mask builds a map that is
                             // dropped: only the stem positions it locks,
@@ -1446,8 +1628,13 @@ fn interpret<const S: usize, const N: usize>(
                         *width = add(r.get(0)?, int_to_fixed(ft::to_i32(r.ctx.nominal_width_x)));
                     }
                     have_width = true;
-                    cur.1 = add(cur.1, r.pop_fixed()?);
-                    cur.0 = add(cur.0, r.pop_fixed()?);
+                    if P::COLLECT_GEOMETRY {
+                        cur.1 = add(cur.1, r.pop_fixed()?);
+                        cur.0 = add(cur.0, r.pop_fixed()?);
+                    } else {
+                        r.pop_fixed()?;
+                        r.pop_fixed()?;
+                    }
                     r.move_to(cur.0, cur.1)?;
                 }
                 // hmoveto
@@ -1456,91 +1643,113 @@ fn interpret<const S: usize, const N: usize>(
                         *width = add(r.get(0)?, int_to_fixed(ft::to_i32(r.ctx.nominal_width_x)));
                     }
                     have_width = true;
-                    cur.0 = add(cur.0, r.pop_fixed()?);
+                    if P::COLLECT_GEOMETRY {
+                        cur.0 = add(cur.0, r.pop_fixed()?);
+                    } else {
+                        r.pop_fixed()?;
+                    }
                     r.move_to(cur.0, cur.1)?;
                 }
                 // rlinecurve
                 25 => {
                     let n = r.count();
-                    let mut i = 0usize;
-                    while i.saturating_add(6) < n {
-                        cur.0 = add(cur.0, r.get(i)?);
-                        cur.1 = add(cur.1, r.get(i.saturating_add(1))?);
-                        r.line_to(cur.0, cur.1)?;
-                        i = i.saturating_add(2);
-                    }
-                    while i < n {
-                        curve6(r, &mut cur, i)?;
-                        i = i.saturating_add(6);
+                    if !P::COLLECT_GEOMETRY && r.maps.map.valid {
+                        if n > 0 && (n < 6 || !n.is_multiple_of(2)) {
+                            return Err(CharStringErrorKind::StackUnderflow);
+                        }
+                    } else {
+                        let mut i = 0usize;
+                        while i.saturating_add(6) < n {
+                            cur.0 = add(cur.0, r.get(i)?);
+                            cur.1 = add(cur.1, r.get(i.saturating_add(1))?);
+                            r.line_to(cur.0, cur.1)?;
+                            i = i.saturating_add(2);
+                        }
+                        while i < n {
+                            curve6(r, &mut cur, i)?;
+                            i = i.saturating_add(6);
+                        }
                     }
                 }
                 // vvcurveto, hhcurveto
                 26 | 27 => {
                     let n1 = r.count();
-                    let n = n1 & !2usize;
-                    let mut i = n1.saturating_sub(n);
-                    let vertical = op == 26;
-                    while i < n {
-                        let (mut x1, mut y1) = cur;
-                        if (n.saturating_sub(i)) & 1 == 1 {
-                            if vertical {
-                                x1 = add(r.get(i)?, cur.0);
-                            } else {
-                                y1 = add(r.get(i)?, cur.1);
-                            }
-                            i = i.saturating_add(1);
+                    if !P::COLLECT_GEOMETRY && r.maps.map.valid {
+                        if n1 == 1 {
+                            return Err(CharStringErrorKind::StackUnderflow);
                         }
-                        let g = |k: usize| r.get(i.saturating_add(k));
-                        let (c1, c2, to) = if vertical {
-                            let y1 = add(g(0)?, cur.1);
-                            let x2 = add(g(1)?, x1);
-                            let y2 = add(g(2)?, y1);
-                            ((x1, y1), (x2, y2), (x2, add(g(3)?, y2)))
-                        } else {
-                            let x1 = add(g(0)?, cur.0);
-                            let x2 = add(g(1)?, x1);
-                            let y2 = add(g(2)?, y1);
-                            ((x1, y1), (x2, y2), (add(g(3)?, x2), y2))
-                        };
-                        r.curve_to(c1, c2, to)?;
-                        cur = to;
-                        i = i.saturating_add(4);
+                    } else {
+                        let n = n1 & !2usize;
+                        let mut i = n1.saturating_sub(n);
+                        let vertical = op == 26;
+                        while i < n {
+                            let (mut x1, mut y1) = cur;
+                            if (n.saturating_sub(i)) & 1 == 1 {
+                                if vertical {
+                                    x1 = add(r.get(i)?, cur.0);
+                                } else {
+                                    y1 = add(r.get(i)?, cur.1);
+                                }
+                                i = i.saturating_add(1);
+                            }
+                            let g = |k: usize| r.get(i.saturating_add(k));
+                            let (c1, c2, to) = if vertical {
+                                let y1 = add(g(0)?, cur.1);
+                                let x2 = add(g(1)?, x1);
+                                let y2 = add(g(2)?, y1);
+                                ((x1, y1), (x2, y2), (x2, add(g(3)?, y2)))
+                            } else {
+                                let x1 = add(g(0)?, cur.0);
+                                let x2 = add(g(1)?, x1);
+                                let y2 = add(g(2)?, y1);
+                                ((x1, y1), (x2, y2), (add(g(3)?, x2), y2))
+                            };
+                            r.curve_to(c1, c2, to)?;
+                            cur = to;
+                            i = i.saturating_add(4);
+                        }
                     }
                 }
                 // vhcurveto, hvcurveto
                 30 | 31 => {
                     let n1 = r.count();
-                    let n = n1 & !2usize;
-                    let mut i = n1.saturating_sub(n);
-                    let mut alternate = op == 31;
-                    while i < n {
-                        let g = |k: usize| r.get(i.saturating_add(k));
-                        let last = n.saturating_sub(i) == 5;
-                        let (c1, c2, to);
-                        if alternate {
-                            let x1 = add(g(0)?, cur.0);
-                            let y1 = cur.1;
-                            let x2 = add(g(1)?, x1);
-                            let y2 = add(g(2)?, y1);
-                            let y3 = add(g(3)?, y2);
-                            let x3 = if last { add(g(4)?, x2) } else { x2 };
-                            (c1, c2, to) = ((x1, y1), (x2, y2), (x3, y3));
-                        } else {
-                            let x1 = cur.0;
-                            let y1 = add(g(0)?, cur.1);
-                            let x2 = add(g(1)?, x1);
-                            let y2 = add(g(2)?, y1);
-                            let x3 = add(g(3)?, x2);
-                            let y3 = if last { add(g(4)?, y2) } else { y2 };
-                            (c1, c2, to) = ((x1, y1), (x2, y2), (x3, y3));
+                    if !P::COLLECT_GEOMETRY && r.maps.map.valid {
+                        if n1 == 1 {
+                            return Err(CharStringErrorKind::StackUnderflow);
                         }
-                        if last {
-                            i = i.saturating_add(1);
+                    } else {
+                        let n = n1 & !2usize;
+                        let mut i = n1.saturating_sub(n);
+                        let mut alternate = op == 31;
+                        while i < n {
+                            let g = |k: usize| r.get(i.saturating_add(k));
+                            let last = n.saturating_sub(i) == 5;
+                            let (c1, c2, to);
+                            if alternate {
+                                let x1 = add(g(0)?, cur.0);
+                                let y1 = cur.1;
+                                let x2 = add(g(1)?, x1);
+                                let y2 = add(g(2)?, y1);
+                                let y3 = add(g(3)?, y2);
+                                let x3 = if last { add(g(4)?, x2) } else { x2 };
+                                (c1, c2, to) = ((x1, y1), (x2, y2), (x3, y3));
+                            } else {
+                                let x1 = cur.0;
+                                let y1 = add(g(0)?, cur.1);
+                                let x2 = add(g(1)?, x1);
+                                let y2 = add(g(2)?, y1);
+                                let x3 = add(g(3)?, x2);
+                                let y3 = if last { add(g(4)?, y2) } else { y2 };
+                                (c1, c2, to) = ((x1, y1), (x2, y2), (x3, y3));
+                            }
+                            if last {
+                                i = i.saturating_add(1);
+                            }
+                            alternate = !alternate;
+                            r.curve_to(c1, c2, to)?;
+                            cur = to;
+                            i = i.saturating_add(4);
                         }
-                        alternate = !alternate;
-                        r.curve_to(c1, c2, to)?;
-                        cur = to;
-                        i = i.saturating_add(4);
                     }
                 }
                 o if o >= 0x0C00 => {
@@ -1572,12 +1781,6 @@ fn interpret<const S: usize, const N: usize>(
     Ok(())
 }
 
-fn save(frames: &mut [Frame<'_>], depth: usize, pos: usize) {
-    if let Some(f) = frames.get_mut(depth) {
-        f.pos = pos;
-    }
-}
-
 fn count_down(limit: &mut u32) -> Step<()> {
     *limit = limit.saturating_sub(1);
     if *limit == 0 {
@@ -1586,11 +1789,15 @@ fn count_down(limit: &mut u32) -> Step<()> {
     Ok(())
 }
 
-fn curve6<const S: usize, const N: usize>(
-    r: &mut Run<'_, '_, S, N>,
+fn curve6<P: PathSink + ?Sized, const S: usize, const N: usize>(
+    r: &mut Run<'_, '_, P, S, N>,
     cur: &mut (i32, i32),
     i: usize,
 ) -> Step<()> {
+    if !P::COLLECT_GEOMETRY {
+        let _ = r.get(i.saturating_add(5))?;
+        return r.curve_to((0, 0), (0, 0), (0, 0));
+    }
     let g = |k: usize| r.get(i.saturating_add(k));
     let x1 = add(g(0)?, cur.0);
     let y1 = add(g(1)?, cur.1);
@@ -1625,8 +1832,8 @@ const FLEX1: [bool; 12] = [
 ];
 
 /// The two-byte operators; returns whether the stack is cleared.
-fn escape<const S: usize, const N: usize>(
-    r: &mut Run<'_, '_, S, N>,
+fn escape<P: PathSink + ?Sized, const S: usize, const N: usize>(
+    r: &mut Run<'_, '_, P, S, N>,
     op2: u16,
     cur: &mut (i32, i32),
     cff2: bool,

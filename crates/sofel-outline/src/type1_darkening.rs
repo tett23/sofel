@@ -3,7 +3,7 @@
 use alloc::vec::Vec;
 
 use sofel_font::Type1Face;
-use sofel_font::read::cff::charstring::{self, Context, HintWork, NullSink, PathSink, Work};
+use sofel_font::read::cff::charstring::{self, Context, HintWork, PathSink, Work};
 use sofel_font::read::cff::dict::{Deltas, NoBlend, PrivateDict};
 use sofel_font::read::cff::{Hinting, Index, Version};
 use sofel_geom::{Command, FnPen, Pen, Point, mul_fix};
@@ -359,6 +359,16 @@ pub(super) fn draw_with_data<P: Pen>(
         random_seed: 0,
         scale: sx,
     };
+    /// Geometry-collecting no-op sink used on the first darkening pass so
+    /// `work.winding_momentum()` is computed without recording commands (ADR 0252).
+    struct WindingSink;
+
+    impl PathSink for WindingSink {
+        fn move_to(&mut self) {}
+        fn line_to(&mut self, _: (i32, i32), _: (i32, i32)) {}
+        fn cubic_to(&mut self, _: (i32, i32), _: (i32, i32), _: (i32, i32), _: (i32, i32)) {}
+    }
+
     let mut work = Work::default();
     let mut hints = HintWork::default();
     charstring::decode_hinted(
@@ -367,7 +377,7 @@ pub(super) fn draw_with_data<P: Pen>(
         &hinting,
         &mut work,
         &mut hints,
-        &mut NullSink,
+        &mut WindingSink,
     )
     .map_err(|_| OutlineError::InvalidCharString)?;
     let hinting = if work.winding_momentum() < 0 {

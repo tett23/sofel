@@ -153,7 +153,7 @@ fn adr0210_i4_selected_order_spends_budget_once() {
         gpos: super::Table::empty(),
         context_coverages: Default::default(),
     };
-    layout.gpos.lookups = vec![lookup; 3];
+    layout.gpos.lookups = vec![Some(lookup); 3];
     let entry = |index| LookupMap {
         index,
         auto_zwj: false,
@@ -170,6 +170,7 @@ fn adr0210_i4_selected_order_spends_budget_once() {
         .gpos
         .lookups
         .iter()
+        .flatten()
         .map(|lookup| {
             lookup
                 .subtables

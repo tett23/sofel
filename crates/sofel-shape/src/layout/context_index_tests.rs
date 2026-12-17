@@ -457,12 +457,12 @@ fn glyph_ids(buf: &GlyphBuffer) -> Vec<u32> {
 
 fn clear_context_indexes(plan: &mut ShapePlan<'_>) {
     plan.layout.context_coverages = ContextCoverages::default();
-    for lookup in &mut plan.layout.gsub.lookups {
+    for lookup in plan.layout.gsub.lookups.iter_mut().flatten() {
         for sub in &mut lookup.subtables {
             sub.context = None;
         }
     }
-    for lookup in &mut plan.layout.gpos.lookups {
+    for lookup in plan.layout.gpos.lookups.iter_mut().flatten() {
         for sub in &mut lookup.subtables {
             sub.context = None;
         }

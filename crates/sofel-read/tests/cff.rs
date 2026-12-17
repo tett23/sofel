@@ -1903,3 +1903,726 @@ fn validator_cff2_distinguishes_empty_and_missing_private_dict() {
             .any(|d| d.kind == Kind::MissingPrivate { fd: 0 })
     );
 }
+
+#[derive(Default)]
+struct GeometryNullSink;
+
+impl PathSink for GeometryNullSink {
+    fn move_to(&mut self) {}
+    fn line_to(&mut self, _: (i32, i32), _: (i32, i32)) {}
+    fn cubic_to(&mut self, _: (i32, i32), _: (i32, i32), _: (i32, i32), _: (i32, i32)) {}
+}
+
+fn assert_decode_parity(label: &str, cs: &[u8], ctx: &Context<'_>) {
+    let mut work_fast = Work::default();
+    let mut work_geom = Work::default();
+    let res_fast = charstring::decode(cs, ctx, &mut work_fast, &mut NullSink);
+    let res_geom = charstring::decode(cs, ctx, &mut work_geom, &mut GeometryNullSink);
+    assert_eq!(res_fast, res_geom, "{label}: decode result mismatch");
+    assert_eq!(
+        work_fast.hint_stem_count(),
+        work_geom.hint_stem_count(),
+        "{label}: hint_stem_count mismatch"
+    );
+    assert_eq!(
+        work_fast.unknown_operator(),
+        work_geom.unknown_operator(),
+        "{label}: unknown_operator mismatch"
+    );
+    assert_eq!(
+        work_fast.ended_without_endchar(),
+        work_geom.ended_without_endchar(),
+        "{label}: ended_without_endchar mismatch"
+    );
+    assert_eq!(
+        work_fast.ran_random(),
+        work_geom.ran_random(),
+        "{label}: ran_random mismatch"
+    );
+}
+
+fn check_corpus_cff_table(label: &str, data: &[u8], tag: &str) {
+    if tag == "CFF " {
+        let Ok(cff) = Cff1::new(data) else { return };
+        let Some(top_data) = cff.top_dicts().get(0) else {
+            return;
+        };
+        let Ok(top) = TopDict::parse(top_data, Version::Cff) else {
+            return;
+        };
+        let cs_at = top.char_strings as usize;
+        let Some(cs_tail) = data.get(cs_at..) else {
+            return;
+        };
+        let Ok(cs) = Index::new(cs_tail, Version::Cff) else {
+            return;
+        };
+        let charset = Charset::new(data, top.charset, cs.len()).ok();
+        let global_subrs = cff.global_subrs();
+        let global_sorted = global_subrs.ft_offsets_sorted();
+        let blend = FtBlend::new(None, &[]);
+        let mut privates: Vec<(PrivateDict, Index<'_>, bool)> = Vec::new();
+        let mut fd_select = None;
+        if top.is_cid() {
+            let Some(fda_tail) = data.get(top.fd_array as usize..) else {
+                return;
+            };
+            let Ok(fda) = Index::new(fda_tail, Version::Cff) else {
+                return;
+            };
+            for i in 0..fda.len() {
+                let d = fda.get(i).unwrap_or_default();
+                let Ok(fd) = FontDict::parse(d, Version::Cff) else {
+                    privates.push((PrivateDict::default(), Index::empty(Version::Cff), true));
+                    continue;
+                };
+                let p_off = fd.private_offset as usize;
+                let p_len = fd.private_size as usize;
+                let p = data
+                    .get(p_off..p_off.saturating_add(p_len))
+                    .and_then(|b| PrivateDict::parse(b, Version::Cff, &blend).ok())
+                    .unwrap_or_default();
+                let lsubrs = if p.subrs != 0 {
+                    data.get(p_off.saturating_add(p.subrs as usize)..)
+                        .and_then(|t| Index::new(t, Version::Cff).ok())
+                        .unwrap_or_else(|| Index::empty(Version::Cff))
+                } else {
+                    Index::empty(Version::Cff)
+                };
+                let sorted = lsubrs.ft_offsets_sorted();
+                privates.push((p, lsubrs, sorted));
+            }
+            fd_select = FdSelect::new(data, top.fd_select as usize, cs.len()).ok();
+        } else {
+            let p_off = top.private_offset as usize;
+            let p_len = top.private_size as usize;
+            let p = data
+                .get(p_off..p_off.saturating_add(p_len))
+                .and_then(|b| PrivateDict::parse(b, Version::Cff, &blend).ok())
+                .unwrap_or_default();
+            let lsubrs = if p.subrs != 0 {
+                data.get(p_off.saturating_add(p.subrs as usize)..)
+                    .and_then(|t| Index::new(t, Version::Cff).ok())
+                    .unwrap_or_else(|| Index::empty(Version::Cff))
+            } else {
+                Index::empty(Version::Cff)
+            };
+            let sorted = lsubrs.ft_offsets_sorted();
+            privates.push((p, lsubrs, sorted));
+        }
+        for glyph in 0..cs.len() {
+            let fd = fd_select.map_or(0, |s| s.fd(glyph)) as usize;
+            let Some((p, lsubrs, lsorted)) = privates.get(fd) else {
+                continue;
+            };
+            let ctx = Context {
+                version: Version::Cff,
+                char_strings: cs,
+                charset,
+                global_subrs,
+                global_subrs_sorted: global_sorted,
+                local_subrs: *lsubrs,
+                local_subrs_sorted: *lsorted,
+                charstring_type: top.charstring_type,
+                default_width_x: p.default_width_x,
+                nominal_width_x: p.nominal_width_x,
+                max_stack: top.maxstack,
+                has_variations: false,
+                vsindex: p.vsindex,
+                blend: &blend,
+                random_seed: p.initial_random_seed as u32,
+                scale: 0x400,
+            };
+            let gdata = cs.get(glyph).unwrap_or_default();
+            assert_decode_parity(&format!("{label}#gid{glyph}"), gdata, &ctx);
+        }
+    } else if tag == "CFF2" {
+        let Ok(cff2) = Cff2::new(data) else { return };
+        let Ok(top) = TopDict::parse(cff2.top_dict(), Version::Cff2) else {
+            return;
+        };
+        let Some(cs_tail) = data.get(top.char_strings as usize..) else {
+            return;
+        };
+        let Ok(cs) = Index::new(cs_tail, Version::Cff2) else {
+            return;
+        };
+        let store = if top.vstore != 0 {
+            data.get((top.vstore as usize).saturating_add(2)..)
+                .and_then(|d| ItemVariationStore::new(d).ok())
+        } else {
+            None
+        };
+        let has_variations = store.is_some_and(|s| s.data_count() != 0);
+        let coords_sets: [&[i32]; 2] = [&[], &[0x2000, -0x2000, 0x4000, 0]];
+        for coords in coords_sets {
+            let blend = FtBlend::new(store, coords);
+            let Some(fda_tail) = data.get(top.fd_array as usize..) else {
+                continue;
+            };
+            let Ok(fda) = Index::new(fda_tail, Version::Cff2) else {
+                continue;
+            };
+            let mut privates: Vec<(PrivateDict, Index<'_>, bool)> = Vec::new();
+            for i in 0..fda.len() {
+                let d = fda.get(i).unwrap_or_default();
+                let Ok(fd) = FontDict::parse(d, Version::Cff2) else {
+                    privates.push((PrivateDict::default(), Index::empty(Version::Cff2), true));
+                    continue;
+                };
+                let p_off = fd.private_offset as usize;
+                let p_len = fd.private_size as usize;
+                let p = data
+                    .get(p_off..p_off.saturating_add(p_len))
+                    .and_then(|b| PrivateDict::parse(b, Version::Cff2, &blend).ok())
+                    .unwrap_or_default();
+                let lsubrs = if p.subrs != 0 {
+                    data.get(p_off.saturating_add(p.subrs as usize)..)
+                        .and_then(|t| Index::new(t, Version::Cff2).ok())
+                        .unwrap_or_else(|| Index::empty(Version::Cff2))
+                } else {
+                    Index::empty(Version::Cff2)
+                };
+                let sorted = lsubrs.ft_offsets_sorted();
+                privates.push((p, lsubrs, sorted));
+            }
+            let fd_select = if fda.len() > 1 {
+                FdSelect::new(data, top.fd_select as usize, cs.len()).ok()
+            } else {
+                None
+            };
+            let global_subrs = cff2.global_subrs();
+            let global_sorted = global_subrs.ft_offsets_sorted();
+            for glyph in 0..cs.len() {
+                let fd = fd_select.map_or(0, |s| s.fd(glyph)) as usize;
+                let Some((p, lsubrs, lsorted)) = privates.get(fd) else {
+                    continue;
+                };
+                let ctx = Context {
+                    version: Version::Cff2,
+                    char_strings: cs,
+                    charset: None,
+                    global_subrs,
+                    global_subrs_sorted: global_sorted,
+                    local_subrs: *lsubrs,
+                    local_subrs_sorted: *lsorted,
+                    charstring_type: top.charstring_type,
+                    default_width_x: p.default_width_x,
+                    nominal_width_x: p.nominal_width_x,
+                    max_stack: top.maxstack,
+                    has_variations,
+                    vsindex: p.vsindex,
+                    blend: &blend,
+                    random_seed: p.initial_random_seed as u32,
+                    scale: 0x400,
+                };
+                let gdata = cs.get(glyph).unwrap_or_default();
+                assert_decode_parity(&format!("{label}#gid{glyph}"), gdata, &ctx);
+            }
+        }
+    }
+}
+
+#[test]
+fn adr0252_i1_i2_validation_mode_matches_geometry_decode_on_corpus_and_errors() {
+    use Cs::F;
+    assert!(!NullSink::COLLECT_GEOMETRY);
+    assert!(GeometryNullSink::COLLECT_GEOMETRY);
+
+    // 1. Boundary, stack, type, hints, subroutines, seac, random, blend, and truncation cases.
+    let subr0 = charstring(&[I(10), I(20), Op(5), Op(11)]);
+    let subr_loop = charstring(&[
+        I(-107),
+        Op(10), // recurse? No, call self -> SubroutineTooDeep if >16
+    ]);
+    // Deep recursion up to depth 16 vs 17.
+    let subr_ret = charstring(&[I(1), I(2), Op(5), Op(11)]);
+    let mut subr_chain = vec![subr_ret.clone()];
+    for d in 1..=17 {
+        subr_chain.push(charstring(&[I(d - 1 - 107), Op(10), Op(11)]));
+    }
+    let gsubrs = cff_index(
+        &[subr0, charstring(&[I(3), Op(22), Op(11)]), subr_loop],
+        1,
+        false,
+    );
+    let mut lsubr_list = subr_chain;
+    // lsubr 18: 2000 operands dropped in loop? Use a high-count charstring below.
+    lsubr_list.push(charstring(&[
+        I(1),
+        I(2),
+        I(3),
+        I(4),
+        Op(0x0C0A),
+        Op(0x0C0B),
+        Op(0x0C12),
+        Op(11),
+    ]));
+    let lsubrs = cff_index(&lsubr_list, 1, false);
+
+    // Seac components: gid 1 = base (bchar=65), gid 2 = accent with 97 stems + 0 0 rlineto, gid 3 = nested seac.
+    let accent_97_stems = {
+        let mut v = Vec::new();
+        for _ in 0..97 {
+            v.push(I(1));
+            v.push(I(1));
+        }
+        v.push(Op(1));
+        v.push(I(0));
+        v.push(I(0));
+        v.push(Op(5));
+        v.push(Op(14));
+        charstring(&v)
+    };
+    let cs_idx = cff_index(
+        &[
+            charstring(&[Op(14)]),
+            charstring(&[I(500), I(10), I(10), Op(21), Op(14)]),
+            accent_97_stems,
+            charstring(&[I(0), I(0), I(0), I(65), I(66), Op(14)]),
+        ],
+        1,
+        false,
+    );
+    // Charset format 0 assigning SID 65 ('A'), 66 ('B'), 67 ('C') to gids 1, 2, 3.
+    let charset_bytes = vec![0, 0, 65, 0, 66, 0, 67];
+    let g_idx = Index::new(&gsubrs, Version::Cff).unwrap();
+    let l_idx = Index::new(&lsubrs, Version::Cff).unwrap();
+    let cs = Index::new(&cs_idx, Version::Cff).unwrap();
+    let charset = Charset::new(&charset_bytes, 0, cs.len()).unwrap();
+    let ctx_cff = Context {
+        version: Version::Cff,
+        char_strings: cs,
+        charset: Some(charset),
+        global_subrs: g_idx,
+        global_subrs_sorted: g_idx.ft_offsets_sorted(),
+        local_subrs: l_idx,
+        local_subrs_sorted: l_idx.ft_offsets_sorted(),
+        charstring_type: 2,
+        default_width_x: 100,
+        nominal_width_x: 200,
+        max_stack: 48,
+        has_variations: false,
+        vsindex: 0,
+        blend: &sofel_read::cff::dict::NoBlend,
+        random_seed: 123_456_789,
+        scale: 0x400,
+    };
+
+    let mut stems_97 = Vec::new();
+    for _ in 0..97 {
+        stems_97.push(I(1));
+        stems_97.push(I(2));
+    }
+    let mut overflow_49 = vec![I(1); 49];
+    overflow_49.push(Op(14));
+
+    let mut cases: Vec<(&str, Vec<u8>)> = vec![
+        // Width handling on first operators (odd count + 16.16 fixed).
+        (
+            "width_rmoveto",
+            charstring(&[F(0x1_8000), I(10), I(20), Op(21), Op(14)]),
+        ),
+        ("width_hmoveto", charstring(&[I(15), I(20), Op(22), Op(14)])),
+        ("width_vmoveto", charstring(&[I(15), I(20), Op(4), Op(14)])),
+        (
+            "width_hstem",
+            charstring(&[I(7), I(10), I(20), Op(1), I(0), Op(22), Op(14)]),
+        ),
+        (
+            "width_vstem",
+            charstring(&[I(7), I(10), I(20), Op(3), I(0), Op(22), Op(14)]),
+        ),
+        (
+            "width_hintmask",
+            charstring(&[I(7), I(10), I(20), Op(19), Cs::Raw(vec![0x80]), Op(14)]),
+        ),
+        (
+            "width_cntrmask",
+            charstring(&[I(7), I(10), I(20), Op(20), Cs::Raw(vec![0x80]), Op(14)]),
+        ),
+        ("width_endchar", charstring(&[I(15), Op(14)])),
+        // StackUnderflow across path ops and callsubr.
+        ("underflow_rmoveto", charstring(&[I(1), Op(21)])),
+        ("underflow_hmoveto", charstring(&[Op(22)])),
+        ("underflow_vmoveto", charstring(&[Op(4)])),
+        ("underflow_rlineto_1", charstring(&[I(1), Op(5)])),
+        (
+            "underflow_rlineto_3",
+            charstring(&[I(1), I(2), I(3), Op(5)]),
+        ),
+        ("underflow_rcurveline_1", charstring(&[I(1), Op(24)])),
+        (
+            "underflow_rcurveline_7",
+            charstring(&[I(1), I(2), I(3), I(4), I(5), I(6), I(7), Op(24)]),
+        ),
+        (
+            "underflow_rlinecurve_5",
+            charstring(&[I(1), I(2), I(3), I(4), I(5), Op(25)]),
+        ),
+        (
+            "underflow_rlinecurve_7",
+            charstring(&[I(1), I(2), I(3), I(4), I(5), I(6), I(7), Op(25)]),
+        ),
+        ("underflow_vvcurveto_1", charstring(&[I(1), Op(26)])),
+        ("underflow_hhcurveto_1", charstring(&[I(1), Op(27)])),
+        ("underflow_vhcurveto_1", charstring(&[I(1), Op(30)])),
+        ("underflow_hvcurveto_1", charstring(&[I(1), Op(31)])),
+        (
+            "valid_vvcurveto_2_3",
+            charstring(&[I(1), I(2), Op(26), I(1), I(2), I(3), Op(26), Op(14)]),
+        ),
+        (
+            "valid_vvcurveto_7",
+            charstring(&[I(1), I(2), I(3), I(4), I(5), I(6), I(7), Op(26), Op(14)]),
+        ),
+        (
+            "valid_hvcurveto_5",
+            charstring(&[I(1), I(2), I(3), I(4), I(5), Op(31), Op(14)]),
+        ),
+        (
+            "underflow_hflex",
+            charstring(&[I(1), I(2), I(3), I(4), I(5), I(6), Op(0x0C22)]),
+        ),
+        (
+            "underflow_flex",
+            charstring(&[I(1), I(2), I(3), Op(0x0C23)]),
+        ),
+        (
+            "underflow_hflex1",
+            charstring(&[I(1), I(2), I(3), Op(0x0C24)]),
+        ),
+        (
+            "underflow_flex1",
+            charstring(&[I(1), I(2), I(3), Op(0x0C25)]),
+        ),
+        (
+            "valid_flex1_x",
+            charstring(&[
+                I(0),
+                Op(22),
+                I(20),
+                I(0),
+                I(5),
+                I(5),
+                I(5),
+                I(0),
+                I(5),
+                I(-5),
+                I(5),
+                I(0),
+                I(10),
+                Op(0x0C25),
+                Op(14),
+            ]),
+        ),
+        (
+            "valid_flex1_y",
+            charstring(&[
+                I(0),
+                Op(22),
+                I(0),
+                I(20),
+                I(5),
+                I(5),
+                I(0),
+                I(5),
+                I(-5),
+                I(5),
+                I(0),
+                I(5),
+                I(10),
+                Op(0x0C25),
+                Op(14),
+            ]),
+        ),
+        ("overflow_49", charstring(&overflow_49)),
+        // TypeMismatch.
+        ("type_callsubr_fixed", charstring(&[F(0), Op(10)])),
+        (
+            "type_callgsubr_fixed",
+            charstring(&[I(1), I(2), Op(0x0C0A), Op(29)]),
+        ),
+        ("type_put_fixed", charstring(&[I(5), F(0), Op(0x0C14)])),
+        ("type_get_fixed", charstring(&[F(0), Op(0x0C15)])),
+        ("type_index_fixed", charstring(&[I(1), F(0), Op(0x0C1D)])),
+        (
+            "type_roll_fixed",
+            charstring(&[I(1), I(2), F(0), Op(0x0C1E)]),
+        ),
+        (
+            "type_seac_fixed",
+            charstring(&[I(0), I(0), I(0), F(65 << 16), I(66), Op(14)]),
+        ),
+        // TooManyHints & ordering against zero-length rlineto / StackUnderflow.
+        ("stems_97_rmoveto", {
+            let mut v = stems_97.clone();
+            v.extend([Op(1), I(10), I(20), Op(21), Op(14)]);
+            charstring(&v)
+        }),
+        ("stems_97_zero_rlineto_ok", {
+            let mut v = stems_97.clone();
+            v.extend([Op(1), I(0), I(0), Op(5), Op(14)]);
+            charstring(&v)
+        }),
+        ("stems_97_zero_then_nonzero_rlineto", {
+            let mut v = stems_97.clone();
+            v.extend([Op(1), I(0), I(0), Op(5), I(10), I(0), Op(5), Op(14)]);
+            charstring(&v)
+        }),
+        ("stems_97_line_before_underflow", {
+            let mut v = stems_97.clone();
+            v.extend([Op(1), I(10), I(0), I(20), Op(5)]);
+            charstring(&v)
+        }),
+        ("stems_97_rrcurveto", {
+            let mut v = stems_97.clone();
+            v.extend([Op(1), I(0), I(0), I(0), I(0), I(0), I(0), Op(8), Op(14)]);
+            charstring(&v)
+        }),
+        ("stems_97_hflex", {
+            let mut v = stems_97.clone();
+            v.extend([
+                Op(1),
+                I(0),
+                I(0),
+                I(0),
+                I(0),
+                I(0),
+                I(0),
+                I(0),
+                Op(0x0C22),
+                Op(14),
+            ]);
+            charstring(&v)
+        }),
+        ("stems_97_hintmask", {
+            let mut v = stems_97.clone();
+            v.extend([Op(1), Op(19), Cs::Raw(vec![0; 13])]);
+            charstring(&v)
+        }),
+        ("stems_97_cntrmask", {
+            let mut v = stems_97.clone();
+            v.extend([Op(1), Op(20), Cs::Raw(vec![0; 13])]);
+            charstring(&v)
+        }),
+        ("stems_10_cntrmask_then_90_rmoveto", {
+            let mut v = vec![I(1); 20];
+            v.push(Op(1));
+            v.extend([Op(20), Cs::Raw(vec![0xFF, 0xC0])]);
+            v.extend(vec![I(1); 180]);
+            v.extend([Op(1), I(10), I(10), Op(21), Op(14)]);
+            charstring(&v)
+        }),
+        ("stems_97_endchar_ok", {
+            let mut v = stems_97;
+            v.extend([Op(1), Op(14)]);
+            charstring(&v)
+        }),
+        ("stems_10_rmoveto_hintmask_zero_rlineto", {
+            let mut v = vec![I(1); 20];
+            v.extend([
+                Op(1),
+                I(10),
+                I(10),
+                Op(21),
+                Op(19),
+                Cs::Raw(vec![0xFF, 0xC0]),
+                I(0),
+                I(0),
+                Op(5),
+                Op(14),
+            ]);
+            charstring(&v)
+        }),
+        // Random + arithmetic feeding callsubr / callgsubr / flex1.
+        (
+            "random_arith_callsubr",
+            charstring(&[
+                Op(0x0C17),
+                Op(0x0C17),
+                Op(0x0C0A),
+                I(0),
+                Op(0x0C0F), // eq -> Int(0 or 1)
+                I(-107),
+                Op(0x0C0A), // fixed! -> TypeMismatch at callsubr
+            ]),
+        ),
+        (
+            "random_branch_to_subr",
+            charstring(&[
+                Op(0x0C17),
+                I(0),
+                I(0),
+                I(0),
+                Op(0x0C16), // ifelse
+                Op(0x0C12), // div -> fixed
+                Op(0x0C1B), // dup
+                Op(0x0C1C), // exch
+                I(0),
+                I(2),
+                Op(0x0C1E), // roll
+                Op(0x0C12), // pop
+                I(-107),
+                Op(29), // callgsubr 0 (subr0)
+                Op(14),
+            ]),
+        ),
+        // Subroutines: depth 16 ok, depth 17 too deep, out of range, return outside, implicit return.
+        (
+            "subr_depth_16_ok",
+            charstring(&[I(16 - 107), Op(10), Op(14)]),
+        ),
+        (
+            "subr_depth_17_err",
+            charstring(&[I(17 - 107), Op(10), Op(14)]),
+        ),
+        ("subr_out_of_range", charstring(&[I(999), Op(10)])),
+        ("return_outside_subr", charstring(&[Op(11)])),
+        // Truncated hintmask and truncated tokens (zero-padded as FreeType).
+        (
+            "truncated_hintmask",
+            charstring(&[I(10), I(20), Op(1), Op(19)]),
+        ),
+        ("truncated_int28", vec![28, 1]),
+        ("truncated_fixed255", vec![255, 0, 1]),
+        ("truncated_escape12", vec![12]),
+        // seac valid vs missing vs nested vs accent with origin != 0 + 97 stems + 0 0 rlineto.
+        (
+            "seac_valid",
+            charstring(&[I(0), I(0), I(0), I(65), I(65), Op(14)]),
+        ),
+        (
+            "seac_missing",
+            charstring(&[I(0), I(0), I(0), I(65), I(99), Op(14)]),
+        ),
+        (
+            "seac_nested",
+            charstring(&[I(0), I(0), I(0), I(65), I(67), Op(14)]),
+        ),
+        (
+            "seac_accent_origin_97_stems",
+            charstring(&[I(50), I(0), I(0), I(65), I(66), Op(14)]),
+        ),
+        // Unknown operator + implicit endchar.
+        (
+            "unknown_and_implicit_end",
+            charstring(&[I(5), Op(2), I(10), Op(22)]),
+        ),
+    ];
+
+    for (name, cs_bytes) in &cases {
+        assert_decode_parity(name, cs_bytes, &ctx_cff);
+    }
+
+    // Check CFF2 blend / vsindex / unknown_operator / endchar ignored.
+    let store_bytes = item_variation_store(
+        1,
+        &[vec![(0, 0, 0)], vec![(0, 0x4000, 0x4000)]],
+        &[vec![0, 1]],
+    );
+    let store = ItemVariationStore::new(&store_bytes).unwrap();
+    let blend = FtBlend::new(Some(store), &[0x4000]);
+    let ctx_cff2 = Context {
+        version: Version::Cff2,
+        has_variations: true,
+        blend: &blend,
+        max_stack: 513,
+        ..ctx_cff
+    };
+    cases.clear();
+    let cff2_cases = [
+        (
+            "cff2_blend_valid",
+            charstring(&[I(10), I(4), I(6), I(1), Op(16), Op(22)]),
+        ),
+        (
+            "cff2_vsindex_out_of_range",
+            charstring(&[I(5), Op(15), I(10), I(4), I(6), I(1), Op(16)]),
+        ),
+        (
+            "cff2_vsindex_after_blend",
+            charstring(&[I(10), I(4), I(6), I(1), Op(16), I(0), Op(15)]),
+        ),
+        ("cff2_vsindex_type_mismatch", charstring(&[F(0), Op(15)])),
+        (
+            "cff2_blend_type_mismatch",
+            charstring(&[I(1), F(0x1_0000), Op(16)]),
+        ),
+        ("cff2_endchar_unknown", charstring(&[I(10), Op(22), Op(14)])),
+    ];
+    for (name, cs_bytes) in &cff2_cases {
+        assert_decode_parity(name, cs_bytes, &ctx_cff2);
+    }
+
+    // 2. Corpus comparison across testdata CFF/CFF2 fonts.
+    let root = std::env::var_os("SOFEL_TESTDATA").map_or_else(
+        || std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/testdata"),
+        std::path::PathBuf::from,
+    );
+    let explicit_paths = [
+        "harfbuzz/test/subset/data/fonts/SourceHanSans-Regular_subset.otf",
+        "harfbuzz/test/subset/data/fonts/NotoSerifMyanmar-Regular.otf",
+        "harfbuzz/test/subset/data/fonts/AdobeVFPrototype.otf",
+        "harfbuzz/test/subset/data/fonts/AdobeVFPrototype_vsindex.otf",
+        "harfbuzz/test/subset/data/fonts/SourceSansPro-Regular.otf",
+        "harfbuzz/test/subset/data/fonts/NotoSansJP-VF.subset.otf",
+        "harfbuzz/perf/fonts/NotoSansDuployan-Regular.otf",
+        "extra-fonts/fonts/source-serif.otf",
+        "extra-fonts/fonts/stix-math.otf",
+        "extra-fonts/fonts/color-cff.otf",
+    ];
+    let mut font_paths: Vec<std::path::PathBuf> =
+        explicit_paths.iter().map(|p| root.join(p)).collect();
+    for dir in [
+        "harfbuzz/test/subset/data/fonts",
+        "harfbuzz/test/api/fonts",
+        "harfbuzz/test/fuzzing/fonts",
+    ] {
+        if let Ok(entries) = std::fs::read_dir(root.join(dir)) {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("otf"))
+                    && !font_paths.contains(&p)
+                {
+                    font_paths.push(p);
+                }
+            }
+        }
+    }
+    font_paths.sort();
+
+    let mut checked_fonts = 0usize;
+    for path in &font_paths {
+        let Ok(bytes) = std::fs::read(path) else {
+            assert!(
+                std::env::var_os("SOFEL_REQUIRE_TESTDATA").is_none(),
+                "missing {}; run scripts/fetch-testdata.sh",
+                path.display()
+            );
+            continue;
+        };
+        let Ok(sfnt) = sofel_read::sfnt::Sfnt::new(&bytes) else {
+            continue;
+        };
+        let label = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("unknown");
+        if let Some(cff) = sfnt.table(sofel_read::cff::TAG) {
+            check_corpus_cff_table(label, cff, "CFF ");
+            checked_fonts += 1;
+        }
+        if let Some(cff2) = sfnt.table(sofel_read::cff::TAG2) {
+            check_corpus_cff_table(label, cff2, "CFF2");
+            checked_fonts += 1;
+        }
+    }
+    if root.exists() {
+        assert!(
+            checked_fonts > 0,
+            "expected CFF/CFF2 fonts under {}",
+            root.display()
+        );
+    }
+}

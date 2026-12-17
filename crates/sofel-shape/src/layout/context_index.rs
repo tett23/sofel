@@ -124,7 +124,7 @@ impl<'a> ContextCoverages<'a> {
         };
 
         for lookup_idx in gsub_indices {
-            let Some(accel) = gsub.lookups.get_mut(lookup_idx) else {
+            let Some(accel) = gsub.lookups.get_mut(lookup_idx).and_then(Option::as_mut) else {
                 continue;
             };
             for sub in &mut accel.subtables {
@@ -153,7 +153,7 @@ impl<'a> ContextCoverages<'a> {
         }
 
         for lookup_idx in gpos_indices {
-            let Some(accel) = gpos.lookups.get_mut(lookup_idx) else {
+            let Some(accel) = gpos.lookups.get_mut(lookup_idx).and_then(Option::as_mut) else {
                 continue;
             };
             for sub in &mut accel.subtables {

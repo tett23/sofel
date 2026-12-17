@@ -304,6 +304,50 @@ impl<'a> PreparedChainRules<'a> {
     }
 }
 
+/// Traverses `initial` lookups and their transitive `SequenceLookupRecord`
+/// closure within `0..count`, guarding against cycles with `visited`
+/// (shared between ADR 0242 and ADR 0252).
+pub(super) fn visit_reachable_lookups<S>(
+    count: usize,
+    initial: impl IntoIterator<Item = u16>,
+    visited: &mut VisitedLookups,
+    out: &mut Vec<usize>,
+    mut on_lookup: impl FnMut(usize, bool, &mut dyn FnMut(&S)),
+    nested_of: impl Fn(&S, &mut dyn FnMut(u16) -> bool),
+) {
+    out.clear();
+    if count == 0 {
+        return;
+    }
+    let mut iter = initial.into_iter().peekable();
+    if iter.peek().is_none() {
+        return;
+    }
+    visited.reset(count);
+    for raw in iter {
+        let idx = usize::from(raw);
+        if visited.insert(idx) {
+            out.push(idx);
+        }
+    }
+    let mut head = 0usize;
+    while let Some(&lookup_idx) = out.get(head) {
+        head = head.saturating_add(1);
+        let all_visited = visited.is_full();
+        on_lookup(lookup_idx, all_visited, &mut |table| {
+            if !visited.is_full() {
+                nested_of(table, &mut |target| {
+                    let idx = usize::from(target);
+                    if visited.insert(idx) {
+                        out.push(idx);
+                    }
+                    !visited.is_full()
+                });
+            }
+        });
+    }
+}
+
 pub(super) fn collect_reachable_lookups<S, I>(
     layout: &Table<'_, S, I>,
     initial: &[LookupMap],
@@ -316,39 +360,27 @@ pub(super) fn collect_reachable_lookups<S, I>(
         return;
     }
     let table_count = layout.lookup_count().min(layout.lookups.len());
-    visited.reset(table_count);
     let cap = table_count.min(64).max(initial.len());
     if out.capacity() < cap {
         out.reserve(cap.saturating_sub(out.capacity()));
     }
-    for map in initial {
-        let idx = usize::from(map.index);
-        if visited.insert(idx) {
-            out.push(idx);
-        }
-    }
-    let mut head = 0usize;
-    while let Some(&lookup_idx) = out.get(head) {
-        head = head.saturating_add(1);
-        if visited.is_full() {
-            break;
-        }
-        let Some(accel) = layout.lookup(lookup_idx) else {
-            continue;
-        };
-        for sub in &accel.subtables {
-            if visited.is_full() {
-                break;
+    visit_reachable_lookups(
+        table_count,
+        initial.iter().map(|m| m.index),
+        visited,
+        out,
+        |lookup_idx, all_visited, visit| {
+            if all_visited {
+                return;
             }
-            nested_of(&sub.table, &mut |target| {
-                let idx = usize::from(target);
-                if visited.insert(idx) {
-                    out.push(idx);
+            if let Some(accel) = layout.lookup(lookup_idx) {
+                for sub in &accel.subtables {
+                    visit(&sub.table);
                 }
-                !visited.is_full()
-            });
-        }
-    }
+            }
+        },
+        nested_of,
+    );
     out.sort_unstable();
 }
 
