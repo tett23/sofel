@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use sofel_font::Font;
 use sofel_font::read::GlyphId;
-use sofel_font::var::{AdvanceCache, Location, Variation};
+use sofel_font::var::{AdvanceCache, Location, StoreKind, Variation};
 use sofel_shape::{
     Direction, ResolvedProperties, Scale, Script, ShapePlan, SubFont, UnicodeBuffer, shape,
     shape_fallback, shape_with_subfont,
@@ -129,7 +129,7 @@ fn measure<T>(f: impl FnOnce() -> T) -> (T, usize, usize, usize) {
 fn adr0247_i3_empty_line_variable_font_skips_advance_cache() {
     let bytes = variable_font_bytes();
     let font = Font::new(&bytes, 0).unwrap();
-    let loc = Location::new(&font, None, &[Variation::parse("wght=500").unwrap()]);
+    let mut loc = Location::new(&font, None, &[Variation::parse("wght=500").unwrap()]);
     assert!(loc.hb_nonzero());
     let instance = font.instance(&loc);
     let scale = Scale::unscaled(&font);
@@ -230,14 +230,18 @@ fn adr0247_i3_empty_line_variable_font_skips_advance_cache() {
     );
     buf = fb_empty.into_unicode();
 
-    // 6. Long variable-font line after short/empty lines still allocates AdvanceCache once and matches advances.
+    // 6. Long variable-font line after short/empty lines allocates AdvanceCache once
+    //    (plus lazy HVAR scratch scalars on unprepared Locations under ADR 0248) and matches advances.
     let long_text = "afib".repeat(8); // 32 chars
     buf.push_utf8(long_text.as_bytes(), 0, None);
     let (long_glyphs, events, total_bytes, max_single) =
         measure(|| shape(instance, &scale, &plan, buf));
     let cache_size = core::mem::size_of::<AdvanceCache<'_, '_, '_, '_>>();
-    assert_eq!(events, 1, "expected only one AdvanceCache alloc");
-    assert_eq!(total_bytes, cache_size);
+    assert!(
+        (1..=3).contains(&events),
+        "expected only AdvanceCache (+ at most one lazy HVAR scratch entry) allocs, got {events}"
+    );
+    assert!(total_bytes >= cache_size);
     assert_eq!(max_single, cache_size);
     for (info, pos) in long_glyphs
         .glyph_infos()
@@ -247,6 +251,28 @@ fn adr0247_i3_empty_line_variable_font_skips_advance_cache() {
         assert_eq!(
             pos.x_advance,
             instance.advance(GlyphId(info.glyph)).cast_signed()
+        );
+    }
+    let mut buf = long_glyphs.into_unicode();
+
+    // 7. Once HVAR is prepared on Location (ADR 0248), a long line allocates only AdvanceCache.
+    loc.prepare_store(&font, StoreKind::Hvar);
+    let prepared_instance = font.instance(&loc);
+    let prepared_plan = ShapePlan::new(prepared_instance, props, &[]);
+    buf.push_utf8(long_text.as_bytes(), 0, None);
+    let (prep_glyphs, events, total_bytes, max_single) =
+        measure(|| shape(prepared_instance, &scale, &prepared_plan, buf));
+    assert_eq!(events, 1, "expected only one AdvanceCache alloc");
+    assert_eq!(total_bytes, cache_size);
+    assert_eq!(max_single, cache_size);
+    for (info, pos) in prep_glyphs
+        .glyph_infos()
+        .iter()
+        .zip(prep_glyphs.glyph_positions())
+    {
+        assert_eq!(
+            pos.x_advance,
+            prepared_instance.advance(GlyphId(info.glyph)).cast_signed()
         );
     }
 }

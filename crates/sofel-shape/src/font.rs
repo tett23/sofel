@@ -6,7 +6,7 @@
 
 use alloc::boxed::Box;
 
-use sofel_font::read::{GlyphId, device::Device};
+use sofel_font::read::{GlyphId, Tag, device::Device};
 use sofel_font::{
     GlyphExtents, GlyphScratch, HbScale,
     var::{AdvanceCache, Instance},
@@ -566,14 +566,16 @@ struct DeferredAdvanceCache<'f, 'a, 'l, 's> {
     cache: Option<Box<AdvanceCache<'f, 'a, 'l, 's>>>,
     queries: usize,
     min_glyphs: usize,
+    has_hvar: bool,
 }
 
 impl<'f, 'a, 'l, 's> DeferredAdvanceCache<'f, 'a, 'l, 's> {
-    fn new() -> Self {
+    fn new(font: &sofel_font::Font<'_>) -> Self {
         Self {
             cache: None,
             queries: 0,
             min_glyphs: 0,
+            has_hvar: font.table(Tag::new(b"HVAR")).is_some(),
         }
     }
 
@@ -597,6 +599,11 @@ impl<'f, 'a, 'l, 's> DeferredAdvanceCache<'f, 'a, 'l, 's> {
         if self.queries >= ADVANCE_CACHE_THRESHOLD || self.min_glyphs >= ADVANCE_CACHE_THRESHOLD {
             let cache = self.cache.insert(Box::new(AdvanceCache::new(*instance)));
             return cache.advance_with_scratch(glyph, scratch);
+        }
+        // Short lines drop `ShapeFont` before caching pays off; use `instance.advance` so
+        // unprepared `HVAR` locations evaluate on the fly without allocating `scratch.cache.hvar`.
+        if self.has_hvar {
+            return instance.advance(glyph);
         }
         instance.advance_with_scratch(glyph, scratch)
     }
@@ -662,7 +669,7 @@ impl<'f, 'a, 'l, 's> ShapeFont<'f, 'a, 'l, 's> {
             y_multf: i32_to_f32(scale.scale.y_scale()) / upem,
             extents,
             glyph_scratch: GlyphScratch::default(),
-            advance_cache: DeferredAdvanceCache::new(),
+            advance_cache: DeferredAdvanceCache::new(font),
             subfont,
         }
     }
