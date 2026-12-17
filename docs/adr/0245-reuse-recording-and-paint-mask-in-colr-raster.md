@@ -1,6 +1,6 @@
 # ADR 0245: ColorScratch に PaintMask と記録コマンド領域を保持し COLRv1 の再確保を省く
 
-Status: accepted-pending
+Status: accepted
 
 ## 文脈
 

@@ -437,11 +437,11 @@ fn layer_color(palette: Palette<'_>, cpal: Option<Cpal<'_>>, entry: u16) -> Colo
     color.unwrap_or(Color::new(0, 0, 0, 0))
 }
 
-/// The work memory of color rendering (ADR 0165): the remembered `COLR`
-/// version 1 check, the clip masks and group surfaces of COLRv1 paint,
-/// and the PNG and zlib buffers of `CBDT` and `sbix` images. Keep one
-/// per thread and pass it to [`render_color_with`] for every glyph; its
-/// contents never change the pixels.
+/// The work memory of color rendering (ADR 0165, ADR 0245): the remembered
+/// `COLR` version 1 check, the clip masks, `PaintMask`, recorded paint
+/// commands and group surfaces of COLRv1 paint, and the PNG and zlib buffers
+/// of `CBDT` and `sbix` images. Keep one per thread and pass it to
+/// [`render_color_with`] for every glyph; its contents never change the pixels.
 ///
 /// The `COLR` check is keyed by the table's address and length. Call
 /// [`ColorScratch::clear`] (or use a new value) before drawing from a
