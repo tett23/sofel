@@ -329,7 +329,8 @@ pub(crate) fn pos_coverage<'a>(s: &PosSubtable<'a>) -> Coverage<'a> {
 }
 
 /// A `GSUB` or `GPOS` table: its lists for planning and its lookups'
-/// accelerators.
+/// accelerators (`None` when a lookup is unselected/unbuilt under
+/// selective construction, ADR 0252).
 #[derive(Clone, Debug)]
 pub(crate) struct Table<'a, S, I = ()> {
     /// `has_data`: the table is there.
@@ -338,7 +339,7 @@ pub(crate) struct Table<'a, S, I = ()> {
     features: Option<FeatureList<'a>>,
     pub(crate) variations: Option<FeatureVariations<'a>>,
     lookup_count: usize,
-    pub(crate) lookups: Vec<LookupAccel<S, I>>,
+    pub(crate) lookups: Vec<Option<LookupAccel<S, I>>>,
 }
 
 #[allow(dead_code)] // Some items serve the shapers of ADR 0024.
@@ -354,6 +355,76 @@ impl<'a, S, I> Table<'a, S, I> {
         }
     }
 
+    fn build_lookup(
+        list: Option<LookupList<'a>>,
+        i: usize,
+        extension: u16,
+        subtable: &impl Fn(&sofel_font::read::layout::Lookup<'a>, usize) -> Option<(S, I)>,
+        coverage: &impl Fn(&S) -> Coverage<'a>,
+        reverse_type: Option<u16>,
+    ) -> LookupAccel<S, I> {
+        #[cfg(test)]
+        adr0209_tests::PREPARED_LOOKUPS.with(|count| {
+            count.set(count.get().saturating_add(1));
+        });
+        let lookup = list.and_then(|l| l.lookup(i).ok().flatten());
+        let Some(lookup) = lookup.filter(|l| l.extension_types_agree(extension)) else {
+            return LookupAccel {
+                props: 0,
+                reverse: false,
+                subtables: Vec::new(),
+                digest: Digest::default(),
+            };
+        };
+        let flag = u32::from(lookup.flag());
+        let props = match lookup.mark_filtering_set() {
+            Some(set) => flag.wrapping_add(u32::from(set) << 16),
+            None => flag,
+        };
+        let subtables: Vec<Sub<S, I>> = (0..lookup.num_subtables())
+            .filter_map(|k| subtable(&lookup, k))
+            .map(|(table, index)| {
+                let mut digest = Digest::default();
+                add_coverage(&mut digest, &coverage(&table));
+                Sub {
+                    table,
+                    digest,
+                    index,
+                    context: None,
+                }
+            })
+            .collect();
+        let mut digest = Digest::default();
+        for s in &subtables {
+            digest.union(&s.digest);
+        }
+        LookupAccel {
+            props,
+            reverse: reverse_type.is_some_and(|r| lookup.effective_type(extension) == r),
+            subtables,
+            digest,
+        }
+    }
+
+    fn for_planning(data: Option<&'a [u8]>) -> (Self, Option<LookupList<'a>>) {
+        let Some(t) = data.and_then(|d| LayoutTable::new(d).ok()) else {
+            return (Table::empty(), None);
+        };
+        let list: Option<LookupList<'a>> = t.lookup_list().ok().flatten();
+        let lookup_count = list.map_or(0, |l| l.len());
+        (
+            Table {
+                has_data: true,
+                scripts: t.script_list().ok().flatten(),
+                features: t.feature_list().ok().flatten(),
+                variations: t.feature_variations().ok().flatten(),
+                lookup_count,
+                lookups: Vec::new(),
+            },
+            list,
+        )
+    }
+
     fn new(
         data: Option<&'a [u8]>,
         extension: u16,
@@ -361,64 +432,94 @@ impl<'a, S, I> Table<'a, S, I> {
         coverage: impl Fn(&S) -> Coverage<'a>,
         reverse_type: Option<u16>,
     ) -> Self {
-        let Some(t) = data.and_then(|d| LayoutTable::new(d).ok()) else {
-            return Table::empty();
-        };
-        let list: Option<LookupList<'a>> = t.lookup_list().ok().flatten();
-        let lookup_count = list.map_or(0, |l| l.len());
-        let lookups = (0..lookup_count)
+        let (mut table, list) = Self::for_planning(data);
+        table.lookups = (0..table.lookup_count)
             .map(|i| {
-                #[cfg(test)]
-                adr0209_tests::PREPARED_LOOKUPS.with(|count| {
-                    count.set(count.get().saturating_add(1));
-                });
-                let lookup = list.and_then(|l| l.lookup(i).ok().flatten());
-                let Some(lookup) = lookup.filter(|l| l.extension_types_agree(extension)) else {
-                    return LookupAccel {
-                        props: 0,
-                        reverse: false,
-                        subtables: Vec::new(),
-                        digest: Digest::default(),
-                    };
-                };
-                let flag = u32::from(lookup.flag());
-                let props = match lookup.mark_filtering_set() {
-                    Some(set) => flag.wrapping_add(u32::from(set) << 16),
-                    None => flag,
-                };
-                let subtables: Vec<Sub<S, I>> = (0..lookup.num_subtables())
-                    .filter_map(|k| subtable(&lookup, k))
-                    .map(|(table, index)| {
-                        let mut digest = Digest::default();
-                        add_coverage(&mut digest, &coverage(&table));
-                        Sub {
-                            table,
-                            digest,
-                            index,
-                            context: None,
-                        }
-                    })
-                    .collect();
-                let mut digest = Digest::default();
-                for s in &subtables {
-                    digest.union(&s.digest);
-                }
-                LookupAccel {
-                    props,
-                    reverse: reverse_type.is_some_and(|r| lookup.effective_type(extension) == r),
-                    subtables,
-                    digest,
-                }
+                Some(Self::build_lookup(
+                    list,
+                    i,
+                    extension,
+                    &subtable,
+                    &coverage,
+                    reverse_type,
+                ))
             })
             .collect();
-        Table {
-            has_data: true,
-            scripts: t.script_list().ok().flatten(),
-            features: t.feature_list().ok().flatten(),
-            variations: t.feature_variations().ok().flatten(),
-            lookup_count,
-            lookups,
+        table
+    }
+
+    /// Builds `LookupAccel` and `Digest` only for lookups reachable from
+    /// `initial` and their transitive `SequenceLookupRecord` closure;
+    /// unreachable lookups remain `None` (ADR 0252).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn new_for_lookups(
+        data: Option<&'a [u8]>,
+        extension: u16,
+        subtable: impl Fn(&sofel_font::read::layout::Lookup<'a>, usize) -> Option<(S, I)>,
+        coverage: impl Fn(&S) -> Coverage<'a>,
+        reverse_type: Option<u16>,
+        initial: impl IntoIterator<Item = u16>,
+        nested_of: impl Fn(&S, &mut dyn FnMut(u16) -> bool),
+    ) -> Self {
+        let (mut table, list) = Self::for_planning(data);
+        table.prepare_lookups(
+            list,
+            extension,
+            subtable,
+            coverage,
+            reverse_type,
+            initial,
+            nested_of,
+        );
+        table
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn prepare_lookups(
+        &mut self,
+        list: Option<LookupList<'a>>,
+        extension: u16,
+        subtable: impl Fn(&sofel_font::read::layout::Lookup<'a>, usize) -> Option<(S, I)>,
+        coverage: impl Fn(&S) -> Coverage<'a>,
+        reverse_type: Option<u16>,
+        initial: impl IntoIterator<Item = u16>,
+        nested_of: impl Fn(&S, &mut dyn FnMut(u16) -> bool),
+    ) {
+        if self.lookup_count == 0 {
+            return;
         }
+        let mut visited = chain_rules::VisitedLookups::default();
+        let mut queue = Vec::new();
+        let lookups = &mut self.lookups;
+        let lookup_count = self.lookup_count;
+        chain_rules::visit_reachable_lookups(
+            lookup_count,
+            initial,
+            &mut visited,
+            &mut queue,
+            |lookup_idx, all_visited, visit| {
+                if lookups.is_empty() {
+                    lookups.resize_with(lookup_count, || None);
+                }
+                let accel = Self::build_lookup(
+                    list,
+                    lookup_idx,
+                    extension,
+                    &subtable,
+                    &coverage,
+                    reverse_type,
+                );
+                if !all_visited {
+                    for sub in &accel.subtables {
+                        visit(&sub.table);
+                    }
+                }
+                if let Some(slot) = lookups.get_mut(lookup_idx) {
+                    *slot = Some(accel);
+                }
+            },
+            nested_of,
+        );
     }
 
     /// `get_lookup_count`.
@@ -543,8 +644,14 @@ impl<'a, S, I> Table<'a, S, I> {
 
     /// The accelerator of lookup `index`.
     pub(crate) fn lookup(&self, index: usize) -> Option<&LookupAccel<S, I>> {
-        self.lookups.get(index)
+        self.lookups.get(index).and_then(Option::as_ref)
     }
+}
+
+/// The lookup lists retained between planning and selective accelerator build.
+pub(crate) struct PlanningLists<'a> {
+    gsub: Option<LookupList<'a>>,
+    gpos: Option<LookupList<'a>>,
 }
 
 /// The layout tables of a font.
@@ -582,6 +689,60 @@ impl<'a> Layout<'a> {
         }
     }
 
+    /// Reads the `GDEF`, script/feature/variation headers, and lookup list
+    /// views from pre-assessed [`ShapingTables`] without building any
+    /// `LookupAccel`s yet (root ADR 0244, root ADR 0252).
+    pub(crate) fn for_planning_with_tables(
+        font: &Font<'a>,
+        tables: ShapingTables<'a>,
+    ) -> (Layout<'a>, PlanningLists<'a>) {
+        let (gsub, gsub_list) = Table::for_planning(tables.gsub());
+        let (gpos, gpos_list) = Table::for_planning(tables.gpos());
+        (
+            Layout {
+                gdef: Gdef::from_table(font, tables.gdef()),
+                gsub,
+                gpos,
+                context_coverages: Default::default(),
+            },
+            PlanningLists {
+                gsub: gsub_list,
+                gpos: gpos_list,
+            },
+        )
+    }
+
+    /// Populates `LookupAccel` and `Digest` for lookups reachable from the
+    /// planned `GSUB` and (when applied) `GPOS` maps (ADR 0252).
+    pub(crate) fn prepare_selected_lookups(
+        &mut self,
+        lists: PlanningLists<'a>,
+        gsub_lookups: &[map::LookupMap],
+        gpos_lookups: Option<&[map::LookupMap]>,
+    ) {
+        self.gsub.prepare_lookups(
+            lists.gsub,
+            gsub_view::EXTENSION,
+            |l, i| gsub_view::subtable(l, i).ok().map(|table| (table, ())),
+            subst_coverage,
+            Some(gsub_view::REVERSE_CHAIN_SINGLE),
+            gsub_lookups.iter().map(|l| l.index),
+            chain_rules::gsub_nested,
+        );
+        if let Some(gpos_lookups) = gpos_lookups {
+            self.gpos.prepare_lookups(
+                lists.gpos,
+                gpos_view::EXTENSION,
+                pair_index::Index::read,
+                pos_coverage,
+                None,
+                gpos_lookups.iter().map(|l| l.index),
+                chain_rules::gpos_nested,
+            );
+            self.prepare_selected_gpos_indexes(gpos_lookups);
+        }
+    }
+
     pub(crate) fn prepare_selected_gpos_indexes(&mut self, lookups: &[map::LookupMap]) {
         let mut budget = pair_index::PLAN_BUDGET;
         self.prepare_gpos_indexes(lookups, &mut budget);
@@ -601,7 +762,12 @@ impl<'a> Layout<'a> {
 
     fn prepare_gpos_indexes(&mut self, lookups: &[map::LookupMap], budget: &mut usize) {
         for entry in lookups {
-            let Some(lookup) = self.gpos.lookups.get_mut(usize::from(entry.index)) else {
+            let Some(lookup) = self
+                .gpos
+                .lookups
+                .get_mut(usize::from(entry.index))
+                .and_then(Option::as_mut)
+            else {
                 continue;
             };
             for subtable in &mut lookup.subtables {
@@ -674,6 +840,47 @@ mod adr0209_tests {
         let plan = super::Layout::new(&font);
         assert_eq!(plan.gsub.lookup(0).map(|l| l.subtables.len()), Some(1));
         assert_eq!(PREPARED_LOOKUPS.get(), 1);
+    }
+
+    #[test]
+    fn adr0252_i4_i5_unselected_lookups_stay_none() {
+        #[rustfmt::skip]
+        let data = [
+            0, 1, 0, 0, 0, 1, 0, 16, 0, 0, 0, 0,
+            b'G', b'S', b'U', b'B', 0, 0, 0, 0, 0, 0, 0, 28, 0, 0, 0, 76,
+            // GSUB header: ScriptList=10, FeatureList=28, LookupList=30
+            0, 1, 0, 0, 0, 10, 0, 28, 0, 30,
+            // ScriptList: latn (18 bytes)
+            0, 1, b'l', b'a', b't', b'n', 0, 8,
+            0, 4, 0, 0, 0, 0, 0xFF, 0xFF, 0, 0,
+            // Empty FeatureList (2 bytes)
+            0, 0,
+            // LookupList: 2 lookups at offsets 6 and 26 (46 bytes)
+            0, 2, 0, 6, 0, 26,
+            // lookup 0: SingleSubst (20 bytes)
+            0, 1, 0, 0, 0, 1, 0, 8, 0, 1, 0, 6, 0, 1, 0, 1, 0, 1, 0, 1,
+            // lookup 1: SingleSubst (20 bytes)
+            0, 1, 0, 0, 0, 1, 0, 8, 0, 1, 0, 6, 0, 1, 0, 1, 0, 1, 0, 2,
+        ];
+        let font = Font::for_shaping(&data, 0).unwrap();
+        let gsub_data = font.shaping_table(super::gsub_view::TAG);
+        PREPARED_LOOKUPS.set(0);
+        let selective = super::Table::new_for_lookups(
+            gsub_data,
+            super::gsub_view::EXTENSION,
+            |l, i| {
+                super::gsub_view::subtable(l, i)
+                    .ok()
+                    .map(|table| (table, ()))
+            },
+            super::subst_coverage,
+            Some(super::gsub_view::REVERSE_CHAIN_SINGLE),
+            [1u16],
+            super::chain_rules::gsub_nested,
+        );
+        assert_eq!(PREPARED_LOOKUPS.get(), 1);
+        assert!(selective.lookup(0).is_none());
+        assert!(selective.lookup(1).is_some());
     }
 }
 
