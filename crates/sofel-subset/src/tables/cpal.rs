@@ -68,7 +68,9 @@ pub(crate) fn subset(
         return Ok(false);
     }
     let pop = retained.len();
-    let records = t.follow(t.u32(8));
+    // `colorRecordsArrayOffset` is non-nullable (`NNOffset32To` in HarfBuzz):
+    // offset 0 reads color records from the start of CPAL (root ADR 0234).
+    let records = t.at(t.u32(8) as usize);
     let num_records = usize::from(t.u16(6));
     let record = |i: usize| -> u32 {
         if i < num_records {
