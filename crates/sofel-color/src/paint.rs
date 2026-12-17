@@ -38,51 +38,67 @@ pub(crate) trait Sink<'a>: Painter {
     fn expanded_svg(&mut self, data: alloc::vec::Vec<u8>) -> bool;
 }
 
-/// Any [`Painter`], passing images on as they are.
-pub(crate) struct Direct<'p, P: ?Sized>(pub(crate) &'p mut P);
+/// Any [`Painter`], passing font-borrowed images through `on_image`.
+pub(crate) struct Direct<'p, P: ?Sized, F> {
+    pub(crate) painter: &'p mut P,
+    pub(crate) on_image: F,
+}
 
-impl<P: Painter + ?Sized> Painter for Direct<'_, P> {
-    fn push_transform(&mut self, t: Transform) {
-        self.0.push_transform(t);
-    }
-    fn pop_transform(&mut self) {
-        self.0.pop_transform();
-    }
-    fn push_clip_glyph(&mut self, glyph: u32) {
-        self.0.push_clip_glyph(glyph);
-    }
-    fn push_clip_rectangle(&mut self, r: Rect) {
-        self.0.push_clip_rectangle(r);
-    }
-    fn pop_clip(&mut self) {
-        self.0.pop_clip();
-    }
-    fn fill(&mut self, brush: &Brush<'_>) {
-        self.0.fill(brush);
-    }
-    fn fill_glyph(&mut self, glyph: u32, color: &Solid) {
-        self.0.fill_glyph(glyph, color);
-    }
-    fn image(&mut self, image: &Image<'_>) -> bool {
-        self.0.image(image)
-    }
-    fn push_group(&mut self, mode: CompositeMode) {
-        self.0.push_group(mode);
-    }
-    fn pop_group(&mut self, mode: CompositeMode) {
-        self.0.pop_group(mode);
-    }
-    fn color_glyph(&mut self, glyph: u32) -> bool {
-        self.0.color_glyph(glyph)
+fn forward_image<P: Painter + ?Sized>(painter: &mut P, image: Image<'_>) -> bool {
+    painter.image(&image)
+}
+
+pub(crate) fn direct<P: Painter + ?Sized>(
+    painter: &mut P,
+) -> Direct<'_, P, fn(&mut P, Image<'_>) -> bool> {
+    Direct {
+        painter,
+        on_image: forward_image::<P>,
     }
 }
 
-impl<'a, P: Painter + ?Sized> Sink<'a> for Direct<'_, P> {
+impl<P: Painter + ?Sized, F> Painter for Direct<'_, P, F> {
+    fn push_transform(&mut self, t: Transform) {
+        self.painter.push_transform(t);
+    }
+    fn pop_transform(&mut self) {
+        self.painter.pop_transform();
+    }
+    fn push_clip_glyph(&mut self, glyph: u32) {
+        self.painter.push_clip_glyph(glyph);
+    }
+    fn push_clip_rectangle(&mut self, r: Rect) {
+        self.painter.push_clip_rectangle(r);
+    }
+    fn pop_clip(&mut self) {
+        self.painter.pop_clip();
+    }
+    fn fill(&mut self, brush: &Brush<'_>) {
+        self.painter.fill(brush);
+    }
+    fn fill_glyph(&mut self, glyph: u32, color: &Solid) {
+        self.painter.fill_glyph(glyph, color);
+    }
+    fn image(&mut self, image: &Image<'_>) -> bool {
+        self.painter.image(image)
+    }
+    fn push_group(&mut self, mode: CompositeMode) {
+        self.painter.push_group(mode);
+    }
+    fn pop_group(&mut self, mode: CompositeMode) {
+        self.painter.pop_group(mode);
+    }
+    fn color_glyph(&mut self, glyph: u32) -> bool {
+        self.painter.color_glyph(glyph)
+    }
+}
+
+impl<'a, P: Painter + ?Sized, F: FnMut(&mut P, Image<'a>) -> bool> Sink<'a> for Direct<'_, P, F> {
     fn expanded_svg(&mut self, data: alloc::vec::Vec<u8>) -> bool {
-        self.0.image(&svg_image(&data))
+        self.painter.image(&svg_image(&data))
     }
     fn image_of(&mut self, image: Image<'a>) -> bool {
-        self.0.image(&image)
+        (self.on_image)(self.painter, image)
     }
 }
 

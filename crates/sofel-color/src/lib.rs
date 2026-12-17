@@ -54,12 +54,12 @@ mod record;
 mod v1;
 
 use sofel_outline::Outlines;
-use sofel_outline::font::geom::{GlyphExtents, Painter, Transform};
+use sofel_outline::font::geom::{GlyphExtents, Image, Painter, Transform};
 use sofel_outline::font::read::colr::FOREGROUND;
 use sofel_outline::font::{Font, HbScale};
 
 use crate::extents::{Extents, ExtentsPainter, ExtentsStacks};
-use crate::paint::{Direct, colr, paint_any, paint_colr_only, svg, svg_doc};
+use crate::paint::{Direct, colr, direct, paint_any, paint_colr_only, svg, svg_doc};
 
 pub use paint::Painted;
 pub use palette::{
@@ -122,7 +122,27 @@ pub fn paint<'f, 'a: 'f, 'l, 's: 'l>(
     scratch: &mut Scratch,
     painter: &mut impl Painter,
 ) -> Painted {
-    paint_any(font.into(), glyph, options, scratch, &mut Direct(painter))
+    paint_any(font.into(), glyph, options, scratch, &mut direct(painter))
+}
+
+/// Paints color glyph commands at `instance` into `painter`, passing any
+/// font-borrowed [`Image<'a>`] directly to `on_image` so callers can keep
+/// `'static` command buffers across glyphs (ADR 0245).
+pub fn paint_at_with_image<'a, P: Painter>(
+    instance: sofel_outline::font::var::Instance<'_, 'a, '_, '_>,
+    glyph: u32,
+    options: &PaintOptions<'a>,
+    scratch: &mut Scratch,
+    painter: &mut P,
+    on_image: impl FnMut(&mut P, Image<'a>) -> bool,
+) -> Painted {
+    paint_any(
+        instance,
+        glyph,
+        options,
+        scratch,
+        &mut Direct { painter, on_image },
+    )
 }
 
 /// [`paint`] into a [`Recording`], which keeps images (their data
@@ -439,7 +459,7 @@ fn colr_extents(
             glyph,
             &options,
             scratch,
-            &mut Direct(&mut painter),
+            &mut direct(&mut painter),
         );
         (painted, painter.extents())
     };

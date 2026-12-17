@@ -6,10 +6,14 @@
     clippy::arithmetic_side_effects
 )]
 use alloc::vec::Vec;
-use sofel_color::{PaintCommand, PaintOptions, Painted, Recording};
+use core::ops::Range;
+use sofel_color::{PaintOptions, Painted, RecordedBrush};
 use sofel_font::read::GlyphId;
 use sofel_geom::float::{atan2f, ceilf, floorf, sqrtf};
-use sofel_geom::{Brush, CompositeMode, Pen, PointF, Rect, Transform};
+use sofel_geom::{
+    Brush, ColorLine, ColorStop, CompositeMode, Extend, GlyphExtents, Image, ImageFormat, Painter,
+    Pen, PointF, Rect, Solid, Transform,
+};
 use sofel_outline::{HbOutlineCommand, Outlines, Scale, Scratch};
 use sofel_raster::{
     BgraImage, ColorGradient, MaskCells, PaintMask, composite_pixel, composite_span,
@@ -232,7 +236,7 @@ impl Clip {
             let [x0, y0, x1, y1] = clipped;
             return Some(Self::Rect(if x0 < x1 && y0 < y1 { clipped } else { EMPTY }));
         }
-        let mut mask = pool.pop().unwrap_or_default();
+        let mut mask = pop_buffer(pool, area.width.saturating_mul(area.rows));
         self.write_mask(&mut mask, area)?;
         intersect_rect(rect, transform, area.left, area.top, area.width, &mut mask);
         Some(Self::Mask(mask))
@@ -250,8 +254,228 @@ impl Clip {
     }
 }
 
+fn pop_buffer(pool: &mut Vec<Vec<u8>>, min_cap: usize) -> Vec<u8> {
+    if let Some(index) = pool.iter().rposition(|buf| buf.capacity() >= min_cap) {
+        pool.swap_remove(index)
+    } else {
+        pool.pop().unwrap_or_default()
+    }
+}
+
+#[derive(Clone, Debug)]
+enum StaticCommand {
+    PushTransform(Transform),
+    PopTransform,
+    PushClipGlyph(u32),
+    PushClipRectangle(Rect),
+    PopClip,
+    Fill(RecordedBrush),
+    FillGlyph(u32, Solid),
+    Image {
+        index: usize,
+        format: ImageFormat,
+        extents: Option<GlyphExtents>,
+    },
+    PushGroup,
+    PopGroup(CompositeMode),
+}
+
+/// `'static` command and gradient-stop buffer kept inside [`Work`] (ADR 0245).
+#[derive(Clone, Default, Debug)]
+struct CommandBuffer {
+    commands: Vec<StaticCommand>,
+    stops: Vec<ColorStop>,
+}
+
+impl CommandBuffer {
+    fn clear(&mut self) {
+        self.commands.clear();
+        self.stops.clear();
+    }
+
+    fn copy_stops(&mut self, line: &ColorLine<'_>) -> Range<usize> {
+        let start = self.stops.len();
+        self.stops.extend_from_slice(line.stops);
+        start..self.stops.len()
+    }
+
+    fn brush(&self, b: &RecordedBrush) -> Brush<'_> {
+        let line = |r: &Range<usize>, extend: Extend| ColorLine {
+            stops: self.stops.get(r.clone()).unwrap_or_default(),
+            extend,
+        };
+        match b {
+            RecordedBrush::Solid(s) => Brush::Solid(*s),
+            RecordedBrush::Linear {
+                stops,
+                extend,
+                p0,
+                p1,
+                p2,
+            } => Brush::Linear {
+                line: line(stops, *extend),
+                p0: *p0,
+                p1: *p1,
+                p2: *p2,
+            },
+            RecordedBrush::Radial {
+                stops,
+                extend,
+                c0,
+                r0,
+                c1,
+                r1,
+            } => Brush::Radial {
+                line: line(stops, *extend),
+                c0: *c0,
+                r0: *r0,
+                c1: *c1,
+                r1: *r1,
+            },
+            RecordedBrush::Sweep {
+                stops,
+                extend,
+                center,
+                start,
+                end,
+            } => Brush::Sweep {
+                line: line(stops, *extend),
+                center: *center,
+                start: *start,
+                end: *end,
+            },
+        }
+    }
+
+    fn first_image_extents(&self) -> Option<GlyphExtents> {
+        self.commands.iter().find_map(|cmd| match cmd {
+            StaticCommand::Image { extents, .. } => *extents,
+            _ => None,
+        })
+    }
+}
+
+/// Local lookup table for font-borrowed `Image<'a>` slices during one `draw` call.
+#[derive(Default)]
+struct ScopedImages<'a> {
+    first: Option<&'a [u8]>,
+    extra: Vec<&'a [u8]>,
+}
+
+impl<'a> ScopedImages<'a> {
+    fn push(&mut self, data: &'a [u8]) -> usize {
+        if self.first.is_none() {
+            self.first = Some(data);
+            0
+        } else {
+            let index = 1usize.saturating_add(self.extra.len());
+            self.extra.push(data);
+            index
+        }
+    }
+
+    fn get(&self, index: usize) -> Option<&'a [u8]> {
+        if index == 0 {
+            self.first
+        } else {
+            self.extra.get(index.checked_sub(1)?).copied()
+        }
+    }
+}
+
+struct ScopedRecorder<'w, 'a> {
+    buf: &'w mut CommandBuffer,
+    images: ScopedImages<'a>,
+}
+
+impl<'a> ScopedRecorder<'_, 'a> {
+    fn push_image(&mut self, image: Image<'a>) -> bool {
+        let index = self.images.push(image.data);
+        self.buf.commands.push(StaticCommand::Image {
+            index,
+            format: image.format,
+            extents: image.extents,
+        });
+        true
+    }
+}
+
+impl Painter for ScopedRecorder<'_, '_> {
+    fn push_transform(&mut self, t: Transform) {
+        self.buf.commands.push(StaticCommand::PushTransform(t));
+    }
+    fn pop_transform(&mut self) {
+        self.buf.commands.push(StaticCommand::PopTransform);
+    }
+    fn push_clip_glyph(&mut self, glyph: u32) {
+        self.buf.commands.push(StaticCommand::PushClipGlyph(glyph));
+    }
+    fn push_clip_rectangle(&mut self, r: Rect) {
+        self.buf.commands.push(StaticCommand::PushClipRectangle(r));
+    }
+    fn pop_clip(&mut self) {
+        self.buf.commands.push(StaticCommand::PopClip);
+    }
+    fn fill(&mut self, brush: &Brush<'_>) {
+        let recorded = match brush {
+            Brush::Solid(s) => RecordedBrush::Solid(*s),
+            Brush::Linear { line, p0, p1, p2 } => RecordedBrush::Linear {
+                stops: self.buf.copy_stops(line),
+                extend: line.extend,
+                p0: *p0,
+                p1: *p1,
+                p2: *p2,
+            },
+            Brush::Radial {
+                line,
+                c0,
+                r0,
+                c1,
+                r1,
+            } => RecordedBrush::Radial {
+                stops: self.buf.copy_stops(line),
+                extend: line.extend,
+                c0: *c0,
+                r0: *r0,
+                c1: *c1,
+                r1: *r1,
+            },
+            Brush::Sweep {
+                line,
+                center,
+                start,
+                end,
+            } => RecordedBrush::Sweep {
+                stops: self.buf.copy_stops(line),
+                extend: line.extend,
+                center: *center,
+                start: *start,
+                end: *end,
+            },
+        };
+        self.buf.commands.push(StaticCommand::Fill(recorded));
+    }
+    fn fill_glyph(&mut self, glyph: u32, color: &Solid) {
+        self.buf
+            .commands
+            .push(StaticCommand::FillGlyph(glyph, *color));
+    }
+    fn image(&mut self, image: &Image<'_>) -> bool {
+        // Expanded gzip SVGs only arrive so `paint_any` returns `Painted::Svg`
+        // rather than falling back to bitmap strikes; `draw` declines `Svg`.
+        matches!(image.format, ImageFormat::Svg { gzip: false })
+    }
+    fn push_group(&mut self, _mode: CompositeMode) {
+        self.buf.commands.push(StaticCommand::PushGroup);
+    }
+    fn pop_group(&mut self, mode: CompositeMode) {
+        self.buf.commands.push(StaticCommand::PopGroup(mode));
+    }
+}
+
 /// The reused buffers of [`render`]: the clip, transform and group
-/// stacks, spare masks and group surfaces, and the cells of glyph clips.
+/// stacks, spare masks and group surfaces, the cells and mask of glyph
+/// clips, and the `'static` recorded command buffer.
 #[derive(Clone, Default, Debug)]
 pub(crate) struct Work {
     clips: Vec<Clip>,
@@ -262,6 +486,8 @@ pub(crate) struct Work {
     #[cfg_attr(not(test), allow(dead_code))]
     spare: Vec<u8>,
     cells: MaskCells,
+    mask: PaintMask,
+    recording: CommandBuffer,
 }
 impl Work {
     /// Returns the buffers of the stacks to the spares.
@@ -273,6 +499,8 @@ impl Work {
             }));
         self.layers.append(&mut self.groups);
         self.matrices.clear();
+        self.mask.clear();
+        self.recording.clear();
     }
 }
 
@@ -440,20 +668,25 @@ fn draw(
     color: &mut ColorScratch,
     image: &mut BgraImage,
 ) -> Option<()> {
-    let mut rec = Recording::new();
-    let painted = sofel_color::paint_recording_at(
-        outlines.instance(),
-        glyph.0,
-        options,
-        &mut color.paint,
-        &mut rec,
-    );
+    color.work.recording.clear();
+    let (painted, images) = {
+        let mut recorder = ScopedRecorder {
+            buf: &mut color.work.recording,
+            images: ScopedImages::default(),
+        };
+        let painted = sofel_color::paint_at_with_image(
+            outlines.instance(),
+            glyph.0,
+            options,
+            &mut color.paint,
+            &mut recorder,
+            |rec, img| rec.push_image(img),
+        );
+        (painted, recorder.images)
+    };
     let ext = match painted {
         Painted::ColrV1 => sofel_color::glyph_extents(outlines, glyph.0, &mut color.paint)?,
-        Painted::Cbdt | Painted::Sbix => rec.commands().iter().find_map(|cmd| match cmd {
-            PaintCommand::Image(image) => image.extents,
-            _ => None,
-        })?,
+        Painted::Cbdt | Painted::Sbix => color.work.recording.first_image_extents()?,
         _ => return None,
     };
     let scale = f32::from(ppem) / f32::from(outlines.font().units_per_em());
@@ -495,24 +728,26 @@ fn draw(
         layers,
         spare: _,
         cells,
+        mask: paint_mask,
+        recording,
     } = work;
     clips.push(Clip::full(area));
     matrices.push(Transform::scale(scale, scale));
     // HarfBuzz hb-limits.hh: HB_BUDGET_RASTER_PIXELS and HB_BUDGET_RASTER_PAINT_PASSES.
     let mut budget = (1usize << 26).max(4 * n);
     let mut outline_budget = 1usize << 24;
-    for command in rec.commands() {
+    for command in &recording.commands {
         let t = *matrices.last()?;
         match command {
-            PaintCommand::Image(encoded) if encoded.format == sofel_geom::ImageFormat::Png => {
+            StaticCommand::Image {
+                index,
+                format,
+                extents,
+            } if *format == sofel_geom::ImageFormat::Png => {
+                let data = images.get(*index)?;
                 budget = budget.checked_sub(n)?;
-                sofel_png::decode_for_paint_into(
-                    encoded.data,
-                    budget.min(4096 * 4096),
-                    png,
-                    decoded,
-                )
-                .ok()?;
+                sofel_png::decode_for_paint_into(data, budget.min(4096 * 4096), png, decoded)
+                    .ok()?;
                 budget = budget.checked_sub(decoded.bgra.len() / 4)?;
                 let src = BgraImage {
                     width: decoded.width,
@@ -520,48 +755,45 @@ fn draw(
                     pixels: core::mem::take(&mut decoded.bgra),
                     ..Default::default()
                 };
-                let painted = encoded.extents.and_then(|extents| match clips.last()? {
+                let painted = extents.and_then(|extents| match clips.last()? {
                     Clip::Rect(rect) => image.paint_bitmap_rect(&src, extents, t, *rect),
                     Clip::Mask(mask) => image.paint_bitmap(&src, extents, t, mask),
                 });
                 decoded.bgra = src.pixels;
                 painted?;
             }
-            // Recording always declines the nested glyph callback. Its expanded
-            // paint operations immediately follow this notification in the stream.
-            PaintCommand::ColorGlyph(_) => {}
-            PaintCommand::PushTransform(other) => matrices.push(t.multiply(other)),
-            PaintCommand::PopTransform => {
+            StaticCommand::PushTransform(other) => matrices.push(t.multiply(other)),
+            StaticCommand::PopTransform => {
                 matrices.pop()?;
             }
-            PaintCommand::PopClip => {
+            StaticCommand::PopClip => {
                 if let Clip::Mask(mask) = clips.pop()? {
                     masks.push(mask);
                 }
             }
-            PaintCommand::PushClipRectangle(rect) => {
+            StaticCommand::PushClipRectangle(rect) => {
                 budget = budget.checked_sub(n)?;
                 let clip = clips.last()?.with_rect(*rect, t, area, masks)?;
                 clips.push(clip);
             }
-            PaintCommand::PushClipGlyph(id) | PaintCommand::FillGlyph(id, _) => {
+            StaticCommand::PushClipGlyph(id) | StaticCommand::FillGlyph(id, _) => {
                 budget = budget.checked_sub(n)?;
                 outlines.load(GlyphId(*id), Scale::Unscaled, scratch).ok()?;
-                let mut pen = PaintMask::new(t, outline_budget.min(1 << 20));
+                paint_mask.begin(t, outline_budget.min(1 << 20));
                 scratch
                     .hb_decompose(1., 1., |cmd| match cmd {
-                        HbOutlineCommand::MoveTo(p) => pen.move_to_float(p),
-                        HbOutlineCommand::LineTo(p) => pen.line_to_float(p),
-                        HbOutlineCommand::QuadTo(a, b) => pen.quad_to_float(a, b),
-                        HbOutlineCommand::CubicTo(a, b, c) => pen.cubic_to_float(a, b, c),
-                        HbOutlineCommand::Close => pen.close(),
+                        HbOutlineCommand::MoveTo(p) => paint_mask.move_to_float(p),
+                        HbOutlineCommand::LineTo(p) => paint_mask.line_to_float(p),
+                        HbOutlineCommand::QuadTo(a, b) => paint_mask.quad_to_float(a, b),
+                        HbOutlineCommand::CubicTo(a, b, c) => paint_mask.cubic_to_float(a, b, c),
+                        HbOutlineCommand::Close => paint_mask.close(),
                     })
                     .ok()?;
-                outline_budget = outline_budget.checked_sub(pen.work_used())?;
-                let mut mask = masks.pop().unwrap_or_default();
+                outline_budget = outline_budget.checked_sub(paint_mask.work_used())?;
+                let mut mask = pop_buffer(masks, n);
                 clips.last()?.write_mask(&mut mask, area)?;
-                pen.intersect(left, top, width, &mut mask, cells, &mut budget)?;
-                if let PaintCommand::FillGlyph(_, solid) = command {
+                paint_mask.intersect(left, top, width, &mut mask, cells, &mut budget)?;
+                if let StaticCommand::FillGlyph(_, solid) = command {
                     budget = budget.checked_sub(n)?;
                     fill_solid(&mut image.pixels, &mask, solid.color);
                     masks.push(mask);
@@ -569,14 +801,14 @@ fn draw(
                     clips.push(Clip::Mask(mask));
                 }
             }
-            PaintCommand::PushGroup(_) => {
+            StaticCommand::PushGroup => {
                 budget = budget.checked_sub(n)?;
-                let mut layer = layers.pop().unwrap_or_default();
+                let mut layer = pop_buffer(layers, n.checked_mul(4)?);
                 layer.clear();
                 layer.resize(n.checked_mul(4)?, 0);
                 groups.push(core::mem::replace(&mut image.pixels, layer));
             }
-            PaintCommand::PopGroup(mode) => {
+            StaticCommand::PopGroup(mode) => {
                 budget = budget.checked_sub(n)?;
                 let mut backdrop = groups.pop()?;
                 composite_span(
@@ -587,12 +819,12 @@ fn draw(
                 );
                 layers.push(core::mem::replace(&mut image.pixels, backdrop));
             }
-            PaintCommand::Fill(brush) => {
+            StaticCommand::Fill(brush) => {
                 budget = budget.checked_sub(n)?;
-                let brush = rec.brush(brush);
+                let brush = recording.brush(brush);
                 fill_brush(image, area, clips.last()?, t, &brush)?;
             }
-            _ => return None,
+            StaticCommand::Image { .. } => return None,
         }
     }
     Some(())
@@ -1223,6 +1455,102 @@ mod tests {
                     "image rect={rect:?} t={t:?}"
                 );
             }
+        }
+    }
+
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn adr0245_i4_scoped_images_replay_without_retaining_lifetime() {
+        let mut color = ColorScratch::default();
+
+        // Scope 1: record mixed commands including two `Image<'a>` slices with distinct
+        // local lifetimes into `color.work.recording`, then drop the local slices.
+        let (cap_cmds, ptr_cmds, cap_stops, ptr_stops) = {
+            let img_a = png_palette_4x4();
+            let img_b = b"<svg/>".to_vec();
+            let mut rec = ScopedRecorder {
+                buf: &mut color.work.recording,
+                images: ScopedImages::default(),
+            };
+            rec.push_transform(Transform::translate(2.0, 3.0));
+            rec.push_clip_rectangle(rect(0.0, 0.0, 4.0, 4.0));
+            assert!(rec.push_image(Image {
+                format: ImageFormat::Png,
+                data: &img_a,
+                width: 4,
+                height: 4,
+                slant: 0.0,
+                extents: Some(sofel_geom::GlyphExtents {
+                    x_bearing: 0,
+                    y_bearing: 4,
+                    width: 4,
+                    height: -4,
+                }),
+            }));
+            assert!(rec.push_image(Image {
+                format: ImageFormat::Svg { gzip: false },
+                data: &img_b,
+                width: 0,
+                height: 0,
+                slant: 0.0,
+                extents: None,
+            }));
+            let stops = [sofel_geom::ColorStop {
+                offset: 0.0,
+                color: Default::default(),
+            }];
+            rec.fill(&Brush::Linear {
+                line: ColorLine {
+                    stops: &stops,
+                    extend: Extend::Pad,
+                },
+                p0: PointF::new(0.0, 0.0),
+                p1: PointF::new(4.0, 0.0),
+                p2: PointF::new(0.0, 4.0),
+            });
+            rec.pop_clip();
+            rec.pop_transform();
+
+            assert_eq!(rec.images.get(0), Some(img_a.as_slice()));
+            assert_eq!(rec.images.get(1), Some(img_b.as_slice()));
+            assert_eq!(rec.images.get(2), None);
+            assert_eq!(rec.buf.commands.len(), 7);
+            assert_eq!(rec.buf.stops.len(), 1);
+            (
+                rec.buf.commands.capacity(),
+                rec.buf.commands.as_ptr(),
+                rec.buf.stops.capacity(),
+                rec.buf.stops.as_ptr(),
+            )
+        };
+
+        // Scope 2: local image slices from Scope 1 are dropped; `ColorScratch`
+        // keeps `'static` buffers and reuses their capacity cleanly.
+        color.work.recycle();
+        assert!(color.work.recording.commands.is_empty());
+        assert!(color.work.recording.stops.is_empty());
+        assert_eq!(color.work.recording.commands.capacity(), cap_cmds);
+        assert_eq!(color.work.recording.commands.as_ptr(), ptr_cmds);
+        assert_eq!(color.work.recording.stops.capacity(), cap_stops);
+        assert_eq!(color.work.recording.stops.as_ptr(), ptr_stops);
+
+        {
+            let img_c = [9u8, 8, 7, 6];
+            let mut rec = ScopedRecorder {
+                buf: &mut color.work.recording,
+                images: ScopedImages::default(),
+            };
+            assert!(rec.push_image(Image {
+                format: ImageFormat::Png,
+                data: &img_c,
+                width: 1,
+                height: 1,
+                slant: 0.0,
+                extents: None,
+            }));
+            assert_eq!(rec.images.get(0), Some(img_c.as_slice()));
+            assert_eq!(rec.images.get(1), None);
+            assert_eq!(rec.buf.commands.len(), 1);
         }
     }
 }

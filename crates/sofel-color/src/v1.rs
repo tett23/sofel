@@ -15,7 +15,7 @@ use sofel_outline::font::read::{F2Dot14, Fixed};
 use sofel_outline::font::var::{HbF32, Instance, StoreKind};
 
 use crate::Scratch;
-use crate::paint::{Direct, Sink};
+use crate::paint::{Sink, direct};
 use crate::palette::Colors;
 
 /// `HB_MAX_NESTING_LEVEL`.
@@ -552,7 +552,7 @@ pub(crate) fn paint<'a>(
             &mut s.bounded_glyphs,
             &mut s.bounded_layers,
             &mut s.stops,
-            &mut Direct(&mut b),
+            &mut direct(&mut b),
         );
         b.bounded
     };

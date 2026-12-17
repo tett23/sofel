@@ -22,6 +22,7 @@ fn fixed(v: f32) -> i64 {
         }) as i32,
     )
 }
+#[derive(Clone, Debug)]
 struct Edge {
     x: i64,
     y: i64,
@@ -36,6 +37,7 @@ struct Edge {
 pub struct MaskCells(Vec<(i64, i64)>);
 
 /// A glyph clip assembled from transformed, unscaled outline points.
+#[derive(Clone, Debug)]
 pub struct PaintMask {
     matrix: Transform,
     current: PointF,
@@ -44,6 +46,11 @@ pub struct PaintMask {
     work: usize,
     initial_work: usize,
     exhausted: bool,
+}
+impl Default for PaintMask {
+    fn default() -> Self {
+        Self::new(Transform::IDENTITY, 0)
+    }
 }
 impl PaintMask {
     /// Start a glyph with an explicit curve subdivision and edge budget.
@@ -57,6 +64,22 @@ impl PaintMask {
             initial_work: work,
             exhausted: false,
         }
+    }
+    /// Clears emitted edges and resets contour state while retaining the
+    /// edge buffer's allocated capacity (ADR 0245).
+    pub fn clear(&mut self) {
+        self.current = PointF::default();
+        self.start = PointF::default();
+        self.edges.clear();
+        self.work = self.initial_work;
+        self.exhausted = false;
+    }
+    /// Clears emitted edges and sets `matrix` and `work` for a new glyph
+    /// while retaining the edge buffer's allocated capacity (ADR 0245).
+    pub fn begin(&mut self, matrix: Transform, work: usize) {
+        self.matrix = matrix;
+        self.initial_work = work;
+        self.clear();
     }
     /// Number of emitted outline chords charged to the shared glyph budget.
     pub fn work_used(&self) -> usize {
@@ -256,5 +279,35 @@ impl Pen for PaintMask {
     fn close(&mut self) {
         self.edge(self.current, self.start);
         self.current = self.start;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn adr0245_i2_paint_mask_clear_retains_edges_capacity() {
+        let mut mask = PaintMask::new(Transform::IDENTITY, 1 << 16);
+        mask.move_to_float(PointF::new(0.0, 0.0));
+        mask.quad_to_float(PointF::new(20.0, 5.0), PointF::new(30.0, 40.0));
+        mask.line_to_float(PointF::new(0.0, 30.0));
+        mask.close();
+
+        let cap = mask.edges.capacity();
+        let ptr = mask.edges.as_ptr();
+        assert!(cap > 0 && !mask.edges.is_empty());
+
+        mask.clear();
+        assert!(mask.edges.is_empty());
+        assert_eq!(mask.edges.capacity(), cap);
+        assert_eq!(mask.edges.as_ptr(), ptr);
+        assert_eq!(mask.work_used(), 0);
+
+        mask.begin(Transform::scale(0.5, 0.5), 1 << 10);
+        assert!(mask.edges.is_empty());
+        assert_eq!(mask.edges.capacity(), cap);
+        assert_eq!(mask.edges.as_ptr(), ptr);
+        assert_eq!(mask.work_used(), 0);
     }
 }
