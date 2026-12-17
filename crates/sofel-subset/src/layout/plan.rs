@@ -623,7 +623,9 @@ pub(crate) fn closure_glyphs_lookups_features_prepared(
         let feature_tags: &[u32] = if let Some(pl) = prepared {
             &pl.feature_tags
         } else {
-            feature_tags_storage = (0..t.feature_count()).map(|i| t.feature_tag(i)).collect::<Vec<u32>>();
+            feature_tags_storage = (0..t.feature_count())
+                .map(|i| t.feature_tag(i))
+                .collect::<Vec<u32>>();
             &feature_tags_storage
         };
         let (features, removed_features) = filter_tags(feature_tags, layout_features);
@@ -631,10 +633,13 @@ pub(crate) fn closure_glyphs_lookups_features_prepared(
         let script_tags: &[u32] = if let Some(pl) = prepared {
             &pl.script_tags
         } else {
-            script_tags_storage = (0..t.script_count()).map(|i| t.script_tag(i)).collect::<Vec<u32>>();
+            script_tags_storage = (0..t.script_count())
+                .map(|i| t.script_tag(i))
+                .collect::<Vec<u32>>();
             &script_tags_storage
         };
-        let (scripts, removed_scripts) = filter_tags(script_tags, &FilterSet::Custom(layout_scripts.clone()));
+        let (scripts, removed_scripts) =
+            filter_tags(script_tags, &FilterSet::Custom(layout_scripts.clone()));
 
         let filter = removed_features.then(|| {
             let set: Vec<u32> = features.clone();

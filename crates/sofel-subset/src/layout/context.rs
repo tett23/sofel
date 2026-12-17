@@ -33,7 +33,11 @@ fn intersects_value(glyphs: &BitSet, v: u32, vals: Vals<'_>) -> bool {
 }
 
 /// `array_is_subset_of` over a zero-alloc [`UintSliceView`].
-pub(crate) fn all_intersect_view(glyphs: &BitSet, values: UintSliceView<'_>, vals: Vals<'_>) -> bool {
+pub(crate) fn all_intersect_view(
+    glyphs: &BitSet,
+    values: UintSliceView<'_>,
+    vals: Vals<'_>,
+) -> bool {
     values.iter().all(|v| intersects_value(glyphs, v, vals))
 }
 
@@ -279,11 +283,13 @@ impl<'a> UintSliceView<'a> {
         if index >= self.count {
             return None;
         }
-        Some(self.data.uint(
-            self.start
-                .saturating_add(index.saturating_mul(usize::from(self.width))),
-            self.width,
-        ))
+        Some(
+            self.data.uint(
+                self.start
+                    .saturating_add(index.saturating_mul(usize::from(self.width))),
+                self.width,
+            ),
+        )
     }
 
     pub fn first(self) -> Option<u32> {
@@ -477,7 +483,11 @@ pub(crate) fn chain_rule_view(d: D<'_>, width: u8) -> ChainRuleView<'_> {
 }
 
 /// Zero-allocation iterator following each offset after the 16-bit count at `count_at`.
-pub(crate) fn offset_views<'a>(d: D<'a>, count_at: usize, width: u8) -> impl Iterator<Item = D<'a>> + 'a {
+pub(crate) fn offset_views<'a>(
+    d: D<'a>,
+    count_at: usize,
+    width: u8,
+) -> impl Iterator<Item = D<'a>> + 'a {
     UintSliceView::new(
         d,
         count_at.saturating_add(2),
@@ -894,15 +904,7 @@ pub(crate) fn chain_closure(c: &mut Closure<'_>, st: D<'_>) {
             let vals = [Vals::Cov(st); 3];
             let input = ch.input.slice_from(1);
             if chain_all_intersect_view(&c.glyphs, ch.backtrack, input, ch.lookahead, vals) {
-                recurse_lookups(
-                    c,
-                    n32(ch.input.len()),
-                    input,
-                    ch.lookups,
-                    0,
-                    vals[1],
-                    None,
-                );
+                recurse_lookups(c, n32(ch.input.len()), input, ch.lookups, 0, vals[1], None);
             }
             if let Some(popped) = c.stack.pop() {
                 c.scratch.put_bitset(popped);
@@ -1073,7 +1075,13 @@ fn chain_intersects_opt(
                                     && s.active_slice_intersects(i2, r.lookahead)
                                     && s.active_slice_intersects(i0, r.backtrack)
                             }
-                            _ => chain_all_intersect_view(glyphs, r.backtrack, r.input, r.lookahead, vals),
+                            _ => chain_all_intersect_view(
+                                glyphs,
+                                r.backtrack,
+                                r.input,
+                                r.lookahead,
+                                vals,
+                            ),
                         }
                     })
             });
@@ -1374,10 +1382,10 @@ fn chain_rule_subset(
     match maps {
         None => {
             let gs = &s.p.layout.glyphset_gsub;
-            if !lists
-                .iter()
-                .all(|l| l.iter().all(|g| gs.has(g) && s.p.glyphs.new_gid(g).is_some()))
-            {
+            if !lists.iter().all(|l| {
+                l.iter()
+                    .all(|g| gs.has(g) && s.p.glyphs.new_gid(g).is_some())
+            }) {
                 return false;
             }
         }

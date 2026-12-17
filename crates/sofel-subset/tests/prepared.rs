@@ -295,7 +295,11 @@ fn charstring_accessors() {
 #[test]
 fn adr0257_i1_i4_i5_prepared_csr_dag_matches_unprepared_and_terminates() {
     // 1. Cyclic glyf composite glyphs (2 -> 3 -> 2) must terminate and match Plan::new.
-    let simple = simple_glyph(&[&[Pt::On(0, 0), Pt::On(50, 0), Pt::On(50, 50)]], false, &[]);
+    let simple = simple_glyph(
+        &[&[Pt::On(0, 0), Pt::On(50, 0), Pt::On(50, 50)]],
+        false,
+        &[],
+    );
     let comp2 = composite_glyph(&[comp(3, Args::Xy(0, 0))], [0, 0, 50, 50], false);
     let comp3 = composite_glyph(&[comp(2, Args::Xy(0, 0))], [0, 0, 50, 50], false);
     let mut glyf = Vec::new();

@@ -36,10 +36,9 @@ impl CsrGraph {
 
     pub fn neighbors(&self, u: u32) -> &[u32] {
         let u = u as usize;
-        let (Some(&start), Some(&end)) = (
-            self.offsets.get(u),
-            self.offsets.get(u.saturating_add(1)),
-        ) else {
+        let (Some(&start), Some(&end)) =
+            (self.offsets.get(u), self.offsets.get(u.saturating_add(1)))
+        else {
             return &[];
         };
         self.edges.get(start as usize..end as usize).unwrap_or(&[])
@@ -206,15 +205,18 @@ impl Prepared {
         cmap.collect_mapping_with(&mut unicodes, |cp, gid| pairs.push((cp, gid)));
 
         // Deduplicate preserving last (DMAP overrides base). Fast linear check when already strict ascending.
-        let strict_sorted = !has_dmap && pairs.windows(2).all(|w| {
-            w.first().map(|a| a.0) < w.get(1).map(|b| b.0)
-        });
+        let strict_sorted = !has_dmap
+            && pairs
+                .windows(2)
+                .all(|w| w.first().map(|a| a.0) < w.get(1).map(|b| b.0));
         if !strict_sorted && pairs.len() > 1 {
             pairs.sort_by_key(|&(cp, _)| cp);
             let mut out = 0usize;
             for i in 0..pairs.len() {
                 if let Some(&(cp, gid)) = pairs.get(i) {
-                    let same_next = pairs.get(i.saturating_add(1)).is_some_and(|&(ncp, _)| ncp == cp);
+                    let same_next = pairs
+                        .get(i.saturating_add(1))
+                        .is_some_and(|&(ncp, _)| ncp == cp);
                     if !same_next {
                         if let Some(slot) = pairs.get_mut(out) {
                             *slot = (cp, gid);
@@ -235,9 +237,10 @@ impl Prepared {
                 non_bmp_count = non_bmp_count.saturating_add(1);
             }
         }
-        let mut bmp_to_gid = max_bmp.map_or_else(Vec::new, |m| {
-            alloc::vec![INVALID; (m as usize).saturating_add(1)]
-        });
+        let mut bmp_to_gid = max_bmp.map_or_else(
+            Vec::new,
+            |m| alloc::vec![INVALID; (m as usize).saturating_add(1)],
+        );
         let mut non_bmp_to_gid = Vec::with_capacity(non_bmp_count);
         for &(cp, gid) in &pairs {
             if cp <= 0xFFFF {

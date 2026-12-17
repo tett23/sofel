@@ -185,7 +185,9 @@ impl Plan {
             }
         }
         let pending: &mut [(Tag, bool)] = if pending_heap.is_empty() {
-            let slice = pending_inline.get_mut(..pending_inline_len).unwrap_or(&mut []);
+            let slice = pending_inline
+                .get_mut(..pending_inline_len)
+                .unwrap_or(&mut []);
             slice.sort_unstable_by_key(|p| p.0.to_u32());
             let mut u = 0usize;
             for i in 0..slice.len() {
@@ -586,7 +588,9 @@ fn head_into(plan: &Plan, font: &Font<'_>, out: &mut Vec<u8>) -> Result<(), Subs
             (42, m.y_max),
         ] {
             let v = i16::try_from(v).map_err(|_| SubsetError::Failed { tag: t(b"head") })?;
-            if let Some(f) = out.get_mut(start.saturating_add(at)..start.saturating_add(at).saturating_add(2)) {
+            if let Some(f) =
+                out.get_mut(start.saturating_add(at)..start.saturating_add(at).saturating_add(2))
+            {
                 f.copy_from_slice(&v.to_be_bytes());
             }
         }

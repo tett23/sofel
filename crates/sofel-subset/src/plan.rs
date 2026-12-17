@@ -1552,7 +1552,15 @@ fn add_gid_and_children_csr(
         return ops;
     }
     for &child in edges.neighbors(gid) {
-        ops = add_gid_and_children_csr(edges, lens, child, keep, ops, budget, depth.saturating_add(1));
+        ops = add_gid_and_children_csr(
+            edges,
+            lens,
+            child,
+            keep,
+            ops,
+            budget,
+            depth.saturating_add(1),
+        );
     }
     ops
 }

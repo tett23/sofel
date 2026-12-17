@@ -140,7 +140,11 @@ fn layout_table(features: &[(&[u8; 4], &[u16])], lookups: &[(u16, Vec<u8>)]) -> 
     );
     link(
         Buf::new().u32(0x10000).u16(0).u16(0).u16(0).done(),
-        vec![(4, 2, script_list), (6, 2, feature_list), (8, 2, lookup_list)],
+        vec![
+            (4, 2, script_list),
+            (6, 2, feature_list),
+            (8, 2, lookup_list),
+        ],
     )
 }
 

@@ -153,12 +153,7 @@ impl<'a> Closure<'a> {
                     return;
                 };
                 let parent = self.stack.last().unwrap_or(&self.glyphs);
-                for (i, g) in sets
-                    .coverage()
-                    .glyphs_iter()
-                    .take(sets.count())
-                    .enumerate()
-                {
+                for (i, g) in sets.coverage().glyphs_iter().take(sets.count()).enumerate() {
                     if parent.has(g)
                         && let Some(seq) = sets.sequence(i)
                     {
@@ -171,12 +166,7 @@ impl<'a> Closure<'a> {
                     return;
                 };
                 let parent = self.stack.last().unwrap_or(&self.glyphs);
-                for (i, g) in sets
-                    .coverage()
-                    .glyphs_iter()
-                    .take(sets.count())
-                    .enumerate()
-                {
+                for (i, g) in sets.coverage().glyphs_iter().take(sets.count()).enumerate() {
                     if parent.has(g) {
                         for lig in super::data::ligatures(sets.set(i), sets.width) {
                             if ligature_intersects(lig, sets.width, &self.glyphs) {
@@ -379,7 +369,8 @@ fn lookup_intersects_with_scratch(
     glyphs: &BitSet,
     scratch: &mut ClosureScratch,
 ) -> bool {
-    subtables_iter(lookup, gsub).any(|(k, st)| subtable_intersects_opt(k, st, glyphs, Some(scratch)))
+    subtables_iter(lookup, gsub)
+        .any(|(k, st)| subtable_intersects_opt(k, st, glyphs, Some(scratch)))
 }
 
 /// `hb_ot_layout_lookups_substitute_closure`: grows `glyphs` by the
@@ -446,7 +437,8 @@ impl<'a> LookupClosure<'a, '_> {
         }
         self.visited.add(index);
         let lookup = self.table.lookup(index as usize);
-        if !lookup_intersects_with_scratch(lookup, self.table.gsub, self.glyphs, &mut self.scratch) {
+        if !lookup_intersects_with_scratch(lookup, self.table.gsub, self.glyphs, &mut self.scratch)
+        {
             self.inactive.add(index);
             return;
         }

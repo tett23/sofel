@@ -656,7 +656,12 @@ fn adr0257_i1_i6_reloc_cff_bank_matches_legacy_encode() {
     let no_calls = charstring(&[Cs::I(100), Cs::I(200), Cs::Op(21), Cs::Op(14)]);
     let empty_prog = charstring(&[Cs::Op(14)]);
 
-    let mut spec = Cff1Spec::new(vec![empty_prog.clone(), hinted_with_calls, no_calls, empty_prog]);
+    let mut spec = Cff1Spec::new(vec![
+        empty_prog.clone(),
+        hinted_with_calls,
+        no_calls,
+        empty_prog,
+    ]);
     spec.lsubrs = vec![charstring(&[Cs::I(5), Cs::I(5), Cs::Op(5), Cs::Op(11)])];
     spec.gsubrs = vec![charstring(&[Cs::I(3), Cs::I(4), Cs::Op(5), Cs::Op(11)])];
     let font_bytes = otf(4, cff1(&spec));

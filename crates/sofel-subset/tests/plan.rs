@@ -308,7 +308,11 @@ fn adr0257_i1_i7_table_arena_preserves_room_limits_and_sfnt_parity() {
     // Check room::fit 256x limit rejection on a tiny custom table that exceeds 256x source size.
     // A 0-byte glyf table is rejected as Malformed (consistent with ADR 0223).
     let mut bad_tables = sample_tables_with_glyf();
-    bad_tables.iter_mut().find(|(t, _)| *t == b"glyf").unwrap().1 = Vec::new();
+    bad_tables
+        .iter_mut()
+        .find(|(t, _)| *t == b"glyf")
+        .unwrap()
+        .1 = Vec::new();
     let bad_data = sfnt(&bad_tables);
     let bad_font = Font::new(&bad_data, 0).unwrap();
     assert!(matches!(

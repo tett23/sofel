@@ -341,11 +341,12 @@ impl BitSet {
             self.words.resize(last.saturating_add(1), 0);
         }
         let mut added = 0u64;
-        for (dst, (&wa, &wb)) in self
-            .words
-            .iter_mut()
-            .zip(a.words.iter().zip(b.words.iter()).take(last.saturating_add(1)))
-        {
+        for (dst, (&wa, &wb)) in self.words.iter_mut().zip(
+            a.words
+                .iter()
+                .zip(b.words.iter())
+                .take(last.saturating_add(1)),
+        ) {
             let m = wa & wb;
             if m == 0 {
                 continue;

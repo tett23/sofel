@@ -990,8 +990,7 @@ impl RelocCffBank {
             {
                 dst.copy_from_slice(src);
             }
-            bank.prefixes
-                .push((arr, u8::try_from(plen).unwrap_or(0)));
+            bank.prefixes.push((arr, u8::try_from(plen).unwrap_or(0)));
 
             let src = src_at(i);
             let mut prog_has_hints = false;
@@ -1019,7 +1018,10 @@ impl RelocCffBank {
                     prog_has_hints = true;
                     let mut span_off = 0usize;
                     while span_off < bytes.len() {
-                        let chunk = bytes.len().saturating_sub(span_off).min(usize::from(u16::MAX));
+                        let chunk = bytes
+                            .len()
+                            .saturating_sub(span_off)
+                            .min(usize::from(u16::MAX));
                         let chunk_u16 = u16::try_from(chunk).unwrap_or(u16::MAX);
                         bank.patches.push(RelocPatch {
                             ir_offset: ir_offset
@@ -1130,7 +1132,8 @@ impl RelocCffBank {
         let hint_dropped = self.hint_dropped.get(idx).copied().unwrap_or(false);
         let has_calls = self.has_calls.get(idx).copied().unwrap_or(false);
         let has_hints = self.has_hints.get(idx).copied().unwrap_or(false);
-        if !hinting && hint_dropped
+        if !hinting
+            && hint_dropped
             && let Some(&(ref arr, plen)) = self.prefixes.get(idx)
             && plen > 0
         {
@@ -1279,15 +1282,19 @@ pub(crate) fn prepare(font: &Font<'_>) -> Option<CffCache> {
     }
     gsubrs.iter_mut().for_each(Parsed::compact);
     lsubrs.iter_mut().flatten().for_each(Parsed::compact);
-    let charstrings_bank =
-        RelocCffBank::from_parsed(&charstrings, |g| acc.char_string(u32::try_from(g).unwrap_or(0)));
-    let gsubrs_bank =
-        RelocCffBank::from_parsed(&gsubrs, |i| acc.gsubrs.get(u32::try_from(i).unwrap_or(0)).unwrap_or(&[]));
+    let charstrings_bank = RelocCffBank::from_parsed(&charstrings, |g| {
+        acc.char_string(u32::try_from(g).unwrap_or(0))
+    });
+    let gsubrs_bank = RelocCffBank::from_parsed(&gsubrs, |i| {
+        acc.gsubrs.get(u32::try_from(i).unwrap_or(0)).unwrap_or(&[])
+    });
     let lsubrs_banks = (0..acc.fd_count)
         .zip(lsubrs.iter())
         .map(|(fd, ls)| {
             let src = acc.local_subrs(fd);
-            RelocCffBank::from_parsed(ls, |i| src.get(u32::try_from(i).unwrap_or(0)).unwrap_or(&[]))
+            RelocCffBank::from_parsed(ls, |i| {
+                src.get(u32::try_from(i).unwrap_or(0)).unwrap_or(&[])
+            })
         })
         .collect();
     Some(CffCache {
@@ -1441,7 +1448,15 @@ fn subset_subrs<'c>(plan: &'c Plan, acc: &Acc<'_>, tag: Tag) -> Result<Subrs<'c>
             ) else {
                 return Err(fail);
             };
-            collect_subr_refs(cs, gsubrs_sparse, ls, drop_hints, &mut globals, lc, &mut work);
+            collect_subr_refs(
+                cs,
+                gsubrs_sparse,
+                ls,
+                drop_hints,
+                &mut globals,
+                lc,
+                &mut work,
+            );
         }
         subrs.global_remap = closure_into_remap(globals);
         subrs.local_remaps = locals.into_iter().map(closure_into_remap).collect();
@@ -2504,20 +2519,14 @@ mod subr_limit_tests {
 
                 let g_bank = RelocCffBank::from_parsed(&gsubrs, |_| &[0, 0, 0, 0, 0]);
                 let l_bank = RelocCffBank::from_parsed(&lsubrs, |_| &[0, 0, 0, 0, 0]);
-                let r_bank = RelocCffBank::from_parsed(core::slice::from_ref(&root), |_| &[0, 0, 0, 0, 0]);
+                let r_bank =
+                    RelocCffBank::from_parsed(core::slice::from_ref(&root), |_| &[0, 0, 0, 0, 0]);
 
                 let mut got_g = SubrClosure::new(dense_slots);
                 let mut got_l = SubrClosure::new(if dense_slots == 0 { 0 } else { lsubrs.len() });
                 let mut work = Vec::new();
                 collect_subr_refs_reloc(
-                    &r_bank,
-                    0,
-                    &g_bank,
-                    &l_bank,
-                    drop_hints,
-                    &mut got_g,
-                    &mut got_l,
-                    &mut work,
+                    &r_bank, 0, &g_bank, &l_bank, drop_hints, &mut got_g, &mut got_l, &mut work,
                 );
 
                 let g_remap = closure_into_remap(got_g);

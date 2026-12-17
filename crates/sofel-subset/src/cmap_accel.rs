@@ -751,7 +751,8 @@ impl<'a> Accel<'a> {
 
     pub fn collect_mapping_with(&self, unicodes: &mut RangeSet, mut f: impl FnMut(u32, u32)) {
         if self.table.is_some() {
-            self.subtable.collect_mapping_with(unicodes, u32::MAX, &mut f);
+            self.subtable
+                .collect_mapping_with(unicodes, u32::MAX, &mut f);
         }
     }
 

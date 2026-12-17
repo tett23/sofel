@@ -117,10 +117,8 @@ fn hash_object(bytes: &[u8], links: &[Link]) -> u64 {
             Whence::Tail => 1u64,
             Whence::Absolute => 2u64,
         };
-        let packed = u64::from(l.width)
-            | (u64::from(l.signed) << 8)
-            | (w << 9)
-            | (u64::from(l.bias) << 16);
+        let packed =
+            u64::from(l.width) | (u64::from(l.signed) << 8) | (w << 9) | (u64::from(l.bias) << 16);
         mix(&mut h, packed);
         mix(&mut h, (u64::from(l.position) << 32) | u64::from(l.objidx));
     }
@@ -823,7 +821,9 @@ fn resolve_in_order_into(
                 Whence::Absolute => 0,
             };
             let to32 = |v: usize| u32::try_from(v).unwrap_or(u32::MAX);
-            let offset = to32(child).wrapping_sub(to32(base_off)).wrapping_sub(l.bias);
+            let offset = to32(child)
+                .wrapping_sub(to32(base_off))
+                .wrapping_sub(l.bias);
             let at = head.saturating_add(l.position as usize);
             overflow |= !write_offset(out_slice, at, l.width, l.signed, offset);
         }

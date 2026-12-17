@@ -2557,13 +2557,7 @@ fn adr0257_i1_i3_context_views_parity_and_short_circuit() {
         vec![(2, 2, coverage1(&[g('D')]))],
     );
     // ContextFormat1: glyph 1 ('A'), 2 inputs ('A', 'B'), triggers SingleSubst(B->C) at seq=1.
-    let rule_f1 = Buf::new()
-        .u16(2)
-        .u16(1)
-        .u16(g('B'))
-        .u16(1)
-        .u16(0)
-        .done();
+    let rule_f1 = Buf::new().u16(2).u16(1).u16(g('B')).u16(1).u16(0).done();
     let rset_f1 = link(Buf::new().u16(1).u16(0).done(), vec![(2, 2, rule_f1)]);
     let ctx_f1 = link(
         Buf::new().u16(1).u16(0).u16(1).u16(0).done(),

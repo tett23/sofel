@@ -483,7 +483,8 @@ impl PreparedLayout {
                                 3 | 6 => {
                                     let count = usize::from(st.u16(2));
                                     let cov_w = coverage_offset_width(st);
-                                    let covs = super::context::UintSliceView::new(st, 6, count, cov_w);
+                                    let covs =
+                                        super::context::UintSliceView::new(st, 6, count, cov_w);
                                     Some(Cov(st.follow(covs.first().unwrap_or(0))))
                                 }
                                 _ => None,
@@ -545,7 +546,9 @@ impl PreparedLayout {
                                 let e_start = n32(layout.single_multi_entries.len());
                                 for (idx, g) in cov.glyphs_iter().take(n).enumerate() {
                                     let p_start = n32(layout.single_multi_pool.len());
-                                    layout.single_multi_pool.push(sub.operand(idx.saturating_add(1)));
+                                    layout
+                                        .single_multi_pool
+                                        .push(sub.operand(idx.saturating_add(1)));
                                     layout
                                         .single_multi_entries
                                         .push((g, p_start..p_start.saturating_add(1)));
@@ -565,7 +568,9 @@ impl PreparedLayout {
                                 trigger.union(c);
                             }
                             let e_start = n32(layout.single_multi_entries.len());
-                            for (idx, g) in sets.coverage().glyphs_iter().take(sets.count()).enumerate() {
+                            for (idx, g) in
+                                sets.coverage().glyphs_iter().take(sets.count()).enumerate()
+                            {
                                 if let Some(seq) = sets.sequence(idx) {
                                     let p_start = n32(layout.single_multi_pool.len());
                                     layout.single_multi_pool.extend(seq);
@@ -585,7 +590,9 @@ impl PreparedLayout {
                             if let Some(c) = layout.coverages.get(cov_id as usize) {
                                 trigger.union(c);
                             }
-                            for (idx, g) in sets.coverage().glyphs_iter().take(sets.count()).enumerate() {
+                            for (idx, g) in
+                                sets.coverage().glyphs_iter().take(sets.count()).enumerate()
+                            {
                                 for lig in ligatures(sets.set(idx), sets.width) {
                                     let lig_glyph = lig.uint(0, sets.width);
                                     let c_start = n32(layout.ligature_components.len());
@@ -612,7 +619,8 @@ impl PreparedLayout {
                             }
                             let b_start = n32(layout.reverse_covs.len());
                             for bi in 0..usize::from(back.u16(0)) {
-                                let at = 2usize.saturating_add(bi.saturating_mul(usize::from(width)));
+                                let at =
+                                    2usize.saturating_add(bi.saturating_mul(usize::from(width)));
                                 let cid = cache.add_cov(
                                     t,
                                     Cov(st.follow(back.uint(at, width))),
@@ -623,7 +631,8 @@ impl PreparedLayout {
                             let b_end = n32(layout.reverse_covs.len());
                             let a_start = b_end;
                             for ai in 0..usize::from(ahead.u16(0)) {
-                                let at = 2usize.saturating_add(ai.saturating_mul(usize::from(width)));
+                                let at =
+                                    2usize.saturating_add(ai.saturating_mul(usize::from(width)));
                                 let cid = cache.add_cov(
                                     t,
                                     Cov(st.follow(ahead.uint(at, width))),
@@ -722,7 +731,8 @@ impl PreparedLayout {
                                 for pos in sec_start..layout.pair1_seconds.len() {
                                     let val = layout.pair1_seconds.get(pos).copied().unwrap_or(0);
                                     if prev != Some(val) {
-                                        if let Some(slot) = layout.pair1_seconds.get_mut(unique_len) {
+                                        if let Some(slot) = layout.pair1_seconds.get_mut(unique_len)
+                                        {
                                             *slot = val;
                                         }
                                         unique_len = unique_len.saturating_add(1);
@@ -730,9 +740,7 @@ impl PreparedLayout {
                                     }
                                 }
                                 layout.pair1_seconds.truncate(unique_len);
-                                layout
-                                    .pair1_sets
-                                    .push((g, n32(sec_start)..n32(unique_len)));
+                                layout.pair1_sets.push((g, n32(sec_start)..n32(unique_len)));
                             }
                             let set_end = n32(layout.pair1_sets.len());
                             layout.pair1_subtables.push(Pair1Subtable {
@@ -1147,19 +1155,22 @@ fn clause_all_intersect(
     clause: &ContextClause,
 ) -> bool {
     // Same short-circuit order as `chain_all_intersect_view`: input -> lookahead -> backtrack.
-    slice_intersects(layout, kind, glyphs, range_slice(&layout.clause_values, &clause.input_range))
-        && slice_intersects(
-            layout,
-            kind,
-            glyphs,
-            range_slice(&layout.clause_values, &clause.lookahead_range),
-        )
-        && slice_intersects(
-            layout,
-            kind,
-            glyphs,
-            range_slice(&layout.clause_values, &clause.backtrack_range),
-        )
+    slice_intersects(
+        layout,
+        kind,
+        glyphs,
+        range_slice(&layout.clause_values, &clause.input_range),
+    ) && slice_intersects(
+        layout,
+        kind,
+        glyphs,
+        range_slice(&layout.clause_values, &clause.lookahead_range),
+    ) && slice_intersects(
+        layout,
+        kind,
+        glyphs,
+        range_slice(&layout.clause_values, &clause.backtrack_range),
+    )
 }
 
 struct CompiledClosure<'a> {
@@ -1415,7 +1426,8 @@ impl<'a> CompiledClosure<'a> {
                         }
                         if clause.first_val != cached_first {
                             cached_first = clause.first_val;
-                            cached_hit = class_token_intersects(self.prep, self.parent(), cached_first);
+                            cached_hit =
+                                class_token_intersects(self.prep, self.parent(), cached_first);
                         }
                         if cached_hit
                             && clause_all_intersect(
@@ -1827,7 +1839,9 @@ impl CompiledLookupClosure<'_> {
                 let count = usize::from(st.u16(2));
                 let lookups = super::context::RecordSliceView::new(
                     st,
-                    6usize.saturating_add(count.saturating_mul(usize::from(coverage_offset_width(st)))),
+                    6usize.saturating_add(
+                        count.saturating_mul(usize::from(coverage_offset_width(st))),
+                    ),
                     usize::from(st.u16(4)),
                 );
                 for (_, idx) in lookups.iter() {
@@ -2000,7 +2014,8 @@ impl CompiledLookupClosure<'_> {
                         }
                         if clause.first_val != cached_first {
                             cached_first = clause.first_val;
-                            cached_hit = class_token_intersects(self.prep, self.glyphs, cached_first);
+                            cached_hit =
+                                class_token_intersects(self.prep, self.glyphs, cached_first);
                         }
                         if cached_hit
                             && clause_all_intersect(

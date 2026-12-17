@@ -64,7 +64,9 @@ pub fn build_sfnt_ordered(tables: &[(Tag, &[u8])], order: &[Tag]) -> Result<Vec<
         .windows(2)
         .find(|w| w.first().map(|a| a.tag) == w.get(1).map(|b| b.tag))
     {
-        return Err(WriteError::DuplicateTable(w.first().map_or(HEAD, |a| a.tag)));
+        return Err(WriteError::DuplicateTable(
+            w.first().map_or(HEAD, |a| a.tag),
+        ));
     }
     let count = u16::try_from(entries.len()).map_err(|_| WriteError::TooManyTables)?;
     if count == u16::MAX {
