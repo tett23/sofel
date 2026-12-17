@@ -337,9 +337,11 @@ fn gdef(
     s: &mut Serializer,
     _out: &mut Tables,
 ) -> Result<bool, SubsetError> {
+    use sofel_font::read::layout::sanitize::{Admission, assess};
+
     // HarfBuzz's sanitizer gives the empty blob, and `_hb_subset_table`
-    // fails the subset.
-    if !crate::layout::gdef::header_sanitizes(src) {
+    // fails the subset (root ADR 0236).
+    if assess(tag, Some(src)) != Admission::Accepted {
         return Err(SubsetError::Malformed { tag });
     }
     let mut c = Sub::new(p, s, false);

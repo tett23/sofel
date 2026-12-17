@@ -197,3 +197,106 @@ fn adr0059_i1_gdef_budget_charges_repeated_coverage_bytes() {
     assert!(admitted(&within));
     assert!(!admitted(&beyond));
 }
+
+#[test]
+fn adr0059_i1_gdef_unknown_subtable_formats_are_accepted() {
+    // Unknown ClassDef (format 5), Coverage (format 5), CaretValue (format 4),
+    // Device (format 4), and MarkGlyphSets (format 2) pass GDEF::sanitize.
+    let mut bytes = gdef(0x0001_0002);
+    let gcd_off = u16::try_from(bytes.len()).unwrap();
+    bytes.extend_from_slice(&Buf::new().u16(5).done());
+
+    let al_off = u16::try_from(bytes.len()).unwrap();
+    // AttachList: coverage offset 4 (format 5), attachPoint count 0.
+    bytes.extend_from_slice(&Buf::new().u16(4).u16(0).u16(5).done());
+
+    let lcl_off = u16::try_from(bytes.len()).unwrap();
+    // LigCaretList: coverage offset 6, ligGlyph count 1, ligGlyph[0] at 8.
+    bytes.extend_from_slice(&Buf::new().u16(6).u16(1).u16(8).done());
+    bytes.extend_from_slice(&Buf::new().u16(5).done()); // unknown coverage format 5 (2 bytes)
+    // LigGlyph: count 2, caret[0] at 6 (format 4), caret[1] at 8 (format 3 -> device format 4).
+    bytes.extend_from_slice(&Buf::new().u16(2).u16(6).u16(8).done());
+    bytes.extend_from_slice(&Buf::new().u16(4).done()); // CaretValue format 4
+    bytes.extend_from_slice(&Buf::new().u16(3).i16(0).u16(6).done()); // CaretValue format 3
+    bytes.extend_from_slice(&Buf::new().u16(0).u16(0).u16(4).done()); // Device format 4
+
+    let mgs_off = u16::try_from(bytes.len()).unwrap();
+    bytes.extend_from_slice(&Buf::new().u16(2).done()); // MarkGlyphSets format 2
+
+    bytes
+        .get_mut(4..6)
+        .unwrap()
+        .copy_from_slice(&gcd_off.to_be_bytes());
+    bytes
+        .get_mut(6..8)
+        .unwrap()
+        .copy_from_slice(&al_off.to_be_bytes());
+    bytes
+        .get_mut(8..10)
+        .unwrap()
+        .copy_from_slice(&lcl_off.to_be_bytes());
+    bytes
+        .get_mut(12..14)
+        .unwrap()
+        .copy_from_slice(&mgs_off.to_be_bytes());
+    assert!(admitted(&bytes));
+
+    // Truncated unknown format header (< 2 bytes) is rejected.
+    bytes.pop();
+    assert!(!admitted(&bytes));
+}
+
+#[test]
+fn adr0059_i1_gdef_v14_narrow_attach_coverage_charges_budget_before_array() {
+    // GDEF 1.4 where narrow attachList has a valid Coverage before a truncated
+    // attachPoint array (and attachList2 is valid). Combined with shared
+    // markGlyphSetsDef coverages, narrow attachList's Coverage pushes total ops
+    // past data.len() * 64, matching HarfBuzz's evaluation order.
+    let mut bytes = gdef(0x0001_0004);
+    let attach_off = u16::try_from(bytes.len()).unwrap();
+    // Narrow AttachList: coverage at +4, attachPointCount = 5000 (does not fit).
+    bytes.extend_from_slice(&Buf::new().u16(4).u16(5000).done());
+    // Coverage format 1 with 2000 glyphs -> 4000 record bytes (4004 bytes).
+    bytes.extend_from_slice(&Buf::new().u16(1).u16(2000).done());
+    for g in 0..2000u16 {
+        bytes.extend_from_slice(&g.to_be_bytes());
+    }
+    let attach2_off = u32::try_from(bytes.len()).unwrap();
+    // Wide AttachList2: null coverage, 0 attachPoints (valid).
+    bytes.extend_from_slice(&Buf::new().u16(0).u16(0).done());
+
+    let mgs_off = u32::try_from(bytes.len()).unwrap();
+    let count = 137usize;
+    let cov_rel = u32::try_from(4 + 4 * count).unwrap();
+    bytes.extend_from_slice(&Buf::new().u16(1).u16(u16::try_from(count).unwrap()).done());
+    for _ in 0..count {
+        bytes.extend_from_slice(&cov_rel.to_be_bytes());
+    }
+    bytes.extend_from_slice(&Buf::new().u16(1).u16(2000).done());
+    for g in 0..2000u16 {
+        bytes.extend_from_slice(&g.to_be_bytes());
+    }
+
+    bytes
+        .get_mut(6..8)
+        .unwrap()
+        .copy_from_slice(&attach_off.to_be_bytes());
+    bytes
+        .get_mut(22..26)
+        .unwrap()
+        .copy_from_slice(&attach2_off.to_be_bytes());
+    bytes
+        .get_mut(34..38)
+        .unwrap()
+        .copy_from_slice(&mgs_off.to_be_bytes());
+
+    assert_eq!(bytes.len(), 8606);
+    assert!(!admitted(&bytes));
+
+    // When narrow attachList has null coverage (0), total ops stay within budget.
+    bytes
+        .get_mut(attach_off as usize..attach_off as usize + 2)
+        .unwrap()
+        .copy_from_slice(&0u16.to_be_bytes());
+    assert!(admitted(&bytes));
+}
