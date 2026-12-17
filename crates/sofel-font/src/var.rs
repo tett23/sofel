@@ -3065,6 +3065,7 @@ pub struct StoreScalars<S> {
     regions: Vec<S>,
     all_zero: bool,
     active_cols: Vec<ActiveCol<S>>,
+    outer0_len: u32,
     outer_ranges: Vec<(u32, u32)>,
 }
 
@@ -3133,34 +3134,90 @@ impl<C: Copy + PartialEq, S: Copy + Default + PartialEq> StoreCacheEntry<C, S> {
         supplied: bool,
     ) -> &StoreScalars<S> {
         if self.key.update_if_miss(font, table_bytes, supplied, coords) {
-            self.scalars = StoreScalars::from_store::<A>(store, coords, supplied);
+            self.scalars = StoreScalars::from_store_active_only::<A>(store, coords, supplied);
         }
         &self.scalars
     }
 }
 
 impl<S: Copy + Default + PartialEq> StoreScalars<S> {
-    /// Evaluate every region with `A` and keep scalars in region-number order.
-    pub fn from_store<A: Arith<Scalar = S>>(
+    fn from_store_active_only<A: Arith<Scalar = S>>(
         store: &ItemVariationStore<'_>,
         coords: &[A::Coord],
         coords_supplied: bool,
     ) -> Self {
-        let regions: Vec<S> = (0..store.region_count())
-            .map(|index| region_scalar::<A>(store.region(index), coords, coords_supplied))
-            .collect();
-        let all_zero = regions.iter().all(|value| *value == S::default());
+        let region_count = usize::from(store.region_count());
+        if region_count > 32 {
+            return Self::from_store::<A>(store, coords, coords_supplied);
+        }
+        let mut stack_regions = [S::default(); 32];
+        let mut all_zero = true;
+        if let Some(dst) = stack_regions.get_mut(..region_count) {
+            for (index, slot) in dst.iter_mut().enumerate() {
+                let s = region_scalar::<A>(
+                    store.region(u16::try_from(index).unwrap_or(u16::MAX)),
+                    coords,
+                    coords_supplied,
+                );
+                if s != S::default() {
+                    all_zero = false;
+                }
+                *slot = s;
+            }
+        }
         if all_zero {
             return Self {
-                regions,
+                regions: Vec::new(),
                 all_zero: true,
                 active_cols: Vec::new(),
+                outer0_len: 0,
                 outer_ranges: Vec::new(),
             };
         }
+        let (active_cols, outer0_len, outer_ranges) =
+            Self::build_active(stack_regions.get(..region_count).unwrap_or(&[]), store);
+        Self {
+            regions: Vec::new(),
+            all_zero: false,
+            active_cols,
+            outer0_len,
+            outer_ranges,
+        }
+    }
+
+    fn build_active(
+        region_slice: &[S],
+        store: &ItemVariationStore<'_>,
+    ) -> (Vec<ActiveCol<S>>, u32, Vec<(u32, u32)>) {
         let data_count = store.data_count();
-        let mut active_cols = Vec::new();
-        let mut outer_ranges = Vec::with_capacity(usize::from(data_count));
+        let mut active_count = 0usize;
+        for outer in 0..data_count {
+            if let Some(data) = store.item_data(outer)
+                && data.row_layout().is_some()
+            {
+                let count = data.region_index_count();
+                for col in 0..count {
+                    let Some(region) = data.region_index(usize::from(col)) else {
+                        break;
+                    };
+                    if region_slice
+                        .get(usize::from(region))
+                        .copied()
+                        .unwrap_or_default()
+                        != S::default()
+                    {
+                        active_count = active_count.saturating_add(1);
+                    }
+                }
+            }
+        }
+        let mut active_cols = Vec::with_capacity(active_count);
+        let mut outer0_len = 0u32;
+        let mut outer_ranges = if data_count > 1 {
+            Vec::with_capacity(usize::from(data_count))
+        } else {
+            Vec::new()
+        };
         for outer in 0..data_count {
             let start = u32::try_from(active_cols.len()).unwrap_or(u32::MAX);
             if let Some(data) = store.item_data(outer)
@@ -3176,7 +3233,7 @@ impl<S: Copy + Default + PartialEq> StoreScalars<S> {
                     let Some(region) = data.region_index(usize::from(col)) else {
                         break;
                     };
-                    let scalar = regions
+                    let scalar = region_slice
                         .get(usize::from(region))
                         .copied()
                         .unwrap_or_default();
@@ -3200,12 +3257,42 @@ impl<S: Copy + Default + PartialEq> StoreScalars<S> {
                 }
             }
             let end = u32::try_from(active_cols.len()).unwrap_or(u32::MAX);
-            outer_ranges.push((start, end));
+            if data_count <= 1 {
+                if outer == 0 {
+                    outer0_len = end;
+                }
+            } else {
+                outer_ranges.push((start, end));
+            }
         }
+        (active_cols, outer0_len, outer_ranges)
+    }
+
+    /// Evaluate every region with `A` and keep scalars in region-number order.
+    pub fn from_store<A: Arith<Scalar = S>>(
+        store: &ItemVariationStore<'_>,
+        coords: &[A::Coord],
+        coords_supplied: bool,
+    ) -> Self {
+        let regions: Vec<S> = (0..store.region_count())
+            .map(|index| region_scalar::<A>(store.region(index), coords, coords_supplied))
+            .collect();
+        let all_zero = regions.iter().all(|value| *value == S::default());
+        if all_zero {
+            return Self {
+                regions,
+                all_zero: true,
+                active_cols: Vec::new(),
+                outer0_len: 0,
+                outer_ranges: Vec::new(),
+            };
+        }
+        let (active_cols, outer0_len, outer_ranges) = Self::build_active(&regions, store);
         Self {
             regions,
             all_zero: false,
             active_cols,
+            outer0_len,
             outer_ranges,
         }
     }
@@ -3319,8 +3406,17 @@ fn item_delta_from_prepared<A: Arith>(
     let Some(row) = data.row(inner) else {
         return zero;
     };
-    let Some(&(start, end)) = scalars.outer_ranges.get(usize::from(outer)) else {
-        return zero;
+    let (start, end) = if scalars.outer_ranges.is_empty() {
+        if outer == 0 {
+            (0u32, scalars.outer0_len)
+        } else {
+            return zero;
+        }
+    } else {
+        let Some(&range) = scalars.outer_ranges.get(usize::from(outer)) else {
+            return zero;
+        };
+        range
     };
     let (Ok(start), Ok(end)) = (usize::try_from(start), usize::try_from(end)) else {
         return zero;
