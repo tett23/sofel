@@ -196,3 +196,57 @@ fn columns_outside_the_box() {
         }
     }
 }
+
+#[test]
+fn adr0251_i1_i2_overlap_matches_reference_at_band_splits() {
+    // Self-intersecting shapes, steep diagonals, fine spikes, negative coordinates,
+    // and rectangles across 63/64/65/800 widths.
+    let self_intersecting: Shape = |r| {
+        polygon(r, &[(0, 0), (4000, 6000), (4000, 0), (0, 6000)]);
+        polygon(r, &[(-200, 1000), (4200, 3200), (1800, 6200)]);
+    };
+    let steep_and_spikes: Shape = |r| {
+        // Vertical, horizontal, single-subscanline, and micro spikes.
+        polygon(r, &[(10, -50), (14, 6200), (26, 6200), (22, -50)]);
+        polygon(r, &[(50, 128), (3200, 132), (3200, 138), (50, 134)]);
+        polygon(r, &[(500, 500), (503, 500), (501, 505)]);
+        r.move_to(p(100, 100));
+        r.quad_to(p(4500, 200), p(5000, 5800));
+        r.cubic_to(p(3000, 6100), p(-300, 5900), p(-100, 400));
+        r.line_to(p(100, 100));
+        r.close();
+    };
+    let shapes: Vec<(&str, Box<dyn Fn(&mut dyn Pen)>)> = vec![
+        ("self-intersecting", Box::new(self_intersecting)),
+        ("steep-and-spikes", Box::new(steep_and_spikes)),
+        ("width-1", Box::new(|r| rect(r, 0, 0, 64, 64 * 96))),
+        ("width-63", Box::new(|r| rect(r, 0, 0, 63 * 64, 64 * 96))),
+        ("width-64", Box::new(|r| rect(r, 0, 0, 64 * 64, 64 * 96))),
+        ("width-65", Box::new(|r| rect(r, 0, 0, 65 * 64, 64 * 96))),
+        ("width-800", Box::new(|r| rect(r, 0, 0, 800 * 64, 64 * 12))),
+    ];
+
+    for capacity in [64usize, 8192] {
+        let mut trial = Rasterizer::with_band_cells(capacity);
+        let mut ref_r = Rasterizer::with_band_cells(capacity);
+        ref_r.set_reference_sweep(true);
+        for (name, shape) in &shapes {
+            for fill in [FillRule::NonZero, FillRule::EvenOdd] {
+                for overlap in [false, true] {
+                    let o = options(fill, overlap);
+                    trial.clear();
+                    shape(&mut trial);
+                    let got = trial.render(o).unwrap();
+                    ref_r.clear();
+                    shape(&mut ref_r);
+                    let want = ref_r.render(o).unwrap();
+                    assert_eq!(
+                        (got.left, got.top, got.width, got.rows, got.pixels),
+                        (want.left, want.top, want.width, want.rows, want.pixels),
+                        "{name} cap={capacity} {fill:?} overlap={overlap}"
+                    );
+                }
+            }
+        }
+    }
+}
