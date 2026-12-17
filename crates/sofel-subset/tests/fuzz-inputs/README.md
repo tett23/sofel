@@ -123,3 +123,11 @@ glyf の記録の長さは 0 で、loca は 2 個の 0 である。
 元の入力の Base64 は 1 KB を越えるので、このファイルを入力の記録とする。
 glyf の記録の長さは 0 で、loca は 3 個の 0 である。
 `tests/adr0223.rs` と `fuzz-hb/tests/adr0223.rs` が、`adr0223-fuzz-zero-length-glyf.bin` と同じく使う（[root ADR 0223](../../../../docs/adr/0223-reject-zero-length-glyf-in-subset.md)）。
+
+## adr0236-fuzz-gdef-subtable.bin
+
+定期の fuzz の `subset` の対象が見つけた 3 件の同じ失敗のうち、実行 49307932960 の入力（`crash-a56606ecc2bea8d87b690df4cbf5581d59f87029`、227 バイト）から、先頭の 6 バイトの設定（`d3 97 98 b4 b4 b4`）を除いた 221 バイトのフォントである。
+このフォントの GDEF は長さ 200 バイトで、`LigCaretList` と `MarkAttachClassDef` のオフセットが表の外を指し、`AttachList` の `attachPointCount`（21333）と `Coverage` の件数が表に収まらない。
+HarfBuzz 15.1.0 の `GDEF::sanitize` はこの GDEF を拒み、`hb-subset` はこのフォントのサブセット化に失敗する。
+`tests/adr0236.rs` が、サブセット化が GDEF の `Malformed` を返すことを確かめるのに使う（[root ADR 0236](../../../../docs/adr/0236-sanitize-gdef-subtables-in-subset.md)）。
+`fuzz/tests/adr0236.rs` は、元の入力の全体を `check_subset` に通す。

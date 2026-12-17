@@ -149,26 +149,49 @@ pub(crate) fn retained_variation_indices(
 }
 
 fn attach_list(s: &mut Sub<'_, '_>, al: D<'_>) -> bool {
+    if al.u16(0) != 0 && al.off16(0).is_null() {
+        s.malformed();
+        return false;
+    }
     let cov = Cov(al.off16(0));
+    let n = usize::from(al.u16(2));
+    if al.0.len() < 4usize.saturating_add(n.saturating_mul(2)) {
+        s.malformed();
+        return false;
+    }
     let cov_at = s.s.u16(0);
     let count_at = s.s.u16(0);
-    let n = usize::from(al.u16(2));
     let mut new_cov = Vec::new();
     for (i, g) in cov.glyphs().into_iter().take(n).enumerate() {
         if !s.in_gsub(g) {
             continue;
         }
-        let p = al.off16(4usize.saturating_add(i.saturating_mul(2)));
-        if p.is_null() {
+        let off_at = 4usize.saturating_add(i.saturating_mul(2));
+        let off = al.u16(off_at);
+        if off == 0 {
             continue;
+        }
+        let p = al.off16(off_at);
+        if p.is_null() {
+            s.malformed();
+            return false;
         }
         if s.offset_append(2, |s| {
             let m = usize::from(p.u16(0));
-            s.s.extend(p.slice(0, 2usize.saturating_add(m.saturating_mul(2))));
+            let Some(bytes) = 2usize
+                .checked_add(m.saturating_mul(2))
+                .and_then(|len| p.0.get(..len))
+            else {
+                s.malformed();
+                return false;
+            };
+            s.s.extend(bytes);
             true
         }) {
             s.bump_u16(count_at, 1);
             new_cov.push(s.map(g));
+        } else if s.malformed {
+            return false;
         }
     }
     s.serialize_serialize(cov_at, 2, |s| s.coverage(&new_cov));
@@ -253,7 +276,9 @@ fn caret_value(s: &mut Sub<'_, '_>, c: D<'_>, remap: &BTreeMap<u32, u32>) -> boo
                 }
             })
         }
-        _ => false,
+        // Matches HarfBuzz's `CaretValue::dispatch` (`hb_subset_context_t::default_return_value` = true),
+        // which links a null offset for an unknown CaretValue format.
+        _ => true,
     }
 }
 
@@ -343,21 +368,6 @@ fn mark_glyph_sets(s: &mut Sub<'_, '_>, m: D<'_>) -> bool {
 }
 
 /// `GDEF::subset` into the root object.
-/// Whether HarfBuzz's sanitizer can accept the table's header
-/// (`GDEF::sanitize`): version 1.x and a header of `GDEF::get_size`
-/// bytes. The subtables are not checked here.
-pub(crate) fn header_sanitizes(gdef: &[u8]) -> bool {
-    let version = D(gdef).u32(0);
-    let size = match version {
-        v if v >> 16 != 1 => return false,
-        0x0001_0000..=0x0001_0001 => 12,
-        0x0001_0002 => 14,
-        0x0001_0003 => 18,
-        _ => 38,
-    };
-    gdef.len() >= size
-}
-
 pub(crate) fn subset(s: &mut Sub<'_, '_>, gdef: &[u8]) -> bool {
     let d = D(gdef);
     let version = d.u32(0);
@@ -461,4 +471,66 @@ pub(crate) fn subset(s: &mut Sub<'_, '_>, gdef: &[u8]) -> bool {
         lig_caret_list(s, lcl, width == 4, remap)
     });
     glyph_classes || attach || carets || mark_attach || sets || subset_varstore
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use crate::{Input, Plan, SetKind};
+    use sofel_font::Font;
+    use sofel_write::{Serializer, build_sfnt};
+
+    fn minimal_plan() -> Plan {
+        let mut head = [0u8; 54];
+        head[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+        head[12..16].copy_from_slice(&0x5F0F_3CF5u32.to_be_bytes());
+        head[18..20].copy_from_slice(&1000u16.to_be_bytes());
+        let maxp = [0x00, 0x00, 0x50, 0x00, 0x00, 0x04];
+        let sfnt = build_sfnt(&[(Tag::new(b"head"), &head), (Tag::new(b"maxp"), &maxp)]).unwrap();
+        let font = Font::new(&sfnt, 0).unwrap();
+        let input = Input::new().map_set(SetKind::Glyphs, |s| s.add_range(0, 2));
+        Plan::new(&font, &input).unwrap()
+    }
+
+    #[test]
+    fn adr0236_i1_attach_list_rejects_truncated_point_and_oob_offset() {
+        let plan = minimal_plan();
+
+        // AttachList: coverage at 6 (glyph 1), 1 attachPoint at 12;
+        // AttachPoint claims 3 contour points (8 bytes) but only 2 bytes exist.
+        let truncated_point = [
+            0, 6, // coverageOffset = 6
+            0, 1, // glyphCount = 1
+            0, 12, // attachPointOffsets[0] = 12
+            0, 1, 0, 1, 0, 1, // Coverage format 1: 1 glyph (glyph 1)
+            0, 3, // AttachPoint: pointCount = 3, no point indices follow
+        ];
+        let mut s = Serializer::new();
+        let mut c = Sub::new(&plan, &mut s, false);
+        assert!(!attach_list(&mut c, D(&truncated_point)));
+        assert_eq!(
+            c.finish(Tag::new(b"GDEF"), false),
+            Err(SubsetError::Malformed {
+                tag: Tag::new(b"GDEF")
+            })
+        );
+
+        // AttachList with non-zero out-of-bounds AttachPoint offset.
+        let oob_point = [
+            0, 6, // coverageOffset = 6
+            0, 1, // glyphCount = 1
+            0, 100, // attachPointOffsets[0] = 100 (OOB)
+            0, 1, 0, 1, 0, 1, // Coverage format 1: 1 glyph (glyph 1)
+        ];
+        let mut s = Serializer::new();
+        let mut c = Sub::new(&plan, &mut s, false);
+        assert!(!attach_list(&mut c, D(&oob_point)));
+        assert_eq!(
+            c.finish(Tag::new(b"GDEF"), false),
+            Err(SubsetError::Malformed {
+                tag: Tag::new(b"GDEF")
+            })
+        );
+    }
 }

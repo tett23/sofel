@@ -36,13 +36,17 @@ fn attachment_points(data: &[u8], budget: &mut Budget) -> bool {
 }
 
 fn attach_list(data: &[u8], budget: &mut Budget) -> bool {
+    let Some(coverage_offset) = be::u16_at(data, 0) else {
+        return false;
+    };
+    if !target(data, u32::from(coverage_offset), |d| coverage(d, budget)) {
+        return false;
+    }
     let Ok((_, records)) = counted(data, 2, 2, 2) else {
         return false;
     };
     let count = records.len() / 2;
-    target(data, u32::from(be::u16_at(data, 0).unwrap_or(0)), |d| {
-        coverage(d, budget)
-    }) && budget.take(records.len())
+    budget.take(records.len())
         && offsets(data, 4, count, 2).is_some_and(|mut items| {
             items.all(|off| target(data, off, |d| attachment_points(d, budget)))
         })
@@ -80,15 +84,17 @@ fn lig_glyph(data: &[u8], budget: &mut Budget) -> bool {
 
 fn lig_caret_list(data: &[u8], wide: bool, budget: &mut Budget) -> bool {
     let (count_at, width, first) = if wide { (4, 3, 7) } else { (2, 2, 4) };
+    let Some(coverage_offset) = uint(data, 0, if wide { 4 } else { 2 }) else {
+        return false;
+    };
+    if !target(data, coverage_offset, |d| coverage(d, budget)) {
+        return false;
+    }
     let Ok((_, records)) = counted(data, count_at, width, width) else {
         return false;
     };
     let count = records.len().checked_div(width).unwrap_or(0);
-    let Some(coverage_offset) = uint(data, 0, if wide { 4 } else { 2 }) else {
-        return false;
-    };
-    target(data, coverage_offset, |d| coverage(d, budget))
-        && budget.take(records.len())
+    budget.take(records.len())
         && offsets(data, first, count, width)
             .is_some_and(|mut items| items.all(|off| target(data, off, |d| lig_glyph(d, budget))))
 }
@@ -180,27 +186,6 @@ fn variation_store(data: &[u8], budget: &mut Budget) -> bool {
         .is_some_and(|mut items| items.all(|off| target(data, off, |d| var_data(d, budget))))
 }
 
-fn reference(
-    data: &[u8],
-    narrow: usize,
-    wide: usize,
-    version: u32,
-    mut check: impl FnMut(&[u8]) -> bool,
-) -> bool {
-    let narrow_offset = u32::from(be::u16_at(data, narrow).unwrap_or(0));
-    let narrow_ok = target(data, narrow_offset, &mut check);
-    let wide_offset = if version >= VERSION_1_4 {
-        be::u32_at(data, wide).unwrap_or(0)
-    } else {
-        0
-    };
-    if wide_offset != 0 {
-        target(data, wide_offset, &mut check)
-    } else {
-        narrow_ok
-    }
-}
-
 /// Whether HarfBuzz can use this GDEF table during shaping.
 pub(super) fn assess(data: &[u8]) -> bool {
     let Ok(header) = Gdef::new(data) else {
@@ -220,25 +205,36 @@ pub(super) fn assess(data: &[u8]) -> bool {
     if !budget.take(header_bytes) {
         return false;
     }
-    let glyph_class_def_ok = reference(data, 4, 18, version, |d| class_bytes(d, &mut budget));
-    let attach_list_ok = reference(data, 6, 22, version, |d| attach_list(d, &mut budget));
-    let narrow_lig = target(data, u32::from(be::u16_at(data, 8).unwrap_or(0)), |d| {
-        lig_caret_list(d, false, &mut budget)
-    });
-    let wide_offset = if version >= VERSION_1_4 {
-        be::u32_at(data, 26).unwrap_or(0)
-    } else {
-        0
+    let narrow = |field: usize, check: &mut dyn FnMut(&[u8]) -> bool| {
+        let offset = u32::from(be::u16_at(data, field).unwrap_or(0));
+        target(data, offset, check)
     };
-    let lig_caret_list_ok = if wide_offset != 0 {
-        target(data, wide_offset, |d| lig_caret_list(d, true, &mut budget))
-    } else {
-        narrow_lig
-    };
-    let mark_attach_class_def_ok =
-        reference(data, 10, 30, version, |d| class_bytes(d, &mut budget));
-    let mark_sets_ok =
-        version < VERSION_1_2 || reference(data, 12, 34, version, |d| mark_sets(d, &mut budget));
+    let mut glyph_class_def_ok = narrow(4, &mut |d| class_bytes(d, &mut budget));
+    let mut attach_list_ok = narrow(6, &mut |d| attach_list(d, &mut budget));
+    let mut lig_caret_list_ok = narrow(8, &mut |d| lig_caret_list(d, false, &mut budget));
+    let mut mark_attach_class_def_ok = narrow(10, &mut |d| class_bytes(d, &mut budget));
+    let mut mark_sets_ok = version < VERSION_1_2 || narrow(12, &mut |d| mark_sets(d, &mut budget));
+    if version >= VERSION_1_4 {
+        let wide = |field: usize, current: &mut bool, check: &mut dyn FnMut(&[u8]) -> bool| {
+            let offset = be::u32_at(data, field).unwrap_or(0);
+            if offset != 0 {
+                *current = target(data, offset, check);
+            }
+        };
+        wide(18, &mut glyph_class_def_ok, &mut |d| {
+            class_bytes(d, &mut budget)
+        });
+        wide(22, &mut attach_list_ok, &mut |d| {
+            attach_list(d, &mut budget)
+        });
+        wide(26, &mut lig_caret_list_ok, &mut |d| {
+            lig_caret_list(d, true, &mut budget)
+        });
+        wide(30, &mut mark_attach_class_def_ok, &mut |d| {
+            class_bytes(d, &mut budget)
+        });
+        wide(34, &mut mark_sets_ok, &mut |d| mark_sets(d, &mut budget));
+    }
     glyph_class_def_ok
         && attach_list_ok
         && lig_caret_list_ok
