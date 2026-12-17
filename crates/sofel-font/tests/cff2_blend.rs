@@ -8,7 +8,7 @@ mod build;
 use build::{Cff2Spec, cff2, dict, item_variation_store, otto_font};
 use sofel_font::read::cff::FtBlend;
 use sofel_font::read::cff::dict::BlendWeights;
-use sofel_font::var::{BlendError, Ft, HbF64, Location};
+use sofel_font::var::{BlendError, Ft, HbF64, Location, StoreKind};
 use sofel_font::{Cff, Font};
 use std::borrow::Cow;
 
@@ -141,7 +141,8 @@ fn adr0030_i3_cff2_region_cache_requires_same_source() {
     let store = item_variation_store(1, &[vec![(0, 0x4000, 0x4000)]], &[vec![0]]);
     let bytes = font_with_store(Some(store));
     let font = Font::new(&bytes, 0).unwrap();
-    let location = Location::from_design(&font, &[1.0]);
+    let mut location = Location::from_design(&font, &[1.0]);
+    location.prepare_store(&font, StoreKind::Cff2);
     let cff = Cff::new(&font).unwrap();
     let data = cff.variation_store().unwrap();
     let same_instance = font.instance(&location);

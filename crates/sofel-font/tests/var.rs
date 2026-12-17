@@ -5,12 +5,16 @@
 #[path = "../../sofel-read/tests/support/build.rs"]
 mod build;
 
-use build::{Buf, name, sample_tables, sample_tables_with_glyf, sfnt, utf16be};
-use sofel_font::Font;
-use sofel_font::read::{Fixed, GlyphId};
+use build::{
+    Buf, Cff2Spec, base11, cff2, item_variation_store, name, otto_font, sample_tables,
+    sample_tables_with_glyf, sfnt, simple_axis, utf16be,
+};
+use sofel_font::read::cff::dict::BlendWeights;
+use sofel_font::read::{Fixed, GlyphId, Tag};
 use sofel_font::var::{
     AdvanceCache, Ft, FtLocationError, HbF32, HbF64, Location, StoreKind, VarError, Variation,
 };
+use sofel_font::{Font, FtAdvanceScratch, GlyphScratch};
 
 #[test]
 fn adr0027_zero_normalized_coordinates_disable_ft_gvar_blending() {
@@ -1383,4 +1387,556 @@ fn adr0030_i3_foreign_faces_recompute_shared_gvar_scalars() {
         );
         assert_eq!(ft.map(|p| p.x), expected.map(|x| i32::from(x) << 16));
     }
+}
+
+fn adr0248_fvar_two_axes() -> Vec<u8> {
+    let mut b = Buf::new()
+        .u32(0x0001_0000)
+        .u16(16)
+        .u16(2)
+        .u16(2)
+        .u16(20)
+        .u16(1)
+        .u16(8);
+    for (tag, min, def, max) in [
+        (b"wght", 100 << 16, 400 << 16, 900 << 16),
+        (b"wdth", 75 << 16, 100 << 16, 125 << 16),
+    ] {
+        b = b.tag(tag).i32(min).i32(def).i32(max).u16(0).u16(256);
+    }
+    b.u16(257).u16(0).i32(600 << 16).i32(110 << 16).done()
+}
+
+#[allow(clippy::arithmetic_side_effects, clippy::cast_sign_loss)]
+fn adr0248_rich_store(delta_scale: i16) -> Vec<u8> {
+    // 3 regions: axis0 positive, peak==0 (MVAR special case), and invalid for FT (start > peak).
+    let header = 8 + 4 * 2;
+    let region_list = 4 + 3 * 2 * 6;
+    let data0_at = header + region_list;
+    let data1_at = data0_at + 6 + 6 + 4;
+    Buf::new()
+        .u16(1)
+        .u32(header as u32)
+        .u16(2)
+        .u32(data0_at as u32)
+        .u32(data1_at as u32)
+        // VarRegionList: axisCount=2, regionCount=3
+        .u16(2)
+        .u16(3)
+        // Region 0: [(0, 0x4000, 0x4000), (0, 0x2000, 0x4000)]
+        .i16(0)
+        .i16(0x4000)
+        .i16(0x4000)
+        .i16(0)
+        .i16(0x2000)
+        .i16(0x4000)
+        // Region 1: [(0, 0, 0), (0, 0, 0)] (all-zero peak: nonzero for supplied 0!)
+        .i16(0)
+        .i16(0)
+        .i16(0)
+        .i16(0)
+        .i16(0)
+        .i16(0)
+        // Region 2: [(-1, 0x2000, 0x4000), (0, 0, 0)] (invalid FT start/end sign -> FT peak=0)
+        .i16(-1)
+        .i16(0x2000)
+        .i16(0x4000)
+        .i16(0)
+        .i16(0)
+        .i16(0)
+        // ItemVariationData 0: 1 item, 3 regionIndices [0, 1, 2], 16-bit deltas
+        .u16(1)
+        .u16(3)
+        .u16(3)
+        .u16(0)
+        .u16(1)
+        .u16(2)
+        .i16(20 * delta_scale)
+        .i16(7 * delta_scale)
+        .i16(11 * delta_scale)
+        // ItemVariationData 1: 1 item, 1 regionIndex [0], 16-bit delta
+        .u16(1)
+        .u16(1)
+        .u16(1)
+        .u16(0)
+        .i16(15 * delta_scale)
+        .done()
+}
+
+#[allow(
+    clippy::arithmetic_side_effects,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::indexing_slicing
+)]
+fn adr0248_glyf_font(delta_scale: i16) -> Vec<u8> {
+    let store = adr0248_rich_store(delta_scale);
+    let hvar = Buf::new()
+        .u32(0x0001_0000)
+        .u32(20)
+        .u32(0)
+        .u32(0)
+        .u32(0)
+        .bytes(&store)
+        .done();
+    let vvar = Buf::new()
+        .u32(0x0001_0000)
+        .u32(24)
+        .u32(0)
+        .u32(0)
+        .u32(0)
+        .u32(0)
+        .bytes(&store)
+        .done();
+    let mvar = Buf::new()
+        .u32(0x0001_0000)
+        .u16(0)
+        .u16(8)
+        .u16(2)
+        .u16(28)
+        .tag(b"hasc")
+        .u16(0)
+        .u16(0)
+        .tag(b"hdsc")
+        .u16(1)
+        .u16(0)
+        .bytes(&store)
+        .done();
+    let gdef = Buf::new()
+        .u32(0x0001_0003)
+        .u16(0)
+        .u16(0)
+        .u16(0)
+        .u16(0)
+        .u16(0)
+        .u32(16)
+        .bytes(&store)
+        .done();
+    let mut base_horiz = simple_axis(b"latn", &[(*b"romn", 0)]);
+    base_horiz.scripts.as_mut().unwrap()[0]
+        .1
+        .as_mut()
+        .unwrap()
+        .values
+        .as_mut()
+        .unwrap()
+        .1[0] = Some(build::Coord::F3(
+        10,
+        Some(Buf::new().u16(0).u16(0).u16(0x8000).done()),
+    ));
+    let base = base11(Some(&base_horiz), None, Some(&store));
+    // gvar with 2 shared tuples (axisCount=2) and 1 glyph with 2 tuples:
+    // tuple 0 uses shared tuple 0; tuple 1 uses embedded peak + intermediate tuple.
+    let gvar = Buf::new()
+        .u32(0x0001_0000)
+        .u16(2)
+        .u16(2)
+        .u32(24)
+        .u16(1)
+        .u16(0)
+        .u32(32)
+        .u16(0)
+        .u16(26)
+        // shared tuple 0: (0x4000, 0x2000)
+        .i16(0x4000)
+        .i16(0x2000)
+        // shared tuple 1: (-0x4000, 0)
+        .i16(-0x4000)
+        .i16(0)
+        // glyph 0: 2 tuples, data at 4 + 4 + 16 = 24
+        .u16(2)
+        .u16(24)
+        // tuple 0: size=6, index=0 (shared 0, all points)
+        .u16(6)
+        .u16(0)
+        // tuple 1: size=6, index=0xC000 (embedded peak + intermediate, all points)
+        .u16(6)
+        .u16(0xC000)
+        .i16(0x2000)
+        .i16(0x2000)
+        .i16(0x1000)
+        .i16(0x1000)
+        .i16(0x4000)
+        .i16(0x4000)
+        // tuple 0 deltas
+        .u8(3)
+        .u8((10 * delta_scale) as u8)
+        .u8((20 * delta_scale) as u8)
+        .u8((30 * delta_scale) as u8)
+        .u8((40 * delta_scale) as u8)
+        .u8(0x83)
+        // tuple 1 deltas
+        .u8(3)
+        .u8((4 * delta_scale) as u8)
+        .u8((8 * delta_scale) as u8)
+        .u8((12 * delta_scale) as u8)
+        .u8((16 * delta_scale) as u8)
+        .u8(0x83)
+        .done();
+    let mut tables = sample_tables_with_glyf();
+    tables.push((b"BASE", base));
+    tables.push((b"GDEF", gdef));
+    tables.push((b"HVAR", hvar));
+    tables.push((b"MVAR", mvar));
+    tables.push((b"VVAR", vvar));
+    tables.push((b"fvar", adr0248_fvar_two_axes()));
+    tables.push((b"gvar", gvar));
+    tables.push((b"vhea", build::hhea(1)));
+    tables.push((b"vmtx", build::hmtx(&[(500, 0)], &[])));
+    tables.sort_by_key(|(tag, _)| **tag);
+    sfnt(&tables)
+}
+
+fn adr0248_cff2_font() -> Vec<u8> {
+    let store = item_variation_store(
+        2,
+        &[
+            vec![(0, 0x4000, 0x4000), (0, 0x2000, 0x4000)],
+            vec![(0, 0, 0), (0, 0, 0)],
+        ],
+        &[vec![0, 1, 0]],
+    );
+    let table = cff2(&Cff2Spec {
+        charstrings: vec![Vec::new()],
+        fds: vec![(Vec::new(), Vec::new())],
+        vstore: Some(store.clone()),
+        ..Cff2Spec::default()
+    });
+    let hvar = Buf::new()
+        .u32(0x0001_0000)
+        .u32(20)
+        .u32(0)
+        .u32(0)
+        .u32(0)
+        .bytes(&store)
+        .done();
+    otto_font(
+        1,
+        vec![
+            (b"CFF2", table),
+            (b"HVAR", hvar),
+            (b"fvar", adr0248_fvar_two_axes()),
+        ],
+    )
+}
+
+#[test]
+fn adr0248_i1_i2_unprepared_and_prepared_location_match_all_queries() {
+    use sofel_font::var::gvar::{FtScratch, HbScratch, Point};
+
+    let glyf_bytes = adr0248_glyf_font(1);
+    let glyf_font = Font::new(&glyf_bytes, 0).unwrap();
+    let cff2_bytes = adr0248_cff2_font();
+    let cff2_font = Font::new(&cff2_bytes, 0).unwrap();
+    let cff = sofel_font::Cff::new(&cff2_font).unwrap();
+    let cff_store = cff.variation_store().unwrap();
+
+    fn locations<'d>(font: &Font<'d>) -> Vec<Location<'d>> {
+        vec![
+            Location::new(
+                font,
+                None,
+                &[
+                    Variation {
+                        tag: Tag::new(b"wght"),
+                        value: 650.0,
+                    },
+                    Variation {
+                        tag: Tag::new(b"wdth"),
+                        value: 112.5,
+                    },
+                ],
+            ),
+            Location::named_instance(font, 0),
+            Location::from_design(font, &[400.0, 100.0]),
+            Location::from_normalized_16_16(font, &[Fixed(0), Fixed(0)]),
+            Location::from_normalized_2_14(font, &[0x2000, 0x2000]),
+            Location::from_normalized_2_14(font, &[0x4001, 0]),
+        ]
+    }
+
+    for (unprepared, mut hvar_only, mut gvar_only, mut full) in locations(&glyf_font)
+        .into_iter()
+        .zip(locations(&glyf_font))
+        .zip(locations(&glyf_font))
+        .zip(locations(&glyf_font))
+        .map(|(((a, b), c), d)| (a, b, c, d))
+    {
+        hvar_only.prepare_store(&glyf_font, StoreKind::Hvar);
+        gvar_only.prepare_gvar(&glyf_font);
+        full.prepare(&glyf_font);
+
+        for loc in [&unprepared, &hvar_only, &gvar_only] {
+            assert_eq!(loc.coords_normalized(), full.coords_normalized());
+            assert_eq!(
+                loc.coords_design()
+                    .iter()
+                    .map(|v| if v.is_nan() { 0x7fc0_0000 } else { v.to_bits() })
+                    .collect::<Vec<_>>(),
+                full.coords_design()
+                    .iter()
+                    .map(|v| if v.is_nan() { 0x7fc0_0000 } else { v.to_bits() })
+                    .collect::<Vec<_>>()
+            );
+            assert_eq!(loc.ft_coords(), full.ft_coords());
+            assert_eq!(loc.ft_design_coords(), full.ft_design_coords());
+            assert_eq!(loc.ft_error(), full.ft_error());
+            assert_eq!(loc.hb_nonzero(), full.hb_nonzero());
+            assert_eq!(loc.ft_default(), full.ft_default());
+
+            let inst = glyf_font.instance(loc);
+            let ref_inst = glyf_font.instance(&full);
+            assert_eq!(inst.advance(GlyphId(0)), ref_inst.advance(GlyphId(0)));
+            assert_eq!(
+                inst.advance_with_scratch(GlyphId(0), &mut GlyphScratch::default()),
+                ref_inst.advance_with_scratch(GlyphId(0), &mut GlyphScratch::default())
+            );
+            assert_eq!(inst.v_advance(GlyphId(0)), ref_inst.v_advance(GlyphId(0)));
+            assert_eq!(
+                inst.v_advance_with_scratch(GlyphId(0), &mut GlyphScratch::default()),
+                ref_inst.v_advance_with_scratch(GlyphId(0), &mut GlyphScratch::default())
+            );
+            assert_eq!(
+                inst.glyf_extents(GlyphId(0)),
+                ref_inst.glyf_extents(GlyphId(0))
+            );
+            assert_eq!(
+                inst.ft_h_advance(GlyphId(0)),
+                ref_inst.ft_h_advance(GlyphId(0))
+            );
+            assert_eq!(
+                inst.ft_h_advance_with_scratch(GlyphId(0), &mut FtAdvanceScratch::default()),
+                ref_inst.ft_h_advance_with_scratch(GlyphId(0), &mut FtAdvanceScratch::default())
+            );
+            assert_eq!(
+                inst.ft_v_advance_with_scratch(GlyphId(0), &mut FtAdvanceScratch::default()),
+                ref_inst.ft_v_advance_with_scratch(GlyphId(0), &mut FtAdvanceScratch::default())
+            );
+            assert_eq!(inst.ft_face_metrics(), ref_inst.ft_face_metrics());
+            assert_eq!(
+                inst.metrics_variation(Tag::new(b"hasc")).to_bits(),
+                ref_inst.metrics_variation(Tag::new(b"hasc")).to_bits()
+            );
+            assert_eq!(
+                inst.baseline(
+                    Tag::new(b"romn"),
+                    sofel_font::Direction::Horizontal,
+                    Tag::new(b"latn")
+                ),
+                ref_inst.baseline(
+                    Tag::new(b"romn"),
+                    sofel_font::Direction::Horizontal,
+                    Tag::new(b"latn")
+                )
+            );
+            for kind in [
+                StoreKind::Hvar,
+                StoreKind::Vvar,
+                StoreKind::Mvar,
+                StoreKind::Gdef,
+                StoreKind::Base,
+            ] {
+                for outer in [0u16, 1] {
+                    assert_eq!(
+                        inst.item_delta::<HbF32>(kind, outer, 0).map(f32::to_bits),
+                        ref_inst
+                            .item_delta::<HbF32>(kind, outer, 0)
+                            .map(f32::to_bits)
+                    );
+                    assert_eq!(
+                        inst.item_delta::<HbF64>(kind, outer, 0).map(f64::to_bits),
+                        ref_inst
+                            .item_delta::<HbF64>(kind, outer, 0)
+                            .map(f64::to_bits)
+                    );
+                    assert_eq!(
+                        inst.item_delta::<Ft>(kind, outer, 0),
+                        ref_inst.item_delta::<Ft>(kind, outer, 0)
+                    );
+                }
+            }
+
+            let mut hb = [Point::default(); 4];
+            let mut ref_hb = [Point::default(); 4];
+            let mut b1 = 16;
+            let mut b2 = 16;
+            assert_eq!(
+                inst.apply_gvar_hb(0, &mut hb, &mut HbScratch::default(), false, &mut b1),
+                ref_inst.apply_gvar_hb(0, &mut ref_hb, &mut HbScratch::default(), false, &mut b2)
+            );
+            assert_eq!(
+                hb.map(|p| (p.x.to_bits(), p.y.to_bits())),
+                ref_hb.map(|p| (p.x.to_bits(), p.y.to_bits()))
+            );
+
+            let mut ft = [Point::default(); 4];
+            let mut ref_ft = [Point::default(); 4];
+            assert_eq!(
+                inst.apply_gvar_ft(0, &mut ft, &mut FtScratch::default()),
+                ref_inst.apply_gvar_ft(0, &mut ref_ft, &mut FtScratch::default())
+            );
+            assert_eq!(ft, ref_ft);
+        }
+    }
+
+    for (unprepared, mut full) in locations(&cff2_font).into_iter().zip(locations(&cff2_font)) {
+        full.prepare(&cff2_font);
+        let inst = cff2_font.instance(&unprepared);
+        let ref_inst = cff2_font.instance(&full);
+        assert_eq!(
+            inst.blend_scalars::<HbF64>(0)
+                .map(|b| b.iter().map(f32::to_bits).collect::<Vec<_>>()),
+            ref_inst
+                .blend_scalars::<HbF64>(0)
+                .map(|b| b.iter().map(f32::to_bits).collect::<Vec<_>>())
+        );
+        assert_eq!(
+            inst.blend_scalars::<Ft>(0)
+                .map(|b| b.iter().collect::<Vec<_>>()),
+            ref_inst
+                .blend_scalars::<Ft>(0)
+                .map(|b| b.iter().collect::<Vec<_>>())
+        );
+        assert_eq!(
+            inst.cff2_hb_region_scalars(&cff_store)
+                .iter()
+                .map(|s| s.to_bits())
+                .collect::<Vec<_>>(),
+            ref_inst
+                .cff2_hb_region_scalars(&cff_store)
+                .iter()
+                .map(|s| s.to_bits())
+                .collect::<Vec<_>>()
+        );
+        let b1 = inst.ft_blend_weights(&cff);
+        let b2 = ref_inst.ft_blend_weights(&cff);
+        assert_eq!(b1.regions(0), b2.regions(0));
+        for col in 0..3 {
+            assert_eq!(b1.weight(0, col), b2.weight(0, col));
+        }
+    }
+
+    // Static default boundary: HB MVAR peak==0 still applies while FT !supplied stays 0.
+    let def_inst = glyf_font.default_instance();
+    assert_eq!(def_inst.item_delta::<HbF32>(StoreKind::Mvar, 0, 0), Ok(7.0));
+    assert_eq!(def_inst.item_delta::<Ft>(StoreKind::Mvar, 0, 0), Ok(0));
+}
+
+#[test]
+fn adr0248_i4_foreign_font_and_idempotent_prepare() {
+    let bytes_a = adr0248_glyf_font(1);
+    let bytes_b = adr0248_glyf_font(3);
+    let copy_a = bytes_a.clone();
+    let font_a = Font::new(&bytes_a, 0).unwrap();
+    let font_b = Font::new(&bytes_b, 0).unwrap();
+    let font_copy = Font::new(&copy_a, 0).unwrap();
+
+    let mut loc_a = Location::new(
+        &font_a,
+        None,
+        &[Variation {
+            tag: Tag::new(b"wght"),
+            value: 650.0,
+        }],
+    );
+    // Preparing with foreign or copied fonts must not overwrite loc_a's source or populate wrong scalars.
+    loc_a.prepare_store(&font_b, StoreKind::Hvar);
+    loc_a.prepare_gvar(&font_b);
+    loc_a.prepare(&font_copy);
+    assert_eq!(
+        font_a
+            .instance(&loc_a)
+            .item_delta::<HbF32>(StoreKind::Hvar, 0, 0),
+        font_a
+            .instance(&Location::new(
+                &font_a,
+                None,
+                &[Variation {
+                    tag: Tag::new(b"wght"),
+                    value: 650.0,
+                }],
+            ))
+            .item_delta::<HbF32>(StoreKind::Hvar, 0, 0)
+    );
+
+    // Prepare in different orders and repeatedly (idempotency).
+    let mut loc_order_1 = loc_a.clone();
+    loc_order_1.prepare_store(&font_a, StoreKind::Hvar);
+    loc_order_1.prepare_store(&font_a, StoreKind::Hvar);
+    loc_order_1.prepare_gvar(&font_a);
+    loc_order_1.prepare_gvar(&font_a);
+    loc_order_1.prepare(&font_a);
+    loc_order_1.prepare(&font_a);
+
+    let mut loc_order_2 = Location::new(
+        &font_a,
+        None,
+        &[Variation {
+            tag: Tag::new(b"wght"),
+            value: 650.0,
+        }],
+    );
+    loc_order_2.prepare_gvar(&font_a);
+    loc_order_2.prepare_store(&font_a, StoreKind::Mvar);
+    loc_order_2.prepare(&font_a);
+
+    for (f, name) in [
+        (&font_a, "source"),
+        (&font_copy, "copy"),
+        (&font_b, "foreign"),
+    ] {
+        let i1 = f.instance(&loc_order_1);
+        let i2 = f.instance(&loc_order_2);
+        let i_raw = f.instance(&loc_a);
+        assert_eq!(i1.advance(GlyphId(0)), i2.advance(GlyphId(0)), "{name}");
+        assert_eq!(i1.advance(GlyphId(0)), i_raw.advance(GlyphId(0)), "{name}");
+        assert_eq!(
+            i1.item_delta::<Ft>(StoreKind::Mvar, 0, 0),
+            i_raw.item_delta::<Ft>(StoreKind::Mvar, 0, 0),
+            "{name}"
+        );
+        assert_eq!(
+            i1.ft_h_advance(GlyphId(0)),
+            i_raw.ft_h_advance(GlyphId(0)),
+            "{name}"
+        );
+    }
+
+    // Reusing GlyphScratch and FtAdvanceScratch across source, copied, and foreign fonts.
+    let mut glyph_scratch = GlyphScratch::default();
+    let mut ft_scratch = FtAdvanceScratch::default();
+    let loc_zero = Location::from_normalized_2_14(&font_a, &[0, 0]);
+    for f in [&font_a, &font_copy, &font_b] {
+        for loc in [&loc_order_1, &loc_a, &loc_zero] {
+            let inst = f.instance(loc);
+            assert_eq!(
+                inst.advance_with_scratch(GlyphId(0), &mut glyph_scratch),
+                inst.advance(GlyphId(0))
+            );
+            assert_eq!(
+                inst.v_advance_with_scratch(GlyphId(0), &mut glyph_scratch),
+                inst.v_advance(GlyphId(0))
+            );
+            assert_eq!(
+                inst.ft_h_advance_with_scratch(GlyphId(0), &mut ft_scratch),
+                inst.ft_h_advance(GlyphId(0))
+            );
+            assert_eq!(
+                inst.ft_v_advance_with_scratch(GlyphId(0), &mut ft_scratch),
+                inst.ft_v_advance(GlyphId(0))
+            );
+        }
+    }
+
+    // Zero-axis font (!supplied) with prepare must remain safe and return zero deltas.
+    let static_bytes = sfnt(&sample_tables_with_glyf());
+    let static_font = Font::new(&static_bytes, 0).unwrap();
+    let mut static_loc = Location::new(&static_font, None, &[]);
+    static_loc.prepare(&static_font);
+    assert_eq!(
+        static_font
+            .instance(&static_loc)
+            .item_delta::<Ft>(StoreKind::Mvar, 0, 0),
+        Ok(0)
+    );
 }

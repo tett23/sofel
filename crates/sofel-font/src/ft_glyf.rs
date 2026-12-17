@@ -3,7 +3,9 @@
 use sofel_read::{GlyphId, glyf};
 
 use crate::var::Instance;
-use crate::var::gvar::{FtScratch, Point};
+use crate::var::StoreCacheEntry;
+use crate::var::gvar::{FtScratch, GvarCacheEntry, Point};
+use sofel_read::Fixed;
 
 const MAX_DEPTH: usize = 64;
 
@@ -40,9 +42,18 @@ fn metrics_source_at(
     })
 }
 
+#[derive(Default)]
+pub(crate) struct FtScratchCache {
+    pub(crate) hvar: StoreCacheEntry<Fixed, i32>,
+    pub(crate) vvar: StoreCacheEntry<Fixed, i32>,
+    pub(crate) mvar: StoreCacheEntry<Fixed, i32>,
+    pub(crate) gvar: GvarCacheEntry<Fixed, i32>,
+}
+
 /// Reused storage for FreeType advance queries that require gvar.
 pub struct FtAdvanceScratch {
     gvar: FtScratch,
+    pub(crate) cache: FtScratchCache,
     stack: [u32; MAX_DEPTH],
     depth: usize,
 }
@@ -51,6 +62,7 @@ impl Default for FtAdvanceScratch {
     fn default() -> Self {
         Self {
             gvar: FtScratch::default(),
+            cache: FtScratchCache::default(),
             stack: [0; MAX_DEPTH],
             depth: 0,
         }
@@ -130,10 +142,16 @@ fn phantoms_at(
         0
     };
     let left = i32::from(data.x_min).wrapping_sub(i32::from(instance.ft_left_side_bearing(glyph)));
-    let right = left.wrapping_add(i32::from(instance.ft_h_advance_before_gvar(glyph)?));
+    let right = left.wrapping_add(i32::from(
+        instance.ft_h_advance_before_gvar_cached(glyph, Some(&mut scratch.cache.hvar))?,
+    ));
     let top = i32::from(data.y_max)
         .wrapping_add(i32::from(instance.ft_top_side_bearing(glyph, data.y_max)?));
-    let bottom = top.wrapping_sub(i32::from(instance.ft_v_advance_before_gvar(glyph)?));
+    let bottom = top.wrapping_sub(i32::from(instance.ft_v_advance_before_gvar_cached(
+        glyph,
+        Some(&mut scratch.cache.vvar),
+        Some(&mut scratch.cache.mvar),
+    )?));
     let bases = [
         Point {
             x: left,
@@ -163,7 +181,13 @@ fn phantoms_at(
     });
     let mut phantoms = originals;
     instance
-        .apply_gvar_ft_phantoms(glyph.0, count, &mut phantoms, &mut scratch.gvar)
+        .apply_gvar_ft_phantoms_cached(
+            glyph.0,
+            count,
+            &mut phantoms,
+            &mut scratch.gvar,
+            Some(&mut scratch.cache.gvar),
+        )
         .ok()?;
     if instance.ft_hvar_supported() {
         phantoms[..2].copy_from_slice(&originals[..2]);

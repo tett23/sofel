@@ -461,7 +461,7 @@ fn simple_float_glyf_path(
     );
     let mut budget = 1 << 24;
     outlines
-        .instance()
+        .prepared_instance()
         .apply_gvar_hb(
             glyph.0,
             &mut points,

@@ -1,6 +1,6 @@
 # ADR 0248: Location 生成時の VariationStore と gvar 共有タプル係数の遅延計算
 
-Status: accepted-pending
+Status: accepted
 
 ## 文脈
 

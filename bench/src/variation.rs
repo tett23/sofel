@@ -80,6 +80,8 @@ pub(super) fn items(bench: &mut Bench, data: &Path) {
                 Compare::Yes,
             )),
         );
+        let mut location = location;
+        location.prepare(&font);
         let instance = font.instance(&location);
         if bench.wanted(name, "box wght=500") {
             let boxes = sofel_outline::HbExtents::new(instance);

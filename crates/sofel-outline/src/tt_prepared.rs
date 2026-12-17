@@ -63,33 +63,36 @@ impl Clone for NativeSizeCache {
 }
 
 /// Owns the published value and never replaces it until exclusive drop.
-struct NativeSizeSlot {
-    value: AtomicPtr<NativeSize>,
+pub(super) struct OnceBoxSlot<T> {
+    value: AtomicPtr<T>,
     // Match the owned value's auto traits, since AtomicPtr alone does not.
-    owns: PhantomData<Box<NativeSize>>,
+    owns: PhantomData<Box<T>>,
 }
 
-impl NativeSizeSlot {
-    const fn new() -> Self {
+type NativeSizeSlot = OnceBoxSlot<NativeSize>;
+pub(super) type PreparedLocationSlot<'data> = OnceBoxSlot<sofel_font::var::Location<'data>>;
+
+impl<T> OnceBoxSlot<T> {
+    pub(super) const fn new() -> Self {
         Self {
             value: AtomicPtr::new(ptr::null_mut()),
             owns: PhantomData,
         }
     }
 
-    fn get(&self) -> Option<&NativeSize> {
+    fn get(&self) -> Option<&T> {
         let value = self.value.load(Ordering::Acquire);
         // SAFETY: A non-null pointer came from a fully initialized Box and
         // is only freed with exclusive access after this borrow ends.
         unsafe { value.as_ref() }
     }
 
-    fn get_or_init(&self, init: impl FnOnce() -> NativeSize) -> &NativeSize {
+    pub(super) fn get_or_init(&self, init: impl FnOnce() -> T) -> &T {
         self.get().unwrap_or_else(|| self.publish(init()))
     }
 
     #[cold]
-    fn publish(&self, candidate: NativeSize) -> &NativeSize {
+    fn publish(&self, candidate: T) -> &T {
         let candidate = Box::into_raw(Box::new(candidate));
         let published = match self.value.compare_exchange(
             ptr::null_mut(),
@@ -112,7 +115,7 @@ impl NativeSizeSlot {
     }
 }
 
-impl Clone for NativeSizeSlot {
+impl<T: Clone> Clone for OnceBoxSlot<T> {
     fn clone(&self) -> Self {
         let value = self.get().map_or(ptr::null_mut(), |value| {
             Box::into_raw(Box::new(value.clone()))
@@ -124,13 +127,13 @@ impl Clone for NativeSizeSlot {
     }
 }
 
-impl fmt::Debug for NativeSizeSlot {
+impl<T: fmt::Debug> fmt::Debug for OnceBoxSlot<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_tuple("NativeSizeSlot").field(&self.get()).finish()
+        f.debug_tuple("OnceBoxSlot").field(&self.get()).finish()
     }
 }
 
-impl Drop for NativeSizeSlot {
+impl<T> Drop for OnceBoxSlot<T> {
     fn drop(&mut self) {
         let value = *self.value.get_mut();
         if !value.is_null() {

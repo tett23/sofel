@@ -4,18 +4,27 @@ use alloc::vec::Vec;
 use sofel_geom::float::{hb_clamp_to_i32, hb_roundf32, i32_to_f32};
 use sofel_read::{GlyphId, glyf};
 
-use crate::var::gvar::{HbScratch, Point};
+use crate::var::StoreCacheEntry;
+use crate::var::gvar::{GvarCacheEntry, HbScratch, Point};
 use crate::{GlyphExtents, var::Instance};
 
 const MAX_DEPTH: usize = 64;
 const USE_MY_METRICS: u16 = glyf::USE_MY_METRICS;
 type OutlineWithPhantoms = (Vec<Point<f32>>, [Point<f32>; 4]);
 
+#[derive(Default)]
+pub(crate) struct HbScratchCache {
+    pub(crate) hvar: StoreCacheEntry<i32, f32>,
+    pub(crate) vvar: StoreCacheEntry<i32, f32>,
+    pub(crate) gvar: GvarCacheEntry<i32, f32>,
+}
+
 /// Reused point and gvar buffers for glyph metric queries.
 #[derive(Default)]
 pub struct GlyphScratch {
     points: Vec<Point<f32>>,
     gvar: HbScratch,
+    pub(crate) cache: HbScratchCache,
     stack: Vec<u32>,
 }
 
@@ -164,7 +173,14 @@ fn outline_at(
             },
         ]);
         instance
-            .apply_gvar_hb(glyph.0, &mut points, &mut scratch.gvar, false, budget)
+            .apply_gvar_hb_cached(
+                glyph.0,
+                &mut points,
+                &mut scratch.gvar,
+                Some(&mut scratch.cache.gvar),
+                false,
+                budget,
+            )
             .ok()?;
         let mut phantoms: [Point<f32>; 4] =
             points.get(count..count.checked_add(4)?)?.try_into().ok()?;
@@ -291,10 +307,11 @@ fn phantoms_at(
         },
     ]);
     instance
-        .apply_gvar_hb(
+        .apply_gvar_hb_cached(
             glyph.0,
             &mut scratch.points,
             &mut scratch.gvar,
+            Some(&mut scratch.cache.gvar),
             data.contours > 0,
             budget,
         )

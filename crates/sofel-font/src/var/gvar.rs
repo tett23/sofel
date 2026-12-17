@@ -12,20 +12,53 @@ use sofel_geom::{div_fix, mul_div, mul_fix};
 use sofel_read::glyf;
 use sofel_read::gvar::{self, Gvar, Tuple, TupleVariation};
 
-use crate::{Font, var::Instance};
+use crate::{
+    Font,
+    var::{Fixed, Instance, ScratchKey},
+};
 
 /// Opens the variation table matching the selected glyf table.
 pub(crate) fn table<'a>(font: &Font<'a>) -> Option<Gvar<'a>> {
+    table_with_bytes(font).map(|(table, _)| table)
+}
+
+pub(crate) fn table_with_bytes<'a>(font: &Font<'a>) -> Option<(Gvar<'a>, &'a [u8])> {
     let tag = if font.table(glyf::TAG_WIDE).is_some() {
         gvar::GVAR_TAG
     } else {
         gvar::TAG
     };
-    font.table(tag).and_then(|bytes| Gvar::new(bytes, tag).ok())
+    let bytes = font.table(tag)?;
+    Some((Gvar::new(bytes, tag).ok()?, bytes))
 }
 
-fn peak_values(tuple: Tuple<'_>) -> impl Iterator<Item = i16> + '_ {
-    (0..tuple.len()).map(move |axis| tuple.axis(axis).unwrap_or(0))
+trait AxisCoords {
+    fn axis_len(&self) -> usize;
+    fn axis_coord(&self, axis: usize) -> Option<i16>;
+}
+
+impl AxisCoords for [i16] {
+    #[inline]
+    fn axis_len(&self) -> usize {
+        self.len()
+    }
+
+    #[inline]
+    fn axis_coord(&self, axis: usize) -> Option<i16> {
+        self.get(axis).copied()
+    }
+}
+
+impl AxisCoords for Tuple<'_> {
+    #[inline]
+    fn axis_len(&self) -> usize {
+        self.len()
+    }
+
+    #[inline]
+    fn axis_coord(&self, axis: usize) -> Option<i16> {
+        (axis < self.len()).then(|| self.axis(axis).unwrap_or(0))
+    }
 }
 
 pub(crate) fn shared_hb(table: &Gvar<'_>, coords: &[i32]) -> Vec<f32> {
@@ -33,7 +66,7 @@ pub(crate) fn shared_hb(table: &Gvar<'_>, coords: &[i32]) -> Vec<f32> {
         .map(|index| {
             table
                 .shared_tuple(index)
-                .map(|peak| tuple_scalar_hb(coords, &peak_values(peak).collect::<Vec<_>>(), None))
+                .map(|peak| tuple_scalar_hb_axes(coords, &peak, None::<(&Tuple<'_>, &Tuple<'_>)>))
                 .unwrap_or(0.0)
         })
         .collect()
@@ -44,21 +77,43 @@ pub(crate) fn shared_ft(table: &Gvar<'_>, coords: &[i32]) -> Vec<i32> {
         .map(|index| {
             table
                 .shared_tuple(index)
-                .map(|peak| tuple_scalar_ft(coords, &peak_values(peak).collect::<Vec<_>>(), None))
+                .map(|peak| tuple_scalar_ft_axes(coords, &peak, None::<(&Tuple<'_>, &Tuple<'_>)>))
                 .unwrap_or(0)
         })
         .collect()
 }
 
+pub(crate) fn shared_ft_fixed(table: &Gvar<'_>, coords: &[Fixed]) -> Vec<i32> {
+    let mut stack = [0i32; 16];
+    if let Some(dst) = stack.get_mut(..coords.len()) {
+        for (slot, coord) in dst.iter_mut().zip(coords) {
+            *slot = coord.0;
+        }
+        shared_ft(table, dst)
+    } else {
+        let owned: Vec<i32> = coords.iter().map(|coord| coord.0).collect();
+        shared_ft(table, &owned)
+    }
+}
+
 /// `TupleVariationHeader::calculate_scalar`, folding in axis order.
+#[cfg(test)]
 pub(crate) fn tuple_scalar_hb(
     coords: &[i32],
     peak: &[i16],
     intermediate: Option<(&[i16], &[i16])>,
 ) -> f32 {
+    tuple_scalar_hb_axes(coords, peak, intermediate)
+}
+
+fn tuple_scalar_hb_axes<P: AxisCoords + ?Sized, M: AxisCoords + ?Sized>(
+    coords: &[i32],
+    peak: &P,
+    intermediate: Option<(&M, &M)>,
+) -> f32 {
     let mut scalar = 1.0f32;
-    for (axis, &peak) in peak.iter().enumerate() {
-        let peak = i32::from(peak);
+    for axis in 0..peak.axis_len() {
+        let peak = i32::from(peak.axis_coord(axis).unwrap_or(0));
         if peak == 0 {
             continue;
         }
@@ -70,7 +125,7 @@ pub(crate) fn tuple_scalar_hb(
             continue;
         }
         if let Some((starts, ends)) = intermediate {
-            let (Some(&start), Some(&end)) = (starts.get(axis), ends.get(axis)) else {
+            let (Some(start), Some(end)) = (starts.axis_coord(axis), ends.axis_coord(axis)) else {
                 return 0.0;
             };
             let (start, end) = (i32::from(start), i32::from(end));
@@ -96,14 +151,23 @@ pub(crate) fn tuple_scalar_hb(
 }
 
 /// `ft_var_apply_tuple`, including cumulative `FT_MulDiv` rounding.
+#[cfg(test)]
 pub(crate) fn tuple_scalar_ft(
     coords: &[i32],
     peak: &[i16],
     intermediate: Option<(&[i16], &[i16])>,
 ) -> i32 {
+    tuple_scalar_ft_axes(coords, peak, intermediate)
+}
+
+fn tuple_scalar_ft_axes<P: AxisCoords + ?Sized, M: AxisCoords + ?Sized>(
+    coords: &[i32],
+    peak: &P,
+    intermediate: Option<(&M, &M)>,
+) -> i32 {
     let mut scalar = 0x10000;
-    for (axis, &peak) in peak.iter().enumerate() {
-        let peak = i32::from(peak) * 4;
+    for axis in 0..peak.axis_len() {
+        let peak = i32::from(peak.axis_coord(axis).unwrap_or(0)) * 4;
         if peak == 0 {
             continue;
         }
@@ -115,7 +179,7 @@ pub(crate) fn tuple_scalar_ft(
             continue;
         }
         if let Some((starts, ends)) = intermediate {
-            let (Some(&start), Some(&end)) = (starts.get(axis), ends.get(axis)) else {
+            let (Some(start), Some(end)) = (starts.axis_coord(axis), ends.axis_coord(axis)) else {
                 return 0;
             };
             let (start, end) = (i32::from(start) * 4, i32::from(end) * 4);
@@ -177,6 +241,12 @@ pub struct FtScratch {
     explicit: Vec<bool>,
 }
 
+#[derive(Clone, Default)]
+pub(crate) struct GvarCacheEntry<C, S> {
+    key: ScratchKey<C>,
+    shared: Vec<S>,
+}
+
 impl Instance<'_, '_, '_, '_> {
     /// Apply HarfBuzz gvar deltas to floating point outline and phantom points.
     pub fn apply_gvar_hb(
@@ -187,17 +257,44 @@ impl Instance<'_, '_, '_, '_> {
         phantom_only: bool,
         budget: &mut i64,
     ) -> Result<bool, GvarError> {
+        self.apply_gvar_hb_cached(glyph, points, scratch, None, phantom_only, budget)
+    }
+
+    pub(crate) fn apply_gvar_hb_cached(
+        &self,
+        glyph: u32,
+        points: &mut [Point<f32>],
+        scratch: &mut HbScratch,
+        gvar_cache: Option<&mut GvarCacheEntry<i32, f32>>,
+        phantom_only: bool,
+        budget: &mut i64,
+    ) -> Result<bool, GvarError> {
         if !self.location.hb_nonzero {
             return Ok(false);
         }
-        let Some(table) = table(self.font) else {
+        let Some((table, table_bytes)) = table_with_bytes(self.font) else {
             return Ok(false);
         };
-        let shared = self
+        let location_shared = self
             .location
-            .source
+            .gvar_prepared
+            .then_some(self.location.source)
+            .flatten()
             .filter(|source| source.matches(self.font.sfnt.file(), self.font.face_index))
-            .map_or(&[][..], |_| self.location.gvar_hb.as_slice());
+            .map(|_| self.location.gvar_hb.as_slice());
+        let shared = if let Some(shared) = location_shared {
+            shared
+        } else if let Some(cache) = gvar_cache {
+            if cache
+                .key
+                .update_if_miss(self.font, table_bytes, true, &self.location.hb_coords)
+            {
+                cache.shared = shared_hb(&table, &self.location.hb_coords);
+            }
+            cache.shared.as_slice()
+        } else {
+            &[]
+        };
         apply_hb(
             &table,
             glyph,
@@ -230,7 +327,9 @@ impl Instance<'_, '_, '_, '_> {
         };
         let shared = self
             .location
-            .source
+            .gvar_prepared
+            .then_some(self.location.source)
+            .flatten()
             .filter(|source| source.matches(self.font.sfnt.file(), self.font.face_index))
             .map_or(&[][..], |_| self.location.gvar_ft.as_slice());
         let mut coords = core::mem::take(&mut scratch.coords);
@@ -241,13 +340,13 @@ impl Instance<'_, '_, '_, '_> {
         result
     }
 
-    /// Apply only FreeType's four gvar phantom-point deltas.
-    pub(crate) fn apply_gvar_ft_phantoms(
+    pub(crate) fn apply_gvar_ft_phantoms_cached(
         &self,
         glyph: u32,
         outline_count: usize,
         phantoms: &mut [Point<i32>; 4],
         scratch: &mut FtScratch,
+        gvar_cache: Option<&mut GvarCacheEntry<Fixed, i32>>,
     ) -> Result<bool, GvarError> {
         if self.location.ft_error.is_some() {
             return Err(GvarError::InvalidLocation);
@@ -257,14 +356,31 @@ impl Instance<'_, '_, '_, '_> {
         {
             return Ok(false);
         }
-        let Some(table) = table(self.font) else {
+        let Some((table, table_bytes)) = table_with_bytes(self.font) else {
             return Ok(false);
         };
-        let shared = self
+        let location_shared = self
             .location
-            .source
+            .gvar_prepared
+            .then_some(self.location.source)
+            .flatten()
             .filter(|source| source.matches(self.font.sfnt.file(), self.font.face_index))
-            .map_or(&[][..], |_| self.location.gvar_ft.as_slice());
+            .map(|_| self.location.gvar_ft.as_slice());
+        let shared = if let Some(shared) = location_shared {
+            shared
+        } else if let Some(cache) = gvar_cache {
+            if cache.key.update_if_miss(
+                self.font,
+                table_bytes,
+                self.location.ft_coords_supplied,
+                &self.location.ft_coords,
+            ) {
+                cache.shared = shared_ft_fixed(&table, &self.location.ft_coords);
+            }
+            cache.shared.as_slice()
+        } else {
+            &[]
+        };
         let mut coords = core::mem::take(&mut scratch.coords);
         coords.clear();
         coords.extend(self.location.ft_coords.iter().map(|coord| coord.0));
@@ -328,22 +444,18 @@ fn apply_ft_phantoms(
     Ok(true)
 }
 
-fn tuple_peak(table: Option<&Gvar<'_>>, tuple: &TupleVariation<'_>) -> Result<Vec<i16>, GvarError> {
-    let peak = tuple
+fn resolve_tuple_peak<'a>(
+    table: Option<&'a Gvar<'a>>,
+    tuple: &TupleVariation<'a>,
+) -> Result<Tuple<'a>, GvarError> {
+    tuple
         .embedded_peak()
         .or_else(|| {
             tuple
                 .shared_peak_index()
                 .and_then(|index| table?.shared_tuple(index))
         })
-        .ok_or(GvarError::InvalidData)?;
-    Ok(peak_values(peak).collect())
-}
-
-fn tuple_intermediate(tuple: &TupleVariation<'_>) -> Option<(Vec<i16>, Vec<i16>)> {
-    tuple
-        .intermediate()
-        .map(|(start, end)| (peak_values(start).collect(), peak_values(end).collect()))
+        .ok_or(GvarError::InvalidData)
 }
 
 fn scalar_hb(
@@ -360,14 +472,12 @@ fn scalar_hb(
     {
         return Ok(*value);
     }
-    let peak = tuple_peak(Some(table), tuple)?;
-    let middle = tuple_intermediate(tuple);
-    Ok(tuple_scalar_hb(
+    let peak = resolve_tuple_peak(Some(table), tuple)?;
+    let middle = tuple.intermediate();
+    Ok(tuple_scalar_hb_axes(
         coords,
         &peak,
-        middle
-            .as_ref()
-            .map(|(start, end)| (start.as_slice(), end.as_slice())),
+        middle.as_ref().map(|(start, end)| (start, end)),
     ))
 }
 
@@ -385,14 +495,12 @@ fn scalar_ft(
     {
         return Ok(*value);
     }
-    let peak = tuple_peak(Some(table), tuple)?;
-    let middle = tuple_intermediate(tuple);
-    Ok(tuple_scalar_ft(
+    let peak = resolve_tuple_peak(Some(table), tuple)?;
+    let middle = tuple.intermediate();
+    Ok(tuple_scalar_ft_axes(
         coords,
         &peak,
-        middle
-            .as_ref()
-            .map(|(start, end)| (start.as_slice(), end.as_slice())),
+        middle.as_ref().map(|(start, end)| (start, end)),
     ))
 }
 
@@ -1151,13 +1259,8 @@ pub fn apply_cvar_hb(cvt: &mut [u8], cvar: &[u8], coords: &[i32]) -> Result<(), 
         let Some(peak) = tuple.embedded_peak() else {
             continue;
         };
-        let peak = peak_values(peak).collect::<Vec<_>>();
-        let region = tuple_intermediate(&tuple);
-        let scalar = tuple_scalar_hb(
-            coords,
-            &peak,
-            region.as_ref().map(|(s, e)| (s.as_slice(), e.as_slice())),
-        );
+        let region = tuple.intermediate();
+        let scalar = tuple_scalar_hb_axes(coords, &peak, region.as_ref().map(|(s, e)| (s, e)));
         if scalar == 0.0 {
             continue;
         }
@@ -1207,13 +1310,9 @@ fn varied_cvt(
     let shared = store.shared_points();
     for tuple in store.tuples() {
         let tuple = tuple?;
-        let peak = tuple_peak(gvar, &tuple).ok()?;
-        let middle = tuple_intermediate(&tuple);
-        let scalar = tuple_scalar_ft(
-            coords,
-            &peak,
-            middle.as_ref().map(|(a, b)| (a.as_slice(), b.as_slice())),
-        );
+        let peak = resolve_tuple_peak(gvar, &tuple).ok()?;
+        let middle = tuple.intermediate();
+        let scalar = tuple_scalar_ft_axes(coords, &peak, middle.as_ref().map(|(a, b)| (a, b)));
         if scalar == 0 {
             continue;
         }
@@ -1288,5 +1387,70 @@ mod cvt_tests {
             varied_cvt(&[0, 10, 255, 246], Some(store), None, &[512]),
             Some(alloc::vec![641, -641])
         );
+    }
+
+    #[test]
+    fn adr0248_i3_gvar_shared_scalars_match_reference() {
+        let peak_vec = |tuple: Tuple<'_>| -> Vec<i16> {
+            (0..tuple.len())
+                .map(|axis| tuple.axis(axis).unwrap_or(0))
+                .collect()
+        };
+        let mut bytes = alloc::vec![
+            0, 1, 0, 0, // version 1
+            0, 3, // 3 axes
+            0, 4, // 4 shared tuples
+            0, 0, 0, 24, // shared tuples offset
+            0, 0, // 0 glyphs
+            0, 0, // flags (short offsets)
+            0, 0, 0, 48, // glyph data offset
+            0, 0, // glyph offset 0
+            0, 0, // padding
+        ];
+        let tuples: [[i16; 3]; 4] = [
+            [0x4000, 0, 0],
+            [0x2000, -0x3000, 0x1000],
+            [0, 0, 0],
+            [-0x4000, 0x4000, -0x2000],
+        ];
+        for tuple in tuples {
+            for axis in tuple {
+                bytes.extend_from_slice(&axis.to_be_bytes());
+            }
+        }
+        let table = Gvar::new(&bytes, gvar::TAG).unwrap();
+        for hb_coords in [
+            [0x4000, 0, 0],
+            [0x2000, -0x1800, 0x0800],
+            [-0x2000, 0x2000, -0x1000],
+            [0, 0, 0],
+        ] {
+            let expected_hb: Vec<f32> = (0..table.shared_tuple_count())
+                .map(|index| {
+                    table
+                        .shared_tuple(index)
+                        .map(|peak| tuple_scalar_hb(&hb_coords, &peak_vec(peak), None))
+                        .unwrap_or(0.0)
+                })
+                .collect();
+            assert_eq!(
+                shared_hb(&table, &hb_coords)
+                    .iter()
+                    .map(|v| v.to_bits())
+                    .collect::<Vec<_>>(),
+                expected_hb.iter().map(|v| v.to_bits()).collect::<Vec<_>>()
+            );
+
+            let ft_coords = hb_coords.map(|c| c * 4);
+            let expected_ft: Vec<i32> = (0..table.shared_tuple_count())
+                .map(|index| {
+                    table
+                        .shared_tuple(index)
+                        .map(|peak| tuple_scalar_ft(&ft_coords, &peak_vec(peak), None))
+                        .unwrap_or(0)
+                })
+                .collect();
+            assert_eq!(shared_ft(&table, &ft_coords), expected_ft);
+        }
     }
 }

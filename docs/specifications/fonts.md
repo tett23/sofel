@@ -201,6 +201,8 @@ sofel の読み込み時の検査を通った機能は、採用した表の機�
 [ADR 0027](../adr/0027-variable-fonts.md) の表の読み取りと検証器は実装済みである。
 `sofel-font::var` には、設計座標と正規化座標からの位置の構築、avar版1と版2の写像、[ADR 0029](../adr/0029-variation-deltas.md) と [ADR 0030](../adr/0030-variation-evaluation-corrections.md) に従うItemVariationStoreの差分の評価の核、fvarの軸と名前つきインスタンスの問い合わせ、FreeTypeのMMVarの読み取り、位置ごとのPostScript名を実装している。MVARはタグに対応する丸め前の差分を `Instance::metrics_variation` で取得でき、横・縦のスケールを適用した値もRustとC ABIから取得できる。FreeTypeが既定のインスタンスを合成した場合は、名前のIDが0でもその番号と設計座標を使える。同じタグを持つ軸が複数ある場合、タグによる指定はHarfBuzz側では該当する全軸に、FreeType側では先頭の該当軸に適用する。FreeTypeの正規化座標が全軸で0になると、設計座標の問い合わせはfvarの既定値を16.16固定小数点のまま返す。名前つきインスタンスに専用のPostScript名がない場合は、接頭辞とサブファミリー名から生成する。
 ItemVariationStore の行の評価は、C ABI の `sofel_instance_item_delta_hb` と `sofel_instance_item_delta_ft` からも呼べる。ストアや行がなければ0を返し、不正なストアの列挙値は `SOFEL_ERROR_INVALID_ARGUMENT` を返す。NULL の位置は静的な既定位置とする（[ADR 0030](../adr/0030-variation-evaluation-corrections.md)）。
+`Location` の構築時は正規化座標、設計座標、既定判定と座標有無のフラグ、FreeType の設定エラー、および元フォントの識別情報だけを求め、Variation Store と `gvar` 共有タプルの係数は事前計算しない（[ADR 0248](../adr/0248-defer-variation-store-and-gvar-scalars-in-location.md)）。
+未準備の `Location` をそのまま渡した問い合わせは都度係数を求めて同じ値を返し、繰り返し照会するときは `Location::prepare`、`Location::prepare_store`、`Location::prepare_gvar` による明示的な準備、または `GlyphScratch`、`FtAdvanceScratch`、`Outlines` のキャッシュで係数を再利用する。
 C ABIは [ADR 0027](../adr/0027-variable-fonts.md) の位置の作成、座標の取得、Variationの文字列変換、軸と名前つきインスタンスの問い合わせ、位置ごとのPostScript名を実装している。
 メトリクス、基準線、輪郭、シェーピング、塗りの既存C ABI関数は位置の引数を受け取る。
 メトリクスではHVARとVVARの送り幅、VORGとVVARの縦原点、MVARのフォント全体のメトリクス、FreeTypeの縦送り幅に位置を適用する。

@@ -111,7 +111,7 @@ pub use type1_cid::{draw_cid, draw_cid_native, draw_cid_native_with_properties};
 use alloc::{sync::Arc, vec::Vec};
 use core::fmt;
 use tricky_cache::TrickyCache;
-use tt_prepared::{NativePreparation, NativeSizeCache};
+use tt_prepared::{NativePreparation, NativeSizeCache, PreparedLocationSlot};
 
 use sofel_font::read::cff::charstring::Work;
 use sofel_font::read::glyf::{self, Component, Glyph, SCALED_COMPONENT_OFFSET, USE_MY_METRICS};
@@ -635,6 +635,7 @@ pub struct Outlines<'data, 'loc, 'source> {
     /// ADR 0240).
     tricky: TrickyCache,
     native_sizes: NativeSizeCache,
+    prepared_location: PreparedLocationSlot<'data>,
 }
 
 impl<'data, 'loc, 'source> Outlines<'data, 'loc, 'source> {
@@ -658,6 +659,7 @@ impl<'data, 'loc, 'source> Outlines<'data, 'loc, 'source> {
             extents: HbExtents::new(instance),
             tricky: TrickyCache::new(),
             native_sizes: NativeSizeCache::new(),
+            prepared_location: PreparedLocationSlot::new(),
         }
     }
 
@@ -673,7 +675,47 @@ impl<'data, 'loc, 'source> Outlines<'data, 'loc, 'source> {
             extents: self.extents.with_location(location),
             tricky: self.tricky.clone(),
             native_sizes: NativeSizeCache::new(),
+            prepared_location: PreparedLocationSlot::new(),
         }
+    }
+
+    fn is_location_prepared(&self) -> bool {
+        let loc = self.location;
+        if !loc.is_store_prepared(&self.font, sofel_font::var::StoreKind::Hvar)
+            || !loc.is_store_prepared(&self.font, sofel_font::var::StoreKind::Vvar)
+            || !loc.is_store_prepared(&self.font, sofel_font::var::StoreKind::Mvar)
+        {
+            return false;
+        }
+        match &self.format {
+            Format::Glyf => loc.is_gvar_prepared(&self.font),
+            Format::Cff(_) => loc.is_store_prepared(&self.font, sofel_font::var::StoreKind::Cff2),
+            Format::Unsupported(_) => true,
+        }
+    }
+
+    pub(crate) fn prepared_location(&self) -> &sofel_font::var::Location<'_> {
+        if self.is_location_prepared()
+            || (!self.location.hb_nonzero() && self.location.ft_default())
+        {
+            return self.location;
+        }
+        self.prepared_location.get_or_init(|| {
+            let mut prepared = self.location.clone_for_font(&self.font);
+            prepared.prepare_store(&self.font, sofel_font::var::StoreKind::Hvar);
+            prepared.prepare_store(&self.font, sofel_font::var::StoreKind::Vvar);
+            prepared.prepare_store(&self.font, sofel_font::var::StoreKind::Mvar);
+            match &self.format {
+                Format::Glyf => prepared.prepare_gvar(&self.font),
+                Format::Cff(cff) => prepared.prepare_cff2(&self.font, cff),
+                Format::Unsupported(_) => {}
+            }
+            prepared
+        })
+    }
+
+    pub(crate) fn prepared_instance(&self) -> Instance<'_, 'data, '_, '_> {
+        self.font.instance(self.prepared_location())
     }
 
     /// Whether the native TrueType interpreter treats the face as tricky,
@@ -713,7 +755,11 @@ impl<'data, 'loc, 'source> Outlines<'data, 'loc, 'source> {
                 height: b.y_min.saturating_sub(b.y_max),
             });
         }
-        self.extents.glyph_extents(glyph)
+        self.extents.scaled_glyph_extents_with(
+            glyph,
+            &sofel_font::HbScale::unscaled(&self.font),
+            self.prepared_instance(),
+        )
     }
 
     /// The HarfBuzz glyph boxes this value holds.
@@ -881,7 +927,7 @@ impl<'data, 'loc, 'source> Outlines<'data, 'loc, 'source> {
                 return Err(OutlineError::InvalidOutline);
             };
             let advance = self
-                .instance()
+                .prepared_instance()
                 .ft_h_advance(glyph)
                 .map_or(0, |width| mul_fix(i32::from(width), x.0));
             let advance = if mode == HintMode::None || scratch.points.is_empty() {
@@ -899,7 +945,7 @@ impl<'data, 'loc, 'source> Outlines<'data, 'loc, 'source> {
                     return Err(OutlineError::InvalidOutline);
                 };
                 let advance = self
-                    .instance()
+                    .prepared_instance()
                     .ft_h_advance(glyph)
                     .map_or(0, |width| mul_fix(i32::from(width), x.0));
                 Ok((info, advance))
@@ -911,7 +957,7 @@ impl<'data, 'loc, 'source> Outlines<'data, 'loc, 'source> {
                 let scale = Scale::pixels(&self.font, ppem, ppem);
                 let (info, x_scale) = cff::load_cff_hinted(
                     &self.font,
-                    self.location,
+                    self.prepared_location(),
                     &cff,
                     glyph,
                     scale,
@@ -919,12 +965,15 @@ impl<'data, 'loc, 'source> Outlines<'data, 'loc, 'source> {
                     properties.cff,
                     scratch,
                 )?;
-                let advance = self.instance().ft_h_advance(glyph).map_or(0, |width| {
-                    sofel_font::read::cff::ft::to_i32(sofel_font::read::cff::ft::mul_fix(
-                        i64::from(width),
-                        x_scale,
-                    ))
-                });
+                let advance = self
+                    .prepared_instance()
+                    .ft_h_advance(glyph)
+                    .map_or(0, |width| {
+                        sofel_font::read::cff::ft::to_i32(sofel_font::read::cff::ft::mul_fix(
+                            i64::from(width),
+                            x_scale,
+                        ))
+                    });
                 Ok((info, advance.wrapping_add(32) & !63))
             }
             HintMode::NativeV35 => {
@@ -1056,7 +1105,7 @@ impl<'data, 'loc, 'source> Outlines<'data, 'loc, 'source> {
             .then(|| tt_policy::device_width(&self.font, glyph.0, ppem))
             .flatten();
         let info = load_glyf(
-            self.instance(),
+            self.prepared_instance(),
             glyph,
             Scale::pixels(&self.font, ppem, ppem),
             scratch,
@@ -1139,7 +1188,7 @@ impl<'data, 'loc, 'source> Outlines<'data, 'loc, 'source> {
             (Format::Unsupported(e), _) => return Err(*e),
         };
         let b = info.cbox;
-        self.instance()
+        self.prepared_instance()
             .ft_glyph_metrics(glyph, outline, [b.x_min, b.y_min, b.x_max, b.y_max])
             .ok_or(OutlineError::InvalidGlyphIndex)
     }
@@ -1151,8 +1200,15 @@ impl<'data, 'loc, 'source> Outlines<'data, 'loc, 'source> {
         scratch: &mut Scratch,
     ) -> Result<OutlineInfo, OutlineError> {
         match &self.format {
-            Format::Glyf => load_glyf(self.instance(), glyph, scale, scratch, None),
-            Format::Cff(c) => load_cff_at(&self.font, self.location, c, glyph, scale, scratch),
+            Format::Glyf => load_glyf(self.prepared_instance(), glyph, scale, scratch, None),
+            Format::Cff(c) => load_cff_at(
+                &self.font,
+                self.prepared_location(),
+                c,
+                glyph,
+                scale,
+                scratch,
+            ),
             Format::Unsupported(e) => {
                 scratch.clear();
                 Err(*e)
