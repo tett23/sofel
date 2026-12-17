@@ -238,6 +238,7 @@ impl Clip {
         Some(Self::Mask(mask))
     }
     /// The coverage of this clip, written to `spare` when it is a box.
+    #[cfg(test)]
     fn coverage<'a>(&'a self, spare: &'a mut Vec<u8>, area: Area) -> Option<&'a [u8]> {
         match self {
             Self::Mask(mask) => Some(mask),
@@ -258,6 +259,7 @@ pub(crate) struct Work {
     groups: Vec<Vec<u8>>,
     masks: Vec<Vec<u8>>,
     layers: Vec<Vec<u8>>,
+    #[cfg_attr(not(test), allow(dead_code))]
     spare: Vec<u8>,
     cells: MaskCells,
 }
@@ -274,12 +276,132 @@ impl Work {
     }
 }
 
+#[inline(always)]
+fn blend_src_over(pixel: &mut [u8; 4], src: [u8; 4]) {
+    let [_, _, _, sa] = src;
+    let inv_alpha = 255u8.saturating_sub(sa);
+    for (d, s) in pixel.iter_mut().zip(src) {
+        *d = s.saturating_add(mul(*d, inv_alpha));
+    }
+}
+
+fn clamp_rect([x0, y0, x1, y1]: [usize; 4], width: usize, rows: usize) -> [usize; 4] {
+    let (x0, y0, x1, y1) = (x0.min(width), y0.min(rows), x1.min(width), y1.min(rows));
+    if x0 < x1 && y0 < y1 {
+        [x0, y0, x1, y1]
+    } else {
+        EMPTY
+    }
+}
+
+fn mask_bounds(mask: &[u8], width: usize) -> Option<[usize; 4]> {
+    let mut x0 = width;
+    let mut x1 = 0usize;
+    let mut y0 = None;
+    let mut y1 = 0usize;
+    for (y, line) in mask.chunks_exact(width).enumerate() {
+        if let Some(left) = line.iter().position(|a| *a != 0) {
+            x0 = x0.min(left);
+            x1 = x1.max(line.iter().rposition(|a| *a != 0)? + 1);
+            let _ = y0.get_or_insert(y);
+            y1 = y + 1;
+        }
+    }
+    Some(match y0 {
+        Some(y0) => [x0, y0, x1, y1],
+        None => EMPTY,
+    })
+}
+
 fn fill_solid(pixels: &mut [u8], mask: &[u8], c: sofel_geom::Color) {
     let color = [mul(c.b, c.a), mul(c.g, c.a), mul(c.r, c.a), c.a];
     for (dst, &coverage) in pixels.as_chunks_mut::<4>().0.iter_mut().zip(mask) {
         let src = color.map(|v| mul(v, coverage));
         *dst = composite_pixel(src, *dst, CompositeMode::SrcOver, sqrtf);
     }
+}
+
+fn fill_solid_rect(
+    pixels: &mut [u8],
+    width: usize,
+    [x0, y0, x1, y1]: [usize; 4],
+    c: sofel_geom::Color,
+) -> Option<()> {
+    if x0 >= x1 || y0 >= y1 {
+        return Some(());
+    }
+    let color = [mul(c.b, c.a), mul(c.g, c.a), mul(c.r, c.a), c.a];
+    for row in pixels.chunks_exact_mut(width * 4).take(y1).skip(y0) {
+        for dst in row.as_chunks_mut::<4>().0.get_mut(x0..x1)? {
+            blend_src_over(dst, color);
+        }
+    }
+    Some(())
+}
+
+fn fill_brush(
+    image: &mut BgraImage,
+    area: Area,
+    clip: &Clip,
+    t: Transform,
+    brush: &Brush<'_>,
+) -> Option<()> {
+    let width = area.width;
+    if let Brush::Solid(solid) = brush {
+        match clip {
+            Clip::Rect(rect) => {
+                fill_solid_rect(
+                    &mut image.pixels,
+                    width,
+                    clamp_rect(*rect, width, area.rows),
+                    solid.color,
+                )?;
+            }
+            Clip::Mask(mask) => fill_solid(&mut image.pixels, mask, solid.color),
+        }
+        return Some(());
+    }
+    let inv = inverse(t)?;
+    let ([x0, y0, x1, y1], mask) = match clip {
+        Clip::Rect(rect) => (clamp_rect(*rect, width, area.rows), None),
+        Clip::Mask(mask) => (mask_bounds(mask, width)?, Some(mask.as_slice())),
+    };
+    if x0 >= x1 || y0 >= y1 {
+        return Some(());
+    }
+    let gradient = ColorGradient::with_atan2(brush, (x1 - x0) * (y1 - y0), atan2f)?;
+    for (j, row) in image
+        .pixels
+        .chunks_exact_mut(width * 4)
+        .enumerate()
+        .take(y1)
+        .skip(y0)
+    {
+        let pixels = row.as_chunks_mut::<4>().0.get_mut(x0..x1)?;
+        let mut p = inv.apply(PointF::new(
+            area.left as f32 + x0 as f32 + 0.5,
+            area.top as f32 - j as f32 - 0.5,
+        ));
+        if let Some(mask) = mask {
+            let alpha = mask.get(j * width + x0..j * width + x1)?;
+            for (pixel, &coverage) in pixels.iter_mut().zip(alpha) {
+                if coverage != 0 {
+                    let src = gradient.sample(p, sqrtf).map(|c| mul(c, coverage));
+                    blend_src_over(pixel, src);
+                }
+                p.x += inv.xx;
+                p.y += inv.yx;
+            }
+        } else {
+            for pixel in pixels {
+                let src = gradient.sample(p, sqrtf);
+                blend_src_over(pixel, src);
+                p.x += inv.xx;
+                p.y += inv.yx;
+            }
+        }
+    }
+    Some(())
 }
 
 /// Paints the glyph into `image` and returns true only when every command
@@ -371,7 +493,7 @@ fn draw(
         groups,
         masks,
         layers,
-        spare,
+        spare: _,
         cells,
     } = work;
     clips.push(Clip::full(area));
@@ -398,9 +520,9 @@ fn draw(
                     pixels: core::mem::take(&mut decoded.bgra),
                     ..Default::default()
                 };
-                let painted = encoded.extents.and_then(|extents| {
-                    let mask = clips.last()?.coverage(spare, area)?;
-                    image.paint_bitmap(&src, extents, t, mask)
+                let painted = encoded.extents.and_then(|extents| match clips.last()? {
+                    Clip::Rect(rect) => image.paint_bitmap_rect(&src, extents, t, *rect),
+                    Clip::Mask(mask) => image.paint_bitmap(&src, extents, t, mask),
                 });
                 decoded.bgra = src.pixels;
                 painted?;
@@ -468,48 +590,7 @@ fn draw(
             PaintCommand::Fill(brush) => {
                 budget = budget.checked_sub(n)?;
                 let brush = rec.brush(brush);
-                let mask = clips.last()?.coverage(spare, area)?;
-                if let Brush::Solid(solid) = brush {
-                    fill_solid(&mut image.pixels, mask, solid.color);
-                    continue;
-                }
-                let inv = inverse(t)?;
-                let mut first = width;
-                let mut last = 0usize;
-                let mut rows = 0usize;
-                let mut start_y = None;
-                for (y, line) in mask.chunks_exact(width).enumerate() {
-                    if let Some(x) = line.iter().position(|a| *a != 0) {
-                        first = first.min(x);
-                        last = last.max(line.iter().rposition(|a| *a != 0)? + 1);
-                        rows = y - *start_y.get_or_insert(y) + 1;
-                    }
-                }
-                if rows == 0 {
-                    continue;
-                }
-                let gradient = ColorGradient::with_atan2(&brush, (last - first) * rows, atan2f)?;
-                for (j, row) in image.pixels.chunks_exact_mut(width * 4).enumerate() {
-                    let alpha = mask.get(j * width..(j + 1) * width)?;
-
-                    let mut p = inv.apply(PointF::new(
-                        left as f32 + first as f32 + 0.5,
-                        top as f32 - j as f32 - 0.5,
-                    ));
-                    for (pixel, &coverage) in
-                        row.as_chunks_mut::<4>().0.iter_mut().zip(alpha).skip(first)
-                    {
-                        if coverage != 0 {
-                            let src = gradient.sample(p, sqrtf).map(|c| mul(c, coverage));
-                            let inv_alpha = 255u8.saturating_sub(src[3]);
-                            for (d, s) in pixel.iter_mut().zip(src) {
-                                *d = s.saturating_add(mul(*d, inv_alpha));
-                            }
-                        }
-                        p.x += inv.xx;
-                        p.y += inv.yx;
-                    }
-                }
+                fill_brush(image, area, clips.last()?, t, &brush)?;
             }
             _ => return None,
         }
@@ -738,6 +819,409 @@ mod tests {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    fn sfnt(tables: &[(&[u8; 4], Vec<u8>)]) -> Vec<u8> {
+        let mut list: Vec<(&[u8; 4], Vec<u8>)> =
+            tables.iter().map(|(t, d)| (*t, d.clone())).collect();
+        list.sort_by_key(|(t, _)| *t);
+        let n = list.len();
+        let mut out = Vec::new();
+        out.extend_from_slice(&0x0001_0000u32.to_be_bytes());
+        out.extend_from_slice(&(n as u16).to_be_bytes());
+        let mut entry = 1u16;
+        let mut selector = 0u16;
+        while usize::from(entry * 2) <= n {
+            entry *= 2;
+            selector += 1;
+        }
+        let search_range = entry * 16;
+        out.extend_from_slice(&search_range.to_be_bytes());
+        out.extend_from_slice(&selector.to_be_bytes());
+        out.extend_from_slice(&((n as u16) * 16 - search_range).to_be_bytes());
+        let mut off = 12 + n * 16;
+        for (tag, data) in &list {
+            out.extend_from_slice(*tag);
+            out.extend_from_slice(&0u32.to_be_bytes());
+            out.extend_from_slice(&(off as u32).to_be_bytes());
+            out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+            off += (data.len() + 3) & !3;
+        }
+        for (_, data) in &list {
+            out.extend_from_slice(data);
+            while !out.len().is_multiple_of(4) {
+                out.push(0);
+            }
+        }
+        out
+    }
+
+    fn base_tables() -> Vec<(&'static [u8; 4], Vec<u8>)> {
+        let mut head = vec![0u8; 54];
+        if let Some(s) = head.get_mut(0..4) {
+            s.copy_from_slice(&0x0001_0000u32.to_be_bytes());
+        }
+        if let Some(s) = head.get_mut(18..20) {
+            s.copy_from_slice(&1000u16.to_be_bytes());
+        }
+        let maxp = vec![0, 0, 0x50, 0, 0, 2]; // v0.5, 2 glyphs
+        let mut hhea = vec![0u8; 36];
+        if let Some(s) = hhea.get_mut(0..4) {
+            s.copy_from_slice(&0x0001_0000u32.to_be_bytes());
+        }
+        if let Some(s) = hhea.get_mut(34..36) {
+            s.copy_from_slice(&2u16.to_be_bytes());
+        }
+        vec![
+            (b"head", head),
+            (b"maxp", maxp),
+            (b"hhea", hhea),
+            (b"hmtx", vec![0, 100, 0, 0, 3, 232, 0, 0]),
+            (b"loca", vec![0u8; 6]),
+            (b"glyf", Vec::new()),
+        ]
+    }
+
+    fn simple_colrv1_font() -> Vec<u8> {
+        // CPAL v0: 1 palette, 2 entries: [B, G, R, A]
+        let cpal = vec![
+            0, 0, 0, 2, 0, 1, 0, 2, 0, 0, 0, 14, 0, 0, // header + palette offset
+            10, 20, 220, 255, // entry 0
+            200, 120, 30, 255, // entry 1
+        ];
+        // COLR v1: 1 base glyph paint for glyph 1 -> PaintClipRectangle -> PaintSolid
+        // ClipList: [1..=1] -> ClipBox format 1 (0, 0, 800, 800)
+        // PaintSolid (format 2): format=2, paletteIndex=0 (u16), alpha=0x4000 (1.0 in F2Dot14)
+        // PaintClipRectangle? Let's use PaintComposite or PaintTransform or PaintSolid inside ClipList!
+        // Actually PaintTransform / PaintSolid + ClipList pushes Clip::Rect, AND let's check PaintGlyph vs PushClipRectangle!
+        // COLRv1 ClipBox pushes PushClipRectangle; PaintColrLayers or PaintTransform + PaintSolid also uses PushClipRectangle!
+        // PaintGlyph (format 10): offset24(3) + glyphID(2) -> PaintSolid
+        // Let's use PaintSolid (format 2, 5 bytes) as base paint 0, with ClipBox (0, 0, 800, 800) for glyph 1!
+        //Wait: ClipBox uses PushClipRectangle ONLY when COLR calls PushClipRectangle!
+        let base_list = [
+            0, 0, 0, 1, // numBaseGlyphPaintRecords = 1
+            0, 1, 0, 0, 0, 10, // glyph 1, offset 10 (right after header 4+6=10)
+        ];
+        let paint_solid = [
+            2, // format 2 = PaintSolid
+            0, 0, // paletteIndex 0
+            0x40, 0x00, // alpha 1.0
+        ];
+        let bgl = [base_list.as_slice(), &paint_solid].concat();
+        // ClipList at offset 34 + bgl.len():
+        // format=1, numClips=1, start=1, end=1, offset24=12
+        // ClipBoxFormat1: format=1, xMin=100, yMin=100, xMax=700, yMax=700
+        let clip_list = [
+            1, 0, 0, 0, 1, // format=1, numClips=1
+            0, 1, 0, 1, 0, 0, 12, // start=1, end=1, offset=12
+            1, 0, 100, 0, 100, 2, 188, 2, 188, // ClipBoxFormat1 (100, 100, 700, 700)
+        ];
+        let bgl_off = 34u32;
+        let clip_off = bgl_off + bgl.len() as u32;
+        let mut colr = Vec::new();
+        colr.extend_from_slice(&1u16.to_be_bytes());
+        colr.extend_from_slice(&0u16.to_be_bytes());
+        colr.extend_from_slice(&34u32.to_be_bytes());
+        colr.extend_from_slice(&34u32.to_be_bytes());
+        colr.extend_from_slice(&0u16.to_be_bytes());
+        colr.extend_from_slice(&bgl_off.to_be_bytes());
+        colr.extend_from_slice(&0u32.to_be_bytes());
+        colr.extend_from_slice(&clip_off.to_be_bytes());
+        colr.extend_from_slice(&0u32.to_be_bytes());
+        colr.extend_from_slice(&0u32.to_be_bytes());
+        colr.extend_from_slice(&bgl);
+        colr.extend_from_slice(&clip_list);
+
+        let mut tables = base_tables();
+        tables.push((b"CPAL", cpal));
+        tables.push((b"COLR", colr));
+        sfnt(&tables)
+    }
+
+    fn crc32(data: &[u8]) -> u32 {
+        let mut crc = 0xffff_ffffu32;
+        for &b in data {
+            crc ^= u32::from(b);
+            for _ in 0..8 {
+                let mask = (crc & 1).wrapping_neg();
+                crc = (crc >> 1) ^ (0xedb8_8320 & mask);
+            }
+        }
+        !crc
+    }
+
+    fn png_palette_4x4() -> Vec<u8> {
+        let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+        let mut chunk = |tag: &[u8; 4], body: &[u8]| {
+            png.extend_from_slice(&(body.len() as u32).to_be_bytes());
+            png.extend_from_slice(tag);
+            png.extend_from_slice(body);
+            let mut buf = tag.to_vec();
+            buf.extend_from_slice(body);
+            png.extend_from_slice(&crc32(&buf).to_be_bytes());
+        };
+        chunk(b"IHDR", &[0, 0, 0, 4, 0, 0, 0, 4, 8, 3, 0, 0, 0]);
+        chunk(b"PLTE", &[255, 0, 0, 0, 255, 0, 0, 0, 255]);
+        chunk(b"tRNS", &[255, 128, 64]);
+        let raw = [0, 0, 1, 2, 0, 0, 1, 2, 0, 1, 0, 2, 1, 2, 0, 0, 2, 1, 0, 1];
+        let (mut s1, mut s2) = (1u32, 0u32);
+        for &b in &raw {
+            s1 = (s1 + u32::from(b)) % 65_521;
+            s2 = (s2 + s1) % 65_521;
+        }
+        let mut idat = vec![0x78, 0x01, 0x01, 20, 0, 235, 255];
+        idat.extend_from_slice(&raw);
+        idat.extend_from_slice(&((s2 << 16) | s1).to_be_bytes());
+        chunk(b"IDAT", &idat);
+        chunk(b"IEND", &[]);
+        png
+    }
+
+    fn simple_sbix_font() -> Vec<u8> {
+        let png = png_palette_4x4();
+        let mut strike = Vec::new();
+        strike.extend_from_slice(&32u16.to_be_bytes());
+        strike.extend_from_slice(&72u16.to_be_bytes());
+        let data_off = 4 + 4 * 3u32;
+        strike.extend_from_slice(&data_off.to_be_bytes()); // glyph 0 (empty)
+        strike.extend_from_slice(&data_off.to_be_bytes()); // glyph 1 start
+        let end_off = data_off + 8 + png.len() as u32;
+        strike.extend_from_slice(&end_off.to_be_bytes()); // glyph 1 end
+        strike.extend_from_slice(&0i16.to_be_bytes());
+        strike.extend_from_slice(&0i16.to_be_bytes());
+        strike.extend_from_slice(b"png ");
+        strike.extend_from_slice(&png);
+        let mut sbix = Vec::new();
+        sbix.extend_from_slice(&1u16.to_be_bytes());
+        sbix.extend_from_slice(&1u16.to_be_bytes());
+        sbix.extend_from_slice(&1u32.to_be_bytes());
+        sbix.extend_from_slice(&12u32.to_be_bytes());
+        sbix.extend_from_slice(&strike);
+
+        let mut tables = base_tables();
+        tables.push((b"sbix", sbix));
+        sfnt(&tables)
+    }
+
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn adr0241_i3_reused_buffers_avoid_spare_and_reallocation() {
+        let colr_bytes = simple_colrv1_font();
+        let colr_font = sofel_font::Font::new(&colr_bytes, 0).unwrap();
+        let colr_outlines = Outlines::new(colr_font.default_instance());
+
+        let sbix_bytes = simple_sbix_font();
+        let sbix_font = sofel_font::Font::new(&sbix_bytes, 0).unwrap();
+        let sbix_outlines = Outlines::new(sbix_font.default_instance());
+
+        let mut scratch = Scratch::default();
+        let mut color = ColorScratch::default();
+        color.decoded.bgra = Vec::with_capacity(4096);
+        let decoded_ptr = color.decoded.bgra.as_ptr();
+        let decoded_cap = color.decoded.bgra.capacity();
+        let mut image = BgraImage::default();
+
+        assert!(render(
+            &colr_outlines,
+            GlyphId(1),
+            32,
+            &PaintOptions::default(),
+            &mut scratch,
+            &mut color,
+            &mut image,
+        ));
+        assert!(color.work.spare.is_empty());
+        assert_eq!(color.work.spare.capacity(), 0);
+
+        assert!(render(
+            &sbix_outlines,
+            GlyphId(1),
+            64,
+            &PaintOptions::default(),
+            &mut scratch,
+            &mut color,
+            &mut image,
+        ));
+        assert!(color.work.spare.is_empty());
+        assert_eq!(color.work.spare.capacity(), 0);
+        assert_eq!(color.decoded.bgra.as_ptr(), decoded_ptr);
+        assert_eq!(color.decoded.bgra.capacity(), decoded_cap);
+
+        // Pre-filled spare must not be cleared, zeroed, or written.
+        color.work.spare = vec![0x5au8; 4096];
+        let spare_ptr = color.work.spare.as_ptr();
+        assert!(render(
+            &colr_outlines,
+            GlyphId(1),
+            32,
+            &PaintOptions::default(),
+            &mut scratch,
+            &mut color,
+            &mut image,
+        ));
+        assert!(render(
+            &sbix_outlines,
+            GlyphId(1),
+            64,
+            &PaintOptions::default(),
+            &mut scratch,
+            &mut color,
+            &mut image,
+        ));
+        assert_eq!(color.work.spare.as_ptr(), spare_ptr);
+        assert_eq!(color.work.spare.len(), 4096);
+        assert!(color.work.spare.iter().all(|&b| b == 0x5a));
+    }
+
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn adr0241_i2_rect_clip_matches_mask_clip() {
+        use sofel_geom::{Color, ColorLine, ColorRef, ColorStop, Extend, GlyphExtents, Solid};
+        let area = Area {
+            left: -2,
+            top: 8,
+            width: 11,
+            rows: 9,
+        };
+        let n = area.width * area.rows;
+        let initial: Vec<u8> = (0..n * 4)
+            .map(|i| {
+                if i % 4 == 3 {
+                    180
+                } else {
+                    ((i * 29) & 127) as u8
+                }
+            })
+            .collect();
+        let rects = [
+            [0, 0, area.width, area.rows],
+            [2, 1, 8, 7],
+            [4, 3, 5, 4],
+            [3, 3, 3, 6],
+            [0, 0, 0, 0],
+            [2, 1, 99, 99],
+        ];
+        let stops = [
+            ColorStop {
+                offset: 0.0,
+                color: Solid {
+                    color: Color::new(220, 40, 20, 200),
+                    source: ColorRef::default(),
+                },
+            },
+            ColorStop {
+                offset: 1.0,
+                color: Solid {
+                    color: Color::new(20, 80, 240, 140),
+                    source: ColorRef::default(),
+                },
+            },
+        ];
+        let line = ColorLine {
+            stops: &stops,
+            extend: Extend::Pad,
+        };
+        let brushes = [
+            Brush::Solid(Solid {
+                color: Color::new(180, 90, 45, 190),
+                source: ColorRef::default(),
+            }),
+            Brush::Linear {
+                p0: PointF::new(-1.0, 0.0),
+                p1: PointF::new(8.0, 7.0),
+                p2: PointF::new(-1.0, 7.0),
+                line,
+            },
+            Brush::Radial {
+                c0: PointF::new(3.0, 3.0),
+                r0: 1.0,
+                c1: PointF::new(4.0, 4.0),
+                r1: 6.0,
+                line,
+            },
+            Brush::Sweep {
+                center: PointF::new(3.0, 3.5),
+                start: 0.2,
+                end: 2.8,
+                line,
+            },
+        ];
+        let transforms = [
+            Transform::IDENTITY,
+            Transform {
+                xx: 1.3,
+                xy: 0.4,
+                yx: -0.3,
+                yy: 1.1,
+                dx: 0.5,
+                dy: -0.5,
+            },
+            Transform::scale(0.0, 1.0),
+        ];
+
+        for rect in rects {
+            let clip_rect = Clip::Rect(rect);
+            let mut mask = Vec::new();
+            let clamped = clamp_rect(rect, area.width, area.rows);
+            Clip::Rect(clamped).write_mask(&mut mask, area).unwrap();
+            let clip_mask = Clip::Mask(mask);
+
+            for t in transforms {
+                for brush in &brushes {
+                    let mut img_rect = BgraImage {
+                        left: area.left,
+                        top: area.top,
+                        width: area.width as u32,
+                        rows: area.rows as u32,
+                        pixels: initial.clone(),
+                    };
+                    let mut img_mask = img_rect.clone();
+                    let a = fill_brush(&mut img_rect, area, &clip_rect, t, brush);
+                    let b = fill_brush(&mut img_mask, area, &clip_mask, t, brush);
+                    assert_eq!(a, b, "rect={rect:?} t={t:?}");
+                    assert_eq!(img_rect.pixels, img_mask.pixels, "rect={rect:?} t={t:?}");
+                }
+
+                let src = BgraImage {
+                    width: 4,
+                    rows: 4,
+                    pixels: (0u16..64)
+                        .map(|i| {
+                            if i % 4 == 3 {
+                                210
+                            } else {
+                                ((i * 13) & 127) as u8
+                            }
+                        })
+                        .collect(),
+                    ..Default::default()
+                };
+                let extents = GlyphExtents {
+                    x_bearing: -1,
+                    y_bearing: 7,
+                    width: 9,
+                    height: -7,
+                };
+                let mut img_rect = BgraImage {
+                    left: area.left,
+                    top: area.top,
+                    width: area.width as u32,
+                    rows: area.rows as u32,
+                    pixels: initial.clone(),
+                };
+                let mut img_mask = img_rect.clone();
+                let mut spare = Vec::new();
+                let clip_tmp = Clip::Rect(clamped);
+                let mask = clip_tmp.coverage(&mut spare, area).unwrap();
+                let a = img_rect.paint_bitmap_rect(&src, extents, t, rect);
+                let b = img_mask.paint_bitmap(&src, extents, t, mask);
+                assert_eq!(a, b, "image rect={rect:?} t={t:?}");
+                assert_eq!(
+                    img_rect.pixels, img_mask.pixels,
+                    "image rect={rect:?} t={t:?}"
+                );
             }
         }
     }

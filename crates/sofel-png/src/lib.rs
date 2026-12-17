@@ -6,7 +6,7 @@ extern crate alloc;
 use alloc::vec::Vec;
 mod encode;
 mod pixels;
-use pixels::Header;
+use pixels::{ColorMap, DrawOut, Header, OutputPixel, PaletteTable};
 
 /// A decoded PNG, in top-down premultiplied BGRA order.
 #[derive(Clone, Default, Debug)]
@@ -63,7 +63,14 @@ pub fn decode_into(
     scratch: &mut Scratch,
     image: &mut Image,
 ) -> Result<()> {
-    decode_with(input, max_pixels, scratch, image, premultiply)
+    decode_with(
+        input,
+        max_pixels,
+        scratch,
+        image,
+        OutputPixel::BgraPremul,
+        premultiply,
+    )
 }
 
 // ADR 0168: the products of two bytes and the sums below stay under
@@ -148,7 +155,14 @@ pub fn decode_for_paint_into(
     scratch: &mut Scratch,
     image: &mut Image,
 ) -> Result<()> {
-    decode_with(input, max_pixels, scratch, image, premultiply_for_paint)
+    decode_with(
+        input,
+        max_pixels,
+        scratch,
+        image,
+        OutputPixel::BgraForPaint,
+        premultiply_for_paint,
+    )
 }
 
 fn decode_with(
@@ -156,10 +170,14 @@ fn decode_with(
     max_pixels: usize,
     scratch: &mut Scratch,
     image: &mut Image,
+    mode: OutputPixel,
     premultiply: impl Fn(u8, u8) -> u8,
 ) -> Result<()> {
-    let (width, height) = decode_pixels(input, max_pixels, scratch, &mut image.bgra)?;
-    premultiply_pixels(&mut image.bgra, premultiply);
+    let (width, height, premultiplied) =
+        decode_pixels(input, max_pixels, scratch, mode, &mut image.bgra)?;
+    if !premultiplied {
+        premultiply_pixels(&mut image.bgra, premultiply);
+    }
     (image.width, image.height) = (width, height);
     Ok(())
 }
@@ -196,19 +214,27 @@ pub fn decode_rgba_into(
     scratch: &mut Scratch,
     image: &mut RgbaImage,
 ) -> Result<()> {
-    let (width, height) = decode_pixels(input, max_pixels, scratch, &mut image.rgba)?;
+    let (width, height, _) = decode_pixels(
+        input,
+        max_pixels,
+        scratch,
+        OutputPixel::Rgba,
+        &mut image.rgba,
+    )?;
     (image.width, image.height) = (width, height);
     Ok(())
 }
 
-/// Writes the straight RGBA samples of `input` to `out` and returns the
-/// width and height.
+/// Writes the RGBA (or, for 8-bit palette PNGs under premultiplied modes,
+/// already premultiplied BGRA) samples of `input` to `out` and returns the
+/// width, height and whether premultiplied BGRA conversion already ran.
 fn decode_pixels(
     input: &[u8],
     max_pixels: usize,
     scratch: &mut Scratch,
+    mode: OutputPixel,
     out: &mut Vec<u8>,
-) -> Result<(u32, u32)> {
+) -> Result<(u32, u32, bool)> {
     let mut rest = input
         .strip_prefix(b"\x89PNG\r\n\x1a\n")
         .ok_or(Error::Invalid)?;
@@ -294,24 +320,43 @@ fn decode_pixels(
     if raw.len() != length {
         return Err(Error::Invalid);
     }
+    let palette = palette.unwrap_or(&[]);
+    let transparent = transparency.unwrap_or(&[]);
+    let colors = ColorMap {
+        palette,
+        transparent,
+        table: (header.color == 3 && header.depth == 8)
+            .then(|| PaletteTable::new(palette, transparent, mode)),
+    };
     out.clear();
-    out.resize(header.output_bytes, 0);
+    if header.interlaced {
+        out.resize(header.output_bytes, 0);
+    } else {
+        out.reserve(header.output_bytes);
+    }
     let mut rest = raw.as_slice();
     for pass in passes {
         let (data, tail) = rest
             .split_at_checked(pass.bytes().ok_or(Error::Limit)?)
             .ok_or(Error::Invalid)?;
+        let mut target = if header.interlaced {
+            DrawOut::Scatter(out.as_mut_slice())
+        } else {
+            DrawOut::Append(out)
+        };
         pass.draw(
             &header,
             data,
-            palette.unwrap_or(&[]),
-            transparency.unwrap_or(&[]),
-            out,
+            &colors,
+            &mut target,
             (&mut scratch.previous, &mut scratch.current),
         )?;
         rest = tail;
     }
-    Ok((header.width, header.height))
+    if out.len() != header.output_bytes {
+        return Err(Error::Invalid);
+    }
+    Ok((header.width, header.height, colors.table.is_some()))
 }
 
 /// Encodes 8-bit grayscale samples (`1` byte per pixel, `0` = black, `255` = white)
@@ -408,5 +453,69 @@ mod adr0168_tests {
             premultiply_pixels(&mut new, premultiply_for_paint);
             assert_eq!(old, new, "decode_for_paint {len}");
         }
+    }
+}
+
+#[cfg(test)]
+mod adr0241_tests {
+    use super::*;
+
+    fn chunk(png: &mut Vec<u8>, tag: &[u8; 4], body: &[u8]) {
+        png.extend(u32::try_from(body.len()).unwrap_or(0).to_be_bytes());
+        png.extend(tag);
+        png.extend(body);
+        let mut crc_data = Vec::with_capacity(4usize.saturating_add(body.len()));
+        crc_data.extend_from_slice(tag);
+        crc_data.extend_from_slice(body);
+        png.extend(sofel_inflate::crc32(&crc_data).to_be_bytes());
+    }
+
+    #[test]
+    #[allow(clippy::unwrap_used, clippy::indexing_slicing)]
+    fn adr0241_i3_reused_buffers_avoid_spare_and_reallocation() {
+        // 4x2 non-interlaced 8-bit color type 3 PNG (row_bytes = 4, 2 rows so swap runs twice).
+        let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+        chunk(&mut png, b"IHDR", &[0, 0, 0, 4, 0, 0, 0, 2, 8, 3, 0, 0, 0]);
+        chunk(&mut png, b"PLTE", &[10, 20, 30, 40, 50, 60]);
+        chunk(&mut png, b"tRNS", &[255, 128]);
+        // Raw scanlines: [0, 0,1,0,1,  0, 1,0,1,0] (10 bytes), stored zlib.
+        let raw = [0, 0, 1, 0, 1, 0, 1, 0, 1, 0];
+        let mut s1 = 1u32;
+        let mut s2 = 0u32;
+        for &b in &raw {
+            s1 = (s1 + u32::from(b)) % 65_521;
+            s2 = (s2 + s1) % 65_521;
+        }
+        let adler = (s2 << 16) | s1;
+        let mut idat = alloc::vec![0x78, 0x01, 0x01, 10, 0, 245, 255];
+        idat.extend_from_slice(&raw);
+        idat.extend_from_slice(&adler.to_be_bytes());
+        chunk(&mut png, b"IDAT", &idat);
+        chunk(&mut png, b"IEND", &[]);
+
+        let mut scratch = Scratch {
+            compressed: alloc::vec![0x11; 256],
+            raw: alloc::vec![0x22; 256],
+            previous: alloc::vec![0x33; 256],
+            current: alloc::vec![0xA5; 256],
+        };
+        let cur_ptr = scratch.current.as_ptr();
+        let cur_cap = scratch.current.capacity();
+        let mut image = Image {
+            width: 0,
+            height: 0,
+            bgra: Vec::with_capacity(4096),
+        };
+        let out_ptr = image.bgra.as_ptr();
+        let out_cap = image.bgra.capacity();
+
+        decode_for_paint_into(&png, 16, &mut scratch, &mut image).unwrap();
+        assert_eq!(image.bgra.as_ptr(), out_ptr);
+        assert_eq!(image.bgra.capacity(), out_cap);
+        assert_eq!(image.bgra.len(), 32);
+        assert_eq!(scratch.current.as_ptr(), cur_ptr);
+        assert_eq!(scratch.current.capacity(), cur_cap);
+        assert_eq!(scratch.current.len(), 256);
+        assert!(scratch.current[4..].iter().all(|&b| b == 0xA5));
     }
 }

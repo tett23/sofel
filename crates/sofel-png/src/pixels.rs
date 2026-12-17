@@ -6,8 +6,107 @@ pub(super) struct Header {
     pub depth: u8,
     pub color: u8,
     channels: usize,
-    interlaced: bool,
+    pub interlaced: bool,
     pub output_bytes: usize,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum OutputPixel {
+    Rgba,
+    BgraPremul,
+    BgraForPaint,
+}
+
+pub(super) struct PaletteTable {
+    entries: [[u8; 4]; 256],
+    len: usize,
+}
+
+impl PaletteTable {
+    pub(super) fn new(palette: &[u8], transparent: &[u8], mode: OutputPixel) -> Self {
+        let mut entries = [[0u8; 4]; 256];
+        let mut len = 0usize;
+        for (i, (&[r, g, b], dst)) in palette
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .zip(entries.iter_mut())
+            .enumerate()
+        {
+            let a = transparent.get(i).copied().unwrap_or(255);
+            *dst = match mode {
+                OutputPixel::Rgba => [r, g, b, a],
+                OutputPixel::BgraPremul => {
+                    [premultiply(b, a), premultiply(g, a), premultiply(r, a), a]
+                }
+                OutputPixel::BgraForPaint => [
+                    premultiply_for_paint(b, a),
+                    premultiply_for_paint(g, a),
+                    premultiply_for_paint(r, a),
+                    a,
+                ],
+            };
+            len = len.saturating_add(1);
+        }
+        Self { entries, len }
+    }
+
+    #[inline(always)]
+    #[allow(clippy::indexing_slicing)] // `idx` is `u8` (0..=255) and `entries` has length 256.
+    fn get(&self, idx: u8) -> [u8; 4] {
+        self.entries[usize::from(idx)]
+    }
+
+    fn check_row(&self, indices: &[u8]) -> Result<()> {
+        if self.len < 256
+            && !indices.is_empty()
+            && usize::from(indices.iter().copied().fold(0u8, u8::max)) >= self.len
+        {
+            return Err(Error::Invalid);
+        }
+        Ok(())
+    }
+}
+
+pub(super) struct ColorMap<'a> {
+    pub palette: &'a [u8],
+    pub transparent: &'a [u8],
+    pub table: Option<PaletteTable>,
+}
+
+pub(super) enum DrawOut<'a> {
+    Append(&'a mut Vec<u8>),
+    Scatter(&'a mut [u8]),
+}
+
+fn extend_mapped<T: Copy>(out: &mut Vec<u8>, items: &[T], mut map: impl FnMut(T) -> [u8; 4]) {
+    let mut buf = [[0u8; 4]; 64];
+    for chunk in items.chunks(64) {
+        for (dst, &item) in buf.iter_mut().zip(chunk) {
+            *dst = map(item);
+        }
+        if let Some(slice) = buf.get(..chunk.len()) {
+            out.extend_from_slice(slice.as_flattened());
+        }
+    }
+}
+
+fn scatter_mapped<T: Copy>(
+    out: &mut [u8],
+    step: usize,
+    items: &[T],
+    mut map: impl FnMut(T) -> [u8; 4],
+) -> Result<()> {
+    if step == 4 {
+        for (o, &item) in out.as_chunks_mut::<4>().0.iter_mut().zip(items) {
+            *o = map(item);
+        }
+    } else {
+        for (o, &item) in out.chunks_mut(step).zip(items) {
+            *o.first_chunk_mut::<4>().ok_or(Error::Invalid)? = map(item);
+        }
+    }
+    Ok(())
 }
 impl Header {
     pub(super) fn parse(data: &[u8], limit: usize) -> Result<Self> {
@@ -147,21 +246,21 @@ impl Pass {
         &self,
         h: &Header,
         data: &[u8],
-        palette: &[u8],
-        transparent: &[u8],
-        out: &mut [u8],
+        colors: &ColorMap<'_>,
+        out: &mut DrawOut<'_>,
         (previous, current): (&mut Vec<u8>, &mut Vec<u8>),
     ) -> Result<()> {
         let pitch = self.row_bytes.checked_add(1).ok_or(Error::Limit)?;
         previous.clear();
         previous.resize(self.row_bytes, 0);
-        current.clear();
-        current.resize(self.row_bytes, 0);
+        if current.len() < self.row_bytes {
+            current.resize(self.row_bytes, 0);
+        }
         for (y, line) in data.chunks_exact(pitch).enumerate() {
             let (&filter, filtered) = line.split_first().ok_or(Error::Invalid)?;
             unfilter(filter, self.stride, filtered, previous, current)?;
             let row = self.y.saturating_add(y.saturating_mul(self.dy));
-            if self.copy_row(h, row, transparent, current, out)? {
+            if self.copy_row(h, row, colors, current, out)? {
                 core::mem::swap(current, previous);
                 continue;
             }
@@ -182,84 +281,106 @@ impl Pass {
                         }
                     };
                 }
-                let row = self.y.saturating_add(y.saturating_mul(self.dy));
-                let column = self.x.saturating_add(x.saturating_mul(self.dx));
-                let offset = row
-                    .saturating_mul(h.width as usize)
-                    .saturating_add(column)
-                    .saturating_mul(4);
-                out.get_mut(offset..)
-                    .and_then(|p| p.first_chunk_mut::<4>())
-                    .ok_or(Error::Invalid)?
-                    .copy_from_slice(&h.rgba(samples, palette, transparent)?);
+                let rgba = h.rgba(samples, colors.palette, colors.transparent)?;
+                match out {
+                    DrawOut::Append(vec) => vec.extend_from_slice(&rgba),
+                    DrawOut::Scatter(slice) => {
+                        let column = self.x.saturating_add(x.saturating_mul(self.dx));
+                        let offset = row
+                            .saturating_mul(h.width as usize)
+                            .saturating_add(column)
+                            .saturating_mul(4);
+                        slice
+                            .get_mut(offset..)
+                            .and_then(|p| p.first_chunk_mut::<4>())
+                            .ok_or(Error::Invalid)?
+                            .copy_from_slice(&rgba);
+                    }
+                }
             }
             core::mem::swap(current, previous);
         }
         Ok(())
     }
 
-    /// Writes an unfiltered row of 8-bit RGBA, or of 8-bit RGB without
-    /// `tRNS`, to `out` with one length check for the row (ADR 0168);
-    /// false for the other formats, which go pixel by pixel.
+    /// Writes an unfiltered row of 8-bit RGBA, 8-bit RGB without `tRNS`,
+    /// or 8-bit palette pixels via `colors.table` to `out` (ADR 0168,
+    /// root ADR 0241); returns false for the other formats, which go
+    /// pixel by pixel.
     fn copy_row(
         &self,
         h: &Header,
         row: usize,
-        transparent: &[u8],
+        colors: &ColorMap<'_>,
         current: &[u8],
-        out: &mut [u8],
+        out: &mut DrawOut<'_>,
     ) -> Result<bool> {
-        let rgba = match (h.depth, h.color) {
-            (8, 6) => true,
-            (8, 2) if transparent.is_empty() => false,
+        enum FastRow<'a> {
+            Rgba(&'a [u8]),
+            Rgb(&'a [[u8; 3]]),
+            Palette(&'a [u8], &'a PaletteTable),
+        }
+        let kind = match (h.depth, h.color) {
+            (8, 6) => FastRow::Rgba(
+                current
+                    .get(..self.width.saturating_mul(4))
+                    .ok_or(Error::Invalid)?,
+            ),
+            (8, 2) if colors.transparent.is_empty() => FastRow::Rgb(
+                current
+                    .get(..self.width.saturating_mul(3))
+                    .ok_or(Error::Invalid)?
+                    .as_chunks::<3>()
+                    .0,
+            ),
+            (8, 3) => {
+                let table = colors.table.as_ref().ok_or(Error::Invalid)?;
+                let indices = current.get(..self.width).ok_or(Error::Invalid)?;
+                table.check_row(indices)?;
+                FastRow::Palette(indices, table)
+            }
             _ => return Ok(false),
         };
-        // The bytes from the first pixel of the row to the end of its last.
-        let span = self
-            .width
-            .checked_sub(1)
-            .and_then(|n| n.checked_mul(self.dx))
-            .and_then(|n| n.checked_add(1))
-            .and_then(|n| n.checked_mul(4))
-            .ok_or(Error::Invalid)?;
-        let start = row
-            .saturating_mul(h.width as usize)
-            .saturating_add(self.x)
-            .saturating_mul(4);
-        let out = out
-            .get_mut(start..)
-            .and_then(|o| o.get_mut(..span))
-            .ok_or(Error::Invalid)?;
-        let step = self.dx.saturating_mul(4);
-        if rgba {
-            let pixels = current
-                .get(..self.width.saturating_mul(4))
-                .ok_or(Error::Invalid)?;
-            if step == 4 {
-                out.copy_from_slice(pixels);
-            } else {
-                for (o, p) in out.chunks_mut(step).zip(pixels.as_chunks::<4>().0) {
-                    o.first_chunk_mut::<4>()
-                        .ok_or(Error::Invalid)?
-                        .copy_from_slice(p);
+        match out {
+            DrawOut::Append(vec) => match kind {
+                FastRow::Rgba(pixels) => vec.extend_from_slice(pixels),
+                FastRow::Rgb(pixels) => extend_mapped(vec, pixels, |[r, g, b]| [r, g, b, 255]),
+                FastRow::Palette(indices, table) => {
+                    extend_mapped(vec, indices, |idx| table.get(idx))
                 }
-            }
-        } else {
-            let pixels = current
-                .get(..self.width.saturating_mul(3))
-                .ok_or(Error::Invalid)?;
-            if step == 4 {
-                for (o, &[r, g, b]) in out
-                    .as_chunks_mut::<4>()
-                    .0
-                    .iter_mut()
-                    .zip(pixels.as_chunks::<3>().0)
-                {
-                    *o = [r, g, b, 255];
-                }
-            } else {
-                for (o, &[r, g, b]) in out.chunks_mut(step).zip(pixels.as_chunks::<3>().0) {
-                    *o.first_chunk_mut::<4>().ok_or(Error::Invalid)? = [r, g, b, 255];
+            },
+            DrawOut::Scatter(slice) => {
+                // The bytes from the first pixel of the row to the end of its last.
+                let span = self
+                    .width
+                    .checked_sub(1)
+                    .and_then(|n| n.checked_mul(self.dx))
+                    .and_then(|n| n.checked_add(1))
+                    .and_then(|n| n.checked_mul(4))
+                    .ok_or(Error::Invalid)?;
+                let start = row
+                    .saturating_mul(h.width as usize)
+                    .saturating_add(self.x)
+                    .saturating_mul(4);
+                let out = slice
+                    .get_mut(start..)
+                    .and_then(|o| o.get_mut(..span))
+                    .ok_or(Error::Invalid)?;
+                let step = self.dx.saturating_mul(4);
+                match kind {
+                    FastRow::Rgba(pixels) => {
+                        if step == 4 {
+                            out.copy_from_slice(pixels);
+                        } else {
+                            scatter_mapped(out, step, pixels.as_chunks::<4>().0, |p| p)?;
+                        }
+                    }
+                    FastRow::Rgb(pixels) => {
+                        scatter_mapped(out, step, pixels, |[r, g, b]| [r, g, b, 255])?;
+                    }
+                    FastRow::Palette(indices, table) => {
+                        scatter_mapped(out, step, indices, |idx| table.get(idx))?;
+                    }
                 }
             }
         }
@@ -550,8 +671,19 @@ mod adr0168_tests {
                             _ => Vec::new(),
                         };
                         let mut old = alloc::vec![0u8; h.output_bytes];
-                        let mut new = old.clone();
+                        let mut new = Vec::with_capacity(h.output_bytes);
+                        if h.interlaced {
+                            new.resize(h.output_bytes, 0);
+                        }
+                        let colors = ColorMap {
+                            palette: &palette,
+                            transparent: &transparent,
+                            table: (h.color == 3 && h.depth == 8).then(|| {
+                                PaletteTable::new(&palette, &transparent, OutputPixel::Rgba)
+                            }),
+                        };
                         let (mut previous, mut current) = (Vec::new(), Vec::new());
+                        let mut all_ok = true;
                         for pass in h.passes().unwrap() {
                             let mut data = Vec::new();
                             for _ in 0..pass.height {
@@ -560,17 +692,24 @@ mod adr0168_tests {
                                 data.extend(row);
                             }
                             let a = old_draw(&pass, &h, &data, &palette, &transparent, &mut old);
+                            let mut target = if h.interlaced {
+                                DrawOut::Scatter(&mut new)
+                            } else {
+                                DrawOut::Append(&mut new)
+                            };
                             let b = pass.draw(
                                 &h,
                                 &data,
-                                &palette,
-                                &transparent,
-                                &mut new,
+                                &colors,
+                                &mut target,
                                 (&mut previous, &mut current),
                             );
                             assert_eq!(a, b, "color {color} depth {depth} width {width}");
+                            all_ok &= a.is_ok();
                         }
-                        assert_eq!(old, new, "color {color} depth {depth} width {width}");
+                        if all_ok {
+                            assert_eq!(old, new, "color {color} depth {depth} width {width}");
+                        }
                     }
                 }
             }
