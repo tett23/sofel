@@ -1049,24 +1049,19 @@ fn rule_set_apply<'a>(
     let Ok(Some(set)) = sets.get(index) else {
         return false;
     };
-    let rules: Vec<Rule<'a>> = (0..set.len())
-        .filter_map(|i| set.get(i).ok().flatten())
-        .collect();
-    let slow = |c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>| {
-        rules.iter().any(|r| rule_apply(c, r, m))
-    };
+    let mut rules = (0..set.len()).filter_map(|i| set.get(i).ok().flatten());
     if set.len() <= 4 {
-        return slow(c);
+        return rules.any(|r| rule_apply(c, &r, m));
     }
     let Some((first, unsafe_to1, second, unsafe_to2)) = fast_path_glyphs(c) else {
-        return slow(c);
+        return rules.any(|r| rule_apply(c, &r, m));
     };
     let Some(first) = first else {
         let mut unsafe_to_concat = false;
         let mut ret = false;
-        for r in &rules {
+        for r in rules {
             if r.input.len().wrapping_add(1) <= 1 {
-                if rule_apply(c, r, m) {
+                if rule_apply(c, &r, m) {
                     ret = true;
                     break;
                 }
@@ -1081,9 +1076,8 @@ fn rule_set_apply<'a>(
         return ret;
     };
     let mut unsafe_to: Option<usize> = None;
-    let mut i = 0usize;
-    while i < rules.len() {
-        let Some(r) = rules.get(i) else { break };
+    let mut next = rules.next();
+    while let Some(r) = next {
         let first_ok =
             r.input.is_empty() || r.input.get(0).is_some_and(|v| m.input_value(&first, v));
         if first_ok {
@@ -1092,7 +1086,7 @@ fn rule_set_apply<'a>(
                 Some(s) => r.input.len() < 2 || r.input.get(1).is_some_and(|v| m.input_value(s, v)),
             };
             if second_ok {
-                if rule_apply(c, r, m) {
+                if rule_apply(c, &r, m) {
                     if let Some(u) = unsafe_to {
                         let idx = c.buffer.idx;
                         c.buffer.unsafe_to_concat(idx, u);
@@ -1102,20 +1096,20 @@ fn rule_set_apply<'a>(
             } else {
                 unsafe_to = Some(unsafe_to2);
             }
+            next = rules.next();
         } else {
             if unsafe_to.is_none() {
                 unsafe_to = Some(unsafe_to1);
             }
             // Skip ahead to the next possible first glyph match.
             let v0 = r.input.get(0);
-            while let Some(r2) = rules.get(i.wrapping_add(1)) {
-                if r2.input.is_empty() || r2.input.get(0) != v0 {
-                    break;
+            next = loop {
+                match rules.next() {
+                    Some(r2) if !r2.input.is_empty() && r2.input.get(0) == v0 => {}
+                    other => break other,
                 }
-                i = i.wrapping_add(1);
-            }
+            };
         }
-        i = i.wrapping_add(1);
     }
     if let Some(u) = unsafe_to {
         let idx = c.buffer.idx;
@@ -1254,32 +1248,35 @@ fn chain_rule_set_apply<'a>(
             .as_ref()?
             .get(c.table, c.lookup_index, subtable, index)
     });
-    let read: Vec<ChainRule<'a>>;
-    let (rules, records): (&[ChainRule<'a>], usize) = match prepared {
-        Some(p) => p,
+    match prepared {
+        Some((rules, records)) => apply_chain_rules(c, rules.iter(), records, m),
         None => {
             let Ok(Some(set)) = sets.get(index) else {
                 return false;
             };
-            read = (0..set.len())
-                .filter_map(|i| set.get(i).ok().flatten())
-                .collect();
-            (&read, set.len())
+            let rules = (0..set.len()).filter_map(|i| set.get(i).ok().flatten());
+            apply_chain_rules(c, rules, set.len(), m)
         }
-    };
-    let slow = |c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>| {
-        rules.iter().any(|r| chain_rule_apply(c, r, m))
-    };
+    }
+}
+
+fn apply_chain_rules<'a, R: core::borrow::Borrow<ChainRule<'a>>>(
+    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+    mut rules: impl Iterator<Item = R>,
+    records: usize,
+    m: RuleMatch<'a>,
+) -> bool {
     if records <= 4 {
-        return slow(c);
+        return rules.any(|item| chain_rule_apply(c, item.borrow(), m));
     }
     let Some((first, unsafe_to1, second, unsafe_to2)) = fast_path_glyphs(c) else {
-        return slow(c);
+        return rules.any(|item| chain_rule_apply(c, item.borrow(), m));
     };
     let Some(first) = first else {
         let mut unsafe_to_concat = false;
         let mut ret = false;
-        for r in rules {
+        for item in rules {
+            let r = item.borrow();
             if r.input.is_empty() && r.lookahead.is_empty() {
                 if chain_rule_apply(c, r, m) {
                     ret = true;
@@ -1296,9 +1293,9 @@ fn chain_rule_set_apply<'a>(
         return ret;
     };
     let mut unsafe_to: Option<usize> = None;
-    let mut i = 0usize;
-    while i < rules.len() {
-        let Some(r) = rules.get(i) else { break };
+    let mut next = rules.next();
+    while let Some(item) = next {
+        let r = item.borrow();
         let len_p1 = r.input.len().wrapping_add(1);
         let first_ok = if len_p1 > 1 {
             r.input
@@ -1336,21 +1333,29 @@ fn chain_rule_set_apply<'a>(
             } else {
                 unsafe_to = Some(unsafe_to2);
             }
+            next = rules.next();
         } else {
             if unsafe_to.is_none() {
                 unsafe_to = Some(unsafe_to1);
             }
             if len_p1 > 1 {
                 let v0 = r.input.get(0);
-                while let Some(r2) = rules.get(i.wrapping_add(1)) {
-                    if r2.input.is_empty() || r2.input.get(0) != v0 {
-                        break;
+                next = loop {
+                    match rules.next() {
+                        Some(item2) => {
+                            let r2 = item2.borrow();
+                            if !r2.input.is_empty() && r2.input.get(0) == v0 {
+                                continue;
+                            }
+                            break Some(item2);
+                        }
+                        None => break None,
                     }
-                    i = i.wrapping_add(1);
-                }
+                };
+            } else {
+                next = rules.next();
             }
         }
-        i = i.wrapping_add(1);
     }
     if let Some(u) = unsafe_to {
         let idx = c.buffer.idx;

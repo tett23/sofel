@@ -1,6 +1,6 @@
 # ADR 0242: 連鎖文脈ルールの事前準備を入れ子ルックアップへ広げフォールバックと RuleSet の確保を省く
 
-Status: accepted-pending
+Status: accepted
 
 ## 文脈
 
