@@ -15,7 +15,7 @@ CI の `adr` ジョブは、文書だけの変更でもこの検査と検査器�
 一回の読み込みや描画の確保の上限は、確保を数えるアロケータを置いたテストで確かめる（[ADR 0185](../adr/0185-unsafe-counting-allocators-in-tests.md)）。
 このアロケータは、統合テストのファイル（`crates/<クレート>/tests/*.rs`）にだけ置き、`std::alloc::System` に処理を渡して確保の量を数える `GlobalAlloc` の実装に限って `unsafe` を使う。
 置くファイルは、先頭に `#![allow(unsafe_code)]` を書き、`unsafe` のブロックと `unsafe impl` に `// SAFETY:` の注記を付け、確保の上限を確かめるテストのほかを置かない。
-置くクレートは、`sofel-outline` と同じく、ワークスペースの lints の `unsafe_code` を `deny` に下げた lints を持ち、ライブラリとバイナリの根の `#![forbid(unsafe_code)]` を残す。今は `sofel-color`、`sofel-outline`、`sofel-shape` がこの形である。
+置くクレートは、`sofel-outline` と同じく、ワークスペースの lints の `unsafe_code` を `deny` に下げた lints を持ち、ライブラリとバイナリの根の `#![forbid(unsafe_code)]` を残す。今は `sofel-color`、`sofel-inflate`、`sofel-outline`、`sofel-png`、`sofel-raster`、`sofel-shape` がこの形である（[root ADR 0246](../adr/0246-stack-allocate-inflate-trees-and-png-passes.md)）。
 `scripts/check-deps.sh` は、`#![allow(unsafe_code)]` を含む `crates/*/tests/*.rs` のうち、`GlobalAlloc` と `std::alloc::System` を含まないファイルを誤りにする。
 
 信頼できないフォントが通る経路は、`fuzz/` の cargo-fuzz の対象で、panic しないことと資源の上限を超えないことを確かめる（[ADR 0007](../adr/0007-sfnt-read-foundation.md)、[ADR 0177](../adr/0177-fuzz-targets-for-untrusted-paths.md)、[ADR 0184](../adr/0184-fuzz-limits-seeds-and-dictionaries.md)）。

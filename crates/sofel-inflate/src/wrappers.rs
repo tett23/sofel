@@ -20,6 +20,9 @@ pub fn zlib(data: &[u8], limit: usize) -> Result<Vec<u8>> {
     Ok(out)
 }
 
+/// Maximum uncompressed-to-compressed expansion ratio of DEFLATE (258 bytes per 2 bits).
+const MAX_DEFLATE_EXPANSION: usize = 1032;
+
 /// [`zlib`] into `out`, reusing its allocation. `out` is cleared first,
 /// so the result does not depend on its previous contents; after an
 /// error its contents are unspecified.
@@ -27,6 +30,21 @@ pub fn zlib(data: &[u8], limit: usize) -> Result<Vec<u8>> {
 /// # Errors
 /// As [`zlib`].
 pub fn zlib_into(data: &[u8], limit: usize, out: &mut Vec<u8>) -> Result<()> {
+    zlib_into_with_hint(data, limit, data.len(), out)
+}
+
+/// [`zlib_into`] with an expected output size hint. Reserves up to
+/// `expected_bytes.min(limit)` clamped by the maximum DEFLATE expansion
+/// of the compressed payload before decoding.
+///
+/// # Errors
+/// As [`zlib`].
+pub fn zlib_into_with_hint(
+    data: &[u8],
+    limit: usize,
+    expected_bytes: usize,
+    out: &mut Vec<u8>,
+) -> Result<()> {
     out.clear();
     let (&[cmf, flg], body) = data.split_first_chunk::<2>().ok_or(Error::Invalid)?;
     if cmf & 15 != 8
@@ -37,6 +55,10 @@ pub fn zlib_into(data: &[u8], limit: usize, out: &mut Vec<u8>) -> Result<()> {
         return Err(Error::Invalid);
     }
     let (payload, footer) = body.split_last_chunk::<4>().ok_or(Error::Invalid)?;
+    let hint = expected_bytes
+        .min(limit)
+        .min(payload.len().saturating_mul(MAX_DEFLATE_EXPANSION));
+    out.reserve(hint);
     if blocks::decode(payload, out, limit, 1usize << 8u8.saturating_add(cmf >> 4))? != payload.len()
     {
         return Err(Error::Invalid);
@@ -102,8 +124,23 @@ pub fn gzip(input: &[u8], limit: usize) -> Result<Vec<u8>> {
 /// As [`gzip`].
 pub fn gzip_into(mut input: &[u8], limit: usize, out: &mut Vec<u8>) -> Result<()> {
     out.clear();
+    let mut first = true;
     loop {
         let payload = member_data(input)?;
+        if first {
+            first = false;
+            if let Some(isize_bytes) = input.last_chunk::<4>()
+                && payload.len() >= 8
+            {
+                let isize_hint =
+                    usize::try_from(u32::from_le_bytes(*isize_bytes)).unwrap_or(usize::MAX);
+                let max_deflate = payload
+                    .len()
+                    .saturating_sub(8)
+                    .saturating_mul(MAX_DEFLATE_EXPANSION);
+                out.reserve(isize_hint.min(limit).min(max_deflate));
+            }
+        }
         let start = out.len();
         let used = blocks::decode(payload, out, limit, 32768)?;
         let (trailer, rest) = payload

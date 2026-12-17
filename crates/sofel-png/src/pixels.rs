@@ -145,7 +145,7 @@ impl Header {
             output_bytes,
         })
     }
-    pub(super) fn passes(&self) -> Result<Vec<Pass>> {
+    pub(super) fn passes(&self) -> Result<Passes> {
         let steps: &[(usize, usize, usize, usize)] = if self.interlaced {
             &[
                 (0, 0, 8, 8),
@@ -159,7 +159,8 @@ impl Header {
         } else {
             &[(0, 0, 1, 1)]
         };
-        let mut passes = Vec::new();
+        let mut items = [Pass::ZERO; 7];
+        let mut len = 0u8;
         for &(x, y, dx, dy) in steps {
             let width = (self.width as usize).saturating_sub(x).div_ceil(dx);
             let height = (self.height as usize).saturating_sub(y).div_ceil(dy);
@@ -168,7 +169,8 @@ impl Header {
             }
             let bpp = self.channels.saturating_mul(usize::from(self.depth));
             let row_bytes = width.checked_mul(bpp).ok_or(Error::Limit)?.div_ceil(8);
-            passes.push(Pass {
+            let slot = items.get_mut(usize::from(len)).ok_or(Error::Invalid)?;
+            *slot = Pass {
                 x,
                 y,
                 dx,
@@ -177,9 +179,10 @@ impl Header {
                 height,
                 row_bytes,
                 stride: bpp.div_ceil(8),
-            });
+            };
+            len = len.saturating_add(1);
         }
-        Ok(passes)
+        Ok(Passes { items, len })
     }
     fn rgba(&self, s: [u16; 4], palette: &[u8], transparent: &[u8]) -> Result<[u8; 4]> {
         let to_byte = |n: u16| -> u8 {
@@ -228,6 +231,33 @@ impl Header {
     }
 }
 
+/// Stack-allocated Adam7 (up to 7) or non-interlaced (1) pass list (ADR 0246).
+#[derive(Clone, Copy)]
+pub(super) struct Passes {
+    items: [Pass; 7],
+    len: u8,
+}
+
+impl Passes {
+    pub(super) fn as_slice(&self) -> &[Pass] {
+        self.items.get(..usize::from(self.len)).unwrap_or(&[])
+    }
+
+    pub(super) fn iter(&self) -> core::slice::Iter<'_, Pass> {
+        self.as_slice().iter()
+    }
+}
+
+impl IntoIterator for Passes {
+    type Item = Pass;
+    type IntoIter = core::iter::Take<core::array::IntoIter<Pass, 7>>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.items.into_iter().take(usize::from(self.len))
+    }
+}
+
+#[derive(Clone, Copy)]
 pub(super) struct Pass {
     x: usize,
     y: usize,
@@ -239,6 +269,16 @@ pub(super) struct Pass {
     stride: usize,
 }
 impl Pass {
+    const ZERO: Self = Self {
+        x: 0,
+        y: 0,
+        dx: 0,
+        dy: 0,
+        width: 0,
+        height: 0,
+        row_bytes: 0,
+        stride: 0,
+    };
     pub(super) fn bytes(&self) -> Option<usize> {
         self.row_bytes.checked_add(1)?.checked_mul(self.height)
     }
@@ -711,6 +751,64 @@ mod adr0168_tests {
                             assert_eq!(old, new, "color {color} depth {depth} width {width}");
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::arithmetic_side_effects)]
+mod adr0246_tests {
+    use super::*;
+
+    #[test]
+    fn adr0246_i2_header_passes_match_adam7_steps() {
+        const ADAM7: [(usize, usize, usize, usize); 7] = [
+            (0, 0, 8, 8),
+            (4, 0, 8, 8),
+            (0, 4, 4, 8),
+            (2, 0, 4, 4),
+            (0, 2, 2, 4),
+            (1, 0, 2, 2),
+            (0, 1, 1, 2),
+        ];
+        for interlace in [0u8, 1] {
+            for width in 1..=16u32 {
+                for height in 1..=16u32 {
+                    let mut ihdr = [0u8; 13];
+                    ihdr[..4].copy_from_slice(&width.to_be_bytes());
+                    ihdr[4..8].copy_from_slice(&height.to_be_bytes());
+                    ihdr[8] = 8;
+                    ihdr[9] = 6;
+                    ihdr[12] = interlace;
+                    let h = Header::parse(&ihdr, 256).unwrap();
+                    let passes = h.passes().unwrap();
+                    let expected: Vec<_> = if interlace == 1 {
+                        ADAM7
+                            .iter()
+                            .filter_map(|&(x, y, dx, dy)| {
+                                let pw = (width as usize).saturating_sub(x).div_ceil(dx);
+                                let ph = (height as usize).saturating_sub(y).div_ceil(dy);
+                                (pw > 0 && ph > 0).then_some((x, y, dx, dy, pw, ph, pw * 4))
+                            })
+                            .collect()
+                    } else {
+                        alloc::vec![(
+                            0,
+                            0,
+                            1,
+                            1,
+                            width as usize,
+                            height as usize,
+                            width as usize * 4
+                        )]
+                    };
+                    let actual: Vec<_> = passes
+                        .iter()
+                        .map(|p| (p.x, p.y, p.dx, p.dy, p.width, p.height, p.row_bytes))
+                        .collect();
+                    assert_eq!(actual, expected, "{interlace} {width}x{height}");
                 }
             }
         }

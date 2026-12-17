@@ -312,7 +312,7 @@ fn decode_pixels(
         .try_fold(0usize, |n, p| n.checked_add(p.bytes()?))
         .ok_or(Error::Limit)?;
     let raw = &mut scratch.raw;
-    sofel_inflate::zlib_into(compressed, length, raw).map_err(|e| match e {
+    sofel_inflate::zlib_into_with_hint(compressed, length, length, raw).map_err(|e| match e {
         sofel_inflate::Error::Checksum => Error::Checksum,
         sofel_inflate::Error::Limit => Error::Limit,
         sofel_inflate::Error::Invalid => Error::Invalid,
