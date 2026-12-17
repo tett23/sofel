@@ -291,3 +291,100 @@ fn charstring_accessors() {
     assert_eq!(cff_charstrings_index(&gf), None);
     assert_eq!(cff_charstring_data(&gf, 0), None);
 }
+
+#[test]
+fn adr0257_i1_i4_i5_prepared_csr_dag_matches_unprepared_and_terminates() {
+    // 1. Cyclic glyf composite glyphs (2 -> 3 -> 2) must terminate and match Plan::new.
+    let simple = simple_glyph(&[&[Pt::On(0, 0), Pt::On(50, 0), Pt::On(50, 50)]], false, &[]);
+    let comp2 = composite_glyph(&[comp(3, Args::Xy(0, 0))], [0, 0, 50, 50], false);
+    let comp3 = composite_glyph(&[comp(2, Args::Xy(0, 0))], [0, 0, 50, 50], false);
+    let mut glyf = Vec::new();
+    let mut loca = Vec::new();
+    for g in 0..28 {
+        loca.extend_from_slice(&((glyf.len() / 2) as u16).to_be_bytes());
+        let bytes = match g {
+            0 | 1 => simple.clone(),
+            2 => comp2.clone(),
+            3 => comp3.clone(),
+            _ => Vec::new(),
+        };
+        glyf.extend_from_slice(&bytes);
+        if glyf.len() % 2 == 1 {
+            glyf.push(0);
+        }
+    }
+    loca.extend_from_slice(&((glyf.len() / 2) as u16).to_be_bytes());
+    let mut tables = sample_tables();
+    tables.push((b"glyf", glyf));
+    tables.push((b"loca", loca));
+    tables.sort_by_key(|(t, _)| **t);
+    let cyclic_data = sfnt(&tables);
+    assert_same(&cyclic_data);
+
+    // 2. COLRv0 + VARC + glyf combined font: Prepared matches unprepared and shares across threads.
+    let colr = Buf::new()
+        .u16(0) // version 0
+        .u16(1) // numBaseGlyphRecords
+        .u32(14) // baseGlyphRecordsOffset
+        .u32(20) // layerRecordsOffset
+        .u16(1) // numLayerRecords
+        .u16(1) // base glyph 1
+        .u16(0) // firstLayerIndex
+        .u16(1) // numLayers
+        .u16(4) // layer glyph 4
+        .u16(0) // paletteIndex
+        .done();
+    let mut colr_tables = sample_tables();
+    let mut cglyf = Vec::new();
+    let mut cloca = Vec::new();
+    for g in 0..28 {
+        cloca.extend_from_slice(&((cglyf.len() / 2) as u16).to_be_bytes());
+        if matches!(g, 0 | 1 | 4) {
+            cglyf.extend_from_slice(&simple);
+            if cglyf.len() % 2 == 1 {
+                cglyf.push(0);
+            }
+        }
+    }
+    cloca.extend_from_slice(&((cglyf.len() / 2) as u16).to_be_bytes());
+    colr_tables.push((b"glyf", cglyf));
+    colr_tables.push((b"loca", cloca));
+    colr_tables.push((b"COLR", colr));
+    colr_tables.push((
+        b"CPAL",
+        Buf::new()
+            .u16(0)
+            .u16(1)
+            .u16(1)
+            .u16(1)
+            .u32(14)
+            .u16(0)
+            .u8(255)
+            .u8(0)
+            .u8(0)
+            .u8(255)
+            .done(),
+    ));
+    colr_tables.sort_by_key(|(t, _)| **t);
+    let colr_data = sfnt(&colr_tables);
+    assert_same(&colr_data);
+
+    // Concurrent execution sharing one Prepared across threads.
+    let font = Font::new(&colr_data, 0).unwrap();
+    let prepared = Prepared::new(&font);
+    let inp = input(set(&[0x41]), RangeSet::new(), Flags::DEFAULT);
+    let expected = Plan::new(&font, &inp).unwrap().execute(&font).unwrap();
+    #[cfg(not(target_os = "wasi"))]
+    std::thread::scope(|s| {
+        for _ in 0..4 {
+            s.spawn(|| {
+                let f = Font::new(&colr_data, 0).unwrap();
+                let out = Plan::with_prepared(&f, &prepared, &inp)
+                    .unwrap()
+                    .execute(&f)
+                    .unwrap();
+                assert_eq!(out, expected);
+            });
+        }
+    });
+}

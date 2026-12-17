@@ -19,6 +19,7 @@ use crate::error::SubsetError;
 use crate::layout::data::{D, bsearch, n16};
 use crate::limits;
 use crate::plan::Plan;
+use crate::prepared::CsrGraph;
 use crate::set::{INVALID, RangeSet};
 
 /// `VarIdx::NO_VARIATION`.
@@ -206,6 +207,230 @@ fn layer_range(first: u16, count: u16, num_layers: usize) -> (usize, usize) {
     let first = usize::from(first);
     let n = num_layers.saturating_sub(first).min(usize::from(count));
     (first, n)
+}
+
+/// Precomputed COLR CSR DAGs for `Prepared` (`Accel`).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct PreparedColr {
+    pub present: bool,
+    pub fast: bool,
+    pub has_v0: bool,
+    pub has_v1: bool,
+    pub v0_glyph_edges: CsrGraph,
+    pub v0_palette_edges: CsrGraph,
+    pub v1_glyph_edges: CsrGraph,
+    pub layer_edges: CsrGraph,
+    pub palette_edges: CsrGraph,
+    pub var_edges: CsrGraph,
+}
+
+fn push_csr_from_pairs(node_count: usize, pairs: &[(u32, u32)]) -> CsrGraph {
+    if pairs.is_empty() {
+        return CsrGraph::default();
+    }
+    CsrGraph::from_degree_and_fill(
+        node_count,
+        |deg| {
+            for &(u, _) in pairs {
+                if let Some(d) = deg.get_mut(u as usize) {
+                    *d = d.saturating_add(1);
+                }
+            }
+        },
+        |cursor, edges| {
+            for &(u, v) in pairs {
+                if let Some(pos) = cursor.get_mut(u as usize) {
+                    if let Some(slot) = edges.get_mut(*pos as usize) {
+                        *slot = v;
+                    }
+                    *pos = pos.saturating_add(1);
+                }
+            }
+        },
+    )
+}
+
+/// Precomputes COLR v0/v1 closure edges for `Prepared`.
+pub(crate) fn prepare(data: &[u8], num_glyphs: u32) -> PreparedColr {
+    let Some(colr) = sanitized(data) else {
+        return PreparedColr::default();
+    };
+    let mut out = PreparedColr {
+        present: true,
+        fast: true,
+        ..PreparedColr::default()
+    };
+    let n = num_glyphs as usize;
+    let t = D(data);
+    let num_layers = colr.num_layers();
+    if colr.num_base_glyphs() != 0 && num_layers != 0 {
+        out.has_v0 = true;
+        let mut g_pairs: Vec<(u32, u32)> = Vec::new();
+        let mut p_pairs: Vec<(u32, u32)> = Vec::new();
+        for i in 0..colr.num_base_glyphs() {
+            let Some(r) = colr.base_glyph(i) else {
+                continue;
+            };
+            let bg = u32::from(r.glyph);
+            if bg >= num_glyphs {
+                continue;
+            }
+            let (first, count) = layer_range(r.first_layer, r.num_layers, num_layers);
+            for li in first..first.saturating_add(count) {
+                if let Some((lg, pal)) = colr.layer(li) {
+                    g_pairs.push((bg, u32::from(lg)));
+                    p_pairs.push((bg, u32::from(pal)));
+                }
+            }
+        }
+        out.v0_glyph_edges = push_csr_from_pairs(n, &g_pairs);
+        out.v0_palette_edges = push_csr_from_pairs(n, &p_pairs);
+    }
+    if colr.version() >= 1 {
+        out.has_v1 = true;
+        let mut v1_g: Vec<(u32, u32)> = Vec::new();
+        let mut v1_l: Vec<(u32, u32)> = Vec::new();
+        let mut v1_p: Vec<(u32, u32)> = Vec::new();
+        let mut v1_v: Vec<(u32, u32)> = Vec::new();
+        let list = t.follow(t.u32(14));
+        let list_at = t.u32(14) as usize;
+        let mut indices = BTreeSet::new();
+        let mut layer_indices = RangeSet::new();
+        let mut palette_indices = RangeSet::new();
+        let mut visited = BTreeSet::new();
+        for i in 0..list.u32(0) as usize {
+            let rec = 4usize.saturating_add(i.saturating_mul(6));
+            let bg = u32::from(list.u16(rec));
+            if bg >= num_glyphs {
+                continue;
+            }
+            let off = list.u32(rec.saturating_add(2));
+            if off == 0 {
+                continue;
+            }
+            visited.clear();
+            indices.clear();
+            layer_indices.clear();
+            palette_indices.clear();
+            let mut c = Closure {
+                t,
+                visited: core::mem::take(&mut visited),
+                can_subset_store: true,
+                indices: &mut indices,
+                pinned: false,
+                glyphs: RangeSet::new(),
+                layers: &mut layer_indices,
+                palettes: &mut palette_indices,
+                nesting_left: limits::MAX_NESTING_LEVEL,
+            };
+            c.dispatch(list_at.saturating_add(off as usize));
+            let can_sub = c.can_subset_store;
+            let glyphs_v1 = c.glyphs;
+            visited = c.visited;
+            if !can_sub {
+                out.fast = false;
+                return out;
+            }
+            for g in glyphs_v1.iter() {
+                v1_g.push((bg, g));
+            }
+            for l in layer_indices.iter() {
+                v1_l.push((bg, l));
+            }
+            for p in palette_indices.iter() {
+                v1_p.push((bg, p));
+            }
+            for &v in &indices {
+                v1_v.push((bg, v));
+            }
+        }
+        out.v1_glyph_edges = push_csr_from_pairs(n, &v1_g);
+        out.layer_edges = push_csr_from_pairs(n, &v1_l);
+        out.palette_edges = push_csr_from_pairs(n, &v1_p);
+        out.var_edges = push_csr_from_pairs(n, &v1_v);
+    }
+    out
+}
+
+/// Fast `colr::closure` using precomputed [`PreparedColr`] CSR DAGs.
+pub(crate) fn closure_prepared(
+    data: &[u8],
+    prep: &PreparedColr,
+    glyphs: &mut RangeSet,
+    pinned: bool,
+    subset_table: bool,
+    instance: (&Plan, &Font<'_>),
+    num_glyphs: u32,
+) -> Result<ColorPlan, SubsetError> {
+    if !prep.present {
+        return Ok(ColorPlan::default());
+    }
+    if !prep.fast {
+        return closure(data, glyphs, pinned, subset_table, instance, num_glyphs);
+    }
+    let Some(colr) = sanitized(data) else {
+        return Ok(ColorPlan::default());
+    };
+    if prep.has_v0 {
+        let mut added: Vec<u32> = Vec::new();
+        for g in glyphs.iter() {
+            added.extend_from_slice(prep.v0_glyph_edges.neighbors(g));
+        }
+        for g in added {
+            glyphs.add(g);
+        }
+    }
+    let mut layer_indices = RangeSet::new();
+    let mut palette_indices = RangeSet::new();
+    let mut indices = BTreeSet::new();
+    if prep.has_v1 {
+        let mut visited_v1: Vec<u32> = Vec::new();
+        for g in glyphs.iter() {
+            visited_v1.extend_from_slice(prep.v1_glyph_edges.neighbors(g));
+            for &l in prep.layer_edges.neighbors(g) {
+                layer_indices.add(l);
+            }
+            for &p in prep.palette_edges.neighbors(g) {
+                palette_indices.add(p);
+            }
+            if !pinned {
+                for &v in prep.var_edges.neighbors(g) {
+                    indices.insert(v);
+                }
+            }
+        }
+        for g in visited_v1 {
+            glyphs.add(g);
+        }
+    }
+    if prep.has_v0 {
+        for g in glyphs.iter() {
+            for &p in prep.v0_palette_edges.neighbors(g) {
+                palette_indices.add(p);
+            }
+        }
+    }
+    let layers = layer_indices.iter().zip(0u32..).collect();
+    let mut palettes = BTreeMap::new();
+    let mut next = 0u32;
+    for p in palette_indices.iter() {
+        if p == 0xFFFF {
+            palettes.insert(p, p);
+        } else {
+            palettes.insert(p, next);
+            next = next.saturating_add(1);
+        }
+    }
+    glyphs.truncate(num_glyphs);
+    let mut plan = ColorPlan {
+        layers,
+        palettes,
+        ..ColorPlan::default()
+    };
+    if subset_table {
+        plan_store(&colr, glyphs, true, pinned, instance, indices, &mut plan)?;
+    }
+    Ok(plan)
 }
 
 /// `_colr_closure`: adds the glyphs COLR reaches from `glyphs` and

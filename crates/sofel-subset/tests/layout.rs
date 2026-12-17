@@ -2543,3 +2543,133 @@ fn copied_gpos_condition_matches_harfbuzz() {
         include_bytes!("data/gdef-copied-gpos-condition-hb15.otf")
     );
 }
+
+#[test]
+fn adr0257_i1_i3_context_views_parity_and_short_circuit() {
+    // Exercise Context formats 1..3 and ChainContext formats 1..3,
+    // including 0 rules, 1 rule, short-circuit mismatch, and mutual/self cycles.
+    let single_bc = link(
+        Buf::new().u16(2).u16(0).u16(1).u16(g('C')).done(),
+        vec![(2, 2, coverage1(&[g('B')]))],
+    );
+    let single_de = link(
+        Buf::new().u16(2).u16(0).u16(1).u16(g('E')).done(),
+        vec![(2, 2, coverage1(&[g('D')]))],
+    );
+    // ContextFormat1: glyph 1 ('A'), 2 inputs ('A', 'B'), triggers SingleSubst(B->C) at seq=1.
+    let rule_f1 = Buf::new()
+        .u16(2)
+        .u16(1)
+        .u16(g('B'))
+        .u16(1)
+        .u16(0)
+        .done();
+    let rset_f1 = link(Buf::new().u16(1).u16(0).done(), vec![(2, 2, rule_f1)]);
+    let ctx_f1 = link(
+        Buf::new().u16(1).u16(0).u16(1).u16(0).done(),
+        vec![(2, 2, coverage1(&[g('A')])), (6, 2, rset_f1)],
+    );
+    // ChainContextFormat2 with ClassDef: triggers SingleSubst(D->E) only when lookahead has class 1 ('C')
+    // and backtrack has class 2 ('A'). Also includes a cyclic self-reference to verify termination.
+    let class_bt = Buf::new().u16(1).u16(g('A')).u16(1).u16(2).done();
+    let class_in = Buf::new().u16(1).u16(g('D')).u16(1).u16(1).done();
+    let class_la = Buf::new().u16(1).u16(g('C')).u16(1).u16(1).done();
+    let cr_match = Buf::new()
+        .u16(1)
+        .u16(2) // backtrack class 2 ('A')
+        .u16(1) // inputCount
+        .u16(1)
+        .u16(1) // lookahead class 1 ('C')
+        .u16(2) // 2 records: self-cycle (lookup 2) + lookup 1 (D->E)
+        .u16(0)
+        .u16(2)
+        .u16(0)
+        .u16(1)
+        .done();
+    let cr_miss = Buf::new()
+        .u16(1)
+        .u16(99) // nonexistent backtrack class -> short-circuits
+        .u16(1)
+        .u16(1)
+        .u16(1)
+        .u16(1)
+        .u16(0)
+        .u16(1)
+        .done();
+    let crset = link(
+        Buf::new().u16(2).u16(0).u16(0).done(),
+        vec![(2, 2, cr_miss), (4, 2, cr_match)],
+    );
+    let chain_f2 = link(
+        Buf::new()
+            .u16(2)
+            .u16(0)
+            .u16(0)
+            .u16(0)
+            .u16(0)
+            .u16(2)
+            .u16(0)
+            .u16(0)
+            .done(),
+        vec![
+            (2, 2, coverage1(&[g('D')])),
+            (4, 2, class_bt),
+            (6, 2, class_in),
+            (8, 2, class_la),
+            (14, 2, crset),
+        ],
+    );
+    // ContextFormat3 with 1 coverage ('E') and empty ruleset coverage test
+    let ctx_f3 = link(
+        Buf::new().u16(3).u16(1).u16(1).u16(0).u16(0).u16(0).done(),
+        vec![(6, 2, coverage1(&[g('E')]))],
+    );
+    // ChainContextFormat3 with backtrack=['C'], input=['E'], lookahead=['Z'] (not retained -> short circuit)
+    let chain_f3 = link(
+        Buf::new()
+            .u16(3)
+            .u16(1)
+            .u16(0)
+            .u16(1)
+            .u16(0)
+            .u16(1)
+            .u16(0)
+            .u16(1)
+            .u16(0)
+            .u16(3)
+            .done(),
+        vec![
+            (4, 2, coverage1(&[g('C')])),
+            (8, 2, coverage1(&[g('E')])),
+            (12, 2, coverage1(&[g('Z')])),
+        ],
+    );
+    let gsub = layout_table(
+        &[(b"liga", &[0, 2, 4, 5])],
+        &[
+            (1, single_bc), // 0
+            (1, single_de), // 1
+            (6, chain_f2),  // 2
+            (5, ctx_f1),    // 3
+            (5, ctx_f3),    // 4
+            (6, chain_f3),  // 5
+        ],
+    );
+    let mut tables = sample_tables();
+    tables.push((b"GSUB", gsub));
+    tables.sort_by_key(|(t, _)| **t);
+    let data = sfnt(&tables);
+    let font = Font::new(&data, 0).unwrap();
+
+    // Keeping A, B, D: Context/ChainContext activates C (via A+B) and E (via A+D+C), not Z.
+    let inp = chars("ABD");
+    let plain = sofel_subset::Plan::new(&font, &inp).unwrap();
+    let prep = sofel_subset::Prepared::new(&font);
+    let fast = sofel_subset::Plan::with_prepared(&font, &prep, &inp).unwrap();
+    assert_eq!(plain.new_to_old_glyphs(), fast.new_to_old_glyphs());
+    assert_eq!(plain.execute(&font).unwrap(), fast.execute(&font).unwrap());
+    let kept: Vec<u32> = plain.glyph_set().iter().collect();
+    assert!(kept.contains(&u32::from(g('C'))));
+    assert!(kept.contains(&u32::from(g('E'))));
+    assert!(!kept.contains(&u32::from(g('Z'))));
+}

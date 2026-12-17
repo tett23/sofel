@@ -11,11 +11,14 @@ use sofel_font::read::varc::Varc;
 use crate::bits::BitSet;
 use crate::cmap_accel::CmapAccel;
 use crate::error::SubsetError;
-use crate::input::{AxisRange, Flags, Input, SetKind};
+use crate::input::{
+    AxisRange, DEFAULT_DROP_TABLES, DEFAULT_LAYOUT_FEATURES, DEFAULT_NO_SUBSET_TABLES, Flags,
+    Input, SetKind,
+};
 use crate::instance::{self, VarPlan};
 use crate::layout::{self, Gsubgpos, LayoutPlan};
 use crate::limits;
-use crate::prepared::{Accel, Key, Prepared};
+use crate::prepared::{Accel, CsrGraph, Key, Prepared};
 use crate::set::{INVALID, RangeSet};
 use crate::tables::cff::SeacFinder;
 use crate::tables::colr::{self, ColorPlan};
@@ -73,11 +76,65 @@ impl GlyphMap {
 
     /// The old id of a new glyph.
     pub fn old_gid(&self, new: u32) -> Option<u32> {
+        if let Some(&(n, o)) = self.new_to_old.get(new as usize)
+            && n == new
+        {
+            return Some(o);
+        }
         self.new_to_old
             .binary_search_by_key(&new, |p| p.0)
             .ok()
             .and_then(|i| self.new_to_old.get(i))
             .map(|p| p.1)
+    }
+}
+
+/// Zero-allocation filter over default table/feature tag sets or a custom [`RangeSet`].
+#[derive(Clone, Debug)]
+pub(crate) enum FilterSet {
+    DefaultDrop,
+    DefaultNoSubset,
+    DefaultLayoutFeatures,
+    Custom(RangeSet),
+}
+
+impl Default for FilterSet {
+    fn default() -> Self {
+        FilterSet::Custom(RangeSet::new())
+    }
+}
+
+impl FilterSet {
+    pub fn from_input(input: &Input, kind: SetKind) -> Self {
+        if input.is_default_set(kind) {
+            match kind {
+                SetKind::DropTables => FilterSet::DefaultDrop,
+                SetKind::NoSubsetTables => FilterSet::DefaultNoSubset,
+                SetKind::LayoutFeatures => FilterSet::DefaultLayoutFeatures,
+                _ => FilterSet::Custom(input.set(kind).clone()),
+            }
+        } else {
+            FilterSet::Custom(input.set(kind).clone())
+        }
+    }
+
+    pub fn contains(&self, v: u32) -> bool {
+        match self {
+            FilterSet::DefaultDrop => DEFAULT_DROP_TABLES
+                .iter()
+                .any(|t| Tag::new(t).to_u32() == v),
+            FilterSet::DefaultNoSubset => DEFAULT_NO_SUBSET_TABLES
+                .iter()
+                .any(|t| Tag::new(t).to_u32() == v),
+            FilterSet::DefaultLayoutFeatures => DEFAULT_LAYOUT_FEATURES
+                .iter()
+                .any(|t| Tag::new(t).to_u32() == v),
+            FilterSet::Custom(s) => s.contains(v),
+        }
+    }
+
+    pub fn is_default_layout_features(&self) -> bool {
+        matches!(self, FilterSet::DefaultLayoutFeatures)
     }
 }
 
@@ -92,15 +149,15 @@ pub struct Plan {
     pub(crate) unicodes: RangeSet,
     /// `(character, new glyph or INVALID)`, ascending by character.
     pub(crate) unicode_to_new_gid: Vec<(u32, u32)>,
-    /// Character to old glyph (`codepoint_to_glyph`).
-    pub(crate) codepoint_to_glyph: BTreeMap<u32, u32>,
+    /// `(character, old glyph)`, ascending by character (`codepoint_to_glyph`).
+    pub(crate) unicode_to_old: Vec<(u32, u32)>,
     pub(crate) glyphset: RangeSet,
     pub(crate) glyphs_requested: RangeSet,
     pub(crate) name_overrides: BTreeMap<(u16, u16, u16, u16), Vec<u8>>,
     pub(crate) name_ids: RangeSet,
     pub(crate) name_languages: RangeSet,
-    pub(crate) drop_tables: RangeSet,
-    pub(crate) no_subset_tables: RangeSet,
+    pub(crate) drop_tables: FilterSet,
+    pub(crate) no_subset_tables: FilterSet,
     pub(crate) os2_min_cp: u32,
     pub(crate) os2_max_cp: u32,
     pub(crate) force_long_loca: bool,
@@ -136,7 +193,7 @@ pub(crate) struct PlanLayout {
     pub gpos: LayoutPlan,
     /// Old mark glyph set index to new (`used_mark_sets_map`).
     pub used_mark_sets: BTreeMap<u32, u32>,
-    pub layout_features: RangeSet,
+    pub layout_features: FilterSet,
     pub layout_scripts: RangeSet,
     /// Every axis is pinned and GDEF has a variation store: its
     /// variation indices map to `HB_OT_LAYOUT_NO_VARIATIONS_INDEX`.
@@ -520,14 +577,14 @@ impl Plan {
             glyphs: GlyphMap::default(),
             unicodes: RangeSet::new(),
             unicode_to_new_gid: Vec::new(),
-            codepoint_to_glyph: BTreeMap::new(),
+            unicode_to_old: Vec::new(),
             glyphset: RangeSet::new(),
             glyphs_requested: glyphs_in.clone(),
             name_overrides: input.name_overrides().clone(),
             name_ids: input.set(SetKind::NameIds).clone(),
             name_languages: input.set(SetKind::NameLanguages).clone(),
-            drop_tables: drop.clone(),
-            no_subset_tables: no_subset.clone(),
+            drop_tables: FilterSet::from_input(input, SetKind::DropTables),
+            no_subset_tables: FilterSet::from_input(input, SetKind::NoSubsetTables),
             os2_min_cp: INVALID,
             os2_max_cp: INVALID,
             force_long_loca: flags.has(Flags::IFTB_REQUIREMENTS),
@@ -538,7 +595,7 @@ impl Plan {
             inert_gvar,
             source_glyphs: num_glyphs,
             layout: PlanLayout {
-                layout_features: input.set(SetKind::LayoutFeatures).clone(),
+                layout_features: FilterSet::from_input(input, SetKind::LayoutFeatures),
                 layout_scripts: input.set(SetKind::LayoutScripts).clone(),
                 ..PlanLayout::default()
             },
@@ -563,29 +620,39 @@ impl Plan {
         );
         let mut glyphset_gsub = u.glyphset_gsub;
         let list = u.list;
-        p.codepoint_to_glyph = u.codepoint_to_glyph;
         p.unicodes = u.unicodes;
         p.os2_min_cp = u.os2_min_cp;
         p.os2_max_cp = u.os2_max_cp;
 
         // _populate_gids_to_retain
         glyphset_gsub.add(0);
-        cmap.closure_glyphs(&p.unicodes, &mut glyphset_gsub);
-        p.glyphset_cmaped = glyphset_gsub.clone();
+        if let Some(a) = prepared.map(Prepared::accel)
+            && !a.has_dmap
+        {
+            for &(sel, cp, g) in &a.uvs_non_default {
+                if p.unicodes.contains(sel) && p.unicodes.contains(cp) {
+                    glyphset_gsub.add(g);
+                }
+            }
+        } else {
+            cmap.closure_glyphs(&p.unicodes, &mut glyphset_gsub);
+        }
         let tag_kept = |t: &[u8; 4]| !drop.contains(Tag::new(t).to_u32());
-        if tag_kept(b"MATH") {
+        let has_math = tag_kept(b"MATH") && font.table(Tag::new(b"MATH")).is_some();
+        if has_math {
+            p.glyphset_cmaped = glyphset_gsub.clone();
             let math = font.table(Tag::new(b"MATH")).unwrap_or(&[]);
             crate::tables::math::closure(math, &mut glyphset_gsub);
             glyphset_gsub.truncate(num_glyphs);
+            p.glyphset_mathed = glyphset_gsub.clone();
         }
-        p.glyphset_mathed = glyphset_gsub.clone();
         // layout_populate_gids_to_retain
         let mut gsub_glyphs = BitSet::from_range_set(&glyphset_gsub);
         let table =
             |t: &[u8; 4], gsub: bool| Gsubgpos::new(font.table(Tag::new(t)).unwrap_or(&[]), gsub);
         let no_closure = flags.has(Flags::NO_LAYOUT_CLOSURE);
         let mut condition_deltas = BTreeMap::new();
-        if !p.var.n.normalized_coords.is_empty() {
+        let gdef_store = if !p.var.n.normalized_coords.is_empty() {
             let location =
                 sofel_font::var::Location::from_normalized_2_14(font, &p.var.n.normalized_coords);
             let instance = font.instance(&location);
@@ -619,11 +686,12 @@ impl Plan {
                     condition_deltas.insert(index, delta);
                 }
             }
-        }
-        let gdef_store = font
-            .table(Tag::new(b"GDEF"))
-            .and_then(|data| sofel_font::read::gdef::Gdef::new(data).ok())
-            .and_then(|gdef| gdef.variation_store().ok().flatten());
+            font.table(Tag::new(b"GDEF"))
+                .and_then(|data| sofel_font::read::gdef::Gdef::new(data).ok())
+                .and_then(|gdef| gdef.variation_store().ok().flatten())
+        } else {
+            None
+        };
         let has_delta_set = |index: u32| {
             gdef_store.as_ref().is_some_and(|store| {
                 u16::try_from(index >> 16)
@@ -636,7 +704,7 @@ impl Plan {
             (b"GSUB", true, &mut p.layout.gsub),
             (b"GPOS", false, &mut p.layout.gpos),
         ] {
-            if !tag_kept(tag) {
+            if !tag_kept(tag) || font.table(Tag::new(tag)).is_none() {
                 continue;
             }
             let t = table(tag, is_gsub);
@@ -663,7 +731,14 @@ impl Plan {
                 })
             };
             let applied = records.as_ref().and_then(|r| r.applied);
-            *lp = layout::plan::closure_glyphs_lookups_features(
+            let prep_layout = prepared.map(Prepared::accel).and_then(|a| {
+                if is_gsub {
+                    a.layout_gsub.as_ref()
+                } else {
+                    a.layout_gpos.as_ref()
+                }
+            });
+            *lp = layout::plan::closure_glyphs_lookups_features_prepared(
                 t,
                 num_glyphs,
                 no_closure,
@@ -682,6 +757,7 @@ impl Plan {
                     },
                     condition_deltas: &condition_deltas,
                 },
+                prep_layout,
             );
             if fixed && !pinned {
                 lp.universal_record = applied.and_then(|i| usize::try_from(i).ok());
@@ -690,80 +766,117 @@ impl Plan {
         gsub_glyphs.truncate(num_glyphs);
         let mut cur = gsub_glyphs.to_range_set();
         // _colr_closure
-        if tag_kept(b"COLR") {
-            p.color = colr::closure(
-                colr_table.unwrap_or(&[]),
-                &mut cur,
-                full_instance,
-                colr_kept,
-                (&p, font),
-                num_glyphs,
-            )?;
+        if tag_kept(b"COLR") && colr_table.is_some() {
+            if let Some(a) = prepared.map(Prepared::accel)
+                && a.colr.present
+            {
+                p.color = colr::closure_prepared(
+                    colr_table.unwrap_or(&[]),
+                    &a.colr,
+                    &mut cur,
+                    full_instance,
+                    colr_kept,
+                    (&p, font),
+                    num_glyphs,
+                )?;
+            } else {
+                p.color = colr::closure(
+                    colr_table.unwrap_or(&[]),
+                    &mut cur,
+                    full_instance,
+                    colr_kept,
+                    (&p, font),
+                    num_glyphs,
+                )?;
+            }
+            p.color.glyphset_colred = cur.clone();
         }
-        p.color.glyphset_colred = cur.clone();
-        if tag_kept(b"VARC")
-            && let Some(data) = font.table(Tag::new(b"VARC"))
-        {
-            let varc = Varc::new(data).map_err(|_| SubsetError::Malformed {
-                tag: Tag::new(b"VARC"),
-            })?;
-            let mut pending: Vec<u32> = cur.iter().collect();
-            let mut next = 0usize;
-            while let Some(&glyph) = pending.get(next) {
-                next = next.saturating_add(1);
-                if let Some(components) = varc.components(sofel_font::read::GlyphId(glyph)) {
-                    for component in components {
-                        let component = component.ok_or(SubsetError::Malformed {
-                            tag: Tag::new(b"VARC"),
-                        })?;
-                        let child = component.glyph.0;
-                        if !cur.contains(child) {
-                            cur.add(child);
-                            pending.push(child);
+        let has_varc = tag_kept(b"VARC") && font.table(Tag::new(b"VARC")).is_some();
+        if has_varc {
+            if let Some(a) = prepared.map(Prepared::accel)
+                && a.varc_present
+                && a.varc_all_valid
+            {
+                if !a.varc_edges.is_empty() {
+                    let mut pending: Vec<u32> = cur.iter().collect();
+                    let mut next = 0usize;
+                    while let Some(&glyph) = pending.get(next) {
+                        next = next.saturating_add(1);
+                        for &child in a.varc_edges.neighbors(glyph) {
+                            if !cur.contains(child) {
+                                cur.add(child);
+                                pending.push(child);
+                            }
                         }
                     }
                 }
-            }
-        }
-        if !p.var.n.user.is_empty()
-            && !varc_unrelated_axis_change
-            && tag_kept(b"VARC")
-            && font.table(Tag::new(b"VARC")).is_some_and(|data| {
-                Varc::new(data).is_ok_and(|varc| {
-                    cur.iter()
+                if !p.var.n.user.is_empty()
+                    && !varc_unrelated_axis_change
+                    && cur.iter().any(|g| a.varc_has_components.has(g))
+                {
+                    return Err(SubsetError::Unsupported {
+                        tag: Tag::new(b"fvar"),
+                        reason: "instancing VARC axes that its components reference (HarfBuzz rejects it)",
+                    });
+                }
+            } else if let Some(data) = font.table(Tag::new(b"VARC")) {
+                let varc = Varc::new(data).map_err(|_| SubsetError::Malformed {
+                    tag: Tag::new(b"VARC"),
+                })?;
+                let mut pending: Vec<u32> = cur.iter().collect();
+                let mut next = 0usize;
+                while let Some(&glyph) = pending.get(next) {
+                    next = next.saturating_add(1);
+                    if let Some(components) = varc.components(sofel_font::read::GlyphId(glyph)) {
+                        for component in components {
+                            let component = component.ok_or(SubsetError::Malformed {
+                                tag: Tag::new(b"VARC"),
+                            })?;
+                            let child = component.glyph.0;
+                            if !cur.contains(child) {
+                                cur.add(child);
+                                pending.push(child);
+                            }
+                        }
+                    }
+                }
+                if !p.var.n.user.is_empty()
+                    && !varc_unrelated_axis_change
+                    && cur
+                        .iter()
                         .any(|glyph| varc.components(sofel_font::read::GlyphId(glyph)).is_some())
-                })
-            })
-        {
-            return Err(SubsetError::Unsupported {
-                tag: Tag::new(b"fvar"),
-                reason: "instancing VARC axes that its components reference (HarfBuzz rejects it)",
-            });
+                {
+                    return Err(SubsetError::Unsupported {
+                        tag: Tag::new(b"fvar"),
+                        reason: "instancing VARC axes that its components reference (HarfBuzz rejects it)",
+                    });
+                }
+            }
+            p.glyphset_varced = cur.clone();
         }
-        p.glyphset_varced = cur.clone();
         // _nameid_closure
-        if tag_kept(b"STAT") {
+        if tag_kept(b"STAT") && font.table(Tag::new(b"STAT")).is_some() {
             stat_name_ids(
                 font.table(Tag::new(b"STAT")).unwrap_or(&[]),
                 p.var.user(),
                 &mut p.name_ids,
             );
         }
-        if !pinned {
+        if !pinned && font.table(Tag::new(b"fvar")).is_some() {
             fvar_name_ids(
                 font.table(Tag::new(b"fvar")).unwrap_or(&[]),
                 p.var.user(),
                 &mut p.name_ids,
             );
         }
-        if tag_kept(b"CPAL") {
+        if tag_kept(b"CPAL") && font.table(Tag::new(b"CPAL")).is_some() {
             cpal::collect_name_ids(
                 font.table(Tag::new(b"CPAL")).unwrap_or(&[]),
                 &p.color.palettes,
                 &mut p.name_ids,
             );
         }
-        if tag_kept(b"GPOS") {
+        if tag_kept(b"GPOS") && font.table(Tag::new(b"GPOS")).is_some() {
             layout::plan::collect_name_ids(
                 table(b"GPOS", false),
                 &p.layout.gpos,
@@ -771,7 +884,7 @@ impl Plan {
                 &mut p.name_ids,
             );
         }
-        if tag_kept(b"GSUB") {
+        if tag_kept(b"GSUB") && font.table(Tag::new(b"GSUB")).is_some() {
             layout::plan::collect_name_ids(
                 table(b"GSUB", true),
                 &p.layout.gsub,
@@ -780,34 +893,69 @@ impl Plan {
             );
         }
         p.layout.glyphset_gsub = gsub_glyphs;
-        let glyf = GlyfAccel::new(font);
-        if glyf.has_data() {
-            let mut budget: i64 = i64::try_from(glyf.table_len())
-                .unwrap_or(i64::MAX)
-                .saturating_mul(limits::SUBSET_GLYF_MAX_BYTES_FACTOR);
-            let ops = i64::try_from(cur.len())
-                .unwrap_or(i64::MAX)
-                .saturating_mul(limits::MAX_COMPOSITE_OPERATIONS_PER_GLYPH);
-            for gid in cur.iter() {
-                add_gid_and_children(&glyf, gid, &mut p.glyphset, ops, &mut budget, 0);
+        if let Some(a) = prepared.map(Prepared::accel) {
+            if a.glyf_has_data {
+                let mut budget: i64 = i64::try_from(a.glyf_table_len)
+                    .unwrap_or(i64::MAX)
+                    .saturating_mul(limits::SUBSET_GLYF_MAX_BYTES_FACTOR);
+                let ops = i64::try_from(cur.len())
+                    .unwrap_or(i64::MAX)
+                    .saturating_mul(limits::MAX_COMPOSITE_OPERATIONS_PER_GLYPH);
+                for gid in cur.iter() {
+                    add_gid_and_children_csr(
+                        &a.glyf_edges,
+                        &a.glyf_byte_lens,
+                        gid,
+                        &mut p.glyphset,
+                        ops,
+                        &mut budget,
+                        0,
+                    );
+                }
+                if budget < 0 {
+                    return Err(SubsetError::Limit {
+                        tag: Tag::new(b"glyf"),
+                    });
+                }
+            } else {
+                p.glyphset.union(&cur);
             }
-            if budget < 0 {
-                return Err(SubsetError::Limit {
-                    tag: Tag::new(b"glyf"),
-                });
+            if cur.len() != u64::from(num_glyphs) && a.has_seac {
+                for gid in cur.iter() {
+                    for &comp in a.seac_edges.neighbors(gid) {
+                        p.glyphset.add(comp);
+                    }
+                }
             }
         } else {
-            p.glyphset.union(&cur);
-        }
-        // _add_cff_seac_components: nothing to add when every glyph is
-        // kept already, or when the prepared value found no seac.
-        if cur.len() != u64::from(num_glyphs)
-            && prepared.is_none_or(|p| p.accel().has_seac)
-            && let Some(cff) = SeacFinder::new(font)
-        {
-            for (base, accent) in cur.iter().filter_map(|g| cff.components(g)) {
-                p.glyphset.add(base);
-                p.glyphset.add(accent);
+            let glyf = GlyfAccel::new(font);
+            if glyf.has_data() {
+                let mut budget: i64 = i64::try_from(glyf.table_len())
+                    .unwrap_or(i64::MAX)
+                    .saturating_mul(limits::SUBSET_GLYF_MAX_BYTES_FACTOR);
+                let ops = i64::try_from(cur.len())
+                    .unwrap_or(i64::MAX)
+                    .saturating_mul(limits::MAX_COMPOSITE_OPERATIONS_PER_GLYPH);
+                for gid in cur.iter() {
+                    add_gid_and_children(&glyf, gid, &mut p.glyphset, ops, &mut budget, 0);
+                }
+                if budget < 0 {
+                    return Err(SubsetError::Limit {
+                        tag: Tag::new(b"glyf"),
+                    });
+                }
+            } else {
+                p.glyphset.union(&cur);
+            }
+            // _add_cff_seac_components: nothing to add when every glyph is
+            // kept already, or when the prepared value found no seac.
+            if cur.len() != u64::from(num_glyphs)
+                && let Some(cff) = SeacFinder::new(font)
+            {
+                for (base, accent) in cur.iter().filter_map(|g| cff.components(g)) {
+                    p.glyphset.add(base);
+                    p.glyphset.add(accent);
+                }
             }
         }
         p.glyphset.truncate(num_glyphs);
@@ -858,9 +1006,10 @@ impl Plan {
         }
         p.layout.gsub_map_flat = gsub_map;
         p.unicode_to_new_gid = list
-            .into_iter()
-            .map(|(cp, g)| (cp, p.glyphs.new_gid(g).unwrap_or(INVALID)))
+            .iter()
+            .map(|&(cp, g)| (cp, p.glyphs.new_gid(g).unwrap_or(INVALID)))
             .collect();
+        p.unicode_to_old = list;
         // collect_layout_variation_indices: when pinned, the variation
         // indices of a GDEF store all map to "no variations".
         p.layout.varidx_pinned = pinned
@@ -1139,7 +1288,7 @@ impl Plan {
     /// `(character, old glyph)` of the kept characters, ascending
     /// (`hb_subset_plan_unicode_to_old_glyph_mapping`).
     pub fn unicode_to_old_glyphs(&self) -> impl Iterator<Item = (u32, u32)> + '_ {
-        self.codepoint_to_glyph.iter().map(|(&c, &g)| (c, g))
+        self.unicode_to_old.iter().copied()
     }
 
     /// The kept glyphs (old ids).
@@ -1164,12 +1313,12 @@ impl Plan {
     /// HarfBuzz computes while writing glyf) and from CFF2
     /// (`update_instance_metrics_map_from_cff2`).
     fn instance_metrics(&mut self, font: &Font<'_>) -> Result<(), SubsetError> {
-        let n = self.num_output_glyphs as usize;
-        self.var.metrics.bounds_width = alloc::vec![u32::MAX; n];
-        self.var.metrics.bounds_height = alloc::vec![u32::MAX; n];
         if !self.var.instancing() {
             return Ok(());
         }
+        let n = self.num_output_glyphs as usize;
+        self.var.metrics.bounds_width = alloc::vec![u32::MAX; n];
+        self.var.metrics.bounds_height = alloc::vec![u32::MAX; n];
         crate::tables::cff::instance_metrics(
             font,
             &self.glyphs.new_to_old,
@@ -1244,7 +1393,6 @@ fn fvar_name_ids(fvar: &[u8], user: &BTreeMap<Tag, AxisRange>, names: &mut Range
 pub(crate) struct Unicodes {
     /// `unicode_to_new_gid_list` (with old glyphs), ascending.
     pub list: Vec<(u32, u32)>,
-    pub codepoint_to_glyph: BTreeMap<u32, u32>,
     /// `plan->unicodes`, with the variation selectors.
     pub unicodes: RangeSet,
     /// The glyphs of `list` and the requested glyphs below the count.
@@ -1264,61 +1412,63 @@ pub(crate) fn populate_unicodes(
     accel: Option<&Accel>,
 ) -> Unicodes {
     let mut glyphset_gsub = RangeSet::new();
-    let mut codepoint_to_glyph = BTreeMap::new();
     let mut list: Vec<(u32, u32)> = Vec::new();
-    let mut fill = |cp: u32, gid: u32, list: &mut Vec<(u32, u32)>| {
-        if gid != INVALID {
-            codepoint_to_glyph.insert(cp, gid);
-            list.push((cp, gid));
-        }
-    };
     if glyphs.is_empty() && unicodes.len() < u64::from(num_glyphs) {
         // The direct lookup, for few characters and no glyphs.
+        if let Ok(cap) = usize::try_from(unicodes.len()) {
+            list.reserve(cap);
+        }
         for cp in unicodes.iter() {
             let gid = match accel {
-                Some(a) => a.unicode_to_gid.get(&cp).copied(),
+                Some(a) => a.gid_for_cp(cp),
                 None => cmap.nominal_glyph(cp),
             };
-            fill(cp, gid.unwrap_or(INVALID), &mut list);
+            if let Some(gid) = gid.filter(|&g| g != INVALID) {
+                list.push((cp, gid));
+            }
+        }
+    } else if let Some(a) = accel {
+        if unicodes.len() < a.cmap_unicode_count && glyphs.len() < a.cmap_unicode_count {
+            for gid in glyphs.iter() {
+                a.for_each_unicode_of_gid(gid, |cp| list.push((cp, gid)));
+            }
+            let added = RangeSet::from_values(list.iter().map(|p| p.0));
+            for cp in unicodes.iter().filter(|cp| !added.contains(*cp)) {
+                if let Some(gid) = a.gid_for_cp(cp).filter(|&g| g != INVALID) {
+                    list.push((cp, gid));
+                }
+            }
+            list.sort_unstable();
+        } else {
+            for (start, end) in a.unicodes.ranges() {
+                for cp in start..=end {
+                    let Some(gid) = a.gid_for_cp(cp).filter(|&g| g != INVALID) else {
+                        continue;
+                    };
+                    if !unicodes.contains(cp) && !glyphs.contains(gid) {
+                        continue;
+                    }
+                    list.push((cp, gid));
+                }
+            }
+        }
+        for (start, end) in glyphs.ranges() {
+            if start >= num_glyphs {
+                break;
+            }
+            glyphset_gsub.add_range(start, end.min(num_glyphs.saturating_sub(1)));
         }
     } else {
-        let mut storage = (RangeSet::new(), BTreeMap::new());
-        let (cmap_unicodes, mapping) = match accel {
-            Some(a) => (&a.unicodes, &a.unicode_to_gid),
-            None => {
-                cmap.collect_mapping(&mut storage.0, &mut storage.1);
-                (&storage.0, &storage.1)
-            }
-        };
-        let get = |cp: u32| mapping.get(&cp).copied().unwrap_or(INVALID);
-        match accel {
-            Some(a)
-                if unicodes.len() < cmap_unicodes.len() && glyphs.len() < cmap_unicodes.len() =>
-            {
-                // The reverse map: the characters of the requested
-                // glyphs, then the requested characters not added yet.
-                for gid in glyphs.iter() {
-                    for &cp in a.gid_to_unicodes.get(&gid).into_iter().flatten() {
-                        fill(cp, gid, &mut list);
-                    }
+        let mut cmap_unicodes = RangeSet::new();
+        let mut mapping = BTreeMap::new();
+        cmap.collect_mapping(&mut cmap_unicodes, &mut mapping);
+        for (a, b) in cmap_unicodes.ranges() {
+            for cp in a..=b {
+                let gid = mapping.get(&cp).copied().unwrap_or(INVALID);
+                if gid == INVALID || (!unicodes.contains(cp) && !glyphs.contains(gid)) {
+                    continue;
                 }
-                let added: alloc::collections::BTreeSet<u32> = list.iter().map(|p| p.0).collect();
-                for cp in unicodes.iter().filter(|cp| !added.contains(cp)) {
-                    fill(cp, get(cp), &mut list);
-                }
-                list.sort_unstable();
-            }
-            _ => {
-                // The walk over the mapping.
-                for (a, b) in cmap_unicodes.ranges() {
-                    for cp in a..=b {
-                        let gid = get(cp);
-                        if !unicodes.contains(cp) && !glyphs.contains(gid) {
-                            continue;
-                        }
-                        fill(cp, gid, &mut list);
-                    }
-                }
+                list.push((cp, gid));
             }
         }
         // The requested glyphs that the cmap does not map.
@@ -1337,15 +1487,21 @@ pub(crate) fn populate_unicodes(
     let (os2_min_cp, os2_max_cp) = (kept.min(), kept.max());
     // Variation selectors have no glyph but are kept; the OS/2 range is
     // taken before they are added.
-    let mut selectors = RangeSet::new();
-    cmap.collect_variation_selectors(&mut selectors);
-    selectors
-        .iter()
-        .filter(|s| unicodes.contains(*s))
-        .for_each(|s| kept.add(s));
+    if let Some(a) = accel {
+        a.variation_selectors
+            .iter()
+            .filter(|s| unicodes.contains(*s))
+            .for_each(|s| kept.add(s));
+    } else {
+        let mut selectors = RangeSet::new();
+        cmap.collect_variation_selectors(&mut selectors);
+        selectors
+            .iter()
+            .filter(|s| unicodes.contains(*s))
+            .for_each(|s| kept.add(s));
+    }
     Unicodes {
         list,
-        codepoint_to_glyph,
         unicodes: kept,
         glyphset_gsub,
         os2_min_cp,
@@ -1367,6 +1523,38 @@ pub(crate) fn unicode_closure(unicodes: &RangeSet, bidi: bool) -> RangeSet {
         }
     }
     out
+}
+
+/// `_glyf_add_gid_and_children` over [`CsrGraph`].
+fn add_gid_and_children_csr(
+    edges: &CsrGraph,
+    lens: &[u32],
+    gid: u32,
+    keep: &mut RangeSet,
+    ops: i64,
+    budget: &mut i64,
+    depth: u32,
+) -> i64 {
+    if keep.contains(gid) {
+        return ops;
+    }
+    keep.add(gid);
+    let byte_len = lens.get(gid as usize).copied().unwrap_or(0);
+    *budget = budget.saturating_sub(i64::from(byte_len));
+    if *budget < 0 {
+        return ops;
+    }
+    if depth > limits::MAX_NESTING_LEVEL {
+        return ops;
+    }
+    let mut ops = ops.saturating_sub(1);
+    if ops < 0 {
+        return ops;
+    }
+    for &child in edges.neighbors(gid) {
+        ops = add_gid_and_children_csr(edges, lens, child, keep, ops, budget, depth.saturating_add(1));
+    }
+    ops
 }
 
 /// `_glyf_add_gid_and_children`.

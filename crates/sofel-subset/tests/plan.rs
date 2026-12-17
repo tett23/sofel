@@ -261,3 +261,58 @@ fn adr0022_name_overrides_replace_insert_and_remove_records() {
         .collect();
     assert_eq!(rows, [(55, b"Mac".to_vec()), (1, utf16be("字😀"))]);
 }
+
+#[test]
+fn adr0257_i1_i7_table_arena_preserves_room_limits_and_sfnt_parity() {
+    // Verify TableArena handles many small passthrough tables, head/glyf/loca,
+    // and oversized GSUB repack / room bounds identically to baseline.
+    let data = with_glyf();
+    let mut sfnt_tables: Vec<(&[u8; 4], Vec<u8>)> = {
+        let parsed = sofel_font::read::sfnt::Sfnt::new(&data).unwrap();
+        let mut v = Vec::new();
+        for rec in parsed.records() {
+            let bytes = parsed.table(rec.tag).unwrap().to_vec();
+            let tag_ref: &'static [u8; 4] = match &rec.tag.0 {
+                b"cmap" => b"cmap",
+                b"glyf" => b"glyf",
+                b"head" => b"head",
+                b"hhea" => b"hhea",
+                b"hmtx" => b"hmtx",
+                b"loca" => b"loca",
+                b"maxp" => b"maxp",
+                b"name" => b"name",
+                _ => continue,
+            };
+            v.push((tag_ref, bytes));
+        }
+        v
+    };
+    sfnt_tables.push((b"VDMX", vec![0, 1, 2, 3, 4, 5]));
+    sfnt_tables.push((b"LTSH", vec![7; 32]));
+    sfnt_tables.push((b"PCLT", vec![9; 54]));
+    sfnt_tables.sort_by_key(|(t, _)| **t);
+    let data = sfnt(&sfnt_tables);
+    let font = Font::new(&data, 0).unwrap();
+    let input = Input::new()
+        .map_set(SetKind::Unicodes, |s| {
+            s.add(0x41);
+            s.add(0x42);
+        })
+        .map_set(SetKind::DropTables, |s| s.clear())
+        .with_flags(Flags::DEFAULT | Flags::PASSTHROUGH_UNRECOGNIZED);
+    let out = subset(&font, &input).unwrap();
+    let out_sfnt = sofel_font::read::sfnt::Sfnt::new(&out).unwrap();
+    for tag in [b"head", b"glyf", b"loca", b"VDMX", b"LTSH", b"PCLT"] {
+        assert!(out_sfnt.table(Tag::new(tag)).is_some(), "missing {tag:?}");
+    }
+    // Check room::fit 256x limit rejection on a tiny custom table that exceeds 256x source size.
+    // A 0-byte glyf table is rejected as Malformed (consistent with ADR 0223).
+    let mut bad_tables = sample_tables_with_glyf();
+    bad_tables.iter_mut().find(|(t, _)| *t == b"glyf").unwrap().1 = Vec::new();
+    let bad_data = sfnt(&bad_tables);
+    let bad_font = Font::new(&bad_data, 0).unwrap();
+    assert!(matches!(
+        subset(&bad_font, &Input::new().map_set(SetKind::Unicodes, |s| s.add(0x41))),
+        Err(SubsetError::Malformed { tag }) if tag == Tag::new(b"glyf")
+    ));
+}

@@ -214,8 +214,7 @@ impl<'p, 's> Sub<'p, 's> {
     pub fn coverage_subset(&mut self, cov: Cov<'_>) -> bool {
         let num_glyphs = self.p.source_glyphs;
         let glyphs: Vec<u32> = cov
-            .glyphs()
-            .into_iter()
+            .glyphs_iter()
             .take(num_glyphs as usize)
             .map(|g| self.map_gsub(g))
             .filter(|&g| g != INVALID)
