@@ -532,14 +532,16 @@ impl<'a> ShapePlan<'a> {
         plan
     }
 
-    /// Prepares the rules of the chained context rule sets of the plan's
-    /// `GSUB` and `GPOS` lookups for a caller that shapes many runs with
-    /// the plan (root ADR 0127): the readable rules of each set that
-    /// selects them by glyph or class are kept as views over the font
-    /// data, up to 32,768 rules in all (root ADR 0123). Shaping with the
-    /// returned plan gives the same output as with `self`; a set that
-    /// does not fit is read while shaping, as without preparation. A
-    /// plan already prepared is returned as it is.
+    /// Prepares the rules of the chained context rule sets reachable from
+    /// the plan's `GSUB` and `GPOS` lookups (including nested lookups
+    /// reached via `SequenceLookupRecord`, ADR 0242) for a caller that
+    /// shapes many runs with the plan (root ADR 0127): the readable
+    /// rules of each set that selects them by glyph or class are kept as
+    /// views over the font data, up to 65,536 rules and 8 MiB in all
+    /// (root ADR 0123, ADR 0242). Shaping with the returned plan gives
+    /// the same output as with `self`; a set that does not fit is
+    /// evaluated while shaping without heap allocation. A plan already
+    /// prepared is returned as it is.
     #[must_use]
     pub fn with_prepared_chain_rules(self) -> Self {
         if self.chain_rules.is_some() {

@@ -15,9 +15,12 @@ use sofel_font::Font;
 use sofel_font::read::gsub::SubstSubtable;
 use sofel_font::read::layout::{ChainRule, ChainedSequenceContext};
 
-use super::GSUB;
 use super::chain_rules::{MAX_PREPARED_CHAIN_RULES, PREPARE_RUNS, PreparedChainRules};
-use crate::{Direction, ResolvedProperties, ShapePlan};
+use super::{GPOS, GSUB};
+use crate::{
+    BufferFlags, Direction, GlyphBuffer, ResolvedProperties, Scale, Script, ShapePlan,
+    UnicodeBuffer, shape,
+};
 
 fn u16be(v: u16) -> [u8; 2] {
     v.to_be_bytes()
@@ -289,9 +292,9 @@ fn adr0127_i1_only_the_explicit_request_prepares_once() {
         .map(PreparedChainRules::rule_count);
     let sets = once.chain_rules.as_ref().map(PreparedChainRules::set_count);
     // Sets 1..=5 of the first subtable (0 + 2 + 4 + 5 + 4 rules), set 0
-    // of the second and set 0 of lookup 1.
-    assert_eq!(count, Some(17));
-    assert_eq!(sets, Some(7));
+    // of the second, set 0 of lookup 1, and set 0 of nested lookup 2.
+    assert_eq!(count, Some(18));
+    assert_eq!(sets, Some(8));
 
     let twice = once.with_prepared_chain_rules();
     assert_eq!(PREPARE_RUNS.get(), 1);
@@ -342,9 +345,9 @@ fn adr0123_i1_i3_prepared_sets_match_the_current_reading() {
         assert_eq!(prepared(&plan, 1, 0, 0), current(&plan, 1, 0, 0));
         assert_ne!(prepared(&plan, 0, 1, 0), prepared(&plan, 0, 0, 0));
         assert_ne!(prepared(&plan, 1, 0, 0), prepared(&plan, 0, 1, 0));
-        // A lookup only reached through nesting is not prepared.
+        // A lookup reached through nesting is also prepared (ADR 0242).
         assert!(current(&plan, 2, 0, 0).is_some());
-        assert_eq!(prepared(&plan, 2, 0, 0), None);
+        assert_eq!(prepared(&plan, 2, 0, 0), current(&plan, 2, 0, 0));
         fives.push(prepared(&plan, 0, 0, 4));
     }
     // Each face's plan holds that face's rules.
@@ -353,7 +356,7 @@ fn adr0123_i1_i3_prepared_sets_match_the_current_reading() {
 
 #[test]
 fn adr0123_i1_i3_a_set_past_the_limit_is_left_whole() {
-    assert_eq!(MAX_PREPARED_CHAIN_RULES, 32_768);
+    assert_eq!(MAX_PREPARED_CHAIN_RULES, 65_536);
     let data = sfnt(&boundary_gsub(0));
     let font = Font::for_shaping(&data, 0).expect("font");
     let plan = ShapePlan::new(font.default_instance(), props(), &[]);
@@ -371,7 +374,7 @@ fn adr0123_i1_i3_a_set_past_the_limit_is_left_whole() {
             current(&plan, 0, 0, set),
         );
     }
-    for (lookup, subtable, set) in [(0, 0, 4), (0, 0, 5), (0, 1, 0), (1, 0, 0)] {
+    for (lookup, subtable, set) in [(0, 0, 4), (0, 0, 5), (0, 1, 0), (1, 0, 0), (2, 0, 0)] {
         assert!(limited.get(GSUB, lookup, subtable, set).is_none());
     }
     // With 12, sets 1 to 4 take 11 rules; set 5 (4 rules) is left whole
@@ -380,6 +383,8 @@ fn adr0123_i1_i3_a_set_past_the_limit_is_left_whole() {
     assert!(limited.get(GSUB, 0, 0, 4).is_some());
     assert!(limited.get(GSUB, 0, 0, 5).is_none());
     assert!(limited.get(GSUB, 0, 1, 0).is_some());
+    assert!(limited.get(GSUB, 1, 0, 0).is_none());
+    assert!(limited.get(GSUB, 2, 0, 0).is_none());
     assert_eq!(limited.rule_count(), 12);
     let full = plan.with_prepared_chain_rules();
     assert!(
@@ -387,4 +392,375 @@ fn adr0123_i1_i3_a_set_past_the_limit_is_left_whole() {
             .as_ref()
             .is_some_and(|p| p.rule_count() <= MAX_PREPARED_CHAIN_RULES)
     );
+}
+
+fn coverage(glyphs: &[u16]) -> Vec<u8> {
+    let mut b = Vec::new();
+    b.extend(u16be(1));
+    b.extend(u16be(glyphs.len() as u16));
+    glyphs.iter().for_each(|&g| b.extend(u16be(g)));
+    b
+}
+
+fn class_def(ranges: &[(u16, u16, u16)]) -> Vec<u8> {
+    let mut b = Vec::new();
+    b.extend(u16be(2));
+    b.extend(u16be(ranges.len() as u16));
+    for &(first, last, class) in ranges {
+        b.extend(u16be(first));
+        b.extend(u16be(last));
+        b.extend(u16be(class));
+    }
+    b
+}
+
+fn chain_classes(glyphs: &[u16], classes: &[u8], sets: &[Option<Vec<u8>>]) -> Vec<u8> {
+    let header = 12 + 2 * sets.len();
+    let cov = coverage(glyphs);
+    let mut body = Vec::new();
+    let cov_off = header;
+    body.extend_from_slice(&cov);
+    let cls_off = header + body.len();
+    body.extend_from_slice(classes);
+    let mut offsets = Vec::new();
+    for s in sets {
+        offsets.push(match s {
+            Some(bytes) => {
+                let at = header + body.len();
+                body.extend_from_slice(bytes);
+                at as u16
+            }
+            None => 0,
+        });
+    }
+    let mut b = Vec::new();
+    b.extend(u16be(2));
+    b.extend(u16be(cov_off as u16));
+    for _ in 0..3 {
+        b.extend(u16be(cls_off as u16));
+    }
+    b.extend(u16be(sets.len() as u16));
+    offsets.iter().for_each(|&o| b.extend(u16be(o)));
+    b.extend(body);
+    b
+}
+
+fn context_coverages(glyph_lists: &[&[u16]], records: &[(u16, u16)]) -> Vec<u8> {
+    let header = 6 + 2 * glyph_lists.len() + 4 * records.len();
+    let mut body = Vec::new();
+    let mut offsets = Vec::new();
+    for list in glyph_lists {
+        offsets.push((header + body.len()) as u16);
+        body.extend_from_slice(&coverage(list));
+    }
+    let mut b = Vec::new();
+    b.extend(u16be(3));
+    b.extend(u16be(glyph_lists.len() as u16));
+    b.extend(u16be(records.len() as u16));
+    offsets.iter().for_each(|&o| b.extend(u16be(o)));
+    for &(seq, lkp) in records {
+        b.extend(u16be(seq));
+        b.extend(u16be(lkp));
+    }
+    b.extend(body);
+    b
+}
+
+fn single_subst(pairs: &[(u16, u16)]) -> Vec<u8> {
+    let cov: Vec<u16> = pairs.iter().map(|p| p.0).collect();
+    let header = 6 + 2 * pairs.len();
+    let mut b = Vec::new();
+    b.extend(u16be(2));
+    b.extend(u16be(header as u16));
+    b.extend(u16be(pairs.len() as u16));
+    pairs.iter().for_each(|p| b.extend(u16be(p.1)));
+    b.extend_from_slice(&coverage(&cov));
+    b
+}
+
+fn single_pos(glyphs: &[u16], dx: i16, ax: i16) -> Vec<u8> {
+    let mut b = Vec::new();
+    b.extend(u16be(1));
+    b.extend(u16be(10));
+    b.extend(u16be(0x0005));
+    b.extend(dx.to_be_bytes());
+    b.extend(ax.to_be_bytes());
+    b.extend_from_slice(&coverage(glyphs));
+    b
+}
+
+fn layout_with_feature(
+    feature_tag: &[u8; 4],
+    selected: &[u16],
+    lookups: &[(u16, Vec<Vec<u8>>)],
+) -> Vec<u8> {
+    let mut out = gsub(selected, lookups);
+    let feat_off = u16::from_be_bytes([out[6], out[7]]) as usize;
+    out[feat_off + 2..feat_off + 6].copy_from_slice(feature_tag);
+    out
+}
+
+fn minimal_sfnt(tables: &[(&[u8; 4], Vec<u8>)]) -> Vec<u8> {
+    let num_glyphs: u16 = 16;
+    let mut cmap = Vec::new();
+    cmap.extend([0, 0, 0, 1]);
+    cmap.extend([0, 3, 0, 10]);
+    cmap.extend(12u32.to_be_bytes());
+    cmap.extend(12u16.to_be_bytes());
+    cmap.extend(0u16.to_be_bytes());
+    cmap.extend(28u32.to_be_bytes());
+    cmap.extend(0u32.to_be_bytes());
+    cmap.extend(1u32.to_be_bytes());
+    cmap.extend(u32::from(b'a').to_be_bytes());
+    cmap.extend(u32::from(b'f').to_be_bytes());
+    cmap.extend(1u32.to_be_bytes());
+
+    let mut head = vec![0u8; 54];
+    head[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+    head[12..16].copy_from_slice(&0x5F0F_3CF5u32.to_be_bytes());
+    head[18..20].copy_from_slice(&1000u16.to_be_bytes());
+
+    let mut hhea = vec![0u8; 36];
+    hhea[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+    hhea[34..36].copy_from_slice(&num_glyphs.to_be_bytes());
+
+    let mut hmtx = Vec::new();
+    for g in 0..num_glyphs {
+        hmtx.extend((500 + g * 10).to_be_bytes());
+        hmtx.extend(0i16.to_be_bytes());
+    }
+
+    let mut maxp = Vec::new();
+    maxp.extend(0x0000_5000u32.to_be_bytes());
+    maxp.extend(num_glyphs.to_be_bytes());
+
+    let mut all: Vec<(&[u8; 4], Vec<u8>)> = vec![
+        (b"cmap", cmap),
+        (b"head", head),
+        (b"hhea", hhea),
+        (b"hmtx", hmtx),
+        (b"maxp", maxp),
+    ];
+    all.extend(tables.iter().map(|(tag, bytes)| (*tag, bytes.clone())));
+    all.sort_by_key(|(tag, _)| *tag);
+
+    let n = all.len();
+    let header = 12 + 16 * n;
+    let mut out = Vec::new();
+    out.extend(0x0001_0000u32.to_be_bytes());
+    out.extend((n as u16).to_be_bytes());
+    out.extend([0u8; 6]);
+    let mut body = Vec::new();
+    for (tag, bytes) in &all {
+        out.extend_from_slice(*tag);
+        out.extend(0u32.to_be_bytes());
+        out.extend(((header + body.len()) as u32).to_be_bytes());
+        out.extend((bytes.len() as u32).to_be_bytes());
+        body.extend_from_slice(bytes);
+        while body.len() % 4 != 0 {
+            body.push(0);
+        }
+    }
+    out.extend(body);
+    out
+}
+
+fn shape_with_plan(font: &Font<'_>, plan: &ShapePlan<'_>, text: &str) -> GlyphBuffer {
+    let mut buf = UnicodeBuffer::new();
+    buf.push_utf8(text.as_bytes(), 0, None);
+    buf.set_flags(BufferFlags::PRODUCE_UNSAFE_TO_CONCAT);
+    shape(font.default_instance(), &Scale::unscaled(font), plan, buf)
+}
+
+fn latn_props() -> ResolvedProperties {
+    ResolvedProperties {
+        direction: Direction::Ltr,
+        script: Script::from_iso15924(b"Latn"),
+        language: None,
+    }
+}
+
+#[test]
+fn adr0242_i1_nested_chain_rule_lookup_matches_unprepared() {
+    let classes = class_def(&[(1, 1, 1), (2, 2, 2)]);
+    let gsub_table = layout_with_feature(
+        b"calt",
+        &[0],
+        &[
+            (5, vec![context_coverages(&[&[1], &[2]], &[(0, 1)])]),
+            (
+                6,
+                vec![chain_glyphs(
+                    &[1],
+                    &[Some(set(&[Record::Rule(rule(&[], &[2], &[], &[(0, 2)]))]))],
+                )],
+            ),
+            (
+                6,
+                vec![chain_classes(
+                    &[1],
+                    &classes,
+                    &[
+                        None,
+                        Some(set(&[Record::Rule(rule(&[], &[], &[2], &[(0, 3)]))])),
+                    ],
+                )],
+            ),
+            (1, vec![single_subst(&[(1, 7), (2, 8)])]),
+            (
+                6,
+                vec![chain_glyphs(
+                    &[3],
+                    &[Some(set(&[Record::Rule(rule(&[], &[], &[], &[(0, 3)]))]))],
+                )],
+            ),
+        ],
+    );
+    let gpos_table = layout_with_feature(
+        b"kern",
+        &[0],
+        &[
+            (7, vec![context_coverages(&[&[7], &[2]], &[(0, 1)])]),
+            (
+                8,
+                vec![chain_glyphs(
+                    &[7],
+                    &[Some(set(&[Record::Rule(rule(&[], &[2], &[], &[(0, 2)]))]))],
+                )],
+            ),
+            (1, vec![single_pos(&[7], 45, -15)]),
+            (
+                8,
+                vec![chain_glyphs(
+                    &[3],
+                    &[Some(set(&[Record::Rule(rule(&[], &[], &[], &[(0, 2)]))]))],
+                )],
+            ),
+        ],
+    );
+    let data = minimal_sfnt(&[(b"GSUB", gsub_table), (b"GPOS", gpos_table)]);
+    let font = Font::for_shaping(&data, 0).expect("font");
+    let plan = ShapePlan::new(font.default_instance(), latn_props(), &[]);
+    let prepared_plan = plan.clone().with_prepared_chain_rules();
+    let chain = prepared_plan.chain_rules.as_ref().expect("prepared");
+
+    assert!(chain.get(GSUB, 1, 0, 0).is_some());
+    assert!(chain.get(GSUB, 2, 0, 1).is_some());
+    assert!(chain.get(GSUB, 4, 0, 0).is_none());
+    assert!(chain.get(GPOS, 1, 0, 0).is_some());
+    assert!(chain.get(GPOS, 3, 0, 0).is_none());
+
+    for text in ["ab", "cab", "ac", ""] {
+        let want = shape_with_plan(&font, &plan, text);
+        let got = shape_with_plan(&font, &prepared_plan, text);
+        assert_eq!(got.glyph_infos(), want.glyph_infos(), "{text}");
+        assert_eq!(got.glyph_positions(), want.glyph_positions(), "{text}");
+    }
+    let fired = shape_with_plan(&font, &prepared_plan, "ab");
+    assert_eq!(fired.glyph_infos()[0].glyph, 7);
+    assert_eq!(fired.glyph_positions()[0].x_offset, 45);
+}
+
+#[test]
+fn adr0242_i2_cyclic_nested_lookup_graph_terminates() {
+    let classes = class_def(&[(1, 2, 1)]);
+    let gsub_table = layout_with_feature(
+        b"calt",
+        &[0],
+        &[
+            (
+                6,
+                vec![chain_glyphs(
+                    &[1],
+                    &[Some(set(&[Record::Rule(rule(
+                        &[],
+                        &[2],
+                        &[],
+                        &[(1, 0), (0, 1)],
+                    ))]))],
+                )],
+            ),
+            (
+                6,
+                vec![chain_classes(
+                    &[1],
+                    &classes,
+                    &[
+                        None,
+                        Some(set(&[Record::Rule(rule(
+                            &[],
+                            &[],
+                            &[],
+                            &[(0, 999), (0, 2)],
+                        ))])),
+                    ],
+                )],
+            ),
+            (
+                6,
+                vec![chain_glyphs(
+                    &[1],
+                    &[Some(set(&[Record::Rule(rule(
+                        &[],
+                        &[],
+                        &[],
+                        &[(1, 1), (0, 3)],
+                    ))]))],
+                )],
+            ),
+            (1, vec![single_subst(&[(1, 7)])]),
+        ],
+    );
+    let gpos_table = layout_with_feature(
+        b"kern",
+        &[0],
+        &[
+            (
+                8,
+                vec![chain_glyphs(
+                    &[7],
+                    &[Some(set(&[Record::Rule(rule(
+                        &[],
+                        &[],
+                        &[],
+                        &[(0, 0), (0, 1)],
+                    ))]))],
+                )],
+            ),
+            (
+                8,
+                vec![chain_glyphs(
+                    &[7],
+                    &[Some(set(&[Record::Rule(rule(
+                        &[],
+                        &[],
+                        &[],
+                        &[(0, 0), (0, 2)],
+                    ))]))],
+                )],
+            ),
+            (1, vec![single_pos(&[7], 15, 0)]),
+        ],
+    );
+
+    let data = minimal_sfnt(&[(b"GSUB", gsub_table), (b"GPOS", gpos_table)]);
+    let font = Font::for_shaping(&data, 0).expect("font");
+    let plan = ShapePlan::new(font.default_instance(), latn_props(), &[]);
+    let prepared_plan = plan.clone().with_prepared_chain_rules();
+    let chain = prepared_plan.chain_rules.as_ref().expect("prepared");
+
+    assert_eq!(chain.set_count(), 5);
+    assert_eq!(chain.rule_count(), 5);
+    assert!(chain.get(GSUB, 0, 0, 0).is_some());
+    assert!(chain.get(GSUB, 1, 0, 1).is_some());
+    assert!(chain.get(GSUB, 2, 0, 0).is_some());
+    assert!(chain.get(GPOS, 0, 0, 0).is_some());
+    assert!(chain.get(GPOS, 1, 0, 0).is_some());
+
+    for text in ["ab", "a", "abc"] {
+        let want = shape_with_plan(&font, &plan, text);
+        let got = shape_with_plan(&font, &prepared_plan, text);
+        assert_eq!(got.glyph_infos(), want.glyph_infos(), "{text}");
+        assert_eq!(got.glyph_positions(), want.glyph_positions(), "{text}");
+    }
 }
