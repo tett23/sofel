@@ -9,7 +9,6 @@
 //! `src/ot/apply.rs` and `src/ot/lookup/context.rs`, MIT; see
 //! THIRD_PARTY_NOTICES.md.
 
-use alloc::vec::Vec;
 use core::cell::Cell;
 
 use sofel_font::read::GlyphId;
@@ -35,19 +34,24 @@ const IGNORE_FLAGS: u32 = 0x000E;
 
 /// A match function with its data (`match_func_t` and `match_data`).
 #[derive(Clone, Copy, Debug)]
-pub(crate) enum MatchFn<'a> {
+pub(crate) enum MatchFn<'m> {
     /// `match_always`.
     Always,
     /// `match_glyph` against glyph ids.
-    Glyph(GlyphArray<'a>),
+    Glyph(GlyphArray<'m>),
     /// `match_class` against class values.
-    Class(GlyphArray<'a>, ClassDef<'a>),
-    ChainedClass(GlyphArray<'a>, ClassDef<'a>),
+    Class(GlyphArray<'m>, ClassDef<'m>),
+    ChainedClass(GlyphArray<'m>, ClassDef<'m>),
     /// `match_coverage` against the coverages from an index on.
-    Coverage(CoverageArray<'a>, usize),
+    Coverage(CoverageArray<'m>, usize),
+    /// Preindexed `CoverageArray` slots from [`super::context_index::ContextCoverages`].
+    PreindexedCoverage {
+        index: &'m super::context_index::ContextCoverages<'m>,
+        slots: &'m [u32],
+    },
 }
 
-impl<'a> MatchFn<'a> {
+impl<'m> MatchFn<'m> {
     fn for_chain(self) -> Self {
         match self {
             Self::Class(values, class) => Self::ChainedClass(values, class),
@@ -66,6 +70,9 @@ impl<'a> MatchFn<'a> {
             MatchFn::Coverage(a, start) => {
                 matches!(a.get(start.wrapping_add(pos)), Ok(Some(c)) if c.get(GlyphId(info.codepoint)).is_some())
             }
+            MatchFn::PreindexedCoverage { index, slots } => slots
+                .get(pos)
+                .is_some_and(|&slot| index.covers(slot, GlyphId(info.codepoint))),
         }
     }
 }
@@ -89,7 +96,7 @@ pub(crate) enum Match {
 
 /// The skipping iterator (`skipping_iterator_t` with its `matcher_t`).
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Iter<'a> {
+pub(crate) struct Iter<'m> {
     pub(crate) idx: usize,
     end: usize,
     pub(crate) lookup_props: u32,
@@ -99,12 +106,12 @@ pub(crate) struct Iter<'a> {
     ignore_hidden: bool,
     per_syllable: bool,
     syllable: u8,
-    matcher: Option<MatchFn<'a>>,
+    matcher: Option<MatchFn<'m>>,
     data_pos: usize,
 }
 
-impl<'a> Iter<'a> {
-    fn empty() -> Iter<'a> {
+impl<'m> Iter<'m> {
+    fn empty() -> Iter<'m> {
         Iter {
             idx: 0,
             end: 0,
@@ -120,7 +127,7 @@ impl<'a> Iter<'a> {
         }
     }
     /// `set_match_func` with `set_glyph_data`.
-    pub(crate) fn set_match(&mut self, m: Option<MatchFn<'a>>) {
+    pub(crate) fn set_match(&mut self, m: Option<MatchFn<'m>>) {
         self.matcher = m;
         self.data_pos = 0;
     }
@@ -206,9 +213,8 @@ pub(crate) struct ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
     pub(crate) random: bool,
     pub(crate) last_base: Option<usize>,
     pub(crate) last_base_until: usize,
-    pub(crate) match_positions: Vec<usize>,
-    pub(crate) iter_input: Iter<'a>,
-    pub(crate) iter_context: Iter<'a>,
+    pub(crate) iter_input: Iter<'p>,
+    pub(crate) iter_context: Iter<'p>,
 }
 
 impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
@@ -239,7 +245,6 @@ impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
             random: false,
             last_base: None,
             last_base_until: 0,
-            match_positions: Vec::new(),
             iter_input: Iter::empty(),
             iter_context: Iter::empty(),
         };
@@ -248,7 +253,7 @@ impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
     }
 
     /// `matcher_t::init` and `skipping_iterator_t::init`.
-    fn make_iter(&self, context_match: bool) -> Iter<'a> {
+    fn make_iter(&self, context_match: bool) -> Iter<'p> {
         Iter {
             idx: 0,
             end: self.buffer.len,
@@ -287,7 +292,7 @@ impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
         self.init_iters();
     }
 
-    pub(crate) fn iter(&mut self, which: Which) -> &mut Iter<'a> {
+    pub(crate) fn iter(&mut self, which: Which) -> &mut Iter<'p> {
         match which {
             Which::Input => &mut self.iter_input,
             Which::Context => &mut self.iter_context,
@@ -520,19 +525,6 @@ impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
         let _ = self.buffer.output_glyph(glyph);
     }
 
-    /// `match_positions[i]`, growing the array as needed.
-    fn set_match_position(&mut self, i: usize, v: usize) {
-        if self.match_positions.len() <= i {
-            self.match_positions.resize(i.wrapping_add(1), 0);
-        }
-        if let Some(p) = self.match_positions.get_mut(i) {
-            *p = v;
-        }
-    }
-    fn match_position(&self, i: usize) -> usize {
-        self.match_positions.get(i).copied().unwrap_or(0)
-    }
-
     /// `recurse`.
     pub(crate) fn recurse(&mut self, lookup_index: u16) -> bool {
         if self.nesting_level_left == 0 {
@@ -563,13 +555,47 @@ impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
         let saved_subtable = self.subtable_index;
         self.lookup_index = lookup_index;
         self.set_lookup_props(props);
-        let saved_positions = core::mem::take(&mut self.match_positions);
         let ret = accel_apply(self, lookup_index, false);
         self.lookup_index = saved_index;
         self.subtable_index = saved_subtable;
         self.set_lookup_props(saved_props);
-        self.match_positions = saved_positions;
         ret
+    }
+}
+
+/// Fixed-capacity stack buffer for matched input glyph indices
+/// (`MAX_CONTEXT_LENGTH = 64`), avoiding heap allocations across recursive
+/// contextual lookups (ADR 0243).
+pub(crate) struct MatchPositions([usize; MAX_CONTEXT_LENGTH]);
+
+impl MatchPositions {
+    #[inline]
+    pub(crate) fn new() -> Self {
+        Self([0; MAX_CONTEXT_LENGTH])
+    }
+
+    #[inline]
+    fn get(&self, i: usize) -> usize {
+        self.0.get(i).copied().unwrap_or(0)
+    }
+
+    #[inline]
+    fn set(&mut self, i: usize, v: usize) {
+        if let Some(p) = self.0.get_mut(i) {
+            *p = v;
+        }
+    }
+
+    fn copy_within(&mut self, from: usize, to: usize, n: usize) {
+        let Some(src_end) = from.checked_add(n) else {
+            return;
+        };
+        let Some(dst_end) = to.checked_add(n) else {
+            return;
+        };
+        if src_end <= self.0.len() && dst_end <= self.0.len() {
+            self.0.copy_within(from..src_end, to);
+        }
     }
 }
 
@@ -588,12 +614,12 @@ pub(crate) fn accel_apply(
         };
         if let [only] = accel.subtables.as_slice() {
             c.subtable_index = Some(0);
-            return super::gsub::apply(c, &only.table);
+            return super::gsub::apply(c, &only.table, only.context);
         }
         accel.subtables.iter().enumerate().any(|(i, s)| {
             s.digest.may_have(c.buffer.cur(0).codepoint) && {
                 c.subtable_index = Some(i);
-                super::gsub::apply(c, &s.table)
+                super::gsub::apply(c, &s.table, s.context)
             }
         })
     } else {
@@ -602,12 +628,12 @@ pub(crate) fn accel_apply(
         };
         if let [only] = accel.subtables.as_slice() {
             c.subtable_index = Some(0);
-            return super::gpos::apply(c, &only.table, only.index.as_deref());
+            return super::gpos::apply(c, &only.table, only.index.as_deref(), only.context);
         }
         accel.subtables.iter().enumerate().any(|(i, s)| {
             s.digest.may_have(c.buffer.cur(0).codepoint) && {
                 c.subtable_index = Some(i);
-                super::gpos::apply(c, &s.table, s.index.as_deref())
+                super::gpos::apply(c, &s.table, s.index.as_deref(), s.context)
             }
         })
     }
@@ -616,14 +642,15 @@ pub(crate) fn accel_apply(
 /// `match_input`: matches the glyphs after the current one against
 /// `count - 1` values. `Ok((end, total_component_count))` on a match;
 /// `Err(unsafe_to)` otherwise.
-pub(crate) fn match_input<'a>(
-    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+pub(crate) fn match_input<'p>(
+    c: &mut ApplyContext<'p, '_, '_, '_, '_, '_, '_>,
     count: usize,
-    matcher: MatchFn<'a>,
+    matcher: MatchFn<'p>,
+    positions: &mut MatchPositions,
 ) -> Result<(usize, u32), usize> {
     let idx = c.buffer.idx;
     if count <= 1 {
-        c.set_match_position(0, idx);
+        positions.set(0, idx);
         let comps = u32::from(c.buffer.cur(0).lig_num_comps());
         return Ok((idx.wrapping_add(1), comps));
     }
@@ -647,7 +674,7 @@ pub(crate) fn match_input<'a>(
     for i in 1..count {
         c.iter_next(Which::Input)?;
         let at = c.iter_input.idx;
-        c.set_match_position(i, at);
+        positions.set(i, at);
         let this = c.buffer.info[at];
         let this_lig_id = this.lig_id();
         let this_lig_comp = this.lig_comp();
@@ -682,7 +709,7 @@ pub(crate) fn match_input<'a>(
     }
     let end = c.iter_input.idx.wrapping_add(1);
     total = total.wrapping_add(u32::from(c.buffer.cur(0).lig_num_comps()));
-    c.set_match_position(0, idx);
+    positions.set(0, idx);
     Ok((end, total))
 }
 
@@ -693,15 +720,16 @@ pub(crate) fn ligate_input(
     match_end: usize,
     lig_glyph: u32,
     total_component_count: u32,
+    positions: &MatchPositions,
 ) {
     let idx = c.buffer.idx;
     c.buffer.merge_clusters(idx, match_end);
 
-    let p0 = c.match_position(0);
+    let p0 = positions.get(0);
     let mut is_base_ligature = c.buffer.info[p0].is_base_glyph();
     let mut is_mark_ligature = c.buffer.info[p0].is_mark();
     for i in 1..count {
-        let p = c.match_position(i);
+        let p = positions.get(i);
         if !c.buffer.info[p].is_mark() {
             is_base_ligature = false;
             is_mark_ligature = false;
@@ -730,7 +758,7 @@ pub(crate) fn ligate_input(
     c.replace_glyph_with_ligature(lig_glyph, klass);
 
     for i in 1..count {
-        let target = c.match_position(i);
+        let target = positions.get(i);
         while c.buffer.idx < target && c.buffer.successful {
             if is_ligature {
                 let mut this_comp = c.buffer.cur(0).lig_comp();
@@ -772,10 +800,10 @@ pub(crate) fn ligate_input(
 }
 
 /// `match_backtrack`: `Ok(start)` or `Err(unsafe_from)`.
-pub(crate) fn match_backtrack<'a>(
-    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+pub(crate) fn match_backtrack<'p>(
+    c: &mut ApplyContext<'p, '_, '_, '_, '_, '_, '_>,
     count: usize,
-    matcher: MatchFn<'a>,
+    matcher: MatchFn<'p>,
 ) -> Result<usize, usize> {
     let bl = c.buffer.backtrack_len();
     if count == 0 {
@@ -790,10 +818,10 @@ pub(crate) fn match_backtrack<'a>(
 }
 
 /// `match_lookahead`: `Ok(end)` or `Err(unsafe_to)`.
-pub(crate) fn match_lookahead<'a>(
-    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+pub(crate) fn match_lookahead<'p>(
+    c: &mut ApplyContext<'p, '_, '_, '_, '_, '_, '_>,
     count: usize,
-    matcher: MatchFn<'a>,
+    matcher: MatchFn<'p>,
     start: usize,
 ) -> Result<usize, usize> {
     if count == 0 {
@@ -813,6 +841,7 @@ pub(crate) fn apply_lookup(
     count: usize,
     records: LookupRecords<'_>,
     match_end: usize,
+    positions: &mut MatchPositions,
 ) {
     let mut count = count;
     let to_i = |v: usize| i64::try_from(v).unwrap_or(i64::MAX);
@@ -823,8 +852,8 @@ pub(crate) fn apply_lookup(
         .wrapping_sub(to_i(c.buffer.idx));
     let delta0 = to_i(bl).wrapping_sub(to_i(c.buffer.idx));
     for j in 0..count {
-        let p = c.match_position(j);
-        c.set_match_position(j, to_u(to_i(p).wrapping_add(delta0)));
+        let p = positions.get(j);
+        positions.set(j, to_u(to_i(p).wrapping_add(delta0)));
     }
 
     for record in records.iter() {
@@ -839,7 +868,7 @@ pub(crate) fn apply_lookup(
             .buffer
             .backtrack_len()
             .wrapping_add(c.buffer.lookahead_len());
-        let pos = c.match_position(idx);
+        let pos = positions.get(idx);
         if pos >= orig_len {
             continue;
         }
@@ -861,7 +890,7 @@ pub(crate) fn apply_lookup(
             continue;
         }
         end = end.wrapping_add(delta);
-        let pos = to_i(c.match_position(idx));
+        let pos = to_i(positions.get(idx));
         if end < pos {
             delta = delta.wrapping_add(pos.wrapping_sub(end));
             end = pos;
@@ -869,12 +898,8 @@ pub(crate) fn apply_lookup(
         let mut next = to_i(idx).wrapping_add(1);
         let count_i = to_i(count);
         if delta > 0 {
-            if to_u(delta).wrapping_add(count) > MAX_CONTEXT_LENGTH {
+            if to_u(delta).saturating_add(count) > MAX_CONTEXT_LENGTH {
                 break;
-            }
-            if c.match_positions.len() < to_u(count_i.wrapping_add(delta)) {
-                c.match_positions
-                    .resize(to_u(count_i.wrapping_add(delta)), 0);
             }
         } else {
             delta = delta.max(next.wrapping_sub(count_i));
@@ -884,22 +909,19 @@ pub(crate) fn apply_lookup(
         let from = to_u(next);
         let to = to_u(next.wrapping_add(delta));
         let n = to_u(count_i.wrapping_sub(next));
-        if from <= c.match_positions.len() && to.wrapping_add(n) <= c.match_positions.len() {
-            let src_end = from.wrapping_add(n).min(c.match_positions.len());
-            c.match_positions.copy_within(from..src_end, to);
-        }
+        positions.copy_within(from, to, n);
         next = next.wrapping_add(delta);
         count = to_u(count_i.wrapping_add(delta));
         let mut j = idx.wrapping_add(1);
         while to_i(j) < next {
-            let prev = c.match_position(j.wrapping_sub(1));
-            c.set_match_position(j, prev.wrapping_add(1));
+            let prev = positions.get(j.wrapping_sub(1));
+            positions.set(j, prev.wrapping_add(1));
             j = j.wrapping_add(1);
         }
         let mut k = to_u(next);
         while k < count {
-            let p = c.match_position(k);
-            c.set_match_position(k, to_u(to_i(p).wrapping_add(delta)));
+            let p = positions.get(k);
+            positions.set(k, to_u(to_i(p).wrapping_add(delta)));
             k = k.wrapping_add(1);
         }
     }
@@ -964,20 +986,21 @@ impl<'a> RuleMatch<'a> {
 }
 
 /// `context_apply_lookup`.
-fn context_apply_lookup<'a>(
-    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+fn context_apply_lookup<'p>(
+    c: &mut ApplyContext<'p, '_, '_, '_, '_, '_, '_>,
     count: usize,
-    input: MatchFn<'a>,
+    input: MatchFn<'p>,
     records: LookupRecords<'_>,
 ) -> bool {
     if count > MAX_CONTEXT_LENGTH {
         return false;
     }
-    match match_input(c, count, input) {
+    let mut positions = MatchPositions::new();
+    match match_input(c, count, input, &mut positions) {
         Ok((end, _)) => {
             let idx = c.buffer.idx;
             c.buffer.unsafe_to_break(idx, end);
-            apply_lookup(c, count, records, end);
+            apply_lookup(c, count, records, end, &mut positions);
             true
         }
         Err(end) => {
@@ -1119,9 +1142,10 @@ fn rule_set_apply<'a>(
 }
 
 /// `ContextFormat1`..`ContextFormat5` and the coverage formats 3 and 6.
-pub(crate) fn apply_context<'a>(
-    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+pub(crate) fn apply_context<'p, 'a>(
+    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
     s: &SequenceContext<'a>,
+    context_id: Option<super::context_index::ContextSubtableId>,
 ) -> bool {
     let glyph = GlyphId(c.buffer.cur(0).codepoint);
     match s {
@@ -1161,26 +1185,39 @@ pub(crate) fn apply_context<'a>(
             )
         }
         SequenceContext::Coverages { coverages, lookups } => {
-            let first = coverages.get(0).ok().flatten();
-            if first.and_then(|f| f.get(glyph)).is_none() {
-                return false;
-            }
-            context_apply_lookup(
-                c,
-                coverages.len(),
-                MatchFn::Coverage(*coverages, 1),
-                *lookups,
-            )
+            let cc = &c.plan.layout.context_coverages;
+            let (count, input) = if let Some(slots) = context_id.and_then(|id| cc.sequence(id)) {
+                let Some(&first) = slots.first() else {
+                    return false;
+                };
+                if !cc.covers(first, glyph) {
+                    return false;
+                }
+                (
+                    slots.len(),
+                    MatchFn::PreindexedCoverage {
+                        index: cc,
+                        slots: slots.get(1..).unwrap_or(&[]),
+                    },
+                )
+            } else {
+                let first = coverages.get(0).ok().flatten();
+                if first.and_then(|f| f.get(glyph)).is_none() {
+                    return false;
+                }
+                (coverages.len(), MatchFn::Coverage(*coverages, 1))
+            };
+            context_apply_lookup(c, count, input, *lookups)
         }
     }
 }
 
 /// `chain_context_apply_lookup`.
-fn chain_context_apply_lookup<'a>(
-    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
-    backtrack: (usize, MatchFn<'a>),
-    input: (usize, MatchFn<'a>),
-    lookahead: (usize, MatchFn<'a>),
+fn chain_context_apply_lookup<'p>(
+    c: &mut ApplyContext<'p, '_, '_, '_, '_, '_, '_>,
+    backtrack: (usize, MatchFn<'p>),
+    input: (usize, MatchFn<'p>),
+    lookahead: (usize, MatchFn<'p>),
     records: LookupRecords<'_>,
 ) -> bool {
     if input.0 > MAX_CONTEXT_LENGTH {
@@ -1188,7 +1225,8 @@ fn chain_context_apply_lookup<'a>(
     }
     let idx = c.buffer.idx;
     let mut end_index = idx;
-    let matched = match match_input(c, input.0, input.1) {
+    let mut positions = MatchPositions::new();
+    let matched = match match_input(c, input.0, input.1, &mut positions) {
         Ok((match_end, _)) => match match_lookahead(c, lookahead.0, lookahead.1, match_end) {
             Ok(e) => {
                 end_index = e;
@@ -1215,7 +1253,7 @@ fn chain_context_apply_lookup<'a>(
     };
     c.buffer
         .unsafe_to_break_from_outbuffer(start_index, end_index);
-    apply_lookup(c, input.0, records, match_end);
+    apply_lookup(c, input.0, records, match_end, &mut positions);
     true
 }
 
@@ -1365,9 +1403,10 @@ fn apply_chain_rules<'a, R: core::borrow::Borrow<ChainRule<'a>>>(
 }
 
 /// `ChainContextFormat1`..`ChainContextFormat5`.
-pub(crate) fn apply_chain_context<'a>(
-    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+pub(crate) fn apply_chain_context<'p, 'a>(
+    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
     s: &ChainedSequenceContext<'a>,
+    context_id: Option<super::context_index::ContextSubtableId>,
 ) -> bool {
     let glyph = GlyphId(c.buffer.cur(0).codepoint);
     match s {
@@ -1414,17 +1453,51 @@ pub(crate) fn apply_chain_context<'a>(
             lookahead,
             lookups,
         } => {
-            let first = input.get(0).ok().flatten();
-            if first.and_then(|f| f.get(glyph)).is_none() {
-                return false;
-            }
-            chain_context_apply_lookup(
-                c,
-                (backtrack.len(), MatchFn::Coverage(*backtrack, 0)),
-                (input.len(), MatchFn::Coverage(*input, 1)),
-                (lookahead.len(), MatchFn::Coverage(*lookahead, 0)),
-                *lookups,
-            )
+            let cc = &c.plan.layout.context_coverages;
+            let (bt, input_match, la) = if let Some((bt_slots, in_slots, la_slots)) =
+                context_id.and_then(|id| cc.chained(id))
+            {
+                let Some(&first) = in_slots.first() else {
+                    return false;
+                };
+                if !cc.covers(first, glyph) {
+                    return false;
+                }
+                (
+                    (
+                        bt_slots.len(),
+                        MatchFn::PreindexedCoverage {
+                            index: cc,
+                            slots: bt_slots,
+                        },
+                    ),
+                    (
+                        in_slots.len(),
+                        MatchFn::PreindexedCoverage {
+                            index: cc,
+                            slots: in_slots.get(1..).unwrap_or(&[]),
+                        },
+                    ),
+                    (
+                        la_slots.len(),
+                        MatchFn::PreindexedCoverage {
+                            index: cc,
+                            slots: la_slots,
+                        },
+                    ),
+                )
+            } else {
+                let first = input.get(0).ok().flatten();
+                if first.and_then(|f| f.get(glyph)).is_none() {
+                    return false;
+                }
+                (
+                    (backtrack.len(), MatchFn::Coverage(*backtrack, 0)),
+                    (input.len(), MatchFn::Coverage(*input, 1)),
+                    (lookahead.len(), MatchFn::Coverage(*lookahead, 0)),
+                )
+            };
+            chain_context_apply_lookup(c, bt, input_match, la, *lookups)
         }
     }
 }
@@ -1567,10 +1640,10 @@ pub(crate) fn apply_synthesized_gsub<'a>(
             break;
         }
         let applied = match subtables {
-            [(only, _)] => super::gsub::apply(c, only),
-            _ => subtables
-                .iter()
-                .any(|(s, d)| d.may_have(c.buffer.cur(0).codepoint) && super::gsub::apply(c, s)),
+            [(only, _)] => super::gsub::apply(c, only, None),
+            _ => subtables.iter().any(|(s, d)| {
+                d.may_have(c.buffer.cur(0).codepoint) && super::gsub::apply(c, s, None)
+            }),
         };
         if applied {
             ret = true;

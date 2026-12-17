@@ -129,6 +129,7 @@ fn adr0210_i4_selected_order_spends_budget_once() {
                 table,
                 index,
                 digest: Default::default(),
+                context: None,
             }
         })
         .collect::<Vec<_>>();
@@ -150,6 +151,7 @@ fn adr0210_i4_selected_order_spends_budget_once() {
         gdef: super::Gdef::empty(),
         gsub: super::Table::empty(),
         gpos: super::Table::empty(),
+        context_coverages: Default::default(),
     };
     layout.gpos.lookups = vec![lookup; 3];
     let entry = |index| LookupMap {

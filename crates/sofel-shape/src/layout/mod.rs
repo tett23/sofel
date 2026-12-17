@@ -15,6 +15,7 @@
 
 pub(crate) mod apply;
 pub(crate) mod chain_rules;
+pub(crate) mod context_index;
 pub(crate) mod gpos;
 pub(crate) mod gsub;
 pub(crate) mod map;
@@ -251,6 +252,7 @@ pub(crate) struct Sub<S, I = ()> {
     pub(crate) table: S,
     pub(crate) digest: Digest,
     pub(crate) index: I,
+    pub(crate) context: Option<context_index::ContextSubtableId>,
 }
 
 /// A lookup's accelerator (`hb_ot_layout_lookup_accelerator_t`).
@@ -388,6 +390,7 @@ impl<'a, S, I> Table<'a, S, I> {
                             table,
                             digest,
                             index,
+                            context: None,
                         }
                     })
                     .collect();
@@ -545,6 +548,7 @@ pub(crate) struct Layout<'a> {
     pub(crate) gdef: Gdef<'a>,
     pub(crate) gsub: Table<'a, SubstSubtable<'a>>,
     pub(crate) gpos: Table<'a, PosSubtable<'a>, pair_index::Index>,
+    pub(crate) context_coverages: context_index::ContextCoverages<'a>,
 }
 
 impl<'a> Layout<'a> {
@@ -565,12 +569,25 @@ impl<'a> Layout<'a> {
                 pos_coverage,
                 None,
             ),
+            context_coverages: Default::default(),
         }
     }
 
     pub(crate) fn prepare_selected_gpos_indexes(&mut self, lookups: &[map::LookupMap]) {
         let mut budget = pair_index::PLAN_BUDGET;
         self.prepare_gpos_indexes(lookups, &mut budget);
+    }
+
+    pub(crate) fn prepare_context_coverages(
+        &mut self,
+        gsub_lookups: &[map::LookupMap],
+        gpos_lookups: &[map::LookupMap],
+    ) {
+        self.context_coverages = context_index::ContextCoverages::prepare(
+            &mut self.gsub,
+            &mut self.gpos,
+            [gsub_lookups, gpos_lookups],
+        );
     }
 
     fn prepare_gpos_indexes(&mut self, lookups: &[map::LookupMap], budget: &mut usize) {
@@ -604,6 +621,7 @@ impl<'a> Layout<'a> {
             gdef: Gdef::empty(),
             gsub: scripts_only(font, gsub_view::TAG),
             gpos: scripts_only(font, gpos_view::TAG),
+            context_coverages: Default::default(),
         }
     }
 }
@@ -876,3 +894,6 @@ mod pair_index_tests;
 
 #[cfg(test)]
 mod chain_rules_tests;
+
+#[cfg(test)]
+mod context_index_tests;

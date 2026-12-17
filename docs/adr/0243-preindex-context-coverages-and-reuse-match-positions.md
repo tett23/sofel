@@ -1,6 +1,6 @@
 # ADR 0243: CoverageArray 参照の事前索引化と再帰照合位置の固定長再利用
 
-Status: accepted-pending
+Status: accepted
 
 ## 文脈
 
