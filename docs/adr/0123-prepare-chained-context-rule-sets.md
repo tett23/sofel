@@ -1,6 +1,6 @@
 # ADR 0123: 連鎖コンテキストのルール集合をプランで準備する
 
-Status: superseded [{"part":"実装すること（通常のプラン構築で準備する起点）","by":["docs/adr/0127-opt-in-chain-rule-preparation.md"]}]
+Status: superseded [{"part":"実装すること（通常のプラン構築で準備する起点）","by":["docs/adr/0127-opt-in-chain-rule-preparation.md"]},{"part":"実装すること（入れ子ルックアップと準備上限）","by":["docs/adr/0242-include-nested-lookups-in-prepared-chain-rules.md"],"kind":"supplement","note":"入れ子到達ルックアップも事前準備の対象に含め、一時確保と上限を見直す"}]
 
 ## 文脈
 

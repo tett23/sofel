@@ -1,6 +1,6 @@
 # ADR 0127: プランを再利用する呼び出し側が連鎖ルールの準備を選ぶ
 
-Status: accepted
+Status: superseded [{"part":"実装すること","by":["docs/adr/0242-include-nested-lookups-in-prepared-chain-rules.md"],"kind":"supplement","note":"ShapePlan::with_prepared_chain_rules の事前準備対象を入れ子到達ルックアップへ広げ、上限と一時確保を見直す"}]
 
 ## 文脈
 
