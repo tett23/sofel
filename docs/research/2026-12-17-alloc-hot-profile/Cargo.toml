@@ -1,0 +1,25 @@
+[package]
+name = "sofel-alloc-hot-profile"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+sofel-bitmap = { path = "../../../crates/sofel-bitmap" }
+sofel-color = { path = "../../../crates/sofel-color" }
+sofel-font = { path = "../../../crates/sofel-font" }
+sofel-geom = { path = "../../../crates/sofel-geom" }
+sofel-glyph-render = { path = "../../../crates/sofel-glyph-render" }
+sofel-inflate = { path = "../../../crates/sofel-inflate" }
+sofel-outline = { path = "../../../crates/sofel-outline" }
+sofel-png = { path = "../../../crates/sofel-png" }
+sofel-raster = { path = "../../../crates/sofel-raster" }
+sofel-shape = { path = "../../../crates/sofel-shape" }
+sofel-subset = { path = "../../../crates/sofel-subset" }
+sofel-unicode = { path = "../../../crates/sofel-unicode" }
+sofel-validate = { path = "../../../crates/sofel-validate" }
+
+[profile.release]
+debug = 1

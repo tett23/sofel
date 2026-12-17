@@ -1,0 +1,264 @@
+shaping	shape/gulzar/stage_font_new	1	1 Font::new+HbExtents
+shaping	shape/gulzar/stage_plan_new	1	unique plans
+shaping	shape/gulzar/stage_plan_chain_prep	1	unique plans
+shaping	shape/gulzar/stage_buffer_guess	74975	chars
+shaping	shape/gulzar/full_planned	74975	chars
+shaping	shape/gulzar/full_planned_chain	74975	chars
+shaping	shape/gulzar/full_unplanned	74975	chars
+shaping	shape/gulzar/first_line_cold	12	chars
+shaping	shape/gulzar/stage_fallback_shape	74975	chars
+shaping	shape/gulzar/stage_normalize_only	74975	chars
+shaping	shape/gulzar/stage_gsub_only	74975	chars
+shaping	shape/gulzar/stage_gsub_only_chain	74975	chars
+shaping	shape/mplus1p_lines/stage_font_new	1	1 Font::new+HbExtents
+shaping	shape/mplus1p_lines/stage_plan_new	1	unique plans
+shaping	shape/mplus1p_lines/stage_buffer_guess	145245	chars
+shaping	shape/mplus1p_lines/full_planned	145245	chars
+shaping	shape/mplus1p_lines/full_unplanned	145245	chars
+shaping	shape/mplus1p_lines/first_line_cold	1	chars
+shaping	shape/mplus1p_lines/stage_fallback_shape	145245	chars
+shaping	shape/mplus1p_lines/stage_normalize_only	145245	chars
+shaping	shape/mplus1p_lines/stage_gsub_only	145245	chars
+shaping	shape/mplus1p_lines_ttb/stage_font_new	1	1 Font::new+HbExtents
+shaping	shape/mplus1p_lines_ttb/stage_plan_new	1	unique plans
+shaping	shape/mplus1p_lines_ttb/stage_buffer_guess	145245	chars
+shaping	shape/mplus1p_lines_ttb/full_planned	145245	chars
+shaping	shape/mplus1p_lines_ttb/full_unplanned	145245	chars
+shaping	shape/mplus1p_lines_ttb/first_line_cold	1	chars
+shaping	shape/mplus1p_lines_ttb/stage_fallback_shape	145245	chars
+shaping	shape/mplus1p_lines_ttb/stage_normalize_only	145245	chars
+shaping	shape/mplus1p_lines_ttb/stage_gsub_only	145245	chars
+shaping	shape/mplus1p_single/stage_font_new	1	1 Font::new+HbExtents
+shaping	shape/mplus1p_single/stage_plan_new	1	unique plans
+shaping	shape/mplus1p_single/stage_buffer_guess	145245	chars
+shaping	shape/mplus1p_single/full_planned	145245	chars
+shaping	shape/mplus1p_single/full_unplanned	145245	chars
+shaping	shape/mplus1p_single/first_line_cold	1	chars
+shaping	shape/mplus1p_single/stage_fallback_shape	145245	chars
+shaping	shape/mplus1p_single/stage_normalize_only	145245	chars
+shaping	shape/mplus1p_single/stage_gsub_only	145245	chars
+shaping	shape/sourceserif/stage_font_new	1	1 Font::new+HbExtents
+shaping	shape/sourceserif/stage_plan_new	1	unique plans
+shaping	shape/sourceserif/stage_buffer_guess	1077000	chars
+shaping	shape/sourceserif/full_planned	1077000	chars
+shaping	shape/sourceserif/full_unplanned	1077000	chars
+shaping	shape/sourceserif/first_line_cold	3	chars
+shaping	shape/sourceserif/stage_fallback_shape	1077000	chars
+shaping	shape/sourceserif/stage_normalize_only	1077000	chars
+shaping	shape/sourceserif/stage_gsub_only	1077000	chars
+shaping	shape/sourceserif/full_planned_wght500	1077000	chars
+shaping	shape/roboto/stage_font_new	1	1 Font::new+HbExtents
+shaping	shape/roboto/stage_plan_new	1	unique plans
+shaping	shape/roboto/stage_buffer_guess	90616	chars
+shaping	shape/roboto/full_planned	90616	chars
+shaping	shape/roboto/full_unplanned	90616	chars
+shaping	shape/roboto/first_line_cold	67	chars
+shaping	shape/roboto/stage_fallback_shape	90616	chars
+shaping	shape/roboto/stage_normalize_only	90616	chars
+shaping	shape/roboto/stage_gsub_only	90616	chars
+shaping	shape/duployan/stage_font_new	1	1 Font::new+HbExtents
+shaping	shape/duployan/stage_plan_new	1	unique plans
+shaping	shape/duployan/stage_plan_chain_prep	1	unique plans
+shaping	shape/duployan/stage_buffer_guess	8230	chars
+shaping	shape/duployan/full_planned	8230	chars
+shaping	shape/duployan/full_planned_chain	8230	chars
+shaping	shape/duployan/full_unplanned	8230	chars
+shaping	shape/duployan/first_line_cold	29	chars
+shaping	shape/duployan/stage_fallback_shape	8230	chars
+shaping	shape/duployan/stage_normalize_only	8230	chars
+shaping	shape/duployan/stage_gsub_only	8230	chars
+shaping	shape/duployan/stage_gsub_only_chain	8230	chars
+subsetting	subset/shs/prepare_new	1	1 Prepared::new
+subsetting	subset/shs/10c_default_unprepared/full	1	1 subset
+subsetting	subset/shs/10c_default_unprepared/stage_plan	1	1 subset
+subsetting	subset/shs/10c_default_unprepared/stage_execute	1	1 subset
+subsetting	subset/shs/10c_default_prepared/full	1	1 subset
+subsetting	subset/shs/10c_default_prepared/stage_plan	1	1 subset
+subsetting	subset/shs/10c_default_prepared/stage_execute	1	1 subset
+subsetting	subset/shs/10c_retain_unprepared/full	1	1 subset
+subsetting	subset/shs/10c_retain_unprepared/stage_plan	1	1 subset
+subsetting	subset/shs/10c_retain_unprepared/stage_execute	1	1 subset
+subsetting	subset/shs/10c_retain_prepared/full	1	1 subset
+subsetting	subset/shs/10c_retain_prepared/stage_plan	1	1 subset
+subsetting	subset/shs/10c_retain_prepared/stage_execute	1	1 subset
+subsetting	subset/shs/1918g_default_unprepared/full	1	1 subset
+subsetting	subset/shs/1918g_default_unprepared/stage_plan	1	1 subset
+subsetting	subset/shs/1918g_default_unprepared/stage_execute	1	1 subset
+subsetting	subset/shs/1918g_default_prepared/full	1	1 subset
+subsetting	subset/shs/1918g_default_prepared/stage_plan	1	1 subset
+subsetting	subset/shs/1918g_default_prepared/stage_execute	1	1 subset
+subsetting	subset/shs/1918g_retain_unprepared/full	1	1 subset
+subsetting	subset/shs/1918g_retain_unprepared/stage_plan	1	1 subset
+subsetting	subset/shs/1918g_retain_unprepared/stage_execute	1	1 subset
+subsetting	subset/shs/1918g_retain_prepared/full	1	1 subset
+subsetting	subset/shs/1918g_retain_prepared/stage_plan	1	1 subset
+subsetting	subset/shs/1918g_retain_prepared/stage_execute	1	1 subset
+subsetting	subset/shs/1918g_retain_unprepared/iso_drop_layout	1	1 subset
+subsetting	subset/shs/1918g_retain_unprepared/iso_drop_cff	1	1 subset
+subsetting	subset/shs/1918g_retain_unprepared/iso_drop_cff_layout	1	1 subset
+subsetting	subset/shs/1918g_retain_unprepared/iso_no_layout_closure	1	1 subset
+subsetting	subset/shs/1918g_retain_prepared/iso_drop_layout	1	1 subset
+subsetting	subset/shs/1918g_retain_prepared/iso_drop_cff	1	1 subset
+subsetting	subset/shs/1918g_retain_prepared/iso_drop_cff_layout	1	1 subset
+subsetting	subset/shs/1918g_retain_prepared/iso_no_layout_closure	1	1 subset
+subsetting	subset/shs/1918g_default_prepared/iso_drop_layout	1	1 subset
+subsetting	subset/shs/1918g_default_prepared/iso_drop_cff	1	1 subset
+subsetting	subset/shs/1918g_default_prepared/iso_drop_cff_layout	1	1 subset
+subsetting	subset/shs/1918g_default_prepared/iso_no_layout_closure	1	1 subset
+subsetting	subset/shs/10c_retain_unprepared/iso_drop_layout	1	1 subset
+subsetting	subset/shs/10c_retain_unprepared/iso_drop_cff	1	1 subset
+subsetting	subset/shs/10c_retain_unprepared/iso_drop_cff_layout	1	1 subset
+subsetting	subset/shs/10c_retain_unprepared/iso_no_layout_closure	1	1 subset
+subsetting	subset/shs/10c_default_unprepared/iso_drop_layout	1	1 subset
+subsetting	subset/shs/10c_default_unprepared/iso_drop_cff	1	1 subset
+subsetting	subset/shs/10c_default_unprepared/iso_drop_cff_layout	1	1 subset
+subsetting	subset/shs/10c_default_unprepared/iso_no_layout_closure	1	1 subset
+subsetting	subset/roboto/retain_unprepared_full	1	1 subset
+subsetting	subset/nastaliq/retain_unprepared_full	1	1 subset
+color_raster	color/twemoji/stage_layers_vec_and_palette	7	glyphs
+color_raster	color/twemoji/stage_layers_iter_and_palette	7	glyphs
+color_raster	color/twemoji/full_12px	7	glyphs
+color_raster	color/twemoji/stage_base_outline_load_12px	7	glyphs
+color_raster	color/twemoji/stage_layer_outlines_12px	7	glyphs
+color_raster	color/twemoji/stage_layer_raster_no_blend_12px	7	glyphs
+color_raster	color/twemoji/stage_blend_only_12px	7	glyphs
+color_raster	color/twemoji/full_24px	7	glyphs
+color_raster	color/twemoji/stage_base_outline_load_24px	7	glyphs
+color_raster	color/twemoji/stage_layer_outlines_24px	7	glyphs
+color_raster	color/twemoji/stage_layer_raster_no_blend_24px	7	glyphs
+color_raster	color/twemoji/stage_blend_only_24px	7	glyphs
+color_raster	color/twemoji/full_48px	7	glyphs
+color_raster	color/twemoji/stage_base_outline_load_48px	7	glyphs
+color_raster	color/twemoji/stage_layer_outlines_48px	7	glyphs
+color_raster	color/twemoji/stage_layer_raster_no_blend_48px	7	glyphs
+color_raster	color/twemoji/stage_blend_only_48px	7	glyphs
+color_raster	color/colrv1_test_glyphs/paint_reused_scratch	221	glyphs
+color_raster	color/colrv1_test_glyphs/paint_recording_reused	221	glyphs
+color_raster	color/colrv1_test_glyphs/paint_fresh_scratch	221	glyphs
+color_raster	color/colrv1_test_glyphs/extents_reused_scratch	221	glyphs
+color_raster	color/colrv1_test_glyphs/render_color_with_32px	221	glyphs
+color_raster	color/colrv1_test_glyphs/render_color_with_96px	221	glyphs
+color_raster	color/colrv1_test_glyphs/render_color_fresh_32px	221	glyphs
+color_raster	color/colrv1_noto_hw/paint_reused_scratch	23	glyphs
+color_raster	color/colrv1_noto_hw/paint_recording_reused	23	glyphs
+color_raster	color/colrv1_noto_hw/paint_fresh_scratch	23	glyphs
+color_raster	color/colrv1_noto_hw/extents_reused_scratch	23	glyphs
+color_raster	color/colrv1_noto_hw/render_color_with_32px	23	glyphs
+color_raster	color/colrv1_noto_hw/render_color_with_96px	23	glyphs
+color_raster	color/colrv1_noto_hw/render_color_fresh_32px	23	glyphs
+color_raster	color/colrv1_noto_emoji/paint_reused_scratch	512	glyphs
+color_raster	color/colrv1_noto_emoji/paint_recording_reused	512	glyphs
+color_raster	color/colrv1_noto_emoji/paint_fresh_scratch	512	glyphs
+color_raster	color/colrv1_noto_emoji/extents_reused_scratch	512	glyphs
+color_raster	color/colrv1_noto_emoji/render_color_with_32px	512	glyphs
+color_raster	color/colrv1_noto_emoji/render_color_with_96px	512	glyphs
+color_raster	color/colrv1_noto_emoji/render_color_fresh_32px	512	glyphs
+color_raster	color/cbdt_noto_subset/bitmap_data_16px	6	glyphs
+color_raster	color/cbdt_noto_subset/bitmap_data_109px	6	glyphs
+color_raster	color/cbdt_noto_subset/stage_png_decode_reused	6	pngs
+color_raster	color/cbdt_noto_subset/render_color_with_32px	6	glyphs
+color_raster	color/cbdt_noto_subset/render_color_with_96px	6	glyphs
+color_raster	color/cbdt_noto_subset/render_color_fresh_32px	6	glyphs
+color_raster	color/cbdt_noto_full/bitmap_data_16px	512	glyphs
+color_raster	color/cbdt_noto_full/bitmap_data_109px	512	glyphs
+color_raster	color/cbdt_noto_full/stage_png_decode_reused	512	pngs
+color_raster	color/cbdt_noto_full/render_color_with_32px	512	glyphs
+color_raster	color/cbdt_noto_full/render_color_with_96px	512	glyphs
+color_raster	color/cbdt_noto_full/render_color_fresh_32px	512	glyphs
+color_raster	color/sbix_noto_hw/bitmap_data_16px	13	glyphs
+color_raster	color/sbix_noto_hw/bitmap_data_109px	13	glyphs
+color_raster	color/sbix_noto_hw/stage_png_decode_reused	13	pngs
+color_raster	color/sbix_noto_hw/render_color_with_32px	13	glyphs
+color_raster	color/sbix_noto_hw/render_color_with_96px	13	glyphs
+color_raster	color/sbix_noto_hw/render_color_fresh_32px	13	glyphs
+color_raster	color/sbix_extra/bitmap_data_16px	28	glyphs
+color_raster	color/sbix_extra/bitmap_data_109px	28	glyphs
+color_raster	color/sbix_extra/stage_png_decode_reused	28	pngs
+color_raster	color/sbix_extra/render_color_with_32px	28	glyphs
+color_raster	color/sbix_extra/render_color_with_96px	28	glyphs
+color_raster	color/sbix_extra/render_color_fresh_32px	28	glyphs
+color_raster	color/ebdt_200/draw_bitmap_16px	201	glyphs
+overlap_raster	raster/robotoflex/full_12px	947	glyphs
+overlap_raster	raster/robotoflex/stage_load_12px	947	glyphs
+overlap_raster	raster/robotoflex/stage_load_decompose_12px	947	glyphs
+overlap_raster	raster/robotoflex/stage_sweep_only_12px	947	glyphs
+overlap_raster	raster/robotoflex/no_overlap_12px	947	glyphs
+overlap_raster	raster/robotoflex/full_24px	947	glyphs
+overlap_raster	raster/robotoflex/stage_load_24px	947	glyphs
+overlap_raster	raster/robotoflex/stage_load_decompose_24px	947	glyphs
+overlap_raster	raster/robotoflex/stage_sweep_only_24px	947	glyphs
+overlap_raster	raster/robotoflex/full_48px	947	glyphs
+overlap_raster	raster/robotoflex/stage_load_48px	947	glyphs
+overlap_raster	raster/robotoflex/stage_load_decompose_48px	947	glyphs
+overlap_raster	raster/robotoflex/stage_sweep_only_48px	947	glyphs
+overlap_raster	raster/robotoflex/full_96px	947	glyphs
+overlap_raster	raster/robotoflex/stage_load_96px	947	glyphs
+overlap_raster	raster/robotoflex/stage_load_decompose_96px	947	glyphs
+overlap_raster	raster/robotoflex/stage_sweep_only_96px	947	glyphs
+overlap_raster	raster/robotoflex/no_overlap_96px	947	glyphs
+hint_other	hint_other/outlines_new/roboto	1	calls
+hint_other	hint_other/outlines_new/gulzar	1	calls
+hint_other	hint_other/outlines_new/adobevf	1	calls
+hint_other	hint_other/outlines_new/sourcehansans	1	calls
+hint_other	hint_other/outlines_new/robotoflex	1	calls
+hint_other	hint_other/tt_hint_warm_16px/roboto	3359	glyphs
+hint_other	hint_other/tt_hint_cold_first_16px/roboto	1	calls
+hint_other	hint_other/tt_hint_warm_16px/robotoflex_wght500	947	glyphs
+hint_other	hint_other/autofit_cache_new/roboto	1	calls
+hint_other	hint_other/autofit_warm_16px_normal/roboto	3359	glyphs
+hint_other	hint_other/autofit_warm_16px_light/roboto	3359	glyphs
+hint_other	hint_other/autofit_cache_new/gulzar	1	calls
+hint_other	hint_other/autofit_warm_16px_normal/gulzar	1245	glyphs
+hint_other	hint_other/autofit_cache_new/sourcehansans	1	calls
+hint_other	hint_other/autofit_warm_16px_normal/sourcehansans	10452	glyphs
+hint_other	hint_other/autofit_warm_16px_light/sourcehansans	10452	glyphs
+hint_other	hint_other/autofit_uncached_100g_16px/roboto	100	glyphs
+hint_other	hint_other/adobevf/unscaled_draw_default	313	glyphs
+hint_other	hint_other/adobevf/raster_24px_default	313	glyphs
+hint_other	hint_other/adobevf/unscaled_draw_wght500	313	glyphs
+hint_other	hint_other/adobevf/raster_24px_wght500	313	glyphs
+hint_other	hint_other/cff_new/sourcehansans	1	calls
+hint_other	hint_other/cff_cid_lookup_with_index/sourcehansans	10452	glyphs
+hint_other	hint_other/cff_cid_lookup_raw/sourcehansans	10452	glyphs
+hint_other	hint_other/hb_extents_new/sourcehansans	1	calls
+hint_other	hint_other/hb_extents_all/sourcehansans	10452	glyphs
+hint_other	hint_other/hb_extents_all/adobevf_wght500	313	glyphs
+hint_other	hint_other/font_new/roboto	1	calls
+hint_other	hint_other/font_new/gulzar	1	calls
+hint_other	hint_other/font_new/sourcehansans	1	calls
+hint_other	hint_other/font_new/babelstone	1	calls
+hint_other	hint_other/cmap_1000/roboto	1000	cps
+hint_other	hint_other/cmap_1000/babelstone	1000	cps
+hint_other	hint_other/location_new/robotoflex	1	calls
+hint_other	hint_other/location_new/adobevf	1	calls
+hint_other	hint_other/var_advance_uncached/robotoflex_wght500	947	glyphs
+hint_other	hint_other/var_advance_cached/robotoflex_wght500	947	glyphs
+diverse	diverse/mixed_2000_32px_cached	2000	glyphs
+diverse	diverse/unhinted_render_color_cached_2000_32px	2000	glyphs
+ktav	ktav/validate/roboto	1	calls
+ktav	ktav/inspect/roboto	1	calls
+ktav	ktav/validate/gulzar	1	calls
+ktav	ktav/inspect/gulzar	1	calls
+ktav	ktav/validate/sourcehansans	1	calls
+ktav	ktav/inspect/sourcehansans	1	calls
+ktav	ktav/validate/colrv1_noto	1	calls
+ktav	ktav/inspect/colrv1_noto	1	calls
+ktav	ktav/validate/spleen_woff2	1	calls
+ktav	ktav/shape_probe/roboto_line	55	chars
+ktav	ktav/shape_probe/gulzar_line	26	chars
+ktav	ktav/shape_probe/noto_colrv1_emoji	9	chars
+ktav	ktav/render_text_gray/roboto_sentence	44	chars
+ktav	ktav/render_text_gray/roboto_sentence_plus_png	44	chars
+ktav	ktav/render_text_gray/gulzar_line	21	chars
+ktav	ktav/render_text_gray/gulzar_line_plus_png	21	chars
+ktav	ktav/render_text_color/twemoji_seq	5	chars
+ktav	ktav/render_text_color/noto_colrv1_seq	5	chars
+ktav	ktav/render_glyph_color/noto_colrv1_200_uncached	200	glyphs
+ktav	ktav/render_glyph_color/noto_colrv1_200_cached	200	glyphs
+ktav	ktav/render_face/roboto_200_32px	200	glyphs
+ktav	ktav/render_direct/roboto_200_32px	200	glyphs
+ktav	ktav/render_face/spleen_bdf_200	200	glyphs
+ktav	ktav/png_encode/gray_256x256	65536	bytes_in
+ktav	ktav/png_encode/rgba_256x256	262144	bytes_in
+ktav	ktav/png_encode/gray_1024x64	65536	bytes_in
+ktav	ktav/inflate/svgz_noto_picosvg	1	docs

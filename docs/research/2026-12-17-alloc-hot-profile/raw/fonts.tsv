@@ -1,0 +1,26 @@
+name	bytes	num_glyphs	upem	formats	tables
+Gulzar-Regular	989860	1245	1000	0x00	Debg,GDEF,GPOS,GSUB,OS/2,cmap,glyf,head,hhea,hmtx,loca,maxp,name,post
+Mplus1p-Regular	1757292	8676	1000	0x00	GDEF,GPOS,GSUB,OS/2,cmap,cvt ,fpgm,gasp,glyf,head,hhea,hmtx,loca,maxp,name,post,prep,vhea,vmtx
+SourceSerifVariable-Roman	586100	1431	1000	0x00	BASE,DSIG,GDEF,GPOS,GSUB,HVAR,MVAR,OS/2,STAT,avar,cmap,fvar,glyf,gvar,head,hhea,hmtx,loca,maxp,name,post
+Roboto-Regular	305608	3359	2048	0x00	GDEF,GPOS,GSUB,OS/2,cmap,glyf,head,hhea,hmtx,loca,maxp,name,post
+NotoSansDuployan-Regular	1564904	11529	1000	0x00	CFF ,GDEF,GPOS,GSUB,OS/2,cmap,head,hhea,hmtx,maxp,meta,name,post
+SourceHanSans-Regular_subset	2707736	10452	1000	0x00	CFF ,GPOS,GSUB,OS/2,VORG,cmap,head,hhea,hmtx,maxp,name,post,vhea,vmtx
+RobotoFlex-Variable	1755856	947	2048	0x00	GDEF,GPOS,GSUB,HVAR,OS/2,STAT,avar,cmap,fvar,gasp,glyf,gvar,head,hhea,hmtx,loca,maxp,name,post,prep
+AdobeVFPrototype	120400	313	1000	0x00	BASE,CFF2,DSIG,GDEF,GPOS,GSUB,HVAR,MVAR,OS/2,STAT,avar,cmap,fvar,head,hhea,hmtx,maxp,name,post
+SourceSansPro-Regular	220852	1942	1000	0x00	BASE,CFF ,DSIG,GDEF,GPOS,GSUB,OS/2,cmap,head,hhea,hmtx,maxp,name,post
+TwemojiMozilla.subset	5712	7	512	0x05	COLR,CPAL,GDEF,GSUB,OS/2,cmap,cvt ,gasp,glyf,head,hhea,hmtx,loca,maxp,name,post
+NotoColorEmoji.subset	10124	6	2048	0x10	CBDT,CBLC,OS/2,cmap,head,hhea,hmtx,maxp,name,post,vhea,vmtx
+test_glyphs-glyf_colr_1	21568	221	1000	0x07	COLR,CPAL,OS/2,cmap,glyf,head,hhea,hmtx,loca,maxp,name,post
+noto_handwriting-glyf_colr_1	5093	23	1024	0x06	COLR,CPAL,GSUB,OS/2,cmap,glyf,head,hhea,hmtx,loca,maxp,name,post
+noto_handwriting-sbix	17277	13	1024	0x20	GSUB,OS/2,cmap,glyf,head,hhea,hmtx,loca,maxp,name,post,sbix
+extra/color-cff	2972	30	1024	0x06	CFF ,COLR,CPAL,GSUB,OS/2,cmap,head,hhea,hmtx,maxp,name,post
+extra/color-sbix	19608	28	1024	0x20	GSUB,OS/2,cmap,glyf,head,hhea,hmtx,loca,maxp,name,post,sbix
+extra/color-noto-colrv1	4813824	39793	1024	0x06	COLR,CPAL,GSUB,OS/2,cmap,glyf,head,hhea,hmtx,loca,maxp,name,post,vhea,vmtx
+extra/color-noto-cbdt	10643852	3879	2048	0x10	CBDT,CBLC,GSUB,OS/2,cmap,head,hhea,hmtx,maxp,name,post,vhea,vmtx
+
+text	bytes	lines	chars
+fa-thelittleprince.txt	134668	923	74975
+ja-runs.txt	345245	45245	145245
+react-dom.txt	1077022	29869	1077000
+en-thelittleprince.txt	93304	1893	90616
+duployan.txt	26858	27	8230
