@@ -793,7 +793,7 @@ impl Plan {
         }
         let has_varc = tag_kept(b"VARC") && font.table(Tag::new(b"VARC")).is_some();
         if has_varc {
-            if let Some(a) = prepared.map(Prepared::accel)
+            let has_varc_components = if let Some(a) = prepared.map(Prepared::accel)
                 && a.varc_present
                 && a.varc_all_valid
             {
@@ -810,15 +810,7 @@ impl Plan {
                         }
                     }
                 }
-                if !p.var.n.user.is_empty()
-                    && !varc_unrelated_axis_change
-                    && cur.iter().any(|g| a.varc_has_components.has(g))
-                {
-                    return Err(SubsetError::Unsupported {
-                        tag: Tag::new(b"fvar"),
-                        reason: "instancing VARC axes that its components reference (HarfBuzz rejects it)",
-                    });
-                }
+                cur.iter().any(|g| a.varc_has_components.has(g))
             } else if let Some(data) = font.table(Tag::new(b"VARC")) {
                 let varc = Varc::new(data).map_err(|_| SubsetError::Malformed {
                     tag: Tag::new(b"VARC"),
@@ -840,17 +832,16 @@ impl Plan {
                         }
                     }
                 }
-                if !p.var.n.user.is_empty()
-                    && !varc_unrelated_axis_change
-                    && cur
-                        .iter()
-                        .any(|glyph| varc.components(sofel_font::read::GlyphId(glyph)).is_some())
-                {
-                    return Err(SubsetError::Unsupported {
-                        tag: Tag::new(b"fvar"),
-                        reason: "instancing VARC axes that its components reference (HarfBuzz rejects it)",
-                    });
-                }
+                cur.iter()
+                    .any(|glyph| varc.components(sofel_font::read::GlyphId(glyph)).is_some())
+            } else {
+                false
+            };
+            if !p.var.n.user.is_empty() && !varc_unrelated_axis_change && has_varc_components {
+                return Err(SubsetError::Unsupported {
+                    tag: Tag::new(b"fvar"),
+                    reason: "instancing VARC axes that its components reference (HarfBuzz rejects it)",
+                });
             }
             p.glyphset_varced = cur.clone();
         }
