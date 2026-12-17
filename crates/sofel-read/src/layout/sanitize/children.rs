@@ -1,6 +1,8 @@
 //! Nested references checked while loading a lookup subtable.
 use super::super::uint;
-use super::super::{ChainedSequenceContext as Chain, CoverageArray, SequenceContext as Context};
+use super::super::{
+    ChainedSequenceContext as Chain, Coverage, CoverageArray, SequenceContext as Context,
+};
 use super::target;
 use crate::{ReadError, gpos::PosSubtable, gsub::SubstSubtable};
 
@@ -92,21 +94,28 @@ fn chain(value: Chain<'_>, fmt: u16, budget: &mut Budget) -> bool {
     }
 }
 
+/// Charges half the covered glyph population for `SingleSubst` formats 1/3
+/// and `SinglePos` formats 1/3 (HarfBuzz `get_population() >> 1`). An
+/// invalid, null, or out-of-range `Coverage` falls back to `Coverage::empty()`
+/// (format 0), which yields `NOT_COVERED` (`u32::MAX`) and exhausts the
+/// budget (root ADR 0238).
+fn single_coverage_budget(coverage: &Coverage<'_>, budget: &mut Budget) -> bool {
+    if !budget.fits(coverage.records.len()) {
+        return false;
+    }
+    let population = match coverage.format() {
+        1 | 3 => u32::try_from(coverage.num_records()).unwrap_or(u32::MAX),
+        2 | 4 => coverage.ranges().fold(0u32, |n, (first, last)| {
+            n.saturating_add(last.0.saturating_sub(first.0).saturating_add(1))
+        }),
+        _ => u32::MAX,
+    };
+    budget.take(crate::be::to_usize(population >> 1))
+}
+
 pub(super) fn subst(value: SubstSubtable<'_>, fmt: u16, budget: &mut Budget) -> bool {
     match value {
-        SubstSubtable::SingleDelta { coverage, .. } => {
-            if !budget.fits(coverage.records.len()) {
-                return false;
-            }
-            let population = if matches!(coverage.format(), 1 | 3) {
-                u32::try_from(coverage.num_records()).unwrap_or(u32::MAX)
-            } else {
-                coverage.ranges().fold(0u32, |n, (first, last)| {
-                    n.wrapping_add(last.0.saturating_sub(first.0).saturating_add(1))
-                })
-            };
-            budget.take((population >> 1) as usize)
-        }
+        SubstSubtable::SingleDelta { coverage, .. } => single_coverage_budget(&coverage, budget),
         SubstSubtable::SingleList { substitutes, .. } => budget.take(substitutes.data().len()),
         SubstSubtable::Multiple {
             sequences: arrays, ..
@@ -202,14 +211,13 @@ pub(super) fn pos(value: PosSubtable<'_>, data: &[u8], fmt: u16, budget: &mut Bu
                     })
                 })
         }
-        PosSubtable::Single { .. } | PosSubtable::SingleArray { .. } => {
+        PosSubtable::Single { coverage, value } => {
+            single_coverage_budget(&coverage, budget) && budget.take(value.format.size())
+        }
+        PosSubtable::SingleArray { values, .. } => {
             let at = if fmt >= 3 { 6 } else { 4 };
             let size = crate::gpos::ValueFormat(crate::be::u16_at(data, at).unwrap_or(0)).size();
-            let count = match value {
-                PosSubtable::SingleArray { values, .. } => values.len(),
-                _ => 1,
-            };
-            budget.take(size.saturating_mul(count))
+            budget.take(size.saturating_mul(values.len()))
         }
         PosSubtable::Cursive { entry_exits, .. } => budget.take(
             entry_exits
