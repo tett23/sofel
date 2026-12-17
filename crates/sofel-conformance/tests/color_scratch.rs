@@ -199,3 +199,33 @@ fn adr0165_a3_work_areas_are_send_and_sync() {
     let _: sofel_raster::MaskCells = check();
     let _: sofel_color::Scratch = check();
 }
+
+#[test]
+fn adr0241_i1_i2_i3_bitmap_color_glyphs_match_fresh_at_32_and_96() {
+    let bitmap_fonts = [
+        "harfbuzz/test/subset/data/fonts/NotoColorEmoji.subset.ttf",
+        "extra-fonts/fonts/color-sbix.ttf",
+        "harfbuzz/test/fuzzing/fonts/noto_handwriting-sbix.ttf",
+    ];
+    let data: Vec<Vec<u8>> = bitmap_fonts
+        .iter()
+        .map(|p| std::fs::read(paths::testdata().join(p)).unwrap())
+        .collect();
+    let fonts: Vec<Font<'_>> = data.iter().map(|b| Font::new(b, 0).unwrap()).collect();
+    let mut shared = Shared::new();
+    let mut rendered_color = 0usize;
+    for ppem in [32u16, 96] {
+        for (font, path) in fonts.iter().zip(bitmap_fonts) {
+            for glyph in 0..font.num_glyphs() {
+                let expected = fresh(font, glyph, ppem);
+                rendered_color += usize::from(matches!(expected, Shot::Color(..)));
+                assert_eq!(
+                    shared.draw(font, glyph, ppem),
+                    expected,
+                    "{path} glyph {glyph} at {ppem}"
+                );
+            }
+        }
+    }
+    assert!(rendered_color >= 20, "only {rendered_color} color glyphs");
+}
