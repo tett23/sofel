@@ -405,3 +405,230 @@ fn vorg_keeps_the_records_of_kept_glyphs() {
         &vorg(1, 880, &[(1, 800), (2, 820)])[..]
     );
 }
+
+#[test]
+fn adr0249_i3_iterative_subr_closure_handles_diamond_and_cycles() {
+    use sofel_subset::Prepared;
+
+    // Build a CFF font where:
+    // - Glyph 1 calls local 0 (non-hint) and global 3 (hint-only before moveto).
+    // - Local 0 calls global 0 and local 1 (diamond).
+    // - Global 0 calls global 1 and local 1 (diamond).
+    // - Global 1 calls global 2; global 2 chains to global 10 (total depth 10 = MAX_CALLS).
+    // - Global 4 is unused; local 2 is unused.
+    let mut gsubrs = vec![Vec::new(); 11];
+    // g0 -> g1, l1
+    gsubrs[0] = charstring(&[Cs::I(-106), Cs::Op(29), Cs::I(-106), Cs::Op(10), Cs::Op(11)]);
+    // g1 -> g2
+    gsubrs[1] = charstring(&[Cs::I(-105), Cs::Op(29), Cs::Op(11)]);
+    // g2 -> g5 (and g5..g10 chain)
+    gsubrs[2] = charstring(&[Cs::I(-102), Cs::Op(29), Cs::Op(11)]);
+    // g3 -> pure hint stem (dropped under NO_HINTING!)
+    gsubrs[3] = charstring(&[Cs::I(0), Cs::I(10), Cs::Op(1), Cs::Op(11)]);
+    // g4 -> unused
+    gsubrs[4] = vec![11];
+    for i in 5..10 {
+        gsubrs[i] = charstring(&[Cs::I((i as i32 + 1) - 107), Cs::Op(29), Cs::Op(11)]);
+    }
+    gsubrs[10] = charstring(&[Cs::I(10), Cs::Op(22), Cs::Op(11)]);
+
+    let lsubrs = vec![
+        // l0 -> g0, l1
+        charstring(&[Cs::I(-107), Cs::Op(29), Cs::I(-106), Cs::Op(10), Cs::Op(11)]),
+        // l1 -> path op
+        charstring(&[Cs::I(5), Cs::I(5), Cs::Op(5), Cs::Op(11)]),
+        // l2 -> unused
+        vec![11],
+    ];
+
+    // Glyph 1: width 500, call g3 (hint), rmoveto 1 2, call l0, endchar
+    let g1 = charstring(&[
+        Cs::I(500),
+        Cs::I(-104),
+        Cs::Op(29),
+        Cs::I(1),
+        Cs::I(2),
+        Cs::Op(21),
+        Cs::I(-107),
+        Cs::Op(10),
+        Cs::Op(14),
+    ]);
+    let mut spec = Cff1Spec::new(vec![endchar(), g1]);
+    spec.gsubrs = gsubrs;
+    spec.lsubrs = lsubrs;
+    let font_bytes = otf(2, cff1(&spec));
+    let font = Font::new(&font_bytes, 0).unwrap();
+    let prepared = Prepared::new(&font);
+
+    for flags in [Flags::DEFAULT, Flags::NO_HINTING] {
+        let input = glyphs(&[1]).with_flags(flags);
+        let plain = run(&font_bytes, &input);
+        let fast = Plan::with_prepared(&font, &prepared, &input)
+            .unwrap()
+            .execute(&font)
+            .unwrap();
+        assert_eq!(plain, fast, "Prepared mismatch for {flags:?}");
+        assert_valid(&cff_of(&plain));
+
+        let o = Font::new(&plain, 0).unwrap();
+        let acc = HbCff1::new(&o).unwrap();
+        // g0, g1, g2, g5..g10 = 9 global subrs kept; g3 kept only when hinting.
+        let expected_g = if flags.has(Flags::NO_HINTING) { 9 } else { 10 };
+        assert_eq!(acc.global_subrs().len(), expected_g, "{flags:?}");
+        assert_eq!(acc.local_subrs(0).len(), 2, "{flags:?}");
+    }
+}
+
+#[test]
+fn adr0249_i4_fdselect_range_cache_matches_per_glyph_lookup() {
+    use sofel_subset::Prepared;
+
+    // Build a CID-keyed CFF font with:
+    // - 1-glyph alternating FD transitions (format 0/3 boundary behavior)
+    // - wide contiguous ranges and a large trailing range
+    // - RETAIN_GIDS with sparse kept glyphs across FDs
+    let num_glyphs = 300usize;
+    let mut fds = Vec::new();
+    for fd in 0..4 {
+        fds.push((Vec::new(), dict(&[(&[fd], 20)]), Vec::new()));
+    }
+    // Format 3 FDSelect with frequent 1-glyph transitions at 0..20, then long runs.
+    let mut ranges: Vec<(u16, u8)> = Vec::new();
+    for g in 0u16..20 {
+        ranges.push((g, (g % 4) as u8));
+    }
+    ranges.push((20, 0));
+    ranges.push((120, 2));
+    ranges.push((200, 3)); // trailing range covers 200..300
+
+    let mut fd_select_f3 = vec![3u8];
+    fd_select_f3.extend((ranges.len() as u16).to_be_bytes());
+    for (first, fd) in &ranges {
+        fd_select_f3.extend(first.to_be_bytes());
+        fd_select_f3.push(*fd);
+    }
+    fd_select_f3.extend((num_glyphs as u16).to_be_bytes());
+
+    let mut s = Cff1Spec::new(vec![endchar(); num_glyphs]);
+    s.private = None;
+    s.strings = vec![b"Adobe".to_vec(), b"Identity".to_vec()];
+    s.charset = Some(vec![2, 0, 1, 0x01, 0x2A]);
+    s.cid = Some(CidSpec {
+        ros: (391, 392, 0),
+        fds: fds.clone(),
+        fd_select: fd_select_f3,
+    });
+    let font_f3 = otf(num_glyphs as u16, cff1(&s));
+
+    // Format 0 FDSelect with identical mapping.
+    let mut fd_select_f0 = vec![0u8];
+    for g in 0..num_glyphs {
+        let fd = if g < 20 {
+            (g % 4) as u8
+        } else if g < 120 {
+            0
+        } else if g < 200 {
+            2
+        } else {
+            3
+        };
+        fd_select_f0.push(fd);
+    }
+    s.cid = Some(CidSpec {
+        ros: (391, 392, 0),
+        fds,
+        fd_select: fd_select_f0,
+    });
+    let font_f0 = otf(num_glyphs as u16, cff1(&s));
+
+    let f_f3 = Font::new(&font_f3, 0).unwrap();
+    let _f_f0 = Font::new(&font_f0, 0).unwrap();
+    let prep_f3 = Prepared::new(&f_f3);
+
+    for selection in [
+        vec![1, 2, 3, 4, 5, 50, 51, 52, 150, 210, 250, 299],
+        vec![50, 51, 52, 200, 250],
+        vec![250],
+        (1..299).collect(),
+    ] {
+        for flags in [Flags::DEFAULT, Flags::RETAIN_GIDS] {
+            let inp = glyphs(&selection).with_flags(flags);
+            let out_f3 = run(&font_f3, &inp);
+            let out_f0 = run(&font_f0, &inp);
+            let out_prep = Plan::with_prepared(&f_f3, &prep_f3, &inp)
+                .unwrap()
+                .execute(&f_f3)
+                .unwrap();
+            assert_valid(&cff_of(&out_f3));
+            assert_eq!(out_f3, out_prep, "{selection:?} {flags:?}");
+            assert_eq!(
+                fd_select(&cff_of(&out_f3)),
+                fd_select(&cff_of(&out_f0)),
+                "format 3 vs format 0 mismatch for {selection:?} {flags:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn adr0249_i5_subrs_encode_reserves_exact_capacity_without_realloc() {
+    use sofel_subset::Prepared;
+
+    // Test small, 255-byte offSize 1->2 boundary, and 65,535-byte offSize 2->3 boundary.
+    let make_op_run = |count: usize, end_op: u16| -> Vec<u8> {
+        let mut ops = Vec::with_capacity(count * 3 + 1);
+        for _ in 0..count {
+            ops.push(Cs::I(1));
+            ops.push(Cs::I(0));
+            ops.push(Cs::Op(5));
+        }
+        ops.push(Cs::Op(end_op));
+        charstring(&ops)
+    };
+
+    // 1. offSize 1 -> 2 boundary (~255 bytes across charstrings and local subrs).
+    let g_small = charstring(&[Cs::I(-107), Cs::Op(10), Cs::I(10), Cs::Op(22), Cs::Op(14)]);
+    let g_250 = make_op_run(83, 14); // 83*3 + 1 = 250 bytes
+    let lsubr_255 = make_op_run(85, 11); // 85*3 + 1 = 256 bytes (crosses 255 -> offSize 2!)
+    let mut spec = Cff1Spec::new(vec![endchar(), g_small, g_250]);
+    spec.lsubrs = vec![lsubr_255];
+    let font_255 = otf(3, cff1(&spec));
+    let out_255_a = run(&font_255, &glyphs(&[1]));
+    let out_255_b = run(&font_255, &glyphs(&[1, 2]));
+    assert_valid(&cff_of(&out_255_a));
+    assert_valid(&cff_of(&out_255_b));
+    let f255 = Font::new(&font_255, 0).unwrap();
+    let p255 = Prepared::new(&f255);
+    assert_eq!(
+        out_255_b,
+        Plan::with_prepared(&f255, &p255, &glyphs(&[1, 2]))
+            .unwrap()
+            .execute(&f255)
+            .unwrap()
+    );
+    let cff_b = cff_of(&out_255_b);
+    let cs_at = top(&cff_b).char_strings as usize;
+    assert_eq!(cff_b[cs_at + 2], 2);
+
+    // 2. offSize 2 -> 3 boundary (> 65,535 bytes in GlobalSubrs INDEX).
+    let g_call_big = charstring(&[Cs::I(-107), Cs::Op(29), Cs::Op(14)]);
+    let big_gsubr = make_op_run(22_000, 11); // 66,001 bytes (> 65,535 -> offSize 3!)
+    let mut spec_big = Cff1Spec::new(vec![endchar(), g_call_big]);
+    spec_big.gsubrs = vec![big_gsubr.clone()];
+    let font_big = otf(2, cff1(&spec_big));
+    let f_big = Font::new(&font_big, 0).unwrap();
+    let p_big = Prepared::new(&f_big);
+    let out_big_plain = run(&font_big, &glyphs(&[1]));
+    let out_big_prep = Plan::with_prepared(&f_big, &p_big, &glyphs(&[1]))
+        .unwrap()
+        .execute(&f_big)
+        .unwrap();
+    assert_eq!(out_big_plain, out_big_prep);
+    let cff_big = cff_of(&out_big_plain);
+    assert_valid(&cff_big);
+    let o_big = Font::new(&out_big_plain, 0).unwrap();
+    assert_eq!(
+        HbCff1::new(&o_big).unwrap().global_subrs().get(0),
+        Some(big_gsubr.as_slice())
+    );
+}

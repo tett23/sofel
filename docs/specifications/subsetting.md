@@ -43,6 +43,10 @@
   グローバルと全ローカルのINDEX件数の合計が1,048,576を超えるか、件数の加算があふれる場合は順序集合と写像を使う。
   どちらの経路でも元の番号順に再採番する。
   sfntチェックサムは4バイトのビッグエンディアンの語を足し、端数の末尾はゼロで補う（[ADR 0133](../adr/0133-pack-cff-subset-programs-contiguously.md)）。
+- CFF の charstring 解析では、出力バイト列を変えずに確保と走査を抑えるため、入力のバイト長（上限 4,096 要素）から字句列の初期容量を予約し、字句列の統合は新しいベクタを確保せず同じ領域内で詰めて切り詰める（[ADR 0249](../adr/0249-optimize-cff-subset-subr-closure-fdselect-and-parsed-buffers.md)）。
+  サブルーチンの到達閉包は、`BitSet` による閉包集合（インデックス件数合計が 1,048,576 以下のとき）と再利用する反復作業スタックで求め、前処理なしのサブセット化では保持対象のグリフと実際に呼ばれたサブルーチンだけに解析領域を割り当てる。
+  `FDSelect` の計画は、直前に引いた旧グリフ番号の範囲と Font DICT を記憶して同一範囲内の二分探索を省き、CFF と CFF2 で同じ経路を使う。
+  CFF のグリフとサブルーチンの書き出しでは、各命令の符号化長から合計バイト数を先に計算し、領域を一括確保してから書き込む。
 - CFF のサブセットに charset を書くとき、元の形式1・2の範囲は、元のグリフ番号の問い合わせに合わせて順に読む。今の範囲より前の番号を指定するグリフマッピングでは、その番号を既存の方法で引く。どちらでも同じ SID または CID を使う（[ADR 0119](../adr/0119-stream-cff-subset-charset-ranges.md)）。
 - CFF2 の一部の軸を固定する場合や軸の範囲を変更する場合は、新しい既定位置での変化量を charstring と Private DICT の値に加える。残すグリフとその Private DICT が使う変化領域を集め、残る軸に合わせて VariationStore、`blend` の差分、`vsindex` を書き直す。CFF2 のまま出力する（[ADR 0061](../adr/0061-subset-axis-instancing.md)）。
 - CFF2 のすべての軸を指定値に固定すると、HarfBuzzの `hb-subset-cff2.cc` の完全なインスタンスの経路のとおりに扱う。charstringは `sofel-subset` が持つCFF2の解釈器で2回走査する。1回目は座標を与えずに走らせ、残す演算子が `blend` の結果を受け取り、`flex1` を使わないグリフを選ぶ。2回目は正規化した座標で `blend` を評価してサブルーチンを展開する。1回目で選んだグリフは、絶対の位置を `floor (x + 0.5)` で丸めてから相対の値に戻し（`hb-subset-cff2-round.hh`）、ほかのグリフは `blend` の結果をCの `round` で丸める。Private DICTは `blend` を評価して整数に丸め、`vsindex` と `Subrs` を除き、実数はfontToolsと同じBCD（`%.8G` から作る）で書きなおす。Top DICTから `vstore` を除き、VariationStoreとサブルーチンは書かない。グリフの箱、送り幅、サイドベアリング、headの箱は、HarfBuzzと同じくCFF2の輪郭から求めなおす（`update_instance_metrics_map_from_cff2`。縦の原点はVORG、なければ箱から求める）。HVARとVVARの送りの差分を加え、固定位置の縦原点と輪郭の上端から上サイドベアリングを求める。MVARの差分をOS/2、hhea、vhea、postのメトリクスに反映し、GDEFのストアを参照するGPOSの値とアンカー、GDEFのキャレット、MATHの値に固定位置の差分を加える。非既定位置での全軸固定は、別の輪郭・gvar・cvar・VARCを残す場合は未対応である。CFF2 と可変 COLR を併せ持つ場合は、両表に同じ軸指定を適用する（[ADR 0061](../adr/0061-subset-axis-instancing.md)）。

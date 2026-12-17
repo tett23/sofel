@@ -30,6 +30,21 @@ impl BitSet {
         BitSet::default()
     }
 
+    /// The allocated capacity in 64-bit words.
+    pub fn capacity(&self) -> usize {
+        self.words.capacity()
+    }
+
+    /// Reserves backing words for at least `bits` entries (`0..bits`).
+    pub fn reserve_bits(&mut self, bits: usize) {
+        let needed = bits.saturating_add(63) >> 6;
+        if let Some(extra) = needed.checked_sub(self.words.len())
+            && extra > 0
+        {
+            self.words.reserve(extra);
+        }
+    }
+
     /// The members of `s` up to the cap (`s` must not be inverted to be
     /// copied exactly).
     pub fn from_range_set(s: &RangeSet) -> BitSet {
@@ -73,8 +88,14 @@ impl BitSet {
 
     /// Adds `v`; values above the cap are ignored.
     pub fn add(&mut self, v: u32) {
+        let _ = self.insert(v);
+    }
+
+    /// Adds `v` and returns whether it was newly added; values above the
+    /// cap are ignored and return `false`.
+    pub fn insert(&mut self, v: u32) -> bool {
         if v > CAP {
-            return;
+            return false;
         }
         let (w, b) = split(v);
         if self.words.len() <= w {
@@ -85,7 +106,9 @@ impl BitSet {
         {
             *x |= 1 << b;
             self.pop = self.pop.saturating_add(1);
+            return true;
         }
+        false
     }
 
     /// Adds `a..=b` (`add_range`); nothing when `a > b`.
