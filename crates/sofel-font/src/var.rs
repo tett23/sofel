@@ -1422,7 +1422,8 @@ impl<'font, 'data, 'loc, 'source> Instance<'font, 'data, 'loc, 'source> {
     // Keep the owned work area off the default caller's stack frame.
     #[inline(never)]
     fn varied_advance(&self, glyph: GlyphId) -> u32 {
-        self.advance_with_scratch(glyph, &mut crate::GlyphScratch::default())
+        // Single-glyph queries drop the temporary scratch on return, so skip populating its HVAR vector cache.
+        self.advance_with_scratch_mode(glyph, &mut crate::GlyphScratch::default(), false)
     }
 
     #[inline]
@@ -1438,6 +1439,15 @@ impl<'font, 'data, 'loc, 'source> Instance<'font, 'data, 'loc, 'source> {
 
     /// Horizontal advance using a reusable glyf variation work area.
     pub fn advance_with_scratch(&self, glyph: GlyphId, scratch: &mut crate::GlyphScratch) -> u32 {
+        self.advance_with_scratch_mode(glyph, scratch, true)
+    }
+
+    fn advance_with_scratch_mode(
+        &self,
+        glyph: GlyphId,
+        scratch: &mut crate::GlyphScratch,
+        cache_store: bool,
+    ) -> u32 {
         let base = self.base_advance(glyph);
         if !self.font.metrics.has_data() || !self.location.hb_nonzero {
             return base;
@@ -1461,7 +1471,7 @@ impl<'font, 'data, 'loc, 'source> Instance<'font, 'data, 'loc, 'source> {
             hvar_bytes,
             hvar.advance_map(),
             hvar.store(),
-            Some(&mut scratch.cache.hvar),
+            cache_store.then_some(&mut scratch.cache.hvar),
         )
     }
 
@@ -1567,11 +1577,21 @@ impl<'font, 'data, 'loc, 'source> Instance<'font, 'data, 'loc, 'source> {
 
     #[inline(never)]
     fn varied_v_advance(&self, glyph: GlyphId) -> i32 {
-        self.v_advance_with_scratch(glyph, &mut crate::GlyphScratch::default())
+        // Single-glyph queries drop the temporary scratch on return, so skip populating its VVAR vector cache.
+        self.v_advance_with_scratch_mode(glyph, &mut crate::GlyphScratch::default(), false)
     }
 
     /// Vertical advance using a reusable glyf variation work area.
     pub fn v_advance_with_scratch(&self, glyph: GlyphId, scratch: &mut crate::GlyphScratch) -> i32 {
+        self.v_advance_with_scratch_mode(glyph, scratch, true)
+    }
+
+    fn v_advance_with_scratch_mode(
+        &self,
+        glyph: GlyphId,
+        scratch: &mut crate::GlyphScratch,
+        cache_store: bool,
+    ) -> i32 {
         if !self.font.vmetrics.has_data() {
             let extents = self.h_extents();
             return extents.descender.wrapping_sub(extents.ascender);
@@ -1594,7 +1614,7 @@ impl<'font, 'data, 'loc, 'source> Instance<'font, 'data, 'loc, 'source> {
                     vvar_bytes,
                     vvar.advance_map(),
                     vvar.store(),
-                    Some(&mut scratch.cache.vvar),
+                    cache_store.then_some(&mut scratch.cache.vvar),
                 )
             } else {
                 crate::hb_glyf::phantoms(*self, glyph, scratch).map_or(base, |phantoms| {
