@@ -1,6 +1,6 @@
 # ADR 0238: 単一置換と単一配置のサニタイズで無効な Coverage を予算超過にする
 
-Status: accepted-pending
+Status: accepted
 
 ## 文脈
 
