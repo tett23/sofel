@@ -141,6 +141,45 @@ struct Entry {
     substitutions: [u16; 2],
 }
 
+const CLASS_CACHE_SLOTS: usize = 256;
+
+/// Direct-mapped per-drive cache from 16-bit glyph ID to AAT class.
+struct ClassCache([u32; CLASS_CACHE_SLOTS]);
+
+impl ClassCache {
+    fn new() -> Self {
+        Self([u32::MAX; CLASS_CACHE_SLOTS])
+    }
+
+    #[inline]
+    fn get(&self, glyph: u32) -> Option<usize> {
+        let [b3, b2, hi, lo] = glyph.to_be_bytes();
+        if b3 != 0 || b2 != 0 {
+            return None;
+        }
+        let entry = *self.0.get(usize::from(lo))?;
+        if (entry >> 16) != u32::from(hi) {
+            return None;
+        }
+        let [_, _, c1, c0] = entry.to_be_bytes();
+        Some(usize::from(u16::from_be_bytes([c1, c0])))
+    }
+
+    #[inline]
+    fn set(&mut self, glyph: u32, class: usize) {
+        let [b3, b2, hi, lo] = glyph.to_be_bytes();
+        if b3 != 0 || b2 != 0 {
+            return;
+        }
+        let Ok(class) = u16::try_from(class) else {
+            return;
+        };
+        if let Some(slot) = self.0.get_mut(usize::from(lo)) {
+            *slot = (u32::from(hi) << 16) | u32::from(class);
+        }
+    }
+}
+
 impl<'a> StateTable<'a> {
     fn new(data: &'a [u8], glyphs: u32, kind: u32) -> Option<Self> {
         let offset = |at| data.get(be::u32_at(data, at)? as usize..);
@@ -344,6 +383,17 @@ impl<'a> StateTable<'a> {
             }
         })
     }
+    fn cached_class(&self, glyph: Option<&crate::buffer::Info>, cache: &mut ClassCache) -> usize {
+        let Some(g) = glyph else {
+            return 0;
+        };
+        if let Some(class) = cache.get(g.codepoint) {
+            return class;
+        }
+        let class = self.class(Some(g));
+        cache.set(g.codepoint, class);
+        class
+    }
     fn can_start(&self, glyph: u32) -> bool {
         // HarfBuzz collects all covered glyphs when the class filter exceeds
         // its 512-bit page; otherwise it filters by the start-state entry.
@@ -402,12 +452,15 @@ impl<'a> StateTable<'a> {
         let mut marked = false;
         let mut last = 0;
         let mut cluster = 0;
+        let mut class_cache = ClassCache::new();
+        let mut reused_class = None;
         while buffer.successful {
             let (idx, len) = (buffer.idx, buffer.len);
             if let Some(info) = buffer.infos().get(idx) {
                 cluster = info.cluster;
             }
             if !enabled(cluster) {
+                reused_class = None;
                 if idx == len {
                     break;
                 }
@@ -417,7 +470,9 @@ impl<'a> StateTable<'a> {
                 }
                 continue;
             }
-            let class = self.class(buffer.infos().get(idx));
+            let class = reused_class
+                .take()
+                .unwrap_or_else(|| self.cached_class(buffer.infos().get(idx), &mut class_cache));
             let Some(entry) = self.entry(state, class) else {
                 break;
             };
@@ -427,12 +482,13 @@ impl<'a> StateTable<'a> {
                 substitutions,
             } = entry;
             let dont_advance = flags & 0x4000 != 0;
-            let safe = self.safe_boundary(state, class, entry);
             let back = buffer.backtrack_len();
-            if !safe && back > 0 && idx < len {
+            let unsafe_to_break = back > 0 && idx < len && !self.safe_boundary(state, class, entry);
+            if unsafe_to_break {
                 buffer
                     .unsafe_to_break_from_outbuffer(back.saturating_sub(1), idx.saturating_add(1));
             }
+            let mut mutated_current = false;
             if let MachineKind::Ligature(table) = &self.kind {
                 if !table.transition(buffer, entry, &mut stack, replace) {
                     break;
@@ -475,6 +531,7 @@ impl<'a> StateTable<'a> {
                             }
                             if let Some(info) = buffer.infos_mut().get_mut(slot) {
                                 replace(info, glyph);
+                                mutated_current |= slot == idx;
                             }
                         }
                     }
@@ -493,17 +550,37 @@ impl<'a> StateTable<'a> {
                 let verb = usize::from(flags & 15);
                 if verb != 0 && first < last {
                     apply_verb(buffer, first, last, idx.saturating_add(1).min(len), verb);
+                    mutated_current = (first..last).contains(&idx);
                 }
             }
             if buffer.idx == buffer.len {
                 break;
             }
-            state = usize::from(next);
+            let next_state = usize::from(next);
+            let short_circuit = matches!(self.kind, MachineKind::Rearrange)
+                && dont_advance
+                && idx < len
+                && next_state == state
+                && usize::from(flags & 15) == 0;
+            state = next_state;
             if dont_advance {
-                buffer.max_ops = buffer.max_ops.saturating_sub(1);
+                if short_circuit && buffer.max_ops > 0 {
+                    if unsafe_to_break
+                        && !buffer.have_output
+                        && buffer.max_ops.checked_rem(3) != Some(0)
+                    {
+                        buffer.successful = false;
+                    }
+                    buffer.max_ops = -1;
+                } else {
+                    buffer.max_ops = buffer.max_ops.saturating_sub(1);
+                }
             }
             if (!dont_advance || buffer.max_ops < 0) && !buffer.next_glyph() {
                 break;
+            }
+            if !separate && dont_advance && buffer.max_ops >= 0 && idx < len && !mutated_current {
+                reused_class = Some(class);
             }
         }
         if separate {
@@ -844,5 +921,109 @@ mod chain_tests {
             )
             .is_none()
         );
+    }
+
+    #[test]
+    fn adr0239_i1_class_cache_distinguishes_aliased_and_wide_glyphs() {
+        let mut cache = super::ClassCache::new();
+        assert_eq!(cache.get(1), None);
+        cache.set(1, 4);
+        assert_eq!(cache.get(1), Some(4));
+        assert_eq!(cache.get(257), None);
+        cache.set(257, 5);
+        assert_eq!(cache.get(257), Some(5));
+        assert_eq!(cache.get(1), None);
+        cache.set(0xffff, 2);
+        assert_eq!(cache.get(0xffff), Some(2));
+        cache.set(0x1_0000, 9);
+        assert_eq!(cache.get(0x1_0000), None);
+    }
+
+    #[test]
+    fn adr0239_i1_rearrangement_short_circuit_preserves_successful_and_max_ops() {
+        use super::{MachineKind, StateTable};
+        use crate::buffer::Buffer;
+
+        // 6 classes, 3 states:
+        // s0 on class 4 (glyph 1): advance -> s1.
+        // s1 on class 5 (glyph 2): DontAdvance, next = s1, verb = 0 (safe_boundary == false because s1 EOT is actionable).
+        // s1 on class 4 (glyph 1): advance -> s2 (safe_boundary == true? wait: s1 EOT is actionable so safe=false at idx=2 too).
+        // Let's test s0->s1 on glyph 1, s1 self-loop on glyph 2, s1->s0 on glyph 3.
+        let mut payload = alloc::vec::Vec::new();
+        // header: num_classes=6, class_off=16, state_off=28, entry_off=64
+        for word in [6u32, 16, 28, 64] {
+            payload.extend(word.to_be_bytes());
+        }
+        // class lookup format 8: first=1, count=3, [4, 5, 4] -> 12 bytes (16..28)
+        for hw in [8u16, 1, 3, 4, 5, 4] {
+            payload.extend(hw.to_be_bytes());
+        }
+        // states (3 * 6 * 2 = 36 bytes, 28..64):
+        #[rustfmt::skip]
+        let states: [u16; 18] = [
+            // 0(EOT), 1, 2, 3, 4(g1,g3), 5(g2)
+            0, 0, 0, 0, 1, 0, // s0
+            2, 0, 0, 0, 0, 3, // s1: EOT is entry 2 (actionable), class 5 is entry 3 (DontAdvance -> s1)
+            0, 0, 0, 0, 0, 0, // s2
+        ];
+        for hw in states {
+            payload.extend(hw.to_be_bytes());
+        }
+        // entries (4 * 4 = 16 bytes, 64..80):
+        for (next, flags) in [
+            (0u16, 0x0000u16), // 0: no-op -> s0
+            (1u16, 0x0000u16), // 1: advance -> s1
+            (0u16, 0x0001u16), // 2: actionable EOT
+            (1u16, 0x4000u16), // 3: DontAdvance, next = s1, verb = 0
+        ] {
+            payload.extend(next.to_be_bytes());
+            payload.extend(flags.to_be_bytes());
+        }
+        let table = StateTable::from_kind(&payload, 4, MachineKind::Rearrange);
+        assert!(table.is_some());
+        let Some(table) = table else {
+            return;
+        };
+
+        for initial_max_ops in -2..=14 {
+            let mut buf = Buffer::new();
+            buf.add(1, 0);
+            buf.add(2, 1);
+            buf.add(1, 2);
+            buf.max_ops = initial_max_ops;
+            table.drive(&mut buf, &mut |_, _| {}, |_| true);
+
+            // Model unoptimized behavior for [glyph 1 (idx 0, s0->s1), glyph 2 (idx 1, s1->s1 loop), glyph 1 (idx 2, s1->s0)].
+            let mut m = initial_max_ops;
+            let mut ok = true;
+            // idx = 0: s0, safe=true, advance -> s1
+            // idx = 1: s1, back=1, safe=false -> utb charges 2, then dont_advance charges 1 until m < 0
+            loop {
+                m = m.saturating_sub(2);
+                if m < 0 {
+                    ok = false;
+                }
+                m = m.saturating_sub(1);
+                if m < 0 || !ok {
+                    break;
+                }
+            }
+            if ok {
+                // idx = 2: s1, back=2, safe=false -> utb charges 2
+                m = m.saturating_sub(2);
+                if m < 0 {
+                    ok = false;
+                }
+            }
+            assert_eq!(buf.successful, ok, "initial_max_ops={initial_max_ops}");
+            assert_eq!(buf.max_ops < 0, m < 0, "initial_max_ops={initial_max_ops}");
+            assert_ne!(
+                buf.infos()
+                    .get(1)
+                    .map_or(0, |i| i.mask & crate::GlyphFlags::UNSAFE_TO_BREAK.0),
+                0,
+                "initial_max_ops={initial_max_ops}"
+            );
+        }
     }
 }
