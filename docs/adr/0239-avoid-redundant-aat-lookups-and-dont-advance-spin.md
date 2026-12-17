@@ -1,6 +1,6 @@
 # ADR 0239: AAT の状態機械で dont_advance の再調査と自己ループの反復を省く
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 

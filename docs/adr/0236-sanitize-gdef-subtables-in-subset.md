@@ -1,6 +1,6 @@
 # ADR 0236: サブセット化の GDEF でヘッダだけでなく副表のサニタイズを行う
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 

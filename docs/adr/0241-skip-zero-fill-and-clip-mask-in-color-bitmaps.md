@@ -1,6 +1,6 @@
 # ADR 0241: 非インターレース PNG と矩形クリップでのゼロ埋めとマスク配列の生成を省く
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
