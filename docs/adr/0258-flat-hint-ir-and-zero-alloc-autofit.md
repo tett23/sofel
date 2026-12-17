@@ -1,6 +1,6 @@
 # ADR 0258: TrueType バイトコードのフラット IR 化と autofit のゼロ確保化
 
-Status: proposed {"depends":["docs/adr/0250-reuse-tt-hint-and-autohint-work-buffers.md"]}
+Status: discarded {"depends":["docs/adr/0250-reuse-tt-hint-and-autohint-work-buffers.md"]}
 
 ## 文脈
 

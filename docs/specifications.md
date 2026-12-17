@@ -37,3 +37,7 @@ HarfBuzzのシェーピングと、FreeTypeのグリフの読み込み、ヒン�
 | [コマンドとC ABI](specifications/interfaces.md) | CLIの入出力と終了コード、公開C APIの約束 |
 | [構成と共通の契約](specifications/architecture.md) | クレートの依存、座標と固定小数点、Wasm、ライセンス |
 | [適合テストと性能計測](specifications/verification.md) | 参照実装との照合範囲、再現手順、CIとフォントギャラリー |
+
+## 破棄した設計
+
+- [ADR 0258](adr/0258-flat-hint-ir-and-zero-alloc-autofit.md)（TrueType バイトコードのフラット IR 化と `autofit` のゼロ確保化）：試作実装を無負荷環境でベースラインと実測比較したところ、`autohint 16px` は全 9 フォントで 1% から 4% の短縮にとどまり受けいれ基準（変更前比 `<= 0.85`、FreeType 比 `<= 0.75x`）に届かず、`native hint 16px` も `normal` が 0% から 6% 短縮にとどまる一方で `Comfortaa-Regular-new` の `first load` が 44.2µs から 78.4µs へ約 1.8 倍に悪化したため破棄した。
