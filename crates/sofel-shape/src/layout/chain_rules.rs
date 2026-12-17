@@ -52,7 +52,7 @@ struct PreparedSet {
 
 /// Bounded visited bitset over the lookups of one layout table.
 #[derive(Default)]
-struct VisitedLookups {
+pub(super) struct VisitedLookups {
     words: Vec<u64>,
     count: usize,
     visited: usize,
@@ -304,7 +304,7 @@ impl<'a> PreparedChainRules<'a> {
     }
 }
 
-fn collect_reachable_lookups<S, I>(
+pub(super) fn collect_reachable_lookups<S, I>(
     layout: &Table<'_, S, I>,
     initial: &[LookupMap],
     visited: &mut VisitedLookups,
@@ -439,7 +439,7 @@ fn visit_chain_context(ctx: &ChainedSequenceContext<'_>, push: &mut dyn FnMut(u1
     }
 }
 
-fn gsub_nested(sub: &SubstSubtable<'_>, push: &mut dyn FnMut(u16) -> bool) {
+pub(super) fn gsub_nested(sub: &SubstSubtable<'_>, push: &mut dyn FnMut(u16) -> bool) {
     match sub {
         SubstSubtable::Context(ctx) => visit_sequence_context(ctx, push),
         SubstSubtable::ChainContext(ctx) => visit_chain_context(ctx, push),
@@ -447,7 +447,7 @@ fn gsub_nested(sub: &SubstSubtable<'_>, push: &mut dyn FnMut(u16) -> bool) {
     }
 }
 
-fn gpos_nested(sub: &PosSubtable<'_>, push: &mut dyn FnMut(u16) -> bool) {
+pub(super) fn gpos_nested(sub: &PosSubtable<'_>, push: &mut dyn FnMut(u16) -> bool) {
     match sub {
         PosSubtable::Context(ctx) => visit_sequence_context(ctx, push),
         PosSubtable::ChainContext(ctx) => visit_chain_context(ctx, push),

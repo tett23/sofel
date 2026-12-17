@@ -141,10 +141,11 @@ fn get_anchor(
 }
 
 /// Applies a subtable at the current glyph.
-pub(crate) fn apply<'a>(
-    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+pub(crate) fn apply<'p, 'a>(
+    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
     s: &PosSubtable<'a>,
     index: Option<&super::pair_index::PairIndex>,
+    context_id: Option<super::context_index::ContextSubtableId>,
 ) -> bool {
     let glyph = GlyphId(c.buffer.cur(0).codepoint);
     match s {
@@ -404,8 +405,8 @@ pub(crate) fn apply<'a>(
             };
             mark_array_apply(c, marks, mark1_index, mark2_index, mark2s, *class_count, j)
         }
-        PosSubtable::Context(ctx) => apply_context(c, ctx),
-        PosSubtable::ChainContext(ctx) => apply_chain_context(c, ctx),
+        PosSubtable::Context(ctx) => apply_context(c, ctx, context_id),
+        PosSubtable::ChainContext(ctx) => apply_chain_context(c, ctx, context_id),
     }
 }
 

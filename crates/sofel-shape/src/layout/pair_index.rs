@@ -68,10 +68,20 @@ pub(super) struct CoverageBits {
 
 impl CoverageBits {
     pub(super) fn new(coverage: &Coverage<'_>, budget: &mut usize) -> Option<Self> {
+        Self::build(coverage, budget, false)
+    }
+
+    pub(super) fn new_all(coverage: &Coverage<'_>, budget: &mut usize) -> Option<Self> {
+        Self::build(coverage, budget, true)
+    }
+
+    fn build(coverage: &Coverage<'_>, budget: &mut usize, allow_wide: bool) -> Option<Self> {
         let ranges = || {
             (0..coverage.num_records()).map(|i| match coverage.format() {
                 1 => coverage.glyph(i).map(|g| (g.0, g.0, 0)),
                 2 => coverage.range(i).map(|(a, b, _)| (a.0, b.0, 0)),
+                3 if allow_wide => coverage.glyph(i).map(|g| (g.0, g.0, 0)),
+                4 if allow_wide => coverage.range(i).map(|(a, b, _)| (a.0, b.0, 0)),
                 _ => None,
             })
         };
@@ -96,7 +106,12 @@ impl CoverageBits {
 
     #[inline]
     pub(super) fn has(&self, glyph: GlyphId) -> bool {
-        let index = glyph.0.wrapping_sub(self.start) as usize;
+        let Some(diff) = glyph.0.checked_sub(self.start) else {
+            return false;
+        };
+        let Ok(index) = usize::try_from(diff) else {
+            return false;
+        };
         self.words
             .get(index / 64)
             .is_some_and(|word| word & (1 << (index % 64)) != 0)

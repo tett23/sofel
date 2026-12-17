@@ -485,6 +485,10 @@ impl<'a> ShapePlan<'a> {
         if apply_gpos {
             layout.prepare_selected_gpos_indexes(&map.lookups[GPOS]);
         }
+        layout.prepare_context_coverages(
+            &map.lookups[GSUB],
+            if apply_gpos { &map.lookups[GPOS] } else { &[] },
+        );
         let kerx = candidate.filter(|_| !apply_gpos || map.feature_index(GPOS, kern_tag).is_none());
         let has_kerx = kerx.is_some();
         let script_fallback_position = script_funcs.fallback_position;

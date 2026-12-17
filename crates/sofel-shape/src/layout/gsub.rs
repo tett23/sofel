@@ -8,16 +8,18 @@ use sofel_font::read::gsub::{Ligature, SubstSubtable};
 use sofel_font::read::layout::GlyphArray;
 
 use super::apply::{
-    ApplyContext, MAX_CONTEXT_LENGTH, MAX_NESTING_LEVEL, MatchFn, Skip, Which, apply_chain_context,
-    apply_context, ligate_input, match_backtrack, match_input, match_lookahead,
+    ApplyContext, MAX_CONTEXT_LENGTH, MAX_NESTING_LEVEL, MatchFn, MatchPositions, Skip, Which,
+    apply_chain_context, apply_context, ligate_input, match_backtrack, match_input,
+    match_lookahead,
 };
 use super::map::MAX_VALUE;
 use crate::buffer::gprops;
 
 /// Applies a subtable at the current glyph.
-pub(crate) fn apply<'a>(
-    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+pub(crate) fn apply<'p, 'a>(
+    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
     s: &SubstSubtable<'a>,
+    context_id: Option<super::context_index::ContextSubtableId>,
 ) -> bool {
     let glyph = c.buffer.cur(0).codepoint;
     let g = GlyphId(glyph);
@@ -86,8 +88,8 @@ pub(crate) fn apply<'a>(
             let ligs = (0..set.len()).filter_map(|i| set.get(i).ok().flatten());
             apply_ligature_set(c, ligs)
         }
-        SubstSubtable::Context(ctx) => apply_context(c, ctx),
-        SubstSubtable::ChainContext(ctx) => apply_chain_context(c, ctx),
+        SubstSubtable::Context(ctx) => apply_context(c, ctx, context_id),
+        SubstSubtable::ChainContext(ctx) => apply_chain_context(c, ctx, context_id),
         SubstSubtable::ReverseChainSingle {
             coverage,
             backtrack,
@@ -103,15 +105,34 @@ pub(crate) fn apply<'a>(
             let Some(sub) = usize::try_from(index).ok().and_then(|i| substitutes.get(i)) else {
                 return false;
             };
-            let idx = c.buffer.idx;
-            let back = match_backtrack(c, backtrack.len(), MatchFn::Coverage(*backtrack, 0));
-            let (start, end, ok) = match back {
-                Ok(start) => match match_lookahead(
-                    c,
+            let cc = &c.plan.layout.context_coverages;
+            let (bt_len, bt_match, la_len, la_match) = if let Some((bt_slots, la_slots)) =
+                context_id.and_then(|id| cc.reverse_chain(id))
+            {
+                (
+                    bt_slots.len(),
+                    MatchFn::PreindexedCoverage {
+                        index: cc,
+                        slots: bt_slots,
+                    },
+                    la_slots.len(),
+                    MatchFn::PreindexedCoverage {
+                        index: cc,
+                        slots: la_slots,
+                    },
+                )
+            } else {
+                (
+                    backtrack.len(),
+                    MatchFn::Coverage(*backtrack, 0),
                     lookahead.len(),
                     MatchFn::Coverage(*lookahead, 0),
-                    idx.wrapping_add(1),
-                ) {
+                )
+            };
+            let idx = c.buffer.idx;
+            let back = match_backtrack(c, bt_len, bt_match);
+            let (start, end, ok) = match back {
+                Ok(start) => match match_lookahead(c, la_len, la_match, idx.wrapping_add(1)) {
                     Ok(end) => (start, end, true),
                     Err(end) => (start, end, false),
                 },
@@ -208,9 +229,10 @@ fn apply_ligature<'a>(
     if count > MAX_CONTEXT_LENGTH {
         return false;
     }
-    match match_input(c, count, MatchFn::Glyph(lig.components)) {
+    let mut positions = MatchPositions::new();
+    match match_input(c, count, MatchFn::Glyph(lig.components), &mut positions) {
         Ok((end, total)) => {
-            ligate_input(c, count, end, lig.glyph.0, total);
+            ligate_input(c, count, end, lig.glyph.0, total, &positions);
             true
         }
         Err(end) => {
