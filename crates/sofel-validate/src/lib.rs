@@ -25,7 +25,7 @@ pub fn validate(data: &[u8]) -> FileValidation {
 
 /// Same as [`validate`], with an explicit unwrapped byte limit.
 pub fn validate_with_limit(data: &[u8], max_bytes: usize) -> FileValidation {
-    match sofel_container::unwrap(data, max_bytes) {
+    match sofel_container::unwrap_cow(data, max_bytes) {
         Ok(bytes) => validate_unwrapped(&bytes),
         Err(error) => {
             let kind = Kind::InvalidFontContainer {

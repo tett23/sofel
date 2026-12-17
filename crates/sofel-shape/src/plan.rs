@@ -9,11 +9,14 @@
 //! THIRD_PARTY_NOTICES.md.
 
 use alloc::vec::Vec;
+use core::cell::OnceCell;
 
-use sofel_font::Font;
 use sofel_font::read::Tag;
+use sofel_font::read::gdef::Gdef;
+use sofel_font::read::item_variation::ItemVariationStore;
 use sofel_font::read::layout::LayoutTable;
 use sofel_font::var::{HbF64, Instance, StoreKind};
+use sofel_font::{Font, ShapingTables};
 use sofel_unicode::Script;
 
 use crate::buffer::{Buffer, Mask};
@@ -405,11 +408,23 @@ impl<'a> ShapePlan<'a> {
         props: ResolvedProperties,
         features: &[Feature],
     ) -> ShapePlan<'a> {
+        Self::new_with_tables(instance, instance.font().shaping_tables(), props, features)
+    }
+
+    /// Plans shaping like [`ShapePlan::new`], reusing pre-assessed layout
+    /// slices from [`ShapingTables`] without re-running `sanitize::assess`
+    /// or re-evaluating `GDEF` (root ADR 0244).
+    pub fn new_with_tables(
+        instance: Instance<'_, 'a, '_, '_>,
+        tables: ShapingTables<'a>,
+        props: ResolvedProperties,
+        features: &[Feature],
+    ) -> ShapePlan<'a> {
         let font = instance.font();
-        let mut layout = Layout::new(font);
+        let mut layout = Layout::from_shaping_tables(font, tables);
         layout.gdef.prepare_mark_index();
         layout.gdef.prepare_glyph_class_index();
-        let variations_index = Self::variations_index_for(instance);
+        let variations_index = Self::variations_index_with_gdef(instance, || tables.gdef());
         let (script_tags, language_tags) =
             ot_tags_from_script_and_language(props.script, props.language.as_ref());
         let mut builder = MapBuilder::new(&layout, &script_tags, &language_tags);
@@ -580,14 +595,30 @@ impl<'a> ShapePlan<'a> {
 
     /// The GSUB and GPOS FeatureVariations record indices for an instance.
     pub fn variations_index_for(instance: Instance<'_, '_, '_, '_>) -> [VariationSelection; 2] {
+        Self::variations_index_with_gdef(instance, || instance.font().shaping_table(Tag(*b"GDEF")))
+    }
+
+    fn variations_index_with_gdef<'b>(
+        instance: Instance<'_, 'b, '_, '_>,
+        gdef_table: impl Fn() -> Option<&'b [u8]>,
+    ) -> [VariationSelection; 2] {
         let font = instance.font();
         let location = instance.location();
+        let gdef_store: OnceCell<Option<ItemVariationStore<'b>>> = OnceCell::new();
         let delta = |outer, inner| {
             if !location.hb_nonzero() {
                 0.0
             } else {
-                instance
-                    .item_delta::<HbF64>(StoreKind::Gdef, outer, inner)
+                let store = gdef_store.get_or_init(|| {
+                    gdef_table().and_then(|d| Gdef::new(d).ok()?.variation_store().ok().flatten())
+                });
+                store
+                    .as_ref()
+                    .and_then(|s| {
+                        instance
+                            .item_delta_with_store::<HbF64>(StoreKind::Gdef, s, outer, inner)
+                            .ok()
+                    })
                     .unwrap_or(0.0)
             }
         };

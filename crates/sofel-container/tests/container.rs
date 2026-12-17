@@ -8,6 +8,7 @@
 #[path = "support/inputs.rs"]
 mod inputs;
 
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
 const MAX_FONT_BYTES: usize = 0x7fff_ffff;
@@ -89,4 +90,51 @@ fn adr0108_i4_input_without_a_wrapper_is_returned_whatever_the_limit() {
     assert_eq!(unwrap(&plain, 5), Ok(plain.clone()));
     assert_eq!(unwrap(&plain, 0), Ok(plain.clone()));
     assert_eq!(unwrap(&plain, plain.len()), Ok(plain));
+}
+
+#[test]
+fn adr0244_i1_unwrap_cow_borrows_uncompressed_and_matches_owned() {
+    let mut plain: Vec<Vec<u8>> = vec![
+        Vec::new(),
+        vec![0x1f],
+        b"BZ".to_vec(),
+        b"wOF".to_vec(),
+        b"ttcf\x00\x01\x00\x00\x00\x00\x00\x00".to_vec(),
+        b"OTTO\x00\x01\x00\x10".to_vec(),
+        b"broken arbitrary bytes".to_vec(),
+    ];
+    plain.extend(
+        inputs::reference_fonts(&repo())
+            .into_iter()
+            .map(|(_, bytes)| bytes),
+    );
+    for bytes in &plain {
+        for limit in [0usize, 5, 10, bytes.len(), MAX_FONT_BYTES] {
+            let cow = sofel_container::unwrap_cow(bytes, limit).unwrap();
+            assert!(
+                matches!(cow, Cow::Borrowed(borrowed) if core::ptr::eq(borrowed.as_ptr(), bytes.as_ptr()) && borrowed.len() == bytes.len()),
+                "expected Cow::Borrowed for limit={limit}"
+            );
+        }
+    }
+
+    for (name, wrapped, _) in inputs::wrapped_fonts(&repo()) {
+        let expected = sofel_container::unwrap(&wrapped, MAX_FONT_BYTES).unwrap();
+        let cow = sofel_container::unwrap_cow(&wrapped, MAX_FONT_BYTES).unwrap();
+        assert!(matches!(cow, Cow::Owned(_)), "{name}");
+        assert_eq!(cow.as_ref(), expected.as_slice(), "{name}");
+        let limit_err = sofel_container::unwrap(&wrapped, expected.len() - 1).unwrap_err();
+        let cow_err = sofel_container::unwrap_cow(&wrapped, expected.len() - 1).unwrap_err();
+        assert_eq!(cow_err, limit_err, "{name}");
+    }
+
+    for (name, bytes) in inputs::i4_inputs(&repo()) {
+        let owned = sofel_container::unwrap(&bytes, MAX_FONT_BYTES);
+        let cow = sofel_container::unwrap_cow(&bytes, MAX_FONT_BYTES);
+        assert_eq!(
+            cow.as_ref().map(|v| v.as_ref()),
+            owned.as_ref().map(|v| v.as_slice()),
+            "{name}"
+        );
+    }
 }

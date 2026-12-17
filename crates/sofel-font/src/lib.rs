@@ -336,6 +336,59 @@ impl LayoutTable {
     }
 }
 
+/// Sanitized `GDEF`, `GSUB`, and `GPOS` slices evaluated once for shaping
+/// (root ADR 0244).
+///
+/// Keeping this [`Copy`] value avoids re-running `sanitize::assess` across
+/// multiple [`ShapePlan`](https://docs.rs/sofel-shape) constructions while
+/// keeping [`Font`] immutable and [`Copy`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ShapingTables<'a> {
+    gdef: Option<&'a [u8]>,
+    gsub: Option<&'a [u8]>,
+    gpos: Option<&'a [u8]>,
+}
+
+impl<'a> ShapingTables<'a> {
+    /// Sanitized `GDEF` table bytes before GDEF blocklist filtering.
+    pub fn gdef(&self) -> Option<&'a [u8]> {
+        self.gdef
+    }
+
+    /// Sanitized `GSUB` table bytes.
+    pub fn gsub(&self) -> Option<&'a [u8]> {
+        self.gsub
+    }
+
+    /// Sanitized `GPOS` table bytes.
+    pub fn gpos(&self) -> Option<&'a [u8]> {
+        self.gpos
+    }
+
+    /// Sanitized bytes for `tag` (`GDEF`, `GSUB`, or `GPOS`), matching
+    /// [`Font::shaping_table`].
+    pub fn table(&self, tag: Tag) -> Option<&'a [u8]> {
+        match &tag.0 {
+            b"GDEF" => self.gdef,
+            b"GSUB" => self.gsub,
+            b"GPOS" => self.gpos,
+            _ => None,
+        }
+    }
+}
+
+impl<'a> From<&Font<'a>> for ShapingTables<'a> {
+    fn from(font: &Font<'a>) -> Self {
+        font.shaping_tables()
+    }
+}
+
+impl<'a> From<Font<'a>> for ShapingTables<'a> {
+    fn from(font: Font<'a>) -> Self {
+        font.shaping_tables()
+    }
+}
+
 /// HarfBuzz's order of preference (`find_best_subtable`). `ANY` matches
 /// every encoding.
 const ANY: u16 = 0xFFFF;
@@ -835,6 +888,16 @@ impl<'a> Font<'a> {
         use sofel_read::layout::sanitize::{Admission, assess};
         self.table(tag)
             .filter(|d| assess(tag, Some(d)) == Admission::Accepted)
+    }
+
+    /// Evaluates `GDEF`, `GSUB`, and `GPOS` admission once and returns a
+    /// [`Copy`] handle for reuse across multiple shaping plans (root ADR 0244).
+    pub fn shaping_tables(&self) -> ShapingTables<'a> {
+        ShapingTables {
+            gdef: self.shaping_table(sofel_read::gdef::TAG),
+            gsub: self.shaping_table(sofel_read::gsub::TAG),
+            gpos: self.shaping_table(sofel_read::gpos::TAG),
+        }
     }
 
     /// Copy a page of FeatureList tags in record order, preserving duplicates.

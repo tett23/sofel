@@ -25,7 +25,6 @@ pub(crate) mod would;
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
-use sofel_font::Font;
 use sofel_font::read::feature_variations::FeatureVariations;
 use sofel_font::read::gdef::{self, Gdef as GdefView, MarkGlyphSets};
 use sofel_font::read::gpos::{self as gpos_view, PosSubtable};
@@ -35,6 +34,7 @@ use sofel_font::read::layout::{
     ScriptList, SequenceContext, lookup_flag,
 };
 use sofel_font::read::{GlyphId, Tag};
+use sofel_font::{Font, ShapingTables};
 
 use crate::buffer::gprops;
 use crate::digest::Digest;
@@ -150,9 +150,9 @@ impl<'a> Gdef<'a> {
         }
     }
 
-    fn new(font: &Font<'a>) -> Gdef<'a> {
+    fn from_table(font: &Font<'a>, data: Option<&'a [u8]>) -> Gdef<'a> {
         let len = |t: &[u8; 4]| font.table(Tag(*t)).map_or(0, <[u8]>::len);
-        let Some(data) = font.shaping_table(gdef::TAG) else {
+        let Some(data) = data else {
             return Gdef::empty();
         };
         if gdef::is_blocklisted(data.len(), len(b"GSUB"), len(b"GPOS")) {
@@ -170,6 +170,11 @@ impl<'a> Gdef<'a> {
             mark_sets,
             mark_set_index: None,
         }
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
+    fn new(font: &Font<'a>) -> Gdef<'a> {
+        Self::from_table(font, font.shaping_table(gdef::TAG))
     }
 
     pub(crate) fn prepare_mark_index(&mut self) {
@@ -549,17 +554,21 @@ pub(crate) struct Layout<'a> {
 
 impl<'a> Layout<'a> {
     pub(crate) fn new(font: &Font<'a>) -> Layout<'a> {
+        Self::from_shaping_tables(font, font.shaping_tables())
+    }
+
+    pub(crate) fn from_shaping_tables(font: &Font<'a>, tables: ShapingTables<'a>) -> Layout<'a> {
         Layout {
-            gdef: Gdef::new(font),
+            gdef: Gdef::from_table(font, tables.gdef()),
             gsub: Table::new(
-                font.shaping_table(gsub_view::TAG),
+                tables.gsub(),
                 gsub_view::EXTENSION,
                 |l, i| gsub_view::subtable(l, i).ok().map(|table| (table, ())),
                 subst_coverage,
                 Some(gsub_view::REVERSE_CHAIN_SINGLE),
             ),
             gpos: Table::new(
-                font.shaping_table(gpos_view::TAG),
+                tables.gpos(),
                 gpos_view::EXTENSION,
                 pair_index::Index::read,
                 pos_coverage,

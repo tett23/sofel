@@ -24,12 +24,17 @@ use sofel_font::geom::Color;
 use sofel_font::read::GlyphId;
 use sofel_font::{Face, Font, HbScale};
 use sofel_glyph_render::{
-    FaceImage, RenderedImage, compose_color_glyphs, compose_gray_glyphs, render_bitmap_strike,
-    render_glyph_color, render_text_color, render_text_gray_face, render_text_gray_sfnt,
+    ColorScratch, FaceImage, RenderedImage, compose_color_glyphs, compose_gray_glyphs,
+    render_bitmap_strike, render_glyph_color, render_glyph_color_into, render_text_color,
+    render_text_color_with, render_text_gray_face, render_text_gray_sfnt,
+    render_text_gray_sfnt_with,
 };
 use sofel_outline::{Outlines, Scratch};
 use sofel_raster::{Rasterizer, RgbaImage};
-use sofel_shape::{GlyphBuffer, Scale, SegmentProperties, ShapePlan, UnicodeBuffer};
+use sofel_shape::{
+    Direction, GlyphBuffer, ResolvedProperties, Scale, Script, SegmentProperties, ShapePlan,
+    UnicodeBuffer,
+};
 
 fn encode_rgba_png(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
     assert_eq!(rgba.len(), (width as usize) * (height as usize) * 4);
@@ -744,4 +749,148 @@ fn adr0158_a2_render_text_color_composites_colr_and_png() {
     );
     let out = compose_color_glyphs(&shaped, Color::new(0, 0, 0, 255), |_| unreachable!()).unwrap();
     assert_eq!((out.width, out.rows, out.pixels), (1, 1, vec![0, 0, 0, 0]));
+}
+
+#[test]
+fn adr0244_i4_i5_render_text_with_reuses_plan_and_bgra_pixels() {
+    // 1000 upem, 20 ppem => 100 units = 2 px.
+    // Build a font with:
+    // - glyph 1 (' '): empty space
+    // - glyph 2 ('B'): huge COLRv1 glyph (0..1200 x 0..1200 => 24x24 px) with semi-transparent color
+    // - glyph 3 ('S'): tiny COLRv1 glyph (0..200 x 0..200 => 4x4 px) with different color
+    // - glyph 4 ('M'): monochrome outline (100..300 x 100..300 => 4x4 px)
+    // - glyph 5 (layer for B): rect 0..1200 x 0..1200
+    // - glyph 6 (layer for S): rect 0..200 x 0..200
+    let glyphs = vec![
+        Vec::new(),                     // 0: .notdef
+        Vec::new(),                     // 1: ' '
+        Vec::new(),                     // 2: 'B' COLRv1 large
+        Vec::new(),                     // 3: 'S' COLRv1 small
+        rect_glyph(100, 100, 300, 300), // 4: 'M' gray
+        rect_glyph(0, 0, 1200, 1200),   // 5: large layer
+        rect_glyph(0, 0, 200, 200),     // 6: small layer
+    ];
+    let (glyf, loca) = glyf_loca(&glyphs, false);
+
+    // Paint 0 (large B): PaintGlyph(5) -> PaintSolid(palette 0 = semi-red, alpha 0.5)
+    let mut p_large = Buf::new().u8(10).u24(0).u16(5).done();
+    let solid_large = Buf::new().u8(2).u16(0).i16(0x2000).done();
+    let off = p_large.len() as u32;
+    p_large[1..4].copy_from_slice(&off.to_be_bytes()[1..]);
+    p_large.extend_from_slice(&solid_large);
+
+    // Paint 1 (small S): PaintGlyph(6) -> PaintSolid(palette 1 = opaque green, alpha 1.0)
+    let mut p_small = Buf::new().u8(10).u24(0).u16(6).done();
+    let solid_small = Buf::new().u8(2).u16(1).i16(0x4000).done();
+    let off = p_small.len() as u32;
+    p_small[1..4].copy_from_slice(&off.to_be_bytes()[1..]);
+    p_small.extend_from_slice(&solid_small);
+
+    let colr = colr_v1(&[], &[], &[p_large, p_small], &[(2, 0), (3, 1)], &[], &[]);
+    let cpal_t = cpal(2, &[0], &[[0, 0, 255, 255], [0, 255, 0, 255]], None);
+    let hmtx_pairs = vec![
+        (500, 0),
+        (200, 0),
+        (1200, 0),
+        (300, 0),
+        (400, 100),
+        (1200, 0),
+        (200, 0),
+    ];
+    let mut tables = vec![
+        (
+            b"cmap",
+            cmap(&[(
+                3,
+                10,
+                cmap12_13(
+                    12,
+                    &[
+                        (0x20, 0x20, 1),
+                        (0x42, 0x42, 2),
+                        (0x4D, 0x4D, 4),
+                        (0x53, 0x53, 3),
+                    ],
+                ),
+            )]),
+        ),
+        (b"head", head(HeadSpec::default())),
+        (b"hhea", hhea(hmtx_pairs.len() as u16)),
+        (b"hmtx", hmtx(&hmtx_pairs, &[])),
+        (b"maxp", maxp05(glyphs.len() as u16)),
+        (b"COLR", colr),
+        (b"CPAL", cpal_t),
+        (b"glyf", glyf),
+        (b"loca", loca),
+    ];
+    tables.sort_by_key(|t| *t.0);
+    let bytes = sfnt(&tables);
+    let font = Font::new(&bytes, 0).unwrap();
+    let outlines = Outlines::new(font.default_instance());
+    let ppem = 20u16;
+    let opts = PaintOptions {
+        palette: Palette::Font(0),
+        foreground: Color::new(15, 25, 35, 255),
+        ppem,
+    };
+
+    let mut scratch = Scratch::default();
+    let mut color = ColorScratch::default();
+    let mut raster = Rasterizer::new();
+
+    // First verify `render_text_gray_sfnt_with` matches `render_text_gray_sfnt` across lines.
+    let gray_props = ResolvedProperties {
+        direction: Direction::Ltr,
+        script: Some(Script::from_iso15924(b"Latn").unwrap()),
+        language: None,
+    };
+    let plan = ShapePlan::new(font.default_instance(), gray_props, &[]);
+    for text in ["M", "M ", " M M", ""] {
+        let expected = render_text_gray_sfnt(&outlines, ppem, text, &[], None).unwrap();
+        let actual =
+            render_text_gray_sfnt_with(&outlines, &plan, ppem, text, &mut scratch, &mut raster)
+                .unwrap();
+        assert_eq!(actual, expected, "gray text {text:?}");
+    }
+
+    // Next verify `render_text_color_with` matches `render_text_color` bit-for-bit across
+    // large -> small -> empty -> mixed sequences reusing the same Plan/Scratch/ColorScratch/Rasterizer.
+    for text in ["B", "S", "B S", "BM S", " ", ""] {
+        let expected = render_text_color(&outlines, ppem, &opts, true, text, &[], None).unwrap();
+        let actual = render_text_color_with(
+            &outlines,
+            &plan,
+            ppem,
+            &opts,
+            true,
+            text,
+            &mut scratch,
+            &mut color,
+            &mut raster,
+        )
+        .unwrap();
+        assert_eq!(actual, expected, "color text {text:?}");
+    }
+
+    // Verify `render_glyph_color_into` leaves zero stale pixels when reusing a single `RenderedImage`
+    // and `ColorScratch` from a large glyph (24x24) -> small glyph (4x4) -> gray fallback -> empty.
+    let mut reused = RenderedImage::Rgba(RgbaImage::default());
+    for gid in [GlyphId(2), GlyphId(3), GlyphId(4), GlyphId(1), GlyphId(2)] {
+        let expected =
+            render_glyph_color(&outlines, gid, ppem, &opts, true, &mut scratch, &mut raster)
+                .unwrap();
+        render_glyph_color_into(
+            &outlines,
+            gid,
+            ppem,
+            &opts,
+            true,
+            &mut scratch,
+            &mut color,
+            &mut raster,
+            &mut reused,
+        )
+        .unwrap();
+        assert_eq!(reused, expected, "glyph {}", gid.0);
+    }
 }

@@ -67,8 +67,9 @@ mod text;
 pub use face::{FaceImage, FaceRenderError, draw_face_outline, render_face};
 pub use text::{
     RenderedImage, TextImageError, compose_color_glyphs, compose_gray_glyphs, render_bitmap_strike,
-    render_glyph_color, render_glyph_color_with, render_text_color, render_text_gray_face,
-    render_text_gray_sfnt,
+    render_glyph_color, render_glyph_color_into, render_glyph_color_with, render_text_color,
+    render_text_color_with, render_text_gray_face, render_text_gray_sfnt,
+    render_text_gray_sfnt_with,
 };
 
 use crate::color_raster::SvgImagePainter;
@@ -437,11 +438,14 @@ fn layer_color(palette: Palette<'_>, cpal: Option<Cpal<'_>>, entry: u16) -> Colo
     color.unwrap_or(Color::new(0, 0, 0, 0))
 }
 
-/// The work memory of color rendering (ADR 0165, ADR 0245): the remembered
-/// `COLR` version 1 check, the clip masks, `PaintMask`, recorded paint
-/// commands and group surfaces of COLRv1 paint, and the PNG and zlib buffers
-/// of `CBDT` and `sbix` images. Keep one per thread and pass it to
-/// [`render_color_with`] for every glyph; its contents never change the pixels.
+/// The work memory of color rendering (ADR 0165, root ADR 0244, root ADR 0245):
+/// the remembered `COLR` version 1 check, the clip masks, `PaintMask`,
+/// recorded paint commands and group surfaces of COLRv1 paint, the PNG
+/// and zlib buffers of `CBDT` and `sbix` images, and a recycled [`BgraImage`]
+/// pixel buffer reused across glyphs. Keep one per thread and pass it to
+/// [`render_color_with`], [`render_glyph_color_with`],
+/// [`render_glyph_color_into`], or [`render_text_color_with`] for every
+/// glyph; its contents never change the pixels.
 ///
 /// The `COLR` check is keyed by the table's address and length. Call
 /// [`ColorScratch::clear`] (or use a new value) before drawing from a
@@ -452,12 +456,14 @@ pub struct ColorScratch {
     pub(crate) work: colr_raster::Work,
     pub(crate) png: sofel_png::Scratch,
     pub(crate) decoded: sofel_png::Image,
+    pub(crate) bgra: BgraImage,
 }
 
 impl ColorScratch {
     /// Forgets the remembered `COLR` check, keeping the buffers.
     pub fn clear(&mut self) {
         self.paint.clear();
+        self.bgra.clear();
     }
 }
 

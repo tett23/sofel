@@ -20,17 +20,6 @@ fn coverage(data: &[u8], budget: &mut Budget) -> bool {
     }
 }
 
-fn offsets(
-    data: &[u8],
-    at: usize,
-    count: usize,
-    width: usize,
-) -> Option<impl Iterator<Item = u32> + '_> {
-    let end = at.checked_add(count.checked_mul(width)?)?;
-    data.get(at..end)?;
-    Some((0..count).filter_map(move |i| uint(data, at.checked_add(i.checked_mul(width)?)?, width)))
-}
-
 fn attachment_points(data: &[u8], budget: &mut Budget) -> bool {
     counted(data, 0, 2, 2).is_ok_and(|(_, records)| budget.take(records.len()))
 }
@@ -45,10 +34,10 @@ fn attach_list(data: &[u8], budget: &mut Budget) -> bool {
     let Ok((_, records)) = counted(data, 2, 2, 2) else {
         return false;
     };
-    let count = records.len() / 2;
     budget.take(records.len())
-        && offsets(data, 4, count, 2).is_some_and(|mut items| {
-            items.all(|off| target(data, off, |d| attachment_points(d, budget)))
+        && records.as_chunks::<2>().0.iter().all(|r| {
+            let off = u32::from(u16::from_be_bytes(*r));
+            target(data, off, |d| attachment_points(d, budget))
         })
 }
 
@@ -76,14 +65,15 @@ fn lig_glyph(data: &[u8], budget: &mut Budget) -> bool {
     let Ok((_, records)) = counted(data, 0, 2, 2) else {
         return false;
     };
-    let count = records.len() / 2;
     budget.take(records.len())
-        && offsets(data, 2, count, 2)
-            .is_some_and(|mut items| items.all(|off| target(data, off, |d| caret(d, budget))))
+        && records.as_chunks::<2>().0.iter().all(|r| {
+            let off = u32::from(u16::from_be_bytes(*r));
+            target(data, off, |d| caret(d, budget))
+        })
 }
 
 fn lig_caret_list(data: &[u8], wide: bool, budget: &mut Budget) -> bool {
-    let (count_at, width, first) = if wide { (4, 3, 7) } else { (2, 2, 4) };
+    let (count_at, width) = if wide { (4, 3) } else { (2, 2) };
     let Some(coverage_offset) = uint(data, 0, if wide { 4 } else { 2 }) else {
         return false;
     };
@@ -93,10 +83,10 @@ fn lig_caret_list(data: &[u8], wide: bool, budget: &mut Budget) -> bool {
     let Ok((_, records)) = counted(data, count_at, width, width) else {
         return false;
     };
-    let count = records.len().checked_div(width).unwrap_or(0);
     budget.take(records.len())
-        && offsets(data, first, count, width)
-            .is_some_and(|mut items| items.all(|off| target(data, off, |d| lig_glyph(d, budget))))
+        && records.chunks_exact(width).all(|r| {
+            uint(r, 0, width).is_some_and(|off| target(data, off, |d| lig_glyph(d, budget)))
+        })
 }
 
 fn mark_sets(data: &[u8], budget: &mut Budget) -> bool {
@@ -109,10 +99,11 @@ fn mark_sets(data: &[u8], budget: &mut Budget) -> bool {
     let Ok((_, records)) = counted(data, 2, 2, 4) else {
         return false;
     };
-    let count = records.len() / 4;
     budget.take(records.len())
-        && offsets(data, 4, count, 4)
-            .is_some_and(|mut items| items.all(|off| target(data, off, |d| coverage(d, budget))))
+        && records.as_chunks::<4>().0.iter().all(|r| {
+            let off = u32::from_be_bytes(*r);
+            target(data, off, |d| coverage(d, budget))
+        })
 }
 
 fn var_region_list(data: &[u8], budget: &mut Budget) -> bool {
@@ -182,8 +173,13 @@ fn variation_store(data: &[u8], budget: &mut Budget) -> bool {
     {
         return false;
     }
-    offsets(data, 8, count, 4)
-        .is_some_and(|mut items| items.all(|off| target(data, off, |d| var_data(d, budget))))
+    let Some(rows) = be::slice_at(data, 8, count.saturating_mul(4)) else {
+        return false;
+    };
+    rows.as_chunks::<4>().0.iter().all(|r| {
+        let off = u32::from_be_bytes(*r);
+        target(data, off, |d| var_data(d, budget))
+    })
 }
 
 /// Whether HarfBuzz can use this GDEF table during shaping.

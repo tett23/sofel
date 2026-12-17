@@ -11,6 +11,7 @@
 
 extern crate alloc;
 
+use alloc::borrow::Cow;
 use alloc::vec::Vec;
 
 /// Failure to unwrap: where in the input, and why.
@@ -35,24 +36,26 @@ const GZIP: [u8; 2] = [31, 139];
 const LZW: [u8; 2] = [31, 157];
 const BZIP2: &[u8] = b"BZh";
 
-/// Unwraps `data`, whose unwrapped bytes may hold at most `limit` bytes.
+/// Unwraps `data`, whose unwrapped bytes may hold at most `limit` bytes,
+/// borrowing `data` without copying when no container wrapper is present
+/// (root ADR 0244).
 ///
 /// The first bytes choose the outer compression: bzip2 (`BZh`), LZW
 /// (`1F 9D`) or gzip (`1F 8B`). Its output, or the input when there is
 /// none, is then decoded once more if it starts with `wOFF` or `wOF2`.
-/// Input without either layer is returned as a copy, whatever its length,
-/// as `sofel-cli` did before this crate. Both decoding stages bound their
-/// output by `limit`.
-pub fn unwrap(data: &[u8], limit: usize) -> Result<Vec<u8>, Error> {
+/// Input without either layer is returned as `Cow::Borrowed(data)`
+/// regardless of `limit`, matching [`unwrap`]. Both decoding stages
+/// bound their output by `limit`.
+pub fn unwrap_cow<'a>(data: &'a [u8], limit: usize) -> Result<Cow<'a, [u8]>, Error> {
     let compressed = [GZIP.as_slice(), LZW.as_slice(), BZIP2]
         .iter()
         .any(|magic| data.starts_with(magic));
     let inner = if data.starts_with(BZIP2) {
-        sofel_bzip2::decode(data, limit).map_err(|e| error(e.offset, e.reason))?
+        Cow::Owned(sofel_bzip2::decode(data, limit).map_err(|e| error(e.offset, e.reason))?)
     } else if data.starts_with(&LZW) {
-        sofel_lzw::decode(data, limit).map_err(|e| error(e.offset, e.reason))?
+        Cow::Owned(sofel_lzw::decode(data, limit).map_err(|e| error(e.offset, e.reason))?)
     } else if data.starts_with(&GZIP) {
-        sofel_inflate::gzip(data, limit).map_err(|e| {
+        Cow::Owned(sofel_inflate::gzip(data, limit).map_err(|e| {
             error(
                 0,
                 match e {
@@ -61,22 +64,30 @@ pub fn unwrap(data: &[u8], limit: usize) -> Result<Vec<u8>, Error> {
                     sofel_inflate::Error::Limit => "gzip output exceeds the font size limit",
                 },
             )
-        })?
+        })?)
     } else {
-        data.to_vec()
+        Cow::Borrowed(data)
     };
     let decoded = match inner.get(..4) {
         Some(b"wOFF") => sofel_woff::decode_woff(&inner, limit),
         Some(b"wOF2") => sofel_woff::decode_woff2(&inner, limit),
         _ => return Ok(inner),
     };
-    decoded.map_err(|e| {
+    decoded.map(Cow::Owned).map_err(|e| {
         if compressed {
             error(0, "invalid WOFF in decompressed font data")
         } else {
             error(e.offset, e.reason)
         }
     })
+}
+
+/// Unwraps `data`, whose unwrapped bytes may hold at most `limit` bytes.
+///
+/// Behaves identically to [`unwrap_cow`], returning an owned `Vec<u8>`
+/// for callers (including the C ABI) that require ownership.
+pub fn unwrap(data: &[u8], limit: usize) -> Result<Vec<u8>, Error> {
+    unwrap_cow(data, limit).map(Cow::into_owned)
 }
 
 fn error(offset: usize, reason: &'static str) -> Error {
