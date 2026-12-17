@@ -1,6 +1,6 @@
 # ADR 0166: TrueType の tricky の判定を、確保せずに、輪郭のビューを作るときに一度だけ行う
 
-Status: accepted
+Status: superseded [{"part":"実装すること","by":["docs/adr/0240-defer-truetype-trickiness-out-of-outlines-new.md"],"kind":"supplement","note":"Outlines::new での先行判定をやめ、初回使用時に原子変数へ一度だけ記憶する"},{"part":"実装しないこと","by":["docs/adr/0240-defer-truetype-trickiness-out-of-outlines-new.md"],"kind":"replace","note":"内部可変性によるキャッシュを禁止しない"},{"part":"受けいれ条件 A2","by":["docs/adr/0240-defer-truetype-trickiness-out-of-outlines-new.md"],"kind":"replace","note":"Outlines::new に退行が無いことを遅延判定で満たす"}]
 
 ## 文脈
 
