@@ -139,3 +139,13 @@ HarfBuzz 15.1.0 の `GDEF::sanitize` はこの GDEF を拒み、`hb-subset` は�
 `crash-610dc001` と実行 `49374219948` の `crash-ba70238654b04ae6f126a1d45bf56de9d3d69e36` はライセンスを確かめられない HarfBuzz のテスト用フォントを数バイト変えたものなので、ファイルとして置かずに同じ構造を合成したこの入力を置く。
 このフォントの `CPAL`（版 1、76 バイト、5 色、2 パレット、10 記録）は `colorRecordsArrayOffset` が 0、開始番号が 9216 と 5、`paletteFlags`（オフセット 28）が `[1, 2]` である。
 `tests/adr0234.rs` の `adr0234_i1_cpal_color_records_at_zero_offset` と `fuzz-hb/tests/adr0234.rs` の `adr0234_a3_diff_subset_matches_harfbuzz` が、パレット 1 の色の記録が `CPAL` の先頭から読まれて 76 バイトの出力になり、HarfBuzz と一致することを確かめるのに使う（[root ADR 0234](../../../../docs/adr/0234-read-cpal-color-records-at-zero-offset-in-subset.md)）。
+
+## adr0235-fuzz-cff2-subr-endchar.bin
+
+定期の差分 fuzz の `diff_subset` の対象が実行 `49307932960` で見つけた入力（`crash-b79a0a23024d509256d8f90f9ccc59362a269b2b`、4390 バイト）の最小の再現として、一から組んだ 356 バイトのフォントである。
+元の入力のフォント（先頭の 6 バイト `00 00 00 00 7f 5f` を除いた 4384 バイト）は、HarfBuzz のテストのフォント `test/api/fonts/AdobeVFPrototype.ac.nohints.otf` と 6 バイト（`name` 内のオフセット 1928 から 1931 と、`CFF2` 内のオフセット 3714 と 3754）だけ違う。
+元のフォントのライセンスを確かめられないので、元のフォントを改変したファイルは置かない（[root ADR 0002](../../../../docs/adr/0002-license-and-reuse.md)、[root ADR 0088](../../../../docs/adr/0088-synthetic-test-fixtures.md)）。
+代わりに、`fuzz-hb/tests/adr0235.rs` は `scripts/fetch-testdata.sh` が取得する固定版の `AdobeVFPrototype.ac.nohints.otf` にその 6 バイトを書いて `crash-b79a0a23` を再現し、このファイルもあわせて比べる。
+
+このファイルは `crates/sofel-subset/tests/adr0235.rs` の `synthetic_fuzz_subr_endchar` と同じバイト列で、グリフ 1 がローカルサブルーチン 0 を呼び、ローカルサブルーチン 0 が `0 0 rmoveto 100 hlineto endchar` の後ろに到達しない `50 hlineto` と予約演算子 `2` を持つ。
+`crates/sofel-subset/tests/adr0235.rs` と `fuzz-hb/tests/adr0235.rs` が使う（[root ADR 0235](../../../../docs/adr/0235-stop-cff2-subroutine-trace-at-return-or-endchar.md)）。

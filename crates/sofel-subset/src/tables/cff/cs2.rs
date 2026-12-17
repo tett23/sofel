@@ -242,6 +242,12 @@ pub(crate) struct CallTrace {
 }
 
 #[derive(Clone, Copy, Debug)]
+pub(crate) struct EndTrace {
+    pub source: Source,
+    pub end: usize,
+}
+
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct MaskTrace {
     pub source: Source,
     pub at: usize,
@@ -288,6 +294,7 @@ pub(crate) struct Env<'a, 'c> {
     last_literal: Option<(Source, usize, usize)>,
     fetched_explicit: bool,
     call_trace: Vec<CallTrace>,
+    end_trace: Vec<EndTrace>,
     mask_trace: Vec<MaskTrace>,
     hint_trace: Vec<HintTrace>,
     path_started: bool,
@@ -335,6 +342,7 @@ impl<'a, 'c> Env<'a, 'c> {
             last_literal: None,
             fetched_explicit: false,
             call_trace: Vec::new(),
+            end_trace: Vec::new(),
             mask_trace: Vec::new(),
             hint_trace: Vec::new(),
             path_started: false,
@@ -376,6 +384,20 @@ impl<'a, 'c> Env<'a, 'c> {
 
     pub(crate) fn call_trace(&self) -> Option<&[CallTrace]> {
         self.trace_valid.then_some(&self.call_trace)
+    }
+
+    pub(crate) fn end_trace(&self) -> &[EndTrace] {
+        &self.end_trace
+    }
+
+    fn record_end(&mut self) {
+        if !self.trace_calls {
+            return;
+        }
+        self.end_trace.push(EndTrace {
+            source: self.ctx.source,
+            end: self.ctx.off,
+        });
     }
 
     pub(crate) fn mask_trace(&self) -> &[MaskTrace] {
@@ -607,13 +629,13 @@ impl<'a, 'c> Env<'a, 'c> {
                 mask_at: None,
             });
         }
-        if self.trace_calls && self.ctx.off < self.ctx.bytes.len() {
-            self.trace_valid = false;
-        }
         // HarfBuzz marks the returning program in error when it is, and
         // then replaces it with the caller's.
         match self.calls.pop() {
-            Some(c) => self.ctx = c,
+            Some(c) => {
+                self.record_end();
+                self.ctx = c;
+            }
             None => {
                 self.call_error = true;
                 self.ctx = Ctx {
@@ -870,8 +892,14 @@ fn process_op<O: Ops>(o: &mut O, op: u32, env: &mut Env<'_, '_>) {
                     mask_at: None,
                 });
             }
-            if env.trace_calls && env.ctx.off < env.ctx.bytes.len() {
-                env.trace_valid = false;
+            if env.trace_calls {
+                env.record_end();
+                for caller in &env.calls {
+                    env.end_trace.push(EndTrace {
+                        source: caller.source,
+                        end: caller.off,
+                    });
+                }
             }
             env.endchar = true;
             o.flush_args_and_op(op, env);

@@ -218,6 +218,11 @@ fn keep_subrs(
     let mut glyph_sites = Vec::new();
     let mut subr_sites: BTreeMap<(usize, Source), BTreeMap<usize, CallSite>> = BTreeMap::new();
     let mut subr_drops: BTreeMap<(usize, Source), BTreeMap<usize, HintTrace>> = BTreeMap::new();
+    let mut subr_ends: BTreeMap<(Option<usize>, Source), usize> = BTreeMap::new();
+    let end_key = |fd: usize, source: Source| match source {
+        Source::Local(_) => (Some(fd), source),
+        Source::Global(_) | Source::Glyph => (None, source),
+    };
     let mut visited = BTreeSet::new();
     let mut parsed = BTreeSet::new();
     let mut mask_sizes = BTreeMap::new();
@@ -229,6 +234,30 @@ fn keep_subrs(
         if !cs2::interpret(&mut env, &mut Usage::default()) {
             return None;
         }
+        env.call_trace()?;
+        let mut glyph_end = None;
+        for end in env.end_trace() {
+            match end.source {
+                Source::Glyph => {
+                    if glyph_end
+                        .replace(end.end)
+                        .is_some_and(|prev| prev != end.end)
+                    {
+                        return None;
+                    }
+                }
+                Source::Global(_) | Source::Local(_) => {
+                    let key = end_key(fd, end.source);
+                    if subr_ends
+                        .insert(key, end.end)
+                        .is_some_and(|prev| prev != end.end)
+                    {
+                        return None;
+                    }
+                }
+            }
+        }
+        let glyph_end = glyph_end?;
         for mask in env.mask_trace() {
             if mask.source != Source::Glyph {
                 mask_sizes
@@ -288,11 +317,12 @@ fn keep_subrs(
                 Source::Local(old) => p.lsubrs.get(old)?,
                 Source::Glyph => return None,
             };
+            let target_end = *subr_ends.get(&end_key(fd, trace.target))?;
             let drops_cover_target = subr_drops.get(&(fd, trace.target)).is_some_and(|drops| {
                 drops
                     .values()
                     .try_fold(0, |cursor, drop| (drop.start == cursor).then_some(drop.end))
-                    == Some(target.len())
+                    == Some(target_end)
             });
             if drop_hints && (target.is_empty() || drops_cover_target) {
                 let drops = if trace.source == Source::Glyph {
@@ -347,6 +377,7 @@ fn keep_subrs(
             new,
             old,
             fd,
+            glyph_end,
             direct.into_values().collect::<Vec<_>>(),
             direct_drops.into_values().collect::<Vec<_>>(),
             env.hint_prefix(),
@@ -361,7 +392,7 @@ fn keep_subrs(
     }
     visited.clear();
     let mut pending = Vec::new();
-    for (_, _, fd, sites, _, _) in &glyph_sites {
+    for (_, _, fd, _, sites, _, _) in &glyph_sites {
         pending.extend(sites.iter().map(|site| (*fd, *site)));
     }
     while let Some((fd, site)) = pending.pop() {
@@ -391,7 +422,7 @@ fn keep_subrs(
         for used in &mut local_used {
             used.clear();
         }
-        for (_, _, fd, sites, _, _) in &glyph_sites {
+        for (_, _, fd, _, sites, _, _) in &glyph_sites {
             let mut stack: Vec<CallSite> = sites.iter().rev().copied().collect();
             while let Some(site) = stack.pop() {
                 let (fresh, source) = if site.local {
@@ -419,14 +450,15 @@ fn keep_subrs(
         locals: vec![Vec::new(); fd_count],
         invalid_reference: false,
     };
-    for (new, old, fd, sites, dropped, prefix) in glyph_sites {
+    for (new, old, fd, glyph_end, sites, dropped, prefix) in glyph_sites {
         let mut encoded = Vec::new();
         if drop_hints && let Some(index) = prefix {
             encode_int(&mut encoded, i32::try_from(index).ok()?);
             encode_op(&mut encoded, cs2::VSINDEXCS);
         }
+        let bytes = fonts.char_string(old).get(..glyph_end)?;
         encoded.extend(rewrite_calls(
-            fonts.char_string(old),
+            bytes,
             &sites,
             &dropped,
             &gmap,
@@ -458,7 +490,11 @@ fn keep_subrs(
                 result.invalid_reference = true;
             }
         }
-        let bytes = fonts.programs(u32::try_from(fd).ok()?).gsubrs.get(old)?;
+        let bytes = fonts
+            .programs(u32::try_from(fd).ok()?)
+            .gsubrs
+            .get(old)?
+            .get(..*subr_ends.get(&(None, Source::Global(old)))?)?;
         let value = rewrite_calls(bytes, &sites, &dropped, &gmap, fd0_map, true)?;
         if drop_hints && value.is_empty() {
             return None;
@@ -470,8 +506,12 @@ fn keep_subrs(
         for &old in used {
             let sites = subr_sites.get(&(fd, Source::Local(old)));
             let dropped = subr_drops.get(&(fd, Source::Local(old)));
+            let bytes = p
+                .lsubrs
+                .get(old)?
+                .get(..*subr_ends.get(&(Some(fd), Source::Local(old)))?)?;
             let value = rewrite_calls(
-                p.lsubrs.get(old)?,
+                bytes,
                 &sites.map_or(Vec::new(), |s| s.values().copied().collect()),
                 &dropped.map_or(Vec::new(), |s| s.values().copied().collect()),
                 &gmap,
