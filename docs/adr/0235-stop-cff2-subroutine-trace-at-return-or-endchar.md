@@ -1,6 +1,6 @@
 # ADR 0235: サブセット化の CFF2 で終端命令の後の到達しないバイトを許す
 
-Status: accepted-pending
+Status: accepted
 
 ## 文脈
 
