@@ -143,6 +143,8 @@ gzip の文書は、呼び出し側が先に `sofel_svg::document` で展開す�
 `sofel-png` は静的PNGの復号と符号化を受け持ち、外部のクレートを使わず `sofel-inflate` だけに依存する（[ADR 0066](../adr/0066-color-glyph-pixels.md)、[ADR 0159](../adr/0159-add-grayscale-and-rgba-png-encoder.md)）。
 復号は `decode`、`decode_for_paint`、`decode_rgba` で提供し、呼び出し側が指定した画素数の上限 `max_pixels` の範囲で色型0、2、3、4、6およびAdam7インターレースを読む。
 `decode_into`、`decode_for_paint_into`、`decode_rgba_into` は、呼び出し側が渡す作業領域（`Scratch`：連結した `IDAT`、展開した行、フィルタを戻す2行）と出力の画像の `Vec` を使い、同じ結果を返す。結果は、渡した領域の前の中身に依らない。zlib の展開も、`sofel_inflate::zlib_into` で呼び出し側の `Vec` に書く（[root ADR 0165](../adr/0165-reuse-color-rendering-work-area.md)）。非インターレース PNG では出力の画像の `Vec` とフィルタを戻す現在の行を事前にゼロ埋めせずに行を書き出し、8 ビットパレット（色型 3）は最大 256 項目の色変換表を作って一度の走査で変換する（[root ADR 0241](../adr/0241-skip-zero-fill-and-clip-mask-in-color-bitmaps.md)）。
+非インターレース（1 パス）と Adam7（最大 7 パス）のパス記述子はスタック上の固定長配列に置き、IDAT 展開用の作業領域はヘッダから求めたフィルタ付き生バイト長を期待長として `sofel_inflate::zlib_into_with_hint` で予約する（[root ADR 0246](../adr/0246-stack-allocate-inflate-trees-and-png-passes.md)）。
+事前確保済みの `Scratch` と出力画像を使う連続復号では、`sofel-inflate` 側のハフマン木と符号長表の固定配列化と合わせて定常状態でのヒープ確保を行わない（[root ADR 0246](../adr/0246-stack-allocate-inflate-trees-and-png-passes.md)）。
 
 符号化は `encode_gray` と `encode_rgba` の2関数で提供する（[ADR 0159](../adr/0159-add-grayscale-and-rgba-png-encoder.md)）。
 `encode_gray(width, height, pixels)` は1画素1バイトの8ビットグレースケール配列（`0` を黒、`255` を白とし、値は反転しない）を色型0（ビット深度8、フィルタ0）として符号化する。

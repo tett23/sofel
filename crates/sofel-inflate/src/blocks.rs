@@ -1,5 +1,4 @@
 use super::*;
-use alloc::vec;
 
 // Counts and prefixes below are bounded by DEFLATE's 15-bit code length
 // and alphabets of at most 288 symbols.
@@ -30,39 +29,110 @@ impl<'a> Bits<'a> {
     }
 }
 
-struct Tree {
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct Tree<const CAP: usize> {
     counts: [u16; 16],
-    symbols: Vec<u16>,
+    symbols: [u16; CAP],
+    len: u16,
 }
-impl Tree {
-    fn new(lengths: &[u8], require_complete: bool) -> Result<Self> {
+
+#[derive(Clone, Copy)]
+struct TreeRef<'a> {
+    counts: &'a [u16; 16],
+    symbols: &'a [u16],
+}
+
+impl<const CAP: usize> Tree<CAP> {
+    #[allow(clippy::indexing_slicing)] // Every index is bounds-checked before access.
+    const fn build_raw(lengths: &[u8]) -> Result<(Self, u32, u16)> {
+        if lengths.len() > CAP || lengths.len() > u16::MAX as usize {
+            return Err(Error::Invalid);
+        }
         let mut counts = [0u16; 16];
-        let mut sorted = Vec::new();
-        for (symbol, &length) in lengths.iter().enumerate().filter(|(_, n)| **n != 0) {
-            let count = counts.get_mut(usize::from(length)).ok_or(Error::Invalid)?;
-            *count = count.saturating_add(1);
-            sorted.push((length, u16::try_from(symbol).map_err(|_| Error::Invalid)?));
+        let mut non_zero = 0u16;
+        let mut i = 0usize;
+        while i < lengths.len() {
+            let length = lengths[i];
+            if length != 0 {
+                let idx = length as usize;
+                if idx >= counts.len() {
+                    return Err(Error::Invalid);
+                }
+                counts[idx] = counts[idx].saturating_add(1);
+                non_zero = non_zero.saturating_add(1);
+            }
+            i = i.saturating_add(1);
         }
         let mut slots = 1u32;
-        for &count in counts.iter().skip(1) {
-            slots = (slots << 1)
-                .checked_sub(u32::from(count))
-                .ok_or(Error::Invalid)?;
+        let mut len = 1usize;
+        while len < 16 {
+            let Some(rem) = (slots << 1).checked_sub(counts[len] as u32) else {
+                return Err(Error::Invalid);
+            };
+            slots = rem;
+            len = len.saturating_add(1);
         }
+        let mut offsets = [0u16; 16];
+        let mut total = 0u16;
+        let mut len = 1usize;
+        while len < 16 {
+            offsets[len] = total;
+            total = total.saturating_add(counts[len]);
+            len = len.saturating_add(1);
+        }
+        let mut symbols = [0u16; CAP];
+        let mut sym = 0usize;
+        let mut sym_u16 = 0u16;
+        while sym < lengths.len() {
+            let length = lengths[sym];
+            if length != 0 {
+                let idx = length as usize;
+                if idx >= offsets.len() {
+                    return Err(Error::Invalid);
+                }
+                let pos = offsets[idx] as usize;
+                offsets[idx] = offsets[idx].saturating_add(1);
+                if pos >= symbols.len() {
+                    return Err(Error::Invalid);
+                }
+                symbols[pos] = sym_u16;
+            }
+            sym = sym.saturating_add(1);
+            sym_u16 = sym_u16.saturating_add(1);
+        }
+        Ok((
+            Self {
+                counts,
+                symbols,
+                len: non_zero,
+            },
+            slots,
+            non_zero,
+        ))
+    }
+
+    fn new(lengths: &[u8], require_complete: bool) -> Result<Self> {
+        let (tree, slots, non_zero) = Self::build_raw(lengths)?;
         if slots != 0
             && (require_complete
-                || (!sorted.is_empty() && sorted.as_slice().first().is_none_or(|s| s.0 != 1))
-                || sorted.len() > 1)
+                || (non_zero == 1 && tree.counts.get(1) != Some(&1))
+                || non_zero > 1)
         {
             return Err(Error::Invalid);
         }
-        sorted.sort_unstable();
-        Ok(Self {
-            counts,
-            symbols: sorted.into_iter().map(|s| s.1).collect(),
-        })
+        Ok(tree)
     }
-    fn symbol(&self, bits: &mut Bits<'_>) -> Result<u16> {
+
+    fn as_ref(&self) -> TreeRef<'_> {
+        TreeRef {
+            counts: &self.counts,
+            symbols: self.symbols.get(..usize::from(self.len)).unwrap_or(&[]),
+        }
+    }
+}
+
+impl TreeRef<'_> {
+    fn symbol(self, bits: &mut Bits<'_>) -> Result<u16> {
         let mut prefix = 0u32;
         let mut first = 0u32;
         let mut index = 0u32;
@@ -82,7 +152,42 @@ impl Tree {
         Err(Error::Invalid)
     }
 }
-fn dynamic(bits: &mut Bits<'_>) -> Result<(Tree, Tree)> {
+
+#[allow(clippy::indexing_slicing)] // Loop bounds stay within the 288-element array.
+const fn fixed_lit_lengths() -> [u8; 288] {
+    let mut lengths = [8u8; 288];
+    let mut i = 144usize;
+    while i < 256 {
+        lengths[i] = 9;
+        i = i.saturating_add(1);
+    }
+    while i < 280 {
+        lengths[i] = 7;
+        i = i.saturating_add(1);
+    }
+    lengths
+}
+
+const fn fixed_tree<const CAP: usize>(lengths: [u8; CAP]) -> Tree<CAP> {
+    match Tree::build_raw(&lengths) {
+        Ok((tree, 0, _)) => tree,
+        _ => Tree {
+            counts: [0; 16],
+            symbols: [0; CAP],
+            len: 0,
+        },
+    }
+}
+
+static FIXED_LIT: Tree<288> = fixed_tree(fixed_lit_lengths());
+static FIXED_DIST: Tree<32> = fixed_tree([5; 32]);
+const _: () = assert!(matches!(
+    Tree::<288>::build_raw(&fixed_lit_lengths()),
+    Ok((_, 0, 288))
+));
+const _: () = assert!(matches!(Tree::<32>::build_raw(&[5; 32]), Ok((_, 0, 32))));
+
+fn dynamic(bits: &mut Bits<'_>) -> Result<(Tree<288>, Tree<32>)> {
     let literals = (257u32.saturating_add(bits.take(5)?)) as usize;
     let distances = (1u32.saturating_add(bits.take(5)?)) as usize;
     let codes = (4u32.saturating_add(bits.take(4)?)) as usize;
@@ -99,37 +204,45 @@ fn dynamic(bits: &mut Bits<'_>) -> Result<(Tree, Tree)> {
         *lengths.get_mut(i).ok_or(Error::Invalid)? =
             u8::try_from(bits.take(3)?).map_err(|_| Error::Invalid)?;
     }
-    let order = Tree::new(&lengths, true)?;
+    let order = Tree::<19>::new(&lengths, true)?;
     let total = literals.saturating_add(distances);
-    let mut lengths = Vec::with_capacity(total);
-    while lengths.len() < total {
-        let code = order.symbol(bits)?;
+    let mut lengths = [0u8; 320];
+    let mut len = 0usize;
+    while len < total {
+        let code = order.as_ref().symbol(bits)?;
         let (value, n) = match code {
             0..=15 => (u8::try_from(code).map_err(|_| Error::Invalid)?, 1),
-            16 => (
-                *lengths.last().ok_or(Error::Invalid)?,
-                3u32.saturating_add(bits.take(2)?),
-            ),
+            16 => {
+                let prev = len
+                    .checked_sub(1)
+                    .and_then(|idx| lengths.get(idx))
+                    .copied()
+                    .ok_or(Error::Invalid)?;
+                (prev, 3u32.saturating_add(bits.take(2)?))
+            }
             17 => (0, 3u32.saturating_add(bits.take(3)?)),
             18 => (0, 11u32.saturating_add(bits.take(7)?)),
             _ => return Err(Error::Invalid),
         };
-        let end = lengths.len().saturating_add(n as usize);
+        let end = len.saturating_add(n as usize);
         if end > total {
             return Err(Error::Invalid);
         }
-        lengths.resize(end, value);
+        lengths.get_mut(len..end).ok_or(Error::Invalid)?.fill(value);
+        len = end;
     }
     if lengths.get(256) == Some(&0) {
         return Err(Error::Invalid);
     }
-    let (a, b) = lengths.split_at_checked(literals).ok_or(Error::Invalid)?;
+    let used = lengths.get(..total).ok_or(Error::Invalid)?;
+    let (a, b) = used.split_at_checked(literals).ok_or(Error::Invalid)?;
     Ok((Tree::new(a, false)?, Tree::new(b, false)?))
 }
 
 fn compressed(
     bits: &mut Bits<'_>,
-    trees: &(Tree, Tree),
+    lit: TreeRef<'_>,
+    dist: TreeRef<'_>,
     out: &mut Vec<u8>,
     limit: usize,
     start: usize,
@@ -140,7 +253,7 @@ fn compressed(
         131, 163, 195, 227, 258,
     ];
     loop {
-        let code = trees.0.symbol(bits)?;
+        let code = lit.symbol(bits)?;
         match code {
             0..=255 => {
                 if out.len() >= limit {
@@ -160,7 +273,7 @@ fn compressed(
                 let length = usize::from(base).saturating_add(
                     bits.take(u8::try_from(extra).map_err(|_| Error::Invalid)?)? as usize,
                 );
-                let code = trees.1.symbol(bits)?;
+                let code = dist.symbol(bits)?;
                 if code >= 30 {
                     return Err(Error::Invalid);
                 }
@@ -216,7 +329,6 @@ pub(super) fn decode(
         pending: 0,
         available: 0,
     };
-    let mut fixed = None;
     loop {
         let last = bits.take(1)? != 0;
         match bits.take(2)? {
@@ -233,16 +345,10 @@ pub(super) fn decode(
                 out.extend(bits.aligned(usize::from(len))?);
             }
             1 => {
-                if fixed.is_none() {
-                    let mut lengths = vec![8; 144];
-                    lengths.resize(256, 9);
-                    lengths.resize(280, 7);
-                    lengths.resize(288, 8);
-                    fixed = Some((Tree::new(&lengths, true)?, Tree::new(&[5; 32], true)?));
-                }
                 compressed(
                     &mut bits,
-                    fixed.as_ref().ok_or(Error::Invalid)?,
+                    FIXED_LIT.as_ref(),
+                    FIXED_DIST.as_ref(),
                     out,
                     limit,
                     start,
@@ -250,8 +356,16 @@ pub(super) fn decode(
                 )?;
             }
             2 => {
-                let trees = dynamic(&mut bits)?;
-                compressed(&mut bits, &trees, out, limit, start, window)?;
+                let (lit, dist) = dynamic(&mut bits)?;
+                compressed(
+                    &mut bits,
+                    lit.as_ref(),
+                    dist.as_ref(),
+                    out,
+                    limit,
+                    start,
+                    window,
+                )?;
             }
             _ => return Err(Error::Invalid),
         }
@@ -319,5 +433,26 @@ mod adr0168_tests {
                 assert_eq!(old, new, "{history} {distance} {length}");
             }
         }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod adr0246_tests {
+    use super::*;
+
+    #[test]
+    fn adr0246_i3_tree_bounds_and_fixed_tables() {
+        assert_eq!(FIXED_LIT, Tree::new(&fixed_lit_lengths(), true).unwrap());
+        assert_eq!(FIXED_DIST, Tree::new(&[5; 32], true).unwrap());
+        assert_eq!(Tree::<19>::new(&[16; 19], true).err(), Some(Error::Invalid));
+        assert_eq!(Tree::<19>::new(&[1; 20], true).err(), Some(Error::Invalid));
+        assert_eq!(Tree::<32>::new(&[0; 32], true).err(), Some(Error::Invalid));
+        assert!(Tree::<32>::new(&[0; 32], false).is_ok());
+        let mut single = [0u8; 32];
+        single[0] = 1;
+        assert!(Tree::<32>::new(&single, false).is_ok());
+        single[0] = 2;
+        assert_eq!(Tree::<32>::new(&single, false).err(), Some(Error::Invalid));
     }
 }

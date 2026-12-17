@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 
 mod blocks;
 mod wrappers;
-pub use wrappers::{crc32, gzip, gzip_into, zlib, zlib_into};
+pub use wrappers::{crc32, gzip, gzip_into, zlib, zlib_into, zlib_into_with_hint};
 
 /// Failure to decode the entire input.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,9 +35,21 @@ type Result<T> = core::result::Result<T, Error>;
 /// # Errors
 /// Returns an error for invalid or trailing data or if the result exceeds `limit`.
 pub fn deflate(input: &[u8], limit: usize) -> Result<Vec<u8>> {
-    let mut out = Vec::new();
-    if blocks::decode(input, &mut out, limit, 32768)? != input.len() {
+    let mut out = Vec::with_capacity(input.len().min(limit));
+    deflate_into(input, limit, &mut out)?;
+    Ok(out)
+}
+
+/// [`deflate`] into `out`, reusing its allocation. `out` is cleared first,
+/// so the result does not depend on its previous contents; after an
+/// error its contents are unspecified.
+///
+/// # Errors
+/// As [`deflate`].
+pub fn deflate_into(input: &[u8], limit: usize, out: &mut Vec<u8>) -> Result<()> {
+    out.clear();
+    if blocks::decode(input, out, limit, 32768)? != input.len() {
         return Err(Error::Invalid);
     }
-    Ok(out)
+    Ok(())
 }
