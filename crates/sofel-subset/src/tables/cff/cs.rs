@@ -11,9 +11,13 @@
 //! Numbers are `f64`, as HarfBuzz's `number_t`; any error fails the whole
 //! interpretation, as in HarfBuzz.
 
+use alloc::collections::BTreeSet;
+use alloc::vec;
 use alloc::vec::Vec;
 
 use sofel_font::read::cff::hb::HbIndex;
+
+use crate::bits::BitSet;
 
 /// `HB_CFF_MAX_OPS`.
 const MAX_OPS: u32 = 200_000;
@@ -21,6 +25,9 @@ const MAX_OPS: u32 = 200_000;
 const MAX_CALLS: usize = 10;
 /// The argument stack limit.
 const MAX_ARGS: usize = 513;
+/// Upper bound on initial `Parsed::values` reservation so malformed
+/// overlapping INDEX entries cannot trigger unbounded preallocation.
+const MAX_INITIAL_RESERVE: usize = 4096;
 
 pub(crate) const HSTEM: u32 = 1;
 pub(crate) const VSTEM: u32 = 3;
@@ -483,6 +490,17 @@ pub(crate) fn encode_int(out: &mut Vec<u8>, v: i32) {
     }
 }
 
+/// Exact byte length written by [`encode_int`].
+pub(crate) fn int_encoded_len(v: i32) -> usize {
+    if (-107..=107).contains(&v) {
+        1
+    } else if (-1131..=1131).contains(&v) {
+        2
+    } else {
+        3
+    }
+}
+
 /// `number_t::in_int_range`.
 fn in_int_range(v: f64) -> bool {
     // In the i16 range, checked first; `as` truncates toward zero.
@@ -502,6 +520,15 @@ pub(crate) fn encode_num_cs(out: &mut Vec<u8>, v: f64) {
         let f = f as i32;
         out.push(255);
         out.extend(f.to_be_bytes());
+    }
+}
+
+/// Exact byte length written by [`encode_num_cs`].
+pub(crate) fn num_cs_encoded_len(v: f64) -> usize {
+    if in_int_range(v) {
+        int_encoded_len(to_int(v))
+    } else {
+        5
     }
 }
 
@@ -602,6 +629,14 @@ pub(crate) struct Parsed {
 }
 
 impl Parsed {
+    /// Reserves initial `values` capacity from `byte_len` so parsing avoids
+    /// incremental `grow_one` reallocations.
+    pub(crate) fn reserve_for(&mut self, byte_len: usize) {
+        if !self.parsed && self.values.capacity() == 0 && byte_len > 0 {
+            self.values.reserve(byte_len.min(MAX_INITIAL_RESERVE));
+        }
+    }
+
     fn add_op(&mut self, op: u32, end: usize, subr_num: u32) {
         if self.parsed {
             return;
@@ -638,23 +673,32 @@ impl Parsed {
     /// (with an invalid operator). The encoded program is the same.
     pub fn compact(&mut self) {
         let is_call = |t: &Tok| t.op == CALLSUBR || t.op == CALLGSUBR;
-        let mut out: Vec<Tok> = Vec::with_capacity(self.values.len());
-        for t in self.values.drain(..) {
-            match out.last_mut() {
-                Some(j)
-                    if !is_call(j)
-                        && !is_call(&t)
-                        && j.hinting == t.hinting
-                        && j.end == t.start
-                        && t.end.saturating_sub(j.start) <= 255 =>
-                {
-                    j.end = t.end;
-                    j.op = INVALID;
-                }
-                _ => out.push(t),
+        let len = self.values.len();
+        let mut write = 0usize;
+        for read in 0..len {
+            let Some(t) = self.values.get(read).copied() else {
+                break;
+            };
+            if let Some(prev_idx) = write.checked_sub(1)
+                && let Some(j) = self.values.get_mut(prev_idx)
+                && !is_call(j)
+                && !is_call(&t)
+                && j.hinting == t.hinting
+                && j.end == t.start
+                && t.end.saturating_sub(j.start) <= 255
+            {
+                j.end = t.end;
+                j.op = INVALID;
+                continue;
             }
+            if write != read
+                && let Some(dst) = self.values.get_mut(write)
+            {
+                *dst = t;
+            }
+            write = write.saturating_add(1);
         }
-        self.values = out;
+        self.values.truncate(write);
     }
 
     /// `at_end`: whether token `pos` is the last before `return`.
@@ -664,20 +708,139 @@ impl Parsed {
     }
 }
 
+/// Subroutine indices below the INDEX count are dense in a `BitSet`. Outlying
+/// references go into `extra` so malformed inputs keep their exact behavior.
+/// A zero limit uses only `extra`.
+pub(crate) struct SubrClosure {
+    pub(crate) limit: usize,
+    pub(crate) marked: BitSet,
+    pub(crate) extra: BTreeSet<u32>,
+}
+
+impl SubrClosure {
+    pub(crate) fn new(limit: usize) -> Self {
+        Self {
+            limit,
+            marked: BitSet::new(),
+            extra: BTreeSet::new(),
+        }
+    }
+
+    pub(crate) fn insert(&mut self, subr: u32) -> bool {
+        if (subr as usize) < self.limit {
+            if self.marked.capacity() == 0 {
+                self.marked.reserve_bits(self.limit);
+            }
+            self.marked.insert(subr)
+        } else {
+            self.extra.insert(subr)
+        }
+    }
+
+    pub(crate) fn iter(&self) -> impl Iterator<Item = u32> + '_ {
+        self.marked.iter().chain(self.extra.iter().copied())
+    }
+}
+
+/// On-demand subroutine slot storage for unprepared subsetting, avoiding
+/// `Parsed` allocation for uncalled subroutines.
+pub(crate) struct SparseSubrs {
+    len: usize,
+    slots: Vec<u32>,
+    items: Vec<Parsed>,
+}
+
+impl SparseSubrs {
+    pub(crate) fn new(len: usize) -> Self {
+        Self {
+            len,
+            slots: Vec::new(),
+            items: Vec::new(),
+        }
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.len
+    }
+
+    pub(crate) fn get(&self, num: u32) -> Option<&Parsed> {
+        self.slots
+            .get(num as usize)
+            .copied()
+            .filter(|&idx| idx != u32::MAX)
+            .and_then(|idx| self.items.get(idx as usize))
+    }
+
+    pub(crate) fn get_mut(&mut self, num: u32) -> Option<&mut Parsed> {
+        self.slots
+            .get(num as usize)
+            .copied()
+            .filter(|&idx| idx != u32::MAX)
+            .and_then(|idx| self.items.get_mut(idx as usize))
+    }
+
+    pub(crate) fn get_mut_or_insert(&mut self, num: u32) -> Option<&mut Parsed> {
+        let idx_u = num as usize;
+        if idx_u >= self.len {
+            return None;
+        }
+        if self.slots.is_empty() {
+            self.slots = vec![u32::MAX; self.len];
+        }
+        let slot = self.slots.get_mut(idx_u)?;
+        if *slot == u32::MAX {
+            let new_idx = u32::try_from(self.items.len()).ok()?;
+            self.items.push(Parsed::default());
+            *slot = new_idx;
+        }
+        self.items.get_mut(*slot as usize)
+    }
+}
+
+/// Mutable subroutine bank passed into [`Programs`].
+pub(crate) enum SubrMut<'p> {
+    Dense(&'p mut [Parsed]),
+    Sparse(&'p mut SparseSubrs),
+}
+
+impl SubrMut<'_> {
+    fn get_mut(&mut self, num: u32) -> Option<&mut Parsed> {
+        match self {
+            SubrMut::Dense(slice) => slice.get_mut(num as usize),
+            SubrMut::Sparse(sparse) => sparse.get_mut(num),
+        }
+    }
+
+    fn get_mut_or_insert(&mut self, num: u32) -> Option<&mut Parsed> {
+        match self {
+            SubrMut::Dense(slice) => slice.get_mut(num as usize),
+            SubrMut::Sparse(sparse) => sparse.get_mut_or_insert(num),
+        }
+    }
+}
+
 /// The parsed charstrings and subroutines of one Font DICT's view: the
 /// program a context names.
 pub(crate) struct Programs<'p> {
     pub charstring: &'p mut Parsed,
-    pub gsubrs: &'p mut [Parsed],
-    pub lsubrs: &'p mut [Parsed],
+    pub gsubrs: SubrMut<'p>,
+    pub lsubrs: SubrMut<'p>,
 }
 
 impl Programs<'_> {
     pub fn get(&mut self, kind: Kind, num: u32) -> Option<&mut Parsed> {
         match kind {
             Kind::CharString => Some(&mut *self.charstring),
-            Kind::Global => self.gsubrs.get_mut(num as usize),
-            Kind::Local => self.lsubrs.get_mut(num as usize),
+            Kind::Global => self.gsubrs.get_mut(num),
+            Kind::Local => self.lsubrs.get_mut(num),
+        }
+    }
+
+    fn get_or_insert(&mut self, kind: Kind, num: u32) -> Option<&mut Parsed> {
+        match kind {
+            Kind::CharString => Some(&mut *self.charstring),
+            Kind::Global => self.gsubrs.get_mut_or_insert(num),
+            Kind::Local => self.lsubrs.get_mut_or_insert(num),
         }
     }
 }
@@ -686,8 +849,8 @@ impl Programs<'_> {
 /// programs it runs and collects the subroutine closures.
 pub(crate) struct SubrSubset<'p, 'c> {
     pub programs: Programs<'p>,
-    pub global_closure: &'c mut alloc::collections::BTreeSet<u32>,
-    pub local_closure: &'c mut alloc::collections::BTreeSet<u32>,
+    pub global_closure: Option<&'c mut SubrClosure>,
+    pub local_closure: Option<&'c mut SubrClosure>,
     /// The program being parsed (`current_parsed_str`).
     pub current: (Kind, u32),
 }
@@ -701,13 +864,21 @@ impl SubrSubset<'_, '_> {
     /// `set_current_str`.
     fn set_current(&mut self, env: &mut Env<'_>, calling: bool) {
         let (kind, num) = (env.ctx.kind, env.ctx.subr_num);
-        let Some(p) = self.programs.get(kind, num) else {
+        let p = if calling {
+            self.programs.get_or_insert(kind, num)
+        } else {
+            self.programs.get(kind, num)
+        };
+        let Some(p) = p else {
             env.set_error();
             return;
         };
         if calling && !p.parsed && !p.values.is_empty() {
             env.set_error();
         } else {
+            if calling && !p.parsed {
+                p.reserve_for(env.ctx.bytes.len());
+            }
             self.current = (kind, num);
         }
     }
@@ -727,9 +898,11 @@ impl SubrSubset<'_, '_> {
             p.add_call_op(op, end, num);
         }
         if kind == Kind::Local {
-            self.local_closure.insert(num);
-        } else {
-            self.global_closure.insert(num);
+            if let Some(c) = self.local_closure.as_deref_mut() {
+                c.insert(num);
+            }
+        } else if let Some(c) = self.global_closure.as_deref_mut() {
+            c.insert(num);
         }
         self.set_current(env, true);
     }
@@ -782,6 +955,130 @@ impl<'a> Ops<'a> for SubrSubset<'_, '_> {
                 if let Some(p) = self.current() {
                     p.add_op(op, end, 0);
                 }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(
+        clippy::unwrap_used,
+        clippy::indexing_slicing,
+        clippy::arithmetic_side_effects
+    )]
+
+    use super::*;
+    use alloc::vec;
+
+    fn tok(op: u32, start: usize, end: usize, hinting: bool, subr_num: u32) -> Tok {
+        Tok {
+            op,
+            start,
+            end,
+            hinting,
+            subr_num,
+        }
+    }
+
+    fn compact_reference(values: &[Tok]) -> Vec<Tok> {
+        let is_call = |t: &Tok| t.op == CALLSUBR || t.op == CALLGSUBR;
+        let mut out: Vec<Tok> = Vec::with_capacity(values.len());
+        for &t in values {
+            match out.last_mut() {
+                Some(j)
+                    if !is_call(j)
+                        && !is_call(&t)
+                        && j.hinting == t.hinting
+                        && j.end == t.start
+                        && t.end.saturating_sub(j.start) <= 255 =>
+                {
+                    j.end = t.end;
+                    j.op = INVALID;
+                }
+                _ => out.push(t),
+            }
+        }
+        out
+    }
+
+    fn assert_toks_eq(actual: &[Tok], expected: &[Tok]) {
+        assert_eq!(actual.len(), expected.len());
+        for (a, e) in actual.iter().zip(expected) {
+            assert_eq!(
+                (a.op, a.start, a.end, a.hinting, a.subr_num),
+                (e.op, e.start, e.end, e.hinting, e.subr_num)
+            );
+        }
+    }
+
+    #[test]
+    fn adr0249_i2_parsed_compact_in_place_matches_and_zero_alloc() {
+        let cases: Vec<Vec<Tok>> = vec![
+            // Empty.
+            vec![],
+            // Single token.
+            vec![tok(ENDCHAR, 0, 1, false, 0)],
+            // All non-calls within 255 bytes -> compacted into 1 token (tail dropped).
+            vec![
+                tok(139, 0, 1, false, 0),
+                tok(140, 1, 2, false, 0),
+                tok(RMOVETO, 2, 3, false, 0),
+                tok(ENDCHAR, 3, 4, false, 0),
+            ],
+            // Head call followed by mergeable tail.
+            vec![
+                tok(CALLSUBR, 0, 2, false, 3),
+                tok(139, 2, 3, false, 0),
+                tok(140, 3, 4, false, 0),
+                tok(ENDCHAR, 4, 5, false, 0),
+            ],
+            // Mergeable head followed by trailing call.
+            vec![
+                tok(139, 0, 1, false, 0),
+                tok(140, 1, 2, false, 0),
+                tok(CALLGSUBR, 2, 4, false, 7),
+            ],
+            // Alternating calls and non-calls.
+            vec![
+                tok(139, 0, 1, false, 0),
+                tok(CALLSUBR, 1, 3, false, 1),
+                tok(140, 3, 4, false, 0),
+                tok(CALLGSUBR, 4, 6, false, 2),
+                tok(ENDCHAR, 6, 7, false, 0),
+            ],
+            // Alternating hinting flags and all-hint runs.
+            vec![
+                tok(139, 0, 1, true, 0),
+                tok(140, 1, 2, true, 0),
+                tok(HSTEM, 2, 3, true, 0),
+                tok(141, 3, 4, false, 0),
+                tok(142, 4, 5, false, 0),
+                tok(HINTMASK, 5, 7, true, 0),
+                tok(ENDCHAR, 7, 8, false, 0),
+            ],
+            // Exact 255-byte merge boundary vs 256-byte split, plus a non-contiguous gap.
+            vec![
+                tok(139, 0, 100, false, 0),
+                tok(140, 100, 255, false, 0),
+                tok(141, 255, 256, false, 0),
+                tok(142, 256, 300, false, 0),
+                tok(143, 305, 310, false, 0),
+            ],
+        ];
+        for values in cases {
+            let expected = compact_reference(&values);
+            let mut p = Parsed {
+                values,
+                ..Parsed::default()
+            };
+            let before_ptr = p.values.as_ptr();
+            let before_cap = p.values.capacity();
+            p.compact();
+            assert_toks_eq(&p.values, &expected);
+            if before_cap > 0 {
+                assert_eq!(p.values.as_ptr(), before_ptr, "compact reallocated Vec");
+                assert_eq!(p.values.capacity(), before_cap);
             }
         }
     }
