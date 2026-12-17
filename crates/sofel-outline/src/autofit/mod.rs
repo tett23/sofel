@@ -1088,8 +1088,8 @@ pub(super) fn load(
     }
     // ftobjs.c never invokes the automatic hinter for a tricky face,
     // even with FT_LOAD_FORCE_AUTOHINT. The native driver loads it.
-    // Outlines::new judged it once for glyf fonts (ADR 0166).
-    if outlines.tricky {
+    // Judged lazily once per glyf Outlines (ADR 0166, ADR 0240).
+    if outlines.is_glyf_tricky() {
         return outlines.load_truetype_v40(glyph, ppem, target, scratch);
     }
     if !matches!(outlines.format, Format::Glyf | Format::Cff(_)) {
