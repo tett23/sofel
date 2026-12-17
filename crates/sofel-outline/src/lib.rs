@@ -2306,7 +2306,10 @@ impl ContourPoint for Point {
 impl ContourPoint for gvar::Point<i32> {
     #[inline]
     fn pt(&self) -> Point {
-        Point { x: self.x, y: self.y }
+        Point {
+            x: self.x,
+            y: self.y,
+        }
     }
 }
 

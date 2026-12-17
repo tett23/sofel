@@ -1988,24 +1988,88 @@ fn adr0254_i1_i2_gvar_zero_alloc_matches_reference() {
     prep_loc.prepare(&font);
 
     let base_ft = [
-        Point { x: 0, y: 0, end: false },
-        Point { x: 100 << 16, y: 0, end: false },
-        Point { x: 100 << 16, y: 100 << 16, end: true },
-        Point { x: 200 << 16, y: 200 << 16, end: false },
-        Point { x: 300 << 16, y: 200 << 16, end: false },
-        Point { x: 300 << 16, y: 300 << 16, end: true },
-        Point { x: 0, y: 0, end: false },
-        Point { x: 500 << 16, y: 0, end: false },
+        Point {
+            x: 0,
+            y: 0,
+            end: false,
+        },
+        Point {
+            x: 100 << 16,
+            y: 0,
+            end: false,
+        },
+        Point {
+            x: 100 << 16,
+            y: 100 << 16,
+            end: true,
+        },
+        Point {
+            x: 200 << 16,
+            y: 200 << 16,
+            end: false,
+        },
+        Point {
+            x: 300 << 16,
+            y: 200 << 16,
+            end: false,
+        },
+        Point {
+            x: 300 << 16,
+            y: 300 << 16,
+            end: true,
+        },
+        Point {
+            x: 0,
+            y: 0,
+            end: false,
+        },
+        Point {
+            x: 500 << 16,
+            y: 0,
+            end: false,
+        },
     ];
     let base_hb = [
-        Point { x: 0.0, y: 0.0, end: false },
-        Point { x: 100.0, y: 0.0, end: false },
-        Point { x: 100.0, y: 100.0, end: true },
-        Point { x: 200.0, y: 200.0, end: false },
-        Point { x: 300.0, y: 200.0, end: false },
-        Point { x: 300.0, y: 300.0, end: true },
-        Point { x: 0.0, y: 0.0, end: false },
-        Point { x: 500.0, y: 0.0, end: false },
+        Point {
+            x: 0.0,
+            y: 0.0,
+            end: false,
+        },
+        Point {
+            x: 100.0,
+            y: 0.0,
+            end: false,
+        },
+        Point {
+            x: 100.0,
+            y: 100.0,
+            end: true,
+        },
+        Point {
+            x: 200.0,
+            y: 200.0,
+            end: false,
+        },
+        Point {
+            x: 300.0,
+            y: 200.0,
+            end: false,
+        },
+        Point {
+            x: 300.0,
+            y: 300.0,
+            end: true,
+        },
+        Point {
+            x: 0.0,
+            y: 0.0,
+            end: false,
+        },
+        Point {
+            x: 500.0,
+            y: 0.0,
+            end: false,
+        },
     ];
 
     let mut ft_scratch = FtScratch::default();
@@ -2019,8 +2083,13 @@ fn adr0254_i1_i2_gvar_zero_alloc_matches_reference() {
     let mut expected_hb = base_hb;
     let mut budget = 10_000;
     assert_eq!(
-        font.instance(&raw_loc)
-            .apply_gvar_hb(0, &mut expected_hb, &mut HbScratch::default(), false, &mut budget),
+        font.instance(&raw_loc).apply_gvar_hb(
+            0,
+            &mut expected_hb,
+            &mut HbScratch::default(),
+            false,
+            &mut budget
+        ),
         Ok(true)
     );
     for _ in 0..4 {
@@ -2113,7 +2182,9 @@ fn adr0254_i1_i2_var_tables_and_active_cols_advance_parity() {
         let gid = GlyphId(g);
         let a_raw = font.instance(&raw_loc).advance(gid);
         let a_prep = font.instance(&prep_loc).advance(gid);
-        let a_scratch = font.instance(&prep_loc).advance_with_scratch(gid, &mut scratch);
+        let a_scratch = font
+            .instance(&prep_loc)
+            .advance_with_scratch(gid, &mut scratch);
         let a_foreign = font.instance(&foreign_loc).advance(gid);
         assert_eq!(a_raw, a_prep);
         assert_eq!(a_raw, a_scratch);
@@ -2121,7 +2192,8 @@ fn adr0254_i1_i2_var_tables_and_active_cols_advance_parity() {
 
         assert_eq!(
             font.instance(&raw_loc).ft_h_advance(gid),
-            font.instance(&prep_loc).ft_h_advance_with_scratch(gid, &mut ft_scratch)
+            font.instance(&prep_loc)
+                .ft_h_advance_with_scratch(gid, &mut ft_scratch)
         );
     }
 }

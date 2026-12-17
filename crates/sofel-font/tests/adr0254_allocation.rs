@@ -77,8 +77,12 @@ fn count_allocs<T>(f: impl FnOnce() -> T) -> (T, usize, usize) {
     let before_events = ALLOC_EVENTS.load(Ordering::SeqCst);
     let before_bytes = ALLOC_BYTES.load(Ordering::SeqCst);
     let out = f();
-    let events = ALLOC_EVENTS.load(Ordering::SeqCst).saturating_sub(before_events);
-    let bytes = ALLOC_BYTES.load(Ordering::SeqCst).saturating_sub(before_bytes);
+    let events = ALLOC_EVENTS
+        .load(Ordering::SeqCst)
+        .saturating_sub(before_events);
+    let bytes = ALLOC_BYTES
+        .load(Ordering::SeqCst)
+        .saturating_sub(before_bytes);
     (out, events, bytes)
 }
 
@@ -175,7 +179,11 @@ fn adr0254_i2_a2_warm_gvar_and_hvar_advance_allocate_zero() {
         }],
     );
     loc.prepare(&font);
-    assert!(!loc.ft_coords().iter().all(|c| c.0 == 0), "ft_coords all zero: {:?}", loc.ft_coords());
+    assert!(
+        !loc.ft_coords().iter().all(|c| c.0 == 0),
+        "ft_coords all zero: {:?}",
+        loc.ft_coords()
+    );
     let gv = sofel_font::read::gvar::Gvar::new(
         font.table(Tag::new(b"gvar")).unwrap(),
         Tag::new(b"gvar"),
@@ -185,24 +193,88 @@ fn adr0254_i2_a2_warm_gvar_and_hvar_advance_allocate_zero() {
     let inst = font.instance(&loc);
 
     let template_ft = [
-        Point { x: 0, y: 0, end: false },
-        Point { x: 100 << 16, y: 0, end: false },
-        Point { x: 100 << 16, y: 100 << 16, end: true },
-        Point { x: 200 << 16, y: 200 << 16, end: false },
-        Point { x: 300 << 16, y: 200 << 16, end: false },
-        Point { x: 300 << 16, y: 300 << 16, end: true },
-        Point { x: 0, y: 0, end: false },
-        Point { x: 500 << 16, y: 0, end: false },
+        Point {
+            x: 0,
+            y: 0,
+            end: false,
+        },
+        Point {
+            x: 100 << 16,
+            y: 0,
+            end: false,
+        },
+        Point {
+            x: 100 << 16,
+            y: 100 << 16,
+            end: true,
+        },
+        Point {
+            x: 200 << 16,
+            y: 200 << 16,
+            end: false,
+        },
+        Point {
+            x: 300 << 16,
+            y: 200 << 16,
+            end: false,
+        },
+        Point {
+            x: 300 << 16,
+            y: 300 << 16,
+            end: true,
+        },
+        Point {
+            x: 0,
+            y: 0,
+            end: false,
+        },
+        Point {
+            x: 500 << 16,
+            y: 0,
+            end: false,
+        },
     ];
     let template_hb = [
-        Point { x: 0.0, y: 0.0, end: false },
-        Point { x: 100.0, y: 0.0, end: false },
-        Point { x: 100.0, y: 100.0, end: true },
-        Point { x: 200.0, y: 200.0, end: false },
-        Point { x: 300.0, y: 200.0, end: false },
-        Point { x: 300.0, y: 300.0, end: true },
-        Point { x: 0.0, y: 0.0, end: false },
-        Point { x: 500.0, y: 0.0, end: false },
+        Point {
+            x: 0.0,
+            y: 0.0,
+            end: false,
+        },
+        Point {
+            x: 100.0,
+            y: 0.0,
+            end: false,
+        },
+        Point {
+            x: 100.0,
+            y: 100.0,
+            end: true,
+        },
+        Point {
+            x: 200.0,
+            y: 200.0,
+            end: false,
+        },
+        Point {
+            x: 300.0,
+            y: 200.0,
+            end: false,
+        },
+        Point {
+            x: 300.0,
+            y: 300.0,
+            end: true,
+        },
+        Point {
+            x: 0.0,
+            y: 0.0,
+            end: false,
+        },
+        Point {
+            x: 500.0,
+            y: 0.0,
+            end: false,
+        },
     ];
 
     let mut ft_scratch = FtScratch::default();
@@ -210,7 +282,10 @@ fn adr0254_i2_a2_warm_gvar_and_hvar_advance_allocate_zero() {
 
     // Warm up scratch buffers.
     let mut ft_pts = template_ft;
-    assert_eq!(inst.apply_gvar_ft(0, &mut ft_pts, &mut ft_scratch), Ok(true));
+    assert_eq!(
+        inst.apply_gvar_ft(0, &mut ft_pts, &mut ft_scratch),
+        Ok(true)
+    );
     let mut hb_pts = template_hb;
     let mut budget = 10_000;
     assert_eq!(

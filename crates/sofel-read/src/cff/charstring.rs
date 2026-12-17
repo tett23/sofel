@@ -931,7 +931,8 @@ impl<P: PathSink + ?Sized, R: Recorder, const S: usize, const N: usize> Run<'_, 
         }
         if R::RECORDING {
             let map_id = self.current_map_id();
-            self.recorder.record_op(RecordedPathOp::MoveTo { x, y, map_id });
+            self.recorder
+                .record_op(RecordedPathOp::MoveTo { x, y, map_id });
         }
         Ok(())
     }
@@ -1011,7 +1012,8 @@ impl<P: PathSink + ?Sized, R: Recorder, const S: usize, const N: usize> Run<'_, 
         self.work.path.current = (x, y);
         if R::RECORDING && !self.work.path.closing {
             let map_id = self.current_map_id();
-            self.recorder.record_op(RecordedPathOp::LineTo { x, y, map_id });
+            self.recorder
+                .record_op(RecordedPathOp::LineTo { x, y, map_id });
         }
         Ok(())
     }
@@ -1358,14 +1360,7 @@ pub fn decode<P: PathSink + ?Sized>(
     let mut hints = HintState::<0>::default();
     let mut maps = Maps::<0>::new(ctx.scale);
     run_decode(
-        charstring,
-        ctx,
-        None,
-        work,
-        &mut hints,
-        &mut maps,
-        sink,
-        NoRecorder,
+        charstring, ctx, None, work, &mut hints, &mut maps, sink, NoRecorder,
     )
 }
 

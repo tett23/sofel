@@ -632,12 +632,8 @@ fn draw_cff_with_subfont<P: Pen, const COMPUTE_CBOX: bool>(
         .ft_element(glyph.0)
         .ok_or(OutlineError::InvalidGlyphIndex)?;
     let ctx = cff_context(cff, &sub, blend);
-    let mut sink = DirectCffPenSink::<P, COMPUTE_CBOX>::new(
-        pen,
-        m,
-        (x_scale, y_scale),
-        scaled || force,
-    );
+    let mut sink =
+        DirectCffPenSink::<P, COMPUTE_CBOX>::new(pen, m, (x_scale, y_scale), scaled || force);
     let decoded = charstring::decode(data, &ctx, &mut s.cff, &mut sink);
     let limit = sink.limit;
     let (Ok(decoded), None) = (decoded, limit) else {

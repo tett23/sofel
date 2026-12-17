@@ -1872,8 +1872,7 @@ impl<'font, 'data, 'loc, 'source> Instance<'font, 'data, 'loc, 'source> {
         );
         let advance = if self.location.hb_nonzero {
             if let Some(vvar) = self.font.var_tables.vvar.as_ref() {
-                if let (Some((outer, inner)), Some(store)) =
-                    (vvar.advance_index(glyph), vvar.store)
+                if let (Some((outer, inner)), Some(store)) = (vvar.advance_index(glyph), vvar.store)
                 {
                     let delta = self.item_delta_prepared_cached::<HbF32>(
                         StoreKind::Vvar,
@@ -2763,7 +2762,15 @@ impl<'font, 'data, 'loc, 'source> Instance<'font, 'data, 'loc, 'source> {
         let prepared = store
             .item_data(outer)
             .and_then(|d| PreparedItemData::from_data(&d));
-        self.item_delta_prepared_cached::<A>(kind, table_bytes, store, prepared, outer, inner, cache)
+        self.item_delta_prepared_cached::<A>(
+            kind,
+            table_bytes,
+            store,
+            prepared,
+            outer,
+            inner,
+            cache,
+        )
     }
 
     #[allow(clippy::too_many_arguments)]

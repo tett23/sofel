@@ -1221,7 +1221,12 @@ impl<'a> CffAccel<'a> {
     /// Pre-resolve all subfonts and `FDSelect` for `cff` at `instance`'s location.
     pub fn new_with_instance(cff: Cff<'a>, instance: crate::var::Instance<'_, 'a, '_, '_>) -> Self {
         let blend = instance.ft_blend_weights(&cff);
-        let ft_coords: Vec<i32> = instance.location().ft_coords().iter().map(|c| c.0).collect();
+        let ft_coords: Vec<i32> = instance
+            .location()
+            .ft_coords()
+            .iter()
+            .map(|c| c.0)
+            .collect();
         Self::new_with_blend(cff, &blend, &ft_coords)
     }
 

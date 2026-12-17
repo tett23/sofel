@@ -563,9 +563,7 @@ fn apply_hb_deltas(
         if point_index < start {
             continue;
         }
-        let point = pending
-            .get_mut(point_index)
-            .ok_or(GvarError::InvalidData)?;
+        let point = pending.get_mut(point_index).ok_or(GvarError::InvalidData)?;
         point.x += f32::from(dx) * scalar;
         point.y += f32::from(dy) * scalar;
         if mark_explicit {

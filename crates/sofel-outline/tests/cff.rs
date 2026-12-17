@@ -408,16 +408,32 @@ fn adr0254_i4_cff_accel_cid_and_cff2_location_switch() {
     let mut g1 = Vec::new();
     let mut g2 = Vec::new();
     cid_outlines
-        .draw(GlyphId(1), Scale::Unscaled, &mut scratch, &mut FnPen(|c| g1.push(c)))
+        .draw(
+            GlyphId(1),
+            Scale::Unscaled,
+            &mut scratch,
+            &mut FnPen(|c| g1.push(c)),
+        )
         .unwrap();
     cid_outlines
-        .draw(GlyphId(2), Scale::Unscaled, &mut scratch, &mut FnPen(|c| g2.push(c)))
+        .draw(
+            GlyphId(2),
+            Scale::Unscaled,
+            &mut scratch,
+            &mut FnPen(|c| g2.push(c)),
+        )
         .unwrap();
     assert_ne!(g1, g2, "FD 0 and FD 1 have distinct FontMatrix scales");
     let mut g2_load = Vec::new();
-    cid_outlines.load(GlyphId(2), Scale::Unscaled, &mut scratch).unwrap();
+    cid_outlines
+        .load(GlyphId(2), Scale::Unscaled, &mut scratch)
+        .unwrap();
     scratch
-        .decompose(sofel_geom::Point::default(), 1, &mut FnPen(|c| g2_load.push(c)))
+        .decompose(
+            sofel_geom::Point::default(),
+            1,
+            &mut FnPen(|c| g2_load.push(c)),
+        )
         .unwrap();
     assert_eq!(g2, g2_load);
 
@@ -442,7 +458,16 @@ fn adr0254_i4_cff_accel_cid_and_cff2_location_switch() {
         charstrings: vec![
             Vec::new(),
             charstring(&[
-                I(0), I(0), Op(21), I(100), I(80), I(1), Op(16), Op(6), I(100), Op(7),
+                I(0),
+                I(0),
+                Op(21),
+                I(100),
+                I(80),
+                I(1),
+                Op(16),
+                Op(6),
+                I(100),
+                Op(7),
             ]),
         ],
         fds: vec![(Vec::new(), Vec::new())],
@@ -458,10 +483,20 @@ fn adr0254_i4_cff_accel_cid_and_cff2_location_switch() {
     let mut cmds_def = Vec::new();
     let mut cmds_bold = Vec::new();
     o_def
-        .draw(GlyphId(1), Scale::Unscaled, &mut scratch, &mut FnPen(|c| cmds_def.push(c)))
+        .draw(
+            GlyphId(1),
+            Scale::Unscaled,
+            &mut scratch,
+            &mut FnPen(|c| cmds_def.push(c)),
+        )
         .unwrap();
     o_bold
-        .draw(GlyphId(1), Scale::Unscaled, &mut scratch, &mut FnPen(|c| cmds_bold.push(c)))
+        .draw(
+            GlyphId(1),
+            Scale::Unscaled,
+            &mut scratch,
+            &mut FnPen(|c| cmds_bold.push(c)),
+        )
         .unwrap();
     assert_ne!(cmds_def, cmds_bold);
     let o_bold_fresh = Outlines::new(cff2_font.instance(&loc_bold));
@@ -481,21 +516,36 @@ fn adr0254_i4_cff_accel_cid_and_cff2_location_switch() {
 fn adr0254_i2_i5_darkening_tape_single_pass_reverse_winding() {
     use sofel_font::Cff;
     use sofel_font::read::cff::charstring::{
-        self, Context, DarkeningRecorder, HintMapSnapshot, HintWork, PathSink, RecordedPathOp,
-        Work,
+        self, Context, DarkeningRecorder, HintMapSnapshot, HintWork, PathSink, RecordedPathOp, Work,
     };
     use sofel_font::read::cff::{Hinting, Version};
 
     // Clockwise contour (negative winding_momentum) with hstem + hintmask + cubic.
     let cw = charstring(&[
-        I(0), I(20), Op(1), // hstem
-        I(480), I(20), Op(1), // hstem
-        Op(19), Cs::Raw(vec![0x80]), // hintmask
-        I(0), I(0), Op(21), // rmoveto
-        I(500), Op(7), // vlineto -> (0, 500)
-        I(500), Op(6), // hlineto -> (500, 500)
-        Op(19), Cs::Raw(vec![0x40]), // hintmask switch mid-contour
-        I(0), I(-200), I(-200), I(-200), I(-300), I(-100), Op(8), // rrcurveto -> (0, 0)
+        I(0),
+        I(20),
+        Op(1), // hstem
+        I(480),
+        I(20),
+        Op(1), // hstem
+        Op(19),
+        Cs::Raw(vec![0x80]), // hintmask
+        I(0),
+        I(0),
+        Op(21), // rmoveto
+        I(500),
+        Op(7), // vlineto -> (0, 500)
+        I(500),
+        Op(6), // hlineto -> (500, 500)
+        Op(19),
+        Cs::Raw(vec![0x40]), // hintmask switch mid-contour
+        I(0),
+        I(-200),
+        I(-200),
+        I(-200),
+        I(-300),
+        I(-100),
+        Op(8), // rrcurveto -> (0, 0)
         Op(14),
     ]);
     let spec = Cff1Spec::new(vec![charstring(&[Op(14)]), cw]);
@@ -567,8 +617,15 @@ fn adr0254_i2_i5_darkening_tape_single_pass_reverse_winding() {
     let mut hint_work = HintWork::default();
     let mut ref_sink = LogSink::default();
     let reversed = h.with_reverse_winding();
-    charstring::decode_hinted(cs, &ctx, &reversed, &mut work, &mut hint_work, &mut ref_sink)
-        .unwrap();
+    charstring::decode_hinted(
+        cs,
+        &ctx,
+        &reversed,
+        &mut work,
+        &mut hint_work,
+        &mut ref_sink,
+    )
+    .unwrap();
 
     let mut first_sink = LogSink::default();
     let mut tape = Tape::default();

@@ -426,8 +426,8 @@ impl<'a> TupleVariations<'a> {
             };
             let embedded = index & 0x8000 != 0;
             let has_inter = index & 0x4000 != 0;
-            let extra = usize::from(embedded)
-                .saturating_add(2usize.saturating_mul(usize::from(has_inter)));
+            let extra =
+                usize::from(embedded).saturating_add(2usize.saturating_mul(usize::from(has_inter)));
             let Some(next_header) = header
                 .checked_add(4)
                 .and_then(|h| h.checked_add(extra.checked_mul(tuple_len)?))
@@ -488,11 +488,9 @@ impl<'a> TupleVariations<'a> {
                     self.remaining = 0;
                     return Some(Err(()));
                 };
-                let Some(end) = be::slice_at(
-                    self.glyph.bytes,
-                    mid.saturating_add(tuple_len),
-                    tuple_len,
-                ) else {
+                let Some(end) =
+                    be::slice_at(self.glyph.bytes, mid.saturating_add(tuple_len), tuple_len)
+                else {
                     self.remaining = 0;
                     return Some(Err(()));
                 };

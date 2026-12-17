@@ -1166,7 +1166,11 @@ fn adr0254_i3_one_pass_streaming_draw_matches_load_decompose() {
         &[
             Vec::new(),
             simple_glyph(&[&[Pt::On(50, 50)]], false, &[]),
-            simple_glyph(&[&[Pt::Off(0, 0), Pt::Off(100, 100), Pt::Off(200, 0)]], true, &[]),
+            simple_glyph(
+                &[&[Pt::Off(0, 0), Pt::Off(100, 100), Pt::Off(200, 0)]],
+                true,
+                &[],
+            ),
             simple_glyph(
                 &[
                     &[Pt::On(0, 0), Pt::On(100, 0), Pt::On(100, 100)],
@@ -1230,7 +1234,12 @@ fn adr0254_i3_one_pass_streaming_draw_matches_load_decompose() {
         &[
             Vec::new(),
             simple_glyph(
-                &[&[Pt::On(0, 0), Pt::On(100, 0), Pt::On(100, 100), Pt::On(0, 100)]],
+                &[&[
+                    Pt::On(0, 0),
+                    Pt::On(100, 0),
+                    Pt::On(100, 100),
+                    Pt::On(0, 100),
+                ]],
                 false,
                 &[],
             ),
@@ -1252,13 +1261,34 @@ fn adr0254_i3_one_pass_streaming_draw_matches_load_decompose() {
         charstring(&[Op(14)]),
         // 1-point degenerate + valid contour
         charstring(&[
-            I(10), I(10), Op(21), I(0), Op(6), // move(10,10), line(10,10) -> dropped
-            I(50), I(50), Op(21), I(100), Op(6), I(100), Op(7), I(-100), Op(6), Op(14),
+            I(10),
+            I(10),
+            Op(21),
+            I(0),
+            Op(6), // move(10,10), line(10,10) -> dropped
+            I(50),
+            I(50),
+            Op(21),
+            I(100),
+            Op(6),
+            I(100),
+            Op(7),
+            I(-100),
+            Op(6),
+            Op(14),
         ]),
         // closed cubic back to start
         charstring(&[
-            I(0), I(0), Op(21),
-            I(30), I(50), I(70), I(50), I(0), I(-100), Op(8),
+            I(0),
+            I(0),
+            Op(21),
+            I(30),
+            I(50),
+            I(70),
+            I(50),
+            I(0),
+            I(-100),
+            Op(8),
             Op(14),
         ]),
     ]);

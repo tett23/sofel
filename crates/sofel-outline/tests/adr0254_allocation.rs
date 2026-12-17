@@ -17,10 +17,10 @@
 #[allow(dead_code)]
 mod build;
 
-use build::{
-    Buf, Cff1Spec, Cs, Pt, charstring, cff1, glyph_font, glyph_font_with, otto_font, simple_glyph,
-};
 use Cs::{I, Op};
+use build::{
+    Buf, Cff1Spec, Cs, Pt, cff1, charstring, glyph_font, glyph_font_with, otto_font, simple_glyph,
+};
 use sofel_font::Font;
 use sofel_font::read::{GlyphId, Tag};
 use sofel_font::var::{Location, Variation};
@@ -82,8 +82,12 @@ fn count_allocs<T>(f: impl FnOnce() -> T) -> (T, usize, usize) {
     let before_events = ALLOC_EVENTS.load(Ordering::SeqCst);
     let before_bytes = ALLOC_BYTES.load(Ordering::SeqCst);
     let out = f();
-    let events = ALLOC_EVENTS.load(Ordering::SeqCst).saturating_sub(before_events);
-    let bytes = ALLOC_BYTES.load(Ordering::SeqCst).saturating_sub(before_bytes);
+    let events = ALLOC_EVENTS
+        .load(Ordering::SeqCst)
+        .saturating_sub(before_events);
+    let bytes = ALLOC_BYTES
+        .load(Ordering::SeqCst)
+        .saturating_sub(before_bytes);
     (out, events, bytes)
 }
 
@@ -148,7 +152,12 @@ fn adr0254_i2_a2_warm_streaming_draw_and_darkening_tape_allocate_zero() {
         &[
             Vec::new(),
             simple_glyph(
-                &[&[Pt::On(0, 0), Pt::On(100, 0), Pt::On(100, 100), Pt::On(0, 100)]],
+                &[&[
+                    Pt::On(0, 0),
+                    Pt::On(100, 0),
+                    Pt::On(100, 100),
+                    Pt::On(0, 100),
+                ]],
                 false,
                 &[],
             ),
@@ -187,7 +196,7 @@ fn adr0254_i2_a2_warm_streaming_draw_and_darkening_tape_allocate_zero() {
         I(500),
         Op(6), // hlineto (500, 500)
         I(-500),
-        Op(7), // vlineto (500, 0)
+        Op(7),  // vlineto (500, 0)
         Op(14), // endchar
     ]);
     let cff_spec = Cff1Spec::new(vec![charstring(&[Op(14)]), cw_square]);
@@ -201,13 +210,28 @@ fn adr0254_i2_a2_warm_streaming_draw_and_darkening_tape_allocate_zero() {
 
     // Warm up caches and Scratch capacities.
     let _ = glyf_outlines
-        .draw(GlyphId(1), Scale::Unscaled, &mut scratch, &mut FnPen(|_| {}))
+        .draw(
+            GlyphId(1),
+            Scale::Unscaled,
+            &mut scratch,
+            &mut FnPen(|_| {}),
+        )
         .unwrap();
     let _ = var_glyf_outlines
-        .draw(GlyphId(1), Scale::Unscaled, &mut scratch, &mut FnPen(|_| {}))
+        .draw(
+            GlyphId(1),
+            Scale::Unscaled,
+            &mut scratch,
+            &mut FnPen(|_| {}),
+        )
         .unwrap();
     let _ = cff_outlines
-        .draw(GlyphId(1), Scale::Unscaled, &mut scratch, &mut FnPen(|_| {}))
+        .draw(
+            GlyphId(1),
+            Scale::Unscaled,
+            &mut scratch,
+            &mut FnPen(|_| {}),
+        )
         .unwrap();
     let _ = cff_outlines
         .load_with_hint_properties(
@@ -223,7 +247,12 @@ fn adr0254_i2_a2_warm_streaming_draw_and_darkening_tape_allocate_zero() {
     let (_, glyf_events, glyf_bytes_alloc) = count_allocs(|| {
         for _ in 0..8 {
             let _ = glyf_outlines
-                .draw(GlyphId(1), Scale::Unscaled, &mut scratch, &mut FnPen(|_| {}))
+                .draw(
+                    GlyphId(1),
+                    Scale::Unscaled,
+                    &mut scratch,
+                    &mut FnPen(|_| {}),
+                )
                 .unwrap();
         }
     });
@@ -236,7 +265,12 @@ fn adr0254_i2_a2_warm_streaming_draw_and_darkening_tape_allocate_zero() {
     let (_, var_glyf_events, var_glyf_bytes_alloc) = count_allocs(|| {
         for _ in 0..8 {
             let _ = var_glyf_outlines
-                .draw(GlyphId(1), Scale::Unscaled, &mut scratch, &mut FnPen(|_| {}))
+                .draw(
+                    GlyphId(1),
+                    Scale::Unscaled,
+                    &mut scratch,
+                    &mut FnPen(|_| {}),
+                )
                 .unwrap();
         }
     });
@@ -249,7 +283,12 @@ fn adr0254_i2_a2_warm_streaming_draw_and_darkening_tape_allocate_zero() {
     let (_, cff_events, cff_bytes_alloc) = count_allocs(|| {
         for _ in 0..8 {
             let _ = cff_outlines
-                .draw(GlyphId(1), Scale::Unscaled, &mut scratch, &mut FnPen(|_| {}))
+                .draw(
+                    GlyphId(1),
+                    Scale::Unscaled,
+                    &mut scratch,
+                    &mut FnPen(|_| {}),
+                )
                 .unwrap();
         }
     });
