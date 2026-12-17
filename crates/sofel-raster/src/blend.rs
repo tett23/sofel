@@ -70,34 +70,83 @@ fn blend_row(line: &[u8], out: &mut [u8], bgra: [u8; 4]) {
     }
 }
 
-/// Converts premultiplied BGRA rows `pitch` bytes apart into tight straight RGBA bytes,
-/// rounding `(c * 255 + a / 2) / a` (`0` when `a == 0`, clamped at `255`).
-pub fn unpremultiply_bgra_to_rgba(pixels: &[u8], width: u32, rows: u32, pitch: usize) -> Vec<u8> {
+#[allow(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
+const UNPREMUL_RECIP: [u32; 256] = {
+    let mut table = [0u32; 256];
+    let mut a = 1u32;
+    while a < 256 {
+        table[a as usize] = (255u32 * 65536).div_ceil(a);
+        a += 1;
+    }
+    table
+};
+
+/// Converts premultiplied BGRA rows `pitch` bytes apart into tight straight RGBA bytes
+/// inside `out`, reusing `out`'s existing allocation.
+pub fn unpremultiply_bgra_to_rgba_into(
+    pixels: &[u8],
+    width: u32,
+    rows: u32,
+    pitch: usize,
+    out: &mut Vec<u8>,
+) {
     let w = usize_of(width);
     let h = usize_of(rows);
     let row_bytes = w.saturating_mul(4).min(pitch);
-    let max_rows = pixels
-        .len()
-        .checked_div(pitch)
-        .map_or(0, |available| h.min(available));
-    let mut out = Vec::with_capacity(max_rows.saturating_mul(row_bytes));
-    for y in 0..h {
+    let row_pixels = row_bytes / 4;
+    let actual_rows = if h == 0 || row_pixels == 0 {
+        0
+    } else if pitch == 0 {
+        h
+    } else if let Some(rem) = pixels.len().checked_sub(row_bytes) {
+        rem.checked_div(pitch)
+            .map_or(0, |q| h.min(q.saturating_add(1)))
+    } else {
+        0
+    };
+    let total_bytes = actual_rows.saturating_mul(row_pixels).saturating_mul(4);
+    out.clear();
+    if total_bytes == 0 {
+        return;
+    }
+    out.resize(total_bytes, 0);
+    let out_pitch = row_pixels.saturating_mul(4);
+    for (y, dst_row) in out.chunks_exact_mut(out_pitch).enumerate() {
         let start = y.saturating_mul(pitch);
-        let Some(row) = pixels.get(start..start.saturating_add(row_bytes)) else {
+        let Some(src_row) = pixels.get(start..start.saturating_add(out_pitch)) else {
             break;
         };
-        for &[b, g, r, a] in row.as_chunks::<4>().0.iter().take(w) {
-            let un = |c: u8| {
-                let v = u32::from(c)
-                    .saturating_mul(255)
-                    .saturating_add(u32::from(a) / 2)
-                    .checked_div(u32::from(a))
-                    .unwrap_or(0);
-                u8::try_from(v.min(255)).unwrap_or(255)
+        for (dst, &[b, g, r, a]) in dst_row
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(src_row.as_chunks::<4>().0)
+        {
+            *dst = if a == 0 {
+                [0, 0, 0, 0]
+            } else if a == 255 {
+                [r, g, b, 255]
+            } else {
+                let recip = UNPREMUL_RECIP.get(usize::from(a)).copied().unwrap_or(0);
+                #[allow(clippy::cast_possible_truncation)]
+                let un = |c: u8| {
+                    ((u32::from(c)
+                        .wrapping_mul(recip)
+                        .wrapping_add(32768)
+                        >> 16)
+                        .min(255)) as u8
+                };
+                [un(r), un(g), un(b), a]
             };
-            out.extend([un(r), un(g), un(b), a]);
         }
     }
+}
+
+/// Converts premultiplied BGRA rows `pitch` bytes apart into tight straight RGBA bytes,
+/// rounding `(c * 255 + a / 2) / a` (`0` when `a == 0`, clamped at `255`).
+pub fn unpremultiply_bgra_to_rgba(pixels: &[u8], width: u32, rows: u32, pitch: usize) -> Vec<u8> {
+    let mut out = Vec::new();
+    unpremultiply_bgra_to_rgba_into(pixels, width, rows, pitch, &mut out);
     out
 }
 
@@ -329,5 +378,38 @@ mod adr0168_tests {
                 assert_eq!(old, new, "{len} {bgra:?}");
             }
         }
+    }
+
+    #[test]
+    fn adr0253_i5_unpremultiply_fixed_point_matches_division() {
+        let mut bgra = Vec::with_capacity(256 * 256 * 4);
+        let mut expected = Vec::with_capacity(256 * 256 * 4);
+        for a in 0..=255u8 {
+            for c in 0..=255u8 {
+                let g = c.wrapping_mul(3);
+                let b = c ^ 0x55;
+                bgra.extend_from_slice(&[b, g, c, a]);
+                let div = |v: u8| {
+                    let out = u32::from(v)
+                        .saturating_mul(255)
+                        .saturating_add(u32::from(a) / 2)
+                        .checked_div(u32::from(a))
+                        .unwrap_or(0);
+                    u8::try_from(out.min(255)).unwrap_or(255)
+                };
+                expected.extend_from_slice(&[div(c), div(g), div(b), a]);
+            }
+        }
+        let mut actual = Vec::new();
+        unpremultiply_bgra_to_rgba_into(&bgra, 256, 256, 256 * 4, &mut actual);
+        assert_eq!(actual, expected);
+
+        // Also test empty, unaligned pitch, and smaller width reuse.
+        unpremultiply_bgra_to_rgba_into(&[], 0, 0, 0, &mut actual);
+        assert!(actual.is_empty());
+
+        let padded: Vec<u8> = (0..3).flat_map(|y| [10, 20, 30, 128, 99, 99, 99, 99 + y]).collect();
+        unpremultiply_bgra_to_rgba_into(&padded, 1, 3, 8, &mut actual);
+        assert_eq!(actual, unpremultiply_bgra_to_rgba(&padded, 1, 3, 8));
     }
 }

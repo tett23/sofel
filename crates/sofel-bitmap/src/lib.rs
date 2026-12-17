@@ -719,6 +719,239 @@ fn hb_cbdt<'a>(font: &Font<'a>) -> Option<(Cblc<'a>, Cbdt<'a>)> {
     Some((loc, data))
 }
 
+/// Pre-parsed `CBLC` + `CBDT` table views borrowed from a [`Font`].
+#[derive(Clone, Copy, Debug)]
+pub struct CbdtTable<'a> {
+    cblc: Cblc<'a>,
+    cbdt: Cbdt<'a>,
+    largest_strike: Option<BitmapSize>,
+}
+
+/// Pre-parsed `sbix` table view borrowed from a [`Font`].
+#[derive(Clone, Copy, Debug)]
+pub struct SbixTable<'a> {
+    sbix: Sbix<'a>,
+    largest_strike: Option<usize>,
+}
+
+fn cbdt_png_slice(format: u16, image: &[u8]) -> Option<&[u8]> {
+    let header: usize = match format {
+        17 => 5,
+        18 => 8,
+        19 => 0,
+        _ => return None,
+    };
+    let len = u32::from_be_bytes(*image.get(header..)?.first_chunk::<4>()?);
+    let rest = image.get(header.saturating_add(4)..)?;
+    let data = rest.get(..usize::try_from(len).ok()?.min(rest.len()))?;
+    (!data.is_empty()).then_some(data)
+}
+
+fn scale_cbdt_extents(
+    pixel_extents: GlyphExtents,
+    strike: &BitmapSize,
+    hb_upem: u16,
+    scale: &HbScale,
+) -> GlyphExtents {
+    let e = scale.scale_glyph_extents(pixel_extents);
+    let upem = i32_to_f32(i32::from(hb_upem));
+    let (xs, ys) = (
+        upem / f32::from(strike.ppem_x),
+        upem / f32::from(strike.ppem_y),
+    );
+    GlyphExtents {
+        x_bearing: hb_round(i32_to_f32(e.x_bearing) * xs),
+        y_bearing: hb_round(i32_to_f32(e.y_bearing) * ys),
+        width: hb_round(i32_to_f32(e.width) * xs),
+        height: hb_round(i32_to_f32(e.height) * ys),
+    }
+}
+
+fn scale_sbix_extents(
+    pixel_extents: GlyphExtents,
+    strike_ppem: u16,
+    hb_upem: u16,
+    scale: &HbScale,
+) -> GlyphExtents {
+    let f = i32_to_f32(i32::from(hb_upem)) / f32::from(strike_ppem);
+    let e = GlyphExtents {
+        x_bearing: hb_round(i32_to_f32(pixel_extents.x_bearing) * f),
+        y_bearing: hb_round(i32_to_f32(pixel_extents.y_bearing) * f),
+        width: hb_round(i32_to_f32(pixel_extents.width) * f),
+        height: hb_round(i32_to_f32(pixel_extents.height) * f),
+    };
+    scale.scale_glyph_extents(e)
+}
+
+impl<'a> CbdtTable<'a> {
+    /// Parses `CBLC` and `CBDT` (versions 2 or 3) from `font`.
+    pub fn parse(font: &Font<'a>) -> Option<Self> {
+        hb_cbdt(font).map(|(cblc, cbdt)| Self {
+            largest_strike: hb_cbdt_strike(&cblc, 0),
+            cblc,
+            cbdt,
+        })
+    }
+
+    fn image(&self, glyph: u32, ppem: u16) -> Option<(u16, &'a [u8], BitmapSize)> {
+        let s = if ppem == 0 {
+            self.largest_strike?
+        } else {
+            hb_cbdt_strike(&self.cblc, ppem)?
+        };
+        if s.ppem_x == 0 || s.ppem_y == 0 || glyph > 0xFFFF {
+            return None;
+        }
+        let r = find_record(&self.cblc, &s, glyph)?;
+        let (index_format, _, _) = self.cblc.index_header(&r)?;
+        if !matches!(index_format, 1 | 3) {
+            return None;
+        }
+        let loc = self.cblc.locate(&r, glyph)?;
+        let image = self.cbdt.image(loc.offset, loc.length)?;
+        Some((loc.image_format, image, s))
+    }
+
+    /// HarfBuzz's CBDT glyph box at `scale`.
+    pub fn extents(
+        &self,
+        glyph: u32,
+        ppem: u16,
+        hb_upem: u16,
+        scale: &HbScale,
+    ) -> Option<GlyphExtents> {
+        let (format, image, s) = self.image(glyph, ppem)?;
+        let pixel = hb_cbdt_pixel_extents(format, image)?;
+        Some(scale_cbdt_extents(pixel, &s, hb_upem, scale))
+    }
+
+    /// The PNG of `glyph` in `CBDT` as HarfBuzz paints it.
+    pub fn png(&self, glyph: u32, ppem: u16) -> Option<PngGlyph<'a>> {
+        let (format, image, _) = self.image(glyph, ppem)?;
+        let pixel_extents = hb_cbdt_pixel_extents(format, image)?;
+        let data = cbdt_png_slice(format, image)?;
+        Some(PngGlyph {
+            data,
+            pixel_extents,
+        })
+    }
+
+    /// Both the PNG glyph and its scaled extents from a single table lookup.
+    pub fn png_and_extents(
+        &self,
+        glyph: u32,
+        ppem: u16,
+        hb_upem: u16,
+        scale: &HbScale,
+    ) -> Option<(PngGlyph<'a>, GlyphExtents)> {
+        let (format, image, s) = self.image(glyph, ppem)?;
+        let pixel_extents = hb_cbdt_pixel_extents(format, image)?;
+        let data = cbdt_png_slice(format, image)?;
+        let extents = scale_cbdt_extents(pixel_extents, &s, hb_upem, scale);
+        Some((
+            PngGlyph {
+                data,
+                pixel_extents,
+            },
+            extents,
+        ))
+    }
+}
+
+impl<'a> SbixTable<'a> {
+    /// Parses `sbix` (version 1 or more) from `font`.
+    pub fn parse(font: &Font<'a>) -> Option<Self> {
+        let sbix = Sbix::new(font.table(sbix::TAG)?)
+            .ok()
+            .filter(|s| s.version() >= 1)?;
+        let ppems = (0..sbix.num_strikes()).filter_map(|i| sbix.strike(i).map(|s| (s.ppem(), i)));
+        let largest_strike = hb_choose(ppems, 0);
+        Some(Self {
+            sbix,
+            largest_strike,
+        })
+    }
+
+    fn raw_png(
+        &self,
+        glyph: u32,
+        ppem: u16,
+        num_glyphs: u32,
+    ) -> Option<(&'a [u8], i16, i16, u16)> {
+        let idx = if ppem == 0 {
+            self.largest_strike?
+        } else {
+            let ppems = (0..self.sbix.num_strikes())
+                .filter_map(|i| self.sbix.strike(i).map(|s| (s.ppem(), i)));
+            hb_choose(ppems, ppem)?
+        };
+        let st = self.sbix.strike(idx)?;
+        if st.ppem() == 0 {
+            return None;
+        }
+        let mut g = glyph;
+        for _ in 0..=8 {
+            if g >= num_glyphs {
+                return None;
+            }
+            let found = st.glyph(g)?;
+            if &found.graphic_type.0 == b"dupe" {
+                g = u32::from(u16::from_be_bytes(*found.data.first_chunk::<2>()?));
+                continue;
+            }
+            if &found.graphic_type.0 != b"png " || found.data.is_empty() {
+                return None;
+            }
+            return Some((found.data, found.origin_x, found.origin_y, st.ppem()));
+        }
+        None
+    }
+
+    /// HarfBuzz's `sbix` glyph box at `scale`.
+    pub fn extents(
+        &self,
+        glyph: u32,
+        ppem: u16,
+        hb_upem: u16,
+        num_glyphs: u32,
+        scale: &HbScale,
+    ) -> Option<GlyphExtents> {
+        let (data, x, y, strike_ppem) = self.raw_png(glyph, ppem, num_glyphs)?;
+        let e = hb_sbix_pixel_extents(data, x, y)?;
+        Some(scale_sbix_extents(e, strike_ppem, hb_upem, scale))
+    }
+
+    /// The PNG of `glyph` in `sbix` as HarfBuzz paints it.
+    pub fn png(&self, glyph: u32, ppem: u16, num_glyphs: u32) -> Option<PngGlyph<'a>> {
+        let (data, x, y, _) = self.raw_png(glyph, ppem, num_glyphs)?;
+        Some(PngGlyph {
+            data,
+            pixel_extents: hb_sbix_pixel_extents(data, x, y)?,
+        })
+    }
+
+    /// Both the PNG glyph and its scaled extents from a single table lookup.
+    pub fn png_and_extents(
+        &self,
+        glyph: u32,
+        ppem: u16,
+        hb_upem: u16,
+        num_glyphs: u32,
+        scale: &HbScale,
+    ) -> Option<(PngGlyph<'a>, GlyphExtents)> {
+        let (data, x, y, strike_ppem) = self.raw_png(glyph, ppem, num_glyphs)?;
+        let pixel_extents = hb_sbix_pixel_extents(data, x, y)?;
+        let extents = scale_sbix_extents(pixel_extents, strike_ppem, hb_upem, scale);
+        Some((
+            PngGlyph {
+                data,
+                pixel_extents,
+            },
+            extents,
+        ))
+    }
+}
+
 /// Whether HarfBuzz reads `CBDT` (`CBDT::accelerator_t::has_data`):
 /// `CBLC` and `CBDT` of version 2 or 3.
 pub fn has_hb_cbdt(font: &Font<'_>) -> bool {
@@ -727,9 +960,7 @@ pub fn has_hb_cbdt(font: &Font<'_>) -> bool {
 
 /// Whether HarfBuzz reads `sbix` (`sbix::has_data`): version 1 or more.
 pub fn has_hb_sbix(font: &Font<'_>) -> bool {
-    font.table(sbix::TAG)
-        .and_then(|d| Sbix::new(d).ok())
-        .is_some_and(|s| s.version() >= 1)
+    SbixTable::parse(font).is_some()
 }
 
 /// HarfBuzz's `choose_strike` over a list of `(ppem, index)` in table
@@ -756,28 +987,6 @@ fn hb_cbdt_strike(view: &Cblc<'_>, ppem: u16) -> Option<BitmapSize> {
         .filter_map(|i| view.size(i).map(|s| (u16::from(s.ppem_x.max(s.ppem_y)), i)));
     let i = hb_choose(ppems, ppem)?;
     view.size(i)
-}
-
-/// HarfBuzz's CBDT image of `glyph`: its format, its bytes and the
-/// strike; only index formats 1 and 3.
-fn hb_cbdt_image<'a>(
-    font: &Font<'a>,
-    glyph: u32,
-    ppem: u16,
-) -> Option<(u16, &'a [u8], BitmapSize)> {
-    let (view, data) = hb_cbdt(font)?;
-    let s = hb_cbdt_strike(&view, ppem)?;
-    if s.ppem_x == 0 || s.ppem_y == 0 || glyph > 0xFFFF {
-        return None;
-    }
-    let r = find_record(&view, &s, glyph)?;
-    let (index_format, _, _) = view.index_header(&r)?;
-    if !matches!(index_format, 1 | 3) {
-        return None;
-    }
-    let loc = view.locate(&r, glyph)?;
-    let image = data.image(loc.offset, loc.length)?;
-    Some((loc.image_format, image, s))
 }
 
 /// HarfBuzz's `CBDT::accelerator_t::get_extents` with `scale` false:
@@ -812,80 +1021,29 @@ pub fn cbdt_extents(
     ppem: u16,
     scale: &HbScale,
 ) -> Option<GlyphExtents> {
-    let (format, image, s) = hb_cbdt_image(font, glyph, ppem)?;
-    let e = scale.scale_glyph_extents(hb_cbdt_pixel_extents(format, image)?);
-    let upem = i32_to_f32(i32::from(font.hb_units_per_em()));
-    let (xs, ys) = (upem / f32::from(s.ppem_x), upem / f32::from(s.ppem_y));
-    Some(GlyphExtents {
-        x_bearing: hb_round(i32_to_f32(e.x_bearing) * xs),
-        y_bearing: hb_round(i32_to_f32(e.y_bearing) * ys),
-        width: hb_round(i32_to_f32(e.width) * xs),
-        height: hb_round(i32_to_f32(e.height) * ys),
-    })
+    CbdtTable::parse(font)?.extents(glyph, ppem, font.hb_units_per_em(), scale)
 }
 
 /// The PNG data of `glyph` in `CBDT` as HarfBuzz's `reference_png`
 /// gives it: image formats 17, 18 and 19, cut at the end of the table.
 pub fn cbdt_png_data<'a>(font: &Font<'a>, glyph: u32, ppem: u16) -> Option<&'a [u8]> {
-    let (format, image, _) = hb_cbdt_image(font, glyph, ppem)?;
-    let header: usize = match format {
-        17 => 5,
-        18 => 8,
-        19 => 0,
-        _ => return None,
-    };
-    let len = u32::from_be_bytes(*image.get(header..)?.first_chunk::<4>()?);
-    let rest = image.get(header.saturating_add(4)..)?;
-    let data = rest.get(..usize::try_from(len).ok()?.min(rest.len()))?;
-    (!data.is_empty()).then_some(data)
+    let (format, image, _) = CbdtTable::parse(font)?.image(glyph, ppem)?;
+    cbdt_png_slice(format, image)
 }
 
 /// The PNG of `glyph` in `CBDT` as HarfBuzz paints it
 /// ([`cbdt_png_data`] with the box of `get_extents` with `scale` false):
 /// image formats 17 and 18 (format 19 has no box and is not painted).
 pub fn cbdt_png<'a>(font: &Font<'a>, glyph: u32, ppem: u16) -> Option<PngGlyph<'a>> {
-    let (format, image, _) = hb_cbdt_image(font, glyph, ppem)?;
-    let pixel_extents = hb_cbdt_pixel_extents(format, image)?;
-    Some(PngGlyph {
-        data: cbdt_png_data(font, glyph, ppem)?,
-        pixel_extents,
-    })
+    CbdtTable::parse(font)?.png(glyph, ppem)
 }
 
 /// The PNG data of `glyph` in `sbix` as HarfBuzz's `reference_png` gives
 /// it.
 pub fn sbix_png_data<'a>(font: &Font<'a>, glyph: u32, ppem: u16) -> Option<&'a [u8]> {
-    hb_sbix_png(font, glyph, ppem).map(|(d, _, _, _)| d)
-}
-
-/// HarfBuzz's sbix strike for `ppem` and its PNG for `glyph`: the bytes,
-/// the origin offsets and the strike's ppem (`reference_png`, which
-/// follows `dupe` up to 8 times and takes only `png `).
-fn hb_sbix_png<'a>(font: &Font<'a>, glyph: u32, ppem: u16) -> Option<(&'a [u8], i16, i16, u16)> {
-    let view = Sbix::new(font.table(sbix::TAG)?)
-        .ok()
-        .filter(|s| s.version() >= 1)?;
-    let ppems = (0..view.num_strikes()).filter_map(|i| view.strike(i).map(|s| (s.ppem(), i)));
-    let st = view.strike(hb_choose(ppems, ppem)?)?;
-    if st.ppem() == 0 {
-        return None;
-    }
-    let mut g = glyph;
-    for _ in 0..=8 {
-        if g >= font.num_glyphs() {
-            return None;
-        }
-        let found = st.glyph(g)?;
-        if &found.graphic_type.0 == b"dupe" {
-            g = u32::from(u16::from_be_bytes(*found.data.first_chunk::<2>()?));
-            continue;
-        }
-        if &found.graphic_type.0 != b"png " || found.data.is_empty() {
-            return None;
-        }
-        return Some((found.data, found.origin_x, found.origin_y, st.ppem()));
-    }
-    None
+    SbixTable::parse(font)?
+        .raw_png(glyph, ppem, font.num_glyphs())
+        .map(|(d, _, _, _)| d)
 }
 
 /// HarfBuzz's sbix PNG box in pixels (`get_png_extents` with `scale`
@@ -912,24 +1070,11 @@ pub fn sbix_extents(
     ppem: u16,
     scale: &HbScale,
 ) -> Option<GlyphExtents> {
-    let (data, x, y, strike_ppem) = hb_sbix_png(font, glyph, ppem)?;
-    let e = hb_sbix_pixel_extents(data, x, y)?;
-    let f = i32_to_f32(i32::from(font.hb_units_per_em())) / f32::from(strike_ppem);
-    let e = GlyphExtents {
-        x_bearing: hb_round(i32_to_f32(e.x_bearing) * f),
-        y_bearing: hb_round(i32_to_f32(e.y_bearing) * f),
-        width: hb_round(i32_to_f32(e.width) * f),
-        height: hb_round(i32_to_f32(e.height) * f),
-    };
-    Some(scale.scale_glyph_extents(e))
+    SbixTable::parse(font)?.extents(glyph, ppem, font.hb_units_per_em(), font.num_glyphs(), scale)
 }
 
 /// The PNG of `glyph` in `sbix` as HarfBuzz paints it, with its box in
 /// the strike's pixels.
 pub fn sbix_png<'a>(font: &Font<'a>, glyph: u32, ppem: u16) -> Option<PngGlyph<'a>> {
-    let (data, x, y, _) = hb_sbix_png(font, glyph, ppem)?;
-    Some(PngGlyph {
-        data,
-        pixel_extents: hb_sbix_pixel_extents(data, x, y)?,
-    })
+    SbixTable::parse(font)?.png(glyph, ppem, font.num_glyphs())
 }

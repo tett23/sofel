@@ -2636,9 +2636,9 @@ pub struct StoreScalars<S> {
     all_zero: bool,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct ScratchKey<C> {
-    active: bool,
+    pub(crate) active: bool,
     file_ptr: usize,
     file_len: usize,
     face_index: u32,
@@ -2685,9 +2685,9 @@ impl<C: Copy + PartialEq> ScratchKey<C> {
     }
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct StoreCacheEntry<C, S> {
-    key: ScratchKey<C>,
+    pub(crate) key: ScratchKey<C>,
     scalars: StoreScalars<S>,
 }
 

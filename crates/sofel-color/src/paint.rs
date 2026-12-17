@@ -2,17 +2,16 @@
 //! (`src/hb-ot-font.cc`), which tries `COLR`, `SVG `, `CBDT` and `sbix`
 //! in that order.
 
-use sofel_bitmap::{cbdt_extents, cbdt_png, sbix_extents, sbix_png};
+use sofel_outline::font::Font;
 use sofel_outline::font::geom::{
     Brush, CompositeMode, GlyphExtents, Image, ImageFormat, Painter, Rect, Solid, Transform,
 };
 use sofel_outline::font::read::colr::{self, Colr};
 use sofel_outline::font::read::svg::{self, Svg};
-use sofel_outline::font::{Font, HbScale};
 
-use crate::Scratch;
 use crate::palette::{Colors, PaintOptions};
 use crate::record::Recording;
+use crate::{ColorTables, Scratch};
 
 /// The format [`crate::paint`] painted a glyph from.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -121,19 +120,17 @@ pub(crate) fn colr<'a>(font: &Font<'a>) -> Option<Colr<'a>> {
 
 pub(crate) fn svg<'a>(font: &Font<'a>) -> Option<Svg<'a>> {
     font.table(svg::TAG)
-        .and_then(|d| Svg::new(d).ok())
-        .filter(|_| has_svg_list(font))
-}
-
-/// HarfBuzz's `SVG::has_data`: the document list offset is not 0.
-fn has_svg_list(font: &Font<'_>) -> bool {
-    font.table(svg::TAG)
-        .and_then(|d| d.get(2..6))
-        .is_some_and(|b| b.iter().any(|&x| x != 0))
+        .and_then(|d| {
+            d.get(2..6)
+                .is_some_and(|b| b.iter().any(|&x| x != 0))
+                .then(|| Svg::new(d).ok())
+                .flatten()
+        })
 }
 
 /// `COLR`: version 1 paint first, then version 0 layers.
 fn paint_colr<'a>(
+    colr_table: Option<Colr<'a>>,
     instance: sofel_outline::font::var::Instance<'_, 'a, '_, '_>,
     glyph: u32,
     colors: &Colors<'a>,
@@ -141,10 +138,13 @@ fn paint_colr<'a>(
     spend: bool,
     sink: &mut impl Sink<'a>,
 ) -> Option<Painted> {
-    let c = colr(instance.font())?;
-    if c.version() >= 1 && c.base_glyph_paint(glyph).is_some() && scratch.v1_fits(&c) {
-        return crate::v1::paint(instance, &c, glyph, colors, scratch, spend, sink)
-            .then_some(Painted::ColrV1);
+    let c = colr_table?;
+    if c.version() >= 1
+        && c.num_base_glyph_paints() > 0
+        && scratch.v1_fits(&c)
+        && crate::v1::paint(instance, &c, glyph, colors, scratch, spend, sink)
+    {
+        return Some(Painted::ColrV1);
     }
     let record = c.find_base_glyph(glyph)?;
     if u32::from(record.glyph) != glyph {
@@ -157,33 +157,31 @@ fn paint_colr<'a>(
     Some(Painted::ColrV0)
 }
 
-/// The document of `glyph` with HarfBuzz's checks; for [`crate::svg_document`]
-/// and painting.
-pub(crate) fn svg_doc<'a>(font: &Font<'a>, glyph: u32) -> Option<(usize, &'a [u8])> {
-    let s = svg(font)?;
+/// The document of `glyph` from a pre-parsed `SVG ` table.
+pub(crate) fn svg_doc_of<'a>(svg: Option<Svg<'a>>, glyph: u32) -> Option<(usize, &'a [u8])> {
+    let s = svg?;
     let i = s.find(glyph)?;
     Some((i, s.document(i)?))
 }
 
-/// HarfBuzz's glyph box for painting bitmap glyphs
-/// (`font->get_glyph_extents` at the default scale): `sbix`, then
-/// `CBDT`.
-fn bitmap_extents(font: &Font<'_>, glyph: u32, ppem: u16) -> Option<GlyphExtents> {
-    let scale = HbScale::unscaled(font);
-    sbix_extents(font, glyph, ppem, &scale).or_else(|| cbdt_extents(font, glyph, ppem, &scale))
+/// The document of `glyph` with HarfBuzz's checks; for [`crate::svg_document`]
+/// and painting.
+pub(crate) fn svg_doc<'a>(font: &Font<'a>, glyph: u32) -> Option<(usize, &'a [u8])> {
+    svg_doc_of(svg(font), glyph)
 }
 
-/// Only the `COLR` part of [`paint_any`] (HarfBuzz's
+/// Only the `COLR` part of [`paint_any_tables`] (HarfBuzz's
 /// `COLR::paint_glyph`, which `COLR::get_extents` uses).
 pub(crate) fn paint_colr_only<'a>(
+    tables: &ColorTables<'a>,
     instance: sofel_outline::font::var::Instance<'_, 'a, '_, '_>,
     glyph: u32,
     options: &PaintOptions<'a>,
     scratch: &mut Scratch,
     sink: &mut impl Sink<'a>,
 ) -> Option<Painted> {
-    let colors = Colors::new(instance.font(), options);
-    paint_colr(instance, glyph, &colors, scratch, false, sink)
+    let colors = Colors::from_cpal(tables.cpal, options);
+    paint_colr(tables.colr, instance, glyph, &colors, scratch, false, sink)
 }
 
 /// The largest OT-SVG document painted, in bytes, plain or expanded:
@@ -201,19 +199,19 @@ pub(crate) fn svg_image(data: &[u8]) -> Image<'_> {
     }
 }
 
-pub(crate) fn paint_any<'a>(
+pub(crate) fn paint_any_tables<'a>(
+    tables: &ColorTables<'a>,
     instance: sofel_outline::font::var::Instance<'_, 'a, '_, '_>,
     glyph: u32,
     options: &PaintOptions<'a>,
     scratch: &mut Scratch,
     sink: &mut impl Sink<'a>,
 ) -> Painted {
-    let font = instance.font();
-    let colors = Colors::new(font, options);
-    if let Some(p) = paint_colr(instance, glyph, &colors, scratch, true, sink) {
+    let colors = Colors::from_cpal(tables.cpal, options);
+    if let Some(p) = paint_colr(tables.colr, instance, glyph, &colors, scratch, true, sink) {
         return p;
     }
-    if let Some((_, doc)) = svg_doc(font, glyph) {
+    if let Some((_, doc)) = svg_doc_of(tables.svg, glyph) {
         // A document larger than the limit, plain or expanded, is not
         // painted, as an expansion error (ADR 0181).
         let painted = match sofel_svg::document(doc, MAX_SVG_DOCUMENT_BYTES)
@@ -236,17 +234,40 @@ pub(crate) fn paint_any<'a>(
         slant: 0.0,
         extents: Some(extents),
     };
-    if let Some(e) = bitmap_extents(font, glyph, options.ppem)
-        && let Some(p) = cbdt_png(font, glyph, options.ppem)
-        && sink.image_of(png(p, e))
-    {
-        return Painted::Cbdt;
+    if let Some(cbdt) = tables.cbdt {
+        let scale = tables.unscaled_scale();
+        if tables.sbix.is_none() {
+            if let Some((p, e)) = cbdt.png_and_extents(glyph, options.ppem, tables.hb_upem, &scale)
+                && sink.image_of(png(p, e))
+            {
+                return Painted::Cbdt;
+            }
+        } else if let Some(p) = cbdt.png(glyph, options.ppem)
+            && let Some(e) = tables.bitmap_extents(glyph, options.ppem, &scale)
+            && sink.image_of(png(p, e))
+        {
+            return Painted::Cbdt;
+        }
     }
-    if let Some(e) = bitmap_extents(font, glyph, options.ppem)
-        && let Some(p) = sbix_png(font, glyph, options.ppem)
-        && sink.image_of(png(p, e))
-    {
-        return Painted::Sbix;
+    if let Some(sbix) = tables.sbix {
+        let scale = tables.unscaled_scale();
+        if let Some((p, e)) =
+            sbix.png_and_extents(glyph, options.ppem, tables.hb_upem, tables.num_glyphs, &scale)
+            && sink.image_of(png(p, e))
+        {
+            return Painted::Sbix;
+        }
     }
     Painted::None
+}
+
+pub(crate) fn paint_any<'a>(
+    instance: sofel_outline::font::var::Instance<'_, 'a, '_, '_>,
+    glyph: u32,
+    options: &PaintOptions<'a>,
+    scratch: &mut Scratch,
+    sink: &mut impl Sink<'a>,
+) -> Painted {
+    let tables = ColorTables::new(instance.font());
+    paint_any_tables(&tables, instance, glyph, options, scratch, sink)
 }

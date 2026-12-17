@@ -223,7 +223,7 @@ pub enum GvarError {
 }
 
 /// Reused HarfBuzz work area.
-#[derive(Default)]
+#[derive(Clone, Debug, Default)]
 pub struct HbScratch {
     working: Vec<Point<f32>>,
     original: Vec<Point<f32>>,
@@ -241,9 +241,9 @@ pub struct FtScratch {
     explicit: Vec<bool>,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct GvarCacheEntry<C, S> {
-    key: ScratchKey<C>,
+    pub(crate) key: ScratchKey<C>,
     shared: Vec<S>,
 }
 

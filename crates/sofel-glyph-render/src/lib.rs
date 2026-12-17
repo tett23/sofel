@@ -513,17 +513,42 @@ pub fn render_color_with<'r>(
     raster: &'r mut Rasterizer,
     image: &mut BgraImage,
 ) -> Result<ColorGlyph<'r>, RenderError> {
+    let tables = sofel_color::ColorTables::new(outlines.font());
+    render_color_with_tables(
+        &tables, outlines, glyph, ppem, options, scratch, color, raster, image,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn render_color_with_tables<'r>(
+    tables: &sofel_color::ColorTables<'_>,
+    outlines: &Outlines<'_, '_, '_>,
+    glyph: GlyphId,
+    ppem: u16,
+    options: &PaintOptions<'_>,
+    scratch: &mut Scratch,
+    color: &mut ColorScratch,
+    raster: &'r mut Rasterizer,
+    image: &mut BgraImage,
+) -> Result<ColorGlyph<'r>, RenderError> {
     let font = outlines.font();
     image.clear();
-    if crate::colr_raster::render(outlines, glyph, ppem, options, scratch, color, image) {
+    if crate::colr_raster::render_tables(
+        tables, outlines, glyph, ppem, options, scratch, color, image,
+    ) {
         return Ok(ColorGlyph::Color);
     }
     image.clear();
-    if sofel_color::glyph_color_format(font, glyph.0) == Some(sofel_color::ColorFormat::Svg) {
+    if tables.glyph_color_format(glyph.0) == Some(sofel_color::ColorFormat::Svg) {
         let mut painter = SvgImagePainter::new(glyph.0, ppem, font.units_per_em(), raster, image);
         painter.set_foreground(options.foreground);
-        if sofel_color::paint(font, glyph.0, options, &mut color.paint, &mut painter)
-            == sofel_color::Painted::Svg
+        if tables.paint(
+            font.default_instance(),
+            glyph.0,
+            options,
+            &mut color.paint,
+            &mut painter,
+        ) == sofel_color::Painted::Svg
             && image.width > 0
             && image.rows > 0
         {
