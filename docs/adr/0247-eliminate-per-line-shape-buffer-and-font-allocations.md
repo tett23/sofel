@@ -1,6 +1,6 @@
 # ADR 0247: 複数行シェーピングのグループ反復、出力バッファ回収、および AdvanceCache 遅延確保
 
-Status: accepted-pending
+Status: accepted
 
 ## 文脈
 

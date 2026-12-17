@@ -52,7 +52,7 @@
 - `SegmentProperties { direction, script, language }`（どれも `Option`）の `guess(buffer, default_language)` が、`hb_buffer_guess_segment_properties` と同じく、文字体系をCommon、Inherited、Unknownでない最初の文字から、方向を `script_horizontal_direction`（`hb_script_get_horizontal_direction`。両方向に書く文字体系は `None` で、そのときは左から右）から決め、`ResolvedProperties` を返す。言語は引数の `default_language` で、ロケールは読まない（[ADR 0020](../adr/0020-shaping-foundation.md)）。
 - `UnicodeBuffer` は文字、クラスタの値、前後の文脈（各5文字まで）、フラグ（`BufferFlags`、HarfBuzzと同じビット）、クラスタの水準（`ClusterLevel`）、見えないグリフ、見つからないグリフ、見つからない異体字セレクタのグリフ、置きかえの文字、`rand` の乱数の状態（HarfBuzzと同じ `state × 48271 mod 2³¹ − 1`、積は32ビットで折り返す。初期値1）を持つ。`push_utf8`、`push_utf16`、`push_utf32`、`push_codepoints`、`push_latin1` は `hb_buffer_add_utf*` と同じで、クラスタの値は `text` の先頭からの位置、不正な符号の列は `src/hb-utf.hh` と同じ区切りで置きかえの文字になる。`clear` は `hb_buffer_clear_contents` と同じく設定を残して中身を消し、乱数の状態を1に戻す。入力の長さと操作の数の上限は `HB_BUFFER_MAX_*` と同じ定数（`MAX_LEN_FACTOR` など）で決める。
 - `UnicodeBuffer::append(source, start, end)` は、Unicodeのバッファの `hb_buffer_append` と同じく、範囲の文字をクラスタの値ごと足し、空のバッファに足すときは範囲の前の文字と元の前の文脈を、いつも範囲の後の文字と元の後の文脈を、各5文字まで文脈にする。`similar` は `hb_buffer_create_similar` と同じく設定（フラグ、クラスタの水準、置きかえの文字、見えないグリフ、見つからないグリフ、見つからない異体字セレクタのグリフ）だけを写す。`number_clusters` は、`hb-shape` が `--utf8-clusters` の無いときにするように、クラスタの値を文字の番号に付けなおす。
-- `GlyphBuffer` は `GlyphInfo`（グリフID、クラスタ、`GlyphFlags`）と `GlyphPosition` の列を持つ。`into_unicode` は、設定を残し確保した領域を再利用する空の `UnicodeBuffer` を返す。`normalize_glyphs` は `hb_buffer_normalize_glyphs`、`from_parts` は読み込んだ列から作る。`diff` と `diff_unicode` は `hb_buffer_diff` と同じ `DiffFlags` を返す。
+- `GlyphBuffer` は `GlyphInfo`（グリフID、クラスタ、`GlyphFlags`）と `GlyphPosition` の列を持つ。`into_unicode` は、設定を残し、作業用バッファに加えて出力配列（`GlyphInfo` と `GlyphPosition`）の確保済み領域も再利用のために戻して空の `UnicodeBuffer` を返す（[ADR 0247](../adr/0247-eliminate-per-line-shape-buffer-and-font-allocations.md)）。`normalize_glyphs` は `hb_buffer_normalize_glyphs`、`from_parts` は読み込んだ列から作る。`diff` と `diff_unicode` は `hb_buffer_diff` と同じ `DiffFlags` を返す。
 - 作業用のバッファの要素は、HarfBuzzの `var1`、`var2` の共用体を名前のついた欄に分けた28バイトの構造体である（[ADR 0051](../adr/0051-shaping-buffer-item-size.md)）。HarfBuzzの20バイトに、正規化が選んだグリフの欄（HarfBuzzは `glyph_props`、`lig_props`、`syllable` と重ねる）が加わる。位置は別の配列（20バイト）で、`GPOS` の付着の鎖を持つ。出力の配列は、入力より長くなるまで入力の配列そのものに書く。
 
 ### 計画
@@ -95,6 +95,7 @@
   - `GSUB` と `GPOS` の適用は `hb-ot-layout-gsubgpos.hh` と同じで、飛ばすグリフの判定、自動のZWJとZWNJ、合字の成分の番号、入れ子（64まで）、操作の数の上限、`UNSAFE_TO_BREAK` と `UNSAFE_TO_CONCAT` の範囲、4つより多い規則の速い経路（フラグの立て方が変わる）、逆向きの連鎖の単一の置換を写す。付着はHarfBuzz 15.1.0と同じく筆記体の鎖を交差方向に足して求める。
   - 既定で無視する文字の非表示（空白のグリフか見えないグリフ）、削除、保持、見つからない異体字セレクタのグリフ、送り幅と縦書きの原点、空白の代わりの幅、マークの幅の0化、フォールバックのマークの配置、逆向きなら反転、クラスタごとのフラグの伝播。
 - `shape_fallback` は HarfBuzzの `fallback` のシェーパー（`src/hb-fallback-shape.cc`）である。
+- `shape`、`shape_with_extents`、`shape_with_subfont`、`shape_fallback`、`shape_fallback_with_subfont` は、入力バッファが空であればフォント準備やレイアウト走査を行わず、方向設定と予備容量を保った空の `GlyphBuffer` を返す（[ADR 0247](../adr/0247-eliminate-per-line-shape-buffer-and-font-allocations.md)）。非既定座標の可変フォントに対する 128 枠の水平送り幅キャッシュ（[ADR 0049](../adr/0049-hvar-advance-cache.md)）は、構築時に無条件では確保せず、1 回のシェーピング内で水平送り幅を 16 回以上問い合わせたとき、または水平方向のグリフ数が 16 個以上のときに初めて確保して使う。クラスタの結合、トラッキングの加算、フラグの伝播では、一時 `Vec` を作らずバッファを前方から直接巡回する。
 - HarfBuzzの `roundf`（`floor ((double) x + 0.5)`）は `sofel_geom::float` を使う（[ADR 0026](../adr/0026-harfbuzz-rounding.md)）。
 
 ### 文字体系ごとのシェーパー
