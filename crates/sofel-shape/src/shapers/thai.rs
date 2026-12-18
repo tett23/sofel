@@ -188,7 +188,7 @@ fn pua_shaping(buffer: &mut Buffer, font: &ShapeFont<'_, '_, '_, '_>) {
     let mut below = below_start(Consonant::None);
     let mut base = 0usize;
     for i in 0..buffer.len {
-        let u = buffer.info[i].codepoint;
+        let u = buffer.soa.codepoint_at(i);
         let Some(mt) = mark_type(u) else {
             let ct = consonant_type(u);
             above = above_start(ct);
@@ -204,9 +204,10 @@ fn pua_shaping(buffer: &mut Buffer, font: &ShapeFont<'_, '_, '_, '_>) {
         let action = if aa != Action::Nop { aa } else { ba };
         buffer.unsafe_to_break(base, i);
         if action == Action::Rd {
-            buffer.info[base].codepoint = pua_shape(buffer.info[base].codepoint, action, font);
+            let shaped = pua_shape(buffer.soa.codepoint_at(base), action, font);
+            buffer.soa.set_codepoint_at(base, shaped);
         } else {
-            buffer.info[i].codepoint = pua_shape(u, action, font);
+            buffer.soa.set_codepoint_at(i, pua_shape(u, action, font));
         }
     }
 }
@@ -229,7 +230,7 @@ fn preprocess_text(
     buffer.idx = 0;
     let count = buffer.len;
     while buffer.idx < count {
-        let u = buffer.cur(0).codepoint;
+        let u = buffer.soa.codepoint_at(buffer.idx);
         if !is_sara_am(u) {
             if !buffer.next_glyph() {
                 break;
@@ -240,24 +241,28 @@ fn preprocess_text(
         // above-base marks.
         buffer.output_glyph(u.wrapping_sub(0x0E33).wrapping_add(0x0E4D));
         buffer.scratch_flags |= scratch::HAS_CONTINUATIONS;
-        buffer.prev_mut().unicode_props |= uprops::CONTINUATION;
+        let prev = buffer.out_len.wrapping_sub(1);
+        buffer
+            .out_soa_mut()
+            .or_unicode_props_at(prev, uprops::CONTINUATION);
         if !buffer.replace_glyph(u.wrapping_sub(1)) {
             break;
         }
         let end = buffer.out_len;
         // NIKHAHIT is a mark of class 0 when widths are zeroed.
-        buffer.out_info_mut()[end.wrapping_sub(2)]
-            .set_general_category(GeneralCategory::NonspacingMark);
+        buffer
+            .out_soa_mut()
+            .set_general_category_at(end.wrapping_sub(2), GeneralCategory::NonspacingMark);
         let mut start = end.wrapping_sub(2);
-        while start > 0 && is_above_base_mark(buffer.out_info()[start.wrapping_sub(1)].codepoint) {
+        while start > 0 && is_above_base_mark(buffer.out_soa().codepoint_at(start.wrapping_sub(1)))
+        {
             start = start.wrapping_sub(1);
         }
         if start.wrapping_add(2) < end {
             buffer.merge_out_clusters(start, end);
             buffer
-                .out_info_mut()
-                .range_mut(start, end.wrapping_sub(1))
-                .rotate_right(1);
+                .out_soa_mut()
+                .rotate_right(start, end.wrapping_sub(1), 1);
         }
         // Decomposed into a mark: merge with the previous cluster.
         if start > 0 {

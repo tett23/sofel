@@ -89,6 +89,11 @@ impl<'a> LookupRecords<'a> {
     pub(crate) fn new(data: &'a [u8]) -> LookupRecords<'a> {
         LookupRecords { data }
     }
+    /// Wraps a raw slice of packed `SequenceLookupRecord` bytes (`4 * len`).
+    #[inline]
+    pub fn from_bytes(data: &'a [u8]) -> LookupRecords<'a> {
+        LookupRecords { data }
+    }
     /// The bytes of the records.
     pub fn data(&self) -> &'a [u8] {
         self.data

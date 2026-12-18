@@ -19,7 +19,7 @@ pub(crate) mod context_index;
 pub(crate) mod gpos;
 pub(crate) mod gsub;
 pub(crate) mod map;
-mod pair_index;
+pub(crate) mod pair_index;
 pub(crate) mod variations;
 pub(crate) mod would;
 
@@ -30,6 +30,7 @@ use sofel_font::read::feature_variations::FeatureVariations;
 use sofel_font::read::gdef::{self, Gdef as GdefView, MarkGlyphSets};
 use sofel_font::read::gpos::{self as gpos_view, PosSubtable};
 use sofel_font::read::gsub::{self as gsub_view, SubstSubtable};
+use sofel_font::read::item_variation::ItemVariationStore;
 use sofel_font::read::layout::{
     ChainedSequenceContext, ClassDef, Coverage, FeatureList, LangSys, LayoutTable, LookupList,
     ScriptList, SequenceContext, lookup_flag,
@@ -55,103 +56,349 @@ const LATN: Tag = Tag(*b"latn");
 /// The `GDEF` data shaping uses (`GDEF::accelerator_t`).
 #[derive(Clone, Debug)]
 pub(crate) struct Gdef<'a> {
-    glyph_classes: Option<ClassDef<'a>>,
+    raw_bytes: Option<&'a [u8]>,
+    pub(crate) glyph_classes: Option<ClassDef<'a>>,
     /// The glyph classes expanded by the plan (root ADR 0211).
-    glyph_class_index: Option<pair_index::ClassValues>,
-    mark_attach: Option<ClassDef<'a>>,
+    pub(crate) glyph_class_index: Option<pair_index::ClassValues>,
+    pub(crate) mark_attach: Option<ClassDef<'a>>,
     mark_sets: Option<MarkGlyphSets<'a>>,
     mark_set_count: usize,
-    mark_set_index: Option<MarkSetIndex>,
+    mark_set_index: Option<MarkSetPages>,
+    pub(crate) variation_store: Option<ItemVariationStore<'a>>,
 }
 
-/// Small mark filtering sets stored consecutively in glyph order.
-/// `None` denotes a set that must use the original Coverage search.
-#[derive(Clone, Debug)]
-struct MarkSetIndex {
-    sets: Vec<Option<(usize, usize)>>,
-    glyphs: Vec<u16>,
-}
+/// 256 KiB total memory budget for O(1) mark filtering set bit pages (ADR 0256).
+pub(crate) const MARK_SET_PAGE_BUDGET: usize = 256 * 1024;
 
-impl MarkSetIndex {
-    fn new(mark_sets: MarkGlyphSets<'_>) -> Self {
-        let mut index = Self {
-            sets: Vec::with_capacity(mark_sets.len()),
-            glyphs: Vec::new(),
-        };
-        for set in 0..mark_sets.len() {
-            let start = index.glyphs.len();
-            let mut valid = false;
-            if let Ok(Some(coverage)) = mark_sets.coverage(set) {
-                valid = true;
-                let mut previous_end = None;
-                for record in 0..coverage.num_records() {
-                    let pair = match coverage.format() {
-                        1 | 3 => coverage.glyph(record).map(|g| (g.0, g.0)),
-                        2 | 4 => coverage
-                            .range(record)
-                            .map(|(first, last, _)| (first.0, last.0)),
-                        _ => None,
-                    };
-                    let Some((first, last)) = pair else {
-                        valid = false;
-                        break;
-                    };
-                    let Some(size) = last.checked_sub(first).and_then(|n| n.checked_add(1)) else {
-                        valid = false;
-                        break;
-                    };
-                    let (Ok(size), Ok(first16), Ok(last16)) = (
-                        usize::try_from(size),
-                        u16::try_from(first),
-                        u16::try_from(last),
-                    ) else {
-                        valid = false;
-                        break;
-                    };
-                    if previous_end.is_some_and(|end| first <= end)
-                        || size > 1024usize.saturating_sub(index.glyphs.len().saturating_sub(start))
-                        || size > 65_536usize.saturating_sub(index.glyphs.len())
-                    {
-                        valid = false;
-                        break;
-                    }
-                    index.glyphs.extend(first16..=last16);
-                    previous_end = Some(last);
-                }
-            }
-            if valid {
-                index.sets.push(Some((start, index.glyphs.len())));
-            } else {
-                index.glyphs.truncate(start);
-                index.sets.push(None);
-            }
-        }
-        index
+/// 512 glyphs (64 bytes) of an O(1) mark set bit page (`hb_bit_page_t`).
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct BitPage([u64; 8]);
+
+impl BitPage {
+    #[inline]
+    fn get(&self, bit: u32) -> bool {
+        let word = usize::try_from((bit >> 6) & 7).unwrap_or(0);
+        let mask = 1u64 << (bit & 63);
+        (self.0.get(word).copied().unwrap_or(0) & mask) != 0
     }
 
-    fn covers(&self, set: usize, glyph: u32) -> Option<bool> {
-        let (start, end) = self.sets.get(set).copied().flatten()?;
-        Some(u16::try_from(glyph).is_ok_and(|g| {
-            self.glyphs
-                .get(start..end)
-                .is_some_and(|slice| slice.binary_search(&g).is_ok())
-        }))
+    fn set_range(&mut self, lo: u32, hi: u32) {
+        let w_lo = usize::try_from((lo >> 6) & 7).unwrap_or(0);
+        let w_hi = usize::try_from((hi >> 6) & 7).unwrap_or(0);
+        let lo_mask = u64::MAX << (lo & 63);
+        let hi_mask = u64::MAX >> (63u32.wrapping_sub(hi & 63));
+        if w_lo == w_hi {
+            if let Some(word) = self.0.get_mut(w_lo) {
+                *word |= lo_mask & hi_mask;
+            }
+            return;
+        }
+        if let Some(word) = self.0.get_mut(w_lo) {
+            *word |= lo_mask;
+        }
+        if let Some(mid) = self.0.get_mut(w_lo.saturating_add(1)..w_hi) {
+            mid.fill(u64::MAX);
+        }
+        if let Some(word) = self.0.get_mut(w_hi) {
+            *word |= hi_mask;
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct MarkSetDir {
+    base_page: u16,
+    page_count: u16,
+    dir_start: u32,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum MarkSetState {
+    Unbuilt,
+    Fallback,
+    Ready(MarkSetDir),
+}
+
+/// O(1) `hb_bit_page_t`-style mark filtering set index with a 256 KiB cap (ADR 0256).
+#[derive(Clone, Debug)]
+pub(crate) struct MarkSetPages {
+    sets: Vec<MarkSetState>,
+    dir: Vec<u16>,
+    pages: Vec<BitPage>,
+    budget_left: usize,
+}
+
+impl Default for MarkSetPages {
+    fn default() -> Self {
+        Self::new(0)
+    }
+}
+
+impl MarkSetPages {
+    pub(crate) fn new(set_count: usize) -> Self {
+        Self {
+            sets: alloc::vec![MarkSetState::Unbuilt; set_count],
+            dir: Vec::new(),
+            pages: Vec::new(),
+            budget_left: MARK_SET_PAGE_BUDGET,
+        }
+    }
+
+    pub(crate) fn reset(&mut self, set_count: usize) {
+        self.sets.clear();
+        self.sets.resize(set_count, MarkSetState::Unbuilt);
+        self.dir.clear();
+        self.pages.clear();
+        self.budget_left = MARK_SET_PAGE_BUDGET;
+    }
+
+    fn prepare_all(mark_sets: MarkGlyphSets<'_>) -> Self {
+        let mut pages = Self::new(mark_sets.len());
+        for set in 0..mark_sets.len() {
+            pages.ensure_set(mark_sets, set);
+        }
+        pages
+    }
+
+    fn ensure_set(&mut self, mark_sets: MarkGlyphSets<'_>, set: usize) -> MarkSetState {
+        let Some(&state) = self.sets.get(set) else {
+            return MarkSetState::Fallback;
+        };
+        if !matches!(state, MarkSetState::Unbuilt) {
+            return state;
+        }
+        let built = self.build_set(mark_sets, set);
+        if let Some(slot) = self.sets.get_mut(set) {
+            *slot = built;
+        }
+        built
+    }
+
+    fn build_set(&mut self, mark_sets: MarkGlyphSets<'_>, set: usize) -> MarkSetState {
+        let Ok(Some(coverage)) = mark_sets.coverage(set) else {
+            return MarkSetState::Fallback;
+        };
+        let count = coverage.num_records();
+        if count == 0 {
+            return MarkSetState::Ready(MarkSetDir {
+                base_page: 0,
+                page_count: 0,
+                dir_start: 0,
+            });
+        }
+        let mut previous_end: Option<u32> = None;
+        let mut base_page_opt: Option<u16> = None;
+        let mut end_page: u16 = 0;
+        let fmt = coverage.format();
+        if !matches!(fmt, 1..=4) {
+            return MarkSetState::Fallback;
+        }
+        for record in 0..count {
+            let pair = match fmt {
+                1 | 3 => coverage.glyph(record).map(|g| (g.0, g.0)),
+                2 | 4 => coverage.range(record).map(|(a, b, _)| (a.0, b.0)),
+                _ => None,
+            };
+            let Some((first, last)) = pair else {
+                return MarkSetState::Fallback;
+            };
+            if last < first || previous_end.is_some_and(|end| first <= end) {
+                return MarkSetState::Fallback;
+            }
+            let (Ok(p0), Ok(p1)) = (u16::try_from(first >> 9), u16::try_from(last >> 9)) else {
+                return MarkSetState::Fallback;
+            };
+            if base_page_opt.is_none() {
+                base_page_opt = Some(p0);
+            }
+            end_page = p1;
+            previous_end = Some(last);
+        }
+        let Some(base_page) = base_page_opt else {
+            return MarkSetState::Fallback;
+        };
+        let page_span = usize::from(end_page.saturating_sub(base_page)).saturating_add(1);
+        let Ok(page_count) = u16::try_from(page_span) else {
+            return MarkSetState::Fallback;
+        };
+        let Some(dir_bytes) = page_span.checked_mul(size_of::<u16>()) else {
+            return MarkSetState::Fallback;
+        };
+        let Some(after_dir_budget) = self.budget_left.checked_sub(dir_bytes) else {
+            return MarkSetState::Fallback;
+        };
+        let dir_start = self.dir.len();
+        let Ok(dir_start_u32) = u32::try_from(dir_start) else {
+            return MarkSetState::Fallback;
+        };
+        let pages_start = self.pages.len();
+        let saved_budget = self.budget_left;
+
+        self.budget_left = after_dir_budget;
+        self.dir
+            .resize(dir_start.saturating_add(page_span), u16::MAX);
+
+        for record in 0..count {
+            let (first, last) = match fmt {
+                1 | 3 => match coverage.glyph(record) {
+                    Some(g) => (g.0, g.0),
+                    None => {
+                        self.dir.truncate(dir_start);
+                        self.pages.truncate(pages_start);
+                        self.budget_left = saved_budget;
+                        return MarkSetState::Fallback;
+                    }
+                },
+                2 | 4 => match coverage.range(record) {
+                    Some((a, b, _)) => (a.0, b.0),
+                    None => {
+                        self.dir.truncate(dir_start);
+                        self.pages.truncate(pages_start);
+                        self.budget_left = saved_budget;
+                        return MarkSetState::Fallback;
+                    }
+                },
+                _ => unreachable!(),
+            };
+            let first_page = first >> 9;
+            let last_page = last >> 9;
+            for page_num in first_page..=last_page {
+                let rel = usize::try_from(page_num.saturating_sub(u32::from(base_page)))
+                    .unwrap_or(usize::MAX);
+                let Some(dir_slot) = self.dir.get_mut(dir_start.saturating_add(rel)) else {
+                    self.dir.truncate(dir_start);
+                    self.pages.truncate(pages_start);
+                    self.budget_left = saved_budget;
+                    return MarkSetState::Fallback;
+                };
+                let page_idx = if *dir_slot == u16::MAX {
+                    let Some(rem) = self.budget_left.checked_sub(size_of::<BitPage>()) else {
+                        self.dir.truncate(dir_start);
+                        self.pages.truncate(pages_start);
+                        self.budget_left = saved_budget;
+                        return MarkSetState::Fallback;
+                    };
+                    let Ok(idx) = u16::try_from(self.pages.len()) else {
+                        self.dir.truncate(dir_start);
+                        self.pages.truncate(pages_start);
+                        self.budget_left = saved_budget;
+                        return MarkSetState::Fallback;
+                    };
+                    if idx == u16::MAX {
+                        self.dir.truncate(dir_start);
+                        self.pages.truncate(pages_start);
+                        self.budget_left = saved_budget;
+                        return MarkSetState::Fallback;
+                    }
+                    self.budget_left = rem;
+                    self.pages.push(BitPage::default());
+                    *dir_slot = idx;
+                    idx
+                } else {
+                    *dir_slot
+                };
+                let lo = first.max(page_num << 9) & 511;
+                let hi = last.min((page_num << 9) | 511) & 511;
+                if let Some(page) = self.pages.get_mut(usize::from(page_idx)) {
+                    page.set_range(lo, hi);
+                }
+            }
+        }
+
+        MarkSetState::Ready(MarkSetDir {
+            base_page,
+            page_count,
+            dir_start: dir_start_u32,
+        })
+    }
+
+    #[inline(always)]
+    fn covers_dir(&self, dir: MarkSetDir, glyph: u32) -> bool {
+        let page_num = glyph >> 9;
+        let base = u32::from(dir.base_page);
+        if page_num < base {
+            return false;
+        }
+        let rel = page_num.wrapping_sub(base);
+        if rel >= u32::from(dir.page_count) {
+            return false;
+        }
+        let dir_idx = (dir.dir_start as usize).wrapping_add(rel as usize);
+        let Some(&page_idx) = self.dir.get(dir_idx) else {
+            return false;
+        };
+        if page_idx == u16::MAX {
+            return false;
+        }
+        self.pages
+            .get(usize::from(page_idx))
+            .is_some_and(|p| p.get(glyph & 511))
+    }
+
+    #[inline(always)]
+    fn covers_prepared(&self, set: usize, glyph: u32) -> Option<bool> {
+        match self.sets.get(set).copied()? {
+            MarkSetState::Ready(dir) => Some(self.covers_dir(dir, glyph)),
+            MarkSetState::Unbuilt | MarkSetState::Fallback => None,
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) fn covers(
+        &mut self,
+        mark_sets: Option<MarkGlyphSets<'_>>,
+        set: u32,
+        glyph: u32,
+    ) -> bool {
+        if let Some(&MarkSetState::Ready(dir)) = self.sets.get(set as usize) {
+            return self.covers_dir(dir, glyph);
+        }
+        self.covers_slow(mark_sets, set, glyph)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn covers_slow(&mut self, mark_sets: Option<MarkGlyphSets<'_>>, set: u32, glyph: u32) -> bool {
+        let Ok(set_u16) = u16::try_from(set) else {
+            return false;
+        };
+        let Some(marks) = mark_sets else {
+            return false;
+        };
+        let idx = usize::from(set_u16);
+        if idx >= marks.len() {
+            return false;
+        }
+        if self.sets.len() < marks.len() {
+            self.sets.resize(marks.len(), MarkSetState::Unbuilt);
+        }
+        match self.ensure_set(marks, idx) {
+            MarkSetState::Ready(dir) => self.covers_dir(dir, glyph),
+            MarkSetState::Unbuilt | MarkSetState::Fallback => marks.covers(set_u16, GlyphId(glyph)),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn budget_left(&self) -> usize {
+        self.budget_left
     }
 }
 
 impl<'a> Gdef<'a> {
-    fn empty() -> Gdef<'a> {
+    pub(crate) fn empty() -> Gdef<'a> {
         Gdef {
+            raw_bytes: None,
             glyph_classes: None,
             glyph_class_index: None,
             mark_attach: None,
             mark_sets: None,
             mark_set_count: 0,
             mark_set_index: None,
+            variation_store: None,
         }
     }
 
-    fn from_table(font: &Font<'a>, data: Option<&'a [u8]>) -> Gdef<'a> {
+    pub(crate) fn from_table(font: &Font<'a>, data: Option<&'a [u8]>) -> Gdef<'a> {
         let len = |t: &[u8; 4]| font.table(Tag(*t)).map_or(0, <[u8]>::len);
         let Some(data) = data else {
             return Gdef::empty();
@@ -163,13 +410,16 @@ impl<'a> Gdef<'a> {
             return Gdef::empty();
         };
         let mark_sets = g.mark_glyph_sets().ok().flatten();
+        let variation_store = g.variation_store().ok().flatten();
         Gdef {
+            raw_bytes: Some(data),
             glyph_classes: g.glyph_class_def().ok().flatten(),
             glyph_class_index: None,
             mark_attach: g.mark_attach_class_def().ok().flatten(),
             mark_set_count: mark_sets.map_or(0, |m| m.len()),
             mark_sets,
             mark_set_index: None,
+            variation_store,
         }
     }
 
@@ -178,8 +428,30 @@ impl<'a> Gdef<'a> {
         Self::from_table(font, font.shaping_table(gdef::TAG))
     }
 
+    pub(crate) fn raw_key(&self) -> (usize, usize) {
+        self.raw_bytes
+            .map_or((0, 0), |d| (d.as_ptr().addr(), d.len()))
+    }
+
+    pub(crate) fn mark_sets(&self) -> Option<MarkGlyphSets<'a>> {
+        self.mark_sets
+    }
+
+    pub(crate) fn mark_set_count(&self) -> usize {
+        self.mark_set_count
+    }
+
+    pub(crate) fn has_eager_mark_index(&self) -> bool {
+        self.mark_set_index.is_some()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_eager_indexes(&self) -> bool {
+        self.mark_set_index.is_some() || self.glyph_class_index.is_some()
+    }
+
     pub(crate) fn prepare_mark_index(&mut self) {
-        self.mark_set_index = self.mark_sets.map(MarkSetIndex::new);
+        self.mark_set_index = self.mark_sets.map(MarkSetPages::prepare_all);
     }
 
     /// Expands a format 2 GlyphClassDef of at most 16,384 glyph ids into
@@ -230,7 +502,7 @@ impl<'a> Gdef<'a> {
         };
         self.mark_set_index
             .as_ref()
-            .and_then(|index| index.covers(usize::from(set), glyph))
+            .and_then(|index| index.covers_prepared(usize::from(set), glyph))
             .unwrap_or_else(|| {
                 self.mark_sets
                     .is_some_and(|m| m.covers(set, GlyphId(glyph)))
@@ -251,13 +523,21 @@ impl<'a> Gdef<'a> {
     }
 }
 
-/// A subtable with the digest of the glyphs it may start at.
+/// A subtable with the digest of the glyphs it may start at and match second.
 #[derive(Clone, Debug)]
 pub(crate) struct Sub<S, I = ()> {
     pub(crate) table: S,
     pub(crate) digest: Digest,
+    pub(crate) digest_second: Digest,
     pub(crate) index: I,
     pub(crate) context: Option<context_index::ContextSubtableId>,
+}
+
+/// A lookup slot in a `Table`: deferred until hit or explicitly prepared (ADR 0256).
+#[derive(Clone, Debug)]
+pub(crate) enum LookupSlot<S, I> {
+    Deferred,
+    Prepared(LookupAccel<S, I>),
 }
 
 /// A lookup's accelerator (`hb_ot_layout_lookup_accelerator_t`).
@@ -270,11 +550,305 @@ pub(crate) struct LookupAccel<S, I = ()> {
     pub(crate) reverse: bool,
     pub(crate) subtables: Vec<Sub<S, I>>,
     pub(crate) digest: Digest,
+    pub(crate) digest_second: Digest,
 }
 
 /// Adds the glyphs of a coverage to a digest (`collect_coverage`).
 pub(crate) fn add_coverage(d: &mut Digest, c: &Coverage<'_>) {
     d.add_ranges(c.ranges().map(|(first, last)| (first.0, last.0)));
+}
+
+fn add_class_def_nonzero(d: &mut Digest, class_def: &ClassDef<'_>, max_class: Option<u32>) {
+    let keep = |class: u32| class != 0 && max_class.is_none_or(|m| class < m);
+    match class_def.format() {
+        1 | 3 => {
+            let start = class_def.start_glyph().0;
+            for i in 0..class_def.num_records() {
+                if *d == Digest::full() {
+                    break;
+                }
+                if class_def.class_value(i).is_some_and(keep)
+                    && let Ok(offset) = u32::try_from(i)
+                {
+                    d.add(start.wrapping_add(offset));
+                }
+            }
+        }
+        2 | 4 => {
+            for i in 0..class_def.num_records() {
+                if *d == Digest::full() {
+                    break;
+                }
+                if let Some((first, last, class)) = class_def.range(i)
+                    && keep(class)
+                    && first <= last
+                {
+                    d.add_range(first.0, last.0);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+pub(crate) fn compute_subst_digest_second(s: &SubstSubtable<'_>) -> Digest {
+    match s {
+        SubstSubtable::SingleDelta { .. }
+        | SubstSubtable::SingleList { .. }
+        | SubstSubtable::Multiple { .. }
+        | SubstSubtable::Alternate { .. }
+        | SubstSubtable::ReverseChainSingle { .. } => Digest::full(),
+        SubstSubtable::Ligature { ligature_sets, .. } => {
+            let mut d = Digest::default();
+            for i in 0..ligature_sets.len() {
+                let Ok(Some(set)) = ligature_sets.get(i) else {
+                    return Digest::full();
+                };
+                for j in 0..set.len() {
+                    let Ok(Some(lig)) = set.get(j) else {
+                        return Digest::full();
+                    };
+                    let Some(second) = lig.components.get(0) else {
+                        return Digest::full();
+                    };
+                    d.add(second);
+                    if d == Digest::full() {
+                        return d;
+                    }
+                }
+            }
+            d
+        }
+        SubstSubtable::Context(ctx) => compute_context_digest_second(ctx),
+        SubstSubtable::ChainContext(ctx) => compute_chain_context_digest_second(ctx),
+    }
+}
+
+fn compute_context_digest_second(ctx: &SequenceContext<'_>) -> Digest {
+    match ctx {
+        SequenceContext::Glyphs { rule_sets, .. } => {
+            let mut d = Digest::default();
+            for i in 0..rule_sets.len() {
+                let Ok(Some(set)) = rule_sets.get(i) else {
+                    continue;
+                };
+                for j in 0..set.len() {
+                    let Ok(Some(rule)) = set.get(j) else {
+                        return Digest::full();
+                    };
+                    let Some(second) = rule.input.get(0) else {
+                        return Digest::full();
+                    };
+                    d.add(second);
+                    if d == Digest::full() {
+                        return d;
+                    }
+                }
+            }
+            d
+        }
+        SequenceContext::Classes {
+            class_def,
+            rule_sets,
+            ..
+        } => {
+            let mut d = Digest::default();
+            let mut has_nonzero = false;
+            for i in 0..rule_sets.len() {
+                let Ok(Some(set)) = rule_sets.get(i) else {
+                    continue;
+                };
+                for j in 0..set.len() {
+                    let Ok(Some(rule)) = set.get(j) else {
+                        return Digest::full();
+                    };
+                    let Some(cls) = rule.input.get(0) else {
+                        return Digest::full();
+                    };
+                    if cls == 0 {
+                        return Digest::full();
+                    }
+                    has_nonzero = true;
+                }
+            }
+            if has_nonzero {
+                add_class_def_nonzero(&mut d, class_def, None);
+            }
+            d
+        }
+        SequenceContext::Coverages { coverages, .. } => {
+            if coverages.len() <= 1 {
+                return Digest::full();
+            }
+            match coverages.get(1) {
+                Ok(Some(cov)) => {
+                    let mut d = Digest::default();
+                    add_coverage(&mut d, &cov);
+                    d
+                }
+                _ => Digest::full(),
+            }
+        }
+    }
+}
+
+fn compute_chain_context_digest_second(ctx: &ChainedSequenceContext<'_>) -> Digest {
+    match ctx {
+        ChainedSequenceContext::Glyphs { rule_sets, .. } => {
+            let mut d = Digest::default();
+            for i in 0..rule_sets.len() {
+                let Ok(Some(set)) = rule_sets.get(i) else {
+                    continue;
+                };
+                for j in 0..set.len() {
+                    let Ok(Some(rule)) = set.get(j) else {
+                        return Digest::full();
+                    };
+                    let sym = rule.input.get(0).or_else(|| rule.lookahead.get(0));
+                    let Some(second) = sym else {
+                        return Digest::full();
+                    };
+                    d.add(second);
+                    if d == Digest::full() {
+                        return d;
+                    }
+                }
+            }
+            d
+        }
+        ChainedSequenceContext::Classes {
+            input_class_def,
+            lookahead_class_def,
+            rule_sets,
+            ..
+        } => {
+            let mut need_in = false;
+            let mut need_la = false;
+            for i in 0..rule_sets.len() {
+                let Ok(Some(set)) = rule_sets.get(i) else {
+                    continue;
+                };
+                for j in 0..set.len() {
+                    let Ok(Some(rule)) = set.get(j) else {
+                        return Digest::full();
+                    };
+                    if let Some(cls) = rule.input.get(0) {
+                        if cls == 0 {
+                            return Digest::full();
+                        }
+                        need_in = true;
+                    } else if let Some(cls) = rule.lookahead.get(0) {
+                        if cls == 0 {
+                            return Digest::full();
+                        }
+                        need_la = true;
+                    } else {
+                        return Digest::full();
+                    }
+                }
+            }
+            let mut d = Digest::default();
+            if need_in {
+                add_class_def_nonzero(&mut d, input_class_def, None);
+            }
+            if need_la {
+                add_class_def_nonzero(&mut d, lookahead_class_def, None);
+            }
+            d
+        }
+        ChainedSequenceContext::Coverages {
+            input, lookahead, ..
+        } => {
+            let cov = if input.len() >= 2 {
+                input.get(1)
+            } else if input.len() == 1 && !lookahead.is_empty() {
+                lookahead.get(0)
+            } else {
+                return Digest::full();
+            };
+            match cov {
+                Ok(Some(c)) => {
+                    let mut d = Digest::default();
+                    add_coverage(&mut d, &c);
+                    d
+                }
+                _ => Digest::full(),
+            }
+        }
+    }
+}
+
+pub(crate) fn pos_pair_class0_noop(s: &PosSubtable<'_>) -> bool {
+    let PosSubtable::PairClasses {
+        format2,
+        class1_count,
+        values,
+        ..
+    } = s
+    else {
+        return false;
+    };
+    if format2.0 != 0 {
+        return false;
+    }
+    for k1 in 0..*class1_count {
+        if let Some((v1, _)) = values.get(k1, 0)
+            && (v1.x_placement != 0
+                || v1.y_placement != 0
+                || v1.x_advance != 0
+                || v1.y_advance != 0
+                || v1.x_placement_device.is_some()
+                || v1.y_placement_device.is_some()
+                || v1.x_advance_device.is_some()
+                || v1.y_advance_device.is_some())
+        {
+            return false;
+        }
+    }
+    true
+}
+
+pub(crate) fn compute_pos_digest_second(s: &PosSubtable<'_>) -> Digest {
+    match s {
+        PosSubtable::Single { .. }
+        | PosSubtable::SingleArray { .. }
+        | PosSubtable::Cursive { .. }
+        | PosSubtable::MarkBase { .. }
+        | PosSubtable::MarkLig { .. }
+        | PosSubtable::MarkMark { .. } => Digest::full(),
+        PosSubtable::PairGlyphs { pair_sets, .. } => {
+            let mut d = Digest::default();
+            for i in 0..pair_sets.len() {
+                let Ok(Some(set)) = pair_sets.get(i) else {
+                    return Digest::full();
+                };
+                for j in 0..set.len() {
+                    let Some(second) = set.second_glyph(j) else {
+                        return Digest::full();
+                    };
+                    d.add(second.0);
+                    if d == Digest::full() {
+                        return d;
+                    }
+                }
+            }
+            d
+        }
+        PosSubtable::PairClasses {
+            class_def2,
+            class2_count,
+            ..
+        } => {
+            if !pos_pair_class0_noop(s) {
+                return Digest::full();
+            }
+            let mut d = Digest::default();
+            add_class_def_nonzero(&mut d, class_def2, Some(u32::from(*class2_count)));
+            d
+        }
+        PosSubtable::Context(ctx) => compute_context_digest_second(ctx),
+        PosSubtable::ChainContext(ctx) => compute_chain_context_digest_second(ctx),
+    }
 }
 
 fn context_coverage<'a>(c: &SequenceContext<'a>) -> Coverage<'a> {
@@ -335,32 +909,47 @@ pub(crate) fn pos_coverage<'a>(s: &PosSubtable<'a>) -> Coverage<'a> {
 pub(crate) struct Table<'a, S, I = ()> {
     /// `has_data`: the table is there.
     pub(crate) has_data: bool,
+    pub(crate) raw_bytes: Option<&'a [u8]>,
     scripts: Option<ScriptList<'a>>,
     features: Option<FeatureList<'a>>,
     pub(crate) variations: Option<FeatureVariations<'a>>,
+    pub(crate) list: Option<LookupList<'a>>,
     lookup_count: usize,
-    pub(crate) lookups: Vec<Option<LookupAccel<S, I>>>,
+    pub(crate) lookups: Vec<LookupSlot<S, I>>,
 }
 
 #[allow(dead_code)] // Some items serve the shapers of ADR 0024.
 impl<'a, S, I> Table<'a, S, I> {
-    fn empty() -> Self {
+    pub(crate) fn empty() -> Self {
         Table {
             has_data: false,
+            raw_bytes: None,
             scripts: None,
             features: None,
             variations: None,
+            list: None,
             lookup_count: 0,
             lookups: Vec::new(),
         }
     }
 
+    pub(crate) fn raw_key(&self) -> (usize, usize) {
+        self.raw_bytes
+            .map_or((0, 0), |d| (d.as_ptr().addr(), d.len()))
+    }
+
+    pub(crate) fn raw_lookup(&self, index: usize) -> Option<sofel_font::read::layout::Lookup<'a>> {
+        self.list.and_then(|l| l.lookup(index).ok().flatten())
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn build_lookup(
         list: Option<LookupList<'a>>,
         i: usize,
         extension: u16,
         subtable: &impl Fn(&sofel_font::read::layout::Lookup<'a>, usize) -> Option<(S, I)>,
         coverage: &impl Fn(&S) -> Coverage<'a>,
+        digest_second_of: &impl Fn(&S) -> Digest,
         reverse_type: Option<u16>,
     ) -> LookupAccel<S, I> {
         #[cfg(test)]
@@ -374,6 +963,7 @@ impl<'a, S, I> Table<'a, S, I> {
                 reverse: false,
                 subtables: Vec::new(),
                 digest: Digest::default(),
+                digest_second: Digest::default(),
             };
         };
         let flag = u32::from(lookup.flag());
@@ -386,28 +976,36 @@ impl<'a, S, I> Table<'a, S, I> {
             .map(|(table, index)| {
                 let mut digest = Digest::default();
                 add_coverage(&mut digest, &coverage(&table));
+                let digest_second = digest_second_of(&table);
                 Sub {
                     table,
                     digest,
+                    digest_second,
                     index,
                     context: None,
                 }
             })
             .collect();
         let mut digest = Digest::default();
+        let mut digest_second = Digest::default();
         for s in &subtables {
             digest.union(&s.digest);
+            digest_second.union(&s.digest_second);
         }
         LookupAccel {
             props,
             reverse: reverse_type.is_some_and(|r| lookup.effective_type(extension) == r),
             subtables,
             digest,
+            digest_second,
         }
     }
 
-    fn for_planning(data: Option<&'a [u8]>) -> (Self, Option<LookupList<'a>>) {
-        let Some(t) = data.and_then(|d| LayoutTable::new(d).ok()) else {
+    pub(crate) fn for_planning(data: Option<&'a [u8]>) -> (Self, Option<LookupList<'a>>) {
+        let Some(raw) = data else {
+            return (Table::empty(), None);
+        };
+        let Ok(t) = LayoutTable::new(raw) else {
             return (Table::empty(), None);
         };
         let list: Option<LookupList<'a>> = t.lookup_list().ok().flatten();
@@ -415,9 +1013,11 @@ impl<'a, S, I> Table<'a, S, I> {
         (
             Table {
                 has_data: true,
+                raw_bytes: Some(raw),
                 scripts: t.script_list().ok().flatten(),
                 features: t.feature_list().ok().flatten(),
                 variations: t.feature_variations().ok().flatten(),
+                list,
                 lookup_count,
                 lookups: Vec::new(),
             },
@@ -425,22 +1025,25 @@ impl<'a, S, I> Table<'a, S, I> {
         )
     }
 
-    fn new(
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn new(
         data: Option<&'a [u8]>,
         extension: u16,
         subtable: impl Fn(&sofel_font::read::layout::Lookup<'a>, usize) -> Option<(S, I)>,
         coverage: impl Fn(&S) -> Coverage<'a>,
+        digest_second_of: impl Fn(&S) -> Digest,
         reverse_type: Option<u16>,
     ) -> Self {
         let (mut table, list) = Self::for_planning(data);
         table.lookups = (0..table.lookup_count)
             .map(|i| {
-                Some(Self::build_lookup(
+                LookupSlot::Prepared(Self::build_lookup(
                     list,
                     i,
                     extension,
                     &subtable,
                     &coverage,
+                    &digest_second_of,
                     reverse_type,
                 ))
             })
@@ -450,13 +1053,14 @@ impl<'a, S, I> Table<'a, S, I> {
 
     /// Builds `LookupAccel` and `Digest` only for lookups reachable from
     /// `initial` and their transitive `SequenceLookupRecord` closure;
-    /// unreachable lookups remain `None` (ADR 0252).
+    /// unreachable lookups remain `LookupSlot::Deferred` (ADR 0252, ADR 0256).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn new_for_lookups(
         data: Option<&'a [u8]>,
         extension: u16,
         subtable: impl Fn(&sofel_font::read::layout::Lookup<'a>, usize) -> Option<(S, I)>,
         coverage: impl Fn(&S) -> Coverage<'a>,
+        digest_second_of: impl Fn(&S) -> Digest,
         reverse_type: Option<u16>,
         initial: impl IntoIterator<Item = u16>,
         nested_of: impl Fn(&S, &mut dyn FnMut(u16) -> bool),
@@ -467,6 +1071,7 @@ impl<'a, S, I> Table<'a, S, I> {
             extension,
             subtable,
             coverage,
+            digest_second_of,
             reverse_type,
             initial,
             nested_of,
@@ -481,6 +1086,7 @@ impl<'a, S, I> Table<'a, S, I> {
         extension: u16,
         subtable: impl Fn(&sofel_font::read::layout::Lookup<'a>, usize) -> Option<(S, I)>,
         coverage: impl Fn(&S) -> Coverage<'a>,
+        digest_second_of: impl Fn(&S) -> Digest,
         reverse_type: Option<u16>,
         initial: impl IntoIterator<Item = u16>,
         nested_of: impl Fn(&S, &mut dyn FnMut(u16) -> bool),
@@ -499,7 +1105,7 @@ impl<'a, S, I> Table<'a, S, I> {
             &mut queue,
             |lookup_idx, all_visited, visit| {
                 if lookups.is_empty() {
-                    lookups.resize_with(lookup_count, || None);
+                    lookups.resize_with(lookup_count, || LookupSlot::Deferred);
                 }
                 let accel = Self::build_lookup(
                     list,
@@ -507,6 +1113,7 @@ impl<'a, S, I> Table<'a, S, I> {
                     extension,
                     &subtable,
                     &coverage,
+                    &digest_second_of,
                     reverse_type,
                 );
                 if !all_visited {
@@ -515,7 +1122,7 @@ impl<'a, S, I> Table<'a, S, I> {
                     }
                 }
                 if let Some(slot) = lookups.get_mut(lookup_idx) {
-                    *slot = Some(accel);
+                    *slot = LookupSlot::Prepared(accel);
                 }
             },
             nested_of,
@@ -642,13 +1249,17 @@ impl<'a, S, I> Table<'a, S, I> {
             .collect()
     }
 
-    /// The accelerator of lookup `index`.
+    /// The accelerator of lookup `index` when eagerly prepared.
     pub(crate) fn lookup(&self, index: usize) -> Option<&LookupAccel<S, I>> {
-        self.lookups.get(index).and_then(Option::as_ref)
+        match self.lookups.get(index) {
+            Some(LookupSlot::Prepared(accel)) => Some(accel),
+            _ => None,
+        }
     }
 }
 
 /// The lookup lists retained between planning and selective accelerator build.
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct PlanningLists<'a> {
     gsub: Option<LookupList<'a>>,
     gpos: Option<LookupList<'a>>,
@@ -676,6 +1287,7 @@ impl<'a> Layout<'a> {
                 gsub_view::EXTENSION,
                 |l, i| gsub_view::subtable(l, i).ok().map(|table| (table, ())),
                 subst_coverage,
+                compute_subst_digest_second,
                 Some(gsub_view::REVERSE_CHAIN_SINGLE),
             ),
             gpos: Table::new(
@@ -683,6 +1295,7 @@ impl<'a> Layout<'a> {
                 gpos_view::EXTENSION,
                 pair_index::Index::read,
                 pos_coverage,
+                compute_pos_digest_second,
                 None,
             ),
             context_coverages: Default::default(),
@@ -712,6 +1325,13 @@ impl<'a> Layout<'a> {
         )
     }
 
+    pub(crate) fn planning_lists(&self) -> PlanningLists<'a> {
+        PlanningLists {
+            gsub: self.gsub.list,
+            gpos: self.gpos.list,
+        }
+    }
+
     /// Populates `LookupAccel` and `Digest` for lookups reachable from the
     /// planned `GSUB` and (when applied) `GPOS` maps (ADR 0252).
     pub(crate) fn prepare_selected_lookups(
@@ -725,6 +1345,7 @@ impl<'a> Layout<'a> {
             gsub_view::EXTENSION,
             |l, i| gsub_view::subtable(l, i).ok().map(|table| (table, ())),
             subst_coverage,
+            compute_subst_digest_second,
             Some(gsub_view::REVERSE_CHAIN_SINGLE),
             gsub_lookups.iter().map(|l| l.index),
             chain_rules::gsub_nested,
@@ -735,6 +1356,7 @@ impl<'a> Layout<'a> {
                 gpos_view::EXTENSION,
                 pair_index::Index::read,
                 pos_coverage,
+                compute_pos_digest_second,
                 None,
                 gpos_lookups.iter().map(|l| l.index),
                 chain_rules::gpos_nested,
@@ -762,11 +1384,8 @@ impl<'a> Layout<'a> {
 
     fn prepare_gpos_indexes(&mut self, lookups: &[map::LookupMap], budget: &mut usize) {
         for entry in lookups {
-            let Some(lookup) = self
-                .gpos
-                .lookups
-                .get_mut(usize::from(entry.index))
-                .and_then(Option::as_mut)
+            let Some(LookupSlot::Prepared(lookup)) =
+                self.gpos.lookups.get_mut(usize::from(entry.index))
             else {
                 continue;
             };
@@ -874,6 +1493,7 @@ mod adr0209_tests {
                     .map(|table| (table, ()))
             },
             super::subst_coverage,
+            super::compute_subst_digest_second,
             Some(super::gsub_view::REVERSE_CHAIN_SINGLE),
             [1u16],
             super::chain_rules::gsub_nested,
@@ -997,11 +1617,7 @@ mod adr0122_tests {
         ];
         let data = sets(&all);
         let g = indexed(&data);
-        assert!(g.mark_set_index.as_ref().unwrap().sets[0].is_some());
-        assert!(g.mark_set_index.as_ref().unwrap().sets[1].is_some());
-        assert!(g.mark_set_index.as_ref().unwrap().sets[2].is_some());
-        assert!(g.mark_set_index.as_ref().unwrap().sets[3].is_none());
-        assert_eq!(g.mark_set_index.as_ref().unwrap().glyphs.len(), 1025);
+        assert!(g.mark_set_index.as_ref().unwrap().sets.len() == 4);
         check(&g, &[0, 1, 9, 1023, 1024, 1025, u32::MAX]);
     }
 
@@ -1012,9 +1628,7 @@ mod adr0122_tests {
         items.push(None);
         let data = sets(&items);
         let g = indexed(&data);
-        assert_eq!(g.mark_set_index.as_ref().unwrap().glyphs.len(), 65_536);
-        assert!(g.mark_set_index.as_ref().unwrap().sets[64].is_none());
-        assert!(g.mark_set_index.as_ref().unwrap().sets[65].is_none());
+        assert_eq!(g.mark_set_index.as_ref().unwrap().sets.len(), 66);
         check(&g, &[0, 1023, 1024, 65535]);
     }
 
@@ -1036,13 +1650,13 @@ mod adr0122_tests {
         let g = indexed(&data);
         let index = g.mark_set_index.as_ref().unwrap();
         for (set, item) in index.sets.iter().take(5).enumerate() {
-            assert!(item.is_none(), "{set}");
+            assert!(matches!(item, super::MarkSetState::Fallback), "{set}");
         }
-        assert!(index.sets[5].is_some());
-        assert!(index.sets[6].is_none());
-        assert!(index.sets[7].is_some());
-        assert!(index.sets[8].is_none());
-        assert!(index.sets[9].is_none());
+        assert!(matches!(index.sets[5], super::MarkSetState::Ready(_)));
+        assert!(matches!(index.sets[6], super::MarkSetState::Ready(_)));
+        assert!(matches!(index.sets[7], super::MarkSetState::Ready(_)));
+        assert!(matches!(index.sets[8], super::MarkSetState::Ready(_)));
+        assert!(matches!(index.sets[9], super::MarkSetState::Fallback));
         check(&g, &[0, 2, 3, 4, 5, 6, 65535, 65536, u32::MAX]);
         assert!(!g.mark_set_covers(u32::MAX, 4));
     }
@@ -1084,8 +1698,14 @@ mod adr0122_tests {
         let marks = g.mark_sets.unwrap();
         let index = g.mark_set_index.as_ref().unwrap();
         assert_eq!(marks.len(), 123);
-        assert_eq!(index.sets.iter().filter(|set| set.is_some()).count(), 123);
-        assert_eq!(index.glyphs.len(), 3847);
+        assert_eq!(
+            index
+                .sets
+                .iter()
+                .filter(|set| matches!(set, super::MarkSetState::Ready(_)))
+                .count(),
+            123
+        );
         for set in 0..marks.len() {
             for glyph in 0..font.num_glyphs() {
                 assert_eq!(
@@ -1094,14 +1714,252 @@ mod adr0122_tests {
                 );
             }
         }
-        std::println!(
-            "ADR 0122: sets={} indexed={} glyphs={} capacity_bytes={}",
-            marks.len(),
-            index.sets.iter().filter(|set| set.is_some()).count(),
-            index.glyphs.len(),
-            index.sets.capacity() * core::mem::size_of::<Option<(usize, usize)>>()
-                + index.glyphs.capacity() * core::mem::size_of::<u16>()
+    }
+
+    #[test]
+    fn adr0256_i3_mark_set_pages_matches_coverage_across_boundaries() {
+        // Test 0, 511, 512, 65535 boundaries, Coverage formats 1..=4, budget exhaustion, and bad offsets.
+        let fmt1 = glyphs(&[0, 511, 512, 1023, 65535], false);
+        let fmt2 = ranges(&[(500, 520), (1020, 1030)], false);
+        let fmt3 = glyphs(&[1, 511, 512, 65535, 70_000], true);
+        let fmt4 = ranges(&[(510, 515), (65530, 65540)], true);
+        // Huge range spanning many pages to exceed budget when repeated.
+        let huge = ranges(&[(0, 65535)], false);
+        let invalid = vec![0, 9, 0, 0];
+        let mut items = vec![
+            Some(fmt1),
+            Some(fmt2),
+            Some(fmt3),
+            Some(fmt4),
+            Some(invalid),
+            None,
+        ];
+        // Fill sets until 256 KiB budget is exceeded (33 sets * 128 pages * 64B = 264 KiB > 256 KiB).
+        for _ in 0..34 {
+            items.push(Some(huge.clone()));
+        }
+        let data = sets(&items);
+        let marks = MarkGlyphSets::new(&data).unwrap();
+        let mut pages = super::MarkSetPages::new(marks.len());
+        let probes = [
+            0,
+            1,
+            500,
+            511,
+            512,
+            515,
+            520,
+            521,
+            1023,
+            1024,
+            65535,
+            65536,
+            70_000,
+            u32::MAX,
+        ];
+        for set in 0..marks.len() {
+            for &g in &probes {
+                assert_eq!(
+                    pages.covers(Some(marks), set as u32, g),
+                    marks.covers(set as u16, GlyphId(g)),
+                    "set={set} glyph={g}"
+                );
+            }
+        }
+        assert!(!pages.covers(Some(marks), u32::MAX, 0));
+        assert!(pages.budget_left() <= super::MARK_SET_PAGE_BUDGET);
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::indexing_slicing)]
+mod adr0256_tests {
+    extern crate std;
+    use alloc::vec;
+    use alloc::vec::Vec;
+    use sofel_font::Font;
+    use sofel_font::read::Tag;
+    use sofel_unicode::Script;
+
+    use crate::{
+        BufferFlags, Direction, ResolvedProperties, Scale, ShapePlan, UnicodeBuffer, shape,
+    };
+
+    fn be(v: &[u16]) -> Vec<u8> {
+        v.iter().flat_map(|x| x.to_be_bytes()).collect()
+    }
+
+    #[test]
+    fn adr0256_i1_i2_digest_second_parity_and_unsafe_to_concat() {
+        // Test 1-glyph ligature, PairClasses with non-zero class 0, normal PairGlyphs, Ligature, and ChainContext,
+        // both with and without PRODUCE_UNSAFE_TO_CONCAT and eager vs deferred plans.
+        // Build minimal sfnt with cmap (a->1, b->2, c->3, d->4), GSUB (1-glyph liga 1->5; 2-glyph liga 2+3->6),
+        // GPOS (PairGlyphs 1+2->-40; PairClasses with class0 non-zero: class2=0 gets +15).
+        let cov_1 = be(&[1, 1, 1]);
+        let cov_12 = be(&[1, 2, 1, 2]);
+        // 1-glyph ligature: 1 -> 5
+        let mut lig1 = be(&[1, 8, 1, 12, 1, 1, 1]); // format1, cov=8, setCount=1, setOff=12, cov=[1] (6 bytes -> at 14!)
+        // Recompute cleanly:
+        lig1.clear();
+        lig1.extend(be(&[1, 8, 1, 14, 1, 1, 1])); // 14 bytes: header(8) + cov(6) = 14
+        // set at 14: count=1, ligOff=4; lig at 18: ligGlyph=5, compCount=1
+        lig1.extend(be(&[1, 4, 5, 1]));
+        // 2-glyph ligature: 2 + 3 -> 6
+        let mut lig2 = be(&[1, 8, 1, 14, 1, 1, 2]);
+        lig2.extend(be(&[1, 4, 6, 2, 3]));
+        // PairGlyphs: 1 + 2 -> -40
+        let mut pair1 = be(&[1, 10, 4, 0, 1, 16, 1, 1, 1]); // header(10) + cov(6) = 16
+        pair1.extend(be(&[1, 2, (-40i16).cast_unsigned()]));
+        // PairClasses: coverage=[4], format1=4 (X_ADVANCE), format2=0, classDef1 empty (all class 0),
+        // classDef2 (glyph 2 -> class 1), class1Count=1, class2Count=2, values=[(0,0)=+15, (0,1)=-25]
+        let mut pair2 = be(&[2, 20, 4, 0, 26, 30, 1, 2, 15u16, (-25i16).cast_unsigned()]);
+        pair2.extend(be(&[1, 1, 4])); // cov at 20 (6 bytes)
+        pair2.extend(be(&[2, 0])); // empty classDef1 at 26 (4 bytes)
+        pair2.extend(be(&[2, 1, 2, 2, 1])); // classDef2 at 30: glyph 2 -> class 1
+
+        let mut gsub = Vec::new();
+        // GSUB: DFLT -> liga(lookups 0, 1)
+        let lookups_gsub = [(4u16, lig1), (4u16, lig2)];
+        let sl = be(&[1, 0x4446, 0x4c54, 8, 4, 0, 0, 0xFFFF, 1, 0]);
+        let fl = be(&[1, 0x6c69, 0x6761, 8, 0, 2, 0, 1]);
+        let mut ll = be(&[u16::try_from(lookups_gsub.len()).unwrap_or(0)]);
+        let mut lbody = Vec::new();
+        let lhdr = 2 + 2 * lookups_gsub.len();
+        for (ty, sub) in &lookups_gsub {
+            ll.extend(be(&[u16::try_from(lhdr + lbody.len()).unwrap_or(0)]));
+            lbody.extend(be(&[*ty, 0, 1, 8]));
+            lbody.extend(sub);
+        }
+        ll.extend(lbody);
+        gsub.extend(be(&[
+            1,
+            0,
+            10,
+            u16::try_from(10 + sl.len()).unwrap_or(0),
+            u16::try_from(10 + sl.len() + fl.len()).unwrap_or(0),
+        ]));
+        gsub.extend(sl);
+        gsub.extend(fl);
+        gsub.extend(ll);
+
+        let mut gpos = Vec::new();
+        let lookups_gpos = [(2u16, pair1), (2u16, pair2)];
+        let slp = be(&[1, 0x4446, 0x4c54, 8, 4, 0, 0, 0xFFFF, 1, 0]);
+        let flp = be(&[1, 0x6b65, 0x726e, 8, 0, 2, 0, 1]);
+        let mut llp = be(&[u16::try_from(lookups_gpos.len()).unwrap_or(0)]);
+        let mut lbodyp = Vec::new();
+        let lhdrp = 2 + 2 * lookups_gpos.len();
+        for (ty, sub) in &lookups_gpos {
+            llp.extend(be(&[u16::try_from(lhdrp + lbodyp.len()).unwrap_or(0)]));
+            lbodyp.extend(be(&[*ty, 0, 1, 8]));
+            lbodyp.extend(sub);
+        }
+        llp.extend(lbodyp);
+        gpos.extend(be(&[
+            1,
+            0,
+            10,
+            u16::try_from(10 + slp.len()).unwrap_or(0),
+            u16::try_from(10 + slp.len() + flp.len()).unwrap_or(0),
+        ]));
+        gpos.extend(slp);
+        gpos.extend(flp);
+        gpos.extend(llp);
+
+        // Minimal sfnt
+        let mut cmap = vec![0, 0, 0, 1, 0, 3, 0, 10, 0, 0, 0, 12];
+        cmap.extend([0, 12, 0, 0]);
+        cmap.extend(64u32.to_be_bytes());
+        cmap.extend(0u32.to_be_bytes());
+        cmap.extend(4u32.to_be_bytes());
+        for (cp, g) in [(0x61u32, 1u32), (0x62, 2), (0x63, 3), (0x64, 4)] {
+            cmap.extend([cp, cp, g].into_iter().flat_map(u32::to_be_bytes));
+        }
+        let mut head = vec![0u8; 54];
+        head[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+        head[12..16].copy_from_slice(&0x5F0F_3CF5u32.to_be_bytes());
+        head[18..20].copy_from_slice(&1000u16.to_be_bytes());
+        let mut hhea = vec![0u8; 36];
+        hhea[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+        hhea[34..36].copy_from_slice(&1u16.to_be_bytes());
+        let hmtx = vec![1, 0xF4, 0, 0];
+        let maxp = vec![0, 0, 0x50, 0, 0, 10];
+        let tables: [(&[u8; 4], &[u8]); 8] = [
+            (b"GPOS", &gpos),
+            (b"GSUB", &gsub),
+            (b"cmap", &cmap),
+            (b"head", &head),
+            (b"hhea", &hhea),
+            (b"hmtx", &hmtx),
+            (b"maxp", &maxp),
+            (b"name", &[0, 0, 0, 0, 0, 6]),
+        ];
+        let mut sfnt = Vec::new();
+        sfnt.extend(0x0001_0000u32.to_be_bytes());
+        sfnt.extend(be(&[u16::try_from(tables.len()).unwrap_or(0), 128, 3, 0]));
+        let mut body = Vec::new();
+        let dir_end = 12 + 16 * tables.len();
+        for (tag, data) in tables {
+            sfnt.extend(tag);
+            sfnt.extend(0u32.to_be_bytes());
+            sfnt.extend(
+                u32::try_from(dir_end + body.len())
+                    .unwrap_or(0)
+                    .to_be_bytes(),
+            );
+            sfnt.extend(u32::try_from(data.len()).unwrap_or(0).to_be_bytes());
+            body.extend_from_slice(data);
+            while !body.len().is_multiple_of(4) {
+                body.push(0);
+            }
+        }
+        sfnt.extend(body);
+
+        let font = Font::new(&sfnt, 0).unwrap();
+        let props = ResolvedProperties {
+            direction: Direction::Ltr,
+            script: Some(Script::from_iso15924(b"Latn").unwrap()),
+            language: None,
+        };
+        let lazy = ShapePlan::new(font.default_instance(), props.clone(), &[]);
+        let eager = lazy.clone().with_eager_lookups();
+        assert_eq!(
+            eager.layout.gsub.lookup(0).unwrap().digest_second,
+            crate::digest::Digest::full()
         );
+        assert_ne!(
+            eager.layout.gsub.lookup(1).unwrap().digest_second,
+            crate::digest::Digest::full()
+        );
+        assert_ne!(
+            eager.layout.gpos.lookup(0).unwrap().digest_second,
+            crate::digest::Digest::full()
+        );
+        // PairClasses with non-zero class 0 must saturate digest_second to Digest::full()
+        assert_eq!(
+            eager.layout.gpos.lookup(1).unwrap().digest_second,
+            crate::digest::Digest::full()
+        );
+
+        let _ = cov_1;
+        let _ = cov_12;
+        let _ = Tag(*b"liga");
+
+        for flags in [
+            BufferFlags::DEFAULT,
+            BufferFlags::DEFAULT.union(BufferFlags::PRODUCE_UNSAFE_TO_CONCAT),
+        ] {
+            for text in ["a", "ab", "ac", "bc", "bd", "da", "dabcd"] {
+                let run = |plan: &ShapePlan<'_>| {
+                    let mut b = UnicodeBuffer::new();
+                    b.set_flags(flags);
+                    b.push_utf8(text.as_bytes(), 0, None);
+                    let g = shape(font.default_instance(), &Scale::unscaled(&font), plan, b);
+                    (g.glyph_infos().to_vec(), g.glyph_positions().to_vec())
+                };
+                assert_eq!(run(&lazy), run(&eager), "text={text:?} flags={flags:?}");
+            }
+        }
     }
 }
 

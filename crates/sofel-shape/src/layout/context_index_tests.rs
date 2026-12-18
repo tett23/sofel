@@ -457,14 +457,18 @@ fn glyph_ids(buf: &GlyphBuffer) -> Vec<u32> {
 
 fn clear_context_indexes(plan: &mut ShapePlan<'_>) {
     plan.layout.context_coverages = ContextCoverages::default();
-    for lookup in plan.layout.gsub.lookups.iter_mut().flatten() {
-        for sub in &mut lookup.subtables {
-            sub.context = None;
+    for slot in &mut plan.layout.gsub.lookups {
+        if let super::LookupSlot::Prepared(lookup) = slot {
+            for sub in &mut lookup.subtables {
+                sub.context = None;
+            }
         }
     }
-    for lookup in plan.layout.gpos.lookups.iter_mut().flatten() {
-        for sub in &mut lookup.subtables {
-            sub.context = None;
+    for slot in &mut plan.layout.gpos.lookups {
+        if let super::LookupSlot::Prepared(lookup) = slot {
+            for sub in &mut lookup.subtables {
+                sub.context = None;
+            }
         }
     }
 }
@@ -604,8 +608,8 @@ fn adr0243_i1_indexed_context_matches_unindexed() {
         language: None,
     };
 
-    let indexed_plan = ShapePlan::new(instance, props.clone(), &[]);
-    let mut unindexed_plan = ShapePlan::new(instance, props, &[]);
+    let indexed_plan = ShapePlan::new(instance, props.clone(), &[]).with_eager_lookups();
+    let mut unindexed_plan = indexed_plan.clone();
     clear_context_indexes(&mut unindexed_plan);
 
     assert!(indexed_plan.layout.context_coverages.unique_count() > 1);
@@ -1025,6 +1029,7 @@ fn adr0243_i5_coverage_bits_and_wide_span_fallback_match_raw() {
         sofel_font::read::gsub::EXTENSION,
         |l, i| sofel_font::read::gsub::subtable(l, i).ok().map(|t| (t, ())),
         |_| Coverage::empty(),
+        crate::layout::compute_subst_digest_second,
         Some(sofel_font::read::gsub::REVERSE_CHAIN_SINGLE),
     );
     let mut gpos: Table<'_, PosSubtable<'_>, ()> = Table::new(
@@ -1032,6 +1037,7 @@ fn adr0243_i5_coverage_bits_and_wide_span_fallback_match_raw() {
         sofel_font::read::gpos::EXTENSION,
         |l, i| sofel_font::read::gpos::subtable(l, i).ok().map(|t| (t, ())),
         |_| Coverage::empty(),
+        crate::layout::compute_pos_digest_second,
         None,
     );
 
@@ -1190,6 +1196,7 @@ fn adr0243_i5_coverage_bits_and_wide_span_fallback_match_raw() {
         sofel_font::read::gsub::EXTENSION,
         |l, i| sofel_font::read::gsub::subtable(l, i).ok().map(|t| (t, ())),
         |_| Coverage::empty(),
+        crate::layout::compute_subst_digest_second,
         Some(sofel_font::read::gsub::REVERSE_CHAIN_SINGLE),
     );
     let mut gpos2: Table<'_, PosSubtable<'_>, ()> = Table::new(
@@ -1197,6 +1204,7 @@ fn adr0243_i5_coverage_bits_and_wide_span_fallback_match_raw() {
         sofel_font::read::gpos::EXTENSION,
         |l, i| sofel_font::read::gpos::subtable(l, i).ok().map(|t| (t, ())),
         |_| Coverage::empty(),
+        crate::layout::compute_pos_digest_second,
         None,
     );
     assert!(CONTEXT_BITS_BUDGET >= 256 * 1024);

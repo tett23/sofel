@@ -13,9 +13,11 @@ use core::cell::OnceCell;
 
 use sofel_font::read::Tag;
 use sofel_font::read::gdef::Gdef;
+use sofel_font::read::gpos::PosSubtable;
+use sofel_font::read::gsub::SubstSubtable;
 use sofel_font::read::item_variation::ItemVariationStore;
 use sofel_font::read::layout::LayoutTable;
-use sofel_font::var::{HbF64, Instance, StoreKind};
+use sofel_font::var::{HbF64, Instance, Location, StoreKind};
 use sofel_font::{Font, ShapingTables};
 use sofel_unicode::Script;
 
@@ -278,6 +280,89 @@ pub struct VariationSelection {
     pub lookup_conditions: Vec<u32>,
 }
 
+fn layout_has_chain_classes(layout: &Layout<'_>) -> bool {
+    let gsub_has = layout.gsub.lookups.iter().any(|slot| match slot {
+        crate::layout::LookupSlot::Prepared(l) => l.subtables.iter().any(|s| {
+            matches!(
+                s.table,
+                SubstSubtable::ChainContext(
+                    sofel_font::read::layout::ChainedSequenceContext::Classes { .. }
+                )
+            )
+        }),
+        crate::layout::LookupSlot::Deferred => false,
+    });
+    let gpos_has = layout.gpos.lookups.iter().any(|slot| match slot {
+        crate::layout::LookupSlot::Prepared(l) => l.subtables.iter().any(|s| {
+            matches!(
+                s.table,
+                PosSubtable::ChainContext(
+                    sofel_font::read::layout::ChainedSequenceContext::Classes { .. }
+                )
+            )
+        }),
+        crate::layout::LookupSlot::Deferred => false,
+    });
+    gsub_has || gpos_has
+}
+
+/// Compile-time/plan-time fast-path capabilities derived during `ShapePlan` construction (ADR 0256).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct FastShapeCaps {
+    pub(crate) is_default_ltr: bool,
+    pub(crate) needs_class_cache: bool,
+    pub(crate) no_gsub_gpos: bool,
+    pub(crate) no_aat_or_origin: bool,
+    pub(crate) has_range_user_features: bool,
+}
+
+/// Reusable builder sharing `sanitize::assess` and parsed layout headers across
+/// multiple [`ShapePlan`] constructions on the same [`Font`] (ADR 0256).
+#[derive(Clone, Debug)]
+pub struct ShapePlanBuilder<'a> {
+    font: Font<'a>,
+    tables: ShapingTables<'a>,
+    layout: Layout<'a>,
+}
+
+impl<'a> ShapePlanBuilder<'a> {
+    /// Parses `GDEF`, `GSUB`, and `GPOS` admission and list headers once for `font`.
+    pub fn new(font: Font<'a>) -> Self {
+        let font = font.with_shaping_tables();
+        let tables = font.shaping_tables();
+        let (layout, _) = Layout::for_planning_with_tables(&font, tables);
+        Self {
+            font,
+            tables,
+            layout,
+        }
+    }
+
+    /// Returns the cached font (with embedded [`ShapingTables`]).
+    pub fn font(&self) -> Font<'a> {
+        self.font
+    }
+
+    /// Builds a [`ShapePlan`] at `location` for `props` and `features` without
+    /// re-running `sanitize::assess` or re-parsing `GDEF`/`GSUB`/`GPOS` headers.
+    pub fn build(
+        &self,
+        location: &Location<'_>,
+        props: ResolvedProperties,
+        features: &[Feature],
+    ) -> ShapePlan<'a> {
+        let instance = self.font.instance(location);
+        ShapePlan::new_from_layout(
+            instance,
+            self.tables,
+            self.layout.clone(),
+            props,
+            features,
+            true,
+        )
+    }
+}
+
 /// A shaping plan: everything about how to shape with a font, segment
 /// properties and features that does not depend on the text. Immutable,
 /// and shareable between threads.
@@ -291,6 +376,7 @@ pub struct ShapePlan<'a> {
     pub(crate) map: Map,
     pub(crate) layout: Layout<'a>,
     pub(crate) data: ShaperData,
+    pub(crate) fast_caps: FastShapeCaps,
 
     pub(crate) frac_mask: Mask,
     pub(crate) numr_mask: Mask,
@@ -446,14 +532,26 @@ impl<'a> ShapePlan<'a> {
         selective: bool,
     ) -> ShapePlan<'a> {
         let font = instance.font();
-        let (mut layout, lists) = if selective {
-            let (layout, lists) = Layout::for_planning_with_tables(font, tables);
-            (layout, Some(lists))
+        let layout = if selective {
+            Layout::for_planning_with_tables(font, tables).0
         } else {
-            (Layout::from_shaping_tables(font, tables), None)
+            let mut l = Layout::from_shaping_tables(font, tables);
+            l.gdef.prepare_mark_index();
+            l.gdef.prepare_glyph_class_index();
+            l
         };
-        layout.gdef.prepare_mark_index();
-        layout.gdef.prepare_glyph_class_index();
+        Self::new_from_layout(instance, tables, layout, props, features, selective)
+    }
+
+    fn new_from_layout(
+        instance: Instance<'_, 'a, '_, '_>,
+        tables: ShapingTables<'a>,
+        mut layout: Layout<'a>,
+        props: ResolvedProperties,
+        features: &[Feature],
+        selective: bool,
+    ) -> ShapePlan<'a> {
+        let font = instance.font();
         let variations_index = Self::variations_index_with_gdef(instance, || tables.gdef());
         let (script_tags, language_tags) =
             ot_tags_from_script_and_language(props.script, props.language.as_ref());
@@ -512,19 +610,15 @@ impl<'a> ShapePlan<'a> {
         });
         let apply_gpos =
             has_gpos && (candidate.is_none() || (morx.is_none() && layout.gsub.has_data));
-        if let Some(lists) = lists {
-            layout.prepare_selected_lookups(
-                lists,
+        if !selective {
+            if apply_gpos {
+                layout.prepare_selected_gpos_indexes(&map.lookups[GPOS]);
+            }
+            layout.prepare_context_coverages(
                 &map.lookups[GSUB],
-                apply_gpos.then_some(&map.lookups[GPOS][..]),
+                if apply_gpos { &map.lookups[GPOS] } else { &[] },
             );
-        } else if apply_gpos {
-            layout.prepare_selected_gpos_indexes(&map.lookups[GPOS]);
         }
-        layout.prepare_context_coverages(
-            &map.lookups[GSUB],
-            if apply_gpos { &map.lookups[GPOS] } else { &[] },
-        );
         let kerx = candidate.filter(|_| !apply_gpos || map.feature_index(GPOS, kern_tag).is_none());
         let has_kerx = kerx.is_some();
         let script_fallback_position = script_funcs.fallback_position;
@@ -546,15 +640,35 @@ impl<'a> ShapePlan<'a> {
         let has_legacy_machine = legacy_kern
             .as_deref()
             .is_some_and(crate::aat::kerning::has_machine);
+        let tracking = font
+            .table(Tag(*b"STAT"))
+            .and_then(|t| sofel_font::read::stat::Stat::new(t).ok())
+            .and_then(|_| font.table(Tag(*b"trak")))
+            .and_then(sofel_font::read::trak::Trak::new);
+        let fallback_mark_positioning = adjust && script_fallback_position;
+        let no_gsub_gpos = map.lookups[GSUB].is_empty()
+            && map.stages[GSUB].iter().all(|s| s.pause.is_none())
+            && (!apply_gpos
+                || (map.lookups[GPOS].is_empty()
+                    && map.stages[GPOS].iter().all(|s| s.pause.is_none())));
+        let no_aat_or_origin = morx.is_none()
+            && kerx.is_none()
+            && legacy_kern.is_none()
+            && tracking.is_none()
+            && !apply_fallback_kern
+            && !fallback_mark_positioning;
+        let fast_caps = FastShapeCaps {
+            is_default_ltr: shaper == Shaper::Default && props.direction == Direction::Ltr,
+            needs_class_cache: !selective && layout_has_chain_classes(&layout),
+            no_gsub_gpos,
+            no_aat_or_origin,
+            has_range_user_features: features.iter().any(|f| !f.is_global()),
+        };
         let mut plan = ShapePlan {
             morx,
             kerx,
             legacy_kern,
-            tracking: font
-                .table(Tag(*b"STAT"))
-                .and_then(|t| sofel_font::read::stat::Stat::new(t).ok())
-                .and_then(|_| font.table(Tag(*b"trak")))
-                .and_then(sofel_font::read::trak::Trak::new),
+            tracking,
             fallback_glyph_classes: !layout.gdef.has_glyph_classes(),
             props,
             user_features: features.to_vec(),
@@ -575,16 +689,42 @@ impl<'a> ShapePlan<'a> {
                 && script_funcs.zero_width_marks != ZeroWidthMarks::None,
             has_gpos_mark: map.one_mask(Tag(*b"mark")) != 0,
             adjust_mark_positioning_when_zeroing: adjust && !use_morx,
-            fallback_mark_positioning: adjust && script_fallback_position,
+            fallback_mark_positioning,
             map,
             layout,
             data: ShaperData::None,
+            fast_caps,
             chain_rules: None,
         };
         if let Some(f) = funcs.data_create {
             plan.data = f(&plan, font);
         }
         plan
+    }
+
+    /// Eagerly builds GDEF indexes, reachable `LookupAccel` digests, GPOS
+    /// `PairIndex`es, and `ContextCoverages` for callers that share a plan
+    /// across threads without per-buffer warmup (ADR 0256).
+    #[must_use]
+    pub fn with_eager_lookups(mut self) -> Self {
+        self.layout.gdef.prepare_mark_index();
+        self.layout.gdef.prepare_glyph_class_index();
+        let lists = self.layout.planning_lists();
+        self.layout.prepare_selected_lookups(
+            lists,
+            &self.map.lookups[GSUB],
+            self.apply_gpos.then_some(&self.map.lookups[GPOS][..]),
+        );
+        self.layout.prepare_context_coverages(
+            &self.map.lookups[GSUB],
+            if self.apply_gpos {
+                &self.map.lookups[GPOS]
+            } else {
+                &[]
+            },
+        );
+        self.fast_caps.needs_class_cache = layout_has_chain_classes(&self.layout);
+        self
     }
 
     /// Prepares the rules of the chained context rule sets reachable from
@@ -858,13 +998,24 @@ mod adr0252_tests {
                 ],
                 text,
             );
-            // Verify selective construction leaves at least some unused lookups as None on
-            // multi-script / multi-feature fonts when lookup_count exceeds reachable lookups.
-            let unbuilt_gsub = (0..selective.layout.gsub.lookup_count())
-                .filter(|&i| selective.layout.gsub.lookup(i).is_none())
+            // Verify lazy plan leaves all lookups deferred, and eager selective construction leaves
+            // at least some unused lookups unbuilt on multi-script / multi-feature fonts.
+            let built_lazy = (0..selective.layout.gsub.lookup_count())
+                .filter(|&i| selective.layout.gsub.lookup(i).is_some())
+                .count()
+                + (0..selective.layout.gpos.lookup_count())
+                    .filter(|&i| selective.layout.gpos.lookup(i).is_some())
+                    .count();
+            assert_eq!(
+                built_lazy, 0,
+                "{rel}: expected lazy plan to defer all lookups"
+            );
+            let eager = selective.with_eager_lookups();
+            let unbuilt_gsub = (0..eager.layout.gsub.lookup_count())
+                .filter(|&i| eager.layout.gsub.lookup(i).is_none())
                 .count();
-            let unbuilt_gpos = (0..selective.layout.gpos.lookup_count())
-                .filter(|&i| selective.layout.gpos.lookup(i).is_none())
+            let unbuilt_gpos = (0..eager.layout.gpos.lookup_count())
+                .filter(|&i| eager.layout.gpos.lookup(i).is_none())
                 .count();
             assert!(
                 unbuilt_gsub + unbuilt_gpos > 0,
@@ -1029,10 +1180,60 @@ mod adr0252_tests {
             language: None,
         };
         let selective = ShapePlan::new(font.default_instance(), props.clone(), &[]);
-        assert!(selective.layout.gsub.lookup(0).is_some());
+        assert!(selective.layout.gsub.lookup(0).is_none());
         assert!(selective.layout.gsub.lookup(1).is_none());
-        assert!(selective.layout.gsub.lookup(2).is_some());
+        assert!(selective.layout.gsub.lookup(2).is_none());
         assert!(selective.layout.gsub.lookup(3).is_none());
+        let eager = selective.clone().with_eager_lookups();
+        assert!(eager.layout.gsub.lookup(0).is_some());
+        assert!(eager.layout.gsub.lookup(1).is_none());
+        assert!(eager.layout.gsub.lookup(2).is_some());
+        assert!(eager.layout.gsub.lookup(3).is_none());
         assert_shape_parity(&font, props, &[], "ab");
+    }
+
+    #[test]
+    fn adr0256_i7_deferred_lookup_accel_and_builder_assess_once() {
+        let root = std::env::var_os("SOFEL_TESTDATA").map_or_else(
+            || std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/testdata"),
+            std::path::PathBuf::from,
+        );
+        let path = root.join("harfbuzz/perf/fonts/NotoSansDuployan-Regular.otf");
+        let Ok(bytes) = std::fs::read(&path) else {
+            return;
+        };
+        let font = Font::new(&bytes, 0).unwrap();
+        let cached_font = font.with_shaping_tables();
+        assert_eq!(cached_font.shaping_tables(), font.shaping_tables());
+
+        let props = ResolvedProperties {
+            direction: Direction::Ltr,
+            script: Script::from_iso15924(b"Dupl"),
+            language: None,
+        };
+        let plan = ShapePlan::new(cached_font.default_instance(), props.clone(), &[]);
+        assert!(plan.layout.gsub.lookups.is_empty());
+        assert!(plan.layout.gpos.lookups.is_empty());
+        assert!(!plan.layout.gdef.has_eager_indexes());
+
+        let eager = plan.clone().with_eager_lookups();
+        assert!(eager.layout.gdef.has_eager_indexes());
+        assert!(
+            (0..eager.layout.gsub.lookup_count()).any(|i| eager.layout.gsub.lookup(i).is_some())
+        );
+
+        let builder = super::ShapePlanBuilder::new(cached_font);
+        let p1 = builder.build(sofel_font::var::Location::default_ref(), props.clone(), &[]);
+        let p2 = builder.build(
+            sofel_font::var::Location::default_ref(),
+            ResolvedProperties {
+                direction: Direction::Ltr,
+                script: Script::from_iso15924(b"Latn"),
+                language: None,
+            },
+            &[],
+        );
+        assert!(p1.layout.gsub.lookups.is_empty());
+        assert!(p2.layout.gsub.lookups.is_empty());
     }
 }

@@ -198,10 +198,9 @@ fn current(
     subtable: usize,
     set: usize,
 ) -> Option<(Vec<Projected>, usize)> {
-    let accel = plan.layout.gsub.lookup(lookup)?;
-    let SubstSubtable::ChainContext(ChainedSequenceContext::Glyphs { rule_sets, .. }) =
-        &accel.subtables.get(subtable)?.table
-    else {
+    let raw = plan.layout.gsub.raw_lookup(lookup)?;
+    let sub = sofel_font::read::gsub::subtable(&raw, subtable).ok()?;
+    let SubstSubtable::ChainContext(ChainedSequenceContext::Glyphs { rule_sets, .. }) = &sub else {
         return None;
     };
     let set = rule_sets.get(set).ok().flatten()?;
@@ -212,17 +211,48 @@ fn current(
     Some((rules, set.len()))
 }
 
+fn project_compiled(
+    view: &super::chain_rules::CompiledSetView<'_>,
+    r: &super::chain_rules::FlatChainRule,
+) -> Projected {
+    (
+        view.slice_u16(r.backtrack_start, r.backtrack_len)
+            .iter()
+            .copied()
+            .map(u32::from)
+            .collect(),
+        view.slice_u16(r.input_start, r.input_len)
+            .iter()
+            .copied()
+            .map(u32::from)
+            .collect(),
+        view.slice_u16(r.lookahead_start, r.lookahead_len)
+            .iter()
+            .copied()
+            .map(u32::from)
+            .collect(),
+        (0..usize::from(r.lookups_len))
+            .filter_map(|i| view.rule_lookup_at(r, i))
+            .collect(),
+    )
+}
+
 fn prepared(
     plan: &ShapePlan<'_>,
     lookup: usize,
     subtable: usize,
     set: usize,
 ) -> Option<(Vec<Projected>, usize)> {
-    let (rules, records) = plan
+    let view = plan
         .chain_rules
         .as_ref()?
-        .get(GSUB, lookup, subtable, set)?;
-    Some((rules.iter().map(project).collect(), records))
+        .get_compiled(GSUB, lookup, subtable, set)?;
+    let rules = view
+        .rules
+        .iter()
+        .map(|r| project_compiled(&view, r))
+        .collect();
+    Some((rules, view.set.records as usize))
 }
 
 fn r(input: &[u16], lookup: u16) -> Record {
@@ -368,23 +398,27 @@ fn adr0123_i1_i3_a_set_past_the_limit_is_left_whole() {
     assert_eq!(limited.rule_count(), 6);
     for set in 1..=3 {
         assert_eq!(
-            limited
-                .get(GSUB, 0, 0, set)
-                .map(|(rules, n)| (rules.iter().map(project).collect::<Vec<_>>(), n)),
+            limited.get_compiled(GSUB, 0, 0, set).map(|v| (
+                v.rules
+                    .iter()
+                    .map(|r| project_compiled(&v, r))
+                    .collect::<Vec<_>>(),
+                v.set.records as usize
+            )),
             current(&plan, 0, 0, set),
         );
     }
     for (lookup, subtable, set) in [(0, 0, 4), (0, 0, 5), (0, 1, 0), (1, 0, 0), (2, 0, 0)] {
-        assert!(limited.get(GSUB, lookup, subtable, set).is_none());
+        assert!(limited.get_compiled(GSUB, lookup, subtable, set).is_none());
     }
     // With 12, sets 1 to 4 take 11 rules; set 5 (4 rules) is left whole
     // to the current reading, and the 1-rule set after it still fits.
     let limited = PreparedChainRules::new(&plan.layout, lookups, 12);
-    assert!(limited.get(GSUB, 0, 0, 4).is_some());
-    assert!(limited.get(GSUB, 0, 0, 5).is_none());
-    assert!(limited.get(GSUB, 0, 1, 0).is_some());
-    assert!(limited.get(GSUB, 1, 0, 0).is_none());
-    assert!(limited.get(GSUB, 2, 0, 0).is_none());
+    assert!(limited.get_compiled(GSUB, 0, 0, 4).is_some());
+    assert!(limited.get_compiled(GSUB, 0, 0, 5).is_none());
+    assert!(limited.get_compiled(GSUB, 0, 1, 0).is_some());
+    assert!(limited.get_compiled(GSUB, 1, 0, 0).is_none());
+    assert!(limited.get_compiled(GSUB, 2, 0, 0).is_none());
     assert_eq!(limited.rule_count(), 12);
     let full = plan.with_prepared_chain_rules();
     assert!(
@@ -644,11 +678,11 @@ fn adr0242_i1_nested_chain_rule_lookup_matches_unprepared() {
     let prepared_plan = plan.clone().with_prepared_chain_rules();
     let chain = prepared_plan.chain_rules.as_ref().expect("prepared");
 
-    assert!(chain.get(GSUB, 1, 0, 0).is_some());
-    assert!(chain.get(GSUB, 2, 0, 1).is_some());
-    assert!(chain.get(GSUB, 4, 0, 0).is_none());
-    assert!(chain.get(GPOS, 1, 0, 0).is_some());
-    assert!(chain.get(GPOS, 3, 0, 0).is_none());
+    assert!(chain.get_compiled(GSUB, 1, 0, 0).is_some());
+    assert!(chain.get_compiled(GSUB, 2, 0, 1).is_some());
+    assert!(chain.get_compiled(GSUB, 4, 0, 0).is_none());
+    assert!(chain.get_compiled(GPOS, 1, 0, 0).is_some());
+    assert!(chain.get_compiled(GPOS, 3, 0, 0).is_none());
 
     for text in ["ab", "cab", "ac", ""] {
         let want = shape_with_plan(&font, &plan, text);
@@ -751,16 +785,115 @@ fn adr0242_i2_cyclic_nested_lookup_graph_terminates() {
 
     assert_eq!(chain.set_count(), 5);
     assert_eq!(chain.rule_count(), 5);
-    assert!(chain.get(GSUB, 0, 0, 0).is_some());
-    assert!(chain.get(GSUB, 1, 0, 1).is_some());
-    assert!(chain.get(GSUB, 2, 0, 0).is_some());
-    assert!(chain.get(GPOS, 0, 0, 0).is_some());
-    assert!(chain.get(GPOS, 1, 0, 0).is_some());
+    assert!(chain.get_compiled(GSUB, 0, 0, 0).is_some());
+    assert!(chain.get_compiled(GSUB, 1, 0, 1).is_some());
+    assert!(chain.get_compiled(GSUB, 2, 0, 0).is_some());
+    assert!(chain.get_compiled(GPOS, 0, 0, 0).is_some());
+    assert!(chain.get_compiled(GPOS, 1, 0, 0).is_some());
 
     for text in ["ab", "a", "abc"] {
         let want = shape_with_plan(&font, &plan, text);
         let got = shape_with_plan(&font, &prepared_plan, text);
         assert_eq!(got.glyph_infos(), want.glyph_infos(), "{text}");
         assert_eq!(got.glyph_positions(), want.glyph_positions(), "{text}");
+    }
+}
+
+#[test]
+fn adr0256_i4_chain_rule_trie_preserves_record_order_with_backtrack() {
+    extern crate std;
+    // 5+ rules in one ChainRuleSet with overlapping prefixes and backtrack conditions:
+    // Rule 0: backtrack=[9], input=[2], lookup -> 10 (fails unless preceded by glyph 9)
+    // Rule 1: backtrack=[], input=[2, 3], lookup -> 11 (longer prefix, must NOT win if rule 0 matches, must win if rule 0's backtrack fails)
+    // Rule 2: backtrack=[8], input=[2, 3], lookup -> 12
+    // Rule 3: backtrack=[], input=[2], lookup -> 13 (shorter fallback after longer rule 1 fails on 3rd glyph)
+    // Rule 4: backtrack=[], input=[4], lookup -> 14
+    let rules_set = set(&[
+        Record::Rule(rule(&[9], &[2], &[], &[(0, 1)])),
+        Record::Rule(rule(&[], &[2, 3], &[], &[(0, 2)])),
+        Record::Rule(rule(&[8], &[2, 3], &[], &[(0, 3)])),
+        Record::Rule(rule(&[], &[2], &[], &[(0, 4)])),
+        Record::Rule(rule(&[], &[4], &[], &[(0, 1)])),
+    ]);
+    let gsub_table = layout_with_feature(
+        b"calt",
+        &[0],
+        &[
+            (6, vec![chain_glyphs(&[1], &[Some(rules_set)])]),
+            (1, vec![single_subst(&[(1, 10)])]),
+            (1, vec![single_subst(&[(1, 11)])]),
+            (1, vec![single_subst(&[(1, 12)])]),
+            (1, vec![single_subst(&[(1, 13)])]),
+        ],
+    );
+    let data = minimal_sfnt(&[(b"GSUB", gsub_table)]);
+    let font = Font::for_shaping(&data, 0).expect("font");
+    let eager_plan =
+        ShapePlan::new(font.default_instance(), latn_props(), &[]).with_eager_lookups();
+    let prepared_plan = eager_plan.clone().with_prepared_chain_rules();
+    let chain = prepared_plan.chain_rules.as_ref().expect("prepared");
+    assert!(chain.byte_size() <= super::chain_rules::MAX_PREPARED_CHAIN_BYTES);
+    assert!(chain.trie_node_count() > 0);
+
+    // Map codepoints so 'a'->1, 'b'->2, 'c'->3, 'd'->4, 'i'->9
+    let shape_raw = |plan: &ShapePlan<'_>, glyphs: &[u32], flags: BufferFlags| {
+        let mut buf = UnicodeBuffer::new();
+        buf.set_flags(flags);
+        for (idx, &cp) in glyphs.iter().enumerate() {
+            // minimal_sfnt maps codepoint 0x61.. -> 1..
+            buf.push(cp, idx as u32);
+        }
+        let g = shape(font.default_instance(), &Scale::unscaled(&font), plan, buf);
+        (g.glyph_infos().to_vec(), g.glyph_positions().to_vec())
+    };
+    // 0x69='i'->9, 0x61='a'->1, 0x62='b'->2, 0x63='c'->3, 0x64='d'->4
+    let inputs: [&[u32]; 4] = [
+        &[0x69, 0x61, 0x62, 0x63], // backtrack 9 succeeds -> rule 0 wins (1 -> 10)
+        &[0x61, 0x62, 0x63],       // backtrack 9 fails, [2, 3] matches -> rule 1 wins (1 -> 11)
+        &[0x61, 0x62, 0x64],       // backtrack 9 fails, [2, 3] fails -> rule 3 wins (1 -> 13)
+        &[0x61, 0x64],             // rule 4 wins (1 -> 10)
+    ];
+    for flags in [
+        BufferFlags::DEFAULT,
+        BufferFlags::DEFAULT.union(BufferFlags::PRODUCE_UNSAFE_TO_CONCAT),
+    ] {
+        for inp in inputs {
+            assert_eq!(
+                shape_raw(&prepared_plan, inp, flags),
+                shape_raw(&eager_plan, inp, flags),
+                "inp={inp:?} flags={flags:?}"
+            );
+        }
+    }
+
+    // Also test Gulzar-Regular real corpus font if available.
+    let path = std::env::var_os("SOFEL_TESTDATA")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/testdata")
+        })
+        .join("harfbuzz/perf/fonts/Gulzar-Regular.ttf");
+    if let Ok(bytes) = std::fs::read(&path)
+        && let Ok(gfont) = Font::new(&bytes, 0)
+    {
+        let gprops = ResolvedProperties {
+            direction: Direction::Rtl,
+            script: Script::from_iso15924(b"Arab"),
+            language: None,
+        };
+        let gplan = ShapePlan::new(gfont.default_instance(), gprops, &[]);
+        let gprep = gplan
+            .clone()
+            .with_eager_lookups()
+            .with_prepared_chain_rules();
+        assert!(gprep.chain_rules.is_some());
+        if let Some(gchain) = gprep.chain_rules.as_ref() {
+            assert!(gchain.byte_size() <= super::chain_rules::MAX_PREPARED_CHAIN_BYTES);
+        }
+        let text = "بسم الله الرحمن الرحيم";
+        assert_eq!(
+            shape_with_plan(&gfont, &gprep, text).glyph_infos(),
+            shape_with_plan(&gfont, &gplan, text).glyph_infos()
+        );
     }
 }

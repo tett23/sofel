@@ -80,10 +80,13 @@ fn recategorize_combining_class(u: u32, class: u8) -> u8 {
 
 /// `_hb_ot_shape_fallback_mark_position_recategorize_marks`.
 pub(crate) fn recategorize_marks(buffer: &mut Buffer) {
-    for info in buffer.infos_mut() {
-        if info.general_category() == GeneralCategory::NonspacingMark {
-            let c = recategorize_combining_class(info.codepoint, info.modified_combining_class());
-            info.set_modified_combining_class(c);
+    for i in 0..buffer.len {
+        if buffer.soa.general_category_at(i) == GeneralCategory::NonspacingMark {
+            let c = recategorize_combining_class(
+                buffer.soa.codepoint_at(i),
+                buffer.soa.modified_combining_class_at(i),
+            );
+            buffer.soa.set_modified_combining_class_at(i, c);
         }
     }
 }
@@ -91,7 +94,7 @@ pub(crate) fn recategorize_marks(buffer: &mut Buffer) {
 /// `zero_mark_advances`.
 fn zero_mark_advances(buffer: &mut Buffer, start: usize, end: usize, adjust: bool) {
     for i in start..end {
-        if buffer.info[i].general_category() == GeneralCategory::NonspacingMark {
+        if buffer.soa.general_category_at(i) == GeneralCategory::NonspacingMark {
             let p = &mut buffer.pos[i];
             if adjust {
                 p.x_offset = p.x_offset.saturating_sub(p.x_advance);
@@ -117,7 +120,7 @@ fn position_mark(
     class: u8,
 ) {
     use ccc::*;
-    let Some(mark) = font.glyph_extents(buffer.info[i].codepoint) else {
+    let Some(mark) = font.glyph_extents(buffer.soa.codepoint_at(i)) else {
         return;
     };
     let y_gap = font.y_scale() / 16;
@@ -195,8 +198,8 @@ fn position_around_base(
 ) {
     let mut horiz_dir: Option<Option<Direction>> = None;
     buffer.unsafe_to_break(base, end);
-    let base_info = buffer.info[base];
-    let Some(mut base_extents) = font.glyph_extents(base_info.codepoint) else {
+    let base_cp = buffer.soa.codepoint_at(base);
+    let Some(mut base_extents) = font.glyph_extents(base_cp) else {
         zero_mark_advances(buffer, base.wrapping_add(1), end, adjust);
         return;
     };
@@ -204,9 +207,9 @@ fn position_around_base(
         .y_bearing
         .saturating_add(buffer.pos[base].y_offset);
     base_extents.x_bearing = 0;
-    base_extents.width = font.h_advance(base_info.codepoint);
-    let lig_id = base_info.lig_id();
-    let num_lig_components = i64::from(base_info.lig_num_comps());
+    base_extents.width = font.h_advance(base_cp);
+    let lig_id = buffer.soa.lig_id_at(base);
+    let num_lig_components = i64::from(buffer.soa.lig_num_comps_at(base));
     let (mut x_offset, mut y_offset) = (0i32, 0i32);
     let forward = buffer.direction.is_forward();
     if forward {
@@ -218,12 +221,11 @@ fn position_around_base(
     let mut last_combining_class: u16 = 255;
     let mut cluster_extents = base_extents;
     for i in base.wrapping_add(1)..end {
-        let info = buffer.info[i];
-        let class = info.modified_combining_class();
+        let class = buffer.soa.modified_combining_class_at(i);
         if class != 0 {
             if num_lig_components > 1 {
-                let this_lig_id = info.lig_id();
-                let mut this_comp = i64::from(info.lig_comp()).wrapping_sub(1);
+                let this_lig_id = buffer.soa.lig_id_at(i);
+                let mut this_comp = i64::from(buffer.soa.lig_comp_at(i)).wrapping_sub(1);
                 if lig_id == 0 || lig_id != this_lig_id || this_comp >= num_lig_components {
                     this_comp = num_lig_components.wrapping_sub(1);
                 }
@@ -293,15 +295,14 @@ fn position_cluster(
     }
     let mut i = start;
     while i < end {
-        if !buffer.info[i].is_unicode_mark() {
+        if !buffer.soa.is_unicode_mark_at(i) {
             let mut j = i.wrapping_add(1);
             while j < end {
-                let info = buffer.info[j];
-                if info.is_hidden() || info.is_default_ignorable() {
+                if buffer.soa.is_hidden_at(j) || buffer.soa.is_default_ignorable_at(j) {
                     j = j.wrapping_add(1);
                     continue;
                 }
-                if !info.is_unicode_mark() {
+                if !buffer.soa.is_unicode_mark_at(j) {
                     break;
                 }
                 j = j.wrapping_add(1);
@@ -324,8 +325,10 @@ pub(crate) fn position_marks(
     let mut start = 0usize;
     let count = buffer.len;
     for i in 1..count {
-        let info = buffer.info[i];
-        if !info.is_unicode_mark() && !info.is_hidden() && !info.is_default_ignorable() {
+        if !buffer.soa.is_unicode_mark_at(i)
+            && !buffer.soa.is_hidden_at(i)
+            && !buffer.soa.is_default_ignorable_at(i)
+        {
             position_cluster(plan, font, buffer, start, i, adjust);
             start = i;
         }
@@ -343,17 +346,17 @@ pub(crate) fn fallback_spaces(font: &mut ShapeFont<'_, '_, '_, '_>, buffer: &mut
         i32::from_le_bytes([b[0], b[1], b[2], b[3]])
     };
     for i in 0..buffer.len {
-        let info = buffer.info[i];
-        if !info.is_unicode_space() || info.ligated() {
+        if !buffer.soa.is_unicode_space_at(i) || buffer.soa.ligated_at(i) {
             continue;
         }
-        if invisible != 0 && info.codepoint == invisible {
+        if invisible != 0 && buffer.soa.codepoint_at(i) == invisible {
             if horizontal {
                 buffer.pos[i].x_advance = font.x_scale() / 4;
             } else {
                 buffer.pos[i].y_advance = wrap(ys.wrapping_neg() / 4);
             }
         }
+        let space_fb = buffer.soa.space_fallback_at(i);
         let advance_of = |font: &mut ShapeFont<'_, '_, '_, '_>, g: u32| {
             if horizontal {
                 (Some(font.h_advance(g)), None)
@@ -362,7 +365,7 @@ pub(crate) fn fallback_spaces(font: &mut ShapeFont<'_, '_, '_, '_>, buffer: &mut
             }
         };
         let p = &mut buffer.pos[i];
-        match info.space_fallback() {
+        match space_fb {
             SpaceFallback::NotSpace | SpaceFallback::Space => {}
             s @ (SpaceFallback::Em
             | SpaceFallback::Em2

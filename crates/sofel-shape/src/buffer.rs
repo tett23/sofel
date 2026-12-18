@@ -20,14 +20,23 @@
 //! and `src/hb-ot-layout.hh`, and HarfRust 0.15.0 `src/buffer.rs`, both
 //! MIT; see THIRD_PARTY_NOTICES.md.
 
+use alloc::boxed::Box;
+use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 use core::ops::{Index, IndexMut};
 
+use sofel_font::read::{GlyphId, Tag, layout::ClassDef};
+use sofel_font::var::Instance;
 use sofel_unicode::{GeneralCategory, Script};
 
 use crate::digest::Digest;
 use crate::direction::Direction;
 use crate::glyph::{GlyphFlags, GlyphInfo, GlyphPosition};
+use crate::layout::apply::ClassCache;
+use crate::layout::chain_rules::PreparedChainRules;
+use crate::layout::context_index;
+use crate::layout::pair_index::{self, ClassValues, CoverageBits, CoverageMap, PairIndex};
+use crate::layout::{Gdef, MarkSetPages};
 use crate::unicode;
 use crate::utf::{self, Utf};
 
@@ -419,12 +428,6 @@ impl<T: Copy + Default> Items<T> {
             crap: T::default(),
         }
     }
-    pub(crate) fn len(&self) -> usize {
-        self.v.len()
-    }
-    pub(crate) fn is_empty(&self) -> bool {
-        self.v.is_empty()
-    }
     /// Items `start..end`, clamped to the array.
     pub(crate) fn range(&self, start: usize, end: usize) -> &[T] {
         let end = end.min(self.v.len());
@@ -453,6 +456,1373 @@ impl<T> IndexMut<usize> for Items<T> {
     }
 }
 
+/// Cold per-item fields split out of the hot `SoaColumns` arrays (ADR 0256).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub(crate) struct ColdInfo {
+    /// The glyph normalization chose (`normalizer_glyph_index`).
+    pub(crate) glyph_index: u32,
+    /// Ligature id and component (`lig_props`).
+    pub(crate) lig_props: u8,
+    /// A shaper's character category (ADR 0024).
+    pub(crate) shaper_category: u8,
+    /// A shaper's character position (ADR 0024).
+    pub(crate) shaper_position: u8,
+    /// A shaper's per-item value besides the category and position.
+    pub(crate) shaper_aux: u8,
+}
+
+/// Structure-of-Arrays working columns for the shaping buffer (ADR 0256).
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub(crate) struct SoaColumns {
+    pub(crate) codepoints: Vec<u32>,
+    pub(crate) masks: Vec<u32>,
+    pub(crate) glyph_props: Vec<u16>,
+    pub(crate) unicode_props: Vec<u16>,
+    pub(crate) syllables: Vec<u8>,
+    pub(crate) clusters: Vec<u32>,
+    pub(crate) cold: Vec<ColdInfo>,
+}
+
+impl SoaColumns {
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+
+    #[inline]
+    pub(crate) fn len(&self) -> usize {
+        self.codepoints.len()
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.codepoints.clear();
+        self.masks.clear();
+        self.glyph_props.clear();
+        self.unicode_props.clear();
+        self.syllables.clear();
+        self.clusters.clear();
+        self.cold.clear();
+    }
+
+    pub(crate) fn resize(&mut self, new_len: usize) {
+        self.codepoints.resize(new_len, 0);
+        self.masks.resize(new_len, 0);
+        self.glyph_props.resize(new_len, 0);
+        self.unicode_props.resize(new_len, 0);
+        self.syllables.resize(new_len, 0);
+        self.clusters.resize(new_len, 0);
+        self.cold.resize(new_len, ColdInfo::default());
+    }
+
+    #[inline]
+    pub(crate) fn get_info(&self, i: usize) -> Info {
+        let Some(&codepoint) = self.codepoints.get(i) else {
+            return Info::default();
+        };
+        let cold = self.cold.get(i).copied().unwrap_or_default();
+        Info {
+            codepoint,
+            mask: self.masks.get(i).copied().unwrap_or(0),
+            cluster: self.clusters.get(i).copied().unwrap_or(0),
+            glyph_index: cold.glyph_index,
+            unicode_props: self.unicode_props.get(i).copied().unwrap_or(0),
+            glyph_props: self.glyph_props.get(i).copied().unwrap_or(0),
+            lig_props: cold.lig_props,
+            syllable: self.syllables.get(i).copied().unwrap_or(0),
+            shaper_category: cold.shaper_category,
+            shaper_position: cold.shaper_position,
+            shaper_aux: cold.shaper_aux,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn set_info(&mut self, i: usize, info: Info) {
+        let Some(cp) = self.codepoints.get_mut(i) else {
+            return;
+        };
+        *cp = info.codepoint;
+        if let Some(v) = self.masks.get_mut(i) {
+            *v = info.mask;
+        }
+        if let Some(v) = self.clusters.get_mut(i) {
+            *v = info.cluster;
+        }
+        if let Some(v) = self.unicode_props.get_mut(i) {
+            *v = info.unicode_props;
+        }
+        if let Some(v) = self.glyph_props.get_mut(i) {
+            *v = info.glyph_props;
+        }
+        if let Some(v) = self.syllables.get_mut(i) {
+            *v = info.syllable;
+        }
+        if let Some(v) = self.cold.get_mut(i) {
+            *v = ColdInfo {
+                glyph_index: info.glyph_index,
+                lig_props: info.lig_props,
+                shaper_category: info.shaper_category,
+                shaper_position: info.shaper_position,
+                shaper_aux: info.shaper_aux,
+            };
+        }
+    }
+
+    #[inline]
+    pub(crate) fn copy_item(&mut self, dst: usize, src: usize) {
+        if dst == src {
+            return;
+        }
+        fn copy_at<T: Copy>(v: &mut [T], dst: usize, src: usize) {
+            if let Some(&val) = v.get(src)
+                && let Some(slot) = v.get_mut(dst)
+            {
+                *slot = val;
+            }
+        }
+        copy_at(&mut self.codepoints, dst, src);
+        copy_at(&mut self.masks, dst, src);
+        copy_at(&mut self.glyph_props, dst, src);
+        copy_at(&mut self.unicode_props, dst, src);
+        copy_at(&mut self.syllables, dst, src);
+        copy_at(&mut self.clusters, dst, src);
+        copy_at(&mut self.cold, dst, src);
+    }
+
+    pub(crate) fn copy_within(&mut self, src_start: usize, src_end: usize, dst: usize) {
+        let len = self.codepoints.len();
+        let end = src_end.min(len);
+        if src_start >= end || dst.saturating_add(end.saturating_sub(src_start)) > len {
+            return;
+        }
+        self.codepoints.copy_within(src_start..end, dst);
+        self.masks.copy_within(src_start..end, dst);
+        self.glyph_props.copy_within(src_start..end, dst);
+        self.unicode_props.copy_within(src_start..end, dst);
+        self.syllables.copy_within(src_start..end, dst);
+        self.clusters.copy_within(src_start..end, dst);
+        self.cold.copy_within(src_start..end, dst);
+    }
+
+    pub(crate) fn copy_from(
+        &mut self,
+        src: &SoaColumns,
+        src_start: usize,
+        dst_start: usize,
+        n: usize,
+    ) {
+        let s_end = src_start.saturating_add(n).min(src.len());
+        let avail = s_end.saturating_sub(src_start);
+        let d_end = dst_start.saturating_add(avail).min(self.len());
+        let k = d_end.saturating_sub(dst_start);
+        if k == 0 {
+            return;
+        }
+        fn copy_slice<T: Copy>(dst: &mut [T], d0: usize, src: &[T], s0: usize, k: usize) {
+            if let (Some(d), Some(s)) = (
+                dst.get_mut(d0..d0.saturating_add(k)),
+                src.get(s0..s0.saturating_add(k)),
+            ) {
+                d.copy_from_slice(s);
+            }
+        }
+        copy_slice(
+            &mut self.codepoints,
+            dst_start,
+            &src.codepoints,
+            src_start,
+            k,
+        );
+        copy_slice(&mut self.masks, dst_start, &src.masks, src_start, k);
+        copy_slice(
+            &mut self.glyph_props,
+            dst_start,
+            &src.glyph_props,
+            src_start,
+            k,
+        );
+        copy_slice(
+            &mut self.unicode_props,
+            dst_start,
+            &src.unicode_props,
+            src_start,
+            k,
+        );
+        copy_slice(&mut self.syllables, dst_start, &src.syllables, src_start, k);
+        copy_slice(&mut self.clusters, dst_start, &src.clusters, src_start, k);
+        copy_slice(&mut self.cold, dst_start, &src.cold, src_start, k);
+    }
+
+    pub(crate) fn clear_range(&mut self, start: usize, end: usize) {
+        let end = end.min(self.len());
+        if start >= end {
+            return;
+        }
+        for v in [&mut self.codepoints, &mut self.masks, &mut self.clusters] {
+            if let Some(s) = v.get_mut(start..end) {
+                s.fill(0);
+            }
+        }
+        for v in [&mut self.glyph_props, &mut self.unicode_props] {
+            if let Some(s) = v.get_mut(start..end) {
+                s.fill(0);
+            }
+        }
+        if let Some(s) = self.syllables.get_mut(start..end) {
+            s.fill(0);
+        }
+        if let Some(s) = self.cold.get_mut(start..end) {
+            s.fill(ColdInfo::default());
+        }
+    }
+
+    pub(crate) fn reverse_range(&mut self, start: usize, end: usize) {
+        let end = end.min(self.len());
+        if start >= end {
+            return;
+        }
+        for v in [&mut self.codepoints, &mut self.masks, &mut self.clusters] {
+            if let Some(s) = v.get_mut(start..end) {
+                s.reverse();
+            }
+        }
+        for v in [&mut self.glyph_props, &mut self.unicode_props] {
+            if let Some(s) = v.get_mut(start..end) {
+                s.reverse();
+            }
+        }
+        if let Some(s) = self.syllables.get_mut(start..end) {
+            s.reverse();
+        }
+        if let Some(s) = self.cold.get_mut(start..end) {
+            s.reverse();
+        }
+    }
+
+    pub(crate) fn rotate_left(&mut self, start: usize, end: usize, k: usize) {
+        let end = end.min(self.len());
+        if start >= end || k == 0 {
+            return;
+        }
+        for v in [&mut self.codepoints, &mut self.masks, &mut self.clusters] {
+            if let Some(s) = v.get_mut(start..end) {
+                s.rotate_left(k);
+            }
+        }
+        for v in [&mut self.glyph_props, &mut self.unicode_props] {
+            if let Some(s) = v.get_mut(start..end) {
+                s.rotate_left(k);
+            }
+        }
+        if let Some(s) = self.syllables.get_mut(start..end) {
+            s.rotate_left(k);
+        }
+        if let Some(s) = self.cold.get_mut(start..end) {
+            s.rotate_left(k);
+        }
+    }
+
+    pub(crate) fn rotate_right(&mut self, start: usize, end: usize, k: usize) {
+        let end = end.min(self.len());
+        if start >= end || k == 0 {
+            return;
+        }
+        for v in [&mut self.codepoints, &mut self.masks, &mut self.clusters] {
+            if let Some(s) = v.get_mut(start..end) {
+                s.rotate_right(k);
+            }
+        }
+        for v in [&mut self.glyph_props, &mut self.unicode_props] {
+            if let Some(s) = v.get_mut(start..end) {
+                s.rotate_right(k);
+            }
+        }
+        if let Some(s) = self.syllables.get_mut(start..end) {
+            s.rotate_right(k);
+        }
+        if let Some(s) = self.cold.get_mut(start..end) {
+            s.rotate_right(k);
+        }
+    }
+
+    pub(crate) fn swap_items(&mut self, a: usize, b: usize) {
+        if a >= self.len() || b >= self.len() {
+            return;
+        }
+        self.codepoints.swap(a, b);
+        self.masks.swap(a, b);
+        self.glyph_props.swap(a, b);
+        self.unicode_props.swap(a, b);
+        self.syllables.swap(a, b);
+        self.clusters.swap(a, b);
+        self.cold.swap(a, b);
+    }
+
+    #[inline]
+    pub(crate) fn general_category_at(&self, i: usize) -> GeneralCategory {
+        let v = self.unicode_props.get(i).copied().unwrap_or(0) & uprops::GEN_CAT;
+        unicode::category_from_u8(u8::try_from(v).unwrap_or(2))
+    }
+
+    #[inline]
+    pub(crate) fn set_general_category_at(&mut self, i: usize, gc: GeneralCategory) {
+        if let Some(u) = self.unicode_props.get_mut(i) {
+            *u = u16::from(gc as u8) | (*u & (0xFF & !uprops::GEN_CAT));
+        }
+    }
+
+    #[inline]
+    pub(crate) fn is_unicode_mark_at(&self, i: usize) -> bool {
+        unicode::is_mark_category(self.general_category_at(i))
+    }
+
+    #[inline]
+    pub(crate) fn modified_combining_class_at(&self, i: usize) -> u8 {
+        if self.is_unicode_mark_at(i) {
+            self.unicode_props
+                .get(i)
+                .copied()
+                .unwrap_or(0)
+                .to_be_bytes()[0]
+        } else {
+            0
+        }
+    }
+
+    #[inline]
+    pub(crate) fn set_modified_combining_class_at(&mut self, i: usize, class: u8) {
+        if !self.is_unicode_mark_at(i) {
+            return;
+        }
+        if let Some(u) = self.unicode_props.get_mut(i) {
+            *u = (u16::from(class) << 8) | (*u & 0xFF);
+        }
+    }
+
+    #[inline]
+    pub(crate) fn is_default_ignorable_at(&self, i: usize) -> bool {
+        let up = self.unicode_props.get(i).copied().unwrap_or(0);
+        let gp = self.glyph_props.get(i).copied().unwrap_or(0);
+        (up & uprops::IGNORABLE != 0) && (gp & gprops::SUBSTITUTED == 0)
+    }
+
+    #[inline]
+    pub(crate) fn is_zwj_at(&self, i: usize) -> bool {
+        self.general_category_at(i) == GeneralCategory::Format
+            && (self.unicode_props.get(i).copied().unwrap_or(0) & uprops::CF_ZWJ != 0)
+    }
+
+    #[inline]
+    pub(crate) fn is_hidden_at(&self, i: usize) -> bool {
+        self.unicode_props.get(i).copied().unwrap_or(0) & uprops::HIDDEN != 0
+    }
+
+    #[inline]
+    pub(crate) fn is_continuation_at(&self, i: usize) -> bool {
+        self.unicode_props.get(i).copied().unwrap_or(0) & uprops::CONTINUATION != 0
+    }
+
+    #[inline]
+    pub(crate) fn is_mark_at(&self, i: usize) -> bool {
+        self.glyph_props.get(i).copied().unwrap_or(0) & gprops::MARK != 0
+    }
+
+    #[inline]
+    pub(crate) fn is_base_glyph_at(&self, i: usize) -> bool {
+        self.glyph_props.get(i).copied().unwrap_or(0) & gprops::BASE_GLYPH != 0
+    }
+
+    #[inline]
+    pub(crate) fn is_ligature_at(&self, i: usize) -> bool {
+        self.glyph_props.get(i).copied().unwrap_or(0) & gprops::LIGATURE != 0
+    }
+
+    #[inline]
+    pub(crate) fn substituted_at(&self, i: usize) -> bool {
+        self.glyph_props.get(i).copied().unwrap_or(0) & gprops::SUBSTITUTED != 0
+    }
+
+    #[inline]
+    pub(crate) fn clear_substituted_at(&mut self, i: usize) {
+        if let Some(gp) = self.glyph_props.get_mut(i) {
+            *gp &= !gprops::SUBSTITUTED;
+        }
+    }
+
+    #[inline]
+    pub(crate) fn clear_ligated_and_multiplied_at(&mut self, i: usize) {
+        if let Some(gp) = self.glyph_props.get_mut(i) {
+            *gp &= !(gprops::LIGATED | gprops::MULTIPLIED);
+        }
+    }
+
+    pub(crate) fn sort_by_shaper_position(&mut self, start: usize, end: usize) {
+        let end = end.min(self.len());
+        if start.wrapping_add(1) >= end {
+            return;
+        }
+        for i in start.wrapping_add(1)..end {
+            let mut j = i;
+            while j > start
+                && self
+                    .cold
+                    .get(j.wrapping_sub(1))
+                    .map_or(0, |c| c.shaper_position)
+                    > self.cold.get(j).map_or(0, |c| c.shaper_position)
+            {
+                self.swap_items(j.wrapping_sub(1), j);
+                j = j.wrapping_sub(1);
+            }
+        }
+    }
+
+    #[inline]
+    pub(crate) fn multiplied_at(&self, i: usize) -> bool {
+        self.glyph_props.get(i).copied().unwrap_or(0) & gprops::MULTIPLIED != 0
+    }
+
+    #[inline]
+    pub(crate) fn ligated_at(&self, i: usize) -> bool {
+        self.glyph_props.get(i).copied().unwrap_or(0) & gprops::LIGATED != 0
+    }
+
+    #[inline]
+    pub(crate) fn ligated_and_didnt_multiply_at(&self, i: usize) -> bool {
+        let gp = self.glyph_props.get(i).copied().unwrap_or(0);
+        (gp & gprops::LIGATED != 0) && (gp & gprops::MULTIPLIED == 0)
+    }
+
+    #[inline]
+    pub(crate) fn lig_id_at(&self, i: usize) -> u8 {
+        self.cold.get(i).map_or(0, |c| c.lig_props >> 5)
+    }
+
+    #[inline]
+    pub(crate) fn lig_comp_at(&self, i: usize) -> u8 {
+        let lp = self.cold.get(i).map_or(0, |c| c.lig_props);
+        if lp & IS_LIG_BASE != 0 { 0 } else { lp & 0x0F }
+    }
+
+    #[inline]
+    pub(crate) fn lig_num_comps_at(&self, i: usize) -> u8 {
+        let lp = self.cold.get(i).map_or(0, |c| c.lig_props);
+        if self.is_ligature_at(i) && (lp & IS_LIG_BASE != 0) {
+            lp & 0x0F
+        } else {
+            1
+        }
+    }
+
+    #[inline]
+    pub(crate) fn lig_num_comps_in_ligation_at(&self, i: usize) -> u8 {
+        if self.multiplied_at(i) && self.lig_comp_at(i) != 0 {
+            0
+        } else {
+            self.lig_num_comps_at(i)
+        }
+    }
+
+    #[inline]
+    pub(crate) fn set_lig_props_for_ligature_at(&mut self, i: usize, lig_id: u8, num_comps: u8) {
+        if let Some(c) = self.cold.get_mut(i) {
+            c.lig_props = (lig_id << 5) | IS_LIG_BASE | (num_comps & 0x0F);
+        }
+    }
+
+    #[inline]
+    pub(crate) fn set_lig_props_for_mark_at(&mut self, i: usize, lig_id: u8, comp: u8) {
+        if let Some(c) = self.cold.get_mut(i) {
+            c.lig_props = (lig_id << 5) | (comp & 0x0F);
+        }
+    }
+
+    #[inline]
+    pub(crate) fn set_lig_props_for_component_at(&mut self, i: usize, comp: u8) {
+        self.set_lig_props_for_mark_at(i, 0, comp);
+    }
+
+    #[inline]
+    pub(crate) fn is_unicode_space_at(&self, i: usize) -> bool {
+        self.general_category_at(i) == GeneralCategory::SpaceSeparator
+    }
+
+    #[inline]
+    pub(crate) fn set_space_fallback_at(&mut self, i: usize, s: unicode::SpaceFallback) {
+        if !self.is_unicode_space_at(i) {
+            return;
+        }
+        if let Some(u) = self.unicode_props.get_mut(i) {
+            *u = (u16::from(s as u8) << 8) | (*u & 0xFF);
+        }
+    }
+
+    #[inline]
+    pub(crate) fn space_fallback_at(&self, i: usize) -> unicode::SpaceFallback {
+        if self.is_unicode_space_at(i) {
+            unicode::SpaceFallback::from_u8(
+                self.unicode_props
+                    .get(i)
+                    .copied()
+                    .unwrap_or(0)
+                    .to_be_bytes()[0],
+            )
+        } else {
+            unicode::SpaceFallback::NotSpace
+        }
+    }
+
+    #[inline]
+    pub(crate) fn is_variation_selector_at(&self, i: usize) -> bool {
+        self.general_category_at(i) == GeneralCategory::Format
+            && (self.unicode_props.get(i).copied().unwrap_or(0) & uprops::CF_VS != 0)
+    }
+
+    #[inline]
+    pub(crate) fn set_variation_selector_at(&mut self, i: usize, customize: bool) {
+        if customize {
+            self.set_general_category_at(i, GeneralCategory::Format);
+            if let Some(u) = self.unicode_props.get_mut(i) {
+                *u |= uprops::CF_VS;
+            }
+        } else {
+            self.set_general_category_at(i, GeneralCategory::NonspacingMark);
+        }
+    }
+
+    #[inline]
+    pub(crate) fn clear_default_ignorable_at(&mut self, i: usize) {
+        if let Some(u) = self.unicode_props.get_mut(i) {
+            *u &= !uprops::IGNORABLE;
+        }
+    }
+
+    #[inline]
+    pub(crate) fn unhide_at(&mut self, i: usize) {
+        if let Some(u) = self.unicode_props.get_mut(i) {
+            *u &= !uprops::HIDDEN;
+        }
+    }
+
+    #[inline]
+    pub(crate) fn clear_continuation_at(&mut self, i: usize) {
+        if let Some(u) = self.unicode_props.get_mut(i) {
+            *u &= !uprops::CONTINUATION;
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) fn codepoint_at(&self, i: usize) -> u32 {
+        self.codepoints.get(i).copied().unwrap_or(0)
+    }
+
+    #[inline(always)]
+    pub(crate) fn set_codepoint_at(&mut self, i: usize, v: u32) {
+        if let Some(slot) = self.codepoints.get_mut(i) {
+            *slot = v;
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) fn mask_at(&self, i: usize) -> Mask {
+        self.masks.get(i).copied().unwrap_or(0)
+    }
+
+    #[inline(always)]
+    pub(crate) fn set_mask_at(&mut self, i: usize, v: Mask) {
+        if let Some(slot) = self.masks.get_mut(i) {
+            *slot = v;
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) fn or_mask_at(&mut self, i: usize, v: Mask) {
+        if let Some(slot) = self.masks.get_mut(i) {
+            *slot |= v;
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) fn and_mask_at(&mut self, i: usize, v: Mask) {
+        if let Some(slot) = self.masks.get_mut(i) {
+            *slot &= v;
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) fn syllable_at(&self, i: usize) -> u8 {
+        self.syllables.get(i).copied().unwrap_or(0)
+    }
+
+    #[inline(always)]
+    pub(crate) fn set_syllable_at(&mut self, i: usize, v: u8) {
+        if let Some(slot) = self.syllables.get_mut(i) {
+            *slot = v;
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) fn cluster_at(&self, i: usize) -> u32 {
+        self.clusters.get(i).copied().unwrap_or(0)
+    }
+
+    #[inline(always)]
+    pub(crate) fn set_cluster_val_at(&mut self, i: usize, v: u32) {
+        if let Some(slot) = self.clusters.get_mut(i) {
+            *slot = v;
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) fn set_glyph_props_at(&mut self, i: usize, v: u16) {
+        if let Some(slot) = self.glyph_props.get_mut(i) {
+            *slot = v;
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) fn set_unicode_props_at(&mut self, i: usize, v: u16) {
+        if let Some(slot) = self.unicode_props.get_mut(i) {
+            *slot = v;
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) fn or_unicode_props_at(&mut self, i: usize, v: u16) {
+        if let Some(slot) = self.unicode_props.get_mut(i) {
+            *slot |= v;
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) fn set_glyph_index_at(&mut self, i: usize, v: u32) {
+        if let Some(c) = self.cold.get_mut(i) {
+            c.glyph_index = v;
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) fn shaper_category_at(&self, i: usize) -> u8 {
+        self.cold.get(i).map_or(0, |c| c.shaper_category)
+    }
+
+    #[inline(always)]
+    pub(crate) fn set_shaper_category_at(&mut self, i: usize, v: u8) {
+        if let Some(c) = self.cold.get_mut(i) {
+            c.shaper_category = v;
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) fn shaper_position_at(&self, i: usize) -> u8 {
+        self.cold.get(i).map_or(0, |c| c.shaper_position)
+    }
+
+    #[inline(always)]
+    pub(crate) fn set_shaper_position_at(&mut self, i: usize, v: u8) {
+        if let Some(c) = self.cold.get_mut(i) {
+            c.shaper_position = v;
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) fn shaper_aux_at(&self, i: usize) -> u8 {
+        self.cold.get(i).map_or(0, |c| c.shaper_aux)
+    }
+
+    #[inline(always)]
+    pub(crate) fn set_shaper_aux_at(&mut self, i: usize, v: u8) {
+        if let Some(c) = self.cold.get_mut(i) {
+            c.shaper_aux = v;
+        }
+    }
+
+    #[inline]
+    pub(crate) fn set_cluster_at(&mut self, i: usize, cluster: u32, mask: Mask) {
+        let Some(c) = self.clusters.get_mut(i) else {
+            return;
+        };
+        if *c != cluster
+            && let Some(m) = self.masks.get_mut(i)
+        {
+            *m = (*m & !GlyphFlags::DEFINED.0) | (mask & GlyphFlags::DEFINED.0);
+        }
+        *c = cluster;
+    }
+}
+
+/// Number of glyphs at or below which a first shaping call skips building full lookup digests (ADR 0256).
+pub(crate) const LAZY_DIGEST_THRESHOLD: usize = 8;
+
+#[derive(Clone, Debug)]
+pub(crate) struct LazyLookupEntry {
+    pub(crate) props: u32,
+    pub(crate) reverse: bool,
+    pub(crate) accel_built: bool,
+    pub(crate) digest: Digest,
+    pub(crate) digest_second: Digest,
+    pub(crate) sub_start: u32,
+    pub(crate) sub_len: u32,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct LazySubtableCache {
+    pub(crate) digest: Digest,
+    pub(crate) digest_second: Digest,
+    pub(crate) raw_off: u32,
+    pub(crate) raw_len: u32,
+    pub(crate) effective_type: u16,
+    pub(crate) pair_index: Option<u32>,
+    pub(crate) pair_cov_map: Option<u32>,
+    pub(crate) context_id: Option<context_index::ContextSubtableId>,
+    pub(crate) context_records_off: u32,
+    pub(crate) context_records_len: u32,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) enum LazyCoverageEntry {
+    Empty,
+    Bits(CoverageBits),
+    TableSlice {
+        table_kind: u8,
+        offset: u32,
+        len: u32,
+    },
+}
+
+pub(crate) const LAZY_CLASS_BUDGET: usize = 128 * 1024;
+pub(crate) const LAZY_CLASS_MAX_SPAN: usize = 8192;
+pub(crate) const ASCII_CMAP_MISS: u32 = u32::MAX - 1;
+const GDEF_VAR_CACHE_SLOTS: usize = 512;
+
+/// Buffer-owned, lifetime-free cache for lazily built lookup digests, `PairIndex`,
+/// `ContextSubtable`s, `MarkSetPages`, `ChainRuleTrie`, and `ClassCache` (ADR 0256).
+#[derive(Clone, Debug)]
+pub(crate) struct LazyLayoutCache {
+    gsub_key: (usize, usize),
+    gpos_key: (usize, usize),
+    gpos_synced: bool,
+    gdef_key: (usize, usize),
+    cmap_key: (usize, usize, u32),
+    pub(crate) ascii_cmap: [u32; 128],
+    pub(crate) gdef_var_coords: Vec<i32>,
+    pub(crate) gdef_var_keys: Vec<u64>,
+    pub(crate) gdef_var_vals: Vec<f32>,
+    pub(crate) gdef_glyph_classes: Option<Option<ClassValues>>,
+    pub(crate) gdef_mark_attach: Option<Option<ClassValues>>,
+    pub(crate) gsub: Vec<Option<LazyLookupEntry>>,
+    pub(crate) gpos: Vec<Option<LazyLookupEntry>>,
+    pub(crate) subtables: Vec<LazySubtableCache>,
+    pub(crate) pair_indexes: Vec<PairIndex>,
+    pub(crate) pair_cov_maps: Vec<CoverageMap>,
+    pub(crate) pair_budget: usize,
+    pub(crate) context_entries: Vec<LazyCoverageEntry>,
+    pub(crate) context_seen: BTreeMap<(u8, u32, u32), u32>,
+    pub(crate) context_slots: Vec<u32>,
+    pub(crate) context_subtables: Vec<context_index::ContextSubtable>,
+    pub(crate) context_budget: usize,
+    pub(crate) mark_pages: MarkSetPages,
+    pub(crate) chain_rules: PreparedChainRules<'static>,
+    pub(crate) chain_scratch: Vec<u32>,
+    pub(crate) chain_failed: Vec<(u8, u16, u32, u32)>,
+    pub(crate) class_cache: Option<Box<ClassCache>>,
+    pub(crate) class_defs: Vec<((usize, usize), Option<ClassValues>)>,
+    pub(crate) class_def_budget: usize,
+}
+
+impl Default for LazyLayoutCache {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl LazyLayoutCache {
+    pub(crate) fn new() -> Self {
+        Self {
+            gsub_key: (0, 0),
+            gpos_key: (0, 0),
+            gpos_synced: false,
+            gdef_key: (0, 0),
+            cmap_key: (0, 0, 0),
+            ascii_cmap: [u32::MAX; 128],
+            gdef_var_coords: Vec::new(),
+            gdef_var_keys: Vec::new(),
+            gdef_var_vals: Vec::new(),
+            gdef_glyph_classes: None,
+            gdef_mark_attach: None,
+            gsub: Vec::new(),
+            gpos: Vec::new(),
+            subtables: Vec::new(),
+            pair_indexes: Vec::new(),
+            pair_cov_maps: Vec::new(),
+            pair_budget: pair_index::LAZY_PAIR_BUDGET,
+            context_entries: alloc::vec![LazyCoverageEntry::Empty],
+            context_seen: BTreeMap::new(),
+            context_slots: Vec::new(),
+            context_subtables: Vec::new(),
+            context_budget: context_index::CONTEXT_BITS_BUDGET,
+            mark_pages: MarkSetPages::default(),
+            chain_rules: PreparedChainRules::default(),
+            chain_scratch: Vec::new(),
+            chain_failed: Vec::new(),
+            class_cache: None,
+            class_defs: Vec::new(),
+            class_def_budget: LAZY_CLASS_BUDGET,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn sync_cmap(&mut self, key: (usize, usize, u32)) {
+        if self.cmap_key != key {
+            self.cmap_key = key;
+            self.ascii_cmap.fill(u32::MAX);
+        }
+    }
+
+    #[inline]
+    pub(crate) fn sync_gdef_key(&mut self, gdef_key: (usize, usize), mark_set_count: usize) {
+        if self.gdef_key != gdef_key {
+            self.mark_pages.reset(mark_set_count);
+            self.gdef_var_keys.fill(u64::MAX);
+            self.gdef_glyph_classes = None;
+            self.gdef_mark_attach = None;
+            self.gdef_key = gdef_key;
+        }
+    }
+
+    pub(crate) fn ensure_gdef_classes(&mut self, gdef: &Gdef<'_>) {
+        if self.gdef_glyph_classes.is_none() {
+            let built = gdef.glyph_classes.and_then(|classes| {
+                let mut budget = pair_index::GDEF_BUDGET;
+                ClassValues::new_any(&classes, &mut budget, pair_index::GDEF_MAX_SPAN)
+            });
+            self.gdef_glyph_classes = Some(built);
+        }
+        if self.gdef_mark_attach.is_none() {
+            let built = gdef.mark_attach.and_then(|classes| {
+                let mut budget = pair_index::GDEF_BUDGET;
+                ClassValues::new_any(&classes, &mut budget, pair_index::GDEF_MAX_SPAN)
+            });
+            self.gdef_mark_attach = Some(built);
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) fn gdef_glyph_props(&self, gdef: &Gdef<'_>, glyph: u32) -> u16 {
+        let gid = GlyphId(glyph);
+        let class = match &self.gdef_glyph_classes {
+            Some(Some(index)) => index.get(gid),
+            _ => match &gdef.glyph_class_index {
+                Some(index) => index.get(gid),
+                None => gdef.glyph_classes.map_or(0, |c| c.get(gid)),
+            },
+        };
+        match class {
+            1 => gprops::BASE_GLYPH,
+            2 => gprops::LIGATURE,
+            3 => {
+                let attach = match &self.gdef_mark_attach {
+                    Some(Some(index)) => index.get(gid),
+                    _ => gdef.mark_attach.map_or(0, |c| c.get(gid)),
+                };
+                let low = u16::try_from(attach & 0xFF).unwrap_or(0);
+                gprops::MARK | (low << 8)
+            }
+            _ => 0,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn sync_gdef_var(&mut self, gdef_key: (usize, usize), coords: &[i32]) {
+        if self.gdef_key != gdef_key || self.gdef_var_coords.as_slice() != coords {
+            self.gdef_var_coords.clear();
+            self.gdef_var_coords.extend_from_slice(coords);
+            self.gdef_var_keys.fill(u64::MAX);
+        }
+        if self.gdef_var_keys.is_empty() {
+            self.gdef_var_keys.resize(GDEF_VAR_CACHE_SLOTS, u64::MAX);
+            self.gdef_var_vals.resize(GDEF_VAR_CACHE_SLOTS, 0.0);
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) fn lookup_gdef_var(&self, outer: u16, inner: u16) -> Option<f32> {
+        let slot =
+            ((outer as usize) ^ (inner as usize).wrapping_mul(31)) & (GDEF_VAR_CACHE_SLOTS - 1);
+        let key = (u64::from(outer) << 16) | u64::from(inner);
+        if self.gdef_var_keys.get(slot).copied() == Some(key) {
+            return self.gdef_var_vals.get(slot).copied();
+        }
+        None
+    }
+
+    #[inline]
+    pub(crate) fn store_gdef_var(&mut self, outer: u16, inner: u16, val: f32) {
+        let slot =
+            ((outer as usize) ^ (inner as usize).wrapping_mul(31)) & (GDEF_VAR_CACHE_SLOTS - 1);
+        let key = (u64::from(outer) << 16) | u64::from(inner);
+        if let (Some(k), Some(v)) = (
+            self.gdef_var_keys.get_mut(slot),
+            self.gdef_var_vals.get_mut(slot),
+        ) {
+            *k = key;
+            *v = val;
+        }
+    }
+
+    fn reset_tables(&mut self) {
+        self.gsub.clear();
+        self.gpos.clear();
+        self.subtables.clear();
+        self.pair_indexes.clear();
+        self.pair_cov_maps.clear();
+        self.pair_budget = pair_index::LAZY_PAIR_BUDGET;
+        self.context_entries.clear();
+        self.context_entries.push(LazyCoverageEntry::Empty);
+        self.context_seen.clear();
+        self.context_slots.clear();
+        self.context_subtables.clear();
+        self.context_budget = context_index::CONTEXT_BITS_BUDGET;
+        self.chain_rules.clear();
+        self.chain_failed.clear();
+        self.class_defs.clear();
+        self.class_def_budget = LAZY_CLASS_BUDGET;
+        if let Some(cc) = self.class_cache.as_deref_mut() {
+            cc.clear();
+        }
+        self.gsub_key = (0, 0);
+        self.gpos_key = (0, 0);
+        self.gpos_synced = false;
+    }
+
+    pub(crate) fn sync_gsub_only(&mut self, gsub_key: (usize, usize), gsub_count: usize) {
+        if self.gsub_key != gsub_key {
+            self.reset_tables();
+            self.gsub_key = gsub_key;
+        }
+        if self.gsub.len() != gsub_count {
+            self.gsub.resize_with(gsub_count, || None);
+        }
+    }
+
+    pub(crate) fn sync_tables(
+        &mut self,
+        gsub_key: (usize, usize),
+        gpos_key: (usize, usize),
+        gdef_key: (usize, usize),
+        gsub_count: usize,
+        gpos_count: usize,
+        mark_set_count: usize,
+    ) {
+        if self.gsub_key != gsub_key || (self.gpos_synced && self.gpos_key != gpos_key) {
+            self.reset_tables();
+        }
+        self.gsub_key = gsub_key;
+        self.gpos_key = gpos_key;
+        self.gpos_synced = true;
+        if self.gsub.len() != gsub_count {
+            self.gsub.resize_with(gsub_count, || None);
+        }
+        if self.gpos.len() != gpos_count {
+            self.gpos.resize_with(gpos_count, || None);
+        }
+        self.sync_gdef_key(gdef_key, mark_set_count);
+    }
+
+    #[inline]
+    pub(crate) fn ensure_class_def(&mut self, cd: &ClassDef<'_>) -> Option<u16> {
+        let data = cd.data();
+        if data.is_empty() {
+            return None;
+        }
+        let key = (data.as_ptr().addr(), data.len());
+        if let Some((pos, (_, val))) = self
+            .class_defs
+            .iter()
+            .enumerate()
+            .find(|(_, (k, _))| *k == key)
+        {
+            return val.as_ref().and_then(|_| u16::try_from(pos).ok());
+        }
+        let val = ClassValues::new_any(cd, &mut self.class_def_budget, LAZY_CLASS_MAX_SPAN);
+        let ok = val.is_some();
+        let idx = self.class_defs.len();
+        self.class_defs.push((key, val));
+        ok.then(|| u16::try_from(idx).ok()).flatten()
+    }
+
+    #[inline(always)]
+    pub(crate) fn class_def_get(&self, idx: u16, cd: &ClassDef<'_>, glyph: GlyphId) -> u32 {
+        match self
+            .class_defs
+            .get(idx as usize)
+            .and_then(|(_, v)| v.as_ref())
+        {
+            Some(cv) => cv.get(glyph),
+            None => cd.get(glyph),
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) fn mark_set_covers(&mut self, gdef: &Gdef<'_>, set: u32, glyph: u32) -> bool {
+        self.mark_pages.covers(gdef.mark_sets(), set, glyph)
+    }
+
+    #[inline(always)]
+    pub(crate) fn context_covers(
+        &self,
+        slot: u32,
+        glyph: GlyphId,
+        gsub_bytes: Option<&[u8]>,
+        gpos_bytes: Option<&[u8]>,
+    ) -> bool {
+        let Some(entry) = self.context_entries.get(slot as usize) else {
+            return false;
+        };
+        match entry {
+            LazyCoverageEntry::Empty => false,
+            LazyCoverageEntry::Bits(bits) => bits.has(glyph),
+            LazyCoverageEntry::TableSlice {
+                table_kind,
+                offset,
+                len,
+            } => {
+                let bytes = if *table_kind == 0 {
+                    gsub_bytes
+                } else {
+                    gpos_bytes
+                };
+                bytes
+                    .and_then(|b| {
+                        b.get(*offset as usize..(*offset as usize).saturating_add(*len as usize))
+                    })
+                    .and_then(|s| sofel_font::read::layout::Coverage::new(s).ok())
+                    .is_some_and(|cov| cov.get(glyph).is_some())
+            }
+        }
+    }
+
+    #[inline(always)]
+    fn context_subtable(
+        &self,
+        id: context_index::ContextSubtableId,
+    ) -> Option<context_index::ContextSubtable> {
+        let index = usize::try_from(id.0.get()).ok()?.checked_sub(1)?;
+        self.context_subtables.get(index).copied()
+    }
+
+    #[inline(always)]
+    fn context_slice(&self, start: u32, len: u32) -> Option<&[u32]> {
+        let start = usize::try_from(start).ok()?;
+        let len = usize::try_from(len).ok()?;
+        let end = start.checked_add(len)?;
+        self.context_slots.get(start..end)
+    }
+
+    #[inline(always)]
+    pub(crate) fn context_sequence(&self, id: context_index::ContextSubtableId) -> Option<&[u32]> {
+        let context_index::ContextSubtable::Sequence { start, len } = self.context_subtable(id)?
+        else {
+            return None;
+        };
+        self.context_slice(start, len)
+    }
+
+    #[inline(always)]
+    pub(crate) fn context_chained(
+        &self,
+        id: context_index::ContextSubtableId,
+    ) -> Option<(&[u32], &[u32], &[u32])> {
+        let context_index::ContextSubtable::Chained {
+            start,
+            bt_len,
+            in_len,
+            la_len,
+        } = self.context_subtable(id)?
+        else {
+            return None;
+        };
+        let bt = self.context_slice(start, bt_len)?;
+        let in_start = start.checked_add(bt_len)?;
+        let in_slots = self.context_slice(in_start, in_len)?;
+        let la_start = in_start.checked_add(in_len)?;
+        let la = self.context_slice(la_start, la_len)?;
+        Some((bt, in_slots, la))
+    }
+
+    #[inline(always)]
+    pub(crate) fn context_reverse_chain(
+        &self,
+        id: context_index::ContextSubtableId,
+    ) -> Option<(&[u32], &[u32])> {
+        let context_index::ContextSubtable::ReverseChain {
+            start,
+            bt_len,
+            la_len,
+        } = self.context_subtable(id)?
+        else {
+            return None;
+        };
+        let bt = self.context_slice(start, bt_len)?;
+        let la_start = start.checked_add(bt_len)?;
+        let la = self.context_slice(la_start, la_len)?;
+        Some((bt, la))
+    }
+
+    pub(crate) fn push_coverage_array(
+        &mut self,
+        table_kind: u8,
+        table_bytes: Option<&[u8]>,
+        array: sofel_font::read::layout::CoverageArray<'_>,
+    ) -> Option<u32> {
+        let len = array.len();
+        if self
+            .context_slots
+            .len()
+            .checked_add(len)
+            .is_none_or(|t| t > context_index::MAX_CONTEXT_SLOTS)
+        {
+            return None;
+        }
+        let base_addr = table_bytes.map_or(0, |b| b.as_ptr().addr());
+        let base_len = table_bytes.map_or(0, <[u8]>::len);
+        for i in 0..len {
+            let Ok(Some(cov)) = array.get(i) else {
+                self.context_slots.push(0);
+                continue;
+            };
+            if cov.num_records() == 0 {
+                self.context_slots.push(0);
+                continue;
+            }
+            let cov_data = cov.data();
+            let offset = cov_data.as_ptr().addr().wrapping_sub(base_addr);
+            if table_bytes.is_none() || offset.saturating_add(cov_data.len()) > base_len {
+                self.context_slots.push(0);
+                continue;
+            }
+            let Ok(off_u32) = u32::try_from(offset) else {
+                return None;
+            };
+            let Ok(len_u32) = u32::try_from(cov_data.len()) else {
+                return None;
+            };
+            let key = (table_kind, off_u32, len_u32);
+            let entry_idx = if let Some(&existing) = self.context_seen.get(&key) {
+                existing
+            } else {
+                if self.context_entries.len() >= context_index::MAX_UNIQUE_COVERAGES {
+                    return None;
+                }
+                let idx = u32::try_from(self.context_entries.len()).ok()?;
+                let entry = match CoverageBits::new_all(&cov, &mut self.context_budget) {
+                    Some(bits) => LazyCoverageEntry::Bits(bits),
+                    None => LazyCoverageEntry::TableSlice {
+                        table_kind,
+                        offset: off_u32,
+                        len: len_u32,
+                    },
+                };
+                self.context_entries.push(entry);
+                self.context_seen.insert(key, idx);
+                idx
+            };
+            self.context_slots.push(entry_idx);
+        }
+        u32::try_from(len).ok()
+    }
+
+    pub(crate) fn add_sequence_context(
+        &mut self,
+        table_kind: u8,
+        table_bytes: Option<&[u8]>,
+        coverages: sofel_font::read::layout::CoverageArray<'_>,
+    ) -> Option<context_index::ContextSubtableId> {
+        let start_usize = self.context_slots.len();
+        let start = u32::try_from(start_usize).ok()?;
+        let Some(len) = self.push_coverage_array(table_kind, table_bytes, coverages) else {
+            self.context_slots.truncate(start_usize);
+            return None;
+        };
+        self.push_context_subtable(
+            start_usize,
+            context_index::ContextSubtable::Sequence { start, len },
+        )
+    }
+
+    pub(crate) fn add_chained_context(
+        &mut self,
+        table_kind: u8,
+        table_bytes: Option<&[u8]>,
+        backtrack: sofel_font::read::layout::CoverageArray<'_>,
+        input: sofel_font::read::layout::CoverageArray<'_>,
+        lookahead: sofel_font::read::layout::CoverageArray<'_>,
+    ) -> Option<context_index::ContextSubtableId> {
+        let start_usize = self.context_slots.len();
+        let start = u32::try_from(start_usize).ok()?;
+        let Some(bt_len) = self.push_coverage_array(table_kind, table_bytes, backtrack) else {
+            self.context_slots.truncate(start_usize);
+            return None;
+        };
+        let Some(in_len) = self.push_coverage_array(table_kind, table_bytes, input) else {
+            self.context_slots.truncate(start_usize);
+            return None;
+        };
+        let Some(la_len) = self.push_coverage_array(table_kind, table_bytes, lookahead) else {
+            self.context_slots.truncate(start_usize);
+            return None;
+        };
+        self.push_context_subtable(
+            start_usize,
+            context_index::ContextSubtable::Chained {
+                start,
+                bt_len,
+                in_len,
+                la_len,
+            },
+        )
+    }
+
+    pub(crate) fn add_reverse_chain_context(
+        &mut self,
+        table_kind: u8,
+        table_bytes: Option<&[u8]>,
+        backtrack: sofel_font::read::layout::CoverageArray<'_>,
+        lookahead: sofel_font::read::layout::CoverageArray<'_>,
+    ) -> Option<context_index::ContextSubtableId> {
+        let start_usize = self.context_slots.len();
+        let start = u32::try_from(start_usize).ok()?;
+        let Some(bt_len) = self.push_coverage_array(table_kind, table_bytes, backtrack) else {
+            self.context_slots.truncate(start_usize);
+            return None;
+        };
+        let Some(la_len) = self.push_coverage_array(table_kind, table_bytes, lookahead) else {
+            self.context_slots.truncate(start_usize);
+            return None;
+        };
+        self.push_context_subtable(
+            start_usize,
+            context_index::ContextSubtable::ReverseChain {
+                start,
+                bt_len,
+                la_len,
+            },
+        )
+    }
+
+    fn push_context_subtable(
+        &mut self,
+        start_usize: usize,
+        sub: context_index::ContextSubtable,
+    ) -> Option<context_index::ContextSubtableId> {
+        let next = self.context_subtables.len().checked_add(1)?;
+        let id = u32::try_from(next)
+            .ok()
+            .and_then(core::num::NonZeroU32::new);
+        let Some(id) = id else {
+            self.context_slots.truncate(start_usize);
+            return None;
+        };
+        self.context_subtables.push(sub);
+        Some(context_index::ContextSubtableId(id))
+    }
+}
+
+/// Buffer-owned horizontal advance cache and variation scratch reused across
+/// `shape` / `into_unicode` calls (ADR 0256).
+pub(crate) struct RecycledAdvanceCache {
+    hmtx_key: (usize, usize),
+    hvar_key: (usize, usize),
+    units_per_em: u16,
+    num_glyphs: u32,
+    coords: Vec<i32>,
+    slots: [u64; 128],
+    pub(crate) scratch: sofel_font::GlyphScratch,
+}
+
+impl Clone for RecycledAdvanceCache {
+    fn clone(&self) -> Self {
+        Self {
+            hmtx_key: self.hmtx_key,
+            hvar_key: self.hvar_key,
+            units_per_em: self.units_per_em,
+            num_glyphs: self.num_glyphs,
+            coords: self.coords.clone(),
+            slots: self.slots,
+            scratch: sofel_font::GlyphScratch::default(),
+        }
+    }
+}
+
+impl core::fmt::Debug for RecycledAdvanceCache {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("RecycledAdvanceCache")
+            .field("hmtx_key", &self.hmtx_key)
+            .field("hvar_key", &self.hvar_key)
+            .field("units_per_em", &self.units_per_em)
+            .field("num_glyphs", &self.num_glyphs)
+            .field("coords", &self.coords)
+            .finish()
+    }
+}
+
+impl RecycledAdvanceCache {
+    pub(crate) fn new() -> Self {
+        Self {
+            hmtx_key: (0, 0),
+            hvar_key: (0, 0),
+            units_per_em: 0,
+            num_glyphs: 0,
+            coords: Vec::new(),
+            slots: [u64::MAX; 128],
+            scratch: sofel_font::GlyphScratch::default(),
+        }
+    }
+
+    pub(crate) fn bind(&mut self, instance: &Instance<'_, '_, '_, '_>) {
+        let font = instance.font();
+        let hmtx_key = font
+            .table(Tag::new(b"hmtx"))
+            .or_else(|| font.table(Tag::new(b"HMTX")))
+            .map_or((0, 0), |d| (d.as_ptr().addr(), d.len()));
+        let hvar_key = font
+            .table(Tag::new(b"HVAR"))
+            .or_else(|| font.table(Tag::new(b"gvar")))
+            .map_or((0, 0), |d| (d.as_ptr().addr(), d.len()));
+        let units_per_em = font.hb_units_per_em();
+        let num_glyphs = font.num_glyphs();
+        let coords = instance.location().coords_normalized();
+        if self.hmtx_key != hmtx_key
+            || self.hvar_key != hvar_key
+            || self.units_per_em != units_per_em
+            || self.num_glyphs != num_glyphs
+            || self.coords.as_slice() != coords
+        {
+            self.hmtx_key = hmtx_key;
+            self.hvar_key = hvar_key;
+            self.units_per_em = units_per_em;
+            self.num_glyphs = num_glyphs;
+            self.coords.clear();
+            self.coords.extend_from_slice(coords);
+            self.slots.fill(u64::MAX);
+        }
+    }
+
+    #[inline]
+    pub(crate) fn advance(&mut self, instance: &Instance<'_, '_, '_, '_>, glyph: u32) -> u32 {
+        if glyph == u32::MAX {
+            return instance.advance_with_scratch(GlyphId(glyph), &mut self.scratch);
+        }
+        let idx = usize::try_from(glyph & 127).unwrap_or(0);
+        let cached = self.slots.get(idx).copied().unwrap_or(u64::MAX);
+        if u32::try_from(cached >> 32).unwrap_or(u32::MAX) == glyph {
+            return u32::try_from(cached & u64::from(u32::MAX)).unwrap_or(0);
+        }
+        let adv = instance.advance_with_scratch(GlyphId(glyph), &mut self.scratch);
+        if let Some(slot) = self.slots.get_mut(idx) {
+            *slot = (u64::from(glyph) << 32) | u64::from(adv);
+        }
+        adv
+    }
+}
+
 /// The working buffer (`hb_buffer_t`).
 #[derive(Clone, Debug)]
 pub(crate) struct Buffer {
@@ -478,12 +1848,15 @@ pub(crate) struct Buffer {
     pub(crate) len: usize,
     pub(crate) out_len: usize,
 
-    pub(crate) info: Items<Info>,
-    /// The output array while it is separate from `info`.
-    pub(crate) out: Items<Info>,
+    pub(crate) soa: SoaColumns,
+    /// The output columns while separate from `soa`.
+    pub(crate) out_soa: SoaColumns,
     pub(crate) pos: Items<Pos>,
     pub(crate) recycled_infos: Vec<GlyphInfo>,
     pub(crate) recycled_positions: Vec<GlyphPosition>,
+    pub(crate) lazy_cache: Option<Box<LazyLayoutCache>>,
+    pub(crate) recycled_advance_cache: Option<Box<RecycledAdvanceCache>>,
+    pub(crate) shape_count: u32,
 
     /// Pre-context (outward, index 0 nearest) and post-context.
     pub(crate) context: [[u32; CONTEXT_LENGTH]; 2],
@@ -523,11 +1896,14 @@ impl Buffer {
             idx: 0,
             len: 0,
             out_len: 0,
-            info: Items::new(),
-            out: Items::new(),
+            soa: SoaColumns::new(),
+            out_soa: SoaColumns::new(),
             pos: Items::new(),
             recycled_infos: Vec::new(),
             recycled_positions: Vec::new(),
+            lazy_cache: None,
+            recycled_advance_cache: None,
+            shape_count: 0,
             context: [[0; CONTEXT_LENGTH]; 2],
             context_len: [0; 2],
             serial: 0,
@@ -538,7 +1914,7 @@ impl Buffer {
         }
     }
 
-    /// `hb_buffer_t::clear`: the contents go, the settings stay.
+    /// `hb_buffer_t::clear`: the contents go, the settings and caches stay.
     pub(crate) fn clear(&mut self) {
         self.direction = Direction::Ltr;
         self.script = None;
@@ -549,8 +1925,8 @@ impl Buffer {
         self.idx = 0;
         self.len = 0;
         self.out_len = 0;
-        self.info.v.clear();
-        self.out.v.clear();
+        self.soa.clear();
+        self.out_soa.clear();
         self.pos.v.clear();
         self.recycled_infos.clear();
         self.recycled_positions.clear();
@@ -561,64 +1937,64 @@ impl Buffer {
         self.scratch_flags = 0;
     }
 
-    /// The items `0..len`.
-    pub(crate) fn infos(&self) -> &[Info] {
-        self.info.range(0, self.len)
-    }
-    /// The items `0..len`.
-    pub(crate) fn infos_mut(&mut self) -> &mut [Info] {
-        self.info.range_mut(0, self.len)
-    }
-    /// The items and positions `0..len`.
-    pub(crate) fn infos_and_pos_mut(&mut self) -> (&mut [Info], &mut [Pos]) {
-        let len = self.len;
-        (self.info.range_mut(0, len), self.pos.range_mut(0, len))
-    }
-    /// The positions `0..len`.
-    pub(crate) fn positions_mut(&mut self) -> &mut [Pos] {
-        let len = self.len;
-        self.pos.range_mut(0, len)
+    #[inline]
+    pub(crate) fn info_at(&self, i: usize) -> Info {
+        self.soa.get_info(i)
     }
 
-    /// The output array.
-    pub(crate) fn out_info(&self) -> &Items<Info> {
-        if self.have_separate_output {
-            &self.out
-        } else {
-            &self.info
-        }
+    #[inline]
+    pub(crate) fn set_info_at(&mut self, i: usize, info: Info) {
+        self.soa.set_info(i, info);
     }
-    /// The output array.
-    pub(crate) fn out_info_mut(&mut self) -> &mut Items<Info> {
+
+    #[inline]
+    pub(crate) fn out_soa(&self) -> &SoaColumns {
         if self.have_separate_output {
-            &mut self.out
+            &self.out_soa
         } else {
-            &mut self.info
+            &self.soa
         }
     }
 
-    /// The current item (`cur`).
-    pub(crate) fn cur(&self, i: usize) -> &Info {
-        &self.info[self.idx.wrapping_add(i)]
+    #[inline]
+    pub(crate) fn out_soa_mut(&mut self) -> &mut SoaColumns {
+        if self.have_separate_output {
+            &mut self.out_soa
+        } else {
+            &mut self.soa
+        }
     }
-    /// The current item (`cur`).
-    pub(crate) fn cur_mut(&mut self, i: usize) -> &mut Info {
-        let at = self.idx.wrapping_add(i);
-        &mut self.info[at]
+
+    #[inline]
+    pub(crate) fn out_info_at(&self, i: usize) -> Info {
+        self.out_soa().get_info(i)
     }
-    /// The current position (`cur_pos`).
+
+    #[inline]
+    pub(crate) fn set_out_info_at(&mut self, i: usize, info: Info) {
+        self.out_soa_mut().set_info(i, info);
+    }
+
+    #[inline]
+    pub(crate) fn cur_info(&self, i: usize) -> Info {
+        self.soa.get_info(self.idx.wrapping_add(i))
+    }
+
+    #[inline]
     pub(crate) fn cur_pos_mut(&mut self) -> &mut Pos {
         let at = self.idx;
         &mut self.pos[at]
     }
-    /// The last output item (`prev`).
-    pub(crate) fn prev(&self) -> &Info {
-        &self.out_info()[self.out_len.wrapping_sub(1)]
+
+    #[inline]
+    pub(crate) fn prev_info(&self) -> Info {
+        self.out_soa().get_info(self.out_len.wrapping_sub(1))
     }
-    /// The last output item (`prev`).
-    pub(crate) fn prev_mut(&mut self) -> &mut Info {
-        let at = self.out_len.wrapping_sub(1);
-        &mut self.out_info_mut()[at]
+
+    /// The positions `0..len`.
+    pub(crate) fn positions_mut(&mut self) -> &mut [Pos] {
+        let len = self.len;
+        self.pos.range_mut(0, len)
     }
 
     /// `backtrack_len`.
@@ -659,11 +2035,8 @@ impl Buffer {
             return;
         }
         let at = self.len;
-        self.info[at] = Info {
-            codepoint,
-            cluster,
-            ..Info::default()
-        };
+        self.soa.set_codepoint_at(at, codepoint);
+        self.soa.set_cluster_val_at(at, cluster);
         self.len = at.wrapping_add(1);
     }
 
@@ -673,7 +2046,7 @@ impl Buffer {
             return;
         }
         let at = self.len;
-        self.info[at] = info;
+        self.soa.set_info(at, info);
         self.len = at.wrapping_add(1);
     }
 
@@ -738,7 +2111,7 @@ impl Buffer {
     /// `ensure`: room for `size` items.
     #[must_use]
     pub(crate) fn ensure(&mut self, size: usize) -> bool {
-        if size == 0 || size < self.info.len() {
+        if size == 0 || size < self.soa.len() {
             return true;
         }
         self.enlarge(size)
@@ -755,14 +2128,14 @@ impl Buffer {
         if !self.successful {
             return false;
         }
-        let mut allocated = self.info.len();
+        let mut allocated = self.soa.len();
         while size >= allocated {
             allocated = allocated.saturating_add((allocated >> 1).saturating_add(32));
         }
-        self.info.v.resize(allocated, Info::default());
+        self.soa.resize(allocated);
         self.pos.v.resize(allocated, Pos::default());
         if self.have_separate_output {
-            self.out.v.resize(allocated, Info::default());
+            self.out_soa.resize(allocated);
         }
         true
     }
@@ -777,12 +2150,11 @@ impl Buffer {
             && self.out_len.wrapping_add(num_out) > self.idx.wrapping_add(num_in)
         {
             self.have_separate_output = true;
-            let n = self.info.len();
-            self.out.v.clear();
-            self.out.v.resize(n, Info::default());
+            let n = self.soa.len();
+            self.out_soa.clear();
+            self.out_soa.resize(n);
             let out_len = self.out_len;
-            let (src, dst) = (self.info.range(0, out_len), self.out.range_mut(0, out_len));
-            dst.copy_from_slice(src.get(..dst.len()).unwrap_or_default());
+            self.out_soa.copy_from(&self.soa, 0, 0, out_len);
         }
         true
     }
@@ -800,13 +2172,11 @@ impl Buffer {
         }
         let (idx, len) = (self.idx, self.len);
         let end = len.wrapping_add(count);
-        if idx <= len && end <= self.info.v.len() {
-            self.info.v.copy_within(idx..len, idx.wrapping_add(count));
+        if idx <= len && end <= self.soa.len() {
+            self.soa.copy_within(idx, len, idx.wrapping_add(count));
         }
         if idx.wrapping_add(count) > len {
-            for item in self.info.range_mut(len, idx.wrapping_add(count)) {
-                *item = Info::default();
-            }
+            self.soa.clear_range(len, idx.wrapping_add(count));
         }
         self.len = end;
         self.idx = idx.wrapping_add(count);
@@ -845,7 +2215,7 @@ impl Buffer {
         let ok = self.successful && self.next_glyphs(self.len.wrapping_sub(self.idx));
         if ok {
             if self.have_separate_output {
-                core::mem::swap(&mut self.info, &mut self.out);
+                core::mem::swap(&mut self.soa, &mut self.out_soa);
             }
             self.len = self.out_len;
         }
@@ -863,9 +2233,13 @@ impl Buffer {
                 if !self.ensure(self.out_len.wrapping_add(1)) {
                     return false;
                 }
-                let item = self.info[self.idx];
-                let at = self.out_len;
-                self.out_info_mut()[at] = item;
+                let src = self.idx;
+                let dst = self.out_len;
+                if self.have_separate_output {
+                    self.out_soa.copy_from(&self.soa, src, dst, 1);
+                } else {
+                    self.soa.copy_item(dst, src);
+                }
             }
             self.out_len = self.out_len.wrapping_add(1);
         }
@@ -888,39 +2262,21 @@ impl Buffer {
         true
     }
 
-    /// Copies `info[src..src + n]` to `out_info[dst..dst + n]` (memmove).
+    /// Copies `soa[src..src + n]` to `out_soa[dst..dst + n]` (memmove).
     fn copy_to_out(&mut self, src: usize, dst: usize, n: usize) {
         if self.have_separate_output {
-            let from = self.info.range(src, src.wrapping_add(n));
-            let to = self.out.range_mut(dst, dst.wrapping_add(n));
-            let k = from.len().min(to.len());
-            if let (Some(t), Some(f)) = (to.get_mut(..k), from.get(..k)) {
-                t.copy_from_slice(f);
-            }
+            self.out_soa.copy_from(&self.soa, src, dst, n);
         } else {
-            let len = self.info.v.len();
-            let end = src.wrapping_add(n).min(len);
-            if src < end && dst.wrapping_add(end.wrapping_sub(src)) <= len {
-                self.info.v.copy_within(src..end, dst);
-            }
+            self.soa.copy_within(src, src.saturating_add(n), dst);
         }
     }
 
-    /// Copies `out_info[src..src + n]` to `info[dst..dst + n]` (memmove).
+    /// Copies `out_soa[src..src + n]` to `soa[dst..dst + n]` (memmove).
     fn copy_from_out(&mut self, src: usize, dst: usize, n: usize) {
         if self.have_separate_output {
-            let from = self.out.range(src, src.wrapping_add(n));
-            let to = self.info.range_mut(dst, dst.wrapping_add(n));
-            let k = from.len().min(to.len());
-            if let (Some(t), Some(f)) = (to.get_mut(..k), from.get(..k)) {
-                t.copy_from_slice(f);
-            }
+            self.soa.copy_from(&self.out_soa, src, dst, n);
         } else {
-            let len = self.info.v.len();
-            let end = src.wrapping_add(n).min(len);
-            if src < end && dst.wrapping_add(end.wrapping_sub(src)) <= len {
-                self.info.v.copy_within(src..end, dst);
-            }
+            self.soa.copy_within(src, src.saturating_add(n), dst);
         }
     }
 
@@ -936,15 +2292,15 @@ impl Buffer {
         }
         self.merge_clusters(self.idx, self.idx.wrapping_add(num_in));
         let orig = if self.idx < self.len {
-            *self.cur(0)
+            self.cur_info(0)
         } else {
-            *self.prev()
+            self.prev_info()
         };
         let out_len = self.out_len;
         for (k, &g) in glyphs.iter().take(num_out).enumerate() {
-            let item = &mut self.out_info_mut()[out_len.wrapping_add(k)];
-            *item = orig;
+            let mut item = orig;
             item.codepoint = g;
+            self.out_soa_mut().set_info(out_len.wrapping_add(k), item);
         }
         self.idx = self.idx.wrapping_add(num_in);
         self.out_len = out_len.wrapping_add(num_out);
@@ -967,14 +2323,14 @@ impl Buffer {
             return false;
         }
         let at = self.out_len;
-        self.out_info_mut()[at] = info;
+        self.out_soa_mut().set_info(at, info);
         self.out_len = at.wrapping_add(1);
         true
     }
 
     /// `copy_glyph`.
     pub(crate) fn copy_glyph(&mut self) -> bool {
-        let item = *self.cur(0);
+        let item = self.cur_info(0);
         self.output_info(item)
     }
 
@@ -1045,9 +2401,18 @@ impl Buffer {
             self.successful = false;
         }
         let global = start == 0 && end == u32::MAX;
-        for info in self.infos_mut() {
-            if global || (start <= info.cluster && info.cluster < end) {
-                info.mask = (info.mask & not_mask) | value;
+        let len = self.len;
+        if global {
+            for m in self.soa.masks.get_mut(..len).unwrap_or_default() {
+                *m = (*m & not_mask) | value;
+            }
+        } else if let (Some(masks), Some(clusters)) =
+            (self.soa.masks.get_mut(..len), self.soa.clusters.get(..len))
+        {
+            for (m, &c) in masks.iter_mut().zip(clusters) {
+                if start <= c && c < end {
+                    *m = (*m & not_mask) | value;
+                }
             }
         }
     }
@@ -1055,23 +2420,23 @@ impl Buffer {
     /// `update_digest`.
     pub(crate) fn update_digest(&mut self) {
         let mut d = Digest::default();
-        for info in self.infos() {
-            d.add(info.codepoint);
+        for &cp in self.soa.codepoints.get(..self.len).unwrap_or_default() {
+            d.add(cp);
         }
         self.digest = d;
     }
 
     /// `clear_glyph_flags`.
     pub(crate) fn clear_glyph_flags(&mut self) {
-        for info in self.infos_mut() {
-            info.mask &= !GlyphFlags::DEFINED.0;
+        for m in self.soa.masks.get_mut(..self.len).unwrap_or_default() {
+            *m &= !GlyphFlags::DEFINED.0;
         }
     }
 
     /// `add_masks`.
     pub(crate) fn add_masks(&mut self, mask: Mask) {
-        for info in self.infos_mut() {
-            info.mask |= mask;
+        for m in self.soa.masks.get_mut(..self.len).unwrap_or_default() {
+            *m |= mask;
         }
     }
 
@@ -1108,31 +2473,63 @@ impl Buffer {
     }
 
     fn merge_clusters_impl(&mut self, mut start: usize, mut end: usize) {
-        let mut cluster = self.info[start].cluster;
-        for i in start.wrapping_add(1)..end {
-            cluster = cluster.min(self.info[i].cluster);
+        let mut cluster = self.soa.clusters.get(start).copied().unwrap_or(0);
+        for &c in self
+            .soa
+            .clusters
+            .get(start.wrapping_add(1)..end)
+            .unwrap_or(&[])
+        {
+            cluster = cluster.min(c);
         }
         if self.successful {
-            if cluster != self.info[end.wrapping_sub(1)].cluster {
+            if cluster
+                != self
+                    .soa
+                    .clusters
+                    .get(end.wrapping_sub(1))
+                    .copied()
+                    .unwrap_or(0)
+            {
                 while end < self.len
-                    && self.info[end.wrapping_sub(1)].cluster == self.info[end].cluster
+                    && self
+                        .soa
+                        .clusters
+                        .get(end.wrapping_sub(1))
+                        .copied()
+                        .unwrap_or(0)
+                        == self.soa.clusters.get(end).copied().unwrap_or(0)
                 {
                     end = end.wrapping_add(1);
                 }
             }
-            if cluster != self.info[start].cluster {
+            if cluster != self.soa.clusters.get(start).copied().unwrap_or(0) {
                 while self.idx < start
-                    && self.info[start.wrapping_sub(1)].cluster == self.info[start].cluster
+                    && self
+                        .soa
+                        .clusters
+                        .get(start.wrapping_sub(1))
+                        .copied()
+                        .unwrap_or(0)
+                        == self.soa.clusters.get(start).copied().unwrap_or(0)
                 {
                     start = start.wrapping_sub(1);
                 }
             }
-            if self.idx == start && self.info[start].cluster != cluster {
-                let target = self.info[start].cluster;
+            if self.idx == start && self.soa.clusters.get(start).copied().unwrap_or(0) != cluster {
+                let target = self.soa.clusters.get(start).copied().unwrap_or(0);
                 let mut i = self.out_len;
-                while i > 0 && self.out_info()[i.wrapping_sub(1)].cluster == target {
+                while i > 0
+                    && self
+                        .out_soa()
+                        .clusters
+                        .get(i.wrapping_sub(1))
+                        .copied()
+                        .unwrap_or(0)
+                        == target
+                {
                     let at = i.wrapping_sub(1);
-                    Buffer::set_cluster(&mut self.out_info_mut()[at], cluster, 0);
+                    self.out_soa_mut().set_cluster_at(at, cluster, 0);
                     i = at;
                 }
                 self.charge(self.out_len.wrapping_sub(i));
@@ -1143,7 +2540,7 @@ impl Buffer {
             self.successful = false;
         }
         for i in start..end {
-            Buffer::set_cluster(&mut self.info[i], cluster, 0);
+            self.soa.set_cluster_at(i, cluster, 0);
         }
     }
 
@@ -1170,31 +2567,67 @@ impl Buffer {
     }
 
     fn merge_out_clusters_impl(&mut self, mut start: usize, mut end: usize) {
-        let mut cluster = self.out_info()[start].cluster;
-        for i in start.wrapping_add(1)..end {
-            cluster = cluster.min(self.out_info()[i].cluster);
+        let mut cluster = self.out_soa().clusters.get(start).copied().unwrap_or(0);
+        for &c in self
+            .out_soa()
+            .clusters
+            .get(start.wrapping_add(1)..end)
+            .unwrap_or(&[])
+        {
+            cluster = cluster.min(c);
         }
         if self.successful {
-            if cluster != self.out_info()[start].cluster {
+            if cluster != self.out_soa().clusters.get(start).copied().unwrap_or(0) {
                 while start > 0
-                    && self.out_info()[start.wrapping_sub(1)].cluster
-                        == self.out_info()[start].cluster
+                    && self
+                        .out_soa()
+                        .clusters
+                        .get(start.wrapping_sub(1))
+                        .copied()
+                        .unwrap_or(0)
+                        == self.out_soa().clusters.get(start).copied().unwrap_or(0)
                 {
                     start = start.wrapping_sub(1);
                 }
             }
-            if cluster != self.out_info()[end.wrapping_sub(1)].cluster {
+            if cluster
+                != self
+                    .out_soa()
+                    .clusters
+                    .get(end.wrapping_sub(1))
+                    .copied()
+                    .unwrap_or(0)
+            {
                 while end < self.out_len
-                    && self.out_info()[end.wrapping_sub(1)].cluster == self.out_info()[end].cluster
+                    && self
+                        .out_soa()
+                        .clusters
+                        .get(end.wrapping_sub(1))
+                        .copied()
+                        .unwrap_or(0)
+                        == self.out_soa().clusters.get(end).copied().unwrap_or(0)
                 {
                     end = end.wrapping_add(1);
                 }
             }
-            if end == self.out_len && self.out_info()[end.wrapping_sub(1)].cluster != cluster {
-                let target = self.out_info()[end.wrapping_sub(1)].cluster;
+            if end == self.out_len
+                && self
+                    .out_soa()
+                    .clusters
+                    .get(end.wrapping_sub(1))
+                    .copied()
+                    .unwrap_or(0)
+                    != cluster
+            {
+                let target = self
+                    .out_soa()
+                    .clusters
+                    .get(end.wrapping_sub(1))
+                    .copied()
+                    .unwrap_or(0);
                 let mut i = self.idx;
-                while i < self.len && self.info[i].cluster == target {
-                    Buffer::set_cluster(&mut self.info[i], cluster, 0);
+                while i < self.len && self.soa.clusters.get(i).copied().unwrap_or(0) == target {
+                    self.soa.set_cluster_at(i, cluster, 0);
                     i = i.wrapping_add(1);
                 }
                 self.charge(i.wrapping_sub(self.idx));
@@ -1205,25 +2638,39 @@ impl Buffer {
             self.successful = false;
         }
         for i in start..end {
-            Buffer::set_cluster(&mut self.out_info_mut()[i], cluster, 0);
+            self.out_soa_mut().set_cluster_at(i, cluster, 0);
         }
     }
 
     /// `delete_glyph`.
     pub(crate) fn delete_glyph(&mut self) {
-        let cluster = self.info[self.idx].cluster;
+        let cluster = self.soa.clusters.get(self.idx).copied().unwrap_or(0);
         let survives = (self.idx.wrapping_add(1) < self.len
-            && cluster == self.info[self.idx.wrapping_add(1)].cluster)
-            || (self.out_len > 0 && cluster == self.prev().cluster);
+            && cluster
+                == self
+                    .soa
+                    .clusters
+                    .get(self.idx.wrapping_add(1))
+                    .copied()
+                    .unwrap_or(0))
+            || (self.out_len > 0 && cluster == self.prev_info().cluster);
         if !survives {
             if self.out_len > 0 {
-                if cluster < self.prev().cluster && self.successful {
-                    let mask = self.info[self.idx].mask;
-                    let old = self.prev().cluster;
+                if cluster < self.prev_info().cluster && self.successful {
+                    let mask = self.soa.masks.get(self.idx).copied().unwrap_or(0);
+                    let old = self.prev_info().cluster;
                     let mut i = self.out_len;
-                    while i > 0 && self.out_info()[i.wrapping_sub(1)].cluster == old {
+                    while i > 0
+                        && self
+                            .out_soa()
+                            .clusters
+                            .get(i.wrapping_sub(1))
+                            .copied()
+                            .unwrap_or(0)
+                            == old
+                    {
                         let at = i.wrapping_sub(1);
-                        Buffer::set_cluster(&mut self.out_info_mut()[at], cluster, mask);
+                        self.out_soa_mut().set_cluster_at(at, cluster, mask);
                         i = at;
                     }
                     self.charge(self.out_len.wrapping_sub(i));
@@ -1240,22 +2687,29 @@ impl Buffer {
 
     /// `delete_glyphs_inplace`.
     pub(crate) fn delete_glyphs_inplace(&mut self, filter: impl Fn(&Info) -> bool) {
+        self.delete_glyphs_inplace_soa(|soa, i| filter(&soa.get_info(i)));
+    }
+
+    pub(crate) fn delete_glyphs_inplace_soa(
+        &mut self,
+        filter: impl Fn(&SoaColumns, usize) -> bool,
+    ) {
         let mut j = 0usize;
         let count = self.len;
         for i in 0..count {
-            if filter(&self.info[i]) {
-                let cluster = self.info[i].cluster;
-                if i.wrapping_add(1) < count && cluster == self.info[i.wrapping_add(1)].cluster {
+            if filter(&self.soa, i) {
+                let cluster = self.soa.cluster_at(i);
+                if i.wrapping_add(1) < count && cluster == self.soa.cluster_at(i.wrapping_add(1)) {
                     continue;
                 }
                 if j > 0 {
-                    if cluster < self.info[j.wrapping_sub(1)].cluster && self.successful {
-                        let mask = self.info[i].mask;
-                        let old = self.info[j.wrapping_sub(1)].cluster;
+                    if cluster < self.soa.cluster_at(j.wrapping_sub(1)) && self.successful {
+                        let mask = self.soa.mask_at(i);
+                        let old = self.soa.cluster_at(j.wrapping_sub(1));
                         let mut k = j;
-                        while k > 0 && self.info[k.wrapping_sub(1)].cluster == old {
+                        while k > 0 && self.soa.cluster_at(k.wrapping_sub(1)) == old {
                             let at = k.wrapping_sub(1);
-                            Buffer::set_cluster(&mut self.info[at], cluster, mask);
+                            self.soa.set_cluster_at(at, cluster, mask);
                             k = at;
                         }
                         self.charge(j.wrapping_sub(k));
@@ -1271,8 +2725,12 @@ impl Buffer {
                 continue;
             }
             if j != i {
-                self.info[j] = self.info[i];
-                self.pos[j] = self.pos[i];
+                self.soa.copy_item(j, i);
+                if let Some(&p) = self.pos.v.get(i)
+                    && let Some(slot) = self.pos.v.get_mut(j)
+                {
+                    *slot = p;
+                }
             }
             j = j.wrapping_add(1);
         }
@@ -1281,7 +2739,7 @@ impl Buffer {
 
     /// `reverse_range`.
     pub(crate) fn reverse_range(&mut self, start: usize, end: usize) {
-        self.info.range_mut(start, end).reverse();
+        self.soa.reverse_range(start, end);
         if self.have_positions {
             self.pos.range_mut(start, end).reverse();
         }
@@ -1293,14 +2751,18 @@ impl Buffer {
     }
 
     /// `reverse_groups`.
-    pub(crate) fn reverse_groups(&mut self, group: impl Fn(&Info, &Info) -> bool, merge: bool) {
+    pub(crate) fn reverse_groups(
+        &mut self,
+        group: impl Fn(&SoaColumns, usize, usize) -> bool,
+        merge: bool,
+    ) {
         if self.len == 0 {
             return;
         }
         let mut start = 0usize;
         let mut i = 1usize;
         while i < self.len {
-            if !group(&self.info[i.wrapping_sub(1)], &self.info[i]) {
+            if !group(&self.soa, i.wrapping_sub(1), i) {
                 if merge {
                     self.merge_clusters(start, i);
                 }
@@ -1318,17 +2780,17 @@ impl Buffer {
 
     /// `reverse_clusters`.
     pub(crate) fn reverse_clusters(&mut self) {
-        self.reverse_groups(|a, b| a.cluster == b.cluster, false);
+        self.reverse_groups(|soa, a, b| soa.cluster_at(a) == soa.cluster_at(b), false);
     }
 
     /// `group_end`.
     pub(crate) fn group_end(
         &self,
         mut start: usize,
-        group: impl Fn(&Info, &Info) -> bool,
+        group: impl Fn(&SoaColumns, usize, usize) -> bool,
     ) -> usize {
         start = start.wrapping_add(1);
-        while start < self.len && group(&self.info[start.wrapping_sub(1)], &self.info[start]) {
+        while start < self.len && group(&self.soa, start.wrapping_sub(1), start) {
             start = start.wrapping_add(1);
         }
         start
@@ -1337,7 +2799,7 @@ impl Buffer {
     /// Visits each group `(start, end)` of `foreach_group` in forward order without allocating.
     pub(crate) fn for_each_group(
         &mut self,
-        group: impl Fn(&Info, &Info) -> bool,
+        group: impl Fn(&SoaColumns, usize, usize) -> bool,
         mut f: impl FnMut(&mut Self, usize, usize),
     ) {
         let mut start = 0usize;
@@ -1350,17 +2812,22 @@ impl Buffer {
 
     /// `sort`: an insertion sort of `start..end` that merges the
     /// clusters it moves items across.
-    pub(crate) fn sort(&mut self, start: usize, end: usize, cmp: impl Fn(&Info, &Info) -> i32) {
+    pub(crate) fn sort(
+        &mut self,
+        start: usize,
+        end: usize,
+        cmp: impl Fn(&SoaColumns, usize, usize) -> i32,
+    ) {
         for i in start.wrapping_add(1)..end {
             let mut j = i;
-            while j > start && cmp(&self.info[j.wrapping_sub(1)], &self.info[i]) > 0 {
+            while j > start && cmp(&self.soa, j.wrapping_sub(1), i) > 0 {
                 j = j.wrapping_sub(1);
             }
             if i == j {
                 continue;
             }
             self.merge_clusters(j, i.wrapping_add(1));
-            self.info.range_mut(j, i.wrapping_add(1)).rotate_right(1);
+            self.soa.rotate_right(j, i.wrapping_add(1), 1);
         }
     }
 
@@ -1384,8 +2851,8 @@ impl Buffer {
         }
         if !from_out_buffer || !self.have_output {
             if !interior {
-                for info in self.info.range_mut(start, end) {
-                    info.mask |= mask;
+                for m in self.soa.masks.get_mut(start..end).unwrap_or_default() {
+                    *m |= mask;
                 }
             } else {
                 let cluster = self.find_min_cluster(false, start, end, u32::MAX);
@@ -1393,12 +2860,14 @@ impl Buffer {
             }
         } else if !interior {
             let out_len = self.out_len;
-            for info in self.out_info_mut().range_mut(start, out_len) {
-                info.mask |= mask;
+            let out_masks = &mut self.out_soa_mut().masks;
+            let out_end = out_len.min(out_masks.len());
+            for m in out_masks.get_mut(start..out_end).unwrap_or_default() {
+                *m |= mask;
             }
             let idx = self.idx;
-            for info in self.info.range_mut(idx, end) {
-                info.mask |= mask;
+            for m in self.soa.masks.get_mut(idx..end).unwrap_or_default() {
+                *m |= mask;
             }
         } else {
             let cluster = self.find_min_cluster(false, self.idx, end, u32::MAX);
@@ -1408,30 +2877,33 @@ impl Buffer {
         }
     }
 
-    fn array(&self, out: bool) -> &Items<Info> {
-        if out { self.out_info() } else { &self.info }
+    fn array(&self, out: bool) -> &SoaColumns {
+        if out { self.out_soa() } else { &self.soa }
     }
-    fn array_mut(&mut self, out: bool) -> &mut Items<Info> {
+    fn array_mut(&mut self, out: bool) -> &mut SoaColumns {
         if out {
-            self.out_info_mut()
+            self.out_soa_mut()
         } else {
-            &mut self.info
+            &mut self.soa
         }
     }
 
     /// `_infos_find_min_cluster`.
     fn find_min_cluster(&self, out: bool, start: usize, end: usize, cluster: u32) -> u32 {
+        let a = self.array(out);
+        let end = end.min(a.len());
         if start >= end {
             return cluster;
         }
-        let a = self.array(out);
         if self.cluster_level == ClusterLevel::Characters {
             return a
-                .range(start, end)
+                .clusters
+                .get(start..end)
+                .unwrap_or_default()
                 .iter()
-                .fold(cluster, |c, i| c.min(i.cluster));
+                .fold(cluster, |c, &x| c.min(x));
         }
-        cluster.min(a[start].cluster.min(a[end.wrapping_sub(1)].cluster))
+        cluster.min(a.cluster_at(start).min(a.cluster_at(end.wrapping_sub(1))))
     }
 
     /// `_infos_set_glyph_flags`.
@@ -1452,26 +2924,34 @@ impl Buffer {
         }
         let level = self.cluster_level;
         let a = self.array_mut(out);
-        let first = a[start].cluster;
-        let last = a[end.wrapping_sub(1)].cluster;
+        let end = end.min(a.len());
+        if start >= end {
+            return;
+        }
+        let first = a.cluster_at(start);
+        let last = a.cluster_at(end.wrapping_sub(1));
         if level == ClusterLevel::Characters || (cluster != first && cluster != last) {
-            for info in a.range_mut(start, end) {
-                if cluster != info.cluster {
-                    info.mask |= mask;
+            if let (Some(masks), Some(clusters)) =
+                (a.masks.get_mut(start..end), a.clusters.get(start..end))
+            {
+                for (m, &c) in masks.iter_mut().zip(clusters) {
+                    if cluster != c {
+                        *m |= mask;
+                    }
                 }
             }
             return;
         }
         if cluster == first {
             let mut i = end;
-            while start < i && a[i.wrapping_sub(1)].cluster != first {
-                a[i.wrapping_sub(1)].mask |= mask;
+            while start < i && a.cluster_at(i.wrapping_sub(1)) != first {
+                a.or_mask_at(i.wrapping_sub(1), mask);
                 i = i.wrapping_sub(1);
             }
         } else {
             let mut i = start;
-            while i < end && a[i].cluster != last {
-                a[i].mask |= mask;
+            while i < end && a.cluster_at(i) != last {
+                a.or_mask_at(i, mask);
                 i = i.wrapping_add(1);
             }
         }
@@ -1567,9 +3047,9 @@ impl Buffer {
     /// `_hb_next_syllable`.
     pub(crate) fn next_syllable(&self, start: usize) -> usize {
         let count = start.wrapping_add(self.len.saturating_sub(start).min(MAX_SYLLABLE_LENGTH));
-        let syllable = self.info[start].syllable;
+        let syllable = self.soa.syllables.get(start).copied().unwrap_or(0);
         let mut i = start.wrapping_add(1);
-        while i < count && self.info[i].syllable == syllable {
+        while i < count && self.soa.syllables.get(i).copied().unwrap_or(0) == syllable {
             i = i.wrapping_add(1);
         }
         i
@@ -1641,11 +3121,23 @@ impl UnicodeBuffer {
     }
     /// The code points.
     pub fn codepoints(&self) -> impl ExactSizeIterator<Item = u32> + '_ {
-        self.buf.infos().iter().map(|i| i.codepoint)
+        self.buf
+            .soa
+            .codepoints
+            .get(..self.buf.len)
+            .unwrap_or_default()
+            .iter()
+            .copied()
     }
     /// The cluster values.
     pub fn clusters(&self) -> impl ExactSizeIterator<Item = u32> + '_ {
-        self.buf.infos().iter().map(|i| i.cluster)
+        self.buf
+            .soa
+            .clusters
+            .get(..self.buf.len)
+            .unwrap_or_default()
+            .iter()
+            .copied()
     }
     /// The pre-context, nearest character first.
     pub fn pre_context(&self) -> &[u32] {
@@ -1680,8 +3172,13 @@ impl UnicodeBuffer {
             return;
         }
         let orig_len = self.buf.len;
-        for i in src.infos().get(start..end).unwrap_or_default() {
-            self.buf.add(i.codepoint, i.cluster);
+        if let (Some(cps), Some(cls)) = (
+            src.soa.codepoints.get(start..end),
+            src.soa.clusters.get(start..end),
+        ) {
+            for (&cp, &cl) in cps.iter().zip(cls) {
+                self.buf.add(cp, cl);
+            }
         }
         let push = |ctx: &mut [u32; CONTEXT_LENGTH], n: &mut usize, u: u32| {
             if let Some(slot) = ctx.get_mut(*n) {
@@ -1689,7 +3186,7 @@ impl UnicodeBuffer {
                 *n = n.wrapping_add(1);
             }
         };
-        let codepoint = |i: usize| src.infos().get(i).map_or(0, |x| x.codepoint);
+        let codepoint = |i: usize| src.soa.codepoints.get(i).copied().unwrap_or(0);
         if orig_len == 0 && start.saturating_add(src.context_len[0]) > 0 {
             let mut n = 0;
             let mut ctx = [0; CONTEXT_LENGTH];
@@ -1717,8 +3214,10 @@ impl UnicodeBuffer {
     /// Sets the cluster value of every character to its index, as
     /// `hb-shape` does without `--utf8-clusters`.
     pub fn number_clusters(&mut self) {
-        for (i, info) in (0u32..).zip(self.buf.infos_mut()) {
-            info.cluster = i;
+        if let Some(cls) = self.buf.soa.clusters.get_mut(..self.buf.len) {
+            for (i, c) in (0u32..).zip(cls) {
+                *c = i;
+            }
         }
     }
 
@@ -2020,5 +3519,74 @@ mod tests {
     fn item_sizes() {
         assert_eq!(core::mem::size_of::<Info>(), 28);
         assert_eq!(core::mem::size_of::<Pos>(), 20);
+    }
+
+    #[test]
+    fn adr0256_i5_soa_buffer_sync_and_separate_output_consistency() {
+        use super::{Buffer, ColdInfo, Info};
+
+        let mut buf = Buffer::new();
+        for (i, cp) in [10u32, 20, 30, 40].iter().enumerate() {
+            let idx_u32 = u32::try_from(i).unwrap_or(0);
+            let mut info = Info {
+                codepoint: *cp,
+                cluster: idx_u32,
+                mask: 0xAA00 | idx_u32,
+                glyph_props: 0x02,
+                unicode_props: 0x03,
+                syllable: u8::try_from(i.wrapping_add(1)).unwrap_or(0),
+                glyph_index: cp.wrapping_add(100),
+                lig_props: 0x12,
+                shaper_category: 3,
+                shaper_position: 4,
+                shaper_aux: 5,
+            };
+            if i == 2 {
+                info.set_lig_props_for_ligature(2, 3);
+            }
+            buf.add_info(info);
+        }
+        buf.clear_output();
+        assert!(buf.next_glyph());
+        // Expand glyph 1 -> 3 glyphs (forces have_separate_output = true).
+        assert!(buf.replace_glyphs(1, 3, &[201, 202, 203]));
+        assert!(buf.have_separate_output);
+        // Move back into out_buffer, then forward again.
+        assert!(buf.move_to(2));
+        assert!(buf.move_to(4));
+        assert!(buf.next_glyph());
+        // Delete last glyph via replace_glyphs(1, 0, &[]) (ligature contraction).
+        assert!(buf.replace_glyphs(1, 0, &[]));
+        assert!(buf.sync());
+
+        assert_eq!(buf.len, 5);
+        assert!(!buf.have_separate_output);
+        // All SoA columns must have identical lengths >= buf.len and consistent values.
+        assert_eq!(
+            buf.soa.codepoints.get(..buf.len),
+            Some([10, 201, 202, 203, 30].as_slice())
+        );
+        assert_eq!(buf.soa.masks.len(), buf.soa.codepoints.len());
+        assert_eq!(buf.soa.glyph_props.len(), buf.soa.codepoints.len());
+        assert_eq!(buf.soa.unicode_props.len(), buf.soa.codepoints.len());
+        assert_eq!(buf.soa.syllables.len(), buf.soa.codepoints.len());
+        assert_eq!(buf.soa.clusters.len(), buf.soa.codepoints.len());
+        assert_eq!(buf.soa.cold.len(), buf.soa.codepoints.len());
+        assert_eq!(buf.soa.syllables.first().copied(), Some(1));
+        assert_eq!(buf.soa.syllables.get(1).copied(), Some(2));
+        assert_eq!(buf.soa.cold.get(1).map(|c| c.shaper_category), Some(3));
+        let _: ColdInfo = buf.soa.cold.first().copied().unwrap_or_default();
+
+        // delete_glyphs_inplace keeps all columns synchronized.
+        buf.delete_glyphs_inplace(|info| info.codepoint == 202);
+        assert_eq!(buf.len, 4);
+        assert_eq!(
+            buf.soa.codepoints.get(..buf.len),
+            Some([10, 201, 203, 30].as_slice())
+        );
+        assert_eq!(
+            buf.soa.clusters.get(..buf.len),
+            Some([0, 1, 1, 2].as_slice())
+        );
     }
 }

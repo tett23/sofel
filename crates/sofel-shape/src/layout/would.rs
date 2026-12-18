@@ -23,7 +23,7 @@ use sofel_font::read::layout::{ChainedSequenceContext, SequenceContext};
 
 use super::Table;
 use super::apply::{MatchFn, RuleMatch};
-use crate::buffer::{Buffer, Info};
+use crate::buffer::Buffer;
 
 /// `hb_would_apply_context_t`: the glyphs, whether context is not
 /// allowed, and the buffer whose work budget (`max_ops`) the walk is
@@ -58,13 +58,12 @@ impl WouldApply<'_, '_> {
     /// not matched.
     fn match_input(&self, count: usize, m: MatchFn<'_>) -> bool {
         count == self.glyphs.len()
-            && self.glyphs.iter().skip(1).enumerate().all(|(i, &g)| {
-                let info = Info {
-                    codepoint: g,
-                    ..Info::default()
-                };
-                m.matches(&info, i)
-            })
+            && self
+                .glyphs
+                .iter()
+                .skip(1)
+                .enumerate()
+                .all(|(i, &g)| m.matches_codepoint(g, i, None, None, None))
     }
 
     /// `chain_context_would_apply_lookup`.
@@ -98,6 +97,9 @@ fn context_would_apply(c: &mut WouldApply<'_, '_>, s: &SequenceContext<'_>) -> b
                 backtrack: *class_def,
                 input: *class_def,
                 lookahead: *class_def,
+                bt_cd_idx: None,
+                in_cd_idx: None,
+                la_cd_idx: None,
             },
         ),
         SequenceContext::Coverages { coverages, .. } => {
@@ -137,6 +139,9 @@ fn chain_context_would_apply(c: &mut WouldApply<'_, '_>, s: &ChainedSequenceCont
                 backtrack: *backtrack_class_def,
                 input: *input_class_def,
                 lookahead: *lookahead_class_def,
+                bt_cd_idx: None,
+                in_cd_idx: None,
+                la_cd_idx: None,
             },
         ),
         ChainedSequenceContext::Coverages {
@@ -227,22 +232,91 @@ pub(crate) fn lookup_would_substitute(
     if index >= gsub.lookup_count() {
         return false;
     }
-    let Some(accel) = gsub.lookup(index) else {
-        return false;
-    };
     let Some(&first) = c.glyphs.first() else {
         return false;
     };
-    if !accel.digest.may_have(first) {
+    if let Some(accel) = gsub.lookup(index) {
+        if !accel.digest.may_have(first) {
+            return false;
+        }
+        if !c.charge_ops(accel.subtables.len().wrapping_add(1)) {
+            return false;
+        }
+        return accel
+            .subtables
+            .iter()
+            .any(|s| subtable_would_apply(c, &s.table));
+    }
+    if let Some(buf) = c.buffer.as_deref_mut()
+        && (buf.lazy_cache.is_some()
+            || buf.shape_count > 0
+            || buf.len > crate::buffer::LAZY_DIGEST_THRESHOLD)
+    {
+        let lc = buf
+            .lazy_cache
+            .get_or_insert_with(|| alloc::boxed::Box::new(crate::buffer::LazyLayoutCache::new()));
+        lc.sync_gsub_only(gsub.raw_key(), gsub.lookup_count());
+        let Some((digest, sub_start, sub_len)) =
+            super::apply::ensure_lazy_gsub_entry_from_table(gsub, lc, index)
+                .map(|e| (e.digest, e.sub_start as usize, e.sub_len as usize))
+        else {
+            return false;
+        };
+        if !digest.may_have(first) {
+            return false;
+        }
+        if !c.charge_ops(sub_len.wrapping_add(1)) {
+            return false;
+        }
+        let raw_bytes = gsub.raw_bytes;
+        let mut raw_lookup_cache = None;
+        for pos in 0..sub_len {
+            let Some((raw_off, raw_len, effective_type)) = c
+                .buffer
+                .as_deref()
+                .and_then(|b| b.lazy_cache.as_deref())
+                .and_then(|lc| lc.subtables.get(sub_start.wrapping_add(pos)))
+                .map(|sc| (sc.raw_off, sc.raw_len, sc.effective_type))
+            else {
+                break;
+            };
+            let table = if raw_len != 0
+                && let Some(base) = raw_bytes
+                && let Some(slice) =
+                    base.get((raw_off as usize)..(raw_off as usize).wrapping_add(raw_len as usize))
+            {
+                sofel_font::read::gsub::parse(effective_type, slice).ok()
+            } else {
+                if raw_lookup_cache.is_none() {
+                    raw_lookup_cache = gsub
+                        .raw_lookup(index)
+                        .filter(|l| l.extension_types_agree(sofel_font::read::gsub::EXTENSION));
+                }
+                raw_lookup_cache
+                    .as_ref()
+                    .and_then(|l| super::apply::nth_valid_gsub(l, pos))
+            };
+            if let Some(s) = table
+                && subtable_would_apply(c, &s)
+            {
+                return true;
+            }
+        }
         return false;
     }
-    if !c.charge_ops(accel.subtables.len().wrapping_add(1)) {
+    let Some(lookup) = gsub
+        .raw_lookup(index)
+        .filter(|l| l.extension_types_agree(sofel_font::read::gsub::EXTENSION))
+    else {
+        return false;
+    };
+    let sub_count = lookup.num_subtables();
+    if !c.charge_ops(sub_count.wrapping_add(1)) {
         return false;
     }
-    accel
-        .subtables
-        .iter()
-        .any(|s| subtable_would_apply(c, &s.table))
+    (0..sub_count)
+        .filter_map(|i| sofel_font::read::gsub::subtable(&lookup, i).ok())
+        .any(|s| subtable_would_apply(c, &s))
 }
 
 #[cfg(test)]
@@ -260,7 +334,7 @@ mod tests {
 
     use super::{WouldApply, lookup_would_substitute};
     use crate::buffer::Buffer;
-    use crate::layout::{Table, subst_coverage};
+    use crate::layout::{Table, compute_subst_digest_second, subst_coverage};
     use crate::shapers::arabic_fallback::{ligature_subtable, single_subtable};
 
     fn be(v: &[u16]) -> Vec<u8> {
@@ -312,6 +386,7 @@ mod tests {
             gsub_view::EXTENSION,
             |l, i| gsub_view::subtable(l, i).ok().map(|table| (table, ())),
             subst_coverage,
+            compute_subst_digest_second,
             Some(gsub_view::REVERSE_CHAIN_SINGLE),
         );
         let mut c = WouldApply {
@@ -355,6 +430,7 @@ mod tests {
             gsub_view::EXTENSION,
             |l, i| gsub_view::subtable(l, i).ok().map(|table| (table, ())),
             subst_coverage,
+            compute_subst_digest_second,
             Some(gsub_view::REVERSE_CHAIN_SINGLE),
         );
         let mut b = Buffer::new();

@@ -295,18 +295,16 @@ pub(crate) fn apply_pairs(
     let horizontal = buf.direction.is_horizontal();
     let mut prior = None;
     for j in 0..buf.len {
-        let Some(info) = buf.infos().get(j) else {
-            break;
-        };
-        if info.is_mark() {
+        if buf.soa.is_mark_at(j) {
             continue;
         }
-        if info.mask & mask == 0 {
+        if buf.soa.mask_at(j) & mask == 0 {
             prior = None;
             continue;
         }
+        let cp = buf.soa.codepoint_at(j);
         if let Some((i, left)) = prior {
-            let v = value(left, info.codepoint);
+            let v = value(left, cp);
             if v != 0 {
                 if let Some(p) = buf.positions_mut().get_mut(i) {
                     let p: &mut crate::buffer::Pos = p;
@@ -338,7 +336,7 @@ pub(crate) fn apply_pairs(
                 buf.unsafe_to_break(i, j.saturating_add(1));
             }
         }
-        prior = buf.infos().get(j).map(|info| (j, info.codepoint));
+        prior = Some((j, cp));
     }
 }
 pub(crate) fn apply(tables: &[Subtable<'_>], buf: &mut Buffer, scale: &HbScale, mask: Mask) {
@@ -353,9 +351,12 @@ pub(crate) fn apply(tables: &[Subtable<'_>], buf: &mut Buffer, scale: &HbScale, 
         | Kern::LegacyHistory(machine, _, _)
         | Kern::Attachment(machine, _, _, _) = &t.action
             && !buf
-                .infos()
+                .soa
+                .codepoints
+                .get(..buf.len)
+                .unwrap_or_default()
                 .iter()
-                .any(|info| machine.can_start(info.codepoint))
+                .any(|&cp| machine.can_start(cp))
         {
             continue;
         }
@@ -405,7 +406,12 @@ pub(crate) fn apply(tables: &[Subtable<'_>], buf: &mut Buffer, scale: &HbScale, 
                         2 => point(actions, n * 8).zip(point(actions, (n * 8).saturating_add(4))),
                         1 => {
                             let anchor = |slot: usize, offset| {
-                                let glyph = b.infos().get(slot)?.codepoint;
+                                let glyph = *b
+                                    .soa
+                                    .codepoints
+                                    .get(..b.len)
+                                    .unwrap_or_default()
+                                    .get(slot)?;
                                 let i = be::u16_at(actions, offset)?;
                                 Some(
                                     anchors
@@ -559,7 +565,13 @@ fn history(
 
 fn apply_delta(b: &mut Buffer, at: usize, v: i16, scale: &HbScale, mask: Mask, cross: bool) {
     let horizontal = b.direction.is_horizontal();
-    let enabled = b.infos().get(at).is_some_and(|g| g.mask & mask != 0);
+    let enabled = b
+        .soa
+        .masks
+        .get(..b.len)
+        .unwrap_or_default()
+        .get(at)
+        .is_some_and(|&m| m & mask != 0);
     if let Some(p) = b.positions_mut().get_mut(at) {
         let delta = i32::from(v);
         if cross {
@@ -646,7 +658,14 @@ fn walk(
     let mut state = usize::from(machine.start_state());
     let mut idx = 0usize;
     while idx <= b.len && b.successful {
-        let class = machine.class(b.infos().get(idx));
+        let class = machine.class(
+            b.soa
+                .codepoints
+                .get(..b.len)
+                .unwrap_or_default()
+                .get(idx)
+                .copied(),
+        );
         let Some(e) = machine.entry(state, class) else {
             break;
         };

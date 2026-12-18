@@ -5,10 +5,11 @@
 //! Ported from HarfBuzz 15.1.0 `src/hb-ot-shape-normalize.cc`, and
 //! HarfRust 0.15.0 `src/normalize.rs`, MIT; see THIRD_PARTY_NOTICES.md.
 
-use crate::buffer::{Buffer, Info, scratch, uprops};
+use crate::buffer::{ASCII_CMAP_MISS, Buffer, Info, LazyLayoutCache, SoaColumns, scratch, uprops};
 use crate::font::ShapeFont;
 use crate::plan::{NormalizationMode, ShapePlan};
 use crate::unicode;
+use alloc::boxed::Box;
 
 /// `HB_OT_SHAPE_MAX_COMBINING_MARKS`.
 const MAX_COMBINING_MARKS: usize = 32;
@@ -30,8 +31,8 @@ fn use_nominal_glyph_cache(buffer: &Buffer, has_subfont: bool) -> bool {
 fn nominal_glyph_probe(buffer: &Buffer) -> bool {
     let mut seen = [u32::MAX; NOMINAL_GLYPH_PROBE_SLOTS];
     let mut hits = 0usize;
-    for info in buffer.info.range(0, NOMINAL_GLYPH_PROBE_SLOTS) {
-        let codepoint = info.codepoint;
+    let end = NOMINAL_GLYPH_PROBE_SLOTS.min(buffer.len);
+    for &codepoint in buffer.soa.codepoints.get(..end).unwrap_or_default() {
         if char::from_u32(codepoint).is_none() {
             continue;
         }
@@ -120,6 +121,150 @@ impl NormalizeContext<'_, '_, '_, '_, '_> {
     }
 }
 
+/// `_hb_glyph_info_set_unicode_props` directly on [`SoaColumns`].
+pub(crate) fn set_unicode_props_soa(soa: &mut SoaColumns, i: usize, scratch_flags: &mut u32) {
+    let u = soa.codepoint_at(i);
+    let gc = sofel_unicode::general_category(u);
+    let mut props = u16::from(gc as u8);
+    if u >= 0x80 {
+        if unicode::is_default_ignorable(u) {
+            *scratch_flags |= scratch::HAS_DEFAULT_IGNORABLES;
+            props |= uprops::IGNORABLE;
+            if u == 0x200C {
+                props |= uprops::CF_ZWNJ;
+            } else if u == 0x200D {
+                props |= uprops::CF_ZWJ;
+            } else if matches!(u, 0x180B..=0x180D | 0x180F | 0xE0020..=0xE007F) {
+                props |= uprops::HIDDEN;
+            } else if u == 0x034F {
+                *scratch_flags |= scratch::HAS_CGJ;
+                props |= uprops::HIDDEN;
+            }
+        }
+        if unicode::is_mark_category(gc) {
+            *scratch_flags |= scratch::HAS_CONTINUATIONS;
+            props |= uprops::CONTINUATION;
+            props |= u16::from(unicode::modified_combining_class(u)) << 8;
+        }
+    }
+    soa.set_unicode_props_at(i, props);
+}
+
+/// Fast-path `normalize` for pure-ASCII runs under [`Shaper::Default`].
+#[inline]
+fn map_ascii_miss(
+    soa: &mut SoaColumns,
+    scratch_flags: &mut u32,
+    invisible: u32,
+    not_found: u32,
+    i: usize,
+    cp: u32,
+    space_glyph: Option<u32>,
+) -> u32 {
+    if cp == 0x20 && soa.is_unicode_space_at(i) {
+        let space_type = unicode::space_fallback_type(cp);
+        if space_type != unicode::SpaceFallback::NotSpace {
+            let sg = space_glyph.unwrap_or(invisible);
+            if sg != 0 {
+                soa.set_space_fallback_at(i, space_type);
+                *scratch_flags |= scratch::HAS_SPACE_FALLBACK;
+                return sg;
+            }
+        }
+    }
+    not_found
+}
+
+#[inline]
+fn ascii_cmap_key(font: &ShapeFont<'_, '_, '_, '_>) -> (usize, usize, u32) {
+    font.font
+        .table(sofel_font::read::Tag::new(b"cmap"))
+        .map_or((0, 0, font.font.num_glyphs()), |d| {
+            (d.as_ptr().addr(), d.len(), font.font.num_glyphs())
+        })
+}
+
+pub(crate) fn normalize_ascii_default(buffer: &mut Buffer, font: &ShapeFont<'_, '_, '_, '_>) {
+    let len = buffer.len;
+    if len == 0 {
+        return;
+    }
+    if !font.has_subfont() && (buffer.lazy_cache.is_some() || buffer.shape_count > 0 || len >= 16) {
+        let cmap_key = ascii_cmap_key(font);
+        let lc = buffer
+            .lazy_cache
+            .get_or_insert_with(|| Box::new(LazyLayoutCache::new()));
+        lc.sync_cmap(cmap_key);
+        let ascii_cmap = &mut lc.ascii_cmap;
+        let soa = &mut buffer.soa;
+        let scratch_flags = &mut buffer.scratch_flags;
+        let invisible = buffer.invisible;
+        let not_found = buffer.not_found;
+        for i in 0..len {
+            let cp = soa.codepoint_at(i);
+            let slot = ascii_cmap.get(cp as usize).copied().unwrap_or(u32::MAX);
+            let gid = if slot < ASCII_CMAP_MISS {
+                slot
+            } else if slot == ASCII_CMAP_MISS {
+                map_ascii_miss(soa, scratch_flags, invisible, not_found, i, cp, None)
+            } else if let Some(g) = font.nominal_glyph(cp) {
+                if let Some(entry) = ascii_cmap.get_mut(cp as usize) {
+                    *entry = g;
+                }
+                g
+            } else {
+                if let Some(entry) = ascii_cmap.get_mut(cp as usize) {
+                    *entry = ASCII_CMAP_MISS;
+                }
+                map_ascii_miss(soa, scratch_flags, invisible, not_found, i, cp, None)
+            };
+            soa.set_glyph_index_at(i, gid);
+        }
+    } else if len >= 16 {
+        let mut ascii_cmap = [u32::MAX; 128];
+        let mut cached_space: Option<Option<u32>> = None;
+        let soa = &mut buffer.soa;
+        let scratch_flags = &mut buffer.scratch_flags;
+        let invisible = buffer.invisible;
+        let not_found = buffer.not_found;
+        for i in 0..len {
+            let cp = soa.codepoint_at(i);
+            let slot = ascii_cmap.get(cp as usize).copied().unwrap_or(u32::MAX);
+            let gid = if slot != u32::MAX {
+                slot
+            } else if let Some(g) = font.nominal_glyph(cp) {
+                if let Some(entry) = ascii_cmap.get_mut(cp as usize) {
+                    *entry = g;
+                }
+                g
+            } else {
+                let sg = *cached_space.get_or_insert_with(|| font.nominal_glyph(0x20));
+                map_ascii_miss(soa, scratch_flags, invisible, not_found, i, cp, sg)
+            };
+            soa.set_glyph_index_at(i, gid);
+        }
+    } else {
+        let soa = &mut buffer.soa;
+        let scratch_flags = &mut buffer.scratch_flags;
+        let invisible = buffer.invisible;
+        let not_found = buffer.not_found;
+        for i in 0..len {
+            let cp = soa.codepoint_at(i);
+            let gid = if let Some(g) = font.nominal_glyph(cp) {
+                g
+            } else {
+                let sg = if cp == 0x20 {
+                    None
+                } else {
+                    font.nominal_glyph(0x20)
+                };
+                map_ascii_miss(soa, scratch_flags, invisible, not_found, i, cp, sg)
+            };
+            soa.set_glyph_index_at(i, gid);
+        }
+    }
+}
+
 /// `_hb_glyph_info_set_unicode_props`.
 pub(crate) fn set_unicode_props(info: &mut Info, scratch_flags: &mut u32) {
     let u = info.codepoint;
@@ -151,16 +296,19 @@ pub(crate) fn set_unicode_props(info: &mut Info, scratch_flags: &mut u32) {
 
 /// `output_char`.
 fn output_char(buffer: &mut Buffer, unichar: u32, glyph: u32) {
-    buffer.cur_mut(0).glyph_index = glyph;
+    let idx = buffer.idx;
+    buffer.soa.set_glyph_index_at(idx, glyph);
     let _ = buffer.output_glyph(unichar);
+    let prev_idx = buffer.out_len.wrapping_sub(1);
     let mut flags = buffer.scratch_flags;
-    set_unicode_props(buffer.prev_mut(), &mut flags);
+    set_unicode_props_soa(buffer.out_soa_mut(), prev_idx, &mut flags);
     buffer.scratch_flags = flags;
 }
 
 /// `next_char`.
 fn next_char(buffer: &mut Buffer, glyph: u32) {
-    buffer.cur_mut(0).glyph_index = glyph;
+    let idx = buffer.idx;
+    buffer.soa.set_glyph_index_at(idx, glyph);
     let _ = buffer.next_glyph();
 }
 
@@ -218,7 +366,7 @@ fn decompose_current_character(
     shortest: bool,
     nominal_glyph: &mut impl FnMut(&ShapeFont<'_, '_, '_, '_>, u32) -> Option<u32>,
 ) {
-    let u = buffer.cur(0).codepoint;
+    let u = buffer.soa.codepoint_at(buffer.idx);
     let not_found = buffer.not_found;
     let mut glyph = 0u32;
     if shortest {
@@ -243,12 +391,13 @@ fn decompose_current_character(
             None => glyph = not_found,
         }
     }
-    if buffer.cur(0).is_unicode_space() {
+    if buffer.soa.is_unicode_space_at(buffer.idx) {
         let space_type = unicode::space_fallback_type(u);
         if space_type != unicode::SpaceFallback::NotSpace {
             let space_glyph = nominal_glyph(c.font, 0x20).unwrap_or(buffer.invisible);
             if space_glyph != 0 {
-                buffer.cur_mut(0).set_space_fallback(space_type);
+                let idx = buffer.idx;
+                buffer.soa.set_space_fallback_at(idx, space_type);
                 next_char(buffer, space_glyph);
                 buffer.scratch_flags |= scratch::HAS_SPACE_FALLBACK;
                 return;
@@ -270,8 +419,10 @@ fn set_glyph(
     font: &ShapeFont<'_, '_, '_, '_>,
     nominal_glyph: &mut impl FnMut(&ShapeFont<'_, '_, '_, '_>, u32) -> Option<u32>,
 ) {
-    let u = buffer.cur(0).codepoint;
-    buffer.cur_mut(0).glyph_index = nominal_glyph(font, u).unwrap_or(0);
+    let idx = buffer.idx;
+    let u = buffer.soa.codepoint_at(idx);
+    let glyph = nominal_glyph(font, u).unwrap_or(0);
+    buffer.soa.set_glyph_index_at(idx, glyph);
 }
 
 /// `handle_variation_selector_cluster`.
@@ -283,25 +434,30 @@ fn handle_variation_selector_cluster(
 ) {
     let font = c.font;
     while buffer.idx < end.wrapping_sub(1) && buffer.successful {
-        if unicode::is_variation_selector(buffer.cur(1).codepoint) {
-            let (u, vs) = (buffer.cur(0).codepoint, buffer.cur(1).codepoint);
+        let idx = buffer.idx;
+        if unicode::is_variation_selector(buffer.soa.codepoint_at(idx.wrapping_add(1))) {
+            let (u, vs) = (
+                buffer.soa.codepoint_at(idx),
+                buffer.soa.codepoint_at(idx.wrapping_add(1)),
+            );
             if let Some(g) = font.variation_glyph(u, vs) {
-                buffer.cur_mut(0).glyph_index = g;
+                buffer.soa.set_glyph_index_at(idx, g);
                 let _ = buffer.replace_glyphs(2, 1, &[u]);
             } else {
                 set_glyph(buffer, font, nominal_glyph);
                 let _ = buffer.next_glyph();
                 buffer.scratch_flags |= scratch::HAS_VARIATION_SELECTOR_FALLBACK;
-                buffer.cur_mut(0).set_variation_selector(true);
+                let cur_idx = buffer.idx;
+                buffer.soa.set_variation_selector_at(cur_idx, true);
                 if buffer.not_found_variation_selector.is_some() {
-                    buffer.cur_mut(0).clear_default_ignorable();
+                    buffer.soa.clear_default_ignorable_at(cur_idx);
                 }
                 set_glyph(buffer, font, nominal_glyph);
                 let _ = buffer.next_glyph();
             }
             while buffer.idx < end
                 && buffer.successful
-                && unicode::is_variation_selector(buffer.cur(0).codepoint)
+                && unicode::is_variation_selector(buffer.soa.codepoint_at(buffer.idx))
             {
                 set_glyph(buffer, font, nominal_glyph);
                 let _ = buffer.next_glyph();
@@ -326,7 +482,7 @@ fn decompose_multi_char_cluster(
     nominal_glyph: &mut impl FnMut(&ShapeFont<'_, '_, '_, '_>, u32) -> Option<u32>,
 ) {
     let has_vs =
-        (buffer.idx..end).any(|i| unicode::is_variation_selector(buffer.info[i].codepoint));
+        (buffer.idx..end).any(|i| unicode::is_variation_selector(buffer.soa.codepoint_at(i)));
     if has_vs {
         handle_variation_selector_cluster(c, buffer, end, nominal_glyph);
         return;
@@ -347,6 +503,35 @@ pub(crate) fn normalize(
     }
     if use_nominal_glyph_cache(buffer, font.has_subfont()) {
         normalize_cached(plan, buffer, font);
+    } else if !font.has_subfont()
+        && (buffer.lazy_cache.is_some() || buffer.shape_count > 0 || buffer.len >= 16)
+    {
+        let cmap_key = ascii_cmap_key(font);
+        let lc = buffer
+            .lazy_cache
+            .get_or_insert_with(|| Box::new(LazyLayoutCache::new()));
+        lc.sync_cmap(cmap_key);
+        let mut lc_opt = buffer.lazy_cache.take();
+        normalize_with(plan, buffer, font, |font, cp| {
+            if cp < 0x80
+                && let Some(lc) = lc_opt.as_deref_mut()
+            {
+                let slot = lc.ascii_cmap.get(cp as usize).copied().unwrap_or(u32::MAX);
+                if slot < ASCII_CMAP_MISS {
+                    return Some(slot);
+                }
+                if slot == ASCII_CMAP_MISS {
+                    return None;
+                }
+                let res = font.nominal_glyph(cp);
+                if let Some(entry) = lc.ascii_cmap.get_mut(cp as usize) {
+                    *entry = res.unwrap_or(ASCII_CMAP_MISS);
+                }
+                return res;
+            }
+            font.nominal_glyph(cp)
+        });
+        buffer.lazy_cache = lc_opt;
     } else {
         normalize_with(plan, buffer, font, |font, cp| font.nominal_glyph(cp));
     }
@@ -387,7 +572,7 @@ fn normalize_with(
     buffer.idx = 0;
     loop {
         let mut end = buffer.idx.wrapping_add(1);
-        while end < count && !buffer.info[end].is_unicode_mark() {
+        while end < count && !buffer.soa.is_unicode_mark_at(end) {
             end = end.wrapping_add(1);
         }
         if end < count {
@@ -398,8 +583,8 @@ fn normalize_with(
             let mut done = 0usize;
             let mut i = buffer.idx;
             while i < end {
-                match nominal_glyph(font, buffer.info[i].codepoint) {
-                    Some(g) => buffer.info[i].glyph_index = g,
+                match nominal_glyph(font, buffer.soa.codepoint_at(i)) {
+                    Some(g) => buffer.soa.set_glyph_index_at(i, g),
                     None => break,
                 }
                 done = done.wrapping_add(1);
@@ -417,7 +602,7 @@ fn normalize_with(
         }
         all_simple = false;
         let mut end = buffer.idx.wrapping_add(1);
-        while end < count && buffer.info[end].is_unicode_mark() {
+        while end < count && buffer.soa.is_unicode_mark_at(end) {
             end = end.wrapping_add(1);
         }
         decompose_multi_char_cluster(&c, buffer, end, always_short_circuit, &mut nominal_glyph);
@@ -432,17 +617,20 @@ fn normalize_with(
         let count = buffer.len;
         let mut i = 0usize;
         while i < count {
-            if buffer.info[i].modified_combining_class() == 0 {
+            if buffer.soa.modified_combining_class_at(i) == 0 {
                 i = i.wrapping_add(1);
                 continue;
             }
             let mut end = i.wrapping_add(1);
-            while end < count && buffer.info[end].modified_combining_class() != 0 {
+            while end < count && buffer.soa.modified_combining_class_at(end) != 0 {
                 end = end.wrapping_add(1);
             }
             if end.wrapping_sub(i) <= MAX_COMBINING_MARKS {
-                buffer.sort(i, end, |a, b| {
-                    let (x, y) = (a.modified_combining_class(), b.modified_combining_class());
+                buffer.sort(i, end, |soa, a, b| {
+                    let (x, y) = (
+                        soa.modified_combining_class_at(a),
+                        soa.modified_combining_class_at(b),
+                    );
                     i32::from(x > y).wrapping_sub(i32::from(x < y))
                 });
                 if let Some(f) = funcs.reorder_marks {
@@ -457,12 +645,12 @@ fn normalize_with(
         let count = buffer.len;
         let mut i = 1usize;
         while i.wrapping_add(1) < count {
-            let next_cc = buffer.info[i.wrapping_add(1)].modified_combining_class();
-            if buffer.info[i].codepoint == 0x034F
+            let next_cc = buffer.soa.modified_combining_class_at(i.wrapping_add(1));
+            if buffer.soa.codepoint_at(i) == 0x034F
                 && (next_cc == 0
-                    || buffer.info[i.wrapping_sub(1)].modified_combining_class() <= next_cc)
+                    || buffer.soa.modified_combining_class_at(i.wrapping_sub(1)) <= next_cc)
             {
-                buffer.info[i].unhide();
+                buffer.soa.unhide_at(i);
             }
             i = i.wrapping_add(1);
         }
@@ -482,13 +670,15 @@ fn normalize_with(
         let mut starter = 0usize;
         let _ = buffer.next_glyph();
         while buffer.idx < count {
-            let cur = *buffer.cur(0);
-            if cur.is_unicode_mark() {
-                let prev_cc = buffer.prev().modified_combining_class();
-                let starter_cp = buffer.out_info()[starter].codepoint;
-                if (starter == buffer.out_len.wrapping_sub(1)
-                    || prev_cc < cur.modified_combining_class())
-                    && let Some(composed) = c.compose(starter_cp, cur.codepoint)
+            let idx = buffer.idx;
+            if buffer.soa.is_unicode_mark_at(idx) {
+                let cur_cc = buffer.soa.modified_combining_class_at(idx);
+                let cur_cp = buffer.soa.codepoint_at(idx);
+                let prev_idx = buffer.out_len.wrapping_sub(1);
+                let prev_cc = buffer.out_soa().modified_combining_class_at(prev_idx);
+                let starter_cp = buffer.out_soa().codepoint_at(starter);
+                if (starter == prev_idx || prev_cc < cur_cc)
+                    && let Some(composed) = c.compose(starter_cp, cur_cp)
                     && let Some(glyph) = nominal_glyph(font, composed)
                 {
                     if !buffer.next_glyph() {
@@ -498,10 +688,10 @@ fn normalize_with(
                     buffer.merge_out_clusters(starter, out_len);
                     buffer.out_len = buffer.out_len.wrapping_sub(1);
                     let mut flags = buffer.scratch_flags;
-                    let s = &mut buffer.out_info_mut()[starter];
-                    s.codepoint = composed;
-                    s.glyph_index = glyph;
-                    set_unicode_props(s, &mut flags);
+                    let out_soa = buffer.out_soa_mut();
+                    out_soa.set_codepoint_at(starter, composed);
+                    out_soa.set_glyph_index_at(starter, glyph);
+                    set_unicode_props_soa(out_soa, starter, &mut flags);
                     buffer.scratch_flags = flags;
                     continue;
                 }
@@ -509,8 +699,9 @@ fn normalize_with(
             if !buffer.next_glyph() {
                 break;
             }
-            if buffer.prev().modified_combining_class() == 0 {
-                starter = buffer.out_len.wrapping_sub(1);
+            let prev_idx = buffer.out_len.wrapping_sub(1);
+            if buffer.out_soa().modified_combining_class_at(prev_idx) == 0 {
+                starter = prev_idx;
             }
         }
         buffer.sync();

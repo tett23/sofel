@@ -10,20 +10,158 @@ use sofel_font::{GlyphExtents, var::Instance};
 use sofel_unicode::GeneralCategory;
 
 use crate::buffer::{
-    Buffer, BufferFlags, ClusterLevel, GlyphBuffer, Info, Mask, UnicodeBuffer, gprops, scratch,
+    Buffer, BufferFlags, ClusterLevel, GlyphBuffer, Info, Mask, SoaColumns, UnicodeBuffer, gprops,
+    scratch, uprops,
 };
 use crate::direction::Direction;
 use crate::fallback;
 use crate::font::{ShapeFont, SubFont};
 use crate::glyph::{GlyphFlags, GlyphInfo, GlyphPosition};
-use crate::layout::apply::{ClassCache, apply_map};
+use crate::layout::apply::apply_map;
 use crate::layout::gpos;
 use crate::layout::{GPOS, GSUB};
-use crate::normalize::{normalize, set_unicode_props};
-use crate::plan::{ShapePlan, ZeroWidthMarks};
+use crate::normalize::{
+    normalize, normalize_ascii_default, set_unicode_props, set_unicode_props_soa,
+};
+use crate::plan::{ShapePlan, Shaper, ZeroWidthMarks};
 use crate::props::{ResolvedProperties, script_horizontal_direction};
 use crate::scale::Scale;
 use crate::unicode;
+
+/// GeneralCategory lookup for ASCII `0x00..=0x7F` (identical to `sofel_unicode::general_category`).
+const ASCII_GC: [GeneralCategory; 128] = {
+    use GeneralCategory::*;
+    [
+        Control,
+        Control,
+        Control,
+        Control,
+        Control,
+        Control,
+        Control,
+        Control, // 0x00..=0x07
+        Control,
+        Control,
+        Control,
+        Control,
+        Control,
+        Control,
+        Control,
+        Control, // 0x08..=0x0F
+        Control,
+        Control,
+        Control,
+        Control,
+        Control,
+        Control,
+        Control,
+        Control, // 0x10..=0x17
+        Control,
+        Control,
+        Control,
+        Control,
+        Control,
+        Control,
+        Control,
+        Control, // 0x18..=0x1F
+        SpaceSeparator,
+        OtherPunctuation,
+        OtherPunctuation,
+        OtherPunctuation, // 0x20..=0x23
+        CurrencySymbol,
+        OtherPunctuation,
+        OtherPunctuation,
+        OtherPunctuation, // 0x24..=0x27
+        OpenPunctuation,
+        ClosePunctuation,
+        OtherPunctuation,
+        MathSymbol, // 0x28..=0x2B
+        OtherPunctuation,
+        DashPunctuation,
+        OtherPunctuation,
+        OtherPunctuation, // 0x2C..=0x2F
+        DecimalNumber,
+        DecimalNumber,
+        DecimalNumber,
+        DecimalNumber, // 0x30..=0x33
+        DecimalNumber,
+        DecimalNumber,
+        DecimalNumber,
+        DecimalNumber, // 0x34..=0x37
+        DecimalNumber,
+        DecimalNumber,
+        OtherPunctuation,
+        OtherPunctuation, // 0x38..=0x3B
+        MathSymbol,
+        MathSymbol,
+        MathSymbol,
+        OtherPunctuation, // 0x3C..=0x3F
+        OtherPunctuation,
+        UppercaseLetter,
+        UppercaseLetter,
+        UppercaseLetter, // 0x40..=0x43
+        UppercaseLetter,
+        UppercaseLetter,
+        UppercaseLetter,
+        UppercaseLetter, // 0x44..=0x47
+        UppercaseLetter,
+        UppercaseLetter,
+        UppercaseLetter,
+        UppercaseLetter, // 0x48..=0x4B
+        UppercaseLetter,
+        UppercaseLetter,
+        UppercaseLetter,
+        UppercaseLetter, // 0x4C..=0x4F
+        UppercaseLetter,
+        UppercaseLetter,
+        UppercaseLetter,
+        UppercaseLetter, // 0x50..=0x53
+        UppercaseLetter,
+        UppercaseLetter,
+        UppercaseLetter,
+        UppercaseLetter, // 0x54..=0x57
+        UppercaseLetter,
+        UppercaseLetter,
+        UppercaseLetter,
+        OpenPunctuation, // 0x58..=0x5B
+        OtherPunctuation,
+        ClosePunctuation,
+        ModifierSymbol,
+        ConnectPunctuation, // 0x5C..=0x5F
+        ModifierSymbol,
+        LowercaseLetter,
+        LowercaseLetter,
+        LowercaseLetter, // 0x60..=0x63
+        LowercaseLetter,
+        LowercaseLetter,
+        LowercaseLetter,
+        LowercaseLetter, // 0x64..=0x67
+        LowercaseLetter,
+        LowercaseLetter,
+        LowercaseLetter,
+        LowercaseLetter, // 0x68..=0x6B
+        LowercaseLetter,
+        LowercaseLetter,
+        LowercaseLetter,
+        LowercaseLetter, // 0x6C..=0x6F
+        LowercaseLetter,
+        LowercaseLetter,
+        LowercaseLetter,
+        LowercaseLetter, // 0x70..=0x73
+        LowercaseLetter,
+        LowercaseLetter,
+        LowercaseLetter,
+        LowercaseLetter, // 0x74..=0x77
+        LowercaseLetter,
+        LowercaseLetter,
+        LowercaseLetter,
+        OpenPunctuation, // 0x78..=0x7B
+        MathSymbol,
+        ClosePunctuation,
+        MathSymbol,
+        Control, // 0x7C..=0x7F
+    ]
+};
 
 /// Shapes `buffer` with `font` at `scale` as `plan` says
 /// (`hb_shape_plan_execute` with the `ot` shaper), taking glyph boxes for
@@ -37,7 +175,7 @@ pub fn shape(
     plan: &ShapePlan<'_>,
     buffer: UnicodeBuffer,
 ) -> GlyphBuffer {
-    shape_with_extents(instance, scale, plan, buffer, &|g| instance.glyf_extents(g))
+    shape_core_entry(instance, *scale, plan, buffer, None, None)
 }
 
 /// [`shape`] with glyph boxes in font units from `extents`, for fonts
@@ -50,17 +188,7 @@ pub fn shape_with_extents(
     buffer: UnicodeBuffer,
     extents: &dyn Fn(GlyphId) -> Option<GlyphExtents>,
 ) -> GlyphBuffer {
-    let mut buf = buffer.buf;
-    buf.direction = plan.props.direction;
-    buf.script = plan.props.script;
-    if buf.info.is_empty() || buf.len == 0 {
-        return into_glyph_buffer(buf);
-    }
-    let mut sf = ShapeFont::new(instance, *scale, extents, None);
-    buf.enter();
-    shape_internal(plan, &mut sf, &mut buf);
-    buf.leave();
-    into_glyph_buffer(buf)
+    shape_core_entry(instance, *scale, plan, buffer, Some(extents), None)
 }
 
 /// Shape with a child font's per-query functions and synthetic settings.
@@ -71,18 +199,132 @@ pub fn shape_with_subfont<'f, 'a, 'l, 's>(
     plan: &ShapePlan<'_>,
     buffer: UnicodeBuffer,
 ) -> GlyphBuffer {
+    shape_core_entry(instance, subfont.scale(), plan, buffer, None, Some(subfont))
+}
+
+fn shape_core_entry<'f, 'a, 'l, 's>(
+    instance: Instance<'f, 'a, 'l, 's>,
+    scale: Scale,
+    plan: &ShapePlan<'_>,
+    buffer: UnicodeBuffer,
+    extents: Option<&'f dyn Fn(GlyphId) -> Option<GlyphExtents>>,
+    subfont: Option<&'f SubFont<'f>>,
+) -> GlyphBuffer {
     let mut buf = buffer.buf;
     buf.direction = plan.props.direction;
     buf.script = plan.props.script;
-    if buf.info.is_empty() || buf.len == 0 {
+    if buf.len == 0 {
         return into_glyph_buffer(buf);
     }
-    let extents = |g| instance.glyf_extents(g);
-    let mut sf = ShapeFont::new(instance, subfont.scale(), &extents, Some(subfont));
-    buf.enter();
-    shape_internal(plan, &mut sf, &mut buf);
-    buf.leave();
+    let track_unsafe = buf.flags.contains(BufferFlags::PRODUCE_UNSAFE_TO_CONCAT)
+        || buf
+            .flags
+            .contains(BufferFlags::PRODUCE_SAFE_TO_INSERT_TATWEEL);
+    match (subfont.is_some(), track_unsafe) {
+        (false, false) => shape_core::<false, false>(instance, scale, plan, buf, extents, subfont),
+        (false, true) => shape_core::<false, true>(instance, scale, plan, buf, extents, subfont),
+        (true, false) => shape_core::<true, false>(instance, scale, plan, buf, extents, subfont),
+        (true, true) => shape_core::<true, true>(instance, scale, plan, buf, extents, subfont),
+    }
+}
+
+fn shape_core<'f, 'a, 'l, 's, const HAS_SUBFONT: bool, const TRACK_UNSAFE: bool>(
+    instance: Instance<'f, 'a, 'l, 's>,
+    scale: Scale,
+    plan: &ShapePlan<'_>,
+    mut buf: Buffer,
+    extents: Option<&'f dyn Fn(GlyphId) -> Option<GlyphExtents>>,
+    subfont: Option<&'f SubFont<'f>>,
+) -> GlyphBuffer {
+    let adv_cache = buf.recycled_advance_cache.take();
+    let mut sf = ShapeFont::new(instance, scale, extents, subfont, adv_cache);
+    if !try_shape_ascii_fast::<HAS_SUBFONT>(plan, &mut sf, &mut buf) {
+        buf.enter();
+        shape_internal::<HAS_SUBFONT, TRACK_UNSAFE>(plan, &mut sf, &mut buf);
+        buf.leave();
+    }
+    buf.recycled_advance_cache = sf.take_advance_cache();
+    buf.shape_count = buf.shape_count.saturating_add(1);
     into_glyph_buffer(buf)
+}
+
+fn try_shape_ascii_fast<const HAS_SUBFONT: bool>(
+    plan: &ShapePlan<'_>,
+    sf: &mut ShapeFont<'_, '_, '_, '_>,
+    buf: &mut Buffer,
+) -> bool {
+    if HAS_SUBFONT
+        || !plan.fast_caps.is_default_ltr
+        || !plan.fast_caps.no_gsub_gpos
+        || !plan.fast_caps.no_aat_or_origin
+        || plan.fast_caps.has_range_user_features
+        || plan.has_frac
+        || script_horizontal_direction(plan.props.script) == Some(Direction::Rtl)
+        || sf.has_h_origin()
+    {
+        return false;
+    }
+    let len = buf.len;
+    let Some(cps) = buf.soa.codepoints.get(..len) else {
+        return false;
+    };
+    if !cps.iter().all(|&cp| (0x20..=0x7E).contains(&cp)) {
+        return false;
+    }
+    if len >= 16 {
+        let mut ascii_cmap = [u32::MAX; 128];
+        if let Some(colds) = buf.soa.cold.get_mut(..len) {
+            for (&cp, cold) in cps.iter().zip(colds.iter_mut()) {
+                let slot = ascii_cmap.get(cp as usize).copied().unwrap_or(u32::MAX);
+                let gid = if slot != u32::MAX {
+                    slot
+                } else {
+                    let Some(g) = sf.nominal_glyph(cp) else {
+                        return false;
+                    };
+                    if let Some(entry) = ascii_cmap.get_mut(cp as usize) {
+                        *entry = g;
+                    }
+                    g
+                };
+                cold.glyph_index = gid;
+            }
+        }
+    } else if let Some(colds) = buf.soa.cold.get_mut(..len) {
+        for (&cp, cold) in cps.iter().zip(colds.iter_mut()) {
+            let Some(gid) = sf.nominal_glyph(cp) else {
+                return false;
+            };
+            cold.glyph_index = gid;
+        }
+    }
+    sf.ensure_advance_cache(len, buf.shape_count);
+    buf.clear_positions();
+    let check_gdef_mark = plan.zero_marks && !plan.fallback_glyph_classes;
+    let gdef = &plan.layout.gdef;
+    if let (Some(cps), Some(masks), Some(colds), Some(poss)) = (
+        buf.soa.codepoints.get_mut(..len),
+        buf.soa.masks.get_mut(..len),
+        buf.soa.cold.get(..len),
+        buf.pos.v.get_mut(..len),
+    ) {
+        for (((cp, mask), cold), p) in cps
+            .iter_mut()
+            .zip(masks.iter_mut())
+            .zip(colds.iter())
+            .zip(poss.iter_mut())
+        {
+            let gid = cold.glyph_index;
+            *cp = gid;
+            *mask = 0;
+            p.x_advance = if check_gdef_mark && gdef.glyph_props(gid) == gprops::MARK {
+                0
+            } else {
+                sf.h_advance(gid)
+            };
+        }
+    }
+    true
 }
 
 /// Moves the working buffer's glyphs out into a [`GlyphBuffer`],
@@ -92,11 +334,19 @@ fn into_glyph_buffer(mut buf: Buffer) -> GlyphBuffer {
     let mut infos = core::mem::take(&mut buf.recycled_infos);
     infos.clear();
     infos.reserve(len);
-    infos.extend(buf.infos().iter().map(|i| GlyphInfo {
-        glyph: i.codepoint,
-        cluster: i.cluster,
-        flags: GlyphFlags(i.mask & GlyphFlags::DEFINED.0),
-    }));
+    if let (Some(cps), Some(cls), Some(masks)) = (
+        buf.soa.codepoints.get(..len),
+        buf.soa.clusters.get(..len),
+        buf.soa.masks.get(..len),
+    ) {
+        infos.extend(cps.iter().zip(cls.iter()).zip(masks.iter()).map(
+            |((&glyph, &cluster), &mask)| GlyphInfo {
+                glyph,
+                cluster,
+                flags: GlyphFlags(mask & GlyphFlags::DEFINED.0),
+            },
+        ));
+    }
     let mut positions = core::mem::take(&mut buf.recycled_positions);
     positions.clear();
     if buf.have_positions {
@@ -121,45 +371,62 @@ fn into_glyph_buffer(mut buf: Buffer) -> GlyphBuffer {
 }
 
 /// `hb_ot_shape_internal`.
-fn shape_internal(plan: &ShapePlan<'_>, font: &mut ShapeFont<'_, '_, '_, '_>, buffer: &mut Buffer) {
+fn shape_internal<const HAS_SUBFONT: bool, const TRACK_UNSAFE: bool>(
+    plan: &ShapePlan<'_>,
+    font: &mut ShapeFont<'_, '_, '_, '_>,
+    buffer: &mut Buffer,
+) {
     let target_direction = buffer.direction;
-    set_unicode_props_all(buffer, plan.map.global_mask);
-    insert_dotted_circle(buffer, font);
-    form_clusters(buffer);
+    let has_non_ascii = set_unicode_props_all(buffer, plan.map.global_mask);
+    if has_non_ascii {
+        insert_dotted_circle(buffer, font);
+        form_clusters(buffer);
+    }
     ensure_native_direction(buffer);
     let funcs = plan.funcs();
     if let Some(f) = funcs.preprocess_text {
         f(plan, buffer, font);
     }
-    let class_cache = ClassCache::new();
-    substitute_pre(plan, font, buffer, target_direction, &class_cache);
-    position(plan, font, buffer, &class_cache);
+    substitute_pre::<HAS_SUBFONT, TRACK_UNSAFE>(
+        plan,
+        font,
+        buffer,
+        target_direction,
+        has_non_ascii,
+    );
+    position::<HAS_SUBFONT, TRACK_UNSAFE>(plan, font, buffer);
     substitute_post(plan, font, buffer);
-    propagate_flags(buffer);
+    propagate_flags::<TRACK_UNSAFE>(buffer);
     buffer.direction = target_direction;
 }
 
 /// `_hb_glyph_info_set_continuation`.
-fn set_continuation(info: &mut Info, flags: &mut u32) {
+fn set_continuation(soa: &mut SoaColumns, i: usize, flags: &mut u32) {
     *flags |= scratch::HAS_CONTINUATIONS;
-    info.unicode_props |= crate::buffer::uprops::CONTINUATION;
+    soa.or_unicode_props_at(i, uprops::CONTINUATION);
 }
 
-/// `hb_set_unicode_props`.
-fn set_unicode_props_all(buffer: &mut Buffer, global_mask: Mask) {
+/// `hb_set_unicode_props`: returns whether any codepoint `>= 0x80` was present.
+fn set_unicode_props_all(buffer: &mut Buffer, global_mask: Mask) -> bool {
     let count = buffer.len;
     let mut flags = buffer.scratch_flags;
+    let mut has_non_ascii = false;
     let mut i = 0usize;
     while i < count {
-        let info = &mut buffer.info[i];
-        info.mask = global_mask;
-        set_unicode_props(info, &mut flags);
-        let cp = info.codepoint;
+        buffer.soa.set_mask_at(i, global_mask);
+        let cp = buffer.soa.codepoint_at(i);
         if cp < 0x80 {
+            let gc = ASCII_GC
+                .get(cp as usize)
+                .copied()
+                .unwrap_or(GeneralCategory::Control);
+            buffer.soa.set_unicode_props_at(i, u16::from(gc as u8));
             i = i.wrapping_add(1);
             continue;
         }
-        let gc = info.general_category();
+        has_non_ascii = true;
+        set_unicode_props_soa(&mut buffer.soa, i, &mut flags);
+        let gc = buffer.soa.general_category_at(i);
         if matches!(
             gc,
             GeneralCategory::LowercaseLetter
@@ -172,31 +439,34 @@ fn set_unicode_props_all(buffer: &mut Buffer, global_mask: Mask) {
             continue;
         }
         if gc == GeneralCategory::ModifierSymbol && (0x1F3FB..=0x1F3FF).contains(&cp) {
-            set_continuation(&mut buffer.info[i], &mut flags);
+            set_continuation(&mut buffer.soa, i, &mut flags);
         } else if i > 0 && unicode::is_regional_indicator(cp) {
-            let prev = buffer.info[i.wrapping_sub(1)];
-            if unicode::is_regional_indicator(prev.codepoint) && !prev.is_continuation() {
-                set_continuation(&mut buffer.info[i], &mut flags);
+            let prev = i.wrapping_sub(1);
+            if unicode::is_regional_indicator(buffer.soa.codepoint_at(prev))
+                && !buffer.soa.is_continuation_at(prev)
+            {
+                set_continuation(&mut buffer.soa, i, &mut flags);
             }
-        } else if info.is_zwj() {
-            set_continuation(&mut buffer.info[i], &mut flags);
+        } else if buffer.soa.is_zwj_at(i) {
+            set_continuation(&mut buffer.soa, i, &mut flags);
             let next = i.wrapping_add(1);
-            if next < count && sofel_unicode::is_extended_pictographic(buffer.info[next].codepoint)
+            if next < count
+                && sofel_unicode::is_extended_pictographic(buffer.soa.codepoint_at(next))
             {
                 i = next;
-                let info = &mut buffer.info[i];
-                info.mask = global_mask;
-                set_unicode_props(info, &mut flags);
-                set_continuation(info, &mut flags);
+                buffer.soa.set_mask_at(i, global_mask);
+                set_unicode_props_soa(&mut buffer.soa, i, &mut flags);
+                set_continuation(&mut buffer.soa, i, &mut flags);
             }
         } else if matches!(cp, 0xFF9E..=0xFF9F | 0xE0020..=0xE007F) {
-            set_continuation(&mut buffer.info[i], &mut flags);
+            set_continuation(&mut buffer.soa, i, &mut flags);
         } else if cp == 0x2044 {
             flags |= scratch::HAS_FRACTION_SLASH;
         }
         i = i.wrapping_add(1);
     }
     buffer.scratch_flags = flags;
+    has_non_ascii
 }
 
 /// `hb_insert_dotted_circle`.
@@ -206,16 +476,19 @@ fn insert_dotted_circle(buffer: &mut Buffer, font: &ShapeFont<'_, '_, '_, '_>) {
         .contains(BufferFlags::DO_NOT_INSERT_DOTTED_CIRCLE)
         || !buffer.flags.contains(BufferFlags::BOT)
         || buffer.context_len[0] != 0
-        || !buffer.info[0].is_unicode_mark()
+        || !buffer.soa.is_unicode_mark_at(0)
     {
         return;
     }
     if !font.has_glyph(0x25CC) {
         return;
     }
-    let first = buffer.info[0];
+    let cluster = buffer.soa.cluster_at(0);
+    let mask = buffer.soa.mask_at(0);
     let mut dottedcircle = Info {
         codepoint: 0x25CC,
+        cluster,
+        mask,
         ..Info::default()
     };
     let mut flags = buffer.scratch_flags;
@@ -223,15 +496,13 @@ fn insert_dotted_circle(buffer: &mut Buffer, font: &ShapeFont<'_, '_, '_, '_>) {
     buffer.scratch_flags = flags;
     buffer.clear_output();
     buffer.idx = 0;
-    dottedcircle.cluster = first.cluster;
-    dottedcircle.mask = first.mask;
     let _ = buffer.output_info(dottedcircle);
     buffer.sync();
 }
 
 /// `_hb_grapheme_group_func`.
-fn grapheme_group(_: &Info, b: &Info) -> bool {
-    b.is_continuation()
+fn grapheme_group(soa: &SoaColumns, _a: usize, b: usize) -> bool {
+    soa.is_continuation_at(b)
 }
 
 /// `hb_form_clusters`.
@@ -252,14 +523,14 @@ fn ensure_native_direction(buffer: &mut Buffer) {
         let mut found_number = false;
         let mut found_letter = false;
         let mut found_ri = false;
-        for info in buffer.infos() {
-            let gc = info.general_category();
+        for i in 0..buffer.len {
+            let gc = buffer.soa.general_category_at(i);
             if gc == GeneralCategory::DecimalNumber {
                 found_number = true;
             } else if unicode::is_letter_category(gc) {
                 found_letter = true;
                 break;
-            } else if unicode::is_regional_indicator(info.codepoint) {
+            } else if unicode::is_regional_indicator(buffer.soa.codepoint_at(i)) {
                 found_ri = true;
             }
         }
@@ -283,22 +554,28 @@ fn rotate_chars(
     buffer: &mut Buffer,
     target: Direction,
 ) {
+    let len = buffer.len;
     if target.is_backward() {
         let rtlm_mask = plan.rtlm_mask;
-        for info in buffer.infos_mut() {
-            let m = sofel_unicode::mirroring(info.codepoint);
-            if m != info.codepoint && font.has_glyph(m) {
-                info.codepoint = m;
-            } else {
-                info.mask |= rtlm_mask;
+        if let (Some(cps), Some(masks)) = (
+            buffer.soa.codepoints.get_mut(..len),
+            buffer.soa.masks.get_mut(..len),
+        ) {
+            for (cp, mask) in cps.iter_mut().zip(masks.iter_mut()) {
+                let m = sofel_unicode::mirroring(*cp);
+                if m != *cp && font.has_glyph(m) {
+                    *cp = m;
+                } else {
+                    *mask |= rtlm_mask;
+                }
             }
         }
     }
     if target.is_vertical() && !plan.has_vert {
-        for info in buffer.infos_mut() {
-            let v = unicode::vertical_char_for(info.codepoint);
-            if v != info.codepoint && font.has_glyph(v) {
-                info.codepoint = v;
+        for cp in buffer.soa.codepoints.get_mut(..len).unwrap_or_default() {
+            let v = unicode::vertical_char_for(*cp);
+            if v != *cp && font.has_glyph(v) {
+                *cp = v;
             }
         }
     }
@@ -323,12 +600,12 @@ fn setup_masks_fraction(plan: &ShapePlan<'_>, buffer: &mut Buffer) {
     let count = buffer.len;
     let mut i = 0usize;
     while i < count {
-        if buffer.info[i].codepoint != 0x2044 {
+        if buffer.soa.codepoint_at(i) != 0x2044 {
             i = i.wrapping_add(1);
             continue;
         }
         let is_digit =
-            |b: &Buffer, k: usize| b.info[k].general_category() == GeneralCategory::DecimalNumber;
+            |b: &Buffer, k: usize| b.soa.general_category_at(k) == GeneralCategory::DecimalNumber;
         let mut start = i;
         while start > 0 && is_digit(buffer, start.wrapping_sub(1)) {
             start = start.wrapping_sub(1);
@@ -348,12 +625,17 @@ fn setup_masks_fraction(plan: &ShapePlan<'_>, buffer: &mut Buffer) {
             continue;
         }
         buffer.unsafe_to_break(start, end);
-        for k in start..i {
-            buffer.info[k].mask |= pre_mask;
+        for m in buffer.soa.masks.get_mut(start..i).unwrap_or_default() {
+            *m |= pre_mask;
         }
-        buffer.info[i].mask |= plan.frac_mask;
-        for k in i.wrapping_add(1)..end {
-            buffer.info[k].mask |= post_mask;
+        buffer.soa.or_mask_at(i, plan.frac_mask);
+        for m in buffer
+            .soa
+            .masks
+            .get_mut(i.wrapping_add(1)..end)
+            .unwrap_or_default()
+        {
+            *m |= post_mask;
         }
         i = end;
     }
@@ -375,42 +657,99 @@ fn setup_masks(plan: &ShapePlan<'_>, font: &ShapeFont<'_, '_, '_, '_>, buffer: &
 
 /// `hb_synthesize_glyph_classes`.
 fn synthesize_glyph_classes(buffer: &mut Buffer) {
-    for info in buffer.infos_mut() {
-        info.glyph_props = if info.general_category() != GeneralCategory::NonspacingMark
-            || info.is_default_ignorable()
+    let len = buffer.len;
+    for i in 0..len {
+        let gp = if buffer.soa.general_category_at(i) != GeneralCategory::NonspacingMark
+            || buffer.soa.is_default_ignorable_at(i)
         {
             gprops::BASE_GLYPH
         } else {
             gprops::MARK
         };
+        buffer.soa.set_glyph_props_at(i, gp);
     }
 }
 
 /// `hb_ot_substitute_pre`.
-fn substitute_pre(
+fn substitute_pre<const HAS_SUBFONT: bool, const TRACK_UNSAFE: bool>(
     plan: &ShapePlan<'_>,
     font: &ShapeFont<'_, '_, '_, '_>,
     buffer: &mut Buffer,
     target: Direction,
-    class_cache: &ClassCache,
+    has_non_ascii: bool,
 ) {
     // hb_ot_substitute_default
-    rotate_chars(plan, font, buffer, target);
-    normalize(plan, buffer, font);
+    if target.is_backward() || (target.is_vertical() && !plan.has_vert) {
+        rotate_chars(plan, font, buffer, target);
+    }
+    if plan.shaper == Shaper::Default && !has_non_ascii && !HAS_SUBFONT {
+        normalize_ascii_default(buffer, font);
+    } else {
+        normalize(plan, buffer, font);
+    }
     setup_masks(plan, font, buffer);
     if plan.fallback_mark_positioning {
         fallback::recategorize_marks(buffer);
     }
-    for info in buffer.infos_mut() {
-        info.codepoint = info.glyph_index;
-    }
+    let len = buffer.len;
     // hb_ot_substitute_plan
     let gdef = &plan.layout.gdef;
+    let has_gdef_classes = !plan.fallback_glyph_classes && gdef.has_glyph_classes();
+    if has_gdef_classes && (buffer.lazy_cache.is_some() || buffer.shape_count > 0 || len >= 16) {
+        let lc = buffer
+            .lazy_cache
+            .get_or_insert_with(|| alloc::boxed::Box::new(crate::buffer::LazyLayoutCache::new()));
+        lc.sync_gdef_key(gdef.raw_key(), gdef.mark_set_count());
+        lc.ensure_gdef_classes(gdef);
+    }
     let mut digest = crate::digest::Digest::default();
-    for info in buffer.infos_mut() {
-        digest.add(info.codepoint);
-        info.glyph_props = gdef.glyph_props(info.codepoint);
-        info.lig_props = 0;
+    if has_gdef_classes {
+        if let Some(lc) = buffer.lazy_cache.as_deref() {
+            let soa = &mut buffer.soa;
+            if let (Some(cps), Some(gps), Some(colds)) = (
+                soa.codepoints.get_mut(..len),
+                soa.glyph_props.get_mut(..len),
+                soa.cold.get_mut(..len),
+            ) {
+                for ((cp, gp), cold) in cps.iter_mut().zip(gps.iter_mut()).zip(colds.iter_mut()) {
+                    let g = cold.glyph_index;
+                    *cp = g;
+                    digest.add(g);
+                    *gp = lc.gdef_glyph_props(gdef, g);
+                    cold.lig_props = 0;
+                }
+            }
+        } else {
+            let soa = &mut buffer.soa;
+            if let (Some(cps), Some(gps), Some(colds)) = (
+                soa.codepoints.get_mut(..len),
+                soa.glyph_props.get_mut(..len),
+                soa.cold.get_mut(..len),
+            ) {
+                for ((cp, gp), cold) in cps.iter_mut().zip(gps.iter_mut()).zip(colds.iter_mut()) {
+                    let g = cold.glyph_index;
+                    *cp = g;
+                    digest.add(g);
+                    *gp = gdef.glyph_props(g);
+                    cold.lig_props = 0;
+                }
+            }
+        }
+    } else {
+        let soa = &mut buffer.soa;
+        if let (Some(cps), Some(gps), Some(colds)) = (
+            soa.codepoints.get_mut(..len),
+            soa.glyph_props.get_mut(..len),
+            soa.cold.get_mut(..len),
+        ) {
+            for ((cp, gp), cold) in cps.iter_mut().zip(gps.iter_mut()).zip(colds.iter_mut()) {
+                let g = cold.glyph_index;
+                *cp = g;
+                digest.add(g);
+                *gp = 0;
+                cold.lig_props = 0;
+            }
+        }
     }
     buffer.digest = digest;
     if plan.fallback_glyph_classes {
@@ -432,12 +771,13 @@ fn substitute_pre(
                     buffer.successful = false;
                     break;
                 }
-                let mut replace = |info: &mut crate::buffer::Info, glyph: u16| {
-                    info.codepoint = u32::from(glyph);
+                let mut replace = |soa: &mut SoaColumns, pos: usize, glyph: u16| {
+                    let g = u32::from(glyph);
+                    soa.set_codepoint_at(pos, g);
                     if !plan.fallback_glyph_classes {
-                        info.glyph_props = gdef.glyph_props(info.codepoint);
+                        soa.set_glyph_props_at(pos, gdef.glyph_props(g));
                     }
-                    digest.add(info.codepoint);
+                    digest.add(g);
                 };
                 match &table.action {
                     crate::aat::Action::Machine(machine) => {
@@ -455,11 +795,14 @@ fn substitute_pre(
                         }
                     }
                     crate::aat::Action::Replace(lookup) => {
-                        for info in buffer.infos_mut() {
-                            if chain.ranges.contains(info.cluster, table.flags)
-                                && let Some(glyph) = lookup.get(info.codepoint)
+                        let n = buffer.len;
+                        for pos in 0..n {
+                            if chain
+                                .ranges
+                                .contains(buffer.soa.cluster_at(pos), table.flags)
+                                && let Some(glyph) = lookup.get(buffer.soa.codepoint_at(pos))
                             {
-                                replace(info, glyph);
+                                replace(&mut buffer.soa, pos, glyph);
                             }
                         }
                     }
@@ -467,8 +810,10 @@ fn substitute_pre(
             }
         }
         buffer.digest = digest;
-    } else {
-        apply_map(GSUB, plan, font, buffer, class_cache);
+    } else if !plan.map.lookups[GSUB].is_empty()
+        || plan.map.stages[GSUB].iter().any(|s| s.pause.is_some())
+    {
+        apply_map::<TRACK_UNSAFE>(GSUB, plan, font, buffer);
     }
 }
 
@@ -480,15 +825,15 @@ fn deal_with_variation_selectors(buffer: &mut Buffer) {
     let Some(nf) = buffer.not_found_variation_selector else {
         return;
     };
-    let (infos, pos) = buffer.infos_and_pos_mut();
-    for (info, p) in infos.iter_mut().zip(pos) {
-        if info.is_variation_selector() {
-            info.codepoint = nf;
-            p.x_advance = 0;
-            p.y_advance = 0;
-            p.x_offset = 0;
-            p.y_offset = 0;
-            info.set_variation_selector(false);
+    let len = buffer.len;
+    for i in 0..len {
+        if buffer.soa.is_variation_selector_at(i) {
+            buffer.soa.set_codepoint_at(i, nf);
+            buffer.pos[i].x_advance = 0;
+            buffer.pos[i].y_advance = 0;
+            buffer.pos[i].x_offset = 0;
+            buffer.pos[i].y_offset = 0;
+            buffer.soa.set_variation_selector_at(i, false);
         }
     }
 }
@@ -512,15 +857,15 @@ fn hide_default_ignorables(buffer: &mut Buffer, font: &ShapeFont<'_, '_, '_, '_>
             font.nominal_glyph(0x20)
         };
         if let Some(invisible) = invisible {
-            for info in buffer.infos_mut() {
-                if info.is_default_ignorable() {
-                    info.codepoint = invisible;
+            for i in 0..buffer.len {
+                if buffer.soa.is_default_ignorable_at(i) {
+                    buffer.soa.set_codepoint_at(i, invisible);
                 }
             }
             return;
         }
     }
-    buffer.delete_glyphs_inplace(Info::is_default_ignorable);
+    buffer.delete_glyphs_inplace_soa(|soa, i| soa.is_default_ignorable_at(i));
 }
 
 /// `hb_ot_substitute_post`.
@@ -530,10 +875,14 @@ fn substitute_post(
     buffer: &mut Buffer,
 ) {
     if plan.morx.is_some() {
-        buffer.delete_glyphs_inplace(|info| info.codepoint == 0xffff);
+        buffer.delete_glyphs_inplace_soa(|soa, i| soa.codepoint_at(i) == 0xffff);
     }
-    deal_with_variation_selectors(buffer);
-    hide_default_ignorables(buffer, font);
+    if buffer.scratch_flags & scratch::HAS_VARIATION_SELECTOR_FALLBACK != 0 {
+        deal_with_variation_selectors(buffer);
+    }
+    if buffer.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES != 0 {
+        hide_default_ignorables(buffer, font);
+    }
     if let Some(f) = plan.funcs().postprocess_glyphs {
         f(plan, buffer, font);
     }
@@ -541,9 +890,10 @@ fn substitute_post(
 
 /// `zero_mark_widths_by_gdef`.
 fn zero_mark_widths_by_gdef(buffer: &mut Buffer, adjust: bool) {
-    let (infos, pos) = buffer.infos_and_pos_mut();
-    for (info, p) in infos.iter().zip(pos) {
-        if info.is_mark() {
+    let len = buffer.len;
+    for i in 0..len {
+        if buffer.soa.is_mark_at(i) {
+            let p = &mut buffer.pos[i];
             if adjust {
                 p.x_offset = p.x_offset.saturating_sub(p.x_advance);
                 p.y_offset = p.y_offset.saturating_sub(p.y_advance);
@@ -567,9 +917,10 @@ fn zero_width_default_ignorables(buffer: &mut Buffer) {
         return;
     }
     let horizontal = buffer.direction.is_horizontal();
-    let (infos, pos) = buffer.infos_and_pos_mut();
-    for (info, p) in infos.iter().zip(pos) {
-        if info.is_default_ignorable() {
+    let len = buffer.len;
+    for i in 0..len {
+        if buffer.soa.is_default_ignorable_at(i) {
+            let p = &mut buffer.pos[i];
             p.x_advance = 0;
             p.y_advance = 0;
             if horizontal {
@@ -587,15 +938,27 @@ fn adjust_origins(
     horizontal: bool,
     adjust: fn(i32, i32) -> i32,
 ) {
-    let (infos, positions) = buffer.infos_and_pos_mut();
+    let len = buffer.len;
     let mut origins = [(0, 0); 32];
-    for (chunk, positions) in infos.chunks(32).zip(positions.chunks_mut(32)) {
+    for start in (0..len).step_by(32) {
+        let end = start.saturating_add(32).min(len);
         font.origins(
-            chunk.iter().map(|info| info.codepoint),
+            buffer
+                .soa
+                .codepoints
+                .get(start..end)
+                .unwrap_or_default()
+                .iter()
+                .copied(),
             horizontal,
             &mut origins,
         );
-        for (pos, &(x, y)) in positions.iter_mut().zip(origins.iter()) {
+        for (pos, &(x, y)) in buffer
+            .pos
+            .range_mut(start, end)
+            .iter_mut()
+            .zip(origins.iter())
+        {
             pos.x_offset = adjust(pos.x_offset, x);
             pos.y_offset = adjust(pos.y_offset, y);
         }
@@ -603,30 +966,27 @@ fn adjust_origins(
 }
 
 /// `hb_ot_position`.
-fn position(
+fn position<const HAS_SUBFONT: bool, const TRACK_UNSAFE: bool>(
     plan: &ShapePlan<'_>,
     font: &mut ShapeFont<'_, '_, '_, '_>,
     buffer: &mut Buffer,
-    class_cache: &ClassCache,
 ) {
     buffer.clear_positions();
     // hb_ot_position_default
     let horizontal = buffer.direction.is_horizontal();
-    {
-        let (infos, pos) = buffer.infos_and_pos_mut();
-        if horizontal {
-            font.hint_horizontal_glyphs(infos.len());
+    let len = buffer.len;
+    if horizontal {
+        font.ensure_advance_cache(len, buffer.shape_count);
+        for i in 0..len {
+            buffer.pos[i].x_advance = font.h_advance(buffer.soa.codepoint_at(i));
         }
-        for (info, p) in infos.iter().zip(pos) {
-            if horizontal {
-                p.x_advance = font.h_advance(info.codepoint);
-            } else {
-                p.y_advance = font.v_advance(info.codepoint);
-            }
+    } else {
+        for i in 0..len {
+            buffer.pos[i].y_advance = font.v_advance(buffer.soa.codepoint_at(i));
         }
     }
     let has_h_origin = font.has_h_origin();
-    if !horizontal || has_h_origin {
+    if !horizontal || (HAS_SUBFONT && has_h_origin) || (!HAS_SUBFONT && has_h_origin) {
         adjust_origins(font, buffer, horizontal, i32::wrapping_sub);
     }
     if buffer.scratch_flags & scratch::HAS_SPACE_FALLBACK != 0 {
@@ -643,7 +1003,7 @@ fn position(
         zero_mark_widths_by_gdef(buffer, adjust);
     }
     if plan.apply_gpos {
-        apply_map(GPOS, plan, font, buffer, class_cache);
+        apply_map::<TRACK_UNSAFE>(GPOS, plan, font, buffer);
     } else if let Some(tables) = &plan.kerx {
         crate::aat::kerning::apply(tables, buffer, &font.scale.scale, plan.kern_mask);
     }
@@ -682,7 +1042,9 @@ fn position(
     if plan.zero_marks && zwm == ZeroWidthMarks::ByGdefLate {
         zero_mark_widths_by_gdef(buffer, adjust);
     }
-    zero_width_default_ignorables(buffer);
+    if buffer.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES != 0 {
+        zero_width_default_ignorables(buffer);
+    }
     gpos::position_finish_offsets(buffer);
     if has_h_origin {
         adjust_origins(font, buffer, true, i32::wrapping_sub);
@@ -709,20 +1071,25 @@ fn apply_tracking(buffer: &mut Buffer, advance: i32, horizontal: bool) {
 }
 
 /// `hb_propagate_flags`.
-fn propagate_flags(buffer: &mut Buffer) {
+fn propagate_flags<const TRACK_UNSAFE: bool>(buffer: &mut Buffer) {
     let defined = GlyphFlags::DEFINED.0;
-    let mut and_mask = defined;
-    if !buffer.flags.contains(BufferFlags::PRODUCE_UNSAFE_TO_CONCAT) {
+    let mut and_mask = if TRACK_UNSAFE {
+        defined
+    } else {
+        GlyphFlags::UNSAFE_TO_BREAK.0
+    };
+    if TRACK_UNSAFE && !buffer.flags.contains(BufferFlags::PRODUCE_UNSAFE_TO_CONCAT) {
         and_mask &= !GlyphFlags::UNSAFE_TO_CONCAT.0;
     }
-    let tatweel = buffer
-        .flags
-        .contains(BufferFlags::PRODUCE_SAFE_TO_INSERT_TATWEEL);
+    let tatweel = TRACK_UNSAFE
+        && buffer
+            .flags
+            .contains(BufferFlags::PRODUCE_SAFE_TO_INSERT_TATWEEL);
     buffer.for_each_group(
-        |a, b| a.cluster == b.cluster,
+        |soa, a, b| soa.cluster_at(a) == soa.cluster_at(b),
         |buffer, start, end| {
-            let infos = buffer.info.range_mut(start, end);
-            let mut mask = infos.iter().fold(0, |m, i| m | i.mask) & defined;
+            let masks = buffer.soa.masks.get_mut(start..end).unwrap_or_default();
+            let mut mask = masks.iter().fold(0, |m, &i| m | i) & defined;
             if tatweel {
                 if mask & GlyphFlags::UNSAFE_TO_BREAK.0 != 0 {
                     mask &= !GlyphFlags::SAFE_TO_INSERT_TATWEEL.0;
@@ -732,8 +1099,8 @@ fn propagate_flags(buffer: &mut Buffer) {
                 }
             }
             mask &= and_mask;
-            for i in infos {
-                i.mask = (i.mask & !defined) | mask;
+            for m in masks {
+                *m = (*m & !defined) | mask;
             }
         },
     );
@@ -756,8 +1123,10 @@ pub fn shape_fallback(
         return into_glyph_buffer(buf);
     }
     let extents = |g: GlyphId| instance.glyf_extents(g);
-    let mut sf = ShapeFont::new(instance, *scale, &extents, None);
-    fallback_with_font(&mut sf, props, buffer)
+    let mut buf = buffer.buf;
+    let adv_cache = buf.recycled_advance_cache.take();
+    let mut sf = ShapeFont::new(instance, *scale, Some(&extents), None, adv_cache);
+    fallback_with_font(&mut sf, props, buf)
 }
 
 /// Shape without layout tables using a child font's functions and synthetic settings.
@@ -774,43 +1143,53 @@ pub fn shape_fallback_with_subfont<'f>(
         return into_glyph_buffer(buf);
     }
     let extents = |g: GlyphId| instance.glyf_extents(g);
-    let mut sf = ShapeFont::new(instance, subfont.scale(), &extents, Some(subfont));
-    fallback_with_font(&mut sf, props, buffer)
+    let mut buf = buffer.buf;
+    let adv_cache = buf.recycled_advance_cache.take();
+    let mut sf = ShapeFont::new(
+        instance,
+        subfont.scale(),
+        Some(&extents),
+        Some(subfont),
+        adv_cache,
+    );
+    fallback_with_font(&mut sf, props, buf)
 }
 
 fn fallback_with_font(
     sf: &mut ShapeFont<'_, '_, '_, '_>,
     props: &ResolvedProperties,
-    buffer: UnicodeBuffer,
+    mut buf: Buffer,
 ) -> GlyphBuffer {
-    let mut buf = buffer.buf;
     buf.direction = props.direction;
     buf.script = props.script;
     let space = sf.nominal_glyph(0x20);
     buf.clear_positions();
     let direction = buf.direction;
-    let (infos, pos) = buf.infos_and_pos_mut();
+    let len = buf.len;
     if direction.is_horizontal() {
-        sf.hint_horizontal_glyphs(infos.len());
+        sf.ensure_advance_cache(len, buf.shape_count);
     }
-    for (info, p) in infos.iter_mut().zip(pos) {
+    for i in 0..len {
+        let cp = buf.soa.codepoint_at(i);
+        let p = &mut buf.pos[i];
         if let Some(space) = space
-            && unicode::is_default_ignorable(info.codepoint)
+            && unicode::is_default_ignorable(cp)
         {
-            info.codepoint = space;
+            buf.soa.set_codepoint_at(i, space);
             p.x_advance = 0;
             p.y_advance = 0;
             continue;
         }
-        info.codepoint = sf.nominal_glyph(info.codepoint).unwrap_or(0);
+        let gid = sf.nominal_glyph(cp).unwrap_or(0);
+        buf.soa.set_codepoint_at(i, gid);
         if direction.is_horizontal() {
-            p.x_advance = sf.h_advance(info.codepoint);
+            p.x_advance = sf.h_advance(gid);
         } else {
-            p.y_advance = sf.v_advance(info.codepoint);
+            p.y_advance = sf.v_advance(gid);
         }
         let mut origin = [(0, 0)];
         sf.origins(
-            core::iter::once(info.codepoint),
+            core::iter::once(gid),
             direction.is_horizontal(),
             &mut origin,
         );
@@ -821,6 +1200,8 @@ fn fallback_with_font(
         buf.reverse();
     }
     buf.clear_glyph_flags();
+    buf.recycled_advance_cache = sf.take_advance_cache();
+    buf.shape_count = buf.shape_count.saturating_add(1);
     into_glyph_buffer(buf)
 }
 
@@ -831,7 +1212,10 @@ mod tests {
     use super::*;
     use crate::buffer::uprops;
 
-    fn vec_groups(buffer: &Buffer, group: impl Fn(&Info, &Info) -> bool) -> Vec<(usize, usize)> {
+    fn vec_groups(
+        buffer: &Buffer,
+        group: impl Fn(&SoaColumns, usize, usize) -> bool,
+    ) -> Vec<(usize, usize)> {
         let mut out = Vec::new();
         let mut start = 0usize;
         while start < buffer.len {
@@ -864,6 +1248,16 @@ mod tests {
             b.add_info(info);
         }
         b
+    }
+
+    #[test]
+    fn adr0256_i1_ascii_gc_matches_sofel_unicode() {
+        for (cp, &gc) in ASCII_GC.iter().enumerate() {
+            assert_eq!(
+                gc,
+                sofel_unicode::general_category(u32::try_from(cp).unwrap_or(0))
+            );
+        }
     }
 
     #[test]
@@ -929,7 +1323,7 @@ mod tests {
                         expected_fc.merge_grapheme_clusters(start, end);
                     }
                     form_clusters(&mut actual_fc);
-                    assert_eq!(actual_fc.infos(), expected_fc.infos());
+                    assert_eq!(actual_fc.soa, expected_fc.soa);
 
                     // 3. `tracking` equivalence (horizontal and vertical).
                     for horizontal in [true, false] {
@@ -963,9 +1357,15 @@ mod tests {
                     let tatweel = expected_pf
                         .flags
                         .contains(BufferFlags::PRODUCE_SAFE_TO_INSERT_TATWEEL);
-                    for (start, end) in vec_groups(&expected_pf, |a, b| a.cluster == b.cluster) {
-                        let infos = expected_pf.info.range_mut(start, end);
-                        let mut mask = infos.iter().fold(0, |m, i| m | i.mask) & defined;
+                    for (start, end) in vec_groups(&expected_pf, |soa, a, b| {
+                        soa.cluster_at(a) == soa.cluster_at(b)
+                    }) {
+                        let masks = expected_pf
+                            .soa
+                            .masks
+                            .get_mut(start..end)
+                            .unwrap_or_default();
+                        let mut mask = masks.iter().fold(0, |m, &i| m | i) & defined;
                         if tatweel {
                             if mask & GlyphFlags::UNSAFE_TO_BREAK.0 != 0 {
                                 mask &= !GlyphFlags::SAFE_TO_INSERT_TATWEEL.0;
@@ -976,12 +1376,15 @@ mod tests {
                             }
                         }
                         mask &= and_mask;
-                        for i in infos {
-                            i.mask = (i.mask & !defined) | mask;
+                        for m in masks {
+                            *m = (*m & !defined) | mask;
                         }
                     }
-                    propagate_flags(&mut actual_pf);
-                    assert_eq!(actual_pf.infos(), expected_pf.infos());
+                    propagate_flags::<true>(&mut actual_pf);
+                    assert_eq!(
+                        actual_pf.soa.masks.get(..actual_pf.len),
+                        expected_pf.soa.masks.get(..expected_pf.len)
+                    );
                 }
             }
         }

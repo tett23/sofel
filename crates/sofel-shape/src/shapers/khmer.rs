@@ -123,22 +123,29 @@ fn khmer_plan<'p>(plan: &'p ShapePlan<'_>) -> Option<&'p KhmerPlan> {
 /// `setup_masks_khmer`: the category of each character; the masks are
 /// set when reordering.
 fn setup_masks(_: &ShapePlan<'_>, buffer: &mut Buffer, _: &ShapeFont<'_, '_, '_, '_>) {
-    for info in buffer.infos_mut() {
-        let [category, _] = indic_categories(info.codepoint).to_le_bytes();
-        info.shaper_category = category;
+    for i in 0..buffer.len {
+        let [category, _] = indic_categories(buffer.soa.codepoint_at(i)).to_le_bytes();
+        buffer.soa.set_shaper_category_at(i, category);
     }
 }
 
 /// `find_syllables_khmer`, setting `HAS_BROKEN_SYLLABLE` for a broken
 /// cluster.
 fn find_syllables(buffer: &mut Buffer) {
-    let categories: Vec<u8> = buffer.infos().iter().map(|i| i.shaper_category).collect();
+    let categories: Vec<u8> = buffer
+        .soa
+        .cold
+        .get(..buffer.len)
+        .unwrap_or_default()
+        .iter()
+        .map(|c| c.shaper_category)
+        .collect();
     let mut broken = false;
     KHMER_MACHINE.syllables(
         categories.len(),
         |i| categories.get(i).copied().unwrap_or(cat::X),
         |i, s| {
-            buffer.info[i].syllable = s;
+            buffer.soa.set_syllable_at(i, s);
             broken |= s & 0x0F == syllable::BROKEN;
         },
     );
@@ -159,40 +166,44 @@ fn setup_syllables(_: &ShapePlan<'_>, _: &ShapeFont<'_, '_, '_, '_>, buffer: &mu
 /// `cfar`); a pre-base vowel moves to the start.
 fn reorder_consonant_syllable(kp: &KhmerPlan, buffer: &mut Buffer, start: usize, end: usize) {
     let post = kp.mask(BLWF) | kp.mask(ABVF) | kp.mask(PSTF);
-    for i in start.wrapping_add(1)..end {
-        buffer.info[i].mask |= post;
+    for m in buffer
+        .soa
+        .masks
+        .get_mut(start.wrapping_add(1)..end)
+        .unwrap_or_default()
+    {
+        *m |= post;
     }
 
     let mut num_coengs = 0u32;
     for i in start.wrapping_add(1)..end {
-        let category = buffer.info[i].shaper_category;
+        let category = buffer.soa.shaper_category_at(i);
         if category == cat::H && num_coengs <= 2 && i.wrapping_add(1) < end {
             num_coengs = num_coengs.wrapping_add(1);
-            if buffer.info[i.wrapping_add(1)].shaper_category == cat::RA {
-                buffer.info[i].mask |= kp.mask(PREF);
-                buffer.info[i.wrapping_add(1)].mask |= kp.mask(PREF);
+            if buffer.soa.shaper_category_at(i.wrapping_add(1)) == cat::RA {
+                buffer.soa.or_mask_at(i, kp.mask(PREF));
+                buffer.soa.or_mask_at(i.wrapping_add(1), kp.mask(PREF));
                 // Move the Coeng, Ro to the start.
                 buffer.merge_clusters(start, i.wrapping_add(2));
-                buffer
-                    .info
-                    .range_mut(start, i.wrapping_add(2))
-                    .rotate_right(2);
+                buffer.soa.rotate_right(start, i.wrapping_add(2), 2);
                 // `cfar` tells U+1784 U+17D2 U+179A U+17D2 U+1782 from
                 // U+1784 U+17D2 U+1782 U+17D2 U+179A with MS Khmer fonts.
                 let cfar = kp.mask(CFAR);
                 if cfar != 0 {
-                    for j in i.wrapping_add(2)..end {
-                        buffer.info[j].mask |= cfar;
+                    for m in buffer
+                        .soa
+                        .masks
+                        .get_mut(i.wrapping_add(2)..end)
+                        .unwrap_or_default()
+                    {
+                        *m |= cfar;
                     }
                 }
                 num_coengs = 2;
             }
         } else if category == cat::VPRE {
             buffer.merge_clusters(start, i.wrapping_add(1));
-            buffer
-                .info
-                .range_mut(start, i.wrapping_add(1))
-                .rotate_right(1);
+            buffer.soa.rotate_right(start, i.wrapping_add(1), 1);
         }
     }
 }
@@ -211,7 +222,7 @@ fn reorder(plan: &ShapePlan<'_>, font: &ShapeFont<'_, '_, '_, '_>, buffer: &mut 
     if let Some(kp) = khmer_plan(plan) {
         for_each_syllable(buffer, |b, start, end| {
             if matches!(
-                b.info[start].syllable & 0x0F,
+                b.soa.syllable_at(start) & 0x0F,
                 syllable::CONSONANT | syllable::BROKEN
             ) {
                 reorder_consonant_syllable(kp, b, start, end);

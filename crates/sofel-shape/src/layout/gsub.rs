@@ -8,20 +8,22 @@ use sofel_font::read::gsub::{Ligature, SubstSubtable};
 use sofel_font::read::layout::GlyphArray;
 
 use super::apply::{
-    ApplyContext, MAX_CONTEXT_LENGTH, MAX_NESTING_LEVEL, MatchFn, MatchPositions, Skip, Which,
-    apply_chain_context, apply_context, ligate_input, match_backtrack, match_input,
-    match_lookahead,
+    ApplyContext, LAZY_PART_REV_BT, LAZY_PART_REV_LA, MAX_CONTEXT_LENGTH, MAX_NESTING_LEVEL,
+    MatchFn, MatchPositions, Skip, Which, apply_chain_context, apply_context, ligate_input,
+    match_backtrack, match_input, match_lookahead,
 };
 use super::map::MAX_VALUE;
 use crate::buffer::gprops;
+use crate::digest::Digest;
 
 /// Applies a subtable at the current glyph.
-pub(crate) fn apply<'p, 'a>(
+pub(crate) fn apply<'p, 'a, const TRACK_UNSAFE: bool>(
     c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
     s: &SubstSubtable<'a>,
+    digest_second: Digest,
     context_id: Option<super::context_index::ContextSubtableId>,
 ) -> bool {
-    let glyph = c.buffer.cur(0).codepoint;
+    let glyph = c.buffer.soa.codepoint_at(c.buffer.idx);
     let g = GlyphId(glyph);
     match s {
         SubstSubtable::SingleDelta {
@@ -86,10 +88,14 @@ pub(crate) fn apply<'p, 'a>(
                 return false;
             };
             let ligs = (0..set.len()).filter_map(|i| set.get(i).ok().flatten());
-            apply_ligature_set(c, ligs)
+            apply_ligature_set::<TRACK_UNSAFE>(c, ligs, digest_second)
         }
-        SubstSubtable::Context(ctx) => apply_context(c, ctx, context_id),
-        SubstSubtable::ChainContext(ctx) => apply_chain_context(c, ctx, context_id),
+        SubstSubtable::Context(ctx) => {
+            apply_context::<TRACK_UNSAFE>(c, ctx, digest_second, context_id)
+        }
+        SubstSubtable::ChainContext(ctx) => {
+            apply_chain_context::<TRACK_UNSAFE>(c, ctx, digest_second, context_id)
+        }
         SubstSubtable::ReverseChainSingle {
             coverage,
             backtrack,
@@ -121,6 +127,23 @@ pub(crate) fn apply<'p, 'a>(
                         slots: la_slots,
                     },
                 )
+            } else if let (Some(id), Some(lc)) = (context_id, c.buffer.lazy_cache.as_deref())
+                && let Some((bt_slots, la_slots)) = lc.context_reverse_chain(id)
+            {
+                (
+                    bt_slots.len(),
+                    MatchFn::LazyCoverage {
+                        id,
+                        part: LAZY_PART_REV_BT,
+                        offset: 0,
+                    },
+                    la_slots.len(),
+                    MatchFn::LazyCoverage {
+                        id,
+                        part: LAZY_PART_REV_LA,
+                        offset: 0,
+                    },
+                )
             } else {
                 (
                     backtrack.len(),
@@ -143,7 +166,9 @@ pub(crate) fn apply<'p, 'a>(
                 c.replace_glyph_inplace(sub);
                 true
             } else {
-                c.buffer.unsafe_to_concat_from_outbuffer(start, end);
+                if TRACK_UNSAFE {
+                    c.buffer.unsafe_to_concat_from_outbuffer(start, end);
+                }
                 false
             }
         }
@@ -165,17 +190,17 @@ fn apply_sequence(
         c.buffer.delete_glyph();
         return true;
     }
-    let cur = *c.buffer.cur(0);
-    let klass = if cur.is_ligature() {
+    let idx = c.buffer.idx;
+    let klass = if c.buffer.soa.is_ligature_at(idx) {
         gprops::BASE_GLYPH
     } else {
         0
     };
-    let lig_id = cur.lig_id();
+    let lig_id = c.buffer.soa.lig_id_at(idx);
     for i in 0..count {
         if lig_id == 0 {
             let comp = u8::try_from(i & 0x0F).unwrap_or(0);
-            c.buffer.cur_mut(0).set_lig_props_for_component(comp);
+            c.buffer.soa.set_lig_props_for_component_at(idx, comp);
         }
         let g = seq.and_then(|s| s.get(i)).unwrap_or(0);
         c.output_glyph_for_component(g, klass);
@@ -194,7 +219,7 @@ fn apply_alternates(
     if count == 0 {
         return false;
     }
-    let glyph_mask = c.buffer.cur(0).mask;
+    let glyph_mask = c.buffer.soa.mask_at(c.buffer.idx);
     let lookup_mask = c.lookup_mask;
     let shift = lookup_mask.trailing_zeros();
     let mut alt_index = (lookup_mask & glyph_mask).checked_shr(shift).unwrap_or(0);
@@ -217,7 +242,7 @@ fn apply_alternates(
 }
 
 /// `Ligature::apply`.
-fn apply_ligature<'a>(
+fn apply_ligature<'a, const TRACK_UNSAFE: bool>(
     c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
     lig: &Ligature<'a>,
 ) -> bool {
@@ -236,8 +261,10 @@ fn apply_ligature<'a>(
             true
         }
         Err(end) => {
-            let idx = c.buffer.idx;
-            c.buffer.unsafe_to_concat(idx, end);
+            if TRACK_UNSAFE {
+                let idx = c.buffer.idx;
+                c.buffer.unsafe_to_concat(idx, end);
+            }
             false
         }
     }
@@ -245,12 +272,13 @@ fn apply_ligature<'a>(
 
 /// `LigatureSet::apply`, with HarfBuzz's fast path for more than one
 /// ligature.
-fn apply_ligature_set<'a>(
+fn apply_ligature_set<'a, const TRACK_UNSAFE: bool>(
     c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
     ligs: impl Iterator<Item = Ligature<'a>> + Clone,
+    digest_second: Digest,
 ) -> bool {
     let slow = |c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>| {
-        ligs.clone().any(|l| apply_ligature(c, &l))
+        ligs.clone().any(|l| apply_ligature::<TRACK_UNSAFE>(c, &l))
     };
     // The fast path depends on the number of readable ligatures, not on
     // the raw offset count. Inspect only two; do not allocate or parse
@@ -264,19 +292,24 @@ fn apply_ligature_set<'a>(
     let (second, unsafe_to) = match c.iter_next(Which::Context) {
         Ok(()) => {
             let at = c.iter_context.idx;
-            let info = c.buffer.info[at];
-            if c.may_skip_at(Which::Context, &info) != Skip::No {
+            if c.may_skip_at(Which::Context, at) != Skip::No {
                 return slow(c);
             }
-            (info.codepoint, at.wrapping_add(1))
+            (c.buffer.soa.codepoint_at(at), at.wrapping_add(1))
         }
         Err(_) => return slow(c),
     };
+    if digest_second != Digest::full() && !digest_second.may_have(second) {
+        if TRACK_UNSAFE {
+            c.buffer.unsafe_to_concat(idx, unsafe_to);
+        }
+        return false;
+    }
     let mut unsafe_to_concat = false;
     for l in ligs {
         if l.components.is_empty() || l.components.get(0) == Some(second) {
-            if apply_ligature(c, &l) {
-                if unsafe_to_concat {
+            if apply_ligature::<TRACK_UNSAFE>(c, &l) {
+                if TRACK_UNSAFE && unsafe_to_concat {
                     let idx = c.buffer.idx;
                     c.buffer.unsafe_to_concat(idx, unsafe_to);
                 }
@@ -286,7 +319,7 @@ fn apply_ligature_set<'a>(
             unsafe_to_concat = true;
         }
     }
-    if unsafe_to_concat {
+    if TRACK_UNSAFE && unsafe_to_concat {
         let idx = c.buffer.idx;
         c.buffer.unsafe_to_concat(idx, unsafe_to);
     }

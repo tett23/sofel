@@ -248,6 +248,10 @@ fn adr0243_i4_recursive_match_allocates_zero_bytes() {
     assert_eq!(warm.glyph_positions()[4].x_offset, 25);
 
     let mut buf = warm.into_unicode();
+    buf.set_flags(BufferFlags::PRODUCE_UNSAFE_TO_CONCAT);
+    buf.push_utf8(b"abcdabcd", 0, None);
+    let warm = shape(instance, &scale, &plan, buf);
+    let mut buf = warm.into_unicode();
     let (buf, calls, bytes) = measure(|| {
         for _ in 0..8 {
             buf.push_utf8(b"abcdabcd", 0, None);

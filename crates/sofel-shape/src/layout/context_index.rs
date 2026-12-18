@@ -23,18 +23,18 @@ use super::map::LookupMap;
 use super::pair_index::CoverageBits;
 
 /// Total bitset byte budget across unique `CoverageBits` entries in one plan.
-pub(super) const CONTEXT_BITS_BUDGET: usize = 256 * 1024;
+pub(crate) const CONTEXT_BITS_BUDGET: usize = 256 * 1024;
 /// Maximum unique `Coverage` entries indexed in one plan.
-const MAX_UNIQUE_COVERAGES: usize = 16_384;
+pub(crate) const MAX_UNIQUE_COVERAGES: usize = 16_384;
 /// Maximum total coverage-array slots indexed in one plan.
-const MAX_CONTEXT_SLOTS: usize = 262_144;
+pub(crate) const MAX_CONTEXT_SLOTS: usize = 262_144;
 
 /// Index of one preindexed subtable inside [`ContextCoverages`].
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) struct ContextSubtableId(NonZeroU32);
+pub(crate) struct ContextSubtableId(pub(crate) NonZeroU32);
 
 #[derive(Clone, Copy, Debug)]
-enum ContextSubtable {
+pub(crate) enum ContextSubtable {
     Sequence {
         start: u32,
         len: u32,
@@ -124,7 +124,7 @@ impl<'a> ContextCoverages<'a> {
         };
 
         for lookup_idx in gsub_indices {
-            let Some(accel) = gsub.lookups.get_mut(lookup_idx).and_then(Option::as_mut) else {
+            let Some(super::LookupSlot::Prepared(accel)) = gsub.lookups.get_mut(lookup_idx) else {
                 continue;
             };
             for sub in &mut accel.subtables {
@@ -153,7 +153,7 @@ impl<'a> ContextCoverages<'a> {
         }
 
         for lookup_idx in gpos_indices {
-            let Some(accel) = gpos.lookups.get_mut(lookup_idx).and_then(Option::as_mut) else {
+            let Some(super::LookupSlot::Prepared(accel)) = gpos.lookups.get_mut(lookup_idx) else {
                 continue;
             };
             for sub in &mut accel.subtables {
