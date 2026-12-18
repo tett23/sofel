@@ -424,6 +424,7 @@ jobs:
         if: matrix.extra
         env:
           SOFEL_REQUIRE_TESTDATA: '1'
+          SOFEL_REQUIRE_EXTRA_FONTS: '1'
           SOFEL_REQUIRE_HB_DUMP: '1'
           SOFEL_HB_DUMP: ${{ github.workspace }}/target/hb-dump/hb-dump
         run: |

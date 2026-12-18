@@ -1693,7 +1693,7 @@ Copyright notices and complete license text from this fixed source:
 
 ### hangings-license
 
-Source: https://raw.githubusercontent.com/spdx/license-list-data/8ef412df51e71cd92dafdf837676973375627222/text/OFL-1.1.txt (clarified by author Ben Wagner in Savannah bug #46486)
+Source: https://raw.githubusercontent.com/spdx/license-list-data/8ef412df51e71cd92dafdf837676973375627222/text/OFL-1.1.txt (upstream repository carries no standalone license file; SIL OFL 1.1 clarified by author Ben Wagner in Savannah bug #46486: https://savannah.nongnu.org/bugs/?46486)
 
 Copyright notice and complete license text:
 
