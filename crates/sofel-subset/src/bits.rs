@@ -122,16 +122,22 @@ impl BitSet {
         if self.words.len() <= wb {
             self.words.resize(wb.saturating_add(1), 0);
         }
+        let mut added = 0u64;
         for w in wa..=wb {
             let base = u32::try_from(w).unwrap_or(0) << 6;
             let lo = a.max(base).wrapping_sub(base);
             let hi = b.min(base | 63).wrapping_sub(base);
             let mask = (u64::MAX >> 63u32.wrapping_sub(hi)) & (u64::MAX << lo);
             if let Some(x) = self.words.get_mut(w) {
-                *x |= mask;
+                let old = *x;
+                let new = old | mask;
+                if new != old {
+                    *x = new;
+                    added = added.saturating_add(u64::from((new ^ old).count_ones()));
+                }
             }
         }
-        self.recount();
+        self.pop = self.pop.saturating_add(added);
     }
 
     /// Removes `v` (`del`).
@@ -145,10 +151,44 @@ impl BitSet {
         }
     }
 
-    /// Removes every value at or above `v` (`del_range (v, INVALID)`).
+    /// Removes every value at or above `v` (`del_range (v, INVALID)`) in place.
     pub fn truncate(&mut self, v: u32) {
-        let doomed: Vec<u32> = self.iter().filter(|&x| x >= v).collect();
-        doomed.into_iter().for_each(|x| self.remove(x));
+        if v > CAP {
+            return;
+        }
+        if v == 0 {
+            self.clear();
+            return;
+        }
+        let (w, b) = split(v);
+        if w >= self.words.len() {
+            return;
+        }
+        let mut removed = 0u64;
+        if let Some(word) = self.words.get_mut(w) {
+            let keep = (1u64 << b).wrapping_sub(1);
+            let old = *word;
+            let new = old & keep;
+            if new != old {
+                removed = u64::from((old ^ new).count_ones());
+                *word = new;
+            }
+        }
+        for &word in self.words.iter().skip(w.saturating_add(1)) {
+            removed = removed.saturating_add(u64::from(word.count_ones()));
+        }
+        self.pop = self.pop.saturating_sub(removed);
+        self.words.truncate(w.saturating_add(1));
+        while self.words.last() == Some(&0) {
+            self.words.pop();
+        }
+    }
+
+    /// Copies all members from `other`, reusing existing backing capacity.
+    pub fn copy_from(&mut self, other: &BitSet) {
+        self.words.clear();
+        self.words.extend_from_slice(&other.words);
+        self.pop = other.pop;
     }
 
     /// The number of members (`get_population`).
@@ -225,29 +265,106 @@ impl BitSet {
             })
     }
 
-    fn recount(&mut self) {
-        self.pop = self.words.iter().map(|w| u64::from(w.count_ones())).sum();
-    }
-
     /// Adds every member of `other` (`union_`).
     pub fn union(&mut self, other: &BitSet) {
+        if other.pop == 0 {
+            return;
+        }
         if self.words.len() < other.words.len() {
             self.words.resize(other.words.len(), 0);
         }
-        self.words
-            .iter_mut()
-            .zip(other.words.iter())
-            .for_each(|(a, b)| *a |= *b);
-        self.recount();
+        let n = self.words.len().min(other.words.len());
+        let mut added = 0u64;
+        for (a, &b) in self.words.iter_mut().take(n).zip(other.words.iter()) {
+            if b == 0 {
+                continue;
+            }
+            let old = *a;
+            let new = old | b;
+            if new != old {
+                *a = new;
+                added = added.saturating_add(u64::from((new ^ old).count_ones()));
+            }
+        }
+        self.pop = self.pop.saturating_add(added);
     }
 
     /// Removes every member of `other` (`subtract`).
     pub fn subtract(&mut self, other: &BitSet) {
+        if self.pop == 0 || other.pop == 0 {
+            return;
+        }
+        let n = self.words.len().min(other.words.len());
+        let mut removed = 0u64;
+        for (a, &b) in self.words.iter_mut().take(n).zip(other.words.iter()) {
+            if b == 0 || *a == 0 {
+                continue;
+            }
+            let old = *a;
+            let new = old & !b;
+            if new != old {
+                *a = new;
+                removed = removed.saturating_add(u64::from((old ^ new).count_ones()));
+            }
+        }
+        self.pop = self.pop.saturating_sub(removed);
+    }
+
+    /// Whether any member is also in `other`.
+    pub fn intersects(&self, other: &BitSet) -> bool {
+        if self.pop == 0 || other.pop == 0 {
+            return false;
+        }
         self.words
-            .iter_mut()
+            .iter()
             .zip(other.words.iter())
-            .for_each(|(a, b)| *a &= !*b);
-        self.recount();
+            .any(|(&a, &b)| (a & b) != 0)
+    }
+
+    /// Adds `a ∩ b` to `self`.
+    pub fn union_intersect(&mut self, a: &BitSet, b: &BitSet) {
+        if a.pop == 0 || b.pop == 0 {
+            return;
+        }
+        let n = a.words.len().min(b.words.len());
+        let mut last_non_zero = None;
+        for (i, (&wa, &wb)) in a.words.iter().take(n).zip(b.words.iter()).enumerate().rev() {
+            if (wa & wb) != 0 {
+                last_non_zero = Some(i);
+                break;
+            }
+        }
+        let Some(last) = last_non_zero else {
+            return;
+        };
+        if self.words.len() <= last {
+            self.words.resize(last.saturating_add(1), 0);
+        }
+        let mut added = 0u64;
+        for (dst, (&wa, &wb)) in self.words.iter_mut().zip(
+            a.words
+                .iter()
+                .zip(b.words.iter())
+                .take(last.saturating_add(1)),
+        ) {
+            let m = wa & wb;
+            if m == 0 {
+                continue;
+            }
+            let old = *dst;
+            let new = old | m;
+            if new != old {
+                *dst = new;
+                added = added.saturating_add(u64::from((new ^ old).count_ones()));
+            }
+        }
+        self.pop = self.pop.saturating_add(added);
+    }
+
+    /// Whether `self` and `other` intersect, checking each element in `a - b` if `sub` is true:
+    /// specifically, whether `self` has any member NOT in `other` (`!self.is_subset(other)`).
+    pub fn intersects_complement(&self, excluded: &BitSet) -> bool {
+        !self.is_subset(excluded)
     }
 
     /// Whether every member is in `other` (`is_subset`).
@@ -310,5 +427,50 @@ mod tests {
         // Values beyond 24 bits are never members.
         s.add(0x0100_0000);
         assert!(!s.has(0x0100_0000) && s.len() == 72);
+    }
+
+    #[test]
+    fn adr0257_i2_i3_bitset_incremental_pop_and_in_place_truncate() {
+        let mut s = BitSet::new();
+        assert_eq!(s.len(), 0);
+        s.truncate(0);
+        assert_eq!(s.len(), 0);
+
+        // Word boundary 63, 64, 65 and large sparse entries.
+        s.add_range(62, 66);
+        s.add_range(0, 2);
+        s.add_range(5000, 5065);
+        assert_eq!(s.len(), s.iter().count() as u64);
+
+        let mut other = BitSet::new();
+        other.add_range(63, 64);
+        other.add_range(128, 130);
+        other.add(10_000);
+        assert_eq!(other.len(), other.iter().count() as u64);
+
+        s.union(&other);
+        assert_eq!(s.len(), s.iter().count() as u64);
+
+        let mut sub = BitSet::new();
+        sub.add(64);
+        sub.add_range(5000, 5010);
+        sub.add(999_999);
+        s.subtract(&sub);
+        assert_eq!(s.len(), s.iter().count() as u64);
+
+        // In-place truncate across word boundary must preserve capacity & pointer.
+        let cap_before = s.capacity();
+        let ptr_before = s.words.as_ptr();
+        s.truncate(65);
+        assert_eq!(s.len(), s.iter().count() as u64);
+        assert!(s.max() < 65);
+        assert_eq!(s.capacity(), cap_before);
+        assert_eq!(s.words.as_ptr(), ptr_before);
+
+        // Truncate to empty.
+        s.truncate(0);
+        assert_eq!(s.len(), 0);
+        assert!(s.is_empty());
+        assert_eq!(s.capacity(), cap_before);
     }
 }

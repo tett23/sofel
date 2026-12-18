@@ -59,7 +59,10 @@ use sofel_outline::font::read::colr::FOREGROUND;
 use sofel_outline::font::{Font, HbScale};
 
 use crate::extents::{Extents, ExtentsPainter, ExtentsStacks};
-use crate::paint::{Direct, colr, direct, paint_any, paint_colr_only, svg, svg_doc};
+use crate::paint::{
+    Direct, colr, direct, paint_any, paint_any_tables, paint_colr_only, svg, svg_doc, svg_doc_of,
+};
+use crate::palette::cpal;
 
 pub use paint::Painted;
 pub use palette::{
@@ -72,6 +75,89 @@ pub use sofel_outline::font::read::colr::{
     Affine, ClipBox, ColorLine as RawColorLine, ColorStop as RawColorStop, Paint,
 };
 
+pub(crate) const COLR_FITS_SLOTS: usize = 16;
+
+#[derive(Clone, Copy, Default, Debug)]
+pub(crate) struct ColrFitsEntry {
+    ptr: usize,
+    len: usize,
+    fits: bool,
+    stamp: u32,
+}
+
+#[derive(Clone, Default, Debug)]
+pub(crate) struct ColrFitsCache {
+    entries: [Option<ColrFitsEntry>; COLR_FITS_SLOTS],
+    clock: u32,
+}
+
+impl ColrFitsCache {
+    fn clear(&mut self) {
+        self.entries = [None; COLR_FITS_SLOTS];
+        self.clock = 0;
+    }
+
+    fn next_stamp(&mut self) -> u32 {
+        if self.clock == u32::MAX {
+            let mut order: [usize; COLR_FITS_SLOTS] = core::array::from_fn(|i| i);
+            order.sort_by_key(|&i| self.entries.get(i).and_then(|s| *s).map_or(0, |e| e.stamp));
+            let mut next = 1u32;
+            for i in order {
+                if let Some(Some(entry)) = self.entries.get_mut(i) {
+                    entry.stamp = next;
+                    next = next.saturating_add(1);
+                }
+            }
+            self.clock = next;
+            return next;
+        }
+        self.clock = self.clock.saturating_add(1);
+        self.clock
+    }
+
+    fn get_or_insert(&mut self, colr: &sofel_outline::font::read::colr::Colr<'_>) -> bool {
+        let ptr = colr.data().as_ptr().addr();
+        let len = colr.data().len();
+        if let Some(idx) = self
+            .entries
+            .iter()
+            .position(|slot| matches!(slot, Some(entry) if entry.ptr == ptr && entry.len == len))
+        {
+            let stamp = self.next_stamp();
+            if let Some(Some(entry)) = self.entries.get_mut(idx) {
+                entry.stamp = stamp;
+                return entry.fits;
+            }
+        }
+        let fits = colr.v1_fits();
+        let stamp = self.next_stamp();
+        let mut target = 0usize;
+        let mut oldest = u32::MAX;
+        for (i, slot) in self.entries.iter().enumerate() {
+            match slot {
+                None => {
+                    target = i;
+                    break;
+                }
+                Some(entry) if entry.stamp <= oldest => {
+                    oldest = entry.stamp;
+                    target = i;
+                }
+                Some(_) => {}
+            }
+        }
+        if let Some(slot) = self.entries.get_mut(target) {
+            *slot = Some(ColrFitsEntry {
+                ptr,
+                len,
+                fits,
+                stamp,
+            });
+        }
+        fits
+    }
+}
+
 /// The work memory of [`paint`] and [`glyph_extents`]: color stops and
 /// the glyphs and layers being walked. Keep it and reuse it across
 /// glyphs (ADR 0003).
@@ -80,33 +166,215 @@ pub struct Scratch {
     pub(crate) v1: v1::V1Stacks,
     pub(crate) extents: ExtentsStacks,
     pub(crate) outline: sofel_outline::Scratch,
-    /// The `COLR` table last checked (address and length) and whether
-    /// its version 1 paints fit ([`Colr::v1_fits`]).
-    ///
-    /// [`Colr::v1_fits`]: sofel_outline::font::read::colr::Colr::v1_fits
-    pub(crate) colr_fits: Option<(usize, usize, bool)>,
+    pub(crate) glyph: sofel_outline::font::GlyphScratch,
+    pub(crate) colr_fits: ColrFitsCache,
 }
 
 impl Scratch {
-    /// Forgets the remembered `COLR` check. The check is keyed by the
-    /// table's address and length, so call this (or use a new value)
-    /// before drawing from a font placed where a freed one was (ADR 0165).
+    /// Forgets the remembered `COLR` check and compiled `COLRv1` tape cache.
+    /// The caches are keyed by table addresses and lengths, so call this
+    /// (or use a new value) before drawing from a font placed where a freed
+    /// one was (ADR 0165).
     pub fn clear(&mut self) {
-        self.colr_fits = None;
+        self.colr_fits.clear();
+        self.v1.clear();
+        self.glyph.clear();
     }
 
-    /// Whether the version 1 paints of `colr` fit, remembered for the
-    /// last table.
+    /// Whether the version 1 paints of `colr` fit, remembered in a 16-entry
+    /// LRU cache.
     pub(crate) fn v1_fits(&mut self, colr: &sofel_outline::font::read::colr::Colr<'_>) -> bool {
-        let key = (colr.data().as_ptr() as usize, colr.data().len());
-        match self.colr_fits {
-            Some((p, l, fits)) if (p, l) == key => fits,
-            _ => {
-                let fits = colr.v1_fits();
-                self.colr_fits = Some((key.0, key.1, fits));
-                fits
+        self.colr_fits.get_or_insert(colr)
+    }
+}
+
+/// Pre-parsed sfnt color and bitmap table views borrowed from `Font<'a>`.
+#[derive(Clone, Copy, Debug)]
+pub struct ColorTables<'a> {
+    pub(crate) colr: Option<sofel_outline::font::read::colr::Colr<'a>>,
+    pub(crate) cpal: Option<sofel_outline::font::read::cpal::Cpal<'a>>,
+    pub(crate) svg: Option<sofel_outline::font::read::svg::Svg<'a>>,
+    pub(crate) cbdt: Option<sofel_bitmap::CbdtTable<'a>>,
+    pub(crate) sbix: Option<sofel_bitmap::SbixTable<'a>>,
+    pub(crate) has_ebdt: bool,
+    pub(crate) hb_upem: u16,
+    pub(crate) num_glyphs: u32,
+}
+
+impl<'a> ColorTables<'a> {
+    /// Parses the color and bitmap table directory entries of `font` once.
+    pub fn new(font: &Font<'a>) -> Self {
+        use sofel_bitmap::{CbdtTable, SbixTable, StrikeTable};
+        Self {
+            colr: colr(font),
+            cpal: cpal(font),
+            svg: svg(font),
+            cbdt: CbdtTable::parse(font),
+            sbix: SbixTable::parse(font),
+            has_ebdt: sofel_bitmap::strikes(font)
+                .any(|s| matches!(s.table, StrikeTable::Eblc | StrikeTable::Bloc)),
+            hb_upem: font.hb_units_per_em(),
+            num_glyphs: font.num_glyphs(),
+        }
+    }
+
+    pub(crate) fn unscaled_scale(&self) -> HbScale {
+        let upem = i32::from(self.hb_upem);
+        HbScale::new(upem, upem, self.hb_upem)
+    }
+
+    pub(crate) fn bitmap_extents(
+        &self,
+        glyph: u32,
+        ppem: u16,
+        scale: &HbScale,
+    ) -> Option<GlyphExtents> {
+        self.sbix
+            .and_then(|s| s.extents(glyph, ppem, self.hb_upem, self.num_glyphs, scale))
+            .or_else(|| {
+                self.cbdt
+                    .and_then(|c| c.extents(glyph, ppem, self.hb_upem, scale))
+            })
+    }
+
+    /// The format [`ColorTables::paint`] would paint `glyph` from, without
+    /// walking the paint.
+    pub fn glyph_color_format(&self, glyph: u32) -> Option<ColorFormat> {
+        if let Some(c) = self.colr {
+            if c.version() >= 1 && c.base_glyph_paint(glyph).is_some() {
+                return Some(ColorFormat::ColrV1);
+            }
+            if c.find_base_glyph(glyph)
+                .is_some_and(|r| u32::from(r.glyph) == glyph)
+            {
+                return Some(ColorFormat::ColrV0);
             }
         }
+        if svg_doc_of(self.svg, glyph).is_some() {
+            return Some(ColorFormat::Svg);
+        }
+        if self.cbdt.is_some_and(|cbdt| cbdt.png(glyph, 0).is_some()) {
+            return Some(ColorFormat::Cbdt);
+        }
+        if self
+            .sbix
+            .is_some_and(|sbix| sbix.png(glyph, 0, self.num_glyphs).is_some())
+        {
+            return Some(ColorFormat::Sbix);
+        }
+        None
+    }
+
+    /// The color and bitmap formats of the font, with the `COLR` version 1
+    /// check remembered in `scratch`.
+    pub fn color_formats(&self, scratch: &mut Scratch) -> ColorFormats {
+        let mut bits = 0u8;
+        if self.colr.is_some_and(|c| c.num_base_glyphs() > 0) {
+            bits |= ColorFormats::COLR_V0;
+        }
+        if self.colr.is_some_and(|c| {
+            c.version() >= 1 && c.num_base_glyph_paints() > 0 && scratch.v1_fits(&c)
+        }) {
+            bits |= ColorFormats::COLR_V1;
+        }
+        if self.cpal.is_some_and(|c| c.num_palettes() > 0) {
+            bits |= ColorFormats::CPAL;
+        }
+        if self.svg.is_some() {
+            bits |= ColorFormats::SVG;
+        }
+        if self.cbdt.is_some() {
+            bits |= ColorFormats::CBDT;
+        }
+        if self.sbix.is_some() {
+            bits |= ColorFormats::SBIX;
+        }
+        if self.has_ebdt {
+            bits |= ColorFormats::EBDT;
+        }
+        ColorFormats(bits)
+    }
+
+    /// Paints `glyph` at `instance` using these pre-parsed tables.
+    pub fn paint<'f, 'l, 's: 'l>(
+        &self,
+        instance: sofel_outline::font::var::Instance<'f, 'a, 'l, 's>,
+        glyph: u32,
+        options: &PaintOptions<'a>,
+        scratch: &mut Scratch,
+        painter: &mut impl Painter,
+    ) -> Painted {
+        paint_any_tables(
+            self,
+            instance,
+            glyph,
+            options,
+            scratch,
+            &mut direct(painter),
+        )
+    }
+
+    /// Paints `glyph` at `instance`, passing borrowed [`Image<'a>`] values
+    /// directly to `on_image`.
+    pub fn paint_at_with_image<P: Painter>(
+        &self,
+        instance: sofel_outline::font::var::Instance<'_, 'a, '_, '_>,
+        glyph: u32,
+        options: &PaintOptions<'a>,
+        scratch: &mut Scratch,
+        painter: &mut P,
+        on_image: impl FnMut(&mut P, Image<'a>) -> bool,
+    ) -> Painted {
+        paint_any_tables(
+            self,
+            instance,
+            glyph,
+            options,
+            scratch,
+            &mut Direct { painter, on_image },
+        )
+    }
+
+    /// Records color glyph commands at `instance` using these pre-parsed tables.
+    pub fn paint_recording_at(
+        &self,
+        instance: sofel_outline::font::var::Instance<'_, 'a, '_, '_>,
+        glyph: u32,
+        options: &PaintOptions<'a>,
+        scratch: &mut Scratch,
+        recording: &mut Recording<'a>,
+    ) -> Painted {
+        paint_any_tables(self, instance, glyph, options, scratch, recording)
+    }
+
+    /// HarfBuzz's glyph box of `glyph` at the default scale using these
+    /// pre-parsed tables.
+    pub fn glyph_extents(
+        &self,
+        outlines: &Outlines<'_, '_, '_>,
+        glyph: u32,
+        scratch: &mut Scratch,
+    ) -> Option<GlyphExtents> {
+        self.scaled_glyph_extents(outlines, glyph, &self.unscaled_scale(), scratch)
+    }
+
+    /// [`ColorTables::glyph_extents`] at `scale` (HarfBuzz's font scale).
+    pub fn scaled_glyph_extents(
+        &self,
+        outlines: &Outlines<'_, '_, '_>,
+        glyph: u32,
+        scale: &HbScale,
+        scratch: &mut Scratch,
+    ) -> Option<GlyphExtents> {
+        if let Some(e) = self.bitmap_extents(glyph, 0, scale) {
+            return Some(e);
+        }
+        if let Some(e) = colr_extents(self, outlines, glyph, scale, scratch) {
+            return Some(e);
+        }
+        outlines
+            .hb_extents()
+            .scaled_glyph_extents(sofel_outline::font::read::GlyphId(glyph), scale)
     }
 }
 
@@ -281,32 +549,7 @@ pub fn color_formats(font: &Font<'_>) -> ColorFormats {
 /// [`color_formats`], with the `COLR` version 1 check remembered in
 /// `scratch` as [`paint`] remembers it (ADR 0165).
 pub fn color_formats_with(font: &Font<'_>, scratch: &mut Scratch) -> ColorFormats {
-    use sofel_bitmap::StrikeTable;
-    let c = colr(font);
-    let mut bits = 0u8;
-    if c.is_some_and(|c| c.num_base_glyphs() > 0) {
-        bits |= ColorFormats::COLR_V0;
-    }
-    if c.is_some_and(|c| c.version() >= 1 && c.num_base_glyph_paints() > 0 && scratch.v1_fits(&c)) {
-        bits |= ColorFormats::COLR_V1;
-    }
-    if palette_count(font) > 0 {
-        bits |= ColorFormats::CPAL;
-    }
-    if svg(font).is_some() {
-        bits |= ColorFormats::SVG;
-    }
-    if sofel_bitmap::has_hb_cbdt(font) {
-        bits |= ColorFormats::CBDT;
-    }
-    if sofel_bitmap::has_hb_sbix(font) {
-        bits |= ColorFormats::SBIX;
-    }
-    if sofel_bitmap::strikes(font).any(|s| matches!(s.table, StrikeTable::Eblc | StrikeTable::Bloc))
-    {
-        bits |= ColorFormats::EBDT;
-    }
-    ColorFormats(bits)
+    ColorTables::new(font).color_formats(scratch)
 }
 
 /// The format [`paint`] would paint `glyph` from, without walking the
@@ -317,30 +560,7 @@ pub fn color_formats_with(font: &Font<'_>, scratch: &mut Scratch) -> ColorFormat
 /// drops, it may say [`ColorFormat::ColrV1`] where [`paint`] paints
 /// from version 0 or nothing.
 pub fn glyph_color_format(font: &Font<'_>, glyph: u32) -> Option<ColorFormat> {
-    if let Some(c) = colr(font) {
-        if c.version() >= 1 && c.base_glyph_paint(glyph).is_some() {
-            return Some(ColorFormat::ColrV1);
-        }
-        if c.find_base_glyph(glyph)
-            .is_some_and(|r| u32::from(r.glyph) == glyph)
-        {
-            return Some(ColorFormat::ColrV0);
-        }
-    }
-    if svg_doc(font, glyph).is_some() {
-        return Some(ColorFormat::Svg);
-    }
-    let scale = HbScale::unscaled(font);
-    if sofel_bitmap::cbdt_png(font, glyph, 0).is_some()
-        && (sofel_bitmap::sbix_extents(font, glyph, 0, &scale).is_some()
-            || sofel_bitmap::cbdt_extents(font, glyph, 0, &scale).is_some())
-    {
-        return Some(ColorFormat::Cbdt);
-    }
-    if sofel_bitmap::sbix_png(font, glyph, 0).is_some() {
-        return Some(ColorFormat::Sbix);
-    }
-    None
+    ColorTables::new(font).glyph_color_format(glyph)
 }
 
 /// `(float) v`.
@@ -360,12 +580,7 @@ pub fn glyph_extents(
     glyph: u32,
     scratch: &mut Scratch,
 ) -> Option<GlyphExtents> {
-    scaled_glyph_extents(
-        outlines,
-        glyph,
-        &HbScale::unscaled(outlines.font()),
-        scratch,
-    )
+    ColorTables::new(outlines.font()).glyph_extents(outlines, glyph, scratch)
 }
 
 /// [`glyph_extents`] at `scale` (HarfBuzz's font scale).
@@ -375,30 +590,18 @@ pub fn scaled_glyph_extents(
     scale: &HbScale,
     scratch: &mut Scratch,
 ) -> Option<GlyphExtents> {
-    let font = outlines.font();
-    if let Some(e) = sofel_bitmap::sbix_extents(font, glyph, 0, scale) {
-        return Some(e);
-    }
-    if let Some(e) = sofel_bitmap::cbdt_extents(font, glyph, 0, scale) {
-        return Some(e);
-    }
-    if let Some(e) = colr_extents(outlines, glyph, scale, scratch) {
-        return Some(e);
-    }
-    outlines
-        .hb_extents()
-        .scaled_glyph_extents(sofel_outline::font::read::GlyphId(glyph), scale)
+    ColorTables::new(outlines.font()).scaled_glyph_extents(outlines, glyph, scale, scratch)
 }
 
 /// HarfBuzz's `COLR::get_extents`: the clip box, else the painted box.
 fn colr_extents(
+    tables: &ColorTables<'_>,
     outlines: &Outlines<'_, '_, '_>,
     glyph: u32,
     scale: &HbScale,
     scratch: &mut Scratch,
 ) -> Option<GlyphExtents> {
-    let font = outlines.font();
-    let c = colr(font)?;
+    let c = tables.colr?;
     if c.version() >= 1
         && let Some(b) = c.clip_box(glyph)
     {
@@ -411,14 +614,27 @@ fn colr_extents(
         };
         return Some(scale.scale_glyph_extents(e));
     }
-    let upem = to_f32(i32::from(font.hb_units_per_em()));
+    let has_v1 = c.version() >= 1
+        && c.num_base_glyph_paints() > 0
+        && scratch.v1_fits(&c)
+        && (scratch
+            .v1
+            .has_tape(c.data().as_ptr().addr(), c.data().len(), glyph)
+            || c.base_glyph_paint(glyph).is_some());
+    let has_v0 = !has_v1
+        && c.find_base_glyph(glyph)
+            .is_some_and(|r| u32::from(r.glyph) == glyph);
+    if !has_v1 && !has_v0 {
+        return None;
+    }
+    let upem = to_f32(i32::from(tables.hb_upem));
     let root = Transform::scale(
         to_f32(scale.x_scale()) / upem,
         to_f32(scale.y_scale()) / upem,
     );
     let mut stacks = core::mem::take(&mut scratch.extents);
     let mut outline = core::mem::take(&mut scratch.outline);
-    let mut glyph_scratch = sofel_outline::font::GlyphScratch::default();
+    let mut glyph_scratch = core::mem::take(&mut scratch.glyph);
     let (painted, e) = {
         // HarfBuzz draws the layer's outline and takes every point, as
         // the control box of the loaded outline does.
@@ -455,6 +671,7 @@ fn colr_extents(
             ..PaintOptions::default()
         };
         let painted = paint_colr_only(
+            tables,
             outlines.instance(),
             glyph,
             &options,
@@ -465,6 +682,7 @@ fn colr_extents(
     };
     scratch.extents = stacks;
     scratch.outline = outline;
+    scratch.glyph = glyph_scratch;
     painted?;
     Some(if e.is_void() {
         GlyphExtents::default()

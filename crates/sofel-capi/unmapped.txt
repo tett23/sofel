@@ -79,6 +79,9 @@ sofel_read::name::* Zero-copy Rust views and per-table validators; C reads the b
 sofel_read::os2::* Zero-copy Rust views and per-table validators; C reads the bytes with sofel_font_table and validates with sofel_validate.
 sofel_read::post::* Zero-copy Rust views and per-table validators; C reads the bytes with sofel_font_table and validates with sofel_validate.
 sofel_read::sfnt::* Views of the table directory and container headers; C opens a font of a collection or dfont by index with sofel_font_create and reads tables with sofel_font_table.
+sofel_font::Font::var_tables Pre-opened variation table handles for Rust callers avoiding per-glyph sfnt lookups (ADR 0254).
+sofel_font::var::VarTables::* Pre-opened variation table handles borrowed from Font (ADR 0254).
+sofel_font::CffAccel::* Pre-resolved immutable CFF/CFF2 subfont and FDSelect accelerator for Rust outline drawing (ADR 0254).
 sofel_font::Font::shaping_table The C shaping entry points select these tables internally; sofel_font_table exposes the original input.
 sofel_font::Font::shaping_tables Evaluates GDEF, GSUB, and GPOS admission once into a Copy Rust handle for ShapePlan::new_with_tables; C builds plans through sofel_shape_plan_create (root ADR 0244).
 sofel_font::ShapingTables::* Borrowed Rust handle holding pre-assessed shaping table slices; C builds plans through sofel_shape_plan_create (root ADR 0244).
@@ -357,3 +360,21 @@ sofel_glyph_render::render_text_color High-level color text-image helper for Rus
 sofel_glyph_render::render_text_color_with Reuses a caller-supplied ShapePlan, Scratch, and ColorScratch across lines for Rust callers; root ADR 0244 extends the Rust text API only.
 sofel_raster::DirectPen::finish Direct L1 band rasterizer finish helper for Rust callers (root ADR 0255); C uses high-level outline/glyph rasterizers.
 sofel_raster::Rasterizer::begin_placed Starts a direct placed-outline rasterization session for Rust callers (root ADR 0255).
+sofel_bitmap::CbdtTable::extents Pre-parsed CBDT table helper for Rust callers (root ADR 0253); C exposes PNG decoding via glyph color endpoints.
+sofel_bitmap::CbdtTable::parse Pre-parsed CBDT table constructor for Rust callers (root ADR 0253); C uses sofel_bitmap_* helpers.
+sofel_bitmap::CbdtTable::png Pre-parsed CBDT PNG reader for Rust callers (root ADR 0253); C uses high-level paint endpoints.
+sofel_bitmap::CbdtTable::png_and_extents Combined CBDT PNG and extents helper for Rust callers (root ADR 0253).
+sofel_bitmap::SbixTable::extents Pre-parsed sbix table helper for Rust callers (root ADR 0253).
+sofel_bitmap::SbixTable::parse Pre-parsed sbix table constructor for Rust callers (root ADR 0253).
+sofel_bitmap::SbixTable::png Pre-parsed sbix PNG reader for Rust callers (root ADR 0253).
+sofel_bitmap::SbixTable::png_and_extents Combined sbix PNG and extents helper for Rust callers (root ADR 0253).
+sofel_color::ColorTables::color_formats Batch color-format query via ColorTables for Rust callers (root ADR 0253); C exposes per-glyph queries.
+sofel_color::ColorTables::glyph_color_format Pre-parsed glyph format query via ColorTables for Rust callers (root ADR 0253).
+sofel_color::ColorTables::glyph_extents Pre-parsed color extents query via ColorTables for Rust callers (root ADR 0253).
+sofel_color::ColorTables::new Constructs a reusable ColorTables view for Rust callers (root ADR 0253).
+sofel_color::ColorTables::paint Pre-parsed color glyph paint helper for Rust callers (root ADR 0253).
+sofel_color::ColorTables::paint_at_with_image Pre-parsed variable color paint with custom image callback for Rust callers (root ADR 0253).
+sofel_color::ColorTables::paint_recording_at Pre-parsed variable color recording helper for Rust callers (root ADR 0253).
+sofel_color::ColorTables::scaled_glyph_extents Pre-parsed scaled color extents query for Rust callers (root ADR 0253).
+sofel_font::GlyphScratch::clear Resets reusable glyph variation scratch capacity for Rust callers (root ADR 0253).
+sofel_raster::unpremultiply_bgra_to_rgba_into Zero-allocation BGRA-to-RGBA unpremultiply into caller slice for Rust callers (root ADR 0253); C returns newly allocated buffers.

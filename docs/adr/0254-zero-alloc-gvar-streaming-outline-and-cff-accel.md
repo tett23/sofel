@@ -1,6 +1,6 @@
 # ADR 0254: ゼロ確保 gvar と 1 パス輪郭出力および CFF アクセラレータで可変と CFF の輪郭と幅を 0.50x 以下にする
 
-Status: proposed
+Status: accepted
 
 ## 文脈
 

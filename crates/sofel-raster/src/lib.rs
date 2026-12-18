@@ -65,7 +65,10 @@ mod paint_mask;
 pub use color_gradient::ColorGradient;
 pub use paint_mask::{MaskCells, PaintMask};
 
-pub use blend::{BgraImage, RgbaImage, blend_layer, blend_sampled, unpremultiply_bgra_to_rgba};
+pub use blend::{
+    BgraImage, RgbaImage, blend_layer, blend_sampled, unpremultiply_bgra_to_rgba,
+    unpremultiply_bgra_to_rgba_into,
+};
 
 mod bitmap_sdf;
 mod harmony;

@@ -195,28 +195,30 @@ pub(crate) fn subset(
     // `subset_update_header` returns false for a header that fails the
     // sanitizer, and HarfBuzz drops the header and this table without
     // failing (root ADR 0204).
-    let Some(h) = header(font, htag, wide) else {
+    let Some(h_src) = header(font, htag, wide) else {
         return Ok(false);
     };
-    let mut h = h.to_vec();
-    if wide {
-        if let Some(f) = h.get_mut(34..38) {
-            f.copy_from_slice(&nlm.to_be_bytes());
-        }
-    } else {
-        if nlm > 0xFFFF {
-            s.err(Errors::INT_OVERFLOW);
-            return Ok(false);
-        }
-        if let Some(f) = h.get_mut(34..36) {
+    if !wide && nlm > 0xFFFF {
+        s.err(Errors::INT_OVERFLOW);
+        return Ok(false);
+    }
+    tables.push_with(htag, |out| -> Result<(), SubsetError> {
+        let start = out.len();
+        out.extend_from_slice(h_src);
+        let h = out.get_mut(start..).unwrap_or(&mut []);
+        if wide {
+            if let Some(f) = h.get_mut(34..38) {
+                f.copy_from_slice(&nlm.to_be_bytes());
+            }
+        } else if let Some(f) = h.get_mut(34..36) {
             f.copy_from_slice(&((nlm & 0xFFFF) as u16).to_be_bytes());
         }
-    }
-    if plan.var.instancing() {
-        update_header(&mut h, map, bounds);
-        super::mvar::apply(plan, font, htag, &mut h)?;
-    }
-    tables.insert(htag, h);
+        if plan.var.instancing() {
+            update_header(h, map, bounds);
+            super::mvar::apply(plan, font, htag, h)?;
+        }
+        Ok(())
+    })?;
     Ok(true)
 }
 

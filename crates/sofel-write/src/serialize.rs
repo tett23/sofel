@@ -8,7 +8,6 @@
 //! the root; [`Packed::resolve`] lays the objects out (the last packed
 //! first) and writes the offsets.
 
-use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 /// An object's index among the packed objects; 0 is the null object.
@@ -97,7 +96,34 @@ struct Frame {
     packed_at_push: usize,
 }
 
-type Key = (Vec<u8>, Vec<Link>);
+fn hash_object(bytes: &[u8], links: &[Link]) -> u64 {
+    let mut h = 0xcbf2_9ce4_8422_2325u64;
+    let mix = |h: &mut u64, v: u64| {
+        *h ^= v;
+        *h = h.wrapping_mul(0x0100_0000_01b3);
+    };
+    mix(&mut h, bytes.len() as u64);
+    let (chunks, tail) = bytes.as_chunks::<8>();
+    for &c in chunks {
+        mix(&mut h, u64::from_le_bytes(c));
+    }
+    for &b in tail {
+        mix(&mut h, u64::from(b));
+    }
+    mix(&mut h, links.len() as u64);
+    for l in links {
+        let w = match l.whence {
+            Whence::Head => 0u64,
+            Whence::Tail => 1u64,
+            Whence::Absolute => 2u64,
+        };
+        let packed =
+            u64::from(l.width) | (u64::from(l.signed) << 8) | (w << 9) | (u64::from(l.bias) << 16);
+        mix(&mut h, packed);
+        mix(&mut h, (u64::from(l.position) << 32) | u64::from(l.objidx));
+    }
+    h
+}
 
 /// The serializer (`hb_serialize_context_t`). It starts with the root
 /// object pushed.
@@ -105,8 +131,11 @@ type Key = (Vec<u8>, Vec<Link>);
 pub struct Serializer {
     stack: Vec<Frame>,
     packed: Vec<Object>,
-    keys: Vec<Option<Key>>,
-    map: BTreeMap<Key, ObjIdx>,
+    packed_meta: Vec<(u64, bool)>,
+    hash_slots: Vec<ObjIdx>,
+    hash_len: usize,
+    free_objects: Vec<Object>,
+    starts_scratch: Vec<usize>,
     errors: Errors,
     packed_bytes: usize,
     peak: usize,
@@ -132,14 +161,112 @@ pub enum Packed {
 impl Serializer {
     /// A serializer with the root object pushed (`start_serialize`).
     pub fn new() -> Serializer {
+        let mut stack = Vec::with_capacity(8);
+        stack.push(Frame::default());
+        let mut packed = Vec::with_capacity(16);
+        packed.push(Object::default());
+        let mut packed_meta = Vec::with_capacity(16);
+        packed_meta.push((0, false));
         Serializer {
-            stack: alloc::vec![Frame::default()],
-            packed: alloc::vec![Object::default()],
-            keys: alloc::vec![None],
-            map: BTreeMap::new(),
+            stack,
+            packed,
+            packed_meta,
+            hash_slots: Vec::new(),
+            hash_len: 0,
+            free_objects: Vec::new(),
+            starts_scratch: Vec::new(),
             errors: Errors::NONE,
             packed_bytes: 0,
             peak: 0,
+        }
+    }
+
+    /// Resets the serializer for a new table while preserving internal
+    /// workspace capacities and reserving at least `estimated_bytes` on
+    /// the root object buffer.
+    pub fn reset_with_estimate(&mut self, estimated_bytes: usize) {
+        self.errors = Errors::NONE;
+        self.packed_bytes = 0;
+        self.peak = 0;
+        self.hash_slots.fill(0);
+        self.hash_len = 0;
+        self.packed_meta.truncate(1);
+        while self.packed.len() > 1 {
+            if let Some(o) = self.packed.pop() {
+                self.free_objects.push(o);
+            }
+        }
+        if self.packed.is_empty() {
+            self.packed.push(Object::default());
+        }
+        while self.stack.len() > 1 {
+            if let Some(f) = self.stack.pop() {
+                self.free_objects.push(f.obj);
+            }
+        }
+        if self.stack.is_empty() {
+            self.stack.push(Frame::default());
+        }
+        if let Some(root) = self.stack.first_mut() {
+            root.obj.bytes.clear();
+            root.obj.real_links.clear();
+            root.obj.virtual_links.clear();
+            root.packed_at_push = 1;
+            let cap = root.obj.bytes.capacity();
+            if cap < estimated_bytes {
+                root.obj.bytes.reserve(estimated_bytes.saturating_sub(cap));
+            }
+        }
+    }
+
+    fn alloc_object(&mut self) -> Object {
+        match self.free_objects.pop() {
+            Some(mut o) => {
+                o.bytes.clear();
+                o.real_links.clear();
+                o.virtual_links.clear();
+                o
+            }
+            None => Object {
+                bytes: Vec::with_capacity(256),
+                real_links: Vec::new(),
+                virtual_links: Vec::new(),
+            },
+        }
+    }
+
+    fn rebuild_hash_table(&mut self) {
+        self.hash_slots.fill(0);
+        self.hash_len = 0;
+        if self.hash_slots.is_empty() {
+            return;
+        }
+        let mask = self.hash_slots.len().wrapping_sub(1);
+        for (idx, &(h, shared)) in self.packed_meta.iter().enumerate().skip(1) {
+            if !shared {
+                continue;
+            }
+            let mut pos = usize::try_from(h & (mask as u64)).unwrap_or(0);
+            while let Some(slot) = self.hash_slots.get_mut(pos) {
+                if *slot == 0 {
+                    *slot = u32::try_from(idx).unwrap_or(u32::MAX);
+                    self.hash_len = self.hash_len.saturating_add(1);
+                    break;
+                }
+                pos = pos.wrapping_add(1) & mask;
+            }
+        }
+    }
+
+    fn ensure_hash_capacity(&mut self) {
+        if self.hash_slots.is_empty() {
+            self.hash_slots.resize(64, 0);
+            return;
+        }
+        if self.hash_len.saturating_mul(10) >= self.hash_slots.len().saturating_mul(7) {
+            let new_len = self.hash_slots.len().saturating_mul(2).max(64);
+            self.hash_slots.resize(new_len, 0);
+            self.rebuild_hash_table();
         }
     }
 
@@ -354,8 +481,9 @@ impl Serializer {
             return;
         }
         let packed_at_push = self.packed.len();
+        let obj = self.alloc_object();
         self.stack.push(Frame {
-            obj: Object::default(),
+            obj,
             packed_at_push,
         });
     }
@@ -367,6 +495,7 @@ impl Serializer {
             return;
         }
         if let Some(f) = self.stack.pop() {
+            self.free_objects.push(f.obj);
             self.truncate_packed(f.packed_at_push);
         }
     }
@@ -384,43 +513,66 @@ impl Serializer {
         };
         let obj = frame.obj;
         if obj.bytes.is_empty() {
+            self.free_objects.push(obj);
             return 0;
         }
         if share {
-            let key = (obj.bytes, obj.real_links);
-            if let Some(&idx) = self.map.get(&key) {
-                if let Some(to) = self.packed.get_mut(idx as usize) {
-                    to.virtual_links.extend_from_slice(&obj.virtual_links);
+            self.ensure_hash_capacity();
+            let h = hash_object(&obj.bytes, &obj.real_links);
+            let mask = self.hash_slots.len().wrapping_sub(1);
+            let mut pos = usize::try_from(h & (mask as u64)).unwrap_or(0);
+            loop {
+                let slot = self.hash_slots.get(pos).copied().unwrap_or(0);
+                if slot == 0 {
+                    let idx = u32::try_from(self.packed.len()).unwrap_or(u32::MAX);
+                    self.packed_bytes = self.packed_bytes.saturating_add(obj.bytes.len());
+                    self.packed.push(obj);
+                    self.packed_meta.push((h, true));
+                    if let Some(cell) = self.hash_slots.get_mut(pos) {
+                        *cell = idx;
+                    }
+                    self.hash_len = self.hash_len.saturating_add(1);
+                    return idx;
                 }
-                return idx;
+                if self
+                    .packed_meta
+                    .get(slot as usize)
+                    .is_some_and(|&(eh, _)| eh == h)
+                    && self
+                        .packed
+                        .get(slot as usize)
+                        .is_some_and(|p| p.bytes == obj.bytes && p.real_links == obj.real_links)
+                {
+                    if let Some(to) = self.packed.get_mut(slot as usize) {
+                        to.virtual_links.extend_from_slice(&obj.virtual_links);
+                    }
+                    self.free_objects.push(obj);
+                    return slot;
+                }
+                pos = pos.wrapping_add(1) & mask;
             }
-            let idx = u32::try_from(self.packed.len()).unwrap_or(u32::MAX);
-            self.packed_bytes = self.packed_bytes.saturating_add(key.0.len());
-            self.packed.push(Object {
-                bytes: key.0.clone(),
-                real_links: key.1.clone(),
-                virtual_links: obj.virtual_links,
-            });
-            self.map.insert(key.clone(), idx);
-            self.keys.push(Some(key));
-            idx
         } else {
             let idx = u32::try_from(self.packed.len()).unwrap_or(u32::MAX);
             self.packed_bytes = self.packed_bytes.saturating_add(obj.bytes.len());
             self.packed.push(obj);
-            self.keys.push(None);
+            self.packed_meta.push((0, false));
             idx
         }
     }
 
     fn truncate_packed(&mut self, len: usize) {
+        let mut rebuild = false;
         while self.packed.len() > len.max(1) {
             if let Some(o) = self.packed.pop() {
                 self.packed_bytes = self.packed_bytes.saturating_sub(o.bytes.len());
+                self.free_objects.push(o);
             }
-            if let Some(Some(key)) = self.keys.pop() {
-                self.map.remove(&key);
+            if let Some((_, shared)) = self.packed_meta.pop() {
+                rebuild |= shared;
             }
+        }
+        if rebuild {
+            self.rebuild_hash_table();
         }
     }
 
@@ -573,6 +725,30 @@ impl Serializer {
         self.pop_pack(false);
         Ok(Packed::Graph(self.packed))
     }
+
+    /// Resolves the current serialization directly into `out` without
+    /// consuming `self`.
+    pub(crate) fn resolve_into(&mut self, out: &mut Vec<u8>) -> Result<(), Errors> {
+        if self.in_error() {
+            if self.errors.has(Errors::OFFSET_OVERFLOW) {
+                self.err(Errors::OTHER);
+            }
+            return Err(self.errors);
+        }
+        if self.packed.len() <= 1 {
+            if let Some(root) = self.stack.first() {
+                out.extend_from_slice(&root.obj.bytes);
+            }
+            return Ok(());
+        }
+        self.stack.truncate(1);
+        self.pop_pack(false);
+        resolve_in_order_into(&self.packed, &mut self.starts_scratch, out)
+    }
+
+    pub(crate) fn packed_objects(&self) -> &[Object] {
+        &self.packed
+    }
 }
 
 impl Packed {
@@ -603,15 +779,31 @@ impl Packed {
 /// Lays `objs` (index 0 the null object) out from the last to the first
 /// and writes the offsets of their real links.
 fn resolve_in_order(objs: &[Object]) -> Result<Vec<u8>, Errors> {
-    let mut starts = alloc::vec![0usize; objs.len()];
-    let mut out = Vec::with_capacity(objs.iter().map(|o| o.bytes.len()).sum());
+    let mut starts = Vec::new();
+    let mut out = Vec::new();
+    resolve_in_order_into(objs, &mut starts, &mut out)?;
+    Ok(out)
+}
+
+/// Lays `objs` (index 0 the null object) out into `out` reusing `starts`.
+fn resolve_in_order_into(
+    objs: &[Object],
+    starts: &mut Vec<usize>,
+    out: &mut Vec<u8>,
+) -> Result<(), Errors> {
+    let base = out.len();
+    starts.clear();
+    starts.resize(objs.len(), 0);
+    let total: usize = objs.iter().map(|o| o.bytes.len()).sum();
+    out.reserve(total);
     for (i, o) in objs.iter().enumerate().skip(1).rev() {
         if let Some(s) = starts.get_mut(i) {
-            *s = out.len();
+            *s = out.len().saturating_sub(base);
         }
         out.extend_from_slice(&o.bytes);
     }
     let mut overflow = false;
+    let out_slice = out.get_mut(base..).unwrap_or(&mut []);
     for (i, o) in objs.iter().enumerate().skip(1) {
         let head = starts.get(i).copied().unwrap_or(0);
         let tail = head.saturating_add(o.bytes.len());
@@ -623,22 +815,23 @@ fn resolve_in_order(objs: &[Object]) -> Result<Vec<u8>, Errors> {
             else {
                 return Err(Errors::OTHER);
             };
-            let base = match l.whence {
+            let base_off = match l.whence {
                 Whence::Head => head,
                 Whence::Tail => tail,
                 Whence::Absolute => 0,
             };
             let to32 = |v: usize| u32::try_from(v).unwrap_or(u32::MAX);
-            let offset = to32(child).wrapping_sub(to32(base));
-            let offset = offset.wrapping_sub(l.bias);
+            let offset = to32(child)
+                .wrapping_sub(to32(base_off))
+                .wrapping_sub(l.bias);
             let at = head.saturating_add(l.position as usize);
-            overflow |= !write_offset(&mut out, at, l.width, l.signed, offset);
+            overflow |= !write_offset(out_slice, at, l.width, l.signed, offset);
         }
     }
     if overflow {
         Err(Errors::OFFSET_OVERFLOW)
     } else {
-        Ok(out)
+        Ok(())
     }
 }
 

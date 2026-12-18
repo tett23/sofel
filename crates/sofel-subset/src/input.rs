@@ -111,7 +111,7 @@ impl SetKind {
     }
 }
 
-#[derive(Clone, PartialEq, Eq, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 struct Sets {
     glyphs: RangeSet,
     unicodes: RangeSet,
@@ -121,9 +121,29 @@ struct Sets {
     name_languages: RangeSet,
     layout_features: RangeSet,
     layout_scripts: RangeSet,
+    default_mask: u8,
 }
 
+impl PartialEq for Sets {
+    fn eq(&self, other: &Self) -> bool {
+        self.glyphs == other.glyphs
+            && self.unicodes == other.unicodes
+            && self.no_subset_tables == other.no_subset_tables
+            && self.drop_tables == other.drop_tables
+            && self.name_ids == other.name_ids
+            && self.name_languages == other.name_languages
+            && self.layout_features == other.layout_features
+            && self.layout_scripts == other.layout_scripts
+    }
+}
+
+impl Eq for Sets {}
+
 impl Sets {
+    const MASK_NO_SUBSET: u8 = 1;
+    const MASK_DROP: u8 = 2;
+    const MASK_FEATURES: u8 = 4;
+
     fn get(&self, kind: SetKind) -> &RangeSet {
         match kind {
             SetKind::Glyphs => &self.glyphs,
@@ -140,11 +160,20 @@ impl Sets {
         match kind {
             SetKind::Glyphs => &mut self.glyphs,
             SetKind::Unicodes => &mut self.unicodes,
-            SetKind::NoSubsetTables => &mut self.no_subset_tables,
-            SetKind::DropTables => &mut self.drop_tables,
+            SetKind::NoSubsetTables => {
+                self.default_mask &= !Self::MASK_NO_SUBSET;
+                &mut self.no_subset_tables
+            }
+            SetKind::DropTables => {
+                self.default_mask &= !Self::MASK_DROP;
+                &mut self.drop_tables
+            }
             SetKind::NameIds => &mut self.name_ids,
             SetKind::NameLanguages => &mut self.name_languages,
-            SetKind::LayoutFeatures => &mut self.layout_features,
+            SetKind::LayoutFeatures => {
+                self.default_mask &= !Self::MASK_FEATURES;
+                &mut self.layout_features
+            }
             SetKind::LayoutScripts => &mut self.layout_scripts,
         }
     }
@@ -231,6 +260,7 @@ impl Input {
         sets.no_subset_tables = tag_set(&DEFAULT_NO_SUBSET_TABLES);
         sets.layout_features = tag_set(DEFAULT_LAYOUT_FEATURES);
         sets.layout_scripts = RangeSet::all();
+        sets.default_mask = Sets::MASK_NO_SUBSET | Sets::MASK_DROP | Sets::MASK_FEATURES;
         Input {
             sets,
             flags: Flags::DEFAULT,
@@ -257,6 +287,7 @@ impl Input {
             .iter()
             .fold(self, |s, &k| s.with_set(k, RangeSet::all()));
         s.sets.drop_tables.clear();
+        s.sets.default_mask &= !Sets::MASK_DROP;
         s.with_flags(
             Flags::NOTDEF_OUTLINE
                 | Flags::GLYPH_NAMES
@@ -269,6 +300,15 @@ impl Input {
     /// The set of `kind`.
     pub fn set(&self, kind: SetKind) -> &RangeSet {
         self.sets.get(kind)
+    }
+
+    pub(crate) fn is_default_set(&self, kind: SetKind) -> bool {
+        match kind {
+            SetKind::NoSubsetTables => (self.sets.default_mask & Sets::MASK_NO_SUBSET) != 0,
+            SetKind::DropTables => (self.sets.default_mask & Sets::MASK_DROP) != 0,
+            SetKind::LayoutFeatures => (self.sets.default_mask & Sets::MASK_FEATURES) != 0,
+            _ => false,
+        }
     }
 
     /// The input with the set of `kind` replaced.

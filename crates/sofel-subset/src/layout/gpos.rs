@@ -752,18 +752,18 @@ pub(crate) fn single(s: &mut Sub<'_, '_>, st: D<'_>) -> bool {
 }
 
 /// PairPos formats 1 and 3 differ in their glyph, count and offset widths.
-struct PairSets<'a> {
-    table: D<'a>,
-    cov: Cov<'a>,
-    vf: [u16; 2],
-    width: u8,
-    count: usize,
-    start: usize,
-    stride: usize,
+pub(crate) struct PairSets<'a> {
+    pub table: D<'a>,
+    pub cov: Cov<'a>,
+    pub vf: [u16; 2],
+    pub width: u8,
+    pub count: usize,
+    pub start: usize,
+    pub stride: usize,
 }
 
 impl<'a> PairSets<'a> {
-    fn new(table: D<'a>) -> Self {
+    pub fn new(table: D<'a>) -> Self {
         let (cov, vf, width, count, start) = if table.u16(0) == 3 {
             (
                 Cov(table.off32(2)),
@@ -796,7 +796,7 @@ impl<'a> PairSets<'a> {
             stride,
         }
     }
-    fn set(&self, i: usize) -> D<'a> {
+    pub fn set(&self, i: usize) -> D<'a> {
         if i >= self.count {
             return D(&[]);
         }
@@ -808,7 +808,7 @@ impl<'a> PairSets<'a> {
             ),
         )
     }
-    fn records(&self, set: D<'a>) -> impl Iterator<Item = (u32, D<'a>)> {
+    pub fn records(&self, set: D<'a>) -> impl Iterator<Item = (u32, D<'a>)> {
         let w = usize::from(self.width);
         let count = (set.uint(0, self.width) as usize).min(
             set.0
@@ -833,8 +833,7 @@ pub(crate) fn pair1_intersects(st: D<'_>, glyphs: &BitSet) -> bool {
             .iter()
             .any(|g| cov.get(g).is_some_and(|i| set_intersects(i as usize)));
     }
-    cov.glyphs()
-        .into_iter()
+    cov.glyphs_iter()
         .take(n)
         .enumerate()
         .filter(|&(_, g)| glyphs.has(g))
