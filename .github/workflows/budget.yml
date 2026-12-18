@@ -1,0 +1,81 @@
+name: Budget check
+
+# docs/adr/0259: measure docs/budgets.md without tokens or --fail-on-violation,
+# and report violations in budget-violation issues (dotfiles ADR 0128, ADR 0132).
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  budget-measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: tett23/dotfiles
+          ref: fc39cd029f784c4dfd04776ecd2cf1d7846d3032
+          path: .ci-tools
+          persist-credentials: false
+      - name: Measure budgets
+        run: |
+          mkdir -p "$RUNNER_TEMP/budget"
+          out=$RUNNER_TEMP/budget/results
+          sh .ci-tools/bin/budget-check --measure-to "$out"
+          {
+            echo '## Budget measurements'
+            echo ''
+            echo '| 名前 | 指標と単位 | 比較 | 上限/下限 | 実測値 | 判定 |'
+            echo '| --- | --- | --- | --- | --- | --- |'
+            awk -F "$(printf '\037')" '
+              $1 == "R" {
+                ok = ($4 == "<=") ? ($8 + 0 <= $5 + 0) : ($8 + 0 >= $5 + 0)
+                printf "| %s | %s | %s | %s | %s | %s |\n", $2, $3, $4, $5, $8, (ok ? "ok" : "violation")
+              }
+              $1 == "E" {
+                printf "| error (%s) | - | - | - | %s | error |\n", $2, $3
+              }
+            ' "$out"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: budget-results
+          path: ${{ runner.temp }}/budget/results
+          if-no-files-found: error
+
+  budget-report:
+    needs: budget-measure
+    if: ${{ github.event_name != 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    concurrency:
+      group: budget-${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: tett23/dotfiles
+          ref: fc39cd029f784c4dfd04776ecd2cf1d7846d3032
+          path: .ci-tools
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: budget-results
+          path: ${{ runner.temp }}/budget
+      - name: Report budget results
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: sh .ci-tools/bin/budget-check --report-from "$RUNNER_TEMP/budget/results"

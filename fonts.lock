@@ -30,3 +30,5 @@ cmr10-pfb	https://ftp.fau.de/ctan/fonts/amsfonts/pfb/cmr10.pfb	fdcede8794018df5f
 cmr10-pfm	https://ftp.fau.de/ctan/fonts/amsfonts/pfb/cmr10.pfm	f953f9b5faebd47ca1422fcab7013f1c3f82e7c472381902befa2a6c98d6c2fe	1304	fonts/cmr10.pfm
 cmr10-afm	https://ftp.fau.de/ctan/fonts/amsfonts/afm/cmr10.afm	8df68c822c3217c67dee325d5f7d80c6b9e492293bca366db679a5b0b5e1825b	10162	fonts/cmr10.afm
 cmr10-license	https://ftp.fau.de/ctan/fonts/amsfonts/doc/OFL.txt	aa783fdd47e92743bafe79277ac4067d20339344dc5b64a09c2d0f869b2999dc	12520	licenses/cmr10-OFL.txt
+hangings-cid	https://raw.githubusercontent.com/googlefonts/fontations/a03c116fc556eee57feabde558aa245a66c4d7f1/font-test-data/test_data/type1/HangingS.cid	2cfd05e82523c0a027e6f90780c4bae95c4347248e8aeac1c9f645ce553781ac	3076	fonts/HangingS.cid
+hangings-license	https://raw.githubusercontent.com/spdx/license-list-data/8ef412df51e71cd92dafdf837676973375627222/text/OFL-1.1.txt	8eea8287e5876b539670cadb82e99f9a7afddec6f6730811be1daf25d2e9bcfd	4016	licenses/hangings-OFL.txt

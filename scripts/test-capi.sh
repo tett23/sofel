@@ -105,6 +105,9 @@ run_wasm() {
   if [ -n "${SOFEL_REQUIRE_TESTDATA:-}" ]; then
     set -- "$@" --env SOFEL_REQUIRE_TESTDATA=1
   fi
+  if [ -n "${SOFEL_REQUIRE_EXTRA_FONTS:-}" ]; then
+    set -- "$@" --env SOFEL_REQUIRE_EXTRA_FONTS=1
+  fi
   ${WASMTIME:-wasmtime} run "$@" "$tmp/test.wasm"
 }
 

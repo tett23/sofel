@@ -1,6 +1,6 @@
 # ADR 0233: 定期の fuzz とベンチマークの比較の失敗を issue に記録する
 
-Status: accepted
+Status: superseded [{"part":"不変条件 (I4)","by":["docs/adr/0259-zero-skipped-tests-budget.md"],"kind":"replace"},{"part":"実装しないこと (予算の一覧と bin/budget-check の導入)","by":["docs/adr/0259-zero-skipped-tests-budget.md"],"kind":"replace"}]
 
 ## 文脈
 

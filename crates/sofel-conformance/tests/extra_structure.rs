@@ -29,7 +29,7 @@ fn adr0031_i1_all_locked_sources_and_licenses_are_present() {
         assert_eq!(actual, expected, "{}", path.display());
         count = count.saturating_add(1);
     }
-    assert_eq!(count, 30);
+    assert_eq!(count, 32);
 }
 
 #[test]

@@ -279,11 +279,13 @@ jobs:
         if: matrix.extra
         run: |
           sh tools/ft-dump/build.sh target/testdata/freetype "$RUNNER_TEMP/ft-dump-legacy"
-          SOFEL_FT_DUMP="$RUNNER_TEMP/ft-dump-legacy" cargo test --release -p sofel-conformance --test ps_native_corpus adr0064_i1_real_type1_corpus_matches_freetype
+          SOFEL_FT_DUMP="$RUNNER_TEMP/ft-dump-legacy" cargo test --release -p sofel-conformance --test ps_native_corpus
           if [ "$RUNNER_OS" = Linux ]; then
             sh tools/ft-dump/build.sh target/testdata/freetype "$RUNNER_TEMP/ft-dump-brotli" --brotli
             SOFEL_FT_DUMP="$RUNNER_TEMP/ft-dump-legacy" SOFEL_FT_BROTLI_DUMP="$RUNNER_TEMP/ft-dump-brotli" cargo test --release -p sofel-conformance --test legacy_faces
+            SOFEL_FT_DUMP="$RUNNER_TEMP/ft-dump-legacy" SOFEL_FT_BROTLI_DUMP="$RUNNER_TEMP/ft-dump-brotli" cargo test --release -p sofel-conformance --test legacy_faces -- --ignored
             SOFEL_REQUIRE_TESTDATA=1 SOFEL_FT_DUMP="$RUNNER_TEMP/ft-dump-legacy" SOFEL_FT_BROTLI_DUMP="$RUNNER_TEMP/ft-dump-brotli" SOFEL_FT_PNG_DUMP="$RUNNER_TEMP/ft-dump-png" cargo test --release -p sofel-conformance --test common_face
+            SOFEL_REQUIRE_TESTDATA=1 SOFEL_FT_DUMP="$RUNNER_TEMP/ft-dump-legacy" SOFEL_FT_BROTLI_DUMP="$RUNNER_TEMP/ft-dump-brotli" SOFEL_FT_PNG_DUMP="$RUNNER_TEMP/ft-dump-png" cargo test --release -p sofel-conformance --test common_face -- --ignored
           else
             SOFEL_FT_DUMP="$RUNNER_TEMP/ft-dump-legacy" cargo test --release -p sofel-conformance --test legacy_faces
             SOFEL_REQUIRE_TESTDATA=1 SOFEL_FT_DUMP="$RUNNER_TEMP/ft-dump-legacy" cargo test --release -p sofel-conformance --test common_face
@@ -422,12 +424,24 @@ jobs:
         if: matrix.extra
         env:
           SOFEL_REQUIRE_TESTDATA: '1'
+          SOFEL_REQUIRE_EXTRA_FONTS: '1'
+          SOFEL_REQUIRE_HB_DUMP: '1'
+          SOFEL_HB_DUMP: ${{ github.workspace }}/target/hb-dump/hb-dump
         run: |
           cargo test -p sofel-capi --test fixture
           cargo test -p sofel-capi --test variation adr0027_i03_location_changes_glyf_outline_and_box
           cargo test -p sofel-capi --test ft_metrics
           cargo test --release -p sofel-capi --test adr0104
           sh scripts/test-capi.sh native
+      - name: Test workspace crates with required test data
+        if: matrix.extra
+        env:
+          SOFEL_REQUIRE_TESTDATA: '1'
+          SOFEL_REQUIRE_EXTRA_FONTS: '1'
+          SOFEL_REQUIRE_HB_DUMP: '1'
+          SOFEL_FT_DUMP: ${{ github.workspace }}/target/ft-dump/ft-dump
+          SOFEL_HB_DUMP: ${{ github.workspace }}/target/hb-dump/hb-dump
+        run: cargo test --release --workspace --exclude sofel-conformance
       # ADR 0199: the jobs with extra hold the gallery fonts and the
       # additional build artifacts. The Linux extra job does not run the
       # comparison, so it builds the same conformance tests before saving.
@@ -724,9 +738,19 @@ jobs:
         env:
           SOFEL_TESTDATA_OFFLINE: ${{ steps.testdata.outputs.cache-hit == 'true' && '1' || '0' }}
         run: sh scripts/fetch-testdata.sh
+      - id: extra_fonts
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/testdata/extra-fonts
+          key: ${{ env.SOFEL_CACHE_GENERATION }}-${{ runner.os }}-extra-fonts-${{ hashFiles('fonts.lock', 'conformance/fonts.tsv', 'gallery-fonts.lock', 'conformance/gallery-fonts.tsv') }}
+      - name: Fetch extra fonts and licenses
+        env:
+          SOFEL_FONTS_OFFLINE: ${{ steps.extra_fonts.outputs.cache-hit == 'true' && '1' || '0' }}
+        run: sh scripts/fetch-fonts.sh
       - name: Test the C ABI on wasm32-wasip1
         env:
           SOFEL_REQUIRE_TESTDATA: '1'
+          SOFEL_REQUIRE_EXTRA_FONTS: '1'
         run: sh scripts/test-capi.sh wasm
 
   adr:

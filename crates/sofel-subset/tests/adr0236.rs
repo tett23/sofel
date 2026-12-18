@@ -192,6 +192,11 @@ fn hb_subset_gids(font: &[u8], gids: &str, name: &str) -> Option<Option<Vec<u8>>
         std::path::PathBuf::from,
     );
     if !hb_dump.exists() {
+        assert!(
+            std::env::var_os("SOFEL_REQUIRE_HB_DUMP").is_none(),
+            "missing {}; run tools/hb-dump/build.sh",
+            hb_dump.display()
+        );
         return None;
     }
     let dir = std::env::temp_dir().join(format!(

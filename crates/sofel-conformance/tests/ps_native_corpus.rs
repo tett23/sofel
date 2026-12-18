@@ -336,9 +336,6 @@ fn adr0064_i1_real_type1_corpus_matches_freetype() {
 
 #[test]
 fn adr0064_i1_real_cid_corpus_matches_freetype_when_available() {
-    let Some(root) = std::env::var_os("SOFEL_PS_NATIVE_CORPUS") else {
-        eprintln!("skip: SOFEL_PS_NATIVE_CORPUS is unset; 0 real CID comparisons");
-        return;
-    };
-    check_font(&Path::new(&root).join("HangingS.cid"), "cid");
+    let path = sofel_conformance::paths::testdata().join("extra-fonts/fonts/HangingS.cid");
+    check_font(&path, "cid");
 }

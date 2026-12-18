@@ -1,8 +1,9 @@
 //! Common face operations over the real legacy corpus (root ADR 0100).
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, clippy::arithmetic_side_effects)]
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader};
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use sofel_bitmap::strikes;
@@ -20,31 +21,16 @@ mod legacy_inputs;
 mod pfr_fixture;
 use legacy_inputs::synthetic_outline_inputs;
 
-#[test]
-fn adr0100_i1_i2_real_legacy_face_counts_and_unicode_maps() {
-    for name in [
-        "cmr10.pfb",
-        "spleen-8x16.bdf",
-        "spleen-8x16.pcf",
-        "spleen-8x16.fon",
-        "spleen-8x16.dfont",
-        "spleen-8x16.woff",
-        "spleen-8x16.woff2",
-    ] {
-        if name.ends_with(".woff2") && std::env::var_os("SOFEL_FT_BROTLI_DUMP").is_none() {
-            continue;
-        }
+fn required_env_path(name: &str) -> PathBuf {
+    PathBuf::from(std::env::var_os(name).unwrap())
+}
+
+fn check_legacy_face_counts_and_unicode_maps(names: &[&str], dump: &Path) {
+    for &name in names {
         let path = paths::testdata().join("extra-fonts/fonts").join(name);
         let bytes = sofel_container::unwrap(&std::fs::read(&path).unwrap(), 0x7fff_ffff).unwrap();
         let data = FaceData::new(&bytes).unwrap();
-        let dump_command = if name.ends_with(".woff2") {
-            std::env::var_os("SOFEL_FT_BROTLI_DUMP")
-                .map(std::path::PathBuf::from)
-                .unwrap_or_else(paths::ft_dump)
-        } else {
-            paths::ft_dump()
-        };
-        let output = Command::new(dump_command).arg(&path).output().unwrap();
+        let output = Command::new(dump).arg(&path).output().unwrap();
         assert!(
             output.status.success(),
             "{name}: {}",
@@ -95,17 +81,31 @@ fn adr0100_i1_i2_real_legacy_face_counts_and_unicode_maps() {
 }
 
 #[test]
-fn adr0100_i1_i2_real_bitmap_and_type1_advances() {
-    for (name, ppem, upem, raw_pixels) in [
-        ("spleen-8x16.bdf", 16u16, 0u16, true),
-        ("spleen-8x16.pcf", 16, 0, true),
-        ("cmr10.pfb", 20, 1000, false),
-        ("spleen-8x16.woff", 16, 1024, false),
-        ("spleen-8x16.woff2", 16, 1024, false),
-    ] {
-        if name.ends_with(".woff2") && std::env::var_os("SOFEL_FT_BROTLI_DUMP").is_none() {
-            continue;
-        }
+fn adr0100_i1_i2_real_legacy_face_counts_and_unicode_maps() {
+    check_legacy_face_counts_and_unicode_maps(
+        &[
+            "cmr10.pfb",
+            "spleen-8x16.bdf",
+            "spleen-8x16.pcf",
+            "spleen-8x16.fon",
+            "spleen-8x16.dfont",
+            "spleen-8x16.woff",
+        ],
+        &paths::ft_dump(),
+    );
+}
+
+#[test]
+#[ignore = "requires SOFEL_FT_BROTLI_DUMP; run in Linux extra conformance job"]
+fn adr0100_i1_i2_woff2_legacy_face_counts_and_unicode_maps() {
+    check_legacy_face_counts_and_unicode_maps(
+        &["spleen-8x16.woff2"],
+        &required_env_path("SOFEL_FT_BROTLI_DUMP"),
+    );
+}
+
+fn check_bitmap_and_type1_advances(cases: &[(&str, u16, u16, bool)], dump: &Path) {
+    for &(name, ppem, upem, raw_pixels) in cases {
         let path = paths::testdata().join("extra-fonts/fonts").join(name);
         let data = FaceData::new(
             &sofel_container::unwrap(&std::fs::read(&path).unwrap(), 0x7fff_ffff).unwrap(),
@@ -113,13 +113,6 @@ fn adr0100_i1_i2_real_bitmap_and_type1_advances() {
         .unwrap();
         let opened = data.open(0).unwrap();
         let face = opened.as_face();
-        let dump = if name.ends_with(".woff2") {
-            std::env::var_os("SOFEL_FT_BROTLI_DUMP")
-                .map(std::path::PathBuf::from)
-                .unwrap_or_else(paths::ft_dump)
-        } else {
-            paths::ft_dump()
-        };
         let output = Command::new(dump).arg(&path).output().unwrap();
         assert!(output.status.success(), "{name}");
         let text = String::from_utf8(output.stdout).unwrap();
@@ -145,6 +138,28 @@ fn adr0100_i1_i2_real_bitmap_and_type1_advances() {
         }
         assert_eq!(checked, face.glyph_count(), "{name}");
     }
+}
+
+#[test]
+fn adr0100_i1_i2_real_bitmap_and_type1_advances() {
+    check_bitmap_and_type1_advances(
+        &[
+            ("spleen-8x16.bdf", 16, 0, true),
+            ("spleen-8x16.pcf", 16, 0, true),
+            ("cmr10.pfb", 20, 1000, false),
+            ("spleen-8x16.woff", 16, 1024, false),
+        ],
+        &paths::ft_dump(),
+    );
+}
+
+#[test]
+#[ignore = "requires SOFEL_FT_BROTLI_DUMP; run in Linux extra conformance job"]
+fn adr0100_i1_i2_woff2_bitmap_advances() {
+    check_bitmap_and_type1_advances(
+        &[("spleen-8x16.woff2", 16, 1024, false)],
+        &required_env_path("SOFEL_FT_BROTLI_DUMP"),
+    );
 }
 
 #[test]
@@ -320,14 +335,14 @@ fn adr0100_i1_i2_real_sfnt_fixed_strike_advances() -> Result<(), &'static str> {
     Ok(())
 }
 
-#[test]
-fn adr0100_i2_real_sfnt_fixed_strike_images_match_freetype() -> Result<(), &'static str> {
+fn check_sfnt_fixed_strike_images(
+    cases: &[(&str, usize)],
+    dump: &Path,
+) -> Result<(), &'static str> {
     let mut checked = 0;
-    let png_dump = std::env::var_os("SOFEL_FT_PNG_DUMP");
-    for name in ["spleen-8x16.dfont", "color-noto-cbdt.ttf", "color-sbix.ttf"] {
-        if name.ends_with(".ttf") && png_dump.is_none() {
-            continue;
-        }
+    let mut expected_total = 0;
+    for &(name, expected) in cases {
+        expected_total += expected;
         let path = paths::testdata().join("extra-fonts/fonts").join(name);
         let bytes = sofel_container::unwrap(&std::fs::read(&path).unwrap(), 0x7fff_ffff).unwrap();
         let data = FaceData::new(&bytes).unwrap();
@@ -337,11 +352,6 @@ fn adr0100_i2_real_sfnt_fixed_strike_images_match_freetype() -> Result<(), &'sta
             return Err("sfnt expected");
         };
         let sizes = strikes(font).collect::<Vec<_>>();
-        let dump = if name.ends_with(".ttf") {
-            std::path::PathBuf::from(png_dump.as_ref().unwrap())
-        } else {
-            paths::ft_dump()
-        };
         let mut child = Command::new(dump)
             .arg("--sbit")
             .arg(&path)
@@ -400,7 +410,7 @@ fn adr0100_i2_real_sfnt_fixed_strike_images_match_freetype() -> Result<(), &'sta
                         "{name}: {line}"
                     );
                     assert!(matches!(mode, 1 | 2 | 3 | 4 | 7), "{name}: {line}");
-                    let expected = raw
+                    let expected_pixels = raw
                         .iter()
                         .flat_map(|row| {
                             (0..width).map(move |x| match mode {
@@ -418,7 +428,7 @@ fn adr0100_i2_real_sfnt_fixed_strike_images_match_freetype() -> Result<(), &'sta
                             })
                         })
                         .collect::<Vec<_>>();
-                    assert_eq!(image.pixels, expected, "{name}: {line}");
+                    assert_eq!(image.pixels, expected_pixels, "{name}: {line}");
                     checked += 1;
                     image_count += 1;
                 }
@@ -426,16 +436,24 @@ fn adr0100_i2_real_sfnt_fixed_strike_images_match_freetype() -> Result<(), &'sta
             }
         }
         assert!(child.wait().unwrap().success(), "{name}");
-        let expected = match name {
-            "spleen-8x16.dfont" => 1021,
-            "color-noto-cbdt.ttf" => 3837,
-            "color-sbix.ttf" => 9,
-            _ => return Err("unexpected font"),
-        };
         assert_eq!(image_count, expected, "{name}");
     }
-    assert_eq!(checked, if png_dump.is_some() { 4867 } else { 1021 });
+    assert_eq!(checked, expected_total);
     Ok(())
+}
+
+#[test]
+fn adr0100_i2_real_sfnt_fixed_strike_images_match_freetype() -> Result<(), &'static str> {
+    check_sfnt_fixed_strike_images(&[("spleen-8x16.dfont", 1021)], &paths::ft_dump())
+}
+
+#[test]
+#[ignore = "requires SOFEL_FT_PNG_DUMP; run in Linux extra conformance job"]
+fn adr0100_i2_real_sfnt_png_strike_images_match_freetype() -> Result<(), &'static str> {
+    check_sfnt_fixed_strike_images(
+        &[("color-noto-cbdt.ttf", 3837), ("color-sbix.ttf", 9)],
+        &required_env_path("SOFEL_FT_PNG_DUMP"),
+    )
 }
 
 #[test]
@@ -561,48 +579,15 @@ fn common_outline_lines(
     lines
 }
 
-/// FreeType reference: `ft-dump --outline PPEM`, which loads every glyph of
-/// every face with `FT_LOAD_NO_HINTING | FT_LOAD_NO_BITMAP` after
-/// `FT_Set_Pixel_Sizes(face, 0, PPEM)` and prints 26.6 pixel coordinates.
-#[test]
-fn adr0100_i1_i2_common_face_outlines_match_freetype() {
-    let dir = std::env::temp_dir().join(format!("sofel-common-outline-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let mut inputs = Vec::new();
-    for name in [
-        "cmr10.pfb",
-        "spleen-8x16.bdf",
-        "spleen-8x16.pcf",
-        "spleen-8x16.fon",
-        "spleen-8x16.dfont",
-        "spleen-8x16.woff",
-        "spleen-8x16.woff2",
-    ] {
-        if name.ends_with(".woff2") && std::env::var_os("SOFEL_FT_BROTLI_DUMP").is_none() {
-            continue;
-        }
-        inputs.push((name, paths::testdata().join("extra-fonts/fonts").join(name)));
-    }
-    for (name, bytes) in synthetic_outline_inputs() {
-        let path = dir.join(name);
-        std::fs::write(&path, bytes).unwrap();
-        inputs.push((name, path));
-    }
+fn check_common_face_outlines(inputs: &[(&str, PathBuf)], drawn_required: &[&str], dump: &Path) {
     let mut checked = BTreeMap::<&str, usize>::new();
     let mut drawn = BTreeMap::<&str, usize>::new();
     let mut scratch = Scratch::default();
-    for (name, path) in &inputs {
+    for (name, path) in inputs {
         let bytes = sofel_container::unwrap(&std::fs::read(path).unwrap(), 0x7fff_ffff).unwrap();
         let data = FaceData::new(&bytes).unwrap();
-        let dump = if name.ends_with(".woff2") {
-            std::env::var_os("SOFEL_FT_BROTLI_DUMP")
-                .map(std::path::PathBuf::from)
-                .unwrap_or_else(paths::ft_dump)
-        } else {
-            paths::ft_dump()
-        };
         for ppem in [1u16, 8, 20, 72] {
-            let output = Command::new(&dump)
+            let output = Command::new(dump)
                 .args(["--outline", &ppem.to_string()])
                 .arg(path)
                 .output()
@@ -662,21 +647,60 @@ fn adr0100_i1_i2_common_face_outlines_match_freetype() {
             }
         }
     }
-    std::fs::remove_dir_all(dir).unwrap();
     eprintln!("checked {checked:?}\ndrawn {drawn:?}");
-    for (name, _) in &inputs {
+    for (name, _) in inputs {
         assert!(checked.get(name).copied().unwrap_or(0) > 0, "{name}");
     }
-    // Every outline format draws contours; the fixed-only ones draw none.
-    for name in [
-        "cmr10.pfb",
-        "synthetic.cff",
-        "synthetic-cef.otf",
-        "synthetic.cid",
-        "synthetic.t42",
-        "triangle.pfr",
-        "kerning.pfr",
-    ] {
+    for name in drawn_required {
         assert!(drawn.get(name).copied().unwrap_or(0) > 0, "{name}");
     }
+}
+
+/// FreeType reference: `ft-dump --outline PPEM`, which loads every glyph of
+/// every face with `FT_LOAD_NO_HINTING | FT_LOAD_NO_BITMAP` after
+/// `FT_Set_Pixel_Sizes(face, 0, PPEM)` and prints 26.6 pixel coordinates.
+#[test]
+fn adr0100_i1_i2_common_face_outlines_match_freetype() {
+    let dir = std::env::temp_dir().join(format!("sofel-common-outline-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut inputs = Vec::new();
+    for name in [
+        "cmr10.pfb",
+        "spleen-8x16.bdf",
+        "spleen-8x16.pcf",
+        "spleen-8x16.fon",
+        "spleen-8x16.dfont",
+        "spleen-8x16.woff",
+    ] {
+        inputs.push((name, paths::testdata().join("extra-fonts/fonts").join(name)));
+    }
+    for (name, bytes) in synthetic_outline_inputs() {
+        let path = dir.join(name);
+        std::fs::write(&path, bytes).unwrap();
+        inputs.push((name, path));
+    }
+    check_common_face_outlines(
+        &inputs,
+        &[
+            "cmr10.pfb",
+            "synthetic.cff",
+            "synthetic-cef.otf",
+            "synthetic.cid",
+            "synthetic.t42",
+            "triangle.pfr",
+            "kerning.pfr",
+        ],
+        &paths::ft_dump(),
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+#[ignore = "requires SOFEL_FT_BROTLI_DUMP; run in Linux extra conformance job"]
+fn adr0100_i1_i2_woff2_common_face_outlines_match_freetype() {
+    let inputs = [(
+        "spleen-8x16.woff2",
+        paths::testdata().join("extra-fonts/fonts/spleen-8x16.woff2"),
+    )];
+    check_common_face_outlines(&inputs, &[], &required_env_path("SOFEL_FT_BROTLI_DUMP"));
 }

@@ -2280,6 +2280,11 @@ fn generate_subset() -> Option<String> {
                 "{path}: sofel's subset differs from HarfBuzz's"
             );
         } else {
+            assert!(
+                std::env::var_os("SOFEL_REQUIRE_HB_DUMP").is_none(),
+                "missing {}; run tools/hb-dump/build.sh",
+                hb_dump.display()
+            );
             eprintln!("no hb-dump; the Golem cases are not checked against HarfBuzz");
         }
         writeln!(

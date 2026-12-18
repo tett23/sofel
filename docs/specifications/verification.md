@@ -228,6 +228,28 @@ fuzz のジョブは、`fuzz/nightly.txt` の一行に書いた日付の nightly
 adr-guard の版を上げるときは、`ci.yml` の `version` と `adr-guard.lock` のハッシュとアーカイブの名前を同じ変更で変える。
 `fuzz/nightly.txt` と `adr-guard.lock` は `ci/documentation-only.rules` の `document` に一致しないので、これらだけの変更でも八つのジョブを実行する。
 
+## テストの skip 件数と予算の検査
+
+テストの skip 件数は、[`docs/budgets.md`](../budgets.md) で 0 件以下に保つ予算として管理する（[ADR 0259](../adr/0259-zero-skipped-tests-budget.md)）。
+計測は `scripts/ci/count-test-skips.sh` が担う。
+このスクリプトは、テスト対象の木（`crates/`、`tools/`、`fuzz/`、`bench/`、`scripts/tests/`）と C テスト（`crates/sofel-capi/tests/c/*.c`）、テスト用シェルスクリプト（`scripts/tests/test-*.sh`、`scripts/run-tests.sh`、`scripts/test-*.sh`、`scripts/render-font-gallery.sh`）、および CI ワークフローから skip の要因を数える。
+数える対象は、1) CI で `--ignored` 付きで実行されない `#[ignore]` テスト、2) 外部データや外部ツールの不在、または `cfg!(debug_assertions)` を理由に検証せず終了する分岐と `SOFEL_REQUIRE_TESTDATA`、`SOFEL_REQUIRE_EXTRA_FONTS`、`SOFEL_REQUIRE_HB_DUMP`、`SOFEL_REQUIRE_GHC_WASM` の CI 強制漏れ、3) `cargo test` やテスト実行バイナリへの `--skip` 指定である。
+結果は内訳を標準エラーへ、合計整数を標準出力の最終行へ出力する。
+`#[rustfmt::skip]`、イテレータの `.skip(...)` と `.skip_while(...)`、テスト名 `*_skips_*`、状態文字列 `skipped`、否定形 `!cfg!(debug_assertions)`、および外部不在時の終了分岐を持たない内部テストケースの除外は skip に数えない。
+
+skip を防ぐため、実 CID フォント `HangingS.cid` と SIL OFL 1.1 ライセンスは [`fonts.lock`](../../fonts.lock) と [`conformance/fonts.tsv`](../../conformance/fonts.tsv) に登録し、著作権表示とライセンス全文を [`THIRD_PARTY_NOTICES.md`](../../THIRD_PARTY_NOTICES.md) に置いている。
+これにより `SOFEL_PS_NATIVE_CORPUS` 環境変数への依存を外し、`sofel-conformance` の `ps_native_corpus`（CI の `conformance` ジョブの `matrix.extra` で実行）および `ps_properties` と `ps_properties_bitmap`（同 `rest` シャードの `scripts/test-conformance.sh` で実行）で毎回比較する。
+
+[`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) の `conformance` ジョブでは、`.woff2` と PNG ビットマップの比較を専用の `#[ignore]` テストへ分離し、Linux の `extra` シャードで `--ignored` を付けて実行する。
+同ジョブの `matrix.extra` で実行する `Test workspace crates with required test data` ステップは、`SOFEL_REQUIRE_TESTDATA=1`、`SOFEL_REQUIRE_EXTRA_FONTS=1`、`SOFEL_REQUIRE_HB_DUMP=1`、`SOFEL_FT_DUMP`、`SOFEL_HB_DUMP` を設定して `sofel-conformance` を除くワークスペース全クレートのテストを実行する。
+さらに、`conformance` ジョブ（`matrix.extra`）の `Test the C ABI's shaping and subsetting` ステップ（`sh scripts/test-capi.sh native`）と、`capi-wasm` ジョブ（`sh scripts/test-capi.sh wasm` による `wasmtime` 実行）でも、`extra-fonts` 取得後に `SOFEL_REQUIRE_EXTRA_FONTS=1` を渡して C ABI テストの skip を許さない。
+
+予算の計測は独立したワークフロー [`.github/workflows/budget.yml`](../../.github/workflows/budget.yml) の `budget-measure` ジョブが `push`（`main`）、`pull_request`、`workflow_dispatch` で毎回実行し、違反の報告は `budget-report` ジョブが `pull_request` 以外のイベントで実行する（[dotfiles ADR 0128](https://github.com/tett23/dotfiles/blob/fc39cd029f784c4dfd04776ecd2cf1d7846d3032/docs/adr/0128-budget-check-in-ci.md)、[dotfiles ADR 0132](https://github.com/tett23/dotfiles/blob/fc39cd029f784c4dfd04776ecd2cf1d7846d3032/docs/adr/0132-budget-check-separate-measure-and-report.md)）。
+このワークフローには `docs_only` やパスフィルターを置かないため、`docs/budgets.md` だけを変えたときも `ci.yml` のビルドとテストの各ジョブを省いたまま予算の計測は必ず走る。
+`budget-measure` ジョブは `contents: read` 権限だけで固定コミット `fc39cd029f784c4dfd04776ecd2cf1d7846d3032` の `tett23/dotfiles`（`.ci-tools`）を使い、`.ci-tools/bin/budget-check --measure-to` で計測結果を結果ファイルへ書き出す。
+書き出した結果ファイルは、ジョブ内の `awk` で Markdown 表へ整形して `$GITHUB_STEP_SUMMARY` に追記し、`budget-results` アーティファクトとして保存する。
+`budget-report` ジョブは `contents: read` と `issues: write` の権限だけで、sofel をチェックアウトせず `--fail-on-violation` も付けずに `.ci-tools/bin/budget-check --report-from` を実行し、違反時は `budget-violation` ラベルの issue に記録する（[dotfiles ADR 0166](https://github.com/tett23/dotfiles/blob/fc39cd029f784c4dfd04776ecd2cf1d7846d3032/docs/adr/0166-accept-adrs-with-measured-conditions.md)）。
+
 ## 性能の計測
 
 - 比較の相手は、HarfBuzz 15.1.0とFreeType 2.15.0とする（[ADR 0006](../adr/0006-performance-measurement.md)）。シェーピング、サブセット化、COLRv1の描画はHarfBuzzと、輪郭、ラスタライズ、埋め込みビットマップ、WOFF2の展開、sfnt以外の形式はFreeTypeと比べる。
