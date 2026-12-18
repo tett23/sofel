@@ -1595,7 +1595,7 @@ fn ensure_lazy_subs_for_apply<'a>(
     Some((e.sub_start as usize, e.sub_len as usize))
 }
 
-#[inline(always)]
+#[inline]
 fn apply_eager_lookup_at<'p, 'a, const TRACK_UNSAFE: bool>(
     c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
     index: usize,
@@ -1648,7 +1648,7 @@ fn apply_eager_lookup_at<'p, 'a, const TRACK_UNSAFE: bool>(
     }))
 }
 
-#[inline(always)]
+#[cfg_attr(debug_assertions, inline(never))]
 fn apply_lazy_lookup_at<'p, 'a, const TRACK_UNSAFE: bool>(
     c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
     index: usize,
@@ -1775,131 +1775,139 @@ fn apply_lazy_lookup_at<'p, 'a, const TRACK_UNSAFE: bool>(
                     }
                     continue;
                 }
-                if is_gsub {
-                    if let Some(pc) = parsed_cache.as_deref_mut() {
-                        if !matches!(pc, LazyParsedSub::Gsub(p, _) if *p == pos) {
-                            let table_opt = if let Some(slice) = meta.raw_slice(raw_bytes) {
-                                gsub_view::parse(meta.effective_type, slice).ok()
-                            } else {
-                                if raw_lookup_cache.is_none() {
-                                    raw_lookup_cache =
-                                        c.plan.layout.gsub.raw_lookup(index).filter(|l| {
-                                            l.extension_types_agree(gsub_view::EXTENSION)
-                                        });
-                                }
-                                raw_lookup_cache
-                                    .as_ref()
-                                    .and_then(|l| nth_valid_gsub(l, pos))
-                            };
-                            let Some(table) = table_opt else {
-                                continue;
-                            };
-                            *pc = LazyParsedSub::Gsub(pos, table);
-                        }
-                        if let LazyParsedSub::Gsub(_, table) = pc
-                            && super::gsub::apply::<TRACK_UNSAFE>(
-                                c,
-                                table,
-                                meta.digest_second,
-                                meta.context_id,
-                            )
-                        {
-                            return true;
-                        }
-                    } else {
-                        let table_opt =
-                            if let Some(slice) = meta.raw_slice(raw_bytes) {
-                                gsub_view::parse(meta.effective_type, slice).ok()
-                            } else {
-                                if raw_lookup_cache.is_none() {
-                                    raw_lookup_cache =
-                                        c.plan.layout.gsub.raw_lookup(index).filter(|l| {
-                                            l.extension_types_agree(gsub_view::EXTENSION)
-                                        });
-                                }
-                                raw_lookup_cache
-                                    .as_ref()
-                                    .and_then(|l| nth_valid_gsub(l, pos))
-                            };
-                        if let Some(table) = table_opt
-                            && super::gsub::apply::<TRACK_UNSAFE>(
-                                c,
-                                &table,
-                                meta.digest_second,
-                                meta.context_id,
-                            )
-                        {
-                            return true;
-                        }
-                    }
-                } else if let Some(pc) = parsed_cache.as_deref_mut() {
-                    if !matches!(pc, LazyParsedSub::Gpos(p, _) if *p == pos) {
-                        let table_opt =
-                            if let Some(slice) = meta.raw_slice(raw_bytes) {
-                                gpos_view::parse(meta.effective_type, slice).ok()
-                            } else {
-                                if raw_lookup_cache.is_none() {
-                                    raw_lookup_cache =
-                                        c.plan.layout.gpos.raw_lookup(index).filter(|l| {
-                                            l.extension_types_agree(gpos_view::EXTENSION)
-                                        });
-                                }
-                                raw_lookup_cache
-                                    .as_ref()
-                                    .and_then(|l| nth_valid_gpos(l, pos))
-                            };
-                        let Some(table) = table_opt else {
-                            continue;
-                        };
-                        *pc = LazyParsedSub::Gpos(pos, table);
-                    }
-                    if let LazyParsedSub::Gpos(_, table) = pc
-                        && super::gpos::apply::<TRACK_UNSAFE>(
-                            c,
-                            table,
-                            None,
-                            meta.pair_index,
-                            meta.pair_cov_map,
-                            meta.digest_second,
-                            meta.context_id,
-                        )
-                    {
-                        return true;
-                    }
+                let applied = if is_gsub {
+                    apply_lazy_other_gsub::<TRACK_UNSAFE>(
+                        c,
+                        index,
+                        pos,
+                        &meta,
+                        raw_bytes,
+                        &mut raw_lookup_cache,
+                        parsed_cache.as_deref_mut(),
+                    )
                 } else {
-                    let table_opt = if let Some(slice) = meta.raw_slice(raw_bytes) {
-                        gpos_view::parse(meta.effective_type, slice).ok()
-                    } else {
-                        if raw_lookup_cache.is_none() {
-                            raw_lookup_cache = c
-                                .plan
-                                .layout
-                                .gpos
-                                .raw_lookup(index)
-                                .filter(|l| l.extension_types_agree(gpos_view::EXTENSION));
-                        }
-                        raw_lookup_cache
-                            .as_ref()
-                            .and_then(|l| nth_valid_gpos(l, pos))
-                    };
-                    if let Some(table) = table_opt
-                        && super::gpos::apply::<TRACK_UNSAFE>(
-                            c,
-                            &table,
-                            None,
-                            meta.pair_index,
-                            meta.pair_cov_map,
-                            meta.digest_second,
-                            meta.context_id,
-                        )
-                    {
-                        return true;
-                    }
+                    apply_lazy_other_gpos::<TRACK_UNSAFE>(
+                        c,
+                        index,
+                        pos,
+                        &meta,
+                        raw_bytes,
+                        &mut raw_lookup_cache,
+                        parsed_cache.as_deref_mut(),
+                    )
+                };
+                if applied {
+                    return true;
                 }
             }
         }
     }
     false
+}
+
+#[cfg_attr(debug_assertions, inline(never))]
+fn apply_lazy_other_gsub<'p, 'a, const TRACK_UNSAFE: bool>(
+    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
+    index: usize,
+    pos: usize,
+    meta: &LazySubMeta,
+    raw_bytes: Option<&'a [u8]>,
+    raw_lookup_cache: &mut Option<Lookup<'a>>,
+    parsed_cache: Option<&mut LazyParsedSub<'a>>,
+) -> bool {
+    let parse_sub = |raw_cache: &mut Option<Lookup<'a>>| -> Option<SubstSubtable<'a>> {
+        if let Some(slice) = meta.raw_slice(raw_bytes) {
+            return gsub_view::parse(meta.effective_type, slice).ok();
+        }
+        if raw_cache.is_none() {
+            *raw_cache = c
+                .plan
+                .layout
+                .gsub
+                .raw_lookup(index)
+                .filter(|l| l.extension_types_agree(gsub_view::EXTENSION));
+        }
+        raw_cache.as_ref().and_then(|l| nth_valid_gsub(l, pos))
+    };
+    if let Some(pc) = parsed_cache {
+        if !matches!(pc, LazyParsedSub::Gsub(p, _) if *p == pos) {
+            let Some(table) = parse_sub(raw_lookup_cache) else {
+                return false;
+            };
+            *pc = LazyParsedSub::Gsub(pos, table);
+        }
+        if let LazyParsedSub::Gsub(_, table) = pc {
+            return super::gsub::apply::<TRACK_UNSAFE>(
+                c,
+                table,
+                meta.digest_second,
+                meta.context_id,
+            );
+        }
+        false
+    } else if let Some(table) = parse_sub(raw_lookup_cache) {
+        super::gsub::apply::<TRACK_UNSAFE>(c, &table, meta.digest_second, meta.context_id)
+    } else {
+        false
+    }
+}
+
+#[cfg_attr(debug_assertions, inline(never))]
+fn apply_lazy_other_gpos<'p, 'a, const TRACK_UNSAFE: bool>(
+    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
+    index: usize,
+    pos: usize,
+    meta: &LazySubMeta,
+    raw_bytes: Option<&'a [u8]>,
+    raw_lookup_cache: &mut Option<Lookup<'a>>,
+    parsed_cache: Option<&mut LazyParsedSub<'a>>,
+) -> bool {
+    let parse_sub = |raw_cache: &mut Option<Lookup<'a>>| -> Option<PosSubtable<'a>> {
+        if let Some(slice) = meta.raw_slice(raw_bytes) {
+            return gpos_view::parse(meta.effective_type, slice).ok();
+        }
+        if raw_cache.is_none() {
+            *raw_cache = c
+                .plan
+                .layout
+                .gpos
+                .raw_lookup(index)
+                .filter(|l| l.extension_types_agree(gpos_view::EXTENSION));
+        }
+        raw_cache.as_ref().and_then(|l| nth_valid_gpos(l, pos))
+    };
+    if let Some(pc) = parsed_cache {
+        if !matches!(pc, LazyParsedSub::Gpos(p, _) if *p == pos) {
+            let Some(table) = parse_sub(raw_lookup_cache) else {
+                return false;
+            };
+            *pc = LazyParsedSub::Gpos(pos, table);
+        }
+        if let LazyParsedSub::Gpos(_, table) = pc {
+            return super::gpos::apply::<TRACK_UNSAFE>(
+                c,
+                table,
+                None,
+                meta.pair_index,
+                meta.pair_cov_map,
+                meta.digest_second,
+                meta.context_id,
+            );
+        }
+        false
+    } else if let Some(table) = parse_sub(raw_lookup_cache) {
+        super::gpos::apply::<TRACK_UNSAFE>(
+            c,
+            &table,
+            None,
+            meta.pair_index,
+            meta.pair_cov_map,
+            meta.digest_second,
+            meta.context_id,
+        )
+    } else {
+        false
+    }
 }
 
 fn apply_raw_lookup_at<const TRACK_UNSAFE: bool>(
@@ -3363,12 +3371,36 @@ fn ruleset_digest_matches(
     }
 }
 
-fn finish_trie_match(
-    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
-    memo: &TrieSearchMemo<'_>,
+struct MatchedChainTrie {
+    positions: MatchPositions,
+    matched_in_count: usize,
     in_end: usize,
-    records: LookupSource<'_>,
-) -> bool {
+    matched_bt_start: usize,
+    matched_end: usize,
+    matched_rule: u32,
+}
+
+#[inline(never)]
+fn try_chain_trie_plan<'p, 'a>(
+    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
+    view: CompiledSetView<'p>,
+    m: RuleMatch<'a>,
+    first_cp: u32,
+    root: u32,
+) -> Option<MatchedChainTrie> {
+    if !ruleset_digest_matches(
+        c,
+        m,
+        first_cp,
+        view.set.ruleset_digest_in,
+        view.set.ruleset_digest_la,
+    ) {
+        return None;
+    }
+    let mut memo = TrieSearchMemo::new(c, m);
+    if !trie_search_with_plan(c, view, &mut memo, root, 0, 0, 0) {
+        return None;
+    }
     let mut positions = MatchPositions::new();
     for (i, &pos) in memo
         .in_pos
@@ -3379,13 +3411,95 @@ fn finish_trie_match(
     {
         positions.set(i, pos);
     }
+    let in_end = memo
+        .in_pos
+        .get(memo.matched_in_count.wrapping_sub(1))
+        .copied()
+        .unwrap_or(0)
+        .wrapping_add(1);
+    Some(MatchedChainTrie {
+        positions,
+        matched_in_count: memo.matched_in_count,
+        in_end,
+        matched_bt_start: memo.matched_bt_start,
+        matched_end: memo.matched_end,
+        matched_rule: memo.matched_rule,
+    })
+}
+
+#[inline(never)]
+fn try_chain_trie_lazy<'a>(
+    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+    set_idx: usize,
+    m: RuleMatch<'a>,
+    first_cp: u32,
+    root: u32,
+    digest_in: u64,
+    digest_la: u64,
+) -> Option<(MatchedChainTrie, usize)> {
+    if !ruleset_digest_matches(c, m, first_cp, digest_in, digest_la) {
+        return None;
+    }
+    let mut memo = TrieSearchMemo::new(c, m);
+    if !trie_search_with_lazy(c, set_idx, &mut memo, root, 0, 0, 0) {
+        return None;
+    }
+    let mut positions = MatchPositions::new();
+    for (i, &pos) in memo
+        .in_pos
+        .get(..memo.matched_in_count)
+        .unwrap_or_default()
+        .iter()
+        .enumerate()
+    {
+        positions.set(i, pos);
+    }
+    let in_end = memo
+        .in_pos
+        .get(memo.matched_in_count.wrapping_sub(1))
+        .copied()
+        .unwrap_or(0)
+        .wrapping_add(1);
+    let rec_len = c
+        .buffer
+        .lazy_cache
+        .as_deref()
+        .and_then(|lc| lc.chain_rules.view_at(set_idx))
+        .and_then(|v| v.rules.get(memo.matched_rule as usize))
+        .map_or(0, |r| usize::from(r.lookups_len));
+    Some((
+        MatchedChainTrie {
+            positions,
+            matched_in_count: memo.matched_in_count,
+            in_end,
+            matched_bt_start: memo.matched_bt_start,
+            matched_end: memo.matched_end,
+            matched_rule: memo.matched_rule,
+        },
+        rec_len,
+    ))
+}
+
+#[inline(never)]
+fn finish_matched_trie(
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+    mut matched: MatchedChainTrie,
+    records: LookupSource<'_>,
+) -> bool {
     c.buffer
-        .unsafe_to_break_from_outbuffer(memo.matched_bt_start, memo.matched_end);
-    apply_lookup_from(c, memo.matched_in_count, records, in_end, &mut positions);
+        .unsafe_to_break_from_outbuffer(matched.matched_bt_start, matched.matched_end);
+    apply_lookup_from(
+        c,
+        matched.matched_in_count,
+        records,
+        matched.in_end,
+        &mut matched.positions,
+    );
     true
 }
 
 /// `ChainRuleSet::apply`, using `ChainRuleTrie`, `ruleset_digest`, and `PosClassMemo` (ADR 0256).
+#[cfg_attr(debug_assertions, inline(never))]
 fn chain_rule_set_apply<'p, 'a, const TRACK_UNSAFE: bool>(
     c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
     sets: &ChainRuleSets<'a>,
@@ -3403,37 +3517,18 @@ fn chain_rule_set_apply<'p, 'a, const TRACK_UNSAFE: bool>(
         if !TRACK_UNSAFE
             && !has_di
             && let Some(root) = view.set.root_node
+            && let Some((first, _, _, _)) = fast_path_glyphs(c)
         {
-            let Some((first, unsafe_to1, _second, _)) = fast_path_glyphs(c) else {
-                return apply_compiled_chain_rules_plan::<TRACK_UNSAFE>(c, view, m);
-            };
             if let Some(first_cp) = first {
-                if !ruleset_digest_matches(
-                    c,
-                    m,
-                    first_cp,
-                    view.set.ruleset_digest_in,
-                    view.set.ruleset_digest_la,
-                ) {
-                    return false;
-                }
-                let mut memo = TrieSearchMemo::new(c, m);
-                if trie_search_with_plan(c, view, &mut memo, root, 0, 0, 0) {
-                    let in_end = memo
-                        .in_pos
-                        .get(memo.matched_in_count.wrapping_sub(1))
-                        .copied()
-                        .unwrap_or(0)
-                        .wrapping_add(1);
+                if let Some(matched) = try_chain_trie_plan(c, view, m, first_cp, root) {
                     let recs = view
                         .rules
-                        .get(memo.matched_rule as usize)
+                        .get(matched.matched_rule as usize)
                         .map_or(&[][..], |r| view.rule_lookups_words(r));
-                    return finish_trie_match(c, &memo, in_end, LookupSource::CompiledPlan(recs));
+                    return finish_matched_trie(c, matched, LookupSource::CompiledPlan(recs));
                 }
                 return false;
             }
-            let _ = unsafe_to1;
             return apply_compiled_chain_rules_plan::<TRACK_UNSAFE>(c, view, m);
         }
         return apply_compiled_chain_rules_plan::<TRACK_UNSAFE>(c, view, m);
@@ -3442,114 +3537,9 @@ fn chain_rule_set_apply<'p, 'a, const TRACK_UNSAFE: bool>(
     // 2. Buffer-owned LazyLayoutCache `ChainRuleTrie` compilation for sets > 4 rules.
     if let Some(subtable) = subtable
         && c.buffer.lazy_cache.is_some()
+        && let Some(res) = try_chain_lazy_set::<TRACK_UNSAFE>(c, sets, index, subtable, m, has_di)
     {
-        let key_tuple = (
-            u8::try_from(c.table).unwrap_or(u8::MAX),
-            u16::try_from(c.lookup_index).unwrap_or(u16::MAX),
-            u32::try_from(subtable).unwrap_or(u32::MAX),
-            u32::try_from(index).unwrap_or(u32::MAX),
-        );
-        let already_cached = c.buffer.lazy_cache.as_deref().and_then(|lc| {
-            lc.chain_rules
-                .find_set_index(c.table, c.lookup_index, subtable, index)
-        });
-        let set_idx_opt = if let Some(si) = already_cached {
-            Some(si)
-        } else if !c
-            .buffer
-            .lazy_cache
-            .as_deref()
-            .is_some_and(|lc| lc.chain_failed.binary_search(&key_tuple).is_ok())
-        {
-            if let Ok(Some(set)) = sets.get(index) {
-                if !set.is_empty() {
-                    let compiled = c.buffer.lazy_cache.as_deref_mut().and_then(|lc| {
-                        let (rules, scratch) = (&mut lc.chain_rules, &mut lc.chain_scratch);
-                        rules.compile_one_lazy(
-                            c.table,
-                            c.lookup_index,
-                            subtable,
-                            index,
-                            set,
-                            scratch,
-                        )
-                    });
-                    if compiled.is_none()
-                        && let Some(lc) = c.buffer.lazy_cache.as_deref_mut()
-                        && let Err(pos) = lc.chain_failed.binary_search(&key_tuple)
-                    {
-                        lc.chain_failed.insert(pos, key_tuple);
-                    }
-                    compiled
-                } else {
-                    None
-                }
-            } else {
-                return false;
-            }
-        } else {
-            None
-        };
-
-        if let Some(si) = set_idx_opt {
-            let (root_opt, d_in, d_la) = {
-                let Some(lc) = c.buffer.lazy_cache.as_deref() else {
-                    return false;
-                };
-                let Some(v) = lc.chain_rules.view_at(si) else {
-                    return false;
-                };
-                (
-                    v.set.root_node,
-                    v.set.ruleset_digest_in,
-                    v.set.ruleset_digest_la,
-                )
-            };
-            let key = (c.table, c.lookup_index, subtable, index);
-            if !TRACK_UNSAFE
-                && !has_di
-                && let Some(root) = root_opt
-                && let Some((first, _, _, _)) = fast_path_glyphs(c)
-                && let Some(first_cp) = first
-            {
-                if !ruleset_digest_matches(c, m, first_cp, d_in, d_la) {
-                    return false;
-                }
-                let mut memo = TrieSearchMemo::new(c, m);
-                if trie_search_with_lazy(c, si, &mut memo, root, 0, 0, 0) {
-                    let in_end = memo
-                        .in_pos
-                        .get(memo.matched_in_count.wrapping_sub(1))
-                        .copied()
-                        .unwrap_or(0)
-                        .wrapping_add(1);
-                    let rec_len = c
-                        .buffer
-                        .lazy_cache
-                        .as_deref()
-                        .and_then(|lc| lc.chain_rules.view_at(si))
-                        .and_then(|v| v.rules.get(memo.matched_rule as usize))
-                        .map_or(0, |r| usize::from(r.lookups_len));
-                    return finish_trie_match(
-                        c,
-                        &memo,
-                        in_end,
-                        LookupSource::CompiledLazy {
-                            table: key.0,
-                            lookup: key.1,
-                            subtable: key.2,
-                            set: key.3,
-                            rule_idx: memo.matched_rule as usize,
-                            len: rec_len,
-                        },
-                    );
-                }
-                return false;
-            }
-            if let Some(matched) = apply_compiled_chain_rules_lazy::<TRACK_UNSAFE>(c, si, key, m) {
-                return matched;
-            }
-        }
+        return res;
     }
 
     // 3. Direct iterator path (budget overflow or rule slices exceeding `MAX_CONTEXT_LENGTH`).
@@ -3558,6 +3548,94 @@ fn chain_rule_set_apply<'p, 'a, const TRACK_UNSAFE: bool>(
     };
     let rules = (0..set.len()).filter_map(|i| set.get(i).ok().flatten());
     apply_chain_rules(c, rules, set.len(), m)
+}
+
+#[cfg_attr(debug_assertions, inline(never))]
+fn try_chain_lazy_set<'a, const TRACK_UNSAFE: bool>(
+    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+    sets: &ChainRuleSets<'a>,
+    index: usize,
+    subtable: usize,
+    m: RuleMatch<'a>,
+    has_di: bool,
+) -> Option<bool> {
+    let key_tuple = (
+        u8::try_from(c.table).unwrap_or(u8::MAX),
+        u16::try_from(c.lookup_index).unwrap_or(u16::MAX),
+        u32::try_from(subtable).unwrap_or(u32::MAX),
+        u32::try_from(index).unwrap_or(u32::MAX),
+    );
+    let already_cached = c.buffer.lazy_cache.as_deref().and_then(|lc| {
+        lc.chain_rules
+            .find_set_index(c.table, c.lookup_index, subtable, index)
+    });
+    let set_idx_opt = if let Some(si) = already_cached {
+        Some(si)
+    } else if !c
+        .buffer
+        .lazy_cache
+        .as_deref()
+        .is_some_and(|lc| lc.chain_failed.binary_search(&key_tuple).is_ok())
+    {
+        if let Ok(Some(set)) = sets.get(index) {
+            if !set.is_empty() {
+                let compiled = c.buffer.lazy_cache.as_deref_mut().and_then(|lc| {
+                    let (rules, scratch) = (&mut lc.chain_rules, &mut lc.chain_scratch);
+                    rules.compile_one_lazy(c.table, c.lookup_index, subtable, index, set, scratch)
+                });
+                if compiled.is_none()
+                    && let Some(lc) = c.buffer.lazy_cache.as_deref_mut()
+                    && let Err(pos) = lc.chain_failed.binary_search(&key_tuple)
+                {
+                    lc.chain_failed.insert(pos, key_tuple);
+                }
+                compiled
+            } else {
+                None
+            }
+        } else {
+            return Some(false);
+        }
+    } else {
+        None
+    };
+
+    let si = set_idx_opt?;
+    let (root_opt, d_in, d_la) = {
+        let lc = c.buffer.lazy_cache.as_deref()?;
+        let v = lc.chain_rules.view_at(si)?;
+        (
+            v.set.root_node,
+            v.set.ruleset_digest_in,
+            v.set.ruleset_digest_la,
+        )
+    };
+    let key = (c.table, c.lookup_index, subtable, index);
+    if !TRACK_UNSAFE
+        && !has_di
+        && let Some(root) = root_opt
+        && let Some((first, _, _, _)) = fast_path_glyphs(c)
+        && let Some(first_cp) = first
+    {
+        if let Some((matched, rec_len)) = try_chain_trie_lazy(c, si, m, first_cp, root, d_in, d_la)
+        {
+            let rule_idx = matched.matched_rule as usize;
+            return Some(finish_matched_trie(
+                c,
+                matched,
+                LookupSource::CompiledLazy {
+                    table: key.0,
+                    lookup: key.1,
+                    subtable: key.2,
+                    set: key.3,
+                    rule_idx,
+                    len: rec_len,
+                },
+            ));
+        }
+        return Some(false);
+    }
+    apply_compiled_chain_rules_lazy::<TRACK_UNSAFE>(c, si, key, m)
 }
 
 fn apply_flat_rule_slices<'a>(
@@ -4262,101 +4340,122 @@ pub(crate) fn apply_chain_context<'p, 'a, const TRACK_UNSAFE: bool>(
             input,
             lookahead,
             lookups,
-        } => {
-            let cc = &c.plan.layout.context_coverages;
-            let (bt, input_match, la) = if let Some((bt_slots, in_slots, la_slots)) =
-                context_id.and_then(|id| cc.chained(id))
-            {
-                let Some(&first) = in_slots.first() else {
-                    return false;
-                };
-                if !cc.covers(first, glyph) {
-                    return false;
-                }
-                (
-                    (
-                        bt_slots.len(),
-                        MatchFn::PreindexedCoverage {
-                            index: cc,
-                            slots: bt_slots,
-                        },
-                    ),
-                    (
-                        in_slots.len(),
-                        MatchFn::PreindexedCoverage {
-                            index: cc,
-                            slots: in_slots.get(1..).unwrap_or(&[]),
-                        },
-                    ),
-                    (
-                        la_slots.len(),
-                        MatchFn::PreindexedCoverage {
-                            index: cc,
-                            slots: la_slots,
-                        },
-                    ),
-                )
-            } else if let (Some(id), Some(lc)) = (context_id, c.buffer.lazy_cache.as_deref())
-                && let Some((bt_slots, in_slots, la_slots)) = lc.context_chained(id)
-            {
-                let Some(&first) = in_slots.first() else {
-                    return false;
-                };
-                if !lc.context_covers(
-                    first,
-                    glyph,
-                    c.plan.layout.gsub.raw_bytes,
-                    c.plan.layout.gpos.raw_bytes,
-                ) {
-                    return false;
-                }
-                (
-                    (
-                        bt_slots.len(),
-                        MatchFn::LazyCoverage {
-                            id,
-                            part: LAZY_PART_CHAIN_BT,
-                            offset: 0,
-                        },
-                    ),
-                    (
-                        in_slots.len(),
-                        MatchFn::LazyCoverage {
-                            id,
-                            part: LAZY_PART_CHAIN_IN,
-                            offset: 1,
-                        },
-                    ),
-                    (
-                        la_slots.len(),
-                        MatchFn::LazyCoverage {
-                            id,
-                            part: LAZY_PART_CHAIN_LA,
-                            offset: 0,
-                        },
-                    ),
-                )
-            } else {
-                let first = input.get(0).ok().flatten();
-                if first.and_then(|f| f.get(glyph)).is_none() {
-                    return false;
-                }
-                (
-                    (backtrack.len(), MatchFn::Coverage(*backtrack, 0)),
-                    (input.len(), MatchFn::Coverage(*input, 1)),
-                    (lookahead.len(), MatchFn::Coverage(*lookahead, 0)),
-                )
+        } => apply_chain_coverages::<TRACK_UNSAFE>(
+            c,
+            glyph,
+            *backtrack,
+            *input,
+            *lookahead,
+            *lookups,
+            digest_second,
+            context_id,
+        ),
+    }
+}
+
+#[cfg_attr(debug_assertions, inline(never))]
+#[allow(clippy::too_many_arguments)]
+fn apply_chain_coverages<'p, 'a, const TRACK_UNSAFE: bool>(
+    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
+    glyph: GlyphId,
+    backtrack: CoverageArray<'a>,
+    input: CoverageArray<'a>,
+    lookahead: CoverageArray<'a>,
+    lookups: LookupRecords<'a>,
+    digest_second: Digest,
+    context_id: Option<ContextSubtableId>,
+) -> bool {
+    let cc = &c.plan.layout.context_coverages;
+    let (bt, input_match, la) =
+        if let Some((bt_slots, in_slots, la_slots)) = context_id.and_then(|id| cc.chained(id)) {
+            let Some(&first) = in_slots.first() else {
+                return false;
             };
-            if !TRACK_UNSAFE
-                && digest_second != Digest::full()
-                && (input_match.0 >= 2 || (input_match.0 == 1 && la.0 >= 1))
-                && !digest_second.may_intersect(&c.buffer.digest)
-            {
+            if !cc.covers(first, glyph) {
                 return false;
             }
-            chain_context_apply_lookup(c, bt, input_match, la, *lookups)
-        }
+            (
+                (
+                    bt_slots.len(),
+                    MatchFn::PreindexedCoverage {
+                        index: cc,
+                        slots: bt_slots,
+                    },
+                ),
+                (
+                    in_slots.len(),
+                    MatchFn::PreindexedCoverage {
+                        index: cc,
+                        slots: in_slots.get(1..).unwrap_or(&[]),
+                    },
+                ),
+                (
+                    la_slots.len(),
+                    MatchFn::PreindexedCoverage {
+                        index: cc,
+                        slots: la_slots,
+                    },
+                ),
+            )
+        } else if let (Some(id), Some(lc)) = (context_id, c.buffer.lazy_cache.as_deref())
+            && let Some((bt_slots, in_slots, la_slots)) = lc.context_chained(id)
+        {
+            let Some(&first) = in_slots.first() else {
+                return false;
+            };
+            if !lc.context_covers(
+                first,
+                glyph,
+                c.plan.layout.gsub.raw_bytes,
+                c.plan.layout.gpos.raw_bytes,
+            ) {
+                return false;
+            }
+            (
+                (
+                    bt_slots.len(),
+                    MatchFn::LazyCoverage {
+                        id,
+                        part: LAZY_PART_CHAIN_BT,
+                        offset: 0,
+                    },
+                ),
+                (
+                    in_slots.len(),
+                    MatchFn::LazyCoverage {
+                        id,
+                        part: LAZY_PART_CHAIN_IN,
+                        offset: 1,
+                    },
+                ),
+                (
+                    la_slots.len(),
+                    MatchFn::LazyCoverage {
+                        id,
+                        part: LAZY_PART_CHAIN_LA,
+                        offset: 0,
+                    },
+                ),
+            )
+        } else {
+            let first = input.get(0).ok().flatten();
+            if first.and_then(|f| f.get(glyph)).is_none() {
+                return false;
+            }
+            (
+                (backtrack.len(), MatchFn::Coverage(backtrack, 0)),
+                (input.len(), MatchFn::Coverage(input, 1)),
+                (lookahead.len(), MatchFn::Coverage(lookahead, 0)),
+            )
+        };
+    if !TRACK_UNSAFE
+        && digest_second != Digest::full()
+        && (input_match.0 >= 2 || (input_match.0 == 1 && la.0 >= 1))
+        && !digest_second.may_intersect(&c.buffer.digest)
+    {
+        return false;
     }
+    chain_context_apply_lookup(c, bt, input_match, la, lookups)
 }
 
 #[inline(always)]

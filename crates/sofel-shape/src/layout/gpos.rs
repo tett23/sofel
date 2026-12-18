@@ -537,6 +537,40 @@ pub(crate) fn apply<'p, 'a, const TRACK_UNSAFE: bool>(
 ) -> bool {
     let glyph = GlyphId(c.buffer.soa.codepoint_at(c.buffer.idx));
     match s {
+        PosSubtable::Context(ctx) => {
+            apply_context::<TRACK_UNSAFE>(c, ctx, digest_second, context_id)
+        }
+        PosSubtable::ChainContext(ctx) => {
+            apply_chain_context::<TRACK_UNSAFE>(c, ctx, digest_second, context_id)
+        }
+        PosSubtable::Single { .. } | PosSubtable::SingleArray { .. } => {
+            apply_single_pos(c, s, glyph)
+        }
+        PosSubtable::PairGlyphs { .. } | PosSubtable::PairClasses { .. } => {
+            apply_pair_subtable::<TRACK_UNSAFE>(
+                c,
+                s,
+                glyph,
+                index,
+                lazy_pair_idx,
+                lazy_pair_cov_map,
+                digest_second,
+            )
+        }
+        PosSubtable::Cursive { .. }
+        | PosSubtable::MarkBase { .. }
+        | PosSubtable::MarkLig { .. }
+        | PosSubtable::MarkMark { .. } => apply_attach_pos::<TRACK_UNSAFE>(c, s, glyph),
+    }
+}
+
+#[cfg_attr(debug_assertions, inline(never))]
+fn apply_single_pos<'a>(
+    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+    s: &PosSubtable<'a>,
+    glyph: GlyphId,
+) -> bool {
+    match s {
         PosSubtable::Single { coverage, value } => {
             if coverage.get(glyph).is_none() {
                 return false;
@@ -560,6 +594,21 @@ pub(crate) fn apply<'p, 'a, const TRACK_UNSAFE: bool>(
             c.buffer.idx = c.buffer.idx.wrapping_add(1);
             true
         }
+        _ => false,
+    }
+}
+
+#[cfg_attr(debug_assertions, inline(never))]
+fn apply_pair_subtable<'p, 'a, const TRACK_UNSAFE: bool>(
+    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
+    s: &PosSubtable<'a>,
+    glyph: GlyphId,
+    index: Option<&super::pair_index::PairIndex>,
+    lazy_pair_idx: Option<u32>,
+    lazy_pair_cov_map: Option<u32>,
+    digest_second: Digest,
+) -> bool {
+    match s {
         PosSubtable::PairGlyphs {
             coverage,
             format1,
@@ -717,6 +766,17 @@ pub(crate) fn apply<'p, 'a, const TRACK_UNSAFE: bool>(
             }
             true
         }
+        _ => false,
+    }
+}
+
+#[cfg_attr(debug_assertions, inline(never))]
+fn apply_attach_pos<'p, 'a, const TRACK_UNSAFE: bool>(
+    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
+    s: &PosSubtable<'a>,
+    glyph: GlyphId,
+) -> bool {
+    match s {
         PosSubtable::Cursive {
             coverage,
             entry_exits,
@@ -897,12 +957,7 @@ pub(crate) fn apply<'p, 'a, const TRACK_UNSAFE: bool>(
             };
             mark_array_apply(c, marks, mark1_index, mark2_index, mark2s, *class_count, j)
         }
-        PosSubtable::Context(ctx) => {
-            apply_context::<TRACK_UNSAFE>(c, ctx, digest_second, context_id)
-        }
-        PosSubtable::ChainContext(ctx) => {
-            apply_chain_context::<TRACK_UNSAFE>(c, ctx, digest_second, context_id)
-        }
+        _ => false,
     }
 }
 

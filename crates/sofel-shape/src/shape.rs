@@ -381,13 +381,8 @@ fn shape_internal<const HAS_SUBFONT: bool, const TRACK_UNSAFE: bool>(
     if has_non_ascii {
         insert_dotted_circle(buffer, font);
         form_clusters(buffer);
-        ensure_native_direction(buffer);
-    } else if (buffer.direction.is_horizontal()
-        && script_horizontal_direction(buffer.script) == Some(Direction::Rtl))
-        || (buffer.direction.is_vertical() && buffer.direction != Direction::Ttb)
-    {
-        ensure_native_direction(buffer);
     }
+    ensure_native_direction(buffer);
     let funcs = plan.funcs();
     if let Some(f) = funcs.preprocess_text {
         f(plan, buffer, font);
