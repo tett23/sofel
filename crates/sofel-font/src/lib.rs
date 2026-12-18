@@ -87,7 +87,7 @@ pub mod validate;
 pub mod var;
 
 pub use bare_cff::BareCffFace;
-pub use cff::{Cff, CffError, CffMatrix, CidError, PsFontInfo, Ros, Subfont, fs_type};
+pub use cff::{Cff, CffAccel, CffError, CffMatrix, CidError, PsFontInfo, Ros, Subfont, fs_type};
 pub use ft::FtFaceMetrics;
 pub use ft_slot::{FtCharmap, FtCharmapSource, FtGlyphMetrics, FtGlyphOutline, InvalidCharmap};
 pub use hb_cff::{HbCff1, HbCff2};
@@ -313,6 +313,8 @@ pub struct Font<'a> {
     hb_glyf: Option<glyf_data::Glyf<'a>>,
     /// `BASE`, when HarfBuzz's sanitizer keeps it (ADR 0017).
     base: Option<Base<'a>>,
+    /// Pre-opened metric and glyph variation tables (ADR 0254).
+    var_tables: var::VarTables<'a>,
 }
 
 /// A Type 42 wrapper's PostScript glyph indices mapped to its embedded font.
@@ -794,6 +796,11 @@ impl<'a> Font<'a> {
         } else {
             glyf_data::Glyf::new(&sfnt, hb_formats, num_glyphs)
         };
+        let var_tables = if sfnt.table(sofel_read::fvar::TAG).is_some() {
+            var::VarTables::open(&sfnt, sfnt.table(glyf::TAG_WIDE).is_some())
+        } else {
+            var::VarTables::default()
+        };
 
         Ok(Font {
             sfnt,
@@ -819,6 +826,7 @@ impl<'a> Font<'a> {
                 .table(base::TAG)
                 .filter(|d| base_sanitize::sane(d))
                 .and_then(|d| Base::new(d).ok()),
+            var_tables,
         })
     }
 
@@ -876,6 +884,17 @@ impl<'a> Font<'a> {
     #[inline]
     pub fn units_per_em(&self) -> u16 {
         self.head.units_per_em()
+    }
+
+    /// Pre-opened metric and glyph variation tables borrowed from this font (ADR 0254).
+    #[inline]
+    pub fn var_tables(&self) -> var::VarTables<'a> {
+        self.var_tables
+    }
+
+    #[inline]
+    pub(crate) fn var_tables_ref(&self) -> &var::VarTables<'a> {
+        &self.var_tables
     }
 
     /// The bytes of a table.

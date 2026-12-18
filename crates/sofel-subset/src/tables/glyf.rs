@@ -526,103 +526,145 @@ pub(crate) fn subset(
     let notdef_outline = plan.flags.has(Flags::NOTDEF_OUTLINE);
     let no_hinting = plan.flags.has(Flags::NO_HINTING);
     let instanced = plan.var.glyf.as_ref().filter(|_| plan.var.instancing());
-    let glyphs: Vec<(u32, Vec<u8>)> = plan
-        .glyphs
-        .new_to_old
-        .iter()
-        .enumerate()
-        .map(|(i, &(new, old))| {
-            if let Some(compiled) = instanced {
-                return (new, compiled.get(i).cloned().unwrap_or_default());
-            }
-            let source = if old == 0 && new == 0 && !notdef_outline {
-                Glyph::new(&[], extended)
-            } else {
-                accel.glyph(old, true)
-            };
-            let mut bytes = Vec::new();
+    let mut total = 0usize;
+    for (i, &(new, old)) in plan.glyphs.new_to_old.iter().enumerate() {
+        let len = if let Some(compiled) = instanced {
+            compiled.get(i).map_or(0, Vec::len)
+        } else if old == 0 && new == 0 && !notdef_outline {
+            0
+        } else {
+            let source = accel.glyph(old, true);
             if no_hinting {
                 let (a, b) = source.drop_hints_bytes();
-                bytes.extend_from_slice(a);
-                bytes.extend_from_slice(b);
+                a.len().saturating_add(b.len())
             } else {
-                bytes.extend_from_slice(source.bytes);
+                source.bytes.len()
             }
-            (new, bytes)
-        })
-        .collect();
-    let total: usize = glyphs
-        .iter()
-        .map(|(_, g)| g.len().saturating_add(g.len() % 2))
-        .sum();
+        };
+        total = total.saturating_add(len.saturating_add(len % 2));
+    }
     let short = !plan.force_long_loca && total < 0x1FFFF;
     let init = s.len();
-    for (_, g) in &glyphs {
-        let mut dest = g.clone();
-        let pad = if short { g.len() % 2 } else { 0 };
-        subset_glyph(&mut dest, extended, plan);
-        s.extend(&dest);
-        s.zeros(pad);
-    }
+    let mut scratch = Vec::new();
+    let loca_tag = if extended { LOCA_WIDE } else { LOCA };
+    let push_off = |out: &mut Vec<u8>, v: usize| {
+        if short {
+            out.extend_from_slice(&u16::try_from((v >> 1) & 0xFFFF).unwrap_or(0).to_be_bytes());
+        } else {
+            out.extend_from_slice(&u32::try_from(v & 0xFFFF_FFFF).unwrap_or(0).to_be_bytes());
+        }
+    };
+    let loca_range = tables.push_with(loca_tag, |out| -> Result<(), SubsetError> {
+        let num_offsets = (plan.num_output_glyphs as usize).saturating_add(1);
+        out.reserve(num_offsets.saturating_mul(if short { 2 } else { 4 }));
+        let mut offset = 0usize;
+        push_off(out, 0);
+        let mut last = 0u32;
+        for (i, &(new, old)) in plan.glyphs.new_to_old.iter().enumerate() {
+            while last < new {
+                push_off(out, offset);
+                last = last.saturating_add(1);
+            }
+            let len = if let Some(compiled) = instanced {
+                scratch.clear();
+                if let Some(b) = compiled.get(i) {
+                    scratch.extend_from_slice(b);
+                }
+                subset_glyph(&mut scratch, extended, plan);
+                s.extend(&scratch);
+                scratch.len()
+            } else if old == 0 && new == 0 && !notdef_outline {
+                0
+            } else {
+                let source = accel.glyph(old, true);
+                if no_hinting {
+                    scratch.clear();
+                    let (a, b) = source.drop_hints_bytes();
+                    scratch.extend_from_slice(a);
+                    scratch.extend_from_slice(b);
+                    subset_glyph(&mut scratch, extended, plan);
+                    s.extend(&scratch);
+                    scratch.len()
+                } else if source.kind == Kind::Composite {
+                    scratch.clear();
+                    scratch.extend_from_slice(source.bytes);
+                    subset_glyph(&mut scratch, extended, plan);
+                    s.extend(&scratch);
+                    scratch.len()
+                } else {
+                    s.extend(source.bytes);
+                    source.bytes.len()
+                }
+            };
+            let pad = if short { len % 2 } else { 0 };
+            s.zeros(pad);
+            let size = if short { len.saturating_add(pad) } else { len };
+            offset = offset.saturating_add(size);
+            push_off(out, offset);
+            last = last.saturating_add(1);
+        }
+        let num_glyphs = u32::try_from(num_offsets & 0xFFFF_FFFF)
+            .unwrap_or(0)
+            .wrapping_sub(1);
+        while last < num_glyphs {
+            push_off(out, offset);
+            last = last.saturating_add(1);
+        }
+        Ok(())
+    })?;
     if s.len() == init {
         s.u8(0);
     }
-    let sizes = glyphs.iter().map(|(_, g)| {
-        if short {
-            g.len().saturating_add(g.len() % 2)
-        } else {
-            g.len()
-        }
-    });
-    let loca = write_loca(plan, sizes, short);
     // The output must pass the validator's glyph checks, or the subset is
     // malformed (root ADR 0216). HarfBuzz copies broken glyphs and succeeds.
+    let loca = tables.data.get(loca_range).unwrap_or(&[]);
     if !output_glyphs_validate(
         plan,
         font,
         s.current().get(init..).unwrap_or(&[]),
-        &loca,
+        loca,
         short,
         extended,
         tag,
     ) {
         return Err(SubsetError::Malformed { tag });
     }
-    tables.insert(if extended { LOCA_WIDE } else { LOCA }, loca);
-    let mut head = font
-        .table(HEAD)
-        .ok_or(SubsetError::Failed { tag: HEAD })?
-        .to_vec();
-    if let Some(f) = head.get_mut(50..52) {
-        f.copy_from_slice(&(if short { 0u16 } else { 1u16 }).to_be_bytes());
-    } else {
-        return Err(SubsetError::Malformed { tag: HEAD });
-    }
-    if plan.var.instancing() {
-        // `_add_head_and_set_loca_version`: the bounds and flags bit 1
-        // (x of the left side bearing point at the minimum x).
-        let m = &plan.var.metrics.head_maxp;
-        for (at, v) in [
-            (36usize, m.x_min),
-            (38, m.y_min),
-            (40, m.x_max),
-            (42, m.y_max),
-        ] {
-            if let Some(f) = head.get_mut(at..at.saturating_add(2)) {
-                f.copy_from_slice(&crate::instance::lo16(v).to_be_bytes());
+    tables.push_with(HEAD, |out| -> Result<(), SubsetError> {
+        let head_src = font.table(HEAD).ok_or(SubsetError::Failed { tag: HEAD })?;
+        let start = out.len();
+        out.extend_from_slice(head_src);
+        let head = out.get_mut(start..).unwrap_or(&mut []);
+        if let Some(f) = head.get_mut(50..52) {
+            f.copy_from_slice(&(if short { 0u16 } else { 1u16 }).to_be_bytes());
+        } else {
+            return Err(SubsetError::Malformed { tag: HEAD });
+        }
+        if plan.var.instancing() {
+            // `_add_head_and_set_loca_version`: the bounds and flags bit 1
+            // (x of the left side bearing point at the minimum x).
+            let m = &plan.var.metrics.head_maxp;
+            for (at, v) in [
+                (36usize, m.x_min),
+                (38, m.y_min),
+                (40, m.x_max),
+                (42, m.y_max),
+            ] {
+                if let Some(f) = head.get_mut(at..at.saturating_add(2)) {
+                    f.copy_from_slice(&crate::instance::lo16(v).to_be_bytes());
+                }
+            }
+            let flags = u16_at(head, 16).unwrap_or(0);
+            let flags = if m.all_x_min_is_lsb {
+                flags | 2
+            } else {
+                flags & !2
+            };
+            if let Some(f) = head.get_mut(16..18) {
+                f.copy_from_slice(&flags.to_be_bytes());
             }
         }
-        let flags = u16_at(&head, 16).unwrap_or(0);
-        let flags = if m.all_x_min_is_lsb {
-            flags | 2
-        } else {
-            flags & !2
-        };
-        if let Some(f) = head.get_mut(16..18) {
-            f.copy_from_slice(&flags.to_be_bytes());
-        }
-    }
-    tables.insert(HEAD, head);
+        Ok(())
+    })?;
     Ok(true)
 }
 
@@ -678,39 +720,6 @@ fn output_num_glyphs(plan: &Plan, font: &Font<'_>, extended: bool) -> u32 {
 fn clamp_count(plan: &Plan, wide: bool) -> u32 {
     plan.num_output_glyphs
         .min(if wide { 0xFF_FFFF } else { 0xFFFF })
-}
-
-/// `_write_loca`.
-fn write_loca(plan: &Plan, sizes: impl Iterator<Item = usize>, short: bool) -> Vec<u8> {
-    let num_offsets = plan.num_output_glyphs as usize + 1;
-    let mut out = Vec::with_capacity(num_offsets.saturating_mul(if short { 2 } else { 4 }));
-    let push = |out: &mut Vec<u8>, v: usize| {
-        if short {
-            out.extend_from_slice(&u16::try_from((v >> 1) & 0xFFFF).unwrap_or(0).to_be_bytes());
-        } else {
-            out.extend_from_slice(&u32::try_from(v & 0xFFFF_FFFF).unwrap_or(0).to_be_bytes());
-        }
-    };
-    let mut offset = 0usize;
-    push(&mut out, 0);
-    let mut last = 0u32;
-    for (&(gid, _), size) in plan.glyphs.new_to_old.iter().zip(sizes) {
-        while last < gid {
-            push(&mut out, offset);
-            last = last.saturating_add(1);
-        }
-        offset = offset.saturating_add(size);
-        push(&mut out, offset);
-        last = last.saturating_add(1);
-    }
-    let num_glyphs = u32::try_from(num_offsets & 0xFFFF_FFFF)
-        .unwrap_or(0)
-        .wrapping_sub(1);
-    while last < num_glyphs {
-        push(&mut out, offset);
-        last = last.saturating_add(1);
-    }
-    out
 }
 
 // ---------------------------------------------------------------------

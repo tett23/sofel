@@ -13,15 +13,247 @@
 use alloc::vec::Vec;
 
 use sofel_font::read::GlyphId;
-use sofel_font::read::cff::charstring::{self, Context, PathSink};
+use sofel_font::read::cff::charstring::{
+    self, CharStringError, Context, DarkeningRecorder, HintMapSnapshot, PathSink, RecordedPathOp,
+};
 use sofel_font::read::cff::dict::BlendWeights;
 use sofel_font::read::cff::{Hinting, ft};
 use sofel_font::var::Location;
-use sofel_font::{Cff, Font};
-use sofel_geom::{Fixed, Point};
+use sofel_font::{Cff, CffAccel, Font, Subfont};
+use sofel_geom::{Fixed, Pen, Point};
 
 use crate::outline_limits::{self, Limit};
 use crate::{CBox, OutlineError, OutlineInfo, Scale, Scratch, TAG_CUBIC, TAG_ON, control_box};
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct DarkeningTape {
+    maps: Vec<HintMapSnapshot>,
+    ops: Vec<RecordedPathOp>,
+}
+
+impl DarkeningTape {
+    fn clear(&mut self) {
+        self.maps.clear();
+        self.ops.clear();
+    }
+}
+
+impl DarkeningRecorder for DarkeningTape {
+    fn record_map(&mut self, map: &HintMapSnapshot) -> u32 {
+        if let Some(last) = self.maps.last()
+            && last == map
+        {
+            return u32::try_from(self.maps.len().saturating_sub(1)).unwrap_or(0);
+        }
+        let id = u32::try_from(self.maps.len()).unwrap_or(u32::MAX);
+        self.maps.push(*map);
+        id
+    }
+
+    fn record_op(&mut self, op: RecordedPathOp) {
+        self.ops.push(op);
+    }
+}
+
+struct DirectCffPenSink<'a, P: Pen, const COMPUTE_CBOX: bool> {
+    pen: &'a mut P,
+    matrix: sofel_font::CffMatrix,
+    apply_matrix: bool,
+    offset: (i32, i32),
+    scale: (i64, i64),
+    apply_scale: bool,
+    points_count: usize,
+    contours_count: usize,
+    limit: Option<Limit>,
+    cbox: Option<CBox>,
+    first_raw: Option<Point>,
+    first_transformed: Point,
+    pending_move: Option<Point>,
+    contour_points: usize,
+    last_raw: Point,
+    last_was_cubic: bool,
+}
+
+impl<'a, P: Pen, const COMPUTE_CBOX: bool> DirectCffPenSink<'a, P, COMPUTE_CBOX> {
+    fn new(
+        pen: &'a mut P,
+        matrix: sofel_font::CffMatrix,
+        scale: (i64, i64),
+        apply_scale: bool,
+    ) -> Self {
+        let offset = (ft::to_i32(matrix.offset.0), ft::to_i32(matrix.offset.1));
+        Self {
+            pen,
+            apply_matrix: !matrix.is_identity(),
+            matrix,
+            offset,
+            scale,
+            apply_scale,
+            points_count: 0,
+            contours_count: 0,
+            limit: None,
+            cbox: None,
+            first_raw: None,
+            first_transformed: Point::default(),
+            pending_move: None,
+            contour_points: 0,
+            last_raw: Point::default(),
+            last_was_cubic: false,
+        }
+    }
+
+    #[inline]
+    fn transform_point(&self, raw: Point) -> Point {
+        let mut pt = raw;
+        if self.apply_matrix {
+            let [xx, yx, xy, yy] = self.matrix.m;
+            pt = Point {
+                x: mul_fix(pt.x, xx).wrapping_add(mul_fix(pt.y, xy)),
+                y: mul_fix(pt.x, yx).wrapping_add(mul_fix(pt.y, yy)),
+            };
+        }
+        if self.offset.0 != 0 || self.offset.1 != 0 {
+            pt.x = pt.x.wrapping_add(self.offset.0);
+            pt.y = pt.y.wrapping_add(self.offset.1);
+        }
+        if self.apply_scale {
+            pt.x = mul_fix(pt.x, self.scale.0);
+            pt.y = mul_fix(pt.y, self.scale.1);
+        }
+        pt
+    }
+
+    #[inline]
+    fn update_cbox(&mut self, pt: Point) {
+        if COMPUTE_CBOX {
+            self.cbox = Some(match self.cbox {
+                None => CBox {
+                    x_min: pt.x,
+                    y_min: pt.y,
+                    x_max: pt.x,
+                    y_max: pt.y,
+                },
+                Some(b) => CBox {
+                    x_min: b.x_min.min(pt.x),
+                    y_min: b.y_min.min(pt.y),
+                    x_max: b.x_max.max(pt.x),
+                    y_max: b.y_max.max(pt.y),
+                },
+            });
+        }
+    }
+
+    fn room(&mut self, points: usize, contours: usize) -> bool {
+        if self.limit.is_some() {
+            return false;
+        }
+        outline_limits::check(self.points_count, self.contours_count, points, contours)
+            .map_err(|limit| self.limit = Some(limit))
+            .is_ok()
+    }
+
+    fn start_point(&mut self, p: (i32, i32)) -> bool {
+        if self.first_raw.is_none() {
+            if !self.room(0, 1) {
+                return false;
+            }
+            self.contours_count = self.contours_count.saturating_add(1);
+            if !self.room(1, 0) {
+                return false;
+            }
+            self.points_count = self.points_count.saturating_add(1);
+            let raw = point(p);
+            let tp = self.transform_point(raw);
+            self.first_raw = Some(raw);
+            self.first_transformed = tp;
+            self.pending_move = Some(tp);
+            self.contour_points = 1;
+            self.last_raw = raw;
+            self.last_was_cubic = false;
+        }
+        true
+    }
+
+    #[inline]
+    fn flush_pending_move(&mut self) {
+        if let Some(m) = self.pending_move.take() {
+            self.update_cbox(m);
+            self.pen.move_to(m);
+            if self.contour_points == 2 {
+                self.pen.line_to(m);
+            }
+        }
+    }
+
+    fn close_contour(&mut self) {
+        let Some(first_raw) = self.first_raw.take() else {
+            return;
+        };
+        if self.contour_points == 2 && !self.last_was_cubic && self.last_raw == first_raw {
+            self.points_count = self.points_count.saturating_sub(2);
+            self.contours_count = self.contours_count.saturating_sub(1);
+            self.pending_move = None;
+            self.contour_points = 0;
+            return;
+        }
+        self.flush_pending_move();
+        if self.last_raw == first_raw {
+            self.points_count = self.points_count.saturating_sub(1);
+        } else {
+            self.pen.line_to(self.first_transformed);
+        }
+        self.pen.close();
+        self.contour_points = 0;
+    }
+}
+
+impl<P: Pen, const COMPUTE_CBOX: bool> PathSink for DirectCffPenSink<'_, P, COMPUTE_CBOX> {
+    fn move_to(&mut self) {
+        self.close_contour();
+    }
+
+    fn line_to(&mut self, from: (i32, i32), to: (i32, i32)) {
+        if self.start_point(from) && self.room(1, 0) {
+            self.points_count = self.points_count.saturating_add(1);
+            let raw = point(to);
+            if self.contour_points == 1 && Some(raw) == self.first_raw {
+                self.contour_points = 2;
+                self.last_raw = raw;
+                self.last_was_cubic = false;
+                return;
+            }
+            self.flush_pending_move();
+            let tp = self.transform_point(raw);
+            self.update_cbox(tp);
+            self.pen.line_to(tp);
+            self.contour_points = self.contour_points.saturating_add(1);
+            self.last_raw = raw;
+            self.last_was_cubic = false;
+        }
+    }
+
+    fn cubic_to(&mut self, from: (i32, i32), c1: (i32, i32), c2: (i32, i32), to: (i32, i32)) {
+        if self.start_point(from) && self.room(3, 0) {
+            self.points_count = self.points_count.saturating_add(3);
+            self.flush_pending_move();
+            let tc1 = self.transform_point(point(c1));
+            let tc2 = self.transform_point(point(c2));
+            let raw_to = point(to);
+            let tto = self.transform_point(raw_to);
+            self.update_cbox(tc1);
+            self.update_cbox(tc2);
+            self.update_cbox(tto);
+            self.pen.cubic_to(tc1, tc2, tto);
+            self.contour_points = self.contour_points.saturating_add(3);
+            self.last_raw = raw_to;
+            self.last_was_cubic = true;
+        }
+    }
+
+    fn failed(&self) -> bool {
+        self.limit.is_some()
+    }
+}
 
 /// FreeType's `PS_Builder` over the scratch's point arrays. `ends`
 /// holds an entry for the open contour too, as FreeType's `contours`.
@@ -147,11 +379,12 @@ fn mul_fix(a: i32, b: i64) -> i32 {
     ft::to_i32(ft::mul_fix(i64::from(a), b))
 }
 
-/// `cff_slot_load` with the Private DICT and charstring blend at `location`.
-pub(crate) fn load_cff_at(
+/// `cff_slot_load` with the Private DICT and charstring blend at `location`,
+/// using the pre-resolved `CffAccel` cache.
+pub(crate) fn load_cff_at_accel(
     font: &Font<'_>,
     location: &Location<'_>,
-    cff: &Cff<'_>,
+    accel: &CffAccel<'_>,
     glyph: GlyphId,
     scale: Scale,
     s: &mut Scratch,
@@ -162,19 +395,54 @@ pub(crate) fn load_cff_at(
     if scaled && font.units_per_em() > 0x7FFF {
         return Err(OutlineError::InvalidOutline);
     }
+    let cff = accel.cff();
+    if glyph.0 >= cff.num_glyphs() {
+        return Err(OutlineError::InvalidGlyphIndex);
+    }
     let instance = font.instance(location);
     let blend = instance.ft_blend_weights(cff);
-    load_cff_with_blend(cff, glyph, scale, &blend, s, None).map(|(info, _)| info)
+    let sub = accel
+        .subfont(glyph)
+        .copied()
+        .ok_or(OutlineError::InvalidCharString)?;
+    load_cff_with_subfont(cff, sub, glyph, scale, &blend, s, None).map(|(info, _)| info)
+}
+
+/// 1-pass streaming `cff_slot_load` without hinting, sending commands directly to `pen`.
+pub(crate) fn draw_cff_at_accel<P: Pen, const COMPUTE_CBOX: bool>(
+    font: &Font<'_>,
+    location: &Location<'_>,
+    accel: &CffAccel<'_>,
+    glyph: GlyphId,
+    scale: Scale,
+    s: &mut Scratch,
+    pen: &mut P,
+) -> Result<OutlineInfo, OutlineError> {
+    let scaled = matches!(scale, Scale::Scaled { .. });
+    if scaled && font.units_per_em() > 0x7FFF {
+        return Err(OutlineError::InvalidOutline);
+    }
+    let cff = accel.cff();
+    if glyph.0 >= cff.num_glyphs() {
+        return Err(OutlineError::InvalidGlyphIndex);
+    }
+    let instance = font.instance(location);
+    let blend = instance.ft_blend_weights(cff);
+    let sub = accel
+        .subfont(glyph)
+        .copied()
+        .ok_or(OutlineError::InvalidCharString)?;
+    draw_cff_with_subfont::<P, COMPUTE_CBOX>(cff, sub, glyph, scale, &blend, s, pen)
 }
 
 /// `cff_slot_load` with hinting at `location` (sofel ADR 0064): the
 /// outline in 26.6 pixels and FreeType's `glyph->x_scale`, which scales
 /// the advance.
 #[allow(clippy::too_many_arguments)] // Matches the CFF face, load, and property inputs.
-pub(crate) fn load_cff_hinted(
+pub(crate) fn load_cff_hinted_accel(
     font: &Font<'_>,
     location: &Location<'_>,
-    cff: &Cff<'_>,
+    accel: &CffAccel<'_>,
     glyph: GlyphId,
     scale: Scale,
     ppem: u16,
@@ -187,10 +455,46 @@ pub(crate) fn load_cff_hinted(
         s.clear();
         return Err(OutlineError::InvalidOutline);
     }
+    let cff = accel.cff();
+    if glyph.0 >= cff.num_glyphs() {
+        return Err(OutlineError::InvalidGlyphIndex);
+    }
     let instance = font.instance(location);
     let blend = instance.ft_blend_weights(cff);
+    let sub = accel
+        .subfont(glyph)
+        .copied()
+        .ok_or(OutlineError::InvalidCharString)?;
     let upm = i32::from(font.units_per_em());
-    load_cff_with_blend(cff, glyph, scale, &blend, s, Some((upm, ppem, properties)))
+    load_cff_with_subfont(
+        cff,
+        sub,
+        glyph,
+        scale,
+        &blend,
+        s,
+        Some((upm, ppem, properties)),
+    )
+}
+
+pub(crate) fn draw_bare_cff<P: Pen>(
+    cff: &Cff<'_>,
+    glyph: GlyphId,
+    scale: Scale,
+    s: &mut Scratch,
+    pen: &mut P,
+) -> Result<OutlineInfo, OutlineError> {
+    if matches!(scale, Scale::Scaled { .. }) && cff.head_units_per_em() > 0x7FFF {
+        return Err(OutlineError::InvalidOutline);
+    }
+    let glyph = cff
+        .bare_charstring_index(glyph)
+        .ok_or(OutlineError::NoGlyphData)?;
+    let blend = cff.default_blend();
+    let sub = cff
+        .subfont_with_blend(glyph, &blend)
+        .ok_or(OutlineError::InvalidCharString)?;
+    draw_cff_with_subfont::<P, true>(cff, sub, glyph, scale, &blend, s, pen)
 }
 
 pub(crate) fn load_bare_cff(
@@ -257,25 +561,7 @@ fn hinted_scales_fit(a: i32, d: i32, upm: i32) -> Option<bool> {
     Some(a <= max && d <= max)
 }
 
-/// `cff_slot_load`: hinted when `hinted_upm` holds the face's units per
-/// em. Returns the outline and `glyph->x_scale`.
-pub(crate) fn load_cff_with_blend(
-    cff: &Cff<'_>,
-    glyph: GlyphId,
-    scale: Scale,
-    blend: &dyn BlendWeights,
-    s: &mut Scratch,
-    hinted_upm: Option<(i32, u16, crate::PostScriptHintProperties)>,
-) -> Result<(OutlineInfo, i64), OutlineError> {
-    s.clear();
-    if glyph.0 >= cff.num_glyphs() {
-        return Err(OutlineError::InvalidGlyphIndex);
-    }
-    let scaled = matches!(scale, Scale::Scaled { .. });
-    let sub = cff
-        .subfont_with_blend(glyph, blend)
-        .ok_or(OutlineError::InvalidCharString)?;
-    let m = sub.matrix;
+fn cff_scales(cff: &Cff<'_>, m: sofel_font::CffMatrix, scale: Scale) -> (i64, i64, bool) {
     let (mut x_scale, mut y_scale) = match scale {
         Scale::Unscaled => (0x1_0000_i64, 0x1_0000_i64),
         Scale::Scaled { x, y } => (i64::from(x.0), i64::from(y.0)),
@@ -290,6 +576,115 @@ pub(crate) fn load_cff_with_blend(
             force = true;
         }
     }
+    (x_scale, y_scale, force)
+}
+
+fn cff_context<'a>(
+    cff: &'a Cff<'a>,
+    sub: &Subfont<'a>,
+    blend: &'a dyn BlendWeights,
+) -> Context<'a> {
+    let (global_subrs, global_subrs_sorted) = cff.global_subrs();
+    let top = cff.top_dict();
+    let p = &sub.private;
+    Context {
+        version: cff.version(),
+        char_strings: cff.char_strings(),
+        charset: cff.charset(),
+        global_subrs,
+        global_subrs_sorted,
+        local_subrs: sub.local_subrs,
+        local_subrs_sorted: cff.local_subrs_sorted(sub.fd),
+        charstring_type: top.charstring_type,
+        default_width_x: p.default_width_x,
+        nominal_width_x: p.nominal_width_x,
+        max_stack: top.maxstack,
+        has_variations: cff.variation_store().is_some_and(|v| v.data_count() != 0),
+        vsindex: p.vsindex,
+        blend,
+        // The CFF driver's seed is 0 (ft-dump sets the `random-seed`
+        // property, ADR 0106), so the state starts from the Private DICT's
+        // initialRandomSeed; it restarts at every draw (ADR 0021).
+        random_seed: ft::low32(p.initial_random_seed.cast_unsigned()),
+        scale: 0x400,
+    }
+}
+
+fn draw_cff_with_subfont<P: Pen, const COMPUTE_CBOX: bool>(
+    cff: &Cff<'_>,
+    sub: Subfont<'_>,
+    glyph: GlyphId,
+    scale: Scale,
+    blend: &dyn BlendWeights,
+    s: &mut Scratch,
+    pen: &mut P,
+) -> Result<OutlineInfo, OutlineError> {
+    s.limit = None;
+    s.cff_slot = None;
+    if glyph.0 >= cff.num_glyphs() {
+        return Err(OutlineError::InvalidGlyphIndex);
+    }
+    let scaled = matches!(scale, Scale::Scaled { .. });
+    let m = sub.matrix;
+    let (x_scale, y_scale, force) = cff_scales(cff, m, scale);
+    let data = cff
+        .char_strings()
+        .ft_element(glyph.0)
+        .ok_or(OutlineError::InvalidGlyphIndex)?;
+    let ctx = cff_context(cff, &sub, blend);
+    let mut sink =
+        DirectCffPenSink::<P, COMPUTE_CBOX>::new(pen, m, (x_scale, y_scale), scaled || force);
+    let decoded = charstring::decode(data, &ctx, &mut s.cff, &mut sink);
+    let limit = sink.limit;
+    let (Ok(decoded), None) = (decoded, limit) else {
+        s.clear();
+        s.limit = limit;
+        return Err(OutlineError::InvalidCharString);
+    };
+    sink.close_contour();
+    s.cff_slot = Some((decoded.width, m, (x_scale, y_scale)));
+    Ok(OutlineInfo {
+        overlap: false,
+        cbox: sink.cbox.unwrap_or_default(),
+    })
+}
+
+/// `cff_slot_load`: hinted when `hinted_upm` holds the face's units per
+/// em. Returns the outline and `glyph->x_scale`.
+pub(crate) fn load_cff_with_blend(
+    cff: &Cff<'_>,
+    glyph: GlyphId,
+    scale: Scale,
+    blend: &dyn BlendWeights,
+    s: &mut Scratch,
+    hinted_upm: Option<(i32, u16, crate::PostScriptHintProperties)>,
+) -> Result<(OutlineInfo, i64), OutlineError> {
+    s.clear();
+    if glyph.0 >= cff.num_glyphs() {
+        return Err(OutlineError::InvalidGlyphIndex);
+    }
+    let sub = cff
+        .subfont_with_blend(glyph, blend)
+        .ok_or(OutlineError::InvalidCharString)?;
+    load_cff_with_subfont(cff, sub, glyph, scale, blend, s, hinted_upm)
+}
+
+fn load_cff_with_subfont(
+    cff: &Cff<'_>,
+    sub: Subfont<'_>,
+    glyph: GlyphId,
+    scale: Scale,
+    blend: &dyn BlendWeights,
+    s: &mut Scratch,
+    hinted_upm: Option<(i32, u16, crate::PostScriptHintProperties)>,
+) -> Result<(OutlineInfo, i64), OutlineError> {
+    s.clear();
+    if glyph.0 >= cff.num_glyphs() {
+        return Err(OutlineError::InvalidGlyphIndex);
+    }
+    let scaled = matches!(scale, Scale::Scaled { .. });
+    let m = sub.matrix;
+    let (x_scale, y_scale, force) = cff_scales(cff, m, scale);
     // cf2_getScaleAndHintFlag and cf2_checkTransform.
     let hinting = match hinted_upm {
         Some((upm, ppem, properties)) if scaled => {
@@ -318,30 +713,7 @@ pub(crate) fn load_cff_with_blend(
         .char_strings()
         .ft_element(glyph.0)
         .ok_or(OutlineError::InvalidGlyphIndex)?;
-    let (global_subrs, global_subrs_sorted) = cff.global_subrs();
-    let top = cff.top_dict();
-    let p = &sub.private;
-    let ctx = Context {
-        version: cff.version(),
-        char_strings: cff.char_strings(),
-        charset: cff.charset(),
-        global_subrs,
-        global_subrs_sorted,
-        local_subrs: sub.local_subrs,
-        local_subrs_sorted: cff.local_subrs_sorted(sub.fd),
-        charstring_type: top.charstring_type,
-        default_width_x: p.default_width_x,
-        nominal_width_x: p.nominal_width_x,
-        max_stack: top.maxstack,
-        has_variations: cff.variation_store().is_some_and(|v| v.data_count() != 0),
-        vsindex: p.vsindex,
-        blend,
-        // The CFF driver's seed is 0 (ft-dump sets the `random-seed`
-        // property, ADR 0106), so the state starts from the Private DICT's
-        // initialRandomSeed; it restarts at every draw (ADR 0021).
-        random_seed: ft::low32(p.initial_random_seed.cast_unsigned()),
-        scale: 0x400,
-    };
+    let ctx = cff_context(cff, &sub, blend);
     let mut builder = Builder {
         points: &mut s.points,
         tags: &mut s.tags,
@@ -350,28 +722,44 @@ pub(crate) fn load_cff_with_blend(
         limit: None,
     };
     let decoded = match &hinting {
-        Some(h) => {
+        Some(h) if h.is_darkened() => {
             let hint_work = s.cff_hints.get_or_insert_with(Default::default);
-            let first =
-                charstring::decode_hinted(data, &ctx, h, &mut s.cff, hint_work, &mut builder);
-            if first.is_ok() && h.is_darkened() && s.cff.winding_momentum() < 0 {
+            let mut tape = core::mem::take(&mut s.darkening_tape);
+            tape.clear();
+            let first = charstring::decode_hinted_recorded(
+                data,
+                &ctx,
+                h,
+                &mut s.cff,
+                hint_work,
+                &mut builder,
+                &mut tape,
+            );
+            let result = if let Ok(decoded) = first
+                && s.cff.winding_momentum() < 0
+            {
                 builder.points.clear();
                 builder.tags.clear();
                 builder.ends.clear();
                 builder.path_begun = false;
                 builder.limit = None;
                 let reversed = h.with_reverse_winding();
-                charstring::decode_hinted(
-                    data,
-                    &ctx,
-                    &reversed,
-                    &mut s.cff,
-                    hint_work,
-                    &mut builder,
-                )
+                charstring::replay_darkened_ops(&tape.ops, &tape.maps, &reversed, &mut builder)
+                    .map(|()| decoded)
+                    .map_err(|kind| CharStringError {
+                        kind,
+                        position: 0,
+                        depth: 0,
+                    })
             } else {
                 first
-            }
+            };
+            s.darkening_tape = tape;
+            result
+        }
+        Some(h) => {
+            let hint_work = s.cff_hints.get_or_insert_with(Default::default);
+            charstring::decode_hinted(data, &ctx, h, &mut s.cff, hint_work, &mut builder)
         }
         None => charstring::decode(data, &ctx, &mut s.cff, &mut builder),
     };

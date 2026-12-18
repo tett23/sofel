@@ -4,11 +4,13 @@ use alloc::vec::Vec;
 use core::{cell::RefCell, fmt};
 
 use sofel_bitmap::{PixelMode, bitmap_layout, draw_bitmap_with, match_strike};
-use sofel_color::{PaintOptions, color_formats_with, scaled_glyph_extents};
+use sofel_color::{ColorTables, PaintOptions};
 use sofel_font::geom::{Color, CompositeMode, float::sqrtf};
 use sofel_font::{Face, FaceError, Font, HbScale, read::GlyphId};
 use sofel_outline::{AutoHintCache, HintProperties, OutlineError, Outlines, Scratch};
-use sofel_raster::{BgraImage, Bitmap, Rasterizer, RgbaImage, composite_pixel};
+use sofel_raster::{
+    BgraImage, Bitmap, Rasterizer, RgbaImage, composite_pixel, unpremultiply_bgra_to_rgba_into,
+};
 use sofel_shape::{
     Feature, GlyphBuffer, Scale, SegmentProperties, ShapePlan, UnicodeBuffer, shape_face,
     shape_with_extents,
@@ -16,7 +18,7 @@ use sofel_shape::{
 
 use crate::{
     ColorGlyph, ColorScratch, FaceImage, FaceRenderError, RenderError, render, render_auto_hinted,
-    render_color_with, render_face,
+    render_color_with_tables, render_face,
 };
 
 /// One rendered glyph or composed string image, either 8-bit grayscale coverage or straight RGBA.
@@ -73,45 +75,6 @@ fn empty_face_image() -> FaceImage {
     }
 }
 
-fn write_unpremultiplied_rgba(
-    pixels: &[u8],
-    width: u32,
-    rows: u32,
-    pitch: usize,
-    out: &mut Vec<u8>,
-) {
-    let w = usize::try_from(width).unwrap_or(usize::MAX);
-    let h = usize::try_from(rows).unwrap_or(usize::MAX);
-    let row_bytes = w.saturating_mul(4).min(pitch);
-    let max_rows = if pitch == 0 {
-        0
-    } else {
-        pixels
-            .len()
-            .checked_div(pitch)
-            .map_or(0, |available| h.min(available))
-    };
-    out.clear();
-    out.reserve(max_rows.saturating_mul(row_bytes));
-    for y in 0..h {
-        let start = y.saturating_mul(pitch);
-        let Some(row) = pixels.get(start..start.saturating_add(row_bytes)) else {
-            break;
-        };
-        for &[b, g, r, a] in row.as_chunks::<4>().0.iter().take(w) {
-            let un = |c: u8| {
-                let v = u32::from(c)
-                    .saturating_mul(255)
-                    .saturating_add(u32::from(a) / 2)
-                    .checked_div(u32::from(a))
-                    .unwrap_or(0);
-                u8::try_from(v.min(255)).unwrap_or(255)
-            };
-            out.extend([un(r), un(g), un(b), a]);
-        }
-    }
-}
-
 fn bitmap_strike_into(
     font: &Font<'_>,
     glyph: GlyphId,
@@ -160,10 +123,10 @@ fn bitmap_strike_into(
                 rgba.top = top;
                 rgba.width = width;
                 rgba.rows = rows;
-                write_unpremultiplied_rgba(&buf, width, rows, pitch, &mut rgba.pixels);
+                unpremultiply_bgra_to_rgba_into(&buf, width, rows, pitch, &mut rgba.pixels);
             } else {
                 let mut pixels = Vec::new();
-                write_unpremultiplied_rgba(&buf, width, rows, pitch, &mut pixels);
+                unpremultiply_bgra_to_rgba_into(&buf, width, rows, pitch, &mut pixels);
                 *out = RenderedImage::Rgba(RgbaImage {
                     left,
                     top,
@@ -331,6 +294,34 @@ pub fn render_glyph_color_into(
     raster: &mut Rasterizer,
     out: &mut RenderedImage,
 ) -> Result<(), RenderError> {
+    let tables = ColorTables::new(outlines.font());
+    render_glyph_color_into_tables(
+        &tables,
+        outlines,
+        glyph,
+        ppem,
+        options,
+        allow_bitmap_strike,
+        scratch,
+        color,
+        raster,
+        out,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_glyph_color_into_tables(
+    tables: &ColorTables<'_>,
+    outlines: &Outlines<'_, '_, '_>,
+    glyph: GlyphId,
+    ppem: u16,
+    options: &PaintOptions<'_>,
+    allow_bitmap_strike: bool,
+    scratch: &mut Scratch,
+    color: &mut ColorScratch,
+    raster: &mut Rasterizer,
+    out: &mut RenderedImage,
+) -> Result<(), RenderError> {
     let font = outlines.font();
     if allow_bitmap_strike
         && outlines.instance().location().ft_default()
@@ -339,8 +330,8 @@ pub fn render_glyph_color_into(
         return Ok(());
     }
     let mut image = core::mem::take(&mut color.bgra);
-    let rendered = render_color_with(
-        outlines, glyph, ppem, options, scratch, color, raster, &mut image,
+    let rendered = render_color_with_tables(
+        tables, outlines, glyph, ppem, options, scratch, color, raster, &mut image,
     );
     let result = match rendered {
         Ok(ColorGlyph::Color) => {
@@ -353,7 +344,7 @@ pub fn render_glyph_color_into(
                     rgba.top = image.top;
                     rgba.width = image.width;
                     rgba.rows = image.rows;
-                    write_unpremultiplied_rgba(
+                    unpremultiply_bgra_to_rgba_into(
                         &image.pixels,
                         image.width,
                         image.rows,
@@ -373,7 +364,7 @@ pub fn render_glyph_color_into(
         }
         Err(RenderError::Outline(OutlineError::NoGlyphData))
             if !font.has_outlines()
-                && (font.has_bitmaps() || color_formats_with(font, &mut color.paint).0 != 0)
+                && (font.has_bitmaps() || tables.color_formats(&mut color.paint).0 != 0)
                 && glyph.0 < font.num_glyphs() =>
         {
             match out {
@@ -1103,6 +1094,7 @@ fn render_text_color_buffer(
         u32::from(ppem),
     );
     let unscaled = HbScale::unscaled(font);
+    let tables = ColorTables::new(font);
     let glyphs = {
         let color_cell = RefCell::new(&mut *color);
         shape_with_extents(instance, &scale, plan, input, &|g| {
@@ -1110,13 +1102,15 @@ fn render_text_color_buffer(
                 .glyf_extents(g)
                 .or_else(|| {
                     let mut cs = color_cell.borrow_mut();
-                    scaled_glyph_extents(outlines, g.0, &unscaled, &mut cs.paint)
+                    tables.scaled_glyph_extents(outlines, g.0, &unscaled, &mut cs.paint)
                 })
                 .or_else(|| outlines.glyph_extents(g))
         })
     };
     compose_color_glyphs(&glyphs, options.foreground, |glyph| {
-        render_glyph_color_with(
+        let mut out = RenderedImage::Rgba(RgbaImage::default());
+        render_glyph_color_into_tables(
+            &tables,
             outlines,
             glyph,
             ppem,
@@ -1125,8 +1119,10 @@ fn render_text_color_buffer(
             scratch,
             color,
             raster,
+            &mut out,
         )
-        .map_err(TextImageError::from)
+        .map_err(TextImageError::from)?;
+        Ok(out)
     })
 }
 

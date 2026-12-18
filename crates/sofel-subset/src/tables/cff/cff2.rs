@@ -1584,7 +1584,7 @@ pub(crate) fn subset(
                 .ok()
                 .and_then(|packed| packed.resolve().ok())
                 .ok_or(SubsetError::Failed { tag })?;
-            tables.insert(Tag::new(b"CFF "), bytes);
+            tables.insert(Tag::new(b"CFF "), &bytes);
         }
         return Ok(false);
     }

@@ -12,6 +12,7 @@ pub(crate) mod gdef;
 pub(crate) mod gpos;
 pub(crate) mod gsub;
 pub(crate) mod plan;
+pub(crate) mod prepared;
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
@@ -352,16 +353,17 @@ fn condition_is_store_independent(root: Condition<'_>, inspected: &mut BTreeSet<
     true
 }
 
-/// A lookup's subtables with extensions resolved: `(kind, subtable)`.
-pub(crate) fn subtables<'a>(lookup: D<'a>, gsub: bool) -> alloc::vec::Vec<(Kind, D<'a>)> {
+/// A lookup's subtables with extensions resolved: `(kind, subtable)`, without allocation.
+pub(crate) fn subtables_iter<'a>(
+    lookup: D<'a>,
+    gsub: bool,
+) -> impl Iterator<Item = (Kind, D<'a>)> + 'a {
     let ty = lookup.u16(0);
     let n = usize::from(lookup.u16(4));
-    (0..n)
-        .filter_map(|i| {
-            let st = lookup.off16(6usize.saturating_add(i.saturating_mul(2)));
-            resolve(ty, st, gsub)
-        })
-        .collect()
+    (0..n).filter_map(move |i| {
+        let st = lookup.off16(6usize.saturating_add(i.saturating_mul(2)));
+        resolve(ty, st, gsub)
+    })
 }
 
 /// The kind and data of a subtable of lookup type `ty`, through an

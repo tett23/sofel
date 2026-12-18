@@ -10,13 +10,15 @@ use sofel_font::read::feature_variations::{Condition, FeatureVariations};
 use super::closure::{closure_lookups, substitute_closure};
 use super::data::{D, bsearch, n32};
 use super::limits::{MAX_FEATURE_INDICES, MAX_LANGSYS, MAX_LANGSYS_FEATURE_COUNT, MAX_SCRIPTS};
+use super::prepared::{PreparedLayout, closure_lookups_prepared, substitute_closure_prepared};
 use super::{Gsubgpos, LayoutPlan, feature_params};
 use crate::bits::BitSet;
+use crate::plan::FilterSet;
 use crate::set::{INVALID, RangeSet};
 
 /// `_filter_tag_list`: the tags in `filter`, without zero and duplicate
 /// tags; and whether a tag was left out for not being in `filter`.
-fn filter_tags(tags: &[u32], filter: &RangeSet) -> (Vec<u32>, bool) {
+fn filter_tags(tags: &[u32], filter: &FilterSet) -> (Vec<u32>, bool) {
     let mut out = Vec::new();
     let mut removed = false;
     let mut seen: Vec<u32> = Vec::new();
@@ -594,52 +596,86 @@ pub(crate) struct LayoutLocation<'a> {
 /// for GSUB also grows `glyphs` by the substitution closure. With every
 /// axis pinned, FeatureVariations is evaluated there and
 /// its substitutes replace the features.
-pub(crate) fn closure_glyphs_lookups_features(
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn closure_glyphs_lookups_features_prepared(
     t: Gsubgpos<'_>,
     num_glyphs: u32,
     no_layout_closure: bool,
-    layout_features: &RangeSet,
+    layout_features: &FilterSet,
     layout_scripts: &RangeSet,
     glyphs: &mut BitSet,
     location: LayoutLocation<'_>,
+    prepared: Option<&PreparedLayout>,
 ) -> LayoutPlan {
-    // _collect_layout_indices
-    let feature_tags: Vec<u32> = (0..t.feature_count()).map(|i| t.feature_tag(i)).collect();
-    let (features, removed_features) = filter_tags(&feature_tags, layout_features);
-    let script_tags: Vec<u32> = (0..t.script_count()).map(|i| t.script_tag(i)).collect();
-    let (scripts, removed_scripts) = filter_tags(&script_tags, layout_scripts);
+    let can_fast_collect = prepared.is_some_and(|pl| !pl.has_feature_variations)
+        && location.applied.is_none()
+        && location.retained_conditions.is_none()
+        && !location.fixed;
+    let (mut feature_indices, mut lookup_indices) = if let Some(pl) = prepared
+        && can_fast_collect
+        && layout_features.is_default_layout_features()
+        && layout_scripts == &RangeSet::all()
+    {
+        (pl.default_features.clone(), pl.default_lookups.clone())
+    } else {
+        // _collect_layout_indices
+        let feature_tags_storage;
+        let feature_tags: &[u32] = if let Some(pl) = prepared {
+            &pl.feature_tags
+        } else {
+            feature_tags_storage = (0..t.feature_count())
+                .map(|i| t.feature_tag(i))
+                .collect::<Vec<u32>>();
+            &feature_tags_storage
+        };
+        let (features, removed_features) = filter_tags(feature_tags, layout_features);
+        let script_tags_storage;
+        let script_tags: &[u32] = if let Some(pl) = prepared {
+            &pl.script_tags
+        } else {
+            script_tags_storage = (0..t.script_count())
+                .map(|i| t.script_tag(i))
+                .collect::<Vec<u32>>();
+            &script_tags_storage
+        };
+        let (scripts, removed_scripts) =
+            filter_tags(script_tags, &FilterSet::Custom(layout_scripts.clone()));
 
-    let filter = removed_features.then(|| {
-        let set: Vec<u32> = features.clone();
-        BitSet::from_values(
-            (0..t.feature_count())
-                .filter(|&i| set.contains(&t.feature_tag(i)))
-                .map(n32),
-        )
-    });
-    let mut c = Collect {
-        t,
-        filter,
-        out: BitSet::new(),
-        visited_script: BitSet::new(),
-        visited_langsys: BitSet::new(),
-        script_count: 0,
-        langsys_count: 0,
-        feature_index_count: 0,
-    };
-    if removed_scripts {
-        for &tag in &scripts {
-            if let Some(i) = find_script(t, tag) {
+        let filter = removed_features.then(|| {
+            let set: Vec<u32> = features.clone();
+            BitSet::from_values(
+                (0..t.feature_count())
+                    .filter(|&i| set.contains(&t.feature_tag(i)))
+                    .map(n32),
+            )
+        });
+        let mut c = Collect {
+            t,
+            filter,
+            out: BitSet::new(),
+            visited_script: BitSet::new(),
+            visited_langsys: BitSet::new(),
+            script_count: 0,
+            langsys_count: 0,
+            feature_index_count: 0,
+        };
+        if removed_scripts {
+            for &tag in &scripts {
+                if let Some(i) = find_script(t, tag) {
+                    c.script(t.script(i));
+                }
+            }
+        } else {
+            for i in 0..t.script_count() {
                 c.script(t.script(i));
             }
         }
-    } else {
-        for i in 0..t.script_count() {
-            c.script(t.script(i));
-        }
-    }
-    let mut feature_indices = c.out;
-    let mut lookup_indices = BitSet::new();
+        (c.out, BitSet::new())
+    };
+    let fast_lookups_ready = prepared.is_some_and(|pl| !pl.has_feature_variations)
+        && can_fast_collect
+        && layout_features.is_default_layout_features()
+        && layout_scripts == &RangeSet::all();
     let substitutes = substitutes_of(t, &feature_indices, location.applied);
     // The feature, or its substitute.
     let feature = |i: u32| {
@@ -691,22 +727,30 @@ pub(crate) fn closure_glyphs_lookups_features(
             lookup_variations.insert(fi, active);
         }
     }
-    for f in feature_indices.iter() {
-        if !location.fixed
-            && substitutes.contains_key(&f)
-            && location
-                .retained_conditions
-                .as_ref()
-                .is_some_and(|records| records.values().all(|v| !v.is_empty()))
-        {
-            feature_lookups(t.feature(f as usize)).for_each(|l| lookup_indices.add(l));
-        }
-        if let Some(active) = lookup_variations.get(&f) {
-            for &lookup in active {
-                lookup_indices.add(lookup);
+    if !fast_lookups_ready {
+        for f in feature_indices.iter() {
+            if !location.fixed
+                && substitutes.contains_key(&f)
+                && location
+                    .retained_conditions
+                    .as_ref()
+                    .is_some_and(|records| records.values().all(|v| !v.is_empty()))
+            {
+                feature_lookups(t.feature(f as usize)).for_each(|l| lookup_indices.add(l));
             }
-        } else {
-            feature_lookups(feature(f)).for_each(|l| lookup_indices.add(l));
+            if let Some(active) = lookup_variations.get(&f) {
+                for &lookup in active {
+                    lookup_indices.add(lookup);
+                }
+            } else if let Some(pl) = prepared
+                && !substitutes.contains_key(&f)
+            {
+                for &l in pl.feature_to_lookups.neighbors(f) {
+                    lookup_indices.add(l);
+                }
+            } else {
+                feature_lookups(feature(f)).for_each(|l| lookup_indices.add(l));
+            }
         }
     }
     // Pinning drops FeatureVariations: its lookups are not collected.
@@ -773,9 +817,22 @@ pub(crate) fn closure_glyphs_lookups_features(
     }
 
     if t.gsub && !no_layout_closure {
-        *glyphs = substitute_closure(t, num_glyphs, &lookup_indices, core::mem::take(glyphs));
+        if let Some(pl) = prepared {
+            *glyphs = substitute_closure_prepared(
+                pl,
+                num_glyphs,
+                &lookup_indices,
+                core::mem::take(glyphs),
+            );
+        } else {
+            *glyphs = substitute_closure(t, num_glyphs, &lookup_indices, core::mem::take(glyphs));
+        }
     }
-    closure_lookups(t, glyphs, &mut lookup_indices);
+    if let Some(pl) = prepared {
+        closure_lookups_prepared(pl, t, glyphs, &mut lookup_indices);
+    } else {
+        closure_lookups(t, glyphs, &mut lookup_indices);
+    }
     let lookups: BTreeMap<u32, u32> = lookup_indices.iter().zip(0u32..).collect();
 
     // prune_features

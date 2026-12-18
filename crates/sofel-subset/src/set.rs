@@ -7,12 +7,47 @@ use alloc::vec::Vec;
 pub const INVALID: u32 = u32::MAX;
 const LAST: u32 = INVALID - 1;
 
+#[derive(Clone, Debug, Default)]
+enum RangeStorage {
+    #[default]
+    Empty,
+    One((u32, u32)),
+    Two([(u32, u32); 2]),
+    Many(Vec<(u32, u32)>),
+}
+
+impl RangeStorage {
+    fn as_slice(&self) -> &[(u32, u32)] {
+        match self {
+            RangeStorage::Empty => &[],
+            RangeStorage::One(r) => core::slice::from_ref(r),
+            RangeStorage::Two(r) => r.as_slice(),
+            RangeStorage::Many(v) => v.as_slice(),
+        }
+    }
+
+    fn clear(&mut self) {
+        match self {
+            RangeStorage::Many(v) => v.clear(),
+            _ => *self = RangeStorage::Empty,
+        }
+    }
+}
+
+impl PartialEq for RangeStorage {
+    fn eq(&self, other: &Self) -> bool {
+        self.as_slice() == other.as_slice()
+    }
+}
+
+impl Eq for RangeStorage {}
+
 /// A set of `u32` values below [`INVALID`], as sorted, disjoint,
 /// non-adjacent inclusive ranges and an inversion flag (HarfBuzz's
 /// `hb_set_t`). An inverted set holds every value not in the ranges.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct RangeSet {
-    ranges: Vec<(u32, u32)>,
+    ranges: RangeStorage,
     inverted: bool,
 }
 
@@ -20,7 +55,7 @@ impl RangeSet {
     /// The empty set.
     pub const fn new() -> RangeSet {
         RangeSet {
-            ranges: Vec::new(),
+            ranges: RangeStorage::Empty,
             inverted: false,
         }
     }
@@ -28,7 +63,7 @@ impl RangeSet {
     /// Every value (an inverted empty set).
     pub const fn all() -> RangeSet {
         RangeSet {
-            ranges: Vec::new(),
+            ranges: RangeStorage::Empty,
             inverted: true,
         }
     }
@@ -102,8 +137,9 @@ impl RangeSet {
         if v == INVALID {
             return false;
         }
-        let i = self.ranges.partition_point(|r| r.1 < v);
-        let inside = self.ranges.get(i).is_some_and(|r| r.0 <= v);
+        let slice = self.ranges.as_slice();
+        let i = slice.partition_point(|r| r.1 < v);
+        let inside = slice.get(i).is_some_and(|r| r.0 <= v);
         inside != self.inverted
     }
 
@@ -111,6 +147,7 @@ impl RangeSet {
     pub fn len(&self) -> u64 {
         let n: u64 = self
             .ranges
+            .as_slice()
             .iter()
             .map(|r| u64::from(r.1.saturating_sub(r.0)).saturating_add(1))
             .sum();
@@ -128,13 +165,14 @@ impl RangeSet {
 
     /// The members as ranges, ascending (`hb_set_next_range`).
     pub fn ranges(&self) -> impl Iterator<Item = (u32, u32)> + '_ {
+        let slice = self.ranges.as_slice();
         let complement = self.inverted;
         let mut prev_end: Option<u32> = None;
         let mut i = 0usize;
         let mut done = false;
         core::iter::from_fn(move || {
             if !complement {
-                let r = self.ranges.get(i).copied();
+                let r = slice.get(i).copied();
                 i = i.saturating_add(1);
                 return r;
             }
@@ -150,7 +188,7 @@ impl RangeSet {
                     }
                     Some(e) => e.saturating_add(1),
                 };
-                match self.ranges.get(i).copied() {
+                match slice.get(i).copied() {
                     Some((a, b)) => {
                         i = i.saturating_add(1);
                         prev_end = Some(b);
@@ -179,13 +217,14 @@ impl RangeSet {
 
     /// The largest member, or [`INVALID`] (`hb_set_get_max`).
     pub fn max(&self) -> u32 {
+        let slice = self.ranges.as_slice();
         if self.inverted {
-            match self.ranges.last() {
+            match slice.last() {
                 Some(&(_, b)) if b >= LAST => self.ranges().last().map_or(INVALID, |r| r.1),
                 _ => LAST,
             }
         } else {
-            self.ranges.last().map_or(INVALID, |r| r.1)
+            slice.last().map_or(INVALID, |r| r.1)
         }
     }
 
@@ -206,6 +245,7 @@ impl RangeSet {
         if !self.inverted && !other.inverted {
             other
                 .ranges
+                .as_slice()
                 .iter()
                 .for_each(|&(a, b)| raw_add(&mut self.ranges, a, b));
         } else {
@@ -220,7 +260,93 @@ impl RangeSet {
     }
 }
 
-fn raw_add(r: &mut Vec<(u32, u32)>, a: u32, b: u32) {
+fn touches(x: (u32, u32), y: (u32, u32)) -> bool {
+    let before = x.1.saturating_add(1) < y.0 && x.1 != LAST;
+    let after = y.1.saturating_add(1) < x.0 && y.1 != LAST;
+    !before && !after
+}
+
+fn set_from_small(s: &mut RangeStorage, items: &[(u32, u32)], count: usize) {
+    match count {
+        0 => *s = RangeStorage::Empty,
+        1 => {
+            if let Some(&r) = items.first() {
+                *s = RangeStorage::One(r);
+            }
+        }
+        2 => {
+            if let (Some(&r0), Some(&r1)) = (items.first(), items.get(1)) {
+                *s = RangeStorage::Two([r0, r1]);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn raw_add(s: &mut RangeStorage, a: u32, b: u32) {
+    match s {
+        RangeStorage::Empty => *s = RangeStorage::One((a, b)),
+        RangeStorage::One(r) => {
+            if touches(*r, (a, b)) {
+                *r = (r.0.min(a), r.1.max(b));
+            } else if a < r.0 {
+                *s = RangeStorage::Two([(a, b), *r]);
+            } else {
+                *s = RangeStorage::Two([*r, (a, b)]);
+            }
+        }
+        RangeStorage::Two([r0, r1]) => {
+            let mut buf = [(0u32, 0u32); 3];
+            let mut len = 0usize;
+            let mut cur = (a, b);
+            let mut inserted = false;
+            for r in [*r0, *r1] {
+                if touches(r, cur) {
+                    cur = (cur.0.min(r.0), cur.1.max(r.1));
+                } else if !inserted && cur.1 < r.0 {
+                    if let Some(slot) = buf.get_mut(len) {
+                        *slot = cur;
+                    }
+                    len = len.saturating_add(1);
+                    if let Some(slot) = buf.get_mut(len) {
+                        *slot = r;
+                    }
+                    len = len.saturating_add(1);
+                    inserted = true;
+                } else {
+                    if let Some(slot) = buf.get_mut(len) {
+                        *slot = r;
+                    }
+                    len = len.saturating_add(1);
+                }
+            }
+            if !inserted {
+                if let Some(slot) = buf.get_mut(len) {
+                    *slot = cur;
+                }
+                len = len.saturating_add(1);
+            }
+            if len <= 2 {
+                set_from_small(s, &buf, len);
+            } else {
+                *s = RangeStorage::Many(buf.to_vec());
+            }
+        }
+        RangeStorage::Many(r) => raw_add_vec(r, a, b),
+    }
+}
+
+fn raw_add_vec(r: &mut Vec<(u32, u32)>, a: u32, b: u32) {
+    if let Some(last) = r.last_mut() {
+        if a > last.1.saturating_add(1) && last.1 != LAST {
+            r.push((a, b));
+            return;
+        }
+        if a >= last.0 && (a <= last.1.saturating_add(1) || last.1 == LAST) {
+            last.1 = last.1.max(b);
+            return;
+        }
+    }
     // Ranges touching or overlapping [a, b] merge with it.
     let lo = r.partition_point(|x| x.1.saturating_add(1) < a && x.1 != LAST);
     let hi = r.partition_point(|x| x.0 <= b.saturating_add(1) || b == LAST);
@@ -232,7 +358,65 @@ fn raw_add(r: &mut Vec<(u32, u32)>, a: u32, b: u32) {
     r.splice(lo..hi.max(lo), core::iter::once((na, nb)));
 }
 
-fn raw_remove(r: &mut Vec<(u32, u32)>, a: u32, b: u32) {
+fn raw_remove(s: &mut RangeStorage, a: u32, b: u32) {
+    match s {
+        RangeStorage::Empty => {}
+        RangeStorage::One(r) => {
+            let r = *r;
+            if r.1 < a || r.0 > b {
+                return;
+            }
+            let mut buf = [(0u32, 0u32); 2];
+            let mut len = 0usize;
+            if r.0 < a {
+                if let Some(slot) = buf.get_mut(len) {
+                    *slot = (r.0, a.saturating_sub(1));
+                }
+                len = len.saturating_add(1);
+            }
+            if r.1 > b {
+                if let Some(slot) = buf.get_mut(len) {
+                    *slot = (b.saturating_add(1), r.1);
+                }
+                len = len.saturating_add(1);
+            }
+            set_from_small(s, &buf, len);
+        }
+        RangeStorage::Two([r0, r1]) => {
+            let mut buf = [(0u32, 0u32); 4];
+            let mut len = 0usize;
+            for r in [*r0, *r1] {
+                if r.1 < a || r.0 > b {
+                    if let Some(slot) = buf.get_mut(len) {
+                        *slot = r;
+                    }
+                    len = len.saturating_add(1);
+                } else {
+                    if r.0 < a {
+                        if let Some(slot) = buf.get_mut(len) {
+                            *slot = (r.0, a.saturating_sub(1));
+                        }
+                        len = len.saturating_add(1);
+                    }
+                    if r.1 > b {
+                        if let Some(slot) = buf.get_mut(len) {
+                            *slot = (b.saturating_add(1), r.1);
+                        }
+                        len = len.saturating_add(1);
+                    }
+                }
+            }
+            if len <= 2 {
+                set_from_small(s, &buf, len);
+            } else if let Some(slice) = buf.get(..len) {
+                *s = RangeStorage::Many(slice.to_vec());
+            }
+        }
+        RangeStorage::Many(r) => raw_remove_vec(r, a, b),
+    }
+}
+
+fn raw_remove_vec(r: &mut Vec<(u32, u32)>, a: u32, b: u32) {
     let lo = r.partition_point(|x| x.1 < a);
     let hi = r.partition_point(|x| x.0 <= b);
     if lo >= hi {
@@ -240,12 +424,19 @@ fn raw_remove(r: &mut Vec<(u32, u32)>, a: u32, b: u32) {
     }
     let first = r.get(lo).copied();
     let last = r.get(hi.saturating_sub(1)).copied();
-    let mut keep = Vec::new();
+    let mut keep = [(0u32, 0u32); 2];
+    let mut keep_len = 0usize;
     if let Some((s, _)) = first.filter(|x| x.0 < a) {
-        keep.push((s, a.saturating_sub(1)));
+        if let Some(slot) = keep.get_mut(keep_len) {
+            *slot = (s, a.saturating_sub(1));
+        }
+        keep_len = keep_len.saturating_add(1);
     }
     if let Some((_, e)) = last.filter(|x| x.1 > b) {
-        keep.push((b.saturating_add(1), e));
+        if let Some(slot) = keep.get_mut(keep_len) {
+            *slot = (b.saturating_add(1), e);
+        }
+        keep_len = keep_len.saturating_add(1);
     }
-    r.splice(lo..hi, keep);
+    r.splice(lo..hi, keep.get(..keep_len).unwrap_or(&[]).iter().copied());
 }

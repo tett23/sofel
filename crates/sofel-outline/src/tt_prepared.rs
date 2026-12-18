@@ -71,6 +71,7 @@ pub(super) struct OnceBoxSlot<T> {
 
 type NativeSizeSlot = OnceBoxSlot<NativeSize>;
 pub(super) type PreparedLocationSlot<'data> = OnceBoxSlot<sofel_font::var::Location<'data>>;
+pub(super) type CffAccelSlot<'data> = OnceBoxSlot<Arc<sofel_font::CffAccel<'data>>>;
 
 impl<T> OnceBoxSlot<T> {
     pub(super) const fn new() -> Self {

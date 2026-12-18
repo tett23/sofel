@@ -34,13 +34,18 @@ fn keep_record(t: &CmapTable<'_>, r: &Record) -> bool {
 type Cache = BTreeMap<u32, RangeSet>;
 
 /// The characters of a subtable (`SubtableUnicodesCache::set_for`).
-fn unicodes_of<'c>(t: &CmapTable<'_>, r: &Record, cache: Option<&'c Cache>) -> Cow<'c, RangeSet> {
+fn unicodes_of<'c>(
+    t: &CmapTable<'_>,
+    r: &Record,
+    cache: Option<&'c Cache>,
+    scratch: &'c mut RangeSet,
+) -> &'c RangeSet {
     if let Some(s) = cache.and_then(|c| c.get(&r.offset)) {
-        return Cow::Borrowed(s);
+        return s;
     }
-    let mut s = RangeSet::new();
-    t.subtable(r).collect_unicodes(&mut s, u32::MAX);
-    Cow::Owned(s)
+    scratch.clear();
+    t.subtable(r).collect_unicodes(scratch, u32::MAX);
+    scratch
 }
 
 /// The characters of every subtable the subsetter keeps
@@ -48,7 +53,11 @@ fn unicodes_of<'c>(t: &CmapTable<'_>, r: &Record, cache: Option<&'c Cache>) -> C
 pub(crate) fn filled_cache(t: &CmapTable<'_>) -> Cache {
     t.records()
         .filter(|r| keep_record(t, r))
-        .map(|r| (r.offset, unicodes_of(t, &r, None).into_owned()))
+        .map(|r| {
+            let mut s = RangeSet::new();
+            t.subtable(&r).collect_unicodes(&mut s, u32::MAX);
+            (r.offset, s)
+        })
         .collect()
 }
 
@@ -63,7 +72,35 @@ pub(crate) fn subset(
 ) -> Result<bool, SubsetError> {
     let tag = Tag::new(if is_dmap { b"DMAP" } else { b"cmap" });
     let t = CmapTable::new(src).ok_or(SubsetError::Malformed { tag })?;
-    let records: Vec<Record> = t.records().filter(|r| keep_record(&t, r)).collect();
+    let record_count = t.records().count();
+    let mut rec_inline = [Record {
+        platform: 0,
+        encoding: 0,
+        offset: 0,
+    }; 8];
+    let mut rec_inline_len = 0usize;
+    let mut rec_heap: Vec<Record> = Vec::new();
+    for r in t.records() {
+        if keep_record(&t, &r) {
+            if rec_heap.is_empty() && rec_inline_len < rec_inline.len() {
+                if let Some(slot) = rec_inline.get_mut(rec_inline_len) {
+                    *slot = r;
+                }
+                rec_inline_len = rec_inline_len.saturating_add(1);
+            } else {
+                if rec_heap.is_empty() {
+                    rec_heap.reserve(record_count);
+                    rec_heap.extend_from_slice(rec_inline.get(..rec_inline_len).unwrap_or(&[]));
+                }
+                rec_heap.push(r);
+            }
+        }
+    }
+    let records: &[Record] = if rec_heap.is_empty() {
+        rec_inline.get(..rec_inline_len).unwrap_or(&[])
+    } else {
+        &rec_heap
+    };
     if records.is_empty() {
         return Ok(false);
     }
@@ -75,12 +112,17 @@ pub(crate) fn subset(
     if !is_dmap && has_format12 && !has(0, 4) && !has(3, 10) {
         return Ok(false);
     }
-    let it: Vec<(u32, u32)> = plan
-        .unicode_to_new_gid
-        .iter()
-        .copied()
-        .filter(|p| p.1 != INVALID)
-        .collect();
+    let it: Cow<'_, [(u32, u32)]> = if plan.unicode_to_new_gid.iter().all(|p| p.1 != INVALID) {
+        Cow::Borrowed(&plan.unicode_to_new_gid)
+    } else {
+        Cow::Owned(
+            plan.unicode_to_new_gid
+                .iter()
+                .copied()
+                .filter(|p| p.1 != INVALID)
+                .collect(),
+        )
+    };
     s.u16(0);
     s.u16(0);
     let snap = s.snapshot();
@@ -90,7 +132,22 @@ pub(crate) fn subset(
         .as_ref()
         .filter(|_| !is_dmap)
         .map(|p| &p.accel().cmap_sets);
-    let needed = serialize(plan, &t, &records, &it, cache, s, snap, false);
+    let mut filtered: Vec<(u32, u32)> = Vec::new();
+    let mut set_a = RangeSet::new();
+    let mut set_b = RangeSet::new();
+    let needed = serialize(
+        plan,
+        &t,
+        records,
+        &it,
+        cache,
+        &mut filtered,
+        &mut set_a,
+        &mut set_b,
+        s,
+        snap,
+        false,
+    );
     Ok(needed)
 }
 
@@ -102,6 +159,9 @@ fn serialize(
     records: &[Record],
     it: &[(u32, u32)],
     cache: Option<&Cache>,
+    filtered: &mut Vec<(u32, u32)>,
+    set_a: &mut RangeSet,
+    set_b: &mut RangeSet,
     s: &mut Serializer,
     snap: Snapshot,
     drop_format_4: bool,
@@ -119,19 +179,35 @@ fn serialize(
         if !matches!(format, 4 | 12 | 14 | 15) {
             continue;
         }
-        let set = unicodes_of(t, r, cache);
-        let filtered: Vec<(u32, u32)> = it.iter().copied().filter(|p| set.contains(p.0)).collect();
         if !drop_format_4 && format == 4 {
-            copy_record(plan, r, &sub, &filtered, 4, s, &mut f4);
+            let set = unicodes_of(t, r, cache, set_a);
+            let slice = if it.iter().all(|p| set.contains(p.0)) {
+                it
+            } else {
+                filtered.clear();
+                filtered.extend(it.iter().copied().filter(|p| set.contains(p.0)));
+                filtered.as_slice()
+            };
+            copy_record(plan, r, &sub, slice, 4, s, &mut f4);
             if s.in_error() && s.only_overflow() {
                 s.revert(snap);
-                return serialize(plan, t, records, it, cache, s, snap, true);
+                return serialize(
+                    plan, t, records, it, cache, filtered, set_a, set_b, s, snap, true,
+                );
             }
         } else if format == 12 {
-            if can_drop(t, r, &set, it, records, cache) {
+            let set = unicodes_of(t, r, cache, set_a);
+            if can_drop(t, r, set, it, records, cache, set_b) {
                 continue;
             }
-            copy_record(plan, r, &sub, &filtered, 12, s, &mut f12);
+            let slice = if it.iter().all(|p| set.contains(p.0)) {
+                it
+            } else {
+                filtered.clear();
+                filtered.extend(it.iter().copied().filter(|p| set.contains(p.0)));
+                filtered.as_slice()
+            };
+            copy_record(plan, r, &sub, slice, 12, s, &mut f12);
         } else if format == 14 {
             copy_record(plan, r, &sub, it, 14, s, &mut f14);
         } else if format == 15 {
@@ -186,6 +262,7 @@ fn can_drop(
     it: &[(u32, u32)],
     records: &[Record],
     cache: Option<&Cache>,
+    scratch: &mut RangeSet,
 ) -> bool {
     if it
         .iter()
@@ -205,7 +282,7 @@ fn can_drop(
     else {
         return false;
     };
-    let sibling = unicodes_of(t, sib, cache);
+    let sibling = unicodes_of(t, sib, cache, scratch);
     let a = it
         .iter()
         .map(|p| p.0)
@@ -317,15 +394,39 @@ fn to_ranges(it: &[(u32, u32)], mut w: impl FnMut(u32, u32, i32)) {
 
 /// `CmapSubtableFormat4::serialize`.
 fn format4(s: &mut Serializer, it: &[(u32, u32)]) {
-    let pairs: Vec<(u32, u32)> = it.iter().copied().filter(|p| p.0 <= 0xFFFF).collect();
+    let pairs: Cow<'_, [(u32, u32)]> = if it.iter().all(|p| p.0 <= 0xFFFF) {
+        Cow::Borrowed(it)
+    } else {
+        Cow::Owned(it.iter().copied().filter(|p| p.0 <= 0xFFFF).collect())
+    };
     if pairs.is_empty() {
         return;
     }
     let init = s.len();
     s.zeros(14);
     s.set_u16(init, 4);
-    let mut segs: Vec<(u32, u32, i32)> = Vec::new();
-    to_ranges(&pairs, |a, b, d| segs.push((a, b, d)));
+    let mut segs_inline = [(0u32, 0u32, 0i32); 32];
+    let mut segs_inline_len = 0usize;
+    let mut segs_heap: Vec<(u32, u32, i32)> = Vec::new();
+    to_ranges(&pairs, |a, b, d| {
+        if segs_heap.is_empty() && segs_inline_len < segs_inline.len() {
+            if let Some(slot) = segs_inline.get_mut(segs_inline_len) {
+                *slot = (a, b, d);
+            }
+            segs_inline_len = segs_inline_len.saturating_add(1);
+        } else {
+            if segs_heap.is_empty() {
+                segs_heap.reserve(64);
+                segs_heap.extend_from_slice(segs_inline.get(..segs_inline_len).unwrap_or(&[]));
+            }
+            segs_heap.push((a, b, d));
+        }
+    });
+    let segs: &[(u32, u32, i32)] = if segs_heap.is_empty() {
+        segs_inline.get(..segs_inline_len).unwrap_or(&[])
+    } else {
+        &segs_heap
+    };
     let n = segs.len();
     segs.iter().for_each(|&(_, e, _)| {
         s.u16((e & 0xFFFF) as u16);
@@ -394,21 +495,20 @@ fn format12(s: &mut Serializer, it: &[(u32, u32)]) {
     let init = s.len();
     s.zeros(16);
     let (mut start, mut end, mut gid) = (c0, c0, g0);
-    let mut groups: Vec<(u32, u32, u32)> = Vec::new();
+    let mut write_group = |a: u32, b: u32, g: u32| {
+        s.u32(a);
+        s.u32(b);
+        s.u32(g);
+    };
     for &(cp, g) in it.iter().skip(1) {
         if cp.wrapping_sub(1) == end && g == gid.wrapping_add(cp.wrapping_sub(start)) {
             end = cp;
         } else {
-            groups.push((start, end, gid));
+            write_group(start, end, gid);
             (start, end, gid) = (cp, cp, g);
         }
     }
-    groups.push((start, end, gid));
-    for (a, b, g) in &groups {
-        s.u32(*a);
-        s.u32(*b);
-        s.u32(*g);
-    }
+    write_group(start, end, gid);
     let len = s.len().saturating_sub(init);
     s.set_u16(init, 12);
     s.set_u32(init.saturating_add(4), low32(len as u64));
