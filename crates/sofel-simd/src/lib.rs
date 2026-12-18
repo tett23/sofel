@@ -41,14 +41,36 @@ use scalar::crc32 as crc32_kernel;
 use x86_64::crc32 as crc32_kernel;
 
 #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
-use aarch64::adler32 as adler32_kernel;
+use aarch64::{
+    add_u16_sat as add_u16_sat_kernel, adler32 as adler32_kernel,
+    clamp_u16_to_u8_zero as clamp_u16_to_u8_zero_kernel, sweep_cells as sweep_cells_kernel,
+    sweep_cells_4x4 as sweep_cells_4x4_kernel,
+};
 #[cfg(not(any(
     all(target_arch = "aarch64", target_feature = "neon"),
     all(target_arch = "wasm32", target_feature = "simd128")
 )))]
 use scalar::adler32 as adler32_kernel;
+#[cfg(not(any(
+    all(target_arch = "aarch64", target_feature = "neon"),
+    all(target_arch = "x86_64", target_feature = "sse2"),
+    all(target_arch = "wasm32", target_feature = "simd128")
+)))]
+use scalar::{
+    add_u16_sat as add_u16_sat_kernel, clamp_u16_to_u8_zero as clamp_u16_to_u8_zero_kernel,
+    sweep_cells as sweep_cells_kernel, sweep_cells_4x4 as sweep_cells_4x4_kernel,
+};
 #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
-use wasm32::adler32 as adler32_kernel;
+use wasm32::{
+    add_u16_sat as add_u16_sat_kernel, adler32 as adler32_kernel,
+    clamp_u16_to_u8_zero as clamp_u16_to_u8_zero_kernel, sweep_cells as sweep_cells_kernel,
+    sweep_cells_4x4 as sweep_cells_4x4_kernel,
+};
+#[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+use x86_64::{
+    add_u16_sat as add_u16_sat_kernel, clamp_u16_to_u8_zero as clamp_u16_to_u8_zero_kernel,
+    sweep_cells as sweep_cells_kernel, sweep_cells_4x4 as sweep_cells_4x4_kernel,
+};
 
 /// IEEE CRC-32, as stored in PNG chunks and gzip members: the value of
 /// [`scalar::crc32`].
@@ -68,4 +90,34 @@ pub fn crc32(data: &[u8]) -> u32 {
 /// simd128 on wasm32, and takes the remainders once per 5,552 bytes.
 pub fn adler32(data: &[u8]) -> u32 {
     adler32_kernel(data)
+}
+
+/// Sweeps `[cover, area]` raster cells into `dst` coverage bytes and
+/// zeroes the visited cells, matching [`scalar::sweep_cells`].
+pub fn sweep_cells(cells: &mut [[i32; 2]], dst: &mut [u8], cover: i32, fill_nonzero: bool) -> i32 {
+    sweep_cells_kernel(cells, dst, cover, fill_nonzero)
+}
+
+/// Sweeps 4 sub-rows of `[cover, area]` cells (4 sub-columns per output
+/// pixel) directly into `dst`, zeroing visited cells and updating `covers`,
+/// matching [`scalar::sweep_cells_4x4`].
+pub fn sweep_cells_4x4(
+    rows: [&mut [[i32; 2]]; 4],
+    dst: &mut [u8],
+    covers: &mut [i32; 4],
+    fill_nonzero: bool,
+) {
+    sweep_cells_4x4_kernel(rows, dst, covers, fill_nonzero);
+}
+
+/// Saturating addition of `val` to every element of `dst`, matching
+/// [`scalar::add_u16_sat`].
+pub fn add_u16_sat(dst: &mut [u16], val: u16) {
+    add_u16_sat_kernel(dst, val);
+}
+
+/// Clamps each `u16` in `src` to `0..=255` into `dst` and zeroes `src`,
+/// matching [`scalar::clamp_u16_to_u8_zero`].
+pub fn clamp_u16_to_u8_zero(dst: &mut [u8], src: &mut [u16]) {
+    clamp_u16_to_u8_zero_kernel(dst, src);
 }

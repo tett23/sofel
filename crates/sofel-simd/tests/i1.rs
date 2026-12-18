@@ -122,3 +122,150 @@ fn scalar_checksums_are_the_format_checksums() {
     assert_eq!(scalar::adler32(b"Wikipedia"), 0x11e6_0398);
     assert_eq!(scalar::adler32(b""), 1);
 }
+
+#[test]
+fn adr0255_i4_adr0169_i1_simd_raster_kernels_match_scalar() {
+    let mut rng = Rng(0x736f_6665_6c5f_3235);
+    for len in [
+        0usize, 1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65,
+    ] {
+        for fill_nonzero in [true, false] {
+            for init_cover in [0i32, 512 * 128, -512 * 200, 512 * 300] {
+                let cells_orig: Vec<[i32; 2]> = (0..len)
+                    .map(|_| {
+                        let c = ((rng.next() % 513) as i32) - 256;
+                        let a = ((rng.next() % 131072) as i32) - 65536;
+                        [c, a]
+                    })
+                    .collect();
+                let mut cells_simd = cells_orig.clone();
+                let mut cells_scalar = cells_orig;
+                let mut dst_simd = vec![0xAAu8; len];
+                let mut dst_scalar = vec![0xAAu8; len];
+
+                let c_simd = sofel_simd::sweep_cells(
+                    &mut cells_simd,
+                    &mut dst_simd,
+                    init_cover,
+                    fill_nonzero,
+                );
+                let c_scalar = scalar::sweep_cells(
+                    &mut cells_scalar,
+                    &mut dst_scalar,
+                    init_cover,
+                    fill_nonzero,
+                );
+                assert_eq!(c_simd, c_scalar, "sweep_cells cover len={len}");
+                assert_eq!(dst_simd, dst_scalar, "sweep_cells dst len={len}");
+                assert!(
+                    cells_simd.iter().all(|&c| c == [0, 0]),
+                    "sweep_cells zeroing len={len}"
+                );
+            }
+        }
+    }
+
+    for n_px in [0usize, 1, 2, 3, 4, 5, 7, 8, 15, 16, 17, 33] {
+        for fill_nonzero in [true, false] {
+            for empty_mask in [0u8, 0b0001, 0b1010, 0b1110, 0b1111] {
+                let mut rows_simd_storage: [Vec<[i32; 2]>; 4] = Default::default();
+                let mut rows_scalar_storage: [Vec<[i32; 2]>; 4] = Default::default();
+                for dr in 0..4 {
+                    if (empty_mask & (1 << dr)) == 0 {
+                        let row: Vec<[i32; 2]> = (0..n_px * 4)
+                            .map(|_| {
+                                let c = ((rng.next() % 513) as i32) - 256;
+                                let a = ((rng.next() % 131072) as i32) - 65536;
+                                [c, a]
+                            })
+                            .collect();
+                        rows_simd_storage[dr] = row.clone();
+                        rows_scalar_storage[dr] = row;
+                    }
+                }
+                let mut covers_simd = [
+                    if empty_mask & 1 != 0 {
+                        512 * 100
+                    } else {
+                        -512 * 40
+                    },
+                    0,
+                    512 * 300,
+                    -512 * 255,
+                ];
+                let mut covers_scalar = covers_simd;
+                let mut dst_simd = vec![0x55u8; n_px];
+                let mut dst_scalar = vec![0x55u8; n_px];
+
+                let [s0, s1, s2, s3] = &mut rows_simd_storage;
+                sofel_simd::sweep_cells_4x4(
+                    [
+                        s0.as_mut_slice(),
+                        s1.as_mut_slice(),
+                        s2.as_mut_slice(),
+                        s3.as_mut_slice(),
+                    ],
+                    &mut dst_simd,
+                    &mut covers_simd,
+                    fill_nonzero,
+                );
+                let [r0, r1, r2, r3] = &mut rows_scalar_storage;
+                scalar::sweep_cells_4x4(
+                    [
+                        r0.as_mut_slice(),
+                        r1.as_mut_slice(),
+                        r2.as_mut_slice(),
+                        r3.as_mut_slice(),
+                    ],
+                    &mut dst_scalar,
+                    &mut covers_scalar,
+                    fill_nonzero,
+                );
+                assert_eq!(dst_simd, dst_scalar, "sweep_cells_4x4 dst n_px={n_px}");
+                assert_eq!(
+                    covers_simd, covers_scalar,
+                    "sweep_cells_4x4 covers n_px={n_px}"
+                );
+                for (dr, row) in rows_simd_storage.iter().enumerate() {
+                    assert!(
+                        row.iter().all(|&c| c == [0, 0]),
+                        "sweep_cells_4x4 zeroing dr={dr}"
+                    );
+                }
+            }
+        }
+    }
+
+    for len in [0usize, 1, 2, 7, 8, 9, 15, 16, 17, 31, 32, 33] {
+        for start in [0u16, 0xFFF0, u16::MAX - 5, u16::MAX] {
+            for val in [0u16, 1, 16, 64, 0x4000, u16::MAX] {
+                let mut simd_buf = vec![start; len];
+                let mut scalar_buf = vec![start; len];
+                sofel_simd::add_u16_sat(&mut simd_buf, val);
+                scalar::add_u16_sat(&mut scalar_buf, val);
+                assert_eq!(
+                    simd_buf, scalar_buf,
+                    "add_u16_sat len={len} start={start} val={val}"
+                );
+            }
+        }
+
+        let vals: Vec<u16> = (0..len)
+            .map(|i| match i % 5 {
+                0 => 0,
+                1 => 127,
+                2 => 255,
+                3 => 256,
+                _ => u16::MAX,
+            })
+            .collect();
+        let mut src_simd = vals.clone();
+        let mut src_scalar = vals;
+        let mut dst_simd = vec![0x99u8; len];
+        let mut dst_scalar = vec![0x99u8; len];
+        sofel_simd::clamp_u16_to_u8_zero(&mut dst_simd, &mut src_simd);
+        scalar::clamp_u16_to_u8_zero(&mut dst_scalar, &mut src_scalar);
+        assert_eq!(dst_simd, dst_scalar, "clamp_u16_to_u8_zero dst len={len}");
+        assert!(src_simd.iter().all(|&v| v == 0), "clamp zeroing len={len}");
+    }
+}

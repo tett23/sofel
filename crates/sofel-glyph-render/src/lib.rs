@@ -167,17 +167,8 @@ pub fn render_cid<'r>(
     let bounds = pixel_box(c.x_min, c.y_min, c.x_max, c.y_max);
     let shift = bounds.shift();
     raster.clear();
-    sofel_outline::draw_cid(
-        face,
-        cid,
-        scale,
-        &mut FnPen(|command| {
-            shift_command(command, shift).apply(raster);
-        }),
-    )
-    .map_err(RenderError::Outline)?;
-    raster
-        .render_placed(
+    let mut pen = raster
+        .begin_placed(
             bounds,
             RenderOptions {
                 fill: FillRule::NonZero,
@@ -185,7 +176,17 @@ pub fn render_cid<'r>(
                 ppem: Some((ppem, ppem)),
             },
         )
-        .map_err(RenderError::Raster)
+        .map_err(RenderError::Raster)?;
+    sofel_outline::draw_cid(
+        face,
+        cid,
+        scale,
+        &mut FnPen(|command| {
+            shift_command(command, shift).apply(&mut pen);
+        }),
+    )
+    .map_err(RenderError::Outline)?;
+    Ok(pen.finish())
 }
 
 /// Render a PFR outline at the selected size without hinting.
@@ -283,19 +284,20 @@ pub fn render_loaded<'r>(
 ) -> Result<Bitmap<'r>, RenderError> {
     let c = info.cbox;
     let b = pixel_box(c.x_min, c.y_min, c.x_max, c.y_max);
-    raster.clear();
-    let multiplier = if info.overlap { 4 } else { 1 };
-    scratch
-        .decompose(b.shift(), multiplier, raster)
-        .map_err(RenderError::Outline)?;
     let options = RenderOptions {
         fill: FillRule::NonZero,
         overlap: info.overlap,
         ppem: Some((ppem, ppem)),
     };
-    raster
-        .render_placed(b, options)
-        .map_err(RenderError::Raster)
+    raster.clear();
+    let mut pen = raster
+        .begin_placed(b, options)
+        .map_err(RenderError::Raster)?;
+    let multiplier = if info.overlap { 4 } else { 1 };
+    scratch
+        .decompose(b.shift(), multiplier, &mut pen)
+        .map_err(RenderError::Outline)?;
+    Ok(pen.finish())
 }
 
 /// Renders a glyph with per-load automatic hinter properties.

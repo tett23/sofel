@@ -338,3 +338,346 @@ fn adr0251_i1_i2_line_fast_paths_and_render_placed_match_reference() {
         }
     }
 }
+
+#[test]
+fn adr0255_i1_direct_pen_matches_reference_across_modes() {
+    use sofel_raster::{PixelBox, pixel_box};
+
+    fn emit_shifted(pen: &mut dyn Pen, shift: Point, mul: i32, pts: &[(i32, i32)]) {
+        let tr = |x: i32, y: i32| p((x + shift.x) * mul, (y + shift.y) * mul);
+        pen.move_to(tr(pts[0].0, pts[0].1));
+        for &(x, y) in &pts[1..] {
+            pen.line_to(tr(x, y));
+        }
+        pen.line_to(tr(pts[0].0, pts[0].1));
+        pen.close();
+    }
+
+    fn emit_curves_shifted(pen: &mut dyn Pen, shift: Point, mul: i32) {
+        let tr = |x: i32, y: i32| p((x + shift.x) * mul, (y + shift.y) * mul);
+        pen.move_to(tr(-120, -40));
+        pen.quad_to(tr(1200, 80), tr(1400, 1300));
+        pen.cubic_to(tr(800, 1700), tr(-300, 1500), tr(-150, 300));
+        pen.line_to(tr(1500, 300));
+        pen.line_to(tr(1500, 1400));
+        pen.line_to(tr(-120, -40));
+        pen.close();
+        // Horizontal, vertical, and steep diagonal segments + negative coords.
+        emit_shifted(
+            pen,
+            shift,
+            mul,
+            &[(16, -200), (400, -200), (400, 3200), (16, 3200)],
+        );
+        emit_shifted(
+            pen,
+            shift,
+            mul,
+            &[(10, 64), (3900, 72), (3900, 80), (10, 70)],
+        );
+    }
+
+    // Empty and TooLarge boundaries.
+    let mut r = Rasterizer::new();
+    let empty_box = PixelBox {
+        left: 0,
+        top: 0,
+        width: 0,
+        rows: 10,
+    };
+    let empty_bm = r.begin_placed(empty_box, opts()).unwrap().finish();
+    assert_eq!(
+        (empty_bm.width, empty_bm.rows, empty_bm.pixels.len()),
+        (0, 10, 0)
+    );
+    let mut placed_empty = Rasterizer::new();
+    let want_empty = placed_empty.render_placed(empty_box, opts()).unwrap();
+    assert_eq!(
+        (
+            empty_bm.left,
+            empty_bm.top,
+            empty_bm.width,
+            empty_bm.rows,
+            empty_bm.pixels
+        ),
+        (
+            want_empty.left,
+            want_empty.top,
+            want_empty.width,
+            want_empty.rows,
+            want_empty.pixels
+        )
+    );
+    assert_eq!(
+        r.begin_placed(
+            PixelBox {
+                left: 0,
+                top: 64,
+                width: 0x2000,
+                rows: 1,
+            },
+            RenderOptions {
+                overlap: true,
+                ..opts()
+            },
+        )
+        .err(),
+        Some(RasterError::TooLarge)
+    );
+
+    // Width sweep across SingleBand/MultiBand and dense/sparse SIMD thresholds.
+    for width in [1i32, 7, 8, 15, 16, 17, 63, 64, 65, 800] {
+        let height = if width == 800 { 6 } else { 12 };
+        let box_ = pixel_box(0, 0, width * 64, height * 64);
+        let shift = box_.shift();
+        for capacity in [64usize, 8192] {
+            let mut direct = Rasterizer::with_band_cells(capacity);
+            let mut placed = Rasterizer::with_band_cells(capacity);
+            let mut ref_r = Rasterizer::with_band_cells(capacity);
+            ref_r.set_reference_sweep(true);
+
+            for fill in [FillRule::NonZero, FillRule::EvenOdd] {
+                for overlap in [false, true] {
+                    let o = RenderOptions {
+                        fill,
+                        overlap,
+                        ppem: None,
+                    };
+                    let mul = if overlap { 4 } else { 1 };
+
+                    let mut pen = direct.begin_placed(box_, o).unwrap();
+                    emit_shifted(
+                        &mut pen,
+                        shift,
+                        mul,
+                        &[
+                            (0, 0),
+                            (0, height * 64),
+                            (width * 64, height * 64),
+                            (width * 64, 0),
+                        ],
+                    );
+                    // Add an overlapping inner triangle for non-trivial coverage.
+                    emit_shifted(
+                        &mut pen,
+                        shift,
+                        mul,
+                        &[
+                            (16, 16),
+                            (width * 64 - 16, 32),
+                            (width * 32, height * 64 - 16),
+                        ],
+                    );
+                    let got = pen.finish();
+
+                    placed.clear();
+                    emit_shifted(
+                        &mut placed,
+                        shift,
+                        mul,
+                        &[
+                            (0, 0),
+                            (0, height * 64),
+                            (width * 64, height * 64),
+                            (width * 64, 0),
+                        ],
+                    );
+                    emit_shifted(
+                        &mut placed,
+                        shift,
+                        mul,
+                        &[
+                            (16, 16),
+                            (width * 64 - 16, 32),
+                            (width * 32, height * 64 - 16),
+                        ],
+                    );
+                    let want_placed = placed.render_placed(box_, o).unwrap();
+
+                    ref_r.clear();
+                    emit_shifted(
+                        &mut ref_r,
+                        shift,
+                        mul,
+                        &[
+                            (0, 0),
+                            (0, height * 64),
+                            (width * 64, height * 64),
+                            (width * 64, 0),
+                        ],
+                    );
+                    emit_shifted(
+                        &mut ref_r,
+                        shift,
+                        mul,
+                        &[
+                            (16, 16),
+                            (width * 64 - 16, 32),
+                            (width * 32, height * 64 - 16),
+                        ],
+                    );
+                    let want_ref = ref_r.render_placed(box_, o).unwrap();
+
+                    assert_eq!(
+                        (got.left, got.top, got.width, got.rows, got.pixels),
+                        (
+                            want_placed.left,
+                            want_placed.top,
+                            want_placed.width,
+                            want_placed.rows,
+                            want_placed.pixels
+                        ),
+                        "width={width} cap={capacity} {fill:?} overlap={overlap} vs placed"
+                    );
+                    assert_eq!(
+                        (got.left, got.top, got.width, got.rows, got.pixels),
+                        (
+                            want_ref.left,
+                            want_ref.top,
+                            want_ref.width,
+                            want_ref.rows,
+                            want_ref.pixels
+                        ),
+                        "width={width} cap={capacity} {fill:?} overlap={overlap} vs ref"
+                    );
+                }
+            }
+        }
+    }
+
+    // Complex curves and clipped boxes across SingleBand and MultiBand.
+    let curve_boxes = [
+        pixel_box(-150, -200, 1500, 1700),
+        PixelBox {
+            left: 3,
+            top: 20,
+            width: 32,
+            rows: 24,
+        },
+        PixelBox {
+            left: 0,
+            top: 64,
+            width: 64,
+            rows: 64,
+        },
+    ];
+    for box_ in curve_boxes {
+        let shift = box_.shift();
+        for capacity in [64usize, 8192] {
+            let mut direct = Rasterizer::with_band_cells(capacity);
+            let mut ref_r = Rasterizer::with_band_cells(capacity);
+            ref_r.set_reference_sweep(true);
+            for fill in [FillRule::NonZero, FillRule::EvenOdd] {
+                for overlap in [false, true] {
+                    let o = RenderOptions {
+                        fill,
+                        overlap,
+                        ppem: None,
+                    };
+                    let mul = if overlap { 4 } else { 1 };
+                    let mut pen = direct.begin_placed(box_, o).unwrap();
+                    emit_curves_shifted(&mut pen, shift, mul);
+                    let got = pen.finish();
+
+                    ref_r.clear();
+                    emit_curves_shifted(&mut ref_r, shift, mul);
+                    let want = ref_r.render_placed(box_, o).unwrap();
+                    assert_eq!(
+                        (got.left, got.top, got.width, got.rows, got.pixels),
+                        (want.left, want.top, want.width, want.rows, want.pixels),
+                        "curves box={box_:?} cap={capacity} {fill:?} overlap={overlap}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn adr0255_i1_i2_drop_unfinished_direct_pen_clears_cells() {
+    use sofel_raster::PixelBox;
+
+    let big_box = PixelBox {
+        left: 0,
+        top: 64,
+        width: 64,
+        rows: 64,
+    };
+    let small_box = PixelBox {
+        left: 0,
+        top: 16,
+        width: 16,
+        rows: 16,
+    };
+
+    for capacity in [64usize, 8192] {
+        for overlap in [false, true] {
+            let mut r = Rasterizer::with_band_cells(capacity);
+            let mul = if overlap { 4 } else { 1 };
+            let shift_big = big_box.shift();
+            {
+                let mut pen = r
+                    .begin_placed(
+                        big_box,
+                        RenderOptions {
+                            fill: FillRule::NonZero,
+                            overlap,
+                            ppem: None,
+                        },
+                    )
+                    .unwrap();
+                pen.move_to(p(shift_big.x * mul, shift_big.y * mul));
+                pen.quad_to(
+                    p((shift_big.x + 1200) * mul, (shift_big.y + 400) * mul),
+                    p((shift_big.x + 2400) * mul, (shift_big.y + 2400) * mul),
+                );
+                pen.cubic_to(
+                    p((shift_big.x + 1200) * mul, (shift_big.y + 3000) * mul),
+                    p(shift_big.x * mul, (shift_big.y + 2800) * mul),
+                    p(shift_big.x * mul, shift_big.y * mul),
+                );
+                // Drop without calling finish().
+            }
+
+            let shift_small = small_box.shift();
+            let mut pen = r
+                .begin_placed(
+                    small_box,
+                    RenderOptions {
+                        fill: FillRule::EvenOdd,
+                        overlap,
+                        ppem: None,
+                    },
+                )
+                .unwrap();
+            pen.move_to(p((shift_small.x + 64) * mul, (shift_small.y + 64) * mul));
+            pen.line_to(p((shift_small.x + 640) * mul, (shift_small.y + 128) * mul));
+            pen.line_to(p((shift_small.x + 320) * mul, (shift_small.y + 700) * mul));
+            pen.close();
+            let got = pen.finish();
+
+            let mut fresh = Rasterizer::with_band_cells(capacity);
+            let mut fresh_pen = fresh
+                .begin_placed(
+                    small_box,
+                    RenderOptions {
+                        fill: FillRule::EvenOdd,
+                        overlap,
+                        ppem: None,
+                    },
+                )
+                .unwrap();
+            fresh_pen.move_to(p((shift_small.x + 64) * mul, (shift_small.y + 64) * mul));
+            fresh_pen.line_to(p((shift_small.x + 640) * mul, (shift_small.y + 128) * mul));
+            fresh_pen.line_to(p((shift_small.x + 320) * mul, (shift_small.y + 700) * mul));
+            fresh_pen.close();
+            let want = fresh_pen.finish();
+
+            assert_eq!(
+                (got.left, got.top, got.width, got.rows, got.pixels),
+                (want.left, want.top, want.width, want.rows, want.pixels),
+                "drop recovery cap={capacity} overlap={overlap}"
+            );
+        }
+    }
+}

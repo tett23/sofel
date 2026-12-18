@@ -1,6 +1,6 @@
 # ADR 0255: 直接 L1 密セル書き込みと SIMD 掃引によるラスタライズ高速化
 
-Status: proposed
+Status: accepted
 
 ## 文脈
 

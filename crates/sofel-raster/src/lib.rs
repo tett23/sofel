@@ -167,9 +167,9 @@ struct Edge {
 #[derive(Clone, Debug)]
 pub struct Rasterizer {
     commands: Vec<Command>,
-    /// Dense `(cover, area)` cells of a band; all zero between renders
-    /// (ADR 0014).
-    cells: Vec<(i32, i32)>,
+    /// Dense `[cover, area]` cells of a band; all zero between renders
+    /// (ADR 0014). Stored as `[i32; 2]` for guaranteed layout in SIMD sweeps.
+    cells: Vec<[i32; 2]>,
     /// Per band row: the lowest and highest touched column.
     extent: Vec<(usize, usize)>,
     hit_bits: Vec<u64>,
@@ -188,6 +188,40 @@ pub struct Rasterizer {
     band_cells: usize,
     /// Sweep every cell as ADR 0012 did (the reference for tests).
     reference: bool,
+}
+
+/// Direct rasterization session returned by [`Rasterizer::begin_placed`],
+/// writing [`Pen`] commands straight into L1 dense band cells (single-band)
+/// or pre-clipped band edges (multi-band) without recording `commands`
+/// (ADR 0255).
+pub struct DirectPen<'a> {
+    raster: Option<&'a mut Rasterizer>,
+    options: RenderOptions,
+    bounds: PixelBox,
+    mode: DirectMode,
+}
+
+enum DirectMode {
+    /// Width or height is 0.
+    Empty,
+    /// Single band (`sh <= band_rows`): writes directly into L1 dense cells.
+    SingleBand {
+        columns: usize,
+        rows: usize,
+        max_ex: i32,
+        hit_stride: usize,
+        cell_x: i64,
+        cell_y: i64,
+        has_point: bool,
+    },
+    /// Multi-band (`sh > band_rows`): flattens curves and records pre-clipped edges.
+    MultiBand {
+        sh: usize,
+        band_rows: core::num::NonZeroUsize,
+        max_ex: i32,
+        cx: i64,
+        cy: i64,
+    },
 }
 
 impl Default for Rasterizer {
@@ -316,68 +350,82 @@ fn too_large(left: i64, top: i64, width: i64, rows: i64, ppem: Option<(u16, u16)
         })
 }
 
-/// `FT_FILL_RULE`: area to an 8-bit coverage.
+/// `FT_FILL_RULE`: area to an 8-bit coverage (branchless, ADR 0255).
 #[inline]
 fn coverage(area: i32, fill: FillRule) -> u8 {
     let c = area >> (PIXEL_BITS * 2 + 1 - 8);
     match fill {
         FillRule::NonZero => {
-            let c = if c < 0 { !c } else { c };
-            u8::try_from(c).unwrap_or(u8::MAX)
+            let mask = c >> 31;
+            (c ^ mask).min(255).to_le_bytes()[0]
         }
         FillRule::EvenOdd => {
-            let c = if c & 0x100 != 0 { !c } else { c };
-            c.to_le_bytes()[0]
+            let mask = ((c >> 8) & 1).wrapping_neg();
+            (c ^ mask).to_le_bytes()[0]
         }
     }
 }
 
-trait BandHits {
-    fn mark(&mut self, row: usize, column: usize);
-}
-
-struct NoBandHits;
-impl BandHits for NoBandHits {
-    fn mark(&mut self, _: usize, _: usize) {}
-}
-
-struct TrackedBandHits<'a> {
-    bits: &'a mut [u64],
-    stride: usize,
-}
-impl<'a> TrackedBandHits<'a> {
-    fn new(bits: &'a mut Vec<u64>, stride: usize, rows: usize) -> Self {
-        bits.clear();
-        bits.resize(stride.saturating_mul(rows), 0);
-        Self { bits, stride }
-    }
-}
-impl BandHits for TrackedBandHits<'_> {
-    #[inline]
-    fn mark(&mut self, row: usize, column: usize) {
-        let word = row.wrapping_mul(self.stride).wrapping_add(column >> 6);
-        if let Some(bits) = self.bits.get_mut(word) {
-            *bits |= 1u64 << (column & 63);
+#[inline]
+fn mark_range_bits(bits: &mut [u64], col_lo: usize, col_hi: usize) {
+    let w0 = col_lo >> 6;
+    let w1 = col_hi >> 6;
+    let b0 = col_lo & 63;
+    let b1 = col_hi & 63;
+    if w0 == w1 {
+        if let Some(word) = bits.get_mut(w0) {
+            let mask = (!0u64 << b0) & (!0u64 >> (63usize.saturating_sub(b1)));
+            *word |= mask;
+        }
+    } else {
+        if let Some(first) = bits.get_mut(w0) {
+            *first |= !0u64 << b0;
+        }
+        if let Some(mid) = bits.get_mut(w0.saturating_add(1)..w1) {
+            for w in mid {
+                *w = !0u64;
+            }
+        }
+        if let Some(last) = bits.get_mut(w1) {
+            *last |= !0u64 >> (63usize.saturating_sub(b1));
         }
     }
 }
 
-/// The worker for one band: FreeType's `gray_TWorker` with dense cells.
-struct Band<'a, H> {
-    cells: &'a mut [(i32, i32)],
-    /// Columns: `min_ex - 1 ..= max_ex - 1`.
+#[inline(always)]
+fn flush_row_extent(
+    extent: &mut [(usize, usize)],
+    hit_bits: &mut [u64],
+    hit_stride: usize,
+    row: usize,
+    col_lo: usize,
+    col_hi: usize,
+) {
+    if col_lo > col_hi {
+        return;
+    }
+    if let Some(e) = extent.get_mut(row) {
+        *e = (e.0.min(col_lo), e.1.max(col_hi));
+    }
+    if hit_stride > 0 {
+        let row_base = row.wrapping_mul(hit_stride);
+        if let Some(bits) = hit_bits.get_mut(row_base..row_base.saturating_add(hit_stride)) {
+            mark_range_bits(bits, col_lo, col_hi);
+        }
+    }
+}
+
+/// Length-validated band workspace view (bounds checks hoisted to entry).
+struct BandView<'a> {
+    cells: &'a mut [[i32; 2]],
+    extent: &'a mut [(usize, usize)],
+    hit_bits: &'a mut [u64],
     columns: usize,
+    hit_stride: usize,
     min_ex: i32,
     max_ex: i32,
     min_ey: i32,
     max_ey: i32,
-    /// The current cell, or `None` for FreeType's null cell.
-    cell: Option<usize>,
-    x: i64,
-    y: i64,
-    /// Per row: the lowest and highest touched column.
-    extent: &'a mut [(usize, usize)],
-    hits: H,
 }
 
 #[inline]
@@ -413,119 +461,126 @@ fn udiv(a: i64, r: i64) -> i32 {
     i32::from_ne_bytes(u32::try_from(v & 0xFFFF_FFFF).unwrap_or(0).to_ne_bytes())
 }
 
-impl<H: BandHits> Band<'_, H> {
-    /// `gray_set_cell`.
-    #[inline]
-    fn set_cell(&mut self, ex: i32, ey: i32) {
-        if ey < self.min_ey || ey >= self.max_ey || ex >= self.max_ex {
-            self.cell = None;
-            return;
-        }
-        let row = usize::try_from(ey.wrapping_sub(self.min_ey)).unwrap_or(0);
-        self.set_cell_in_row(row, ex);
-    }
-
-    #[inline]
-    fn set_cell_in_row(&mut self, row: usize, ex: i32) {
-        if ex >= self.max_ex {
-            self.cell = None;
-            return;
-        }
-        let ex = ex.max(self.min_ex.wrapping_sub(1));
-        let col = usize::try_from(ex.wrapping_sub(self.min_ex.wrapping_sub(1))).unwrap_or(0);
-        if let Some(e) = self.extent.get_mut(row) {
-            *e = (e.0.min(col), e.1.max(col));
-        }
-        self.cell = Some(row.wrapping_mul(self.columns).wrapping_add(col));
-        self.hits.mark(row, col);
-    }
-
-    /// `FT_INTEGRATE`.
-    #[inline]
-    fn integrate(&mut self, a: i32, b: i32) {
-        if let Some(c) = self.cell.and_then(|i| self.cells.get_mut(i)) {
-            c.0 = c.0.wrapping_add(a);
-            c.1 = c.1.wrapping_add(a.wrapping_mul(b));
+impl<'a> BandView<'a> {
+    #[allow(clippy::too_many_arguments)]
+    #[inline(always)]
+    fn new(
+        cells: &'a mut [[i32; 2]],
+        extent: &'a mut [(usize, usize)],
+        hit_bits: &'a mut [u64],
+        columns: usize,
+        rows_in_band: usize,
+        hit_stride: usize,
+        min_ex: i32,
+        max_ex: i32,
+        min_ey: i32,
+        max_ey: i32,
+    ) -> Self {
+        let cell_len = columns.saturating_mul(rows_in_band);
+        let hit_len = hit_stride.saturating_mul(rows_in_band);
+        let cells = cells.get_mut(..cell_len).unwrap_or(&mut []);
+        let extent = extent.get_mut(..rows_in_band).unwrap_or(&mut []);
+        let hit_bits = hit_bits.get_mut(..hit_len).unwrap_or(&mut []);
+        Self {
+            cells,
+            extent,
+            hit_bits,
+            columns,
+            hit_stride,
+            min_ex,
+            max_ex,
+            min_ey,
+            max_ey,
         }
     }
 
     #[inline]
+    fn clamped_col(&self, ex: i32) -> usize {
+        let min_col = self.min_ex.wrapping_sub(1);
+        let clamped = ex.max(min_col);
+        usize::try_from(clamped.wrapping_sub(min_col)).unwrap_or(0)
+    }
+
+    #[inline(always)]
     fn integrate_at(&mut self, row: usize, col: usize, a: i32, b: i32) {
         if a == 0 {
             return;
         }
-        if let Some(e) = self.extent.get_mut(row) {
-            *e = (e.0.min(col), e.1.max(col));
-        }
-        self.hits.mark(row, col);
         let idx = row.wrapping_mul(self.columns).wrapping_add(col);
         if let Some(c) = self.cells.get_mut(idx) {
-            c.0 = c.0.wrapping_add(a);
-            c.1 = c.1.wrapping_add(a.wrapping_mul(b));
+            c[0] = c[0].wrapping_add(a);
+            c[1] = c[1].wrapping_add(a.wrapping_mul(b));
         }
-    }
-
-    #[inline]
-    fn move_to_24_8(&mut self, x: i64, y: i64) {
-        self.set_cell(trunc(x), trunc(y));
-        self.x = x;
-        self.y = y;
-    }
-
-    fn move_to(&mut self, p: Point) {
-        self.move_to_24_8(upscale(p.x), upscale(p.y));
+        flush_row_extent(self.extent, self.hit_bits, self.hit_stride, row, col, col);
     }
 
     /// `gray_render_line` (the 64-bit version).
-    fn line(&mut self, to_x: i64, to_y: i64) {
-        if self.y == to_y {
+    #[inline(always)]
+    fn line(&mut self, from_x: i64, from_y: i64, to_x: i64, to_y: i64, has_point: &mut bool) {
+        if from_y == to_y {
             let ey = trunc(to_y);
-            if ey >= self.min_ey && ey < self.max_ey {
-                self.set_cell(trunc(to_x), ey);
-            } else {
-                self.cell = None;
+            if ey >= self.min_ey && ey < self.max_ey && trunc(to_x) < self.max_ex {
+                *has_point = true;
             }
-            self.x = to_x;
-            self.y = to_y;
             return;
         }
-        let mut ey1 = trunc(self.y);
+        let mut ey1 = trunc(from_y);
         let ey2 = trunc(to_y);
         let outside =
             (ey1 >= self.max_ey && ey2 >= self.max_ey) || (ey1 < self.min_ey && ey2 < self.min_ey);
         if outside {
-            self.cell = None;
-        } else {
-            self.line_inside(to_x, to_y, &mut ey1, ey2);
-        }
-        self.x = to_x;
-        self.y = to_y;
-    }
-
-    fn line_inside(&mut self, to_x: i64, to_y: i64, ey1: &mut i32, ey2: i32) {
-        let ex1 = trunc(self.x);
-        let ex2 = trunc(to_x);
-        if ex1 >= self.max_ex && ex2 >= self.max_ex {
-            self.cell = None;
             return;
         }
-        let fx1 = fract(self.x);
-        let fy1 = fract(self.y);
+        self.line_inside(from_x, from_y, to_x, to_y, &mut ey1, ey2, has_point);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[inline(always)]
+    fn line_inside(
+        &mut self,
+        from_x: i64,
+        from_y: i64,
+        to_x: i64,
+        to_y: i64,
+        ey1: &mut i32,
+        ey2: i32,
+        has_point: &mut bool,
+    ) {
+        let ex1 = trunc(from_x);
+        let ex2 = trunc(to_x);
+        if ex1 >= self.max_ex && ex2 >= self.max_ex {
+            return;
+        }
+        let fx1 = fract(from_x);
+        let fy1 = fract(from_y);
         let fx2_end = fract(to_x);
         let fy2_end = fract(to_y);
         if ex1 == ex2 && *ey1 == ey2 {
-            self.integrate(fy2_end.wrapping_sub(fy1), fx1.wrapping_add(fx2_end));
+            if *has_point && *ey1 >= self.min_ey && *ey1 < self.max_ey && ex1 < self.max_ex {
+                let row = usize::try_from(ey1.wrapping_sub(self.min_ey)).unwrap_or(0);
+                let col = self.clamped_col(ex1);
+                self.integrate_at(
+                    row,
+                    col,
+                    fy2_end.wrapping_sub(fy1),
+                    fx1.wrapping_add(fx2_end),
+                );
+            }
             return;
         }
-        if self.x == to_x {
-            self.line_vertical(ex1, *ey1, ey2, fx1, fy1, fy2_end, to_y > self.y);
+        if from_x == to_x {
+            self.line_vertical(ex1, *ey1, ey2, fx1, fy1, fy2_end, to_y > from_y, has_point);
             return;
         }
         if *ey1 == ey2 {
-            self.line_single_row(to_x, to_y, ex1, ex2, *ey1, fx1, fy1, fx2_end, fy2_end);
+            self.line_single_row(
+                from_x, from_y, to_x, to_y, ex1, ex2, *ey1, fx1, fy1, fx2_end, fy2_end, has_point,
+            );
             return;
         }
-        self.line_general(to_x, to_y, ex1, ex2, ey1, ey2, fx1, fy1, fx2_end, fy2_end);
+        self.line_general(
+            from_x, from_y, to_x, to_y, ex1, ex2, ey1, ey2, fx1, fy1, fx2_end, fy2_end, has_point,
+        );
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -538,58 +593,81 @@ impl<H: BandHits> Band<'_, H> {
         fy1: i32,
         fy2_end: i32,
         up: bool,
+        has_point: &mut bool,
     ) {
         if ex >= self.max_ex {
-            self.cell = None;
             return;
         }
-        let clamped_ex = ex.max(self.min_ex.wrapping_sub(1));
-        let col =
-            usize::try_from(clamped_ex.wrapping_sub(self.min_ex.wrapping_sub(1))).unwrap_or(0);
+        let col = self.clamped_col(ex);
         let two_fx = fx1.wrapping_mul(2);
         let one_i = 1i32 << PIXEL_BITS;
-        if up {
-            if ey1 >= self.min_ey && ey1 < self.max_ey {
+        let (r_lo, r_hi, mid_a) = if up {
+            if *has_point && ey1 >= self.min_ey && ey1 < self.max_ey {
                 let row = usize::try_from(ey1.wrapping_sub(self.min_ey)).unwrap_or(0);
                 self.integrate_at(row, col, one_i.wrapping_sub(fy1), two_fx);
             }
-            let r_lo = ey1.wrapping_add(1).max(self.min_ey);
-            let r_hi = ey2.min(self.max_ey);
-            for ey in r_lo..r_hi {
-                let row = usize::try_from(ey.wrapping_sub(self.min_ey)).unwrap_or(0);
-                self.integrate_at(row, col, one_i, two_fx);
-            }
-            if ey2 >= self.min_ey && ey2 < self.max_ey {
-                let row = usize::try_from(ey2.wrapping_sub(self.min_ey)).unwrap_or(0);
-                self.integrate_at(row, col, fy2_end, two_fx);
-                self.set_cell_in_row(row, ex);
-            } else {
-                self.cell = None;
-            }
+            (
+                ey1.wrapping_add(1).max(self.min_ey),
+                ey2.min(self.max_ey),
+                one_i,
+            )
         } else {
-            if ey1 >= self.min_ey && ey1 < self.max_ey {
+            if *has_point && ey1 >= self.min_ey && ey1 < self.max_ey {
                 let row = usize::try_from(ey1.wrapping_sub(self.min_ey)).unwrap_or(0);
                 self.integrate_at(row, col, fy1.wrapping_neg(), two_fx);
             }
-            let r_lo = ey2.wrapping_add(1).max(self.min_ey);
-            let r_hi = ey1.min(self.max_ey);
-            for ey in r_lo..r_hi {
-                let row = usize::try_from(ey.wrapping_sub(self.min_ey)).unwrap_or(0);
-                self.integrate_at(row, col, one_i.wrapping_neg(), two_fx);
+            (
+                ey2.wrapping_add(1).max(self.min_ey),
+                ey1.min(self.max_ey),
+                one_i.wrapping_neg(),
+            )
+        };
+        if r_lo < r_hi {
+            let start_row = usize::try_from(r_lo.wrapping_sub(self.min_ey)).unwrap_or(0);
+            let end_row = usize::try_from(r_hi.wrapping_sub(self.min_ey)).unwrap_or(0);
+            let start_idx = start_row.wrapping_mul(self.columns).wrapping_add(col);
+            let end_idx = end_row.wrapping_mul(self.columns);
+            let area_delta = mid_a.wrapping_mul(two_fx);
+            if let Some(span) = self.cells.get_mut(start_idx..end_idx) {
+                for cell in span.iter_mut().step_by(self.columns) {
+                    cell[0] = cell[0].wrapping_add(mid_a);
+                    cell[1] = cell[1].wrapping_add(area_delta);
+                }
             }
-            if ey2 >= self.min_ey && ey2 < self.max_ey {
-                let row = usize::try_from(ey2.wrapping_sub(self.min_ey)).unwrap_or(0);
-                self.integrate_at(row, col, fy2_end.wrapping_sub(one_i), two_fx);
-                self.set_cell_in_row(row, ex);
+            if let Some(ext_span) = self.extent.get_mut(start_row..end_row) {
+                for e in ext_span {
+                    *e = (e.0.min(col), e.1.max(col));
+                }
+            }
+            if self.hit_stride > 0 {
+                let word = col >> 6;
+                let bit = 1u64 << (col & 63);
+                let h_start = start_row.wrapping_mul(self.hit_stride).wrapping_add(word);
+                let h_end = end_row.wrapping_mul(self.hit_stride);
+                if let Some(h_span) = self.hit_bits.get_mut(h_start..h_end) {
+                    for w in h_span.iter_mut().step_by(self.hit_stride) {
+                        *w |= bit;
+                    }
+                }
+            }
+        }
+        if ey2 >= self.min_ey && ey2 < self.max_ey {
+            let row = usize::try_from(ey2.wrapping_sub(self.min_ey)).unwrap_or(0);
+            let end_a = if up {
+                fy2_end
             } else {
-                self.cell = None;
-            }
+                fy2_end.wrapping_sub(one_i)
+            };
+            self.integrate_at(row, col, end_a, two_fx);
+            *has_point = true;
         }
     }
 
     #[allow(clippy::too_many_arguments)]
     fn line_single_row(
         &mut self,
+        from_x: i64,
+        from_y: i64,
         to_x: i64,
         to_y: i64,
         mut ex1: i32,
@@ -599,54 +677,199 @@ impl<H: BandHits> Band<'_, H> {
         mut fy1: i32,
         fx2_end: i32,
         fy2_end: i32,
+        has_point: &mut bool,
     ) {
         let row = usize::try_from(ey.wrapping_sub(self.min_ey)).unwrap_or(0);
-        let dx = to_x.wrapping_sub(self.x);
-        let dy = to_y.wrapping_sub(self.y);
+        let dx = to_x.wrapping_sub(from_x);
+        let dy = to_y.wrapping_sub(from_y);
         let mut prod = dx
             .wrapping_mul(i64::from(fy1))
             .wrapping_sub(dy.wrapping_mul(i64::from(fx1)));
         let dx_r = udiv_prep(true, dx);
         let dyo = dy.wrapping_mul(ONE_PIXEL);
         let one_i = 1i32 << PIXEL_BITS;
+        let min_ex = self.min_ex;
+        let max_ex = self.max_ex;
+        let min_col = min_ex.wrapping_sub(1);
+        let col_of = |ex: i32| usize::try_from(ex.max(min_col).wrapping_sub(min_col)).unwrap_or(0);
+        let row_base = row.wrapping_mul(self.columns);
+        let Some(row_cells) = self
+            .cells
+            .get_mut(row_base..row_base.saturating_add(self.columns))
+        else {
+            return;
+        };
+
         if dx > 0 {
-            loop {
+            let col_lo = col_of(ex1);
+            let col_hi = col_of(ex2.min(max_ex.wrapping_sub(1)));
+            let Some(span) = row_cells.get_mut(col_lo..=col_hi) else {
+                return;
+            };
+            let mut c_left = 0i32;
+            let mut a_left = 0i32;
+            let mut skip_first = !*has_point;
+            while ex1 < min_col {
                 prod = prod.wrapping_add(dyo);
                 let fy2 = udiv(prod, dx_r);
-                self.integrate(fy2.wrapping_sub(fy1), fx1.wrapping_add(one_i));
+                if !skip_first {
+                    let delta = fy2.wrapping_sub(fy1);
+                    c_left = c_left.wrapping_add(delta);
+                    a_left = a_left.wrapping_add(delta.wrapping_mul(fx1.wrapping_add(one_i)));
+                }
+                skip_first = false;
                 fx1 = 0;
                 fy1 = fy2;
                 ex1 = ex1.wrapping_add(1);
-                if ex1 >= self.max_ex {
-                    self.cell = None;
-                    return;
-                }
-                self.set_cell_in_row(row, ex1);
                 if ex1 == ex2 {
                     break;
                 }
             }
+            if ex1 < max_ex {
+                *has_point = true;
+            }
+            let mut iter = span.iter_mut();
+            let mut current_cell = iter.next();
+            if let Some(first_cell) = current_cell.as_deref_mut()
+                && (c_left != 0 || a_left != 0)
+            {
+                first_cell[0] = first_cell[0].wrapping_add(c_left);
+                first_cell[1] = first_cell[1].wrapping_add(a_left);
+            }
+            while ex1 != ex2 {
+                prod = prod.wrapping_add(dyo);
+                let fy2 = udiv(prod, dx_r);
+                if !skip_first && let Some(cell) = current_cell {
+                    let delta = fy2.wrapping_sub(fy1);
+                    cell[0] = cell[0].wrapping_add(delta);
+                    cell[1] = cell[1].wrapping_add(delta.wrapping_mul(fx1.wrapping_add(one_i)));
+                }
+                skip_first = false;
+                fx1 = 0;
+                fy1 = fy2;
+                ex1 = ex1.wrapping_add(1);
+                if ex1 >= max_ex {
+                    flush_row_extent(
+                        self.extent,
+                        self.hit_bits,
+                        self.hit_stride,
+                        row,
+                        col_lo,
+                        col_hi,
+                    );
+                    return;
+                }
+                *has_point = true;
+                current_cell = iter.next();
+            }
+            if let Some(cell) = current_cell {
+                let delta = fy2_end.wrapping_sub(fy1);
+                cell[0] = cell[0].wrapping_add(delta);
+                cell[1] = cell[1].wrapping_add(delta.wrapping_mul(fx1.wrapping_add(fx2_end)));
+            }
+            flush_row_extent(
+                self.extent,
+                self.hit_bits,
+                self.hit_stride,
+                row,
+                col_lo,
+                col_hi,
+            );
         } else {
             let neg_dx_r = dx_r.wrapping_neg();
-            loop {
+            let mut skip_first = !*has_point;
+            while ex1 >= max_ex {
                 let fy2 = udiv(prod.wrapping_neg(), neg_dx_r);
                 prod = prod.wrapping_sub(dyo);
-                self.integrate(fy2.wrapping_sub(fy1), fx1);
+                skip_first = false;
                 fx1 = one_i;
                 fy1 = fy2;
                 ex1 = ex1.wrapping_sub(1);
-                self.set_cell_in_row(row, ex1);
+                if ex1 < max_ex {
+                    *has_point = true;
+                }
                 if ex1 == ex2 {
-                    break;
+                    if *has_point {
+                        let col = col_of(ex1);
+                        if let Some(cell) = row_cells.get_mut(col) {
+                            let delta = fy2_end.wrapping_sub(fy1);
+                            cell[0] = cell[0].wrapping_add(delta);
+                            cell[1] =
+                                cell[1].wrapping_add(delta.wrapping_mul(fx1.wrapping_add(fx2_end)));
+                        }
+                        flush_row_extent(
+                            self.extent,
+                            self.hit_bits,
+                            self.hit_stride,
+                            row,
+                            col,
+                            col,
+                        );
+                    }
+                    return;
                 }
             }
+            let col_lo = col_of(ex2);
+            let col_hi = col_of(ex1);
+            let Some(span) = row_cells.get_mut(col_lo..=col_hi) else {
+                return;
+            };
+            let mut iter = span.iter_mut().rev();
+            while ex1 > ex2 && ex1 > min_col {
+                let fy2 = udiv(prod.wrapping_neg(), neg_dx_r);
+                prod = prod.wrapping_sub(dyo);
+                if let Some(cell) = iter.next()
+                    && !skip_first
+                {
+                    let delta = fy2.wrapping_sub(fy1);
+                    cell[0] = cell[0].wrapping_add(delta);
+                    cell[1] = cell[1].wrapping_add(delta.wrapping_mul(fx1));
+                }
+                skip_first = false;
+                fx1 = one_i;
+                fy1 = fy2;
+                ex1 = ex1.wrapping_sub(1);
+                *has_point = true;
+            }
+            let mut c_left = 0i32;
+            let mut a_left = 0i32;
+            while ex1 > ex2 {
+                let fy2 = udiv(prod.wrapping_neg(), neg_dx_r);
+                prod = prod.wrapping_sub(dyo);
+                if !skip_first {
+                    let delta = fy2.wrapping_sub(fy1);
+                    c_left = c_left.wrapping_add(delta);
+                    a_left = a_left.wrapping_add(delta.wrapping_mul(fx1));
+                }
+                skip_first = false;
+                fx1 = one_i;
+                fy1 = fy2;
+                ex1 = ex1.wrapping_sub(1);
+                *has_point = true;
+            }
+            if let Some(cell) = iter.next() {
+                let delta = fy2_end.wrapping_sub(fy1);
+                cell[0] = cell[0].wrapping_add(c_left).wrapping_add(delta);
+                cell[1] = cell[1]
+                    .wrapping_add(a_left)
+                    .wrapping_add(delta.wrapping_mul(fx1.wrapping_add(fx2_end)));
+            }
+            flush_row_extent(
+                self.extent,
+                self.hit_bits,
+                self.hit_stride,
+                row,
+                col_lo,
+                col_hi,
+            );
         }
-        self.integrate(fy2_end.wrapping_sub(fy1), fx1.wrapping_add(fx2_end));
     }
 
     #[allow(clippy::too_many_arguments)]
     fn line_general(
         &mut self,
+        from_x: i64,
+        from_y: i64,
         to_x: i64,
         to_y: i64,
         mut ex1: i32,
@@ -657,9 +880,10 @@ impl<H: BandHits> Band<'_, H> {
         mut fy1: i32,
         fx2_end: i32,
         fy2_end: i32,
+        has_point: &mut bool,
     ) {
-        let dx = to_x.wrapping_sub(self.x);
-        let dy = to_y.wrapping_sub(self.y);
+        let dx = to_x.wrapping_sub(from_x);
+        let dy = to_y.wrapping_sub(from_y);
         let one = ONE_PIXEL;
         let one_i = 1i32 << PIXEL_BITS;
         let mut prod = dx
@@ -676,8 +900,8 @@ impl<H: BandHits> Band<'_, H> {
             let dy_128 = i128::from(dy);
             let dyo_128 = dy_128 << PIXEL_BITS;
             let num = i128::from(dx)
-                .wrapping_mul(y_entry.wrapping_sub(i128::from(self.y)))
-                .wrapping_add(dy_128.wrapping_mul(i128::from(self.x)));
+                .wrapping_mul(y_entry.wrapping_sub(i128::from(from_y)))
+                .wrapping_add(dy_128.wrapping_mul(i128::from(from_x)));
             if let (Some(ex_e), Some(rem)) = (
                 num.checked_div_euclid(dyo_128),
                 num.checked_rem_euclid(dyo_128),
@@ -688,9 +912,20 @@ impl<H: BandHits> Band<'_, H> {
                 fy1 = 0;
                 prod = rem_i64.wrapping_neg();
                 *ey1 = self.min_ey;
-                self.set_cell(ex1, *ey1);
+                if ex1 < self.max_ex {
+                    *has_point = true;
+                }
                 if ex1 == ex2 && *ey1 == ey2 {
-                    self.integrate(fy2_end.wrapping_sub(fy1), fx1.wrapping_add(fx2_end));
+                    if *has_point && ex1 < self.max_ex {
+                        let row = usize::try_from(ey1.wrapping_sub(self.min_ey)).unwrap_or(0);
+                        let col = self.clamped_col(ex1);
+                        self.integrate_at(
+                            row,
+                            col,
+                            fy2_end.wrapping_sub(fy1),
+                            fx1.wrapping_add(fx2_end),
+                        );
+                    }
                     return;
                 }
             }
@@ -698,8 +933,8 @@ impl<H: BandHits> Band<'_, H> {
             let y_entry = i128::from(self.max_ey) << PIXEL_BITS;
             let m = i128::from(dy).wrapping_neg() << PIXEL_BITS;
             let num = i128::from(dx)
-                .wrapping_mul(y_entry.wrapping_sub(i128::from(self.y)))
-                .wrapping_add(i128::from(dy).wrapping_mul(i128::from(self.x)));
+                .wrapping_mul(y_entry.wrapping_sub(i128::from(from_y)))
+                .wrapping_add(i128::from(dy).wrapping_mul(i128::from(from_x)));
             let target = if dx > 0 {
                 num.wrapping_neg()
             } else {
@@ -719,62 +954,210 @@ impl<H: BandHits> Band<'_, H> {
                 fy1 = one_i;
                 prod = prod_at_max.wrapping_add(dxo);
                 *ey1 = self.max_ey.wrapping_sub(1);
-                self.set_cell(ex1, *ey1);
+                if ex1 < self.max_ex {
+                    *has_point = true;
+                }
                 if ex1 == ex2 && *ey1 == ey2 {
-                    self.integrate(fy2_end.wrapping_sub(fy1), fx1.wrapping_add(fx2_end));
+                    if *has_point && ex1 < self.max_ex {
+                        let row = usize::try_from(ey1.wrapping_sub(self.min_ey)).unwrap_or(0);
+                        let col = self.clamped_col(ex1);
+                        self.integrate_at(
+                            row,
+                            col,
+                            fy2_end.wrapping_sub(fy1),
+                            fx1.wrapping_add(fx2_end),
+                        );
+                    }
                     return;
                 }
             }
         }
 
-        loop {
-            let (fx2, fy2);
-            if prod.wrapping_sub(dxo) > 0 && prod <= 0 {
-                // left
-                fx2 = 0;
-                fy2 = udiv(prod.wrapping_neg(), dx_r.wrapping_neg());
-                prod = prod.wrapping_sub(dyo);
-                self.integrate(fy2.wrapping_sub(fy1), fx1.wrapping_add(fx2));
-                fx1 = one_i;
-                fy1 = fy2;
-                ex1 = ex1.wrapping_sub(1);
-            } else if prod.wrapping_sub(dxo).wrapping_add(dyo) > 0 && prod.wrapping_sub(dxo) <= 0 {
-                // up
-                prod = prod.wrapping_sub(dxo);
-                fx2 = udiv(prod.wrapping_neg(), dy_r);
-                fy2 = one_i;
-                self.integrate(fy2.wrapping_sub(fy1), fx1.wrapping_add(fx2));
-                fx1 = fx2;
-                fy1 = 0;
-                *ey1 = ey1.wrapping_add(1);
-            } else if prod.wrapping_add(dyo) >= 0 && prod.wrapping_sub(dxo).wrapping_add(dyo) <= 0 {
-                // right
-                prod = prod.wrapping_add(dyo);
-                fx2 = one_i;
-                fy2 = udiv(prod, dx_r);
-                self.integrate(fy2.wrapping_sub(fy1), fx1.wrapping_add(fx2));
-                fx1 = 0;
-                fy1 = fy2;
-                ex1 = ex1.wrapping_add(1);
-            } else {
-                // down
-                fx2 = udiv(prod, dy_r.wrapping_neg());
-                fy2 = 0;
-                prod = prod.wrapping_add(dxo);
-                self.integrate(fy2.wrapping_sub(fy1), fx1.wrapping_add(fx2));
-                fx1 = fx2;
-                fy1 = one_i;
-                *ey1 = ey1.wrapping_sub(1);
+        match (dx > 0, dy > 0) {
+            (true, true) => self.line_general_quadrant::<true, true>(
+                ex1, ex2, ey1, ey2, fx1, fy1, fx2_end, fy2_end, prod, dxo, dyo, dx_r, dy_r,
+                has_point,
+            ),
+            (false, true) => self.line_general_quadrant::<false, true>(
+                ex1, ex2, ey1, ey2, fx1, fy1, fx2_end, fy2_end, prod, dxo, dyo, dx_r, dy_r,
+                has_point,
+            ),
+            (true, false) => self.line_general_quadrant::<true, false>(
+                ex1, ex2, ey1, ey2, fx1, fy1, fx2_end, fy2_end, prod, dxo, dyo, dx_r, dy_r,
+                has_point,
+            ),
+            (false, false) => self.line_general_quadrant::<false, false>(
+                ex1, ex2, ey1, ey2, fx1, fy1, fx2_end, fy2_end, prod, dxo, dyo, dx_r, dy_r,
+                has_point,
+            ),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn line_general_quadrant<const DX_POS: bool, const DY_POS: bool>(
+        &mut self,
+        mut ex1: i32,
+        ex2: i32,
+        ey1: &mut i32,
+        ey2: i32,
+        mut fx1: i32,
+        mut fy1: i32,
+        fx2_end: i32,
+        fy2_end: i32,
+        mut prod: i64,
+        dxo: i64,
+        dyo: i64,
+        dx_r: i64,
+        dy_r: i64,
+        has_point: &mut bool,
+    ) {
+        let one_i = 1i32 << PIXEL_BITS;
+        let min_col = self.min_ex.wrapping_sub(1);
+        let columns = self.columns;
+        let min_ey = self.min_ey;
+        let max_ey = self.max_ey;
+        let max_ex = self.max_ex;
+        let hit_stride = self.hit_stride;
+        let extent = &mut *self.extent;
+        let hit_bits = &mut *self.hit_bits;
+        let cells = &mut *self.cells;
+
+        let mut cur_row: Option<usize> = None;
+        let mut row_cells: &mut [[i32; 2]] = &mut [];
+        let mut row_lo = usize::MAX;
+        let mut row_hi = 0usize;
+
+        if *ey1 >= min_ey && *ey1 < max_ey {
+            let r = usize::try_from(ey1.wrapping_sub(min_ey)).unwrap_or(0);
+            let base = r.wrapping_mul(columns);
+            if let Some(rc) = cells.get_mut(base..base.saturating_add(columns)) {
+                cur_row = Some(r);
+                row_cells = rc;
             }
-            self.set_cell(ex1, *ey1);
-            if (dy > 0 && *ey1 >= self.max_ey) || (dy < 0 && *ey1 < self.min_ey) {
-                return;
+        }
+
+        let mut cell_active = *has_point && ex1 < max_ex && cur_row.is_some();
+
+        loop {
+            let step_x = match (DX_POS, DY_POS) {
+                (true, true) => prod.wrapping_sub(dxo).wrapping_add(dyo) <= 0,
+                (false, true) => prod > dxo,
+                (true, false) => prod.wrapping_add(dyo) >= 0,
+                (false, false) => prod <= 0,
+            };
+
+            if step_x {
+                let (fx2, fy2) = if DX_POS {
+                    prod = prod.wrapping_add(dyo);
+                    (one_i, udiv(prod, dx_r))
+                } else {
+                    let fy2 = udiv(prod.wrapping_neg(), dx_r.wrapping_neg());
+                    prod = prod.wrapping_sub(dyo);
+                    (0, fy2)
+                };
+                if cell_active {
+                    let a = fy2.wrapping_sub(fy1);
+                    if a != 0 {
+                        let col =
+                            usize::try_from(ex1.max(min_col).wrapping_sub(min_col)).unwrap_or(0);
+                        if let Some(cell) = row_cells.get_mut(col) {
+                            cell[0] = cell[0].wrapping_add(a);
+                            cell[1] = cell[1].wrapping_add(a.wrapping_mul(fx1.wrapping_add(fx2)));
+                        }
+                        row_lo = row_lo.min(col);
+                        row_hi = row_hi.max(col);
+                    }
+                }
+                if DX_POS {
+                    fx1 = 0;
+                    ex1 = ex1.wrapping_add(1);
+                } else {
+                    fx1 = one_i;
+                    ex1 = ex1.wrapping_sub(1);
+                }
+                fy1 = fy2;
+                cell_active = ex1 < max_ex && cur_row.is_some();
+            } else {
+                let (fx2, fy2) = if DY_POS {
+                    prod = prod.wrapping_sub(dxo);
+                    (udiv(prod.wrapping_neg(), dy_r), one_i)
+                } else {
+                    let fx2 = udiv(prod, dy_r.wrapping_neg());
+                    prod = prod.wrapping_add(dxo);
+                    (fx2, 0)
+                };
+                if cell_active {
+                    let a = fy2.wrapping_sub(fy1);
+                    if a != 0 {
+                        let col =
+                            usize::try_from(ex1.max(min_col).wrapping_sub(min_col)).unwrap_or(0);
+                        if let Some(cell) = row_cells.get_mut(col) {
+                            cell[0] = cell[0].wrapping_add(a);
+                            cell[1] = cell[1].wrapping_add(a.wrapping_mul(fx1.wrapping_add(fx2)));
+                        }
+                        row_lo = row_lo.min(col);
+                        row_hi = row_hi.max(col);
+                    }
+                }
+                if let Some(r) = cur_row {
+                    flush_row_extent(extent, hit_bits, hit_stride, r, row_lo, row_hi);
+                }
+                fx1 = fx2;
+                if DY_POS {
+                    fy1 = 0;
+                    *ey1 = ey1.wrapping_add(1);
+                    if *ey1 >= max_ey {
+                        return;
+                    }
+                } else {
+                    fy1 = one_i;
+                    *ey1 = ey1.wrapping_sub(1);
+                    if *ey1 < min_ey {
+                        return;
+                    }
+                }
+                row_lo = usize::MAX;
+                row_hi = 0;
+                if *ey1 >= min_ey && *ey1 < max_ey {
+                    let r = usize::try_from(ey1.wrapping_sub(min_ey)).unwrap_or(0);
+                    let base = r.wrapping_mul(columns);
+                    if let Some(rc) = cells.get_mut(base..base.saturating_add(columns)) {
+                        cur_row = Some(r);
+                        row_cells = rc;
+                    } else {
+                        cur_row = None;
+                        row_cells = &mut [];
+                    }
+                } else {
+                    cur_row = None;
+                    row_cells = &mut [];
+                }
+                cell_active = ex1 < max_ex && cur_row.is_some();
+            }
+
+            if ex1 < max_ex && cur_row.is_some() {
+                *has_point = true;
             }
             if ex1 == ex2 && *ey1 == ey2 {
                 break;
             }
         }
-        self.integrate(fy2_end.wrapping_sub(fy1), fx1.wrapping_add(fx2_end));
+
+        if cell_active {
+            let a = fy2_end.wrapping_sub(fy1);
+            if a != 0 {
+                let col = usize::try_from(ex1.max(min_col).wrapping_sub(min_col)).unwrap_or(0);
+                if let Some(cell) = row_cells.get_mut(col) {
+                    cell[0] = cell[0].wrapping_add(a);
+                    cell[1] = cell[1].wrapping_add(a.wrapping_mul(fx1.wrapping_add(fx2_end)));
+                }
+                row_lo = row_lo.min(col);
+                row_hi = row_hi.max(col);
+            }
+        }
+        if let Some(r) = cur_row {
+            flush_row_extent(extent, hit_bits, hit_stride, r, row_lo, row_hi);
+        }
     }
 
     /// Whether all these y values are on one side outside the band.
@@ -783,30 +1166,49 @@ impl<H: BandHits> Band<'_, H> {
     }
 
     /// `gray_render_conic` (the 64-bit version).
-    fn conic(&mut self, control: Point, to: Point) {
-        let (p0x, p0y) = (self.x, self.y);
+    fn conic(
+        &mut self,
+        cx: &mut i64,
+        cy: &mut i64,
+        control: Point,
+        to: Point,
+        has_point: &mut bool,
+    ) {
+        let (p0x, p0y) = (*cx, *cy);
         let (p1y, p2y) = (upscale(control.y), upscale(to.y));
         if self.outside(&[p0y, p1y, p2y]) {
-            self.x = upscale(to.x);
-            self.y = p2y;
+            *cx = upscale(to.x);
+            *cy = p2y;
             return;
         }
         decompose_conic(p0x, p0y, control, to, |nx, ny| {
-            self.line(nx, ny);
+            self.line(*cx, *cy, nx, ny, has_point);
+            *cx = nx;
+            *cy = ny;
         });
     }
 
     /// `gray_render_cubic` with `gray_split_cubic`.
-    fn cubic(&mut self, c1: Point, c2: Point, to: Point) {
-        let (p0x, p0y) = (self.x, self.y);
+    fn cubic(
+        &mut self,
+        cx: &mut i64,
+        cy: &mut i64,
+        c1: Point,
+        c2: Point,
+        to: Point,
+        has_point: &mut bool,
+    ) {
+        let (p0x, p0y) = (*cx, *cy);
         let (p1y, p2y, p3y) = (upscale(c1.y), upscale(c2.y), upscale(to.y));
         if self.outside(&[p0y, p1y, p2y, p3y]) {
-            self.x = upscale(to.x);
-            self.y = p3y;
+            *cx = upscale(to.x);
+            *cy = p3y;
             return;
         }
         decompose_cubic(p0x, p0y, c1, c2, to, |nx, ny| {
-            self.line(nx, ny);
+            self.line(*cx, *cy, nx, ny, has_point);
+            *cx = nx;
+            *cy = ny;
         });
     }
 }
@@ -961,9 +1363,141 @@ impl Rasterizer {
         self.cells.clear();
     }
 
+    /// Number of recorded [`Command`]s currently buffered (for tests).
+    #[doc(hidden)]
+    pub fn command_count(&self) -> usize {
+        self.commands.len()
+    }
+
+    /// Number of flattened [`Edge`]s currently buffered (for tests).
+    #[doc(hidden)]
+    pub fn edge_count(&self) -> usize {
+        self.edges.len()
+    }
+
     /// Forgets the recorded outline.
     pub fn clear(&mut self) {
         self.commands.clear();
+    }
+
+    /// Begins a direct placed-rasterization session for `pixel_box` and
+    /// `options` (ADR 0255), bypassing `commands` recording.
+    ///
+    /// Points sent to the returned [`DirectPen`] must already be shifted by
+    /// `pixel_box.shift()` (and multiplied by 4 when `options.overlap` is
+    /// true), as for [`Rasterizer::render_placed`]. Call
+    /// [`DirectPen::finish`] to sweep and obtain the [`Bitmap`]. If the
+    /// [`DirectPen`] is dropped without calling `finish`, any cells written
+    /// in single-band mode are cleared back to zero.
+    ///
+    /// # Errors
+    ///
+    /// [`RasterError::TooLarge`] if the bitmap exceeds size limits.
+    pub fn begin_placed(
+        &mut self,
+        pixel_box: PixelBox,
+        options: RenderOptions,
+    ) -> Result<DirectPen<'_>, RasterError> {
+        if too_large(
+            i64::from(pixel_box.left),
+            i64::from(pixel_box.top),
+            i64::from(pixel_box.width),
+            i64::from(pixel_box.rows),
+            options.ppem,
+        ) {
+            return Err(RasterError::TooLarge);
+        }
+        let (w, h) = (pixel_box.width as usize, pixel_box.rows as usize);
+        self.pixels.clear();
+        self.pixels.resize(w.saturating_mul(h), 0);
+        if w == 0 || h == 0 {
+            return Ok(DirectPen {
+                raster: Some(self),
+                options,
+                bounds: pixel_box,
+                mode: DirectMode::Empty,
+            });
+        }
+        let scale: usize = if options.overlap {
+            if u64::from(pixel_box.width).wrapping_mul(4) > 0x7FFF {
+                return Err(RasterError::TooLarge);
+            }
+            4
+        } else {
+            1
+        };
+        let sw = w.saturating_mul(scale);
+        let sh = h.saturating_mul(scale);
+        let columns = sw.saturating_add(1);
+        let mut band_rows = self.band_cells.checked_div(columns).unwrap_or(1).max(1);
+        let fold_rows_in_band = scale == 4 && band_rows >= 4;
+        if fold_rows_in_band {
+            band_rows &= !3;
+        }
+        let max_ex = i32::try_from(sw).unwrap_or(i32::MAX);
+        if scale != 1 && !fold_rows_in_band {
+            self.sums.clear();
+            self.sums.resize(w.saturating_mul(h), 0);
+        } else if fold_rows_in_band && self.row_sums.len() < w {
+            self.row_sums.resize(w, 0);
+        }
+
+        if band_rows >= sh {
+            let always_dense = if fold_rows_in_band {
+                w <= 256
+            } else {
+                scale == 1 && columns <= 256
+            };
+            let hit_stride = if always_dense {
+                0
+            } else {
+                columns.div_ceil(64)
+            };
+            let n = columns.saturating_mul(sh);
+            if self.cells.len() < n {
+                self.cells.resize(n, [0, 0]);
+            }
+            self.extent.clear();
+            self.extent.resize(sh, (usize::MAX, 0));
+            if hit_stride > 0 {
+                self.hit_bits.clear();
+                self.hit_bits.resize(hit_stride.saturating_mul(sh), 0);
+            }
+            return Ok(DirectPen {
+                raster: Some(self),
+                options,
+                bounds: pixel_box,
+                mode: DirectMode::SingleBand {
+                    columns,
+                    rows: sh,
+                    max_ex,
+                    hit_stride,
+                    cell_x: 0,
+                    cell_y: 0,
+                    has_point: false,
+                },
+            });
+        }
+
+        let Some(band_rows_nz) = core::num::NonZeroUsize::new(band_rows.max(1)) else {
+            return Err(RasterError::TooLarge);
+        };
+        let num_bands = sh.div_ceil(band_rows_nz.get());
+        self.edges.clear();
+        self.band_counts.clear();
+        self.band_counts.resize(num_bands.saturating_add(2), 0);
+        Ok(DirectPen {
+            raster: Some(self),
+            options,
+            bounds: pixel_box,
+            mode: DirectMode::MultiBand {
+                sh,
+                band_rows: band_rows_nz,
+                max_ex,
+                cx: 0,
+                cy: 0,
+            },
+        })
     }
 
     /// Renders the recorded outline as `FT_Render_Glyph` with
@@ -1058,6 +1592,28 @@ impl Rasterizer {
         })
     }
 
+    /// Scatters `self.edges` into `self.ordered_edges` using `self.band_counts`.
+    fn finish_bucket_edges(&mut self) {
+        let mut acc = 0usize;
+        for slot in self.band_counts.iter_mut().skip(1) {
+            acc = acc.saturating_add(*slot);
+            *slot = acc;
+        }
+        self.ordered_edges.clear();
+        self.ordered_edges.resize(self.edges.len(), Edge::default());
+        for &edge in &self.edges {
+            let bucket = usize::try_from(edge.b_start).unwrap_or(0).saturating_add(1);
+            if let Some(cursor) = self.band_counts.get_mut(bucket) {
+                let idx = *cursor;
+                *cursor = idx.saturating_add(1);
+                if let Some(dst) = self.ordered_edges.get_mut(idx) {
+                    *dst = edge;
+                }
+            }
+        }
+        self.active_edges.clear();
+    }
+
     /// Flattens `commands` once and buckets non-horizontal in-bounds edges by
     /// their first band when multiple bands are required (ADR 0251).
     fn bucket_band_edges(
@@ -1081,34 +1637,6 @@ impl Rasterizer {
         };
         let mut cx = 0i64;
         let mut cy = 0i64;
-        let mut push_edge = |x0: i64, y0: i64, x1: i64, y1: i64| {
-            if y0 == y1 {
-                return;
-            }
-            let ey_min = trunc(y0.min(y1));
-            let ey_max = trunc(y0.max(y1));
-            if ey_max < 0 || ey_min >= max_ey_total {
-                return;
-            }
-            if trunc(x0.min(x1)) >= max_ex {
-                return;
-            }
-            let c_min = usize::try_from(ey_min.max(0)).unwrap_or(0);
-            let c_max = usize::try_from(ey_max.min(max_ey_total.saturating_sub(1))).unwrap_or(0);
-            let b_start = c_min / band_rows;
-            let b_end = c_max / band_rows;
-            if let Some(slot) = self.band_counts.get_mut(b_start.saturating_add(2)) {
-                *slot = slot.saturating_add(1);
-            }
-            self.edges.push(Edge {
-                x0,
-                y0,
-                x1,
-                y1,
-                b_start: u32::try_from(b_start).unwrap_or(u32::MAX),
-                b_end: u32::try_from(b_end).unwrap_or(u32::MAX),
-            });
-        };
 
         for c in &self.commands {
             match *c {
@@ -1121,7 +1649,17 @@ impl Rasterizer {
                     let p = tr(p);
                     let nx = upscale(p.x);
                     let ny = upscale(p.y);
-                    push_edge(cx, cy, nx, ny);
+                    push_band_edge(
+                        &mut self.edges,
+                        &mut self.band_counts,
+                        cx,
+                        cy,
+                        nx,
+                        ny,
+                        max_ey_total,
+                        band_rows,
+                        max_ex,
+                    );
                     cx = nx;
                     cy = ny;
                 }
@@ -1129,16 +1667,22 @@ impl Rasterizer {
                     let c = tr(c);
                     let p = tr(p);
                     let (p1y, p2y) = (upscale(c.y), upscale(p.y));
-                    let all_above = trunc(cy) >= max_ey_total
-                        && trunc(p1y) >= max_ey_total
-                        && trunc(p2y) >= max_ey_total;
-                    let all_below = trunc(cy) < 0 && trunc(p1y) < 0 && trunc(p2y) < 0;
-                    if all_above || all_below {
+                    if conic_outside_y(cy, p1y, p2y, max_ey_total) {
                         cx = upscale(p.x);
                         cy = p2y;
                     } else {
                         decompose_conic(cx, cy, c, p, |nx, ny| {
-                            push_edge(cx, cy, nx, ny);
+                            push_band_edge(
+                                &mut self.edges,
+                                &mut self.band_counts,
+                                cx,
+                                cy,
+                                nx,
+                                ny,
+                                max_ey_total,
+                                band_rows,
+                                max_ex,
+                            );
                             cx = nx;
                             cy = ny;
                         });
@@ -1149,18 +1693,22 @@ impl Rasterizer {
                     let c2 = tr(c2);
                     let p = tr(p);
                     let (p1y, p2y, p3y) = (upscale(c1.y), upscale(c2.y), upscale(p.y));
-                    let all_above = trunc(cy) >= max_ey_total
-                        && trunc(p1y) >= max_ey_total
-                        && trunc(p2y) >= max_ey_total
-                        && trunc(p3y) >= max_ey_total;
-                    let all_below =
-                        trunc(cy) < 0 && trunc(p1y) < 0 && trunc(p2y) < 0 && trunc(p3y) < 0;
-                    if all_above || all_below {
+                    if cubic_outside_y(cy, p1y, p2y, p3y, max_ey_total) {
                         cx = upscale(p.x);
                         cy = p3y;
                     } else {
                         decompose_cubic(cx, cy, c1, c2, p, |nx, ny| {
-                            push_edge(cx, cy, nx, ny);
+                            push_band_edge(
+                                &mut self.edges,
+                                &mut self.band_counts,
+                                cx,
+                                cy,
+                                nx,
+                                ny,
+                                max_ey_total,
+                                band_rows,
+                                max_ex,
+                            );
                             cx = nx;
                             cy = ny;
                         });
@@ -1170,25 +1718,113 @@ impl Rasterizer {
             }
         }
 
-        let mut acc = 0usize;
-        for slot in self.band_counts.iter_mut().skip(1) {
-            acc = acc.saturating_add(*slot);
-            *slot = acc;
-        }
-        self.ordered_edges.clear();
-        self.ordered_edges.resize(self.edges.len(), Edge::default());
-        for &edge in &self.edges {
-            let bucket = usize::try_from(edge.b_start).unwrap_or(0).saturating_add(1);
-            if let Some(cursor) = self.band_counts.get_mut(bucket) {
-                let idx = *cursor;
-                *cursor = idx.saturating_add(1);
-                if let Some(dst) = self.ordered_edges.get_mut(idx) {
-                    *dst = edge;
+        self.finish_bucket_edges();
+        num_bands
+    }
+
+    /// Draws and sweeps bucketed `ordered_edges` across all bands.
+    #[allow(clippy::too_many_arguments)]
+    fn sweep_multi_band(
+        &mut self,
+        sh: usize,
+        band_rows: usize,
+        num_bands: usize,
+        fold_rows_in_band: bool,
+        max_ex: i32,
+        columns: usize,
+        hit_stride: usize,
+        scale: i32,
+        w: usize,
+        h: usize,
+        fill: FillRule,
+    ) {
+        let mut band_idx = 0usize;
+        let mut y0 = 0usize;
+        while y0 < sh {
+            let y1 = y0.saturating_add(band_rows).min(sh);
+            let rows_in_band = y1.saturating_sub(y0);
+            let n = columns.saturating_mul(rows_in_band);
+            if self.cells.len() < n {
+                self.cells.resize(n, [0, 0]);
+            }
+            self.extent.clear();
+            self.extent.resize(rows_in_band, (usize::MAX, 0));
+            self.hit_bits.clear();
+            self.hit_bits
+                .resize(hit_stride.saturating_mul(rows_in_band), 0);
+            if band_idx < num_bands {
+                let b_u32 = u32::try_from(band_idx).unwrap_or(u32::MAX);
+                self.active_edges.retain(|&idx| {
+                    self.ordered_edges
+                        .get(usize::try_from(idx).unwrap_or(usize::MAX))
+                        .is_some_and(|e| e.b_end >= b_u32)
+                });
+                let start = self.band_counts.get(band_idx).copied().unwrap_or(0);
+                let end = self
+                    .band_counts
+                    .get(band_idx.saturating_add(1))
+                    .copied()
+                    .unwrap_or(start);
+                {
+                    let mut band = BandView::new(
+                        &mut self.cells,
+                        &mut self.extent,
+                        &mut self.hit_bits,
+                        columns,
+                        rows_in_band,
+                        hit_stride,
+                        0,
+                        max_ex,
+                        i32::try_from(y0).unwrap_or(i32::MAX),
+                        i32::try_from(y1).unwrap_or(i32::MAX),
+                    );
+                    let mut bx = 0i64;
+                    let mut by = 0i64;
+                    let mut positioned = false;
+                    let mut draw_edge = |e: &Edge| {
+                        if !positioned || bx != e.x0 || by != e.y0 {
+                            bx = e.x0;
+                            by = e.y0;
+                            positioned = true;
+                        }
+                        let mut has_point = true;
+                        band.line(bx, by, e.x1, e.y1, &mut has_point);
+                        bx = e.x1;
+                        by = e.y1;
+                    };
+                    for &idx in &self.active_edges {
+                        if let Some(e) = self
+                            .ordered_edges
+                            .get(usize::try_from(idx).unwrap_or(usize::MAX))
+                        {
+                            draw_edge(e);
+                        }
+                    }
+                    if let Some(slice) = self.ordered_edges.get(start..end) {
+                        for e in slice {
+                            draw_edge(e);
+                        }
+                    }
+                }
+                if let Some(slice) = self.ordered_edges.get(start..end) {
+                    for (offset, e) in slice.iter().enumerate() {
+                        if e.b_end > b_u32 {
+                            self.active_edges.push(
+                                u32::try_from(start.saturating_add(offset)).unwrap_or(u32::MAX),
+                            );
+                        }
+                    }
                 }
             }
+            self.sweep_touched::<true>(y0, columns, scale, fold_rows_in_band, w, h, fill);
+            y0 = y1;
+            band_idx = band_idx.saturating_add(1);
         }
-        self.active_edges.clear();
-        num_bands
+        if scale != 1 && !fold_rows_in_band {
+            for (d, &v) in self.pixels.iter_mut().zip(&self.sums) {
+                *d = u8::try_from(v).unwrap_or(u8::MAX);
+            }
+        }
     }
 
     /// Draws all bands of a `w * scale` by `h * scale` raster of the
@@ -1222,104 +1858,60 @@ impl Rasterizer {
             self.row_sums.resize(w, 0);
         }
 
-        let multi_band = band_rows < sh;
-        let band_rows_nz = core::num::NonZeroUsize::new(band_rows.max(1));
-        let num_bands = if multi_band && let Some(nz) = band_rows_nz {
-            self.bucket_band_edges(dx, dy, mul, sh, nz, max_ex)
-        } else {
-            1
-        };
-
-        let mut band_idx = 0usize;
-        let mut y0 = 0usize;
-        while y0 < sh {
-            let y1 = y0.saturating_add(band_rows).min(sh);
-            let rows_in_band = y1.saturating_sub(y0);
-            let n = columns.saturating_mul(rows_in_band);
-            if self.cells.len() < n {
-                // The cells are zero between renders: only grow.
-                self.cells.resize(n, (0, 0));
-            }
-            self.extent.clear();
-            self.extent.resize(rows_in_band, (usize::MAX, 0));
-            if multi_band && band_idx < num_bands {
-                let b_u32 = u32::try_from(band_idx).unwrap_or(u32::MAX);
-                self.active_edges.retain(|&idx| {
-                    self.ordered_edges
-                        .get(usize::try_from(idx).unwrap_or(usize::MAX))
-                        .is_some_and(|e| e.b_end >= b_u32)
-                });
-                let start = self.band_counts.get(band_idx).copied().unwrap_or(0);
-                let end = self
-                    .band_counts
-                    .get(band_idx.saturating_add(1))
-                    .copied()
-                    .unwrap_or(start);
-                {
-                    let mut band = Band {
-                        hits: TrackedBandHits::new(&mut self.hit_bits, hit_stride, rows_in_band),
-                        extent: &mut self.extent,
-                        cells: &mut self.cells,
-                        columns,
-                        min_ex: 0,
-                        max_ex,
-                        min_ey: i32::try_from(y0).unwrap_or(i32::MAX),
-                        max_ey: i32::try_from(y1).unwrap_or(i32::MAX),
-                        cell: None,
-                        x: 0,
-                        y: 0,
-                    };
-                    let mut positioned = false;
-                    let mut draw_edge = |e: &Edge| {
-                        if !positioned || band.x != e.x0 || band.y != e.y0 {
-                            band.move_to_24_8(e.x0, e.y0);
-                            positioned = true;
-                        }
-                        band.line(e.x1, e.y1);
-                    };
-                    for &idx in &self.active_edges {
-                        if let Some(e) = self
-                            .ordered_edges
-                            .get(usize::try_from(idx).unwrap_or(usize::MAX))
-                        {
-                            draw_edge(e);
-                        }
-                    }
-                    if let Some(slice) = self.ordered_edges.get(start..end) {
-                        for e in slice {
-                            draw_edge(e);
-                        }
-                    }
-                }
-                if let Some(slice) = self.ordered_edges.get(start..end) {
-                    for (offset, e) in slice.iter().enumerate() {
-                        if e.b_end > b_u32 {
-                            self.active_edges.push(
-                                u32::try_from(start.saturating_add(offset)).unwrap_or(u32::MAX),
-                            );
-                        }
-                    }
-                }
-            } else {
-                let mut band = Band {
-                    hits: TrackedBandHits::new(&mut self.hit_bits, hit_stride, rows_in_band),
-                    extent: &mut self.extent,
-                    cells: &mut self.cells,
-                    columns,
-                    min_ex: 0,
-                    max_ex,
-                    min_ey: i32::try_from(y0).unwrap_or(i32::MAX),
-                    max_ey: i32::try_from(y1).unwrap_or(i32::MAX),
-                    cell: None,
-                    x: 0,
-                    y: 0,
-                };
-                draw_commands_into_band(&self.commands, &mut band, dx, dy, mul);
-            }
-            self.sweep_touched::<true>(y0, columns, scale, fold_rows_in_band, w, h, fill);
-            y0 = y1;
-            band_idx = band_idx.saturating_add(1);
+        if band_rows < sh
+            && let Some(nz) = core::num::NonZeroUsize::new(band_rows.max(1))
+        {
+            let num_bands = self.bucket_band_edges(dx, dy, mul, sh, nz, max_ex);
+            self.sweep_multi_band(
+                sh,
+                band_rows,
+                num_bands,
+                fold_rows_in_band,
+                max_ex,
+                columns,
+                hit_stride,
+                scale,
+                w,
+                h,
+                fill,
+            );
+            return;
         }
+
+        let always_dense = if fold_rows_in_band {
+            w <= 256
+        } else {
+            scale == 1 && columns <= 256
+        };
+        let single_hit_stride = if always_dense { 0 } else { hit_stride };
+        let n = columns.saturating_mul(sh);
+        if self.cells.len() < n {
+            // The cells are zero between renders: only grow.
+            self.cells.resize(n, [0, 0]);
+        }
+        self.extent.clear();
+        self.extent.resize(sh, (usize::MAX, 0));
+        if single_hit_stride > 0 {
+            self.hit_bits.clear();
+            self.hit_bits
+                .resize(single_hit_stride.saturating_mul(sh), 0);
+        }
+        {
+            let mut band = BandView::new(
+                &mut self.cells,
+                &mut self.extent,
+                &mut self.hit_bits,
+                columns,
+                sh,
+                single_hit_stride,
+                0,
+                max_ex,
+                0,
+                i32::try_from(sh).unwrap_or(i32::MAX),
+            );
+            draw_commands_into_band(&self.commands, &mut band, dx, dy, mul);
+        }
+        self.sweep_touched::<true>(0, columns, scale, fold_rows_in_band, w, h, fill);
         if scale != 1 && !fold_rows_in_band {
             // A pixel's 16 samples add at most 16 each, so FreeType's
             // `sum - (sum >> 8)` per sample equals min(total, 255).
@@ -1353,26 +1945,25 @@ impl Rasterizer {
             let rows_in_band = y1.saturating_sub(y0);
             let n = columns.saturating_mul(rows_in_band);
             self.cells.clear();
-            self.cells.resize(n, (0, 0));
+            self.cells.resize(n, [0, 0]);
             self.extent.clear();
             self.extent.resize(rows_in_band, (usize::MAX, 0));
             {
-                let mut band = Band {
-                    hits: NoBandHits,
-                    extent: &mut self.extent,
-                    cells: &mut self.cells,
+                let mut band = BandView::new(
+                    &mut self.cells,
+                    &mut self.extent,
+                    &mut self.hit_bits,
                     columns,
-                    min_ex: 0,
+                    rows_in_band,
+                    0,
+                    0,
                     max_ex,
-                    min_ey: i32::try_from(y0).unwrap_or(i32::MAX),
-                    max_ey: i32::try_from(y1).unwrap_or(i32::MAX),
-                    cell: None,
-                    x: 0,
-                    y: 0,
-                };
+                    i32::try_from(y0).unwrap_or(i32::MAX),
+                    i32::try_from(y1).unwrap_or(i32::MAX),
+                );
                 draw_commands_into_band(&self.commands, &mut band, dx, dy, mul);
             }
-            self.sweep_full(y0, columns, scale, w, h, fill, &mut row_cov);
+            self.sweep_full(y0, rows_in_band, columns, scale, w, h, fill, &mut row_cov);
             y0 = y1;
         }
     }
@@ -1383,6 +1974,7 @@ impl Rasterizer {
     fn sweep_full(
         &mut self,
         y0: usize,
+        rows_in_band: usize,
         columns: usize,
         scale: i32,
         w: usize,
@@ -1390,12 +1982,16 @@ impl Rasterizer {
         fill: FillRule,
         row_cov: &mut Vec<u8>,
     ) {
+        let band_len = columns.saturating_mul(rows_in_band);
+        let Some(band_cells) = self.cells.get(..band_len) else {
+            return;
+        };
         // gray_sweep: rows of this band, bottom-up coordinates.
-        for (r, cells) in self.cells.chunks(columns).enumerate() {
+        for (r, cells) in band_cells.chunks(columns).enumerate() {
             let y = y0.saturating_add(r);
             row_cov.clear();
             let mut cover: i32 = 0;
-            for (i, &(c, a)) in cells.iter().enumerate() {
+            for (i, &[c, a]) in cells.iter().enumerate() {
                 cover = cover.wrapping_add(c.wrapping_mul(512));
                 if i > 0 {
                     row_cov.push(coverage(cover.wrapping_sub(a), fill));
@@ -1426,9 +2022,8 @@ impl Rasterizer {
 
     /// `gray_sweep` over the touched range of each row (ADR 0014):
     /// coverage is found at touched cells only and holds until the next
-    /// one; the touched cells are set back to zero. With `scale` 4, the
-    /// samples are either folded 4 sub-rows at a time directly into
-    /// `pixels` via `row_sums`, or summed into `sums` across thin bands.
+    /// one; the touched cells are set back to zero. Uses SIMD/chunked prefix
+    /// sums on dense spans and `hit_bits` on wide sparse rows (ADR 0255).
     #[allow(clippy::too_many_arguments)]
     fn sweep_touched<const INDEXED: bool>(
         &mut self,
@@ -1440,8 +2035,12 @@ impl Rasterizer {
         h: usize,
         fill: FillRule,
     ) {
+        const DENSE_MAX_CELLS: usize = 256;
+        const FUSED_MAX_PX: usize = 256;
+
         let samples = columns.saturating_sub(1);
         let hit_stride = columns.div_ceil(64);
+        let fill_nonzero = matches!(fill, FillRule::NonZero);
 
         if fold_rows_in_band {
             let row_count = self.extent.len();
@@ -1454,6 +2053,125 @@ impl Rasterizer {
                     r0 = r0.saturating_add(4);
                     continue;
                 }
+                let [g0, g1, g2, g3] = [
+                    group.first().copied().unwrap_or((usize::MAX, 0)),
+                    group.get(1).copied().unwrap_or((usize::MAX, 0)),
+                    group.get(2).copied().unwrap_or((usize::MAX, 0)),
+                    group.get(3).copied().unwrap_or((usize::MAX, 0)),
+                ];
+                let mut min_sample_col = usize::MAX;
+                let mut max_hi = 0usize;
+                for &(lo, hi) in &[g0, g1, g2, g3] {
+                    if lo <= hi {
+                        max_hi = max_hi.max(hi);
+                        if hi >= 1 {
+                            min_sample_col = min_sample_col.min(lo.max(1));
+                        }
+                    }
+                }
+                let n_px = if max_hi == 0 {
+                    0
+                } else {
+                    let px_lo = min_sample_col.saturating_sub(1) >> 2;
+                    let px_hi = max_hi.saturating_sub(1) >> 2;
+                    px_hi.saturating_sub(px_lo).saturating_add(1)
+                };
+
+                if n_px <= FUSED_MAX_PX {
+                    let top_row = h
+                        .saturating_sub(1)
+                        .saturating_sub(y0.saturating_add(r0) >> 2);
+                    let start = top_row.saturating_mul(w);
+                    let block_start = r0.saturating_mul(columns);
+                    let block_len = columns.saturating_mul(4);
+                    if let (Some(dst), Some(block)) = (
+                        self.pixels.get_mut(start..start.saturating_add(w)),
+                        self.cells
+                            .get_mut(block_start..block_start.saturating_add(block_len)),
+                    ) {
+                        let (row0, rest) = block.split_at_mut(columns);
+                        let (row1, rest) = rest.split_at_mut(columns);
+                        let (row2, row3) = rest.split_at_mut(columns);
+                        let mut covers = [0i32; 4];
+                        let mut col0_sum = 0u32;
+                        for ((&(lo, hi), row_cells), cov) in [g0, g1, g2, g3]
+                            .iter()
+                            .zip([&mut *row0, &mut *row1, &mut *row2, &mut *row3])
+                            .zip(covers.iter_mut())
+                        {
+                            if lo == 0
+                                && lo <= hi
+                                && let Some(c0) = row_cells.first_mut()
+                            {
+                                let c = core::mem::take(c0)[0];
+                                *cov = c.wrapping_mul(512);
+                                let sample = (u32::from(coverage(*cov, fill)).wrapping_add(8)) >> 4;
+                                col0_sum = col0_sum.saturating_add(sample.saturating_mul(4));
+                            }
+                        }
+
+                        if max_hi == 0 {
+                            if col0_sum != 0 {
+                                dst.fill(col0_sum.min(255).to_le_bytes()[0]);
+                            }
+                        } else {
+                            let px_lo = min_sample_col.saturating_sub(1) >> 2;
+                            let px_hi = max_hi.saturating_sub(1) >> 2;
+                            if col0_sum != 0
+                                && px_lo > 0
+                                && let Some(pre) = dst.get_mut(..px_lo)
+                            {
+                                pre.fill(col0_sum.min(255).to_le_bytes()[0]);
+                            }
+                            let col_start = 1usize.saturating_add(px_lo << 2);
+                            let col_end = 1usize.saturating_add(px_hi.saturating_add(1) << 2);
+                            let s0 = if g0.0 <= g0.1 && g0.1 >= 1 {
+                                row0.get_mut(col_start..col_end).unwrap_or(&mut [])
+                            } else {
+                                &mut []
+                            };
+                            let s1 = if g1.0 <= g1.1 && g1.1 >= 1 {
+                                row1.get_mut(col_start..col_end).unwrap_or(&mut [])
+                            } else {
+                                &mut []
+                            };
+                            let s2 = if g2.0 <= g2.1 && g2.1 >= 1 {
+                                row2.get_mut(col_start..col_end).unwrap_or(&mut [])
+                            } else {
+                                &mut []
+                            };
+                            let s3 = if g3.0 <= g3.1 && g3.1 >= 1 {
+                                row3.get_mut(col_start..col_end).unwrap_or(&mut [])
+                            } else {
+                                &mut []
+                            };
+                            if let Some(mid_dst) = dst.get_mut(px_lo..=px_hi) {
+                                sofel_simd::sweep_cells_4x4(
+                                    [s0, s1, s2, s3],
+                                    mid_dst,
+                                    &mut covers,
+                                    fill_nonzero,
+                                );
+                            }
+                            let tail_sum: u32 = covers
+                                .iter()
+                                .map(|&c| {
+                                    ((u32::from(coverage(c, fill)).wrapping_add(8)) >> 4)
+                                        .saturating_mul(4)
+                                })
+                                .sum();
+                            if tail_sum != 0
+                                && let Some(tail) = dst.get_mut(px_hi.saturating_add(1)..)
+                            {
+                                tail.fill(tail_sum.min(255).to_le_bytes()[0]);
+                            }
+                        }
+                    }
+                    r0 = r0.saturating_add(4);
+                    continue;
+                }
+
+                // Wide sparse 4-subrow group: use hit_bits + row_sums.
                 let mut min_px = w;
                 let mut max_px = 0usize;
                 let mut any_written = false;
@@ -1508,10 +2226,7 @@ impl Rasterizer {
                             .get_mut(start.saturating_add(min_px)..=start.saturating_add(max_px)),
                         self.row_sums.get_mut(min_px..=max_px),
                     ) {
-                        for (d, s) in dst.iter_mut().zip(src.iter_mut()) {
-                            *d = u8::try_from(*s).unwrap_or(u8::MAX);
-                            *s = 0;
-                        }
+                        sofel_simd::clamp_u16_to_u8_zero(dst, src);
                     }
                 }
                 r0 = r0.saturating_add(4);
@@ -1531,30 +2246,71 @@ impl Rasterizer {
                 continue;
             };
             let y = y0.saturating_add(r);
-            let hit_words = if INDEXED {
-                let first_word = lo >> 6;
-                let last_word = hi >> 6;
-                let row = r.saturating_mul(hit_stride);
-                let Some(bits) = self
-                    .hit_bits
-                    .get(row.saturating_add(first_word)..=row.saturating_add(last_word))
-                else {
-                    continue;
-                };
-                (first_word, bits)
-            } else {
-                (0, &[][..])
-            };
             if scale == 1 {
                 let start = h.saturating_sub(1).saturating_sub(y).saturating_mul(w);
-                if let Some(dst) = self.pixels.get_mut(start..start.saturating_add(w)) {
-                    sweep_row::<INDEXED>(cells, lo, samples, fill, hit_words, |from, to, v| {
-                        if let Some(d) = dst.get_mut(from..to).filter(|_| v != 0) {
-                            d.fill(v);
+                let Some(dst) = self.pixels.get_mut(start..start.saturating_add(w)) else {
+                    continue;
+                };
+                let span_len = hi.saturating_sub(lo).saturating_add(1);
+                if span_len <= DENSE_MAX_CELLS {
+                    let mut cover = 0i32;
+                    let (col_cells, col_start) = if lo == 0 {
+                        if let Some((c0, rest)) = cells.split_first_mut() {
+                            cover = core::mem::take(c0)[0].wrapping_mul(512);
+                            (rest, 1usize)
+                        } else {
+                            (&mut [][..], 1usize)
                         }
-                    });
+                    } else {
+                        (cells, lo)
+                    };
+                    if !col_cells.is_empty()
+                        && let Some(dst_span) = dst.get_mut(col_start.saturating_sub(1)..hi)
+                    {
+                        cover = sofel_simd::sweep_cells(col_cells, dst_span, cover, fill_nonzero);
+                    }
+                    let plain = coverage(cover, fill);
+                    if plain != 0
+                        && let Some(tail) = dst.get_mut(hi..)
+                    {
+                        tail.fill(plain);
+                    }
+                    continue;
                 }
+                let hit_words = if INDEXED {
+                    let first_word = lo >> 6;
+                    let last_word = hi >> 6;
+                    let row = r.saturating_mul(hit_stride);
+                    let Some(bits) = self
+                        .hit_bits
+                        .get(row.saturating_add(first_word)..=row.saturating_add(last_word))
+                    else {
+                        continue;
+                    };
+                    (first_word, bits)
+                } else {
+                    (0, &[][..])
+                };
+                sweep_row::<INDEXED>(cells, lo, samples, fill, hit_words, |from, to, v| {
+                    if let Some(d) = dst.get_mut(from..to).filter(|_| v != 0) {
+                        d.fill(v);
+                    }
+                });
             } else {
+                let hit_words = if INDEXED {
+                    let first_word = lo >> 6;
+                    let last_word = hi >> 6;
+                    let row = r.saturating_mul(hit_stride);
+                    let Some(bits) = self
+                        .hit_bits
+                        .get(row.saturating_add(first_word)..=row.saturating_add(last_word))
+                    else {
+                        continue;
+                    };
+                    (first_word, bits)
+                } else {
+                    (0, &[][..])
+                };
                 let start = h.saturating_sub(1).saturating_sub(y >> 2).saturating_mul(w);
                 if let Some(acc) = self.sums.get_mut(start..start.saturating_add(w)) {
                     sweep_row::<INDEXED>(cells, lo, samples, fill, hit_words, |from, to, v| {
@@ -1566,9 +2322,375 @@ impl Rasterizer {
     }
 }
 
-fn draw_commands_into_band<H: BandHits>(
+#[inline]
+fn conic_outside_y(p0y: i64, p1y: i64, p2y: i64, max_ey_total: i32) -> bool {
+    let all_above =
+        trunc(p0y) >= max_ey_total && trunc(p1y) >= max_ey_total && trunc(p2y) >= max_ey_total;
+    let all_below = trunc(p0y) < 0 && trunc(p1y) < 0 && trunc(p2y) < 0;
+    all_above || all_below
+}
+
+#[inline]
+fn cubic_outside_y(p0y: i64, p1y: i64, p2y: i64, p3y: i64, max_ey_total: i32) -> bool {
+    let all_above = trunc(p0y) >= max_ey_total
+        && trunc(p1y) >= max_ey_total
+        && trunc(p2y) >= max_ey_total
+        && trunc(p3y) >= max_ey_total;
+    let all_below = trunc(p0y) < 0 && trunc(p1y) < 0 && trunc(p2y) < 0 && trunc(p3y) < 0;
+    all_above || all_below
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline]
+fn push_band_edge(
+    edges: &mut Vec<Edge>,
+    band_counts: &mut [usize],
+    x0: i64,
+    y0: i64,
+    x1: i64,
+    y1: i64,
+    max_ey_total: i32,
+    band_rows: core::num::NonZeroUsize,
+    max_ex: i32,
+) {
+    if y0 == y1 {
+        return;
+    }
+    let ey_min = trunc(y0.min(y1));
+    let ey_max = trunc(y0.max(y1));
+    if ey_max < 0 || ey_min >= max_ey_total {
+        return;
+    }
+    if trunc(x0.min(x1)) >= max_ex {
+        return;
+    }
+    let c_min = usize::try_from(ey_min.max(0)).unwrap_or(0);
+    let c_max = usize::try_from(ey_max.min(max_ey_total.saturating_sub(1))).unwrap_or(0);
+    let b_start = c_min / band_rows;
+    let b_end = c_max / band_rows;
+    if let Some(slot) = band_counts.get_mut(b_start.saturating_add(2)) {
+        *slot = slot.saturating_add(1);
+    }
+    edges.push(Edge {
+        x0,
+        y0,
+        x1,
+        y1,
+        b_start: u32::try_from(b_start).unwrap_or(u32::MAX),
+        b_end: u32::try_from(b_end).unwrap_or(u32::MAX),
+    });
+}
+
+impl<'a> DirectPen<'a> {
+    /// Finishes direct rasterization and returns the rendered [`Bitmap`].
+    pub fn finish(mut self) -> Bitmap<'a> {
+        let Some(raster) = self.raster.take() else {
+            return Bitmap {
+                left: self.bounds.left,
+                top: self.bounds.top,
+                width: 0,
+                rows: 0,
+                pixels: &[],
+            };
+        };
+        let w = self.bounds.width as usize;
+        let h = self.bounds.rows as usize;
+        let scale: i32 = if self.options.overlap { 4 } else { 1 };
+        match self.mode {
+            DirectMode::Empty => {}
+            DirectMode::SingleBand { columns, rows, .. } => {
+                let fold_rows_in_band = scale == 4 && rows >= 4;
+                if !raster.reference {
+                    raster.sweep_touched::<true>(
+                        0,
+                        columns,
+                        scale,
+                        fold_rows_in_band,
+                        w,
+                        h,
+                        self.options.fill,
+                    );
+                } else {
+                    let mut row_cov = Vec::new();
+                    raster.sweep_full(
+                        0,
+                        rows,
+                        columns,
+                        scale,
+                        w,
+                        h,
+                        self.options.fill,
+                        &mut row_cov,
+                    );
+                    if let Some(used) = raster.cells.get_mut(..columns.saturating_mul(rows)) {
+                        used.fill([0, 0]);
+                    }
+                }
+            }
+            DirectMode::MultiBand {
+                sh,
+                band_rows,
+                max_ex,
+                ..
+            } => {
+                let sw = w.saturating_mul(usize::try_from(scale).unwrap_or(1));
+                let columns = sw.saturating_add(1);
+                let hit_stride = columns.div_ceil(64);
+                let fold_rows_in_band = scale == 4 && band_rows.get() >= 4;
+                let num_bands = sh.div_ceil(band_rows.get());
+                raster.finish_bucket_edges();
+                raster.sweep_multi_band(
+                    sh,
+                    band_rows.get(),
+                    num_bands,
+                    fold_rows_in_band,
+                    max_ex,
+                    columns,
+                    hit_stride,
+                    scale,
+                    w,
+                    h,
+                    self.options.fill,
+                );
+            }
+        }
+        Bitmap {
+            left: self.bounds.left,
+            top: self.bounds.top,
+            width: self.bounds.width,
+            rows: self.bounds.rows,
+            pixels: &raster.pixels,
+        }
+    }
+}
+
+impl Drop for DirectPen<'_> {
+    fn drop(&mut self) {
+        let Some(raster) = self.raster.take() else {
+            return;
+        };
+        if let DirectMode::SingleBand { columns, rows, .. } = self.mode {
+            for r in 0..rows {
+                if let Some(&(lo, hi)) = raster.extent.get(r)
+                    && lo <= hi
+                {
+                    let base = r.saturating_mul(columns);
+                    if let Some(slice) = raster
+                        .cells
+                        .get_mut(base.saturating_add(lo)..=base.saturating_add(hi))
+                    {
+                        slice.fill([0, 0]);
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl Pen for DirectPen<'_> {
+    #[inline]
+    fn move_to(&mut self, p: Point) {
+        match &mut self.mode {
+            DirectMode::Empty => {}
+            DirectMode::SingleBand {
+                cell_x,
+                cell_y,
+                has_point,
+                ..
+            } => {
+                *cell_x = upscale(p.x);
+                *cell_y = upscale(p.y);
+                *has_point = true;
+            }
+            DirectMode::MultiBand { cx, cy, .. } => {
+                *cx = upscale(p.x);
+                *cy = upscale(p.y);
+            }
+        }
+    }
+
+    #[inline]
+    fn line_to(&mut self, p: Point) {
+        let Some(raster) = self.raster.as_deref_mut() else {
+            return;
+        };
+        match &mut self.mode {
+            DirectMode::Empty => {}
+            DirectMode::SingleBand {
+                columns,
+                rows,
+                max_ex,
+                hit_stride,
+                cell_x,
+                cell_y,
+                has_point,
+            } => {
+                let nx = upscale(p.x);
+                let ny = upscale(p.y);
+                let mut band = BandView::new(
+                    &mut raster.cells,
+                    &mut raster.extent,
+                    &mut raster.hit_bits,
+                    *columns,
+                    *rows,
+                    *hit_stride,
+                    0,
+                    *max_ex,
+                    0,
+                    i32::try_from(*rows).unwrap_or(i32::MAX),
+                );
+                band.line(*cell_x, *cell_y, nx, ny, has_point);
+                *cell_x = nx;
+                *cell_y = ny;
+            }
+            DirectMode::MultiBand {
+                sh,
+                band_rows,
+                max_ex,
+                cx,
+                cy,
+            } => {
+                let nx = upscale(p.x);
+                let ny = upscale(p.y);
+                let max_ey_total = i32::try_from(*sh).unwrap_or(i32::MAX);
+                push_band_edge(
+                    &mut raster.edges,
+                    &mut raster.band_counts,
+                    *cx,
+                    *cy,
+                    nx,
+                    ny,
+                    max_ey_total,
+                    *band_rows,
+                    *max_ex,
+                );
+                *cx = nx;
+                *cy = ny;
+            }
+        }
+    }
+
+    #[inline]
+    fn quad_to(&mut self, c: Point, p: Point) {
+        let Some(raster) = self.raster.as_deref_mut() else {
+            return;
+        };
+        match &mut self.mode {
+            DirectMode::Empty => {}
+            DirectMode::SingleBand {
+                columns,
+                rows,
+                max_ex,
+                hit_stride,
+                cell_x,
+                cell_y,
+                has_point,
+            } => {
+                let mut band = BandView::new(
+                    &mut raster.cells,
+                    &mut raster.extent,
+                    &mut raster.hit_bits,
+                    *columns,
+                    *rows,
+                    *hit_stride,
+                    0,
+                    *max_ex,
+                    0,
+                    i32::try_from(*rows).unwrap_or(i32::MAX),
+                );
+                band.conic(cell_x, cell_y, c, p, has_point);
+            }
+            DirectMode::MultiBand {
+                sh,
+                band_rows,
+                max_ex,
+                cx,
+                cy,
+            } => {
+                let max_ey_total = i32::try_from(*sh).unwrap_or(i32::MAX);
+                let (p1y, p2y) = (upscale(c.y), upscale(p.y));
+                if conic_outside_y(*cy, p1y, p2y, max_ey_total) {
+                    *cx = upscale(p.x);
+                    *cy = p2y;
+                } else {
+                    let edges = &mut raster.edges;
+                    let counts = &mut raster.band_counts;
+                    let br = *band_rows;
+                    let mex = *max_ex;
+                    decompose_conic(*cx, *cy, c, p, |nx, ny| {
+                        push_band_edge(edges, counts, *cx, *cy, nx, ny, max_ey_total, br, mex);
+                        *cx = nx;
+                        *cy = ny;
+                    });
+                }
+            }
+        }
+    }
+
+    #[inline]
+    fn cubic_to(&mut self, c1: Point, c2: Point, p: Point) {
+        let Some(raster) = self.raster.as_deref_mut() else {
+            return;
+        };
+        match &mut self.mode {
+            DirectMode::Empty => {}
+            DirectMode::SingleBand {
+                columns,
+                rows,
+                max_ex,
+                hit_stride,
+                cell_x,
+                cell_y,
+                has_point,
+            } => {
+                let mut band = BandView::new(
+                    &mut raster.cells,
+                    &mut raster.extent,
+                    &mut raster.hit_bits,
+                    *columns,
+                    *rows,
+                    *hit_stride,
+                    0,
+                    *max_ex,
+                    0,
+                    i32::try_from(*rows).unwrap_or(i32::MAX),
+                );
+                band.cubic(cell_x, cell_y, c1, c2, p, has_point);
+            }
+            DirectMode::MultiBand {
+                sh,
+                band_rows,
+                max_ex,
+                cx,
+                cy,
+            } => {
+                let max_ey_total = i32::try_from(*sh).unwrap_or(i32::MAX);
+                let (p1y, p2y, p3y) = (upscale(c1.y), upscale(c2.y), upscale(p.y));
+                if cubic_outside_y(*cy, p1y, p2y, p3y, max_ey_total) {
+                    *cx = upscale(p.x);
+                    *cy = p3y;
+                } else {
+                    let edges = &mut raster.edges;
+                    let counts = &mut raster.band_counts;
+                    let br = *band_rows;
+                    let mex = *max_ex;
+                    decompose_cubic(*cx, *cy, c1, c2, p, |nx, ny| {
+                        push_band_edge(edges, counts, *cx, *cy, nx, ny, max_ey_total, br, mex);
+                        *cx = nx;
+                        *cy = ny;
+                    });
+                }
+            }
+        }
+    }
+
+    #[inline]
+    fn close(&mut self) {}
+}
+
+fn draw_commands_into_band(
     commands: &[Command],
-    band: &mut Band<'_, H>,
+    band: &mut BandView<'_>,
     dx: i32,
     dy: i32,
     mul: Point,
@@ -1577,15 +2699,29 @@ fn draw_commands_into_band<H: BandHits>(
         x: p.x.wrapping_add(dx).wrapping_mul(mul.x),
         y: p.y.wrapping_add(dy).wrapping_mul(mul.y),
     };
+    let mut cx = 0i64;
+    let mut cy = 0i64;
+    let mut has_point = false;
     for c in commands {
         match *c {
-            Command::MoveTo(p) => band.move_to(tr(p)),
+            Command::MoveTo(p) => {
+                let p = tr(p);
+                cx = upscale(p.x);
+                cy = upscale(p.y);
+                has_point = true;
+            }
             Command::LineTo(p) => {
                 let p = tr(p);
-                band.line(upscale(p.x), upscale(p.y));
+                let nx = upscale(p.x);
+                let ny = upscale(p.y);
+                band.line(cx, cy, nx, ny, &mut has_point);
+                cx = nx;
+                cy = ny;
             }
-            Command::QuadTo(c, p) => band.conic(tr(c), tr(p)),
-            Command::CubicTo(c1, c2, p) => band.cubic(tr(c1), tr(c2), tr(p)),
+            Command::QuadTo(c, p) => band.conic(&mut cx, &mut cy, tr(c), tr(p), &mut has_point),
+            Command::CubicTo(c1, c2, p) => {
+                band.cubic(&mut cx, &mut cy, tr(c1), tr(c2), tr(p), &mut has_point);
+            }
             Command::Close => {}
         }
     }
@@ -1596,7 +2732,7 @@ fn draw_commands_into_band<H: BandHits>(
 /// runs of samples `from..to` (sample `x` is column `x + 1`) up to
 /// `samples`; runs of zero coverage may be skipped or passed.
 fn sweep_row<const INDEXED: bool>(
-    cells: &mut [(i32, i32)],
+    cells: &mut [[i32; 2]],
     lo: usize,
     samples: usize,
     fill: FillRule,
@@ -1607,8 +2743,8 @@ fn sweep_row<const INDEXED: bool>(
     let mut plain: u8 = 0;
     // The first sample not yet passed to `put`.
     let mut next = 0usize;
-    let mut sweep_cell = |k: usize, cell: &mut (i32, i32)| {
-        let (c, a) = core::mem::take(cell);
+    let mut sweep_cell = |k: usize, cell: &mut [i32; 2]| {
+        let [c, a] = core::mem::take(cell);
         if c == 0 && a == 0 {
             return;
         }
@@ -1680,10 +2816,7 @@ fn add_samples(sums: &mut [u16], from: usize, to: usize, v: u16) {
     let hi = last.min(sums.len());
     let lo = first.saturating_add(1).min(hi);
     if let Some(middle) = sums.get_mut(lo..hi) {
-        let full = v.saturating_mul(4);
-        for d in middle {
-            *d = d.saturating_add(full);
-        }
+        sofel_simd::add_u16_sat(middle, v.saturating_mul(4));
     }
     add(sums, last, to.saturating_sub(last.saturating_mul(4)));
 }
@@ -1752,15 +2885,18 @@ mod indexed_band_tests {
 
     #[test]
     fn adr0136_i3_band_index_tracks_word_boundaries() {
-        let mut scratch = Vec::new();
-        let mut tracker = TrackedBandHits::new(&mut scratch, 66usize.div_ceil(64), 1);
+        let stride = 66usize.div_ceil(64);
+        let mut bits = alloc::vec![0u64; stride];
+        let mut extent = alloc::vec![(usize::MAX, 0); 1];
         for column in [63, 64, 65] {
-            tracker.mark(0, column);
+            flush_row_extent(&mut extent, &mut bits, stride, 0, column, column);
         }
-        assert_eq!(tracker.bits, &[1 << 63, 3]);
-        let tracker = TrackedBandHits::new(&mut scratch, 8193usize.div_ceil(64), 1);
-        assert_eq!(tracker.bits.len(), 129);
-        assert!(tracker.bits.iter().all(|bits| *bits == 0));
+        assert_eq!(bits, &[1 << 63, 3]);
+        assert_eq!(extent, &[(63, 65)]);
+        let stride2 = 8193usize.div_ceil(64);
+        let bits2 = alloc::vec![0u64; stride2];
+        assert_eq!(bits2.len(), 129);
+        assert!(bits2.iter().all(|b| *b == 0));
     }
 
     #[test]
@@ -1814,5 +2950,100 @@ mod indexed_band_tests {
             }
         }
         Ok(())
+    }
+
+    #[test]
+    fn adr0255_i4_chunked_sweep_and_fold_match_scalar() {
+        fn ref_coverage(area: i32, fill: FillRule) -> u8 {
+            let c = area >> (PIXEL_BITS * 2 + 1 - 8);
+            match fill {
+                FillRule::NonZero => {
+                    let c = if c < 0 { !c } else { c };
+                    u8::try_from(c).unwrap_or(u8::MAX)
+                }
+                FillRule::EvenOdd => {
+                    let c = if c & 0x100 != 0 { !c } else { c };
+                    c.to_le_bytes()[0]
+                }
+            }
+        }
+
+        let boundary_areas = [
+            i32::MIN,
+            i32::MIN + 1,
+            -0x2000_0000,
+            -512 * 300,
+            -512 * 256,
+            -512 * 255,
+            -512,
+            -511,
+            -1,
+            0,
+            1,
+            511,
+            512,
+            512 * 128,
+            512 * 255,
+            512 * 256,
+            512 * 257,
+            512 * 511,
+            512 * 512,
+            i32::MAX - 1,
+            i32::MAX,
+        ];
+        for area in boundary_areas {
+            for fill in [FillRule::NonZero, FillRule::EvenOdd] {
+                assert_eq!(
+                    coverage(area, fill),
+                    ref_coverage(area, fill),
+                    "area={area} {fill:?}"
+                );
+            }
+        }
+        // Exhaustive check across representative `c` values in [-600..=600].
+        for c in -600..=600 {
+            let area = c << 9;
+            for fill in [FillRule::NonZero, FillRule::EvenOdd] {
+                assert_eq!(
+                    coverage(area, fill),
+                    ref_coverage(area, fill),
+                    "c={c} {fill:?}"
+                );
+                assert_eq!(coverage(area + 255, fill), ref_coverage(area + 255, fill));
+            }
+        }
+
+        // Chunked add_samples across widths 0..=32 and near u16::MAX saturation.
+        fn ref_add_samples(sums: &mut [u16], from: usize, to: usize, v: u16) {
+            if v == 0 {
+                return;
+            }
+            let mut x = from;
+            while x < to {
+                let px = x >> 2;
+                let end = px.saturating_add(1).saturating_mul(4).min(to);
+                let n = u16::try_from(end.saturating_sub(x)).unwrap_or(0);
+                if let Some(d) = sums.get_mut(px) {
+                    *d = d.saturating_add(v.saturating_mul(n));
+                }
+                x = end;
+            }
+        }
+
+        for len in 0..=32usize {
+            for from in [0usize, 1, 2, 3, 4, 7, 15, 31, 63] {
+                for to in [0usize, 1, 4, 5, 16, 33, 64, 128] {
+                    for start in [0u16, 0xFFF0, u16::MAX] {
+                        for v in [0u16, 1, 16, 0x4000, u16::MAX] {
+                            let mut got = alloc::vec![start; len];
+                            let mut want = got.clone();
+                            add_samples(&mut got, from, to, v);
+                            ref_add_samples(&mut want, from, to, v);
+                            assert_eq!(got, want, "len={len} {from}..{to} start={start} v={v}");
+                        }
+                    }
+                }
+            }
+        }
     }
 }

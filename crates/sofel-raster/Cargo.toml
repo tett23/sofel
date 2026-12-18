@@ -9,6 +9,7 @@ rust-version.workspace = true
 
 [dependencies]
 sofel-geom = { path = "../sofel-geom" }
+sofel-simd = { path = "../sofel-simd" }
 
 # The workspace lints with `unsafe_code` lowered to deny so an integration
 # test may implement a counting `GlobalAlloc` (ADR 0185). The library
