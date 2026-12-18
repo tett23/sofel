@@ -512,6 +512,11 @@ fn hb_subset(font: &[u8]) -> Option<Option<Vec<u8>>> {
     let hb_dump = std::env::var_os("SOFEL_HB_DUMP")
         .map_or_else(|| root().join("target/hb-dump/hb-dump"), PathBuf::from);
     if !hb_dump.exists() {
+        assert!(
+            std::env::var_os("SOFEL_REQUIRE_HB_DUMP").is_none(),
+            "missing {}; run tools/hb-dump/build.sh",
+            hb_dump.display()
+        );
         eprintln!("no hb-dump; not compared with HarfBuzz");
         return None;
     }

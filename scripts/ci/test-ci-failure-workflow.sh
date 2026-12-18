@@ -91,17 +91,18 @@ check_job() {
   fi
 }
 
-# I3: the checkouts of the two report jobs.
+# I3: the checkouts of the report jobs.
 check_i3() {
   job=$(yq '.jobs | keys | .[0]' "$1/ci-failure.yml")
   status=0
   check_job "$1/ci-failure.yml" "$job" || status=1
   check_job "$1/bench-compare.yml" report || status=1
+  check_job "$1/budget.yml" budget-report || status=1
   return $status
 }
 
-# I4: the jobs that may write issues are the two report jobs. A job without
-# its own permissions takes those of its workflow.
+# I4: the jobs that may write issues are the three report jobs, and
+# budget-report uses .ci-tools without --fail-on-violation.
 check_i4() {
   writers=$(for f in "$1"/*.yml; do
     name=${f##*/}
@@ -109,9 +110,84 @@ check_i4() {
       | select(((.value.permissions // $top) | (. == "write-all" or (tag == "!!map" and .issues == "write"))))
       | .key' "$f" | sed "s|^|$name/|"
   done | LC_ALL=C sort)
-  expected=$(printf 'bench-compare.yml/report\nci-failure.yml/report')
+  expected=$(printf 'bench-compare.yml/report\nbudget.yml/budget-report\nci-failure.yml/report')
   if [ "$writers" != "$expected" ]; then
     echo "jobs with issues: write: [$writers]"
+    return 1
+  fi
+  if [ ! -f "$1/budget.yml" ]; then
+    echo "missing $1/budget.yml"
+    return 1
+  fi
+  perms=$(yq -o=json -I=0 '.jobs["budget-report"].permissions | to_entries | sort_by(.key) | from_entries' "$1/budget.yml")
+  if [ "$perms" != '{"contents":"read","issues":"write"}' ]; then
+    echo "budget-report permissions: $perms"
+    return 1
+  fi
+  checkout_path=$(yq '.jobs["budget-report"].steps[] | select(.uses != null and (.uses | test("^actions/checkout@"))) | .with.path' "$1/budget.yml")
+  if [ "$checkout_path" != ".ci-tools" ]; then
+    echo "budget-report checkout path: $checkout_path"
+    return 1
+  fi
+  fail_flag=$(yq '.jobs["budget-report"].steps[] | select(.run != null) | .run' "$1/budget.yml" | grep -c -- '--fail-on-violation')
+  if [ "$fail_flag" != 0 ]; then
+    echo "budget-report uses --fail-on-violation"
+    return 1
+  fi
+}
+
+# I5: budget.yml has only budget-measure and budget-report, triggers without
+# path filters or docs_only, keeps budget-measure read-only with persist-credentials: false.
+check_i5() {
+  if [ ! -f "$1/budget.yml" ]; then
+    echo "missing $1/budget.yml"
+    return 1
+  fi
+  jobs=$(yq -o=json -I=0 '.jobs | keys | sort' "$1/budget.yml")
+  if [ "$jobs" != '["budget-measure","budget-report"]' ]; then
+    echo "budget.yml jobs: $jobs"
+    return 1
+  fi
+  has_push_main=$(yq '.on.push.branches[]' "$1/budget.yml" 2>/dev/null | grep -cx 'main' || true)
+  has_pr=$(yq '.on | has("pull_request")' "$1/budget.yml")
+  has_dispatch=$(yq '.on | has("workflow_dispatch")' "$1/budget.yml")
+  path_filters=$(yq '[.on.push.paths, .on.push."paths-ignore", .on.pull_request.paths, .on.pull_request."paths-ignore"] | map(select(. != null)) | length' "$1/budget.yml")
+  if [ "$has_push_main" != 1 ] || [ "$has_pr" != "true" ] || [ "$has_dispatch" != "true" ] || [ "$path_filters" != 0 ]; then
+    echo "budget.yml triggers invalid: push_main=$has_push_main pr=$has_pr dispatch=$has_dispatch filters=$path_filters"
+    return 1
+  fi
+  top_perms=$(yq -o=json -I=0 '(.permissions // {}) | to_entries | sort_by(.key) | from_entries' "$1/budget.yml")
+  measure_perms=$(yq -o=json -I=0 '(.jobs["budget-measure"].permissions // .permissions // {}) | to_entries | sort_by(.key) | from_entries' "$1/budget.yml")
+  if [ "$measure_perms" != '{"contents":"read"}' ]; then
+    echo "budget-measure permissions: $measure_perms (top: $top_perms)"
+    return 1
+  fi
+  measure_if=$(yq '.jobs["budget-measure"].if // ""' "$1/budget.yml")
+  measure_needs=$(yq '.jobs["budget-measure"].needs // ""' "$1/budget.yml")
+  if [ -n "$measure_if" ] || [ -n "$measure_needs" ]; then
+    echo "budget-measure has if=[$measure_if] or needs=[$measure_needs]"
+    return 1
+  fi
+  bad_creds=$(yq '.jobs["budget-measure"].steps[] | select(.uses != null and (.uses | test("^actions/checkout@"))) | select(.with."persist-credentials" != false) | .uses' "$1/budget.yml" | awk 'END { print NR }')
+  if [ "$bad_creds" != 0 ]; then
+    echo "budget-measure checkout missing persist-credentials: false ($bad_creds)"
+    return 1
+  fi
+  dotfiles_ref=$(yq '.jobs["budget-measure"].steps[] | select(.uses != null and (.uses | test("^actions/checkout@")) and .with.repository == "tett23/dotfiles") | .with.ref' "$1/budget.yml")
+  dotfiles_path=$(yq '.jobs["budget-measure"].steps[] | select(.uses != null and (.uses | test("^actions/checkout@")) and .with.repository == "tett23/dotfiles") | .with.path' "$1/budget.yml")
+  if ! printf '%s\n' "$dotfiles_ref" | grep -Eq '^[0-9a-f]{40}$' || [ "$dotfiles_path" != ".ci-tools" ]; then
+    echo "budget-measure dotfiles checkout invalid: ref=$dotfiles_ref path=$dotfiles_path"
+    return 1
+  fi
+  measure_fail_flag=$(yq '.jobs["budget-measure"].steps[] | select(.run != null) | .run' "$1/budget.yml" | grep -c -- '--fail-on-violation')
+  if [ "$measure_fail_flag" != 0 ]; then
+    echo "budget-measure uses --fail-on-violation"
+    return 1
+  fi
+  report_needs=$(yq '.jobs["budget-report"].needs' "$1/budget.yml")
+  report_if=$(yq '.jobs["budget-report"].if' "$1/budget.yml" | tr '\n' ' ' | sed 's/[[:space:]][[:space:]]*/ /g; s/^ //; s/ $//')
+  if [ "$report_needs" != "budget-measure" ] || [ "$report_if" != "\${{ github.event_name != 'pull_request' }}" ]; then
+    echo "budget-report needs=[$report_needs] if=[$report_if]"
     return 1
   fi
 }
@@ -135,8 +211,9 @@ expect_fail() {
 
 expect_pass 'ADR 0233 I1: ci-failure.yml watches the scheduled workflows of .github/workflows' check_i1
 expect_pass 'ADR 0233 I2: the job of ci-failure.yml has actions: read, contents: read, issues: write and the if of the ADR' check_i2
-expect_pass 'ADR 0233 I3: the report jobs check out tett23/dotfiles alone at a 40-hex commit, without credentials or cargo' check_i3
-expect_pass 'ADR 0233 I4: only the report jobs of ci-failure.yml and bench-compare.yml have issues: write' check_i4
+expect_pass 'ADR 0233 I3, ADR 0259 I4: the report jobs check out tett23/dotfiles alone at a 40-hex commit, without credentials or cargo' check_i3
+expect_pass 'ADR 0233 I4, ADR 0259 I4: only the report jobs of ci-failure.yml, bench-compare.yml, and budget.yml have issues: write' check_i4
+expect_pass 'ADR 0259 I5: budget.yml has two jobs, read-only measure without docs_only or path filters, and non-PR report' check_i5
 
 fresh_copy 1
 cat >"$copy/nightly.yml" <<'EOF'
@@ -169,5 +246,25 @@ expect_fail 'ADR 0233 I3: the dotfiles ref master in the report job of bench-com
 fresh_copy 5
 yq -i '.jobs.compare.permissions.issues = "write"' "$copy/bench-compare.yml"
 expect_fail 'ADR 0233 I4: issues: write on the compare job of bench-compare.yml fails' check_i4
+
+fresh_copy 6
+yq -i '.jobs["budget-measure"].permissions.issues = "write"' "$copy/budget.yml"
+expect_fail 'ADR 0259 I4: issues: write on budget-measure fails' check_i4
+
+fresh_copy 7
+yq -i '(.jobs["budget-report"].steps[] | select(.uses != null and (.uses | test("^actions/checkout@"))) | .with.ref) = "main"' "$copy/budget.yml"
+expect_fail 'ADR 0259 I4: unpinned dotfiles ref in budget-report fails' check_i3
+
+fresh_copy 8
+yq -i '(.jobs["budget-report"].steps[] | select(.run != null) | .run) += " --fail-on-violation"' "$copy/budget.yml"
+expect_fail 'ADR 0259 I4: --fail-on-violation in budget-report fails' check_i4
+
+fresh_copy 9
+yq -i '.jobs["budget-measure"].steps[0].with."persist-credentials" = true' "$copy/budget.yml"
+expect_fail 'ADR 0259 I5: persist-credentials: true in budget-measure fails' check_i5
+
+fresh_copy 10
+yq -i '.jobs["budget-measure"].if = "needs.changes.outputs.docs_only == '\''false'\''"' "$copy/budget.yml"
+expect_fail 'ADR 0259 I5: docs_only condition on budget-measure fails' check_i5
 
 exit "$failed"

@@ -265,12 +265,12 @@ fn adr0090_i3_dfont_strike_pixels_match_freetype() {
     assert_eq!(normalized_sbit(&reference), sofel_sbit(&font));
 }
 
-#[test]
-fn adr0090_i3_webfont_unscaled_outlines_match_freetype() {
-    for name in ["spleen-8x16.woff", "spleen-8x16.woff2"] {
-        if name.ends_with(".woff2") && std::env::var_os("SOFEL_FT_BROTLI_DUMP").is_none() {
-            continue;
-        }
+fn required_brotli_dump() -> std::path::PathBuf {
+    std::path::PathBuf::from(std::env::var_os("SOFEL_FT_BROTLI_DUMP").unwrap())
+}
+
+fn check_webfont_unscaled_outlines(names: &[&str], dump: &Path) {
+    for &name in names {
         let path = font_path(name);
         let bytes = std::fs::read(&path).unwrap();
         let decoded = if name.ends_with(".woff2") {
@@ -279,13 +279,6 @@ fn adr0090_i3_webfont_unscaled_outlines_match_freetype() {
             sofel_woff::decode_woff(&bytes, 1 << 20).unwrap()
         };
         let font = Font::new(&decoded, 0).unwrap();
-        let dump = if name.ends_with(".woff2") {
-            std::env::var_os("SOFEL_FT_BROTLI_DUMP")
-                .map(std::path::PathBuf::from)
-                .unwrap()
-        } else {
-            paths::ft_dump()
-        };
         let output = Command::new(dump)
             .args(["--outline", "unscaled"])
             .arg(&path)
@@ -312,8 +305,18 @@ fn adr0090_i3_webfont_unscaled_outlines_match_freetype() {
 }
 
 #[test]
-fn adr0090_i3_spleen_webfont_and_dfont_cmaps() {
-    for name in ["spleen-8x16.woff", "spleen-8x16.woff2", "spleen-8x16.dfont"] {
+fn adr0090_i3_webfont_unscaled_outlines_match_freetype() {
+    check_webfont_unscaled_outlines(&["spleen-8x16.woff"], &paths::ft_dump());
+}
+
+#[test]
+#[ignore = "requires SOFEL_FT_BROTLI_DUMP; run in Linux extra conformance job"]
+fn adr0090_i3_woff2_unscaled_outlines_match_freetype() {
+    check_webfont_unscaled_outlines(&["spleen-8x16.woff2"], &required_brotli_dump());
+}
+
+fn check_spleen_cmaps(names: &[&str], dump: &Path) {
+    for &name in names {
         let path = font_path(name);
         let bytes = std::fs::read(&path).unwrap();
         let decoded = match name {
@@ -322,17 +325,6 @@ fn adr0090_i3_spleen_webfont_and_dfont_cmaps() {
             _ => bytes.clone(),
         };
         let font = Font::new(&decoded, 0).unwrap();
-        let dump = if name.ends_with(".woff2") {
-            std::env::var_os("SOFEL_FT_BROTLI_DUMP")
-                .map(std::path::PathBuf::from)
-                .unwrap_or_else(paths::ft_dump)
-        } else {
-            paths::ft_dump()
-        };
-        if name.ends_with(".woff2") && std::env::var_os("SOFEL_FT_BROTLI_DUMP").is_none() {
-            // The local default ft-dump has no Brotli; CI supplies the pinned Brotli build.
-            continue;
-        }
         let reference = Command::new(dump).arg(&path).output().unwrap();
         assert!(
             reference.status.success(),
@@ -387,17 +379,11 @@ fn adr0090_i3_spleen_webfont_and_dfont_cmaps() {
             }
         }
         assert!(compared >= 1000, "{name}: only {compared} cmap mappings");
-        let sbit = Command::new(if name.ends_with(".woff2") {
-            std::env::var_os("SOFEL_FT_BROTLI_DUMP")
-                .map(std::path::PathBuf::from)
-                .unwrap()
-        } else {
-            paths::ft_dump()
-        })
-        .arg("--sbit")
-        .arg(&path)
-        .output()
-        .unwrap();
+        let sbit = Command::new(dump)
+            .arg("--sbit")
+            .arg(&path)
+            .output()
+            .unwrap();
         assert!(
             sbit.status.success(),
             "{name}: {}",
@@ -423,9 +409,22 @@ fn adr0090_i3_spleen_webfont_and_dfont_cmaps() {
 }
 
 #[test]
-fn adr0090_i3_webfont_table_bytes_match_freetype() {
+fn adr0090_i3_spleen_webfont_and_dfont_cmaps() {
+    check_spleen_cmaps(
+        &["spleen-8x16.woff", "spleen-8x16.dfont"],
+        &paths::ft_dump(),
+    );
+}
+
+#[test]
+#[ignore = "requires SOFEL_FT_BROTLI_DUMP; run in Linux extra conformance job"]
+fn adr0090_i3_spleen_woff2_cmaps() {
+    check_spleen_cmaps(&["spleen-8x16.woff2"], &required_brotli_dump());
+}
+
+fn check_webfont_table_bytes(names: &[&str], dump: &Path) {
     let mut results = Vec::new();
-    for name in ["spleen-8x16.woff", "spleen-8x16.woff2"] {
+    for &name in names {
         let path = font_path(name);
         let bytes = std::fs::read(&path).unwrap();
         let decoded = if name.ends_with(".woff2") {
@@ -437,16 +436,6 @@ fn adr0090_i3_webfont_table_bytes_match_freetype() {
             assert_eq!(sofel_write::checksum(&decoded), 0xB1B0_AFBA, "{name}");
         }
         let font = Font::new(&decoded, 0).unwrap();
-        if name.ends_with(".woff2") && std::env::var_os("SOFEL_FT_BROTLI_DUMP").is_none() {
-            continue;
-        }
-        let dump = if name.ends_with(".woff2") {
-            std::env::var_os("SOFEL_FT_BROTLI_DUMP")
-                .map(std::path::PathBuf::from)
-                .unwrap()
-        } else {
-            paths::ft_dump()
-        };
         let output = Command::new(dump)
             .arg("--legacy-tables")
             .arg(&path)
@@ -486,7 +475,7 @@ fn adr0090_i3_webfont_table_bytes_match_freetype() {
     ));
     let expected = expected
         .into_iter()
-        .filter(|id| id.contains("/table/"))
+        .filter(|id| id.contains("/table/") && names.iter().any(|n| id.starts_with(n)))
         .collect();
     let problems = expect::judge(
         results.iter().map(|(id, passed)| (id.as_str(), *passed)),
@@ -497,6 +486,17 @@ fn adr0090_i3_webfont_table_bytes_match_freetype() {
         "{}",
         expect::report(&problems, "expected-failures-legacy.txt")
     );
+}
+
+#[test]
+fn adr0090_i3_webfont_table_bytes_match_freetype() {
+    check_webfont_table_bytes(&["spleen-8x16.woff"], &paths::ft_dump());
+}
+
+#[test]
+#[ignore = "requires SOFEL_FT_BROTLI_DUMP; run in Linux extra conformance job"]
+fn adr0090_i3_woff2_table_bytes_match_freetype() {
+    check_webfont_table_bytes(&["spleen-8x16.woff2"], &required_brotli_dump());
 }
 
 fn kerning(path: &Path, attach: Option<&Path>) -> BTreeMap<(usize, usize), (i32, i32)> {

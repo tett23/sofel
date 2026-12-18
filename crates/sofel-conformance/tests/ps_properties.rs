@@ -586,10 +586,7 @@ fn adr0086_i2_type1_font_matrix_darkening_matches_freetype() {
 
 #[test]
 fn adr0086_i2_cid_real_corpus_darkening_matches_freetype_when_available() {
-    let Some(root) = std::env::var_os("SOFEL_PS_NATIVE_CORPUS") else {
-        return;
-    };
-    let path = std::path::Path::new(&root).join("HangingS.cid");
+    let path = sofel_conformance::paths::testdata().join("extra-fonts/fonts/HangingS.cid");
     let bytes = std::fs::read(&path).unwrap();
     let count = sofel_font::CidFace::parse(&bytes, bytes.len().saturating_mul(32))
         .unwrap()

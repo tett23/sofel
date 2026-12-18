@@ -9,9 +9,7 @@ use sofel_outline::{CBox, Scale, Scratch, SlotMetrics, load};
 #[test]
 fn adr0063_i2_oblique_slot_matches_freetype() -> Result<(), Box<dyn std::error::Error>> {
     let path = paths::testdata().join("harfbuzz/perf/fonts/Roboto-Regular.ttf");
-    if !path.exists() {
-        return Ok(());
-    }
+    paths::require(&path, "Roboto-Regular.ttf")?;
     let data = std::fs::read(path)?;
     let font = Font::new(&data, 0)?;
     let mut scratch = Scratch::default();
@@ -36,9 +34,7 @@ fn adr0063_i2_oblique_slot_matches_freetype() -> Result<(), Box<dyn std::error::
 #[test]
 fn adr0063_i2_embolden_slot_matches_freetype() -> Result<(), Box<dyn std::error::Error>> {
     let path = paths::testdata().join("harfbuzz/perf/fonts/Roboto-Regular.ttf");
-    if !path.exists() {
-        return Ok(());
-    }
+    paths::require(&path, "Roboto-Regular.ttf")?;
     let data = std::fs::read(path)?;
     let font = Font::new(&data, 0)?;
     let mut scratch = Scratch::default();

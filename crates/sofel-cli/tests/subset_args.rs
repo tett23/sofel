@@ -55,10 +55,18 @@ fn tag(t: &[u8; 4]) -> u32 {
 }
 
 fn harfbuzz() -> Option<PathBuf> {
-    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/testdata/harfbuzz");
+    let p = std::env::var_os("SOFEL_TESTDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/testdata"))
+        .join("harfbuzz");
     if p.join("util/hb-subset.cc").exists() {
         Some(p)
     } else {
+        assert!(
+            std::env::var_os("SOFEL_REQUIRE_TESTDATA").is_none(),
+            "missing {}; run scripts/fetch-testdata.sh",
+            p.display()
+        );
         eprintln!(
             "skipped: {} is missing (run scripts/fetch-testdata.sh)",
             p.display()

@@ -1070,13 +1070,23 @@ fn adr0250_i4_text_render_autohint_matches_per_glyph() {
         .unwrap_or_else(|| {
             std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/testdata")
         });
-    if let Ok(roboto) = std::fs::read(testdata.join("harfbuzz/perf/fonts/Roboto-Regular.ttf")) {
-        check_font(
-            &roboto,
-            16,
-            &["Hello, Hello! 012345", "ffffi fl", "  ", ""],
-            &default_props,
-        );
-        check_font(&roboto, 14, &["abcdefg ABCDEFG"], &custom_props);
+    let roboto_path = testdata.join("harfbuzz/perf/fonts/Roboto-Regular.ttf");
+    match std::fs::read(&roboto_path) {
+        Ok(roboto) => {
+            check_font(
+                &roboto,
+                16,
+                &["Hello, Hello! 012345", "ffffi fl", "  ", ""],
+                &default_props,
+            );
+            check_font(&roboto, 14, &["abcdefg ABCDEFG"], &custom_props);
+        }
+        Err(e) => {
+            assert!(
+                std::env::var_os("SOFEL_REQUIRE_TESTDATA").is_none(),
+                "missing {}: {e}; run scripts/fetch-testdata.sh",
+                roboto_path.display()
+            );
+        }
     }
 }

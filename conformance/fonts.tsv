@@ -21,3 +21,4 @@ spleen-dfont	spleen-archive	spleen-2.3.0/spleen-8x16.dfont	fonts/spleen-8x16.dfo
 cmr10-pfb	cmr10-pfb	-	fonts/cmr10.pfb	fdcede8794018df5f2b58f0905fb20a2b418ed8f67b73ee12445855dfbe5b1be	cmr10-license	legacy
 cmr10-pfm	cmr10-pfm	-	fonts/cmr10.pfm	f953f9b5faebd47ca1422fcab7013f1c3f82e7c472381902befa2a6c98d6c2fe	cmr10-license	legacy
 cmr10-afm	cmr10-afm	-	fonts/cmr10.afm	8df68c822c3217c67dee325d5f7d80c6b9e492293bca366db679a5b0b5e1825b	cmr10-license	legacy
+hangings-cid	hangings-cid	-	fonts/HangingS.cid	2cfd05e82523c0a027e6f90780c4bae95c4347248e8aeac1c9f645ce553781ac	hangings-license	legacy

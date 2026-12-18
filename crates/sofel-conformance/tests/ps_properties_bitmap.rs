@@ -376,10 +376,7 @@ fn adr0086_a1_real_postscript_three_configs_slots_and_bitmaps_all_targets() {
         let result = compare(&type1, "type1", &bytes, properties);
         assert_eq!(result, (660, 0, 0), "Type1 {properties:?}");
     }
-    let Some(root) = std::env::var_os("SOFEL_PS_NATIVE_CORPUS") else {
-        return;
-    };
-    let cid = Path::new(&root).join("HangingS.cid");
+    let cid = sofel_conformance::paths::testdata().join("extra-fonts/fonts/HangingS.cid");
     let bytes = std::fs::read(&cid).unwrap();
     for properties in [None, Some(darkening), Some(custom)] {
         let result = compare(&cid, "cid", &bytes, properties);

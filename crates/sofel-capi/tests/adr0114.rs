@@ -458,6 +458,11 @@ fn adr0114_a1_i1_c_math_functions_agree_with_harfbuzz() {
     }
     let with_hb = hb_dump.exists();
     if !with_hb {
+        assert!(
+            std::env::var_os("SOFEL_REQUIRE_HB_DUMP").is_none(),
+            "missing {}; run tools/hb-dump/build.sh",
+            hb_dump.display()
+        );
         eprintln!("no hb-dump; comparing with the Rust queries only");
     }
     let mut compared = 0;

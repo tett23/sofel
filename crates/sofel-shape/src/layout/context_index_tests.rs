@@ -623,7 +623,9 @@ fn adr0243_i1_indexed_context_matches_unindexed() {
     // Also verify parity on real perf fonts when SOFEL_TESTDATA is present.
     let testdata = std::env::var_os("SOFEL_TESTDATA")
         .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| std::path::PathBuf::from("target/testdata"));
+        .unwrap_or_else(|| {
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/testdata")
+        });
     let real_cases: &[(&str, [u8; 4], Direction, &[u32])] = &[
         (
             "harfbuzz/perf/fonts/NotoSansDuployan-Regular.otf",
@@ -642,8 +644,16 @@ fn adr0243_i1_indexed_context_matches_unindexed() {
     ];
     for &(rel, tag, dir, cps) in real_cases {
         let path = testdata.join(rel);
-        let Ok(font_data) = std::fs::read(&path) else {
-            continue;
+        let font_data = match std::fs::read(&path) {
+            Ok(data) => data,
+            Err(e) => {
+                assert!(
+                    std::env::var_os("SOFEL_REQUIRE_TESTDATA").is_none(),
+                    "missing {}: {e}; run scripts/fetch-testdata.sh",
+                    path.display()
+                );
+                continue;
+            }
         };
         let font = Font::new(&font_data, 0).unwrap();
         let instance = font.default_instance();

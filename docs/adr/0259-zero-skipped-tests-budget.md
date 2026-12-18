@@ -1,6 +1,6 @@
 # ADR 0259: テストの skip 0 件を予算に追加する
 
-Status: proposed
+Status: accepted
 
 ## 文脈
 
