@@ -27,6 +27,7 @@ From the repository root, install the combined command and list its operations.
 ```sh
 cargo install --locked --path crates/sofel-cli --bin sofel
 sofel help
+sofel help --ai
 sofel render --ppem 48 --text "office & affix" font.ttf > sample.pgm
 sofel render --ppem 48 --color --text "Hello 😀" color-font.ttf > sample.pam
 sofel info --json --face-index 0 font.ttc
@@ -48,7 +49,7 @@ cargo run --release --bin sofel-validate -- --json font.ttf
 ```
 
 `sofel-shape` also accepts `hb-shape`'s `--font-file`, `-o`, `-n`, `--batch`, `--version`, and `--list-*` options ([ADR 0190](docs/adr/0190-sofel-shape-remaining-options.md)).
-Each command documents its arguments with `--help`. The [command specification](docs/specifications/interfaces.md#道具) covers exit codes, input formats, and output conventions. To build the font gallery, run `sh scripts/render-font-gallery.sh` and open `target/font-gallery/index.html`.
+Each command documents its arguments with `--help`, and `sofel help [<SUBCOMMAND>...] --ai` prints structured JSON help for AI agents. The [command specification](docs/specifications/interfaces.md#道具) covers exit codes, input formats, and output conventions. To build the font gallery, run `sh scripts/render-font-gallery.sh` and open `target/font-gallery/index.html`.
 
 ## Use the library
 

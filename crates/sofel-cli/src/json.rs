@@ -42,6 +42,19 @@ pub fn object<'a>(fields: impl IntoIterator<Item = (&'a str, String)>) -> String
     out
 }
 
+/// An array from already-encoded values, in the given order.
+pub fn array(items: impl IntoIterator<Item = String>) -> String {
+    let mut out = String::from("[");
+    for (i, item) in items.into_iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push_str(&item);
+    }
+    out.push(']');
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -63,5 +76,11 @@ mod tests {
             r#"{"a":1,"b":"x"}"#
         );
         assert_eq!(object([]), "{}");
+    }
+
+    #[test]
+    fn arrays() {
+        assert_eq!(array([string("a"), "1".into()]), r#"["a",1]"#);
+        assert_eq!(array([]), "[]");
     }
 }
