@@ -873,27 +873,35 @@ fn adr0256_i4_chain_rule_trie_preserves_record_order_with_backtrack() {
             std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/testdata")
         })
         .join("harfbuzz/perf/fonts/Gulzar-Regular.ttf");
-    if let Ok(bytes) = std::fs::read(&path)
-        && let Ok(gfont) = Font::new(&bytes, 0)
-    {
-        let gprops = ResolvedProperties {
-            direction: Direction::Rtl,
-            script: Script::from_iso15924(b"Arab"),
-            language: None,
-        };
-        let gplan = ShapePlan::new(gfont.default_instance(), gprops, &[]);
-        let gprep = gplan
-            .clone()
-            .with_eager_lookups()
-            .with_prepared_chain_rules();
-        assert!(gprep.chain_rules.is_some());
-        if let Some(gchain) = gprep.chain_rules.as_ref() {
-            assert!(gchain.byte_size() <= super::chain_rules::MAX_PREPARED_CHAIN_BYTES);
+    let bytes = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(err) => {
+            assert!(
+                std::env::var_os("SOFEL_REQUIRE_TESTDATA").is_none(),
+                "missing {}: {err}; run scripts/fetch-testdata.sh",
+                path.display()
+            );
+            return;
         }
-        let text = "بسم الله الرحمن الرحيم";
-        assert_eq!(
-            shape_with_plan(&gfont, &gprep, text).glyph_infos(),
-            shape_with_plan(&gfont, &gplan, text).glyph_infos()
-        );
+    };
+    let gfont = Font::new(&bytes, 0).expect("parse Gulzar-Regular");
+    let gprops = ResolvedProperties {
+        direction: Direction::Rtl,
+        script: Script::from_iso15924(b"Arab"),
+        language: None,
+    };
+    let gplan = ShapePlan::new(gfont.default_instance(), gprops, &[]);
+    let gprep = gplan
+        .clone()
+        .with_eager_lookups()
+        .with_prepared_chain_rules();
+    assert!(gprep.chain_rules.is_some());
+    if let Some(gchain) = gprep.chain_rules.as_ref() {
+        assert!(gchain.byte_size() <= super::chain_rules::MAX_PREPARED_CHAIN_BYTES);
     }
+    let text = "بسم الله الرحمن الرحيم";
+    assert_eq!(
+        shape_with_plan(&gfont, &gprep, text).glyph_infos(),
+        shape_with_plan(&gfont, &gplan, text).glyph_infos()
+    );
 }

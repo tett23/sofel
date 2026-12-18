@@ -666,8 +666,8 @@ fn adr0243_i1_indexed_context_matches_unindexed() {
             script: Script::from_iso15924(&tag),
             language: None,
         };
-        let indexed = ShapePlan::new(instance, props.clone(), &[]);
-        let mut unindexed = ShapePlan::new(instance, props, &[]);
+        let indexed = ShapePlan::new(instance, props, &[]).with_eager_lookups();
+        let mut unindexed = indexed.clone();
         clear_context_indexes(&mut unindexed);
         assert!(
             indexed.layout.context_coverages.unique_count() > 1,
