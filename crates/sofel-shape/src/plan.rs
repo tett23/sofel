@@ -1199,8 +1199,16 @@ mod adr0252_tests {
             std::path::PathBuf::from,
         );
         let path = root.join("harfbuzz/perf/fonts/NotoSansDuployan-Regular.otf");
-        let Ok(bytes) = std::fs::read(&path) else {
-            return;
+        let bytes = match std::fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(err) => {
+                assert!(
+                    std::env::var_os("SOFEL_REQUIRE_TESTDATA").is_none(),
+                    "missing {}: {err}; run scripts/fetch-testdata.sh",
+                    path.display()
+                );
+                return;
+            }
         };
         let font = Font::new(&bytes, 0).unwrap();
         let cached_font = font.with_shaping_tables();
