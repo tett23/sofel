@@ -10,15 +10,18 @@ use alloc::vec::Vec;
 use alloc::{format, string::String};
 use sofel_geom::float::{hb_clamp_to_i32, hb_roundf32, i32_to_f32};
 use sofel_geom::{div_fix, mul_div, mul_fix};
-use sofel_read::item_variation::{ItemVariationStore, Region};
+use sofel_read::item_variation::{ItemVariationData, ItemVariationStore, Region};
+use sofel_read::sfnt::Sfnt;
 use sofel_read::{
     Fixed, GlyphId, ReadError, Tag,
     avar::{Avar, SegmentMap},
     base::{Base, BaseCoord},
+    be,
     colr::Colr,
     delta_set_index_map::DeltaSetIndexMap,
     fvar::{Fvar, InstanceRecord},
     gdef::Gdef,
+    gvar::{self as read_gvar, Gvar},
     hvar::{Hvar, Vvar},
     mvar::Mvar,
 };
@@ -62,14 +65,232 @@ impl StoreKind {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct PreparedItemData<'data> {
+    rows: &'data [u8],
+    row_size: u32,
+    item_count: u16,
+    region_index_count: u16,
+}
+
+impl<'data> PreparedItemData<'data> {
+    pub(crate) fn from_data(data: &ItemVariationData<'data>) -> Option<Self> {
+        let (row_size, _, _) = data.row_layout()?;
+        Some(Self {
+            rows: data.rows(),
+            row_size,
+            item_count: data.item_count,
+            region_index_count: data.region_index_count(),
+        })
+    }
+
+    #[inline]
+    pub(crate) fn row(&self, inner: u16) -> Option<&'data [u8]> {
+        if inner >= self.item_count || self.region_index_count == 0 {
+            return None;
+        }
+        let row_size = usize::try_from(self.row_size).ok()?;
+        let row_at = usize::from(inner).checked_mul(row_size)?;
+        self.rows.get(row_at..row_at.checked_add(row_size)?)
+    }
+}
+
+/// Pre-opened `HVAR` table metadata and `outer == 0` delta data borrowed from [`Font`].
+#[derive(Clone, Copy, Debug)]
+pub struct PreparedHvar<'data> {
+    table_bytes: &'data [u8],
+    advance_map: Option<DeltaSetIndexMap<'data>>,
+    advance_map_ok: bool,
+    store: Option<ItemVariationStore<'data>>,
+    outer0: Option<PreparedItemData<'data>>,
+}
+
+impl<'data> PreparedHvar<'data> {
+    fn open(table_bytes: &'data [u8]) -> Option<Self> {
+        let hvar = Hvar::new(table_bytes).ok()?;
+        let (advance_map, advance_map_ok) = match hvar.advance_map() {
+            Ok(map) => (map, true),
+            Err(_) => (None, false),
+        };
+        let store = hvar.store().ok();
+        let outer0 = store
+            .and_then(|s| s.item_data(0))
+            .and_then(|d| PreparedItemData::from_data(&d));
+        Some(Self {
+            table_bytes,
+            advance_map,
+            advance_map_ok,
+            store,
+            outer0,
+        })
+    }
+
+    #[inline]
+    pub(crate) fn item_data(&self, outer: u16) -> Option<PreparedItemData<'data>> {
+        if outer == 0 {
+            return self.outer0;
+        }
+        let data = self.store?.item_data(outer)?;
+        PreparedItemData::from_data(&data)
+    }
+
+    #[inline]
+    fn advance_index(&self, glyph: GlyphId) -> Option<(u16, u16)> {
+        if !self.advance_map_ok {
+            return None;
+        }
+        let index = match self.advance_map {
+            Some(map) => map.map(glyph.0),
+            None if glyph.0 <= u32::from(u16::MAX) => glyph.0,
+            None => return None,
+        };
+        let outer = u16::try_from(index >> 16).unwrap_or(0);
+        let inner = u16::try_from(index & 0xffff).unwrap_or(0);
+        Some((outer, inner))
+    }
+}
+
+/// Pre-opened `VVAR` table metadata and `outer == 0` delta data borrowed from [`Font`].
+#[derive(Clone, Copy, Debug)]
+pub struct PreparedVvar<'data> {
+    table_bytes: &'data [u8],
+    advance_map: Option<DeltaSetIndexMap<'data>>,
+    advance_map_ok: bool,
+    vorg_map: Option<DeltaSetIndexMap<'data>>,
+    store: Option<ItemVariationStore<'data>>,
+    outer0: Option<PreparedItemData<'data>>,
+}
+
+impl<'data> PreparedVvar<'data> {
+    fn open(table_bytes: &'data [u8]) -> Option<Self> {
+        let vvar = Vvar::new(table_bytes).ok()?;
+        let (advance_map, advance_map_ok) = match vvar.advance_map() {
+            Ok(map) => (map, true),
+            Err(_) => (None, false),
+        };
+        let vorg_map = vvar.vorg_map().ok().flatten();
+        let store = vvar.store().ok();
+        let outer0 = store
+            .and_then(|s| s.item_data(0))
+            .and_then(|d| PreparedItemData::from_data(&d));
+        Some(Self {
+            table_bytes,
+            advance_map,
+            advance_map_ok,
+            vorg_map,
+            store,
+            outer0,
+        })
+    }
+
+    #[inline]
+    pub(crate) fn item_data(&self, outer: u16) -> Option<PreparedItemData<'data>> {
+        if outer == 0 {
+            return self.outer0;
+        }
+        let data = self.store?.item_data(outer)?;
+        PreparedItemData::from_data(&data)
+    }
+
+    #[inline]
+    fn advance_index(&self, glyph: GlyphId) -> Option<(u16, u16)> {
+        if !self.advance_map_ok {
+            return None;
+        }
+        let index = match self.advance_map {
+            Some(map) => map.map(glyph.0),
+            None if glyph.0 <= u32::from(u16::MAX) => glyph.0,
+            None => return None,
+        };
+        let outer = u16::try_from(index >> 16).unwrap_or(0);
+        let inner = u16::try_from(index & 0xffff).unwrap_or(0);
+        Some((outer, inner))
+    }
+}
+
+/// Pre-opened metric and glyph variation tables borrowed from [`Font`].
+#[derive(Clone, Copy, Debug, Default)]
+pub struct VarTables<'data> {
+    pub(crate) has_fvar: bool,
+    pub(crate) has_hvar_table: bool,
+    pub(crate) has_vvar_table: bool,
+    pub(crate) has_mvar: bool,
+    pub(crate) hvar: Option<PreparedHvar<'data>>,
+    pub(crate) vvar: Option<PreparedVvar<'data>>,
+    pub(crate) gvar: Option<Gvar<'data>>,
+}
+
+impl<'data> VarTables<'data> {
+    pub(crate) fn open(sfnt: &Sfnt<'data>, wide_glyf: bool) -> Self {
+        let hvar_bytes = sfnt.table(Tag::new(b"HVAR"));
+        let vvar_bytes = sfnt.table(Tag::new(b"VVAR"));
+        let has_mvar = sfnt.table(Tag::new(b"MVAR")).is_some();
+        let gvar_tag = if wide_glyf {
+            read_gvar::GVAR_TAG
+        } else {
+            read_gvar::TAG
+        };
+        let gvar = sfnt
+            .table(gvar_tag)
+            .and_then(|bytes| Gvar::new(bytes, gvar_tag).ok());
+        Self {
+            has_fvar: true,
+            has_hvar_table: hvar_bytes.is_some(),
+            has_vvar_table: vvar_bytes.is_some(),
+            has_mvar,
+            hvar: hvar_bytes.and_then(PreparedHvar::open),
+            vvar: vvar_bytes.and_then(PreparedVvar::open),
+            gvar,
+        }
+    }
+
+    /// Whether the font has an `fvar` table.
+    #[inline]
+    pub fn has_fvar(&self) -> bool {
+        self.has_fvar
+    }
+
+    /// Whether the font contains a raw `HVAR` table.
+    #[inline]
+    pub fn has_hvar(&self) -> bool {
+        self.has_hvar_table
+    }
+
+    /// Whether the font contains a raw `VVAR` table.
+    #[inline]
+    pub fn has_vvar(&self) -> bool {
+        self.has_vvar_table
+    }
+
+    /// Whether the font contains a readable `gvar` or `GVAR` table.
+    #[inline]
+    pub fn has_gvar(&self) -> bool {
+        self.gvar.is_some()
+    }
+}
+
 fn variation_store<'a>(font: &Font<'a>, kind: StoreKind) -> Option<ItemVariationStore<'a>> {
     match kind {
-        StoreKind::Hvar => font
-            .table(Tag::new(b"HVAR"))
-            .and_then(|d| Hvar::new(d).ok()?.store().ok()),
-        StoreKind::Vvar => font
-            .table(Tag::new(b"VVAR"))
-            .and_then(|d| Vvar::new(d).ok()?.store().ok()),
+        StoreKind::Hvar => {
+            if let Some(hvar) = font.var_tables.hvar.as_ref() {
+                return hvar.store;
+            }
+            if font.var_tables.has_fvar {
+                return None;
+            }
+            font.table(Tag::new(b"HVAR"))
+                .and_then(|d| Hvar::new(d).ok()?.store().ok())
+        }
+        StoreKind::Vvar => {
+            if let Some(vvar) = font.var_tables.vvar.as_ref() {
+                return vvar.store;
+            }
+            if font.var_tables.has_fvar {
+                return None;
+            }
+            font.table(Tag::new(b"VVAR"))
+                .and_then(|d| Vvar::new(d).ok()?.store().ok())
+        }
         StoreKind::Mvar => font
             .table(Tag::new(b"MVAR"))
             .and_then(|d| Mvar::new(d).ok()?.store().ok()),
@@ -1419,9 +1640,16 @@ impl<'font, 'data, 'loc, 'source> Instance<'font, 'data, 'loc, 'source> {
         self.varied_advance(glyph)
     }
 
-    // Keep the owned work area off the default caller's stack frame.
+    // Keep the owned work area and HVAR setup off the default caller's stack frame.
     #[inline(never)]
     fn varied_advance(&self, glyph: GlyphId) -> u32 {
+        if !self.font.metrics.has_data() {
+            return u32::from(self.font.hb_units_per_em() / 2);
+        }
+        if let Some(hvar) = self.font.var_tables.hvar.as_ref() {
+            let base = self.base_advance(glyph);
+            return self.advance_with_prepared_hvar(glyph, base, hvar, None);
+        }
         // Single-glyph queries drop the temporary scratch on return, so skip populating its HVAR vector cache.
         self.advance_with_scratch_mode(glyph, &mut crate::GlyphScratch::default(), false)
     }
@@ -1452,27 +1680,78 @@ impl<'font, 'data, 'loc, 'source> Instance<'font, 'data, 'loc, 'source> {
         if !self.font.metrics.has_data() || !self.location.hb_nonzero {
             return base;
         }
-        let Some((hvar_bytes, hvar)) = self
-            .font
-            .table(Tag::new(b"HVAR"))
-            .and_then(|data| Some((data, Hvar::new(data).ok()?)))
-        else {
-            let Some(phantoms) = crate::hb_glyf::phantoms(*self, glyph, scratch) else {
-                return base;
-            };
-            let value = hb_roundf32(phantoms[1].x - phantoms[0].x);
-            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-            return value.clamp(0.0, f64::from(u32::MAX)) as u32;
+        if let Some(hvar) = self.font.var_tables.hvar.as_ref() {
+            return self.advance_with_prepared_hvar(
+                glyph,
+                base,
+                hvar,
+                cache_store.then_some(&mut scratch.cache.hvar),
+            );
+        }
+        if !self.font.var_tables.has_fvar
+            && let Some((hvar_bytes, hvar)) = self
+                .font
+                .table(Tag::new(b"HVAR"))
+                .and_then(|data| Some((data, Hvar::new(data).ok()?)))
+        {
+            return self.advance_with_delta(
+                glyph,
+                base,
+                StoreKind::Hvar,
+                hvar_bytes,
+                hvar.advance_map(),
+                hvar.store(),
+                cache_store.then_some(&mut scratch.cache.hvar),
+            );
+        }
+        let Some(phantoms) = crate::hb_glyf::phantoms(*self, glyph, scratch) else {
+            return base;
         };
-        self.advance_with_delta(
-            glyph,
-            base,
+        let value = hb_roundf32(phantoms[1].x - phantoms[0].x);
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let result = value.clamp(0.0, f64::from(u32::MAX)) as u32;
+        result
+    }
+
+    #[inline]
+    fn finish_hb_advance(base: u32, delta: f32) -> u32 {
+        // HarfBuzz's `_hb_roundf(float)` returns float, so the unsigned
+        // advance and rounded delta are added in float precision.
+        #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
+        let value = f64::from(base as f32 + hb_roundf32(delta) as f32);
+        if value.is_nan() {
+            return 0;
+        }
+        // The clamp makes this finite value nonnegative and within u32.
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let result = value.clamp(0.0, f64::from(u32::MAX)) as u32;
+        result
+    }
+
+    #[inline]
+    fn advance_with_prepared_hvar(
+        &self,
+        glyph: GlyphId,
+        base: u32,
+        hvar: &PreparedHvar<'_>,
+        cache: Option<&mut StoreCacheEntry<i32, f32>>,
+    ) -> u32 {
+        let Some((outer, inner)) = hvar.advance_index(glyph) else {
+            return base;
+        };
+        let Some(store) = hvar.store else {
+            return base;
+        };
+        let delta = self.item_delta_prepared_cached::<HbF32>(
             StoreKind::Hvar,
-            hvar_bytes,
-            hvar.advance_map(),
-            hvar.store(),
-            cache_store.then_some(&mut scratch.cache.hvar),
-        )
+            hvar.table_bytes,
+            &store,
+            hvar.item_data(outer),
+            outer,
+            inner,
+            cache,
+        );
+        Self::finish_hb_advance(base, delta)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1506,17 +1785,7 @@ impl<'font, 'data, 'loc, 'source> Instance<'font, 'data, 'loc, 'source> {
                 )
             })
             .unwrap_or(0.0);
-        // HarfBuzz's `_hb_roundf(float)` returns float, so the unsigned
-        // advance and rounded delta are added in float precision.
-        #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
-        let value = f64::from(base as f32 + hb_roundf32(delta) as f32);
-        if value.is_nan() {
-            return 0;
-        }
-        // The clamp makes this finite value nonnegative and within u32.
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let result = value.clamp(0.0, f64::from(u32::MAX)) as u32;
-        result
+        Self::finish_hb_advance(base, delta)
     }
 
     /// Horizontal font extents in font units at this location.
@@ -1602,10 +1871,27 @@ impl<'font, 'data, 'loc, 'source> Instance<'font, 'data, 'loc, 'source> {
                 .advance(glyph, self.font.hb_units_per_em()),
         );
         let advance = if self.location.hb_nonzero {
-            if let Some((vvar_bytes, vvar)) = self
-                .font
-                .table(Tag::new(b"VVAR"))
-                .and_then(|data| Some((data, Vvar::new(data).ok()?)))
+            if let Some(vvar) = self.font.var_tables.vvar.as_ref() {
+                if let (Some((outer, inner)), Some(store)) = (vvar.advance_index(glyph), vvar.store)
+                {
+                    let delta = self.item_delta_prepared_cached::<HbF32>(
+                        StoreKind::Vvar,
+                        vvar.table_bytes,
+                        &store,
+                        vvar.item_data(outer),
+                        outer,
+                        inner,
+                        cache_store.then_some(&mut scratch.cache.vvar),
+                    );
+                    Self::finish_hb_advance(base, delta)
+                } else {
+                    base
+                }
+            } else if !self.font.var_tables.has_fvar
+                && let Some((vvar_bytes, vvar)) = self
+                    .font
+                    .table(Tag::new(b"VVAR"))
+                    .and_then(|data| Some((data, Vvar::new(data).ok()?)))
             {
                 self.advance_with_delta(
                     glyph,
@@ -1693,27 +1979,48 @@ impl<'font, 'data, 'loc, 'source> Instance<'font, 'data, 'loc, 'source> {
         if let Some(vorg) = self.font.vorg {
             let base = f32::from(vorg.y_origin(glyph));
             let delta = if self.location.hb_nonzero {
-                self.font
-                    .table(Tag::new(b"VVAR"))
-                    .and_then(|data| Some((data, Vvar::new(data).ok()?)))
-                    .and_then(|(vvar_bytes, vvar)| {
-                        let map = vvar.vorg_map().ok().flatten()?;
-                        let store = vvar.store().ok()?;
-                        Some((vvar_bytes, map, store))
-                    })
-                    .map_or(0.0, |(vvar_bytes, map, store)| {
+                if let Some(vvar) = self.font.var_tables.vvar.as_ref() {
+                    if let (Some(map), Some(store)) = (vvar.vorg_map, vvar.store) {
                         let index = map.map(glyph.0);
                         let outer = u16::try_from(index >> 16).unwrap_or(0);
                         let inner = u16::try_from(index & 0xffff).unwrap_or(0);
-                        self.item_delta_from_store_cached::<HbF32>(
+                        self.item_delta_prepared_cached::<HbF32>(
                             StoreKind::Vvar,
-                            vvar_bytes,
+                            vvar.table_bytes,
                             &store,
+                            vvar.item_data(outer),
                             outer,
                             inner,
                             Some(&mut scratch.cache.vvar),
                         )
-                    })
+                    } else {
+                        0.0
+                    }
+                } else if !self.font.var_tables.has_fvar {
+                    self.font
+                        .table(Tag::new(b"VVAR"))
+                        .and_then(|data| Some((data, Vvar::new(data).ok()?)))
+                        .and_then(|(vvar_bytes, vvar)| {
+                            let map = vvar.vorg_map().ok().flatten()?;
+                            let store = vvar.store().ok()?;
+                            Some((vvar_bytes, map, store))
+                        })
+                        .map_or(0.0, |(vvar_bytes, map, store)| {
+                            let index = map.map(glyph.0);
+                            let outer = u16::try_from(index >> 16).unwrap_or(0);
+                            let inner = u16::try_from(index & 0xffff).unwrap_or(0);
+                            self.item_delta_from_store_cached::<HbF32>(
+                                StoreKind::Vvar,
+                                vvar_bytes,
+                                &store,
+                                outer,
+                                inner,
+                                Some(&mut scratch.cache.vvar),
+                            )
+                        })
+                } else {
+                    0.0
+                }
             } else {
                 0.0
             };
@@ -1976,6 +2283,31 @@ impl<'font, 'data, 'loc, 'source> Instance<'font, 'data, 'loc, 'source> {
         if self.location.ft_default() {
             return Some(base);
         }
+        if let Some(hvar) = self.font.var_tables.hvar.as_ref() {
+            let Some((outer, inner)) = hvar.advance_index(glyph) else {
+                return Some(base);
+            };
+            let delta = hvar
+                .store
+                .map(|store| {
+                    self.item_delta_prepared_cached::<Ft>(
+                        StoreKind::Hvar,
+                        hvar.table_bytes,
+                        &store,
+                        hvar.item_data(outer),
+                        outer,
+                        inner,
+                        cache,
+                    )
+                })
+                .unwrap_or(0);
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let advance = i32::from(base).wrapping_add(delta) as u16;
+            return Some(advance);
+        }
+        if self.font.var_tables.has_fvar {
+            return Some(base);
+        }
         let Some((hvar_bytes, hvar)) = self
             .font
             .table(Tag::new(b"HVAR"))
@@ -2015,6 +2347,26 @@ impl<'font, 'data, 'loc, 'source> Instance<'font, 'data, 'loc, 'source> {
     /// HVAR, or when it gives none.
     pub(crate) fn ft_hvar_delta(&self, glyph: GlyphId) -> i32 {
         if self.location.ft_default() {
+            return 0;
+        }
+        if let Some(hvar) = self.font.var_tables.hvar.as_ref() {
+            let Some((outer, inner)) = hvar.advance_index(glyph) else {
+                return 0;
+            };
+            let Some(store) = hvar.store else {
+                return 0;
+            };
+            return self.item_delta_prepared_cached::<Ft>(
+                StoreKind::Hvar,
+                hvar.table_bytes,
+                &store,
+                hvar.item_data(outer),
+                outer,
+                inner,
+                None,
+            );
+        }
+        if self.font.var_tables.has_fvar {
             return 0;
         }
         let Some(hvar) = self
@@ -2078,6 +2430,9 @@ impl<'font, 'data, 'loc, 'source> Instance<'font, 'data, 'loc, 'source> {
         tag: Tag,
         cache: Option<&mut StoreCacheEntry<Fixed, i32>>,
     ) -> i16 {
+        if self.font.var_tables.has_fvar && !self.font.var_tables.has_mvar {
+            return 0;
+        }
         let found = self.font.table(Tag::new(b"MVAR")).and_then(|data| {
             let mvar = Mvar::new(data).ok()?;
             let record = mvar.find(tag)?;
@@ -2133,6 +2488,12 @@ impl<'font, 'data, 'loc, 'source> Instance<'font, 'data, 'loc, 'source> {
     }
 
     pub(crate) fn ft_hvar_supported(&self) -> bool {
+        if let Some(hvar) = self.font.var_tables.hvar.as_ref() {
+            return hvar.store.is_some() && hvar.advance_map_ok;
+        }
+        if self.font.var_tables.has_fvar {
+            return false;
+        }
         self.font
             .table(Tag::new(b"HVAR"))
             .and_then(|data| Hvar::new(data).ok())
@@ -2140,6 +2501,12 @@ impl<'font, 'data, 'loc, 'source> Instance<'font, 'data, 'loc, 'source> {
     }
 
     pub(crate) fn ft_vvar_supported(&self) -> bool {
+        if let Some(vvar) = self.font.var_tables.vvar.as_ref() {
+            return vvar.store.is_some() && vvar.advance_map_ok;
+        }
+        if self.font.var_tables.has_fvar {
+            return false;
+        }
         self.font
             .table(Tag::new(b"VVAR"))
             .and_then(|data| Vvar::new(data).ok())
@@ -2168,6 +2535,31 @@ impl<'font, 'data, 'loc, 'source> Instance<'font, 'data, 'loc, 'source> {
                 .wrapping_sub(i32::from(descender));
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
             return Some(adjusted as u16);
+        }
+        if let Some(vvar) = self.font.var_tables.vvar.as_ref() {
+            let Some((outer, inner)) = vvar.advance_index(glyph) else {
+                return Some(base);
+            };
+            let delta = vvar
+                .store
+                .map(|store| {
+                    self.item_delta_prepared_cached::<Ft>(
+                        StoreKind::Vvar,
+                        vvar.table_bytes,
+                        &store,
+                        vvar.item_data(outer),
+                        outer,
+                        inner,
+                        vvar_cache,
+                    )
+                })
+                .unwrap_or(0);
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let advance = i32::from(base).wrapping_add(delta) as u16;
+            return Some(advance);
+        }
+        if self.font.var_tables.has_fvar {
+            return Some(base);
         }
         let vvar = self
             .font
@@ -2367,6 +2759,31 @@ impl<'font, 'data, 'loc, 'source> Instance<'font, 'data, 'loc, 'source> {
         inner: u16,
         cache: Option<&mut StoreCacheEntry<A::Coord, A::Scalar>>,
     ) -> A::Delta {
+        let prepared = store
+            .item_data(outer)
+            .and_then(|d| PreparedItemData::from_data(&d));
+        self.item_delta_prepared_cached::<A>(
+            kind,
+            table_bytes,
+            store,
+            prepared,
+            outer,
+            inner,
+            cache,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn item_delta_prepared_cached<A: Arith>(
+        &self,
+        kind: StoreKind,
+        table_bytes: &[u8],
+        store: &ItemVariationStore<'_>,
+        prepared: Option<PreparedItemData<'_>>,
+        outer: u16,
+        inner: u16,
+        cache: Option<&mut StoreCacheEntry<A::Coord, A::Scalar>>,
+    ) -> A::Delta {
         if A::checks_ft_error() && self.location.ft_error.is_some() {
             return A::finish(A::zero());
         }
@@ -2375,7 +2792,10 @@ impl<'font, 'data, 'loc, 'source> Instance<'font, 'data, 'loc, 'source> {
             .source
             .is_some_and(|source| source.matches(self.font.sfnt.file(), self.font.face_index));
         if same && let Some(cached) = A::cached(self.location, kind) {
-            return item_delta::<A>(store, cached, outer, inner);
+            let Some(data) = prepared else {
+                return A::finish(A::zero());
+            };
+            return item_delta_from_prepared::<A>(data, cached, outer, inner);
         }
         if let Some(cache) = cache {
             let cached = cache.resolve::<A>(
@@ -2385,7 +2805,10 @@ impl<'font, 'data, 'loc, 'source> Instance<'font, 'data, 'loc, 'source> {
                 A::coords(self.location),
                 A::supplied(self.location),
             );
-            return item_delta::<A>(store, cached, outer, inner);
+            let Some(data) = prepared else {
+                return A::finish(A::zero());
+            };
+            return item_delta_from_prepared::<A>(data, cached, outer, inner);
         }
         let live = OnTheFly::<A>::new(store, A::coords(self.location), A::supplied(self.location));
         item_delta::<A>(store, &live, outer, inner)
@@ -2629,11 +3052,21 @@ impl Arith for Ft {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ActiveCol<S> {
+    row_offset: u32,
+    width: u8, // 1 = i8, 2 = i16, 4 = i32
+    scalar: S,
+}
+
 /// Dense region scalars, stored once per ItemVariationStore and location.
 #[derive(Clone, Debug, Default)]
 pub struct StoreScalars<S> {
     regions: Vec<S>,
     all_zero: bool,
+    active_cols: Vec<ActiveCol<S>>,
+    outer0_len: u32,
+    outer_ranges: Vec<(u32, u32)>,
 }
 
 #[derive(Clone, Default)]
@@ -2701,13 +3134,140 @@ impl<C: Copy + PartialEq, S: Copy + Default + PartialEq> StoreCacheEntry<C, S> {
         supplied: bool,
     ) -> &StoreScalars<S> {
         if self.key.update_if_miss(font, table_bytes, supplied, coords) {
-            self.scalars = StoreScalars::from_store::<A>(store, coords, supplied);
+            self.scalars = StoreScalars::from_store_active_only::<A>(store, coords, supplied);
         }
         &self.scalars
     }
 }
 
 impl<S: Copy + Default + PartialEq> StoreScalars<S> {
+    fn from_store_active_only<A: Arith<Scalar = S>>(
+        store: &ItemVariationStore<'_>,
+        coords: &[A::Coord],
+        coords_supplied: bool,
+    ) -> Self {
+        let region_count = usize::from(store.region_count());
+        if region_count > 32 {
+            return Self::from_store::<A>(store, coords, coords_supplied);
+        }
+        let mut stack_regions = [S::default(); 32];
+        let mut all_zero = true;
+        if let Some(dst) = stack_regions.get_mut(..region_count) {
+            for (index, slot) in dst.iter_mut().enumerate() {
+                let s = region_scalar::<A>(
+                    store.region(u16::try_from(index).unwrap_or(u16::MAX)),
+                    coords,
+                    coords_supplied,
+                );
+                if s != S::default() {
+                    all_zero = false;
+                }
+                *slot = s;
+            }
+        }
+        if all_zero {
+            return Self {
+                regions: Vec::new(),
+                all_zero: true,
+                active_cols: Vec::new(),
+                outer0_len: 0,
+                outer_ranges: Vec::new(),
+            };
+        }
+        let (active_cols, outer0_len, outer_ranges) =
+            Self::build_active(stack_regions.get(..region_count).unwrap_or(&[]), store);
+        Self {
+            regions: Vec::new(),
+            all_zero: false,
+            active_cols,
+            outer0_len,
+            outer_ranges,
+        }
+    }
+
+    fn build_active(
+        region_slice: &[S],
+        store: &ItemVariationStore<'_>,
+    ) -> (Vec<ActiveCol<S>>, u32, Vec<(u32, u32)>) {
+        let data_count = store.data_count();
+        let mut active_count = 0usize;
+        for outer in 0..data_count {
+            if let Some(data) = store.item_data(outer)
+                && data.row_layout().is_some()
+            {
+                let count = data.region_index_count();
+                for col in 0..count {
+                    let Some(region) = data.region_index(usize::from(col)) else {
+                        break;
+                    };
+                    if region_slice
+                        .get(usize::from(region))
+                        .copied()
+                        .unwrap_or_default()
+                        != S::default()
+                    {
+                        active_count = active_count.saturating_add(1);
+                    }
+                }
+            }
+        }
+        let mut active_cols = Vec::with_capacity(active_count);
+        let mut outer0_len = 0u32;
+        let mut outer_ranges = if data_count > 1 {
+            Vec::with_capacity(usize::from(data_count))
+        } else {
+            Vec::new()
+        };
+        for outer in 0..data_count {
+            let start = u32::try_from(active_cols.len()).unwrap_or(u32::MAX);
+            if let Some(data) = store.item_data(outer)
+                && let Some((_row_size, words, long)) = data.row_layout()
+            {
+                let count = data.region_index_count();
+                let big: u32 = if long { 4 } else { 2 };
+                let small: u32 = if long { 2 } else { 1 };
+                let big_w = u8::try_from(big).unwrap_or(4);
+                let small_w = u8::try_from(small).unwrap_or(1);
+                let words_bytes = u32::from(words).saturating_mul(big);
+                for col in 0..count {
+                    let Some(region) = data.region_index(usize::from(col)) else {
+                        break;
+                    };
+                    let scalar = region_slice
+                        .get(usize::from(region))
+                        .copied()
+                        .unwrap_or_default();
+                    if scalar == S::default() {
+                        continue;
+                    }
+                    let (row_offset, width) = if col < words {
+                        (u32::from(col).saturating_mul(big), big_w)
+                    } else {
+                        let tail_col = col.saturating_sub(words);
+                        (
+                            words_bytes.saturating_add(u32::from(tail_col).saturating_mul(small)),
+                            small_w,
+                        )
+                    };
+                    active_cols.push(ActiveCol {
+                        row_offset,
+                        width,
+                        scalar,
+                    });
+                }
+            }
+            let end = u32::try_from(active_cols.len()).unwrap_or(u32::MAX);
+            if data_count <= 1 {
+                if outer == 0 {
+                    outer0_len = end;
+                }
+            } else {
+                outer_ranges.push((start, end));
+            }
+        }
+        (active_cols, outer0_len, outer_ranges)
+    }
+
     /// Evaluate every region with `A` and keep scalars in region-number order.
     pub fn from_store<A: Arith<Scalar = S>>(
         store: &ItemVariationStore<'_>,
@@ -2718,7 +3278,23 @@ impl<S: Copy + Default + PartialEq> StoreScalars<S> {
             .map(|index| region_scalar::<A>(store.region(index), coords, coords_supplied))
             .collect();
         let all_zero = regions.iter().all(|value| *value == S::default());
-        Self { regions, all_zero }
+        if all_zero {
+            return Self {
+                regions,
+                all_zero: true,
+                active_cols: Vec::new(),
+                outer0_len: 0,
+                outer_ranges: Vec::new(),
+            };
+        }
+        let (active_cols, outer0_len, outer_ranges) = Self::build_active(&regions, store);
+        Self {
+            regions,
+            all_zero: false,
+            active_cols,
+            outer0_len,
+            outer_ranges,
+        }
     }
 
     /// The scalar of every region, in table order.
@@ -2814,6 +3390,56 @@ impl<S: Copy + Default + PartialEq> ScalarSource<S> for StoreScalars<S> {
     fn all_zero(&self) -> bool {
         self.all_zero
     }
+}
+
+#[inline]
+fn item_delta_from_prepared<A: Arith>(
+    data: PreparedItemData<'_>,
+    scalars: &StoreScalars<A::Scalar>,
+    outer: u16,
+    inner: u16,
+) -> A::Delta {
+    let zero = A::finish(A::zero());
+    if scalars.all_zero {
+        return zero;
+    }
+    let Some(row) = data.row(inner) else {
+        return zero;
+    };
+    let (start, end) = if scalars.outer_ranges.is_empty() {
+        if outer == 0 {
+            (0u32, scalars.outer0_len)
+        } else {
+            return zero;
+        }
+    } else {
+        let Some(&range) = scalars.outer_ranges.get(usize::from(outer)) else {
+            return zero;
+        };
+        range
+    };
+    let (Ok(start), Ok(end)) = (usize::try_from(start), usize::try_from(end)) else {
+        return zero;
+    };
+    let Some(cols) = scalars.active_cols.get(start..end) else {
+        return zero;
+    };
+    let mut sum = A::zero();
+    for col in cols {
+        let Ok(off) = usize::try_from(col.row_offset) else {
+            return zero;
+        };
+        let delta = match col.width {
+            1 => be::i8_at(row, off).map(i32::from),
+            2 => be::i16_at(row, off).map(i32::from),
+            _ => be::i32_at(row, off),
+        };
+        let Some(delta) = delta else {
+            return zero;
+        };
+        sum = A::mul_add(sum, col.scalar, delta);
+    }
+    A::finish(sum)
 }
 
 /// Evaluate a delta row using dense region scalars or on-the-fly scalars.
