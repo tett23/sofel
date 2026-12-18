@@ -57,7 +57,7 @@ pub struct ItemVariationData<'a> {
     rows: &'a [u8],
 }
 
-impl ItemVariationData<'_> {
+impl<'a> ItemVariationData<'a> {
     /// `regionIndexCount`.
     pub fn region_index_count(&self) -> u16 {
         u16::try_from(self.indexes.len() / 2).unwrap_or(u16::MAX)
@@ -66,6 +66,28 @@ impl ItemVariationData<'_> {
     /// Region index `k`.
     pub fn region_index(&self, k: usize) -> Option<u16> {
         be::u16_at(self.indexes, k.checked_mul(2)?)
+    }
+
+    /// Raw delta row bytes for this `ItemVariationData` subtable.
+    pub fn rows(&self) -> &'a [u8] {
+        self.rows
+    }
+
+    /// Returns `(row_size, words, long)` if `wordDeltaCount` fits within
+    /// `regionIndexCount` and `row_size` fits in `u32`.
+    pub fn row_layout(&self) -> Option<(u32, u16, bool)> {
+        let long = self.word_delta_count & 0x8000 != 0;
+        let words = self.word_delta_count & 0x7fff;
+        let count = self.region_index_count();
+        if words > count {
+            return None;
+        }
+        let big = if long { 4u32 } else { 2 };
+        let small = if long { 2u32 } else { 1 };
+        let row_size = u32::from(words)
+            .checked_mul(big)?
+            .checked_add(u32::from(count.checked_sub(words)?).checked_mul(small)?)?;
+        Some((row_size, words, long))
     }
 
     /// The raw delta at `inner` and `column`; a cut-off row gives `None`.

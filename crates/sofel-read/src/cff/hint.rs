@@ -60,7 +60,7 @@ fn abs(x: i32) -> i32 {
 
 /// One edge of a hint map (`CF2_HintRec`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-struct Hint {
+pub(crate) struct Hint {
     flags: u8,
     index: u8,
     cs: i32,
@@ -592,6 +592,40 @@ impl Blues {
     }
 }
 
+/// Snapshot of a built CFF hint map used to replay darkened charstrings
+/// without re-interpreting bytecode (ADR 0254).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct HintMapSnapshot {
+    pub(crate) valid: bool,
+    pub(crate) scale: i32,
+    pub(crate) edges: [Hint; MAX_EDGES],
+    pub(crate) count: usize,
+}
+
+impl HintMapSnapshot {
+    pub(crate) fn map(&self, cs: i32) -> i32 {
+        map_edges(&self.edges, self.count, self.scale, cs)
+    }
+}
+
+fn map_edges(edges: &[Hint], count: usize, scale: i32, cs: i32) -> i32 {
+    if count == 0 {
+        return mul_fix(cs, scale);
+    }
+    let i = edges
+        .iter()
+        .take(count)
+        .skip(1)
+        .take_while(|e| cs >= e.cs)
+        .count();
+    let edge = edges.get(i).copied().unwrap_or_default();
+    if i == 0 && cs < edge.cs {
+        mul_fix(cs.wrapping_sub(edge.cs), scale).wrapping_add(edge.ds)
+    } else {
+        mul_fix(cs.wrapping_sub(edge.cs), edge.scale).wrapping_add(edge.ds)
+    }
+}
+
 /// A hint map (`CF2_HintMapRec`): edges sorted by character space
 /// coordinate, mapping y to device space piecewise linearly. It holds at
 /// most `N` edges: [`MAX_EDGES`] for hinting, 0 without, where only its
@@ -613,6 +647,20 @@ impl<const N: usize> HintMap<N> {
             scale,
             count: 0,
             edges: [Hint::default(); N],
+        }
+    }
+
+    pub(crate) fn to_snapshot(self) -> HintMapSnapshot {
+        let count = self.count.min(N).min(MAX_EDGES);
+        let mut edges = [Hint::default(); MAX_EDGES];
+        if let (Some(dst), Some(src)) = (edges.get_mut(..count), self.edges.get(..count)) {
+            dst.copy_from_slice(src);
+        }
+        HintMapSnapshot {
+            valid: self.valid,
+            scale: self.scale,
+            edges,
+            count,
         }
     }
 
@@ -639,22 +687,7 @@ impl<const N: usize> HintMap<N> {
     /// `cf2_hintmap_map`. The linear search from `lastIndex` always ends
     /// at the highest edge at or below `cs`, so it is not kept.
     pub(crate) fn map(&self, cs: i32) -> i32 {
-        if self.count == 0 {
-            return mul_fix(cs, self.scale);
-        }
-        let i = self
-            .edges
-            .iter()
-            .take(self.count)
-            .skip(1)
-            .take_while(|e| cs >= e.cs)
-            .count();
-        let edge = self.edge(i);
-        if i == 0 && cs < edge.cs {
-            mul_fix(cs.wrapping_sub(edge.cs), self.scale).wrapping_add(edge.ds)
-        } else {
-            mul_fix(cs.wrapping_sub(edge.cs), edge.scale).wrapping_add(edge.ds)
-        }
+        map_edges(&self.edges, self.count, self.scale, cs)
     }
 
     /// `cf2_hintmap_adjustHints`.

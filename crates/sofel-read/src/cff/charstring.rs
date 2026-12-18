@@ -18,6 +18,7 @@
 //! THIRD_PARTY_NOTICES.md.
 
 use super::dict::BlendWeights;
+pub use super::hint::HintMapSnapshot;
 use super::hint::{self, HintMap, HintMask, Hinting, MAX_EDGES, StemHint, Stems};
 use super::{Charset, Index, STANDARD_ENCODING, Version, ft};
 use crate::be;
@@ -529,132 +530,305 @@ struct GlyphPath {
     start1: (i32, i32),
 }
 
-struct Run<'s, 'c, P: PathSink + ?Sized, const S: usize, const N: usize> {
+/// One un-darkened path operation captured during the first pass of a
+/// darkened charstring decode for single-pass reverse-winding replay (ADR 0254).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum RecordedPathOp {
+    /// Start a new contour at `(x, y)` under `map_id`.
+    MoveTo {
+        /// Character-space x coordinate.
+        x: i32,
+        /// Character-space y coordinate.
+        y: i32,
+        /// Snapshot index returned by [`DarkeningRecorder::record_map`].
+        map_id: u32,
+    },
+    /// Straight segment to `(x, y)`, switching to `map_id` afterwards.
+    LineTo {
+        /// Character-space target x coordinate.
+        x: i32,
+        /// Character-space target y coordinate.
+        y: i32,
+        /// Snapshot index active after this segment.
+        map_id: u32,
+    },
+    /// Cubic Bézier segment to `to`, switching to `map_id` afterwards.
+    CurveTo {
+        /// First control point in character space.
+        c1: (i32, i32),
+        /// Second control point in character space.
+        c2: (i32, i32),
+        /// End point in character space.
+        to: (i32, i32),
+        /// Snapshot index active after this segment.
+        map_id: u32,
+    },
+    /// Close the currently open contour.
+    CloseOpenPath,
+}
+
+/// Sink for capturing hint map snapshots and path operations during
+/// [`decode_hinted_recorded`] (ADR 0254).
+pub trait DarkeningRecorder {
+    /// Store `map` (or deduplicate against previous snapshots) and return its id.
+    fn record_map(&mut self, map: &HintMapSnapshot) -> u32;
+    /// Append one path operation.
+    fn record_op(&mut self, op: RecordedPathOp);
+}
+
+trait Recorder {
+    const RECORDING: bool;
+    fn record_map(&mut self, map: &HintMapSnapshot) -> u32;
+    fn record_op(&mut self, op: RecordedPathOp);
+}
+
+struct NoRecorder;
+
+impl Recorder for NoRecorder {
+    const RECORDING: bool = false;
+    #[inline]
+    fn record_map(&mut self, _: &HintMapSnapshot) -> u32 {
+        0
+    }
+    #[inline]
+    fn record_op(&mut self, _: RecordedPathOp) {}
+}
+
+struct BorrowedRecorder<'a, R: DarkeningRecorder + ?Sized>(&'a mut R);
+
+impl<R: DarkeningRecorder + ?Sized> Recorder for BorrowedRecorder<'_, R> {
+    const RECORDING: bool = true;
+    #[inline]
+    fn record_map(&mut self, map: &HintMapSnapshot) -> u32 {
+        self.0.record_map(map)
+    }
+    #[inline]
+    fn record_op(&mut self, op: RecordedPathOp) {
+        self.0.record_op(op);
+    }
+}
+
+struct Run<'s, 'c, P: PathSink + ?Sized, R: Recorder, const S: usize, const N: usize> {
     ctx: &'s Context<'c>,
     hinting: Option<&'s Hinting>,
     work: &'s mut Work,
     hints: &'s mut HintState<S>,
     maps: &'s mut Maps<N>,
     sink: &'s mut P,
+    recorder: R,
+    current_map_id: Option<u32>,
     max_stack: usize,
 }
 
 type Step<T> = Result<T, CharStringErrorKind>;
 
-impl<P: PathSink + ?Sized, const S: usize, const N: usize> Run<'_, '_, P, S, N> {
+fn add_winding_momentum(winding_momentum: &mut i32, from: (i32, i32), to: (i32, i32)) {
+    let dx = to.0.wrapping_sub(from.0);
+    let dy = to.1.wrapping_sub(from.1);
+    let term_x = (from.0 >> 16).wrapping_mul(dy >> 16);
+    let term_y = (from.1 >> 16).wrapping_mul(dx >> 16);
+    *winding_momentum = winding_momentum.wrapping_add(term_x.wrapping_sub(term_y));
+}
+
+/// `cf2_glyphpath_computeOffset` and its winding momentum.
+fn darkening_offset(
+    hinting: Option<&Hinting>,
+    winding_momentum: &mut i32,
+    from: (i32, i32),
+    to: (i32, i32),
+) -> (i32, i32) {
+    let Some(&hinting) = hinting else {
+        return (0, 0);
+    };
+    let (x, y) = hinting.darkening();
+    if x == 0 && y == 0 {
+        return (0, 0);
+    }
+    add_winding_momentum(winding_momentum, from, to);
+    let mut dx = to.0.wrapping_sub(from.0);
+    let mut dy = to.1.wrapping_sub(from.1);
+    if hinting.reverse_winding() {
+        dx = dx.wrapping_neg();
+        dy = dy.wrapping_neg();
+    }
+    let mx = |factor: i32| mul_fix(factor, x);
+    let my = |factor: i32| mul_fix(factor, y);
+    if dx >= 0 {
+        if dy >= 0 {
+            if dx > dy.wrapping_mul(2) {
+                (0, 0)
+            } else if dy > dx.wrapping_mul(2) {
+                (x, y)
+            } else {
+                (mx(45875), my(19661))
+            }
+        } else if dx > dy.wrapping_neg().wrapping_mul(2) {
+            (0, 0)
+        } else if dy.wrapping_neg() > dx.wrapping_mul(2) {
+            (x.wrapping_neg(), y)
+        } else {
+            (mx(-45874), my(19661))
+        }
+    } else if dy >= 0 {
+        if dx.wrapping_neg() > dy.wrapping_mul(2) {
+            (0, y.wrapping_mul(2))
+        } else if dy > dx.wrapping_neg().wrapping_mul(2) {
+            (x, y)
+        } else {
+            (mx(45875), my(111411))
+        }
+    } else if dx.wrapping_neg() > dy.wrapping_neg().wrapping_mul(2) {
+        (0, y.wrapping_mul(2))
+    } else if dy.wrapping_neg() > dx.wrapping_neg().wrapping_mul(2) {
+        (x.wrapping_neg(), y)
+    } else {
+        (mx(-45874), my(111411))
+    }
+}
+
+fn offset_point(point: (i32, i32), offset: (i32, i32)) -> (i32, i32) {
+    (
+        point.0.wrapping_add(offset.0),
+        point.1.wrapping_add(offset.1),
+    )
+}
+
+/// `cf2_glyphpath_computeIntersection` for two offset segments.
+fn darkening_intersection(
+    hinting: Option<&Hinting>,
+    u1: (i32, i32),
+    u2: (i32, i32),
+    v1: (i32, i32),
+    v2: (i32, i32),
+) -> Option<(i32, i32)> {
+    let scale = |a: i32, b: i32| a.wrapping_sub(b).wrapping_add(16) >> 5;
+    let u = (scale(u2.0, u1.0), scale(u2.1, u1.1));
+    let v = (scale(v2.0, v1.0), scale(v2.1, v1.1));
+    let w = (scale(v1.0, u1.0), scale(v1.1, u1.1));
+    let perp = |a: (i32, i32), b: (i32, i32)| mul_fix(a.0, b.1).wrapping_sub(mul_fix(a.1, b.0));
+    let denominator = perp(u, v);
+    if denominator == 0 {
+        return None;
+    }
+    let factor = ft::to_i32(ft::div_fix(i64::from(perp(w, v)), i64::from(denominator)));
+    let mut result = (
+        u1.0.wrapping_add(mul_fix(factor, u2.0.wrapping_sub(u1.0))),
+        u1.1.wrapping_add(mul_fix(factor, u2.1.wrapping_sub(u1.1))),
+    );
+    let snap = 6554;
+    for (a, b) in [(u1, u2), (v1, v2)] {
+        if a.0 == b.0 && result.0.wrapping_sub(a.0).wrapping_abs() < snap {
+            result.0 = a.0;
+        }
+        if a.1 == b.1 && result.1.wrapping_sub(a.1).wrapping_abs() < snap {
+            result.1 = a.1;
+        }
+    }
+    let (darken_x, darken_y) = hinting.map_or((0, 0), Hinting::darkening);
+    let limit = darken_x
+        .wrapping_abs()
+        .max(darken_y.wrapping_abs())
+        .wrapping_mul(2);
+    let middle = (u2.0.wrapping_add(v1.0) / 2, u2.1.wrapping_add(v1.1) / 2);
+    if result.0.wrapping_sub(middle.0).wrapping_abs() > limit
+        || result.1.wrapping_sub(middle.1).wrapping_abs() > limit
+    {
+        return None;
+    }
+    Some(result)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn push_prev_segment<P: PathSink + ?Sized>(
+    path: &mut GlyphPath,
+    hinting: Option<&Hinting>,
+    scale_x: i32,
+    map_cur: &dyn Fn(i32) -> i32,
+    map_first: &dyn Fn(i32) -> i32,
+    sink: &mut P,
+    next0: &mut (i32, i32),
+    next1: (i32, i32),
+    close: bool,
+) {
+    let prev = *path;
+    let (u1, u2) = if prev.prev == Elem::Line {
+        (prev.prev_p[0], prev.prev_p[1])
+    } else {
+        (prev.prev_p[2], prev.prev_p[3])
+    };
+    let intersection = (u2 != *next0)
+        .then(|| darkening_intersection(hinting, u1, u2, *next0, next1))
+        .flatten();
+    if let Some(point) = intersection {
+        let end = if prev.prev == Elem::Line { 1 } else { 3 };
+        if let Some(slot) = path.prev_p.get_mut(end) {
+            *slot = point;
+        }
+    }
+    let ds = |which: Which, p: (i32, i32)| {
+        let y = match which {
+            Which::Current => map_cur(p.1),
+            Which::First => map_first(p.1),
+        };
+        (mul_fix(scale_x, p.0), y)
+    };
+    let p = *path;
+    let end_map = if close { Which::First } else { Which::Current };
+    match p.prev {
+        Elem::Line => {
+            let pt1 = ds(end_map, p.prev_p[1]);
+            if pt1 != p.current_ds {
+                sink.line_to(p.current_ds, pt1);
+                path.current_ds = pt1;
+            }
+        }
+        Elem::Cube => {
+            let (a, b, c) = (
+                ds(Which::Current, p.prev_p[1]),
+                ds(Which::Current, p.prev_p[2]),
+                ds(Which::Current, p.prev_p[3]),
+            );
+            sink.cubic_to(p.current_ds, a, b, c);
+            path.current_ds = c;
+        }
+    }
+    if intersection.is_none() || close {
+        let pt1 = ds(end_map, *next0);
+        let cur = path.current_ds;
+        if pt1 != cur {
+            sink.line_to(cur, pt1);
+            path.current_ds = pt1;
+        }
+    }
+    if let Some(point) = intersection {
+        *next0 = point;
+    }
+}
+
+impl<P: PathSink + ?Sized, R: Recorder, const S: usize, const N: usize> Run<'_, '_, P, R, S, N> {
     fn add_winding_momentum(&mut self, from: (i32, i32), to: (i32, i32)) {
-        let dx = to.0.wrapping_sub(from.0);
-        let dy = to.1.wrapping_sub(from.1);
-        let term_x = (from.0 >> 16).wrapping_mul(dy >> 16);
-        let term_y = (from.1 >> 16).wrapping_mul(dx >> 16);
-        self.work.winding_momentum = self
-            .work
-            .winding_momentum
-            .wrapping_add(term_x.wrapping_sub(term_y));
+        add_winding_momentum(&mut self.work.winding_momentum, from, to);
     }
 
     /// `cf2_glyphpath_computeOffset` and its winding momentum.
     fn darkening_offset(&mut self, from: (i32, i32), to: (i32, i32)) -> (i32, i32) {
-        let Some(&hinting) = self.hinting else {
-            return (0, 0);
-        };
-        let (x, y) = hinting.darkening();
-        if x == 0 && y == 0 {
-            return (0, 0);
-        }
-        self.add_winding_momentum(from, to);
-        let mut dx = to.0.wrapping_sub(from.0);
-        let mut dy = to.1.wrapping_sub(from.1);
-        if hinting.reverse_winding() {
-            dx = dx.wrapping_neg();
-            dy = dy.wrapping_neg();
-        }
-        let mx = |factor: i32| mul_fix(factor, x);
-        let my = |factor: i32| mul_fix(factor, y);
-        if dx >= 0 {
-            if dy >= 0 {
-                if dx > dy.wrapping_mul(2) {
-                    (0, 0)
-                } else if dy > dx.wrapping_mul(2) {
-                    (x, y)
-                } else {
-                    (mx(45875), my(19661))
-                }
-            } else if dx > dy.wrapping_neg().wrapping_mul(2) {
-                (0, 0)
-            } else if dy.wrapping_neg() > dx.wrapping_mul(2) {
-                (x.wrapping_neg(), y)
-            } else {
-                (mx(-45874), my(19661))
-            }
-        } else if dy >= 0 {
-            if dx.wrapping_neg() > dy.wrapping_mul(2) {
-                (0, y.wrapping_mul(2))
-            } else if dy > dx.wrapping_neg().wrapping_mul(2) {
-                (x, y)
-            } else {
-                (mx(45875), my(111411))
-            }
-        } else if dx.wrapping_neg() > dy.wrapping_neg().wrapping_mul(2) {
-            (0, y.wrapping_mul(2))
-        } else if dy.wrapping_neg() > dx.wrapping_neg().wrapping_mul(2) {
-            (x.wrapping_neg(), y)
-        } else {
-            (mx(-45874), my(111411))
-        }
+        darkening_offset(self.hinting, &mut self.work.winding_momentum, from, to)
     }
 
     fn offset_point(point: (i32, i32), offset: (i32, i32)) -> (i32, i32) {
-        (
-            point.0.wrapping_add(offset.0),
-            point.1.wrapping_add(offset.1),
-        )
+        offset_point(point, offset)
     }
 
-    /// `cf2_glyphpath_computeIntersection` for two offset segments.
-    fn darkening_intersection(
-        &self,
-        u1: (i32, i32),
-        u2: (i32, i32),
-        v1: (i32, i32),
-        v2: (i32, i32),
-    ) -> Option<(i32, i32)> {
-        let scale = |a: i32, b: i32| a.wrapping_sub(b).wrapping_add(16) >> 5;
-        let u = (scale(u2.0, u1.0), scale(u2.1, u1.1));
-        let v = (scale(v2.0, v1.0), scale(v2.1, v1.1));
-        let w = (scale(v1.0, u1.0), scale(v1.1, u1.1));
-        let perp = |a: (i32, i32), b: (i32, i32)| mul_fix(a.0, b.1).wrapping_sub(mul_fix(a.1, b.0));
-        let denominator = perp(u, v);
-        if denominator == 0 {
-            return None;
+    fn current_map_id(&mut self) -> u32 {
+        if let Some(id) = self.current_map_id {
+            return id;
         }
-        let factor = ft::to_i32(ft::div_fix(i64::from(perp(w, v)), i64::from(denominator)));
-        let mut result = (
-            u1.0.wrapping_add(mul_fix(factor, u2.0.wrapping_sub(u1.0))),
-            u1.1.wrapping_add(mul_fix(factor, u2.1.wrapping_sub(u1.1))),
-        );
-        let snap = 6554;
-        for (a, b) in [(u1, u2), (v1, v2)] {
-            if a.0 == b.0 && result.0.wrapping_sub(a.0).wrapping_abs() < snap {
-                result.0 = a.0;
-            }
-            if a.1 == b.1 && result.1.wrapping_sub(a.1).wrapping_abs() < snap {
-                result.1 = a.1;
-            }
-        }
-        let (darken_x, darken_y) = self.hinting.map_or((0, 0), Hinting::darkening);
-        let limit = darken_x
-            .wrapping_abs()
-            .max(darken_y.wrapping_abs())
-            .wrapping_mul(2);
-        let middle = (u2.0.wrapping_add(v1.0) / 2, u2.1.wrapping_add(v1.1) / 2);
-        if result.0.wrapping_sub(middle.0).wrapping_abs() > limit
-            || result.1.wrapping_sub(middle.1).wrapping_abs() > limit
-        {
-            return None;
-        }
-        Some(result)
+        let snap = self.maps.map.to_snapshot();
+        let id = self.recorder.record_map(&snap);
+        self.current_map_id = Some(id);
+        id
     }
+
     fn scales(&self) -> (i32, i32) {
         self.hinting
             .map_or((self.ctx.scale, self.ctx.scale), |h| h.scales())
@@ -686,7 +860,9 @@ impl<P: PathSink + ?Sized, const S: usize, const N: usize> Run<'_, '_, P, S, N> 
             &mut self.hints.mask,
             self.work.path.origin_y,
         )
-        .map_err(|_| CharStringErrorKind::TooManyHints)
+        .map_err(|_| CharStringErrorKind::TooManyHints)?;
+        self.current_map_id = None;
+        Ok(())
     }
 
     /// Stem-count and mask validation for `COLLECT_GEOMETRY == false` without
@@ -753,6 +929,11 @@ impl<P: PathSink + ?Sized, const S: usize, const N: usize> Run<'_, '_, P, S, N> 
         if self.hinting.is_some() {
             self.maps.first = self.maps.map;
         }
+        if R::RECORDING {
+            let map_id = self.current_map_id();
+            self.recorder
+                .record_op(RecordedPathOp::MoveTo { x, y, map_id });
+        }
         Ok(())
     }
 
@@ -772,52 +953,20 @@ impl<P: PathSink + ?Sized, const S: usize, const N: usize> Run<'_, '_, P, S, N> 
     /// `cf2_glyphpath_pushPrevElem`: intersect offset segments where they
     /// meet, and map a closing segment with the contour's first hint map.
     fn push_prev(&mut self, next0: &mut (i32, i32), next1: (i32, i32), close: bool) {
-        let prev = self.work.path;
-        let (u1, u2) = if prev.prev == Elem::Line {
-            (prev.prev_p[0], prev.prev_p[1])
-        } else {
-            (prev.prev_p[2], prev.prev_p[3])
-        };
-        let intersection = (u2 != *next0)
-            .then(|| self.darkening_intersection(u1, u2, *next0, next1))
-            .flatten();
-        if let Some(point) = intersection {
-            let end = if prev.prev == Elem::Line { 1 } else { 3 };
-            if let Some(slot) = self.work.path.prev_p.get_mut(end) {
-                *slot = point;
-            }
-        }
-        let p = self.work.path;
-        let end_map = if close { Which::First } else { Which::Current };
-        match p.prev {
-            Elem::Line => {
-                let pt1 = self.ds(end_map, p.prev_p[1]);
-                if pt1 != p.current_ds {
-                    self.sink.line_to(p.current_ds, pt1);
-                    self.work.path.current_ds = pt1;
-                }
-            }
-            Elem::Cube => {
-                let (a, b, c) = (
-                    self.ds(Which::Current, p.prev_p[1]),
-                    self.ds(Which::Current, p.prev_p[2]),
-                    self.ds(Which::Current, p.prev_p[3]),
-                );
-                self.sink.cubic_to(p.current_ds, a, b, c);
-                self.work.path.current_ds = c;
-            }
-        }
-        if intersection.is_none() || close {
-            let pt1 = self.ds(end_map, *next0);
-            let cur = self.work.path.current_ds;
-            if pt1 != cur {
-                self.sink.line_to(cur, pt1);
-                self.work.path.current_ds = pt1;
-            }
-        }
-        if let Some(point) = intersection {
-            *next0 = point;
-        }
+        let scale_x = self.scales().0;
+        let map_cur = |y| self.maps.map.map(y);
+        let map_first = |y| self.maps.first.map(y);
+        push_prev_segment(
+            &mut self.work.path,
+            self.hinting,
+            scale_x,
+            &map_cur,
+            &map_first,
+            self.sink,
+            next0,
+            next1,
+            close,
+        );
     }
 
     /// `cf2_glyphpath_lineTo`.
@@ -861,6 +1010,11 @@ impl<P: PathSink + ?Sized, const S: usize, const N: usize> Run<'_, '_, P, S, N> 
             self.build_map()?;
         }
         self.work.path.current = (x, y);
+        if R::RECORDING && !self.work.path.closing {
+            let map_id = self.current_map_id();
+            self.recorder
+                .record_op(RecordedPathOp::LineTo { x, y, map_id });
+        }
         Ok(())
     }
 
@@ -901,6 +1055,11 @@ impl<P: PathSink + ?Sized, const S: usize, const N: usize> Run<'_, '_, P, S, N> 
             self.build_map()?;
         }
         self.work.path.current = to;
+        if R::RECORDING {
+            let map_id = self.current_map_id();
+            self.recorder
+                .record_op(RecordedPathOp::CurveTo { c1, c2, to, map_id });
+        }
         Ok(())
     }
 
@@ -923,6 +1082,9 @@ impl<P: PathSink + ?Sized, const S: usize, const N: usize> Run<'_, '_, P, S, N> 
             p.open = false;
             p.closing = false;
             p.queued = false;
+            if R::RECORDING {
+                self.recorder.record_op(RecordedPathOp::CloseOpenPath);
+            }
         }
         Ok(())
     }
@@ -1197,7 +1359,9 @@ pub fn decode<P: PathSink + ?Sized>(
 ) -> Result<Decoded, CharStringError> {
     let mut hints = HintState::<0>::default();
     let mut maps = Maps::<0>::new(ctx.scale);
-    run_decode(charstring, ctx, None, work, &mut hints, &mut maps, sink)
+    run_decode(
+        charstring, ctx, None, work, &mut hints, &mut maps, sink, NoRecorder,
+    )
 }
 
 /// Decodes `charstring` as [`decode`] does, hinted as FreeType's Adobe
@@ -1214,10 +1378,226 @@ pub fn decode_hinted<P: PathSink + ?Sized>(
     sink: &mut P,
 ) -> Result<Decoded, CharStringError> {
     let HintWork { hints, maps } = hint_work;
-    run_decode(charstring, ctx, Some(hinting), work, hints, maps, sink)
+    run_decode(
+        charstring,
+        ctx,
+        Some(hinting),
+        work,
+        hints,
+        maps,
+        sink,
+        NoRecorder,
+    )
 }
 
-fn run_decode<P: PathSink + ?Sized, const S: usize, const N: usize>(
+/// Decodes `charstring` with `hinting` while recording the un-darkened path
+/// operations and hint map snapshots into `recorder` so negative-momentum
+/// stem darkening can replay without re-decoding the charstring (ADR 0254).
+pub fn decode_hinted_recorded<P: PathSink + ?Sized, R: DarkeningRecorder + ?Sized>(
+    charstring: &[u8],
+    ctx: &Context<'_>,
+    hinting: &Hinting,
+    work: &mut Work,
+    hint_work: &mut HintWork,
+    sink: &mut P,
+    recorder: &mut R,
+) -> Result<Decoded, CharStringError> {
+    let HintWork { hints, maps } = hint_work;
+    run_decode(
+        charstring,
+        ctx,
+        Some(hinting),
+        work,
+        hints,
+        maps,
+        sink,
+        BorrowedRecorder(recorder),
+    )
+}
+
+/// Replays operations recorded by [`decode_hinted_recorded`] with `hinting`
+/// (typically with `reverse_winding` flipped), applying stem darkening and
+/// hint-map coordinate mapping directly to `sink` (ADR 0254).
+pub fn replay_darkened_ops<P: PathSink + ?Sized>(
+    ops: &[RecordedPathOp],
+    maps: &[HintMapSnapshot],
+    hinting: &Hinting,
+    sink: &mut P,
+) -> Result<(), CharStringErrorKind> {
+    let scale_x = hinting.scales().0;
+    let mut path = GlyphPath {
+        move_pending: true,
+        ..GlyphPath::default()
+    };
+    let mut cur_map: Option<&HintMapSnapshot> = None;
+    let mut first_map: Option<&HintMapSnapshot> = None;
+    let mut dummy_momentum = 0i32;
+
+    let map_or_default = |m: Option<&HintMapSnapshot>, cs: i32| m.map_or(0, |snap| snap.map(cs));
+
+    let push_move = |path: &mut GlyphPath,
+                     sink: &mut P,
+                     cur_map: Option<&HintMapSnapshot>,
+                     start: (i32, i32)| {
+        let pt = (mul_fix(scale_x, start.0), map_or_default(cur_map, start.1));
+        sink.move_to();
+        path.current_ds = pt;
+        path.start0 = start;
+    };
+
+    let apply_line = |path: &mut GlyphPath,
+                      sink: &mut P,
+                      cur_map: Option<&HintMapSnapshot>,
+                      first_map: Option<&HintMapSnapshot>,
+                      dummy_momentum: &mut i32,
+                      x: i32,
+                      y: i32| {
+        let p0 = path.current;
+        let p1 = (x, y);
+        let offset = darkening_offset(Some(hinting), dummy_momentum, p0, p1);
+        let mut q0 = offset_point(p0, offset);
+        let q1 = offset_point(p1, offset);
+        if path.move_pending {
+            push_move(path, sink, cur_map, q0);
+            path.move_pending = false;
+            path.open = true;
+            path.start1 = q1;
+        }
+        if path.queued {
+            let mc = |cs| map_or_default(cur_map, cs);
+            let mf = |cs| map_or_default(first_map, cs);
+            push_prev_segment(
+                path,
+                Some(hinting),
+                scale_x,
+                &mc,
+                &mf,
+                sink,
+                &mut q0,
+                q1,
+                false,
+            );
+        }
+        path.queued = true;
+        path.prev = Elem::Line;
+        path.prev_p[0] = q0;
+        path.prev_p[1] = q1;
+        path.current = (x, y);
+    };
+
+    for &op in ops {
+        if sink.failed() {
+            return Err(CharStringErrorKind::OutlineLimit);
+        }
+        match op {
+            RecordedPathOp::MoveTo { x, y, map_id } => {
+                let map = maps
+                    .get(usize::try_from(map_id).unwrap_or(usize::MAX))
+                    .ok_or(CharStringErrorKind::Truncated)?;
+                path.current = (x, y);
+                path.start = (x, y);
+                path.move_pending = true;
+                cur_map = Some(map);
+                first_map = Some(map);
+            }
+            RecordedPathOp::LineTo { x, y, map_id } => {
+                let next_map = maps
+                    .get(usize::try_from(map_id).unwrap_or(usize::MAX))
+                    .ok_or(CharStringErrorKind::Truncated)?;
+                apply_line(
+                    &mut path,
+                    sink,
+                    cur_map,
+                    first_map,
+                    &mut dummy_momentum,
+                    x,
+                    y,
+                );
+                cur_map = Some(next_map);
+            }
+            RecordedPathOp::CurveTo { c1, c2, to, map_id } => {
+                let next_map = maps
+                    .get(usize::try_from(map_id).unwrap_or(usize::MAX))
+                    .ok_or(CharStringErrorKind::Truncated)?;
+                let p0 = path.current;
+                let first = darkening_offset(Some(hinting), &mut dummy_momentum, p0, c1);
+                let last = darkening_offset(Some(hinting), &mut dummy_momentum, c2, to);
+                let mut q0 = offset_point(p0, first);
+                let q1 = offset_point(c1, first);
+                let q2 = offset_point(c2, last);
+                let q3 = offset_point(to, last);
+                if path.move_pending {
+                    push_move(&mut path, sink, cur_map, q0);
+                    path.move_pending = false;
+                    path.open = true;
+                    path.start1 = q1;
+                }
+                if path.queued {
+                    let mc = |cs| map_or_default(cur_map, cs);
+                    let mf = |cs| map_or_default(first_map, cs);
+                    push_prev_segment(
+                        &mut path,
+                        Some(hinting),
+                        scale_x,
+                        &mc,
+                        &mf,
+                        sink,
+                        &mut q0,
+                        q1,
+                        false,
+                    );
+                }
+                path.queued = true;
+                path.prev = Elem::Cube;
+                path.prev_p = [q0, q1, q2, q3];
+                cur_map = Some(next_map);
+                path.current = to;
+            }
+            RecordedPathOp::CloseOpenPath => {
+                if path.open {
+                    path.closing = true;
+                    let s = path.start;
+                    if path.current != s {
+                        apply_line(
+                            &mut path,
+                            sink,
+                            cur_map,
+                            first_map,
+                            &mut dummy_momentum,
+                            s.0,
+                            s.1,
+                        );
+                    }
+                    if path.queued {
+                        let mut s0 = path.start0;
+                        let s1 = path.start1;
+                        let mc = |cs| map_or_default(cur_map, cs);
+                        let mf = |cs| map_or_default(first_map, cs);
+                        push_prev_segment(
+                            &mut path,
+                            Some(hinting),
+                            scale_x,
+                            &mc,
+                            &mf,
+                            sink,
+                            &mut s0,
+                            s1,
+                            true,
+                        );
+                    }
+                    path.move_pending = true;
+                    path.open = false;
+                    path.closing = false;
+                    path.queued = false;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_decode<P: PathSink + ?Sized, R: Recorder, const S: usize, const N: usize>(
     charstring: &[u8],
     ctx: &Context<'_>,
     hinting: Option<&Hinting>,
@@ -1225,6 +1605,7 @@ fn run_decode<P: PathSink + ?Sized, const S: usize, const N: usize>(
     hints: &mut HintState<S>,
     maps: &mut Maps<N>,
     sink: &mut P,
+    recorder: R,
 ) -> Result<Decoded, CharStringError> {
     work.random = ctx.random_seed;
     work.winding_momentum = 0;
@@ -1245,6 +1626,8 @@ fn run_decode<P: PathSink + ?Sized, const S: usize, const N: usize>(
         hints,
         maps,
         sink,
+        recorder,
+        current_map_id: None,
         max_stack,
     };
     let mut width = int_to_fixed(ft::to_i32(ctx.default_width_x));
@@ -1359,8 +1742,8 @@ fn next_ft_token_slice(data: &[u8], pos: &mut usize) -> CharStringToken {
 }
 
 /// `cf2_interpT2CharString`.
-fn interpret<P: PathSink + ?Sized, const S: usize, const N: usize>(
-    r: &mut Run<'_, '_, P, S, N>,
+fn interpret<P: PathSink + ?Sized, R: Recorder, const S: usize, const N: usize>(
+    r: &mut Run<'_, '_, P, R, S, N>,
     charstring: &[u8],
     doing_seac: bool,
     origin: (i32, i32),
@@ -1378,6 +1761,7 @@ fn interpret<P: PathSink + ?Sized, const S: usize, const N: usize>(
         };
         let scale_y = r.scales().1;
         r.maps.reset(scale_y);
+        r.current_map_id = None;
     } else {
         r.work.path.current = (0, 0);
         r.maps.map.valid = false;
@@ -1789,8 +2173,8 @@ fn count_down(limit: &mut u32) -> Step<()> {
     Ok(())
 }
 
-fn curve6<P: PathSink + ?Sized, const S: usize, const N: usize>(
-    r: &mut Run<'_, '_, P, S, N>,
+fn curve6<P: PathSink + ?Sized, R: Recorder, const S: usize, const N: usize>(
+    r: &mut Run<'_, '_, P, R, S, N>,
     cur: &mut (i32, i32),
     i: usize,
 ) -> Step<()> {
@@ -1832,8 +2216,8 @@ const FLEX1: [bool; 12] = [
 ];
 
 /// The two-byte operators; returns whether the stack is cleared.
-fn escape<P: PathSink + ?Sized, const S: usize, const N: usize>(
-    r: &mut Run<'_, '_, P, S, N>,
+fn escape<P: PathSink + ?Sized, R: Recorder, const S: usize, const N: usize>(
+    r: &mut Run<'_, '_, P, R, S, N>,
     op2: u16,
     cur: &mut (i32, i32),
     cff2: bool,
