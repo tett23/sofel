@@ -358,6 +358,8 @@ sofel_glyph_render::render_text_gray_face High-level grayscale common-face text-
 sofel_glyph_render::compose_color_glyphs Closure-based color string compositor for Rust callers; root ADR 0158 defines the Rust API only.
 sofel_glyph_render::render_text_color High-level color text-image helper for Rust callers; root ADR 0158 defines the Rust API only.
 sofel_glyph_render::render_text_color_with Reuses a caller-supplied ShapePlan, Scratch, and ColorScratch across lines for Rust callers; root ADR 0244 extends the Rust text API only.
+sofel_raster::DirectPen::finish Direct L1 band rasterizer finish helper for Rust callers (root ADR 0255); C uses high-level outline/glyph rasterizers.
+sofel_raster::Rasterizer::begin_placed Starts a direct placed-outline rasterization session for Rust callers (root ADR 0255).
 sofel_bitmap::CbdtTable::extents Pre-parsed CBDT table helper for Rust callers (root ADR 0253); C exposes PNG decoding via glyph color endpoints.
 sofel_bitmap::CbdtTable::parse Pre-parsed CBDT table constructor for Rust callers (root ADR 0253); C uses sofel_bitmap_* helpers.
 sofel_bitmap::CbdtTable::png Pre-parsed CBDT PNG reader for Rust callers (root ADR 0253); C uses high-level paint endpoints.
