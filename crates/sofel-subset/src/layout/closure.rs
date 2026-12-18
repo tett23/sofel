@@ -3,13 +3,12 @@
 //! and GPOS (`hb_closure_lookups_context_t`, `GSUBGPOS::closure_lookups`)
 //! and the subtable `intersects` tests.
 
-use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
-use super::context;
+use super::context::{self, ClosureScratch};
 use super::data::{Cov, D};
 use super::limits::{CLOSURE_MAX_STAGES, MAX_LOOKUP_VISIT_COUNT, MAX_NESTING_LEVEL};
-use super::{Gsubgpos, Kind, subtables};
+use super::{Gsubgpos, Kind, subtables_iter};
 use crate::bits::BitSet;
 use crate::set::INVALID;
 
@@ -20,23 +19,23 @@ pub(crate) struct Closure<'a> {
     pub glyphs: BitSet,
     pub output: BitSet,
     pub stack: Vec<BitSet>,
+    pub scratch: ClosureScratch,
     nesting_left: u32,
-    done_count: BTreeMap<u32, u64>,
-    done_set: BTreeMap<u32, BitSet>,
     lookup_count: u32,
 }
 
 impl<'a> Closure<'a> {
     fn new(table: Gsubgpos<'a>, num_glyphs: u32, glyphs: BitSet) -> Closure<'a> {
+        let mut scratch = ClosureScratch::default();
+        scratch.prepare_done(table.lookup_count());
         Closure {
             table,
             num_glyphs,
             glyphs,
             output: BitSet::new(),
             stack: Vec::new(),
+            scratch,
             nesting_left: MAX_NESTING_LEVEL,
-            done_count: BTreeMap::new(),
-            done_set: BTreeMap::new(),
             lookup_count: 0,
         }
     }
@@ -73,24 +72,46 @@ impl<'a> Closure<'a> {
         if pop == u64::from(INVALID) {
             pop = pop.wrapping_sub(1);
         }
-        if self.done_count.get(&index) != Some(&pop) {
-            self.done_count.insert(index, pop);
-            self.done_set.entry(index).or_default().clear();
-        }
         let parent = self.stack.last().unwrap_or(&self.glyphs);
-        let covered = self.done_set.entry(index).or_default();
-        if parent.is_subset(covered) {
-            return true;
+        let idx = index as usize;
+        if let (Some(cnt), Some(covered)) = (
+            self.scratch.done_count.get_mut(idx),
+            self.scratch.done_set.get_mut(idx),
+        ) {
+            if *cnt != pop {
+                *cnt = pop;
+                covered.clear();
+            }
+            if parent.is_subset(covered) {
+                return true;
+            }
+            covered.union(parent);
+            false
+        } else {
+            let entry = self
+                .scratch
+                .done_extra
+                .entry(index)
+                .or_insert_with(|| (u64::MAX, BitSet::new()));
+            if entry.0 != pop {
+                entry.0 = pop;
+                entry.1.clear();
+            }
+            if parent.is_subset(&entry.1) {
+                return true;
+            }
+            entry.1.union(parent);
+            false
         }
-        covered.union(parent);
-        false
     }
 
     fn flush(&mut self) {
         self.output.truncate(self.num_glyphs);
-        let out = core::mem::take(&mut self.output);
-        self.glyphs.union(&out);
-        self.stack.clear();
+        self.glyphs.union(&self.output);
+        self.output.clear();
+        while let Some(b) = self.stack.pop() {
+            self.scratch.put_bitset(b);
+        }
     }
 
     /// `recurse`: the closure of lookup `index` from a contextual rule.
@@ -119,7 +140,7 @@ impl<'a> Closure<'a> {
     }
 
     fn dispatch(&mut self, lookup: D<'a>) {
-        for (k, st) in subtables(lookup, true) {
+        for (k, st) in subtables_iter(lookup, true) {
             self.subtable(k, st);
         }
     }
@@ -131,43 +152,29 @@ impl<'a> Closure<'a> {
                 let Some(sets) = super::data::SequenceSets::new(st) else {
                     return;
                 };
-                let mut add = Vec::new();
-                for (i, g) in sets
-                    .coverage()
-                    .glyphs()
-                    .into_iter()
-                    .take(sets.count())
-                    .enumerate()
-                {
-                    if self.parent().has(g)
+                let parent = self.stack.last().unwrap_or(&self.glyphs);
+                for (i, g) in sets.coverage().glyphs_iter().take(sets.count()).enumerate() {
+                    if parent.has(g)
                         && let Some(seq) = sets.sequence(i)
                     {
-                        add.extend(seq);
+                        seq.for_each(|out| self.output.add(out));
                     }
                 }
-                add.into_iter().for_each(|g| self.output.add(g));
             }
             Kind::LigatureSubst => {
                 let Some(sets) = super::data::SequenceSets::new(st) else {
                     return;
                 };
-                let mut add = Vec::new();
-                for (i, g) in sets
-                    .coverage()
-                    .glyphs()
-                    .into_iter()
-                    .take(sets.count())
-                    .enumerate()
-                {
-                    if self.parent().has(g) {
+                let parent = self.stack.last().unwrap_or(&self.glyphs);
+                for (i, g) in sets.coverage().glyphs_iter().take(sets.count()).enumerate() {
+                    if parent.has(g) {
                         for lig in super::data::ligatures(sets.set(i), sets.width) {
                             if ligature_intersects(lig, sets.width, &self.glyphs) {
-                                add.push(lig.uint(0, sets.width));
+                                self.output.add(lig.uint(0, sets.width));
                             }
                         }
                     }
                 }
-                add.into_iter().for_each(|g| self.output.add(g));
             }
             Kind::Context => context::context_closure(self, st),
             Kind::ChainContext => context::chain_closure(self, st),
@@ -177,20 +184,15 @@ impl<'a> Closure<'a> {
                 }
                 let (cov, width, _, subst) = reverse_parts(st);
                 let n = subst.uint(0, width) as usize;
-                let add: Vec<u32> = cov
-                    .glyphs()
-                    .into_iter()
-                    .take(n)
-                    .enumerate()
-                    .filter(|&(_, g)| self.parent().has(g))
-                    .map(|(i, _)| {
-                        subst.uint(
+                let parent = self.stack.last().unwrap_or(&self.glyphs);
+                for (i, g) in cov.glyphs_iter().take(n).enumerate() {
+                    if parent.has(g) {
+                        self.output.add(subst.uint(
                             i.saturating_add(1).saturating_mul(usize::from(width)),
                             width,
-                        )
-                    })
-                    .collect();
-                add.into_iter().for_each(|g| self.output.add(g));
+                        ));
+                    }
+                }
             }
             _ => {}
         }
@@ -206,8 +208,11 @@ impl<'a> Closure<'a> {
                 if cov.population() >= u64::from(mask) {
                     return;
                 }
-                let mut inter = BitSet::new();
-                cov.intersect_set(self.parent(), &mut inter);
+                let mut inter = self.scratch.take_bitset();
+                {
+                    let parent = self.stack.last().unwrap_or(&self.glyphs);
+                    cov.intersect_set(parent, &mut inter);
+                }
                 let min_before = inter.min();
                 let max_before = inter.max();
                 let min_after = min_before.wrapping_add(d) & mask;
@@ -216,15 +221,17 @@ impl<'a> Closure<'a> {
                     && ((min_before <= min_after && min_after <= max_before)
                         || (min_before <= max_after && max_after <= max_before))
                 {
+                    self.scratch.put_bitset(inter);
                     return;
                 }
-                let add: Vec<u32> = inter.iter().map(|g| g.wrapping_add(d) & mask).collect();
-                add.into_iter().for_each(|g| self.output.add(g));
+                for g in inter.iter() {
+                    self.output.add(g.wrapping_add(d) & mask);
+                }
+                self.scratch.put_bitset(inter);
             }
             2 | 4 => {
                 let n = sub.operand(0) as usize;
-                let parent = self.parent();
-                let mut add = Vec::new();
+                let parent = self.stack.last().unwrap_or(&self.glyphs);
                 if n as u64 > parent.len().saturating_mul(4) {
                     for g in parent.iter() {
                         let Some(i) = cov.get(g) else { continue };
@@ -232,16 +239,15 @@ impl<'a> Closure<'a> {
                         if i >= n {
                             continue;
                         }
-                        add.push(sub.operand(i.saturating_add(1)));
+                        self.output.add(sub.operand(i.saturating_add(1)));
                     }
                 } else {
-                    for (i, g) in cov.glyphs().into_iter().take(n).enumerate() {
+                    for (i, g) in cov.glyphs_iter().take(n).enumerate() {
                         if parent.has(g) {
-                            add.push(sub.operand(i.saturating_add(1)));
+                            self.output.add(sub.operand(i.saturating_add(1)));
                         }
                     }
                 }
-                add.into_iter().for_each(|g| self.output.add(g));
             }
             _ => {}
         }
@@ -283,7 +289,7 @@ fn reverse_intersects(st: D<'_>, glyphs: &BitSet) -> bool {
 
 /// `may_have_non_1to1` of a GSUB lookup.
 pub(crate) fn may_have_non_1to1(lookup: D<'_>, gsub: bool) -> bool {
-    subtables(lookup, gsub).iter().any(|(k, _)| {
+    subtables_iter(lookup, gsub).any(|(k, _)| {
         matches!(
             k,
             Kind::MultipleSubst | Kind::LigatureSubst | Kind::Context | Kind::ChainContext
@@ -293,6 +299,15 @@ pub(crate) fn may_have_non_1to1(lookup: D<'_>, gsub: bool) -> bool {
 
 /// Whether a subtable applies to some glyph of `glyphs` (`intersects`).
 pub(crate) fn subtable_intersects(k: Kind, st: D<'_>, glyphs: &BitSet) -> bool {
+    subtable_intersects_opt(k, st, glyphs, None)
+}
+
+fn subtable_intersects_opt(
+    k: Kind,
+    st: D<'_>,
+    glyphs: &BitSet,
+    scratch: Option<&mut ClosureScratch>,
+) -> bool {
     let cov = Cov(st.off16(2));
     match k {
         Kind::SingleSubst => {
@@ -302,8 +317,7 @@ pub(crate) fn subtable_intersects(k: Kind, st: D<'_>, glyphs: &BitSet) -> bool {
             .is_some_and(|sets| sets.coverage().intersects(glyphs)),
         Kind::LigatureSubst => super::data::SequenceSets::new(st).is_some_and(|sets| {
             sets.coverage()
-                .glyphs()
-                .into_iter()
+                .glyphs_iter()
                 .take(sets.count())
                 .enumerate()
                 .any(|(i, g)| {
@@ -312,8 +326,14 @@ pub(crate) fn subtable_intersects(k: Kind, st: D<'_>, glyphs: &BitSet) -> bool {
                             .any(|lig| ligature_intersects(lig, sets.width, glyphs))
                 })
         }),
-        Kind::Context => context::context_intersects(st, glyphs),
-        Kind::ChainContext => context::chain_intersects(st, glyphs),
+        Kind::Context => match scratch {
+            Some(s) => context::context_intersects_with_scratch(st, glyphs, s),
+            None => context::context_intersects(st, glyphs),
+        },
+        Kind::ChainContext => match scratch {
+            Some(s) => context::chain_intersects_with_scratch(st, glyphs, s),
+            None => context::chain_intersects(st, glyphs),
+        },
         Kind::ReverseChain => reverse_intersects(st, glyphs),
         Kind::SinglePos => match st.u16(0) {
             1 | 2 => cov.intersects(glyphs),
@@ -343,11 +363,14 @@ pub(crate) fn subtable_intersects(k: Kind, st: D<'_>, glyphs: &BitSet) -> bool {
     }
 }
 
-/// Whether some subtable of a lookup applies to `glyphs`.
-pub(crate) fn lookup_intersects(lookup: D<'_>, gsub: bool, glyphs: &BitSet) -> bool {
-    subtables(lookup, gsub)
-        .into_iter()
-        .any(|(k, st)| subtable_intersects(k, st, glyphs))
+fn lookup_intersects_with_scratch(
+    lookup: D<'_>,
+    gsub: bool,
+    glyphs: &BitSet,
+    scratch: &mut ClosureScratch,
+) -> bool {
+    subtables_iter(lookup, gsub)
+        .any(|(k, st)| subtable_intersects_opt(k, st, glyphs, Some(scratch)))
 }
 
 /// `hb_ot_layout_lookups_substitute_closure`: grows `glyphs` by the
@@ -380,6 +403,7 @@ pub(crate) fn substitute_closure(
 pub(crate) struct LookupClosure<'a, 'g> {
     pub table: Gsubgpos<'a>,
     pub glyphs: &'g BitSet,
+    pub scratch: ClosureScratch,
     visited: BitSet,
     inactive: BitSet,
     nesting_left: u32,
@@ -413,11 +437,12 @@ impl<'a> LookupClosure<'a, '_> {
         }
         self.visited.add(index);
         let lookup = self.table.lookup(index as usize);
-        if !lookup_intersects(lookup, self.table.gsub, self.glyphs) {
+        if !lookup_intersects_with_scratch(lookup, self.table.gsub, self.glyphs, &mut self.scratch)
+        {
             self.inactive.add(index);
             return;
         }
-        for (k, st) in subtables(lookup, self.table.gsub) {
+        for (k, st) in subtables_iter(lookup, self.table.gsub) {
             match k {
                 Kind::Context => context::context_closure_lookups(self, st),
                 Kind::ChainContext => context::chain_closure_lookups(self, st),
@@ -434,12 +459,16 @@ pub(crate) fn closure_lookups(table: Gsubgpos<'_>, glyphs: &BitSet, lookups: &mu
     let mut c = LookupClosure {
         table,
         glyphs,
+        scratch: ClosureScratch::default(),
         visited: BitSet::new(),
         inactive: BitSet::new(),
         nesting_left: MAX_NESTING_LEVEL,
         lookup_count: 0,
     };
-    for i in lookups.iter().collect::<Vec<_>>() {
+    let mut roots = core::mem::take(&mut c.scratch.scratch_gids);
+    roots.clear();
+    roots.extend(lookups.iter());
+    for &i in &roots {
         c.lookup(i);
     }
     lookups.union(&c.visited);

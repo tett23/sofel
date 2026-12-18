@@ -1,6 +1,6 @@
 # ADR 0253: カラーテーブル共有と COLRv1 命令テープおよびマスク疎走査でカラー描画を HarfBuzz 比 0.50x 以下にする
 
-Status: proposed
+Status: accepted
 
 ## 文脈
 

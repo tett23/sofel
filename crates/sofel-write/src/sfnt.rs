@@ -41,54 +41,70 @@ pub fn build_sfnt(tables: &[(Tag, &[u8])]) -> Result<Vec<u8>, WriteError> {
 ///
 /// As [`build_sfnt`].
 pub fn build_sfnt_ordered(tables: &[(Tag, &[u8])], order: &[Tag]) -> Result<Vec<u8>, WriteError> {
-    let mut sorted: Vec<(Tag, &[u8])> = tables.to_vec();
-    sorted.sort_by_key(|&(tag, _)| tag);
-    if let Some(w) = sorted
-        .windows(2)
-        .find(|w| w.first().map(|a| a.0) == w.get(1).map(|b| b.0))
-    {
-        return Err(WriteError::DuplicateTable(w.first().map_or(HEAD, |a| a.0)));
+    struct Entry<'a> {
+        rank_or_offset: u32,
+        tag: Tag,
+        data: &'a [u8],
+        sum: u32,
+        len: u32,
     }
-    let count = u16::try_from(sorted.len()).map_err(|_| WriteError::TooManyTables)?;
+
+    let mut entries: Vec<Entry<'_>> = Vec::with_capacity(tables.len());
+    for &(tag, data) in tables {
+        entries.push(Entry {
+            rank_or_offset: u32::MAX,
+            tag,
+            data,
+            sum: 0,
+            len: to_u32(data.len()),
+        });
+    }
+    entries.sort_by_key(|e| e.tag);
+    if let Some(w) = entries
+        .windows(2)
+        .find(|w| w.first().map(|a| a.tag) == w.get(1).map(|b| b.tag))
+    {
+        return Err(WriteError::DuplicateTable(
+            w.first().map_or(HEAD, |a| a.tag),
+        ));
+    }
+    let count = u16::try_from(entries.len()).map_err(|_| WriteError::TooManyTables)?;
     if count == u16::MAX {
         return Err(WriteError::TooManyTables);
     }
-    let rank = |tag: Tag| -> u32 {
+    if !order.is_empty() {
         // The first occurrence wins, as `hb_face_builder_sort_tables`
         // counts each tag found (a repeated tag gets the later order).
-        order
-            .iter()
-            .filter(|t| sorted.iter().any(|(s, _)| s == *t))
-            .enumerate()
-            .filter(|(_, t)| **t == tag)
-            .map(|(i, _)| u32::try_from(i).unwrap_or(u32::MAX))
-            .last()
-            .unwrap_or(u32::MAX)
-    };
-    let mut data_order: Vec<(u32, Tag, &[u8])> =
-        sorted.iter().map(|&(tag, d)| (rank(tag), tag, d)).collect();
-    data_order.sort_by(|a, b| {
-        a.0.cmp(&b.0)
-            .then(a.2.len().cmp(&b.2.len()))
-            .then(a.1.cmp(&b.1))
+        let mut next_rank = 0u32;
+        for t in order {
+            if let Ok(idx) = entries.binary_search_by_key(t, |e| e.tag) {
+                if let Some(slot) = entries.get_mut(idx) {
+                    slot.rank_or_offset = next_rank;
+                }
+                next_rank = next_rank.saturating_add(1);
+            }
+        }
+    }
+    let is_cff = entries.iter().any(|e| e.tag == CFF || e.tag == CFF2);
+    entries.sort_by(|a, b| {
+        a.rank_or_offset
+            .cmp(&b.rank_or_offset)
+            .then(a.data.len().cmp(&b.data.len()))
+            .then(a.tag.cmp(&b.tag))
     });
 
     let dir_len = 12usize.saturating_add(usize::from(count).saturating_mul(16));
-    let total = data_order
+    let total = entries
         .iter()
-        .try_fold(dir_len, |acc, (_, _, d)| {
-            acc.checked_add(d.len().checked_add(3)? & !3)
+        .try_fold(dir_len, |acc, e| {
+            acc.checked_add(e.data.len().checked_add(3)? & !3)
         })
         .ok_or(WriteError::TooLarge)?;
     if total >= 1 << 31 {
         return Err(WriteError::TooLarge);
     }
 
-    let version: u32 = if sorted.iter().any(|(t, _)| *t == CFF || *t == CFF2) {
-        0x4F54_544F
-    } else {
-        0x0001_0000
-    };
+    let version: u32 = if is_cff { 0x4F54_544F } else { 0x0001_0000 };
     let mut out = Vec::with_capacity(total);
     out.extend_from_slice(&version.to_be_bytes());
     let entry_selector = u16::BITS
@@ -104,41 +120,40 @@ pub fn build_sfnt_ordered(tables: &[(Tag, &[u8])], order: &[Tag]) -> Result<Vec<
     out.resize(dir_len, 0);
 
     // Records in data order first; sorted by tag below.
-    let mut records: Vec<(Tag, u32, u32, u32)> = Vec::with_capacity(sorted.len());
     let mut adjustment_at = None;
-    for &(_, tag, d) in &data_order {
+    for entry in &mut entries {
         let start = out.len();
-        out.extend_from_slice(d);
+        out.extend_from_slice(entry.data);
         while out.len() % 4 != 0 {
             out.push(0);
         }
-        if tag == HEAD && out.len().saturating_sub(start) >= HEAD_SIZE {
+        if entry.tag == HEAD && out.len().saturating_sub(start) >= HEAD_SIZE {
             let at = start.saturating_add(CHECKSUM_ADJUSTMENT);
             if let Some(s) = out.get_mut(at..at.saturating_add(4)) {
                 s.fill(0);
             }
             adjustment_at = Some(at);
         }
-        let sum = checksum(out.get(start..).unwrap_or(&[]));
-        records.push((tag, sum, to_u32(start), to_u32(d.len())));
+        entry.sum = checksum(out.get(start..).unwrap_or(&[]));
+        entry.rank_or_offset = to_u32(start);
     }
-    records.sort_by_key(|r| r.0);
-    for (i, (tag, sum, offset, len)) in records.iter().enumerate() {
+    entries.sort_by_key(|e| e.tag);
+    for (i, entry) in entries.iter().enumerate() {
         let at = 12usize.saturating_add(i.saturating_mul(16));
         let mut rec = [0u8; 16];
-        rec[..4].copy_from_slice(&tag.0);
-        rec[4..8].copy_from_slice(&sum.to_be_bytes());
-        rec[8..12].copy_from_slice(&offset.to_be_bytes());
-        rec[12..].copy_from_slice(&len.to_be_bytes());
+        rec[..4].copy_from_slice(&entry.tag.0);
+        rec[4..8].copy_from_slice(&entry.sum.to_be_bytes());
+        rec[8..12].copy_from_slice(&entry.rank_or_offset.to_be_bytes());
+        rec[12..].copy_from_slice(&entry.len.to_be_bytes());
         if let Some(s) = out.get_mut(at..at.saturating_add(16)) {
             s.copy_from_slice(&rec);
         }
     }
     if let Some(at) = adjustment_at {
-        let sum = records
+        let sum = entries
             .iter()
-            .fold(checksum(out.get(..dir_len).unwrap_or(&[])), |acc, r| {
-                acc.wrapping_add(r.1)
+            .fold(checksum(out.get(..dir_len).unwrap_or(&[])), |acc, e| {
+                acc.wrapping_add(e.sum)
             });
         let v = 0xB1B0_AFBAu32.wrapping_sub(sum);
         if let Some(s) = out.get_mut(at..at.saturating_add(4)) {

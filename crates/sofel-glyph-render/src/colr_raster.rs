@@ -15,9 +15,7 @@ use sofel_geom::{
     Pen, PointF, Rect, Solid, Transform,
 };
 use sofel_outline::{HbOutlineCommand, Outlines, Scale, Scratch};
-use sofel_raster::{
-    BgraImage, ColorGradient, MaskCells, PaintMask, composite_pixel, composite_span,
-};
+use sofel_raster::{BgraImage, ColorGradient, MaskCells, PaintMask, composite_span};
 
 use crate::ColorScratch;
 
@@ -545,8 +543,35 @@ fn fill_solid(pixels: &mut [u8], mask: &[u8], c: sofel_geom::Color) {
     let color = [mul(c.b, c.a), mul(c.g, c.a), mul(c.r, c.a), c.a];
     for (dst, &coverage) in pixels.as_chunks_mut::<4>().0.iter_mut().zip(mask) {
         let src = color.map(|v| mul(v, coverage));
-        *dst = composite_pixel(src, *dst, CompositeMode::SrcOver, sqrtf);
+        blend_src_over(dst, src);
     }
+}
+
+fn fill_solid_bounded(
+    pixels: &mut [u8],
+    mask: &[u8],
+    width: usize,
+    [x0, y0, x1, y1]: [usize; 4],
+    c: sofel_geom::Color,
+) -> Option<()> {
+    if x0 >= x1 || y0 >= y1 {
+        return Some(());
+    }
+    let color = [mul(c.b, c.a), mul(c.g, c.a), mul(c.r, c.a), c.a];
+    for (dst_row, mask_row) in pixels
+        .chunks_exact_mut(width * 4)
+        .zip(mask.chunks_exact(width))
+        .take(y1)
+        .skip(y0)
+    {
+        let dst_slice = dst_row.as_chunks_mut::<4>().0.get_mut(x0..x1)?;
+        let mask_slice = mask_row.get(x0..x1)?;
+        for (dst, &coverage) in dst_slice.iter_mut().zip(mask_slice) {
+            let src = color.map(|v| mul(v, coverage));
+            blend_src_over(dst, src);
+        }
+    }
+    Some(())
 }
 
 fn fill_solid_rect(
@@ -634,6 +659,7 @@ fn fill_brush(
 
 /// Paints the glyph into `image` and returns true only when every command
 /// can be executed. `image` is left in an unspecified state otherwise.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn render(
     outlines: &Outlines<'_, '_, '_>,
     glyph: GlyphId,
@@ -643,8 +669,25 @@ pub(crate) fn render(
     color: &mut ColorScratch,
     image: &mut BgraImage,
 ) -> bool {
+    let tables = sofel_color::ColorTables::new(outlines.font());
+    render_tables(
+        &tables, outlines, glyph, ppem, options, scratch, color, image,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn render_tables(
+    tables: &sofel_color::ColorTables<'_>,
+    outlines: &Outlines<'_, '_, '_>,
+    glyph: GlyphId,
+    ppem: u16,
+    options: &PaintOptions<'_>,
+    scratch: &mut Scratch,
+    color: &mut ColorScratch,
+    image: &mut BgraImage,
+) -> bool {
     if !matches!(
-        sofel_color::glyph_color_format(outlines.font(), glyph.0),
+        tables.glyph_color_format(glyph.0),
         Some(
             sofel_color::ColorFormat::ColrV1
                 | sofel_color::ColorFormat::Cbdt
@@ -654,12 +697,17 @@ pub(crate) fn render(
         return false;
     }
     color.work.recycle();
-    let drawn = draw(outlines, glyph, ppem, options, scratch, color, image).is_some();
+    let drawn = draw_tables(
+        tables, outlines, glyph, ppem, options, scratch, color, image,
+    )
+    .is_some();
     color.work.recycle();
     drawn
 }
 
-fn draw(
+#[allow(clippy::too_many_arguments)]
+fn draw_tables(
+    tables: &sofel_color::ColorTables<'_>,
     outlines: &Outlines<'_, '_, '_>,
     glyph: GlyphId,
     ppem: u16,
@@ -674,7 +722,7 @@ fn draw(
             buf: &mut color.work.recording,
             images: ScopedImages::default(),
         };
-        let painted = sofel_color::paint_at_with_image(
+        let painted = tables.paint_at_with_image(
             outlines.instance(),
             glyph.0,
             options,
@@ -685,7 +733,7 @@ fn draw(
         (painted, recorder.images)
     };
     let ext = match painted {
-        Painted::ColrV1 => sofel_color::glyph_extents(outlines, glyph.0, &mut color.paint)?,
+        Painted::ColrV1 => tables.glyph_extents(outlines, glyph.0, &mut color.paint)?,
         Painted::Cbdt | Painted::Sbix => color.work.recording.first_image_extents()?,
         _ => return None,
     };
@@ -792,10 +840,19 @@ fn draw(
                 outline_budget = outline_budget.checked_sub(paint_mask.work_used())?;
                 let mut mask = pop_buffer(masks, n);
                 clips.last()?.write_mask(&mut mask, area)?;
-                paint_mask.intersect(left, top, width, &mut mask, cells, &mut budget)?;
+                let touched = paint_mask.intersect_bounded(
+                    left,
+                    top,
+                    width,
+                    &mut mask,
+                    cells,
+                    &mut budget,
+                )?;
                 if let StaticCommand::FillGlyph(_, solid) = command {
                     budget = budget.checked_sub(n)?;
-                    fill_solid(&mut image.pixels, &mask, solid.color);
+                    if let Some(bounds) = touched {
+                        fill_solid_bounded(&mut image.pixels, &mask, width, bounds, solid.color)?;
+                    }
                     masks.push(mask);
                 } else {
                     clips.push(Clip::Mask(mask));

@@ -363,6 +363,6 @@ pub(crate) fn subset(
             c.prime.truncate(prime_len);
         }
     }
-    tables.insert(Tag::new(b"CBDT"), c.prime);
+    tables.insert(Tag::new(b"CBDT"), &c.prime);
     Ok(true)
 }

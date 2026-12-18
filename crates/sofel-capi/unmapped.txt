@@ -361,3 +361,21 @@ sofel_glyph_render::render_text_gray_face High-level grayscale common-face text-
 sofel_glyph_render::compose_color_glyphs Closure-based color string compositor for Rust callers; root ADR 0158 defines the Rust API only.
 sofel_glyph_render::render_text_color High-level color text-image helper for Rust callers; root ADR 0158 defines the Rust API only.
 sofel_glyph_render::render_text_color_with Reuses a caller-supplied ShapePlan, Scratch, and ColorScratch across lines for Rust callers; root ADR 0244 extends the Rust text API only.
+sofel_bitmap::CbdtTable::extents Pre-parsed CBDT table helper for Rust callers (root ADR 0253); C exposes PNG decoding via glyph color endpoints.
+sofel_bitmap::CbdtTable::parse Pre-parsed CBDT table constructor for Rust callers (root ADR 0253); C uses sofel_bitmap_* helpers.
+sofel_bitmap::CbdtTable::png Pre-parsed CBDT PNG reader for Rust callers (root ADR 0253); C uses high-level paint endpoints.
+sofel_bitmap::CbdtTable::png_and_extents Combined CBDT PNG and extents helper for Rust callers (root ADR 0253).
+sofel_bitmap::SbixTable::extents Pre-parsed sbix table helper for Rust callers (root ADR 0253).
+sofel_bitmap::SbixTable::parse Pre-parsed sbix table constructor for Rust callers (root ADR 0253).
+sofel_bitmap::SbixTable::png Pre-parsed sbix PNG reader for Rust callers (root ADR 0253).
+sofel_bitmap::SbixTable::png_and_extents Combined sbix PNG and extents helper for Rust callers (root ADR 0253).
+sofel_color::ColorTables::color_formats Batch color-format query via ColorTables for Rust callers (root ADR 0253); C exposes per-glyph queries.
+sofel_color::ColorTables::glyph_color_format Pre-parsed glyph format query via ColorTables for Rust callers (root ADR 0253).
+sofel_color::ColorTables::glyph_extents Pre-parsed color extents query via ColorTables for Rust callers (root ADR 0253).
+sofel_color::ColorTables::new Constructs a reusable ColorTables view for Rust callers (root ADR 0253).
+sofel_color::ColorTables::paint Pre-parsed color glyph paint helper for Rust callers (root ADR 0253).
+sofel_color::ColorTables::paint_at_with_image Pre-parsed variable color paint with custom image callback for Rust callers (root ADR 0253).
+sofel_color::ColorTables::paint_recording_at Pre-parsed variable color recording helper for Rust callers (root ADR 0253).
+sofel_color::ColorTables::scaled_glyph_extents Pre-parsed scaled color extents query for Rust callers (root ADR 0253).
+sofel_font::GlyphScratch::clear Resets reusable glyph variation scratch capacity for Rust callers (root ADR 0253).
+sofel_raster::unpremultiply_bgra_to_rgba_into Zero-allocation BGRA-to-RGBA unpremultiply into caller slice for Rust callers (root ADR 0253); C returns newly allocated buffers.

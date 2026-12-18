@@ -354,6 +354,34 @@ fn with_resolved_offsets(objs: &[Object]) -> Vec<Object> {
     out
 }
 
+impl crate::Serializer {
+    /// Finishes the current serialization and appends the packed (or repacked)
+    /// table bytes directly into `out`, preserving `self`'s internal buffers
+    /// for subsequent [`crate::Serializer::reset_with_estimate`] calls.
+    ///
+    /// # Errors
+    ///
+    /// As [`Packed::repack`].
+    pub fn finish_into(&mut self, tag: Tag, out: &mut Vec<u8>) -> Result<(), WriteError> {
+        let base = out.len();
+        match self.resolve_into(out) {
+            Ok(()) => Ok(()),
+            Err(crate::Errors::OFFSET_OVERFLOW) => {
+                out.truncate(base);
+                let objs = with_resolved_offsets(self.packed_objects());
+                let bytes = resolve_overflows(&objs, u32::from_be_bytes(tag.0), 32, false)
+                    .map_err(to_write_error)?;
+                out.extend_from_slice(&bytes);
+                Ok(())
+            }
+            Err(e) => {
+                out.truncate(base);
+                Err(WriteError::Serialize(e))
+            }
+        }
+    }
+}
+
 impl Packed {
     /// Lays the objects out, repacking them when an offset overflows, as
     /// HarfBuzz's `_hb_subset_repack` does for the table `tag` (GSUB and

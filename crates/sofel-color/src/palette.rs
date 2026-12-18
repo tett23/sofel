@@ -115,8 +115,12 @@ fn round_byte(v: f32) -> u8 {
 }
 
 impl<'a> Colors<'a> {
+    #[cfg(test)]
     pub(crate) fn new(font: &Font<'a>, options: &PaintOptions<'a>) -> Colors<'a> {
-        let cpal = cpal(font);
+        Self::from_cpal(cpal(font), options)
+    }
+
+    pub(crate) fn from_cpal(cpal: Option<Cpal<'a>>, options: &PaintOptions<'a>) -> Colors<'a> {
         let (font_palette, custom) = match options.palette {
             Palette::Font(i) => {
                 let n = cpal.map_or(0, |c| c.num_palettes());

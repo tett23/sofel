@@ -12,7 +12,7 @@ const MAX_DEPTH: usize = 64;
 const USE_MY_METRICS: u16 = glyf::USE_MY_METRICS;
 type OutlineWithPhantoms = (Vec<Point<f32>>, [Point<f32>; 4]);
 
-#[derive(Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct HbScratchCache {
     pub(crate) hvar: StoreCacheEntry<i32, f32>,
     pub(crate) vvar: StoreCacheEntry<i32, f32>,
@@ -20,12 +20,23 @@ pub(crate) struct HbScratchCache {
 }
 
 /// Reused point and gvar buffers for glyph metric queries.
-#[derive(Default)]
+#[derive(Clone, Debug, Default)]
 pub struct GlyphScratch {
     points: Vec<Point<f32>>,
     gvar: HbScratch,
     pub(crate) cache: HbScratchCache,
     stack: Vec<u32>,
+}
+
+impl GlyphScratch {
+    /// Forgets pointer-keyed variation caches while retaining allocated buffer capacity.
+    pub fn clear(&mut self) {
+        self.points.clear();
+        self.stack.clear();
+        self.cache.hvar.key.active = false;
+        self.cache.vvar.key.active = false;
+        self.cache.gvar.key.active = false;
+    }
 }
 
 pub(crate) fn phantoms(

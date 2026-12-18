@@ -632,3 +632,58 @@ fn adr0249_i5_subrs_encode_reserves_exact_capacity_without_realloc() {
         Some(big_gsubr.as_slice())
     );
 }
+
+#[test]
+fn adr0257_i1_i6_reloc_cff_bank_matches_legacy_encode() {
+    use sofel_subset::Prepared;
+
+    let hinted_with_calls = charstring(&[
+        Cs::I(500),
+        Cs::I(10),
+        Cs::I(20),
+        Cs::Op(1),
+        Cs::Op(19),
+        Cs::Raw(vec![0x80]),
+        Cs::I(1),
+        Cs::I(2),
+        Cs::Op(21),
+        Cs::I(-107),
+        Cs::Op(10),
+        Cs::I(-107),
+        Cs::Op(29),
+        Cs::Op(14),
+    ]);
+    let no_calls = charstring(&[Cs::I(100), Cs::I(200), Cs::Op(21), Cs::Op(14)]);
+    let empty_prog = charstring(&[Cs::Op(14)]);
+
+    let mut spec = Cff1Spec::new(vec![
+        empty_prog.clone(),
+        hinted_with_calls,
+        no_calls,
+        empty_prog,
+    ]);
+    spec.lsubrs = vec![charstring(&[Cs::I(5), Cs::I(5), Cs::Op(5), Cs::Op(11)])];
+    spec.gsubrs = vec![charstring(&[Cs::I(3), Cs::I(4), Cs::Op(5), Cs::Op(11)])];
+    let font_bytes = otf(4, cff1(&spec));
+    let font = Font::new(&font_bytes, 0).unwrap();
+    let prepared = Prepared::new(&font);
+
+    for sel in [vec![1], vec![2], vec![1, 2, 3]] {
+        for flags in [
+            Flags::DEFAULT,
+            Flags::NO_HINTING,
+            Flags::DESUBROUTINIZE,
+            Flags::NO_HINTING | Flags::DESUBROUTINIZE,
+            Flags::RETAIN_GIDS,
+        ] {
+            let inp = glyphs(&sel).with_flags(flags);
+            let legacy = run(&font_bytes, &inp);
+            let reloc = Plan::with_prepared(&font, &prepared, &inp)
+                .unwrap()
+                .execute(&font)
+                .unwrap();
+            assert_eq!(legacy, reloc, "sel={sel:?}, flags={flags:?}");
+            assert_valid(&cff_of(&reloc));
+        }
+    }
+}

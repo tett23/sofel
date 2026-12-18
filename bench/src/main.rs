@@ -1044,8 +1044,7 @@ impl sofel_geom::Painter for CountPainter {
 /// The color glyph items of ADR 0023, over every glyph of each font.
 fn color_items(b: &mut Bench, testdata: &std::path::Path) {
     use sofel_color::{
-        ColorFormat, PaintOptions, Painted, Recording, Scratch, glyph_color_format, layers, paint,
-        paint_recording, svg_document,
+        ColorFormat, ColorTables, PaintOptions, Painted, Recording, Scratch, layers, svg_document,
     };
     for (name, path) in COLOR_FONTS {
         let Ok(bytes) = std::fs::read(testdata.join(path)) else {
@@ -1057,7 +1056,8 @@ fn color_items(b: &mut Bench, testdata: &std::path::Path) {
         let hb = HbFont::open(&bytes).expect("HarfBuzz opens the font");
         hb.set_ppem(0);
         let n = font.num_glyphs();
-        let formats = sofel_color::color_formats(&font);
+        let tables = ColorTables::new(&font);
+        let formats = tables.color_formats(&mut Scratch::default());
         // The timing checksum counts paint commands; HarfBuzz adds root
         // transforms. Verify the complete normalized paint stream separately.
         if name == "extra/color-cff" && b.wanted(name, "COLRv1 paint") {
@@ -1083,7 +1083,7 @@ fn color_items(b: &mut Bench, testdata: &std::path::Path) {
                 (0..n)
                     .map(|g| {
                         let paint =
-                            u64::from(glyph_color_format(&font, g) == Some(ColorFormat::ColrV1));
+                            u64::from(tables.glyph_color_format(g) == Some(ColorFormat::ColrV1));
                         paint * 65536 + layers(&font, g).count() as u64
                     })
                     .sum()
@@ -1166,7 +1166,13 @@ fn color_items(b: &mut Bench, testdata: &std::path::Path) {
             (0..n)
                 .map(|g| {
                     painter.0 = 0;
-                    match paint(&font, g, &options, &mut scratch, &mut painter) {
+                    match tables.paint(
+                        font.default_instance(),
+                        g,
+                        &options,
+                        &mut scratch,
+                        &mut painter,
+                    ) {
                         Painted::None => wrap(-1),
                         _ => painter.0,
                     }
@@ -1205,7 +1211,13 @@ fn color_items(b: &mut Bench, testdata: &std::path::Path) {
                     (0..n)
                         .map(|g| {
                             rec.clear();
-                            paint_recording(&font, g, &options, &mut scratch, &mut rec);
+                            tables.paint_recording_at(
+                                font.default_instance(),
+                                g,
+                                &options,
+                                &mut scratch,
+                                &mut rec,
+                            );
                             rec.commands().len() as u64
                         })
                         .sum()
@@ -1299,7 +1311,7 @@ fn color_items(b: &mut Bench, testdata: &std::path::Path) {
             "color glyph extents".into(),
             &mut || {
                 (0..n)
-                    .map(|g| box_sum(sofel_color::glyph_extents(&outlines, g, &mut scratch)))
+                    .map(|g| box_sum(tables.glyph_extents(&outlines, g, &mut scratch)))
                     .fold(0u64, u64::wrapping_add)
             },
             None,
