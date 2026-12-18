@@ -313,6 +313,8 @@ pub struct Font<'a> {
     hb_glyf: Option<glyf_data::Glyf<'a>>,
     /// `BASE`, when HarfBuzz's sanitizer keeps it (ADR 0017).
     base: Option<Base<'a>>,
+    /// Pre-assessed `GDEF`, `GSUB`, and `GPOS` slices cached on request (ADR 0256).
+    shaping_tables: Option<ShapingTables<'a>>,
 }
 
 /// A Type 42 wrapper's PostScript glyph indices mapped to its embedded font.
@@ -691,7 +693,7 @@ impl<'a> Font<'a> {
             bytes[19] = 232;
             bytes
         };
-        Self::open(data, index, Head::new(&HEADER).ok())
+        Self::open(data, index, Head::new(&HEADER).ok()).map(|font| font.with_shaping_tables())
     }
 
     fn open(data: &'a [u8], index: u32, fallback: Option<Head<'a>>) -> Result<Self, FontError> {
@@ -819,6 +821,7 @@ impl<'a> Font<'a> {
                 .table(base::TAG)
                 .filter(|d| base_sanitize::sane(d))
                 .and_then(|d| Base::new(d).ok()),
+            shaping_tables: None,
         })
     }
 
@@ -885,6 +888,13 @@ impl<'a> Font<'a> {
 
     /// Raw layout bytes retained by HarfBuzz's shaping-time checks.
     pub fn shaping_table(&self, tag: Tag) -> Option<&'a [u8]> {
+        if let Some(tables) = self.shaping_tables {
+            return tables.table(tag);
+        }
+        self.assess_shaping_table(tag)
+    }
+
+    fn assess_shaping_table(&self, tag: Tag) -> Option<&'a [u8]> {
         use sofel_read::layout::sanitize::{Admission, assess};
         self.table(tag)
             .filter(|d| assess(tag, Some(d)) == Admission::Accepted)
@@ -893,10 +903,27 @@ impl<'a> Font<'a> {
     /// Evaluates `GDEF`, `GSUB`, and `GPOS` admission once and returns a
     /// [`Copy`] handle for reuse across multiple shaping plans (root ADR 0244).
     pub fn shaping_tables(&self) -> ShapingTables<'a> {
+        if let Some(tables) = self.shaping_tables {
+            return tables;
+        }
         ShapingTables {
-            gdef: self.shaping_table(sofel_read::gdef::TAG),
-            gsub: self.shaping_table(sofel_read::gsub::TAG),
-            gpos: self.shaping_table(sofel_read::gpos::TAG),
+            gdef: self.assess_shaping_table(sofel_read::gdef::TAG),
+            gsub: self.assess_shaping_table(sofel_read::gsub::TAG),
+            gpos: self.assess_shaping_table(sofel_read::gpos::TAG),
+        }
+    }
+
+    /// Evaluates `GDEF`, `GSUB`, and `GPOS` admission once and embeds the
+    /// result inside a copied [`Font`] so repeated [`Self::shaping_tables`]
+    /// and [`Self::shaping_table`] calls skip `sanitize::assess` (ADR 0256).
+    #[must_use]
+    pub fn with_shaping_tables(&self) -> Self {
+        if self.shaping_tables.is_some() {
+            return *self;
+        }
+        Self {
+            shaping_tables: Some(self.shaping_tables()),
+            ..*self
         }
     }
 

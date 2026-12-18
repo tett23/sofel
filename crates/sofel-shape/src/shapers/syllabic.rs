@@ -76,7 +76,7 @@ fn insert_dotted_circle_glyphs(
     buffer.idx = 0;
     let mut last_syllable = 0u8;
     while buffer.idx < buffer.len && buffer.successful {
-        let cur = *buffer.cur(0);
+        let cur = buffer.cur_info(0);
         if last_syllable != cur.syllable && cur.syllable & 0x0F == broken_syllable_type {
             last_syllable = cur.syllable;
             let info = Info {
@@ -88,8 +88,8 @@ fn insert_dotted_circle_glyphs(
             if let Some(repha) = repha_category {
                 while buffer.idx < buffer.len
                     && buffer.successful
-                    && last_syllable == buffer.cur(0).syllable
-                    && buffer.cur(0).shaper_category == repha
+                    && last_syllable == buffer.soa.syllable_at(buffer.idx)
+                    && buffer.soa.shaper_category_at(buffer.idx) == repha
                 {
                     let _ = buffer.next_glyph();
                 }
@@ -145,23 +145,21 @@ mod tests {
         let mut b = Buffer::new();
         for (i, &(g, c, s)) in items.iter().enumerate() {
             b.add(g, i as u32);
-            let info = &mut b.info[i];
-            info.shaper_category = c;
-            info.syllable = s;
+            b.soa.cold[i].shaper_category = c;
+            b.soa.syllables[i] = s;
         }
         b
     }
 
     fn items(b: &Buffer) -> Vec<(u32, u8, u8, u32, u8)> {
-        b.infos()
-            .iter()
+        (0..b.len)
             .map(|i| {
                 (
-                    i.codepoint,
-                    i.shaper_category,
-                    i.syllable,
-                    i.cluster,
-                    i.shaper_position,
+                    b.soa.codepoints[i],
+                    b.soa.cold[i].shaper_category,
+                    b.soa.syllables[i],
+                    b.soa.clusters[i],
+                    b.soa.cold[i].shaper_position,
                 )
             })
             .collect()

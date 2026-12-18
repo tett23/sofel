@@ -87,17 +87,15 @@ fn compose(c: &NormalizeContext<'_, '_, '_, '_, '_>, a: u32, b: u32) -> Option<u
 fn reorder_marks(_: &ShapePlan<'_>, buffer: &mut Buffer, start: usize, end: usize) {
     let mut i = start.wrapping_add(2);
     while i < end {
-        let c0 = buffer.info[i.wrapping_sub(2)].modified_combining_class();
-        let c1 = buffer.info[i.wrapping_sub(1)].modified_combining_class();
-        let c2 = buffer.info[i].modified_combining_class();
+        let c0 = buffer.soa.modified_combining_class_at(i.wrapping_sub(2));
+        let c1 = buffer.soa.modified_combining_class_at(i.wrapping_sub(1));
+        let c2 = buffer.soa.modified_combining_class_at(i);
         if (c0 == mcc::CCC17 || c0 == mcc::CCC18)
             && (c1 == mcc::CCC10 || c1 == mcc::CCC14)
             && (c2 == mcc::CCC22 || c2 == mcc::BELOW)
         {
             buffer.merge_clusters(i.wrapping_sub(1), i.wrapping_add(1));
-            let a = buffer.info[i.wrapping_sub(1)];
-            buffer.info[i.wrapping_sub(1)] = buffer.info[i];
-            buffer.info[i] = a;
+            buffer.soa.swap_items(i.wrapping_sub(1), i);
             break;
         }
         i = i.wrapping_add(1);

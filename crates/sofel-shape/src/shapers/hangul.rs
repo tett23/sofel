@@ -98,7 +98,7 @@ fn preprocess_text(_: &ShapePlan<'_>, buffer: &mut Buffer, font: &mut ShapeFont<
     buffer.idx = 0;
     let count = buffer.len;
     while buffer.idx < count && buffer.successful {
-        let u = buffer.cur(0).codepoint;
+        let u = buffer.soa.codepoint_at(buffer.idx);
 
         if is_hangul_tone(u) {
             if start < end && end == buffer.out_len {
@@ -109,9 +109,8 @@ fn preprocess_text(_: &ShapePlan<'_>, buffer: &mut Buffer, font: &mut ShapeFont<
                 if !is_zero_width_char(font, u) {
                     buffer.merge_out_clusters(start, end.wrapping_add(1));
                     buffer
-                        .out_info_mut()
-                        .range_mut(start, end.wrapping_add(1))
-                        .rotate_right(1);
+                        .out_soa_mut()
+                        .rotate_right(start, end.wrapping_add(1), 1);
                 }
             } else if !buffer
                 .flags
@@ -136,13 +135,13 @@ fn preprocess_text(_: &ShapePlan<'_>, buffer: &mut Buffer, font: &mut ShapeFont<
 
         if is_l(u) && buffer.idx.wrapping_add(1) < count {
             let l = u;
-            let v = buffer.cur(1).codepoint;
+            let v = buffer.soa.codepoint_at(buffer.idx.wrapping_add(1));
             if is_v(v) {
                 // <L,V> or <L,V,T>.
                 let mut t = 0;
                 let mut tindex = 0;
                 if buffer.idx.wrapping_add(2) < count {
-                    t = buffer.cur(2).codepoint;
+                    t = buffer.soa.codepoint_at(buffer.idx.wrapping_add(2));
                     if is_t(t) {
                         tindex = t.wrapping_sub(T_BASE);
                     } else {
@@ -163,12 +162,15 @@ fn preprocess_text(_: &ShapePlan<'_>, buffer: &mut Buffer, font: &mut ShapeFont<
                     }
                 }
                 // Not composed: the jamo features, and past them.
-                buffer.cur_mut(0).shaper_aux = LJMO;
+                let idx = buffer.idx;
+                buffer.soa.set_shaper_aux_at(idx, LJMO);
                 buffer.next_glyph();
-                buffer.cur_mut(0).shaper_aux = VJMO;
+                let idx = buffer.idx;
+                buffer.soa.set_shaper_aux_at(idx, VJMO);
                 buffer.next_glyph();
                 if t != 0 {
-                    buffer.cur_mut(0).shaper_aux = TJMO;
+                    let idx = buffer.idx;
+                    buffer.soa.set_shaper_aux_at(idx, TJMO);
                     buffer.next_glyph();
                 }
                 end = start.wrapping_add(n);
@@ -186,11 +188,16 @@ fn preprocess_text(_: &ShapePlan<'_>, buffer: &mut Buffer, font: &mut ShapeFont<
             let tindex = nindex % T_COUNT;
 
             let next_is = |b: &Buffer, f: fn(u32) -> bool| {
-                b.idx.wrapping_add(1) < count && f(b.cur(1).codepoint)
+                b.idx.wrapping_add(1) < count && f(b.soa.codepoint_at(b.idx.wrapping_add(1)))
             };
             if tindex == 0 && next_is(buffer, is_combining_t) {
                 // <LV,T>: try to compose.
-                let new_s = s.wrapping_add(buffer.cur(1).codepoint.wrapping_sub(T_BASE));
+                let new_s = s.wrapping_add(
+                    buffer
+                        .soa
+                        .codepoint_at(buffer.idx.wrapping_add(1))
+                        .wrapping_sub(T_BASE),
+                );
                 if font.has_glyph(new_s) {
                     buffer.replace_glyphs(2, 1, &[new_s]);
                     end = start.wrapping_add(1);
@@ -223,8 +230,12 @@ fn preprocess_text(_: &ShapePlan<'_>, buffer: &mut Buffer, font: &mut ShapeFont<
                         break;
                     }
                     end = start.wrapping_add(s_len);
-                    let jamo = buffer.out_info_mut().range_mut(start, end);
-                    let mut it = jamo.iter_mut();
+                    let cold = buffer
+                        .out_soa_mut()
+                        .cold
+                        .get_mut(start..end)
+                        .unwrap_or_default();
+                    let mut it = cold.iter_mut();
                     for f in [LJMO, VJMO] {
                         if let Some(i) = it.next() {
                             i.shaper_aux = f;
@@ -257,15 +268,14 @@ fn setup_masks(plan: &ShapePlan<'_>, buffer: &mut Buffer, _: &ShapeFont<'_, '_, 
     let ShaperData::Hangul(hp) = &plan.data else {
         return;
     };
-    for info in buffer.infos_mut() {
-        info.mask |= hp
-            .mask_array
-            .get(usize::from(info.shaper_aux))
-            .copied()
-            .unwrap_or(0);
-        let u = info.codepoint;
+    for i in 0..buffer.len {
+        let aux = usize::from(buffer.soa.shaper_aux_at(i));
+        buffer
+            .soa
+            .or_mask_at(i, hp.mask_array.get(aux).copied().unwrap_or(0));
+        let u = buffer.soa.codepoint_at(i);
         if is_l(u) || is_v(u) || is_t(u) {
-            info.mask &= !hp.calt_mask;
+            buffer.soa.and_mask_at(i, !hp.calt_mask);
         }
     }
 }

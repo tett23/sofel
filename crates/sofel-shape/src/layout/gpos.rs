@@ -5,14 +5,16 @@
 //! 0.15.0 `src/ot/lookup/gpos.rs` and `src/ot/gpos/mod.rs`, MIT; see
 //! THIRD_PARTY_NOTICES.md.
 
-use sofel_font::read::GlyphId;
 use sofel_font::read::gpos::{
-    Anchor, AnchorMatrix, AnchorResult, MarkArray, PosSubtable, ValueRecord,
+    Anchor, AnchorMatrix, AnchorResult, MarkArray, PosSubtable, ValueFormat, ValueRecord,
 };
-use sofel_font::read::{ReadError, layout::lookup_flag};
+use sofel_font::read::{GlyphId, ReadError, be, device::Device, layout::lookup_flag};
+use sofel_font::var::{HbF32, StoreKind};
+use sofel_geom::float::i32_to_f32;
 
 use super::apply::{ApplyContext, Match, Which, apply_chain_context, apply_context};
 use crate::buffer::{Buffer, Pos, scratch};
+use crate::digest::Digest;
 use crate::direction::Direction;
 use crate::font::round_to_i32;
 
@@ -26,10 +28,103 @@ const IGNORE_MARKS: u32 = 0x0008;
 /// `LookupFlag::IgnoreFlags`.
 const IGNORE_FLAGS: u32 = 0x000E;
 
+#[inline]
+fn cached_variation_delta(
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+    outer: u16,
+    inner: u16,
+) -> f32 {
+    if !c.font.instance.location().hb_nonzero() {
+        return 0.0;
+    }
+    if let Some(lc) = c.buffer.lazy_cache.as_deref_mut() {
+        let gdef_key = c.plan.layout.gdef.raw_key();
+        let coords = c.font.instance.location().coords_normalized();
+        lc.sync_gdef_var(gdef_key, coords);
+        if let Some(cached) = lc.lookup_gdef_var(outer, inner) {
+            return cached;
+        }
+    }
+    let delta = match c.plan.layout.gdef.variation_store.as_ref() {
+        Some(store) => c
+            .font
+            .instance
+            .item_delta_with_store::<HbF32>(StoreKind::Gdef, store, outer, inner)
+            .unwrap_or(0.0),
+        None => 0.0,
+    };
+    if let Some(lc) = c.buffer.lazy_cache.as_deref_mut() {
+        lc.store_gdef_var(outer, inner, delta);
+    }
+    delta
+}
+
+#[inline]
+fn cached_x_device_delta(
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+    device: Option<&Device<'_>>,
+) -> i32 {
+    let Some(dev) = device else { return 0 };
+    if let Some((outer, inner)) = dev.variation_index() {
+        let delta = cached_variation_delta(c, outer, inner);
+        return c.font.scale.scale.em_scalef_x(delta);
+    }
+    c.font.x_device_delta(device)
+}
+
+#[inline]
+fn cached_y_device_delta(
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+    device: Option<&Device<'_>>,
+) -> i32 {
+    let Some(dev) = device else { return 0 };
+    if let Some((outer, inner)) = dev.variation_index() {
+        let delta = cached_variation_delta(c, outer, inner);
+        return c.font.scale.scale.em_scalef_y(delta);
+    }
+    c.font.y_device_delta(device)
+}
+
+#[inline]
+fn cached_x_device_fdelta(
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+    device: Option<&Device<'_>>,
+) -> f32 {
+    let Some(dev) = device else { return 0.0 };
+    if let Some((outer, inner)) = dev.variation_index() {
+        if !c.font.instance.location().hb_nonzero() {
+            return i32_to_f32(c.font.x_device_delta(device));
+        }
+        let delta = cached_variation_delta(c, outer, inner);
+        return delta
+            * (i32_to_f32(c.font.scale.scale.x_scale())
+                / f32::from(c.font.font.hb_units_per_em()));
+    }
+    c.font.x_device_fdelta(device)
+}
+
+#[inline]
+fn cached_y_device_fdelta(
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+    device: Option<&Device<'_>>,
+) -> f32 {
+    let Some(dev) = device else { return 0.0 };
+    if let Some((outer, inner)) = dev.variation_index() {
+        if !c.font.instance.location().hb_nonzero() {
+            return i32_to_f32(c.font.y_device_delta(device));
+        }
+        let delta = cached_variation_delta(c, outer, inner);
+        return delta
+            * (i32_to_f32(c.font.scale.scale.y_scale())
+                / f32::from(c.font.font.hb_units_per_em()));
+    }
+    c.font.y_device_fdelta(device)
+}
+
 /// `ValueFormat::apply_value`: adds the record's values to `pos` and
 /// says whether any was not zero.
 fn apply_value(
-    c: &ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
     v: &ValueRecord<'_>,
     pos: &mut Pos,
 ) -> bool {
@@ -67,27 +162,23 @@ fn apply_value(
     }
     if f & VF::X_PLACEMENT_DEVICE != 0 && use_x {
         ret |= v.x_placement_device.is_some();
-        pos.x_offset = pos
-            .x_offset
-            .saturating_add(font.x_device_delta(v.x_placement_device.as_ref()));
+        let d = cached_x_device_delta(c, v.x_placement_device.as_ref());
+        pos.x_offset = pos.x_offset.saturating_add(d);
     }
     if f & VF::Y_PLACEMENT_DEVICE != 0 && use_y {
         ret |= v.y_placement_device.is_some();
-        pos.y_offset = pos
-            .y_offset
-            .saturating_add(font.y_device_delta(v.y_placement_device.as_ref()));
+        let d = cached_y_device_delta(c, v.y_placement_device.as_ref());
+        pos.y_offset = pos.y_offset.saturating_add(d);
     }
     if f & VF::X_ADVANCE_DEVICE != 0 && horizontal && use_x {
         ret |= v.x_advance_device.is_some();
-        pos.x_advance = pos
-            .x_advance
-            .saturating_add(font.x_device_delta(v.x_advance_device.as_ref()));
+        let d = cached_x_device_delta(c, v.x_advance_device.as_ref());
+        pos.x_advance = pos.x_advance.saturating_add(d);
     }
     if f & VF::Y_ADVANCE_DEVICE != 0 && !horizontal && use_y {
         ret |= v.y_advance_device.is_some();
-        pos.y_advance = pos
-            .y_advance
-            .saturating_sub(font.y_device_delta(v.y_advance_device.as_ref()));
+        let d = cached_y_device_delta(c, v.y_advance_device.as_ref());
+        pos.y_advance = pos.y_advance.saturating_sub(d);
     }
     ret
 }
@@ -111,7 +202,7 @@ fn anchor(r: AnchorResult<'_>) -> Option<AnchorRef<'_>> {
 
 /// `Anchor::get_anchor`.
 fn get_anchor(
-    c: &ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
     a: Option<AnchorRef<'_>>,
 ) -> (f32, f32) {
     let font = c.font;
@@ -129,10 +220,10 @@ fn get_anchor(
             let mut fx = font.em_fscale_x(x);
             let mut fy = font.em_fscale_y(y);
             if font.scale.x_ppem != 0 || font.instance.location().hb_nonzero() {
-                fx += font.x_device_fdelta(x_device.as_ref());
+                fx += cached_x_device_fdelta(c, x_device.as_ref());
             }
             if font.scale.y_ppem != 0 || font.instance.location().hb_nonzero() {
-                fy += font.y_device_fdelta(y_device.as_ref());
+                fy += cached_y_device_fdelta(c, y_device.as_ref());
             }
             (fx, fy)
         }
@@ -140,14 +231,311 @@ fn get_anchor(
     }
 }
 
+#[inline(always)]
+fn next_pair_pos<const TRACK_UNSAFE: bool>(
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+    idx: usize,
+) -> Option<usize> {
+    let next = idx.wrapping_add(1);
+    if c.lookup_props == 0
+        && !c.per_syllable
+        && (c.buffer.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES) == 0
+        && next < c.buffer.len
+        && (c.buffer.soa.mask_at(next) & c.lookup_mask) != 0
+    {
+        return Some(next);
+    }
+    c.iter_reset_fast(Which::Input, idx);
+    match c.iter_next(Which::Input) {
+        Ok(()) => Some(c.iter_input.idx),
+        Err(unsafe_to) => {
+            if TRACK_UNSAFE {
+                c.buffer.unsafe_to_concat(idx, unsafe_to);
+            }
+            None
+        }
+    }
+}
+
+/// Fast path for cached `PairPos` subtables (`PairClasses` format 2 and `PairGlyphs` format 1)
+/// avoiding `gpos::parse`, `Coverage::new`, and `ClassDef::new` on every glyph (ADR 0256).
+#[inline]
+pub(crate) fn apply_lazy_pair_fast<const TRACK_UNSAFE: bool>(
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+    sub_slice: &[u8],
+    pair_index: Option<u32>,
+    pair_cov_map: Option<u32>,
+    digest_second: Digest,
+) -> Option<bool> {
+    if !c.direction.is_horizontal() {
+        return None;
+    }
+    let format = be::u16_at(sub_slice, 0)?;
+    const X_ADV_DEV: u16 = ValueFormat::X_ADVANCE | ValueFormat::X_ADVANCE_DEVICE;
+    if format == 2 {
+        let pi_idx = pair_index? as usize;
+        let has_all = c
+            .buffer
+            .lazy_cache
+            .as_deref()
+            .and_then(|lc| lc.pair_indexes.get(pi_idx))
+            .is_some_and(|p| p.has_all());
+        if !has_all {
+            return None;
+        }
+        let f1 = be::u16_at(sub_slice, 4)?;
+        let f2 = be::u16_at(sub_slice, 6)?;
+        if (f1 != ValueFormat::X_ADVANCE && f1 != X_ADV_DEV) || f2 != 0 {
+            return None;
+        }
+        let c1_count = u32::from(be::u16_at(sub_slice, 12)?);
+        let c2_count = u32::from(be::u16_at(sub_slice, 14)?);
+        let glyph = GlyphId(c.buffer.soa.codepoint_at(c.buffer.idx));
+        let covers = c
+            .buffer
+            .lazy_cache
+            .as_deref()
+            .and_then(|lc| lc.pair_indexes.get(pi_idx))
+            .is_some_and(|p| p.covers_indexed(glyph));
+        if !covers {
+            return Some(false);
+        }
+        let idx = c.buffer.idx;
+        let Some(pos) = next_pair_pos::<TRACK_UNSAFE>(c, idx) else {
+            return Some(false);
+        };
+        let second = GlyphId(c.buffer.soa.codepoint_at(pos));
+        if digest_second != Digest::full() && !digest_second.may_have(second.0) {
+            let k1 = c
+                .buffer
+                .lazy_cache
+                .as_deref()
+                .and_then(|lc| lc.pair_indexes.get(pi_idx))
+                .map_or(0, |p| p.class1_indexed(glyph));
+            if k1 >= c1_count {
+                if TRACK_UNSAFE {
+                    c.buffer.unsafe_to_concat(idx, pos.wrapping_add(1));
+                }
+                return Some(false);
+            }
+            if TRACK_UNSAFE {
+                c.buffer.unsafe_to_concat(idx, pos.wrapping_add(1));
+            }
+            c.buffer.idx = pos;
+            return Some(true);
+        }
+        let (k1, k2) = c
+            .buffer
+            .lazy_cache
+            .as_deref()
+            .and_then(|lc| lc.pair_indexes.get(pi_idx))
+            .map_or((0, 0), |p| {
+                (p.class1_indexed(glyph), p.class2_indexed(second))
+            });
+        if k1 >= c1_count || k2 >= c2_count {
+            if TRACK_UNSAFE {
+                c.buffer.unsafe_to_concat(idx, pos.wrapping_add(1));
+            }
+            return Some(false);
+        }
+        let val_idx = (k1 as usize)
+            .wrapping_mul(c2_count as usize)
+            .wrapping_add(k2 as usize);
+        if f1 == ValueFormat::X_ADVANCE {
+            let byte_off = 16usize.wrapping_add(val_idx.wrapping_mul(2));
+            let adv = sub_slice
+                .get(byte_off..byte_off.wrapping_add(2))
+                .and_then(|b| <[u8; 2]>::try_from(b).ok())
+                .map_or(0, i16::from_be_bytes);
+            apply_pair_x_advance_only::<TRACK_UNSAFE>(c, idx, pos, adv);
+        } else {
+            let byte_off = 16usize.wrapping_add(val_idx.wrapping_mul(4));
+            let (adv, dev_off) = sub_slice
+                .get(byte_off..byte_off.wrapping_add(4))
+                .and_then(|b| <[u8; 4]>::try_from(b).ok())
+                .map_or((0, 0), |[b0, b1, b2, b3]| {
+                    (i16::from_be_bytes([b0, b1]), u16::from_be_bytes([b2, b3]))
+                });
+            apply_pair_x_advance_dev::<TRACK_UNSAFE>(c, idx, pos, adv, dev_off, sub_slice);
+        }
+        return Some(true);
+    }
+    if format == 1 {
+        let map_idx = pair_cov_map? as usize;
+        let f1 = be::u16_at(sub_slice, 4)?;
+        let f2 = be::u16_at(sub_slice, 6)?;
+        if (f1 != ValueFormat::X_ADVANCE && f1 != X_ADV_DEV) || f2 != 0 {
+            return None;
+        }
+        let glyph = GlyphId(c.buffer.soa.codepoint_at(c.buffer.idx));
+        let cov_index = c
+            .buffer
+            .lazy_cache
+            .as_deref()
+            .and_then(|lc| lc.pair_cov_maps.get(map_idx))
+            .and_then(|m| m.get(glyph));
+        let Some(index) = cov_index else {
+            return Some(false);
+        };
+        let idx = c.buffer.idx;
+        let Some(pos) = next_pair_pos::<TRACK_UNSAFE>(c, idx) else {
+            return Some(false);
+        };
+        let second = GlyphId(c.buffer.soa.codepoint_at(pos));
+        if digest_second != Digest::full() && !digest_second.may_have(second.0) {
+            if TRACK_UNSAFE {
+                c.buffer.unsafe_to_concat(idx, pos.wrapping_add(1));
+            }
+            return Some(false);
+        }
+        let pair_set_count = usize::from(be::u16_at(sub_slice, 8)?);
+        let i = index as usize;
+        if i >= pair_set_count {
+            if TRACK_UNSAFE {
+                c.buffer.unsafe_to_concat(idx, pos.wrapping_add(1));
+            }
+            return Some(false);
+        }
+        let Some(set_off) = be::u16_at(sub_slice, 10usize.wrapping_add(i.wrapping_mul(2)))
+            .map(usize::from)
+            .filter(|&o| o != 0)
+        else {
+            if TRACK_UNSAFE {
+                c.buffer.unsafe_to_concat(idx, pos.wrapping_add(1));
+            }
+            return Some(false);
+        };
+        let Some(set_slice) = sub_slice.get(set_off..) else {
+            if TRACK_UNSAFE {
+                c.buffer.unsafe_to_concat(idx, pos.wrapping_add(1));
+            }
+            return Some(false);
+        };
+        let Some(count) = be::u16_at(set_slice, 0).map(usize::from) else {
+            if TRACK_UNSAFE {
+                c.buffer.unsafe_to_concat(idx, pos.wrapping_add(1));
+            }
+            return Some(false);
+        };
+        let Ok(target) = u16::try_from(second.0) else {
+            if TRACK_UNSAFE {
+                c.buffer.unsafe_to_concat(idx, pos.wrapping_add(1));
+            }
+            return Some(false);
+        };
+        let records = set_slice.get(2..).unwrap_or(&[]);
+        if f1 == ValueFormat::X_ADVANCE {
+            let chunks = records.as_chunks::<4>().0;
+            let len = chunks.len().min(count);
+            let Some(adv) = chunks
+                .get(..len)
+                .and_then(|s| {
+                    s.binary_search_by(|r| u16::from_be_bytes([r[0], r[1]]).cmp(&target))
+                        .ok()
+                        .and_then(|b| s.get(b))
+                })
+                .map(|r| i16::from_be_bytes([r[2], r[3]]))
+            else {
+                if TRACK_UNSAFE {
+                    c.buffer.unsafe_to_concat(idx, pos.wrapping_add(1));
+                }
+                return Some(false);
+            };
+            apply_pair_x_advance_only::<TRACK_UNSAFE>(c, idx, pos, adv);
+        } else {
+            let chunks = records.as_chunks::<6>().0;
+            let len = chunks.len().min(count);
+            let Some((adv, dev_off)) = chunks
+                .get(..len)
+                .and_then(|s| {
+                    s.binary_search_by(|r| u16::from_be_bytes([r[0], r[1]]).cmp(&target))
+                        .ok()
+                        .and_then(|b| s.get(b))
+                })
+                .map(|r| {
+                    (
+                        i16::from_be_bytes([r[2], r[3]]),
+                        u16::from_be_bytes([r[4], r[5]]),
+                    )
+                })
+            else {
+                if TRACK_UNSAFE {
+                    c.buffer.unsafe_to_concat(idx, pos.wrapping_add(1));
+                }
+                return Some(false);
+            };
+            apply_pair_x_advance_dev::<TRACK_UNSAFE>(c, idx, pos, adv, dev_off, set_slice);
+        }
+        return Some(true);
+    }
+    None
+}
+
+#[inline(always)]
+fn apply_pair_x_advance_dev<const TRACK_UNSAFE: bool>(
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+    idx: usize,
+    pos: usize,
+    adv: i16,
+    dev_off: u16,
+    base: &[u8],
+) {
+    let dev = if dev_off != 0 {
+        base.get(usize::from(dev_off)..)
+            .and_then(|s| Device::new(s).ok())
+    } else {
+        None
+    };
+    let use_x = c.font.scale.x_ppem != 0 || c.font.instance.location().hb_nonzero();
+    let mut delta = c.font.em_scale_x(adv);
+    let mut applied = adv != 0;
+    if use_x && let Some(ref d) = dev {
+        applied = true;
+        delta = delta.saturating_add(cached_x_device_delta(c, Some(d)));
+    }
+    if delta != 0
+        && let Some(p) = c.buffer.pos.v.get_mut(idx)
+    {
+        p.x_advance = p.x_advance.saturating_add(delta);
+    }
+    if applied {
+        c.buffer.unsafe_to_break(idx, pos.wrapping_add(1));
+    } else if TRACK_UNSAFE {
+        c.buffer.unsafe_to_concat(idx, pos.wrapping_add(1));
+    }
+    c.buffer.idx = pos;
+}
+
+#[inline(always)]
+fn apply_pair_x_advance_only<const TRACK_UNSAFE: bool>(
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+    idx: usize,
+    pos: usize,
+    adv: i16,
+) {
+    if adv != 0 {
+        let delta = c.font.em_scale_x(adv);
+        if let Some(p) = c.buffer.pos.v.get_mut(idx) {
+            p.x_advance = p.x_advance.saturating_add(delta);
+        }
+        c.buffer.unsafe_to_break(idx, pos.wrapping_add(1));
+    } else if TRACK_UNSAFE {
+        c.buffer.unsafe_to_concat(idx, pos.wrapping_add(1));
+    }
+    c.buffer.idx = pos;
+}
+
 /// Applies a subtable at the current glyph.
-pub(crate) fn apply<'p, 'a>(
+pub(crate) fn apply<'p, 'a, const TRACK_UNSAFE: bool>(
     c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
     s: &PosSubtable<'a>,
     index: Option<&super::pair_index::PairIndex>,
+    lazy_pair_idx: Option<u32>,
+    lazy_pair_cov_map: Option<u32>,
+    digest_second: Digest,
     context_id: Option<super::context_index::ContextSubtableId>,
 ) -> bool {
-    let glyph = GlyphId(c.buffer.cur(0).codepoint);
+    let glyph = GlyphId(c.buffer.soa.codepoint_at(c.buffer.idx));
     match s {
         PosSubtable::Single { coverage, value } => {
             if coverage.get(glyph).is_none() {
@@ -178,25 +566,53 @@ pub(crate) fn apply<'p, 'a>(
             format2,
             pair_sets,
         } => {
-            let Some(index) = coverage.get(glyph) else {
+            let cov_idx = if let Some(mi) = lazy_pair_cov_map
+                && let Some(m) = c
+                    .buffer
+                    .lazy_cache
+                    .as_deref()
+                    .and_then(|lc| lc.pair_cov_maps.get(mi as usize))
+            {
+                m.get(glyph)
+            } else {
+                coverage.get(glyph)
+            };
+            let Some(index) = cov_idx else {
                 return false;
             };
             let idx = c.buffer.idx;
-            c.iter_reset_fast(Which::Input, idx);
-            if let Err(unsafe_to) = c.iter_next(Which::Input) {
-                c.buffer.unsafe_to_concat(idx, unsafe_to);
+            let Some(pos) = next_pair_pos::<TRACK_UNSAFE>(c, idx) else {
+                return false;
+            };
+            let second = GlyphId(c.buffer.soa.codepoint_at(pos));
+            if digest_second != Digest::full() && !digest_second.may_have(second.0) {
+                if TRACK_UNSAFE {
+                    c.buffer.unsafe_to_concat(idx, pos.wrapping_add(1));
+                }
                 return false;
             }
-            let pos = c.iter_input.idx;
             let set = usize::try_from(index)
                 .ok()
                 .and_then(|i| pair_sets.get(i).ok().flatten());
-            let second = GlyphId(c.buffer.info[pos].codepoint);
+            if let Some(s) = set
+                && s.is_x_advance_only()
+            {
+                let Some(adv) = s.find_x_advance(second) else {
+                    if TRACK_UNSAFE {
+                        c.buffer.unsafe_to_concat(idx, pos.wrapping_add(1));
+                    }
+                    return false;
+                };
+                apply_pair_x_advance_only::<TRACK_UNSAFE>(c, idx, pos, adv);
+                return true;
+            }
             let Some((v1, v2)) = set.and_then(|s| s.find(second)) else {
-                c.buffer.unsafe_to_concat(idx, pos.wrapping_add(1));
+                if TRACK_UNSAFE {
+                    c.buffer.unsafe_to_concat(idx, pos.wrapping_add(1));
+                }
                 return false;
             };
-            apply_pair(c, &v1, &v2, format1.len(), format2.len(), pos);
+            apply_pair::<TRACK_UNSAFE>(c, &v1, &v2, format1.len(), format2.len(), pos);
             true
         }
         PosSubtable::PairClasses {
@@ -209,39 +625,94 @@ pub(crate) fn apply<'p, 'a>(
             class2_count,
             values,
         } => {
-            if !index.map_or_else(
-                || coverage.get(glyph).is_some(),
-                |p| p.covers(coverage, glyph),
-            ) {
+            let covers = if let Some(p) = index {
+                p.covers(coverage, glyph)
+            } else if let Some(pi) = lazy_pair_idx
+                && let Some(p) = c
+                    .buffer
+                    .lazy_cache
+                    .as_deref()
+                    .and_then(|lc| lc.pair_indexes.get(pi as usize))
+            {
+                p.covers(coverage, glyph)
+            } else {
+                coverage.get(glyph).is_some()
+            };
+            if !covers {
                 return false;
             }
             let idx = c.buffer.idx;
-            c.iter_reset_fast(Which::Input, idx);
-            if let Err(unsafe_to) = c.iter_next(Which::Input) {
-                c.buffer.unsafe_to_concat(idx, unsafe_to);
+            let Some(pos) = next_pair_pos::<TRACK_UNSAFE>(c, idx) else {
+                return false;
+            };
+            let second = GlyphId(c.buffer.soa.codepoint_at(pos));
+            if digest_second != Digest::full() && !digest_second.may_have(second.0) {
+                let k1 = if let Some(p) = index {
+                    p.classes(class_def1, class_def2, glyph, second).0
+                } else if let Some(pi) = lazy_pair_idx
+                    && let Some(p) = c
+                        .buffer
+                        .lazy_cache
+                        .as_deref()
+                        .and_then(|lc| lc.pair_indexes.get(pi as usize))
+                {
+                    p.classes(class_def1, class_def2, glyph, second).0
+                } else {
+                    class_def1.get(glyph)
+                };
+                if k1 >= u32::from(*class1_count) {
+                    if TRACK_UNSAFE {
+                        c.buffer.unsafe_to_concat(idx, pos.wrapping_add(1));
+                    }
+                    return false;
+                }
+                if TRACK_UNSAFE {
+                    c.buffer.unsafe_to_concat(idx, pos.wrapping_add(1));
+                }
+                c.buffer.idx = pos;
+                return true;
+            }
+            let (k1, k2) = if let Some(p) = index {
+                p.classes(class_def1, class_def2, glyph, second)
+            } else if let Some(pi) = lazy_pair_idx
+                && let Some(p) = c
+                    .buffer
+                    .lazy_cache
+                    .as_deref()
+                    .and_then(|lc| lc.pair_indexes.get(pi as usize))
+            {
+                p.classes(class_def1, class_def2, glyph, second)
+            } else {
+                (class_def1.get(glyph), class_def2.get(second))
+            };
+            if k1 >= u32::from(*class1_count) || k2 >= u32::from(*class2_count) {
+                if TRACK_UNSAFE {
+                    c.buffer.unsafe_to_concat(idx, pos.wrapping_add(1));
+                }
                 return false;
             }
-            let pos = c.iter_input.idx;
-            let second = GlyphId(c.buffer.info[pos].codepoint);
-            let (k1, k2) = index.map_or_else(
-                || (class_def1.get(glyph), class_def2.get(second)),
-                |p| p.classes(class_def1, class_def2, glyph, second),
-            );
-            if k1 >= u32::from(*class1_count) || k2 >= u32::from(*class2_count) {
-                c.buffer.unsafe_to_concat(idx, pos.wrapping_add(1));
-                return false;
+            if values.is_x_advance_only() {
+                let adv = u16::try_from(k1)
+                    .ok()
+                    .zip(u16::try_from(k2).ok())
+                    .and_then(|(a, b)| values.x_advance_only(a, b))
+                    .unwrap_or(0);
+                apply_pair_x_advance_only::<TRACK_UNSAFE>(c, idx, pos, adv);
+                return true;
             }
             let pair = u16::try_from(k1)
                 .ok()
                 .zip(u16::try_from(k2).ok())
                 .and_then(|(a, b)| values.get(a, b));
             match pair {
-                Some((v1, v2)) => apply_pair(c, &v1, &v2, format1.len(), format2.len(), pos),
+                Some((v1, v2)) => {
+                    apply_pair::<TRACK_UNSAFE>(c, &v1, &v2, format1.len(), format2.len(), pos);
+                }
                 None => {
                     // Values past the data read as zero.
                     let v1 = ValueRecord::read(&[], &[], *format1);
                     let v2 = ValueRecord::read(&[], &[], *format2);
-                    apply_pair(c, &v1, &v2, format1.len(), format2.len(), pos);
+                    apply_pair::<TRACK_UNSAFE>(c, &v1, &v2, format1.len(), format2.len(), pos);
                 }
             }
             true
@@ -264,15 +735,19 @@ pub(crate) fn apply<'p, 'a>(
             let i = match c.iter_prev(Which::Input) {
                 Ok(()) => c.iter_input.idx,
                 Err(unsafe_from) => {
-                    c.buffer
-                        .unsafe_to_concat_from_outbuffer(unsafe_from, idx.wrapping_add(1));
+                    if TRACK_UNSAFE {
+                        c.buffer
+                            .unsafe_to_concat_from_outbuffer(unsafe_from, idx.wrapping_add(1));
+                    }
                     return false;
                 }
             };
-            let prev_glyph = GlyphId(c.buffer.info[i].codepoint);
+            let prev_glyph = GlyphId(c.buffer.soa.codepoint_at(i));
             let Some(exit) = record(prev_glyph).and_then(|(_, exit)| anchor(exit)) else {
-                c.buffer
-                    .unsafe_to_concat_from_outbuffer(i, idx.wrapping_add(1));
+                if TRACK_UNSAFE {
+                    c.buffer
+                        .unsafe_to_concat_from_outbuffer(i, idx.wrapping_add(1));
+                }
                 return false;
             };
             apply_cursive(c, exit, entry, i);
@@ -289,24 +764,28 @@ pub(crate) fn apply<'p, 'a>(
                 return false;
             };
             let accept = |b: &Buffer, i: usize| {
-                let info = b.info[i];
-                !info.multiplied()
-                    || info.lig_comp() == 0
+                let soa = &b.soa;
+                let prev = i.wrapping_sub(1);
+                !soa.multiplied_at(i)
+                    || soa.lig_comp_at(i) == 0
                     || i == 0
-                    || b.info[i.wrapping_sub(1)].is_mark()
-                    || !b.info[i.wrapping_sub(1)].multiplied()
-                    || info.lig_id() != b.info[i.wrapping_sub(1)].lig_id()
-                    || info.lig_comp() != b.info[i.wrapping_sub(1)].lig_comp().wrapping_add(1)
+                    || soa.is_mark_at(prev)
+                    || !soa.multiplied_at(prev)
+                    || soa.lig_id_at(i) != soa.lig_id_at(prev)
+                    || soa.lig_comp_at(i) != soa.lig_comp_at(prev).wrapping_add(1)
             };
-            let Some(idx) = find_base(c, |b, i| {
-                accept(b, i) || base_coverage.get(GlyphId(b.info[i].codepoint)).is_some()
+            let Some(idx) = find_base::<TRACK_UNSAFE>(c, |b, i| {
+                accept(b, i) || base_coverage.get(GlyphId(b.soa.codepoint_at(i))).is_some()
             }) else {
                 return false;
             };
-            let Some(base_index) = base_coverage.get(GlyphId(c.buffer.info[idx].codepoint)) else {
-                let cur = c.buffer.idx;
-                c.buffer
-                    .unsafe_to_concat_from_outbuffer(idx, cur.wrapping_add(1));
+            let Some(base_index) = base_coverage.get(GlyphId(c.buffer.soa.codepoint_at(idx)))
+            else {
+                if TRACK_UNSAFE {
+                    let cur = c.buffer.idx;
+                    c.buffer
+                        .unsafe_to_concat_from_outbuffer(idx, cur.wrapping_add(1));
+                }
                 return false;
             };
             mark_array_apply(c, marks, mark_index, base_index, bases, *class_count, idx)
@@ -321,19 +800,23 @@ pub(crate) fn apply<'p, 'a>(
             let Some(mark_index) = mark_coverage.get(glyph) else {
                 return false;
             };
-            let Some(idx) = find_base(c, |b, i| {
-                let info = b.info[i];
-                !info.multiplied()
-                    || info.lig_comp() == 0
-                    || ligature_coverage.get(GlyphId(info.codepoint)).is_some()
+            let Some(idx) = find_base::<TRACK_UNSAFE>(c, |b, i| {
+                let soa = &b.soa;
+                !soa.multiplied_at(i)
+                    || soa.lig_comp_at(i) == 0
+                    || ligature_coverage
+                        .get(GlyphId(soa.codepoint_at(i)))
+                        .is_some()
             }) else {
                 return false;
             };
             let cur = c.buffer.idx;
-            let Some(lig_index) = ligature_coverage.get(GlyphId(c.buffer.info[idx].codepoint))
+            let Some(lig_index) = ligature_coverage.get(GlyphId(c.buffer.soa.codepoint_at(idx)))
             else {
-                c.buffer
-                    .unsafe_to_concat_from_outbuffer(idx, cur.wrapping_add(1));
+                if TRACK_UNSAFE {
+                    c.buffer
+                        .unsafe_to_concat_from_outbuffer(idx, cur.wrapping_add(1));
+                }
                 return false;
             };
             let attach = usize::try_from(lig_index)
@@ -342,13 +825,15 @@ pub(crate) fn apply<'p, 'a>(
                 .unwrap_or(AnchorMatrix::empty());
             let comp_count = attach.rows();
             if comp_count == 0 {
-                c.buffer
-                    .unsafe_to_concat_from_outbuffer(idx, cur.wrapping_add(1));
+                if TRACK_UNSAFE {
+                    c.buffer
+                        .unsafe_to_concat_from_outbuffer(idx, cur.wrapping_add(1));
+                }
                 return false;
             }
-            let lig_id = c.buffer.info[idx].lig_id();
-            let mark_id = c.buffer.cur(0).lig_id();
-            let mark_comp = usize::from(c.buffer.cur(0).lig_comp());
+            let lig_id = c.buffer.soa.lig_id_at(idx);
+            let mark_id = c.buffer.soa.lig_id_at(cur);
+            let mark_comp = usize::from(c.buffer.soa.lig_comp_at(cur));
             let comp_index = if lig_id != 0 && lig_id == mark_id && mark_comp > 0 {
                 comp_count.min(mark_comp).wrapping_sub(1)
             } else {
@@ -374,46 +859,57 @@ pub(crate) fn apply<'p, 'a>(
             let j = match c.iter_prev(Which::Input) {
                 Ok(()) => c.iter_input.idx,
                 Err(unsafe_from) => {
-                    c.buffer
-                        .unsafe_to_concat_from_outbuffer(unsafe_from, idx.wrapping_add(1));
+                    if TRACK_UNSAFE {
+                        c.buffer
+                            .unsafe_to_concat_from_outbuffer(unsafe_from, idx.wrapping_add(1));
+                    }
                     return false;
                 }
             };
-            let prev = c.buffer.info[j];
-            if !prev.is_mark() {
-                c.buffer
-                    .unsafe_to_concat_from_outbuffer(j, idx.wrapping_add(1));
+            if !c.buffer.soa.is_mark_at(j) {
+                if TRACK_UNSAFE {
+                    c.buffer
+                        .unsafe_to_concat_from_outbuffer(j, idx.wrapping_add(1));
+                }
                 return false;
             }
-            let cur = *c.buffer.cur(0);
-            let (id1, id2) = (cur.lig_id(), prev.lig_id());
-            let (comp1, comp2) = (cur.lig_comp(), prev.lig_comp());
+            let (id1, id2) = (c.buffer.soa.lig_id_at(idx), c.buffer.soa.lig_id_at(j));
+            let (comp1, comp2) = (c.buffer.soa.lig_comp_at(idx), c.buffer.soa.lig_comp_at(j));
             let good = if id1 == id2 {
                 id1 == 0 || comp1 == comp2
             } else {
                 (id1 > 0 && comp1 == 0) || (id2 > 0 && comp2 == 0)
             };
             if !good {
-                c.buffer
-                    .unsafe_to_concat_from_outbuffer(j, idx.wrapping_add(1));
+                if TRACK_UNSAFE {
+                    c.buffer
+                        .unsafe_to_concat_from_outbuffer(j, idx.wrapping_add(1));
+                }
                 return false;
             }
-            let Some(mark2_index) = mark2_coverage.get(GlyphId(prev.codepoint)) else {
-                c.buffer
-                    .unsafe_to_concat_from_outbuffer(j, idx.wrapping_add(1));
+            let prev_cp = c.buffer.soa.codepoint_at(j);
+            let Some(mark2_index) = mark2_coverage.get(GlyphId(prev_cp)) else {
+                if TRACK_UNSAFE {
+                    c.buffer
+                        .unsafe_to_concat_from_outbuffer(j, idx.wrapping_add(1));
+                }
                 return false;
             };
             mark_array_apply(c, marks, mark1_index, mark2_index, mark2s, *class_count, j)
         }
-        PosSubtable::Context(ctx) => apply_context(c, ctx, context_id),
-        PosSubtable::ChainContext(ctx) => apply_chain_context(c, ctx, context_id),
+        PosSubtable::Context(ctx) => {
+            apply_context::<TRACK_UNSAFE>(c, ctx, digest_second, context_id)
+        }
+        PosSubtable::ChainContext(ctx) => {
+            apply_chain_context::<TRACK_UNSAFE>(c, ctx, digest_second, context_id)
+        }
     }
 }
 
 /// The search for the base or ligature of `MarkBasePos` and
 /// `MarkLigPos`, which keeps the last base found for the lookup:
 /// `accept` says whether a matching glyph may be used.
-fn find_base(
+fn find_base<const TRACK_UNSAFE: bool>(
     c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
     accept: impl Fn(&Buffer, usize) -> bool,
 ) -> Option<usize> {
@@ -425,30 +921,32 @@ fn find_base(
     }
     let mut j = idx;
     while j > c.last_base_until {
-        let info = c.buffer.info[j.wrapping_sub(1)];
-        let mut m = c.match_at(Which::Input, &info);
-        if m == Match::Match && !accept(c.buffer, j.wrapping_sub(1)) {
+        let at = j.wrapping_sub(1);
+        let mut m = c.match_at(Which::Input, at);
+        if m == Match::Match && !accept(c.buffer, at) {
             m = Match::Skip;
         }
         if m == Match::Match {
-            c.last_base = Some(j.wrapping_sub(1));
+            c.last_base = Some(at);
             break;
         }
-        j = j.wrapping_sub(1);
+        j = at;
     }
     c.last_base_until = idx;
     match c.last_base {
         Some(b) => Some(b),
         None => {
-            c.buffer
-                .unsafe_to_concat_from_outbuffer(0, idx.wrapping_add(1));
+            if TRACK_UNSAFE {
+                c.buffer
+                    .unsafe_to_concat_from_outbuffer(0, idx.wrapping_add(1));
+            }
             None
         }
     }
 }
 
 /// `PairSet::apply` and the tail of `PairPosFormat2::apply`.
-fn apply_pair(
+fn apply_pair<const TRACK_UNSAFE: bool>(
     c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
     v1: &ValueRecord<'_>,
     v2: &ValueRecord<'_>,
@@ -465,7 +963,7 @@ fn apply_pair(
     c.buffer.pos[pos] = p2;
     if applied_first || applied_second {
         c.buffer.unsafe_to_break(idx, pos.wrapping_add(1));
-    } else {
+    } else if TRACK_UNSAFE {
         c.buffer.unsafe_to_concat(idx, pos.wrapping_add(1));
     }
     let mut pos = pos;

@@ -460,6 +460,27 @@ impl<'a> PairSet<'a> {
         let i = hb_bsearch(self.count, |i| self.second_glyph(i).map(|g| second.cmp(&g)))?;
         self.record(i).map(|(_, a, b)| (a, b))
     }
+    /// Fast path when `width == 2`, `format1 == X_ADVANCE`, and `format2 == 0`.
+    #[inline]
+    pub fn is_x_advance_only(&self) -> bool {
+        self.width == 2 && self.format1.0 == ValueFormat::X_ADVANCE && self.format2.0 == 0
+    }
+    /// Finds the `i16` X-advance for `second` when `is_x_advance_only()` is true.
+    #[inline]
+    pub fn find_x_advance(&self, second: GlyphId) -> Option<i16> {
+        let Ok(target) = u16::try_from(second.0) else {
+            return None;
+        };
+        let chunks = self.records.as_chunks::<4>().0;
+        let len = chunks.len().min(self.count);
+        let i = hb_bsearch(len, |i| {
+            let &[b0, b1, _, _] = chunks.get(i)?;
+            let g = u16::from_be_bytes([b0, b1]);
+            Some(target.cmp(&g))
+        })?;
+        let &[_, _, b2, b3] = chunks.get(i)?;
+        Some(i16::from_be_bytes([b2, b3]))
+    }
 }
 
 /// The matrix of value pairs of pair adjustment format 2 or 4.
@@ -491,6 +512,23 @@ impl<'a> PairClassValues<'a> {
             ValueRecord::read(v1, self.base, self.format1),
             ValueRecord::read(v2, self.base, self.format2),
         ))
+    }
+    /// Fast path when `format1 == X_ADVANCE` and `format2 == 0`.
+    #[inline]
+    pub fn is_x_advance_only(&self) -> bool {
+        self.format1.0 == ValueFormat::X_ADVANCE && self.format2.0 == 0
+    }
+    /// Reads the `i16` X-advance directly when `is_x_advance_only()` is true.
+    #[inline]
+    pub fn x_advance_only(&self, class1: u16, class2: u16) -> Option<i16> {
+        if class1 >= self.class1_count || class2 >= self.class2_count {
+            return None;
+        }
+        let index = usize::from(class1)
+            .checked_mul(usize::from(self.class2_count))?
+            .checked_add(usize::from(class2))?;
+        let off = index.checked_mul(2)?;
+        be::i16_at(self.values, off)
     }
 }
 
@@ -937,18 +975,21 @@ fn parse_with<const READ_CHILDREN: bool>(
     }
 }
 
+/// The effective lookup type and unwrapped subtable bytes for subtable `i`.
+pub fn unwrapped_subtable<'a>(lookup: &Lookup<'a>, i: usize) -> Result<(u16, &'a [u8]), ReadError> {
+    let data = lookup.subtable_data(i).ok_or(ReadError::OutOfBounds)?;
+    match lookup.lookup_type() {
+        EXTENSION => crate::gsub::extension_target(data, EXTENSION),
+        ty => Ok((ty, data)),
+    }
+}
+
 /// Subtable `i` of `lookup`, following an extension (type 9) to its type.
 ///
 /// Fails like [`crate::gsub::subtable`].
 pub fn subtable<'a>(lookup: &Lookup<'a>, i: usize) -> Result<PosSubtable<'a>, ReadError> {
-    let data = lookup.subtable_data(i).ok_or(ReadError::OutOfBounds)?;
-    match lookup.lookup_type() {
-        EXTENSION => {
-            let (ty, target) = crate::gsub::extension_target(data, EXTENSION)?;
-            parse(ty, target)
-        }
-        ty => parse(ty, data),
-    }
+    let (ty, data) = unwrapped_subtable(lookup, i)?;
+    parse(ty, data)
 }
 
 /// The lookup type after following extensions, from the first subtable.

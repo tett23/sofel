@@ -81,6 +81,9 @@ sofel_read::post::* Zero-copy Rust views and per-table validators; C reads the b
 sofel_read::sfnt::* Views of the table directory and container headers; C opens a font of a collection or dfont by index with sofel_font_create and reads tables with sofel_font_table.
 sofel_font::Font::shaping_table The C shaping entry points select these tables internally; sofel_font_table exposes the original input.
 sofel_font::Font::shaping_tables Evaluates GDEF, GSUB, and GPOS admission once into a Copy Rust handle for ShapePlan::new_with_tables; C builds plans through sofel_shape_plan_create (root ADR 0244).
+sofel_font::Font::with_shaping_tables Embeds pre-assessed ShapingTables inside a copied Rust Font to avoid re-running sanitize::assess across plans; C builds plans through sofel_shape_plan_create (ADR 0256).
+sofel_shape::ShapePlanBuilder::* Reuses pre-assessed ShapingTables and layout headers across multiple Rust ShapePlan constructions; C builds plans through sofel_shape_plan_create (ADR 0256).
+sofel_shape::ShapePlan::with_eager_lookups Opt-in eager preparation of reachable lookup accelerators for Rust callers; C plans shape lazily without exposing eager construction (ADR 0256).
 sofel_font::ShapingTables::* Borrowed Rust handle holding pre-assessed shaping table slices; C builds plans through sofel_shape_plan_create (root ADR 0244).
 sofel_font::inspect::FontInspection::new Opens a borrowed container for Rust callers and sofel info (root ADR 0134).
 sofel_font::inspect::FontInspection::face_count Counts faces in the Rust inspection container (root ADR 0134).

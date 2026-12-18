@@ -235,6 +235,15 @@ fn adr0242_i4_fallback_and_context_ruleset_reuse_scratch() {
             s_buf,
         );
         let mut s_buf = s_warm.into_unicode();
+        // Second warmup settles lazy buffer cache (ADR 0256 defers cache on 1st short shape).
+        s_buf.push_utf8(b"ab", 0, None);
+        let mut s_buf = shape(
+            small_font.default_instance(),
+            &Scale::unscaled(&small_font),
+            small_plan,
+            s_buf,
+        )
+        .into_unicode();
 
         let mut l_buf = UnicodeBuffer::new();
         l_buf.push_utf8(b"ab", 0, None);
@@ -245,6 +254,14 @@ fn adr0242_i4_fallback_and_context_ruleset_reuse_scratch() {
             l_buf,
         );
         let mut l_buf = l_warm.into_unicode();
+        l_buf.push_utf8(b"ab", 0, None);
+        let mut l_buf = shape(
+            large_font.default_instance(),
+            &Scale::unscaled(&large_font),
+            large_plan,
+            l_buf,
+        )
+        .into_unicode();
 
         let (_, s_calls, s_bytes, s_max) = measure(|| {
             for _ in 0..4 {

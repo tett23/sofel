@@ -1,7 +1,8 @@
 //! Applying lookups (ADR 0020, GSUBとGPOSの適用): the apply context, the
 //! skipping iterator, input, backtrack and lookahead matching,
 //! ligation, nested lookups and the sequence context subtables shared
-//! by `GSUB` and `GPOS`.
+//! by `GSUB` and `GPOS`, plus fast skipping, `ruleset_digest`,
+//! `PosClassMemo`, and `ChainRuleTrie` (ADR 0256).
 //!
 //! Ported from HarfBuzz 15.1.0 `src/hb-ot-layout-gsubgpos.hh` and
 //! `src/hb-ot-layout.cc` (`apply_forward`, `apply_backward`,
@@ -9,16 +10,28 @@
 //! `src/ot/apply.rs` and `src/ot/lookup/context.rs`, MIT; see
 //! THIRD_PARTY_NOTICES.md.
 
-use core::cell::Cell;
+use alloc::boxed::Box;
 
 use sofel_font::read::GlyphId;
+use sofel_font::read::gpos::{self as gpos_view, PosSubtable};
+use sofel_font::read::gsub::{self as gsub_view, SubstSubtable};
 use sofel_font::read::layout::{
-    ChainRule, ChainRuleSets, ChainedSequenceContext, ClassDef, CoverageArray, GlyphArray,
+    ChainRule, ChainRuleSets, ChainedSequenceContext, ClassDef, CoverageArray, GlyphArray, Lookup,
     LookupRecords, Rule, RuleSets, SequenceContext, lookup_flag,
 };
 
-use super::{GPOS, GSUB};
-use crate::buffer::{Buffer, Info, Mask, gprops};
+use super::chain_rules::{CompiledSetView, FlatChainRule};
+use super::context_index::ContextSubtableId;
+use super::pair_index::{CoverageMap, PairIndex};
+use super::{
+    GPOS, GSUB, compute_pos_digest_second, compute_subst_digest_second, pos_coverage,
+    subst_coverage,
+};
+use crate::buffer::{
+    Buffer, BufferFlags, LAZY_DIGEST_THRESHOLD, LazyLayoutCache, LazyLookupEntry,
+    LazySubtableCache, Mask, SoaColumns, gprops, scratch, uprops,
+};
+use crate::digest::Digest;
 use crate::direction::Direction;
 use crate::font::ShapeFont;
 use crate::plan::ShapePlan;
@@ -40,8 +53,8 @@ pub(crate) enum MatchFn<'m> {
     /// `match_glyph` against glyph ids.
     Glyph(GlyphArray<'m>),
     /// `match_class` against class values.
-    Class(GlyphArray<'m>, ClassDef<'m>),
-    ChainedClass(GlyphArray<'m>, ClassDef<'m>),
+    Class(GlyphArray<'m>, ClassDef<'m>, Option<u16>),
+    ChainedClass(GlyphArray<'m>, ClassDef<'m>, Option<u16>),
     /// `match_coverage` against the coverages from an index on.
     Coverage(CoverageArray<'m>, usize),
     /// Preindexed `CoverageArray` slots from [`super::context_index::ContextCoverages`].
@@ -49,30 +62,75 @@ pub(crate) enum MatchFn<'m> {
         index: &'m super::context_index::ContextCoverages<'m>,
         slots: &'m [u32],
     },
+    /// Buffer-cached `LazyLayoutCache` context coverage slots (ADR 0256).
+    LazyCoverage {
+        id: ContextSubtableId,
+        part: u8,
+        offset: usize,
+    },
 }
+
+pub(crate) const LAZY_PART_SEQUENCE: u8 = 0;
+pub(crate) const LAZY_PART_CHAIN_BT: u8 = 1;
+pub(crate) const LAZY_PART_CHAIN_IN: u8 = 2;
+pub(crate) const LAZY_PART_CHAIN_LA: u8 = 3;
+pub(crate) const LAZY_PART_REV_BT: u8 = 4;
+pub(crate) const LAZY_PART_REV_LA: u8 = 5;
 
 impl<'m> MatchFn<'m> {
     fn for_chain(self) -> Self {
         match self {
-            Self::Class(values, class) => Self::ChainedClass(values, class),
+            Self::Class(values, class, cd_idx) => Self::ChainedClass(values, class, cd_idx),
             _ => self,
         }
     }
 
-    /// Whether `info` matches the value at `pos`.
-    pub(super) fn matches(&self, info: &Info, pos: usize) -> bool {
+    /// Whether `codepoint` matches the value at `pos`.
+    #[inline(always)]
+    pub(super) fn matches_codepoint(
+        &self,
+        codepoint: u32,
+        pos: usize,
+        lazy_cache: Option<&LazyLayoutCache>,
+        gsub_bytes: Option<&[u8]>,
+        gpos_bytes: Option<&[u8]>,
+    ) -> bool {
         match self {
             MatchFn::Always => true,
-            MatchFn::Glyph(a) => a.get(pos) == Some(info.codepoint),
-            MatchFn::Class(a, c) | MatchFn::ChainedClass(a, c) => {
-                a.get(pos) == Some(c.get(GlyphId(info.codepoint)))
+            MatchFn::Glyph(a) => a.get(pos) == Some(codepoint),
+            MatchFn::Class(a, c, cd_idx) | MatchFn::ChainedClass(a, c, cd_idx) => {
+                let cls = if let (Some(idx), Some(lc)) = (*cd_idx, lazy_cache) {
+                    lc.class_def_get(idx, c, GlyphId(codepoint))
+                } else {
+                    c.get(GlyphId(codepoint))
+                };
+                a.get(pos) == Some(cls)
             }
             MatchFn::Coverage(a, start) => {
-                matches!(a.get(start.wrapping_add(pos)), Ok(Some(c)) if c.get(GlyphId(info.codepoint)).is_some())
+                matches!(a.get(start.wrapping_add(pos)), Ok(Some(c)) if c.get(GlyphId(codepoint)).is_some())
             }
             MatchFn::PreindexedCoverage { index, slots } => slots
                 .get(pos)
-                .is_some_and(|&slot| index.covers(slot, GlyphId(info.codepoint))),
+                .is_some_and(|&slot| index.covers(slot, GlyphId(codepoint))),
+            MatchFn::LazyCoverage { id, part, offset } => {
+                let Some(lc) = lazy_cache else {
+                    return false;
+                };
+                let slots = match *part {
+                    LAZY_PART_SEQUENCE => lc.context_sequence(*id),
+                    LAZY_PART_CHAIN_BT => lc.context_chained(*id).map(|t| t.0),
+                    LAZY_PART_CHAIN_IN => lc.context_chained(*id).map(|t| t.1),
+                    LAZY_PART_CHAIN_LA => lc.context_chained(*id).map(|t| t.2),
+                    LAZY_PART_REV_BT => lc.context_reverse_chain(*id).map(|t| t.0),
+                    LAZY_PART_REV_LA => lc.context_reverse_chain(*id).map(|t| t.1),
+                    _ => None,
+                };
+                slots
+                    .and_then(|s| s.get(offset.wrapping_add(pos)))
+                    .is_some_and(|&slot| {
+                        lc.context_covers(slot, GlyphId(codepoint), gsub_bytes, gpos_bytes)
+                    })
+            }
         }
     }
 }
@@ -99,6 +157,7 @@ pub(crate) enum Match {
 pub(crate) struct Iter<'m> {
     pub(crate) idx: usize,
     end: usize,
+    syllable_end: usize,
     pub(crate) lookup_props: u32,
     mask: Mask,
     ignore_zwnj: bool,
@@ -115,6 +174,7 @@ impl<'m> Iter<'m> {
         Iter {
             idx: 0,
             end: 0,
+            syllable_end: 0,
             lookup_props: 0,
             mask: u32::MAX,
             ignore_zwnj: false,
@@ -155,16 +215,20 @@ struct ClassCacheKey {
     glyph: u32,
 }
 
-#[derive(Debug)]
-pub(crate) struct ClassCache([Cell<Option<(ClassCacheKey, u32)>>; CLASS_CACHE_SLOTS]);
+#[derive(Clone, Debug)]
+pub(crate) struct ClassCache([Option<(ClassCacheKey, u32)>; CLASS_CACHE_SLOTS]);
 
 impl ClassCache {
     pub(crate) fn new() -> Self {
-        Self([const { Cell::new(None) }; CLASS_CACHE_SLOTS])
+        Self([None; CLASS_CACHE_SLOTS])
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.0.fill(None);
     }
 
     #[inline]
-    fn get(&self, class: ClassDef<'_>, glyph: GlyphId) -> u32 {
+    fn get(&mut self, class: ClassDef<'_>, glyph: GlyphId) -> u32 {
         if !matches!(class.format(), 2 | 4) {
             return class.get(glyph);
         }
@@ -177,17 +241,139 @@ impl ClassCache {
         let index = ((key.address >> 2)
             ^ usize::try_from(key.glyph).unwrap_or(0).wrapping_mul(0x9e37))
             & CLASS_CACHE_SLOTS.wrapping_sub(1);
-        let Some(slot) = self.0.get(index) else {
+        let Some(slot) = self.0.get_mut(index) else {
             return class.get(glyph);
         };
-        if let Some((previous, value)) = slot.get()
+        if let Some((previous, value)) = *slot
             && previous == key
         {
             return value;
         }
         let value = class.get(glyph);
-        slot.set(Some((key, value)));
+        *slot = Some((key, value));
         value
+    }
+}
+
+#[inline(always)]
+fn check_glyph_property_soa(
+    plan: &ShapePlan<'_>,
+    lazy_cache: Option<&mut LazyLayoutCache>,
+    cp: u32,
+    glyph_props: u16,
+    match_props: u32,
+) -> bool {
+    if u32::from(glyph_props) & match_props & IGNORE_FLAGS != 0 {
+        return false;
+    }
+    if glyph_props & gprops::MARK != 0 {
+        if match_props & u32::from(lookup_flag::USE_MARK_FILTERING_SET) != 0 {
+            let set = match_props >> 16;
+            return match lazy_cache {
+                Some(lc) if !plan.layout.gdef.has_eager_mark_index() => {
+                    lc.mark_set_covers(&plan.layout.gdef, set, cp)
+                }
+                _ => plan.layout.gdef.mark_set_covers(set, cp),
+            };
+        }
+        let mat = u32::from(lookup_flag::MARK_ATTACHMENT_TYPE_MASK);
+        if match_props & mat != 0 {
+            return match_props & mat == u32::from(glyph_props) & mat;
+        }
+    }
+    true
+}
+
+#[inline(always)]
+fn is_default_ignorable_soa(uprops_val: u16, glyph_props: u16) -> bool {
+    (uprops_val & uprops::IGNORABLE != 0) && (glyph_props & gprops::SUBSTITUTED == 0)
+}
+
+#[inline(always)]
+fn general_category_from_uprops(uprops_val: u16) -> GeneralCategory {
+    crate::unicode::category_from_u8(u8::try_from(uprops_val & uprops::GEN_CAT).unwrap_or(2))
+}
+
+#[inline(always)]
+fn may_skip_soa(
+    plan: &ShapePlan<'_>,
+    lazy_cache: Option<&mut LazyLayoutCache>,
+    has_default_ignorables: bool,
+    it: &Iter<'_>,
+    soa: &SoaColumns,
+    at: usize,
+) -> Skip {
+    let cp = soa.codepoints.get(at).copied().unwrap_or(0);
+    let gp = soa.glyph_props.get(at).copied().unwrap_or(0);
+    if !check_glyph_property_soa(plan, lazy_cache, cp, gp, it.lookup_props) {
+        return Skip::Yes;
+    }
+    if has_default_ignorables {
+        let up = soa.unicode_props.get(at).copied().unwrap_or(0);
+        if is_default_ignorable_soa(up, gp) {
+            let zwnj_ok = it.ignore_zwnj
+                || !((up & uprops::CF_ZWNJ != 0)
+                    && general_category_from_uprops(up) == GeneralCategory::Format);
+            let zwj_ok = it.ignore_zwj
+                || !((up & uprops::CF_ZWJ != 0)
+                    && general_category_from_uprops(up) == GeneralCategory::Format);
+            let hidden_ok = it.ignore_hidden || (up & uprops::HIDDEN == 0);
+            if zwnj_ok && zwj_ok && hidden_ok {
+                return Skip::Maybe;
+            }
+        }
+    }
+    Skip::No
+}
+
+#[inline(always)]
+fn iter_match_soa(
+    plan: &ShapePlan<'_>,
+    mut lazy_cache: Option<&mut LazyLayoutCache>,
+    has_default_ignorables: bool,
+    it: &Iter<'_>,
+    soa: &SoaColumns,
+    at: usize,
+) -> Match {
+    let skip = may_skip_soa(
+        plan,
+        lazy_cache.as_deref_mut(),
+        has_default_ignorables,
+        it,
+        soa,
+        at,
+    );
+    if skip == Skip::Yes {
+        return Match::Skip;
+    }
+    let mask = soa.masks.get(at).copied().unwrap_or(0);
+    let cp = soa.codepoints.get(at).copied().unwrap_or(0);
+    let m = if mask & it.mask == 0
+        || (it.per_syllable
+            && it.syllable != 0
+            && it.syllable != soa.syllables.get(at).copied().unwrap_or(0))
+    {
+        Some(false)
+    } else {
+        match it.matcher {
+            Some(MatchFn::ChainedClass(values, class, cd_idx)) => {
+                let cls = chained_class_lookup(lazy_cache, cd_idx, &class, cp);
+                Some(values.get(it.data_pos) == Some(cls))
+            }
+            Some(f) => Some(f.matches_codepoint(
+                cp,
+                it.data_pos,
+                lazy_cache.as_deref(),
+                plan.layout.gsub.raw_bytes,
+                plan.layout.gpos.raw_bytes,
+            )),
+            None => None,
+        }
+    };
+    match (m, skip) {
+        (Some(true), _) | (None, Skip::No) => Match::Match,
+        (_, Skip::No) => Match::NotMatch,
+        _ => Match::Skip,
     }
 }
 
@@ -197,7 +383,6 @@ pub(crate) struct ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
     pub(crate) plan: &'p ShapePlan<'a>,
     pub(crate) font: &'f ShapeFont<'f, 'g, 'l, 's>,
     pub(crate) buffer: &'b mut Buffer,
-    class_cache: Option<&'b ClassCache>,
     pub(crate) direction: Direction,
     pub(crate) lookup_mask: Mask,
     pub(crate) lookup_index: usize,
@@ -223,7 +408,6 @@ impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
         plan: &'p ShapePlan<'a>,
         font: &'f ShapeFont<'f, 'g, 'l, 's>,
         buffer: &'b mut Buffer,
-        class_cache: Option<&'b ClassCache>,
     ) -> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
         let direction = buffer.direction;
         let mut c = ApplyContext {
@@ -231,7 +415,6 @@ impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
             plan,
             font,
             buffer,
-            class_cache,
             direction,
             lookup_mask: 1,
             lookup_index: usize::MAX,
@@ -257,6 +440,7 @@ impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
         Iter {
             idx: 0,
             end: self.buffer.len,
+            syllable_end: self.buffer.len,
             lookup_props: self.lookup_props,
             mask: if context_match {
                 u32::MAX
@@ -292,6 +476,7 @@ impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
         self.init_iters();
     }
 
+    #[inline]
     pub(crate) fn iter(&mut self, which: Which) -> &mut Iter<'p> {
         match which {
             Which::Input => &mut self.iter_input,
@@ -301,7 +486,6 @@ impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
 
     /// `random_number`: HarfBuzz's `minstd_rand`.
     pub(crate) fn random_number(&mut self) -> u32 {
-        // `uint32_t * int` wraps at 32 bits before the remainder.
         let s = self
             .buffer
             .random_state
@@ -312,169 +496,271 @@ impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
         s
     }
 
-    /// `match_properties_mark`.
-    fn match_properties_mark(&self, info: &Info, glyph_props: u16, match_props: u32) -> bool {
-        if match_props & u32::from(lookup_flag::USE_MARK_FILTERING_SET) != 0 {
-            return self
-                .plan
-                .layout
-                .gdef
-                .mark_set_covers(match_props >> 16, info.codepoint);
-        }
-        let mat = u32::from(lookup_flag::MARK_ATTACHMENT_TYPE_MASK);
-        if match_props & mat != 0 {
-            return match_props & mat == u32::from(glyph_props) & mat;
-        }
-        true
-    }
-
     /// `check_glyph_property`.
-    pub(crate) fn check_glyph_property(&self, info: &Info, match_props: u32) -> bool {
-        let glyph_props = info.glyph_props;
-        if u32::from(glyph_props) & match_props & IGNORE_FLAGS != 0 {
-            return false;
-        }
-        if glyph_props & gprops::MARK != 0 {
-            return self.match_properties_mark(info, glyph_props, match_props);
-        }
-        true
-    }
-
-    /// `matcher_t::may_skip`.
-    pub(crate) fn may_skip(&self, it: &Iter<'_>, info: &Info) -> Skip {
-        if !self.check_glyph_property(info, it.lookup_props) {
-            return Skip::Yes;
-        }
-        if info.is_default_ignorable()
-            && (it.ignore_zwnj || !info.is_zwnj())
-            && (it.ignore_zwj || !info.is_zwj())
-            && (it.ignore_hidden || !info.is_hidden())
-        {
-            return Skip::Maybe;
-        }
-        Skip::No
-    }
-
-    /// `skipping_iterator_t::match`.
-    fn iter_match(&self, it: &Iter<'_>, info: &Info) -> Match {
-        let skip = self.may_skip(it, info);
-        if skip == Skip::Yes {
-            return Match::Skip;
-        }
-        // `may_match`.
-        let m = if info.mask & it.mask == 0
-            || (it.per_syllable && it.syllable != 0 && it.syllable != info.syllable)
-        {
-            Some(false)
-        } else {
-            it.matcher.map(|f| match f {
-                MatchFn::ChainedClass(values, class) => {
-                    values.get(it.data_pos)
-                        == Some(self.chain_class(class, GlyphId(info.codepoint)))
-                }
-                _ => f.matches(info, it.data_pos),
-            })
-        };
-        match (m, skip) {
-            (Some(true), _) | (None, Skip::No) => Match::Match,
-            (_, Skip::No) => Match::NotMatch,
-            _ => Match::Skip,
-        }
+    #[inline]
+    pub(crate) fn check_glyph_property(&mut self, at: usize, match_props: u32) -> bool {
+        let cp = self.buffer.soa.codepoints.get(at).copied().unwrap_or(0);
+        let gp = self.buffer.soa.glyph_props.get(at).copied().unwrap_or(0);
+        check_glyph_property_soa(
+            self.plan,
+            self.buffer.lazy_cache.as_deref_mut(),
+            cp,
+            gp,
+            match_props,
+        )
     }
 
     #[inline]
-    fn chain_class(&self, class: ClassDef<'_>, glyph: GlyphId) -> u32 {
-        self.class_cache
-            .map_or_else(|| class.get(glyph), |cache| cache.get(class, glyph))
+    pub(crate) fn chain_class(&mut self, class: ClassDef<'_>, glyph: GlyphId) -> u32 {
+        if let Some(lc) = self.buffer.lazy_cache.as_deref_mut() {
+            if let Some(idx) = lc.ensure_class_def(&class) {
+                return lc.class_def_get(idx, &class, glyph);
+            }
+            if self.buffer.len >= 16 && matches!(class.format(), 2 | 4) {
+                let cc = lc
+                    .class_cache
+                    .get_or_insert_with(|| Box::new(ClassCache::new()));
+                return cc.get(class, glyph);
+            }
+        }
+        class.get(glyph)
     }
 
-    /// The match of iterator `which` at `info` (`skippy_iter.match`).
-    pub(crate) fn match_at(&self, which: Which, info: &Info) -> Match {
+    #[inline(always)]
+    fn chain_class_with_idx(
+        &mut self,
+        idx_opt: Option<u16>,
+        class: ClassDef<'_>,
+        glyph: GlyphId,
+    ) -> u32 {
+        if let Some(idx) = idx_opt
+            && let Some(lc) = self.buffer.lazy_cache.as_deref()
+        {
+            return lc.class_def_get(idx, &class, glyph);
+        }
+        self.chain_class(class, glyph)
+    }
+
+    #[inline]
+    pub(crate) fn ensure_chain_class_cache(&mut self) {
+        if self.buffer.len >= 16
+            && let Some(lc) = self.buffer.lazy_cache.as_deref_mut()
+            && lc.class_cache.is_none()
+        {
+            lc.class_cache = Some(Box::new(ClassCache::new()));
+        }
+    }
+
+    /// The match of iterator `which` at `soa[at]` (`skippy_iter.match`).
+    #[inline]
+    pub(crate) fn match_at(&mut self, which: Which, at: usize) -> Match {
+        let has_di = self.buffer.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES != 0;
         let it = match which {
             Which::Input => &self.iter_input,
             Which::Context => &self.iter_context,
         };
-        self.iter_match(it, info)
+        iter_match_soa(
+            self.plan,
+            self.buffer.lazy_cache.as_deref_mut(),
+            has_di,
+            it,
+            &self.buffer.soa,
+            at,
+        )
     }
 
-    /// `may_skip` of iterator `which`.
-    pub(crate) fn may_skip_at(&self, which: Which, info: &Info) -> Skip {
+    /// `may_skip` of iterator `which` at `soa[at]`.
+    #[inline]
+    pub(crate) fn may_skip_at(&mut self, which: Which, at: usize) -> Skip {
+        let has_di = self.buffer.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES != 0;
         let it = match which {
             Which::Input => &self.iter_input,
             Which::Context => &self.iter_context,
         };
-        self.may_skip(it, info)
+        may_skip_soa(
+            self.plan,
+            self.buffer.lazy_cache.as_deref_mut(),
+            has_di,
+            it,
+            &self.buffer.soa,
+            at,
+        )
+    }
+
+    #[inline]
+    pub(crate) fn may_skip_out_at(&mut self, which: Which, at: usize) -> Skip {
+        let has_di = self.buffer.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES != 0;
+        let it = match which {
+            Which::Input => &self.iter_input,
+            Which::Context => &self.iter_context,
+        };
+        let out_soa = if self.buffer.have_separate_output {
+            &self.buffer.out_soa
+        } else {
+            &self.buffer.soa
+        };
+        may_skip_soa(
+            self.plan,
+            self.buffer.lazy_cache.as_deref_mut(),
+            has_di,
+            it,
+            out_soa,
+            at,
+        )
     }
 
     /// `reset`: for the forward iterator of `GSUB`.
+    #[inline]
     pub(crate) fn iter_reset(&mut self, which: Which, start: usize) {
         let len = self.buffer.len;
-        let syllable = self.buffer.cur(0).syllable;
+        let syllable = self
+            .buffer
+            .soa
+            .syllables
+            .get(self.buffer.idx)
+            .copied()
+            .unwrap_or(0);
+        let syl_end = if self.table == GSUB && self.per_syllable && syllable != 0 {
+            let mut k = start.wrapping_add(1);
+            let syls = self.buffer.soa.syllables.get(..len).unwrap_or_default();
+            while k < len && syls.get(k).copied() == Some(syllable) {
+                k = k.wrapping_add(1);
+            }
+            k
+        } else {
+            len
+        };
         let it = self.iter(which);
         it.idx = start;
         it.end = len;
+        it.syllable_end = syl_end;
         it.syllable = syllable;
     }
 
     /// `reset_back`.
+    #[inline]
     pub(crate) fn iter_reset_back(&mut self, which: Which, start: usize) {
-        let syllable = self.buffer.cur(0).syllable;
+        let syllable = self
+            .buffer
+            .soa
+            .syllables
+            .get(self.buffer.idx)
+            .copied()
+            .unwrap_or(0);
         let it = self.iter(which);
         it.idx = start;
         it.syllable = syllable;
     }
 
     /// `reset_fast`.
+    #[inline]
     pub(crate) fn iter_reset_fast(&mut self, which: Which, start: usize) {
         self.iter(which).idx = start;
     }
 
-    /// `next`: `Ok(())` when a glyph matched (its index is the iterator's
-    /// `idx`), else `Err(unsafe_to)`.
+    /// In-place `next`: `Ok(())` when a glyph matched (its index is the iterator's
+    /// `idx`), else `Err(unsafe_to)` (ADR 0256).
+    #[inline]
     pub(crate) fn iter_next(&mut self, which: Which) -> Result<(), usize> {
-        let mut it = *self.iter(which);
-        let mut result = Err(it.end);
-        while it.end > 0 && it.idx < it.end.wrapping_sub(1) {
-            it.idx = it.idx.wrapping_add(1);
-            match self.iter_match(&it, &self.buffer.info[it.idx]) {
-                Match::Match => {
-                    it.data_pos = it.data_pos.wrapping_add(1);
-                    result = Ok(());
-                    break;
-                }
-                Match::NotMatch => {
-                    result = Err(it.idx.wrapping_add(1));
-                    break;
-                }
-                Match::Skip => {}
-            }
+        let has_di = self.buffer.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES != 0;
+        let it = match which {
+            Which::Input => &mut self.iter_input,
+            Which::Context => &mut self.iter_context,
+        };
+        if it.lookup_props == 0 && !has_di {
+            return iter_next_fast_props0(
+                it,
+                &self.buffer.soa,
+                self.buffer.lazy_cache.as_deref_mut(),
+                self.plan.layout.gsub.raw_bytes,
+                self.plan.layout.gpos.raw_bytes,
+            );
         }
-        *self.iter(which) = it;
-        result
+        iter_next_slow(
+            it,
+            self.plan,
+            self.buffer.lazy_cache.as_deref_mut(),
+            has_di,
+            &self.buffer.soa,
+        )
     }
 
-    /// `prev`: `Ok(())` when a glyph of the output matched, else
-    /// `Err(unsafe_from)`.
+    /// In-place `prev`: `Ok(())` when a glyph of the output matched, else
+    /// `Err(unsafe_from)` (ADR 0256).
+    #[inline]
     pub(crate) fn iter_prev(&mut self, which: Which) -> Result<(), usize> {
-        let mut it = *self.iter(which);
-        let mut result = Err(0);
+        let has_di = self.buffer.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES != 0;
+        let it = match which {
+            Which::Input => &mut self.iter_input,
+            Which::Context => &mut self.iter_context,
+        };
+        let out_soa = if self.buffer.have_separate_output {
+            &self.buffer.out_soa
+        } else {
+            &self.buffer.soa
+        };
+        if it.lookup_props == 0 && !has_di {
+            if it.idx == 0 {
+                return Err(0);
+            }
+            let prev = it.idx.wrapping_sub(1);
+            it.idx = prev;
+            let mask = out_soa.masks.get(prev).copied().unwrap_or(0);
+            if mask & it.mask == 0 {
+                return Err(prev.max(1).wrapping_sub(1));
+            }
+            let syl = out_soa.syllables.get(prev).copied().unwrap_or(0);
+            if it.per_syllable && it.syllable != 0 && it.syllable != syl {
+                return Err(prev.max(1).wrapping_sub(1));
+            }
+            let cp = out_soa.codepoints.get(prev).copied().unwrap_or(0);
+            let matched = match it.matcher {
+                None => true,
+                Some(MatchFn::ChainedClass(values, class, cd_idx)) => {
+                    let cls = chained_class_lookup(
+                        self.buffer.lazy_cache.as_deref_mut(),
+                        cd_idx,
+                        &class,
+                        cp,
+                    );
+                    values.get(it.data_pos) == Some(cls)
+                }
+                Some(f) => f.matches_codepoint(
+                    cp,
+                    it.data_pos,
+                    self.buffer.lazy_cache.as_deref(),
+                    self.plan.layout.gsub.raw_bytes,
+                    self.plan.layout.gpos.raw_bytes,
+                ),
+            };
+            if matched {
+                it.data_pos = it.data_pos.wrapping_add(1);
+                return Ok(());
+            } else {
+                return Err(prev.max(1).wrapping_sub(1));
+            }
+        }
         while it.idx > 0 {
             it.idx = it.idx.wrapping_sub(1);
-            match self.iter_match(&it, &self.buffer.out_info()[it.idx]) {
+            match iter_match_soa(
+                self.plan,
+                self.buffer.lazy_cache.as_deref_mut(),
+                has_di,
+                it,
+                out_soa,
+                it.idx,
+            ) {
                 Match::Match => {
                     it.data_pos = it.data_pos.wrapping_add(1);
-                    result = Ok(());
-                    break;
+                    return Ok(());
                 }
                 Match::NotMatch => {
-                    result = Err(it.idx.max(1).wrapping_sub(1));
-                    break;
+                    return Err(it.idx.max(1).wrapping_sub(1));
                 }
                 Match::Skip => {}
             }
         }
-        *self.iter(which) = it;
-        result
+        Err(0)
     }
 
     /// `_set_glyph_class`.
@@ -482,12 +768,20 @@ impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
         self.buffer.digest.add(glyph);
         let has_classes = self.has_glyph_classes;
         let gdef_props = if has_classes {
-            self.plan.layout.gdef.glyph_props(glyph)
+            let gdef = &self.plan.layout.gdef;
+            if let Some(lc) = self.buffer.lazy_cache.as_deref_mut() {
+                lc.sync_gdef_key(gdef.raw_key(), gdef.mark_set_count());
+                lc.ensure_gdef_classes(gdef);
+                lc.gdef_glyph_props(gdef, glyph)
+            } else {
+                gdef.glyph_props(glyph)
+            }
         } else {
             0
         };
-        let cur = self.buffer.cur_mut(0);
-        let mut props = cur.glyph_props | gprops::SUBSTITUTED;
+        let at = self.buffer.idx;
+        let mut props =
+            self.buffer.soa.glyph_props.get(at).copied().unwrap_or(0) | gprops::SUBSTITUTED;
         if ligature {
             props |= gprops::LIGATED;
             props &= !gprops::MULTIPLIED;
@@ -495,12 +789,14 @@ impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
         if component {
             props |= gprops::MULTIPLIED;
         }
-        if has_classes {
-            cur.glyph_props = (props & gprops::PRESERVE) | gdef_props;
-        } else if class_guess != 0 {
-            cur.glyph_props = (props & gprops::PRESERVE) | class_guess;
-        } else {
-            cur.glyph_props = props;
+        if let Some(gp) = self.buffer.soa.glyph_props.get_mut(at) {
+            *gp = if has_classes {
+                (props & gprops::PRESERVE) | gdef_props
+            } else if class_guess != 0 {
+                (props & gprops::PRESERVE) | class_guess
+            } else {
+                props
+            };
         }
     }
 
@@ -512,7 +808,10 @@ impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
     /// `replace_glyph_inplace`.
     pub(crate) fn replace_glyph_inplace(&mut self, glyph: u32) {
         self.set_glyph_class(glyph, 0, false, false);
-        self.buffer.cur_mut(0).codepoint = glyph;
+        let at = self.buffer.idx;
+        if let Some(cp) = self.buffer.soa.codepoints.get_mut(at) {
+            *cp = glyph;
+        }
     }
     /// `replace_glyph_with_ligature`.
     pub(crate) fn replace_glyph_with_ligature(&mut self, glyph: u32, class_guess: u16) {
@@ -544,12 +843,7 @@ impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
 
     /// `dispatch_recurse_func<hb_ot_apply_context_t>`.
     fn recurse_func(&mut self, lookup_index: usize) -> bool {
-        let plan = self.plan;
-        let props = if self.table == GSUB {
-            plan.layout.gsub.lookup(lookup_index).map_or(0, |l| l.props)
-        } else {
-            plan.layout.gpos.lookup(lookup_index).map_or(0, |l| l.props)
-        };
+        let props = self.lookup_props_for(lookup_index);
         let saved_props = self.lookup_props;
         let saved_index = self.lookup_index;
         let saved_subtable = self.subtable_index;
@@ -561,6 +855,496 @@ impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
         self.set_lookup_props(saved_props);
         ret
     }
+
+    fn lookup_props_for(&mut self, lookup_index: usize) -> u32 {
+        let plan = self.plan;
+        if self.table == GSUB {
+            if let Some(accel) = plan.layout.gsub.lookup(lookup_index) {
+                return accel.props;
+            }
+            if self.buffer.lazy_cache.is_some()
+                && let Some(entry) = ensure_lazy_gsub_entry(
+                    plan,
+                    self.buffer.lazy_cache.as_deref_mut(),
+                    lookup_index,
+                )
+            {
+                return entry.props;
+            }
+            return plan
+                .layout
+                .gsub
+                .raw_lookup(lookup_index)
+                .filter(|l| l.extension_types_agree(gsub_view::EXTENSION))
+                .map_or(0, raw_lookup_props);
+        }
+        if let Some(accel) = plan.layout.gpos.lookup(lookup_index) {
+            return accel.props;
+        }
+        if self.buffer.lazy_cache.is_some()
+            && let Some(entry) =
+                ensure_lazy_gpos_entry(plan, self.buffer.lazy_cache.as_deref_mut(), lookup_index)
+        {
+            return entry.props;
+        }
+        plan.layout
+            .gpos
+            .raw_lookup(lookup_index)
+            .filter(|l| l.extension_types_agree(gpos_view::EXTENSION))
+            .map_or(0, raw_lookup_props)
+    }
+}
+
+#[inline(always)]
+fn chained_class_lookup(
+    lazy_cache: Option<&mut LazyLayoutCache>,
+    cd_idx: Option<u16>,
+    class: &ClassDef<'_>,
+    cp: u32,
+) -> u32 {
+    if let Some(lc) = lazy_cache {
+        if let Some(idx) = cd_idx {
+            return lc.class_def_get(idx, class, GlyphId(cp));
+        }
+        if let Some(cc) = lc.class_cache.as_deref_mut() {
+            return cc.get(*class, GlyphId(cp));
+        }
+    }
+    class.get(GlyphId(cp))
+}
+
+#[inline]
+fn iter_next_fast_props0(
+    it: &mut Iter<'_>,
+    soa: &SoaColumns,
+    lazy_cache: Option<&mut LazyLayoutCache>,
+    gsub_bytes: Option<&[u8]>,
+    gpos_bytes: Option<&[u8]>,
+) -> Result<(), usize> {
+    if it.end == 0 || it.idx >= it.end.wrapping_sub(1) {
+        return Err(it.end);
+    }
+    let next = it.idx.wrapping_add(1);
+    it.idx = next;
+    let mask = soa.masks.get(next).copied().unwrap_or(0);
+    if mask & it.mask == 0 {
+        return Err(next.wrapping_add(1));
+    }
+    if it.per_syllable && it.syllable != 0 && next >= it.syllable_end {
+        return Err(next.wrapping_add(1));
+    }
+    let cp = soa.codepoints.get(next).copied().unwrap_or(0);
+    let matched = match it.matcher {
+        None => true,
+        Some(MatchFn::ChainedClass(values, class, cd_idx)) => {
+            let cls = chained_class_lookup(lazy_cache, cd_idx, &class, cp);
+            values.get(it.data_pos) == Some(cls)
+        }
+        Some(f) => f.matches_codepoint(
+            cp,
+            it.data_pos,
+            lazy_cache.as_deref(),
+            gsub_bytes,
+            gpos_bytes,
+        ),
+    };
+    if matched {
+        it.data_pos = it.data_pos.wrapping_add(1);
+        Ok(())
+    } else {
+        Err(next.wrapping_add(1))
+    }
+}
+
+#[inline]
+fn iter_next_slow(
+    it: &mut Iter<'_>,
+    plan: &ShapePlan<'_>,
+    mut lazy_cache: Option<&mut LazyLayoutCache>,
+    has_default_ignorables: bool,
+    soa: &SoaColumns,
+) -> Result<(), usize> {
+    while it.end > 0 && it.idx < it.end.wrapping_sub(1) {
+        it.idx = it.idx.wrapping_add(1);
+        match iter_match_soa(
+            plan,
+            lazy_cache.as_deref_mut(),
+            has_default_ignorables,
+            it,
+            soa,
+            it.idx,
+        ) {
+            Match::Match => {
+                it.data_pos = it.data_pos.wrapping_add(1);
+                return Ok(());
+            }
+            Match::NotMatch => {
+                return Err(it.idx.wrapping_add(1));
+            }
+            Match::Skip => {}
+        }
+    }
+    Err(it.end)
+}
+
+#[inline]
+fn raw_lookup_props(lookup: Lookup<'_>) -> u32 {
+    let flag = u32::from(lookup.flag());
+    match lookup.mark_filtering_set() {
+        Some(set) => flag.wrapping_add(u32::from(set) << 16),
+        None => flag,
+    }
+}
+
+#[inline(always)]
+fn slice_off_len(base: Option<&[u8]>, slice: &[u8]) -> (u32, u32) {
+    base.and_then(|b| {
+        let off = slice.as_ptr().addr().checked_sub(b.as_ptr().addr())?;
+        if off.saturating_add(slice.len()) <= b.len() {
+            Some((u32::try_from(off).ok()?, u32::try_from(slice.len()).ok()?))
+        } else {
+            None
+        }
+    })
+    .unwrap_or((0, 0))
+}
+
+#[cold]
+#[inline(never)]
+fn build_lazy_gsub_entry<'a>(
+    raw_bytes: Option<&'a [u8]>,
+    list: Option<sofel_font::read::layout::LookupList<'a>>,
+    lc: &mut LazyLayoutCache,
+    index: usize,
+) {
+    let lookup = list
+        .and_then(|l| l.lookup(index).ok().flatten())
+        .filter(|l| l.extension_types_agree(gsub_view::EXTENSION));
+    let Some(lookup) = lookup else {
+        if let Some(slot) = lc.gsub.get_mut(index) {
+            *slot = Some(LazyLookupEntry {
+                props: 0,
+                reverse: false,
+                accel_built: true,
+                digest: Digest::default(),
+                digest_second: Digest::default(),
+                sub_start: 0,
+                sub_len: 0,
+            });
+        }
+        return;
+    };
+    let props = raw_lookup_props(lookup);
+    let reverse = lookup.effective_type(gsub_view::EXTENSION) == gsub_view::REVERSE_CHAIN_SINGLE;
+    let sub_start = u32::try_from(lc.subtables.len()).unwrap_or(0);
+    let mut digest = Digest::default();
+    let mut sub_count = 0u32;
+    for k in 0..lookup.num_subtables() {
+        let Ok((eff_type, sub_slice)) = gsub_view::unwrapped_subtable(&lookup, k) else {
+            continue;
+        };
+        let Ok(table) = gsub_view::parse(eff_type, sub_slice) else {
+            continue;
+        };
+        let (raw_off, raw_len) = slice_off_len(raw_bytes, sub_slice);
+        let mut d1 = Digest::default();
+        super::add_coverage(&mut d1, &subst_coverage(&table));
+        digest.union(&d1);
+        lc.subtables.push(LazySubtableCache {
+            digest: d1,
+            digest_second: Digest::full(),
+            raw_off,
+            raw_len,
+            effective_type: eff_type,
+            pair_index: None,
+            pair_cov_map: None,
+            context_id: None,
+            context_records_off: 0,
+            context_records_len: 0,
+        });
+        sub_count = sub_count.saturating_add(1);
+    }
+    if let Some(slot) = lc.gsub.get_mut(index) {
+        *slot = Some(LazyLookupEntry {
+            props,
+            reverse,
+            accel_built: false,
+            digest,
+            digest_second: Digest::full(),
+            sub_start,
+            sub_len: sub_count,
+        });
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn build_lazy_gpos_entry<'a>(plan: &ShapePlan<'a>, lc: &mut LazyLayoutCache, index: usize) {
+    let lookup = plan
+        .layout
+        .gpos
+        .raw_lookup(index)
+        .filter(|l| l.extension_types_agree(gpos_view::EXTENSION));
+    let Some(lookup) = lookup else {
+        if let Some(slot) = lc.gpos.get_mut(index) {
+            *slot = Some(LazyLookupEntry {
+                props: 0,
+                reverse: false,
+                accel_built: true,
+                digest: Digest::default(),
+                digest_second: Digest::default(),
+                sub_start: 0,
+                sub_len: 0,
+            });
+        }
+        return;
+    };
+    let props = raw_lookup_props(lookup);
+    let sub_start = u32::try_from(lc.subtables.len()).unwrap_or(0);
+    let mut digest = Digest::default();
+    let raw_bytes = plan.layout.gpos.raw_bytes;
+    let mut sub_count = 0u32;
+    for k in 0..lookup.num_subtables() {
+        let Ok((eff_type, sub_slice)) = gpos_view::unwrapped_subtable(&lookup, k) else {
+            continue;
+        };
+        let Ok(table) = gpos_view::parse(eff_type, sub_slice) else {
+            continue;
+        };
+        let (raw_off, raw_len) = slice_off_len(raw_bytes, sub_slice);
+        let mut d1 = Digest::default();
+        super::add_coverage(&mut d1, &pos_coverage(&table));
+        digest.union(&d1);
+        lc.subtables.push(LazySubtableCache {
+            digest: d1,
+            digest_second: Digest::full(),
+            raw_off,
+            raw_len,
+            effective_type: eff_type,
+            pair_index: None,
+            pair_cov_map: None,
+            context_id: None,
+            context_records_off: 0,
+            context_records_len: 0,
+        });
+        sub_count = sub_count.saturating_add(1);
+    }
+    if let Some(slot) = lc.gpos.get_mut(index) {
+        *slot = Some(LazyLookupEntry {
+            props,
+            reverse: false,
+            accel_built: false,
+            digest,
+            digest_second: Digest::full(),
+            sub_start,
+            sub_len: sub_count,
+        });
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn ensure_lazy_lookup_accel<'l, 'a>(
+    plan: &ShapePlan<'a>,
+    lc: &'l mut LazyLayoutCache,
+    table_kind: usize,
+    index: usize,
+) -> Option<&'l LazyLookupEntry> {
+    let (accel_built, start, len) = {
+        let entry = if table_kind == GSUB {
+            lc.gsub.get(index).and_then(Option::as_ref)?
+        } else {
+            lc.gpos.get(index).and_then(Option::as_ref)?
+        };
+        (
+            entry.accel_built,
+            entry.sub_start as usize,
+            entry.sub_len as usize,
+        )
+    };
+    if accel_built {
+        return if table_kind == GSUB {
+            lc.gsub.get(index).and_then(Option::as_ref)
+        } else {
+            lc.gpos.get(index).and_then(Option::as_ref)
+        };
+    }
+    let mut digest_second = Digest::default();
+    if table_kind == GSUB {
+        let raw_bytes = plan.layout.gsub.raw_bytes;
+        let lookup = plan.layout.gsub.raw_lookup(index);
+        for pos in 0..len {
+            let sub_idx = start.wrapping_add(pos);
+            let Some(meta) = lc.subtables.get(sub_idx).map(LazySubMeta::from_cache) else {
+                break;
+            };
+            let parsed = if let Some(slice) = meta.raw_slice(raw_bytes) {
+                gsub_view::parse(meta.effective_type, slice).ok()
+            } else {
+                lookup.as_ref().and_then(|l| nth_valid_gsub(l, pos))
+            };
+            let Some(table) = parsed else {
+                continue;
+            };
+            let d2 = compute_subst_digest_second(&table);
+            let (context_id, (recs_off, recs_len)) = match &table {
+                SubstSubtable::Context(SequenceContext::Coverages { coverages, lookups }) => (
+                    lc.add_sequence_context(0, raw_bytes, *coverages),
+                    slice_off_len(raw_bytes, lookups.data()),
+                ),
+                SubstSubtable::ChainContext(ChainedSequenceContext::Coverages {
+                    backtrack,
+                    input,
+                    lookahead,
+                    lookups,
+                }) => (
+                    lc.add_chained_context(0, raw_bytes, *backtrack, *input, *lookahead),
+                    slice_off_len(raw_bytes, lookups.data()),
+                ),
+                SubstSubtable::ReverseChainSingle {
+                    backtrack,
+                    lookahead,
+                    ..
+                } => (
+                    lc.add_reverse_chain_context(0, raw_bytes, *backtrack, *lookahead),
+                    (0, 0),
+                ),
+                _ => (None, (0, 0)),
+            };
+            digest_second.union(&d2);
+            if let Some(slot) = lc.subtables.get_mut(sub_idx) {
+                slot.digest_second = d2;
+                slot.context_id = context_id;
+                slot.context_records_off = recs_off;
+                slot.context_records_len = recs_len;
+            }
+        }
+        if let Some(Some(slot)) = lc.gsub.get_mut(index) {
+            slot.digest_second = digest_second;
+            slot.accel_built = true;
+        }
+        lc.gsub.get(index).and_then(Option::as_ref)
+    } else {
+        let raw_bytes = plan.layout.gpos.raw_bytes;
+        let lookup = plan.layout.gpos.raw_lookup(index);
+        for pos in 0..len {
+            let sub_idx = start.wrapping_add(pos);
+            let Some(meta) = lc.subtables.get(sub_idx).map(LazySubMeta::from_cache) else {
+                break;
+            };
+            let slice_opt = meta.raw_slice(raw_bytes);
+            let parsed = if let Some(slice) = slice_opt {
+                gpos_view::parse(meta.effective_type, slice).ok()
+            } else {
+                lookup.as_ref().and_then(|l| nth_valid_gpos(l, pos))
+            };
+            let Some(table) = parsed else {
+                continue;
+            };
+            let d2 = compute_pos_digest_second(&table);
+            let is_fmt2 = slice_opt.and_then(|s| s.get(0..2)).map_or_else(
+                || {
+                    lookup
+                        .as_ref()
+                        .is_some_and(|l| super::pair_index::is_pair_format2(l, pos))
+                },
+                |hdr| hdr == [0, 2],
+            );
+            let pair_index = if matches!(table, PosSubtable::PairClasses { .. }) && is_fmt2 {
+                if let Some(pi) = PairIndex::new_lazy(&table, &mut lc.pair_budget) {
+                    let idx = u32::try_from(lc.pair_indexes.len()).ok();
+                    if idx.is_some() {
+                        lc.pair_indexes.push(pi);
+                    }
+                    idx
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            let pair_cov_map = if let PosSubtable::PairGlyphs { coverage, .. } = &table {
+                if let Some(cm) = CoverageMap::new(coverage, &mut lc.pair_budget) {
+                    let idx = u32::try_from(lc.pair_cov_maps.len()).ok();
+                    if idx.is_some() {
+                        lc.pair_cov_maps.push(cm);
+                    }
+                    idx
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            let (context_id, (recs_off, recs_len)) = match &table {
+                PosSubtable::Context(SequenceContext::Coverages { coverages, lookups }) => (
+                    lc.add_sequence_context(1, raw_bytes, *coverages),
+                    slice_off_len(raw_bytes, lookups.data()),
+                ),
+                PosSubtable::ChainContext(ChainedSequenceContext::Coverages {
+                    backtrack,
+                    input,
+                    lookahead,
+                    lookups,
+                }) => (
+                    lc.add_chained_context(1, raw_bytes, *backtrack, *input, *lookahead),
+                    slice_off_len(raw_bytes, lookups.data()),
+                ),
+                _ => (None, (0, 0)),
+            };
+            digest_second.union(&d2);
+            if let Some(slot) = lc.subtables.get_mut(sub_idx) {
+                slot.digest_second = d2;
+                slot.pair_index = pair_index;
+                slot.pair_cov_map = pair_cov_map;
+                slot.context_id = context_id;
+                slot.context_records_off = recs_off;
+                slot.context_records_len = recs_len;
+            }
+        }
+        if let Some(Some(slot)) = lc.gpos.get_mut(index) {
+            slot.digest_second = digest_second;
+            slot.accel_built = true;
+        }
+        lc.gpos.get(index).and_then(Option::as_ref)
+    }
+}
+
+#[inline(always)]
+pub(super) fn ensure_lazy_gsub_entry_from_table<'l, 'a, I>(
+    gsub: &super::Table<'a, SubstSubtable<'a>, I>,
+    lc: &'l mut LazyLayoutCache,
+    index: usize,
+) -> Option<&'l LazyLookupEntry> {
+    if lc.gsub.get(index).is_some_and(Option::is_some) {
+        return lc.gsub.get(index).and_then(Option::as_ref);
+    }
+    build_lazy_gsub_entry(gsub.raw_bytes, gsub.list, lc, index);
+    lc.gsub.get(index).and_then(Option::as_ref)
+}
+
+#[inline(always)]
+fn ensure_lazy_gsub_entry<'l, 'a>(
+    plan: &ShapePlan<'a>,
+    lc: Option<&'l mut LazyLayoutCache>,
+    index: usize,
+) -> Option<&'l LazyLookupEntry> {
+    let lc = lc?;
+    ensure_lazy_gsub_entry_from_table(&plan.layout.gsub, lc, index)
+}
+
+#[inline(always)]
+fn ensure_lazy_gpos_entry<'l, 'a>(
+    plan: &ShapePlan<'a>,
+    lc: Option<&'l mut LazyLayoutCache>,
+    index: usize,
+) -> Option<&'l LazyLookupEntry> {
+    let lc = lc?;
+    if lc.gpos.get(index).is_some_and(Option::is_some) {
+        return lc.gpos.get(index).and_then(Option::as_ref);
+    }
+    build_lazy_gpos_entry(plan, lc, index);
+    lc.gpos.get(index).and_then(Option::as_ref)
 }
 
 /// Fixed-capacity stack buffer for matched input glyph indices
@@ -605,38 +1389,616 @@ impl MatchPositions {
 pub(crate) fn accel_apply(
     c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
     index: usize,
+    use_cache: bool,
+) -> bool {
+    let track_unsafe = c
+        .buffer
+        .flags
+        .contains(BufferFlags::PRODUCE_UNSAFE_TO_CONCAT);
+    if track_unsafe {
+        accel_apply_mode::<true>(c, index, use_cache)
+    } else {
+        accel_apply_mode::<false>(c, index, use_cache)
+    }
+}
+
+#[derive(Clone, Copy)]
+struct LazySubMeta {
+    digest_second: Digest,
+    raw_off: u32,
+    raw_len: u32,
+    effective_type: u16,
+    pair_index: Option<u32>,
+    pair_cov_map: Option<u32>,
+    context_id: Option<ContextSubtableId>,
+}
+
+impl LazySubMeta {
+    #[inline(always)]
+    fn from_cache(sc: &LazySubtableCache) -> Self {
+        Self {
+            digest_second: sc.digest_second,
+            raw_off: sc.raw_off,
+            raw_len: sc.raw_len,
+            effective_type: sc.effective_type,
+            pair_index: sc.pair_index,
+            pair_cov_map: sc.pair_cov_map,
+            context_id: sc.context_id,
+        }
+    }
+
+    #[inline(always)]
+    fn raw_slice<'a>(&self, raw_bytes: Option<&'a [u8]>) -> Option<&'a [u8]> {
+        if self.raw_len == 0 {
+            return None;
+        }
+        let off = self.raw_off as usize;
+        raw_bytes?.get(off..off.wrapping_add(self.raw_len as usize))
+    }
+}
+
+enum LazyParsedSub<'a> {
+    None,
+    Gsub(usize, gsub_view::SubstSubtable<'a>),
+    Gpos(usize, gpos_view::PosSubtable<'a>),
+}
+
+enum LazySubHit {
+    Chain {
+        pos: usize,
+        id: ContextSubtableId,
+        bt_len: usize,
+        in_len: usize,
+        la_len: usize,
+        records_off: u32,
+        records_len: u32,
+    },
+    Context {
+        pos: usize,
+        id: ContextSubtableId,
+        count: usize,
+        records_off: u32,
+        records_len: u32,
+    },
+    Other {
+        pos: usize,
+        meta: LazySubMeta,
+    },
+}
+
+#[inline(always)]
+fn lookup_records_slice<'a>(
+    raw_bytes: Option<&'a [u8]>,
+    off: u32,
+    len: u32,
+) -> Option<LookupRecords<'a>> {
+    if len == 0 {
+        return (off != 0).then_some(LookupRecords::from_bytes(&[]));
+    }
+    let off = off as usize;
+    raw_bytes?
+        .get(off..off.wrapping_add(len as usize))
+        .map(LookupRecords::from_bytes)
+}
+
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+fn next_lazy_sub_hit<const TRACK_UNSAFE: bool>(
+    lc: &LazyLayoutCache,
+    table_kind: usize,
+    gsub_bytes: Option<&[u8]>,
+    gpos_bytes: Option<&[u8]>,
+    buffer_digest: &Digest,
+    sub_start: usize,
+    sub_len: usize,
+    from_pos: usize,
+    cur_cp: u32,
+) -> Option<LazySubHit> {
+    let subs = lc
+        .subtables
+        .get(sub_start..sub_start.wrapping_add(sub_len))?;
+    let check_sub_digest = sub_len > 1;
+    let (chain_type, ctx_type) = if table_kind == GSUB {
+        (gsub_view::CHAIN_CONTEXT, gsub_view::CONTEXT)
+    } else {
+        (gpos_view::CHAIN_CONTEXT, gpos_view::CONTEXT)
+    };
+    for (rel, sc) in subs.get(from_pos..)?.iter().enumerate() {
+        let pos = from_pos.wrapping_add(rel);
+        if check_sub_digest && !sc.digest.may_have(cur_cp) {
+            continue;
+        }
+        if let Some(id) = sc.context_id {
+            if sc.effective_type == chain_type
+                && (sc.context_records_len != 0 || sc.context_records_off != 0)
+                && let Some((bt_slots, in_slots, la_slots)) = lc.context_chained(id)
+            {
+                let Some(&first) = in_slots.first() else {
+                    continue;
+                };
+                if !lc.context_covers(first, GlyphId(cur_cp), gsub_bytes, gpos_bytes) {
+                    continue;
+                }
+                let in_len = in_slots.len();
+                let la_len = la_slots.len();
+                if !TRACK_UNSAFE
+                    && sc.digest_second != Digest::full()
+                    && (in_len >= 2 || (in_len == 1 && la_len >= 1))
+                    && !sc.digest_second.may_intersect(buffer_digest)
+                {
+                    continue;
+                }
+                return Some(LazySubHit::Chain {
+                    pos,
+                    id,
+                    bt_len: bt_slots.len(),
+                    in_len,
+                    la_len,
+                    records_off: sc.context_records_off,
+                    records_len: sc.context_records_len,
+                });
+            }
+            if sc.effective_type == ctx_type
+                && (sc.context_records_len != 0 || sc.context_records_off != 0)
+                && let Some(slots) = lc.context_sequence(id)
+            {
+                let Some(&first) = slots.first() else {
+                    continue;
+                };
+                if !lc.context_covers(first, GlyphId(cur_cp), gsub_bytes, gpos_bytes) {
+                    continue;
+                }
+                let count = slots.len();
+                if !TRACK_UNSAFE
+                    && count >= 2
+                    && sc.digest_second != Digest::full()
+                    && !sc.digest_second.may_intersect(buffer_digest)
+                {
+                    continue;
+                }
+                return Some(LazySubHit::Context {
+                    pos,
+                    id,
+                    count,
+                    records_off: sc.context_records_off,
+                    records_len: sc.context_records_len,
+                });
+            }
+        }
+        return Some(LazySubHit::Other {
+            pos,
+            meta: LazySubMeta::from_cache(sc),
+        });
+    }
+    None
+}
+
+#[inline(always)]
+fn ensure_lazy_subs_for_apply<'a>(
+    plan: &ShapePlan<'a>,
+    lc: Option<&mut LazyLayoutCache>,
+    table_kind: usize,
+    index: usize,
+) -> Option<(usize, usize)> {
+    let lc = lc?;
+    let (accel_built, sub_start, sub_len) = if table_kind == GSUB {
+        let e = ensure_lazy_gsub_entry_from_table(&plan.layout.gsub, lc, index)?;
+        (e.accel_built, e.sub_start as usize, e.sub_len as usize)
+    } else {
+        let e = ensure_lazy_gpos_entry(plan, Some(lc), index)?;
+        (e.accel_built, e.sub_start as usize, e.sub_len as usize)
+    };
+    if accel_built {
+        return Some((sub_start, sub_len));
+    }
+    let e = ensure_lazy_lookup_accel(plan, lc, table_kind, index)?;
+    Some((e.sub_start as usize, e.sub_len as usize))
+}
+
+#[inline(always)]
+fn apply_eager_lookup_at<'p, 'a, const TRACK_UNSAFE: bool>(
+    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
+    index: usize,
+    cur_cp: u32,
+) -> Option<bool> {
+    if c.table == GSUB {
+        let accel = c.plan.layout.gsub.lookup(index)?;
+        if let [only] = accel.subtables.as_slice() {
+            c.subtable_index = Some(0);
+            return Some(super::gsub::apply::<TRACK_UNSAFE>(
+                c,
+                &only.table,
+                only.digest_second,
+                only.context,
+            ));
+        }
+        return Some(accel.subtables.iter().enumerate().any(|(i, s)| {
+            s.digest.may_have(cur_cp) && {
+                c.subtable_index = Some(i);
+                super::gsub::apply::<TRACK_UNSAFE>(c, &s.table, s.digest_second, s.context)
+            }
+        }));
+    }
+    let accel = c.plan.layout.gpos.lookup(index)?;
+    if let [only] = accel.subtables.as_slice() {
+        c.subtable_index = Some(0);
+        return Some(super::gpos::apply::<TRACK_UNSAFE>(
+            c,
+            &only.table,
+            only.index.as_deref(),
+            None,
+            None,
+            only.digest_second,
+            only.context,
+        ));
+    }
+    Some(accel.subtables.iter().enumerate().any(|(i, s)| {
+        s.digest.may_have(cur_cp) && {
+            c.subtable_index = Some(i);
+            super::gpos::apply::<TRACK_UNSAFE>(
+                c,
+                &s.table,
+                s.index.as_deref(),
+                None,
+                None,
+                s.digest_second,
+                s.context,
+            )
+        }
+    }))
+}
+
+#[inline(always)]
+fn apply_lazy_lookup_at<'p, 'a, const TRACK_UNSAFE: bool>(
+    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
+    index: usize,
+    sub_start: usize,
+    sub_len: usize,
+    cur_cp: u32,
+    mut parsed_cache: Option<&mut LazyParsedSub<'a>>,
+) -> bool {
+    let is_gsub = c.table == GSUB;
+    let gsub_bytes = c.plan.layout.gsub.raw_bytes;
+    let gpos_bytes = c.plan.layout.gpos.raw_bytes;
+    let raw_bytes = if is_gsub { gsub_bytes } else { gpos_bytes };
+    let mut raw_lookup_cache: Option<Lookup<'a>> = None;
+    let mut from_pos = 0usize;
+    while from_pos < sub_len {
+        let hit = {
+            let Some(lc) = c.buffer.lazy_cache.as_deref() else {
+                break;
+            };
+            next_lazy_sub_hit::<TRACK_UNSAFE>(
+                lc,
+                c.table,
+                gsub_bytes,
+                gpos_bytes,
+                &c.buffer.digest,
+                sub_start,
+                sub_len,
+                from_pos,
+                cur_cp,
+            )
+        };
+        let Some(hit) = hit else {
+            break;
+        };
+        match hit {
+            LazySubHit::Chain {
+                pos,
+                id,
+                bt_len,
+                in_len,
+                la_len,
+                records_off,
+                records_len,
+            } => {
+                from_pos = pos.wrapping_add(1);
+                c.subtable_index = Some(pos);
+                let Some(lookups) = lookup_records_slice(raw_bytes, records_off, records_len)
+                else {
+                    continue;
+                };
+                if chain_context_apply_lookup(
+                    c,
+                    (
+                        bt_len,
+                        MatchFn::LazyCoverage {
+                            id,
+                            part: LAZY_PART_CHAIN_BT,
+                            offset: 0,
+                        },
+                    ),
+                    (
+                        in_len,
+                        MatchFn::LazyCoverage {
+                            id,
+                            part: LAZY_PART_CHAIN_IN,
+                            offset: 1,
+                        },
+                    ),
+                    (
+                        la_len,
+                        MatchFn::LazyCoverage {
+                            id,
+                            part: LAZY_PART_CHAIN_LA,
+                            offset: 0,
+                        },
+                    ),
+                    lookups,
+                ) {
+                    return true;
+                }
+            }
+            LazySubHit::Context {
+                pos,
+                id,
+                count,
+                records_off,
+                records_len,
+            } => {
+                from_pos = pos.wrapping_add(1);
+                c.subtable_index = Some(pos);
+                let Some(lookups) = lookup_records_slice(raw_bytes, records_off, records_len)
+                else {
+                    continue;
+                };
+                if context_apply_lookup(
+                    c,
+                    count,
+                    MatchFn::LazyCoverage {
+                        id,
+                        part: LAZY_PART_SEQUENCE,
+                        offset: 1,
+                    },
+                    lookups,
+                ) {
+                    return true;
+                }
+            }
+            LazySubHit::Other { pos, meta } => {
+                from_pos = pos.wrapping_add(1);
+                c.subtable_index = Some(pos);
+                if !is_gsub
+                    && meta.effective_type == gpos_view::PAIR
+                    && let Some(slice) = meta.raw_slice(raw_bytes)
+                    && let Some(applied) = super::gpos::apply_lazy_pair_fast::<TRACK_UNSAFE>(
+                        c,
+                        slice,
+                        meta.pair_index,
+                        meta.pair_cov_map,
+                        meta.digest_second,
+                    )
+                {
+                    if applied {
+                        return true;
+                    }
+                    continue;
+                }
+                if is_gsub {
+                    if let Some(pc) = parsed_cache.as_deref_mut() {
+                        if !matches!(pc, LazyParsedSub::Gsub(p, _) if *p == pos) {
+                            let table_opt = if let Some(slice) = meta.raw_slice(raw_bytes) {
+                                gsub_view::parse(meta.effective_type, slice).ok()
+                            } else {
+                                if raw_lookup_cache.is_none() {
+                                    raw_lookup_cache =
+                                        c.plan.layout.gsub.raw_lookup(index).filter(|l| {
+                                            l.extension_types_agree(gsub_view::EXTENSION)
+                                        });
+                                }
+                                raw_lookup_cache
+                                    .as_ref()
+                                    .and_then(|l| nth_valid_gsub(l, pos))
+                            };
+                            let Some(table) = table_opt else {
+                                continue;
+                            };
+                            *pc = LazyParsedSub::Gsub(pos, table);
+                        }
+                        if let LazyParsedSub::Gsub(_, table) = pc
+                            && super::gsub::apply::<TRACK_UNSAFE>(
+                                c,
+                                table,
+                                meta.digest_second,
+                                meta.context_id,
+                            )
+                        {
+                            return true;
+                        }
+                    } else {
+                        let table_opt =
+                            if let Some(slice) = meta.raw_slice(raw_bytes) {
+                                gsub_view::parse(meta.effective_type, slice).ok()
+                            } else {
+                                if raw_lookup_cache.is_none() {
+                                    raw_lookup_cache =
+                                        c.plan.layout.gsub.raw_lookup(index).filter(|l| {
+                                            l.extension_types_agree(gsub_view::EXTENSION)
+                                        });
+                                }
+                                raw_lookup_cache
+                                    .as_ref()
+                                    .and_then(|l| nth_valid_gsub(l, pos))
+                            };
+                        if let Some(table) = table_opt
+                            && super::gsub::apply::<TRACK_UNSAFE>(
+                                c,
+                                &table,
+                                meta.digest_second,
+                                meta.context_id,
+                            )
+                        {
+                            return true;
+                        }
+                    }
+                } else if let Some(pc) = parsed_cache.as_deref_mut() {
+                    if !matches!(pc, LazyParsedSub::Gpos(p, _) if *p == pos) {
+                        let table_opt =
+                            if let Some(slice) = meta.raw_slice(raw_bytes) {
+                                gpos_view::parse(meta.effective_type, slice).ok()
+                            } else {
+                                if raw_lookup_cache.is_none() {
+                                    raw_lookup_cache =
+                                        c.plan.layout.gpos.raw_lookup(index).filter(|l| {
+                                            l.extension_types_agree(gpos_view::EXTENSION)
+                                        });
+                                }
+                                raw_lookup_cache
+                                    .as_ref()
+                                    .and_then(|l| nth_valid_gpos(l, pos))
+                            };
+                        let Some(table) = table_opt else {
+                            continue;
+                        };
+                        *pc = LazyParsedSub::Gpos(pos, table);
+                    }
+                    if let LazyParsedSub::Gpos(_, table) = pc
+                        && super::gpos::apply::<TRACK_UNSAFE>(
+                            c,
+                            table,
+                            None,
+                            meta.pair_index,
+                            meta.pair_cov_map,
+                            meta.digest_second,
+                            meta.context_id,
+                        )
+                    {
+                        return true;
+                    }
+                } else {
+                    let table_opt = if let Some(slice) = meta.raw_slice(raw_bytes) {
+                        gpos_view::parse(meta.effective_type, slice).ok()
+                    } else {
+                        if raw_lookup_cache.is_none() {
+                            raw_lookup_cache = c
+                                .plan
+                                .layout
+                                .gpos
+                                .raw_lookup(index)
+                                .filter(|l| l.extension_types_agree(gpos_view::EXTENSION));
+                        }
+                        raw_lookup_cache
+                            .as_ref()
+                            .and_then(|l| nth_valid_gpos(l, pos))
+                    };
+                    if let Some(table) = table_opt
+                        && super::gpos::apply::<TRACK_UNSAFE>(
+                            c,
+                            &table,
+                            None,
+                            meta.pair_index,
+                            meta.pair_cov_map,
+                            meta.digest_second,
+                            meta.context_id,
+                        )
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
+fn apply_raw_lookup_at<const TRACK_UNSAFE: bool>(
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+    index: usize,
+) -> bool {
+    if c.table == GSUB {
+        let Some(lookup) = c
+            .plan
+            .layout
+            .gsub
+            .raw_lookup(index)
+            .filter(|l| l.extension_types_agree(gsub_view::EXTENSION))
+        else {
+            return false;
+        };
+        let mut pos = 0usize;
+        for k in 0..lookup.num_subtables() {
+            let Ok(table) = gsub_view::subtable(&lookup, k) else {
+                continue;
+            };
+            c.subtable_index = Some(pos);
+            if super::gsub::apply::<TRACK_UNSAFE>(c, &table, Digest::full(), None) {
+                return true;
+            }
+            pos = pos.wrapping_add(1);
+        }
+        return false;
+    }
+    let Some(lookup) = c
+        .plan
+        .layout
+        .gpos
+        .raw_lookup(index)
+        .filter(|l| l.extension_types_agree(gpos_view::EXTENSION))
+    else {
+        return false;
+    };
+    let mut pos = 0usize;
+    for k in 0..lookup.num_subtables() {
+        let Ok(table) = gpos_view::subtable(&lookup, k) else {
+            continue;
+        };
+        c.subtable_index = Some(pos);
+        if super::gpos::apply::<TRACK_UNSAFE>(c, &table, None, None, None, Digest::full(), None) {
+            return true;
+        }
+        pos = pos.wrapping_add(1);
+    }
+    false
+}
+
+fn accel_apply_mode<const TRACK_UNSAFE: bool>(
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+    index: usize,
     _use_cache: bool,
 ) -> bool {
-    let plan = c.plan;
-    if c.table == GSUB {
-        let Some(accel) = plan.layout.gsub.lookup(index) else {
-            return false;
-        };
-        if let [only] = accel.subtables.as_slice() {
-            c.subtable_index = Some(0);
-            return super::gsub::apply(c, &only.table, only.context);
-        }
-        accel.subtables.iter().enumerate().any(|(i, s)| {
-            s.digest.may_have(c.buffer.cur(0).codepoint) && {
-                c.subtable_index = Some(i);
-                super::gsub::apply(c, &s.table, s.context)
-            }
-        })
-    } else {
-        let Some(accel) = plan.layout.gpos.lookup(index) else {
-            return false;
-        };
-        if let [only] = accel.subtables.as_slice() {
-            c.subtable_index = Some(0);
-            return super::gpos::apply(c, &only.table, only.index.as_deref(), only.context);
-        }
-        accel.subtables.iter().enumerate().any(|(i, s)| {
-            s.digest.may_have(c.buffer.cur(0).codepoint) && {
-                c.subtable_index = Some(i);
-                super::gpos::apply(c, &s.table, s.index.as_deref(), s.context)
-            }
-        })
+    let cur_cp = c
+        .buffer
+        .soa
+        .codepoints
+        .get(c.buffer.idx)
+        .copied()
+        .unwrap_or(0);
+    if let Some(applied) = apply_eager_lookup_at::<TRACK_UNSAFE>(c, index, cur_cp) {
+        return applied;
     }
+    if let Some((sub_start, sub_len)) =
+        ensure_lazy_subs_for_apply(c.plan, c.buffer.lazy_cache.as_deref_mut(), c.table, index)
+    {
+        return apply_lazy_lookup_at::<TRACK_UNSAFE>(c, index, sub_start, sub_len, cur_cp, None);
+    }
+    apply_raw_lookup_at::<TRACK_UNSAFE>(c, index)
+}
+
+pub(super) fn nth_valid_gsub<'a>(lookup: &Lookup<'a>, target: usize) -> Option<SubstSubtable<'a>> {
+    let mut pos = 0usize;
+    for k in 0..lookup.num_subtables() {
+        if let Ok(t) = gsub_view::subtable(lookup, k) {
+            if pos == target {
+                return Some(t);
+            }
+            pos = pos.wrapping_add(1);
+        }
+    }
+    None
+}
+
+fn nth_valid_gpos<'a>(lookup: &Lookup<'a>, target: usize) -> Option<PosSubtable<'a>> {
+    let mut pos = 0usize;
+    for k in 0..lookup.num_subtables() {
+        if let Ok(t) = gpos_view::subtable(lookup, k) {
+            if pos == target {
+                return Some(t);
+            }
+            pos = pos.wrapping_add(1);
+        }
+    }
+    None
 }
 
 /// `match_input`: matches the glyphs after the current one against
@@ -651,7 +2013,7 @@ pub(crate) fn match_input<'p>(
     let idx = c.buffer.idx;
     if count <= 1 {
         positions.set(0, idx);
-        let comps = u32::from(c.buffer.cur(0).lig_num_comps());
+        let comps = u32::from(c.buffer.soa.lig_num_comps_at(idx));
         return Ok((idx.wrapping_add(1), comps));
     }
     if count > MAX_CONTEXT_LENGTH {
@@ -660,9 +2022,8 @@ pub(crate) fn match_input<'p>(
     c.iter_reset(Which::Input, idx);
     c.iter_input.set_match(Some(matcher));
 
-    let first = *c.buffer.cur(0);
-    let first_lig_id = first.lig_id();
-    let first_lig_comp = first.lig_comp();
+    let first_lig_id = c.buffer.soa.lig_id_at(idx);
+    let first_lig_comp = c.buffer.soa.lig_comp_at(idx);
     #[derive(PartialEq)]
     enum LigBase {
         NotChecked,
@@ -675,24 +2036,22 @@ pub(crate) fn match_input<'p>(
         c.iter_next(Which::Input)?;
         let at = c.iter_input.idx;
         positions.set(i, at);
-        let this = c.buffer.info[at];
-        let this_lig_id = this.lig_id();
-        let this_lig_comp = this.lig_comp();
+        let this_lig_id = c.buffer.soa.lig_id_at(at);
+        let this_lig_comp = c.buffer.soa.lig_comp_at(at);
         if first_lig_id != 0 && first_lig_comp != 0 {
             if first_lig_id != this_lig_id || first_lig_comp != this_lig_comp {
                 if ligbase == LigBase::NotChecked {
                     let mut found = false;
                     let mut j = c.buffer.out_len;
-                    while j > 0 && c.buffer.out_info()[j.wrapping_sub(1)].lig_id() == first_lig_id {
-                        if c.buffer.out_info()[j.wrapping_sub(1)].lig_comp() == 0 {
+                    while j > 0 && c.buffer.out_soa().lig_id_at(j.wrapping_sub(1)) == first_lig_id {
+                        if c.buffer.out_soa().lig_comp_at(j.wrapping_sub(1)) == 0 {
                             j = j.wrapping_sub(1);
                             found = true;
                             break;
                         }
                         j = j.wrapping_sub(1);
                     }
-                    let out_j = c.buffer.out_info()[j];
-                    ligbase = if found && c.may_skip_at(Which::Input, &out_j) == Skip::Yes {
+                    ligbase = if found && c.may_skip_out_at(Which::Input, j) == Skip::Yes {
                         LigBase::MaySkip
                     } else {
                         LigBase::MayNotSkip
@@ -705,10 +2064,10 @@ pub(crate) fn match_input<'p>(
         } else if this_lig_id != 0 && this_lig_comp != 0 && this_lig_id != first_lig_id {
             return Err(c.buffer.idx);
         }
-        total = total.wrapping_add(u32::from(this.lig_num_comps_in_ligation()));
+        total = total.wrapping_add(u32::from(c.buffer.soa.lig_num_comps_in_ligation_at(at)));
     }
     let end = c.iter_input.idx.wrapping_add(1);
-    total = total.wrapping_add(u32::from(c.buffer.cur(0).lig_num_comps()));
+    total = total.wrapping_add(u32::from(c.buffer.soa.lig_num_comps_at(idx)));
     positions.set(0, idx);
     Ok((end, total))
 }
@@ -726,11 +2085,11 @@ pub(crate) fn ligate_input(
     c.buffer.merge_clusters(idx, match_end);
 
     let p0 = positions.get(0);
-    let mut is_base_ligature = c.buffer.info[p0].is_base_glyph();
-    let mut is_mark_ligature = c.buffer.info[p0].is_mark();
+    let mut is_base_ligature = c.buffer.soa.is_base_glyph_at(p0);
+    let mut is_mark_ligature = c.buffer.soa.is_mark_at(p0);
     for i in 1..count {
         let p = positions.get(i);
-        if !c.buffer.info[p].is_mark() {
+        if !c.buffer.soa.is_mark_at(p) {
             is_base_ligature = false;
             is_mark_ligature = false;
             break;
@@ -743,16 +2102,20 @@ pub(crate) fn ligate_input(
     } else {
         0
     };
-    let mut last_lig_id = c.buffer.cur(0).lig_id();
-    let mut last_num_components = c.buffer.cur(0).lig_num_comps();
+    let mut last_lig_id = c.buffer.soa.lig_id_at(idx);
+    let mut last_num_components = c.buffer.soa.lig_num_comps_at(idx);
     let mut components_so_far = last_num_components;
 
     if is_ligature {
         let total = u8::try_from(total_component_count & 0xFF).unwrap_or(0);
-        let cur = c.buffer.cur_mut(0);
-        cur.set_lig_props_for_ligature(lig_id, total);
-        if cur.general_category() == GeneralCategory::NonspacingMark {
-            cur.set_general_category(GeneralCategory::OtherLetter);
+        let cur_idx = c.buffer.idx;
+        c.buffer
+            .soa
+            .set_lig_props_for_ligature_at(cur_idx, lig_id, total);
+        if c.buffer.soa.general_category_at(cur_idx) == GeneralCategory::NonspacingMark {
+            c.buffer
+                .soa
+                .set_general_category_at(cur_idx, GeneralCategory::OtherLetter);
         }
     }
     c.replace_glyph_with_ligature(lig_glyph, klass);
@@ -761,19 +2124,23 @@ pub(crate) fn ligate_input(
         let target = positions.get(i);
         while c.buffer.idx < target && c.buffer.successful {
             if is_ligature {
-                let mut this_comp = c.buffer.cur(0).lig_comp();
+                let cur_idx = c.buffer.idx;
+                let mut this_comp = c.buffer.soa.lig_comp_at(cur_idx);
                 if this_comp == 0 {
                     this_comp = last_num_components;
                 }
                 let new_comp = components_so_far
                     .wrapping_sub(last_num_components)
                     .wrapping_add(this_comp.min(last_num_components));
-                c.buffer.cur_mut(0).set_lig_props_for_mark(lig_id, new_comp);
+                c.buffer
+                    .soa
+                    .set_lig_props_for_mark_at(cur_idx, lig_id, new_comp);
             }
             let _ = c.buffer.next_glyph();
         }
-        last_lig_id = c.buffer.cur(0).lig_id();
-        last_num_components = c.buffer.cur(0).lig_num_comps_in_ligation();
+        let cur_idx = c.buffer.idx;
+        last_lig_id = c.buffer.soa.lig_id_at(cur_idx);
+        last_num_components = c.buffer.soa.lig_num_comps_in_ligation_at(cur_idx);
         components_so_far = components_so_far.wrapping_add(last_num_components);
         // Skip the base glyph.
         c.buffer.idx = c.buffer.idx.wrapping_add(1);
@@ -782,18 +2149,17 @@ pub(crate) fn ligate_input(
     if !is_mark_ligature && last_lig_id != 0 {
         let mut i = c.buffer.idx;
         while i < c.buffer.len {
-            let info = c.buffer.info[i];
-            if last_lig_id != info.lig_id() {
+            if last_lig_id != c.buffer.soa.lig_id_at(i) {
                 break;
             }
-            let this_comp = info.lig_comp();
+            let this_comp = c.buffer.soa.lig_comp_at(i);
             if this_comp == 0 {
                 break;
             }
             let new_comp = components_so_far
                 .wrapping_sub(last_num_components)
                 .wrapping_add(this_comp.min(last_num_components));
-            c.buffer.info[i].set_lig_props_for_mark(lig_id, new_comp);
+            c.buffer.soa.set_lig_props_for_mark_at(i, lig_id, new_comp);
             i = i.wrapping_add(1);
         }
     }
@@ -835,6 +2201,20 @@ pub(crate) fn match_lookahead<'p>(
     Ok(c.iter_context.idx.wrapping_add(1))
 }
 
+#[derive(Clone, Copy)]
+enum LookupSource<'a> {
+    Slice(LookupRecords<'a>),
+    CompiledPlan(&'a [u32]),
+    CompiledLazy {
+        table: usize,
+        lookup: usize,
+        subtable: usize,
+        set: usize,
+        rule_idx: usize,
+        len: usize,
+    },
+}
+
 /// `apply_lookup`: applies the nested lookups of a matched rule.
 pub(crate) fn apply_lookup(
     c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
@@ -843,7 +2223,16 @@ pub(crate) fn apply_lookup(
     match_end: usize,
     positions: &mut MatchPositions,
 ) {
-    let mut count = count;
+    apply_lookup_from(c, count, LookupSource::Slice(records), match_end, positions);
+}
+
+fn apply_lookup_from(
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+    mut count: usize,
+    source: LookupSource<'_>,
+    match_end: usize,
+    positions: &mut MatchPositions,
+) {
     let to_i = |v: usize| i64::try_from(v).unwrap_or(i64::MAX);
     let to_u = |v: i64| usize::try_from(v).unwrap_or(0);
     let bl = c.buffer.backtrack_len();
@@ -856,11 +2245,57 @@ pub(crate) fn apply_lookup(
         positions.set(j, to_u(to_i(p).wrapping_add(delta0)));
     }
 
-    for record in records.iter() {
+    let record_count = match source {
+        LookupSource::Slice(r) => r.len(),
+        LookupSource::CompiledPlan(r) => r.len(),
+        LookupSource::CompiledLazy { len, .. } => len,
+    };
+
+    for rec_i in 0..record_count {
         if !c.buffer.successful {
             break;
         }
-        let idx = usize::from(record.sequence_index);
+        let (seq_index, lookup_index) = match source {
+            LookupSource::Slice(r) => {
+                let Some(rec) = r.iter().nth(rec_i) else {
+                    break;
+                };
+                (rec.sequence_index, rec.lookup_index)
+            }
+            LookupSource::CompiledPlan(r) => {
+                let Some(&w) = r.get(rec_i) else {
+                    break;
+                };
+                (
+                    u16::try_from(w >> 16).unwrap_or(0),
+                    u16::try_from(w & 0xFFFF).unwrap_or(0),
+                )
+            }
+            LookupSource::CompiledLazy {
+                table,
+                lookup,
+                subtable,
+                set,
+                rule_idx,
+                ..
+            } => {
+                let Some(pair) = c
+                    .buffer
+                    .lazy_cache
+                    .as_deref()
+                    .and_then(|lc| lc.chain_rules.get_compiled(table, lookup, subtable, set))
+                    .and_then(|v| {
+                        v.rules
+                            .get(rule_idx)
+                            .and_then(|r| v.rule_lookup_at(r, rec_i))
+                    })
+                else {
+                    break;
+                };
+                pair
+            }
+        };
+        let idx = usize::from(seq_index);
         if idx >= count {
             continue;
         }
@@ -878,7 +2313,7 @@ pub(crate) fn apply_lookup(
         if c.buffer.max_ops <= 0 {
             break;
         }
-        if !c.recurse(record.lookup_index) {
+        if !c.recurse(lookup_index) {
             continue;
         }
         let new_len = c
@@ -905,7 +2340,6 @@ pub(crate) fn apply_lookup(
             delta = delta.max(next.wrapping_sub(count_i));
             next = next.wrapping_sub(delta);
         }
-        // Shift!
         let from = to_u(next);
         let to = to_u(next.wrapping_add(delta));
         let n = to_u(count_i.wrapping_sub(next));
@@ -936,6 +2370,9 @@ pub(crate) enum RuleMatch<'a> {
         backtrack: ClassDef<'a>,
         input: ClassDef<'a>,
         lookahead: ClassDef<'a>,
+        bt_cd_idx: Option<u16>,
+        in_cd_idx: Option<u16>,
+        la_cd_idx: Option<u16>,
     },
 }
 
@@ -943,43 +2380,86 @@ impl<'a> RuleMatch<'a> {
     fn backtrack(&self, values: GlyphArray<'a>) -> MatchFn<'a> {
         match *self {
             RuleMatch::Glyphs => MatchFn::Glyph(values),
-            RuleMatch::Classes { backtrack, .. } => MatchFn::Class(values, backtrack),
+            RuleMatch::Classes {
+                backtrack,
+                bt_cd_idx,
+                ..
+            } => MatchFn::Class(values, backtrack, bt_cd_idx),
         }
     }
     pub(super) fn input(&self, values: GlyphArray<'a>) -> MatchFn<'a> {
         match *self {
             RuleMatch::Glyphs => MatchFn::Glyph(values),
-            RuleMatch::Classes { input, .. } => MatchFn::Class(values, input),
+            RuleMatch::Classes {
+                input, in_cd_idx, ..
+            } => MatchFn::Class(values, input, in_cd_idx),
         }
     }
     fn lookahead(&self, values: GlyphArray<'a>) -> MatchFn<'a> {
         match *self {
             RuleMatch::Glyphs => MatchFn::Glyph(values),
-            RuleMatch::Classes { lookahead, .. } => MatchFn::Class(values, lookahead),
+            RuleMatch::Classes {
+                lookahead,
+                la_cd_idx,
+                ..
+            } => MatchFn::Class(values, lookahead, la_cd_idx),
         }
     }
-    /// Whether `info` matches value `v` of the input (`match_glyph` or
-    /// `match_class`).
-    fn input_value(&self, info: &Info, v: u32) -> bool {
+    #[inline]
+    fn input_value(&self, cp: u32, v: u32) -> bool {
         match self {
-            RuleMatch::Glyphs => info.codepoint == v,
-            RuleMatch::Classes { input, .. } => input.get(GlyphId(info.codepoint)) == v,
+            RuleMatch::Glyphs => cp == v,
+            RuleMatch::Classes { input, .. } => input.get(GlyphId(cp)) == v,
         }
     }
+    #[inline]
+    fn chain_classes(
+        &self,
+        c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+        cp: u32,
+    ) -> (u32, u32) {
+        match *self {
+            RuleMatch::Glyphs => (cp, cp),
+            RuleMatch::Classes {
+                input,
+                lookahead,
+                in_cd_idx,
+                la_cd_idx,
+                ..
+            } => {
+                let in_cls = c.chain_class_with_idx(in_cd_idx, input, GlyphId(cp));
+                let la_cls = if la_cd_idx.is_some() && la_cd_idx == in_cd_idx {
+                    in_cls
+                } else {
+                    c.chain_class_with_idx(la_cd_idx, lookahead, GlyphId(cp))
+                };
+                (in_cls, la_cls)
+            }
+        }
+    }
+    #[inline]
     fn chain_value(
         &self,
-        c: &ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
-        info: &Info,
+        c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+        cp: u32,
         v: u32,
         is_input: bool,
     ) -> bool {
         match *self {
-            RuleMatch::Glyphs => info.codepoint == v,
+            RuleMatch::Glyphs => cp == v,
             RuleMatch::Classes {
-                input, lookahead, ..
+                input,
+                lookahead,
+                in_cd_idx,
+                la_cd_idx,
+                ..
             } => {
-                let class = if is_input { input } else { lookahead };
-                c.chain_class(class, GlyphId(info.codepoint)) == v
+                let (class, cd_idx) = if is_input {
+                    (input, in_cd_idx)
+                } else {
+                    (lookahead, la_cd_idx)
+                };
+                c.chain_class_with_idx(cd_idx, class, GlyphId(cp)) == v
             }
         }
     }
@@ -1026,22 +2506,21 @@ fn rule_apply<'a>(
 }
 
 /// The skippy iterator's first two glyphs for the rule set fast path:
-/// `None` to take the slow path, else `(first, unsafe_to1, second,
-/// unsafe_to2)`; `first` is `None` when no glyph follows.
+/// `None` to take the slow path, else `(first_cp, unsafe_to1, second_cp, unsafe_to2)`.
 fn fast_path_glyphs(
     c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
-) -> Option<(Option<Info>, usize, Option<Info>, usize)> {
+) -> Option<(Option<u32>, usize, Option<u32>, usize)> {
     let idx = c.buffer.idx;
     c.iter_reset(Which::Context, idx);
     c.iter_context.set_match(Some(MatchFn::Always));
     let first = match c.iter_next(Which::Context) {
         Ok(()) => {
             let at = c.iter_context.idx;
-            let info = c.buffer.info[at];
-            if c.may_skip_at(Which::Context, &info) != Skip::No {
+            if c.may_skip_at(Which::Context, at) != Skip::No {
                 return None;
             }
-            (Some(info), at.wrapping_add(1))
+            let cp = c.buffer.soa.codepoints.get(at).copied().unwrap_or(0);
+            (Some(cp), at.wrapping_add(1))
         }
         Err(unsafe_to) => (None, unsafe_to),
     };
@@ -1051,11 +2530,11 @@ fn fast_path_glyphs(
     let second = match c.iter_next(Which::Context) {
         Ok(()) => {
             let at = c.iter_context.idx;
-            let info = c.buffer.info[at];
-            if c.may_skip_at(Which::Context, &info) != Skip::No {
+            if c.may_skip_at(Which::Context, at) != Skip::No {
                 return None;
             }
-            (Some(info), at.wrapping_add(1))
+            let cp = c.buffer.soa.codepoints.get(at).copied().unwrap_or(0);
+            (Some(cp), at.wrapping_add(1))
         }
         Err(_) => (None, 0),
     };
@@ -1079,7 +2558,7 @@ fn rule_set_apply<'a>(
     let Some((first, unsafe_to1, second, unsafe_to2)) = fast_path_glyphs(c) else {
         return rules.any(|r| rule_apply(c, &r, m));
     };
-    let Some(first) = first else {
+    let Some(first_cp) = first else {
         let mut unsafe_to_concat = false;
         let mut ret = false;
         for r in rules {
@@ -1102,11 +2581,13 @@ fn rule_set_apply<'a>(
     let mut next = rules.next();
     while let Some(r) = next {
         let first_ok =
-            r.input.is_empty() || r.input.get(0).is_some_and(|v| m.input_value(&first, v));
+            r.input.is_empty() || r.input.get(0).is_some_and(|v| m.input_value(first_cp, v));
         if first_ok {
-            let second_ok = match &second {
+            let second_ok = match second {
                 None => true,
-                Some(s) => r.input.len() < 2 || r.input.get(1).is_some_and(|v| m.input_value(s, v)),
+                Some(s_cp) => {
+                    r.input.len() < 2 || r.input.get(1).is_some_and(|v| m.input_value(s_cp, v))
+                }
             };
             if second_ok {
                 if rule_apply(c, &r, m) {
@@ -1124,7 +2605,6 @@ fn rule_set_apply<'a>(
             if unsafe_to.is_none() {
                 unsafe_to = Some(unsafe_to1);
             }
-            // Skip ahead to the next possible first glyph match.
             let v0 = r.input.get(0);
             next = loop {
                 match rules.next() {
@@ -1142,12 +2622,20 @@ fn rule_set_apply<'a>(
 }
 
 /// `ContextFormat1`..`ContextFormat5` and the coverage formats 3 and 6.
-pub(crate) fn apply_context<'p, 'a>(
+pub(crate) fn apply_context<'p, 'a, const TRACK_UNSAFE: bool>(
     c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
     s: &SequenceContext<'a>,
-    context_id: Option<super::context_index::ContextSubtableId>,
+    digest_second: Digest,
+    context_id: Option<ContextSubtableId>,
 ) -> bool {
-    let glyph = GlyphId(c.buffer.cur(0).codepoint);
+    let glyph = GlyphId(
+        c.buffer
+            .soa
+            .codepoints
+            .get(c.buffer.idx)
+            .copied()
+            .unwrap_or(0),
+    );
     match s {
         SequenceContext::Glyphs {
             coverage,
@@ -1156,6 +2644,7 @@ pub(crate) fn apply_context<'p, 'a>(
             let Some(index) = coverage.get(glyph) else {
                 return false;
             };
+            let _ = digest_second;
             rule_set_apply(
                 c,
                 rule_sets,
@@ -1171,11 +2660,20 @@ pub(crate) fn apply_context<'p, 'a>(
             if coverage.get(glyph).is_none() {
                 return false;
             }
-            let class = class_def.get(glyph);
+            let _ = digest_second;
+            let cd_idx = c
+                .buffer
+                .lazy_cache
+                .as_deref_mut()
+                .and_then(|lc| lc.ensure_class_def(class_def));
+            let class = c.chain_class_with_idx(cd_idx, *class_def, glyph);
             let m = RuleMatch::Classes {
                 backtrack: *class_def,
                 input: *class_def,
                 lookahead: *class_def,
+                bt_cd_idx: cd_idx,
+                in_cd_idx: cd_idx,
+                la_cd_idx: cd_idx,
             };
             rule_set_apply(
                 c,
@@ -1200,6 +2698,28 @@ pub(crate) fn apply_context<'p, 'a>(
                         slots: slots.get(1..).unwrap_or(&[]),
                     },
                 )
+            } else if let (Some(id), Some(lc)) = (context_id, c.buffer.lazy_cache.as_deref())
+                && let Some(slots) = lc.context_sequence(id)
+            {
+                let Some(&first) = slots.first() else {
+                    return false;
+                };
+                if !lc.context_covers(
+                    first,
+                    glyph,
+                    c.plan.layout.gsub.raw_bytes,
+                    c.plan.layout.gpos.raw_bytes,
+                ) {
+                    return false;
+                }
+                (
+                    slots.len(),
+                    MatchFn::LazyCoverage {
+                        id,
+                        part: LAZY_PART_SEQUENCE,
+                        offset: 1,
+                    },
+                )
             } else {
                 let first = coverages.get(0).ok().flatten();
                 if first.and_then(|f| f.get(glyph)).is_none() {
@@ -1207,6 +2727,13 @@ pub(crate) fn apply_context<'p, 'a>(
                 }
                 (coverages.len(), MatchFn::Coverage(*coverages, 1))
             };
+            if !TRACK_UNSAFE
+                && count >= 2
+                && digest_second != Digest::full()
+                && !digest_second.may_intersect(&c.buffer.digest)
+            {
+                return false;
+            }
             context_apply_lookup(c, count, input, *lookups)
         }
     }
@@ -1272,30 +2799,1286 @@ fn chain_rule_apply<'a>(
     )
 }
 
-/// `ChainRuleSet::apply`, with HarfBuzz's fast path for more than four
-/// rules.
-fn chain_rule_set_apply<'a>(
+struct TrieSearchMemo<'a> {
+    m: RuleMatch<'a>,
+    bt_cd_idx: Option<u16>,
+    in_cd_idx: Option<u16>,
+    la_cd_idx: Option<u16>,
+    in_pos: [usize; MAX_CONTEXT_LENGTH],
+    in_pos_len: usize,
+    in_sym: [u16; MAX_CONTEXT_LENGTH],
+    in_sym_ready: u64,
+    ligbase_checked: bool,
+    ligbase_may_skip: bool,
+    first_lig_id: u8,
+    first_lig_comp: u8,
+    la_memo_pos: [usize; MAX_CONTEXT_LENGTH],
+    la_memo_sym: [u16; MAX_CONTEXT_LENGTH],
+    la_memo_len: usize,
+    bt_pos: [usize; MAX_CONTEXT_LENGTH],
+    bt_sym: [u16; MAX_CONTEXT_LENGTH],
+    bt_pos_len: usize,
+    bt_exhausted: bool,
+    matched_rule: u32,
+    matched_in_count: usize,
+    matched_end: usize,
+    matched_bt_start: usize,
+}
+
+impl<'a> TrieSearchMemo<'a> {
+    fn new(c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>, m: RuleMatch<'a>) -> Self {
+        let idx = c.buffer.idx;
+        let (bt_cd_idx, in_cd_idx, la_cd_idx) = match m {
+            RuleMatch::Glyphs => (None, None, None),
+            RuleMatch::Classes {
+                backtrack,
+                input,
+                lookahead,
+                bt_cd_idx,
+                in_cd_idx,
+                la_cd_idx,
+            } => {
+                if bt_cd_idx.is_some() || in_cd_idx.is_some() || la_cd_idx.is_some() {
+                    (bt_cd_idx, in_cd_idx, la_cd_idx)
+                } else {
+                    c.buffer
+                        .lazy_cache
+                        .as_deref_mut()
+                        .map_or((None, None, None), |lc| {
+                            (
+                                lc.ensure_class_def(&backtrack),
+                                lc.ensure_class_def(&input),
+                                lc.ensure_class_def(&lookahead),
+                            )
+                        })
+                }
+            }
+        };
+        let mut in_pos = [0usize; MAX_CONTEXT_LENGTH];
+        in_pos[0] = idx;
+        Self {
+            m,
+            bt_cd_idx,
+            in_cd_idx,
+            la_cd_idx,
+            in_pos,
+            in_pos_len: 1,
+            in_sym: [0; MAX_CONTEXT_LENGTH],
+            in_sym_ready: 0,
+            ligbase_checked: false,
+            ligbase_may_skip: false,
+            first_lig_id: c.buffer.soa.lig_id_at(idx),
+            first_lig_comp: c.buffer.soa.lig_comp_at(idx),
+            la_memo_pos: [0; MAX_CONTEXT_LENGTH],
+            la_memo_sym: [0; MAX_CONTEXT_LENGTH],
+            la_memo_len: 0,
+            bt_pos: [0; MAX_CONTEXT_LENGTH],
+            bt_sym: [0; MAX_CONTEXT_LENGTH],
+            bt_pos_len: 0,
+            bt_exhausted: false,
+            matched_rule: u32::MAX,
+            matched_in_count: 1,
+            matched_end: idx.wrapping_add(1),
+            matched_bt_start: c.buffer.backtrack_len(),
+        }
+    }
+
+    fn ensure_input_sym(
+        &mut self,
+        c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+        step: usize, // 0 => 2nd input glyph (in_pos[1])
+    ) -> Option<u16> {
+        let target_idx = step.wrapping_add(1);
+        if target_idx >= MAX_CONTEXT_LENGTH {
+            return None;
+        }
+        let bit = 1u64 << step;
+        if self.in_sym_ready & bit != 0 {
+            let pos = self.in_pos.get(target_idx).copied().unwrap_or(usize::MAX);
+            return (pos != usize::MAX).then(|| self.in_sym.get(step).copied().unwrap_or(0));
+        }
+        self.in_sym_ready |= bit;
+        let set_invalid = |memo: &mut Self| {
+            if let Some(slot) = memo.in_pos.get_mut(target_idx) {
+                *slot = usize::MAX;
+            }
+        };
+        if self.in_pos_len <= step {
+            set_invalid(self);
+            return None;
+        }
+        let prev = self.in_pos.get(step).copied().unwrap_or(usize::MAX);
+        if prev == usize::MAX {
+            set_invalid(self);
+            return None;
+        }
+        c.iter_reset(Which::Input, prev);
+        c.iter_input.set_match(Some(MatchFn::Always));
+        if c.iter_next(Which::Input).is_err() {
+            set_invalid(self);
+            return None;
+        }
+        let at = c.iter_input.idx;
+        let this_lig_id = c.buffer.soa.lig_id_at(at);
+        let this_lig_comp = c.buffer.soa.lig_comp_at(at);
+        if self.first_lig_id != 0 && self.first_lig_comp != 0 {
+            if self.first_lig_id != this_lig_id || self.first_lig_comp != this_lig_comp {
+                if !self.ligbase_checked {
+                    self.ligbase_checked = true;
+                    let mut found = false;
+                    let mut j = c.buffer.out_len;
+                    while j > 0
+                        && c.buffer.out_soa().lig_id_at(j.wrapping_sub(1)) == self.first_lig_id
+                    {
+                        if c.buffer.out_soa().lig_comp_at(j.wrapping_sub(1)) == 0 {
+                            j = j.wrapping_sub(1);
+                            found = true;
+                            break;
+                        }
+                        j = j.wrapping_sub(1);
+                    }
+                    self.ligbase_may_skip =
+                        found && c.may_skip_out_at(Which::Input, j) == Skip::Yes;
+                }
+                if !self.ligbase_may_skip {
+                    set_invalid(self);
+                    return None;
+                }
+            }
+        } else if this_lig_id != 0 && this_lig_comp != 0 && this_lig_id != self.first_lig_id {
+            set_invalid(self);
+            return None;
+        }
+        if let Some(slot) = self.in_pos.get_mut(target_idx) {
+            *slot = at;
+        }
+        if self.in_pos_len <= target_idx {
+            self.in_pos_len = target_idx.wrapping_add(1);
+        }
+        let cp = c.buffer.soa.codepoints.get(at).copied().unwrap_or(0);
+        let val = match self.m {
+            RuleMatch::Glyphs => cp,
+            RuleMatch::Classes { input, .. } => {
+                c.chain_class_with_idx(self.in_cd_idx, input, GlyphId(cp))
+            }
+        };
+        let Ok(sym) = u16::try_from(val) else {
+            set_invalid(self);
+            return None;
+        };
+        if let Some(slot) = self.in_sym.get_mut(step) {
+            *slot = sym;
+        }
+        Some(sym)
+    }
+
+    fn next_lookahead_sym(
+        &mut self,
+        c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+        after_pos: usize,
+    ) -> Option<(u16, usize)> {
+        c.iter_reset(Which::Context, after_pos);
+        c.iter_context.set_match(Some(MatchFn::Always));
+        if c.iter_next(Which::Context).is_err() {
+            return None;
+        }
+        let at = c.iter_context.idx;
+        let cp = c.buffer.soa.codepoints.get(at).copied().unwrap_or(0);
+        let val = match self.m {
+            RuleMatch::Glyphs => cp,
+            RuleMatch::Classes { lookahead, .. } => {
+                if let Some(pos) = self
+                    .la_memo_pos
+                    .get(..self.la_memo_len)
+                    .and_then(|s| s.iter().position(|&p| p == at))
+                {
+                    u32::from(self.la_memo_sym.get(pos).copied().unwrap_or(0))
+                } else {
+                    let cls = c.chain_class_with_idx(self.la_cd_idx, lookahead, GlyphId(cp));
+                    if self.la_memo_len < MAX_CONTEXT_LENGTH
+                        && let Ok(cls16) = u16::try_from(cls)
+                    {
+                        if let Some(slot) = self.la_memo_pos.get_mut(self.la_memo_len) {
+                            *slot = at;
+                        }
+                        if let Some(slot) = self.la_memo_sym.get_mut(self.la_memo_len) {
+                            *slot = cls16;
+                        }
+                        self.la_memo_len = self.la_memo_len.wrapping_add(1);
+                    }
+                    cls
+                }
+            }
+        };
+        u16::try_from(val).ok().map(|sym| (sym, at))
+    }
+
+    fn check_backtrack(
+        &mut self,
+        c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+        expected: &[u16],
+    ) -> Option<usize> {
+        let count = expected.len();
+        if count == 0 {
+            return Some(c.buffer.backtrack_len());
+        }
+        if count > MAX_CONTEXT_LENGTH {
+            return None;
+        }
+        while self.bt_pos_len < count && !self.bt_exhausted {
+            let start = if self.bt_pos_len == 0 {
+                c.buffer.backtrack_len()
+            } else {
+                self.bt_pos
+                    .get(self.bt_pos_len.wrapping_sub(1))
+                    .copied()
+                    .unwrap_or(0)
+            };
+            c.iter_reset_back(Which::Context, start);
+            c.iter_context.set_match(Some(MatchFn::Always));
+            if c.iter_prev(Which::Context).is_err() {
+                self.bt_exhausted = true;
+                return None;
+            }
+            let at = c.iter_context.idx;
+            let cp = {
+                let out_soa = if c.buffer.have_separate_output {
+                    &c.buffer.out_soa
+                } else {
+                    &c.buffer.soa
+                };
+                out_soa.codepoints.get(at).copied().unwrap_or(0)
+            };
+            let val = match self.m {
+                RuleMatch::Glyphs => cp,
+                RuleMatch::Classes { backtrack, .. } => {
+                    c.chain_class_with_idx(self.bt_cd_idx, backtrack, GlyphId(cp))
+                }
+            };
+            let sym = u16::try_from(val).unwrap_or(u16::MAX);
+            if let Some(slot) = self.bt_pos.get_mut(self.bt_pos_len) {
+                *slot = at;
+            }
+            if let Some(slot) = self.bt_sym.get_mut(self.bt_pos_len) {
+                *slot = sym;
+            }
+            self.bt_pos_len = self.bt_pos_len.wrapping_add(1);
+        }
+        if self.bt_pos_len < count {
+            return None;
+        }
+        for (i, &want) in expected.iter().enumerate() {
+            if self.bt_sym.get(i).copied() != Some(want) {
+                return None;
+            }
+        }
+        self.bt_pos.get(count.wrapping_sub(1)).copied()
+    }
+}
+
+fn trie_search_with_plan<'a>(
     c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+    view: CompiledSetView<'_>,
+    memo: &mut TrieSearchMemo<'a>,
+    node_idx: u32,
+    in_step: usize,
+    la_step: usize,
+    la_cursor: usize,
+) -> bool {
+    let Some(node) = view.node(node_idx) else {
+        return false;
+    };
+    let terms = view.node_terminals(node);
+    let edge_words = view.node_edge_words(node);
+    let edges = edge_words.as_chunks::<3>().0;
+    let has_in = la_step == 0 && edges.iter().any(|e| (e[0] >> 16) == 0);
+    let has_la = edges.iter().any(|e| (e[0] >> 16) != 0);
+
+    let mut in_edge = if has_in {
+        memo.ensure_input_sym(c, in_step)
+            .and_then(|sym| CompiledSetView::find_trie_edge(edge_words, false, sym))
+    } else {
+        None
+    };
+    let (mut la_edge, next_la_pos) = if has_la {
+        let after = if la_step == 0 {
+            memo.in_pos.get(in_step).copied().unwrap_or(0)
+        } else {
+            la_cursor
+        };
+        match memo.next_lookahead_sym(c, after) {
+            Some((sym, pos)) => (CompiledSetView::find_trie_edge(edge_words, true, sym), pos),
+            None => (None, 0),
+        }
+    } else {
+        (None, 0)
+    };
+
+    let mut t_idx = 0usize;
+    loop {
+        let t_rule = terms.get(t_idx).copied().unwrap_or(u32::MAX);
+        let in_min = in_edge.map_or(u32::MAX, |e| e.1);
+        let la_min = la_edge.map_or(u32::MAX, |e| e.1);
+        let best = t_rule.min(in_min).min(la_min);
+        if best == u32::MAX {
+            return false;
+        }
+        if best == t_rule {
+            t_idx = t_idx.wrapping_add(1);
+            if let Some(rule) = view.rules.get(t_rule as usize) {
+                let bt = view.slice_u16(rule.backtrack_start, rule.backtrack_len);
+                if let Some(bt_start) = memo.check_backtrack(c, bt) {
+                    memo.matched_rule = t_rule;
+                    memo.matched_in_count = in_step.wrapping_add(1);
+                    memo.matched_end = if la_step == 0 {
+                        memo.in_pos
+                            .get(in_step)
+                            .copied()
+                            .unwrap_or(0)
+                            .wrapping_add(1)
+                    } else {
+                        la_cursor.wrapping_add(1)
+                    };
+                    memo.matched_bt_start = bt_start;
+                    return true;
+                }
+            }
+        } else if best == in_min {
+            let Some((child, _)) = in_edge.take() else {
+                continue;
+            };
+            if trie_search_with_plan(c, view, memo, child, in_step.wrapping_add(1), 0, 0) {
+                return true;
+            }
+        } else {
+            let Some((child, _)) = la_edge.take() else {
+                continue;
+            };
+            if trie_search_with_plan(
+                c,
+                view,
+                memo,
+                child,
+                in_step,
+                la_step.wrapping_add(1),
+                next_la_pos,
+            ) {
+                return true;
+            }
+        }
+    }
+}
+
+fn trie_search_with_lazy<'a>(
+    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+    set_idx: usize,
+    memo: &mut TrieSearchMemo<'a>,
+    node_idx: u32,
+    in_step: usize,
+    la_step: usize,
+    la_cursor: usize,
+) -> bool {
+    let (node, term_len, has_in, has_la) = {
+        let Some(lc) = c.buffer.lazy_cache.as_deref() else {
+            return false;
+        };
+        let Some(view) = lc.chain_rules.view_at(set_idx) else {
+            return false;
+        };
+        let Some(node) = view.node(node_idx) else {
+            return false;
+        };
+        let edges = view.node_edge_words(node).as_chunks::<3>().0;
+        (
+            node,
+            node.term_len as usize,
+            la_step == 0 && edges.iter().any(|e| (e[0] >> 16) == 0),
+            edges.iter().any(|e| (e[0] >> 16) != 0),
+        )
+    };
+
+    let mut in_edge = if has_in {
+        memo.ensure_input_sym(c, in_step).and_then(|sym| {
+            let lc = c.buffer.lazy_cache.as_deref()?;
+            let view = lc.chain_rules.view_at(set_idx)?;
+            CompiledSetView::find_trie_edge(view.node_edge_words(node), false, sym)
+        })
+    } else {
+        None
+    };
+
+    let (mut la_edge, next_la_pos) = if has_la {
+        let after = if la_step == 0 {
+            memo.in_pos.get(in_step).copied().unwrap_or(0)
+        } else {
+            la_cursor
+        };
+        match memo.next_lookahead_sym(c, after) {
+            Some((sym, pos)) => {
+                let edge = c.buffer.lazy_cache.as_deref().and_then(|lc| {
+                    let view = lc.chain_rules.view_at(set_idx)?;
+                    CompiledSetView::find_trie_edge(view.node_edge_words(node), true, sym)
+                });
+                (edge, pos)
+            }
+            None => (None, 0),
+        }
+    } else {
+        (None, 0)
+    };
+
+    let mut t_idx = 0usize;
+    loop {
+        let t_rule = if t_idx < term_len {
+            c.buffer
+                .lazy_cache
+                .as_deref()
+                .and_then(|lc| lc.chain_rules.view_at(set_idx))
+                .and_then(|v| v.node_terminals(node).get(t_idx).copied())
+                .unwrap_or(u32::MAX)
+        } else {
+            u32::MAX
+        };
+        let in_min = in_edge.map_or(u32::MAX, |e| e.1);
+        let la_min = la_edge.map_or(u32::MAX, |e| e.1);
+        let best = t_rule.min(in_min).min(la_min);
+        if best == u32::MAX {
+            return false;
+        }
+        if best == t_rule {
+            t_idx = t_idx.wrapping_add(1);
+            let bt_len_only = c
+                .buffer
+                .lazy_cache
+                .as_deref()
+                .and_then(|lc| lc.chain_rules.view_at(set_idx))
+                .and_then(|v| v.rules.get(t_rule as usize))
+                .map(|r| usize::from(r.backtrack_len));
+            let Some(raw_bt_len) = bt_len_only else {
+                continue;
+            };
+            let bt_start_opt = if raw_bt_len == 0 {
+                Some(c.buffer.backtrack_len())
+            } else if raw_bt_len <= MAX_CONTEXT_LENGTH {
+                let mut bt_buf = [0u16; MAX_CONTEXT_LENGTH];
+                let ok = {
+                    let Some(lc) = c.buffer.lazy_cache.as_deref() else {
+                        continue;
+                    };
+                    let Some(view) = lc.chain_rules.view_at(set_idx) else {
+                        continue;
+                    };
+                    let Some(rule) = view.rules.get(t_rule as usize) else {
+                        continue;
+                    };
+                    let bt = view.slice_u16(rule.backtrack_start, rule.backtrack_len);
+                    bt.len() == raw_bt_len
+                        && bt_buf.get_mut(..bt.len()).is_some_and(|dst| {
+                            dst.copy_from_slice(bt);
+                            true
+                        })
+                };
+                if !ok {
+                    continue;
+                }
+                memo.check_backtrack(c, bt_buf.get(..raw_bt_len).unwrap_or_default())
+            } else {
+                None
+            };
+            if let Some(bt_start) = bt_start_opt {
+                memo.matched_rule = t_rule;
+                memo.matched_in_count = in_step.wrapping_add(1);
+                memo.matched_end = if la_step == 0 {
+                    memo.in_pos
+                        .get(in_step)
+                        .copied()
+                        .unwrap_or(0)
+                        .wrapping_add(1)
+                } else {
+                    la_cursor.wrapping_add(1)
+                };
+                memo.matched_bt_start = bt_start;
+                return true;
+            }
+        } else if best == in_min {
+            let Some((child, _)) = in_edge.take() else {
+                continue;
+            };
+            if trie_search_with_lazy(c, set_idx, memo, child, in_step.wrapping_add(1), 0, 0) {
+                return true;
+            }
+        } else {
+            let Some((child, _)) = la_edge.take() else {
+                continue;
+            };
+            if trie_search_with_lazy(
+                c,
+                set_idx,
+                memo,
+                child,
+                in_step,
+                la_step.wrapping_add(1),
+                next_la_pos,
+            ) {
+                return true;
+            }
+        }
+    }
+}
+
+#[inline]
+fn ruleset_digest_matches(
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+    m: RuleMatch<'_>,
+    first_cp: u32,
+    digest_in: u64,
+    digest_la: u64,
+) -> bool {
+    match m {
+        RuleMatch::Glyphs => {
+            let bit = 1u64 << (first_cp & 63);
+            ((digest_in | digest_la) & bit) != 0
+        }
+        RuleMatch::Classes {
+            input,
+            lookahead,
+            in_cd_idx,
+            la_cd_idx,
+            ..
+        } => {
+            if digest_in != 0 {
+                let cls = c.chain_class_with_idx(in_cd_idx, input, GlyphId(first_cp));
+                if (digest_in & (1u64 << (cls & 63))) != 0 {
+                    return true;
+                }
+            }
+            if digest_la != 0 {
+                let cls = c.chain_class_with_idx(la_cd_idx, lookahead, GlyphId(first_cp));
+                if (digest_la & (1u64 << (cls & 63))) != 0 {
+                    return true;
+                }
+            }
+            false
+        }
+    }
+}
+
+fn finish_trie_match(
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+    memo: &TrieSearchMemo<'_>,
+    in_end: usize,
+    records: LookupSource<'_>,
+) -> bool {
+    let mut positions = MatchPositions::new();
+    for (i, &pos) in memo
+        .in_pos
+        .get(..memo.matched_in_count)
+        .unwrap_or_default()
+        .iter()
+        .enumerate()
+    {
+        positions.set(i, pos);
+    }
+    c.buffer
+        .unsafe_to_break_from_outbuffer(memo.matched_bt_start, memo.matched_end);
+    apply_lookup_from(c, memo.matched_in_count, records, in_end, &mut positions);
+    true
+}
+
+/// `ChainRuleSet::apply`, using `ChainRuleTrie`, `ruleset_digest`, and `PosClassMemo` (ADR 0256).
+fn chain_rule_set_apply<'p, 'a, const TRACK_UNSAFE: bool>(
+    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
     sets: &ChainRuleSets<'a>,
     index: usize,
     m: RuleMatch<'a>,
 ) -> bool {
     let plan = c.plan;
-    let prepared = c.subtable_index.and_then(|subtable| {
-        plan.chain_rules
-            .as_ref()?
-            .get(c.table, c.lookup_index, subtable, index)
-    });
-    match prepared {
-        Some((rules, records)) => apply_chain_rules(c, rules.iter(), records, m),
-        None => {
-            let Ok(Some(set)) = sets.get(index) else {
-                return false;
+    let subtable = c.subtable_index;
+    let has_di = c.buffer.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES != 0;
+
+    // 1. Plan-prepared chain rules (eager `with_prepared_chain_rules()`).
+    if let (Some(subtable), Some(prepared)) = (subtable, plan.chain_rules.as_ref())
+        && let Some(view) = prepared.get_compiled(c.table, c.lookup_index, subtable, index)
+    {
+        if !TRACK_UNSAFE
+            && !has_di
+            && let Some(root) = view.set.root_node
+        {
+            let Some((first, unsafe_to1, _second, _)) = fast_path_glyphs(c) else {
+                return apply_compiled_chain_rules_plan::<TRACK_UNSAFE>(c, view, m);
             };
-            let rules = (0..set.len()).filter_map(|i| set.get(i).ok().flatten());
-            apply_chain_rules(c, rules, set.len(), m)
+            if let Some(first_cp) = first {
+                if !ruleset_digest_matches(
+                    c,
+                    m,
+                    first_cp,
+                    view.set.ruleset_digest_in,
+                    view.set.ruleset_digest_la,
+                ) {
+                    return false;
+                }
+                let mut memo = TrieSearchMemo::new(c, m);
+                if trie_search_with_plan(c, view, &mut memo, root, 0, 0, 0) {
+                    let in_end = memo
+                        .in_pos
+                        .get(memo.matched_in_count.wrapping_sub(1))
+                        .copied()
+                        .unwrap_or(0)
+                        .wrapping_add(1);
+                    let recs = view
+                        .rules
+                        .get(memo.matched_rule as usize)
+                        .map_or(&[][..], |r| view.rule_lookups_words(r));
+                    return finish_trie_match(c, &memo, in_end, LookupSource::CompiledPlan(recs));
+                }
+                return false;
+            }
+            let _ = unsafe_to1;
+            return apply_compiled_chain_rules_plan::<TRACK_UNSAFE>(c, view, m);
+        }
+        return apply_compiled_chain_rules_plan::<TRACK_UNSAFE>(c, view, m);
+    }
+
+    // 2. Buffer-owned LazyLayoutCache `ChainRuleTrie` compilation for sets > 4 rules.
+    if let Some(subtable) = subtable
+        && c.buffer.lazy_cache.is_some()
+    {
+        let key_tuple = (
+            u8::try_from(c.table).unwrap_or(u8::MAX),
+            u16::try_from(c.lookup_index).unwrap_or(u16::MAX),
+            u32::try_from(subtable).unwrap_or(u32::MAX),
+            u32::try_from(index).unwrap_or(u32::MAX),
+        );
+        let already_cached = c.buffer.lazy_cache.as_deref().and_then(|lc| {
+            lc.chain_rules
+                .find_set_index(c.table, c.lookup_index, subtable, index)
+        });
+        let set_idx_opt = if let Some(si) = already_cached {
+            Some(si)
+        } else if !c
+            .buffer
+            .lazy_cache
+            .as_deref()
+            .is_some_and(|lc| lc.chain_failed.binary_search(&key_tuple).is_ok())
+        {
+            if let Ok(Some(set)) = sets.get(index) {
+                if !set.is_empty() {
+                    let compiled = c.buffer.lazy_cache.as_deref_mut().and_then(|lc| {
+                        let (rules, scratch) = (&mut lc.chain_rules, &mut lc.chain_scratch);
+                        rules.compile_one_lazy(
+                            c.table,
+                            c.lookup_index,
+                            subtable,
+                            index,
+                            set,
+                            scratch,
+                        )
+                    });
+                    if compiled.is_none()
+                        && let Some(lc) = c.buffer.lazy_cache.as_deref_mut()
+                        && let Err(pos) = lc.chain_failed.binary_search(&key_tuple)
+                    {
+                        lc.chain_failed.insert(pos, key_tuple);
+                    }
+                    compiled
+                } else {
+                    None
+                }
+            } else {
+                return false;
+            }
+        } else {
+            None
+        };
+
+        if let Some(si) = set_idx_opt {
+            let (root_opt, d_in, d_la) = {
+                let Some(lc) = c.buffer.lazy_cache.as_deref() else {
+                    return false;
+                };
+                let Some(v) = lc.chain_rules.view_at(si) else {
+                    return false;
+                };
+                (
+                    v.set.root_node,
+                    v.set.ruleset_digest_in,
+                    v.set.ruleset_digest_la,
+                )
+            };
+            let key = (c.table, c.lookup_index, subtable, index);
+            if !TRACK_UNSAFE
+                && !has_di
+                && let Some(root) = root_opt
+                && let Some((first, _, _, _)) = fast_path_glyphs(c)
+                && let Some(first_cp) = first
+            {
+                if !ruleset_digest_matches(c, m, first_cp, d_in, d_la) {
+                    return false;
+                }
+                let mut memo = TrieSearchMemo::new(c, m);
+                if trie_search_with_lazy(c, si, &mut memo, root, 0, 0, 0) {
+                    let in_end = memo
+                        .in_pos
+                        .get(memo.matched_in_count.wrapping_sub(1))
+                        .copied()
+                        .unwrap_or(0)
+                        .wrapping_add(1);
+                    let rec_len = c
+                        .buffer
+                        .lazy_cache
+                        .as_deref()
+                        .and_then(|lc| lc.chain_rules.view_at(si))
+                        .and_then(|v| v.rules.get(memo.matched_rule as usize))
+                        .map_or(0, |r| usize::from(r.lookups_len));
+                    return finish_trie_match(
+                        c,
+                        &memo,
+                        in_end,
+                        LookupSource::CompiledLazy {
+                            table: key.0,
+                            lookup: key.1,
+                            subtable: key.2,
+                            set: key.3,
+                            rule_idx: memo.matched_rule as usize,
+                            len: rec_len,
+                        },
+                    );
+                }
+                return false;
+            }
+            if let Some(matched) = apply_compiled_chain_rules_lazy::<TRACK_UNSAFE>(c, si, key, m) {
+                return matched;
+            }
         }
     }
+
+    // 3. Direct iterator path (budget overflow or rule slices exceeding `MAX_CONTEXT_LENGTH`).
+    let Ok(Some(set)) = sets.get(index) else {
+        return false;
+    };
+    let rules = (0..set.len()).filter_map(|i| set.get(i).ok().flatten());
+    apply_chain_rules(c, rules, set.len(), m)
+}
+
+fn apply_flat_rule_slices<'a>(
+    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+    bt: &[u16],
+    inp: &[u16],
+    la: &[u16],
+    records: LookupSource<'_>,
+    m: RuleMatch<'a>,
+) -> bool {
+    let count = inp.len().wrapping_add(1);
+    if count > MAX_CONTEXT_LENGTH {
+        return false;
+    }
+    let idx = c.buffer.idx;
+    let mut end_index = idx;
+    let mut positions = MatchPositions::new();
+    let matched = match match_input_u16(c, count, inp, m, &mut positions) {
+        Ok((match_end, _)) => match match_lookahead_u16(c, la, m, match_end) {
+            Ok(e) => {
+                end_index = e;
+                Some(match_end)
+            }
+            Err(e) => {
+                end_index = e;
+                None
+            }
+        },
+        Err(_) => None,
+    };
+    let Some(match_end) = matched else {
+        let idx = c.buffer.idx;
+        c.buffer.unsafe_to_concat(idx, end_index);
+        return false;
+    };
+    let start_index = match match_backtrack_u16(c, bt, m) {
+        Ok(s) => s,
+        Err(s) => {
+            c.buffer.unsafe_to_concat_from_outbuffer(s, end_index);
+            return false;
+        }
+    };
+    c.buffer
+        .unsafe_to_break_from_outbuffer(start_index, end_index);
+    apply_lookup_from(c, count, records, match_end, &mut positions);
+    true
+}
+
+fn apply_compiled_chain_rules_plan<'p, 'a, const TRACK_UNSAFE: bool>(
+    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
+    view: CompiledSetView<'p>,
+    m: RuleMatch<'a>,
+) -> bool {
+    let apply_flat =
+        |c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>, r: &FlatChainRule| -> bool {
+            let bt = view.slice_u16(r.backtrack_start, r.backtrack_len);
+            let inp = view.slice_u16(r.input_start, r.input_len);
+            let la = view.slice_u16(r.lookahead_start, r.lookahead_len);
+            let recs = view.rule_lookups_words(r);
+            apply_flat_rule_slices(c, bt, inp, la, LookupSource::CompiledPlan(recs), m)
+        };
+
+    if view.set.records <= 4 {
+        return view.rules.iter().any(|r| apply_flat(c, r));
+    }
+    let Some((first, unsafe_to1, second, unsafe_to2)) = fast_path_glyphs(c) else {
+        return view.rules.iter().any(|r| apply_flat(c, r));
+    };
+    let Some(first_cp) = first else {
+        let mut unsafe_to_concat = false;
+        let mut ret = false;
+        for r in view.rules {
+            if r.input_len == 0 && r.lookahead_len == 0 {
+                if apply_flat(c, r) {
+                    ret = true;
+                    break;
+                }
+            } else {
+                unsafe_to_concat = true;
+            }
+        }
+        if unsafe_to_concat {
+            let idx = c.buffer.idx;
+            c.buffer.unsafe_to_concat(idx, unsafe_to1);
+        }
+        return ret;
+    };
+    let (first_in, first_la) = m.chain_classes(c, first_cp);
+    if !((view.set.ruleset_digest_in != 0
+        && (view.set.ruleset_digest_in & (1u64 << (first_in & 63))) != 0)
+        || (view.set.ruleset_digest_la != 0
+            && (view.set.ruleset_digest_la & (1u64 << (first_la & 63))) != 0))
+    {
+        if TRACK_UNSAFE {
+            let idx = c.buffer.idx;
+            c.buffer.unsafe_to_concat(idx, unsafe_to1);
+        }
+        return false;
+    }
+    let second_classes = second.map(|s_cp| m.chain_classes(c, s_cp));
+    let mut unsafe_to: Option<usize> = None;
+    let mut idx_r = 0usize;
+    while let Some(r) = view.rules.get(idx_r) {
+        let inp = view.slice_u16(r.input_start, r.input_len);
+        let la = view.slice_u16(r.lookahead_start, r.lookahead_len);
+        let len_p1 = inp.len().wrapping_add(1);
+        let first_ok = if len_p1 > 1 {
+            inp.first().is_some_and(|&v| first_in == u32::from(v))
+        } else {
+            la.first().is_none_or(|&v| first_la == u32::from(v))
+        };
+        if first_ok {
+            let second_ok = match second_classes {
+                None => true,
+                Some((sec_in, sec_la)) => {
+                    if len_p1 > 2 {
+                        inp.get(1).is_some_and(|&v| sec_in == u32::from(v))
+                    } else {
+                        let k = 2usize.wrapping_sub(len_p1);
+                        la.get(k).is_none_or(|&v| sec_la == u32::from(v))
+                    }
+                }
+            };
+            if second_ok {
+                if apply_flat(c, r) {
+                    if let Some(u) = unsafe_to {
+                        let idx = c.buffer.idx;
+                        c.buffer.unsafe_to_concat(idx, u);
+                    }
+                    return true;
+                }
+            } else {
+                unsafe_to = Some(unsafe_to2);
+            }
+            idx_r = idx_r.wrapping_add(1);
+        } else {
+            if unsafe_to.is_none() {
+                unsafe_to = Some(unsafe_to1);
+            }
+            if len_p1 > 1 {
+                let v0 = inp.first().copied();
+                idx_r = idx_r.wrapping_add(1);
+                while let Some(r2) = view.rules.get(idx_r) {
+                    let inp2 = view.slice_u16(r2.input_start, r2.input_len);
+                    if !inp2.is_empty() && inp2.first().copied() == v0 {
+                        idx_r = idx_r.wrapping_add(1);
+                    } else {
+                        break;
+                    }
+                }
+            } else {
+                idx_r = idx_r.wrapping_add(1);
+            }
+        }
+    }
+    if let Some(u) = unsafe_to {
+        let idx = c.buffer.idx;
+        c.buffer.unsafe_to_concat(idx, u);
+    }
+    false
+}
+
+/// Executes a compiled rule set stored in `LazyLayoutCache`. Returns `None` only
+/// if a rule exceeds stack slice limits and must fall back to the raw iterator.
+fn apply_compiled_chain_rules_lazy<'a, const TRACK_UNSAFE: bool>(
+    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+    set_idx: usize,
+    key: (usize, usize, usize, usize),
+    m: RuleMatch<'a>,
+) -> Option<bool> {
+    let (records, rules_len, d_in, d_la) = {
+        let lc = c.buffer.lazy_cache.as_deref()?;
+        let v = lc.chain_rules.view_at(set_idx)?;
+        (
+            v.set.records,
+            v.rules.len(),
+            v.set.ruleset_digest_in,
+            v.set.ruleset_digest_la,
+        )
+    };
+    let copy_and_apply =
+        |c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>, rule_idx: usize| -> Option<bool> {
+            let mut bt_buf = [0u16; MAX_CONTEXT_LENGTH];
+            let mut inp_buf = [0u16; MAX_CONTEXT_LENGTH];
+            let mut la_buf = [0u16; MAX_CONTEXT_LENGTH];
+            let (bt_len, inp_len, la_len, lookups_len) = {
+                let lc = c.buffer.lazy_cache.as_deref()?;
+                let view = lc.chain_rules.view_at(set_idx)?;
+                let r = view.rules.get(rule_idx)?;
+                let bt = view.slice_u16(r.backtrack_start, r.backtrack_len);
+                let inp = view.slice_u16(r.input_start, r.input_len);
+                let la = view.slice_u16(r.lookahead_start, r.lookahead_len);
+                if bt.len() > MAX_CONTEXT_LENGTH
+                    || inp.len() > MAX_CONTEXT_LENGTH
+                    || la.len() > MAX_CONTEXT_LENGTH
+                {
+                    return None;
+                }
+                if let (Some(bt_dst), Some(inp_dst), Some(la_dst)) = (
+                    bt_buf.get_mut(..bt.len()),
+                    inp_buf.get_mut(..inp.len()),
+                    la_buf.get_mut(..la.len()),
+                ) {
+                    bt_dst.copy_from_slice(bt);
+                    inp_dst.copy_from_slice(inp);
+                    la_dst.copy_from_slice(la);
+                } else {
+                    return None;
+                }
+                (bt.len(), inp.len(), la.len(), usize::from(r.lookups_len))
+            };
+            let src = LookupSource::CompiledLazy {
+                table: key.0,
+                lookup: key.1,
+                subtable: key.2,
+                set: key.3,
+                rule_idx,
+                len: lookups_len,
+            };
+            Some(apply_flat_rule_slices(
+                c,
+                bt_buf.get(..bt_len).unwrap_or_default(),
+                inp_buf.get(..inp_len).unwrap_or_default(),
+                la_buf.get(..la_len).unwrap_or_default(),
+                src,
+                m,
+            ))
+        };
+
+    if records <= 4 {
+        for rule_idx in 0..rules_len {
+            if copy_and_apply(c, rule_idx)? {
+                return Some(true);
+            }
+        }
+        return Some(false);
+    }
+    let Some((first, unsafe_to1, second, unsafe_to2)) = fast_path_glyphs(c) else {
+        for rule_idx in 0..rules_len {
+            if copy_and_apply(c, rule_idx)? {
+                return Some(true);
+            }
+        }
+        return Some(false);
+    };
+    let Some(first_cp) = first else {
+        let mut unsafe_to_concat = false;
+        let mut ret = false;
+        for rule_idx in 0..rules_len {
+            let empty_ctx = c
+                .buffer
+                .lazy_cache
+                .as_deref()
+                .and_then(|lc| lc.chain_rules.view_at(set_idx))
+                .and_then(|v| v.rules.get(rule_idx))
+                .is_some_and(|r| r.input_len == 0 && r.lookahead_len == 0);
+            if empty_ctx {
+                if copy_and_apply(c, rule_idx)? {
+                    ret = true;
+                    break;
+                }
+            } else {
+                unsafe_to_concat = true;
+            }
+        }
+        if unsafe_to_concat {
+            let idx = c.buffer.idx;
+            c.buffer.unsafe_to_concat(idx, unsafe_to1);
+        }
+        return Some(ret);
+    };
+    let (first_in, first_la) = m.chain_classes(c, first_cp);
+    if !((d_in != 0 && (d_in & (1u64 << (first_in & 63))) != 0)
+        || (d_la != 0 && (d_la & (1u64 << (first_la & 63))) != 0))
+    {
+        if TRACK_UNSAFE {
+            let idx = c.buffer.idx;
+            c.buffer.unsafe_to_concat(idx, unsafe_to1);
+        }
+        return Some(false);
+    }
+    let second_classes = second.map(|s_cp| m.chain_classes(c, s_cp));
+    let mut unsafe_to: Option<usize> = None;
+    let mut idx_r = 0usize;
+    while idx_r < rules_len {
+        let candidate = {
+            let lc = c.buffer.lazy_cache.as_deref()?;
+            let view = lc.chain_rules.view_at(set_idx)?;
+            let mut found = None;
+            while let Some(r) = view.rules.get(idx_r) {
+                let inp = view.slice_u16(r.input_start, r.input_len);
+                let la = view.slice_u16(r.lookahead_start, r.lookahead_len);
+                let len_p1 = inp.len().wrapping_add(1);
+                let first_ok = if len_p1 > 1 {
+                    inp.first().is_some_and(|&v| first_in == u32::from(v))
+                } else {
+                    la.first().is_none_or(|&v| first_la == u32::from(v))
+                };
+                if first_ok {
+                    let second_ok = match second_classes {
+                        None => true,
+                        Some((sec_in, sec_la)) => {
+                            if len_p1 > 2 {
+                                inp.get(1).is_some_and(|&v| sec_in == u32::from(v))
+                            } else {
+                                let k = 2usize.wrapping_sub(len_p1);
+                                la.get(k).is_none_or(|&v| sec_la == u32::from(v))
+                            }
+                        }
+                    };
+                    if second_ok {
+                        found = Some(idx_r);
+                        break;
+                    } else {
+                        unsafe_to = Some(unsafe_to2);
+                    }
+                    idx_r = idx_r.wrapping_add(1);
+                } else {
+                    if unsafe_to.is_none() {
+                        unsafe_to = Some(unsafe_to1);
+                    }
+                    if len_p1 > 1 {
+                        let v0_in = inp.first().copied();
+                        idx_r = idx_r.wrapping_add(1);
+                        while let Some(r2) = view.rules.get(idx_r) {
+                            let inp2 = view.slice_u16(r2.input_start, r2.input_len);
+                            if !inp2.is_empty() && inp2.first().copied() == v0_in {
+                                idx_r = idx_r.wrapping_add(1);
+                            } else {
+                                break;
+                            }
+                        }
+                    } else {
+                        idx_r = idx_r.wrapping_add(1);
+                    }
+                }
+            }
+            found
+        };
+        let Some(cand) = candidate else {
+            break;
+        };
+        if copy_and_apply(c, cand)? {
+            if let Some(u) = unsafe_to {
+                let idx = c.buffer.idx;
+                c.buffer.unsafe_to_concat(idx, u);
+            }
+            return Some(true);
+        }
+        idx_r = cand.wrapping_add(1);
+    }
+    if let Some(u) = unsafe_to {
+        let idx = c.buffer.idx;
+        c.buffer.unsafe_to_concat(idx, u);
+    }
+    Some(false)
+}
+
+fn match_u16_item(
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+    cp: u32,
+    want: u16,
+    m: RuleMatch<'_>,
+    kind: u8, // 0=bt, 1=in, 2=la
+) -> bool {
+    let want = u32::from(want);
+    match m {
+        RuleMatch::Glyphs => cp == want,
+        RuleMatch::Classes {
+            backtrack,
+            input,
+            lookahead,
+            bt_cd_idx,
+            in_cd_idx,
+            la_cd_idx,
+        } => {
+            let (class, cd_idx) = match kind {
+                0 => (backtrack, bt_cd_idx),
+                1 => (input, in_cd_idx),
+                _ => (lookahead, la_cd_idx),
+            };
+            c.chain_class_with_idx(cd_idx, class, GlyphId(cp)) == want
+        }
+    }
+}
+
+fn match_input_u16<'a>(
+    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+    count: usize,
+    expected: &[u16],
+    m: RuleMatch<'a>,
+    positions: &mut MatchPositions,
+) -> Result<(usize, u32), usize> {
+    let idx = c.buffer.idx;
+    if count <= 1 {
+        positions.set(0, idx);
+        return Ok((
+            idx.wrapping_add(1),
+            u32::from(c.buffer.soa.lig_num_comps_at(idx)),
+        ));
+    }
+    if count > MAX_CONTEXT_LENGTH {
+        return Err(idx);
+    }
+    c.iter_reset(Which::Input, idx);
+    c.iter_input.set_match(Some(MatchFn::Always));
+    let first_lig_id = c.buffer.soa.lig_id_at(idx);
+    let first_lig_comp = c.buffer.soa.lig_comp_at(idx);
+    let mut ligbase_checked = false;
+    let mut ligbase_may_skip = false;
+    let mut total: u32 = 0;
+    let has_di = c.buffer.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES != 0;
+    for i in 1..count {
+        let want = *expected.get(i.wrapping_sub(1)).ok_or(idx)?;
+        loop {
+            c.iter_next(Which::Input)?;
+            let at = c.iter_input.idx;
+            let cp = c.buffer.soa.codepoints.get(at).copied().unwrap_or(0);
+            if match_u16_item(c, cp, want, m, 1) {
+                break;
+            }
+            if !has_di || c.may_skip_at(Which::Input, at) != Skip::Maybe {
+                return Err(at.wrapping_add(1));
+            }
+        }
+        let at = c.iter_input.idx;
+        positions.set(i, at);
+        let this_lig_id = c.buffer.soa.lig_id_at(at);
+        let this_lig_comp = c.buffer.soa.lig_comp_at(at);
+        if first_lig_id != 0 && first_lig_comp != 0 {
+            if first_lig_id != this_lig_id || first_lig_comp != this_lig_comp {
+                if !ligbase_checked {
+                    ligbase_checked = true;
+                    let mut found = false;
+                    let mut j = c.buffer.out_len;
+                    while j > 0 && c.buffer.out_soa().lig_id_at(j.wrapping_sub(1)) == first_lig_id {
+                        if c.buffer.out_soa().lig_comp_at(j.wrapping_sub(1)) == 0 {
+                            j = j.wrapping_sub(1);
+                            found = true;
+                            break;
+                        }
+                        j = j.wrapping_sub(1);
+                    }
+                    ligbase_may_skip = found && c.may_skip_out_at(Which::Input, j) == Skip::Yes;
+                }
+                if !ligbase_may_skip {
+                    return Err(c.buffer.idx);
+                }
+            }
+        } else if this_lig_id != 0 && this_lig_comp != 0 && this_lig_id != first_lig_id {
+            return Err(c.buffer.idx);
+        }
+        total = total.wrapping_add(u32::from(c.buffer.soa.lig_num_comps_in_ligation_at(at)));
+    }
+    let end = c.iter_input.idx.wrapping_add(1);
+    total = total.wrapping_add(u32::from(c.buffer.soa.lig_num_comps_at(idx)));
+    positions.set(0, idx);
+    Ok((end, total))
+}
+
+fn match_lookahead_u16<'a>(
+    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+    expected: &[u16],
+    m: RuleMatch<'a>,
+    start: usize,
+) -> Result<usize, usize> {
+    if expected.is_empty() {
+        return Ok(start);
+    }
+    c.iter_reset(Which::Context, start.wrapping_sub(1));
+    c.iter_context.set_match(Some(MatchFn::Always));
+    let has_di = c.buffer.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES != 0;
+    for &want in expected {
+        loop {
+            c.iter_next(Which::Context)?;
+            let at = c.iter_context.idx;
+            let cp = c.buffer.soa.codepoints.get(at).copied().unwrap_or(0);
+            if match_u16_item(c, cp, want, m, 2) {
+                break;
+            }
+            if !has_di || c.may_skip_at(Which::Context, at) != Skip::Maybe {
+                return Err(at.wrapping_add(1));
+            }
+        }
+    }
+    Ok(c.iter_context.idx.wrapping_add(1))
+}
+
+fn match_backtrack_u16<'a>(
+    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+    expected: &[u16],
+    m: RuleMatch<'a>,
+) -> Result<usize, usize> {
+    let bl = c.buffer.backtrack_len();
+    if expected.is_empty() {
+        return Ok(bl);
+    }
+    c.iter_reset_back(Which::Context, bl);
+    c.iter_context.set_match(Some(MatchFn::Always));
+    let has_di = c.buffer.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES != 0;
+    for &want in expected {
+        loop {
+            c.iter_prev(Which::Context)?;
+            let at = c.iter_context.idx;
+            let cp = {
+                let out_soa = if c.buffer.have_separate_output {
+                    &c.buffer.out_soa
+                } else {
+                    &c.buffer.soa
+                };
+                out_soa.codepoints.get(at).copied().unwrap_or(0)
+            };
+            if match_u16_item(c, cp, want, m, 0) {
+                break;
+            }
+            if !has_di || c.may_skip_out_at(Which::Context, at) != Skip::Maybe {
+                return Err(at.max(1).wrapping_sub(1));
+            }
+        }
+    }
+    Ok(c.iter_context.idx)
 }
 
 fn apply_chain_rules<'a, R: core::borrow::Borrow<ChainRule<'a>>>(
@@ -1310,7 +4093,7 @@ fn apply_chain_rules<'a, R: core::borrow::Borrow<ChainRule<'a>>>(
     let Some((first, unsafe_to1, second, unsafe_to2)) = fast_path_glyphs(c) else {
         return rules.any(|item| chain_rule_apply(c, item.borrow(), m));
     };
-    let Some(first) = first else {
+    let Some(first_cp) = first else {
         let mut unsafe_to_concat = false;
         let mut ret = false;
         for item in rules {
@@ -1338,25 +4121,27 @@ fn apply_chain_rules<'a, R: core::borrow::Borrow<ChainRule<'a>>>(
         let first_ok = if len_p1 > 1 {
             r.input
                 .get(0)
-                .is_some_and(|v| m.chain_value(c, &first, v, true))
+                .is_some_and(|v| m.chain_value(c, first_cp, v, true))
         } else {
             r.lookahead.is_empty()
                 || r.lookahead
                     .get(0)
-                    .is_some_and(|v| m.chain_value(c, &first, v, false))
+                    .is_some_and(|v| m.chain_value(c, first_cp, v, false))
         };
         if first_ok {
-            let second_ok = match &second {
+            let second_ok = match second {
                 None => true,
-                Some(s) => {
+                Some(s_cp) => {
                     if len_p1 > 2 {
-                        r.input.get(1).is_some_and(|v| m.chain_value(c, s, v, true))
+                        r.input
+                            .get(1)
+                            .is_some_and(|v| m.chain_value(c, s_cp, v, true))
                     } else {
                         let k = 2usize.wrapping_sub(len_p1);
                         r.lookahead.len() <= k
                             || r.lookahead
                                 .get(k)
-                                .is_some_and(|v| m.chain_value(c, s, v, false))
+                                .is_some_and(|v| m.chain_value(c, s_cp, v, false))
                     }
                 }
             };
@@ -1403,12 +4188,20 @@ fn apply_chain_rules<'a, R: core::borrow::Borrow<ChainRule<'a>>>(
 }
 
 /// `ChainContextFormat1`..`ChainContextFormat5`.
-pub(crate) fn apply_chain_context<'p, 'a>(
+pub(crate) fn apply_chain_context<'p, 'a, const TRACK_UNSAFE: bool>(
     c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
     s: &ChainedSequenceContext<'a>,
-    context_id: Option<super::context_index::ContextSubtableId>,
+    digest_second: Digest,
+    context_id: Option<ContextSubtableId>,
 ) -> bool {
-    let glyph = GlyphId(c.buffer.cur(0).codepoint);
+    let glyph = GlyphId(
+        c.buffer
+            .soa
+            .codepoints
+            .get(c.buffer.idx)
+            .copied()
+            .unwrap_or(0),
+    );
     match s {
         ChainedSequenceContext::Glyphs {
             coverage,
@@ -1417,7 +4210,8 @@ pub(crate) fn apply_chain_context<'p, 'a>(
             let Some(index) = coverage.get(glyph) else {
                 return false;
             };
-            chain_rule_set_apply(
+            let _ = digest_second;
+            chain_rule_set_apply::<TRACK_UNSAFE>(
                 c,
                 rule_sets,
                 usize::try_from(index).unwrap_or(usize::MAX),
@@ -1434,13 +4228,29 @@ pub(crate) fn apply_chain_context<'p, 'a>(
             if coverage.get(glyph).is_none() {
                 return false;
             }
-            let class = c.chain_class(*input_class_def, glyph);
+            let _ = digest_second;
+            c.ensure_chain_class_cache();
+            let (bt_cd_idx, in_cd_idx, la_cd_idx) =
+                c.buffer
+                    .lazy_cache
+                    .as_deref_mut()
+                    .map_or((None, None, None), |lc| {
+                        (
+                            lc.ensure_class_def(backtrack_class_def),
+                            lc.ensure_class_def(input_class_def),
+                            lc.ensure_class_def(lookahead_class_def),
+                        )
+                    });
+            let class = c.chain_class_with_idx(in_cd_idx, *input_class_def, glyph);
             let m = RuleMatch::Classes {
                 backtrack: *backtrack_class_def,
                 input: *input_class_def,
                 lookahead: *lookahead_class_def,
+                bt_cd_idx,
+                in_cd_idx,
+                la_cd_idx,
             };
-            chain_rule_set_apply(
+            chain_rule_set_apply::<TRACK_UNSAFE>(
                 c,
                 rule_sets,
                 usize::try_from(class).unwrap_or(usize::MAX),
@@ -1486,6 +4296,46 @@ pub(crate) fn apply_chain_context<'p, 'a>(
                         },
                     ),
                 )
+            } else if let (Some(id), Some(lc)) = (context_id, c.buffer.lazy_cache.as_deref())
+                && let Some((bt_slots, in_slots, la_slots)) = lc.context_chained(id)
+            {
+                let Some(&first) = in_slots.first() else {
+                    return false;
+                };
+                if !lc.context_covers(
+                    first,
+                    glyph,
+                    c.plan.layout.gsub.raw_bytes,
+                    c.plan.layout.gpos.raw_bytes,
+                ) {
+                    return false;
+                }
+                (
+                    (
+                        bt_slots.len(),
+                        MatchFn::LazyCoverage {
+                            id,
+                            part: LAZY_PART_CHAIN_BT,
+                            offset: 0,
+                        },
+                    ),
+                    (
+                        in_slots.len(),
+                        MatchFn::LazyCoverage {
+                            id,
+                            part: LAZY_PART_CHAIN_IN,
+                            offset: 1,
+                        },
+                    ),
+                    (
+                        la_slots.len(),
+                        MatchFn::LazyCoverage {
+                            id,
+                            part: LAZY_PART_CHAIN_LA,
+                            offset: 0,
+                        },
+                    ),
+                )
             } else {
                 let first = input.get(0).ok().flatten();
                 if first.and_then(|f| f.get(glyph)).is_none() {
@@ -1497,40 +4347,110 @@ pub(crate) fn apply_chain_context<'p, 'a>(
                     (lookahead.len(), MatchFn::Coverage(*lookahead, 0)),
                 )
             };
+            if !TRACK_UNSAFE
+                && digest_second != Digest::full()
+                && (input_match.0 >= 2 || (input_match.0 == 1 && la.0 >= 1))
+                && !digest_second.may_intersect(&c.buffer.digest)
+            {
+                return false;
+            }
             chain_context_apply_lookup(c, bt, input_match, la, *lookups)
         }
     }
 }
 
-/// `apply_forward`.
-fn apply_forward(c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>, index: usize) -> bool {
-    let plan = c.plan;
-    let digest = if c.table == GSUB {
-        plan.layout.gsub.lookup(index).map(|l| l.digest)
+#[inline(always)]
+fn advance_to_next_match(c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>, digest: Digest) -> bool {
+    let len = c.buffer.len;
+    let mut j = c.buffer.idx;
+    if c.lookup_props == 0 {
+        if let (Some(cps), Some(masks)) = (
+            c.buffer.soa.codepoints.get(j..len),
+            c.buffer.soa.masks.get(j..len),
+        ) {
+            let lmask = c.lookup_mask;
+            for (&cp, &m) in cps.iter().zip(masks.iter()) {
+                if (m & lmask != 0) && digest.may_have(cp) {
+                    break;
+                }
+                j = j.wrapping_add(1);
+            }
+        }
     } else {
-        plan.layout.gpos.lookup(index).map(|l| l.digest)
-    };
-    let Some(digest) = digest else { return false };
-    let mut ret = false;
-    while c.buffer.successful {
-        let mut j = c.buffer.idx;
-        while j < c.buffer.len {
-            let info = &c.buffer.info[j];
-            if digest.may_have(info.codepoint)
-                && info.mask & c.lookup_mask != 0
-                && c.check_glyph_property(info, c.lookup_props)
+        let lmask = c.lookup_mask;
+        let lprops = c.lookup_props;
+        while j < len {
+            if (c.buffer.soa.mask_at(j) & lmask != 0)
+                && digest.may_have(c.buffer.soa.codepoint_at(j))
+                && c.check_glyph_property(j, lprops)
             {
                 break;
             }
             j = j.wrapping_add(1);
         }
-        if j > c.buffer.idx && !c.buffer.next_glyphs(j.wrapping_sub(c.buffer.idx)) {
-            break;
+    }
+    if j > c.buffer.idx && !c.buffer.next_glyphs(j.wrapping_sub(c.buffer.idx)) {
+        return false;
+    }
+    c.buffer.idx < c.buffer.len
+}
+
+/// `apply_forward`.
+fn apply_forward<const TRACK_UNSAFE: bool>(
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+    index: usize,
+    digest: Digest,
+) -> bool {
+    let has_eager = if c.table == GSUB {
+        c.plan.layout.gsub.lookup(index).is_some()
+    } else {
+        c.plan.layout.gpos.lookup(index).is_some()
+    };
+    let mut ret = false;
+    if has_eager {
+        while c.buffer.successful && advance_to_next_match(c, digest) {
+            let cur_cp = c.buffer.soa.codepoint_at(c.buffer.idx);
+            if apply_eager_lookup_at::<TRACK_UNSAFE>(c, index, cur_cp).unwrap_or(false) {
+                ret = true;
+            } else {
+                let _ = c.buffer.next_glyph();
+            }
         }
-        if c.buffer.idx >= c.buffer.len {
-            break;
-        }
-        if accel_apply(c, index, true) {
+        return ret;
+    }
+    let has_lazy = c.buffer.lazy_cache.is_some();
+    let mut lazy_subs: Option<(usize, usize)> = None;
+    let mut parsed_cache = LazyParsedSub::None;
+    while c.buffer.successful && advance_to_next_match(c, digest) {
+        let applied = if has_lazy {
+            let (sub_start, sub_len) = match lazy_subs {
+                Some(pair) => pair,
+                None => {
+                    let Some(pair) = ensure_lazy_subs_for_apply(
+                        c.plan,
+                        c.buffer.lazy_cache.as_deref_mut(),
+                        c.table,
+                        index,
+                    ) else {
+                        break;
+                    };
+                    lazy_subs = Some(pair);
+                    pair
+                }
+            };
+            let cur_cp = c.buffer.soa.codepoint_at(c.buffer.idx);
+            apply_lazy_lookup_at::<TRACK_UNSAFE>(
+                c,
+                index,
+                sub_start,
+                sub_len,
+                cur_cp,
+                Some(&mut parsed_cache),
+            )
+        } else {
+            apply_raw_lookup_at::<TRACK_UNSAFE>(c, index)
+        };
+        if applied {
             ret = true;
         } else {
             let _ = c.buffer.next_glyph();
@@ -1540,19 +4460,57 @@ fn apply_forward(c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>, index: usize)
 }
 
 /// `apply_backward`.
-fn apply_backward(c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>, index: usize) -> bool {
-    let plan = c.plan;
-    let Some(digest) = plan.layout.gsub.lookup(index).map(|l| l.digest) else {
-        return false;
+fn apply_backward<const TRACK_UNSAFE: bool>(
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+    index: usize,
+    digest: Digest,
+) -> bool {
+    let has_eager = if c.table == GSUB {
+        c.plan.layout.gsub.lookup(index).is_some()
+    } else {
+        c.plan.layout.gpos.lookup(index).is_some()
     };
+    let has_lazy = c.buffer.lazy_cache.is_some();
+    let mut lazy_subs: Option<(usize, usize)> = None;
+    let mut parsed_cache = LazyParsedSub::None;
     let mut ret = false;
     loop {
-        let cur = *c.buffer.cur(0);
-        if digest.may_have(cur.codepoint)
-            && cur.mask & c.lookup_mask != 0
-            && c.check_glyph_property(&cur, c.lookup_props)
+        let at = c.buffer.idx;
+        let cp = c.buffer.soa.codepoints.get(at).copied().unwrap_or(0);
+        let mask = c.buffer.soa.masks.get(at).copied().unwrap_or(0);
+        if digest.may_have(cp)
+            && mask & c.lookup_mask != 0
+            && c.check_glyph_property(at, c.lookup_props)
         {
-            ret |= accel_apply(c, index, false);
+            ret |= if has_eager {
+                apply_eager_lookup_at::<TRACK_UNSAFE>(c, index, cp).unwrap_or(false)
+            } else if has_lazy {
+                let (sub_start, sub_len) = match lazy_subs {
+                    Some(pair) => pair,
+                    None => {
+                        let Some(pair) = ensure_lazy_subs_for_apply(
+                            c.plan,
+                            c.buffer.lazy_cache.as_deref_mut(),
+                            c.table,
+                            index,
+                        ) else {
+                            break;
+                        };
+                        lazy_subs = Some(pair);
+                        pair
+                    }
+                };
+                apply_lazy_lookup_at::<TRACK_UNSAFE>(
+                    c,
+                    index,
+                    sub_start,
+                    sub_len,
+                    cp,
+                    Some(&mut parsed_cache),
+                )
+            } else {
+                apply_raw_lookup_at::<TRACK_UNSAFE>(c, index)
+            };
         }
         if c.buffer.idx == 0 {
             break;
@@ -1563,22 +4521,16 @@ fn apply_backward(c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>, index: usize
 }
 
 /// `apply_string`.
-fn apply_string(c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>, index: usize) -> bool {
+fn apply_string<const TRACK_UNSAFE: bool>(
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+    index: usize,
+    props: u32,
+    reverse: bool,
+    digest: Digest,
+) -> bool {
     if c.buffer.len == 0 || c.lookup_mask == 0 {
         return false;
     }
-    let plan = c.plan;
-    let (props, reverse) = if c.table == GSUB {
-        plan.layout
-            .gsub
-            .lookup(index)
-            .map_or((0, false), |l| (l.props, l.reverse))
-    } else {
-        plan.layout
-            .gpos
-            .lookup(index)
-            .map_or((0, false), |l| (l.props, false))
-    };
     c.set_lookup_props(props);
     if !reverse {
         let in_place = c.table == GPOS;
@@ -1586,24 +4538,21 @@ fn apply_string(c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>, index: usize) 
             c.buffer.clear_output();
         }
         c.buffer.idx = 0;
-        let ret = apply_forward(c, index);
+        let ret = apply_forward::<TRACK_UNSAFE>(c, index, digest);
         if !in_place {
             c.buffer.sync();
         }
         ret
     } else {
         c.buffer.idx = c.buffer.len.wrapping_sub(1);
-        let ret = apply_backward(c, index);
+        let ret = apply_backward::<TRACK_UNSAFE>(c, index, digest);
         c.buffer.idx = 0;
         ret
     }
 }
 
 /// `hb_ot_layout_substitute_lookup` for a lookup a shaper built, not in
-/// the font (the Arabic fallback lookups of ADR 0024): its `props`, its
-/// subtables with their digests, and the digest of all of them. The
-/// context applies it as HarfBuzz's with an empty `GDEF`
-/// (`has_glyph_classes` cleared by the caller).
+/// the font (the Arabic fallback lookups of ADR 0024).
 pub(crate) fn apply_synthesized_gsub<'a>(
     c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
     props: u32,
@@ -1616,6 +4565,10 @@ pub(crate) fn apply_synthesized_gsub<'a>(
     if c.buffer.len == 0 || c.lookup_mask == 0 {
         return false;
     }
+    let track_unsafe = c
+        .buffer
+        .flags
+        .contains(BufferFlags::PRODUCE_UNSAFE_TO_CONCAT);
     c.set_lookup_props(props);
     c.subtable_index = None;
     c.buffer.clear_output();
@@ -1623,11 +4576,13 @@ pub(crate) fn apply_synthesized_gsub<'a>(
     let mut ret = false;
     while c.buffer.successful {
         let mut j = c.buffer.idx;
-        while j < c.buffer.len {
-            let info = &c.buffer.info[j];
-            if digest.may_have(info.codepoint)
-                && info.mask & c.lookup_mask != 0
-                && c.check_glyph_property(info, c.lookup_props)
+        let len = c.buffer.len;
+        while j < len {
+            let cp = c.buffer.soa.codepoint_at(j);
+            let mask = c.buffer.soa.mask_at(j);
+            if digest.may_have(cp)
+                && mask & c.lookup_mask != 0
+                && c.check_glyph_property(j, c.lookup_props)
             {
                 break;
             }
@@ -1639,10 +4594,22 @@ pub(crate) fn apply_synthesized_gsub<'a>(
         if c.buffer.idx >= c.buffer.len {
             break;
         }
+        let cur_cp = c.buffer.soa.codepoint_at(c.buffer.idx);
         let applied = match subtables {
-            [(only, _)] => super::gsub::apply(c, only, None),
+            [(only, _)] => {
+                if track_unsafe {
+                    super::gsub::apply::<true>(c, only, Digest::full(), None)
+                } else {
+                    super::gsub::apply::<false>(c, only, Digest::full(), None)
+                }
+            }
             _ => subtables.iter().any(|(s, d)| {
-                d.may_have(c.buffer.cur(0).codepoint) && super::gsub::apply(c, s, None)
+                d.may_have(cur_cp)
+                    && if track_unsafe {
+                        super::gsub::apply::<true>(c, s, Digest::full(), None)
+                    } else {
+                        super::gsub::apply::<false>(c, s, Digest::full(), None)
+                    }
             }),
         };
         if applied {
@@ -1655,34 +4622,160 @@ pub(crate) fn apply_synthesized_gsub<'a>(
     ret
 }
 
+#[inline]
+pub(crate) fn ensure_buffer_lazy_cache<'a>(plan: &ShapePlan<'a>, buffer: &mut Buffer) -> bool {
+    if !plan.layout.gsub.lookups.is_empty() || !plan.layout.gpos.lookups.is_empty() {
+        return false;
+    }
+    if buffer.lazy_cache.is_none() && buffer.len <= LAZY_DIGEST_THRESHOLD && buffer.shape_count == 0
+    {
+        return false;
+    }
+    let lc = buffer
+        .lazy_cache
+        .get_or_insert_with(|| Box::new(LazyLayoutCache::new()));
+    lc.sync_tables(
+        plan.layout.gsub.raw_key(),
+        plan.layout.gpos.raw_key(),
+        plan.layout.gdef.raw_key(),
+        plan.layout.gsub.lookup_count(),
+        plan.layout.gpos.lookup_count(),
+        plan.layout.gdef.mark_set_count(),
+    );
+    true
+}
+
 /// `hb_ot_map_t::apply`: the lookups of every stage of `table`, with the
 /// pauses between stages.
-pub(crate) fn apply_map(
+pub(crate) fn apply_map<const TRACK_UNSAFE: bool>(
     table: usize,
     plan: &ShapePlan<'_>,
     font: &ShapeFont<'_, '_, '_, '_>,
     buffer: &mut Buffer,
-    class_cache: &ClassCache,
 ) {
     let (Some(stages), Some(lookups)) = (plan.map.stages.get(table), plan.map.lookups.get(table))
     else {
         return;
     };
+    let use_lazy = ensure_buffer_lazy_cache(plan, buffer);
     let mut i = 0usize;
     for stage in stages {
         {
-            let mut c = ApplyContext::new(table, plan, font, buffer, Some(class_cache));
+            let mut c = ApplyContext::new(table, plan, font, buffer);
             while i < stage.last_lookup {
                 let Some(lookup) = lookups.get(i) else { break };
                 i = i.wrapping_add(1);
                 let index = usize::from(lookup.index);
-                let digest = if table == GSUB {
-                    plan.layout.gsub.lookup(index).map(|l| l.digest)
+                let (props, reverse, digest, mut digest_second, mut accel_built) = if table == GSUB
+                {
+                    if let Some(accel) = plan.layout.gsub.lookup(index) {
+                        (
+                            accel.props,
+                            accel.reverse,
+                            accel.digest,
+                            accel.digest_second,
+                            true,
+                        )
+                    } else if use_lazy {
+                        let Some(entry) =
+                            ensure_lazy_gsub_entry(plan, c.buffer.lazy_cache.as_deref_mut(), index)
+                        else {
+                            continue;
+                        };
+                        (
+                            entry.props,
+                            entry.reverse,
+                            entry.digest,
+                            entry.digest_second,
+                            entry.accel_built,
+                        )
+                    } else {
+                        // First short call (<= 8 glyphs): skip Lookup without building Digest unless active mask hits.
+                        let len = c.buffer.len;
+                        if !c
+                            .buffer
+                            .soa
+                            .masks
+                            .get(..len)
+                            .unwrap_or_default()
+                            .iter()
+                            .any(|&m| m & lookup.mask != 0)
+                        {
+                            continue;
+                        }
+                        let Some(raw) = plan
+                            .layout
+                            .gsub
+                            .raw_lookup(index)
+                            .filter(|l| l.extension_types_agree(gsub_view::EXTENSION))
+                        else {
+                            continue;
+                        };
+                        let props = raw_lookup_props(raw);
+                        let rev = raw.effective_type(gsub_view::EXTENSION)
+                            == gsub_view::REVERSE_CHAIN_SINGLE;
+                        (props, rev, Digest::full(), Digest::full(), true)
+                    }
+                } else if let Some(accel) = plan.layout.gpos.lookup(index) {
+                    (accel.props, false, accel.digest, accel.digest_second, true)
+                } else if use_lazy {
+                    let Some(entry) =
+                        ensure_lazy_gpos_entry(plan, c.buffer.lazy_cache.as_deref_mut(), index)
+                    else {
+                        continue;
+                    };
+                    (
+                        entry.props,
+                        false,
+                        entry.digest,
+                        entry.digest_second,
+                        entry.accel_built,
+                    )
                 } else {
-                    plan.layout.gpos.lookup(index).map(|l| l.digest)
+                    let len = c.buffer.len;
+                    if !c
+                        .buffer
+                        .soa
+                        .masks
+                        .get(..len)
+                        .unwrap_or_default()
+                        .iter()
+                        .any(|&m| m & lookup.mask != 0)
+                    {
+                        continue;
+                    }
+                    let Some(raw) = plan
+                        .layout
+                        .gpos
+                        .raw_lookup(index)
+                        .filter(|l| l.extension_types_agree(gpos_view::EXTENSION))
+                    else {
+                        continue;
+                    };
+                    (
+                        raw_lookup_props(raw),
+                        false,
+                        Digest::full(),
+                        Digest::full(),
+                        true,
+                    )
                 };
-                let Some(digest) = digest else { continue };
                 if !digest.may_intersect(&c.buffer.digest) {
+                    continue;
+                }
+                if use_lazy
+                    && !accel_built
+                    && let Some(lc) = c.buffer.lazy_cache.as_deref_mut()
+                    && let Some(built) = ensure_lazy_lookup_accel(plan, lc, table, index)
+                {
+                    digest_second = built.digest_second;
+                    accel_built = built.accel_built;
+                }
+                let _ = accel_built;
+                if !TRACK_UNSAFE
+                    && (c.buffer.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES == 0)
+                    && !digest_second.may_intersect(&c.buffer.digest)
+                {
                     continue;
                 }
                 c.lookup_index = index;
@@ -1691,7 +4784,7 @@ pub(crate) fn apply_map(
                 c.auto_zwnj = lookup.auto_zwnj;
                 c.random = lookup.random;
                 c.per_syllable = lookup.per_syllable;
-                apply_string(&mut c, index);
+                apply_string::<TRACK_UNSAFE>(&mut c, index, props, reverse, digest);
             }
         }
         if let Some(pause) = stage.pause
@@ -1714,7 +4807,7 @@ mod class_cache_tests {
         let short = ClassDef::new(&first[..10]).map_err(|_| "short format 2 fixture")?;
         let full = ClassDef::new(&first).map_err(|_| "full format 2 fixture")?;
         let wide = ClassDef::new(&second).map_err(|_| "format 4 fixture")?;
-        let cache = ClassCache::new();
+        let mut cache = ClassCache::new();
         for class in [short, full, wide] {
             for glyph in (3..=8).map(GlyphId) {
                 assert_eq!(cache.get(class, glyph), class.get(glyph));
@@ -1722,15 +4815,18 @@ mod class_cache_tests {
             }
         }
         assert_eq!(cache.get(full, GlyphId(4)), 3);
-        let (slot, key) = cache
+        let (idx, key) = cache
             .0
             .iter()
-            .find_map(|slot| {
-                let (key, _) = slot.get()?;
-                (key.address == first.as_ptr().addr() && key.glyph == 4).then_some((slot, key))
+            .enumerate()
+            .find_map(|(i, slot)| {
+                let (key, _) = (*slot)?;
+                (key.address == first.as_ptr().addr() && key.glyph == 4).then_some((i, key))
             })
             .ok_or("the entry for glyph 4 is missing")?;
-        slot.set(Some((key, 42)));
+        if let Some(slot) = cache.0.get_mut(idx) {
+            *slot = Some((key, 42));
+        }
         assert_eq!(cache.get(full, GlyphId(4)), 42);
         assert_eq!(cache.get(short, GlyphId(4)), 3);
         assert_eq!(ClassCache::new().get(full, GlyphId(4)), 3);

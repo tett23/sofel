@@ -234,6 +234,15 @@ fn adr0242_i3_nested_prepared_chain_rules_allocate_zero_during_apply() {
     assert_eq!(small_got.glyph_infos()[0].glyph, 7);
     assert_eq!(small_got.glyph_positions()[0].x_offset, 35);
     let mut small_buf = small_got.into_unicode();
+    // Second warmup settles lazy buffer cache (ADR 0256 defers cache on 1st short shape).
+    small_buf.push_utf8(b"ab", 0, None);
+    let mut small_buf = shape(
+        small_font.default_instance(),
+        &Scale::unscaled(&small_font),
+        &small_prepared,
+        small_buf,
+    )
+    .into_unicode();
 
     let mut large_buf = UnicodeBuffer::new();
     large_buf.push_utf8(b"ab", 0, None);
@@ -252,6 +261,14 @@ fn adr0242_i3_nested_prepared_chain_rules_allocate_zero_during_apply() {
     assert_eq!(large_got.glyph_infos(), large_want.glyph_infos());
     assert_eq!(large_got.glyph_positions(), large_want.glyph_positions());
     let mut large_buf = large_got.into_unicode();
+    large_buf.push_utf8(b"ab", 0, None);
+    let mut large_buf = shape(
+        large_font.default_instance(),
+        &Scale::unscaled(&large_font),
+        &large_prepared,
+        large_buf,
+    )
+    .into_unicode();
 
     let (_, small_calls, small_bytes, _, small_max) = measure(|| {
         for _ in 0..4 {

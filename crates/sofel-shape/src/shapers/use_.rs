@@ -181,8 +181,10 @@ fn setup_masks(plan: &ShapePlan<'_>, buffer: &mut Buffer, _: &ShapeFont<'_, '_, 
     if let Some(ap) = use_plan(plan).and_then(|up| up.arabic_plan.as_ref()) {
         setup_masks_plan(ap, buffer);
     }
-    for info in buffer.infos_mut() {
-        info.shaper_category = use_category(info.codepoint);
+    for i in 0..buffer.len {
+        buffer
+            .soa
+            .set_shaper_category_at(i, use_category(buffer.soa.codepoint_at(i)));
     }
 }
 
@@ -194,13 +196,18 @@ fn setup_rphf_mask(up: &UsePlan, buffer: &mut Buffer) {
         return;
     }
     for_each_syllable(buffer, |b, start, end| {
-        let limit = if b.info[start].shaper_category == cat::R {
+        let limit = if b.soa.shaper_category_at(start) == cat::R {
             1
         } else {
             end.wrapping_sub(start).min(3)
         };
-        for i in start..start.wrapping_add(limit) {
-            b.info[i].mask |= mask;
+        for m in b
+            .soa
+            .masks
+            .get_mut(start..start.wrapping_add(limit))
+            .unwrap_or_default()
+        {
+            *m |= mask;
         }
     });
 }
@@ -225,7 +232,7 @@ fn setup_topographical_masks(plan: &ShapePlan<'_>, up: &UsePlan, buffer: &mut Bu
     let mut last_start = 0usize;
     let mut last_form: Option<usize> = None;
     for_each_syllable(buffer, |b, start, end| {
-        match b.info[start].syllable & 0x0F {
+        match b.soa.syllable_at(start) & 0x0F {
             syllable::HIEROGLYPH | syllable::NON_CLUSTER => {
                 // These do not join.
                 last_form = None;
@@ -245,15 +252,17 @@ fn setup_topographical_masks(plan: &ShapePlan<'_>, up: &UsePlan, buffer: &mut Bu
                     } else {
                         form::INIT
                     };
-                    for i in last_start..start {
-                        b.info[i].mask = (b.info[i].mask & other_masks) | form_mask(f);
+                    let m_val = form_mask(f);
+                    for m in b.soa.masks.get_mut(last_start..start).unwrap_or_default() {
+                        *m = (*m & other_masks) | m_val;
                     }
                 }
                 // The form of this syllable.
                 let f = if join { form::FINA } else { form::ISOL };
                 last_form = Some(f);
-                for i in start..end {
-                    b.info[i].mask = (b.info[i].mask & other_masks) | form_mask(f);
+                let m_val = form_mask(f);
+                for m in b.soa.masks.get_mut(start..end).unwrap_or_default() {
+                    *m = (*m & other_masks) | m_val;
                 }
             }
             _ => {}
@@ -266,11 +275,16 @@ fn setup_topographical_masks(plan: &ShapePlan<'_>, up: &UsePlan, buffer: &mut Bu
 /// Unicode mark (CGJ between them aside). Sets `HAS_BROKEN_SYLLABLE` for
 /// a broken cluster.
 fn find_syllables(buffer: &mut Buffer) {
-    let categories: Vec<u8> = buffer.infos().iter().map(|i| i.shaper_category).collect();
-    let marks: Vec<bool> = buffer
-        .infos()
+    let categories: Vec<u8> = buffer
+        .soa
+        .cold
+        .get(..buffer.len)
+        .unwrap_or_default()
         .iter()
-        .map(|i| crate::unicode::is_mark_category(i.general_category()))
+        .map(|c| c.shaper_category)
+        .collect();
+    let marks: Vec<bool> = (0..buffer.len)
+        .map(|i| crate::unicode::is_mark_category(buffer.soa.general_category_at(i)))
         .collect();
     let mut kept: Vec<usize> = Vec::new();
     let mut broken = false;
@@ -280,7 +294,7 @@ fn find_syllables(buffer: &mut Buffer) {
         |i| marks.get(i).copied().unwrap_or(false),
         &mut kept,
         |i, s| {
-            buffer.info[i].syllable = s;
+            buffer.soa.set_syllable_at(i, s);
             broken |= s & 0x0F == syllable::BROKEN;
         },
     );
@@ -310,8 +324,8 @@ fn clear_substitution_flags(
     _: &ShapeFont<'_, '_, '_, '_>,
     buffer: &mut Buffer,
 ) -> bool {
-    for info in buffer.infos_mut() {
-        info.clear_substituted();
+    for i in 0..buffer.len {
+        buffer.soa.clear_substituted_at(i);
     }
     false
 }
@@ -327,10 +341,10 @@ fn record_rphf(plan: &ShapePlan<'_>, _: &ShapeFont<'_, '_, '_, '_>, buffer: &mut
     }
     for_each_syllable(buffer, |b, start, end| {
         if let Some(i) = (start..end)
-            .take_while(|&i| b.info[i].mask & mask != 0)
-            .find(|&i| b.info[i].substituted())
+            .take_while(|&i| b.soa.mask_at(i) & mask != 0)
+            .find(|&i| b.soa.substituted_at(i))
         {
-            b.info[i].shaper_category = cat::R;
+            b.soa.set_shaper_category_at(i, cat::R);
         }
     });
     false
@@ -340,8 +354,8 @@ fn record_rphf(plan: &ShapePlan<'_>, _: &ShapeFont<'_, '_, '_, '_>, buffer: &mut
 /// which behaves the same.
 fn record_pref(_: &ShapePlan<'_>, _: &ShapeFont<'_, '_, '_, '_>, buffer: &mut Buffer) -> bool {
     for_each_syllable(buffer, |b, start, end| {
-        if let Some(i) = (start..end).find(|&i| b.info[i].substituted()) {
-            b.info[i].shaper_category = cat::VPRE;
+        if let Some(i) = (start..end).find(|&i| b.soa.substituted_at(i)) {
+            b.soa.set_shaper_category_at(i, cat::VPRE);
         }
     });
     false
@@ -373,15 +387,15 @@ const POST_BASE_FLAGS: u64 = (1 << cat::FABV)
     | (1 << cat::VMPRE);
 
 /// `is_halant_use`: never for a glyph that ligated.
-fn is_halant(info: &crate::buffer::Info) -> bool {
-    matches!(info.shaper_category, cat::H | cat::HVM | cat::IS) && !info.ligated()
+fn is_halant(soa: &crate::buffer::SoaColumns, i: usize) -> bool {
+    matches!(soa.shaper_category_at(i), cat::H | cat::HVM | cat::IS) && !soa.ligated_at(i)
 }
 
 /// `reorder_syllable_use`.
 fn reorder_syllable(buffer: &mut Buffer, start: usize, end: usize) {
     // Only a few syllable types need reordering.
     if !matches!(
-        buffer.info[start].syllable & 0x0F,
+        buffer.soa.syllable_at(start) & 0x0F,
         syllable::VIRAMA_TERMINATED
             | syllable::SAKOT_TERMINATED
             | syllable::STANDARD
@@ -393,11 +407,11 @@ fn reorder_syllable(buffer: &mut Buffer, start: usize, end: usize) {
 
     // Move a repha forward, towards the end but before the first
     // post-base glyph.
-    if buffer.info[start].shaper_category == cat::R && end.wrapping_sub(start) > 1 {
+    if buffer.soa.shaper_category_at(start) == cat::R && end.wrapping_sub(start) > 1 {
         for i in start.wrapping_add(1)..end {
-            let info = &buffer.info[i];
-            let is_post_base_glyph =
-                flag64(info.shaper_category) & POST_BASE_FLAGS != 0 || is_halant(info);
+            let is_post_base_glyph = flag64(buffer.soa.shaper_category_at(i)) & POST_BASE_FLAGS
+                != 0
+                || is_halant(&buffer.soa, i);
             if is_post_base_glyph || i == end.wrapping_sub(1) {
                 // Before a post-base glyph; otherwise to the end.
                 let to = if is_post_base_glyph {
@@ -406,10 +420,7 @@ fn reorder_syllable(buffer: &mut Buffer, start: usize, end: usize) {
                     i
                 };
                 buffer.merge_clusters(start, to.wrapping_add(1));
-                buffer
-                    .info
-                    .range_mut(start, to.wrapping_add(1))
-                    .rotate_left(1);
+                buffer.soa.rotate_left(start, to.wrapping_add(1), 1);
                 break;
             }
         }
@@ -418,16 +429,18 @@ fn reorder_syllable(buffer: &mut Buffer, start: usize, end: usize) {
     // Move pre-base vowels back: to the start, or after the last halant.
     let mut j = start;
     for i in start..end {
-        let info = buffer.info[i];
-        if is_halant(&info) {
+        if is_halant(&buffer.soa, i) {
             j = i.wrapping_add(1);
-        } else if matches!(info.shaper_category, cat::VPRE | cat::VMPRE)
+        } else if matches!(
+            buffer.soa.shaper_category_at(i),
+            cat::VPRE | cat::VMPRE
+        )
             // Only the first component of a multiple substitution.
-            && info.lig_comp() == 0
+            && buffer.soa.lig_comp_at(i) == 0
             && j < i
         {
             buffer.merge_clusters(j, i.wrapping_add(1));
-            buffer.info.range_mut(j, i.wrapping_add(1)).rotate_right(1);
+            buffer.soa.rotate_right(j, i.wrapping_add(1), 1);
         }
     }
 }

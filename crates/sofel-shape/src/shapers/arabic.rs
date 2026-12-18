@@ -16,7 +16,7 @@ use sofel_font::read::Tag;
 use sofel_unicode::GeneralCategory;
 
 use super::arabic_fallback::FallbackPlan;
-use crate::buffer::{Buffer, Info, Mask, scratch};
+use crate::buffer::{Buffer, Mask, scratch};
 use crate::direction::Direction;
 use crate::font::ShapeFont;
 use crate::layout::map::flags;
@@ -241,16 +241,18 @@ fn joining(buffer: &mut Buffer) {
     }
 
     for i in 0..buffer.len {
-        let info = &buffer.info[i];
-        let t = joining_type(info.codepoint, info.general_category());
+        let t = joining_type(
+            buffer.soa.codepoint_at(i),
+            buffer.soa.general_category_at(i),
+        );
         if t == jt::T {
-            buffer.info[i].shaper_aux = action::NONE;
+            buffer.soa.set_shaper_aux_at(i, action::NONE);
             continue;
         }
         let (prev_action, curr_action, next_state) = entry(state, t);
         match prev {
             Some(p) if prev_action != action::NONE => {
-                buffer.info[p].shaper_aux = prev_action;
+                buffer.soa.set_shaper_aux_at(p, prev_action);
                 buffer.safe_to_insert_tatweel(p, i.wrapping_add(1));
             }
             None => {
@@ -264,7 +266,7 @@ fn joining(buffer: &mut Buffer) {
                 }
             }
         }
-        buffer.info[i].shaper_aux = curr_action;
+        buffer.soa.set_shaper_aux_at(i, curr_action);
         prev = Some(i);
         state = next_state;
     }
@@ -279,7 +281,7 @@ fn joining(buffer: &mut Buffer) {
         let len = buffer.len;
         match prev {
             Some(p) if prev_action != action::NONE => {
-                buffer.info[p].shaper_aux = prev_action;
+                buffer.soa.set_shaper_aux_at(p, prev_action);
                 buffer.safe_to_insert_tatweel(p, len);
             }
             Some(p) if (2..=5).contains(&state) => buffer.unsafe_to_concat(p, len),
@@ -292,9 +294,10 @@ fn joining(buffer: &mut Buffer) {
 /// the action of the character before.
 fn mongolian_variation_selectors(buffer: &mut Buffer) {
     for i in 1..buffer.len {
-        let u = buffer.info[i].codepoint;
+        let u = buffer.soa.codepoint_at(i);
         if (0x180B..=0x180D).contains(&u) || u == 0x180F {
-            buffer.info[i].shaper_aux = buffer.info[i.wrapping_sub(1)].shaper_aux;
+            let prev_aux = buffer.soa.shaper_aux_at(i.wrapping_sub(1));
+            buffer.soa.set_shaper_aux_at(i, prev_aux);
         }
     }
 }
@@ -305,12 +308,11 @@ pub(crate) fn setup_masks_plan(ap: &ArabicPlan, buffer: &mut Buffer) {
     if buffer.script.is_some_and(|s| s.tag() == *b"Mong") {
         mongolian_variation_selectors(buffer);
     }
-    for info in buffer.infos_mut() {
-        info.mask |= ap
-            .mask_array
-            .get(usize::from(info.shaper_aux))
-            .copied()
-            .unwrap_or(0);
+    for i in 0..buffer.len {
+        let aux = usize::from(buffer.soa.shaper_aux_at(i));
+        buffer
+            .soa
+            .or_mask_at(i, ap.mask_array.get(aux).copied().unwrap_or(0));
     }
 }
 
@@ -354,13 +356,14 @@ fn record_stch(plan: &ShapePlan<'_>, _: &ShapeFont<'_, '_, '_, '_>, buffer: &mut
         return false;
     }
     let mut found = false;
-    for info in buffer.infos_mut() {
-        if info.multiplied() {
-            info.shaper_aux = if info.lig_comp() % 2 == 1 {
+    for i in 0..buffer.len {
+        if buffer.soa.multiplied_at(i) {
+            let aux = if buffer.soa.lig_comp_at(i) % 2 == 1 {
                 action::STCH_REPEATING
             } else {
                 action::STCH_FIXED
             };
+            buffer.soa.set_shaper_aux_at(i, aux);
             found = true;
         }
     }
@@ -410,7 +413,7 @@ fn apply_stch(buffer: &mut Buffer, font: &mut ShapeFont<'_, '_, '_, '_>) {
     let count = buffer.len;
     // The tiles' advances, by position, from the measuring pass.
     let mut widths = vec![0i32; count];
-    let is_stch_at = |b: &Buffer, i: usize| is_stch(b.info[i].shaper_aux);
+    let is_stch_at = |b: &Buffer, i: usize| is_stch(b.soa.shaper_aux_at(i));
 
     for cut in [false, true] {
         let new_len = count.saturating_add(extra_glyphs_needed);
@@ -421,7 +424,7 @@ fn apply_stch(buffer: &mut Buffer, font: &mut ShapeFont<'_, '_, '_, '_>) {
             if !is_stch_at(buffer, i.wrapping_sub(1)) {
                 if cut {
                     j = j.wrapping_sub(1);
-                    buffer.info[j] = buffer.info[i.wrapping_sub(1)];
+                    buffer.soa.copy_item(j, i.wrapping_sub(1));
                     buffer.pos[j] = buffer.pos[i.wrapping_sub(1)];
                 }
                 i = i.wrapping_sub(1);
@@ -438,10 +441,10 @@ fn apply_stch(buffer: &mut Buffer, font: &mut ShapeFont<'_, '_, '_, '_>) {
             while i > 0 && is_stch_at(buffer, i.wrapping_sub(1)) {
                 i = i.wrapping_sub(1);
                 if !cut && let Some(w) = widths.get_mut(i) {
-                    *w = font.h_advance(buffer.info[i].codepoint);
+                    *w = font.h_advance(buffer.soa.codepoint_at(i));
                 }
                 let width = widths.get(i).copied().unwrap_or(0);
-                if buffer.info[i].shaper_aux == action::STCH_FIXED {
+                if buffer.soa.shaper_aux_at(i) == action::STCH_FIXED {
                     w_fixed = w_fixed.saturating_add(width);
                     n_fixed = n_fixed.saturating_add(1);
                 } else {
@@ -452,9 +455,10 @@ fn apply_stch(buffer: &mut Buffer, font: &mut ShapeFont<'_, '_, '_, '_>) {
             let start = i;
             let mut context = i;
             while context > 0 && {
-                let ci = &buffer.info[context.wrapping_sub(1)];
-                !is_stch(ci.shaper_aux)
-                    && (ci.is_default_ignorable() || is_word_category(ci.general_category()))
+                let c_idx = context.wrapping_sub(1);
+                !is_stch(buffer.soa.shaper_aux_at(c_idx))
+                    && (buffer.soa.is_default_ignorable_at(c_idx)
+                        || is_word_category(buffer.soa.general_category_at(c_idx)))
             } {
                 context = context.wrapping_sub(1);
                 w_total = w_total.saturating_add(buffer.pos[context].x_advance);
@@ -528,7 +532,7 @@ fn apply_stch(buffer: &mut Buffer, font: &mut ShapeFont<'_, '_, '_, '_>) {
                     let src = k.wrapping_sub(1);
                     let width = widths.get(src).copied().unwrap_or(0);
                     let mut repeat: u32 = 1;
-                    if buffer.info[src].shaper_aux == action::STCH_REPEATING {
+                    if buffer.soa.shaper_aux_at(src) == action::STCH_REPEATING {
                         repeat = repeat.saturating_add(n_copies);
                     }
                     buffer.pos[src].x_advance = 0;
@@ -541,7 +545,7 @@ fn apply_stch(buffer: &mut Buffer, font: &mut ShapeFont<'_, '_, '_, '_>) {
                         }
                         buffer.pos[src].x_offset = x_offset;
                         j = j.wrapping_sub(1);
-                        buffer.info[j] = buffer.info[src];
+                        buffer.soa.copy_item(j, src);
                         buffer.pos[j] = buffer.pos[src];
                         if !rtl {
                             x_offset = x_offset.saturating_add(width);
@@ -600,8 +604,8 @@ const MODIFIER_COMBINING_MARKS: [u32; 14] = [
     0x08F3, // ARABIC SMALL HIGH WAW
 ];
 
-fn is_mcm(info: &Info) -> bool {
-    MODIFIER_COMBINING_MARKS.contains(&info.codepoint)
+fn is_mcm(cp: u32) -> bool {
+    MODIFIER_COMBINING_MARKS.contains(&cp)
 }
 
 /// `reorder_marks_arabic`: the modifier combining marks of classes 220
@@ -610,17 +614,19 @@ fn reorder_marks(_: &ShapePlan<'_>, buffer: &mut Buffer, start: usize, end: usiz
     let mut start = start;
     let mut i = start;
     for cc in [mcc::BELOW, mcc::ABOVE] {
-        while i < end && buffer.info[i].modified_combining_class() < cc {
+        while i < end && buffer.soa.modified_combining_class_at(i) < cc {
             i = i.wrapping_add(1);
         }
         if i == end {
             break;
         }
-        if buffer.info[i].modified_combining_class() > cc {
+        if buffer.soa.modified_combining_class_at(i) > cc {
             continue;
         }
         let mut j = i;
-        while j < end && buffer.info[j].modified_combining_class() == cc && is_mcm(&buffer.info[j])
+        while j < end
+            && buffer.soa.modified_combining_class_at(j) == cc
+            && is_mcm(buffer.soa.codepoint_at(j))
         {
             j = j.wrapping_add(1);
         }
@@ -629,10 +635,7 @@ fn reorder_marks(_: &ShapePlan<'_>, buffer: &mut Buffer, start: usize, end: usiz
         }
         buffer.merge_clusters(start, j);
         // Move i..j to start.
-        buffer
-            .info
-            .range_mut(start, j)
-            .rotate_right(j.wrapping_sub(i));
+        buffer.soa.rotate_right(start, j, j.wrapping_sub(i));
         let new_start = start.wrapping_add(j.wrapping_sub(i));
         let new_cc = if cc == mcc::BELOW {
             mcc::CCC22
@@ -640,7 +643,7 @@ fn reorder_marks(_: &ShapePlan<'_>, buffer: &mut Buffer, start: usize, end: usiz
             mcc::CCC26
         };
         while start < new_start {
-            buffer.info[start].set_modified_combining_class(new_cc);
+            buffer.soa.set_modified_combining_class_at(start, new_cc);
             start = start.wrapping_add(1);
         }
         i = j;

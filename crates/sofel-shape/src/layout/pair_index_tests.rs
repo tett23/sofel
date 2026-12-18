@@ -95,7 +95,7 @@ fn adr0210_i4_table_bounds_and_fallback() {
 #[test]
 fn adr0210_i4_selected_order_spends_budget_once() {
     use super::{
-        Layout, LookupAccel, Sub,
+        Layout, LookupAccel, LookupSlot, Sub,
         map::LookupMap,
         pair_index::{Index, PairIndex},
     };
@@ -129,6 +129,7 @@ fn adr0210_i4_selected_order_spends_budget_once() {
                 table,
                 index,
                 digest: Default::default(),
+                digest_second: Default::default(),
                 context: None,
             }
         })
@@ -146,6 +147,7 @@ fn adr0210_i4_selected_order_spends_budget_once() {
         reverse: false,
         subtables,
         digest: Default::default(),
+        digest_second: Default::default(),
     };
     let mut layout = Layout {
         gdef: super::Gdef::empty(),
@@ -153,7 +155,7 @@ fn adr0210_i4_selected_order_spends_budget_once() {
         gpos: super::Table::empty(),
         context_coverages: Default::default(),
     };
-    layout.gpos.lookups = vec![Some(lookup); 3];
+    layout.gpos.lookups = vec![LookupSlot::Prepared(lookup); 3];
     let entry = |index| LookupMap {
         index,
         auto_zwj: false,
@@ -170,7 +172,10 @@ fn adr0210_i4_selected_order_spends_budget_once() {
         .gpos
         .lookups
         .iter()
-        .flatten()
+        .filter_map(|slot| match slot {
+            LookupSlot::Prepared(lookup) => Some(lookup),
+            LookupSlot::Deferred => None,
+        })
         .map(|lookup| {
             lookup
                 .subtables

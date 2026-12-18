@@ -6,13 +6,11 @@
 //! Ported from HarfBuzz 15.1.0 `src/hb-ot-shaper-myanmar.cc`, MIT; see
 //! THIRD_PARTY_NOTICES.md.
 
-use alloc::vec::Vec;
-
 use sofel_font::read::Tag;
 
 use super::indic::{flag, pos};
 use super::syllabic::{clear_syllables, for_each_syllable, insert_dotted_circles};
-use crate::buffer::{Buffer, Info, scratch};
+use crate::buffer::{Buffer, SoaColumns, scratch};
 use crate::font::ShapeFont;
 use crate::layout::map::flags;
 use crate::plan::{NormalizationMode, Planner, ShapePlan, ShaperFuncs, ZeroWidthMarks};
@@ -54,8 +52,8 @@ const CONSONANT_FLAGS: u32 = (1 << cat::C)
     | (1 << cat::DOTTED_CIRCLE);
 
 /// `is_consonant_myanmar`: never for a glyph that ligated.
-fn is_consonant(info: &Info) -> bool {
-    !info.ligated() && flag(info.shaper_category) & CONSONANT_FLAGS != 0
+fn is_consonant(soa: &SoaColumns, i: usize) -> bool {
+    !soa.ligated_at(i) && flag(soa.shaper_category_at(i)) & CONSONANT_FLAGS != 0
 }
 
 /// `myanmar_basic_features`, applied one at a time after the reordering.
@@ -85,22 +83,27 @@ fn collect_features(planner: &mut Planner<'_, '_>) {
 
 /// `setup_masks_myanmar`: the category of each character, no masks.
 fn setup_masks(_: &ShapePlan<'_>, buffer: &mut Buffer, _: &ShapeFont<'_, '_, '_, '_>) {
-    for info in buffer.infos_mut() {
-        let [category, _] = indic_categories(info.codepoint).to_le_bytes();
-        info.shaper_category = category;
+    for i in 0..buffer.len {
+        let [category, _] = indic_categories(buffer.soa.codepoint_at(i)).to_le_bytes();
+        buffer.soa.set_shaper_category_at(i, category);
     }
 }
 
 /// `find_syllables_myanmar`, setting `HAS_BROKEN_SYLLABLE` for a broken
 /// cluster.
 fn find_syllables(buffer: &mut Buffer) {
-    let categories: Vec<u8> = buffer.infos().iter().map(|i| i.shaper_category).collect();
     let mut broken = false;
+    let len = buffer.len;
+    for c in buffer.soa.cold.get_mut(..len).unwrap_or_default() {
+        c.shaper_position = c.shaper_category;
+    }
     MYANMAR_MACHINE.syllables(
-        categories.len(),
-        |i| categories.get(i).copied().unwrap_or(cat::X),
+        len,
+        |i| buffer.soa.cold.get(i).map_or(cat::X, |c| c.shaper_position),
         |i, s| {
-            buffer.info[i].syllable = s;
+            if let Some(slot) = buffer.soa.syllables.get_mut(i) {
+                *slot = s;
+            }
             broken |= s & 0x0F == syllable::BROKEN;
         },
     );
@@ -122,40 +125,40 @@ fn setup_syllables(_: &ShapePlan<'_>, _: &ShapeFont<'_, '_, '_, '_>, buffer: &mu
 /// vowels before it, and the below-base vowels and what follows them.
 fn set_positions(buffer: &mut Buffer, start: usize, end: usize) {
     let has_reph = start.wrapping_add(3) <= end
-        && buffer.info[start].shaper_category == cat::RA
-        && buffer.info[start.wrapping_add(1)].shaper_category == cat::AS
-        && buffer.info[start.wrapping_add(2)].shaper_category == cat::H;
+        && buffer.soa.shaper_category_at(start) == cat::RA
+        && buffer.soa.shaper_category_at(start.wrapping_add(1)) == cat::AS
+        && buffer.soa.shaper_category_at(start.wrapping_add(2)) == cat::H;
     let limit = if has_reph {
         start.wrapping_add(3)
     } else {
         start
     };
     let base = (limit..end)
-        .find(|&i| is_consonant(&buffer.info[i]))
+        .find(|&i| is_consonant(&buffer.soa, i))
         .unwrap_or(start);
 
     let mut i = start;
     while i < limit {
-        buffer.info[i].shaper_position = pos::AFTER_MAIN;
+        buffer.soa.set_shaper_position_at(i, pos::AFTER_MAIN);
         i = i.wrapping_add(1);
     }
     while i < base {
-        buffer.info[i].shaper_position = pos::PRE_C;
+        buffer.soa.set_shaper_position_at(i, pos::PRE_C);
         i = i.wrapping_add(1);
     }
     if i < end {
-        buffer.info[i].shaper_position = pos::BASE_C;
+        buffer.soa.set_shaper_position_at(i, pos::BASE_C);
         i = i.wrapping_add(1);
     }
     let mut p = pos::AFTER_MAIN;
     while i < end {
-        let category = buffer.info[i].shaper_category;
+        let category = buffer.soa.shaper_category_at(i);
         let position = if category == cat::MR {
             pos::PRE_C
         } else if category == cat::VPRE {
             pos::PRE_M
         } else if category == cat::VS {
-            buffer.info[i.wrapping_sub(1)].shaper_position
+            buffer.soa.shaper_position_at(i.wrapping_sub(1))
         } else if p == pos::AFTER_MAIN && category == cat::VBLW {
             p = pos::BELOW_C;
             p
@@ -169,7 +172,7 @@ fn set_positions(buffer: &mut Buffer, start: usize, end: usize) {
         } else {
             p
         };
-        buffer.info[i].shaper_position = position;
+        buffer.soa.set_shaper_position_at(i, position);
         i = i.wrapping_add(1);
     }
 }
@@ -179,11 +182,11 @@ fn set_positions(buffer: &mut Buffer, start: usize, end: usize) {
 /// vowels put back in their order (HarfBuzz issue 3863).
 fn initial_reordering_consonant_syllable(buffer: &mut Buffer, start: usize, end: usize) {
     set_positions(buffer, start, end);
-    buffer.sort(start, end, |a, b| {
-        i32::from(a.shaper_position).wrapping_sub(i32::from(b.shaper_position))
+    buffer.sort(start, end, |soa, a, b| {
+        i32::from(soa.shaper_position_at(a)).wrapping_sub(i32::from(soa.shaper_position_at(b)))
     });
 
-    let mut left = (start..end).filter(|&i| buffer.info[i].shaper_position == pos::PRE_M);
+    let mut left = (start..end).filter(|&i| buffer.soa.shaper_position_at(i) == pos::PRE_M);
     let first_left_matra = left.clone().next().unwrap_or(end);
     let last_left_matra = left.next_back().unwrap_or(end);
     if first_left_matra < last_left_matra {
@@ -191,7 +194,7 @@ fn initial_reordering_consonant_syllable(buffer: &mut Buffer, start: usize, end:
         // Reverse back the variation selectors and the like.
         let mut i = first_left_matra;
         for j in first_left_matra..=last_left_matra {
-            if buffer.info[j].shaper_category == cat::VPRE {
+            if buffer.soa.shaper_category_at(j) == cat::VPRE {
                 buffer.reverse_range(i, j.wrapping_add(1));
                 i = j.wrapping_add(1);
             }
@@ -212,7 +215,7 @@ fn reorder(_: &ShapePlan<'_>, font: &ShapeFont<'_, '_, '_, '_>, buffer: &mut Buf
     );
     for_each_syllable(buffer, |b, start, end| {
         if matches!(
-            b.info[start].syllable & 0x0F,
+            b.soa.syllable_at(start) & 0x0F,
             syllable::CONSONANT | syllable::BROKEN
         ) {
             initial_reordering_consonant_syllable(b, start, end);

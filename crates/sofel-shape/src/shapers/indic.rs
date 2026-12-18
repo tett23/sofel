@@ -16,7 +16,7 @@ use sofel_font::read::gsub::SubstSubtable;
 
 use super::syllabic::{clear_syllables, for_each_syllable, insert_dotted_circles};
 use super::vowel_constraints;
-use crate::buffer::{Buffer, Info, Mask, scratch};
+use crate::buffer::{Buffer, Mask, SoaColumns, scratch};
 use crate::font::ShapeFont;
 use crate::layout::map::{Map, flags};
 use crate::layout::would::{WouldApply, lookup_would_substitute};
@@ -100,17 +100,17 @@ const JOINER_FLAGS: u32 = (1 << cat::ZWJ) | (1 << cat::ZWNJ);
 const MATRA_FLAGS: u32 = (1 << cat::M) | (1 << cat::MPST);
 
 /// `is_one_of`: never for a glyph that ligated.
-fn is_one_of(info: &Info, flags: u32) -> bool {
-    !info.ligated() && flag(info.shaper_category) & flags != 0
+fn is_one_of(soa: &SoaColumns, i: usize, flags: u32) -> bool {
+    !soa.ligated_at(i) && flag(soa.shaper_category_at(i)) & flags != 0
 }
-fn is_consonant(info: &Info) -> bool {
-    is_one_of(info, CONSONANT_FLAGS)
+fn is_consonant(soa: &SoaColumns, i: usize) -> bool {
+    is_one_of(soa, i, CONSONANT_FLAGS)
 }
-fn is_joiner(info: &Info) -> bool {
-    is_one_of(info, JOINER_FLAGS)
+fn is_joiner(soa: &SoaColumns, i: usize) -> bool {
+    is_one_of(soa, i, JOINER_FLAGS)
 }
-fn is_halant(info: &Info) -> bool {
-    is_one_of(info, flag(cat::H))
+fn is_halant(soa: &SoaColumns, i: usize) -> bool {
+    is_one_of(soa, i, flag(cat::H))
 }
 
 /// `reph_mode_t`.
@@ -413,23 +413,30 @@ fn consonant_position_from_face(
 
 /// `setup_masks_indic`: the category and position of each character.
 fn setup_masks(_: &ShapePlan<'_>, buffer: &mut Buffer, _: &ShapeFont<'_, '_, '_, '_>) {
-    for info in buffer.infos_mut() {
-        let [category, position] = indic_categories(info.codepoint).to_le_bytes();
-        info.shaper_category = category;
-        info.shaper_position = position;
+    for i in 0..buffer.len {
+        let [category, position] = indic_categories(buffer.soa.codepoint_at(i)).to_le_bytes();
+        buffer.soa.set_shaper_category_at(i, category);
+        buffer.soa.set_shaper_position_at(i, position);
     }
 }
 
 /// `find_syllables_indic`, setting `HAS_BROKEN_SYLLABLE` for a broken
 /// cluster.
 pub(crate) fn find_syllables(buffer: &mut Buffer) {
-    let categories: Vec<u8> = buffer.infos().iter().map(|i| i.shaper_category).collect();
+    let categories: Vec<u8> = buffer
+        .soa
+        .cold
+        .get(..buffer.len)
+        .unwrap_or_default()
+        .iter()
+        .map(|c| c.shaper_category)
+        .collect();
     let mut broken = false;
     INDIC_MACHINE.syllables(
         categories.len(),
         |i| categories.get(i).copied().unwrap_or(cat::X),
         |i, s| {
-            buffer.info[i].syllable = s;
+            buffer.soa.set_syllable_at(i, s);
             broken |= s & 0x0F == syllable::BROKEN;
         },
     );
@@ -452,10 +459,10 @@ fn update_consonant_positions(plan: &ShapePlan<'_>, ip: &IndicPlan, buffer: &mut
         return;
     }
     for i in 0..buffer.len {
-        if buffer.info[i].shaper_position == pos::BASE_C {
-            let consonant = buffer.info[i].codepoint;
+        if buffer.soa.shaper_position_at(i) == pos::BASE_C {
+            let consonant = buffer.soa.codepoint_at(i);
             let p = consonant_position_from_face(ip, &plan.layout.gsub, consonant, virama, buffer);
-            buffer.info[i].shaper_position = p;
+            buffer.soa.set_shaper_position_at(i, p);
         }
     }
 }
@@ -464,15 +471,9 @@ fn update_consonant_positions(plan: &ShapePlan<'_>, ip: &IndicPlan, buffer: &mut
 /// (HarfBuzz's `memmove` with a saved item).
 fn move_item(buffer: &mut Buffer, from: usize, to: usize) {
     if from < to {
-        buffer
-            .info
-            .range_mut(from, to.wrapping_add(1))
-            .rotate_left(1);
+        buffer.soa.rotate_left(from, to.wrapping_add(1), 1);
     } else if to < from {
-        buffer
-            .info
-            .range_mut(to, from.wrapping_add(1))
-            .rotate_right(1);
+        buffer.soa.rotate_right(to, from.wrapping_add(1), 1);
     }
 }
 
@@ -486,20 +487,20 @@ fn initial_reordering_consonant_syllable(
     end: usize,
 ) {
     let gsub = &plan.layout.gsub;
-    let category = |b: &Buffer, i: usize| b.info[i].shaper_category;
+    let category = |b: &Buffer, i: usize| b.soa.shaper_category_at(i);
 
     // For compatibility with legacy usage in Kannada, Ra, H, ZWJ must
     // behave like Ra, ZWJ, H.
     if script_is(plan, b"Knda")
         && start.wrapping_add(3) <= end
-        && is_one_of(&buffer.info[start], flag(cat::RA))
-        && is_one_of(&buffer.info[start.wrapping_add(1)], flag(cat::H))
-        && is_one_of(&buffer.info[start.wrapping_add(2)], flag(cat::ZWJ))
+        && is_one_of(&buffer.soa, start, flag(cat::RA))
+        && is_one_of(&buffer.soa, start.wrapping_add(1), flag(cat::H))
+        && is_one_of(&buffer.soa, start.wrapping_add(2), flag(cat::ZWJ))
     {
         buffer.merge_clusters(start.wrapping_add(1), start.wrapping_add(3));
-        let a = buffer.info[start.wrapping_add(1)];
-        buffer.info[start.wrapping_add(1)] = buffer.info[start.wrapping_add(2)];
-        buffer.info[start.wrapping_add(2)] = a;
+        buffer
+            .soa
+            .swap_items(start.wrapping_add(1), start.wrapping_add(2));
     }
 
     // 1. Find the base consonant.
@@ -509,15 +510,15 @@ fn initial_reordering_consonant_syllable(
     let mode = ip.config.reph_mode;
     if ip.mask(RPHF) != 0
         && start.wrapping_add(3) <= end
-        && ((mode == RephMode::Implicit && !is_joiner(&buffer.info[start.wrapping_add(2)]))
+        && ((mode == RephMode::Implicit && !is_joiner(&buffer.soa, start.wrapping_add(2)))
             || (mode == RephMode::Explicit && category(buffer, start.wrapping_add(2)) == cat::ZWJ))
     {
         // See whether it matches the `rphf` feature.
         let glyphs = [
-            buffer.info[start].codepoint,
-            buffer.info[start.wrapping_add(1)].codepoint,
+            buffer.soa.codepoint_at(start),
+            buffer.soa.codepoint_at(start.wrapping_add(1)),
             if mode == RephMode::Explicit {
-                buffer.info[start.wrapping_add(2)].codepoint
+                buffer.soa.codepoint_at(start.wrapping_add(2))
             } else {
                 0
             },
@@ -528,7 +529,7 @@ fn initial_reordering_consonant_syllable(
             || (mode == RephMode::Explicit && ip.rphf.would_substitute(gsub, &glyphs, buffer))
         {
             limit = limit.wrapping_add(2);
-            while limit < end && is_joiner(&buffer.info[limit]) {
+            while limit < end && is_joiner(&buffer.soa, limit) {
                 limit = limit.wrapping_add(1);
             }
             base = start;
@@ -536,7 +537,7 @@ fn initial_reordering_consonant_syllable(
         }
     } else if mode == RephMode::LogRepha && category(buffer, start) == cat::REPHA {
         limit = limit.wrapping_add(1);
-        while limit < end && is_joiner(&buffer.info[limit]) {
+        while limit < end && is_joiner(&buffer.soa, limit) {
             limit = limit.wrapping_add(1);
         }
         base = start;
@@ -552,22 +553,18 @@ fn initial_reordering_consonant_syllable(
         let mut seen_below = false;
         loop {
             i = i.wrapping_sub(1);
-            let info = buffer.info[i];
-            if is_consonant(&info) {
-                if info.shaper_position != pos::BELOW_C
-                    && (info.shaper_position != pos::POST_C || seen_below)
-                {
+            let sc = buffer.soa.shaper_category_at(i);
+            let sp = buffer.soa.shaper_position_at(i);
+            if is_consonant(&buffer.soa, i) {
+                if sp != pos::BELOW_C && (sp != pos::POST_C || seen_below) {
                     base = i;
                     break;
                 }
-                if info.shaper_position == pos::BELOW_C {
+                if sp == pos::BELOW_C {
                     seen_below = true;
                 }
                 base = i;
-            } else if start < i
-                && info.shaper_category == cat::ZWJ
-                && category(buffer, i.wrapping_sub(1)) == cat::H
-            {
+            } else if start < i && sc == cat::ZWJ && category(buffer, i.wrapping_sub(1)) == cat::H {
                 // A ZWJ after a halant stops the search and asks for an
                 // explicit half form.
                 break;
@@ -585,15 +582,16 @@ fn initial_reordering_consonant_syllable(
     }
 
     // Reorder characters.
-    for i in start..base {
-        let p = &mut buffer.info[i].shaper_position;
-        *p = (*p).min(pos::PRE_C);
+    for c in buffer.soa.cold.get_mut(start..base).unwrap_or_default() {
+        c.shaper_position = c.shaper_position.min(pos::PRE_C);
     }
     if base < end {
-        buffer.info[base].shaper_position = pos::BASE_C;
+        buffer.soa.set_shaper_position_at(base, pos::BASE_C);
     }
     if has_reph {
-        buffer.info[start].shaper_position = pos::RA_TO_BECOME_REPH;
+        buffer
+            .soa
+            .set_shaper_position_at(start, pos::RA_TO_BECOME_REPH);
     }
 
     // For the old specifications, move the first post-base halant after
@@ -604,7 +602,7 @@ fn initial_reordering_consonant_syllable(
         if let Some(i) = (base.wrapping_add(1)..end).find(|&i| category(buffer, i) == cat::H) {
             let mut j = end.wrapping_sub(1);
             while j > i {
-                if is_consonant(&buffer.info[j])
+                if is_consonant(&buffer.soa, j)
                     || (disallow_double_halants && category(buffer, j) == cat::H)
                 {
                     break;
@@ -626,22 +624,23 @@ fn initial_reordering_consonant_syllable(
                 & (JOINER_FLAGS | flag(cat::N) | flag(cat::RS) | flag(cat::CM) | flag(cat::H))
                 != 0
             {
-                buffer.info[i].shaper_position = last_pos;
-                if c == cat::H && buffer.info[i].shaper_position == pos::PRE_M {
+                buffer.soa.set_shaper_position_at(i, last_pos);
+                if c == cat::H && buffer.soa.shaper_position_at(i) == pos::PRE_M {
                     // Uniscribe doesn't move the halant with a left matra.
                     if let Some(j) = (start.wrapping_add(1)..=i)
                         .rev()
-                        .find(|&j| buffer.info[j.wrapping_sub(1)].shaper_position != pos::PRE_M)
+                        .find(|&j| buffer.soa.shaper_position_at(j.wrapping_sub(1)) != pos::PRE_M)
                     {
-                        buffer.info[i].shaper_position =
-                            buffer.info[j.wrapping_sub(1)].shaper_position;
+                        let p = buffer.soa.shaper_position_at(j.wrapping_sub(1));
+                        buffer.soa.set_shaper_position_at(i, p);
                     }
                 }
-            } else if buffer.info[i].shaper_position != pos::SMVD {
+            } else if buffer.soa.shaper_position_at(i) != pos::SMVD {
                 if c == cat::MPST && i > start && category(buffer, i.wrapping_sub(1)) == cat::SM {
-                    buffer.info[i.wrapping_sub(1)].shaper_position = buffer.info[i].shaper_position;
+                    let p = buffer.soa.shaper_position_at(i);
+                    buffer.soa.set_shaper_position_at(i.wrapping_sub(1), p);
                 }
-                last_pos = buffer.info[i].shaper_position;
+                last_pos = buffer.soa.shaper_position_at(i);
             }
         }
     }
@@ -650,11 +649,16 @@ fn initial_reordering_consonant_syllable(
     {
         let mut last = base;
         for i in base.wrapping_add(1)..end {
-            if is_consonant(&buffer.info[i]) {
-                let p = buffer.info[i].shaper_position;
-                for j in last.wrapping_add(1)..i {
-                    if buffer.info[j].shaper_position < pos::SMVD {
-                        buffer.info[j].shaper_position = p;
+            if is_consonant(&buffer.soa, i) {
+                let p = buffer.soa.shaper_position_at(i);
+                for c in buffer
+                    .soa
+                    .cold
+                    .get_mut(last.wrapping_add(1)..i)
+                    .unwrap_or_default()
+                {
+                    if c.shaper_position < pos::SMVD {
+                        c.shaper_position = p;
                     }
                 }
                 last = i;
@@ -666,21 +670,33 @@ fn initial_reordering_consonant_syllable(
 
     {
         // Use `syllable` for the sort accounting for a while.
-        let syllable = buffer.info[start].syllable;
-        for i in start..end {
-            buffer.info[i].syllable = u8::try_from(i.wrapping_sub(start) & 0xFF).unwrap_or(0);
+        let syllable = buffer.soa.syllable_at(start);
+        for (rel, slot) in buffer
+            .soa
+            .syllables
+            .get_mut(start..end)
+            .unwrap_or_default()
+            .iter_mut()
+            .enumerate()
+        {
+            *slot = u8::try_from(rel & 0xFF).unwrap_or(0);
         }
-        buffer
-            .info
-            .range_mut(start, end)
-            .sort_by_key(|i| i.shaper_position);
+        buffer.soa.sort_by_shaper_position(start, end);
 
         // Find the base again; also flip the left matra sequence.
         let mut first_left_matra = end;
         let mut last_left_matra = end;
         base = end;
-        for i in start..end {
-            let p = buffer.info[i].shaper_position;
+        for (rel, cold) in buffer
+            .soa
+            .cold
+            .get(start..end)
+            .unwrap_or_default()
+            .iter()
+            .enumerate()
+        {
+            let i = start.wrapping_add(rel);
+            let p = cold.shaper_position;
             if p == pos::BASE_C {
                 base = i;
                 break;
@@ -709,18 +725,19 @@ fn initial_reordering_consonant_syllable(
             buffer.merge_clusters(base, end);
         } else {
             for i in base..end {
-                if buffer.info[i].syllable == 255 {
+                let syl = buffer.soa.syllable_at(i);
+                if syl == 255 {
                     continue;
                 }
                 let mut min = i;
                 let mut max = i;
-                let mut j = start.wrapping_add(usize::from(buffer.info[i].syllable));
+                let mut j = start.wrapping_add(usize::from(syl));
                 let mut steps = end.wrapping_sub(start);
                 while j != i && steps > 0 {
                     min = min.min(j);
                     max = max.max(j);
-                    let next = start.wrapping_add(usize::from(buffer.info[j].syllable));
-                    buffer.info[j].syllable = 255;
+                    let next = start.wrapping_add(usize::from(buffer.soa.syllable_at(j)));
+                    buffer.soa.set_syllable_at(j, 255);
                     j = next;
                     steps = steps.wrapping_sub(1);
                 }
@@ -728,28 +745,33 @@ fn initial_reordering_consonant_syllable(
             }
         }
 
-        for i in start..end {
-            buffer.info[i].syllable = syllable;
+        for slot in buffer.soa.syllables.get_mut(start..end).unwrap_or_default() {
+            *slot = syllable;
         }
     }
 
     // Set up the masks.
     {
         let mut i = start;
-        while i < end && buffer.info[i].shaper_position == pos::RA_TO_BECOME_REPH {
-            buffer.info[i].mask |= ip.mask(RPHF);
+        while i < end && buffer.soa.shaper_position_at(i) == pos::RA_TO_BECOME_REPH {
+            buffer.soa.or_mask_at(i, ip.mask(RPHF));
             i = i.wrapping_add(1);
         }
         let mut pre = ip.mask(HALF);
         if !ip.is_old_spec && ip.config.blwf_mode == BlwfMode::PreAndPost {
             pre |= ip.mask(BLWF);
         }
-        for i in start..base {
-            buffer.info[i].mask |= pre;
+        for m in buffer.soa.masks.get_mut(start..base).unwrap_or_default() {
+            *m |= pre;
         }
         let post = ip.mask(BLWF) | ip.mask(ABVF) | ip.mask(PSTF);
-        for i in base.wrapping_add(1)..end {
-            buffer.info[i].mask |= post;
+        for m in buffer
+            .soa
+            .masks
+            .get_mut(base.wrapping_add(1)..end)
+            .unwrap_or_default()
+        {
+            *m |= post;
         }
     }
 
@@ -763,8 +785,8 @@ fn initial_reordering_consonant_syllable(
                 && category(buffer, i.wrapping_add(1)) == cat::H
                 && (i.wrapping_add(2) == base || category(buffer, i.wrapping_add(2)) != cat::ZWJ)
             {
-                buffer.info[i].mask |= ip.mask(BLWF);
-                buffer.info[i.wrapping_add(1)].mask |= ip.mask(BLWF);
+                buffer.soa.or_mask_at(i, ip.mask(BLWF));
+                buffer.soa.or_mask_at(i.wrapping_add(1), ip.mask(BLWF));
             }
             i = i.wrapping_add(1);
         }
@@ -776,12 +798,12 @@ fn initial_reordering_consonant_syllable(
         let mut i = base.wrapping_add(1);
         while i.wrapping_add(pref_len).wrapping_sub(1) < end {
             let glyphs = [
-                buffer.info[i].codepoint,
-                buffer.info[i.wrapping_add(1)].codepoint,
+                buffer.soa.codepoint_at(i),
+                buffer.soa.codepoint_at(i.wrapping_add(1)),
             ];
             if ip.pref.would_substitute(gsub, &glyphs, buffer) {
-                buffer.info[i].mask |= ip.mask(PREF);
-                buffer.info[i.wrapping_add(1)].mask |= ip.mask(PREF);
+                buffer.soa.or_mask_at(i, ip.mask(PREF));
+                buffer.soa.or_mask_at(i.wrapping_add(1), ip.mask(PREF));
                 break;
             }
             i = i.wrapping_add(1);
@@ -790,15 +812,15 @@ fn initial_reordering_consonant_syllable(
 
     // Apply the ZWJ and ZWNJ effects: a ZWNJ disables `half`.
     for i in start.wrapping_add(1)..end {
-        if is_joiner(&buffer.info[i]) {
+        if is_joiner(&buffer.soa, i) {
             let non_joiner = category(buffer, i) == cat::ZWNJ;
             let mut j = i;
             loop {
                 j = j.wrapping_sub(1);
                 if non_joiner {
-                    buffer.info[j].mask &= !ip.mask(HALF);
+                    buffer.soa.and_mask_at(j, !ip.mask(HALF));
                 }
-                if !(j > start && !is_consonant(&buffer.info[j])) {
+                if !(j > start && !is_consonant(&buffer.soa, j)) {
                     break;
                 }
             }
@@ -814,7 +836,7 @@ fn initial_reordering_syllable(
     start: usize,
     end: usize,
 ) {
-    match buffer.info[start].syllable & 0x0F {
+    match buffer.soa.syllable_at(start) & 0x0F {
         syllable::CONSONANT | syllable::VOWEL | syllable::STANDALONE | syllable::BROKEN => {
             initial_reordering_consonant_syllable(plan, ip, buffer, start, end);
         }
@@ -851,11 +873,11 @@ fn initial_reordering(
 /// and after a joiner that follows it.
 fn reph_after_halant(buffer: &Buffer, start: usize, base: usize) -> Option<usize> {
     let mut p = start.wrapping_add(1);
-    while p < base && !is_halant(&buffer.info[p]) {
+    while p < base && !is_halant(&buffer.soa, p) {
         p = p.wrapping_add(1);
     }
-    if p < base && is_halant(&buffer.info[p]) {
-        if p.wrapping_add(1) < base && is_joiner(&buffer.info[p.wrapping_add(1)]) {
+    if p < base && is_halant(&buffer.soa, p) {
+        if p.wrapping_add(1) < base && is_joiner(&buffer.soa, p.wrapping_add(1)) {
             p = p.wrapping_add(1);
         }
         Some(p)
@@ -881,7 +903,7 @@ fn new_reph_position(
         if reph_pos == pos::AFTER_MAIN {
             let mut p = base;
             while p.wrapping_add(1) < end
-                && buffer.info[p.wrapping_add(1)].shaper_position <= pos::AFTER_MAIN
+                && buffer.soa.shaper_position_at(p.wrapping_add(1)) <= pos::AFTER_MAIN
             {
                 p = p.wrapping_add(1);
             }
@@ -893,7 +915,7 @@ fn new_reph_position(
         if reph_pos == pos::AFTER_SUB {
             let mut p = base;
             while p.wrapping_add(1) < end
-                && flag(buffer.info[p.wrapping_add(1)].shaper_position)
+                && flag(buffer.soa.shaper_position_at(p.wrapping_add(1)))
                     & (flag(pos::POST_C) | flag(pos::AFTER_POST) | flag(pos::SMVD))
                     == 0
             {
@@ -911,13 +933,13 @@ fn new_reph_position(
     // 6. The end of the syllable, before the syllable modifiers and
     // Vedic signs, and before the halant of a matra, halant.
     let mut p = end.wrapping_sub(1);
-    while p > start && buffer.info[p].shaper_position == pos::SMVD {
+    while p > start && buffer.soa.shaper_position_at(p) == pos::SMVD {
         p = p.wrapping_sub(1);
     }
-    if is_halant(&buffer.info[p]) {
+    if is_halant(&buffer.soa, p) {
         let mut i = base.wrapping_add(1);
         while i < p {
-            if flag(buffer.info[i].shaper_category) & MATRA_FLAGS != 0 {
+            if flag(buffer.soa.shaper_category_at(i)) & MATRA_FLAGS != 0 {
                 p = p.wrapping_sub(1);
             }
             i = i.wrapping_add(1);
@@ -941,10 +963,12 @@ fn final_reordering_syllable(
     let virama = ip.virama_glyph;
     if virama != 0 {
         for i in start..end {
-            let info = &mut buffer.info[i];
-            if info.codepoint == virama && info.ligated() && info.multiplied() {
-                info.shaper_category = cat::H;
-                info.clear_ligated_and_multiplied();
+            if buffer.soa.codepoint_at(i) == virama
+                && buffer.soa.ligated_at(i)
+                && buffer.soa.multiplied_at(i)
+            {
+                buffer.soa.set_shaper_category_at(i, cat::H);
+                buffer.soa.clear_ligated_and_multiplied_at(i);
             }
         }
     }
@@ -954,67 +978,64 @@ fn final_reordering_syllable(
     // Find the base again.
     let mut base = start;
     while base < end {
-        if buffer.info[base].shaper_position >= pos::BASE_C {
-            if try_pref && base.wrapping_add(1) < end {
-                if let Some(i) =
-                    (base.wrapping_add(1)..end).find(|&i| buffer.info[i].mask & ip.mask(PREF) != 0)
-                {
-                    let info = buffer.info[i];
-                    if !(info.substituted() && info.ligated_and_didnt_multiply()) {
-                        // A `pref` candidate that formed nothing: the base
-                        // is around here.
-                        base = i;
-                        while base < end && is_halant(&buffer.info[base]) {
-                            base = base.wrapping_add(1);
-                        }
-                        if base < end {
-                            buffer.info[base].shaper_position = pos::BASE_C;
-                        }
-                        try_pref = false;
-                    }
+        if buffer.soa.shaper_position_at(base) >= pos::BASE_C {
+            if try_pref
+                && base.wrapping_add(1) < end
+                && let Some(i) = (base.wrapping_add(1)..end)
+                    .find(|&i| buffer.soa.mask_at(i) & ip.mask(PREF) != 0)
+                && !(buffer.soa.substituted_at(i) && buffer.soa.ligated_and_didnt_multiply_at(i))
+            {
+                // A `pref` candidate that formed nothing: the base
+                // is around here.
+                base = i;
+                while base < end && is_halant(&buffer.soa, base) {
+                    base = base.wrapping_add(1);
                 }
-                if base == end {
-                    break;
+                if base < end {
+                    buffer.soa.set_shaper_position_at(base, pos::BASE_C);
                 }
+                try_pref = false;
+            }
+            if try_pref && base == end {
+                break;
             }
             // For Malayalam, skip over unformed below- (but not post-)
             // forms.
             if script_is(plan, b"Mlym") {
                 let mut i = base.wrapping_add(1);
                 while i < end {
-                    while i < end && is_joiner(&buffer.info[i]) {
+                    while i < end && is_joiner(&buffer.soa, i) {
                         i = i.wrapping_add(1);
                     }
-                    if i == end || !is_halant(&buffer.info[i]) {
+                    if i == end || !is_halant(&buffer.soa, i) {
                         break;
                     }
                     i = i.wrapping_add(1);
-                    while i < end && is_joiner(&buffer.info[i]) {
+                    while i < end && is_joiner(&buffer.soa, i) {
                         i = i.wrapping_add(1);
                     }
                     if i < end
-                        && is_consonant(&buffer.info[i])
-                        && buffer.info[i].shaper_position == pos::BELOW_C
+                        && is_consonant(&buffer.soa, i)
+                        && buffer.soa.shaper_position_at(i) == pos::BELOW_C
                     {
                         base = i;
-                        buffer.info[base].shaper_position = pos::BASE_C;
+                        buffer.soa.set_shaper_position_at(base, pos::BASE_C);
                     }
                     i = i.wrapping_add(1);
                 }
             }
-            if start < base && buffer.info[base].shaper_position > pos::BASE_C {
+            if start < base && buffer.soa.shaper_position_at(base) > pos::BASE_C {
                 base = base.wrapping_sub(1);
             }
             break;
         }
         base = base.wrapping_add(1);
     }
-    if base == end && start < base && is_one_of(&buffer.info[base.wrapping_sub(1)], flag(cat::ZWJ))
-    {
+    if base == end && start < base && is_one_of(&buffer.soa, base.wrapping_sub(1), flag(cat::ZWJ)) {
         base = base.wrapping_sub(1);
     }
     if base < end {
-        while start < base && is_one_of(&buffer.info[base], flag(cat::N) | flag(cat::H)) {
+        while start < base && is_one_of(&buffer.soa, base, flag(cat::N) | flag(cat::H)) {
             base = base.wrapping_sub(1);
         }
     }
@@ -1034,17 +1055,17 @@ fn final_reordering_syllable(
         if not_mlym_or_taml {
             loop {
                 while new_pos > start
-                    && !is_one_of(&buffer.info[new_pos], MATRA_FLAGS | flag(cat::H))
+                    && !is_one_of(&buffer.soa, new_pos, MATRA_FLAGS | flag(cat::H))
                 {
                     new_pos = new_pos.wrapping_sub(1);
                 }
                 // Only a halant that does not belong to the matra.
-                if is_halant(&buffer.info[new_pos])
-                    && buffer.info[new_pos].shaper_position != pos::PRE_M
+                if is_halant(&buffer.soa, new_pos)
+                    && buffer.soa.shaper_position_at(new_pos) != pos::PRE_M
                 {
                     // A ZWJ after the halant: keep searching.
                     if new_pos.wrapping_add(1) < end
-                        && buffer.info[new_pos.wrapping_add(1)].shaper_category == cat::ZWJ
+                        && buffer.soa.shaper_category_at(new_pos.wrapping_add(1)) == cat::ZWJ
                         && new_pos > start
                     {
                         new_pos = new_pos.wrapping_sub(1);
@@ -1057,11 +1078,11 @@ fn final_reordering_syllable(
             }
         }
 
-        if start < new_pos && buffer.info[new_pos].shaper_position != pos::PRE_M {
+        if start < new_pos && buffer.soa.shaper_position_at(new_pos) != pos::PRE_M {
             // See whether there are matras to move.
             let mut i = new_pos;
             while i > start {
-                if buffer.info[i.wrapping_sub(1)].shaper_position == pos::PRE_M {
+                if buffer.soa.shaper_position_at(i.wrapping_sub(1)) == pos::PRE_M {
                     let old_pos = i.wrapping_sub(1);
                     if old_pos < base && base <= new_pos {
                         base = base.wrapping_sub(1);
@@ -1074,7 +1095,7 @@ fn final_reordering_syllable(
                 i = i.wrapping_sub(1);
             }
         } else if let Some(i) =
-            (start..base).find(|&i| buffer.info[i].shaper_position == pos::PRE_M)
+            (start..base).find(|&i| buffer.soa.shaper_position_at(i) == pos::PRE_M)
         {
             buffer.merge_clusters(i, end.min(base.wrapping_add(1)));
         }
@@ -1082,10 +1103,10 @@ fn final_reordering_syllable(
 
     // Reorder the reph: a reph from Ra, H (or Ra, H, ZWJ) moves only if it
     // ligated, an encoded repha only if it did not.
-    let first = buffer.info[start];
     if start.wrapping_add(1) < end
-        && first.shaper_position == pos::RA_TO_BECOME_REPH
-        && ((first.shaper_category == cat::REPHA) ^ first.ligated_and_didnt_multiply())
+        && buffer.soa.shaper_position_at(start) == pos::RA_TO_BECOME_REPH
+        && ((buffer.soa.shaper_category_at(start) == cat::REPHA)
+            ^ buffer.soa.ligated_and_didnt_multiply_at(start))
     {
         let new_reph_pos = new_reph_position(ip, buffer, start, end, base);
         buffer.merge_clusters(start, new_reph_pos.wrapping_add(1));
@@ -1100,14 +1121,15 @@ fn final_reordering_syllable(
     if try_pref
         && base.wrapping_add(1) < end
         && let Some(i) =
-            (base.wrapping_add(1)..end).find(|&i| buffer.info[i].mask & ip.mask(PREF) != 0)
-        && buffer.info[i].ligated_and_didnt_multiply()
+            (base.wrapping_add(1)..end).find(|&i| buffer.soa.mask_at(i) & ip.mask(PREF) != 0)
+        && buffer.soa.ligated_and_didnt_multiply_at(i)
     {
         let mut new_pos = base;
         if not_mlym_or_taml {
             while new_pos > start
                 && !is_one_of(
-                    &buffer.info[new_pos.wrapping_sub(1)],
+                    &buffer.soa,
+                    new_pos.wrapping_sub(1),
                     MATRA_FLAGS | flag(cat::H),
                 )
             {
@@ -1115,9 +1137,9 @@ fn final_reordering_syllable(
             }
         }
         if new_pos > start
-            && is_halant(&buffer.info[new_pos.wrapping_sub(1)])
+            && is_halant(&buffer.soa, new_pos.wrapping_sub(1))
             && new_pos < end
-            && is_joiner(&buffer.info[new_pos])
+            && is_joiner(&buffer.soa, new_pos)
         {
             new_pos = new_pos.wrapping_add(1);
         }
@@ -1128,11 +1150,11 @@ fn final_reordering_syllable(
     }
 
     // Apply `init` to a left matra at the start of a word.
-    if buffer.info[start].shaper_position == pos::PRE_M {
+    if buffer.soa.shaper_position_at(start) == pos::PRE_M {
         let word_start = start == 0
-            || !(1..=12).contains(&(buffer.info[start.wrapping_sub(1)].general_category() as u8));
+            || !(1..=12).contains(&(buffer.soa.general_category_at(start.wrapping_sub(1)) as u8));
         if word_start {
-            buffer.info[start].mask |= ip.mask(INIT);
+            buffer.soa.or_mask_at(start, ip.mask(INIT));
         } else {
             buffer.unsafe_to_break(start.wrapping_sub(1), start.wrapping_add(1));
         }

@@ -377,15 +377,19 @@ pub(crate) fn extension_target(data: &[u8], extension: u16) -> Result<(u16, &[u8
 /// the subtable's view does. HarfBuzz applies nothing for a subtable
 /// that fails. It also drops a whole extension lookup whose subtables
 /// point to different types; see [`Lookup::extension_types_agree`].
-pub fn subtable<'a>(lookup: &Lookup<'a>, i: usize) -> Result<SubstSubtable<'a>, ReadError> {
+/// The effective lookup type and unwrapped subtable bytes for subtable `i`.
+pub fn unwrapped_subtable<'a>(lookup: &Lookup<'a>, i: usize) -> Result<(u16, &'a [u8]), ReadError> {
     let data = lookup.subtable_data(i).ok_or(ReadError::OutOfBounds)?;
     match lookup.lookup_type() {
-        EXTENSION => {
-            let (ty, target) = extension_target(data, EXTENSION)?;
-            parse(ty, target)
-        }
-        ty => parse(ty, data),
+        EXTENSION => extension_target(data, EXTENSION),
+        ty => Ok((ty, data)),
     }
+}
+
+/// Subtable `i` of `lookup`, following an extension (type 8) to its type.
+pub fn subtable<'a>(lookup: &Lookup<'a>, i: usize) -> Result<SubstSubtable<'a>, ReadError> {
+    let (ty, data) = unwrapped_subtable(lookup, i)?;
+    parse(ty, data)
 }
 
 /// The lookup type after following extensions, from the first subtable

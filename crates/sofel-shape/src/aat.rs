@@ -372,26 +372,26 @@ impl<'a> StateTable<'a> {
                 .map(usize::from),
         }
     }
-    fn class(&self, glyph: Option<&crate::buffer::Info>) -> usize {
-        glyph.map_or(0, |g| {
-            if g.codepoint == 0xffff {
+    fn class(&self, glyph: Option<u32>) -> usize {
+        glyph.map_or(0, |codepoint| {
+            if codepoint == 0xffff {
                 2
             } else {
-                self.covered_class(g.codepoint)
+                self.covered_class(codepoint)
                     .filter(|&c| c < self.num_classes)
                     .unwrap_or(1)
             }
         })
     }
-    fn cached_class(&self, glyph: Option<&crate::buffer::Info>, cache: &mut ClassCache) -> usize {
-        let Some(g) = glyph else {
+    fn cached_class(&self, glyph: Option<u32>, cache: &mut ClassCache) -> usize {
+        let Some(codepoint) = glyph else {
             return 0;
         };
-        if let Some(class) = cache.get(g.codepoint) {
+        if let Some(class) = cache.get(codepoint) {
             return class;
         }
-        let class = self.class(Some(g));
-        cache.set(g.codepoint, class);
+        let class = self.class(Some(codepoint));
+        cache.set(codepoint, class);
         class
     }
     fn can_start(&self, glyph: u32) -> bool {
@@ -434,11 +434,18 @@ impl<'a> StateTable<'a> {
     pub fn drive(
         &self,
         buffer: &mut crate::buffer::Buffer,
-        replace: &mut impl FnMut(&mut crate::buffer::Info, u16),
+        replace: &mut impl FnMut(&mut crate::buffer::SoaColumns, usize, u16),
         enabled: impl Fn(u32) -> bool,
     ) {
         let mut state = usize::from(self.start_state());
-        if !buffer.infos().iter().any(|g| self.can_start(g.codepoint)) {
+        if !buffer
+            .soa
+            .codepoints
+            .get(..buffer.len)
+            .unwrap_or_default()
+            .iter()
+            .any(|&cp| self.can_start(cp))
+        {
             return;
         }
         let separate = matches!(self.kind, MachineKind::Insert(_) | MachineKind::Ligature(_));
@@ -456,8 +463,8 @@ impl<'a> StateTable<'a> {
         let mut reused_class = None;
         while buffer.successful {
             let (idx, len) = (buffer.idx, buffer.len);
-            if let Some(info) = buffer.infos().get(idx) {
-                cluster = info.cluster;
+            if idx < len {
+                cluster = buffer.soa.cluster_at(idx);
             }
             if !enabled(cluster) {
                 reused_class = None;
@@ -470,9 +477,14 @@ impl<'a> StateTable<'a> {
                 }
                 continue;
             }
+            let cp = if idx < len {
+                Some(buffer.soa.codepoint_at(idx))
+            } else {
+                None
+            };
             let class = reused_class
                 .take()
-                .unwrap_or_else(|| self.cached_class(buffer.infos().get(idx), &mut class_cache));
+                .unwrap_or_else(|| self.cached_class(cp, &mut class_cache));
             let Some(entry) = self.entry(state, class) else {
                 break;
             };
@@ -513,24 +525,30 @@ impl<'a> StateTable<'a> {
                         (substitutions[0], first, true),
                         (substitutions[1], idx.min(len.saturating_sub(1)), false),
                     ] {
-                        let glyph = buffer.infos().get(slot).and_then(|g| match &self.kind {
-                            MachineKind::Contextual(lookups) => {
-                                lookups.get(usize::from(index))?.get(g.codepoint)
-                            }
-                            MachineKind::LegacyContext(data, base) if index != 0 => {
-                                let signed = i32::from(i16::from_be_bytes(index.to_be_bytes()));
-                                let glyph = g.codepoint.checked_add_signed(signed)? as usize;
-                                let at = glyph.checked_mul(2)?.checked_sub(*base)?;
-                                be::u16_at(data, at).filter(|value| *value != 0)
-                            }
-                            _ => None,
-                        });
+                        let glyph = buffer
+                            .soa
+                            .codepoints
+                            .get(..len)
+                            .unwrap_or_default()
+                            .get(slot)
+                            .and_then(|&cp| match &self.kind {
+                                MachineKind::Contextual(lookups) => {
+                                    lookups.get(usize::from(index))?.get(cp)
+                                }
+                                MachineKind::LegacyContext(data, base) if index != 0 => {
+                                    let signed = i32::from(i16::from_be_bytes(index.to_be_bytes()));
+                                    let glyph = cp.checked_add_signed(signed)? as usize;
+                                    let at = glyph.checked_mul(2)?.checked_sub(*base)?;
+                                    be::u16_at(data, at).filter(|value| *value != 0)
+                                }
+                                _ => None,
+                            });
                         if let Some(glyph) = glyph {
                             if is_mark {
                                 buffer.unsafe_to_break(first, idx.saturating_add(1).min(len));
                             }
-                            if let Some(info) = buffer.infos_mut().get_mut(slot) {
-                                replace(info, glyph);
+                            if slot < buffer.soa.len() {
+                                replace(&mut buffer.soa, slot, glyph);
                                 mutated_current |= slot == idx;
                             }
                         }
@@ -611,22 +629,20 @@ fn apply_verb(
     }
     buffer.merge_clusters(first, current_end);
     buffer.merge_clusters(first, last);
-    let Some(span) = buffer.infos_mut().get_mut(first..last) else {
+    if last > buffer.len || first >= last {
         return;
-    };
-    span.rotate_left(left);
-    if let Some(prefix) = span.get_mut(..length.saturating_sub(left)) {
-        prefix.rotate_right(right);
     }
-    if sides >> 4 == 3
-        && let Some(tail) = span.get_mut(length.saturating_sub(left)..)
-    {
-        tail.reverse();
+    buffer.soa.rotate_left(first, last, left);
+    buffer.soa.rotate_right(
+        first,
+        length.saturating_sub(left).saturating_add(first),
+        right,
+    );
+    if sides >> 4 == 3 {
+        buffer.soa.reverse_range(last.saturating_sub(left), last);
     }
-    if sides & 15 == 3
-        && let Some(head) = span.get_mut(..right)
-    {
-        head.reverse();
+    if sides & 15 == 3 {
+        buffer.soa.reverse_range(first, first.saturating_add(right));
     }
 }
 
@@ -636,7 +652,7 @@ fn insert(
     mark: usize,
     entry: Entry,
     marked: bool,
-    replace: &mut impl FnMut(&mut crate::buffer::Info, u16),
+    replace: &mut impl FnMut(&mut crate::buffer::SoaColumns, usize, u16),
 ) -> bool {
     let [current_index, marked_index] = entry.substitutions;
     let (index, count, before) = if marked {
@@ -672,15 +688,16 @@ fn insert(
     for raw in glyphs {
         let glyph = u16::from_be_bytes(*raw);
         // Replacement properties go on the output item, which inherits the current cluster.
-        let mut info = if buffer.idx < buffer.len {
-            *buffer.cur(0)
+        let info = if buffer.idx < buffer.len {
+            buffer.cur_info(0)
         } else {
-            *buffer.prev()
+            buffer.prev_info()
         };
-        replace(&mut info, glyph);
         if !buffer.output_info(info) {
             return false;
         }
+        let out_idx = buffer.out_len.wrapping_sub(1);
+        replace(buffer.out_soa_mut(), out_idx, glyph);
     }
     if copy {
         buffer.skip_glyph();
@@ -746,7 +763,7 @@ impl Ligature<'_> {
         buffer: &mut crate::buffer::Buffer,
         entry: Entry,
         stack: &mut Components,
-        replace: &mut impl FnMut(&mut crate::buffer::Info, u16),
+        replace: &mut impl FnMut(&mut crate::buffer::SoaColumns, usize, u16),
     ) -> bool {
         let end = buffer.out_len;
         if entry.flags & 0x8000 != 0 {
@@ -781,7 +798,7 @@ impl Ligature<'_> {
             if delta & 0x2000_0000 != 0 {
                 delta |= 0xc000_0000;
             }
-            let component = buffer.cur(0).codepoint.wrapping_add(delta) as usize;
+            let component = buffer.soa.codepoint_at(buffer.idx).wrapping_add(delta) as usize;
             let component_base = self.legacy_bases.map_or(0, |b| b[1]);
             let Some(index) = component
                 .checked_mul(2)
@@ -801,7 +818,8 @@ impl Ligature<'_> {
                 let Some(glyph) = be::u16_at(self.glyphs, ligature.saturating_mul(2)) else {
                     break;
                 };
-                replace(buffer.cur_mut(0), glyph);
+                let idx = buffer.idx;
+                replace(&mut buffer.soa, idx, glyph);
                 if !buffer.replace_glyph(u32::from(glyph)) {
                     return false;
                 }
@@ -991,7 +1009,7 @@ mod chain_tests {
             buf.add(2, 1);
             buf.add(1, 2);
             buf.max_ops = initial_max_ops;
-            table.drive(&mut buf, &mut |_, _| {}, |_| true);
+            table.drive(&mut buf, &mut |_, _, _| {}, |_| true);
 
             // Model unoptimized behavior for [glyph 1 (idx 0, s0->s1), glyph 2 (idx 1, s1->s1 loop), glyph 1 (idx 2, s1->s0)].
             let mut m = initial_max_ops;
@@ -1018,9 +1036,12 @@ mod chain_tests {
             assert_eq!(buf.successful, ok, "initial_max_ops={initial_max_ops}");
             assert_eq!(buf.max_ops < 0, m < 0, "initial_max_ops={initial_max_ops}");
             assert_ne!(
-                buf.infos()
+                buf.soa
+                    .masks
+                    .get(..buf.len)
+                    .unwrap_or_default()
                     .get(1)
-                    .map_or(0, |i| i.mask & crate::GlyphFlags::UNSAFE_TO_BREAK.0),
+                    .map_or(0, |&m| m & crate::GlyphFlags::UNSAFE_TO_BREAK.0),
                 0,
                 "initial_max_ops={initial_max_ops}"
             );

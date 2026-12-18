@@ -64,7 +64,9 @@ pub use font::SubFont;
 pub use glyph::{GlyphFlags, GlyphInfo, GlyphPosition};
 pub use language::Language;
 pub use outline::{GlyphOutline, OutlinePoint};
-pub use plan::{LayoutSelection, ShapePlan, Shaper, VariationSelection, layout_selection};
+pub use plan::{
+    LayoutSelection, ShapePlan, ShapePlanBuilder, Shaper, VariationSelection, layout_selection,
+};
 pub use props::{ResolvedProperties, SegmentProperties, script_horizontal_direction};
 pub use scale::Scale;
 pub use serialize::{

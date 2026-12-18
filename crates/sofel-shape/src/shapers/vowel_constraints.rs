@@ -19,7 +19,8 @@ use crate::tables::vowel_constraints::{VOWEL_CONSTRAINTS, vowel_constraint_match
 /// item with U+25CC, not a continuation), then the current item.
 fn output_with_dotted_circle(buffer: &mut Buffer) {
     let _ = buffer.output_glyph(DOTTED_CIRCLE);
-    buffer.prev_mut().clear_continuation();
+    let prev = buffer.out_len.wrapping_sub(1);
+    buffer.out_soa_mut().clear_continuation_at(prev);
     let _ = buffer.next_glyph();
 }
 
@@ -42,7 +43,12 @@ pub(crate) fn preprocess_vowel_constraints(buffer: &mut Buffer) {
     }
     // The items at and after `idx` are not written while the loop runs,
     // so their characters can be read once.
-    let cps: Vec<u32> = buffer.infos().iter().map(|i| i.codepoint).collect();
+    let cps: Vec<u32> = buffer
+        .soa
+        .codepoints
+        .get(..buffer.len)
+        .unwrap_or_default()
+        .to_vec();
     buffer.clear_output();
     let count = buffer.len;
     buffer.idx = 0;
@@ -86,14 +92,14 @@ mod tests {
         b.flags = flags;
         for (i, &c) in text.iter().enumerate() {
             b.add(c, i as u32);
-            b.info[i].unicode_props = uprops::CONTINUATION;
+            b.soa.unicode_props[i] = uprops::CONTINUATION;
         }
         preprocess_vowel_constraints(&mut b);
         b
     }
 
     fn cps(b: &Buffer) -> Vec<u32> {
-        b.infos().iter().map(|i| i.codepoint).collect()
+        b.soa.codepoints[..b.len].to_vec()
     }
 
     #[test]
@@ -110,10 +116,9 @@ mod tests {
         );
         // The dotted circle is a copy of the character after it, not a
         // continuation.
-        let circle = b.infos()[1];
-        assert_eq!(circle.cluster, 1);
-        assert!(!circle.is_continuation());
-        assert!(b.infos()[2].is_continuation());
+        assert_eq!(b.soa.clusters[1], 1);
+        assert!(!b.soa.is_continuation_at(1));
+        assert!(b.soa.is_continuation_at(2));
     }
 
     #[test]

@@ -230,19 +230,17 @@ fn adr0247_i3_empty_line_variable_font_skips_advance_cache() {
     );
     buf = fb_empty.into_unicode();
 
-    // 6. Long variable-font line after short/empty lines allocates AdvanceCache once
-    //    (plus lazy HVAR scratch scalars on unprepared Locations under ADR 0248) and matches advances.
+    // 6. Reused buffer already retains RecycledAdvanceCache (0 allocs), while
+    //    a fresh buffer on a long line allocates it once cleanly.
     let long_text = "afib".repeat(8); // 32 chars
-    buf.push_utf8(long_text.as_bytes(), 0, None);
-    let (long_glyphs, events, total_bytes, max_single) =
-        measure(|| shape(instance, &scale, &plan, buf));
     let cache_size = core::mem::size_of::<AdvanceCache<'_, '_, '_, '_>>();
-    assert!(
-        (1..=3).contains(&events),
-        "expected only AdvanceCache (+ at most one lazy HVAR scratch entry) allocs, got {events}"
+    buf.push_utf8(long_text.as_bytes(), 0, None);
+    let (long_glyphs, events, total_bytes, _) = measure(|| shape(instance, &scale, &plan, buf));
+    assert_eq!(
+        (events, total_bytes),
+        (0, 0),
+        "expected reused buffer to keep RecycledAdvanceCache across shapes"
     );
-    assert!(total_bytes >= cache_size);
-    assert_eq!(max_single, cache_size);
     for (info, pos) in long_glyphs
         .glyph_infos()
         .iter()
@@ -255,16 +253,19 @@ fn adr0247_i3_empty_line_variable_font_skips_advance_cache() {
     }
     let mut buf = long_glyphs.into_unicode();
 
-    // 7. Once HVAR is prepared on Location (ADR 0248), a long line allocates only AdvanceCache.
+    // 7. Once HVAR is prepared on Location (ADR 0248), reusing `buf` still allocates 0 times,
+    //    and a fresh UnicodeBuffer allocates RecycledAdvanceCache once.
     loc.prepare_store(&font, StoreKind::Hvar);
     let prepared_instance = font.instance(&loc);
     let prepared_plan = ShapePlan::new(prepared_instance, props, &[]);
     buf.push_utf8(long_text.as_bytes(), 0, None);
-    let (prep_glyphs, events, total_bytes, max_single) =
+    let (prep_glyphs, events, total_bytes, _) =
         measure(|| shape(prepared_instance, &scale, &prepared_plan, buf));
-    assert_eq!(events, 1, "expected only one AdvanceCache alloc");
-    assert_eq!(total_bytes, cache_size);
-    assert_eq!(max_single, cache_size);
+    assert_eq!(
+        (events, total_bytes),
+        (0, 0),
+        "expected reused buffer 0 allocs"
+    );
     for (info, pos) in prep_glyphs
         .glyph_infos()
         .iter()
@@ -275,4 +276,15 @@ fn adr0247_i3_empty_line_variable_font_skips_advance_cache() {
             prepared_instance.advance(GlyphId(info.glyph)).cast_signed()
         );
     }
+
+    let mut fresh_buf = UnicodeBuffer::new();
+    fresh_buf.push_utf8(long_text.as_bytes(), 0, None);
+    let (fresh_glyphs, _, total_bytes, max_single) =
+        measure(|| shape(prepared_instance, &scale, &prepared_plan, fresh_buf));
+    assert!(total_bytes >= cache_size);
+    assert!(max_single >= cache_size);
+    assert_eq!(
+        fresh_glyphs.glyph_positions(),
+        prep_glyphs.glyph_positions()
+    );
 }

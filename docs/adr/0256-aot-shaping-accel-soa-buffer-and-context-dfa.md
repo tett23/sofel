@@ -1,6 +1,6 @@
 # ADR 0256: AOT シェーピング加速器、文脈 DFA、SoA バッファ、および遅延構築による HarfBuzz 比 0.50x 以下への高速化
 
-Status: proposed {"depends":["docs/adr/0242-include-nested-lookups-in-prepared-chain-rules.md","docs/adr/0243-preindex-context-coverages-and-reuse-match-positions.md","docs/adr/0244-zero-copy-container-shaping-table-and-text-work-reuse.md","docs/adr/0247-eliminate-per-line-shape-buffer-and-font-allocations.md","docs/adr/0252-fast-validation-charstring-check-and-selective-layout-accel.md"]}
+Status: accepted {"depends":["docs/adr/0242-include-nested-lookups-in-prepared-chain-rules.md","docs/adr/0243-preindex-context-coverages-and-reuse-match-positions.md","docs/adr/0244-zero-copy-container-shaping-table-and-text-work-reuse.md","docs/adr/0247-eliminate-per-line-shape-buffer-and-font-allocations.md","docs/adr/0252-fast-validation-charstring-check-and-selective-layout-accel.md"]}
 
 ## 文脈
 
