@@ -4,9 +4,10 @@
 
 ## 道具
 
-統一 CLI `sofel` の操作一覧は `sofel help` で確認できる（[ADR 0071](../adr/0071-unified-sofel-cli.md)）。
-引数なし、`help`、`-h`、`--help` は操作一覧を、`help NAME`、`NAME -h`、`NAME --help` は使用例を含む詳細を標準出力に書く。
-未知の操作やヘルプ対象は終了コード 2 で診断する。
+統一 CLI `sofel` は人間向けテキストと AI 向け構造化 JSON のヘルプを提供する（[ADR 0071](../adr/0071-unified-sofel-cli.md)、[ADR 0260](../adr/0260-cli-help-human-and-ai-json.md)）。
+引数なし、`help`、`help --human`、`-h`、`--help` は `help` 自身を含む全 8 サブコマンドの一覧と末尾の `AI Help:` 案内を標準出力に書き、`help NAME`、`help NAME --human`、`NAME -h`、`NAME --help` は使用例を含む詳細を標準出力に書く。
+`sofel help [<SUBCOMMAND>...] --ai` は対象コマンド（ルートまたは存在するサブコマンド）の `schema_version`（`"1"`）、`command`、`path`、`about`、`usage`、`args`、`options`、`subcommands`、`examples` を含む単一 JSON オブジェクトを標準出力に書いて終了コード 0 で終える。
+`--human` と `--ai` の同時指定、未知の操作やヘルプ対象、および余分なサブコマンド引数は標準出力を空のまま終了コード 2 で診断する。
 
 `sofel render --ppem P [--color [--palette N]] [--no-bitmap] (--text TEXT | --text-file PATH) FONT` は一行を一つのランとしてシェーピングし、通常時は白地に黒の PGM（P5）に、`--color` 指定時は乗算なし RGBA の PAM（P7、`RGB_ALPHA`）に描いて標準出力に書く（[ADR 0071](../adr/0071-unified-sofel-cli.md)、[ADR 0158](../adr/0158-expose-bitmap-strike-and-text-image-apis.md)）。
 フェイス、可変軸、`--palette N`（`--color` 同伴時のみ）、`--no-bitmap`、および OpenType フィーチャーを指定できる。
