@@ -1,6 +1,6 @@
 # ADR 0257: サブセット閉包のゼロ確保化、CSR 依存 DAG、および単一アリーナ直列化により HarfBuzz 比 0.50x 以下を達成する
 
-Status: proposed
+Status: accepted
 
 ## 文脈
 

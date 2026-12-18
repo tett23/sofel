@@ -40,43 +40,68 @@ pub(crate) fn subset(
         )
         .unwrap_or(0)
     };
-    let mut records: Vec<[u16; 6]> = (0..count)
-        .map(|i| {
-            [
-                field(i, 0),
-                field(i, 1),
-                field(i, 2),
-                field(i, 3),
-                field(i, 4),
-                field(i, 5),
-            ]
-        })
-        .filter(|r| plan.name_ids.contains(u32::from(r[3])))
-        .filter(|r| plan.name_languages.contains(u32::from(r[2])))
-        .filter(|r| {
-            plan.flags.has(Flags::NAME_LEGACY)
+    let mut rec_inline = [[0u16; 6]; 16];
+    let mut rec_inline_len = 0usize;
+    let mut rec_heap: Vec<[u16; 6]> = Vec::new();
+    for i in 0..count {
+        let r = [
+            field(i, 0),
+            field(i, 1),
+            field(i, 2),
+            field(i, 3),
+            field(i, 4),
+            field(i, 5),
+        ];
+        if plan.name_ids.contains(u32::from(r[3]))
+            && plan.name_languages.contains(u32::from(r[2]))
+            && (plan.flags.has(Flags::NAME_LEGACY)
                 || r[0] == 0
-                || (r[0] == 3 && matches!(r[1], 0 | 1 | 10))
-        })
-        .collect();
-    let key = |r: &[u16; 6]| (r[0], r[1], r[2], r[3]);
-    let mut insert: alloc::collections::BTreeSet<_> = plan.name_overrides.keys().copied().collect();
-    records.retain(|r| {
-        insert.remove(&key(r));
-        plan.name_overrides
-            .get(&key(r))
-            .is_none_or(|value| !value.is_empty())
-    });
-    for (platform, encoding, language, name) in insert {
-        if plan
-            .name_overrides
-            .get(&(platform, encoding, language, name))
-            .is_some_and(|value| !value.is_empty())
+                || (r[0] == 3 && matches!(r[1], 0 | 1 | 10)))
         {
-            records.push([platform, encoding, language, name, 0, 0]);
+            if rec_heap.is_empty() && rec_inline_len < rec_inline.len() {
+                if let Some(slot) = rec_inline.get_mut(rec_inline_len) {
+                    *slot = r;
+                }
+                rec_inline_len = rec_inline_len.saturating_add(1);
+            } else {
+                if rec_heap.is_empty() {
+                    rec_heap.reserve(count);
+                    rec_heap.extend_from_slice(rec_inline.get(..rec_inline_len).unwrap_or(&[]));
+                }
+                rec_heap.push(r);
+            }
         }
     }
-    for r in &records {
+    let key = |r: &[u16; 6]| (r[0], r[1], r[2], r[3]);
+    let records: &mut [[u16; 6]] = if !plan.name_overrides.is_empty() {
+        if rec_heap.is_empty() {
+            rec_heap.reserve(rec_inline_len.saturating_add(plan.name_overrides.len()));
+            rec_heap.extend_from_slice(rec_inline.get(..rec_inline_len).unwrap_or(&[]));
+        }
+        let mut insert: alloc::collections::BTreeSet<_> =
+            plan.name_overrides.keys().copied().collect();
+        rec_heap.retain(|r| {
+            insert.remove(&key(r));
+            plan.name_overrides
+                .get(&key(r))
+                .is_none_or(|value| !value.is_empty())
+        });
+        for (platform, encoding, language, name) in insert {
+            if plan
+                .name_overrides
+                .get(&(platform, encoding, language, name))
+                .is_some_and(|value| !value.is_empty())
+            {
+                rec_heap.push([platform, encoding, language, name, 0, 0]);
+            }
+        }
+        &mut rec_heap
+    } else if rec_heap.is_empty() {
+        rec_inline.get_mut(..rec_inline_len).unwrap_or(&mut [])
+    } else {
+        &mut rec_heap
+    };
+    for r in &*records {
         let start = string_offset.saturating_add(usize::from(r[5]));
         if start.saturating_add(usize::from(r[4])) > src.len() {
             return Err(bad);
@@ -89,7 +114,7 @@ pub(crate) fn subset(
         return Ok(false);
     }
     let so = s.u16(0);
-    for r in &records {
+    for r in &*records {
         let rec = s.len();
         r.iter().take(4).for_each(|&v| {
             s.u16(v);

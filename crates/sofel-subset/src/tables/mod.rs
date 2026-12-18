@@ -28,7 +28,6 @@ pub(crate) mod varc_complex;
 mod variation_region;
 mod vorg;
 
-use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 
 use sofel_font::Font;
@@ -47,8 +46,80 @@ pub(crate) fn hb_upem(font: &Font<'_>) -> u32 {
     u32::from(font.hb_units_per_em())
 }
 
+/// Single contiguous arena storing all serialized output tables (`plan->add_table`).
+#[derive(Default)]
+pub(crate) struct TableArena {
+    pub data: Vec<u8>,
+    pub entries: Vec<(Tag, core::ops::Range<usize>)>,
+}
+
+impl TableArena {
+    pub fn with_capacity(bytes: usize, tables: usize) -> Self {
+        Self {
+            data: Vec::with_capacity(bytes),
+            entries: Vec::with_capacity(tables),
+        }
+    }
+
+    pub fn contains(&self, tag: Tag) -> bool {
+        self.entries.iter().any(|&(t, _)| t == tag)
+    }
+
+    pub fn get(&self, tag: Tag) -> Option<&[u8]> {
+        let (_, range) = self.entries.iter().rfind(|&&(t, _)| t == tag)?;
+        self.data.get(range.clone())
+    }
+
+    fn set_entry(&mut self, tag: Tag, range: core::ops::Range<usize>) {
+        if let Some(slot) = self.entries.iter_mut().find(|(t, _)| *t == tag) {
+            slot.1 = range;
+        } else {
+            self.entries.push((tag, range));
+        }
+    }
+
+    pub fn insert(&mut self, tag: Tag, bytes: &[u8]) {
+        let start = self.data.len();
+        self.data.extend_from_slice(bytes);
+        let end = self.data.len();
+        self.set_entry(tag, start..end);
+    }
+
+    pub fn push_with<E>(
+        &mut self,
+        tag: Tag,
+        f: impl FnOnce(&mut Vec<u8>) -> Result<(), E>,
+    ) -> Result<core::ops::Range<usize>, E> {
+        let start = self.data.len();
+        if let Err(e) = f(&mut self.data) {
+            self.data.truncate(start);
+            return Err(e);
+        }
+        let end = self.data.len();
+        let range = start..end;
+        self.set_entry(tag, range.clone());
+        Ok(range)
+    }
+
+    pub fn push_serializer(
+        &mut self,
+        tag: Tag,
+        s: &mut Serializer,
+    ) -> Result<core::ops::Range<usize>, SubsetError> {
+        let start = self.data.len();
+        s.finish_into(tag, &mut self.data).map_err(|e| match e {
+            WriteError::Serialize(_) => SubsetError::Failed { tag },
+            _ => SubsetError::OffsetOverflow { tag },
+        })?;
+        let end = self.data.len();
+        let range = start..end;
+        self.set_entry(tag, range.clone());
+        Ok(range)
+    }
+}
+
 /// The tables of the subset font (`plan->add_table`; a later add replaces).
-pub(crate) type Tables = BTreeMap<Tag, Vec<u8>>;
+pub(crate) type Tables = TableArena;
 
 const fn t(b: &[u8; 4]) -> Tag {
     Tag::new(b)
@@ -89,68 +160,146 @@ impl Plan {
     /// [`SubsetError::OffsetOverflow`] for offsets that do not fit and
     /// [`SubsetError::Unsupported`] for the inputs `unsupported.tsv` lists.
     pub fn execute(&self, font: &Font<'_>) -> Result<Vec<u8>, SubsetError> {
-        let tags: Vec<Tag> = font.sfnt().records().map(|r| r.tag).collect();
-        let mut pending: BTreeSet<u32> = tags
-            .iter()
-            .filter(|&&tag| !self.should_drop(tag))
-            .map(|t| t.to_u32())
-            .collect();
-        let mut tables = Tables::new();
+        let table_count = font.sfnt().records().count();
+        let mut pending_inline = [(Tag::new(b"\0\0\0\0"), false); 64];
+        let mut pending_inline_len = 0usize;
+        let mut pending_heap: Vec<(Tag, bool)> = Vec::new();
+        let mut total_src = 0usize;
+        for r in font.sfnt().records() {
+            if !self.should_drop(r.tag) {
+                if pending_heap.is_empty() && pending_inline_len < pending_inline.len() {
+                    if let Some(slot) = pending_inline.get_mut(pending_inline_len) {
+                        *slot = (r.tag, false);
+                    }
+                    pending_inline_len = pending_inline_len.saturating_add(1);
+                } else {
+                    if pending_heap.is_empty() {
+                        pending_heap.reserve(table_count);
+                        pending_heap.extend_from_slice(
+                            pending_inline.get(..pending_inline_len).unwrap_or(&[]),
+                        );
+                    }
+                    pending_heap.push((r.tag, false));
+                }
+                total_src = total_src.saturating_add(r.length as usize);
+            }
+        }
+        let pending: &mut [(Tag, bool)] = if pending_heap.is_empty() {
+            let slice = pending_inline
+                .get_mut(..pending_inline_len)
+                .unwrap_or(&mut []);
+            slice.sort_unstable_by_key(|p| p.0.to_u32());
+            let mut u = 0usize;
+            for i in 0..slice.len() {
+                if let Some(&item) = slice.get(i)
+                    && (u == 0 || slice.get(u.saturating_sub(1)).map(|p| p.0) != Some(item.0))
+                {
+                    if let Some(slot) = slice.get_mut(u) {
+                        *slot = item;
+                    }
+                    u = u.saturating_add(1);
+                }
+            }
+            slice.get_mut(..u).unwrap_or(&mut [])
+        } else {
+            pending_heap.sort_unstable_by_key(|p| p.0.to_u32());
+            pending_heap.dedup_by_key(|p| p.0.to_u32());
+            &mut pending_heap
+        };
+        let kept = self.glyphs.new_to_old.len();
+        let src_glyphs = (self.source_glyphs as usize).max(1);
+        let scaled = total_src
+            .saturating_mul(kept.max(1))
+            .checked_div(src_glyphs)
+            .unwrap_or(total_src);
+        let arena_cap = scaled.saturating_mul(2).clamp(16 * 1024, 4 * 1024 * 1024);
+        let mut tables = TableArena::with_capacity(arena_cap, pending.len().saturating_add(4));
+        let mut serializer = Serializer::new();
         let mut room = room::initial();
         // Delay the tables whose dependencies are pending, as
         // `hb_subset_plan_execute_or_fail` does.
         let mut changed = true;
-        while changed && !pending.is_empty() {
+        while changed {
             changed = false;
-            for tag in pending.clone() {
-                if !self.dependencies_satisfied(Tag::from_u32(tag), &pending) {
+            for idx in 0..pending.len() {
+                let Some(&(tag, done)) = pending.get(idx) else {
+                    continue;
+                };
+                if done || !self.dependencies_satisfied(tag, pending) {
                     continue;
                 }
-                pending.remove(&tag);
+                if let Some(slot) = pending.get_mut(idx) {
+                    slot.1 = true;
+                }
                 changed = true;
-                room = self.subset_table(font, Tag::from_u32(tag), room, &mut tables)?;
+                room = self.subset_table(font, tag, room, &mut serializer, &mut tables)?;
             }
         }
-        if let Some(&tag) = pending.iter().next() {
+        if let Some(&(tag, _)) = pending.iter().find(|&&(_, done)| !done) {
             // "Table dependencies unable to be satisfied. Subset failed."
-            return Err(SubsetError::Failed {
-                tag: Tag::from_u32(tag),
-            });
+            return Err(SubsetError::Failed { tag });
         }
         check_head_loc_format(&tables)?;
-        let added = self.pdf_required_tables(&tables);
-        let list: Vec<(Tag, &[u8])> = tables
-            .iter()
-            .map(|(t, d)| (*t, d.as_slice()))
-            .chain(added.into_iter().map(|t| (t, &[][..])))
-            .collect();
-        sofel_write::build_sfnt(&list).map_err(|_| SubsetError::Failed { tag: t(b"sfnt") })
+        let need_pdf_tables = self.flags.has(Flags::PDF_REQUIRED_TABLES)
+            && tables.contains(t(b"glyf"))
+            && !tables.contains(t(b"CFF "))
+            && !tables.contains(t(b"CFF2"));
+        let total_tables = tables.entries.len().saturating_add(3);
+        if total_tables <= 64 {
+            let mut list_inline: [(Tag, &[u8]); 64] = [(Tag::new(b"\0\0\0\0"), &[]); 64];
+            let mut len = 0usize;
+            for &(tag, ref range) in &tables.entries {
+                if let Some(slot) = list_inline.get_mut(len) {
+                    *slot = (tag, tables.data.get(range.clone()).unwrap_or(&[]));
+                }
+                len = len.saturating_add(1);
+            }
+            if need_pdf_tables {
+                for tag in [b"cvt ", b"fpgm", b"prep"] {
+                    if !tables.contains(t(tag)) {
+                        if let Some(slot) = list_inline.get_mut(len) {
+                            *slot = (t(tag), &[]);
+                        }
+                        len = len.saturating_add(1);
+                    }
+                }
+            }
+            sofel_write::build_sfnt(list_inline.get(..len).unwrap_or(&[]))
+                .map_err(|_| SubsetError::Failed { tag: t(b"sfnt") })
+        } else {
+            let mut list: Vec<(Tag, &[u8])> = Vec::with_capacity(total_tables);
+            for &(tag, ref range) in &tables.entries {
+                list.push((tag, tables.data.get(range.clone()).unwrap_or(&[])));
+            }
+            self.push_pdf_required_tables(&tables, &mut list);
+            sofel_write::build_sfnt(&list).map_err(|_| SubsetError::Failed { tag: t(b"sfnt") })
+        }
     }
 
     /// The hint tables (`cvt `, `fpgm`, `prep`) to add as zero-length
     /// tables with [`Flags::PDF_REQUIRED_TABLES`] (ADR 0173): those
     /// missing from a glyf output without `CFF ` or `CFF2`.
-    fn pdf_required_tables(&self, tables: &Tables) -> Vec<Tag> {
-        let has = |tag: &[u8; 4]| tables.contains_key(&t(tag));
+    fn push_pdf_required_tables(&self, tables: &TableArena, list: &mut Vec<(Tag, &[u8])>) {
+        let has = |tag: &[u8; 4]| tables.contains(t(tag));
         if !self.flags.has(Flags::PDF_REQUIRED_TABLES)
             || !has(b"glyf")
             || has(b"CFF ")
             || has(b"CFF2")
         {
-            return Vec::new();
+            return;
         }
-        [b"cvt ", b"fpgm", b"prep"]
-            .into_iter()
-            .filter(|tag| !has(tag))
-            .map(t)
-            .collect()
+        for tag in [b"cvt ", b"fpgm", b"prep"] {
+            if !has(tag) {
+                list.push((t(tag), &[]));
+            }
+        }
     }
 
     /// `_dependencies_satisfied`: with instancing, the metrics tables
     /// wait for the outlines; GSUB and GPOS wait for GDEF unless every
     /// axis is pinned.
-    fn dependencies_satisfied(&self, tag: Tag, pending: &BTreeSet<u32>) -> bool {
-        let has = |t: &[u8; 4]| pending.contains(&Tag::new(t).to_u32());
+    fn dependencies_satisfied(&self, tag: Tag, pending: &[(Tag, bool)]) -> bool {
+        let has = |t: &[u8; 4]| pending.iter().any(|&(p, done)| !done && p == Tag::new(t));
         match &tag.0 {
             b"hmtx" | b"vmtx" | b"maxp" | b"HMTX" | b"VMTX" | b"MAXP" | b"OS/2" => {
                 !self.var.instancing() || !(has(b"glyf") || has(b"GLYF"))
@@ -168,11 +317,17 @@ impl Plan {
         &self,
         font: &Font<'_>,
         tag: Tag,
-        tables: &mut Tables,
+        tables: &mut TableArena,
     ) -> Result<(), SubsetError> {
         let data = font.table(tag).ok_or(SubsetError::Malformed { tag })?;
-        tables.insert(tag, data.to_vec());
+        tables.insert(tag, data);
         Ok(())
+    }
+
+    fn estimate_bytes(&self, font: &Font<'_>, tag: Tag, src: &[u8]) -> u32 {
+        let len = u32::try_from(src.len()).unwrap_or(u32::MAX);
+        let kept = u32::try_from(self.glyph_set().len()).unwrap_or(u32::MAX);
+        room::estimate(self.flags, font.num_glyphs(), kept, len, tag)
     }
 
     /// The room of HarfBuzz's buffer after subsetting `tag` from `src`
@@ -188,8 +343,7 @@ impl Plan {
         peak: usize,
     ) -> Result<u32, SubsetError> {
         let len = u32::try_from(src.len()).unwrap_or(u32::MAX);
-        let kept = u32::try_from(self.glyph_set().len()).unwrap_or(u32::MAX);
-        let estimate = room::estimate(self.flags, font.num_glyphs(), kept, len, tag);
+        let estimate = self.estimate_bytes(font, tag, src);
         match room::fit(room, estimate, peak, len) {
             (room, true) => Ok(room),
             (_, false) => Err(SubsetError::Limit { tag }),
@@ -203,7 +357,8 @@ impl Plan {
         font: &Font<'_>,
         tag: Tag,
         room: u32,
-        tables: &mut Tables,
+        serializer: &mut Serializer,
+        tables: &mut TableArena,
     ) -> Result<u32, SubsetError> {
         if self.no_subset_tables.contains(tag.to_u32()) {
             self.passthrough(font, tag, tables)?;
@@ -259,7 +414,7 @@ impl Plan {
                 let src = font.table(tag).unwrap_or(&[]);
                 let bytes = fvar::subset(self, src)?;
                 let room = self.room_after(font, tag, src, room, bytes.len())?;
-                tables.insert(tag, bytes);
+                tables.insert(tag, &bytes);
                 return Ok(room);
             }
             b"avar" if !self.var.user().is_empty() => {
@@ -269,7 +424,7 @@ impl Plan {
                     return Ok(room);
                 }
                 let room = self.room_after(font, tag, src, room, bytes.len())?;
-                tables.insert(tag, bytes);
+                tables.insert(tag, &bytes);
                 return Ok(room);
             }
             b"head" => {
@@ -277,12 +432,10 @@ impl Plan {
                 if present(Tag::new(b"glyf")) || present(Tag::new(b"GLYF")) {
                     return Ok(room);
                 }
-                let bytes = head(self, font)?;
+                let range = tables.push_with(tag, |out| head_into(self, font, out))?;
+                let len = range.end.saturating_sub(range.start);
                 // `head::subset` embeds the 54 bytes.
-                let room =
-                    self.room_after(font, tag, font.table(tag).unwrap_or(&[]), room, bytes.len())?;
-                tables.insert(tag, bytes);
-                return Ok(room);
+                return self.room_after(font, tag, font.table(tag).unwrap_or(&[]), room, len);
             }
             b"cvt "
                 if !self.var.n.pinned_at_default
@@ -290,16 +443,22 @@ impl Plan {
                     && font.table(Tag::new(b"cvar")).is_some() =>
             {
                 let cvar = font.table(Tag::new(b"cvar")).unwrap_or_default();
-                let mut bytes = font.table(tag).unwrap_or_default().to_vec();
-                sofel_font::var::gvar::apply_cvar_hb(
-                    &mut bytes,
-                    cvar,
-                    &self.var.n.normalized_coords,
-                )
-                .map_err(|_| SubsetError::Malformed {
-                    tag: Tag::new(b"cvar"),
+                let range = tables.push_with(tag, |out| {
+                    let start = out.len();
+                    out.extend_from_slice(font.table(tag).unwrap_or_default());
+                    if let Some(slice) = out.get_mut(start..) {
+                        sofel_font::var::gvar::apply_cvar_hb(
+                            slice,
+                            cvar,
+                            &self.var.n.normalized_coords,
+                        )
+                        .map_err(|_| SubsetError::Malformed {
+                            tag: Tag::new(b"cvar"),
+                        })?;
+                    }
+                    Ok(())
                 })?;
-                tables.insert(tag, bytes);
+                let _ = range;
                 return Ok(room);
             }
             b"cvt " => {
@@ -315,14 +474,20 @@ impl Plan {
             return Ok(room);
         };
         let src = font.table(tag).unwrap_or(&[]);
-        let mut s = Serializer::new();
-        let needed = f(self, font, tag, src, &mut s, tables)?;
-        let room = self.room_after(font, tag, src, room, s.peak_len())?;
-        if let Some(mut bytes) = finish_table(tag, s, needed)? {
-            if matches!(&tag.0, b"OS/2" | b"post") {
-                mvar::apply(self, font, tag, &mut bytes)?;
+        let est = self.estimate_bytes(font, tag, src);
+        serializer.reset_with_estimate((est as usize).max(1024));
+        let needed = f(self, font, tag, src, serializer, tables)?;
+        let room = self.room_after(font, tag, src, room, serializer.peak_len())?;
+        if serializer.in_error() && serializer.errors() != Errors::OFFSET_OVERFLOW {
+            return Err(SubsetError::Failed { tag });
+        }
+        if needed {
+            let range = tables.push_serializer(tag, serializer)?;
+            if matches!(&tag.0, b"OS/2" | b"post")
+                && let Some(slice) = tables.data.get_mut(range)
+            {
+                mvar::apply(self, font, tag, slice)?;
             }
-            tables.insert(tag, bytes);
         }
         Ok(room)
     }
@@ -372,6 +537,7 @@ fn gsubgpos(
 /// The end of `_hb_subset_table`: the table's bytes from the serializer
 /// (none when the writer found it not needed), repacked as
 /// `_hb_subset_repack` does when an offset overflowed.
+#[cfg(test)]
 fn finish_table(tag: Tag, s: Serializer, needed: bool) -> Result<Option<Vec<u8>>, SubsetError> {
     if s.in_error() && s.errors() != Errors::OFFSET_OVERFLOW {
         return Err(SubsetError::Failed { tag });
@@ -390,9 +556,9 @@ fn finish_table(tag: Tag, s: Serializer, needed: bool) -> Result<Option<Vec<u8>>
 /// Rejects an output head whose `indexToLocFormat` (offset 50) is
 /// neither 0 nor 1, or that is too short to hold it, whichever path
 /// wrote the head (root ADR 0188).
-fn check_head_loc_format(tables: &Tables) -> Result<(), SubsetError> {
+fn check_head_loc_format(tables: &TableArena) -> Result<(), SubsetError> {
     let tag = t(b"head");
-    match tables.get(&tag) {
+    match tables.get(tag) {
         None => Ok(()),
         Some(h) => match sofel_font::read::be::u16_at(h, 50) {
             Some(0 | 1) => Ok(()),
@@ -403,7 +569,7 @@ fn check_head_loc_format(tables: &Tables) -> Result<(), SubsetError> {
 
 /// head without glyf (`head::subset`): copied, with the bounds of the
 /// instanced outlines when instancing.
-fn head(plan: &Plan, font: &Font<'_>) -> Result<Vec<u8>, SubsetError> {
+fn head_into(plan: &Plan, font: &Font<'_>, out: &mut Vec<u8>) -> Result<(), SubsetError> {
     let h = font
         .table(t(b"head"))
         .ok_or(SubsetError::Failed { tag: t(b"head") })?;
@@ -411,7 +577,8 @@ fn head(plan: &Plan, font: &Font<'_>) -> Result<Vec<u8>, SubsetError> {
     if font.hb_head().is_none() {
         return Err(SubsetError::Malformed { tag: t(b"head") });
     }
-    let mut out = h.get(..54).unwrap_or(h).to_vec();
+    let start = out.len();
+    out.extend_from_slice(h.get(..54).unwrap_or(h));
     if plan.var.instancing() {
         let m = &plan.var.metrics.head_maxp;
         for (at, v) in [
@@ -421,12 +588,14 @@ fn head(plan: &Plan, font: &Font<'_>) -> Result<Vec<u8>, SubsetError> {
             (42, m.y_max),
         ] {
             let v = i16::try_from(v).map_err(|_| SubsetError::Failed { tag: t(b"head") })?;
-            if let Some(f) = out.get_mut(at..at.saturating_add(2)) {
+            if let Some(f) =
+                out.get_mut(start.saturating_add(at)..start.saturating_add(at).saturating_add(2))
+            {
                 f.copy_from_slice(&v.to_be_bytes());
             }
         }
     }
-    Ok(out)
+    Ok(())
 }
 
 #[cfg(test)]

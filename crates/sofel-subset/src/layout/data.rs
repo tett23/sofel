@@ -228,6 +228,64 @@ pub(crate) fn bsearch(n: usize, cmp: impl Fn(usize) -> core::cmp::Ordering) -> O
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Cov<'a>(pub D<'a>);
 
+/// Zero-allocation iterator over a [`Cov`] table's glyphs in coverage order.
+pub(crate) struct CovIter<'a> {
+    cov: Cov<'a>,
+    fmt: u16,
+    n: usize,
+    i: usize,
+    j: u32,
+    cur_end: u32,
+    coverage: u32,
+    done: bool,
+}
+
+impl Iterator for CovIter<'_> {
+    type Item = u32;
+
+    fn next(&mut self) -> Option<u32> {
+        if self.done {
+            return None;
+        }
+        match self.fmt {
+            1 | 3 => {
+                let g = self.cov.glyph1(self.i);
+                self.i = self.i.saturating_add(1);
+                if self.i >= self.n {
+                    self.done = true;
+                }
+                Some(g)
+            }
+            2 | 4 => {
+                let res = self.j;
+                if self.j >= self.cur_end {
+                    self.i = self.i.saturating_add(1);
+                    if self.i >= self.n {
+                        self.done = true;
+                    } else {
+                        let old = self.coverage;
+                        let (a, z, v) = self.cov.range(self.i);
+                        self.j = a;
+                        self.cur_end = z;
+                        self.coverage = v;
+                        if self.coverage != old.wrapping_add(1) {
+                            self.done = true;
+                        }
+                    }
+                } else {
+                    self.coverage = self.coverage.wrapping_add(1);
+                    self.j = self.j.wrapping_add(1);
+                }
+                Some(res)
+            }
+            _ => {
+                self.done = true;
+                None
+            }
+        }
+    }
+}
+
 impl<'a> Cov<'a> {
     fn checked(self) -> sofel_font::read::layout::Coverage<'a> {
         sofel_font::read::layout::Coverage::new(self.0.0)
@@ -316,46 +374,72 @@ impl<'a> Cov<'a> {
         }
     }
 
+    /// Adds every covered glyph of `self` to `out`.
+    pub fn add_to_bitset(self, out: &mut BitSet) {
+        match self.format() {
+            1 | 3 => {
+                for i in 0..self.count() {
+                    out.add(self.glyph1(i));
+                }
+            }
+            2 | 4 => {
+                for i in 0..self.count() {
+                    let (a, z, _) = self.range(i);
+                    if a <= z {
+                        out.add_range(a, z);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The glyphs in coverage order (`Coverage::iter`, which stops at a
+    /// format 2 range whose coverage index does not follow on), without allocation.
+    pub fn glyphs_iter(self) -> CovIter<'a> {
+        let fmt = self.format();
+        let n = self.count();
+        match fmt {
+            1 | 3 => CovIter {
+                cov: self,
+                fmt,
+                n,
+                i: 0,
+                j: 0,
+                cur_end: 0,
+                coverage: 0,
+                done: n == 0,
+            },
+            2 | 4 if n > 0 => {
+                let (first, last, _) = self.range(0);
+                CovIter {
+                    cov: self,
+                    fmt,
+                    n,
+                    i: 0,
+                    j: first,
+                    cur_end: last,
+                    coverage: 0,
+                    done: first > last,
+                }
+            }
+            _ => CovIter {
+                cov: self,
+                fmt,
+                n: 0,
+                i: 0,
+                j: 0,
+                cur_end: 0,
+                coverage: 0,
+                done: true,
+            },
+        }
+    }
+
     /// The glyphs in coverage order (`Coverage::iter`, which stops at a
     /// format 2 range whose coverage index does not follow on).
     pub fn glyphs(self) -> Vec<u32> {
-        match self.format() {
-            1 | 3 => (0..self.count()).map(|i| self.glyph1(i)).collect(),
-            2 | 4 => {
-                let n = self.count();
-                let mut out = Vec::new();
-                if n == 0 {
-                    return out;
-                }
-                let (first, last, _) = self.range(0);
-                if first > last {
-                    return out;
-                }
-                let mut i = 0usize;
-                let mut j = first;
-                let mut coverage = 0u32;
-                loop {
-                    out.push(j);
-                    if j >= self.range(i).1 {
-                        i = i.saturating_add(1);
-                        if i >= n {
-                            return out;
-                        }
-                        let old = coverage;
-                        let (a, _, v) = self.range(i);
-                        j = a;
-                        coverage = v;
-                        if coverage != old.wrapping_add(1) {
-                            return out;
-                        }
-                        continue;
-                    }
-                    coverage = coverage.wrapping_add(1);
-                    j = j.wrapping_add(1);
-                }
-            }
-            _ => Vec::new(),
-        }
+        self.glyphs_iter().collect()
     }
 
     /// Whether a glyph of `glyphs` is covered (`intersects`).
@@ -481,6 +565,31 @@ impl<'a> Cls<'a> {
                 core::cmp::Ordering::Greater
             }
         })
+    }
+
+    /// Calls `f(start, end, class)` for every non-zero class entry/range.
+    pub fn for_each_non_zero(self, mut f: impl FnMut(u32, u32, u32)) {
+        match self.format() {
+            1 | 3 => {
+                let start = self.start();
+                for i in 0..self.count1() {
+                    let v = self.value1(i);
+                    if v != 0 {
+                        let g = start.wrapping_add(n32(i));
+                        f(g, g, v);
+                    }
+                }
+            }
+            2 | 4 => {
+                for i in 0..self.count2() {
+                    let (a, z, v) = self.range(i);
+                    if v != 0 && a <= z {
+                        f(a, z, v);
+                    }
+                }
+            }
+            _ => {}
+        }
     }
 
     /// The class of `g` (`get_class`).

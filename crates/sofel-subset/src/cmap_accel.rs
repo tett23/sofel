@@ -4,6 +4,7 @@
 //! `cmap_accelerator_t`, which consults `DMAP` before `cmap`).
 
 use alloc::collections::BTreeMap;
+use alloc::vec::Vec;
 
 use sofel_font::Font;
 use sofel_font::read::Tag;
@@ -326,15 +327,27 @@ impl<'a> Subtable<'a> {
         mapping: &mut BTreeMap<u32, u32>,
         num_glyphs: u32,
     ) {
+        self.collect_mapping_with(unicodes, num_glyphs, |cp, g| {
+            mapping.insert(cp, g);
+        });
+    }
+
+    /// Calls `f(cp, gid)` for every mapped codepoint (`num_glyphs` for formats 12 and 13).
+    pub fn collect_mapping_with(
+        &self,
+        unicodes: &mut RangeSet,
+        num_glyphs: u32,
+        mut f: impl FnMut(u32, u32),
+    ) {
         let d = self.data;
         match self.format() {
             0 => (0..256u32).for_each(|i| {
-                if let Some(g) = u8_at(d, 6 + i as usize).filter(|&g| g != 0) {
+                if let Some(g) = u8_at(d, 6usize.saturating_add(i as usize)).filter(|&g| g != 0) {
                     unicodes.add(i);
-                    mapping.insert(i, u32::from(g));
+                    f(i, u32::from(g));
                 }
             }),
-            4 => F4::new(self).collect_mapping(unicodes, mapping),
+            4 => F4::new(self).collect_mapping_with(unicodes, &mut f),
             6 | 10 => {
                 let (first, n, at) = if self.format() == 6 {
                     (u16a(d, 6), u16a(d, 8), 10usize)
@@ -346,11 +359,11 @@ impl<'a> Subtable<'a> {
                     if g != 0 {
                         let u = first.wrapping_add(i);
                         unicodes.add(u);
-                        mapping.insert(u, g);
+                        f(u, g);
                     }
                 }
             }
-            f @ (12 | 13) => {
+            kind @ (12 | 13) => {
                 let n = u32a(d, 12) as usize;
                 let mut last_end = 0u32;
                 for i in 0..n {
@@ -363,7 +376,7 @@ impl<'a> Subtable<'a> {
                     last_end = end;
                     let mut gid = u32a(d, at.saturating_add(8));
                     if gid == 0 {
-                        if f == 13 {
+                        if kind == 13 {
                             continue;
                         }
                         start = start.wrapping_add(1);
@@ -378,8 +391,8 @@ impl<'a> Subtable<'a> {
                     unicodes.add_range(start, end);
                     let mut cp = start;
                     while cp <= end {
-                        mapping.insert(cp, gid);
-                        if f == 12 {
+                        f(cp, gid);
+                        if kind == 12 {
                             gid = gid.wrapping_add(1);
                         }
                         if cp == u32::MAX {
@@ -608,13 +621,20 @@ impl<'a> F4<'a> {
         }
     }
 
-    fn collect_mapping(&self, unicodes: &mut RangeSet, mapping: &mut BTreeMap<u32, u32>) {
+    fn collect_mapping_with(&self, unicodes: &mut RangeSet, f: &mut impl FnMut(u32, u32)) {
         for i in 0..self.count() {
             let (start, end, ro) = (self.start(i), self.end(i), self.range_offset(i));
-            for cp in start..=end {
-                let gid = if ro == 0 {
-                    cp.wrapping_add(self.delta(i)) & 0xFFFF
-                } else {
+            if ro == 0 {
+                let delta = self.delta(i);
+                for cp in start..=end {
+                    let gid = cp.wrapping_add(delta) & 0xFFFF;
+                    if gid != 0 {
+                        unicodes.add(cp);
+                        f(cp, gid);
+                    }
+                }
+            } else {
+                for cp in start..=end {
                     let index = (ro / 2)
                         .wrapping_add(cp.wrapping_sub(start))
                         .wrapping_add(c_uint(i))
@@ -627,13 +647,12 @@ impl<'a> F4<'a> {
                     if g == 0 {
                         continue;
                     }
-                    g.wrapping_add(self.delta(i)) & 0xFFFF
-                };
-                if gid == 0 {
-                    continue;
+                    let gid = g.wrapping_add(self.delta(i)) & 0xFFFF;
+                    if gid != 0 {
+                        unicodes.add(cp);
+                        f(cp, gid);
+                    }
                 }
-                unicodes.add(cp);
-                mapping.insert(cp, gid);
             }
         }
     }
@@ -730,6 +749,33 @@ impl<'a> Accel<'a> {
         }
     }
 
+    pub fn collect_mapping_with(&self, unicodes: &mut RangeSet, mut f: impl FnMut(u32, u32)) {
+        if self.table.is_some() {
+            self.subtable
+                .collect_mapping_with(unicodes, u32::MAX, &mut f);
+        }
+    }
+
+    pub fn collect_uvs_non_default(&self, out: &mut Vec<(u32, u32, u32)>) {
+        let Some(t) = self.table else {
+            return;
+        };
+        for r in t.records() {
+            let s = t.subtable(&r);
+            if !s.is_variation_selector() {
+                continue;
+            }
+            for (sel, _, nd, _) in s.uvs_records() {
+                if nd == 0 {
+                    continue;
+                }
+                for (cp, g) in s.non_default(nd) {
+                    out.push((sel, cp, g));
+                }
+            }
+        }
+    }
+
     pub fn collect_variation_selectors(&self, out: &mut RangeSet) {
         if let Some(u) = &self.uvs {
             u.uvs_records().for_each(|r| out.add(r.0));
@@ -784,6 +830,11 @@ impl<'a> CmapAccel<'a> {
     pub fn collect_mapping(&self, unicodes: &mut RangeSet, mapping: &mut BTreeMap<u32, u32>) {
         self.base.collect_mapping(unicodes, mapping);
         self.dmap.collect_mapping(unicodes, mapping);
+    }
+
+    pub fn collect_mapping_with(&self, unicodes: &mut RangeSet, mut f: impl FnMut(u32, u32)) {
+        self.base.collect_mapping_with(unicodes, &mut f);
+        self.dmap.collect_mapping_with(unicodes, &mut f);
     }
 
     pub fn collect_variation_selectors(&self, out: &mut RangeSet) {
