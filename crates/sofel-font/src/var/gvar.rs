@@ -252,9 +252,9 @@ pub struct FtScratch {
     infer_indices: Vec<usize>,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct GvarCacheEntry<C, S> {
-    key: ScratchKey<C>,
+    pub(crate) key: ScratchKey<C>,
     shared: Vec<S>,
 }
 
