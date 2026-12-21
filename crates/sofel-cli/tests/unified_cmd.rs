@@ -362,7 +362,10 @@ fn adr0260_i2_help_ai_outputs_valid_json_for_root_and_subcommands() {
         for key in required_keys {
             assert!(doc.field(key).is_some(), "{cmd}: missing key {key}");
         }
-        assert_eq!(doc.field("schema_version").and_then(|v| v.as_str()), Some("1"));
+        assert_eq!(
+            doc.field("schema_version").and_then(|v| v.as_str()),
+            Some("1")
+        );
         assert_eq!(doc.field("command").and_then(|v| v.as_str()), Some(cmd));
         let path: Vec<&str> = doc
             .field("path")
@@ -405,7 +408,10 @@ fn adr0260_i4_no_args_prints_human_help_with_ai_guidance() {
     ] {
         assert!(text.contains(cmd), "missing subcommand {cmd} in:\n{text}");
     }
-    assert!(text.contains("AI Help:"), "missing AI Help section in:\n{text}");
+    assert!(
+        text.contains("AI Help:"),
+        "missing AI Help section in:\n{text}"
+    );
     assert!(
         text.contains("sofel help [<SUBCOMMAND>...] --ai"),
         "missing --ai guidance in:\n{text}"

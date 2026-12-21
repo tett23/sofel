@@ -323,14 +323,7 @@ const SHAPE_ARGS: &[HelpAiArg] = &[
         "Input font file",
         &[],
     ),
-    arg(
-        "TEXT",
-        Some("TEXT"),
-        false,
-        false,
-        "Text to shape",
-        &[],
-    ),
+    arg("TEXT", Some("TEXT"), false, false, "Text to shape", &[]),
 ];
 
 const SHAPE_OPTIONS: &[HelpAiOption] = &[
@@ -387,11 +380,7 @@ const SHAPE_OPTIONS: &[HelpAiOption] = &[
         "Context after each line, as code points",
         &[],
     ),
-    flag(
-        "single-par",
-        None,
-        "The text is one paragraph, not lines",
-    ),
+    flag("single-par", None, "The text is one paragraph, not lines"),
     opt(
         "direction",
         None,
@@ -631,7 +620,14 @@ const SUBSET_ARGS: &[HelpAiArg] = &[
 ];
 
 const SUBSET_OPTIONS: &[HelpAiOption] = &[
-    opt("font-file", None, "filename", false, "Set font file-name", &[]),
+    opt(
+        "font-file",
+        None,
+        "filename",
+        false,
+        "Set font file-name",
+        &[],
+    ),
     opt(
         "face-index",
         Some("y"),
@@ -747,11 +743,7 @@ const HELP_COMMAND: Command = Command {
     usage: "sofel help [<SUBCOMMAND>...] [--human | --ai]",
     args: HELP_ARGS,
     options: HELP_OPTIONS,
-    examples: &[
-        "sofel help",
-        "sofel help --ai",
-        "sofel help render --ai",
-    ],
+    examples: &["sofel help", "sofel help --ai", "sofel help render --ai"],
 };
 
 const COMMANDS: &[Command] = &[
@@ -1001,7 +993,9 @@ fn parse_help_args<'a>(args: &'a [OsString]) -> Result<HelpRequest<'a>, String> 
                 format = Some(HelpFormat::Human);
             }
             _ if s.starts_with('-') => {
-                return Err(format!("sofel: unexpected argument '{s}'. Try 'sofel help'."));
+                return Err(format!(
+                    "sofel: unexpected argument '{s}'. Try 'sofel help'."
+                ));
             }
             _ => subcommands.push(s),
         }
@@ -1012,11 +1006,7 @@ fn parse_help_args<'a>(args: &'a [OsString]) -> Result<HelpRequest<'a>, String> 
     })
 }
 
-fn run_help(
-    args: &[OsString],
-    out: &mut dyn Write,
-    err: &mut dyn Write,
-) -> std::io::Result<i32> {
+fn run_help(args: &[OsString], out: &mut dyn Write, err: &mut dyn Write) -> std::io::Result<i32> {
     let req = match parse_help_args(args) {
         Ok(req) => req,
         Err(message) => {
