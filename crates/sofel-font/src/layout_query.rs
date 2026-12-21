@@ -91,13 +91,9 @@ impl<'font, 'data, 'loc, 'source> LayoutQueries<'font, 'data, 'loc, 'source> {
         self.instance.font()
     }
 
-    /// The MATH table when HarfBuzz's sanitizer accepts it (ADR 0091),
-    /// checked on every query: every MATH query shares this decision.
+    /// The MATH table when HarfBuzz's sanitizer accepts it (ADR 0091, ADR 0261).
     fn math(&self) -> Option<Math<'data>> {
-        self.font()
-            .table(Tag::new(b"MATH"))
-            .filter(|data| crate::math_sanitize::sane(data))
-            .and_then(|data| Math::new(data).ok())
+        self.font().math
     }
 
     pub(crate) fn base_coord(&self, coordinate: BaseCoord<'_>, direction: Direction) -> i32 {

@@ -342,6 +342,13 @@ fn fonts_are_plain_shareable_values() {
 }
 
 #[test]
+fn adr0261_i3_font_remains_send_sync_copy() {
+    fn check<T: Send + Sync + Copy>() {}
+    check::<Font<'static>>();
+    check::<Font<'_>>();
+}
+
+#[test]
 fn left_side_bearings_follow_freetype() {
     let lsb = |data: &[u8], glyph| {
         Font::new(data, 0)

@@ -1,6 +1,6 @@
 # ADR 0091: MATH表の採否と伸長形の判定をHarfBuzzに合わせる（[ADR 0062](0062-layout-query-device-adjustments.md)の補足）
 
-Status: superseded [{"part":"実装しないこと（JSTF）","by":["docs/adr/0114-math-conformance-and-jstf-queries.md"]}]
+Status: superseded [{"part":"実装しないこと（JSTF）","by":["docs/adr/0114-math-conformance-and-jstf-queries.md"]},{"part":"実装しないこと（表の検査の結果を Font の中に持つこと）","by":["docs/adr/0261-cache-sanitized-math-table-on-font.md"]}]
 
 ## 文脈
 

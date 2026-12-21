@@ -1,6 +1,6 @@
 # ADR 0261: サニタイズ済みの `MATH` 表を `Font<'a>` に保持する（[ADR 0091](0091-math-extended-shape.md)の修正）
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 

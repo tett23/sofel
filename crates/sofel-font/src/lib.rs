@@ -103,14 +103,15 @@ use sofel_read::cmap::{Cmap, EncodingRecord, Subtable, VariantGlyph};
 use sofel_read::head::Head;
 use sofel_read::hhea::Hhea;
 use sofel_read::hmtx::Hmtx;
+use sofel_read::math::Math;
 use sofel_read::maxp::Maxp;
 use sofel_read::os2::Os2;
 use sofel_read::post::Post;
 use sofel_read::sfnt::{FontFile, Sfnt};
 use sofel_read::vorg::Vorg;
 use sofel_read::{
-    CountWidth, GlyphId, ReadError, Tag, base, cmap, glyf, head, hhea, hmtx, maxp, os2, post, vhea,
-    vmtx, vorg,
+    CountWidth, GlyphId, ReadError, Tag, base, cmap, glyf, head, hhea, hmtx, math, maxp, os2, post,
+    vhea, vmtx, vorg,
 };
 
 /// Why a font could not be opened.
@@ -313,6 +314,8 @@ pub struct Font<'a> {
     hb_glyf: Option<glyf_data::Glyf<'a>>,
     /// `BASE`, when HarfBuzz's sanitizer keeps it (ADR 0017).
     base: Option<Base<'a>>,
+    /// `MATH`, when HarfBuzz's sanitizer keeps it (ADR 0091, ADR 0261).
+    math: Option<Math<'a>>,
     /// Pre-assessed `GDEF`, `GSUB`, and `GPOS` slices cached on request (ADR 0256).
     shaping_tables: Option<ShapingTables<'a>>,
     /// Pre-opened metric and glyph variation tables (ADR 0254).
@@ -828,6 +831,10 @@ impl<'a> Font<'a> {
                 .table(base::TAG)
                 .filter(|d| base_sanitize::sane(d))
                 .and_then(|d| Base::new(d).ok()),
+            math: sfnt
+                .table(math::TAG)
+                .filter(|d| math_sanitize::sane(d))
+                .and_then(|d| Math::new(d).ok()),
             shaping_tables: None,
             var_tables,
         })

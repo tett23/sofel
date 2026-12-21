@@ -24,8 +24,18 @@ const CONSTANTS_FIRST_RECORD: usize = 8;
 /// The number of MathValueRecords of MathConstants.
 const CONSTANTS_RECORDS: usize = 51;
 
+#[cfg(test)]
+extern crate std;
+
+#[cfg(test)]
+std::thread_local! {
+    static SANE_CALLS: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
+}
+
 /// Whether HarfBuzz's sanitizer accepts `data` as a `MATH` table.
 pub(crate) fn sane(data: &[u8]) -> bool {
+    #[cfg(test)]
+    SANE_CALLS.with(|calls| calls.set(calls.get().saturating_add(1)));
     Ctx::new(data).math()
 }
 
@@ -156,5 +166,167 @@ impl Ctx<'_> {
             Some(4) => wide(self, 9),
             Some(_) => true,
         }
+    }
+}
+
+#[cfg(test)]
+#[allow(
+    clippy::arithmetic_side_effects,
+    clippy::cast_possible_truncation,
+    clippy::unwrap_used
+)]
+mod tests {
+    use alloc::vec::Vec;
+    use sofel_read::GlyphId;
+    use sofel_read::math::Corner;
+
+    use super::SANE_CALLS;
+    use crate::{Direction, Font, HbScale};
+
+    fn reset_sane_calls() {
+        SANE_CALLS.with(|calls| calls.set(0));
+    }
+
+    fn sane_calls() -> usize {
+        SANE_CALLS.with(core::cell::Cell::get)
+    }
+
+    fn build_sfnt(math: Option<&[u8]>) -> Vec<u8> {
+        let mut head = [0u8; 54];
+        head[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+        head[12..16].copy_from_slice(&0x5F0F_3CF5u32.to_be_bytes());
+        head[18..20].copy_from_slice(&1000u16.to_be_bytes());
+        let maxp = [0x00, 0x00, 0x50, 0x00, 0x00, 0x10];
+
+        let mut tables: Vec<(&[u8; 4], &[u8])> = Vec::new();
+        if let Some(math_bytes) = math {
+            tables.push((b"MATH", math_bytes));
+        }
+        tables.push((b"head", &head));
+        tables.push((b"maxp", &maxp));
+
+        let num_tables = tables.len() as u16;
+        let dir_len = 12 + tables.len() * 16;
+        let mut out = Vec::new();
+        out.extend_from_slice(&0x0001_0000u32.to_be_bytes());
+        out.extend_from_slice(&num_tables.to_be_bytes());
+        out.extend_from_slice(&[0u8; 6]);
+
+        let mut offset = dir_len;
+        for (tag, data) in &tables {
+            out.extend_from_slice(*tag);
+            out.extend_from_slice(&0u32.to_be_bytes());
+            out.extend_from_slice(&(offset as u32).to_be_bytes());
+            out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+            offset += (data.len() + 3) & !3;
+        }
+        for (_, data) in &tables {
+            out.extend_from_slice(data);
+            while out.len() % 4 != 0 {
+                out.push(0);
+            }
+        }
+        out
+    }
+
+    fn valid_math() -> Vec<u8> {
+        // Minimal valid MATH v1.0 with MathConstants (214 bytes), MathGlyphInfo (8 + 8 bytes),
+        // and MathVariants (10 bytes).
+        let constants_off = 10u16;
+        let glyph_info_off = constants_off + 214;
+        let variants_off = glyph_info_off + 16;
+        let mut math = Vec::new();
+        math.extend_from_slice(&0x0001_0000u32.to_be_bytes());
+        math.extend_from_slice(&constants_off.to_be_bytes());
+        math.extend_from_slice(&glyph_info_off.to_be_bytes());
+        math.extend_from_slice(&variants_off.to_be_bytes());
+        // MathConstants: 214 bytes, scriptPercentScaleDown = 80.
+        let mut constants = [0u8; 214];
+        constants[0..2].copy_from_slice(&80i16.to_be_bytes());
+        math.extend_from_slice(&constants);
+        // MathGlyphInfo: ExtendedShapeCoverage at offset 8 (format 1, 1 glyph: 3).
+        math.extend_from_slice(&[0, 0, 0, 0, 0, 8, 0, 0]);
+        math.extend_from_slice(&[0, 1, 0, 1, 0, 3, 0, 0]);
+        // MathVariants: minConnectorOverlap = 50, zero counts.
+        math.extend_from_slice(&[0, 50, 0, 0, 0, 0, 0, 0, 0, 0]);
+        math
+    }
+
+    fn query_all_math_methods(font: &Font<'_>) {
+        let query = font
+            .default_instance()
+            .layout_queries(HbScale::unscaled(font), 12, 16);
+        let _ = query.has_math();
+        let _ = query.math_constant(0);
+        let _ = query.math_italics_correction(GlyphId(3));
+        let _ = query.math_top_accent_attachment(GlyphId(3));
+        let _ = query.math_is_extended_shape(GlyphId(3));
+        let _ = query.math_kernings(GlyphId(3), Corner::TopRight);
+        let _ = query.math_kerning(GlyphId(3), Corner::TopRight, 100);
+        let _ = query.math_variants(GlyphId(3), Direction::Vertical);
+        let _ = query.math_assembly(GlyphId(3), Direction::Vertical);
+        let _ = query.math_min_connector_overlap(Direction::Vertical);
+    }
+
+    #[test]
+    fn adr0261_i2_a2_math_sanitize_runs_once_per_open() {
+        let no_math = build_sfnt(None);
+        reset_sane_calls();
+        let font = Font::new(&no_math, 0).unwrap();
+        assert_eq!(sane_calls(), 0);
+        let copied = font;
+        query_all_math_methods(&font);
+        query_all_math_methods(&copied);
+        assert_eq!(sane_calls(), 0);
+
+        let shaping = Font::for_shaping(&no_math, 0).unwrap();
+        assert_eq!(sane_calls(), 0);
+        query_all_math_methods(&shaping);
+        assert_eq!(sane_calls(), 0);
+
+        let valid = build_sfnt(Some(&valid_math()));
+        reset_sane_calls();
+        let font = Font::new(&valid, 0).unwrap();
+        assert_eq!(sane_calls(), 1);
+        let copied = font;
+        for _ in 0..3 {
+            query_all_math_methods(&font);
+            query_all_math_methods(&copied);
+        }
+        assert_eq!(sane_calls(), 1);
+
+        reset_sane_calls();
+        let shaping = Font::for_shaping(&valid, 0).unwrap();
+        assert_eq!(sane_calls(), 1);
+        let shaping_copy = shaping;
+        for _ in 0..3 {
+            query_all_math_methods(&shaping);
+            query_all_math_methods(&shaping_copy);
+        }
+        assert_eq!(sane_calls(), 1);
+
+        let mut broken_math = valid_math();
+        broken_math
+            .get_mut(8..10)
+            .unwrap()
+            .copy_from_slice(&0xFFF0u16.to_be_bytes());
+        let broken = build_sfnt(Some(&broken_math));
+        reset_sane_calls();
+        let font = Font::new(&broken, 0).unwrap();
+        assert_eq!(sane_calls(), 1);
+        let copied = font;
+        for _ in 0..3 {
+            query_all_math_methods(&font);
+            query_all_math_methods(&copied);
+        }
+        assert_eq!(sane_calls(), 1);
+
+        reset_sane_calls();
+        let shaping = Font::for_shaping(&broken, 0).unwrap();
+        assert_eq!(sane_calls(), 1);
+        for _ in 0..3 {
+            query_all_math_methods(&shaping);
+        }
+        assert_eq!(sane_calls(), 1);
     }
 }
