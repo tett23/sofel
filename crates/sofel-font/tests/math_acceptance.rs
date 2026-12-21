@@ -297,6 +297,8 @@ fn adr0261_i5_concurrent_math_queries_match_single_thread() {
     let font_new_ref = &font_new;
     let font_shaping_ref = &font_shaping;
 
+    // wasm32-wasip1 has no threads.
+    #[cfg(not(target_family = "wasm"))]
     std::thread::scope(|scope| {
         for _ in 0..4 {
             let copied_new = font_new;
@@ -315,4 +317,15 @@ fn adr0261_i5_concurrent_math_queries_match_single_thread() {
             });
         }
     });
+    #[cfg(target_family = "wasm")]
+    {
+        let copied_new = font_new;
+        let copied_shaping = font_shaping;
+        for _ in 0..8 {
+            assert_eq!(&snapshot(&copied_new), expected_new);
+            assert_eq!(&snapshot(&copied_shaping), expected_shaping);
+            assert_eq!(&snapshot(font_new_ref), expected_new);
+            assert_eq!(&snapshot(font_shaping_ref), expected_shaping);
+        }
+    }
 }
