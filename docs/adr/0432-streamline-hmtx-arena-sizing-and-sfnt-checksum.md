@@ -1,6 +1,6 @@
 # ADR 0432: hmtx と vmtx の RETAIN_GIDS 最適化、アリーナ事前確保、および sfnt チェックサム高速化
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
