@@ -740,10 +740,6 @@ impl<'a> ChainedSequenceContext<'a> {
 )]
 mod tests {
     use super::*;
-    extern crate alloc;
-    use alloc::vec;
-    use alloc::vec::Vec;
-
     type ChainRuleCase<'a> = (
         &'a [u32],
         &'a [u32],
@@ -760,39 +756,44 @@ mod tests {
         lookups: &[(u16, u16)],
         width: usize,
         input_zero: bool,
-    ) -> Vec<u8> {
-        let mut out = Vec::new();
-        let push_val = |out: &mut Vec<u8>, v: u32| {
+    ) -> ([u8; 64], usize) {
+        let mut out = [0u8; 64];
+        let mut pos = 0;
+        let push_slice = |out: &mut [u8; 64], pos: &mut usize, bytes: &[u8]| {
+            out[*pos..*pos + bytes.len()].copy_from_slice(bytes);
+            *pos += bytes.len();
+        };
+        let push_val = |out: &mut [u8; 64], pos: &mut usize, v: u32| {
             if width == 2 {
-                out.extend_from_slice(&(v as u16).to_be_bytes());
+                push_slice(out, pos, &(v as u16).to_be_bytes());
             } else {
                 let b = v.to_be_bytes();
-                out.extend_from_slice(&b[1..4]);
+                push_slice(out, pos, &b[1..4]);
             }
         };
-        out.extend_from_slice(&(bt.len() as u16).to_be_bytes());
+        push_slice(&mut out, &mut pos, &(bt.len() as u16).to_be_bytes());
         for &v in bt {
-            push_val(&mut out, v);
+            push_val(&mut out, &mut pos, v);
         }
         let in_count = if input_zero {
             0u16
         } else {
             (inp_after_first.len() + 1) as u16
         };
-        out.extend_from_slice(&in_count.to_be_bytes());
+        push_slice(&mut out, &mut pos, &in_count.to_be_bytes());
         for &v in inp_after_first {
-            push_val(&mut out, v);
+            push_val(&mut out, &mut pos, v);
         }
-        out.extend_from_slice(&(la.len() as u16).to_be_bytes());
+        push_slice(&mut out, &mut pos, &(la.len() as u16).to_be_bytes());
         for &v in la {
-            push_val(&mut out, v);
+            push_val(&mut out, &mut pos, v);
         }
-        out.extend_from_slice(&(lookups.len() as u16).to_be_bytes());
+        push_slice(&mut out, &mut pos, &(lookups.len() as u16).to_be_bytes());
         for &(seq, lid) in lookups {
-            out.extend_from_slice(&seq.to_be_bytes());
-            out.extend_from_slice(&lid.to_be_bytes());
+            push_slice(&mut out, &mut pos, &seq.to_be_bytes());
+            push_slice(&mut out, &mut pos, &lid.to_be_bytes());
         }
-        out
+        (out, pos)
     }
 
     #[test]
@@ -813,11 +814,13 @@ mod tests {
             (&[], &[], &[], &[], 3, false),
         ];
         for &(bt, inp, la, recs, width, input_zero) in cases {
-            let mut raw = build_chain_rule(bt, inp, la, recs, width, input_zero);
-            raw.extend_from_slice(&[0xAA, 0xBB, 0xCC]); // trailing bytes in table
-            let parsed = ChainRule::new(&raw, width).unwrap();
+            let (mut buf, mut len) = build_chain_rule(bt, inp, la, recs, width, input_zero);
+            buf[len..len + 3].copy_from_slice(&[0xAA, 0xBB, 0xCC]); // trailing bytes in table
+            len += 3;
+            let raw = &buf[..len];
+            let parsed = ChainRule::new(raw, width).unwrap();
             let packed = ChainRule::from_raw_counts(
-                &raw,
+                raw,
                 width,
                 parsed.backtrack.len(),
                 parsed.input.len(),
@@ -847,7 +850,7 @@ mod tests {
         // Empty slice fails.
         assert!(ChainRule::from_raw_counts(&[], 2, 0, 0, 0, 0).is_none());
         // Invalid width or overflow fails.
-        let zeros = vec![0u8; 8];
+        let zeros = [0u8; 8];
         assert!(ChainRule::from_raw_counts(&zeros, 2, usize::MAX, 0, 0, 0).is_none());
     }
 }
