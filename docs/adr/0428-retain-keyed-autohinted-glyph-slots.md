@@ -1,6 +1,6 @@
 # ADR 0428: キー混成ハッシュと衝突時上書きで自動ヒンティングの完成スロットを保持する
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
