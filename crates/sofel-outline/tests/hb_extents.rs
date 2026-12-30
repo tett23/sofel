@@ -16,10 +16,9 @@
 mod build;
 
 use build::*;
-use sofel_font::HbCff2;
-use sofel_font::read::GlyphId;
-use sofel_font::var::Location;
-use sofel_font::{Font, GlyphExtents};
+use sofel_font::read::{GlyphId, Tag};
+use sofel_font::var::{Location, Variation};
+use sofel_font::{Font, GlyphExtents, GlyphScratch, HbCff2, HbScale};
 use sofel_geom::PointF;
 use sofel_outline::{HbExtents, HbOutlineCommand, cff2_extents_at};
 
@@ -397,4 +396,329 @@ fn adr0030_i4_cff2_harfbuzz_default_evaluates_zero_peak() {
         cff2_extents_at(&cff, 0, &font.instance(&zero)),
         Some(ext(0, 100, 150, -100))
     );
+}
+
+fn var_glyf_test_font(dx: i8) -> Vec<u8> {
+    let g1 = simple_glyph(
+        &[&[
+            Pt::On(10, 0),
+            Pt::On(110, 0),
+            Pt::On(110, 200),
+            Pt::On(10, 200),
+        ]],
+        false,
+        &[],
+    );
+    let g2 = simple_glyph(
+        &[&[Pt::On(0, 50), Pt::On(80, 150), Pt::On(160, 50)]],
+        false,
+        &[],
+    );
+    let mut c1 = comp(1, Args::Xy(20, 10));
+    c1.flags = USE_MY_METRICS;
+    let mut c2 = comp(2, Args::Xy(40, -10));
+    c2.flags = SCALED_COMPONENT_OFFSET;
+    c2.xf = Xf::Scale(0x2000); // 0.5x
+    let g3 = composite_glyph(&[c1, c2], [0, 0, 200, 210], false);
+
+    let fvar = Buf::new()
+        .u32(0x0001_0000)
+        .u16(16)
+        .u16(2)
+        .u16(1)
+        .u16(20)
+        .u16(0)
+        .u16(8)
+        .tag(b"wght")
+        .i32(400 << 16)
+        .i32(400 << 16)
+        .i32(900 << 16)
+        .u16(0)
+        .u16(256)
+        .done();
+
+    // gvar: 4 glyphs (0 empty, 1 has 8 pts incl phantoms, 2 has 7 pts, 3 has 6 pts incl phantoms)
+    let g1_tuple = [2u8, 1, 0, 2, 1, 10, dx.cast_unsigned(), 1, 0, 5]; // private pts 0, 2
+    let g2_tuple = [0u8, 6, 0, dx.cast_unsigned(), 0, 0, 0, 0, 0, 0x86]; // all points: pt1 +dx
+    let g3_tuple = [0u8, 5, 0, dx.cast_unsigned(), 0, 0, 0, 0, 0x85]; // all points: comp1 +dx
+
+    let make_glyph_var = |tuple: &[u8]| -> Vec<u8> {
+        let mut v = Buf::new()
+            .u16(1)
+            .u16(10)
+            .u16(tuple.len() as u16)
+            .u16(0x8000 | 0x2000)
+            .i16(0x4000)
+            .bytes(tuple)
+            .done();
+        if v.len() % 2 != 0 {
+            v.push(0);
+        }
+        v
+    };
+    let gv1 = make_glyph_var(&g1_tuple);
+    let gv2 = make_glyph_var(&g2_tuple);
+    let gv3 = make_glyph_var(&g3_tuple);
+
+    let o0 = 0u32;
+    let o1 = 0u32;
+    let o2 = (gv1.len() / 2) as u32;
+    let o3 = o2 + (gv2.len() / 2) as u32;
+    let o4 = o3 + (gv3.len() / 2) as u32;
+    let data_offset = 20 + 5 * 2; // header(20) + 5 u16 offsets(10) = 30
+    let gvar = Buf::new()
+        .u32(0x0001_0000)
+        .u16(1)
+        .u16(0)
+        .u32(data_offset as u32)
+        .u16(4)
+        .u16(0)
+        .u32(data_offset as u32)
+        .u16(o0 as u16)
+        .u16(o1 as u16)
+        .u16(o2 as u16)
+        .u16(o3 as u16)
+        .u16(o4 as u16)
+        .bytes(&gv1)
+        .bytes(&gv2)
+        .bytes(&gv3)
+        .done();
+
+    glyph_font_with(
+        &[Vec::new(), g1, g2, g3],
+        false,
+        false,
+        vec![(b"fvar", fvar), (b"gvar", gvar)],
+    )
+}
+
+#[test]
+fn adr0419_i1_i2_with_scratch_matches_glyph_extents_and_scaled() {
+    let bytes = var_glyf_test_font(40);
+    let font = Font::new(&bytes, 0).unwrap();
+    let wght = Variation {
+        tag: Tag::new(b"wght"),
+        value: 650.0,
+    };
+    let raw_loc = Location::new(&font, None, &[wght]);
+    let mut prep_loc = raw_loc.clone();
+    prep_loc.prepare(&font);
+
+    let scales = [
+        HbScale::unscaled(&font),
+        HbScale::for_font(&font, 16, 16),
+        HbScale::for_font(&font, 48, 32),
+    ];
+
+    let mut scratch = GlyphScratch::default();
+    for boxes in [
+        HbExtents::new(font.default_instance()),
+        HbExtents::new(font.instance(&raw_loc)),
+        HbExtents::new(font.instance(&prep_loc)),
+    ] {
+        for g in 0..=font.num_glyphs() {
+            let gid = GlyphId(g);
+            let expected = boxes.glyph_extents(gid);
+            let actual = boxes.glyph_extents_with_scratch(gid, &mut scratch);
+            assert_eq!(actual, expected, "unscaled glyph {g}");
+            let unscaled_scaled = boxes.scaled_glyph_extents_with_scratch(
+                gid,
+                &HbScale::unscaled(boxes.font()),
+                &mut scratch,
+            );
+            assert_eq!(unscaled_scaled, actual, "unscaled vs scaled glyph {g}");
+            for scale in &scales {
+                assert_eq!(
+                    boxes.scaled_glyph_extents_with_scratch(gid, scale, &mut scratch),
+                    boxes.scaled_glyph_extents(gid, scale),
+                    "scaled glyph {g}"
+                );
+            }
+        }
+    }
+
+    // CFF2 (with variation) and CFF1 fallback parity.
+    use Cs::*;
+    let store = item_variation_store(1, &[vec![(0, 0x4000, 0x4000)]], &[vec![0]]);
+    let cff2_glyph = charstring(&[
+        I(0),
+        I(0),
+        Op(RMOVETO),
+        I(100),
+        I(50),
+        I(1),
+        Op(16),
+        I(100),
+        Op(RLINETO),
+    ]);
+    let spec = Cff2Spec {
+        charstrings: vec![cff2_glyph],
+        fds: vec![(Vec::new(), Vec::new())],
+        vstore: Some(store),
+        ..Default::default()
+    };
+    let mut fvar = vec![0, 1, 0, 0, 0, 16, 0, 2, 0, 1, 0, 20, 0, 0, 0, 8];
+    fvar.extend_from_slice(b"wght");
+    for value in [0i32, 0, 0x10000] {
+        fvar.extend_from_slice(&value.to_be_bytes());
+    }
+    fvar.extend_from_slice(&[0, 0, 1, 0]);
+    let cff2_bytes = cff2_font(&spec, vec![(b"fvar", fvar)]);
+    let cff2_font_obj = Font::new(&cff2_bytes, 0).unwrap();
+    let cff2_max = Location::from_design(&cff2_font_obj, &[1.0]);
+    let cff2_boxes = HbExtents::new(cff2_font_obj.instance(&cff2_max));
+    let cff2_scale = HbScale::for_font(&cff2_font_obj, 24, 24);
+    for g in [GlyphId(0), GlyphId(1)] {
+        assert_eq!(
+            cff2_boxes.glyph_extents_with_scratch(g, &mut scratch),
+            cff2_boxes.glyph_extents(g)
+        );
+        assert_eq!(
+            cff2_boxes.scaled_glyph_extents_with_scratch(g, &cff2_scale, &mut scratch),
+            cff2_boxes.scaled_glyph_extents(g, &cff2_scale)
+        );
+    }
+
+    let cff1_bytes = cff_font(
+        vec![charstring(&[
+            I(10),
+            I(20),
+            Op(RMOVETO),
+            I(30),
+            I(40),
+            Op(RLINETO),
+            Op(ENDCHAR),
+        ])],
+        vec![],
+    );
+    let cff1_font = Font::new(&cff1_bytes, 0).unwrap();
+    let cff1_boxes = HbExtents::new(cff1_font.default_instance());
+    let cff1_scale = HbScale::for_font(&cff1_font, 32, 16);
+    for g in [GlyphId(0), GlyphId(1)] {
+        assert_eq!(
+            cff1_boxes.glyph_extents_with_scratch(g, &mut scratch),
+            cff1_boxes.glyph_extents(g)
+        );
+        assert_eq!(
+            cff1_boxes.scaled_glyph_extents_with_scratch(g, &cff1_scale, &mut scratch),
+            cff1_boxes.scaled_glyph_extents(g, &cff1_scale)
+        );
+    }
+}
+
+#[test]
+fn adr0419_i1_i4_scratch_reuse_across_errors_locations_and_fonts() {
+    let valid_a = var_glyf_test_font(30);
+    let valid_b = var_glyf_test_font(70);
+
+    // Font with truncated simple glyph (glyph 1), composite referencing truncated glyph 1 (glyph 2),
+    // valid glyph (glyph 3), and self-cyclic composite glyph (glyph 4).
+    let broken_var = glyph_font_with(
+        &[
+            Vec::new(),
+            simple_glyph(
+                &[&[Pt::On(0, 0), Pt::On(50, 50), Pt::On(100, 0)]],
+                false,
+                &[],
+            )[..10]
+                .to_vec(),
+            composite_glyph(&[comp(1, Args::Xy(10, 20))], [0, 0, 100, 50], false),
+            simple_glyph(
+                &[&[Pt::On(0, 0), Pt::On(80, 0), Pt::On(80, 80), Pt::On(0, 80)]],
+                false,
+                &[],
+            ),
+            composite_glyph(&[comp(4, Args::Xy(0, 0))], [0, 0, 10, 10], false),
+        ],
+        false,
+        false,
+        vec![(
+            b"fvar",
+            Buf::new()
+                .u32(0x0001_0000)
+                .u16(16)
+                .u16(2)
+                .u16(1)
+                .u16(20)
+                .u16(0)
+                .u16(8)
+                .tag(b"wght")
+                .i32(400 << 16)
+                .i32(400 << 16)
+                .i32(900 << 16)
+                .u16(0)
+                .u16(256)
+                .done(),
+        )],
+    );
+
+    let font_a = Font::new(&valid_a, 0).unwrap();
+    let font_b = Font::new(&valid_b, 0).unwrap();
+    let font_broken = Font::new(&broken_var, 0).unwrap();
+    let wght = Variation {
+        tag: Tag::new(b"wght"),
+        value: 700.0,
+    };
+    let wght2 = Variation {
+        tag: Tag::new(b"wght"),
+        value: 550.0,
+    };
+    let loc_a1 = Location::new(&font_a, None, &[wght]);
+    let loc_a2 = Location::new(&font_a, None, &[wght2]);
+    let loc_b = Location::new(&font_b, None, &[wght]);
+    let loc_broken = Location::new(&font_broken, None, &[wght]);
+
+    let boxes_a1 = HbExtents::new(font_a.instance(&loc_a1));
+    let boxes_a2 = boxes_a1.with_location(&loc_a2);
+    let boxes_b = HbExtents::new(font_b.instance(&loc_b));
+    let boxes_broken = HbExtents::new(font_broken.instance(&loc_broken));
+
+    let mut scratch = GlyphScratch::default();
+    // Warm up on font_a.
+    for g in 0..font_a.num_glyphs() {
+        assert_eq!(
+            boxes_a1.glyph_extents_with_scratch(GlyphId(g), &mut scratch),
+            boxes_a1.glyph_extents(GlyphId(g))
+        );
+    }
+    // Hit truncated simple glyph (1), composite failing in child (2), out-of-range glyph (5),
+    // self-cyclic composite (4), then valid glyph (3).
+    assert_eq!(
+        boxes_broken.glyph_extents_with_scratch(GlyphId(1), &mut scratch),
+        None
+    );
+    assert_eq!(
+        boxes_broken.glyph_extents_with_scratch(GlyphId(2), &mut scratch),
+        None
+    );
+    assert_eq!(
+        boxes_broken.glyph_extents_with_scratch(GlyphId(5), &mut scratch),
+        None
+    );
+    assert_eq!(
+        boxes_broken.glyph_extents_with_scratch(GlyphId(4), &mut scratch),
+        boxes_broken.glyph_extents(GlyphId(4))
+    );
+    assert_eq!(
+        boxes_broken.glyph_extents_with_scratch(GlyphId(3), &mut scratch),
+        boxes_broken.glyph_extents(GlyphId(3))
+    );
+
+    // Reuse same dirty scratch across location switch (boxes_a2) and second live variable font (boxes_b).
+    for g in 0..font_a.num_glyphs() {
+        let gid = GlyphId(g);
+        assert_eq!(
+            boxes_a2.glyph_extents_with_scratch(gid, &mut scratch),
+            boxes_a2.glyph_extents(gid),
+            "after error on boxes_a2 glyph {g}"
+        );
+    }
+    for g in 0..font_b.num_glyphs() {
+        let gid = GlyphId(g);
+        assert_eq!(
+            boxes_b.glyph_extents_with_scratch(gid, &mut scratch),
+            boxes_b.glyph_extents(gid),
+            "after boxes_a2 on boxes_b glyph {g}"
+        );
+    }
 }

@@ -1,6 +1,6 @@
 # ADR 0419: HbExtents の問い合わせで呼び出し側の GlyphScratch を使い回す
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
