@@ -1,0 +1,311 @@
+--- a/crates/sofel-raster/Cargo.toml
++++ b/crates/sofel-raster/Cargo.toml
+@@ -10,6 +10,9 @@
+ [dependencies]
+ sofel-geom = { path = "../sofel-geom" }
+ sofel-simd = { path = "../sofel-simd" }
++
++[features]
++raster-cell-diagnostics = []
+ 
+ # The workspace lints with `unsafe_code` lowered to deny so an integration
+ # test may implement a counting `GlobalAlloc` (ADR 0185). The library
+--- a/crates/sofel-raster/src/direct.rs
++++ b/crates/sofel-raster/src/direct.rs
+@@ -142,6 +142,8 @@
+         y2: i32,
+         steps: u32,
+     ) {
++        #[cfg(feature = "raster-cell-diagnostics")]
++        let mut trace = crate::cell_diagnostics::WalkTrace::new();
+         let dx = x2.wrapping_sub(x1);
+         let dy = y2.wrapping_sub(y1);
+         let (adx, ady) = (dx.unsigned_abs(), dy.unsigned_abs());
+@@ -182,13 +184,21 @@
+             let v = udiv(num, r);
+             let to_x = if side { out_x } else { v };
+             let to_y = if side { v } else { out_y };
++            #[cfg(feature = "raster-cell-diagnostics")]
++            trace.add(i, MASK, false);
+             self.add(i, to_y.wrapping_sub(fy), fx.wrapping_add(to_x));
+             fx = if side { in_x } else { v };
+             fy = if side { v } else { in_y };
+             i = i.wrapping_add(if side { step_x } else { step_y });
++            #[cfg(feature = "raster-cell-diagnostics")]
++            trace.step(side, if side { RIGHT } else { UP });
+             t = t.wrapping_add(if side { tall.wrapping_neg() } else { wide });
+         }
++        #[cfg(feature = "raster-cell-diagnostics")]
++        trace.add(i, MASK, true);
+         self.add(i, (y2 & 255).wrapping_sub(fy), fx.wrapping_add(x2 & 255));
++        #[cfg(feature = "raster-cell-diagnostics")]
++        trace.commit();
+     }
+ 
+     /// `gray_render_conic`; the points are in 24.8.
+--- /dev/null
++++ b/crates/sofel-raster/src/cell_diagnostics.rs
+@@ -0,0 +1,196 @@
++//! Fixed-size observation of direct raster cell updates (root ADR 0303).
++use std::sync::Mutex;
++
++/// Counter order for [`Snapshot::counts`].
++pub const LABELS: [&str; 17] = [
++    "walks",
++    "adds",
++    "x_positive",
++    "x_negative",
++    "y_positive",
++    "y_negative",
++    "consecutive_x",
++    "axis_switch",
++    "same_previous_first",
++    "same_previous_second",
++    "overlap_cells",
++    "masked_wrap",
++    "terminal_adds",
++    "candidate_flushes",
++    "overlap_calls",
++    "x_overlap_calls",
++    "y_overlap_calls",
++];
++
++/// Aggregate over walks since the last reset.
++#[derive(Clone, Copy, Debug)]
++pub struct Snapshot {
++    /// Counters in [`LABELS`] order.
++    pub counts: [u64; 17],
++    /// Whether any counter exceeded `u64::MAX`.
++    pub overflow: bool,
++    /// Number of bytes of the global counter state.
++    pub state_bytes: usize,
++}
++
++static TOTAL: Mutex<Snapshot> = Mutex::new(Snapshot {
++    counts: [0; 17],
++    overflow: false,
++    state_bytes: core::mem::size_of::<Snapshot>(),
++});
++
++/// Clears aggregate counters before one input set.
++pub fn reset() {
++    let mut total = TOTAL.lock().expect("cell diagnostics lock");
++    total.counts.fill(0);
++    total.overflow = false;
++}
++
++/// Reads the aggregate after one input set.
++pub fn snapshot() -> Snapshot {
++    *TOTAL.lock().expect("cell diagnostics lock")
++}
++
++/// Observation state that lives only inside a single `Canvas::walk`.
++#[derive(Default)]
++pub(crate) struct WalkTrace {
++    counts: [u64; 17],
++    previous: Option<(usize, usize)>,
++    incoming_x: Option<bool>,
++    last_axis_x: Option<bool>,
++    overflow: bool,
++}
++
++impl WalkTrace {
++    pub(crate) fn new() -> Self {
++        let mut trace = Self::default();
++        trace.counts[0] = 1;
++        trace
++    }
++
++    fn add_count(&mut self, index: usize, n: u64) {
++        if let Some(value) = self.counts[index].checked_add(n) {
++            self.counts[index] = value;
++        } else {
++            self.overflow = true;
++        }
++    }
++
++    pub(crate) fn add(&mut self, i: usize, mask: usize, terminal: bool) {
++        let first = i & mask;
++        let second = i.wrapping_add(1) & mask;
++        self.add_count(1, 1);
++        if terminal {
++            self.add_count(12, 1);
++        }
++        if first != i || second != i.wrapping_add(1) {
++            self.add_count(11, 1);
++        }
++        if let Some((old_first, old_second)) = self.previous {
++            let first_match = first == old_first || first == old_second;
++            let second_match = second == old_first || second == old_second;
++            let overlap = u64::from(first_match) + u64::from(second_match);
++            self.add_count(8, u64::from(first_match));
++            self.add_count(9, u64::from(second_match));
++            self.add_count(10, overlap);
++            self.add_count(13, 2 - overlap);
++            if overlap > 0 {
++                self.add_count(14, 1);
++                match self.incoming_x {
++                    Some(true) => self.add_count(15, 1),
++                    Some(false) => self.add_count(16, 1),
++                    None => {}
++                }
++            }
++        }
++        self.previous = Some((first, second));
++    }
++
++    pub(crate) fn step(&mut self, x: bool, positive: bool) {
++        self.add_count(
++            match (x, positive) {
++                (true, true) => 2,
++                (true, false) => 3,
++                (false, true) => 4,
++                (false, false) => 5,
++            },
++            1,
++        );
++        if self.last_axis_x == Some(true) && x {
++            self.add_count(6, 1);
++        }
++        if self.last_axis_x.is_some_and(|last| last != x) {
++            self.add_count(7, 1);
++        }
++        self.last_axis_x = Some(x);
++        self.incoming_x = Some(x);
++    }
++
++    pub(crate) fn commit(mut self) {
++        // The last two candidate cells must be flushed after the walk.
++        if self.previous.is_some() {
++            self.add_count(13, 2);
++        }
++        let mut total = TOTAL.lock().expect("cell diagnostics lock");
++        total.overflow |= self.overflow;
++        let mut overflow = false;
++        for (dst, src) in total.counts.iter_mut().zip(self.counts) {
++            if let Some(value) = dst.checked_add(src) {
++                *dst = value;
++            } else {
++                overflow = true;
++            }
++        }
++        total.overflow |= overflow;
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::{WalkTrace, reset, snapshot};
++    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
++
++    #[test]
++    fn adjacent_x_and_terminal_flush() {
++        let _guard = LOCK.lock().unwrap();
++        reset();
++        let mut t = WalkTrace::new();
++        t.add(0, 8191, false);
++        t.step(true, true);
++        t.add(1, 8191, false);
++        t.step(true, true);
++        t.add(2, 8191, true);
++        t.commit();
++        let s = snapshot();
++        assert_eq!(s.counts[0], 1);
++        assert_eq!(s.counts[1], 3);
++        assert_eq!(s.counts[2], 2);
++        assert_eq!(s.counts[6], 1);
++        assert_eq!(s.counts[10], 2);
++        assert_eq!(s.counts[12], 1);
++        assert_eq!(s.counts[13], 4);
++        assert_eq!(s.counts[15], 2);
++        assert!(!s.overflow);
++    }
++
++    #[test]
++    fn masked_wrap_and_axis_switch() {
++        let _guard = LOCK.lock().unwrap();
++        reset();
++        let mut t = WalkTrace::new();
++        t.add(8191, 8191, false);
++        t.step(true, false);
++        t.add(8192, 8191, false);
++        t.step(false, true);
++        t.add(8196, 8191, true);
++        t.commit();
++        let s = snapshot();
++        assert_eq!(s.counts[3], 1);
++        assert_eq!(s.counts[4], 1);
++        assert_eq!(s.counts[7], 1);
++        assert_eq!(s.counts[10], 1);
++        assert_eq!(s.counts[11], 3);
++        assert_eq!(s.counts[13], 5);
++        assert!(!s.overflow);
++    }
++}
+--- a/crates/sofel-raster/src/lib.rs
++++ b/crates/sofel-raster/src/lib.rs
+@@ -55,6 +55,11 @@
+ #![forbid(unsafe_code)]
+ 
+ extern crate alloc;
++#[cfg(feature = "raster-cell-diagnostics")]
++extern crate std;
++#[cfg(feature = "raster-cell-diagnostics")]
++#[doc(hidden)]
++pub mod cell_diagnostics;
+ 
+ mod bitmap_paint;
+ mod blend;
+--- a/docs/research/2026-12-06-diverse-char-rendering/Cargo.toml
++++ b/docs/research/2026-12-06-diverse-char-rendering/Cargo.toml
+@@ -17,6 +17,7 @@
+ 
+ [features]
+ face-layout-cache = ["sofel-shape/research-layout-cache", "sofel-outline/glyf-batch-draw"]
++raster-cell-diagnostics = ["sofel-raster/raster-cell-diagnostics"]
+ 
+ [profile.release]
+ debug = "line-tables-only"
+--- a/docs/research/2026-12-06-diverse-char-rendering/src/main.rs
++++ b/docs/research/2026-12-06-diverse-char-rendering/src/main.rs
+@@ -4696,6 +4696,8 @@
+     let mut verify_ft = FtMetricsCache::new(&corpus);
+     let mut verified = Vec::new();
+     let mut reasons = Vec::new();
++    #[cfg(feature = "raster-cell-diagnostics")]
++    sofel_raster::cell_diagnostics::reset();
+     let _ = run_sofel_string_with_workspace_mode::<true>(
+         &corpus,
+         &mut verify_refs,
+@@ -4710,6 +4712,8 @@
+         &mut reasons,
+         Some(&mut verify_ft),
+     );
++    #[cfg(feature = "raster-cell-diagnostics")]
++    let cell_snapshot = sofel_raster::cell_diagnostics::snapshot();
+     let mut verify_hb_refs = RefCache::new();
+     let mut verified_hb = Vec::new();
+     let _ = run_hb_ft_string_with_images::<true>(
+@@ -4758,6 +4762,22 @@
+         if !copy_equal {
+             return false;
+         }
++    }
++    #[cfg(feature = "raster-cell-diagnostics")]
++    if env::var_os("SOFEL_RASTER_CELL_DIAGNOSTICS").is_some() {
++        let values = sofel_raster::cell_diagnostics::LABELS
++            .iter()
++            .zip(cell_snapshot.counts)
++            .map(|(name, count)| format!("{name}={count}"))
++            .collect::<Vec<_>>()
++            .join(" ");
++        println!(
++            "RASTER_CELL_DIAGNOSTICS N={n} eligible={} {values} overflow={} state_bytes={}",
++            runs.len(),
++            cell_snapshot.overflow,
++            cell_snapshot.state_bytes
++        );
++        return !cell_snapshot.overflow;
+     }
+     let profile = env::var("SOFEL_FT_INTEGRATED_PROFILE").ok();
+     let rounds = if profile.is_some() { usize::MAX } else { 6 };

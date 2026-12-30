@@ -1,0 +1,9 @@
+font	item	cycles_after_before	cycles_min	cycles_max	instructions_after_before	ft_before	ft_after	hb_before	hb_after
+Mplus1p-Regular.ttf	FNV only 8331 characters compact	0.994617	0.992638	1.001701	0.997889				
+Mplus1p-Regular.ttf	subset API 8331 characters compact	0.704104	0.677142	0.709836	0.576836				
+NotoNastaliqUrdu-Regular.ttf	FNV only 370 characters retain	0.999226	0.998479	0.999485	0.999996				
+NotoNastaliqUrdu-Regular.ttf	subset API 370 characters retain	0.996027	0.954320	1.062574	0.989813				
+Roboto-Regular.ttf	FNV only 64 characters compact	1.000069	0.997849	1.001552	1.000000				
+Roboto-Regular.ttf	subset API 64 characters compact	0.959997	0.936867	1.049912	0.916271				
+SourceHanSans-Regular_subset.otf	FNV only 512 characters compact	0.999926	0.986490	1.001862	1.000160				
+SourceHanSans-Regular_subset.otf	subset API 512 characters compact	1.004169	0.875989	1.095029	0.999430				

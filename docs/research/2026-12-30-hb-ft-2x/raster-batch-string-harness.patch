@@ -1,0 +1,87 @@
+--- a/docs/research/2026-12-06-diverse-char-rendering/Cargo.toml
++++ b/docs/research/2026-12-06-diverse-char-rendering/Cargo.toml
+@@ -15,6 +15,9 @@
+ sofel-color = { path = "../../../crates/sofel-color" }
+ sofel-shape = { path = "../../../crates/sofel-shape" }
+ 
++[features]
++raster-batch-stats = ["sofel-raster/raster-batch-stats"]
++
+ [profile.release]
+ debug = "line-tables-only"
+ 
+--- a/docs/research/2026-12-06-diverse-char-rendering/src/main.rs
++++ b/docs/research/2026-12-06-diverse-char-rendering/src/main.rs
+@@ -1115,7 +1115,7 @@
+ ) -> RunStats {
+     refs.prepare_for_items(corpus, items, ppem);
+     let mut scratch = Scratch::default();
+-    let mut raster = Rasterizer::new();
++    let mut raster = new_trial_rasterizer();
+     let mut image = BgraImage::default();
+     let props = HintProperties::default();
+     let mut ok = 0usize;
+@@ -1241,7 +1241,7 @@
+ ) -> RunStats {
+     refs.prepare_for_items(corpus, items, ppem);
+     let mut scratch = Scratch::default();
+-    let mut raster = Rasterizer::new();
++    let mut raster = new_trial_rasterizer();
+     let mut image = BgraImage::default();
+     let props = HintProperties::default();
+     let mut ok = 0usize;
+@@ -1360,7 +1360,7 @@
+ 
+ fn run_sofel_render_face_cached(corpus: &Corpus, items: &[SampleItem], ppem: u16) -> RunStats {
+     let mut scratch = Scratch::default();
+-    let mut raster = Rasterizer::new();
++    let mut raster = new_trial_rasterizer();
+     let mut ok = 0usize;
+     let mut empty_or_fallback = 0usize;
+     let mut errors = 0usize;
+@@ -1422,7 +1422,7 @@
+         }
+     }
+     let mut scratch = Scratch::default();
+-    let mut raster = Rasterizer::new();
++    let mut raster = new_trial_rasterizer();
+     let mut ub = UnicodeBuffer::new();
+     let mut ok = 0usize;
+     let mut empty_or_fallback = 0usize;
+@@ -2038,7 +2038,7 @@
+         }
+     }
+     let mut scratch = Scratch::default();
+-    let mut raster = Rasterizer::new();
++    let mut raster = new_trial_rasterizer();
+     let mut image = BgraImage::default();
+     let mut canvas = SofelLineCanvas::new();
+     let mut ub = UnicodeBuffer::new();
+@@ -3561,6 +3561,27 @@
+         "PROFILE_DONE mode=string_plan_reuse iters={iters} hits={} misses={} prepare_ns={}",
+         plans.hits, plans.misses, plans.prepare_ns
+     );
++    #[cfg(feature = "raster-batch-stats")]
++    eprintln!(
++        "RASTER_BATCH_STATS {:?}",
++        sofel_raster::take_direct_walk_stats()
++    );
++}
++
++fn new_trial_rasterizer() -> Rasterizer {
++    use sofel_raster::DirectWalkMode;
++    use std::sync::OnceLock;
++
++    static MODE: OnceLock<DirectWalkMode> = OnceLock::new();
++    let mode = MODE.get_or_init(|| match std::env::var("SOFEL_RASTER_WALK").as_deref() {
++        Ok("scalar") => DirectWalkMode::Scalar,
++        Ok("batch-scalar") => DirectWalkMode::BatchScalar,
++        Ok("batch-simd") | Err(_) => DirectWalkMode::BatchSimd,
++        Ok(mode) => panic!("unknown raster walk mode: {mode}"),
++    });
++    let mut raster = Rasterizer::new();
++    raster.set_direct_walk_mode(*mode);
++    raster
+ }
+ 
+ fn main() {

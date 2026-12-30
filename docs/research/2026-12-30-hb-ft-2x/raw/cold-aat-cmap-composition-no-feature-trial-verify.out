@@ -1,0 +1,7 @@
+FT_INTEGRATED_MEASUREMENT interactive=false qos_status=None
+FT_INTEGRATED_INPUT N=100 seed=5836172535863019168 total=6 eligible=5 expected=5 equal=true
+FT_INTEGRATED_VERIFY N=100 mode=reuse lines=5 equal=true
+FT_INTEGRATED_INPUT N=1000 seed=5836172535863919168 total=52 eligible=40 expected=40 equal=true
+FT_INTEGRATED_VERIFY N=1000 mode=reuse lines=40 equal=true
+FT_INTEGRATED_INPUT N=10000 seed=5836172535872919168 total=597 eligible=440 expected=440 equal=true
+FT_INTEGRATED_VERIFY N=10000 mode=reuse lines=440 equal=true

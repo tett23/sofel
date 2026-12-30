@@ -1,0 +1,16 @@
+font	group	n	self_cycles_trial_base	trial_ft_cycles	base_ft_cycles
+Roboto-Regular	warm	6	0.640873	0.649885	0.998800
+Roboto-Regular	cold	6	1.482115	0.416618	0.283826
+Roboto-Regular	first	3	1.762498	-	-
+Comfortaa-Regular-new	warm	6	1.014919	1.596197	1.544856
+Comfortaa-Regular-new	cold	6	1.056435	1.398877	1.387969
+Comfortaa-Regular-new	first	3	1.032667	-	-
+NotoNastaliqUrdu-Regular	warm	6	0.336460	0.385478	1.144478
+NotoNastaliqUrdu-Regular	cold	6	1.040515	0.390933	0.378268
+NotoNastaliqUrdu-Regular	first	3	1.049527	-	-
+RobotoFlex-Variable	warm	6	0.433312	0.436669	0.968333
+RobotoFlex-Variable	cold	6	1.228356	0.562290	0.461233
+RobotoFlex-Variable	first	3	1.248946	-	-
+SourceSerifVariable-Roman	warm	6	0.373093	0.384294	1.063374
+SourceSerifVariable-Roman	cold	6	1.256741	0.517457	0.415077
+SourceSerifVariable-Roman	first	3	1.390031	-	-

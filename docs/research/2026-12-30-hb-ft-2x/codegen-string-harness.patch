@@ -1,0 +1,139 @@
+--- a/docs/research/2026-12-06-diverse-char-rendering/src/main.rs
++++ b/docs/research/2026-12-06-diverse-char-rendering/src/main.rs
+@@ -2255,9 +2255,19 @@
+     if let Some(dir) = dump_dir {
+         dump_tsv(&corpus, &all_color_dump, &dir.join("color_formats.tsv"));
+     }
++
++    run_string_bench(&corpus, &mut refs, &ns, ppem, dump_dir);
++}
+ 
++fn run_string_bench(
++    corpus: &Corpus,
++    refs: &mut RefCache,
++    ns: &[usize],
++    ppem: u16,
++    dump_dir: Option<&Path>,
++) {
+     println!("\n=== 4. String Run Comparison Across Scales (ppem={ppem}, outline multi-char runs, distinct cps) ===");
+-    for &n in &ns {
++    for &n in ns {
+         let num_seeds = match n {
+             1 => 25,
+             10 => 15,
+@@ -2270,11 +2280,11 @@
+                 let seed = 0x50FE_4000_0000_0000u64
+                     .wrapping_add((n as u64) * 1000)
+                     .wrapping_add(i as u64);
+-                sample_string_runs(&corpus, n, seed, false)
++                sample_string_runs(corpus, n, seed, false)
+             })
+             .collect();
+         if let Some(dir) = dump_dir && n == 100_000 {
+-            dump_string_tsv(&corpus, &batches[0], &dir.join("string_outline_100000.tsv"));
++            dump_string_tsv(corpus, &batches[0], &dir.join("string_outline_100000.tsv"));
+         }
+         let rep = &batches[0];
+         let faces_seen: HashSet<usize> = rep.iter().map(|r| r.face_idx).collect();
+@@ -2287,22 +2297,22 @@
+             scripts_seen.len()
+         );
+ 
+-        let (v, s) = measure_batched(n, &batches, |b| run_sofel_string(&corpus, &mut refs, b, ppem, true));
+-        let u_s_warm = print_row("sofel_string_unhint_warm", n, v, &format!("ok={} fb={} err={} px={}", s.ok, s.empty_or_fallback, s.errors, s.total_pixels));
++        let (v, s) = measure_batched(n, &batches, |b| run_sofel_string(corpus, refs, b, ppem, true));
++        let u_s_warm = print_row("sofel_string_unhint_warm", n, v, &format!("ok={} fb={} err={} px={} pixel_sum={}", s.ok, s.empty_or_fallback, s.errors, s.total_pixels, s.pixel_sum));
+ 
+         let u_s_unp = if n <= 10_000 {
+-            let (v, _) = measure_batched(n, &batches, |b| run_sofel_string(&corpus, &mut refs, b, ppem, false));
++            let (v, _) = measure_batched(n, &batches, |b| run_sofel_string(corpus, refs, b, ppem, false));
+             print_row("sofel_string_unplanned", n, v, "")
+         } else {
+-            let st = run_sofel_string(&corpus, &mut refs, &batches[0], ppem, false);
++            let st = run_sofel_string(corpus, refs, &batches[0], ppem, false);
+             print_row("sofel_string_unplanned(1)", n, vec![st.elapsed_ns], "")
+         };
+ 
+-        let (v, s) = measure_batched(n, &batches, |b| run_hb_ft_string(&corpus, &mut refs, b, ppem, false));
+-        let u_hb_ft = print_row("hb_ft_string_unhinted", n, v, &format!("ok={} fb={} err={} px={}", s.ok, s.empty_or_fallback, s.errors, s.total_pixels));
++        let (v, s) = measure_batched(n, &batches, |b| run_hb_ft_string(corpus, refs, b, ppem, false));
++        let u_hb_ft = print_row("hb_ft_string_unhinted", n, v, &format!("ok={} fb={} err={} px={} pixel_sum={}", s.ok, s.empty_or_fallback, s.errors, s.total_pixels, s.pixel_sum));
+ 
+-        let (v, s) = measure_batched(n, &batches, |b| run_hb_string(&corpus, &mut refs, b, ppem));
+-        let u_hb = print_row("hb_string_unhinted", n, v, &format!("ok={} fb={} err={} px={}", s.ok, s.empty_or_fallback, s.errors, s.total_pixels));
++        let (v, s) = measure_batched(n, &batches, |b| run_hb_string(corpus, refs, b, ppem));
++        let u_hb = print_row("hb_string_unhinted", n, v, &format!("ok={} fb={} err={} px={} pixel_sum={}", s.ok, s.empty_or_fallback, s.errors, s.total_pixels, s.pixel_sum));
+         println!(
+             "  ratio string outline: sofel(warm)/HB+FT = {:.3}x, sofel(warm)/HB = {:.3}x, sofel(unplan)/warm = {:.3}x",
+             u_s_warm / u_hb_ft.max(1e-9),
+@@ -2312,7 +2322,7 @@
+     }
+ 
+     println!("\n=== 5. Mixed String Run Comparison Across Scales (ppem={ppem}, unhint + hints + color, distinct cps) ===");
+-    for &n in &ns {
++    for &n in ns {
+         let num_seeds = match n {
+             1 => 25,
+             10 => 15,
+@@ -2325,11 +2335,11 @@
+                 let seed = 0x50FE_5000_0000_0000u64
+                     .wrapping_add((n as u64) * 1000)
+                     .wrapping_add(i as u64);
+-                sample_string_runs(&corpus, n, seed, true)
++                sample_string_runs(corpus, n, seed, true)
+             })
+             .collect();
+         if let Some(dir) = dump_dir && n == 100_000 {
+-            dump_string_tsv(&corpus, &batches[0], &dir.join("string_mixed_100000.tsv"));
++            dump_string_tsv(corpus, &batches[0], &dir.join("string_mixed_100000.tsv"));
+         }
+         let rep = &batches[0];
+         let mut mode_chars: BTreeMap<&'static str, usize> = BTreeMap::new();
+@@ -2354,14 +2364,14 @@
+             color_chars
+         );
+ 
+-        let (v, s) = measure_batched(n, &batches, |b| run_sofel_string(&corpus, &mut refs, b, ppem, true));
+-        let u_s_mix = print_row("sofel_string_mixed_warm", n, v, &format!("ok={} fb={} err={} px={}", s.ok, s.empty_or_fallback, s.errors, s.total_pixels));
++        let (v, s) = measure_batched(n, &batches, |b| run_sofel_string(corpus, refs, b, ppem, true));
++        let u_s_mix = print_row("sofel_string_mixed_warm", n, v, &format!("ok={} fb={} err={} px={} pixel_sum={}", s.ok, s.empty_or_fallback, s.errors, s.total_pixels, s.pixel_sum));
+ 
+-        let (v, s) = measure_batched(n, &batches, |b| run_hb_ft_string(&corpus, &mut refs, b, ppem, true));
+-        let u_hb_ft_mix = print_row("hb_ft_string_mixed", n, v, &format!("ok={} fb={} err={} px={}", s.ok, s.empty_or_fallback, s.errors, s.total_pixels));
++        let (v, s) = measure_batched(n, &batches, |b| run_hb_ft_string(corpus, refs, b, ppem, true));
++        let u_hb_ft_mix = print_row("hb_ft_string_mixed", n, v, &format!("ok={} fb={} err={} px={} pixel_sum={}", s.ok, s.empty_or_fallback, s.errors, s.total_pixels, s.pixel_sum));
+ 
+-        let (v, s) = measure_batched(n, &batches, |b| run_hb_string(&corpus, &mut refs, b, ppem));
+-        let u_hb_mix = print_row("hb_string_mixed(unhint)", n, v, &format!("ok={} fb={} err={} px={}", s.ok, s.empty_or_fallback, s.errors, s.total_pixels));
++        let (v, s) = measure_batched(n, &batches, |b| run_hb_string(corpus, refs, b, ppem));
++        let u_hb_mix = print_row("hb_string_mixed(unhint)", n, v, &format!("ok={} fb={} err={} px={} pixel_sum={}", s.ok, s.empty_or_fallback, s.errors, s.total_pixels, s.pixel_sum));
+         println!(
+             "  ratio string mixed: sofel/HB+FT = {:.3}x, sofel/HB(unhint) = {:.3}x",
+             u_s_mix / u_hb_ft_mix.max(1e-9),
+@@ -2521,10 +2531,10 @@
+ fn run_profile(mode: &str, secs: u64, fixed_iters: Option<usize>, rust_alloc: bool) {
+     let corpus = load_corpus();
+     let mut refs = RefCache::new();
+-    let mixed = sample_mixed_stratified(&corpus, 100_000, 0x50FE_2000_0000_0000 + 100_000 * 1000);
+-    let outlines = sample_outline_stratified(&corpus, 100_000, 0x50FE_3000_0000_0000 + 100_000 * 1000);
+-    let str_outlines = sample_string_runs(&corpus, 100_000, 0x50FE_4000_0000_0000 + 100_000 * 1000, false);
+-    let str_mixed = sample_string_runs(&corpus, 100_000, 0x50FE_5000_0000_0000 + 100_000 * 1000, true);
++    let mixed = sample_mixed_stratified(&corpus, 10_000, 0x50FE_2000_0000_0000 + 100_000 * 1000);
++    let outlines = sample_outline_stratified(&corpus, 10_000, 0x50FE_3000_0000_0000 + 100_000 * 1000);
++    let str_outlines = sample_string_runs(&corpus, 10_000, 0x50FE_4000_0000_0000 + 100_000 * 1000, false);
++    let str_mixed = sample_string_runs(&corpus, 10_000, 0x50FE_5000_0000_0000 + 100_000 * 1000, true);
+     let mut all_color = Vec::new();
+     for v in corpus.color_items_by_kind.values() {
+         all_color.extend(v.iter().take(2000).copied());
+@@ -2627,7 +2637,10 @@
+ 
+ fn main() {
+     let args: Vec<String> = env::args().collect();
+-    if args.len() >= 2 && args[1] == "--micro" {
++    if args.len() >= 2 && args[1] == "--codegen-string-trial" {
++        let corpus = load_corpus();
++        run_string_bench(&corpus, &mut RefCache::new(), &[100, 1_000, 10_000], 32, None);
++    } else if args.len() >= 2 && args[1] == "--micro" {
+         run_micro();
+     } else if args.len() >= 3 && args[1] == "--profile" {
+         let mode = &args[2];

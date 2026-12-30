@@ -1,0 +1,280 @@
+--- a/bench/Cargo.toml
++++ b/bench/Cargo.toml
+@@ -16,6 +16,7 @@
+ sofel-unicode = { path = "../crates/sofel-unicode" }
+ sofel-color = { path = "../crates/sofel-color" }
+ sofel-shape = { path = "../crates/sofel-shape" }
++sofel-read = { path = "../crates/sofel-read" }
+ sofel-bitmap = { path = "../crates/sofel-bitmap" }
+ sofel-subset = { path = "../crates/sofel-subset" }
+ sofel-conformance = { path = "../crates/sofel-conformance" }
+@@ -25,6 +26,7 @@
+ 
+ [features]
+ shape-diagnostics = ["sofel-shape/shape-diagnostics"]
++sanitize-diagnostics = ["sofel-read/sanitize-diagnostics"]
+ 
+ [profile.release]
+ debug = "line-tables-only"
+--- a/bench/Cargo.lock
++++ b/bench/Cargo.lock
+@@ -25,6 +25,7 @@
+  "sofel-outline",
+  "sofel-png",
+  "sofel-raster",
++ "sofel-read",
+  "sofel-shape",
+  "sofel-subset",
+  "sofel-unicode",
+--- a/bench/src/main.rs
++++ b/bench/src/main.rs
+@@ -1346,7 +1346,7 @@
+ }
+ 
+ fn main() {
+-    if std::env::args().any(|arg| arg == "--help" || arg == "--plan-preflight" || arg == "--profile-fresh-plan") {
++    if std::env::args().any(|arg| arg == "--help" || arg == "--plan-preflight" || arg == "--profile-fresh-plan" || arg == "--sanitize-probe") {
+         shape::fresh_plan_entry();
+         return;
+     }
+--- a/bench/src/shape.rs
++++ b/bench/src/shape.rs
+@@ -101,7 +101,7 @@
+ 
+     let args: Vec<String> = std::env::args().skip(1).collect();
+     if args.iter().any(|a| a == "--help") {
+-        println!("--plan-preflight | --profile-fresh-plan --case <roboto|devanagari|gulzar|duployan> --manifest <path> [--engine <sofel|hb|paired>] [--seconds N]; profile builds fresh plans only and does not run preflight");
++        println!("--plan-preflight | --profile-fresh-plan | --sanitize-probe --case <roboto|devanagari|gulzar|duployan> --manifest <path> [--engine <sofel|hb|paired>] [--seconds N]; profile builds fresh plans only and does not run preflight");
+         return;
+     }
+     let value = |name: &str| -> Option<&str> {
+@@ -109,7 +109,7 @@
+     };
+     let preflight = args.iter().any(|a| a == "--plan-preflight");
+     let case = value("--case").expect("--case");
+-    let manifest = value("--manifest").expect("--manifest");
++    let manifest = value("--manifest").unwrap_or("");
+     let engine = value("--engine").unwrap_or("paired");
+     assert!(matches!(engine, "sofel" | "hb" | "paired"));
+     let seconds: u64 = value("--seconds").unwrap_or("10").parse().expect("--seconds N");
+@@ -137,6 +137,14 @@
+     let hb_buffer = HbBuffer::new();
+     let hb_line = hb_buffer.shape_line(&hb, &text[start..], len, hb_direction(p.direction));
+     let shaper = Shaper::new(&bytes);
++    #[cfg(feature = "sanitize-diagnostics")]
++    if args.iter().any(|a| a == "--sanitize-probe") {
++        sofel_read::layout::sanitize::diagnostics::reset();
++        let _ = black_box(ShapePlan::new(shaper.instance(), props.clone(), &[]));
++        let d = sofel_read::layout::sanitize::diagnostics::snapshot();
++        println!("SANITIZE_PROBE case={case} font_fnv1a={:016x} text_fnv1a={:016x} calls={} unique={} repeats={} overflow={} successful_budget={} repeated_budget={} table_bytes={}", hash(&bytes), hash(&text), d.calls, d.unique, d.repeats, d.overflow, d.successful_budget, d.repeated_budget, d.table_bytes);
++        return;
++    }
+     if preflight {
+         let mut cached = Shaper::new(&bytes);
+         let diff = first_difference(&mut cached, &hb, &text, &line_ranges, p.direction);
+--- a/crates/sofel-read/Cargo.toml
++++ b/crates/sofel-read/Cargo.toml
+@@ -9,3 +9,6 @@
+ 
+ [lints]
+ workspace = true
++
++[features]
++sanitize-diagnostics = []
+--- a/crates/sofel-read/src/lib.rs
++++ b/crates/sofel-read/src/lib.rs
+@@ -32,6 +32,9 @@
+ #![no_std]
+ #![forbid(unsafe_code)]
+ #![warn(missing_docs)]
++
++#[cfg(feature = "sanitize-diagnostics")]
++extern crate std;
+ 
+ pub mod aat_lookup;
+ pub mod aat_validate;
+--- a/crates/sofel-read/src/layout/sanitize/mod.rs
++++ b/crates/sofel-read/src/layout/sanitize/mod.rs
+@@ -1,5 +1,7 @@
+ //! Shaping-time admission of OpenType Layout tables (ADR 0059).
+ mod children;
++#[cfg(feature = "sanitize-diagnostics")]
++pub mod diagnostics;
+ mod gdef;
+ mod lists;
+ mod lookups;
+@@ -27,6 +29,8 @@
+ }
+ 
+ fn layout_ok(data: &[u8], positioning: bool) -> bool {
++    #[cfg(feature = "sanitize-diagnostics")]
++    diagnostics::begin(data, positioning);
+     let Ok(layout) = LayoutTable::new(data) else {
+         return false;
+     };
+--- a/crates/sofel-read/src/layout/sanitize/lookups.rs
++++ b/crates/sofel-read/src/layout/sanitize/lookups.rs
+@@ -27,6 +27,15 @@
+ }
+ 
+ fn subtable_body(data: &[u8], ty: u16, positioning: bool, budget: &mut Budget) -> bool {
++    #[cfg(feature = "sanitize-diagnostics")]
++    let before = budget.remaining();
++    let result = subtable_body_inner(data, ty, positioning, budget);
++    #[cfg(feature = "sanitize-diagnostics")]
++    super::diagnostics::record(data, ty, before, budget.remaining(), result);
++    result
++}
++
++fn subtable_body_inner(data: &[u8], ty: u16, positioning: bool, budget: &mut Budget) -> bool {
+     let Some(fmt) = be::u16_at(data, 0) else {
+         return false;
+     };
+--- a/crates/sofel-read/src/layout/sanitize/children.rs
++++ b/crates/sofel-read/src/layout/sanitize/children.rs
+@@ -8,6 +8,10 @@
+ 
+ pub(super) struct Budget(usize);
+ impl Budget {
++    #[cfg(feature = "sanitize-diagnostics")]
++    pub(super) fn remaining(&self) -> usize {
++        self.0
++    }
+     pub(super) fn new(bytes: usize) -> Self {
+         Self(bytes.saturating_mul(64).clamp(16384, 0x3fffffff))
+     }
+--- /dev/null
++++ b/crates/sofel-read/src/layout/sanitize/diagnostics.rs
+@@ -0,0 +1,132 @@
++//! Per-assess subtable revisit counts for root ADR 0295. Diagnostic builds only.
++use std::sync::Mutex;
++
++const SLOTS: usize = 16384;
++
++#[derive(Clone, Copy, PartialEq, Eq)]
++struct Key {
++    offset: usize,
++    length: usize,
++    positioning: bool,
++    ty: u16,
++}
++
++struct State {
++    base: usize,
++    positioning: bool,
++    seen: [Option<Key>; SLOTS],
++    calls: u64,
++    unique: u64,
++    repeats: u64,
++    overflow: u64,
++    successful_budget: u64,
++    repeated_budget: u64,
++}
++
++static STATE: Mutex<State> = Mutex::new(State {
++    base: 0,
++    positioning: false,
++    seen: [None; SLOTS],
++    calls: 0,
++    unique: 0,
++    repeats: 0,
++    overflow: 0,
++    successful_budget: 0,
++    repeated_budget: 0,
++});
++
++/// Aggregate counts across admissions since reset.
++#[derive(Clone, Copy, Debug)]
++pub struct Snapshot {
++    /// Body validation calls.
++    pub calls: u64,
++    /// New exact keys.
++    pub unique: u64,
++    /// Previously seen exact keys.
++    pub repeats: u64,
++    /// Keys omitted when the fixed table was full.
++    pub overflow: u64,
++    /// Successful body validation budget consumption.
++    pub successful_budget: u64,
++    /// Successful consumption on repeat calls.
++    pub repeated_budget: u64,
++    /// Fixed key-table size in bytes.
++    pub table_bytes: usize,
++}
++
++/// Clears the aggregate before one measured plan.
++pub fn reset() {
++    let mut s = STATE.lock().expect("sanitize diagnostics lock");
++    s.calls = 0;
++    s.unique = 0;
++    s.repeats = 0;
++    s.overflow = 0;
++    s.successful_budget = 0;
++    s.repeated_budget = 0;
++    s.seen.fill(None);
++}
++
++/// Returns the aggregate after one measured plan.
++pub fn snapshot() -> Snapshot {
++    let s = STATE.lock().expect("sanitize diagnostics lock");
++    Snapshot {
++        calls: s.calls,
++        unique: s.unique,
++        repeats: s.repeats,
++        overflow: s.overflow,
++        successful_budget: s.successful_budget,
++        repeated_budget: s.repeated_budget,
++        table_bytes: core::mem::size_of::<[Option<Key>; SLOTS]>(),
++    }
++}
++
++pub(super) fn begin(data: &[u8], positioning: bool) {
++    let mut s = STATE.lock().expect("sanitize diagnostics lock");
++    s.base = data.as_ptr().addr();
++    s.positioning = positioning;
++    s.seen.fill(None);
++}
++
++pub(super) fn record(data: &[u8], ty: u16, before: usize, after: usize, ok: bool) {
++    let mut s = STATE.lock().expect("sanitize diagnostics lock");
++    s.calls = s.calls.saturating_add(1);
++    let key = Key {
++        offset: data.as_ptr().addr().saturating_sub(s.base),
++        length: data.len(),
++        positioning: s.positioning,
++        ty,
++    };
++    let hash = key.offset ^ key.length.rotate_left(7) ^ usize::from(ty);
++    let mut repeat = false;
++    let mut stored = false;
++    for i in 0..SLOTS {
++        let slot = hash.wrapping_add(i) & (SLOTS - 1);
++        match s.seen[slot] {
++            Some(previous) if previous == key => {
++                repeat = true;
++                stored = true;
++                break;
++            }
++            None => {
++                s.seen[slot] = Some(key);
++                stored = true;
++                break;
++            }
++            _ => {}
++        }
++    }
++    if repeat {
++        s.repeats = s.repeats.saturating_add(1);
++    } else if stored {
++        s.unique = s.unique.saturating_add(1);
++    } else {
++        s.overflow = s.overflow.saturating_add(1);
++    }
++    if ok {
++        let cost = u64::try_from(before.saturating_sub(after)).unwrap_or(u64::MAX);
++        s.successful_budget = s.successful_budget.saturating_add(cost);
++        if repeat {
++            s.repeated_budget = s.repeated_budget.saturating_add(cost);
++        }
++    }
++}

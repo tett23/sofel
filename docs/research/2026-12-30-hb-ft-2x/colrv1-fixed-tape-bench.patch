@@ -1,0 +1,135 @@
+--- a/bench/src/main.rs
++++ b/bench/src/main.rs
+@@ -1053,7 +1053,94 @@
+     }
+     fn pop_group(&mut self, _: sofel_geom::CompositeMode) {
+         self.0 += 1;
++    }
++}
++
++/// Writes command streams and pixels only for a non-timed comparison.
++fn dump_colrv1<'font>(
++    name: &str,
++    font: &Font<'font>,
++    tables: &sofel_color::ColorTables<'font>,
++    dir: &std::path::Path,
++) -> std::io::Result<()> {
++    use sofel_color::{ColorFormat, PaintOptions, Palette, Recording, Scratch};
++    use sofel_glyph_render::{ColorGlyph, ColorScratch, render_color_with};
++    use std::io::{BufWriter, Write};
++
++    let file = std::fs::File::create(dir.join(name.replace('/', "_")))?;
++    let mut output = BufWriter::new(file);
++    let mut scratch = Scratch::default();
++    let mut rec = Recording::new();
++    let outlines = Outlines::new(font.default_instance());
++    let mut outline_scratch = sofel_outline::Scratch::default();
++    let mut color = ColorScratch::default();
++    let mut raster = Rasterizer::new();
++    let mut image = sofel_raster::BgraImage::default();
++
++    for glyph in 0..font.num_glyphs() {
++        if tables.glyph_color_format(glyph) != Some(ColorFormat::ColrV1) {
++            continue;
++        }
++        for palette in [
++            Palette::Font(0),
++            Palette::Font(u16::MAX),
++            Palette::Custom(&[]),
++        ] {
++            let options = PaintOptions {
++                palette,
++                ..PaintOptions::default()
++            };
++            rec.clear();
++            let painted = tables.paint_recording_at(
++                font.default_instance(),
++                glyph,
++                &options,
++                &mut scratch,
++                &mut rec,
++            );
++            writeln!(output, "{glyph} {palette:?} {painted:?} {rec:?}")?;
++        }
++        let options = PaintOptions::default();
++        for ppem in [32, 96] {
++            match render_color_with(
++                &outlines,
++                GlyphId(glyph),
++                ppem,
++                &options,
++                &mut outline_scratch,
++                &mut color,
++                &mut raster,
++                &mut image,
++            ) {
++                Ok(ColorGlyph::Gray(bm)) => {
++                    writeln!(
++                        output,
++                        "{glyph} {ppem} gray {} {} {} {} {}",
++                        bm.left,
++                        bm.top,
++                        bm.width,
++                        bm.rows,
++                        bm.pixels.len()
++                    )?;
++                    output.write_all(bm.pixels)?;
++                }
++                Ok(ColorGlyph::Color) => {
++                    writeln!(
++                        output,
++                        "{glyph} {ppem} bgra {} {} {} {} {}",
++                        image.left,
++                        image.top,
++                        image.width,
++                        image.rows,
++                        image.pixels.len()
++                    )?;
++                    output.write_all(&image.pixels)?;
++                }
++                Err(err) => writeln!(output, "{glyph} {ppem} {err:?}")?,
++            }
++        }
+     }
++    output.flush()
+ }
+ 
+ /// The color glyph items of ADR 0023, over every glyph of each font.
+@@ -1195,6 +1282,37 @@
+                 .fold(0u64, u64::wrapping_add)
+         };
+         let v1 = formats.has(F::COLR_V1);
++        if v1 && let Some(dir) = std::env::var_os("SOFEL_0317_COLOR_DUMP_DIR") {
++            dump_colrv1(name, &font, &tables, std::path::Path::new(&dir))
++                .expect("dump COLRv1 commands and pixels");
++        }
++        if v1
++            && b.wanted(name, "COLRv1 cold first paint")
++            && let Some(glyph) =
++                (0..n).find(|&g| tables.glyph_color_format(g) == Some(ColorFormat::ColrV1))
++        {
++            b.item(
++                name,
++                "COLRv1 cold first paint".into(),
++                &mut || {
++                    let font = Font::new(&bytes, 0).expect("sofel opens the font");
++                    let tables = ColorTables::new(&font);
++                    let mut scratch = Scratch::default();
++                    let mut painter = CountPainter::default();
++                    let painted = tables.paint(
++                        font.default_instance(),
++                        glyph,
++                        &options,
++                        &mut scratch,
++                        &mut painter,
++                    );
++                    std::hint::black_box(painted);
++                    painter.0
++                },
++                None,
++                None,
++            );
++        }
+         if formats.has(F::COLR_V0) || v1 {
+             let item = if v1 { "COLRv1 paint" } else { "COLRv0 paint" };
+             // HarfBuzz adds its root and inverse scales to COLRv1 paints:

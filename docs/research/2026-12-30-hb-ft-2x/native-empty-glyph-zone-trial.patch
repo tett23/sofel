@@ -1,0 +1,148 @@
+--- a/crates/sofel-outline/src/lib.rs
++++ b/crates/sofel-outline/src/lib.rs
+@@ -1847,29 +1847,39 @@
+         if !varied {
+             s.phantoms = raw_phantoms.map(|p| ctx.scale_point(p.x, p.y));
+         }
+-        let varied_points = &s.varied;
+-        let raw = simple.points(ctx.extended).enumerate().map(|(i, p)| {
+-            if varied {
+-                let v = varied_points[i];
+-                Point {
+-                    x: v.x.wrapping_add(0x8000) >> 16,
+-                    y: v.y.wrapping_add(0x8000) >> 16,
++        let code = simple.instructions();
++        if code.is_empty() {
++            vm.finish_empty_outline(
++                &mut s.tags[base..],
++                &mut s.phantoms,
++                &s.ends[contour_base..],
++                base,
++            );
++        } else {
++            let varied_points = &s.varied;
++            let raw = simple.points(ctx.extended).enumerate().map(|(i, p)| {
++                if varied {
++                    let v = varied_points[i];
++                    Point {
++                        x: v.x.wrapping_add(0x8000) >> 16,
++                        y: v.y.wrapping_add(0x8000) >> 16,
++                    }
++                } else {
++                    Point { x: p.x, y: p.y }
+                 }
+-            } else {
+-                Point { x: p.x, y: p.y }
+-            }
+-        });
+-        vm.hint_outline_with_work(
+-            &mut s.tt_hint,
+-            raw.chain(raw_phantoms),
+-            &mut s.points[base..],
+-            &mut s.tags[base..],
+-            &mut s.phantoms,
+-            &s.ends[contour_base..],
+-            base,
+-            simple.instructions(),
+-            *limit,
+-        )?;
++            });
++            vm.hint_outline_with_work(
++                &mut s.tt_hint,
++                raw.chain(raw_phantoms),
++                &mut s.points[base..],
++                &mut s.tags[base..],
++                &mut s.phantoms,
++                &s.ends[contour_base..],
++                base,
++                code,
++                *limit,
++            )?;
++        }
+         *pp1_x = s.phantoms[0].x;
+     }
+     if simple.overlap() {
+--- a/crates/sofel-outline/src/tt_hint.rs
++++ b/crates/sofel-outline/src/tt_hint.rs
+@@ -860,6 +860,31 @@
+         self.finish_hint_with_work(
+             work, false, outline, tags, phantoms, ends, end_base, code, limit,
+         )
++    }
++
++    /// Finishes a simple glyph with an empty instruction stream.
++    pub(super) fn finish_empty_outline(
++        &self,
++        tags: &mut [u8],
++        phantoms: &mut [super::Point; 4],
++        ends: &[usize],
++        end_base: usize,
++    ) {
++        // fill_points starts every point untouched and preserves on_curve.
++        for tag in &mut *tags {
++            *tag &= !0x18;
++        }
++        let outline_len = ends
++            .last()
++            .map_or(0, |end| end.saturating_sub(end_base).saturating_add(1));
++        if self.initial_backward_compatibility() == 0 && outline_len == tags.len() {
++            let round = |v: i32| (i64::from(v).wrapping_add(32) & !63) as i32;
++            let [left, right, top, bottom] = phantoms;
++            left.x = round(left.x);
++            right.x = round(right.x);
++            top.y = round(top.y);
++            bottom.y = round(bottom.y);
++        }
+     }
+ 
+     #[allow(clippy::too_many_arguments)]
+@@ -2768,6 +2793,49 @@
+             .collect::<alloc::vec::Vec<_>>(),
+         [60, 10, 110, 210, 230, 7, 27, 18]
+     );
++}
++
++#[test]
++fn root_adr0320_empty_outline_matches_the_vm_path() {
++    use super::Point;
++
++    let points = [Point { x: 79, y: -53 }, Point { x: -152, y: 13 }];
++    let input_tags = [0x1d, 0x1a];
++    let input_phantoms = [
++        Point { x: -161, y: 10 },
++        Point { x: 95, y: 15 },
++        Point { x: 20, y: 95 },
++        Point { x: 22, y: -33 },
++    ];
++
++    for version in [35, 40] {
++        let mut vm = Interpreter::new(0, &[], 65536);
++        vm.engine.version = version;
++        for ends in [&[7usize][..], &[6usize][..], &[]] {
++            let mut outline = points;
++            let mut expected_tags = input_tags;
++            let mut expected_phantoms = input_phantoms;
++            vm.hint_outline_with_work(
++                &mut Work::default(),
++                points.into_iter().chain(input_phantoms),
++                &mut outline,
++                &mut expected_tags,
++                &mut expected_phantoms,
++                ends,
++                6,
++                &[],
++                0,
++            )
++            .unwrap();
++
++            let mut tags = input_tags;
++            let mut phantoms = input_phantoms;
++            vm.finish_empty_outline(&mut tags, &mut phantoms, ends, 6);
++            assert_eq!(outline, points);
++            assert_eq!(tags, expected_tags);
++            assert_eq!(phantoms, expected_phantoms);
++        }
++    }
+ }
+ 
+ #[test]

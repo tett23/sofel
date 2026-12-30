@@ -1,0 +1,542 @@
+Analysis of sampling sofel-bench (pid 6723) every 1 millisecond
+Process:         sofel-bench [6723]
+Path:            /Users/USER/*/sofel-bench
+Load Address:    0x104a60000
+Identifier:      sofel-bench
+Version:         0
+Code Type:       ARM64
+Platform:        macOS
+Parent Process:  zsh [65808]
+Target Type:     live task
+
+Date/Time:       2026-12-30 16:28:20.892 +0900
+Launch Time:     2026-12-30 16:28:19.582 +0900
+OS Version:      macOS 27.0 (26A428)
+Report Version:  7
+Analysis Tool:   /usr/bin/sample
+
+Physical footprint:         3328K
+Physical footprint (peak):  3328K
+Idle exit:                  untracked
+----
+
+Call graph:
+    3211 Thread_8489258   DispatchQueue_1: com.apple.main-thread  (serial)
+      3211 start  (in dyld) + 6688  [0x1a0187e80]
+        3211 main  (in sofel-bench) + 52  [0x104a73290]
+          3211 _RNvNtCslElat0oqjV8_3std2rt19lang_start_internal  (in sofel-bench) + 952  [0x104f6e324]
+            3211 _RNCINvNtCslElat0oqjV8_3std2rt10lang_startuE0CsckgfbC7fObQ_11sofel_bench  (in sofel-bench) + 16  [0x104aad530]
+              3211 _RINvNtNtCslElat0oqjV8_3std3sys9backtrace28___rust_begin_short_backtraceFEuuECsckgfbC7fObQ_11sofel_bench  (in sofel-bench) + 12  [0x104aad09c]  backtrace.rs:166
+                3211 _RNvCsckgfbC7fObQ_11sofel_bench4main  (in sofel-bench) + 2088  [0x104a6b91c]  main.rs:1350
+                  3158 _RNvNtCsckgfbC7fObQ_11sofel_bench5shape19prepared_plan_entry  (in sofel-bench) + 13036  [0x104a8b72c]  shape.rs:213
+                  + 2950 hb_shape_plan_create2  (in sofel-bench) + 192  [0x105009c2c]
+                  + ! 2950 hb_shape_plan_key_t::init(bool, hb_face_t*, hb_segment_properties_t const*, hb_feature_t const*, unsigned int, int const*, unsigned int, char const* const*)  (in sofel-bench) + 232  [0x104dd5a50]
+                  + !   2327 _hb_ot_layout_table_get_feature_variations_state(hb_face_t*, unsigned int, int const*, unsigned int, unsigned int*, hb_vector_t<unsigned int, false>*)  (in sofel-bench) + 56  [0x104da0d10]
+                  + !   : 2327 get_gsubgpos_table(hb_face_t*, unsigned int)  (in sofel-bench) + 104  [0x104da05e8]
+                  + !   :   2327 hb_data_wrapper_t<hb_face_t, 26u>::call_create<OT::GSUB_accelerator_t, hb_face_lazy_loader_t<OT::GSUB_accelerator_t, 26u>>() const  (in sofel-bench) + 40  [0x104fb668c]
+                  + !   :     2325 OT::GSUBGPOS::accelerator_t<OT::Layout::GSUB>::accelerator_t(hb_face_t*)  (in sofel-bench) + 156  [0x104fb6734]
+                  + !   :     | 2325 hb_sanitize_context_t::sanitize_blob<OT::Layout::GSUB>(hb_blob_t*)  (in sofel-bench) + 148  [0x104fb69dc]
+                  + !   :     |   2325 OT::GSUBGPOS::sanitize<OT::Layout::GSUB_impl::SubstLookup>(hb_sanitize_context_t*) const  (in sofel-bench) + 1220  [0x104fb6f58]
+                  + !   :     |     2324 OT::List16OfOffsetTo<OT::Layout::GSUB_impl::SubstLookup, OT::NumType<true, unsigned short, 2u>>::sanitize<>(hb_sanitize_context_t*) const  (in sofel-bench) + 196  [0x104fb75f0]
+                  + !   :     |     + 2216 OT::Lookup::sanitize<OT::Layout::GSUB_impl::SubstLookupSubTable>(hb_sanitize_context_t*) const  (in sofel-bench) + 384  [0x104fb77ac]
+                  + !   :     |     + ! 1256 OT::ChainContextFormat1_4<OT::Layout::SmallTypes>::sanitize(hb_sanitize_context_t*) const  (in sofel-bench) + 256  [0x104fb959c]
+                  + !   :     |     + ! : 1195 OT::ChainRuleSetOf<OT::Layout::SmallTypes, OT::ChainRule<OT::Layout::SmallTypes>>::sanitize(hb_sanitize_context_t*) const  (in sofel-bench) + 196  [0x104fb969c]
+                  + !   :     |     + ! : | 918 OT::ChainRule<OT::Layout::SmallTypes>::sanitize(hb_sanitize_context_t*) const  (in sofel-bench) + 152,136,...  [0x104fb9770,0x104fb9760,...]
+                  + !   :     |     + ! : | 277 OT::ChainRuleSetOf<OT::Layout::SmallTypes, OT::ChainRule<OT::Layout::SmallTypes>>::sanitize(hb_sanitize_context_t*) const  (in sofel-bench) + 200,168,...  [0x104fb96a0,0x104fb9680,...]
+                  + !   :     |     + ! : 35 OT::ChainContextFormat1_4<OT::Layout::SmallTypes>::sanitize(hb_sanitize_context_t*) const  (in sofel-bench) + 256  [0x104fb959c]
+                  + !   :     |     + ! : | 35 OT::ChainRuleSetOf<OT::Layout::SmallTypes, OT::ChainRule<OT::Layout::SmallTypes>>::sanitize(hb_sanitize_context_t*) const  (in sofel-bench) + 104,136,...  [0x104fb9640,0x104fb9660,...]
+                  + !   :     |     + ! : 17 OT::ChainRuleSetOf<OT::Layout::SmallTypes, OT::ChainRule<OT::Layout::SmallTypes>>::sanitize(hb_sanitize_context_t*) const  (in sofel-bench) + 232  [0x104fb96c0]
+                  + !   :     |     + ! : 9 OT::ChainContextFormat1_4<OT::Layout::SmallTypes>::sanitize(hb_sanitize_context_t*) const  (in sofel-bench) + 260,240  [0x104fb95a0,0x104fb958c]
+                  + !   :     |     + ! 283 OT::Layout::GSUB_impl::ReverseChainSingleSubstFormat1_2<OT::Layout::SmallTypes>::sanitize(hb_sanitize_context_t*) const  (in sofel-bench) + 480,208,...  [0x104fba650,0x104fba540,...]
+                  + !   :     |     + ! 220 OT::Layout::GSUB_impl::ReverseChainSingleSubstFormat1_2<OT::Layout::SmallTypes>::sanitize(hb_sanitize_context_t*) const  (in sofel-bench) + 476  [0x104fba64c]
+                  + !   :     |     + ! : 220 decltype(fp.sanitize(this)) hb_sanitize_context_t::_dispatch<OT::Layout::Common::Coverage>(OT::Layout::Common::Coverage const&, hb_priority<1u>)  (in sofel-bench) + 32,104,...  [0x104fac438,0x104fac480,...]
+                  + !   :     |     + ! 136 OT::Layout::GSUB_impl::SubstLookupSubTable::dispatch<hb_sanitize_context_t>(hb_sanitize_context_t*, unsigned int) const  (in sofel-bench) + 0,160,...  [0x104d8bb20,0x104d8bbc0,...]
+                  + !   :     |     + ! 99 OT::ChainContextFormat2_5<OT::Layout::SmallTypes>::sanitize(hb_sanitize_context_t*) const  (in sofel-bench) + 436  [0x104fb9978]
+                  + !   :     |     + ! : 96 OT::ChainRuleSetOf<OT::Layout::SmallTypes, OT::ChainRule<OT::Layout::SmallTypes>>::sanitize(hb_sanitize_context_t*) const  (in sofel-bench) + 196  [0x104fb969c]
+                  + !   :     |     + ! : | 78 OT::ChainRule<OT::Layout::SmallTypes>::sanitize(hb_sanitize_context_t*) const  (in sofel-bench) + 52,212,...  [0x104fb970c,0x104fb97ac,...]
+                  + !   :     |     + ! : | 18 OT::ChainRuleSetOf<OT::Layout::SmallTypes, OT::ChainRule<OT::Layout::SmallTypes>>::sanitize(hb_sanitize_context_t*) const  (in sofel-bench) + 168,196,...  [0x104fb9680,0x104fb969c,...]
+                  + !   :     |     + ! : 3 OT::ChainContextFormat2_5<OT::Layout::SmallTypes>::sanitize(hb_sanitize_context_t*) const  (in sofel-bench) + 436  [0x104fb9978]
+                  + !   :     |     + ! 74 OT::Layout::GSUB_impl::ReverseChainSingleSubstFormat1_2<OT::Layout::SmallTypes>::sanitize(hb_sanitize_context_t*) const  (in sofel-bench) + 84  [0x104fba4c4]
+                  + !   :     |     + ! : 74 decltype(fp.sanitize(this)) hb_sanitize_context_t::_dispatch<OT::Layout::Common::Coverage>(OT::Layout::Common::Coverage const&, hb_priority<1u>)  (in sofel-bench) + 84,384,...  [0x104fac46c,0x104fac598,...]
+                  + !   :     |     + ! 66 OT::Layout::GSUB_impl::ReverseChainSingleSubstFormat1_2<OT::Layout::SmallTypes>::sanitize(hb_sanitize_context_t*) const  (in sofel-bench) + 256  [0x104fba570]
+                  + !   :     |     + ! : 66 decltype(fp.sanitize(this)) hb_sanitize_context_t::_dispatch<OT::Layout::Common::Coverage>(OT::Layout::Common::Coverage const&, hb_priority<1u>)  (in sofel-bench) + 384,64,...  [0x104fac598,0x104fac458,...]
+                  + !   :     |     + ! 36 OT::ExtensionFormat1<OT::Layout::GSUB_impl::ExtensionSubst>::dispatch<hb_sanitize_context_t>(hb_sanitize_context_t*) const  (in sofel-bench) + 24,12,...  [0x104fba40c,0x104fba400,...]
+                  + !   :     |     + ! 28 OT::Extension<OT::Layout::GSUB_impl::ExtensionSubst>::dispatch<hb_sanitize_context_t>(hb_sanitize_context_t*) const  (in sofel-bench) + 56,0,...  [0x104d8bde0,0x104d8bda8,...]
+                  + !   :     |     + ! 3 OT::ContextFormat3_6<OT::Layout::SmallTypes>::sanitize(hb_sanitize_context_t*) const  (in sofel-bench) + 0  [0x104fb8c34]
+                  + !   :     |     + ! 3 OT::Layout::GSUB_impl::LigatureSubstFormat1_2<OT::Layout::SmallTypes>::sanitize(hb_sanitize_context_t*) const  (in sofel-bench) + 256  [0x104fb8414]
+                  + !   :     |     + ! : 3 OT::Layout::GSUB_impl::LigatureSet<OT::Layout::SmallTypes>::sanitize(hb_sanitize_context_t*) const  (in sofel-bench) + 120,140  [0x104fb84c8,0x104fb84dc]
+                  + !   :     |     + ! 3 OT::Layout::GSUB_impl::MultipleSubstFormat1_2<OT::Layout::SmallTypes>::sanitize(hb_sanitize_context_t*) const  (in sofel-bench) + 300  [0x104fb7db8]
+                  + !   :     |     + ! 2 OT::ChainContextFormat3<OT::Layout::SmallTypes>::sanitize(hb_sanitize_context_t*) const  (in sofel-bench) + 200  [0x104fb9a7c]
+                  + !   :     |     + ! : 2 OT::ChainContextFormat3<OT::Layout::SmallTypes>::sanitize(hb_sanitize_context_t*) const  (in sofel-bench) + 260  [0x104fb9ab8]
+                  + !   :     |     + ! 2 OT::ContextFormat3_6<OT::Layout::SmallTypes>::sanitize(hb_sanitize_context_t*) const  (in sofel-bench) + 184  [0x104fb8cec]
+                  + !   :     |     + ! : 2 decltype(fp.sanitize(this)) hb_sanitize_context_t::_dispatch<OT::Layout::Common::Coverage>(OT::Layout::Common::Coverage const&, hb_priority<1u>)  (in sofel-bench) + 68  [0x104fac45c]
+                  + !   :     |     + ! 2 OT::Layout::GSUB_impl::SingleSubst::dispatch<hb_sanitize_context_t>(hb_sanitize_context_t*) const  (in sofel-bench) + 68,192  [0x104fb7920,0x104fb799c]
+                  + !   :     |     + ! 2 OT::Lookup::sanitize<OT::Layout::GSUB_impl::SubstLookupSubTable>(hb_sanitize_context_t*) const  (in sofel-bench) + 384  [0x104fb77ac]
+                  + !   :     |     + ! : 2 OT::ChainContextFormat3<OT::Layout::SmallTypes>::sanitize(hb_sanitize_context_t*) const  (in sofel-bench) + 140  [0x104fb9a40]
+                  + !   :     |     + ! 1 OT::Layout::GSUB_impl::LigatureSubstFormat1_2<OT::Layout::SmallTypes>::sanitize(hb_sanitize_context_t*) const  (in sofel-bench) + 0  [0x104fb8314]
+                  + !   :     |     + 82 OT::Lookup::sanitize<OT::Layout::GSUB_impl::SubstLookupSubTable>(hb_sanitize_context_t*) const  (in sofel-bench) + 352,388,...  [0x104fb778c,0x104fb77b0,...]
+                  + !   :     |     + 22 OT::Layout::GSUB_impl::ReverseChainSingleSubstFormat1_2<OT::Layout::SmallTypes>::sanitize(hb_sanitize_context_t*) const  (in sofel-bench) + 624,620  [0x104fba6e0,0x104fba6dc]
+                  + !   :     |     + 4 OT::List16OfOffsetTo<OT::Layout::GSUB_impl::SubstLookup, OT::NumType<true, unsigned short, 2u>>::sanitize<>(hb_sanitize_context_t*) const  (in sofel-bench) + 196,148  [0x104fb75f0,0x104fb75c0]
+                  + !   :     |     1 OT::GSUBGPOS::sanitize<OT::Layout::GSUB_impl::SubstLookup>(hb_sanitize_context_t*) const  (in sofel-bench) + 968  [0x104fb6e5c]
+                  + !   :     2 OT::GSUBGPOS::accelerator_t<OT::Layout::GSUB>::accelerator_t(hb_face_t*)  (in sofel-bench) + 368  [0x104fb6808]
+                  + !   :       2 calloc  (in libsystem_malloc.dylib) + 0  [0x1a03478f8]
+                  + !   620 _hb_ot_layout_table_get_feature_variations_state(hb_face_t*, unsigned int, int const*, unsigned int, unsigned int*, hb_vector_t<unsigned int, false>*)  (in sofel-bench) + 324  [0x104da0e1c]
+                  + !   : 619 hb_data_wrapper_t<hb_face_t, 25u>::call_create<OT::GDEF_accelerator_t, hb_face_lazy_loader_t<OT::GDEF_accelerator_t, 25u>>() const  (in sofel-bench) + 40  [0x104fb49f4]
+                  + !   : | 448 OT::GDEF::accelerator_t::accelerator_t(hb_face_t*)  (in sofel-bench) + 356  [0x104fb4b64]
+                  + !   : | + 445 OT::GDEF::is_blocklisted(hb_blob_t*, hb_face_t*) const  (in sofel-bench) + 1392  [0x104da043c]
+                  + !   : | + ! 445 hb_data_wrapper_t<hb_face_t, 27u>::call_create<OT::GPOS_accelerator_t, hb_face_lazy_loader_t<OT::GPOS_accelerator_t, 27u>>() const  (in sofel-bench) + 40  [0x104fe88fc]
+                  + !   : | + !   442 OT::GSUBGPOS::accelerator_t<OT::Layout::GPOS>::accelerator_t(hb_face_t*)  (in sofel-bench) + 100  [0x104dbca3c]
+                  + !   : | + !   : 442 hb_sanitize_context_t::sanitize_blob<OT::Layout::GPOS>(hb_blob_t*)  (in sofel-bench) + 136  [0x104fe8990]
+                  + !   : | + !   :   441 OT::GSUBGPOS::sanitize<OT::Layout::GPOS_impl::PosLookup>(hb_sanitize_context_t*) const  (in sofel-bench) + 1220  [0x104fe8eb8]
+                  + !   : | + !   :   | 441 OT::List16OfOffsetTo<OT::Layout::GPOS_impl::PosLookup, OT::NumType<true, unsigned short, 2u>>::sanitize<>(hb_sanitize_context_t*) const  (in sofel-bench) + 196  [0x104fe9014]
+                  + !   : | + !   :   |   418 OT::Lookup::sanitize<OT::Layout::GPOS_impl::PosLookupSubTable>(hb_sanitize_context_t*) const  (in sofel-bench) + 384  [0x104fe91d0]
+                  + !   : | + !   :   |   + 157 OT::ChainContextFormat2_5<OT::Layout::SmallTypes>::sanitize(hb_sanitize_context_t*) const  (in sofel-bench) + 436  [0x104fb9978]
+                  + !   : | + !   :   |   + ! 157 OT::ChainRuleSetOf<OT::Layout::SmallTypes, OT::ChainRule<OT::Layout::SmallTypes>>::sanitize(hb_sanitize_context_t*) const  (in sofel-bench) + 196  [0x104fb969c]
+                  + !   : | + !   :   |   + !   133 OT::ChainRule<OT::Layout::SmallTypes>::sanitize(hb_sanitize_context_t*) const  (in sofel-bench) + 100,52,...  [0x104fb973c,0x104fb970c,...]
+                  + !   : | + !   :   |   + !   24 OT::ChainRuleSetOf<OT::Layout::SmallTypes, OT::ChainRule<OT::Layout::SmallTypes>>::sanitize(hb_sanitize_context_t*) const  (in sofel-bench) + 168,200,...  [0x104fb9680,0x104fb96a0,...]
+                  + !   : | + !   :   |   + 83 OT::ChainContextFormat3<OT::Layout::SmallTypes>::sanitize(hb_sanitize_context_t*) const  (in sofel-bench) + 424  [0x104fb9b5c]
+                  + !   : | + !   :   |   + ! 45 OT::ChainContextFormat3<OT::Layout::SmallTypes>::sanitize(hb_sanitize_context_t*) const  (in sofel-bench) + 428,512,...  [0x104fb9b60,0x104fb9bb4,...]
+                  + !   : | + !   :   |   + ! 38 decltype(fp.sanitize(this)) hb_sanitize_context_t::_dispatch<OT::Layout::Common::Coverage>(OT::Layout::Common::Coverage const&, hb_priority<1u>)  (in sofel-bench) + 292,76,...  [0x104fac53c,0x104fac464,...]
+                  + !   : | + !   :   |   + 61 OT::Layout::GPOS_impl::PairPosFormat1_3<OT::Layout::SmallTypes>::sanitize(hb_sanitize_context_t*) const  (in sofel-bench) + 372  [0x104dbd220]
+                  + !   : | + !   :   |   + ! 44 OT::Layout::GPOS_impl::PairPosFormat1_3<OT::Layout::SmallTypes>::sanitize(hb_sanitize_context_t*) const  (in sofel-bench) + 372  [0x104dbd220]
+                  + !   : | + !   :   |   + ! : 44 OT::Layout::GPOS_impl::PairSet<OT::Layout::SmallTypes>::sanitize(hb_sanitize_context_t*, OT::Layout::GPOS_impl::PairSet<OT::Layout::SmallTypes>::sanitize_closure_t const*) const  (in sofel-bench) + 88,72,...  [0x104dbd2b4,0x104dbd2a4,...]
+                  + !   : | + !   :   |   + ! 17 OT::Layout::GPOS_impl::PairSet<OT::Layout::SmallTypes>::sanitize(hb_sanitize_context_t*, OT::Layout::GPOS_impl::PairSet<OT::Layout::SmallTypes>::sanitize_closure_t const*) const  (in sofel-bench) + 184,8  [0x104dbd314,0x104dbd264]
+                  + !   : | + !   :   |   + 30 OT::Layout::GPOS_impl::PairPosFormat1_3<OT::Layout::SmallTypes>::sanitize(hb_sanitize_context_t*) const  (in sofel-bench) + 348,340,...  [0x104dbd208,0x104dbd200,...]
+                  + !   : | + !   :   |   + 16 OT::ChainContextFormat3<OT::Layout::SmallTypes>::sanitize(hb_sanitize_context_t*) const  (in sofel-bench) + 680  [0x104fb9c5c]
+                  + !   : | + !   :   |   + ! 9 decltype(fp.sanitize(this)) hb_sanitize_context_t::_dispatch<OT::Layout::Common::Coverage>(OT::Layout::Common::Coverage const&, hb_priority<1u>)  (in sofel-bench) + 32,64,...  [0x104fac438,0x104fac458,...]
+                  + !   : | + !   :   |   + ! 7 OT::ChainContextFormat3<OT::Layout::SmallTypes>::sanitize(hb_sanitize_context_t*) const  (in sofel-bench) + 684,628  [0x104fb9c60,0x104fb9c28]
+                  + !   : | + !   :   |   + 9 OT::ChainContextFormat2_5<OT::Layout::SmallTypes>::sanitize(hb_sanitize_context_t*) const  (in sofel-bench) + 264  [0x104fb98cc]
+                  + !   : | + !   :   |   + ! 9 OT::ClassDef::sanitize(hb_sanitize_context_t*) const  (in sofel-bench) + 64,52,...  [0x104fb589c,0x104fb5890,...]
+                  + !   : | + !   :   |   + 8 OT::ChainContextFormat2_5<OT::Layout::SmallTypes>::sanitize(hb_sanitize_context_t*) const  (in sofel-bench) + 204  [0x104fb9890]
+                  + !   : | + !   :   |   + ! 8 OT::ClassDef::sanitize(hb_sanitize_context_t*) const  (in sofel-bench) + 52  [0x104fb5890]
+                  + !   : | + !   :   |   + 8 OT::Layout::GPOS_impl::SinglePos::dispatch<hb_sanitize_context_t>(hb_sanitize_context_t*) const  (in sofel-bench) + 12  [0x104dbccb0]
+                  + !   : | + !   :   |   + 7 OT::ChainContext::dispatch<hb_sanitize_context_t>(hb_sanitize_context_t*) const  (in sofel-bench) + 56,12  [0x104d8bd64,0x104d8bd38]
+                  + !   : | + !   :   |   + 7 OT::Layout::GPOS_impl::SinglePosFormat1_3<OT::Layout::SmallTypes>::sanitize(hb_sanitize_context_t*) const  (in sofel-bench) + 140  [0x104fe938c]
+                  + !   : | + !   :   |   + ! 7 OT::Layout::Common::Coverage::get_population() const  (in sofel-bench) + 248,20  [0x104d8bedc,0x104d8bdf8]
+                  + !   : | + !   :   |   + 6 OT::Layout::GPOS_impl::PosLookupSubTable::dispatch<hb_sanitize_context_t>(hb_sanitize_context_t*, unsigned int) const  (in sofel-bench) + 12,48,...  [0x104dbcb2c,0x104dbcb50,...]
+                  + !   : | + !   :   |   + 6 OT::Layout::GPOS_impl::SinglePosFormat1_3<OT::Layout::SmallTypes>::sanitize(hb_sanitize_context_t*) const  (in sofel-bench) + 176,136,...  [0x104fe93b0,0x104fe9388,...]
+                  + !   : | + !   :   |   + 5 OT::ChainContextFormat3<OT::Layout::SmallTypes>::sanitize(hb_sanitize_context_t*) const  (in sofel-bench) + 200  [0x104fb9a7c]
+                  + !   : | + !   :   |   + ! 4 decltype(fp.sanitize(this)) hb_sanitize_context_t::_dispatch<OT::Layout::Common::Coverage>(OT::Layout::Common::Coverage const&, hb_priority<1u>)  (in sofel-bench) + 84,12,...  [0x104fac46c,0x104fac424,...]
+                  + !   : | + !   :   |   + ! 1 OT::ChainContextFormat3<OT::Layout::SmallTypes>::sanitize(hb_sanitize_context_t*) const  (in sofel-bench) + 204  [0x104fb9a80]
+                  + !   : | + !   :   |   + 5 OT::Layout::GPOS_impl::SinglePosFormat2_4<OT::Layout::SmallTypes>::sanitize(hb_sanitize_context_t*) const  (in sofel-bench) + 56,164  [0x104dbcde4,0x104dbce50]
+                  + !   : | + !   :   |   + 5 OT::Lookup::sanitize<OT::Layout::GPOS_impl::PosLookupSubTable>(hb_sanitize_context_t*) const  (in sofel-bench) + 384  [0x104fe91d0]
+                  + !   : | + !   :   |   + ! 4 OT::ChainContextFormat3<OT::Layout::SmallTypes>::sanitize(hb_sanitize_context_t*) const  (in sofel-bench) + 92,116,...  [0x104fb9a10,0x104fb9a28,...]
+                  + !   : | + !   :   |   + ! 1 OT::Layout::GPOS_impl::AnchorMatrix<OT::Layout::SmallTypes, OT::NumType<true, unsigned short, 2u>>::sanitize(hb_sanitize_context_t*, unsigned int) const  (in sofel-bench) + 252  [0x104fea504]
+                  + !   : | + !   :   |   + 4 OT::Layout::GPOS_impl::SinglePosFormat1_3<OT::Layout::SmallTypes>::sanitize(hb_sanitize_context_t*) const  (in sofel-bench) + 96  [0x104fe9360]
+                  + !   : | + !   :   |   + ! 4 decltype(fp.sanitize(this)) hb_sanitize_context_t::_dispatch<OT::Layout::Common::Coverage>(OT::Layout::Common::Coverage const&, hb_priority<1u>)  (in sofel-bench) + 76,12,...  [0x104fac464,0x104fac424,...]
+                  + !   : | + !   :   |   + 1 OT::ChainContextFormat3<OT::Layout::SmallTypes>::sanitize(hb_sanitize_context_t*) const  (in sofel-bench) + 832  [0x104fb9cf4]
+                  + !   : | + !   :   |   22 OT::Lookup::sanitize<OT::Layout::GPOS_impl::PosLookupSubTable>(hb_sanitize_context_t*) const  (in sofel-bench) + 364,348,...  [0x104fe91bc,0x104fe91ac,...]
+                  + !   : | + !   :   |   1 OT::List16OfOffsetTo<OT::Layout::GPOS_impl::PosLookup, OT::NumType<true, unsigned short, 2u>>::sanitize<>(hb_sanitize_context_t*) const  (in sofel-bench) + 168  [0x104fe8ff8]
+                  + !   : | + !   :   1 hb_sanitize_context_t::sanitize_blob<OT::Layout::GPOS>(hb_blob_t*)  (in sofel-bench) + 136  [0x104fe8990]
+                  + !   : | + !   :     1 OT::GSUBGPOS::sanitize<OT::Layout::GPOS_impl::PosLookup>(hb_sanitize_context_t*) const  (in sofel-bench) + 76  [0x104fe8a40]
+                  + !   : | + !   2 OT::GSUBGPOS::accelerator_t<OT::Layout::GPOS>::accelerator_t(hb_face_t*)  (in sofel-bench) + 260  [0x104dbcadc]
+                  + !   : | + !   : 2 _xzm_xzone_malloc_freelist_outlined  (in libsystem_malloc.dylib) + 784  [0x1a037a2c4]
+                  + !   : | + !   1 OT::GSUBGPOS::accelerator_t<OT::Layout::GPOS>::accelerator_t(hb_face_t*)  (in sofel-bench) + 88  [0x104dbca30]
+                  + !   : | + !     1 hb_face_reference_table  (in sofel-bench) + 28  [0x104f9e610]
+                  + !   : | + !       1 _hb_face_for_data_reference_table(hb_face_t*, unsigned int, void*)  (in sofel-bench) + 340  [0x104f9e3a4]
+                  + !   : | + !         1 hb_blob_create_sub_blob  (in sofel-bench) + 104  [0x104f9a3f4]
+                  + !   : | + !           1 _xzm_xzone_malloc_tiny  (in libsystem_malloc.dylib) + 404  [0x1a0378be0]
+                  + !   : | + 3 OT::GDEF::is_blocklisted(hb_blob_t*, hb_face_t*) const  (in sofel-bench) + 84  [0x104d9ff20]
+                  + !   : | 93 OT::GDEF::accelerator_t::accelerator_t(hb_face_t*)  (in sofel-bench) + 536  [0x104fb4c18]
+                  + !   : | + 87 OT::MarkGlyphSets::collect_coverage<hb_set_t>(hb_vector_t<hb_set_t, false>&) const  (in sofel-bench) + 236  [0x104fb50f0]
+                  + !   : | + ! 67 hb_bit_set_invertible_t::add_sorted_array<OT::HBGlyphID16>(OT::HBGlyphID16 const*, unsigned int, unsigned int)  (in sofel-bench) + 212  [0x104fa63d8]
+                  + !   : | + ! : 62 hb_bit_set_t::page_for(unsigned int, bool)  (in sofel-bench) + 172  [0x104fa51d0]
+                  + !   : | + ! : | 57 hb_bit_set_t::resize(unsigned int, bool, bool)  (in sofel-bench) + 92  [0x104fa04d8]
+                  + !   : | + ! : | + 57 hb_vector_t<hb_bit_page_t, false>::alloc(unsigned int, bool)  (in sofel-bench) + 184  [0x104fa06e8]
+                  + !   : | + ! : | +   43 _realloc  (in libsystem_malloc.dylib) + 456  [0x1a0385358]
+                  + !   : | + ! : | +   ! 28 _malloc_zone_realloc  (in libsystem_malloc.dylib) + 148  [0x1a0384b2c]
+                  + !   : | + ! : | +   ! : 27 xzm_malloc_zone_malloc_type_realloc  (in libsystem_malloc.dylib) + 896  [0x1a0375390]
+                  + !   : | + ! : | +   ! : | 16 _xzm_malloc  (in libsystem_malloc.dylib) + 488,108  [0x1a0377fdc,0x1a0377e60]
+                  + !   : | + ! : | +   ! : | 11 _xzm_xzone_malloc_tiny  (in libsystem_malloc.dylib) + 252  [0x1a0378b48]
+                  + !   : | + ! : | +   ! : 1 xzm_malloc_zone_malloc_type_realloc  (in libsystem_malloc.dylib) + 220  [0x1a03750ec]
+                  + !   : | + ! : | +   ! 15 _malloc_zone_realloc  (in libsystem_malloc.dylib) + 60,180  [0x1a0384ad4,0x1a0384b4c]
+                  + !   : | + ! : | +   9 _realloc  (in libsystem_malloc.dylib) + 252  [0x1a038528c]
+                  + !   : | + ! : | +   ! 9 xzm_malloc_zone_size  (in libsystem_malloc.dylib) + 496,164  [0x1a03744f4,0x1a03743a8]
+                  + !   : | + ! : | +   5 _realloc  (in libsystem_malloc.dylib) + 488,216  [0x1a0385378,0x1a0385268]
+                  + !   : | + ! : | 5 hb_vector_t<hb_bit_page_t, false>::alloc(unsigned int, bool)  (in sofel-bench) + 256  [0x104fa0730]
+                  + !   : | + ! : 5 hb_bit_set_t::page_for(unsigned int, bool)  (in sofel-bench) + 148,84  [0x104fa51b8,0x104fa5178]
+                  + !   : | + ! 9 hb_bit_set_invertible_t::add_sorted_array<OT::HBGlyphID16>(OT::HBGlyphID16 const*, unsigned int, unsigned int)  (in sofel-bench) + 128,52  [0x104fa6384,0x104fa6338]
+                  + !   : | + ! 7 hb_bit_set_invertible_t::add_sorted_array<OT::HBGlyphID16>(OT::HBGlyphID16 const*, unsigned int, unsigned int)  (in sofel-bench) + 100  [0x104fa6368]
+                  + !   : | + ! : 7 hb_bit_set_t::page_for(unsigned int, bool)  (in sofel-bench) + 172  [0x104fa51d0]
+                  + !   : | + ! :   5 hb_bit_set_t::resize(unsigned int, bool, bool)  (in sofel-bench) + 92  [0x104fa04d8]
+                  + !   : | + ! :   | 5 hb_vector_t<hb_bit_page_t, false>::alloc(unsigned int, bool)  (in sofel-bench) + 184  [0x104fa06e8]
+                  + !   : | + ! :   |   5 _xzm_xzone_malloc_tiny  (in libsystem_malloc.dylib) + 296,244  [0x1a0378b74,0x1a0378b40]
+                  + !   : | + ! :   2 hb_bit_set_t::resize(unsigned int, bool, bool)  (in sofel-bench) + 184  [0x104fa0534]
+                  + !   : | + ! :     2 hb_vector_t<hb_bit_set_t::page_map_t, true>::alloc(unsigned int, bool)  (in sofel-bench) + 256  [0x104fa0868]
+                  + !   : | + ! 2 OT::Layout::Common::Coverage::collect_coverage<hb_set_t>(hb_set_t*) const  (in sofel-bench) + 124  [0x104d7e8a4]
+                  + !   : | + ! : 1 hb_bit_set_t::add_range(unsigned int, unsigned int)  (in sofel-bench) + 84  [0x104fa55b4]
+                  + !   : | + ! : | 1 hb_bit_set_t::page_for(unsigned int, bool)  (in sofel-bench) + 172  [0x104fa51d0]
+                  + !   : | + ! : |   1 hb_bit_set_t::resize(unsigned int, bool, bool)  (in sofel-bench) + 228  [0x104fa0560]
+                  + !   : | + ! : |     1 _platform_memset  (in libsystem_platform.dylib) + 180  [0x1a0567b44]
+                  + !   : | + ! : 1 hb_bit_set_t::add_range(unsigned int, unsigned int)  (in sofel-bench) + 96  [0x104fa55c0]
+                  + !   : | + ! 2 OT::Layout::Common::Coverage::collect_coverage<hb_set_t>(hb_set_t*) const  (in sofel-bench) + 24,44  [0x104d7e840,0x104d7e854]
+                  + !   : | + 6 OT::MarkGlyphSets::collect_coverage<hb_set_t>(hb_vector_t<hb_set_t, false>&) const  (in sofel-bench) + 152  [0x104fb509c]
+                  + !   : | +   6 hb_vector_t<hb_set_t, false>::resize_full(int, bool, bool)  (in sofel-bench) + 44  [0x104fb6238]
+                  + !   : | +     4 hb_vector_t<hb_set_t, false>::alloc(unsigned int, bool)  (in sofel-bench) + 160  [0x104fb63d4]
+                  + !   : | +     2 hb_vector_t<hb_set_t, false>::alloc(unsigned int, bool)  (in sofel-bench) + 184  [0x104fb63ec]
+                  + !   : | +       2 _realloc  (in libsystem_malloc.dylib) + 456  [0x1a0385358]
+                  + !   : | +         2 _malloc_zone_realloc  (in libsystem_malloc.dylib) + 148  [0x1a0384b2c]
+                  + !   : | +           2 xzm_malloc_zone_malloc_type_realloc  (in libsystem_malloc.dylib) + 896  [0x1a0375390]
+                  + !   : | +             1 _xzm_malloc  (in libsystem_malloc.dylib) + 492  [0x1a0377fe0]
+                  + !   : | +             1 _xzm_xzone_malloc_freelist_outlined  (in libsystem_malloc.dylib) + 324  [0x1a037a0f8]
+                  + !   : | +               1 _xzm_xzone_find_and_malloc_from_freelist_chunk  (in libsystem_malloc.dylib) + 620  [0x1a037aafc]
+                  + !   : | +                 1 _xzm_xzone_malloc_from_empty_freelist_chunk  (in libsystem_malloc.dylib) + 32  [0x1a037b2d8]
+                  + !   : | 20 OT::GDEF::accelerator_t::accelerator_t(hb_face_t*)  (in sofel-bench) + 1492  [0x104fb4fd4]
+                  + !   : | + 14 hb_vector_t<hb_set_t, false>::fini()  (in sofel-bench) + 88  [0x104d8ba98]
+                  + !   : | + ! 7 hb_sparseset_t<hb_bit_set_invertible_t>::fini()  (in sofel-bench) + 100  [0x104d71e60]
+                  + !   : | + ! : 4 _xzm_free_main  (in libsystem_malloc.dylib) + 684,288  [0x1a0381168,0x1a0380fdc]
+                  + !   : | + ! : 3 _xzm_chunk_batch_list_push  (in libsystem_malloc.dylib) + 120  [0x1a037b4e8]
+                  + !   : | + ! 6 hb_sparseset_t<hb_bit_set_invertible_t>::fini()  (in sofel-bench) + 136  [0x104d71e84]
+                  + !   : | + ! : 3 _free  (in libsystem_malloc.dylib) + 44  [0x1a038513c]
+                  + !   : | + ! : 3 _xzm_free_main  (in libsystem_malloc.dylib) + 332,356  [0x1a0381008,0x1a0381020]
+                  + !   : | + ! 1 hb_sparseset_t<hb_bit_set_invertible_t>::fini()  (in sofel-bench) + 0  [0x104d71dfc]
+                  + !   : | + 6 hb_vector_t<hb_set_t, false>::fini()  (in sofel-bench) + 172  [0x104d8baec]
+                  + !   : | +   6 _xzm_free_main  (in libsystem_malloc.dylib) + 728  [0x1a0381194]
+                  + !   : | 16 OT::GDEF::accelerator_t::accelerator_t(hb_face_t*)  (in sofel-bench) + 928,60,...  [0x104fb4da0,0x104fb4a3c,...]
+                  + !   : | 10 OT::GDEF::accelerator_t::accelerator_t(hb_face_t*)  (in sofel-bench) + 800  [0x104fb4d20]
+                  + !   : | + 6 hb_bit_set_invertible_t::iter_t::iter_t(hb_bit_set_invertible_t const&, bool)  (in sofel-bench) + 100  [0x104d7c6f4]
+                  + !   : | + ! 6 hb_bit_set_t::next_bits(unsigned int*, unsigned long long*) const  (in sofel-bench) + 108,332  [0x104d7c96c,0x104d7ca4c]
+                  + !   : | + 4 hb_bit_set_invertible_t::iter_t::iter_t(hb_bit_set_invertible_t const&, bool)  (in sofel-bench) + 16  [0x104d7c6a0]
+                  + !   : | 10 OT::GDEF::accelerator_t::accelerator_t(hb_face_t*)  (in sofel-bench) + 964  [0x104fb4dc4]
+                  + !   : | + 10 hb_bit_set_t::next_bits(unsigned int*, unsigned long long*) const  (in sofel-bench) + 116,548,...  [0x104d7c974,0x104d7cb24,...]
+                  + !   : | 9 OT::GDEF::accelerator_t::accelerator_t(hb_face_t*)  (in sofel-bench) + 1308  [0x104fb4f1c]
+                  + !   : | + 9 hb_bit_set_t::next_bits(unsigned int*, unsigned long long*) const  (in sofel-bench) + 68,492,...  [0x104d7c944,0x104d7caec,...]
+                  + !   : | 5 OT::GDEF::accelerator_t::accelerator_t(hb_face_t*)  (in sofel-bench) + 1144  [0x104fb4e78]
+                  + !   : | + 5 hb_bit_set_invertible_t::iter_t::iter_t(hb_bit_set_invertible_t const&, bool)  (in sofel-bench) + 100  [0x104d7c6f4]
+                  + !   : | +   5 hb_bit_set_t::next_bits(unsigned int*, unsigned long long*) const  (in sofel-bench) + 352,392  [0x104d7ca60,0x104d7ca88]
+                  + !   : | 2 OT::GDEF::accelerator_t::accelerator_t(hb_face_t*)  (in sofel-bench) + 728  [0x104fb4cd8]
+                  + !   : | + 2 hb_set_next  (in sofel-bench) + 36  [0x104dd56e4]
+                  + !   : | +   2 hb_bit_set_t::next(unsigned int*) const  (in sofel-bench) + 648  [0x104d7d830]
+                  + !   : | +     2 hb_bit_set_t::get_min() const  (in sofel-bench) + 52,84  [0x104d7d494,0x104d7d4b4]
+                  + !   : | 2 OT::GDEF::accelerator_t::accelerator_t(hb_face_t*)  (in sofel-bench) + 740  [0x104fb4ce4]
+                  + !   : | + 2 hb_set_previous  (in sofel-bench) + 36  [0x104dd5794]
+                  + !   : | +   2 hb_bit_set_t::previous(unsigned int*) const  (in sofel-bench) + 428  [0x104daa768]
+                  + !   : | +     2 hb_bit_set_t::get_max() const  (in sofel-bench) + 0  [0x104daaa20]
+                  + !   : | 2 OT::GDEF::accelerator_t::accelerator_t(hb_face_t*)  (in sofel-bench) + 1160  [0x104fb4e88]
+                  + !   : | + 2 hb_bit_set_invertible_t::iter_t::iter_t(hb_bit_set_invertible_t const&, bool)  (in sofel-bench) + 64  [0x104d7c6d0]
+                  + !   : | 1 OT::GDEF::accelerator_t::accelerator_t(hb_face_t*)  (in sofel-bench) + 200  [0x104fb4ac8]
+                  + !   : | + 1 hb_sanitize_context_t::sanitize_blob<OT::GDEF>(hb_blob_t*)  (in sofel-bench) + 148  [0x104fb51ac]
+                  + !   : | +   1 OT::GDEF::sanitize(hb_sanitize_context_t*) const  (in sofel-bench) + 1440  [0x104fb5804]
+                  + !   : | +     1 OT::MarkGlyphSetsFormat1::sanitize(hb_sanitize_context_t*) const  (in sofel-bench) + 220  [0x104fb5f5c]
+                  + !   : | +       1 decltype(fp.sanitize(this)) hb_sanitize_context_t::_dispatch<OT::Layout::Common::Coverage>(OT::Layout::Common::Coverage const&, hb_priority<1u>)  (in sofel-bench) + 76  [0x104fac464]
+                  + !   : | 1 hb_bit_set_invertible_t::iter_t::iter_t(hb_bit_set_invertible_t const&, bool)  (in sofel-bench) + 360  [0x104d7c7f8]
+                  + !   : 1 hb_data_wrapper_t<hb_face_t, 25u>::call_create<OT::GDEF_accelerator_t, hb_face_lazy_loader_t<OT::GDEF_accelerator_t, 25u>>() const  (in sofel-bench) + 28  [0x104fb49e8]
+                  + !   :   1 _xzm_xzone_malloc_tiny  (in libsystem_malloc.dylib) + 120  [0x1a0378ac4]
+                  + !   3 _hb_ot_layout_table_get_feature_variations_state(hb_face_t*, unsigned int, int const*, unsigned int, unsigned int*, hb_vector_t<unsigned int, false>*)  (in sofel-bench) + 264  [0x104da0de0]
+                  + !     3 OT::GSUBGPOS::get_feature_variations_state(int const*, unsigned int, unsigned int*, OT::ItemVarStoreInstancer*, hb_vector_t<unsigned int, false>*) const  (in sofel-bench) + 48  [0x104da0e88]
+                  + 206 hb_shape_plan_create2  (in sofel-bench) + 212  [0x105009c40]
+                  + ! 140 hb_ot_shape_plan_t::init0(hb_face_t*, hb_shape_plan_key_t const*)  (in sofel-bench) + 1560  [0x104fd7798]
+                  + ! : 134 hb_ot_shape_planner_t::compile(hb_ot_shape_plan_t&, hb_ot_shape_plan_key_t const&)  (in sofel-bench) + 60  [0x104fd69f8]
+                  + ! : | 65 hb_ot_map_builder_t::compile(hb_ot_map_t&, hb_ot_shape_plan_key_t const&)  (in sofel-bench) + 2268,2440,...  [0x104fd52c8,0x104fd5374,...]
+                  + ! : | 24 hb_ot_map_builder_t::compile(hb_ot_map_t&, hb_ot_shape_plan_key_t const&)  (in sofel-bench) + 2332  [0x104fd5308]
+                  + ! : | + 12 hb_ot_map_builder_t::add_lookups(hb_ot_map_t&, unsigned int, unsigned int, hb_ot_shape_plan_key_t const&, unsigned int, bool, bool, bool, bool, unsigned int)  (in sofel-bench) + 1076  [0x104da3014]
+                  + ! : | + ! 12 hb_vector_t<hb_ot_map_t::lookup_map_t, false>::alloc(unsigned int, bool)  (in sofel-bench) + 180  [0x104fffedc]
+                  + ! : | + !   8 _realloc  (in libsystem_malloc.dylib) + 456  [0x1a0385358]
+                  + ! : | + !   : 8 _malloc_zone_realloc  (in libsystem_malloc.dylib) + 148  [0x1a0384b2c]
+                  + ! : | + !   :   5 xzm_malloc_zone_malloc_type_realloc  (in libsystem_malloc.dylib) + 1028  [0x1a0375414]
+                  + ! : | + !   :   | 5 _xzm_free  (in libsystem_malloc.dylib) + 1384  [0x1a037cc68]
+                  + ! : | + !   :   |   5 mach_absolute_time  (in libsystem_kernel.dylib) + 108  [0x1a05190f8]
+                  + ! : | + !   :   3 xzm_malloc_zone_malloc_type_realloc  (in libsystem_malloc.dylib) + 896  [0x1a0375390]
+                  + ! : | + !   :     3 _xzm_malloc  (in libsystem_malloc.dylib) + 512  [0x1a0377ff4]
+                  + ! : | + !   2 _xzm_xzone_malloc_tiny  (in libsystem_malloc.dylib) + 120  [0x1a0378ac4]
+                  + ! : | + !   1 _realloc  (in libsystem_malloc.dylib) + 252  [0x1a038528c]
+                  + ! : | + !   : 1 xzm_malloc_zone_size  (in libsystem_malloc.dylib) + 24  [0x1a037431c]
+                  + ! : | + !   1 _realloc  (in libsystem_malloc.dylib) + 36  [0x1a03851b4]
+                  + ! : | + 11 hb_ot_map_builder_t::add_lookups(hb_ot_map_t&, unsigned int, unsigned int, hb_ot_shape_plan_key_t const&, unsigned int, bool, bool, bool, bool, unsigned int)  (in sofel-bench) + 1272,764,...  [0x104da30d8,0x104da2edc,...]
+                  + ! : | + 1 hb_ot_map_builder_t::add_lookups(hb_ot_map_t&, unsigned int, unsigned int, hb_ot_shape_plan_key_t const&, unsigned int, bool, bool, bool, bool, unsigned int)  (in sofel-bench) + 324  [0x104da2d24]
+                  + ! : | +   1 hb_ot_shape_plan_key_t::get_lookup_variations(hb_face_t*, unsigned int, unsigned int, hb_set_t*) const  (in sofel-bench) + 156  [0x104da3198]
+                  + ! : | 23 hb_ot_map_builder_t::compile(hb_ot_map_t&, hb_ot_shape_plan_key_t const&)  (in sofel-bench) + 1268  [0x104fd4ee0]
+                  + ! : | + 23 hb_vector_t<hb_ot_map_t::feature_map_t, true>::alloc(unsigned int, bool)  (in sofel-bench) + 180  [0x105000130]
+                  + ! : | +   13 _realloc  (in libsystem_malloc.dylib) + 456  [0x1a0385358]
+                  + ! : | +   ! 10 _malloc_zone_realloc  (in libsystem_malloc.dylib) + 60  [0x1a0384ad4]
+                  + ! : | +   ! 3 _malloc_zone_realloc  (in libsystem_malloc.dylib) + 148  [0x1a0384b2c]
+                  + ! : | +   !   3 xzm_malloc_zone_malloc_type_realloc  (in libsystem_malloc.dylib) + 996  [0x1a03753f4]
+                  + ! : | +   !     3 _platform_memmove  (in libsystem_platform.dylib) + 204  [0x1a0567e2c]
+                  + ! : | +   7 _xzm_xzone_malloc_tiny  (in libsystem_malloc.dylib) + 188,128  [0x1a0378b08,0x1a0378acc]
+                  + ! : | +   3 _xzm_xzone_malloc_freelist_outlined  (in libsystem_malloc.dylib) + 324  [0x1a037a0f8]
+                  + ! : | +     3 _xzm_xzone_find_and_malloc_from_freelist_chunk  (in libsystem_malloc.dylib) + 160  [0x1a037a930]
+                  + ! : | +       3 _xzm_chunk_list_pop  (in libsystem_malloc.dylib) + 64  [0x1a037b214]
+                  + ! : | 8 hb_ot_map_builder_t::compile(hb_ot_map_t&, hb_ot_shape_plan_key_t const&)  (in sofel-bench) + 200  [0x104fd4ab4]
+                  + ! : | + 8 hb_qsort_loop<hb_ot_map_builder_t::feature_info_t, hb_sorted_array_t<hb_ot_map_builder_t::feature_info_t> hb_array_t<hb_ot_map_builder_t::feature_info_t>::_qsort<hb_ot_map_builder_t::feature_info_t, (void*)0>(hb_priority<1u>)::'lambda'(hb_ot_map_builder_t::feature_info_t const&, hb_ot_map_builder_t::feature_info_t const&)>(hb_ot_map_builder_t::feature_info_t*, unsigned long, hb_sorted_array_t<hb_ot_map_builder_t::feature_info_t> hb_array_t<hb_ot_map_builder_t::feature_info_t>::_qsort<hb_ot_map_builder_t::feature_info_t, (void*)0>(hb_priority<1u>)::'lambda'(hb_ot_map_builder_t::feature_info_t const&, hb_ot_map_builder_t::feature_info_t const&), unsigned int)  (in sofel-bench) + 216,488,...  [0x104dcaad0,0x104dcabe0,...]
+                  + ! : | 5 hb_ot_map_builder_t::compile(hb_ot_map_t&, hb_ot_shape_plan_key_t const&)  (in sofel-bench) + 676  [0x104fd4c90]
+                  + ! : | + 5 hb_ot_layout_collect_features_map  (in sofel-bench) + 452  [0x104fd3d40]
+                  + ! : | +   5 hb_hashmap_t<unsigned int, unsigned int, true>::set_with_hash<unsigned int const&, unsigned int&>(unsigned int const&, unsigned int, unsigned int&, bool)  (in sofel-bench) + 116,0  [0x104fabbf4,0x104fabb80]
+                  + ! : | 5 hb_ot_map_builder_t::compile(hb_ot_map_t&, hb_ot_shape_plan_key_t const&)  (in sofel-bench) + 2792  [0x104fd54d4]
+                  + ! : | + 5 hb_vector_t<hb_ot_map_t::stage_map_t, false>::alloc(unsigned int, bool)  (in sofel-bench) + 160  [0x105000250]
+                  + ! : | +   2 _realloc  (in libsystem_malloc.dylib) + 456  [0x1a0385358]
+                  + ! : | +   ! 2 _malloc_zone_realloc  (in libsystem_malloc.dylib) + 148  [0x1a0384b2c]
+                  + ! : | +   !   2 xzm_malloc_zone_malloc_type_realloc  (in libsystem_malloc.dylib) + 1028  [0x1a0375414]
+                  + ! : | +   !     2 _xzm_free  (in libsystem_malloc.dylib) + 1384  [0x1a037cc68]
+                  + ! : | +   !       2 mach_absolute_time  (in libsystem_kernel.dylib) + 112  [0x1a05190fc]
+                  + ! : | +   2 _xzm_xzone_malloc_tiny  (in libsystem_malloc.dylib) + 120,428  [0x1a0378ac4,0x1a0378bf8]
+                  + ! : | +   1 _xzm_xzone_malloc_freelist_outlined  (in libsystem_malloc.dylib) + 96  [0x1a037a014]
+                  + ! : | 3 hb_ot_map_builder_t::compile(hb_ot_map_t&, hb_ot_shape_plan_key_t const&)  (in sofel-bench) + 2832  [0x104fd54fc]
+                  + ! : | + 3 _platform_memset  (in libsystem_platform.dylib) + 180  [0x1a0567b44]
+                  + ! : | 1 hb_ot_map_builder_t::compile(hb_ot_map_t&, hb_ot_shape_plan_key_t const&)  (in sofel-bench) + 1312  [0x104fd4f0c]
+                  + ! : |   1 _platform_memset  (in libsystem_platform.dylib) + 176  [0x1a0567b40]
+                  + ! : 6 hb_ot_shape_planner_t::compile(hb_ot_shape_plan_t&, hb_ot_shape_plan_key_t const&)  (in sofel-bench) + 972  [0x104fd6d88]
+                  + ! :   6 hb_aat_layout_has_positioning  (in sofel-bench) + 136  [0x104d6ac64]
+                  + ! :     6 hb_data_wrapper_t<hb_face_t, 31u>::call_create<AAT::kerx_accelerator_t, hb_face_lazy_loader_t<AAT::kerx_accelerator_t, 31u>>() const  (in sofel-bench) + 40  [0x104fc5820]
+                  + ! :       6 AAT::KerxTable<AAT::kerx>::accelerator_t::accelerator_t(hb_face_t*)  (in sofel-bench) + 132  [0x104fc58b0]
+                  + ! :         6 _hb_face_for_data_reference_table(hb_face_t*, unsigned int, void*)  (in sofel-bench) + 68  [0x104f9e294]
+                  + ! :           6 OUTLINED_FUNCTION_223  (in sofel-bench) + 0  [0x104d9e9d0]
+                  + ! 15 hb_ot_shape_plan_t::init0(hb_face_t*, hb_shape_plan_key_t const*)  (in sofel-bench) + 84  [0x104fd71d4]
+                  + ! : 12 hb_ot_shape_planner_t::hb_ot_shape_planner_t(hb_face_t*, hb_segment_properties_t const&)  (in sofel-bench) + 88  [0x104fd61ec]
+                  + ! : | 7 hb_aat_layout_has_substitution  (in sofel-bench) + 200  [0x104d69cc4]
+                  + ! : | + 5 hb_data_wrapper_t<hb_face_t, 29u>::call_create<AAT::morx_accelerator_t, hb_face_lazy_loader_t<AAT::morx_accelerator_t, 29u>>() const  (in sofel-bench) + 28  [0x104fbb56c]
+                  + ! : | + ! 5 <deduplicated_symbol>  (in libsystem_malloc.dylib) + 92  [0x1a037f864]
+                  + ! : | + 2 hb_data_wrapper_t<hb_face_t, 29u>::call_create<AAT::morx_accelerator_t, hb_face_lazy_loader_t<AAT::morx_accelerator_t, 29u>>() const  (in sofel-bench) + 40  [0x104fbb578]
+                  + ! : | +   2 AAT::mortmorx<AAT::morx, AAT::ExtendedTypes, 1836020344u>::accelerator_t::accelerator_t(hb_face_t*)  (in sofel-bench) + 240  [0x104fbb674]
+                  + ! : | +     2 _malloc_zone_calloc  (in libsystem_malloc.dylib) + 44  [0x1a038474c]
+                  + ! : | 4 hb_aat_layout_has_substitution  (in sofel-bench) + 280  [0x104d69d14]
+                  + ! : | + 4 hb_data_wrapper_t<hb_face_t, 30u>::call_create<AAT::mort_accelerator_t, hb_face_lazy_loader_t<AAT::mort_accelerator_t, 30u>>() const  (in sofel-bench) + 0  [0x104fbe390]
+                  + ! : | 1 hb_data_wrapper_t<hb_face_t, 29u>::call_create<AAT::morx_accelerator_t, hb_face_lazy_loader_t<AAT::morx_accelerator_t, 29u>>() const  (in sofel-bench) + 44  [0x104fbb57c]
+                  + ! : 3 hb_ot_shape_planner_t::hb_ot_shape_planner_t(hb_face_t*, hb_segment_properties_t const&)  (in sofel-bench) + 48  [0x104fd61c4]
+                  + ! :   2 hb_ot_map_builder_t::hb_ot_map_builder_t(hb_face_t*, hb_segment_properties_t const&)  (in sofel-bench) + 0  [0x104fd4818]
+                  + ! :   1 hb_ot_map_builder_t::hb_ot_map_builder_t(hb_face_t*, hb_segment_properties_t const&)  (in sofel-bench) + 172  [0x104fd48c4]
+                  + ! :     1 hb_ot_layout_script_select_language2  (in sofel-bench) + 36  [0x104fd3528]
+                  + ! :       1 get_gsubgpos_table(hb_face_t*, unsigned int)  (in sofel-bench) + 44  [0x104da05ac]
+                  + ! 15 hb_ot_shape_plan_t::init0(hb_face_t*, hb_shape_plan_key_t const*)  (in sofel-bench) + 972  [0x104fd754c]
+                  + ! : 7 collect_features_arabic(hb_ot_shape_planner_t*)  (in sofel-bench) + 524  [0x104fda1f4]
+                  + ! : | 7 hb_vector_t<hb_ot_map_builder_t::stage_info_t, false>::alloc(unsigned int, bool)  (in sofel-bench) + 160  [0x104fffffc]
+                  + ! : |   7 _realloc  (in libsystem_malloc.dylib) + 456  [0x1a0385358]
+                  + ! : |     7 _malloc_zone_realloc  (in libsystem_malloc.dylib) + 148  [0x1a0384b2c]
+                  + ! : |       5 xzm_malloc_zone_malloc_type_realloc  (in libsystem_malloc.dylib) + 896  [0x1a0375390]
+                  + ! : |       + 5 _xzm_xzone_malloc_tiny  (in libsystem_malloc.dylib) + 260,348  [0x1a0378b50,0x1a0378ba8]
+                  + ! : |       2 xzm_malloc_zone_malloc_type_realloc  (in libsystem_malloc.dylib) + 996  [0x1a03753f4]
+                  + ! : |         2 _platform_memmove  (in libsystem_platform.dylib) + 204  [0x1a0567e2c]
+                  + ! : 4 collect_features_arabic(hb_ot_shape_planner_t*)  (in sofel-bench) + 644  [0x104fda26c]
+                  + ! : | 4 _platform_memset  (in libsystem_platform.dylib) + 180  [0x1a0567b44]
+                  + ! : 3 collect_features_arabic(hb_ot_shape_planner_t*)  (in sofel-bench) + 832  [0x104fda328]
+                  + ! : | 3 hb_vector_t<hb_ot_map_builder_t::feature_info_t, false>::alloc(unsigned int, bool)  (in sofel-bench) + 180  [0x104fffda8]
+                  + ! : |   3 _realloc  (in libsystem_malloc.dylib) + 456  [0x1a0385358]
+                  + ! : |     3 _malloc_zone_realloc  (in libsystem_malloc.dylib) + 148  [0x1a0384b2c]
+                  + ! : |       3 xzm_malloc_zone_malloc_type_realloc  (in libsystem_malloc.dylib) + 1028  [0x1a0375414]
+                  + ! : |         3 _xzm_free  (in libsystem_malloc.dylib) + 164  [0x1a037c7a4]
+                  + ! : 1 collect_features_arabic(hb_ot_shape_planner_t*)  (in sofel-bench) + 548  [0x104fda20c]
+                  + ! :   1 _platform_memset  (in libsystem_platform.dylib) + 208  [0x1a0567b60]
+                  + ! 10 hb_ot_shape_plan_t::init0(hb_face_t*, hb_shape_plan_key_t const*)  (in sofel-bench) + 884,0,...  [0x104fd74f4,0x104fd7180,...]
+                  + ! 7 hb_ot_shape_plan_t::init0(hb_face_t*, hb_shape_plan_key_t const*)  (in sofel-bench) + 896  [0x104fd7500]
+                  + ! : 7 hb_vector_t<hb_ot_map_builder_t::feature_info_t, false>::alloc(unsigned int, bool)  (in sofel-bench) + 180  [0x104fffda8]
+                  + ! :   5 _realloc  (in libsystem_malloc.dylib) + 252  [0x1a038528c]
+                  + ! :   | 5 xzm_malloc_zone_size  (in libsystem_malloc.dylib) + 136  [0x1a037438c]
+                  + ! :   2 _realloc  (in libsystem_malloc.dylib) + 456  [0x1a0385358]
+                  + ! :     2 _malloc_zone_realloc  (in libsystem_malloc.dylib) + 44,60  [0x1a0384ac4,0x1a0384ad4]
+                  + ! 6 hb_ot_shape_planner_t::compile(hb_ot_shape_plan_t&, hb_ot_shape_plan_key_t const&)  (in sofel-bench) + 8  [0x104fd69c4]
+                  + ! : 6 OUTLINED_FUNCTION_278  (in sofel-bench) + 0  [0x104dcd260]
+                  + ! 5 hb_ot_shape_plan_t::init0(hb_face_t*, hb_shape_plan_key_t const*)  (in sofel-bench) + 720  [0x104fd7450]
+                  + ! : 5 OUTLINED_FUNCTION_35  (in sofel-bench) + 0  [0x104dcbf40]
+                  + ! 5 hb_ot_shape_plan_t::init0(hb_face_t*, hb_shape_plan_key_t const*)  (in sofel-bench) + 1580  [0x104fd77ac]
+                  + ! : 3 data_create_arabic(hb_ot_shape_plan_t const*)  (in sofel-bench) + 316  [0x104fd9f6c]
+                  + ! : 2 data_create_arabic(hb_ot_shape_plan_t const*)  (in sofel-bench) + 16  [0x104fd9e40]
+                  + ! :   2 _xzm_xzone_malloc_tiny  (in libsystem_malloc.dylib) + 188  [0x1a0378b08]
+                  + ! 2 hb_ot_shape_plan_t::init0(hb_face_t*, hb_shape_plan_key_t const*)  (in sofel-bench) + 1336  [0x104fd76b8]
+                  + ! : 2 hb_vector_t<hb_ot_map_builder_t::feature_info_t, false>::alloc(unsigned int, bool)  (in sofel-bench) + 180  [0x104fffda8]
+                  + ! :   2 _realloc  (in libsystem_malloc.dylib) + 456  [0x1a0385358]
+                  + ! :     2 _malloc_zone_realloc  (in libsystem_malloc.dylib) + 148  [0x1a0384b2c]
+                  + ! :       2 xzm_malloc_zone_malloc_type_realloc  (in libsystem_malloc.dylib) + 996  [0x1a03753f4]
+                  + ! :         2 _platform_memmove  (in libsystem_platform.dylib) + 180,204  [0x1a0567e14,0x1a0567e2c]
+                  + ! 1 hb_ot_shape_plan_t::init0(hb_face_t*, hb_shape_plan_key_t const*)  (in sofel-bench) + 116  [0x104fd71f4]
+                  + !   1 hb_vector_t<hb_ot_map_builder_t::feature_info_t, false>::alloc(unsigned int, bool)  (in sofel-bench) + 180  [0x104fffda8]
+                  + !     1 _malloc_zone_malloc  (in libsystem_malloc.dylib) + 12  [0x1a03844fc]
+                  + 1 hb_shape_plan_create2  (in sofel-bench) + 92  [0x105009bc8]
+                  + ! 1 _xzm_xzone_malloc_freelist_outlined  (in libsystem_malloc.dylib) + 324  [0x1a037a0f8]
+                  + !   1 _xzm_xzone_find_and_malloc_from_freelist_chunk  (in libsystem_malloc.dylib) + 620  [0x1a037aafc]
+                  + !     1 _xzm_xzone_malloc_from_empty_freelist_chunk  (in libsystem_malloc.dylib) + 284  [0x1a037b3d4]
+                  + 1 hb_shape_plan_create2  (in sofel-bench) + 124  [0x105009be8]
+                  18 _RNvNtCsckgfbC7fObQ_11sofel_bench5shape19prepared_plan_entry  (in sofel-bench) + 13068  [0x104a8b74c]  shape.rs:216
+                  + 18 hb_font_destroy  (in sofel-bench) + 132  [0x104f9f1ec]
+                  +   18 hb_face_destroy  (in sofel-bench) + 136  [0x104f9e4ec]
+                  +     12 hb_ot_face_t::fini()  (in sofel-bench) + 1176  [0x104d9f968]
+                  +     ! 12 hb_lazy_loader_t<OT::GSUB_accelerator_t, hb_face_lazy_loader_t<OT::GSUB_accelerator_t, 26u>, hb_face_t, 26u, OT::GSUB_accelerator_t>::destroy(OT::GSUB_accelerator_t*)  (in sofel-bench) + 48  [0x104dbc918]
+                  +     !   11 _free  (in libsystem_malloc.dylib) + 0  [0x1a0385110]
+                  +     !   1 DYLD-STUB$$free  (in sofel-bench) + 4  [0x1050ab9bc]
+                  +     3 hb_ot_face_t::fini()  (in sofel-bench) + 1200  [0x104d9f980]
+                  +     ! 3 hb_lazy_loader_t<OT::GPOS_accelerator_t, hb_face_lazy_loader_t<OT::GPOS_accelerator_t, 27u>, hb_face_t, 27u, OT::GPOS_accelerator_t>::destroy(OT::GPOS_accelerator_t*)  (in sofel-bench) + 40  [0x104dbd7c0]
+                  +     2 hb_ot_face_t::fini()  (in sofel-bench) + 1668  [0x104d9fb54]
+                  +     ! 2 _xzm_free_main  (in libsystem_malloc.dylib) + 200  [0x1a0380f84]
+                  +     1 hb_ot_face_t::fini()  (in sofel-bench) + 1664  [0x104d9fb50]
+                  +       1 AAT::KerxTable<AAT::kerx>::accelerator_t::~accelerator_t()  (in sofel-bench) + 300  [0x104fc7b84]
+                  11 _RNvNtCsckgfbC7fObQ_11sofel_bench5shape19prepared_plan_entry  (in sofel-bench) + 13076  [0x104a8b754]  shape.rs:216
+                  + 9 hb_buffer_destroy  (in sofel-bench) + 20  [0x104f9c040]
+                  + 1 _xzm_free_main  (in libsystem_malloc.dylib) + 736  [0x1a038119c]
+                  + ! 1 mach_absolute_time  (in libsystem_kernel.dylib) + 108  [0x1a05190f8]
+                  + 1 hb_buffer_destroy  (in sofel-bench) + 60  [0x104f9c068]
+                  +   1 hb_unicode_funcs_destroy  (in sofel-bench) + 28  [0x10501db40]
+                  10 _RNvNtCsckgfbC7fObQ_11sofel_bench5shape19prepared_plan_entry  (in sofel-bench) + 12872  [0x104a8b688]  shape.rs:209
+                  + 5 bhb_open  (in sofel-bench) + 68  [0x104d65bb4]
+                  + ! 5 hb_font_create  (in sofel-bench) + 128  [0x104f9ee34]
+                  + !   5 hb_face_t::load_upem() const  (in sofel-bench) + 144  [0x104dd6034]
+                  + !     5 hb_data_wrapper_t<hb_face_t, 1u>::call_create<hb_blob_t, hb_table_lazy_loader_t<OT::head, 1u>>() const  (in sofel-bench) + 48  [0x104dae370]
+                  + !       5 hb_face_t::load_num_glyphs() const  (in sofel-bench) + 96  [0x104dd5f70]
+                  + !         4 hb_data_wrapper_t<hb_face_t, 2u>::call_create<OT::maxp_accelerator_t, hb_face_lazy_loader_t<OT::maxp_accelerator_t, 2u>>() const  (in sofel-bench) + 0  [0x104faef04]
+                  + !         1 hb_data_wrapper_t<hb_face_t, 2u>::call_create<OT::maxp_accelerator_t, hb_face_lazy_loader_t<OT::maxp_accelerator_t, 2u>>() const  (in sofel-bench) + 60  [0x104faef40]
+                  + !           1 OT::maxp_accelerator_t::init_table<OT::MAXP>(hb_face_t*)  (in sofel-bench) + 88  [0x104faefbc]
+                  + !             1 _hb_face_for_data_reference_table(hb_face_t*, unsigned int, void*)  (in sofel-bench) + 68  [0x104f9e294]
+                  + !               1 _hb_face_for_data_reference_table(hb_face_t*, unsigned int, void*)  (in sofel-bench) + 204  [0x104f9e31c]
+                  + 3 bhb_open  (in sofel-bench) + 48  [0x104d65ba0]
+                  + ! 3 hb_face_create  (in sofel-bench) + 212  [0x104f9e07c]
+                  + !   3 _xzm_xzone_malloc_freelist_outlined  (in libsystem_malloc.dylib) + 324  [0x1a037a0f8]
+                  + !     3 _xzm_xzone_find_and_malloc_from_freelist_chunk  (in libsystem_malloc.dylib) + 160  [0x1a037a930]
+                  + !       3 _xzm_chunk_list_pop  (in libsystem_malloc.dylib) + 64  [0x1a037b214]
+                  + 2 bhb_open  (in sofel-bench) + 32  [0x104d65b90]
+                  +   2 hb_blob_create_or_fail  (in sofel-bench) + 64  [0x104f9a274]
+                  7 _RNvNtCsckgfbC7fObQ_11sofel_bench5shape19prepared_plan_entry  (in sofel-bench) + 12944  [0x104a8b6d0]  shape.rs:212
+                  + 7 bhb_prepared_properties  (in sofel-bench) + 80  [0x104d66650]
+                  +   7 hb_buffer_t::guess_segment_properties()  (in sofel-bench) + 96  [0x104d6b4b8]
+                  +     7 hb_ucd_script(hb_unicode_funcs_t*, unsigned int, void*)  (in sofel-bench) + 112  [0x104e77980]
+                  3 _RNvNtCsckgfbC7fObQ_11sofel_bench5shape19prepared_plan_entry  (in sofel-bench) + 13040  [0x104a8b730]  shape.rs:215
+                  2 _RNvNtCsckgfbC7fObQ_11sofel_bench5shape19prepared_plan_entry  (in sofel-bench) + 13052  [0x104a8b73c]  shape.rs:215
+                  + 1 hb_shape_plan_destroy  (in sofel-bench) + 20  [0x105009c98]
+                  + ! 1 OUTLINED_FUNCTION_49  (in sofel-bench) + 0  [0x104ddfd40]
+                  + 1 hb_shape_plan_destroy  (in sofel-bench) + 64  [0x105009cc4]
+                  +   1 hb_shape_plan_t::~hb_shape_plan_t()  (in sofel-bench) + 0  [0x104dd5834]
+                  1 _RNvNtCsckgfbC7fObQ_11sofel_bench5shape19prepared_plan_entry  (in sofel-bench) + 12888  [0x104a8b698]  shape.rs:210
+                  + 1 bhb_set_ppem  (in sofel-bench) + 40  [0x104d65bfc]
+                  +   1 hb_face_get_upem  (in sofel-bench) + 0  [0x104d6ca38]
+                  1 _RNvNtCsckgfbC7fObQ_11sofel_bench5shape19prepared_plan_entry  (in sofel-bench) + 12892  [0x104a8b69c]  shape.rs:211
+                    1 hb_buffer_create  (in sofel-bench) + 52  [0x104f9bfdc]
+                      1 hb_unicode_funcs_get_default  (in sofel-bench) + 0  [0x104df3408]
+
+Total number in stack (recursive counted multiple, when >=5):
+        9       _realloc  (in libsystem_malloc.dylib) + 456  [0x1a0385358]
+        9       _xzm_xzone_malloc_tiny  (in libsystem_malloc.dylib) + 0  [0x1a0378a4c]
+        9       decltype(fp.sanitize(this)) hb_sanitize_context_t::_dispatch<OT::Layout::Common::Coverage>(OT::Layout::Common::Coverage const&, hb_priority<1u>)  (in sofel-bench) + 0  [0x104fac418]
+        8       _malloc_zone_realloc  (in libsystem_malloc.dylib) + 148  [0x1a0384b2c]
+        7       OT::ChainContextFormat3<OT::Layout::SmallTypes>::sanitize(hb_sanitize_context_t*) const  (in sofel-bench) + 0  [0x104fb99b4]
+        5       OT::ChainRuleSetOf<OT::Layout::SmallTypes, OT::ChainRule<OT::Layout::SmallTypes>>::sanitize(hb_sanitize_context_t*) const  (in sofel-bench) + 0  [0x104fb95d8]
+        5       _platform_memset  (in libsystem_platform.dylib) + 0  [0x1a0567a90]
+
+Sort by top of stack, same collapsed (when >= 5):
+        OT::ChainRule<OT::Layout::SmallTypes>::sanitize(hb_sanitize_context_t*) const  (in sofel-bench)        1129
+        decltype(fp.sanitize(this)) hb_sanitize_context_t::_dispatch<OT::Layout::Common::Coverage>(OT::Layout::Common::Coverage const&, hb_priority<1u>)  (in sofel-bench)        418
+        OT::ChainRuleSetOf<OT::Layout::SmallTypes, OT::ChainRule<OT::Layout::SmallTypes>>::sanitize(hb_sanitize_context_t*) const  (in sofel-bench)        371
+        OT::Layout::GSUB_impl::ReverseChainSingleSubstFormat1_2<OT::Layout::SmallTypes>::sanitize(hb_sanitize_context_t*) const  (in sofel-bench)        305
+        OT::Layout::GSUB_impl::SubstLookupSubTable::dispatch<hb_sanitize_context_t>(hb_sanitize_context_t*, unsigned int) const  (in sofel-bench)        136
+        OT::Lookup::sanitize<OT::Layout::GSUB_impl::SubstLookupSubTable>(hb_sanitize_context_t*) const  (in sofel-bench)        82
+        hb_ot_map_builder_t::compile(hb_ot_map_t&, hb_ot_shape_plan_key_t const&)  (in sofel-bench)        65
+        OT::ChainContextFormat3<OT::Layout::SmallTypes>::sanitize(hb_sanitize_context_t*) const  (in sofel-bench)        62
+        OT::Layout::GPOS_impl::PairSet<OT::Layout::SmallTypes>::sanitize(hb_sanitize_context_t*, OT::Layout::GPOS_impl::PairSet<OT::Layout::SmallTypes>::sanitize_closure_t const*) const  (in sofel-bench)        61
+        OT::ExtensionFormat1<OT::Layout::GSUB_impl::ExtensionSubst>::dispatch<hb_sanitize_context_t>(hb_sanitize_context_t*) const  (in sofel-bench)        36
+        _xzm_xzone_malloc_tiny  (in libsystem_malloc.dylib)        36
+        OT::Layout::GPOS_impl::PairPosFormat1_3<OT::Layout::SmallTypes>::sanitize(hb_sanitize_context_t*) const  (in sofel-bench)        30
+        hb_bit_set_t::next_bits(unsigned int*, unsigned long long*) const  (in sofel-bench)        30
+        OT::Extension<OT::Layout::GSUB_impl::ExtensionSubst>::dispatch<hb_sanitize_context_t>(hb_sanitize_context_t*) const  (in sofel-bench)        28
+        _malloc_zone_realloc  (in libsystem_malloc.dylib)        27
+        OT::Lookup::sanitize<OT::Layout::GPOS_impl::PosLookupSubTable>(hb_sanitize_context_t*) const  (in sofel-bench)        22
+        _xzm_malloc  (in libsystem_malloc.dylib)        20
+        OT::ClassDef::sanitize(hb_sanitize_context_t*) const  (in sofel-bench)        17
+        OT::GDEF::accelerator_t::accelerator_t(hb_face_t*)  (in sofel-bench)        16
+        _xzm_free_main  (in libsystem_malloc.dylib)        15
+        xzm_malloc_zone_size  (in libsystem_malloc.dylib)        15
+        _free  (in libsystem_malloc.dylib)        14
+        hb_ot_map_builder_t::add_lookups(hb_ot_map_t&, unsigned int, unsigned int, hb_ot_shape_plan_key_t const&, unsigned int, bool, bool, bool, bool, unsigned int)  (in sofel-bench)        11
+        _platform_memset  (in libsystem_platform.dylib)        10
+        hb_ot_shape_plan_t::init0(hb_face_t*, hb_shape_plan_key_t const*)  (in sofel-bench)        10
+        OT::ChainContextFormat1_4<OT::Layout::SmallTypes>::sanitize(hb_sanitize_context_t*) const  (in sofel-bench)        9
+        hb_bit_set_invertible_t::add_sorted_array<OT::HBGlyphID16>(OT::HBGlyphID16 const*, unsigned int, unsigned int)  (in sofel-bench)        9
+        hb_buffer_destroy  (in sofel-bench)        9
+        OT::Layout::GPOS_impl::SinglePos::dispatch<hb_sanitize_context_t>(hb_sanitize_context_t*) const  (in sofel-bench)        8
+        hb_qsort_loop<hb_ot_map_builder_t::feature_info_t, hb_sorted_array_t<hb_ot_map_builder_t::feature_info_t> hb_array_t<hb_ot_map_builder_t::feature_info_t>::_qsort<hb_ot_map_builder_t::feature_info_t, (void*)0>(hb_priority<1u>)::'lambda'(hb_ot_map_builder_t::feature_info_t const&, hb_ot_map_builder_t::feature_info_t const&)>(hb_ot_map_builder_t::feature_info_t*, unsigned long, hb_sorted_array_t<hb_ot_map_builder_t::feature_info_t> hb_array_t<hb_ot_map_builder_t::feature_info_t>::_qsort<hb_ot_map_builder_t::feature_info_t, (void*)0>(hb_priority<1u>)::'lambda'(hb_ot_map_builder_t::feature_info_t const&, hb_ot_map_builder_t::feature_info_t const&), unsigned int)  (in sofel-bench)        8
+        mach_absolute_time  (in libsystem_kernel.dylib)        8
+        OT::ChainContext::dispatch<hb_sanitize_context_t>(hb_sanitize_context_t*) const  (in sofel-bench)        7
+        OT::Layout::Common::Coverage::get_population() const  (in sofel-bench)        7
+        _platform_memmove  (in libsystem_platform.dylib)        7
+        hb_bit_set_invertible_t::iter_t::iter_t(hb_bit_set_invertible_t const&, bool)  (in sofel-bench)        7
+        hb_ucd_script(hb_unicode_funcs_t*, unsigned int, void*)  (in sofel-bench)        7
+        OT::Layout::GPOS_impl::PosLookupSubTable::dispatch<hb_sanitize_context_t>(hb_sanitize_context_t*, unsigned int) const  (in sofel-bench)        6
+        OT::Layout::GPOS_impl::SinglePosFormat1_3<OT::Layout::SmallTypes>::sanitize(hb_sanitize_context_t*) const  (in sofel-bench)        6
+        OUTLINED_FUNCTION_223  (in sofel-bench)        6
+        OUTLINED_FUNCTION_278  (in sofel-bench)        6
+        _realloc  (in libsystem_malloc.dylib)        6
+        _xzm_chunk_list_pop  (in libsystem_malloc.dylib)        6
+        <deduplicated_symbol>  (in libsystem_malloc.dylib)        5
+        OT::Layout::GPOS_impl::SinglePosFormat2_4<OT::Layout::SmallTypes>::sanitize(hb_sanitize_context_t*) const  (in sofel-bench)        5
+        OUTLINED_FUNCTION_35  (in sofel-bench)        5
+        hb_bit_set_t::page_for(unsigned int, bool)  (in sofel-bench)        5
+        hb_hashmap_t<unsigned int, unsigned int, true>::set_with_hash<unsigned int const&, unsigned int&>(unsigned int const&, unsigned int, unsigned int&, bool)  (in sofel-bench)        5
+        hb_vector_t<hb_bit_page_t, false>::alloc(unsigned int, bool)  (in sofel-bench)        5
+
+Binary Images:
+       0x104a60000 -        0x1051bca23 +sofel-bench (0) <6CDB9295-2450-3879-8327-D85848D1BA88> /Users/*/sofel-bench
+       0x1a00d4000 -        0x1a01235f7  libobjc.A.dylib (973.1) <C0680DF6-9900-3C29-A071-95A031686EF8> /usr/lib/libobjc.A.dylib
+       0x1a0124000 -        0x1a012e23f  libsharedcache.dylib (0) <117C1ED6-AE11-3D9E-B05B-844F35395552> /usr/lib/libsharedcache.dylib
+       0x1a012f000 -        0x1a0155d3b  libdyld.dylib (27062) <62863BCA-DD60-3D32-A9DB-89099BA6F3D7> /usr/lib/system/libdyld.dylib
+       0x1a0156000 -        0x1a02156e3  dyld (1.0.0 - 27062) <D341DDCB-7969-3A9C-8E03-0CF4751398A9> /usr/lib/dyld
+       0x1a0216000 -        0x1a021901f  libsystem_blocks.dylib (98.1) <6F304731-D95D-3501-B4AD-F2934F7F2446> /usr/lib/system/libsystem_blocks.dylib
+       0x1a021a000 -        0x1a026f0df  libxpc.dylib (3298.1.1) <0791121F-B5FC-3F84-BF04-115E86D2D882> /usr/lib/system/libxpc.dylib
+       0x1a0270000 -        0x1a028fc13  libsystem_trace.dylib (1966.1.1) <B48A8E3E-A12A-3342-8321-428B555E965E> /usr/lib/system/libsystem_trace.dylib
+       0x1a0290000 -        0x1a0344f27  libcorecrypto.dylib (2109.0.22) <807AA6C9-5D8A-3CA5-B4CE-FACE5296EF6A> /usr/lib/system/libcorecrypto.dylib
+       0x1a0345000 -        0x1a039ac5f  libsystem_malloc.dylib (886.0.8) <2339CB57-FE5A-3154-A206-A76059C749EB> /usr/lib/system/libsystem_malloc.dylib
+       0x1a039b000 -        0x1a03e119f  libdispatch.dylib (1605.0.2) <022BF08F-0B3A-3225-9E65-16D1553CE90D> /usr/lib/system/libdispatch.dylib
+       0x1a03e2000 -        0x1a03e4d2b  libsystem_featureflags.dylib (108) <20C1CAB2-1F13-3426-8146-9CAE9FF2A33D> /usr/lib/system/libsystem_featureflags.dylib
+       0x1a03e5000 -        0x1a0467ca3  libsystem_c.dylib (1786.0.3) <FBA7B23E-AA60-3A90-9AA4-A7A2E0AD63EE> /usr/lib/system/libsystem_c.dylib
+       0x1a0468000 -        0x1a04fd033  libc++.1.dylib (2200.27) <1E9BA4AA-B5DA-3CF3-80AC-4B880049573F> /usr/lib/libc++.1.dylib
+       0x1a04fe000 -        0x1a0517eff  libc++abi.dylib (2200.27) <A21743EE-6E1C-3E74-97EA-7AF793DE4BDF> /usr/lib/libc++abi.dylib
+       0x1a0518000 -        0x1a05569ab  libsystem_kernel.dylib (13432.1.9) <F63BF418-8F75-34A4-AAF1-8CAF2B9B6A05> /usr/lib/system/libsystem_kernel.dylib
+       0x1a0557000 -        0x1a056391b  libsystem_pthread.dylib (553.0.1) <5A1828C3-CBC2-3B85-BD07-C8ED10021A41> /usr/lib/system/libsystem_pthread.dylib
+       0x1a0564000 -        0x1a056d4f3  libsystem_platform.dylib (402.0.1.0.1) <080E4444-A0FB-3913-9756-4E470015F32F> /usr/lib/system/libsystem_platform.dylib
+       0x1a056e000 -        0x1a059c903  libsystem_info.dylib (603) <BC387AEB-1CEF-3513-92D7-D7F913596711> /usr/lib/system/libsystem_info.dylib
+       0x1a46c6000 -        0x1a46cfb13  libsystem_darwin.dylib (1786.0.3) <4E66C888-993C-3E6A-A8DA-A949C01C5B67> /usr/lib/system/libsystem_darwin.dylib
+       0x1a4b20000 -        0x1a4b31b8b  libsystem_notify.dylib (368) <58FD36D8-37A7-311C-80F2-8E64DD8710CF> /usr/lib/system/libsystem_notify.dylib
+       0x1a6c7d000 -        0x1a6c97d93  libsystem_networkextension.dylib (2340.1.2) <22E1D190-486F-324F-ABA4-F36AB841BFE9> /usr/lib/system/libsystem_networkextension.dylib
+       0x1a6d25000 -        0x1a6d3c247  libsystem_asl.dylib (409) <B4D449B7-A821-3A9A-8019-E917B291F10A> /usr/lib/system/libsystem_asl.dylib
+       0x1a7cd0000 -        0x1a7cd0f2f  libobjcMsgSend.dylib (973.1) <41179EDE-DC97-3BBE-8848-6400D12C1436> /usr/lib/objc/libobjcMsgSend.dylib
+       0x1a8e1c000 -        0x1a8e23edf  libsystem_symptoms.dylib (2394.0.4) <60EE7884-9F4E-3184-A6AC-FA40A7A0297D> /usr/lib/system/libsystem_symptoms.dylib
+       0x1ad1b4000 -        0x1ad1eeaeb  libsystem_containermanager.dylib (833.0.8.0.1) <08A57205-555D-3792-8931-9D5B585AF326> /usr/lib/system/libsystem_containermanager.dylib
+       0x1ae807000 -        0x1ae80b317  libsystem_configuration.dylib (1446) <F3EB66A7-7A24-3AE5-B6E8-9A37BB00F119> /usr/lib/system/libsystem_configuration.dylib
+       0x1ae80c000 -        0x1ae812e03  libsystem_sandbox.dylib (3051.0.52) <1E892B56-092E-3832-BDE3-DCE356D7A4FA> /usr/lib/system/libsystem_sandbox.dylib
+       0x1afcd0000 -        0x1afcd0f2f  libobjcMsgSend1.dylib (973.1) <B40D9B2A-E1EE-37ED-8004-711A1F263DE1> /usr/lib/objc/libobjcMsgSend1.dylib
+       0x1b03f0000 -        0x1b03f2f93  libquarantine.dylib (217.0.4) <7FD4AE22-86EF-382B-83F5-ADF9336C1160> /usr/lib/system/libquarantine.dylib
+       0x1b0b02000 -        0x1b0b081e7  libsystem_coreservices.dylib (203) <57248E07-11A5-3857-918E-4A3A63B69FE8> /usr/lib/system/libsystem_coreservices.dylib
+       0x1b10ca000 -        0x1b1107b27  libsystem_m.dylib (3326.0.1) <A3FB340F-3ED5-30F4-8B64-9D5860F64D35> /usr/lib/system/libsystem_m.dylib
+       0x1b1109000 -        0x1b110c4f7  libmacho.dylib (27062) <50DEADEC-3E99-3519-AFC3-4A3FEB3F14C3> /usr/lib/system/libmacho.dylib
+       0x1b1126000 -        0x1b1132707  libcommonCrypto.dylib (600041) <41C99F45-C5E6-39DB-B1F2-A1BEA9D242A4> /usr/lib/system/libcommonCrypto.dylib
+       0x1b1133000 -        0x1b113cc87  libunwind.dylib (2200.5) <3070AB81-B082-39E8-8A00-EF88DDE9AC47> /usr/lib/system/libunwind.dylib
+       0x1b1144000 -        0x1b114e7eb  libcopyfile.dylib (260.0.3) <72D95AF9-BF5E-3A84-81A6-BCC5BDB99857> /usr/lib/system/libcopyfile.dylib
+       0x1b114f000 -        0x1b11528bf  libcompiler_rt.dylib (103.4) <DFB5CE7F-A36E-36AA-BECE-1392D3D43607> /usr/lib/system/libcompiler_rt.dylib
+       0x1b1153000 -        0x1b1158077  libsystem_collections.dylib (1786.0.3) <1E8022D4-5A37-3A7A-8936-603E6FA88358> /usr/lib/system/libsystem_collections.dylib
+       0x1b1159000 -        0x1b115bf1f  libsystem_secinit.dylib (182) <DE037464-4C5D-3E96-A33F-2A4557CC6A20> /usr/lib/system/libsystem_secinit.dylib
+       0x1b115c000 -        0x1b115e97f  libremovefile.dylib (96) <E6E6DFCF-6B2C-3F30-A59D-816CAB1190CE> /usr/lib/system/libremovefile.dylib
+       0x1b115f000 -        0x1b115fe27  libkeymgr.dylib (31) <5EC997EF-3ADA-360B-9FCD-5F940C83FA4E> /usr/lib/system/libkeymgr.dylib
+       0x1b1160000 -        0x1b1168af7  libsystem_dnssd.dylib (3111.0.5.0.1) <DE22096F-1E5B-3D6E-8164-771582DD6391> /usr/lib/system/libsystem_dnssd.dylib
+       0x1b1169000 -        0x1b116df1b  libcache.dylib (95) <80BAE197-E285-3F6E-A1EE-B77FE37D7E5D> /usr/lib/system/libcache.dylib
+       0x1b116e000 -        0x1b116f8f3  libSystem.B.dylib (1359) <4FDC9AA6-B344-37FE-B8C6-A4C94A038F57> /usr/lib/libSystem.B.dylib
+       0x1b7cd0000 -        0x1b7cd0f2f  libobjcMsgSend2.dylib (973.1) <BD27A84B-C9AE-3282-BBEA-3B6119837B5A> /usr/lib/objc/libobjcMsgSend2.dylib
+       0x1bfcd0000 -        0x1bfcd0f2f  libobjcMsgSend3.dylib (973.1) <C0860D68-DDFC-3BD7-8B06-DB0645CBBED4> /usr/lib/objc/libobjcMsgSend3.dylib
+       0x1c7cd0000 -        0x1c7cd0f2f  libobjcMsgSend4.dylib (973.1) <A6153BF5-622B-3B01-81B6-F64A365EF613> /usr/lib/objc/libobjcMsgSend4.dylib
+       0x1cfcd0000 -        0x1cfcd0f2f  libobjcMsgSend5.dylib (973.1) <3913A71C-B29A-3AEA-820B-BEC40AC1861A> /usr/lib/objc/libobjcMsgSend5.dylib
+       0x1d7cd0000 -        0x1d7cd0f2f  libobjcMsgSend6.dylib (973.1) <9BC523A3-E167-3F6C-8CAE-0F3EBA671791> /usr/lib/objc/libobjcMsgSend6.dylib
+       0x1dfcd0000 -        0x1dfcd0f2f  libobjcMsgSend7.dylib (973.1) <248B7BCE-5B4C-34C7-A340-43D5228628C5> /usr/lib/objc/libobjcMsgSend7.dylib
+       0x1e7cd0000 -        0x1e7cd0f2f  libobjcMsgSend8.dylib (973.1) <3E041BAD-A8E8-3069-B741-78CD1A45B176> /usr/lib/objc/libobjcMsgSend8.dylib
+       0x1efcd0000 -        0x1efcd0f2f  libobjcMsgSend9.dylib (973.1) <34A67969-21A0-39D6-BB81-8FDA5A2409DB> /usr/lib/objc/libobjcMsgSend9.dylib
+       0x1f7cd0000 -        0x1f7cd0f2f  libobjcMsgSend10.dylib (973.1) <678186C0-8EAD-3B35-8CBB-00285B41E4A0> /usr/lib/objc/libobjcMsgSend10.dylib
+       0x1ffcd0000 -        0x1ffcd0f2f  libobjcMsgSend11.dylib (973.1) <E05CB08C-E956-36FA-8967-AE8E346A8D2C> /usr/lib/objc/libobjcMsgSend11.dylib
+       0x227cd0000 -        0x227cd0f2f  libobjcMsgSend12.dylib (973.1) <10AB03AA-FF1F-3FDC-9DFB-BFC40042C501> /usr/lib/objc/libobjcMsgSend12.dylib
+       0x22fcd0000 -        0x22fcd0f2f  libobjcMsgSend13.dylib (973.1) <ABF53427-FA6F-3D0D-8F9D-7AD795CA5C92> /usr/lib/objc/libobjcMsgSend13.dylib
+       0x237cd0000 -        0x237cd0f2f  libobjcMsgSend14.dylib (973.1) <9A844C46-A6DA-34D4-8EBF-2AD775C30684> /usr/lib/objc/libobjcMsgSend14.dylib
+       0x23fcd0000 -        0x23fcd0f2f  libobjcMsgSend15.dylib (973.1) <7C995666-2B2D-3284-AA0A-EBF7C922838E> /usr/lib/objc/libobjcMsgSend15.dylib
+       0x247cd0000 -        0x247cd0f2f  libobjcMsgSend16.dylib (973.1) <B6C0E14B-53AE-3E22-9ED5-1729C49F46F2> /usr/lib/objc/libobjcMsgSend16.dylib
+       0x24fcd0000 -        0x24fcd0f2f  libobjcMsgSend17.dylib (973.1) <07B4CF85-251B-301B-832B-20B315A59E19> /usr/lib/objc/libobjcMsgSend17.dylib
+       0x257cd0000 -        0x257cd0f2f  libobjcMsgSend18.dylib (973.1) <43E575B7-04DB-3999-A633-1A3B638BA6E3> /usr/lib/objc/libobjcMsgSend18.dylib
+       0x25fcd0000 -        0x25fcd0f2f  libobjcMsgSend19.dylib (973.1) <736F4D85-76F7-3B28-8D87-C07E8F7A0EF4> /usr/lib/objc/libobjcMsgSend19.dylib
+       0x267cd0000 -        0x267cd0f2f  libobjcMsgSend20.dylib (973.1) <74E67C8B-6BCA-3184-A18E-A97F370052C6> /usr/lib/objc/libobjcMsgSend20.dylib
+       0x26fcd0000 -        0x26fcd0f2f  libobjcMsgSend21.dylib (973.1) <CC0D732F-98E7-3888-9E15-70984DA2FB04> /usr/lib/objc/libobjcMsgSend21.dylib
+       0x277cd0000 -        0x277cd0f2f  libobjcMsgSend22.dylib (973.1) <85A60286-5DE3-32BA-B18C-2A498B065C88> /usr/lib/objc/libobjcMsgSend22.dylib
+       0x27fcd0000 -        0x27fcd0f2f  libobjcMsgSend23.dylib (973.1) <5452A0D2-6B19-39BE-ADDD-80B7BCDE3A98> /usr/lib/objc/libobjcMsgSend23.dylib
+       0x287cd0000 -        0x287cd0f2f  libobjcMsgSend24.dylib (973.1) <94BBF2D6-722B-350D-8557-4D25A8E8D53A> /usr/lib/objc/libobjcMsgSend24.dylib
+       0x28fcd0000 -        0x28fcd0f2f  libobjcMsgSend25.dylib (973.1) <35481387-5A8E-3AE4-86A6-94CEB3CC8726> /usr/lib/objc/libobjcMsgSend25.dylib
+       0x2a7cd0000 -        0x2a7cd0f2f  libobjcMsgSend26.dylib (973.1) <9E0C8664-E7F4-39D1-AAFC-BD92B255E4E8> /usr/lib/objc/libobjcMsgSend26.dylib
+       0x2afcd0000 -        0x2afcd0f2f  libobjcMsgSend27.dylib (973.1) <FD424935-55A9-3650-955A-EED3441A1D19> /usr/lib/objc/libobjcMsgSend27.dylib
+       0x2b7cd0000 -        0x2b7cd0f2f  libobjcMsgSend28.dylib (973.1) <09BA7B97-7DF7-3C7F-932A-B6847662FC49> /usr/lib/objc/libobjcMsgSend28.dylib
+       0x2bfcd0000 -        0x2bfcd0f2f  libobjcMsgSend29.dylib (973.1) <36D5BA3F-2139-30B0-8558-556764BE9813> /usr/lib/objc/libobjcMsgSend29.dylib
+       0x2c7cd0000 -        0x2c7cd0f2f  libobjcMsgSend30.dylib (973.1) <9F05564A-9D12-372C-98FC-E9F0E6BE4F04> /usr/lib/objc/libobjcMsgSend30.dylib
+       0x2cc9ea000 -        0x2cc9f0fe5  libRosetta.dylib (385) <E359944B-D230-33F9-A04E-0C3B17C3326E> /usr/lib/libRosetta.dylib
+       0x2cd3d9000 -        0x2cd3dc75b  libsystem_darwindirectory.dylib (129.0.1) <61264923-2AA5-3658-B8C4-550C71E9D4B3> /usr/lib/system/libsystem_darwindirectory.dylib
+       0x2cd3dd000 -        0x2cd3e7d9b  libsystem_eligibility.dylib (446.1.3) <EDDE8E9C-A2CF-3931-BBB3-321CB852EB30> /usr/lib/system/libsystem_eligibility.dylib
+       0x2cd3e8000 -        0x2cd3f142b  libsystem_sanitizers.dylib (32) <7138ED99-7AA0-34EA-B35B-20EF6ADB1EED> /usr/lib/system/libsystem_sanitizers.dylib
+       0x2cd3f2000 -        0x2cd3f2a13  libsystem_trial.dylib (511) <6AE48824-EC44-3A8C-B501-BE57DBE892E7> /usr/lib/system/libsystem_trial.dylib
+       0x2cfcd0000 -        0x2cfcd0f2f  libobjcMsgSend31.dylib (973.1) <0985E20F-78C3-3466-A2B2-DBB95F7104A3> /usr/lib/objc/libobjcMsgSend31.dylib
+       0x2d7cd0000 -        0x2d7cd0f2f  libobjcMsgSend32.dylib (973.1) <0D309D58-D576-3E5D-AD4B-6D55AB491702> /usr/lib/objc/libobjcMsgSend32.dylib
+       0x2dfcd0000 -        0x2dfcd0f2f  libobjcMsgSend33.dylib (973.1) <346E0484-48FA-369B-8A64-93B5F5341CFE> /usr/lib/objc/libobjcMsgSend33.dylib
+       0x2e7cd0000 -        0x2e7cd0f2f  libobjcMsgSend34.dylib (973.1) <6A31F809-BCBE-3E01-A367-E91FDACCE324> /usr/lib/objc/libobjcMsgSend34.dylib

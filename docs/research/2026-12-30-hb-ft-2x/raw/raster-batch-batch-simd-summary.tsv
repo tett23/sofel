@@ -1,0 +1,38 @@
+font	item	cycles_after_before	cycles_min	cycles_max	instructions_after_before	ft_before	ft_after	hb_before	hb_after
+AdobeVFPrototype	raster 12px	1.025165	1.015405	1.029680	1.025958	1.112984	1.119101		
+AdobeVFPrototype	raster 48px	1.062867	1.032867	1.106488	1.057516	0.865138	0.902999		
+AdobeVFPrototype	raster 96px	0.998452	0.991576	1.053659	1.074611	0.720971	0.747922		
+Comfortaa-Regular-new	raster 12px	1.098673	1.064262	1.135363	1.169302	0.671041	0.724971		
+Comfortaa-Regular-new	raster 48px	1.188748	1.148052	1.299949	1.290117	0.504306	0.580780		
+Comfortaa-Regular-new	raster 96px	1.174475	1.162254	1.260913	1.269791	0.470825	0.552571		
+NotoColorEmoji.subset	render_color raster 96px	0.995249	0.871898	1.069420	0.999994				
+NotoNastaliqUrdu-Regular	raster 12px	1.072969	1.061958	1.077931	1.181435	0.682463	0.722853		
+NotoNastaliqUrdu-Regular	raster 48px	1.142909	1.055028	1.201035	1.271438	0.529235	0.588929		
+NotoNastaliqUrdu-Regular	raster 96px	1.084670	0.873017	1.110464	1.224664	0.554827	0.581604		
+NotoSerifMyanmar-Regular	raster 12px	1.095198	1.067939	1.106926	1.112646	0.667641	0.734541		
+NotoSerifMyanmar-Regular	raster 48px	1.101862	1.024375	1.126980	1.182917	0.518098	0.565846		
+NotoSerifMyanmar-Regular	raster 96px	1.101688	1.084803	1.155938	1.175750	0.462151	0.497199		
+Roboto-Regular	raster 12px	1.038614	1.034957	1.129606	1.163980	0.581531	0.651196		
+Roboto-Regular	raster 48px	1.112517	1.002027	1.242223	1.245277	0.453779	0.476606		
+Roboto-Regular	raster 96px	1.175890	0.973780	1.190382	1.220757	0.408683	0.462145		
+RobotoFlex-Variable	raster 12px	1.128261	1.028898	1.160066	1.261964	0.400322	0.464596		
+RobotoFlex-Variable	raster 48px	1.150812	1.064756	1.152960	1.171405	0.289959	0.307592		
+RobotoFlex-Variable	raster 96px	0.987028	0.910710	1.102352	1.101366	0.282183	0.280491		
+SourceHanSans-Regular_subset	raster 12px	1.048280	1.040057	1.117778	1.063326	0.492152	0.533958		
+SourceHanSans-Regular_subset	raster 48px	1.051307	1.022233	1.059452	1.113829	0.386190	0.427119		
+SourceHanSans-Regular_subset	raster 96px	1.046285	0.998046	1.145346	1.120298	0.388749	0.405774		
+SourceSansPro-Regular	raster 12px	1.089766	1.077026	1.093971	1.083566	0.583419	0.585381		
+SourceSansPro-Regular	raster 48px	1.144001	1.090298	1.219349	1.148840	0.479493	0.559033		
+SourceSansPro-Regular	raster 96px	1.114996	1.067081	1.125865	1.153078	0.445814	0.551765		
+SourceSerifVariable-Roman	raster 12px	1.091501	1.045623	1.133874	1.166048	0.627077	0.696882		
+SourceSerifVariable-Roman	raster 48px	1.133890	1.072068	1.193086	1.264225	0.447837	0.503168		
+SourceSerifVariable-Roman	raster 96px	1.114793	1.072857	1.121012	1.246911	0.386272	0.440983		
+TwemojiMozilla.subset	COLRv0 raster 12px	1.104202	0.994689	1.140826	1.163007	0.801375	0.898442		
+TwemojiMozilla.subset	COLRv0 raster 48px	1.107923	1.031700	1.111213	1.224226	0.598540	0.662909		
+extra/color-cff	render_color raster 96px	0.974003	0.826795	0.999564	1.000290				
+extra/color-sbix	render_color raster 96px	0.993766	0.983316	1.062164	1.000206				
+noto_handwriting-glyf_colr_1	render_color raster 96px	1.032576	0.984317	1.056525	1.005927				
+noto_handwriting-sbix	render_color raster 96px	1.014578	0.969076	1.071922	1.000473				
+test_glyphs-glyf_colr_1	COLRv0 raster 12px	1.001761	0.981722	1.026117	1.023028	0.553568	0.551859		
+test_glyphs-glyf_colr_1	COLRv0 raster 48px	1.005606	1.003365	1.022946	1.019950	0.518808	0.524672		
+test_glyphs-glyf_colr_1	render_color raster 96px	1.010237	0.942023	1.061153	1.000725				

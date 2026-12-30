@@ -1,0 +1,28 @@
+{
+  "holdout_fonts": {
+    "harfbuzz/perf/fonts/Gulzar-Regular.ttf": "449a69da44f3249e94a0ed3dc4c458e78762273ac81a451fd135a4ef8490cdea",
+    "harfbuzz/test/api/fonts/Mplus1p-Regular.ttf": "ebbb56c23c64e512e2c1e8ccebca40347df7f93195438925e214b026c06b7117",
+    "harfbuzz/test/subset/data/fonts/Mplus1p-Regular.ttf": "ebbb56c23c64e512e2c1e8ccebca40347df7f93195438925e214b026c06b7117",
+    "harfbuzz/test/subset/data/fonts/SourceSerifVariable-Roman.ttf": "dc2e1afa4f67546bbd9bc2f6515a00c000042a4b8d99f825a0fcad656ed83170"
+  },
+  "holdout_texts": {
+    "harfbuzz/perf/texts/fa-thelittleprince.txt": "8cb0faa78980a46828f8de69c38860f5b51c569e196273c55da95c6c3d061a11",
+    "harfbuzz/perf/texts/fa-words.txt": "5867e234920e0826583a997d56f76cb3a9de5e078a752737a7be93e5deb558c1",
+    "harfbuzz/perf/texts/ja-runs.txt": "fbb2fa13147d1536ab51ed3ee408a6d9ab68ed31fc509475bf0c621869e4edbf",
+    "harfbuzz/perf/texts/react-dom.txt": "6d11da926dde155c0d8773ae0e05bb64683f1f40d4e1eb628717dd8499172282"
+  },
+  "reference_libraries": {
+    "libbenchshim.a": "acb255901aa811cc6084a47e4d268dc0da9efd0047628b8505a11e0f5c85b2c2",
+    "libfreetype.a": "da91384ae5bbcbeaf29d7549189bc747df9e84739a2b0f4c0d2c8e0fb328e6b8",
+    "libharfbuzz.a": "9dbd48d76d6e8a83ccfdccf2b26ff0369b4fe2e36320169d6aa09eff384800c3"
+  },
+  "train_fonts": {
+    "harfbuzz/perf/fonts/Roboto-Regular.ttf": "797e35f7f5d6020a5c6ea13b42ecd668bcfb3bbc4baa0e74773527e5b6cb3174",
+    "harfbuzz/test/subset/data/fonts/SourceSansPro-Regular.otf": "cd978d919f1c6015f2b61530ece710215762bc39ba54e0b977005582c9b86a1d"
+  },
+  "train_texts": {
+    "harfbuzz/perf/texts/en-paragraph.txt": "59dea810e7882f9ae56162dedb95c25ebca930eccd96a1468974bfe14f1a9ec6",
+    "harfbuzz/perf/texts/en-thelittleprince.txt": "ae72daa22d93fc790a24f8ceeb2c86c1dbfd4bda2dba5ab25d2fc27f740edc44",
+    "harfbuzz/perf/texts/en-words.txt": "8c9860aaa5701a60fb1606451a500efd8b10a11f381dd0abe6acb9b052ddd7b8"
+  }
+}

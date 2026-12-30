@@ -1,0 +1,49 @@
+category COLRv1 cold first paint count 3 trial/control_ns_cycles_instructions 1.4137 1.0070 0.9951
+category COLRv1 paint count 3 trial/control_ns_cycles_instructions 0.9558 0.8097 0.8454
+category COLRv1 recording count 3 trial/control_ns_cycles_instructions 0.8727 0.8744 0.9081
+category render_color raster count 12 trial/control_ns_cycles_instructions 1.0838 1.0045 1.0001
+category COLRv0 count 9 trial/control_ns_cycles_instructions 0.9372 0.9966 0.9996
+category bitmap data count 12 trial/control_ns_cycles_instructions 0.8824 0.9541 0.9627
+category all count 42 trial/control_ns_cycles_instructions 0.9852 0.9636 0.9703
+item NotoColorEmoji.subset bitmap data 0 ppem control_cycles 876 trial_cycles 773 ratio 0.8824 control_instructions 3426 trial_instructions 3340 ft_ratio - hb_ratio 0.3343
+item NotoColorEmoji.subset bitmap data 109 ppem control_cycles 939 trial_cycles 886 ratio 0.9436 control_instructions 3784 trial_instructions 3700 ft_ratio - hb_ratio 0.4018
+item NotoColorEmoji.subset bitmap data 136 ppem control_cycles 930 trial_cycles 889 ratio 0.9559 control_instructions 3828 trial_instructions 3742 ft_ratio - hb_ratio 0.3605
+item NotoColorEmoji.subset bitmap data 16 ppem control_cycles 930 trial_cycles 897 ratio 0.9645 control_instructions 3784 trial_instructions 3700 ft_ratio - hb_ratio 0.4059
+item NotoColorEmoji.subset render_color raster 32px control_cycles 950638 trial_cycles 934140 ratio 0.9826 control_instructions 3277703 trial_instructions 3277547 ft_ratio - hb_ratio -
+item NotoColorEmoji.subset render_color raster 96px control_cycles 2243600 trial_cycles 2282158 ratio 1.0172 control_instructions 8700292 trial_instructions 8702752 ft_ratio - hb_ratio -
+item TwemojiMozilla.subset COLRv0 layers control_cycles 128 trial_cycles 128 ratio 1.0000 control_instructions 811 trial_instructions 811 ft_ratio 0.9771 hb_ratio 0.5161
+item TwemojiMozilla.subset COLRv0 paint control_cycles 187 trial_cycles 176 ratio 0.9412 control_instructions 1141 trial_instructions 1137 ft_ratio - hb_ratio 0.2963
+item TwemojiMozilla.subset COLRv0 raster 12px control_cycles 45935 trial_cycles 46280 ratio 1.0075 control_instructions 300934 trial_instructions 300934 ft_ratio 1.1289 hb_ratio -
+item TwemojiMozilla.subset COLRv0 raster 24px control_cycles 60525 trial_cycles 60220 ratio 0.9950 control_instructions 385755 trial_instructions 385740 ft_ratio 0.9980 hb_ratio -
+item TwemojiMozilla.subset COLRv0 raster 48px control_cycles 102743 trial_cycles 103808 ratio 1.0104 control_instructions 606094 trial_instructions 606152 ft_ratio 0.8105 hb_ratio -
+item extra/color-cff COLRv1 cold first paint control_cycles 6243 trial_cycles 6297 ratio 1.0086 control_instructions 29603 trial_instructions 29558 ft_ratio - hb_ratio -
+item extra/color-cff COLRv1 paint control_cycles 2721 trial_cycles 2422 ratio 0.8901 control_instructions 15271 trial_instructions 14349 ft_ratio 0.9476 hb_ratio 0.4344
+item extra/color-cff COLRv1 recording control_cycles 3119 trial_cycles 2821 ratio 0.9045 control_instructions 18019 trial_instructions 16945 ft_ratio - hb_ratio -
+item extra/color-cff render_color raster 32px control_cycles 1304383 trial_cycles 1319980 ratio 1.0120 control_instructions 4239156 trial_instructions 4244380 ft_ratio - hb_ratio -
+item extra/color-cff render_color raster 96px control_cycles 12552936 trial_cycles 12538977 ratio 0.9989 control_instructions 36741913 trial_instructions 36775692 ft_ratio - hb_ratio -
+item extra/color-sbix bitmap data 0 ppem control_cycles 1447 trial_cycles 1392 ratio 0.9620 control_instructions 7475 trial_instructions 7083 ft_ratio - hb_ratio 0.1486
+item extra/color-sbix bitmap data 109 ppem control_cycles 1543 trial_cycles 1474 ratio 0.9553 control_instructions 8315 trial_instructions 7923 ft_ratio - hb_ratio 0.1686
+item extra/color-sbix bitmap data 136 ppem control_cycles 1579 trial_cycles 1506 ratio 0.9538 control_instructions 8599 trial_instructions 8203 ft_ratio - hb_ratio 0.1514
+item extra/color-sbix bitmap data 16 ppem control_cycles 1542 trial_cycles 1472 ratio 0.9546 control_instructions 8315 trial_instructions 7927 ft_ratio - hb_ratio 0.1697
+item extra/color-sbix render_color raster 32px control_cycles 1726616 trial_cycles 1667166 ratio 0.9656 control_instructions 5919736 trial_instructions 5914952 ft_ratio - hb_ratio -
+item extra/color-sbix render_color raster 96px control_cycles 3858697 trial_cycles 3883565 ratio 1.0064 control_instructions 15165282 trial_instructions 15171216 ft_ratio - hb_ratio -
+item noto_handwriting-glyf_colr_1 COLRv1 cold first paint control_cycles 8895 trial_cycles 8829 ratio 0.9926 control_instructions 44008 trial_instructions 43427 ft_ratio - hb_ratio -
+item noto_handwriting-glyf_colr_1 COLRv1 paint control_cycles 4185 trial_cycles 3336 ratio 0.7971 control_instructions 23648 trial_instructions 18372 ft_ratio 0.5608 hb_ratio 0.3958
+item noto_handwriting-glyf_colr_1 COLRv1 recording control_cycles 4972 trial_cycles 4506 ratio 0.9063 control_instructions 28431 trial_instructions 25316 ft_ratio - hb_ratio -
+item noto_handwriting-glyf_colr_1 render_color raster 32px control_cycles 1643910 trial_cycles 1657041 ratio 1.0080 control_instructions 6247042 trial_instructions 6247052 ft_ratio - hb_ratio -
+item noto_handwriting-glyf_colr_1 render_color raster 96px control_cycles 10534479 trial_cycles 10852011 ratio 1.0301 control_instructions 35216394 trial_instructions 35225470 ft_ratio - hb_ratio -
+item noto_handwriting-sbix bitmap data 0 ppem control_cycles 879 trial_cycles 834 ratio 0.9488 control_instructions 4132 trial_instructions 3947 ft_ratio - hb_ratio 0.1646
+item noto_handwriting-sbix bitmap data 109 ppem control_cycles 902 trial_cycles 890 ratio 0.9867 control_instructions 4519 trial_instructions 4337 ft_ratio - hb_ratio 0.1878
+item noto_handwriting-sbix bitmap data 136 ppem control_cycles 911 trial_cycles 892 ratio 0.9791 control_instructions 4649 trial_instructions 4477 ft_ratio - hb_ratio 0.1675
+item noto_handwriting-sbix bitmap data 16 ppem control_cycles 905 trial_cycles 875 ratio 0.9669 control_instructions 4519 trial_instructions 4338 ft_ratio - hb_ratio 0.1816
+item noto_handwriting-sbix render_color raster 32px control_cycles 1287744 trial_cycles 1237416 ratio 0.9609 control_instructions 4230907 trial_instructions 4229585 ft_ratio - hb_ratio -
+item noto_handwriting-sbix render_color raster 96px control_cycles 2722543 trial_cycles 2731218 ratio 1.0032 control_instructions 10409125 trial_instructions 10410473 ft_ratio - hb_ratio -
+item test_glyphs-glyf_colr_1 COLRv0 layers control_cycles 4122 trial_cycles 4122 ratio 1.0000 control_instructions 31652 trial_instructions 31652 ft_ratio 1.7429 hb_ratio 0.6388
+item test_glyphs-glyf_colr_1 COLRv0 raster 12px control_cycles 200942 trial_cycles 202055 ratio 1.0055 control_instructions 1200109 trial_instructions 1200108 ft_ratio 0.7279 hb_ratio -
+item test_glyphs-glyf_colr_1 COLRv0 raster 24px control_cycles 324109 trial_cycles 325251 ratio 1.0035 control_instructions 1783574 trial_instructions 1783583 ft_ratio 0.6765 hb_ratio -
+item test_glyphs-glyf_colr_1 COLRv0 raster 48px control_cycles 643560 trial_cycles 648685 ratio 1.0080 control_instructions 3219491 trial_instructions 3219101 ft_ratio 0.5741 hb_ratio -
+item test_glyphs-glyf_colr_1 COLRv1 cold first paint control_cycles 29068 trial_cycles 29649 ratio 1.0200 control_instructions 151033 trial_instructions 151031 ft_ratio - hb_ratio -
+item test_glyphs-glyf_colr_1 COLRv1 paint control_cycles 37879 trial_cycles 28341 ratio 0.7482 control_instructions 210476 trial_instructions 174196 ft_ratio 0.6329 hb_ratio 0.3266
+item test_glyphs-glyf_colr_1 COLRv1 recording control_cycles 45478 trial_cycles 37087 ratio 0.8155 control_instructions 254714 trial_instructions 227827 ft_ratio - hb_ratio -
+item test_glyphs-glyf_colr_1 render_color raster 32px control_cycles 8055000 trial_cycles 8218994 ratio 1.0204 control_instructions 29968056 trial_instructions 29927238 ft_ratio - hb_ratio -
+item test_glyphs-glyf_colr_1 render_color raster 96px control_cycles 63736429 trial_cycles 67059312 ratio 1.0521 control_instructions 216450307 trial_instructions 216438204 ft_ratio - hb_ratio -

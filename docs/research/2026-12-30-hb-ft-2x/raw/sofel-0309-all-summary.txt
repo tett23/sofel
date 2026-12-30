@@ -1,0 +1,39 @@
+scope all items 387 processes 3 ms_per_item 150
+category all count 387
+ns trial/baseline geo 0.8952 median 0.9550 improved 281 regressed_gt_10pct 40
+cycles trial/baseline geo 0.9461 median 0.9982 improved 216 regressed_gt_10pct 4
+instructions trial/baseline geo 0.9444 median 1.0000 improved 193 regressed_gt_10pct 0
+ft reference 157 at_most_half 28 41
+hb reference 253 at_most_half 52 54
+worst_cycles 1.5271 extra/color-sbix glyph color format
+worst_cycles 1.3697 noto_handwriting-sbix glyph color format
+worst_cycles 1.2059 extra/color-sbix color glyph extents
+worst_cycles 1.1708 noto_handwriting-sbix color glyph extents
+worst_cycles 1.0761 Amiri-Regular first shaping fa-thelittleprince.txt
+worst_cycles 1.0615 NotoNastaliqUrdu-Regular.ttf subset unicode range 512, retain-gids
+worst_cycles 1.0613 NotoNastaliqUrdu-Regular shaping fa-thelittleprince.txt
+worst_cycles 1.0576 Roboto-Regular shaping en-words.txt
+category raster count 39
+ns trial/baseline geo 0.6413 median 0.6592 improved 39 regressed_gt_10pct 0
+cycles trial/baseline geo 0.6811 median 0.6629 improved 39 regressed_gt_10pct 0
+instructions trial/baseline geo 0.6492 median 0.6358 improved 39 regressed_gt_10pct 0
+ft reference 39 at_most_half 1 14
+hb reference 0 at_most_half 0 0
+worst_cycles 0.9136 AdobeVFPrototype raster 12px
+worst_cycles 0.8891 AdobeVFPrototype raster 24px
+worst_cycles 0.8845 AdobeVFPrototype raster 24px wght=500
+category autohint count 18
+ns trial/baseline geo 0.7685 median 0.8015 improved 18 regressed_gt_10pct 0
+cycles trial/baseline geo 0.8200 median 0.8062 improved 18 regressed_gt_10pct 0
+instructions trial/baseline geo 0.8418 median 0.8333 improved 18 regressed_gt_10pct 0
+ft reference 18 at_most_half 0 0
+hb reference 0 at_most_half 0 0
+worst_cycles 0.9186 AdobeVFPrototype autohint 16px normal
+worst_cycles 0.9165 AdobeVFPrototype autohint 16px light
+worst_cycles 0.8695 SourceSansPro-Regular autohint 16px normal
+category other count 330
+ns trial/baseline geo 0.9390 median 0.9848 improved 224 regressed_gt_10pct 40
+cycles trial/baseline geo 0.9912 median 1.0000 improved 159 regressed_gt_10pct 4
+instructions trial/baseline geo 0.9933 median 1.0000 improved 136 regressed_gt_10pct 0
+ft reference 100 at_most_half 27 27
+hb reference 253 at_most_half 52 54

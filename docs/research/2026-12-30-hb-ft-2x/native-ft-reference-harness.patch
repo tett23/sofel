@@ -1,0 +1,695 @@
+--- a/bench/c/shim.c
++++ b/bench/c/shim.c
+@@ -15,6 +15,7 @@
+ #include FT_OUTLINE_H
+ #include FT_CID_H
+ #include FT_COLOR_H
++#include FT_MODULE_H
+ 
+ #include <hb.h>
+ #include <hb-ot.h>
+@@ -23,6 +24,21 @@
+ 
+ static FT_Library library;
+ 
++/* Require the v40 TrueType interpreter before opening benchmark faces. */
++int bft_require_v40(int *major, int *minor, int *patch)
++{
++  FT_UInt requested = 40;
++  FT_UInt actual = 0;
++  if (!library && FT_Init_FreeType(&library) != 0)
++    return -1;
++  if (FT_Property_Set(library, "truetype", "interpreter-version", &requested) != 0)
++    return -2;
++  if (FT_Property_Get(library, "truetype", "interpreter-version", &actual) != 0)
++    return -3;
++  FT_Library_Version(library, major, minor, patch);
++  return actual == requested ? 0 : -4;
++}
++
+ void *bft_open(const unsigned char *data, long len, long index)
+ {
+   FT_Face face;
+@@ -131,6 +147,59 @@
+   return sum;
+ }
+ 
++/* Native v40 hinting at the current size, with the same result as the
++ * benchmark's existing checksum convention. */
++long bft_native_hint(void *face, unsigned gid, int light)
++{
++  FT_Face f = (FT_Face)face;
++  FT_Int32 flags = FT_LOAD_NO_AUTOHINT | FT_LOAD_NO_BITMAP;
++  long sum;
++  if (light)
++    flags |= FT_LOAD_TARGET_LIGHT;
++  if (FT_Load_Glyph(f, gid, flags) != 0 || f->glyph->format != FT_GLYPH_FORMAT_OUTLINE)
++    return -1;
++  sum = f->glyph->advance.x;
++  for (int i = 0; i < f->glyph->outline.n_points; i++)
++    sum += f->glyph->outline.points[i].x + f->glyph->outline.points[i].y;
++  return sum;
++}
++
++/* A separate, untimed API for checking every point and contour. A null
++ * buffer returns the required counts; otherwise both capacities are checked. */
++int bft_native_hint_snapshot(void *face, unsigned gid, int light,
++                             long *xy, unsigned char *tags, short *ends,
++                             int point_capacity, int contour_capacity,
++                             long *advance, int *num_points, int *num_contours)
++{
++  FT_Face f = (FT_Face)face;
++  FT_Int32 flags = FT_LOAD_NO_AUTOHINT | FT_LOAD_NO_BITMAP;
++  FT_Error error;
++  FT_Outline *outline;
++  if (light)
++    flags |= FT_LOAD_TARGET_LIGHT;
++  error = FT_Load_Glyph(f, gid, flags);
++  if (error != 0)
++    return error;
++  if (f->glyph->format != FT_GLYPH_FORMAT_OUTLINE)
++    return -1;
++  outline = &f->glyph->outline;
++  *num_points = outline->n_points;
++  *num_contours = outline->n_contours;
++  *advance = f->glyph->advance.x;
++  if (!xy || !tags || !ends)
++    return 0;
++  if (point_capacity < outline->n_points || contour_capacity < outline->n_contours)
++    return -2;
++  for (int i = 0; i < outline->n_points; i++) {
++    xy[2*i] = outline->points[i].x;
++    xy[2*i+1] = outline->points[i].y;
++    tags[i] = outline->tags[i];
++  }
++  for (int i = 0; i < outline->n_contours; i++)
++    ends[i] = outline->contours[i];
++  return 0;
++}
++
+ /* Loads (NO_HINTING | NO_BITMAP) and renders (NORMAL) a glyph at the
+  * current size; returns the sum of the pixels, or -1. */
+ long bft_render(void *face, unsigned gid)
+--- a/bench/src/ffi.rs
++++ b/bench/src/ffi.rs
+@@ -4,6 +4,7 @@
+ use std::os::raw::{c_int, c_long, c_uchar, c_uint, c_ulong, c_void};
+ 
+ unsafe extern "C" {
++    fn bft_require_v40(major: *mut c_int, minor: *mut c_int, patch: *mut c_int) -> c_int;
+     fn bft_set_design(face: *mut c_void, count: c_uint, coords: *mut c_long) -> c_int;
+     fn bft_get_normalized(face: *mut c_void, count: c_uint, coords: *mut c_long) -> c_int;
+     fn hb_ot_metrics_get_position(font: *mut c_void, tag: c_uint, value: *mut c_int) -> c_int;
+@@ -27,6 +28,20 @@
+     pub fn bft_outline(face: *mut c_void, gid: c_uint, unscaled: c_int) -> c_long;
+     pub fn bft_render(face: *mut c_void, gid: c_uint) -> c_long;
+     pub fn bft_autohint(face: *mut c_void, gid: c_uint, light: c_int) -> c_long;
++    pub fn bft_native_hint(face: *mut c_void, gid: c_uint, light: c_int) -> c_long;
++    fn bft_native_hint_snapshot(
++        face: *mut c_void,
++        gid: c_uint,
++        light: c_int,
++        xy: *mut c_long,
++        tags: *mut c_uchar,
++        ends: *mut i16,
++        point_capacity: c_int,
++        contour_capacity: c_int,
++        advance: *mut c_long,
++        num_points: *mut c_int,
++        num_contours: *mut c_int,
++    ) -> c_int;
+ 
+     pub fn bhb_open(data: *const c_uchar, len: c_uint, index: c_uint) -> *mut c_void;
+     pub fn bhb_close(font: *mut c_void);
+@@ -125,7 +140,22 @@
+ /// A FreeType face over borrowed font data.
+ pub struct FtFace(*mut c_void);
+ 
++#[derive(Debug)]
++pub struct FtNativeSnapshot {
++    pub advance: i64,
++    pub points: Vec<(i64, i64)>,
++    pub raw_tags: Vec<u8>,
++    pub ends: Vec<usize>,
++}
++
+ impl FtFace {
++    pub fn require_v40() -> Result<(i32, i32, i32), i32> {
++        let (mut major, mut minor, mut patch) = (0, 0, 0);
++        // SAFETY: the shim writes the three version integers.
++        let error = unsafe { bft_require_v40(&mut major, &mut minor, &mut patch) };
++        (error == 0).then_some((major, minor, patch)).ok_or(error)
++    }
++
+     pub fn set_design(&self, coordinates: &mut [c_long]) -> bool {
+         // SAFETY: the face is live; the slice supplies count coordinates.
+         unsafe {
+@@ -162,6 +192,10 @@
+         // SAFETY: a valid face.
+         unsafe { bft_set_pixel_sizes(self.0, ppem) };
+     }
++    pub fn set_ppem_checked(&self, ppem: u32) -> bool {
++        // SAFETY: a valid face, with a pixel size supported by FreeType.
++        unsafe { bft_set_pixel_sizes(self.0, ppem) == 0 }
++    }
+     pub fn char_index(&self, c: u32) -> u32 {
+         // SAFETY: a valid face.
+         unsafe { bft_char_index(self.0, c_ulong::from(c)) }
+@@ -177,6 +211,76 @@
+     pub fn autohint(&self, gid: u32, light: bool) -> i64 {
+         // SAFETY: a valid face.
+         unsafe { bft_autohint(self.0, gid, c_int::from(light)) as i64 }
++    }
++    pub fn native_hint(&self, gid: u32, light: bool) -> i64 {
++        // SAFETY: the face is open and version 40 was selected before opening it.
++        unsafe { bft_native_hint(self.0, gid, c_int::from(light)) as i64 }
++    }
++
++    pub fn native_snapshot(&self, gid: u32, light: bool) -> Result<FtNativeSnapshot, i32> {
++        let mut advance = 0;
++        let mut point_count = 0;
++        let mut contour_count = 0;
++        // SAFETY: null buffers ask the shim for the required counts.
++        let error = unsafe {
++            bft_native_hint_snapshot(
++                self.0,
++                gid,
++                c_int::from(light),
++                std::ptr::null_mut(),
++                std::ptr::null_mut(),
++                std::ptr::null_mut(),
++                0,
++                0,
++                &mut advance,
++                &mut point_count,
++                &mut contour_count,
++            )
++        };
++        if error != 0 {
++            return Err(error);
++        }
++        let points = usize::try_from(point_count).map_err(|_| -3)?;
++        let contours = usize::try_from(contour_count).map_err(|_| -3)?;
++        if points > 1_000_000 || contours > 1_000_000 {
++            return Err(-3);
++        }
++        let mut xy = vec![0; points * 2];
++        let mut raw_tags = vec![0; points];
++        let mut raw_ends = vec![0; contours];
++        // SAFETY: the buffers have the capacities reported by the shim.
++        let error = unsafe {
++            bft_native_hint_snapshot(
++                self.0,
++                gid,
++                c_int::from(light),
++                xy.as_mut_ptr(),
++                raw_tags.as_mut_ptr(),
++                raw_ends.as_mut_ptr(),
++                point_count,
++                contour_count,
++                &mut advance,
++                &mut point_count,
++                &mut contour_count,
++            )
++        };
++        if error != 0 {
++            return Err(error);
++        }
++        let points = xy
++            .chunks_exact(2)
++            .map(|p| (p[0] as i64, p[1] as i64))
++            .collect();
++        let ends = raw_ends
++            .into_iter()
++            .map(|end| usize::try_from(end).map_err(|_| -3))
++            .collect::<Result<_, _>>()?;
++        Ok(FtNativeSnapshot {
++            advance: advance as i64,
++            points,
++            raw_tags,
++            ends,
++        })
+     }
+     pub fn cid(&self, gid: u32) -> i64 {
+         // SAFETY: a valid face.
+--- a/bench/src/main.rs
++++ b/bench/src/main.rs
+@@ -13,11 +13,11 @@
+ 
+ use std::path::PathBuf;
+ 
+-use ffi::{FtFace, HbFont, HbUnicode};
++use ffi::{FtFace, FtNativeSnapshot, HbFont, HbUnicode};
+ use sofel_bench::harness::{Check, Config, Row, Stats, SystemClock, measure, report_checks, table};
+ use sofel_font::Font;
+ use sofel_font::read::GlyphId;
+-use sofel_geom::{Command, FnPen};
++use sofel_geom::{Command, FnPen, Point};
+ use sofel_outline::{HbExtents, Outlines, Scale, Scratch};
+ use sofel_raster::Rasterizer;
+ 
+@@ -125,6 +125,7 @@
+ 
+ struct Args {
+     once: bool,
++    native_verify: bool,
+     filter: Option<String>,
+     testdata: PathBuf,
+ }
+@@ -132,6 +133,7 @@
+ fn args() -> Args {
+     let mut a = Args {
+         once: false,
++        native_verify: false,
+         filter: None,
+         testdata: PathBuf::from("target/testdata"),
+     };
+@@ -139,6 +141,7 @@
+     while let Some(s) = it.next() {
+         match s.as_str() {
+             "--once" => a.once = true,
++            "--native-verify" => a.native_verify = true,
+             "--filter" => a.filter = it.next(),
+             "--testdata" => a.testdata = it.next().map(PathBuf::from).unwrap_or(a.testdata),
+             other => {
+@@ -181,10 +184,7 @@
+     fn wanted(&self, font: &str, item: &str) -> bool {
+         self.filter
+             .as_ref()
+-            .is_none_or(|f| {
+-                f.split('|')
+-                    .any(|f| item.contains(f) || font.contains(f))
+-            })
++            .is_none_or(|f| f.split('|').any(|f| item.contains(f) || font.contains(f)))
+     }
+ 
+     fn item(
+@@ -201,7 +201,13 @@
+         self.number += 1;
+         if paired::enabled() {
+             if paired::mine(self.number) {
+-                paired::run(font, &item, sofel, freetype.map(|f| f.0), harfbuzz.map(|h| h.0));
++                paired::run(
++                    font,
++                    &item,
++                    sofel,
++                    freetype.map(|f| f.0),
++                    harfbuzz.map(|h| h.0),
++                );
+             }
+             return;
+         }
+@@ -490,7 +496,7 @@
+         let n = font.num_glyphs();
+         // FreeType's half (ADR 0021): outlines, rendering, CIDs, opening.
+         let ft = FtFace::open(&bytes).expect("FreeType opens the font");
+-        outline_items(b, name, &font, &ft, &hb);
++        outline_items(b, name, &bytes, &font, &ft, &hb);
+         hb.set_ppem(0);
+         let cff = sofel_font::Cff::new(&font).expect("sofel opens the CFF");
+         if cff.is_cid_keyed() {
+@@ -648,11 +654,19 @@
+ /// closes) of every glyph, unscaled and at 48 px, against FreeType (and
+ /// HarfBuzz's drawing, not compared); rendering (ADR 0012) at 12, 24, 48
+ /// and 96 px against FreeType.
+-fn outline_items(b: &mut Bench, name: &str, font: &Font<'_>, ft: &FtFace, hb: &HbFont) {
++fn outline_items(
++    b: &mut Bench,
++    name: &str,
++    bytes: &[u8],
++    font: &Font<'_>,
++    ft: &FtFace,
++    hb: &HbFont,
++) {
+     geometry_items(
+         b,
+         name,
+         font.default_instance(),
++        bytes,
+         ft,
+         hb,
+         "",
+@@ -664,6 +678,7 @@
+     b: &mut Bench,
+     name: &str,
+     instance: sofel_font::var::Instance<'_, '_, '_, '_>,
++    bytes: &[u8],
+     ft: &FtFace,
+     hb: &HbFont,
+     suffix: &str,
+@@ -781,35 +796,120 @@
+     // advance plus the sum of the point coordinates of every glyph.
+     if suffix.is_empty() && font.table(sofel_font::read::Tag::new(b"glyf")).is_some() {
+         let ppem = 16u16;
++        assert!(
++            ft.set_ppem_checked(u32::from(ppem)),
++            "{name}: FreeType 16px"
++        );
+         let mut scratch = Scratch::default();
+-        b.item(
+-            name,
+-            format!("native hint {ppem}px normal"),
+-            &mut || {
+-                (0..n)
+-                    .map(|g| {
+-                        match outlines.load_truetype_v40(
+-                            GlyphId(g),
+-                            ppem,
+-                            sofel_outline::HintTarget::Normal,
+-                            &mut scratch,
+-                        ) {
+-                            Ok((_, advance)) => wrap(
+-                                scratch
+-                                    .points()
+-                                    .iter()
+-                                    .map(|p| i64::from(p.x) + i64::from(p.y))
+-                                    .sum::<i64>()
+-                                    + i64::from(advance),
+-                            ),
+-                            Err(_) => wrap(-1),
+-                        }
+-                    })
+-                    .fold(0u64, u64::wrapping_add)
+-            },
+-            None,
+-            None,
+-        );
++        for (light, target) in [
++            (false, sofel_outline::HintTarget::Normal),
++            (true, sofel_outline::HintTarget::Light),
++        ] {
++            let label = if light { "light" } else { "normal" };
++            let matching = native_matching_glyphs(name, font, ft, n, light, false);
++            b.item(
++                name,
++                format!("native hint {ppem}px {label}"),
++                &mut || {
++                    (0..n)
++                        .map(|g| {
++                            match outlines.load_truetype_v40(GlyphId(g), ppem, target, &mut scratch)
++                            {
++                                Ok((_, advance)) => wrap(
++                                    scratch
++                                        .points()
++                                        .iter()
++                                        .map(|p| i64::from(p.x) + i64::from(p.y))
++                                        .sum::<i64>()
++                                        + i64::from(advance),
++                                ),
++                                Err(_) => wrap(-1),
++                            }
++                        })
++                        .fold(0u64, u64::wrapping_add)
++                },
++                Some((
++                    &mut || {
++                        (0..n)
++                            .map(|g| wrap(ft.native_hint(g, light)))
++                            .fold(0, u64::wrapping_add)
++                    },
++                    Compare::No,
++                )),
++                None,
++            );
++            if !matching.is_empty() && matching.len() < usize::try_from(n).unwrap_or(usize::MAX) {
++                b.item(
++                    name,
++                    format!("native hint {ppem}px {label} matched"),
++                    &mut || {
++                        matching
++                            .iter()
++                            .map(|&g| {
++                                match outlines.load_truetype_v40(
++                                    GlyphId(g),
++                                    ppem,
++                                    target,
++                                    &mut scratch,
++                                ) {
++                                    Ok((_, advance)) => wrap(
++                                        scratch
++                                            .points()
++                                            .iter()
++                                            .map(|p| i64::from(p.x) + i64::from(p.y))
++                                            .sum::<i64>()
++                                            + i64::from(advance),
++                                    ),
++                                    Err(_) => wrap(-1),
++                                }
++                            })
++                            .fold(0u64, u64::wrapping_add)
++                    },
++                    Some((
++                        &mut || {
++                            matching
++                                .iter()
++                                .map(|&g| wrap(ft.native_hint(g, light)))
++                                .fold(0, u64::wrapping_add)
++                        },
++                        Compare::No,
++                    )),
++                    None,
++                );
++            }
++            let glyph = font.nominal_glyph(u32::from('a')).unwrap_or(GlyphId(1));
++            b.item(
++                name,
++                format!("native hint {ppem}px cold face {label}"),
++                &mut || {
++                    let fresh = Font::new(bytes, 0).expect("sofel cold face");
++                    let outlines = Outlines::new(fresh.default_instance());
++                    let mut work = Scratch::default();
++                    match outlines.load_truetype_v40(glyph, ppem, target, &mut work) {
++                        Ok((_, advance)) => wrap(
++                            work.points()
++                                .iter()
++                                .map(|p| i64::from(p.x) + i64::from(p.y))
++                                .sum::<i64>()
++                                + i64::from(advance),
++                        ),
++                        Err(_) => wrap(-1),
++                    }
++                },
++                Some((
++                    &mut || {
++                        let fresh = FtFace::open(bytes).expect("FreeType cold face");
++                        assert!(
++                            fresh.set_ppem_checked(u32::from(ppem)),
++                            "FreeType cold 16px"
++                        );
++                        wrap(fresh.native_hint(glyph.0, light))
++                    },
++                    Compare::No,
++                )),
++                None,
++            );
++        }
+         // A fresh view and one glyph: what a caller that loads a face for
+         // a single character pays.
+         let glyph = font.nominal_glyph(u32::from('a')).unwrap_or(GlyphId(1));
+@@ -1340,10 +1440,100 @@
+             )),
+         );
+     }
++}
++
++fn native_fields_equal(
++    advance: i32,
++    points: &[Point],
++    tags: &[u8],
++    ends: &[usize],
++    ft: &FtNativeSnapshot,
++) -> bool {
++    i64::from(advance) == ft.advance
++        && points.len() == ft.points.len()
++        && points
++            .iter()
++            .zip(&ft.points)
++            .all(|(point, &(x, y))| i64::from(point.x) == x && i64::from(point.y) == y)
++        && tags.len() == ft.raw_tags.len()
++        && tags
++            .iter()
++            .zip(&ft.raw_tags)
++            .all(|(&ours, &theirs)| (ours & 3) == (theirs & 3))
++        && ends == ft.ends.as_slice()
+ }
+ 
++fn native_matching_glyphs(
++    name: &str,
++    font: &Font<'_>,
++    ft: &FtFace,
++    n: u32,
++    light: bool,
++    dump: bool,
++) -> Vec<u32> {
++    let target = if light {
++        sofel_outline::HintTarget::Light
++    } else {
++        sofel_outline::HintTarget::Normal
++    };
++    let outlines = Outlines::new(font.default_instance());
++    let mut scratch = Scratch::default();
++    let mut matching = Vec::new();
++    let mut both_failed = 0;
++    let mut different = 0;
++    for glyph in 0..n {
++        let ours = outlines.load_truetype_v40(GlyphId(glyph), 16, target, &mut scratch);
++        let theirs = ft.native_snapshot(glyph, light);
++        let exact = match (&ours, &theirs) {
++            (Ok((_, advance)), Ok(snapshot)) => native_fields_equal(
++                *advance,
++                scratch.points(),
++                scratch.point_tags(),
++                scratch.contour_ends(),
++                snapshot,
++            ),
++            (Err(_), Err(_)) => {
++                both_failed += 1;
++                false
++            }
++            _ => false,
++        };
++        if exact {
++            matching.push(glyph);
++        } else if !matches!((&ours, &theirs), (Err(_), Err(_))) {
++            different += 1;
++            if different == 1 {
++                eprintln!(
++                    "NATIVE_FIRST_DIFFERENCE font={name} light={light} glyph={glyph} ours={ours:?} ft={theirs:?} points={:?} tags={:?} ends={:?}",
++                    scratch.points(),
++                    scratch.point_tags(),
++                    scratch.contour_ends()
++                );
++            }
++        }
++        if dump {
++            println!(
++                "NATIVE_GLYPH\t{name}\t{light}\t{glyph}\tours={ours:?}\tpoints={:?}\ttags={:?}\tends={:?}\tft={theirs:?}",
++                scratch.points(),
++                scratch.point_tags(),
++                scratch.contour_ends()
++            );
++        }
++    }
++    eprintln!(
++        "NATIVE_VERIFY font={name} light={light} total={n} exact_success={} both_failed={both_failed} different={different}",
++        matching.len()
++    );
++    matching
++}
++
+ fn main() {
+     let a = args();
++    let ft_version = FtFace::require_v40().expect("FreeType TrueType interpreter version 40");
++    eprintln!(
++        "FREETYPE_V40 version={}.{}.{}",
++        ft_version.0, ft_version.1, ft_version.2
++    );
+     let text: Vec<u32> = TEXTS
+         .iter()
+         .flat_map(|t| {
+@@ -1368,13 +1558,15 @@
+         rows: Vec::new(),
+         checks: Vec::new(),
+     };
+-    variation::items(&mut b, &a.testdata);
+-    unicode_properties(&mut b, &a.testdata);
+-    extra_items(&mut b, &a.testdata);
+-    cff_items(&mut b, &a.testdata);
+-    color_items(&mut b, &a.testdata);
+-    ebdt_items(&mut b);
+-    pixel_loops::items(&mut b, &a.testdata);
++    if !a.native_verify {
++        variation::items(&mut b, &a.testdata);
++        unicode_properties(&mut b, &a.testdata);
++        extra_items(&mut b, &a.testdata);
++        cff_items(&mut b, &a.testdata);
++        color_items(&mut b, &a.testdata);
++        ebdt_items(&mut b);
++        pixel_loops::items(&mut b, &a.testdata);
++    }
+     for (name, path) in FONTS {
+         let bytes = match std::fs::read(a.testdata.join(path)) {
+             Ok(b) => b,
+@@ -1391,6 +1583,13 @@
+         let hb = HbFont::open(&bytes).expect("HarfBuzz opens the font");
+         let n = font.num_glyphs();
+         assert_eq!(n, ft.num_glyphs(), "{name}: glyph counts");
++        if a.native_verify {
++            assert!(ft.set_ppem_checked(16), "{name}: FreeType 16px");
++            for light in [false, true] {
++                native_matching_glyphs(name, &font, &ft, n, light, true);
++            }
++            continue;
++        }
+ 
+         // Characters to glyphs: the sum of the glyph ids of every character.
+         b.item(
+@@ -1468,8 +1667,11 @@
+             )),
+         );
+ 
+-        outline_items(&mut b, name, &font, &ft, &hb);
++        outline_items(&mut b, name, &bytes, &font, &ft, &hb);
+     }
++    if a.native_verify {
++        return;
++    }
+     variation_deltas::items(&mut b, &a.testdata);
+     shape::shape_items(&mut b, &a.testdata);
+     shape::variable_shape_items(&mut b, &a.testdata);
+@@ -1552,3 +1754,34 @@
+         assert!(bench.checks.iter().all(|check| check.ok));
+     }
+ }
++
++#[cfg(test)]
++mod adr0319_tests {
++    use super::*;
++
++    #[test]
++    fn root_adr0319_i1_i2_compares_every_native_glyph_field() {
++        let points = [Point { x: 10, y: -20 }];
++        let tags = [1u8];
++        let ends = [0usize];
++        let mut ft = FtNativeSnapshot {
++            advance: 64,
++            points: vec![(10, -20)],
++            raw_tags: vec![5], // Bit 2 is outside FT_CURVE_TAG's contour kind.
++            ends: vec![0],
++        };
++        assert!(native_fields_equal(64, &points, &tags, &ends, &ft));
++        assert!(native_fields_equal(64, &points, &[149], &ends, &ft));
++        ft.advance = 65;
++        assert!(!native_fields_equal(64, &points, &tags, &ends, &ft));
++        ft.advance = 64;
++        ft.points[0].1 = -19;
++        assert!(!native_fields_equal(64, &points, &tags, &ends, &ft));
++        ft.points[0].1 = -20;
++        ft.raw_tags[0] = 2;
++        assert!(!native_fields_equal(64, &points, &tags, &ends, &ft));
++        ft.raw_tags[0] = 5;
++        ft.ends[0] = 1;
++        assert!(!native_fields_equal(64, &points, &tags, &ends, &ft));
++    }
++}
+--- a/bench/src/variation.rs
++++ b/bench/src/variation.rs
+@@ -178,7 +178,7 @@
+                 )),
+             );
+         }
+-        super::geometry_items(bench, name, instance, &ft, &hb, " wght=500", &[24]);
++        super::geometry_items(bench, name, instance, &bytes, &ft, &hb, " wght=500", &[24]);
+         if bench.adr0049_enabled() {
+             let hb_cache = HbFont::open(&bytes).unwrap();
+             hb_cache.set_weight(weight.value);
+--- a/bench/src/variation_deltas.rs
++++ b/bench/src/variation_deltas.rs
+@@ -138,6 +138,7 @@
+         let mut b = Bench {
+             once: true,
+             filter: Some("item delta".into()),
++            number: 0,
+             rows: vec![],
+             checks: vec![],
+         };

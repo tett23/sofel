@@ -1,0 +1,87 @@
+Reproducing test for main f3cda04e: put it in crates/sofel-shape/tests/reused_buffer_other_font.rs.
+Result: cmap, GSUB coverage and GDEF class wrong at 1, 5, 20, 100, 2000 repeats; GPOS coverage at 5 and more.
+
+//! A reused buffer shapes with another font whose tables sit at the same
+//! address with the same length, as after a font is freed or edited in place.
+#![allow(clippy::unwrap_used, clippy::indexing_slicing)]
+
+mod support;
+
+use sofel_font::Font;
+use sofel_shape::{Direction, ResolvedProperties, Scale, Script, ShapePlan, UnicodeBuffer, shape};
+
+type Line = Vec<(u32, i32, i32)>;
+
+fn line(bytes: &[u8], text: &str, mut buffer: UnicodeBuffer) -> (Line, UnicodeBuffer) {
+    let font = Font::new(bytes, 0).unwrap();
+    let instance = font.default_instance();
+    let props = ResolvedProperties {
+        direction: Direction::Ltr,
+        script: Script::from_iso15924(b"Latn"),
+        language: None,
+    };
+    let plan = ShapePlan::new(instance, props, &[]);
+    buffer.push_utf8(text.as_bytes(), 0, None);
+    let g = shape(instance, &Scale::unscaled(&font), &plan, buffer);
+    let out = g.glyph_infos().iter().zip(g.glyph_positions());
+    (out.map(|(i, p)| (i.glyph, p.x_advance, p.x_offset)).collect(), g.into_unicode())
+}
+
+/// The lengths of text for which a reused buffer gives another line than a
+/// new one, once `one` is overwritten by `two`.
+fn wrong(one: &[u8], two: &[u8], unit: &str) -> Vec<usize> {
+    assert_eq!(one.len(), two.len());
+    let mut bytes = one.to_vec();
+    [1usize, 5, 20, 100, 2000]
+        .into_iter()
+        .filter(|&n| {
+            let text = unit.repeat(n);
+            bytes.copy_from_slice(one);
+            let (_, mut buffer) = line(&bytes, &text, UnicodeBuffer::new());
+            for _ in 0..3 {
+                buffer = line(&bytes, &text, buffer).1;
+            }
+            bytes.copy_from_slice(two);
+            line(&bytes, &text, buffer).0 != line(two, &text, UnicodeBuffer::new()).0
+        })
+        .collect()
+}
+
+const CMAP: [(u32, u16); 4] = [(0x61, 1), (0x62, 2), (0x63, 3), (0x64, 4)];
+
+#[test]
+fn a_reused_buffer_reads_the_font_it_is_given() {
+    let adv = [500, 510, 520, 530, 540];
+    let plain = |map: &[(u32, u16)], adv: &[u16]| support::font(5, map, adv, vec![]);
+    let gsub = |g: &[(u16, u16)]| {
+        let t = support::simple_layout(&[b"ccmp"], vec![support::lookup(1, 0, vec![support::single_subst(g)])]);
+        support::font(5, &CMAP, &adv, vec![(b"GSUB", t)])
+    };
+    let gpos = |a: u16, b: u16, x: i16| {
+        let t = support::simple_layout(&[b"kern"], vec![support::lookup(2, 0, vec![support::pair_pos(a, b, x)])]);
+        support::font(5, &CMAP, &adv, vec![(b"GPOS", t)])
+    };
+    let gdef = |c: u16| {
+        let s = support::simple_layout(&[b"ccmp"], vec![support::lookup(1, 8, vec![support::single_subst(&[(1, 3)])])]);
+        support::font(5, &CMAP, &adv, vec![(b"GSUB", s), (b"GDEF", support::gdef(&[(1, c), (2, 1)]))])
+    };
+    let swapped = [(0x61, 2), (0x62, 1), (0x63, 3), (0x64, 4)];
+    let cases = [
+        ("cmap", plain(&CMAP, &adv), plain(&swapped, &adv)),
+        ("hmtx", plain(&CMAP, &adv), plain(&CMAP, &[500, 610, 620, 530, 540])),
+        ("GSUB value", gsub(&[(1, 3)]), gsub(&[(1, 4)])),
+        ("GSUB coverage", gsub(&[(1, 3)]), gsub(&[(2, 3)])),
+        ("GPOS value", gpos(1, 2, -30), gpos(1, 2, -90)),
+        ("GPOS coverage", gpos(1, 2, -30), gpos(2, 1, -30)),
+        ("GDEF class", gdef(1), gdef(3)),
+    ];
+    let mut bad = Vec::new();
+    for (name, one, two) in &cases {
+        let w = wrong(one, two, "ab");
+        println!("{name}: {w:?}");
+        if !w.is_empty() {
+            bad.push((*name, w));
+        }
+    }
+    assert!(bad.is_empty(), "{bad:?}");
+}

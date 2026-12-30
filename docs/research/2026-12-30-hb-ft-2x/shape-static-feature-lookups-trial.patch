@@ -1,0 +1,340 @@
+--- a/crates/sofel-shape/src/layout/map.rs
++++ b/crates/sofel-shape/src/layout/map.rs
+@@ -6,6 +6,7 @@
+ //! Ported from HarfBuzz 15.1.0 `src/hb-ot-map.hh` and `src/hb-ot-map.cc`,
+ //! MIT; see THIRD_PARTY_NOTICES.md.
+ 
++use alloc::borrow::Cow;
+ use alloc::vec::Vec;
+ 
+ use sofel_font::read::Tag;
+@@ -160,6 +161,7 @@
+ #[derive(Debug)]
+ pub(crate) struct MapBuilder<'l, 'a> {
+     layout: &'l Layout<'a>,
++    static_feature_lookups: Option<&'l [Vec<Vec<u16>>; 2]>,
+     pub(crate) is_simple: bool,
+     pub(crate) chosen_script: [Option<Tag>; 2],
+     pub(crate) found_script: [bool; 2],
+@@ -189,6 +191,7 @@
+         let (found1, script1, chosen1) = layout.gpos.select_script(script_tags);
+         MapBuilder {
+             layout,
++            static_feature_lookups: None,
+             is_simple: false,
+             chosen_script: [chosen0, chosen1],
+             found_script: [found0, found1],
+@@ -202,6 +205,10 @@
+             feature_infos: Vec::new(),
+             stages: [Vec::new(), Vec::new()],
+         }
++    }
++
++    pub(crate) fn use_static_feature_lookups(&mut self, lookups: &'l [Vec<Vec<u16>>; 2]) {
++        self.static_feature_lookups = Some(lookups);
+     }
+ 
+     /// `add_feature`.
+@@ -275,37 +282,51 @@
+         }
+     }
+ 
+-    fn feature_lookups(&self, table: usize, index: u16) -> Vec<u16> {
++    fn feature_lookups(&self, table: usize, index: u16) -> Cow<'_, [u16]> {
+         let Some(selected) = self.variations_index.get(table) else {
+-            return Vec::new();
+-        };
+-        let (base, variations) = if table == GSUB {
+-            (
+-                self.layout.gsub.feature_lookups(index, selected.index),
+-                self.layout.gsub.variations,
+-            )
++            return Cow::Borrowed(&[]);
++        };
++        let variations = if table == GSUB {
++            self.layout.gsub.variations
+         } else {
+-            (
+-                self.layout.gpos.feature_lookups(index, selected.index),
+-                self.layout.gpos.variations,
+-            )
++            self.layout.gpos.variations
+         };
+-        let mut result = match variations.and_then(|fv| {
++        let count = self.lookup_count(table);
++        let base = if selected.index.is_none() {
++            self.static_feature_lookups
++                .and_then(|lists| lists.get(table))
++                .and_then(|lists| lists.get(usize::from(index)))
++                .map(|list| Cow::Borrowed(list.as_slice()))
++        } else {
++            None
++        }
++        .unwrap_or_else(|| {
++            let mut list = if table == GSUB {
++                self.layout.gsub.feature_lookups(index, selected.index)
++            } else {
++                self.layout.gpos.feature_lookups(index, selected.index)
++            };
++            list.retain(|&lookup| usize::from(lookup) < count);
++            list.sort_unstable();
++            list.dedup();
++            Cow::Owned(list)
++        });
++        let result = match variations.and_then(|fv| {
+             super::variations::lookup_variation_lookups(fv, index, &selected.lookup_conditions)
+         }) {
+             Some((include_base, mut extra)) => {
+                 if include_base {
+-                    extra.extend(base);
++                    extra.extend_from_slice(&base);
+                 }
+                 extra
+             }
+-            None => base,
++            None => return base,
+         };
+-        let count = self.lookup_count(table);
++        let mut result = result;
+         result.retain(|&lookup| usize::from(lookup) < count);
+         result.sort_unstable();
+         result.dedup();
+-        result
++        Cow::Owned(result)
+     }
+ 
+     fn lookup_count(&self, table: usize) -> usize {
+@@ -332,7 +353,7 @@
+     ) {
+         let Some(index) = feature_index else { return };
+         let count = self.lookup_count(table);
+-        for l in self.feature_lookups(table, index) {
++        for l in self.feature_lookups(table, index).iter().copied() {
+             if usize::from(l) >= count {
+                 continue;
+             }
+--- a/crates/sofel-shape/src/layout/mod.rs
++++ b/crates/sofel-shape/src/layout/mod.rs
+@@ -1246,6 +1246,16 @@
+         };
+         (0..f.num_lookups())
+             .filter_map(|i| f.lookup_index(i))
++            .collect()
++    }
++
++    pub(crate) fn base_feature_lookup_lists(&self) -> Vec<Vec<u16>> {
++        (0..self.features.map_or(0, |f| f.len()))
++            .map(|index| {
++                u16::try_from(index)
++                    .ok()
++                    .map_or_else(Vec::new, |index| self.feature_lookups(index, None))
++            })
+             .collect()
+     }
+ 
+--- a/crates/sofel-shape/src/plan.rs
++++ b/crates/sofel-shape/src/plan.rs
+@@ -323,6 +323,7 @@
+     font: Font<'a>,
+     tables: ShapingTables<'a>,
+     layout: Layout<'a>,
++    static_feature_lookups: [Vec<Vec<u16>>; 2],
+ }
+ 
+ impl<'a> ShapePlanBuilder<'a> {
+@@ -331,10 +332,24 @@
+         let font = font.with_shaping_tables();
+         let tables = font.shaping_tables();
+         let (layout, _) = Layout::for_planning_with_tables(&font, tables);
++        let static_feature_lookups = [
++            layout.gsub.base_feature_lookup_lists(),
++            layout.gpos.base_feature_lookup_lists(),
++        ];
++        let lookup_counts = [layout.gsub.lookup_count(), layout.gpos.lookup_count()];
++        let mut static_feature_lookups = static_feature_lookups;
++        for (lists, count) in static_feature_lookups.iter_mut().zip(lookup_counts) {
++            for list in lists {
++                list.retain(|&lookup| usize::from(lookup) < count);
++                list.sort_unstable();
++                list.dedup();
++            }
++        }
+         Self {
+             font,
+             tables,
+             layout,
++            static_feature_lookups,
+         }
+     }
+ 
+@@ -359,6 +374,7 @@
+             props,
+             features,
+             true,
++            Some(&self.static_feature_lookups),
+         )
+     }
+ }
+@@ -540,7 +556,7 @@
+             l.gdef.prepare_glyph_class_index();
+             l
+         };
+-        Self::new_from_layout(instance, tables, layout, props, features, selective)
++        Self::new_from_layout(instance, tables, layout, props, features, selective, None)
+     }
+ 
+     fn new_from_layout(
+@@ -550,12 +566,16 @@
+         props: ResolvedProperties,
+         features: &[Feature],
+         selective: bool,
++        static_feature_lookups: Option<&[Vec<Vec<u16>>; 2]>,
+     ) -> ShapePlan<'a> {
+         let font = instance.font();
+         let variations_index = Self::variations_index_with_gdef(instance, || tables.gdef());
+         let (script_tags, language_tags) =
+             ot_tags_from_script_and_language(props.script, props.language.as_ref());
+         let mut builder = MapBuilder::new(&layout, &script_tags, &language_tags);
++        if let Some(lookups) = static_feature_lookups {
++            builder.use_static_feature_lookups(lookups);
++        }
+         builder.variations_index = variations_index.clone();
+         let morx = if props.direction.is_horizontal() || !layout.gsub.has_data {
+             [(Tag(*b"morx"), false), (Tag(*b"mort"), true)]
+@@ -1232,6 +1252,7 @@
+ 
+         let builder = super::ShapePlanBuilder::new(cached_font);
+         let p1 = builder.build(sofel_font::var::Location::default_ref(), props.clone(), &[]);
++        assert_eq!(p1.map.lookups, plan.map.lookups);
+         let p2 = builder.build(
+             sofel_font::var::Location::default_ref(),
+             ResolvedProperties {
+@@ -1243,5 +1264,15 @@
+         );
+         assert!(p1.layout.gsub.lookups.is_empty());
+         assert!(p2.layout.gsub.lookups.is_empty());
++        let plain_p2 = ShapePlan::new(
++            cached_font.default_instance(),
++            ResolvedProperties {
++                direction: Direction::Ltr,
++                script: Script::from_iso15924(b"Latn"),
++                language: None,
++            },
++            &[],
++        );
++        assert_eq!(p2.map.lookups, plain_p2.map.lookups);
+     }
+ }
+--- a/crates/sofel-shape/tests/plan.rs
++++ b/crates/sofel-shape/tests/plan.rs
+@@ -20,8 +20,8 @@
+     var::{Location, Variation},
+ };
+ use sofel_shape::{
+-    Direction, Feature, Language, LayoutSelection, ResolvedProperties, Script, ShapePlan, Shaper,
+-    UnicodeBuffer, layout_selection, shape,
++    Direction, Feature, Language, LayoutSelection, ResolvedProperties, Script, ShapePlan,
++    ShapePlanBuilder, Shaper, UnicodeBuffer, layout_selection, shape,
+ };
+ use support::{LangSpec, lang, layout, lookup, single_subst};
+ 
+@@ -485,6 +485,9 @@
+         0, 1, 0, 0, 0x20, 0, 0x40, 0, // axis 0 in [0.5, 1]
+         0, 1, 0, 1, // same lookup despite a distinct condition state
+     ]);
++    let mut with_base = gsub.clone();
++    let flags_at = old_len + 4 + 8 + 10 + 4;
++    with_base[flags_at..flags_at + 2].copy_from_slice(&1u16.to_be_bytes());
+     let mut fvar = vec![0, 1, 0, 0, 0, 16, 0, 2, 0, 1, 0, 20, 0, 0, 0, 8];
+     fvar.extend_from_slice(b"wght");
+     for value in [0i32, 0, 0x10000] {
+@@ -495,16 +498,18 @@
+         10,
+         &[(0x61, 1)],
+         &[500],
+-        vec![(b"GSUB", gsub), (b"fvar", fvar)],
++        vec![(b"GSUB", gsub), (b"fvar", fvar.clone())],
+     );
+     let font = Font::new(&data, 0).unwrap();
++    let builder = ShapePlanBuilder::new(font);
+     let plan = |value: &str| {
+         let loc = Location::new(&font, None, &[Variation::parse(value).unwrap()]);
+-        ShapePlan::new(
+-            font.instance(&loc),
+-            props(Direction::Ltr, Some(b"Latn"), None),
+-            &[],
+-        )
++        let props = props(Direction::Ltr, Some(b"Latn"), None);
++        let plain = ShapePlan::new(font.instance(&loc), props.clone(), &[]);
++        let cached = builder.build(&loc, props, &[]);
++        assert_eq!(cached.key(), plain.key());
++        assert_eq!(cached.stage_lookups(0), plain.stage_lookups(0));
++        plain
+     };
+     let zero = plan("wght=0");
+     let middle = plan("wght=0.3");
+@@ -529,7 +534,64 @@
+             .map(|(i, _)| *i)
+             .collect::<Vec<_>>(),
+         vec![1]
++    );
++    let with_base_data = support::font(
++        10,
++        &[(0x61, 1)],
++        &[500],
++        vec![(b"GSUB", with_base), (b"fvar", fvar)],
++    );
++    let with_base_font = Font::new(&with_base_data, 0).unwrap();
++    let with_base_builder = ShapePlanBuilder::new(with_base_font);
++    let loc = Location::new(
++        &with_base_font,
++        None,
++        &[Variation::parse("wght=0.3").unwrap()],
++    );
++    let props = props(Direction::Ltr, Some(b"Latn"), None);
++    let plain = ShapePlan::new(with_base_font.instance(&loc), props.clone(), &[]);
++    let cached = with_base_builder.build(&loc, props, &[]);
++    assert_eq!(cached.stage_lookups(0), plain.stage_lookups(0));
++    assert_eq!(
++        cached
++            .stage_lookups(0)
++            .concat()
++            .iter()
++            .map(|(i, _)| *i)
++            .collect::<Vec<_>>(),
++        vec![0, 1]
+     );
++}
++
++#[test]
++fn adr0327_builder_lookups_match_empty_invalid_and_repeated_features() {
++    for kind in 0..3 {
++        let indices = match kind {
++            0 => vec![],
++            1 => vec![7, 0, 0],
++            _ => vec![0],
++        };
++        let mut gsub = layout(
++            &[(b"latn", vec![lang(None, &[0])])],
++            &[(b"liga", indices)],
++            &[lookup(1, 0, vec![single_subst(&[(1, 2)])])],
++        );
++        if kind == 2 {
++            let feature_list = usize::from(u16::from_be_bytes([gsub[6], gsub[7]]));
++            gsub[feature_list + 6..feature_list + 8].copy_from_slice(&u16::MAX.to_be_bytes());
++        }
++        let bytes = gsub_font(gsub);
++        let font = Font::new(&bytes, 0).unwrap();
++        let props = props(Direction::Ltr, Some(b"Latn"), None);
++        let plain = ShapePlan::new(font.default_instance(), props.clone(), &[]);
++        let builder = ShapePlanBuilder::new(font);
++        let cached = builder.build(Location::default_ref(), props, &[]);
++        assert_eq!(
++            cached.stage_lookups(0),
++            plain.stage_lookups(0),
++            "kind={kind}"
++        );
++    }
+ }
+ 
+ #[test]

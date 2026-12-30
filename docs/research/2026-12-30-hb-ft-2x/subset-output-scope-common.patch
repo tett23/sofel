@@ -1,0 +1,576 @@
+--- a/bench/src/subset.rs
++++ b/bench/src/subset.rs
+@@ -17,7 +17,7 @@
+ //! a subset face, sofel's the accelerator's data).
+ 
+ use std::collections::BTreeSet;
+-use std::path::Path;
++use std::path::{Path, PathBuf};
+ 
+ use sofel_font::Font;
+ use sofel_subset::{Flags, Input, Plan, Prepared, SetKind, subset};
+@@ -54,15 +54,62 @@
+ }
+ 
+ fn dump_bytes(name: &str, item: &str, bytes: impl FnOnce() -> Option<Vec<u8>>) {
+-    let Some(dir) = std::env::var_os("SOFEL_0300_G_DUMP_DIR") else { return };
+-    let key = format!("{name}__{item}").chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect::<String>();
+-    std::fs::write(Path::new(&dir).join(key), bytes().unwrap_or_default()).expect("dump subset bytes");
++    let Some(dir) = std::env::var_os("SOFEL_0300_G_DUMP_DIR") else {
++        return;
++    };
++    let key = format!("{name}__{item}")
++        .chars()
++        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
++        .collect::<String>();
++    std::fs::write(Path::new(&dir).join(key), bytes().unwrap_or_default())
++        .expect("dump subset bytes");
++}
++
++fn output_path(dir: &Path, name: &str, item: &str, source: &str) -> PathBuf {
++    let key = format!("{name}__{item}__{source}")
++        .chars()
++        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
++        .collect::<String>();
++    dir.join(key)
++}
++
++fn dump_pair(
++    name: &str,
++    item: &str,
++    rust_bytes: impl FnOnce() -> Option<Vec<u8>>,
++    hb_bytes: impl FnOnce(&Path) -> usize,
++) {
++    let Some(dir) = std::env::var_os("SOFEL_0322_DUMP_DIR") else {
++        return;
++    };
++    let dir = Path::new(&dir);
++    std::fs::create_dir_all(dir).expect("create subset output directory");
++    let rust_path = output_path(dir, name, item, "sofel");
++    let hb_path = output_path(dir, name, item, "hb");
++    let bytes = rust_bytes().unwrap_or_default();
++    std::fs::write(&rust_path, &bytes).expect("write sofel subset output");
++    let hb_len = hb_bytes(&hb_path);
++    assert_eq!(
++        hb_len,
++        std::fs::metadata(&hb_path).expect("HB output file").len() as usize
++    );
++}
++
++fn no_hash() -> bool {
++    std::env::var_os("SOFEL_0322_NO_HASH").is_some()
+ }
+ 
+ /// sofel's subset of the glyphs or characters with the flags, as the
+ /// shim's: the hash, 0 on failure.
+ fn ours(font: &Font<'_>, glyphs: &[u32], unicodes: &[u32], flags: Flags) -> u64 {
+     subset(font, &input(glyphs, unicodes, flags)).map_or(0, |b| fnv(&b))
++}
++
++fn ours_len(font: &Font<'_>, glyphs: &[u32], unicodes: &[u32], flags: Flags) -> u64 {
++    subset(font, &input(glyphs, unicodes, flags)).map_or(0, |b| {
++        std::hint::black_box(&b);
++        b.len() as u64
++    })
+ }
+ 
+ fn input(glyphs: &[u32], unicodes: &[u32], flags: Flags) -> Input {
+@@ -87,7 +134,23 @@
+         .map_or(0, |b| fnv(&b))
+ }
+ 
++fn ours_prepared_len(
++    font: &Font<'_>,
++    prepared: &Prepared,
++    glyphs: &[u32],
++    unicodes: &[u32],
++    flags: Flags,
++) -> u64 {
++    Plan::with_prepared(font, prepared, &input(glyphs, unicodes, flags))
++        .and_then(|p| p.execute(font))
++        .map_or(0, |b| {
++            std::hint::black_box(&b);
++            b.len() as u64
++        })
++}
++
+ pub fn subset_items(b: &mut Bench, testdata: &Path) {
++    let no_hash = no_hash();
+     let chars: BTreeSet<u32> = TEXTS
+         .iter()
+         .flat_map(|t| {
+@@ -112,52 +175,145 @@
+         glyphs.insert(font.num_glyphs().saturating_sub(1));
+         let glyphs: Vec<u32> = glyphs.into_iter().collect();
+         let item = format!("subset ({} glyphs, retain-gids)", glyphs.len());
+-        dump_bytes(name, &item, || subset(&font, &input(&glyphs, &[], Flags::RETAIN_GIDS)).ok());
++        dump_bytes(name, &item, || {
++            subset(&font, &input(&glyphs, &[], Flags::RETAIN_GIDS)).ok()
++        });
++        dump_pair(
++            name,
++            &item,
++            || subset(&font, &input(&glyphs, &[], Flags::RETAIN_GIDS)).ok(),
++            |path| hb.subset_unhashed(&glyphs, &[], Flags::RETAIN_GIDS.0, Some(path)),
++        );
+         b.item(
+             name,
+             item,
+-            &mut || ours(&font, &glyphs, &[], Flags::RETAIN_GIDS),
++            &mut || {
++                if no_hash {
++                    ours_len(&font, &glyphs, &[], Flags::RETAIN_GIDS)
++                } else {
++                    ours(&font, &glyphs, &[], Flags::RETAIN_GIDS)
++                }
++            },
+             None,
+             Some((
+-                &mut || hb.subset(&glyphs, &[], Flags::RETAIN_GIDS.0).0,
++                &mut || {
++                    if no_hash {
++                        hb.subset_unhashed(&glyphs, &[], Flags::RETAIN_GIDS.0, None) as u64
++                    } else {
++                        hb.subset(&glyphs, &[], Flags::RETAIN_GIDS.0).0
++                    }
++                },
+                 Compare::Yes,
+             )),
+         );
+         let item = format!("subset ({} characters)", unicodes.len());
+-        dump_bytes(name, &item, || subset(&font, &input(&[], &unicodes, Flags::DEFAULT)).ok());
++        dump_bytes(name, &item, || {
++            subset(&font, &input(&[], &unicodes, Flags::DEFAULT)).ok()
++        });
++        dump_pair(
++            name,
++            &item,
++            || subset(&font, &input(&[], &unicodes, Flags::DEFAULT)).ok(),
++            |path| hb.subset_unhashed(&[], &unicodes, Flags::DEFAULT.0, Some(path)),
++        );
+         b.item(
+             name,
+             item,
+-            &mut || ours(&font, &[], &unicodes, Flags::DEFAULT),
++            &mut || {
++                if no_hash {
++                    ours_len(&font, &[], &unicodes, Flags::DEFAULT)
++                } else {
++                    ours(&font, &[], &unicodes, Flags::DEFAULT)
++                }
++            },
+             None,
+             Some((
+-                &mut || hb.subset(&[], &unicodes, Flags::DEFAULT.0).0,
++                &mut || {
++                    if no_hash {
++                        hb.subset_unhashed(&[], &unicodes, Flags::DEFAULT.0, None) as u64
++                    } else {
++                        hb.subset(&[], &unicodes, Flags::DEFAULT.0).0
++                    }
++                },
+                 Compare::Yes,
+             )),
+         );
+         let prepared = Prepared::new(&font);
+         let preprocessed = HbPreprocessed::new(&hb);
+         let item = format!("subset prepared ({} glyphs, retain-gids)", glyphs.len());
+-        dump_bytes(name, &item, || Plan::with_prepared(&font, &prepared, &input(&glyphs, &[], Flags::RETAIN_GIDS)).and_then(|p| p.execute(&font)).ok());
++        dump_bytes(name, &item, || {
++            Plan::with_prepared(&font, &prepared, &input(&glyphs, &[], Flags::RETAIN_GIDS))
++                .and_then(|p| p.execute(&font))
++                .ok()
++        });
++        dump_pair(
++            name,
++            &item,
++            || {
++                Plan::with_prepared(&font, &prepared, &input(&glyphs, &[], Flags::RETAIN_GIDS))
++                    .and_then(|p| p.execute(&font))
++                    .ok()
++            },
++            |path| preprocessed.subset_unhashed(&glyphs, &[], Flags::RETAIN_GIDS.0, Some(path)),
++        );
+         b.item(
+             name,
+             item,
+-            &mut || ours_prepared(&font, &prepared, &glyphs, &[], Flags::RETAIN_GIDS),
++            &mut || {
++                if no_hash {
++                    ours_prepared_len(&font, &prepared, &glyphs, &[], Flags::RETAIN_GIDS)
++                } else {
++                    ours_prepared(&font, &prepared, &glyphs, &[], Flags::RETAIN_GIDS)
++                }
++            },
+             None,
+             Some((
+-                &mut || preprocessed.subset(&glyphs, &[], Flags::RETAIN_GIDS.0).0,
++                &mut || {
++                    if no_hash {
++                        preprocessed.subset_unhashed(&glyphs, &[], Flags::RETAIN_GIDS.0, None)
++                            as u64
++                    } else {
++                        preprocessed.subset(&glyphs, &[], Flags::RETAIN_GIDS.0).0
++                    }
++                },
+                 Compare::Yes,
+             )),
+         );
+         let item = format!("subset prepared ({} characters)", unicodes.len());
+-        dump_bytes(name, &item, || Plan::with_prepared(&font, &prepared, &input(&[], &unicodes, Flags::DEFAULT)).and_then(|p| p.execute(&font)).ok());
++        dump_bytes(name, &item, || {
++            Plan::with_prepared(&font, &prepared, &input(&[], &unicodes, Flags::DEFAULT))
++                .and_then(|p| p.execute(&font))
++                .ok()
++        });
++        dump_pair(
++            name,
++            &item,
++            || {
++                Plan::with_prepared(&font, &prepared, &input(&[], &unicodes, Flags::DEFAULT))
++                    .and_then(|p| p.execute(&font))
++                    .ok()
++            },
++            |path| preprocessed.subset_unhashed(&[], &unicodes, Flags::DEFAULT.0, Some(path)),
++        );
+         b.item(
+             name,
+             item,
+-            &mut || ours_prepared(&font, &prepared, &[], &unicodes, Flags::DEFAULT),
++            &mut || {
++                if no_hash {
++                    ours_prepared_len(&font, &prepared, &[], &unicodes, Flags::DEFAULT)
++                } else {
++                    ours_prepared(&font, &prepared, &[], &unicodes, Flags::DEFAULT)
++                }
++            },
+             None,
+             Some((
+-                &mut || preprocessed.subset(&[], &unicodes, Flags::DEFAULT.0).0,
++                &mut || {
++                    if no_hash {
++                        preprocessed.subset_unhashed(&[], &unicodes, Flags::DEFAULT.0, None) as u64
++                    } else {
++                        preprocessed.subset(&[], &unicodes, Flags::DEFAULT.0).0
++                    }
++                },
+                 Compare::Yes,
+             )),
+         );
+@@ -192,6 +348,7 @@
+ 
+ /// The static fonts and Unicode subset sizes in perf/benchmark-subset.cc.
+ pub fn unicode_range_items(b: &mut Bench, testdata: &Path) {
++    let no_hash = no_hash();
+     for (name, max) in [
+         ("Roboto-Regular.ttf", 1000),
+         ("Amiri-Regular.ttf", 4096),
+@@ -222,15 +379,40 @@
+         assert!(!chars.is_empty(), "{name}: no mapped characters");
+         for (n, flags, item) in items {
+             let selected = &chars[..chars.len().min(n as usize)];
+-            dump_bytes(name, &item, || Plan::with_prepared(&font, &prepared, &input(&[], selected, flags)).and_then(|p| p.execute(&font)).ok());
++            dump_bytes(name, &item, || {
++                Plan::with_prepared(&font, &prepared, &input(&[], selected, flags))
++                    .and_then(|p| p.execute(&font))
++                    .ok()
++            });
++            dump_pair(
++                name,
++                &item,
++                || {
++                    Plan::with_prepared(&font, &prepared, &input(&[], selected, flags))
++                        .and_then(|p| p.execute(&font))
++                        .ok()
++                },
++                |path| preprocessed.subset_unhashed(&[], selected, flags.0, Some(path)),
++            );
+             b.item(
+                 name,
+                 item,
+-                &mut || ours_prepared(&font, &prepared, &[], selected, flags),
++                &mut || {
++                    if no_hash {
++                        ours_prepared_len(&font, &prepared, &[], selected, flags)
++                    } else {
++                        ours_prepared(&font, &prepared, &[], selected, flags)
++                    }
++                },
+                 None,
+                 Some((
+                     &mut || {
+-                        let (hash, len) = preprocessed.subset(&[], selected, flags.0);
++                        let (hash, len) = if no_hash {
++                            let len = preprocessed.subset_unhashed(&[], selected, flags.0, None);
++                            (len as u64, len)
++                        } else {
++                            preprocessed.subset(&[], selected, flags.0)
++                        };
+                         assert!(len > 0, "{name}: reference subset failed");
+                         hash
+                     },
+@@ -252,4 +434,57 @@
+         assert_eq!(subset_sizes(1000), [10, 64, 512, 1000]);
+         assert_eq!(subset_sizes(10000), [10, 64, 512, 4096, 10000]);
+     }
+-}
++
++    #[test]
++    fn root_adr0322_i2_output_paths_separate_rust_and_hb() {
++        let dir = Path::new("/tmp/subsets");
++        let ours = output_path(
++            dir,
++            "Mplus1p-Regular.ttf",
++            "subset unicode range 10000",
++            "sofel",
++        );
++        let hb = output_path(
++            dir,
++            "Mplus1p-Regular.ttf",
++            "subset unicode range 10000",
++            "hb",
++        );
++        assert_ne!(ours, hb);
++        assert_eq!(
++            ours.file_name().unwrap(),
++            "Mplus1p_Regular_ttf__subset_unicode_range_10000__sofel"
++        );
++        assert_eq!(
++            hb.file_name().unwrap(),
++            "Mplus1p_Regular_ttf__subset_unicode_range_10000__hb"
++        );
++    }
++
++    #[test]
++    fn root_adr0322_i1_i2_small_subset_is_generated_and_dumped() {
++        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
++            .join("../target/testdata/harfbuzz/test/subset/data/fonts/Roboto-Regular.ttf");
++        let bytes = std::fs::read(path).unwrap();
++        let font = Font::new(&bytes, 0).unwrap();
++        let hb = HbFont::open(&bytes).unwrap();
++        let prepared = Prepared::new(&font);
++        let preprocessed = HbPreprocessed::new(&hb);
++        let unicodes = preprocessed.first_unicodes(10);
++        let input = input(&[], &unicodes, Flags::DEFAULT);
++        let rust_bytes = Plan::with_prepared(&font, &prepared, &input)
++            .and_then(|plan| plan.execute(&font))
++            .unwrap();
++        let output = std::env::temp_dir().join(format!("sofel-0322-{}-subset", std::process::id()));
++        let hb_len = preprocessed.subset_unhashed(&[], &unicodes, Flags::DEFAULT.0, Some(&output));
++        let hb_bytes = std::fs::read(&output).unwrap();
++        std::fs::remove_file(&output).unwrap();
++        assert!(hb_len > 0);
++        assert_eq!(hb_len, hb_bytes.len());
++        assert_eq!(rust_bytes, hb_bytes);
++        assert_eq!(
++            ours_prepared_len(&font, &prepared, &[], &unicodes, Flags::DEFAULT),
++            hb_len as u64
++        );
++    }
++}
+--- a/bench/src/ffi.rs
++++ b/bench/src/ffi.rs
+@@ -1,7 +1,9 @@
+ //! The functions of bench/c/shim.c (ADR 0013). Declared by hand; the
+ //! shim keeps FreeType's and HarfBuzz's structs out of Rust.
+ 
+-use std::os::raw::{c_int, c_long, c_uchar, c_uint, c_ulong, c_void};
++use std::ffi::CString;
++use std::os::raw::{c_char, c_int, c_long, c_uchar, c_uint, c_ulong, c_void};
++use std::path::Path;
+ 
+ unsafe extern "C" {
+     fn bft_set_design(face: *mut c_void, count: c_uint, coords: *mut c_long) -> c_int;
+@@ -96,6 +98,15 @@
+         flags: c_uint,
+         len: *mut c_uint,
+     ) -> u64;
++    pub fn bhb_subset_face_unhashed(
++        face: *mut c_void,
++        glyphs: *const c_uint,
++        num_glyphs: c_uint,
++        unicodes: *const c_uint,
++        num_unicodes: c_uint,
++        flags: c_uint,
++        output_path: *const c_char,
++    ) -> c_long;
+     pub fn bhb_subset_preprocess(font: *mut c_void) -> *mut c_void;
+     pub fn bhb_face_glyph_count(face: *mut c_void) -> c_uint;
+     pub fn bhb_face_destroy(face: *mut c_void);
+@@ -108,6 +119,15 @@
+         flags: c_uint,
+         len: *mut c_uint,
+     ) -> u64;
++    pub fn bhb_subset_unhashed(
++        font: *mut c_void,
++        glyphs: *const c_uint,
++        num_glyphs: c_uint,
++        unicodes: *const c_uint,
++        num_unicodes: c_uint,
++        flags: c_uint,
++        output_path: *const c_char,
++    ) -> c_long;
+ 
+     fn hb_set_create() -> *mut c_void;
+     fn hb_set_destroy(set: *mut c_void);
+@@ -287,6 +307,35 @@
+         };
+         (h, len as usize)
+     }
++    pub fn subset_unhashed(
++        &self,
++        glyphs: &[u32],
++        unicodes: &[u32],
++        flags: u32,
++        output_path: Option<&Path>,
++    ) -> usize {
++        let path = output_path.map(|path| CString::new(path.to_string_lossy().as_bytes()).unwrap());
++        // SAFETY: the font, arrays, and optional path remain valid for the call.
++        let len = unsafe {
++            bhb_subset_unhashed(
++                self.0,
++                glyphs.as_ptr(),
++                glyphs.len() as c_uint,
++                unicodes.as_ptr(),
++                unicodes.len() as c_uint,
++                flags,
++                path.as_ref().map_or(std::ptr::null(), |path| path.as_ptr()),
++            )
++        };
++        assert!(len >= 0, "HarfBuzz subset output write failed");
++        if len == 0
++            && let Some(path) = output_path
++            && !path.exists()
++        {
++            std::fs::write(path, []).expect("write failed subset marker");
++        }
++        len as usize
++    }
+     pub fn nominal_glyph(&self, c: u32) -> u32 {
+         // SAFETY: a valid font.
+         unsafe { bhb_nominal_glyph(self.0, c) }
+@@ -394,6 +443,35 @@
+             )
+         };
+         (h, len as usize)
++    }
++    pub fn subset_unhashed(
++        &self,
++        glyphs: &[u32],
++        unicodes: &[u32],
++        flags: u32,
++        output_path: Option<&Path>,
++    ) -> usize {
++        let path = output_path.map(|path| CString::new(path.to_string_lossy().as_bytes()).unwrap());
++        // SAFETY: the preprocessed face, arrays, and optional path remain valid for the call.
++        let len = unsafe {
++            bhb_subset_face_unhashed(
++                self.0,
++                glyphs.as_ptr(),
++                glyphs.len() as c_uint,
++                unicodes.as_ptr(),
++                unicodes.len() as c_uint,
++                flags,
++                path.as_ref().map_or(std::ptr::null(), |path| path.as_ptr()),
++            )
++        };
++        assert!(len >= 0, "HarfBuzz subset output write failed");
++        if len == 0
++            && let Some(path) = output_path
++            && !path.exists()
++        {
++            std::fs::write(path, []).expect("write failed subset marker");
++        }
++        len as usize
+     }
+ }
+ 
+--- a/bench/c/shim.c
++++ b/bench/c/shim.c
+@@ -5,6 +5,7 @@
+  */
+ 
+ #include <limits.h>
++#include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
+ 
+@@ -633,6 +634,68 @@
+   return h;
+ }
+ 
++/* ADR 0322: produce and destroy the full subset, without hashing its bytes.
++ * A non-NULL output_path saves the blob outside timing for byte comparison.
++ * Return -1 on a file error and 0 on subset failure. */
++long bhb_subset_face_unhashed(void *face_, const unsigned *glyphs, unsigned num_glyphs,
++                              const unsigned *unicodes, unsigned num_unicodes,
++                              unsigned flags, const char *output_path)
++{
++  hb_face_t *face = (hb_face_t *)face_;
++  hb_subset_input_t *input = hb_subset_input_create_or_fail();
++  hb_set_t *gs, *us;
++  hb_face_t *out;
++  hb_blob_t *blob;
++  const char *data;
++  unsigned n = 0, i;
++  long result;
++  if (!input)
++    return 0;
++  gs = hb_subset_input_glyph_set(input);
++  us = hb_subset_input_unicode_set(input);
++  for (i = 0; i < num_glyphs; i++)
++    hb_set_add(gs, glyphs[i]);
++  for (i = 0; i < num_unicodes; i++)
++    hb_set_add(us, unicodes[i]);
++  hb_subset_input_set_flags(input, flags);
++  out = hb_subset_or_fail(face, input);
++  hb_subset_input_destroy(input);
++  if (!out)
++    return 0;
++  blob = hb_face_reference_blob(out);
++  data = hb_blob_get_data(blob, &n);
++  if (output_path) {
++    FILE *file = fopen(output_path, "wb");
++    if (!file) {
++      result = -1;
++    } else {
++      size_t written = fwrite(data, 1, n, file);
++      int closed = fclose(file);
++      result = written == n && closed == 0 ? (long)n : -1;
++    }
++  } else {
++    /* Demand the produced blob's data even under link-time optimization. */
++    if (n) {
++      volatile const unsigned char *p = (volatile const unsigned char *)data;
++      volatile unsigned char first = p[0], last = p[n - 1];
++      (void)first;
++      (void)last;
++    }
++    result = (long)n;
++  }
++  hb_blob_destroy(blob);
++  hb_face_destroy(out);
++  return result;
++}
++
++long bhb_subset_unhashed(void *font, const unsigned *glyphs, unsigned num_glyphs,
++                          const unsigned *unicodes, unsigned num_unicodes,
++                          unsigned flags, const char *output_path)
++{
++  return bhb_subset_face_unhashed(hb_font_get_face((hb_font_t *)font), glyphs, num_glyphs,
++                                  unicodes, num_unicodes, flags, output_path);
++}
++
+ /* bhb_subset_face on the font's face. */
+ unsigned long long bhb_subset(void *font, const unsigned *glyphs, unsigned num_glyphs,
+                               const unsigned *unicodes, unsigned num_unicodes, unsigned flags,
+--- a/bench/src/variation_deltas.rs
++++ b/bench/src/variation_deltas.rs
+@@ -138,6 +138,7 @@
+         let mut b = Bench {
+             once: true,
+             filter: Some("item delta".into()),
++            number: 0,
+             rows: vec![],
+             checks: vec![],
+         };

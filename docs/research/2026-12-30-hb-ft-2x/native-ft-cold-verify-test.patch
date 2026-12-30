@@ -1,0 +1,85 @@
+--- a/bench/tests/native_cold.rs
++++ b/bench/tests/native_cold.rs
+@@ -0,0 +1,82 @@
++#[allow(dead_code)]
++#[path = "../src/ffi.rs"]
++mod ffi;
++
++#[link(name = "benchshim", kind = "static")]
++#[link(name = "harfbuzz", kind = "static")]
++#[link(name = "freetype", kind = "static")]
++unsafe extern "C" {}
++
++use ffi::FtFace;
++use sofel_font::Font;
++use sofel_font::read::GlyphId;
++use sofel_outline::{HintTarget, Outlines, Scratch};
++
++const FONTS: [(&str, &str); 5] = [
++    ("Roboto-Regular", "harfbuzz/perf/fonts/Roboto-Regular.ttf"),
++    (
++        "Comfortaa-Regular-new",
++        "harfbuzz/test/subset/data/fonts/Comfortaa-Regular-new.ttf",
++    ),
++    (
++        "NotoNastaliqUrdu-Regular",
++        "harfbuzz/perf/fonts/NotoNastaliqUrdu-Regular.ttf",
++    ),
++    (
++        "RobotoFlex-Variable",
++        "harfbuzz/test/subset/data/fonts/RobotoFlex-Variable.ttf",
++    ),
++    (
++        "SourceSerifVariable-Roman",
++        "harfbuzz/test/subset/data/fonts/SourceSerifVariable-Roman.ttf",
++    ),
++];
++
++#[test]
++fn root_adr0319_i2_cold_face_first_glyph_is_identical() {
++    let version = FtFace::require_v40().expect("FreeType interpreter version 40");
++    eprintln!("FREETYPE_COLD_V40 version={version:?}");
++    let testdata = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/testdata");
++    for (name, path) in FONTS {
++        let bytes = std::fs::read(testdata.join(path)).expect("font bytes preloaded");
++        for (light, target) in [(false, HintTarget::Normal), (true, HintTarget::Light)] {
++            for repeat in 0..3 {
++                let font = Font::new(&bytes, 0).expect("fresh sofel face");
++                let glyph = font.nominal_glyph(u32::from('a')).unwrap_or(GlyphId(1));
++                let outlines = Outlines::new(font.default_instance());
++                let mut scratch = Scratch::default();
++                let ours = outlines
++                    .load_truetype_v40(glyph, 16, target, &mut scratch)
++                    .expect("fresh sofel first glyph");
++                let ft = FtFace::open(&bytes).expect("fresh FreeType face");
++                assert!(ft.set_ppem_checked(16), "{name}: fresh FreeType 16px");
++                let theirs = ft
++                    .native_snapshot(glyph.0, light)
++                    .expect("fresh FreeType first glyph");
++                assert_eq!(i64::from(ours.1), theirs.advance, "{name}: advance");
++                assert_eq!(
++                    scratch.points().len(),
++                    theirs.points.len(),
++                    "{name}: point count"
++                );
++                for (index, (point, &(x, y))) in
++                    scratch.points().iter().zip(&theirs.points).enumerate()
++                {
++                    assert_eq!(
++                        (i64::from(point.x), i64::from(point.y)),
++                        (x, y),
++                        "{name}: point {index}"
++                    );
++                }
++                assert_eq!(scratch.point_tags(), theirs.raw_tags, "{name}: raw tags");
++                assert_eq!(scratch.contour_ends(), theirs.ends, "{name}: contour ends");
++                eprintln!(
++                    "COLD_VERIFY font={name} light={light} repeat={repeat} glyph={} points={} advance={}",
++                    glyph.0,
++                    theirs.points.len(),
++                    theirs.advance
++                );
++            }
++        }
++    }
++}

@@ -1,0 +1,6 @@
+control0320 sofel-outline 21ba14c2bfa826a2 420634221189746966 .worktrees/hb-ft-2x-native-empty-glyph-zone/target/adr0320-release/release/build/sofel-outline/21ba14c2bfa826a2/fingerprint/lib-sofel_outline.json
+control0320 sofel-read 5004da386dce4ac4 7251525214677999862 .worktrees/hb-ft-2x-native-empty-glyph-zone/target/adr0320-release/release/build/sofel-read/5004da386dce4ac4/fingerprint/lib-sofel_read.json
+control0320 sofel-bench ba028ed0bf75f4d9 17580341551019179601 .worktrees/hb-ft-2x-native-empty-glyph-zone/target/adr0320-release/release/build/sofel-bench/ba028ed0bf75f4d9/fingerprint/bin-sofel-bench.json
+trial0361 sofel-outline bed9acf79d7a6c13 420634221189746966 .worktrees/hb-ft-2x-native-stack-slots/target/adr0361-release/release/build/sofel-outline/bed9acf79d7a6c13/fingerprint/lib-sofel_outline.json
+trial0361 sofel-read 7a1915d71c90405d 7251525214677999862 .worktrees/hb-ft-2x-native-stack-slots/target/adr0361-release/release/build/sofel-read/7a1915d71c90405d/fingerprint/lib-sofel_read.json
+trial0361 sofel-bench 90510b857fcdd5e0 17580341551019179601 .worktrees/hb-ft-2x-native-stack-slots/target/adr0361-release/release/build/sofel-bench/90510b857fcdd5e0/fingerprint/bin-sofel-bench.json

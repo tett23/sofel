@@ -1,0 +1,10 @@
+case=roboto
+font=457704583c170bec
+text=3aca041d167662e5
+first=0:67
+lines=1893
+base=ResolvedProperties { direction: Ltr, script: Some(Script([76, 97, 116, 110])), language: None }
+alt=ResolvedProperties { direction: Ltr, script: Some(Script([68, 117, 112, 108])), language: None }
+feature=kern:0:0:4294967295
+location=default
+scale=unscaled

@@ -1,0 +1,16 @@
+PLAN_PAIR_INPUT N=100 seed=5836172535863019168 ppem=32 mixed=false warm_refs=true first_new_call=cold
+PLAN_PAIR N=100 seed=5836172535863019168 round=0 side=old ns=2436666 internal_ns=646041 cycles=2382513 instructions=5789590 hits=0 misses=0 prepare_ns=0 ok=100 fb=0 err=0 px=66899 pixel_sum=3990390
+PLAN_PAIR N=100 seed=5836172535863019168 round=0 side=new ns=620542 internal_ns=605375 cycles=1377236 instructions=4902456 hits=0 misses=6 prepare_ns=174583 ok=100 fb=0 err=0 px=66899 pixel_sum=3990390
+PLAN_PAIR N=100 seed=5836172535863019168 round=0 side=hb_ft ns=1042250 internal_ns=1037625 cycles=2304418 instructions=5871116 hits=0 misses=0 prepare_ns=0 ok=100 fb=0 err=0 px=66899 pixel_sum=3990390
+PLAN_PAIR N=100 seed=5836172535863019168 round=1 side=hb_ft ns=653708 internal_ns=650583 cycles=1362251 instructions=3652664 hits=0 misses=0 prepare_ns=0 ok=100 fb=0 err=0 px=66899 pixel_sum=3990390
+PLAN_PAIR N=100 seed=5836172535863019168 round=1 side=new ns=1892084 internal_ns=1880458 cycles=1169237 instructions=3283384 hits=6 misses=0 prepare_ns=0 ok=100 fb=0 err=0 px=66899 pixel_sum=3990390
+PLAN_PAIR N=100 seed=5836172535863019168 round=1 side=old ns=903417 internal_ns=492125 cycles=1661482 instructions=4960086 hits=0 misses=0 prepare_ns=0 ok=100 fb=0 err=0 px=66899 pixel_sum=3990390
+PLAN_PAIR N=100 seed=5836172535863019168 round=2 side=old ns=753042 internal_ns=563333 cycles=1453585 instructions=4920528 hits=0 misses=0 prepare_ns=0 ok=100 fb=0 err=0 px=66899 pixel_sum=3990390
+PLAN_PAIR N=100 seed=5836172535863019168 round=2 side=new ns=422542 internal_ns=413667 cycles=942179 instructions=3184149 hits=6 misses=0 prepare_ns=0 ok=100 fb=0 err=0 px=66899 pixel_sum=3990390
+PLAN_PAIR N=100 seed=5836172535863019168 round=2 side=hb_ft ns=3502750 internal_ns=3496292 cycles=1856715 instructions=3742164 hits=0 misses=0 prepare_ns=0 ok=100 fb=0 err=0 px=66899 pixel_sum=3990390
+PLAN_PAIR N=100 seed=5836172535863019168 round=3 side=hb_ft ns=37285209 internal_ns=37276042 cycles=2675604 instructions=3909126 hits=0 misses=0 prepare_ns=0 ok=100 fb=0 err=0 px=66899 pixel_sum=3990390
+PLAN_PAIR N=100 seed=5836172535863019168 round=3 side=new ns=806875 internal_ns=773458 cycles=1456544 instructions=3306923 hits=6 misses=0 prepare_ns=0 ok=100 fb=0 err=0 px=66899 pixel_sum=3990390
+PLAN_PAIR N=100 seed=5836172535863019168 round=3 side=old ns=841625 internal_ns=630167 cycles=1452660 instructions=4962888 hits=0 misses=0 prepare_ns=0 ok=100 fb=0 err=0 px=66899 pixel_sum=3990390
+PLAN_PAIR N=100 seed=5836172535863019168 round=4 side=old ns=544917 internal_ns=383917 cycles=1205877 instructions=4902836 hits=0 misses=0 prepare_ns=0 ok=100 fb=0 err=0 px=66899 pixel_sum=3990390
+PLAN_PAIR N=100 seed=5836172535863019168 round=4 side=new ns=369542 internal_ns=365250 cycles=818955 instructions=3176120 hits=6 misses=0 prepare_ns=0 ok=100 fb=0 err=0 px=66899 pixel_sum=3990390
+PLAN_PAIR N=100 seed=5836172535863019168 round=4 side=hb_ft ns=3170709 internal_ns=3165666 cycles=1625148 instructions=3652907 hits=0 misses=0 prepare_ns=0 ok=100 fb=0 err=0 px=66899 pixel_sum=3990390

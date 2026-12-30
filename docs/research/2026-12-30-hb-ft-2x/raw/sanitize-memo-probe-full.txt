@@ -1,0 +1,4 @@
+SANITIZE_PROBE case=roboto font_fnv1a=457704583c170bec text_fnv1a=3aca041d167662e5 calls=78 unique=78 repeats=0 overflow=0 successful_budget=91595 repeated_budget=0 table_bytes=393216
+SANITIZE_PROBE case=devanagari font_fnv1a=2772e2215e4fb16a text_fnv1a=72cf54ecf24df50a calls=152 unique=150 repeats=2 overflow=0 successful_budget=37946 repeated_budget=32 table_bytes=393216
+SANITIZE_PROBE case=gulzar font_fnv1a=f5082676fa86ef25 text_fnv1a=743ff852bacef481 calls=5176 unique=5138 repeats=38 overflow=0 successful_budget=1320392 repeated_budget=103510 table_bytes=393216
+SANITIZE_PROBE case=duployan font_fnv1a=727ac3d37b0a23fb text_fnv1a=9e3f1bf5a2adf3be calls=5539 unique=5539 repeats=0 overflow=0 successful_budget=1072780 repeated_budget=0 table_bytes=393216

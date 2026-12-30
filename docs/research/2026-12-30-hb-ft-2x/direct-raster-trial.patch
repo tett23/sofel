@@ -1,0 +1,1541 @@
+diff --git a/crates/sofel-glyph-render/src/lib.rs b/crates/sofel-glyph-render/src/lib.rs
+index 97c1077c..7b65e0f2 100644
+--- a/crates/sofel-glyph-render/src/lib.rs
++++ b/crates/sofel-glyph-render/src/lib.rs
+@@ -290,10 +290,18 @@ pub fn render_loaded<'r>(
+         ppem: Some((ppem, ppem)),
+     };
+     raster.clear();
++    let multiplier = if info.overlap { 4 } else { 1 };
++    let outline = sofel_raster::OutlinePoints {
++        points: scratch.points(),
++        tags: scratch.point_tags(),
++        ends: scratch.contour_ends(),
++    };
++    if raster.render_points(outline, b.shift(), multiplier, b, options) {
++        return Ok(raster.placed_bitmap(b));
++    }
+     let mut pen = raster
+         .begin_placed(b, options)
+         .map_err(RenderError::Raster)?;
+-    let multiplier = if info.overlap { 4 } else { 1 };
+     scratch
+         .decompose(b.shift(), multiplier, &mut pen)
+         .map_err(RenderError::Outline)?;
+diff --git a/crates/sofel-raster/src/direct.rs b/crates/sofel-raster/src/direct.rs
+new file mode 100644
+index 00000000..27134f47
+--- /dev/null
++++ b/crates/sofel-raster/src/direct.rs
+@@ -0,0 +1,525 @@
++//! Drawing an outline whose points all lie inside its bitmap: no clipping,
++//! no record of the touched cells, and one array of differences instead of
++//! cover and area cells.
++//!
++//! A cell of FreeType's gray raster holds `cover` and `area`; the sweep
++//! gives sample `x` the value `512 * (cover_0 + .. + cover_x) - area_x`.
++//! That is the running sum of an array to which each cell adds
++//! `512 * cover - area` at `x` and `area` at `x + 1`, so the array stores
++//! only these differences and the sweep is one prefix sum (in wrapping
++//! arithmetic, the same as FreeType's for every input).
++
++use alloc::boxed::Box;
++
++use sofel_geom::Point;
++
++use crate::{Bitmap, FillRule, PixelBox, Rasterizer, RenderOptions, too_large};
++
++/// The differences of one bitmap: 1 MiB, of which a bitmap uses only its own
++/// part. A power of two, so that a masked index is always inside.
++const CELLS: usize = 1 << 18;
++const MASK: usize = CELLS - 1;
++const ONE: i32 = 256;
++/// The widest row, in samples: bounds the coordinates for `i32`.
++const MAX_WIDTH: usize = 1024;
++
++pub(crate) type Deltas = Box<[i32; CELLS]>;
++
++/// A loaded outline: FreeType's points (26.6), tags and the inclusive last
++/// point of each contour.
++#[derive(Clone, Copy, Debug)]
++pub struct OutlinePoints<'a> {
++    /// The points.
++    pub points: &'a [Point],
++    /// The tag of each point; the low two bits are 1 on the curve, 0 for a
++    /// quadratic and 2 for a cubic control point.
++    pub tags: &'a [u8],
++    /// The index of the last point of each contour.
++    pub ends: &'a [usize],
++}
++
++struct Canvas<'a> {
++    cells: &'a mut [i32; CELLS],
++    stride: usize,
++    /// The current point, 24.8.
++    x: i32,
++    y: i32,
++}
++
++impl Canvas<'_> {
++    /// `FT_INTEGRATE`: cover `a` and area `a * s` in the cell at `i`.
++    #[inline(always)]
++    #[allow(clippy::indexing_slicing)] // The mask keeps the index inside.
++    fn add(&mut self, i: usize, a: i32, s: i32) {
++        let area = a.wrapping_mul(s);
++        let rest = a.wrapping_shl(9).wrapping_sub(area);
++        let p = &mut self.cells[i & MASK];
++        *p = p.wrapping_add(rest);
++        let q = &mut self.cells[i.wrapping_add(1) & MASK];
++        *q = q.wrapping_add(area);
++    }
++
++    #[inline(always)]
++    fn index(&self, ex: i32, ey: i32) -> usize {
++        (ey.cast_unsigned() as usize)
++            .wrapping_mul(self.stride)
++            .wrapping_add(ex.cast_unsigned() as usize)
++    }
++
++    /// `gray_render_line` to a point in 24.8.
++    #[inline(always)]
++    fn line(&mut self, x2: i32, y2: i32) {
++        let (x1, y1) = (self.x, self.y);
++        self.x = x2;
++        self.y = y2;
++        let dy = y2.wrapping_sub(y1);
++        if dy == 0 {
++            return;
++        }
++        let dx = x2.wrapping_sub(x1);
++        let (ex1, ey1, ex2, ey2) = (x1 >> 8, y1 >> 8, x2 >> 8, y2 >> 8);
++        let i = self.index(ex1, ey1);
++        if ex1 == ex2 && ey1 == ey2 {
++            self.add(i, dy, (x1 & 255).wrapping_add(x2 & 255));
++        } else if dx == 0 {
++            self.vertical(i, (x1 & 255).wrapping_mul(2), y1, y2);
++        } else {
++            let steps = ex1.abs_diff(ex2).wrapping_add(ey1.abs_diff(ey2));
++            match (dx > 0, dy > 0) {
++                (true, true) => self.walk::<true, true>(i, x1, y1, x2, y2, steps),
++                (true, false) => self.walk::<true, false>(i, x1, y1, x2, y2, steps),
++                (false, true) => self.walk::<false, true>(i, x1, y1, x2, y2, steps),
++                (false, false) => self.walk::<false, false>(i, x1, y1, x2, y2, steps),
++            }
++        }
++    }
++
++    /// A vertical line over at least two rows.
++    #[inline(always)]
++    fn vertical(&mut self, mut i: usize, s: i32, y1: i32, y2: i32) {
++        let up = y2 > y1;
++        let (full, step) = if up {
++            (ONE, self.stride)
++        } else {
++            (-ONE, self.stride.wrapping_neg())
++        };
++        // The part of the first row: up to its top, or down to its bottom.
++        let first = if up {
++            ONE.wrapping_sub(y1 & 255)
++        } else {
++            (y1 & 255).wrapping_neg()
++        };
++        self.add(i, first, s);
++        i = i.wrapping_add(step);
++        let rows = (y1 >> 8).abs_diff(y2 >> 8);
++        for _ in 1..rows {
++            self.add(i, full, s);
++            i = i.wrapping_add(step);
++        }
++        let last = if up {
++            y2 & 255
++        } else {
++            (y2 & 255).wrapping_sub(ONE)
++        };
++        self.add(i, last, s);
++    }
++
++    /// The cells of a slanted line, one step to a neighbour at a time.
++    ///
++    /// FreeType carries `prod`, the cross product of the direction and the
++    /// position from the cell's corner, and compares it to find the side
++    /// the line leaves through. `t` is that test made linear: the line
++    /// leaves through a vertical side when `t >= 0`. The numerators of
++    /// `FT_UDIV` are linear in `t` too. The number of steps is the
++    /// distance between the end cells, so the loop has no other branch.
++    #[inline(always)]
++    fn walk<const RIGHT: bool, const UP: bool>(
++        &mut self,
++        mut i: usize,
++        x1: i32,
++        y1: i32,
++        x2: i32,
++        y2: i32,
++        steps: u32,
++    ) {
++        let dx = x2.wrapping_sub(x1);
++        let dy = y2.wrapping_sub(y1);
++        let (adx, ady) = (dx.unsigned_abs(), dy.unsigned_abs());
++        let rx = u32::MAX.checked_div(adx).unwrap_or(0);
++        let ry = u32::MAX.checked_div(ady).unwrap_or(0);
++        let wide = adx.wrapping_shl(8).cast_signed();
++        let tall = ady.wrapping_shl(8).cast_signed();
++        let (mut fx, mut fy) = (x1 & 255, y1 & 255);
++        let prod = dx.wrapping_mul(fy).wrapping_sub(dy.wrapping_mul(fx));
++        // The numerator of the crossing with the vertical side.
++        let nx = if RIGHT {
++            prod.wrapping_add(dy.wrapping_shl(8))
++        } else {
++            prod.wrapping_neg()
++        };
++        let limit = if RIGHT { wide } else { wide.wrapping_sub(1) };
++        let mut t = if UP { limit.wrapping_sub(nx) } else { nx };
++        let (out_x, in_x, step_x) = if RIGHT {
++            (ONE, 0, 1usize)
++        } else {
++            (0, ONE, 1usize.wrapping_neg())
++        };
++        let (out_y, in_y, step_y) = if UP {
++            (ONE, 0, self.stride)
++        } else {
++            (0, ONE, self.stride.wrapping_neg())
++        };
++        for _ in 0..steps {
++            let side = t >= 0;
++            let num_x = if UP { limit.wrapping_sub(t) } else { t };
++            let num_y = match (RIGHT, UP) {
++                (true, _) => t.wrapping_add(tall),
++                (false, true) => !t,
++                (false, false) => t.wrapping_neg(),
++            };
++            let num = if side { num_x } else { num_y };
++            let r = if side { rx } else { ry };
++            let v = udiv(num, r);
++            let to_x = if side { out_x } else { v };
++            let to_y = if side { v } else { out_y };
++            self.add(i, to_y.wrapping_sub(fy), fx.wrapping_add(to_x));
++            fx = if side { in_x } else { v };
++            fy = if side { v } else { in_y };
++            i = i.wrapping_add(if side { step_x } else { step_y });
++            t = t.wrapping_add(if side { tall.wrapping_neg() } else { wide });
++        }
++        self.add(i, (y2 & 255).wrapping_sub(fy), fx.wrapping_add(x2 & 255));
++    }
++
++    /// `gray_render_conic`; the points are in 24.8.
++    #[inline(always)]
++    fn conic(&mut self, x1: i32, y1: i32, x2: i32, y2: i32) {
++        let (x0, y0) = (self.x, self.y);
++        let (bx, by) = (x1.wrapping_sub(x0), y1.wrapping_sub(y0));
++        let ax = x2.wrapping_sub(x1).wrapping_sub(bx);
++        let ay = y2.wrapping_sub(y1).wrapping_sub(by);
++        let d = ax.unsigned_abs().max(ay.unsigned_abs());
++        if d <= 64 {
++            self.line(x2, y2);
++            return;
++        }
++        // The least k with d >> 2k <= 64: 2^k lines.
++        let k = 33u32.wrapping_sub((d / 65).leading_zeros()) >> 1;
++        let shift = 16u32.wrapping_sub(k);
++        let wide = |v: i32, s: u32| i64::from(v).wrapping_shl(s);
++        let mut rx = wide(ax, shift.wrapping_mul(2));
++        let mut ry = wide(ay, shift.wrapping_mul(2));
++        let mut qx = wide(bx, shift.wrapping_add(17)).wrapping_add(rx);
++        let mut qy = wide(by, shift.wrapping_add(17)).wrapping_add(ry);
++        rx = rx.wrapping_mul(2);
++        ry = ry.wrapping_mul(2);
++        let mut px = wide(x0, 32);
++        let mut py = wide(y0, 32);
++        for _ in 0..1u32.wrapping_shl(k) {
++            px = px.wrapping_add(qx);
++            py = py.wrapping_add(qy);
++            qx = qx.wrapping_add(rx);
++            qy = qy.wrapping_add(ry);
++            self.line(high(px), high(py));
++        }
++    }
++
++    /// `gray_render_cubic` with `gray_split_cubic`; the points are in 24.8.
++    fn cubic(&mut self, p1: [i32; 2], p2: [i32; 2], p3: [i32; 2]) {
++        const DEPTH: usize = 16;
++        let mut stack = [[[0i32; 2]; 3]; DEPTH];
++        let mut depth = 0usize;
++        let mut arc = [p1, p2, p3];
++        loop {
++            let p0 = [self.x, self.y];
++            let [a, b, c] = arc;
++            if depth.wrapping_add(1) < DEPTH && !flat(p0, a, b, c) {
++                let mid = |f: fn(i32, i32, i32, i32) -> i32| {
++                    [f(p0[0], a[0], b[0], c[0]), f(p0[1], a[1], b[1], c[1])]
++                };
++                let far = [
++                    mid(|_, a, b, c| a.wrapping_add(b.wrapping_mul(2)).wrapping_add(c) >> 2),
++                    mid(|_, _, b, c| b.wrapping_add(c) >> 1),
++                    c,
++                ];
++                if let Some(e) = stack.get_mut(depth) {
++                    *e = far;
++                }
++                depth = depth.wrapping_add(1);
++                arc = [
++                    mid(|z, a, _, _| z.wrapping_add(a) >> 1),
++                    mid(|z, a, b, _| z.wrapping_add(a.wrapping_mul(2)).wrapping_add(b) >> 2),
++                    mid(|z, a, b, c| {
++                        z.wrapping_add(a.wrapping_add(b).wrapping_mul(3))
++                            .wrapping_add(c)
++                            >> 3
++                    }),
++                ];
++                continue;
++            }
++            self.line(c[0], c[1]);
++            if depth == 0 {
++                return;
++            }
++            depth = depth.wrapping_sub(1);
++            arc = stack.get(depth).copied().unwrap_or(arc);
++        }
++    }
++}
++
++/// Whether FreeType draws the arc as one line.
++#[inline(always)]
++fn flat(p0: [i32; 2], p1: [i32; 2], p2: [i32; 2], p3: [i32; 2]) -> bool {
++    let far = |p0: i32, p1: i32, p2: i32, p3: i32| {
++        // 2 * arc[0] - 3 * arc[1] + arc[3] and arc[0] - 3 * arc[2] + 2 * arc[3],
++        // where FreeType's arc is from the end to the start.
++        let u = p3
++            .wrapping_mul(2)
++            .wrapping_sub(p2.wrapping_mul(3))
++            .wrapping_add(p0);
++        let v = p3
++            .wrapping_sub(p1.wrapping_mul(3))
++            .wrapping_add(p0.wrapping_mul(2));
++        (u.unsigned_abs() > 128) | (v.unsigned_abs() > 128)
++    };
++    !(far(p0[0], p1[0], p2[0], p3[0]) | far(p0[1], p1[1], p2[1], p3[1]))
++}
++
++/// `FT_UDIV` of a numerator that is not negative.
++#[inline(always)]
++fn udiv(a: i32, r: u32) -> i32 {
++    let v = u64::from(a.cast_unsigned()).wrapping_mul(u64::from(r)) >> 32;
++    (v as u32).cast_signed()
++}
++
++/// The high half: 32.32 to 24.8 as FreeType's `px >> 32`.
++#[inline(always)]
++fn high(v: i64) -> i32 {
++    (v >> 32) as i32
++}
++
++/// The middle of two coordinates that are not negative (`(a + b) / 2`).
++#[inline(always)]
++fn mid(a: [i32; 2], b: [i32; 2]) -> [i32; 2] {
++    [a[0].wrapping_add(b[0]) >> 1, a[1].wrapping_add(b[1]) >> 1]
++}
++
++impl OutlinePoints<'_> {
++    /// `FT_Outline_Decompose` into the canvas, for points already known to
++    /// be inside. `None` for an outline that FreeType refuses.
++    #[inline(always)]
++    fn draw(&self, offset: Point, multiplier: i32, canvas: &mut Canvas<'_>) -> Option<()> {
++        let mut first = 0usize;
++        for &end in self.ends {
++            let next = end.checked_add(1)?;
++            let points = self.points.get(first..next)?;
++            let tags = self.tags.get(first..next)?;
++            first = next;
++            draw_contour(points, tags, offset, multiplier, canvas)?;
++        }
++        Some(())
++    }
++}
++
++/// One contour, as `FT_Outline_Decompose` with shift 0 and delta 0.
++#[inline(always)]
++fn draw_contour(
++    points: &[Point],
++    tags: &[u8],
++    offset: Point,
++    multiplier: i32,
++    canvas: &mut Canvas<'_>,
++) -> Option<()> {
++    let place = |p: &Point| {
++        [
++            p.x.wrapping_add(offset.x).wrapping_mul(multiplier),
++            p.y.wrapping_add(offset.y).wrapping_mul(multiplier),
++        ]
++    };
++    let up = |p: [i32; 2]| [p[0].wrapping_mul(4), p[1].wrapping_mul(4)];
++    let mut rest = points.iter().zip(tags);
++    let (p0, t0) = rest.clone().next()?;
++    let start = if t0 & 3 == 1 {
++        rest.next();
++        place(p0)
++    } else {
++        let (p, t) = (points.last()?, tags.last()?);
++        if t & 3 == 1 {
++            rest.next_back();
++            place(p)
++        } else if t & 3 == t0 & 3 {
++            mid(place(p0), place(p))
++        } else {
++            return None;
++        }
++    };
++    let s = up(start);
++    canvas.x = s[0];
++    canvas.y = s[1];
++    while let Some((p, t)) = rest.next() {
++        let p = place(p);
++        match t & 3 {
++            1 => {
++                let q = up(p);
++                canvas.line(q[0], q[1]);
++            }
++            0 => {
++                let mut control = p;
++                loop {
++                    let c = up(control);
++                    let Some((p, t)) = rest.next() else {
++                        canvas.conic(c[0], c[1], s[0], s[1]);
++                        return Some(());
++                    };
++                    let p = place(p);
++                    if t & 3 == 1 {
++                        let q = up(p);
++                        canvas.conic(c[0], c[1], q[0], q[1]);
++                        break;
++                    }
++                    if t & 3 != 0 {
++                        return None;
++                    }
++                    let q = up(mid(control, p));
++                    canvas.conic(c[0], c[1], q[0], q[1]);
++                    control = p;
++                }
++            }
++            _ => {
++                let mut first = p;
++                loop {
++                    let (p, t) = rest.next()?;
++                    if t & 3 != 2 {
++                        return None;
++                    }
++                    let second = place(p);
++                    let Some((p, t)) = rest.next() else {
++                        canvas.cubic(up(first), up(second), s);
++                        return Some(());
++                    };
++                    let p = place(p);
++                    match t & 3 {
++                        1 => {
++                            canvas.cubic(up(first), up(second), up(p));
++                            break;
++                        }
++                        2 => {
++                            canvas.cubic(up(first), up(second), up(mid(second, p)));
++                            first = p;
++                        }
++                        _ => return None,
++                    }
++                }
++            }
++        }
++    }
++    canvas.line(s[0], s[1]);
++    Some(())
++}
++
++impl Rasterizer {
++    /// Renders an outline as [`Rasterizer::render_placed`] does with the
++    /// points moved by `offset` and multiplied by `multiplier`, without a
++    /// [`Pen`](sofel_geom::Pen) between: for a bitmap of up to 1024 by
++    /// 256 samples or as many in another shape, with every point inside.
++    /// Returns whether it did; the bitmap is then
++    /// [`Rasterizer::placed_bitmap`]. On `false`, nothing was drawn and the
++    /// caller goes through the other functions, which also report the
++    /// errors.
++    pub fn render_points(
++        &mut self,
++        outline: OutlinePoints<'_>,
++        offset: Point,
++        multiplier: i32,
++        pixel_box: PixelBox,
++        options: RenderOptions,
++    ) -> bool {
++        let (w, h) = (pixel_box.width as usize, pixel_box.rows as usize);
++        let scale = if options.overlap { 4usize } else { 1 };
++        // Two columns on the right for a point on the right edge, one row
++        // on the top for a point on the top edge.
++        let Some(sw) = w.checked_mul(scale).filter(|&sw| sw <= MAX_WIDTH && w > 0) else {
++            return false;
++        };
++        let stride = sw.wrapping_add(9) & !7;
++        let Some(used) = h
++            .checked_mul(scale)
++            .and_then(|sh| sh.checked_add(1)?.checked_mul(stride))
++            .filter(|&n| n <= CELLS && h > 0)
++        else {
++            return false;
++        };
++        // Far below the ends of `i32`: the sums below do not wrap.
++        let far = |v: i32| v.unsigned_abs() > 1 << 30;
++        if self.reference
++            || far(offset.x)
++            || far(offset.y)
++            || self.band_cells < crate::BAND_CELLS
++            || too_large(
++                i64::from(pixel_box.left),
++                i64::from(pixel_box.top),
++                i64::from(pixel_box.width),
++                i64::from(pixel_box.rows),
++                options.ppem,
++            )
++        {
++            return false;
++        }
++        let edge = |samples: usize| i32::try_from(samples.wrapping_mul(64)).unwrap_or(0);
++        let (right, top) = (edge(w), edge(h));
++        let (m, s) = (multiplier, i32::try_from(scale).unwrap_or(1));
++        let outside = outline.points.iter().fold(m != s, |out, p| {
++            let x = p.x.wrapping_add(offset.x);
++            let y = p.y.wrapping_add(offset.y);
++            out | (x.cast_unsigned() > right.cast_unsigned())
++                | (y.cast_unsigned() > top.cast_unsigned())
++        });
++        if outside {
++            return false;
++        }
++        if self.deltas.is_none() {
++            self.deltas = <Deltas>::try_from(alloc::vec![0i32; CELLS].into_boxed_slice()).ok();
++        }
++        let Some(cells) = self.deltas.as_mut() else {
++            return false;
++        };
++        let need = w.wrapping_mul(h).wrapping_add(stride);
++        if self.pixels.len() < need {
++            self.pixels.resize(need, 0);
++        }
++        let mut canvas = Canvas {
++            cells,
++            stride,
++            x: 0,
++            y: 0,
++        };
++        let drawn = outline.draw(offset, multiplier, &mut canvas);
++        let Some(cells) = cells.get_mut(..used) else {
++            return false;
++        };
++        if drawn.is_none() {
++            cells.fill(0);
++            return false;
++        }
++        let nonzero = options.fill == FillRule::NonZero;
++        if scale == 1 {
++            sofel_simd::sweep_deltas(cells, stride, &mut self.pixels, w, h, nonzero);
++        } else {
++            sofel_simd::sweep_deltas_4x4(cells, stride, &mut self.pixels, w, h, nonzero);
++        }
++        true
++    }
++
++    /// The bitmap of the last [`Rasterizer::render_points`] that returned
++    /// `true`, given the same box.
++    pub fn placed_bitmap(&self, pixel_box: PixelBox) -> Bitmap<'_> {
++        let len = (pixel_box.width as usize).saturating_mul(pixel_box.rows as usize);
++        Bitmap {
++            left: pixel_box.left,
++            top: pixel_box.top,
++            width: pixel_box.width,
++            rows: pixel_box.rows,
++            pixels: self.pixels.get(..len).unwrap_or(&[]),
++        }
++    }
++}
+diff --git a/crates/sofel-raster/src/lib.rs b/crates/sofel-raster/src/lib.rs
+index 9ad1092c..620e5495 100644
+--- a/crates/sofel-raster/src/lib.rs
++++ b/crates/sofel-raster/src/lib.rs
+@@ -71,7 +71,9 @@ pub use blend::{
+ };
+ 
+ mod bitmap_sdf;
++mod direct;
+ mod harmony;
++pub use direct::OutlinePoints;
+ mod outline_sdf;
+ mod sdf_math;
+ pub use bitmap_sdf::{BitmapSdfError, bitmap_sdf};
+@@ -188,6 +190,9 @@ pub struct Rasterizer {
+     active_edges: Vec<u32>,
+     pixels: Vec<u8>,
+     lcd_pixels: Vec<u8>,
++    /// The differences of [`Rasterizer::render_points`]; all zero between
++    /// renders.
++    deltas: Option<direct::Deltas>,
+     band_cells: usize,
+     /// Sweep every cell as ADR 0012 did (the reference for tests).
+     reference: bool,
+@@ -1352,6 +1357,7 @@ impl Rasterizer {
+             active_edges: Vec::new(),
+             pixels: Vec::new(),
+             lcd_pixels: Vec::new(),
++            deltas: None,
+             band_cells: cells.max(1),
+             reference: false,
+         }
+diff --git a/crates/sofel-raster/tests/points.rs b/crates/sofel-raster/tests/points.rs
+new file mode 100644
+index 00000000..b4108973
+--- /dev/null
++++ b/crates/sofel-raster/tests/points.rs
+@@ -0,0 +1,264 @@
++//! `Rasterizer::render_points` against the general rasterizer through a
++//! `Pen`, on random outlines inside their boxes.
++
++#![allow(
++    clippy::arithmetic_side_effects,
++    clippy::cast_possible_truncation,
++    clippy::cast_possible_wrap,
++    clippy::cast_sign_loss,
++    clippy::indexing_slicing,
++    clippy::unwrap_used
++)]
++
++use sofel_geom::{Pen, Point};
++use sofel_raster::{FillRule, OutlinePoints, PixelBox, Rasterizer, RenderOptions, pixel_box};
++
++struct Random(u64);
++
++impl Random {
++    fn next(&mut self) -> u32 {
++        self.0 ^= self.0 << 13;
++        self.0 ^= self.0 >> 7;
++        self.0 ^= self.0 << 17;
++        (self.0 >> 16) as u32
++    }
++    fn below(&mut self, n: u32) -> u32 {
++        self.next() % n
++    }
++}
++
++/// `FT_Outline_Decompose` written from its description; `false` when the
++/// outline is invalid.
++fn decompose(points: &[Point], tags: &[u8], ends: &[usize], pen: &mut impl Pen) -> bool {
++    let mid = |a: Point, b: Point| Point {
++        x: (a.x + b.x) / 2,
++        y: (a.y + b.y) / 2,
++    };
++    let mut first = 0;
++    for &end in ends {
++        let mut contour: Vec<(Point, u8)> = (first..=end).map(|i| (points[i], tags[i])).collect();
++        first = end + 1;
++        // Rotate to start on the curve; close with the start point.
++        let start = if contour[0].1 == 1 {
++            contour.remove(0).0
++        } else if contour[contour.len() - 1].1 == 1 {
++            contour.pop().unwrap().0
++        } else if contour[0].1 == contour[contour.len() - 1].1 {
++            mid(contour[0].0, contour[contour.len() - 1].0)
++        } else {
++            return false;
++        };
++        pen.move_to(start);
++        contour.push((start, 1));
++        let mut i = 0;
++        while i < contour.len() {
++            let (p, t) = contour[i];
++            match t {
++                1 => {
++                    pen.line_to(p);
++                    i += 1;
++                }
++                0 => {
++                    let (q, u) = contour[i + 1];
++                    match u {
++                        1 => {
++                            pen.quad_to(p, q);
++                            i += 2;
++                            if i == contour.len() {
++                                break;
++                            }
++                        }
++                        0 => {
++                            pen.quad_to(p, mid(p, q));
++                            i += 1;
++                        }
++                        _ => return false,
++                    }
++                }
++                _ => {
++                    if i + 2 >= contour.len() || contour[i + 1].1 != 2 {
++                        return false;
++                    }
++                    let (c, (q, u)) = (contour[i + 1].0, contour[i + 2]);
++                    match u {
++                        1 => {
++                            pen.cubic_to(p, c, q);
++                            i += 3;
++                        }
++                        2 => {
++                            pen.cubic_to(p, c, mid(c, q));
++                            i += 2;
++                        }
++                        _ => return false,
++                    }
++                }
++            }
++        }
++    }
++    true
++}
++
++fn outline(r: &mut Random, w: u32, h: u32) -> (Vec<Point>, Vec<u8>, Vec<usize>) {
++    let (mut points, mut tags, mut ends) = (Vec::new(), Vec::new(), Vec::new());
++    let kind = r.below(4);
++    let snap = r.below(3) == 0;
++    for _ in 0..1 + r.below(3) {
++        let n = 1 + r.below(12);
++        let mut last = Point { x: 0, y: 0 };
++        for k in 0..n {
++            let mut p = Point {
++                x: r.below(w * 64 + 1) as i32,
++                y: r.below(h * 64 + 1) as i32,
++            };
++            if snap {
++                // Pixel corners and edges, and lines along the axes.
++                p.x &= if r.below(2) == 0 { !63 } else { !0 };
++                p.y &= if r.below(2) == 0 { !63 } else { !0 };
++            }
++            if k > 0 && r.below(4) == 0 {
++                if r.below(2) == 0 {
++                    p.x = last.x
++                } else {
++                    p.y = last.y
++                }
++            }
++            last = p;
++            points.push(p);
++            tags.push(match kind {
++                0 => 1,
++                1 => u8::from(r.below(2) == 0),
++                2 => [1, 2, 2][k as usize % 3],
++                _ => r.below(3) as u8,
++            });
++        }
++        ends.push(points.len() - 1);
++    }
++    (points, tags, ends)
++}
++
++#[test]
++fn random_outlines_match_the_pen() {
++    let mut r = Random(0x9E37_79B9_7F4A_7C15);
++    let (mut fast, mut slow) = (Rasterizer::new(), Rasterizer::new());
++    let (mut drawn, mut refused) = (0, 0);
++    for round in 0..60_000 {
++        let size = [2, 9, 30, 120, 400][r.below(361) as usize / 90];
++        let (w, h) = (1 + r.below(size), 1 + r.below(size));
++        let (points, tags, ends) = outline(&mut r, w, h);
++        let overlap = r.below(3) == 0;
++        let (dx, dy) = (r.below(9) as i32 - 4, r.below(9) as i32 - 4);
++        let b = PixelBox {
++            left: dx,
++            top: h as i32 + dy,
++            width: w,
++            rows: h,
++        };
++        let options = RenderOptions {
++            fill: if r.below(2) == 0 {
++                FillRule::NonZero
++            } else {
++                FillRule::EvenOdd
++            },
++            overlap,
++            ppem: None,
++        };
++        let m = if overlap { 4 } else { 1 };
++        let offset = b.shift();
++        let unmoved: Vec<Point> = points
++            .iter()
++            .map(|p| Point {
++                x: p.x - offset.x,
++                y: p.y - offset.y,
++            })
++            .collect();
++        let moved: Vec<Point> = points
++            .iter()
++            .map(|p| Point {
++                x: p.x * m,
++                y: p.y * m,
++            })
++            .collect();
++        let given = OutlinePoints {
++            points: &unmoved,
++            tags: &tags,
++            ends: &ends,
++        };
++        let done = fast.render_points(given, offset, m, b, options);
++        let mut pen = slow.begin_placed(b, options).unwrap();
++        let valid = decompose(&moved, &tags, &ends, &mut pen);
++        let expected = pen.finish();
++        let scale = m as usize;
++        let small = ((w as usize * scale + 9) & !7) * (h as usize * scale + 1) <= 1 << 18
++            && w as usize * scale <= 1024;
++        assert_eq!(
++            done,
++            valid && small,
++            "round {round}: {w}x{h} {options:?} {tags:?} {ends:?}"
++        );
++        if done {
++            drawn += 1;
++            assert_eq!(
++                fast.placed_bitmap(b),
++                expected,
++                "round {round} {points:?} {tags:?} {ends:?}"
++            );
++        } else {
++            refused += 1;
++        }
++    }
++    assert!(drawn > 30_000 && refused > 1_000, "{drawn} {refused}");
++}
++
++#[test]
++fn points_outside_and_large_boxes_are_left_to_the_pen() {
++    let mut raster = Rasterizer::new();
++    let options = RenderOptions {
++        fill: FillRule::NonZero,
++        overlap: false,
++        ppem: None,
++    };
++    let draw = |raster: &mut Rasterizer, points: &[Point], b: PixelBox, options| {
++        let tags = vec![1u8; points.len()];
++        let ends = [points.len() - 1];
++        raster.render_points(
++            OutlinePoints {
++                points,
++                tags: &tags,
++                ends: &ends,
++            },
++            b.shift(),
++            1,
++            b,
++            options,
++        )
++    };
++    let square = |x: i32, y: i32, s: i32| {
++        [(x, y), (x + s, y), (x + s, y + s), (x, y + s)].map(|(x, y)| Point { x, y })
++    };
++    let b = pixel_box(0, 0, 640, 640);
++    assert!(draw(&mut raster, &square(0, 0, 640), b, options));
++    assert!(raster.placed_bitmap(b).pixels.iter().all(|&v| v == 255));
++    for (x, y) in [
++        (-1, 0),
++        (0, -1),
++        (1, 0),
++        (0, 1),
++        (i32::MIN, 0),
++        (0, i32::MAX - 640),
++    ] {
++        assert!(
++            !draw(&mut raster, &square(x, y, 640), b, options),
++            "{x} {y}"
++        );
++    }
++    let refused = RenderOptions {
++        ppem: Some((0, 0)),
++        ..options
++    };
++    assert!(!draw(&mut raster, &square(0, 0, 640), b, refused));
++    let large = pixel_box(0, 0, 1100 * 64, 64 * 64);
++    assert!(!draw(&mut raster, &square(0, 0, 640), large, options));
++    // Nothing stays behind from the refused ones.
++    assert!(draw(&mut raster, &square(0, 0, 0), b, options));
++    assert!(raster.placed_bitmap(b).pixels.iter().all(|&v| v == 0));
++}
+diff --git a/crates/sofel-simd/src/aarch64.rs b/crates/sofel-simd/src/aarch64.rs
+index 24881048..0804dfbc 100644
+--- a/crates/sofel-simd/src/aarch64.rs
++++ b/crates/sofel-simd/src/aarch64.rs
+@@ -374,3 +374,167 @@ pub(crate) fn clamp_u16_to_u8_zero(dst: &mut [u8], src: &mut [u16]) {
+     }
+     crate::scalar::clamp_u16_to_u8_zero(dst_rem, src_rem);
+ }
++
++/// The coverage of the next 8 samples of a row of differences. The cells
++/// become zero, and `carry` the value of the last sample in every lane.
++#[cfg(target_feature = "neon")]
++#[inline(always)]
++fn sweep_8_deltas<const FILL_NONZERO: bool>(
++    cells: &mut [i32; 8],
++    carry: &mut core::arch::aarch64::int32x4_t,
++) -> core::arch::aarch64::uint8x8_t {
++    use core::arch::aarch64::{
++        int32x4x2_t, vaddq_s32, vcombine_s16, vdupq_laneq_s32, vdupq_n_s32, veorq_s16, vextq_s32,
++        vld1q_s32_x2, vmovn_u16, vqmovun_s16, vqshrn_n_s32, vreinterpretq_u16_s16, vshlq_n_s16,
++        vshrn_n_s32, vshrq_n_s16, vst1q_s32_x2,
++    };
++    // SAFETY: the target has `neon` (this function is compiled only then);
++    // the load and the store cover the 8 cells of the array.
++    unsafe {
++        let zero = vdupq_n_s32(0);
++        let ld = vld1q_s32_x2(cells.as_ptr());
++        vst1q_s32_x2(cells.as_mut_ptr(), int32x4x2_t(zero, zero));
++        let a = vaddq_s32(ld.0, vextq_s32::<3>(zero, ld.0));
++        let b = vaddq_s32(ld.1, vextq_s32::<3>(zero, ld.1));
++        let a = vaddq_s32(a, vextq_s32::<2>(zero, a));
++        let b = vaddq_s32(b, vextq_s32::<2>(zero, b));
++        let b = vaddq_s32(b, vdupq_laneq_s32::<3>(a));
++        let a = vaddq_s32(a, *carry);
++        let b = vaddq_s32(b, *carry);
++        *carry = vdupq_laneq_s32::<3>(b);
++        if FILL_NONZERO {
++            // Saturating to 16 bits keeps the sign and all values to 255.
++            let q = vcombine_s16(vqshrn_n_s32::<9>(a), vqshrn_n_s32::<9>(b));
++            vqmovun_s16(veorq_s16(q, vshrq_n_s16::<15>(q)))
++        } else {
++            let q = vcombine_s16(vshrn_n_s32::<9>(a), vshrn_n_s32::<9>(b));
++            let odd = vshrq_n_s16::<15>(vshlq_n_s16::<7>(q));
++            vmovn_u16(vreinterpretq_u16_s16(veorq_s16(q, odd)))
++        }
++    }
++}
++
++/// [`crate::scalar::sweep_deltas`].
++#[cfg(target_feature = "neon")]
++pub(crate) fn sweep_deltas(
++    cells: &mut [i32],
++    stride: usize,
++    dst: &mut [u8],
++    width: usize,
++    rows: usize,
++    fill_nonzero: bool,
++) {
++    if !crate::scalar::deltas_fit(cells.len(), stride, dst.len(), width, rows, 1) {
++        return;
++    }
++    if fill_nonzero {
++        sweep_deltas_inner::<true>(cells, stride, dst, width, rows);
++    } else {
++        sweep_deltas_inner::<false>(cells, stride, dst, width, rows);
++    }
++}
++
++#[cfg(target_feature = "neon")]
++fn sweep_deltas_inner<const FILL_NONZERO: bool>(
++    cells: &mut [i32],
++    stride: usize,
++    dst: &mut [u8],
++    width: usize,
++    rows: usize,
++) {
++    use core::arch::aarch64::{vdupq_n_s32, vst1_u8};
++    let Some(cells) = cells.get_mut(..stride.wrapping_mul(rows)) else {
++        return;
++    };
++    // A row writes its whole stride: the next rows and the slack after the
++    // last one take what is past the width.
++    let mut start = 0usize;
++    for row in cells.chunks_exact_mut(stride).rev() {
++        let (row, _) = row.as_chunks_mut::<8>();
++        let Some(out) = dst.get_mut(start..start.wrapping_add(stride)) else {
++            return;
++        };
++        let (out, _) = out.as_chunks_mut::<8>();
++        // SAFETY: the target has `neon`.
++        let mut carry = unsafe { vdupq_n_s32(0) };
++        for (cells, out) in row.iter_mut().zip(out) {
++            let bytes = sweep_8_deltas::<FILL_NONZERO>(cells, &mut carry);
++            // SAFETY: the target has `neon`; `out` has 8 bytes.
++            unsafe { vst1_u8(out.as_mut_ptr(), bytes) };
++        }
++        start = start.wrapping_add(width);
++    }
++}
++
++/// [`crate::scalar::sweep_deltas_4x4`].
++#[cfg(target_feature = "neon")]
++pub(crate) fn sweep_deltas_4x4(
++    cells: &mut [i32],
++    stride: usize,
++    dst: &mut [u8],
++    width: usize,
++    rows: usize,
++    fill_nonzero: bool,
++) {
++    if !crate::scalar::deltas_fit(cells.len(), stride, dst.len(), width, rows, 4) {
++        return;
++    }
++    if fill_nonzero {
++        sweep_deltas_4x4_inner::<true>(cells, stride, dst, width, rows);
++    } else {
++        sweep_deltas_4x4_inner::<false>(cells, stride, dst, width, rows);
++    }
++}
++
++#[cfg(target_feature = "neon")]
++fn sweep_deltas_4x4_inner<const FILL_NONZERO: bool>(
++    cells: &mut [i32],
++    stride: usize,
++    dst: &mut [u8],
++    width: usize,
++    rows: usize,
++) {
++    use core::arch::aarch64::{
++        vadd_u8, vcombine_u16, vdupq_n_s32, vget_lane_u16, vpadd_u8, vpaddl_u8, vqmovn_u16,
++        vreinterpret_u16_u8, vrshr_n_u8,
++    };
++    let block_len = stride.wrapping_mul(4);
++    let Some(cells) = cells.get_mut(..block_len.wrapping_mul(rows)) else {
++        return;
++    };
++    let mut start = 0usize;
++    for block in cells.chunks_exact_mut(block_len).rev() {
++        let Some(out) = dst.get_mut(start..start.wrapping_add(stride / 4)) else {
++            return;
++        };
++        let (out, _) = out.as_chunks_mut::<2>();
++        let (r0, rest) = block.split_at_mut(stride);
++        let (r1, rest) = rest.split_at_mut(stride);
++        let (r2, r3) = rest.split_at_mut(stride);
++        let (r0, _) = r0.as_chunks_mut::<8>();
++        let (r1, _) = r1.as_chunks_mut::<8>();
++        let (r2, _) = r2.as_chunks_mut::<8>();
++        let (r3, _) = r3.as_chunks_mut::<8>();
++        // SAFETY: the target has `neon`.
++        let zero = unsafe { vdupq_n_s32(0) };
++        let (mut c0, mut c1, mut c2, mut c3) = (zero, zero, zero, zero);
++        for ((((r0, r1), r2), r3), out) in r0.iter_mut().zip(r1).zip(r2).zip(r3).zip(out) {
++            let s0 = sweep_8_deltas::<FILL_NONZERO>(r0, &mut c0);
++            let s1 = sweep_8_deltas::<FILL_NONZERO>(r1, &mut c1);
++            let s2 = sweep_8_deltas::<FILL_NONZERO>(r2, &mut c2);
++            let s3 = sweep_8_deltas::<FILL_NONZERO>(r3, &mut c3);
++            // SAFETY: the target has `neon`; no memory is touched. A
++            // sample is at most 16, so four are at most 64 and eight 128;
++            // the last pairwise sum widens.
++            let bytes = unsafe {
++                let a = vadd_u8(vrshr_n_u8::<4>(s0), vrshr_n_u8::<4>(s1));
++                let b = vadd_u8(vrshr_n_u8::<4>(s2), vrshr_n_u8::<4>(s3));
++                let s = vadd_u8(a, b);
++                let w = vpaddl_u8(vpadd_u8(s, s));
++                vget_lane_u16::<0>(vreinterpret_u16_u8(vqmovn_u16(vcombine_u16(w, w))))
++            };
++            *out = bytes.to_ne_bytes();
++        }
++        start = start.wrapping_add(width);
++    }
++}
+diff --git a/crates/sofel-simd/src/delta_rows.rs b/crates/sofel-simd/src/delta_rows.rs
+new file mode 100644
+index 00000000..910be8b7
+--- /dev/null
++++ b/crates/sofel-simd/src/delta_rows.rs
+@@ -0,0 +1,97 @@
++//! The rows of [`crate::scalar::sweep_deltas`] and
++//! [`crate::scalar::sweep_deltas_4x4`] over a kernel for 8 cells.
++//!
++//! The kernel returns the coverage of the next 8 samples of a row, sets
++//! their cells to zero, and keeps in `i32` the value of the last sample.
++
++/// [`crate::scalar::sweep_deltas`] with the kernel `sweep_8`.
++#[inline(always)]
++pub(crate) fn sweep(
++    cells: &mut [i32],
++    stride: usize,
++    dst: &mut [u8],
++    width: usize,
++    rows: usize,
++    sweep_8: impl Fn(&mut [i32; 8], &mut i32) -> [u8; 8],
++) {
++    if !crate::scalar::deltas_fit(cells.len(), stride, dst.len(), width, rows, 1) {
++        return;
++    }
++    let Some(cells) = cells.get_mut(..stride.wrapping_mul(rows)) else {
++        return;
++    };
++    // A row writes its whole stride: the next rows and the slack after the
++    // last one take what is past the width.
++    let mut start = 0usize;
++    for row in cells.chunks_exact_mut(stride).rev() {
++        let Some(out) = dst.get_mut(start..start.wrapping_add(stride)) else {
++            return;
++        };
++        let mut value = 0;
++        for (cells, out) in row
++            .as_chunks_mut::<8>()
++            .0
++            .iter_mut()
++            .zip(out.as_chunks_mut::<8>().0)
++        {
++            *out = sweep_8(cells, &mut value);
++        }
++        start = start.wrapping_add(width);
++    }
++}
++
++/// [`crate::scalar::sweep_deltas_4x4`] with the kernel `sweep_8`.
++#[inline(always)]
++pub(crate) fn sweep_4x4(
++    cells: &mut [i32],
++    stride: usize,
++    dst: &mut [u8],
++    width: usize,
++    rows: usize,
++    sweep_8: impl Fn(&mut [i32; 8], &mut i32) -> [u8; 8],
++) {
++    const LOW_BITS: u64 = 0x0101_0101_0101_0101;
++    if !crate::scalar::deltas_fit(cells.len(), stride, dst.len(), width, rows, 4) {
++        return;
++    }
++    let block_len = stride.wrapping_mul(4);
++    let Some(cells) = cells.get_mut(..block_len.wrapping_mul(rows)) else {
++        return;
++    };
++    let mut start = 0usize;
++    for block in cells.chunks_exact_mut(block_len).rev() {
++        let Some(out) = dst.get_mut(start..start.wrapping_add(stride / 4)) else {
++            return;
++        };
++        let (r0, rest) = block.split_at_mut(stride);
++        let (r1, rest) = rest.split_at_mut(stride);
++        let (r2, r3) = rest.split_at_mut(stride);
++        let [r0, r1, r2, r3] = [r0, r1, r2, r3].map(|row| row.as_chunks_mut::<8>().0);
++        let mut values = [0i32; 4];
++        let [v0, v1, v2, v3] = &mut values;
++        for ((((r0, r1), r2), r3), out) in r0
++            .iter_mut()
++            .zip(r1)
++            .zip(r2)
++            .zip(r3)
++            .zip(out.as_chunks_mut::<2>().0)
++        {
++            // `(c + 8) >> 4` of the 8 samples, at most 16 each, so the sum
++            // of four rows is at most 64 in a byte.
++            let samples = |cells: &mut [i32; 8], value: &mut i32| {
++                let c = u64::from_le_bytes(sweep_8(cells, value));
++                ((c >> 4) & (LOW_BITS * 15)).wrapping_add((c >> 3) & LOW_BITS)
++            };
++            let sum = samples(r0, v0)
++                .wrapping_add(samples(r1, v1))
++                .wrapping_add(samples(r2, v2))
++                .wrapping_add(samples(r3, v3));
++            let pairs =
++                (sum & 0x00ff_00ff_00ff_00ff).wrapping_add((sum >> 8) & 0x00ff_00ff_00ff_00ff);
++            let pixels = pairs.wrapping_add(pairs >> 16);
++            let [a0, a1, _, _, b0, b1, _, _] = pixels.to_le_bytes();
++            *out = [[a0, a1], [b0, b1]].map(|p| u16::from_le_bytes(p).min(255).to_le_bytes()[0]);
++        }
++        start = start.wrapping_add(width);
++    }
++}
+diff --git a/crates/sofel-simd/src/lib.rs b/crates/sofel-simd/src/lib.rs
+index 20f3b06c..e3d67220 100644
+--- a/crates/sofel-simd/src/lib.rs
++++ b/crates/sofel-simd/src/lib.rs
+@@ -25,6 +25,11 @@ mod adler_blocks;
+     all(target_arch = "x86_64", target_feature = "pclmulqdq")
+ ))]
+ mod crc_fold;
++#[cfg(any(
++    all(target_arch = "x86_64", target_feature = "sse2"),
++    all(target_arch = "wasm32", target_feature = "simd128")
++))]
++mod delta_rows;
+ #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+ mod wasm32;
+ #[cfg(target_arch = "x86_64")]
+@@ -44,7 +49,8 @@ use x86_64::crc32 as crc32_kernel;
+ use aarch64::{
+     add_u16_sat as add_u16_sat_kernel, adler32 as adler32_kernel,
+     clamp_u16_to_u8_zero as clamp_u16_to_u8_zero_kernel, sweep_cells as sweep_cells_kernel,
+-    sweep_cells_4x4 as sweep_cells_4x4_kernel,
++    sweep_cells_4x4 as sweep_cells_4x4_kernel, sweep_deltas as sweep_deltas_kernel,
++    sweep_deltas_4x4 as sweep_deltas_4x4_kernel,
+ };
+ #[cfg(not(any(
+     all(target_arch = "aarch64", target_feature = "neon"),
+@@ -59,17 +65,20 @@ use scalar::adler32 as adler32_kernel;
+ use scalar::{
+     add_u16_sat as add_u16_sat_kernel, clamp_u16_to_u8_zero as clamp_u16_to_u8_zero_kernel,
+     sweep_cells as sweep_cells_kernel, sweep_cells_4x4 as sweep_cells_4x4_kernel,
++    sweep_deltas as sweep_deltas_kernel, sweep_deltas_4x4 as sweep_deltas_4x4_kernel,
+ };
+ #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+ use wasm32::{
+     add_u16_sat as add_u16_sat_kernel, adler32 as adler32_kernel,
+     clamp_u16_to_u8_zero as clamp_u16_to_u8_zero_kernel, sweep_cells as sweep_cells_kernel,
+-    sweep_cells_4x4 as sweep_cells_4x4_kernel,
++    sweep_cells_4x4 as sweep_cells_4x4_kernel, sweep_deltas as sweep_deltas_kernel,
++    sweep_deltas_4x4 as sweep_deltas_4x4_kernel,
+ };
+ #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+ use x86_64::{
+     add_u16_sat as add_u16_sat_kernel, clamp_u16_to_u8_zero as clamp_u16_to_u8_zero_kernel,
+     sweep_cells as sweep_cells_kernel, sweep_cells_4x4 as sweep_cells_4x4_kernel,
++    sweep_deltas as sweep_deltas_kernel, sweep_deltas_4x4 as sweep_deltas_4x4_kernel,
+ };
+ 
+ /// IEEE CRC-32, as stored in PNG chunks and gzip members: the value of
+@@ -121,3 +130,28 @@ pub fn add_u16_sat(dst: &mut [u16], val: u16) {
+ pub fn clamp_u16_to_u8_zero(dst: &mut [u8], src: &mut [u16]) {
+     clamp_u16_to_u8_zero_kernel(dst, src);
+ }
++
++/// Sweeps the rows of a bitmap, matching [`scalar::sweep_deltas`].
++pub fn sweep_deltas(
++    cells: &mut [i32],
++    stride: usize,
++    dst: &mut [u8],
++    width: usize,
++    rows: usize,
++    fill_nonzero: bool,
++) {
++    sweep_deltas_kernel(cells, stride, dst, width, rows, fill_nonzero);
++}
++
++/// Sweeps the rows of a bitmap with 4x4 samples a pixel, matching
++/// [`scalar::sweep_deltas_4x4`].
++pub fn sweep_deltas_4x4(
++    cells: &mut [i32],
++    stride: usize,
++    dst: &mut [u8],
++    width: usize,
++    rows: usize,
++    fill_nonzero: bool,
++) {
++    sweep_deltas_4x4_kernel(cells, stride, dst, width, rows, fill_nonzero);
++}
+diff --git a/crates/sofel-simd/src/scalar.rs b/crates/sofel-simd/src/scalar.rs
+index ad6a36b1..a94feba5 100644
+--- a/crates/sofel-simd/src/scalar.rs
++++ b/crates/sofel-simd/src/scalar.rs
+@@ -155,3 +155,103 @@ pub fn clamp_u16_to_u8_zero(dst: &mut [u8], src: &mut [u16]) {
+         }
+     }
+ }
++
++/// Sweeps the difference rows of a bitmap and sets `cells` to zero. The
++/// value of sample `x` is the sum of the row's cells up to `x`, and its
++/// coverage is found as in [`coverage`] from that value.
++///
++/// `cells` has `rows` rows of `stride` cells from the bottom; `dst` gets
++/// `rows` rows of `width` bytes from the top. The bytes of `dst` after
++/// them are unspecified. Nothing happens unless `stride` is a multiple of
++/// 8 and at least `width`, `cells` has all the rows, and `dst` has `stride`
++/// bytes from the start of the last row.
++pub fn sweep_deltas(
++    cells: &mut [i32],
++    stride: usize,
++    dst: &mut [u8],
++    width: usize,
++    rows: usize,
++    fill_nonzero: bool,
++) {
++    if !deltas_fit(cells.len(), stride, dst.len(), width, rows, 1) {
++        return;
++    }
++    let Some(cells) = cells.get_mut(..stride.wrapping_mul(rows)) else {
++        return;
++    };
++    for (row, out) in cells
++        .chunks_exact_mut(stride)
++        .rev()
++        .zip(dst.chunks_exact_mut(width))
++    {
++        let mut value = 0i32;
++        for (cell, d) in row.iter_mut().zip(out) {
++            value = value.wrapping_add(core::mem::take(cell));
++            *d = coverage(value, fill_nonzero);
++        }
++        row.fill(0);
++    }
++}
++
++/// [`sweep_deltas`] with 4 rows and 4 columns of samples a pixel: a
++/// pixel is the sum of `(coverage + 8) / 16` of its samples, at most 255.
++/// `stride` is at least `4 * width`, and `dst` has `stride / 4` bytes from
++/// the start of the last row.
++pub fn sweep_deltas_4x4(
++    cells: &mut [i32],
++    stride: usize,
++    dst: &mut [u8],
++    width: usize,
++    rows: usize,
++    fill_nonzero: bool,
++) {
++    if !deltas_fit(cells.len(), stride, dst.len(), width, rows, 4) {
++        return;
++    }
++    let Some(cells) = cells.get_mut(..stride.wrapping_mul(rows).wrapping_mul(4)) else {
++        return;
++    };
++    for (block, out) in cells
++        .chunks_exact_mut(stride.wrapping_mul(4))
++        .rev()
++        .zip(dst.chunks_exact_mut(width))
++    {
++        let mut values = [0i32; 4];
++        for (x, d) in out.iter_mut().enumerate() {
++            let mut sum = 0u32;
++            for (row, value) in block.chunks_exact_mut(stride).zip(&mut values) {
++                for cell in row.iter_mut().skip(x.wrapping_mul(4)).take(4) {
++                    *value = value.wrapping_add(core::mem::take(cell));
++                    let c = u32::from(coverage(*value, fill_nonzero));
++                    sum = sum.wrapping_add(c.wrapping_add(8) >> 4);
++                }
++            }
++            *d = sum.min(255).to_le_bytes()[0];
++        }
++        block.fill(0);
++    }
++}
++
++/// Whether the arguments of [`sweep_deltas`] (`samples` 1) or
++/// [`sweep_deltas_4x4`] (`samples` 4) fit each other.
++pub(crate) fn deltas_fit(
++    cells: usize,
++    stride: usize,
++    dst: usize,
++    width: usize,
++    rows: usize,
++    samples: usize,
++) -> bool {
++    let cells_needed = rows
++        .checked_mul(samples)
++        .and_then(|rows| rows.checked_mul(stride));
++    let dst_needed = rows.checked_sub(1).and_then(|r| {
++        r.checked_mul(width)?
++            .checked_add(stride.checked_div(samples)?)
++    });
++    width > 0
++        && width.checked_mul(samples).is_some_and(|n| n <= stride)
++        && stride.is_multiple_of(8)
++        && cells_needed.is_some_and(|n| n <= cells)
++        && dst_needed.is_some_and(|n| n <= dst)
++}
+diff --git a/crates/sofel-simd/src/wasm32.rs b/crates/sofel-simd/src/wasm32.rs
+index 388e3c4e..b793e43d 100644
+--- a/crates/sofel-simd/src/wasm32.rs
++++ b/crates/sofel-simd/src/wasm32.rs
+@@ -269,3 +269,77 @@ pub(crate) fn clamp_u16_to_u8_zero(dst: &mut [u8], src: &mut [u16]) {
+     }
+     crate::scalar::clamp_u16_to_u8_zero(dst_rem, src_rem);
+ }
++
++/// The coverage of the next 8 samples of a row of differences
++/// ([`crate::delta_rows`]).
++#[inline(always)]
++fn sweep_8_deltas<const FILL_NONZERO: bool>(cells: &mut [i32; 8], value: &mut i32) -> [u8; 8] {
++    use core::arch::wasm32::{
++        i16x8_narrow_i32x4, i16x8_shl, i16x8_shr, i16x8_splat, i32x4_add, i32x4_extract_lane,
++        i32x4_shl, i32x4_shr, i32x4_shuffle, i32x4_splat, u8x16_narrow_i16x8, u64x2_extract_lane,
++        v128, v128_and, v128_load, v128_store, v128_xor,
++    };
++    let zero = i32x4_splat(0);
++    // SAFETY: the target has simd128 (this module is compiled only then);
++    // the loads and the stores cover the 8 cells of the array.
++    let (a, b) = unsafe {
++        let ptr = cells.as_mut_ptr().cast::<v128>();
++        let loaded = (v128_load(ptr), v128_load(ptr.add(1)));
++        v128_store(ptr, zero);
++        v128_store(ptr.add(1), zero);
++        loaded
++    };
++    let a = i32x4_add(a, i32x4_shuffle::<4, 0, 1, 2>(a, zero));
++    let b = i32x4_add(b, i32x4_shuffle::<4, 0, 1, 2>(b, zero));
++    let a = i32x4_add(a, i32x4_shuffle::<4, 5, 0, 1>(a, zero));
++    let b = i32x4_add(b, i32x4_shuffle::<4, 5, 0, 1>(b, zero));
++    let a = i32x4_add(a, i32x4_splat(*value));
++    let b = i32x4_add(b, i32x4_shuffle::<3, 3, 3, 3>(a, a));
++    *value = i32x4_extract_lane::<3>(b);
++    let q = if FILL_NONZERO {
++        // Saturating to 16 bits keeps the sign and all values to 255.
++        let q = i16x8_narrow_i32x4(i32x4_shr(a, 9), i32x4_shr(b, 9));
++        v128_xor(q, i16x8_shr(q, 15))
++    } else {
++        // The low 16 bits, sign-extended, so that narrowing keeps them.
++        let low = |v| i32x4_shr(i32x4_shl(v, 7), 16);
++        let q = i16x8_narrow_i32x4(low(a), low(b));
++        v128_and(
++            v128_xor(q, i16x8_shr(i16x8_shl(q, 7), 15)),
++            i16x8_splat(255),
++        )
++    };
++    u64x2_extract_lane::<0>(u8x16_narrow_i16x8(q, q)).to_le_bytes()
++}
++
++/// [`crate::scalar::sweep_deltas`].
++pub(crate) fn sweep_deltas(
++    cells: &mut [i32],
++    stride: usize,
++    dst: &mut [u8],
++    width: usize,
++    rows: usize,
++    fill_nonzero: bool,
++) {
++    if fill_nonzero {
++        crate::delta_rows::sweep(cells, stride, dst, width, rows, sweep_8_deltas::<true>);
++    } else {
++        crate::delta_rows::sweep(cells, stride, dst, width, rows, sweep_8_deltas::<false>);
++    }
++}
++
++/// [`crate::scalar::sweep_deltas_4x4`].
++pub(crate) fn sweep_deltas_4x4(
++    cells: &mut [i32],
++    stride: usize,
++    dst: &mut [u8],
++    width: usize,
++    rows: usize,
++    fill_nonzero: bool,
++) {
++    if fill_nonzero {
++        crate::delta_rows::sweep_4x4(cells, stride, dst, width, rows, sweep_8_deltas::<true>);
++    } else {
++        crate::delta_rows::sweep_4x4(cells, stride, dst, width, rows, sweep_8_deltas::<false>);
++    }
++}
+diff --git a/crates/sofel-simd/src/x86_64.rs b/crates/sofel-simd/src/x86_64.rs
+index 1628d904..0b41c06f 100644
+--- a/crates/sofel-simd/src/x86_64.rs
++++ b/crates/sofel-simd/src/x86_64.rs
+@@ -273,3 +273,81 @@ pub(crate) fn clamp_u16_to_u8_zero(dst: &mut [u8], src: &mut [u16]) {
+     }
+     crate::scalar::clamp_u16_to_u8_zero(dst_rem, src_rem);
+ }
++
++/// The coverage of the next 8 samples of a row of differences
++/// ([`crate::delta_rows`]).
++#[cfg(target_feature = "sse2")]
++#[inline(always)]
++fn sweep_8_deltas<const FILL_NONZERO: bool>(cells: &mut [i32; 8], value: &mut i32) -> [u8; 8] {
++    use core::arch::x86_64::{
++        __m128i, _mm_add_epi32, _mm_and_si128, _mm_cvtsi128_si32, _mm_cvtsi128_si64,
++        _mm_loadu_si128, _mm_packs_epi32, _mm_packus_epi16, _mm_set1_epi16, _mm_set1_epi32,
++        _mm_setzero_si128, _mm_shuffle_epi32, _mm_slli_epi16, _mm_slli_epi32, _mm_slli_si128,
++        _mm_srai_epi16, _mm_srai_epi32, _mm_storeu_si128, _mm_xor_si128,
++    };
++    // SAFETY: the target has `sse2` (this function is compiled only then);
++    // the loads and the stores cover the 8 cells of the array.
++    unsafe {
++        let ptr = cells.as_mut_ptr().cast::<__m128i>();
++        let (a, b) = (_mm_loadu_si128(ptr), _mm_loadu_si128(ptr.add(1)));
++        _mm_storeu_si128(ptr, _mm_setzero_si128());
++        _mm_storeu_si128(ptr.add(1), _mm_setzero_si128());
++        let a = _mm_add_epi32(a, _mm_slli_si128::<4>(a));
++        let b = _mm_add_epi32(b, _mm_slli_si128::<4>(b));
++        let a = _mm_add_epi32(a, _mm_slli_si128::<8>(a));
++        let b = _mm_add_epi32(b, _mm_slli_si128::<8>(b));
++        let a = _mm_add_epi32(a, _mm_set1_epi32(*value));
++        let b = _mm_add_epi32(b, _mm_shuffle_epi32::<0xff>(a));
++        *value = _mm_cvtsi128_si32(_mm_shuffle_epi32::<0xff>(b));
++        let bytes = if FILL_NONZERO {
++            // Saturating to 16 bits keeps the sign and all values to 255.
++            let q = _mm_packs_epi32(_mm_srai_epi32::<9>(a), _mm_srai_epi32::<9>(b));
++            let q = _mm_xor_si128(q, _mm_srai_epi16::<15>(q));
++            _mm_packus_epi16(q, q)
++        } else {
++            // The low 16 bits, sign-extended, so that packing keeps them.
++            let q = _mm_packs_epi32(
++                _mm_srai_epi32::<16>(_mm_slli_epi32::<7>(a)),
++                _mm_srai_epi32::<16>(_mm_slli_epi32::<7>(b)),
++            );
++            let odd = _mm_srai_epi16::<15>(_mm_slli_epi16::<7>(q));
++            let q = _mm_and_si128(_mm_xor_si128(q, odd), _mm_set1_epi16(255));
++            _mm_packus_epi16(q, q)
++        };
++        _mm_cvtsi128_si64(bytes).to_le_bytes()
++    }
++}
++
++/// [`crate::scalar::sweep_deltas`].
++#[cfg(target_feature = "sse2")]
++pub(crate) fn sweep_deltas(
++    cells: &mut [i32],
++    stride: usize,
++    dst: &mut [u8],
++    width: usize,
++    rows: usize,
++    fill_nonzero: bool,
++) {
++    if fill_nonzero {
++        crate::delta_rows::sweep(cells, stride, dst, width, rows, sweep_8_deltas::<true>);
++    } else {
++        crate::delta_rows::sweep(cells, stride, dst, width, rows, sweep_8_deltas::<false>);
++    }
++}
++
++/// [`crate::scalar::sweep_deltas_4x4`].
++#[cfg(target_feature = "sse2")]
++pub(crate) fn sweep_deltas_4x4(
++    cells: &mut [i32],
++    stride: usize,
++    dst: &mut [u8],
++    width: usize,
++    rows: usize,
++    fill_nonzero: bool,
++) {
++    if fill_nonzero {
++        crate::delta_rows::sweep_4x4(cells, stride, dst, width, rows, sweep_8_deltas::<true>);
++    } else {
++        crate::delta_rows::sweep_4x4(cells, stride, dst, width, rows, sweep_8_deltas::<false>);
++    }
++}
+diff --git a/crates/sofel-simd/tests/i1.rs b/crates/sofel-simd/tests/i1.rs
+index 0b7a943d..c9b33908 100644
+--- a/crates/sofel-simd/tests/i1.rs
++++ b/crates/sofel-simd/tests/i1.rs
+@@ -269,3 +269,51 @@ fn adr0255_i4_adr0169_i1_simd_raster_kernels_match_scalar() {
+         assert!(src_simd.iter().all(|&v| v == 0), "clamp zeroing len={len}");
+     }
+ }
++
++#[test]
++fn adr0169_i1_delta_sweeps_match_scalar() {
++    type Sweep = fn(&mut [i32], usize, &mut [u8], usize, usize, bool);
++    let pairs: [(Sweep, Sweep, usize); 2] = [
++        (sofel_simd::sweep_deltas, scalar::sweep_deltas, 1),
++        (sofel_simd::sweep_deltas_4x4, scalar::sweep_deltas_4x4, 4),
++    ];
++    let mut rng = Rng(0x6465_6c74_6173_3031);
++    for (simd, plain, samples) in pairs {
++        for width in (0usize..=20).chain([31, 32, 33, 63, 64, 65]) {
++            for rows in [0usize, 1, 2, 3, 7] {
++                for slack in [0usize, 1, 9, 16] {
++                    // The range of the values: small, a full pixel, many
++                    // windings, and all of `i32`.
++                    for range in [600u32, 1 << 18, 1 << 26, u32::MAX] {
++                        for fill_nonzero in [true, false] {
++                            let stride = (width * samples + slack).next_multiple_of(8);
++                            let mut a: Vec<i32> = (0..stride * rows * samples + 3)
++                                .map(|_| {
++                                    let v = rng.next() as u32 % range;
++                                    v.wrapping_sub(range / 2).cast_signed()
++                                })
++                                .collect();
++                            let mut b = a.clone();
++                            let len = (width * rows + stride / samples).saturating_sub(width);
++                            let (mut x, mut y) = (vec![7u8; len], vec![7u8; len]);
++                            simd(&mut a, stride, &mut x, width, rows, fill_nonzero);
++                            plain(&mut b, stride, &mut y, width, rows, fill_nonzero);
++                            let n = width * rows;
++                            let what = format!("{width}x{rows} {stride} {range} {samples}");
++                            assert_eq!(x.get(..n), y.get(..n), "{what}");
++                            assert_eq!(a, b, "{what}");
++                            // Arguments that do not fit leave all as it is.
++                            let kept = a.clone();
++                            simd(&mut a, stride + 4, &mut x, width, rows, fill_nonzero);
++                            simd(&mut a, stride, &mut x, stride + 1, rows, fill_nonzero);
++                            if rows > 0 && len > 0 {
++                                simd(&mut a, stride, &mut x[..len - 1], width, rows, fill_nonzero);
++                            }
++                            assert_eq!(a, kept, "{what}");
++                        }
++                    }
++                }
++            }
++        }
++    }
++}

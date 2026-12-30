@@ -1,0 +1,43 @@
+diff --git a/crates/sofel-outline/src/cff.rs b/crates/sofel-outline/src/cff.rs
+--- a/crates/sofel-outline/src/cff.rs
++++ b/crates/sofel-outline/src/cff.rs
+@@ -1242,3 +1242,39 @@
+     };
+     Ok((info, x_scale))
+ }
++
++#[cfg(test)]
++mod adr0339_diagnostic {
++    extern crate std;
++    use super::*;
++    use sofel_font::read::Tag;
++    use std::{env, format, fs, println};
++
++    #[test]
++    fn cff1_adoption_and_capacity() {
++        let data = env::var("SOFEL_TESTDATA").unwrap();
++        for name in ["SourceSansPro-Regular.otf", "NotoSerifMyanmar-Regular.otf", "SourceHanSans-Regular_subset.otf"] {
++            let bytes = fs::read(format!("{data}/harfbuzz/test/subset/data/fonts/{name}")).unwrap();
++            let font = Font::new(&bytes, 0).unwrap();
++            let cff = Cff::new(&font).unwrap();
++            assert!(font.table(Tag::new(b"CFF ")).is_some());
++            let n = cff.num_glyphs();
++            let accel = CffAccel::new(cff);
++            let mut work = PlainWork::default();
++            let mut accepted = 0;
++            let mut rejected = 0;
++            for g in 0..n {
++                if plain_outline(&accel, GlyphId(g), Scale::Unscaled, &mut work).is_some() {
++                    accepted += 1;
++                } else {
++                    rejected += 1;
++                }
++            }
++            println!("font={name} glyphs={n} accepted={accepted} fallback={rejected} plain_inline={} point_capacity={} point_bytes={} step_capacity={} step_bytes={}",
++                core::mem::size_of::<PlainWork>(), work.points.items.capacity(),
++                work.points.items.capacity() * core::mem::size_of::<Point>(),
++                work.steps.items.capacity(), work.steps.items.capacity() * core::mem::size_of::<Step>());
++            assert_eq!(accepted + rejected, n);
++        }
++    }
++}

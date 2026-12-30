@@ -1,0 +1,126 @@
+--- a/crates/sofel-outline/src/lib.rs
++++ b/crates/sofel-outline/src/lib.rs
+@@ -1207,7 +1207,7 @@
+             Scale::pixels(&self.font, ppem, ppem),
+             scratch,
+             Some(hint),
+-            Some(&self.prepared_simple),
++            self.prepared_simple.after_first_load(),
+         )?;
+         let [left, right, _, _] = scratch.phantoms;
+         Ok((
+@@ -2679,3 +2679,38 @@
+         assert!(bytes_held <= 4 * 1024 * 1024);
+     }
+ }
++
++#[test]
++#[allow(clippy::unwrap_used)]
++fn adr0363_roboto_retains_geometry_only_on_second_load() {
++    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/testdata");
++    let Ok(bytes) = std::fs::read(root.join("harfbuzz/perf/fonts/Roboto-Regular.ttf")) else {
++        assert!(std::env::var_os("SOFEL_REQUIRE_TESTDATA").is_none());
++        return;
++    };
++    let font = Font::new(&bytes, 0).unwrap();
++    let outlines = Outlines::new(font.default_instance());
++    let glyph = GlyphId(70);
++    let scale = Scale::pixels(&font, 16, 16);
++    let mut first = Scratch::default();
++    let mut second = Scratch::default();
++
++    let (_, first_advance) = outlines
++        .load_truetype_v40(glyph, 16, HintTarget::Normal, &mut first)
++        .unwrap();
++    assert!(outlines.prepared_simple.get().is_none());
++
++    let (_, second_advance) = outlines
++        .load_truetype_v40(glyph, 16, HintTarget::Normal, &mut second)
++        .unwrap();
++    let cache = outlines.prepared_simple.get().unwrap();
++    assert!(cache.lookup(glyph.0, scale).is_some());
++    assert_eq!(first.points(), second.points());
++    assert_eq!(first.point_tags(), second.point_tags());
++    assert_eq!(first.contour_ends(), second.contour_ends());
++    assert_eq!(first_advance, second_advance);
++    std::eprintln!(
++        "ADR0363 glyph={} first_entries=0 second_entries={}",
++        glyph.0, cache.stats().0
++    );
++}
+--- a/crates/sofel-outline/src/tt_prepared.rs
++++ b/crates/sofel-outline/src/tt_prepared.rs
+@@ -4,7 +4,7 @@
+ use core::fmt;
+ use core::marker::PhantomData;
+ use core::ptr;
+-use core::sync::atomic::{AtomicPtr, Ordering};
++use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
+ 
+ use super::{HintTarget, OutlineError, Point, Scale, tt_hint};
+ 
+@@ -73,8 +73,63 @@
+ pub(super) type PreparedLocationSlot<'data> = OnceBoxSlot<sofel_font::var::Location<'data>>;
+ pub(super) type CffAccelSlot<'data> = OnceBoxSlot<Arc<sofel_font::CffAccel<'data>>>;
+ 
+-pub(super) type PreparedSimpleSlot = OnceBoxSlot<Arc<PreparedSimpleCache>>;
++#[derive(Debug)]
++pub(super) struct PreparedSimpleSlot {
++    cache: OnceBoxSlot<Arc<PreparedSimpleCache>>,
++    seen_native_load: AtomicBool,
++}
+ 
++impl PreparedSimpleSlot {
++    pub(super) const fn new() -> Self {
++        Self {
++            cache: OnceBoxSlot::new(),
++            seen_native_load: AtomicBool::new(false),
++        }
++    }
++
++    pub(super) fn after_first_load(&self) -> Option<&Self> {
++        (self.seen_native_load.load(Ordering::Relaxed)
++            || self.seen_native_load.swap(true, Ordering::Relaxed))
++        .then_some(self)
++    }
++
++    pub(super) fn get(&self) -> Option<&Arc<PreparedSimpleCache>> {
++        self.cache.get()
++    }
++
++    pub(super) fn get_or_init(
++        &self,
++        init: impl FnOnce() -> Arc<PreparedSimpleCache>,
++    ) -> &Arc<PreparedSimpleCache> {
++        self.cache.get_or_init(init)
++    }
++}
++
++impl Clone for PreparedSimpleSlot {
++    fn clone(&self) -> Self {
++        let cache = self.cache.clone();
++        let seen_native_load = AtomicBool::new(cache.get().is_some());
++        Self {
++            cache,
++            seen_native_load,
++        }
++    }
++}
++
++#[cfg(test)]
++#[test]
++fn adr0363_first_native_load_defers_geometry_admission() {
++    let slot = PreparedSimpleSlot::new();
++    assert!(slot.after_first_load().is_none());
++    assert!(slot.get().is_none());
++    assert!(slot.clone().after_first_load().is_none());
++    assert!(slot.after_first_load().is_some());
++    slot.get_or_init(|| Arc::new(PreparedSimpleCache::new()));
++    let clone = slot.clone();
++    assert!(clone.after_first_load().is_some());
++    assert!(Arc::ptr_eq(clone.get().unwrap(), slot.get().unwrap()));
++}
++
+ const SIMPLE_SLOTS: usize = 1024;
+ const SIMPLE_SLOT_BYTES: usize = 3968;
+ 

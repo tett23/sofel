@@ -1,0 +1,172 @@
+--- a/crates/sofel-shape/src/aat.rs
++++ b/crates/sofel-shape/src/aat.rs
+@@ -210,21 +210,7 @@
+             entries: offset(12)?,
+             kind,
+         };
+-        // Start at the text entry state and check each reachable row.
+-        let mut states = 1;
+-        let mut lookup_count = 0;
+-        let mut state = 0;
+-        while state < states {
+-            for class in 0..num_classes {
+-                let entry = table.entry(state, class)?;
+-                let next = entry.next;
+-                for index in entry.substitutions.into_iter().filter(|i| *i != 0xffff) {
+-                    lookup_count = lookup_count.max(usize::from(index).saturating_add(1));
+-                }
+-                states = states.max(usize::from(next).saturating_add(1));
+-            }
+-            state = state.saturating_add(1);
+-        }
++        let lookup_count = table.validate_extended_rows()?;
+         if let MachineKind::Contextual(lookups) = &mut table.kind {
+             let list = offset(16)?;
+             let offsets = be::chunks_at::<4>(list, 0, lookup_count)?;
+@@ -237,6 +223,41 @@
+         }
+         Some(table)
+     }
++    /// Checks every reachable extended row without redoing cell arithmetic.
++    fn validate_extended_rows(&self) -> Option<usize> {
++        let row_len = self.num_classes.checked_mul(2)?;
++        let stride = match self.kind {
++            MachineKind::Rearrange => 4,
++            MachineKind::Kerning | MachineKind::Ligature(_) => 6,
++            _ => 8,
++        };
++        let contextual = matches!(self.kind, MachineKind::Contextual(_));
++        let mut states = 1;
++        let mut lookup_count = 0;
++        let mut state = 0usize;
++        while state < states {
++            let start = state.checked_mul(row_len)?;
++            let row = self.states.get(start..start.checked_add(row_len)?)?;
++            for cell in row.as_chunks::<2>().0 {
++                let offset = usize::from(u16::from_be_bytes(*cell)).checked_mul(stride)?;
++                let entry = self.entries.get(offset..offset.checked_add(stride)?)?;
++                let next = usize::from(u16::from_be_bytes([entry[0], entry[1]]));
++                states = states.max(next.saturating_add(1));
++                if contextual {
++                    for index in [
++                        u16::from_be_bytes([entry[4], entry[5]]),
++                        u16::from_be_bytes([entry[6], entry[7]]),
++                    ] {
++                        if index != 0xffff {
++                            lookup_count = lookup_count.max(usize::from(index).saturating_add(1));
++                        }
++                    }
++                }
++            }
++            state = state.saturating_add(1);
++        }
++        Some(lookup_count)
++    }
+     fn mort(data: &'a [u8], kind: u32) -> Option<Self> {
+         let offset = |at| be::u16_at(data, at).map(usize::from);
+         let kind = match kind {
+@@ -1047,4 +1068,104 @@
+             );
+         }
+     }
++
++    #[test]
++    fn root_adr0353_extended_row_scan_matches_per_cell_validation() {
++        use super::{MachineKind, StateClasses, StateTable};
++        use sofel_font::read::aat_lookup::AatLookup;
++
++        fn old_rows(table: &StateTable<'_>) -> Option<usize> {
++            let mut states = 1;
++            let mut lookup_count = 0;
++            let mut state = 0;
++            while state < states {
++                for class in 0..table.num_classes {
++                    let entry = table.entry(state, class)?;
++                    for index in entry.substitutions.into_iter().filter(|i| *i != 0xffff) {
++                        lookup_count = lookup_count.max(usize::from(index).saturating_add(1));
++                    }
++                    states = states.max(usize::from(entry.next).saturating_add(1));
++                }
++                state = state.saturating_add(1);
++            }
++            if matches!(table.kind, MachineKind::Contextual(_)) {
++                Some(lookup_count)
++            } else {
++                Some(0)
++            }
++        }
++
++        const CLASS_LOOKUP: &[u8] = &[0, 8, 0, 0, 0, 0];
++        let classes = StateClasses::Extended(AatLookup::new(CLASS_LOOKUP, 4).unwrap());
++        let kinds = [
++            MachineKind::Rearrange,
++            MachineKind::Contextual(alloc::vec::Vec::new()),
++            MachineKind::Insert(&[]),
++            MachineKind::Kerning,
++        ];
++        for kind in kinds {
++            let stride = match &kind {
++                MachineKind::Rearrange => 4,
++                MachineKind::Kerning => 6,
++                _ => 8,
++            };
++            for num_classes in [4, 5] {
++                let mut states = alloc::vec![0; num_classes * 4];
++                let mut entries = alloc::vec![0; stride];
++                for next in [0u16, 1, 0xffff] {
++                    entries[..2].copy_from_slice(&next.to_be_bytes());
++                    for index in [0u16, 2, 0xffff] {
++                        if stride == 8 {
++                            entries[4..6].copy_from_slice(&index.to_be_bytes());
++                            entries[6..8].copy_from_slice(&0xffffu16.to_be_bytes());
++                        }
++                        for state_len in [0, 1, num_classes * 2 - 1, num_classes * 2, states.len()]
++                        {
++                            for entry_len in [0, 1, stride - 1, stride] {
++                                let table = StateTable {
++                                    classes: classes.clone(),
++                                    num_classes,
++                                    states: &states[..state_len],
++                                    entries: &entries[..entry_len],
++                                    kind: kind.clone(),
++                                };
++                                assert_eq!(
++                                    table.validate_extended_rows(),
++                                    old_rows(&table),
++                                    "classes={num_classes} stride={stride} next={next} index={index} state_len={state_len} entry_len={entry_len}",
++                                );
++                            }
++                        }
++                    }
++                }
++                states[..2].copy_from_slice(&1u16.to_be_bytes());
++                let table = StateTable {
++                    classes: classes.clone(),
++                    num_classes,
++                    states: &states,
++                    entries: &entries,
++                    kind: kind.clone(),
++                };
++                assert_eq!(table.validate_extended_rows(), old_rows(&table));
++                states[..2].copy_from_slice(&2u16.to_be_bytes());
++                let table = StateTable {
++                    classes: classes.clone(),
++                    num_classes,
++                    states: &states,
++                    entries: &entries,
++                    kind: kind.clone(),
++                };
++                assert_eq!(table.validate_extended_rows(), old_rows(&table));
++            }
++        }
++        let overlapping = [0u8; 16];
++        let table = StateTable {
++            classes,
++            num_classes: 4,
++            states: &overlapping[..8],
++            entries: &overlapping[..4],
++            kind: MachineKind::Rearrange,
++        };
++        assert_eq!(table.validate_extended_rows(), old_rows(&table));
++    }
+ }

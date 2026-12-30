@@ -1,0 +1,129 @@
+--- a/bench/src/main.rs
++++ b/bench/src/main.rs
+@@ -1346,6 +1346,10 @@
+ }
+ 
+ fn main() {
++    if std::env::args().any(|arg| arg == "--help" || arg == "--plan-preflight" || arg == "--profile-fresh-plan") {
++        shape::fresh_plan_entry();
++        return;
++    }
+     let a = args();
+     let text: Vec<u32> = TEXTS
+         .iter()
+--- a/bench/src/shape.rs
++++ b/bench/src/shape.rs
+@@ -92,6 +92,113 @@
+         Some(Direction::Ttb),
+     ),
+ ];
++
++/// A separate entry point for profiling new plan construction (root ADR 0292).
++pub fn fresh_plan_entry() {
++    use std::hint::black_box;
++    use std::io::Write;
++    use std::time::{Duration, Instant};
++
++    let args: Vec<String> = std::env::args().skip(1).collect();
++    if args.iter().any(|a| a == "--help") {
++        println!("--plan-preflight | --profile-fresh-plan --case <roboto|devanagari|gulzar|duployan> --manifest <path> [--engine <sofel|hb|paired>] [--seconds N]; profile builds fresh plans only and does not run preflight");
++        return;
++    }
++    let value = |name: &str| -> Option<&str> {
++        args.windows(2).find(|w| w[0] == name).map(|w| w[1].as_str())
++    };
++    let preflight = args.iter().any(|a| a == "--plan-preflight");
++    let case = value("--case").expect("--case");
++    let manifest = value("--manifest").expect("--manifest");
++    let engine = value("--engine").unwrap_or("paired");
++    assert!(matches!(engine, "sofel" | "hb" | "paired"));
++    let seconds: u64 = value("--seconds").unwrap_or("10").parse().expect("--seconds N");
++    assert!((1..=3600).contains(&seconds));
++    let p = match case {
++        "roboto" => &PAIRS[0],
++        "devanagari" => &PAIRS[3],
++        "gulzar" => &PAIRS[7],
++        "duployan" => &PAIRS[9],
++        _ => panic!("unknown case"),
++    };
++    let root = std::env::var_os("SOFEL_TESTDATA").map_or_else(|| std::path::PathBuf::from("target/testdata"), std::path::PathBuf::from);
++    let bytes = std::fs::read(root.join(p.path)).expect("font");
++    let text = std::fs::read(root.join("harfbuzz/perf/texts").join(p.text)).expect("text");
++    let line_ranges = lines(&text);
++    let &(start, len) = line_ranges.first().expect("first line");
++    let mut unicode = UnicodeBuffer::new();
++    unicode.push_utf8(&text[start..], 0, Some(len));
++    let props = properties(&unicode, p.direction);
++    let hash = |data: &[u8]| data.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, &b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3));
++    let exe = std::fs::read(std::env::current_exe().expect("exe path")).expect("exe bytes");
++    let identity = format!("case={case}\nfont={:016x}\ntext={:016x}\nexe={:016x}\nfirst_start={start}\nfirst_len={len}\nlines={}\nproperties={props:?}\nface_index=0\nfeatures=default\nvariation=default\nscale=unscaled\n", hash(&bytes), hash(&text), hash(&exe), line_ranges.len());
++    let hb = HbFont::open(&bytes).expect("HB font");
++    hb.set_ppem(0);
++    let hb_buffer = HbBuffer::new();
++    let hb_line = hb_buffer.shape_line(&hb, &text[start..], len, hb_direction(p.direction));
++    let shaper = Shaper::new(&bytes);
++    if preflight {
++        let mut cached = Shaper::new(&bytes);
++        let diff = first_difference(&mut cached, &hb, &text, &line_ranges, p.direction);
++        assert!(diff.is_none(), "{}", diff.unwrap_or_default());
++        let mut fresh = Shaper::new(&bytes);
++        fresh.plans.push((props.clone(), ShapePlan::new(fresh.instance(), props.clone(), &[])));
++        assert_eq!(shaped(&fresh.shape(unicode, p.direction)), hb_line);
++        std::fs::write(manifest, &identity).expect("write manifest");
++        println!("PREFLIGHT_OK case={case} lines={} font_fnv1a={:016x} text_fnv1a={:016x} exe_fnv1a={:016x}", line_ranges.len(), hash(&bytes), hash(&text), hash(&exe));
++        return;
++    }
++    assert!(args.iter().any(|a| a == "--profile-fresh-plan"));
++    assert_eq!(std::fs::read_to_string(manifest).expect("preflight manifest"), identity, "manifest differs from preflight");
++    println!("PROFILE_READY engine={engine} case={case} scope=fresh-plan");
++    std::io::stdout().flush().expect("ready flush");
++    let deadline = Instant::now() + Duration::from_secs(seconds);
++    let mut builds = 0u64;
++    let mut success = 0u64;
++    let mut build_time = Duration::ZERO;
++    let mut drop_time = Duration::ZERO;
++    let mut first_build = [0u128; 2];
++    let mut engine_builds = [0u64; 2];
++    let mut engine_build_ns = [0u128; 2];
++    let mut engine_drop_ns = [0u128; 2];
++    while Instant::now() < deadline {
++        if engine != "hb" {
++            let t = Instant::now();
++            let plan = ShapePlan::new(shaper.instance(), props.clone(), &[]);
++            let elapsed = t.elapsed();
++            build_time += elapsed;
++            if engine_builds[0] == 0 { first_build[0] = elapsed.as_nanos(); }
++            engine_builds[0] += 1;
++            engine_build_ns[0] += elapsed.as_nanos();
++            black_box(&plan);
++            let t = Instant::now();
++            drop(plan);
++            let elapsed = t.elapsed();
++            drop_time += elapsed;
++            engine_drop_ns[0] += elapsed.as_nanos();
++            builds += 1;
++            success += 1;
++        }
++        if engine != "sofel" {
++            let t = Instant::now();
++            let plan = hb.fresh_plan(&hb_buffer);
++            let elapsed = t.elapsed();
++            build_time += elapsed;
++            if engine_builds[1] == 0 { first_build[1] = elapsed.as_nanos(); }
++            engine_builds[1] += 1;
++            engine_build_ns[1] += elapsed.as_nanos();
++            success += u64::from(plan.is_valid());
++            black_box(&plan);
++            let t = Instant::now();
++            drop(plan);
++            let elapsed = t.elapsed();
++            drop_time += elapsed;
++            engine_drop_ns[1] += elapsed.as_nanos();
++            builds += 1;
++        }
++    }
++    println!("PROFILE_DONE engine={engine} case={case} builds={builds} success={success} build_ns={} drop_ns={} sofel_builds={} sofel_first_ns={} sofel_build_ns={} sofel_drop_ns={} hb_builds={} hb_first_ns={} hb_build_ns={} hb_drop_ns={} seconds={seconds} manifest={manifest}", build_time.as_nanos(), drop_time.as_nanos(), engine_builds[0], first_build[0], engine_build_ns[0], engine_drop_ns[0], engine_builds[1], first_build[1], engine_build_ns[1], engine_drop_ns[1]);
++}
+ 
+ fn diagnostic_pair(p: &Pair) -> bool {
+     matches!(

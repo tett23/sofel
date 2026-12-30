@@ -1,0 +1,215 @@
+--- a/docs/research/2026-12-06-diverse-char-rendering/c/ref_shim.c
++++ b/docs/research/2026-12-06-diverse-char-rendering/c/ref_shim.c
+@@ -618,3 +618,65 @@
+   if (out_err) *out_err = err;
+   return rcanvas_composite(c, pen_x, any_color, out_px);
+ }
++
++/* Diagnostic only: the normal timed string path does not call this function. */
++typedef struct {
++  uint32_t gid;
++  int32_t x_advance, y_advance, x_offset, y_offset;
++  uint32_t status, width, rows;
++  int32_t left, top;
++  int64_t placed_left, placed_top;
++  uint64_t pixel_hash;
++} RStringGlyphTrace;
++
++unsigned rhb_ft_trace_string(void *hb_ft_font, void *ft_face, void *buf_ctx,
++                             const char *utf8, unsigned utf8_len,
++                             RStringGlyphTrace *out, unsigned capacity) {
++  hb_buffer_t *b = (hb_buffer_t *)buf_ctx;
++  FT_Face ft = (FT_Face)ft_face;
++  hb_buffer_clear_contents(b);
++  hb_buffer_add_utf8(b, utf8, (int)utf8_len, 0, (int)utf8_len);
++  hb_buffer_guess_segment_properties(b);
++  hb_shape((hb_font_t *)hb_ft_font, b, NULL, 0);
++  unsigned n = 0;
++  hb_glyph_info_t *infos = hb_buffer_get_glyph_infos(b, &n);
++  hb_glyph_position_t *poss = hb_buffer_get_glyph_positions(b, &n);
++  if (!out || capacity < n) return n;
++  int64_t pen_x = 0, pen_y = 0;
++  for (unsigned i = 0; i < n; ++i) {
++    RStringGlyphTrace *t = &out[i];
++    memset(t, 0, sizeof(*t));
++    t->gid = infos[i].codepoint;
++    t->x_advance = poss[i].x_advance;
++    t->y_advance = poss[i].y_advance;
++    t->x_offset = poss[i].x_offset;
++    t->y_offset = poss[i].y_offset;
++    if (FT_Load_Glyph(ft, t->gid, FT_LOAD_NO_HINTING | FT_LOAD_NO_BITMAP) == 0 &&
++        (ft->glyph->format == FT_GLYPH_FORMAT_BITMAP ||
++         FT_Render_Glyph(ft->glyph, FT_RENDER_MODE_NORMAL) == 0)) {
++      const FT_Bitmap *bm = &ft->glyph->bitmap;
++      if (bm->width && bm->rows && bm->buffer) {
++        t->width = bm->width;
++        t->rows = bm->rows;
++        t->left = ft->glyph->bitmap_left;
++        t->top = ft->glyph->bitmap_top;
++        t->placed_left = round_26_6(pen_x + t->x_offset) + t->left;
++        t->placed_top = round_26_6(pen_y + t->y_offset) + t->top;
++        t->status = bm->pixel_mode == FT_PIXEL_MODE_MONO ? 3 : 2;
++        uint64_t h = UINT64_C(14695981039346656037);
++        unsigned bpp = bm->pixel_mode == FT_PIXEL_MODE_BGRA ? 4u : 1u;
++        for (unsigned y = 0; y < bm->rows; ++y) {
++          const unsigned char *row = bm->buffer + (ptrdiff_t)y * bm->pitch;
++          for (unsigned x = 0; x < bm->width * bpp; ++x) {
++            h ^= row[x];
++            h *= UINT64_C(1099511628211);
++          }
++        }
++        t->pixel_hash = h;
++      } else t->status = 1;
++    }
++    pen_x += t->x_advance;
++    pen_y += t->y_advance;
++  }
++  return n;
++}
+--- a/docs/research/2026-12-06-diverse-char-rendering/src/ffi.rs
++++ b/docs/research/2026-12-06-diverse-char-rendering/src/ffi.rs
+@@ -69,6 +69,15 @@
+         out_err: *mut c_uint,
+         out_px: *mut c_uint,
+     ) -> c_long;
++    fn rhb_ft_trace_string(
++        hb_ft_font: *mut c_void,
++        ft_face: *mut c_void,
++        buf_ctx: *mut c_void,
++        utf8: *const c_char,
++        utf8_len: c_uint,
++        out: *mut GlyphTrace,
++        capacity: c_uint,
++    ) -> c_uint;
+     fn rhb_render_string(
+         hb_font: *mut c_void,
+         buf_ctx: *mut c_void,
+--- a/docs/research/2026-12-06-diverse-char-rendering/src/main.rs
++++ b/docs/research/2026-12-06-diverse-char-rendering/src/main.rs
+@@ -3563,9 +3563,125 @@
+     );
+ }
+ 
++fn hash_glyph_pixels(pixels: &[u8]) -> u64 {
++    pixels.iter().fold(14695981039346656037u64, |hash, byte| {
++        (hash ^ u64::from(*byte)).wrapping_mul(1099511628211)
++    })
++}
++
++// This reruns only a mismatching line and is never called by timed benchmark modes.
++fn diagnose_sofel_glyphs(corpus: &Corpus, run: &StringRun, ppem: u16) -> Option<Vec<ffi::GlyphTrace>> {
++    if run.mode != WorkloadMode::GrayUnhinted { return None; }
++    let lf = corpus.faces.get(run.face_idx)?;
++    let mut ub = UnicodeBuffer::new();
++    ub.push_utf8(run.text.as_bytes(), 0, None);
++    ub.number_clusters();
++    let props = SegmentProperties::default().guess(&ub, None);
++    let instance = lf.font.default_instance();
++    let size = i32::from(ppem).saturating_mul(64);
++    let scale = ShapeScale::new(HbScale::for_font(&lf.font, size, size), u32::from(ppem), u32::from(ppem));
++    let plan = ShapePlan::new(instance, props, &[]);
++    let gb = shape_with_extents(instance, &scale, &plan, ub, &|g| {
++        instance.glyf_extents(g).or_else(|| lf.outlines.glyph_extents(g))
++    });
++    if gb.glyph_infos().len() > 4096 { return None; }
++    let mut scratch = Scratch::default();
++    let mut raster = Rasterizer::new();
++    let (mut pen_x, mut pen_y) = (0i64, 0i64);
++    let mut traces = Vec::with_capacity(gb.glyph_infos().len());
++    for (info, pos) in gb.glyph_infos().iter().zip(gb.glyph_positions()) {
++        let mut t = ffi::GlyphTrace {
++            gid: info.glyph,
++            x_advance: pos.x_advance,
++            y_advance: pos.y_advance,
++            x_offset: pos.x_offset,
++            y_offset: pos.y_offset,
++            ..Default::default()
++        };
++        match glyph::render(&lf.outlines, sofel_font::read::GlyphId(info.glyph), ppem, &mut scratch, &mut raster) {
++            Ok(bmp) if bmp.width > 0 && bmp.rows > 0 => {
++                t.status = 2;
++                t.width = bmp.width;
++                t.rows = bmp.rows;
++                t.left = bmp.left;
++                t.top = bmp.top;
++                t.placed_left = round_26_6(pen_x.saturating_add(i64::from(pos.x_offset))) + i64::from(bmp.left);
++                t.placed_top = round_26_6(pen_y.saturating_add(i64::from(pos.y_offset))) + i64::from(bmp.top);
++                t.pixel_hash = hash_glyph_pixels(bmp.pixels);
++            }
++            Ok(_) => t.status = 1,
++            Err(_) => t.status = 0,
++        }
++        traces.push(t);
++        pen_x = pen_x.saturating_add(i64::from(pos.x_advance));
++        pen_y = pen_y.saturating_add(i64::from(pos.y_advance));
++    }
++    Some(traces)
++}
++
++fn diagnose_hb_ft_strings() -> bool {
++    let corpus = load_corpus();
++    let mut refs = RefCache::new();
++    let mut all_equal = true;
++    for n in [100usize, 1_000, 10_000] {
++        let seed = 0x50FE_4000_0000_0000u64.wrapping_add((n as u64) * 1_000);
++        let runs = sample_string_runs(&corpus, n, seed, false);
++        let mut ours = Vec::with_capacity(runs.len());
++        let mut theirs = Vec::with_capacity(runs.len());
++        run_sofel_string_with_images::<true>(&corpus, &mut refs, &runs, 32, true, &mut ours);
++        run_hb_ft_string_with_images::<true>(&corpus, &mut refs, &runs, 32, false, &mut theirs);
++        let mut counts = [0usize; 5]; // equal, shaping, raster, placement/composite, unknown
++        for (i, run) in runs.iter().enumerate() {
++            let (Some(a), Some(b)) = (ours.get(i), theirs.get(i)) else { counts[4] += 1; continue; };
++            if a == b && a.image.is_some() { counts[0] += 1; continue; }
++            all_equal = false;
++            let (Some(ft), Some(hb)) = (refs.ft_faces.get(&run.face_idx), refs.hb_ft_fonts.get(&run.face_idx)) else {
++                counts[4] += 1;
++                println!("DIAG N={n} run={i} stage=unknown reason=face_unavailable");
++                continue;
++            };
++            let buffer = HbBuffer::new();
++            let sofel = diagnose_sofel_glyphs(&corpus, run, 32);
++            let hb_ft = hb.trace_string(ft, &buffer, run.text.as_bytes());
++            let (Some(sofel), Some(hb_ft)) = (sofel, hb_ft) else {
++                counts[4] += 1;
++                println!("DIAG N={n} run={i} stage=unknown reason=trace_unavailable");
++                continue;
++            };
++            let shape_index = if sofel.len() != hb_ft.len() { Some(sofel.len().min(hb_ft.len())) } else {
++                sofel.iter().zip(&hb_ft).position(|(x, y)|
++                    (x.gid, x.x_advance, x.y_advance, x.x_offset, x.y_offset) !=
++                    (y.gid, y.x_advance, y.y_advance, y.x_offset, y.y_offset))
++            };
++            let raster_index = sofel.iter().zip(&hb_ft).position(|(x, y)|
++                (x.status, x.width, x.rows, x.left, x.top, x.pixel_hash) !=
++                (y.status, y.width, y.rows, y.left, y.top, y.pixel_hash));
++            let placement_index = sofel.iter().zip(&hb_ft).position(|(x, y)|
++                (x.placed_left, x.placed_top) != (y.placed_left, y.placed_top));
++            let (stage, glyph, bucket) = if let Some(g) = shape_index { ("shaping", Some(g), 1) }
++                else if let Some(g) = raster_index { ("raster", Some(g), 2) }
++                else if let Some(g) = placement_index { ("placement", Some(g), 3) }
++                else if a.image.is_some() && b.image.is_some() { ("composite_or_hash_collision", None, 3) }
++                else { ("unknown_image_unavailable", None, 4) };
++            counts[bucket] += 1;
++            let first_byte = a.image.as_ref().zip(b.image.as_ref())
++                .and_then(|(x, y)| x.3.iter().zip(&y.3).position(|(px, py)| px != py));
++            let first_pixel = first_byte.and_then(|byte| a.image.as_ref().map(|(w, _, bpp, _)|
++                (byte / bpp / (*w).max(1), byte / bpp % (*w).max(1), byte % bpp)));
++            let detail = glyph.and_then(|g| sofel.get(g).zip(hb_ft.get(g)));
++            println!("DIAG N={n} run={i} face={} text={:?} stage={stage} glyph={glyph:?} shape_diff={shape_index:?} raster_diff={raster_index:?} placement_diff={placement_index:?} first_pixel={first_pixel:?} sofel_glyph={:?} hb_ft_glyph={:?} sofel_line={} hb_ft_line={}",
++                run.face_idx, run.text, detail.map(|v| v.0), detail.map(|v| v.1), a.summary(), b.summary());
++        }
++        println!("DIAG_SUMMARY N={n} runs={} equal={} shaping={} raster={} placement_or_composite={} unknown={}", runs.len(), counts[0], counts[1], counts[2], counts[3], counts[4]);
++    }
++    all_equal
++}
++
+ fn main() {
+     let args: Vec<String> = env::args().collect();
+-    if args.len() >= 2 && args[1] == "--verify-string-plan-reuse" {
++    if args.len() >= 2 && args[1] == "--diagnose-hb-ft-strings" {
++        if !diagnose_hb_ft_strings() { std::process::exit(1); }
++    } else if args.len() >= 2 && args[1] == "--verify-string-plan-reuse" {
+         if !verify_string_plan_reuse() {
+             std::process::exit(1);
+         }

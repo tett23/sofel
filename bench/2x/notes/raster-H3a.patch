@@ -1,0 +1,55 @@
+diff --git a/crates/sofel-outline/src/autofit/latin.rs b/crates/sofel-outline/src/autofit/latin.rs
+index e4681712..2947b823 100644
+--- a/crates/sofel-outline/src/autofit/latin.rs
++++ b/crates/sofel-outline/src/autofit/latin.rs
+@@ -911,7 +911,10 @@ fn find_segments<const DIM: usize>(hints: &mut GlyphHints, major_dir: i8, flat_t
+     let segments = &mut hints.axis[DIM].segments;
+     for &contour in &hints.contours {
+         let mut point = contour;
+-        let mut last = points[point].prev();
++        let end = points[contour].prev();
++        // The points of a contour are in order: no need to load `next`.
++        let next = |p: usize| if p == end { contour } else { p + 1 };
++        let mut last = end;
+         let mut prev_segment: Option<usize> = None;
+         let mut prev_extent = Extent::EMPTY;
+ 
+@@ -923,7 +926,7 @@ fn find_segments<const DIM: usize>(hints: &mut GlyphHints, major_dir: i8, flat_t
+             loop {
+                 point = points[point].prev();
+                 if points[point].out_dir.abs() != major_dir {
+-                    point = points[point].next();
++                    point = next(point);
+                     break;
+                 }
+                 if point == last {
+@@ -942,12 +945,12 @@ fn find_segments<const DIM: usize>(hints: &mut GlyphHints, major_dir: i8, flat_t
+                 passed = true;
+             }
+             let pt = &points[point];
+-            let single = point == pt.prev();
++            let single = contour == end;
+             if pt.flags & FLAG_IGNORE != 0 || !(pt.out_dir.abs() == major_dir || single) {
+-                point = pt.next();
++                point = next(point);
+                 // Nothing happens at the points that go another way.
+                 while point != last && points[point].out_dir.abs() != major_dir {
+-                    point = points[point].next();
++                    point = next(point);
+                 }
+                 continue;
+             }
+@@ -981,11 +984,11 @@ fn find_segments<const DIM: usize>(hints: &mut GlyphHints, major_dir: i8, flat_t
+                 seg.max_coord = across(pt) as i16;
+                 seg.height = 0;
+                 segments.push(seg);
+-                point = pt.next();
++                point = next(point);
+                 continue;
+             }
+             let pt = loop {
+-                point = points[point].next();
++                point = next(point);
+                 let pt = &points[point];
+                 extent.add(along(pt), across(pt), pt.flags);
+                 if pt.flags & FLAG_IGNORE != 0 || pt.out_dir != segment_dir || point == last {

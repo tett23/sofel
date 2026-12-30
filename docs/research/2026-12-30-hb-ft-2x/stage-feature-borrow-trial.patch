@@ -1,0 +1,95 @@
+--- a/crates/sofel-shape/src/layout/map.rs
++++ b/crates/sofel-shape/src/layout/map.rs
+@@ -320,7 +320,7 @@
+     #[allow(clippy::too_many_arguments)]
+     fn add_lookups(
+         &self,
+-        m: &mut Map,
++        lookups: &mut Vec<LookupMap>,
+         table: usize,
+         feature_index: Option<u16>,
+         mask: Mask,
+@@ -332,9 +332,6 @@
+     ) {
+         let Some(index) = feature_index else { return };
+         let count = self.lookup_count(table);
+-        let Some(lookups) = m.lookups.get_mut(table) else {
+-            return;
+-        };
+         for l in self.feature_lookups(table, index) {
+             if usize::from(l) >= count {
+                 continue;
+@@ -467,6 +464,9 @@
+         self.add_gpos_pause(None);
+ 
+         for t in [GSUB, GPOS] {
++            let Some(stage_lookups) = m.lookups.get_mut(t) else {
++                continue;
++            };
+             let mut stage_index = 0usize;
+             let mut last_num_lookups = 0usize;
+             let (req, req_stage) = (
+@@ -477,7 +477,7 @@
+             for stage in 0..current {
+                 if let (Some(index), true) = (req, req_stage == stage) {
+                     self.add_lookups(
+-                        &mut m,
++                        stage_lookups,
+                         t,
+                         Some(index),
+                         global_bit_mask,
+@@ -488,13 +488,13 @@
+                         Tag(*b"    "),
+                     );
+                 }
+-                let features = m.features.clone();
+-                for f in features
++                for f in m
++                    .features
+                     .iter()
+                     .filter(|f| f.stage.get(t).copied() == Some(stage))
+                 {
+                     self.add_lookups(
+-                        &mut m,
++                        stage_lookups,
+                         t,
+                         f.index.get(t).copied().flatten(),
+                         f.mask,
+@@ -506,25 +506,22 @@
+                     );
+                 }
+                 // Sort lookups and merge duplicates.
+-                if let Some(lookups) = m.lookups.get_mut(t) {
+-                    if last_num_lookups.wrapping_add(1) < lookups.len() {
+-                        let tail = lookups.split_off(last_num_lookups);
+-                        let mut tail = tail;
+-                        tail.sort_by_key(|l| l.index);
+-                        for l in tail {
+-                            let can_merge = lookups.len() > last_num_lookups;
+-                            match lookups.last_mut() {
+-                                Some(j) if can_merge && j.index == l.index => {
+-                                    j.mask |= l.mask;
+-                                    j.auto_zwnj &= l.auto_zwnj;
+-                                    j.auto_zwj &= l.auto_zwj;
+-                                }
+-                                _ => lookups.push(l),
++                if last_num_lookups.wrapping_add(1) < stage_lookups.len() {
++                    let mut tail = stage_lookups.split_off(last_num_lookups);
++                    tail.sort_by_key(|l| l.index);
++                    for lookup in tail {
++                        let can_merge = stage_lookups.len() > last_num_lookups;
++                        match stage_lookups.last_mut() {
++                            Some(prev) if can_merge && prev.index == lookup.index => {
++                                prev.mask |= lookup.mask;
++                                prev.auto_zwnj &= lookup.auto_zwnj;
++                                prev.auto_zwj &= lookup.auto_zwj;
+                             }
++                            _ => stage_lookups.push(lookup),
+                         }
+                     }
+-                    last_num_lookups = lookups.len();
+                 }
++                last_num_lookups = stage_lookups.len();
+                 if let Some(s) = self.stages.get(t).and_then(|v| v.get(stage_index))
+                     && s.index == stage
+                 {

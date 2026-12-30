@@ -1,0 +1,6 @@
+sofel-diverse-char-research 17580341551019179601 .worktrees/hb-ft-2x-ft-batched/target/ft-batched-control/release/build/sofel-diverse-char-research/6825701604f32279/fingerprint/bin-sofel-diverse-char-research.json
+sofel-raster 420634221189746966 .worktrees/hb-ft-2x-ft-batched/target/ft-batched-control/release/build/sofel-raster/c0f98b41f07730e1/fingerprint/lib-sofel_raster.json
+sofel-outline 420634221189746966 .worktrees/hb-ft-2x-ft-batched/target/ft-batched-control/release/build/sofel-outline/508dfe36ca827c9a/fingerprint/lib-sofel_outline.json
+sofel-diverse-char-research 17580341551019179601 .worktrees/hb-ft-2x-raster-walk-outline/target/ft-walk-outline-fat/release/build/sofel-diverse-char-research/83ec9cec6c84b3b6/fingerprint/bin-sofel-diverse-char-research.json
+sofel-raster 420634221189746966 .worktrees/hb-ft-2x-raster-walk-outline/target/ft-walk-outline-fat/release/build/sofel-raster/35ec091003bc70e1/fingerprint/lib-sofel_raster.json
+sofel-outline 420634221189746966 .worktrees/hb-ft-2x-raster-walk-outline/target/ft-walk-outline-fat/release/build/sofel-outline/33cca78aa21862ab/fingerprint/lib-sofel_outline.json

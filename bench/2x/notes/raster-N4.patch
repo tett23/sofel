@@ -1,0 +1,99 @@
+diff --git a/crates/sofel-outline/src/tt_hint.rs b/crates/sofel-outline/src/tt_hint.rs
+index 35e4fb99..aef20e01 100644
+--- a/crates/sofel-outline/src/tt_hint.rs
++++ b/crates/sofel-outline/src/tt_hint.rs
+@@ -397,10 +397,27 @@ fn next(code: &mut &[u8]) -> Result<u8, Error> {
+     Ok(opcode)
+ }
+ 
++/// The opcodes that [`skip_block`] looks at: those with operands, and IF,
++/// ELSE and EIF.
++const SKIP_STOPS: [bool; 256] = {
++    let mut stops = [false; 256];
++    let mut op = 0usize;
++    while op < 256 {
++        stops[op] = matches!(op, 0x1b | 0x40 | 0x41 | 0x58 | 0x59 | 0xb0..=0xbf);
++        op += 1;
++    }
++    stops
++};
++
+ #[allow(clippy::arithmetic_side_effects)]
+ fn skip_block(code: &mut &[u8], stop_at_else: bool) -> Result<(), Error> {
+     let mut depth = 0usize;
+     loop {
++        let at = code
++            .iter()
++            .position(|&op| SKIP_STOPS[usize::from(op)])
++            .ok_or(Error::CodeOverflow)?;
++        *code = &code[at..];
+         match next(code)? {
+             0x58 => depth += 1,
+             0x1b if depth == 0 && stop_at_else => return Ok(()),
+@@ -646,12 +663,22 @@ fn move_point(
+     freedom: [i64; 2],
+     compatibility: u8,
+ ) {
++    use sofel_font::read::cff::ft::mul_fix;
++    // Along an axis the factor is 1 in 16.16.
++    if projection == [0, 16384] && freedom == [0, 16384] {
++        let value = point.current[1].wrapping_add(mul_fix(distance, 0x10000));
++        return move_axis(point, 1, value, compatibility);
++    }
++    if projection == [16384, 0] && freedom == [16384, 0] {
++        let value = point.current[0].wrapping_add(mul_fix(distance, 0x10000));
++        return move_axis(point, 0, value, compatibility);
++    }
+     for (axis, factor) in movement_factors(projection, freedom)
+         .into_iter()
+         .enumerate()
+     {
+         if factor != 0 {
+-            let delta = sofel_font::read::cff::ft::mul_fix(distance, factor);
++            let delta = mul_fix(distance, factor);
+             move_axis(
+                 point,
+                 axis,
+@@ -1234,10 +1261,7 @@ impl Interpreter {
+         is_composite: bool,
+     ) -> Result<(), Error> {
+         self.reset_work(work, contour_ends, end_base, is_composite);
+-        let mut budget = Budget::new(
+-            MAX_RUNNABLE_OPCODES,
+-            work.state.loop_limit(self.context()),
+-        );
++        let mut budget = Budget::new(MAX_RUNNABLE_OPCODES, work.state.loop_limit(self.context()));
+         // The slots stay for the next glyph: only new ones are cleared.
+         if work.stack.len() < max_stack {
+             work.stack.resize(max_stack, 0);
+@@ -2353,7 +2377,10 @@ impl State {
+                         .filter(|&n| n != 0)
+                         .and_then(|n| stack.len().checked_sub(n));
+                     if opcode == 0x25 {
+-                        let value = start.and_then(|i| stack.as_slice().get(i)).copied().unwrap_or(0);
++                        let value = start
++                            .and_then(|i| stack.as_slice().get(i))
++                            .copied()
++                            .unwrap_or(0);
+                         stack.push(value)?;
+                     } else if let Some(i) = start {
+                         stack.as_mut_slice()[i..].rotate_left(1);
+@@ -2420,12 +2447,12 @@ impl State {
+                         return Err(Error::StackOverflow);
+                     }
+                     budget.instructions = instructions;
+-                        let operands = Stack {
+-                            slots: &mut *stack.slots,
+-                            len: stack.len,
+-                        };
+-                        stack.len = self.execute_frame(ctx, &body, operands, depth + 1, budget)?;
+-                        instructions = budget.instructions;
++                    let operands = Stack {
++                        slots: &mut *stack.slots,
++                        len: stack.len,
++                    };
++                    stack.len = self.execute_frame(ctx, &body, operands, depth + 1, budget)?;
++                    instructions = budget.instructions;
+                     // The body's ENDF, an opcode FreeType runs and counts.
+                     step(&mut instructions, budget)?;
+                 }

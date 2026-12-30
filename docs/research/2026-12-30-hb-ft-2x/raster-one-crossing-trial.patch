@@ -1,0 +1,109 @@
+--- a/crates/sofel-raster/src/direct.rs
++++ b/crates/sofel-raster/src/direct.rs
+@@ -145,8 +145,6 @@
+         let dx = x2.wrapping_sub(x1);
+         let dy = y2.wrapping_sub(y1);
+         let (adx, ady) = (dx.unsigned_abs(), dy.unsigned_abs());
+-        let rx = u32::MAX.checked_div(adx).unwrap_or(0);
+-        let ry = u32::MAX.checked_div(ady).unwrap_or(0);
+         let wide = adx.wrapping_shl(8).cast_signed();
+         let tall = ady.wrapping_shl(8).cast_signed();
+         let (mut fx, mut fy) = (x1 & 255, y1 & 255);
+@@ -169,6 +167,28 @@
+         } else {
+             (0, ONE, self.stride.wrapping_neg())
+         };
++        if steps == 1 {
++            let side = t >= 0;
++            let num_x = if UP { limit.wrapping_sub(t) } else { t };
++            let num_y = match (RIGHT, UP) {
++                (true, _) => t.wrapping_add(tall),
++                (false, true) => !t,
++                (false, false) => t.wrapping_neg(),
++            };
++            let num = if side { num_x } else { num_y };
++            let divisor = if side { adx } else { ady };
++            let v = udiv(num, u32::MAX.checked_div(divisor).unwrap_or(0));
++            let to_x = if side { out_x } else { v };
++            let to_y = if side { v } else { out_y };
++            self.add(i, to_y.wrapping_sub(fy), fx.wrapping_add(to_x));
++            fx = if side { in_x } else { v };
++            fy = if side { v } else { in_y };
++            i = i.wrapping_add(if side { step_x } else { step_y });
++            self.add(i, (y2 & 255).wrapping_sub(fy), fx.wrapping_add(x2 & 255));
++            return;
++        }
++        let rx = u32::MAX.checked_div(adx).unwrap_or(0);
++        let ry = u32::MAX.checked_div(ady).unwrap_or(0);
+         for _ in 0..steps {
+             let side = t >= 0;
+             let num_x = if UP { limit.wrapping_sub(t) } else { t };
+--- a/crates/sofel-raster/tests/points.rs
++++ b/crates/sofel-raster/tests/points.rs
+@@ -262,3 +262,66 @@
+     assert!(draw(&mut raster, &square(0, 0, 0), b, options));
+     assert!(raster.placed_bitmap(b).pixels.iter().all(|&v| v == 0));
+ }
++
++#[test]
++fn one_crossing_all_quadrants_and_corners_match_the_pen() {
++    let cases: [((i32, i32), (i32, i32)); 12] = [
++        ((63, 8), (64, 55)),
++        ((64, 55), (63, 8)),
++        ((63, 55), (64, 8)),
++        ((64, 8), (63, 55)),
++        ((8, 63), (55, 64)),
++        ((55, 64), (8, 63)),
++        ((55, 63), (8, 64)),
++        ((8, 64), (55, 63)),
++        ((64, 64), (63, 70)),
++        ((64, 64), (70, 63)),
++        ((63, 70), (64, 64)),
++        ((70, 63), (64, 64)),
++    ];
++    let b = PixelBox {
++        left: 0,
++        top: 3,
++        width: 3,
++        rows: 3,
++    };
++    let offset = b.shift();
++    let options = RenderOptions {
++        fill: FillRule::NonZero,
++        overlap: false,
++        ppem: None,
++    };
++    let (mut fast, mut slow) = (Rasterizer::new(), Rasterizer::new());
++    for ((x1, y1), (x2, y2)) in cases {
++        let steps = (x1 >> 6).abs_diff(x2 >> 6) + (y1 >> 6).abs_diff(y2 >> 6);
++        assert_eq!(steps, 1);
++        assert_ne!(x1, x2);
++        assert_ne!(y1, y2);
++        let points = [
++            Point { x: x1, y: y1 },
++            Point { x: x2, y: y2 },
++            Point { x: 120, y: 120 },
++        ];
++        let unmoved = points.map(|p| Point {
++            x: p.x - offset.x,
++            y: p.y - offset.y,
++        });
++        let tags = [1u8; 3];
++        let ends = [2usize];
++        assert!(fast.render_points(
++            OutlinePoints {
++                points: &unmoved,
++                tags: &tags,
++                ends: &ends,
++            },
++            offset,
++            1,
++            b,
++            options,
++        ));
++        let mut pen = slow.begin_placed(b, options).unwrap();
++        assert!(decompose(&points, &tags, &ends, &mut pen));
++        let expected = pen.finish();
++        assert_eq!(fast.placed_bitmap(b), expected, "{points:?}");
++    }
++}

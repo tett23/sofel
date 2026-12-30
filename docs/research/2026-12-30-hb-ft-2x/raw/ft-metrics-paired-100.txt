@@ -1,0 +1,10 @@
+FT_METRICS_PAIR_INPUT N=100 seed=5836172535863019168 ppem=32 total=6 eligible=5 all_equal=true prepare_ns=3423708
+FT_METRICS_PAIR N=100 seed=5836172535863019168 round=0 side=ft_metrics ns=22785333 internal_ns=22629125 cycles=2369632 instructions=12072673 ok=85 fb=0 err=0 px=51167 pixel_sum=3274197
+FT_METRICS_PAIR N=100 seed=5836172535863019168 round=0 side=hb_ft ns=713333 internal_ns=689375 cycles=1243926 instructions=2698842 ok=85 fb=0 err=0 px=51167 pixel_sum=3274197
+FT_METRICS_PAIR N=100 seed=5836172535863019168 round=0 side=ot ns=548125 internal_ns=359500 cycles=1088999 instructions=3526126 ok=85 fb=0 err=0 px=51167 pixel_sum=3274197
+FT_METRICS_PAIR N=100 seed=5836172535863019168 round=1 side=ot ns=11037167 internal_ns=10881000 cycles=1125336 instructions=3524800 ok=85 fb=0 err=0 px=51167 pixel_sum=3274197
+FT_METRICS_PAIR N=100 seed=5836172535863019168 round=1 side=hb_ft ns=115678667 internal_ns=108792958 cycles=1818236 instructions=2814047 ok=85 fb=0 err=0 px=51167 pixel_sum=3274197
+FT_METRICS_PAIR N=100 seed=5836172535863019168 round=1 side=ft_metrics ns=1261667 internal_ns=1048000 cycles=2502284 instructions=12086720 ok=85 fb=0 err=0 px=51167 pixel_sum=3274197
+FT_METRICS_PAIR N=100 seed=5836172535863019168 round=2 side=ft_metrics ns=1079167 internal_ns=926000 cycles=2140477 instructions=12027788 ok=85 fb=0 err=0 px=51167 pixel_sum=3274197
+FT_METRICS_PAIR N=100 seed=5836172535863019168 round=2 side=hb_ft ns=531042 internal_ns=525209 cycles=1054291 instructions=2633355 ok=85 fb=0 err=0 px=51167 pixel_sum=3274197
+FT_METRICS_PAIR N=100 seed=5836172535863019168 round=2 side=ot ns=427500 internal_ns=272000 cycles=849127 instructions=3513838 ok=85 fb=0 err=0 px=51167 pixel_sum=3274197

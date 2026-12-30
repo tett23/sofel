@@ -1,0 +1,225 @@
+--- a/src/hb-ft.cc
++++ b/src/hb-ft.cc
+@@ -40,6 +40,7 @@
+ #include "hb-ot-os2-table.hh"
+ #include "hb-ot-shaper-arabic-pua.hh"
+ #include "hb-paint.hh"
++
+ 
+ #include FT_MODULE_H
+ #include FT_ADVANCES_H
+@@ -114,6 +115,37 @@
+     v_origin_cache.clear ();
+   }
+ };
++
++#ifdef HB_FT_QUERY_DIAG
++#include <stdio.h>
++#include <stdlib.h>
++extern "C" unsigned long rhb_diag_current_run (void);
++static unsigned long hbft_query_sequence = 0;
++static void hbft_query_log (const char *kind, hb_font_t *font, const hb_ft_font_t *ft_font,
++                            unsigned a, unsigned b, long r0, long r1, long r2, long r3,
++                            int success, int cache_hit)
++{
++  const char *path = getenv ("SOFEL_HB_FT_TRACE_FILE");
++  if (!path || !*path) return;
++  static FILE *file = nullptr;
++  if (!file) file = fopen (path, "a");
++  if (!file) return;
++  FT_Face face = ft_font->ft_face;
++  fprintf (file, "Q run=%lu seq=%lu kind=%s face=%ld face_ptr=%p charmap=%lu symbol=%d a=%u b=%u r=%ld,%ld,%ld,%ld ok=%d cache=%d hb_scale=%d,%d hb_ppem=%u,%u ptem=%g ft_ppem=%u,%u load_flags=%d transform=%d\n",
++           rhb_diag_current_run (), ++hbft_query_sequence, kind, (long)face->face_index, (void *)face,
++           face->charmap ? (unsigned long)face->charmap->encoding : 0ul, ft_font->symbol,
++           a, b, r0, r1, r2, r3, success, cache_hit,
++           font->x_scale, font->y_scale, font->x_ppem, font->y_ppem, font->ptem,
++           face->size ? face->size->metrics.x_ppem : 0,
++           face->size ? face->size->metrics.y_ppem : 0,
++           ft_font->load_flags, ft_font->transform);
++  fflush (file);
++}
++#define HBFT_LOG(kind, font, ft_font, a, b, r0, r1, r2, r3, ok, cache) \
++  hbft_query_log (kind, font, ft_font, a, b, r0, r1, r2, r3, ok, cache)
++#else
++#define HBFT_LOG(kind, font, ft_font, a, b, r0, r1, r2, r3, ok, cache) do {} while (0)
++#endif
+ 
+ static hb_ft_font_t *
+ _hb_ft_font_create (FT_Face ft_face, bool symbol, bool unref, bool static_library)
+@@ -457,14 +489,13 @@
+       default:
+ 	break;
+       }
+-      if (!g)
+-	return false;
++      if (!g) { HBFT_LOG("nominal", font, ft_font, unicode, 0, 0, 0, 0, 0, 0, 0); return false; }
+     }
+-    else
+-      return false;
++    else { HBFT_LOG("nominal", font, ft_font, unicode, 0, 0, 0, 0, 0, 0, 0); return false; }
+   }
+ 
+   *glyph = g;
++  HBFT_LOG("nominal", font, ft_font, unicode, 0, g, 0, 0, 0, 1, 0);
+   return true;
+ }
+ 
+@@ -481,10 +512,13 @@
+   const hb_ft_font_t *ft_font = (const hb_ft_font_t *) font_data;
+   hb_lock_t lock (ft_font->lock);
+   unsigned int done;
+-  for (done = 0;
+-       done < count && (*first_glyph = FT_Get_Char_Index (ft_font->ft_face, *first_unicode));
+-       done++)
+-  {
++  for (done = 0; done < count; done++)
++  {
++    hb_codepoint_t unicode = *first_unicode;
++    hb_codepoint_t glyph = FT_Get_Char_Index (ft_font->ft_face, unicode);
++    *first_glyph = glyph;
++    HBFT_LOG ("nominal_batch", font, ft_font, unicode, 0, glyph, 0, 0, 0, glyph != 0, 0);
++    if (!glyph) break;
+     first_unicode = &StructAtOffsetUnaligned<hb_codepoint_t> (first_unicode, unicode_stride);
+     first_glyph = &StructAtOffsetUnaligned<hb_codepoint_t> (first_glyph, glyph_stride);
+   }
+@@ -506,10 +540,10 @@
+   hb_lock_t lock (ft_font->lock);
+   unsigned int g = FT_Face_GetCharVariantIndex (ft_font->ft_face, unicode, variation_selector);
+ 
+-  if (unlikely (!g))
+-    return false;
++  if (unlikely (!g)) { HBFT_LOG("variation", font, ft_font, unicode, variation_selector, 0, 0, 0, 0, 0, 0); return false; }
+ 
+   *glyph = g;
++  HBFT_LOG("variation", font, ft_font, unicode, variation_selector, g, 0, 0, 0, 1, 0);
+   return true;
+ }
+ 
+@@ -549,8 +583,9 @@
+     hb_codepoint_t glyph = *first_glyph;
+ 
+     unsigned int cv;
++    bool cache_hit = false;
+     if (ft_font->advance_cache.get (glyph, &cv))
+-      advance = (hb_position_t) cv;
++    { cache_hit = true; advance = (hb_position_t) cv; }
+     else
+     {
+       FT_Fixed v = 0;
+@@ -563,6 +598,7 @@
+     }
+ 
+     *first_advance = advance;
++    HBFT_LOG("h_advance", font, ft_font, glyph, 0, advance, 0, 0, 0, 1, cache_hit);
+     first_glyph = &StructAtOffsetUnaligned<hb_codepoint_t> (first_glyph, glyph_stride);
+     first_advance = &StructAtOffsetUnaligned<hb_position_t> (first_advance, advance_stride);
+   }
+@@ -606,10 +642,11 @@
+     hb_codepoint_t glyph = *first_glyph;
+ 
+     unsigned int cv;
++    bool cache_hit = false;
+     if (ft_font->v_advance_cache.get (glyph, &cv))
+-      /* hb_cache_t stores an unsigned value, so we cached the non-negative
++    { cache_hit = true; /* hb_cache_t stores an unsigned value, so we cached the non-negative
+        * magnitude; restore the sign for this font's y_scale. */
+-      advance = negative ? (hb_position_t) cv : -(hb_position_t) cv;
++      advance = negative ? (hb_position_t) cv : -(hb_position_t) cv; }
+     else
+     {
+       FT_Fixed v = 0;
+@@ -625,6 +662,7 @@
+     }
+ 
+     *first_advance = advance;
++    HBFT_LOG("v_advance", font, ft_font, glyph, 0, advance, 0, 0, 0, 1, cache_hit);
+     first_glyph = &StructAtOffsetUnaligned<hb_codepoint_t> (first_glyph, glyph_stride);
+     first_advance = &StructAtOffsetUnaligned<hb_position_t> (first_advance, advance_stride);
+   }
+@@ -681,6 +719,7 @@
+     y_mult = negative ? -1 : +1;
+   }
+ 
++  hb_position_t *first_x_for_log = first_x;
+   for (unsigned int i = 0; i < count; i++)
+   {
+     hb_codepoint_t glyph = *first_glyph;
+@@ -705,6 +744,8 @@
+     }
+ 
+     *first_y = y;
++    HBFT_LOG ("v_origin", font, ft_font, glyph, 0, *first_x_for_log, y, 0, 0, 1, 0);
++    first_x_for_log = &StructAtOffsetUnaligned<hb_position_t> (first_x_for_log, x_stride);
+ 
+     first_glyph = &StructAtOffsetUnaligned<hb_codepoint_t> (first_glyph, glyph_stride);
+     first_y = &StructAtOffsetUnaligned<hb_position_t> (first_y, y_stride);
+@@ -730,9 +771,10 @@
+ 
+   FT_Kerning_Mode mode = font->x_ppem ? FT_KERNING_DEFAULT : FT_KERNING_UNFITTED;
+   if (FT_Get_Kerning (ft_font->ft_face, left_glyph, right_glyph, mode, &kerningv))
+-    return 0;
+-
+-  return hb_clamp_to<hb_position_t> ((int64_t) kerningv.x);
++  { HBFT_LOG ("h_kern", font, ft_font, left_glyph, right_glyph, 0, mode, 0, 0, 0, 0); return 0; }
++  hb_position_t value = hb_clamp_to<hb_position_t> ((int64_t) kerningv.x);
++  HBFT_LOG ("h_kern", font, ft_font, left_glyph, right_glyph, value, mode, 0, 0, 1, 0);
++  return value;
+ }
+ #endif
+ 
+@@ -780,7 +822,7 @@
+ {
+   // FreeType doesn't return COLR glyph extents.
+   if (hb_ft_is_colr_glyph (font, font_data, glyph))
+-    return false;
++  { HBFT_LOG ("extents", font, (const hb_ft_font_t *)font_data, glyph, 0, 0, 0, 0, 0, 0, 0); return false; }
+ 
+   const hb_ft_font_t *ft_font = (const hb_ft_font_t *) font_data;
+   _hb_ft_hb_font_check_changed (font, ft_font);
+@@ -807,7 +849,7 @@
+   }
+ 
+   if (unlikely (FT_Load_Glyph (ft_face, glyph, ft_font->load_flags)))
+-    return false;
++  { HBFT_LOG ("extents", font, ft_font, glyph, 0, 0, 0, 0, 0, 0, 0); return false; }
+ 
+   /* Copied from hb_font_t::scale_glyph_extents. */
+ 
+@@ -826,6 +868,7 @@
+   extents->width = hb_clamp_to<hb_position_t> (rx2 - rx1);
+   extents->height = hb_clamp_to<hb_position_t> (ry2 - ry1);
+ 
++  HBFT_LOG ("extents", font, ft_font, glyph, 0, extents->x_bearing, extents->y_bearing, extents->width, extents->height, 1, 0);
+   return true;
+ }
+ 
+@@ -845,17 +888,18 @@
+   FT_Face ft_face = ft_font->ft_face;
+ 
+   if (unlikely (FT_Load_Glyph (ft_face, glyph, ft_font->load_flags)))
+-      return false;
++      { HBFT_LOG ("contour", font, ft_font, glyph, point_index, 0, 0, 0, 0, 0, 0); return false; }
+ 
+   if (unlikely (ft_face->glyph->format != FT_GLYPH_FORMAT_OUTLINE))
+-      return false;
++      { HBFT_LOG ("contour", font, ft_font, glyph, point_index, 0, 0, 0, 0, 0, 0); return false; }
+ 
+   if (unlikely (point_index >= (unsigned int) ft_face->glyph->outline.n_points))
+-      return false;
++      { HBFT_LOG ("contour", font, ft_font, glyph, point_index, 0, 0, 0, 0, 0, 0); return false; }
+ 
+   *x = ft_face->glyph->outline.points[point_index].x;
+   *y = ft_face->glyph->outline.points[point_index].y;
+ 
++  HBFT_LOG ("contour", font, ft_font, glyph, point_index, *x, *y, 0, 0, 1, 0);
+   return true;
+ }
+ 
+@@ -963,6 +1007,7 @@
+     metrics->line_gap = hb_clamp_to<hb_position_t> ((double) y_mult * (height - (ascender - descender)));
+   }
+ 
++  HBFT_LOG ("font_h_extents", font, ft_font, 0, 0, metrics->ascender, metrics->descender, metrics->line_gap, 0, 1, 0);
+   return true;
+ }
+ 

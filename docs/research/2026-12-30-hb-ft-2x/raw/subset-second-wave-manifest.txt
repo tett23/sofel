@@ -1,0 +1,30 @@
+control_binary trial_binary
+b29f16b273c969a36e431afe99ef6b38de62713f940cd6ceb1dcc77c225180af  .worktrees/hb-ft-2x-subset-prepared-replay/target/paired/release/sofel-bench
+d128f40c5cff2d3f162b9a92059e1c3227d0c353b757b33121fc468607f95abd  .worktrees/hb-ft-2x-subset-second-wave/target/paired/release/sofel-bench
+testdata_realpath
+/private/tmp/claude/sofel-2x/wt/target/testdata
+/private/tmp/claude/sofel-2x/wt/target/testdata
+bench_diff
+write_diff
+source_differences
+Files .worktrees/hb-ft-2x-subset-prepared-replay/crates/sofel-read/src/cff/hb.rs and .worktrees/hb-ft-2x-subset-second-wave/crates/sofel-read/src/cff/hb.rs differ
+Files .worktrees/hb-ft-2x-subset-prepared-replay/crates/sofel-subset/src/bits.rs and .worktrees/hb-ft-2x-subset-second-wave/crates/sofel-subset/src/bits.rs differ
+Files .worktrees/hb-ft-2x-subset-prepared-replay/crates/sofel-subset/src/idmap.rs and .worktrees/hb-ft-2x-subset-second-wave/crates/sofel-subset/src/idmap.rs differ
+Files .worktrees/hb-ft-2x-subset-prepared-replay/crates/sofel-subset/src/layout/common.rs and .worktrees/hb-ft-2x-subset-second-wave/crates/sofel-subset/src/layout/common.rs differ
+Files .worktrees/hb-ft-2x-subset-prepared-replay/crates/sofel-subset/src/layout/context.rs and .worktrees/hb-ft-2x-subset-second-wave/crates/sofel-subset/src/layout/context.rs differ
+Files .worktrees/hb-ft-2x-subset-prepared-replay/crates/sofel-subset/src/layout/data.rs and .worktrees/hb-ft-2x-subset-second-wave/crates/sofel-subset/src/layout/data.rs differ
+Files .worktrees/hb-ft-2x-subset-prepared-replay/crates/sofel-subset/src/layout/gpos.rs and .worktrees/hb-ft-2x-subset-second-wave/crates/sofel-subset/src/layout/gpos.rs differ
+Files .worktrees/hb-ft-2x-subset-prepared-replay/crates/sofel-subset/src/layout/gsub.rs and .worktrees/hb-ft-2x-subset-second-wave/crates/sofel-subset/src/layout/gsub.rs differ
+Files .worktrees/hb-ft-2x-subset-prepared-replay/crates/sofel-subset/src/layout/prepared.rs and .worktrees/hb-ft-2x-subset-second-wave/crates/sofel-subset/src/layout/prepared.rs differ
+Files .worktrees/hb-ft-2x-subset-prepared-replay/crates/sofel-subset/src/plan.rs and .worktrees/hb-ft-2x-subset-second-wave/crates/sofel-subset/src/plan.rs differ
+Files .worktrees/hb-ft-2x-subset-prepared-replay/crates/sofel-subset/src/tables/cff/cff2.rs and .worktrees/hb-ft-2x-subset-second-wave/crates/sofel-subset/src/tables/cff/cff2.rs differ
+Files .worktrees/hb-ft-2x-subset-prepared-replay/crates/sofel-subset/src/tables/cff/charset.rs and .worktrees/hb-ft-2x-subset-second-wave/crates/sofel-subset/src/tables/cff/charset.rs differ
+Files .worktrees/hb-ft-2x-subset-prepared-replay/crates/sofel-subset/src/tables/cff/cs.rs and .worktrees/hb-ft-2x-subset-second-wave/crates/sofel-subset/src/tables/cff/cs.rs differ
+Files .worktrees/hb-ft-2x-subset-prepared-replay/crates/sofel-subset/src/tables/cff/mod.rs and .worktrees/hb-ft-2x-subset-second-wave/crates/sofel-subset/src/tables/cff/mod.rs differ
+libraries
+23f3d255104f99b65d15c8afc5478808f79ebbbe11d2c6315f2c9390b69ee0a0  .worktrees/hb-ft-2x-subset-prepared-replay/target/bench-c/aarch64-apple-darwin/libbenchshim.a
+23f3d255104f99b65d15c8afc5478808f79ebbbe11d2c6315f2c9390b69ee0a0  .worktrees/hb-ft-2x-subset-second-wave/target/bench-c/aarch64-apple-darwin/libbenchshim.a
+da91384ae5bbcbeaf29d7549189bc747df9e84739a2b0f4c0d2c8e0fb328e6b8  .worktrees/hb-ft-2x-subset-prepared-replay/target/bench-c/aarch64-apple-darwin/libfreetype.a
+da91384ae5bbcbeaf29d7549189bc747df9e84739a2b0f4c0d2c8e0fb328e6b8  .worktrees/hb-ft-2x-subset-second-wave/target/bench-c/aarch64-apple-darwin/libfreetype.a
+9dbd48d76d6e8a83ccfdccf2b26ff0369b4fe2e36320169d6aa09eff384800c3  .worktrees/hb-ft-2x-subset-prepared-replay/target/bench-c/aarch64-apple-darwin/libharfbuzz.a
+9dbd48d76d6e8a83ccfdccf2b26ff0369b4fe2e36320169d6aa09eff384800c3  .worktrees/hb-ft-2x-subset-second-wave/target/bench-c/aarch64-apple-darwin/libharfbuzz.a

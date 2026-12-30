@@ -1,0 +1,7 @@
+wrote /private/tmp/sofel-shape-props-regen.dvZvVT/crates/sofel-unicode/src/tables.rs
+wrote /private/tmp/sofel-shape-props-regen.dvZvVT/crates/sofel-font/src/tables/arabic_pua.rs
+wrote /private/tmp/sofel-shape-props-regen.dvZvVT/crates/sofel-shape/src/tables/indic.rs
+wrote /private/tmp/sofel-shape-props-regen.dvZvVT/crates/sofel-shape/src/tables/use_.rs
+wrote /private/tmp/sofel-shape-props-regen.dvZvVT/crates/sofel-shape/src/tables/arabic.rs
+wrote /private/tmp/sofel-shape-props-regen.dvZvVT/crates/sofel-shape/src/tables/vowel_constraints.rs
+MATCH generated category and combining class table

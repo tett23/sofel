@@ -1,0 +1,26 @@
+font	item	cycles_after_before	cycles_min	cycles_max	instructions_after_before	ft_before	ft_after	hb_before	hb_after
+Comfortaa-Regular-new	native hint 16px cold face light	1.000392	0.995239	1.006108	0.999768	1.315229	1.316877		
+Comfortaa-Regular-new	native hint 16px cold face normal	0.998734	0.996391	1.005780	0.999484	1.323846	1.322862		
+Comfortaa-Regular-new	native hint 16px first load	1.003712	1.002053	1.047296	0.999692				
+Comfortaa-Regular-new	native hint 16px light	0.973874	0.943050	1.082596	0.997849	1.604447	1.496423		
+Comfortaa-Regular-new	native hint 16px normal	1.006033	0.971889	1.103526	1.001193	1.563817	1.549834		
+NotoNastaliqUrdu-Regular	native hint 16px cold face light	1.007169	0.997100	1.019328	1.000000	0.376833	0.380747		
+NotoNastaliqUrdu-Regular	native hint 16px cold face normal	0.999206	0.993405	1.019075	1.000000	0.376710	0.379522		
+NotoNastaliqUrdu-Regular	native hint 16px first load	1.008576	0.997221	1.015906	1.000973				
+NotoNastaliqUrdu-Regular	native hint 16px light	0.556141	0.551924	0.556619	0.541742	1.969348	1.109521		
+NotoNastaliqUrdu-Regular	native hint 16px normal	0.551004	0.550087	0.554384	0.541305	1.975721	1.101173		
+Roboto-Regular	native hint 16px cold face light	0.812747	0.806622	0.821387	0.794745	0.347510	0.280114		
+Roboto-Regular	native hint 16px cold face normal	0.814397	0.804190	0.827488	0.793548	0.346853	0.278031		
+Roboto-Regular	native hint 16px first load	0.770066	0.769952	0.772799	0.737130				
+Roboto-Regular	native hint 16px light	0.588435	0.578786	0.590444	0.567352	1.719056	1.019262		
+Roboto-Regular	native hint 16px normal	0.582857	0.582787	0.584379	0.566713	1.716683	1.011847		
+RobotoFlex-Variable	native hint 16px cold face light	0.883384	0.880702	0.900111	0.890919	0.512124	0.459286		
+RobotoFlex-Variable	native hint 16px cold face normal	0.894157	0.889036	0.897907	0.890919	0.513344	0.454245		
+RobotoFlex-Variable	native hint 16px first load	0.899583	0.844502	0.900890	0.887275				
+RobotoFlex-Variable	native hint 16px light	0.573899	0.564649	0.578092	0.567121	1.794470	1.007388		
+RobotoFlex-Variable	native hint 16px normal	0.583391	0.575735	0.607592	0.566713	1.776034	1.038827		
+SourceSerifVariable-Roman	native hint 16px cold face light	0.841097	0.840004	0.841154	0.818400	0.502399	0.420404		
+SourceSerifVariable-Roman	native hint 16px cold face normal	0.838633	0.837080	0.840738	0.818400	0.501984	0.419915		
+SourceSerifVariable-Roman	native hint 16px first load	0.802193	0.800240	0.810267	0.776092				
+SourceSerifVariable-Roman	native hint 16px light	0.570170	0.564320	0.570831	0.552674	1.885223	1.068018		
+SourceSerifVariable-Roman	native hint 16px normal	0.570810	0.565153	0.574359	0.552347	1.869336	1.075330		

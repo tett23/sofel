@@ -1,0 +1,87 @@
+--- a/docs/research/2026-12-06-diverse-char-rendering/src/main.rs
++++ b/docs/research/2026-12-06-diverse-char-rendering/src/main.rs
+@@ -1870,6 +1870,8 @@
+     layout_pool: Option<FaceLayoutPool>,
+     #[cfg(feature = "face-layout-cache")]
+     glyf_geometry: Option<glyf_geometry::Cache>,
++    #[cfg(feature = "face-layout-cache")]
++    retain_cff1: bool,
+ }
+ 
+ #[cfg(feature = "face-layout-cache")]
+@@ -1974,6 +1976,8 @@
+             layout_pool: None,
+             #[cfg(feature = "face-layout-cache")]
+             glyf_geometry: None,
++            #[cfg(feature = "face-layout-cache")]
++            retain_cff1: false,
+         }
+     }
+ 
+@@ -1985,6 +1989,7 @@
+     #[cfg(feature = "face-layout-cache")]
+     fn enable_glyf_geometry(&mut self, generation: u64) {
+         if env::var_os("SOFEL_0346_GEOMETRY").is_some() {
++            self.retain_cff1 = env::var_os("SOFEL_0355_RETAIN_CFF1").is_some();
+             self.glyf_geometry = Some(glyf_geometry::Cache::new(
+                 generation,
+                 env::var_os("SOFEL_0346_DIAGNOSE").is_some(),
+@@ -2295,8 +2300,9 @@
+             return Err("kern");
+         }
+         if font.table(Tag::new(b"glyf")).is_none() {
+-            let supported_cff1 = env::var_os("SOFEL_0352_CFF_ONLY").is_some()
+-                && font.sfnt().version() == u32::from_be_bytes(*b"OTTO")
++            let enabled = env::var_os("SOFEL_0352_CFF_ONLY").is_some()
++                || env::var_os("SOFEL_0355_MIXED").is_some();
++            let supported_cff1 = enabled && font.sfnt().version() == u32::from_be_bytes(*b"OTTO")
+                 && font.table(Tag::new(b"CFF ")).is_some()
+                 && font.table(Tag::new(b"CFF2")).is_none()
+                 && font.table(Tag::new(b"fvar")).is_none()
+@@ -2653,7 +2659,9 @@
+                 WorkloadMode::GrayUnhinted => {
+                     #[cfg(feature = "face-layout-cache")]
+                     let rendered = match workspace.glyf_geometry.as_mut() {
+-                        Some(cache) if lf.kind == FontKind::GlyfStatic => {
++                        Some(cache) if lf.kind == FontKind::GlyfStatic
++                            || (workspace.retain_cff1 && lf.kind == FontKind::CffStatic) =>
++                        {
+                             cache.render(run.face_idx, lf, gid, ppem, scratch, raster)
+                         }
+                         _ => glyph::render(&lf.outlines, gid, ppem, scratch, raster),
+@@ -4735,15 +4743,17 @@
+     let _ =
+         run_hb_ft_string_with_images::<true>(&corpus, &mut pre_refs, &all, 32, false, &mut theirs);
+     let cff_only = env::var_os("SOFEL_0352_CFF_ONLY").is_some();
++    let mixed = env::var_os("SOFEL_0355_MIXED").is_some();
+     let selected: Vec<_> = all
+         .iter()
+         .enumerate()
+         .filter_map(|(i, r)| {
+-            if cff_only {
+-                let face = &corpus.faces[r.face_idx];
+-                if face.kind != FontKind::CffStatic || r.mode != WorkloadMode::GrayUnhinted {
+-                    return None;
+-                }
++            let face = &corpus.faces[r.face_idx];
++            let cff = face.kind == FontKind::CffStatic && r.mode == WorkloadMode::GrayUnhinted;
++            if cff_only && !cff {
++                return None;
++            }
++            if (cff_only || mixed) && cff {
+                 let a = &ours[i];
+                 let b = &theirs[i];
+                 let shape = a.shape.is_some() && a.shape == b.shape;
+@@ -4762,6 +4772,12 @@
+         .collect();
+     let expected = if cff_only {
+         selected.len()
++    } else if mixed {
++        match n {
++            100 => 5,
++            1_000 => 48,
++            _ => 523,
++        }
+     } else {
+         match n {
+             100 => 5,

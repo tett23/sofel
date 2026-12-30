@@ -1,0 +1,47 @@
+FREETYPE_V40 version=2.15.0
+SourceSansPro-Regular: 1942 glyphs
+NotoSerifMyanmar-Regular: 725 glyphs
+AdobeVFPrototype: 313 glyphs
+SourceHanSans-Regular_subset: 10452 glyphs
+NATIVE_VERIFY font=Roboto-Regular light=false total=3359 exact_success=3359 both_failed=0 different=0
+Roboto-Regular: native hint 16px normal
+Roboto-Regular: native hint 16px cold face normal
+NATIVE_VERIFY font=Roboto-Regular light=true total=3359 exact_success=3359 both_failed=0 different=0
+Roboto-Regular: native hint 16px light
+Roboto-Regular: native hint 16px cold face light
+Roboto-Regular: native hint 16px first load
+Roboto-Regular: 3359 glyphs
+NATIVE_VERIFY font=Comfortaa-Regular-new light=false total=879 exact_success=879 both_failed=0 different=0
+Comfortaa-Regular-new: native hint 16px normal
+Comfortaa-Regular-new: native hint 16px cold face normal
+NATIVE_VERIFY font=Comfortaa-Regular-new light=true total=879 exact_success=879 both_failed=0 different=0
+Comfortaa-Regular-new: native hint 16px light
+Comfortaa-Regular-new: native hint 16px cold face light
+Comfortaa-Regular-new: native hint 16px first load
+Comfortaa-Regular-new: 879 glyphs
+NATIVE_VERIFY font=NotoNastaliqUrdu-Regular light=false total=1133 exact_success=1133 both_failed=0 different=0
+NotoNastaliqUrdu-Regular: native hint 16px normal
+NotoNastaliqUrdu-Regular: native hint 16px cold face normal
+NATIVE_VERIFY font=NotoNastaliqUrdu-Regular light=true total=1133 exact_success=1133 both_failed=0 different=0
+NotoNastaliqUrdu-Regular: native hint 16px light
+NotoNastaliqUrdu-Regular: native hint 16px cold face light
+NotoNastaliqUrdu-Regular: native hint 16px first load
+NotoNastaliqUrdu-Regular: 1133 glyphs
+NATIVE_VERIFY font=RobotoFlex-Variable light=false total=947 exact_success=947 both_failed=0 different=0
+RobotoFlex-Variable: native hint 16px normal
+RobotoFlex-Variable: native hint 16px cold face normal
+NATIVE_VERIFY font=RobotoFlex-Variable light=true total=947 exact_success=947 both_failed=0 different=0
+RobotoFlex-Variable: native hint 16px light
+RobotoFlex-Variable: native hint 16px cold face light
+RobotoFlex-Variable: native hint 16px first load
+RobotoFlex-Variable: 947 glyphs
+NATIVE_VERIFY font=SourceSerifVariable-Roman light=false total=1431 exact_success=1431 both_failed=0 different=0
+SourceSerifVariable-Roman: native hint 16px normal
+SourceSerifVariable-Roman: native hint 16px cold face normal
+NATIVE_VERIFY font=SourceSerifVariable-Roman light=true total=1431 exact_success=1431 both_failed=0 different=0
+SourceSerifVariable-Roman: native hint 16px light
+SourceSerifVariable-Roman: native hint 16px cold face light
+SourceSerifVariable-Roman: native hint 16px first load
+SourceSerifVariable-Roman: 1431 glyphs
+        1.04 real         0.55 user         0.08 sys
+time: sysctl kern.clockrate: Operation not permitted

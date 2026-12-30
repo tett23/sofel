@@ -1,0 +1,18 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.06s
+     Running tests/autohint.rs (target/debug/build/sofel-conformance/96eaf970e332955a/out/autohint-96eaf970e332955a)
+
+running 11 tests
+test adr0086_i1_i3_per_load_properties_preserve_defaults_and_do_not_leak ... ok
+test adr0064_i1_load_with_hint_auto_uses_the_automatic_hinter ... ok
+test adr0086_i2_equal_darkening_knots_and_y500_match_reference ... ok
+test adr0086_i2_autofitter_darkening_matches_reference ... ok
+test adr0086_i2_fallback_style_matches_property_reference ... ok
+test adr0064_i1_i2_auto_hinted_slots_and_bitmaps_match_freetype ... ok
+test adr0086_i4_invalid_darkening_curves_are_rejected_by_both_engines ... ok
+test adr0086_i2_xheight_load_matches_property_reference ... ok
+test adr0086_i2_darkening_all_roboto_glyphs_match_reference ... ok
+test adr0086_a1_three_property_configs_slots_and_bitmaps_all_targets ... ok
+test adr0085_a1_gsub_hinted_slots_and_bitmaps_match_harfbuzz_freetype ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.57s
+

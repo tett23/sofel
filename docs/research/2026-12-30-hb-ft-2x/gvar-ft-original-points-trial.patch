@@ -1,0 +1,141 @@
+--- a/crates/sofel-font/src/var/gvar.rs
++++ b/crates/sofel-font/src/var/gvar.rs
+@@ -244,7 +244,6 @@
+ #[derive(Clone, Debug, Default)]
+ pub struct FtScratch {
+     coords: Vec<i32>,
+-    original: Vec<Point<i32>>,
+     out: Vec<Point<i32>>,
+     deltas: Vec<Point<i32>>,
+     explicit: Vec<bool>,
+@@ -705,14 +704,8 @@
+         return Err(GvarError::InvalidData);
+     }
+     let shared_points = data.shared_points();
+-    scratch.original.clear();
+-    scratch.original.extend_from_slice(points);
+-    scratch.out.clear();
+-    scratch.out.resize(count, Point::default());
+     scratch.deltas.clear();
+     scratch.deltas.resize(count, Point::default());
+-    scratch.explicit.clear();
+-    scratch.explicit.resize(count, false);
+     let mut tuples = data.tuples();
+     while let Some(step) = tuples.next_with_scalar(
+         table,
+@@ -741,8 +734,10 @@
+                 point.y = point.y.wrapping_add(mul_fix(i32::from(dy) << 16, scalar));
+             }
+         } else {
+-            scratch.out.copy_from_slice(&scratch.original);
+-            scratch.explicit.fill(false);
++            scratch.out.clear();
++            scratch.out.extend_from_slice(points);
++            scratch.explicit.clear();
++            scratch.explicit.resize(count, false);
+             for ((&point_index, dx), dy) in scratch.tuple_indices.iter().zip(x.iter()).zip(y.iter())
+             {
+                 let point = scratch
+@@ -754,7 +749,7 @@
+                 scratch.explicit[point_index] = true;
+             }
+             infer_ft_with_scratch(
+-                &scratch.original,
++                points,
+                 &mut scratch.out,
+                 &scratch.explicit,
+                 &mut scratch.infer_indices,
+@@ -762,7 +757,7 @@
+             for (delta, (out, original)) in scratch
+                 .deltas
+                 .iter_mut()
+-                .zip(scratch.out.iter().zip(&scratch.original))
++                .zip(scratch.out.iter().zip(points.iter()))
+             {
+                 delta.x = delta.x.wrapping_add(out.x.wrapping_sub(original.x));
+                 delta.y = delta.y.wrapping_add(out.y.wrapping_sub(original.y));
+@@ -1072,7 +1067,7 @@
+         clippy::arithmetic_side_effects,
+         clippy::unwrap_used
+     )]
+-    fn adr0030_i7_generated_phantom_deltas_and_ft_tuple_order() {
++    fn adr0030_i7_adr0264_i3_generated_phantom_deltas_and_ft_tuple_order() {
+         // Two contour points followed by four phantoms. The first tuple
+         // names every point; the second names only points 1, 2, and 5.
+         let all_header = [0, 14, 0x80, 0, 0x40, 0];
+@@ -1135,18 +1130,11 @@
+             }
+             assert_eq!(full_hb[2..], only_hb[2..], "case {case}");
+ 
+-            let full_ft = |table: &Gvar<'_>| {
++            let mut scratch = FtScratch::default();
++            let mut full_ft = |table: &Gvar<'_>| {
+                 let mut points = [Point::default(); 6];
+                 points[1].end = true;
+-                apply_ft(
+-                    table,
+-                    0,
+-                    &[coord * 4],
+-                    &[],
+-                    &mut points,
+-                    &mut FtScratch::default(),
+-                )
+-                .unwrap();
++                apply_ft(table, 0, &[coord * 4], &[], &mut points, &mut scratch).unwrap();
+                 points
+             };
+             let full = full_ft(&table);
+@@ -1234,9 +1222,53 @@
+             Ok(true)
+         );
+         assert_eq!(full, only);
++    }
++
++    #[test]
++    fn adr0264_i1_dense_tuple_skips_sparse_work_buffers() {
++        let bytes = one_all_points_tuple();
++        let gvar = Gvar::new(&bytes, TAG).unwrap();
++        let mut points = [Point::default(); 4];
++        let mut scratch = FtScratch::default();
++
++        assert_eq!(
++            apply_ft(&gvar, 0, &[0x8000], &[], &mut points, &mut scratch),
++            Ok(true)
++        );
++        assert!(scratch.out.is_empty());
++        assert!(scratch.explicit.is_empty());
++        assert_eq!(
++            points.map(|point| point.x),
++            [5, 10, 15, 20].map(|x| x << 16)
++        );
+     }
+ 
+     #[test]
++    fn adr0264_i2_short_points_leave_input_unchanged() {
++        let bytes = one_all_points_tuple();
++        let gvar = Gvar::new(&bytes, TAG).unwrap();
++        let mut points = [Point {
++            x: 7,
++            y: -3,
++            end: true,
++        }; 3];
++        let before = points;
++
++        assert_eq!(
++            apply_ft(
++                &gvar,
++                0,
++                &[0x8000],
++                &[],
++                &mut points,
++                &mut FtScratch::default()
++            ),
++            Err(super::GvarError::InvalidData)
++        );
++        assert_eq!(points, before);
++    }
++
++    #[test]
+     fn adr0030_i10_gvar_budget_is_exact() {
+         let bytes = one_all_points_tuple();
+         let parsed = Gvar::new(&bytes, TAG);

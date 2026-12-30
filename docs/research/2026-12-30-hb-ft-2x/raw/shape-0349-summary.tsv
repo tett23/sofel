@@ -1,0 +1,10 @@
+font	item	base_cycles	trial_cycles	trial/base_cycles	trial/base_instructions	base/HB_cycles	trial/HB_cycles	trial/base_ns	trial/HB_all_reps_le_0.5
+Roboto-Regular	shaping en-thelittleprince.txt	22621095	8858338	0.3916	0.3495	1.3141	0.5304	0.3123	0
+Roboto-Regular	first shaping en-thelittleprince.txt	318639	132272	0.4151	0.3769	1.9096	0.8248	0.3767	0
+NotoSansDevanagari-Regular	shaping hi-words.txt	114951085	66137388	0.5754	0.6429	1.6928	1.0246	0.2016	0
+NotoSansDevanagari-Regular	first shaping hi-words.txt	83096	78125	0.9402	0.9021	0.5912	0.5848	0.7019	0
+Gulzar-Regular	shaping fa-thelittleprince.txt	3046961125	2230917508	0.7322	0.5657	1.0789	0.8027	0.7008	0
+Gulzar-Regular	first shaping fa-thelittleprince.txt	7881577	4440063	0.5633	0.5373	1.6532	0.9366	0.4953	0
+NotoSansDuployan-Regular	shaping duployan.txt	9015459259	6344653751	0.7038	0.5730	1.5677	1.1046	1.2296	0
+NotoSansDuployan-Regular	first shaping duployan.txt	35036084	26932080	0.7687	0.6541	1.7648	1.3487	0.7971	0
+GEOMEAN warm trial/base cycles	0.5837

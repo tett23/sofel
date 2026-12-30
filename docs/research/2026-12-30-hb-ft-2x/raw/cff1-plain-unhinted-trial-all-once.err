@@ -1,0 +1,425 @@
+FREETYPE_V40 version=2.15.0
+RobotoFlex-Variable: location wght=500
+RobotoFlex-Variable: box wght=500
+RobotoFlex-Variable: location with reference queries wght=499/500
+RobotoFlex-Variable: advance wght=500
+RobotoFlex-Variable: outline unscaled wght=500
+RobotoFlex-Variable: outline 48px wght=500
+RobotoFlex-Variable: 947 glyphs
+RobotoFlex-Variable: raster 24px wght=500
+SourceSerifVariable-Roman: location wght=500
+SourceSerifVariable-Roman: box wght=500
+SourceSerifVariable-Roman: location with reference queries wght=499/500
+SourceSerifVariable-Roman: advance wght=500
+SourceSerifVariable-Roman: outline unscaled wght=500
+SourceSerifVariable-Roman: outline 48px wght=500
+SourceSerifVariable-Roman: 1431 glyphs
+SourceSerifVariable-Roman: raster 24px wght=500
+AdobeVFPrototype: location wght=500
+AdobeVFPrototype: box wght=500
+AdobeVFPrototype: location with reference queries wght=499/500
+AdobeVFPrototype: advance wght=500
+AdobeVFPrototype: outline unscaled wght=500
+AdobeVFPrototype: outline 48px wght=500
+AdobeVFPrototype: 313 glyphs
+AdobeVFPrototype: raster 24px wght=500
+perf/texts: Unicode properties (1682970 characters)
+extra/arabic: cmap
+extra/arabic: advance
+extra/arabic: outline unscaled sampled
+extra/devanagari: cmap
+extra/devanagari: advance
+extra/devanagari: outline unscaled sampled
+extra/khmer: cmap
+extra/khmer: advance
+extra/khmer: outline unscaled sampled
+extra/myanmar: cmap
+extra/myanmar: advance
+extra/myanmar: outline unscaled sampled
+extra/balinese: cmap
+extra/balinese: advance
+extra/balinese: outline unscaled sampled
+extra/hebrew: cmap
+extra/hebrew: advance
+extra/hebrew: outline unscaled sampled
+extra/source-serif: cmap
+extra/source-serif: advance
+extra/source-serif: outline unscaled sampled
+extra/stix-math: cmap
+extra/stix-math: advance
+extra/stix-math: outline unscaled sampled
+extra/stix-math: MATH constants
+extra/source-han: cmap
+extra/source-han: advance
+extra/source-han: outline unscaled sampled
+extra/source-han: vertical advance
+extra/amstelvar: cmap
+extra/amstelvar: advance
+extra/amstelvar: outline unscaled sampled
+extra/color-cff: cmap
+extra/color-cff: advance
+extra/color-cff: outline unscaled sampled
+extra/color-sbix: cmap
+extra/color-sbix: advance
+extra/color-sbix: outline unscaled sampled
+extra/color-svg: cmap
+extra/color-svg: advance
+extra/color-svg: outline unscaled sampled
+SourceSansPro-Regular: outline unscaled
+SourceSansPro-Regular: outline 48px
+SourceSansPro-Regular: autohint 16px normal
+SourceSansPro-Regular: autohint 16px light
+SourceSansPro-Regular: outlines new
+SourceSansPro-Regular: 1942 glyphs
+SourceSansPro-Regular: raster 12px
+SourceSansPro-Regular: raster 24px
+SourceSansPro-Regular: raster 48px
+SourceSansPro-Regular: raster 96px
+SourceSansPro-Regular: open (FreeType)
+SourceSansPro-Regular: glyph extents
+SourceSansPro-Regular: open (HarfBuzz)
+SourceSansPro-Regular: glyph names
+SourceSansPro-Regular: glyph from name
+NotoSerifMyanmar-Regular: outline unscaled
+NotoSerifMyanmar-Regular: outline 48px
+NotoSerifMyanmar-Regular: autohint 16px normal
+NotoSerifMyanmar-Regular: autohint 16px light
+NotoSerifMyanmar-Regular: outlines new
+NotoSerifMyanmar-Regular: 725 glyphs
+NotoSerifMyanmar-Regular: raster 12px
+NotoSerifMyanmar-Regular: raster 24px
+NotoSerifMyanmar-Regular: raster 48px
+NotoSerifMyanmar-Regular: raster 96px
+NotoSerifMyanmar-Regular: open (FreeType)
+NotoSerifMyanmar-Regular: glyph extents
+NotoSerifMyanmar-Regular: open (HarfBuzz)
+NotoSerifMyanmar-Regular: glyph names
+NotoSerifMyanmar-Regular: glyph from name
+AdobeVFPrototype: outline unscaled
+AdobeVFPrototype: outline 48px
+AdobeVFPrototype: autohint 16px normal
+AdobeVFPrototype: autohint 16px light
+AdobeVFPrototype: outlines new
+AdobeVFPrototype: 313 glyphs
+AdobeVFPrototype: raster 12px
+AdobeVFPrototype: raster 24px
+AdobeVFPrototype: raster 48px
+AdobeVFPrototype: raster 96px
+AdobeVFPrototype: open (FreeType)
+AdobeVFPrototype: glyph extents
+AdobeVFPrototype: open (HarfBuzz)
+SourceHanSans-Regular_subset: outline unscaled
+SourceHanSans-Regular_subset: outline 48px
+SourceHanSans-Regular_subset: autohint 16px normal
+SourceHanSans-Regular_subset: autohint 16px light
+SourceHanSans-Regular_subset: outlines new
+SourceHanSans-Regular_subset: 10452 glyphs
+SourceHanSans-Regular_subset: raster 12px
+SourceHanSans-Regular_subset: raster 24px
+SourceHanSans-Regular_subset: raster 48px
+SourceHanSans-Regular_subset: raster 96px
+SourceHanSans-Regular_subset: cid
+SourceHanSans-Regular_subset: cid (no index)
+SourceHanSans-Regular_subset: open (FreeType)
+SourceHanSans-Regular_subset: glyph extents
+SourceHanSans-Regular_subset: open (HarfBuzz)
+extra/color-cff: glyph color format
+extra/color-cff: COLRv1 paint
+extra/color-cff: COLRv1 recording
+extra/color-cff: render_color raster 32px
+extra/color-cff: render_color raster 96px
+extra/color-cff: color glyph extents
+extra/color-sbix: glyph color format
+extra/color-sbix: render_color raster 32px
+extra/color-sbix: render_color raster 96px
+extra/color-sbix: bitmap data 16 ppem
+extra/color-sbix: bitmap data 109 ppem
+extra/color-sbix: bitmap data 136 ppem
+extra/color-sbix: bitmap data 0 ppem
+extra/color-sbix: color glyph extents
+extra/color-svg: glyph color format
+extra/color-svg: SVG documents
+extra/color-svg: color glyph extents
+TwemojiMozilla.subset: glyph color format
+TwemojiMozilla.subset: COLRv0 layers
+TwemojiMozilla.subset: COLRv0 raster 12px
+TwemojiMozilla.subset: COLRv0 raster 24px
+TwemojiMozilla.subset: COLRv0 raster 48px
+TwemojiMozilla.subset: COLRv0 paint
+TwemojiMozilla.subset: color glyph extents
+test_glyphs-glyf_colr_1: glyph color format
+test_glyphs-glyf_colr_1: COLRv0 layers
+test_glyphs-glyf_colr_1: COLRv0 raster 12px
+test_glyphs-glyf_colr_1: COLRv0 raster 24px
+test_glyphs-glyf_colr_1: COLRv0 raster 48px
+test_glyphs-glyf_colr_1: COLRv1 paint
+test_glyphs-glyf_colr_1: COLRv1 recording
+test_glyphs-glyf_colr_1: render_color raster 32px
+test_glyphs-glyf_colr_1: render_color raster 96px
+test_glyphs-glyf_colr_1: color glyph extents
+noto_handwriting-glyf_colr_1: glyph color format
+noto_handwriting-glyf_colr_1: COLRv1 paint
+noto_handwriting-glyf_colr_1: COLRv1 recording
+noto_handwriting-glyf_colr_1: render_color raster 32px
+noto_handwriting-glyf_colr_1: render_color raster 96px
+noto_handwriting-glyf_colr_1: color glyph extents
+NotoColorEmoji.subset: glyph color format
+NotoColorEmoji.subset: render_color raster 32px
+NotoColorEmoji.subset: render_color raster 96px
+NotoColorEmoji.subset: bitmap data 16 ppem
+NotoColorEmoji.subset: bitmap data 109 ppem
+NotoColorEmoji.subset: bitmap data 136 ppem
+NotoColorEmoji.subset: bitmap data 0 ppem
+NotoColorEmoji.subset: color glyph extents
+noto_handwriting-sbix: glyph color format
+noto_handwriting-sbix: render_color raster 32px
+noto_handwriting-sbix: render_color raster 96px
+noto_handwriting-sbix: bitmap data 16 ppem
+noto_handwriting-sbix: bitmap data 109 ppem
+noto_handwriting-sbix: bitmap data 136 ppem
+noto_handwriting-sbix: bitmap data 0 ppem
+noto_handwriting-sbix: color glyph extents
+chromacheck-svg: glyph color format
+chromacheck-svg: SVG documents
+chromacheck-svg: color glyph extents
+EBDT (built, 200 glyphs): bitmap pixels 16 ppem
+pixel loops: PNG decode
+pixel loops: PNG decode strikes
+pixel loops: inflate
+pixel loops: WOFF2 decode
+pixel loops: bitmap convert
+pixel loops: bitmap embolden
+Roboto-Regular: cmap
+Roboto-Regular: advance
+Roboto-Regular: v advance
+Roboto-Regular: v origin
+Roboto-Regular: outline unscaled
+Roboto-Regular: outline 48px
+Roboto-Regular: autohint 16px normal
+Roboto-Regular: autohint 16px light
+NATIVE_VERIFY font=Roboto-Regular light=false total=3359 exact_success=3359 both_failed=0 different=0
+Roboto-Regular: native hint 16px normal
+Roboto-Regular: native hint 16px cold face normal
+NATIVE_VERIFY font=Roboto-Regular light=true total=3359 exact_success=3359 both_failed=0 different=0
+Roboto-Regular: native hint 16px light
+Roboto-Regular: native hint 16px cold face light
+Roboto-Regular: native hint 16px first load
+Roboto-Regular: outlines new
+Roboto-Regular: 3359 glyphs
+Roboto-Regular: raster 12px
+Roboto-Regular: raster 24px
+Roboto-Regular: raster 48px
+Roboto-Regular: raster 96px
+Comfortaa-Regular-new: cmap
+Comfortaa-Regular-new: advance
+Comfortaa-Regular-new: v advance
+Comfortaa-Regular-new: v origin
+Comfortaa-Regular-new: outline unscaled
+Comfortaa-Regular-new: outline 48px
+Comfortaa-Regular-new: autohint 16px normal
+Comfortaa-Regular-new: autohint 16px light
+NATIVE_VERIFY font=Comfortaa-Regular-new light=false total=879 exact_success=879 both_failed=0 different=0
+Comfortaa-Regular-new: native hint 16px normal
+Comfortaa-Regular-new: native hint 16px cold face normal
+NATIVE_VERIFY font=Comfortaa-Regular-new light=true total=879 exact_success=879 both_failed=0 different=0
+Comfortaa-Regular-new: native hint 16px light
+Comfortaa-Regular-new: native hint 16px cold face light
+Comfortaa-Regular-new: native hint 16px first load
+Comfortaa-Regular-new: outlines new
+Comfortaa-Regular-new: 879 glyphs
+Comfortaa-Regular-new: raster 12px
+Comfortaa-Regular-new: raster 24px
+Comfortaa-Regular-new: raster 48px
+Comfortaa-Regular-new: raster 96px
+NotoNastaliqUrdu-Regular: cmap
+NotoNastaliqUrdu-Regular: advance
+NotoNastaliqUrdu-Regular: v advance
+NotoNastaliqUrdu-Regular: v origin
+NotoNastaliqUrdu-Regular: outline unscaled
+NotoNastaliqUrdu-Regular: outline 48px
+NotoNastaliqUrdu-Regular: autohint 16px normal
+NotoNastaliqUrdu-Regular: autohint 16px light
+NATIVE_VERIFY font=NotoNastaliqUrdu-Regular light=false total=1133 exact_success=1133 both_failed=0 different=0
+NotoNastaliqUrdu-Regular: native hint 16px normal
+NotoNastaliqUrdu-Regular: native hint 16px cold face normal
+NATIVE_VERIFY font=NotoNastaliqUrdu-Regular light=true total=1133 exact_success=1133 both_failed=0 different=0
+NotoNastaliqUrdu-Regular: native hint 16px light
+NotoNastaliqUrdu-Regular: native hint 16px cold face light
+NotoNastaliqUrdu-Regular: native hint 16px first load
+NotoNastaliqUrdu-Regular: outlines new
+NotoNastaliqUrdu-Regular: 1133 glyphs
+NotoNastaliqUrdu-Regular: raster 12px
+NotoNastaliqUrdu-Regular: raster 24px
+NotoNastaliqUrdu-Regular: raster 48px
+NotoNastaliqUrdu-Regular: raster 96px
+RobotoFlex-Variable: cmap
+RobotoFlex-Variable: advance
+RobotoFlex-Variable: v advance
+RobotoFlex-Variable: v origin
+RobotoFlex-Variable: outline unscaled
+RobotoFlex-Variable: outline 48px
+RobotoFlex-Variable: autohint 16px normal
+RobotoFlex-Variable: autohint 16px light
+NATIVE_VERIFY font=RobotoFlex-Variable light=false total=947 exact_success=947 both_failed=0 different=0
+RobotoFlex-Variable: native hint 16px normal
+RobotoFlex-Variable: native hint 16px cold face normal
+NATIVE_VERIFY font=RobotoFlex-Variable light=true total=947 exact_success=947 both_failed=0 different=0
+RobotoFlex-Variable: native hint 16px light
+RobotoFlex-Variable: native hint 16px cold face light
+RobotoFlex-Variable: native hint 16px first load
+RobotoFlex-Variable: outlines new
+RobotoFlex-Variable: 947 glyphs
+RobotoFlex-Variable: raster 12px
+RobotoFlex-Variable: raster 24px
+RobotoFlex-Variable: raster 48px
+RobotoFlex-Variable: raster 96px
+SourceSerifVariable-Roman: cmap
+SourceSerifVariable-Roman: advance
+SourceSerifVariable-Roman: v advance
+SourceSerifVariable-Roman: v origin
+SourceSerifVariable-Roman: outline unscaled
+SourceSerifVariable-Roman: outline 48px
+SourceSerifVariable-Roman: autohint 16px normal
+SourceSerifVariable-Roman: autohint 16px light
+NATIVE_VERIFY font=SourceSerifVariable-Roman light=false total=1431 exact_success=1431 both_failed=0 different=0
+SourceSerifVariable-Roman: native hint 16px normal
+SourceSerifVariable-Roman: native hint 16px cold face normal
+NATIVE_VERIFY font=SourceSerifVariable-Roman light=true total=1431 exact_success=1431 both_failed=0 different=0
+SourceSerifVariable-Roman: native hint 16px light
+SourceSerifVariable-Roman: native hint 16px cold face light
+SourceSerifVariable-Roman: native hint 16px first load
+SourceSerifVariable-Roman: outlines new
+SourceSerifVariable-Roman: 1431 glyphs
+SourceSerifVariable-Roman: raster 12px
+SourceSerifVariable-Roman: raster 24px
+SourceSerifVariable-Roman: raster 48px
+SourceSerifVariable-Roman: raster 96px
+RobotoFlex-Variable.ttf: HVAR item delta cached
+RobotoFlex-Variable.ttf: HVAR item delta copied font
+RobotoFlex-Variable.ttf: HVAR item delta different font
+SourceSerifVariable-Roman.ttf: HVAR item delta cached
+SourceSerifVariable-Roman.ttf: HVAR item delta copied font
+SourceSerifVariable-Roman.ttf: HVAR item delta different font
+SourceSerifVariable-Roman.ttf: MVAR item delta static default
+AdobeVFPrototype.otf: HVAR item delta cached
+AdobeVFPrototype.otf: HVAR item delta copied font
+AdobeVFPrototype.otf: HVAR item delta different font
+AdobeVFPrototype.otf: MVAR item delta static default
+Roboto-Regular: shaping en-thelittleprince.txt
+Roboto-Regular: first shaping en-thelittleprince.txt
+Roboto-Regular: shaping en-words.txt
+Roboto-Regular: first shaping en-words.txt
+SourceSerifVariable-Roman: shaping react-dom.txt
+SourceSerifVariable-Roman: first shaping react-dom.txt
+NotoSansDevanagari-Regular: shaping hi-words.txt
+NotoSansDevanagari-Regular: first shaping hi-words.txt
+Amiri-Regular: shaping fa-thelittleprince.txt
+Amiri-Regular: first shaping fa-thelittleprince.txt
+NotoNastaliqUrdu-Regular: shaping fa-thelittleprince.txt
+NotoNastaliqUrdu-Regular: first shaping fa-thelittleprince.txt
+NotoNastaliqUrdu-Regular: shaping fa-words.txt
+NotoNastaliqUrdu-Regular: first shaping fa-words.txt
+Gulzar-Regular: shaping fa-thelittleprince.txt
+Gulzar-Regular: first shaping fa-thelittleprince.txt
+Gulzar-Regular: shaping fa-words.txt
+Gulzar-Regular: first shaping fa-words.txt
+NotoSansDuployan-Regular: shaping duployan.txt
+NotoSansDuployan-Regular: first shaping duployan.txt
+Mplus1p-Regular: shaping ja-runs.txt
+Mplus1p-Regular: first shaping ja-runs.txt
+Mplus1p-Regular: shaping ja-runs.txt TTB
+Mplus1p-Regular: first shaping ja-runs.txt TTB
+extra/arabic: shaping role-default-und
+extra/arabic: first shaping role-default-und
+extra/devanagari: shaping role-default-und
+extra/devanagari: first shaping role-default-und
+extra/khmer: shaping role-default-und
+extra/khmer: first shaping role-default-und
+extra/myanmar: shaping role-default-und
+extra/myanmar: first shaping role-default-und
+extra/balinese: shaping role-default-und
+extra/balinese: first shaping role-default-und
+extra/hebrew: shaping role-default-und
+extra/hebrew: first shaping role-default-und
+extra/source-serif: shaping role-default-und
+extra/source-serif: first shaping role-default-und
+extra/source-han: shaping role-default-und TTB
+extra/source-han: first shaping role-default-und TTB
+extra/amstelvar: shaping role-default-und
+extra/amstelvar: first shaping role-default-und
+SourceSerifVariable-Roman: shaping react-dom.txt wght=500
+Roboto-Regular: subset (42 glyphs, retain-gids)
+Roboto-Regular: subset (2322 characters)
+Roboto-Regular: subset prepared (42 glyphs, retain-gids)
+Roboto-Regular: subset prepared (2322 characters)
+Roboto-Regular: preprocess
+SourceHanSans-Regular_subset: subset (1918 glyphs, retain-gids)
+SourceHanSans-Regular_subset: subset (2322 characters)
+SourceHanSans-Regular_subset: subset prepared (1918 glyphs, retain-gids)
+SourceHanSans-Regular_subset: subset prepared (2322 characters)
+SourceHanSans-Regular_subset: preprocess
+NotoNastaliqUrdu-Bold: subset (5 glyphs, retain-gids)
+NotoNastaliqUrdu-Bold: subset (2322 characters)
+NotoNastaliqUrdu-Bold: subset prepared (5 glyphs, retain-gids)
+NotoNastaliqUrdu-Bold: subset prepared (2322 characters)
+NotoNastaliqUrdu-Bold: preprocess
+Roboto-Regular.ttf: subset unicode range 10
+Roboto-Regular.ttf: subset unicode range 10, retain-gids
+Roboto-Regular.ttf: subset unicode range 64
+Roboto-Regular.ttf: subset unicode range 64, retain-gids
+Roboto-Regular.ttf: subset unicode range 512
+Roboto-Regular.ttf: subset unicode range 512, retain-gids
+Roboto-Regular.ttf: subset unicode range 1000
+Roboto-Regular.ttf: subset unicode range 1000, retain-gids
+Amiri-Regular.ttf: subset unicode range 10
+Amiri-Regular.ttf: subset unicode range 10, retain-gids
+Amiri-Regular.ttf: subset unicode range 64
+Amiri-Regular.ttf: subset unicode range 64, retain-gids
+Amiri-Regular.ttf: subset unicode range 512
+Amiri-Regular.ttf: subset unicode range 512, retain-gids
+Amiri-Regular.ttf: subset unicode range 4096
+Amiri-Regular.ttf: subset unicode range 4096, retain-gids
+NotoNastaliqUrdu-Regular.ttf: subset unicode range 10
+NotoNastaliqUrdu-Regular.ttf: subset unicode range 10, retain-gids
+NotoNastaliqUrdu-Regular.ttf: subset unicode range 64
+NotoNastaliqUrdu-Regular.ttf: subset unicode range 64, retain-gids
+NotoNastaliqUrdu-Regular.ttf: subset unicode range 512
+NotoNastaliqUrdu-Regular.ttf: subset unicode range 512, retain-gids
+NotoNastaliqUrdu-Regular.ttf: subset unicode range 1400
+NotoNastaliqUrdu-Regular.ttf: subset unicode range 1400, retain-gids
+NotoSansDevanagari-Regular.ttf: subset unicode range 10
+NotoSansDevanagari-Regular.ttf: subset unicode range 10, retain-gids
+NotoSansDevanagari-Regular.ttf: subset unicode range 64
+NotoSansDevanagari-Regular.ttf: subset unicode range 64, retain-gids
+NotoSansDevanagari-Regular.ttf: subset unicode range 512
+NotoSansDevanagari-Regular.ttf: subset unicode range 512, retain-gids
+NotoSansDevanagari-Regular.ttf: subset unicode range 1000
+NotoSansDevanagari-Regular.ttf: subset unicode range 1000, retain-gids
+Mplus1p-Regular.ttf: subset unicode range 10
+Mplus1p-Regular.ttf: subset unicode range 10, retain-gids
+Mplus1p-Regular.ttf: subset unicode range 64
+Mplus1p-Regular.ttf: subset unicode range 64, retain-gids
+Mplus1p-Regular.ttf: subset unicode range 512
+Mplus1p-Regular.ttf: subset unicode range 512, retain-gids
+Mplus1p-Regular.ttf: subset unicode range 4096
+Mplus1p-Regular.ttf: subset unicode range 4096, retain-gids
+Mplus1p-Regular.ttf: subset unicode range 10000
+Mplus1p-Regular.ttf: subset unicode range 10000, retain-gids
+SourceHanSans-Regular_subset.otf: subset unicode range 10
+SourceHanSans-Regular_subset.otf: subset unicode range 10, retain-gids
+SourceHanSans-Regular_subset.otf: subset unicode range 64
+SourceHanSans-Regular_subset.otf: subset unicode range 64, retain-gids
+SourceHanSans-Regular_subset.otf: subset unicode range 512
+SourceHanSans-Regular_subset.otf: subset unicode range 512, retain-gids
+SourceHanSans-Regular_subset.otf: subset unicode range 4096
+SourceHanSans-Regular_subset.otf: subset unicode range 4096, retain-gids
+SourceHanSans-Regular_subset.otf: subset unicode range 10000
+SourceHanSans-Regular_subset.otf: subset unicode range 10000, retain-gids
+SourceSansPro-Regular.otf: subset unicode range 10
+SourceSansPro-Regular.otf: subset unicode range 10, retain-gids
+SourceSansPro-Regular.otf: subset unicode range 64
+SourceSansPro-Regular.otf: subset unicode range 64, retain-gids
+SourceSansPro-Regular.otf: subset unicode range 512
+SourceSansPro-Regular.otf: subset unicode range 512, retain-gids
+SourceSansPro-Regular.otf: subset unicode range 2000
+SourceSansPro-Regular.otf: subset unicode range 2000, retain-gids

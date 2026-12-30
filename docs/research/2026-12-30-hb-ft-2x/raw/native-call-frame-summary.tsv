@@ -1,0 +1,36 @@
+GROUP	warm	items=10
+METRIC	warm	ns	base_ft=1.1543	trial_ft=0.9900	trial_base=1.1472
+METRIC	warm	cycles	base_ft=1.1451	trial_ft=1.1056	trial_base=1.0019
+METRIC	warm	instructions	base_ft=1.2293	trial_ft=1.2167	trial_base=0.9901
+ITEM	font	target	base_ft_cycles	trial_ft_cycles	trial_range	trial_base_cycles
+ITEM	Roboto-Regular	normal	1.0000	1.0109	0.6575..1.0181	1.0043
+ITEM	Roboto-Regular	light	0.9900	0.9896	0.9416..1.0109	1.0122
+ITEM	Comfortaa-Regular-new	normal	1.5100	1.4065	1.2705..1.4716	1.0793
+ITEM	Comfortaa-Regular-new	light	1.6799	1.4795	1.3513..1.5151	0.9936
+ITEM	NotoNastaliqUrdu-Regular	normal	1.1135	1.0786	1.0309..1.0990	0.9881
+ITEM	NotoNastaliqUrdu-Regular	light	1.1166	1.0940	1.0339..1.1071	0.9737
+ITEM	RobotoFlex-Variable	normal	1.0289	0.9881	0.9603..1.0130	0.9622
+ITEM	RobotoFlex-Variable	light	1.0478	1.0141	0.9615..1.0353	0.9741
+ITEM	SourceSerifVariable-Roman	normal	1.0799	1.0773	1.0437..1.0882	1.0317
+ITEM	SourceSerifVariable-Roman	light	1.0664	1.0291	0.9819..1.0915	1.0050
+THRESHOLD	warm	median_le_half=0	all_runs_le_half=0
+GROUP	cold face	items=10
+METRIC	cold face	ns	base_ft=0.4863	trial_ft=0.4517	trial_base=1.2054
+METRIC	cold face	cycles	base_ft=0.4846	trial_ft=0.4895	trial_base=1.0293
+METRIC	cold face	instructions	base_ft=0.5344	trial_ft=0.5377	trial_base=1.0034
+ITEM	font	target	base_ft_cycles	trial_ft_cycles	trial_range	trial_base_cycles
+ITEM	Roboto-Regular	normal	0.2783	0.2889	0.2800..0.2928	1.0615
+ITEM	Roboto-Regular	light	0.2788	0.2852	0.2518..0.2932	1.0492
+ITEM	Comfortaa-Regular-new	normal	1.3267	1.2428	1.2350..1.2776	0.9943
+ITEM	Comfortaa-Regular-new	light	1.3291	1.2406	1.2298..1.2485	0.9873
+ITEM	NotoNastaliqUrdu-Regular	normal	0.3762	0.3961	0.3960..0.5970	1.0490
+ITEM	NotoNastaliqUrdu-Regular	light	0.3792	0.3932	0.3232..0.3969	1.0632
+ITEM	RobotoFlex-Variable	normal	0.4572	0.4613	0.4554..0.4748	1.0241
+ITEM	RobotoFlex-Variable	light	0.4549	0.4669	0.4620..0.4681	1.0212
+ITEM	SourceSerifVariable-Roman	normal	0.4190	0.4305	0.4263..0.4351	1.0229
+ITEM	SourceSerifVariable-Roman	light	0.4200	0.4308	0.3959..0.4319	1.0232
+THRESHOLD	cold face	median_le_half=8	all_runs_le_half=7
+GROUP	first load	items=5
+METRIC	first load	ns	base_ft=NA	trial_ft=NA	trial_base=1.0971
+METRIC	first load	cycles	base_ft=NA	trial_ft=NA	trial_base=1.0371
+METRIC	first load	instructions	base_ft=NA	trial_ft=NA	trial_base=1.0070

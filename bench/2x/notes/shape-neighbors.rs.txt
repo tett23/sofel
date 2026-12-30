@@ -1,0 +1,304 @@
+//! Which contextual subtables could apply between two neighbours.
+//!
+//! Most attempts of a contextual lookup fail at the glyph before or after
+//! the current one. [`could_apply`] answers from those two glyphs alone
+//! whether some rule may still match, and [`Neighbors`] keeps, for each
+//! lookup and three glyphs, the first subtable for which one may.
+
+use alloc::vec::Vec;
+
+use sofel_font::read::GlyphId;
+use sofel_font::read::gsub::SubstSubtable;
+use sofel_font::read::layout::{ChainedSequenceContext, Coverage, SequenceContext};
+
+/// No glyph: the edge of the buffer.
+pub(crate) const EDGE: u32 = 0xFFFF;
+/// Slots of the cache; a power of two.
+const SLOTS: usize = 4096;
+/// The rules looked at for one answer; past them everything may apply.
+const MAX_RULES: usize = 4096;
+
+/// The first subtable that may apply, by lookup and three glyphs.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Neighbors {
+    slots: Vec<(u64, u32)>,
+}
+
+/// The key of a lookup between two glyphs. `None` for glyph ids and
+/// lookups that do not fit.
+#[inline(always)]
+pub(crate) fn key(table: usize, lookup: usize, around: (u32, u32, u32)) -> Option<u64> {
+    let (prev, cur, next) = around;
+    if (prev | cur | next) >> 16 != 0 || cur == EDGE || lookup >> 15 != 0 {
+        return None;
+    }
+    let lookup = u64::from(u16::try_from((lookup << 1) | (table & 1)).ok()?);
+    Some(lookup << 48 | u64::from(prev) << 32 | u64::from(cur) << 16 | u64::from(next))
+}
+
+#[inline(always)]
+fn slot_of(key: u64) -> usize {
+    let h = key.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 48;
+    h as usize & (SLOTS - 1)
+}
+
+impl Neighbors {
+    pub(crate) fn clear(&mut self) {
+        self.slots.clear();
+    }
+
+    #[inline(always)]
+    pub(crate) fn get(&self, key: u64) -> Option<u32> {
+        let &(k, first) = self.slots.get(slot_of(key))?;
+        (k == key).then_some(first)
+    }
+
+    /// Allocates the slots.
+    pub(crate) fn make_slots(&mut self) {
+        if self.slots.is_empty() {
+            // The current glyph of a key is never the edge.
+            self.slots.resize(SLOTS, (u64::MAX, 0));
+        }
+    }
+
+    pub(crate) fn put(&mut self, key: u64, first: u32) {
+        self.make_slots();
+        if let Some(slot) = self.slots.get_mut(slot_of(key)) {
+            *slot = (key, first);
+        }
+    }
+}
+
+/// The glyphs next to the current one that a lookup does not ignore.
+#[derive(Clone, Copy)]
+pub(crate) struct Around {
+    pub(crate) prev: Option<GlyphId>,
+    pub(crate) cur: GlyphId,
+    pub(crate) next: Option<GlyphId>,
+}
+
+/// The rules left to look at.
+#[derive(Clone, Copy)]
+pub(crate) struct Budget(usize);
+
+impl Budget {
+    pub(crate) fn new() -> Budget {
+        Budget(MAX_RULES)
+    }
+    /// Whether one of `len` rules may match; an unreadable one may.
+    fn any(&mut self, len: usize, mut rule: impl FnMut(usize) -> Option<bool>) -> bool {
+        for i in 0..len {
+            if self.0 == 0 {
+                return true;
+            }
+            self.0 = self.0.saturating_sub(1);
+            if rule(i).unwrap_or(true) {
+                return true;
+            }
+        }
+        false
+    }
+}
+
+fn covers(coverage: Option<Coverage<'_>>, glyph: Option<GlyphId>) -> bool {
+    match (coverage, glyph) {
+        (Some(c), Some(g)) => c.get(g).is_some(),
+        _ => false,
+    }
+}
+
+/// Whether a value a rule asks for is there; it is when the rule asks for
+/// none.
+fn agrees(asked: Option<u32>, there: Option<u32>) -> bool {
+    asked.is_none() || asked == there
+}
+
+/// Whether a context subtable may apply; `index` is the coverage index of
+/// the current glyph.
+pub(crate) fn context(
+    s: &SequenceContext<'_>,
+    index: u32,
+    a: Around,
+    budget: &mut Budget,
+) -> bool {
+    let (sets, set, next) = match s {
+        SequenceContext::Glyphs { rule_sets, .. } => (rule_sets, index, a.next.map(|g| g.0)),
+        SequenceContext::Classes {
+            class_def,
+            rule_sets,
+            ..
+        } => (
+            rule_sets,
+            class_def.get(a.cur),
+            a.next.map(|g| class_def.get(g)),
+        ),
+        SequenceContext::Coverages { coverages, .. } => {
+            return coverages.len() < 2
+                || coverages.get(1).map_or(true, |c| covers(c, a.next));
+        }
+    };
+    if set as usize >= sets.len() {
+        return false;
+    }
+    match sets.get(set as usize) {
+        Err(_) => true,
+        Ok(None) => false,
+        Ok(Some(rules)) => budget.any(rules.len(), |i| match rules.get(i) {
+            Err(_) => None,
+            Ok(None) => Some(false),
+            Ok(Some(r)) => Some(agrees(r.input.get(0), next)),
+        }),
+    }
+}
+
+/// Whether a chained context subtable may apply; `index` is the coverage
+/// index of the current glyph.
+pub(crate) fn chain(
+    s: &ChainedSequenceContext<'_>,
+    index: u32,
+    a: Around,
+    budget: &mut Budget,
+) -> bool {
+    let (sets, set, prev, next, ahead) = match s {
+        ChainedSequenceContext::Glyphs { rule_sets, .. } => {
+            let next = a.next.map(|g| g.0);
+            (rule_sets, index, a.prev.map(|g| g.0), next, next)
+        }
+        ChainedSequenceContext::Classes {
+            backtrack_class_def,
+            input_class_def,
+            lookahead_class_def,
+            rule_sets,
+            ..
+        } => (
+            rule_sets,
+            input_class_def.get(a.cur),
+            a.prev.map(|g| backtrack_class_def.get(g)),
+            a.next.map(|g| input_class_def.get(g)),
+            a.next.map(|g| lookahead_class_def.get(g)),
+        ),
+        ChainedSequenceContext::Coverages {
+            backtrack,
+            input,
+            lookahead,
+            ..
+        } => {
+            if !backtrack.is_empty() && !backtrack.get(0).map_or(true, |c| covers(c, a.prev)) {
+                return false;
+            }
+            let after = if input.len() > 1 {
+                input.get(1)
+            } else if !lookahead.is_empty() {
+                lookahead.get(0)
+            } else {
+                return true;
+            };
+            return after.map_or(true, |c| covers(c, a.next));
+        }
+    };
+    if set as usize >= sets.len() {
+        return false;
+    }
+    match sets.get(set as usize) {
+        Err(_) => true,
+        Ok(None) => false,
+        Ok(Some(rules)) => budget.any(rules.len(), |i| match rules.get(i) {
+            Err(_) => None,
+            Ok(None) => Some(false),
+            Ok(Some(r)) => Some(
+                agrees(r.backtrack.get(0), prev)
+                    && if r.input.is_empty() {
+                        agrees(r.lookahead.get(0), ahead)
+                    } else {
+                        agrees(r.input.get(0), next)
+                    },
+            ),
+        }),
+    }
+}
+
+/// Whether a substitution subtable may apply; `index` is the coverage
+/// index of the current glyph.
+pub(crate) fn subst(s: &SubstSubtable<'_>, index: u32, a: Around, budget: &mut Budget) -> bool {
+    match s {
+        SubstSubtable::Ligature { ligature_sets, .. } => {
+            let i = index as usize;
+            if i >= ligature_sets.len() {
+                return false;
+            }
+            match ligature_sets.get(i) {
+                Err(_) => true,
+                Ok(None) => false,
+                Ok(Some(set)) => budget.any(set.len(), |i| match set.get(i) {
+                    Err(_) => None,
+                    Ok(None) => Some(false),
+                    Ok(Some(l)) => Some(agrees(l.components.get(0), a.next.map(|g| g.0))),
+                }),
+            }
+        }
+        SubstSubtable::Context(s) => context(s, index, a, budget),
+        SubstSubtable::ChainContext(s) => chain(s, index, a, budget),
+        _ => true,
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    fn around(prev: Option<u32>, next: Option<u32>) -> Around {
+        Around {
+            prev: prev.map(GlyphId),
+            cur: GlyphId(5),
+            next: next.map(GlyphId),
+        }
+    }
+
+    #[test]
+    fn a_ligature_needs_its_second_component() {
+        // LigatureSubstFormat1: glyph 5 with 7 makes 9.
+        let data = [
+            0, 1, 0, 18, 0, 1, 0, 8, // format, coverage, one set at 8
+            0, 1, 0, 4, // one ligature at 4
+            0, 9, 0, 2, 0, 7, // glyph 9, two components, 7
+            0, 1, 0, 1, 0, 5, // coverage of 5
+        ];
+        let s = sofel_font::read::gsub::parse(sofel_font::read::gsub::LIGATURE, &data).unwrap();
+        let ask = |next| subst(&s, 0, around(None, next), &mut Budget::new());
+        assert!(ask(Some(7)));
+        assert!(!ask(Some(8)));
+        assert!(!ask(None));
+    }
+
+    #[test]
+    fn a_chain_needs_both_neighbours() {
+        // ChainedSequenceContextFormat1: 3 before 5 before 7.
+        let data = [
+            0, 1, 0, 24, 0, 1, 0, 8, // format, coverage, one set at 8
+            0, 1, 0, 4, // one rule at 4
+            0, 1, 0, 3, 0, 1, 0, 1, 0, 7, 0, 0, // backtrack 3, no more input, lookahead 7
+            0, 1, 0, 1, 0, 5, // coverage of 5
+        ];
+        let s =
+            sofel_font::read::gsub::parse(sofel_font::read::gsub::CHAIN_CONTEXT, &data).unwrap();
+        let ask = |prev, next| subst(&s, 0, around(prev, next), &mut Budget::new());
+        assert!(ask(Some(3), Some(7)));
+        assert!(!ask(Some(3), Some(5)));
+        assert!(!ask(Some(7), Some(7)));
+        assert!(!ask(None, Some(7)));
+        assert!(!ask(Some(3), None));
+    }
+
+    #[test]
+    fn keys_differ_and_answers_are_kept() {
+        let mut n = Neighbors::default();
+        let k = key(0, 0, (0, 0, 0)).unwrap();
+        assert_eq!(n.get(k), None);
+        n.put(k, 3);
+        assert_eq!(n.get(k), Some(3));
+        assert_eq!(n.get(key(1, 0, (0, 0, 0)).unwrap()), None);
+        assert_eq!(key(0, 0, (0, EDGE, 0)), None);
+        assert_eq!(key(0, 0, (0, 1 << 16, 0)), None);
+    }
+}

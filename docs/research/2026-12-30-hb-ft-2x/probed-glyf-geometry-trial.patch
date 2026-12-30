@@ -1,0 +1,277 @@
+--- a/docs/research/2026-12-06-diverse-char-rendering/src/glyf_geometry.rs
++++ b/docs/research/2026-12-06-diverse-char-rendering/src/glyf_geometry.rs
+@@ -4,7 +4,10 @@
+ use sofel_outline::{OutlineInfo, Scale, Scratch};
+ use sofel_raster::{Bitmap, FillRule, OutlinePoints, Rasterizer, RenderOptions, pixel_box};
+ 
+-const MAX_SLOTS: usize = 4096;
++const SLOT_BITS: u32 = 14;
++const MAX_SLOTS: usize = 1 << SLOT_BITS;
++const MAX_ENTRIES: usize = 8192;
++const PROBE_LIMIT: usize = 16;
+ const MAX_BYTES: usize = 4 * 1024 * 1024;
+ 
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+@@ -16,9 +19,10 @@
+ 
+ impl Key {
+     fn slot(self) -> usize {
+-        let face = self.face.wrapping_mul(1031);
+-        let size = usize::from(self.ppem).wrapping_mul(509);
+-        (face ^ size ^ self.glyph.0 as usize) % MAX_SLOTS
++        let face = (self.face as u64).wrapping_mul(0x9e37_79b9);
++        let size = u64::from(self.ppem).wrapping_mul(0x85eb_ca77);
++        let combined = face ^ size ^ u64::from(self.glyph.0);
++        (combined.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> (64 - SLOT_BITS)) as usize
+     }
+ }
+ 
+@@ -38,9 +42,17 @@
+     direct_fallbacks: usize,
+ }
+ 
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++enum Probe {
++    Hit(usize),
++    Vacant(usize),
++    Saturated,
++}
++
+ pub struct Cache {
+     generation: u64,
+-    slots: Box<[Option<Geometry>]>,
++    slots: Box<[u16]>,
++    geometries: Box<[Option<Geometry>]>,
+     retained: usize,
+     entries: usize,
+     stats: Option<Stats>,
+@@ -48,12 +60,14 @@
+ 
+ impl Cache {
+     pub fn new(generation: u64, diagnose: bool) -> Self {
+-        let slots = (0..MAX_SLOTS).map(|_| None).collect::<Box<[_]>>();
++        let slots = vec![0; MAX_SLOTS].into_boxed_slice();
++        let geometries = (0..MAX_ENTRIES).map(|_| None).collect::<Box<[_]>>();
+         Self {
+             generation,
+-            retained: size_of_val(slots.as_ref()),
++            retained: size_of_val(slots.as_ref()) + size_of_val(geometries.as_ref()),
+             entries: 0,
+             slots,
++            geometries,
+             stats: diagnose.then(Stats::default),
+         }
+     }
+@@ -73,6 +87,25 @@
+         }
+     }
+ 
++    fn probe(&self, key: Key) -> Probe {
++        let start = key.slot();
++        for distance in 0..PROBE_LIMIT {
++            let slot = (start + distance) & (MAX_SLOTS - 1);
++            let index = usize::from(self.slots[slot]);
++            if index == 0 {
++                return Probe::Vacant(slot);
++            }
++            let index = index - 1;
++            if self.geometries[index]
++                .as_ref()
++                .is_some_and(|geometry| geometry.key == key)
++            {
++                return Probe::Hit(index);
++            }
++        }
++        Probe::Saturated
++    }
++
+     pub fn render<'r>(
+         &mut self,
+         face: usize,
+@@ -87,10 +120,9 @@
+             glyph: glyph_id,
+             ppem,
+         };
+-        if let Some(geometry) = self.slots[key.slot()]
+-            .as_ref()
+-            .filter(|slot| slot.key == key)
+-        {
++        let probe = self.probe(key);
++        if let Probe::Hit(index) = probe {
++            let geometry = self.geometries[index].as_ref().expect("indexed geometry");
+             if let Some(stats) = &mut self.stats {
+                 stats.hits += 1;
+             }
+@@ -132,6 +164,7 @@
+             .map_err(glyph::RenderError::Outline)?;
+         let bitmap = glyph::render_loaded(info, ppem, scratch, raster)?;
+         self.admit(
++            probe,
+             key,
+             info,
+             scratch.points(),
+@@ -143,23 +176,25 @@
+ 
+     fn admit(
+         &mut self,
++        probe: Probe,
+         key: Key,
+         info: OutlineInfo,
+         points: &[Point],
+         tags: &[u8],
+         ends: &[usize],
+     ) {
+-        let slot = &mut self.slots[key.slot()];
+         let bytes = size_of_val(points)
+             .saturating_add(size_of_val(tags))
+             .saturating_add(size_of_val(ends));
+-        if slot.is_some() || bytes > MAX_BYTES.saturating_sub(self.retained) {
+-            if let Some(stats) = &mut self.stats {
+-                stats.rejected += 1;
+-            }
++        if self.entries == MAX_ENTRIES || bytes > MAX_BYTES.saturating_sub(self.retained) {
++            self.reject();
+             return;
+         }
+-        *slot = Some(Geometry {
++        let Probe::Vacant(slot) = probe else {
++            self.reject();
++            return;
++        };
++        self.geometries[self.entries] = Some(Geometry {
+             key,
+             info,
+             points: points.into(),
+@@ -168,7 +203,14 @@
+         });
+         self.retained += bytes;
+         self.entries += 1;
++        self.slots[slot] = self.entries as u16;
+     }
++
++    fn reject(&mut self) {
++        if let Some(stats) = &mut self.stats {
++            stats.rejected += 1;
++        }
++    }
+ }
+ 
+ #[cfg(test)]
+@@ -176,30 +218,75 @@
+     use super::*;
+ 
+     #[test]
+-    fn generation_size_collision_and_budget() {
++    fn collision_probe_limit_and_key_identity() {
+         let mut cache = Cache::new(3, true);
+         let first = Key {
+             face: 1,
+             glyph: GlyphId(0),
+             ppem: 32,
+         };
+-        let same_slot = Key {
+-            glyph: GlyphId(MAX_SLOTS as u32),
+-            ..first
++        let collisions = (1..1_000_000)
++            .map(|id| Key {
++                glyph: GlyphId(id),
++                ..first
++            })
++            .filter(|key| key.slot() == first.slot());
++        let keys = std::iter::once(first)
++            .chain(collisions)
++            .take(PROBE_LIMIT + 1)
++            .collect::<Vec<_>>();
++        assert_eq!(keys.len(), PROBE_LIMIT + 1);
++        for (index, &key) in keys[..PROBE_LIMIT].iter().enumerate() {
++            let probe = cache.probe(key);
++            assert!(matches!(probe, Probe::Vacant(_)));
++            cache.admit(probe, key, OutlineInfo::default(), &[], &[], &[]);
++            assert_eq!(cache.probe(key), Probe::Hit(index));
++        }
++        let rejected = keys[PROBE_LIMIT];
++        assert_eq!(cache.probe(rejected), Probe::Saturated);
++        cache.admit(
++            Probe::Saturated,
++            rejected,
++            OutlineInfo::default(),
++            &[],
++            &[],
++            &[],
++        );
++        for (index, &key) in keys[..PROBE_LIMIT].iter().enumerate() {
++            assert_eq!(cache.probe(key), Probe::Hit(index));
++        }
++        assert!(!matches!(
++            cache.probe(Key { ppem: 48, ..first }),
++            Probe::Hit(_)
++        ));
++        assert!(!matches!(
++            cache.probe(Key { face: 2, ..first }),
++            Probe::Hit(_)
++        ));
++    }
++
++    #[test]
++    fn generation_size_collision_and_budget() {
++        let mut cache = Cache::new(3, true);
++        let base_cost = cache.retained;
++        let first = Key {
++            face: 1,
++            glyph: GlyphId(0),
++            ppem: 32,
+         };
+-        let different_size = Key { ppem: 48, ..first };
+-        let point = [Point { x: 5, y: -6 }];
+-        cache.admit(first, OutlineInfo::default(), &point, &[1], &[0]);
+-        cache.admit(same_slot, OutlineInfo::default(), &[], &[], &[]);
+-        assert_eq!(cache.entries, 1);
+-        assert_eq!(cache.stats.as_ref().unwrap().rejected, 1);
+-        assert_eq!(cache.slots[first.slot()].as_ref().unwrap().key, first);
+-        assert_ne!(
+-            cache.slots[different_size.slot()].as_ref().map(|g| g.key),
+-            Some(different_size)
++        let point = Point { x: 5, y: -6 };
++        cache.admit(
++            cache.probe(first),
++            first,
++            OutlineInfo::default(),
++            &[point],
++            &[1],
++            &[0],
+         );
+-        let over_budget = vec![point[0]; MAX_BYTES / size_of::<Point>()];
++        let over_budget = vec![point; MAX_BYTES / size_of::<Point>()];
++        let different_size = Key { ppem: 48, ..first };
+         cache.admit(
++            cache.probe(different_size),
+             different_size,
+             OutlineInfo::default(),
+             &over_budget,
+@@ -207,11 +294,23 @@
+             &[],
+         );
+         assert_eq!(cache.entries, 1);
+-        assert_eq!(cache.stats.as_ref().unwrap().rejected, 2);
++        assert_eq!(cache.stats.as_ref().unwrap().rejected, 1);
+         cache.switch_generation(3);
+-        assert_eq!(cache.entries, 1);
++        assert_eq!(cache.probe(first), Probe::Hit(0));
++        cache.entries = MAX_ENTRIES;
++        cache.admit(
++            cache.probe(different_size),
++            different_size,
++            OutlineInfo::default(),
++            &[],
++            &[],
++            &[],
++        );
++        assert_eq!(cache.entries, MAX_ENTRIES);
++        assert_eq!(cache.stats.as_ref().unwrap().rejected, 2);
+         cache.switch_generation(4);
++        assert!(matches!(cache.probe(first), Probe::Vacant(_)));
+         assert_eq!(cache.entries, 0);
+-        assert_eq!(cache.retained, size_of_val(cache.slots.as_ref()));
++        assert_eq!(cache.retained, base_cost);
+     }
+ }

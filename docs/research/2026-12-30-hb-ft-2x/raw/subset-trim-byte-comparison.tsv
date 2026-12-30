@@ -1,0 +1,4 @@
+MATCH Roboto-Regular.ttf 64 compact
+DIFF NotoNastaliqUrdu-Regular.ttf 512 retain
+MATCH SourceHanSans-Regular_subset.otf 512 compact
+MATCH Mplus1p-Regular.ttf 10000 compact

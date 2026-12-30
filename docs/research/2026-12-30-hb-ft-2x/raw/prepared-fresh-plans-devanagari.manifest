@@ -1,0 +1,10 @@
+case=devanagari
+font=2772e2215e4fb16a
+text=72cf54ecf24df50a
+first=0:6
+lines=10000
+base=ResolvedProperties { direction: Ltr, script: Some(Script([68, 101, 118, 97])), language: None }
+alt=ResolvedProperties { direction: Ltr, script: Some(Script([76, 97, 116, 110])), language: None }
+feature=kern:0:0:4294967295
+location=default
+scale=unscaled

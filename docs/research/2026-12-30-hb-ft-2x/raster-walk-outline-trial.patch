@@ -1,0 +1,11 @@
+--- a/crates/sofel-raster/src/direct.rs
++++ b/crates/sofel-raster/src/direct.rs
+@@ -132,7 +132,7 @@
+     /// leaves through a vertical side when `t >= 0`. The numerators of
+     /// `FT_UDIV` are linear in `t` too. The number of steps is the
+     /// distance between the end cells, so the loop has no other branch.
+-    #[inline(always)]
++    #[inline(never)]
+     fn walk<const RIGHT: bool, const UP: bool>(
+         &mut self,
+         mut i: usize,

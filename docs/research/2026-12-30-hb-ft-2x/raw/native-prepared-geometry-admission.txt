@@ -1,0 +1,5 @@
+Roboto total 3359 empty=23 composite=1421 instructed=0 eligible=1915 large=0 collision=907 admitted=1008 truncated=0
+Comfortaa total 879 empty=4 composite=489 instructed=386 eligible=0 large=0 collision=0 admitted=0 truncated=0
+NotoNastaliqUrdu total 1133 empty=26 composite=356 instructed=0 eligible=751 large=4 collision=34 admitted=713 truncated=0
+RobotoFlex total 947 empty=9 composite=517 instructed=0 eligible=421 large=0 collision=0 admitted=421 truncated=0
+SourceSerifVariable total 1431 empty=3 composite=842 instructed=0 eligible=586 large=0 collision=37 admitted=549 truncated=0

@@ -1,0 +1,7 @@
+route	group	items	sofel_elapsed_len_fnv	sofel_cycles_len_fnv	sofel_instructions_len_fnv	hb_elapsed_len_fnv	hb_cycles_len_fnv	hb_instructions_len_fnv
+control	subset	72	1.137524	0.794950	0.929408	1.133948	0.784166	0.920096
+control	preprocess	3	1.368642	1.014355	0.999678	1.432877	1.000969	1.000398
+control	all	75	1.145971	0.802738	0.932121	1.144610	0.791860	0.923180
+trial	subset	72	1.076048	0.695450	0.869748	1.248669	0.802402	0.919985
+trial	preprocess	3	1.506064	0.989367	1.000849	1.399119	0.993445	1.001591
+trial	all	75	1.090617	0.705326	0.874646	1.254364	0.809286	0.923118

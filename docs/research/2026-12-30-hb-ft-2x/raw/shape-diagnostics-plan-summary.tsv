@@ -1,0 +1,17 @@
+font	item	sofel_cycles	hb_cycles	cycles_ratio	instructions_ratio
+Gulzar-Regular	first shaping fa-thelittleprince.txt	7073132	4844304	1.460093	1.174556
+Gulzar-Regular	plan shaping fa-thelittleprince.txt	1413349	11608	122.905930	124.833065
+Gulzar-Regular	plan shaping fa-thelittleprince.txt destroy	683	338	2.020710	0.759138
+Gulzar-Regular	shaping fa-thelittleprince.txt	3068886249	2823593923	1.084968	1.007046
+NotoSansDevanagari-Regular	first shaping hi-words.txt	80938	143286	0.561250	0.637718
+NotoSansDevanagari-Regular	plan shaping hi-words.txt	59112	12269	4.804663	5.617549
+NotoSansDevanagari-Regular	plan shaping hi-words.txt destroy	327	330	0.990909	0.869973
+NotoSansDevanagari-Regular	shaping hi-words.txt	106623434	70523169	1.511892	1.723398
+NotoSansDuployan-Regular	first shaping duployan.txt	34626825	22709655	1.585592	1.919639
+NotoSansDuployan-Regular	plan shaping duployan.txt	963054	15271	62.341662	67.095064
+NotoSansDuployan-Regular	plan shaping duployan.txt destroy	696	324	2.141538	0.738440
+NotoSansDuployan-Regular	shaping duployan.txt	9111869852	5918929152	1.528980	1.820050
+Roboto-Regular	first shaping en-thelittleprince.txt	238026	159553	1.492160	1.452029
+Roboto-Regular	plan shaping en-thelittleprince.txt	37085	6042	6.121723	7.584913
+Roboto-Regular	plan shaping en-thelittleprince.txt destroy	263	261	0.981343	0.790642
+Roboto-Regular	shaping en-thelittleprince.txt	22832004	16951753	1.322181	1.441784

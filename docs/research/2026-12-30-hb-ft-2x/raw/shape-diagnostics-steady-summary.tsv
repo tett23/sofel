@@ -1,0 +1,9 @@
+font	item	sofel_cycles	hb_cycles	cycles_ratio	instructions_ratio
+Gulzar-Regular	first shaping fa-thelittleprince.txt	6862799	4747565	1.445541	1.167441
+Gulzar-Regular	shaping fa-thelittleprince.txt	3074840351	2791587801	1.101646	1.007384
+NotoSansDevanagari-Regular	first shaping hi-words.txt	77504	137887	0.556650	0.637781
+NotoSansDevanagari-Regular	shaping hi-words.txt	103838820	70897559	1.477189	1.722915
+NotoSansDuployan-Regular	first shaping duployan.txt	33983587	20582818	1.648514	1.920486
+NotoSansDuployan-Regular	shaping duployan.txt	9046448719	5891337086	1.535551	1.819532
+Roboto-Regular	first shaping en-thelittleprince.txt	237582	160461	1.477474	1.452528
+Roboto-Regular	shaping en-thelittleprince.txt	22176968	16819387	1.310815	1.442317

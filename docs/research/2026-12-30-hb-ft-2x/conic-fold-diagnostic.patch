@@ -1,0 +1,169 @@
+--- a/crates/sofel-raster/Cargo.toml
++++ b/crates/sofel-raster/Cargo.toml
+@@ -11,6 +11,9 @@
+ sofel-geom = { path = "../sofel-geom" }
+ sofel-simd = { path = "../sofel-simd" }
+ 
++[features]
++conic-diagnostic = []
++
+ # The workspace lints with `unsafe_code` lowered to deny so an integration
+ # test may implement a counting `GlobalAlloc` (ADR 0185). The library
+ # root keeps `#![forbid(unsafe_code)]`.
+--- a/crates/sofel-raster/src/lib.rs
++++ b/crates/sofel-raster/src/lib.rs
+@@ -74,6 +74,8 @@
+ mod direct;
+ mod harmony;
+ pub use direct::OutlinePoints;
++#[cfg(feature = "conic-diagnostic")]
++pub use direct::{conic_diagnostic, reset_conic_diagnostic};
+ mod outline_sdf;
+ mod sdf_math;
+ pub use bitmap_sdf::{BitmapSdfError, bitmap_sdf};
+--- a/crates/sofel-raster/src/direct.rs
++++ b/crates/sofel-raster/src/direct.rs
+@@ -10,7 +10,48 @@
+ //! arithmetic, the same as FreeType's for every input).
+ 
+ use alloc::boxed::Box;
++#[cfg(feature = "conic-diagnostic")]
++use core::sync::atomic::{AtomicU64, Ordering};
+ 
++#[cfg(feature = "conic-diagnostic")]
++static CONIC_SEGMENTS: AtomicU64 = AtomicU64::new(0);
++#[cfg(feature = "conic-diagnostic")]
++static CONIC_SAME_CELL: AtomicU64 = AtomicU64::new(0);
++#[cfg(feature = "conic-diagnostic")]
++static CONIC_RUNS: AtomicU64 = AtomicU64::new(0);
++
++/// Reset the counters before a non-timed render.
++#[cfg(feature = "conic-diagnostic")]
++pub fn reset_conic_diagnostic() {
++    CONIC_SEGMENTS.store(0, Ordering::Relaxed);
++    CONIC_SAME_CELL.store(0, Ordering::Relaxed);
++    CONIC_RUNS.store(0, Ordering::Relaxed);
++}
++
++/// Return total segments, same-cell segments, and consecutive runs.
++#[cfg(feature = "conic-diagnostic")]
++pub fn conic_diagnostic() -> (u64, u64, u64) {
++    (
++        CONIC_SEGMENTS.load(Ordering::Relaxed),
++        CONIC_SAME_CELL.load(Ordering::Relaxed),
++        CONIC_RUNS.load(Ordering::Relaxed),
++    )
++}
++
++#[cfg(all(test, feature = "conic-diagnostic"))]
++mod conic_diagnostic_tests {
++    use super::*;
++
++    #[test]
++    fn root_adr0330_i2_single_same_cell_segment() {
++        let mut cells = Box::new([0; CELLS]);
++        let mut canvas = Canvas { cells: &mut cells, stride: 8, x: 10, y: 10 };
++        reset_conic_diagnostic();
++        canvas.conic(20, 20, 30, 30);
++        assert_eq!(conic_diagnostic(), (1, 1, 1));
++    }
++}
++
+ use sofel_geom::Point;
+ 
+ use crate::{Bitmap, FillRule, PixelBox, Rasterizer, RenderOptions, too_large};
+@@ -194,12 +235,16 @@
+     /// `gray_render_conic`; the points are in 24.8.
+     #[inline(always)]
+     fn conic(&mut self, x1: i32, y1: i32, x2: i32, y2: i32) {
++        #[cfg(feature = "conic-diagnostic")]
++        let mut in_run = false;
+         let (x0, y0) = (self.x, self.y);
+         let (bx, by) = (x1.wrapping_sub(x0), y1.wrapping_sub(y0));
+         let ax = x2.wrapping_sub(x1).wrapping_sub(bx);
+         let ay = y2.wrapping_sub(y1).wrapping_sub(by);
+         let d = ax.unsigned_abs().max(ay.unsigned_abs());
+         if d <= 64 {
++            #[cfg(feature = "conic-diagnostic")]
++            self.record_conic_segment(x2, y2, &mut in_run);
+             self.line(x2, y2);
+             return;
+         }
+@@ -220,10 +265,30 @@
+             py = py.wrapping_add(qy);
+             qx = qx.wrapping_add(rx);
+             qy = qy.wrapping_add(ry);
++            #[cfg(feature = "conic-diagnostic")]
++            {
++                let (nx, ny) = (high(px), high(py));
++                self.record_conic_segment(nx, ny, &mut in_run);
++                self.line(nx, ny);
++            }
++            #[cfg(not(feature = "conic-diagnostic"))]
+             self.line(high(px), high(py));
+         }
+     }
+ 
++    #[cfg(feature = "conic-diagnostic")]
++    fn record_conic_segment(&self, nx: i32, ny: i32, in_run: &mut bool) {
++        CONIC_SEGMENTS.fetch_add(1, Ordering::Relaxed);
++        let same = self.y != ny && self.x >> 8 == nx >> 8 && self.y >> 8 == ny >> 8;
++        if same {
++            CONIC_SAME_CELL.fetch_add(1, Ordering::Relaxed);
++            if !*in_run {
++                CONIC_RUNS.fetch_add(1, Ordering::Relaxed);
++            }
++        }
++        *in_run = same;
++    }
++
+     /// `gray_render_cubic` with `gray_split_cubic`; the points are in 24.8.
+     fn cubic(&mut self, p1: [i32; 2], p2: [i32; 2], p3: [i32; 2]) {
+         const DEPTH: usize = 16;
+--- a/docs/research/2026-12-06-diverse-char-rendering/Cargo.toml
++++ b/docs/research/2026-12-06-diverse-char-rendering/Cargo.toml
+@@ -17,6 +17,7 @@
+ 
+ [features]
+ face-layout-cache = ["sofel-shape/research-layout-cache", "sofel-outline/glyf-batch-draw"]
++conic-diagnostic = ["sofel-raster/conic-diagnostic"]
+ 
+ [profile.release]
+ debug = "line-tables-only"
+--- a/docs/research/2026-12-06-diverse-char-rendering/src/main.rs
++++ b/docs/research/2026-12-06-diverse-char-rendering/src/main.rs
+@@ -4724,6 +4724,8 @@
+     let mut verify_ft = FtMetricsCache::new(&corpus);
+     let mut verified = Vec::new();
+     let mut reasons = Vec::new();
++    #[cfg(feature = "conic-diagnostic")]
++    sofel_raster::reset_conic_diagnostic();
+     let _ = run_sofel_string_with_workspace_mode::<true>(
+         &corpus,
+         &mut verify_refs,
+@@ -4737,6 +4739,13 @@
+         true,
+         &mut reasons,
+         Some(&mut verify_ft),
++    );
++    #[cfg(feature = "conic-diagnostic")]
++    let (segments, same_cell, runs_count) = sofel_raster::conic_diagnostic();
++    #[cfg(feature = "conic-diagnostic")]
++    println!(
++        "CONIC_DIAGNOSTIC N={n} lines={} segments={segments} same_cell={same_cell} runs={runs_count}",
++        runs.len()
+     );
+     let mut verify_hb_refs = RefCache::new();
+     let mut verified_hb = Vec::new();
+@@ -4760,6 +4769,11 @@
+     );
+     if !trial_equal {
+         return false;
++    }
++    if cfg!(feature = "conic-diagnostic")
++        && env::var_os("SOFEL_CONIC_DIAGNOSTIC_ONLY").is_some()
++    {
++        return true;
+     }
+     #[cfg(feature = "face-layout-cache")]
+     {

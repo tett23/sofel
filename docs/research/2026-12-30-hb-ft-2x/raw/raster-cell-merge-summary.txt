@@ -1,0 +1,24 @@
+N 100 strict 5 runs 3 warm 5
+baseline sofel cycles/instructions/ns 621645 1810020 296625
+baseline hb_ft cycles/instructions/ns 1005044 2585760 517375
+trial sofel cycles/instructions/ns 491254 1888040 199250
+trial hb_ft cycles/instructions/ns 854508 2577555 348042
+trial/baseline 0.7886 1.0428 0.7254
+baseline sofel/hb_ft 0.5744 0.6991 0.6709
+trial sofel/hb_ft 0.5884 0.7323 0.5725
+N 1000 strict 40 runs 3 warm 5
+baseline sofel cycles/instructions/ns 7355693 24350957 5536584
+baseline hb_ft cycles/instructions/ns 12474464 31317910 10928583
+trial sofel cycles/instructions/ns 8374595 25541548 7052500
+trial hb_ft cycles/instructions/ns 12794202 31346852 8143959
+trial/baseline 1.0862 1.0491 0.9137
+baseline sofel/hb_ft 0.6028 0.7783 0.6207
+trial sofel/hb_ft 0.6739 0.8148 1.1813
+N 10000 strict 440 runs 3 warm 5
+baseline sofel cycles/instructions/ns 74360468 231692196 132198167
+baseline hb_ft cycles/instructions/ns 123338736 284133941 279613583
+trial sofel cycles/instructions/ns 78055304 241964558 93059500
+trial hb_ft cycles/instructions/ns 116433507 283633319 247023250
+trial/baseline 1.0497 1.045 0.6257
+baseline sofel/hb_ft 0.6029 0.8149 0.5028
+trial sofel/hb_ft 0.6755 0.8539 0.9594

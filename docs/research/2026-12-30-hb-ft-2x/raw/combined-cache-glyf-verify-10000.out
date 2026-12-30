@@ -1,0 +1,2 @@
+FACE_LAYOUT_VERIFY N=10000 seed=5836172535872919168 equal=true cold_diff=0 warm_diff=0 hits=28 misses=1160 evictions=1152 oversize=0 entries=8 retained_bytes=10912 peak_bytes=165824 control_ns=914708958 cold_ns=341041666 warm_ns=557161792
+FACE_LAYOUT_ABA N=10000 a=392 b=523 equal=true diff=0 hits=1 misses=2 entries=2 retained_bytes=4544

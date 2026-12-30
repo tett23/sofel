@@ -1,0 +1,822 @@
+--- a/docs/research/2026-12-06-diverse-char-rendering/c/ref_shim.c
++++ b/docs/research/2026-12-06-diverse-char-rendering/c/ref_shim.c
+@@ -244,6 +244,30 @@
+   long sum = sum_hb_image(img, 1, out_px);
+   hb_raster_paint_recycle_image(paint, img);
+   return sum;
++}
++
++/* Untimed output inspection; the measured rendering function is unchanged. */
++typedef struct {
++  uint32_t glyph, cluster, flags;
++  int32_t x_advance, y_advance, x_offset, y_offset;
++} RShapedGlyph;
++
++unsigned rhb_buffer_glyph_count(void *buffer) {
++  return hb_buffer_get_length((hb_buffer_t *)buffer);
++}
++
++unsigned rhb_buffer_copy_glyphs(void *buffer, RShapedGlyph *out, unsigned capacity) {
++  hb_buffer_t *b = (hb_buffer_t *)buffer;
++  unsigned count = hb_buffer_get_length(b);
++  if (!out || capacity < count) return 0;
++  hb_glyph_info_t *info = hb_buffer_get_glyph_infos(b, NULL);
++  hb_glyph_position_t *pos = hb_buffer_get_glyph_positions(b, NULL);
++  for (unsigned i = 0; i < count; i++) {
++    out[i] = (RShapedGlyph){ info[i].codepoint, info[i].cluster,
++      hb_glyph_info_get_glyph_flags(&info[i]), pos[i].x_advance, pos[i].y_advance,
++      pos[i].x_offset, pos[i].y_offset };
++  }
++  return count;
+ }
+ 
+ /* ---------------------------------------------------------- String Run & HB+FT */
+--- a/docs/research/2026-12-06-diverse-char-rendering/src/ffi.rs
++++ b/docs/research/2026-12-06-diverse-char-rendering/src/ffi.rs
+@@ -16,6 +16,12 @@
+     fn rhb_nominal_glyph(font: *mut c_void, cp: c_uint) -> c_uint;
+     fn rhb_buffer_new() -> *mut c_void;
+     fn rhb_buffer_free(buf: *mut c_void);
++    fn rhb_buffer_glyph_count(buf: *mut c_void) -> c_uint;
++    fn rhb_buffer_copy_glyphs(
++        buf: *mut c_void,
++        out: *mut GlyphSnapshot,
++        capacity: c_uint,
++    ) -> c_uint;
+     fn rhb_draw_new() -> *mut c_void;
+     fn rhb_draw_free(d: *mut c_void);
+     fn rhb_paint_new() -> *mut c_void;
+@@ -158,11 +164,30 @@
+     }
+ }
+ 
++#[repr(C)]
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
++pub struct GlyphSnapshot {
++    pub glyph: u32,
++    pub cluster: u32,
++    pub flags: u32,
++    pub x_advance: i32,
++    pub y_advance: i32,
++    pub x_offset: i32,
++    pub y_offset: i32,
++}
++
+ pub struct HbBuffer(*mut c_void);
+ 
+ impl HbBuffer {
+     pub fn new() -> Self {
+         Self(unsafe { rhb_buffer_new() })
++    }
++
++    pub fn glyphs(&self) -> Option<Vec<GlyphSnapshot>> {
++        let count = unsafe { rhb_buffer_glyph_count(self.0) };
++        let mut out = vec![GlyphSnapshot::default(); count as usize];
++        let copied = unsafe { rhb_buffer_copy_glyphs(self.0, out.as_mut_ptr(), count) };
++        (copied == count).then_some(out)
+     }
+ }
+ 
+--- a/docs/research/2026-12-06-diverse-char-rendering/src/main.rs
++++ b/docs/research/2026-12-06-diverse-char-rendering/src/main.rs
+@@ -9,23 +9,26 @@
+ use std::io::Write;
+ use std::os::raw::{c_char, c_int, c_void};
+ use std::path::{Path, PathBuf};
++use std::sync::Arc;
+ use std::sync::Mutex;
+ use std::sync::atomic::{AtomicBool, Ordering};
+ use std::time::{Duration, Instant};
+ 
+ use ffi::{
+-    FtFace, HbBuffer, HbFont, HbFtFont, HbRasterDraw, HbRasterPaint, LineCanvas, hb_render_string,
++    FtFace, GlyphSnapshot, HbBuffer, HbFont, HbFtFont, HbRasterDraw, HbRasterPaint, LineCanvas,
++    hb_render_string,
+ };
+ use sofel_color::{ColorFormat, ColorFormats, PaintOptions};
+ use sofel_font::read::Tag;
+ use sofel_font::read::sfnt::FontFile;
+-use sofel_font::{Font, HbScale};
++use sofel_font::{Font, GlyphExtents, HbScale};
++use sofel_font::{FtCharmap, FtCharmapSource};
+ use sofel_glyph_render as glyph;
+ use sofel_outline::{AutoHintCache, HintMode, HintProperties, HintTarget, Outlines, Scratch};
+ use sofel_raster::{BgraImage, Rasterizer};
+ use sofel_shape::{
+     Feature, GlyphBuffer, ResolvedProperties, Scale as ShapeScale, SegmentProperties, ShapePlan,
+-    UnicodeBuffer, shape_with_extents,
++    SubFont, UnicodeBuffer, shape_with_extents, shape_with_subfont,
+ };
+ use sofel_unicode::{GeneralCategory, Script, general_category, script};
+ 
+@@ -1100,6 +1103,7 @@
+     pixel_sum: u64,
+     total_pixels: usize,
+     image: Option<(usize, usize, usize, Vec<u8>)>,
++    shape: Option<Vec<GlyphSnapshot>>,
+ }
+ 
+ impl LineRecord {
+@@ -2131,7 +2135,92 @@
+     )
+ }
+ 
++// FT metrics are intentionally opt-in and limited to the observed 32 ppem contract.
++// An unsupported query invalidates the whole run; its provisional output is never scored.
++struct FtMetrics32 {
++    charmap: usize,
++}
++
++impl FtMetrics32 {
++    fn for_font(font: &Font<'_>, ppem: u16) -> Result<Self, &'static str> {
++        if ppem != 32 {
++            return Err("ppem");
++        }
++        if !matches!(font.units_per_em(), 1000 | 2048) {
++            return Err("upem");
++        }
++        if font.units_per_em() == 1000 && font.table(Tag::new(b"fvar")).is_some() {
++            return Err("variation");
++        }
++        if font.table(Tag::new(b"kern")).is_some() {
++            return Err("kern");
++        }
++        if font.table(Tag::new(b"glyf")).is_none() {
++            return Err("glyf");
++        }
++        let maps = font.ft_charmaps();
++        let unicode = |m: &FtCharmap| {
++            matches!(m.source, FtCharmapSource::Cmap(_))
++                && matches!(
++                    (m.platform_id, m.encoding_id),
++                    (0, _) | (2, _) | (3, 1 | 10)
++                )
++                && matches!(m.format, 4 | 12 | 13)
++        };
++        let full = |m: &FtCharmap| {
++            matches!(
++                (m.platform_id, m.encoding_id, m.format),
++                (3, 10, _) | (0, 4, _) | (0, 6, 13)
++            )
++        };
++        let charmap = maps
++            .iter()
++            .rposition(|m| unicode(m) && full(m))
++            .or_else(|| maps.iter().rposition(unicode))
++            .ok_or("cmap")?;
++        Ok(Self { charmap })
++    }
++}
++
++fn run_sofel_string_ft_metrics<const RECORD: bool>(
++    corpus: &Corpus,
++    refs: &mut RefCache,
++    runs: &[StringRun],
++    records: &mut Vec<LineRecord>,
++    support: &mut Vec<&'static str>,
++) -> RunStats {
++    run_sofel_string_with_workspace_mode::<RECORD>(
++        corpus, refs, runs, 32, true, records, None, None, false, true, support,
++    )
++}
++
+ fn run_sofel_string_with_workspace<const RECORD: bool>(
++    corpus: &Corpus,
++    refs: &mut RefCache,
++    runs: &[StringRun],
++    ppem: u16,
++    cached_plan: bool,
++    records: &mut Vec<LineRecord>,
++    shared_plans: Option<&mut StringPlanCache<'_>>,
++    workspace: Option<&mut SofelStringWorkspace>,
++    isolated_prepare: bool,
++) -> RunStats {
++    run_sofel_string_with_workspace_mode::<RECORD>(
++        corpus,
++        refs,
++        runs,
++        ppem,
++        cached_plan,
++        records,
++        shared_plans,
++        workspace,
++        isolated_prepare,
++        false,
++        &mut Vec::new(),
++    )
++}
++
++fn run_sofel_string_with_workspace_mode<const RECORD: bool>(
+     corpus: &Corpus,
+     refs: &mut RefCache,
+     runs: &[StringRun],
+@@ -2141,7 +2230,10 @@
+     mut shared_plans: Option<&mut StringPlanCache<'_>>,
+     workspace: Option<&mut SofelStringWorkspace>,
+     isolated_prepare: bool,
++    ft_metrics: bool,
++    support: &mut Vec<&'static str>,
+ ) -> RunStats {
++    support.clear();
+     records.clear();
+     if isolated_prepare {
+         refs.prepare_sofel_runs(corpus, runs);
+@@ -2206,17 +2298,127 @@
+             local_plan = ShapePlan::new(instance, props, &[]);
+             &local_plan
+         };
+-        let gb: GlyphBuffer = shape_with_extents(instance, &scale, plan, ub, &|g| {
+-            instance
+-                .glyf_extents(g)
+-                .or_else(|| lf.outlines.glyph_extents(g))
+-        });
++        let eligibility = if ft_metrics {
++            FtMetrics32::for_font(&lf.font, ppem)
++        } else {
++            Err("disabled")
++        };
++        let eligible = eligibility.as_ref().ok();
++        let unsupported = Arc::new(AtomicBool::new(false));
++        let gb: GlyphBuffer = if let Some(provider) = eligible.as_ref() {
++            let mut subfont = SubFont::new(ShapeScale::new(
++                HbScale::new(2048, 2048, lf.font.units_per_em()),
++                0,
++                0,
++            ));
++            let bad = Arc::clone(&unsupported);
++            subfont.set_nominal_glyph_func(move |cp| {
++                match lf.font.ft_charmap_glyph(provider.charmap, cp) {
++                    Ok(g) => g.map(|g| g.0),
++                    Err(_) => {
++                        bad.store(true, Ordering::Relaxed);
++                        None
++                    }
++                }
++            });
++            let bad = Arc::clone(&unsupported);
++            subfont.set_h_advance_func(move |g| {
++                let glyph = sofel_font::read::GlyphId(g);
++                let advance = if lf.font.units_per_em() == 1000 {
++                    // TrueType's fast get_advances reads hmtx before composite metrics.
++                    instance.ft_h_advance_before_gvar(glyph)
++                } else {
++                    instance.ft_h_advance(glyph)
++                };
++                match advance {
++                    Some(raw) => {
++                        let upem = i64::from(lf.font.units_per_em());
++                        let x_scale = ((2048i64 << 16) + upem / 2) / upem;
++                        let fixed = ((1024i64 * i64::from(raw) * x_scale) + 0x8000) >> 16;
++                        i32::try_from((fixed + 512) / 1024).unwrap_or(i32::MAX)
++                    }
++                    None => {
++                        bad.store(true, Ordering::Relaxed);
++                        0
++                    }
++                }
++            });
++            subfont.set_h_kerning_func(|_, _| 0);
++            let bad = Arc::clone(&unsupported);
++            let extents_scratch = Mutex::new(Scratch::default());
++            subfont.set_glyph_extents_func(move |g| {
++                if lf.font.units_per_em() != 2048 {
++                    bad.store(true, Ordering::Relaxed);
++                    return None;
++                }
++                let mut scratch = extents_scratch.lock().unwrap();
++                match lf
++                    .outlines
++                    .ft_glyph_metrics(sofel_font::read::GlyphId(g), &mut scratch)
++                {
++                    Ok(m) => Some(GlyphExtents {
++                        x_bearing: m.hori_bearing_x,
++                        y_bearing: m.hori_bearing_y,
++                        width: m.width,
++                        height: -m.height,
++                    }),
++                    Err(_) => {
++                        bad.store(true, Ordering::Relaxed);
++                        None
++                    }
++                }
++            });
++            let bad = Arc::clone(&unsupported);
++            subfont.set_variation_glyph_func(move |_, _| {
++                bad.store(true, Ordering::Relaxed);
++                None
++            });
++            shape_with_subfont(instance, &subfont, plan, ub)
++        } else {
++            shape_with_extents(instance, &scale, plan, ub, &|g| {
++                instance
++                    .glyf_extents(g)
++                    .or_else(|| lf.outlines.glyph_extents(g))
++            })
++        };
++        if ft_metrics {
++            support.push(match eligibility {
++                Err(reason) => reason,
++                Ok(_) if unsupported.load(Ordering::Relaxed) => "query",
++                Ok(_) => "eligible",
++            });
++        }
+ 
+         canvas.reset();
+         let mut pen_x = 0i64;
+         let mut pen_y = 0i64;
+         let mut any_color = false;
+ 
++        let cluster_bytes = RECORD.then(|| {
++            run.text
++                .char_indices()
++                .map(|(byte, _)| u32::try_from(byte).unwrap_or(u32::MAX))
++                .collect::<Vec<_>>()
++        });
++        let shape = RECORD.then(|| {
++            gb.glyph_infos()
++                .iter()
++                .zip(gb.glyph_positions())
++                .map(|(info, pos)| GlyphSnapshot {
++                    glyph: info.glyph,
++                    cluster: cluster_bytes
++                        .as_ref()
++                        .and_then(|bytes| bytes.get(info.cluster as usize))
++                        .copied()
++                        .unwrap_or(info.cluster),
++                    flags: info.flags.0,
++                    x_advance: pos.x_advance,
++                    y_advance: pos.y_advance,
++                    x_offset: pos.x_offset,
++                    y_offset: pos.y_offset,
++                })
++                .collect()
++        });
+         for (info, pos) in gb.glyph_infos().iter().zip(gb.glyph_positions()) {
+             let gid = sofel_font::read::GlyphId(info.glyph);
+             let gx = round_26_6(pen_x.saturating_add(i64::from(pos.x_offset)));
+@@ -2360,6 +2562,7 @@
+                 pixel_sum: s,
+                 total_pixels: px,
+                 image: canvas.image(),
++                shape,
+             });
+         }
+         ub = gb.into_unicode();
+@@ -2439,6 +2642,7 @@
+                     pixel_sum: 0,
+                     total_pixels: 0,
+                     image: None,
++                    shape: None,
+                 });
+             }
+             continue;
+@@ -2453,6 +2657,7 @@
+                     pixel_sum: 0,
+                     total_pixels: 0,
+                     image: None,
++                    shape: None,
+                 });
+             }
+             continue;
+@@ -2476,6 +2681,7 @@
+                 pixel_sum: s,
+                 total_pixels: px as usize,
+                 image: canvas.image(),
++                shape: buf.glyphs(),
+             });
+         }
+         ok += o;
+@@ -4114,9 +4320,432 @@
+     }
+ }
+ 
++fn verify_ft_metrics_strings(n_only: Option<usize>) -> bool {
++    let corpus = load_corpus();
++    let mut refs = RefCache::new();
++    let mut all_equal = true;
++    for n in [100usize, 1_000, 10_000] {
++        if n_only.is_some_and(|requested| requested != n) {
++            continue;
++        }
++        let seed = 0x50FE_4000_0000_0000u64.wrapping_add((n as u64) * 1_000);
++        let runs = sample_string_runs(&corpus, n, seed, false);
++        let mut ft_lines = Vec::new();
++        let mut ot_lines = Vec::new();
++        let mut hb_lines = Vec::new();
++        let mut support = Vec::new();
++        let ft = run_sofel_string_ft_metrics::<true>(
++            &corpus,
++            &mut refs,
++            &runs,
++            &mut ft_lines,
++            &mut support,
++        );
++        let hb = run_hb_ft_string_with_images::<true>(
++            &corpus,
++            &mut refs,
++            &runs,
++            32,
++            false,
++            &mut hb_lines,
++        );
++        let _ot = run_sofel_string_with_images::<true>(
++            &corpus,
++            &mut refs,
++            &runs,
++            32,
++            true,
++            &mut ot_lines,
++        );
++        let mut old_diff = 0usize;
++        let mut resolved = 0usize;
++        let mut old_unsupported = 0usize;
++        let mut old_still_diff = 0usize;
++        let mut old_diff_runs = Vec::new();
++        let mut old_unsupported_runs = Vec::new();
++        for i in 0..runs.len() {
++            if ot_lines[i].values_match(&hb_lines[i]) && ot_lines[i].image == hb_lines[i].image {
++                continue;
++            }
++            old_diff += 1;
++            old_diff_runs.push(i);
++            if support[i] != "eligible" {
++                old_unsupported += 1;
++                old_unsupported_runs.push((i, support[i]));
++            } else if ft_lines[i] == hb_lines[i] {
++                resolved += 1;
++            } else {
++                old_still_diff += 1;
++            }
++        }
++        let mut eligible = 0usize;
++        let mut equal = 0usize;
++        let mut different = 0usize;
++        for (i, (&status, (ours, theirs))) in support
++            .iter()
++            .zip(ft_lines.iter().zip(&hb_lines))
++            .enumerate()
++        {
++            if status != "eligible" {
++                continue;
++            }
++            eligible += 1;
++            if ours == theirs && ours.image.is_some() {
++                equal += 1;
++            } else {
++                different += 1;
++                if different == 1 {
++                    let first_shape =
++                        ours.shape
++                            .as_ref()
++                            .zip(theirs.shape.as_ref())
++                            .and_then(|(a, b)| {
++                                a.iter()
++                                    .zip(b)
++                                    .position(|(x, y)| x != y)
++                                    .map(|j| (j, a[j], b[j], a.len(), b.len()))
++                            });
++                    println!(
++                        "FT_METRICS_DIFFERENT N={n} run={i} face={} text={:?} first_shape={first_shape:?} sofel={} hb_ft={}",
++                        runs[i].face_idx,
++                        runs[i].text,
++                        ours.summary(),
++                        theirs.summary()
++                    );
++                }
++            }
++        }
++        let mut reasons = BTreeMap::new();
++        for &reason in &support {
++            *reasons.entry(reason).or_insert(0usize) += 1;
++        }
++        println!(
++            "FT_METRICS_VERIFY N={n} seed={seed} total={} eligible={eligible} equal={equal} different={different} unsupported={} reasons={reasons:?} old_diff={old_diff} resolved={resolved} old_unsupported={old_unsupported} old_still_diff={old_still_diff} old_diff_runs={old_diff_runs:?} old_unsupported_runs={old_unsupported_runs:?} ft_ns={} hb_ft_ns={}",
++            runs.len(),
++            runs.len() - eligible,
++            ft.elapsed_ns,
++            hb.elapsed_ns
++        );
++        all_equal &= different == 0;
++    }
++    all_equal
++}
++
++fn pair_ft_metrics_strings(n: usize) -> bool {
++    if !matches!(n, 100 | 1_000 | 10_000) {
++        return false;
++    }
++    let corpus = load_corpus();
++    let mut refs = RefCache::new();
++    let seed = 0x50FE_4000_0000_0000u64.wrapping_add((n as u64) * 1_000);
++    let all_runs = sample_string_runs(&corpus, n, seed, false);
++    let start_prepare = Instant::now();
++    let mut ft_lines = Vec::new();
++    let mut hb_lines = Vec::new();
++    let mut support = Vec::new();
++    let _ = run_sofel_string_ft_metrics::<true>(
++        &corpus,
++        &mut refs,
++        &all_runs,
++        &mut ft_lines,
++        &mut support,
++    );
++    let _ = run_hb_ft_string_with_images::<true>(
++        &corpus,
++        &mut refs,
++        &all_runs,
++        32,
++        false,
++        &mut hb_lines,
++    );
++    let selected: Vec<_> = all_runs
++        .iter()
++        .enumerate()
++        .filter_map(|(i, run)| (support[i] == "eligible").then_some((i, run.clone())))
++        .collect();
++    let equal = selected.iter().all(|(i, _)| {
++        ft_lines[*i] == hb_lines[*i] && ft_lines[*i].image.is_some() && ft_lines[*i].shape.is_some()
++    });
++    let prepare_ns = start_prepare.elapsed().as_nanos();
++    println!(
++        "FT_METRICS_PAIR_INPUT N={n} seed={seed} ppem=32 total={} eligible={} all_equal={equal} prepare_ns={prepare_ns}",
++        all_runs.len(),
++        selected.len()
++    );
++    if !equal || selected.is_empty() {
++        return false;
++    }
++    let runs: Vec<_> = selected.into_iter().map(|(_, run)| run).collect();
++    refs.prepare_for_runs(&corpus, &runs, 32);
++    for round in 0..3 {
++        let order = if round % 2 == 0 {
++            ["ft_metrics", "hb_ft", "ot"]
++        } else {
++            ["ot", "hb_ft", "ft_metrics"]
++        };
++        for side in order {
++            let (cycles_before, instructions_before) = cpu_counters();
++            let start = Instant::now();
++            let stats = match side {
++                "ft_metrics" => run_sofel_string_ft_metrics::<false>(
++                    &corpus,
++                    &mut refs,
++                    &runs,
++                    &mut Vec::new(),
++                    &mut Vec::new(),
++                ),
++                "hb_ft" => run_hb_ft_string(&corpus, &mut refs, &runs, 32, false),
++                _ => run_sofel_string(&corpus, &mut refs, &runs, 32, true),
++            };
++            let ns = start.elapsed().as_nanos();
++            let (cycles_after, instructions_after) = cpu_counters();
++            println!(
++                "FT_METRICS_PAIR N={n} seed={seed} round={round} side={side} ns={ns} internal_ns={} cycles={} instructions={} ok={} fb={} err={} px={} pixel_sum={}",
++                stats.elapsed_ns,
++                cycles_after.saturating_sub(cycles_before),
++                instructions_after.saturating_sub(instructions_before),
++                stats.ok,
++                stats.empty_or_fallback,
++                stats.errors,
++                stats.total_pixels,
++                stats.pixel_sum,
++            );
++        }
++    }
++    true
++}
++
++// This diagnostic reads the observer log only outside the benchmark timer.
++fn verify_ft_metrics_queries(path: &Path) -> bool {
++    let corpus = load_corpus();
++    let mut fonts = HashMap::new();
++    for (i, lf) in corpus.faces.iter().enumerate() {
++        let hash = lf.blob.iter().fold(14695981039346656037u64, |h, &b| {
++            (h ^ u64::from(b)).wrapping_mul(1099511628211)
++        });
++        fonts.insert((hash, u64::from(lf.face_index)), i);
++    }
++    let log = fs::read_to_string(path).expect("read observer log");
++    let field = |line: &str, prefix: &str| -> Option<String> {
++        line.split_ascii_whitespace()
++            .find_map(|part| part.strip_prefix(prefix))
++            .map(str::to_string)
++    };
++    let mut pointers = HashMap::new();
++    let mut compared = BTreeMap::new();
++    let mut missing_face = 0usize;
++    let mut unsupported = 0usize;
++    let mut mismatches = 0usize;
++    for line in log.lines() {
++        if line.starts_with("FACE ") {
++            let (Some(ptr), Some(hash), Some(index)) = (
++                field(line, "ptr="),
++                field(line, "hash="),
++                field(line, "index="),
++            ) else {
++                continue;
++            };
++            if let (Ok(hash), Ok(index)) = (u64::from_str_radix(&hash, 16), index.parse::<u64>()) {
++                pointers.insert(ptr, (hash, index));
++            }
++            continue;
++        }
++        if !line.starts_with("Q ") {
++            continue;
++        }
++        let Some(ptr) = field(line, "face_ptr=") else {
++            continue;
++        };
++        let Some(&key) = pointers.get(&ptr) else {
++            missing_face += 1;
++            continue;
++        };
++        let Some(&face_idx) = fonts.get(&key) else {
++            missing_face += 1;
++            continue;
++        };
++        let lf = &corpus.faces[face_idx];
++        let Ok(provider) = FtMetrics32::for_font(&lf.font, 32) else {
++            unsupported += 1;
++            continue;
++        };
++        let (Some(kind), Some(a), Some(b), Some(returned), Some(ok)) = (
++            field(line, "kind="),
++            field(line, "a="),
++            field(line, "b="),
++            field(line, "r="),
++            field(line, "ok="),
++        ) else {
++            continue;
++        };
++        let (Ok(a), Ok(b), Ok(ok)) = (a.parse::<u32>(), b.parse::<u32>(), ok.parse::<u32>()) else {
++            continue;
++        };
++        let values: Vec<i32> = returned
++            .split(',')
++            .filter_map(|part| part.parse().ok())
++            .collect();
++        if values.len() != 4 {
++            continue;
++        }
++        if kind == "h_advance" && a >= lf.font.num_glyphs() {
++            unsupported += 1;
++            continue;
++        }
++        let actual = match kind.as_str() {
++            "nominal" | "nominal_batch" => {
++                lf.font
++                    .ft_charmap_glyph(provider.charmap, a)
++                    .ok()
++                    .map(|gid| {
++                        (
++                            gid.map_or(0, |g| g.0) as i32,
++                            0,
++                            0,
++                            0,
++                            u32::from(gid.is_some()),
++                        )
++                    })
++            }
++            "h_advance" => {
++                let instance = lf.font.default_instance();
++                let glyph = sofel_font::read::GlyphId(a);
++                let raw = if lf.font.units_per_em() == 1000 {
++                    instance.ft_h_advance_before_gvar(glyph)
++                } else {
++                    instance.ft_h_advance(glyph)
++                };
++                raw.map(|raw| {
++                    let upem = i64::from(lf.font.units_per_em());
++                    let x_scale = ((2048i64 << 16) + upem / 2) / upem;
++                    let fixed = ((1024i64 * i64::from(raw) * x_scale) + 0x8000) >> 16;
++                    (((fixed + 512) / 1024) as i32, 0, 0, 0, 1)
++                })
++            }
++            "h_kern" => Some((0, 1, 0, 0, 1)),
++            "extents" if lf.font.units_per_em() == 2048 => lf
++                .outlines
++                .ft_glyph_metrics(sofel_font::read::GlyphId(a), &mut Scratch::default())
++                .ok()
++                .map(|m| (m.hori_bearing_x, m.hori_bearing_y, m.width, -m.height, 1)),
++            _ => {
++                unsupported += 1;
++                continue;
++            }
++        };
++        let matches = actual.is_some_and(|(r0, r1, r2, r3, success)| {
++            [r0, r1, r2, r3] == values.as_slice() && success == ok
++        });
++        *compared.entry(kind.clone()).or_insert(0usize) += 1;
++        if !matches {
++            mismatches += 1;
++            if mismatches <= 5 {
++                println!(
++                    "FT_METRICS_QUERY_DIFFERENT face={face_idx} kind={kind} a={a} b={b} expected={values:?} ok={ok} actual={actual:?}"
++                );
++            }
++        }
++    }
++    println!(
++        "FT_METRICS_QUERY_VERIFY compared={compared:?} mismatches={mismatches} unsupported={unsupported} missing_face={missing_face}"
++    );
++    mismatches == 0 && missing_face == 0
++}
++
++fn profile_ft_metrics_strings(seconds: u64, n: usize, side: &str) -> bool {
++    if !matches!(n, 100 | 1_000 | 10_000) || !matches!(side, "ft_metrics" | "hb_ft" | "ot") {
++        return false;
++    }
++    let corpus = load_corpus();
++    let mut refs = RefCache::new();
++    let seed = 0x50FE_4000_0000_0000u64.wrapping_add((n as u64) * 1_000);
++    let all_runs = sample_string_runs(&corpus, n, seed, false);
++    let mut ft_lines = Vec::new();
++    let mut hb_lines = Vec::new();
++    let mut support = Vec::new();
++    let _ = run_sofel_string_ft_metrics::<true>(
++        &corpus,
++        &mut refs,
++        &all_runs,
++        &mut ft_lines,
++        &mut support,
++    );
++    let _ = run_hb_ft_string_with_images::<true>(
++        &corpus,
++        &mut refs,
++        &all_runs,
++        32,
++        false,
++        &mut hb_lines,
++    );
++    let runs: Vec<_> = all_runs
++        .iter()
++        .enumerate()
++        .filter_map(|(i, run)| {
++            (support[i] == "eligible"
++                && ft_lines[i] == hb_lines[i]
++                && ft_lines[i].image.is_some()
++                && ft_lines[i].shape.is_some())
++            .then_some(run.clone())
++        })
++        .collect();
++    if runs.is_empty() {
++        return false;
++    }
++    refs.prepare_for_runs(&corpus, &runs, 32);
++    eprintln!(
++        "FT_METRICS_PROFILE_READY pid={} N={n} seed={seed} side={side} eligible={} seconds={seconds}",
++        std::process::id(),
++        runs.len()
++    );
++    let deadline = Instant::now() + Duration::from_secs(seconds);
++    let mut iterations = 0usize;
++    while Instant::now() < deadline {
++        let stats = match side {
++            "ft_metrics" => run_sofel_string_ft_metrics::<false>(
++                &corpus,
++                &mut refs,
++                &runs,
++                &mut Vec::new(),
++                &mut Vec::new(),
++            ),
++            "hb_ft" => run_hb_ft_string(&corpus, &mut refs, &runs, 32, false),
++            _ => run_sofel_string(&corpus, &mut refs, &runs, 32, true),
++        };
++        black_box(stats.pixel_sum);
++        iterations += 1;
++    }
++    println!(
++        "FT_METRICS_PROFILE_DONE N={n} seed={seed} side={side} eligible={} iterations={iterations}",
++        runs.len()
++    );
++    true
++}
++
+ fn main() {
+     let args: Vec<String> = env::args().collect();
+-    if args.len() >= 2 && args[1] == "--verify-string-workspace" {
++    if args.len() >= 2 && args[1] == "--profile-ft-metrics-strings" {
++        let seconds = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(15);
++        let n = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(1_000);
++        let side = args.get(4).map(String::as_str).unwrap_or("ft_metrics");
++        if !profile_ft_metrics_strings(seconds, n, side) {
++            std::process::exit(1);
++        }
++    } else if args.len() >= 3 && args[1] == "--verify-ft-metrics-queries" {
++        if !verify_ft_metrics_queries(Path::new(&args[2])) {
++            std::process::exit(1);
++        }
++    } else if args.len() >= 2 && args[1] == "--paired-ft-metrics-strings" {
++        let n = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(1_000);
++        if !pair_ft_metrics_strings(n) {
++            std::process::exit(1);
++        }
++    } else if args.len() >= 2 && args[1] == "--verify-ft-metrics-strings" {
++        let n = args.get(2).and_then(|s| s.parse().ok());
++        if !verify_ft_metrics_strings(n) {
++            std::process::exit(1);
++        }
++    } else if args.len() >= 2 && args[1] == "--verify-string-workspace" {
+         let n = args.get(2).and_then(|s| s.parse().ok());
+         if !verify_string_workspace(n) {
+             std::process::exit(1);

@@ -1,0 +1,180 @@
+--- a/docs/research/2026-12-06-diverse-char-rendering/src/main.rs
++++ b/docs/research/2026-12-06-diverse-char-rendering/src/main.rs
+@@ -1854,6 +1854,7 @@
+     image_rows: usize,
+     image_bpp: usize,
+     image_valid: bool,
++    copy_disjoint_gray: bool,
+ }
+ 
+ struct SofelStringWorkspace {
+@@ -2004,6 +2005,7 @@
+ 
+ impl SofelLineCanvas {
+     fn new() -> Self {
++        static COPY_GRAY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+         Self {
+             placed: Vec::with_capacity(64),
+             arena: Vec::with_capacity(32 * 1024),
+@@ -2011,6 +2013,8 @@
+             image_width: 0,
+             image_rows: 0,
+             image_bpp: 0,
++            copy_disjoint_gray: *COPY_GRAY
++                .get_or_init(|| std::env::var_os("SOFEL_COPY_DISJOINT_GRAY").is_some()),
+             image_valid: false,
+         }
+     }
+@@ -2086,7 +2090,16 @@
+         let need = cw * ch * bpp;
+         self.canvas.clear();
+         self.canvas.resize(need, 0);
++        let copy_disjoint_gray = self.copy_disjoint_gray && !any_color;
++        let mut written_right = i64::MIN;
+         for it in &self.placed {
++            let copy_gray = if copy_disjoint_gray {
++                let disjoint = it.left >= written_right;
++                written_right = written_right.max(it.left.saturating_add(it.width as i64));
++                disjoint
++            } else {
++                false
++            };
+             let sx = (it.left - x_min) as usize;
+             let sy = (y_max - it.top) as usize;
+             let src = &self.arena
+@@ -2096,6 +2109,10 @@
+                 if !any_color {
+                     let sr = &src[y * it.width..(y + 1) * it.width];
+                     let dr = &mut self.canvas[drow..drow + it.width];
++                    if copy_gray {
++                        dr.copy_from_slice(sr);
++                        continue;
++                    }
+                     for (dst, &s) in dr.iter_mut().zip(sr) {
+                         let d = u16::from(*dst);
+                         let sv = u16::from(s);
+@@ -2467,6 +2484,27 @@
+         total_pixels += px;
+         pixel_sum = pixel_sum.wrapping_add(s);
+         if RECORD {
++            if std::env::var_os("SOFEL_COPY_DISJOINT_GRAY_COUNTS").is_some() {
++                let mut right = i64::MIN;
++                let mut copy = 0;
++                let mut pixels = 0;
++                if canvas.image_valid && !any_color {
++                    for placed in &canvas.placed {
++                        if placed.left >= right {
++                            copy += 1;
++                            pixels += placed.width * placed.rows;
++                        }
++                        right = right.max(placed.left.saturating_add(placed.width as i64));
++                    }
++                }
++                eprintln!(
++                    "GRAY_COPY placed={} copy={} pixels={} canvas_valid={}",
++                    canvas.placed.len(),
++                    copy,
++                    pixels,
++                    canvas.image_valid
++                );
++            }
+             records.push(LineRecord {
+                 ok: ok - before_ok,
+                 empty_or_fallback: empty_or_fallback - before_fb,
+@@ -3562,7 +3600,41 @@
+     }
+ }
+ 
+-fn verify_hb_ft_strings() -> bool {
++fn write_line_dump(
++    out: &mut impl Write,
++    n: usize,
++    seed: u64,
++    runs: &[StringRun],
++    lines: &[LineRecord],
++) -> std::io::Result<()> {
++    writeln!(
++        out,
++        "N={n} seed={seed} runs={} lines={}",
++        runs.len(),
++        lines.len()
++    )?;
++    for (run, line) in runs.iter().zip(lines) {
++        writeln!(
++            out,
++            "face={} text={:?} {}",
++            run.face_idx,
++            run.text,
++            line.summary()
++        )?;
++        if let Some((_, _, _, bytes)) = &line.image {
++            writeln!(out, "bytes={}", bytes.len())?;
++            out.write_all(bytes)?;
++        } else {
++            writeln!(out, "image=missing")?;
++        }
++    }
++    out.flush()
++}
++
++fn verify_hb_ft_strings(dump: Option<&Path>) -> bool {
++    let mut dump = dump.map(|path| {
++        std::io::BufWriter::new(fs::File::create_new(path).expect("new line image dump"))
++    });
+     let corpus = load_corpus();
+     let mut refs = RefCache::new();
+     let mut all_equal = true;
+@@ -3579,6 +3651,9 @@
+             true,
+             &mut sofel_lines,
+         );
++        if let Some(out) = dump.as_mut() {
++            write_line_dump(out, n, seed, &runs, &sofel_lines).expect("write line images");
++        }
+         let hb_ft = run_hb_ft_string_with_images::<true>(
+             &corpus,
+             &mut refs,
+@@ -4502,7 +4577,7 @@
+         let reuse = args.get(4).is_none_or(|mode| mode != "baseline");
+         profile_string_plan_reuse(secs, n, reuse);
+     } else if args.len() >= 2 && args[1] == "--verify-hb-ft-strings" {
+-        if !verify_hb_ft_strings() {
++        if !verify_hb_ft_strings(args.get(2).map(Path::new)) {
+             std::process::exit(1);
+         }
+     } else if args.len() >= 2 && args[1] == "--paired-hb-ft-strings" {
+@@ -4528,3 +4603,34 @@
+         run_bench(dump_dir.as_deref());
+     }
+ }
++
++#[cfg(test)]
++mod gray_copy_test {
++    use super::SofelLineCanvas;
++
++    #[test]
++    fn root_adr0293_gray_copy_matches_alpha_over() {
++        let bitmap = [0, 64, 128, 255, 150, 32];
++        for (a, b, color) in [
++            (0, 4, false),
++            (0, 3, false),
++            (-3, -1, false),
++            (1, 0, false),
++            (1, 1, false),
++            (0, 2, true),
++        ] {
++            let mut old = SofelLineCanvas::new();
++            let mut trial = SofelLineCanvas::new();
++            old.copy_disjoint_gray = false;
++            trial.copy_disjoint_gray = true;
++            assert_eq!(old.composite(0, color), trial.composite(0, color));
++            assert_eq!(old.image(), trial.image());
++            for c in [&mut old, &mut trial] {
++                c.push(a, 2, 3, 2, &bitmap, false);
++                c.push(b, 1, 3, 2, &bitmap, false);
++            }
++            assert_eq!(old.composite(0, color), trial.composite(0, color));
++            assert_eq!(old.image(), trial.image());
++        }
++    }
++}

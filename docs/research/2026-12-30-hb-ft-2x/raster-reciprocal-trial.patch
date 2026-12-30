@@ -1,0 +1,59 @@
+--- a/crates/sofel-raster/src/direct.rs
++++ b/crates/sofel-raster/src/direct.rs
+@@ -23,6 +23,26 @@
+ /// The widest row, in samples: bounds the coordinates for `i32`.
+ const MAX_WIDTH: usize = 1024;
+ 
++/// Covers absolute coordinate deltas below 16 pixels in 24.8 units.
++const RECIPROCAL_COUNT: usize = 4096;
++static RECIPROCALS: [u32; RECIPROCAL_COUNT] = {
++    let mut values = [0; RECIPROCAL_COUNT];
++    let mut index = 1;
++    while index < RECIPROCAL_COUNT {
++        values[index] = u32::MAX / index as u32;
++        index += 1;
++    }
++    values
++};
++
++#[inline(always)]
++fn reciprocal(divisor: u32) -> u32 {
++    RECIPROCALS
++        .get(divisor as usize)
++        .copied()
++        .unwrap_or_else(|| u32::MAX.checked_div(divisor).unwrap_or(0))
++}
++
+ pub(crate) type Deltas = Box<[i32; CELLS]>;
+ 
+ /// A loaded outline: FreeType's points (26.6), tags and the inclusive last
+@@ -145,8 +165,8 @@
+         let dx = x2.wrapping_sub(x1);
+         let dy = y2.wrapping_sub(y1);
+         let (adx, ady) = (dx.unsigned_abs(), dy.unsigned_abs());
+-        let rx = u32::MAX.checked_div(adx).unwrap_or(0);
+-        let ry = u32::MAX.checked_div(ady).unwrap_or(0);
++        let rx = reciprocal(adx);
++        let ry = reciprocal(ady);
+         let wide = adx.wrapping_shl(8).cast_signed();
+         let tall = ady.wrapping_shl(8).cast_signed();
+         let (mut fx, mut fy) = (x1 & 255, y1 & 255);
+@@ -523,3 +543,18 @@
+         }
+     }
+ }
++
++#[cfg(test)]
++mod reciprocal_tests {
++    use super::reciprocal;
++
++    #[test]
++    fn equals_integer_division_across_table_and_fallback() {
++        for divisor in (0..8192).chain([u32::MAX, u32::MAX - 1, 1 << 31]) {
++            assert_eq!(
++                reciprocal(divisor),
++                u32::MAX.checked_div(divisor).unwrap_or(0)
++            );
++        }
++    }
++}

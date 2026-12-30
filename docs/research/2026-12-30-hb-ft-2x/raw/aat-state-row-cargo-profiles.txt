@@ -1,0 +1,8 @@
+hb-ft-2x-cold-integrated-profile shape d753fefb1b6139dd 420634221189746966 ["research-layout-cache"]
+hb-ft-2x-cold-integrated-profile bench c17436b9d7fdde7a 17580341551019179601 ["face-layout-cache"]
+hb-ft-2x-aat-state-row-admission shape d753fefb1b6139dd 420634221189746966 ["research-layout-cache"]
+hb-ft-2x-aat-state-row-admission shape 0fa85ed18d1b5091 8691498673245229744 ["research-layout-cache"]
+hb-ft-2x-aat-state-row-admission shape 76656b15fddc3495 420634221189746966 ["research-layout-cache"]
+hb-ft-2x-aat-state-row-admission bench 9d1517f3fd49b987 16712705266229996957 ["face-layout-cache"]
+hb-ft-2x-aat-state-row-admission bench 6e2bb174dff6d001 17580341551019179601 ["face-layout-cache"]
+hb-ft-2x-aat-state-row-admission bench c17436b9d7fdde7a 17580341551019179601 ["face-layout-cache"]

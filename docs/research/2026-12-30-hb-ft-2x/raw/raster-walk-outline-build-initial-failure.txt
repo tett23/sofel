@@ -1,0 +1,4 @@
+Attempt: in .worktrees/hb-ft-2x-raster-walk-outline, the script set root=$PWD, then set trial=$root/.worktrees/hb-ft-2x-raster-walk-outline and ran ln -s "$ref/target/diverse-bench-c" "$trial/target/diverse-bench-c".
+Exit: 1
+ln: /Users/tett23/repositories/src/github.com/tett23/sofel/.worktrees/hb-ft-2x-raster-walk-outline/.worktrees/hb-ft-2x-raster-walk-outline/target/diverse-bench-c: No such file or directory
+Correction: root=$(cd ../.. && pwd); retry build exit 0 in 1m 02s.

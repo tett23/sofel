@@ -1,0 +1,170 @@
+--- a/crates/sofel-write/src/serialize.rs
++++ b/crates/sofel-write/src/serialize.rs
+@@ -156,6 +156,14 @@
+     /// The packed objects; index 0 is the null object and the last is the
+     /// root.
+     Graph(Vec<Object>),
++}
++
++struct NoteRoomOnDrop<'a>(&'a mut Serializer);
++
++impl Drop for NoteRoomOnDrop<'_> {
++    fn drop(&mut self) {
++        self.0.note_room();
++    }
+ }
+ 
+ impl Serializer {
+@@ -394,6 +402,17 @@
+     /// Appends a big-endian `u16`.
+     pub fn u16(&mut self, v: u16) -> usize {
+         self.extend(&v.to_be_bytes())
++    }
++    /// Appends big-endian `u16` values and records the final room once.
++    pub fn u16s(&mut self, values: impl IntoIterator<Item = u16>) {
++        if self.in_error() {
++            return;
++        }
++        let guard = NoteRoomOnDrop(self);
++        if let Some(o) = guard.0.top() {
++            o.bytes
++                .extend(values.into_iter().flat_map(u16::to_be_bytes));
++        }
+     }
+     /// Appends a big-endian `i16`.
+     pub fn i16(&mut self, v: i16) -> usize {
+--- a/crates/sofel-write/tests/serialize.rs
++++ b/crates/sofel-write/tests/serialize.rs
+@@ -22,6 +22,52 @@
+     let p = s.end().unwrap();
+     assert_eq!(p, Packed::Root(vec![0x12, 0x34]));
+     assert_eq!(p.resolve().unwrap(), vec![0x12, 0x34]);
++}
++
++#[test]
++fn bulk_u16_matches_repeated_room_and_revert() {
++    for values in [vec![], vec![0], vec![0, 1, 0xffff], (0..1024).collect()] {
++        let mut old = Serializer::new();
++        let mut bulk = Serializer::new();
++        old.u8(9);
++        bulk.u8(9);
++        let old_snapshot = old.snapshot();
++        let bulk_snapshot = bulk.snapshot();
++        for &value in &values {
++            old.u16(value);
++        }
++        bulk.u16s(values);
++        assert_eq!(old.current(), bulk.current());
++        assert_eq!(old.peak_len(), bulk.peak_len());
++        old.revert(old_snapshot);
++        bulk.revert(bulk_snapshot);
++        assert_eq!(old.current(), bulk.current());
++        assert_eq!(old.peak_len(), bulk.peak_len());
++        assert_eq!(old.end(), bulk.end());
++    }
++    let mut s = Serializer::new();
++    s.err(Errors::INT_OVERFLOW);
++    let before = (s.current().to_vec(), s.peak_len());
++    s.u16s([1, 2, 3]);
++    assert_eq!((s.current().to_vec(), s.peak_len()), before);
++}
++
++#[test]
++fn bulk_u16_panic_keeps_peak_in_sync() {
++    let mut s = Serializer::new();
++    let mut calls = 0;
++    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
++        s.u16s(std::iter::from_fn(|| {
++            calls += 1;
++            if calls == 3 {
++                panic!("iterator stopped");
++            }
++            Some(calls as u16)
++        }));
++    }));
++    assert!(result.is_err());
++    assert_eq!(s.current(), &[0, 1, 0, 2]);
++    assert_eq!(s.peak_len(), s.current().len());
+ }
+ 
+ #[test]
+--- a/crates/sofel-subset/src/layout/common.rs
++++ b/crates/sofel-subset/src/layout/common.rs
+@@ -976,15 +976,14 @@
+     if !ok {
+         return false;
+     }
+-    let mut write = |value: u32| {
++    if array {
+         if wide {
+-            s.u24(value);
++            glyphs.iter().copied().for_each(|value| {
++                s.u24(value);
++            });
+         } else {
+-            s.u16(lo16(value));
+-        }
+-    };
+-    if array {
+-        glyphs.iter().copied().for_each(write);
++            s.u16s(glyphs.iter().map(|&g| lo16(g)));
++        }
+         return true;
+     }
+     let mut ranges: Vec<(u32, u32, u32)> = Vec::with_capacity(num_ranges);
+@@ -1005,10 +1004,18 @@
+     if unsorted {
+         ranges.sort_unstable();
+     }
+-    for (a, z, v) in ranges {
+-        write(a);
+-        write(z);
+-        write(v);
++    if wide {
++        for (a, z, v) in ranges {
++            s.u24(a);
++            s.u24(z);
++            s.u24(v);
++        }
++    } else {
++        s.u16s(
++            ranges
++                .into_iter()
++                .flat_map(|(a, z, v)| [lo16(a), lo16(z), lo16(v)]),
++        );
+     }
+     true
+ }
+@@ -1016,6 +1023,32 @@
+ #[cfg(test)]
+ mod coverage_writer_tests {
+     use super::*;
++
++    #[test]
++    fn adr0306_narrow_coverage_boundaries() {
++        for (glyphs, expected) in [
++            (&[][..], &[0, 1, 0, 0][..]),
++            (&[1, 3][..], &[0, 1, 0, 2, 0, 1, 0, 3][..]),
++            (&[1, 1][..], &[0, 1, 0, 2, 0, 1, 0, 1][..]),
++            (
++                &[1, 2, 3, 4, 5, 6, 7, 8][..],
++                &[0, 2, 0, 1, 0, 1, 0, 8, 0, 0][..],
++            ),
++            (
++                &[3, 1][..],
++                &[0, 2, 0, 2, 0, 1, 0, 1, 0, 1, 0, 3, 0, 3, 0, 0][..],
++            ),
++            (&[65535][..], &[0, 1, 0, 1, 255, 255][..]),
++        ] {
++            let mut s = Serializer::new();
++            assert!(write_coverage(&mut s, glyphs));
++            assert_eq!(s.current(), expected);
++            assert_eq!(s.peak_len(), expected.len());
++        }
++        let mut s = Serializer::new();
++        assert!(!write_coverage(&mut s, &alloc::vec![0; 65536]));
++        assert_eq!(s.errors(), Errors::ARRAY_OVERFLOW);
++    }
+ 
+     #[test]
+     fn adr0022_wide_coverage_array_and_range() {

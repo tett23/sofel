@@ -1,0 +1,863 @@
+Analysis of sampling sofel-diverse-char-research (pid 97580) every 1 millisecond
+Process:         sofel-diverse-char-research [97580]
+Path:            /Users/USER/*/sofel-diverse-char-research
+Load Address:    0x100290000
+Identifier:      sofel-diverse-char-research
+Version:         0
+Code Type:       ARM64
+Platform:        macOS
+Parent Process:  bash [97575]
+Target Type:     live task
+
+Date/Time:       2026-12-30 11:33:57.150 +0900
+Launch Time:     2026-12-30 11:33:41.538 +0900
+OS Version:      macOS 27.0 (26A428)
+Report Version:  7
+Analysis Tool:   /usr/bin/sample
+
+Physical footprint:         2.4G
+Physical footprint (peak):  2.4G
+Idle exit:                  untracked
+----
+
+Call graph:
+    2096 Thread_3683872   DispatchQueue_1: com.apple.main-thread  (serial)
+      2090 start  (in dyld) + 6688  [0x1a0187e80]
+      + 2090 main  (in sofel-diverse-char-research) + 888  [0x1002c3464]
+      +   2090 _RINvNtNtCslElat0oqjV8_3std3sys9backtrace28___rust_begin_short_backtraceFEuuECscAy07j3drDt_27sofel_diverse_char_research  (in sofel-diverse-char-research) + 12  [0x100293d34]  backtrace.rs:166
+      +     2090 _RNvCscAy07j3drDt_27sofel_diverse_char_research4main  (in sofel-diverse-char-research) + 3356  [0x1002bba8c]  main.rs:0
+      +       2090 _RNvCscAy07j3drDt_27sofel_diverse_char_research11run_profile  (in sofel-diverse-char-research) + 3064  [0x1002a8fd8]  main.rs:2589
+      +         1299 _RNvCscAy07j3drDt_27sofel_diverse_char_research16run_sofel_string  (in sofel-diverse-char-research) + 3948  [0x1002aeb98]  main.rs:1838
+      +         ! 948 _RNvCsivpDgmgq8Tp_18sofel_glyph_render6render  (in sofel-diverse-char-research) + 208  [0x100313960]  lib.rs:126
+      +         ! : 250 _RNvCsivpDgmgq8Tp_18sofel_glyph_render13render_loaded  (in sofel-diverse-char-research) + 2816  [0x10030d018]  lib.rs:298
+      +         ! : | 239 _RNvXs8_Cs3Z3OYudA8wk_12sofel_rasterNtB5_9DirectPenNtNtCs3NRwHS2s3MR_10sofel_geom3pen3Pen7quad_to  (in sofel-diverse-char-research) + 228  [0x1002fe8e4]  lib.rs:2604
+      +         ! : | + 155 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView5conic  (in sofel-diverse-char-research) + 336  [0x100369160]  lib.rs:1187
+      +         ! : | + ! 87 _RNCNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB7_8BandView5conic0B7_  (in sofel-diverse-char-research) + 488  [0x1003699a8]  lib.rs:1188
+      +         ! : | + ! : 29 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView12line_general  (in sofel-diverse-char-research) + 1904,1836,...  [0x1003675b0,0x10036756c,...]  lib.rs:980
+      +         ! : | + ! : 17 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView12line_general  (in sofel-diverse-char-research) + 2676,4976,...  [0x1003678b4,0x1003681b0,...]  lib.rs:0
+      +         ! : | + ! : 11 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView12line_general  (in sofel-diverse-char-research) + 3296,3072  [0x100367b20,0x100367a40]  lib.rs:992
+      +         ! : | + ! : 10 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView12line_general  (in sofel-diverse-char-research) + 4460,4364,...  [0x100367fac,0x100367f4c,...]  lib.rs:984
+      +         ! : | + ! : 9 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView12line_general  (in sofel-diverse-char-research) + 1024,896,...  [0x100367240,0x1003671c0,...]  lib.rs:988
+      +         ! : | + ! : 4 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView12line_general  (in sofel-diverse-char-research) + 80  [0x100366e90]  lib.rs:895
+      +         ! : | + ! : 4 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView12line_general  (in sofel-diverse-char-research) + 5304  [0x1003682f8]  lib.rs:947
+      +         ! : | + ! : | 4 __divti3  (in sofel-diverse-char-research) + 64  [0x10051279c]
+      +         ! : | + ! : 1 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView12line_general  (in sofel-diverse-char-research) + 20  [0x100366e54]  lib.rs:872
+      +         ! : | + ! : 1 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView12line_general  (in sofel-diverse-char-research) + 156  [0x100366edc]  lib.rs:901
+      +         ! : | + ! : 1 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView12line_general  (in sofel-diverse-char-research) + 652  [0x1003670cc]  lib.rs:935
+      +         ! : | + ! 35 _RNCNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB7_8BandView5conic0B7_  (in sofel-diverse-char-research) + 128,36,...  [0x100369840,0x1003697e4,...]  lib.rs:1188
+      +         ! : | + ! 12 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView15line_single_row  (in sofel-diverse-char-research) + 2240  [0x100368e40]  lib.rs:745
+      +         ! : | + ! 7 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView15line_single_row  (in sofel-diverse-char-research) + 56  [0x1003685b8]  lib.rs:698
+      +         ! : | + ! 4 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView5conic  (in sofel-diverse-char-research) + 304  [0x100369140]  lib.rs:1187
+      +         ! : | + ! 2 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView15line_single_row  (in sofel-diverse-char-research) + 1964,2140  [0x100368d2c,0x100368ddc]  lib.rs:0
+      +         ! : | + ! 2 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView15line_single_row  (in sofel-diverse-char-research) + 2268  [0x100368e5c]  lib.rs:765
+      +         ! : | + ! 1 _RNCNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB7_8BandView5conic0B7_  (in sofel-diverse-char-research) + 440  [0x100369978]  lib.rs:1188
+      +         ! : | + ! : 1 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView15line_single_row  (in sofel-diverse-char-research) + 20  [0x100368594]  lib.rs:670
+      +         ! : | + ! 1 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView15line_single_row  (in sofel-diverse-char-research) + 124  [0x1003685fc]  lib.rs:699
+      +         ! : | + ! 1 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView15line_single_row  (in sofel-diverse-char-research) + 2296  [0x100368e78]  lib.rs:742
+      +         ! : | + ! 1 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView15line_single_row  (in sofel-diverse-char-research) + 2040  [0x100368d78]  lib.rs:768
+      +         ! : | + ! 1 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView15line_single_row  (in sofel-diverse-char-research) + 760  [0x100368878]  lib.rs:824
+      +         ! : | + ! 1 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView5conic  (in sofel-diverse-char-research) + 344  [0x100369168]  lib.rs:1192
+      +         ! : | + 36 _RNvXs8_Cs3Z3OYudA8wk_12sofel_rasterNtB5_9DirectPenNtNtCs3NRwHS2s3MR_10sofel_geom3pen3Pen7quad_to  (in sofel-diverse-char-research) + 228  [0x1002fe8e4]  lib.rs:2604
+      +         ! : | + ! 36 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView5conic  (in sofel-diverse-char-research) + 200,216,...  [0x1003690d8,0x1003690e8,...]  lib.rs:1187
+      +         ! : | + 32 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView5conic  (in sofel-diverse-char-research) + 208  [0x1003690e0]  lib.rs:1187
+      +         ! : | + ! 26 _RNCNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB7_8BandView5conic0B7_  (in sofel-diverse-char-research) + 488  [0x1003699a8]  lib.rs:1188
+      +         ! : | + ! : 14 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView12line_general  (in sofel-diverse-char-research) + 5032  [0x1003681e8]  lib.rs:0
+      +         ! : | + ! : 6 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView12line_general  (in sofel-diverse-char-research) + 3472,3432  [0x100367bd0,0x100367ba8]  lib.rs:992
+      +         ! : | + ! : 4 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView12line_general  (in sofel-diverse-char-research) + 4404,5644  [0x100367f74,0x10036844c]  lib.rs:984
+      +         ! : | + ! : 2 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView12line_general  (in sofel-diverse-char-research) + 1688,2012  [0x1003674d8,0x10036761c]  lib.rs:980
+      +         ! : | + ! 3 _RNCNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB7_8BandView5conic0B7_  (in sofel-diverse-char-research) + 128,184  [0x100369840,0x100369878]  lib.rs:1188
+      +         ! : | + ! 1 _RNCNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB7_8BandView5conic0B7_  (in sofel-diverse-char-research) + 4  [0x1003697c4]  lib.rs:1187
+      +         ! : | + ! 1 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView15line_single_row  (in sofel-diverse-char-research) + 2156  [0x100368dec]  lib.rs:765
+      +         ! : | + ! 1 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView15line_single_row  (in sofel-diverse-char-research) + 2592  [0x100368fa0]  lib.rs:860
+      +         ! : | + 12 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView5conic  (in sofel-diverse-char-research) + 360,348  [0x100369178,0x10036916c]  lib.rs:1192
+      +         ! : | + 3 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView5conic  (in sofel-diverse-char-research) + 40,52,...  [0x100369038,0x100369044,...]  lib.rs:1182
+      +         ! : | + 1 _RNCNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB7_8BandView5conic0B7_  (in sofel-diverse-char-research) + 512  [0x1003699c0]  lib.rs:1191
+      +         ! : | 5 _RNvXs8_Cs3Z3OYudA8wk_12sofel_rasterNtB5_9DirectPenNtNtCs3NRwHS2s3MR_10sofel_geom3pen3Pen7quad_to  (in sofel-diverse-char-research) + 228  [0x1002fe8e4]  lib.rs:2605
+      +         ! : | 3 _RNvXs8_Cs3Z3OYudA8wk_12sofel_rasterNtB5_9DirectPenNtNtCs3NRwHS2s3MR_10sofel_geom3pen3Pen7quad_to  (in sofel-diverse-char-research) + 204  [0x1002fe8cc]  lib.rs:2592
+      +         ! : | 1 _RNvXs8_Cs3Z3OYudA8wk_12sofel_rasterNtB5_9DirectPenNtNtCs3NRwHS2s3MR_10sofel_geom3pen3Pen7quad_to  (in sofel-diverse-char-research) + 124  [0x1002fe87c]  lib.rs:0
+      +         ! : | 1 _RNvXs8_Cs3Z3OYudA8wk_12sofel_rasterNtB5_9DirectPenNtNtCs3NRwHS2s3MR_10sofel_geom3pen3Pen7quad_to  (in sofel-diverse-char-research) + 56  [0x1002fe838]  lib.rs:2581
+      +         ! : | 1 _RNvXs8_Cs3Z3OYudA8wk_12sofel_rasterNtB5_9DirectPenNtNtCs3NRwHS2s3MR_10sofel_geom3pen3Pen7quad_to  (in sofel-diverse-char-research) + 80  [0x1002fe850]  lib.rs:2598
+      +         ! : 190 _RNvCsivpDgmgq8Tp_18sofel_glyph_render13render_loaded  (in sofel-diverse-char-research) + 3288  [0x10030d1f0]  lib.rs:298
+      +         ! : | 181 _RNvXs8_Cs3Z3OYudA8wk_12sofel_rasterNtB5_9DirectPenNtNtCs3NRwHS2s3MR_10sofel_geom3pen3Pen7quad_to  (in sofel-diverse-char-research) + 228  [0x1002fe8e4]  lib.rs:2604
+      +         ! : | + 99 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView5conic  (in sofel-diverse-char-research) + 336  [0x100369160]  lib.rs:1187
+      +         ! : | + ! 50 _RNCNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB7_8BandView5conic0B7_  (in sofel-diverse-char-research) + 488  [0x1003699a8]  lib.rs:1188
+      +         ! : | + ! : 11 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView12line_general  (in sofel-diverse-char-research) + 80,88  [0x100366e90,0x100366e98]  lib.rs:895
+      +         ! : | + ! : 10 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView12line_general  (in sofel-diverse-char-research) + 684,4980  [0x1003670ec,0x1003681b4]  lib.rs:0
+      +         ! : | + ! : 5 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView12line_general  (in sofel-diverse-char-research) + 1844,1976,...  [0x100367574,0x1003675f8,...]  lib.rs:980
+      +         ! : | + ! : 5 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView12line_general  (in sofel-diverse-char-research) + 4200,4148,...  [0x100367ea8,0x100367e74,...]  lib.rs:984
+      +         ! : | + ! : 5 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView12line_general  (in sofel-diverse-char-research) + 1092,1168,...  [0x100367284,0x1003672d0,...]  lib.rs:988
+      +         ! : | + ! : 5 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView12line_general  (in sofel-diverse-char-research) + 3040,3192  [0x100367a20,0x100367ab8]  lib.rs:992
+      +         ! : | + ! : 4 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView12line_general  (in sofel-diverse-char-research) + 156,148  [0x100366edc,0x100366ed4]  lib.rs:901
+      +         ! : | + ! : 2 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView12line_general  (in sofel-diverse-char-research) + 652  [0x1003670cc]  lib.rs:935
+      +         ! : | + ! : 1 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView12line_general  (in sofel-diverse-char-research) + 100  [0x100366ea4]  int_macros.rs:0
+      +         ! : | + ! : 1 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView12line_general  (in sofel-diverse-char-research) + 68  [0x100366e84]  lib.rs:894
+      +         ! : | + ! : 1 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView12line_general  (in sofel-diverse-char-research) + 2856  [0x100367968]  uint_macros.rs:0
+      +         ! : | + ! 21 _RNCNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB7_8BandView5conic0B7_  (in sofel-diverse-char-research) + 276,400,...  [0x1003698d4,0x100369950,...]  lib.rs:1188
+      +         ! : | + ! 10 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView15line_single_row  (in sofel-diverse-char-research) + 1444,2176,...  [0x100368b24,0x100368e00,...]  lib.rs:0
+      +         ! : | + ! 8 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView15line_single_row  (in sofel-diverse-char-research) + 2072  [0x100368d98]  lib.rs:735
+      +         ! : | + ! 6 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView15line_single_row  (in sofel-diverse-char-research) + 124,72  [0x1003685fc,0x1003685c8]  lib.rs:699
+      +         ! : | + ! 1 _RNCNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB7_8BandView5conic0B7_  (in sofel-diverse-char-research) + 8  [0x1003697c8]  lib.rs:1187
+      +         ! : | + ! 1 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView15line_single_row  (in sofel-diverse-char-research) + 200  [0x100368648]  lib.rs:714
+      +         ! : | + ! 1 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView15line_single_row  (in sofel-diverse-char-research) + 2296  [0x100368e78]  lib.rs:742
+      +         ! : | + ! 1 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView15line_single_row  (in sofel-diverse-char-research) + 312  [0x1003686b8]  lib.rs:783
+      +         ! : | + 76 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView5conic  (in sofel-diverse-char-research) + 208  [0x1003690e0]  lib.rs:1187
+      +         ! : | + ! 50 _RNCNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB7_8BandView5conic0B7_  (in sofel-diverse-char-research) + 200,128,...  [0x100369888,0x100369840,...]  lib.rs:1188
+      +         ! : | + ! 17 _RNCNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB7_8BandView5conic0B7_  (in sofel-diverse-char-research) + 488  [0x1003699a8]  lib.rs:1188
+      +         ! : | + ! : 11 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView12line_general  (in sofel-diverse-char-research) + 3040,3296  [0x100367a20,0x100367b20]  lib.rs:992
+      +         ! : | + ! : 4 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView12line_general  (in sofel-diverse-char-research) + 88,80  [0x100366e98,0x100366e90]  lib.rs:895
+      +         ! : | + ! : 1 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView12line_general  (in sofel-diverse-char-research) + 104  [0x100366ea8]  lib.rs:896
+      +         ! : | + ! : 1 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView12line_general  (in sofel-diverse-char-research) + 1092  [0x100367284]  lib.rs:988
+      +         ! : | + ! 8 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView15line_single_row  (in sofel-diverse-char-research) + 2372  [0x100368ec4]  lib.rs:0
+      +         ! : | + ! 1 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView15line_single_row  (in sofel-diverse-char-research) + 2072  [0x100368d98]  lib.rs:735
+      +         ! : | + 4 _RNvXs8_Cs3Z3OYudA8wk_12sofel_rasterNtB5_9DirectPenNtNtCs3NRwHS2s3MR_10sofel_geom3pen3Pen7quad_to  (in sofel-diverse-char-research) + 228  [0x1002fe8e4]  lib.rs:2604
+      +         ! : | + ! 4 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView5conic  (in sofel-diverse-char-research) + 216,164,...  [0x1003690e8,0x1003690b4,...]  lib.rs:1187
+      +         ! : | + 1 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView5conic  (in sofel-diverse-char-research) + 40  [0x100369038]  lib.rs:1182
+      +         ! : | + 1 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView5conic  (in sofel-diverse-char-research) + 356  [0x100369174]  lib.rs:1192
+      +         ! : | 6 _RNvXs8_Cs3Z3OYudA8wk_12sofel_rasterNtB5_9DirectPenNtNtCs3NRwHS2s3MR_10sofel_geom3pen3Pen7quad_to  (in sofel-diverse-char-research) + 204  [0x1002fe8cc]  lib.rs:2592
+      +         ! : | 3 _RNvXs8_Cs3Z3OYudA8wk_12sofel_rasterNtB5_9DirectPenNtNtCs3NRwHS2s3MR_10sofel_geom3pen3Pen7quad_to  (in sofel-diverse-char-research) + 4  [0x1002fe804]  lib.rs:2577
+      +         ! : 135 _RNvCsivpDgmgq8Tp_18sofel_glyph_render13render_loaded  (in sofel-diverse-char-research) + 4208  [0x10030d588]  lib.rs:300
+      +         ! : | 61 _RINvMs5_Cs3Z3OYudA8wk_12sofel_rasterNtB6_10Rasterizer13sweep_touchedKb1_EB6_  (in sofel-diverse-char-research) + 10284,10200,...  [0x100365b2c,0x100365ad8,...]  lib.rs:2273
+      +         ! : | 31 _RINvMs5_Cs3Z3OYudA8wk_12sofel_rasterNtB6_10Rasterizer13sweep_touchedKb1_EB6_  (in sofel-diverse-char-research) + 9276,9308  [0x10036573c,0x10036575c]  lib.rs:2254
+      +         ! : | 19 _RINvMs5_Cs3Z3OYudA8wk_12sofel_rasterNtB6_10Rasterizer13sweep_touchedKb1_EB6_  (in sofel-diverse-char-research) + 10412  [0x100365bac]  lib.rs:2275
+      +         ! : | 10 _RINvMs5_Cs3Z3OYudA8wk_12sofel_rasterNtB6_10Rasterizer13sweep_touchedKb1_EB6_  (in sofel-diverse-char-research) + 9192,9148,...  [0x1003656e8,0x1003656bc,...]  lib.rs:2240
+      +         ! : | 4 _RINvMs5_Cs3Z3OYudA8wk_12sofel_rasterNtB6_10Rasterizer13sweep_touchedKb1_EB6_  (in sofel-diverse-char-research) + 9232  [0x100365710]  lib.rs:2247
+      +         ! : | 4 _RINvMs5_Cs3Z3OYudA8wk_12sofel_rasterNtB6_10Rasterizer13sweep_touchedKb1_EB6_  (in sofel-diverse-char-research) + 10440,10436  [0x100365bc8,0x100365bc4]  lib.rs:2276
+      +         ! : | 2 _RINvMs5_Cs3Z3OYudA8wk_12sofel_rasterNtB6_10Rasterizer13sweep_touchedKb1_EB6_  (in sofel-diverse-char-research) + 9332  [0x100365774]  lib.rs:2260
+      +         ! : | 2 _RINvMs5_Cs3Z3OYudA8wk_12sofel_rasterNtB6_10Rasterizer13sweep_touchedKb1_EB6_  (in sofel-diverse-char-research) + 9840  [0x100365970]  lib.rs:2271
+      +         ! : | 1 _RINvMs5_Cs3Z3OYudA8wk_12sofel_rasterNtB6_10Rasterizer13sweep_touchedKb1_EB6_  (in sofel-diverse-char-research) + 9336  [0x100365778]  lib.rs:0
+      +         ! : | 1 _RINvMs5_Cs3Z3OYudA8wk_12sofel_rasterNtB6_10Rasterizer13sweep_touchedKb1_EB6_  (in sofel-diverse-char-research) + 9252  [0x100365724]  uint_macros.rs:0
+      +         ! : 114 _RNvCsivpDgmgq8Tp_18sofel_glyph_render13render_loaded  (in sofel-diverse-char-research) + 2560  [0x10030cf18]  lib.rs:298
+      +         ! : | 46 _RNvXs8_Cs3Z3OYudA8wk_12sofel_rasterNtB5_9DirectPenNtNtCs3NRwHS2s3MR_10sofel_geom3pen3Pen7line_to  (in sofel-diverse-char-research) + 788  [0x1002fe6d4]  lib.rs:2545
+      +         ! : | + 12 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView13line_vertical  (in sofel-diverse-char-research) + 144  [0x100366910]  lib.rs:618
+      +         ! : | + 8 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView13line_vertical  (in sofel-diverse-char-research) + 20  [0x100366894]  lib.rs:601
+      +         ! : | + 8 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView13line_vertical  (in sofel-diverse-char-research) + 840  [0x100366bc8]  macros.rs:0
+      +         ! : | + 7 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView13line_vertical  (in sofel-diverse-char-research) + 912  [0x100366c10]  lib.rs:641
+      +         ! : | + 3 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView13line_vertical  (in sofel-diverse-char-research) + 1364  [0x100366dd4]  lib.rs:665
+      +         ! : | + 2 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView13line_vertical  (in sofel-diverse-char-research) + 32,68  [0x1003668a0,0x1003668c4]  lib.rs:0
+      +         ! : | + 2 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView13line_vertical  (in sofel-diverse-char-research) + 1116  [0x100366cdc]  lib.rs:657
+      +         ! : | + 1 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView13line_vertical  (in sofel-diverse-char-research) + 276  [0x100366994]  lib.rs:610
+      +         ! : | + 1 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView13line_vertical  (in sofel-diverse-char-research) + 412  [0x100366a1c]  lib.rs:620
+      +         ! : | + 1 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView13line_vertical  (in sofel-diverse-char-research) + 732  [0x100366b5c]  lib.rs:636
+      +         ! : | + 1 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView13line_vertical  (in sofel-diverse-char-research) + 868  [0x100366be4]  lib.rs:642
+      +         ! : | 31 _RNvXs8_Cs3Z3OYudA8wk_12sofel_rasterNtB5_9DirectPenNtNtCs3NRwHS2s3MR_10sofel_geom3pen3Pen7line_to  (in sofel-diverse-char-research) + 744,292,...  [0x1002fe6a8,0x1002fe4e4,...]  lib.rs:2545
+      +         ! : | 20 _RNvXs8_Cs3Z3OYudA8wk_12sofel_rasterNtB5_9DirectPenNtNtCs3NRwHS2s3MR_10sofel_geom3pen3Pen7line_to  (in sofel-diverse-char-research) + 892  [0x1002fe73c]  lib.rs:2545
+      +         ! : | + 13 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView12line_general  (in sofel-diverse-char-research) + 1012,876,...  [0x100367234,0x1003671ac,...]  lib.rs:988
+      +         ! : | + 3 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView12line_general  (in sofel-diverse-char-research) + 4200,4364,...  [0x100367ea8,0x100367f4c,...]  lib.rs:984
+      +         ! : | + 2 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView12line_general  (in sofel-diverse-char-research) + 1844,2012  [0x100367574,0x10036761c]  lib.rs:980
+      +         ! : | + 1 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView12line_general  (in sofel-diverse-char-research) + 684  [0x1003670ec]  lib.rs:0
+      +         ! : | + 1 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView12line_general  (in sofel-diverse-char-research) + 3048  [0x100367a28]  lib.rs:992
+      +         ! : | 12 _RNvXs8_Cs3Z3OYudA8wk_12sofel_rasterNtB5_9DirectPenNtNtCs3NRwHS2s3MR_10sofel_geom3pen3Pen7line_to  (in sofel-diverse-char-research) + 68  [0x1002fe404]  lib.rs:2541
+      +         ! : | 1 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView15line_single_row  (in sofel-diverse-char-research) + 2044  [0x100368d7c]  lib.rs:770
+      +         ! : | 1 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView15line_single_row  (in sofel-diverse-char-research) + 812  [0x1003688ac]  lib.rs:822
+      +         ! : | 1 _RNvXs8_Cs3Z3OYudA8wk_12sofel_rasterNtB5_9DirectPenNtNtCs3NRwHS2s3MR_10sofel_geom3pen3Pen7line_to  (in sofel-diverse-char-research) + 32  [0x1002fe3e0]  lib.rs:2517
+      +         ! : | 1 _RNvXs8_Cs3Z3OYudA8wk_12sofel_rasterNtB5_9DirectPenNtNtCs3NRwHS2s3MR_10sofel_geom3pen3Pen7line_to  (in sofel-diverse-char-research) + 52  [0x1002fe3f4]  lib.rs:2520
+      +         ! : | 1 _RNvXs8_Cs3Z3OYudA8wk_12sofel_rasterNtB5_9DirectPenNtNtCs3NRwHS2s3MR_10sofel_geom3pen3Pen7line_to  (in sofel-diverse-char-research) + 128  [0x1002fe440]  lib.rs:2533
+      +         ! : 95 _RNvCsivpDgmgq8Tp_18sofel_glyph_render13render_loaded  (in sofel-diverse-char-research) + 3388  [0x10030d254]  lib.rs:298
+      +         ! : | 95 _RNvXs8_Cs3Z3OYudA8wk_12sofel_rasterNtB5_9DirectPenNtNtCs3NRwHS2s3MR_10sofel_geom3pen3Pen8cubic_to  (in sofel-diverse-char-research) + 252  [0x1002fedbc]  lib.rs:2661
+      +         ! : |   51 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView5cubic  (in sofel-diverse-char-research) + 564,416,...  [0x1003693f4,0x100369360,...]  lib.rs:1211
+      +         ! : |   39 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView5cubic  (in sofel-diverse-char-research) + 1360  [0x100369710]  lib.rs:1211
+      +         ! : |   + 15 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView12line_general  (in sofel-diverse-char-research) + 1136,1160,...  [0x1003672b0,0x1003672c8,...]  lib.rs:988
+      +         ! : |   + 12 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView12line_general  (in sofel-diverse-char-research) + 1968,1860,...  [0x1003675f0,0x100367584,...]  lib.rs:980
+      +         ! : |   + 7 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView12line_general  (in sofel-diverse-char-research) + 4600,4200,...  [0x100368038,0x100367ea8,...]  lib.rs:984
+      +         ! : |   + 4 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView12line_general  (in sofel-diverse-char-research) + 4996,4016  [0x1003681c4,0x100367df0]  lib.rs:0
+      +         ! : |   + 1 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView12line_general  (in sofel-diverse-char-research) + 148  [0x100366ed4]  lib.rs:901
+      +         ! : |   4 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView15line_single_row  (in sofel-diverse-char-research) + 712  [0x100368848]  lib.rs:824
+      +         ! : |   1 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView5cubic  (in sofel-diverse-char-research) + 228  [0x1003692a4]  lib.rs:0
+      +         ! : |     1 _platform_memset  (in libsystem_platform.dylib) + 140  [0x1a0567b1c]
+      +         ! : 49 _RNvCsivpDgmgq8Tp_18sofel_glyph_render13render_loaded  (in sofel-diverse-char-research) + 2452,2532,...  [0x10030ceac,0x10030cefc,...]  lib.rs:298
+      +         ! : 29 _RNvCsivpDgmgq8Tp_18sofel_glyph_render13render_loaded  (in sofel-diverse-char-research) + 3584  [0x10030d318]  lib.rs:298
+      +         ! : | 27 _RNvXs8_Cs3Z3OYudA8wk_12sofel_rasterNtB5_9DirectPenNtNtCs3NRwHS2s3MR_10sofel_geom3pen3Pen7quad_to  (in sofel-diverse-char-research) + 228  [0x1002fe8e4]  lib.rs:2604
+      +         ! : | + 19 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView5conic  (in sofel-diverse-char-research) + 336  [0x100369160]  lib.rs:1187
+      +         ! : | + ! 15 _RNCNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB7_8BandView5conic0B7_  (in sofel-diverse-char-research) + 96,384,...  [0x100369820,0x100369940,...]  lib.rs:1188
+      +         ! : | + ! 2 _RNCNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB7_8BandView5conic0B7_  (in sofel-diverse-char-research) + 488  [0x1003699a8]  lib.rs:1188
+      +         ! : | + ! : 1 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView12line_general  (in sofel-diverse-char-research) + 652  [0x1003670cc]  lib.rs:935
+      +         ! : | + ! : 1 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView12line_general  (in sofel-diverse-char-research) + 1844  [0x100367574]  lib.rs:980
+      +         ! : | + ! 2 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView15line_single_row  (in sofel-diverse-char-research) + 56  [0x1003685b8]  lib.rs:698
+      +         ! : | + 7 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView5conic  (in sofel-diverse-char-research) + 60  [0x10036904c]  lib.rs:1182
+      +         ! : | + 1 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView5conic  (in sofel-diverse-char-research) + 208  [0x1003690e0]  lib.rs:1187
+      +         ! : | +   1 _RNCNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB7_8BandView5conic0B7_  (in sofel-diverse-char-research) + 408  [0x100369958]  lib.rs:1188
+      +         ! : | 2 _RNvXs8_Cs3Z3OYudA8wk_12sofel_rasterNtB5_9DirectPenNtNtCs3NRwHS2s3MR_10sofel_geom3pen3Pen7quad_to  (in sofel-diverse-char-research) + 68  [0x1002fe844]  lib.rs:2581
+      +         ! : 24 _RNvCsivpDgmgq8Tp_18sofel_glyph_render13render_loaded  (in sofel-diverse-char-research) + 4216,3876  [0x10030d590,0x10030d43c]  lib.rs:300
+      +         ! : 18 _RNvCsivpDgmgq8Tp_18sofel_glyph_render13render_loaded  (in sofel-diverse-char-research) + 240,1732,...  [0x10030c608,0x10030cbdc,...]  lib.rs:294
+      +         ! : 14 _RNvCsivpDgmgq8Tp_18sofel_glyph_render13render_loaded  (in sofel-diverse-char-research) + 3600  [0x10030d328]  lib.rs:298
+      +         ! : | 14 _RNvXs8_Cs3Z3OYudA8wk_12sofel_rasterNtB5_9DirectPenNtNtCs3NRwHS2s3MR_10sofel_geom3pen3Pen8cubic_to  (in sofel-diverse-char-research) + 252  [0x1002fedbc]  lib.rs:2661
+      +         ! : |   9 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView5cubic  (in sofel-diverse-char-research) + 148  [0x100369254]  lib.rs:1216
+      +         ! : |   3 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView5cubic  (in sofel-diverse-char-research) + 1360  [0x100369710]  lib.rs:1211
+      +         ! : |   + 2 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView12line_general  (in sofel-diverse-char-research) + 4976  [0x1003681b0]  lib.rs:0
+      +         ! : |   + 1 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView12line_general  (in sofel-diverse-char-research) + 876  [0x1003671ac]  lib.rs:988
+      +         ! : |   2 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView5cubic  (in sofel-diverse-char-research) + 360,1028  [0x100369328,0x1003695c4]  lib.rs:1211
+      +         ! : 10 _RNvCsivpDgmgq8Tp_18sofel_glyph_render13render_loaded  (in sofel-diverse-char-research) + 1876  [0x10030cc6c]  lib.rs:293
+      +         ! : 9 _RNvXs8_Cs3Z3OYudA8wk_12sofel_rasterNtB5_9DirectPenNtNtCs3NRwHS2s3MR_10sofel_geom3pen3Pen7quad_to  (in sofel-diverse-char-research) + 452  [0x1002fe9c4]  lib.rs:2631
+      +         ! : 6 _RNvXs8_Cs3Z3OYudA8wk_12sofel_rasterNtB5_9DirectPenNtNtCs3NRwHS2s3MR_10sofel_geom3pen3Pen7line_to  (in sofel-diverse-char-research) + 412  [0x1002fe55c]  lib.rs:2574
+      +         ! : 2 _RNvCsivpDgmgq8Tp_18sofel_glyph_render13render_loaded  (in sofel-diverse-char-research) + 320  [0x10030c658]  lib.rs:294
+      +         ! : | 2 _platform_memset  (in libsystem_platform.dylib) + 140,160  [0x1a0567b1c,0x1a0567b30]
+      +         ! : 2 _RNvCsivpDgmgq8Tp_18sofel_glyph_render13render_loaded  (in sofel-diverse-char-research) + 1272  [0x10030ca10]  lib.rs:294
+      +         ! : | 2 _platform_memset  (in libsystem_platform.dylib) + 140  [0x1a0567b1c]
+      +         ! : 1 _RNvCsivpDgmgq8Tp_18sofel_glyph_render13render_loaded  (in sofel-diverse-char-research) + 3532  [0x10030d2e4]  lib.rs:298
+      +         ! :   1 _RNvXs8_Cs3Z3OYudA8wk_12sofel_rasterNtB5_9DirectPenNtNtCs3NRwHS2s3MR_10sofel_geom3pen3Pen7line_to  (in sofel-diverse-char-research) + 892  [0x1002fe73c]  lib.rs:2545
+      +         ! :     1 _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView12line_general  (in sofel-diverse-char-research) + 3228  [0x100367adc]  lib.rs:992
+      +         ! 327 _RNvCsivpDgmgq8Tp_18sofel_glyph_render6render  (in sofel-diverse-char-research) + 116  [0x100313904]  lib.rs:124
+      +         ! : 233 _RNvMs2_Cs5t5hwcCNtQv_13sofel_outlineNtB5_8Outlines9load_base  (in sofel-diverse-char-research) + 220  [0x100346628]  lib.rs:1279
+      +         ! : | 218 _RNvCs5t5hwcCNtQv_13sofel_outline21load_glyf_with_coords  (in sofel-diverse-char-research) + 1064  [0x10034a328]  lib.rs:1470
+      +         ! : | + 111 _RNvCs5t5hwcCNtQv_13sofel_outline10load_glyph  (in sofel-diverse-char-research) + 3004  [0x100327574]  lib.rs:1652
+      +         ! : | + ! 31 _RNvXs1_NtCsdkcUmBiHM84_10sofel_read4glyfNtB5_6PointsNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in sofel-diverse-char-research) + 156  [0x100389590]  glyf.rs:382
+      +         ! : | + ! 24 _RNvXs1_NtCsdkcUmBiHM84_10sofel_read4glyfNtB5_6PointsNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in sofel-diverse-char-research) + 348  [0x100389650]  glyf.rs:0
+      +         ! : | + ! 18 _RNvXs1_NtCsdkcUmBiHM84_10sofel_read4glyfNtB5_6PointsNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in sofel-diverse-char-research) + 256,216,...  [0x1003895f4,0x1003895cc,...]  glyf.rs:391
+      +         ! : | + ! 17 _RNvXs1_NtCsdkcUmBiHM84_10sofel_read4glyfNtB5_6PointsNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in sofel-diverse-char-research) + 84,44,...  [0x100389548,0x100389520,...]  glyf.rs:388
+      +         ! : | + ! 6 _RNvXs1_NtCsdkcUmBiHM84_10sofel_read4glyfNtB5_6PointsNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in sofel-diverse-char-research) + 208  [0x1003895c4]  glyf.rs:389
+      +         ! : | + ! 5 _RNvXs1_NtCsdkcUmBiHM84_10sofel_read4glyfNtB5_6PointsNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in sofel-diverse-char-research) + 20  [0x100389508]  glyf.rs:377
+      +         ! : | + ! 4 _RNvXs1_NtCsdkcUmBiHM84_10sofel_read4glyfNtB5_6PointsNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in sofel-diverse-char-research) + 24  [0x10038950c]  glyf.rs:378
+      +         ! : | + ! 3 _RNvXs1_NtCsdkcUmBiHM84_10sofel_read4glyfNtB5_6PointsNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in sofel-diverse-char-research) + 148,120  [0x100389588,0x10038956c]  glyf.rs:380
+      +         ! : | + ! 1 _RNvXs1_NtCsdkcUmBiHM84_10sofel_read4glyfNtB5_6PointsNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in sofel-diverse-char-research) + 0  [0x1003894f4]  glyf.rs:376
+      +         ! : | + ! 1 _RNvXs1_NtCsdkcUmBiHM84_10sofel_read4glyfNtB5_6PointsNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in sofel-diverse-char-research) + 36  [0x100389518]  glyf.rs:386
+      +         ! : | + ! 1 _RNvXs1_NtCsdkcUmBiHM84_10sofel_read4glyfNtB5_6PointsNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in sofel-diverse-char-research) + 344  [0x10038964c]  glyf.rs:392
+      +         ! : | + 39 _RNvCs5t5hwcCNtQv_13sofel_outline10load_glyph  (in sofel-diverse-char-research) + 3116,7116,...  [0x1003275e4,0x100328584,...]  lib.rs:1652
+      +         ! : | + 35 _RNvCs5t5hwcCNtQv_13sofel_outline10load_glyph  (in sofel-diverse-char-research) + 2432  [0x100327338]  lib.rs:1652
+      +         ! : | + ! 35 _RNvMNtCsdkcUmBiHM84_10sofel_read4glyfNtB2_5Glyph6simple  (in sofel-diverse-char-research) + 292,96,...  [0x10036f588,0x10036f4c4,...]  glyf.rs:118
+      +         ! : | + 15 _RNvCs5t5hwcCNtQv_13sofel_outline10load_glyph  (in sofel-diverse-char-research) + 2396  [0x100327314]  lib.rs:1654
+      +         ! : | + ! 9 _RNvCs5t5hwcCNtQv_13sofel_outline14load_composite  (in sofel-diverse-char-research) + 1828  [0x100325898]  lib.rs:1935
+      +         ! : | + ! : 9 _RNvCs5t5hwcCNtQv_13sofel_outline10load_glyph  (in sofel-diverse-char-research) + 3004  [0x100327574]  lib.rs:1652
+      +         ! : | + ! :   6 _RNvXs1_NtCsdkcUmBiHM84_10sofel_read4glyfNtB5_6PointsNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in sofel-diverse-char-research) + 256  [0x1003895f4]  glyf.rs:391
+      +         ! : | + ! :   1 _RNvXs1_NtCsdkcUmBiHM84_10sofel_read4glyfNtB5_6PointsNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in sofel-diverse-char-research) + 0  [0x1003894f4]  glyf.rs:376
+      +         ! : | + ! :   1 _RNvXs1_NtCsdkcUmBiHM84_10sofel_read4glyfNtB5_6PointsNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in sofel-diverse-char-research) + 16  [0x100389504]  glyf.rs:377
+      +         ! : | + ! :   1 _RNvXs1_NtCsdkcUmBiHM84_10sofel_read4glyfNtB5_6PointsNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in sofel-diverse-char-research) + 44  [0x100389520]  glyf.rs:388
+      +         ! : | + ! 5 _RNvCs5t5hwcCNtQv_13sofel_outline14load_composite  (in sofel-diverse-char-research) + 360  [0x1003252dc]  lib.rs:1862
+      +         ! : | + ! : 4 _RNvXs4_NtCsdkcUmBiHM84_10sofel_read4glyfNtB5_10ComponentsNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in sofel-diverse-char-research) + 232  [0x10036f21c]  glyf.rs:532
+      +         ! : | + ! : 1 _RNvXs4_NtCsdkcUmBiHM84_10sofel_read4glyfNtB5_10ComponentsNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in sofel-diverse-char-research) + 8  [0x10036f13c]  glyf.rs:530
+      +         ! : | + ! 1 _RNvCs5t5hwcCNtQv_13sofel_outline14load_composite  (in sofel-diverse-char-research) + 2800  [0x100325c64]  lib.rs:1952
+      +         ! : | + 8 _RNvCs5t5hwcCNtQv_13sofel_outline10load_glyph  (in sofel-diverse-char-research) + 368  [0x100326b28]  lib.rs:1610
+      +         ! : | + 4 _RNvCs5t5hwcCNtQv_13sofel_outline10load_glyph  (in sofel-diverse-char-research) + 0,24  [0x1003269b8,0x1003269d0]  lib.rs:1597
+      +         ! : | + 3 _RNvCs5t5hwcCNtQv_13sofel_outline10load_glyph  (in sofel-diverse-char-research) + 1316  [0x100326edc]  lib.rs:0
+      +         ! : | + 2 _RNvCs5t5hwcCNtQv_13sofel_outline10load_glyph  (in sofel-diverse-char-research) + 452  [0x100326b7c]  lib.rs:1642
+      +         ! : | + 1 _RNvCs5t5hwcCNtQv_13sofel_outline10load_glyph  (in sofel-diverse-char-research) + 2360  [0x1003272f0]  result.rs:0
+      +         ! : | 8 _RNvCs5t5hwcCNtQv_13sofel_outline21load_glyf_with_coords  (in sofel-diverse-char-research) + 1544,1604,...  [0x10034a508,0x10034a544,...]  lib.rs:1486
+      +         ! : | 7 _RNvCs5t5hwcCNtQv_13sofel_outline21load_glyf_with_coords  (in sofel-diverse-char-research) + 212,72,...  [0x100349fd4,0x100349f48,...]  lib.rs:1454
+      +         ! : 67 _RNvNtCs5t5hwcCNtQv_13sofel_outline3cff17load_cff_at_accel  (in sofel-diverse-char-research) + 432  [0x10034aeb0]  cff.rs:408
+      +         ! : | 63 _RNvNtCs5t5hwcCNtQv_13sofel_outline3cff21load_cff_with_subfont  (in sofel-diverse-char-research) + 980  [0x100316654]  cff.rs:764
+      +         ! : | + 21 _RINvNtNtCsdkcUmBiHM84_10sofel_read3cff10charstring9interpretNtNtCs5t5hwcCNtQv_13sofel_outline3cff7BuilderNtB2_10NoRecorderKj0_KB1X_EB10_  (in sofel-diverse-char-research) + 1840,884,...  [0x100317fb0,0x100317bf4,...]  charstring.rs:1780
+      +         ! : | + 14 _RINvNtNtCsdkcUmBiHM84_10sofel_read3cff10charstring9interpretNtNtCs5t5hwcCNtQv_13sofel_outline3cff7BuilderNtB2_10NoRecorderKj0_KB1X_EB10_  (in sofel-diverse-char-research) + 540  [0x100317a9c]  charstring.rs:1780
+      +         ! : | + ! 7 _RNvNtNtCsdkcUmBiHM84_10sofel_read3cff10charstring19next_ft_token_slice  (in sofel-diverse-char-research) + 36  [0x10031e3c4]  charstring.rs:0
+      +         ! : | + ! 5 _RNvNtNtCsdkcUmBiHM84_10sofel_read3cff10charstring19next_ft_token_slice  (in sofel-diverse-char-research) + 96  [0x10031e400]  charstring.rs:1654
+      +         ! : | + ! 1 _RNvNtNtCsdkcUmBiHM84_10sofel_read3cff10charstring19next_ft_token_slice  (in sofel-diverse-char-research) + 116  [0x10031e414]  charstring.rs:1663
+      +         ! : | + ! 1 _RNvNtNtCsdkcUmBiHM84_10sofel_read3cff10charstring19next_ft_token_slice  (in sofel-diverse-char-research) + 176  [0x10031e450]  charstring.rs:1683
+      +         ! : | + 13 _RINvNtNtCsdkcUmBiHM84_10sofel_read3cff10charstring9interpretNtNtCs5t5hwcCNtQv_13sofel_outline3cff7BuilderNtB2_10NoRecorderKj0_KB1X_EB10_  (in sofel-diverse-char-research) + 3080  [0x100318488]  charstring.rs:1780
+      +         ! : | + ! 13 _RINvNtNtCsdkcUmBiHM84_10sofel_read3cff10charstring6curve6NtNtCs5t5hwcCNtQv_13sofel_outline3cff7BuilderNtB2_10NoRecorderKj0_KB1U_EBX_  (in sofel-diverse-char-research) + 444  [0x1003246c8]  charstring.rs:2192
+      +         ! : | + !   13 _RNvMsb_NtNtCsdkcUmBiHM84_10sofel_read3cff10charstringINtB5_3RunNtNtCs5t5hwcCNtQv_13sofel_outline3cff7BuilderNtB5_10NoRecorderKj0_KB20_E8curve_toB13_  (in sofel-diverse-char-research) + 632  [0x100324de4]  charstring.rs:1048
+      +         ! : | + !     9 _RINvNtNtCsdkcUmBiHM84_10sofel_read3cff10charstring17push_prev_segmentNtNtCs5t5hwcCNtQv_13sofel_outline3cff7BuilderEB19_  (in sofel-diverse-char-research) + 116  [0x10031b574]  charstring.rs:753
+      +         ! : | + !     4 _RINvNtNtCsdkcUmBiHM84_10sofel_read3cff10charstring17push_prev_segmentNtNtCs5t5hwcCNtQv_13sofel_outline3cff7BuilderEB19_  (in sofel-diverse-char-research) + 796  [0x10031b81c]  charstring.rs:791
+      +         ! : | + !       4 _RINvNtNtCsdkcUmBiHM84_10sofel_read3cff10charstring17push_prev_segmentNtNtCs5t5hwcCNtQv_13sofel_outline3cff7BuilderEB19_  (in sofel-diverse-char-research) + 796  [0x10031b81c]  charstring.rs:791
+      +         ! : | + !         4 _RNvMs2_NtCs5t5hwcCNtQv_13sofel_outline3cffNtB5_7Builder11start_point  (in sofel-diverse-char-research) + 176  [0x10031bdc8]  cff.rs:309
+      +         ! : | + 8 _RINvNtNtCsdkcUmBiHM84_10sofel_read3cff10charstring9interpretNtNtCs5t5hwcCNtQv_13sofel_outline3cff7BuilderNtB2_10NoRecorderKj0_KB1X_EB10_  (in sofel-diverse-char-research) + 8776  [0x100319ac8]  charstring.rs:1780
+      +         ! : | + ! 7 _RNvMsb_NtNtCsdkcUmBiHM84_10sofel_read3cff10charstringINtB5_3RunNtNtCs5t5hwcCNtQv_13sofel_outline3cff7BuilderNtB5_10NoRecorderKj0_KB20_E15close_open_pathB13_  (in sofel-diverse-char-research) + 208  [0x1003247b0]  charstring.rs:1078
+      +         ! : | + ! : 7 _RINvNtNtCsdkcUmBiHM84_10sofel_read3cff10charstring17push_prev_segmentNtNtCs5t5hwcCNtQv_13sofel_outline3cff7BuilderEB19_  (in sofel-diverse-char-research) + 144  [0x10031b590]  charstring.rs:759
+      +         ! : | + ! 1 _RNvMsb_NtNtCsdkcUmBiHM84_10sofel_read3cff10charstringINtB5_3RunNtNtCs5t5hwcCNtQv_13sofel_outline3cff7BuilderNtB5_10NoRecorderKj0_KB20_E15close_open_pathB13_  (in sofel-diverse-char-research) + 68  [0x100324724]  charstring.rs:1074
+      +         ! : | + !   1 _RNvMsb_NtNtCsdkcUmBiHM84_10sofel_read3cff10charstringINtB5_3RunNtNtCs5t5hwcCNtQv_13sofel_outline3cff7BuilderNtB5_10NoRecorderKj0_KB20_E7line_toB13_  (in sofel-diverse-char-research) + 500  [0x100324424]  charstring.rs:1002
+      +         ! : | + !     1 _RINvNtNtCsdkcUmBiHM84_10sofel_read3cff10charstring17push_prev_segmentNtNtCs5t5hwcCNtQv_13sofel_outline3cff7BuilderEB19_  (in sofel-diverse-char-research) + 796  [0x10031b81c]  charstring.rs:791
+      +         ! : | + !       1 _RNvMs2_NtCs5t5hwcCNtQv_13sofel_outline3cffNtB5_7Builder11start_point  (in sofel-diverse-char-research) + 0  [0x10031bd18]  cff.rs:304
+      +         ! : | + 2 _RINvNtNtCsdkcUmBiHM84_10sofel_read3cff10charstring9interpretNtNtCs5t5hwcCNtQv_13sofel_outline3cff7BuilderNtB2_10NoRecorderKj0_KB1X_EB10_  (in sofel-diverse-char-research) + 5180  [0x100318cbc]  charstring.rs:1780
+      +         ! : | + ! 1 _RNvMsb_NtNtCsdkcUmBiHM84_10sofel_read3cff10charstringINtB5_3RunNtNtCs5t5hwcCNtQv_13sofel_outline3cff7BuilderNtB5_10NoRecorderKj0_KB20_E7move_toB13_  (in sofel-diverse-char-research) + 220  [0x100324130]  charstring.rs:921
+      +         ! : | + ! : 1 _RINvNtNtCsdkcUmBiHM84_10sofel_read3cff10charstring17push_prev_segmentNtNtCs5t5hwcCNtQv_13sofel_outline3cff7BuilderEB19_  (in sofel-diverse-char-research) + 796  [0x10031b81c]  charstring.rs:791
+      +         ! : | + ! :   1 _RNvMs2_NtCs5t5hwcCNtQv_13sofel_outline3cffNtB5_7Builder11start_point  (in sofel-diverse-char-research) + 32  [0x10031bd38]  cff.rs:316
+      +         ! : | + ! 1 _RNvMsb_NtNtCsdkcUmBiHM84_10sofel_read3cff10charstringINtB5_3RunNtNtCs5t5hwcCNtQv_13sofel_outline3cff7BuilderNtB5_10NoRecorderKj0_KB20_E7move_toB13_  (in sofel-diverse-char-research) + 376  [0x1003241cc]  charstring.rs:927
+      +         ! : | + !   1 _RINvNtNtCsdkcUmBiHM84_10sofel_read3cff4hint9build_oneKj0_ECs5t5hwcCNtQv_13sofel_outline  (in sofel-diverse-char-research) + 80  [0x100324850]  hint.rs:1039
+      +         ! : | + 1 _RINvNtNtCsdkcUmBiHM84_10sofel_read3cff10charstring9interpretNtNtCs5t5hwcCNtQv_13sofel_outline3cff7BuilderNtB2_10NoRecorderKj0_KB1X_EB10_  (in sofel-diverse-char-research) + 36  [0x1003178a4]  charstring.rs:1753
+      +         ! : | + 1 _RINvNtNtCsdkcUmBiHM84_10sofel_read3cff10charstring9interpretNtNtCs5t5hwcCNtQv_13sofel_outline3cff7BuilderNtB2_10NoRecorderKj0_KB1X_EB10_  (in sofel-diverse-char-research) + 1752  [0x100317f58]  charstring.rs:1780
+      +         ! : | + ! 1 _RNvMsb_NtNtCsdkcUmBiHM84_10sofel_read3cff10charstringINtB5_3RunNtNtCs5t5hwcCNtQv_13sofel_outline3cff7BuilderNtB5_10NoRecorderKj0_KB20_E8curve_toB13_  (in sofel-diverse-char-research) + 632  [0x100324de4]  charstring.rs:1048
+      +         ! : | + !   1 _RINvNtNtCsdkcUmBiHM84_10sofel_read3cff10charstring17push_prev_segmentNtNtCs5t5hwcCNtQv_13sofel_outline3cff7BuilderEB19_  (in sofel-diverse-char-research) + 984  [0x10031b8d8]  charstring.rs:0
+      +         ! : | + 1 _RINvNtNtCsdkcUmBiHM84_10sofel_read3cff10charstring9interpretNtNtCs5t5hwcCNtQv_13sofel_outline3cff7BuilderNtB2_10NoRecorderKj0_KB1X_EB10_  (in sofel-diverse-char-research) + 2040  [0x100318078]  charstring.rs:1780
+      +         ! : | + ! 1 _RNvMsb_NtNtCsdkcUmBiHM84_10sofel_read3cff10charstringINtB5_3RunNtNtCs5t5hwcCNtQv_13sofel_outline3cff7BuilderNtB5_10NoRecorderKj0_KB20_E7line_toB13_  (in sofel-diverse-char-research) + 500  [0x100324424]  charstring.rs:1002
+      +         ! : | + !   1 _RINvNtNtCsdkcUmBiHM84_10sofel_read3cff10charstring17push_prev_segmentNtNtCs5t5hwcCNtQv_13sofel_outline3cff7BuilderEB19_  (in sofel-diverse-char-research) + 1004  [0x10031b8ec]  charstring.rs:781
+      +         ! : | + !     1 _RNvMs2_NtCs5t5hwcCNtQv_13sofel_outline3cffNtB5_7Builder11start_point  (in sofel-diverse-char-research) + 0  [0x10031bd18]  cff.rs:304
+      +         ! : | + 1 _RINvNtNtCsdkcUmBiHM84_10sofel_read3cff10charstring9interpretNtNtCs5t5hwcCNtQv_13sofel_outline3cff7BuilderNtB2_10NoRecorderKj0_KB1X_EB10_  (in sofel-diverse-char-research) + 2728  [0x100318328]  charstring.rs:1780
+      +         ! : | + ! 1 _RNvMsb_NtNtCsdkcUmBiHM84_10sofel_read3cff10charstringINtB5_3RunNtNtCs5t5hwcCNtQv_13sofel_outline3cff7BuilderNtB5_10NoRecorderKj0_KB20_E8curve_toB13_  (in sofel-diverse-char-research) + 632  [0x100324de4]  charstring.rs:1048
+      +         ! : | + !   1 _RINvNtNtCsdkcUmBiHM84_10sofel_read3cff10charstring17push_prev_segmentNtNtCs5t5hwcCNtQv_13sofel_outline3cff7BuilderEB19_  (in sofel-diverse-char-research) + 1800  [0x10031bc08]  charstring.rs:0
+      +         ! : | + 1 _RINvNtNtCsdkcUmBiHM84_10sofel_read3cff10charstring9interpretNtNtCs5t5hwcCNtQv_13sofel_outline3cff7BuilderNtB2_10NoRecorderKj0_KB1X_EB10_  (in sofel-diverse-char-research) + 5236  [0x100318cf4]  charstring.rs:1780
+      +         ! : | +   1 _RNvMs_NtNtCsdkcUmBiHM84_10sofel_read3cff5indexNtB4_5Index10ft_pointer  (in sofel-diverse-char-research) + 344  [0x10037c358]  index.rs:240
+      +         ! : | 3 _RNvNtCs5t5hwcCNtQv_13sofel_outline3cff21load_cff_with_subfont  (in sofel-diverse-char-research) + 4388  [0x1003173a4]  cff.rs:793
+      +         ! : | 1 _RNvNtCs5t5hwcCNtQv_13sofel_outline3cff21load_cff_with_subfont  (in sofel-diverse-char-research) + 4468  [0x1003173f4]  cff.rs:792
+      +         ! : 11 _RNvMs2_Cs5t5hwcCNtQv_13sofel_outlineNtB5_8Outlines4load  (in sofel-diverse-char-research) + 72,68  [0x10034620c,0x100346208]  lib.rs:1218
+      +         ! : 10 _RNvNtCs5t5hwcCNtQv_13sofel_outline3cff17load_cff_at_accel  (in sofel-diverse-char-research) + 108  [0x10034ad6c]  cff.rs:405
+      +         ! : 5 _RNvNtCs5t5hwcCNtQv_13sofel_outline3cff17load_cff_at_accel  (in sofel-diverse-char-research) + 344  [0x10034ae58]  cff.rs:406
+      +         ! : 1 _RNvMs2_Cs5t5hwcCNtQv_13sofel_outlineNtB5_8Outlines9load_base  (in sofel-diverse-char-research) + 220  [0x100346628]  lib.rs:1293
+      +         ! 12 _RNvCsivpDgmgq8Tp_18sofel_glyph_render6render  (in sofel-diverse-char-research) + 0  [0x100313890]  lib.rs:115
+      +         ! 5 _RNvCscAy07j3drDt_27sofel_diverse_char_research16run_sofel_string  (in sofel-diverse-char-research) + 3980  [0x1002aebb8]  main.rs:1841
+      +         ! 5 _RNvCsivpDgmgq8Tp_18sofel_glyph_render6render  (in sofel-diverse-char-research) + 148  [0x100313924]  lib.rs:125
+      +         ! 2 _RNvCsivpDgmgq8Tp_18sofel_glyph_render6render  (in sofel-diverse-char-research) + 40,48  [0x1003138b8,0x1003138c0]  lib.rs:124
+      +         351 _RNvCscAy07j3drDt_27sofel_diverse_char_research16run_sofel_string  (in sofel-diverse-char-research) + 3668  [0x1002aea80]  main.rs:1818
+      +         ! 142 _RNvNtCs2epLOzrRPvM_11sofel_shape5shape16shape_core_entry  (in sofel-diverse-char-research) + 18264  [0x1003ea9d8]  shape.rs:224
+      +         ! : 58 _RINvNtNtCs2epLOzrRPvM_11sofel_shape6layout5apply9apply_mapKb0_EB6_  (in sofel-diverse-char-research) + 2848  [0x1003f3f24]  apply.rs:4868
+      +         ! : | 34 _RNvNtNtCs2epLOzrRPvM_11sofel_shape6layout5apply24ensure_lazy_lookup_accel  (in sofel-diverse-char-research) + 4540  [0x10051cc7c]  apply.rs:1244
+      +         ! : | + 14 _RNvNtCs2epLOzrRPvM_11sofel_shape6layout25compute_pos_digest_second  (in sofel-diverse-char-research) + 1016  [0x1003dc9a8]  mod.rs:846
+      +         ! : | + ! 10 _RNvNtCs2epLOzrRPvM_11sofel_shape6layout21add_class_def_nonzero  (in sofel-diverse-char-research) + 608  [0x1003ddf0c]  mod.rs:567
+      +         ! : | + ! 4 _RNvNtCs2epLOzrRPvM_11sofel_shape6layout21add_class_def_nonzero  (in sofel-diverse-char-research) + 664,636,...  [0x1003ddf44,0x1003ddf28,...]  mod.rs:570
+      +         ! : | + 9 _RNvNtCs2epLOzrRPvM_11sofel_shape6layout25compute_pos_digest_second  (in sofel-diverse-char-research) + 784,804,...  [0x1003dc8c0,0x1003dc8d4,...]  mod.rs:826
+      +         ! : | + 5 _RNvNtCs2epLOzrRPvM_11sofel_shape6layout25compute_pos_digest_second  (in sofel-diverse-char-research) + 884  [0x1003dc924]  mod.rs:829
+      +         ! : | + 2 _RNvNtCs2epLOzrRPvM_11sofel_shape6layout25compute_pos_digest_second  (in sofel-diverse-char-research) + 960  [0x1003dc970]  mod.rs:825
+      +         ! : | + 2 _RNvNtCs2epLOzrRPvM_11sofel_shape6layout25compute_pos_digest_second  (in sofel-diverse-char-research) + 560,576  [0x1003dc7e0,0x1003dc7f0]  mod.rs:842
+      +         ! : | + 1 _RNvNtCs2epLOzrRPvM_11sofel_shape6layout25compute_pos_digest_second  (in sofel-diverse-char-research) + 76  [0x1003dc5fc]  mod.rs:812
+      +         ! : | + 1 _RNvNtCs2epLOzrRPvM_11sofel_shape6layout25compute_pos_digest_second  (in sofel-diverse-char-research) + 928  [0x1003dc950]  mod.rs:830
+      +         ! : | 8 _RNvNtNtCs2epLOzrRPvM_11sofel_shape6layout5apply24ensure_lazy_lookup_accel  (in sofel-diverse-char-research) + 4248  [0x10051cb58]  apply.rs:1290
+      +         ! : | + 6 _RNvMs6_NtCs2epLOzrRPvM_11sofel_shape6bufferNtB5_15LazyLayoutCache19add_chained_context  (in sofel-diverse-char-research) + 64  [0x1003dc4d4]  buffer.rs:1660
+      +         ! : | + ! 6 _RNvMs6_NtCs2epLOzrRPvM_11sofel_shape6bufferNtB5_15LazyLayoutCache19push_coverage_array  (in sofel-diverse-char-research) + 180  [0x1003db974]  buffer.rs:1587
+      +         ! : | + !   6 _RNvMs0_NtNtCsdkcUmBiHM84_10sofel_read6layout7contextNtB5_13CoverageArray3get  (in sofel-diverse-char-research) + 468  [0x10037375c]  context.rs:165
+      +         ! : | + 2 _RNvMs6_NtCs2epLOzrRPvM_11sofel_shape6bufferNtB5_15LazyLayoutCache19add_chained_context  (in sofel-diverse-char-research) + 132  [0x1003dc518]  buffer.rs:1668
+      +         ! : | +   2 _RNvMs6_NtCs2epLOzrRPvM_11sofel_shape6bufferNtB5_15LazyLayoutCache19push_coverage_array  (in sofel-diverse-char-research) + 392  [0x1003dba48]  buffer.rs:1608
+      +         ! : | 6 _RNvNtNtCs2epLOzrRPvM_11sofel_shape6layout5apply24ensure_lazy_lookup_accel  (in sofel-diverse-char-research) + 4620  [0x10051cccc]  apply.rs:1254
+      +         ! : | + 3 _RNvMs2_NtNtCs2epLOzrRPvM_11sofel_shape6layout10pair_indexNtB5_9PairIndex23new_inline_with_formats  (in sofel-diverse-char-research) + 80  [0x1003dca1c]  pair_index.rs:335
+      +         ! : | + ! 3 _RNvMs_NtNtCs2epLOzrRPvM_11sofel_shape6layout10pair_indexNtB4_12CoverageBits5build  (in sofel-diverse-char-research) + 1404  [0x1003dd1e8]  pair_index.rs:98
+      +         ! : | + !   3 _RNvMNtCsdkcUmBiHM84_10sofel_read6layoutNtB2_8Coverage5range  (in sofel-diverse-char-research) + 28  [0x100370864]  mod.rs:231
+      +         ! : | + 2 _RNvMs2_NtNtCs2epLOzrRPvM_11sofel_shape6layout10pair_indexNtB5_9PairIndex23new_inline_with_formats  (in sofel-diverse-char-research) + 124  [0x1003dca48]  pair_index.rs:342
+      +         ! : | + ! 2 _RNvMs_NtNtCs2epLOzrRPvM_11sofel_shape6layout10pair_indexNtB4_12CoverageBits5build  (in sofel-diverse-char-research) + 1536  [0x1003dd26c]  pair_index.rs:108
+      +         ! : | + !   2 _RNvMs1_NtNtCs2epLOzrRPvM_11sofel_shape6layout10pair_indexNtB5_11ClassValues7new_any  (in sofel-diverse-char-research) + 468  [0x1003c2188]  pair_index.rs:262
+      +         ! : | + !     2 _xzm_xzone_malloc_tiny  (in libsystem_malloc.dylib) + 28,268  [0x1a0378a68,0x1a0378b58]
+      +         ! : | + 1 _RNvMs2_NtNtCs2epLOzrRPvM_11sofel_shape6layout10pair_indexNtB5_9PairIndex23new_inline_with_formats  (in sofel-diverse-char-research) + 104  [0x1003dca34]  pair_index.rs:337
+      +         ! : | +   1 _RNvMs1_NtNtCs2epLOzrRPvM_11sofel_shape6layout10pair_indexNtB5_11ClassValues7new_any  (in sofel-diverse-char-research) + 152  [0x1003c204c]  pair_index.rs:253
+      +         ! : | 4 _RNvNtNtCs2epLOzrRPvM_11sofel_shape6layout5apply24ensure_lazy_lookup_accel  (in sofel-diverse-char-research) + 152  [0x10051bb58]  apply.rs:1229
+      +         ! : | + 4 _RNvMs6_NtCsdkcUmBiHM84_10sofel_read6layoutNtB5_10LookupList6lookup  (in sofel-diverse-char-research) + 256  [0x100379aa0]  mod.rs:751
+      +         ! : | 3 _RNvNtNtCs2epLOzrRPvM_11sofel_shape6layout5apply24ensure_lazy_lookup_accel  (in sofel-diverse-char-research) + 3640  [0x10051c8f8]  apply.rs:1237
+      +         ! : | + 2 _RNvMsa_NtNtCsdkcUmBiHM84_10sofel_read6layout7contextNtB5_22ChainedSequenceContext3new  (in sofel-diverse-char-research) + 460  [0x10037ca14]  context.rs:614
+      +         ! : | + 1 _RNvNtCsdkcUmBiHM84_10sofel_read4gpos5parse  (in sofel-diverse-char-research) + 64  [0x10037eb70]  gpos.rs:764
+      +         ! : | 3 _RNvNtNtCs2epLOzrRPvM_11sofel_shape6layout5apply24ensure_lazy_lookup_accel  (in sofel-diverse-char-research) + 4148  [0x10051caf4]  apply.rs:1267
+      +         ! : 41 _RINvNtNtCs2epLOzrRPvM_11sofel_shape6layout5apply9apply_mapKb0_EB6_  (in sofel-diverse-char-research) + 1620  [0x1003f3a58]  apply.rs:4886
+      +         ! : | 19 _RINvNtNtCs2epLOzrRPvM_11sofel_shape6layout5apply13apply_forwardKb0_EB6_  (in sofel-diverse-char-research) + 1008,1156,...  [0x1003fd100,0x1003fd194,...]  apply.rs:4523
+      +         ! : | 17 _RINvNtNtCs2epLOzrRPvM_11sofel_shape6layout5apply13apply_forwardKb0_EB6_  (in sofel-diverse-char-research) + 1544  [0x1003fd318]  apply.rs:4541
+      +         ! : | + 11 _RINvNtNtCs2epLOzrRPvM_11sofel_shape6layout5apply20apply_lazy_lookup_atKb0_EB6_  (in sofel-diverse-char-research) + 2080  [0x1003c99dc]  apply.rs:1789
+      +         ! : | + ! 11 _RINvNtNtCs2epLOzrRPvM_11sofel_shape6layout5apply19apply_chain_contextKb0_EB6_  (in sofel-diverse-char-research) + 1252  [0x1003d66e8]  apply.rs:0
+      +         ! : | + !   6 _RINvNtNtCs2epLOzrRPvM_11sofel_shape6layout5apply20chain_rule_set_applyKb0_EB6_  (in sofel-diverse-char-research) + 936  [0x1003d6d68]  apply.rs:3540
+      +         ! : | + !   : 5 _RNvMs1_NtNtCs2epLOzrRPvM_11sofel_shape6layout11chain_rulesNtB5_18PreparedChainRules16compile_one_lazy  (in sofel-diverse-char-research) + 4068,1104,...  [0x1003c6ea4,0x1003c6310,...]  chain_rules.rs:492
+      +         ! : | + !   : 1 _RNvMs1_NtNtCs2epLOzrRPvM_11sofel_shape6layout11chain_rulesNtB5_18PreparedChainRules16compile_one_lazy  (in sofel-diverse-char-research) + 5844  [0x1003c7594]  chain_rules.rs:488
+      +         ! : | + !   :   1 _RINvNvMs5_NtCsknDr5v74dwp_5alloc7raw_vecINtB8_11RawVecInnerpE7reserve21do_reserve_and_handleNtNtBa_5alloc6GlobalECs2epLOzrRPvM_11sofel_shape  (in sofel-diverse-char-research) + 88  [0x100518564]  mod.rs:690
+      +         ! : | + !   :     1 _RNvMs8_NtCsknDr5v74dwp_5alloc7raw_vecNtB5_11RawVecInner11finish_growCs2epLOzrRPvM_11sofel_shape  (in sofel-diverse-char-research) + 96  [0x1005185f4]  mod.rs:580
+      +         ! : | + !   :       1 _realloc  (in libsystem_malloc.dylib) + 456  [0x1a0385358]
+      +         ! : | + !   :         1 _malloc_zone_realloc  (in libsystem_malloc.dylib) + 148  [0x1a0384b2c]
+      +         ! : | + !   :           1 xzm_malloc_zone_malloc_type_realloc  (in libsystem_malloc.dylib) + 996  [0x1a03753f4]
+      +         ! : | + !   :             1 _platform_memmove  (in libsystem_platform.dylib) + 88  [0x1a0567db8]
+      +         ! : | + !   4 _RINvNtNtCs2epLOzrRPvM_11sofel_shape6layout5apply20chain_rule_set_applyKb0_EB6_  (in sofel-diverse-char-research) + 4656  [0x1003d7bf0]  apply.rs:3540
+      +         ! : | + !   : 4 _RINvNtNtCs2epLOzrRPvM_11sofel_shape6layout5apply31apply_compiled_chain_rules_lazyKb0_EB6_  (in sofel-diverse-char-research) + 216  [0x1003d8a04]  apply.rs:3870
+      +         ! : | + !   :   4 _RNCINvNtNtCs2epLOzrRPvM_11sofel_shape6layout5apply31apply_compiled_chain_rules_lazyKb0_E0B8_  (in sofel-diverse-char-research) + 548  [0x1003d9168]  apply.rs:3858
+      +         ! : | + !   :     4 _RNvNtNtCs2epLOzrRPvM_11sofel_shape6layout5apply22apply_flat_rule_slices  (in sofel-diverse-char-research) + 2008  [0x1003c5418]  apply.rs:3657
+      +         ! : | + !   :       3 _RNvMs1_NtNtCs2epLOzrRPvM_11sofel_shape6layout5applyNtB5_12ApplyContext9iter_next  (in sofel-diverse-char-research) + 372  [0x1003bdd34]  apply.rs:671
+      +         ! : | + !   :       1 _RNvNtNtCs2epLOzrRPvM_11sofel_shape6layout5apply22apply_flat_rule_slices  (in sofel-diverse-char-research) + 3544  [0x1003c5a18]  apply.rs:3657
+      +         ! : | + !   1 _RINvNtNtCs2epLOzrRPvM_11sofel_shape6layout5apply20chain_rule_set_applyKb0_EB6_  (in sofel-diverse-char-research) + 1124  [0x1003d6e24]  apply.rs:3540
+      +         ! : | + !     1 _RNvNtNtCs2epLOzrRPvM_11sofel_shape6layout5apply19try_chain_trie_lazy  (in sofel-diverse-char-research) + 136  [0x1003d8764]  apply.rs:3444
+      +         ! : | + !       1 _RNvNtNtCs2epLOzrRPvM_11sofel_shape6layout5apply21trie_search_with_lazy  (in sofel-diverse-char-research) + 1496  [0x1003d9b98]  apply.rs:3322
+      +         ! : | + !         1 _RNvNtNtCs2epLOzrRPvM_11sofel_shape6layout5apply21trie_search_with_lazy  (in sofel-diverse-char-research) + 1556  [0x1003d9bd4]  apply.rs:3284
+      +         ! : | + !           1 _platform_memmove  (in libsystem_platform.dylib) + 460  [0x1a0567f2c]
+      +         ! : | + 5 _RINvNtNtCs2epLOzrRPvM_11sofel_shape6layout5apply20apply_lazy_lookup_atKb0_EB6_  (in sofel-diverse-char-research) + 3424  [0x1003c9f1c]  apply.rs:1765
+      +         ! : | + 1 _RINvNtNtCs2epLOzrRPvM_11sofel_shape6layout5apply20apply_lazy_lookup_atKb0_EB6_  (in sofel-diverse-char-research) + 992  [0x1003c959c]  apply.rs:1671
+      +         ! : | 4 _RINvNtNtCs2epLOzrRPvM_11sofel_shape6layout5apply13apply_forwardKb0_EB6_  (in sofel-diverse-char-research) + 944  [0x1003fd0c0]  apply.rs:4523
+      +         ! : | + 3 _RNvMs1_NtNtCs2epLOzrRPvM_11sofel_shape6layout5applyNtB5_12ApplyContext20check_glyph_property  (in sofel-diverse-char-research) + 544  [0x1003ba98c]  apply.rs:504
+      +         ! : | + ! 3 _RNvMs0_NtCs2epLOzrRPvM_11sofel_shape6layoutNtB5_12MarkSetPages11covers_slow  (in sofel-diverse-char-research) + 240  [0x10051ad70]  mod.rs:375
+      +         ! : | + 1 _RNvMs1_NtNtCs2epLOzrRPvM_11sofel_shape6layout5applyNtB5_12ApplyContext20check_glyph_property  (in sofel-diverse-char-research) + 56  [0x1003ba7a4]  apply.rs:503
+      +         ! : | 1 _RINvNtNtCs2epLOzrRPvM_11sofel_shape6layout5apply13apply_forwardKb0_EB6_  (in sofel-diverse-char-research) + 1628  [0x1003fd36c]  apply.rs:4559
+      +         ! : 38 _RINvNtNtCs2epLOzrRPvM_11sofel_shape6layout5apply9apply_mapKb0_EB6_  (in sofel-diverse-char-research) + 2704  [0x1003f3e94]  apply.rs:4822
+      +         ! : | 16 _RNvNtNtCs2epLOzrRPvM_11sofel_shape6layout5apply21build_lazy_gpos_entry  (in sofel-diverse-char-research) + 136  [0x10051b60c]  apply.rs:1087
+      +         ! : | + 16 _RNvMs7_NtCsdkcUmBiHM84_10sofel_read6layoutNtB5_6Lookup21extension_types_agree  (in sofel-diverse-char-research) + 236  [0x10037a77c]  mod.rs:0
+      +         ! : | 11 _RNvNtNtCs2epLOzrRPvM_11sofel_shape6layout5apply21build_lazy_gpos_entry  (in sofel-diverse-char-research) + 568  [0x10051b7bc]  apply.rs:1111
+      +         ! : | + 8 _RNvNtCsdkcUmBiHM84_10sofel_read4gpos5parse  (in sofel-diverse-char-research) + 284  [0x10037ec4c]  gpos.rs:763
+      +         ! : | + ! 8 _RNvMsa_NtNtCsdkcUmBiHM84_10sofel_read6layout7contextNtB5_22ChainedSequenceContext3new  (in sofel-diverse-char-research) + 880  [0x10037cbb8]  context.rs:613
+      +         ! : | + 3 _RNvNtCsdkcUmBiHM84_10sofel_read4gpos5parse  (in sofel-diverse-char-research) + 1720,1868  [0x10037f1e8,0x10037f27c]  gpos.rs:763
+      +         ! : | 6 _RNvNtNtCs2epLOzrRPvM_11sofel_shape6layout5apply21build_lazy_gpos_entry  (in sofel-diverse-char-research) + 832  [0x10051b8c4]  apply.rs:1116
+      +         ! : | 2 _RNvNtNtCs2epLOzrRPvM_11sofel_shape6layout5apply21build_lazy_gpos_entry  (in sofel-diverse-char-research) + 848  [0x10051b8d4]  apply.rs:1116
+      +         ! : | + 2 _RNvNtCs2epLOzrRPvM_11sofel_shape6layout12add_coverage  (in sofel-diverse-char-research) + 244,364  [0x1003b1b98,0x1003b1c10]  mod.rs:558
+      +         ! : | 1 _RNvNtNtCs2epLOzrRPvM_11sofel_shape6layout5apply21build_lazy_gpos_entry  (in sofel-diverse-char-research) + 120  [0x10051b5fc]  apply.rs:1087
+      +         ! : | 1 _RNvNtNtCs2epLOzrRPvM_11sofel_shape6layout5apply21build_lazy_gpos_entry  (in sofel-diverse-char-research) + 700  [0x10051b840]  apply.rs:1114
+      +         ! : | 1 _RNvNtNtCs2epLOzrRPvM_11sofel_shape6layout5apply21build_lazy_gpos_entry  (in sofel-diverse-char-research) + 1084  [0x10051b9c0]  apply.rs:1116
+      +         ! : |   1 _RNvMs0_NtNtCsdkcUmBiHM84_10sofel_read6layout7contextNtB5_13CoverageArray3get  (in sofel-diverse-char-research) + 40  [0x1003735b0]  context.rs:164
+      +         ! : 5 _RINvNtNtCs2epLOzrRPvM_11sofel_shape6layout5apply9apply_mapKb0_EB6_  (in sofel-diverse-char-research) + 1592,1168  [0x1003f3a3c,0x1003f3894]  apply.rs:4886
+      +         ! 124 _RNvNtCs2epLOzrRPvM_11sofel_shape5shape16shape_core_entry  (in sofel-diverse-char-research) + 12188  [0x1003e921c]  shape.rs:224
+      +         ! : 50 _RINvNtNtCs2epLOzrRPvM_11sofel_shape6layout5apply9apply_mapKb0_EB6_  (in sofel-diverse-char-research) + 1768  [0x1003f3aec]  apply.rs:4886
+      +         ! : | 49 _RINvNtNtCs2epLOzrRPvM_11sofel_shape6layout5apply13apply_forwardKb0_EB6_  (in sofel-diverse-char-research) + 1544  [0x1003fd318]  apply.rs:4541
+      +         ! : | + 30 _RINvNtNtCs2epLOzrRPvM_11sofel_shape6layout5apply20apply_lazy_lookup_atKb0_EB6_  (in sofel-diverse-char-research) + 2392  [0x1003c9b14]  apply.rs:1779
+      +         ! : | + ! 11 _RINvNtNtCs2epLOzrRPvM_11sofel_shape6layout5apply19apply_chain_contextKb0_EB6_  (in sofel-diverse-char-research) + 1252  [0x1003d66e8]  apply.rs:0
+      +         ! : | + ! : 10 _RINvNtNtCs2epLOzrRPvM_11sofel_shape6layout5apply20chain_rule_set_applyKb0_EB6_  (in sofel-diverse-char-research) + 936  [0x1003d6d68]  apply.rs:3540
+      +         ! : | + ! : | 10 _RNvMs1_NtNtCs2epLOzrRPvM_11sofel_shape6layout11chain_rulesNtB5_18PreparedChainRules16compile_one_lazy  (in sofel-diverse-char-research) + 5108,4764,...  [0x1003c72b4,0x1003c715c,...]  chain_rules.rs:492
+      +         ! : | + ! : 1 _RINvNtNtCs2epLOzrRPvM_11sofel_shape6layout5apply20chain_rule_set_applyKb0_EB6_  (in sofel-diverse-char-research) + 884  [0x1003d6d34]  apply.rs:3540
+      +         ! : | + ! 10 _RINvNtNtCs2epLOzrRPvM_11sofel_shape6layout5apply13apply_contextKb0_EB6_  (in sofel-diverse-char-research) + 116  [0x1003d5ca4]  apply.rs:2665
+      +         ! : | + ! 3 _RINvNtNtCs2epLOzrRPvM_11sofel_shape6layout5apply13apply_contextKb0_EB6_  (in sofel-diverse-char-research) + 956  [0x1003d5fec]  apply.rs:0
+      +         ! : | + ! : 2 _RNvNtNtCs2epLOzrRPvM_11sofel_shape6layout5apply14rule_set_apply  (in sofel-diverse-char-research) + 288  [0x1003dac20]  apply.rs:2564
+      +         ! : | + ! : | 1 _RNvNtNtCs2epLOzrRPvM_11sofel_shape6layout5apply14rule_set_apply  (in sofel-diverse-char-research) + 288  [0x1003dac20]  apply.rs:2564
+      +         ! : | + ! : | + 1 _RNvNtNtCs2epLOzrRPvM_11sofel_shape6layout5apply20context_apply_lookup  (in sofel-diverse-char-research) + 60  [0x1003d2ffc]  apply.rs:0
+      +         ! : | + ! : | 1 _RNvNtNtCs2epLOzrRPvM_11sofel_shape6layout5apply20context_apply_lookup  (in sofel-diverse-char-research) + 152  [0x1003d3058]  apply.rs:2487
+      +         ! : | + ! : |   1 _RNvNtNtCs2epLOzrRPvM_11sofel_shape6layout5apply11match_input  (in sofel-diverse-char-research) + 504  [0x1003c1110]  apply.rs:2044
+      +         ! : | + ! : |     1 _RNvMs1_NtNtCs2epLOzrRPvM_11sofel_shape6layout5applyNtB5_12ApplyContext9iter_next  (in sofel-diverse-char-research) + 644  [0x1003bde44]  apply.rs:679
+      +         ! : | + ! : 1 _RNvNtNtCs2epLOzrRPvM_11sofel_shape6layout5apply14rule_set_apply  (in sofel-diverse-char-research) + 200  [0x1003dabc8]  result.rs:0
+      +         ! : | + ! 2 _RINvNtNtCs2epLOzrRPvM_11sofel_shape6layout4gsub5applyKb0_EB6_  (in sofel-diverse-char-research) + 128  [0x1003baa10]  gsub.rs:34
+      +         ! : | + ! : 2 _RNvMNtCsdkcUmBiHM84_10sofel_read6layoutNtB2_8Coverage3get  (in sofel-diverse-char-research) + 448  [0x100370558]  mod.rs:249
+      +         ! : | + ! 2 _RINvNtNtCs2epLOzrRPvM_11sofel_shape6layout4gsub5applyKb0_EB6_  (in sofel-diverse-char-research) + 240  [0x1003baa80]  gsub.rs:81
+      +         ! : | + ! : 2 _RNvMNtCsdkcUmBiHM84_10sofel_read6layoutNtB2_8Coverage3get  (in sofel-diverse-char-research) + 456  [0x100370560]  mod.rs:249
+      +         ! : | + ! 1 _RINvNtNtCs2epLOzrRPvM_11sofel_shape6layout4gsub5applyKb0_EB6_  (in sofel-diverse-char-research) + 2596  [0x1003bb3b4]  gsub.rs:91
+      +         ! : | + ! : 1 _RINvNtNtCs2epLOzrRPvM_11sofel_shape6layout4gsub14apply_ligatureKb0_EB6_  (in sofel-diverse-char-research) + 256  [0x1003de1e0]  gsub.rs:258
+      +         ! : | + ! :   1 _RNvNtNtCs2epLOzrRPvM_11sofel_shape6layout5apply11match_input  (in sofel-diverse-char-research) + 340  [0x1003c106c]  apply.rs:2031
+      +         ! : | + ! 1 _RINvNtNtCs2epLOzrRPvM_11sofel_shape6layout5apply13apply_contextKb0_EB6_  (in sofel-diverse-char-research) + 124  [0x1003d5cac]  apply.rs:2676
+      +         ! : | + !   1 _RNvMs6_NtCs2epLOzrRPvM_11sofel_shape6bufferNtB5_15LazyLayoutCache16ensure_class_def  (in sofel-diverse-char-research) + 152  [0x1003c4330]  buffer.rs:1444
+      +         ! : | + !     1 _RNvMs1_NtNtCs2epLOzrRPvM_11sofel_shape6layout10pair_indexNtB5_11ClassValues7new_any  (in sofel-diverse-char-research) + 784  [0x1003c22c4]  pair_index.rs:262
+      +         ! : | + 16 _RINvNtNtCs2epLOzrRPvM_11sofel_shape6layout5apply20apply_lazy_lookup_atKb0_EB6_  (in sofel-diverse-char-research) + 2192  [0x1003c9a4c]  apply.rs:1779
+      +         ! : | + ! 9 _RNCINvNtNtCs2epLOzrRPvM_11sofel_shape6layout5apply21apply_lazy_other_gsubKb0_E0B8_  (in sofel-diverse-char-research) + 360  [0x1003db498]  apply.rs:1820
+      +         ! : | + ! : 9 _RNvNtCsdkcUmBiHM84_10sofel_read4gsub5parse  (in sofel-diverse-char-research) + 512  [0x10037fc98]  gsub.rs:246
+      +         ! : | + ! :   9 _RNvMsa_NtNtCsdkcUmBiHM84_10sofel_read6layout7contextNtB5_22ChainedSequenceContext3new  (in sofel-diverse-char-research) + 628  [0x10037cabc]  context.rs:613
+      +         ! : | + ! 7 _RNCINvNtNtCs2epLOzrRPvM_11sofel_shape6layout5apply21apply_lazy_other_gsubKb0_E0B8_  (in sofel-diverse-char-research) + 400  [0x1003db4c0]  apply.rs:0
+      +         ! : | + 1 _RINvNtNtCs2epLOzrRPvM_11sofel_shape6layout5apply20apply_lazy_lookup_atKb0_EB6_  (in sofel-diverse-char-research) + 332  [0x1003c9308]  apply.rs:1671
+      +         ! : | + 1 _RINvNtNtCs2epLOzrRPvM_11sofel_shape6layout5apply20apply_lazy_lookup_atKb0_EB6_  (in sofel-diverse-char-research) + 3728  [0x1003ca04c]  apply.rs:1702
+      +         ! : | + ! 1 _RNvNtNtCs2epLOzrRPvM_11sofel_shape6layout5apply26chain_context_apply_lookup  (in sofel-diverse-char-research) + 104  [0x1003c2384]  apply.rs:2763
+      +         ! : | + 1 _RINvNtNtCs2epLOzrRPvM_11sofel_shape6layout5apply20apply_lazy_lookup_atKb0_EB6_  (in sofel-diverse-char-research) + 2176  [0x1003c9a3c]  apply.rs:1779
+      +         ! : | 1 _RINvNtNtCs2epLOzrRPvM_11sofel_shape6layout5apply13apply_forwardKb0_EB6_  (in sofel-diverse-char-research) + 944  [0x1003fd0c0]  apply.rs:4523
+      +         ! : |   1 _RNvMs1_NtNtCs2epLOzrRPvM_11sofel_shape6layout5applyNtB5_12ApplyContext20check_glyph_property  (in sofel-diverse-char-research) + 544  [0x1003ba98c]  apply.rs:504
+      +         ! : |     1 _RNvMs0_NtCs2epLOzrRPvM_11sofel_shape6layoutNtB5_12MarkSetPages11covers_slow  (in sofel-diverse-char-research) + 1544  [0x10051b288]  mod.rs:375
+      +         ! : 34 _RINvNtNtCs2epLOzrRPvM_11sofel_shape6layout5apply9apply_mapKb0_EB6_  (in sofel-diverse-char-research) + 2848  [0x1003f3f24]  apply.rs:4868
+      +         ! : | 28 _RNvNtNtCs2epLOzrRPvM_11sofel_shape6layout5apply24ensure_lazy_lookup_accel  (in sofel-diverse-char-research) + 1632  [0x10051c120]  apply.rs:1189
+      +         ! : | + 19 _RNvNtCs2epLOzrRPvM_11sofel_shape6layout35compute_chain_context_digest_second  (in sofel-diverse-char-research) + 432  [0x1003dd908]  mod.rs:732
+      +         ! : | + ! 19 _RNvMs7_NtNtCsdkcUmBiHM84_10sofel_read6layout7contextNtB5_12ChainRuleSet3get  (in sofel-diverse-char-research) + 496,60  [0x10037a9b4,0x10037a800]  context.rs:360
+      +         ! : | + 5 _RNvNtCs2epLOzrRPvM_11sofel_shape6layout35compute_chain_context_digest_second  (in sofel-diverse-char-research) + 1228  [0x1003ddc24]  mod.rs:772
+      +         ! : | + ! 5 _RNvNtCs2epLOzrRPvM_11sofel_shape6layout12add_coverage  (in sofel-diverse-char-research) + 528  [0x1003b1cb4]  mod.rs:558
+      +         ! : | + 2 _RNvNtCs2epLOzrRPvM_11sofel_shape6layout35compute_chain_context_digest_second  (in sofel-diverse-char-research) + 552  [0x1003dd980]  mod.rs:740
+      +         ! : | + 1 _RNvNtCs2epLOzrRPvM_11sofel_shape6layout35compute_chain_context_digest_second  (in sofel-diverse-char-research) + 196  [0x1003dd81c]  mod.rs:0
+      +         ! : | + 1 _RNvNtCs2epLOzrRPvM_11sofel_shape6layout35compute_chain_context_digest_second  (in sofel-diverse-char-research) + 256  [0x1003dd858]  mod.rs:728
+      +         ! : | +   1 _RNvMs1_NtNtCsdkcUmBiHM84_10sofel_read6layout7contextNtB5_4Sets3get  (in sofel-diverse-char-research) + 0  [0x1003771a8]  context.rs:194
+      +         ! : | 5 _RNvNtNtCs2epLOzrRPvM_11sofel_shape6layout5apply24ensure_lazy_lookup_accel  (in sofel-diverse-char-research) + 1684  [0x10051c154]  apply.rs:1201
+      +         ! : | + 3 _RNvMs6_NtCs2epLOzrRPvM_11sofel_shape6bufferNtB5_15LazyLayoutCache19add_chained_context  (in sofel-diverse-char-research) + 64  [0x1003dc4d4]  buffer.rs:1660
+      +         ! : | + ! 3 _RNvMs6_NtCs2epLOzrRPvM_11sofel_shape6bufferNtB5_15LazyLayoutCache19push_coverage_array  (in sofel-diverse-char-research) + 540  [0x1003dbadc]  buffer.rs:1615
+      +         ! : | + !   3 _RNvMs_NtNtCs2epLOzrRPvM_11sofel_shape6layout10pair_indexNtB4_12CoverageBits5build  (in sofel-diverse-char-research) + 896  [0x1003dcfec]  pair_index.rs:93
+      +         ! : | + 1 _RNvMs6_NtCs2epLOzrRPvM_11sofel_shape6bufferNtB5_15LazyLayoutCache19add_chained_context  (in sofel-diverse-char-research) + 100  [0x1003dc4f8]  buffer.rs:1664
+      +         ! : | + ! 1 _RNvMs6_NtCs2epLOzrRPvM_11sofel_shape6bufferNtB5_15LazyLayoutCache19push_coverage_array  (in sofel-diverse-char-research) + 852  [0x1003dbc14]  buffer.rs:1624
+      +         ! : | + 1 _RNvMs6_NtCs2epLOzrRPvM_11sofel_shape6bufferNtB5_15LazyLayoutCache19add_chained_context  (in sofel-diverse-char-research) + 132  [0x1003dc518]  buffer.rs:1668
+      +         ! : | +   1 _RNvMs6_NtCs2epLOzrRPvM_11sofel_shape6bufferNtB5_15LazyLayoutCache19push_coverage_array  (in sofel-diverse-char-research) + 540  [0x1003dbadc]  buffer.rs:1615
+      +         ! : | +     1 _RNvMs_NtNtCs2epLOzrRPvM_11sofel_shape6layout10pair_indexNtB4_12CoverageBits5build  (in sofel-diverse-char-research) + 1240  [0x1003dd144]  pair_index.rs:102
+      +         ! : | 1 _RNvNtNtCs2epLOzrRPvM_11sofel_shape6layout5apply24ensure_lazy_lookup_accel  (in sofel-diverse-char-research) + 2484  [0x10051c474]  apply.rs:1189
+      +         ! : |   1 _RNvMs0_NtCsdkcUmBiHM84_10sofel_read4gsubNtB5_11LigatureSet3get  (in sofel-diverse-char-research) + 372  [0x100373020]  gsub.rs:199
+      +         ! : 22 _RINvNtNtCs2epLOzrRPvM_11sofel_shape6layout5apply9apply_mapKb0_EB6_  (in sofel-diverse-char-research) + 2912  [0x1003f3f64]  apply.rs:4890
+      +         ! : | 14 _RNvNtNtCs2epLOzrRPvM_11sofel_shape7shapers4use_15setup_syllables  (in sofel-diverse-char-research) + 816  [0x1003df3f0]  use_.rs:312
+      +         ! : | + 11 _RNvMs7_NtCsknDr5v74dwp_5alloc7raw_vecINtB5_6RawVecjE8grow_oneCs2epLOzrRPvM_11sofel_shape  (in sofel-diverse-char-research) + 60  [0x1005186b8]  mod.rs:198
+      +         ! : | + ! 11 _RNvMs8_NtCsknDr5v74dwp_5alloc7raw_vecNtB5_11RawVecInner11finish_growCs2epLOzrRPvM_11sofel_shape  (in sofel-diverse-char-research) + 96  [0x1005185f4]  mod.rs:580
+      +         ! : | + !   6 _realloc  (in libsystem_malloc.dylib) + 252  [0x1a038528c]
+      +         ! : | + !   : 6 xzm_malloc_zone_size  (in libsystem_malloc.dylib) + 0  [0x1a0374304]
+      +         ! : | + !   5 _realloc  (in libsystem_malloc.dylib) + 456  [0x1a0385358]
+      +         ! : | + !     4 _malloc_zone_realloc  (in libsystem_malloc.dylib) + 60  [0x1a0384ad4]
+      +         ! : | + !     1 _malloc_zone_realloc  (in libsystem_malloc.dylib) + 148  [0x1a0384b2c]
+      +         ! : | + !       1 xzm_malloc_zone_malloc_type_realloc  (in libsystem_malloc.dylib) + 876  [0x1a037537c]
+      +         ! : | + 3 _RNvMs7_NtCsknDr5v74dwp_5alloc7raw_vecINtB5_6RawVecjE8grow_oneCs2epLOzrRPvM_11sofel_shape  (in sofel-diverse-char-research) + 44  [0x1005186a8]  mod.rs:198
+      +         ! : | 2 _RNvNtNtCs2epLOzrRPvM_11sofel_shape7shapers4use_15setup_syllables  (in sofel-diverse-char-research) + 972,1148  [0x1003df48c,0x1003df53c]  use_.rs:312
+      +         ! : | 2 _RNvNtNtCs2epLOzrRPvM_11sofel_shape7shapers5indic18initial_reordering  (in sofel-diverse-char-research) + 900  [0x1003aca84]  indic.rs:857
+      +         ! : | + 1 _RNvNtNtCs2epLOzrRPvM_11sofel_shape7shapers5indic18initial_reordering  (in sofel-diverse-char-research) + 1140  [0x1003acb74]  indic.rs:865
+      +         ! : | + 1 _RNvNtNtCs2epLOzrRPvM_11sofel_shape7shapers8syllabic21insert_dotted_circles  (in sofel-diverse-char-research) + 900  [0x1003a5f44]  syllabic.rs:47
+      +         ! : | +   1 _RNvMsb_NtCs2epLOzrRPvM_11sofel_shape6bufferNtB5_6Buffer11output_info  (in sofel-diverse-char-research) + 316  [0x1003a84e0]  buffer.rs:2326
+      +         ! : | 1 _RNvNtNtCs2epLOzrRPvM_11sofel_shape7shapers4use_15setup_syllables  (in sofel-diverse-char-research) + 2168  [0x1003df938]  use_.rs:315
+      +         ! : | 1 _RNvNtNtCs2epLOzrRPvM_11sofel_shape7shapers4use_7reorder  (in sofel-diverse-char-research) + 776  [0x1003e06bc]  use_.rs:452
+      +         ! : | 1 _RNvNtNtCs2epLOzrRPvM_11sofel_shape7shapers5indic18initial_reordering  (in sofel-diverse-char-research) + 344  [0x1003ac858]  indic.rs:856
+      +         ! : | + 1 _RNvNtNtCs2epLOzrRPvM_11sofel_shape6layout5would23lookup_would_substitute  (in sofel-diverse-char-research) + 2360  [0x1003b06b8]  would.rs:300
+      +         ! : | +   1 _RNvNtNtCs2epLOzrRPvM_11sofel_shape6layout5would20subtable_would_apply  (in sofel-diverse-char-research) + 1920  [0x1003b116c]  would.rs:209
+      +         ! : | +     1 _RINvYINtNtNtCsaHfKWZq67oM_4core3ops5range5RangejENtNtNtNtBa_4iter6traits8iterator8Iterator8try_folduNCINvNtNtBR_8adapters10filter_map19filter_map_try_foldjNtNtCsdkcUmBiHM84_10sofel_read4gsub8LigatureuINtNtB8_12control_flow11ControlFlowuENCNvNtNtCs2epLOzrRPvM_11sofel_shape6layout5would20subtable_would_applys1_0NCINvNvBL_3any5checkB2t_NCB3P_s2_0E0E0B3c_EB3V_  (in sofel-diverse-char-research) + 224  [0x1003b246c]  iterator.rs:2490
+      +         ! : | 1 _RNvNtNtCs2epLOzrRPvM_11sofel_shape7shapers5indic18initial_reordering  (in sofel-diverse-char-research) + 404  [0x1003ac894]  indic.rs:856
+      +         ! : |   1 _RNvNtNtCs2epLOzrRPvM_11sofel_shape6layout5would23lookup_would_substitute  (in sofel-diverse-char-research) + 2360  [0x1003b06b8]  would.rs:300
+      +         ! : |     1 _RNvNtNtCs2epLOzrRPvM_11sofel_shape6layout5would20subtable_would_apply  (in sofel-diverse-char-research) + 152  [0x1003b0a84]  would.rs:198
+      +         ! : |       1 _RNvMNtCsdkcUmBiHM84_10sofel_read6layoutNtB2_8Coverage3get  (in sofel-diverse-char-research) + 20  [0x1003703ac]  mod.rs:245
+      +         ! : 9 _RINvNtNtCs2epLOzrRPvM_11sofel_shape6layout5apply9apply_mapKb0_EB6_  (in sofel-diverse-char-research) + 2780  [0x1003f3ee0]  apply.rs:4780
+      +         ! : | 3 _RNvNtNtCs2epLOzrRPvM_11sofel_shape6layout5apply21build_lazy_gsub_entry  (in sofel-diverse-char-research) + 644  [0x100518ce0]  apply.rs:1046
+      +         ! : | + 2 _RNvNtCsdkcUmBiHM84_10sofel_read4gsub5parse  (in sofel-diverse-char-research) + 136  [0x10037fb20]  gsub.rs:246
+      +         ! : | + 1 _RNvNtCsdkcUmBiHM84_10sofel_read4gsub5parse  (in sofel-diverse-char-research) + 512  [0x10037fc98]  gsub.rs:246
+      +         ! : | +   1 _RNvMsa_NtNtCsdkcUmBiHM84_10sofel_read6layout7contextNtB5_22ChainedSequenceContext3new  (in sofel-diverse-char-research) + 1232  [0x10037cd18]  context.rs:613
+      +         ! : | 2 _RNvNtNtCs2epLOzrRPvM_11sofel_shape6layout5apply21build_lazy_gsub_entry  (in sofel-diverse-char-research) + 644  [0x100518ce0]  apply.rs:1046
+      +         ! : | 2 _RNvNtNtCs2epLOzrRPvM_11sofel_shape6layout5apply21build_lazy_gsub_entry  (in sofel-diverse-char-research) + 1148  [0x100518ed8]  apply.rs:1051
+      +         ! : | + 2 _RNvMs0_NtNtCsdkcUmBiHM84_10sofel_read6layout7contextNtB5_13CoverageArray3get  (in sofel-diverse-char-research) + 0  [0x100373588]  context.rs:164
+      +         ! : | 1 _RNvNtNtCs2epLOzrRPvM_11sofel_shape6layout5apply21build_lazy_gsub_entry  (in sofel-diverse-char-research) + 72  [0x100518aa4]  apply.rs:1021
+      +         ! : | + 1 _RNvMs6_NtCsdkcUmBiHM84_10sofel_read6layoutNtB5_10LookupList6lookup  (in sofel-diverse-char-research) + 296  [0x100379ac8]  mod.rs:751
+      +         ! : | 1 _RNvNtNtCs2epLOzrRPvM_11sofel_shape6layout5apply21build_lazy_gsub_entry  (in sofel-diverse-char-research) + 892  [0x100518dd8]  apply.rs:1051
+      +         ! : |   1 _RNvNtCs2epLOzrRPvM_11sofel_shape6layout12add_coverage  (in sofel-diverse-char-research) + 212  [0x1003b1b78]  mod.rs:558
+      +         ! : 4 _RINvNtNtCs2epLOzrRPvM_11sofel_shape6layout5apply9apply_mapKb0_EB6_  (in sofel-diverse-char-research) + 72  [0x1003f344c]  apply.rs:4759
+      +         ! : | 4 _RNvNtNtCs2epLOzrRPvM_11sofel_shape6layout5apply24ensure_buffer_lazy_cache  (in sofel-diverse-char-research) + 240  [0x1003f9f48]  apply.rs:4736
+      +         ! : |   2 _RNvMs6_NtCs2epLOzrRPvM_11sofel_shape6bufferNtB5_15LazyLayoutCache12reset_tables  (in sofel-diverse-char-research) + 216  [0x1003b1778]  buffer.rs:1375
+      +         ! : |   + 2 _xzm_free_main  (in libsystem_malloc.dylib) + 364  [0x1a0381028]
+      +         ! : |   1 _RNvMs6_NtCs2epLOzrRPvM_11sofel_shape6bufferNtB5_15LazyLayoutCache12reset_tables  (in sofel-diverse-char-research) + 288  [0x1003b17c0]  buffer.rs:1377
+      +         ! : |   + 1 _xzm_free_main  (in libsystem_malloc.dylib) + 364  [0x1a0381028]
+      +         ! : |   1 _RNvMs6_NtCs2epLOzrRPvM_11sofel_shape6bufferNtB5_15LazyLayoutCache12reset_tables  (in sofel-diverse-char-research) + 748  [0x1003b198c]  buffer.rs:1388
+      +         ! : 4 _RINvNtNtCs2epLOzrRPvM_11sofel_shape6layout5apply9apply_mapKb0_EB6_  (in sofel-diverse-char-research) + 804  [0x1003f3728]  apply.rs:4780
+      +         ! : 1 _RINvNtNtCs2epLOzrRPvM_11sofel_shape6layout5apply9apply_mapKb0_EB6_  (in sofel-diverse-char-research) + 860  [0x1003f3760]  apply.rs:0
+      +         ! 16 _RNvNtCs2epLOzrRPvM_11sofel_shape5shape16shape_core_entry  (in sofel-diverse-char-research) + 2144  [0x1003e6ae0]  shape.rs:224
+      +         ! : 15 _RNvNtCs2epLOzrRPvM_11sofel_shape5shape21set_unicode_props_all  (in sofel-diverse-char-research) + 172  [0x1003eddf8]  shape.rs:428
+      +         ! : | 11 _RNvNtCs2epLOzrRPvM_11sofel_shape9normalize21set_unicode_props_soa  (in sofel-diverse-char-research) + 64  [0x1003ff168]  normalize.rs:127
+      +         ! : | 4 _RNvNtCs2epLOzrRPvM_11sofel_shape9normalize21set_unicode_props_soa  (in sofel-diverse-char-research) + 696  [0x1003ff3e0]  normalize.rs:145
+      +         ! : 1 _RNvNtCs2epLOzrRPvM_11sofel_shape5shape21set_unicode_props_all  (in sofel-diverse-char-research) + 600  [0x1003edfa4]  shape.rs:0
+      +         ! 12 _RNvNtCs2epLOzrRPvM_11sofel_shape5shape16shape_core_entry  (in sofel-diverse-char-research) + 27608  [0x1003ece58]  shape.rs:224
+      +         ! : 11 _RNvNtCs2epLOzrRPvM_11sofel_shape5shape17into_glyph_buffer  (in sofel-diverse-char-research) + 1100  [0x1003ed56c]  shape.rs:366
+      +         ! : 1 _RNvNtCs2epLOzrRPvM_11sofel_shape5shape17into_glyph_buffer  (in sofel-diverse-char-research) + 680  [0x1003ed3c8]  shape.rs:342
+      +         ! 11 _RNvNtCs2epLOzrRPvM_11sofel_shape5shape16shape_core_entry  (in sofel-diverse-char-research) + 2348  [0x1003e6bac]  shape.rs:224
+      +         ! : 5 _RNvNtCs2epLOzrRPvM_11sofel_shape9normalize9normalize  (in sofel-diverse-char-research) + 5704  [0x1003f0588]  normalize.rs:515
+      +         ! : | 5 _RINvNtCs2epLOzrRPvM_11sofel_shape9normalize27decompose_current_characterNCNvB2_9normalizes_0EB4_  (in sofel-diverse-char-research) + 124  [0x1003ff4c4]  normalize.rs:386
+      +         ! : |   5 _RNCNvNtCs2epLOzrRPvM_11sofel_shape9normalize9normalizes_0B5_  (in sofel-diverse-char-research) + 108  [0x1003ff7bc]  normalize.rs:532
+      +         ! : |     5 _RNvMs6_CshSJ2VGWNLt6_10sofel_fontNtB5_4Font6lookup  (in sofel-diverse-char-research) + 532  [0x1002e52a8]  lib.rs:0
+      +         ! : |       4 _RNvMs0_NtCsdkcUmBiHM84_10sofel_read4cmapNtB5_8Subtable6lookup  (in sofel-diverse-char-research) + 188,1040  [0x1003713fc,0x100371750]  mod.rs:229
+      +         ! : |       1 _RNvMs0_NtCsdkcUmBiHM84_10sofel_read4cmapNtB5_8Subtable6lookup  (in sofel-diverse-char-research) + 676  [0x1003715e4]  mod.rs:224
+      +         ! : 2 _RNvNtCs2epLOzrRPvM_11sofel_shape9normalize9normalize  (in sofel-diverse-char-research) + 5388  [0x1003f044c]  normalize.rs:515
+      +         ! : | 2 _RNvMs6_CshSJ2VGWNLt6_10sofel_fontNtB5_4Font6lookup  (in sofel-diverse-char-research) + 532  [0x1002e52a8]  lib.rs:0
+      +         ! : |   2 _RNvMs0_NtCsdkcUmBiHM84_10sofel_read4cmapNtB5_8Subtable6lookup  (in sofel-diverse-char-research) + 676  [0x1003715e4]  mod.rs:224
+      +         ! : 2 _RNvNtCs2epLOzrRPvM_11sofel_shape9normalize9normalize  (in sofel-diverse-char-research) + 5108  [0x1003f0334]  normalize.rs:515
+      +         ! : 1 _RNvMsb_NtCs2epLOzrRPvM_11sofel_shape6bufferNtB5_6Buffer6ensure  (in sofel-diverse-char-research) + 288  [0x1003a8144]  buffer.rs:0
+      +         ! : 1 _RNvNtCs2epLOzrRPvM_11sofel_shape9normalize9normalize  (in sofel-diverse-char-research) + 7376  [0x1003f0c10]  normalize.rs:515
+      +         ! :   1 _RNvNtCs2epLOzrRPvM_11sofel_shape9normalize9normalize  (in sofel-diverse-char-research) + 5388  [0x1003f044c]  normalize.rs:515
+      +         ! :     1 _RNvMs6_CshSJ2VGWNLt6_10sofel_fontNtB5_4Font6lookup  (in sofel-diverse-char-research) + 0  [0x1002e5094]  lib.rs:1021
+      +         ! 9 _RNvNtCs2epLOzrRPvM_11sofel_shape5shape16shape_core_entry  (in sofel-diverse-char-research) + 12512  [0x1003e9360]  shape.rs:224
+      +         ! : 4 _RINvMs_NtCs2epLOzrRPvM_11sofel_shape3aatNtB5_10StateTable5driveNCINvNtB7_5shape14substitute_preKb0_KB1w_Es_0NCB11_s0_0EB7_  (in sofel-diverse-char-research) + 124  [0x1003f267c]  aat.rs:447
+      +         ! : | 4 _RNvMs_NtCs2epLOzrRPvM_11sofel_shape3aatNtB4_10StateTable9can_start  (in sofel-diverse-char-research) + 292  [0x1003f9824]  aat.rs:406
+      +         ! : |   1 _RNvMs_NtCsdkcUmBiHM84_10sofel_read10aat_lookupNtB4_14AatIndexLookup3get  (in sofel-diverse-char-research) + 284  [0x10036d51c]  aat_lookup.rs:0
+      +         ! : |   1 _RNvMs_NtCsdkcUmBiHM84_10sofel_read10aat_lookupNtB4_14AatIndexLookup3get  (in sofel-diverse-char-research) + 216  [0x10036d4d8]  aat_lookup.rs:137
+      +         ! : |   1 _RNvMs_NtCsdkcUmBiHM84_10sofel_read10aat_lookupNtB4_14AatIndexLookup3get  (in sofel-diverse-char-research) + 300  [0x10036d52c]  aat_lookup.rs:148
+      +         ! : |   1 _RNvMs_NtCsdkcUmBiHM84_10sofel_read10aat_lookupNtB4_14AatIndexLookup3get  (in sofel-diverse-char-research) + 312  [0x10036d538]  uint_macros.rs:0
+      +         ! : 3 _RINvMs_NtCs2epLOzrRPvM_11sofel_shape3aatNtB5_10StateTable5driveNCINvNtB7_5shape14substitute_preKb0_KB1w_Es_0NCB11_s0_0EB7_  (in sofel-diverse-char-research) + 764  [0x1003f28fc]  aat.rs:487
+      +         ! : | 3 _RNvMNtCsdkcUmBiHM84_10sofel_read10aat_lookupNtB2_9AatLookup3get  (in sofel-diverse-char-research) + 32  [0x10036d3e4]  aat_lookup.rs:54
+      +         ! : |   3 _RNvMs_NtCsdkcUmBiHM84_10sofel_read10aat_lookupNtB4_14AatIndexLookup3get  (in sofel-diverse-char-research) + 284  [0x10036d51c]  aat_lookup.rs:0
+      +         ! : 1 _RINvMs_NtCs2epLOzrRPvM_11sofel_shape3aatNtB5_10StateTable5driveNCINvNtB7_5shape14substitute_preKb0_KB1w_Es_0NCB11_s0_0EB7_  (in sofel-diverse-char-research) + 960  [0x1003f29c0]  aat.rs:498
+      +         ! : | 1 _RNvMs_NtCs2epLOzrRPvM_11sofel_shape3aatNtB4_10StateTable13safe_boundary  (in sofel-diverse-char-research) + 184  [0x1003f99d0]  aat.rs:423
+      +         ! : 1 _RNvMs_NtCs2epLOzrRPvM_11sofel_shape3aatNtB4_10StateTable13safe_boundary  (in sofel-diverse-char-research) + 608  [0x1003f9b78]  aat.rs:433
+      +         ! 8 _RNvNtCs2epLOzrRPvM_11sofel_shape5shape16shape_core_entry  (in sofel-diverse-char-research) + 2180  [0x1003e6b04]  shape.rs:224
+      +         ! : 8 _RNvNtCs2epLOzrRPvM_11sofel_shape5shape13form_clusters  (in sofel-diverse-char-research) + 96  [0x1003ee5e0]  shape.rs:513
+      +         ! 8 _RNvNtCs2epLOzrRPvM_11sofel_shape5shape16shape_core_entry  (in sofel-diverse-char-research) + 2544  [0x1003e6c70]  shape.rs:224
+      +         ! : 6 _RNvMs6_NtCs2epLOzrRPvM_11sofel_shape6bufferNtB5_15LazyLayoutCache13sync_gdef_key  (in sofel-diverse-char-research) + 272  [0x1003c1f40]  buffer.rs:1284
+      +         ! : | 3 _xzm_free_main  (in libsystem_malloc.dylib) + 1152  [0x1a038133c]
+      +         ! : | 2 xzm_malloc_zone_try_free_default_main  (in libsystem_malloc.dylib) + 0  [0x1a0380410]
+      +         ! : | 1 _xzm_free_outlined  (in libsystem_malloc.dylib) + 8  [0x1a037ceb4]
+      +         ! : 1 _RNvMs6_NtCs2epLOzrRPvM_11sofel_shape6bufferNtB5_15LazyLayoutCache13sync_gdef_key  (in sofel-diverse-char-research) + 304  [0x1003c1f60]  buffer.rs:1285
+      +         ! : | 1 _free  (in libsystem_malloc.dylib) + 96  [0x1a0385170]
+      +         ! : 1 _RNvNtCs2epLOzrRPvM_11sofel_shape5shape16shape_core_entry  (in sofel-diverse-char-research) + 11492  [0x1003e8f64]  shape.rs:224
+      +         ! 6 _RNvNtCs2epLOzrRPvM_11sofel_shape5shape16shape_core_entry  (in sofel-diverse-char-research) + 2708  [0x1003e6d14]  shape.rs:224
+      +         ! : 6 _RNvNtCs2epLOzrRPvM_11sofel_shape5shape16shape_core_entry  (in sofel-diverse-char-research) + 11500  [0x1003e8f6c]  shape.rs:224
+      +         ! 6 _RNvNtCs2epLOzrRPvM_11sofel_shape5shape16shape_core_entry  (in sofel-diverse-char-research) + 13700  [0x1003e9804]  shape.rs:224
+      +         ! : 6 _RNvMs_NtCs2epLOzrRPvM_11sofel_shape4fontNtB4_9ShapeFont20ensure_advance_cache  (in sofel-diverse-char-research) + 416  [0x1003f4318]  font.rs:646
+      +         ! 3 _RNvNtCs2epLOzrRPvM_11sofel_shape5shape16shape_core_entry  (in sofel-diverse-char-research) + 2616  [0x1003e6cb8]  shape.rs:224
+      +         ! : 2 _RNvNtCs2epLOzrRPvM_11sofel_shape5shape16shape_core_entry  (in sofel-diverse-char-research) + 11120  [0x1003e8df0]  shape.rs:224
+      +         ! : 1 _RNvMs1_NtNtCs2epLOzrRPvM_11sofel_shape6layout10pair_indexNtB5_11ClassValues7new_any  (in sofel-diverse-char-research) + 788  [0x1003c22c8]  pair_index.rs:262
+      +         ! 2 _RNvCscAy07j3drDt_27sofel_diverse_char_research16run_sofel_string  (in sofel-diverse-char-research) + 3680  [0x1002aea8c]  main.rs:1833
+      +         ! 2 _RNvNtCs2epLOzrRPvM_11sofel_shape5shape16shape_core_entry  (in sofel-diverse-char-research) + 26788  [0x1003ecb24]  shape.rs:224
+      +         ! : 1 _RNvNtCs2epLOzrRPvM_11sofel_shape5shape16shape_core_entry  (in sofel-diverse-char-research) + 27200  [0x1003eccc0]  shape.rs:224
+      +         ! : 1 _RNvNtNtCs2epLOzrRPvM_11sofel_shape7shapers6arabic18postprocess_glyphs  (in sofel-diverse-char-research) + 1120  [0x1003b5860]  arabic.rs:586
+      +         ! 1 _RNvNtCs2epLOzrRPvM_11sofel_shape5shape16shape_core_entry  (in sofel-diverse-char-research) + 2388  [0x1003e6bd4]  shape.rs:224
+      +         ! : 1 _RNvNtCs2epLOzrRPvM_11sofel_shape5shape11setup_masks  (in sofel-diverse-char-research) + 1912  [0x1003f2238]  shape.rs:648
+      +         ! :   1 _RNvNtNtCs2epLOzrRPvM_11sofel_shape7shapers4use_11setup_masks  (in sofel-diverse-char-research) + 56  [0x1003defd4]  use_.rs:182
+      +         ! :     1 _RNvNtNtCs2epLOzrRPvM_11sofel_shape7shapers6arabic16setup_masks_plan  (in sofel-diverse-char-research) + 824  [0x1003b6838]  arabic.rs:307
+      +         ! :       1 _RNvMsb_NtCs2epLOzrRPvM_11sofel_shape6bufferNtB5_6Buffer22safe_to_insert_tatweel  (in sofel-diverse-char-research) + 224  [0x1003b7120]  buffer.rs:2988
+      +         ! 1 _RNvNtCs2epLOzrRPvM_11sofel_shape5shape16shape_core_entry  (in sofel-diverse-char-research) + 13760  [0x1003e9840]  shape.rs:224
+      +         !   1 _RNvNtCs2epLOzrRPvM_11sofel_shape5shape16shape_core_entry  (in sofel-diverse-char-research) + 18152  [0x1003ea968]  shape.rs:224
+      +         314 _RNvCscAy07j3drDt_27sofel_diverse_char_research16run_sofel_string  (in sofel-diverse-char-research) + 880  [0x1002adf9c]  main.rs:1778
+      +         ! 252 _RNvMs0_NtCs2epLOzrRPvM_11sofel_shape4planNtB5_9ShapePlan3new  (in sofel-diverse-char-research) + 4708  [0x1003e53bc]  plan.rs:497
+      +         ! : 181 _RNvMs0_NtCs2epLOzrRPvM_11sofel_shape4planNtB5_9ShapePlan15new_from_layout  (in sofel-diverse-char-research) + 22552  [0x1003998d8]  plan.rs:563
+      +         ! : | 93 _RNvMs_NtCs2epLOzrRPvM_11sofel_shape3aatNtB4_10StateTable9from_kind  (in sofel-diverse-char-research) + 448  [0x1003a1bd0]  aat.rs:219
+      +         ! : | + 35 _RNvMs_NtCs2epLOzrRPvM_11sofel_shape3aatNtB4_10StateTable5entry  (in sofel-diverse-char-research) + 108,124,...  [0x1003e2294,0x1003e22a4,...]  aat.rs:335
+      +         ! : | + 27 _RNvMs_NtCs2epLOzrRPvM_11sofel_shape3aatNtB4_10StateTable5entry  (in sofel-diverse-char-research) + 416,408,...  [0x1003e23c8,0x1003e23c0,...]  aat.rs:0
+      +         ! : | + 12 _RNvMs_NtCs2epLOzrRPvM_11sofel_shape3aatNtB4_10StateTable5entry  (in sofel-diverse-char-research) + 140,156  [0x1003e22b4,0x1003e22c4]  aat.rs:336
+      +         ! : | + 11 _RNvMs_NtCs2epLOzrRPvM_11sofel_shape3aatNtB4_10StateTable5entry  (in sofel-diverse-char-research) + 8  [0x1003e2230]  aat.rs:327
+      +         ! : | + 4 _RNvMs_NtCs2epLOzrRPvM_11sofel_shape3aatNtB4_10StateTable5entry  (in sofel-diverse-char-research) + 36  [0x1003e224c]  aat.rs:329
+      +         ! : | + 2 _RNvMs_NtCs2epLOzrRPvM_11sofel_shape3aatNtB4_10StateTable5entry  (in sofel-diverse-char-research) + 172  [0x1003e22d4]  aat.rs:339
+      +         ! : | + 1 _RNvMs_NtCs2epLOzrRPvM_11sofel_shape3aatNtB4_10StateTable5entry  (in sofel-diverse-char-research) + 0  [0x1003e2228]  aat.rs:294
+      +         ! : | + 1 _RNvMs_NtCs2epLOzrRPvM_11sofel_shape3aatNtB4_10StateTable5entry  (in sofel-diverse-char-research) + 380  [0x1003e23a4]  aat.rs:342
+      +         ! : | 36 _RNvMs_NtCs2epLOzrRPvM_11sofel_shape3aatNtB4_10StateTable9from_kind  (in sofel-diverse-char-research) + 536,540,...  [0x1003a1c28,0x1003a1c2c,...]  aat.rs:221
+      +         ! : | 27 _RNvMs_NtCs2epLOzrRPvM_11sofel_shape3aatNtB4_10StateTable9from_kind  (in sofel-diverse-char-research) + 544,548,...  [0x1003a1c30,0x1003a1c34,...]  aat.rs:224
+      +         ! : | 8 _RNvMs_NtCs2epLOzrRPvM_11sofel_shape3aatNtB4_10StateTable9from_kind  (in sofel-diverse-char-research) + 556,560  [0x1003a1c3c,0x1003a1c40]  aat.rs:218
+      +         ! : | 7 _RNvMs_NtCs2epLOzrRPvM_11sofel_shape3aatNtB4_10StateTable9from_kind  (in sofel-diverse-char-research) + 428  [0x1003a1bbc]  aat.rs:219
+      +         ! : | 5 _RNvMs_NtCs2epLOzrRPvM_11sofel_shape3aatNtB4_10StateTable9from_kind  (in sofel-diverse-char-research) + 692  [0x1003a1cc4]  aat.rs:232
+      +         ! : | 2 _RNvMs_NtCs2epLOzrRPvM_11sofel_shape3aatNtB4_10StateTable9from_kind  (in sofel-diverse-char-research) + 492  [0x1003a1bfc]  aat.rs:222
+      +         ! : | 2 _RNvMs_NtCs2epLOzrRPvM_11sofel_shape3aatNtB4_10StateTable9from_kind  (in sofel-diverse-char-research) + 564  [0x1003a1c44]  aat.rs:226
+      +         ! : | 1 _RNvMs_NtCs2epLOzrRPvM_11sofel_shape3aatNtB4_10StateTable9from_kind  (in sofel-diverse-char-research) + 828  [0x1003a1d4c]  aat.rs:232
+      +         ! : |   1 _RNvMs7_NtCsknDr5v74dwp_5alloc7raw_vecINtB5_6RawVecNtNtCsdkcUmBiHM84_10sofel_read10aat_lookup9AatLookupE8grow_oneCs2epLOzrRPvM_11sofel_shape  (in sofel-diverse-char-research) + 60  [0x10051d6ac]  mod.rs:198
+      +         ! : |     1 _RNvMs8_NtCsknDr5v74dwp_5alloc7raw_vecNtB5_11RawVecInner11finish_growCs2epLOzrRPvM_11sofel_shape  (in sofel-diverse-char-research) + 228  [0x100518678]  mod.rs:583
+      +         ! : |       1 _malloc_zone_malloc  (in libsystem_malloc.dylib) + 64  [0x1a0384530]
+      +         ! : 21 _RNvMs0_NtCs2epLOzrRPvM_11sofel_shape4planNtB5_9ShapePlan15new_from_layout  (in sofel-diverse-char-research) + 16664  [0x1003981d8]  plan.rs:563
+      +         ! : | 21 _RNvMs7_NtCsknDr5v74dwp_5alloc7raw_vecINtB5_6RawVecTmmEE8grow_oneCsjPAn51BYUXm_16sofel_bitmapfont  (in sofel-diverse-char-research) + 52  [0x1005169b8]  mod.rs:198
+      +         ! : |   13 _RNvMs8_NtCsknDr5v74dwp_5alloc7raw_vecNtB5_11RawVecInner11finish_growCsjPAn51BYUXm_16sofel_bitmapfont  (in sofel-diverse-char-research) + 88  [0x100516938]  mod.rs:586
+      +         ! : |   8 _RNvMs8_NtCsknDr5v74dwp_5alloc7raw_vecNtB5_11RawVecInner11finish_growCsjPAn51BYUXm_16sofel_bitmapfont  (in sofel-diverse-char-research) + 124  [0x10051695c]  mod.rs:583
+      +         ! : |     8 _xzm_xzone_malloc_tiny  (in libsystem_malloc.dylib) + 376  [0x1a0378bc4]
+      +         ! : 14 _RNvMs0_NtCs2epLOzrRPvM_11sofel_shape4planNtB5_9ShapePlan15new_from_layout  (in sofel-diverse-char-research) + 46748,31776,...  [0x10039f75c,0x10039bce0,...]  plan.rs:593
+      +         ! : 12 _RNvMs0_NtCs2epLOzrRPvM_11sofel_shape4planNtB5_9ShapePlan15new_from_layout  (in sofel-diverse-char-research) + 22020  [0x1003996c4]  plan.rs:563
+      +         ! : | 12 _free  (in libsystem_malloc.dylib) + 56  [0x1a0385148]
+      +         ! : 6 _RNvMs0_NtCs2epLOzrRPvM_11sofel_shape4planNtB5_9ShapePlan15new_from_layout  (in sofel-diverse-char-research) + 10316  [0x10039690c]  plan.rs:557
+      +         ! : | 6 _RNvMs7_NtCsknDr5v74dwp_5alloc7raw_vecINtB5_6RawVecmE8grow_oneCshSJ2VGWNLt6_10sofel_font  (in sofel-diverse-char-research) + 60  [0x100516ffc]  mod.rs:198
+      +         ! : |   5 _RNvMs8_NtCsknDr5v74dwp_5alloc7raw_vecNtB5_11RawVecInner11finish_growCshSJ2VGWNLt6_10sofel_font  (in sofel-diverse-char-research) + 228  [0x100516eb8]  mod.rs:583
+      +         ! : |   + 5 _xzm_xzone_malloc_tiny  (in libsystem_malloc.dylib) + 188  [0x1a0378b08]
+      +         ! : |   1 _RNvMs8_NtCsknDr5v74dwp_5alloc7raw_vecNtB5_11RawVecInner11finish_growCshSJ2VGWNLt6_10sofel_font  (in sofel-diverse-char-research) + 0  [0x100516dd4]  mod.rs:565
+      +         ! : 6 _RNvMs0_NtCs2epLOzrRPvM_11sofel_shape4planNtB5_9ShapePlan15new_from_layout  (in sofel-diverse-char-research) + 22980  [0x100399a84]  plan.rs:563
+      +         ! : | 6 _RNvMs7_NtCsknDr5v74dwp_5alloc7raw_vecINtB5_6RawVecNtNtCs2epLOzrRPvM_11sofel_shape3aat8SubtableE8grow_oneBQ_  (in sofel-diverse-char-research) + 60  [0x1005187f0]  mod.rs:198
+      +         ! : |   6 _RNvMs8_NtCsknDr5v74dwp_5alloc7raw_vecNtB5_11RawVecInner11finish_growCs2epLOzrRPvM_11sofel_shape  (in sofel-diverse-char-research) + 96  [0x1005185f4]  mod.rs:580
+      +         ! : |     6 _realloc  (in libsystem_malloc.dylib) + 456  [0x1a0385358]
+      +         ! : |       6 _malloc_zone_realloc  (in libsystem_malloc.dylib) + 60  [0x1a0384ad4]
+      +         ! : 5 _RNvMs0_NtCs2epLOzrRPvM_11sofel_shape4planNtB5_9ShapePlan15new_from_layout  (in sofel-diverse-char-research) + 35336  [0x10039cac8]  plan.rs:593
+      +         ! : | 5 _RNvMs7_NtCsknDr5v74dwp_5alloc7raw_vecINtB5_6RawVecNtNtNtCs2epLOzrRPvM_11sofel_shape6layout3map8StageMapE8grow_oneBS_  (in sofel-diverse-char-research) + 60  [0x100518908]  mod.rs:198
+      +         ! : |   5 _RNvMs8_NtCsknDr5v74dwp_5alloc7raw_vecNtB5_11RawVecInner11finish_growCs2epLOzrRPvM_11sofel_shape  (in sofel-diverse-char-research) + 228  [0x100518678]  mod.rs:583
+      +         ! : |     5 _xzm_xzone_malloc_tiny  (in libsystem_malloc.dylib) + 832  [0x1a0378d8c]
+      +         ! : 3 _RNvMs0_NtCs2epLOzrRPvM_11sofel_shape4planNtB5_9ShapePlan15new_from_layout  (in sofel-diverse-char-research) + 34728  [0x10039c868]  plan.rs:593
+      +         ! : | 3 _RNvMs_NtNtCs2epLOzrRPvM_11sofel_shape6layout3mapNtB4_10MapBuilder11add_lookups  (in sofel-diverse-char-research) + 656  [0x1003a31b8]  map.rs:338
+      +         ! : |   3 _xzm_xzone_malloc_tiny  (in libsystem_malloc.dylib) + 188  [0x1a0378b08]
+      +         ! : 1 _RNvMs0_NtCs2epLOzrRPvM_11sofel_shape4planNtB5_9ShapePlan15new_from_layout  (in sofel-diverse-char-research) + 13308  [0x1003974bc]  plan.rs:563
+      +         ! : 1 _RNvMs0_NtCs2epLOzrRPvM_11sofel_shape4planNtB5_9ShapePlan15new_from_layout  (in sofel-diverse-char-research) + 34556  [0x10039c7bc]  plan.rs:593
+      +         ! : | 1 _xzm_xzone_malloc_tiny  (in libsystem_malloc.dylib) + 520  [0x1a0378c54]
+      +         ! : 1 _RNvMs0_NtCs2epLOzrRPvM_11sofel_shape4planNtB5_9ShapePlan15new_from_layout  (in sofel-diverse-char-research) + 35252  [0x10039ca74]  plan.rs:593
+      +         ! : | 1 _xzm_free_main  (in libsystem_malloc.dylib) + 232  [0x1a0380fa4]
+      +         ! : 1 _RNvMs0_NtCs2epLOzrRPvM_11sofel_shape4planNtB5_9ShapePlan15new_from_layout  (in sofel-diverse-char-research) + 36480  [0x10039cf40]  plan.rs:612
+      +         ! 46 _RNvMs0_NtCs2epLOzrRPvM_11sofel_shape4planNtB5_9ShapePlan3new  (in sofel-diverse-char-research) + 372  [0x1003e42cc]  plan.rs:497
+      +         ! : 46 _RNvNtNtCsdkcUmBiHM84_10sofel_read6layout8sanitize6assess  (in sofel-diverse-char-research) + 716  [0x1003805fc]  mod.rs:67
+      +         ! :   42 _RNCNvNtNtCsdkcUmBiHM84_10sofel_read6layout8sanitize9layout_ok0B7_  (in sofel-diverse-char-research) + 736  [0x100381a20]  mod.rs:41
+      +         ! :   | 16 _RNCNvNtNtCsdkcUmBiHM84_10sofel_read6layout8sanitize9layout_ok0B7_  (in sofel-diverse-char-research) + 736  [0x100381a20]  mod.rs:41
+      +         ! :   | + 16 _RNvNtNtNtCsdkcUmBiHM84_10sofel_read6layout8sanitize7lookups13subtable_body  (in sofel-diverse-char-research) + 2304,2492,...  [0x100382c00,0x100382cbc,...]  lookups.rs:42
+      +         ! :   | 11 _RNvNtNtNtCsdkcUmBiHM84_10sofel_read6layout8sanitize7lookups13subtable_body  (in sofel-diverse-char-research) + 6380  [0x100383bec]  lookups.rs:42
+      +         ! :   | + 6 _RNvNtNtNtCsdkcUmBiHM84_10sofel_read6layout8sanitize7lookups13subtable_body  (in sofel-diverse-char-research) + 6064  [0x100383ab0]  lookups.rs:42
+      +         ! :   | + 5 _RNvMs0_NtCsdkcUmBiHM84_10sofel_read4gsubNtB5_11LigatureSet3get  (in sofel-diverse-char-research) + 456,372,...  [0x100373074,0x100373020,...]  gsub.rs:199
+      +         ! :   | 7 _RNvNtNtNtCsdkcUmBiHM84_10sofel_read6layout8sanitize7lookups13subtable_body  (in sofel-diverse-char-research) + 2612  [0x100382d34]  lookups.rs:42
+      +         ! :   | + 4 _RNvNtNtNtCsdkcUmBiHM84_10sofel_read6layout8sanitize8children5chain  (in sofel-diverse-char-research) + 908  [0x100384ee8]  children.rs:90
+      +         ! :   | + ! 4 _RNvMs0_NtNtCsdkcUmBiHM84_10sofel_read6layout7contextNtB5_13CoverageArray3get  (in sofel-diverse-char-research) + 280,520  [0x1003736a0,0x100373790]  context.rs:165
+      +         ! :   | + 1 _RNvNtNtNtCsdkcUmBiHM84_10sofel_read6layout8sanitize8children5chain  (in sofel-diverse-char-research) + 712  [0x100384e24]  children.rs:37
+      +         ! :   | + 1 _RNvNtNtNtCsdkcUmBiHM84_10sofel_read6layout8sanitize8children5chain  (in sofel-diverse-char-research) + 816  [0x100384e8c]  children.rs:89
+      +         ! :   | + ! 1 _RNvMs0_NtNtCsdkcUmBiHM84_10sofel_read6layout7contextNtB5_13CoverageArray3get  (in sofel-diverse-char-research) + 40  [0x1003735b0]  context.rs:164
+      +         ! :   | + 1 _RNvNtNtNtCsdkcUmBiHM84_10sofel_read6layout8sanitize8children5chain  (in sofel-diverse-char-research) + 816  [0x100384e8c]  children.rs:89
+      +         ! :   | 7 _RNvNtNtNtCsdkcUmBiHM84_10sofel_read6layout8sanitize7lookups13subtable_body  (in sofel-diverse-char-research) + 3136  [0x100382f40]  lookups.rs:42
+      +         ! :   | + 7 _RNvNtNtNtCsdkcUmBiHM84_10sofel_read6layout8sanitize8children7context  (in sofel-diverse-char-research) + 656  [0x100384a84]  children.rs:37
+      +         ! :   | +   7 _RNvMs4_NtNtCsdkcUmBiHM84_10sofel_read6layout7contextNtB5_7RuleSet3get  (in sofel-diverse-char-research) + 340  [0x1003776f4]  context.rs:278
+      +         ! :   | 1 _RNvNtNtNtCsdkcUmBiHM84_10sofel_read6layout8sanitize7lookups13subtable_body  (in sofel-diverse-char-research) + 3536  [0x1003830d0]  lookups.rs:0
+      +         ! :   2 _RNCNvNtNtCsdkcUmBiHM84_10sofel_read6layout8sanitize9layout_ok0B7_  (in sofel-diverse-char-research) + 608  [0x1003819a0]  mod.rs:41
+      +         ! :   | 1 _RNvNtNtNtCsdkcUmBiHM84_10sofel_read6layout8sanitize7lookups13subtable_body  (in sofel-diverse-char-research) + 2612  [0x100382d34]  lookups.rs:42
+      +         ! :   | + 1 _RNvNtNtNtCsdkcUmBiHM84_10sofel_read6layout8sanitize8children5chain  (in sofel-diverse-char-research) + 644  [0x100384de0]  children.rs:37
+      +         ! :   | 1 _RNvNtNtNtCsdkcUmBiHM84_10sofel_read6layout8sanitize7lookups13subtable_body  (in sofel-diverse-char-research) + 6380  [0x100383bec]  lookups.rs:42
+      +         ! :   |   1 _RNvNtNtNtCsdkcUmBiHM84_10sofel_read6layout8sanitize7lookups13subtable_body  (in sofel-diverse-char-research) + 6312  [0x100383ba8]  lookups.rs:42
+      +         ! :   2 _RNCNvNtNtCsdkcUmBiHM84_10sofel_read6layout8sanitize9layout_ok0B7_  (in sofel-diverse-char-research) + 1148  [0x100381bbc]  mod.rs:41
+      +         ! :     1 _RNCNvNtNtCsdkcUmBiHM84_10sofel_read6layout8sanitize9layout_ok0B7_  (in sofel-diverse-char-research) + 1148  [0x100381bbc]  mod.rs:41
+      +         ! :     + 1 _RNvNtNtNtCsdkcUmBiHM84_10sofel_read6layout8sanitize7lookups13subtable_body  (in sofel-diverse-char-research) + 2460  [0x100382c9c]  lookups.rs:42
+      +         ! :     1 _RNvNtNtNtCsdkcUmBiHM84_10sofel_read6layout8sanitize7lookups13subtable_body  (in sofel-diverse-char-research) + 6380  [0x100383bec]  lookups.rs:42
+      +         ! :       1 _RNvMs0_NtCsdkcUmBiHM84_10sofel_read4gsubNtB5_11LigatureSet3get  (in sofel-diverse-char-research) + 40  [0x100372ed4]  gsub.rs:197
+      +         ! 11 _RNvMs0_NtCs2epLOzrRPvM_11sofel_shape4planNtB5_9ShapePlan3new  (in sofel-diverse-char-research) + 520  [0x1003e4360]  plan.rs:497
+      +         ! : 11 _RNvNtNtCsdkcUmBiHM84_10sofel_read6layout8sanitize6assess  (in sofel-diverse-char-research) + 716  [0x1003805fc]  mod.rs:67
+      +         ! :   8 _RNCNvNtNtCsdkcUmBiHM84_10sofel_read6layout8sanitize9layout_ok0B7_  (in sofel-diverse-char-research) + 736  [0x100381a20]  mod.rs:41
+      +         ! :   | 3 _RNvNtNtNtCsdkcUmBiHM84_10sofel_read6layout8sanitize7lookups13subtable_body  (in sofel-diverse-char-research) + 4336  [0x1003833f0]  lookups.rs:35
+      +         ! :   | + 2 _RNvNtNtNtCsdkcUmBiHM84_10sofel_read6layout8sanitize8children5chain  (in sofel-diverse-char-research) + 704  [0x100384e1c]  children.rs:37
+      +         ! :   | + ! 2 _RNvMs7_NtNtCsdkcUmBiHM84_10sofel_read6layout7contextNtB5_12ChainRuleSet3get  (in sofel-diverse-char-research) + 260  [0x10037a8c8]  context.rs:360
+      +         ! :   | + 1 _RNvNtNtNtCsdkcUmBiHM84_10sofel_read6layout8sanitize8children5chain  (in sofel-diverse-char-research) + 1000  [0x100384f44]  children.rs:91
+      +         ! :   | +   1 _RNvMs0_NtNtCsdkcUmBiHM84_10sofel_read6layout7contextNtB5_13CoverageArray3get  (in sofel-diverse-char-research) + 260  [0x10037368c]  context.rs:165
+      +         ! :   | 2 _RNCNvNtNtCsdkcUmBiHM84_10sofel_read6layout8sanitize9layout_ok0B7_  (in sofel-diverse-char-research) + 736  [0x100381a20]  mod.rs:41
+      +         ! :   | + 2 _RNvNtNtNtCsdkcUmBiHM84_10sofel_read6layout8sanitize7lookups13subtable_body  (in sofel-diverse-char-research) + 960,3824  [0x1003826c0,0x1003831f0]  lookups.rs:35
+      +         ! :   | 2 _RNvNtNtNtCsdkcUmBiHM84_10sofel_read6layout8sanitize7lookups13subtable_body  (in sofel-diverse-char-research) + 5712  [0x100383950]  lookups.rs:76
+      +         ! :   | + 1 _RNvNtNtNtCsdkcUmBiHM84_10sofel_read6layout8sanitize7lookups5marks  (in sofel-diverse-char-research) + 648  [0x100385618]  lookups.rs:182
+      +         ! :   | + ! 1 _RNvMs0_NtCsdkcUmBiHM84_10sofel_read4gposNtB5_6Anchor3new  (in sofel-diverse-char-research) + 136  [0x100372cc4]  gpos.rs:206
+      +         ! :   | + 1 _RNvNtNtNtCsdkcUmBiHM84_10sofel_read6layout8sanitize7lookups5marks  (in sofel-diverse-char-research) + 1168  [0x100385820]  lookups.rs:196
+      +         ! :   | 1 _RNvNtNtNtCsdkcUmBiHM84_10sofel_read6layout8sanitize7lookups13subtable_body  (in sofel-diverse-char-research) + 5560  [0x1003838b8]  lookups.rs:66
+      +         ! :   |   1 _RNCNvNtNtNtCsdkcUmBiHM84_10sofel_read6layout8sanitize7lookups13subtable_bodys0_0B9_  (in sofel-diverse-char-research) + 216  [0x100385078]  lookups.rs:64
+      +         ! :   2 _RNCNvNtNtCsdkcUmBiHM84_10sofel_read6layout8sanitize9layout_ok0B7_  (in sofel-diverse-char-research) + 1148  [0x100381bbc]  mod.rs:41
+      +         ! :   | 2 _RNvNtNtNtCsdkcUmBiHM84_10sofel_read6layout8sanitize7lookups13subtable_body  (in sofel-diverse-char-research) + 6972  [0x100383e3c]  lookups.rs:35
+      +         ! :   |   2 _RNvNtNtNtCsdkcUmBiHM84_10sofel_read6layout8sanitize7lookups13subtable_body  (in sofel-diverse-char-research) + 6996  [0x100383e54]  lookups.rs:35
+      +         ! :   1 _RNCNvNtNtCsdkcUmBiHM84_10sofel_read6layout8sanitize9layout_ok0B7_  (in sofel-diverse-char-research) + 328  [0x100381888]  mod.rs:41
+      +         ! :     1 _RNvMs6_NtCsdkcUmBiHM84_10sofel_read6layoutNtB5_10LookupList6lookup  (in sofel-diverse-char-research) + 156  [0x100379a3c]  mod.rs:751
+      +         ! 5 _RNvMs0_NtCs2epLOzrRPvM_11sofel_shape4planNtB5_9ShapePlan3new  (in sofel-diverse-char-research) + 220  [0x1003e4234]  plan.rs:497
+      +         !   5 _RNvNtNtCsdkcUmBiHM84_10sofel_read6layout8sanitize6assess  (in sofel-diverse-char-research) + 1272  [0x100380828]  mod.rs:69
+      +         !     5 _RNvNtNtNtCsdkcUmBiHM84_10sofel_read6layout8sanitize4gdef11attach_list  (in sofel-diverse-char-research) + 188  [0x1003810f4]  gdef.rs:38
+      +         73 _RNvCscAy07j3drDt_27sofel_diverse_char_research16run_sofel_string  (in sofel-diverse-char-research) + 6968  [0x1002af764]  main.rs:1905
+      +         ! 72 _RNvCscAy07j3drDt_27sofel_diverse_char_research16run_sofel_string  (in sofel-diverse-char-research) + 7684,7716,...  [0x1002afa30,0x1002afa50,...]  main.rs:1905
+      +         ! 1 _platform_memset  (in libsystem_platform.dylib) + 140  [0x1a0567b1c]
+      +         20 _RNvCscAy07j3drDt_27sofel_diverse_char_research16run_sofel_string  (in sofel-diverse-char-research) + 4056  [0x1002aec04]  main.rs:1842
+      +         ! 12 _RNvCscAy07j3drDt_27sofel_diverse_char_research16run_sofel_string  (in sofel-diverse-char-research) + 4100  [0x1002aec30]  mod.rs:0
+      +         ! 3 _RNvCscAy07j3drDt_27sofel_diverse_char_research16run_sofel_string  (in sofel-diverse-char-research) + 9308,9080  [0x1002b0088,0x1002affa4]  main.rs:1905
+      +         ! 2 _RNvCscAy07j3drDt_27sofel_diverse_char_research16run_sofel_string  (in sofel-diverse-char-research) + 3864  [0x1002aeb44]  main.rs:1835
+      +         ! 2 _platform_memmove  (in libsystem_platform.dylib) + 0,180  [0x1a0567d60,0x1a0567e14]
+      +         ! 1 _RNvCscAy07j3drDt_27sofel_diverse_char_research16run_sofel_string  (in sofel-diverse-char-research) + 5484  [0x1002af198]  main.rs:0
+      +         11 _RNvCscAy07j3drDt_27sofel_diverse_char_research16run_sofel_string  (in sofel-diverse-char-research) + 1184  [0x1002ae0cc]  main.rs:1778
+      +         ! 11 _RINvMs6_NtCs9OTcWcuURo8_9hashbrown3rawINtB6_8RawTableTTjAhj4_ENtNtCs2epLOzrRPvM_11sofel_shape4plan9ShapePlanEE14reserve_rehashNCINvNtB8_3map11make_hasherBQ_BY_NtNtNtCslElat0oqjV8_3std4hash6random11RandomStateE0ECscAy07j3drDt_27sofel_diverse_char_research  (in sofel-diverse-char-research) + 992  [0x1005136cc]  raw.rs:962
+      +         !   11 _RINvYNtNtNtCslElat0oqjV8_3std4hash6random11RandomStateNtNtCsaHfKWZq67oM_4core4hash11BuildHasher8hash_oneRTjAhj4_EECscAy07j3drDt_27sofel_diverse_char_research  (in sofel-diverse-char-research) + 116  [0x10029b790]  mod.rs:701
+      +         !     11 _RNvXs2_NtNtCslElat0oqjV8_3std4hash6randomNtB5_13DefaultHasherNtNtCsaHfKWZq67oM_4core4hash6Hasher5write  (in sofel-diverse-char-research) + 376  [0x1002c2c9c]  random.rs:131
+      +         9 _RNvCscAy07j3drDt_27sofel_diverse_char_research16run_sofel_string  (in sofel-diverse-char-research) + 2684  [0x1002ae6a8]  main.rs:1807
+      +         ! 5 _RNvMsc_NtCs2epLOzrRPvM_11sofel_shape6bufferNtB5_13UnicodeBuffer9push_utf8  (in sofel-diverse-char-research) + 128  [0x1003e5940]  buffer.rs:3247
+      +         ! : 5 _RNvXNtCs2epLOzrRPvM_11sofel_shape3utfNtB2_4Utf8NtB2_3Utf4next  (in sofel-diverse-char-research) + 364,228  [0x1003e5c6c,0x1003e5be4]  utf.rs:54
+      +         ! 3 _RNvMsc_NtCs2epLOzrRPvM_11sofel_shape6bufferNtB5_13UnicodeBuffer9push_utf8  (in sofel-diverse-char-research) + 64  [0x1003e5900]  buffer.rs:3247
+      +         ! : 3 _RNvMsb_NtCs2epLOzrRPvM_11sofel_shape6bufferNtB5_6Buffer6ensure  (in sofel-diverse-char-research) + 120  [0x1003a809c]  buffer.rs:2117
+      +         ! :   2 _RNvMs4_NtCs2epLOzrRPvM_11sofel_shape6bufferNtB5_10SoaColumns6resize  (in sofel-diverse-char-research) + 528  [0x1003a8bec]  buffer.rs:510
+      +         ! :   | 2 _platform_memset  (in libsystem_platform.dylib) + 200  [0x1a0567b58]
+      +         ! :   1 _RNvMs4_NtCs2epLOzrRPvM_11sofel_shape6bufferNtB5_10SoaColumns6resize  (in sofel-diverse-char-research) + 164  [0x1003a8a80]  buffer.rs:507
+      +         ! 1 _RNvMsc_NtCs2epLOzrRPvM_11sofel_shape6bufferNtB5_13UnicodeBuffer9push_utf8  (in sofel-diverse-char-research) + 168  [0x1003e5968]  buffer.rs:3247
+      +         !   1 _RNvMsc_NtCs2epLOzrRPvM_11sofel_shape6bufferNtB5_13UnicodeBuffer9push_utf8  (in sofel-diverse-char-research) + 108  [0x1003e592c]  buffer.rs:3247
+      +         5 _RNvCscAy07j3drDt_27sofel_diverse_char_research16run_sofel_string  (in sofel-diverse-char-research) + 148  [0x1002adcc0]  main.rs:1773
+      +         ! 3 _RNvMs2_CscAy07j3drDt_27sofel_diverse_char_researchNtB5_8RefCache12prepare_face  (in sofel-diverse-char-research) + 2288  [0x1002c0c78]  main.rs:966
+      +         ! : 3 hb_ft_font_changed  (in sofel-diverse-char-research) + 144  [0x10043a294]
+      +         ! :   3 _platform_memset  (in libsystem_platform.dylib) + 140  [0x1a0567b1c]
+      +         ! 1 _RNvMs2_CscAy07j3drDt_27sofel_diverse_char_researchNtB5_8RefCache12prepare_face  (in sofel-diverse-char-research) + 668  [0x1002c0624]  main.rs:964
+      +         ! : 1 rft_set_ppem  (in sofel-diverse-char-research) + 32  [0x10043073c]
+      +         ! :   1 FT_Set_Pixel_Sizes  (in sofel-diverse-char-research) + 100  [0x1004a97dc]
+      +         ! :     1 cff_size_request  (in sofel-diverse-char-research) + 120  [0x1004b6368]
+      +         ! :       1 FT_Get_Module  (in sofel-diverse-char-research) + 72  [0x1004a6b74]
+      +         ! :         1 _platform_strcmp$VARIANT$Base  (in libsystem_platform.dylib) + 0  [0x1a05690f0]
+      +         ! 1 _RNvMs2_CscAy07j3drDt_27sofel_diverse_char_researchNtB5_8RefCache12prepare_face  (in sofel-diverse-char-research) + 1832  [0x1002c0ab0]  main.rs:977
+      +         4 _RNvCscAy07j3drDt_27sofel_diverse_char_research16run_sofel_string  (in sofel-diverse-char-research) + 3028  [0x1002ae800]  main.rs:1809
+      +         ! 2 _RNvMNtCs2epLOzrRPvM_11sofel_shape5propsNtB2_17SegmentProperties5guess  (in sofel-diverse-char-research) + 224  [0x100393c2c]  props.rs:53
+      +         ! 1 _RNvCscAy07j3drDt_27sofel_diverse_char_research16run_sofel_string  (in sofel-diverse-char-research) + 3044  [0x1002ae810]  main.rs:1810
+      +         ! 1 _RNvMNtCs2epLOzrRPvM_11sofel_shape5propsNtB2_17SegmentProperties5guess  (in sofel-diverse-char-research) + 396  [0x100393cd8]  props.rs:61
+      +         !   1 _RNvNtCs2epLOzrRPvM_11sofel_shape5props27script_horizontal_direction  (in sofel-diverse-char-research) + 748  [0x100394014]  props.rs:79
+      +         3 _RNvCscAy07j3drDt_27sofel_diverse_char_research16run_sofel_string  (in sofel-diverse-char-research) + 764  [0x1002adf28]  main.rs:1778
+      +         ! 2 _RNvCscAy07j3drDt_27sofel_diverse_char_research16run_sofel_string  (in sofel-diverse-char-research) + 764  [0x1002adf28]  main.rs:1778
+      +         ! : 2 _RNvMsc_NtCs2epLOzrRPvM_11sofel_shape6bufferNtB5_13UnicodeBuffer9push_utf8  (in sofel-diverse-char-research) + 52  [0x1003e58f4]  buffer.rs:3247
+      +         ! 1 _RNvMsc_NtCs2epLOzrRPvM_11sofel_shape6bufferNtB5_13UnicodeBuffer9push_utf8  (in sofel-diverse-char-research) + 64  [0x1003e5900]  buffer.rs:3247
+      +         !   1 _RNvMsb_NtCs2epLOzrRPvM_11sofel_shape6bufferNtB5_6Buffer6ensure  (in sofel-diverse-char-research) + 120  [0x1003a809c]  buffer.rs:2117
+      +         !     1 _RNvMs4_NtCs2epLOzrRPvM_11sofel_shape6bufferNtB5_10SoaColumns6resize  (in sofel-diverse-char-research) + 628  [0x1003a8c50]  buffer.rs:511
+      +         !       1 _platform_memset  (in libsystem_platform.dylib) + 180  [0x1a0567b44]
+      +         1 _RNvCscAy07j3drDt_27sofel_diverse_char_research16run_sofel_string  (in sofel-diverse-char-research) + 10108  [0x1002b03a8]  main.rs:1920
+      +           1 _RINvNtCsaHfKWZq67oM_4core3ptr9drop_glueNtNtCs2epLOzrRPvM_11sofel_shape6buffer6BufferECscAy07j3drDt_27sofel_diverse_char_research  (in sofel-diverse-char-research) + 244  [0x1002934d8]  mod.rs:848
+      +             1 xzm_segment_group_free_chunk  (in libsystem_malloc.dylib) + 624  [0x1a03596c8]
+      +               1 _xzm_segment_group_segment_span_free_coalesce  (in libsystem_malloc.dylib) + 248  [0x1a0359ccc]
+      +                 1 _xzm_segment_group_span_mark_used  (in libsystem_malloc.dylib) + 124  [0x1a035b718]
+      +                   1 _xzm_reclaim_mark_used  (in libsystem_malloc.dylib) + 72  [0x1a03582e4]
+      6 _RINvNtNtCs2epLOzrRPvM_11sofel_shape6layout4gpos5applyKb0_EB6_  (in sofel-diverse-char-research) + 6244  [0x1003d4ce4]  gpos.rs:563
+        6 _RNvMNtCsdkcUmBiHM84_10sofel_read6layoutNtB2_8Coverage3get  (in sofel-diverse-char-research) + 140  [0x100370424]  mod.rs:256
+
+Total number in stack (recursive counted multiple, when >=5):
+        7       _platform_memset  (in libsystem_platform.dylib) + 0  [0x1a0567a90]
+        6       _RNCNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB7_8BandView5conic0B7_  (in sofel-diverse-char-research) + 0  [0x1003697c0]  lib.rs:1188
+        6       _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView12line_general  (in sofel-diverse-char-research) + 0  [0x100366e40]  lib.rs:0
+        6       _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView12line_general  (in sofel-diverse-char-research) + 0  [0x100366e40]  lib.rs:980
+        6       _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView12line_general  (in sofel-diverse-char-research) + 0  [0x100366e40]  lib.rs:988
+        6       _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView12line_general  (in sofel-diverse-char-research) + 0  [0x100366e40]  lib.rs:992
+        6       _xzm_xzone_malloc_tiny  (in libsystem_malloc.dylib) + 0  [0x1a0378a4c]
+        5       _RNCNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB7_8BandView5conic0B7_  (in sofel-diverse-char-research) + 488  [0x1003699a8]  lib.rs:1188
+        5       _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView12line_general  (in sofel-diverse-char-research) + 0  [0x100366e40]  lib.rs:984
+        5       _RNvNtCs2epLOzrRPvM_11sofel_shape5shape16shape_core_entry  (in sofel-diverse-char-research) + 0  [0x1003e6280]  shape.rs:224
+        5       _RNvXs8_Cs3Z3OYudA8wk_12sofel_rasterNtB5_9DirectPenNtNtCs3NRwHS2s3MR_10sofel_geom3pen3Pen7quad_to  (in sofel-diverse-char-research) + 228  [0x1002fe8e4]  lib.rs:2604
+
+Sort by top of stack, same collapsed (when >= 5):
+        _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView12line_general  (in sofel-diverse-char-research)        241
+        _RINvMs5_Cs3Z3OYudA8wk_12sofel_rasterNtB6_10Rasterizer13sweep_touchedKb1_EB6_  (in sofel-diverse-char-research)        135
+        _RNCNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB7_8BandView5conic0B7_  (in sofel-diverse-char-research)        128
+        _RNvXs1_NtCsdkcUmBiHM84_10sofel_read4glyfNtB5_6PointsNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in sofel-diverse-char-research)        120
+        _RNvCsivpDgmgq8Tp_18sofel_glyph_render13render_loaded  (in sofel-diverse-char-research)        101
+        _RNvCscAy07j3drDt_27sofel_diverse_char_research16run_sofel_string  (in sofel-diverse-char-research)        98
+        _RNvMs_NtCs2epLOzrRPvM_11sofel_shape3aatNtB4_10StateTable5entry  (in sofel-diverse-char-research)        93
+        _RNvMs_NtCs2epLOzrRPvM_11sofel_shape3aatNtB4_10StateTable9from_kind  (in sofel-diverse-char-research)        87
+        _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView15line_single_row  (in sofel-diverse-char-research)        74
+        _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView5conic  (in sofel-diverse-char-research)        69
+        _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView5cubic  (in sofel-diverse-char-research)        62
+        _RNvCs5t5hwcCNtQv_13sofel_outline10load_glyph  (in sofel-diverse-char-research)        57
+        _RNvXs8_Cs3Z3OYudA8wk_12sofel_rasterNtB5_9DirectPenNtNtCs3NRwHS2s3MR_10sofel_geom3pen3Pen7line_to  (in sofel-diverse-char-research)        52
+        _RNvMs4_Cs3Z3OYudA8wk_12sofel_rasterNtB5_8BandView13line_vertical  (in sofel-diverse-char-research)        46
+        _RNvMNtCsdkcUmBiHM84_10sofel_read4glyfNtB2_5Glyph6simple  (in sofel-diverse-char-research)        35
+        _RNvXs8_Cs3Z3OYudA8wk_12sofel_rasterNtB5_9DirectPenNtNtCs3NRwHS2s3MR_10sofel_geom3pen3Pen7quad_to  (in sofel-diverse-char-research)        31
+        _RNvNtNtNtCsdkcUmBiHM84_10sofel_read6layout8sanitize7lookups13subtable_body  (in sofel-diverse-char-research)        29
+        _xzm_xzone_malloc_tiny  (in libsystem_malloc.dylib)        24
+        _RINvNtNtCsdkcUmBiHM84_10sofel_read3cff10charstring9interpretNtNtCs5t5hwcCNtQv_13sofel_outline3cff7BuilderNtB2_10NoRecorderKj0_KB1X_EB10_  (in sofel-diverse-char-research)        22
+        _RNvMs7_NtNtCsdkcUmBiHM84_10sofel_read6layout7contextNtB5_12ChainRuleSet3get  (in sofel-diverse-char-research)        21
+        _RINvNtNtCs2epLOzrRPvM_11sofel_shape6layout5apply13apply_forwardKb0_EB6_  (in sofel-diverse-char-research)        20
+        _RNvMsa_NtNtCsdkcUmBiHM84_10sofel_read6layout7contextNtB5_22ChainedSequenceContext3new  (in sofel-diverse-char-research)        20
+        _RNvNtCs2epLOzrRPvM_11sofel_shape6layout25compute_pos_digest_second  (in sofel-diverse-char-research)        20
+        _RNvCsivpDgmgq8Tp_18sofel_glyph_render6render  (in sofel-diverse-char-research)        19
+        _RINvNtNtCsdkcUmBiHM84_10sofel_read3cff10charstring17push_prev_segmentNtNtCs5t5hwcCNtQv_13sofel_outline3cff7BuilderEB19_  (in sofel-diverse-char-research)        18
+        _RNvMs0_NtCs2epLOzrRPvM_11sofel_shape4planNtB5_9ShapePlan15new_from_layout  (in sofel-diverse-char-research)        16
+        _RNvMs7_NtCsdkcUmBiHM84_10sofel_read6layoutNtB5_6Lookup21extension_types_agree  (in sofel-diverse-char-research)        16
+        _RNvCs5t5hwcCNtQv_13sofel_outline21load_glyf_with_coords  (in sofel-diverse-char-research)        15
+        _RNvMs0_NtNtCsdkcUmBiHM84_10sofel_read6layout7contextNtB5_13CoverageArray3get  (in sofel-diverse-char-research)        15
+        _RNvMs1_NtNtCs2epLOzrRPvM_11sofel_shape6layout11chain_rulesNtB5_18PreparedChainRules16compile_one_lazy  (in sofel-diverse-char-research)        15
+        _RNvNtCs2epLOzrRPvM_11sofel_shape9normalize21set_unicode_props_soa  (in sofel-diverse-char-research)        15
+        _RNvNtCs5t5hwcCNtQv_13sofel_outline3cff17load_cff_at_accel  (in sofel-diverse-char-research)        15
+        _RNvNtCs2epLOzrRPvM_11sofel_shape6layout21add_class_def_nonzero  (in sofel-diverse-char-research)        14
+        _RNvNtNtCsdkcUmBiHM84_10sofel_read3cff10charstring19next_ft_token_slice  (in sofel-diverse-char-research)        14
+        _RNvMs8_NtCsknDr5v74dwp_5alloc7raw_vecNtB5_11RawVecInner11finish_growCsjPAn51BYUXm_16sofel_bitmapfont  (in sofel-diverse-char-research)        13
+        _free  (in libsystem_malloc.dylib)        13
+        _RNvNtCs2epLOzrRPvM_11sofel_shape5shape17into_glyph_buffer  (in sofel-diverse-char-research)        12
+        _platform_memset  (in libsystem_platform.dylib)        12
+        _RNvMNtCsdkcUmBiHM84_10sofel_read6layoutNtB2_8Coverage3get  (in sofel-diverse-char-research)        11
+        _RNvMs2_Cs5t5hwcCNtQv_13sofel_outlineNtB5_8Outlines4load  (in sofel-diverse-char-research)        11
+        _RNvNtCs2epLOzrRPvM_11sofel_shape5shape16shape_core_entry  (in sofel-diverse-char-research)        11
+        _RNvXs2_NtNtCslElat0oqjV8_3std4hash6randomNtB5_13DefaultHasherNtNtCsaHfKWZq67oM_4core4hash6Hasher5write  (in sofel-diverse-char-research)        11
+        _RINvNtNtCs2epLOzrRPvM_11sofel_shape6layout5apply13apply_contextKb0_EB6_  (in sofel-diverse-char-research)        10
+        _RINvNtNtCs2epLOzrRPvM_11sofel_shape6layout5apply9apply_mapKb0_EB6_  (in sofel-diverse-char-research)        10
+        _malloc_zone_realloc  (in libsystem_malloc.dylib)        10
+        _RINvNtNtCs2epLOzrRPvM_11sofel_shape6layout5apply20apply_lazy_lookup_atKb0_EB6_  (in sofel-diverse-char-research)        8
+        _RNvNtCs2epLOzrRPvM_11sofel_shape5shape13form_clusters  (in sofel-diverse-char-research)        8
+        _RNvNtCs2epLOzrRPvM_11sofel_shape6layout12add_coverage  (in sofel-diverse-char-research)        8
+        _RNvNtNtCs2epLOzrRPvM_11sofel_shape6layout5apply21build_lazy_gpos_entry  (in sofel-diverse-char-research)        8
+        _RNCINvNtNtCs2epLOzrRPvM_11sofel_shape6layout5apply21apply_lazy_other_gsubKb0_E0B8_  (in sofel-diverse-char-research)        7
+        _RNvMs0_NtCsdkcUmBiHM84_10sofel_read4cmapNtB5_8Subtable6lookup  (in sofel-diverse-char-research)        7
+        _RNvMs0_NtCsdkcUmBiHM84_10sofel_read4gsubNtB5_11LigatureSet3get  (in sofel-diverse-char-research)        7
+        _RNvMs2_NtCs5t5hwcCNtQv_13sofel_outline3cffNtB5_7Builder11start_point  (in sofel-diverse-char-research)        7
+        _RNvMs4_NtNtCsdkcUmBiHM84_10sofel_read6layout7contextNtB5_7RuleSet3get  (in sofel-diverse-char-research)        7
+        _RNvMs_NtCsdkcUmBiHM84_10sofel_read10aat_lookupNtB4_14AatIndexLookup3get  (in sofel-diverse-char-research)        7
+        _xzm_free_main  (in libsystem_malloc.dylib)        7
+        _RNvMs6_NtCsdkcUmBiHM84_10sofel_read6layoutNtB5_10LookupList6lookup  (in sofel-diverse-char-research)        6
+        _RNvMs_NtCs2epLOzrRPvM_11sofel_shape4fontNtB4_9ShapeFont20ensure_advance_cache  (in sofel-diverse-char-research)        6
+        xzm_malloc_zone_size  (in libsystem_malloc.dylib)        6
+        _RNvNtNtNtCsdkcUmBiHM84_10sofel_read6layout8sanitize4gdef11attach_list  (in sofel-diverse-char-research)        5
+        _RNvXNtCs2epLOzrRPvM_11sofel_shape3utfNtB2_4Utf8NtB2_3Utf4next  (in sofel-diverse-char-research)        5
+        _RNvXs4_NtCsdkcUmBiHM84_10sofel_read4glyfNtB5_10ComponentsNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in sofel-diverse-char-research)        5
+
+Binary Images:
+       0x100290000 -        0x10062e0e7 +sofel-diverse-char-research (0) <96A0CA12-64E2-3820-8552-07BF2652B20A> /Users/*/sofel-diverse-char-research
+       0x100740000 -        0x100753fff +libz.1.3.2.dylib (0) <B36E9781-9884-344E-A05D-22F86753F201> /Volumes/*/libz.1.3.2.dylib
+       0x100760000 -        0x10078fff3 +libpng16.16.dylib (0) <CC8D2383-D596-3983-A8CB-92322DF6F286> /Volumes/*/libpng16.16.dylib
+       0x1a00d4000 -        0x1a01235f7  libobjc.A.dylib (973.1) <C0680DF6-9900-3C29-A071-95A031686EF8> /usr/lib/libobjc.A.dylib
+       0x1a0124000 -        0x1a012e23f  libsharedcache.dylib (0) <117C1ED6-AE11-3D9E-B05B-844F35395552> /usr/lib/libsharedcache.dylib
+       0x1a012f000 -        0x1a0155d3b  libdyld.dylib (27062) <62863BCA-DD60-3D32-A9DB-89099BA6F3D7> /usr/lib/system/libdyld.dylib
+       0x1a0156000 -        0x1a02156e3  dyld (1.0.0 - 27062) <D341DDCB-7969-3A9C-8E03-0CF4751398A9> /usr/lib/dyld
+       0x1a0216000 -        0x1a021901f  libsystem_blocks.dylib (98.1) <6F304731-D95D-3501-B4AD-F2934F7F2446> /usr/lib/system/libsystem_blocks.dylib
+       0x1a021a000 -        0x1a026f0df  libxpc.dylib (3298.1.1) <0791121F-B5FC-3F84-BF04-115E86D2D882> /usr/lib/system/libxpc.dylib
+       0x1a0270000 -        0x1a028fc13  libsystem_trace.dylib (1966.1.1) <B48A8E3E-A12A-3342-8321-428B555E965E> /usr/lib/system/libsystem_trace.dylib
+       0x1a0290000 -        0x1a0344f27  libcorecrypto.dylib (2109.0.22) <807AA6C9-5D8A-3CA5-B4CE-FACE5296EF6A> /usr/lib/system/libcorecrypto.dylib
+       0x1a0345000 -        0x1a039ac5f  libsystem_malloc.dylib (886.0.8) <2339CB57-FE5A-3154-A206-A76059C749EB> /usr/lib/system/libsystem_malloc.dylib
+       0x1a039b000 -        0x1a03e119f  libdispatch.dylib (1605.0.2) <022BF08F-0B3A-3225-9E65-16D1553CE90D> /usr/lib/system/libdispatch.dylib
+       0x1a03e2000 -        0x1a03e4d2b  libsystem_featureflags.dylib (108) <20C1CAB2-1F13-3426-8146-9CAE9FF2A33D> /usr/lib/system/libsystem_featureflags.dylib
+       0x1a03e5000 -        0x1a0467ca3  libsystem_c.dylib (1786.0.3) <FBA7B23E-AA60-3A90-9AA4-A7A2E0AD63EE> /usr/lib/system/libsystem_c.dylib
+       0x1a0468000 -        0x1a04fd033  libc++.1.dylib (2200.27) <1E9BA4AA-B5DA-3CF3-80AC-4B880049573F> /usr/lib/libc++.1.dylib
+       0x1a04fe000 -        0x1a0517eff  libc++abi.dylib (2200.27) <A21743EE-6E1C-3E74-97EA-7AF793DE4BDF> /usr/lib/libc++abi.dylib
+       0x1a0518000 -        0x1a05569ab  libsystem_kernel.dylib (13432.1.9) <F63BF418-8F75-34A4-AAF1-8CAF2B9B6A05> /usr/lib/system/libsystem_kernel.dylib
+       0x1a0557000 -        0x1a056391b  libsystem_pthread.dylib (553.0.1) <5A1828C3-CBC2-3B85-BD07-C8ED10021A41> /usr/lib/system/libsystem_pthread.dylib
+       0x1a0564000 -        0x1a056d4f3  libsystem_platform.dylib (402.0.1.0.1) <080E4444-A0FB-3913-9756-4E470015F32F> /usr/lib/system/libsystem_platform.dylib
+       0x1a056e000 -        0x1a059c903  libsystem_info.dylib (603) <BC387AEB-1CEF-3513-92D7-D7F913596711> /usr/lib/system/libsystem_info.dylib
+       0x1a46c6000 -        0x1a46cfb13  libsystem_darwin.dylib (1786.0.3) <4E66C888-993C-3E6A-A8DA-A949C01C5B67> /usr/lib/system/libsystem_darwin.dylib
+       0x1a4b20000 -        0x1a4b31b8b  libsystem_notify.dylib (368) <58FD36D8-37A7-311C-80F2-8E64DD8710CF> /usr/lib/system/libsystem_notify.dylib
+       0x1a6c7d000 -        0x1a6c97d93  libsystem_networkextension.dylib (2340.1.2) <22E1D190-486F-324F-ABA4-F36AB841BFE9> /usr/lib/system/libsystem_networkextension.dylib
+       0x1a6d25000 -        0x1a6d3c247  libsystem_asl.dylib (409) <B4D449B7-A821-3A9A-8019-E917B291F10A> /usr/lib/system/libsystem_asl.dylib
+       0x1a7cd0000 -        0x1a7cd0f2f  libobjcMsgSend.dylib (973.1) <41179EDE-DC97-3BBE-8848-6400D12C1436> /usr/lib/objc/libobjcMsgSend.dylib
+       0x1a8e1c000 -        0x1a8e23edf  libsystem_symptoms.dylib (2394.0.4) <60EE7884-9F4E-3184-A6AC-FA40A7A0297D> /usr/lib/system/libsystem_symptoms.dylib
+       0x1ad1b4000 -        0x1ad1eeaeb  libsystem_containermanager.dylib (833.0.8.0.1) <08A57205-555D-3792-8931-9D5B585AF326> /usr/lib/system/libsystem_containermanager.dylib
+       0x1ae807000 -        0x1ae80b317  libsystem_configuration.dylib (1446) <F3EB66A7-7A24-3AE5-B6E8-9A37BB00F119> /usr/lib/system/libsystem_configuration.dylib
+       0x1ae80c000 -        0x1ae812e03  libsystem_sandbox.dylib (3051.0.52) <1E892B56-092E-3832-BDE3-DCE356D7A4FA> /usr/lib/system/libsystem_sandbox.dylib
+       0x1afcd0000 -        0x1afcd0f2f  libobjcMsgSend1.dylib (973.1) <B40D9B2A-E1EE-37ED-8004-711A1F263DE1> /usr/lib/objc/libobjcMsgSend1.dylib
+       0x1b03f0000 -        0x1b03f2f93  libquarantine.dylib (217.0.4) <7FD4AE22-86EF-382B-83F5-ADF9336C1160> /usr/lib/system/libquarantine.dylib
+       0x1b0b02000 -        0x1b0b081e7  libsystem_coreservices.dylib (203) <57248E07-11A5-3857-918E-4A3A63B69FE8> /usr/lib/system/libsystem_coreservices.dylib
+       0x1b10bb000 -        0x1b10c9b87  libz.1.dylib (105) <09881E57-159D-3E5F-B9EB-B708249AC31E> /usr/lib/libz.1.dylib
+       0x1b10ca000 -        0x1b1107b27  libsystem_m.dylib (3326.0.1) <A3FB340F-3ED5-30F4-8B64-9D5860F64D35> /usr/lib/system/libsystem_m.dylib
+       0x1b1109000 -        0x1b110c4f7  libmacho.dylib (27062) <50DEADEC-3E99-3519-AFC3-4A3FEB3F14C3> /usr/lib/system/libmacho.dylib
+       0x1b1126000 -        0x1b1132707  libcommonCrypto.dylib (600041) <41C99F45-C5E6-39DB-B1F2-A1BEA9D242A4> /usr/lib/system/libcommonCrypto.dylib
+       0x1b1133000 -        0x1b113cc87  libunwind.dylib (2200.5) <3070AB81-B082-39E8-8A00-EF88DDE9AC47> /usr/lib/system/libunwind.dylib
+       0x1b1144000 -        0x1b114e7eb  libcopyfile.dylib (260.0.3) <72D95AF9-BF5E-3A84-81A6-BCC5BDB99857> /usr/lib/system/libcopyfile.dylib
+       0x1b114f000 -        0x1b11528bf  libcompiler_rt.dylib (103.4) <DFB5CE7F-A36E-36AA-BECE-1392D3D43607> /usr/lib/system/libcompiler_rt.dylib
+       0x1b1153000 -        0x1b1158077  libsystem_collections.dylib (1786.0.3) <1E8022D4-5A37-3A7A-8936-603E6FA88358> /usr/lib/system/libsystem_collections.dylib
+       0x1b1159000 -        0x1b115bf1f  libsystem_secinit.dylib (182) <DE037464-4C5D-3E96-A33F-2A4557CC6A20> /usr/lib/system/libsystem_secinit.dylib
+       0x1b115c000 -        0x1b115e97f  libremovefile.dylib (96) <E6E6DFCF-6B2C-3F30-A59D-816CAB1190CE> /usr/lib/system/libremovefile.dylib
+       0x1b115f000 -        0x1b115fe27  libkeymgr.dylib (31) <5EC997EF-3ADA-360B-9FCD-5F940C83FA4E> /usr/lib/system/libkeymgr.dylib
+       0x1b1160000 -        0x1b1168af7  libsystem_dnssd.dylib (3111.0.5.0.1) <DE22096F-1E5B-3D6E-8164-771582DD6391> /usr/lib/system/libsystem_dnssd.dylib
+       0x1b1169000 -        0x1b116df1b  libcache.dylib (95) <80BAE197-E285-3F6E-A1EE-B77FE37D7E5D> /usr/lib/system/libcache.dylib
+       0x1b116e000 -        0x1b116f8f3  libSystem.B.dylib (1359) <4FDC9AA6-B344-37FE-B8C6-A4C94A038F57> /usr/lib/libSystem.B.dylib
+       0x1b7cd0000 -        0x1b7cd0f2f  libobjcMsgSend2.dylib (973.1) <BD27A84B-C9AE-3282-BBEA-3B6119837B5A> /usr/lib/objc/libobjcMsgSend2.dylib
+       0x1bfcd0000 -        0x1bfcd0f2f  libobjcMsgSend3.dylib (973.1) <C0860D68-DDFC-3BD7-8B06-DB0645CBBED4> /usr/lib/objc/libobjcMsgSend3.dylib
+       0x1c7cd0000 -        0x1c7cd0f2f  libobjcMsgSend4.dylib (973.1) <A6153BF5-622B-3B01-81B6-F64A365EF613> /usr/lib/objc/libobjcMsgSend4.dylib
+       0x1cfcd0000 -        0x1cfcd0f2f  libobjcMsgSend5.dylib (973.1) <3913A71C-B29A-3AEA-820B-BEC40AC1861A> /usr/lib/objc/libobjcMsgSend5.dylib
+       0x1d7cd0000 -        0x1d7cd0f2f  libobjcMsgSend6.dylib (973.1) <9BC523A3-E167-3F6C-8CAE-0F3EBA671791> /usr/lib/objc/libobjcMsgSend6.dylib
+       0x1dfcd0000 -        0x1dfcd0f2f  libobjcMsgSend7.dylib (973.1) <248B7BCE-5B4C-34C7-A340-43D5228628C5> /usr/lib/objc/libobjcMsgSend7.dylib
+       0x1e7cd0000 -        0x1e7cd0f2f  libobjcMsgSend8.dylib (973.1) <3E041BAD-A8E8-3069-B741-78CD1A45B176> /usr/lib/objc/libobjcMsgSend8.dylib
+       0x1efcd0000 -        0x1efcd0f2f  libobjcMsgSend9.dylib (973.1) <34A67969-21A0-39D6-BB81-8FDA5A2409DB> /usr/lib/objc/libobjcMsgSend9.dylib
+       0x1f7cd0000 -        0x1f7cd0f2f  libobjcMsgSend10.dylib (973.1) <678186C0-8EAD-3B35-8CBB-00285B41E4A0> /usr/lib/objc/libobjcMsgSend10.dylib
+       0x1ffcd0000 -        0x1ffcd0f2f  libobjcMsgSend11.dylib (973.1) <E05CB08C-E956-36FA-8967-AE8E346A8D2C> /usr/lib/objc/libobjcMsgSend11.dylib
+       0x227cd0000 -        0x227cd0f2f  libobjcMsgSend12.dylib (973.1) <10AB03AA-FF1F-3FDC-9DFB-BFC40042C501> /usr/lib/objc/libobjcMsgSend12.dylib
+       0x22fcd0000 -        0x22fcd0f2f  libobjcMsgSend13.dylib (973.1) <ABF53427-FA6F-3D0D-8F9D-7AD795CA5C92> /usr/lib/objc/libobjcMsgSend13.dylib
+       0x237cd0000 -        0x237cd0f2f  libobjcMsgSend14.dylib (973.1) <9A844C46-A6DA-34D4-8EBF-2AD775C30684> /usr/lib/objc/libobjcMsgSend14.dylib
+       0x23fcd0000 -        0x23fcd0f2f  libobjcMsgSend15.dylib (973.1) <7C995666-2B2D-3284-AA0A-EBF7C922838E> /usr/lib/objc/libobjcMsgSend15.dylib
+       0x247cd0000 -        0x247cd0f2f  libobjcMsgSend16.dylib (973.1) <B6C0E14B-53AE-3E22-9ED5-1729C49F46F2> /usr/lib/objc/libobjcMsgSend16.dylib
+       0x24fcd0000 -        0x24fcd0f2f  libobjcMsgSend17.dylib (973.1) <07B4CF85-251B-301B-832B-20B315A59E19> /usr/lib/objc/libobjcMsgSend17.dylib
+       0x257cd0000 -        0x257cd0f2f  libobjcMsgSend18.dylib (973.1) <43E575B7-04DB-3999-A633-1A3B638BA6E3> /usr/lib/objc/libobjcMsgSend18.dylib
+       0x25fcd0000 -        0x25fcd0f2f  libobjcMsgSend19.dylib (973.1) <736F4D85-76F7-3B28-8D87-C07E8F7A0EF4> /usr/lib/objc/libobjcMsgSend19.dylib
+       0x267cd0000 -        0x267cd0f2f  libobjcMsgSend20.dylib (973.1) <74E67C8B-6BCA-3184-A18E-A97F370052C6> /usr/lib/objc/libobjcMsgSend20.dylib
+       0x26fcd0000 -        0x26fcd0f2f  libobjcMsgSend21.dylib (973.1) <CC0D732F-98E7-3888-9E15-70984DA2FB04> /usr/lib/objc/libobjcMsgSend21.dylib
+       0x277cd0000 -        0x277cd0f2f  libobjcMsgSend22.dylib (973.1) <85A60286-5DE3-32BA-B18C-2A498B065C88> /usr/lib/objc/libobjcMsgSend22.dylib
+       0x27fcd0000 -        0x27fcd0f2f  libobjcMsgSend23.dylib (973.1) <5452A0D2-6B19-39BE-ADDD-80B7BCDE3A98> /usr/lib/objc/libobjcMsgSend23.dylib
+       0x287cd0000 -        0x287cd0f2f  libobjcMsgSend24.dylib (973.1) <94BBF2D6-722B-350D-8557-4D25A8E8D53A> /usr/lib/objc/libobjcMsgSend24.dylib
+       0x28fcd0000 -        0x28fcd0f2f  libobjcMsgSend25.dylib (973.1) <35481387-5A8E-3AE4-86A6-94CEB3CC8726> /usr/lib/objc/libobjcMsgSend25.dylib
+       0x2a7cd0000 -        0x2a7cd0f2f  libobjcMsgSend26.dylib (973.1) <9E0C8664-E7F4-39D1-AAFC-BD92B255E4E8> /usr/lib/objc/libobjcMsgSend26.dylib
+       0x2afcd0000 -        0x2afcd0f2f  libobjcMsgSend27.dylib (973.1) <FD424935-55A9-3650-955A-EED3441A1D19> /usr/lib/objc/libobjcMsgSend27.dylib
+       0x2b7cd0000 -        0x2b7cd0f2f  libobjcMsgSend28.dylib (973.1) <09BA7B97-7DF7-3C7F-932A-B6847662FC49> /usr/lib/objc/libobjcMsgSend28.dylib
+       0x2bfcd0000 -        0x2bfcd0f2f  libobjcMsgSend29.dylib (973.1) <36D5BA3F-2139-30B0-8558-556764BE9813> /usr/lib/objc/libobjcMsgSend29.dylib
+       0x2c7cd0000 -        0x2c7cd0f2f  libobjcMsgSend30.dylib (973.1) <9F05564A-9D12-372C-98FC-E9F0E6BE4F04> /usr/lib/objc/libobjcMsgSend30.dylib
+       0x2cc9ea000 -        0x2cc9f0fe5  libRosetta.dylib (385) <E359944B-D230-33F9-A04E-0C3B17C3326E> /usr/lib/libRosetta.dylib
+       0x2cd3d9000 -        0x2cd3dc75b  libsystem_darwindirectory.dylib (129.0.1) <61264923-2AA5-3658-B8C4-550C71E9D4B3> /usr/lib/system/libsystem_darwindirectory.dylib
+       0x2cd3dd000 -        0x2cd3e7d9b  libsystem_eligibility.dylib (446.1.3) <EDDE8E9C-A2CF-3931-BBB3-321CB852EB30> /usr/lib/system/libsystem_eligibility.dylib
+       0x2cd3e8000 -        0x2cd3f142b  libsystem_sanitizers.dylib (32) <7138ED99-7AA0-34EA-B35B-20EF6ADB1EED> /usr/lib/system/libsystem_sanitizers.dylib
+       0x2cd3f2000 -        0x2cd3f2a13  libsystem_trial.dylib (511) <6AE48824-EC44-3A8C-B501-BE57DBE892E7> /usr/lib/system/libsystem_trial.dylib
+       0x2cfcd0000 -        0x2cfcd0f2f  libobjcMsgSend31.dylib (973.1) <0985E20F-78C3-3466-A2B2-DBB95F7104A3> /usr/lib/objc/libobjcMsgSend31.dylib
+       0x2d7cd0000 -        0x2d7cd0f2f  libobjcMsgSend32.dylib (973.1) <0D309D58-D576-3E5D-AD4B-6D55AB491702> /usr/lib/objc/libobjcMsgSend32.dylib
+       0x2dfcd0000 -        0x2dfcd0f2f  libobjcMsgSend33.dylib (973.1) <346E0484-48FA-369B-8A64-93B5F5341CFE> /usr/lib/objc/libobjcMsgSend33.dylib
+       0x2e7cd0000 -        0x2e7cd0f2f  libobjcMsgSend34.dylib (973.1) <6A31F809-BCBE-3E01-A367-E91FDACCE324> /usr/lib/objc/libobjcMsgSend34.dylib

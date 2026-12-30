@@ -1,0 +1,5 @@
+VERIFY N=100 runs=6 equal=6 different=0 unverified=0 stats_equal=true normal_equal=true sofel_ns=1181750 hb_ft_ns=28913209
+DIFFERENT N=1000 run=8 face=566 text="ꢳꣃ꣓꣒꣘ꢁꢔꢄꢕ꣕꣑ꢴꢢꢌꢯꢗꢿꢩꣂꢈꢠꢍꢓꢀꢥ" first_byte=Some(1537) sofel=ok=25 fb=0 err=0 sum=1030447 px=12029 dimensions=Some((523, 23, 1)) hb_ft=ok=25 fb=0 err=0 sum=1030447 px=12029 dimensions=Some((523, 23, 1))
+VERIFY N=1000 runs=52 equal=51 different=1 unverified=0 stats_equal=true normal_equal=true sofel_ns=78383417 hb_ft_ns=211393458
+DIFFERENT N=10000 run=183 face=561 text="ꡪꡦꡏ꡷ꡍꡄꡛꡧꡠꡓꡣꡙꡘꡅꡗ" first_byte=Some(99) sofel=ok=15 fb=0 err=0 sum=708672 px=7344 dimensions=Some((306, 24, 1)) hb_ft=ok=15 fb=0 err=0 sum=708658 px=7344 dimensions=Some((306, 24, 1))
+VERIFY N=10000 runs=597 equal=589 different=8 unverified=0 stats_equal=false normal_equal=true sofel_ns=260595375 hb_ft_ns=975301959

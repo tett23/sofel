@@ -1,0 +1,593 @@
+--- a/crates/sofel-font/src/ft_slot.rs
++++ b/crates/sofel-font/src/ft_slot.rs
+@@ -603,7 +603,42 @@
+ #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+ pub struct InvalidCharmap;
+ 
+-impl Font<'_> {
++/// A validated FreeType charmap lookup tied to its source font bytes.
++pub struct FtPreparedCharmap<'a> {
++    lookup: Lookup<'a>,
++    num_glyphs: u32,
++}
++
++impl FtPreparedCharmap<'_> {
++    /// FreeType's `FT_Get_Char_Index`, including glyph zero and face bounds.
++    pub fn glyph(&self, code: u32) -> Option<GlyphId> {
++        self.lookup
++            .char_index(code)
++            .filter(|&g| g != 0 && g < self.num_glyphs)
++            .map(GlyphId)
++    }
++
++    /// Bytes owned by this handle in addition to its inline fields.
++    pub fn owned_capacity_bytes(&self) -> usize {
++        match &self.lookup {
++            Lookup::Names(entries) => entries.capacity() * core::mem::size_of::<(u32, u32)>(),
++            Lookup::Codes(entries) => entries.capacity() * core::mem::size_of::<u32>(),
++            Lookup::Empty | Lookup::Subtable(_) => 0,
++        }
++    }
++}
++
++impl<'a> Font<'a> {
++    /// Validate and prepare a FreeType charmap once for repeated lookups.
++    /// Invalid indices and variation subtables match [`Font::ft_charmap_glyph`].
++    pub fn prepare_ft_charmap(
++        &self,
++        charmap: usize,
++    ) -> Result<FtPreparedCharmap<'a>, InvalidCharmap> {
++        let (lookup, num_glyphs) = self.ft_charmap_lookup(charmap)?;
++        Ok(FtPreparedCharmap { lookup, num_glyphs })
++    }
++
+     /// The glyph of `code` in charmap `charmap` of [`Font::ft_charmaps`]:
+     /// FreeType's `FT_Get_Char_Index` after `FT_Set_Charmap` with that
+     /// charmap (sofel ADR 0104). `None` when FreeType gives 0, which it
+@@ -613,11 +648,7 @@
+         charmap: usize,
+         code: u32,
+     ) -> Result<Option<GlyphId>, InvalidCharmap> {
+-        let (lookup, num_glyphs) = self.ft_charmap_lookup(charmap)?;
+-        Ok(lookup
+-            .char_index(code)
+-            .filter(|&g| g != 0 && g < num_glyphs)
+-            .map(GlyphId))
++        Ok(self.prepare_ft_charmap(charmap)?.glyph(code))
+     }
+ 
+     /// The first code above `code` that charmap `charmap` of
+@@ -636,7 +667,7 @@
+     }
+ 
+     /// The lookup of charmap `charmap` and FreeType's `face->num_glyphs`.
+-    fn ft_charmap_lookup(&self, charmap: usize) -> Result<(Lookup<'_>, u32), InvalidCharmap> {
++    fn ft_charmap_lookup(&self, charmap: usize) -> Result<(Lookup<'a>, u32), InvalidCharmap> {
+         // The charmaps of the tables come first. When `charmap` is one of
+         // `cmap`'s, only the subtables up to it are validated; the made
+         // charmaps, which read the glyph names or the CFF font, are
+--- a/crates/sofel-font/src/lib.rs
++++ b/crates/sofel-font/src/lib.rs
+@@ -89,7 +89,9 @@
+ pub use bare_cff::BareCffFace;
+ pub use cff::{Cff, CffAccel, CffError, CffMatrix, CidError, PsFontInfo, Ros, Subfont, fs_type};
+ pub use ft::FtFaceMetrics;
+-pub use ft_slot::{FtCharmap, FtCharmapSource, FtGlyphMetrics, FtGlyphOutline, InvalidCharmap};
++pub use ft_slot::{
++    FtCharmap, FtCharmapSource, FtGlyphMetrics, FtGlyphOutline, FtPreparedCharmap, InvalidCharmap,
++};
+ pub use hb_cff::{HbCff1, HbCff2};
+ pub use layout::Direction;
+ pub use metrics::{FontExtents, GlyphExtents, HbScale, MetricsTag};
+--- a/crates/sofel-font/tests/adr0237.rs
++++ b/crates/sofel-font/tests/adr0237.rs
+@@ -559,3 +559,42 @@
+     assert_eq!(font.nominal_glyph_raw(0x1F601), Some(GlyphId(7)));
+     assert_eq!(font.nominal_glyph_raw(0x1F602), None);
+ }
++
++#[test]
++fn root_adr0294_i1_i2_prepared_lookup_equivalence() {
++    let cases = [
++        cmap(&[(3, 1, cmap4(&[seg(0x41, 0x43, delta_for(0x41, 1))]))]),
++        cmap(&[(3, 10, cmap12_13(12, &[(0x41, 0x43, 1)]))]),
++        cmap(&[(3, 10, cmap12_13(13, &[(0x41, 0x43, 1)]))]),
++        cmap(&[(3, 10, cmap12_13(12, &[(0x41, 0x43, 63)]))]),
++        cmap(&[(3, 1, cmap4(&[]))]),
++    ];
++    for table in cases {
++        let data = build_font(table);
++        let font = Font::new(&data, 0).unwrap();
++        for index in [0, 1, usize::MAX] {
++            let prepared = font.prepare_ft_charmap(index);
++            for cp in [0, 0x40, 0x41, 0x42, 0x43, 0x44, 0xFFFF, 0x10FFFF, u32::MAX] {
++                assert_eq!(
++                    prepared.as_ref().map(|map| map.glyph(cp)),
++                    font.ft_charmap_glyph(index, cp).as_ref().copied(),
++                    "index={index} cp={cp:#x}"
++                );
++            }
++        }
++    }
++}
++
++#[test]
++fn root_adr0294_i3_face_lifetime_and_send_sync() {
++    fn assert_send_sync<T: Send + Sync>() {}
++    assert_send_sync::<sofel_font::FtPreparedCharmap<'static>>();
++    let data = build_font(cmap(&[(3, 10, cmap12_13(12, &[(0x41, 0x43, 1)]))]));
++    let first = Font::new(&data, 0).unwrap();
++    let second = Font::new(&data, 0).unwrap();
++    let a = first.prepare_ft_charmap(0).unwrap();
++    let b = second.prepare_ft_charmap(0).unwrap();
++    for cp in [0, 0x41, 0x42, 0x43, 0x44, u32::MAX] {
++        assert_eq!(a.glyph(cp), b.glyph(cp));
++    }
++}
+--- a/docs/research/2026-12-06-diverse-char-rendering/src/main.rs
++++ b/docs/research/2026-12-06-diverse-char-rendering/src/main.rs
+@@ -11,7 +11,7 @@
+ use std::path::{Path, PathBuf};
+ use std::sync::Arc;
+ use std::sync::Mutex;
+-use std::sync::atomic::{AtomicBool, Ordering};
++use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+ use std::time::{Duration, Instant};
+ 
+ use ffi::{
+@@ -21,7 +21,7 @@
+ use sofel_color::{ColorFormat, ColorFormats, PaintOptions};
+ use sofel_font::read::Tag;
+ use sofel_font::read::sfnt::FontFile;
+-use sofel_font::{Font, GlyphExtents, HbScale};
++use sofel_font::{Font, FtPreparedCharmap, GlyphExtents, HbScale};
+ use sofel_font::{FtCharmap, FtCharmapSource};
+ use sofel_glyph_render as glyph;
+ use sofel_outline::{AutoHintCache, HintMode, HintProperties, HintTarget, Outlines, Scratch};
+@@ -2137,12 +2137,13 @@
+ 
+ // FT metrics are intentionally opt-in and limited to the observed 32 ppem contract.
+ // An unsupported query invalidates the whole run; its provisional output is never scored.
+-struct FtMetrics32 {
++struct FtMetrics32<'a> {
+     charmap: usize,
+-}
+-
+-impl FtMetrics32 {
+-    fn for_font(font: &Font<'_>, ppem: u16) -> Result<Self, &'static str> {
++    prepared: FtPreparedCharmap<'a>,
++}
++
++impl<'a> FtMetrics32<'a> {
++    fn for_font(font: &Font<'a>, ppem: u16) -> Result<Self, &'static str> {
+         if ppem != 32 {
+             return Err("ppem");
+         }
+@@ -2178,7 +2179,64 @@
+             .rposition(|m| unicode(m) && full(m))
+             .or_else(|| maps.iter().rposition(unicode))
+             .ok_or("cmap")?;
+-        Ok(Self { charmap })
++        let prepared = font.prepare_ft_charmap(charmap).map_err(|_| "cmap")?;
++        Ok(Self { charmap, prepared })
++    }
++}
++
++struct FtMetricsCache<'c> {
++    corpus: &'c Corpus,
++    entries: HashMap<usize, Result<FtMetrics32<'static>, &'static str>>,
++    prepare_ns: u128,
++    hits: usize,
++    misses: usize,
++}
++
++impl<'c> FtMetricsCache<'c> {
++    fn new(corpus: &'c Corpus) -> Self {
++        Self {
++            corpus,
++            entries: HashMap::new(),
++            prepare_ns: 0,
++            hits: 0,
++            misses: 0,
++        }
++    }
++
++    fn get(
++        &mut self,
++        corpus: &Corpus,
++        face_idx: usize,
++        ppem: u16,
++    ) -> &Result<FtMetrics32<'static>, &'static str> {
++        assert!(
++            std::ptr::eq(self.corpus, corpus),
++            "FT charmap cache belongs to another Corpus"
++        );
++        if self.entries.contains_key(&face_idx) {
++            self.hits += 1;
++        } else {
++            let start = Instant::now();
++            let value = FtMetrics32::for_font(&corpus.faces[face_idx].font, ppem);
++            self.prepare_ns += start.elapsed().as_nanos();
++            self.entries.insert(face_idx, value);
++            self.misses += 1;
++        }
++        self.entries.get(&face_idx).unwrap()
++    }
++
++    fn owned_capacity_bytes(&self) -> usize {
++        self.entries
++            .values()
++            .filter_map(|entry| entry.as_ref().ok())
++            .map(|provider| provider.prepared.owned_capacity_bytes())
++            .sum()
++    }
++
++    fn estimated_retained_bytes(&self) -> usize {
++        self.entries.capacity()
++            * std::mem::size_of::<(usize, Result<FtMetrics32<'static>, &'static str>)>()
++            + self.owned_capacity_bytes()
+     }
+ }
+ 
+@@ -2189,8 +2247,19 @@
+     records: &mut Vec<LineRecord>,
+     support: &mut Vec<&'static str>,
+ ) -> RunStats {
++    run_sofel_string_ft_metrics_cached::<RECORD>(corpus, refs, runs, records, support, None)
++}
++
++fn run_sofel_string_ft_metrics_cached<const RECORD: bool>(
++    corpus: &Corpus,
++    refs: &mut RefCache,
++    runs: &[StringRun],
++    records: &mut Vec<LineRecord>,
++    support: &mut Vec<&'static str>,
++    cache: Option<&mut FtMetricsCache<'_>>,
++) -> RunStats {
+     run_sofel_string_with_workspace_mode::<RECORD>(
+-        corpus, refs, runs, 32, true, records, None, None, false, true, support,
++        corpus, refs, runs, 32, true, records, None, None, false, true, support, cache,
+     )
+ }
+ 
+@@ -2217,6 +2286,7 @@
+         isolated_prepare,
+         false,
+         &mut Vec::new(),
++        None,
+     )
+ }
+ 
+@@ -2232,6 +2302,7 @@
+     isolated_prepare: bool,
+     ft_metrics: bool,
+     support: &mut Vec<&'static str>,
++    mut ft_cache: Option<&mut FtMetricsCache<'_>>,
+ ) -> RunStats {
+     support.clear();
+     records.clear();
+@@ -2298,29 +2369,27 @@
+             local_plan = ShapePlan::new(instance, props, &[]);
+             &local_plan
+         };
++        let local_eligibility;
+         let eligibility = if ft_metrics {
+-            FtMetrics32::for_font(&lf.font, ppem)
++            if let Some(cache) = ft_cache.as_deref_mut() {
++                cache.get(corpus, run.face_idx, ppem)
++            } else {
++                local_eligibility = FtMetrics32::for_font(&lf.font, ppem);
++                &local_eligibility
++            }
+         } else {
+-            Err("disabled")
++            local_eligibility = Err("disabled");
++            &local_eligibility
+         };
+         let eligible = eligibility.as_ref().ok();
+         let unsupported = Arc::new(AtomicBool::new(false));
+-        let gb: GlyphBuffer = if let Some(provider) = eligible.as_ref() {
++        let gb: GlyphBuffer = if let Some(provider) = eligible {
+             let mut subfont = SubFont::new(ShapeScale::new(
+                 HbScale::new(2048, 2048, lf.font.units_per_em()),
+                 0,
+                 0,
+             ));
+-            let bad = Arc::clone(&unsupported);
+-            subfont.set_nominal_glyph_func(move |cp| {
+-                match lf.font.ft_charmap_glyph(provider.charmap, cp) {
+-                    Ok(g) => g.map(|g| g.0),
+-                    Err(_) => {
+-                        bad.store(true, Ordering::Relaxed);
+-                        None
+-                    }
+-                }
+-            });
++            subfont.set_nominal_glyph_func(move |cp| provider.prepared.glyph(cp).map(|g| g.0));
+             let bad = Arc::clone(&unsupported);
+             subfont.set_h_advance_func(move |g| {
+                 let glyph = sofel_font::read::GlyphId(g);
+@@ -2383,7 +2452,7 @@
+         };
+         if ft_metrics {
+             support.push(match eligibility {
+-                Err(reason) => reason,
++                Err(reason) => *reason,
+                 Ok(_) if unsupported.load(Ordering::Relaxed) => "query",
+                 Ok(_) => "eligible",
+             });
+@@ -3317,6 +3386,10 @@
+ }
+ 
+ static ALLOC_ACTIVE: AtomicBool = AtomicBool::new(false);
++static FT_COST_ACTIVE: AtomicBool = AtomicBool::new(false);
++static FT_COST_ALLOCS: AtomicU64 = AtomicU64::new(0);
++static FT_COST_BYTES: AtomicU64 = AtomicU64::new(0);
++static FT_COST_DEALLOCS: AtomicU64 = AtomicU64::new(0);
+ thread_local! {
+     static IN_ALLOC_HOOK: Cell<bool> = const { Cell::new(false) };
+ }
+@@ -3360,6 +3433,10 @@
+ 
+ unsafe impl GlobalAlloc for TracingAlloc {
+     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
++        if FT_COST_ACTIVE.load(Ordering::Relaxed) {
++            FT_COST_ALLOCS.fetch_add(1, Ordering::Relaxed);
++            FT_COST_BYTES.fetch_add(layout.size() as u64, Ordering::Relaxed);
++        }
+         if ALLOC_ACTIVE.load(Ordering::Relaxed) {
+             record_alloc_event(layout.size());
+         }
+@@ -3367,6 +3444,10 @@
+     }
+ 
+     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
++        if FT_COST_ACTIVE.load(Ordering::Relaxed) {
++            FT_COST_ALLOCS.fetch_add(1, Ordering::Relaxed);
++            FT_COST_BYTES.fetch_add(layout.size() as u64, Ordering::Relaxed);
++        }
+         if ALLOC_ACTIVE.load(Ordering::Relaxed) {
+             record_alloc_event(layout.size());
+         }
+@@ -3374,10 +3455,17 @@
+     }
+ 
+     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
++        if FT_COST_ACTIVE.load(Ordering::Relaxed) {
++            FT_COST_DEALLOCS.fetch_add(1, Ordering::Relaxed);
++        }
+         unsafe { System.dealloc(ptr, layout) }
+     }
+ 
+     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
++        if FT_COST_ACTIVE.load(Ordering::Relaxed) {
++            FT_COST_ALLOCS.fetch_add(1, Ordering::Relaxed);
++            FT_COST_BYTES.fetch_add(new_size as u64, Ordering::Relaxed);
++        }
+         if ALLOC_ACTIVE.load(Ordering::Relaxed) {
+             record_alloc_event(new_size);
+         }
+@@ -4323,6 +4411,7 @@
+ fn verify_ft_metrics_strings(n_only: Option<usize>) -> bool {
+     let corpus = load_corpus();
+     let mut refs = RefCache::new();
++    let mut prepared = FtMetricsCache::new(&corpus);
+     let mut all_equal = true;
+     for n in [100usize, 1_000, 10_000] {
+         if n_only.is_some_and(|requested| requested != n) {
+@@ -4334,12 +4423,13 @@
+         let mut ot_lines = Vec::new();
+         let mut hb_lines = Vec::new();
+         let mut support = Vec::new();
+-        let ft = run_sofel_string_ft_metrics::<true>(
++        let ft = run_sofel_string_ft_metrics_cached::<true>(
+             &corpus,
+             &mut refs,
+             &runs,
+             &mut ft_lines,
+             &mut support,
++            Some(&mut prepared),
+         );
+         let hb = run_hb_ft_string_with_images::<true>(
+             &corpus,
+@@ -4477,6 +4567,7 @@
+     }
+     let runs: Vec<_> = selected.into_iter().map(|(_, run)| run).collect();
+     refs.prepare_for_runs(&corpus, &runs, 32);
++    let mut prepared = FtMetricsCache::new(&corpus);
+     for round in 0..3 {
+         let order = if round % 2 == 0 {
+             ["ft_metrics", "hb_ft", "ot"]
+@@ -4484,15 +4575,17 @@
+             ["ot", "hb_ft", "ft_metrics"]
+         };
+         for side in order {
++            let before = (prepared.prepare_ns, prepared.hits, prepared.misses);
+             let (cycles_before, instructions_before) = cpu_counters();
+             let start = Instant::now();
+             let stats = match side {
+-                "ft_metrics" => run_sofel_string_ft_metrics::<false>(
++                "ft_metrics" => run_sofel_string_ft_metrics_cached::<false>(
+                     &corpus,
+                     &mut refs,
+                     &runs,
+                     &mut Vec::new(),
+                     &mut Vec::new(),
++                    Some(&mut prepared),
+                 ),
+                 "hb_ft" => run_hb_ft_string(&corpus, &mut refs, &runs, 32, false),
+                 _ => run_sofel_string(&corpus, &mut refs, &runs, 32, true),
+@@ -4500,10 +4593,15 @@
+             let ns = start.elapsed().as_nanos();
+             let (cycles_after, instructions_after) = cpu_counters();
+             println!(
+-                "FT_METRICS_PAIR N={n} seed={seed} round={round} side={side} ns={ns} internal_ns={} cycles={} instructions={} ok={} fb={} err={} px={} pixel_sum={}",
++                "FT_METRICS_PAIR N={n} seed={seed} round={round} side={side} ns={ns} internal_ns={} cycles={} instructions={} prepare_ns={} hits={} misses={} retained_estimate={} owned_capacity={} ok={} fb={} err={} px={} pixel_sum={}",
+                 stats.elapsed_ns,
+                 cycles_after.saturating_sub(cycles_before),
+                 instructions_after.saturating_sub(instructions_before),
++                prepared.prepare_ns - before.0,
++                prepared.hits - before.1,
++                prepared.misses - before.2,
++                prepared.estimated_retained_bytes(),
++                prepared.owned_capacity_bytes(),
+                 stats.ok,
+                 stats.empty_or_fallback,
+                 stats.errors,
+@@ -4518,6 +4616,7 @@
+ // This diagnostic reads the observer log only outside the benchmark timer.
+ fn verify_ft_metrics_queries(path: &Path) -> bool {
+     let corpus = load_corpus();
++    let mut prepared = FtMetricsCache::new(&corpus);
+     let mut fonts = HashMap::new();
+     for (i, lf) in corpus.faces.iter().enumerate() {
+         let hash = lf.blob.iter().fold(14695981039346656037u64, |h, &b| {
+@@ -4565,7 +4664,7 @@
+             continue;
+         };
+         let lf = &corpus.faces[face_idx];
+-        let Ok(provider) = FtMetrics32::for_font(&lf.font, 32) else {
++        let Ok(provider) = prepared.get(&corpus, face_idx, 32) else {
+             unsupported += 1;
+             continue;
+         };
+@@ -4593,20 +4692,15 @@
+             continue;
+         }
+         let actual = match kind.as_str() {
+-            "nominal" | "nominal_batch" => {
+-                lf.font
+-                    .ft_charmap_glyph(provider.charmap, a)
+-                    .ok()
+-                    .map(|gid| {
+-                        (
+-                            gid.map_or(0, |g| g.0) as i32,
+-                            0,
+-                            0,
+-                            0,
+-                            u32::from(gid.is_some()),
+-                        )
+-                    })
+-            }
++            "nominal" | "nominal_batch" => Some(provider.prepared.glyph(a)).map(|gid| {
++                (
++                    gid.map_or(0, |g| g.0) as i32,
++                    0,
++                    0,
++                    0,
++                    u32::from(gid.is_some()),
++                )
++            }),
+             "h_advance" => {
+                 let instance = lf.font.default_instance();
+                 let glyph = sofel_font::read::GlyphId(a);
+@@ -4641,7 +4735,8 @@
+             mismatches += 1;
+             if mismatches <= 5 {
+                 println!(
+-                    "FT_METRICS_QUERY_DIFFERENT face={face_idx} kind={kind} a={a} b={b} expected={values:?} ok={ok} actual={actual:?}"
++                    "FT_METRICS_QUERY_DIFFERENT face={face_idx} charmap={} kind={kind} a={a} b={b} expected={values:?} ok={ok} actual={actual:?}",
++                    provider.charmap
+                 );
+             }
+         }
+@@ -4693,6 +4788,15 @@
+         return false;
+     }
+     refs.prepare_for_runs(&corpus, &runs, 32);
++    let mut prepared = FtMetricsCache::new(&corpus);
++    let _ = run_sofel_string_ft_metrics_cached::<false>(
++        &corpus,
++        &mut refs,
++        &runs,
++        &mut Vec::new(),
++        &mut Vec::new(),
++        Some(&mut prepared),
++    );
+     eprintln!(
+         "FT_METRICS_PROFILE_READY pid={} N={n} seed={seed} side={side} eligible={} seconds={seconds}",
+         std::process::id(),
+@@ -4702,12 +4806,13 @@
+     let mut iterations = 0usize;
+     while Instant::now() < deadline {
+         let stats = match side {
+-            "ft_metrics" => run_sofel_string_ft_metrics::<false>(
++            "ft_metrics" => run_sofel_string_ft_metrics_cached::<false>(
+                 &corpus,
+                 &mut refs,
+                 &runs,
+                 &mut Vec::new(),
+                 &mut Vec::new(),
++                Some(&mut prepared),
+             ),
+             "hb_ft" => run_hb_ft_string(&corpus, &mut refs, &runs, 32, false),
+             _ => run_sofel_string(&corpus, &mut refs, &runs, 32, true),
+@@ -4722,9 +4827,67 @@
+     true
+ }
+ 
++fn ft_charmap_cache_cost(n: usize) -> bool {
++    if !matches!(n, 100 | 1_000 | 10_000) {
++        return false;
++    }
++    let corpus = load_corpus();
++    let mut refs = RefCache::new();
++    let seed = 0x50FE_4000_0000_0000u64.wrapping_add((n as u64) * 1_000);
++    let runs = sample_string_runs(&corpus, n, seed, false);
++    let mut support = Vec::new();
++    let _ = run_sofel_string_ft_metrics::<false>(
++        &corpus,
++        &mut refs,
++        &runs,
++        &mut Vec::new(),
++        &mut support,
++    );
++    let mut faces: Vec<_> = runs
++        .iter()
++        .zip(&support)
++        .filter_map(|(run, &status)| (status == "eligible").then_some(run.face_idx))
++        .collect();
++    faces.sort_unstable();
++    faces.dedup();
++    let mut cache = FtMetricsCache::new(&corpus);
++    FT_COST_ALLOCS.store(0, Ordering::Relaxed);
++    FT_COST_BYTES.store(0, Ordering::Relaxed);
++    FT_COST_DEALLOCS.store(0, Ordering::Relaxed);
++    let start = Instant::now();
++    FT_COST_ACTIVE.store(true, Ordering::SeqCst);
++    for &face in &faces {
++        let _ = cache.get(&corpus, face, 32);
++    }
++    FT_COST_ACTIVE.store(false, Ordering::SeqCst);
++    let prepare_ns = start.elapsed().as_nanos();
++    let allocs = FT_COST_ALLOCS.load(Ordering::Relaxed);
++    let bytes = FT_COST_BYTES.load(Ordering::Relaxed);
++    let deallocs_during_prepare = FT_COST_DEALLOCS.load(Ordering::Relaxed);
++    let retained = cache.estimated_retained_bytes();
++    let owned = cache.owned_capacity_bytes();
++    let start_drop = Instant::now();
++    FT_COST_ACTIVE.store(true, Ordering::SeqCst);
++    drop(cache);
++    FT_COST_ACTIVE.store(false, Ordering::SeqCst);
++    let drop_ns = start_drop.elapsed().as_nanos();
++    let deallocs_total = FT_COST_DEALLOCS.load(Ordering::Relaxed);
++    println!(
++        "FT_CHARMAP_CACHE_COST N={n} seed={seed} eligible={} faces={} prepare_ns={prepare_ns} allocs={allocs} alloc_bytes={bytes} deallocs_during_prepare={deallocs_during_prepare} retained_estimate={retained} owned_capacity={owned} drop_ns={drop_ns} deallocs_total={deallocs_total}",
++        support.iter().filter(|&&s| s == "eligible").count(),
++        faces.len()
++    );
++    true
++}
++
+ fn main() {
+     let args: Vec<String> = env::args().collect();
+-    if args.len() >= 2 && args[1] == "--profile-ft-metrics-strings" {
++    if args.len() >= 2 && args[1] == "--ft-charmap-cache-cost" {
++        let n = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(1_000);
++        if !ft_charmap_cache_cost(n) {
++            std::process::exit(1);
++        }
++    } else if args.len() >= 2 && args[1] == "--profile-ft-metrics-strings" {
+         let seconds = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(15);
+         let n = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(1_000);
+         let side = args.get(4).map(String::as_str).unwrap_or("ft_metrics");

@@ -1,0 +1,57 @@
+--- a/docs/research/2026-12-06-diverse-char-rendering/src/main.rs
++++ b/docs/research/2026-12-06-diverse-char-rendering/src/main.rs
+@@ -4837,7 +4837,14 @@
+         return true;
+     }
+     let profile = env::var("SOFEL_FT_INTEGRATED_PROFILE").ok();
+-    let rounds = if profile.is_some() { usize::MAX } else { warm_rounds + 1 };
++    let fresh_replay = env::var_os("SOFEL_0351_FRESH").is_some();
++    let rounds = if profile.is_some() {
++        usize::MAX
++    } else if fresh_replay {
++        warm_rounds
++    } else {
++        warm_rounds + 1
++    };
+     let mut s_refs = RefCache::new();
+     let mut h_refs = RefCache::new();
+     let mut s_ft = FtMetricsCache::new(&corpus);
+@@ -4847,6 +4854,14 @@
+     let mut records = Vec::new();
+     let mut reasons = Vec::new();
+     for round in 0..rounds {
++        if fresh_replay && round > 0 {
++            s_refs = RefCache::new();
++            h_refs = RefCache::new();
++            s_ft = FtMetricsCache::new(corpus);
++            s_plans = StringPlanCache::new(corpus);
++            s_work = None;
++            h_work = None;
++        }
+         let order = if round % 2 == 0 {
+             ["sofel", "hb_ft"]
+         } else {
+@@ -4858,7 +4873,7 @@
+             }
+             let (before_cycles, before_instructions) = cpu_counters();
+             let start = Instant::now();
+-            let batch = if round == 0 { 1 } else { warm_batch };
++            let batch = if round == 0 || fresh_replay { 1 } else { warm_batch };
+             let mut internal_ns = 0u128;
+             let mut last_stats = None;
+             for _ in 0..batch {
+@@ -4922,7 +4937,13 @@
+             }
+             println!(
+                 "FT_INTEGRATED_PAIR N={n} seed={seed} phase={} round={round} side={side} mode={} batch={batch} ns={ns} internal_ns={} cycles={} instructions={} ok={} fb={} err={} px={} pixel_sum={} ft_hits={} ft_misses={} ft_owned={} workspace_capacity={:?}",
+-                if round == 0 { "cold" } else { "warm" },
++                if fresh_replay {
++                    "fresh"
++                } else if round == 0 {
++                    "cold"
++                } else {
++                    "warm"
++                },
+                 if side == "hb_ft" {
+                     "reference"
+                 } else if cfg!(feature = "face-layout-cache") {

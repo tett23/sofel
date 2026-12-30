@@ -1,0 +1,27 @@
+Corpus loaded in 14.58s: 448 files, 971 faces (1 non-outline/non-color skipped), 72632 unique cps, 142 scripts, 1400 unique color cps
+GLYF_GEOMETRY N=1000 round=0 entries=139 retained=851552 Stats { hits: 1, misses: 139, rejected: 0, direct_fallbacks: 0 }
+GLYF_GEOMETRY N=1000 round=1 entries=139 retained=851552 Stats { hits: 1121, misses: 139, rejected: 0, direct_fallbacks: 8 }
+GLYF_GEOMETRY N=1000 round=2 entries=139 retained=851552 Stats { hits: 2241, misses: 139, rejected: 0, direct_fallbacks: 16 }
+GLYF_GEOMETRY N=1000 round=3 entries=139 retained=851552 Stats { hits: 3361, misses: 139, rejected: 0, direct_fallbacks: 24 }
+GLYF_GEOMETRY N=1000 round=4 entries=139 retained=851552 Stats { hits: 4481, misses: 139, rejected: 0, direct_fallbacks: 32 }
+GLYF_GEOMETRY N=1000 round=5 entries=139 retained=851552 Stats { hits: 5601, misses: 139, rejected: 0, direct_fallbacks: 40 }
+GLYF_GEOMETRY N=1000 round=6 entries=139 retained=851552 Stats { hits: 6721, misses: 139, rejected: 0, direct_fallbacks: 48 }
+GLYF_GEOMETRY N=1000 round=7 entries=139 retained=851552 Stats { hits: 7841, misses: 139, rejected: 0, direct_fallbacks: 56 }
+GLYF_GEOMETRY N=1000 round=8 entries=139 retained=851552 Stats { hits: 8961, misses: 139, rejected: 0, direct_fallbacks: 64 }
+GLYF_GEOMETRY N=1000 round=9 entries=139 retained=851552 Stats { hits: 10081, misses: 139, rejected: 0, direct_fallbacks: 72 }
+GLYF_GEOMETRY N=1000 round=10 entries=139 retained=851552 Stats { hits: 11201, misses: 139, rejected: 0, direct_fallbacks: 80 }
+GLYF_GEOMETRY N=1000 round=11 entries=139 retained=851552 Stats { hits: 12321, misses: 139, rejected: 0, direct_fallbacks: 88 }
+GLYF_GEOMETRY N=1000 round=12 entries=139 retained=851552 Stats { hits: 13441, misses: 139, rejected: 0, direct_fallbacks: 96 }
+GLYF_GEOMETRY N=10000 round=0 entries=1424 retained=1549242 Stats { hits: 27, misses: 1424, rejected: 0, direct_fallbacks: 0 }
+GLYF_GEOMETRY N=10000 round=1 entries=1424 retained=1549242 Stats { hits: 2929, misses: 1424, rejected: 0, direct_fallbacks: 6 }
+GLYF_GEOMETRY N=10000 round=2 entries=1424 retained=1549242 Stats { hits: 5831, misses: 1424, rejected: 0, direct_fallbacks: 12 }
+GLYF_GEOMETRY N=10000 round=3 entries=1424 retained=1549242 Stats { hits: 8733, misses: 1424, rejected: 0, direct_fallbacks: 18 }
+GLYF_GEOMETRY N=10000 round=4 entries=1424 retained=1549242 Stats { hits: 11635, misses: 1424, rejected: 0, direct_fallbacks: 24 }
+GLYF_GEOMETRY N=10000 round=5 entries=1424 retained=1549242 Stats { hits: 14537, misses: 1424, rejected: 0, direct_fallbacks: 30 }
+GLYF_GEOMETRY N=10000 round=6 entries=1424 retained=1549242 Stats { hits: 17439, misses: 1424, rejected: 0, direct_fallbacks: 36 }
+GLYF_GEOMETRY N=10000 round=7 entries=1424 retained=1549242 Stats { hits: 20341, misses: 1424, rejected: 0, direct_fallbacks: 42 }
+GLYF_GEOMETRY N=10000 round=8 entries=1424 retained=1549242 Stats { hits: 23243, misses: 1424, rejected: 0, direct_fallbacks: 48 }
+GLYF_GEOMETRY N=10000 round=9 entries=1424 retained=1549242 Stats { hits: 26145, misses: 1424, rejected: 0, direct_fallbacks: 54 }
+GLYF_GEOMETRY N=10000 round=10 entries=1424 retained=1549242 Stats { hits: 29047, misses: 1424, rejected: 0, direct_fallbacks: 60 }
+GLYF_GEOMETRY N=10000 round=11 entries=1424 retained=1549242 Stats { hits: 31949, misses: 1424, rejected: 0, direct_fallbacks: 66 }
+GLYF_GEOMETRY N=10000 round=12 entries=1424 retained=1549242 Stats { hits: 34851, misses: 1424, rejected: 0, direct_fallbacks: 72 }

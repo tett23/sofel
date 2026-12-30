@@ -1,0 +1,228 @@
+--- a/crates/sofel-outline/src/tt_hint.rs
++++ b/crates/sofel-outline/src/tt_hint.rs
+@@ -164,6 +164,14 @@
+ /// The deepest nesting of CALL, LOOPCALL and IDEF calls, FreeType's call
+ /// stack size (root ADR 0180).
+ const MAX_CALL_DEPTH: usize = 32;
++
++/// The published function's caller and remaining LOOPCALL repetitions.
++#[derive(Clone, Copy, Default)]
++struct Caller<'a> {
++    program: &'a [u8],
++    code: &'a [u8],
++    repeat: i64,
++}
+ 
+ /// The least room FreeType adds to `maxStackElements` (root ADR 0180).
+ const MIN_EXTRA_STACK: usize = 128;
+@@ -1413,17 +1421,35 @@
+     }
+ 
+     #[allow(clippy::arithmetic_side_effects)]
+-    fn execute_frame(
++    fn execute_frame<'a>(
+         &mut self,
+-        ctx: Context<'_>,
+-        mut code: &[u8],
++        ctx: Context<'a>,
++        mut code: &'a [u8],
+         stack: &mut alloc::vec::Vec<i64>,
+         max_stack: usize,
+         depth: usize,
+         budget: &mut Budget,
+     ) -> Result<(), Error> {
+-        let program = code;
+-        while !code.is_empty() {
++        let mut program = code;
++        let mut callers = [Caller::default(); MAX_CALL_DEPTH];
++        let mut calls = 0;
++        loop {
++            if code.is_empty() {
++                if calls == 0 {
++                    return Ok(());
++                }
++                // The body's ENDF is counted once per execution.
++                budget.step()?;
++                let caller = &mut callers[calls - 1];
++                caller.repeat -= 1;
++                if caller.repeat > 0 {
++                    code = program;
++                } else {
++                    (program, code) = (caller.program, caller.code);
++                    calls -= 1;
++                }
++                continue;
++            }
+             budget.step()?;
+             let offset = program.len() - code.len();
+             let instruction = next(&mut code)?;
+@@ -2075,16 +2101,29 @@
+                     };
+                     let body = def_body(&self.functions, ctx.published.functions, id)
+                         .ok_or(Error::InvalidReference)?;
+-                    if depth >= MAX_CALL_DEPTH {
++                    let actual_depth = depth + calls;
++                    if actual_depth >= MAX_CALL_DEPTH {
+                         return Err(Error::StackOverflow);
+                     }
+                     if op == 0x2a
+                         && let Ok(positive @ 1..) = u64::try_from(count)
+                     {
+                         budget.loop_call(positive)?;
++                    }
++                    if let Cow::Borrowed(body) = body {
++                        if count > 0 {
++                            callers[calls] = Caller {
++                                program,
++                                code,
++                                repeat: count,
++                            };
++                            calls += 1;
++                            (program, code) = (body, body);
++                        }
++                        continue;
+                     }
+                     for _ in 0..count {
+-                        self.execute_frame(ctx, &body, stack, max_stack, depth + 1, budget)?;
++                        self.execute_frame(ctx, &body, stack, max_stack, actual_depth + 1, budget)?;
+                         // The body's ENDF, an opcode FreeType runs and counts.
+                         budget.step()?;
+                     }
+@@ -2228,7 +2267,7 @@
+                                 isize::try_from(relative).map_err(|_| Error::InvalidArgument)?,
+                             )
+                             .ok_or(Error::InvalidArgument)?;
+-                        if target > program.len() && depth != 0 {
++                        if target > program.len() && depth + calls != 0 {
+                             return Err(Error::InvalidArgument);
+                         }
+                         code = program.get(target..).unwrap_or_default();
+@@ -2242,17 +2281,17 @@
+                 op @ (0x28 | 0x7b | 0x83 | 0x84 | 0x8f..=0xaf) => {
+                     let body = def_body(&self.instructions, ctx.published.instructions, op)
+                         .ok_or(Error::InvalidOpcode)?;
+-                    if depth >= MAX_CALL_DEPTH {
++                    let actual_depth = depth + calls;
++                    if actual_depth >= MAX_CALL_DEPTH {
+                         return Err(Error::StackOverflow);
+                     }
+-                    self.execute_frame(ctx, &body, stack, max_stack, depth + 1, budget)?;
++                    self.execute_frame(ctx, &body, stack, max_stack, actual_depth + 1, budget)?;
+                     // The body's ENDF, an opcode FreeType runs and counts.
+                     budget.step()?;
+                 }
+                 _ => return Err(Error::InvalidOpcode),
+             }
+         }
+-        Ok(())
+     }
+ }
+ 
+@@ -3376,4 +3415,107 @@
+     assert_eq!(vm.loop_limit(), 22_300);
+     vm.state.points[1] = alloc::vec![HintPoint::default(); 15];
+     assert_eq!(vm.loop_limit(), 250);
++}
++
++#[test]
++fn root_adr0323_i1_i2_published_calls_repeat_and_return() {
++    let mut vm = Interpreter::new(0, &[], 0x10000);
++    vm.glyph_count = 10;
++    let mut stack = alloc::vec::Vec::new();
++    // Function 7 adds one. Function 8 calls function 7.
++    vm.execute(
++        &[
++            0xb0, 7, 0x2c, 0xb0, 1, 0x60, 0x2d, 0xb0, 8, 0x2c, 0xb0, 7, 0x2b, 0x2d,
++        ],
++        &mut stack,
++        8,
++    )
++    .unwrap();
++    vm.publish();
++    stack.push(0);
++    vm.execute(&[0xb1, 3, 7, 0x2a, 0xb0, 8, 0x2b], &mut stack, 8)
++        .unwrap();
++    assert_eq!(stack, [4]);
++    vm.execute(
++        &[0xb1, 0, 7, 0x2a, 0xb8, 0xff, 0xff, 0xb0, 7, 0x2a],
++        &mut stack,
++        8,
++    )
++    .unwrap();
++    assert_eq!(stack, [4]);
+ }
++
++#[test]
++fn root_adr0323_i1_i2_published_endf_budget_and_jump_boundary() {
++    let mut vm = Interpreter::new(0, &[], 0x10000);
++    let mut stack = alloc::vec::Vec::new();
++    vm.execute(&[0xb0, 7, 0x2c, 0xb0, 1, 0x60, 0x2d], &mut stack, 8)
++        .unwrap();
++    vm.publish();
++    let mut state = vm.state.clone();
++    stack.push(0);
++    let mut budget = Budget::new(4, u64::MAX);
++    assert_eq!(
++        state.execute_frame(
++            vm.context(),
++            &[0xb0, 7, 0x2b],
++            &mut stack,
++            8,
++            0,
++            &mut budget
++        ),
++        Err(Error::ExecutionLimit)
++    );
++    assert_eq!(budget.instructions, 0);
++    stack.clear();
++    stack.push(0);
++    let mut budget = Budget::new(5, u64::MAX);
++    state
++        .execute_frame(
++            vm.context(),
++            &[0xb0, 7, 0x2b],
++            &mut stack,
++            8,
++            0,
++            &mut budget,
++        )
++        .unwrap();
++    assert_eq!(stack, [1]);
++    assert_eq!(budget.instructions, 0);
++
++    vm.execute(&[0xb0, 9, 0x2c, 0xb0, 5, 0x1c, 0x2d], &mut stack, 8)
++        .unwrap();
++    vm.publish();
++    assert_eq!(
++        vm.execute(&[0xb0, 9, 0x2b], &mut stack, 8),
++        Err(Error::InvalidArgument)
++    );
++}
++
++#[test]
++fn root_adr0323_i1_i2_published_depth_includes_idef() {
++    let mut vm = Interpreter::new(0, &[], 0x10000);
++    vm.state.instruction_def_limit = Some(1);
++    let mut stack = alloc::vec::Vec::new();
++    // IDEF 0x90 adds two; function 11 invokes it.
++    vm.execute(
++        &[
++            0xb0, 0x90, 0x89, 0xb0, 2, 0x60, 0x2d, 0xb0, 11, 0x2c, 0x90, 0x2d,
++        ],
++        &mut stack,
++        8,
++    )
++    .unwrap();
++    vm.publish();
++    stack.push(0);
++    vm.execute(&[0xb0, 11, 0x2b], &mut stack, 8).unwrap();
++    assert_eq!(stack, [2]);
++
++    vm.execute(&[0xb0, 12, 0x2c, 0xb0, 12, 0x2b, 0x2d], &mut stack, 8)
++        .unwrap();
++    vm.publish();
++    assert_eq!(
++        vm.execute(&[0xb0, 12, 0x2b], &mut stack, 8),
++        Err(Error::StackOverflow)
++    );
++}

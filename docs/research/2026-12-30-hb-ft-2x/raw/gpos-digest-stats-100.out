@@ -1,0 +1,2 @@
+GPOS_DIGEST_DIAG phase=cold n=100 runs=6 pair_glyphs=3 pair_classes=2 other=4 pair_sets=216 records=10893 full_at=0 table_switches=5 ok=100 fb=0 err=0 pixel_sum=3990390 total_pixels=66899
+GPOS_DIGEST_DIAG phase=warm n=100 runs=6 pair_glyphs=3 pair_classes=2 other=4 pair_sets=216 records=10893 full_at=0 table_switches=5 ok=100 fb=0 err=0 pixel_sum=3990390 total_pixels=66899

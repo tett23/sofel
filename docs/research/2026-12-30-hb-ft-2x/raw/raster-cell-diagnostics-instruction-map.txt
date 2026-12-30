@@ -1,0 +1,613 @@
+0x1001dd678 direct.rs:56 and x9, x12, #0x3ffff
+0x1001dd680 direct.rs:56 ldur x11, [x29, #-0xa0]
+0x1001dd684 direct.rs:57 ldr w13, [x11, x9, lsl #2]
+0x1001dd68c direct.rs:57 str w10, [x11, x9, lsl #2]
+0x1001dd694 direct.rs:58 and x9, x9, #0x3ffff
+0x1001dd698 direct.rs:59 ldr w10, [x11, x9, lsl #2]
+0x1001dd6a0 direct.rs:59 str w8, [x11, x9, lsl #2]
+0x1001dd7a4 direct.rs:56 and x16, x12, #0x3ffff
+0x1001dd7ac direct.rs:56 ldur x10, [x29, #-0xa0]
+0x1001dd7b0 direct.rs:57 ldr w21, [x10, x16, lsl #2]
+0x1001dd7b8 direct.rs:57 str w21, [x10, x16, lsl #2]
+0x1001dd7c4 direct.rs:58 and x21, x21, #0x3ffff
+0x1001dd7c8 direct.rs:59 ldr w24, [x10, x21, lsl #2]
+0x1001dd7d0 direct.rs:59 str w7, [x10, x21, lsl #2]
+0x1001dd88c direct.rs:56 and x9, x7, #0x3ffff
+0x1001dd890 direct.rs:56 mov x5, x10
+0x1001dd898 direct.rs:56 ldur x12, [x29, #-0xa0]
+0x1001dd89c direct.rs:57 ldr w15, [x12, x9, lsl #2]
+0x1001dd8a4 direct.rs:57 str w10, [x12, x9, lsl #2]
+0x1001dd8ac direct.rs:58 and x9, x9, #0x3ffff
+0x1001dd8b0 direct.rs:59 ldr w10, [x12, x9, lsl #2]
+0x1001dd8bc direct.rs:59 str w8, [x12, x9, lsl #2]
+0x1001dd93c direct.rs:56 and x16, x7, #0x3ffff
+0x1001dd944 direct.rs:56 ldur x23, [x29, #-0xa0]
+0x1001dd948 direct.rs:57 ldr w24, [x23, x16, lsl #2]
+0x1001dd950 direct.rs:57 str w24, [x23, x16, lsl #2]
+0x1001dd95c direct.rs:58 and x16, x16, #0x3ffff
+0x1001dd960 direct.rs:59 ldr w24, [x23, x16, lsl #2]
+0x1001dd968 direct.rs:59 str w12, [x23, x16, lsl #2]
+0x1001dda38 direct.rs:56 and x24, x7, #0x3ffff
+0x1001dda44 direct.rs:57 ldr w27, [x9, x24, lsl #2]
+0x1001dda4c direct.rs:57 str w26, [x9, x24, lsl #2]
+0x1001dda54 direct.rs:58 and x24, x24, #0x3ffff
+0x1001dda58 direct.rs:59 ldr w26, [x9, x24, lsl #2]
+0x1001dda60 direct.rs:59 str w16, [x9, x24, lsl #2]
+0x1001ddab4 direct.rs:56 ldur x9, [x29, #-0xa0]
+0x1001ddaf8 direct.rs:56 and x20, x7, #0x3ffff
+0x1001ddb10 direct.rs:57 ldr w28, [x9, x20, lsl #2]
+0x1001ddb18 direct.rs:57 str w24, [x9, x20, lsl #2]
+0x1001ddb28 direct.rs:58 and x24, x24, #0x3ffff
+0x1001ddb2c direct.rs:59 ldr w28, [x9, x24, lsl #2]
+0x1001ddb38 direct.rs:59 str w16, [x9, x24, lsl #2]
+0x1001ddb50 direct.rs:56 ldur x9, [x29, #-0xa0]
+0x1001ddb54 direct.rs:56 ldr x20, [sp, #0xa0]
+0x1001ddb58 direct.rs:56 ldur w1, [x29, #-0xe0]
+0x1001ddb5c direct.rs:56 b  <L44>
+0x1001ddc30 direct.rs:56 and x12, x21, #0x3ffff
+0x1001ddc34 direct.rs:56 add x12, x23, x12, lsl #2
+0x1001ddc38 direct.rs:57 ldp q2, q3, [x12]
+0x1001ddc44 direct.rs:57 stp q2, q3, [x12]
+0x1001ddc48 direct.rs:58 add w12, w21, #0x1
+0x1001ddc4c direct.rs:58 and x12, x12, #0x3ffff
+0x1001ddc50 direct.rs:58 add x12, x23, x12, lsl #2
+0x1001ddc54 direct.rs:59 ldp q2, q3, [x12]
+0x1001ddc60 direct.rs:59 stp q2, q3, [x12]
+0x1001ddcd0 direct.rs:56 and x24, x7, #0x3ffff
+0x1001ddcdc direct.rs:57 ldr w27, [x9, x24, lsl #2]
+0x1001ddce4 direct.rs:57 str w26, [x9, x24, lsl #2]
+0x1001ddcec direct.rs:58 and x24, x24, #0x3ffff
+0x1001ddcf0 direct.rs:59 ldr w26, [x9, x24, lsl #2]
+0x1001ddcf8 direct.rs:59 str w16, [x9, x24, lsl #2]
+0x1001ddd70 direct.rs:56 ldur x9, [x29, #-0xa0]
+0x1001dddb0 direct.rs:56 and x24, x7, #0x3ffff
+0x1001dddbc direct.rs:57 ldr w28, [x9, x24, lsl #2]
+0x1001dddc8 direct.rs:57 str w16, [x9, x24, lsl #2]
+0x1001dddd0 direct.rs:58 and x16, x16, #0x3ffff
+0x1001dddd4 direct.rs:59 ldr w24, [x9, x16, lsl #2]
+0x1001ddddc direct.rs:59 str w15, [x9, x16, lsl #2]
+0x1001dde08 direct.rs:56 ldur x9, [x29, #-0xa0]
+0x1001dde6c direct.rs:56 and x12, x7, #0x3ffff
+0x1001dde70 direct.rs:57 ldr w15, [x23, x12, lsl #2]
+0x1001dde78 direct.rs:57 str w15, [x23, x12, lsl #2]
+0x1001dde80 direct.rs:58 and x12, x12, #0x3ffff
+0x1001dde84 direct.rs:59 ldr w15, [x23, x12, lsl #2]
+0x1001dde8c direct.rs:59 str w15, [x23, x12, lsl #2]
+0x1001ddeac direct.rs:56 and x9, x7, #0x3ffff
+0x1001ddeb0 direct.rs:57 ldr w12, [x23, x9, lsl #2]
+0x1001ddeb8 direct.rs:57 str w12, [x23, x9, lsl #2]
+0x1001ddec0 direct.rs:58 and x9, x9, #0x3ffff
+0x1001ddec4 direct.rs:59 ldr w12, [x23, x9, lsl #2]
+0x1001ddecc direct.rs:59 str w8, [x23, x9, lsl #2]
+0x1001dded0 direct.rs:59 mov w28, #0x100             ; =256
+0x1001ddf64 direct.rs:56 and x23, x12, #0x3ffff
+0x1001ddf70 direct.rs:57 ldr w24, [x8, x23, lsl #2]
+0x1001ddf7c direct.rs:57 str w22, [x8, x23, lsl #2]
+0x1001ddf84 direct.rs:58 and x22, x22, #0x3ffff
+0x1001ddf88 direct.rs:59 ldr w23, [x8, x22, lsl #2]
+0x1001ddf90 direct.rs:59 str w10, [x8, x22, lsl #2]
+0x1001ddfb8 direct.rs:56 ldur x8, [x29, #-0xa0]
+0x1001ddfc8 direct.rs:56 and x13, x12, #0x3ffff
+0x1001ddfd4 direct.rs:57 ldr w14, [x8, x13, lsl #2]
+0x1001ddfdc direct.rs:57 str w11, [x8, x13, lsl #2]
+0x1001ddfe4 direct.rs:58 and x11, x11, #0x3ffff
+0x1001ddfe8 direct.rs:59 ldr w12, [x8, x11, lsl #2]
+0x1001ddff0 direct.rs:59 str w9, [x8, x11, lsl #2]
+0x1001de018 direct.rs:56 ldur x8, [x29, #-0xa0]
+0x1001de064 direct.rs:56 and x25, x12, #0x3ffff
+0x1001de078 direct.rs:57 ldr w27, [x8, x25, lsl #2]
+0x1001de080 direct.rs:57 str w24, [x8, x25, lsl #2]
+0x1001de08c direct.rs:58 and x25, x25, #0x3ffff
+0x1001de090 direct.rs:59 ldr w27, [x8, x25, lsl #2]
+0x1001de098 direct.rs:59 str w1, [x8, x25, lsl #2]
+0x1001de0b0 direct.rs:56 ldur x8, [x29, #-0xa0]
+0x1001de0c0 direct.rs:56 and x11, x12, #0x3ffff
+0x1001de0d0 direct.rs:57 ldr w14, [x8, x11, lsl #2]
+0x1001de0d8 direct.rs:57 str w13, [x8, x11, lsl #2]
+0x1001de0e0 direct.rs:58 and x11, x11, #0x3ffff
+0x1001de0e4 direct.rs:59 ldr w12, [x8, x11, lsl #2]
+0x1001de0ec direct.rs:59 str w9, [x8, x11, lsl #2]
+0x1001de0f0 direct.rs:59 ldr w3, [sp, #0x3c]
+0x1001de0f4 direct.rs:59 ldr q6, [sp, #0x80]
+0x1001de1b0 direct.rs:56 and x17, x12, #0x3ffff
+0x1001de1b4 direct.rs:57 ldr w7, [x10, x17, lsl #2]
+0x1001de1bc direct.rs:57 str w7, [x10, x17, lsl #2]
+0x1001de1c4 direct.rs:58 and x17, x17, #0x3ffff
+0x1001de1c8 direct.rs:59 ldr w7, [x10, x17, lsl #2]
+0x1001de1d0 direct.rs:59 str w7, [x10, x17, lsl #2]
+0x1001de1f0 direct.rs:56 and x11, x12, #0x3ffff
+0x1001de1f4 direct.rs:57 ldr w14, [x10, x11, lsl #2]
+0x1001de200 direct.rs:57 str w13, [x10, x11, lsl #2]
+0x1001de208 direct.rs:58 and x11, x11, #0x3ffff
+0x1001de210 direct.rs:59 ldr w9, [x10, x11, lsl #2]
+0x1001de218 direct.rs:59 str w8, [x10, x11, lsl #2]
+0x1001de26c direct.rs:56 and x23, x12, #0x3ffff
+0x1001de278 direct.rs:57 ldr w24, [x8, x23, lsl #2]
+0x1001de280 direct.rs:57 str w22, [x8, x23, lsl #2]
+0x1001de288 direct.rs:58 and x22, x22, #0x3ffff
+0x1001de28c direct.rs:59 ldr w23, [x8, x22, lsl #2]
+0x1001de294 direct.rs:59 str w10, [x8, x22, lsl #2]
+0x1001de2bc direct.rs:56 ldur x8, [x29, #-0xa0]
+0x1001de2cc direct.rs:56 and x13, x12, #0x3ffff
+0x1001de2dc direct.rs:57 ldr w14, [x8, x13, lsl #2]
+0x1001de2e4 direct.rs:57 str w11, [x8, x13, lsl #2]
+0x1001de2ec direct.rs:58 and x11, x11, #0x3ffff
+0x1001de2f0 direct.rs:59 ldr w12, [x8, x11, lsl #2]
+0x1001de2f8 direct.rs:59 str w9, [x8, x11, lsl #2]
+0x1001de2fc direct.rs:59 ldr q6, [sp, #0x80]
+0x1001de30c direct.rs:56 ldur x8, [x29, #-0xa0]
+0x1001de354 direct.rs:56 and x23, x12, #0x3ffff
+0x1001de360 direct.rs:57 ldr w24, [x8, x23, lsl #2]
+0x1001de368 direct.rs:57 str w22, [x8, x23, lsl #2]
+0x1001de370 direct.rs:58 and x22, x22, #0x3ffff
+0x1001de374 direct.rs:59 ldr w23, [x8, x22, lsl #2]
+0x1001de37c direct.rs:59 str w17, [x8, x22, lsl #2]
+0x1001de3a8 direct.rs:56 ldur x8, [x29, #-0xa0]
+0x1001de3b8 direct.rs:56 and x11, x12, #0x3ffff
+0x1001de3c8 direct.rs:57 ldr w14, [x8, x11, lsl #2]
+0x1001de3d0 direct.rs:57 str w13, [x8, x11, lsl #2]
+0x1001de3d8 direct.rs:58 and x11, x11, #0x3ffff
+0x1001de3dc direct.rs:59 ldr w12, [x8, x11, lsl #2]
+0x1001de3e4 direct.rs:59 str w9, [x8, x11, lsl #2]
+0x1001de3e8 direct.rs:59 mov w28, #0x100             ; =256
+0x1001de3ec direct.rs:59 ldr q6, [sp, #0x80]
+0x1001de418 direct.rs:56 and x24, x22, #0x3ffff
+0x1001de41c direct.rs:56 add x24, x10, x24, lsl #2
+0x1001de420 direct.rs:57 ldp q2, q3, [x24]
+0x1001de42c direct.rs:57 stp q2, q3, [x24]
+0x1001de430 direct.rs:58 add w24, w22, #0x1
+0x1001de434 direct.rs:58 and x24, x24, #0x3ffff
+0x1001de438 direct.rs:58 add x24, x10, x24, lsl #2
+0x1001de43c direct.rs:59 ldp q2, q3, [x24]
+0x1001de448 direct.rs:59 stp q2, q3, [x24]
+0x1001de4d4 direct.rs:56 and x15, x10, #0x3ffff
+0x1001de4dc direct.rs:56 ldur x12, [x29, #-0xa0]
+0x1001de4e0 direct.rs:57 ldr w22, [x12, x15, lsl #2]
+0x1001de4e8 direct.rs:57 str w22, [x12, x15, lsl #2]
+0x1001de4f4 direct.rs:58 and x22, x22, #0x3ffff
+0x1001de4f8 direct.rs:59 ldr w23, [x12, x22, lsl #2]
+0x1001de500 direct.rs:59 str w1, [x12, x22, lsl #2]
+0x1001de538 direct.rs:56 and x1, x10, #0x3ffff
+0x1001de53c direct.rs:57 ldr w5, [x12, x1, lsl #2]
+0x1001de544 direct.rs:57 str w5, [x12, x1, lsl #2]
+0x1001de54c direct.rs:58 and x1, x1, #0x3ffff
+0x1001de550 direct.rs:59 ldr w5, [x12, x1, lsl #2]
+0x1001de558 direct.rs:59 str w5, [x12, x1, lsl #2]
+0x1001de578 direct.rs:56 and x9, x10, #0x3ffff
+0x1001de57c direct.rs:57 ldr w14, [x12, x9, lsl #2]
+0x1001de588 direct.rs:57 str w13, [x12, x9, lsl #2]
+0x1001de590 direct.rs:58 and x9, x9, #0x3ffff
+0x1001de598 direct.rs:59 ldr w10, [x12, x9, lsl #2]
+0x1001de5a0 direct.rs:59 str w8, [x12, x9, lsl #2]
+0x1001de5a4 direct.rs:59 ldur x17, [x29, #-0xa8]
+0x1001de5a8 direct.rs:59 mov w28, #0x100             ; =256
+0x1001de5ac direct.rs:59 mov w24, #0x200             ; =512
+0x1001de5b0 direct.rs:59 ldr x22, [sp, #0xa8]
+0x1001de5b4 direct.rs:59 ldr x1, [sp, #0x98]
+0x1001de5b8 direct.rs:59 ldr q6, [sp, #0x80]
+0x1001de5bc direct.rs:59 mov x23, x30
+0x1001de5c0 direct.rs:59 b  <L139>
+0x1001de7d8 direct.rs:56 and x9, x10, #0x3ffff
+0x1001de7e0 direct.rs:56 ldp x17, x12, [x29, #-0xa8]
+0x1001de7e4 direct.rs:57 ldr w14, [x12, x9, lsl #2]
+0x1001de7ec direct.rs:57 str w11, [x12, x9, lsl #2]
+0x1001de7f4 direct.rs:58 and x9, x9, #0x3ffff
+0x1001de7f8 direct.rs:59 ldr w10, [x12, x9, lsl #2]
+0x1001de800 direct.rs:59 str w8, [x12, x9, lsl #2]
+0x1001de804 direct.rs:59 ldr x1, [sp, #0x98]
+0x1001de898 direct.rs:56 and x10, x1, #0x3ffff
+0x1001de8a4 direct.rs:56 ldur x14, [x29, #-0xa0]
+0x1001de8a8 direct.rs:57 ldr w17, [x14, x10, lsl #2]
+0x1001de8b0 direct.rs:57 str w13, [x14, x10, lsl #2]
+0x1001de8b8 direct.rs:58 and x10, x10, #0x3ffff
+0x1001de8bc direct.rs:59 ldr w13, [x14, x10, lsl #2]
+0x1001de8c4 direct.rs:59 str w8, [x14, x10, lsl #2]
+0x1001de8c8 direct.rs:59 mov x14, x5
+0x1001de94c direct.rs:56 and x14, x1, #0x3ffff
+0x1001de954 direct.rs:56 ldur x7, [x29, #-0xa0]
+0x1001de958 direct.rs:57 ldr w23, [x7, x14, lsl #2]
+0x1001de960 direct.rs:57 str w23, [x7, x14, lsl #2]
+0x1001de96c direct.rs:58 and x14, x14, #0x3ffff
+0x1001de970 direct.rs:59 ldr w23, [x7, x14, lsl #2]
+0x1001de978 direct.rs:59 str w10, [x7, x14, lsl #2]
+0x1001dea40 direct.rs:56 and x27, x1, #0x3ffff
+0x1001dea4c direct.rs:57 ldr w28, [x25, x27, lsl #2]
+0x1001dea58 direct.rs:57 str w26, [x25, x27, lsl #2]
+0x1001dea60 direct.rs:58 and x26, x26, #0x3ffff
+0x1001dea64 direct.rs:59 ldr w27, [x25, x26, lsl #2]
+0x1001dea6c direct.rs:59 str w14, [x25, x26, lsl #2]
+0x1001dea94 direct.rs:56 ldur x25, [x29, #-0xa0]
+0x1001deaac direct.rs:56 and x13, x1, #0x3ffff
+0x1001deab0 direct.rs:56 mov w24, #0x200             ; =512
+0x1001deab8 direct.rs:57 ldr w17, [x25, x13, lsl #2]
+0x1001deac0 direct.rs:57 str w14, [x25, x13, lsl #2]
+0x1001deac8 direct.rs:58 and x13, x13, #0x3ffff
+0x1001deacc direct.rs:59 ldr w14, [x25, x13, lsl #2]
+0x1001dead4 direct.rs:59 str w8, [x25, x13, lsl #2]
+0x1001dead8 direct.rs:59 ldr w15, [sp, #0xd0]
+0x1001deadc direct.rs:59 ldr x16, [sp, #0xb8]
+0x1001deae0 direct.rs:59 b  <L104>
+0x1001deb10 direct.rs:56 ldur x13, [x29, #-0xa0]
+0x1001deb64 direct.rs:56 and x27, x1, #0x3ffff
+0x1001deb78 direct.rs:57 ldr w2, [x13, x27, lsl #2]
+0x1001deb80 direct.rs:57 str w2, [x13, x27, lsl #2]
+0x1001deb8c direct.rs:58 and x24, x24, #0x3ffff
+0x1001deb90 direct.rs:59 ldr w27, [x13, x24, lsl #2]
+0x1001deb98 direct.rs:59 str w14, [x13, x24, lsl #2]
+0x1001debb0 direct.rs:56 ldur x13, [x29, #-0xa0]
+0x1001debc0 direct.rs:56 and x14, x1, #0x3ffff
+0x1001debc4 direct.rs:56 mov w24, #0x200             ; =512
+0x1001debcc direct.rs:57 ldr w2, [x13, x14, lsl #2]
+0x1001debd4 direct.rs:57 str w17, [x13, x14, lsl #2]
+0x1001debdc direct.rs:58 and x14, x14, #0x3ffff
+0x1001debe0 direct.rs:59 ldr w17, [x13, x14, lsl #2]
+0x1001debe8 direct.rs:59 str w8, [x13, x14, lsl #2]
+0x1001debec direct.rs:59 ldr x0, [sp, #0x70]
+0x1001debf0 direct.rs:59 ldr w4, [sp, #0xb4]
+0x1001debf4 direct.rs:59 ldr w3, [sp, #0x3c]
+0x1001debf8 direct.rs:59 b  <L102>
+0x1001ded00 direct.rs:56 and x27, x1, #0x3ffff
+0x1001ded0c direct.rs:57 ldr w28, [x25, x27, lsl #2]
+0x1001ded18 direct.rs:57 str w26, [x25, x27, lsl #2]
+0x1001ded20 direct.rs:58 and x26, x26, #0x3ffff
+0x1001ded24 direct.rs:59 ldr w27, [x25, x26, lsl #2]
+0x1001ded2c direct.rs:59 str w14, [x25, x26, lsl #2]
+0x1001ded54 direct.rs:56 ldur x25, [x29, #-0xa0]
+0x1001ded64 direct.rs:56 and x13, x1, #0x3ffff
+0x1001ded68 direct.rs:56 mov w24, #0x200             ; =512
+0x1001ded70 direct.rs:57 ldr w17, [x25, x13, lsl #2]
+0x1001ded78 direct.rs:57 str w14, [x25, x13, lsl #2]
+0x1001ded80 direct.rs:58 and x13, x13, #0x3ffff
+0x1001ded84 direct.rs:59 ldr w14, [x25, x13, lsl #2]
+0x1001ded8c direct.rs:59 str w8, [x25, x13, lsl #2]
+0x1001ded90 direct.rs:59 b  <L103>
+0x1001ded9c direct.rs:56 ldur x13, [x29, #-0xa0]
+0x1001dede4 direct.rs:56 and x24, x1, #0x3ffff
+0x1001dedf0 direct.rs:57 ldr w28, [x13, x24, lsl #2]
+0x1001dedf8 direct.rs:57 str w21, [x13, x24, lsl #2]
+0x1001dee00 direct.rs:58 and x21, x21, #0x3ffff
+0x1001dee04 direct.rs:59 ldr w24, [x13, x21, lsl #2]
+0x1001dee0c direct.rs:59 str w14, [x13, x21, lsl #2]
+0x1001dee38 direct.rs:56 ldur x13, [x29, #-0xa0]
+0x1001dee48 direct.rs:56 and x14, x1, #0x3ffff
+0x1001dee4c direct.rs:56 mov w24, #0x200             ; =512
+0x1001dee54 direct.rs:57 ldr w5, [x13, x14, lsl #2]
+0x1001dee5c direct.rs:57 str w17, [x13, x14, lsl #2]
+0x1001dee64 direct.rs:58 and x14, x14, #0x3ffff
+0x1001dee68 direct.rs:59 ldr w17, [x13, x14, lsl #2]
+0x1001dee70 direct.rs:59 str w8, [x13, x14, lsl #2]
+0x1001deee0 direct.rs:56 and x10, x13, #0x3ffff
+0x1001deee4 direct.rs:56 add x10, x7, x10, lsl #2
+0x1001deee8 direct.rs:57 ldp q2, q3, [x10]
+0x1001deef4 direct.rs:57 stp q2, q3, [x10]
+0x1001deef8 direct.rs:58 add w10, w13, #0x1
+0x1001deefc direct.rs:58 and x10, x10, #0x3ffff
+0x1001def00 direct.rs:58 add x10, x7, x10, lsl #2
+0x1001def04 direct.rs:59 ldp q2, q3, [x10]
+0x1001def10 direct.rs:59 stp q2, q3, [x10]
+0x1001def44 direct.rs:56 and x10, x1, #0x3ffff
+0x1001def48 direct.rs:57 ldr w13, [x7, x10, lsl #2]
+0x1001def50 direct.rs:57 str w13, [x7, x10, lsl #2]
+0x1001def58 direct.rs:58 and x10, x10, #0x3ffff
+0x1001def5c direct.rs:59 ldr w13, [x7, x10, lsl #2]
+0x1001def64 direct.rs:59 str w13, [x7, x10, lsl #2]
+0x1001def84 direct.rs:56 and x10, x1, #0x3ffff
+0x1001def88 direct.rs:57 ldr w13, [x7, x10, lsl #2]
+0x1001def8c direct.rs:57 ldur w17, [x29, #-0xe0]
+0x1001def94 direct.rs:57 str w13, [x7, x10, lsl #2]
+0x1001def9c direct.rs:58 and x10, x10, #0x3ffff
+0x1001defa0 direct.rs:59 ldr w13, [x7, x10, lsl #2]
+0x1001defa8 direct.rs:59 str w8, [x7, x10, lsl #2]
+0x1001defac direct.rs:59 mov w28, #0x100             ; =256
+0x1001defb0 direct.rs:59 ldur x7, [x29, #-0xd8]
+0x1001defb4 direct.rs:59 ldur x30, [x29, #-0xb8]
+0x1001df058 direct.rs:56 and x23, x10, #0x3ffff
+0x1001df064 direct.rs:57 ldr w24, [x14, x23, lsl #2]
+0x1001df06c direct.rs:57 str w22, [x14, x23, lsl #2]
+0x1001df074 direct.rs:58 and x22, x22, #0x3ffff
+0x1001df078 direct.rs:59 ldr w23, [x14, x22, lsl #2]
+0x1001df080 direct.rs:59 str w16, [x14, x22, lsl #2]
+0x1001df0f0 direct.rs:56 and x15, x11, #0x3ffff
+0x1001df0f8 direct.rs:56 ldur x12, [x29, #-0xa0]
+0x1001df0fc direct.rs:57 ldr w21, [x12, x15, lsl #2]
+0x1001df104 direct.rs:57 str w21, [x12, x15, lsl #2]
+0x1001df110 direct.rs:58 and x21, x21, #0x3ffff
+0x1001df114 direct.rs:59 ldr w23, [x12, x21, lsl #2]
+0x1001df11c direct.rs:59 str w5, [x12, x21, lsl #2]
+0x1001df154 direct.rs:56 and x16, x11, #0x3ffff
+0x1001df158 direct.rs:57 ldr w5, [x12, x16, lsl #2]
+0x1001df160 direct.rs:57 str w5, [x12, x16, lsl #2]
+0x1001df168 direct.rs:58 and x16, x16, #0x3ffff
+0x1001df16c direct.rs:59 ldr w5, [x12, x16, lsl #2]
+0x1001df174 direct.rs:59 str w5, [x12, x16, lsl #2]
+0x1001df194 direct.rs:56 and x10, x11, #0x3ffff
+0x1001df198 direct.rs:57 ldr w13, [x12, x10, lsl #2]
+0x1001df1a4 direct.rs:57 str w13, [x12, x10, lsl #2]
+0x1001df1ac direct.rs:58 and x10, x10, #0x3ffff
+0x1001df1b4 direct.rs:59 ldr w9, [x12, x10, lsl #2]
+0x1001df1bc direct.rs:59 str w8, [x12, x10, lsl #2]
+0x1001df1c0 direct.rs:59 ldur x17, [x29, #-0xa8]
+0x1001df1c4 direct.rs:59 mov w28, #0x100             ; =256
+0x1001df1c8 direct.rs:59 mov w24, #0x200             ; =512
+0x1001df1cc direct.rs:59 b  <L137>
+0x1001df1e4 direct.rs:56 ldur x14, [x29, #-0xa0]
+0x1001df234 direct.rs:56 and x25, x10, #0x3ffff
+0x1001df248 direct.rs:57 ldr w27, [x14, x25, lsl #2]
+0x1001df250 direct.rs:57 str w24, [x14, x25, lsl #2]
+0x1001df25c direct.rs:58 and x25, x25, #0x3ffff
+0x1001df260 direct.rs:59 ldr w27, [x14, x25, lsl #2]
+0x1001df268 direct.rs:59 str w1, [x14, x25, lsl #2]
+0x1001df28c direct.rs:56 and x9, x11, #0x3ffff
+0x1001df290 direct.rs:56 mov w24, #0x200             ; =512
+0x1001df298 direct.rs:56 ldur x12, [x29, #-0xa0]
+0x1001df29c direct.rs:57 ldr w13, [x12, x9, lsl #2]
+0x1001df2a4 direct.rs:57 str w10, [x12, x9, lsl #2]
+0x1001df2ac direct.rs:58 and x9, x9, #0x3ffff
+0x1001df2b0 direct.rs:59 ldr w10, [x12, x9, lsl #2]
+0x1001df2b8 direct.rs:59 str w8, [x12, x9, lsl #2]
+0x1001df2bc direct.rs:59 b  <L136>
+0x1001df384 direct.rs:56 and x23, x5, #0x3ffff
+0x1001df388 direct.rs:56 add x23, x12, x23, lsl #2
+0x1001df38c direct.rs:57 ldp q2, q3, [x23]
+0x1001df398 direct.rs:57 stp q2, q3, [x23]
+0x1001df39c direct.rs:58 add w23, w5, #0x1
+0x1001df3a0 direct.rs:58 and x23, x23, #0x3ffff
+0x1001df3a4 direct.rs:58 add x23, x12, x23, lsl #2
+0x1001df3a8 direct.rs:59 ldp q2, q3, [x23]
+0x1001df3b4 direct.rs:59 stp q2, q3, [x23]
+0x1001df41c direct.rs:56 and x23, x10, #0x3ffff
+0x1001df428 direct.rs:57 ldr w24, [x14, x23, lsl #2]
+0x1001df430 direct.rs:57 str w22, [x14, x23, lsl #2]
+0x1001df438 direct.rs:58 and x22, x22, #0x3ffff
+0x1001df43c direct.rs:59 ldr w23, [x14, x22, lsl #2]
+0x1001df444 direct.rs:59 str w16, [x14, x22, lsl #2]
+0x1001df50c direct.rs:56 and x23, x11, #0x3ffff
+0x1001df518 direct.rs:57 ldr w24, [x8, x23, lsl #2]
+0x1001df520 direct.rs:57 str w22, [x8, x23, lsl #2]
+0x1001df528 direct.rs:58 and x22, x22, #0x3ffff
+0x1001df52c direct.rs:59 ldr w23, [x8, x22, lsl #2]
+0x1001df534 direct.rs:59 str w16, [x8, x22, lsl #2]
+0x1001df560 direct.rs:56 ldur x14, [x29, #-0xa0]
+0x1001df5a8 direct.rs:56 and x23, x10, #0x3ffff
+0x1001df5b4 direct.rs:57 ldr w24, [x14, x23, lsl #2]
+0x1001df5bc direct.rs:57 str w22, [x14, x23, lsl #2]
+0x1001df5c4 direct.rs:58 and x22, x22, #0x3ffff
+0x1001df5c8 direct.rs:59 ldr w23, [x14, x22, lsl #2]
+0x1001df5d0 direct.rs:59 str w17, [x14, x22, lsl #2]
+0x1001df67c direct.rs:56 ldur x8, [x29, #-0xa0]
+0x1001df6c8 direct.rs:56 and x25, x11, #0x3ffff
+0x1001df6dc direct.rs:57 ldr w27, [x8, x25, lsl #2]
+0x1001df6e4 direct.rs:57 str w24, [x8, x25, lsl #2]
+0x1001df6f0 direct.rs:58 and x25, x25, #0x3ffff
+0x1001df6f4 direct.rs:59 ldr w27, [x8, x25, lsl #2]
+0x1001df6fc direct.rs:59 str w1, [x8, x25, lsl #2]
+0x1001df7dc direct.rs:56 and x23, x7, #0x3ffff
+0x1001df7e0 direct.rs:56 add x23, x12, x23, lsl #2
+0x1001df7e4 direct.rs:57 ldp q2, q3, [x23]
+0x1001df7f0 direct.rs:57 stp q2, q3, [x23]
+0x1001df7f4 direct.rs:58 add w23, w7, #0x1
+0x1001df7f8 direct.rs:58 and x23, x23, #0x3ffff
+0x1001df7fc direct.rs:58 add x23, x12, x23, lsl #2
+0x1001df800 direct.rs:59 ldp q2, q3, [x23]
+0x1001df80c direct.rs:59 stp q2, q3, [x23]
+0x1001df870 direct.rs:56 and x23, x11, #0x3ffff
+0x1001df87c direct.rs:57 ldr w24, [x8, x23, lsl #2]
+0x1001df884 direct.rs:57 str w22, [x8, x23, lsl #2]
+0x1001df88c direct.rs:58 and x22, x22, #0x3ffff
+0x1001df890 direct.rs:59 ldr w23, [x8, x22, lsl #2]
+0x1001df898 direct.rs:59 str w16, [x8, x22, lsl #2]
+0x1001df8d0 direct.rs:56 ldur x8, [x29, #-0xa0]
+0x1001df910 direct.rs:56 and x23, x11, #0x3ffff
+0x1001df91c direct.rs:57 ldr w24, [x8, x23, lsl #2]
+0x1001df924 direct.rs:57 str w22, [x8, x23, lsl #2]
+0x1001df92c direct.rs:58 and x22, x22, #0x3ffff
+0x1001df930 direct.rs:59 ldr w23, [x8, x22, lsl #2]
+0x1001df938 direct.rs:59 str w16, [x8, x22, lsl #2]
+0x1001dfa38 direct.rs:56 b  <L185>
+0x1001dfb20 direct.rs:56 and x12, x17, #0x3ffff
+0x1001dfb2c direct.rs:56 ldur x16, [x29, #-0xa0]
+0x1001dfb30 direct.rs:57 ldr w1, [x16, x12, lsl #2]
+0x1001dfb38 direct.rs:57 str w13, [x16, x12, lsl #2]
+0x1001dfb40 direct.rs:58 and x12, x12, #0x3ffff
+0x1001dfb44 direct.rs:59 ldr w13, [x16, x12, lsl #2]
+0x1001dfb4c direct.rs:59 str w9, [x16, x12, lsl #2]
+0x1001dfb50 direct.rs:59 mov x16, x5
+0x1001dfb54 direct.rs:59 ldur x17, [x29, #-0xa8]
+0x1001dfbd8 direct.rs:56 and x13, x17, #0x3ffff
+0x1001dfbe0 direct.rs:56 ldur x7, [x29, #-0xa0]
+0x1001dfbe4 direct.rs:57 ldr w23, [x7, x13, lsl #2]
+0x1001dfbec direct.rs:57 str w23, [x7, x13, lsl #2]
+0x1001dfbf8 direct.rs:58 and x13, x13, #0x3ffff
+0x1001dfbfc direct.rs:59 ldr w23, [x7, x13, lsl #2]
+0x1001dfc04 direct.rs:59 str w9, [x7, x13, lsl #2]
+0x1001dfcd4 direct.rs:56 and x24, x17, #0x3ffff
+0x1001dfce0 direct.rs:57 ldr w27, [x25, x24, lsl #2]
+0x1001dfce8 direct.rs:57 str w26, [x25, x24, lsl #2]
+0x1001dfcf0 direct.rs:58 and x24, x24, #0x3ffff
+0x1001dfcf4 direct.rs:59 ldr w26, [x25, x24, lsl #2]
+0x1001dfcfc direct.rs:59 str w13, [x25, x24, lsl #2]
+0x1001dfd24 direct.rs:56 ldur x25, [x29, #-0xa0]
+0x1001dfd3c direct.rs:56 and x13, x17, #0x3ffff
+0x1001dfd40 direct.rs:56 mov w24, #0x200             ; =512
+0x1001dfd48 direct.rs:57 ldr w1, [x25, x13, lsl #2]
+0x1001dfd50 direct.rs:57 str w16, [x25, x13, lsl #2]
+0x1001dfd58 direct.rs:58 and x13, x13, #0x3ffff
+0x1001dfd5c direct.rs:59 ldr w16, [x25, x13, lsl #2]
+0x1001dfd64 direct.rs:59 str w9, [x25, x13, lsl #2]
+0x1001dfd68 direct.rs:59 ldur x17, [x29, #-0xa8]
+0x1001dfd6c direct.rs:59 mov w28, #0x100             ; =256
+0x1001dfd70 direct.rs:59 ldur w14, [x29, #-0xd8]
+0x1001dfd74 direct.rs:59 ldr x15, [sp, #0xc0]
+0x1001dfd78 direct.rs:59 b  <L177>
+0x1001dfda8 direct.rs:56 ldur x12, [x29, #-0xa0]
+0x1001dfdf8 direct.rs:56 and x27, x17, #0x3ffff
+0x1001dfe0c direct.rs:57 ldr w2, [x12, x27, lsl #2]
+0x1001dfe14 direct.rs:57 str w2, [x12, x27, lsl #2]
+0x1001dfe20 direct.rs:58 and x24, x24, #0x3ffff
+0x1001dfe24 direct.rs:59 ldr w27, [x12, x24, lsl #2]
+0x1001dfe2c direct.rs:59 str w13, [x12, x24, lsl #2]
+0x1001dfe44 direct.rs:56 ldur x12, [x29, #-0xa0]
+0x1001dfe58 direct.rs:56 and x16, x17, #0x3ffff
+0x1001dfe5c direct.rs:56 mov w24, #0x200             ; =512
+0x1001dfe64 direct.rs:57 ldr w2, [x12, x16, lsl #2]
+0x1001dfe6c direct.rs:57 str w1, [x12, x16, lsl #2]
+0x1001dfe74 direct.rs:58 and x16, x16, #0x3ffff
+0x1001dfe78 direct.rs:59 ldr w17, [x12, x16, lsl #2]
+0x1001dfe80 direct.rs:59 str w9, [x12, x16, lsl #2]
+0x1001dfe84 direct.rs:59 ldr w4, [sp, #0xb4]
+0x1001dfe88 direct.rs:59 ldr w3, [sp, #0x3c]
+0x1001dfe8c direct.rs:59 ldr w2, [sp, #0xc]
+0x1001dfe90 direct.rs:59 b  <L175>
+0x1001dff90 direct.rs:56 and x24, x17, #0x3ffff
+0x1001dff9c direct.rs:57 ldr w27, [x25, x24, lsl #2]
+0x1001dffa4 direct.rs:57 str w26, [x25, x24, lsl #2]
+0x1001dffac direct.rs:58 and x24, x24, #0x3ffff
+0x1001dffb0 direct.rs:59 ldr w26, [x25, x24, lsl #2]
+0x1001dffb8 direct.rs:59 str w13, [x25, x24, lsl #2]
+0x1001dffe0 direct.rs:56 ldur x25, [x29, #-0xa0]
+0x1001dfff4 direct.rs:56 and x13, x17, #0x3ffff
+0x1001dfff8 direct.rs:56 mov w24, #0x200             ; =512
+0x1001e0000 direct.rs:57 ldr w1, [x25, x13, lsl #2]
+0x1001e0008 direct.rs:57 str w16, [x25, x13, lsl #2]
+0x1001e0010 direct.rs:58 and x13, x13, #0x3ffff
+0x1001e0014 direct.rs:59 ldr w16, [x25, x13, lsl #2]
+0x1001e001c direct.rs:59 str w9, [x25, x13, lsl #2]
+0x1001e0020 direct.rs:59 b  <L176>
+0x1001e002c direct.rs:56 ldur x12, [x29, #-0xa0]
+0x1001e0074 direct.rs:56 and x24, x17, #0x3ffff
+0x1001e0080 direct.rs:57 ldr w28, [x12, x24, lsl #2]
+0x1001e0088 direct.rs:57 str w21, [x12, x24, lsl #2]
+0x1001e0090 direct.rs:58 and x21, x21, #0x3ffff
+0x1001e0094 direct.rs:59 ldr w24, [x12, x21, lsl #2]
+0x1001e009c direct.rs:59 str w13, [x12, x21, lsl #2]
+0x1001e00c8 direct.rs:56 ldur x12, [x29, #-0xa0]
+0x1001e00dc direct.rs:56 and x16, x17, #0x3ffff
+0x1001e00e0 direct.rs:56 mov w24, #0x200             ; =512
+0x1001e00e8 direct.rs:57 ldr w5, [x12, x16, lsl #2]
+0x1001e00f0 direct.rs:57 str w1, [x12, x16, lsl #2]
+0x1001e00f8 direct.rs:58 and x16, x16, #0x3ffff
+0x1001e00fc direct.rs:59 ldr w17, [x12, x16, lsl #2]
+0x1001e0104 direct.rs:59 str w9, [x12, x16, lsl #2]
+0x1001e0168 direct.rs:56 and x9, x12, #0x3ffff
+0x1001e016c direct.rs:56 add x9, x7, x9, lsl #2
+0x1001e0170 direct.rs:57 ldp q2, q3, [x9]
+0x1001e017c direct.rs:57 stp q2, q3, [x9]
+0x1001e0180 direct.rs:58 add w9, w12, #0x1
+0x1001e0184 direct.rs:58 and x9, x9, #0x3ffff
+0x1001e0188 direct.rs:58 add x9, x7, x9, lsl #2
+0x1001e018c direct.rs:59 ldp q2, q3, [x9]
+0x1001e0198 direct.rs:59 stp q2, q3, [x9]
+0x1001e01c4 direct.rs:56 and x9, x17, #0x3ffff
+0x1001e01c8 direct.rs:57 ldr w13, [x7, x9, lsl #2]
+0x1001e01d0 direct.rs:57 str w13, [x7, x9, lsl #2]
+0x1001e01d8 direct.rs:58 and x9, x9, #0x3ffff
+0x1001e01dc direct.rs:59 ldr w13, [x7, x9, lsl #2]
+0x1001e01e4 direct.rs:59 str w13, [x7, x9, lsl #2]
+0x1001e0208 direct.rs:56 and x12, x17, #0x3ffff
+0x1001e020c direct.rs:57 ldr w13, [x7, x12, lsl #2]
+0x1001e0210 direct.rs:57 ldr w5, [sp, #0xd0]
+0x1001e0218 direct.rs:57 str w13, [x7, x12, lsl #2]
+0x1001e0220 direct.rs:58 and x12, x12, #0x3ffff
+0x1001e0224 direct.rs:59 ldr w13, [x7, x12, lsl #2]
+0x1001e022c direct.rs:59 str w9, [x7, x12, lsl #2]
+0x1001e0230 direct.rs:59 ldur x17, [x29, #-0xa8]
+0x1001e0234 direct.rs:59 mov w28, #0x100             ; =256
+0x1001e0238 direct.rs:59 ldur x7, [x29, #-0xe0]
+0x1001e02e4 direct.rs:56 and x14, x9, #0x3ffff
+0x1001e02ec direct.rs:56 ldur x12, [x29, #-0xa0]
+0x1001e02f0 direct.rs:57 ldr w21, [x12, x14, lsl #2]
+0x1001e02f8 direct.rs:57 str w21, [x12, x14, lsl #2]
+0x1001e0304 direct.rs:58 and x21, x21, #0x3ffff
+0x1001e0308 direct.rs:59 ldr w23, [x12, x21, lsl #2]
+0x1001e0310 direct.rs:59 str w5, [x12, x21, lsl #2]
+0x1001e0348 direct.rs:56 and x16, x9, #0x3ffff
+0x1001e034c direct.rs:57 ldr w5, [x12, x16, lsl #2]
+0x1001e0354 direct.rs:57 str w5, [x12, x16, lsl #2]
+0x1001e035c direct.rs:58 and x16, x16, #0x3ffff
+0x1001e0360 direct.rs:59 ldr w5, [x12, x16, lsl #2]
+0x1001e0368 direct.rs:59 str w5, [x12, x16, lsl #2]
+0x1001e0388 direct.rs:56 b  <L198>
+0x1001e0410 direct.rs:56 and x23, x9, #0x3ffff
+0x1001e041c direct.rs:57 ldr w24, [x15, x23, lsl #2]
+0x1001e0424 direct.rs:57 str w22, [x15, x23, lsl #2]
+0x1001e042c direct.rs:58 and x22, x22, #0x3ffff
+0x1001e0430 direct.rs:59 ldr w23, [x15, x22, lsl #2]
+0x1001e0438 direct.rs:59 str w16, [x15, x22, lsl #2]
+0x1001e0484 direct.rs:56 and x15, x9, #0x3ffff
+0x1001e048c direct.rs:56 ldur x12, [x29, #-0xa0]
+0x1001e0490 direct.rs:57 ldr w1, [x12, x15, lsl #2]
+0x1001e0498 direct.rs:57 str w1, [x12, x15, lsl #2]
+0x1001e04a4 direct.rs:58 and x1, x1, #0x3ffff
+0x1001e04a8 direct.rs:59 ldr w22, [x12, x1, lsl #2]
+0x1001e04b0 direct.rs:59 str w17, [x12, x1, lsl #2]
+0x1001e04e8 direct.rs:56 and x1, x9, #0x3ffff
+0x1001e04ec direct.rs:57 ldr w5, [x12, x1, lsl #2]
+0x1001e04f4 direct.rs:57 str w5, [x12, x1, lsl #2]
+0x1001e04fc direct.rs:58 and x1, x1, #0x3ffff
+0x1001e0500 direct.rs:59 ldr w5, [x12, x1, lsl #2]
+0x1001e0508 direct.rs:59 str w5, [x12, x1, lsl #2]
+0x1001e0570 direct.rs:56 ldur x15, [x29, #-0xa0]
+0x1001e05bc direct.rs:56 and x25, x9, #0x3ffff
+0x1001e05d0 direct.rs:57 ldr w27, [x15, x25, lsl #2]
+0x1001e05d8 direct.rs:57 str w24, [x15, x25, lsl #2]
+0x1001e05e4 direct.rs:58 and x25, x25, #0x3ffff
+0x1001e05e8 direct.rs:59 ldr w27, [x15, x25, lsl #2]
+0x1001e05f0 direct.rs:59 str w1, [x15, x25, lsl #2]
+0x1001e068c direct.rs:56 and x23, x9, #0x3ffff
+0x1001e0698 direct.rs:57 ldr w24, [x14, x23, lsl #2]
+0x1001e06a0 direct.rs:57 str w22, [x14, x23, lsl #2]
+0x1001e06a8 direct.rs:58 and x22, x22, #0x3ffff
+0x1001e06ac direct.rs:59 ldr w23, [x14, x22, lsl #2]
+0x1001e06b4 direct.rs:59 str w16, [x14, x22, lsl #2]
+0x1001e07a0 direct.rs:56 and x23, x7, #0x3ffff
+0x1001e07a4 direct.rs:56 add x23, x12, x23, lsl #2
+0x1001e07a8 direct.rs:57 ldp q2, q3, [x23]
+0x1001e07b4 direct.rs:57 stp q2, q3, [x23]
+0x1001e07b8 direct.rs:58 add w23, w7, #0x1
+0x1001e07bc direct.rs:58 and x23, x23, #0x3ffff
+0x1001e07c0 direct.rs:58 add x23, x12, x23, lsl #2
+0x1001e07c4 direct.rs:59 ldp q2, q3, [x23]
+0x1001e07d0 direct.rs:59 stp q2, q3, [x23]
+0x1001e0834 direct.rs:56 and x23, x9, #0x3ffff
+0x1001e0840 direct.rs:57 ldr w24, [x15, x23, lsl #2]
+0x1001e0848 direct.rs:57 str w22, [x15, x23, lsl #2]
+0x1001e0850 direct.rs:58 and x22, x22, #0x3ffff
+0x1001e0854 direct.rs:59 ldr w23, [x15, x22, lsl #2]
+0x1001e085c direct.rs:59 str w16, [x15, x22, lsl #2]
+0x1001e0894 direct.rs:56 ldur x15, [x29, #-0xa0]
+0x1001e08d4 direct.rs:56 and x23, x9, #0x3ffff
+0x1001e08e0 direct.rs:57 ldr w24, [x15, x23, lsl #2]
+0x1001e08e8 direct.rs:57 str w22, [x15, x23, lsl #2]
+0x1001e08f0 direct.rs:58 and x22, x22, #0x3ffff
+0x1001e08f4 direct.rs:59 ldr w23, [x15, x22, lsl #2]
+0x1001e08fc direct.rs:59 str w16, [x15, x22, lsl #2]
+0x1001e0984 direct.rs:56 ldur x14, [x29, #-0xa0]
+0x1001e09d0 direct.rs:56 and x25, x9, #0x3ffff
+0x1001e09e4 direct.rs:57 ldr w27, [x14, x25, lsl #2]
+0x1001e09ec direct.rs:57 str w24, [x14, x25, lsl #2]
+0x1001e09f8 direct.rs:58 and x25, x25, #0x3ffff
+0x1001e09fc direct.rs:59 ldr w27, [x14, x25, lsl #2]
+0x1001e0a04 direct.rs:59 str w1, [x14, x25, lsl #2]
+0x1001e0ae0 direct.rs:56 and x23, x5, #0x3ffff
+0x1001e0ae4 direct.rs:56 add x23, x12, x23, lsl #2
+0x1001e0ae8 direct.rs:57 ldp q2, q3, [x23]
+0x1001e0af4 direct.rs:57 stp q2, q3, [x23]
+0x1001e0af8 direct.rs:58 add w23, w5, #0x1
+0x1001e0afc direct.rs:58 and x23, x23, #0x3ffff
+0x1001e0b00 direct.rs:58 add x23, x12, x23, lsl #2
+0x1001e0b04 direct.rs:59 ldp q2, q3, [x23]
+0x1001e0b10 direct.rs:59 stp q2, q3, [x23]
+0x1001e0b74 direct.rs:56 and x23, x9, #0x3ffff
+0x1001e0b80 direct.rs:57 ldr w24, [x14, x23, lsl #2]
+0x1001e0b88 direct.rs:57 str w22, [x14, x23, lsl #2]
+0x1001e0b90 direct.rs:58 and x22, x22, #0x3ffff
+0x1001e0b94 direct.rs:59 ldr w23, [x14, x22, lsl #2]
+0x1001e0b9c direct.rs:59 str w16, [x14, x22, lsl #2]
+0x1001e0be0 direct.rs:56 ldur x14, [x29, #-0xa0]
+0x1001e0c24 direct.rs:56 and x23, x9, #0x3ffff
+0x1001e0c30 direct.rs:57 ldr w24, [x14, x23, lsl #2]
+0x1001e0c38 direct.rs:57 str w22, [x14, x23, lsl #2]
+0x1001e0c40 direct.rs:58 and x22, x22, #0x3ffff
+0x1001e0c44 direct.rs:59 ldr w23, [x14, x22, lsl #2]
+0x1001e0c4c direct.rs:59 str w17, [x14, x22, lsl #2]
+SUMMARY [((56, 'add'), 8), ((56, 'and'), 80), ((56, 'b'), 3), ((56, 'ldp'), 1), ((56, 'ldr'), 1), ((56, 'ldur'), 44), ((56, 'mov'), 10), ((57, 'ldp'), 8), ((57, 'ldr'), 73), ((57, 'ldur'), 1), ((57, 'stp'), 8), ((57, 'str'), 72), ((58, 'add'), 16), ((58, 'and'), 80), ((59, 'b'), 9), ((59, 'ldp'), 8), ((59, 'ldr'), 89), ((59, 'ldur'), 9), ((59, 'mov'), 12), ((59, 'stp'), 8), ((59, 'str'), 72)]

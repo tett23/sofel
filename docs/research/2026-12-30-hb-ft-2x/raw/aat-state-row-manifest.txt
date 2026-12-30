@@ -1,0 +1,12 @@
+binaries
+6bb4905bfa72b6e1b474fb6f0bc984fe02784159b7ed125c5897c763139ee49a  .worktrees/hb-ft-2x-cold-integrated-profile/target/release-geometry/release/sofel-diverse-char-research
+2d4ef4a038a30d811b50d6d34fb1cf09a6bd8e8132546ac10c87517c0d5e13e8  .worktrees/hb-ft-2x-aat-state-row-admission/target/release-geometry/release/sofel-diverse-char-research
+source_differences
+Files .worktrees/hb-ft-2x-cold-integrated-profile/crates/sofel-shape/src/aat.rs and .worktrees/hb-ft-2x-aat-state-row-admission/crates/sofel-shape/src/aat.rs differ
+research_bench
+data
+/private/tmp/claude/sofel-2x/wt/target/testdata
+/private/tmp/claude/sofel-2x/wt/target/testdata
+c_library
+/Users/tett23/repositories/src/github.com/tett23/sofel/.worktrees/hb-ft-2x-ft-prepared/target/diverse-bench-c
+/Users/tett23/repositories/src/github.com/tett23/sofel/.worktrees/hb-ft-2x-ft-prepared/target/diverse-bench-c

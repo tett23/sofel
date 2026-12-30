@@ -1,0 +1,160 @@
+--- a/crates/sofel-write/src/serialize.rs
++++ b/crates/sofel-write/src/serialize.rs
+@@ -156,6 +156,14 @@
+     /// The packed objects; index 0 is the null object and the last is the
+     /// root.
+     Graph(Vec<Object>),
++}
++
++struct NoteRoomOnDrop<'a>(&'a mut Serializer);
++
++impl Drop for NoteRoomOnDrop<'_> {
++    fn drop(&mut self) {
++        self.0.note_room();
++    }
+ }
+ 
+ impl Serializer {
+@@ -340,6 +348,16 @@
+     /// runs out when it is smaller (`HB_SERIALIZE_ERROR_OUT_OF_ROOM`).
+     pub fn peak_len(&self) -> usize {
+         self.peak
++    }
++
++    /// Counts bytes held outside this serializer in the peak room.
++    pub fn note_held(&mut self, bytes: usize) {
++        let held = self
++            .stack
++            .iter()
++            .map(|f| f.obj.bytes.len())
++            .fold(self.packed_bytes, usize::saturating_add);
++        self.peak = self.peak.max(held.saturating_add(bytes));
+     }
+ 
+     /// Records the bytes held now in [`peak_len`](Self::peak_len).
+@@ -387,6 +405,18 @@
+         at
+     }
+ 
++    /// Appends `n` zeros and returns the new range for in-place writing.
++    /// Returns an empty slice when no current object can be written.
++    pub fn alloc(&mut self, n: usize) -> &mut [u8] {
++        if self.in_error() {
++            return &mut [];
++        }
++        let at = self.zeros(n);
++        self.top()
++            .and_then(|object| object.bytes.get_mut(at..))
++            .unwrap_or(&mut [])
++    }
++
+     /// Appends a `u8`.
+     pub fn u8(&mut self, v: u8) -> usize {
+         self.extend(&[v])
+@@ -394,6 +424,17 @@
+     /// Appends a big-endian `u16`.
+     pub fn u16(&mut self, v: u16) -> usize {
+         self.extend(&v.to_be_bytes())
++    }
++    /// Appends big-endian `u16` values and records the final room once.
++    pub fn u16s(&mut self, values: impl IntoIterator<Item = u16>) {
++        if self.in_error() {
++            return;
++        }
++        let guard = NoteRoomOnDrop(self);
++        if let Some(o) = guard.0.top() {
++            o.bytes
++                .extend(values.into_iter().flat_map(u16::to_be_bytes));
++        }
+     }
+     /// Appends a big-endian `i16`.
+     pub fn i16(&mut self, v: i16) -> usize {
+--- a/crates/sofel-write/tests/serialize.rs
++++ b/crates/sofel-write/tests/serialize.rs
+@@ -25,6 +25,86 @@
+ }
+ 
+ #[test]
++fn bulk_u16_matches_repeated_room_and_revert() {
++    for values in [vec![], vec![0], vec![0, 1, 0xffff], (0..1024).collect()] {
++        let mut old = Serializer::new();
++        let mut bulk = Serializer::new();
++        old.u8(9);
++        bulk.u8(9);
++        let old_snapshot = old.snapshot();
++        let bulk_snapshot = bulk.snapshot();
++        for &value in &values {
++            old.u16(value);
++        }
++        bulk.u16s(values);
++        assert_eq!(old.current(), bulk.current());
++        assert_eq!(old.peak_len(), bulk.peak_len());
++        old.revert(old_snapshot);
++        bulk.revert(bulk_snapshot);
++        assert_eq!(old.current(), bulk.current());
++        assert_eq!(old.peak_len(), bulk.peak_len());
++        assert_eq!(old.end(), bulk.end());
++    }
++    let mut s = Serializer::new();
++    s.err(Errors::INT_OVERFLOW);
++    let before = (s.current().to_vec(), s.peak_len());
++    s.u16s([1, 2, 3]);
++    assert_eq!((s.current().to_vec(), s.peak_len()), before);
++}
++
++#[test]
++fn bulk_u16_panic_keeps_peak_in_sync() {
++    let mut s = Serializer::new();
++    let mut calls = 0;
++    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
++        s.u16s(std::iter::from_fn(|| {
++            calls += 1;
++            if calls == 3 {
++                panic!("iterator stopped");
++            }
++            Some(calls as u16)
++        }));
++    }));
++    assert!(result.is_err());
++    assert_eq!(s.current(), &[0, 1, 0, 2]);
++    assert_eq!(s.peak_len(), s.current().len());
++}
++
++#[test]
++fn bulk_alloc_zeroes_and_tracks_room() {
++    let mut s = Serializer::new();
++    s.u8(7);
++    let out = s.alloc(4);
++    assert_eq!(out, &[0, 0, 0, 0]);
++    out.copy_from_slice(&[1, 2, 3, 4]);
++    assert_eq!(s.current(), &[7, 1, 2, 3, 4]);
++    assert_eq!(s.peak_len(), 5);
++
++    s.err(Errors::INT_OVERFLOW);
++    assert!(s.alloc(3).is_empty());
++    assert_eq!(s.current(), &[7, 1, 2, 3, 4]);
++    assert_eq!(s.peak_len(), 5);
++
++    let mut no_object = Serializer::new();
++    no_object.pop_pack(false);
++    assert!(no_object.alloc(3).is_empty());
++}
++
++#[test]
++fn note_held_counts_external_bytes_at_peak() {
++    let mut s = Serializer::new();
++    s.u8(7);
++    let packed = child(&mut s, &[1, 2], false);
++    assert_eq!(packed, 1);
++    assert_eq!(s.peak_len(), 3);
++    s.note_held(9);
++    assert_eq!(s.peak_len(), 12);
++    s.note_held(1);
++    assert_eq!(s.peak_len(), 12);
++    assert_eq!(s.current(), &[7]);
++}
++
++#[test]
+ fn children_are_laid_out_last_packed_first() {
+     let mut s = Serializer::new();
+     let at_a = s.u16(0);

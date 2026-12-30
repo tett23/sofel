@@ -1,0 +1,398 @@
+diff --git a/crates/sofel-read/src/cff/plain.rs b/crates/sofel-read/src/cff/plain.rs
+index 5958eb95..53b51436 100644
+--- a/crates/sofel-read/src/cff/plain.rs
++++ b/crates/sofel-read/src/cff/plain.rs
+@@ -14,6 +14,7 @@
+ 
+ use super::index::Index;
+ use crate::be::to_usize;
++use sofel_simd::cff_operands;
+ 
+ /// The operand stack. A charstring that needs more is not plain.
+ pub const STACK: usize = 512;
+@@ -234,8 +235,16 @@ impl<'a> Objects<'a> {
+ 
+     /// The subroutine that `callsubr` calls with `operand`.
+     #[inline]
+-    fn subroutine(&self, operand: i32) -> Option<&'a [u8]> {
+-        self.get(u32::try_from(operand.wrapping_add(self.bias)).ok()?)
++    fn subroutine(&self, operand: i32) -> Option<Code<'a>> {
++        let i = u32::try_from(operand.wrapping_add(self.bias)).ok()?;
++        if i >= self.count {
++            return None;
++        }
++        let start = to_usize(self.offset(i)?.checked_sub(1)?);
++        let end = to_usize(self.offset(i + 1)?.checked_sub(1)?);
++        let left = end.checked_sub(start)?;
++        let bytes = self.objects.get(start..)?;
++        (left <= bytes.len()).then_some(Code { bytes, left })
+     }
+ }
+ 
+@@ -298,19 +307,36 @@ fn width_operand<V: Value>(args: &[V], operands: usize) -> Option<V> {
+     }
+ }
+ 
+-/// The number of bytes before the first that is not an operand of one byte
+-/// (32 to 246).
+-#[inline]
+-fn small_operands(bytes: [u8; 8]) -> usize {
+-    const ONES: u64 = 0x0101_0101_0101_0101;
+-    const HIGH: u64 = 0x80 * ONES;
+-    let word = u64::from_le_bytes(bytes);
+-    let low = word & !HIGH;
+-    // The high bit of each byte: at least 32, at least 247.
+-    let from_32 = (low + (0x80 - 32) * ONES) | word;
+-    let from_247 = (low + (0x80 - (247 - 128)) * ONES) & word;
+-    let others = (!from_32 | from_247) & HIGH;
+-    to_usize(others.trailing_zeros()) / 8
++/// The rest of a charstring or subroutine: its bytes and, after them, bytes
++/// that do not belong to it.
++#[derive(Clone, Copy)]
++struct Code<'a> {
++    bytes: &'a [u8],
++    /// How many of `bytes` belong to it, at most all.
++    left: usize,
++}
++
++impl<'a> Code<'a> {
++    const EMPTY: Code<'static> = Code {
++        bytes: &[],
++        left: 0,
++    };
++
++    #[inline]
++    fn skip(&mut self, count: usize) -> Option<()> {
++        self.left = self.left.checked_sub(count)?;
++        self.bytes = self.bytes.get(count..)?;
++        Some(())
++    }
++
++    /// The next `N` bytes.
++    #[inline]
++    fn take<const N: usize>(&mut self) -> Option<[u8; N]> {
++        let (&bytes, rest) = self.bytes.split_first_chunk::<N>()?;
++        self.left = self.left.checked_sub(N)?;
++        self.bytes = rest;
++        Some(bytes)
++    }
+ }
+ 
+ impl<W: Copy> Program<'_, '_, W> {
+@@ -326,10 +352,13 @@ impl<W: Copy> Program<'_, '_, W> {
+     ) -> Option<Finished<V>> {
+         let max_stack = self.max_stack.min(N);
+         let max_calls = self.max_calls.min(CALLS);
+-        let mut calls: [&[u8]; CALLS] = [&[]; CALLS];
++        let mut calls = [Code::EMPTY; CALLS];
+         let mut depth = 0usize;
+-        let mut data = self.charstring;
+-        let mut bytes = self.max_bytes.checked_sub(data.len())?;
++        let mut code = Code {
++            bytes: self.charstring,
++            left: self.charstring.len(),
++        };
++        let mut bytes = self.max_bytes.checked_sub(code.left)?;
+         let mut len = 0usize;
+         // The operands from here are integers.
+         let mut integers = 0usize;
+@@ -344,7 +373,20 @@ impl<W: Copy> Program<'_, '_, W> {
+         let mut vsindex_set = false;
+         let mut columns: Option<Columns<'_, W>> = None;
+         loop {
+-            let Some((&op, rest)) = data.split_first() else {
++            // Most operators have their operands within eight bytes.
++            if let Some(window) = code.bytes.first_chunk::<8>()
++                && let Some(slots) = stack.get_mut(len..).and_then(|s| s.first_chunk_mut::<8>())
++            {
++                let mut values = [0i16; 8];
++                let (count, size) = cff_operands(window, code.left, &mut values);
++                *slots = values.map(|value| V::integer(i32::from(value)));
++                len += count;
++                if len > max_stack {
++                    return None;
++                }
++                code.skip(size)?;
++            }
++            let Some([op]) = code.take::<1>() else {
+                 if !(self.cff2 || self.implicit_end) {
+                     return None;
+                 }
+@@ -359,45 +401,24 @@ impl<W: Copy> Program<'_, '_, W> {
+                     break;
+                 }
+                 depth -= 1;
+-                data = calls[depth & (CALLS - 1)];
++                code = calls[depth & (CALLS - 1)];
+                 continue;
+             };
+-            data = rest;
+             if op >= 32 || op == 28 {
+-                let value = if (32..=246).contains(&op) {
+-                    // Runs of these are common: take up to eight at once.
+-                    if let Some(bytes) = rest.first_chunk::<8>()
+-                        && let Some(slots) = stack.get_mut(len..).and_then(|s| s.first_chunk_mut::<9>())
+-                    {
+-                        let [first, slots @ ..] = slots;
+-                        *first = V::integer(i32::from(op) - 139);
+-                        *slots = bytes.map(|b| V::integer(i32::from(b) - 139));
+-                        let more = small_operands(*bytes);
+-                        len += 1 + more;
+-                        if len > max_stack {
+-                            return None;
+-                        }
+-                        data = rest.get(more..)?;
+-                        continue;
+-                    }
+-                    V::integer(i32::from(op) - 139)
+-                } else if op == 28 {
+-                    let (&[a, b], rest) = data.split_first_chunk::<2>()?;
+-                    data = rest;
+-                    V::integer(i32::from(i16::from_be_bytes([a, b])))
++                let value = if op == 28 {
++                    V::integer(i32::from(i16::from_be_bytes(code.take()?)))
+                 } else if op == 255 {
+-                    let (&number, rest) = data.split_first_chunk::<4>()?;
+-                    data = rest;
+                     integers = len + 1;
+-                    V::fixed(i32::from_be_bytes(number))
++                    V::fixed(i32::from_be_bytes(code.take()?))
++                } else if op <= 246 {
++                    V::integer(i32::from(op) - 139)
+                 } else {
+-                    let (&low, rest) = data.split_first()?;
+-                    data = rest;
+-                    // 247 to 250 are positive, 251 to 254 negative; which one
+-                    // is hard to predict.
+-                    let magnitude = ((i32::from(op) - 247) & 3) * 256 + i32::from(low) + 108;
+-                    let sign = -i32::from(op >= 251);
+-                    V::integer((magnitude ^ sign) - sign)
++                    let [low] = code.take()?;
++                    V::integer(if op < 251 {
++                        (i32::from(op) - 247) * 256 + i32::from(low) + 108
++                    } else {
++                        (251 - i32::from(op)) * 256 - i32::from(low) - 108
++                    })
+                 };
+                 if len >= max_stack {
+                     return None;
+@@ -420,16 +441,16 @@ impl<W: Copy> Program<'_, '_, W> {
+                     } else {
+                         self.local_subrs.subroutine(operand)?
+                     };
+-                    bytes = bytes.checked_sub(subr.len() + 1)?;
+-                    calls[depth & (CALLS - 1)] = data;
++                    bytes = bytes.checked_sub(subr.left + 1)?;
++                    calls[depth & (CALLS - 1)] = code;
+                     depth += 1;
+-                    data = subr;
++                    code = subr;
+                     continue;
+                 }
+                 // return
+                 11 if !self.cff2 => {
+                     depth = depth.checked_sub(1)?;
+-                    data = calls[depth & (CALLS - 1)];
++                    code = calls[depth & (CALLS - 1)];
+                     continue;
+                 }
+                 // endchar
+@@ -586,7 +607,7 @@ impl<W: Copy> Program<'_, '_, W> {
+                             return None;
+                         }
+                         stems_done = true;
+-                        data = data.get(stems.div_ceil(8)..)?;
++                        code.skip(stems.div_ceil(8))?;
+                     }
+                 }
+                 // vsindex
+@@ -622,8 +643,7 @@ impl<W: Copy> Program<'_, '_, W> {
+                     continue;
+                 }
+                 12 => {
+-                    let (&op, rest) = data.split_first()?;
+-                    data = rest;
++                    let [op] = code.take()?;
+                     (x, y) = flex(op, args, x, y, sink)?;
+                 }
+                 _ => return None,
+/// For the bytes of a window that are at least 247, bit 0 for the first:
+/// which bytes start an operand of a CFF charstring if all are operands, and
+/// where the two bytes of the value of each are, the low one first (0xFF for
+/// a byte that is 0).
+#[cfg(target_feature = "neon")]
+static CFF_OPERANDS: ([[u8; 16]; 256], [u8; 256]) = {
+    let mut shuffles = [[0xFF; 16]; 256];
+    let mut starts = [0u8; 256];
+    let mut index = 0u8;
+    loop {
+        let mut at = 0u8;
+        let mut lane = 0usize;
+        let mut bits = 0u8;
+        #[allow(clippy::indexing_slicing)] // Evaluated when compiling.
+        while at < 8 {
+            bits |= 1 << at;
+            if index >> at & 1 == 0 {
+                shuffles[index as usize][lane] = at;
+                at = at.wrapping_add(1);
+            } else {
+                if at < 7 {
+                    shuffles[index as usize][lane] = at.wrapping_add(1);
+                }
+                shuffles[index as usize][lane.wrapping_add(1)] = at;
+                at = at.wrapping_add(2);
+            }
+            lane = lane.wrapping_add(2);
+        }
+        #[allow(clippy::indexing_slicing)]
+        {
+            starts[index as usize] = bits;
+        }
+        if index == u8::MAX {
+            break (shuffles, starts);
+        }
+        index = index.wrapping_add(1);
+    }
+};
+
+/// The operands of one and two bytes of a CFF charstring.
+#[cfg(target_feature = "neon")]
+#[inline]
+pub(crate) fn cff_operands(window: &[u8; 8], left: usize, out: &mut [i16; 8]) -> (usize, usize) {
+    use core::arch::aarch64::{
+        vbslq_u16, vcgeq_u16, vcombine_u8, vdupq_n_u16, vld1_u8, vld1q_u8, vqtbl1q_u8,
+        vreinterpretq_s16_u16, vreinterpretq_u16_u8, vst1q_s16, vsubq_u16,
+    };
+    const ONES: u64 = 0x0101_0101_0101_0101;
+    const HIGH: u64 = 0x80 * ONES;
+    /// The high bits of the bytes, the first lowest.
+    #[inline]
+    fn mask(high_bits: u64) -> u32 {
+        let bits = (high_bits & HIGH) >> 7;
+        u32::from(bits.wrapping_mul(0x0102_0408_1020_4080).to_be_bytes()[0])
+    }
+
+    let word = u64::from_le_bytes(*window);
+    let low = word & !HIGH;
+    // No sum carries into the next byte.
+    let from_32 = low.wrapping_add((0x80 - 32) * ONES) | word;
+    let from_247 = low.wrapping_add((0x80 - (247 - 128)) * ONES) & word;
+    let is_255 = low.wrapping_add(ONES) & word & HIGH;
+    let two = mask(from_247);
+    let index = two.to_le_bytes()[0];
+    let (shuffles, starts) = &CFF_OPERANDS;
+    #[allow(clippy::indexing_slicing)] // A u8 below 256 entries.
+    let (shuffle, starts) = (
+        &shuffles[usize::from(index)],
+        u32::from(starts[usize::from(index)]),
+    );
+    // The operands mostly end before the first byte below 32. That is the
+    // short way to where the next ones are, which depends on this; the
+    // branch says whether it is right.
+    let below_32 = !from_32 & HIGH;
+    let first = below_32.trailing_zeros() >> 3;
+    let before = below_32.wrapping_sub(1) & !below_32;
+    let bytes = if left >= 8
+        && below_32 != 0
+        && (starts >> (first & 7)) & 1 != 0
+        && is_255 & before == 0
+    {
+        first
+    } else {
+        // The bytes of the charstring, and the last of them.
+        let end = if left < 8 { 1u32 << left } else { 1 << 8 };
+        let others = mask(below_32 | is_255) | (two & (end >> 1));
+        ((starts & others) | end).trailing_zeros()
+    };
+    let count = (starts & (1u32 << (bytes & 31)).wrapping_sub(1)).count_ones();
+    // SAFETY: the target has the `neon` feature. The loads read 8 bytes of
+    // `window` and 16 of `shuffle`, the store writes the 16 of `out`; an
+    // index of the table lookup past its 16 bytes gives 0.
+    unsafe {
+        let window = vld1_u8(window.as_ptr());
+        let values = vreinterpretq_u16_u8(vqtbl1q_u8(
+            vcombine_u8(window, window),
+            vld1q_u8(shuffle.as_ptr()),
+        ));
+        let negative = vcgeq_u16(values, vdupq_n_u16(251 << 8));
+        let long = vcgeq_u16(values, vdupq_n_u16(247 << 8));
+        let short = vsubq_u16(values, vdupq_n_u16(139));
+        let positive = vsubq_u16(values, vdupq_n_u16((247 << 8) - 108));
+        let negated = vsubq_u16(vdupq_n_u16((251 << 8) - 108), values);
+        let values = vbslq_u16(negative, negated, vbslq_u16(long, positive, short));
+        vst1q_s16(out.as_mut_ptr(), vreinterpretq_s16_u16(values));
+    }
+    (count as usize, bytes as usize)
+}
+
+/// Eight packed deltas of `gvar`, without a branch on their kind.
+#[cfg(target_feature = "neon")]
+#[inline]
+pub(crate) fn packed_deltas(window: &[u8; 16], zero: bool, words: bool, out: &mut [i32; 8]) {
+    use core::arch::aarch64::{
+        vandq_s16, vbslq_s16, vdupq_n_s16, vdupq_n_u16, vget_low_s8, vget_low_s16, vld1q_u8,
+        vmovl_high_s16, vmovl_s8, vmovl_s16, vreinterpretq_s8_u8, vreinterpretq_s16_u8,
+        vrev16q_u8, vst1q_s32,
+    };
+    let as_words = u16::from(words).wrapping_neg();
+    let kept = i16::from(zero).wrapping_sub(1);
+    // SAFETY: the target has the `neon` feature. The load reads the 16 bytes
+    // of `window`, the stores write the two halves of `out`.
+    unsafe {
+        let bytes = vld1q_u8(window.as_ptr());
+        let word = vreinterpretq_s16_u8(vrev16q_u8(bytes));
+        let byte = vmovl_s8(vget_low_s8(vreinterpretq_s8_u8(bytes)));
+        let deltas = vbslq_s16(vdupq_n_u16(as_words), word, byte);
+        let deltas = vandq_s16(deltas, vdupq_n_s16(kept));
+        let (low, high) = out.split_at_mut(4);
+        vst1q_s32(low.as_mut_ptr(), vmovl_s16(vget_low_s16(deltas)));
+        vst1q_s32(high.as_mut_ptr(), vmovl_high_s16(deltas));
+    }
+}
+
+/// The bounds of points, eight at a time.
+#[cfg(target_feature = "neon")]
+#[inline]
+pub(crate) fn point_bounds(first: [f32; 2], points: &[[f32; 2]]) -> [f32; 4] {
+    use core::arch::aarch64::{
+        vcombine_f32, vget_high_f32, vget_low_f32, vld1_f32, vld1q_f32, vmaxnm_f32, vmaxnmq_f32,
+        vminnm_f32, vminnmq_f32, vst1q_f32,
+    };
+    let (blocks, rest) = points.as_chunks::<4>();
+    let mut out = [0.0; 4];
+    // SAFETY: the target has the `neon` feature. The loads read arrays of
+    // two and four `f32`, the store writes the four of `out`.
+    unsafe {
+        let start = vld1_f32(first.as_ptr());
+        let both = vcombine_f32(start, start);
+        let (mut min_a, mut max_a, mut min_b, mut max_b) = (both, both, both, both);
+        for block in blocks {
+            let &[[a, b, c, d], [e, f, g, h]] = halves(block);
+            let (p, q) = (vld1q_f32([a, b, c, d].as_ptr()), vld1q_f32([e, f, g, h].as_ptr()));
+            min_a = vminnmq_f32(min_a, p);
+            max_a = vmaxnmq_f32(max_a, p);
+            min_b = vminnmq_f32(min_b, q);
+            max_b = vmaxnmq_f32(max_b, q);
+        }
+        let (min, max) = (vminnmq_f32(min_a, min_b), vmaxnmq_f32(max_a, max_b));
+        let mut min = vminnm_f32(vget_low_f32(min), vget_high_f32(min));
+        let mut max = vmaxnm_f32(vget_low_f32(max), vget_high_f32(max));
+        for point in rest {
+            let p = vld1_f32(point.as_ptr());
+            min = vminnm_f32(min, p);
+            max = vmaxnm_f32(max, p);
+        }
+        vst1q_f32(out.as_mut_ptr(), vcombine_f32(min, max));
+    }
+    out
+}
+
+/// Two points in each half.
+#[cfg(target_feature = "neon")]
+#[inline]
+fn halves(block: &[[f32; 2]; 4]) -> &[[f32; 4]; 2] {
+    match block.as_flattened().as_chunks::<4>().0.first_chunk::<2>() {
+        Some(halves) => halves,
+        None => &[[0.0; 4]; 2],
+    }
+}

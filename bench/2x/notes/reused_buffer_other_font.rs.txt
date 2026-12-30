@@ -1,0 +1,48 @@
+//! A reused buffer shapes with another font whose tables sit at the same
+//! address with the same length, as after a font is freed or edited in place.
+#![allow(clippy::unwrap_used, clippy::indexing_slicing)]
+
+mod support;
+
+use sofel_font::Font;
+use sofel_shape::{Direction, ResolvedProperties, Scale, Script, ShapePlan, UnicodeBuffer, shape};
+
+fn font(a: u16, b: u16) -> Vec<u8> {
+    let cmap = [(u32::from('a'), a), (u32::from('b'), b), (0x0416, a), (0x0417, b)];
+    support::font(3, &cmap, &[500, 510, 520], vec![])
+}
+
+fn glyphs(bytes: &[u8], text: &str, mut buffer: UnicodeBuffer) -> (Vec<u32>, UnicodeBuffer) {
+    let font = Font::new(bytes, 0).unwrap();
+    let instance = font.default_instance();
+    let props = ResolvedProperties {
+        direction: Direction::Ltr,
+        script: Script::from_iso15924(b"Latn"),
+        language: None,
+    };
+    let plan = ShapePlan::new(instance, props, &[]);
+    buffer.push_utf8(text.as_bytes(), 0, None);
+    let g = shape(instance, &Scale::unscaled(&font), &plan, buffer);
+    (g.glyph_infos().iter().map(|i| i.glyph).collect(), g.into_unicode())
+}
+
+#[test]
+fn a_reused_buffer_reads_the_font_it_is_given() {
+    let (one, two) = (font(1, 2), font(2, 1));
+    assert_eq!(one.len(), two.len());
+    let mut wrong = Vec::new();
+    for unit in ["ab", "\u{416}\u{417}"] {
+        for n in [1, 5, 20, 100, 2000] {
+            let text = unit.repeat(n);
+            let mut bytes = one.clone();
+            let (_, buffer) = glyphs(&bytes, &text, UnicodeBuffer::new());
+            bytes.copy_from_slice(&two);
+            let (got, _) = glyphs(&bytes, &text, buffer);
+            let (want, _) = glyphs(&two, &text, UnicodeBuffer::new());
+            if got != want {
+                wrong.push((unit, n, got[0], want[0]));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+}

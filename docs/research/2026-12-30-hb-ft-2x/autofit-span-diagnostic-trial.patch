@@ -1,0 +1,349 @@
+--- a/crates/sofel-outline/Cargo.toml
++++ b/crates/sofel-outline/Cargo.toml
+@@ -10,6 +10,9 @@
+ [dependencies]
+ sofel-font = { path = "../sofel-font" }
+ sofel-geom = { path = "../sofel-geom" }
++
++[features]
++span-diagnostic = []
+ 
+ # Keep the workspace lints, with a local unsafe allowance for tt_prepared.
+ [lints.rust]
+--- a/crates/sofel-outline/src/lib.rs
++++ b/crates/sofel-outline/src/lib.rs
+@@ -68,6 +68,8 @@
+ extern crate std;
+ 
+ mod autofit;
++#[cfg(feature = "span-diagnostic")]
++pub use autofit::span_diagnostic;
+ mod hint_properties;
+ pub use hint_properties::{HintProperties, HintPropertyError, PostScriptHintProperties};
+ mod hb_cff;
+--- a/bench/Cargo.toml
++++ b/bench/Cargo.toml
+@@ -23,6 +23,9 @@
+ sofel-inflate = { path = "../crates/sofel-inflate" }
+ sofel-woff = { path = "../crates/sofel-woff" }
+ 
++[features]
++span-diagnostic = ["sofel-outline/span-diagnostic"]
++
+ [profile.release]
+ debug = "line-tables-only"
+ 
+--- a/bench/src/bin/autohint-points.rs
++++ b/bench/src/bin/autohint-points.rs
+@@ -55,6 +55,8 @@
+         let mut cache = AutoHintCache::new(&outlines);
+         let mut scratch = Scratch::default();
+         for (mode, target) in [("normal", HintTarget::Normal), ("light", HintTarget::Light)] {
++            #[cfg(feature = "span-diagnostic")]
++            sofel_outline::span_diagnostic::reset();
+             for glyph in 0..font.num_glyphs() {
+                 let result = outlines.load_auto_hinted(
+                     GlyphId(glyph), 16, target, &mut cache, &mut scratch,
+@@ -69,6 +71,11 @@
+                     Err(error) => println!("{path}\t{mode}\t{glyph}\terror\t{error:?}"),
+                 }
+             }
++            #[cfg(feature = "span-diagnostic")]
++            for axis in 0..2 {
++                let stats = sofel_outline::span_diagnostic::snapshot(axis);
++                eprintln!("SPAN_DIAG\t{path}\t{mode}\t{axis}\t{}", stats.iter().map(u64::to_string).collect::<Vec<_>>().join("\t"));
++            }
+         }
+     }
+ }
+--- a/crates/sofel-outline/src/autofit/hints.rs
++++ b/crates/sofel-outline/src/autofit/hints.rs
+@@ -256,6 +256,10 @@
+ }
+ 
+ impl Span {
++    #[cfg(feature = "span-diagnostic")]
++    pub(super) fn bounds(&self) -> (i32, i32, i32) {
++        (i32::from(self.pos), i32::from(self.min), i32::from(self.max))
++    }
+     /// Fills `spans` with the segments that go in the direction `dir`.
+     pub(super) fn collect(spans: &mut Vec<Self>, segments: &[Segment], dir: i8) {
+         spans.clear();
+--- a/crates/sofel-outline/src/autofit/latin.rs
++++ b/crates/sofel-outline/src/autofit/latin.rs
+@@ -1123,6 +1123,23 @@
+     let spans = &mut hints.spans;
+     Span::collect(spans, segments, -major_dir);
+     let least = i32::try_from(len_threshold).unwrap_or(i32::MAX);
++    #[cfg(feature = "span-diagnostic")]
++    let mut diagnostic = [0u64; super::span_diagnostic::N];
++    #[cfg(feature = "span-diagnostic")]
++    {
++        use super::span_diagnostic as sd;
++        sd::add(&mut diagnostic, sd::CALLS, 1);
++        sd::add(&mut diagnostic, sd::SPANS, spans.len());
++    }
++    #[cfg(feature = "span-diagnostic")]
++    let blocks8 = super::span_diagnostic::prepare(spans, 8, &mut diagnostic);
++    #[cfg(feature = "span-diagnostic")]
++    let blocks16 = super::span_diagnostic::prepare(spans, 16, &mut diagnostic);
++    #[cfg(feature = "span-diagnostic")]
++    {
++        use super::span_diagnostic as sd;
++        diagnostic[sd::PEAK_CAPACITY_BYTES] = sd::capacity_bytes(&blocks8, &blocks16) as u64;
++    }
+     for s1 in 0..segments.len() {
+         let mut seg1 = segments[s1];
+         if seg1.dir != major_dir {
+@@ -1130,8 +1147,19 @@
+         }
+         // The other segment is past this one.
+         let pos = i32::from(seg1.pos) + 1;
++        #[cfg(feature = "span-diagnostic")]
++        {
++            use super::span_diagnostic as sd;
++            sd::add(&mut diagnostic, sd::MAJORS, 1);
++            sd::evaluate(&blocks8, spans, &seg1, pos, least, 8, &mut diagnostic);
++            sd::evaluate(&blocks16, spans, &seg1, pos, least, 16, &mut diagnostic);
++        }
+         for span in spans.iter() {
++            #[cfg(feature = "span-diagnostic")]
++            super::span_diagnostic::add(&mut diagnostic, super::span_diagnostic::COMPARES, 1);
+             if let Some(len) = span.overlap(pos, &seg1, least) {
++                #[cfg(feature = "span-diagnostic")]
++                super::span_diagnostic::add(&mut diagnostic, super::span_diagnostic::ELIGIBLE, 1);
+                 let len = i64::from(len);
+                 let s2 = span.segment();
+                 let seg2 = &mut segments[s2];
+@@ -1154,18 +1182,37 @@
+                     dist
+                 };
+                 let score = (dist_demerit + len_score / len) as i32;
++                #[cfg(feature = "span-diagnostic")]
++                {
++                    use super::span_diagnostic as sd;
++                    if score == seg1.score { sd::add(&mut diagnostic, sd::TIES, 1); }
++                    if score == seg2.score { sd::add(&mut diagnostic, sd::TIES, 1); }
++                }
+                 if score < seg1.score {
++                    #[cfg(feature = "span-diagnostic")]
++                    super::span_diagnostic::add(&mut diagnostic, super::span_diagnostic::SCORE_UPDATES, 1);
+                     seg1.score = score;
+                     seg1.set_link(Some(s2));
+                 }
+                 if score < seg2.score {
++                    #[cfg(feature = "span-diagnostic")]
++                    super::span_diagnostic::add(&mut diagnostic, super::span_diagnostic::SCORE_UPDATES, 1);
+                     seg2.score = score;
+                     seg2.set_link(Some(s1));
+                 }
++            } else {
++                #[cfg(feature = "span-diagnostic")]
++                {
++                    use super::span_diagnostic as sd;
++                    let (span_pos, _, _) = span.bounds();
++                    sd::add(&mut diagnostic, if span_pos < pos { sd::POSITION_REJECTS } else { sd::LENGTH_REJECTS }, 1);
++                }
+             }
+         }
+         segments[s1] = seg1;
+     }
++    #[cfg(feature = "span-diagnostic")]
++    super::span_diagnostic::record(dim, &diagnostic);
+     for s1 in 0..segments.len() {
+         if let Some(s2) = segments[s1].link()
+             && segments[s2].link() != Some(s1)
+--- a/crates/sofel-outline/src/autofit/mod.rs
++++ b/crates/sofel-outline/src/autofit/mod.rs
+@@ -36,6 +36,8 @@
+ mod legacy;
+ #[rustfmt::skip]
+ mod tables;
++#[cfg(feature = "span-diagnostic")]
++pub mod span_diagnostic;
+ 
+ use alloc::boxed::Box;
+ use alloc::sync::Arc;
+--- /dev/null
++++ b/crates/sofel-outline/src/autofit/span_diagnostic.rs
+@@ -0,0 +1,180 @@
++//! Counters for the root ADR 0310 experiment. This feature never skips work.
++
++use alloc::vec::Vec;
++use core::sync::atomic::{AtomicU64, Ordering};
++
++use super::hints::{Segment, Span};
++
++pub const N: usize = 18;
++pub const CALLS: usize = 0;
++pub const SPANS: usize = 1;
++pub const MAJORS: usize = 2;
++pub const COMPARES: usize = 3;
++pub const POSITION_REJECTS: usize = 4;
++pub const LENGTH_REJECTS: usize = 5;
++pub const ELIGIBLE: usize = 6;
++pub const SCORE_UPDATES: usize = 7;
++pub const TIES: usize = 8;
++pub const PREP_8: usize = 9;
++pub const CHECKS_8: usize = 10;
++pub const SKIPPED_8: usize = 11;
++pub const REMAINING_8: usize = 12;
++pub const PREP_16: usize = 13;
++pub const CHECKS_16: usize = 14;
++pub const SKIPPED_16: usize = 15;
++pub const REMAINING_16: usize = 16;
++pub const PEAK_CAPACITY_BYTES: usize = 17;
++
++static TOTALS: [AtomicU64; N * 2] = [const { AtomicU64::new(0) }; N * 2];
++
++pub fn reset() {
++    for counter in &TOTALS {
++        counter.store(0, Ordering::Relaxed);
++    }
++}
++
++pub fn snapshot(axis: usize) -> [u64; N] {
++    core::array::from_fn(|i| TOTALS[axis * N + i].load(Ordering::Relaxed))
++}
++
++pub(super) fn add(local: &mut [u64; N], index: usize, value: usize) {
++    local[index] = local[index].checked_add(value as u64).expect("span count overflow");
++}
++
++pub(super) fn record(axis: usize, local: &[u64; N]) {
++    for (i, &value) in local.iter().enumerate() {
++        let counter = &TOTALS[axis * N + i];
++        if i == PEAK_CAPACITY_BYTES {
++            counter.fetch_max(value, Ordering::Relaxed);
++        } else {
++            counter.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |old| old.checked_add(value))
++                .expect("span total overflow");
++        }
++    }
++}
++
++pub(super) struct Block {
++    start: usize,
++    len: usize,
++    pos_max: i32,
++    min: i32,
++    max: i32,
++}
++
++pub(super) fn prepare(spans: &[Span], size: usize, local: &mut [u64; N]) -> Vec<Block> {
++    let mut blocks = Vec::with_capacity(spans.len().div_ceil(size));
++    for (index, chunk) in spans.chunks(size).enumerate() {
++        let mut block = Block {
++            start: index * size, len: chunk.len(), pos_max: i32::MIN,
++            min: i32::MAX, max: i32::MIN,
++        };
++        for span in chunk {
++            let (pos, min, max) = span.bounds();
++            block.pos_max = block.pos_max.max(pos);
++            block.min = block.min.min(min);
++            block.max = block.max.max(max);
++        }
++        blocks.push(block);
++    }
++    add(local, if size == 8 { PREP_8 } else { PREP_16 }, spans.len());
++    blocks
++}
++
++pub(super) fn capacity_bytes(a: &Vec<Block>, b: &Vec<Block>) -> usize {
++    a.capacity() * core::mem::size_of::<Block>() + b.capacity() * core::mem::size_of::<Block>()
++}
++
++pub(super) fn evaluate(
++    blocks: &[Block], spans: &[Span], seg: &Segment, pos: i32, least: i32,
++    size: usize, local: &mut [u64; N],
++) {
++    let (checks, skipped, remaining) = if size == 8 {
++        (CHECKS_8, SKIPPED_8, REMAINING_8)
++    } else {
++        (CHECKS_16, SKIPPED_16, REMAINING_16)
++    };
++    for block in blocks {
++        add(local, checks, 1);
++        let overlap_max = block.max.min(i32::from(seg.max_coord))
++            - block.min.max(i32::from(seg.min_coord));
++        let skip = block.pos_max < pos || overlap_max < least;
++        if skip {
++            for span in &spans[block.start..block.start + block.len] {
++                assert!(span.overlap(pos, seg, least).is_none(), "excluded successful span");
++            }
++            add(local, skipped, block.len);
++        } else {
++            add(local, remaining, block.len);
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn spans(specs: &[(i16, i16, i16)]) -> Vec<Span> {
++        let segments: Vec<_> = specs
++            .iter()
++            .map(|&(pos, min, max)| {
++                let mut segment = Segment::new(-1, 0);
++                segment.pos = pos;
++                segment.min_coord = min;
++                segment.max_coord = max;
++                segment
++            })
++            .collect();
++        let mut result = Vec::new();
++        Span::collect(&mut result, &segments, -1);
++        result
++    }
++
++    fn target(min: i16, max: i16) -> Segment {
++        let mut segment = Segment::new(1, 0);
++        segment.min_coord = min;
++        segment.max_coord = max;
++        segment
++    }
++
++    #[test]
++    fn root_adr0310_i2_short_and_full_blocks() {
++        for count in [0, 1, 7, 8, 9, 15, 16, 17] {
++            let specs = alloc::vec![(-10, -10, -1); count];
++            let spans = spans(&specs);
++            let mut local = [0; N];
++            let blocks8 = prepare(&spans, 8, &mut local);
++            let blocks16 = prepare(&spans, 16, &mut local);
++            evaluate(&blocks8, &spans, &target(0, 10), 0, 1, 8, &mut local);
++            evaluate(&blocks16, &spans, &target(0, 10), 0, 1, 16, &mut local);
++            assert_eq!(local[PREP_8], count as u64);
++            assert_eq!(local[PREP_16], count as u64);
++            assert_eq!(local[CHECKS_8], count.div_ceil(8) as u64);
++            assert_eq!(local[CHECKS_16], count.div_ceil(16) as u64);
++            assert_eq!(local[SKIPPED_8], count as u64);
++            assert_eq!(local[SKIPPED_16], count as u64);
++            assert_eq!(local[REMAINING_8], 0);
++            assert_eq!(local[REMAINING_16], 0);
++        }
++    }
++
++    #[test]
++    fn root_adr0310_i2_boundary_and_mixed_block() {
++        let single = spans(&[(5, -5, 5)]);
++        let mut local = [0; N];
++        let blocks = prepare(&single, 8, &mut local);
++        evaluate(&blocks, &single, &target(-5, 5), 5, 10, 8, &mut local);
++        assert_eq!(local[REMAINING_8], 1);
++        evaluate(&blocks, &single, &target(-5, 5), 6, 10, 8, &mut local);
++        evaluate(&blocks, &single, &target(-5, 5), 5, 11, 8, &mut local);
++        assert_eq!(local[SKIPPED_8], 2);
++
++        let mut specs = alloc::vec![(-10, -10, -1); 8];
++        specs[7] = (0, 0, 10);
++        let spans = spans(&specs);
++        let mut local = [0; N];
++        let blocks = prepare(&spans, 8, &mut local);
++        evaluate(&blocks, &spans, &target(0, 10), 0, 10, 8, &mut local);
++        assert_eq!(local[SKIPPED_8], 0);
++        assert_eq!(local[REMAINING_8], 8);
++    }
++}

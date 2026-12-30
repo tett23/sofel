@@ -1,0 +1,353 @@
+--- a/crates/sofel-read/src/gpos.rs
++++ b/crates/sofel-read/src/gpos.rs
+@@ -442,6 +442,16 @@
+         let r = record(self.records, i, self.size())?;
+         uint(r, 0, self.width).map(GlyphId)
+     }
++    /// Visits the second glyph of each record in table order. A malformed
++    /// record yields `None` so callers can keep their conservative fallback.
++    pub fn second_glyphs(&self) -> PairSecondGlyphs<'a> {
++        PairSecondGlyphs {
++            records: self.records,
++            width: self.width,
++            stride: self.size(),
++            remaining: self.count,
++        }
++    }
+     /// Record `i`: the second glyph and the values of both glyphs, with
+     /// Device offsets from the start of the PairSet.
+     pub fn record(&self, i: usize) -> Option<(GlyphId, ValueRecord<'a>, ValueRecord<'a>)> {
+@@ -480,6 +490,32 @@
+         })?;
+         let &[_, _, b2, b3] = chunks.get(i)?;
+         Some(i16::from_be_bytes([b2, b3]))
++    }
++}
++
++/// A sequential walk over the second glyph field of a validated PairSet.
++#[derive(Clone, Debug)]
++pub struct PairSecondGlyphs<'a> {
++    records: &'a [u8],
++    width: usize,
++    stride: usize,
++    remaining: usize,
++}
++
++impl Iterator for PairSecondGlyphs<'_> {
++    type Item = Option<GlyphId>;
++
++    fn next(&mut self) -> Option<Self::Item> {
++        if self.remaining == 0 {
++            return None;
++        }
++        self.remaining -= 1;
++        let Some((record, rest)) = self.records.split_at_checked(self.stride) else {
++            self.records = &[];
++            return Some(None);
++        };
++        self.records = rest;
++        Some(uint(record, 0, self.width).map(GlyphId))
+     }
+ }
+ 
+--- /dev/null
++++ b/crates/sofel-read/tests/gpos_second_walk.rs
+@@ -0,0 +1,37 @@
++use sofel_read::gpos::{PairSet, ValueFormat};
++
++#[test]
++fn root_adr0285_i1_i2_second_glyph_walk() {
++    for width in [2usize, 3] {
++        for (f1, f2) in [(0, 0), (0x0004, 0), (0x0005, 0x0041)] {
++            for count in [0usize, 1, 9] {
++                let vf1 = ValueFormat(f1);
++                let vf2 = ValueFormat(f2);
++                let stride = width + vf1.size() + vf2.size();
++                let mut bytes = Vec::new();
++                if width == 2 {
++                    bytes.extend_from_slice(&(count as u16).to_be_bytes());
++                } else {
++                    bytes.extend_from_slice(&[0, 0, count as u8]);
++                }
++                for i in 0..count {
++                    let mut record = vec![0u8; stride];
++                    let glyph = (i * 17 + 3) as u32;
++                    if width == 2 {
++                        record[..2].copy_from_slice(&(glyph as u16).to_be_bytes());
++                    } else {
++                        record[..3].copy_from_slice(&glyph.to_be_bytes()[1..]);
++                    }
++                    bytes.extend_from_slice(&record);
++                }
++                let set = PairSet::new(&bytes, width, vf1, vf2).unwrap();
++                let old: Vec<_> = (0..set.len()).map(|i| set.second_glyph(i)).collect();
++                let new: Vec<_> = set.second_glyphs().collect();
++                assert_eq!(new, old, "width={width} f1={f1} f2={f2} count={count}");
++                if count > 0 {
++                    assert!(PairSet::new(&bytes[..bytes.len() - 1], width, vf1, vf2).is_err());
++                }
++            }
++        }
++    }
++}
+--- a/crates/sofel-shape/Cargo.toml
++++ b/crates/sofel-shape/Cargo.toml
+@@ -6,6 +6,9 @@
+ license = "MIT AND Unicode-3.0"
+ repository.workspace = true
+ rust-version.workspace = true
++
++[features]
++gpos-digest-diagnostics = []
+ 
+ [dependencies]
+ sofel-font = { path = "../sofel-font" }
+--- a/crates/sofel-shape/src/buffer.rs
++++ b/crates/sofel-shape/src/buffer.rs
+@@ -1412,6 +1412,8 @@
+         mark_set_count: usize,
+     ) {
+         if self.gsub_key != gsub_key || (self.gpos_synced && self.gpos_key != gpos_key) {
++            #[cfg(feature = "gpos-digest-diagnostics")]
++            crate::digest_diagnostics::table_switch();
+             self.reset_tables();
+         }
+         self.gsub_key = gsub_key;
+--- /dev/null
++++ b/crates/sofel-shape/src/digest_diagnostics.rs
+@@ -0,0 +1,80 @@
++//! Optional GPOS digest counters. Enable only for untimed diagnosis.
++use core::sync::atomic::{AtomicU64, Ordering};
++
++static PAIR_GLYPHS: AtomicU64 = AtomicU64::new(0);
++static PAIR_CLASSES: AtomicU64 = AtomicU64::new(0);
++static OTHER: AtomicU64 = AtomicU64::new(0);
++static PAIR_SETS: AtomicU64 = AtomicU64::new(0);
++static RECORDS: AtomicU64 = AtomicU64::new(0);
++static FULL_AT: AtomicU64 = AtomicU64::new(0);
++static TABLE_SWITCHES: AtomicU64 = AtomicU64::new(0);
++
++/// Counts collected while the optional diagnostic feature is enabled.
++#[derive(Clone, Copy, Debug, Default)]
++pub struct DigestCounts {
++    /// PairGlyphs digest constructions.
++    pub pair_glyphs: u64,
++    /// PairClasses digest constructions.
++    pub pair_classes: u64,
++    /// All other GPOS digest constructions.
++    pub other: u64,
++    /// PairSets reached by the walk.
++    pub pair_sets: u64,
++    /// Second-glyph records visited.
++    pub records: u64,
++    /// First record number within a digest at which it became full, or zero.
++    pub full_at: u64,
++    /// Lazy table cache resets caused by table-key changes.
++    pub table_switches: u64,
++}
++
++/// Reset all counters before an untimed run.
++pub fn reset() {
++    for counter in [
++        &PAIR_GLYPHS,
++        &PAIR_CLASSES,
++        &OTHER,
++        &PAIR_SETS,
++        &RECORDS,
++        &FULL_AT,
++        &TABLE_SWITCHES,
++    ] {
++        counter.store(0, Ordering::Relaxed);
++    }
++}
++
++/// Read the current diagnostic counters.
++pub fn snapshot() -> DigestCounts {
++    let load = |counter: &AtomicU64| counter.load(Ordering::Relaxed);
++    DigestCounts {
++        pair_glyphs: load(&PAIR_GLYPHS),
++        pair_classes: load(&PAIR_CLASSES),
++        other: load(&OTHER),
++        pair_sets: load(&PAIR_SETS),
++        records: load(&RECORDS),
++        full_at: load(&FULL_AT),
++        table_switches: load(&TABLE_SWITCHES),
++    }
++}
++
++pub(crate) fn pair_glyphs() {
++    PAIR_GLYPHS.fetch_add(1, Ordering::Relaxed);
++}
++pub(crate) fn pair_classes() {
++    PAIR_CLASSES.fetch_add(1, Ordering::Relaxed);
++}
++pub(crate) fn other() {
++    OTHER.fetch_add(1, Ordering::Relaxed);
++}
++pub(crate) fn pair_set() {
++    PAIR_SETS.fetch_add(1, Ordering::Relaxed);
++}
++pub(crate) fn record() {
++    RECORDS.fetch_add(1, Ordering::Relaxed);
++}
++pub(crate) fn full_at(at: u64) {
++    let _ = FULL_AT.compare_exchange(0, at, Ordering::Relaxed, Ordering::Relaxed);
++}
++pub(crate) fn table_switch() {
++    TABLE_SWITCHES.fetch_add(1, Ordering::Relaxed);
++}
+--- a/crates/sofel-shape/src/layout/mod.rs
++++ b/crates/sofel-shape/src/layout/mod.rs
+@@ -815,19 +815,36 @@
+         | PosSubtable::Cursive { .. }
+         | PosSubtable::MarkBase { .. }
+         | PosSubtable::MarkLig { .. }
+-        | PosSubtable::MarkMark { .. } => Digest::full(),
++        | PosSubtable::MarkMark { .. } => {
++            #[cfg(feature = "gpos-digest-diagnostics")]
++            crate::digest_diagnostics::other();
++            Digest::full()
++        }
+         PosSubtable::PairGlyphs { pair_sets, .. } => {
++            #[cfg(feature = "gpos-digest-diagnostics")]
++            crate::digest_diagnostics::pair_glyphs();
+             let mut d = Digest::default();
++            #[cfg(feature = "gpos-digest-diagnostics")]
++            let mut visited = 0u64;
+             for i in 0..pair_sets.len() {
+                 let Ok(Some(set)) = pair_sets.get(i) else {
+                     return Digest::full();
+                 };
+-                for j in 0..set.len() {
+-                    let Some(second) = set.second_glyph(j) else {
++                #[cfg(feature = "gpos-digest-diagnostics")]
++                crate::digest_diagnostics::pair_set();
++                for second in set.second_glyphs() {
++                    #[cfg(feature = "gpos-digest-diagnostics")]
++                    {
++                        visited += 1;
++                        crate::digest_diagnostics::record();
++                    }
++                    let Some(second) = second else {
+                         return Digest::full();
+                     };
+                     d.add(second.0);
+                     if d == Digest::full() {
++                        #[cfg(feature = "gpos-digest-diagnostics")]
++                        crate::digest_diagnostics::full_at(visited);
+                         return d;
+                     }
+                 }
+@@ -839,6 +856,8 @@
+             class2_count,
+             ..
+         } => {
++            #[cfg(feature = "gpos-digest-diagnostics")]
++            crate::digest_diagnostics::pair_classes();
+             if !pos_pair_class0_noop(s) {
+                 return Digest::full();
+             }
+@@ -846,8 +865,16 @@
+             add_class_def_nonzero(&mut d, class_def2, Some(u32::from(*class2_count)));
+             d
+         }
+-        PosSubtable::Context(ctx) => compute_context_digest_second(ctx),
+-        PosSubtable::ChainContext(ctx) => compute_chain_context_digest_second(ctx),
++        PosSubtable::Context(ctx) => {
++            #[cfg(feature = "gpos-digest-diagnostics")]
++            crate::digest_diagnostics::other();
++            compute_context_digest_second(ctx)
++        }
++        PosSubtable::ChainContext(ctx) => {
++            #[cfg(feature = "gpos-digest-diagnostics")]
++            crate::digest_diagnostics::other();
++            compute_chain_context_digest_second(ctx)
++        }
+     }
+ }
+ 
+--- a/crates/sofel-shape/src/lib.rs
++++ b/crates/sofel-shape/src/lib.rs
+@@ -23,6 +23,8 @@
+ mod buffer;
+ mod diff;
+ mod digest;
++#[cfg(feature = "gpos-digest-diagnostics")]
++pub mod digest_diagnostics;
+ mod direction;
+ mod face;
+ mod fallback;
+--- a/docs/research/2026-12-06-diverse-char-rendering/Cargo.toml
++++ b/docs/research/2026-12-06-diverse-char-rendering/Cargo.toml
+@@ -4,6 +4,9 @@
+ edition = "2024"
+ license = "MIT"
+ publish = false
++
++[features]
++gpos-digest-diagnostics = ["sofel-shape/gpos-digest-diagnostics"]
+ 
+ [dependencies]
+ sofel-font = { path = "../../../crates/sofel-font" }
+--- a/docs/research/2026-12-06-diverse-char-rendering/src/main.rs
++++ b/docs/research/2026-12-06-diverse-char-rendering/src/main.rs
+@@ -4114,9 +4114,58 @@
+     }
+ }
+ 
++#[cfg(feature = "gpos-digest-diagnostics")]
++fn diagnose_gpos_digest(n: usize) {
++    let corpus = load_corpus();
++    let seed = 0x50FE_4000_0000_0000u64.wrapping_add((n as u64) * 1_000);
++    let runs = sample_string_runs(&corpus, n, seed, false);
++    let mut refs = RefCache::new();
++    let mut plans = StringPlanCache::new(&corpus);
++    let mut workspace = SofelStringWorkspace::new();
++    for phase in ["cold", "warm"] {
++        sofel_shape::digest_diagnostics::reset();
++        let stats = run_sofel_string_with_workspace::<false>(
++            &corpus,
++            &mut refs,
++            &runs,
++            32,
++            true,
++            &mut Vec::new(),
++            Some(&mut plans),
++            Some(&mut workspace),
++            true,
++        );
++        let counts = sofel_shape::digest_diagnostics::snapshot();
++        println!(
++            "GPOS_DIGEST_DIAG phase={phase} n={n} runs={} pair_glyphs={} pair_classes={} other={} pair_sets={} records={} full_at={} table_switches={} ok={} fb={} err={} pixel_sum={} total_pixels={}",
++            runs.len(),
++            counts.pair_glyphs,
++            counts.pair_classes,
++            counts.other,
++            counts.pair_sets,
++            counts.records,
++            counts.full_at,
++            counts.table_switches,
++            stats.ok,
++            stats.empty_or_fallback,
++            stats.errors,
++            stats.pixel_sum,
++            stats.total_pixels
++        );
++    }
++}
++
+ fn main() {
+     let args: Vec<String> = env::args().collect();
+-    if args.len() >= 2 && args[1] == "--verify-string-workspace" {
++    if args.len() >= 2 && args[1] == "--diagnose-gpos-digest" {
++        #[cfg(feature = "gpos-digest-diagnostics")]
++        diagnose_gpos_digest(args.get(2).and_then(|s| s.parse().ok()).unwrap_or(1_000));
++        #[cfg(not(feature = "gpos-digest-diagnostics"))]
++        {
++            eprintln!("diagnostics require --features gpos-digest-diagnostics");
++            std::process::exit(2);
++        }
++    } else if args.len() >= 2 && args[1] == "--verify-string-workspace" {
+         let n = args.get(2).and_then(|s| s.parse().ok());
+         if !verify_string_workspace(n) {
+             std::process::exit(1);

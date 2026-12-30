@@ -1,0 +1,4052 @@
+diff --git a/crates/sofel-glyph-render/src/lib.rs b/crates/sofel-glyph-render/src/lib.rs
+index 97c1077c..7b65e0f2 100644
+--- a/crates/sofel-glyph-render/src/lib.rs
++++ b/crates/sofel-glyph-render/src/lib.rs
+@@ -290,10 +290,18 @@ pub fn render_loaded<'r>(
+         ppem: Some((ppem, ppem)),
+     };
+     raster.clear();
++    let multiplier = if info.overlap { 4 } else { 1 };
++    let outline = sofel_raster::OutlinePoints {
++        points: scratch.points(),
++        tags: scratch.point_tags(),
++        ends: scratch.contour_ends(),
++    };
++    if raster.render_points(outline, b.shift(), multiplier, b, options) {
++        return Ok(raster.placed_bitmap(b));
++    }
+     let mut pen = raster
+         .begin_placed(b, options)
+         .map_err(RenderError::Raster)?;
+-    let multiplier = if info.overlap { 4 } else { 1 };
+     scratch
+         .decompose(b.shift(), multiplier, &mut pen)
+         .map_err(RenderError::Outline)?;
+diff --git a/crates/sofel-raster/src/direct.rs b/crates/sofel-raster/src/direct.rs
+new file mode 100644
+index 00000000..27134f47
+--- /dev/null
++++ b/crates/sofel-raster/src/direct.rs
+@@ -0,0 +1,525 @@
++//! Drawing an outline whose points all lie inside its bitmap: no clipping,
++//! no record of the touched cells, and one array of differences instead of
++//! cover and area cells.
++//!
++//! A cell of FreeType's gray raster holds `cover` and `area`; the sweep
++//! gives sample `x` the value `512 * (cover_0 + .. + cover_x) - area_x`.
++//! That is the running sum of an array to which each cell adds
++//! `512 * cover - area` at `x` and `area` at `x + 1`, so the array stores
++//! only these differences and the sweep is one prefix sum (in wrapping
++//! arithmetic, the same as FreeType's for every input).
++
++use alloc::boxed::Box;
++
++use sofel_geom::Point;
++
++use crate::{Bitmap, FillRule, PixelBox, Rasterizer, RenderOptions, too_large};
++
++/// The differences of one bitmap: 1 MiB, of which a bitmap uses only its own
++/// part. A power of two, so that a masked index is always inside.
++const CELLS: usize = 1 << 18;
++const MASK: usize = CELLS - 1;
++const ONE: i32 = 256;
++/// The widest row, in samples: bounds the coordinates for `i32`.
++const MAX_WIDTH: usize = 1024;
++
++pub(crate) type Deltas = Box<[i32; CELLS]>;
++
++/// A loaded outline: FreeType's points (26.6), tags and the inclusive last
++/// point of each contour.
++#[derive(Clone, Copy, Debug)]
++pub struct OutlinePoints<'a> {
++    /// The points.
++    pub points: &'a [Point],
++    /// The tag of each point; the low two bits are 1 on the curve, 0 for a
++    /// quadratic and 2 for a cubic control point.
++    pub tags: &'a [u8],
++    /// The index of the last point of each contour.
++    pub ends: &'a [usize],
++}
++
++struct Canvas<'a> {
++    cells: &'a mut [i32; CELLS],
++    stride: usize,
++    /// The current point, 24.8.
++    x: i32,
++    y: i32,
++}
++
++impl Canvas<'_> {
++    /// `FT_INTEGRATE`: cover `a` and area `a * s` in the cell at `i`.
++    #[inline(always)]
++    #[allow(clippy::indexing_slicing)] // The mask keeps the index inside.
++    fn add(&mut self, i: usize, a: i32, s: i32) {
++        let area = a.wrapping_mul(s);
++        let rest = a.wrapping_shl(9).wrapping_sub(area);
++        let p = &mut self.cells[i & MASK];
++        *p = p.wrapping_add(rest);
++        let q = &mut self.cells[i.wrapping_add(1) & MASK];
++        *q = q.wrapping_add(area);
++    }
++
++    #[inline(always)]
++    fn index(&self, ex: i32, ey: i32) -> usize {
++        (ey.cast_unsigned() as usize)
++            .wrapping_mul(self.stride)
++            .wrapping_add(ex.cast_unsigned() as usize)
++    }
++
++    /// `gray_render_line` to a point in 24.8.
++    #[inline(always)]
++    fn line(&mut self, x2: i32, y2: i32) {
++        let (x1, y1) = (self.x, self.y);
++        self.x = x2;
++        self.y = y2;
++        let dy = y2.wrapping_sub(y1);
++        if dy == 0 {
++            return;
++        }
++        let dx = x2.wrapping_sub(x1);
++        let (ex1, ey1, ex2, ey2) = (x1 >> 8, y1 >> 8, x2 >> 8, y2 >> 8);
++        let i = self.index(ex1, ey1);
++        if ex1 == ex2 && ey1 == ey2 {
++            self.add(i, dy, (x1 & 255).wrapping_add(x2 & 255));
++        } else if dx == 0 {
++            self.vertical(i, (x1 & 255).wrapping_mul(2), y1, y2);
++        } else {
++            let steps = ex1.abs_diff(ex2).wrapping_add(ey1.abs_diff(ey2));
++            match (dx > 0, dy > 0) {
++                (true, true) => self.walk::<true, true>(i, x1, y1, x2, y2, steps),
++                (true, false) => self.walk::<true, false>(i, x1, y1, x2, y2, steps),
++                (false, true) => self.walk::<false, true>(i, x1, y1, x2, y2, steps),
++                (false, false) => self.walk::<false, false>(i, x1, y1, x2, y2, steps),
++            }
++        }
++    }
++
++    /// A vertical line over at least two rows.
++    #[inline(always)]
++    fn vertical(&mut self, mut i: usize, s: i32, y1: i32, y2: i32) {
++        let up = y2 > y1;
++        let (full, step) = if up {
++            (ONE, self.stride)
++        } else {
++            (-ONE, self.stride.wrapping_neg())
++        };
++        // The part of the first row: up to its top, or down to its bottom.
++        let first = if up {
++            ONE.wrapping_sub(y1 & 255)
++        } else {
++            (y1 & 255).wrapping_neg()
++        };
++        self.add(i, first, s);
++        i = i.wrapping_add(step);
++        let rows = (y1 >> 8).abs_diff(y2 >> 8);
++        for _ in 1..rows {
++            self.add(i, full, s);
++            i = i.wrapping_add(step);
++        }
++        let last = if up {
++            y2 & 255
++        } else {
++            (y2 & 255).wrapping_sub(ONE)
++        };
++        self.add(i, last, s);
++    }
++
++    /// The cells of a slanted line, one step to a neighbour at a time.
++    ///
++    /// FreeType carries `prod`, the cross product of the direction and the
++    /// position from the cell's corner, and compares it to find the side
++    /// the line leaves through. `t` is that test made linear: the line
++    /// leaves through a vertical side when `t >= 0`. The numerators of
++    /// `FT_UDIV` are linear in `t` too. The number of steps is the
++    /// distance between the end cells, so the loop has no other branch.
++    #[inline(always)]
++    fn walk<const RIGHT: bool, const UP: bool>(
++        &mut self,
++        mut i: usize,
++        x1: i32,
++        y1: i32,
++        x2: i32,
++        y2: i32,
++        steps: u32,
++    ) {
++        let dx = x2.wrapping_sub(x1);
++        let dy = y2.wrapping_sub(y1);
++        let (adx, ady) = (dx.unsigned_abs(), dy.unsigned_abs());
++        let rx = u32::MAX.checked_div(adx).unwrap_or(0);
++        let ry = u32::MAX.checked_div(ady).unwrap_or(0);
++        let wide = adx.wrapping_shl(8).cast_signed();
++        let tall = ady.wrapping_shl(8).cast_signed();
++        let (mut fx, mut fy) = (x1 & 255, y1 & 255);
++        let prod = dx.wrapping_mul(fy).wrapping_sub(dy.wrapping_mul(fx));
++        // The numerator of the crossing with the vertical side.
++        let nx = if RIGHT {
++            prod.wrapping_add(dy.wrapping_shl(8))
++        } else {
++            prod.wrapping_neg()
++        };
++        let limit = if RIGHT { wide } else { wide.wrapping_sub(1) };
++        let mut t = if UP { limit.wrapping_sub(nx) } else { nx };
++        let (out_x, in_x, step_x) = if RIGHT {
++            (ONE, 0, 1usize)
++        } else {
++            (0, ONE, 1usize.wrapping_neg())
++        };
++        let (out_y, in_y, step_y) = if UP {
++            (ONE, 0, self.stride)
++        } else {
++            (0, ONE, self.stride.wrapping_neg())
++        };
++        for _ in 0..steps {
++            let side = t >= 0;
++            let num_x = if UP { limit.wrapping_sub(t) } else { t };
++            let num_y = match (RIGHT, UP) {
++                (true, _) => t.wrapping_add(tall),
++                (false, true) => !t,
++                (false, false) => t.wrapping_neg(),
++            };
++            let num = if side { num_x } else { num_y };
++            let r = if side { rx } else { ry };
++            let v = udiv(num, r);
++            let to_x = if side { out_x } else { v };
++            let to_y = if side { v } else { out_y };
++            self.add(i, to_y.wrapping_sub(fy), fx.wrapping_add(to_x));
++            fx = if side { in_x } else { v };
++            fy = if side { v } else { in_y };
++            i = i.wrapping_add(if side { step_x } else { step_y });
++            t = t.wrapping_add(if side { tall.wrapping_neg() } else { wide });
++        }
++        self.add(i, (y2 & 255).wrapping_sub(fy), fx.wrapping_add(x2 & 255));
++    }
++
++    /// `gray_render_conic`; the points are in 24.8.
++    #[inline(always)]
++    fn conic(&mut self, x1: i32, y1: i32, x2: i32, y2: i32) {
++        let (x0, y0) = (self.x, self.y);
++        let (bx, by) = (x1.wrapping_sub(x0), y1.wrapping_sub(y0));
++        let ax = x2.wrapping_sub(x1).wrapping_sub(bx);
++        let ay = y2.wrapping_sub(y1).wrapping_sub(by);
++        let d = ax.unsigned_abs().max(ay.unsigned_abs());
++        if d <= 64 {
++            self.line(x2, y2);
++            return;
++        }
++        // The least k with d >> 2k <= 64: 2^k lines.
++        let k = 33u32.wrapping_sub((d / 65).leading_zeros()) >> 1;
++        let shift = 16u32.wrapping_sub(k);
++        let wide = |v: i32, s: u32| i64::from(v).wrapping_shl(s);
++        let mut rx = wide(ax, shift.wrapping_mul(2));
++        let mut ry = wide(ay, shift.wrapping_mul(2));
++        let mut qx = wide(bx, shift.wrapping_add(17)).wrapping_add(rx);
++        let mut qy = wide(by, shift.wrapping_add(17)).wrapping_add(ry);
++        rx = rx.wrapping_mul(2);
++        ry = ry.wrapping_mul(2);
++        let mut px = wide(x0, 32);
++        let mut py = wide(y0, 32);
++        for _ in 0..1u32.wrapping_shl(k) {
++            px = px.wrapping_add(qx);
++            py = py.wrapping_add(qy);
++            qx = qx.wrapping_add(rx);
++            qy = qy.wrapping_add(ry);
++            self.line(high(px), high(py));
++        }
++    }
++
++    /// `gray_render_cubic` with `gray_split_cubic`; the points are in 24.8.
++    fn cubic(&mut self, p1: [i32; 2], p2: [i32; 2], p3: [i32; 2]) {
++        const DEPTH: usize = 16;
++        let mut stack = [[[0i32; 2]; 3]; DEPTH];
++        let mut depth = 0usize;
++        let mut arc = [p1, p2, p3];
++        loop {
++            let p0 = [self.x, self.y];
++            let [a, b, c] = arc;
++            if depth.wrapping_add(1) < DEPTH && !flat(p0, a, b, c) {
++                let mid = |f: fn(i32, i32, i32, i32) -> i32| {
++                    [f(p0[0], a[0], b[0], c[0]), f(p0[1], a[1], b[1], c[1])]
++                };
++                let far = [
++                    mid(|_, a, b, c| a.wrapping_add(b.wrapping_mul(2)).wrapping_add(c) >> 2),
++                    mid(|_, _, b, c| b.wrapping_add(c) >> 1),
++                    c,
++                ];
++                if let Some(e) = stack.get_mut(depth) {
++                    *e = far;
++                }
++                depth = depth.wrapping_add(1);
++                arc = [
++                    mid(|z, a, _, _| z.wrapping_add(a) >> 1),
++                    mid(|z, a, b, _| z.wrapping_add(a.wrapping_mul(2)).wrapping_add(b) >> 2),
++                    mid(|z, a, b, c| {
++                        z.wrapping_add(a.wrapping_add(b).wrapping_mul(3))
++                            .wrapping_add(c)
++                            >> 3
++                    }),
++                ];
++                continue;
++            }
++            self.line(c[0], c[1]);
++            if depth == 0 {
++                return;
++            }
++            depth = depth.wrapping_sub(1);
++            arc = stack.get(depth).copied().unwrap_or(arc);
++        }
++    }
++}
++
++/// Whether FreeType draws the arc as one line.
++#[inline(always)]
++fn flat(p0: [i32; 2], p1: [i32; 2], p2: [i32; 2], p3: [i32; 2]) -> bool {
++    let far = |p0: i32, p1: i32, p2: i32, p3: i32| {
++        // 2 * arc[0] - 3 * arc[1] + arc[3] and arc[0] - 3 * arc[2] + 2 * arc[3],
++        // where FreeType's arc is from the end to the start.
++        let u = p3
++            .wrapping_mul(2)
++            .wrapping_sub(p2.wrapping_mul(3))
++            .wrapping_add(p0);
++        let v = p3
++            .wrapping_sub(p1.wrapping_mul(3))
++            .wrapping_add(p0.wrapping_mul(2));
++        (u.unsigned_abs() > 128) | (v.unsigned_abs() > 128)
++    };
++    !(far(p0[0], p1[0], p2[0], p3[0]) | far(p0[1], p1[1], p2[1], p3[1]))
++}
++
++/// `FT_UDIV` of a numerator that is not negative.
++#[inline(always)]
++fn udiv(a: i32, r: u32) -> i32 {
++    let v = u64::from(a.cast_unsigned()).wrapping_mul(u64::from(r)) >> 32;
++    (v as u32).cast_signed()
++}
++
++/// The high half: 32.32 to 24.8 as FreeType's `px >> 32`.
++#[inline(always)]
++fn high(v: i64) -> i32 {
++    (v >> 32) as i32
++}
++
++/// The middle of two coordinates that are not negative (`(a + b) / 2`).
++#[inline(always)]
++fn mid(a: [i32; 2], b: [i32; 2]) -> [i32; 2] {
++    [a[0].wrapping_add(b[0]) >> 1, a[1].wrapping_add(b[1]) >> 1]
++}
++
++impl OutlinePoints<'_> {
++    /// `FT_Outline_Decompose` into the canvas, for points already known to
++    /// be inside. `None` for an outline that FreeType refuses.
++    #[inline(always)]
++    fn draw(&self, offset: Point, multiplier: i32, canvas: &mut Canvas<'_>) -> Option<()> {
++        let mut first = 0usize;
++        for &end in self.ends {
++            let next = end.checked_add(1)?;
++            let points = self.points.get(first..next)?;
++            let tags = self.tags.get(first..next)?;
++            first = next;
++            draw_contour(points, tags, offset, multiplier, canvas)?;
++        }
++        Some(())
++    }
++}
++
++/// One contour, as `FT_Outline_Decompose` with shift 0 and delta 0.
++#[inline(always)]
++fn draw_contour(
++    points: &[Point],
++    tags: &[u8],
++    offset: Point,
++    multiplier: i32,
++    canvas: &mut Canvas<'_>,
++) -> Option<()> {
++    let place = |p: &Point| {
++        [
++            p.x.wrapping_add(offset.x).wrapping_mul(multiplier),
++            p.y.wrapping_add(offset.y).wrapping_mul(multiplier),
++        ]
++    };
++    let up = |p: [i32; 2]| [p[0].wrapping_mul(4), p[1].wrapping_mul(4)];
++    let mut rest = points.iter().zip(tags);
++    let (p0, t0) = rest.clone().next()?;
++    let start = if t0 & 3 == 1 {
++        rest.next();
++        place(p0)
++    } else {
++        let (p, t) = (points.last()?, tags.last()?);
++        if t & 3 == 1 {
++            rest.next_back();
++            place(p)
++        } else if t & 3 == t0 & 3 {
++            mid(place(p0), place(p))
++        } else {
++            return None;
++        }
++    };
++    let s = up(start);
++    canvas.x = s[0];
++    canvas.y = s[1];
++    while let Some((p, t)) = rest.next() {
++        let p = place(p);
++        match t & 3 {
++            1 => {
++                let q = up(p);
++                canvas.line(q[0], q[1]);
++            }
++            0 => {
++                let mut control = p;
++                loop {
++                    let c = up(control);
++                    let Some((p, t)) = rest.next() else {
++                        canvas.conic(c[0], c[1], s[0], s[1]);
++                        return Some(());
++                    };
++                    let p = place(p);
++                    if t & 3 == 1 {
++                        let q = up(p);
++                        canvas.conic(c[0], c[1], q[0], q[1]);
++                        break;
++                    }
++                    if t & 3 != 0 {
++                        return None;
++                    }
++                    let q = up(mid(control, p));
++                    canvas.conic(c[0], c[1], q[0], q[1]);
++                    control = p;
++                }
++            }
++            _ => {
++                let mut first = p;
++                loop {
++                    let (p, t) = rest.next()?;
++                    if t & 3 != 2 {
++                        return None;
++                    }
++                    let second = place(p);
++                    let Some((p, t)) = rest.next() else {
++                        canvas.cubic(up(first), up(second), s);
++                        return Some(());
++                    };
++                    let p = place(p);
++                    match t & 3 {
++                        1 => {
++                            canvas.cubic(up(first), up(second), up(p));
++                            break;
++                        }
++                        2 => {
++                            canvas.cubic(up(first), up(second), up(mid(second, p)));
++                            first = p;
++                        }
++                        _ => return None,
++                    }
++                }
++            }
++        }
++    }
++    canvas.line(s[0], s[1]);
++    Some(())
++}
++
++impl Rasterizer {
++    /// Renders an outline as [`Rasterizer::render_placed`] does with the
++    /// points moved by `offset` and multiplied by `multiplier`, without a
++    /// [`Pen`](sofel_geom::Pen) between: for a bitmap of up to 1024 by
++    /// 256 samples or as many in another shape, with every point inside.
++    /// Returns whether it did; the bitmap is then
++    /// [`Rasterizer::placed_bitmap`]. On `false`, nothing was drawn and the
++    /// caller goes through the other functions, which also report the
++    /// errors.
++    pub fn render_points(
++        &mut self,
++        outline: OutlinePoints<'_>,
++        offset: Point,
++        multiplier: i32,
++        pixel_box: PixelBox,
++        options: RenderOptions,
++    ) -> bool {
++        let (w, h) = (pixel_box.width as usize, pixel_box.rows as usize);
++        let scale = if options.overlap { 4usize } else { 1 };
++        // Two columns on the right for a point on the right edge, one row
++        // on the top for a point on the top edge.
++        let Some(sw) = w.checked_mul(scale).filter(|&sw| sw <= MAX_WIDTH && w > 0) else {
++            return false;
++        };
++        let stride = sw.wrapping_add(9) & !7;
++        let Some(used) = h
++            .checked_mul(scale)
++            .and_then(|sh| sh.checked_add(1)?.checked_mul(stride))
++            .filter(|&n| n <= CELLS && h > 0)
++        else {
++            return false;
++        };
++        // Far below the ends of `i32`: the sums below do not wrap.
++        let far = |v: i32| v.unsigned_abs() > 1 << 30;
++        if self.reference
++            || far(offset.x)
++            || far(offset.y)
++            || self.band_cells < crate::BAND_CELLS
++            || too_large(
++                i64::from(pixel_box.left),
++                i64::from(pixel_box.top),
++                i64::from(pixel_box.width),
++                i64::from(pixel_box.rows),
++                options.ppem,
++            )
++        {
++            return false;
++        }
++        let edge = |samples: usize| i32::try_from(samples.wrapping_mul(64)).unwrap_or(0);
++        let (right, top) = (edge(w), edge(h));
++        let (m, s) = (multiplier, i32::try_from(scale).unwrap_or(1));
++        let outside = outline.points.iter().fold(m != s, |out, p| {
++            let x = p.x.wrapping_add(offset.x);
++            let y = p.y.wrapping_add(offset.y);
++            out | (x.cast_unsigned() > right.cast_unsigned())
++                | (y.cast_unsigned() > top.cast_unsigned())
++        });
++        if outside {
++            return false;
++        }
++        if self.deltas.is_none() {
++            self.deltas = <Deltas>::try_from(alloc::vec![0i32; CELLS].into_boxed_slice()).ok();
++        }
++        let Some(cells) = self.deltas.as_mut() else {
++            return false;
++        };
++        let need = w.wrapping_mul(h).wrapping_add(stride);
++        if self.pixels.len() < need {
++            self.pixels.resize(need, 0);
++        }
++        let mut canvas = Canvas {
++            cells,
++            stride,
++            x: 0,
++            y: 0,
++        };
++        let drawn = outline.draw(offset, multiplier, &mut canvas);
++        let Some(cells) = cells.get_mut(..used) else {
++            return false;
++        };
++        if drawn.is_none() {
++            cells.fill(0);
++            return false;
++        }
++        let nonzero = options.fill == FillRule::NonZero;
++        if scale == 1 {
++            sofel_simd::sweep_deltas(cells, stride, &mut self.pixels, w, h, nonzero);
++        } else {
++            sofel_simd::sweep_deltas_4x4(cells, stride, &mut self.pixels, w, h, nonzero);
++        }
++        true
++    }
++
++    /// The bitmap of the last [`Rasterizer::render_points`] that returned
++    /// `true`, given the same box.
++    pub fn placed_bitmap(&self, pixel_box: PixelBox) -> Bitmap<'_> {
++        let len = (pixel_box.width as usize).saturating_mul(pixel_box.rows as usize);
++        Bitmap {
++            left: pixel_box.left,
++            top: pixel_box.top,
++            width: pixel_box.width,
++            rows: pixel_box.rows,
++            pixels: self.pixels.get(..len).unwrap_or(&[]),
++        }
++    }
++}
+diff --git a/crates/sofel-raster/src/lib.rs b/crates/sofel-raster/src/lib.rs
+index 9ad1092c..620e5495 100644
+--- a/crates/sofel-raster/src/lib.rs
++++ b/crates/sofel-raster/src/lib.rs
+@@ -71,7 +71,9 @@ pub use blend::{
+ };
+ 
+ mod bitmap_sdf;
++mod direct;
+ mod harmony;
++pub use direct::OutlinePoints;
+ mod outline_sdf;
+ mod sdf_math;
+ pub use bitmap_sdf::{BitmapSdfError, bitmap_sdf};
+@@ -188,6 +190,9 @@ pub struct Rasterizer {
+     active_edges: Vec<u32>,
+     pixels: Vec<u8>,
+     lcd_pixels: Vec<u8>,
++    /// The differences of [`Rasterizer::render_points`]; all zero between
++    /// renders.
++    deltas: Option<direct::Deltas>,
+     band_cells: usize,
+     /// Sweep every cell as ADR 0012 did (the reference for tests).
+     reference: bool,
+@@ -1352,6 +1357,7 @@ impl Rasterizer {
+             active_edges: Vec::new(),
+             pixels: Vec::new(),
+             lcd_pixels: Vec::new(),
++            deltas: None,
+             band_cells: cells.max(1),
+             reference: false,
+         }
+diff --git a/crates/sofel-raster/tests/points.rs b/crates/sofel-raster/tests/points.rs
+new file mode 100644
+index 00000000..b4108973
+--- /dev/null
++++ b/crates/sofel-raster/tests/points.rs
+@@ -0,0 +1,264 @@
++//! `Rasterizer::render_points` against the general rasterizer through a
++//! `Pen`, on random outlines inside their boxes.
++
++#![allow(
++    clippy::arithmetic_side_effects,
++    clippy::cast_possible_truncation,
++    clippy::cast_possible_wrap,
++    clippy::cast_sign_loss,
++    clippy::indexing_slicing,
++    clippy::unwrap_used
++)]
++
++use sofel_geom::{Pen, Point};
++use sofel_raster::{FillRule, OutlinePoints, PixelBox, Rasterizer, RenderOptions, pixel_box};
++
++struct Random(u64);
++
++impl Random {
++    fn next(&mut self) -> u32 {
++        self.0 ^= self.0 << 13;
++        self.0 ^= self.0 >> 7;
++        self.0 ^= self.0 << 17;
++        (self.0 >> 16) as u32
++    }
++    fn below(&mut self, n: u32) -> u32 {
++        self.next() % n
++    }
++}
++
++/// `FT_Outline_Decompose` written from its description; `false` when the
++/// outline is invalid.
++fn decompose(points: &[Point], tags: &[u8], ends: &[usize], pen: &mut impl Pen) -> bool {
++    let mid = |a: Point, b: Point| Point {
++        x: (a.x + b.x) / 2,
++        y: (a.y + b.y) / 2,
++    };
++    let mut first = 0;
++    for &end in ends {
++        let mut contour: Vec<(Point, u8)> = (first..=end).map(|i| (points[i], tags[i])).collect();
++        first = end + 1;
++        // Rotate to start on the curve; close with the start point.
++        let start = if contour[0].1 == 1 {
++            contour.remove(0).0
++        } else if contour[contour.len() - 1].1 == 1 {
++            contour.pop().unwrap().0
++        } else if contour[0].1 == contour[contour.len() - 1].1 {
++            mid(contour[0].0, contour[contour.len() - 1].0)
++        } else {
++            return false;
++        };
++        pen.move_to(start);
++        contour.push((start, 1));
++        let mut i = 0;
++        while i < contour.len() {
++            let (p, t) = contour[i];
++            match t {
++                1 => {
++                    pen.line_to(p);
++                    i += 1;
++                }
++                0 => {
++                    let (q, u) = contour[i + 1];
++                    match u {
++                        1 => {
++                            pen.quad_to(p, q);
++                            i += 2;
++                            if i == contour.len() {
++                                break;
++                            }
++                        }
++                        0 => {
++                            pen.quad_to(p, mid(p, q));
++                            i += 1;
++                        }
++                        _ => return false,
++                    }
++                }
++                _ => {
++                    if i + 2 >= contour.len() || contour[i + 1].1 != 2 {
++                        return false;
++                    }
++                    let (c, (q, u)) = (contour[i + 1].0, contour[i + 2]);
++                    match u {
++                        1 => {
++                            pen.cubic_to(p, c, q);
++                            i += 3;
++                        }
++                        2 => {
++                            pen.cubic_to(p, c, mid(c, q));
++                            i += 2;
++                        }
++                        _ => return false,
++                    }
++                }
++            }
++        }
++    }
++    true
++}
++
++fn outline(r: &mut Random, w: u32, h: u32) -> (Vec<Point>, Vec<u8>, Vec<usize>) {
++    let (mut points, mut tags, mut ends) = (Vec::new(), Vec::new(), Vec::new());
++    let kind = r.below(4);
++    let snap = r.below(3) == 0;
++    for _ in 0..1 + r.below(3) {
++        let n = 1 + r.below(12);
++        let mut last = Point { x: 0, y: 0 };
++        for k in 0..n {
++            let mut p = Point {
++                x: r.below(w * 64 + 1) as i32,
++                y: r.below(h * 64 + 1) as i32,
++            };
++            if snap {
++                // Pixel corners and edges, and lines along the axes.
++                p.x &= if r.below(2) == 0 { !63 } else { !0 };
++                p.y &= if r.below(2) == 0 { !63 } else { !0 };
++            }
++            if k > 0 && r.below(4) == 0 {
++                if r.below(2) == 0 {
++                    p.x = last.x
++                } else {
++                    p.y = last.y
++                }
++            }
++            last = p;
++            points.push(p);
++            tags.push(match kind {
++                0 => 1,
++                1 => u8::from(r.below(2) == 0),
++                2 => [1, 2, 2][k as usize % 3],
++                _ => r.below(3) as u8,
++            });
++        }
++        ends.push(points.len() - 1);
++    }
++    (points, tags, ends)
++}
++
++#[test]
++fn random_outlines_match_the_pen() {
++    let mut r = Random(0x9E37_79B9_7F4A_7C15);
++    let (mut fast, mut slow) = (Rasterizer::new(), Rasterizer::new());
++    let (mut drawn, mut refused) = (0, 0);
++    for round in 0..60_000 {
++        let size = [2, 9, 30, 120, 400][r.below(361) as usize / 90];
++        let (w, h) = (1 + r.below(size), 1 + r.below(size));
++        let (points, tags, ends) = outline(&mut r, w, h);
++        let overlap = r.below(3) == 0;
++        let (dx, dy) = (r.below(9) as i32 - 4, r.below(9) as i32 - 4);
++        let b = PixelBox {
++            left: dx,
++            top: h as i32 + dy,
++            width: w,
++            rows: h,
++        };
++        let options = RenderOptions {
++            fill: if r.below(2) == 0 {
++                FillRule::NonZero
++            } else {
++                FillRule::EvenOdd
++            },
++            overlap,
++            ppem: None,
++        };
++        let m = if overlap { 4 } else { 1 };
++        let offset = b.shift();
++        let unmoved: Vec<Point> = points
++            .iter()
++            .map(|p| Point {
++                x: p.x - offset.x,
++                y: p.y - offset.y,
++            })
++            .collect();
++        let moved: Vec<Point> = points
++            .iter()
++            .map(|p| Point {
++                x: p.x * m,
++                y: p.y * m,
++            })
++            .collect();
++        let given = OutlinePoints {
++            points: &unmoved,
++            tags: &tags,
++            ends: &ends,
++        };
++        let done = fast.render_points(given, offset, m, b, options);
++        let mut pen = slow.begin_placed(b, options).unwrap();
++        let valid = decompose(&moved, &tags, &ends, &mut pen);
++        let expected = pen.finish();
++        let scale = m as usize;
++        let small = ((w as usize * scale + 9) & !7) * (h as usize * scale + 1) <= 1 << 18
++            && w as usize * scale <= 1024;
++        assert_eq!(
++            done,
++            valid && small,
++            "round {round}: {w}x{h} {options:?} {tags:?} {ends:?}"
++        );
++        if done {
++            drawn += 1;
++            assert_eq!(
++                fast.placed_bitmap(b),
++                expected,
++                "round {round} {points:?} {tags:?} {ends:?}"
++            );
++        } else {
++            refused += 1;
++        }
++    }
++    assert!(drawn > 30_000 && refused > 1_000, "{drawn} {refused}");
++}
++
++#[test]
++fn points_outside_and_large_boxes_are_left_to_the_pen() {
++    let mut raster = Rasterizer::new();
++    let options = RenderOptions {
++        fill: FillRule::NonZero,
++        overlap: false,
++        ppem: None,
++    };
++    let draw = |raster: &mut Rasterizer, points: &[Point], b: PixelBox, options| {
++        let tags = vec![1u8; points.len()];
++        let ends = [points.len() - 1];
++        raster.render_points(
++            OutlinePoints {
++                points,
++                tags: &tags,
++                ends: &ends,
++            },
++            b.shift(),
++            1,
++            b,
++            options,
++        )
++    };
++    let square = |x: i32, y: i32, s: i32| {
++        [(x, y), (x + s, y), (x + s, y + s), (x, y + s)].map(|(x, y)| Point { x, y })
++    };
++    let b = pixel_box(0, 0, 640, 640);
++    assert!(draw(&mut raster, &square(0, 0, 640), b, options));
++    assert!(raster.placed_bitmap(b).pixels.iter().all(|&v| v == 255));
++    for (x, y) in [
++        (-1, 0),
++        (0, -1),
++        (1, 0),
++        (0, 1),
++        (i32::MIN, 0),
++        (0, i32::MAX - 640),
++    ] {
++        assert!(
++            !draw(&mut raster, &square(x, y, 640), b, options),
++            "{x} {y}"
++        );
++    }
++    let refused = RenderOptions {
++        ppem: Some((0, 0)),
++        ..options
++    };
++    assert!(!draw(&mut raster, &square(0, 0, 640), b, refused));
++    let large = pixel_box(0, 0, 1100 * 64, 64 * 64);
++    assert!(!draw(&mut raster, &square(0, 0, 640), large, options));
++    // Nothing stays behind from the refused ones.
++    assert!(draw(&mut raster, &square(0, 0, 0), b, options));
++    assert!(raster.placed_bitmap(b).pixels.iter().all(|&v| v == 0));
++}
+diff --git a/crates/sofel-simd/src/aarch64.rs b/crates/sofel-simd/src/aarch64.rs
+index 24881048..0804dfbc 100644
+--- a/crates/sofel-simd/src/aarch64.rs
++++ b/crates/sofel-simd/src/aarch64.rs
+@@ -374,3 +374,167 @@ pub(crate) fn clamp_u16_to_u8_zero(dst: &mut [u8], src: &mut [u16]) {
+     }
+     crate::scalar::clamp_u16_to_u8_zero(dst_rem, src_rem);
+ }
++
++/// The coverage of the next 8 samples of a row of differences. The cells
++/// become zero, and `carry` the value of the last sample in every lane.
++#[cfg(target_feature = "neon")]
++#[inline(always)]
++fn sweep_8_deltas<const FILL_NONZERO: bool>(
++    cells: &mut [i32; 8],
++    carry: &mut core::arch::aarch64::int32x4_t,
++) -> core::arch::aarch64::uint8x8_t {
++    use core::arch::aarch64::{
++        int32x4x2_t, vaddq_s32, vcombine_s16, vdupq_laneq_s32, vdupq_n_s32, veorq_s16, vextq_s32,
++        vld1q_s32_x2, vmovn_u16, vqmovun_s16, vqshrn_n_s32, vreinterpretq_u16_s16, vshlq_n_s16,
++        vshrn_n_s32, vshrq_n_s16, vst1q_s32_x2,
++    };
++    // SAFETY: the target has `neon` (this function is compiled only then);
++    // the load and the store cover the 8 cells of the array.
++    unsafe {
++        let zero = vdupq_n_s32(0);
++        let ld = vld1q_s32_x2(cells.as_ptr());
++        vst1q_s32_x2(cells.as_mut_ptr(), int32x4x2_t(zero, zero));
++        let a = vaddq_s32(ld.0, vextq_s32::<3>(zero, ld.0));
++        let b = vaddq_s32(ld.1, vextq_s32::<3>(zero, ld.1));
++        let a = vaddq_s32(a, vextq_s32::<2>(zero, a));
++        let b = vaddq_s32(b, vextq_s32::<2>(zero, b));
++        let b = vaddq_s32(b, vdupq_laneq_s32::<3>(a));
++        let a = vaddq_s32(a, *carry);
++        let b = vaddq_s32(b, *carry);
++        *carry = vdupq_laneq_s32::<3>(b);
++        if FILL_NONZERO {
++            // Saturating to 16 bits keeps the sign and all values to 255.
++            let q = vcombine_s16(vqshrn_n_s32::<9>(a), vqshrn_n_s32::<9>(b));
++            vqmovun_s16(veorq_s16(q, vshrq_n_s16::<15>(q)))
++        } else {
++            let q = vcombine_s16(vshrn_n_s32::<9>(a), vshrn_n_s32::<9>(b));
++            let odd = vshrq_n_s16::<15>(vshlq_n_s16::<7>(q));
++            vmovn_u16(vreinterpretq_u16_s16(veorq_s16(q, odd)))
++        }
++    }
++}
++
++/// [`crate::scalar::sweep_deltas`].
++#[cfg(target_feature = "neon")]
++pub(crate) fn sweep_deltas(
++    cells: &mut [i32],
++    stride: usize,
++    dst: &mut [u8],
++    width: usize,
++    rows: usize,
++    fill_nonzero: bool,
++) {
++    if !crate::scalar::deltas_fit(cells.len(), stride, dst.len(), width, rows, 1) {
++        return;
++    }
++    if fill_nonzero {
++        sweep_deltas_inner::<true>(cells, stride, dst, width, rows);
++    } else {
++        sweep_deltas_inner::<false>(cells, stride, dst, width, rows);
++    }
++}
++
++#[cfg(target_feature = "neon")]
++fn sweep_deltas_inner<const FILL_NONZERO: bool>(
++    cells: &mut [i32],
++    stride: usize,
++    dst: &mut [u8],
++    width: usize,
++    rows: usize,
++) {
++    use core::arch::aarch64::{vdupq_n_s32, vst1_u8};
++    let Some(cells) = cells.get_mut(..stride.wrapping_mul(rows)) else {
++        return;
++    };
++    // A row writes its whole stride: the next rows and the slack after the
++    // last one take what is past the width.
++    let mut start = 0usize;
++    for row in cells.chunks_exact_mut(stride).rev() {
++        let (row, _) = row.as_chunks_mut::<8>();
++        let Some(out) = dst.get_mut(start..start.wrapping_add(stride)) else {
++            return;
++        };
++        let (out, _) = out.as_chunks_mut::<8>();
++        // SAFETY: the target has `neon`.
++        let mut carry = unsafe { vdupq_n_s32(0) };
++        for (cells, out) in row.iter_mut().zip(out) {
++            let bytes = sweep_8_deltas::<FILL_NONZERO>(cells, &mut carry);
++            // SAFETY: the target has `neon`; `out` has 8 bytes.
++            unsafe { vst1_u8(out.as_mut_ptr(), bytes) };
++        }
++        start = start.wrapping_add(width);
++    }
++}
++
++/// [`crate::scalar::sweep_deltas_4x4`].
++#[cfg(target_feature = "neon")]
++pub(crate) fn sweep_deltas_4x4(
++    cells: &mut [i32],
++    stride: usize,
++    dst: &mut [u8],
++    width: usize,
++    rows: usize,
++    fill_nonzero: bool,
++) {
++    if !crate::scalar::deltas_fit(cells.len(), stride, dst.len(), width, rows, 4) {
++        return;
++    }
++    if fill_nonzero {
++        sweep_deltas_4x4_inner::<true>(cells, stride, dst, width, rows);
++    } else {
++        sweep_deltas_4x4_inner::<false>(cells, stride, dst, width, rows);
++    }
++}
++
++#[cfg(target_feature = "neon")]
++fn sweep_deltas_4x4_inner<const FILL_NONZERO: bool>(
++    cells: &mut [i32],
++    stride: usize,
++    dst: &mut [u8],
++    width: usize,
++    rows: usize,
++) {
++    use core::arch::aarch64::{
++        vadd_u8, vcombine_u16, vdupq_n_s32, vget_lane_u16, vpadd_u8, vpaddl_u8, vqmovn_u16,
++        vreinterpret_u16_u8, vrshr_n_u8,
++    };
++    let block_len = stride.wrapping_mul(4);
++    let Some(cells) = cells.get_mut(..block_len.wrapping_mul(rows)) else {
++        return;
++    };
++    let mut start = 0usize;
++    for block in cells.chunks_exact_mut(block_len).rev() {
++        let Some(out) = dst.get_mut(start..start.wrapping_add(stride / 4)) else {
++            return;
++        };
++        let (out, _) = out.as_chunks_mut::<2>();
++        let (r0, rest) = block.split_at_mut(stride);
++        let (r1, rest) = rest.split_at_mut(stride);
++        let (r2, r3) = rest.split_at_mut(stride);
++        let (r0, _) = r0.as_chunks_mut::<8>();
++        let (r1, _) = r1.as_chunks_mut::<8>();
++        let (r2, _) = r2.as_chunks_mut::<8>();
++        let (r3, _) = r3.as_chunks_mut::<8>();
++        // SAFETY: the target has `neon`.
++        let zero = unsafe { vdupq_n_s32(0) };
++        let (mut c0, mut c1, mut c2, mut c3) = (zero, zero, zero, zero);
++        for ((((r0, r1), r2), r3), out) in r0.iter_mut().zip(r1).zip(r2).zip(r3).zip(out) {
++            let s0 = sweep_8_deltas::<FILL_NONZERO>(r0, &mut c0);
++            let s1 = sweep_8_deltas::<FILL_NONZERO>(r1, &mut c1);
++            let s2 = sweep_8_deltas::<FILL_NONZERO>(r2, &mut c2);
++            let s3 = sweep_8_deltas::<FILL_NONZERO>(r3, &mut c3);
++            // SAFETY: the target has `neon`; no memory is touched. A
++            // sample is at most 16, so four are at most 64 and eight 128;
++            // the last pairwise sum widens.
++            let bytes = unsafe {
++                let a = vadd_u8(vrshr_n_u8::<4>(s0), vrshr_n_u8::<4>(s1));
++                let b = vadd_u8(vrshr_n_u8::<4>(s2), vrshr_n_u8::<4>(s3));
++                let s = vadd_u8(a, b);
++                let w = vpaddl_u8(vpadd_u8(s, s));
++                vget_lane_u16::<0>(vreinterpret_u16_u8(vqmovn_u16(vcombine_u16(w, w))))
++            };
++            *out = bytes.to_ne_bytes();
++        }
++        start = start.wrapping_add(width);
++    }
++}
+diff --git a/crates/sofel-simd/src/delta_rows.rs b/crates/sofel-simd/src/delta_rows.rs
+new file mode 100644
+index 00000000..910be8b7
+--- /dev/null
++++ b/crates/sofel-simd/src/delta_rows.rs
+@@ -0,0 +1,97 @@
++//! The rows of [`crate::scalar::sweep_deltas`] and
++//! [`crate::scalar::sweep_deltas_4x4`] over a kernel for 8 cells.
++//!
++//! The kernel returns the coverage of the next 8 samples of a row, sets
++//! their cells to zero, and keeps in `i32` the value of the last sample.
++
++/// [`crate::scalar::sweep_deltas`] with the kernel `sweep_8`.
++#[inline(always)]
++pub(crate) fn sweep(
++    cells: &mut [i32],
++    stride: usize,
++    dst: &mut [u8],
++    width: usize,
++    rows: usize,
++    sweep_8: impl Fn(&mut [i32; 8], &mut i32) -> [u8; 8],
++) {
++    if !crate::scalar::deltas_fit(cells.len(), stride, dst.len(), width, rows, 1) {
++        return;
++    }
++    let Some(cells) = cells.get_mut(..stride.wrapping_mul(rows)) else {
++        return;
++    };
++    // A row writes its whole stride: the next rows and the slack after the
++    // last one take what is past the width.
++    let mut start = 0usize;
++    for row in cells.chunks_exact_mut(stride).rev() {
++        let Some(out) = dst.get_mut(start..start.wrapping_add(stride)) else {
++            return;
++        };
++        let mut value = 0;
++        for (cells, out) in row
++            .as_chunks_mut::<8>()
++            .0
++            .iter_mut()
++            .zip(out.as_chunks_mut::<8>().0)
++        {
++            *out = sweep_8(cells, &mut value);
++        }
++        start = start.wrapping_add(width);
++    }
++}
++
++/// [`crate::scalar::sweep_deltas_4x4`] with the kernel `sweep_8`.
++#[inline(always)]
++pub(crate) fn sweep_4x4(
++    cells: &mut [i32],
++    stride: usize,
++    dst: &mut [u8],
++    width: usize,
++    rows: usize,
++    sweep_8: impl Fn(&mut [i32; 8], &mut i32) -> [u8; 8],
++) {
++    const LOW_BITS: u64 = 0x0101_0101_0101_0101;
++    if !crate::scalar::deltas_fit(cells.len(), stride, dst.len(), width, rows, 4) {
++        return;
++    }
++    let block_len = stride.wrapping_mul(4);
++    let Some(cells) = cells.get_mut(..block_len.wrapping_mul(rows)) else {
++        return;
++    };
++    let mut start = 0usize;
++    for block in cells.chunks_exact_mut(block_len).rev() {
++        let Some(out) = dst.get_mut(start..start.wrapping_add(stride / 4)) else {
++            return;
++        };
++        let (r0, rest) = block.split_at_mut(stride);
++        let (r1, rest) = rest.split_at_mut(stride);
++        let (r2, r3) = rest.split_at_mut(stride);
++        let [r0, r1, r2, r3] = [r0, r1, r2, r3].map(|row| row.as_chunks_mut::<8>().0);
++        let mut values = [0i32; 4];
++        let [v0, v1, v2, v3] = &mut values;
++        for ((((r0, r1), r2), r3), out) in r0
++            .iter_mut()
++            .zip(r1)
++            .zip(r2)
++            .zip(r3)
++            .zip(out.as_chunks_mut::<2>().0)
++        {
++            // `(c + 8) >> 4` of the 8 samples, at most 16 each, so the sum
++            // of four rows is at most 64 in a byte.
++            let samples = |cells: &mut [i32; 8], value: &mut i32| {
++                let c = u64::from_le_bytes(sweep_8(cells, value));
++                ((c >> 4) & (LOW_BITS * 15)).wrapping_add((c >> 3) & LOW_BITS)
++            };
++            let sum = samples(r0, v0)
++                .wrapping_add(samples(r1, v1))
++                .wrapping_add(samples(r2, v2))
++                .wrapping_add(samples(r3, v3));
++            let pairs =
++                (sum & 0x00ff_00ff_00ff_00ff).wrapping_add((sum >> 8) & 0x00ff_00ff_00ff_00ff);
++            let pixels = pairs.wrapping_add(pairs >> 16);
++            let [a0, a1, _, _, b0, b1, _, _] = pixels.to_le_bytes();
++            *out = [[a0, a1], [b0, b1]].map(|p| u16::from_le_bytes(p).min(255).to_le_bytes()[0]);
++        }
++        start = start.wrapping_add(width);
++    }
++}
+diff --git a/crates/sofel-simd/src/lib.rs b/crates/sofel-simd/src/lib.rs
+index 20f3b06c..e3d67220 100644
+--- a/crates/sofel-simd/src/lib.rs
++++ b/crates/sofel-simd/src/lib.rs
+@@ -25,6 +25,11 @@ mod adler_blocks;
+     all(target_arch = "x86_64", target_feature = "pclmulqdq")
+ ))]
+ mod crc_fold;
++#[cfg(any(
++    all(target_arch = "x86_64", target_feature = "sse2"),
++    all(target_arch = "wasm32", target_feature = "simd128")
++))]
++mod delta_rows;
+ #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+ mod wasm32;
+ #[cfg(target_arch = "x86_64")]
+@@ -44,7 +49,8 @@ use x86_64::crc32 as crc32_kernel;
+ use aarch64::{
+     add_u16_sat as add_u16_sat_kernel, adler32 as adler32_kernel,
+     clamp_u16_to_u8_zero as clamp_u16_to_u8_zero_kernel, sweep_cells as sweep_cells_kernel,
+-    sweep_cells_4x4 as sweep_cells_4x4_kernel,
++    sweep_cells_4x4 as sweep_cells_4x4_kernel, sweep_deltas as sweep_deltas_kernel,
++    sweep_deltas_4x4 as sweep_deltas_4x4_kernel,
+ };
+ #[cfg(not(any(
+     all(target_arch = "aarch64", target_feature = "neon"),
+@@ -59,17 +65,20 @@ use scalar::adler32 as adler32_kernel;
+ use scalar::{
+     add_u16_sat as add_u16_sat_kernel, clamp_u16_to_u8_zero as clamp_u16_to_u8_zero_kernel,
+     sweep_cells as sweep_cells_kernel, sweep_cells_4x4 as sweep_cells_4x4_kernel,
++    sweep_deltas as sweep_deltas_kernel, sweep_deltas_4x4 as sweep_deltas_4x4_kernel,
+ };
+ #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+ use wasm32::{
+     add_u16_sat as add_u16_sat_kernel, adler32 as adler32_kernel,
+     clamp_u16_to_u8_zero as clamp_u16_to_u8_zero_kernel, sweep_cells as sweep_cells_kernel,
+-    sweep_cells_4x4 as sweep_cells_4x4_kernel,
++    sweep_cells_4x4 as sweep_cells_4x4_kernel, sweep_deltas as sweep_deltas_kernel,
++    sweep_deltas_4x4 as sweep_deltas_4x4_kernel,
+ };
+ #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+ use x86_64::{
+     add_u16_sat as add_u16_sat_kernel, clamp_u16_to_u8_zero as clamp_u16_to_u8_zero_kernel,
+     sweep_cells as sweep_cells_kernel, sweep_cells_4x4 as sweep_cells_4x4_kernel,
++    sweep_deltas as sweep_deltas_kernel, sweep_deltas_4x4 as sweep_deltas_4x4_kernel,
+ };
+ 
+ /// IEEE CRC-32, as stored in PNG chunks and gzip members: the value of
+@@ -121,3 +130,28 @@ pub fn add_u16_sat(dst: &mut [u16], val: u16) {
+ pub fn clamp_u16_to_u8_zero(dst: &mut [u8], src: &mut [u16]) {
+     clamp_u16_to_u8_zero_kernel(dst, src);
+ }
++
++/// Sweeps the rows of a bitmap, matching [`scalar::sweep_deltas`].
++pub fn sweep_deltas(
++    cells: &mut [i32],
++    stride: usize,
++    dst: &mut [u8],
++    width: usize,
++    rows: usize,
++    fill_nonzero: bool,
++) {
++    sweep_deltas_kernel(cells, stride, dst, width, rows, fill_nonzero);
++}
++
++/// Sweeps the rows of a bitmap with 4x4 samples a pixel, matching
++/// [`scalar::sweep_deltas_4x4`].
++pub fn sweep_deltas_4x4(
++    cells: &mut [i32],
++    stride: usize,
++    dst: &mut [u8],
++    width: usize,
++    rows: usize,
++    fill_nonzero: bool,
++) {
++    sweep_deltas_4x4_kernel(cells, stride, dst, width, rows, fill_nonzero);
++}
+diff --git a/crates/sofel-simd/src/scalar.rs b/crates/sofel-simd/src/scalar.rs
+index ad6a36b1..a94feba5 100644
+--- a/crates/sofel-simd/src/scalar.rs
++++ b/crates/sofel-simd/src/scalar.rs
+@@ -155,3 +155,103 @@ pub fn clamp_u16_to_u8_zero(dst: &mut [u8], src: &mut [u16]) {
+         }
+     }
+ }
++
++/// Sweeps the difference rows of a bitmap and sets `cells` to zero. The
++/// value of sample `x` is the sum of the row's cells up to `x`, and its
++/// coverage is found as in [`coverage`] from that value.
++///
++/// `cells` has `rows` rows of `stride` cells from the bottom; `dst` gets
++/// `rows` rows of `width` bytes from the top. The bytes of `dst` after
++/// them are unspecified. Nothing happens unless `stride` is a multiple of
++/// 8 and at least `width`, `cells` has all the rows, and `dst` has `stride`
++/// bytes from the start of the last row.
++pub fn sweep_deltas(
++    cells: &mut [i32],
++    stride: usize,
++    dst: &mut [u8],
++    width: usize,
++    rows: usize,
++    fill_nonzero: bool,
++) {
++    if !deltas_fit(cells.len(), stride, dst.len(), width, rows, 1) {
++        return;
++    }
++    let Some(cells) = cells.get_mut(..stride.wrapping_mul(rows)) else {
++        return;
++    };
++    for (row, out) in cells
++        .chunks_exact_mut(stride)
++        .rev()
++        .zip(dst.chunks_exact_mut(width))
++    {
++        let mut value = 0i32;
++        for (cell, d) in row.iter_mut().zip(out) {
++            value = value.wrapping_add(core::mem::take(cell));
++            *d = coverage(value, fill_nonzero);
++        }
++        row.fill(0);
++    }
++}
++
++/// [`sweep_deltas`] with 4 rows and 4 columns of samples a pixel: a
++/// pixel is the sum of `(coverage + 8) / 16` of its samples, at most 255.
++/// `stride` is at least `4 * width`, and `dst` has `stride / 4` bytes from
++/// the start of the last row.
++pub fn sweep_deltas_4x4(
++    cells: &mut [i32],
++    stride: usize,
++    dst: &mut [u8],
++    width: usize,
++    rows: usize,
++    fill_nonzero: bool,
++) {
++    if !deltas_fit(cells.len(), stride, dst.len(), width, rows, 4) {
++        return;
++    }
++    let Some(cells) = cells.get_mut(..stride.wrapping_mul(rows).wrapping_mul(4)) else {
++        return;
++    };
++    for (block, out) in cells
++        .chunks_exact_mut(stride.wrapping_mul(4))
++        .rev()
++        .zip(dst.chunks_exact_mut(width))
++    {
++        let mut values = [0i32; 4];
++        for (x, d) in out.iter_mut().enumerate() {
++            let mut sum = 0u32;
++            for (row, value) in block.chunks_exact_mut(stride).zip(&mut values) {
++                for cell in row.iter_mut().skip(x.wrapping_mul(4)).take(4) {
++                    *value = value.wrapping_add(core::mem::take(cell));
++                    let c = u32::from(coverage(*value, fill_nonzero));
++                    sum = sum.wrapping_add(c.wrapping_add(8) >> 4);
++                }
++            }
++            *d = sum.min(255).to_le_bytes()[0];
++        }
++        block.fill(0);
++    }
++}
++
++/// Whether the arguments of [`sweep_deltas`] (`samples` 1) or
++/// [`sweep_deltas_4x4`] (`samples` 4) fit each other.
++pub(crate) fn deltas_fit(
++    cells: usize,
++    stride: usize,
++    dst: usize,
++    width: usize,
++    rows: usize,
++    samples: usize,
++) -> bool {
++    let cells_needed = rows
++        .checked_mul(samples)
++        .and_then(|rows| rows.checked_mul(stride));
++    let dst_needed = rows.checked_sub(1).and_then(|r| {
++        r.checked_mul(width)?
++            .checked_add(stride.checked_div(samples)?)
++    });
++    width > 0
++        && width.checked_mul(samples).is_some_and(|n| n <= stride)
++        && stride.is_multiple_of(8)
++        && cells_needed.is_some_and(|n| n <= cells)
++        && dst_needed.is_some_and(|n| n <= dst)
++}
+diff --git a/crates/sofel-simd/src/wasm32.rs b/crates/sofel-simd/src/wasm32.rs
+index 388e3c4e..b793e43d 100644
+--- a/crates/sofel-simd/src/wasm32.rs
++++ b/crates/sofel-simd/src/wasm32.rs
+@@ -269,3 +269,77 @@ pub(crate) fn clamp_u16_to_u8_zero(dst: &mut [u8], src: &mut [u16]) {
+     }
+     crate::scalar::clamp_u16_to_u8_zero(dst_rem, src_rem);
+ }
++
++/// The coverage of the next 8 samples of a row of differences
++/// ([`crate::delta_rows`]).
++#[inline(always)]
++fn sweep_8_deltas<const FILL_NONZERO: bool>(cells: &mut [i32; 8], value: &mut i32) -> [u8; 8] {
++    use core::arch::wasm32::{
++        i16x8_narrow_i32x4, i16x8_shl, i16x8_shr, i16x8_splat, i32x4_add, i32x4_extract_lane,
++        i32x4_shl, i32x4_shr, i32x4_shuffle, i32x4_splat, u8x16_narrow_i16x8, u64x2_extract_lane,
++        v128, v128_and, v128_load, v128_store, v128_xor,
++    };
++    let zero = i32x4_splat(0);
++    // SAFETY: the target has simd128 (this module is compiled only then);
++    // the loads and the stores cover the 8 cells of the array.
++    let (a, b) = unsafe {
++        let ptr = cells.as_mut_ptr().cast::<v128>();
++        let loaded = (v128_load(ptr), v128_load(ptr.add(1)));
++        v128_store(ptr, zero);
++        v128_store(ptr.add(1), zero);
++        loaded
++    };
++    let a = i32x4_add(a, i32x4_shuffle::<4, 0, 1, 2>(a, zero));
++    let b = i32x4_add(b, i32x4_shuffle::<4, 0, 1, 2>(b, zero));
++    let a = i32x4_add(a, i32x4_shuffle::<4, 5, 0, 1>(a, zero));
++    let b = i32x4_add(b, i32x4_shuffle::<4, 5, 0, 1>(b, zero));
++    let a = i32x4_add(a, i32x4_splat(*value));
++    let b = i32x4_add(b, i32x4_shuffle::<3, 3, 3, 3>(a, a));
++    *value = i32x4_extract_lane::<3>(b);
++    let q = if FILL_NONZERO {
++        // Saturating to 16 bits keeps the sign and all values to 255.
++        let q = i16x8_narrow_i32x4(i32x4_shr(a, 9), i32x4_shr(b, 9));
++        v128_xor(q, i16x8_shr(q, 15))
++    } else {
++        // The low 16 bits, sign-extended, so that narrowing keeps them.
++        let low = |v| i32x4_shr(i32x4_shl(v, 7), 16);
++        let q = i16x8_narrow_i32x4(low(a), low(b));
++        v128_and(
++            v128_xor(q, i16x8_shr(i16x8_shl(q, 7), 15)),
++            i16x8_splat(255),
++        )
++    };
++    u64x2_extract_lane::<0>(u8x16_narrow_i16x8(q, q)).to_le_bytes()
++}
++
++/// [`crate::scalar::sweep_deltas`].
++pub(crate) fn sweep_deltas(
++    cells: &mut [i32],
++    stride: usize,
++    dst: &mut [u8],
++    width: usize,
++    rows: usize,
++    fill_nonzero: bool,
++) {
++    if fill_nonzero {
++        crate::delta_rows::sweep(cells, stride, dst, width, rows, sweep_8_deltas::<true>);
++    } else {
++        crate::delta_rows::sweep(cells, stride, dst, width, rows, sweep_8_deltas::<false>);
++    }
++}
++
++/// [`crate::scalar::sweep_deltas_4x4`].
++pub(crate) fn sweep_deltas_4x4(
++    cells: &mut [i32],
++    stride: usize,
++    dst: &mut [u8],
++    width: usize,
++    rows: usize,
++    fill_nonzero: bool,
++) {
++    if fill_nonzero {
++        crate::delta_rows::sweep_4x4(cells, stride, dst, width, rows, sweep_8_deltas::<true>);
++    } else {
++        crate::delta_rows::sweep_4x4(cells, stride, dst, width, rows, sweep_8_deltas::<false>);
++    }
++}
+diff --git a/crates/sofel-simd/src/x86_64.rs b/crates/sofel-simd/src/x86_64.rs
+index 1628d904..0b41c06f 100644
+--- a/crates/sofel-simd/src/x86_64.rs
++++ b/crates/sofel-simd/src/x86_64.rs
+@@ -273,3 +273,81 @@ pub(crate) fn clamp_u16_to_u8_zero(dst: &mut [u8], src: &mut [u16]) {
+     }
+     crate::scalar::clamp_u16_to_u8_zero(dst_rem, src_rem);
+ }
++
++/// The coverage of the next 8 samples of a row of differences
++/// ([`crate::delta_rows`]).
++#[cfg(target_feature = "sse2")]
++#[inline(always)]
++fn sweep_8_deltas<const FILL_NONZERO: bool>(cells: &mut [i32; 8], value: &mut i32) -> [u8; 8] {
++    use core::arch::x86_64::{
++        __m128i, _mm_add_epi32, _mm_and_si128, _mm_cvtsi128_si32, _mm_cvtsi128_si64,
++        _mm_loadu_si128, _mm_packs_epi32, _mm_packus_epi16, _mm_set1_epi16, _mm_set1_epi32,
++        _mm_setzero_si128, _mm_shuffle_epi32, _mm_slli_epi16, _mm_slli_epi32, _mm_slli_si128,
++        _mm_srai_epi16, _mm_srai_epi32, _mm_storeu_si128, _mm_xor_si128,
++    };
++    // SAFETY: the target has `sse2` (this function is compiled only then);
++    // the loads and the stores cover the 8 cells of the array.
++    unsafe {
++        let ptr = cells.as_mut_ptr().cast::<__m128i>();
++        let (a, b) = (_mm_loadu_si128(ptr), _mm_loadu_si128(ptr.add(1)));
++        _mm_storeu_si128(ptr, _mm_setzero_si128());
++        _mm_storeu_si128(ptr.add(1), _mm_setzero_si128());
++        let a = _mm_add_epi32(a, _mm_slli_si128::<4>(a));
++        let b = _mm_add_epi32(b, _mm_slli_si128::<4>(b));
++        let a = _mm_add_epi32(a, _mm_slli_si128::<8>(a));
++        let b = _mm_add_epi32(b, _mm_slli_si128::<8>(b));
++        let a = _mm_add_epi32(a, _mm_set1_epi32(*value));
++        let b = _mm_add_epi32(b, _mm_shuffle_epi32::<0xff>(a));
++        *value = _mm_cvtsi128_si32(_mm_shuffle_epi32::<0xff>(b));
++        let bytes = if FILL_NONZERO {
++            // Saturating to 16 bits keeps the sign and all values to 255.
++            let q = _mm_packs_epi32(_mm_srai_epi32::<9>(a), _mm_srai_epi32::<9>(b));
++            let q = _mm_xor_si128(q, _mm_srai_epi16::<15>(q));
++            _mm_packus_epi16(q, q)
++        } else {
++            // The low 16 bits, sign-extended, so that packing keeps them.
++            let q = _mm_packs_epi32(
++                _mm_srai_epi32::<16>(_mm_slli_epi32::<7>(a)),
++                _mm_srai_epi32::<16>(_mm_slli_epi32::<7>(b)),
++            );
++            let odd = _mm_srai_epi16::<15>(_mm_slli_epi16::<7>(q));
++            let q = _mm_and_si128(_mm_xor_si128(q, odd), _mm_set1_epi16(255));
++            _mm_packus_epi16(q, q)
++        };
++        _mm_cvtsi128_si64(bytes).to_le_bytes()
++    }
++}
++
++/// [`crate::scalar::sweep_deltas`].
++#[cfg(target_feature = "sse2")]
++pub(crate) fn sweep_deltas(
++    cells: &mut [i32],
++    stride: usize,
++    dst: &mut [u8],
++    width: usize,
++    rows: usize,
++    fill_nonzero: bool,
++) {
++    if fill_nonzero {
++        crate::delta_rows::sweep(cells, stride, dst, width, rows, sweep_8_deltas::<true>);
++    } else {
++        crate::delta_rows::sweep(cells, stride, dst, width, rows, sweep_8_deltas::<false>);
++    }
++}
++
++/// [`crate::scalar::sweep_deltas_4x4`].
++#[cfg(target_feature = "sse2")]
++pub(crate) fn sweep_deltas_4x4(
++    cells: &mut [i32],
++    stride: usize,
++    dst: &mut [u8],
++    width: usize,
++    rows: usize,
++    fill_nonzero: bool,
++) {
++    if fill_nonzero {
++        crate::delta_rows::sweep_4x4(cells, stride, dst, width, rows, sweep_8_deltas::<true>);
++    } else {
++        crate::delta_rows::sweep_4x4(cells, stride, dst, width, rows, sweep_8_deltas::<false>);
++    }
++}
+diff --git a/crates/sofel-simd/tests/i1.rs b/crates/sofel-simd/tests/i1.rs
+index 0b7a943d..c9b33908 100644
+--- a/crates/sofel-simd/tests/i1.rs
++++ b/crates/sofel-simd/tests/i1.rs
+@@ -269,3 +269,51 @@ fn adr0255_i4_adr0169_i1_simd_raster_kernels_match_scalar() {
+         assert!(src_simd.iter().all(|&v| v == 0), "clamp zeroing len={len}");
+     }
+ }
++
++#[test]
++fn adr0169_i1_delta_sweeps_match_scalar() {
++    type Sweep = fn(&mut [i32], usize, &mut [u8], usize, usize, bool);
++    let pairs: [(Sweep, Sweep, usize); 2] = [
++        (sofel_simd::sweep_deltas, scalar::sweep_deltas, 1),
++        (sofel_simd::sweep_deltas_4x4, scalar::sweep_deltas_4x4, 4),
++    ];
++    let mut rng = Rng(0x6465_6c74_6173_3031);
++    for (simd, plain, samples) in pairs {
++        for width in (0usize..=20).chain([31, 32, 33, 63, 64, 65]) {
++            for rows in [0usize, 1, 2, 3, 7] {
++                for slack in [0usize, 1, 9, 16] {
++                    // The range of the values: small, a full pixel, many
++                    // windings, and all of `i32`.
++                    for range in [600u32, 1 << 18, 1 << 26, u32::MAX] {
++                        for fill_nonzero in [true, false] {
++                            let stride = (width * samples + slack).next_multiple_of(8);
++                            let mut a: Vec<i32> = (0..stride * rows * samples + 3)
++                                .map(|_| {
++                                    let v = rng.next() as u32 % range;
++                                    v.wrapping_sub(range / 2).cast_signed()
++                                })
++                                .collect();
++                            let mut b = a.clone();
++                            let len = (width * rows + stride / samples).saturating_sub(width);
++                            let (mut x, mut y) = (vec![7u8; len], vec![7u8; len]);
++                            simd(&mut a, stride, &mut x, width, rows, fill_nonzero);
++                            plain(&mut b, stride, &mut y, width, rows, fill_nonzero);
++                            let n = width * rows;
++                            let what = format!("{width}x{rows} {stride} {range} {samples}");
++                            assert_eq!(x.get(..n), y.get(..n), "{what}");
++                            assert_eq!(a, b, "{what}");
++                            // Arguments that do not fit leave all as it is.
++                            let kept = a.clone();
++                            simd(&mut a, stride + 4, &mut x, width, rows, fill_nonzero);
++                            simd(&mut a, stride, &mut x, stride + 1, rows, fill_nonzero);
++                            if rows > 0 && len > 0 {
++                                simd(&mut a, stride, &mut x[..len - 1], width, rows, fill_nonzero);
++                            }
++                            assert_eq!(a, kept, "{what}");
++                        }
++                    }
++                }
++            }
++        }
++    }
++}
+diff --git a/crates/sofel-outline/src/autofit/cjk.rs b/crates/sofel-outline/src/autofit/cjk.rs
+index 5f4c3bd3..27ff4445 100644
+--- a/crates/sofel-outline/src/autofit/cjk.rs
++++ b/crates/sofel-outline/src/autofit/cjk.rs
+@@ -24,8 +24,8 @@ use alloc::vec::Vec;
+ use super::calc::{div_fix, mul_div, mul_fix, pix_floor, pix_round};
+ use super::hints::{
+     EDGE_DONE, EDGE_ROUND, FLAG_TOUCH_X, FLAG_TOUCH_Y, GlyphHints, HORZ, OutlineRef,
+-    SCALER_FLAG_NO_ADVANCE, SCALER_FLAG_NO_HORIZONTAL, SCALER_FLAG_NO_VERTICAL, VERT, Width,
+-    sort_pos,
++    SCALER_FLAG_NO_ADVANCE, SCALER_FLAG_NO_HORIZONTAL, SCALER_FLAG_NO_VERTICAL, Segment, Span,
++    VERT, Width, sort_pos,
+ };
+ use super::latin::{
+     HINTS_HORZ_SNAP, HINTS_MONO, HINTS_STEM_ADJUST, HINTS_VERT_SNAP, blue_string, check_digits,
+@@ -263,92 +263,90 @@ fn link_segments(hints: &mut GlyphHints, dim: usize, units_per_em: i64) {
+     let dist_threshold = div_fix(64 * 3, scale);
+     let segments = &mut hints.axis[dim].segments;
+     let n = segments.len();
++    let spans = &mut hints.spans;
++    Span::collect(spans, segments, -major_dir);
++    let least = i32::try_from(len_threshold).unwrap_or(i32::MAX);
+     for s1 in 0..n {
+-        if segments[s1].dir != major_dir {
++        let mut seg1 = segments[s1];
++        if seg1.dir != major_dir {
+             continue;
+         }
+-        for s2 in 0..n {
+-            if s2 == s1 || segments[s1].dir + segments[s2].dir != 0 {
+-                continue;
+-            }
+-            let dist = i64::from(segments[s2].pos) - i64::from(segments[s1].pos);
+-            if dist < 0 {
+-                continue;
+-            }
+-            let min = i64::from(segments[s1].min_coord).max(i64::from(segments[s2].min_coord));
+-            let max = i64::from(segments[s1].max_coord).min(i64::from(segments[s2].max_coord));
+-            let len = max - min;
+-            if len >= len_threshold {
+-                let seg1 = &segments[s1];
+-                if dist * 8 < seg1.score * 9 && (dist * 8 < seg1.score * 7 || seg1.len < len) {
+-                    let seg1 = &mut segments[s1];
++        let pos = i32::from(seg1.pos);
++        for span in spans.iter() {
++            if let Some(len) = span.overlap(pos, &seg1, least) {
++                let s2 = span.segment();
++                let seg2 = &mut segments[s2];
++                let dist = i32::from(seg2.pos) - i32::from(seg1.pos);
++                let closer = |seg: &Segment| {
++                    dist * 8 < seg.score * 9 && (dist * 8 < seg.score * 7 || seg.len < len)
++                };
++                if closer(&seg1) {
+                     seg1.score = dist;
+                     seg1.len = len;
+-                    seg1.link = Some(s2);
++                    seg1.set_link(Some(s2));
+                 }
+-                let seg2 = &segments[s2];
+-                if dist * 8 < seg2.score * 9 && (dist * 8 < seg2.score * 7 || seg2.len < len) {
+-                    let seg2 = &mut segments[s2];
++                if closer(seg2) {
+                     seg2.score = dist;
+                     seg2.len = len;
+-                    seg2.link = Some(s1);
++                    seg2.set_link(Some(s1));
+                 }
+             }
+         }
++        segments[s1] = seg1;
+     }
+     for s1 in 0..n {
+-        let Some(link1) = segments[s1].link else {
++        let Some(link1) = segments[s1].link() else {
+             continue;
+         };
+-        if segments[link1].link != Some(s1) || segments[link1].pos <= segments[s1].pos {
++        if segments[link1].link() != Some(s1) || segments[link1].pos <= segments[s1].pos {
+             continue;
+         }
+-        if segments[s1].score >= dist_threshold {
++        if i64::from(segments[s1].score) >= dist_threshold {
+             continue;
+         }
+         for s2 in 0..n {
+-            if segments[s2].pos > segments[s1].pos || s1 == s2 {
++            // The cheap tests of the scores come first; none has an effect.
++            let (score1, score2) = (segments[s1].score, segments[s2].score);
++            if (score2 <= score1) | (score1 * 4 <= score2) | (segments[s2].pos > segments[s1].pos) {
+                 continue;
+             }
+-            let Some(link2) = segments[s2].link else {
++            let Some(link2) = segments[s2].link() else {
+                 continue;
+             };
+-            if segments[link2].link != Some(s2) || segments[link2].pos < segments[link1].pos {
++            if segments[link2].link() != Some(s2) || segments[link2].pos < segments[link1].pos {
+                 continue;
+             }
+             if segments[s1].pos == segments[s2].pos && segments[link1].pos == segments[link2].pos {
+                 continue;
+             }
+-            if segments[s2].score <= segments[s1].score
+-                || segments[s1].score * 4 <= segments[s2].score
+-            {
+-                continue;
+-            }
+             if segments[s1].len >= segments[s2].len * 3 {
+                 for seg in segments.iter_mut() {
+-                    let link = seg.link;
++                    let link = seg.link();
+                     if link == Some(s2) {
+-                        seg.link = None;
+-                        seg.serif = Some(link1);
++                        seg.set_link(None);
++                        seg.set_serif(Some(link1));
+                     } else if link == Some(link2) {
+-                        seg.link = None;
+-                        seg.serif = Some(s1);
++                        seg.set_link(None);
++                        seg.set_serif(Some(s1));
+                     }
+                 }
+             } else {
+-                segments[s1].link = None;
+-                segments[link1].link = None;
++                segments[s1].set_link(None);
++                segments[link1].set_link(None);
+                 break;
+             }
+         }
+     }
+     for s1 in 0..n {
+-        if let Some(s2) = segments[s1].link
+-            && segments[s2].link != Some(s1)
++        if let Some(s2) = segments[s1].link()
++            && segments[s2].link() != Some(s1)
+         {
+-            segments[s1].link = None;
+-            if segments[s2].score < dist_threshold || segments[s1].score < segments[s2].score * 4 {
+-                segments[s1].serif = segments[s2].link;
++            segments[s1].set_link(None);
++            if i64::from(segments[s2].score) < dist_threshold
++                || segments[s1].score < segments[s2].score * 4
++            {
++                let serif = segments[s2].link();
++                segments[s1].set_serif(serif);
+             }
+         }
+     }
+@@ -374,17 +372,14 @@ fn compute_edges(hints: &mut GlyphHints, dim: usize, laxis: &CjkAxis) {
+         let mut found = None;
+         let mut best: i64 = 0xFFFF;
+         for e in 0..axis.edges.len() {
+-            let edge = axis.edges[e];
+-            if edge.dir != seg.dir {
+-                continue;
+-            }
++            let edge = &axis.edges[e];
+             let dist = (i64::from(seg.pos) - i64::from(edge.fpos)).abs();
+-            if dist < edge_distance_threshold && dist < best {
+-                if let Some(link) = seg.link {
+-                    let mut seg1 = edge.first;
++            if (dist < best) & (edge.dir == seg.dir) && dist < edge_distance_threshold {
++                if let Some(link) = seg.link() {
++                    let mut seg1 = edge.first();
+                     let mut dist2 = 0;
+                     loop {
+-                        if let Some(link1) = axis.segments[seg1].link {
++                        if let Some(link1) = axis.segments[seg1].link() {
+                             dist2 = (i64::from(axis.segments[link].pos)
+                                 - i64::from(axis.segments[link1].pos))
+                             .abs();
+@@ -392,8 +387,8 @@ fn compute_edges(hints: &mut GlyphHints, dim: usize, laxis: &CjkAxis) {
+                                 break;
+                             }
+                         }
+-                        seg1 = axis.segments[seg1].edge_next;
+-                        if seg1 == edge.first {
++                        seg1 = axis.segments[seg1].edge_next();
++                        if seg1 == edge.first() {
+                             break;
+                         }
+                     }
+@@ -409,19 +404,19 @@ fn compute_edges(hints: &mut GlyphHints, dim: usize, laxis: &CjkAxis) {
+             None => {
+                 let e = axis.new_edge(i64::from(seg.pos), seg.dir, false);
+                 let edge = &mut axis.edges[e];
+-                edge.first = s;
+-                edge.last = s;
++                edge.set_first(s);
++                edge.set_last(s);
+                 edge.dir = seg.dir;
+                 edge.fpos = seg.pos;
+                 edge.opos = mul_fix(i64::from(seg.pos), scale);
+                 edge.pos = edge.opos;
+-                axis.segments[s].edge_next = s;
++                axis.segments[s].set_edge_next(s);
+             }
+             Some(e) => {
+-                let (first, last) = (axis.edges[e].first, axis.edges[e].last);
+-                axis.segments[s].edge_next = first;
+-                axis.segments[last].edge_next = s;
+-                axis.edges[e].last = s;
++                let (first, last) = (axis.edges[e].first(), axis.edges[e].last());
++                axis.segments[s].set_edge_next(first);
++                axis.segments[last].set_edge_next(s);
++                axis.edges[e].set_last(s);
+             }
+         }
+     }
+@@ -676,7 +671,7 @@ fn hint_edges(hints: &mut GlyphHints, metrics: &CjkMetrics, dim: usize) {
+         }
+         let mut blue = edges[e].blue_edge;
+         let mut edge1 = None;
+-        let mut edge2 = edges[e].link;
++        let mut edge2 = edges[e].link();
+         if blue.is_some() {
+             edge1 = Some(e);
+         } else if let Some(e2) = edge2
+@@ -708,7 +703,7 @@ fn hint_edges(hints: &mut GlyphHints, metrics: &CjkMetrics, dim: usize) {
+         if edge.flags & EDGE_DONE != 0 {
+             continue;
+         }
+-        let Some(e2) = edge.link else {
++        let Some(e2) = edge.link() else {
+             skipped += 1;
+             continue;
+         };
+@@ -748,14 +743,14 @@ fn hint_edges(hints: &mut GlyphHints, metrics: &CjkMetrics, dim: usize) {
+         let dist1 = edges[edge2].opos - edges[edge1].opos;
+         let dist2 = edges[edge3].opos - edges[edge2].opos;
+         let span = (dist1 - dist2).abs();
+-        if edges[edge1].link == Some(edge1 + 1)
+-            && edges[edge2].link == Some(edge2 + 1)
+-            && edges[edge3].link == Some(edge3 + 1)
++        if edges[edge1].link() == Some(edge1 + 1)
++            && edges[edge2].link() == Some(edge2 + 1)
++            && edges[edge3].link() == Some(edge3 + 1)
+             && span < 8
+         {
+             let d = edges[edge3].pos - (2 * edges[edge2].pos - edges[edge1].pos);
+             edges[edge3].pos -= d;
+-            if let Some(l) = edges[edge3].link {
++            if let Some(l) = edges[edge3].link() {
+                 edges[l].pos -= d;
+             }
+             if n_edges == 12 {
+@@ -763,7 +758,7 @@ fn hint_edges(hints: &mut GlyphHints, metrics: &CjkMetrics, dim: usize) {
+                 edges[11].pos -= d;
+             }
+             edges[edge3].flags |= EDGE_DONE;
+-            if let Some(l) = edges[edge3].link {
++            if let Some(l) = edges[edge3].link() {
+                 edges[l].flags |= EDGE_DONE;
+             }
+         }
+@@ -777,7 +772,7 @@ fn hint_edges(hints: &mut GlyphHints, metrics: &CjkMetrics, dim: usize) {
+         if edges[e].flags & EDGE_DONE != 0 {
+             continue;
+         }
+-        if let Some(serif) = edges[e].serif {
++        if let Some(serif) = edges[e].serif() {
+             let base = edges[serif];
+             edges[e].pos = base.pos + (edges[e].opos - base.opos);
+             edges[e].flags |= EDGE_DONE;
+@@ -824,36 +819,33 @@ fn hint_edges(hints: &mut GlyphHints, metrics: &CjkMetrics, dim: usize) {
+ fn align_edge_points(hints: &mut GlyphHints, dim: usize) {
+     let snapping = (dim == HORZ && hints.other_flags & HINTS_HORZ_SNAP != 0)
+         || (dim == VERT && hints.other_flags & HINTS_VERT_SNAP != 0);
++    let touch_flag = if dim == HORZ {
++        FLAG_TOUCH_X
++    } else {
++        FLAG_TOUCH_Y
++    };
+     for e in 0..hints.axis[dim].edges.len() {
+         let edge = hints.axis[dim].edges[e];
+-        let mut s = edge.first;
++        let mut s = edge.first();
+         loop {
+             let seg = hints.axis[dim].segments[s];
+-            let mut point = seg.first;
++            let mut point = seg.first();
+             loop {
+-                let p = &mut hints.points[point];
+-                if dim == HORZ {
+-                    p.x = if snapping {
+-                        edge.pos
+-                    } else {
+-                        p.x + (edge.pos - edge.opos)
+-                    };
+-                    p.flags |= FLAG_TOUCH_X;
++                let cur = &mut hints.cur[dim][point];
++                *cur = if snapping {
++                    edge.pos
+                 } else {
+-                    p.y = if snapping {
+-                        edge.pos
+-                    } else {
+-                        p.y + (edge.pos - edge.opos)
+-                    };
+-                    p.flags |= FLAG_TOUCH_Y;
+-                }
+-                if point == seg.last {
++                    *cur + (edge.pos - edge.opos)
++                };
++                let p = &mut hints.points[point];
++                p.flags |= touch_flag;
++                if point == seg.last() {
+                     break;
+                 }
+-                point = hints.points[point].next;
++                point = p.next();
+             }
+-            s = seg.edge_next;
+-            if s == edge.first {
++            s = seg.edge_next();
++            if s == edge.first() {
+                 break;
+             }
+         }
+diff --git a/crates/sofel-outline/src/autofit/hints.rs b/crates/sofel-outline/src/autofit/hints.rs
+index 5d8aea78..61bf8ef1 100644
+--- a/crates/sofel-outline/src/autofit/hints.rs
++++ b/crates/sofel-outline/src/autofit/hints.rs
+@@ -26,6 +26,8 @@
+ 
+ use alloc::vec::Vec;
+ 
++use sofel_geom::Point;
++
+ use super::calc::{corner_is_flat, div_fix, mul_fix};
+ 
+ pub(super) const DIR_NONE: i8 = 4;
+@@ -40,7 +42,6 @@ pub(super) const FLAG_CONTROL: u16 = FLAG_CONIC | FLAG_CUBIC;
+ pub(super) const FLAG_TOUCH_X: u16 = 1 << 2;
+ pub(super) const FLAG_TOUCH_Y: u16 = 1 << 3;
+ pub(super) const FLAG_WEAK_INTERPOLATION: u16 = 1 << 4;
+-pub(super) const FLAG_NEAR: u16 = 1 << 5;
+ pub(super) const FLAG_IGNORE: u16 = 1 << 6;
+ 
+ pub(super) const EDGE_NORMAL: u8 = 0;
+@@ -68,24 +69,98 @@ pub(super) struct Width {
+     pub fit: i64,
+ }
+ 
+-/// `AF_PointRec`.
++/// `AF_PointRec` without the positions, which [`GlyphHints`] keeps in
++/// arrays of their own, and without `u` and `v`: see [`VSource`].
+ #[derive(Clone, Copy, Debug, Default)]
+ pub(super) struct HintPoint {
+     pub flags: u16,
+     pub in_dir: i8,
+     pub out_dir: i8,
+-    pub ox: i64,
+-    pub oy: i64,
+-    /// `FT_Short` in FreeType.
+-    pub fx: i64,
+-    /// `FT_Short` in FreeType.
+-    pub fy: i64,
+-    pub x: i64,
+-    pub y: i64,
+-    pub u: i64,
+-    pub v: i64,
+-    pub next: usize,
+-    pub prev: usize,
++    pub fx: i16,
++    pub fy: i16,
++    pub next: u32,
++    pub prev: u32,
++}
++
++impl HintPoint {
++    pub(super) fn next(&self) -> usize {
++        self.next as usize
++    }
++
++    pub(super) fn prev(&self) -> usize {
++        self.prev as usize
++    }
++
++    /// The coordinate along (`dim`) or across (`dim ^ 1`) the axis, in
++    /// font units.
++    #[inline(always)]
++    pub(super) fn f(&self, dim: usize) -> i16 {
++        if dim == HORZ { self.fx } else { self.fy }
++    }
++}
++
++/// What FreeType's `v` field of every point holds. FreeType fills it as a
++/// work area and a later step reads what the step before left; here the
++/// step notes where the same value stands.
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
++pub(super) enum VSource {
++    /// The unscaled coordinate of this dimension.
++    #[default]
++    FontX,
++    FontY,
++    /// The original scaled coordinate of this dimension.
++    ScaledX,
++    ScaledY,
++}
++
++/// The index of a segment or an edge, or none. There are at most 1001
++/// segments on an axis (see `find_segments`) and no more edges.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++struct Link(u16);
++
++impl Default for Link {
++    fn default() -> Self {
++        Self(u16::MAX)
++    }
++}
++
++impl Link {
++    fn new(index: Option<usize>) -> Self {
++        Self(index.map_or(u16::MAX, |index| index as u16))
++    }
++
++    #[inline(always)]
++    fn get(self) -> Option<usize> {
++        (self.0 != u16::MAX).then_some(usize::from(self.0))
++    }
++}
++
++macro_rules! links {
++    ($($name:ident $set:ident),*) => {$(
++        #[inline(always)]
++        pub(super) fn $name(&self) -> Option<usize> {
++            self.$name.get()
++        }
++
++        #[inline(always)]
++        pub(super) fn $set(&mut self, index: Option<usize>) {
++            self.$name = Link::new(index);
++        }
++    )*};
++}
++
++macro_rules! indexes {
++    ($($name:ident $set:ident $int:ty),*) => {$(
++        #[inline(always)]
++        pub(super) fn $name(&self) -> usize {
++            self.$name as usize
++        }
++
++        #[inline(always)]
++        pub(super) fn $set(&mut self, index: usize) {
++            self.$name = index as $int;
++        }
++    )*};
+ }
+ 
+ /// `AF_SegmentRec`.
+@@ -98,17 +173,26 @@ pub(super) struct Segment {
+     pub min_coord: i16,
+     pub max_coord: i16,
+     pub height: i16,
+-    pub edge: Option<usize>,
+-    pub edge_next: usize,
+-    pub link: Option<usize>,
+-    pub serif: Option<usize>,
+-    pub score: i64,
+-    pub len: i64,
+-    pub first: usize,
+-    pub last: usize,
++    edge: Link,
++    edge_next: u16,
++    link: Link,
++    serif: Link,
++    /// The distance or the demerits of the link, below 2^17.
++    pub score: i32,
++    pub len: i32,
++    first: u32,
++    last: u32,
+ }
+ 
+ impl Segment {
++    links!(edge set_edge, link set_link, serif set_serif);
++    indexes!(edge_next set_edge_next u16, last set_last u32);
++
++    #[inline(always)]
++    pub(super) fn first(&self) -> usize {
++        self.first as usize
++    }
++
+     /// `seg0` of `af_latin_hints_compute_segments`.
+     pub(super) fn new(dir: i8, point: usize) -> Segment {
+         Segment {
+@@ -119,14 +203,14 @@ impl Segment {
+             min_coord: 0,
+             max_coord: 0,
+             height: 0,
+-            edge: None,
++            edge: Link::default(),
+             edge_next: 0,
+-            link: None,
+-            serif: None,
++            link: Link::default(),
++            serif: Link::default(),
+             score: 32000,
+             len: 0,
+-            first: point,
+-            last: point,
++            first: point as u32,
++            last: point as u32,
+         }
+     }
+ }
+@@ -134,19 +218,24 @@ impl Segment {
+ /// `AF_EdgeRec`.
+ #[derive(Clone, Copy, Debug, Default)]
+ pub(super) struct Edge {
+-    pub fpos: i16,
+     pub opos: i64,
+     pub pos: i64,
+-    pub flags: u8,
+-    pub dir: i8,
+     pub scale: i64,
+     /// The fitted position of the blue zone width this edge is aligned to
+     /// (`blue_edge->fit`).
+     pub blue_edge: Option<i64>,
+-    pub link: Option<usize>,
+-    pub serif: Option<usize>,
+-    pub first: usize,
+-    pub last: usize,
++    pub fpos: i16,
++    pub flags: u8,
++    pub dir: i8,
++    link: Link,
++    serif: Link,
++    first: u16,
++    last: u16,
++}
++
++impl Edge {
++    links!(link set_link, serif set_serif);
++    indexes!(first set_first u16, last set_last u16);
+ }
+ 
+ /// `AF_AxisHintsRec`.
+@@ -157,6 +246,49 @@ pub(super) struct Axis {
+     pub major_dir: i8,
+ }
+ 
++/// What `link_segments` compares of a segment, in 8 bytes.
++#[derive(Clone, Copy, Debug)]
++pub(super) struct Span {
++    pos: i16,
++    min: i16,
++    max: i16,
++    segment: u16,
++}
++
++impl Span {
++    /// Fills `spans` with the segments that go in the direction `dir`.
++    pub(super) fn collect(spans: &mut Vec<Self>, segments: &[Segment], dir: i8) {
++        spans.clear();
++        spans.extend(
++            segments
++                .iter()
++                .zip(0..)
++                .filter(|(seg, _)| seg.dir == dir)
++                .map(|(seg, segment)| Self {
++                    pos: seg.pos,
++                    min: seg.min_coord,
++                    max: seg.max_coord,
++                    segment,
++                }),
++        );
++    }
++
++    /// The length that the span and `seg` share, when the span is at least
++    /// at `pos` and the length at least `least`.
++    #[inline(always)]
++    pub(super) fn overlap(&self, pos: i32, seg: &Segment, least: i32) -> Option<i32> {
++        let max = i32::from(self.max.min(seg.max_coord));
++        let min = i32::from(self.min.max(seg.min_coord));
++        let len = max - min;
++        ((i32::from(self.pos) >= pos) & (len >= least)).then_some(len)
++    }
++
++    #[inline(always)]
++    pub(super) fn segment(&self) -> usize {
++        usize::from(self.segment)
++    }
++}
++
+ /// `AF_GlyphHintsRec`.
+ #[derive(Clone, Debug, Default)]
+ pub(super) struct GlyphHints {
+@@ -165,6 +297,16 @@ pub(super) struct GlyphHints {
+     pub y_scale: i64,
+     pub y_delta: i64,
+     pub points: Vec<HintPoint>,
++    /// `ox` and `oy` of the points: the original scaled positions.
++    pub org: [Vec<i64>; 2],
++    /// `x` and `y` of the points: the current positions.
++    pub cur: [Vec<i64>; 2],
++    pub v_source: VSource,
++    /// `u` and `v` while [`GlyphHints::reload`] runs: the distance to the
++    /// next and the previous point that is not near.
++    pub far: Vec<[i32; 2]>,
++    /// The work area of `link_segments`.
++    pub spans: Vec<Span>,
+     /// The first point of each contour.
+     pub contours: Vec<usize>,
+     pub contour_y_minima: Vec<i64>,
+@@ -179,8 +321,7 @@ pub(super) struct GlyphHints {
+ /// An outline in the form `af_glyph_hints_reload` reads: FreeType
+ /// coordinates, tags, and inclusive contour ends.
+ pub(super) struct OutlineRef<'a> {
+-    pub x: &'a [i64],
+-    pub y: &'a [i64],
++    pub points: &'a [Point],
+     pub tags: &'a [u8],
+     pub ends: &'a [usize],
+ }
+@@ -249,20 +390,16 @@ pub(super) fn sort_and_quantize_widths(table: &mut [Width], count: usize, thresh
+     cur_idx
+ }
+ 
+-/// `af_direction_compute`.
+-pub(super) fn direction_compute(dx: i64, dy: i64) -> i8 {
+-    let (dir, ll, ss) = if dy >= dx {
+-        if dy >= -dx {
+-            (DIR_UP, dy, dx)
+-        } else {
+-            (DIR_LEFT, -dx, dy)
+-        }
+-    } else if dy >= -dx {
+-        (DIR_RIGHT, dx, dy)
+-    } else {
+-        (DIR_DOWN, -dy, dx)
+-    };
+-    if ll <= 14 * ss.abs() { DIR_NONE } else { dir }
++/// `af_direction_compute`: the axis whose distance is more than 14 times
++/// the other one, if any.
++#[inline(always)]
++fn direction_compute(dx: i32, dy: i32) -> i8 {
++    let horizontal = dx.abs() > 14 * dy.abs();
++    let vertical = dy.abs() > 14 * dx.abs();
++    let right_left = if dx > 0 { DIR_RIGHT } else { DIR_LEFT };
++    let up_down = if dy > 0 { DIR_UP } else { DIR_DOWN };
++    let vertical = if vertical { up_down } else { DIR_NONE };
++    if horizontal { right_left } else { vertical }
+ }
+ 
+ impl Axis {
+@@ -290,18 +427,22 @@ impl Axis {
+ }
+ 
+ impl GlyphHints {
+-    /// `af_glyph_hints_reload`.
++    /// `af_glyph_hints_reload`. The contours must cover the points in
++    /// order; otherwise the outline is taken as empty.
+     pub(super) fn reload(&mut self, outline: &OutlineRef<'_>, postscript: bool) {
+-        let n = outline.x.len();
+         for axis in &mut self.axis {
+             axis.segments.clear();
+             axis.edges.clear();
+         }
+         self.points.clear();
+-        self.points.resize(n, HintPoint::default());
++        self.far.clear();
++        for positions in self.org.iter_mut().chain(&mut self.cur) {
++            positions.clear();
++        }
+         self.contours.clear();
+         self.contour_y_minima.clear();
+         self.contour_y_maxima.clear();
++        self.v_source = VSource::default();
+         let nc = outline.ends.len();
+         self.contour_y_minima.resize(nc, 0);
+         self.contour_y_maxima.resize(nc, 0);
+@@ -312,426 +453,390 @@ impl GlyphHints {
+             self.axis[HORZ].major_dir = DIR_DOWN;
+             self.axis[VERT].major_dir = DIR_RIGHT;
+         }
++        let n = outline.points.len();
+         if n == 0 {
+             return;
+         }
+-        let near_limit = 20 * self.units_per_em / 2048;
+         let (x_scale, y_scale, x_delta, y_delta) =
+             (self.x_scale, self.y_scale, self.x_delta, self.y_delta);
+-        let mut endpoint = outline.ends[0];
+-        let mut end = endpoint;
+-        let mut prev = end;
+-        let mut contour_index = 0;
+-        for i in 0..n {
+-            let vx = outline.x[i];
+-            let vy = outline.y[i];
+-            {
+-                let point = &mut self.points[i];
+-                point.in_dir = DIR_NONE;
+-                point.out_dir = DIR_NONE;
+-                point.fx = i64::from(vx as i16);
+-                point.fy = i64::from(vy as i16);
+-                point.ox = mul_fix(vx, x_scale) + x_delta;
+-                point.x = point.ox;
+-                point.oy = mul_fix(vy, y_scale) + y_delta;
+-                point.y = point.oy;
+-            }
+-            self.points[end].fx = i64::from(outline.x[endpoint] as i16);
+-            self.points[end].fy = i64::from(outline.y[endpoint] as i16);
+-            self.points[i].flags = match outline.tags[i] & 3 {
+-                0 => FLAG_CONIC,
+-                2 => FLAG_CUBIC,
+-                _ => 0,
++        let [org_x, org_y] = &mut self.org;
++        scale_into(org_x, outline.points, |p| p.x, x_scale, x_delta);
++        scale_into(org_y, outline.points, |p| p.y, y_scale, y_delta);
++        let [cur_x, cur_y] = &mut self.cur;
++        cur_x.extend_from_slice(org_x);
++        cur_y.extend_from_slice(org_y);
++
++        const FLAGS: [u16; 4] = [FLAG_CONIC, 0, FLAG_CUBIC, 0];
++        self.far.resize(n, [0; 2]);
++        let mut first = 0;
++        for &last in outline.ends {
++            self.contours.push(first);
++            let (Some(points), Some(tags)) = (
++                outline.points.get(first..=last),
++                outline.tags.get(first..=last),
++            ) else {
++                break;
+             };
+-            let out_x = self.points[i].fx - self.points[prev].fx;
+-            let out_y = self.points[i].fy - self.points[prev].fy;
+-            if out_x.abs() + out_y.abs() < near_limit {
+-                self.points[prev].flags |= FLAG_NEAR;
++            let start = self.points.len();
++            self.points.extend(
++                points
++                    .iter()
++                    .zip(tags)
++                    .zip(first as u32..)
++                    .map(|((p, tag), i)| HintPoint {
++                        flags: FLAGS[usize::from(tag & 3)],
++                        in_dir: DIR_NONE,
++                        out_dir: DIR_NONE,
++                        fx: p.x as i16,
++                        fy: p.y as i16,
++                        next: i + 1,
++                        prev: i.wrapping_sub(1),
++                    }),
++            );
++            let contour = &mut self.points[start..];
++            if let Some(p) = contour.first_mut() {
++                p.prev = last as u32;
+             }
+-            self.points[i].prev = prev;
+-            self.points[prev].next = i;
+-            prev = i;
+-            if i == end {
+-                contour_index += 1;
+-                if contour_index < nc {
+-                    endpoint = outline.ends[contour_index];
+-                    end = endpoint;
+-                    prev = end;
+-                }
+-            }
+-        }
+-
+-        let mut idx = 0;
+-        for &e in outline.ends {
+-            self.contours.push(idx);
+-            idx = e + 1;
+-        }
+-
+-        let near_limit2 = 2 * near_limit - 1;
+-        for c in 0..nc {
+-            let first = self.contours[c];
+-            let mut point = first;
+-            let mut prev = self.points[first].prev;
+-            while prev != first {
+-                let out_x = self.points[point].fx - self.points[prev].fx;
+-                let out_y = self.points[point].fy - self.points[prev].fy;
+-                if out_x.abs() + out_y.abs() >= near_limit2 {
+-                    break;
+-                }
+-                point = prev;
+-                prev = self.points[prev].prev;
+-            }
+-            let first = point;
+-            let mut curr = first;
+-            self.points[curr].u = first as i64 - curr as i64;
+-            self.points[first].v = -self.points[curr].u;
+-            let mut out_x = 0;
+-            let mut out_y = 0;
+-            let mut next = first;
+-            loop {
+-                let point = next;
+-                next = self.points[point].next;
+-                out_x += self.points[next].fx - self.points[point].fx;
+-                out_y += self.points[next].fy - self.points[point].fy;
+-                if out_x.abs() + out_y.abs() < near_limit {
+-                    self.points[next].flags |= FLAG_WEAK_INTERPOLATION;
+-                    if next == first {
+-                        break;
+-                    }
+-                    continue;
+-                }
+-                self.points[curr].u = next as i64 - curr as i64;
+-                self.points[next].v = -self.points[curr].u;
+-                let out_dir = direction_compute(out_x, out_y);
+-                self.points[curr].out_dir = out_dir;
+-                curr = self.points[curr].next;
+-                while curr != next {
+-                    self.points[curr].in_dir = out_dir;
+-                    self.points[curr].out_dir = out_dir;
+-                    curr = self.points[curr].next;
+-                }
+-                self.points[next].in_dir = out_dir;
+-                self.points[curr].u = first as i64 - curr as i64;
+-                self.points[first].v = -self.points[curr].u;
+-                out_x = 0;
+-                out_y = 0;
+-                if next == first {
+-                    break;
+-                }
+-            }
+-        }
+-
+-        for p in 0..n {
+-            if self.points[p].flags & FLAG_WEAK_INTERPOLATION != 0 {
+-                continue;
+-            }
+-            if self.points[p].in_dir == DIR_NONE && self.points[p].out_dir == DIR_NONE {
+-                let next_u = (p as i64 + self.points[p].u) as usize;
+-                let prev_v = (p as i64 + self.points[p].v) as usize;
+-                let in_x = self.points[p].fx - self.points[prev_v].fx;
+-                let in_y = self.points[p].fy - self.points[prev_v].fy;
+-                let out_x = self.points[next_u].fx - self.points[p].fx;
+-                let out_y = self.points[next_u].fy - self.points[p].fy;
+-                if (in_x ^ out_x) >= 0 && (in_y ^ out_y) >= 0 {
+-                    self.points[p].flags |= FLAG_WEAK_INTERPOLATION;
+-                    self.points[prev_v].u = next_u as i64 - prev_v as i64;
+-                    self.points[next_u].v = -self.points[prev_v].u;
+-                }
+-            }
+-        }
+-
+-        for p in 0..n {
+-            let point = self.points[p];
+-            if point.flags & FLAG_WEAK_INTERPOLATION != 0 {
+-                continue;
+-            }
+-            let weak = if point.flags & FLAG_CONTROL != 0 {
+-                true
+-            } else if point.out_dir == point.in_dir {
+-                if point.out_dir != DIR_NONE {
+-                    true
+-                } else {
+-                    let next_u = (p as i64 + point.u) as usize;
+-                    let prev_v = (p as i64 + point.v) as usize;
+-                    let prev = self.points[prev_v];
+-                    let next = self.points[next_u];
+-                    if corner_is_flat(
+-                        point.fx - prev.fx,
+-                        point.fy - prev.fy,
+-                        next.fx - point.fx,
+-                        next.fy - point.fy,
+-                    ) {
+-                        self.points[prev_v].u = next_u as i64 - prev_v as i64;
+-                        self.points[next_u].v = -self.points[prev_v].u;
+-                        true
+-                    } else {
+-                        false
+-                    }
+-                }
+-            } else {
+-                point.in_dir == -point.out_dir
+-            };
+-            if weak {
+-                self.points[p].flags |= FLAG_WEAK_INTERPOLATION;
++            if let Some(p) = contour.last_mut() {
++                p.next = first as u32;
+             }
++            analyze_contour(contour, &mut self.far[first..=last], self.units_per_em);
++            first = last + 1;
+         }
+     }
+ 
+-    /// `af_glyph_hints_save`: the hinted coordinates and FreeType's tags.
+-    pub(super) fn save(&self, x: &mut [i64], y: &mut [i64], tags: &mut [u8]) {
+-        for (i, point) in self.points.iter().enumerate() {
+-            x[i] = point.x;
+-            y[i] = point.y;
+-            tags[i] = if point.flags & FLAG_CONIC != 0 {
+-                0
+-            } else if point.flags & FLAG_CUBIC != 0 {
+-                2
+-            } else {
+-                1
+-            };
++    /// The value FreeType's `v` field of point `p` holds.
++    pub(super) fn v(&self, p: usize) -> i64 {
++        match self.v_source {
++            VSource::FontX => i64::from(self.points[p].fx),
++            VSource::FontY => i64::from(self.points[p].fy),
++            VSource::ScaledX => self.org[HORZ][p],
++            VSource::ScaledY => self.org[VERT][p],
+         }
+     }
+ 
+     /// `af_glyph_hints_align_edge_points`.
+     pub(super) fn align_edge_points(&mut self, dim: usize) {
+-        for s in 0..self.axis[dim].segments.len() {
+-            let seg = self.axis[dim].segments[s];
+-            let Some(e) = seg.edge else {
++        let touch_flag = touch_flag(dim);
++        let axis = &self.axis[dim];
++        let cur = &mut self.cur[dim];
++        for seg in &axis.segments {
++            let Some(e) = seg.edge() else {
+                 continue;
+             };
+-            let pos = self.axis[dim].edges[e].pos;
+-            let mut point = seg.first;
++            let pos = axis.edges[e].pos;
++            let mut point = seg.first();
+             loop {
+-                if dim == HORZ {
+-                    self.points[point].x = pos;
+-                    self.points[point].flags |= FLAG_TOUCH_X;
+-                } else {
+-                    self.points[point].y = pos;
+-                    self.points[point].flags |= FLAG_TOUCH_Y;
+-                }
+-                if point == seg.last {
++                cur[point] = pos;
++                let p = &mut self.points[point];
++                p.flags |= touch_flag;
++                if point == seg.last() {
+                     break;
+                 }
+-                point = self.points[point].next;
++                point = p.next();
+             }
+         }
+     }
+ 
+     /// `af_glyph_hints_align_strong_points`.
+     pub(super) fn align_strong_points(&mut self, dim: usize) {
+-        let touch_flag = if dim == HORZ {
+-            FLAG_TOUCH_X
+-        } else {
+-            FLAG_TOUCH_Y
+-        };
+-        let num_edges = self.axis[dim].edges.len();
+-        if num_edges == 0 {
++        let touch_flag = touch_flag(dim);
++        let edges = &self.axis[dim].edges;
++        let (Some(&first), Some(&last)) = (edges.first(), edges.last()) else {
+             return;
+-        }
+-        for p in 0..self.points.len() {
+-            let point = self.points[p];
+-            if point.flags & touch_flag != 0 || point.flags & FLAG_WEAK_INTERPOLATION != 0 {
++        };
++        self.align_strong(dim, touch_flag, |fu, ou, edges| {
++            if i64::from(first.fpos) - fu >= 0 {
++                return Some(first.pos - (first.opos - ou));
++            }
++            if fu - i64::from(last.fpos) >= 0 {
++                return Some(last.pos + (ou - last.opos));
++            }
++            let mut min = 0;
++            let mut max = edges.len();
++            if max <= 8 {
++                min = edges.iter().position(|e| i64::from(e.fpos) >= fu)?;
++                if i64::from(edges[min].fpos) == fu {
++                    return Some(edges[min].pos);
++                }
++            } else {
++                while min < max {
++                    let mid = (max + min) >> 1;
++                    let fpos = i64::from(edges[mid].fpos);
++                    if fu < fpos {
++                        max = mid;
++                    } else if fu > fpos {
++                        min = mid + 1;
++                    } else {
++                        return Some(edges[mid].pos);
++                    }
++                }
++            }
++            let after = edges[min];
++            let before = &mut edges[min - 1];
++            if before.scale == 0 {
++                before.scale = div_fix(
++                    after.pos - before.pos,
++                    i64::from(after.fpos) - i64::from(before.fpos),
++                );
++            }
++            Some(before.pos + mul_fix(fu - i64::from(before.fpos), before.scale))
++        });
++    }
++
++    /// Moves the strong points that no edge has to `place(fu, ou, edges)`.
++    #[inline(always)]
++    fn align_strong(
++        &mut self,
++        dim: usize,
++        touch_flag: u16,
++        place: impl Fn(i64, i64, &mut [Edge]) -> Option<i64>,
++    ) {
++        let edges = &mut self.axis[dim].edges[..];
++        for ((point, &ou), cur) in self
++            .points
++            .iter_mut()
++            .zip(&self.org[dim])
++            .zip(&mut self.cur[dim])
++        {
++            if point.flags & (touch_flag | FLAG_WEAK_INTERPOLATION) != 0 {
+                 continue;
+             }
+-            let (mut u, ou) = if dim == VERT {
+-                (point.fy, point.oy)
+-            } else {
+-                (point.fx, point.ox)
+-            };
+-            let fu = u;
+-            let edges = &mut self.axis[dim].edges;
+-            'store: {
+-                let first = edges[0];
+-                if i64::from(first.fpos) - u >= 0 {
+-                    u = first.pos - (first.opos - ou);
+-                    break 'store;
+-                }
+-                let last = edges[num_edges - 1];
+-                if u - i64::from(last.fpos) >= 0 {
+-                    u = last.pos + (ou - last.opos);
+-                    break 'store;
+-                }
+-                let mut min = 0;
+-                let mut max = num_edges;
+-                if max <= 8 {
+-                    let mut nn = 0;
+-                    while nn < max {
+-                        if i64::from(edges[nn].fpos) >= u {
+-                            break;
+-                        }
+-                        nn += 1;
+-                    }
+-                    if i64::from(edges[nn].fpos) == u {
+-                        u = edges[nn].pos;
+-                        break 'store;
+-                    }
+-                    min = nn;
+-                } else {
+-                    while min < max {
+-                        let mid = (max + min) >> 1;
+-                        let fpos = i64::from(edges[mid].fpos);
+-                        if u < fpos {
+-                            max = mid;
+-                        } else if u > fpos {
+-                            min = mid + 1;
+-                        } else {
+-                            u = edges[mid].pos;
+-                            break 'store;
+-                        }
+-                    }
+-                }
+-                let before = min - 1;
+-                let after = min;
+-                if edges[before].scale == 0 {
+-                    edges[before].scale = div_fix(
+-                        edges[after].pos - edges[before].pos,
+-                        i64::from(edges[after].fpos) - i64::from(edges[before].fpos),
+-                    );
+-                }
+-                u = edges[before].pos
+-                    + mul_fix(fu - i64::from(edges[before].fpos), edges[before].scale);
++            if let Some(u) = place(i64::from(point.f(dim)), ou, edges) {
++                *cur = u;
+             }
+-            if dim == HORZ {
+-                self.points[p].x = u;
+-            } else {
+-                self.points[p].y = u;
+-            }
+-            self.points[p].flags |= touch_flag;
++            point.flags |= touch_flag;
+         }
+     }
+ 
+-    /// `af_iup_shift`.
+-    fn iup_shift(&mut self, p1: usize, p2: usize, r: usize) {
+-        let delta = self.points[r].u - self.points[r].v;
+-        if delta == 0 {
+-            return;
+-        }
+-        for p in p1..r {
+-            self.points[p].u = self.points[p].v + delta;
+-        }
+-        for p in r + 1..=p2 {
+-            self.points[p].u = self.points[p].v + delta;
+-        }
+-    }
+-
+-    /// `af_iup_interp`.
+-    fn iup_interp(&mut self, p1: usize, p2: usize, ref1: usize, ref2: usize) {
+-        if p1 > p2 {
+-            return;
+-        }
+-        let (ref1, ref2) = if self.points[ref1].v > self.points[ref2].v {
+-            (ref2, ref1)
+-        } else {
+-            (ref1, ref2)
+-        };
+-        let v1 = self.points[ref1].v;
+-        let v2 = self.points[ref2].v;
+-        let u1 = self.points[ref1].u;
+-        let u2 = self.points[ref2].u;
+-        let d1 = u1 - v1;
+-        let d2 = u2 - v2;
+-        if u1 == u2 || v1 == v2 {
+-            for p in p1..=p2 {
+-                let mut u = self.points[p].v;
+-                if u <= v1 {
+-                    u += d1;
+-                } else if u >= v2 {
+-                    u += d2;
+-                } else {
+-                    u = u1;
+-                }
+-                self.points[p].u = u;
+-            }
+-        } else {
+-            let scale = div_fix(u2 - u1, v2 - v1);
+-            for p in p1..=p2 {
+-                let mut u = self.points[p].v;
+-                if u <= v1 {
+-                    u += d1;
+-                } else if u >= v2 {
+-                    u += d2;
+-                } else {
+-                    u = u1 + mul_fix(u - v1, scale);
+-                }
+-                self.points[p].u = u;
+-            }
+-        }
+-    }
+-
+-    /// `af_glyph_hints_align_weak_points`.
++    /// `af_glyph_hints_align_weak_points`. FreeType works on copies in `u`
++    /// and `v`; the points it moves are never the ones it reads, so the
++    /// positions change in place.
+     pub(super) fn align_weak_points(&mut self, dim: usize) {
+-        let touch_flag = if dim == HORZ {
+-            for point in &mut self.points {
+-                point.u = point.x;
+-                point.v = point.ox;
+-            }
+-            FLAG_TOUCH_X
++        let touch_flag = touch_flag(dim);
++        self.v_source = if dim == HORZ {
++            VSource::ScaledX
+         } else {
+-            for point in &mut self.points {
+-                point.u = point.y;
+-                point.v = point.oy;
+-            }
+-            FLAG_TOUCH_Y
++            VSource::ScaledY
+         };
+-        for c in 0..self.contours.len() {
+-            let mut point = self.contours[c];
+-            let end_point = self.points[point].prev;
+-            let first_point = point;
+-            'contour: {
+-                loop {
+-                    if point > end_point {
+-                        break 'contour;
+-                    }
+-                    if self.points[point].flags & touch_flag != 0 {
+-                        break;
+-                    }
+-                    point += 1;
+-                }
+-                let first_touched = point;
+-                let last_touched;
+-                'scan: loop {
+-                    while point < end_point && self.points[point + 1].flags & touch_flag != 0 {
+-                        point += 1;
+-                    }
+-                    let lt = point;
+-                    point += 1;
+-                    loop {
+-                        if point > end_point {
+-                            last_touched = lt;
+-                            break 'scan;
+-                        }
+-                        if self.points[point].flags & touch_flag != 0 {
+-                            break;
+-                        }
+-                        point += 1;
+-                    }
+-                    self.iup_interp(lt + 1, point - 1, lt, point);
+-                }
+-                if last_touched == first_touched {
+-                    self.iup_shift(first_point, end_point, first_touched);
+-                } else {
+-                    if last_touched < end_point {
+-                        self.iup_interp(last_touched + 1, end_point, last_touched, first_touched);
+-                    }
+-                    if first_touched > 0 {
+-                        self.iup_interp(
+-                            first_point,
+-                            first_touched - 1,
+-                            last_touched,
+-                            first_touched,
+-                        );
++        for &first in &self.contours {
++            let Some(start) = self.points.get(first) else {
++                continue;
++            };
++            let range = first..=start.prev();
++            let points = &self.points[range.clone()];
++            let org = &self.org[dim][range.clone()];
++            let cur = &mut self.cur[dim][range];
++            let touched = |p: &HintPoint| p.flags & touch_flag != 0;
++            let Some(first_touched) = points.iter().position(touched) else {
++                continue;
++            };
++            let mut last = first_touched;
++            for (point, p) in points.iter().enumerate().skip(first_touched + 1) {
++                if touched(p) {
++                    if last + 1 < point {
++                        iup_interp(org, cur, last + 1..point, last, point);
+                     }
++                    last = point;
+                 }
+             }
+-        }
+-        if dim == HORZ {
+-            for point in &mut self.points {
+-                point.x = point.u;
+-            }
+-        } else {
+-            for point in &mut self.points {
+-                point.y = point.u;
++            if last == first_touched {
++                let delta = cur[last] - org[last];
++                if delta != 0 {
++                    for (cur, org) in cur.iter_mut().zip(org) {
++                        *cur = org + delta;
++                    }
++                }
++            } else {
++                iup_interp(org, cur, last + 1..points.len(), last, first_touched);
++                iup_interp(org, cur, 0..first_touched, last, first_touched);
+             }
+         }
+     }
+ }
++
++fn touch_flag(dim: usize) -> u16 {
++    if dim == HORZ {
++        FLAG_TOUCH_X
++    } else {
++        FLAG_TOUCH_Y
++    }
++}
++
++/// Appends the coordinates of `points` scaled and moved.
++#[inline(always)]
++fn scale_into(
++    out: &mut Vec<i64>,
++    points: &[Point],
++    coordinate: impl Fn(&Point) -> i32,
++    scale: i64,
++    delta: i64,
++) {
++    if let Ok(scale) = i32::try_from(scale) {
++        // The same product, from 32-bit factors that vector registers take.
++        out.extend(
++            points
++                .iter()
++                .map(|p| mul_fix(i64::from(coordinate(p)), i64::from(scale)) + delta),
++        );
++    } else {
++        out.extend(
++            points
++                .iter()
++                .map(|p| mul_fix(i64::from(coordinate(p)), scale) + delta),
++        );
++    }
++}
++
++/// `af_iup_interp`.
++fn iup_interp(
++    org: &[i64],
++    cur: &mut [i64],
++    range: core::ops::Range<usize>,
++    ref1: usize,
++    ref2: usize,
++) {
++    if range.is_empty() {
++        return;
++    }
++    let (ref1, ref2) = if org[ref1] > org[ref2] {
++        (ref2, ref1)
++    } else {
++        (ref1, ref2)
++    };
++    let (v1, v2) = (org[ref1], org[ref2]);
++    let (u1, u2) = (cur[ref1], cur[ref2]);
++    let d1 = u1 - v1;
++    let d2 = u2 - v2;
++    let flat = u1 == u2 || v1 == v2;
++    // Most ranges have no point between the two references.
++    let mut scale = None;
++    for (cur, &u) in cur[range.clone()].iter_mut().zip(&org[range]) {
++        *cur = if u <= v1 {
++            u + d1
++        } else if u >= v2 {
++            u + d2
++        } else if flat {
++            u1
++        } else {
++            let scale = *scale.get_or_insert_with(|| div_fix(u2 - u1, v2 - v1));
++            u1 + mul_fix(u - v1, scale)
++        };
++    }
++}
++
++/// The directions and the weak points of one contour: the rest of
++/// `af_glyph_hints_reload`. `far` holds `u` and `v`, zero at first.
++fn analyze_contour(points: &mut [HintPoint], far: &mut [[i32; 2]], units_per_em: i64) {
++    let n = points.len();
++    if n == 0 || far.len() != n {
++        return;
++    }
++    let next_of = |i: usize| if i + 1 == n { 0 } else { i + 1 };
++    let prev_of = |i: usize| if i == 0 { n - 1 } else { i - 1 };
++    let step = |points: &[HintPoint], from: usize, to: usize| {
++        let (a, b) = (points[from], points[to]);
++        (
++            i32::from(b.fx) - i32::from(a.fx),
++            i32::from(b.fy) - i32::from(a.fy),
++        )
++    };
++    let near = |x: i32, y: i32, limit: i64| i64::from(x.abs() + y.abs()) < limit;
++    let near_limit = 20 * units_per_em / 2048;
++    let near_limit2 = 2 * near_limit - 1;
++
++    // The first point after a step that is not near.
++    let mut first = 0;
++    let mut prev = n - 1;
++    while prev != 0 {
++        let (x, y) = step(points, prev, first);
++        if !near(x, y, near_limit2) {
++            break;
++        }
++        first = prev;
++        prev = prev_of(prev);
++    }
++
++    let distance = |from: usize, to: usize| to as i32 - from as i32;
++    let mut curr = first;
++    let (mut out_x, mut out_y) = (0, 0);
++    let mut next = first;
++    loop {
++        let point = next;
++        next = next_of(point);
++        let (x, y) = step(points, point, next);
++        out_x += x;
++        out_y += y;
++        if near(out_x, out_y, near_limit) {
++            points[next].flags |= FLAG_WEAK_INTERPOLATION;
++            if next == first {
++                break;
++            }
++            continue;
++        }
++        far[curr][0] = distance(curr, next);
++        far[next][1] = -distance(curr, next);
++        let out_dir = direction_compute(out_x, out_y);
++        points[curr].out_dir = out_dir;
++        curr = next_of(curr);
++        while curr != next {
++            points[curr].in_dir = out_dir;
++            points[curr].out_dir = out_dir;
++            curr = next_of(curr);
++        }
++        points[next].in_dir = out_dir;
++        far[curr][0] = distance(curr, first);
++        far[first][1] = -distance(curr, first);
++        out_x = 0;
++        out_y = 0;
++        if next == first {
++            break;
++        }
++    }
++
++    let at = |p: usize, d: i32| (p as i32 + d) as usize;
++    for p in 0..n {
++        let point = points[p];
++        if point.flags & FLAG_WEAK_INTERPOLATION != 0
++            || point.in_dir != DIR_NONE
++            || point.out_dir != DIR_NONE
++        {
++            continue;
++        }
++        let (next_u, prev_v) = (at(p, far[p][0]), at(p, far[p][1]));
++        let (in_x, in_y) = step(points, prev_v, p);
++        let (out_x, out_y) = step(points, p, next_u);
++        if (in_x ^ out_x) >= 0 && (in_y ^ out_y) >= 0 {
++            points[p].flags |= FLAG_WEAK_INTERPOLATION;
++            far[prev_v][0] = distance(prev_v, next_u);
++            far[next_u][1] = -distance(prev_v, next_u);
++        }
++    }
++
++    for p in 0..n {
++        let point = points[p];
++        if point.flags & FLAG_WEAK_INTERPOLATION != 0 {
++            continue;
++        }
++        let weak = if point.flags & FLAG_CONTROL != 0 {
++            true
++        } else if point.out_dir != point.in_dir {
++            point.in_dir == -point.out_dir
++        } else if point.out_dir != DIR_NONE {
++            true
++        } else {
++            let (next_u, prev_v) = (at(p, far[p][0]), at(p, far[p][1]));
++            let (in_x, in_y) = step(points, prev_v, p);
++            let (out_x, out_y) = step(points, p, next_u);
++            let flat = corner_is_flat(in_x.into(), in_y.into(), out_x.into(), out_y.into());
++            if flat {
++                far[prev_v][0] = distance(prev_v, next_u);
++                far[next_u][1] = -distance(prev_v, next_u);
++            }
++            flat
++        };
++        if weak {
++            points[p].flags |= FLAG_WEAK_INTERPOLATION;
++        }
++    }
++}
+diff --git a/crates/sofel-outline/src/autofit/latin.rs b/crates/sofel-outline/src/autofit/latin.rs
+index 5f3de4e1..0bd869bd 100644
+--- a/crates/sofel-outline/src/autofit/latin.rs
++++ b/crates/sofel-outline/src/autofit/latin.rs
+@@ -24,8 +24,9 @@ use alloc::vec::Vec;
+ use super::calc::{div_fix, mul_div, mul_fix, pix_round};
+ use super::hints::{
+     DIR_NONE, EDGE_DONE, EDGE_NEUTRAL, EDGE_NO_BLUE, EDGE_NORMAL, EDGE_ROUND, EDGE_SERIF,
+-    FLAG_CONTROL, FLAG_IGNORE, FLAG_TOUCH_Y, GlyphHints, HORZ, OutlineRef,
+-    SCALER_FLAG_NO_HORIZONTAL, Segment, VERT, Width, sort_and_quantize_widths, sort_pos,
++    FLAG_CONTROL, FLAG_IGNORE, FLAG_TOUCH_Y, GlyphHints, HORZ, HintPoint, OutlineRef,
++    SCALER_FLAG_NO_HORIZONTAL, Segment, Span, VERT, VSource, Width, sort_and_quantize_widths,
++    sort_pos,
+ };
+ use super::tables::{ADJUSTMENTS, BLUE_STRING_MAX, BLUE_STRINGS, BLUE_STRINGSETS, SCRIPTS, STYLES};
+ use super::{Face, RenderMode, Scaler, UnscaledWork, next_cluster};
+@@ -94,6 +95,20 @@ pub(super) struct LatinAxis {
+     pub standard_width: i64,
+     pub extra_light: bool,
+     pub blues: Vec<Blue>,
++    /// What `compute_blue_edges` reads of the active zones of `blues`.
++    active_blues: Vec<ActiveBlue>,
++}
++
++/// An active blue zone at the current scale.
++#[derive(Clone, Copy, Debug)]
++#[cfg_attr(test, derive(PartialEq))]
++struct ActiveBlue {
++    reference: i64,
++    shoot: i64,
++    reference_fit: i64,
++    shoot_fit: i64,
++    top: bool,
++    neutral: bool,
+ }
+ 
+ /// `AF_LatinMetricsRec`.
+@@ -160,8 +175,8 @@ pub(super) fn init_widths(
+             let mut table = [Width::default(); MAX_WIDTHS];
+             let mut num_widths = 0;
+             for (i, seg) in segments.iter().enumerate() {
+-                if let Some(link) = seg.link
+-                    && segments[link].link == Some(i)
++                if let Some(link) = seg.link()
++                    && segments[link].link() == Some(i)
+                     && link > i
+                 {
+                     let dist = (i64::from(seg.pos) - i64::from(segments[link].pos)).abs();
+@@ -777,6 +792,20 @@ fn scale_dim(metrics: &mut LatinMetrics, scaler: &Scaler, dim: usize) {
+                 }
+             }
+         }
++        axis.active_blues.clear();
++        axis.active_blues.extend(
++            axis.blues
++                .iter()
++                .filter(|blue| blue.flags & BLUE_ACTIVE != 0)
++                .map(|blue| ActiveBlue {
++                    reference: blue.reference.org,
++                    shoot: blue.shoot.org,
++                    reference_fit: blue.reference.fit,
++                    shoot_fit: blue.shoot.fit,
++                    top: is_top_or_sub_top(blue.flags),
++                    neutral: blue.flags & BLUE_NEUTRAL != 0,
++                }),
++        );
+     }
+ }
+ 
+@@ -793,33 +822,42 @@ pub(super) fn metrics_scale(metrics: &mut LatinMetrics, scaler: &Scaler) {
+ pub(super) fn compute_segments(hints: &mut GlyphHints, dim: usize, units_per_em: i64) {
+     let flat_threshold = units_per_em / 14;
+     let major_dir = hints.axis[dim].major_dir.abs();
+-    let mut segment_dir = major_dir;
+     hints.axis[dim].segments.clear();
+-    if dim == HORZ {
+-        for point in &mut hints.points {
+-            point.u = point.fx;
+-            point.v = point.fy;
+-        }
++    // FreeType's `v`: the coordinate across the axis.
++    hints.v_source = if dim == HORZ {
++        VSource::FontY
+     } else {
+-        for point in &mut hints.points {
+-            point.u = point.fy;
+-            point.v = point.fx;
+-        }
++        VSource::FontX
++    };
++    if dim == HORZ {
++        find_segments::<HORZ>(hints, major_dir, flat_threshold);
++    } else {
++        find_segments::<VERT>(hints, major_dir, flat_threshold);
+     }
+-    let points = &hints.points;
++}
++
++/// The segments of the axis `DIM`, whose major direction is `major_dir` or
++/// its opposite.
++fn find_segments<const DIM: usize>(hints: &mut GlyphHints, major_dir: i8, flat_threshold: i64) {
++    let dim = DIM;
++    let along = |p: &HintPoint| i32::from(p.f(DIM));
++    let across = |p: &HintPoint| i32::from(p.f(DIM ^ 1));
++    let flat_threshold = flat_threshold as i32;
++    let points = &hints.points[..];
+     let segments = &mut hints.axis[dim].segments;
++    let mut segment_dir = major_dir;
+     for &contour in &hints.contours {
+         let mut point = contour;
+-        let mut last = points[point].prev;
++        let mut last = points[point].prev();
+         let mut on_edge = false;
+-        let mut min_pos: i64 = 32000;
+-        let mut max_pos: i64 = -32000;
+-        let mut min_coord: i64 = 32000;
+-        let mut max_coord: i64 = -32000;
++        let mut min_pos: i32 = 32000;
++        let mut max_pos: i32 = -32000;
++        let mut min_coord: i32 = 32000;
++        let mut max_coord: i32 = -32000;
+         let mut min_flags: u16 = 0;
+         let mut max_flags: u16 = 0;
+-        let mut min_on_coord: i64 = 32000;
+-        let mut max_on_coord: i64 = -32000;
++        let mut min_on_coord: i32 = 32000;
++        let mut max_on_coord: i32 = -32000;
+         let mut segment: Option<usize> = None;
+         let mut prev_segment: Option<usize> = None;
+         let mut prev_min_pos = min_pos;
+@@ -837,9 +875,9 @@ pub(super) fn compute_segments(hints: &mut GlyphHints, dim: usize, units_per_em:
+         {
+             last = point;
+             loop {
+-                point = points[point].prev;
++                point = points[point].prev();
+                 if points[point].out_dir.abs() != major_dir {
+-                    point = points[point].next;
++                    point = points[point].next();
+                     break;
+                 }
+                 if point == last {
+@@ -851,15 +889,15 @@ pub(super) fn compute_segments(hints: &mut GlyphHints, dim: usize, units_per_em:
+         let mut passed = false;
+         loop {
+             if on_edge {
+-                let pt = points[point];
+-                let u = pt.u;
++                let pt = &points[point];
++                let u = along(pt);
+                 if u < min_pos {
+                     min_pos = u;
+                 }
+                 if u > max_pos {
+                     max_pos = u;
+                 }
+-                let v = pt.v;
++                let v = across(pt);
+                 if v < min_coord {
+                     min_coord = v;
+                     min_flags = pt.flags;
+@@ -879,12 +917,12 @@ pub(super) fn compute_segments(hints: &mut GlyphHints, dim: usize, units_per_em:
+                 if pt.flags & FLAG_IGNORE != 0 || pt.out_dir != segment_dir || point == last {
+                     let s = segment.unwrap_or(0);
+                     let same = match prev_segment {
+-                        Some(ps) => segments[s].first == segments[ps].last,
++                        Some(ps) => segments[s].first() == segments[ps].last(),
+                         None => false,
+                     };
+                     if pt.flags & FLAG_IGNORE != 0 || !same {
+                         let seg = &mut segments[s];
+-                        seg.last = point;
++                        seg.set_last(point);
+                         seg.pos = ((min_pos + max_pos) >> 1) as i16;
+                         seg.delta = ((max_pos - min_pos) >> 1) as i16;
+                         if (min_flags | max_flags) & FLAG_CONTROL != 0
+@@ -906,7 +944,7 @@ pub(super) fn compute_segments(hints: &mut GlyphHints, dim: usize, units_per_em:
+                         prev_max_on_coord = max_on_coord;
+                     } else {
+                         let ps = prev_segment.unwrap_or(0);
+-                        if points[segments[ps].last].in_dir == pt.in_dir {
++                        if points[segments[ps].last()].in_dir == pt.in_dir {
+                             if prev_min_pos < min_pos {
+                                 min_pos = prev_min_pos;
+                             }
+@@ -928,7 +966,7 @@ pub(super) fn compute_segments(hints: &mut GlyphHints, dim: usize, units_per_em:
+                                 max_on_coord = prev_max_on_coord;
+                             }
+                             let prev = &mut segments[ps];
+-                            prev.last = point;
++                            prev.set_last(point);
+                             prev.pos = ((min_pos + max_pos) >> 1) as i16;
+                             prev.delta = ((max_pos - min_pos) >> 1) as i16;
+                             if (min_flags | max_flags) & FLAG_CONTROL != 0
+@@ -952,7 +990,7 @@ pub(super) fn compute_segments(hints: &mut GlyphHints, dim: usize, units_per_em:
+                                 prev_max_pos = max_pos;
+                             }
+                             let prev = &mut segments[ps];
+-                            prev.last = point;
++                            prev.set_last(point);
+                             prev.pos = ((prev_min_pos + prev_max_pos) >> 1) as i16;
+                             prev.delta = ((prev_max_pos - prev_min_pos) >> 1) as i16;
+                         } else {
+@@ -963,7 +1001,7 @@ pub(super) fn compute_segments(hints: &mut GlyphHints, dim: usize, units_per_em:
+                                 max_pos = prev_max_pos;
+                             }
+                             let mut seg = segments[s];
+-                            seg.last = point;
++                            seg.set_last(point);
+                             seg.pos = ((min_pos + max_pos) >> 1) as i16;
+                             seg.delta = ((max_pos - min_pos) >> 1) as i16;
+                             if (min_flags | max_flags) & FLAG_CONTROL != 0
+@@ -998,10 +1036,10 @@ pub(super) fn compute_segments(hints: &mut GlyphHints, dim: usize, units_per_em:
+                 }
+                 passed = true;
+             }
+-            let pt = points[point];
++            let pt = &points[point];
+             if pt.flags & FLAG_IGNORE == 0
+                 && !on_edge
+-                && (pt.out_dir.abs() == major_dir || point == pt.prev)
++                && (pt.out_dir.abs() == major_dir || point == pt.prev())
+             {
+                 if segments.len() > 1000 {
+                     segments.clear();
+@@ -1013,60 +1051,56 @@ pub(super) fn compute_segments(hints: &mut GlyphHints, dim: usize, units_per_em:
+                 if prev_segment.is_some() {
+                     prev_segment = Some(s - 1);
+                 }
+-                min_pos = pt.u;
+-                max_pos = pt.u;
+-                min_coord = pt.v;
+-                max_coord = pt.v;
++                min_pos = along(pt);
++                max_pos = along(pt);
++                min_coord = across(pt);
++                max_coord = across(pt);
+                 min_flags = pt.flags;
+                 max_flags = pt.flags;
+                 if pt.flags & FLAG_CONTROL != 0 {
+                     min_on_coord = 32000;
+                     max_on_coord = -32000;
+                 } else {
+-                    min_on_coord = pt.v;
+-                    max_on_coord = pt.v;
++                    min_on_coord = across(pt);
++                    max_on_coord = across(pt);
+                 }
+                 on_edge = true;
+                 segment = Some(s);
+-                if point == pt.prev {
++                if point == pt.prev() {
+                     let seg = &mut segments[s];
+                     seg.pos = min_pos as i16;
+                     if pt.flags & FLAG_CONTROL != 0 {
+                         seg.flags |= EDGE_ROUND;
+                     }
+-                    seg.min_coord = pt.v as i16;
+-                    seg.max_coord = pt.v as i16;
++                    seg.min_coord = across(pt) as i16;
++                    seg.max_coord = across(pt) as i16;
+                     seg.height = 0;
+                     on_edge = false;
+                     segment = None;
+                 }
+             }
+-            point = points[point].next;
++            point = points[point].next();
++            if !on_edge {
++                // Nothing happens at the points that go another way.
++                while point != last && points[point].out_dir.abs() != major_dir {
++                    point = points[point].next();
++                }
++            }
+         }
+     }
+     for seg in segments.iter_mut() {
+-        let first = points[seg.first];
+-        let last = points[seg.last];
+-        let (first_v, last_v) = (first.v, last.v);
+-        if first_v < last_v {
+-            let p = points[first.prev];
+-            if p.v < first_v {
+-                seg.height = (i64::from(seg.height) + ((first_v - p.v) >> 1)) as i16;
+-            }
+-            let p = points[last.next];
+-            if p.v > last_v {
+-                seg.height = (i64::from(seg.height) + ((p.v - last_v) >> 1)) as i16;
+-            }
++        let (first, last) = (&points[seg.first()], &points[seg.last()]);
++        let before = across(&points[first.prev()]);
++        let after = across(&points[last.next()]);
++        let (first, last) = (across(first), across(last));
++        // The parts of the neighbours that go on in the same direction.
++        let (more, rest) = if first < last {
++            (first - before, after - last)
+         } else {
+-            let p = points[first.prev];
+-            if p.v > first_v {
+-                seg.height = (i64::from(seg.height) + ((p.v - first_v) >> 1)) as i16;
+-            }
+-            let p = points[last.next];
+-            if p.v < last_v {
+-                seg.height = (i64::from(seg.height) + ((last_v - p.v) >> 1)) as i16;
+-            }
+-        }
++            (before - first, last - after)
++        };
++        let grown = i32::from(seg.height) + (more.max(0) >> 1);
++        seg.height = (i32::from(grown as i16) + (rest.max(0) >> 1)) as i16;
+     }
+ }
+ 
+@@ -1086,22 +1120,27 @@ pub(super) fn link_segments(
+     }
+     let len_score = constant(units_per_em, 6000);
+     let dist_score = 3000;
++    let spans = &mut hints.spans;
++    Span::collect(spans, segments, -major_dir);
++    let least = i32::try_from(len_threshold).unwrap_or(i32::MAX);
+     for s1 in 0..segments.len() {
+-        if segments[s1].dir != major_dir {
++        let mut seg1 = segments[s1];
++        if seg1.dir != major_dir {
+             continue;
+         }
+-        for s2 in 0..segments.len() {
+-            let seg1 = segments[s1];
+-            let seg2 = segments[s2];
+-            let pos1 = i64::from(seg1.pos);
+-            let pos2 = i64::from(seg2.pos);
+-            if seg1.dir + seg2.dir == 0 && pos2 > pos1 {
+-                let min = i64::from(seg1.min_coord).max(i64::from(seg2.min_coord));
+-                let max = i64::from(seg1.max_coord).min(i64::from(seg2.max_coord));
+-                let len = max - min;
+-                if len >= len_threshold {
+-                    let dist = pos2 - pos1;
+-                    let dist_demerit = if max_width != 0 {
++        // The other segment is past this one.
++        let pos = i32::from(seg1.pos) + 1;
++        for span in spans.iter() {
++            if let Some(len) = span.overlap(pos, &seg1, least) {
++                let len = i64::from(len);
++                let s2 = span.segment();
++                let seg2 = &mut segments[s2];
++                let dist = i64::from(seg2.pos) - i64::from(seg1.pos);
++                let dist_demerit = if max_width != 0 {
++                    // Up to the widest stem there are no demerits.
++                    if dist <= max_width {
++                        0
++                    } else {
+                         let delta = (dist << 10) / max_width - (1 << 10);
+                         if delta > 10000 {
+                             32000
+@@ -1110,28 +1149,30 @@ pub(super) fn link_segments(
+                         } else {
+                             0
+                         }
+-                    } else {
+-                        dist
+-                    };
+-                    let score = dist_demerit + len_score / len;
+-                    if score < segments[s1].score {
+-                        segments[s1].score = score;
+-                        segments[s1].link = Some(s2);
+-                    }
+-                    if score < segments[s2].score {
+-                        segments[s2].score = score;
+-                        segments[s2].link = Some(s1);
+                     }
++                } else {
++                    dist
++                };
++                let score = (dist_demerit + len_score / len) as i32;
++                if score < seg1.score {
++                    seg1.score = score;
++                    seg1.set_link(Some(s2));
++                }
++                if score < seg2.score {
++                    seg2.score = score;
++                    seg2.set_link(Some(s1));
+                 }
+             }
+         }
++        segments[s1] = seg1;
+     }
+     for s1 in 0..segments.len() {
+-        if let Some(s2) = segments[s1].link
+-            && segments[s2].link != Some(s1)
++        if let Some(s2) = segments[s1].link()
++            && segments[s2].link() != Some(s1)
+         {
+-            segments[s1].link = None;
+-            segments[s1].serif = segments[s2].link;
++            segments[s1].set_link(None);
++            let serif = segments[s2].link();
++            segments[s1].set_serif(serif);
+         }
+     }
+ }
+@@ -1170,7 +1211,7 @@ fn compute_edges(
+         {
+             continue;
+         }
+-        if seg.serif.is_some() && 2 * i64::from(seg.height) < 3 * segment_length_threshold {
++        if seg.serif().is_some() && 2 * i64::from(seg.height) < 3 * segment_length_threshold {
+             continue;
+         }
+         let found = axis.edges.iter().position(|edge| {
+@@ -1181,19 +1222,19 @@ fn compute_edges(
+             None => {
+                 let e = axis.new_edge(i64::from(seg.pos), seg.dir, top_to_bottom);
+                 let edge = &mut axis.edges[e];
+-                edge.first = s;
+-                edge.last = s;
++                edge.set_first(s);
++                edge.set_last(s);
+                 edge.dir = seg.dir;
+                 edge.fpos = seg.pos;
+                 edge.opos = mul_fix(i64::from(seg.pos), scale);
+                 edge.pos = edge.opos;
+-                axis.segments[s].edge_next = s;
++                axis.segments[s].set_edge_next(s);
+             }
+             Some(e) => {
+-                let (first, last) = (axis.edges[e].first, axis.edges[e].last);
+-                axis.segments[s].edge_next = first;
+-                axis.segments[last].edge_next = s;
+-                axis.edges[e].last = s;
++                let (first, last) = (axis.edges[e].first(), axis.edges[e].last());
++                axis.segments[s].set_edge_next(first);
++                axis.segments[last].set_edge_next(s);
++                axis.edges[e].set_last(s);
+             }
+         }
+     }
+@@ -1206,10 +1247,10 @@ fn compute_edges(
+             (i64::from(seg.pos) - i64::from(edge.fpos)).abs() < edge_distance_threshold
+         });
+         if let Some(e) = found {
+-            let (first, last) = (axis.edges[e].first, axis.edges[e].last);
+-            axis.segments[s].edge_next = first;
+-            axis.segments[last].edge_next = s;
+-            axis.edges[e].last = s;
++            let (first, last) = (axis.edges[e].first(), axis.edges[e].last());
++            axis.segments[s].set_edge_next(first);
++            axis.segments[last].set_edge_next(s);
++            axis.edges[e].set_last(s);
+         }
+     }
+     link_edges(axis, true);
+@@ -1221,11 +1262,11 @@ fn compute_edges(
+ /// distance.
+ pub(super) fn link_edges(axis: &mut super::hints::Axis, latin: bool) {
+     for e in 0..axis.edges.len() {
+-        let first = axis.edges[e].first;
++        let first = axis.edges[e].first();
+         let mut s = first;
+         loop {
+-            axis.segments[s].edge = Some(e);
+-            s = axis.segments[s].edge_next;
++            axis.segments[s].set_edge(Some(e));
++            s = axis.segments[s].edge_next();
+             if s == first {
+                 break;
+             }
+@@ -1234,7 +1275,7 @@ pub(super) fn link_edges(axis: &mut super::hints::Axis, latin: bool) {
+     for e in 0..axis.edges.len() {
+         let mut is_round = 0;
+         let mut is_straight = 0;
+-        let first = axis.edges[e].first;
++        let first = axis.edges[e].first();
+         let mut s = first;
+         loop {
+             let seg = axis.segments[s];
+@@ -1243,9 +1284,9 @@ pub(super) fn link_edges(axis: &mut super::hints::Axis, latin: bool) {
+             } else {
+                 is_straight += 1;
+             }
+-            let is_serif = match seg.serif {
++            let is_serif = match seg.serif() {
+                 Some(serif) => {
+-                    let serif_edge = axis.segments[serif].edge;
++                    let serif_edge = axis.segments[serif].edge();
+                     if latin {
+                         serif_edge.is_some() && serif_edge != Some(e)
+                     } else {
+@@ -1254,36 +1295,36 @@ pub(super) fn link_edges(axis: &mut super::hints::Axis, latin: bool) {
+                 }
+                 None => false,
+             };
+-            let linked = match seg.link {
+-                Some(link) => !latin || axis.segments[link].edge.is_some(),
++            let linked = match seg.link() {
++                Some(link) => !latin || axis.segments[link].edge().is_some(),
+                 None => false,
+             };
+             if linked || is_serif {
+                 let (seg2, mut edge2) = if is_serif {
+-                    (seg.serif.unwrap_or(0), axis.edges[e].serif)
++                    (seg.serif().unwrap_or(0), axis.edges[e].serif())
+                 } else {
+-                    (seg.link.unwrap_or(0), axis.edges[e].link)
++                    (seg.link().unwrap_or(0), axis.edges[e].link())
+                 };
+                 if let Some(e2) = edge2 {
+                     let edge_delta =
+                         (i64::from(axis.edges[e].fpos) - i64::from(axis.edges[e2].fpos)).abs();
+                     let seg_delta = (i64::from(seg.pos) - i64::from(axis.segments[seg2].pos)).abs();
+                     if seg_delta < edge_delta {
+-                        edge2 = axis.segments[seg2].edge;
++                        edge2 = axis.segments[seg2].edge();
+                     }
+                 } else {
+-                    edge2 = axis.segments[seg2].edge;
++                    edge2 = axis.segments[seg2].edge();
+                 }
+                 if is_serif {
+-                    axis.edges[e].serif = edge2;
++                    axis.edges[e].set_serif(edge2);
+                     if let Some(e2) = edge2 {
+                         axis.edges[e2].flags |= EDGE_SERIF;
+                     }
+                 } else {
+-                    axis.edges[e].link = edge2;
++                    axis.edges[e].set_link(edge2);
+                 }
+             }
+-            s = seg.edge_next;
++            s = seg.edge_next();
+             if s == first {
+                 break;
+             }
+@@ -1293,8 +1334,8 @@ pub(super) fn link_edges(axis: &mut super::hints::Axis, latin: bool) {
+         if is_round > 0 && is_round >= is_straight {
+             edge.flags |= EDGE_ROUND;
+         }
+-        if edge.serif.is_some() && edge.link.is_some() {
+-            edge.serif = None;
++        if edge.serif().is_some() && edge.link().is_some() {
++            edge.set_serif(None);
+         }
+     }
+ }
+@@ -1317,40 +1358,34 @@ fn compute_blue_edges(hints: &mut GlyphHints, metrics: &LatinMetrics) {
+     let scale = latin.scale;
+     let axis = &mut hints.axis[VERT];
+     let major_dir = axis.major_dir;
++    let max_dist = mul_fix(metrics.units_per_em / 40, scale).min(64 / 2);
+     for edge in &mut axis.edges {
+         if edge.flags & EDGE_NO_BLUE != 0 {
+             continue;
+         }
+         let mut best_blue: Option<i64> = None;
+         let mut best_blue_is_neutral = false;
+-        let mut best_dist = mul_fix(metrics.units_per_em / 40, scale);
+-        if best_dist > 64 / 2 {
+-            best_dist = 64 / 2;
+-        }
+-        for blue in &latin.blues {
+-            if blue.flags & BLUE_ACTIVE == 0 {
++        let mut best_dist = max_dist;
++        let fpos = i64::from(edge.fpos);
++        let is_major_dir = edge.dir == major_dir;
++        for blue in &latin.active_blues {
++            if !((blue.top ^ is_major_dir) | blue.neutral) {
+                 continue;
+             }
+-            let is_top_blue = is_top_or_sub_top(blue.flags);
+-            let is_neutral_blue = blue.flags & BLUE_NEUTRAL != 0;
+-            let is_major_dir = edge.dir == major_dir;
+-            if is_top_blue ^ is_major_dir || is_neutral_blue {
+-                let fpos = i64::from(edge.fpos);
+-                let dist = mul_fix((fpos - blue.reference.org).abs(), scale);
+-                if dist < best_dist {
+-                    best_dist = dist;
+-                    best_blue = Some(blue.reference.fit);
+-                    best_blue_is_neutral = is_neutral_blue;
+-                }
+-                if edge.flags & EDGE_ROUND != 0 && dist != 0 && !is_neutral_blue {
+-                    let is_under_ref = fpos < blue.reference.org;
+-                    if is_top_blue ^ is_under_ref {
+-                        let dist = mul_fix((fpos - blue.shoot.org).abs(), scale);
+-                        if dist < best_dist {
+-                            best_dist = dist;
+-                            best_blue = Some(blue.shoot.fit);
+-                            best_blue_is_neutral = is_neutral_blue;
+-                        }
++            let dist = mul_fix((fpos - blue.reference).abs(), scale);
++            if dist < best_dist {
++                best_dist = dist;
++                best_blue = Some(blue.reference_fit);
++                best_blue_is_neutral = blue.neutral;
++            }
++            if edge.flags & EDGE_ROUND != 0 && dist != 0 && !blue.neutral {
++                let is_under_ref = fpos < blue.reference;
++                if blue.top ^ is_under_ref {
++                    let dist = mul_fix((fpos - blue.shoot).abs(), scale);
++                    if dist < best_dist {
++                        best_dist = dist;
++                        best_blue = Some(blue.shoot_fit);
++                        best_blue_is_neutral = false;
+                     }
+                 }
+             }
+@@ -1527,10 +1562,10 @@ fn edge_v_range(hints: &GlyphHints, dim: usize, e: usize) -> (i64, i64) {
+     let edge = axis.edges[e];
+     let v = |s: usize| {
+         let seg = axis.segments[s];
+-        (hints.points[seg.first].v, hints.points[seg.last].v)
++        (hints.v(seg.first()), hints.v(seg.last()))
+     };
+-    let (a, b) = v(edge.first);
+-    let (c, d) = v(edge.last);
++    let (a, b) = v(edge.first());
++    let (c, d) = v(edge.last());
+     (a.min(b).min(c.min(d)), a.max(b).max(c.max(d)))
+ }
+ 
+@@ -1552,7 +1587,7 @@ fn hint_edges(
+             if edges[e].flags & EDGE_DONE != 0 {
+                 continue;
+             }
+-            let mut edge2 = edges[e].link;
++            let mut edge2 = edges[e].link();
+             if let Some(e2) = edge2
+                 && edges[e].blue_edge.is_some()
+                 && edges[e2].blue_edge.is_some()
+@@ -1600,7 +1635,7 @@ fn hint_edges(
+         if edge.flags & EDGE_DONE != 0 {
+             continue;
+         }
+-        let Some(e2) = edge.link else {
++        let Some(e2) = edge.link() else {
+             has_non_stem_edges = true;
+             continue;
+         };
+@@ -1675,7 +1710,7 @@ fn hint_edges(
+                         pos > prev
+                     } else {
+                         pos < prev
+-                    } && let Some(l) = edges[e].link
++                    } && let Some(l) = edges[e].link()
+                         && (edges[l].pos - prev).abs() > 16
+                     {
+                         edges[e].pos = prev;
+@@ -1694,7 +1729,7 @@ fn hint_edges(
+         if span < 8 {
+             let delta = edges[edge3].pos - (2 * edges[edge2].pos - edges[edge1].pos);
+             edges[edge3].pos -= delta;
+-            if let Some(l) = edges[edge3].link {
++            if let Some(l) = edges[edge3].link() {
+                 edges[l].pos -= delta;
+             }
+             if n_edges == 12 {
+@@ -1702,7 +1737,7 @@ fn hint_edges(
+                 edges[11].pos -= delta;
+             }
+             edges[edge3].flags |= EDGE_DONE;
+-            if let Some(l) = edges[edge3].link {
++            if let Some(l) = edges[edge3].link() {
+                 edges[l].flags |= EDGE_DONE;
+             }
+         }
+@@ -1715,7 +1750,7 @@ fn hint_edges(
+                 continue;
+             }
+             let mut delta = 1000;
+-            if let Some(serif) = edge.serif {
++            if let Some(serif) = edge.serif() {
+                 delta = hints.axis[dim].edges[serif].opos - edge.opos;
+                 let (top, bottom) = if delta < 0 {
+                     delta = -delta;
+@@ -1746,7 +1781,7 @@ fn hint_edges(
+             }
+             let edges = &mut hints.axis[dim].edges;
+             if delta < 64 + 16 {
+-                let base = edges[edge.serif.unwrap_or(e)];
++                let base = edges[edge.serif().unwrap_or(e)];
+                 edges[e].pos = base.pos + (edge.opos - base.opos);
+             } else if let Some(a) = anchor {
+                 let mut before = None;
+@@ -1786,7 +1821,7 @@ fn hint_edges(
+                     pos > prev
+                 } else {
+                     pos < prev
+-                } && let Some(l) = edges[e].link
++                } && let Some(l) = edges[e].link()
+                     && (edges[l].pos - prev).abs() > 16
+                 {
+                     edges[e].pos = prev;
+@@ -1799,7 +1834,7 @@ fn hint_edges(
+                     pos < next
+                 } else {
+                     pos > next
+-                } && let Some(l) = edges[e].link
++                } && let Some(l) = edges[e].link()
+                     && e > 0
+                     && (edges[l].pos - edges[e - 1].pos).abs() > 16
+                 {
+@@ -1816,8 +1851,8 @@ fn move_contour_vertically(hints: &mut GlyphHints, contour: usize, movement: i64
+     let first = hints.contours[contour];
+     let mut p = first;
+     loop {
+-        hints.points[p].y = hints.points[p].y.wrapping_add(movement);
+-        p = hints.points[p].next;
++        hints.cur[VERT][p] = hints.cur[VERT][p].wrapping_add(movement);
++        p = hints.points[p].next();
+         if p == first {
+             break;
+         }
+@@ -1847,12 +1882,12 @@ fn compute_vertical_extrema(hints: &mut GlyphHints) {
+         let mut min_y = i64::MAX;
+         let mut max_y = i64::MIN;
+         let first = hints.contours[c];
+-        if hints.points[hints.points[first].next].next != first {
++        if hints.points[hints.points[first].next()].next() != first {
+             let mut p = first;
+             loop {
+-                min_y = min_y.min(hints.points[p].y);
+-                max_y = max_y.max(hints.points[p].y);
+-                p = hints.points[p].next;
++                min_y = min_y.min(hints.cur[VERT][p]);
++                max_y = max_y.max(hints.cur[VERT][p]);
++                p = hints.points[p].next();
+                 if p == first {
+                     break;
+                 }
+@@ -1972,7 +2007,7 @@ fn touch_contour(hints: &mut GlyphHints, contour: usize) {
+     let first = hints.contours[contour];
+     let mut p = first;
+     loop {
+-        p = hints.points[p].next;
++        p = hints.points[p].next();
+         hints.points[p].flags |= FLAG_IGNORE;
+         if hints.points[p].flags & FLAG_CONTROL == 0 {
+             hints.points[p].flags |= FLAG_TOUCH_Y;
+@@ -2013,31 +2048,33 @@ fn tilde_min_measurement(hints: &GlyphHints, contour: usize, min_y: i64, max_y:
+     let first = hints.contours[contour];
+     let mut p = first;
+     loop {
+-        p = hints.points[p].next;
++        p = hints.points[p].next();
+         let pt = hints.points[p];
+-        let prev = hints.points[pt.prev];
+-        let next = hints.points[pt.next];
++        let prev = hints.points[pt.prev()];
++        let next = hints.points[pt.next()];
++        let ys = &hints.cur[VERT];
++        let y = ys[p];
+         if pt.flags & FLAG_CONTROL == 0
+-            && prev.y == pt.y
+-            && next.y == pt.y
+-            && pt.y != min_y
+-            && pt.y != max_y
++            && ys[pt.prev()] == y
++            && ys[pt.next()] == y
++            && y != min_y
++            && y != max_y
+             && prev.flags & FLAG_CONTROL != 0
+             && next.flags & FLAG_CONTROL != 0
+         {
+-            let mut prev_on = pt.prev;
+-            let mut next_on = pt.next;
++            let mut prev_on = pt.prev();
++            let mut next_on = pt.next();
+             while hints.points[prev_on].flags & FLAG_CONTROL != 0 {
+-                prev_on = hints.points[prev_on].prev;
++                prev_on = hints.points[prev_on].prev();
+             }
+             while hints.points[next_on].flags & FLAG_CONTROL != 0 {
+-                next_on = hints.points[next_on].next;
++                next_on = hints.points[next_on].next();
+             }
+-            let (py, ny) = (hints.points[prev_on].y, hints.points[next_on].y);
+-            let measurement = if ny > pt.y && py > pt.y {
+-                Some(pt.y.wrapping_sub(min_y))
+-            } else if ny < pt.y && py < pt.y {
+-                Some(max_y.wrapping_sub(pt.y))
++            let (py, ny) = (hints.cur[VERT][prev_on], hints.cur[VERT][next_on]);
++            let measurement = if ny > y && py > y {
++                Some(y.wrapping_sub(min_y))
++            } else if ny < y && py < y {
++                Some(max_y.wrapping_sub(y))
+             } else {
+                 None
+             };
+@@ -2077,9 +2114,9 @@ fn stretch_tilde(hints: &mut GlyphHints, contour: usize, top: bool) -> i64 {
+     let mut p = first;
+     let anchor = if top { min_y } else { max_y };
+     loop {
+-        p = hints.points[p].next;
+-        let y = hints.points[p].y;
+-        hints.points[p].y =
++        p = hints.points[p].next();
++        let y = hints.cur[VERT][p];
++        hints.cur[VERT][p] =
+             (y.wrapping_sub(anchor).wrapping_mul(target_height) / height).wrapping_add(anchor);
+         if p == first {
+             break;
+@@ -2090,13 +2127,13 @@ fn stretch_tilde(hints: &mut GlyphHints, contour: usize, top: bool) -> i64 {
+ 
+ fn align_tilde(hints: &mut GlyphHints, contour: usize, top: bool) -> i64 {
+     let first = hints.contours[contour];
+-    let mut min_y = hints.points[first].y;
++    let mut min_y = hints.cur[VERT][first];
+     let mut max_y = min_y;
+     let mut p = first;
+     loop {
+-        p = hints.points[p].next;
+-        min_y = min_y.min(hints.points[p].y);
+-        max_y = max_y.max(hints.points[p].y);
++        p = hints.points[p].next();
++        min_y = min_y.min(hints.cur[VERT][p]);
++        max_y = max_y.max(hints.cur[VERT][p]);
+         if p == first {
+             break;
+         }
+@@ -2127,13 +2164,13 @@ fn contour_horizontal_overlap(hints: &GlyphHints, index: usize) -> bool {
+     let mut others_min_x = i64::MAX;
+     for c in 0..hints.contours.len() {
+         let first = hints.contours[c];
+-        if hints.points[hints.points[first].next].next == first {
++        if hints.points[hints.points[first].next()].next() == first {
+             continue;
+         }
+         let mut p = first;
+         loop {
+-            p = hints.points[p].next;
+-            let x = hints.points[p].x;
++            p = hints.points[p].next();
++            let x = hints.cur[HORZ][p];
+             if c == index {
+                 contour_min_x = contour_min_x.min(x);
+                 contour_max_x = contour_max_x.max(x);
+diff --git a/crates/sofel-outline/src/autofit/mod.rs b/crates/sofel-outline/src/autofit/mod.rs
+index 16f937d0..3930d02e 100644
+--- a/crates/sofel-outline/src/autofit/mod.rs
++++ b/crates/sofel-outline/src/autofit/mod.rs
+@@ -229,8 +229,6 @@ pub struct AutoHintCache {
+     scaled: Vec<ScaledSlot>,
+     /// The slot that the next new key replaces once all slots are used.
+     next_slot: usize,
+-    /// The x and y coordinates of the glyph being hinted.
+-    coords: (Vec<i64>, Vec<i64>),
+     /// The work area of the unscaled outlines that the metrics read.
+     unscaled: UnscaledWork,
+     /// The cache for the last script styles that differ from this
+@@ -354,7 +352,6 @@ impl AutoHintCache {
+             shaping: None,
+             scaled: Vec::new(),
+             next_slot: 0,
+-            coords: (Vec::new(), Vec::new()),
+             unscaled: UnscaledWork::default(),
+             script_variant: None,
+         }
+@@ -417,7 +414,6 @@ impl AutoHintCache {
+             shaping: None,
+             scaled: Vec::new(),
+             next_slot: 0,
+-            coords: (Vec::new(), Vec::new()),
+             unscaled: UnscaledWork::default(),
+             script_variant: None,
+         })
+@@ -558,6 +554,7 @@ struct Face<'o, 'd, 'l, 's> {
+ /// An outline loaded with `FT_LOAD_NO_SCALE`.
+ #[derive(Clone, Debug, Default)]
+ struct Unscaled {
++    points: Vec<Point>,
+     x: Vec<i64>,
+     y: Vec<i64>,
+     tags: Vec<u8>,
+@@ -575,6 +572,7 @@ struct UnscaledWork {
+ 
+ impl Unscaled {
+     fn clear(&mut self) {
++        self.points.clear();
+         self.x.clear();
+         self.y.clear();
+         self.tags.clear();
+@@ -584,6 +582,7 @@ impl Unscaled {
+     /// Replaces the outline with the one that `scratch` holds.
+     fn fill(&mut self, scratch: &Scratch) {
+         self.clear();
++        self.points.extend_from_slice(&scratch.points);
+         self.x.extend(scratch.points.iter().map(|p| i64::from(p.x)));
+         self.y.extend(scratch.points.iter().map(|p| i64::from(p.y)));
+         self.tags.extend_from_slice(&scratch.tags);
+@@ -592,8 +591,7 @@ impl Unscaled {
+ 
+     fn as_ref(&self) -> OutlineRef<'_> {
+         OutlineRef {
+-            x: &self.x,
+-            y: &self.y,
++            points: &self.points,
+             tags: &self.tags,
+             ends: &self.ends,
+         }
+@@ -601,22 +599,23 @@ impl Unscaled {
+ 
+     /// `FT_Outline_Get_Orientation(outline) == FT_ORIENTATION_POSTSCRIPT`.
+     fn postscript(&self) -> bool {
+-        orientation_is_postscript(&self.x, &self.y, &self.ends)
++        orientation_is_postscript(&self.points, &self.ends)
+     }
+ }
+ 
+-fn orientation_is_postscript(x: &[i64], y: &[i64], ends: &[usize]) -> bool {
++fn orientation_is_postscript(points: &[Point], ends: &[usize]) -> bool {
+     let mut area: i64 = 0;
+     let mut first = 0;
+     for &last in ends {
+-        if last >= x.len() || first > last {
++        let Some(contour) = points.get(first..=last).filter(|c| !c.is_empty()) else {
+             return false;
+-        }
+-        let (mut prev_x, mut prev_y) = (x[last], y[last]);
+-        for n in first..=last {
+-            area = area.wrapping_add((y[n] - prev_y).wrapping_mul(x[n] + prev_x));
+-            prev_x = x[n];
+-            prev_y = y[n];
++        };
++        let mut prev = contour[contour.len() - 1];
++        for &p in contour {
++            let height = i64::from(p.y) - i64::from(prev.y);
++            let width = i64::from(p.x) + i64::from(prev.x);
++            area = area.wrapping_add(height.wrapping_mul(width));
++            prev = p;
+         }
+         first = last + 1;
+     }
+@@ -1132,11 +1131,7 @@ pub(super) fn load(
+         return fail(scratch, OutlineError::AutoHintUnsupported);
+     }
+     // FreeType never auto-hints a glyph that VARC covers.
+-    if font
+-        .table(Tag::new(b"VARC"))
+-        .and_then(|data| sofel_font::read::varc::Varc::new(data).ok())
+-        .is_some_and(|varc| varc.coverage().get(glyph).is_some())
+-    {
++    if outlines.varc_covers(glyph) {
+         return fail(scratch, OutlineError::AutoHintUnsupported);
+     }
+     let shaping = cache.shaping.clone();
+@@ -1201,9 +1196,8 @@ fn hint(
+     let style_class = STYLES[style];
+     let top_to_bottom = SCRIPTS[usize::from(style_class.script)].top_to_bottom;
+     let glyph_style = cache.glyph_styles[index];
+-    let mut hints = core::mem::take(&mut cache.hints);
+-    let (mut x, mut y) = core::mem::take(&mut cache.coords);
+-    let metrics = &cache.scaled[slot].metrics;
++    let AutoHintCache { hints, scaled, .. } = cache;
++    let metrics = &scaled[slot].metrics;
+     hints.units_per_em = upem;
+ 
+     let (digits_have_same_width, metrics_scaler) = match metrics {
+@@ -1217,23 +1211,16 @@ fn hint(
+             (false, scaler)
+         }
+         StyleMetrics::Latin(m) => {
+-            latin::hints_init(&mut hints, m, italic);
++            latin::hints_init(hints, m, italic);
+             (m.digits_have_same_width, m.scaler)
+         }
+         StyleMetrics::Cjk(m) => {
+-            cjk::hints_init(&mut hints, m);
++            cjk::hints_init(hints, m);
+             (m.digits_have_same_width, m.scaler)
+         }
+     };
+ 
+-    let unscaled = match face.load_into(glyph, scratch) {
+-        Ok(info) => info,
+-        Err(e) => {
+-            cache.hints = hints;
+-            cache.coords = (x, y);
+-            return Err(e);
+-        }
+-    };
++    let unscaled = face.load_into(glyph, scratch)?;
+     if scaler.render_mode == RenderMode::Light {
+         darkening::apply(
+             &mut scratch.points,
+@@ -1249,15 +1236,10 @@ fn hint(
+ 
+     let mut pp1x = hints.x_delta;
+     let mut pp2x = mul_fix(hori_advance, hints.x_scale) + hints.x_delta;
+-    x.clear();
+-    x.extend(scratch.points.iter().map(|p| i64::from(p.x)));
+-    y.clear();
+-    y.extend(scratch.points.iter().map(|p| i64::from(p.y)));
+-    if !x.is_empty() {
+-        let postscript = orientation_is_postscript(&x, &y, &scratch.ends);
++    if !scratch.points.is_empty() {
++        let postscript = orientation_is_postscript(&scratch.points, &scratch.ends);
+         let outline = OutlineRef {
+-            x: &x,
+-            y: &y,
++            points: &scratch.points,
+             tags: &scratch.tags,
+             ends: &scratch.ends,
+         };
+@@ -1266,16 +1248,14 @@ fn hint(
+             StyleMetrics::Latin(m) => latin::hints_apply(
+                 glyph.0,
+                 glyph_style & NONBASE != 0,
+-                &mut hints,
++                hints,
+                 &outline,
+                 postscript,
+                 m,
+                 top_to_bottom,
+             ),
+-            StyleMetrics::Cjk(m) => cjk::hints_apply(&mut hints, &outline, postscript, m),
++            StyleMetrics::Cjk(m) => cjk::hints_apply(hints, &outline, postscript, m),
+         }
+-        hints.save(&mut x, &mut y, &mut scratch.tags);
+-
+         if scaler.render_mode != RenderMode::Light {
+             let axis = &hints.axis[HORZ];
+             if axis.edges.len() > 1 && hints.scaler_flags & SCALER_FLAG_NO_ADVANCE == 0 {
+@@ -1309,20 +1289,20 @@ fn hint(
+             pp2x = pix_round(pp2x);
+         }
+     }
+-    cache.hints = hints;
+-
+-    if pp1x != 0 {
+-        for v in &mut x {
+-            *v -= pp1x;
+-        }
+-    }
+-    for (point, (&px, &py)) in scratch.points.iter_mut().zip(x.iter().zip(&y)) {
++    // `af_glyph_hints_save`, with the outline moved by the first phantom
++    // point.
++    let [cur_x, cur_y] = &hints.cur;
++    for (point, (&x, &y)) in scratch.points.iter_mut().zip(cur_x.iter().zip(cur_y)) {
+         *point = Point {
+-            x: px as i32,
+-            y: py as i32,
++            x: (x - pp1x) as i32,
++            y: y as i32,
+         };
+     }
+-    cache.coords = (x, y);
++    // The tags without the bits above the point's kind.
++    const KINDS: [u8; 4] = [0, 1, 2, 1];
++    for tag in &mut scratch.tags {
++        *tag = KINDS[usize::from(*tag & 3)];
++    }
+     let mut advance = hori_advance;
+     if scaler.render_mode != RenderMode::Light
+         && (fixed_width || (glyph_style & DIGIT != 0 && digits_have_same_width))
+diff --git a/crates/sofel-outline/src/autofit/tests.rs b/crates/sofel-outline/src/autofit/tests.rs
+index 020f68d3..fa308a16 100644
+--- a/crates/sofel-outline/src/autofit/tests.rs
++++ b/crates/sofel-outline/src/autofit/tests.rs
+@@ -60,7 +60,7 @@ fn adr0167_i2_scaled_metrics_are_kept_under_their_key_only() {
+     assert_eq!(first.len(), 1);
+     assert_eq!(first[0].ppem, 16);
+     assert_eq!(first[0].render_mode, RenderMode::Normal);
+-    assert!(cache.coords.0.capacity() > 0 && cache.coords.1.capacity() > 0);
++    assert!(cache.hints.cur.iter().all(|c| c.capacity() > 0));
+ 
+     // The same key reuses its slot.
+     load(&mut cache, 16, HintTarget::Normal, 0);

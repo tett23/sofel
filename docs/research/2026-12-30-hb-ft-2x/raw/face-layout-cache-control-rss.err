@@ -1,0 +1,20 @@
+Corpus loaded in 8.26s: 448 files, 971 faces (1 non-outline/non-color skipped), 72632 unique cps, 142 scripts, 1400 unique color cps
+Corpus loaded in 9.07s: 448 files, 971 faces (1 non-outline/non-color skipped), 72632 unique cps, 142 scripts, 1400 unique color cps
+       17.66 real         7.30 user         1.58 sys
+          4618567680  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+              283343  page reclaims
+                   0  page faults
+                   0  swaps
+                   0  block input operations
+                   0  block output operations
+                   0  messages sent
+                   0  messages received
+                   0  signals received
+                 361  voluntary context switches
+                9501  involuntary context switches
+         60604664461  instructions retired
+         16446020740  cycles elapsed
+          4335194000  peak memory footprint

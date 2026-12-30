@@ -1,0 +1,119 @@
+--- a/crates/sofel-read/src/layout/context.rs
++++ b/crates/sofel-read/src/layout/context.rs
+@@ -359,6 +359,24 @@
+     pub fn get(&self, i: usize) -> Result<Option<ChainRule<'a>>, ReadError> {
+         self.0.get(i, ChainRule::new)
+     }
++
++    /// Checks the rule ranges for admission without constructing their views.
++    pub(crate) fn lookup_record_bytes(&self, i: usize) -> Result<Option<usize>, ReadError> {
++        self.0.get(i, chain_rule_lookup_bytes)
++    }
++}
++
++fn chain_rule_lookup_bytes(data: &[u8], width: usize) -> Result<usize, ReadError> {
++    let advance = |at: usize, implicit_first: bool| {
++        let header = at.saturating_add(2);
++        let count = be::u16_at(data, at).ok_or(ReadError::truncated(header, data.len()))?;
++        let count = usize::from(count.saturating_sub(u16::from(implicit_first)));
++        Ok::<_, ReadError>(header.saturating_add(count.saturating_mul(width)))
++    };
++    let backtrack_end = advance(0, false)?;
++    let input_end = advance(backtrack_end, true)?;
++    let lookahead_end = advance(input_end, false)?;
++    counted(data, lookahead_end, 2, 4).map(|(_, bytes)| bytes.len())
+ }
+ 
+ /// A ChainedSequenceRule or ChainedClassSequenceRule.
+@@ -686,3 +704,46 @@
+         }
+     }
+ }
++
++#[cfg(test)]
++mod admission_rule_test {
++    use super::{ChainRule, chain_rule_lookup_bytes};
++
++    #[test]
++    fn matches_full_parser_for_rule_lengths_and_truncation() {
++        for width in [2, 3] {
++            for backtrack in 0u16..5 {
++                for input in 0u16..5 {
++                    for lookahead in 0u16..5 {
++                        for lookup in 0u16..5 {
++                            let mut data = [0u8; 64];
++                            let mut end = 0usize;
++                            for (count, entries, size) in [
++                                (backtrack, backtrack, width),
++                                (input, input.saturating_sub(1), width),
++                                (lookahead, lookahead, width),
++                                (lookup, lookup, 4),
++                            ] {
++                                let header_end = end.saturating_add(2);
++                                data.get_mut(end..header_end)
++                                    .unwrap()
++                                    .copy_from_slice(&count.to_be_bytes());
++                                end = header_end
++                                    .saturating_add(usize::from(entries).saturating_mul(size));
++                            }
++                            for cut in 0..=end {
++                                let prefix = data.get(..cut).unwrap();
++                                assert_eq!(
++                                    chain_rule_lookup_bytes(prefix, width).ok(),
++                                    ChainRule::new(prefix, width)
++                                        .ok()
++                                        .map(|r| r.lookups.data().len()),
++                                );
++                            }
++                        }
++                    }
++                }
++            }
++        }
++    }
++}
+--- a/crates/sofel-read/src/layout/sanitize/children.rs
++++ b/crates/sofel-read/src/layout/sanitize/children.rs
+@@ -31,14 +31,14 @@
+ 
+ // All three arrays store nullable offsets to sets, which in turn store nullable offsets to records.
+ macro_rules! sets {
+-    ($sets:expr,$width:expr,$inner:expr,$budget:expr,$bytes:expr) => {{
++    ($sets:expr,$width:expr,$inner:expr,$budget:expr,$get:ident,$bytes:expr) => {{
+         let sets = $sets;
+         $budget.take(sets.len().saturating_mul($width))
+             && (0..sets.len()).all(|i| match sets.get(i) {
+                 Ok(Some(set)) => {
+                     $budget.take(set.len().saturating_mul($inner))
+                         && (0..set.len()).all(|j| {
+-                            set.get(j)
++                            set.$get(j)
+                                 .is_ok_and(|r| r.is_none_or(|r| $budget.take(($bytes)(r))))
+                         })
+                 }
+@@ -56,6 +56,7 @@
+                 if fmt >= 4 { 3 } else { 2 },
+                 if fmt == 5 { 3 } else { 2 },
+                 budget,
++                get,
+                 |r: crate::layout::Rule| r
+                     .input
+                     .data()
+@@ -77,7 +78,8 @@
+                 if fmt >= 4 { 3 } else { 2 },
+                 if fmt >= 4 { 3 } else { 2 },
+                 budget,
+-                |r: crate::layout::ChainRule| r.lookups.data().len()
++                lookup_record_bytes,
++                |bytes| bytes
+             )
+         }
+         Chain::Coverages {
+@@ -138,6 +140,7 @@
+             if fmt == 1 { 2 } else { 3 },
+             if fmt == 1 { 2 } else { 3 },
+             budget,
++            get,
+             |l: crate::gsub::Ligature| l.components.data().len()
+         ),
+         SubstSubtable::Context(c) => context(c, fmt, budget),

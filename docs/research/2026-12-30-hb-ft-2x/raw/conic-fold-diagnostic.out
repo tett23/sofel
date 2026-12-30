@@ -1,0 +1,10 @@
+FT_INTEGRATED_MEASUREMENT interactive=false qos_status=None
+FT_INTEGRATED_INPUT N=100 seed=5836172535863019168 total=6 eligible=5 expected=5 equal=true
+CONIC_DIAGNOSTIC N=100 lines=5 segments=3131 same_cell=205 runs=203
+FT_INTEGRATED_VERIFY N=100 mode=draw lines=5 equal=true
+FT_INTEGRATED_INPUT N=1000 seed=5836172535863919168 total=52 eligible=40 expected=40 equal=true
+CONIC_DIAGNOSTIC N=1000 lines=40 segments=53466 same_cell=6817 runs=6499
+FT_INTEGRATED_VERIFY N=1000 mode=draw lines=40 equal=true
+FT_INTEGRATED_INPUT N=10000 seed=5836172535872919168 total=597 eligible=440 expected=440 equal=true
+CONIC_DIAGNOSTIC N=10000 lines=440 segments=449813 same_cell=55757 runs=52981
+FT_INTEGRATED_VERIFY N=10000 mode=draw lines=440 equal=true

@@ -1,0 +1,162 @@
+--- a/crates/sofel-read/src/glyf.rs
++++ b/crates/sofel-read/src/glyf.rs
+@@ -331,6 +331,52 @@
+             extended,
+         }
+     }
++
++    /// Decode validated flag runs without per-point repeat-state checks.
++    /// Returns the number of emitted points if a slice is unexpectedly short.
++    pub fn for_each_point_run(&self, extended: bool, mut emit: impl FnMut(GlyphPoint)) -> usize {
++        let mut flags = self.flags;
++        let mut xs = self.xs;
++        let mut ys = self.ys;
++        let mut x = 0i32;
++        let mut y = 0i32;
++        let mut count = 0usize;
++        let total = self.num_points as usize;
++        while count < total {
++            let Some(&flag) = take(&mut flags, 1).and_then(<[u8]>::first) else {
++                return count;
++            };
++            let reps = if flag & REPEAT != 0 {
++                let Some(&repeat) = take(&mut flags, 1).and_then(<[u8]>::first) else {
++                    return count;
++                };
++                usize::from(repeat) + 1
++            } else {
++                1
++            };
++            for _ in 0..reps {
++                if count >= total {
++                    return count;
++                }
++                let Some(dx) = delta(&mut xs, flag, X_SHORT, X_SAME_OR_POSITIVE) else {
++                    return count;
++                };
++                x = x.saturating_add(dx);
++                let Some(dy) = delta(&mut ys, flag, Y_SHORT, Y_SAME_OR_POSITIVE) else {
++                    return count;
++                };
++                y = y.saturating_add(dy);
++                emit(GlyphPoint {
++                    x,
++                    y,
++                    on_curve: flag & ON_CURVE != 0,
++                    cubic: extended && flag & CUBIC != 0,
++                });
++                count += 1;
++            }
++        }
++        count
++    }
+ }
+ 
+ /// Iterator over the points of a simple glyph.
+@@ -395,6 +441,75 @@
+             on_curve: f & ON_CURVE != 0,
+             cubic: self.extended && f & CUBIC != 0,
+         })
++    }
++}
++
++#[cfg(test)]
++mod adr0350_run_tests {
++    extern crate std;
++    use self::std::vec::Vec;
++    use super::{REPEAT, Simple};
++
++    #[test]
++    fn every_flag_repeat_and_short_slice_matches_iterator() {
++        let ends = [[0, 2]];
++        for flag in 0..=u8::MAX {
++            let flags = [flag, 2, flag];
++            let flags = if flag & REPEAT != 0 {
++                &flags[..2]
++            } else {
++                &flags[..]
++            };
++            for coords in [[0xff; 6], [0x80, 0x00, 0x7f, 0xff, 0x80, 0x00]] {
++                for x_len in 0..=6 {
++                    for y_len in 0..=6 {
++                        let simple = Simple {
++                            end_points: &ends,
++                            instructions: &[],
++                            flags,
++                            xs: &coords[..x_len],
++                            ys: &coords[..y_len],
++                            num_points: 3,
++                        };
++                        for extended in [false, true] {
++                            let old: Vec<_> = simple.points(extended).collect();
++                            let mut new = Vec::new();
++                            let count = simple.for_each_point_run(extended, |p| new.push(p));
++                            assert_eq!(new, old, "flag={flag:#x} x={x_len} y={y_len}");
++                            assert_eq!(count, old.len());
++                        }
++                    }
++                }
++            }
++        }
++    }
++
++    #[test]
++    fn long_positive_deltas_saturate_like_iterator() {
++        let ends = [[0, 0]];
++        let mut flags = Vec::new();
++        for _ in 0..256 {
++            flags.extend_from_slice(&[super::REPEAT | super::Y_SAME_OR_POSITIVE, 255]);
++        }
++        flags.extend_from_slice(&[super::REPEAT | super::Y_SAME_OR_POSITIVE, 2]);
++        let mut xs = Vec::new();
++        for _ in 0..65_539 {
++            xs.extend_from_slice(&[0x7f, 0xff]);
++        }
++        let simple = Simple {
++            end_points: &ends,
++            instructions: &[],
++            flags: &flags,
++            xs: &xs,
++            ys: &[],
++            num_points: 65_539,
++        };
++        let old: Vec<_> = simple.points(false).collect();
++        let mut new = Vec::new();
++        let count = simple.for_each_point_run(false, |p| new.push(p));
++        assert_eq!(count, old.len());
++        assert_eq!(new, old);
++        assert_eq!(new.last().map(|p| p.x), Some(i32::MAX));
+     }
+ }
+ 
+--- a/crates/sofel-outline/src/lib.rs
++++ b/crates/sofel-outline/src/lib.rs
+@@ -1751,14 +1751,21 @@
+     let base = s.points.len();
+     let contour_base = s.ends.len();
+     let varied = !ctx.is_default();
+-    for p in simple.points(ctx.extended) {
+-        s.points.push(if varied {
+-            Point { x: p.x, y: p.y }
+-        } else {
+-            ctx.scale_point(p.x, p.y)
++    if !varied && !ctx.extended && ctx.hint.is_some() && simple.instructions().is_empty() {
++        simple.for_each_point_run(false, |p| {
++            s.points.push(ctx.scale_point(p.x, p.y));
++            s.tags.push(if p.on_curve { TAG_ON } else { 0 });
+         });
+-        s.tags
+-            .push(if p.on_curve { TAG_ON } else { 0 } | if p.cubic { TAG_CUBIC } else { 0 });
++    } else {
++        for p in simple.points(ctx.extended) {
++            s.points.push(if varied {
++                Point { x: p.x, y: p.y }
++            } else {
++                ctx.scale_point(p.x, p.y)
++            });
++            s.tags
++                .push(if p.on_curve { TAG_ON } else { 0 } | if p.cubic { TAG_CUBIC } else { 0 });
++        }
+     }
+     if s.points.len().saturating_sub(base) != simple.num_points() as usize {
+         return Err(OutlineError::InvalidOutline);

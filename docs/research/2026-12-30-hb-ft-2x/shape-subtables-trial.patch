@@ -1,0 +1,282 @@
+--- a/crates/sofel-shape/src/buffer.rs
++++ b/crates/sofel-shape/src/buffer.rs
+@@ -36,6 +36,7 @@
+ use crate::layout::chain_rules::PreparedChainRules;
+ use crate::layout::context_index;
+ use crate::layout::pair_index::{self, ClassValues, CoverageBits, CoverageMap, PairIndex};
++use crate::layout::subtable_candidates::ContextCandidates;
+ use crate::layout::{Gdef, MarkSetPages};
+ use crate::unicode;
+ use crate::utf::{self, Utf};
+@@ -1222,6 +1223,7 @@
+     pub(crate) chain_rules: PreparedChainRules<'static>,
+     pub(crate) chain_scratch: Vec<u32>,
+     pub(crate) chain_failed: Vec<(u8, u16, u32, u32)>,
++    pub(crate) context_candidates: ContextCandidates,
+     pub(crate) class_cache: Option<Box<ClassCache>>,
+     pub(crate) class_defs: Vec<((usize, usize), Option<ClassValues>)>,
+     pub(crate) class_def_budget: usize,
+@@ -1262,6 +1264,7 @@
+             chain_rules: PreparedChainRules::default(),
+             chain_scratch: Vec::new(),
+             chain_failed: Vec::new(),
++            context_candidates: ContextCandidates::default(),
+             class_cache: None,
+             class_defs: Vec::new(),
+             class_def_budget: LAZY_CLASS_BUDGET,
+@@ -1382,6 +1385,7 @@
+         self.context_budget = context_index::CONTEXT_BITS_BUDGET;
+         self.chain_rules.clear();
+         self.chain_failed.clear();
++        self.context_candidates.clear();
+         self.class_defs.clear();
+         self.class_def_budget = LAZY_CLASS_BUDGET;
+         if let Some(cc) = self.class_cache.as_deref_mut() {
+--- a/crates/sofel-shape/src/layout/apply.rs
++++ b/crates/sofel-shape/src/layout/apply.rs
+@@ -1612,6 +1612,67 @@
+                 only.context,
+             ));
+         }
++        // Only format-3 context coverages with a definite miss are omitted.
++        // Other subtypes stay in the original order and use the old matcher.
++        let has_format3 = accel.subtables.iter().any(|s| match &s.table {
++            SubstSubtable::Context(SequenceContext::Coverages { coverages, .. }) => {
++                coverages.width() == 2
++            }
++            SubstSubtable::ChainContext(ChainedSequenceContext::Coverages { input, .. }) => {
++                input.width() == 2
++            }
++            _ => false,
++        });
++        let list = if has_format3 {
++            c.buffer.lazy_cache.as_deref_mut().and_then(|lc| {
++                lc.context_candidates
++                    .get_or_build(index, cur_cp, accel.subtables.len(), |i| {
++                        gsub_candidate_may_start(&accel.subtables[i].table, cur_cp)
++                    })
++            })
++        } else {
++            None
++        };
++        if let Some((start, len)) = list {
++            let mut next_i = 0;
++            for at in start..start + len {
++                let Some(i) = c
++                    .buffer
++                    .lazy_cache
++                    .as_deref()
++                    .and_then(|lc| lc.context_candidates.at(at))
++                else {
++                    // Preserve the result even if a nested lookup changed the cache.
++                    return Some(
++                        accel
++                            .subtables
++                            .iter()
++                            .enumerate()
++                            .skip(next_i)
++                            .any(|(i, s)| {
++                                s.digest.may_have(cur_cp) && {
++                                    c.subtable_index = Some(i);
++                                    super::gsub::apply::<TRACK_UNSAFE>(
++                                        c,
++                                        &s.table,
++                                        s.digest_second,
++                                        s.context,
++                                    )
++                                }
++                            }),
++                    );
++                };
++                next_i = i + 1;
++                let s = &accel.subtables[i];
++                if s.digest.may_have(cur_cp) {
++                    c.subtable_index = Some(i);
++                    if super::gsub::apply::<TRACK_UNSAFE>(c, &s.table, s.digest_second, s.context) {
++                        return Some(true);
++                    }
++                }
++            }
++            return Some(false);
++        }
+         return Some(accel.subtables.iter().enumerate().any(|(i, s)| {
+             s.digest.may_have(cur_cp) && {
+                 c.subtable_index = Some(i);
+@@ -1648,6 +1709,48 @@
+     }))
+ }
+ 
++fn gsub_candidate_may_start(sub: &SubstSubtable<'_>, glyph: u32) -> bool {
++    let first = match sub {
++        SubstSubtable::Context(SequenceContext::Coverages { coverages, .. })
++            if coverages.width() == 2 =>
++        {
++            coverages
++        }
++        SubstSubtable::ChainContext(ChainedSequenceContext::Coverages { input, .. })
++            if input.width() == 2 =>
++        {
++            input
++        }
++        _ => return true,
++    };
++    match first.get(0) {
++        Ok(Some(coverage)) => coverage.get(GlyphId(glyph)).is_some(),
++        _ => true,
++    }
++}
++
++#[cfg(test)]
++mod adr0275_candidate_tests {
++    use super::*;
++
++    #[test]
++    fn root_adr0275_i1_format3_head_coverage_and_unknown() {
++        let seq = [0, 3, 0, 1, 0, 0, 0, 8, 0, 1, 0, 1, 0, 42];
++        let sub = SubstSubtable::Context(SequenceContext::new(&seq).unwrap());
++        assert!(gsub_candidate_may_start(&sub, 42));
++        assert!(!gsub_candidate_may_start(&sub, 43));
++
++        let chained = [0, 3, 0, 0, 0, 1, 0, 12, 0, 0, 0, 0, 0, 1, 0, 1, 0, 42];
++        let sub = SubstSubtable::ChainContext(ChainedSequenceContext::new(&chained).unwrap());
++        assert!(gsub_candidate_may_start(&sub, 42));
++        assert!(!gsub_candidate_may_start(&sub, 43));
++
++        let missing = [0, 3, 0, 1, 0, 0, 0, 0];
++        let sub = SubstSubtable::Context(SequenceContext::new(&missing).unwrap());
++        assert!(gsub_candidate_may_start(&sub, 43));
++    }
++}
++
+ #[cfg_attr(debug_assertions, inline(never))]
+ fn apply_lazy_lookup_at<'p, 'a, const TRACK_UNSAFE: bool>(
+     c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
+--- a/crates/sofel-shape/src/layout/mod.rs
++++ b/crates/sofel-shape/src/layout/mod.rs
+@@ -20,6 +20,7 @@
+ pub(crate) mod gsub;
+ pub(crate) mod map;
+ pub(crate) mod pair_index;
++pub(crate) mod subtable_candidates;
+ pub(crate) mod variations;
+ pub(crate) mod would;
+ 
+--- /dev/null
++++ b/crates/sofel-shape/src/layout/subtable_candidates.rs
+@@ -0,0 +1,116 @@
++//! Bounded, buffer-owned GSUB context subtable candidates (root ADR 0275).
++
++use alloc::collections::BTreeMap;
++use alloc::vec::Vec;
++
++const MAX_KEYS: usize = 4096;
++const MAX_ITEMS: usize = 64 * 1024;
++
++#[derive(Clone, Debug, Default)]
++pub(crate) struct ContextCandidates {
++    slots: BTreeMap<(usize, u32), (usize, usize)>,
++    items: Vec<u16>,
++    pub(crate) builds: usize,
++    pub(crate) hits: usize,
++    pub(crate) checked: usize,
++    pub(crate) kept: usize,
++    pub(crate) budget_fallbacks: usize,
++}
++
++impl ContextCandidates {
++    pub(crate) fn clear(&mut self) {
++        self.slots.clear();
++        self.items.clear();
++        self.builds = 0;
++        self.hits = 0;
++        self.checked = 0;
++        self.kept = 0;
++        self.budget_fallbacks = 0;
++    }
++
++    /// Returns the start and length of a list in original subtable order.
++    /// `keep` must return true for any subtype whose coverage is unknown.
++    pub(crate) fn get_or_build(
++        &mut self,
++        lookup: usize,
++        glyph: u32,
++        count: usize,
++        mut keep: impl FnMut(usize) -> bool,
++    ) -> Option<(usize, usize)> {
++        let key = (lookup, glyph);
++        if let Some(&list) = self.slots.get(&key) {
++            self.hits += 1;
++            return Some(list);
++        }
++        if self.slots.len() >= MAX_KEYS || count > u16::MAX as usize {
++            self.budget_fallbacks += 1;
++            return None;
++        }
++        let start = self.items.len();
++        for i in 0..count {
++            self.checked += 1;
++            if keep(i) {
++                if self.items.len() >= MAX_ITEMS {
++                    self.items.truncate(start);
++                    self.budget_fallbacks += 1;
++                    return None;
++                }
++                self.items.push(i as u16);
++            }
++        }
++        let list = (start, self.items.len() - start);
++        self.kept += list.1;
++        self.builds += 1;
++        self.slots.insert(key, list);
++        Some(list)
++    }
++
++    pub(crate) fn at(&self, at: usize) -> Option<usize> {
++        self.items.get(at).copied().map(usize::from)
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn root_adr0275_i1_candidates_keep_order_and_unknown() {
++        let mut cache = ContextCandidates::default();
++        let source = [false, true, false, true, true]; // unknown subtypes are true
++        let (at, len) = cache
++            .get_or_build(3, 42, source.len(), |i| source[i])
++            .unwrap();
++        assert_eq!(len, 3);
++        assert_eq!(
++            (0..len).map(|i| cache.at(at + i)).collect::<Vec<_>>(),
++            [Some(1), Some(3), Some(4)]
++        );
++        assert_eq!(
++            cache.get_or_build(3, 42, source.len(), |_| panic!("hit must not rebuild")),
++            Some((at, len))
++        );
++        assert_eq!(
++            (cache.builds, cache.hits, cache.checked, cache.kept),
++            (1, 1, 5, 3)
++        );
++    }
++
++    #[test]
++    fn root_adr0275_i2_i3_budget_and_generation() {
++        let mut cache = ContextCandidates::default();
++        assert_eq!(
++            cache.get_or_build(0, 0, u16::MAX as usize + 1, |_| true),
++            None
++        );
++        assert_eq!(cache.budget_fallbacks, 1);
++        assert_eq!(cache.get_or_build(0, 1, 2, |i| i == 0), Some((0, 1)));
++        cache.clear(); // same operation as a GSUB table generation change
++        assert_eq!(cache.get_or_build(0, 1, 2, |i| i == 1), Some((0, 1)));
++        assert_eq!(cache.at(0), Some(1));
++        assert_eq!(
++            (cache.builds, cache.hits, cache.budget_fallbacks),
++            (1, 0, 0)
++        );
++    }
++}

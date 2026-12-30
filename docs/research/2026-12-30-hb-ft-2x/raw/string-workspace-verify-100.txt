@@ -1,0 +1,13 @@
+WORKSPACE_VERIFY N=100 seed=5836172535863019168 runs=6 equal=true sofel_diffs=[0, 0, 0] hb_ft_diffs=[0, 0, 0] cross_diffs=0 unverified_images=0 sofel_stats_equal=true hb_ft_stats_equal=true prep_isolated=true sofel_ft_prepare=0 hb_ft_prepare=6 sofel_capacity_cold=(3072, 32768, 65536, 0) sofel_capacity_warm=(3072, 32768, 65536, 0) hb_canvas_capacity_cold=(1024, 16384, 15732) hb_canvas_capacity_warm=(1024, 16384, 15732) scratch_raster_unicode_hb_buffer_capacity=unavailable
+WORKSPACE_BOUNDARY N=100 case=empty_runs ppem=32 runs=0 equal=true sofel_diffs=0 hb_ft_diffs=0
+WORKSPACE_BOUNDARY N=100 case=short_after_long ppem=32 runs=1 equal=true sofel_diffs=0 hb_ft_diffs=0
+WORKSPACE_BOUNDARY N=100 case=empty_string ppem=32 runs=1 equal=true sofel_diffs=0 hb_ft_diffs=0
+WORKSPACE_BOUNDARY N=100 case=other_face ppem=32 runs=1 equal=true sofel_diffs=0 hb_ft_diffs=0
+WORKSPACE_BOUNDARY N=100 case=empty_runs ppem=48 runs=0 equal=true sofel_diffs=0 hb_ft_diffs=0
+WORKSPACE_BOUNDARY N=100 case=short_after_long ppem=48 runs=1 equal=true sofel_diffs=0 hb_ft_diffs=0
+WORKSPACE_BOUNDARY N=100 case=empty_string ppem=48 runs=1 equal=true sofel_diffs=0 hb_ft_diffs=0
+WORKSPACE_BOUNDARY N=100 case=other_face ppem=48 runs=1 equal=true sofel_diffs=0 hb_ft_diffs=0
+WORKSPACE_BOUNDARY N=100 case=empty_runs ppem=32 runs=0 equal=true sofel_diffs=0 hb_ft_diffs=0
+WORKSPACE_BOUNDARY N=100 case=short_after_long ppem=32 runs=1 equal=true sofel_diffs=0 hb_ft_diffs=0
+WORKSPACE_BOUNDARY N=100 case=empty_string ppem=32 runs=1 equal=true sofel_diffs=0 hb_ft_diffs=0
+WORKSPACE_BOUNDARY N=100 case=other_face ppem=32 runs=1 equal=true sofel_diffs=0 hb_ft_diffs=0

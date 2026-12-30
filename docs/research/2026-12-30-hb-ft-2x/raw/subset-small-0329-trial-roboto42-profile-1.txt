@@ -1,0 +1,1188 @@
+Analysis of sampling sofel-0322-trial (pid 59654) every 1 millisecond
+Process:         sofel-0322-trial [59654]
+Path:            /private/tmp/sofel-0322-trial
+Load Address:    0x104cc8000
+Identifier:      sofel-0322-trial
+Version:         0
+Code Type:       ARM64
+Platform:        macOS
+Parent Process:  zsh [55105]
+Target Type:     live task
+
+Date/Time:       2026-12-30 18:52:51.323 +0900
+Launch Time:     2026-12-30 18:52:48.166 +0900
+OS Version:      macOS 27.0 (26A428)
+Report Version:  7
+Analysis Tool:   /usr/bin/sample
+
+Physical footprint:         17.0M
+Physical footprint (peak):  17.0M
+Idle exit:                  untracked
+----
+
+Call graph:
+    3564 Thread_11378304   DispatchQueue_1: com.apple.main-thread  (serial)
+      3549 start  (in dyld) + 6688  [0x1a0187e80]
+      + 3549 main  (in sofel-0322-trial) + 888  [0x104d1261c]
+      +   3549 _RINvNtNtCslElat0oqjV8_3std3sys9backtrace28___rust_begin_short_backtraceFEuuECskGdWvJwfAGY_11sofel_bench  (in sofel-0322-trial) + 12  [0x104cd9478]  backtrace.rs:166
+      +     3549 _RNvCskGdWvJwfAGY_11sofel_bench4main  (in sofel-0322-trial) + 56336  [0x104cfea10]  main.rs:1479
+      +       3549 _RNvNtCskGdWvJwfAGY_11sofel_bench6subset12subset_items  (in sofel-0322-trial) + 4024  [0x104d0995c]  subset.rs:187
+      +         3548 _RNvMCskGdWvJwfAGY_11sofel_benchNtB2_5Bench4item  (in sofel-0322-trial) + 3572  [0x104d03290]  main.rs:204
+      +         ! 2451 _RNvNtCskGdWvJwfAGY_11sofel_bench6subset8ours_len  (in sofel-0322-trial) + 60  [0x104d0cc88]  subset.rs:109
+      +         ! : 1723 _RNvMs1_NtCsby7JE1xmUzW_12sofel_subset4planNtB5_4Plan5build  (in sofel-0322-trial) + 37344  [0x104ea6620]  plan.rs:615
+      +         ! : | 791 _RNvNtCsby7JE1xmUzW_12sofel_subset4plan17populate_unicodes  (in sofel-0322-trial) + 1328  [0x104f85670]  plan.rs:1464
+      +         ! : | + 558 _RNvMs1_NtCsby7JE1xmUzW_12sofel_subset10cmap_accelNtB5_5Accel15collect_mapping  (in sofel-0322-trial) + 1012  [0x104fc4474]  cmap_accel.rs:748
+      +         ! : | + ! 425 _RNvMs1_NtCsby7JE1xmUzW_12sofel_subset10cmap_accelNtB5_5Accel15collect_mapping  (in sofel-0322-trial) + 908,960,...  [0x104fc440c,0x104fc4440,...]  cmap_accel.rs:748
+      +         ! : | + ! 40 _RNvMs4_NtNtNtNtCsknDr5v74dwp_5alloc11collections5btree3map5entryINtB5_11VacantEntrymmE12insert_entryCsby7JE1xmUzW_12sofel_subset  (in sofel-0322-trial) + 364  [0x104f0dfac]  entry.rs:460
+      +         ! : | + ! : 18 _xzm_xzone_malloc_tiny  (in libsystem_malloc.dylib) + 672,28,...  [0x1a0378cec,0x1a0378a68,...]
+      +         ! : | + ! : 9 _malloc_zone_malloc  (in libsystem_malloc.dylib) + 0,44,...  [0x1a03844f0,0x1a038451c,...]
+      +         ! : | + ! : 6 <deduplicated_symbol>  (in libsystem_malloc.dylib) + 168,92  [0x1a037f8b0,0x1a037f864]
+      +         ! : | + ! : 6 xzm_malloc_zone_malloc_type_malloc_main  (in libsystem_malloc.dylib) + 0  [0x1a037f314]
+      +         ! : | + ! : 1 DYLD-STUB$$malloc  (in sofel-0322-trial) + 4  [0x1052ddf10]
+      +         ! : | + ! 35 _RNvMs4_NtNtNtNtCsknDr5v74dwp_5alloc11collections5btree3map5entryINtB5_11VacantEntrymmE12insert_entryCsby7JE1xmUzW_12sofel_subset  (in sofel-0322-trial) + 1516,48,...  [0x104f0e42c,0x104f0de70,...]  entry.rs:460
+      +         ! : | + ! 29 _RNvMs4_NtNtNtNtCsknDr5v74dwp_5alloc11collections5btree3map5entryINtB5_11VacantEntrymmE12insert_entryCsby7JE1xmUzW_12sofel_subset  (in sofel-0322-trial) + 40  [0x104f0de68]  entry.rs:448
+      +         ! : | + ! 9 _RNvMs4_NtNtNtNtCsknDr5v74dwp_5alloc11collections5btree3map5entryINtB5_11VacantEntrymmE12insert_entryCsby7JE1xmUzW_12sofel_subset  (in sofel-0322-trial) + 1560  [0x104f0e458]  entry.rs:479
+      +         ! : | + ! 8 _RNvMs4_NtNtNtNtCsknDr5v74dwp_5alloc11collections5btree3map5entryINtB5_11VacantEntrymmE12insert_entryCsby7JE1xmUzW_12sofel_subset  (in sofel-0322-trial) + 456  [0x104f0e008]  entry.rs:460
+      +         ! : | + ! : 8 _platform_memmove  (in libsystem_platform.dylib) + 12,460,...  [0x1a0567d6c,0x1a0567f2c,...]
+      +         ! : | + ! 2 _RNvMs4_NtNtNtNtCsknDr5v74dwp_5alloc11collections5btree3map5entryINtB5_11VacantEntrymmE12insert_entryCsby7JE1xmUzW_12sofel_subset  (in sofel-0322-trial) + 476  [0x104f0e01c]  entry.rs:460
+      +         ! : | + ! : 1 DYLD-STUB$$memcpy  (in sofel-0322-trial) + 8  [0x1052ddf38]
+      +         ! : | + ! : 1 _platform_memmove  (in libsystem_platform.dylib) + 424  [0x1a0567f08]
+      +         ! : | + ! 2 _RNvMs4_NtNtNtNtCsknDr5v74dwp_5alloc11collections5btree3map5entryINtB5_11VacantEntrymmE12insert_entryCsby7JE1xmUzW_12sofel_subset  (in sofel-0322-trial) + 776  [0x104f0e148]  entry.rs:460
+      +         ! : | + ! : 1 DYLD-STUB$$malloc  (in sofel-0322-trial) + 4  [0x1052ddf10]
+      +         ! : | + ! : 1 _xzm_xzone_malloc_tiny  (in libsystem_malloc.dylib) + 472  [0x1a0378c24]
+      +         ! : | + ! 2 _RNvMs4_NtNtNtNtCsknDr5v74dwp_5alloc11collections5btree3map5entryINtB5_11VacantEntrymmE12insert_entryCsby7JE1xmUzW_12sofel_subset  (in sofel-0322-trial) + 936  [0x104f0e1e8]  entry.rs:460
+      +         ! : | + ! : 2 _platform_memmove  (in libsystem_platform.dylib) + 420  [0x1a0567f04]
+      +         ! : | + ! 2 _RNvMs4_NtNtNtNtCsknDr5v74dwp_5alloc11collections5btree3map5entryINtB5_11VacantEntrymmE12insert_entryCsby7JE1xmUzW_12sofel_subset  (in sofel-0322-trial) + 1548  [0x104f0e44c]  entry.rs:471
+      +         ! : | + ! 1 _RNvMs4_NtNtNtNtCsknDr5v74dwp_5alloc11collections5btree3map5entryINtB5_11VacantEntrymmE12insert_entryCsby7JE1xmUzW_12sofel_subset  (in sofel-0322-trial) + 24  [0x104f0de58]  entry.rs:447
+      +         ! : | + ! 1 _RNvMs4_NtNtNtNtCsknDr5v74dwp_5alloc11collections5btree3map5entryINtB5_11VacantEntrymmE12insert_entryCsby7JE1xmUzW_12sofel_subset  (in sofel-0322-trial) + 884  [0x104f0e1b4]  entry.rs:460
+      +         ! : | + ! : 1 _platform_memmove  (in libsystem_platform.dylib) + 460  [0x1a0567f2c]
+      +         ! : | + ! 1 _RNvMs4_NtNtNtNtCsknDr5v74dwp_5alloc11collections5btree3map5entryINtB5_11VacantEntrymmE12insert_entryCsby7JE1xmUzW_12sofel_subset  (in sofel-0322-trial) + 1228  [0x104f0e30c]  entry.rs:460
+      +         ! : | + ! : 1 _xzm_xzone_malloc_freelist_outlined  (in libsystem_malloc.dylib) + 260  [0x1a037a0b8]
+      +         ! : | + ! :   1 _malloc_ulock_self_owner_value  (in libsystem_malloc.dylib) + 0  [0x1a037a880]
+      +         ! : | + ! 1 _RNvMs4_NtNtNtNtCsknDr5v74dwp_5alloc11collections5btree3map5entryINtB5_11VacantEntrymmE12insert_entryCsby7JE1xmUzW_12sofel_subset  (in sofel-0322-trial) + 280  [0x104f0df58]  maybe_uninit.rs:0
+      +         ! : | + 208 _RNvMs1_NtCsby7JE1xmUzW_12sofel_subset10cmap_accelNtB5_5Accel15collect_mapping  (in sofel-0322-trial) + 828  [0x104fc43bc]  cmap_accel.rs:748
+      +         ! : | + ! 156 _RNvMs1_NtCsby7JE1xmUzW_12sofel_subset10cmap_accelNtB5_5Accel15collect_mapping  (in sofel-0322-trial) + 944,912,...  [0x104fc4430,0x104fc4410,...]  cmap_accel.rs:748
+      +         ! : | + ! 29 _RNvNtCsby7JE1xmUzW_12sofel_subset3set11raw_add_vec  (in sofel-0322-trial) + 1048  [0x104f378d8]  set.rs:431
+      +         ! : | + ! : 29 _RNvMs7_NtCsknDr5v74dwp_5alloc7raw_vecINtB5_6RawVecNtNtNtCsf8ubi3HOqB7_11sofel_write6repack4pack8OverflowE8grow_oneBS_  (in sofel-0322-trial) + 60  [0x1051ca1c0]  mod.rs:198
+      +         ! : | + ! :   29 _RNvMs8_NtCsknDr5v74dwp_5alloc7raw_vecNtB5_11RawVecInner11finish_growCsf8ubi3HOqB7_11sofel_write  (in sofel-0322-trial) + 224  [0x1051c9f00]  mod.rs:580
+      +         ! : | + ! :     29 _realloc  (in libsystem_malloc.dylib) + 456  [0x1a0385358]
+      +         ! : | + ! :       22 _malloc_zone_realloc  (in libsystem_malloc.dylib) + 148  [0x1a0384b2c]
+      +         ! : | + ! :       | 10 xzm_malloc_zone_malloc_type_realloc  (in libsystem_malloc.dylib) + 524,284,...  [0x1a037521c,0x1a037512c,...]
+      +         ! : | + ! :       | 7 xzm_malloc_zone_malloc_type_realloc  (in libsystem_malloc.dylib) + 896  [0x1a0375390]
+      +         ! : | + ! :       | + 5 _xzm_xzone_malloc_tiny  (in libsystem_malloc.dylib) + 428  [0x1a0378bf8]
+      +         ! : | + ! :       | + 2 _xzm_malloc  (in libsystem_malloc.dylib) + 160,492  [0x1a0377e94,0x1a0377fe0]
+      +         ! : | + ! :       | 4 xzm_malloc_zone_malloc_type_realloc  (in libsystem_malloc.dylib) + 1028  [0x1a0375414]
+      +         ! : | + ! :       | + 3 _xzm_free  (in libsystem_malloc.dylib) + 0  [0x1a037c700]
+      +         ! : | + ! :       | + 1 _xzm_free  (in libsystem_malloc.dylib) + 1384  [0x1a037cc68]
+      +         ! : | + ! :       | +   1 mach_absolute_time  (in libsystem_kernel.dylib) + 16  [0x1a051909c]
+      +         ! : | + ! :       | 1 default_zone_realloc  (in libsystem_malloc.dylib) + 0  [0x1a0348cf8]
+      +         ! : | + ! :       6 _malloc_zone_realloc  (in libsystem_malloc.dylib) + 60  [0x1a0384ad4]
+      +         ! : | + ! :       1 xzm_malloc_zone_malloc_type_realloc  (in libsystem_malloc.dylib) + 1048  [0x1a0375428]
+      +         ! : | + ! 14 _RNvNtCsby7JE1xmUzW_12sofel_subset3set11raw_add_vec  (in sofel-0322-trial) + 176  [0x104f37570]  set.rs:434
+      +         ! : | + ! 5 _RNvNtCsby7JE1xmUzW_12sofel_subset3set11raw_add_vec  (in sofel-0322-trial) + 68  [0x104f37504]  set.rs:431
+      +         ! : | + ! 2 _RNvNtCsby7JE1xmUzW_12sofel_subset3set11raw_add_vec  (in sofel-0322-trial) + 0,4  [0x104f374c0,0x104f374c4]  set.rs:428
+      +         ! : | + ! 1 _RNvNtCsby7JE1xmUzW_12sofel_subset3set11raw_add_vec  (in sofel-0322-trial) + 700  [0x104f3777c]  set.rs:448
+      +         ! : | + ! 1 _RNvNtCsby7JE1xmUzW_12sofel_subset3set7raw_add  (in sofel-0322-trial) + 24  [0x104f364d8]  set.rs:370
+      +         ! : | + 22 _RNvMs4_NtNtNtNtCsknDr5v74dwp_5alloc11collections5btree3map5entryINtB5_11VacantEntrymmE12insert_entryCsby7JE1xmUzW_12sofel_subset  (in sofel-0322-trial) + 1580,1576,...  [0x104f0e46c,0x104f0e468,...]  entry.rs:479
+      +         ! : | + 3 _RNvNtCsby7JE1xmUzW_12sofel_subset3set11raw_add_vec  (in sofel-0322-trial) + 724  [0x104f37794]  set.rs:448
+      +         ! : | 626 _RNvNtCsby7JE1xmUzW_12sofel_subset4plan17populate_unicodes  (in sofel-0322-trial) + 1848,1888,...  [0x104f85878,0x104f858a0,...]  plan.rs:1467
+      +         ! : | 136 _RNvNtCsby7JE1xmUzW_12sofel_subset4plan17populate_unicodes  (in sofel-0322-trial) + 2296,1940,...  [0x104f85a38,0x104f858d4,...]  plan.rs:1468
+      +         ! : | 60 _RNvNtCsby7JE1xmUzW_12sofel_subset4plan17populate_unicodes  (in sofel-0322-trial) + 2868  [0x104f85c74]  plan.rs:1481
+      +         ! : | + 23 _RNvMsz_NtNtNtCsknDr5v74dwp_5alloc11collections5btree3mapINtB5_8IntoIterTttttENtNtB7_7set_val9SetValZSTE10dying_nextCsby7JE1xmUzW_12sofel_subset  (in sofel-0322-trial) + 48,296,...  [0x104f13428,0x104f13520,...]  map.rs:1948
+      +         ! : | + 18 _RNvMsz_NtNtNtCsknDr5v74dwp_5alloc11collections5btree3mapINtB5_8IntoIterTttttENtNtB7_7set_val9SetValZSTE10dying_nextCsby7JE1xmUzW_12sofel_subset  (in sofel-0322-trial) + 264  [0x104f13500]  map.rs:1948
+      +         ! : | + ! 8 _free  (in libsystem_malloc.dylib) + 56,0,...  [0x1a0385148,0x1a0385110,...]
+      +         ! : | + ! 8 _xzm_free_main  (in libsystem_malloc.dylib) + 112,288,...  [0x1a0380f2c,0x1a0380fdc,...]
+      +         ! : | + ! 2 DYLD-STUB$$free  (in sofel-0322-trial) + 8  [0x1052dde9c]
+      +         ! : | + 10 _RNvMsz_NtNtNtCsknDr5v74dwp_5alloc11collections5btree3mapINtB5_8IntoIterTttttENtNtB7_7set_val9SetValZSTE10dying_nextCsby7JE1xmUzW_12sofel_subset  (in sofel-0322-trial) + 24  [0x104f13410]  map.rs:1942
+      +         ! : | + 6 _RNvMsz_NtNtNtCsknDr5v74dwp_5alloc11collections5btree3mapINtB5_8IntoIterTttttENtNtB7_7set_val9SetValZSTE10dying_nextCsby7JE1xmUzW_12sofel_subset  (in sofel-0322-trial) + 32  [0x104f13418]  map.rs:1946
+      +         ! : | + 3 _RNvMsz_NtNtNtCsknDr5v74dwp_5alloc11collections5btree3mapINtB5_8IntoIterTttttENtNtB7_7set_val9SetValZSTE10dying_nextCsby7JE1xmUzW_12sofel_subset  (in sofel-0322-trial) + 0  [0x104f133f8]  map.rs:1939
+      +         ! : | 35 _RNvNtCsby7JE1xmUzW_12sofel_subset4plan17populate_unicodes  (in sofel-0322-trial) + 2528  [0x104f85b20]  plan.rs:1479
+      +         ! : | + 24 _RNvNtCsby7JE1xmUzW_12sofel_subset3set11raw_add_vec  (in sofel-0322-trial) + 1048  [0x104f378d8]  set.rs:431
+      +         ! : | + ! 24 _RNvMs7_NtCsknDr5v74dwp_5alloc7raw_vecINtB5_6RawVecNtNtNtCsf8ubi3HOqB7_11sofel_write6repack4pack8OverflowE8grow_oneBS_  (in sofel-0322-trial) + 60  [0x1051ca1c0]  mod.rs:198
+      +         ! : | + !   24 _RNvMs8_NtCsknDr5v74dwp_5alloc7raw_vecNtB5_11RawVecInner11finish_growCsf8ubi3HOqB7_11sofel_write  (in sofel-0322-trial) + 224  [0x1051c9f00]  mod.rs:580
+      +         ! : | + !     24 _realloc  (in libsystem_malloc.dylib) + 456  [0x1a0385358]
+      +         ! : | + !       12 _malloc_zone_realloc  (in libsystem_malloc.dylib) + 148  [0x1a0384b2c]
+      +         ! : | + !       : 10 xzm_malloc_zone_malloc_type_realloc  (in libsystem_malloc.dylib) + 1028  [0x1a0375414]
+      +         ! : | + !       : | 9 _xzm_free  (in libsystem_malloc.dylib) + 412  [0x1a037c89c]
+      +         ! : | + !       : | 1 _xzm_free  (in libsystem_malloc.dylib) + 1384  [0x1a037cc68]
+      +         ! : | + !       : |   1 mach_absolute_time  (in libsystem_kernel.dylib) + 28  [0x1a05190a8]
+      +         ! : | + !       : 2 xzm_malloc_zone_malloc_type_realloc  (in libsystem_malloc.dylib) + 996  [0x1a03753f4]
+      +         ! : | + !       :   2 _platform_memmove  (in libsystem_platform.dylib) + 0  [0x1a0567d60]
+      +         ! : | + !       12 _malloc_zone_realloc  (in libsystem_malloc.dylib) + 60,188  [0x1a0384ad4,0x1a0384b54]
+      +         ! : | + 6 _RNvNtCsby7JE1xmUzW_12sofel_subset3set11raw_add_vec  (in sofel-0322-trial) + 1040  [0x104f378d0]  macros.rs:0
+      +         ! : | + 5 _RNvNtCsby7JE1xmUzW_12sofel_subset3set7raw_add  (in sofel-0322-trial) + 532  [0x104f366d4]  set.rs:407
+      +         ! : | 11 _RNvMs1_NtCsby7JE1xmUzW_12sofel_subset4planNtB5_4Plan5build  (in sofel-0322-trial) + 37344  [0x104ea6620]  plan.rs:0
+      +         ! : | 10 _RNvNtCsby7JE1xmUzW_12sofel_subset4plan17populate_unicodes  (in sofel-0322-trial) + 2372  [0x104f85a84]  plan.rs:1471
+      +         ! : | + 10 _RNvMs7_NtCsknDr5v74dwp_5alloc7raw_vecINtB5_6RawVecNtNtNtCsf8ubi3HOqB7_11sofel_write6repack4pack8OverflowE8grow_oneBS_  (in sofel-0322-trial) + 60  [0x1051ca1c0]  mod.rs:198
+      +         ! : | +   10 _RNvMs8_NtCsknDr5v74dwp_5alloc7raw_vecNtB5_11RawVecInner11finish_growCsf8ubi3HOqB7_11sofel_write  (in sofel-0322-trial) + 224  [0x1051c9f00]  mod.rs:580
+      +         ! : | +     10 _realloc  (in libsystem_malloc.dylib) + 456  [0x1a0385358]
+      +         ! : | +       10 _malloc_zone_realloc  (in libsystem_malloc.dylib) + 148  [0x1a0384b2c]
+      +         ! : | +         4 xzm_malloc_zone_malloc_type_realloc  (in libsystem_malloc.dylib) + 896  [0x1a0375390]
+      +         ! : | +         ! 4 _xzm_xzone_malloc_tiny  (in libsystem_malloc.dylib) + 376  [0x1a0378bc4]
+      +         ! : | +         4 xzm_malloc_zone_realloc  (in libsystem_malloc.dylib) + 0  [0x1a0374778]
+      +         ! : | +         1 xzm_malloc_zone_malloc_type_realloc  (in libsystem_malloc.dylib) + 996  [0x1a03753f4]
+      +         ! : | +         ! 1 _platform_memmove  (in libsystem_platform.dylib) + 204  [0x1a0567e2c]
+      +         ! : | +         1 xzm_malloc_zone_malloc_type_realloc  (in libsystem_malloc.dylib) + 1028  [0x1a0375414]
+      +         ! : | +           1 _xzm_free  (in libsystem_malloc.dylib) + 1384  [0x1a037cc68]
+      +         ! : | +             1 mach_absolute_time  (in libsystem_kernel.dylib) + 108  [0x1a05190f8]
+      +         ! : | 10 _RNvNtCsby7JE1xmUzW_12sofel_subset4plan17populate_unicodes  (in sofel-0322-trial) + 2312  [0x104f85a48]  set.rs:0
+      +         ! : | 9 _RNvNtCsby7JE1xmUzW_12sofel_subset4plan17populate_unicodes  (in sofel-0322-trial) + 2348,2364  [0x104f85a6c,0x104f85a7c]  plan.rs:1471
+      +         ! : | 8 _RNvNtCsby7JE1xmUzW_12sofel_subset4plan17populate_unicodes  (in sofel-0322-trial) + 3080  [0x104f85d48]  plan.rs:1483
+      +         ! : | + 8 _RNvNtCsby7JE1xmUzW_12sofel_subset3set7raw_add  (in sofel-0322-trial) + 892  [0x104f3683c]  set.rs:421
+      +         ! : | +   8 _xzm_xzone_malloc_freelist_outlined  (in libsystem_malloc.dylib) + 540  [0x1a037a1d0]
+      +         ! : | 7 _RNvMsz_NtNtNtCsknDr5v74dwp_5alloc11collections5btree3mapINtB5_8IntoIterTttttENtNtB7_7set_val9SetValZSTE10dying_nextCsby7JE1xmUzW_12sofel_subset  (in sofel-0322-trial) + 344  [0x104f13550]  map.rs:1950
+      +         ! : | 7 _RNvNtCsby7JE1xmUzW_12sofel_subset4plan17populate_unicodes  (in sofel-0322-trial) + 1756,1820,...  [0x104f8581c,0x104f8585c,...]  range.rs:0
+      +         ! : | 4 _RNvNtCsby7JE1xmUzW_12sofel_subset4plan17populate_unicodes  (in sofel-0322-trial) + 2144,1544  [0x104f859a0,0x104f85748]  plan.rs:0
+      +         ! : | 3 _RNvNtCsby7JE1xmUzW_12sofel_subset4plan17populate_unicodes  (in sofel-0322-trial) + 5912  [0x104f86858]  plan.rs:1504
+      +         ! : | 2 _RNvNtCsby7JE1xmUzW_12sofel_subset4plan17populate_unicodes  (in sofel-0322-trial) + 2856,2872  [0x104f85c68,0x104f85c78]  plan.rs:1481
+      +         ! : | 1 _RNvNtCsby7JE1xmUzW_12sofel_subset4plan17populate_unicodes  (in sofel-0322-trial) + 2952  [0x104f85cc8]  plan.rs:1483
+      +         ! : | + 1 _RNvNtCsby7JE1xmUzW_12sofel_subset3set11raw_add_vec  (in sofel-0322-trial) + 448  [0x104f37680]  set.rs:440
+      +         ! : | 1 _RNvNtCsby7JE1xmUzW_12sofel_subset4plan17populate_unicodes  (in sofel-0322-trial) + 3256  [0x104f85df8]  plan.rs:1483
+      +         ! : | + 1 _RNvMs7_NtCsknDr5v74dwp_5alloc7raw_vecINtB5_6RawVecNtNtNtCsf8ubi3HOqB7_11sofel_write6repack4pack8OverflowE8grow_oneBS_  (in sofel-0322-trial) + 60  [0x1051ca1c0]  mod.rs:198
+      +         ! : | +   1 _RNvMs8_NtCsknDr5v74dwp_5alloc7raw_vecNtB5_11RawVecInner11finish_growCsf8ubi3HOqB7_11sofel_write  (in sofel-0322-trial) + 224  [0x1051c9f00]  mod.rs:580
+      +         ! : | +     1 _realloc  (in libsystem_malloc.dylib) + 456  [0x1a0385358]
+      +         ! : | +       1 _malloc_zone_realloc  (in libsystem_malloc.dylib) + 148  [0x1a0384b2c]
+      +         ! : | +         1 xzm_malloc_zone_malloc_type_realloc  (in libsystem_malloc.dylib) + 1028  [0x1a0375414]
+      +         ! : | +           1 _xzm_free  (in libsystem_malloc.dylib) + 1560  [0x1a037cd18]
+      +         ! : | 1 _RNvNtCsby7JE1xmUzW_12sofel_subset4plan17populate_unicodes  (in sofel-0322-trial) + 3260  [0x104f85dfc]  plan.rs:1483
+      +         ! : | 1 _RNvNtCsby7JE1xmUzW_12sofel_subset4plan17populate_unicodes  (in sofel-0322-trial) + 4788  [0x104f863f4]  plan.rs:1499
+      +         ! : 494 _RNvMs1_NtCsby7JE1xmUzW_12sofel_subset4planNtB5_4Plan5build  (in sofel-0322-trial) + 46092  [0x104ea884c]  plan.rs:742
+      +         ! : | 137 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4plan40closure_glyphs_lookups_features_prepared  (in sofel-0322-trial) + 11148  [0x104fa074c]  plan.rs:828
+      +         ! : | + 53 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout7closureNtB2_7Closure8dispatch  (in sofel-0322-trial) + 8636,8208,...  [0x104fac2ac,0x104fac100,...]  closure.rs:144
+      +         ! : | + 18 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout7closureNtB2_7Closure8dispatch  (in sofel-0322-trial) + 16004  [0x104fadf74]  closure.rs:144
+      +         ! : | + ! 11 _RNvMs2_NtNtCsby7JE1xmUzW_12sofel_subset6layout4dataNtB5_3Cov13intersect_set  (in sofel-0322-trial) + 1888  [0x104ef4e3c]  data.rs:624
+      +         ! : | + ! : 11 _RINvNvMs5_NtCsknDr5v74dwp_5alloc7raw_vecINtB8_11RawVecInnerpE7reserve21do_reserve_and_handleNtNtBa_5alloc6GlobalECsby7JE1xmUzW_12sofel_subset  (in sofel-0322-trial) + 88  [0x1051c81f4]  mod.rs:690
+      +         ! : | + ! :   11 _RNvMs8_NtCsknDr5v74dwp_5alloc7raw_vecNtB5_11RawVecInner11finish_growCsby7JE1xmUzW_12sofel_subset  (in sofel-0322-trial) + 256  [0x1051c833c]  mod.rs:583
+      +         ! : | + ! :     11 _xzm_xzone_malloc_tiny  (in libsystem_malloc.dylib) + 456  [0x1a0378c14]
+      +         ! : | + ! 6 _RNvMs2_NtNtCsby7JE1xmUzW_12sofel_subset6layout4dataNtB5_3Cov13intersect_set  (in sofel-0322-trial) + 1492  [0x104ef4cb0]  data.rs:624
+      +         ! : | + ! : 6 _platform_memset  (in libsystem_platform.dylib) + 188  [0x1a0567b4c]
+      +         ! : | + ! 1 _RNvMs2_NtNtCsby7JE1xmUzW_12sofel_subset6layout4dataNtB5_3Cov13intersect_set  (in sofel-0322-trial) + 1440  [0x104ef4c7c]  data.rs:624
+      +         ! : | + 17 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout7closureNtB2_7Closure8dispatch  (in sofel-0322-trial) + 11156  [0x104facc84]  closure.rs:144
+      +         ! : | + ! 10 _RNvXs1_NtNtCsby7JE1xmUzW_12sofel_subset6layout4dataNtB5_7CovIterNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in sofel-0322-trial) + 232  [0x104ef8834]  data.rs:293
+      +         ! : | + ! 6 _RNvXs1_NtNtCsby7JE1xmUzW_12sofel_subset6layout4dataNtB5_7CovIterNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in sofel-0322-trial) + 20  [0x104ef8760]  data.rs:288
+      +         ! : | + ! 1 _RNvXs1_NtNtCsby7JE1xmUzW_12sofel_subset6layout4dataNtB5_7CovIterNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in sofel-0322-trial) + 36  [0x104ef8770]  data.rs:291
+      +         ! : | + 13 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout7closureNtB2_7Closure8dispatch  (in sofel-0322-trial) + 16344  [0x104fae0c8]  closure.rs:144
+      +         ! : | + ! 13 _RNvMs7_NtCsknDr5v74dwp_5alloc7raw_vecINtB5_6RawVecNtNtCsby7JE1xmUzW_12sofel_subset4bits6BitSetE8grow_oneBQ_  (in sofel-0322-trial) + 60  [0x1051c83dc]  mod.rs:198
+      +         ! : | + !   12 _RNvMs8_NtCsknDr5v74dwp_5alloc7raw_vecNtB5_11RawVecInner11finish_growCsby7JE1xmUzW_12sofel_subset  (in sofel-0322-trial) + 256  [0x1051c833c]  mod.rs:583
+      +         ! : | + !   : 12 _malloc_zone_malloc  (in libsystem_malloc.dylib) + 0  [0x1a03844f0]
+      +         ! : | + !   1 _RNvMs8_NtCsknDr5v74dwp_5alloc7raw_vecNtB5_11RawVecInner11finish_growCsby7JE1xmUzW_12sofel_subset  (in sofel-0322-trial) + 44  [0x1051c8268]  mod.rs:570
+      +         ! : | + 12 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout7closureNtB2_7Closure8dispatch  (in sofel-0322-trial) + 7856  [0x104fabfa0]  closure.rs:144
+      +         ! : | + ! 6 _RNvXs1_NtNtCsby7JE1xmUzW_12sofel_subset6layout4dataNtB5_7CovIterNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in sofel-0322-trial) + 0  [0x104ef874c]  data.rs:287
+      +         ! : | + ! 3 _RNvXs1_NtNtCsby7JE1xmUzW_12sofel_subset6layout4dataNtB5_7CovIterNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in sofel-0322-trial) + 312  [0x104ef8884]  data.rs:308
+      +         ! : | + ! : 2 _RNvMs2_NtNtCsby7JE1xmUzW_12sofel_subset6layout4dataNtB5_3Cov5range  (in sofel-0322-trial) + 148  [0x104f0e850]  data.rs:366
+      +         ! : | + ! : 1 _RNvMs2_NtNtCsby7JE1xmUzW_12sofel_subset6layout4dataNtB5_3Cov5range  (in sofel-0322-trial) + 256  [0x104f0e8bc]  data.rs:367
+      +         ! : | + ! 1 _RNvXs1_NtNtCsby7JE1xmUzW_12sofel_subset6layout4dataNtB5_7CovIterNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in sofel-0322-trial) + 20  [0x104ef8760]  data.rs:288
+      +         ! : | + ! 1 _RNvXs1_NtNtCsby7JE1xmUzW_12sofel_subset6layout4dataNtB5_7CovIterNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in sofel-0322-trial) + 96  [0x104ef87ac]  data.rs:301
+      +         ! : | + ! 1 _RNvXs1_NtNtCsby7JE1xmUzW_12sofel_subset6layout4dataNtB5_7CovIterNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in sofel-0322-trial) + 108  [0x104ef87b8]  data.rs:317
+      +         ! : | + 9 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout7closureNtB2_7Closure8dispatch  (in sofel-0322-trial) + 196  [0x104faa1b4]  closure.rs:143
+      +         ! : | + 5 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout7closureNtB2_7Closure8dispatch  (in sofel-0322-trial) + 9472  [0x104fac5f0]  closure.rs:144
+      +         ! : | + ! 5 _RINvNvMs5_NtCsknDr5v74dwp_5alloc7raw_vecINtB8_11RawVecInnerpE7reserve21do_reserve_and_handleNtNtBa_5alloc6GlobalECsby7JE1xmUzW_12sofel_subset  (in sofel-0322-trial) + 88  [0x1051c81f4]  mod.rs:690
+      +         ! : | + !   5 _RNvMs8_NtCsknDr5v74dwp_5alloc7raw_vecNtB5_11RawVecInner11finish_growCsby7JE1xmUzW_12sofel_subset  (in sofel-0322-trial) + 256  [0x1051c833c]  mod.rs:583
+      +         ! : | + !     5 _xzm_xzone_malloc_tiny  (in libsystem_malloc.dylib) + 832  [0x1a0378d8c]
+      +         ! : | + 4 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout7closureNtB2_7Closure8dispatch  (in sofel-0322-trial) + 16224  [0x104fae050]  closure.rs:144
+      +         ! : | + ! 3 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout7context18all_intersect_view  (in sofel-0322-trial) + 460  [0x104f12378]  context.rs:41
+      +         ! : | + ! 1 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout7context18all_intersect_view  (in sofel-0322-trial) + 444  [0x104f12368]  context.rs:41
+      +         ! : | + !   1 _RNvMs2_NtNtCsby7JE1xmUzW_12sofel_subset6layout4dataNtB5_3Cov10intersects  (in sofel-0322-trial) + 1872  [0x104f0fb1c]  data.rs:609
+      +         ! : | + 3 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout7closureNtB2_7Closure8dispatch  (in sofel-0322-trial) + 16608  [0x104fae1d0]  closure.rs:144
+      +         ! : | + ! 2 _RNvMs2_NtNtCsby7JE1xmUzW_12sofel_subset6layout4dataNtB5_3Cov13intersect_set  (in sofel-0322-trial) + 1212  [0x104ef4b98]  data.rs:624
+      +         ! : | + ! 1 _RNvMs2_NtNtCsby7JE1xmUzW_12sofel_subset6layout4dataNtB5_3Cov13intersect_set  (in sofel-0322-trial) + 244  [0x104ef47d0]  data.rs:621
+      +         ! : | + 2 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout7closureNtB2_7Closure8dispatch  (in sofel-0322-trial) + 1680  [0x104faa780]  closure.rs:144
+      +         ! : | + ! 1 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout7context11chain3_view  (in sofel-0322-trial) + 0  [0x104efd698]  context.rs:526
+      +         ! : | + ! 1 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout7context11chain3_view  (in sofel-0322-trial) + 388  [0x104efd81c]  context.rs:538
+      +         ! : | + 1 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout7closureNtB2_7Closure8dispatch  (in sofel-0322-trial) + 7616  [0x104fabeb0]  closure.rs:144
+      +         ! : | +   1 _RNvMs2_NtNtCsby7JE1xmUzW_12sofel_subset6layout4dataNtB5_3Cov11glyphs_iter  (in sofel-0322-trial) + 336  [0x104ef7ff0]  data.rs:549
+      +         ! : | 72 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4plan40closure_glyphs_lookups_features_prepared  (in sofel-0322-trial) + 3676  [0x104f9ea1c]  plan.rs:670
+      +         ! : | + 54 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout4planNtB2_7Collect6script  (in sofel-0322-trial) + 656  [0x104fa5210]  plan.rs:140
+      +         ! : | + ! 51 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout4planNtB2_7Collect7langsys  (in sofel-0322-trial) + 1692  [0x104fb7e40]  plan.rs:129
+      +         ! : | + ! 2 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout4planNtB2_7Collect7langsys  (in sofel-0322-trial) + 1152  [0x104fb7c24]  plan.rs:101
+      +         ! : | + ! : 2 _RINvNvMs5_NtCsknDr5v74dwp_5alloc7raw_vecINtB8_11RawVecInnerpE7reserve21do_reserve_and_handleNtNtBa_5alloc6GlobalECsby7JE1xmUzW_12sofel_subset  (in sofel-0322-trial) + 88  [0x1051c81f4]  mod.rs:690
+      +         ! : | + ! :   2 _RNvMs8_NtCsknDr5v74dwp_5alloc7raw_vecNtB5_11RawVecInner11finish_growCsby7JE1xmUzW_12sofel_subset  (in sofel-0322-trial) + 224  [0x1051c831c]  mod.rs:580
+      +         ! : | + ! :     2 _realloc  (in libsystem_malloc.dylib) + 456  [0x1a0385358]
+      +         ! : | + ! :       2 _malloc_zone_realloc  (in libsystem_malloc.dylib) + 148  [0x1a0384b2c]
+      +         ! : | + ! :         2 xzm_malloc_zone_malloc_type_realloc  (in libsystem_malloc.dylib) + 1028  [0x1a0375414]
+      +         ! : | + ! :           2 _xzm_free  (in libsystem_malloc.dylib) + 1128  [0x1a037cb68]
+      +         ! : | + ! 1 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout4planNtB2_7Collect7langsys  (in sofel-0322-trial) + 416  [0x104fb7944]  plan.rs:119
+      +         ! : | + 10 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout4planNtB2_7Collect6script  (in sofel-0322-trial) + 740  [0x104fa5264]  plan.rs:132
+      +         ! : | + 7 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout4planNtB2_7Collect6script  (in sofel-0322-trial) + 508  [0x104fa517c]  plan.rs:137
+      +         ! : | + ! 6 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout4planNtB2_7Collect7langsys  (in sofel-0322-trial) + 564  [0x104fb79d8]  plan.rs:124
+      +         ! : | + ! 1 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout4planNtB2_7Collect7langsys  (in sofel-0322-trial) + 64  [0x104fb77e4]  plan.rs:101
+      +         ! : | + 1 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout4planNtB2_7Collect6script  (in sofel-0322-trial) + 16  [0x104fa4f90]  plan.rs:131
+      +         ! : | 39 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4plan40closure_glyphs_lookups_features_prepared  (in sofel-0322-trial) + 11748  [0x104fa09a4]  plan.rs:834
+      +         ! : | + 39 _RNvMs_NtNtCsby7JE1xmUzW_12sofel_subset6layout7closureNtB4_13LookupClosure6lookup  (in sofel-0322-trial) + 680  [0x104faedc4]  closure.rs:440
+      +         ! : | +   13 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout7closure23subtable_intersects_opt  (in sofel-0322-trial) + 5032  [0x104ee8ca8]  closure.rs:318
+      +         ! : | +   ! 13 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout7closure19ligature_intersects  (in sofel-0322-trial) + 348,52,...  [0x104ef7c68,0x104ef7b40,...]  closure.rs:259
+      +         ! : | +   7 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout7closure23subtable_intersects_opt  (in sofel-0322-trial) + 152  [0x104ee7998]  closure.rs:312
+      +         ! : | +   7 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout7closure23subtable_intersects_opt  (in sofel-0322-trial) + 5008,4048,...  [0x104ee8c90,0x104ee88d0,...]  closure.rs:318
+      +         ! : | +   6 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout7context20chain_intersects_opt  (in sofel-0322-trial) + 1840  [0x104f11034]  context.rs:1099
+      +         ! : | +   ! 6 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout7context18all_intersect_view  (in sofel-0322-trial) + 444  [0x104f12368]  context.rs:41
+      +         ! : | +   !   6 _RNvMs2_NtNtCsby7JE1xmUzW_12sofel_subset6layout4dataNtB5_3Cov10intersects  (in sofel-0322-trial) + 2028  [0x104f0fbb8]  data.rs:609
+      +         ! : | +   !     6 _RNvMs2_NtNtCsby7JE1xmUzW_12sofel_subset6layout4dataNtB5_3Cov5range  (in sofel-0322-trial) + 144,148  [0x104f0e84c,0x104f0e850]  data.rs:366
+      +         ! : | +   3 _RNvMs_NtNtCsby7JE1xmUzW_12sofel_subset6layout7closureNtB4_13LookupClosure6lookup  (in sofel-0322-trial) + 1116  [0x104faef78]  closure.rs:445
+      +         ! : | +   1 _RNvMs2_NtNtCsby7JE1xmUzW_12sofel_subset6layout4dataNtB5_3Cov10intersects  (in sofel-0322-trial) + 748  [0x104f0f6b8]  data.rs:599
+      +         ! : | +   1 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout7closure23subtable_intersects_opt  (in sofel-0322-trial) + 636  [0x104ee7b7c]  closure.rs:0
+      +         ! : | +   1 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout7closure23subtable_intersects_opt  (in sofel-0322-trial) + 2668  [0x104ee836c]  closure.rs:344
+      +         ! : | +     1 _RNvMs2_NtNtCsby7JE1xmUzW_12sofel_subset6layout4dataNtB5_3Cov3get  (in sofel-0322-trial) + 860  [0x104f0d21c]  data.rs:473
+      +         ! : | 24 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4plan40closure_glyphs_lookups_features_prepared  (in sofel-0322-trial) + 11092  [0x104fa0714]  plan.rs:828
+      +         ! : | + 23 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout7closureNtB2_7Closure12should_visit  (in sofel-0322-trial) + 532  [0x104faa048]  closure.rs:67
+      +         ! : | + ! 10 _RNvMNtCsby7JE1xmUzW_12sofel_subset4bitsNtB2_6BitSet5union  (in sofel-0322-trial) + 208,192  [0x104fa9d84,0x104fa9d74]  bits.rs:290
+      +         ! : | + ! 9 _RNvMNtCsby7JE1xmUzW_12sofel_subset4bitsNtB2_6BitSet5union  (in sofel-0322-trial) + 0  [0x104fa9cb4]  bits.rs:282
+      +         ! : | + ! 4 _RNvMNtCsby7JE1xmUzW_12sofel_subset4bitsNtB2_6BitSet5union  (in sofel-0322-trial) + 352  [0x104fa9e14]  bits.rs:286
+      +         ! : | + !   4 _RINvNvMs5_NtCsknDr5v74dwp_5alloc7raw_vecINtB8_11RawVecInnerpE7reserve21do_reserve_and_handleNtNtBa_5alloc6GlobalECsby7JE1xmUzW_12sofel_subset  (in sofel-0322-trial) + 88  [0x1051c81f4]  mod.rs:690
+      +         ! : | + !     4 _RNvMs8_NtCsknDr5v74dwp_5alloc7raw_vecNtB5_11RawVecInner11finish_growCsby7JE1xmUzW_12sofel_subset  (in sofel-0322-trial) + 256  [0x1051c833c]  mod.rs:583
+      +         ! : | + !       3 _xzm_xzone_malloc_tiny  (in libsystem_malloc.dylib) + 404,188  [0x1a0378be0,0x1a0378b08]
+      +         ! : | + !       1 <deduplicated_symbol>  (in libsystem_malloc.dylib) + 336  [0x1a037f958]
+      +         ! : | + 1 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout7closureNtB2_7Closure12should_visit  (in sofel-0322-trial) + 540  [0x104faa050]  bits.rs:0
+      +         ! : | 23 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4plan40closure_glyphs_lookups_features_prepared  (in sofel-0322-trial) + 3880  [0x104f9eae8]  plan.rs:673
+      +         ! : | 18 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4plan40closure_glyphs_lookups_features_prepared  (in sofel-0322-trial) + 1984  [0x104f9e380]  plan.rs:644
+      +         ! : | 17 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4plan40closure_glyphs_lookups_features_prepared  (in sofel-0322-trial) + 7892  [0x104f9fa94]  plan.rs:762
+      +         ! : | + 17 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4plan13substitutions  (in sofel-0322-trial) + 0  [0x104fa5738]  plan.rs:273
+      +         ! : | 14 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4plan40closure_glyphs_lookups_features_prepared  (in sofel-0322-trial) + 17264  [0x104fa1f30]  plan.rs:896
+      +         ! : | + 14 _RNvMs4_NtNtNtNtCsknDr5v74dwp_5alloc11collections5btree3map5entryINtB5_11VacantEntrymmE12insert_entryCsby7JE1xmUzW_12sofel_subset  (in sofel-0322-trial) + 212  [0x104f0df14]  entry.rs:452
+      +         ! : | +   13 _xzm_xzone_malloc_tiny  (in libsystem_malloc.dylib) + 404,456  [0x1a0378be0,0x1a0378c14]
+      +         ! : | +   1 <deduplicated_symbol>  (in libsystem_malloc.dylib) + 116  [0x1a037f87c]
+      +         ! : | 13 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4plan40closure_glyphs_lookups_features_prepared  (in sofel-0322-trial) + 21016,18228,...  [0x104fa2dd8,0x104fa22f4,...]  plan.rs:929
+      +         ! : | 12 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4plan40closure_glyphs_lookups_features_prepared  (in sofel-0322-trial) + 20104  [0x104fa2a48]  plan.rs:929
+      +         ! : | + 10 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4plan16langsys_features  (in sofel-0322-trial) + 676,808  [0x104fb12e8,0x104fb136c]  plan.rs:1010
+      +         ! : | + 1 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4plan16langsys_features  (in sofel-0322-trial) + 900  [0x104fb13c8]  plan.rs:1010
+      +         ! : | + ! 1 _RINvNvMs5_NtCsknDr5v74dwp_5alloc7raw_vecINtB8_11RawVecInnerpE7reserve21do_reserve_and_handleNtNtBa_5alloc6GlobalECsby7JE1xmUzW_12sofel_subset  (in sofel-0322-trial) + 88  [0x1051c81f4]  mod.rs:690
+      +         ! : | + !   1 _RNvMs8_NtCsknDr5v74dwp_5alloc7raw_vecNtB5_11RawVecInner11finish_growCsby7JE1xmUzW_12sofel_subset  (in sofel-0322-trial) + 72  [0x1051c8284]  mod.rs:0
+      +         ! : | + 1 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4plan16langsys_features  (in sofel-0322-trial) + 56  [0x104fb107c]  plan.rs:999
+      +         ! : | 11 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4plan40closure_glyphs_lookups_features_prepared  (in sofel-0322-trial) + 18152  [0x104fa22a8]  plan.rs:926
+      +         ! : | + 6 _RNvMsz_NtNtNtCsknDr5v74dwp_5alloc11collections5btree3mapINtB5_8IntoItermNtNtCsby7JE1xmUzW_12sofel_subset3set8RangeSetE10dying_nextB1c_  (in sofel-0322-trial) + 300  [0x104eb7dbc]  map.rs:1948
+      +         ! : | + 3 _RNvMsz_NtNtNtCsknDr5v74dwp_5alloc11collections5btree3mapINtB5_8IntoItermNtNtCsby7JE1xmUzW_12sofel_subset3set8RangeSetE10dying_nextB1c_  (in sofel-0322-trial) + 328  [0x104eb7dd8]  map.rs:1943
+      +         ! : | + ! 3 _xzm_free_main  (in libsystem_malloc.dylib) + 728  [0x1a0381194]
+      +         ! : | + 2 _RNvMsz_NtNtNtCsknDr5v74dwp_5alloc11collections5btree3mapINtB5_8IntoItermNtNtCsby7JE1xmUzW_12sofel_subset3set8RangeSetE10dying_nextB1c_  (in sofel-0322-trial) + 0  [0x104eb7c90]  map.rs:1939
+      +         ! : | 9 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4plan40closure_glyphs_lookups_features_prepared  (in sofel-0322-trial) + 3996  [0x104f9eb5c]  plan.rs:674
+      +         ! : | + 9 _xzm_free_main  (in libsystem_malloc.dylib) + 504  [0x1a03810b4]
+      +         ! : | 8 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4plan40closure_glyphs_lookups_features_prepared  (in sofel-0322-trial) + 704  [0x104f9de80]  plan.rs:631
+      +         ! : | + 5 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4plan11filter_tags  (in sofel-0322-trial) + 244  [0x104fa4e98]  plan.rs:32
+      +         ! : | + ! 5 _RNvMs0_NtCsby7JE1xmUzW_12sofel_subset4planNtB5_9FilterSet8contains  (in sofel-0322-trial) + 576  [0x104eb8fb0]  plan.rs:132
+      +         ! : | + 2 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4plan11filter_tags  (in sofel-0322-trial) + 308  [0x104fa4ed8]  plan.rs:37
+      +         ! : | + ! 2 _RNvMs7_NtCsknDr5v74dwp_5alloc7raw_vecINtB5_6RawVecmE8grow_oneCsa9jVLw2ZKER_10sofel_font  (in sofel-0322-trial) + 60  [0x1051c192c]  mod.rs:198
+      +         ! : | + !   2 _RNvMs8_NtCsknDr5v74dwp_5alloc7raw_vecNtB5_11RawVecInner11finish_growCsa9jVLw2ZKER_10sofel_font  (in sofel-0322-trial) + 256  [0x1051c17c4]  mod.rs:583
+      +         ! : | + !     2 <deduplicated_symbol>  (in libsystem_malloc.dylib) + 116  [0x1a037f87c]
+      +         ! : | + 1 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4plan11filter_tags  (in sofel-0322-trial) + 268  [0x104fa4eb0]  plan.rs:36
+      +         ! : | +   1 _RNvMs7_NtCsknDr5v74dwp_5alloc7raw_vecINtB5_6RawVecmE8grow_oneCsa9jVLw2ZKER_10sofel_font  (in sofel-0322-trial) + 60  [0x1051c192c]  mod.rs:198
+      +         ! : | +     1 _RNvMs8_NtCsknDr5v74dwp_5alloc7raw_vecNtB5_11RawVecInner11finish_growCsa9jVLw2ZKER_10sofel_font  (in sofel-0322-trial) + 224  [0x1051c17a4]  mod.rs:580
+      +         ! : | +       1 _realloc  (in libsystem_malloc.dylib) + 252  [0x1a038528c]
+      +         ! : | +         1 xzm_malloc_zone_size  (in libsystem_malloc.dylib) + 700  [0x1a03745c0]
+      +         ! : | 8 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4plan40closure_glyphs_lookups_features_prepared  (in sofel-0322-trial) + 7148  [0x104f9f7ac]  plan.rs:752
+      +         ! : | 8 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4plan40closure_glyphs_lookups_features_prepared  (in sofel-0322-trial) + 20612  [0x104fa2c44]  plan.rs:929
+      +         ! : | + 8 _RNvXNtNtCsknDr5v74dwp_5alloc3vec21spec_from_iter_nestedINtB4_3VecmEINtB2_18SpecFromIterNestedmINtNtNtNtCsaHfKWZq67oM_4core4iter8adapters10filter_map9FilterMapINtNtNtB1D_3ops5range5RangejENCNCNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4plan13langsys_equal00EE9from_iterB39_  (in sofel-0322-trial) + 488,420,...  [0x104fb1670,0x104fb162c,...]  spec_from_iter_nested.rs:41
+      +         ! : | 7 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4plan40closure_glyphs_lookups_features_prepared  (in sofel-0322-trial) + 20824  [0x104fa2d18]  plan.rs:929
+      +         ! : | + 7 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4plan16langsys_features  (in sofel-0322-trial) + 612,712,...  [0x104fb12a8,0x104fb130c,...]  plan.rs:1010
+      +         ! : | 7 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4plan40closure_glyphs_lookups_features_prepared  (in sofel-0322-trial) + 18296,18388  [0x104fa2338,0x104fa2394]  range.rs:0
+      +         ! : | 6 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4plan40closure_glyphs_lookups_features_prepared  (in sofel-0322-trial) + 584  [0x104f9de08]  plan.rs:628
+      +         ! : | 6 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4plan40closure_glyphs_lookups_features_prepared  (in sofel-0322-trial) + 13380  [0x104fa1004]  plan.rs:871
+      +         ! : | + 6 _RNvXNtNtCsknDr5v74dwp_5alloc3vec21spec_from_iter_nestedINtB4_3VecmEINtB2_18SpecFromIterNestedmINtNtNtNtCsaHfKWZq67oM_4core4iter8adapters7flatten7FlatMapINtNtB1z_9enumerate9EnumerateINtNtNtB1D_5slice4iter4IteryEEINtNtNtB1B_7sources7from_fn6FromFnNCNCNvMNtCsby7JE1xmUzW_12sofel_subset4bitsNtB42_6BitSet4iter00ENCB3Z_0EE9from_iterB44_  (in sofel-0322-trial) + 696  [0x104fa80a8]  spec_from_iter_nested.rs:41
+      +         ! : | +   6 _RINvNvMs5_NtCsknDr5v74dwp_5alloc7raw_vecINtB8_11RawVecInnerpE7reserve21do_reserve_and_handleNtNtBa_5alloc6GlobalECsby7JE1xmUzW_12sofel_subset  (in sofel-0322-trial) + 88  [0x1051c81f4]  mod.rs:690
+      +         ! : | +     6 _RNvMs8_NtCsknDr5v74dwp_5alloc7raw_vecNtB5_11RawVecInner11finish_growCsby7JE1xmUzW_12sofel_subset  (in sofel-0322-trial) + 224  [0x1051c831c]  mod.rs:580
+      +         ! : | +       5 _realloc  (in libsystem_malloc.dylib) + 456  [0x1a0385358]
+      +         ! : | +       ! 4 _malloc_zone_realloc  (in libsystem_malloc.dylib) + 60  [0x1a0384ad4]
+      +         ! : | +       ! 1 _malloc_zone_realloc  (in libsystem_malloc.dylib) + 148  [0x1a0384b2c]
+      +         ! : | +       !   1 xzm_malloc_zone_malloc_type_realloc  (in libsystem_malloc.dylib) + 896  [0x1a0375390]
+      +         ! : | +       1 _realloc  (in libsystem_malloc.dylib) + 20  [0x1a03851a4]
+      +         ! : | 6 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4plan40closure_glyphs_lookups_features_prepared  (in sofel-0322-trial) + 20796  [0x104fa2cfc]  plan.rs:929
+      +         ! : | + 3 _xzm_free_main  (in libsystem_malloc.dylib) + 476  [0x1a0381098]
+      +         ! : | + 2 _xzm_free_main  (in libsystem_malloc.dylib) + 736  [0x1a038119c]
+      +         ! : | + ! 2 mach_absolute_time  (in libsystem_kernel.dylib) + 108  [0x1a05190f8]
+      +         ! : | + 1 DYLD-STUB$$free  (in sofel-0322-trial) + 4  [0x1052dde98]
+      +         ! : | 5 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4plan40closure_glyphs_lookups_features_prepared  (in sofel-0322-trial) + 1084,992  [0x104f9dffc,0x104f9dfa0]  plan.rs:638
+      +         ! : | 5 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4plan40closure_glyphs_lookups_features_prepared  (in sofel-0322-trial) + 19500  [0x104fa27ec]  plan.rs:929
+      +         ! : | + 5 _RNvMs4_NtNtNtNtCsknDr5v74dwp_5alloc11collections5btree3map5entryINtB5_11VacantEntrymNtNtCsby7JE1xmUzW_12sofel_subset4bits6BitSetE12insert_entryB1o_  (in sofel-0322-trial) + 644  [0x104fb0984]  entry.rs:460
+      +         ! : | 4 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4plan40closure_glyphs_lookups_features_prepared  (in sofel-0322-trial) + 11124  [0x104fa0734]  plan.rs:828
+      +         ! : | + 4 _RNvMNtCsby7JE1xmUzW_12sofel_subset6layoutNtB2_8Gsubgpos6lookup  (in sofel-0322-trial) + 380  [0x104ee75c0]  mod.rs:317
+      +         ! : | 3 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4plan40closure_glyphs_lookups_features_prepared  (in sofel-0322-trial) + 11324  [0x104fa07fc]  plan.rs:828
+      +         ! : | + 2 _RINvNtCsaHfKWZq67oM_4core3ptr9drop_glueNtNtNtCsby7JE1xmUzW_12sofel_subset6layout7context14ClosureScratchEBH_  (in sofel-0322-trial) + 368  [0x104fa5f48]  mod.rs:848
+      +         ! : | + ! 2 _xzm_free_main  (in libsystem_malloc.dylib) + 816  [0x1a03811ec]
+      +         ! : | + 1 _RINvNtCsaHfKWZq67oM_4core3ptr9drop_glueNtNtNtCsby7JE1xmUzW_12sofel_subset6layout7context14ClosureScratchEBH_  (in sofel-0322-trial) + 332  [0x104fa5f24]  mod.rs:848
+      +         ! : | 3 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4plan40closure_glyphs_lookups_features_prepared  (in sofel-0322-trial) + 11720  [0x104fa0988]  plan.rs:834
+      +         ! : | + 3 _RINvNvMs5_NtCsknDr5v74dwp_5alloc7raw_vecINtB8_11RawVecInnerpE7reserve21do_reserve_and_handleNtNtBa_5alloc6GlobalECsby7JE1xmUzW_12sofel_subset  (in sofel-0322-trial) + 88  [0x1051c81f4]  mod.rs:690
+      +         ! : | +   3 _RNvMs8_NtCsknDr5v74dwp_5alloc7raw_vecNtB5_11RawVecInner11finish_growCsby7JE1xmUzW_12sofel_subset  (in sofel-0322-trial) + 224  [0x1051c831c]  mod.rs:580
+      +         ! : | +     2 _realloc  (in libsystem_malloc.dylib) + 456  [0x1a0385358]
+      +         ! : | +     ! 2 _malloc_zone_realloc  (in libsystem_malloc.dylib) + 148  [0x1a0384b2c]
+      +         ! : | +     !   2 xzm_malloc_zone_malloc_type_realloc  (in libsystem_malloc.dylib) + 1028  [0x1a0375414]
+      +         ! : | +     !     2 _xzm_free  (in libsystem_malloc.dylib) + 1384  [0x1a037cc68]
+      +         ! : | +     !       2 mach_absolute_time  (in libsystem_kernel.dylib) + 108  [0x1a05190f8]
+      +         ! : | +     1 _realloc  (in libsystem_malloc.dylib) + 252  [0x1a038528c]
+      +         ! : | +       1 xzm_malloc_zone_size  (in libsystem_malloc.dylib) + 576  [0x1a0374544]
+      +         ! : | 3 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4plan40closure_glyphs_lookups_features_prepared  (in sofel-0322-trial) + 12056  [0x104fa0ad8]  plan.rs:836
+      +         ! : | + 3 _RINvXs1o_NtNtNtCsknDr5v74dwp_5alloc11collections5btree3mapINtB7_8BTreeMapmmEINtNtNtNtCsaHfKWZq67oM_4core4iter6traits7collect12FromIteratorTmmEE9from_iterINtNtNtB1j_8adapters3zip3ZipINtNtB2w_7flatten7FlatMapINtNtB2w_9enumerate9EnumerateINtNtNtB1l_5slice4iter4IteryEEINtNtNtB1j_7sources7from_fn6FromFnNCNCNvMNtCsby7JE1xmUzW_12sofel_subset4bitsNtB4U_6BitSet4iter00ENCB4R_0EINtNtNtB1l_3ops5range9RangeFrommEEEB4W_  (in sofel-0322-trial) + 704  [0x104f0a3e4]  map.rs:2562
+      +         ! : | +   2 _RINvMsi_NtNtNtCsknDr5v74dwp_5alloc11collections5btree3mapINtB6_8BTreeMapmmE27bulk_build_from_sorted_iterINtNtBc_3vec3VecTmmEEECsby7JE1xmUzW_12sofel_subset  (in sofel-0322-trial) + 668  [0x104f0a704]  map.rs:1717
+      +         ! : | +   ! 1 _xzm_free_main  (in libsystem_malloc.dylib) + 736  [0x1a038119c]
+      +         ! : | +   ! : 1 mach_absolute_time  (in libsystem_kernel.dylib) + 112  [0x1a05190fc]
+      +         ! : | +   ! 1 _xzm_free_main  (in libsystem_malloc.dylib) + 444  [0x1a0381078]
+      +         ! : | +   1 _RINvMsi_NtNtNtCsknDr5v74dwp_5alloc11collections5btree3mapINtB6_8BTreeMapmmE27bulk_build_from_sorted_iterINtNtBc_3vec3VecTmmEEECsby7JE1xmUzW_12sofel_subset  (in sofel-0322-trial) + 48  [0x104f0a498]  map.rs:1715
+      +         ! : | +     1 malloc  (in libsystem_malloc.dylib) + 0  [0x1a0345ce8]
+      +         ! : | 3 _xzm_free_main  (in libsystem_malloc.dylib) + 1072  [0x1a03812ec]
+      +         ! : | 2 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4plan40closure_glyphs_lookups_features_prepared  (in sofel-0322-trial) + 7788,9472  [0x104f9fa2c,0x104fa00c0]  bool.rs:0
+      +         ! : | 2 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4plan40closure_glyphs_lookups_features_prepared  (in sofel-0322-trial) + 4104  [0x104f9ebc8]  plan.rs:674
+      +         ! : | + 2 _xzm_free_main  (in libsystem_malloc.dylib) + 736  [0x1a038119c]
+      +         ! : | +   2 mach_absolute_time  (in libsystem_kernel.dylib) + 108  [0x1a05190f8]
+      +         ! : | 2 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4plan40closure_glyphs_lookups_features_prepared  (in sofel-0322-trial) + 10796  [0x104fa05ec]  plan.rs:828
+      +         ! : | + 1 _RNvMs_NtNtCsby7JE1xmUzW_12sofel_subset6layout7contextNtB4_14ClosureScratch12prepare_done  (in sofel-0322-trial) + 608  [0x104fa5d58]  context.rs:210
+      +         ! : | + 1 _RNvMs_NtNtCsby7JE1xmUzW_12sofel_subset6layout7contextNtB4_14ClosureScratch12prepare_done  (in sofel-0322-trial) + 404  [0x104fa5c8c]  context.rs:217
+      +         ! : | +   1 _RNvMsz_NtNtNtCsknDr5v74dwp_5alloc11collections5btree3mapINtB5_8IntoItermTyNtNtCsby7JE1xmUzW_12sofel_subset4bits6BitSetEE10dying_nextB1e_  (in sofel-0322-trial) + 24  [0x104fb75c8]  map.rs:1942
+      +         ! : | 2 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4plan40closure_glyphs_lookups_features_prepared  (in sofel-0322-trial) + 14948  [0x104fa1624]  plan.rs:904
+      +         ! : | + 2 _RNCNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4plan40closure_glyphs_lookups_features_prepareds3_0B7_  (in sofel-0322-trial) + 316  [0x104fa53cc]  plan.rs:684
+      +         ! : | 2 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4plan40closure_glyphs_lookups_features_prepared  (in sofel-0322-trial) + 14984  [0x104fa1648]  plan.rs:905
+      +         ! : | + 2 _RNCNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4plan40closure_glyphs_lookups_features_prepareds3_0B7_  (in sofel-0322-trial) + 160  [0x104fa5330]  plan.rs:684
+      +         ! : | +   2 _RNvMNtCsby7JE1xmUzW_12sofel_subset6layoutNtB2_8Gsubgpos12feature_list  (in sofel-0322-trial) + 288  [0x104ef1994]  mod.rs:0
+      +         ! : | 1 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4plan16langsys_features  (in sofel-0322-trial) + 1080  [0x104fb147c]  plan.rs:1011
+      +         ! : | 1 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4plan40closure_glyphs_lookups_features_prepared  (in sofel-0322-trial) + 10576  [0x104fa0510]  mod.rs:0
+      +         ! : | 1 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4plan40closure_glyphs_lookups_features_prepared  (in sofel-0322-trial) + 7924  [0x104f9fab4]  mut_ptr.rs:0
+      +         ! : | 1 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4plan40closure_glyphs_lookups_features_prepared  (in sofel-0322-trial) + 388  [0x104f9dd44]  plan.rs:628
+      +         ! : | + 1 _RNvMNtCsby7JE1xmUzW_12sofel_subset6layoutNtB2_8Gsubgpos12feature_list  (in sofel-0322-trial) + 288  [0x104ef1994]  mod.rs:0
+      +         ! : | 1 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4plan40closure_glyphs_lookups_features_prepared  (in sofel-0322-trial) + 472  [0x104f9dd98]  plan.rs:628
+      +         ! : | + 1 _RNvMNtCsby7JE1xmUzW_12sofel_subset6layoutNtB2_8Gsubgpos12feature_list  (in sofel-0322-trial) + 184  [0x104ef192c]  mod.rs:188
+      +         ! : | 1 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4plan40closure_glyphs_lookups_features_prepared  (in sofel-0322-trial) + 1400  [0x104f9e138]  plan.rs:642
+      +         ! : | + 1 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4plan11filter_tags  (in sofel-0322-trial) + 232  [0x104fa4e8c]  plan.rs:32
+      +         ! : | 1 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4plan40closure_glyphs_lookups_features_prepared  (in sofel-0322-trial) + 1496  [0x104f9e198]  plan.rs:644
+      +         ! : | + 1 _xzm_xzone_malloc_tiny  (in libsystem_malloc.dylib) + 176  [0x1a0378afc]
+      +         ! : | 1 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4plan40closure_glyphs_lookups_features_prepared  (in sofel-0322-trial) + 2184  [0x104f9e448]  plan.rs:644
+      +         ! : | + 1 _RINvNvMs5_NtCsknDr5v74dwp_5alloc7raw_vecINtB8_11RawVecInnerpE7reserve21do_reserve_and_handleNtNtBa_5alloc6GlobalECsby7JE1xmUzW_12sofel_subset  (in sofel-0322-trial) + 88  [0x1051c81f4]  mod.rs:690
+      +         ! : | +   1 _RNvMs8_NtCsknDr5v74dwp_5alloc7raw_vecNtB5_11RawVecInner11finish_growCsby7JE1xmUzW_12sofel_subset  (in sofel-0322-trial) + 256  [0x1051c833c]  mod.rs:583
+      +         ! : | +     1 _malloc_zone_malloc  (in libsystem_malloc.dylib) + 56  [0x1a0384528]
+      +         ! : | 1 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4plan40closure_glyphs_lookups_features_prepared  (in sofel-0322-trial) + 6572  [0x104f9f56c]  plan.rs:745
+      +         ! : | 1 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4plan40closure_glyphs_lookups_features_prepared  (in sofel-0322-trial) + 11248  [0x104fa07b0]  plan.rs:828
+      +         ! : | + 1 _xzm_free_main  (in libsystem_malloc.dylib) + 736  [0x1a038119c]
+      +         ! : | +   1 mach_absolute_time  (in libsystem_kernel.dylib) + 108  [0x1a05190f8]
+      +         ! : | 1 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4plan40closure_glyphs_lookups_features_prepared  (in sofel-0322-trial) + 13940  [0x104fa1234]  plan.rs:880
+      +         ! : | 1 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4plan40closure_glyphs_lookups_features_prepared  (in sofel-0322-trial) + 18220  [0x104fa22ec]  plan.rs:929
+      +         ! : | + 1 _RNvMNtCsby7JE1xmUzW_12sofel_subset6layoutNtB2_8Gsubgpos11script_list  (in sofel-0322-trial) + 0  [0x104ef21c8]  mod.rs:176
+      +         ! : | 1 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4plan40closure_glyphs_lookups_features_prepared  (in sofel-0322-trial) + 20708  [0x104fa2ca4]  plan.rs:929
+      +         ! : |   1 _RNvXNtNtCsknDr5v74dwp_5alloc3vec21spec_from_iter_nestedINtB4_3VecmEINtB2_18SpecFromIterNestedmINtNtNtNtCsaHfKWZq67oM_4core4iter8adapters10filter_map9FilterMapINtNtNtB1D_3ops5range5RangejENCNCNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4plan13langsys_equal00EE9from_iterB39_  (in sofel-0322-trial) + 20  [0x104fb149c]  spec_from_iter_nested.rs:18
+      +         ! : 47 _RNvMs1_NtCsby7JE1xmUzW_12sofel_subset4planNtB5_4Plan5build  (in sofel-0322-trial) + 67480  [0x104eadbd8]  plan.rs:932
+      +         ! : | 22 _RNvNtCsby7JE1xmUzW_12sofel_subset4plan20add_gid_and_children  (in sofel-0322-trial) + 156,220  [0x104f90a10,0x104f90a50]  plan.rs:1577
+      +         ! : | 18 _RNvNtCsby7JE1xmUzW_12sofel_subset4plan20add_gid_and_children  (in sofel-0322-trial) + 1016,944  [0x104f90d6c,0x104f90d24]  plan.rs:1593
+      +         ! : | 5 _RNvNtCsby7JE1xmUzW_12sofel_subset4plan20add_gid_and_children  (in sofel-0322-trial) + 912  [0x104f90d04]  plan.rs:1594
+      +         ! : | + 5 _RNvNtCsby7JE1xmUzW_12sofel_subset4plan20add_gid_and_children  (in sofel-0322-trial) + 640  [0x104f90bf4]  plan.rs:1581
+      +         ! : | 1 _RNvNtCsby7JE1xmUzW_12sofel_subset4plan20add_gid_and_children  (in sofel-0322-trial) + 1184  [0x104f90e14]  plan.rs:1580
+      +         ! : | + 1 _RNvMs7_NtCsknDr5v74dwp_5alloc7raw_vecINtB5_6RawVecNtNtNtCsf8ubi3HOqB7_11sofel_write6repack4pack8OverflowE8grow_oneBS_  (in sofel-0322-trial) + 60  [0x1051ca1c0]  mod.rs:198
+      +         ! : | +   1 _RNvMs8_NtCsknDr5v74dwp_5alloc7raw_vecNtB5_11RawVecInner11finish_growCsf8ubi3HOqB7_11sofel_write  (in sofel-0322-trial) + 224  [0x1051c9f00]  mod.rs:580
+      +         ! : | +     1 _realloc  (in libsystem_malloc.dylib) + 456  [0x1a0385358]
+      +         ! : | +       1 _malloc_zone_realloc  (in libsystem_malloc.dylib) + 148  [0x1a0384b2c]
+      +         ! : | +         1 xzm_malloc_zone_malloc_type_realloc  (in libsystem_malloc.dylib) + 236  [0x1a03750fc]
+      +         ! : | 1 _RNvNtCsby7JE1xmUzW_12sofel_subset4plan20add_gid_and_children  (in sofel-0322-trial) + 752  [0x104f90c64]  plan.rs:1582
+      +         ! : 37 _RNvMs1_NtCsby7JE1xmUzW_12sofel_subset4planNtB5_4Plan5build  (in sofel-0322-trial) + 52540  [0x104eaa17c]  plan.rs:768
+      +         ! : | 22 _RNvNtCsby7JE1xmUzW_12sofel_subset3set11raw_add_vec  (in sofel-0322-trial) + 1048  [0x104f378d8]  set.rs:431
+      +         ! : | + 22 _RNvMs7_NtCsknDr5v74dwp_5alloc7raw_vecINtB5_6RawVecNtNtNtCsf8ubi3HOqB7_11sofel_write6repack4pack8OverflowE8grow_oneBS_  (in sofel-0322-trial) + 60  [0x1051ca1c0]  mod.rs:198
+      +         ! : | +   22 _RNvMs8_NtCsknDr5v74dwp_5alloc7raw_vecNtB5_11RawVecInner11finish_growCsf8ubi3HOqB7_11sofel_write  (in sofel-0322-trial) + 224  [0x1051c9f00]  mod.rs:580
+      +         ! : | +     22 _realloc  (in libsystem_malloc.dylib) + 456  [0x1a0385358]
+      +         ! : | +       17 _malloc_zone_realloc  (in libsystem_malloc.dylib) + 60  [0x1a0384ad4]
+      +         ! : | +       5 _malloc_zone_realloc  (in libsystem_malloc.dylib) + 148  [0x1a0384b2c]
+      +         ! : | +         3 xzm_malloc_zone_malloc_type_realloc  (in libsystem_malloc.dylib) + 1028  [0x1a0375414]
+      +         ! : | +         : 3 _xzm_free  (in libsystem_malloc.dylib) + 1384  [0x1a037cc68]
+      +         ! : | +         :   3 mach_absolute_time  (in libsystem_kernel.dylib) + 108  [0x1a05190f8]
+      +         ! : | +         2 xzm_malloc_zone_malloc_type_realloc  (in libsystem_malloc.dylib) + 0,748  [0x1a0375010,0x1a03752fc]
+      +         ! : | 9 _RNvMs1_NtCsby7JE1xmUzW_12sofel_subset4planNtB5_4Plan5build  (in sofel-0322-trial) + 52452,52380,...  [0x104eaa124,0x104eaa0dc,...]  plan.rs:768
+      +         ! : | 6 _RNvNtCsby7JE1xmUzW_12sofel_subset3set11raw_add_vec  (in sofel-0322-trial) + 80  [0x104f37510]  set.rs:431
+      +         ! : 22 _RNvMs1_NtCsby7JE1xmUzW_12sofel_subset4planNtB5_4Plan5build  (in sofel-0322-trial) + 46100  [0x104ea8854]  plan.rs:742
+      +         ! : | 21 _RNvMs1_NtCsby7JE1xmUzW_12sofel_subset4planNtB5_4Plan5build  (in sofel-0322-trial) + 52024  [0x104ea9f78]  plan.rs:0
+      +         ! : | 1 _RINvNtCsaHfKWZq67oM_4core3ptr9drop_glueNtNtCsby7JE1xmUzW_12sofel_subset6layout10LayoutPlanEBF_  (in sofel-0322-trial) + 240  [0x104eb82fc]  mod.rs:848
+      +         ! : 14 _RNvMs1_NtCsby7JE1xmUzW_12sofel_subset4planNtB5_4Plan5build  (in sofel-0322-trial) + 436  [0x104e9d5f4]  plan.rs:298
+      +         ! : | 9 _RNvMs1_NtCsby7JE1xmUzW_12sofel_subset4planNtB5_4Plan5build  (in sofel-0322-trial) + 9408  [0x104e9f900]  macros.rs:0
+      +         ! : | 4 _RNvMs1_NtCsby7JE1xmUzW_12sofel_subset4planNtB5_4Plan5build  (in sofel-0322-trial) + 14492  [0x104ea0cdc]  plan.rs:517
+      +         ! : | 1 _RINvNtCsaHfKWZq67oM_4core3ptr9drop_glueINtNtNtNtCsknDr5v74dwp_5alloc11collections5btree3map8BTreeMapAhj8_jEECsby7JE1xmUzW_12sofel_subset  (in sofel-0322-trial) + 212  [0x104f1e8a0]  mod.rs:848
+      +         ! : 14 _RNvMs1_NtCsby7JE1xmUzW_12sofel_subset4planNtB5_4Plan5build  (in sofel-0322-trial) + 70156  [0x104eae64c]  plan.rs:956
+      +         ! : | 14 _RINvNvMs5_NtCsknDr5v74dwp_5alloc7raw_vecINtB8_11RawVecInnerpE7reserve21do_reserve_and_handleNtNtBa_5alloc6GlobalECsby7JE1xmUzW_12sofel_subset  (in sofel-0322-trial) + 88  [0x1051c81f4]  mod.rs:690
+      +         ! : |   14 _RNvMs8_NtCsknDr5v74dwp_5alloc7raw_vecNtB5_11RawVecInner11finish_growCsby7JE1xmUzW_12sofel_subset  (in sofel-0322-trial) + 224  [0x1051c831c]  mod.rs:580
+      +         ! : |     13 _realloc  (in libsystem_malloc.dylib) + 456  [0x1a0385358]
+      +         ! : |     + 13 _malloc_zone_realloc  (in libsystem_malloc.dylib) + 148  [0x1a0384b2c]
+      +         ! : |     +   11 xzm_malloc_zone_malloc_type_realloc  (in libsystem_malloc.dylib) + 896  [0x1a0375390]
+      +         ! : |     +   ! 8 _xzm_malloc  (in libsystem_malloc.dylib) + 208,456  [0x1a0377ec4,0x1a0377fbc]
+      +         ! : |     +   ! 3 _xzm_xzone_malloc_tiny  (in libsystem_malloc.dylib) + 260  [0x1a0378b50]
+      +         ! : |     +   2 xzm_malloc_zone_malloc_type_realloc  (in libsystem_malloc.dylib) + 1028  [0x1a0375414]
+      +         ! : |     +     1 _xzm_free  (in libsystem_malloc.dylib) + 1384  [0x1a037cc68]
+      +         ! : |     +     : 1 mach_absolute_time  (in libsystem_kernel.dylib) + 108  [0x1a05190f8]
+      +         ! : |     +     1 _xzm_free  (in libsystem_malloc.dylib) + 252  [0x1a037c7fc]
+      +         ! : |     1 _realloc  (in libsystem_malloc.dylib) + 252  [0x1a038528c]
+      +         ! : |       1 xzm_malloc_zone_size  (in libsystem_malloc.dylib) + 200  [0x1a03743cc]
+      +         ! : 13 _RNvMs1_NtCsby7JE1xmUzW_12sofel_subset4planNtB5_4Plan5build  (in sofel-0322-trial) + 34148  [0x104ea59a4]  plan.rs:572
+      +         ! : | 8 _RNvMs1_NtCsby7JE1xmUzW_12sofel_subset10cmap_accelNtB5_5Accel3new  (in sofel-0322-trial) + 164  [0x104f84a7c]  cmap_accel.rs:691
+      +         ! : | + 4 _RNvMNtCsby7JE1xmUzW_12sofel_subset10cmap_accelNtB2_9CmapTable4find  (in sofel-0322-trial) + 68  [0x104fc5080]  cmap_accel.rs:92
+      +         ! : | + ! 4 _xzm_xzone_malloc_tiny  (in libsystem_malloc.dylib) + 472  [0x1a0378c24]
+      +         ! : | + 4 _xzm_free_main  (in libsystem_malloc.dylib) + 736  [0x1a038119c]
+      +         ! : | +   4 mach_absolute_time  (in libsystem_kernel.dylib) + 16  [0x1a051909c]
+      +         ! : | 4 _RNvMs1_NtCsby7JE1xmUzW_12sofel_subset10cmap_accelNtB5_5Accel3new  (in sofel-0322-trial) + 260  [0x104f84adc]  cmap_accel.rs:691
+      +         ! : | + 2 _RNvMNtCsby7JE1xmUzW_12sofel_subset10cmap_accelNtB2_9CmapTable4find  (in sofel-0322-trial) + 392  [0x104fc51c4]  cmap_accel.rs:107
+      +         ! : | + 1 _RNvMNtCsby7JE1xmUzW_12sofel_subset10cmap_accelNtB2_9CmapTable4find  (in sofel-0322-trial) + 332  [0x104fc5188]  cmap_accel.rs:104
+      +         ! : | + 1 _xzm_free_main  (in libsystem_malloc.dylib) + 420  [0x1a0381060]
+      +         ! : | 1 _RNvMs1_NtCsby7JE1xmUzW_12sofel_subset10cmap_accelNtB5_5Accel3new  (in sofel-0322-trial) + 56  [0x104f84a10]  cmap_accel.rs:681
+      +         ! : 12 _RNvMs1_NtCsby7JE1xmUzW_12sofel_subset4planNtB5_4Plan5build  (in sofel-0322-trial) + 64800  [0x104ead160]  plan.rs:880
+      +         ! : | 12 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4plan16collect_name_ids  (in sofel-0322-trial) + 1736  [0x104f902d8]  uint_macros.rs:0
+      +         ! : 11 _RNvMs1_NtCsby7JE1xmUzW_12sofel_subset4planNtB5_4Plan5build  (in sofel-0322-trial) + 70832  [0x104eae8f0]  plan.rs:972
+      +         ! : | 8 _xzm_xzone_malloc_freelist_outlined  (in libsystem_malloc.dylib) + 324  [0x1a037a0f8]
+      +         ! : | + 7 _xzm_xzone_find_and_malloc_from_freelist_chunk  (in libsystem_malloc.dylib) + 584  [0x1a037aad8]
+      +         ! : | + ! 7 _xzm_chunk_list_pop  (in libsystem_malloc.dylib) + 112  [0x1a037b244]
+      +         ! : | + 1 _xzm_xzone_find_and_malloc_from_freelist_chunk  (in libsystem_malloc.dylib) + 620  [0x1a037aafc]
+      +         ! : | +   1 _xzm_xzone_malloc_from_empty_freelist_chunk  (in libsystem_malloc.dylib) + 4  [0x1a037b2bc]
+      +         ! : | 2 _xzm_xzone_malloc_small_freelist  (in libsystem_malloc.dylib) + 196  [0x1a0378f10]
+      +         ! : | 1 <deduplicated_symbol>  (in libsystem_malloc.dylib) + 92  [0x1a037f864]
+      +         ! : 8 _RNvMs1_NtCsby7JE1xmUzW_12sofel_subset4planNtB5_4Plan5build  (in sofel-0322-trial) + 68960  [0x104eae1a0]  plan.rs:956
+      +         ! : | 8 _RNvXsi_NtNtNtCsaHfKWZq67oM_4core4iter8adapters7flattenINtB5_13FlattenCompatINtNtB7_3map3MapINtNtNtB9_7sources7from_fn6FromFnNCNvMs1_NtCsby7JE1xmUzW_12sofel_subset3setNtB26_8RangeSet6ranges0ENCNvB22_4iter0EINtNtNtBb_3ops5range14RangeInclusivemEENtNtNtB9_6traits8iterator8Iterator4nextB28_  (in sofel-0322-trial) + 224  [0x104f7a5c4]  flatten.rs:526
+      +         ! : 8 _RNvMs1_NtCsby7JE1xmUzW_12sofel_subset4planNtB5_4Plan5build  (in sofel-0322-trial) + 70180  [0x104eae664]  plan.rs:956
+      +         ! : | 8 _RNvMs1_NtCsby7JE1xmUzW_12sofel_subset4planNtB5_4Plan5build  (in sofel-0322-trial) + 70404,70468  [0x104eae744,0x104eae784]  plan.rs:968
+      +         ! : 7 _RNvMs1_NtCsby7JE1xmUzW_12sofel_subset4planNtB5_4Plan5build  (in sofel-0322-trial) + 17220  [0x104ea1784]  plan.rs:517
+      +         ! : | 7 _RNvMs1_NtCsby7JE1xmUzW_12sofel_subset4planNtB5_4Plan5build  (in sofel-0322-trial) + 14448,14424  [0x104ea0cb0,0x104ea0c98]  plan.rs:517
+      +         ! : 6 _RNvMs1_NtCsby7JE1xmUzW_12sofel_subset4planNtB5_4Plan5build  (in sofel-0322-trial) + 37568  [0x104ea6700]  plan.rs:639
+      +         ! : | 5 _RNvMs1_NtCsby7JE1xmUzW_12sofel_subset4planNtB5_4Plan5build  (in sofel-0322-trial) + 40880  [0x104ea73f0]  plan.rs:651
+      +         ! : | 1 _RNvMs1_NtCsby7JE1xmUzW_12sofel_subset4planNtB5_4Plan5build  (in sofel-0322-trial) + 38472  [0x104ea6a88]  plan.rs:642
+      +         ! : 6 _RNvMs1_NtCsby7JE1xmUzW_12sofel_subset4planNtB5_4Plan5build  (in sofel-0322-trial) + 72216  [0x104eaee58]  plan.rs:998
+      +         ! : | 5 _RNvMs1_NtCsby7JE1xmUzW_12sofel_subset4planNtB5_4Plan5build  (in sofel-0322-trial) + 72288  [0x104eaeea0]  plan.rs:999
+      +         ! : | 1 _platform_memset  (in libsystem_platform.dylib) + 140  [0x1a0567b1c]
+      +         ! : 4 _RNvMs1_NtCsby7JE1xmUzW_12sofel_subset4planNtB5_4Plan5build  (in sofel-0322-trial) + 64980  [0x104ead214]  plan.rs:923
+      +         ! : | 4 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6tables4glyfNtB2_9GlyfAccel3new  (in sofel-0322-trial) + 0  [0x104f494c0]  glyf.rs:122
+      +         ! : 3 _RNvMs1_NtCsby7JE1xmUzW_12sofel_subset4planNtB5_4Plan5build  (in sofel-0322-trial) + 34476  [0x104ea5aec]  plan.rs:582
+      +         ! : | 3 _RNvMs1_NtCsby7JE1xmUzW_12sofel_subset4planNtB5_4Plan5build  (in sofel-0322-trial) + 36276  [0x104ea61f4]  plan.rs:600
+      +         ! : 3 _RNvMs1_NtCsby7JE1xmUzW_12sofel_subset4planNtB5_4Plan5build  (in sofel-0322-trial) + 41232  [0x104ea7550]  plan.rs:651
+      +         ! : | 1 _RNvMNtCsby7JE1xmUzW_12sofel_subset4bitsNtB2_6BitSet9add_range  (in sofel-0322-trial) + 404  [0x104f8bf14]  bits.rs:125
+      +         ! : | + 1 _RINvNvMs5_NtCsknDr5v74dwp_5alloc7raw_vecINtB8_11RawVecInnerpE7reserve21do_reserve_and_handleNtNtBa_5alloc6GlobalECsby7JE1xmUzW_12sofel_subset  (in sofel-0322-trial) + 0  [0x1051c819c]  mod.rs:683
+      +         ! : | 1 _RNvMs1_NtCsby7JE1xmUzW_12sofel_subset4planNtB5_4Plan5build  (in sofel-0322-trial) + 41232  [0x104ea7550]  plan.rs:651
+      +         ! : | + 1 _RNvMNtCsby7JE1xmUzW_12sofel_subset4bitsNtB2_6BitSet9add_range  (in sofel-0322-trial) + 76  [0x104f8bdcc]  bits.rs:125
+      +         ! : | 1 _RNvMs1_NtCsby7JE1xmUzW_12sofel_subset4planNtB5_4Plan5build  (in sofel-0322-trial) + 44856  [0x104ea8378]  plan.rs:708
+      +         ! : 3 _RNvMs1_NtCsby7JE1xmUzW_12sofel_subset4planNtB5_4Plan5build  (in sofel-0322-trial) + 70012  [0x104eae5bc]  plan.rs:956
+      +         ! : | 1 _RNvXsi_NtNtNtCsaHfKWZq67oM_4core4iter8adapters7flattenINtB5_13FlattenCompatINtNtB7_3map3MapINtNtNtB9_7sources7from_fn6FromFnNCNvMs1_NtCsby7JE1xmUzW_12sofel_subset3setNtB26_8RangeSet6ranges0ENCNvB22_4iter0EINtNtNtBb_3ops5range14RangeInclusivemEENtNtNtB9_6traits8iterator8Iterator4nextB28_  (in sofel-0322-trial) + 128  [0x104f7a564]  flatten.rs:523
+      +         ! : | 1 _RNvXsi_NtNtNtCsaHfKWZq67oM_4core4iter8adapters7flattenINtB5_13FlattenCompatINtNtB7_3map3MapINtNtNtB9_7sources7from_fn6FromFnNCNvMs1_NtCsby7JE1xmUzW_12sofel_subset3setNtB26_8RangeSet6ranges0ENCNvB22_4iter0EINtNtNtBb_3ops5range14RangeInclusivemEENtNtNtB9_6traits8iterator8Iterator4nextB28_  (in sofel-0322-trial) + 224  [0x104f7a5c4]  flatten.rs:526
+      +         ! : | 1 _RNvXsi_NtNtNtCsaHfKWZq67oM_4core4iter8adapters7flattenINtB5_13FlattenCompatINtNtB7_3map3MapINtNtNtB9_7sources7from_fn6FromFnNCNvMs1_NtCsby7JE1xmUzW_12sofel_subset3setNtB26_8RangeSet6ranges0ENCNvB22_4iter0EINtNtNtBb_3ops5range14RangeInclusivemEENtNtNtB9_6traits8iterator8Iterator4nextB28_  (in sofel-0322-trial) + 60  [0x104f7a520]  option.rs:0
+      +         ! : 2 _RNvMs1_NtCsby7JE1xmUzW_12sofel_subset4planNtB5_4Plan5build  (in sofel-0322-trial) + 37280  [0x104ea65e0]  plan.rs:611
+      +         ! : | 2 _RNvNtCsby7JE1xmUzW_12sofel_subset4plan15unicode_closure  (in sofel-0322-trial) + 380  [0x104f84f54]  plan.rs:1519
+      +         ! : 2 _RNvMs1_NtCsby7JE1xmUzW_12sofel_subset4planNtB5_4Plan5build  (in sofel-0322-trial) + 68184  [0x104eade98]  plan.rs:953
+      +         ! : | 1 _RNvNtCsby7JE1xmUzW_12sofel_subset3set10raw_remove  (in sofel-0322-trial) + 4  [0x104f36958]  set.rs:450
+      +         ! : | 1 _RNvNtCsby7JE1xmUzW_12sofel_subset3set14raw_remove_vec  (in sofel-0322-trial) + 144  [0x104f36d60]  set.rs:515
+      +         ! : 2 _RNvMs1_NtCsby7JE1xmUzW_12sofel_subset4planNtB5_4Plan5build  (in sofel-0322-trial) + 70988  [0x104eae98c]  plan.rs:972
+      +         ! : | 2 _platform_memset  (in libsystem_platform.dylib) + 140  [0x1a0567b1c]
+      +         ! : 1 _RNvMs1_NtCsby7JE1xmUzW_12sofel_subset4planNtB5_4Plan5build  (in sofel-0322-trial) + 72568  [0x104eaefb8]  plan.rs:1008
+      +         ! : | 1 _RNvMs1_NtCsby7JE1xmUzW_12sofel_subset4planNtB5_4Plan5build  (in sofel-0322-trial) + 72768  [0x104eaf080]  plan.rs:1005
+      +         ! : 1 _RNvMs1_NtCsby7JE1xmUzW_12sofel_subset4planNtB5_4Plan5build  (in sofel-0322-trial) + 0  [0x104e9d440]  plan.rs:282
+      +         ! : 1 _RNvMs1_NtCsby7JE1xmUzW_12sofel_subset4planNtB5_4Plan5build  (in sofel-0322-trial) + 15848  [0x104ea1228]  plan.rs:517
+      +         ! : | 1 _RNvMs1_NtCsby7JE1xmUzW_12sofel_subset4planNtB5_4Plan5build  (in sofel-0322-trial) + 31848  [0x104ea50a8]  plan.rs:568
+      +         ! : 1 _RNvMs1_NtCsby7JE1xmUzW_12sofel_subset4planNtB5_4Plan5build  (in sofel-0322-trial) + 16988  [0x104ea169c]  plan.rs:517
+      +         ! : | 1 _RNvMs1_NtCsby7JE1xmUzW_12sofel_subset4planNtB5_4Plan5build  (in sofel-0322-trial) + 17072  [0x104ea16f0]  plan.rs:517
+      +         ! : 1 _RNvMs1_NtCsby7JE1xmUzW_12sofel_subset4planNtB5_4Plan5build  (in sofel-0322-trial) + 36824  [0x104ea6418]  plan.rs:574
+      +         ! : | 1 _RNvMs1_NtCsby7JE1xmUzW_12sofel_subset4planNtB5_4Plan5build  (in sofel-0322-trial) + 37240  [0x104ea65b8]  plan.rs:574
+      +         ! : 1 _RNvMs1_NtCsby7JE1xmUzW_12sofel_subset4planNtB5_4Plan5build  (in sofel-0322-trial) + 45200  [0x104ea84d0]  plan.rs:711
+      +         ! : | 1 _RNvNtCsby7JE1xmUzW_12sofel_subset6layout9sanitizes  (in sofel-0322-trial) + 512  [0x104ee125c]  mod.rs:158
+      +         ! : 1 _RNvMs1_NtCsby7JE1xmUzW_12sofel_subset4planNtB5_4Plan5build  (in sofel-0322-trial) + 64372  [0x104eacfb4]  plan.rs:872
+      +         ! : | 1 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4plan16collect_name_ids  (in sofel-0322-trial) + 3176  [0x104f90878]  mod.rs:0
+      +         ! : 1 _RNvMs1_NtCsby7JE1xmUzW_12sofel_subset4planNtB5_4Plan5build  (in sofel-0322-trial) + 64768  [0x104ead140]  plan.rs:881
+      +         ! : | 1 _RNvNtCsby7JE1xmUzW_12sofel_subset6layout9sanitizes  (in sofel-0322-trial) + 228  [0x104ee1140]  mod.rs:156
+      +         ! : 1 _RNvMs1_NtCsby7JE1xmUzW_12sofel_subset4planNtB5_4Plan5build  (in sofel-0322-trial) + 68096  [0x104eade40]  plan.rs:945
+      +         ! : | 1 _RNvMs_NtNtCsby7JE1xmUzW_12sofel_subset6tables3cffNtB4_10SeacFinder3new  (in sofel-0322-trial) + 908  [0x104f911b8]  mod.rs:317
+      +         ! : 1 _RNvMs1_NtCsby7JE1xmUzW_12sofel_subset4planNtB5_4Plan5build  (in sofel-0322-trial) + 69912  [0x104eae558]  plan.rs:956
+      +         ! :   1 _RNvCs6dWlJzLIJ2Z_7___rustc12___rust_alloc  (in sofel-0322-trial) + 0  [0x104d1345c]
+      +         ! 1033 _RNvNtCskGdWvJwfAGY_11sofel_bench6subset8ours_len  (in sofel-0322-trial) + 180  [0x104d0cd00]  subset.rs:109
+      +         ! : 832 _RNvMs_NtCsby7JE1xmUzW_12sofel_subset6tablesNtNtB6_4plan4Plan7execute  (in sofel-0322-trial) + 6292  [0x104eb3f54]  mod.rs:240
+      +         ! : | 474 _RNvNtCsby7JE1xmUzW_12sofel_subset6tables8gsubgpos  (in sofel-0322-trial) + 148  [0x104edf684]  mod.rs:537
+      +         ! : | + 368 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout6commonNtB2_3Sub8gsubgpos  (in sofel-0322-trial) + 3060  [0x104ee1f74]  common.rs:804
+      +         ! : | + ! 60 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4gpos4pair  (in sofel-0322-trial) + 3368,2904,...  [0x104f01668,0x104f01498,...]  gpos.rs:859
+      +         ! : | + ! 50 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4gpos4pair  (in sofel-0322-trial) + 9000  [0x104f02c68]  gpos.rs:859
+      +         ! : | + ! : 49 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout6commonNtB2_3Sub15coverage_subset  (in sofel-0322-trial) + 696,724,...  [0x104ef8664,0x104ef8680,...]  common.rs:216
+      +         ! : | + ! : 1 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout6commonNtB2_3Sub15coverage_subset  (in sofel-0322-trial) + 832  [0x104ef86ec]  common.rs:222
+      +         ! : | + ! :   1 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout6commonNtB2_3Sub8coverage  (in sofel-0322-trial) + 108  [0x104ef576c]  common.rs:209
+      +         ! : | + ! 49 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4gpos4pair  (in sofel-0322-trial) + 2136  [0x104f01198]  gpos.rs:859
+      +         ! : | + ! : 22 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout6commonNtB2_3Sub16class_def_subset  (in sofel-0322-trial) + 5220,2956,...  [0x104efae64,0x104efa58c,...]  common.rs:244
+      +         ! : | + ! : 10 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout6commonNtB2_3Sub16class_def_subset  (in sofel-0322-trial) + 8924  [0x104efbcdc]  common.rs:288
+      +         ! : | + ! : | 10 _RNvMs7_NtCsknDr5v74dwp_5alloc7raw_vecINtB5_6RawVecTmmmEE8grow_oneCsf8ubi3HOqB7_11sofel_write  (in sofel-0322-trial) + 60  [0x1051ca128]  mod.rs:198
+      +         ! : | + ! : |   10 _RNvMs8_NtCsknDr5v74dwp_5alloc7raw_vecNtB5_11RawVecInner11finish_growCsf8ubi3HOqB7_11sofel_write  (in sofel-0322-trial) + 224  [0x1051c9f00]  mod.rs:580
+      +         ! : | + ! : |     10 _realloc  (in libsystem_malloc.dylib) + 456  [0x1a0385358]
+      +         ! : | + ! : |       10 _malloc_zone_realloc  (in libsystem_malloc.dylib) + 148  [0x1a0384b2c]
+      +         ! : | + ! : |         9 xzm_malloc_zone_malloc_type_realloc  (in libsystem_malloc.dylib) + 1248  [0x1a03754f0]
+      +         ! : | + ! : |         1 xzm_malloc_zone_malloc_type_realloc  (in libsystem_malloc.dylib) + 1028  [0x1a0375414]
+      +         ! : | + ! : |           1 _xzm_free  (in libsystem_malloc.dylib) + 1384  [0x1a037cc68]
+      +         ! : | + ! : |             1 mach_absolute_time  (in libsystem_kernel.dylib) + 112  [0x1a05190fc]
+      +         ! : | + ! : 5 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout6commonNtB2_3Sub16class_def_subset  (in sofel-0322-trial) + 6948  [0x104efb524]  common.rs:273
+      +         ! : | + ! : | 4 _RINvNvMs5_NtCsknDr5v74dwp_5alloc7raw_vecINtB8_11RawVecInnerpE7reserve21do_reserve_and_handleNtNtBa_5alloc6GlobalECsby7JE1xmUzW_12sofel_subset  (in sofel-0322-trial) + 88  [0x1051c81f4]  mod.rs:690
+      +         ! : | + ! : | + 4 _RNvMs8_NtCsknDr5v74dwp_5alloc7raw_vecNtB5_11RawVecInner11finish_growCsby7JE1xmUzW_12sofel_subset  (in sofel-0322-trial) + 268  [0x1051c8348]  result.rs:0
+      +         ! : | + ! : | 1 _RINvNvMs5_NtCsknDr5v74dwp_5alloc7raw_vecINtB8_11RawVecInnerpE7reserve21do_reserve_and_handleNtNtBa_5alloc6GlobalECsby7JE1xmUzW_12sofel_subset  (in sofel-0322-trial) + 60  [0x1051c81d8]  mod.rs:690
+      +         ! : | + ! : 4 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout6commonNtB2_3Sub16class_def_subset  (in sofel-0322-trial) + 4592  [0x104efabf0]  common.rs:244
+      +         ! : | + ! : | 4 _RNCINvMs4_NtNtCsby7JE1xmUzW_12sofel_subset6layout4dataNtB8_3Cls12subset_pairsNCNvMNtBa_6commonNtB1i_3Sub16class_def_subsets_0NCB1f_s0_0E0Bc_  (in sofel-0322-trial) + 276  [0x104f0d82c]  data.rs:1040
+      +         ! : | + ! : |   4 _RNvMs7_NtCsknDr5v74dwp_5alloc7raw_vecINtB5_6RawVecNtNtNtCsf8ubi3HOqB7_11sofel_write6repack4pack8OverflowE8grow_oneBS_  (in sofel-0322-trial) + 60  [0x1051ca1c0]  mod.rs:198
+      +         ! : | + ! : |     4 _RNvMs8_NtCsknDr5v74dwp_5alloc7raw_vecNtB5_11RawVecInner11finish_growCsf8ubi3HOqB7_11sofel_write  (in sofel-0322-trial) + 224  [0x1051c9f00]  mod.rs:580
+      +         ! : | + ! : |       4 _realloc  (in libsystem_malloc.dylib) + 456  [0x1a0385358]
+      +         ! : | + ! : |         4 _malloc_zone_realloc  (in libsystem_malloc.dylib) + 148  [0x1a0384b2c]
+      +         ! : | + ! : |           3 xzm_malloc_zone_malloc_type_realloc  (in libsystem_malloc.dylib) + 996  [0x1a03753f4]
+      +         ! : | + ! : |           + 3 _platform_memmove  (in libsystem_platform.dylib) + 420,180  [0x1a0567f04,0x1a0567e14]
+      +         ! : | + ! : |           1 xzm_malloc_zone_malloc_type_realloc  (in libsystem_malloc.dylib) + 1028  [0x1a0375414]
+      +         ! : | + ! : |             1 _xzm_free  (in libsystem_malloc.dylib) + 144  [0x1a037c790]
+      +         ! : | + ! : 2 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout6commonNtB2_3Sub16class_def_subset  (in sofel-0322-trial) + 6020  [0x104efb184]  common.rs:264
+      +         ! : | + ! : 2 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout6commonNtB2_3Sub16class_def_subset  (in sofel-0322-trial) + 9020,11212  [0x104efbd3c,0x104efc5cc]  common.rs:288
+      +         ! : | + ! : 1 _RNCINvMs4_NtNtCsby7JE1xmUzW_12sofel_subset6layout4dataNtB8_3Cls12subset_pairsNCNvMNtBa_6commonNtB1i_3Sub16class_def_subsets_0NCB1f_s0_0E0Bc_  (in sofel-0322-trial) + 452  [0x104f0d8dc]  bits.rs:0
+      +         ! : | + ! : 1 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout6commonNtB2_3Sub16class_def_subset  (in sofel-0322-trial) + 5932  [0x104efb12c]  common.rs:261
+      +         ! : | + ! : 1 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout6commonNtB2_3Sub16class_def_subset  (in sofel-0322-trial) + 7052  [0x104efb58c]  common.rs:287
+      +         ! : | + ! : | 1 _xzm_free_main  (in libsystem_malloc.dylib) + 736  [0x1a038119c]
+      +         ! : | + ! : |   1 mach_absolute_time  (in libsystem_kernel.dylib) + 112  [0x1a05190fc]
+      +         ! : | + ! : 1 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout6commonNtB2_3Sub16class_def_subset  (in sofel-0322-trial) + 7212  [0x104efb62c]  common.rs:288
+      +         ! : | + ! :   1 _RINvNvMs5_NtCsknDr5v74dwp_5alloc7raw_vecINtB8_11RawVecInnerpE7reserve21do_reserve_and_handleNtNtBa_5alloc6GlobalECsby7JE1xmUzW_12sofel_subset  (in sofel-0322-trial) + 88  [0x1051c81f4]  mod.rs:690
+      +         ! : | + ! :     1 _RNvMs8_NtCsknDr5v74dwp_5alloc7raw_vecNtB5_11RawVecInner11finish_growCsby7JE1xmUzW_12sofel_subset  (in sofel-0322-trial) + 224  [0x1051c831c]  mod.rs:580
+      +         ! : | + ! :       1 _realloc  (in libsystem_malloc.dylib) + 456  [0x1a0385358]
+      +         ! : | + ! :         1 _malloc_zone_realloc  (in libsystem_malloc.dylib) + 148  [0x1a0384b2c]
+      +         ! : | + ! :           1 xzm_malloc_zone_malloc_type_realloc  (in libsystem_malloc.dylib) + 48  [0x1a0375040]
+      +         ! : | + ! 48 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4gpos4pair  (in sofel-0322-trial) + 1400  [0x104f00eb8]  gpos.rs:859
+      +         ! : | + ! : 15 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout6commonNtB2_3Sub16class_def_subset  (in sofel-0322-trial) + 3432,4836,...  [0x104efa768,0x104eface4,...]  common.rs:244
+      +         ! : | + ! : 13 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout6commonNtB2_3Sub16class_def_subset  (in sofel-0322-trial) + 1260,964,...  [0x104ef9eec,0x104ef9dc4,...]  common.rs:243
+      +         ! : | + ! : 9 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout6commonNtB2_3Sub16class_def_subset  (in sofel-0322-trial) + 8160  [0x104efb9e0]  common.rs:288
+      +         ! : | + ! : | 9 _xzm_xzone_malloc_tiny  (in libsystem_malloc.dylib) + 120  [0x1a0378ac4]
+      +         ! : | + ! : 5 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout6commonNtB2_3Sub16class_def_subset  (in sofel-0322-trial) + 6948  [0x104efb524]  common.rs:273
+      +         ! : | + ! : | 5 _RINvNvMs5_NtCsknDr5v74dwp_5alloc7raw_vecINtB8_11RawVecInnerpE7reserve21do_reserve_and_handleNtNtBa_5alloc6GlobalECsby7JE1xmUzW_12sofel_subset  (in sofel-0322-trial) + 88  [0x1051c81f4]  mod.rs:690
+      +         ! : | + ! : |   5 _RNvMs8_NtCsknDr5v74dwp_5alloc7raw_vecNtB5_11RawVecInner11finish_growCsby7JE1xmUzW_12sofel_subset  (in sofel-0322-trial) + 224  [0x1051c831c]  mod.rs:580
+      +         ! : | + ! : |     4 _realloc  (in libsystem_malloc.dylib) + 456  [0x1a0385358]
+      +         ! : | + ! : |     + 4 _malloc_zone_realloc  (in libsystem_malloc.dylib) + 148  [0x1a0384b2c]
+      +         ! : | + ! : |     +   4 xzm_malloc_zone_realloc  (in libsystem_malloc.dylib) + 0  [0x1a0374778]
+      +         ! : | + ! : |     1 _realloc  (in libsystem_malloc.dylib) + 252  [0x1a038528c]
+      +         ! : | + ! : |       1 xzm_malloc_zone_size  (in libsystem_malloc.dylib) + 460  [0x1a03744d0]
+      +         ! : | + ! : 4 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout6commonNtB2_3Sub16class_def_subset  (in sofel-0322-trial) + 4940  [0x104efad4c]  common.rs:244
+      +         ! : | + ! : | 2 _RNCINvMs4_NtNtCsby7JE1xmUzW_12sofel_subset6layout4dataNtB8_3Cls12subset_pairsNCNvMNtBa_6commonNtB1i_3Sub16class_def_subsets_0NCB1f_s0_0E0Bc_  (in sofel-0322-trial) + 316  [0x104f0d854]  data.rs:1041
+      +         ! : | + ! : | + 2 _RINvNvMs5_NtCsknDr5v74dwp_5alloc7raw_vecINtB8_11RawVecInnerpE7reserve21do_reserve_and_handleNtNtBa_5alloc6GlobalECsby7JE1xmUzW_12sofel_subset  (in sofel-0322-trial) + 88  [0x1051c81f4]  mod.rs:690
+      +         ! : | + ! : | +   2 _RNvMs8_NtCsknDr5v74dwp_5alloc7raw_vecNtB5_11RawVecInner11finish_growCsby7JE1xmUzW_12sofel_subset  (in sofel-0322-trial) + 256  [0x1051c833c]  mod.rs:583
+      +         ! : | + ! : | +     2 _xzm_xzone_malloc_tiny  (in libsystem_malloc.dylib) + 404  [0x1a0378be0]
+      +         ! : | + ! : | 1 _RNCINvMs4_NtNtCsby7JE1xmUzW_12sofel_subset6layout4dataNtB8_3Cls12subset_pairsNCNvMNtBa_6commonNtB1i_3Sub16class_def_subsets_0NCB1f_s0_0E0Bc_  (in sofel-0322-trial) + 56  [0x104f0d750]  data.rs:1036
+      +         ! : | + ! : | 1 _RNCINvMs4_NtNtCsby7JE1xmUzW_12sofel_subset6layout4dataNtB8_3Cls12subset_pairsNCNvMNtBa_6commonNtB1i_3Sub16class_def_subsets_0NCB1f_s0_0E0Bc_  (in sofel-0322-trial) + 276  [0x104f0d82c]  data.rs:1040
+      +         ! : | + ! : |   1 _RNvMs7_NtCsknDr5v74dwp_5alloc7raw_vecINtB5_6RawVecNtNtNtCsf8ubi3HOqB7_11sofel_write6repack4pack8OverflowE8grow_oneBS_  (in sofel-0322-trial) + 60  [0x1051ca1c0]  mod.rs:198
+      +         ! : | + ! : |     1 _RNvMs8_NtCsknDr5v74dwp_5alloc7raw_vecNtB5_11RawVecInner11finish_growCsf8ubi3HOqB7_11sofel_write  (in sofel-0322-trial) + 224  [0x1051c9f00]  mod.rs:580
+      +         ! : | + ! : |       1 _realloc  (in libsystem_malloc.dylib) + 456  [0x1a0385358]
+      +         ! : | + ! : |         1 _malloc_zone_realloc  (in libsystem_malloc.dylib) + 148  [0x1a0384b2c]
+      +         ! : | + ! : |           1 xzm_malloc_zone_malloc_type_realloc  (in libsystem_malloc.dylib) + 996  [0x1a03753f4]
+      +         ! : | + ! : |             1 _platform_memmove  (in libsystem_platform.dylib) + 180  [0x1a0567e14]
+      +         ! : | + ! : 1 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout6commonNtB2_3Sub16class_def_subset  (in sofel-0322-trial) + 6920  [0x104efb508]  common.rs:275
+      +         ! : | + ! : 1 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout6commonNtB2_3Sub16class_def_subset  (in sofel-0322-trial) + 9120  [0x104efbda0]  common.rs:288
+      +         ! : | + ! 41 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4gpos4pair  (in sofel-0322-trial) + 232  [0x104f00a28]  gpos.rs:858
+      +         ! : | + ! : 22 _RNvMs2_NtNtCsby7JE1xmUzW_12sofel_subset6layout4dataNtB5_3Cov6glyphs  (in sofel-0322-trial) + 616  [0x104ef51a8]  data.rs:590
+      +         ! : | + ! : | 22 _RNvMs7_NtCsknDr5v74dwp_5alloc7raw_vecINtB5_6RawVecmE8grow_oneCsa9jVLw2ZKER_10sofel_font  (in sofel-0322-trial) + 60  [0x1051c192c]  mod.rs:198
+      +         ! : | + ! : |   18 _RNvMs8_NtCsknDr5v74dwp_5alloc7raw_vecNtB5_11RawVecInner11finish_growCsa9jVLw2ZKER_10sofel_font  (in sofel-0322-trial) + 224  [0x1051c17a4]  mod.rs:580
+      +         ! : | + ! : |   + 18 _realloc  (in libsystem_malloc.dylib) + 456  [0x1a0385358]
+      +         ! : | + ! : |   +   9 _malloc_zone_realloc  (in libsystem_malloc.dylib) + 148  [0x1a0384b2c]
+      +         ! : | + ! : |   +   ! 5 xzm_malloc_zone_malloc_type_realloc  (in libsystem_malloc.dylib) + 996  [0x1a03753f4]
+      +         ! : | + ! : |   +   ! : 5 _platform_memmove  (in libsystem_platform.dylib) + 180  [0x1a0567e14]
+      +         ! : | + ! : |   +   ! 3 xzm_malloc_zone_malloc_type_realloc  (in libsystem_malloc.dylib) + 896  [0x1a0375390]
+      +         ! : | + ! : |   +   ! : 3 _xzm_malloc  (in libsystem_malloc.dylib) + 492  [0x1a0377fe0]
+      +         ! : | + ! : |   +   ! 1 xzm_malloc_zone_malloc_type_realloc  (in libsystem_malloc.dylib) + 1028  [0x1a0375414]
+      +         ! : | + ! : |   +   !   1 _xzm_free  (in libsystem_malloc.dylib) + 52  [0x1a037c734]
+      +         ! : | + ! : |   +   9 _malloc_zone_realloc  (in libsystem_malloc.dylib) + 12  [0x1a0384aa4]
+      +         ! : | + ! : |   4 _RNvMs8_NtCsknDr5v74dwp_5alloc7raw_vecNtB5_11RawVecInner11finish_growCsa9jVLw2ZKER_10sofel_font  (in sofel-0322-trial) + 212  [0x1051c1798]  mod.rs:580
+      +         ! : | + ! : 19 _RNvMs2_NtNtCsby7JE1xmUzW_12sofel_subset6layout4dataNtB5_3Cov6glyphs  (in sofel-0322-trial) + 596,624,...  [0x104ef5194,0x104ef51b0,...]  data.rs:590
+      +         ! : | + ! 40 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4gpos4pair  (in sofel-0322-trial) + 10624,10592,...  [0x104f032c0,0x104f032a0,...]  gpos.rs:858
+      +         ! : | + ! 10 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4gpos4pair  (in sofel-0322-trial) + 11104  [0x104f034a0]  gpos.rs:858
+      +         ! : | + ! : 10 _xzm_free_main  (in libsystem_malloc.dylib) + 364  [0x1a0381028]
+      +         ! : | + ! 10 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4gpos4pair  (in sofel-0322-trial) + 8004  [0x104f02884]  gpos.rs:859
+      +         ! : | + ! : 10 _RNvMs7_NtCsknDr5v74dwp_5alloc7raw_vecINtB5_6RawVecNtNtNtNtCsby7JE1xmUzW_12sofel_subset6tables3cff3cs28EndTraceE8grow_oneBU_  (in sofel-0322-trial) + 60  [0x1051c89f8]  mod.rs:198
+      +         ! : | + ! :   9 _RNvMs8_NtCsknDr5v74dwp_5alloc7raw_vecNtB5_11RawVecInner11finish_growCsby7JE1xmUzW_12sofel_subset  (in sofel-0322-trial) + 224  [0x1051c831c]  mod.rs:580
+      +         ! : | + ! :   | 9 _realloc  (in libsystem_malloc.dylib) + 456  [0x1a0385358]
+      +         ! : | + ! :   |   9 _malloc_zone_realloc  (in libsystem_malloc.dylib) + 148  [0x1a0384b2c]
+      +         ! : | + ! :   |     9 xzm_malloc_zone_malloc_type_realloc  (in libsystem_malloc.dylib) + 996  [0x1a03753f4]
+      +         ! : | + ! :   |       9 _platform_memmove  (in libsystem_platform.dylib) + 204  [0x1a0567e2c]
+      +         ! : | + ! :   1 _RNvMs8_NtCsknDr5v74dwp_5alloc7raw_vecNtB5_11RawVecInner11finish_growCsby7JE1xmUzW_12sofel_subset  (in sofel-0322-trial) + 44  [0x1051c8268]  mod.rs:570
+      +         ! : | + ! 8 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4gpos4pair  (in sofel-0322-trial) + 22248  [0x104f06028]  gpos.rs:858
+      +         ! : | + ! : 8 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout6commonNtB2_3Sub8coverage  (in sofel-0322-trial) + 132,368  [0x104ef5784,0x104ef5870]  common.rs:209
+      +         ! : | + ! 7 _RNvMs1_NtCsf8ubi3HOqB7_11sofel_write9serializeNtB5_10Serializer15truncate_packed  (in sofel-0322-trial) + 316,320  [0x10500f5b8,0x10500f5bc]  serialize.rs:618
+      +         ! : | + ! 6 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout6commonNtB2_3Sub8subtable  (in sofel-0322-trial) + 26716  [0x104eef61c]  common.rs:351
+      +         ! : | + ! : 6 _RNvMs1_NtCsf8ubi3HOqB7_11sofel_write9serializeNtB5_10Serializer16add_virtual_link  (in sofel-0322-trial) + 124  [0x10500f708]  serialize.rs:701
+      +         ! : | + ! :   6 _RNvMs7_NtCsknDr5v74dwp_5alloc7raw_vecINtB5_6RawVecNtNtCsf8ubi3HOqB7_11sofel_write9serialize4LinkE8grow_oneBQ_  (in sofel-0322-trial) + 60  [0x1051ca01c]  mod.rs:198
+      +         ! : | + ! :     6 _RNvMs8_NtCsknDr5v74dwp_5alloc7raw_vecNtB5_11RawVecInner11finish_growCsf8ubi3HOqB7_11sofel_write  (in sofel-0322-trial) + 44  [0x1051c9e4c]  mod.rs:570
+      +         ! : | + ! 6 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4gpos4pair  (in sofel-0322-trial) + 8428  [0x104f02a2c]  gpos.rs:859
+      +         ! : | + ! : 4 DYLD-STUB$$memcpy  (in sofel-0322-trial) + 4  [0x1052ddf34]
+      +         ! : | + ! : 2 _platform_memmove  (in libsystem_platform.dylib) + 420,444  [0x1a0567f04,0x1a0567f1c]
+      +         ! : | + ! 5 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout6commonNtB2_3Sub8subtable  (in sofel-0322-trial) + 27880  [0x104eefaa8]  common.rs:351
+      +         ! : | + ! : 5 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout6commonNtB2_3Sub8subtable  (in sofel-0322-trial) + 28020  [0x104eefb34]  common.rs:351
+      +         ! : | + ! :   5 _free  (in libsystem_malloc.dylib) + 96  [0x1a0385170]
+      +         ! : | + ! 5 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4gpos4pair  (in sofel-0322-trial) + 3500  [0x104f016ec]  gpos.rs:859
+      +         ! : | + ! : 5 _RINvNvMs5_NtCsknDr5v74dwp_5alloc7raw_vecINtB8_11RawVecInnerpE7reserve21do_reserve_and_handleNtNtBa_5alloc6GlobalECsby7JE1xmUzW_12sofel_subset  (in sofel-0322-trial) + 88  [0x1051c81f4]  mod.rs:690
+      +         ! : | + ! :   5 _RNvMs8_NtCsknDr5v74dwp_5alloc7raw_vecNtB5_11RawVecInner11finish_growCsby7JE1xmUzW_12sofel_subset  (in sofel-0322-trial) + 224  [0x1051c831c]  mod.rs:580
+      +         ! : | + ! :     5 _realloc  (in libsystem_malloc.dylib) + 456  [0x1a0385358]
+      +         ! : | + ! :       5 _malloc_zone_realloc  (in libsystem_malloc.dylib) + 148  [0x1a0384b2c]
+      +         ! : | + ! :         5 xzm_malloc_zone_malloc_type_realloc  (in libsystem_malloc.dylib) + 896  [0x1a0375390]
+      +         ! : | + ! :           5 _xzm_malloc  (in libsystem_malloc.dylib) + 492  [0x1a0377fe0]
+      +         ! : | + ! 3 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout6commonNtB2_3Sub8subtable  (in sofel-0322-trial) + 25424  [0x104eef110]  common.rs:351
+      +         ! : | + ! : 3 _RNvMs1_NtCsf8ubi3HOqB7_11sofel_write9serializeNtB5_10Serializer6link16  (in sofel-0322-trial) + 140  [0x10501083c]  serialize.rs:681
+      +         ! : | + ! :   3 _RNvMs7_NtCsknDr5v74dwp_5alloc7raw_vecINtB5_6RawVecNtNtCsf8ubi3HOqB7_11sofel_write9serialize4LinkE8grow_oneBQ_  (in sofel-0322-trial) + 60  [0x1051ca01c]  mod.rs:198
+      +         ! : | + ! :     3 _RNvMs8_NtCsknDr5v74dwp_5alloc7raw_vecNtB5_11RawVecInner11finish_growCsf8ubi3HOqB7_11sofel_write  (in sofel-0322-trial) + 256  [0x1051c9f20]  mod.rs:583
+      +         ! : | + ! :       3 _xzm_xzone_malloc_tiny  (in libsystem_malloc.dylib) + 404  [0x1a0378be0]
+      +         ! : | + ! 2 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout6commonNtB2_3Sub8subtable  (in sofel-0322-trial) + 25332  [0x104eef0b4]  common.rs:351
+      +         ! : | + ! : 1 _RNvMs1_NtCsf8ubi3HOqB7_11sofel_write9serializeNtB5_10Serializer8pop_pack  (in sofel-0322-trial) + 60  [0x104ff581c]  serialize.rs:0
+      +         ! : | + ! : 1 _RNvMs1_NtCsf8ubi3HOqB7_11sofel_write9serializeNtB5_10Serializer8pop_pack  (in sofel-0322-trial) + 1188  [0x104ff5c84]  serialize.rs:580
+      +         ! : | + ! 2 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4gpos4pair  (in sofel-0322-trial) + 0  [0x104f00940]  gpos.rs:856
+      +         ! : | + ! 2 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4gpos4pair  (in sofel-0322-trial) + 20612  [0x104f059c4]  gpos.rs:858
+      +         ! : | + ! : 1 _RNvMs1_NtCsf8ubi3HOqB7_11sofel_write9serializeNtB5_10Serializer8pop_pack  (in sofel-0322-trial) + 812  [0x104ff5b0c]  mod.rs:0
+      +         ! : | + ! : 1 _RNvMs1_NtCsf8ubi3HOqB7_11sofel_write9serializeNtB5_10Serializer8pop_pack  (in sofel-0322-trial) + 1732  [0x104ff5ea4]  serialize.rs:572
+      +         ! : | + ! 2 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4gpos4pair  (in sofel-0322-trial) + 3028  [0x104f01514]  gpos.rs:859
+      +         ! : | + ! : 2 _RINvNvMs5_NtCsknDr5v74dwp_5alloc7raw_vecINtB8_11RawVecInnerpE7reserve21do_reserve_and_handleNtNtBa_5alloc6GlobalECsby7JE1xmUzW_12sofel_subset  (in sofel-0322-trial) + 88  [0x1051c81f4]  mod.rs:690
+      +         ! : | + ! :   2 _RNvMs8_NtCsknDr5v74dwp_5alloc7raw_vecNtB5_11RawVecInner11finish_growCsby7JE1xmUzW_12sofel_subset  (in sofel-0322-trial) + 224  [0x1051c831c]  mod.rs:580
+      +         ! : | + ! :     2 _realloc  (in libsystem_malloc.dylib) + 456  [0x1a0385358]
+      +         ! : | + ! :       2 _malloc_zone_realloc  (in libsystem_malloc.dylib) + 148  [0x1a0384b2c]
+      +         ! : | + ! :         1 xzm_malloc_zone_malloc_type_realloc  (in libsystem_malloc.dylib) + 1028  [0x1a0375414]
+      +         ! : | + ! :         | 1 _xzm_free  (in libsystem_malloc.dylib) + 144  [0x1a037c790]
+      +         ! : | + ! :         1 xzm_malloc_zone_realloc  (in libsystem_malloc.dylib) + 0  [0x1a0374778]
+      +         ! : | + ! 1 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout6commonNtB2_3Sub8subtable  (in sofel-0322-trial) + 12700  [0x104eebf5c]  common.rs:351
+      +         ! : | + ! : 1 _xzm_free_main  (in libsystem_malloc.dylib) + 736  [0x1a038119c]
+      +         ! : | + ! :   1 mach_absolute_time  (in libsystem_kernel.dylib) + 108  [0x1a05190f8]
+      +         ! : | + ! 1 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout6commonNtB2_3Sub8subtable  (in sofel-0322-trial) + 26280  [0x104eef468]  common.rs:351
+      +         ! : | + ! : 1 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout6commonNtB2_3Sub8subtable  (in sofel-0322-trial) + 26316  [0x104eef48c]  common.rs:351
+      +         ! : | + ! :   1 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout7closure19ligature_intersects  (in sofel-0322-trial) + 412  [0x104ef7ca8]  closure.rs:259
+      +         ! : | + ! 1 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout6commonNtB2_3Sub8subtable  (in sofel-0322-trial) + 27252  [0x104eef834]  common.rs:351
+      +         ! : | + ! : 1 _RNvMs1_NtCsf8ubi3HOqB7_11sofel_write9serializeNtB5_10Serializer8pop_pack  (in sofel-0322-trial) + 1576  [0x104ff5e08]  lib.rs:0
+      +         ! : | + ! 1 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout6commonNtB2_3Sub8subtable  (in sofel-0322-trial) + 27768  [0x104eefa38]  common.rs:351
+      +         ! : | + ! : 1 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout6commonNtB2_3Sub8subtable  (in sofel-0322-trial) + 27788  [0x104eefa4c]  common.rs:351
+      +         ! : | + ! :   1 _RNvMs1_NtCsf8ubi3HOqB7_11sofel_write9serializeNtB5_10Serializer16check_assign_u16  (in sofel-0322-trial) + 80  [0x10500f760]  serialize.rs:494
+      +         ! : | + ! 1 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout6commonNtB2_3Sub8subtable  (in sofel-0322-trial) + 13800  [0x104eec3a8]  common.rs:351
+      +         ! : | + ! 1 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4gpos4pair  (in sofel-0322-trial) + 60  [0x104f0097c]  gpos.rs:857
+      +         ! : | + ! 1 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4gpos4pair  (in sofel-0322-trial) + 11040  [0x104f03460]  gpos.rs:858
+      +         ! : | + ! : 1 _RINvNvMs5_NtCsknDr5v74dwp_5alloc7raw_vecINtB8_11RawVecInnerpE7reserve21do_reserve_and_handleNtNtBa_5alloc6GlobalECsby7JE1xmUzW_12sofel_subset  (in sofel-0322-trial) + 88  [0x1051c81f4]  mod.rs:690
+      +         ! : | + ! :   1 _RNvMs8_NtCsknDr5v74dwp_5alloc7raw_vecNtB5_11RawVecInner11finish_growCsby7JE1xmUzW_12sofel_subset  (in sofel-0322-trial) + 224  [0x1051c831c]  mod.rs:580
+      +         ! : | + ! :     1 _realloc  (in libsystem_malloc.dylib) + 456  [0x1a0385358]
+      +         ! : | + ! :       1 _malloc_zone_realloc  (in libsystem_malloc.dylib) + 148  [0x1a0384b2c]
+      +         ! : | + ! :         1 xzm_malloc_zone_malloc_type_realloc  (in libsystem_malloc.dylib) + 748  [0x1a03752fc]
+      +         ! : | + ! 1 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4gpos4pair  (in sofel-0322-trial) + 14628  [0x104f04264]  gpos.rs:858
+      +         ! : | + ! : 1 _platform_memset  (in libsystem_platform.dylib) + 200  [0x1a0567b58]
+      +         ! : | + ! 1 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4gpos4pair  (in sofel-0322-trial) + 21036  [0x104f05b6c]  gpos.rs:858
+      +         ! : | + ! : 1 _RNvMs1_NtCsf8ubi3HOqB7_11sofel_write9serializeNtB5_10Serializer15truncate_packed  (in sofel-0322-trial) + 36  [0x10500f4a0]  serialize.rs:606
+      +         ! : | + ! 1 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4gpos4pair  (in sofel-0322-trial) + 9464  [0x104f02e38]  gpos.rs:859
+      +         ! : | + ! : 1 _xzm_free_main  (in libsystem_malloc.dylib) + 816  [0x1a03811ec]
+      +         ! : | + ! 1 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4gpos4pair  (in sofel-0322-trial) + 9500  [0x104f02e5c]  gpos.rs:859
+      +         ! : | + ! : 1 _RNvMsz_NtNtNtCsknDr5v74dwp_5alloc11collections5btree3mapINtB5_8IntoIterTttttENtNtB7_7set_val9SetValZSTE10dying_nextCsby7JE1xmUzW_12sofel_subset  (in sofel-0322-trial) + 240  [0x104f134e8]  map.rs:1948
+      +         ! : | + ! 1 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4gpos4pair  (in sofel-0322-trial) + 9572  [0x104f02ea4]  gpos.rs:859
+      +         ! : | + !   1 _RNvMsz_NtNtNtCsknDr5v74dwp_5alloc11collections5btree3mapINtB5_8IntoIterTttttENtNtB7_7set_val9SetValZSTE10dying_nextCsby7JE1xmUzW_12sofel_subset  (in sofel-0322-trial) + 252  [0x104f134f4]  map.rs:1948
+      +         ! : | + 28 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout6commonNtB2_3Sub8gsubgpos  (in sofel-0322-trial) + 3084  [0x104ee1f8c]  common.rs:804
+      +         ! : | + ! 16 _RNvMs1_NtCsf8ubi3HOqB7_11sofel_write9serializeNtB5_10Serializer8pop_pack  (in sofel-0322-trial) + 1072,876,...  [0x104ff5c10,0x104ff5b4c,...]  serialize.rs:562
+      +         ! : | + ! 8 _RNvMs1_NtCsf8ubi3HOqB7_11sofel_write9serializeNtB5_10Serializer8pop_pack  (in sofel-0322-trial) + 1820  [0x104ff5efc]  serialize.rs:571
+      +         ! : | + ! : 7 _RNvMs7_NtCsknDr5v74dwp_5alloc7raw_vecINtB5_6RawVecNtNtCsf8ubi3HOqB7_11sofel_write6repack10LookupSizeE8grow_oneBQ_  (in sofel-0322-trial) + 60  [0x1051ca090]  mod.rs:198
+      +         ! : | + ! : | 7 _RNvMs8_NtCsknDr5v74dwp_5alloc7raw_vecNtB5_11RawVecInner11finish_growCsf8ubi3HOqB7_11sofel_write  (in sofel-0322-trial) + 224  [0x1051c9f00]  mod.rs:580
+      +         ! : | + ! : |   7 _realloc  (in libsystem_malloc.dylib) + 456  [0x1a0385358]
+      +         ! : | + ! : |     7 _malloc_zone_realloc  (in libsystem_malloc.dylib) + 148  [0x1a0384b2c]
+      +         ! : | + ! : |       7 xzm_malloc_zone_malloc_type_realloc  (in libsystem_malloc.dylib) + 1028  [0x1a0375414]
+      +         ! : | + ! : |         7 _xzm_free  (in libsystem_malloc.dylib) + 1068  [0x1a037cb2c]
+      +         ! : | + ! : 1 _RNvMs7_NtCsknDr5v74dwp_5alloc7raw_vecINtB5_6RawVecNtNtCsf8ubi3HOqB7_11sofel_write6repack10LookupSizeE8grow_oneBQ_  (in sofel-0322-trial) + 44  [0x1051ca080]  mod.rs:198
+      +         ! : | + ! 3 _RNvMs1_NtCsf8ubi3HOqB7_11sofel_write9serializeNtB5_10Serializer8pop_pack  (in sofel-0322-trial) + 1640  [0x104ff5e48]  serialize.rs:570
+      +         ! : | + ! : 3 _RNvMs7_NtCsknDr5v74dwp_5alloc7raw_vecINtB5_6RawVecNtNtCsf8ubi3HOqB7_11sofel_write9serialize6ObjectE8grow_oneBQ_  (in sofel-0322-trial) + 60  [0x1051ca230]  mod.rs:198
+      +         ! : | + ! :   3 _RNvMs8_NtCsknDr5v74dwp_5alloc7raw_vecNtB5_11RawVecInner11finish_growCsf8ubi3HOqB7_11sofel_write  (in sofel-0322-trial) + 224  [0x1051c9f00]  mod.rs:580
+      +         ! : | + ! :     3 _realloc  (in libsystem_malloc.dylib) + 456  [0x1a0385358]
+      +         ! : | + ! :       3 _malloc_zone_realloc  (in libsystem_malloc.dylib) + 148  [0x1a0384b2c]
+      +         ! : | + ! :         3 xzm_malloc_zone_malloc_type_realloc  (in libsystem_malloc.dylib) + 996  [0x1a03753f4]
+      +         ! : | + ! :           3 _platform_memmove  (in libsystem_platform.dylib) + 180  [0x1a0567e14]
+      +         ! : | + ! 1 _RNvMs1_NtCsf8ubi3HOqB7_11sofel_write9serializeNtB5_10Serializer8pop_pack  (in sofel-0322-trial) + 1180  [0x104ff5c7c]  serialize.rs:566
+      +         ! : | + 26 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout6commonNtB2_3Sub8gsubgpos  (in sofel-0322-trial) + 10040  [0x104ee3ab8]  common.rs:808
+      +         ! : | + ! 14 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout6commonNtB2_3Sub8lang_sys  (in sofel-0322-trial) + 1084,1180,...  [0x104ef272c,0x104ef278c,...]  common.rs:497
+      +         ! : | + ! 10 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout6commonNtB2_3Sub8lang_sys  (in sofel-0322-trial) + 1532  [0x104ef28ec]  common.rs:499
+      +         ! : | + ! : 8 _xzm_free_main  (in libsystem_malloc.dylib) + 736  [0x1a038119c]
+      +         ! : | + ! : | 8 mach_absolute_time  (in libsystem_kernel.dylib) + 108  [0x1a05190f8]
+      +         ! : | + ! : 2 _free  (in libsystem_malloc.dylib) + 36,104  [0x1a0385134,0x1a0385178]
+      +         ! : | + ! 1 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout6commonNtB2_3Sub8lang_sys  (in sofel-0322-trial) + 956  [0x104ef26ac]  common.rs:497
+      +         ! : | + ! : 1 _malloc_zone_malloc  (in libsystem_malloc.dylib) + 76  [0x1a038453c]
+      +         ! : | + ! 1 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout6commonNtB2_3Sub8lang_sys  (in sofel-0322-trial) + 1440  [0x104ef2890]  common.rs:499
+      +         ! : | + 10 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout6commonNtB2_3Sub8gsubgpos  (in sofel-0322-trial) + 10516  [0x104ee3c94]  common.rs:808
+      +         ! : | + ! 8 _RNvMs1_NtCsf8ubi3HOqB7_11sofel_write9serializeNtB5_10Serializer8pop_pack  (in sofel-0322-trial) + 136  [0x104ff5868]  serialize.rs:561
+      +         ! : | + ! 1 _RNvMs1_NtCsf8ubi3HOqB7_11sofel_write9serializeNtB5_10Serializer8pop_pack  (in sofel-0322-trial) + 1576  [0x104ff5e08]  lib.rs:0
+      +         ! : | + ! 1 _RNvMs1_NtCsf8ubi3HOqB7_11sofel_write9serializeNtB5_10Serializer8pop_pack  (in sofel-0322-trial) + 896  [0x104ff5b60]  macros.rs:0
+      +         ! : | + 8 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout6commonNtB2_3Sub8gsubgpos  (in sofel-0322-trial) + 956  [0x104ee173c]  common.rs:803
+      +         ! : | + ! 8 _RNvMNtCsby7JE1xmUzW_12sofel_subset6layoutNtB2_8Gsubgpos11lookup_list  (in sofel-0322-trial) + 288  [0x104ee743c]  mod.rs:0
+      +         ! : | + 8 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout6commonNtB2_3Sub8gsubgpos  (in sofel-0322-trial) + 8844  [0x104ee360c]  common.rs:808
+      +         ! : | + ! 4 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout6commonNtB2_3Sub8lang_sys  (in sofel-0322-trial) + 828,912,...  [0x104ef262c,0x104ef2680,...]  common.rs:497
+      +         ! : | + ! 2 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout6commonNtB2_3Sub8lang_sys  (in sofel-0322-trial) + 956  [0x104ef26ac]  common.rs:497
+      +         ! : | + ! : 2 _xzm_xzone_malloc_tiny  (in libsystem_malloc.dylib) + 452  [0x1a0378c10]
+      +         ! : | + ! 1 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout6commonNtB2_3Sub8lang_sys  (in sofel-0322-trial) + 260  [0x104ef23f4]  common.rs:486
+      +         ! : | + ! 1 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout6commonNtB2_3Sub8lang_sys  (in sofel-0322-trial) + 1324  [0x104ef281c]  common.rs:499
+      +         ! : | + 5 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout6commonNtB2_3Sub8gsubgpos  (in sofel-0322-trial) + 8140  [0x104ee334c]  common.rs:808
+      +         ! : | + ! 5 _RNvMNtCsby7JE1xmUzW_12sofel_subset6layoutNtB2_8Gsubgpos11script_list  (in sofel-0322-trial) + 272  [0x104ef22d8]  mod.rs:0
+      +         ! : | + 4 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout6commonNtB2_3Sub8gsubgpos  (in sofel-0322-trial) + 10060  [0x104ee3acc]  common.rs:808
+      +         ! : | + ! 4 _RNvMs1_NtCsf8ubi3HOqB7_11sofel_write9serializeNtB5_10Serializer8pop_pack  (in sofel-0322-trial) + 1216  [0x104ff5ca0]  serialize.rs:584
+      +         ! : | + 3 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout6commonNtB2_3Sub8gsubgpos  (in sofel-0322-trial) + 6684  [0x104ee2d9c]  common.rs:806
+      +         ! : | + ! 3 _RNvMNtCsby7JE1xmUzW_12sofel_subset6layoutNtB2_8Gsubgpos12feature_list  (in sofel-0322-trial) + 288  [0x104ef1994]  mod.rs:0
+      +         ! : | + 3 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout6commonNtB2_3Sub8gsubgpos  (in sofel-0322-trial) + 6772  [0x104ee2df4]  common.rs:806
+      +         ! : | + 2 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout6commonNtB2_3Sub8gsubgpos  (in sofel-0322-trial) + 2788  [0x104ee1e64]  common.rs:804
+      +         ! : | + ! 2 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout7closure23subtable_intersects_opt  (in sofel-0322-trial) + 2524  [0x104ee82dc]  data.rs:0
+      +         ! : | + 2 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout6commonNtB2_3Sub8gsubgpos  (in sofel-0322-trial) + 11032  [0x104ee3e98]  common.rs:808
+      +         ! : | + ! 2 _RNvMs1_NtCsf8ubi3HOqB7_11sofel_write9serializeNtB5_10Serializer8pop_pack  (in sofel-0322-trial) + 868  [0x104ff5b44]  serialize.rs:562
+      +         ! : | + 1 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout6commonNtB2_3Sub8gsubgpos  (in sofel-0322-trial) + 0  [0x104ee1380]  common.rs:789
+      +         ! : | + 1 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout6commonNtB2_3Sub8gsubgpos  (in sofel-0322-trial) + 3724  [0x104ee220c]  common.rs:804
+      +         ! : | + 1 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout6commonNtB2_3Sub8gsubgpos  (in sofel-0322-trial) + 4788  [0x104ee2634]  common.rs:806
+      +         ! : | + ! 1 _RNvMs1_NtCsf8ubi3HOqB7_11sofel_write9serializeNtB5_10Serializer4push  (in sofel-0322-trial) + 100  [0x105010480]  serialize.rs:525
+      +         ! : | + 1 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout6commonNtB2_3Sub8gsubgpos  (in sofel-0322-trial) + 6884  [0x104ee2e64]  common.rs:806
+      +         ! : | + ! 1 _RNvMs1_NtCsf8ubi3HOqB7_11sofel_write9serializeNtB5_10Serializer8pop_pack  (in sofel-0322-trial) + 136  [0x104ff5868]  serialize.rs:561
+      +         ! : | + 1 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout6commonNtB2_3Sub8gsubgpos  (in sofel-0322-trial) + 7028  [0x104ee2ef4]  common.rs:806
+      +         ! : | + ! 1 _RNvMs1_NtCsf8ubi3HOqB7_11sofel_write9serializeNtB5_10Serializer8pop_pack  (in sofel-0322-trial) + 1576  [0x104ff5e08]  lib.rs:0
+      +         ! : | + 1 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout6commonNtB2_3Sub8gsubgpos  (in sofel-0322-trial) + 9108  [0x104ee3714]  common.rs:808
+      +         ! : | + ! 1 _RNvMs1_NtCsf8ubi3HOqB7_11sofel_write9serializeNtB5_10Serializer8pop_pack  (in sofel-0322-trial) + 1264  [0x104ff5cd0]  serialize.rs:585
+      +         ! : | + !   1 _platform_memcmp  (in libsystem_platform.dylib) + 196  [0x1a0565234]
+      +         ! : | + 1 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout6commonNtB2_3Sub8gsubgpos  (in sofel-0322-trial) + 10020  [0x104ee3aa4]  common.rs:808
+      +         ! : | +   1 _RNvMs1_NtCsf8ubi3HOqB7_11sofel_write9serializeNtB5_10Serializer4push  (in sofel-0322-trial) + 152  [0x1050104b4]  serialize.rs:526
+      +         ! : | 168 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6tables4cmap6subset  (in sofel-0322-trial) + 1788  [0x104f2fc3c]  cmap.rs:138
+      +         ! : | + 79 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6tables4cmap9serialize  (in sofel-0322-trial) + 632  [0x104f3010c]  cmap.rs:183
+      +         ! : | + ! 54 _RNvMs_NtCsby7JE1xmUzW_12sofel_subset10cmap_accelNtB4_8Subtable16collect_unicodes  (in sofel-0322-trial) + 1396,1480,...  [0x104f30fb4,0x104f31008,...]  cmap_accel.rs:278
+      +         ! : | + ! 23 _RNvMs_NtCsby7JE1xmUzW_12sofel_subset10cmap_accelNtB4_8Subtable16collect_unicodes  (in sofel-0322-trial) + 1544  [0x104f31048]  cmap_accel.rs:278
+      +         ! : | + ! : 13 _RNvNtCsby7JE1xmUzW_12sofel_subset3set11raw_add_vec  (in sofel-0322-trial) + 80,68  [0x104f37510,0x104f37504]  set.rs:431
+      +         ! : | + ! : 8 _RNvNtCsby7JE1xmUzW_12sofel_subset3set7raw_add  (in sofel-0322-trial) + 64  [0x104f36500]  set.rs:371
+      +         ! : | + ! : 2 _RNvNtCsby7JE1xmUzW_12sofel_subset3set11raw_add_vec  (in sofel-0322-trial) + 1048  [0x104f378d8]  set.rs:431
+      +         ! : | + ! :   2 _RNvMs7_NtCsknDr5v74dwp_5alloc7raw_vecINtB5_6RawVecNtNtNtCsf8ubi3HOqB7_11sofel_write6repack4pack8OverflowE8grow_oneBS_  (in sofel-0322-trial) + 60  [0x1051ca1c0]  mod.rs:198
+      +         ! : | + ! :     2 _RNvMs8_NtCsknDr5v74dwp_5alloc7raw_vecNtB5_11RawVecInner11finish_growCsf8ubi3HOqB7_11sofel_write  (in sofel-0322-trial) + 224  [0x1051c9f00]  mod.rs:580
+      +         ! : | + ! :       1 _realloc  (in libsystem_malloc.dylib) + 252  [0x1a038528c]
+      +         ! : | + ! :       + 1 xzm_malloc_zone_size  (in libsystem_malloc.dylib) + 0  [0x1a0374304]
+      +         ! : | + ! :       1 _realloc  (in libsystem_malloc.dylib) + 456  [0x1a0385358]
+      +         ! : | + ! :         1 _malloc_zone_realloc  (in libsystem_malloc.dylib) + 148  [0x1a0384b2c]
+      +         ! : | + ! :           1 xzm_malloc_zone_malloc_type_realloc  (in libsystem_malloc.dylib) + 996  [0x1a03753f4]
+      +         ! : | + ! :             1 _platform_memmove  (in libsystem_platform.dylib) + 428  [0x1a0567f0c]
+      +         ! : | + ! 2 _RNvNtCsby7JE1xmUzW_12sofel_subset3set11raw_add_vec  (in sofel-0322-trial) + 716  [0x104f3778c]  set.rs:448
+      +         ! : | + 36 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6tables4cmap9serialize  (in sofel-0322-trial) + 828  [0x104f301d0]  cmap.rs:193
+      +         ! : | + ! 24 _RNvMs_NtCsby7JE1xmUzW_12sofel_subset10cmap_accelNtB4_8Subtable16collect_unicodes  (in sofel-0322-trial) + 628  [0x104f30cb4]  cmap_accel.rs:316
+      +         ! : | + ! : 19 _RNvNtCsby7JE1xmUzW_12sofel_subset3set7raw_add  (in sofel-0322-trial) + 36  [0x104f364e4]  set.rs:371
+      +         ! : | + ! : 2 _RNvNtCsby7JE1xmUzW_12sofel_subset3set11raw_add_vec  (in sofel-0322-trial) + 68  [0x104f37504]  set.rs:431
+      +         ! : | + ! : 2 _RNvNtCsby7JE1xmUzW_12sofel_subset3set11raw_add_vec  (in sofel-0322-trial) + 176  [0x104f37570]  set.rs:434
+      +         ! : | + ! : 1 _RNvNtCsby7JE1xmUzW_12sofel_subset3set7raw_add  (in sofel-0322-trial) + 24  [0x104f364d8]  set.rs:370
+      +         ! : | + ! 5 _RNvMs_NtCsby7JE1xmUzW_12sofel_subset10cmap_accelNtB4_8Subtable16collect_unicodes  (in sofel-0322-trial) + 600  [0x104f30c98]  cmap_accel.rs:313
+      +         ! : | + ! 4 _RNvMs_NtCsby7JE1xmUzW_12sofel_subset10cmap_accelNtB4_8Subtable16collect_unicodes  (in sofel-0322-trial) + 472  [0x104f30c18]  cmap_accel.rs:294
+      +         ! : | + ! 2 _RNvMs_NtCsby7JE1xmUzW_12sofel_subset10cmap_accelNtB4_8Subtable16collect_unicodes  (in sofel-0322-trial) + 612  [0x104f30ca4]  cmap_accel.rs:316
+      +         ! : | + ! 1 _RNvMs_NtCsby7JE1xmUzW_12sofel_subset10cmap_accelNtB4_8Subtable16collect_unicodes  (in sofel-0322-trial) + 352  [0x104f30ba0]  cmap_accel.rs:291
+      +         ! : | + 33 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6tables4cmap9serialize  (in sofel-0322-trial) + 2320  [0x104f307a4]  cmap.rs:194
+      +         ! : | + ! 20 _RNvMs_NtCsby7JE1xmUzW_12sofel_subset10cmap_accelNtB4_8Subtable16collect_unicodes  (in sofel-0322-trial) + 1396,1408,...  [0x104f30fb4,0x104f30fc0,...]  cmap_accel.rs:278
+      +         ! : | + ! 13 _RNvMs_NtCsby7JE1xmUzW_12sofel_subset10cmap_accelNtB4_8Subtable16collect_unicodes  (in sofel-0322-trial) + 1544  [0x104f31048]  cmap_accel.rs:278
+      +         ! : | + !   7 _RNvNtCsby7JE1xmUzW_12sofel_subset3set11raw_add_vec  (in sofel-0322-trial) + 176  [0x104f37570]  set.rs:434
+      +         ! : | + !   4 _RNvNtCsby7JE1xmUzW_12sofel_subset3set11raw_add_vec  (in sofel-0322-trial) + 1048  [0x104f378d8]  set.rs:431
+      +         ! : | + !   | 3 _RNvMs7_NtCsknDr5v74dwp_5alloc7raw_vecINtB5_6RawVecNtNtNtCsf8ubi3HOqB7_11sofel_write6repack4pack8OverflowE8grow_oneBS_  (in sofel-0322-trial) + 60  [0x1051ca1c0]  mod.rs:198
+      +         ! : | + !   | + 3 _RNvMs8_NtCsknDr5v74dwp_5alloc7raw_vecNtB5_11RawVecInner11finish_growCsf8ubi3HOqB7_11sofel_write  (in sofel-0322-trial) + 224  [0x1051c9f00]  mod.rs:580
+      +         ! : | + !   | +   3 _realloc  (in libsystem_malloc.dylib) + 456  [0x1a0385358]
+      +         ! : | + !   | +     3 _malloc_zone_realloc  (in libsystem_malloc.dylib) + 148  [0x1a0384b2c]
+      +         ! : | + !   | +       2 xzm_malloc_zone_malloc_type_realloc  (in libsystem_malloc.dylib) + 1028  [0x1a0375414]
+      +         ! : | + !   | +       ! 1 _xzm_free  (in libsystem_malloc.dylib) + 1384  [0x1a037cc68]
+      +         ! : | + !   | +       ! : 1 mach_absolute_time  (in libsystem_kernel.dylib) + 108  [0x1a05190f8]
+      +         ! : | + !   | +       ! 1 _xzm_free  (in libsystem_malloc.dylib) + 1480  [0x1a037ccc8]
+      +         ! : | + !   | +       1 xzm_malloc_zone_malloc_type_realloc  (in libsystem_malloc.dylib) + 996  [0x1a03753f4]
+      +         ! : | + !   | +         1 _platform_memmove  (in libsystem_platform.dylib) + 428  [0x1a0567f0c]
+      +         ! : | + !   | 1 _RNvMs7_NtCsknDr5v74dwp_5alloc7raw_vecINtB5_6RawVecNtNtNtCsf8ubi3HOqB7_11sofel_write6repack4pack8OverflowE8grow_oneBS_  (in sofel-0322-trial) + 44  [0x1051ca1b0]  mod.rs:198
+      +         ! : | + !   1 _RNvNtCsby7JE1xmUzW_12sofel_subset3set7raw_add  (in sofel-0322-trial) + 168  [0x104f36568]  set.rs:0
+      +         ! : | + !   1 _RNvNtCsby7JE1xmUzW_12sofel_subset3set7raw_add  (in sofel-0322-trial) + 64  [0x104f36500]  set.rs:371
+      +         ! : | + 13 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6tables4cmap9serialize  (in sofel-0322-trial) + 692  [0x104f30148]  cmap.rs:185
+      +         ! : | + ! 10 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6tables4cmap11copy_record  (in sofel-0322-trial) + 7452,884,...  [0x104f3321c,0x104f31874,...]  cmap.rs:243
+      +         ! : | + ! 2 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6tables4cmap11copy_record  (in sofel-0322-trial) + 12172  [0x104f3448c]  cmap.rs:257
+      +         ! : | + ! : 2 _RNvMs7_NtCsknDr5v74dwp_5alloc7raw_vecINtB5_6RawVecNtNtCsf8ubi3HOqB7_11sofel_write9serialize4LinkE8grow_oneBQ_  (in sofel-0322-trial) + 60  [0x1051ca01c]  mod.rs:198
+      +         ! : | + ! :   2 _RNvMs8_NtCsknDr5v74dwp_5alloc7raw_vecNtB5_11RawVecInner11finish_growCsf8ubi3HOqB7_11sofel_write  (in sofel-0322-trial) + 256  [0x1051c9f20]  mod.rs:583
+      +         ! : | + ! :     2 _malloc_zone_malloc  (in libsystem_malloc.dylib) + 76  [0x1a038453c]
+      +         ! : | + ! 1 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6tables4cmap11copy_record  (in sofel-0322-trial) + 200  [0x104f315c8]  cmap.rs:237
+      +         ! : | + 7 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6tables4cmap9serialize  (in sofel-0322-trial) + 1660,2604,...  [0x104f30510,0x104f308c0,...]  cmap.rs:194
+      +         ! : | 57 _RNvYNCNvMs_NtCsby7JE1xmUzW_12sofel_subset6tablesNtNtBb_4plan4Plan12subset_table0INtNtNtCsaHfKWZq67oM_4core3ops8function6FnOnceTRBK_RNtCsa9jVLw2ZKER_10sofel_font4FontNtNtCsjdusJoZBEZ8_10sofel_read5types3TagRShQNtNtCsf8ubi3HOqB7_11sofel_write9serialize10SerializerQNtB9_10TableArenaEE9call_onceBb_  (in sofel-0322-trial) + 324  [0x104ecab04]  function.rs:250
+      +         ! : | + 26 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6tables4glyf11copy_glyphs  (in sofel-0322-trial) + 2284,1168,...  [0x104f4d7ec,0x104f4d390,...]  glyf.rs:849
+      +         ! : | + 17 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6tables4glyf11copy_glyphs  (in sofel-0322-trial) + 676  [0x104f4d1a4]  glyf.rs:809
+      +         ! : | + ! 3 _RNvMs_NtNtCsby7JE1xmUzW_12sofel_subset6tables4glyfNtB4_5Glyph17valid_trimmed_len  (in sofel-0322-trial) + 28  [0x104f4ebf8]  glyf.rs:279
+      +         ! : | + ! 3 _RNvMs_NtNtCsby7JE1xmUzW_12sofel_subset6tables4glyfNtB4_5Glyph17valid_trimmed_len  (in sofel-0322-trial) + 88,116  [0x104f4ec34,0x104f4ec50]  glyf.rs:288
+      +         ! : | + ! 3 _RNvMs_NtNtCsby7JE1xmUzW_12sofel_subset6tables4glyfNtB4_5Glyph17valid_trimmed_len  (in sofel-0322-trial) + 204  [0x104f4eca8]  glyf.rs:303
+      +         ! : | + ! 3 _RNvMs_NtNtCsby7JE1xmUzW_12sofel_subset6tables4glyfNtB4_5Glyph17valid_trimmed_len  (in sofel-0322-trial) + 256  [0x104f4ecdc]  glyf.rs:311
+      +         ! : | + ! 2 _RNvMs_NtNtCsby7JE1xmUzW_12sofel_subset6tables4glyfNtB4_5Glyph17valid_trimmed_len  (in sofel-0322-trial) + 212  [0x104f4ecb0]  glyf.rs:0
+      +         ! : | + ! 2 _RNvMs_NtNtCsby7JE1xmUzW_12sofel_subset6tables4glyfNtB4_5Glyph17valid_trimmed_len  (in sofel-0322-trial) + 276  [0x104f4ecf0]  glyf.rs:315
+      +         ! : | + ! 1 _RNvMs_NtNtCsby7JE1xmUzW_12sofel_subset6tables4glyfNtB4_5Glyph17valid_trimmed_len  (in sofel-0322-trial) + 244  [0x104f4ecd0]  glyf.rs:308
+      +         ! : | + 7 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6tables4glyf11copy_glyphs  (in sofel-0322-trial) + 2204  [0x104f4d79c]  glyf.rs:849
+      +         ! : | + ! 7 _platform_memmove  (in libsystem_platform.dylib) + 204  [0x1a0567e2c]
+      +         ! : | + 2 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6tables4glyf11copy_glyphs  (in sofel-0322-trial) + 3476  [0x104f4dc94]  glyf.rs:891
+      +         ! : | + ! 2 _platform_memmove  (in libsystem_platform.dylib) + 180  [0x1a0567e14]
+      +         ! : | + 2 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6tables4glyf11copy_glyphs  (in sofel-0322-trial) + 3840  [0x104f4de00]  glyf.rs:903
+      +         ! : | + ! 1 _free  (in libsystem_malloc.dylib) + 56  [0x1a0385148]
+      +         ! : | + ! 1 free  (in libsystem_malloc.dylib) + 0  [0x1a03466f0]
+      +         ! : | + 1 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6tables4glyf11copy_glyphs  (in sofel-0322-trial) + 564  [0x104f4d134]  glyf.rs:800
+      +         ! : | + 1 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6tables4glyf11copy_glyphs  (in sofel-0322-trial) + 640  [0x104f4d180]  glyf.rs:807
+      +         ! : | + 1 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6tables4glyf11copy_glyphs  (in sofel-0322-trial) + 2064  [0x104f4d710]  glyf.rs:849
+      +         ! : | +   1 _platform_memmove  (in libsystem_platform.dylib) + 428  [0x1a0567f0c]
+      +         ! : | 36 _RNvNtCsby7JE1xmUzW_12sofel_subset6tables4gdef  (in sofel-0322-trial) + 3904  [0x104edb850]  mod.rs:517
+      +         ! : | + 14 _RNCINvMs4_NtNtCsby7JE1xmUzW_12sofel_subset6layout4dataNtB8_3Cls12subset_pairsNCNvMNtBa_6commonNtB1i_3Sub16class_def_subsets_0NCB1f_s0_0E0Bc_  (in sofel-0322-trial) + 452,440,...  [0x104f0d8dc,0x104f0d8d0,...]  bits.rs:0
+      +         ! : | + 7 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout6commonNtB2_3Sub16class_def_subset  (in sofel-0322-trial) + 7364,7376,...  [0x104efb6c4,0x104efb6d0,...]  common.rs:288
+      +         ! : | + 6 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout6commonNtB2_3Sub16class_def_subset  (in sofel-0322-trial) + 4940  [0x104efad4c]  common.rs:244
+      +         ! : | + ! 5 _RNCINvMs4_NtNtCsby7JE1xmUzW_12sofel_subset6layout4dataNtB8_3Cls12subset_pairsNCNvMNtBa_6commonNtB1i_3Sub16class_def_subsets_0NCB1f_s0_0E0Bc_  (in sofel-0322-trial) + 276  [0x104f0d82c]  data.rs:1040
+      +         ! : | + ! : 5 _RNvMs7_NtCsknDr5v74dwp_5alloc7raw_vecINtB5_6RawVecNtNtNtCsf8ubi3HOqB7_11sofel_write6repack4pack8OverflowE8grow_oneBS_  (in sofel-0322-trial) + 60  [0x1051ca1c0]  mod.rs:198
+      +         ! : | + ! :   4 _RNvMs8_NtCsknDr5v74dwp_5alloc7raw_vecNtB5_11RawVecInner11finish_growCsf8ubi3HOqB7_11sofel_write  (in sofel-0322-trial) + 256  [0x1051c9f20]  mod.rs:583
+      +         ! : | + ! :   | 4 malloc  (in libsystem_malloc.dylib) + 0  [0x1a0345ce8]
+      +         ! : | + ! :   1 _RNvMs8_NtCsknDr5v74dwp_5alloc7raw_vecNtB5_11RawVecInner11finish_growCsf8ubi3HOqB7_11sofel_write  (in sofel-0322-trial) + 224  [0x1051c9f00]  mod.rs:580
+      +         ! : | + ! :     1 _realloc  (in libsystem_malloc.dylib) + 456  [0x1a0385358]
+      +         ! : | + ! :       1 _malloc_zone_realloc  (in libsystem_malloc.dylib) + 148  [0x1a0384b2c]
+      +         ! : | + ! :         1 xzm_malloc_zone_malloc_type_realloc  (in libsystem_malloc.dylib) + 1028  [0x1a0375414]
+      +         ! : | + ! :           1 _xzm_free  (in libsystem_malloc.dylib) + 1384  [0x1a037cc68]
+      +         ! : | + ! :             1 mach_absolute_time  (in libsystem_kernel.dylib) + 108  [0x1a05190f8]
+      +         ! : | + ! 1 _RNCINvMs4_NtNtCsby7JE1xmUzW_12sofel_subset6layout4dataNtB8_3Cls12subset_pairsNCNvMNtBa_6commonNtB1i_3Sub16class_def_subsets_0NCB1f_s0_0E0Bc_  (in sofel-0322-trial) + 192  [0x104f0d7d8]  data.rs:1041
+      +         ! : | + 5 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout6commonNtB2_3Sub16class_def_subset  (in sofel-0322-trial) + 7212  [0x104efb62c]  common.rs:288
+      +         ! : | + ! 5 _RINvNvMs5_NtCsknDr5v74dwp_5alloc7raw_vecINtB8_11RawVecInnerpE7reserve21do_reserve_and_handleNtNtBa_5alloc6GlobalECsby7JE1xmUzW_12sofel_subset  (in sofel-0322-trial) + 88  [0x1051c81f4]  mod.rs:690
+      +         ! : | + !   5 _RNvMs8_NtCsknDr5v74dwp_5alloc7raw_vecNtB5_11RawVecInner11finish_growCsby7JE1xmUzW_12sofel_subset  (in sofel-0322-trial) + 224  [0x1051c831c]  mod.rs:580
+      +         ! : | + !     5 _realloc  (in libsystem_malloc.dylib) + 456  [0x1a0385358]
+      +         ! : | + !       5 _malloc_zone_realloc  (in libsystem_malloc.dylib) + 148  [0x1a0384b2c]
+      +         ! : | + !         5 xzm_malloc_zone_malloc_type_realloc  (in libsystem_malloc.dylib) + 896  [0x1a0375390]
+      +         ! : | + !           5 _xzm_malloc  (in libsystem_malloc.dylib) + 184  [0x1a0377eac]
+      +         ! : | + 2 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout6commonNtB2_3Sub16class_def_subset  (in sofel-0322-trial) + 4744,4868  [0x104efac88,0x104efad04]  common.rs:244
+      +         ! : | + 2 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout6commonNtB2_3Sub16class_def_subset  (in sofel-0322-trial) + 8992  [0x104efbd20]  common.rs:288
+      +         ! : | +   2 _RNvMs7_NtCsknDr5v74dwp_5alloc7raw_vecINtB5_6RawVecTmmmEE8grow_oneCsf8ubi3HOqB7_11sofel_write  (in sofel-0322-trial) + 60  [0x1051ca128]  mod.rs:198
+      +         ! : | +     2 _RNvMs8_NtCsknDr5v74dwp_5alloc7raw_vecNtB5_11RawVecInner11finish_growCsf8ubi3HOqB7_11sofel_write  (in sofel-0322-trial) + 224  [0x1051c9f00]  mod.rs:580
+      +         ! : | +       2 _realloc  (in libsystem_malloc.dylib) + 456  [0x1a0385358]
+      +         ! : | +         2 _malloc_zone_realloc  (in libsystem_malloc.dylib) + 148  [0x1a0384b2c]
+      +         ! : | +           2 xzm_malloc_zone_malloc_type_realloc  (in libsystem_malloc.dylib) + 56,220  [0x1a0375048,0x1a03750ec]
+      +         ! : | 13 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6tables4name6subset  (in sofel-0322-trial) + 0  [0x104eddd48]  name.rs:16
+      +         ! : | 10 _RNvNtCsby7JE1xmUzW_12sofel_subset6tables8gsubgpos  (in sofel-0322-trial) + 0,12  [0x104edf5f0,0x104edf5fc]  mod.rs:522
+      +         ! : | 9 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6tables4hdmx6subset  (in sofel-0322-trial) + 548  [0x104ed94e4]  hdmx.rs:62
+      +         ! : | + 9 _xzm_free_main  (in libsystem_malloc.dylib) + 232  [0x1a0380fa4]
+      +         ! : | 8 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6tables4name6subset  (in sofel-0322-trial) + 52  [0x104eddd7c]  name.rs:27
+      +         ! : | 7 _RNvNtCsby7JE1xmUzW_12sofel_subset6tables4gdef  (in sofel-0322-trial) + 4024,3948  [0x104edb8c8,0x104edb87c]  mod.rs:517
+      +         ! : | 7 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6tables4name6subset  (in sofel-0322-trial) + 4476  [0x104edeec4]  name.rs:150
+      +         ! : | 6 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6tables4name6subset  (in sofel-0322-trial) + 3512,3208,...  [0x104edeb00,0x104ede9d0,...]  name.rs:119
+      +         ! : | 5 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6tables4hdmx6subset  (in sofel-0322-trial) + 588  [0x104ed950c]  hdmx.rs:51
+      +         ! : | + 5 _xzm_xzone_malloc_tiny  (in libsystem_malloc.dylib) + 96  [0x1a0378aac]
+      +         ! : | 5 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6tables4post6subset  (in sofel-0322-trial) + 56  [0x104ed0678]  post.rs:117
+      +         ! : | 4 _RNvYNCNvMs_NtCsby7JE1xmUzW_12sofel_subset6tablesNtNtBb_4plan4Plan12subset_table0INtNtNtCsaHfKWZq67oM_4core3ops8function6FnOnceTRBK_RNtCsa9jVLw2ZKER_10sofel_font4FontNtNtCsjdusJoZBEZ8_10sofel_read5types3TagRShQNtNtCsf8ubi3HOqB7_11sofel_write9serialize10SerializerQNtB9_10TableArenaEE9call_onceBb_  (in sofel-0322-trial) + 84  [0x104ecaa14]  function.rs:250
+      +         ! : | 3 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6tables4maxp6subset  (in sofel-0322-trial) + 132  [0x104eccc84]  maxp.rs:29
+      +         ! : | 3 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6tables4name6subset  (in sofel-0322-trial) + 4480  [0x104edeec8]  name.rs:150
+      +         ! : | + 3 _RNvMs7_NtCsknDr5v74dwp_5alloc7raw_vecINtB5_6RawVecNtNtCsf8ubi3HOqB7_11sofel_write9serialize4LinkE8grow_oneBQ_  (in sofel-0322-trial) + 60  [0x1051ca01c]  mod.rs:198
+      +         ! : | +   3 _RNvMs8_NtCsknDr5v74dwp_5alloc7raw_vecNtB5_11RawVecInner11finish_growCsf8ubi3HOqB7_11sofel_write  (in sofel-0322-trial) + 224  [0x1051c9f00]  mod.rs:580
+      +         ! : | +     3 realloc  (in libsystem_malloc.dylib) + 0  [0x1a03478f4]
+      +         ! : | 2 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6tables4maxp6subset  (in sofel-0322-trial) + 868  [0x104eccf64]  maxp.rs:49
+      +         ! : | 2 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6tables4name6subset  (in sofel-0322-trial) + 4416  [0x104edee88]  name.rs:149
+      +         ! : | + 1 _RNvMs1_NtCsf8ubi3HOqB7_11sofel_write9serializeNtB5_10Serializer8pop_pack  (in sofel-0322-trial) + 1576  [0x104ff5e08]  lib.rs:0
+      +         ! : | + 1 _RNvMs1_NtCsf8ubi3HOqB7_11sofel_write9serializeNtB5_10Serializer8pop_pack  (in sofel-0322-trial) + 1236  [0x104ff5cb4]  serialize.rs:585
+      +         ! : | 1 _RNvNtCsby7JE1xmUzW_12sofel_subset6tables4gdef  (in sofel-0322-trial) + 0  [0x104eda910]  mod.rs:501
+      +         ! : | 1 _RNvNtCsby7JE1xmUzW_12sofel_subset6tables4gdef  (in sofel-0322-trial) + 72  [0x104eda958]  mod.rs:513
+      +         ! : | + 1 _RNvNtNtCsjdusJoZBEZ8_10sofel_read6layout8sanitize6assess  (in sofel-0322-trial) + 1364  [0x104df04cc]  mod.rs:69
+      +         ! : | 1 _RNvNtCsby7JE1xmUzW_12sofel_subset6tables4gdef  (in sofel-0322-trial) + 3052  [0x104edb4fc]  mod.rs:517
+      +         ! : | + 1 _RNvMs1_NtCsf8ubi3HOqB7_11sofel_write9serializeNtB5_10Serializer4push  (in sofel-0322-trial) + 112  [0x10501048c]  serialize.rs:525
+      +         ! : | +   1 _malloc_zone_malloc  (in libsystem_malloc.dylib) + 44  [0x1a038451c]
+      +         ! : | 1 _RNvNtCsby7JE1xmUzW_12sofel_subset6tables4gdef  (in sofel-0322-trial) + 3616  [0x104edb730]  mod.rs:517
+      +         ! : | + 1 _RNvMs1_NtCsf8ubi3HOqB7_11sofel_write9serializeNtB5_10Serializer15truncate_packed  (in sofel-0322-trial) + 300  [0x10500f5a8]  serialize.rs:618
+      +         ! : | 1 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6tables3os26subset  (in sofel-0322-trial) + 2780  [0x104ed261c]  os2.rs:108
+      +         ! : | 1 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6tables3os26subset  (in sofel-0322-trial) + 0  [0x104ed1b40]  os2.rs:75
+      +         ! : | 1 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6tables4cmap6subset  (in sofel-0322-trial) + 1080  [0x104f2f978]  cmap.rs:115
+      +         ! : | 1 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6tables4hdmx6subset  (in sofel-0322-trial) + 792  [0x104ed95d8]  hdmx.rs:52
+      +         ! : | + 1 _platform_memset  (in libsystem_platform.dylib) + 136  [0x1a0567b18]
+      +         ! : | 1 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6tables4name6subset  (in sofel-0322-trial) + 2776  [0x104ede820]  name.rs:104
+      +         ! : | 1 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6tables4name6subset  (in sofel-0322-trial) + 4268  [0x104ededf4]  name.rs:147
+      +         ! : | + 1 _RNvMs1_NtCsf8ubi3HOqB7_11sofel_write9serializeNtB5_10Serializer4push  (in sofel-0322-trial) + 204  [0x1050104e8]  serialize.rs:526
+      +         ! : | 1 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6tables4name6subset  (in sofel-0322-trial) + 4364  [0x104edee54]  name.rs:148
+      +         ! : | 1 _RNvNtNtCsby7JE1xmUzW_12sofel_subset6tables4name6subset  (in sofel-0322-trial) + 2272  [0x104ede628]  set.rs:0
+      +         ! : | 1 _RNvYNCNvMs_NtCsby7JE1xmUzW_12sofel_subset6tablesNtNtBb_4plan4Plan12subset_table0INtNtNtCsaHfKWZq67oM_4core3ops8function6FnOnceTRBK_RNtCsa9jVLw2ZKER_10sofel_font4FontNtNtCsjdusJoZBEZ8_10sofel_read5types3TagRShQNtNtCsf8ubi3HOqB7_11sofel_write9serialize10SerializerQNtB9_10TableArenaEE9call_onceBb_  (in sofel-0322-trial) + 152  [0x104ecaa58]  function.rs:250
+      +         ! : |   1 _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6tables4glyfNtB2_9GlyfAccel3new  (in sofel-0322-trial) + 196  [0x104f49584]  glyf.rs:134
+      +         ! : 30 _RNvMs_NtCsby7JE1xmUzW_12sofel_subset6tablesNtNtB6_4plan4Plan7execute  (in sofel-0322-trial) + 16452  [0x104eb6704]  mod.rs:272
+      +         ! : | 10 _RNvNtCsf8ubi3HOqB7_11sofel_write4sfnt10build_sfnt  (in sofel-0322-trial) + 956  [0x10501122c]  sfnt.rs:33
+      +         ! : | + 10 _platform_memmove  (in libsystem_platform.dylib) + 180,12  [0x1a0567e14,0x1a0567d6c]
+      +         ! : | 10 _RNvNtCsf8ubi3HOqB7_11sofel_write4sfnt10build_sfnt  (in sofel-0322-trial) + 892,1440,...  [0x1050111ec,0x105011410,...]  sfnt.rs:33
+      +         ! : | 9 _RNvNtCsf8ubi3HOqB7_11sofel_write4sfnt10build_sfnt  (in sofel-0322-trial) + 2556  [0x10501186c]  sfnt.rs:33
+      +         ! : | + 9 _RINvNtNtNtNtCsaHfKWZq67oM_4core5slice4sort6shared9smallsort25insertion_sort_shift_leftNtNvNtCsf8ubi3HOqB7_11sofel_write4sfnt18build_sfnt_ordered5EntryNCINvMNtCsknDr5v74dwp_5alloc5sliceSB1m_11sort_by_keyNtNtCsjdusJoZBEZ8_10sofel_read5types3TagNCB1o_0E0EB1s_  (in sofel-0322-trial) + 140,124  [0x1050119e4,0x1050119d4]  smallsort.rs:596
+      +         ! : | 1 _RNvNtCsf8ubi3HOqB7_11sofel_write4sfnt10build_sfnt  (in sofel-0322-trial) + 460  [0x10501103c]  sfnt.rs:33
+      +         ! : |   1 _xzm_xzone_malloc_small_freelist  (in libsystem_malloc.dylib) + 100  [0x1a0378eb0]
+      +         ! : 29 _RNvMs_NtCsby7JE1xmUzW_12sofel_subset6tablesNtNtB6_4plan4Plan7execute  (in sofel-0322-trial) + 14568  [0x104eb5fa8]  mod.rs:240
+      +         ! : | 29 _RINvNvMs5_NtCsknDr5v74dwp_5alloc7raw_vecINtB8_11RawVecInnerpE7reserve21do_reserve_and_handleNtNtBa_5alloc6GlobalECsf8ubi3HOqB7_11sofel_write  (in sofel-0322-trial) + 88  [0x1051c9c30]  mod.rs:690
+      +         ! : |   29 _RNvMs8_NtCsknDr5v74dwp_5alloc7raw_vecNtB5_11RawVecInner11finish_growCsf8ubi3HOqB7_11sofel_write  (in sofel-0322-trial) + 224  [0x1051c9f00]  mod.rs:580
+      +         ! : |     29 _realloc  (in libsystem_malloc.dylib) + 456  [0x1a0385358]
+      +         ! : |       29 _malloc_zone_realloc  (in libsystem_malloc.dylib) + 148  [0x1a0384b2c]
+      +         ! : |         28 xzm_malloc_zone_malloc_type_realloc  (in libsystem_malloc.dylib) + 996  [0x1a03753f4]
+      +         ! : |         + 28 _platform_memmove  (in libsystem_platform.dylib) + 88,96  [0x1a0567db8,0x1a0567dc0]
+      +         ! : |         1 xzm_malloc_zone_malloc_type_realloc  (in libsystem_malloc.dylib) + 524  [0x1a037521c]
+      +         ! : 22 _RNvMs_NtCsby7JE1xmUzW_12sofel_subset6tablesNtNtB6_4plan4Plan7execute  (in sofel-0322-trial) + 6760  [0x104eb4128]  mod.rs:240
+      +         ! : | 21 _platform_memmove  (in libsystem_platform.dylib) + 180  [0x1a0567e14]
+      +         ! : | 1 _RNvMs_NtCsby7JE1xmUzW_12sofel_subset6tablesNtNtB6_4plan4Plan7execute  (in sofel-0322-trial) + 13192  [0x104eb5a48]  mod.rs:240
+      +         ! : 21 _RNvMs_NtCsby7JE1xmUzW_12sofel_subset6tablesNtNtB6_4plan4Plan7execute  (in sofel-0322-trial) + 7352  [0x104eb4378]  mod.rs:240
+      +         ! : | 5 _RNvNtCsf8ubi3HOqB7_11sofel_write9serialize21resolve_in_order_into  (in sofel-0322-trial) + 1180  [0x104ff6450]  mod.rs:0
+      +         ! : | 5 _RNvNtCsf8ubi3HOqB7_11sofel_write9serialize21resolve_in_order_into  (in sofel-0322-trial) + 364  [0x104ff6120]  serialize.rs:838
+      +         ! : | 4 _RNvNtCsf8ubi3HOqB7_11sofel_write9serialize21resolve_in_order_into  (in sofel-0322-trial) + 520  [0x104ff61bc]  serialize.rs:844
+      +         ! : | + 4 _platform_memmove  (in libsystem_platform.dylib) + 180,204,...  [0x1a0567e14,0x1a0567e2c,...]
+      +         ! : | 2 _RNvNtCsf8ubi3HOqB7_11sofel_write9serialize21resolve_in_order_into  (in sofel-0322-trial) + 164  [0x104ff6058]  serialize.rs:837
+      +         ! : | + 2 _RINvNvMs5_NtCsknDr5v74dwp_5alloc7raw_vecINtB8_11RawVecInnerpE7reserve21do_reserve_and_handleNtNtBa_5alloc6GlobalECsf8ubi3HOqB7_11sofel_write  (in sofel-0322-trial) + 88  [0x1051c9c30]  mod.rs:690
+      +         ! : | +   2 _RNvMs8_NtCsknDr5v74dwp_5alloc7raw_vecNtB5_11RawVecInner11finish_growCsf8ubi3HOqB7_11sofel_write  (in sofel-0322-trial) + 224  [0x1051c9f00]  mod.rs:580
+      +         ! : | +     1 _realloc  (in libsystem_malloc.dylib) + 456  [0x1a0385358]
+      +         ! : | +     ! 1 _malloc_zone_realloc  (in libsystem_malloc.dylib) + 148  [0x1a0384b2c]
+      +         ! : | +     !   1 xzm_malloc_zone_malloc_type_realloc  (in libsystem_malloc.dylib) + 1028  [0x1a0375414]
+      +         ! : | +     !     1 _xzm_free  (in libsystem_malloc.dylib) + 1068  [0x1a037cb2c]
+      +         ! : | +     1 _realloc  (in libsystem_malloc.dylib) + 216  [0x1a0385268]
+      +         ! : | 2 _RNvNtCsf8ubi3HOqB7_11sofel_write9serialize21resolve_in_order_into  (in sofel-0322-trial) + 852  [0x104ff6308]  serialize.rs:853
+      +         ! : | 1 _RNvMs_NtCsby7JE1xmUzW_12sofel_subset6tablesNtNtB6_4plan4Plan7execute  (in sofel-0322-trial) + 2132  [0x104eb2f14]  mod.rs:233
+      +         ! : | 1 _RNvNtCsf8ubi3HOqB7_11sofel_write9serialize21resolve_in_order_into  (in sofel-0322-trial) + 536  [0x104ff61cc]  serialize.rs:0
+      +         ! : | 1 _RNvNtCsf8ubi3HOqB7_11sofel_write9serialize21resolve_in_order_into  (in sofel-0322-trial) + 1140  [0x104ff6428]  serialize.rs:869
+      +         ! : 18 _RNvMs_NtCsby7JE1xmUzW_12sofel_subset6tablesNtNtB6_4plan4Plan7execute  (in sofel-0322-trial) + 5784  [0x104eb3d58]  mod.rs:240
+      +         ! : | 15 _RNvMs7_NtCsknDr5v74dwp_5alloc7raw_vecINtB5_6RawVecNtNtCsf8ubi3HOqB7_11sofel_write9serialize6ObjectE8grow_oneBQ_  (in sofel-0322-trial) + 60  [0x1051ca230]  mod.rs:198
+      +         ! : | + 15 _RNvMs8_NtCsknDr5v74dwp_5alloc7raw_vecNtB5_11RawVecInner11finish_growCsf8ubi3HOqB7_11sofel_write  (in sofel-0322-trial) + 224  [0x1051c9f00]  mod.rs:580
+      +         ! : | +   14 _realloc  (in libsystem_malloc.dylib) + 456  [0x1a0385358]
+      +         ! : | +   ! 14 _malloc_zone_realloc  (in libsystem_malloc.dylib) + 148  [0x1a0384b2c]
+      +         ! : | +   !   13 xzm_malloc_zone_malloc_type_realloc  (in libsystem_malloc.dylib) + 996  [0x1a03753f4]
+      +         ! : | +   !   : 13 _platform_memmove  (in libsystem_platform.dylib) + 180  [0x1a0567e14]
+      +         ! : | +   !   1 xzm_malloc_zone_malloc_type_realloc  (in libsystem_malloc.dylib) + 1028  [0x1a0375414]
+      +         ! : | +   !     1 _xzm_free  (in libsystem_malloc.dylib) + 1112  [0x1a037cb58]
+      +         ! : | +   1 _realloc  (in libsystem_malloc.dylib) + 412  [0x1a038532c]
+      +         ! : | 3 _RNvMs_NtCsby7JE1xmUzW_12sofel_subset6tablesNtNtB6_4plan4Plan7execute  (in sofel-0322-trial) + 5688,5748,...  [0x104eb3cf8,0x104eb3d34,...]  mod.rs:240
+      +         ! : 17 _RNvMs_NtCsby7JE1xmUzW_12sofel_subset6tablesNtNtB6_4plan4Plan7execute  (in sofel-0322-trial) + 2764  [0x104eb318c]  mod.rs:240
+      +         ! : | 16 _RNvMs_NtCsby7JE1xmUzW_12sofel_subset6tablesNtNtB6_4plan4Plan7execute  (in sofel-0322-trial) + 3984,5312,...  [0x104eb3650,0x104eb3b80,...]  mod.rs:240
+      +         ! : | 1 _RNvMs_NtCsby7JE1xmUzW_12sofel_subset6tablesNtNtB6_4plan4Plan7execute  (in sofel-0322-trial) + 2244  [0x104eb2f84]  mod.rs:233
+      +         ! : 15 _RNvMs_NtCsby7JE1xmUzW_12sofel_subset6tablesNtNtB6_4plan4Plan7execute  (in sofel-0322-trial) + 17196  [0x104eb69ec]  mod.rs:282
+      +         ! : | 12 _RINvNtCsaHfKWZq67oM_4core3ptr9drop_glueNtNtCsf8ubi3HOqB7_11sofel_write9serialize10SerializerECsby7JE1xmUzW_12sofel_subset  (in sofel-0322-trial) + 288  [0x104edfed4]  mod.rs:848
+      +         ! : | + 5 DYLD-STUB$$free  (in sofel-0322-trial) + 4  [0x1052dde98]
+      +         ! : | + 5 _xzm_free_main  (in libsystem_malloc.dylib) + 200,300  [0x1a0380f84,0x1a0380fe8]
+      +         ! : | + 1 _xzm_xzone_free_freelist  (in libsystem_malloc.dylib) + 720  [0x1a037def8]
+      +         ! : | + ! 1 mach_absolute_time  (in libsystem_kernel.dylib) + 112  [0x1a05190fc]
+      +         ! : | + 1 _xzm_xzone_free_freelist  (in libsystem_malloc.dylib) + 464  [0x1a037ddf8]
+      +         ! : | 2 _RINvNtCsaHfKWZq67oM_4core3ptr9drop_glueNtNtCsf8ubi3HOqB7_11sofel_write9serialize10SerializerECsby7JE1xmUzW_12sofel_subset  (in sofel-0322-trial) + 304  [0x104edfee4]  mod.rs:848
+      +         ! : | + 1 _free  (in libsystem_malloc.dylib) + 44  [0x1a038513c]
+      +         ! : | + 1 _xzm_free_main  (in libsystem_malloc.dylib) + 420  [0x1a0381060]
+      +         ! : | 1 _RINvNtCsaHfKWZq67oM_4core3ptr9drop_glueNtNtCsf8ubi3HOqB7_11sofel_write9serialize10SerializerECsby7JE1xmUzW_12sofel_subset  (in sofel-0322-trial) + 320  [0x104edfef4]  mod.rs:848
+      +         ! : |   1 _xzm_free_main  (in libsystem_malloc.dylib) + 392  [0x1a0381044]
+      +         ! : 10 _RNvMs_NtCsby7JE1xmUzW_12sofel_subset6tablesNtNtB6_4plan4Plan7execute  (in sofel-0322-trial) + 2788  [0x104eb31a4]  mod.rs:240
+      +         ! : | 9 _RNvMs_NtCsby7JE1xmUzW_12sofel_subset6tablesNtNtB6_4plan4Plan7execute  (in sofel-0322-trial) + 15984  [0x104eb6530]  mod.rs:262
+      +         ! : | 1 _RNvMs_NtCsby7JE1xmUzW_12sofel_subset6tablesNtNtB6_4plan4Plan11passthrough  (in sofel-0322-trial) + 40  [0x104eca5d0]  mod.rs:327
+      +         ! : 8 _RNvMs_NtCsby7JE1xmUzW_12sofel_subset6tablesNtNtB6_4plan4Plan7execute  (in sofel-0322-trial) + 5584  [0x104eb3c90]  mod.rs:240
+      +         ! : | 8 _RNvMs_NtCsby7JE1xmUzW_12sofel_subset6tablesNtNtB6_4plan4Plan7execute  (in sofel-0322-trial) + 5764,5668,...  [0x104eb3d44,0x104eb3ce4,...]  mod.rs:240
+      +         ! : 7 _RNvMs_NtCsby7JE1xmUzW_12sofel_subset6tablesNtNtB6_4plan4Plan7execute  (in sofel-0322-trial) + 1572  [0x104eb2ce4]  mod.rs:221
+      +         ! : | 7 _xzm_xzone_malloc_small_freelist  (in libsystem_malloc.dylib) + 196  [0x1a0378f10]
+      +         ! : 7 _RNvMs_NtCsby7JE1xmUzW_12sofel_subset6tablesNtNtB6_4plan4Plan7execute  (in sofel-0322-trial) + 7328  [0x104eb4360]  mod.rs:240
+      +         ! : | 6 _RNvMs1_NtCsf8ubi3HOqB7_11sofel_write9serializeNtB5_10Serializer8pop_pack  (in sofel-0322-trial) + 568  [0x104ff5a18]  serialize.rs:596
+      +         ! : | 1 _RNvMs1_NtCsf8ubi3HOqB7_11sofel_write9serializeNtB5_10Serializer8pop_pack  (in sofel-0322-trial) + 108  [0x104ff584c]  serialize.rs:555
+      +         ! : 6 _RNvMs_NtCsby7JE1xmUzW_12sofel_subset6tablesNtNtB6_4plan4Plan7execute  (in sofel-0322-trial) + 13448  [0x104eb5b48]  mod.rs:240
+      +         ! : | 6 _RINvNvMs5_NtCsknDr5v74dwp_5alloc7raw_vecINtB8_11RawVecInnerpE7reserve21do_reserve_and_handleNtNtBa_5alloc6GlobalECsf8ubi3HOqB7_11sofel_write  (in sofel-0322-trial) + 88  [0x1051c9c30]  mod.rs:690
+      +         ! : |   6 _RNvMs8_NtCsknDr5v74dwp_5alloc7raw_vecNtB5_11RawVecInner11finish_growCsf8ubi3HOqB7_11sofel_write  (in sofel-0322-trial) + 256  [0x1051c9f20]  mod.rs:583
+      +         ! : |     6 _xzm_xzone_malloc_small_freelist  (in libsystem_malloc.dylib) + 100,124  [0x1a0378eb0,0x1a0378ec8]
+      +         ! : 5 _RNvMs_NtCsby7JE1xmUzW_12sofel_subset6tablesNtNtB6_4plan4Plan7execute  (in sofel-0322-trial) + 6344  [0x104eb3f88]  mod.rs:240
+      +         ! : | 3 _RNvMs_NtCsby7JE1xmUzW_12sofel_subset6tablesNtNtB6_4plan4Plan10room_after  (in sofel-0322-trial) + 272  [0x104ebbed0]  mod.rs:351
+      +         ! : | 2 _RNvMs_NtCsby7JE1xmUzW_12sofel_subset6tablesNtNtB6_4plan4Plan7execute  (in sofel-0322-trial) + 6688  [0x104eb40e0]  mod.rs:240
+      +         ! : 4 _RNvMs_NtCsby7JE1xmUzW_12sofel_subset6tablesNtNtB6_4plan4Plan7execute  (in sofel-0322-trial) + 380  [0x104eb283c]  mod.rs:174
+      +         ! : | 4 _RNvMs_NtCsby7JE1xmUzW_12sofel_subset6tablesNtNtB6_4plan4Plan7execute  (in sofel-0322-trial) + 1172  [0x104eb2b54]  mod.rs:174
+      +         ! : 1 _RNvMs_NtCsby7JE1xmUzW_12sofel_subset6tablesNtNtB6_4plan4Plan7execute  (in sofel-0322-trial) + 5260  [0x104eb3b4c]  mod.rs:240
+      +         ! : | 1 _RNvMs6_Csa9jVLw2ZKER_10sofel_fontNtB5_4Font5table  (in sofel-0322-trial) + 36  [0x104d5d4c0]  lib.rs:912
+      +         ! : 1 _RNvMs_NtCsby7JE1xmUzW_12sofel_subset6tablesNtNtB6_4plan4Plan7execute  (in sofel-0322-trial) + 17228  [0x104eb6a0c]  mod.rs:282
+      +         ! :   1 _xzm_free_main  (in libsystem_malloc.dylib) + 736  [0x1a038119c]
+      +         ! :     1 mach_absolute_time  (in libsystem_kernel.dylib) + 108  [0x1a05190f8]
+      +         ! 31 _RNvNtCskGdWvJwfAGY_11sofel_bench6subset8ours_len  (in sofel-0322-trial) + 40  [0x104d0cc74]  subset.rs:109
+      +         ! : 16 _RNvNtCskGdWvJwfAGY_11sofel_bench6subset5input  (in sofel-0322-trial) + 120,172,...  [0x104d0ca70,0x104d0caa4,...]  subset.rs:117
+      +         ! : 13 _RNvNtCskGdWvJwfAGY_11sofel_bench6subset5input  (in sofel-0322-trial) + 248  [0x104d0caf0]  subset.rs:117
+      +         ! : | 13 _RNvMs7_NtCsknDr5v74dwp_5alloc7raw_vecINtB5_6RawVecNtNtNtCsf8ubi3HOqB7_11sofel_write6repack4pack8OverflowE8grow_oneBS_  (in sofel-0322-trial) + 60  [0x1051ca1c0]  mod.rs:198
+      +         ! : |   13 _RNvMs8_NtCsknDr5v74dwp_5alloc7raw_vecNtB5_11RawVecInner11finish_growCsf8ubi3HOqB7_11sofel_write  (in sofel-0322-trial) + 224  [0x1051c9f00]  mod.rs:580
+      +         ! : |     13 _realloc  (in libsystem_malloc.dylib) + 456  [0x1a0385358]
+      +         ! : |       13 _malloc_zone_realloc  (in libsystem_malloc.dylib) + 148  [0x1a0384b2c]
+      +         ! : |         13 xzm_malloc_zone_malloc_type_realloc  (in libsystem_malloc.dylib) + 896  [0x1a0375390]
+      +         ! : |           9 _xzm_xzone_malloc_freelist_outlined  (in libsystem_malloc.dylib) + 324  [0x1a037a0f8]
+      +         ! : |           + 9 _xzm_xzone_find_and_malloc_from_freelist_chunk  (in libsystem_malloc.dylib) + 8  [0x1a037a898]
+      +         ! : |           2 _xzm_xzone_malloc_from_freelist_chunk  (in libsystem_malloc.dylib) + 664  [0x1a037a738]
+      +         ! : |           1 _xzm_malloc  (in libsystem_malloc.dylib) + 276  [0x1a0377f08]
+      +         ! : |           1 _xzm_xzone_malloc_tiny  (in libsystem_malloc.dylib) + 28  [0x1a0378a68]
+      +         ! : 2 _RNvNtCskGdWvJwfAGY_11sofel_bench6subset5input  (in sofel-0322-trial) + 64  [0x104d0ca38]  subset.rs:116
+      +         ! :   1 _RNvMs5_NtCsby7JE1xmUzW_12sofel_subset5inputNtB5_5Input3new  (in sofel-0322-trial) + 0  [0x104fc5730]  input.rs:303
+      +         ! :   1 _RNvMs5_NtCsby7JE1xmUzW_12sofel_subset5inputNtB5_5Input3new  (in sofel-0322-trial) + 116  [0x104fc57a4]  input.rs:305
+      +         ! :     1 _RNvNtCsby7JE1xmUzW_12sofel_subset3set7raw_add  (in sofel-0322-trial) + 1088  [0x104f36900]  set.rs:426
+      +         ! 29 _RNvNtCskGdWvJwfAGY_11sofel_bench6subset8ours_len  (in sofel-0322-trial) + 188  [0x104d0cd08]  subset.rs:109
+      +         ! : 17 _RINvNtCsaHfKWZq67oM_4core3ptr9drop_glueNtNtCsby7JE1xmUzW_12sofel_subset4plan4PlanEBF_  (in sofel-0322-trial) + 408  [0x104eb71d0]  mod.rs:848
+      +         ! : | 8 _RINvNtCsaHfKWZq67oM_4core3ptr9drop_glueNtNtCsby7JE1xmUzW_12sofel_subset4plan10PlanLayoutEBF_  (in sofel-0322-trial) + 72  [0x104eb7458]  mod.rs:848
+      +         ! : | + 6 _RINvNtCsaHfKWZq67oM_4core3ptr9drop_glueNtNtCsby7JE1xmUzW_12sofel_subset6layout10LayoutPlanEBF_  (in sofel-0322-trial) + 372  [0x104eb8380]  mod.rs:848
+      +         ! : | + ! 6 _RNvMsz_NtNtNtCsknDr5v74dwp_5alloc11collections5btree3mapINtB5_8IntoIterTttttENtNtB7_7set_val9SetValZSTE10dying_nextCsby7JE1xmUzW_12sofel_subset  (in sofel-0322-trial) + 32  [0x104f13418]  map.rs:1946
+      +         ! : | + 1 _RINvNtCsaHfKWZq67oM_4core3ptr9drop_glueNtNtCsby7JE1xmUzW_12sofel_subset6layout10LayoutPlanEBF_  (in sofel-0322-trial) + 444  [0x104eb83c8]  mod.rs:848
+      +         ! : | + ! 1 _RNvMsz_NtNtNtCsknDr5v74dwp_5alloc11collections5btree3mapINtB5_8IntoIterTttttENtNtB7_7set_val9SetValZSTE10dying_nextCsby7JE1xmUzW_12sofel_subset  (in sofel-0322-trial) + 328  [0x104f13540]  map.rs:1943
+      +         ! : | + !   1 _xzm_free_main  (in libsystem_malloc.dylib) + 736  [0x1a038119c]
+      +         ! : | + !     1 mach_absolute_time  (in libsystem_kernel.dylib) + 108  [0x1a05190f8]
+      +         ! : | + 1 _RINvNtCsaHfKWZq67oM_4core3ptr9drop_glueNtNtCsby7JE1xmUzW_12sofel_subset6layout10LayoutPlanEBF_  (in sofel-0322-trial) + 516  [0x104eb8410]  mod.rs:848
+      +         ! : | +   1 _RNvMsz_NtNtNtCsknDr5v74dwp_5alloc11collections5btree3mapINtB5_8IntoItermNtNtCsby7JE1xmUzW_12sofel_subset3set8RangeSetE10dying_nextB1c_  (in sofel-0322-trial) + 72  [0x104eb7cd8]  map.rs:1948
+      +         ! : | 6 _RINvNtCsaHfKWZq67oM_4core3ptr9drop_glueNtNtCsby7JE1xmUzW_12sofel_subset4plan10PlanLayoutEBF_  (in sofel-0322-trial) + 40  [0x104eb7438]  mod.rs:848
+      +         ! : | + 6 _xzm_free_main  (in libsystem_malloc.dylib) + 728  [0x1a0381194]
+      +         ! : | 3 _RINvNtCsaHfKWZq67oM_4core3ptr9drop_glueNtNtCsby7JE1xmUzW_12sofel_subset4plan10PlanLayoutEBF_  (in sofel-0322-trial) + 64  [0x104eb7450]  mod.rs:848
+      +         ! : |   1 _RINvNtCsaHfKWZq67oM_4core3ptr9drop_glueNtNtCsby7JE1xmUzW_12sofel_subset6layout10LayoutPlanEBF_  (in sofel-0322-trial) + 372  [0x104eb8380]  mod.rs:848
+      +         ! : |   ! 1 _RNvMsz_NtNtNtCsknDr5v74dwp_5alloc11collections5btree3mapINtB5_8IntoIterTttttENtNtB7_7set_val9SetValZSTE10dying_nextCsby7JE1xmUzW_12sofel_subset  (in sofel-0322-trial) + 328  [0x104f13540]  map.rs:1943
+      +         ! : |   !   1 _xzm_free_main  (in libsystem_malloc.dylib) + 164  [0x1a0380f60]
+      +         ! : |   1 _RINvNtCsaHfKWZq67oM_4core3ptr9drop_glueNtNtCsby7JE1xmUzW_12sofel_subset6layout10LayoutPlanEBF_  (in sofel-0322-trial) + 444  [0x104eb83c8]  mod.rs:848
+      +         ! : |   ! 1 _RNvMsz_NtNtNtCsknDr5v74dwp_5alloc11collections5btree3mapINtB5_8IntoIterTttttENtNtB7_7set_val9SetValZSTE10dying_nextCsby7JE1xmUzW_12sofel_subset  (in sofel-0322-trial) + 328  [0x104f13540]  map.rs:1943
+      +         ! : |   !   1 _xzm_free_main  (in libsystem_malloc.dylib) + 288  [0x1a0380fdc]
+      +         ! : |   1 _RINvNtCsaHfKWZq67oM_4core3ptr9drop_glueNtNtCsby7JE1xmUzW_12sofel_subset6layout10LayoutPlanEBF_  (in sofel-0322-trial) + 516  [0x104eb8410]  mod.rs:848
+      +         ! : |     1 _RNvMsz_NtNtNtCsknDr5v74dwp_5alloc11collections5btree3mapINtB5_8IntoItermNtNtCsby7JE1xmUzW_12sofel_subset3set8RangeSetE10dying_nextB1c_  (in sofel-0322-trial) + 332  [0x104eb7ddc]  map.rs:1950
+      +         ! : 6 _RINvNtCsaHfKWZq67oM_4core3ptr9drop_glueNtNtCsby7JE1xmUzW_12sofel_subset4plan4PlanEBF_  (in sofel-0322-trial) + 160  [0x104eb70d8]  mod.rs:848
+      +         ! : | 6 _xzm_free_main  (in libsystem_malloc.dylib) + 796  [0x1a03811d8]
+      +         ! : 4 _RINvNtCsaHfKWZq67oM_4core3ptr9drop_glueNtNtCsby7JE1xmUzW_12sofel_subset4plan4PlanEBF_  (in sofel-0322-trial) + 52  [0x104eb706c]  mod.rs:848
+      +         ! : | 4 _xzm_xzone_free_freelist  (in libsystem_malloc.dylib) + 720  [0x1a037def8]
+      +         ! : |   4 mach_absolute_time  (in libsystem_kernel.dylib) + 108  [0x1a05190f8]
+      +         ! : 1 _RINvNtCsaHfKWZq67oM_4core3ptr9drop_glueNtNtCsby7JE1xmUzW_12sofel_subset4plan4PlanEBF_  (in sofel-0322-trial) + 36  [0x104eb705c]  mod.rs:848
+      +         ! : | 1 _xzm_free_main  (in libsystem_malloc.dylib) + 200  [0x1a0380f84]
+      +         ! : 1 _RINvNtCsaHfKWZq67oM_4core3ptr9drop_glueNtNtCsby7JE1xmUzW_12sofel_subset4plan4PlanEBF_  (in sofel-0322-trial) + 120  [0x104eb70b0]  mod.rs:848
+      +         ! :   1 _xzm_free_main  (in libsystem_malloc.dylib) + 736  [0x1a038119c]
+      +         ! :     1 mach_absolute_time  (in libsystem_kernel.dylib) + 108  [0x1a05190f8]
+      +         ! 3 _RNvNtCskGdWvJwfAGY_11sofel_bench6subset8ours_len  (in sofel-0322-trial) + 260  [0x104d0cd50]  subset.rs:112
+      +         ! : 3 _RINvNtCsaHfKWZq67oM_4core3ptr9drop_glueNtNtCsby7JE1xmUzW_12sofel_subset5input5InputECskGdWvJwfAGY_11sofel_bench  (in sofel-0322-trial) + 0  [0x104cd2188]  mod.rs:848
+      +         ! 1 _RNvNtCskGdWvJwfAGY_11sofel_bench6subset8ours_len  (in sofel-0322-trial) + 244  [0x104d0cd40]  subset.rs:109
+      +         1 _RNvMCskGdWvJwfAGY_11sofel_benchNtB2_5Bench4item  (in sofel-0322-trial) + 3648  [0x104d032dc]  main.rs:204
+      +           1 __proc_info  (in libsystem_kernel.dylib) + 8  [0x1a051a108]
+      11 ???  (in <unknown binary>)  [0x7800000078]
+      + 11 _RNvNtCsby7JE1xmUzW_12sofel_subset3set7raw_add  (in sofel-0322-trial) + 892  [0x104f3683c]  set.rs:421
+      +   11 _xzm_xzone_malloc_tiny  (in libsystem_malloc.dylib) + 96  [0x1a0378aac]
+      4 _RNvNtCsf8ubi3HOqB7_11sofel_write4sfnt10build_sfnt  (in sofel-0322-trial) + 2256  [0x105011740]  sfnt.rs:33
+        4 _RINvNtNtNtNtCsaHfKWZq67oM_4core5slice4sort6shared9smallsort25insertion_sort_shift_leftNtNvNtCsf8ubi3HOqB7_11sofel_write4sfnt18build_sfnt_ordered5EntryNCINvMNtCsknDr5v74dwp_5alloc5sliceSB1m_11sort_by_keyNtNtCsjdusJoZBEZ8_10sofel_read5types3TagNCB1o_0E0EB1s_  (in sofel-0322-trial) + 52  [0x10501198c]  smallsort.rs:0
+
+Total number in stack (recursive counted multiple, when >=5):
+        31       _malloc_zone_realloc  (in libsystem_malloc.dylib) + 148  [0x1a0384b2c]
+        31       _realloc  (in libsystem_malloc.dylib) + 456  [0x1a0385358]
+        22       _platform_memmove  (in libsystem_platform.dylib) + 0  [0x1a0567d60]
+        22       mach_absolute_time  (in libsystem_kernel.dylib) + 0  [0x1a051908c]
+        20       _RNvMs8_NtCsknDr5v74dwp_5alloc7raw_vecNtB5_11RawVecInner11finish_growCsf8ubi3HOqB7_11sofel_write  (in sofel-0322-trial) + 224  [0x1051c9f00]  mod.rs:580
+        19       _xzm_free_main  (in libsystem_malloc.dylib) + 0  [0x1a0380ebc]
+        18       _xzm_xzone_malloc_tiny  (in libsystem_malloc.dylib) + 0  [0x1a0378a4c]
+        17       _RINvNvMs5_NtCsknDr5v74dwp_5alloc7raw_vecINtB8_11RawVecInnerpE7reserve21do_reserve_and_handleNtNtBa_5alloc6GlobalECsby7JE1xmUzW_12sofel_subset  (in sofel-0322-trial) + 88  [0x1051c81f4]  mod.rs:690
+        17       xzm_malloc_zone_malloc_type_realloc  (in libsystem_malloc.dylib) + 1028  [0x1a0375414]
+        12       _RNvMs7_NtCsknDr5v74dwp_5alloc7raw_vecINtB5_6RawVecNtNtNtCsf8ubi3HOqB7_11sofel_write6repack4pack8OverflowE8grow_oneBS_  (in sofel-0322-trial) + 60  [0x1051ca1c0]  mod.rs:198
+        12       _xzm_free  (in libsystem_malloc.dylib) + 0  [0x1a037c700]
+        11       _RNvMs8_NtCsknDr5v74dwp_5alloc7raw_vecNtB5_11RawVecInner11finish_growCsby7JE1xmUzW_12sofel_subset  (in sofel-0322-trial) + 224  [0x1051c831c]  mod.rs:580
+        11       _xzm_free_main  (in libsystem_malloc.dylib) + 736  [0x1a038119c]
+        11       xzm_malloc_zone_malloc_type_realloc  (in libsystem_malloc.dylib) + 996  [0x1a03753f4]
+        10       xzm_malloc_zone_malloc_type_realloc  (in libsystem_malloc.dylib) + 0  [0x1a0375010]
+        9       _xzm_free  (in libsystem_malloc.dylib) + 1384  [0x1a037cc68]
+        7       xzm_malloc_zone_malloc_type_realloc  (in libsystem_malloc.dylib) + 896  [0x1a0375390]
+        6       _RNvMs8_NtCsknDr5v74dwp_5alloc7raw_vecNtB5_11RawVecInner11finish_growCsby7JE1xmUzW_12sofel_subset  (in sofel-0322-trial) + 256  [0x1051c833c]  mod.rs:583
+        6       _malloc_zone_malloc  (in libsystem_malloc.dylib) + 0  [0x1a03844f0]
+        6       _xzm_malloc  (in libsystem_malloc.dylib) + 0  [0x1a0377df4]
+        5       <deduplicated_symbol>  (in libsystem_malloc.dylib) + 0  [0x1a037f808]
+        5       _RNvMs_NtCsby7JE1xmUzW_12sofel_subset6tablesNtNtB6_4plan4Plan7execute  (in sofel-0322-trial) + 0  [0x104eb26c0]  mod.rs:240
+        5       _RNvNtCsby7JE1xmUzW_12sofel_subset3set11raw_add_vec  (in sofel-0322-trial) + 1048  [0x104f378d8]  set.rs:431
+        5       _free  (in libsystem_malloc.dylib) + 0  [0x1a0385110]
+        5       _malloc_zone_realloc  (in libsystem_malloc.dylib) + 0  [0x1a0384a98]
+        5       _platform_memset  (in libsystem_platform.dylib) + 0  [0x1a0567a90]
+        5       _realloc  (in libsystem_malloc.dylib) + 252  [0x1a038528c]
+        5       xzm_malloc_zone_size  (in libsystem_malloc.dylib) + 0  [0x1a0374304]
+
+Sort by top of stack, same collapsed (when >= 5):
+        _RNvNtCsby7JE1xmUzW_12sofel_subset4plan17populate_unicodes  (in sofel-0322-trial)        799
+        _RNvMs1_NtCsby7JE1xmUzW_12sofel_subset10cmap_accelNtB5_5Accel15collect_mapping  (in sofel-0322-trial)        581
+        _platform_memmove  (in libsystem_platform.dylib)        126
+        _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4gpos4pair  (in sofel-0322-trial)        103
+        _xzm_xzone_malloc_tiny  (in libsystem_malloc.dylib)        101
+        _RNvMs4_NtNtNtNtCsknDr5v74dwp_5alloc11collections5btree3map5entryINtB5_11VacantEntrymmE12insert_entryCsby7JE1xmUzW_12sofel_subset  (in sofel-0322-trial)        99
+        _RNvMs1_NtCsby7JE1xmUzW_12sofel_subset4planNtB5_4Plan5build  (in sofel-0322-trial)        89
+        _RNvMs_NtCsby7JE1xmUzW_12sofel_subset10cmap_accelNtB4_8Subtable16collect_unicodes  (in sofel-0322-trial)        86
+        _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4plan40closure_glyphs_lookups_features_prepared  (in sofel-0322-trial)        86
+        _xzm_free_main  (in libsystem_malloc.dylib)        72
+        _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout6commonNtB2_3Sub16class_def_subset  (in sofel-0322-trial)        66
+        _RNvNtCsby7JE1xmUzW_12sofel_subset3set11raw_add_vec  (in sofel-0322-trial)        64
+        _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout7closureNtB2_7Closure8dispatch  (in sofel-0322-trial)        62
+        _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout4planNtB2_7Collect7langsys  (in sofel-0322-trial)        59
+        _RNvMsz_NtNtNtCsknDr5v74dwp_5alloc11collections5btree3mapINtB5_8IntoIterTttttENtNtB7_7set_val9SetValZSTE10dying_nextCsby7JE1xmUzW_12sofel_subset  (in sofel-0322-trial)        57
+        _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout6commonNtB2_3Sub15coverage_subset  (in sofel-0322-trial)        49
+        _RNvMs1_NtCsf8ubi3HOqB7_11sofel_write9serializeNtB5_10Serializer8pop_pack  (in sofel-0322-trial)        49
+        _malloc_zone_realloc  (in libsystem_malloc.dylib)        48
+        _RNvNtCsby7JE1xmUzW_12sofel_subset4plan20add_gid_and_children  (in sofel-0322-trial)        46
+        _RNvMs_NtCsby7JE1xmUzW_12sofel_subset6tablesNtNtB6_4plan4Plan7execute  (in sofel-0322-trial)        45
+        mach_absolute_time  (in libsystem_kernel.dylib)        40
+        _RNvNtCsby7JE1xmUzW_12sofel_subset3set7raw_add  (in sofel-0322-trial)        37
+        _RNvNtNtCsby7JE1xmUzW_12sofel_subset6tables4name6subset  (in sofel-0322-trial)        37
+        _xzm_free  (in libsystem_malloc.dylib)        29
+        xzm_malloc_zone_malloc_type_realloc  (in libsystem_malloc.dylib)        29
+        _RNvNtNtCsby7JE1xmUzW_12sofel_subset6tables4glyf11copy_glyphs  (in sofel-0322-trial)        28
+        _RNvXs1_NtNtCsby7JE1xmUzW_12sofel_subset6layout4dataNtB5_7CovIterNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in sofel-0322-trial)        26
+        _malloc_zone_malloc  (in libsystem_malloc.dylib)        26
+        _xzm_malloc  (in libsystem_malloc.dylib)        24
+        _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout6commonNtB2_3Sub8lang_sys  (in sofel-0322-trial)        21
+        _RNvMNtCsby7JE1xmUzW_12sofel_subset4bitsNtB2_6BitSet5union  (in sofel-0322-trial)        19
+        _RNvMs2_NtNtCsby7JE1xmUzW_12sofel_subset6layout4dataNtB5_3Cov6glyphs  (in sofel-0322-trial)        19
+        _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4plan16langsys_features  (in sofel-0322-trial)        19
+        _RNCINvMs4_NtNtCsby7JE1xmUzW_12sofel_subset6layout4dataNtB8_3Cls12subset_pairsNCNvMNtBa_6commonNtB1i_3Sub16class_def_subsets_0NCB1f_s0_0E0Bc_  (in sofel-0322-trial)        17
+        _RNvMs_NtNtCsby7JE1xmUzW_12sofel_subset6tables4glyfNtB4_5Glyph17valid_trimmed_len  (in sofel-0322-trial)        17
+        _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4plan13substitutions  (in sofel-0322-trial)        17
+        _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout7closure23subtable_intersects_opt  (in sofel-0322-trial)        17
+        _free  (in libsystem_malloc.dylib)        17
+        _RNvNtCskGdWvJwfAGY_11sofel_bench6subset5input  (in sofel-0322-trial)        16
+        _xzm_xzone_malloc_small_freelist  (in libsystem_malloc.dylib)        16
+        _RNvNtCsf8ubi3HOqB7_11sofel_write9serialize21resolve_in_order_into  (in sofel-0322-trial)        14
+        _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout7closure19ligature_intersects  (in sofel-0322-trial)        14
+        _RINvNtNtNtNtCsaHfKWZq67oM_4core5slice4sort6shared9smallsort25insertion_sort_shift_leftNtNvNtCsf8ubi3HOqB7_11sofel_write4sfnt18build_sfnt_ordered5EntryNCINvMNtCsknDr5v74dwp_5alloc5sliceSB1m_11sort_by_keyNtNtCsjdusJoZBEZ8_10sofel_read5types3TagNCB1o_0E0EB1s_  (in sofel-0322-trial)        13
+        _RNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4plan16collect_name_ids  (in sofel-0322-trial)        13
+        <deduplicated_symbol>  (in libsystem_malloc.dylib)        11
+        _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout4planNtB2_7Collect6script  (in sofel-0322-trial)        11
+        _RNvNtNtCsby7JE1xmUzW_12sofel_subset6tables4cmap11copy_record  (in sofel-0322-trial)        11
+        _RNvXsi_NtNtNtCsaHfKWZq67oM_4core4iter8adapters7flattenINtB5_13FlattenCompatINtNtB7_3map3MapINtNtNtB9_7sources7from_fn6FromFnNCNvMs1_NtCsby7JE1xmUzW_12sofel_subset3setNtB26_8RangeSet6ranges0ENCNvB22_4iter0EINtNtNtBb_3ops5range14RangeInclusivemEENtNtNtB9_6traits8iterator8Iterator4nextB28_  (in sofel-0322-trial)        11
+        _platform_memset  (in libsystem_platform.dylib)        11
+        _RNvMsz_NtNtNtCsknDr5v74dwp_5alloc11collections5btree3mapINtB5_8IntoItermNtNtCsby7JE1xmUzW_12sofel_subset3set8RangeSetE10dying_nextB1c_  (in sofel-0322-trial)        10
+        _RNvNtCsby7JE1xmUzW_12sofel_subset6tables8gsubgpos  (in sofel-0322-trial)        10
+        _RNvNtCsf8ubi3HOqB7_11sofel_write4sfnt10build_sfnt  (in sofel-0322-trial)        10
+        _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout6commonNtB2_3Sub8coverage  (in sofel-0322-trial)        9
+        _RNvMs1_NtCsf8ubi3HOqB7_11sofel_write9serializeNtB5_10Serializer15truncate_packed  (in sofel-0322-trial)        9
+        _RNvMs2_NtNtCsby7JE1xmUzW_12sofel_subset6layout4dataNtB5_3Cov5range  (in sofel-0322-trial)        9
+        _RNvXNtNtCsknDr5v74dwp_5alloc3vec21spec_from_iter_nestedINtB4_3VecmEINtB2_18SpecFromIterNestedmINtNtNtNtCsaHfKWZq67oM_4core4iter8adapters10filter_map9FilterMapINtNtNtB1D_3ops5range5RangejENCNCNvNtNtCsby7JE1xmUzW_12sofel_subset6layout4plan13langsys_equal00EE9from_iterB39_  (in sofel-0322-trial)        9
+        _xzm_xzone_find_and_malloc_from_freelist_chunk  (in libsystem_malloc.dylib)        9
+        xzm_malloc_zone_realloc  (in libsystem_malloc.dylib)        9
+        DYLD-STUB$$free  (in sofel-0322-trial)        8
+        _RNvMNtCsby7JE1xmUzW_12sofel_subset6layoutNtB2_8Gsubgpos11lookup_list  (in sofel-0322-trial)        8
+        _RNvNtCsby7JE1xmUzW_12sofel_subset6tables4gdef  (in sofel-0322-trial)        8
+        _xzm_xzone_malloc_freelist_outlined  (in libsystem_malloc.dylib)        8
+        _RNvMNtCsby7JE1xmUzW_12sofel_subset6layoutNtB2_8Gsubgpos12feature_list  (in sofel-0322-trial)        7
+        _RNvMs8_NtCsknDr5v74dwp_5alloc7raw_vecNtB5_11RawVecInner11finish_growCsby7JE1xmUzW_12sofel_subset  (in sofel-0322-trial)        7
+        _RNvNtNtCsby7JE1xmUzW_12sofel_subset6tables4cmap9serialize  (in sofel-0322-trial)        7
+        _xzm_chunk_list_pop  (in libsystem_malloc.dylib)        7
+        _RNvMNtCsby7JE1xmUzW_12sofel_subset6layoutNtB2_8Gsubgpos11script_list  (in sofel-0322-trial)        6
+        _RNvMs8_NtCsknDr5v74dwp_5alloc7raw_vecNtB5_11RawVecInner11finish_growCsf8ubi3HOqB7_11sofel_write  (in sofel-0322-trial)        6
+        xzm_malloc_zone_malloc_type_malloc_main  (in libsystem_malloc.dylib)        6
+        DYLD-STUB$$memcpy  (in sofel-0322-trial)        5
+        _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6layout6commonNtB2_3Sub8gsubgpos  (in sofel-0322-trial)        5
+        _RNvMNtNtCsby7JE1xmUzW_12sofel_subset6tables4glyfNtB2_9GlyfAccel3new  (in sofel-0322-trial)        5
+        _RNvMs0_NtCsby7JE1xmUzW_12sofel_subset4planNtB5_9FilterSet8contains  (in sofel-0322-trial)        5
+        _RNvMs4_NtNtNtNtCsknDr5v74dwp_5alloc11collections5btree3map5entryINtB5_11VacantEntrymNtNtCsby7JE1xmUzW_12sofel_subset4bits6BitSetE12insert_entryB1o_  (in sofel-0322-trial)        5
+        _RNvNtNtCsby7JE1xmUzW_12sofel_subset6tables4maxp6subset  (in sofel-0322-trial)        5
+        _RNvNtNtCsby7JE1xmUzW_12sofel_subset6tables4post6subset  (in sofel-0322-trial)        5
+        malloc  (in libsystem_malloc.dylib)        5
+        xzm_malloc_zone_size  (in libsystem_malloc.dylib)        5
+
+Binary Images:
+       0x104cc8000 -        0x1053c1a8f +sofel-0322-trial (0) <72F980F7-465D-3A71-AAD8-C85B728FCDE9> /tmp/sofel-0322-trial
+       0x1a00d4000 -        0x1a01235f7  libobjc.A.dylib (973.1) <C0680DF6-9900-3C29-A071-95A031686EF8> /usr/lib/libobjc.A.dylib
+       0x1a0124000 -        0x1a012e23f  libsharedcache.dylib (0) <117C1ED6-AE11-3D9E-B05B-844F35395552> /usr/lib/libsharedcache.dylib
+       0x1a012f000 -        0x1a0155d3b  libdyld.dylib (27062) <62863BCA-DD60-3D32-A9DB-89099BA6F3D7> /usr/lib/system/libdyld.dylib
+       0x1a0156000 -        0x1a02156e3  dyld (1.0.0 - 27062) <D341DDCB-7969-3A9C-8E03-0CF4751398A9> /usr/lib/dyld
+       0x1a0216000 -        0x1a021901f  libsystem_blocks.dylib (98.1) <6F304731-D95D-3501-B4AD-F2934F7F2446> /usr/lib/system/libsystem_blocks.dylib
+       0x1a021a000 -        0x1a026f0df  libxpc.dylib (3298.1.1) <0791121F-B5FC-3F84-BF04-115E86D2D882> /usr/lib/system/libxpc.dylib
+       0x1a0270000 -        0x1a028fc13  libsystem_trace.dylib (1966.1.1) <B48A8E3E-A12A-3342-8321-428B555E965E> /usr/lib/system/libsystem_trace.dylib
+       0x1a0290000 -        0x1a0344f27  libcorecrypto.dylib (2109.0.22) <807AA6C9-5D8A-3CA5-B4CE-FACE5296EF6A> /usr/lib/system/libcorecrypto.dylib
+       0x1a0345000 -        0x1a039ac5f  libsystem_malloc.dylib (886.0.8) <2339CB57-FE5A-3154-A206-A76059C749EB> /usr/lib/system/libsystem_malloc.dylib
+       0x1a039b000 -        0x1a03e119f  libdispatch.dylib (1605.0.2) <022BF08F-0B3A-3225-9E65-16D1553CE90D> /usr/lib/system/libdispatch.dylib
+       0x1a03e2000 -        0x1a03e4d2b  libsystem_featureflags.dylib (108) <20C1CAB2-1F13-3426-8146-9CAE9FF2A33D> /usr/lib/system/libsystem_featureflags.dylib
+       0x1a03e5000 -        0x1a0467ca3  libsystem_c.dylib (1786.0.3) <FBA7B23E-AA60-3A90-9AA4-A7A2E0AD63EE> /usr/lib/system/libsystem_c.dylib
+       0x1a0468000 -        0x1a04fd033  libc++.1.dylib (2200.27) <1E9BA4AA-B5DA-3CF3-80AC-4B880049573F> /usr/lib/libc++.1.dylib
+       0x1a04fe000 -        0x1a0517eff  libc++abi.dylib (2200.27) <A21743EE-6E1C-3E74-97EA-7AF793DE4BDF> /usr/lib/libc++abi.dylib
+       0x1a0518000 -        0x1a05569ab  libsystem_kernel.dylib (13432.1.9) <F63BF418-8F75-34A4-AAF1-8CAF2B9B6A05> /usr/lib/system/libsystem_kernel.dylib
+       0x1a0557000 -        0x1a056391b  libsystem_pthread.dylib (553.0.1) <5A1828C3-CBC2-3B85-BD07-C8ED10021A41> /usr/lib/system/libsystem_pthread.dylib
+       0x1a0564000 -        0x1a056d4f3  libsystem_platform.dylib (402.0.1.0.1) <080E4444-A0FB-3913-9756-4E470015F32F> /usr/lib/system/libsystem_platform.dylib
+       0x1a056e000 -        0x1a059c903  libsystem_info.dylib (603) <BC387AEB-1CEF-3513-92D7-D7F913596711> /usr/lib/system/libsystem_info.dylib
+       0x1a46c6000 -        0x1a46cfb13  libsystem_darwin.dylib (1786.0.3) <4E66C888-993C-3E6A-A8DA-A949C01C5B67> /usr/lib/system/libsystem_darwin.dylib
+       0x1a4b20000 -        0x1a4b31b8b  libsystem_notify.dylib (368) <58FD36D8-37A7-311C-80F2-8E64DD8710CF> /usr/lib/system/libsystem_notify.dylib
+       0x1a6c7d000 -        0x1a6c97d93  libsystem_networkextension.dylib (2340.1.2) <22E1D190-486F-324F-ABA4-F36AB841BFE9> /usr/lib/system/libsystem_networkextension.dylib
+       0x1a6d25000 -        0x1a6d3c247  libsystem_asl.dylib (409) <B4D449B7-A821-3A9A-8019-E917B291F10A> /usr/lib/system/libsystem_asl.dylib
+       0x1a7cd0000 -        0x1a7cd0f2f  libobjcMsgSend.dylib (973.1) <41179EDE-DC97-3BBE-8848-6400D12C1436> /usr/lib/objc/libobjcMsgSend.dylib
+       0x1a8e1c000 -        0x1a8e23edf  libsystem_symptoms.dylib (2394.0.4) <60EE7884-9F4E-3184-A6AC-FA40A7A0297D> /usr/lib/system/libsystem_symptoms.dylib
+       0x1ad1b4000 -        0x1ad1eeaeb  libsystem_containermanager.dylib (833.0.8.0.1) <08A57205-555D-3792-8931-9D5B585AF326> /usr/lib/system/libsystem_containermanager.dylib
+       0x1ae807000 -        0x1ae80b317  libsystem_configuration.dylib (1446) <F3EB66A7-7A24-3AE5-B6E8-9A37BB00F119> /usr/lib/system/libsystem_configuration.dylib
+       0x1ae80c000 -        0x1ae812e03  libsystem_sandbox.dylib (3051.0.52) <1E892B56-092E-3832-BDE3-DCE356D7A4FA> /usr/lib/system/libsystem_sandbox.dylib
+       0x1afcd0000 -        0x1afcd0f2f  libobjcMsgSend1.dylib (973.1) <B40D9B2A-E1EE-37ED-8004-711A1F263DE1> /usr/lib/objc/libobjcMsgSend1.dylib
+       0x1b03f0000 -        0x1b03f2f93  libquarantine.dylib (217.0.4) <7FD4AE22-86EF-382B-83F5-ADF9336C1160> /usr/lib/system/libquarantine.dylib
+       0x1b0b02000 -        0x1b0b081e7  libsystem_coreservices.dylib (203) <57248E07-11A5-3857-918E-4A3A63B69FE8> /usr/lib/system/libsystem_coreservices.dylib
+       0x1b10ca000 -        0x1b1107b27  libsystem_m.dylib (3326.0.1) <A3FB340F-3ED5-30F4-8B64-9D5860F64D35> /usr/lib/system/libsystem_m.dylib
+       0x1b1109000 -        0x1b110c4f7  libmacho.dylib (27062) <50DEADEC-3E99-3519-AFC3-4A3FEB3F14C3> /usr/lib/system/libmacho.dylib
+       0x1b1126000 -        0x1b1132707  libcommonCrypto.dylib (600041) <41C99F45-C5E6-39DB-B1F2-A1BEA9D242A4> /usr/lib/system/libcommonCrypto.dylib
+       0x1b1133000 -        0x1b113cc87  libunwind.dylib (2200.5) <3070AB81-B082-39E8-8A00-EF88DDE9AC47> /usr/lib/system/libunwind.dylib
+       0x1b1144000 -        0x1b114e7eb  libcopyfile.dylib (260.0.3) <72D95AF9-BF5E-3A84-81A6-BCC5BDB99857> /usr/lib/system/libcopyfile.dylib
+       0x1b114f000 -        0x1b11528bf  libcompiler_rt.dylib (103.4) <DFB5CE7F-A36E-36AA-BECE-1392D3D43607> /usr/lib/system/libcompiler_rt.dylib
+       0x1b1153000 -        0x1b1158077  libsystem_collections.dylib (1786.0.3) <1E8022D4-5A37-3A7A-8936-603E6FA88358> /usr/lib/system/libsystem_collections.dylib
+       0x1b1159000 -        0x1b115bf1f  libsystem_secinit.dylib (182) <DE037464-4C5D-3E96-A33F-2A4557CC6A20> /usr/lib/system/libsystem_secinit.dylib
+       0x1b115c000 -        0x1b115e97f  libremovefile.dylib (96) <E6E6DFCF-6B2C-3F30-A59D-816CAB1190CE> /usr/lib/system/libremovefile.dylib
+       0x1b115f000 -        0x1b115fe27  libkeymgr.dylib (31) <5EC997EF-3ADA-360B-9FCD-5F940C83FA4E> /usr/lib/system/libkeymgr.dylib
+       0x1b1160000 -        0x1b1168af7  libsystem_dnssd.dylib (3111.0.5.0.1) <DE22096F-1E5B-3D6E-8164-771582DD6391> /usr/lib/system/libsystem_dnssd.dylib
+       0x1b1169000 -        0x1b116df1b  libcache.dylib (95) <80BAE197-E285-3F6E-A1EE-B77FE37D7E5D> /usr/lib/system/libcache.dylib
+       0x1b116e000 -        0x1b116f8f3  libSystem.B.dylib (1359) <4FDC9AA6-B344-37FE-B8C6-A4C94A038F57> /usr/lib/libSystem.B.dylib
+       0x1b7cd0000 -        0x1b7cd0f2f  libobjcMsgSend2.dylib (973.1) <BD27A84B-C9AE-3282-BBEA-3B6119837B5A> /usr/lib/objc/libobjcMsgSend2.dylib
+       0x1bfcd0000 -        0x1bfcd0f2f  libobjcMsgSend3.dylib (973.1) <C0860D68-DDFC-3BD7-8B06-DB0645CBBED4> /usr/lib/objc/libobjcMsgSend3.dylib
+       0x1c7cd0000 -        0x1c7cd0f2f  libobjcMsgSend4.dylib (973.1) <A6153BF5-622B-3B01-81B6-F64A365EF613> /usr/lib/objc/libobjcMsgSend4.dylib
+       0x1cfcd0000 -        0x1cfcd0f2f  libobjcMsgSend5.dylib (973.1) <3913A71C-B29A-3AEA-820B-BEC40AC1861A> /usr/lib/objc/libobjcMsgSend5.dylib
+       0x1d7cd0000 -        0x1d7cd0f2f  libobjcMsgSend6.dylib (973.1) <9BC523A3-E167-3F6C-8CAE-0F3EBA671791> /usr/lib/objc/libobjcMsgSend6.dylib
+       0x1dfcd0000 -        0x1dfcd0f2f  libobjcMsgSend7.dylib (973.1) <248B7BCE-5B4C-34C7-A340-43D5228628C5> /usr/lib/objc/libobjcMsgSend7.dylib
+       0x1e7cd0000 -        0x1e7cd0f2f  libobjcMsgSend8.dylib (973.1) <3E041BAD-A8E8-3069-B741-78CD1A45B176> /usr/lib/objc/libobjcMsgSend8.dylib
+       0x1efcd0000 -        0x1efcd0f2f  libobjcMsgSend9.dylib (973.1) <34A67969-21A0-39D6-BB81-8FDA5A2409DB> /usr/lib/objc/libobjcMsgSend9.dylib
+       0x1f7cd0000 -        0x1f7cd0f2f  libobjcMsgSend10.dylib (973.1) <678186C0-8EAD-3B35-8CBB-00285B41E4A0> /usr/lib/objc/libobjcMsgSend10.dylib
+       0x1ffcd0000 -        0x1ffcd0f2f  libobjcMsgSend11.dylib (973.1) <E05CB08C-E956-36FA-8967-AE8E346A8D2C> /usr/lib/objc/libobjcMsgSend11.dylib
+       0x227cd0000 -        0x227cd0f2f  libobjcMsgSend12.dylib (973.1) <10AB03AA-FF1F-3FDC-9DFB-BFC40042C501> /usr/lib/objc/libobjcMsgSend12.dylib
+       0x22fcd0000 -        0x22fcd0f2f  libobjcMsgSend13.dylib (973.1) <ABF53427-FA6F-3D0D-8F9D-7AD795CA5C92> /usr/lib/objc/libobjcMsgSend13.dylib
+       0x237cd0000 -        0x237cd0f2f  libobjcMsgSend14.dylib (973.1) <9A844C46-A6DA-34D4-8EBF-2AD775C30684> /usr/lib/objc/libobjcMsgSend14.dylib
+       0x23fcd0000 -        0x23fcd0f2f  libobjcMsgSend15.dylib (973.1) <7C995666-2B2D-3284-AA0A-EBF7C922838E> /usr/lib/objc/libobjcMsgSend15.dylib
+       0x247cd0000 -        0x247cd0f2f  libobjcMsgSend16.dylib (973.1) <B6C0E14B-53AE-3E22-9ED5-1729C49F46F2> /usr/lib/objc/libobjcMsgSend16.dylib
+       0x24fcd0000 -        0x24fcd0f2f  libobjcMsgSend17.dylib (973.1) <07B4CF85-251B-301B-832B-20B315A59E19> /usr/lib/objc/libobjcMsgSend17.dylib
+       0x257cd0000 -        0x257cd0f2f  libobjcMsgSend18.dylib (973.1) <43E575B7-04DB-3999-A633-1A3B638BA6E3> /usr/lib/objc/libobjcMsgSend18.dylib
+       0x25fcd0000 -        0x25fcd0f2f  libobjcMsgSend19.dylib (973.1) <736F4D85-76F7-3B28-8D87-C07E8F7A0EF4> /usr/lib/objc/libobjcMsgSend19.dylib
+       0x267cd0000 -        0x267cd0f2f  libobjcMsgSend20.dylib (973.1) <74E67C8B-6BCA-3184-A18E-A97F370052C6> /usr/lib/objc/libobjcMsgSend20.dylib
+       0x26fcd0000 -        0x26fcd0f2f  libobjcMsgSend21.dylib (973.1) <CC0D732F-98E7-3888-9E15-70984DA2FB04> /usr/lib/objc/libobjcMsgSend21.dylib
+       0x277cd0000 -        0x277cd0f2f  libobjcMsgSend22.dylib (973.1) <85A60286-5DE3-32BA-B18C-2A498B065C88> /usr/lib/objc/libobjcMsgSend22.dylib
+       0x27fcd0000 -        0x27fcd0f2f  libobjcMsgSend23.dylib (973.1) <5452A0D2-6B19-39BE-ADDD-80B7BCDE3A98> /usr/lib/objc/libobjcMsgSend23.dylib
+       0x287cd0000 -        0x287cd0f2f  libobjcMsgSend24.dylib (973.1) <94BBF2D6-722B-350D-8557-4D25A8E8D53A> /usr/lib/objc/libobjcMsgSend24.dylib
+       0x28fcd0000 -        0x28fcd0f2f  libobjcMsgSend25.dylib (973.1) <35481387-5A8E-3AE4-86A6-94CEB3CC8726> /usr/lib/objc/libobjcMsgSend25.dylib
+       0x2a7cd0000 -        0x2a7cd0f2f  libobjcMsgSend26.dylib (973.1) <9E0C8664-E7F4-39D1-AAFC-BD92B255E4E8> /usr/lib/objc/libobjcMsgSend26.dylib
+       0x2afcd0000 -        0x2afcd0f2f  libobjcMsgSend27.dylib (973.1) <FD424935-55A9-3650-955A-EED3441A1D19> /usr/lib/objc/libobjcMsgSend27.dylib
+       0x2b7cd0000 -        0x2b7cd0f2f  libobjcMsgSend28.dylib (973.1) <09BA7B97-7DF7-3C7F-932A-B6847662FC49> /usr/lib/objc/libobjcMsgSend28.dylib
+       0x2bfcd0000 -        0x2bfcd0f2f  libobjcMsgSend29.dylib (973.1) <36D5BA3F-2139-30B0-8558-556764BE9813> /usr/lib/objc/libobjcMsgSend29.dylib
+       0x2c7cd0000 -        0x2c7cd0f2f  libobjcMsgSend30.dylib (973.1) <9F05564A-9D12-372C-98FC-E9F0E6BE4F04> /usr/lib/objc/libobjcMsgSend30.dylib
+       0x2cc9ea000 -        0x2cc9f0fe5  libRosetta.dylib (385) <E359944B-D230-33F9-A04E-0C3B17C3326E> /usr/lib/libRosetta.dylib
+       0x2cd3d9000 -        0x2cd3dc75b  libsystem_darwindirectory.dylib (129.0.1) <61264923-2AA5-3658-B8C4-550C71E9D4B3> /usr/lib/system/libsystem_darwindirectory.dylib
+       0x2cd3dd000 -        0x2cd3e7d9b  libsystem_eligibility.dylib (446.1.3) <EDDE8E9C-A2CF-3931-BBB3-321CB852EB30> /usr/lib/system/libsystem_eligibility.dylib
+       0x2cd3e8000 -        0x2cd3f142b  libsystem_sanitizers.dylib (32) <7138ED99-7AA0-34EA-B35B-20EF6ADB1EED> /usr/lib/system/libsystem_sanitizers.dylib
+       0x2cd3f2000 -        0x2cd3f2a13  libsystem_trial.dylib (511) <6AE48824-EC44-3A8C-B501-BE57DBE892E7> /usr/lib/system/libsystem_trial.dylib
+       0x2cfcd0000 -        0x2cfcd0f2f  libobjcMsgSend31.dylib (973.1) <0985E20F-78C3-3466-A2B2-DBB95F7104A3> /usr/lib/objc/libobjcMsgSend31.dylib
+       0x2d7cd0000 -        0x2d7cd0f2f  libobjcMsgSend32.dylib (973.1) <0D309D58-D576-3E5D-AD4B-6D55AB491702> /usr/lib/objc/libobjcMsgSend32.dylib
+       0x2dfcd0000 -        0x2dfcd0f2f  libobjcMsgSend33.dylib (973.1) <346E0484-48FA-369B-8A64-93B5F5341CFE> /usr/lib/objc/libobjcMsgSend33.dylib
+       0x2e7cd0000 -        0x2e7cd0f2f  libobjcMsgSend34.dylib (973.1) <6A31F809-BCBE-3E01-A367-E91FDACCE324> /usr/lib/objc/libobjcMsgSend34.dylib

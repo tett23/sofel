@@ -1,0 +1,12 @@
+--- a/bench/src/shape.rs
++++ b/bench/src/shape.rs
+@@ -145,6 +145,9 @@
+                     let output = shaped(&sofel_shape::shape_with_extents(instance, &Scale::unscaled(&font), &plan, input.clone(), &|g| boxes.glyph_extents(g)));
+                     if let Some(ref other) = reference { assert_eq!(&output, other, "{case} line={checked} variant={variant} route={route}"); }
+                     else { reference = Some(output.clone()); }
++                    if route == 0 && args.iter().any(|a| a == "--emit-sofel-outputs") {
++                        println!("OUTPUT case={case} line={checked} variant={variant} {output:?}");
++                    }
+                     if route == 0 && output != expected {
+                         hb_mismatch[variant] += 1;
+                         first_hb_mismatch[variant].get_or_insert(checked);

@@ -1,0 +1,4 @@
+  489508 /private/tmp/sofel-0317-control-outputs/extra_color-cff
+  369042 /private/tmp/sofel-0317-control-outputs/noto_handwriting-glyf_colr_1
+ 7670558 /private/tmp/sofel-0317-control-outputs/test_glyphs-glyf_colr_1
+ 8529108 total

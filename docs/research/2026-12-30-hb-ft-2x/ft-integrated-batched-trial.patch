@@ -1,0 +1,180 @@
+--- a/docs/research/2026-12-06-diverse-char-rendering/src/main.rs
++++ b/docs/research/2026-12-06-diverse-char-rendering/src/main.rs
+@@ -4651,11 +4651,39 @@
+     all_equal
+ }
+ 
++fn pair_ft_integrated_batched(n_only: Option<usize>) -> bool {
++    let interactive = env::var_os("SOFEL_WORKSPACE_INTERACTIVE").is_some();
++    let mut qos_status = None;
++    #[cfg(target_os = "macos")]
++    if interactive {
++        unsafe extern "C" {
++            fn pthread_set_qos_class_self_np(class: u32, relative: i32) -> i32;
++        }
++        // SAFETY: QOS_CLASS_USER_INTERACTIVE for the calling thread,
++        // as used by the paired individual bench.
++        qos_status = Some(unsafe { pthread_set_qos_class_self_np(0x21, 0) });
++    }
++    println!("FT_INTEGRATED_MEASUREMENT interactive={interactive} qos_status={qos_status:?}");
++    let corpus = load_corpus();
++    [(100, 32), (1_000, 8), (10_000, 2)]
++        .into_iter()
++        .filter(|(n, _)| n_only.is_none_or(|only| *n == only))
++        .all(|(n, batch)| pair_ft_integrated_with_corpus(&corpus, n, batch, 12))
++}
++
+ fn pair_ft_integrated(n: usize) -> bool {
+     if !matches!(n, 100 | 1_000 | 10_000) {
+         return false;
+     }
+-    let corpus = load_corpus();
++    pair_ft_integrated_with_corpus(&load_corpus(), n, 1, 5)
++}
++
++fn pair_ft_integrated_with_corpus(
++    corpus: &Corpus,
++    n: usize,
++    warm_batch: usize,
++    warm_rounds: usize,
++) -> bool {
+     let seed = 0x50FE_4000_0000_0000u64.wrapping_add((n as u64) * 1_000);
+     let all = sample_string_runs(&corpus, n, seed, false);
+     let mut pre_refs = RefCache::new();
+@@ -4760,7 +4788,7 @@
+         }
+     }
+     let profile = env::var("SOFEL_FT_INTEGRATED_PROFILE").ok();
+-    let rounds = if profile.is_some() { usize::MAX } else { 6 };
++    let rounds = if profile.is_some() { usize::MAX } else { warm_rounds + 1 };
+     let mut s_refs = RefCache::new();
+     let mut h_refs = RefCache::new();
+     let mut s_ft = FtMetricsCache::new(&corpus);
+@@ -4781,44 +4809,53 @@
+             }
+             let (before_cycles, before_instructions) = cpu_counters();
+             let start = Instant::now();
+-            let stats = if side == "sofel" {
+-                let work = s_work.get_or_insert_with(|| {
+-                    let mut w = SofelStringWorkspace::new();
+-                    #[cfg(feature = "face-layout-cache")]
+-                    {
+-                        w.enable_layout_pool();
+-                        w.canvas.copy_disjoint_gray =
+-                            env::var_os("SOFEL_FT_INTEGRATED_COPY").is_some();
+-                    }
+-                    w
+-                });
+-                run_sofel_string_with_workspace_mode::<false>(
+-                    &corpus,
+-                    &mut s_refs,
+-                    &runs,
+-                    32,
+-                    true,
+-                    &mut records,
+-                    Some(&mut s_plans),
+-                    Some(work),
+-                    true,
+-                    true,
+-                    &mut reasons,
+-                    Some(&mut s_ft),
+-                )
+-            } else {
+-                run_hb_ft_string_with_workspace::<false>(
+-                    &corpus,
+-                    &mut h_refs,
+-                    &runs,
+-                    32,
+-                    false,
+-                    &mut records,
+-                    Some(h_work.get_or_insert_with(HbFtStringWorkspace::new)),
+-                    true,
+-                )
+-            };
+-            let ns = start.elapsed().as_nanos();
++            let batch = if round == 0 { 1 } else { warm_batch };
++            let mut internal_ns = 0u128;
++            let mut last_stats = None;
++            for _ in 0..batch {
++                let stats = if side == "sofel" {
++                    let work = s_work.get_or_insert_with(|| {
++                        let mut w = SofelStringWorkspace::new();
++                        #[cfg(feature = "face-layout-cache")]
++                        {
++                            w.enable_layout_pool();
++                            w.canvas.copy_disjoint_gray =
++                                env::var_os("SOFEL_FT_INTEGRATED_COPY").is_some();
++                        }
++                        w
++                    });
++                    run_sofel_string_with_workspace_mode::<false>(
++                        &corpus,
++                        &mut s_refs,
++                        &runs,
++                        32,
++                        true,
++                        &mut records,
++                        Some(&mut s_plans),
++                        Some(work),
++                        true,
++                        true,
++                        &mut reasons,
++                        Some(&mut s_ft),
++                    )
++                } else {
++                    run_hb_ft_string_with_workspace::<false>(
++                        &corpus,
++                        &mut h_refs,
++                        &runs,
++                        32,
++                        false,
++                        &mut records,
++                        Some(h_work.get_or_insert_with(HbFtStringWorkspace::new)),
++                        true,
++                    )
++                };
++                internal_ns += u128::from(stats.elapsed_ns);
++                last_stats = Some(black_box(stats));
++            }
++            let stats = last_stats.expect("nonempty timing batch");
++            let divisor = batch as u64;
++            let ns = start.elapsed().as_nanos() / u128::from(divisor);
+             let (after_cycles, after_instructions) = cpu_counters();
+             if profile.is_some() {
+                 if round == 1 {
+@@ -4828,7 +4865,7 @@
+                 continue;
+             }
+             println!(
+-                "FT_INTEGRATED_PAIR N={n} seed={seed} phase={} round={round} side={side} mode={} ns={ns} internal_ns={} cycles={} instructions={} ok={} fb={} err={} px={} pixel_sum={} ft_hits={} ft_misses={} ft_owned={} workspace_capacity={:?}",
++                "FT_INTEGRATED_PAIR N={n} seed={seed} phase={} round={round} side={side} mode={} batch={batch} ns={ns} internal_ns={} cycles={} instructions={} ok={} fb={} err={} px={} pixel_sum={} ft_hits={} ft_misses={} ft_owned={} workspace_capacity={:?}",
+                 if round == 0 { "cold" } else { "warm" },
+                 if side == "hb_ft" {
+                     "reference"
+@@ -4841,9 +4878,9 @@
+                 } else {
+                     "reuse"
+                 },
+-                stats.elapsed_ns,
+-                after_cycles.saturating_sub(before_cycles),
+-                after_instructions.saturating_sub(before_instructions),
++                internal_ns / u128::from(divisor),
++                after_cycles.saturating_sub(before_cycles) / divisor,
++                after_instructions.saturating_sub(before_instructions) / divisor,
+                 stats.ok,
+                 stats.empty_or_fallback,
+                 stats.errors,
+@@ -5293,6 +5330,13 @@
+         if !verify_ft_metrics_queries(Path::new(&args[2])) {
+             std::process::exit(1);
+         }
++    } else if args.len() >= 2 && args[1] == "--paired-ft-integrated-batched" {
++        let n = args.get(2).and_then(|arg| arg.parse().ok());
++        if n.is_some_and(|n| !matches!(n, 100 | 1_000 | 10_000))
++            || !pair_ft_integrated_batched(n)
++        {
++            std::process::exit(1);
++        }
+     } else if args.len() >= 2 && args[1] == "--paired-ft-integrated" {
+         let n = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(100);
+         if !pair_ft_integrated(n) {

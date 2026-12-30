@@ -1,0 +1,159 @@
+--- a/crates/sofel-outline/src/lib.rs
++++ b/crates/sofel-outline/src/lib.rs
+@@ -246,6 +246,10 @@
+ #[derive(Clone, Debug, Default)]
+ pub struct Scratch {
+     points: Vec<Point>,
++    /// Expanded flags for the simple glyf load path.
++    simple_flags: Vec<u8>,
++    /// Unscaled coordinates retained for TrueType hinting.
++    simple_raw: Vec<Point>,
+     /// FreeType's tags: bit 0 on-curve, bit 1 cubic.
+     tags: Vec<u8>,
+     /// The index of the last point of each contour.
+@@ -1525,6 +1529,8 @@
+     }
+     fn clear(&mut self) {
+         self.points.clear();
++        self.simple_flags.clear();
++        self.simple_raw.clear();
+         self.tags.clear();
+         self.ends.clear();
+         self.components.clear();
+@@ -1691,6 +1697,26 @@
+     Ok(())
+ }
+ 
++fn simple_delta(stream: &mut &[u8], flag: u8, short: u8, same: u8) -> Option<i32> {
++    if flag & short != 0 {
++        let (&byte, rest) = stream.split_first()?;
++        *stream = rest;
++        let value = i32::from(byte);
++        Some(if flag & same != 0 {
++            value
++        } else {
++            value.wrapping_neg()
++        })
++    } else if flag & same != 0 {
++        Some(0)
++    } else {
++        let (&first, rest) = stream.split_first()?;
++        let (&second, rest) = rest.split_first()?;
++        *stream = rest;
++        Some(i32::from(i16::from_be_bytes([first, second])))
++    }
++}
++
+ #[allow(clippy::arithmetic_side_effects, clippy::indexing_slicing)]
+ // The slice bounds are lengths recorded immediately above from the same vectors.
+ fn load_simple(
+@@ -1717,18 +1743,67 @@
+     let base = s.points.len();
+     let contour_base = s.ends.len();
+     let varied = !ctx.is_default();
+-    for p in simple.points(ctx.extended) {
+-        s.points.push(if varied {
+-            Point { x: p.x, y: p.y }
++    let (mut flags, mut xs, mut ys) = simple.point_streams();
++    s.simple_flags.clear();
++    s.simple_raw.clear();
++    while !flags.is_empty() {
++        let (&flag, rest) = flags.split_first().ok_or(OutlineError::InvalidOutline)?;
++        flags = rest;
++        let repeat = if flag & glyf::REPEAT != 0 {
++            let (&count, rest) = flags.split_first().ok_or(OutlineError::InvalidOutline)?;
++            flags = rest;
++            usize::from(count)
+         } else {
+-            ctx.scale_point(p.x, p.y)
+-        });
+-        s.tags
+-            .push(if p.on_curve { TAG_ON } else { 0 } | if p.cubic { TAG_CUBIC } else { 0 });
++            0
++        };
++        let next = s
++            .simple_flags
++            .len()
++            .saturating_add(repeat)
++            .saturating_add(1);
++        if next > simple.num_points() as usize {
++            return Err(OutlineError::InvalidOutline);
++        }
++        s.simple_flags.resize(next, flag);
+     }
+-    if s.points.len().saturating_sub(base) != simple.num_points() as usize {
++    if s.simple_flags.len() != simple.num_points() as usize {
+         return Err(OutlineError::InvalidOutline);
+     }
++    let mut x = 0i32;
++    let mut y = 0i32;
++    for &flag in &s.simple_flags {
++        x = x.saturating_add(
++            simple_delta(&mut xs, flag, glyf::X_SHORT, glyf::X_SAME_OR_POSITIVE)
++                .ok_or(OutlineError::InvalidOutline)?,
++        );
++        y = y.saturating_add(
++            simple_delta(&mut ys, flag, glyf::Y_SHORT, glyf::Y_SAME_OR_POSITIVE)
++                .ok_or(OutlineError::InvalidOutline)?,
++        );
++        let raw = Point { x, y };
++        if !varied && ctx.hint.is_some() {
++            s.simple_raw.push(raw);
++        }
++        s.points
++            .push(if varied { raw } else { ctx.scale_point(x, y) });
++        s.tags.push(
++            if flag & glyf::ON_CURVE != 0 {
++                TAG_ON
++            } else {
++                0
++            } | if ctx.extended && flag & glyf::CUBIC != 0 {
++                TAG_CUBIC
++            } else {
++                0
++            },
++        );
++    }
++    if !xs.is_empty()
++        || !ys.is_empty()
++        || s.points.len().saturating_sub(base) != simple.num_points() as usize
++    {
++        return Err(OutlineError::InvalidOutline);
++    }
+     s.ends.extend(
+         simple
+             .end_points()
+@@ -1813,7 +1888,7 @@
+             s.phantoms = raw_phantoms.map(|p| ctx.scale_point(p.x, p.y));
+         }
+         let varied_points = &s.varied;
+-        let raw = simple.points(ctx.extended).enumerate().map(|(i, p)| {
++        let raw = (0..s.points.len() - base).map(|i| {
+             if varied {
+                 let v = varied_points[i];
+                 Point {
+@@ -1821,7 +1896,7 @@
+                     y: v.y.wrapping_add(0x8000) >> 16,
+                 }
+             } else {
+-                Point { x: p.x, y: p.y }
++                s.simple_raw[i]
+             }
+         });
+         vm.hint_outline_with_work(
+--- a/crates/sofel-read/src/glyf.rs
++++ b/crates/sofel-read/src/glyf.rs
+@@ -331,6 +331,13 @@
+             extended,
+         }
+     }
++
++    /// The validated compressed flags, x deltas, and y deltas of this glyph.
++    /// Callers that decode points in bulk must expand repeat flags before
++    /// reading the two coordinate streams.
++    pub fn point_streams(&self) -> (&'a [u8], &'a [u8], &'a [u8]) {
++        (self.flags, self.xs, self.ys)
++    }
+ }
+ 
+ /// Iterator over the points of a simple glyph.

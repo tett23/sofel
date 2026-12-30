@@ -1,0 +1,485 @@
+--- a/crates/sofel-outline/src/lib.rs
++++ b/crates/sofel-outline/src/lib.rs
+@@ -111,7 +111,10 @@
+ use alloc::{sync::Arc, vec::Vec};
+ use core::fmt;
+ use tricky_cache::TrickyCache;
+-use tt_prepared::{CffAccelSlot, NativePreparation, NativeSizeCache, PreparedLocationSlot};
++use tt_prepared::{
++    CffAccelSlot, NativePreparation, NativeSizeCache, PreparedLocationSlot, PreparedSimpleCache,
++    PreparedSimpleSlot,
++};
+ 
+ use sofel_font::read::cff::charstring::Work;
+ use sofel_font::read::glyf::{self, Component, Glyph, SCALED_COMPONENT_OFFSET, USE_MY_METRICS};
+@@ -296,6 +299,7 @@
+     scale: Scale,
+     native_metrics: bool,
+     raw_coords: Option<&'loc [i32]>,
++    prepared_simple: Option<&'a PreparedSimpleSlot>,
+ }
+ 
+ impl Context<'_, '_, '_> {
+@@ -656,6 +660,7 @@
+     /// ADR 0240).
+     tricky: TrickyCache,
+     native_sizes: NativeSizeCache,
++    prepared_simple: PreparedSimpleSlot,
+     prepared_location: PreparedLocationSlot<'data>,
+     cff_accel: CffAccelSlot<'data>,
+ }
+@@ -694,6 +699,7 @@
+             extents: HbExtents::new(instance),
+             tricky: TrickyCache::new(),
+             native_sizes: NativeSizeCache::new(),
++            prepared_simple: PreparedSimpleSlot::new(),
+             prepared_location: PreparedLocationSlot::new(),
+             cff_accel: CffAccelSlot::new(),
+         }
+@@ -722,6 +728,7 @@
+             extents: self.extents.with_location(location),
+             tricky: self.tricky.clone(),
+             native_sizes: NativeSizeCache::new(),
++            prepared_simple: PreparedSimpleSlot::new(),
+             prepared_location: PreparedLocationSlot::new(),
+             cff_accel,
+         }
+@@ -1200,6 +1207,7 @@
+             Scale::pixels(&self.font, ppem, ppem),
+             scratch,
+             Some(hint),
++            Some(&self.prepared_simple),
+         )?;
+         let [left, right, _, _] = scratch.phantoms;
+         Ok((
+@@ -1290,7 +1298,7 @@
+         scratch: &mut Scratch,
+     ) -> Result<OutlineInfo, OutlineError> {
+         match &self.format {
+-            Format::Glyf => load_glyf(self.prepared_instance(), glyph, scale, scratch, None),
++            Format::Glyf => load_glyf(self.prepared_instance(), glyph, scale, scratch, None, None),
+             Format::Cff(c) => load_cff_at_accel(
+                 &self.font,
+                 self.prepared_location(),
+@@ -1331,8 +1339,9 @@
+     scale: Scale,
+     scratch: &mut Scratch,
+     hint: Option<(Arc<tt_hint::Interpreter>, usize)>,
++    prepared_simple: Option<&PreparedSimpleSlot>,
+ ) -> Result<OutlineInfo, OutlineError> {
+-    load_glyf_with_coords(instance, glyph, scale, scratch, hint, None)
++    load_glyf_with_coords(instance, glyph, scale, scratch, hint, None, prepared_simple)
+ }
+ 
+ fn glyf_context<'a, 'loc, 'source>(
+@@ -1341,6 +1350,7 @@
+     scale: Scale,
+     raw_coords: Option<&'loc [i32]>,
+     cached_var: Option<(bool, bool)>,
++    prepared_simple: Option<&'a PreparedSimpleSlot>,
+ ) -> Result<Context<'a, 'loc, 'source>, OutlineError> {
+     let font = instance.font();
+     let extended = font.table(glyf::TAG_WIDE).is_some();
+@@ -1378,6 +1388,7 @@
+         raw_coords,
+         hint: hint.filter(|(vm, _)| !vm.disables_hinting()),
+         scale,
++        prepared_simple,
+     })
+ }
+ 
+@@ -1390,7 +1401,14 @@
+     scratch: &mut Scratch,
+     pen: &mut P,
+ ) -> Result<OutlineInfo, OutlineError> {
+-    let ctx = glyf_context(instance, None, scale, None, Some((has_hvar, has_vvar)))?;
++    let ctx = glyf_context(
++        instance,
++        None,
++        scale,
++        None,
++        Some((has_hvar, has_vvar)),
++        None,
++    )?;
+     scratch.limit = None;
+     if !ctx.is_default() {
+         scratch.phantoms = [Point::default(); 4];
+@@ -1474,8 +1492,9 @@
+     scratch: &mut Scratch,
+     hint: Option<(Arc<tt_hint::Interpreter>, usize)>,
+     raw_coords: Option<&[i32]>,
++    prepared_simple: Option<&PreparedSimpleSlot>,
+ ) -> Result<OutlineInfo, OutlineError> {
+-    let ctx = glyf_context(instance, hint, scale, raw_coords, None)?;
++    let ctx = glyf_context(instance, hint, scale, raw_coords, None, prepared_simple)?;
+     scratch.points.clear();
+     scratch.tags.clear();
+     scratch.ends.clear();
+@@ -1741,6 +1760,43 @@
+     if let Err(limit) = outline_limits::check(s.points.len(), s.ends.len(), 0, contours) {
+         return Err(s.stop(limit, OutlineError::InvalidOutline));
+     }
++    let base = s.points.len();
++    let contour_base = s.ends.len();
++    if ctx.native_metrics && ctx.hint.is_some() && ctx.is_default() && !ctx.extended {
++        if let Some(cached) = ctx
++            .prepared_simple
++            .and_then(PreparedSimpleSlot::get)
++            .and_then(|cache| cache.lookup(glyph, ctx.scale))
++        {
++            let new_points = cached.points.len().saturating_add(4);
++            if let Err(limit) = outline_limits::check(s.points.len(), s.ends.len(), new_points, 0) {
++                return Err(s.stop(limit, OutlineError::InvalidOutline));
++            }
++            s.points.extend_from_slice(&cached.points);
++            s.tags.extend_from_slice(&cached.tags);
++            s.ends.extend(
++                cached
++                    .ends
++                    .iter()
++                    .map(|&end| base.saturating_add(usize::from(end))),
++            );
++            if let Some((vm, _)) = &ctx.hint {
++                let raw_phantoms = ctx.program_phantoms(glyph, g.x_min(), g.y_max(), vertical);
++                s.phantoms = raw_phantoms.map(|p| ctx.scale_point(p.x, p.y));
++                vm.finish_empty_outline(
++                    &mut s.tags[base..],
++                    &mut s.phantoms,
++                    &s.ends[contour_base..],
++                    base,
++                );
++                *pp1_x = s.phantoms[0].x;
++            }
++            if cached.overlap {
++                *overlap = true;
++            }
++            return Ok(());
++        }
++    }
+     let simple = g.simple().map_err(|_| OutlineError::InvalidOutline)?;
+     let new_points = usize::try_from(simple.num_points())
+         .unwrap_or(usize::MAX)
+@@ -1748,8 +1804,6 @@
+     if let Err(limit) = outline_limits::check(s.points.len(), s.ends.len(), new_points, 0) {
+         return Err(s.stop(limit, OutlineError::InvalidOutline));
+     }
+-    let base = s.points.len();
+-    let contour_base = s.ends.len();
+     let varied = !ctx.is_default();
+     for p in simple.points(ctx.extended) {
+         s.points.push(if varied {
+@@ -1768,6 +1822,23 @@
+             .end_points()
+             .map(|e| base.saturating_add(usize::from(e))),
+     );
++    if ctx.native_metrics && ctx.hint.is_some() && !varied && !ctx.extended {
++        if let Some(slot) = ctx
++            .prepared_simple
++            .filter(|_| simple.instructions().is_empty())
++        {
++            let cache = slot.get_or_init(|| Arc::new(PreparedSimpleCache::new()));
++            cache.store(
++                glyph,
++                ctx.scale,
++                &s.points[base..],
++                &s.tags[base..],
++                &s.ends[contour_base..],
++                base,
++                simple.overlap(),
++            );
++        }
++    }
+     if varied {
+         let outline_len = s.points.len() - base;
+         s.varied.clear();
+@@ -2550,3 +2621,61 @@
+     fn assert_send_and_sync<T: Send + Sync>() {}
+     assert_send_and_sync::<Outlines<'static, 'static, 'static>>();
+ }
++
++#[cfg(test)]
++#[test]
++#[allow(clippy::unwrap_used)]
++fn adr0354_fixed_fonts_cache_admission_diagnostic() {
++    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/testdata");
++    for (name, path) in [
++        ("Roboto", "harfbuzz/perf/fonts/Roboto-Regular.ttf"),
++        (
++            "Comfortaa",
++            "harfbuzz/test/subset/data/fonts/Comfortaa-Regular-new.ttf",
++        ),
++        (
++            "NotoNastaliqUrdu",
++            "harfbuzz/perf/fonts/NotoNastaliqUrdu-Regular.ttf",
++        ),
++        (
++            "RobotoFlex",
++            "harfbuzz/test/subset/data/fonts/RobotoFlex-Variable.ttf",
++        ),
++        (
++            "SourceSerifVariable",
++            "harfbuzz/test/subset/data/fonts/SourceSerifVariable-Roman.ttf",
++        ),
++    ] {
++        let Ok(bytes) = std::fs::read(root.join(path)) else {
++            assert!(std::env::var_os("SOFEL_REQUIRE_TESTDATA").is_none());
++            return;
++        };
++        let font = Font::new(&bytes, 0).unwrap();
++        let outlines = Outlines::new(font.default_instance());
++        let mut scratch = Scratch::default();
++        for glyph in 0..font.num_glyphs() {
++            let _ =
++                outlines.load_truetype_v40(GlyphId(glyph), 16, HintTarget::Normal, &mut scratch);
++        }
++        let Some(cache) = outlines.prepared_simple.get() else {
++            std::eprintln!("CACHE_DIAGNOSTIC font={name} entries=0 bytes=0 second_hits=0");
++            continue;
++        };
++        let (entries, bytes_held) = cache.stats();
++        let scale = Scale::pixels(&font, 16, 16);
++        let mut second_hits = 0usize;
++        for glyph in 0..font.num_glyphs() {
++            if cache.lookup(glyph, scale).is_some() {
++                second_hits += 1;
++            }
++            let _ =
++                outlines.load_truetype_v40(GlyphId(glyph), 16, HintTarget::Normal, &mut scratch);
++        }
++        std::eprintln!(
++            "CACHE_DIAGNOSTIC font={name} entries={entries} bytes={bytes_held} second_hits={second_hits} total={}",
++            font.num_glyphs()
++        );
++        assert_eq!(entries, second_hits);
++        assert!(bytes_held <= 4 * 1024 * 1024);
++    }
++}
+--- a/crates/sofel-outline/src/tt_prepared.rs
++++ b/crates/sofel-outline/src/tt_prepared.rs
+@@ -1,12 +1,12 @@
+ //! Ownership of immutable native size preparations (root ADR 0144).
+ 
+-use alloc::{boxed::Box, sync::Arc};
++use alloc::{boxed::Box, sync::Arc, vec::Vec};
+ use core::fmt;
+ use core::marker::PhantomData;
+ use core::ptr;
+ use core::sync::atomic::{AtomicPtr, Ordering};
+ 
+-use super::{HintTarget, OutlineError, tt_hint};
++use super::{HintTarget, OutlineError, Point, Scale, tt_hint};
+ 
+ type NativeSizeKey = (u16, HintTarget, u8);
+ pub(super) type NativePreparation = Result<(Arc<tt_hint::Interpreter>, usize), OutlineError>;
+@@ -73,6 +73,116 @@
+ pub(super) type PreparedLocationSlot<'data> = OnceBoxSlot<sofel_font::var::Location<'data>>;
+ pub(super) type CffAccelSlot<'data> = OnceBoxSlot<Arc<sofel_font::CffAccel<'data>>>;
+ 
++pub(super) type PreparedSimpleSlot = OnceBoxSlot<Arc<PreparedSimpleCache>>;
++
++const SIMPLE_SLOTS: usize = 1024;
++const SIMPLE_SLOT_BYTES: usize = 3968;
++
++/// A fixed admission table: at most about 4 MiB including slot metadata.
++#[derive(Debug)]
++pub(super) struct PreparedSimpleCache {
++    slots: [OnceBoxSlot<PreparedSimple>; SIMPLE_SLOTS],
++}
++
++#[derive(Debug)]
++pub(super) struct PreparedSimple {
++    glyph: u32,
++    scale: Scale,
++    pub(super) points: Box<[Point]>,
++    pub(super) tags: Box<[u8]>,
++    pub(super) ends: Box<[u16]>,
++    pub(super) overlap: bool,
++}
++
++impl PreparedSimpleCache {
++    pub(super) fn new() -> Self {
++        Self {
++            slots: core::array::from_fn(|_| OnceBoxSlot::new()),
++        }
++    }
++
++    fn slot(&self, glyph: u32) -> &OnceBoxSlot<PreparedSimple> {
++        &self.slots[(glyph as usize) % SIMPLE_SLOTS]
++    }
++
++    pub(super) fn lookup(&self, glyph: u32, scale: Scale) -> Option<&PreparedSimple> {
++        self.slot(glyph)
++            .get()
++            .filter(|entry| entry.glyph == glyph && entry.scale == scale)
++    }
++
++    pub(super) fn store(
++        &self,
++        glyph: u32,
++        scale: Scale,
++        points: &[Point],
++        tags: &[u8],
++        ends: &[usize],
++        base: usize,
++        overlap: bool,
++    ) {
++        let slot = self.slot(glyph);
++        if slot.get().is_some() || points.len() != tags.len() {
++            return;
++        }
++        let Some(bytes) = points
++            .len()
++            .checked_mul(core::mem::size_of::<Point>())
++            .and_then(|size| size.checked_add(tags.len()))
++            .and_then(|size| {
++                ends.len()
++                    .checked_mul(core::mem::size_of::<u16>())
++                    .and_then(|end_bytes| size.checked_add(end_bytes))
++            })
++            .and_then(|size| size.checked_add(core::mem::size_of::<PreparedSimple>()))
++        else {
++            return;
++        };
++        if bytes > SIMPLE_SLOT_BYTES {
++            return;
++        }
++        let mut cached_points = Vec::new();
++        let mut cached_tags = Vec::new();
++        let mut cached_ends = Vec::new();
++        if cached_points.try_reserve_exact(points.len()).is_err()
++            || cached_tags.try_reserve_exact(tags.len()).is_err()
++            || cached_ends.try_reserve_exact(ends.len()).is_err()
++        {
++            return;
++        }
++        cached_points.extend_from_slice(points);
++        cached_tags.extend_from_slice(tags);
++        for &end in ends {
++            let Some(relative) = end.checked_sub(base).and_then(|v| u16::try_from(v).ok()) else {
++                return;
++            };
++            cached_ends.push(relative);
++        }
++        slot.get_or_init(|| PreparedSimple {
++            glyph,
++            scale,
++            points: cached_points.into_boxed_slice(),
++            tags: cached_tags.into_boxed_slice(),
++            ends: cached_ends.into_boxed_slice(),
++            overlap,
++        });
++    }
++
++    #[cfg(test)]
++    pub(super) fn stats(&self) -> (usize, usize) {
++        let mut entries = 0;
++        let mut bytes = core::mem::size_of::<Self>();
++        for entry in self.slots.iter().filter_map(OnceBoxSlot::get) {
++            entries += 1;
++            bytes += core::mem::size_of::<PreparedSimple>()
++                + entry.points.len() * core::mem::size_of::<Point>()
++                + entry.tags.len()
++                + entry.ends.len() * core::mem::size_of::<u16>();
++        }
++        (entries, bytes)
++    }
++}
++
+ impl<T> OnceBoxSlot<T> {
+     pub(super) const fn new() -> Self {
+         Self {
+@@ -81,7 +191,7 @@
+         }
+     }
+ 
+-    fn get(&self) -> Option<&T> {
++    pub(super) fn get(&self) -> Option<&T> {
+         let value = self.value.load(Ordering::Acquire);
+         // SAFETY: A non-null pointer came from a fully initialized Box and
+         // is only freed with exclusive access after this borrow ends.
+@@ -154,8 +264,11 @@
+     #[cfg(not(target_os = "wasi"))]
+     use std::thread;
+ 
+-    use super::{Arc, HintTarget, NativeSize, NativeSizeSlot, tt_hint};
+-    use crate::Font;
++    use super::{
++        Arc, HintTarget, NativeSize, NativeSizeSlot, PreparedSimpleCache, PreparedSimpleSlot,
++        SIMPLE_SLOT_BYTES, SIMPLE_SLOTS, tt_hint,
++    };
++    use crate::{Font, Point, Scale};
+ 
+     fn prepare(ppem: u16) -> (Arc<tt_hint::Interpreter>, usize) {
+         // A TrueType sfnt with only a version 0.5 maxp table.
+@@ -248,4 +361,60 @@
+         assert_eq!(Arc::strong_count(&first), 1);
+         assert_eq!(Arc::strong_count(&second), 1);
+     }
+-}
++
++    #[test]
++    fn adr0354_fixed_admission_collision_and_large_glyph_fallback() {
++        let cache = PreparedSimpleCache::new();
++        let points = [Point { x: 1, y: 2 }, Point { x: 3, y: 4 }];
++        let tags = [1, 0];
++        cache.store(7, Scale::Unscaled, &points, &tags, &[1], 0, true);
++        let hit = cache.lookup(7, Scale::Unscaled).unwrap();
++        assert_eq!(&*hit.points, &points);
++        assert_eq!(&*hit.tags, &tags);
++        assert_eq!(&*hit.ends, &[1]);
++        assert!(hit.overlap);
++        assert!(
++            cache
++                .lookup(
++                    7,
++                    Scale::Scaled {
++                        x: crate::Fixed::ONE,
++                        y: crate::Fixed::ONE
++                    }
++                )
++                .is_none()
++        );
++        cache.store(
++            7 + SIMPLE_SLOTS as u32,
++            Scale::Unscaled,
++            &points,
++            &tags,
++            &[1],
++            0,
++            false,
++        );
++        assert!(
++            cache
++                .lookup(7 + SIMPLE_SLOTS as u32, Scale::Unscaled)
++                .is_none()
++        );
++        let large = [Point::default(); 600];
++        let large_tags = [0; 600];
++        cache.store(8, Scale::Unscaled, &large, &large_tags, &[599], 0, false);
++        assert!(cache.lookup(8, Scale::Unscaled).is_none());
++        assert!(
++            core::mem::size_of::<PreparedSimpleCache>() + SIMPLE_SLOTS * SIMPLE_SLOT_BYTES
++                < 4 * 1024 * 1024
++        );
++    }
++
++    #[test]
++    fn adr0354_slot_clone_shares_immutable_geometry_and_is_sync() {
++        fn assert_send_sync<T: Send + Sync>() {}
++        assert_send_sync::<PreparedSimpleSlot>();
++        let slot = PreparedSimpleSlot::new();
++        let cache = slot.get_or_init(|| Arc::new(PreparedSimpleCache::new()));
++        let clone = slot.clone();
++        assert!(Arc::ptr_eq(cache, clone.get().unwrap()));
++    }
++}
+--- a/crates/sofel-outline/src/varc_draw.rs
++++ b/crates/sofel-outline/src/varc_draw.rs
+@@ -848,6 +848,7 @@
+                 scratch,
+                 None,
+                 Some(coords),
++                None,
+             )?,
+             crate::Format::Unsupported(error) => return Err(*error),
+         };

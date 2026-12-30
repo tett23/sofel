@@ -1,0 +1,973 @@
+--- a/bench/Cargo.toml
++++ b/bench/Cargo.toml
+@@ -23,6 +23,9 @@
+ sofel-inflate = { path = "../crates/sofel-inflate" }
+ sofel-woff = { path = "../crates/sofel-woff" }
+ 
++[features]
++shape-diagnostics = ["sofel-shape/shape-diagnostics"]
++
+ [profile.release]
+ debug = "line-tables-only"
+ 
+--- a/bench/src/ffi.rs
++++ b/bench/src/ffi.rs
+@@ -4,6 +4,16 @@
+ use std::os::raw::{c_int, c_long, c_uchar, c_uint, c_ulong, c_void};
+ 
+ unsafe extern "C" {
++    fn hb_font_get_face(font: *mut c_void) -> *mut c_void;
++    fn hb_buffer_get_segment_properties(buffer: *mut c_void, properties: *mut HbSegmentProperties);
++    fn hb_shape_plan_create(
++        face: *mut c_void,
++        properties: *const c_void,
++        features: *const c_void,
++        count: c_uint,
++        shapers: *const *const i8,
++    ) -> *mut c_void;
++    fn hb_shape_plan_destroy(plan: *mut c_void);
+     fn bft_set_design(face: *mut c_void, count: c_uint, coords: *mut c_long) -> c_int;
+     fn bft_get_normalized(face: *mut c_void, count: c_uint, coords: *mut c_long) -> c_int;
+     fn hb_ot_metrics_get_position(font: *mut c_void, tag: c_uint, value: *mut c_int) -> c_int;
+@@ -122,6 +132,15 @@
+     pub fn hb_unicode_mirroring(ufuncs: *mut c_void, cp: c_uint) -> c_uint;
+ }
+ 
++#[repr(C)]
++struct HbSegmentProperties {
++    direction: c_int,
++    script: c_uint,
++    language: *mut c_void,
++    reserved1: *mut c_void,
++    reserved2: *mut c_void,
++}
++
+ /// A FreeType face over borrowed font data.
+ pub struct FtFace(*mut c_void);
+ 
+@@ -215,6 +234,28 @@
+ pub struct HbFont(*mut c_void);
+ 
+ impl HbFont {
++    pub fn fresh_plan(&self, buffer: &HbBuffer) -> HbPlan {
++        let mut properties = HbSegmentProperties {
++            direction: 0,
++            script: 0,
++            language: std::ptr::null_mut(),
++            reserved1: std::ptr::null_mut(),
++            reserved2: std::ptr::null_mut(),
++        };
++        // SAFETY: both objects live across construction; HarfBuzz copies
++        // properties and this is the uncached plan constructor.
++        let plan = unsafe {
++            hb_buffer_get_segment_properties(buffer.0, &mut properties);
++            hb_shape_plan_create(
++                hb_font_get_face(self.0),
++                &properties as *const HbSegmentProperties as *const c_void,
++                std::ptr::null(),
++                0,
++                std::ptr::null(),
++            )
++        };
++        HbPlan(plan)
++    }
+     pub fn set_weight(&self, weight: f32) {
+         // SAFETY: self holds a live font.
+         unsafe {
+@@ -347,6 +388,21 @@
+         // the call returns.
+         let v = unsafe { bhb_open_extents(data.as_ptr(), data.len() as c_uint, gid) };
+         (v != c_long::MIN).then_some(v as i64)
++    }
++}
++
++pub struct HbPlan(*mut c_void);
++
++impl HbPlan {
++    pub fn is_valid(&self) -> bool {
++        !self.0.is_null()
++    }
++}
++
++impl Drop for HbPlan {
++    fn drop(&mut self) {
++        // SAFETY: HarfBuzz accepts null and owns the returned plan.
++        unsafe { hb_shape_plan_destroy(self.0) };
+     }
+ }
+ 
+--- a/bench/src/main.rs
++++ b/bench/src/main.rs
+@@ -181,10 +181,7 @@
+     fn wanted(&self, font: &str, item: &str) -> bool {
+         self.filter
+             .as_ref()
+-            .is_none_or(|f| {
+-                f.split('|')
+-                    .any(|f| item.contains(f) || font.contains(f))
+-            })
++            .is_none_or(|f| f.split('|').any(|f| item.contains(f) || font.contains(f)))
+     }
+ 
+     fn item(
+@@ -201,7 +198,13 @@
+         self.number += 1;
+         if paired::enabled() {
+             if paired::mine(self.number) {
+-                paired::run(font, &item, sofel, freetype.map(|f| f.0), harfbuzz.map(|h| h.0));
++                paired::run(
++                    font,
++                    &item,
++                    sofel,
++                    freetype.map(|f| f.0),
++                    harfbuzz.map(|h| h.0),
++                );
+             }
+             return;
+         }
+@@ -1368,6 +1371,26 @@
+         rows: Vec::new(),
+         checks: Vec::new(),
+     };
++    #[cfg(feature = "shape-diagnostics")]
++    if std::env::var_os("SOFEL_SHAPE_DIAGNOSTICS").is_some() {
++        b.once = true;
++        shape::shape_items(&mut b, &a.testdata);
++        if let Err(e) = report_checks(&b.checks) {
++            eprintln!("{e}");
++            std::process::exit(1);
++        }
++        return;
++    }
++    if std::env::var_os("SOFEL_SHAPE_PLAN_PROBE").is_some()
++        || std::env::var_os("SOFEL_SHAPE_FOUR").is_some()
++    {
++        shape::shape_items(&mut b, &a.testdata);
++        if let Err(e) = report_checks(&b.checks) {
++            eprintln!("{e}");
++            std::process::exit(1);
++        }
++        return;
++    }
+     variation::items(&mut b, &a.testdata);
+     unicode_properties(&mut b, &a.testdata);
+     extra_items(&mut b, &a.testdata);
+--- a/bench/src/paired.rs
++++ b/bench/src/paired.rs
+@@ -32,14 +32,21 @@
+     }
+     /// Cycles and instructions of this process.
+     pub fn counters() -> (u64, u64) {
+-        let mut i = Info { uuid: [0; 16], rest: [0; 40] };
++        let mut i = Info {
++            uuid: [0; 16],
++            rest: [0; 40],
++        };
+         // SAFETY: the buffer is larger than rusage_info_v4.
+         let r = unsafe { proc_pid_rusage(getpid(), 4, &mut i) };
+         // ri_instructions and ri_cycles are the 30th and 31st u64 (index
+         // from the end of v4: ..., ri_instructions, ri_cycles,
+         // ri_billed_energy, ri_serviced_energy,
+         // ri_interval_max_phys_footprint, ri_runnable_time).
+-        if r == 0 { (i.rest[INSTRUCTIONS + 1], i.rest[INSTRUCTIONS]) } else { (0, 0) }
++        if r == 0 {
++            (i.rest[INSTRUCTIONS + 1], i.rest[INSTRUCTIONS])
++        } else {
++            (0, 0)
++        }
+     }
+     const INSTRUCTIONS: usize = 29;
+     /// Ask for the performance cores.
+@@ -58,7 +65,11 @@
+ 
+ fn now(start: Instant) -> Now {
+     let (cycles, instructions) = os::counters();
+-    Now { ns: start.elapsed().as_nanos() as f64, cycles, instructions }
++    Now {
++        ns: start.elapsed().as_nanos() as f64,
++        cycles,
++        instructions,
++    }
+ }
+ 
+ #[derive(Clone, Copy)]
+@@ -84,8 +95,10 @@
+         let n = self.calls as f64;
+         self.best.ns = self.best.ns.min((b.ns - a.ns) / n);
+         self.best.cycles = self.best.cycles.min((b.cycles - a.cycles) as f64 / n);
+-        self.best.instructions =
+-            self.best.instructions.min((b.instructions - a.instructions) as f64 / n);
++        self.best.instructions = self
++            .best
++            .instructions
++            .min((b.instructions - a.instructions) as f64 / n);
+         b.ns - a.ns
+     }
+ }
+@@ -96,7 +109,9 @@
+ 
+ /// Whether this shard measures the item with this number.
+ pub fn mine(n: usize) -> bool {
+-    let Ok(s) = std::env::var("SOFEL_SHARD") else { return true };
++    let Ok(s) = std::env::var("SOFEL_SHARD") else {
++        return true;
++    };
+     let (i, of) = s.split_once('/').expect("SOFEL_SHARD=I/N");
+     n % of.parse::<usize>().unwrap() == i.parse::<usize>().unwrap()
+ }
+@@ -105,28 +120,54 @@
+ 
+ pub fn run(font: &str, item: &str, sofel: Body<'_>, ft: Option<Body<'_>>, hb: Option<Body<'_>>) {
+     os::performance();
+-    let budget: f64 =
+-        std::env::var("SOFEL_PAIRED_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(400.0) * 1e6;
++    let budget: f64 = std::env::var("SOFEL_PAIRED_MS")
++        .ok()
++        .and_then(|v| v.parse().ok())
++        .unwrap_or(400.0)
++        * 1e6;
+     let start = Instant::now();
+-    const NONE: Best = Best { ns: f64::MAX, cycles: f64::MAX, instructions: f64::MAX };
++    const NONE: Best = Best {
++        ns: f64::MAX,
++        cycles: f64::MAX,
++        instructions: f64::MAX,
++    };
+     let mut sides: Vec<(usize, Side<'_, '_>)> = Vec::new();
+-    sides.push((0, Side { body: sofel, calls: 1, best: NONE }));
++    sides.push((
++        0,
++        Side {
++            body: sofel,
++            calls: 1,
++            best: NONE,
++        },
++    ));
+     // SOFEL_ONLY=1 leaves the references out, for profiling.
+     let only = std::env::var_os("SOFEL_ONLY").is_some();
+     if let Some(b) = ft.filter(|_| !only) {
+-        sides.push((1, Side { body: b, calls: 1, best: NONE }));
++        sides.push((
++            1,
++            Side {
++                body: b,
++                calls: 1,
++                best: NONE,
++            },
++        ));
+     }
+     if let Some(b) = hb.filter(|_| !only) {
+-        sides.push((2, Side { body: b, calls: 1, best: NONE }));
++        sides.push((
++            2,
++            Side {
++                body: b,
++                calls: 1,
++                best: NONE,
++            },
++        ));
+     }
+     // Batches of at least 2 ms, or a tenth of the side's share.
+     let least = (budget / 30.0 / sides.len() as f64).clamp(1e6, 5e6);
+     for (_, s) in &mut sides {
+         // The shortest of three: one batch cut in on by other work must not
+         // end the search, or the cost of reading the counters is not spread.
+-        while (0..3).map(|_| s.batch(start)).fold(f64::MAX, f64::min) < least
+-            && s.calls < 1 << 30
+-        {
++        while (0..3).map(|_| s.batch(start)).fold(f64::MAX, f64::min) < least && s.calls < 1 << 30 {
+             s.calls *= 2;
+         }
+         s.best = NONE;
+@@ -152,6 +193,86 @@
+         }
+     }
+     let path = std::env::var_os("SOFEL_PAIRED").expect("enabled");
+-    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(path).expect("TSV");
++    let mut f = std::fs::OpenOptions::new()
++        .create(true)
++        .append(true)
++        .open(path)
++        .expect("TSV");
+     writeln!(f, "{line}").expect("TSV");
+ }
++
++/// Constructs fresh plans in alternating 64-call batches. Destruction is
++/// measured separately, outside the construction interval.
++pub fn run_construct<S, H>(
++    font: &str,
++    item: &str,
++    mut sofel: impl FnMut() -> S,
++    mut hb: impl FnMut() -> H,
++) {
++    os::performance();
++    const NONE: Best = Best {
++        ns: f64::MAX,
++        cycles: f64::MAX,
++        instructions: f64::MAX,
++    };
++    fn sample<T>(make: &mut impl FnMut() -> T) -> (Best, Best) {
++        let mut plans = Vec::with_capacity(64);
++        let origin = Instant::now();
++        let a = now(origin);
++        for _ in 0..64 {
++            plans.push(make());
++        }
++        std::hint::black_box(&plans);
++        let b = now(origin);
++        drop(plans);
++        let c = now(origin);
++        let span = |begin: Now, end: Now| Best {
++            ns: (end.ns - begin.ns) / 64.0,
++            cycles: (end.cycles - begin.cycles) as f64 / 64.0,
++            instructions: (end.instructions - begin.instructions) as f64 / 64.0,
++        };
++        (span(a, b), span(b, c))
++    }
++    fn lower(a: &mut Best, b: Best) {
++        a.ns = a.ns.min(b.ns);
++        a.cycles = a.cycles.min(b.cycles);
++        a.instructions = a.instructions.min(b.instructions);
++    }
++    let (mut sb, mut sd, mut hb_best, mut hd) = (NONE, NONE, NONE, NONE);
++    for round in 0..6 {
++        if round % 2 == 0 {
++            let (b, d) = sample(&mut sofel);
++            lower(&mut sb, b);
++            lower(&mut sd, d);
++            let (b, d) = sample(&mut hb);
++            lower(&mut hb_best, b);
++            lower(&mut hd, d);
++        } else {
++            let (b, d) = sample(&mut hb);
++            lower(&mut hb_best, b);
++            lower(&mut hd, d);
++            let (b, d) = sample(&mut sofel);
++            lower(&mut sb, b);
++            lower(&mut sd, d);
++        }
++    }
++    let Some(path) = std::env::var_os("SOFEL_PAIRED") else {
++        return;
++    };
++    let mut file = std::fs::OpenOptions::new()
++        .create(true)
++        .append(true)
++        .open(path)
++        .expect("TSV");
++    for (label, left, right) in [
++        (item.to_owned(), sb, hb_best),
++        (format!("{item} destroy"), sd, hd),
++    ] {
++        writeln!(
++            file,
++            "{font}\t{label}\t6\t{:.1}\t{:.0}\t{:.0}\t\t\t\t{:.1}\t{:.0}\t{:.0}",
++            left.ns, left.cycles, left.instructions, right.ns, right.cycles, right.instructions
++        )
++        .expect("TSV");
++    }
++}
+--- a/bench/src/shape.rs
++++ b/bench/src/shape.rs
+@@ -10,6 +10,8 @@
+ //! HarfBuzz's buffer gets no language (`HB_LANGUAGE_INVALID`) instead of
+ //! the process locale's, as sofel does not read the locale (ADR 0020).
+ 
++#[cfg(feature = "shape-diagnostics")]
++use std::io::Write;
+ use std::path::Path;
+ 
+ use sofel_bench::harness::Check;
+@@ -22,6 +24,7 @@
+ };
+ 
+ use crate::ffi::{HbBuffer, HbFont, ShapedLine, hb_first_shape};
++use crate::paired;
+ use crate::{Bench, Compare};
+ 
+ /// A pair of a font and a text, with the direction to shape in (`None`
+@@ -90,6 +93,16 @@
+     ),
+ ];
+ 
++fn diagnostic_pair(p: &Pair) -> bool {
++    matches!(
++        (p.font, p.text),
++        ("Roboto-Regular", "en-thelittleprince.txt")
++            | ("NotoSansDevanagari-Regular", "hi-words.txt")
++            | ("Gulzar-Regular", "fa-thelittleprince.txt")
++            | ("NotoSansDuployan-Regular", "duployan.txt")
++    )
++}
++
+ // Fixed role specimens: guessed script, no language, default features and
+ // coordinates, face zero.
+ const EXTRA_PAIRS: [Pair; 9] = [
+@@ -306,13 +319,25 @@
+ /// Adds the shaping items of every pair.
+ pub fn shape_items(b: &mut Bench, testdata: &Path) {
+     for p in PAIRS.iter().chain(EXTRA_PAIRS.iter()) {
++        if (std::env::var_os("SOFEL_SHAPE_FOUR").is_some()
++            || std::env::var_os("SOFEL_SHAPE_PLAN_PROBE").is_some()
++            || std::env::var_os("SOFEL_SHAPE_DIAGNOSTICS").is_some())
++            && !diagnostic_pair(p)
++        {
++            continue;
++        }
+         let dir = match p.direction {
+             Some(Direction::Ttb) => " TTB",
+             _ => "",
+         };
+         let item = format!("shaping {}{dir}", p.text);
+         let first = format!("first shaping {}{dir}", p.text);
+-        if !b.wanted(p.font, &item) && !b.wanted(p.font, &first) {
++        let plan_item = format!("plan shaping {}{dir}", p.text);
++        let probe_plan = diagnostic_pair(p) && std::env::var_os("SOFEL_SHAPE_PLAN_PROBE").is_some();
++        if !b.wanted(p.font, &item)
++            && !b.wanted(p.font, &first)
++            && !(probe_plan && b.wanted(p.font, &plan_item))
++        {
+             continue;
+         }
+         let text_path = testdata.join("harfbuzz/perf/texts").join(p.text);
+@@ -337,6 +362,28 @@
+             ok: diff.is_none(),
+             detail: diff.unwrap_or_else(|| format!("{} lines equal", lines.len())),
+         });
++
++        #[cfg(feature = "shape-diagnostics")]
++        if std::env::var_os("SOFEL_SHAPE_DIAGNOSTICS").is_some() {
++            diagnose_pair(p, &bytes, &text, &lines, &s, &hb);
++        }
++
++        if probe_plan && paired::enabled() && b.wanted(p.font, &plan_item) {
++            if let Some(&(start, len)) = lines.first() {
++                let mut unicode = UnicodeBuffer::new();
++                unicode.push_utf8(&text[start..], 0, Some(len));
++                let props = properties(&unicode, p.direction);
++                let hb_buffer = HbBuffer::new();
++                let _ = hb_buffer.shape_line(&hb, &text[start..], len, hb_direction(p.direction));
++                assert!(hb.fresh_plan(&hb_buffer).is_valid());
++                paired::run_construct(
++                    p.font,
++                    &plan_item,
++                    || ShapePlan::new(s.instance(), props.clone(), &[]),
++                    || hb.fresh_plan(&hb_buffer),
++                );
++            }
++        }
+ 
+         let hb_buffer = HbBuffer::new();
+         let mut spare = Some(UnicodeBuffer::new());
+@@ -390,6 +437,94 @@
+             )),
+         );
+     }
++}
++
++#[cfg(feature = "shape-diagnostics")]
++fn diagnose_pair(
++    p: &Pair,
++    bytes: &[u8],
++    text: &[u8],
++    lines: &[(usize, usize)],
++    s: &Shaper<'_, '_, '_>,
++    hb: &HbFont,
++) {
++    if !diagnostic_pair(p) {
++        return;
++    }
++    let hash = |data: &[u8]| {
++        data.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, &b| {
++            (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3)
++        })
++    };
++    sofel_shape::diagnostics::reset();
++    let buffer = HbBuffer::new();
++    let mut hb_differences = 0u64;
++    let mut diagnostic_differences = 0u64;
++    for &(start, len) in lines {
++        let mut u = UnicodeBuffer::new();
++        u.push_utf8(&text[start..], 0, Some(len));
++        sofel_shape::diagnostics::set_enabled(false);
++        let plain = shaped(&s.shape(u, p.direction));
++        let mut u = UnicodeBuffer::new();
++        u.push_utf8(&text[start..], 0, Some(len));
++        sofel_shape::diagnostics::set_enabled(true);
++        let ours = shaped(&s.shape(u, p.direction));
++        let theirs = buffer.shape_line(hb, &text[start..], len, hb_direction(p.direction));
++        diagnostic_differences += u64::from(plain != ours);
++        hb_differences += u64::from(ours != theirs);
++    }
++    sofel_shape::diagnostics::set_enabled(false);
++    let counts = sofel_shape::diagnostics::snapshot();
++    let compact = |row: &[u64; 65]| {
++        row.iter()
++            .enumerate()
++            .filter(|&(_, &n)| n != 0)
++            .map(|(i, n)| format!("{i}:{n}"))
++            .collect::<Vec<_>>()
++            .join(",")
++    };
++    let path = std::env::var_os("SOFEL_SHAPE_DIAGNOSTICS").expect("diagnostic TSV path");
++    let mut file = std::fs::OpenOptions::new()
++        .create(true)
++        .append(true)
++        .open(path)
++        .expect("diagnostic TSV");
++    if file.metadata().expect("diagnostic TSV metadata").len() == 0 {
++        writeln!(file, "font\ttext\tfont_fnv1a\ttext_fnv1a\tlines\tface_index\tfeatures\tvariation\tscale\tdirection\tHB_differences\tdiagnostic_differences\tlookups\tcandidates\tpassed_digest\tdigest_rejects\tdirect_rules\tapplied\tnested\tcompare_input\tcompare_backtrack\tcompare_lookahead\tmatched_input\tmatched_backtrack\tmatched_lookahead\tfail_input\tfail_backtrack\tfail_lookahead\top_limits\tsaturated").expect("diagnostic TSV");
++    }
++    let fields = [
++        p.font.to_string(),
++        p.text.to_string(),
++        hash(bytes).to_string(),
++        hash(text).to_string(),
++        lines.len().to_string(),
++        "0".into(),
++        "default".into(),
++        "default".into(),
++        "unscaled".into(),
++        hb_direction(p.direction).to_string(),
++        hb_differences.to_string(),
++        diagnostic_differences.to_string(),
++        counts.lookups.to_string(),
++        counts.candidates.to_string(),
++        counts.subtables.to_string(),
++        counts.digest_rejects.to_string(),
++        counts.rules.to_string(),
++        counts.applied.to_string(),
++        counts.nested.to_string(),
++        counts.compares[0].to_string(),
++        counts.compares[1].to_string(),
++        counts.compares[2].to_string(),
++        counts.matches[0].to_string(),
++        counts.matches[1].to_string(),
++        counts.matches[2].to_string(),
++        compact(&counts.fails[0]),
++        compact(&counts.fails[1]),
++        compact(&counts.fails[2]),
++        counts.op_limits.to_string(),
++        counts.saturated.to_string(),
++    ];
++    writeln!(file, "{}", fields.join("\t")).expect("diagnostic TSV");
+ }
+ 
+ /// ADR 0049: one shape call per line, with a fresh 128-slot cache each time.
+--- a/crates/sofel-shape/Cargo.toml
++++ b/crates/sofel-shape/Cargo.toml
+@@ -11,6 +11,9 @@
+ sofel-font = { path = "../sofel-font" }
+ sofel-geom = { path = "../sofel-geom" }
+ sofel-unicode = { path = "../sofel-unicode" }
++
++[features]
++shape-diagnostics = []
+ 
+ # The workspace lints with `unsafe_code` lowered to deny, as in
+ # sofel-color and sofel-outline: an integration test that bounds
+--- /dev/null
++++ b/crates/sofel-shape/src/diagnostics.rs
+@@ -0,0 +1,160 @@
++//! Aggregate OpenType diagnostic counters for root ADR 0284.
++//!
++//! These counters are deliberately absent from ordinary timing builds.
++//! A reset/snapshot pair must bracket one shaping input in a single process.
++
++use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
++
++static ENABLED: AtomicBool = AtomicBool::new(false);
++static LOOKUPS: AtomicU64 = AtomicU64::new(0);
++static NESTED: AtomicU64 = AtomicU64::new(0);
++static SUBTABLES: AtomicU64 = AtomicU64::new(0);
++static CANDIDATES: AtomicU64 = AtomicU64::new(0);
++static DIGEST_REJECTS: AtomicU64 = AtomicU64::new(0);
++static RULES: AtomicU64 = AtomicU64::new(0);
++static APPLIED: AtomicU64 = AtomicU64::new(0);
++static OP_LIMITS: AtomicU64 = AtomicU64::new(0);
++static COMPARES: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
++static MATCHES: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
++static FAILS: [[AtomicU64; 65]; 3] = [const { [const { AtomicU64::new(0) }; 65] }; 3];
++static SATURATED: AtomicU64 = AtomicU64::new(0);
++
++/// One input's aggregate counters. Failure position 64 includes larger values.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub struct Snapshot {
++    /// Lookup dispatch calls, including nested calls.
++    pub lookups: u64,
++    /// Nested lookup calls.
++    pub nested: u64,
++    /// Subtable candidates that passed the initial digest check.
++    pub subtables: u64,
++    /// Subtable candidates examined by eager, lazy, or raw lookup paths.
++    pub candidates: u64,
++    /// Candidates rejected by the initial digest check.
++    pub digest_rejects: u64,
++    /// Rule attempts at the direct rule entry point.
++    pub rules: u64,
++    /// Lookup dispatches that applied a substitution or positioning operation.
++    pub applied: u64,
++    /// Operation-limit exits.
++    pub op_limits: u64,
++    /// Logical comparison attempts for input, backtrack, lookahead.
++    pub compares: [u64; 3],
++    /// Successful logical comparisons for input, backtrack, lookahead.
++    pub matches: [u64; 3],
++    /// First failed logical position per direction, with 64 as overflow.
++    pub fails: [[u64; 65]; 3],
++    /// Whether any counter saturated.
++    pub saturated: bool,
++}
++
++fn increment(counter: &AtomicU64) {
++    if !ENABLED.load(Ordering::Relaxed) {
++        return;
++    }
++    if counter
++        .try_update(Ordering::Relaxed, Ordering::Relaxed, |v| v.checked_add(1))
++        .is_err()
++    {
++        SATURATED.store(1, Ordering::Relaxed);
++    }
++}
++
++/// Enables or disables updates for a single-threaded diagnostic comparison.
++pub fn set_enabled(on: bool) {
++    ENABLED.store(on, Ordering::Relaxed);
++}
++
++/// Clears the counters before a single-threaded diagnostic run.
++pub fn reset() {
++    for counter in [
++        &LOOKUPS,
++        &NESTED,
++        &SUBTABLES,
++        &CANDIDATES,
++        &DIGEST_REJECTS,
++        &RULES,
++        &APPLIED,
++        &OP_LIMITS,
++        &SATURATED,
++    ] {
++        counter.store(0, Ordering::Relaxed);
++    }
++    for row in [&COMPARES, &MATCHES] {
++        for counter in row {
++            counter.store(0, Ordering::Relaxed);
++        }
++    }
++    for row in &FAILS {
++        for counter in row {
++            counter.store(0, Ordering::Relaxed);
++        }
++    }
++}
++
++/// Reads one single-threaded diagnostic run.
++pub fn snapshot() -> Snapshot {
++    Snapshot {
++        lookups: LOOKUPS.load(Ordering::Relaxed),
++        nested: NESTED.load(Ordering::Relaxed),
++        subtables: SUBTABLES.load(Ordering::Relaxed),
++        candidates: CANDIDATES.load(Ordering::Relaxed),
++        digest_rejects: DIGEST_REJECTS.load(Ordering::Relaxed),
++        rules: RULES.load(Ordering::Relaxed),
++        applied: APPLIED.load(Ordering::Relaxed),
++        op_limits: OP_LIMITS.load(Ordering::Relaxed),
++        compares: core::array::from_fn(|i| {
++            COMPARES.get(i).map_or(0, |c| c.load(Ordering::Relaxed))
++        }),
++        matches: core::array::from_fn(|i| MATCHES.get(i).map_or(0, |c| c.load(Ordering::Relaxed))),
++        fails: core::array::from_fn(|i| {
++            core::array::from_fn(|j| {
++                FAILS
++                    .get(i)
++                    .and_then(|r| r.get(j))
++                    .map_or(0, |c| c.load(Ordering::Relaxed))
++            })
++        }),
++        saturated: SATURATED.load(Ordering::Relaxed) != 0,
++    }
++}
++
++pub(crate) fn lookup() {
++    increment(&LOOKUPS);
++}
++pub(crate) fn nested() {
++    increment(&NESTED);
++}
++pub(crate) fn subtable() {
++    increment(&SUBTABLES);
++}
++pub(crate) fn candidate() {
++    increment(&CANDIDATES);
++}
++pub(crate) fn digest_reject() {
++    increment(&DIGEST_REJECTS);
++}
++pub(crate) fn rule() {
++    increment(&RULES);
++}
++pub(crate) fn applied() {
++    increment(&APPLIED);
++}
++pub(crate) fn op_limit() {
++    increment(&OP_LIMITS);
++}
++pub(crate) fn compare(direction: usize) {
++    if let Some(counter) = COMPARES.get(direction) {
++        increment(counter);
++    }
++}
++pub(crate) fn matched(direction: usize) {
++    if let Some(counter) = MATCHES.get(direction) {
++        increment(counter);
++    }
++}
++pub(crate) fn failed(direction: usize, position: usize) {
++    if let Some(counter) = FAILS.get(direction).and_then(|r| r.get(position.min(64))) {
++        increment(counter);
++    }
++}
+--- a/crates/sofel-shape/src/layout/apply.rs
++++ b/crates/sofel-shape/src/layout/apply.rs
+@@ -826,12 +826,16 @@
+ 
+     /// `recurse`.
+     pub(crate) fn recurse(&mut self, lookup_index: u16) -> bool {
++        #[cfg(feature = "shape-diagnostics")]
++        crate::diagnostics::nested();
+         if self.nesting_level_left == 0 {
+             self.buffer.successful = false;
+             return false;
+         }
+         self.buffer.max_ops = self.buffer.max_ops.saturating_sub(1);
+         if self.buffer.max_ops < 0 {
++            #[cfg(feature = "shape-diagnostics")]
++            crate::diagnostics::op_limit();
+             self.buffer.successful = false;
+             return false;
+         }
+@@ -1391,15 +1395,22 @@
+     index: usize,
+     use_cache: bool,
+ ) -> bool {
++    #[cfg(feature = "shape-diagnostics")]
++    crate::diagnostics::lookup();
+     let track_unsafe = c
+         .buffer
+         .flags
+         .contains(BufferFlags::PRODUCE_UNSAFE_TO_CONCAT);
+-    if track_unsafe {
++    let applied = if track_unsafe {
+         accel_apply_mode::<true>(c, index, use_cache)
+     } else {
+         accel_apply_mode::<false>(c, index, use_cache)
+-    }
++    };
++    #[cfg(feature = "shape-diagnostics")]
++    if applied {
++        crate::diagnostics::applied();
++    }
++    applied
+ }
+ 
+ #[derive(Clone, Copy)]
+@@ -1505,7 +1516,11 @@
+     };
+     for (rel, sc) in subs.get(from_pos..)?.iter().enumerate() {
+         let pos = from_pos.wrapping_add(rel);
++        #[cfg(feature = "shape-diagnostics")]
++        crate::diagnostics::candidate();
+         if check_sub_digest && !sc.digest.may_have(cur_cp) {
++            #[cfg(feature = "shape-diagnostics")]
++            crate::diagnostics::digest_reject();
+             continue;
+         }
+         if let Some(id) = sc.context_id {
+@@ -1605,6 +1620,11 @@
+         let accel = c.plan.layout.gsub.lookup(index)?;
+         if let [only] = accel.subtables.as_slice() {
+             c.subtable_index = Some(0);
++            #[cfg(feature = "shape-diagnostics")]
++            {
++                crate::diagnostics::candidate();
++                crate::diagnostics::subtable();
++            }
+             return Some(super::gsub::apply::<TRACK_UNSAFE>(
+                 c,
+                 &only.table,
+@@ -1613,7 +1633,16 @@
+             ));
+         }
+         return Some(accel.subtables.iter().enumerate().any(|(i, s)| {
+-            s.digest.may_have(cur_cp) && {
++            #[cfg(feature = "shape-diagnostics")]
++            crate::diagnostics::candidate();
++            let hit = s.digest.may_have(cur_cp);
++            #[cfg(feature = "shape-diagnostics")]
++            if hit {
++                crate::diagnostics::subtable();
++            } else {
++                crate::diagnostics::digest_reject();
++            }
++            hit && {
+                 c.subtable_index = Some(i);
+                 super::gsub::apply::<TRACK_UNSAFE>(c, &s.table, s.digest_second, s.context)
+             }
+@@ -1622,6 +1651,11 @@
+     let accel = c.plan.layout.gpos.lookup(index)?;
+     if let [only] = accel.subtables.as_slice() {
+         c.subtable_index = Some(0);
++        #[cfg(feature = "shape-diagnostics")]
++        {
++            crate::diagnostics::candidate();
++            crate::diagnostics::subtable();
++        }
+         return Some(super::gpos::apply::<TRACK_UNSAFE>(
+             c,
+             &only.table,
+@@ -1633,7 +1667,16 @@
+         ));
+     }
+     Some(accel.subtables.iter().enumerate().any(|(i, s)| {
+-        s.digest.may_have(cur_cp) && {
++        #[cfg(feature = "shape-diagnostics")]
++        crate::diagnostics::candidate();
++        let hit = s.digest.may_have(cur_cp);
++        #[cfg(feature = "shape-diagnostics")]
++        if hit {
++            crate::diagnostics::subtable();
++        } else {
++            crate::diagnostics::digest_reject();
++        }
++        hit && {
+             c.subtable_index = Some(i);
+             super::gpos::apply::<TRACK_UNSAFE>(
+                 c,
+@@ -1683,6 +1726,8 @@
+         let Some(hit) = hit else {
+             break;
+         };
++        #[cfg(feature = "shape-diagnostics")]
++        crate::diagnostics::subtable();
+         match hit {
+             LazySubHit::Chain {
+                 pos,
+@@ -1930,6 +1975,11 @@
+                 continue;
+             };
+             c.subtable_index = Some(pos);
++            #[cfg(feature = "shape-diagnostics")]
++            {
++                crate::diagnostics::candidate();
++                crate::diagnostics::subtable();
++            }
+             if super::gsub::apply::<TRACK_UNSAFE>(c, &table, Digest::full(), None) {
+                 return true;
+             }
+@@ -1952,6 +2002,11 @@
+             continue;
+         };
+         c.subtable_index = Some(pos);
++        #[cfg(feature = "shape-diagnostics")]
++        {
++            crate::diagnostics::candidate();
++            crate::diagnostics::subtable();
++        }
+         if super::gpos::apply::<TRACK_UNSAFE>(c, &table, None, None, None, Digest::full(), None) {
+             return true;
+         }
+@@ -2041,7 +2096,15 @@
+     let mut ligbase = LigBase::NotChecked;
+     let mut total: u32 = 0;
+     for i in 1..count {
+-        c.iter_next(Which::Input)?;
++        #[cfg(feature = "shape-diagnostics")]
++        crate::diagnostics::compare(0);
++        if let Err(end) = c.iter_next(Which::Input) {
++            #[cfg(feature = "shape-diagnostics")]
++            crate::diagnostics::failed(0, i);
++            return Err(end);
++        }
++        #[cfg(feature = "shape-diagnostics")]
++        crate::diagnostics::matched(0);
+         let at = c.iter_input.idx;
+         positions.set(i, at);
+         let this_lig_id = c.buffer.soa.lig_id_at(at);
+@@ -2185,8 +2248,16 @@
+     }
+     c.iter_reset_back(Which::Context, bl);
+     c.iter_context.set_match(Some(matcher));
+-    for _ in 0..count {
+-        c.iter_prev(Which::Context)?;
++    for _i in 0..count {
++        #[cfg(feature = "shape-diagnostics")]
++        crate::diagnostics::compare(1);
++        if let Err(start) = c.iter_prev(Which::Context) {
++            #[cfg(feature = "shape-diagnostics")]
++            crate::diagnostics::failed(1, _i);
++            return Err(start);
++        }
++        #[cfg(feature = "shape-diagnostics")]
++        crate::diagnostics::matched(1);
+     }
+     Ok(c.iter_context.idx)
+ }
+@@ -2203,8 +2274,16 @@
+     }
+     c.iter_reset(Which::Context, start.wrapping_sub(1));
+     c.iter_context.set_match(Some(matcher));
+-    for _ in 0..count {
+-        c.iter_next(Which::Context)?;
++    for _i in 0..count {
++        #[cfg(feature = "shape-diagnostics")]
++        crate::diagnostics::compare(2);
++        if let Err(end) = c.iter_next(Which::Context) {
++            #[cfg(feature = "shape-diagnostics")]
++            crate::diagnostics::failed(2, _i);
++            return Err(end);
++        }
++        #[cfg(feature = "shape-diagnostics")]
++        crate::diagnostics::matched(2);
+     }
+     Ok(c.iter_context.idx.wrapping_add(1))
+ }
+@@ -2319,6 +2398,8 @@
+             break;
+         }
+         if c.buffer.max_ops <= 0 {
++            #[cfg(feature = "shape-diagnostics")]
++            crate::diagnostics::op_limit();
+             break;
+         }
+         if !c.recurse(lookup_index) {
+@@ -2505,6 +2586,8 @@
+     r: &Rule<'a>,
+     m: RuleMatch<'a>,
+ ) -> bool {
++    #[cfg(feature = "shape-diagnostics")]
++    crate::diagnostics::rule();
+     context_apply_lookup(
+         c,
+         r.input.len().wrapping_add(1),
+@@ -2798,6 +2881,8 @@
+     r: &ChainRule<'a>,
+     m: RuleMatch<'a>,
+ ) -> bool {
++    #[cfg(feature = "shape-diagnostics")]
++    crate::diagnostics::rule();
+     chain_context_apply_lookup(
+         c,
+         (r.backtrack.len(), m.backtrack(r.backtrack).for_chain()),
+--- a/crates/sofel-shape/src/lib.rs
++++ b/crates/sofel-shape/src/lib.rs
+@@ -21,6 +21,8 @@
+ mod aat;
+ mod autofit;
+ mod buffer;
++#[cfg(feature = "shape-diagnostics")]
++pub mod diagnostics;
+ mod diff;
+ mod digest;
+ mod direction;

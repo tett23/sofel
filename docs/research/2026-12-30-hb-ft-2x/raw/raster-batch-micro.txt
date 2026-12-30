@@ -1,0 +1,14 @@
+   Compiling sofel-geom v1.0.0-rc6 (/Users/tett23/repositories/src/github.com/tett23/sofel/.worktrees/hb-ft-2x-raster-batch/crates/sofel-geom)
+   Compiling sofel-simd v1.0.0-rc6 (/Users/tett23/repositories/src/github.com/tett23/sofel/.worktrees/hb-ft-2x-raster-batch/crates/sofel-simd)
+   Compiling sofel-raster v1.0.0-rc6 (/Users/tett23/repositories/src/github.com/tett23/sofel/.worktrees/hb-ft-2x-raster-batch/crates/sofel-raster)
+    Finished `release` profile [optimized + debuginfo] target(s) in 2m 13s
+     Running tests/adr0280_microbench.rs (target/release/build/sofel-raster/e60414a67f0aee08/out/adr0280_microbench-e60414a67f0aee08)
+
+running 1 test
+mode=Scalar iterations=100000 elapsed_ns=1747367541 ns_per_render=17473.7
+mode=BatchScalar iterations=100000 elapsed_ns=2245181541 ns_per_render=22451.8
+mode=BatchSimd iterations=100000 elapsed_ns=1709771041 ns_per_render=17097.7
+test root_adr0280_slanted_segments ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.70s
+

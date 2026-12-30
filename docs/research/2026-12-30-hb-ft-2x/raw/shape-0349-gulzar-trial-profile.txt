@@ -1,0 +1,871 @@
+Analysis of sampling sofel-bench (pid 7913) every 1 millisecond
+Process:         sofel-bench [7913]
+Path:            /Users/USER/*/sofel-bench
+Load Address:    0x100618000
+Identifier:      sofel-bench
+Version:         0
+Code Type:       ARM64
+Platform:        macOS
+Parent Process:  zsh [1914]
+Target Type:     live task
+
+Date/Time:       2026-12-30 20:52:39.246 +0900
+Launch Time:     2026-12-30 20:52:35.986 +0900
+OS Version:      macOS 27.0 (26A428)
+Report Version:  7
+Analysis Tool:   /usr/bin/sample
+
+Physical footprint:         15.0M
+Physical footprint (peak):  15.0M
+Idle exit:                  untracked
+----
+
+Call graph:
+    3308 Thread_13874795   DispatchQueue_1: com.apple.main-thread  (serial)
+      3303 start  (in dyld) + 6688  [0x1a0187e80]
+      + 3303 main  (in sofel-bench) + 52  [0x10062b290]
+      +   3303 _RNvNtCslElat0oqjV8_3std2rt19lang_start_internal  (in sofel-bench) + 952  [0x100b31764]
+      +     3303 _RNCINvNtCslElat0oqjV8_3std2rt10lang_startuE0CsglGV3kYFvDL_11sofel_bench  (in sofel-bench) + 16  [0x100664a64]
+      +       3303 _RINvNtNtCslElat0oqjV8_3std3sys9backtrace28___rust_begin_short_backtraceFEuuECsglGV3kYFvDL_11sofel_bench  (in sofel-bench) + 12  [0x10066c7e4]  backtrace.rs:166
+      +         3303 _RNvCsglGV3kYFvDL_11sofel_bench4main  (in sofel-bench) + 1856  [0x100623834]  main.rs:1395
+      +           3303 _RNvNtCsglGV3kYFvDL_11sofel_bench5shape11shape_items  (in sofel-bench) + 1128  [0x10063c268]  shape.rs:727
+      +             2186 _RNvNtCsglGV3kYFvDL_11sofel_bench5shape16first_difference  (in sofel-bench) + 1196  [0x10063e418]  shape.rs:677
+      +             ! 2178 _RNvMs6_NtCsglGV3kYFvDL_11sofel_bench3ffiNtB5_8HbBuffer10shape_line  (in sofel-bench) + 228  [0x100667108]  ffi.rs:559
+      +             ! : 2178 bhb_shape_line  (in sofel-bench) + 160  [0x100929cb8]
+      +             ! :   2176 hb_shape_full  (in sofel-bench) + 172  [0x100bce4e4]
+      +             ! :   | 2175 hb_shape_plan_execute  (in sofel-bench) + 180  [0x100bce148]
+      +             ! :   | + 1508 _hb_ot_shape  (in sofel-bench) + 5308  [0x100b9d40c]
+      +             ! :   | + ! 1508 hb_ot_shape_plan_t::position(hb_font_t*, hb_buffer_t*) const  (in sofel-bench) + 128  [0x10096c0a4]
+      +             ! :   | + !   1508 hb_ot_map_t::position(hb_ot_shape_plan_t const*, hb_font_t*, hb_buffer_t*) const  (in sofel-bench) + 152  [0x1009651c0]
+      +             ! :   | + !     1499 hb_ot_map_t::apply<GPOSProxy>(GPOSProxy const&, hb_ot_shape_plan_t const*, hb_font_t*, hb_buffer_t*) const  (in sofel-bench) + 780  [0x10096555c]
+      +             ! :   | + !     : 1304 apply_forward(OT::hb_ot_apply_context_t*, OT::hb_ot_layout_lookup_accelerator_t const&)  (in sofel-bench) + 704  [0x10098d7ec]
+      +             ! :   | + !     : | 912 OT::ChainContextFormat3<OT::Layout::SmallTypes>::apply(OT::hb_ot_apply_context_t*) const  (in sofel-bench) + 304  [0x100bb80f8]
+      +             ! :   | + !     : | + 912 OT::chain_context_apply_lookup(OT::hb_ot_apply_context_t*, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::LookupRecord const*, OT::ChainContextApplyLookupContext const&)  (in sofel-bench) + 1064  [0x100bb77c8]
+      +             ! :   | + !     : | +   912 OT::apply_lookup(OT::hb_ot_apply_context_t*, unsigned int, unsigned int, OT::LookupRecord const*, unsigned int)  (in sofel-bench) + 596  [0x1009860c4]
+      +             ! :   | + !     : | +     912 OT::Layout::GPOS_impl::PosLookup::dispatch_recurse_func<OT::hb_ot_apply_context_t>(OT::hb_ot_apply_context_t*, unsigned int)  (in sofel-bench) + 476  [0x100bbc0bc]
+      +             ! :   | + !     : | +       911 OT::ChainContextFormat2_5<OT::Layout::SmallTypes>::_apply(OT::hb_ot_apply_context_t*, bool, void*) const  (in sofel-bench) + 680  [0x100bb7d84]
+      +             ! :   | + !     : | +       ! 488 OT::ChainRuleSetOf<OT::Layout::SmallTypes, OT::ChainRule<OT::Layout::SmallTypes>>::apply(OT::hb_ot_apply_context_t*, OT::ChainContextApplyLookupContext const&, OT::hb_ot_layout_ruleset_digest_t const*) const  (in sofel-bench) + 1076,1048,...  [0x100988318,0x1009882fc,...]
+      +             ! :   | + !     : | +       ! 185 OT::ChainRuleSetOf<OT::Layout::SmallTypes, OT::ChainRule<OT::Layout::SmallTypes>>::apply(OT::hb_ot_apply_context_t*, OT::ChainContextApplyLookupContext const&, OT::hb_ot_layout_ruleset_digest_t const*) const  (in sofel-bench) + 1336  [0x10098841c]
+      +             ! :   | + !     : | +       ! : 118 OT::chain_context_apply_lookup(OT::hb_ot_apply_context_t*, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::LookupRecord const*, OT::ChainContextApplyLookupContext const&)  (in sofel-bench) + 756  [0x100bb7694]
+      +             ! :   | + !     : | +       ! : | 90 OT::skipping_iterator_t<OT::hb_ot_apply_context_t>::next(unsigned int*)  (in sofel-bench) + 56,112,...  [0x100956518,0x100956550,...]
+      +             ! :   | + !     : | +       ! : | 16 OT::chain_context_apply_lookup(OT::hb_ot_apply_context_t*, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::LookupRecord const*, OT::ChainContextApplyLookupContext const&)  (in sofel-bench) + 760,756  [0x100bb7698,0x100bb7694]
+      +             ! :   | + !     : | +       ! : | 12 OT::skipping_iterator_t<OT::hb_ot_apply_context_t>::next(unsigned int*)  (in sofel-bench) + 104  [0x100956548]
+      +             ! :   | + !     : | +       ! : |   8 OT::match_class_cache(hb_glyph_info_t&, unsigned int, void const*)  (in sofel-bench) + 24,112,...  [0x100bb7e5c,0x100bb7eb4,...]
+      +             ! :   | + !     : | +       ! : |   2 OT::match_class_cache(hb_glyph_info_t&, unsigned int, void const*)  (in sofel-bench) + 48  [0x100bb7e74]
+      +             ! :   | + !     : | +       ! : |   ! 2 OUTLINED_FUNCTION_344  (in sofel-bench) + 0  [0x1009907f4]
+      +             ! :   | + !     : | +       ! : |   2 OUTLINED_FUNCTION_137  (in sofel-bench) + 4  [0x10098f9c0]
+      +             ! :   | + !     : | +       ! : 37 OT::skipping_iterator_t<OT::hb_ot_apply_context_t>::next(unsigned int*)  (in sofel-bench) + 528  [0x1009566f0]
+      +             ! :   | + !     : | +       ! : 16 OT::chain_context_apply_lookup(OT::hb_ot_apply_context_t*, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::LookupRecord const*, OT::ChainContextApplyLookupContext const&)  (in sofel-bench) + 1064  [0x100bb77c8]
+      +             ! :   | + !     : | +       ! : | 16 OT::apply_lookup(OT::hb_ot_apply_context_t*, unsigned int, unsigned int, OT::LookupRecord const*, unsigned int)  (in sofel-bench) + 596  [0x1009860c4]
+      +             ! :   | + !     : | +       ! : |   11 OT::Layout::GPOS_impl::PosLookup::dispatch_recurse_func<OT::hb_ot_apply_context_t>(OT::hb_ot_apply_context_t*, unsigned int)  (in sofel-bench) + 572  [0x100bbc11c]
+      +             ! :   | + !     : | +       ! : |   + 11 OT::ChainContextFormat3<OT::Layout::SmallTypes>::apply(OT::hb_ot_apply_context_t*) const  (in sofel-bench) + 304  [0x100bb80f8]
+      +             ! :   | + !     : | +       ! : |   +   7 OT::chain_context_apply_lookup(OT::hb_ot_apply_context_t*, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::LookupRecord const*, OT::ChainContextApplyLookupContext const&)  (in sofel-bench) + 1064  [0x100bb77c8]
+      +             ! :   | + !     : | +       ! : |   +   ! 7 OT::apply_lookup(OT::hb_ot_apply_context_t*, unsigned int, unsigned int, OT::LookupRecord const*, unsigned int)  (in sofel-bench) + 596  [0x1009860c4]
+      +             ! :   | + !     : | +       ! : |   +   !   7 OT::Layout::GPOS_impl::PosLookup::dispatch_recurse_func<OT::hb_ot_apply_context_t>(OT::hb_ot_apply_context_t*, unsigned int)  (in sofel-bench) + 448  [0x100bbc0a0]
+      +             ! :   | + !     : | +       ! : |   +   4 OT::chain_context_apply_lookup(OT::hb_ot_apply_context_t*, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::LookupRecord const*, OT::ChainContextApplyLookupContext const&)  (in sofel-bench) + 1040  [0x100bb77b0]
+      +             ! :   | + !     : | +       ! : |   +     4 hb_buffer_t::_set_glyph_flags_impl(unsigned int, unsigned int, unsigned int, bool, bool)  (in sofel-bench) + 572  [0x10093efc4]
+      +             ! :   | + !     : | +       ! : |   +       4 hb_buffer_t::_set_glyph_flags_impl(unsigned int, unsigned int, unsigned int, bool, bool) (.cold.1)  (in sofel-bench) + 4  [0x100b95be4]
+      +             ! :   | + !     : | +       ! : |   4 OT::Layout::GPOS_impl::PosLookup::dispatch_recurse_func<OT::hb_ot_apply_context_t>(OT::hb_ot_apply_context_t*, unsigned int)  (in sofel-bench) + 476  [0x100bbc0bc]
+      +             ! :   | + !     : | +       ! : |   + 2 OT::ChainContextFormat2_5<OT::Layout::SmallTypes>::_apply(OT::hb_ot_apply_context_t*, bool, void*) const  (in sofel-bench) + 680  [0x100bb7d84]
+      +             ! :   | + !     : | +       ! : |   + ! 2 OT::ChainRuleSetOf<OT::Layout::SmallTypes, OT::ChainRule<OT::Layout::SmallTypes>>::apply(OT::hb_ot_apply_context_t*, OT::ChainContextApplyLookupContext const&, OT::hb_ot_layout_ruleset_digest_t const*) const  (in sofel-bench) + 372  [0x100988058]
+      +             ! :   | + !     : | +       ! : |   + !   1 OT::chain_context_apply_lookup(OT::hb_ot_apply_context_t*, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::LookupRecord const*, OT::ChainContextApplyLookupContext const&)  (in sofel-bench) + 256  [0x100bb74a0]
+      +             ! :   | + !     : | +       ! : |   + !   : 1 OT::skipping_iterator_t<OT::hb_ot_apply_context_t>::next(unsigned int*)  (in sofel-bench) + 108  [0x10095654c]
+      +             ! :   | + !     : | +       ! : |   + !   1 OT::chain_context_apply_lookup(OT::hb_ot_apply_context_t*, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::LookupRecord const*, OT::ChainContextApplyLookupContext const&)  (in sofel-bench) + 1064  [0x100bb77c8]
+      +             ! :   | + !     : | +       ! : |   + !     1 OT::apply_lookup(OT::hb_ot_apply_context_t*, unsigned int, unsigned int, OT::LookupRecord const*, unsigned int)  (in sofel-bench) + 596  [0x1009860c4]
+      +             ! :   | + !     : | +       ! : |   + !       1 OT::Layout::GPOS_impl::PosLookup::dispatch_recurse_func<OT::hb_ot_apply_context_t>(OT::hb_ot_apply_context_t*, unsigned int)  (in sofel-bench) + 476  [0x100bbc0bc]
+      +             ! :   | + !     : | +       ! : |   + !         1 OT::Layout::GPOS_impl::PairPosFormat1_3<OT::Layout::SmallTypes>::apply(OT::hb_ot_apply_context_t*, void*) const  (in sofel-bench) + 436  [0x100bbcdf0]
+      +             ! :   | + !     : | +       ! : |   + !           1 OT::Layout::GPOS_impl::PairSet<OT::Layout::SmallTypes>::apply(OT::hb_ot_apply_context_t*, OT::Layout::GPOS_impl::ValueFormat const*, unsigned int) const  (in sofel-bench) + 188  [0x100bbd2ec]
+      +             ! :   | + !     : | +       ! : |   + 2 OT::ChainContextFormat2_5<OT::Layout::SmallTypes>::_apply(OT::hb_ot_apply_context_t*, bool, void*) const  (in sofel-bench) + 464  [0x100bb7cac]
+      +             ! :   | + !     : | +       ! : |   1 OT::Layout::GPOS_impl::PosLookup::dispatch_recurse_func<OT::hb_ot_apply_context_t>(OT::hb_ot_apply_context_t*, unsigned int)  (in sofel-bench) + 140  [0x100bbbf6c]
+      +             ! :   | + !     : | +       ! : 10 OT::ChainRuleSetOf<OT::Layout::SmallTypes, OT::ChainRule<OT::Layout::SmallTypes>>::apply(OT::hb_ot_apply_context_t*, OT::ChainContextApplyLookupContext const&, OT::hb_ot_layout_ruleset_digest_t const*) const  (in sofel-bench) + 1336  [0x10098841c]
+      +             ! :   | + !     : | +       ! : | 10 OT::chain_context_apply_lookup(OT::hb_ot_apply_context_t*, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::LookupRecord const*, OT::ChainContextApplyLookupContext const&)  (in sofel-bench) + 740,68,...  [0x100bb7684,0x100bb73e4,...]
+      +             ! :   | + !     : | +       ! : 4 OT::chain_context_apply_lookup(OT::hb_ot_apply_context_t*, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::LookupRecord const*, OT::ChainContextApplyLookupContext const&)  (in sofel-bench) + 1040  [0x100bb77b0]
+      +             ! :   | + !     : | +       ! :   4 hb_buffer_t::_set_glyph_flags_impl(unsigned int, unsigned int, unsigned int, bool, bool)  (in sofel-bench) + 572  [0x10093efc4]
+      +             ! :   | + !     : | +       ! :     4 hb_buffer_t::_infos_set_glyph_flags(hb_glyph_info_t*, unsigned int, unsigned int, unsigned int, unsigned int)  (in sofel-bench) + 0  [0x100b69238]
+      +             ! :   | + !     : | +       ! 160 OT::ChainRuleSetOf<OT::Layout::SmallTypes, OT::ChainRule<OT::Layout::SmallTypes>>::apply(OT::hb_ot_apply_context_t*, OT::ChainContextApplyLookupContext const&, OT::hb_ot_layout_ruleset_digest_t const*) const  (in sofel-bench) + 1100  [0x100988330]
+      +             ! :   | + !     : | +       ! : 88 OT::match_class_cache(hb_glyph_info_t&, unsigned int, void const*)  (in sofel-bench) + 0,24,...  [0x100bb7e44,0x100bb7e5c,...]
+      +             ! :   | + !     : | +       ! : 45 OT::match_class_cache(hb_glyph_info_t&, unsigned int, void const*)  (in sofel-bench) + 48  [0x100bb7e74]
+      +             ! :   | + !     : | +       ! : | 45 OUTLINED_FUNCTION_344  (in sofel-bench) + 0,4  [0x1009907f4,0x1009907f8]
+      +             ! :   | + !     : | +       ! : 27 OUTLINED_FUNCTION_137  (in sofel-bench) + 4  [0x10098f9c0]
+      +             ! :   | + !     : | +       ! 60 OT::ChainRuleSetOf<OT::Layout::SmallTypes, OT::ChainRule<OT::Layout::SmallTypes>>::apply(OT::hb_ot_apply_context_t*, OT::ChainContextApplyLookupContext const&, OT::hb_ot_layout_ruleset_digest_t const*) const  (in sofel-bench) + 1216  [0x1009883a4]
+      +             ! :   | + !     : | +       ! : 26 OT::match_class_cache(hb_glyph_info_t&, unsigned int, void const*)  (in sofel-bench) + 112,24,...  [0x100bb7eb4,0x100bb7e5c,...]
+      +             ! :   | + !     : | +       ! : 21 OT::match_class_cache(hb_glyph_info_t&, unsigned int, void const*)  (in sofel-bench) + 48  [0x100bb7e74]
+      +             ! :   | + !     : | +       ! : | 21 OUTLINED_FUNCTION_344  (in sofel-bench) + 0  [0x1009907f4]
+      +             ! :   | + !     : | +       ! : 13 OUTLINED_FUNCTION_137  (in sofel-bench) + 4  [0x10098f9c0]
+      +             ! :   | + !     : | +       ! 15 OT::chain_context_apply_lookup(OT::hb_ot_apply_context_t*, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::LookupRecord const*, OT::ChainContextApplyLookupContext const&)  (in sofel-bench) + 948  [0x100bb7754]
+      +             ! :   | + !     : | +       ! : 15 OUTLINED_FUNCTION_424  (in sofel-bench) + 16  [0x100990cac]
+      +             ! :   | + !     : | +       ! 3 OT::ChainRuleSetOf<OT::Layout::SmallTypes, OT::ChainRule<OT::Layout::SmallTypes>>::apply(OT::hb_ot_apply_context_t*, OT::ChainContextApplyLookupContext const&, OT::hb_ot_layout_ruleset_digest_t const*) const  (in sofel-bench) + 152  [0x100987f7c]
+      +             ! :   | + !     : | +       !   3 OT::skipping_iterator_t<OT::hb_ot_apply_context_t>::next(unsigned int*)  (in sofel-bench) + 556  [0x10095670c]
+      +             ! :   | + !     : | +       1 OT::ChainContextFormat2_5<OT::Layout::SmallTypes>::_apply(OT::hb_ot_apply_context_t*, bool, void*) const  (in sofel-bench) + 704  [0x100bb7d9c]
+      +             ! :   | + !     : | +         1 OT::Layout::Common::Coverage::get_coverage(unsigned int) const  (in sofel-bench) + 104  [0x100b5b46c]
+      +             ! :   | + !     : | 354 OT::ChainContextFormat2_5<OT::Layout::SmallTypes>::_apply(OT::hb_ot_apply_context_t*, bool, void*) const  (in sofel-bench) + 680  [0x100bb7d84]
+      +             ! :   | + !     : | + 168 OT::ChainRuleSetOf<OT::Layout::SmallTypes, OT::ChainRule<OT::Layout::SmallTypes>>::apply(OT::hb_ot_apply_context_t*, OT::ChainContextApplyLookupContext const&, OT::hb_ot_layout_ruleset_digest_t const*) const  (in sofel-bench) + 856,848,...  [0x10098823c,0x100988234,...]
+      +             ! :   | + !     : | + 111 OT::ChainRuleSetOf<OT::Layout::SmallTypes, OT::ChainRule<OT::Layout::SmallTypes>>::apply(OT::hb_ot_apply_context_t*, OT::ChainContextApplyLookupContext const&, OT::hb_ot_layout_ruleset_digest_t const*) const  (in sofel-bench) + 1336  [0x10098841c]
+      +             ! :   | + !     : | + ! 32 OT::chain_context_apply_lookup(OT::hb_ot_apply_context_t*, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::LookupRecord const*, OT::ChainContextApplyLookupContext const&)  (in sofel-bench) + 1064  [0x100bb77c8]
+      +             ! :   | + !     : | + ! : 32 OT::apply_lookup(OT::hb_ot_apply_context_t*, unsigned int, unsigned int, OT::LookupRecord const*, unsigned int)  (in sofel-bench) + 596  [0x1009860c4]
+      +             ! :   | + !     : | + ! :   26 OT::Layout::GPOS_impl::PosLookup::dispatch_recurse_func<OT::hb_ot_apply_context_t>(OT::hb_ot_apply_context_t*, unsigned int)  (in sofel-bench) + 572  [0x100bbc11c]
+      +             ! :   | + !     : | + ! :   | 17 OT::ChainContextFormat3<OT::Layout::SmallTypes>::apply(OT::hb_ot_apply_context_t*) const  (in sofel-bench) + 304  [0x100bb80f8]
+      +             ! :   | + !     : | + ! :   | + 16 OT::chain_context_apply_lookup(OT::hb_ot_apply_context_t*, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::LookupRecord const*, OT::ChainContextApplyLookupContext const&)  (in sofel-bench) + 256  [0x100bb74a0]
+      +             ! :   | + !     : | + ! :   | + ! 10 OT::skipping_iterator_t<OT::hb_ot_apply_context_t>::next(unsigned int*)  (in sofel-bench) + 104  [0x100956548]
+      +             ! :   | + !     : | + ! :   | + ! : 10 OT::match_coverage(hb_glyph_info_t&, unsigned int, void const*)  (in sofel-bench) + 72  [0x100ba7d18]
+      +             ! :   | + !     : | + ! :   | + ! :   10 OT::Layout::Common::Coverage::get_coverage(unsigned int) const  (in sofel-bench) + 324,96,...  [0x100b5b548,0x100b5b464,...]
+      +             ! :   | + !     : | + ! :   | + ! 6 OT::skipping_iterator_t<OT::hb_ot_apply_context_t>::next(unsigned int*)  (in sofel-bench) + 568  [0x100956718]
+      +             ! :   | + !     : | + ! :   | + 1 OT::chain_context_apply_lookup(OT::hb_ot_apply_context_t*, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::LookupRecord const*, OT::ChainContextApplyLookupContext const&)  (in sofel-bench) + 1064  [0x100bb77c8]
+      +             ! :   | + !     : | + ! :   | +   1 OT::apply_lookup(OT::hb_ot_apply_context_t*, unsigned int, unsigned int, OT::LookupRecord const*, unsigned int)  (in sofel-bench) + 596  [0x1009860c4]
+      +             ! :   | + !     : | + ! :   | +     1 OT::Layout::GPOS_impl::PosLookup::dispatch_recurse_func<OT::hb_ot_apply_context_t>(OT::hb_ot_apply_context_t*, unsigned int)  (in sofel-bench) + 588  [0x100bbc12c]
+      +             ! :   | + !     : | + ! :   | 9 OT::ChainContextFormat3<OT::Layout::SmallTypes>::apply(OT::hb_ot_apply_context_t*) const  (in sofel-bench) + 136  [0x100bb8050]
+      +             ! :   | + !     : | + ! :   |   9 OT::Layout::Common::Coverage::get_coverage(unsigned int) const  (in sofel-bench) + 20,116,...  [0x100b5b418,0x100b5b478,...]
+      +             ! :   | + !     : | + ! :   6 OT::Layout::GPOS_impl::PosLookup::dispatch_recurse_func<OT::hb_ot_apply_context_t>(OT::hb_ot_apply_context_t*, unsigned int)  (in sofel-bench) + 576,372  [0x100bbc120,0x100bbc054]
+      +             ! :   | + !     : | + ! 28 OT::chain_context_apply_lookup(OT::hb_ot_apply_context_t*, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::LookupRecord const*, OT::ChainContextApplyLookupContext const&)  (in sofel-bench) + 256  [0x100bb74a0]
+      +             ! :   | + !     : | + ! : 21 OT::skipping_iterator_t<OT::hb_ot_apply_context_t>::next(unsigned int*)  (in sofel-bench) + 44,56,...  [0x10095650c,0x100956518,...]
+      +             ! :   | + !     : | + ! : 7 OT::chain_context_apply_lookup(OT::hb_ot_apply_context_t*, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::LookupRecord const*, OT::ChainContextApplyLookupContext const&)  (in sofel-bench) + 296  [0x100bb74c8]
+      +             ! :   | + !     : | + ! 24 OT::chain_context_apply_lookup(OT::hb_ot_apply_context_t*, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::LookupRecord const*, OT::ChainContextApplyLookupContext const&)  (in sofel-bench) + 756  [0x100bb7694]
+      +             ! :   | + !     : | + ! : 13 OT::skipping_iterator_t<OT::hb_ot_apply_context_t>::next(unsigned int*)  (in sofel-bench) + 104,112,...  [0x100956548,0x100956550,...]
+      +             ! :   | + !     : | + ! : 5 OT::chain_context_apply_lookup(OT::hb_ot_apply_context_t*, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::LookupRecord const*, OT::ChainContextApplyLookupContext const&)  (in sofel-bench) + 924,932  [0x100bb773c,0x100bb7744]
+      +             ! :   | + !     : | + ! : 3 OT::match_class_cached1(hb_glyph_info_t&, unsigned int, void const*)  (in sofel-bench) + 12  [0x100bb7e08]
+      +             ! :   | + !     : | + ! : | 3 OUTLINED_FUNCTION_241  (in sofel-bench) + 0  [0x10099016c]
+      +             ! :   | + !     : | + ! : 3 OT::skipping_iterator_t<OT::hb_ot_apply_context_t>::next(unsigned int*)  (in sofel-bench) + 104  [0x100956548]
+      +             ! :   | + !     : | + ! :   2 OUTLINED_FUNCTION_212  (in sofel-bench) + 0  [0x10098ff5c]
+      +             ! :   | + !     : | + ! :   1 OT::match_class_cached1(hb_glyph_info_t&, unsigned int, void const*)  (in sofel-bench) + 0  [0x100bb7dfc]
+      +             ! :   | + !     : | + ! 13 OT::chain_context_apply_lookup(OT::hb_ot_apply_context_t*, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::LookupRecord const*, OT::ChainContextApplyLookupContext const&)  (in sofel-bench) + 308  [0x100bb74d4]
+      +             ! :   | + !     : | + ! : 13 OT::chain_context_apply_lookup(OT::hb_ot_apply_context_t*, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::LookupRecord const*, OT::ChainContextApplyLookupContext const&)  (in sofel-bench) + 696,348,...  [0x100bb7658,0x100bb74fc,...]
+      +             ! :   | + !     : | + ! 4 OT::chain_context_apply_lookup(OT::hb_ot_apply_context_t*, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::LookupRecord const*, OT::ChainContextApplyLookupContext const&)  (in sofel-bench) + 1040  [0x100bb77b0]
+      +             ! :   | + !     : | + ! : 4 hb_buffer_t::_set_glyph_flags_impl(unsigned int, unsigned int, unsigned int, bool, bool)  (in sofel-bench) + 572  [0x10093efc4]
+      +             ! :   | + !     : | + ! :   3 hb_buffer_t::_infos_set_glyph_flags(hb_glyph_info_t*, unsigned int, unsigned int, unsigned int, unsigned int)  (in sofel-bench) + 128  [0x100b692b8]
+      +             ! :   | + !     : | + ! :   1 hb_buffer_t::_set_glyph_flags_impl(unsigned int, unsigned int, unsigned int, bool, bool) (.cold.1)  (in sofel-bench) + 0  [0x100b95be0]
+      +             ! :   | + !     : | + ! 3 OT::ChainRuleSetOf<OT::Layout::SmallTypes, OT::ChainRule<OT::Layout::SmallTypes>>::apply(OT::hb_ot_apply_context_t*, OT::ChainContextApplyLookupContext const&, OT::hb_ot_layout_ruleset_digest_t const*) const  (in sofel-bench) + 1336  [0x10098841c]
+      +             ! :   | + !     : | + ! : 3 OT::chain_context_apply_lookup(OT::hb_ot_apply_context_t*, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::LookupRecord const*, OT::ChainContextApplyLookupContext const&)  (in sofel-bench) + 180,236,...  [0x100bb7454,0x100bb748c,...]
+      +             ! :   | + !     : | + ! 3 OT::chain_context_apply_lookup(OT::hb_ot_apply_context_t*, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::LookupRecord const*, OT::ChainContextApplyLookupContext const&)  (in sofel-bench) + 8  [0x100bb73a8]
+      +             ! :   | + !     : | + ! 3 OT::skipping_iterator_t<OT::hb_ot_apply_context_t>::next(unsigned int*)  (in sofel-bench) + 528  [0x1009566f0]
+      +             ! :   | + !     : | + ! 1 OT::chain_context_apply_lookup(OT::hb_ot_apply_context_t*, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::LookupRecord const*, OT::ChainContextApplyLookupContext const&)  (in sofel-bench) + 900  [0x100bb7724]
+      +             ! :   | + !     : | + !   1 OT::skipping_iterator_t<OT::hb_ot_apply_context_t>::prev(unsigned int*)  (in sofel-bench) + 92  [0x1009888ec]
+      +             ! :   | + !     : | + 32 OT::ChainRuleSetOf<OT::Layout::SmallTypes, OT::ChainRule<OT::Layout::SmallTypes>>::apply(OT::hb_ot_apply_context_t*, OT::ChainContextApplyLookupContext const&, OT::hb_ot_layout_ruleset_digest_t const*) const  (in sofel-bench) + 1216  [0x1009883a4]
+      +             ! :   | + !     : | + ! 19 OUTLINED_FUNCTION_212  (in sofel-bench) + 0  [0x10098ff5c]
+      +             ! :   | + !     : | + ! 8 OT::match_class_cached1(hb_glyph_info_t&, unsigned int, void const*)  (in sofel-bench) + 32  [0x100bb7e1c]
+      +             ! :   | + !     : | + ! : 8 OT::ClassDef::get_class(unsigned int) const  (in sofel-bench) + 116,76  [0x100952b88,0x100952b60]
+      +             ! :   | + !     : | + ! 4 OT::match_class_cached1(hb_glyph_info_t&, unsigned int, void const*)  (in sofel-bench) + 4  [0x100bb7e00]
+      +             ! :   | + !     : | + ! 1 OT::match_class_cached1(hb_glyph_info_t&, unsigned int, void const*)  (in sofel-bench) + 12  [0x100bb7e08]
+      +             ! :   | + !     : | + !   1 OT::match_class_cached1(hb_glyph_info_t&, unsigned int, void const*)  (in sofel-bench) + 12  [0x100bb7e08]
+      +             ! :   | + !     : | + 16 OT::ChainRuleSetOf<OT::Layout::SmallTypes, OT::ChainRule<OT::Layout::SmallTypes>>::apply(OT::hb_ot_apply_context_t*, OT::ChainContextApplyLookupContext const&, OT::hb_ot_layout_ruleset_digest_t const*) const  (in sofel-bench) + 876  [0x100988250]
+      +             ! :   | + !     : | + ! 14 OT::match_class_cached2(hb_glyph_info_t&, unsigned int, void const*)  (in sofel-bench) + 4  [0x100bb7ecc]
+      +             ! :   | + !     : | + ! 1 OT::match_class_cached2(hb_glyph_info_t&, unsigned int, void const*)  (in sofel-bench) + 12  [0x100bb7ed4]
+      +             ! :   | + !     : | + ! : 1 OT::match_class_cached2(hb_glyph_info_t&, unsigned int, void const*)  (in sofel-bench) + 12  [0x100bb7ed4]
+      +             ! :   | + !     : | + ! 1 OUTLINED_FUNCTION_212  (in sofel-bench) + 0  [0x10098ff5c]
+      +             ! :   | + !     : | + 14 OT::ChainRuleSetOf<OT::Layout::SmallTypes, OT::ChainRule<OT::Layout::SmallTypes>>::apply(OT::hb_ot_apply_context_t*, OT::ChainContextApplyLookupContext const&, OT::hb_ot_layout_ruleset_digest_t const*) const  (in sofel-bench) + 524  [0x1009880f0]
+      +             ! :   | + !     : | + ! 12 OT::get_class_cached2_value(hb_glyph_info_t&, void const*)  (in sofel-bench) + 32  [0x100bb7f2c]
+      +             ! :   | + !     : | + ! : 7 OT::ClassDef::get_class(unsigned int) const  (in sofel-bench) + 116,372,...  [0x100952b88,0x100952c88,...]
+      +             ! :   | + !     : | + ! : 5 OT::get_class_cached2_value(hb_glyph_info_t&, void const*)  (in sofel-bench) + 32  [0x100bb7f2c]
+      +             ! :   | + !     : | + ! 2 OUTLINED_FUNCTION_212  (in sofel-bench) + 0  [0x10098ff5c]
+      +             ! :   | + !     : | + 8 OT::ChainRuleSetOf<OT::Layout::SmallTypes, OT::ChainRule<OT::Layout::SmallTypes>>::apply(OT::hb_ot_apply_context_t*, OT::ChainContextApplyLookupContext const&, OT::hb_ot_layout_ruleset_digest_t const*) const  (in sofel-bench) + 1100  [0x100988330]
+      +             ! :   | + !     : | + ! 8 OT::match_class_cached1(hb_glyph_info_t&, unsigned int, void const*)  (in sofel-bench) + 32  [0x100bb7e1c]
+      +             ! :   | + !     : | + !   8 OT::ClassDef::get_class(unsigned int) const  (in sofel-bench) + 116  [0x100952b88]
+      +             ! :   | + !     : | + 2 OT::chain_context_apply_lookup(OT::hb_ot_apply_context_t*, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::LookupRecord const*, OT::ChainContextApplyLookupContext const&)  (in sofel-bench) + 948  [0x100bb7754]
+      +             ! :   | + !     : | + ! 2 OUTLINED_FUNCTION_424  (in sofel-bench) + 16  [0x100990cac]
+      +             ! :   | + !     : | + 1 OT::get_class_cached2_value(hb_glyph_info_t&, void const*)  (in sofel-bench) + 12  [0x100bb7f18]
+      +             ! :   | + !     : | + ! 1 OUTLINED_FUNCTION_205  (in sofel-bench) + 0  [0x10098fef4]
+      +             ! :   | + !     : | + 1 OT::match_class_cached2(hb_glyph_info_t&, unsigned int, void const*)  (in sofel-bench) + 12  [0x100bb7ed4]
+      +             ! :   | + !     : | + ! 1 OUTLINED_FUNCTION_241  (in sofel-bench) + 0  [0x10099016c]
+      +             ! :   | + !     : | + 1 OT::skipping_iterator_t<OT::hb_ot_apply_context_t>::next(unsigned int*)  (in sofel-bench) + 528  [0x1009566f0]
+      +             ! :   | + !     : | 10 OT::ChainContextFormat2_5<OT::Layout::SmallTypes>::_apply(OT::hb_ot_apply_context_t*, bool, void*) const  (in sofel-bench) + 336,132,...  [0x100bb7c2c,0x100bb7b60,...]
+      +             ! :   | + !     : | 9 OT::ChainContextFormat2_5<OT::Layout::SmallTypes>::_apply(OT::hb_ot_apply_context_t*, bool, void*) const  (in sofel-bench) + 704  [0x100bb7d9c]
+      +             ! :   | + !     : | + 9 OT::Layout::Common::Coverage::get_coverage(unsigned int) const  (in sofel-bench) + 80,20,...  [0x100b5b454,0x100b5b418,...]
+      +             ! :   | + !     : | 5 OT::ChainContextFormat2_5<OT::Layout::SmallTypes>::_apply(OT::hb_ot_apply_context_t*, bool, void*) const  (in sofel-bench) + 436  [0x100bb7c90]
+      +             ! :   | + !     : | + 5 OT::ClassDef::get_class(unsigned int) const  (in sofel-bench) + 116  [0x100952b88]
+      +             ! :   | + !     : | 3 OT::ChainContextFormat3<OT::Layout::SmallTypes>::apply(OT::hb_ot_apply_context_t*) const  (in sofel-bench) + 136  [0x100bb8050]
+      +             ! :   | + !     : | + 3 OT::Layout::Common::Coverage::get_coverage(unsigned int) const  (in sofel-bench) + 96,104,...  [0x100b5b464,0x100b5b46c,...]
+      +             ! :   | + !     : | 3 OT::Layout::GPOS_impl::CursivePosFormat1_2<OT::Layout::SmallTypes>::apply(OT::hb_ot_apply_context_t*) const  (in sofel-bench) + 280  [0x100bc0a2c]
+      +             ! :   | + !     : | + 3 OT::Layout::Common::Coverage::get_coverage(unsigned int) const  (in sofel-bench) + 324  [0x100b5b548]
+      +             ! :   | + !     : | 3 OT::Layout::GPOS_impl::CursivePosFormat1_2<OT::Layout::SmallTypes>::apply(OT::hb_ot_apply_context_t*) const  (in sofel-bench) + 448  [0x100bc0ad4]
+      +             ! :   | + !     : | + 3 OUTLINED_FUNCTION_236  (in sofel-bench) + 0  [0x100990118]
+      +             ! :   | + !     : | 1 OT::Layout::GPOS_impl::CursivePosFormat1_2<OT::Layout::SmallTypes>::apply(OT::hb_ot_apply_context_t*) const  (in sofel-bench) + 376  [0x100bc0a8c]
+      +             ! :   | + !     : | + 1 OT::Layout::GPOS_impl::Anchor::sanitize(hb_sanitize_context_t*) const  (in sofel-bench) + 72  [0x100bae27c]
+      +             ! :   | + !     : | 1 OT::Layout::GPOS_impl::MarkBasePosFormat1_2<OT::Layout::SmallTypes>::apply(OT::hb_ot_apply_context_t*) const  (in sofel-bench) + 104  [0x100bc15ac]
+      +             ! :   | + !     : | + 1 OT::Layout::Common::Coverage::get_coverage(unsigned int) const  (in sofel-bench) + 116  [0x100b5b478]
+      +             ! :   | + !     : | 1 OT::Layout::GPOS_impl::MarkBasePosFormat1_2<OT::Layout::SmallTypes>::apply(OT::hb_ot_apply_context_t*) const  (in sofel-bench) + 488  [0x100bc172c]
+      +             ! :   | + !     : | 1 OT::Layout::GPOS_impl::MarkMarkPosFormat1_2<OT::Layout::SmallTypes>::apply(OT::hb_ot_apply_context_t*) const  (in sofel-bench) + 96  [0x100bc2eb8]
+      +             ! :   | + !     : | + 1 OT::Layout::Common::Coverage::get_coverage(unsigned int) const  (in sofel-bench) + 104  [0x100b5b46c]
+      +             ! :   | + !     : | 1 OT::Layout::GPOS_impl::PairPosFormat1_3<OT::Layout::SmallTypes>::apply(OT::hb_ot_apply_context_t*, void*) const  (in sofel-bench) + 448  [0x100bbcdfc]
+      +             ! :   | + !     : |   1 OT::Layout::Common::Coverage::get_coverage(unsigned int) const  (in sofel-bench) + 96  [0x100b5b464]
+      +             ! :   | + !     : 130 apply_forward(OT::hb_ot_apply_context_t*, OT::hb_ot_layout_lookup_accelerator_t const&)  (in sofel-bench) + 820  [0x10098d860]
+      +             ! :   | + !     : | 82 OT::ChainContextFormat3<OT::Layout::SmallTypes>::apply(OT::hb_ot_apply_context_t*) const  (in sofel-bench) + 304  [0x100bb80f8]
+      +             ! :   | + !     : | + 46 OT::chain_context_apply_lookup(OT::hb_ot_apply_context_t*, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::LookupRecord const*, OT::ChainContextApplyLookupContext const&)  (in sofel-bench) + 756  [0x100bb7694]
+      +             ! :   | + !     : | + ! 37 OT::skipping_iterator_t<OT::hb_ot_apply_context_t>::next(unsigned int*)  (in sofel-bench) + 104  [0x100956548]
+      +             ! :   | + !     : | + ! : 37 OT::match_coverage(hb_glyph_info_t&, unsigned int, void const*)  (in sofel-bench) + 72  [0x100ba7d18]
+      +             ! :   | + !     : | + ! :   37 OT::Layout::Common::Coverage::get_coverage(unsigned int) const  (in sofel-bench) + 104,96,...  [0x100b5b46c,0x100b5b464,...]
+      +             ! :   | + !     : | + ! 8 OT::skipping_iterator_t<OT::hb_ot_apply_context_t>::next(unsigned int*)  (in sofel-bench) + 124,240,...  [0x10095655c,0x1009565d0,...]
+      +             ! :   | + !     : | + ! 1 OT::chain_context_apply_lookup(OT::hb_ot_apply_context_t*, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::LookupRecord const*, OT::ChainContextApplyLookupContext const&)  (in sofel-bench) + 992  [0x100bb7780]
+      +             ! :   | + !     : | + 17 OT::ChainContextFormat3<OT::Layout::SmallTypes>::apply(OT::hb_ot_apply_context_t*) const  (in sofel-bench) + 304  [0x100bb80f8]
+      +             ! :   | + !     : | + ! 17 OT::chain_context_apply_lookup(OT::hb_ot_apply_context_t*, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::LookupRecord const*, OT::ChainContextApplyLookupContext const&)  (in sofel-bench) + 60  [0x100bb73dc]
+      +             ! :   | + !     : | + 12 OT::chain_context_apply_lookup(OT::hb_ot_apply_context_t*, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::LookupRecord const*, OT::ChainContextApplyLookupContext const&)  (in sofel-bench) + 256  [0x100bb74a0]
+      +             ! :   | + !     : | + ! 12 OT::skipping_iterator_t<OT::hb_ot_apply_context_t>::next(unsigned int*)  (in sofel-bench) + 104  [0x100956548]
+      +             ! :   | + !     : | + !   11 OT::match_coverage(hb_glyph_info_t&, unsigned int, void const*)  (in sofel-bench) + 72  [0x100ba7d18]
+      +             ! :   | + !     : | + !   : 11 OT::Layout::Common::Coverage::get_coverage(unsigned int) const  (in sofel-bench) + 104,96,...  [0x100b5b46c,0x100b5b464,...]
+      +             ! :   | + !     : | + !   1 OT::match_coverage(hb_glyph_info_t&, unsigned int, void const*)  (in sofel-bench) + 44  [0x100ba7cfc]
+      +             ! :   | + !     : | + 5 OT::chain_context_apply_lookup(OT::hb_ot_apply_context_t*, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::LookupRecord const*, OT::ChainContextApplyLookupContext const&)  (in sofel-bench) + 900  [0x100bb7724]
+      +             ! :   | + !     : | + ! 5 OT::skipping_iterator_t<OT::hb_ot_apply_context_t>::prev(unsigned int*)  (in sofel-bench) + 88  [0x1009888e8]
+      +             ! :   | + !     : | + !   5 OT::match_coverage(hb_glyph_info_t&, unsigned int, void const*)  (in sofel-bench) + 72  [0x100ba7d18]
+      +             ! :   | + !     : | + !     5 OT::Layout::Common::Coverage::get_coverage(unsigned int) const  (in sofel-bench) + 104  [0x100b5b46c]
+      +             ! :   | + !     : | + 2 OT::skipping_iterator_t<OT::hb_ot_apply_context_t>::prev(unsigned int*)  (in sofel-bench) + 500  [0x100988a84]
+      +             ! :   | + !     : | 46 OT::ChainContextFormat3<OT::Layout::SmallTypes>::apply(OT::hb_ot_apply_context_t*) const  (in sofel-bench) + 136  [0x100bb8050]
+      +             ! :   | + !     : | + 46 OT::Layout::Common::Coverage::get_coverage(unsigned int) const  (in sofel-bench) + 300,352,...  [0x100b5b530,0x100b5b564,...]
+      +             ! :   | + !     : | 1 OT::ChainContextFormat3<OT::Layout::SmallTypes>::apply(OT::hb_ot_apply_context_t*) const  (in sofel-bench) + 56  [0x100bb8000]
+      +             ! :   | + !     : | 1 OT::hb_accelerate_subtables_context_t::apply_to<OT::ChainContextFormat3<OT::Layout::SmallTypes>>(void const*, OT::hb_ot_apply_context_t*, void*)  (in sofel-bench) + 0  [0x100988ca8]
+      +             ! :   | + !     : 62 apply_forward(OT::hb_ot_apply_context_t*, OT::hb_ot_layout_lookup_accelerator_t const&)  (in sofel-bench) + 220,728,...  [0x10098d608,0x10098d804,...]
+      +             ! :   | + !     : 2 hb_ot_map_t::apply<GPOSProxy>(GPOSProxy const&, hb_ot_shape_plan_t const*, hb_font_t*, hb_buffer_t*) const  (in sofel-bench) + 248,2192  [0x100965348,0x100965ae0]
+      +             ! :   | + !     : 1 OT::Layout::GPOS_impl::PairPosFormat1_3<OT::Layout::SmallTypes>::apply(OT::hb_ot_apply_context_t*, void*) const  (in sofel-bench) + 304  [0x100bbcd6c]
+      +             ! :   | + !     9 hb_ot_map_t::apply<GPOSProxy>(GPOSProxy const&, hb_ot_shape_plan_t const*, hb_font_t*, hb_buffer_t*) const  (in sofel-bench) + 564  [0x100965484]
+      +             ! :   | + !       9 hb_ot_map_t::apply<GPOSProxy>(GPOSProxy const&, hb_ot_shape_plan_t const*, hb_font_t*, hb_buffer_t*) const  (in sofel-bench) + 888  [0x1009655c8]
+      +             ! :   | + 653 _hb_ot_shape  (in sofel-bench) + 4680  [0x100b9d198]
+      +             ! :   | + ! 653 hb_ot_map_t::substitute(hb_ot_shape_plan_t const*, hb_font_t*, hb_buffer_t*) const  (in sofel-bench) + 152  [0x10096480c]
+      +             ! :   | + !   653 hb_ot_map_t::apply<GSUBProxy>(GSUBProxy const&, hb_ot_shape_plan_t const*, hb_font_t*, hb_buffer_t*) const  (in sofel-bench) + 688  [0x100964b4c]
+      +             ! :   | + !     272 apply_string<GSUBProxy>(OT::hb_ot_apply_context_t*, GSUBProxy::Lookup const&, OT::hb_ot_layout_lookup_accelerator_t const&)  (in sofel-bench) + 324  [0x100b9895c]
+      +             ! :   | + !     : 245 apply_forward(OT::hb_ot_apply_context_t*, OT::hb_ot_layout_lookup_accelerator_t const&)  (in sofel-bench) + 704  [0x10098d7ec]
+      +             ! :   | + !     : | 210 OT::ChainContextFormat2_5<OT::Layout::SmallTypes>::_apply(OT::hb_ot_apply_context_t*, bool, void*) const  (in sofel-bench) + 680  [0x100bb7d84]
+      +             ! :   | + !     : | + 116 OT::ChainRuleSetOf<OT::Layout::SmallTypes, OT::ChainRule<OT::Layout::SmallTypes>>::apply(OT::hb_ot_apply_context_t*, OT::ChainContextApplyLookupContext const&, OT::hb_ot_layout_ruleset_digest_t const*) const  (in sofel-bench) + 848,1344,...  [0x100988234,0x100988424,...]
+      +             ! :   | + !     : | + 47 OT::ChainRuleSetOf<OT::Layout::SmallTypes, OT::ChainRule<OT::Layout::SmallTypes>>::apply(OT::hb_ot_apply_context_t*, OT::ChainContextApplyLookupContext const&, OT::hb_ot_layout_ruleset_digest_t const*) const  (in sofel-bench) + 1336  [0x10098841c]
+      +             ! :   | + !     : | + ! 22 OT::chain_context_apply_lookup(OT::hb_ot_apply_context_t*, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::LookupRecord const*, OT::ChainContextApplyLookupContext const&)  (in sofel-bench) + 256  [0x100bb74a0]
+      +             ! :   | + !     : | + ! : 17 OT::skipping_iterator_t<OT::hb_ot_apply_context_t>::next(unsigned int*)  (in sofel-bench) + 556,220,...  [0x10095670c,0x1009565bc,...]
+      +             ! :   | + !     : | + ! : 5 OT::skipping_iterator_t<OT::hb_ot_apply_context_t>::next(unsigned int*)  (in sofel-bench) + 104  [0x100956548]
+      +             ! :   | + !     : | + ! :   5 OUTLINED_FUNCTION_212  (in sofel-bench) + 0  [0x10098ff5c]
+      +             ! :   | + !     : | + ! 11 OT::chain_context_apply_lookup(OT::hb_ot_apply_context_t*, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::LookupRecord const*, OT::ChainContextApplyLookupContext const&)  (in sofel-bench) + 1064  [0x100bb77c8]
+      +             ! :   | + !     : | + ! : 11 OT::apply_lookup(OT::hb_ot_apply_context_t*, unsigned int, unsigned int, OT::LookupRecord const*, unsigned int)  (in sofel-bench) + 596  [0x1009860c4]
+      +             ! :   | + !     : | + ! :   10 OT::Layout::GSUB_impl::SubstLookup::dispatch_recurse_func<OT::hb_ot_apply_context_t>(OT::hb_ot_apply_context_t*, unsigned int)  (in sofel-bench) + 576,1048,...  [0x100bbbcd8,0x100bbbeb0,...]
+      +             ! :   | + !     : | + ! :   1 OT::Layout::GSUB_impl::SubstLookup::dispatch_recurse_func<OT::hb_ot_apply_context_t>(OT::hb_ot_apply_context_t*, unsigned int)  (in sofel-bench) + 572  [0x100bbbcd4]
+      +             ! :   | + !     : | + ! :     1 OT::hb_accelerate_subtables_context_t::apply_to<OT::ContextFormat3_6<OT::Layout::SmallTypes>>(void const*, OT::hb_ot_apply_context_t*, void*)  (in sofel-bench) + 188  [0x100bb6918]
+      +             ! :   | + !     : | + ! :       1 OT::context_apply_lookup(OT::hb_ot_apply_context_t*, unsigned int, OT::glyph_data_t, unsigned int, OT::LookupRecord const*, OT::ContextApplyLookupContext const&)  (in sofel-bench) + 228  [0x100bb6014]
+      +             ! :   | + !     : | + ! :         1 OT::skipping_iterator_t<OT::hb_ot_apply_context_t>::next(unsigned int*)  (in sofel-bench) + 104  [0x100956548]
+      +             ! :   | + !     : | + ! :           1 OT::match_coverage(hb_glyph_info_t&, unsigned int, void const*)  (in sofel-bench) + 72  [0x100ba7d18]
+      +             ! :   | + !     : | + ! :             1 OT::Layout::Common::Coverage::get_coverage(unsigned int) const  (in sofel-bench) + 104  [0x100b5b46c]
+      +             ! :   | + !     : | + ! 8 OT::chain_context_apply_lookup(OT::hb_ot_apply_context_t*, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::LookupRecord const*, OT::ChainContextApplyLookupContext const&)  (in sofel-bench) + 756  [0x100bb7694]
+      +             ! :   | + !     : | + ! : 5 OT::skipping_iterator_t<OT::hb_ot_apply_context_t>::next(unsigned int*)  (in sofel-bench) + 56,416,...  [0x100956518,0x100956680,...]
+      +             ! :   | + !     : | + ! : 3 OT::skipping_iterator_t<OT::hb_ot_apply_context_t>::next(unsigned int*)  (in sofel-bench) + 104  [0x100956548]
+      +             ! :   | + !     : | + ! :   1 OT::match_class_cached1(hb_glyph_info_t&, unsigned int, void const*)  (in sofel-bench) + 12  [0x100bb7e08]
+      +             ! :   | + !     : | + ! :   + 1 OT::match_class_cached1(hb_glyph_info_t&, unsigned int, void const*)  (in sofel-bench) + 12  [0x100bb7e08]
+      +             ! :   | + !     : | + ! :   1 OT::match_class_cached1(hb_glyph_info_t&, unsigned int, void const*)  (in sofel-bench) + 4  [0x100bb7e00]
+      +             ! :   | + !     : | + ! :   1 OUTLINED_FUNCTION_212  (in sofel-bench) + 0  [0x10098ff5c]
+      +             ! :   | + !     : | + ! 2 OT::chain_context_apply_lookup(OT::hb_ot_apply_context_t*, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::LookupRecord const*, OT::ChainContextApplyLookupContext const&)  (in sofel-bench) + 308  [0x100bb74d4]
+      +             ! :   | + !     : | + ! : 2 OT::chain_context_apply_lookup(OT::hb_ot_apply_context_t*, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::LookupRecord const*, OT::ChainContextApplyLookupContext const&)  (in sofel-bench) + 740  [0x100bb7684]
+      +             ! :   | + !     : | + ! 2 OT::skipping_iterator_t<OT::hb_ot_apply_context_t>::next(unsigned int*)  (in sofel-bench) + 528  [0x1009566f0]
+      +             ! :   | + !     : | + ! 1 OT::chain_context_apply_lookup(OT::hb_ot_apply_context_t*, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::LookupRecord const*, OT::ChainContextApplyLookupContext const&)  (in sofel-bench) + 900  [0x100bb7724]
+      +             ! :   | + !     : | + ! : 1 OT::skipping_iterator_t<OT::hb_ot_apply_context_t>::prev(unsigned int*)  (in sofel-bench) + 88  [0x1009888e8]
+      +             ! :   | + !     : | + ! :   1 OT::match_class(hb_glyph_info_t&, unsigned int, void const*)  (in sofel-bench) + 28  [0x100979d34]
+      +             ! :   | + !     : | + ! :     1 OT::ClassDef::get_class(unsigned int) const  (in sofel-bench) + 100  [0x100952b78]
+      +             ! :   | + !     : | + ! 1 OT::chain_context_apply_lookup(OT::hb_ot_apply_context_t*, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::LookupRecord const*, OT::ChainContextApplyLookupContext const&)  (in sofel-bench) + 1040  [0x100bb77b0]
+      +             ! :   | + !     : | + !   1 hb_buffer_t::_set_glyph_flags_impl(unsigned int, unsigned int, unsigned int, bool, bool)  (in sofel-bench) + 24  [0x10093eda0]
+      +             ! :   | + !     : | + 11 OT::ChainRuleSetOf<OT::Layout::SmallTypes, OT::ChainRule<OT::Layout::SmallTypes>>::apply(OT::hb_ot_apply_context_t*, OT::ChainContextApplyLookupContext const&, OT::hb_ot_layout_ruleset_digest_t const*) const  (in sofel-bench) + 1216  [0x1009883a4]
+      +             ! :   | + !     : | + ! 6 OT::match_class_cached1(hb_glyph_info_t&, unsigned int, void const*)  (in sofel-bench) + 12  [0x100bb7e08]
+      +             ! :   | + !     : | + ! : 6 OT::match_class_cached1(hb_glyph_info_t&, unsigned int, void const*)  (in sofel-bench) + 12  [0x100bb7e08]
+      +             ! :   | + !     : | + ! 3 OUTLINED_FUNCTION_212  (in sofel-bench) + 0  [0x10098ff5c]
+      +             ! :   | + !     : | + ! 1 OT::match_class_cached1(hb_glyph_info_t&, unsigned int, void const*)  (in sofel-bench) + 32  [0x100bb7e1c]
+      +             ! :   | + !     : | + ! : 1 OT::ClassDef::get_class(unsigned int) const  (in sofel-bench) + 116  [0x100952b88]
+      +             ! :   | + !     : | + ! 1 OT::match_class_cached1(hb_glyph_info_t&, unsigned int, void const*)  (in sofel-bench) + 0  [0x100bb7dfc]
+      +             ! :   | + !     : | + 9 OT::ChainRuleSetOf<OT::Layout::SmallTypes, OT::ChainRule<OT::Layout::SmallTypes>>::apply(OT::hb_ot_apply_context_t*, OT::ChainContextApplyLookupContext const&, OT::hb_ot_layout_ruleset_digest_t const*) const  (in sofel-bench) + 1100  [0x100988330]
+      +             ! :   | + !     : | + ! 4 OT::match_class_cached1(hb_glyph_info_t&, unsigned int, void const*)  (in sofel-bench) + 56,64  [0x100bb7e34,0x100bb7e3c]
+      +             ! :   | + !     : | + ! 4 OUTLINED_FUNCTION_212  (in sofel-bench) + 0  [0x10098ff5c]
+      +             ! :   | + !     : | + ! 1 OT::match_class_cached1(hb_glyph_info_t&, unsigned int, void const*)  (in sofel-bench) + 32  [0x100bb7e1c]
+      +             ! :   | + !     : | + !   1 OT::ClassDef::get_class(unsigned int) const  (in sofel-bench) + 76  [0x100952b60]
+      +             ! :   | + !     : | + 9 OT::match_class_cached2(hb_glyph_info_t&, unsigned int, void const*)  (in sofel-bench) + 12  [0x100bb7ed4]
+      +             ! :   | + !     : | + ! 9 OUTLINED_FUNCTION_241  (in sofel-bench) + 0  [0x10099016c]
+      +             ! :   | + !     : | + 8 OT::ChainRuleSetOf<OT::Layout::SmallTypes, OT::ChainRule<OT::Layout::SmallTypes>>::apply(OT::hb_ot_apply_context_t*, OT::ChainContextApplyLookupContext const&, OT::hb_ot_layout_ruleset_digest_t const*) const  (in sofel-bench) + 876  [0x100988250]
+      +             ! :   | + !     : | + ! 6 OT::match_class_cached2(hb_glyph_info_t&, unsigned int, void const*)  (in sofel-bench) + 0  [0x100bb7ec8]
+      +             ! :   | + !     : | + ! 2 OUTLINED_FUNCTION_212  (in sofel-bench) + 0  [0x10098ff5c]
+      +             ! :   | + !     : | + 7 OT::ChainRuleSetOf<OT::Layout::SmallTypes, OT::ChainRule<OT::Layout::SmallTypes>>::apply(OT::hb_ot_apply_context_t*, OT::ChainContextApplyLookupContext const&, OT::hb_ot_layout_ruleset_digest_t const*) const  (in sofel-bench) + 152  [0x100987f7c]
+      +             ! :   | + !     : | + ! 7 OT::skipping_iterator_t<OT::hb_ot_apply_context_t>::next(unsigned int*)  (in sofel-bench) + 156,428  [0x10095657c,0x10095668c]
+      +             ! :   | + !     : | + 2 OT::ChainRuleSetOf<OT::Layout::SmallTypes, OT::ChainRule<OT::Layout::SmallTypes>>::apply(OT::hb_ot_apply_context_t*, OT::ChainContextApplyLookupContext const&, OT::hb_ot_layout_ruleset_digest_t const*) const  (in sofel-bench) + 524  [0x1009880f0]
+      +             ! :   | + !     : | + ! 2 OT::get_class_cached2_value(hb_glyph_info_t&, void const*)  (in sofel-bench) + 32  [0x100bb7f2c]
+      +             ! :   | + !     : | + !   2 OT::ClassDef::get_class(unsigned int) const  (in sofel-bench) + 80,100  [0x100952b64,0x100952b78]
+      +             ! :   | + !     : | + 1 OT::match_class_cached1(hb_glyph_info_t&, unsigned int, void const*)  (in sofel-bench) + 12  [0x100bb7e08]
+      +             ! :   | + !     : | +   1 OUTLINED_FUNCTION_241  (in sofel-bench) + 0  [0x10099016c]
+      +             ! :   | + !     : | 22 OT::hb_accelerate_subtables_context_t::apply_to<OT::ChainContextFormat1_4<OT::Layout::SmallTypes>>(void const*, OT::hb_ot_apply_context_t*, void*)  (in sofel-bench) + 204  [0x100bb7294]
+      +             ! :   | + !     : | + 15 OT::ChainRuleSetOf<OT::Layout::SmallTypes, OT::ChainRule<OT::Layout::SmallTypes>>::apply(OT::hb_ot_apply_context_t*, OT::ChainContextApplyLookupContext const&, OT::hb_ot_layout_ruleset_digest_t const*) const  (in sofel-bench) + 900,916,...  [0x100988268,0x100988278,...]
+      +             ! :   | + !     : | + 7 OT::ChainRuleSetOf<OT::Layout::SmallTypes, OT::ChainRule<OT::Layout::SmallTypes>>::apply(OT::hb_ot_apply_context_t*, OT::ChainContextApplyLookupContext const&, OT::hb_ot_layout_ruleset_digest_t const*) const  (in sofel-bench) + 1336  [0x10098841c]
+      +             ! :   | + !     : | +   4 OT::chain_context_apply_lookup(OT::hb_ot_apply_context_t*, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::LookupRecord const*, OT::ChainContextApplyLookupContext const&)  (in sofel-bench) + 256  [0x100bb74a0]
+      +             ! :   | + !     : | +   : 4 OT::skipping_iterator_t<OT::hb_ot_apply_context_t>::next(unsigned int*)  (in sofel-bench) + 476  [0x1009566bc]
+      +             ! :   | + !     : | +   :   4 OT::GDEF::mark_set_covers(unsigned int, unsigned int) const  (in sofel-bench) + 172  [0x100956da4]
+      +             ! :   | + !     : | +   :     3 OT::GDEF::mark_set_covers(unsigned int, unsigned int) const (.cold.1)  (in sofel-bench) + 60,16  [0x100b97070,0x100b97044]
+      +             ! :   | + !     : | +   :     1 OT::GDEF::mark_set_covers(unsigned int, unsigned int) const (.cold.1)  (in sofel-bench) + 96  [0x100b97094]
+      +             ! :   | + !     : | +   :       1 OT::Layout::Common::Coverage::get_coverage(unsigned int) const  (in sofel-bench) + 104  [0x100b5b46c]
+      +             ! :   | + !     : | +   2 OT::chain_context_apply_lookup(OT::hb_ot_apply_context_t*, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::LookupRecord const*, OT::ChainContextApplyLookupContext const&)  (in sofel-bench) + 308  [0x100bb74d4]
+      +             ! :   | + !     : | +   : 2 OT::chain_context_apply_lookup(OT::hb_ot_apply_context_t*, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::LookupRecord const*, OT::ChainContextApplyLookupContext const&)  (in sofel-bench) + 844  [0x100bb76ec]
+      +             ! :   | + !     : | +   1 OT::skipping_iterator_t<OT::hb_ot_apply_context_t>::prev(unsigned int*)  (in sofel-bench) + 500  [0x100988a84]
+      +             ! :   | + !     : | 6 OT::ChainContextFormat2_5<OT::Layout::SmallTypes>::_apply(OT::hb_ot_apply_context_t*, bool, void*) const  (in sofel-bench) + 436  [0x100bb7c90]
+      +             ! :   | + !     : | + 6 OT::ClassDef::get_class(unsigned int) const  (in sofel-bench) + 76  [0x100952b60]
+      +             ! :   | + !     : | 2 OT::ChainContextFormat2_5<OT::Layout::SmallTypes>::_apply(OT::hb_ot_apply_context_t*, bool, void*) const  (in sofel-bench) + 704  [0x100bb7d9c]
+      +             ! :   | + !     : | + 2 OT::Layout::Common::Coverage::get_coverage(unsigned int) const  (in sofel-bench) + 116,248  [0x100b5b478,0x100b5b4fc]
+      +             ! :   | + !     : | 2 OT::hb_accelerate_subtables_context_t::apply_to<OT::ChainContextFormat1_4<OT::Layout::SmallTypes>>(void const*, OT::hb_ot_apply_context_t*, void*)  (in sofel-bench) + 88  [0x100bb7220]
+      +             ! :   | + !     : | + 2 OT::Layout::Common::Coverage::get_coverage(unsigned int) const  (in sofel-bench) + 324  [0x100b5b548]
+      +             ! :   | + !     : | 1 OT::hb_accelerate_subtables_context_t::apply_to<OT::Layout::GSUB_impl::MultipleSubstFormat1_2<OT::Layout::SmallTypes>>(void const*, OT::hb_ot_apply_context_t*, void*)  (in sofel-bench) + 84  [0x100bb3b50]
+      +             ! :   | + !     : | + 1 OT::Layout::Common::Coverage::get_coverage(unsigned int) const  (in sofel-bench) + 104  [0x100b5b46c]
+      +             ! :   | + !     : | 1 OT::hb_accelerate_subtables_context_t::apply_to<OT::Layout::GSUB_impl::SingleSubstFormat2_4<OT::Layout::SmallTypes>>(void const*, OT::hb_ot_apply_context_t*, void*)  (in sofel-bench) + 84  [0x100bb37c8]
+      +             ! :   | + !     : | + 1 OT::Layout::Common::Coverage::get_coverage(unsigned int) const  (in sofel-bench) + 96  [0x100b5b464]
+      +             ! :   | + !     : | 1 OT::hb_accelerate_subtables_context_t::apply_to<OT::Layout::GSUB_impl::SingleSubstFormat2_4<OT::Layout::SmallTypes>>(void const*, OT::hb_ot_apply_context_t*, void*)  (in sofel-bench) + 128  [0x100bb37f4]
+      +             ! :   | + !     : |   1 OT::hb_ot_apply_context_t::replace_glyph(unsigned int)  (in sofel-bench) + 36  [0x100bb36d4]
+      +             ! :   | + !     : |     1 OT::hb_ot_apply_context_t::_set_glyph_class(unsigned int, unsigned int, bool, bool)  (in sofel-bench) + 200  [0x1009845f8]
+      +             ! :   | + !     : |       1 OT::hb_ot_apply_context_t::_set_glyph_class(unsigned int, unsigned int, bool, bool) (.cold.1)  (in sofel-bench) + 96  [0x100bc9934]
+      +             ! :   | + !     : |         1 OT::GDEF::get_glyph_props(unsigned int) const  (in sofel-bench) + 144  [0x100952a5c]
+      +             ! :   | + !     : |           1 OT::ClassDef::get_class(unsigned int) const  (in sofel-bench) + 100  [0x100952b78]
+      +             ! :   | + !     : 27 apply_forward(OT::hb_ot_apply_context_t*, OT::hb_ot_layout_lookup_accelerator_t const&)  (in sofel-bench) + 256,220,...  [0x10098d62c,0x10098d608,...]
+      +             ! :   | + !     216 apply_backward(OT::hb_ot_apply_context_t*, OT::hb_ot_layout_lookup_accelerator_t const&)  (in sofel-bench) + 316  [0x10098da54]
+      +             ! :   | + !     : 99 OT::Layout::GSUB_impl::ReverseChainSingleSubstFormat1_2<OT::Layout::SmallTypes>::apply(OT::hb_ot_apply_context_t*) const  (in sofel-bench) + 612,280,...  [0x100bb89b4,0x100bb8868,...]
+      +             ! :   | + !     : 77 OT::Layout::GSUB_impl::ReverseChainSingleSubstFormat1_2<OT::Layout::SmallTypes>::apply(OT::hb_ot_apply_context_t*) const  (in sofel-bench) + 288  [0x100bb8870]
+      +             ! :   | + !     : | 50 OT::skipping_iterator_t<OT::hb_ot_apply_context_t>::prev(unsigned int*)  (in sofel-bench) + 88  [0x1009888e8]
+      +             ! :   | + !     : | + 38 OT::match_coverage(hb_glyph_info_t&, unsigned int, void const*)  (in sofel-bench) + 72  [0x100ba7d18]
+      +             ! :   | + !     : | + ! 38 OT::Layout::Common::Coverage::get_coverage(unsigned int) const  (in sofel-bench) + 44,20,...  [0x100b5b430,0x100b5b418,...]
+      +             ! :   | + !     : | + 6 OT::match_coverage(hb_glyph_info_t&, unsigned int, void const*)  (in sofel-bench) + 16  [0x100ba7ce0]
+      +             ! :   | + !     : | + ! 6 OUTLINED_FUNCTION_324  (in sofel-bench) + 0  [0x1009906c4]
+      +             ! :   | + !     : | + 4 OT::match_coverage(hb_glyph_info_t&, unsigned int, void const*)  (in sofel-bench) + 60,44  [0x100ba7d0c,0x100ba7cfc]
+      +             ! :   | + !     : | + 2 OT::match_coverage(hb_glyph_info_t&, unsigned int, void const*)  (in sofel-bench) + 52  [0x100ba7d04]
+      +             ! :   | + !     : | +   2 OUTLINED_FUNCTION_255  (in sofel-bench) + 0  [0x10099024c]
+      +             ! :   | + !     : | 27 OT::skipping_iterator_t<OT::hb_ot_apply_context_t>::prev(unsigned int*)  (in sofel-bench) + 120,136,...  [0x100988908,0x100988918,...]
+      +             ! :   | + !     : 32 OT::Layout::GSUB_impl::ReverseChainSingleSubstFormat1_2<OT::Layout::SmallTypes>::apply(OT::hb_ot_apply_context_t*) const  (in sofel-bench) + 100  [0x100bb87b4]
+      +             ! :   | + !     : | 32 OT::Layout::Common::Coverage::get_coverage(unsigned int) const  (in sofel-bench) + 80,104,...  [0x100b5b454,0x100b5b46c,...]
+      +             ! :   | + !     : 8 OT::Layout::GSUB_impl::ReverseChainSingleSubstFormat1_2<OT::Layout::SmallTypes>::apply(OT::hb_ot_apply_context_t*) const  (in sofel-bench) + 428  [0x100bb88fc]
+      +             ! :   | + !     :   8 OT::skipping_iterator_t<OT::hb_ot_apply_context_t>::next(unsigned int*)  (in sofel-bench) + 104  [0x100956548]
+      +             ! :   | + !     :     3 OT::match_coverage(hb_glyph_info_t&, unsigned int, void const*)  (in sofel-bench) + 52  [0x100ba7d04]
+      +             ! :   | + !     :     + 3 OUTLINED_FUNCTION_255  (in sofel-bench) + 0  [0x10099024c]
+      +             ! :   | + !     :     3 OT::match_coverage(hb_glyph_info_t&, unsigned int, void const*)  (in sofel-bench) + 72  [0x100ba7d18]
+      +             ! :   | + !     :     + 3 OT::Layout::Common::Coverage::get_coverage(unsigned int) const  (in sofel-bench) + 324,32  [0x100b5b548,0x100b5b424]
+      +             ! :   | + !     :     2 OT::match_coverage(hb_glyph_info_t&, unsigned int, void const*)  (in sofel-bench) + 0,60  [0x100ba7cd0,0x100ba7d0c]
+      +             ! :   | + !     159 apply_backward(OT::hb_ot_apply_context_t*, OT::hb_ot_layout_lookup_accelerator_t const&)  (in sofel-bench) + 224,256,...  [0x10098d9f8,0x10098da18,...]
+      +             ! :   | + !     3 OT::Layout::GSUB_impl::ReverseChainSingleSubstFormat1_2<OT::Layout::SmallTypes>::apply(OT::hb_ot_apply_context_t*) const  (in sofel-bench) + 636,640  [0x100bb89cc,0x100bb89d0]
+      +             ! :   | + !     2 apply_backward(OT::hb_ot_apply_context_t*, OT::hb_ot_layout_lookup_accelerator_t const&)  (in sofel-bench) + 424  [0x10098dac0]
+      +             ! :   | + !     : 2 OT::GDEF::mark_set_covers(unsigned int, unsigned int) const  (in sofel-bench) + 12  [0x100956d04]
+      +             ! :   | + !     1 hb_ot_map_t::apply<GSUBProxy>(GSUBProxy const&, hb_ot_shape_plan_t const*, hb_font_t*, hb_buffer_t*) const  (in sofel-bench) + 688  [0x100964b4c]
+      +             ! :   | + 6 _hb_ot_shape  (in sofel-bench) + 5344  [0x100b9d430]
+      +             ! :   | + 4 _hb_ot_shape  (in sofel-bench) + 5464  [0x100b9d4a8]
+      +             ! :   | + ! 3 hb_buffer_get_glyph_positions  (in sofel-bench) + 12  [0x100b604f4]
+      +             ! :   | + ! : 3 OUTLINED_FUNCTION_178  (in sofel-bench) + 0  [0x100961994]
+      +             ! :   | + ! 1 OT::Layout::propagate_attachment_offsets(hb_glyph_position_t*, unsigned int, unsigned int, hb_direction_t, unsigned int)  (in sofel-bench) + 8  [0x100baca54]
+      +             ! :   | + !   1 OT::Layout::propagate_attachment_offsets(hb_glyph_position_t*, unsigned int, unsigned int, hb_direction_t, unsigned int)  (in sofel-bench) + 8  [0x100baca54]
+      +             ! :   | + 2 _hb_ot_shape  (in sofel-bench) + 5536  [0x100b9d4f0]
+      +             ! :   | + ! 2 hb_buffer_reverse  (in sofel-bench) + 68  [0x10092eaac]
+      +             ! :   | + 1 _hb_ot_shape  (in sofel-bench) + 1296  [0x100b9c460]
+      +             ! :   | + ! 1 _hb_ot_shape_normalize(hb_ot_shape_plan_t const*, hb_buffer_t*, hb_font_t*)  (in sofel-bench) + 160  [0x100b99c6c]
+      +             ! :   | + !   1 _hb_ot_shape_normalize(hb_ot_shape_plan_t const*, hb_buffer_t*, hb_font_t*)  (in sofel-bench) + 224  [0x100b99cac]
+      +             ! :   | + 1 _hb_ot_shape  (in sofel-bench) + 4072  [0x100b9cf38]
+      +             ! :   | +   1 hb_ot_layout_substitute_start_with_digest(hb_font_t*, hb_buffer_t*)  (in sofel-bench) + 276  [0x1009643f0]
+      +             ! :   | +     1 OT::GDEF::get_glyph_props(unsigned int) const  (in sofel-bench) + 184  [0x100952a84]
+      +             ! :   | 1 hb_shape_plan_execute  (in sofel-bench) + 192  [0x100bce154]
+      +             ! :   |   1 hb_buffer_t::leave()  (in sofel-bench) + 0  [0x10092e490]
+      +             ! :   2 hb_shape_full  (in sofel-bench) + 148  [0x100bce4cc]
+      +             ! :     2 hb_shape_plan_create_cached2  (in sofel-bench) + 148  [0x100bce29c]
+      +             ! :       2 hb_shape_plan_key_t::init(bool, hb_face_t*, hb_segment_properties_t const*, hb_feature_t const*, unsigned int, int const*, unsigned int, char const* const*)  (in sofel-bench) + 0  [0x100998ae8]
+      +             ! 8 _RNvMs6_NtCsglGV3kYFvDL_11sofel_bench3ffiNtB5_8HbBuffer10shape_line  (in sofel-bench) + 184  [0x1006670dc]  ffi.rs:554
+      +             !   8 _xzm_xzone_malloc_freelist_outlined  (in libsystem_malloc.dylib) + 796  [0x1a037a2d0]
+      +             !     8 _platform_memset  (in libsystem_platform.dylib) + 140  [0x1a0567b1c]
+      +             1113 _RNvNtCsglGV3kYFvDL_11sofel_bench5shape16first_difference  (in sofel-bench) + 1096  [0x10063e3b4]  shape.rs:674
+      +             ! 1113 _RNvMs_NtCsglGV3kYFvDL_11sofel_bench5shapeNtB4_6Shaper5shape  (in sofel-bench) + 508  [0x10063bd68]  shape.rs:654
+      +             !   1113 _RNvNtCsaJVC6CzY4ax_11sofel_shape5shape18shape_with_extents  (in sofel-bench) + 52  [0x1008c56cc]
+      +             !     710 _RNvNtCsaJVC6CzY4ax_11sofel_shape5shape16shape_core_entry  (in sofel-bench) + 25568  [0x1008c3be0]
+      +             !     : 697 _RINvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply9apply_mapKb0_EB6_  (in sofel-bench) + 5116  [0x10085b434]
+      +             !     : | 675 _RINvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply13apply_forwardKb0_EB6_  (in sofel-bench) + 4252  [0x10084f0a4]
+      +             !     : | + 342 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14apply_by_rules  (in sofel-bench) + 3332  [0x100864784]
+      +             !     : | + ! 323 _RINvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply20apply_lazy_subtablesKb0_EB6_  (in sofel-bench) + 4124  [0x100853fa8]
+      +             !     : | + ! : 321 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply26chain_context_apply_lookup  (in sofel-bench) + 676  [0x100869a00]
+      +             !     : | + ! : | 321 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply17apply_lookup_from  (in sofel-bench) + 2456  [0x10086670c]
+      +             !     : | + ! : |   243 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14apply_by_rules  (in sofel-bench) + 3752  [0x100864928]
+      +             !     : | + ! : |   + 212 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply16chain_rule_apply  (in sofel-bench) + 484  [0x100865ba8]
+      +             !     : | + ! : |   + ! 146 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply26chain_context_apply_lookup  (in sofel-bench) + 456  [0x100869924]
+      +             !     : | + ! : |   + ! : 105 _RNvMs1_NtNtCsaJVC6CzY4ax_11sofel_shape6layout5applyNtB5_12ApplyContext9iter_next  (in sofel-bench) + 96,76,...  [0x10085f2e0,0x10085f2cc,...]
+      +             !     : | + ! : |   + ! : 22 _RNvMs1_NtNtCsaJVC6CzY4ax_11sofel_shape6layout5applyNtB5_12ApplyContext9iter_next  (in sofel-bench) + 1720  [0x10085f938]
+      +             !     : | + ! : |   + ! : | 22 _RNvMNtNtCsh4A3h0cnLjZ_10sofel_read6layout7contextNtB2_10GlyphArray3get  (in sofel-bench) + 32,60,...  [0x100af3060,0x100af307c,...]
+      +             !     : | + ! : |   + ! : 19 _RNvMs1_NtNtCsaJVC6CzY4ax_11sofel_shape6layout5applyNtB5_12ApplyContext9iter_next  (in sofel-bench) + 280  [0x10085f398]
+      +             !     : | + ! : |   + ! :   14 _RNvMs1_NtNtCsaJVC6CzY4ax_11sofel_shape6layout5applyNtB5_12ApplyContext9iter_next  (in sofel-bench) + 280  [0x10085f398]
+      +             !     : | + ! : |   + ! :   + 14 _RNCNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14iter_next_slow0B7_  (in sofel-bench) + 532,96,...  [0x10085d9e4,0x10085d830,...]
+      +             !     : | + ! : |   + ! :   5 _RNCNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14iter_next_slow0B7_  (in sofel-bench) + 76,20  [0x10085d81c,0x10085d7e4]
+      +             !     : | + ! : |   + ! 23 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply26chain_context_apply_lookup  (in sofel-bench) + 676  [0x100869a00]
+      +             !     : | + ! : |   + ! : 21 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply17apply_lookup_from  (in sofel-bench) + 2456  [0x10086670c]
+      +             !     : | + ! : |   + ! : | 12 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply17apply_lookup_from  (in sofel-bench) + 2456  [0x10086670c]
+      +             !     : | + ! : |   + ! : | + 12 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14apply_by_rules  (in sofel-bench) + 2648,3492  [0x1008644d8,0x100864824]
+      +             !     : | + ! : |   + ! : | 6 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14apply_by_rules  (in sofel-bench) + 3752  [0x100864928]
+      +             !     : | + ! : |   + ! : | + 6 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply16chain_rule_apply  (in sofel-bench) + 484  [0x100865ba8]
+      +             !     : | + ! : |   + ! : | +   3 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply26chain_context_apply_lookup  (in sofel-bench) + 676  [0x100869a00]
+      +             !     : | + ! : |   + ! : | +   ! 2 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply17apply_lookup_from  (in sofel-bench) + 2456  [0x10086670c]
+      +             !     : | + ! : |   + ! : | +   ! : 2 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14apply_by_rules  (in sofel-bench) + 3332  [0x100864784]
+      +             !     : | + ! : |   + ! : | +   ! :   2 _RINvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply20apply_lazy_subtablesKb0_EB6_  (in sofel-bench) + 2268  [0x100853868]
+      +             !     : | + ! : |   + ! : | +   ! :     1 _RINvNtNtCsaJVC6CzY4ax_11sofel_shape6layout4gpos5applyKb0_EB6_  (in sofel-bench) + 2248  [0x100883acc]
+      +             !     : | + ! : |   + ! : | +   ! :     | 1 _RNvMs2_NtCsh4A3h0cnLjZ_10sofel_read4gposNtB5_8PairSets3get  (in sofel-bench) + 224  [0x100b11d98]
+      +             !     : | + ! : |   + ! : | +   ! :     |   1 _RINvNtCsh4A3h0cnLjZ_10sofel_read6layout6followNtNtB4_4gpos7PairSetNCNvMs2_BK_NtBK_8PairSets3get0EB4_  (in sofel-bench) + 0  [0x100b063bc]
+      +             !     : | + ! : |   + ! : | +   ! :     1 _RINvNtNtCsaJVC6CzY4ax_11sofel_shape6layout4gpos5applyKb0_EB6_  (in sofel-bench) + 2620  [0x100883c40]
+      +             !     : | + ! : |   + ! : | +   ! :       1 _RNvMs3_NtCsh4A3h0cnLjZ_10sofel_read4gposNtB5_7PairSet4find  (in sofel-bench) + 48  [0x100b11f00]
+      +             !     : | + ! : |   + ! : | +   ! :         1 _RINvNtCsh4A3h0cnLjZ_10sofel_read6layout10hb_bsearchNCNvMs3_NtB4_4gposNtBV_7PairSet4find0EB4_  (in sofel-bench) + 580  [0x100b06104]
+      +             !     : | + ! : |   + ! : | +   ! 1 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply17apply_lookup_from  (in sofel-bench) + 136  [0x100865dfc]
+      +             !     : | + ! : |   + ! : | +   2 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply26chain_context_apply_lookup  (in sofel-bench) + 644  [0x1008699e0]
+      +             !     : | + ! : |   + ! : | +   ! 2 _RNvMsb_NtCsaJVC6CzY4ax_11sofel_shape6bufferNtB5_6Buffer21infos_set_glyph_flags  (in sofel-bench) + 332  [0x1008b8948]
+      +             !     : | + ! : |   + ! : | +   1 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply26chain_context_apply_lookup  (in sofel-bench) + 156  [0x1008697f8]
+      +             !     : | + ! : |   + ! : | +     1 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply11match_input  (in sofel-bench) + 468  [0x100863330]
+      +             !     : | + ! : |   + ! : | +       1 _RNvMs1_NtNtCsaJVC6CzY4ax_11sofel_shape6layout5applyNtB5_12ApplyContext9iter_next  (in sofel-bench) + 96  [0x10085f2e0]
+      +             !     : | + ! : |   + ! : | 2 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14apply_by_rules  (in sofel-bench) + 3332  [0x100864784]
+      +             !     : | + ! : |   + ! : | + 1 _RINvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply20apply_lazy_subtablesKb0_EB6_  (in sofel-bench) + 4124  [0x100853fa8]
+      +             !     : | + ! : |   + ! : | + ! 1 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply26chain_context_apply_lookup  (in sofel-bench) + 676  [0x100869a00]
+      +             !     : | + ! : |   + ! : | + !   1 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply17apply_lookup_from  (in sofel-bench) + 2456  [0x10086670c]
+      +             !     : | + ! : |   + ! : | + !     1 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14apply_by_rules  (in sofel-bench) + 3332  [0x100864784]
+      +             !     : | + ! : |   + ! : | + !       1 _RINvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply20apply_lazy_subtablesKb0_EB6_  (in sofel-bench) + 2268  [0x100853868]
+      +             !     : | + ! : |   + ! : | + !         1 _RINvNtNtCsaJVC6CzY4ax_11sofel_shape6layout4gpos5applyKb0_EB6_  (in sofel-bench) + 2620  [0x100883c40]
+      +             !     : | + ! : |   + ! : | + !           1 _RNvMs3_NtCsh4A3h0cnLjZ_10sofel_read4gposNtB5_7PairSet4find  (in sofel-bench) + 68  [0x100b11f14]
+      +             !     : | + ! : |   + ! : | + !             1 _RNvMs3_NtCsh4A3h0cnLjZ_10sofel_read4gposNtB5_7PairSet6record  (in sofel-bench) + 424  [0x100b12188]
+      +             !     : | + ! : |   + ! : | + 1 _RINvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply20apply_lazy_subtablesKb0_EB6_  (in sofel-bench) + 640  [0x10085320c]
+      +             !     : | + ! : |   + ! : | 1 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14apply_by_rules  (in sofel-bench) + 3708  [0x1008648fc]
+      +             !     : | + ! : |   + ! : |   1 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply10rule_match  (in sofel-bench) + 108  [0x100862f8c]
+      +             !     : | + ! : |   + ! : |     1 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14rules_subtable  (in sofel-bench) + 128  [0x100864f50]
+      +             !     : | + ! : |   + ! : |       1 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14rules_subtable  (in sofel-bench) + 128  [0x100864f50]
+      +             !     : | + ! : |   + ! : 2 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply17apply_lookup_from  (in sofel-bench) + 320,1460  [0x100865eb4,0x100866328]
+      +             !     : | + ! : |   + ! 18 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply26chain_context_apply_lookup  (in sofel-bench) + 308,332,...  [0x100869890,0x1008698a8,...]
+      +             !     : | + ! : |   + ! 14 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply26chain_context_apply_lookup  (in sofel-bench) + 156  [0x1008697f8]
+      +             !     : | + ! : |   + ! : 14 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply11match_input  (in sofel-bench) + 72,0,...  [0x1008631a4,0x10086315c,...]
+      +             !     : | + ! : |   + ! 5 _RNvMs1_NtNtCsaJVC6CzY4ax_11sofel_shape6layout5applyNtB5_12ApplyContext9iter_next  (in sofel-bench) + 3112,3128  [0x10085fea8,0x10085feb8]
+      +             !     : | + ! : |   + ! 3 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply11match_input  (in sofel-bench) + 944,932  [0x10086350c,0x100863500]
+      +             !     : | + ! : |   + ! 3 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply26chain_context_apply_lookup  (in sofel-bench) + 644  [0x1008699e0]
+      +             !     : | + ! : |   + !   3 _RNvMsb_NtCsaJVC6CzY4ax_11sofel_shape6bufferNtB5_6Buffer21infos_set_glyph_flags  (in sofel-bench) + 324  [0x1008b8940]
+      +             !     : | + ! : |   + 25 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply16chain_rule_apply  (in sofel-bench) + 464,68,...  [0x100865b94,0x100865a08,...]
+      +             !     : | + ! : |   + 6 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14apply_by_rules  (in sofel-bench) + 3752  [0x100864928]
+      +             !     : | + ! : |   +   6 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14apply_by_rules  (in sofel-bench) + 3412,3012,...  [0x1008647d4,0x100864644,...]
+      +             !     : | + ! : |   37 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14apply_by_rules  (in sofel-bench) + 2800  [0x100864570]
+      +             !     : | + ! : |   + 37 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14add_rules_mask  (in sofel-bench) + 240  [0x100b56adc]
+      +             !     : | + ! : |   +   17 _RINvMs_NtNtCsaJVC6CzY4ax_11sofel_shape6layout5rulesNtB5_5Rules8add_maskNCNvNtB7_5apply14add_rules_mask0EB9_  (in sofel-bench) + 1004,1820,...  [0x10088201c,0x10088234c,...]
+      +             !     : | + ! : |   +   11 _RINvMs_NtNtCsaJVC6CzY4ax_11sofel_shape6layout5rulesNtB5_5Rules8add_maskNCNvNtB7_5apply14add_rules_mask0EB9_  (in sofel-bench) + 1188  [0x1008820d4]
+      +             !     : | + ! : |   +   ! 11 _RNvMs8_NtNtCsh4A3h0cnLjZ_10sofel_read6layout7contextNtB5_9ChainRule3new  (in sofel-bench) + 436,380,...  [0x100af3b60,0x100af3b28,...]
+      +             !     : | + ! : |   +   5 _RINvMs_NtNtCsaJVC6CzY4ax_11sofel_shape6layout5rulesNtB5_5Rules8add_maskNCNvNtB7_5apply14add_rules_mask0EB9_  (in sofel-bench) + 552  [0x100881e58]
+      +             !     : | + ! : |   +   ! 5 _platform_memmove  (in libsystem_platform.dylib) + 180,220  [0x1a0567e14,0x1a0567e3c]
+      +             !     : | + ! : |   +   4 _RINvMs_NtNtCsaJVC6CzY4ax_11sofel_shape6layout5rulesNtB5_5Rules8add_maskNCNvNtB7_5apply14add_rules_mask0EB9_  (in sofel-bench) + 972  [0x100881ffc]
+      +             !     : | + ! : |   +     4 _platform_memmove  (in libsystem_platform.dylib) + 188,180,...  [0x1a0567e1c,0x1a0567e14,...]
+      +             !     : | + ! : |   34 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14apply_by_rules  (in sofel-bench) + 3708  [0x1008648fc]
+      +             !     : | + ! : |   + 12 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply10rule_match  (in sofel-bench) + 108  [0x100862f8c]
+      +             !     : | + ! : |   + ! 12 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14rules_subtable  (in sofel-bench) + 128  [0x100864f50]
+      +             !     : | + ! : |   + !   12 _RNvNtCsh4A3h0cnLjZ_10sofel_read4gpos5parse  (in sofel-bench) + 248  [0x100b14584]
+      +             !     : | + ! : |   + !     7 _RNvMsa_NtNtCsh4A3h0cnLjZ_10sofel_read6layout7contextNtB5_22ChainedSequenceContext3new  (in sofel-bench) + 820  [0x100af4a3c]
+      +             !     : | + ! : |   + !     : 7 _RNvMsa_NtNtCsh4A3h0cnLjZ_10sofel_read6layout7contextNtB5_22ChainedSequenceContext3new  (in sofel-bench) + 996  [0x100af4aec]
+      +             !     : | + ! : |   + !     5 _RNvNtCsh4A3h0cnLjZ_10sofel_read4gpos5parse  (in sofel-bench) + 248  [0x100b14584]
+      +             !     : | + ! : |   + 12 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14apply_by_rules  (in sofel-bench) + 3728  [0x100864910]
+      +             !     : | + ! : |   + ! 12 _RNvMs8_NtNtCsh4A3h0cnLjZ_10sofel_read6layout7contextNtB5_9ChainRule3new  (in sofel-bench) + 212,188  [0x100af3a80,0x100af3a68]
+      +             !     : | + ! : |   + 10 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply10rule_match  (in sofel-bench) + 48,536,...  [0x100862f50,0x100863138,...]
+      +             !     : | + ! : |   4 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14apply_by_rules  (in sofel-bench) + 1460  [0x100864034]
+      +             !     : | + ! : |   + 4 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14apply_by_rules  (in sofel-bench) + 1460  [0x100864034]
+      +             !     : | + ! : |   +   4 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14apply_by_rules  (in sofel-bench) + 3376,2532,...  [0x1008647b0,0x100864464,...]
+      +             !     : | + ! : |   1 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14apply_by_rules  (in sofel-bench) + 676  [0x100863d24]
+      +             !     : | + ! : |   + 1 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply9add_rules  (in sofel-bench) + 376  [0x100b58bb8]
+      +             !     : | + ! : |   +   1 _RINvMs_NtNtCsaJVC6CzY4ax_11sofel_shape6layout5rulesNtB5_5Rules3addINtNtNtNtCsaHfKWZq67oM_4core4iter8adapters10filter_map9FilterMapINtNtNtB1b_3ops5range5RangejENCNvNtB7_5apply9add_rules0EEB9_  (in sofel-bench) + 2028  [0x1008818dc]
+      +             !     : | + ! : |   +     1 _RNvMs7_NtNtCsh4A3h0cnLjZ_10sofel_read6layout7contextNtB5_12ChainRuleSet3get  (in sofel-bench) + 244  [0x100af3950]
+      +             !     : | + ! : |   +       1 _RNvMs8_NtNtCsh4A3h0cnLjZ_10sofel_read6layout7contextNtB5_9ChainRule3new  (in sofel-bench) + 188  [0x100af3a68]
+      +             !     : | + ! : |   1 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14apply_by_rules  (in sofel-bench) + 0  [0x100863a80]
+      +             !     : | + ! : |   1 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply17apply_lookup_from  (in sofel-bench) + 2456  [0x10086670c]
+      +             !     : | + ! : |     1 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14apply_by_rules  (in sofel-bench) + 200  [0x100863b48]
+      +             !     : | + ! : 2 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply26chain_context_apply_lookup  (in sofel-bench) + 156  [0x1008697f8]
+      +             !     : | + ! :   1 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply11match_input  (in sofel-bench) + 468  [0x100863330]
+      +             !     : | + ! :   + 1 _RNvMs1_NtNtCsaJVC6CzY4ax_11sofel_shape6layout5applyNtB5_12ApplyContext9iter_next  (in sofel-bench) + 572  [0x10085f4bc]
+      +             !     : | + ! :   +   1 _platform_memset  (in libsystem_platform.dylib) + 140  [0x1a0567b1c]
+      +             !     : | + ! :   1 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply11match_input  (in sofel-bench) + 920  [0x1008634f4]
+      +             !     : | + ! 4 _RINvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply20apply_lazy_subtablesKb0_EB6_  (in sofel-bench) + 2268  [0x100853868]
+      +             !     : | + ! : 3 _RINvNtNtCsaJVC6CzY4ax_11sofel_shape6layout4gpos5applyKb0_EB6_  (in sofel-bench) + 176  [0x1008832b4]
+      +             !     : | + ! : | 3 _RNvMs5_NtCsh4A3h0cnLjZ_10sofel_read4gposNtB5_10EntryExits3get  (in sofel-bench) + 360  [0x100b12490]
+      +             !     : | + ! : 1 _RINvNtNtCsaJVC6CzY4ax_11sofel_shape6layout4gpos5applyKb0_EB6_  (in sofel-bench) + 3556  [0x100883fe8]
+      +             !     : | + ! 4 _RINvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply20apply_lazy_subtablesKb0_EB6_  (in sofel-bench) + 4028  [0x100853f48]
+      +             !     : | + ! 4 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14apply_by_rules  (in sofel-bench) + 3356  [0x10086479c]
+      +             !     : | + ! : 4 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14apply_by_rules  (in sofel-bench) + 3012  [0x100864644]
+      +             !     : | + ! 4 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14apply_by_rules  (in sofel-bench) + 3612  [0x10086489c]
+      +             !     : | + ! : 4 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14apply_by_rules  (in sofel-bench) + 3612  [0x10086489c]
+      +             !     : | + ! 3 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14apply_by_rules  (in sofel-bench) + 3300  [0x100864764]
+      +             !     : | + !   3 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14apply_by_rules  (in sofel-bench) + 3316  [0x100864774]
+      +             !     : | + 145 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14apply_by_rules  (in sofel-bench) + 3752  [0x100864928]
+      +             !     : | + ! 126 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply16chain_rule_apply  (in sofel-bench) + 484  [0x100865ba8]
+      +             !     : | + ! : 53 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply26chain_context_apply_lookup  (in sofel-bench) + 156  [0x1008697f8]
+      +             !     : | + ! : | 45 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply11match_input  (in sofel-bench) + 468  [0x100863330]
+      +             !     : | + ! : | + 43 _RNvMs1_NtNtCsaJVC6CzY4ax_11sofel_shape6layout5applyNtB5_12ApplyContext9iter_next  (in sofel-bench) + 896,240,...  [0x10085f600,0x10085f370,...]
+      +             !     : | + ! : | + 2 _RNvMs1_NtNtCsaJVC6CzY4ax_11sofel_shape6layout5applyNtB5_12ApplyContext9iter_next  (in sofel-bench) + 1720  [0x10085f938]
+      +             !     : | + ! : | +   2 _RNvMNtNtCsh4A3h0cnLjZ_10sofel_read6layout7contextNtB2_10GlyphArray3get  (in sofel-bench) + 40  [0x100af3068]
+      +             !     : | + ! : | 8 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply11match_input  (in sofel-bench) + 880,304,...  [0x1008634cc,0x10086328c,...]
+      +             !     : | + ! : 42 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply26chain_context_apply_lookup  (in sofel-bench) + 456  [0x100869924]
+      +             !     : | + ! : | 34 _RNvMs1_NtNtCsaJVC6CzY4ax_11sofel_shape6layout5applyNtB5_12ApplyContext9iter_next  (in sofel-bench) + 1236,152,...  [0x10085f754,0x10085f318,...]
+      +             !     : | + ! : | 8 _RNvMs1_NtNtCsaJVC6CzY4ax_11sofel_shape6layout5applyNtB5_12ApplyContext9iter_next  (in sofel-bench) + 280  [0x10085f398]
+      +             !     : | + ! : |   7 _RNCNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14iter_next_slow0B7_  (in sofel-bench) + 8,20  [0x10085d7d8,0x10085d7e4]
+      +             !     : | + ! : |   1 _RNvMs1_NtNtCsaJVC6CzY4ax_11sofel_shape6layout5applyNtB5_12ApplyContext9iter_next  (in sofel-bench) + 280  [0x10085f398]
+      +             !     : | + ! : |     1 _RNCNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14iter_next_slow0B7_  (in sofel-bench) + 532  [0x10085d9e4]
+      +             !     : | + ! : 25 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply26chain_context_apply_lookup  (in sofel-bench) + 136,448,...  [0x1008697e4,0x10086991c,...]
+      +             !     : | + ! : 6 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply26chain_context_apply_lookup  (in sofel-bench) + 676  [0x100869a00]
+      +             !     : | + ! :   6 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply17apply_lookup_from  (in sofel-bench) + 2456  [0x10086670c]
+      +             !     : | + ! :     4 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14apply_by_rules  (in sofel-bench) + 3332  [0x100864784]
+      +             !     : | + ! :     + 4 _RINvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply20apply_lazy_subtablesKb0_EB6_  (in sofel-bench) + 4124  [0x100853fa8]
+      +             !     : | + ! :     +   4 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply26chain_context_apply_lookup  (in sofel-bench) + 676  [0x100869a00]
+      +             !     : | + ! :     +     4 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply17apply_lookup_from  (in sofel-bench) + 2456  [0x10086670c]
+      +             !     : | + ! :     +       4 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14apply_by_rules  (in sofel-bench) + 3332  [0x100864784]
+      +             !     : | + ! :     +         4 _RINvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply20apply_lazy_subtablesKb0_EB6_  (in sofel-bench) + 4124  [0x100853fa8]
+      +             !     : | + ! :     +           4 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply26chain_context_apply_lookup  (in sofel-bench) + 676  [0x100869a00]
+      +             !     : | + ! :     +             4 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply17apply_lookup_from  (in sofel-bench) + 2456  [0x10086670c]
+      +             !     : | + ! :     +               4 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14apply_by_rules  (in sofel-bench) + 3332  [0x100864784]
+      +             !     : | + ! :     +                 4 _RINvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply20apply_lazy_subtablesKb0_EB6_  (in sofel-bench) + 2016  [0x10085376c]
+      +             !     : | + ! :     +                   4 _RNCINvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply21apply_lazy_other_gposKb0_E0B8_  (in sofel-bench) + 364  [0x10085d0c4]
+      +             !     : | + ! :     +                     4 _RNvNtCsh4A3h0cnLjZ_10sofel_read4gpos5parse  (in sofel-bench) + 2324  [0x100b14da0]
+      +             !     : | + ! :     +                       4 _RNvMs_NtCsh4A3h0cnLjZ_10sofel_read4gposNtB4_11ValueRecord4read  (in sofel-bench) + 1000  [0x100b136a4]
+      +             !     : | + ! :     1 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14apply_by_rules  (in sofel-bench) + 2800  [0x100864570]
+      +             !     : | + ! :     + 1 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14add_rules_mask  (in sofel-bench) + 240  [0x100b56adc]
+      +             !     : | + ! :     +   1 _RINvMs_NtNtCsaJVC6CzY4ax_11sofel_shape6layout5rulesNtB5_5Rules8add_maskNCNvNtB7_5apply14add_rules_mask0EB9_  (in sofel-bench) + 596  [0x100881e84]
+      +             !     : | + ! :     +     1 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14rules_subtable  (in sofel-bench) + 128  [0x100864f50]
+      +             !     : | + ! :     +       1 _RNvNtCsh4A3h0cnLjZ_10sofel_read4gpos5parse  (in sofel-bench) + 248  [0x100b14584]
+      +             !     : | + ! :     +         1 _RNvNtCsh4A3h0cnLjZ_10sofel_read4gpos5parse  (in sofel-bench) + 248  [0x100b14584]
+      +             !     : | + ! :     1 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply17apply_lookup_from  (in sofel-bench) + 2456  [0x10086670c]
+      +             !     : | + ! :       1 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14apply_by_rules  (in sofel-bench) + 200  [0x100863b48]
+      +             !     : | + ! 12 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply16chain_rule_apply  (in sofel-bench) + 128,32,...  [0x100865a44,0x1008659e4,...]
+      +             !     : | + ! 5 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply26chain_context_apply_lookup  (in sofel-bench) + 864  [0x100869abc]
+      +             !     : | + ! 2 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14apply_by_rules  (in sofel-bench) + 3752  [0x100864928]
+      +             !     : | + !   2 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14apply_by_rules  (in sofel-bench) + 3396,3764  [0x1008647c4,0x100864934]
+      +             !     : | + 89 _RINvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply13apply_forwardKb0_EB6_  (in sofel-bench) + 4252  [0x10084f0a4]
+      +             !     : | + ! 89 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14apply_by_rules  (in sofel-bench) + 3764,2676,...  [0x100864934,0x1008644f4,...]
+      +             !     : | + 57 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14apply_by_rules  (in sofel-bench) + 3708  [0x1008648fc]
+      +             !     : | + ! 44 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14apply_by_rules  (in sofel-bench) + 3728  [0x100864910]
+      +             !     : | + ! : 43 _RNvMs8_NtNtCsh4A3h0cnLjZ_10sofel_read6layout7contextNtB5_9ChainRule3new  (in sofel-bench) + 180,348,...  [0x100af3a60,0x100af3b08,...]
+      +             !     : | + ! : 1 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14apply_by_rules  (in sofel-bench) + 3728  [0x100864910]
+      +             !     : | + ! 8 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply10rule_match  (in sofel-bench) + 48,324  [0x100862f50,0x100863064]
+      +             !     : | + ! 5 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply10rule_match  (in sofel-bench) + 108  [0x100862f8c]
+      +             !     : | + !   5 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14rules_subtable  (in sofel-bench) + 128  [0x100864f50]
+      +             !     : | + !     5 _RNvNtCsh4A3h0cnLjZ_10sofel_read4gpos5parse  (in sofel-bench) + 248  [0x100b14584]
+      +             !     : | + !       5 _RNvMsa_NtNtCsh4A3h0cnLjZ_10sofel_read6layout7contextNtB5_22ChainedSequenceContext3new  (in sofel-bench) + 36  [0x100af472c]
+      +             !     : | + 24 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14apply_by_rules  (in sofel-bench) + 1460  [0x100864034]
+      +             !     : | + ! 19 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14apply_by_rules  (in sofel-bench) + 1460  [0x100864034]
+      +             !     : | + ! : 19 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14apply_by_rules  (in sofel-bench) + 3764,2648,...  [0x100864934,0x1008644d8,...]
+      +             !     : | + ! 5 _RNvXsI_NtNtNtCsaHfKWZq67oM_4core4iter8adapters7flattenINtB5_13FlattenCompatINtNtB7_3map3MapINtNtB7_4take4TakeINtNtB7_3rev3RevINtNtNtBb_3ops5range5RangejEEENCINvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply6aroundKb1_Es0_0EINtNtBb_6option8IntoIterINtB3A_6OptionNtNtCsh4A3h0cnLjZ_10sofel_read5types7GlyphIdEEENtNtNtB9_6traits8iterator8Iterator4nextB2C_  (in sofel-bench) + 112  [0x100869e24]
+      +             !     : | + 13 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14apply_by_rules  (in sofel-bench) + 2800  [0x100864570]
+      +             !     : | + ! 13 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14add_rules_mask  (in sofel-bench) + 240  [0x100b56adc]
+      +             !     : | + !   6 _RINvMs_NtNtCsaJVC6CzY4ax_11sofel_shape6layout5rulesNtB5_5Rules8add_maskNCNvNtB7_5apply14add_rules_mask0EB9_  (in sofel-bench) + 1188  [0x1008820d4]
+      +             !     : | + !   : 6 _RNvMs8_NtNtCsh4A3h0cnLjZ_10sofel_read6layout7contextNtB5_9ChainRule3new  (in sofel-bench) + 468,408  [0x100af3b80,0x100af3b44]
+      +             !     : | + !   4 _RINvMs_NtNtCsaJVC6CzY4ax_11sofel_shape6layout5rulesNtB5_5Rules8add_maskNCNvNtB7_5apply14add_rules_mask0EB9_  (in sofel-bench) + 972  [0x100881ffc]
+      +             !     : | + !   : 4 _platform_memmove  (in libsystem_platform.dylib) + 188,156  [0x1a0567e1c,0x1a0567dfc]
+      +             !     : | + !   2 _RINvMs_NtNtCsaJVC6CzY4ax_11sofel_shape6layout5rulesNtB5_5Rules8add_maskNCNvNtB7_5apply14add_rules_mask0EB9_  (in sofel-bench) + 1740  [0x1008822fc]
+      +             !     : | + !   : 2 _RNvMNtCsh4A3h0cnLjZ_10sofel_read6layoutNtB2_8Coverage3get  (in sofel-bench) + 456,468  [0x100b06fcc,0x100b06fd8]
+      +             !     : | + !   1 _RINvMs_NtNtCsaJVC6CzY4ax_11sofel_shape6layout5rulesNtB5_5Rules8add_maskNCNvNtB7_5apply14add_rules_mask0EB9_  (in sofel-bench) + 1820  [0x10088234c]
+      +             !     : | + 2 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14apply_by_rules  (in sofel-bench) + 1404  [0x100863ffc]
+      +             !     : | + ! 2 _RNvXsI_NtNtNtCsaHfKWZq67oM_4core4iter8adapters7flattenINtB5_13FlattenCompatINtNtB7_3map3MapINtNtB7_4take4TakeINtNtB7_3rev3RevINtNtNtBb_3ops5range5RangejEEENCINvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply6aroundKb1_Es0_0EINtNtBb_6option8IntoIterINtB3A_6OptionNtNtCsh4A3h0cnLjZ_10sofel_read5types7GlyphIdEEENtNtNtB9_6traits8iterator8Iterator4nextB2C_  (in sofel-bench) + 112,256  [0x100869e24,0x100869eb4]
+      +             !     : | + 1 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply10rule_match  (in sofel-bench) + 564  [0x100863154]
+      +             !     : | + 1 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14apply_by_rules  (in sofel-bench) + 788  [0x100863d94]
+      +             !     : | + ! 1 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14apply_by_rules  (in sofel-bench) + 788  [0x100863d94]
+      +             !     : | + !   1 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14apply_by_rules  (in sofel-bench) + 2676  [0x1008644f4]
+      +             !     : | + 1 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14apply_by_rules  (in sofel-bench) + 3800  [0x100864958]
+      +             !     : | 12 _RINvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply13apply_forwardKb0_EB6_  (in sofel-bench) + 4996  [0x10084f38c]
+      +             !     : | + 12 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout4gpos11mark_target  (in sofel-bench) + 216  [0x10088b564]
+      +             !     : | +   12 _RNvMs1_NtNtCsaJVC6CzY4ax_11sofel_shape6layout5applyNtB5_12ApplyContext8match_at  (in sofel-bench) + 444  [0x1008876bc]
+      +             !     : | 7 _RINvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply13apply_forwardKb0_EB6_  (in sofel-bench) + 3584,3312,...  [0x10084ee08,0x10084ecf8,...]
+      +             !     : | 2 _RINvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply13apply_forwardKb0_EB6_  (in sofel-bench) + 2372  [0x10084e94c]
+      +             !     : | + 2 _RNvMsb_NtCsaJVC6CzY4ax_11sofel_shape6bufferNtB5_6Buffer10next_glyph  (in sofel-bench) + 0,520  [0x1008b6834,0x1008b6a3c]
+      +             !     : | 1 _RINvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply13apply_forwardKb0_EB6_  (in sofel-bench) + 6160  [0x10084f818]
+      +             !     : |   1 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout4gpos11attach_mark  (in sofel-bench) + 56  [0x10088b178]
+      +             !     : 13 _RINvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply9apply_mapKb0_EB6_  (in sofel-bench) + 628  [0x10085a2ac]
+      +             !     :   10 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply15collect_present  (in sofel-bench) + 460  [0x1008654c4]
+      +             !     :   + 6 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply18fill_glyph_lookups  (in sofel-bench) + 820  [0x100b56eb4]
+      +             !     :   + ! 6 _RNvMNtCsh4A3h0cnLjZ_10sofel_read6layoutNtB2_8Coverage3get  (in sofel-bench) + 140  [0x100b06e90]
+      +             !     :   + 4 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply18fill_glyph_lookups  (in sofel-bench) + 624  [0x100b56df0]
+      +             !     :   +   3 _RNvNtCsh4A3h0cnLjZ_10sofel_read4gpos5parse  (in sofel-bench) + 32  [0x100b144ac]
+      +             !     :   +   1 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply18fill_glyph_lookups  (in sofel-bench) + 624  [0x100b56df0]
+      +             !     :   +     1 _RNvNtCsh4A3h0cnLjZ_10sofel_read4gpos5parse  (in sofel-bench) + 500  [0x100b14680]
+      +             !     :   2 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply15collect_present  (in sofel-bench) + 152  [0x100865390]
+      +             !     :   + 2 _RNvMNtNtCsaJVC6CzY4ax_11sofel_shape6layout13glyph_lookupsNtB2_12GlyphLookups8activate  (in sofel-bench) + 0  [0x100879148]
+      +             !     :   1 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply15collect_present  (in sofel-bench) + 692  [0x1008655ac]
+      +             !     373 _RNvNtCsaJVC6CzY4ax_11sofel_shape5shape16shape_core_entry  (in sofel-bench) + 23952  [0x1008c3590]
+      +             !     : 350 _RINvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply9apply_mapKb0_EB6_  (in sofel-bench) + 5116  [0x10085b434]
+      +             !     : | 298 _RINvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply12apply_stringKb0_EB6_  (in sofel-bench) + 524  [0x10084ca60]
+      +             !     : | + 256 _RINvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply13apply_forwardKb0_EB6_  (in sofel-bench) + 4252  [0x10084f0a4]
+      +             !     : | + ! 118 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14apply_by_rules  (in sofel-bench) + 3752  [0x100864928]
+      +             !     : | + ! : 83 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply16chain_rule_apply  (in sofel-bench) + 484  [0x100865ba8]
+      +             !     : | + ! : | 36 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply26chain_context_apply_lookup  (in sofel-bench) + 156  [0x1008697f8]
+      +             !     : | + ! : | + 21 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply11match_input  (in sofel-bench) + 300,216,...  [0x100863288,0x100863234,...]
+      +             !     : | + ! : | + 15 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply11match_input  (in sofel-bench) + 468  [0x100863330]
+      +             !     : | + ! : | +   6 _RNvMs1_NtNtCsaJVC6CzY4ax_11sofel_shape6layout5applyNtB5_12ApplyContext9iter_next  (in sofel-bench) + 280  [0x10085f398]
+      +             !     : | + ! : | +   : 6 _RNCNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14iter_next_slow0B7_  (in sofel-bench) + 28,8  [0x10085d7ec,0x10085d7d8]
+      +             !     : | + ! : | +   6 _RNvMs1_NtNtCsaJVC6CzY4ax_11sofel_shape6layout5applyNtB5_12ApplyContext9iter_next  (in sofel-bench) + 176,248,...  [0x10085f330,0x10085f378,...]
+      +             !     : | + ! : | +   3 _RNvMs1_NtNtCsaJVC6CzY4ax_11sofel_shape6layout5applyNtB5_12ApplyContext9iter_next  (in sofel-bench) + 572  [0x10085f4bc]
+      +             !     : | + ! : | +     3 _platform_memset  (in libsystem_platform.dylib) + 140  [0x1a0567b1c]
+      +             !     : | + ! : | 31 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply26chain_context_apply_lookup  (in sofel-bench) + 456  [0x100869924]
+      +             !     : | + ! : | + 18 _RNvMs1_NtNtCsaJVC6CzY4ax_11sofel_shape6layout5applyNtB5_12ApplyContext9iter_next  (in sofel-bench) + 3104,1704,...  [0x10085fea0,0x10085f928,...]
+      +             !     : | + ! : | + 11 _RNvMs1_NtNtCsaJVC6CzY4ax_11sofel_shape6layout5applyNtB5_12ApplyContext9iter_next  (in sofel-bench) + 572  [0x10085f4bc]
+      +             !     : | + ! : | + ! 11 _platform_memset  (in libsystem_platform.dylib) + 140  [0x1a0567b1c]
+      +             !     : | + ! : | + 2 _RNvMs1_NtNtCsaJVC6CzY4ax_11sofel_shape6layout5applyNtB5_12ApplyContext9iter_next  (in sofel-bench) + 280  [0x10085f398]
+      +             !     : | + ! : | +   2 _RNCNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14iter_next_slow0B7_  (in sofel-bench) + 8,28  [0x10085d7d8,0x10085d7ec]
+      +             !     : | + ! : | 12 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply26chain_context_apply_lookup  (in sofel-bench) + 676  [0x100869a00]
+      +             !     : | + ! : | + 7 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply17apply_lookup_from  (in sofel-bench) + 2008  [0x10086654c]
+      +             !     : | + ! : | + ! 7 _RINvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply21apply_eager_lookup_atKb0_EB6_  (in sofel-bench) + 36  [0x1008593dc]
+      +             !     : | + ! : | + 3 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply17apply_lookup_from  (in sofel-bench) + 1428  [0x100866308]
+      +             !     : | + ! : | + 2 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply17apply_lookup_from  (in sofel-bench) + 2456  [0x10086670c]
+      +             !     : | + ! : | +   2 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply17apply_lookup_from  (in sofel-bench) + 2456  [0x10086670c]
+      +             !     : | + ! : | +     2 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14apply_by_rules  (in sofel-bench) + 200,3764  [0x100863b48,0x100864934]
+      +             !     : | + ! : | 3 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply26chain_context_apply_lookup  (in sofel-bench) + 596  [0x1008699b0]
+      +             !     : | + ! : | + 3 _RNvMs1_NtNtCsaJVC6CzY4ax_11sofel_shape6layout5applyNtB5_12ApplyContext9iter_prev  (in sofel-bench) + 1208  [0x100860978]
+      +             !     : | + ! : | 1 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply26chain_context_apply_lookup  (in sofel-bench) + 120  [0x1008697d4]
+      +             !     : | + ! : 31 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply16chain_rule_apply  (in sofel-bench) + 448,328,...  [0x100865b84,0x100865b0c,...]
+      +             !     : | + ! : 4 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14apply_by_rules  (in sofel-bench) + 3752  [0x100864928]
+      +             !     : | + ! :   4 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14apply_by_rules  (in sofel-bench) + 3400,3368  [0x1008647c8,0x1008647a8]
+      +             !     : | + ! 35 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14apply_by_rules  (in sofel-bench) + 3708  [0x1008648fc]
+      +             !     : | + ! : 14 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply10rule_match  (in sofel-bench) + 340  [0x100863074]
+      +             !     : | + ! : 14 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14apply_by_rules  (in sofel-bench) + 3728  [0x100864910]
+      +             !     : | + ! : | 8 _RNvMs8_NtNtCsh4A3h0cnLjZ_10sofel_read6layout7contextNtB5_9ChainRule3new  (in sofel-bench) + 348,376,...  [0x100af3b08,0x100af3b24,...]
+      +             !     : | + ! : | 6 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14apply_by_rules  (in sofel-bench) + 3728  [0x100864910]
+      +             !     : | + ! : 7 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply10rule_match  (in sofel-bench) + 108  [0x100862f8c]
+      +             !     : | + ! :   7 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14rules_subtable  (in sofel-bench) + 448  [0x100865090]
+      +             !     : | + ! :     7 _RNvNtCsh4A3h0cnLjZ_10sofel_read4gsub5parse  (in sofel-bench) + 532  [0x100afcb44]
+      +             !     : | + ! :       7 _RNvMsa_NtNtCsh4A3h0cnLjZ_10sofel_read6layout7contextNtB5_22ChainedSequenceContext3new  (in sofel-bench) + 728  [0x100af49e0]
+      +             !     : | + ! :         7 _RINvNtCsh4A3h0cnLjZ_10sofel_read6layout8or_emptyNtB2_8CoverageNvMB2_BK_3newEB4_  (in sofel-bench) + 216  [0x100b06750]
+      +             !     : | + ! 29 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14apply_by_rules  (in sofel-bench) + 2800  [0x100864570]
+      +             !     : | + ! : 26 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14add_rules_mask  (in sofel-bench) + 240  [0x100b56adc]
+      +             !     : | + ! : | 9 _RINvMs_NtNtCsaJVC6CzY4ax_11sofel_shape6layout5rulesNtB5_5Rules8add_maskNCNvNtB7_5apply14add_rules_mask0EB9_  (in sofel-bench) + 972  [0x100881ffc]
+      +             !     : | + ! : | + 9 _platform_memmove  (in libsystem_platform.dylib) + 188  [0x1a0567e1c]
+      +             !     : | + ! : | 7 _RINvMs_NtNtCsaJVC6CzY4ax_11sofel_shape6layout5rulesNtB5_5Rules8add_maskNCNvNtB7_5apply14add_rules_mask0EB9_  (in sofel-bench) + 1188  [0x1008820d4]
+      +             !     : | + ! : | + 7 _RNvMs8_NtNtCsh4A3h0cnLjZ_10sofel_read6layout7contextNtB5_9ChainRule3new  (in sofel-bench) + 176,436,...  [0x100af3a5c,0x100af3b60,...]
+      +             !     : | + ! : | 6 _RINvMs_NtNtCsaJVC6CzY4ax_11sofel_shape6layout5rulesNtB5_5Rules8add_maskNCNvNtB7_5apply14add_rules_mask0EB9_  (in sofel-bench) + 1188,520,...  [0x1008820d4,0x100881e38,...]
+      +             !     : | + ! : | 4 _RINvMs_NtNtCsaJVC6CzY4ax_11sofel_shape6layout5rulesNtB5_5Rules8add_maskNCNvNtB7_5apply14add_rules_mask0EB9_  (in sofel-bench) + 1776  [0x100882320]
+      +             !     : | + ! : |   4 _RNvMNtNtCsh4A3h0cnLjZ_10sofel_read6layout7contextNtB2_10GlyphArray3get  (in sofel-bench) + 48  [0x100af3070]
+      +             !     : | + ! : 3 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14apply_by_rules  (in sofel-bench) + 2800  [0x100864570]
+      +             !     : | + ! :   3 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14apply_by_rules  (in sofel-bench) + 3492  [0x100864824]
+      +             !     : | + ! 28 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14apply_by_rules  (in sofel-bench) + 428  [0x100863c2c]
+      +             !     : | + ! : 28 _RNvXsI_NtNtNtCsaHfKWZq67oM_4core4iter8adapters7flattenINtB5_13FlattenCompatINtNtB7_3map3MapINtNtB7_4take4TakeINtNtNtBb_3ops5range5RangejEENCINvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply6aroundKb1_Es_0EINtNtBb_6option8IntoIterINtB3i_6OptionNtNtCsh4A3h0cnLjZ_10sofel_read5types7GlyphIdEEENtNtNtB9_6traits8iterator8Iterator4nextB2l_  (in sofel-bench) + 300,168,...  [0x10086a1dc,0x10086a158,...]
+      +             !     : | + ! 19 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14apply_by_rules  (in sofel-bench) + 1460  [0x100864034]
+      +             !     : | + ! : 19 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14apply_by_rules  (in sofel-bench) + 1460  [0x100864034]
+      +             !     : | + ! :   19 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14apply_by_rules  (in sofel-bench) + 2856,2676,...  [0x1008645a8,0x1008644f4,...]
+      +             !     : | + ! 16 _RINvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply13apply_forwardKb0_EB6_  (in sofel-bench) + 4252  [0x10084f0a4]
+      +             !     : | + ! : 16 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14apply_by_rules  (in sofel-bench) + 2676,168,...  [0x1008644f4,0x100863b28,...]
+      +             !     : | + ! 8 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14apply_by_rules  (in sofel-bench) + 3816  [0x100864968]
+      +             !     : | + ! : 8 _RNvMs1_NtNtCsaJVC6CzY4ax_11sofel_shape6layout5applyNtB5_12ApplyContext13replace_glyph  (in sofel-bench) + 68  [0x10085e3e0]
+      +             !     : | + ! :   8 _RNvMsb_NtCsaJVC6CzY4ax_11sofel_shape6bufferNtB5_6Buffer13make_room_for  (in sofel-bench) + 424  [0x1008b70c0]
+      +             !     : | + ! 2 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply10rule_match  (in sofel-bench) + 552  [0x100863148]
+      +             !     : | + ! 1 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14apply_by_rules  (in sofel-bench) + 1144  [0x100863ef8]
+      +             !     : | + !   1 _RNvXsI_NtNtNtCsaHfKWZq67oM_4core4iter8adapters7flattenINtB5_13FlattenCompatINtNtB7_3map3MapINtNtB7_4take4TakeINtNtNtBb_3ops5range5RangejEENCINvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply6aroundKb1_Es_0EINtNtBb_6option8IntoIterINtB3i_6OptionNtNtCsh4A3h0cnLjZ_10sofel_read5types7GlyphIdEEENtNtNtB9_6traits8iterator8Iterator4nextB2l_  (in sofel-bench) + 296  [0x10086a1d8]
+      +             !     : | + 28 _RINvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply13apply_forwardKb0_EB6_  (in sofel-bench) + 3352,3568,...  [0x10084ed20,0x10084edf8,...]
+      +             !     : | + 8 _RINvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply12apply_stringKb0_EB6_  (in sofel-bench) + 536  [0x10084ca6c]
+      +             !     : | + ! 8 _RNvMsb_NtCsaJVC6CzY4ax_11sofel_shape6bufferNtB5_6Buffer4sync  (in sofel-bench) + 0  [0x1008b9680]
+      +             !     : | + 5 _RINvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply13apply_forwardKb0_EB6_  (in sofel-bench) + 4020  [0x10084efbc]
+      +             !     : | + ! 3 _RNvMsb_NtCsaJVC6CzY4ax_11sofel_shape6bufferNtB5_6Buffer11next_glyphs  (in sofel-bench) + 344,52  [0x1008b6bb4,0x1008b6a90]
+      +             !     : | + ! 2 _RNvMsb_NtCsaJVC6CzY4ax_11sofel_shape6bufferNtB5_6Buffer11next_glyphs  (in sofel-bench) + 104  [0x1008b6ac4]
+      +             !     : | + !   2 _RNvMs4_NtCsaJVC6CzY4ax_11sofel_shape6bufferNtB5_10SoaColumns9copy_from  (in sofel-bench) + 316  [0x1008b4dfc]
+      +             !     : | + !     2 _platform_memmove  (in libsystem_platform.dylib) + 444,452  [0x1a0567f1c,0x1a0567f24]
+      +             !     : | + 1 _RINvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply13apply_forwardKb0_EB6_  (in sofel-bench) + 2372  [0x10084e94c]
+      +             !     : | +   1 _RNvMsb_NtCsaJVC6CzY4ax_11sofel_shape6bufferNtB5_6Buffer10next_glyph  (in sofel-bench) + 32  [0x1008b6854]
+      +             !     : | 39 _RINvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply12apply_stringKb0_EB6_  (in sofel-bench) + 1168  [0x10084cce4]
+      +             !     : | + 25 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14apply_by_rules  (in sofel-bench) + 2800  [0x100864570]
+      +             !     : | + ! 25 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14add_rules_mask  (in sofel-bench) + 240  [0x100b56adc]
+      +             !     : | + !   18 _RINvMs_NtNtCsaJVC6CzY4ax_11sofel_shape6layout5rulesNtB5_5Rules8add_maskNCNvNtB7_5apply14add_rules_mask0EB9_  (in sofel-bench) + 596  [0x100881e84]
+      +             !     : | + !   : 11 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14rules_subtable  (in sofel-bench) + 448  [0x100865090]
+      +             !     : | + !   : | 11 _RNvNtCsh4A3h0cnLjZ_10sofel_read4gsub5parse  (in sofel-bench) + 1672,1624  [0x100afcfb8,0x100afcf88]
+      +             !     : | + !   : 5 _RINvMs_NtNtCsaJVC6CzY4ax_11sofel_shape6layout5rulesNtB5_5Rules8add_maskNCNvNtB7_5apply14add_rules_mask0EB9_  (in sofel-bench) + 596  [0x100881e84]
+      +             !     : | + !   : | 5 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14rules_subtable  (in sofel-bench) + 372  [0x100865044]
+      +             !     : | + !   : 2 ???  (in <unknown binary>)  [0x7]
+      +             !     : | + !   :   2 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14rules_subtable  (in sofel-bench) + 396  [0x10086505c]
+      +             !     : | + !   4 _RINvMs_NtNtCsaJVC6CzY4ax_11sofel_shape6layout5rulesNtB5_5Rules8add_maskNCNvNtB7_5apply14add_rules_mask0EB9_  (in sofel-bench) + 660,1004  [0x100881ec4,0x10088201c]
+      +             !     : | + !   2 _RINvMs_NtNtCsaJVC6CzY4ax_11sofel_shape6layout5rulesNtB5_5Rules8add_maskNCNvNtB7_5apply14add_rules_mask0EB9_  (in sofel-bench) + 948  [0x100881fe4]
+      +             !     : | + !   : 2 _platform_memmove  (in libsystem_platform.dylib) + 36,188  [0x1a0567d84,0x1a0567e1c]
+      +             !     : | + !   1 _RINvMs_NtNtCsaJVC6CzY4ax_11sofel_shape6layout5rulesNtB5_5Rules8add_maskNCNvNtB7_5apply14add_rules_mask0EB9_  (in sofel-bench) + 624  [0x100881ea0]
+      +             !     : | + !     1 _platform_memmove  (in libsystem_platform.dylib) + 172  [0x1a0567e0c]
+      +             !     : | + 12 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14apply_by_rules  (in sofel-bench) + 3332  [0x100864784]
+      +             !     : | + ! 6 _RINvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply20apply_lazy_subtablesKb0_EB6_  (in sofel-bench) + 2660  [0x1008539f0]
+      +             !     : | + ! : 6 _RINvNtNtCsaJVC6CzY4ax_11sofel_shape6layout4gsub5applyKb0_EB6_  (in sofel-bench) + 1212  [0x100885d9c]
+      +             !     : | + ! :   6 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply15match_lookahead  (in sofel-bench) + 216  [0x100865990]
+      +             !     : | + ! :     6 _RNvMs1_NtNtCsaJVC6CzY4ax_11sofel_shape6layout5applyNtB5_12ApplyContext9iter_next  (in sofel-bench) + 572  [0x10085f4bc]
+      +             !     : | + ! :       6 _platform_memset  (in libsystem_platform.dylib) + 140  [0x1a0567b1c]
+      +             !     : | + ! 5 _RINvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply20apply_lazy_subtablesKb0_EB6_  (in sofel-bench) + 2428  [0x100853908]
+      +             !     : | + ! : 5 _RNCINvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply21apply_lazy_other_gsubKb0_E0B8_  (in sofel-bench) + 16  [0x10085d13c]
+      +             !     : | + ! 1 _RINvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply20apply_lazy_subtablesKb0_EB6_  (in sofel-bench) + 2520  [0x100853964]
+      +             !     : | + 1 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14apply_by_rules  (in sofel-bench) + 1460  [0x100864034]
+      +             !     : | + ! 1 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14apply_by_rules  (in sofel-bench) + 1460  [0x100864034]
+      +             !     : | + !   1 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14apply_by_rules  (in sofel-bench) + 2732  [0x10086452c]
+      +             !     : | + 1 _RNvXsI_NtNtNtCsaHfKWZq67oM_4core4iter8adapters7flattenINtB5_13FlattenCompatINtNtB7_3map3MapINtNtB7_4take4TakeINtNtNtBb_3ops5range5RangejEENCINvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply6aroundKb1_Es_0EINtNtBb_6option8IntoIterINtB3i_6OptionNtNtCsh4A3h0cnLjZ_10sofel_read5types7GlyphIdEEENtNtNtB9_6traits8iterator8Iterator4nextB2l_  (in sofel-bench) + 712  [0x10086a378]
+      +             !     : | 13 _RINvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply12apply_stringKb0_EB6_  (in sofel-bench) + 936,1400  [0x10084cbfc,0x10084cdcc]
+      +             !     : 19 _RINvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply9apply_mapKb0_EB6_  (in sofel-bench) + 4856  [0x10085b330]
+      +             !     : | 19 _RINvXs0_NtNtNtCsaHfKWZq67oM_4core4iter8adapters3mapINtB6_3MapINtNtNtBc_5slice4iter4ItermENCNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply11load_column0ENtNtNtBa_6traits8iterator8Iterator4folduNCINvNvB2q_8for_each4callyNCINvMsk_NtCsknDr5v74dwp_5alloc3vecINtB3D_3VecyE14extend_trustedBN_E0E0EB1x_  (in sofel-bench) + 120,132,...  [0x1008a8570,0x1008a857c,...]
+      +             !     : 4 _RINvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply9apply_mapKb0_EB6_  (in sofel-bench) + 584  [0x10085a280]
+      +             !     :   4 _RNvMs_NtNtCsaJVC6CzY4ax_11sofel_shape6layout5rulesNtB4_5Rules9make_room  (in sofel-bench) + 36  [0x10088a67c]
+      +             !     15 _RNvNtCsaJVC6CzY4ax_11sofel_shape5shape16shape_core_entry  (in sofel-bench) + 4568  [0x1008be9d8]
+      +             !     : 8 _RNvNtCsaJVC6CzY4ax_11sofel_shape9normalize9normalize  (in sofel-bench) + 6412  [0x10089d84c]
+      +             !     : | 8 _RNvMsb_NtCsaJVC6CzY4ax_11sofel_shape6bufferNtB5_6Buffer10next_glyph  (in sofel-bench) + 0  [0x1008b6834]
+      +             !     : 7 _RNvNtCsaJVC6CzY4ax_11sofel_shape9normalize9normalize  (in sofel-bench) + 4688  [0x10089d190]
+      +             !     14 _RNvNtCsaJVC6CzY4ax_11sofel_shape5shape16shape_core_entry  (in sofel-bench) + 4600  [0x1008be9f8]
+      +             !     : 13 _RNvNtCsaJVC6CzY4ax_11sofel_shape5shape11setup_masks  (in sofel-bench) + 2100  [0x1008bcd34]
+      +             !     : 1 _RNvNtCsaJVC6CzY4ax_11sofel_shape5shape11setup_masks  (in sofel-bench) + 2136  [0x1008bcd58]
+      +             !     :   1 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape7shapers6arabic16setup_masks_plan  (in sofel-bench) + 1512  [0x1008d9460]
+      +             !     1 _RNvNtCsaJVC6CzY4ax_11sofel_shape5shape16shape_core_entry  (in sofel-bench) + 27500  [0x1008c436c]
+      +             !       1 _RNvNtCsaJVC6CzY4ax_11sofel_shape5shape15substitute_post  (in sofel-bench) + 520  [0x1008bd7cc]
+      +             2 _RNvNtCsglGV3kYFvDL_11sofel_bench5shape16first_difference  (in sofel-bench) + 284  [0x10063e088]  shape.rs:673
+      +             ! 2 _RNvMNtCsaJVC6CzY4ax_11sofel_shape5propsNtB2_17SegmentProperties5guess  (in sofel-bench) + 272  [0x100894640]
+      +             !   2 _RNvNtCsaJVC6CzY4ax_11sofel_shape5props27script_horizontal_direction  (in sofel-bench) + 676  [0x100894eb0]
+      +             2 _RNvNtCsglGV3kYFvDL_11sofel_bench5shape16first_difference  (in sofel-bench) + 1108  [0x10063e3c0]  shape.rs:675
+      +               2 _RNvNtCsglGV3kYFvDL_11sofel_bench5shape6shaped  (in sofel-bench) + 68  [0x100649d24]  shape.rs:584
+      +                 2 _malloc_zone_malloc  (in libsystem_malloc.dylib) + 76  [0x1a038453c]
+      5 ???  (in <unknown binary>)  [0x67876]
+        5 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14apply_by_rules  (in sofel-bench) + 3708  [0x1008648fc]
+          5 _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply10rule_match  (in sofel-bench) + 8  [0x100862f28]
+
+Total number in stack (recursive counted multiple, when >=5):
+        22       OT::Layout::Common::Coverage::get_coverage(unsigned int) const  (in sofel-bench) + 0  [0x100b5b404]
+        22       _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14apply_by_rules  (in sofel-bench) + 0  [0x100863a80]
+        14       OT::skipping_iterator_t<OT::hb_ot_apply_context_t>::next(unsigned int*)  (in sofel-bench) + 0  [0x1009564e0]
+        12       _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply17apply_lookup_from  (in sofel-bench) + 2456  [0x10086670c]
+        11       OT::chain_context_apply_lookup(OT::hb_ot_apply_context_t*, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::LookupRecord const*, OT::ChainContextApplyLookupContext const&)  (in sofel-bench) + 0  [0x100bb73a0]
+        10       OT::ClassDef::get_class(unsigned int) const  (in sofel-bench) + 0  [0x100952b14]
+        9       OT::skipping_iterator_t<OT::hb_ot_apply_context_t>::next(unsigned int*)  (in sofel-bench) + 104  [0x100956548]
+        9       OUTLINED_FUNCTION_212  (in sofel-bench) + 0  [0x10098ff5c]
+        8       OT::match_class_cached1(hb_glyph_info_t&, unsigned int, void const*)  (in sofel-bench) + 0  [0x100bb7dfc]
+        8       _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14apply_by_rules  (in sofel-bench) + 1460  [0x100864034]
+        8       _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14apply_by_rules  (in sofel-bench) + 3332  [0x100864784]
+        8       _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply26chain_context_apply_lookup  (in sofel-bench) + 676  [0x100869a00]
+        7       OT::apply_lookup(OT::hb_ot_apply_context_t*, unsigned int, unsigned int, OT::LookupRecord const*, unsigned int)  (in sofel-bench) + 596  [0x1009860c4]
+        7       OT::chain_context_apply_lookup(OT::hb_ot_apply_context_t*, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::LookupRecord const*, OT::ChainContextApplyLookupContext const&)  (in sofel-bench) + 1064  [0x100bb77c8]
+        7       OT::match_coverage(hb_glyph_info_t&, unsigned int, void const*)  (in sofel-bench) + 72  [0x100ba7d18]
+        7       _RNvMs1_NtNtCsaJVC6CzY4ax_11sofel_shape6layout5applyNtB5_12ApplyContext9iter_next  (in sofel-bench) + 0  [0x10085f280]
+        7       _RNvMs8_NtNtCsh4A3h0cnLjZ_10sofel_read6layout7contextNtB5_9ChainRule3new  (in sofel-bench) + 0  [0x100af39ac]
+        7       _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14apply_by_rules  (in sofel-bench) + 3752  [0x100864928]
+        7       _platform_memmove  (in libsystem_platform.dylib) + 0  [0x1a0567d60]
+        6       OT::ChainRuleSetOf<OT::Layout::SmallTypes, OT::ChainRule<OT::Layout::SmallTypes>>::apply(OT::hb_ot_apply_context_t*, OT::ChainContextApplyLookupContext const&, OT::hb_ot_layout_ruleset_digest_t const*) const  (in sofel-bench) + 1336  [0x10098841c]
+        6       OT::chain_context_apply_lookup(OT::hb_ot_apply_context_t*, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::LookupRecord const*, OT::ChainContextApplyLookupContext const&)  (in sofel-bench) + 256  [0x100bb74a0]
+        6       _RNCNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14iter_next_slow0B7_  (in sofel-bench) + 0  [0x10085d7d0]
+        6       _RNvMs1_NtNtCsaJVC6CzY4ax_11sofel_shape6layout5applyNtB5_12ApplyContext9iter_next  (in sofel-bench) + 280  [0x10085f398]
+        6       _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply10rule_match  (in sofel-bench) + 0  [0x100862f20]
+        6       _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14apply_by_rules  (in sofel-bench) + 2800  [0x100864570]
+        5       OT::ChainContextFormat3<OT::Layout::SmallTypes>::apply(OT::hb_ot_apply_context_t*) const  (in sofel-bench) + 304  [0x100bb80f8]
+        5       OT::match_class_cached1(hb_glyph_info_t&, unsigned int, void const*)  (in sofel-bench) + 12  [0x100bb7e08]
+        5       _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply11match_input  (in sofel-bench) + 0  [0x10086315c]
+        5       _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14add_rules_mask  (in sofel-bench) + 240  [0x100b56adc]
+        5       _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14apply_by_rules  (in sofel-bench) + 3708  [0x1008648fc]
+        5       _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply26chain_context_apply_lookup  (in sofel-bench) + 156  [0x1008697f8]
+        5       _platform_memset  (in libsystem_platform.dylib) + 0  [0x1a0567a90]
+
+Sort by top of stack, same collapsed (when >= 5):
+        OT::ChainRuleSetOf<OT::Layout::SmallTypes, OT::ChainRule<OT::Layout::SmallTypes>>::apply(OT::hb_ot_apply_context_t*, OT::ChainContextApplyLookupContext const&, OT::hb_ot_layout_ruleset_digest_t const*) const  (in sofel-bench)        787
+        OT::Layout::Common::Coverage::get_coverage(unsigned int) const  (in sofel-bench)        218
+        OT::skipping_iterator_t<OT::hb_ot_apply_context_t>::next(unsigned int*)  (in sofel-bench)        214
+        _RNvMs1_NtNtCsaJVC6CzY4ax_11sofel_shape6layout5applyNtB5_12ApplyContext9iter_next  (in sofel-bench)        212
+        _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14apply_by_rules  (in sofel-bench)        200
+        apply_backward(OT::hb_ot_apply_context_t*, OT::hb_ot_layout_lookup_accelerator_t const&)  (in sofel-bench)        159
+        OT::match_class_cache(hb_glyph_info_t&, unsigned int, void const*)  (in sofel-bench)        122
+        OT::Layout::GSUB_impl::ReverseChainSingleSubstFormat1_2<OT::Layout::SmallTypes>::apply(OT::hb_ot_apply_context_t*) const  (in sofel-bench)        102
+        apply_forward(OT::hb_ot_apply_context_t*, OT::hb_ot_layout_lookup_accelerator_t const&)  (in sofel-bench)        89
+        _RNvMs8_NtNtCsh4A3h0cnLjZ_10sofel_read6layout7contextNtB5_9ChainRule3new  (in sofel-bench)        88
+        OT::chain_context_apply_lookup(OT::hb_ot_apply_context_t*, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::LookupRecord const*, OT::ChainContextApplyLookupContext const&)  (in sofel-bench)        79
+        OUTLINED_FUNCTION_344  (in sofel-bench)        68
+        _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply16chain_rule_apply  (in sofel-bench)        68
+        _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply26chain_context_apply_lookup  (in sofel-bench)        49
+        _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply11match_input  (in sofel-bench)        47
+        OUTLINED_FUNCTION_137  (in sofel-bench)        42
+        OT::ClassDef::get_class(unsigned int) const  (in sofel-bench)        40
+        _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply10rule_match  (in sofel-bench)        40
+        OUTLINED_FUNCTION_212  (in sofel-bench)        39
+        _RINvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply13apply_forwardKb0_EB6_  (in sofel-bench)        35
+        _RNCNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14iter_next_slow0B7_  (in sofel-bench)        35
+        OT::skipping_iterator_t<OT::hb_ot_apply_context_t>::prev(unsigned int*)  (in sofel-bench)        31
+        _RNvXsI_NtNtNtCsaHfKWZq67oM_4core4iter8adapters7flattenINtB5_13FlattenCompatINtNtB7_3map3MapINtNtB7_4take4TakeINtNtNtBb_3ops5range5RangejEENCINvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply6aroundKb1_Es_0EINtNtBb_6option8IntoIterINtB3i_6OptionNtNtCsh4A3h0cnLjZ_10sofel_read5types7GlyphIdEEENtNtNtB9_6traits8iterator8Iterator4nextB2l_  (in sofel-bench)        30
+        _platform_memset  (in libsystem_platform.dylib)        29
+        _RINvMs_NtNtCsaJVC6CzY4ax_11sofel_shape6layout5rulesNtB5_5Rules8add_maskNCNvNtB7_5apply14add_rules_mask0EB9_  (in sofel-bench)        28
+        _RNvMNtNtCsh4A3h0cnLjZ_10sofel_read6layout7contextNtB2_10GlyphArray3get  (in sofel-bench)        28
+        _platform_memmove  (in libsystem_platform.dylib)        27
+        OT::match_class_cached2(hb_glyph_info_t&, unsigned int, void const*)  (in sofel-bench)        21
+        OT::match_class_cached1(hb_glyph_info_t&, unsigned int, void const*)  (in sofel-bench)        19
+        _RINvXs0_NtNtNtCsaHfKWZq67oM_4core4iter8adapters3mapINtB6_3MapINtNtNtBc_5slice4iter4ItermENCNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply11load_column0ENtNtNtBa_6traits8iterator8Iterator4folduNCINvNvB2q_8for_each4callyNCINvMsk_NtCsknDr5v74dwp_5alloc3vecINtB3D_3VecyE14extend_trustedBN_E0E0EB1x_  (in sofel-bench)        19
+        OUTLINED_FUNCTION_424  (in sofel-bench)        17
+        OT::Layout::GPOS_impl::PosLookup::dispatch_recurse_func<OT::hb_ot_apply_context_t>(OT::hb_ot_apply_context_t*, unsigned int)  (in sofel-bench)        15
+        OUTLINED_FUNCTION_241  (in sofel-bench)        14
+        _RINvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply12apply_stringKb0_EB6_  (in sofel-bench)        13
+        _RNvNtCsaJVC6CzY4ax_11sofel_shape5shape11setup_masks  (in sofel-bench)        13
+        OT::ChainContextFormat2_5<OT::Layout::SmallTypes>::_apply(OT::hb_ot_apply_context_t*, bool, void*) const  (in sofel-bench)        12
+        _RNvMs1_NtNtCsaJVC6CzY4ax_11sofel_shape6layout5applyNtB5_12ApplyContext8match_at  (in sofel-bench)        12
+        _RNvMsa_NtNtCsh4A3h0cnLjZ_10sofel_read6layout7contextNtB5_22ChainedSequenceContext3new  (in sofel-bench)        12
+        _RNvMsb_NtCsaJVC6CzY4ax_11sofel_shape6bufferNtB5_6Buffer10next_glyph  (in sofel-bench)        11
+        _RNvNtCsh4A3h0cnLjZ_10sofel_read4gsub5parse  (in sofel-bench)        11
+        hb_ot_map_t::apply<GPOSProxy>(GPOSProxy const&, hb_ot_shape_plan_t const*, hb_font_t*, hb_buffer_t*) const  (in sofel-bench)        11
+        OT::Layout::GSUB_impl::SubstLookup::dispatch_recurse_func<OT::hb_ot_apply_context_t>(OT::hb_ot_apply_context_t*, unsigned int)  (in sofel-bench)        10
+        _RNvNtCsh4A3h0cnLjZ_10sofel_read4gpos5parse  (in sofel-bench)        10
+        _RNvMNtCsh4A3h0cnLjZ_10sofel_read6layoutNtB2_8Coverage3get  (in sofel-bench)        8
+        _RNvMsb_NtCsaJVC6CzY4ax_11sofel_shape6bufferNtB5_6Buffer13make_room_for  (in sofel-bench)        8
+        _RNvMsb_NtCsaJVC6CzY4ax_11sofel_shape6bufferNtB5_6Buffer4sync  (in sofel-bench)        8
+        _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply14rules_subtable  (in sofel-bench)        8
+        OT::match_coverage(hb_glyph_info_t&, unsigned int, void const*)  (in sofel-bench)        7
+        _RINvNtCsh4A3h0cnLjZ_10sofel_read6layout8or_emptyNtB2_8CoverageNvMB2_BK_3newEB4_  (in sofel-bench)        7
+        _RINvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply21apply_eager_lookup_atKb0_EB6_  (in sofel-bench)        7
+        _RNvNtCsaJVC6CzY4ax_11sofel_shape9normalize9normalize  (in sofel-bench)        7
+        _RNvXsI_NtNtNtCsaHfKWZq67oM_4core4iter8adapters7flattenINtB5_13FlattenCompatINtNtB7_3map3MapINtNtB7_4take4TakeINtNtB7_3rev3RevINtNtNtBb_3ops5range5RangejEEENCINvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply6aroundKb1_Es0_0EINtNtBb_6option8IntoIterINtB3A_6OptionNtNtCsh4A3h0cnLjZ_10sofel_read5types7GlyphIdEEENtNtNtB9_6traits8iterator8Iterator4nextB2C_  (in sofel-bench)        7
+        hb_buffer_t::_infos_set_glyph_flags(hb_glyph_info_t*, unsigned int, unsigned int, unsigned int, unsigned int)  (in sofel-bench)        7
+        OUTLINED_FUNCTION_324  (in sofel-bench)        6
+        _RINvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply20apply_lazy_subtablesKb0_EB6_  (in sofel-bench)        6
+        _RNvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply17apply_lookup_from  (in sofel-bench)        6
+        _hb_ot_shape  (in sofel-bench)        6
+        OT::get_class_cached2_value(hb_glyph_info_t&, void const*)  (in sofel-bench)        5
+        OUTLINED_FUNCTION_255  (in sofel-bench)        5
+        _RNCINvNtNtCsaJVC6CzY4ax_11sofel_shape6layout5apply21apply_lazy_other_gsubKb0_E0B8_  (in sofel-bench)        5
+        _RNvMsb_NtCsaJVC6CzY4ax_11sofel_shape6bufferNtB5_6Buffer21infos_set_glyph_flags  (in sofel-bench)        5
+        hb_buffer_t::_set_glyph_flags_impl(unsigned int, unsigned int, unsigned int, bool, bool) (.cold.1)  (in sofel-bench)        5
+
+Binary Images:
+       0x100618000 -        0x100d8274b +sofel-bench (0) <59663217-855B-3A56-AC76-BE8CC5A91753> /Users/*/sofel-bench
+       0x1a00d4000 -        0x1a01235f7  libobjc.A.dylib (973.1) <C0680DF6-9900-3C29-A071-95A031686EF8> /usr/lib/libobjc.A.dylib
+       0x1a0124000 -        0x1a012e23f  libsharedcache.dylib (0) <117C1ED6-AE11-3D9E-B05B-844F35395552> /usr/lib/libsharedcache.dylib
+       0x1a012f000 -        0x1a0155d3b  libdyld.dylib (27062) <62863BCA-DD60-3D32-A9DB-89099BA6F3D7> /usr/lib/system/libdyld.dylib
+       0x1a0156000 -        0x1a02156e3  dyld (1.0.0 - 27062) <D341DDCB-7969-3A9C-8E03-0CF4751398A9> /usr/lib/dyld
+       0x1a0216000 -        0x1a021901f  libsystem_blocks.dylib (98.1) <6F304731-D95D-3501-B4AD-F2934F7F2446> /usr/lib/system/libsystem_blocks.dylib
+       0x1a021a000 -        0x1a026f0df  libxpc.dylib (3298.1.1) <0791121F-B5FC-3F84-BF04-115E86D2D882> /usr/lib/system/libxpc.dylib
+       0x1a0270000 -        0x1a028fc13  libsystem_trace.dylib (1966.1.1) <B48A8E3E-A12A-3342-8321-428B555E965E> /usr/lib/system/libsystem_trace.dylib
+       0x1a0290000 -        0x1a0344f27  libcorecrypto.dylib (2109.0.22) <807AA6C9-5D8A-3CA5-B4CE-FACE5296EF6A> /usr/lib/system/libcorecrypto.dylib
+       0x1a0345000 -        0x1a039ac5f  libsystem_malloc.dylib (886.0.8) <2339CB57-FE5A-3154-A206-A76059C749EB> /usr/lib/system/libsystem_malloc.dylib
+       0x1a039b000 -        0x1a03e119f  libdispatch.dylib (1605.0.2) <022BF08F-0B3A-3225-9E65-16D1553CE90D> /usr/lib/system/libdispatch.dylib
+       0x1a03e2000 -        0x1a03e4d2b  libsystem_featureflags.dylib (108) <20C1CAB2-1F13-3426-8146-9CAE9FF2A33D> /usr/lib/system/libsystem_featureflags.dylib
+       0x1a03e5000 -        0x1a0467ca3  libsystem_c.dylib (1786.0.3) <FBA7B23E-AA60-3A90-9AA4-A7A2E0AD63EE> /usr/lib/system/libsystem_c.dylib
+       0x1a0468000 -        0x1a04fd033  libc++.1.dylib (2200.27) <1E9BA4AA-B5DA-3CF3-80AC-4B880049573F> /usr/lib/libc++.1.dylib
+       0x1a04fe000 -        0x1a0517eff  libc++abi.dylib (2200.27) <A21743EE-6E1C-3E74-97EA-7AF793DE4BDF> /usr/lib/libc++abi.dylib
+       0x1a0518000 -        0x1a05569ab  libsystem_kernel.dylib (13432.1.9) <F63BF418-8F75-34A4-AAF1-8CAF2B9B6A05> /usr/lib/system/libsystem_kernel.dylib
+       0x1a0557000 -        0x1a056391b  libsystem_pthread.dylib (553.0.1) <5A1828C3-CBC2-3B85-BD07-C8ED10021A41> /usr/lib/system/libsystem_pthread.dylib
+       0x1a0564000 -        0x1a056d4f3  libsystem_platform.dylib (402.0.1.0.1) <080E4444-A0FB-3913-9756-4E470015F32F> /usr/lib/system/libsystem_platform.dylib
+       0x1a056e000 -        0x1a059c903  libsystem_info.dylib (603) <BC387AEB-1CEF-3513-92D7-D7F913596711> /usr/lib/system/libsystem_info.dylib
+       0x1a46c6000 -        0x1a46cfb13  libsystem_darwin.dylib (1786.0.3) <4E66C888-993C-3E6A-A8DA-A949C01C5B67> /usr/lib/system/libsystem_darwin.dylib
+       0x1a4b20000 -        0x1a4b31b8b  libsystem_notify.dylib (368) <58FD36D8-37A7-311C-80F2-8E64DD8710CF> /usr/lib/system/libsystem_notify.dylib
+       0x1a6c7d000 -        0x1a6c97d93  libsystem_networkextension.dylib (2340.1.2) <22E1D190-486F-324F-ABA4-F36AB841BFE9> /usr/lib/system/libsystem_networkextension.dylib
+       0x1a6d25000 -        0x1a6d3c247  libsystem_asl.dylib (409) <B4D449B7-A821-3A9A-8019-E917B291F10A> /usr/lib/system/libsystem_asl.dylib
+       0x1a7cd0000 -        0x1a7cd0f2f  libobjcMsgSend.dylib (973.1) <41179EDE-DC97-3BBE-8848-6400D12C1436> /usr/lib/objc/libobjcMsgSend.dylib
+       0x1a8e1c000 -        0x1a8e23edf  libsystem_symptoms.dylib (2394.0.4) <60EE7884-9F4E-3184-A6AC-FA40A7A0297D> /usr/lib/system/libsystem_symptoms.dylib
+       0x1ad1b4000 -        0x1ad1eeaeb  libsystem_containermanager.dylib (833.0.8.0.1) <08A57205-555D-3792-8931-9D5B585AF326> /usr/lib/system/libsystem_containermanager.dylib
+       0x1ae807000 -        0x1ae80b317  libsystem_configuration.dylib (1446) <F3EB66A7-7A24-3AE5-B6E8-9A37BB00F119> /usr/lib/system/libsystem_configuration.dylib
+       0x1ae80c000 -        0x1ae812e03  libsystem_sandbox.dylib (3051.0.52) <1E892B56-092E-3832-BDE3-DCE356D7A4FA> /usr/lib/system/libsystem_sandbox.dylib
+       0x1afcd0000 -        0x1afcd0f2f  libobjcMsgSend1.dylib (973.1) <B40D9B2A-E1EE-37ED-8004-711A1F263DE1> /usr/lib/objc/libobjcMsgSend1.dylib
+       0x1b03f0000 -        0x1b03f2f93  libquarantine.dylib (217.0.4) <7FD4AE22-86EF-382B-83F5-ADF9336C1160> /usr/lib/system/libquarantine.dylib
+       0x1b0b02000 -        0x1b0b081e7  libsystem_coreservices.dylib (203) <57248E07-11A5-3857-918E-4A3A63B69FE8> /usr/lib/system/libsystem_coreservices.dylib
+       0x1b10ca000 -        0x1b1107b27  libsystem_m.dylib (3326.0.1) <A3FB340F-3ED5-30F4-8B64-9D5860F64D35> /usr/lib/system/libsystem_m.dylib
+       0x1b1109000 -        0x1b110c4f7  libmacho.dylib (27062) <50DEADEC-3E99-3519-AFC3-4A3FEB3F14C3> /usr/lib/system/libmacho.dylib
+       0x1b1126000 -        0x1b1132707  libcommonCrypto.dylib (600041) <41C99F45-C5E6-39DB-B1F2-A1BEA9D242A4> /usr/lib/system/libcommonCrypto.dylib
+       0x1b1133000 -        0x1b113cc87  libunwind.dylib (2200.5) <3070AB81-B082-39E8-8A00-EF88DDE9AC47> /usr/lib/system/libunwind.dylib
+       0x1b1144000 -        0x1b114e7eb  libcopyfile.dylib (260.0.3) <72D95AF9-BF5E-3A84-81A6-BCC5BDB99857> /usr/lib/system/libcopyfile.dylib
+       0x1b114f000 -        0x1b11528bf  libcompiler_rt.dylib (103.4) <DFB5CE7F-A36E-36AA-BECE-1392D3D43607> /usr/lib/system/libcompiler_rt.dylib
+       0x1b1153000 -        0x1b1158077  libsystem_collections.dylib (1786.0.3) <1E8022D4-5A37-3A7A-8936-603E6FA88358> /usr/lib/system/libsystem_collections.dylib
+       0x1b1159000 -        0x1b115bf1f  libsystem_secinit.dylib (182) <DE037464-4C5D-3E96-A33F-2A4557CC6A20> /usr/lib/system/libsystem_secinit.dylib
+       0x1b115c000 -        0x1b115e97f  libremovefile.dylib (96) <E6E6DFCF-6B2C-3F30-A59D-816CAB1190CE> /usr/lib/system/libremovefile.dylib
+       0x1b115f000 -        0x1b115fe27  libkeymgr.dylib (31) <5EC997EF-3ADA-360B-9FCD-5F940C83FA4E> /usr/lib/system/libkeymgr.dylib
+       0x1b1160000 -        0x1b1168af7  libsystem_dnssd.dylib (3111.0.5.0.1) <DE22096F-1E5B-3D6E-8164-771582DD6391> /usr/lib/system/libsystem_dnssd.dylib
+       0x1b1169000 -        0x1b116df1b  libcache.dylib (95) <80BAE197-E285-3F6E-A1EE-B77FE37D7E5D> /usr/lib/system/libcache.dylib
+       0x1b116e000 -        0x1b116f8f3  libSystem.B.dylib (1359) <4FDC9AA6-B344-37FE-B8C6-A4C94A038F57> /usr/lib/libSystem.B.dylib
+       0x1b7cd0000 -        0x1b7cd0f2f  libobjcMsgSend2.dylib (973.1) <BD27A84B-C9AE-3282-BBEA-3B6119837B5A> /usr/lib/objc/libobjcMsgSend2.dylib
+       0x1bfcd0000 -        0x1bfcd0f2f  libobjcMsgSend3.dylib (973.1) <C0860D68-DDFC-3BD7-8B06-DB0645CBBED4> /usr/lib/objc/libobjcMsgSend3.dylib
+       0x1c7cd0000 -        0x1c7cd0f2f  libobjcMsgSend4.dylib (973.1) <A6153BF5-622B-3B01-81B6-F64A365EF613> /usr/lib/objc/libobjcMsgSend4.dylib
+       0x1cfcd0000 -        0x1cfcd0f2f  libobjcMsgSend5.dylib (973.1) <3913A71C-B29A-3AEA-820B-BEC40AC1861A> /usr/lib/objc/libobjcMsgSend5.dylib
+       0x1d7cd0000 -        0x1d7cd0f2f  libobjcMsgSend6.dylib (973.1) <9BC523A3-E167-3F6C-8CAE-0F3EBA671791> /usr/lib/objc/libobjcMsgSend6.dylib
+       0x1dfcd0000 -        0x1dfcd0f2f  libobjcMsgSend7.dylib (973.1) <248B7BCE-5B4C-34C7-A340-43D5228628C5> /usr/lib/objc/libobjcMsgSend7.dylib
+       0x1e7cd0000 -        0x1e7cd0f2f  libobjcMsgSend8.dylib (973.1) <3E041BAD-A8E8-3069-B741-78CD1A45B176> /usr/lib/objc/libobjcMsgSend8.dylib
+       0x1efcd0000 -        0x1efcd0f2f  libobjcMsgSend9.dylib (973.1) <34A67969-21A0-39D6-BB81-8FDA5A2409DB> /usr/lib/objc/libobjcMsgSend9.dylib
+       0x1f7cd0000 -        0x1f7cd0f2f  libobjcMsgSend10.dylib (973.1) <678186C0-8EAD-3B35-8CBB-00285B41E4A0> /usr/lib/objc/libobjcMsgSend10.dylib
+       0x1ffcd0000 -        0x1ffcd0f2f  libobjcMsgSend11.dylib (973.1) <E05CB08C-E956-36FA-8967-AE8E346A8D2C> /usr/lib/objc/libobjcMsgSend11.dylib
+       0x227cd0000 -        0x227cd0f2f  libobjcMsgSend12.dylib (973.1) <10AB03AA-FF1F-3FDC-9DFB-BFC40042C501> /usr/lib/objc/libobjcMsgSend12.dylib
+       0x22fcd0000 -        0x22fcd0f2f  libobjcMsgSend13.dylib (973.1) <ABF53427-FA6F-3D0D-8F9D-7AD795CA5C92> /usr/lib/objc/libobjcMsgSend13.dylib
+       0x237cd0000 -        0x237cd0f2f  libobjcMsgSend14.dylib (973.1) <9A844C46-A6DA-34D4-8EBF-2AD775C30684> /usr/lib/objc/libobjcMsgSend14.dylib
+       0x23fcd0000 -        0x23fcd0f2f  libobjcMsgSend15.dylib (973.1) <7C995666-2B2D-3284-AA0A-EBF7C922838E> /usr/lib/objc/libobjcMsgSend15.dylib
+       0x247cd0000 -        0x247cd0f2f  libobjcMsgSend16.dylib (973.1) <B6C0E14B-53AE-3E22-9ED5-1729C49F46F2> /usr/lib/objc/libobjcMsgSend16.dylib
+       0x24fcd0000 -        0x24fcd0f2f  libobjcMsgSend17.dylib (973.1) <07B4CF85-251B-301B-832B-20B315A59E19> /usr/lib/objc/libobjcMsgSend17.dylib
+       0x257cd0000 -        0x257cd0f2f  libobjcMsgSend18.dylib (973.1) <43E575B7-04DB-3999-A633-1A3B638BA6E3> /usr/lib/objc/libobjcMsgSend18.dylib
+       0x25fcd0000 -        0x25fcd0f2f  libobjcMsgSend19.dylib (973.1) <736F4D85-76F7-3B28-8D87-C07E8F7A0EF4> /usr/lib/objc/libobjcMsgSend19.dylib
+       0x267cd0000 -        0x267cd0f2f  libobjcMsgSend20.dylib (973.1) <74E67C8B-6BCA-3184-A18E-A97F370052C6> /usr/lib/objc/libobjcMsgSend20.dylib
+       0x26fcd0000 -        0x26fcd0f2f  libobjcMsgSend21.dylib (973.1) <CC0D732F-98E7-3888-9E15-70984DA2FB04> /usr/lib/objc/libobjcMsgSend21.dylib
+       0x277cd0000 -        0x277cd0f2f  libobjcMsgSend22.dylib (973.1) <85A60286-5DE3-32BA-B18C-2A498B065C88> /usr/lib/objc/libobjcMsgSend22.dylib
+       0x27fcd0000 -        0x27fcd0f2f  libobjcMsgSend23.dylib (973.1) <5452A0D2-6B19-39BE-ADDD-80B7BCDE3A98> /usr/lib/objc/libobjcMsgSend23.dylib
+       0x287cd0000 -        0x287cd0f2f  libobjcMsgSend24.dylib (973.1) <94BBF2D6-722B-350D-8557-4D25A8E8D53A> /usr/lib/objc/libobjcMsgSend24.dylib
+       0x28fcd0000 -        0x28fcd0f2f  libobjcMsgSend25.dylib (973.1) <35481387-5A8E-3AE4-86A6-94CEB3CC8726> /usr/lib/objc/libobjcMsgSend25.dylib
+       0x2a7cd0000 -        0x2a7cd0f2f  libobjcMsgSend26.dylib (973.1) <9E0C8664-E7F4-39D1-AAFC-BD92B255E4E8> /usr/lib/objc/libobjcMsgSend26.dylib
+       0x2afcd0000 -        0x2afcd0f2f  libobjcMsgSend27.dylib (973.1) <FD424935-55A9-3650-955A-EED3441A1D19> /usr/lib/objc/libobjcMsgSend27.dylib
+       0x2b7cd0000 -        0x2b7cd0f2f  libobjcMsgSend28.dylib (973.1) <09BA7B97-7DF7-3C7F-932A-B6847662FC49> /usr/lib/objc/libobjcMsgSend28.dylib
+       0x2bfcd0000 -        0x2bfcd0f2f  libobjcMsgSend29.dylib (973.1) <36D5BA3F-2139-30B0-8558-556764BE9813> /usr/lib/objc/libobjcMsgSend29.dylib
+       0x2c7cd0000 -        0x2c7cd0f2f  libobjcMsgSend30.dylib (973.1) <9F05564A-9D12-372C-98FC-E9F0E6BE4F04> /usr/lib/objc/libobjcMsgSend30.dylib
+       0x2cc9ea000 -        0x2cc9f0fe5  libRosetta.dylib (385) <E359944B-D230-33F9-A04E-0C3B17C3326E> /usr/lib/libRosetta.dylib
+       0x2cd3d9000 -        0x2cd3dc75b  libsystem_darwindirectory.dylib (129.0.1) <61264923-2AA5-3658-B8C4-550C71E9D4B3> /usr/lib/system/libsystem_darwindirectory.dylib
+       0x2cd3dd000 -        0x2cd3e7d9b  libsystem_eligibility.dylib (446.1.3) <EDDE8E9C-A2CF-3931-BBB3-321CB852EB30> /usr/lib/system/libsystem_eligibility.dylib
+       0x2cd3e8000 -        0x2cd3f142b  libsystem_sanitizers.dylib (32) <7138ED99-7AA0-34EA-B35B-20EF6ADB1EED> /usr/lib/system/libsystem_sanitizers.dylib
+       0x2cd3f2000 -        0x2cd3f2a13  libsystem_trial.dylib (511) <6AE48824-EC44-3A8C-B501-BE57DBE892E7> /usr/lib/system/libsystem_trial.dylib
+       0x2cfcd0000 -        0x2cfcd0f2f  libobjcMsgSend31.dylib (973.1) <0985E20F-78C3-3466-A2B2-DBB95F7104A3> /usr/lib/objc/libobjcMsgSend31.dylib
+       0x2d7cd0000 -        0x2d7cd0f2f  libobjcMsgSend32.dylib (973.1) <0D309D58-D576-3E5D-AD4B-6D55AB491702> /usr/lib/objc/libobjcMsgSend32.dylib
+       0x2dfcd0000 -        0x2dfcd0f2f  libobjcMsgSend33.dylib (973.1) <346E0484-48FA-369B-8A64-93B5F5341CFE> /usr/lib/objc/libobjcMsgSend33.dylib
+       0x2e7cd0000 -        0x2e7cd0f2f  libobjcMsgSend34.dylib (973.1) <6A31F809-BCBE-3E01-A367-E91FDACCE324> /usr/lib/objc/libobjcMsgSend34.dylib

@@ -1,0 +1,233 @@
+   Compiling sofel-read v1.0.0-rc6 (/private/tmp/sofel-0300-g-baseline/crates/sofel-read)
+   Compiling sofel-geom v1.0.0-rc6 (/private/tmp/sofel-0300-g-baseline/crates/sofel-geom)
+   Compiling sofel-simd v1.0.0-rc6 (/private/tmp/sofel-0300-g-baseline/crates/sofel-simd)
+   Compiling sofel-type1 v1.0.0-rc6 (/private/tmp/sofel-0300-g-baseline/crates/sofel-type1)
+   Compiling sofel-pfr v1.0.0-rc6 (/private/tmp/sofel-0300-g-baseline/crates/sofel-pfr)
+   Compiling sofel-bitmapfont v1.0.0-rc6 (/private/tmp/sofel-0300-g-baseline/crates/sofel-bitmapfont)
+   Compiling sofel-inflate v1.0.0-rc6 (/private/tmp/sofel-0300-g-baseline/crates/sofel-inflate)
+   Compiling sofel-font v1.0.0-rc6 (/private/tmp/sofel-0300-g-baseline/crates/sofel-font)
+   Compiling sofel-write v1.0.0-rc6 (/private/tmp/sofel-0300-g-baseline/crates/sofel-write)
+   Compiling sofel-png v1.0.0-rc6 (/private/tmp/sofel-0300-g-baseline/crates/sofel-png)
+   Compiling sofel-brotli v1.0.0-rc6 (/private/tmp/sofel-0300-g-baseline/crates/sofel-brotli)
+   Compiling sofel-unicode v1.0.0-rc6 (/private/tmp/sofel-0300-g-baseline/crates/sofel-unicode)
+   Compiling sofel-woff v1.0.0-rc6 (/private/tmp/sofel-0300-g-baseline/crates/sofel-woff)
+   Compiling sofel-bitmap v1.0.0-rc6 (/private/tmp/sofel-0300-g-baseline/crates/sofel-bitmap)
+   Compiling sofel-outline v1.0.0-rc6 (/private/tmp/sofel-0300-g-baseline/crates/sofel-outline)
+   Compiling sofel-svg v1.0.0-rc6 (/private/tmp/sofel-0300-g-baseline/crates/sofel-svg)
+   Compiling sofel-lzw v1.0.0-rc6 (/private/tmp/sofel-0300-g-baseline/crates/sofel-lzw)
+   Compiling sofel-bzip2 v1.0.0-rc6 (/private/tmp/sofel-0300-g-baseline/crates/sofel-bzip2)
+   Compiling sofel-container v1.0.0-rc6 (/private/tmp/sofel-0300-g-baseline/crates/sofel-container)
+   Compiling sofel-color v1.0.0-rc6 (/private/tmp/sofel-0300-g-baseline/crates/sofel-color)
+   Compiling sofel-shape v1.0.0-rc6 (/private/tmp/sofel-0300-g-baseline/crates/sofel-shape)
+   Compiling sofel-raster v1.0.0-rc6 (/private/tmp/sofel-0300-g-baseline/crates/sofel-raster)
+   Compiling sofel-validate v1.0.0-rc6 (/private/tmp/sofel-0300-g-baseline/crates/sofel-validate)
+   Compiling sofel-subset v1.0.0-rc6 (/private/tmp/sofel-0300-g-baseline/crates/sofel-subset)
+   Compiling sofel-glyph-render v1.0.0-rc6 (/private/tmp/sofel-0300-g-baseline/crates/sofel-glyph-render)
+   Compiling sofel-cli v1.0.0-rc6 (/private/tmp/sofel-0300-g-baseline/crates/sofel-cli)
+   Compiling font-gallery v0.0.0 (/private/tmp/sofel-0300-g-baseline/tools/font-gallery)
+   Compiling sofel-vector v1.0.0-rc6 (/private/tmp/sofel-0300-g-baseline/crates/sofel-vector)
+   Compiling sofel-bench v0.0.0 (/private/tmp/sofel-0300-g-baseline/bench)
+   Compiling sofel-conformance v1.0.0-rc6 (/private/tmp/sofel-0300-g-baseline/crates/sofel-conformance)
+warning: struct `DlInfo` is never constructed
+  --> src/alloc_tracker.rs:23:8
+   |
+23 | struct DlInfo {
+   |        ^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: method `total_alloc_events` is never used
+  --> src/alloc_tracker.rs:50:12
+   |
+49 | impl AllocStats {
+   | --------------- method in this implementation
+50 |     pub fn total_alloc_events(&self) -> u64 {
+   |            ^^^^^^^^^^^^^^^^^^
+
+warning: function `measure_stacks` is never used
+   --> src/alloc_tracker.rs:192:8
+    |
+192 | pub fn measure_stacks<R>(f: impl FnOnce() -> R) -> (R, AllocStats, Vec<(Vec<usize>, StackStat)>) {
+    |        ^^^^^^^^^^^^^^
+
+warning: function `load_base` is never used
+   --> src/alloc_tracker.rs:221:8
+    |
+221 | pub fn load_base() -> usize {
+    |        ^^^^^^^^^
+
+warning: function `resolve_addresses` is never used
+   --> src/alloc_tracker.rs:233:8
+    |
+233 | pub fn resolve_addresses(addrs: &[usize]) -> HashMap<usize, String> {
+    |        ^^^^^^^^^^^^^^^^^
+
+warning: function `dladdr` is never used
+  --> src/alloc_tracker.rs:32:8
+   |
+32 |     fn dladdr(addr: *const c_void, info: *mut DlInfo) -> c_int;
+   |        ^^^^^^
+
+warning: `sofel-bench` (bin "sofel-bench") generated 6 warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1m 14s
+     Running `target/g-diagnostic/debug/sofel-bench --once`
+SourceSansPro-Regular: 1942 glyphs
+NotoSerifMyanmar-Regular: 725 glyphs
+AdobeVFPrototype: 313 glyphs
+SourceHanSans-Regular_subset: 10452 glyphs
+Roboto-Regular: 3359 glyphs
+Comfortaa-Regular-new: 879 glyphs
+NotoNastaliqUrdu-Regular: 1133 glyphs
+RobotoFlex-Variable: 947 glyphs
+SourceSerifVariable-Roman: 1431 glyphs
+Roboto-Regular: subset (42 glyphs, retain-gids)
+SOFEL_0300_G_ALLOC	Roboto-Regular	subset (42 glyphs, retain-gids)	370	120	188602	187191	0
+Roboto-Regular: subset (2322 characters)
+SOFEL_0300_G_ALLOC	Roboto-Regular	subset (2322 characters)	367	122	187843	181524	0
+Roboto-Regular: subset prepared (42 glyphs, retain-gids)
+SOFEL_0300_G_ALLOC	Roboto-Regular	subset prepared (42 glyphs, retain-gids)	196	105	170174	187191	0
+Roboto-Regular: subset prepared (2322 characters)
+SOFEL_0300_G_ALLOC	Roboto-Regular	subset prepared (2322 characters)	192	104	169391	181524	0
+Roboto-Regular: preprocess
+SOFEL_0300_G_ALLOC	Roboto-Regular	preprocess	160	185	311768	342312	0
+SourceHanSans-Regular_subset: subset (1918 glyphs, retain-gids)
+SOFEL_0300_G_ALLOC	SourceHanSans-Regular_subset	subset (1918 glyphs, retain-gids)	20196	12925	36778862	35521428	0
+SourceHanSans-Regular_subset: subset (2322 characters)
+SOFEL_0300_G_ALLOC	SourceHanSans-Regular_subset	subset (2322 characters)	19374	12904	36381494	35277343	0
+SourceHanSans-Regular_subset: subset prepared (1918 glyphs, retain-gids)
+SOFEL_0300_G_ALLOC	SourceHanSans-Regular_subset	subset prepared (1918 glyphs, retain-gids)	550	423	6345886	6441971	0
+SourceHanSans-Regular_subset: subset prepared (2322 characters)
+SOFEL_0300_G_ALLOC	SourceHanSans-Regular_subset	subset prepared (2322 characters)	551	405	6048222	6092518	0
+SourceHanSans-Regular_subset: preprocess
+SOFEL_0300_G_ALLOC	SourceHanSans-Regular_subset	preprocess	44236	32936	83517126	84632149	0
+NotoNastaliqUrdu-Bold: subset (5 glyphs, retain-gids)
+SOFEL_0300_G_ALLOC	NotoNastaliqUrdu-Bold	subset (5 glyphs, retain-gids)	177	52	405482	388142	0
+NotoNastaliqUrdu-Bold: subset (2322 characters)
+SOFEL_0300_G_ALLOC	NotoNastaliqUrdu-Bold	subset (2322 characters)	171	54	368033	365125	0
+NotoNastaliqUrdu-Bold: subset prepared (5 glyphs, retain-gids)
+SOFEL_0300_G_ALLOC	NotoNastaliqUrdu-Bold	subset prepared (5 glyphs, retain-gids)	112	41	399414	388142	0
+NotoNastaliqUrdu-Bold: subset prepared (2322 characters)
+SOFEL_0300_G_ALLOC	NotoNastaliqUrdu-Bold	subset prepared (2322 characters)	105	42	361941	365125	0
+NotoNastaliqUrdu-Bold: preprocess
+SOFEL_0300_G_ALLOC	NotoNastaliqUrdu-Bold	preprocess	1617	1175	418856	1706100	0
+Roboto-Regular.ttf: subset unicode range 10
+SOFEL_0300_G_ALLOC	Roboto-Regular.ttf	subset unicode range 10	105	20	95750	110647	0
+Roboto-Regular.ttf: subset unicode range 10, retain-gids
+SOFEL_0300_G_ALLOC	Roboto-Regular.ttf	subset unicode range 10, retain-gids	105	20	95750	110647	0
+Roboto-Regular.ttf: subset unicode range 64
+SOFEL_0300_G_ALLOC	Roboto-Regular.ttf	subset unicode range 64	212	101	179060	178571	0
+Roboto-Regular.ttf: subset unicode range 64, retain-gids
+SOFEL_0300_G_ALLOC	Roboto-Regular.ttf	subset unicode range 64, retain-gids	212	101	182572	182059	0
+Roboto-Regular.ttf: subset unicode range 512
+SOFEL_0300_G_ALLOC	Roboto-Regular.ttf	subset unicode range 512	1170	262	589444	654124	0
+Roboto-Regular.ttf: subset unicode range 512, retain-gids
+SOFEL_0300_G_ALLOC	Roboto-Regular.ttf	subset unicode range 512, retain-gids	1172	281	594368	660716	0
+Roboto-Regular.ttf: subset unicode range 1000
+SOFEL_0300_G_ALLOC	Roboto-Regular.ttf	subset unicode range 1000	1393	286	778711	835075	0
+Roboto-Regular.ttf: subset unicode range 1000, retain-gids
+SOFEL_0300_G_ALLOC	Roboto-Regular.ttf	subset unicode range 1000, retain-gids	1395	307	781303	839841	0
+Amiri-Regular.ttf: subset unicode range 10
+SOFEL_0300_G_ALLOC	Amiri-Regular.ttf	subset unicode range 10	172	34	227226	217954	0
+Amiri-Regular.ttf: subset unicode range 10, retain-gids
+SOFEL_0300_G_ALLOC	Amiri-Regular.ttf	subset unicode range 10, retain-gids	172	34	227238	217966	0
+Amiri-Regular.ttf: subset unicode range 64
+SOFEL_0300_G_ALLOC	Amiri-Regular.ttf	subset unicode range 64	246	99	360489	313319	0
+Amiri-Regular.ttf: subset unicode range 64, retain-gids
+SOFEL_0300_G_ALLOC	Amiri-Regular.ttf	subset unicode range 64, retain-gids	246	101	400701	386299	0
+Amiri-Regular.ttf: subset unicode range 512
+SOFEL_0300_G_ALLOC	Amiri-Regular.ttf	subset unicode range 512	6716	2529	1839314	1914960	0
+Amiri-Regular.ttf: subset unicode range 512, retain-gids
+SOFEL_0300_G_ALLOC	Amiri-Regular.ttf	subset unicode range 512, retain-gids	6527	2553	1878418	1967892	0
+Amiri-Regular.ttf: subset unicode range 4096
+SOFEL_0300_G_ALLOC	Amiri-Regular.ttf	subset unicode range 4096	12017	3608	3350770	3220680	0
+Amiri-Regular.ttf: subset unicode range 4096, retain-gids
+SOFEL_0300_G_ALLOC	Amiri-Regular.ttf	subset unicode range 4096, retain-gids	12017	3609	3357358	3226788	0
+NotoNastaliqUrdu-Regular.ttf: subset unicode range 10
+SOFEL_0300_G_ALLOC	NotoNastaliqUrdu-Regular.ttf	subset unicode range 10	104	30	871323	886279	0
+NotoNastaliqUrdu-Regular.ttf: subset unicode range 10, retain-gids
+SOFEL_0300_G_ALLOC	NotoNastaliqUrdu-Regular.ttf	subset unicode range 10, retain-gids	104	30	877827	892783	0
+NotoNastaliqUrdu-Regular.ttf: subset unicode range 64
+SOFEL_0300_G_ALLOC	NotoNastaliqUrdu-Regular.ttf	subset unicode range 64	2291	958	1522526	1676870	0
+NotoNastaliqUrdu-Regular.ttf: subset unicode range 64, retain-gids
+SOFEL_0300_G_ALLOC	NotoNastaliqUrdu-Regular.ttf	subset unicode range 64, retain-gids	2286	976	1530606	1684930	0
+NotoNastaliqUrdu-Regular.ttf: subset unicode range 512
+SOFEL_0300_G_ALLOC	NotoNastaliqUrdu-Regular.ttf	subset unicode range 512	114626	28893	243176283	19961940	0
+NotoNastaliqUrdu-Regular.ttf: subset unicode range 512, retain-gids
+SOFEL_0300_G_ALLOC	NotoNastaliqUrdu-Regular.ttf	subset unicode range 512, retain-gids	114626	28893	243176357	19961958	0
+NotoNastaliqUrdu-Regular.ttf: subset unicode range 1400
+SOFEL_0300_G_ALLOC	NotoNastaliqUrdu-Regular.ttf	subset unicode range 1400	114626	28893	243176283	19961940	0
+NotoNastaliqUrdu-Regular.ttf: subset unicode range 1400, retain-gids
+SOFEL_0300_G_ALLOC	NotoNastaliqUrdu-Regular.ttf	subset unicode range 1400, retain-gids	114626	28893	243176357	19961958	0
+NotoSansDevanagari-Regular.ttf: subset unicode range 10
+SOFEL_0300_G_ALLOC	NotoSansDevanagari-Regular.ttf	subset unicode range 10	97	26	139827	132011	0
+NotoSansDevanagari-Regular.ttf: subset unicode range 10, retain-gids
+SOFEL_0300_G_ALLOC	NotoSansDevanagari-Regular.ttf	subset unicode range 10, retain-gids	97	26	144571	136755	0
+NotoSansDevanagari-Regular.ttf: subset unicode range 64
+SOFEL_0300_G_ALLOC	NotoSansDevanagari-Regular.ttf	subset unicode range 64	329	113	249824	247400	0
+NotoSansDevanagari-Regular.ttf: subset unicode range 64, retain-gids
+SOFEL_0300_G_ALLOC	NotoSansDevanagari-Regular.ttf	subset unicode range 64, retain-gids	329	117	254352	251964	0
+NotoSansDevanagari-Regular.ttf: subset unicode range 512
+SOFEL_0300_G_ALLOC	NotoSansDevanagari-Regular.ttf	subset unicode range 512	6371	1604	1687719	2318947	0
+NotoSansDevanagari-Regular.ttf: subset unicode range 512, retain-gids
+SOFEL_0300_G_ALLOC	NotoSansDevanagari-Regular.ttf	subset unicode range 512, retain-gids	6371	1604	1687719	2318947	0
+NotoSansDevanagari-Regular.ttf: subset unicode range 1000
+SOFEL_0300_G_ALLOC	NotoSansDevanagari-Regular.ttf	subset unicode range 1000	6371	1604	1687719	2318947	0
+NotoSansDevanagari-Regular.ttf: subset unicode range 1000, retain-gids
+SOFEL_0300_G_ALLOC	NotoSansDevanagari-Regular.ttf	subset unicode range 1000, retain-gids	6371	1604	1687719	2318947	0
+Mplus1p-Regular.ttf: subset unicode range 10
+SOFEL_0300_G_ALLOC	Mplus1p-Regular.ttf	subset unicode range 10	99	36	196861	200025	0
+Mplus1p-Regular.ttf: subset unicode range 10, retain-gids
+SOFEL_0300_G_ALLOC	Mplus1p-Regular.ttf	subset unicode range 10, retain-gids	99	36	196861	200025	0
+Mplus1p-Regular.ttf: subset unicode range 64
+SOFEL_0300_G_ALLOC	Mplus1p-Regular.ttf	subset unicode range 64	137	50	306699	316275	0
+Mplus1p-Regular.ttf: subset unicode range 64, retain-gids
+SOFEL_0300_G_ALLOC	Mplus1p-Regular.ttf	subset unicode range 64, retain-gids	137	50	306699	316275	0
+Mplus1p-Regular.ttf: subset unicode range 512
+SOFEL_0300_G_ALLOC	Mplus1p-Regular.ttf	subset unicode range 512	197	77	842940	874613	0
+Mplus1p-Regular.ttf: subset unicode range 512, retain-gids
+SOFEL_0300_G_ALLOC	Mplus1p-Regular.ttf	subset unicode range 512, retain-gids	197	78	920060	980958	0
+Mplus1p-Regular.ttf: subset unicode range 4096
+SOFEL_0300_G_ALLOC	Mplus1p-Regular.ttf	subset unicode range 4096	3172	381	4187710	4617285	0
+Mplus1p-Regular.ttf: subset unicode range 4096, retain-gids
+SOFEL_0300_G_ALLOC	Mplus1p-Regular.ttf	subset unicode range 4096, retain-gids	3172	381	4241650	4671225	0
+Mplus1p-Regular.ttf: subset unicode range 10000
+SOFEL_0300_G_ALLOC	Mplus1p-Regular.ttf	subset unicode range 10000	3172	409	7451936	8075437	0
+Mplus1p-Regular.ttf: subset unicode range 10000, retain-gids
+SOFEL_0300_G_ALLOC	Mplus1p-Regular.ttf	subset unicode range 10000, retain-gids	3172	409	7465104	8088605	0
+SourceHanSans-Regular_subset.otf: subset unicode range 10
+SOFEL_0300_G_ALLOC	SourceHanSans-Regular_subset.otf	subset unicode range 10	250	63	350273	335515	0
+SourceHanSans-Regular_subset.otf: subset unicode range 10, retain-gids
+SOFEL_0300_G_ALLOC	SourceHanSans-Regular_subset.otf	subset unicode range 10, retain-gids	252	97	731166	886859	0
+SourceHanSans-Regular_subset.otf: subset unicode range 64
+SOFEL_0300_G_ALLOC	SourceHanSans-Regular_subset.otf	subset unicode range 64	258	99	509011	494092	0
+SourceHanSans-Regular_subset.otf: subset unicode range 64, retain-gids
+SOFEL_0300_G_ALLOC	SourceHanSans-Regular_subset.otf	subset unicode range 64, retain-gids	260	131	888790	1046263	0
+SourceHanSans-Regular_subset.otf: subset unicode range 512
+SOFEL_0300_G_ALLOC	SourceHanSans-Regular_subset.otf	subset unicode range 512	471	257	1281214	1299321	0
+SourceHanSans-Regular_subset.otf: subset unicode range 512, retain-gids
+SOFEL_0300_G_ALLOC	SourceHanSans-Regular_subset.otf	subset unicode range 512, retain-gids	473	295	1652481	1690458	0
+SourceHanSans-Regular_subset.otf: subset unicode range 4096
+SOFEL_0300_G_ALLOC	SourceHanSans-Regular_subset.otf	subset unicode range 4096	771	500	10751348	10923398	0
+SourceHanSans-Regular_subset.otf: subset unicode range 4096, retain-gids
+SOFEL_0300_G_ALLOC	SourceHanSans-Regular_subset.otf	subset unicode range 4096, retain-gids	771	502	10987045	11177068	0
+SourceHanSans-Regular_subset.otf: subset unicode range 10000
+SOFEL_0300_G_ALLOC	SourceHanSans-Regular_subset.otf	subset unicode range 10000	771	505	12175766	12361068	0
+SourceHanSans-Regular_subset.otf: subset unicode range 10000, retain-gids
+SOFEL_0300_G_ALLOC	SourceHanSans-Regular_subset.otf	subset unicode range 10000, retain-gids	771	506	12373214	12576915	0
+SourceSansPro-Regular.otf: subset unicode range 10
+SOFEL_0300_G_ALLOC	SourceSansPro-Regular.otf	subset unicode range 10	227	63	148869	191661	0
+SourceSansPro-Regular.otf: subset unicode range 10, retain-gids
+SOFEL_0300_G_ALLOC	SourceSansPro-Regular.otf	subset unicode range 10, retain-gids	481	88	289474	290774	0
+SourceSansPro-Regular.otf: subset unicode range 64
+SOFEL_0300_G_ALLOC	SourceSansPro-Regular.otf	subset unicode range 64	304	170	268083	252796	0
+SourceSansPro-Regular.otf: subset unicode range 64, retain-gids
+SOFEL_0300_G_ALLOC	SourceSansPro-Regular.otf	subset unicode range 64, retain-gids	585	200	419065	373973	0
+SourceSansPro-Regular.otf: subset unicode range 512
+SOFEL_0300_G_ALLOC	SourceSansPro-Regular.otf	subset unicode range 512	964	557	610475	680032	0
+SourceSansPro-Regular.otf: subset unicode range 512, retain-gids
+SOFEL_0300_G_ALLOC	SourceSansPro-Regular.otf	subset unicode range 512, retain-gids	1183	575	734925	764746	0
+SourceSansPro-Regular.otf: subset unicode range 2000
+SOFEL_0300_G_ALLOC	SourceSansPro-Regular.otf	subset unicode range 2000	1842	812	1098574	1279536	0
+SourceSansPro-Regular.otf: subset unicode range 2000, retain-gids
+SOFEL_0300_G_ALLOC	SourceSansPro-Regular.otf	subset unicode range 2000, retain-gids	1933	813	1169088	1339066	0
+exit=0

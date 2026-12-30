@@ -1,0 +1,101 @@
+--- a/crates/sofel-simd/src/aarch64.rs
++++ b/crates/sofel-simd/src/aarch64.rs
+@@ -446,22 +446,25 @@
+     let Some(cells) = cells.get_mut(..stride.wrapping_mul(rows)) else {
+         return;
+     };
+-    // A row writes its whole stride: the next rows and the slack after the
+-    // last one take what is past the width.
++    let visible_groups = width.div_ceil(8);
+     let mut start = 0usize;
+     for row in cells.chunks_exact_mut(stride).rev() {
+         let (row, _) = row.as_chunks_mut::<8>();
++        let Some((visible, padding)) = row.split_at_mut_checked(visible_groups) else {
++            return;
++        };
+         let Some(out) = dst.get_mut(start..start.wrapping_add(stride)) else {
+             return;
+         };
+         let (out, _) = out.as_chunks_mut::<8>();
+         // SAFETY: the target has `neon`.
+         let mut carry = unsafe { vdupq_n_s32(0) };
+-        for (cells, out) in row.iter_mut().zip(out) {
++        for (cells, out) in visible.iter_mut().zip(out) {
+             let bytes = sweep_8_deltas::<FILL_NONZERO>(cells, &mut carry);
+             // SAFETY: the target has `neon`; `out` has 8 bytes.
+             unsafe { vst1_u8(out.as_mut_ptr(), bytes) };
+         }
++        padding.fill([0; 8]);
+         start = start.wrapping_add(width);
+     }
+ }
+--- /dev/null
++++ b/crates/sofel-simd/tests/visible_sweep.rs
+@@ -0,0 +1,30 @@
++#[test]
++fn all_visible_groups_match_scalar_and_clear_padding() {
++    for width in 1usize..=64 {
++        let rows = 3;
++        let stride = (width + 9) & !7;
++        for fill_nonzero in [false, true] {
++            let mut cells: Vec<_> = (0..stride * rows)
++                .map(|i| ((i as u32 + 1).wrapping_mul(0x9e37_79b9)) as i32)
++                .collect();
++            let mut reference_cells = cells.clone();
++            let mut pixels = vec![0u8; (rows - 1) * width + stride];
++            let mut reference = pixels.clone();
++            sofel_simd::scalar::sweep_deltas(
++                &mut reference_cells,
++                stride,
++                &mut reference,
++                width,
++                rows,
++                fill_nonzero,
++            );
++            sofel_simd::sweep_deltas(&mut cells, stride, &mut pixels, width, rows, fill_nonzero);
++            assert_eq!(cells, reference_cells, "width={width} fill={fill_nonzero}");
++            assert_eq!(
++                pixels.get(..width * rows),
++                reference.get(..width * rows),
++                "width={width} fill={fill_nonzero}",
++            );
++        }
++    }
++}
+--- /dev/null
++++ b/crates/sofel-simd/tests/visible_sweep_bench.rs
+@@ -0,0 +1,34 @@
++use std::hint::black_box;
++use std::time::Instant;
++
++#[test]
++fn time_fixed_grayscale_rows() {
++    for width in [7usize, 8, 12, 15, 16, 23, 24, 32, 63, 64] {
++        let rows = 32;
++        let stride = (width + 9) & !7;
++        let source: Vec<i32> = (0..stride * rows)
++            .map(|i| (i as i32).wrapping_mul(7853).wrapping_rem(2609) - 1304)
++            .collect();
++        let mut cells = source.clone();
++        let mut pixels = vec![0u8; (rows - 1) * width + stride];
++        let mut took = 0;
++        for _ in 0..10_000 {
++            cells.copy_from_slice(&source);
++            let start = Instant::now();
++            sofel_simd::sweep_deltas(
++                black_box(&mut cells),
++                stride,
++                black_box(&mut pixels),
++                width,
++                rows,
++                true,
++            );
++            took += start.elapsed().as_nanos();
++            black_box(&pixels);
++        }
++        println!(
++            "VISIBLE_SWEEP_BENCH width={width} rows={rows} ns_per_sweep={}",
++            took / 10_000
++        );
++    }
++}

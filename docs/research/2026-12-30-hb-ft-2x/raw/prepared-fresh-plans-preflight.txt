@@ -1,0 +1,4 @@
+PREFLIGHT_OK case=roboto checked=3786 hb_mismatch_base=0 hb_mismatch_alternate=0 first_base=None first_alternate=None
+PREFLIGHT_OK case=devanagari checked=20000 hb_mismatch_base=0 hb_mismatch_alternate=0 first_base=None first_alternate=None
+PREFLIGHT_OK case=gulzar checked=1846 hb_mismatch_base=0 hb_mismatch_alternate=1 first_base=None first_alternate=Some(1045)
+PREFLIGHT_OK case=duployan checked=54 hb_mismatch_base=0 hb_mismatch_alternate=0 first_base=None first_alternate=None

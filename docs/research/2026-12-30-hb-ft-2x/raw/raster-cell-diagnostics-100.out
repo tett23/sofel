@@ -1,0 +1,4 @@
+FT_INTEGRATED_INPUT N=100 seed=5836172535863019168 total=6 eligible=5 expected=5 equal=true
+FT_INTEGRATED_VERIFY N=100 mode=draw lines=5 equal=true
+FT_INTEGRATED_VERIFY N=100 mode=copy lines=5 equal=true
+RASTER_CELL_DIAGNOSTICS N=100 eligible=5 walks=3042 adds=9389 x_positive=1489 x_negative=1515 y_positive=1658 y_negative=1685 consecutive_x=369 axis_switch=2328 same_previous_first=1489 same_previous_second=1515 overlap_cells=3004 masked_wrap=0 terminal_adds=3042 candidate_flushes=15774 overlap_calls=3004 x_overlap_calls=3004 y_overlap_calls=0 overflow=false state_bytes=152

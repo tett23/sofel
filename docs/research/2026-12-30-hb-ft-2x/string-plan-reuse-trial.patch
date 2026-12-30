@@ -1,0 +1,1633 @@
+--- a/docs/research/2026-12-06-diverse-char-rendering/src/main.rs
++++ b/docs/research/2026-12-06-diverse-char-rendering/src/main.rs
+@@ -13,17 +13,19 @@
+ use std::sync::atomic::{AtomicBool, Ordering};
+ use std::time::{Duration, Instant};
+ 
+-use ffi::{FtFace, HbBuffer, HbFont, HbFtFont, HbRasterDraw, HbRasterPaint, LineCanvas, hb_render_string};
++use ffi::{
++    FtFace, HbBuffer, HbFont, HbFtFont, HbRasterDraw, HbRasterPaint, LineCanvas, hb_render_string,
++};
+ use sofel_color::{ColorFormat, ColorFormats, PaintOptions};
+-use sofel_font::{Font, HbScale};
+ use sofel_font::read::Tag;
+ use sofel_font::read::sfnt::FontFile;
++use sofel_font::{Font, HbScale};
+ use sofel_glyph_render as glyph;
+ use sofel_outline::{AutoHintCache, HintMode, HintProperties, HintTarget, Outlines, Scratch};
+ use sofel_raster::{BgraImage, Rasterizer};
+ use sofel_shape::{
+-    GlyphBuffer, Scale as ShapeScale, SegmentProperties, ShapePlan, UnicodeBuffer,
+-    shape_with_extents,
++    Feature, GlyphBuffer, ResolvedProperties, Scale as ShapeScale, SegmentProperties, ShapePlan,
++    UnicodeBuffer, shape_with_extents,
+ };
+ use sofel_unicode::{GeneralCategory, Script, general_category, script};
+ 
+@@ -293,14 +295,13 @@
+     let t0 = Instant::now();
+     let root = repo_root();
+     let home = env::var("HOME").unwrap_or_default();
+-    let valid_cps: Vec<u32> = (0..=0x10_FFFFu32).filter(|&cp| is_renderable_cp(cp)).collect();
++    let valid_cps: Vec<u32> = (0..=0x10_FFFFu32)
++        .filter(|&cp| is_renderable_cp(cp))
++        .collect();
+ 
+     let mut dir_roots = vec![
+         ("/System/Library/Fonts".to_string(), "$MACOS/SystemFonts"),
+-        (
+-            "/System/Library/AssetsV2".to_string(),
+-            "$MACOS/AssetsV2",
+-        ),
++        ("/System/Library/AssetsV2".to_string(), "$MACOS/AssetsV2"),
+         ("/Library/Fonts".to_string(), "$MACOS/LibraryFonts"),
+         (
+             root.join("target/testdata/extra-fonts/fonts")
+@@ -433,14 +434,20 @@
+                 if c.color_kind == ColorKind::None {
+                     out_sf.entry((sc, c.face_idx)).or_default().push(*cp);
+                 } else {
+-                    col_sf.entry((c.face_idx, c.color_kind, sc)).or_default().push(*cp);
++                    col_sf
++                        .entry((c.face_idx, c.color_kind, sc))
++                        .or_default()
++                        .push(*cp);
+                 }
+             }
+         }
+     }
+     let mut outline_runs_by_script: BTreeMap<[u8; 4], Vec<(usize, Vec<u32>)>> = BTreeMap::new();
+     for ((sc, fi), cps) in out_sf {
+-        outline_runs_by_script.entry(sc).or_default().push((fi, cps));
++        outline_runs_by_script
++            .entry(sc)
++            .or_default()
++            .push((fi, cps));
+     }
+     let color_runs_by_face: Vec<(usize, ColorKind, [u8; 4], Vec<u32>)> = col_sf
+         .into_iter()
+@@ -559,7 +566,13 @@
+             cursors[bi] += 1;
+             if seen.insert(*cp) {
+                 let (cand, mode) = pick_candidate(face_list, &mut rng);
+-                out.push(make_item(*cp, cand.face_idx, cand.glyph_id, cand.color_kind, mode));
++                out.push(make_item(
++                    *cp,
++                    cand.face_idx,
++                    cand.glyph_id,
++                    cand.color_kind,
++                    mode,
++                ));
+                 progressed = true;
+             }
+         }
+@@ -569,8 +582,15 @@
+     }
+ 
+     // Ensure color glyphs are visibly mixed across scales (N >= 10): target >= ~5% (min 1)
+-    let min_color = if n >= 10 { (n / 20).max(1).min(corpus.all_color_cps.len()) } else { 0 };
+-    let cur_color = out.iter().filter(|it| it.mode == WorkloadMode::Color).count();
++    let min_color = if n >= 10 {
++        (n / 20).max(1).min(corpus.all_color_cps.len())
++    } else {
++        0
++    };
++    let cur_color = out
++        .iter()
++        .filter(|it| it.mode == WorkloadMode::Color)
++        .count();
+     if cur_color < min_color {
+         let needed = min_color - cur_color;
+         let mut color_pool: Vec<(u32, FaceCandidate)> = corpus
+@@ -587,10 +607,20 @@
+             .map(|(i, _)| i)
+             .collect();
+         rng.shuffle(&mut non_color_indices);
+-        for ((cp, cand), slot) in color_pool.into_iter().zip(non_color_indices.into_iter()).take(needed) {
++        for ((cp, cand), slot) in color_pool
++            .into_iter()
++            .zip(non_color_indices.into_iter())
++            .take(needed)
++        {
+             seen.remove(&out[slot].cp);
+             seen.insert(cp);
+-            out[slot] = make_item(cp, cand.face_idx, cand.glyph_id, cand.color_kind, WorkloadMode::Color);
++            out[slot] = make_item(
++                cp,
++                cand.face_idx,
++                cand.glyph_id,
++                cand.color_kind,
++                WorkloadMode::Color,
++            );
+         }
+     }
+ 
+@@ -670,7 +700,13 @@
+             cursors[bi] += 1;
+             if seen.insert(*cp) {
+                 let c = face_list[rng.gen_range(face_list.len())];
+-                out.push(make_item(*cp, c.face_idx, c.glyph_id, c.color_kind, WorkloadMode::GrayUnhinted));
++                out.push(make_item(
++                    *cp,
++                    c.face_idx,
++                    c.glyph_id,
++                    c.color_kind,
++                    WorkloadMode::GrayUnhinted,
++                ));
+                 progressed = true;
+             }
+         }
+@@ -913,7 +949,13 @@
+         let safe_text: String = run
+             .text
+             .chars()
+-            .map(|c| if c == '\t' || c == '\n' || c == '\r' { ' ' } else { c })
++            .map(|c| {
++                if c == '\t' || c == '\n' || c == '\r' {
++                    ' '
++                } else {
++                    c
++                }
++            })
+             .collect();
+         writeln!(
+             w,
+@@ -1022,8 +1064,19 @@
+     }
+ 
+     fn values_match(&self, other: &Self) -> bool {
+-        (self.ok, self.empty_or_fallback, self.errors, self.pixel_sum, self.total_pixels)
+-            == (other.ok, other.empty_or_fallback, other.errors, other.pixel_sum, other.total_pixels)
++        (
++            self.ok,
++            self.empty_or_fallback,
++            self.errors,
++            self.pixel_sum,
++            self.total_pixels,
++        ) == (
++            other.ok,
++            other.empty_or_fallback,
++            other.errors,
++            other.pixel_sum,
++            other.total_pixels,
++        )
+     }
+ }
+ 
+@@ -1041,7 +1094,8 @@
+     };
+     match glyph::render_color(&lf.outlines, gid, ppem, &options, scratch, raster, image)? {
+         glyph::ColorGlyph::Color => {
+-            let px = usize::try_from(image.width).unwrap_or(0) * usize::try_from(image.rows).unwrap_or(0);
++            let px = usize::try_from(image.width).unwrap_or(0)
++                * usize::try_from(image.rows).unwrap_or(0);
+             let s: u64 = image.pixels.iter().map(|&b| u64::from(b)).sum();
+             Ok((true, px, s))
+         }
+@@ -1078,30 +1132,45 @@
+             continue;
+         };
+         match it.mode {
+-            WorkloadMode::GrayUnhinted => match glyph::render(&lf.outlines, gid, ppem, &mut scratch, &mut raster) {
+-                Ok(bmp) => {
+-                    if bmp.width > 0 && bmp.rows > 0 {
+-                        ok += 1;
+-                        total_pixels += bmp.pixels.len();
+-                        pixel_sum = pixel_sum.wrapping_add(bmp.pixels.iter().map(|&p| u64::from(p)).sum::<u64>());
+-                    } else {
+-                        empty_or_fallback += 1;
++            WorkloadMode::GrayUnhinted => {
++                match glyph::render(&lf.outlines, gid, ppem, &mut scratch, &mut raster) {
++                    Ok(bmp) => {
++                        if bmp.width > 0 && bmp.rows > 0 {
++                            ok += 1;
++                            total_pixels += bmp.pixels.len();
++                            pixel_sum = pixel_sum.wrapping_add(
++                                bmp.pixels.iter().map(|&p| u64::from(p)).sum::<u64>(),
++                            );
++                        } else {
++                            empty_or_fallback += 1;
++                        }
+                     }
++                    Err(_) => errors += 1,
+                 }
+-                Err(_) => errors += 1,
+-            },
++            }
+             WorkloadMode::HintedNative => {
+                 let res = lf
+                     .outlines
+-                    .load_with_hint_properties(gid, ppem, HintMode::NativeV40, HintTarget::Normal, &mut scratch, &props)
++                    .load_with_hint_properties(
++                        gid,
++                        ppem,
++                        HintMode::NativeV40,
++                        HintTarget::Normal,
++                        &mut scratch,
++                        &props,
++                    )
+                     .map_err(glyph::RenderError::Outline)
+-                    .and_then(|(info, _)| glyph::render_loaded(info, ppem, &mut scratch, &mut raster));
++                    .and_then(|(info, _)| {
++                        glyph::render_loaded(info, ppem, &mut scratch, &mut raster)
++                    });
+                 match res {
+                     Ok(bmp) => {
+                         if bmp.width > 0 && bmp.rows > 0 {
+                             ok += 1;
+                             total_pixels += bmp.pixels.len();
+-                            pixel_sum = pixel_sum.wrapping_add(bmp.pixels.iter().map(|&p| u64::from(p)).sum::<u64>());
++                            pixel_sum = pixel_sum.wrapping_add(
++                                bmp.pixels.iter().map(|&p| u64::from(p)).sum::<u64>(),
++                            );
+                         } else {
+                             empty_or_fallback += 1;
+                         }
+@@ -1111,12 +1180,22 @@
+             }
+             WorkloadMode::HintedAuto => {
+                 let cache = refs.autohint_caches.get_mut(&it.face_idx).unwrap();
+-                match glyph::render_auto_hinted(&lf.outlines, gid, ppem, cache, &props, &mut scratch, &mut raster) {
++                match glyph::render_auto_hinted(
++                    &lf.outlines,
++                    gid,
++                    ppem,
++                    cache,
++                    &props,
++                    &mut scratch,
++                    &mut raster,
++                ) {
+                     Ok(bmp) => {
+                         if bmp.width > 0 && bmp.rows > 0 {
+                             ok += 1;
+                             total_pixels += bmp.pixels.len();
+-                            pixel_sum = pixel_sum.wrapping_add(bmp.pixels.iter().map(|&p| u64::from(p)).sum::<u64>());
++                            pixel_sum = pixel_sum.wrapping_add(
++                                bmp.pixels.iter().map(|&p| u64::from(p)).sum::<u64>(),
++                            );
+                         } else {
+                             empty_or_fallback += 1;
+                         }
+@@ -1124,18 +1203,21 @@
+                     Err(_) => errors += 1,
+                 }
+             }
+-            WorkloadMode::Color => match sofel_render_color_item(lf, gid, ppem, &mut scratch, &mut raster, &mut image) {
+-                Ok((is_color, px, s)) => {
+-                    if px > 0 && is_color {
+-                        ok += 1;
+-                    } else {
+-                        empty_or_fallback += 1;
++            WorkloadMode::Color => {
++                match sofel_render_color_item(lf, gid, ppem, &mut scratch, &mut raster, &mut image)
++                {
++                    Ok((is_color, px, s)) => {
++                        if px > 0 && is_color {
++                            ok += 1;
++                        } else {
++                            empty_or_fallback += 1;
++                        }
++                        total_pixels += px;
++                        pixel_sum = pixel_sum.wrapping_add(s);
+                     }
+-                    total_pixels += px;
+-                    pixel_sum = pixel_sum.wrapping_add(s);
++                    Err(_) => errors += 1,
+                 }
+-                Err(_) => errors += 1,
+-            },
++            }
+         }
+     }
+     let elapsed_ns = t0.elapsed().as_nanos() as u64;
+@@ -1176,30 +1258,45 @@
+             continue;
+         };
+         match mode {
+-            WorkloadMode::GrayUnhinted => match glyph::render(&lf.outlines, gid, ppem, &mut scratch, &mut raster) {
+-                Ok(bmp) => {
+-                    if bmp.width > 0 && bmp.rows > 0 {
+-                        ok += 1;
+-                        total_pixels += bmp.pixels.len();
+-                        pixel_sum = pixel_sum.wrapping_add(bmp.pixels.iter().map(|&p| u64::from(p)).sum::<u64>());
+-                    } else {
+-                        empty_or_fallback += 1;
++            WorkloadMode::GrayUnhinted => {
++                match glyph::render(&lf.outlines, gid, ppem, &mut scratch, &mut raster) {
++                    Ok(bmp) => {
++                        if bmp.width > 0 && bmp.rows > 0 {
++                            ok += 1;
++                            total_pixels += bmp.pixels.len();
++                            pixel_sum = pixel_sum.wrapping_add(
++                                bmp.pixels.iter().map(|&p| u64::from(p)).sum::<u64>(),
++                            );
++                        } else {
++                            empty_or_fallback += 1;
++                        }
+                     }
++                    Err(_) => errors += 1,
+                 }
+-                Err(_) => errors += 1,
+-            },
++            }
+             WorkloadMode::HintedNative => {
+                 let res = lf
+                     .outlines
+-                    .load_with_hint_properties(gid, ppem, HintMode::NativeV40, HintTarget::Normal, &mut scratch, &props)
++                    .load_with_hint_properties(
++                        gid,
++                        ppem,
++                        HintMode::NativeV40,
++                        HintTarget::Normal,
++                        &mut scratch,
++                        &props,
++                    )
+                     .map_err(glyph::RenderError::Outline)
+-                    .and_then(|(info, _)| glyph::render_loaded(info, ppem, &mut scratch, &mut raster));
++                    .and_then(|(info, _)| {
++                        glyph::render_loaded(info, ppem, &mut scratch, &mut raster)
++                    });
+                 match res {
+                     Ok(bmp) => {
+                         if bmp.width > 0 && bmp.rows > 0 {
+                             ok += 1;
+                             total_pixels += bmp.pixels.len();
+-                            pixel_sum = pixel_sum.wrapping_add(bmp.pixels.iter().map(|&p| u64::from(p)).sum::<u64>());
++                            pixel_sum = pixel_sum.wrapping_add(
++                                bmp.pixels.iter().map(|&p| u64::from(p)).sum::<u64>(),
++                            );
+                         } else {
+                             empty_or_fallback += 1;
+                         }
+@@ -1209,12 +1306,22 @@
+             }
+             WorkloadMode::HintedAuto => {
+                 let cache = refs.autohint_caches.get_mut(&it.face_idx).unwrap();
+-                match glyph::render_auto_hinted(&lf.outlines, gid, ppem, cache, &props, &mut scratch, &mut raster) {
++                match glyph::render_auto_hinted(
++                    &lf.outlines,
++                    gid,
++                    ppem,
++                    cache,
++                    &props,
++                    &mut scratch,
++                    &mut raster,
++                ) {
+                     Ok(bmp) => {
+                         if bmp.width > 0 && bmp.rows > 0 {
+                             ok += 1;
+                             total_pixels += bmp.pixels.len();
+-                            pixel_sum = pixel_sum.wrapping_add(bmp.pixels.iter().map(|&p| u64::from(p)).sum::<u64>());
++                            pixel_sum = pixel_sum.wrapping_add(
++                                bmp.pixels.iter().map(|&p| u64::from(p)).sum::<u64>(),
++                            );
+                         } else {
+                             empty_or_fallback += 1;
+                         }
+@@ -1222,18 +1329,21 @@
+                     Err(_) => errors += 1,
+                 }
+             }
+-            WorkloadMode::Color => match sofel_render_color_item(lf, gid, ppem, &mut scratch, &mut raster, &mut image) {
+-                Ok((is_color, px, s)) => {
+-                    if px > 0 && is_color {
+-                        ok += 1;
+-                    } else {
+-                        empty_or_fallback += 1;
++            WorkloadMode::Color => {
++                match sofel_render_color_item(lf, gid, ppem, &mut scratch, &mut raster, &mut image)
++                {
++                    Ok((is_color, px, s)) => {
++                        if px > 0 && is_color {
++                            ok += 1;
++                        } else {
++                            empty_or_fallback += 1;
++                        }
++                        total_pixels += px;
++                        pixel_sum = pixel_sum.wrapping_add(s);
+                     }
+-                    total_pixels += px;
+-                    pixel_sum = pixel_sum.wrapping_add(s);
++                    Err(_) => errors += 1,
+                 }
+-                Err(_) => errors += 1,
+-            },
++            }
+         }
+     }
+     let elapsed_ns = t0.elapsed().as_nanos() as u64;
+@@ -1264,12 +1374,20 @@
+             errors += 1;
+             continue;
+         };
+-        match glyph::render_face(sofel_font::Face::Sfnt(&lf.font), gid, ppem, None, &mut scratch, &mut raster) {
++        match glyph::render_face(
++            sofel_font::Face::Sfnt(&lf.font),
++            gid,
++            ppem,
++            None,
++            &mut scratch,
++            &mut raster,
++        ) {
+             Ok(img) => {
+                 if img.width > 0 && img.rows > 0 {
+                     ok += 1;
+                     total_pixels += img.pixels.len();
+-                    pixel_sum = pixel_sum.wrapping_add(img.pixels.iter().map(|&p| u64::from(p)).sum::<u64>());
++                    pixel_sum = pixel_sum
++                        .wrapping_add(img.pixels.iter().map(|&p| u64::from(p)).sum::<u64>());
+                 } else {
+                     empty_or_fallback += 1;
+                 }
+@@ -1328,12 +1446,16 @@
+         let gb: GlyphBuffer = if cached {
+             let plan = plans.get(&(it.face_idx, it.script.tag())).unwrap();
+             shape_with_extents(instance, &scale, plan, ub, &|g| {
+-                instance.glyf_extents(g).or_else(|| lf.outlines.glyph_extents(g))
++                instance
++                    .glyf_extents(g)
++                    .or_else(|| lf.outlines.glyph_extents(g))
+             })
+         } else {
+             let plan = ShapePlan::new(instance, props, &[]);
+             shape_with_extents(instance, &scale, &plan, ub, &|g| {
+-                instance.glyf_extents(g).or_else(|| lf.outlines.glyph_extents(g))
++                instance
++                    .glyf_extents(g)
++                    .or_else(|| lf.outlines.glyph_extents(g))
+             })
+         };
+         for info in gb.glyph_infos() {
+@@ -1343,7 +1465,8 @@
+                     if bmp.width > 0 && bmp.rows > 0 {
+                         ok += 1;
+                         total_pixels += bmp.pixels.len();
+-                        pixel_sum = pixel_sum.wrapping_add(bmp.pixels.iter().map(|&p| u64::from(p)).sum::<u64>());
++                        pixel_sum = pixel_sum
++                            .wrapping_add(bmp.pixels.iter().map(|&p| u64::from(p)).sum::<u64>());
+                     } else {
+                         empty_or_fallback += 1;
+                     }
+@@ -1761,7 +1884,8 @@
+         for it in &self.placed {
+             let sx = (it.left - x_min) as usize;
+             let sy = (y_max - it.top) as usize;
+-            let src = &self.arena[it.offset..it.offset + it.width * it.rows * if it.is_bgra { 4 } else { 1 }];
++            let src = &self.arena
++                [it.offset..it.offset + it.width * it.rows * if it.is_bgra { 4 } else { 1 }];
+             for y in 0..it.rows {
+                 let drow = ((sy + y) * cw + sx) * bpp;
+                 if !any_color {
+@@ -1798,7 +1922,12 @@
+ 
+     fn image(&self) -> Option<(usize, usize, usize, Vec<u8>)> {
+         self.image_valid.then(|| {
+-            (self.image_width, self.image_rows, self.image_bpp, self.canvas.clone())
++            (
++                self.image_width,
++                self.image_rows,
++                self.image_bpp,
++                self.canvas.clone(),
++            )
+         })
+     }
+ }
+@@ -1807,6 +1936,55 @@
+     value.saturating_add(32).div_euclid(64)
+ }
+ 
++// The borrow of Corpus prevents a plan from outliving its font collection.
++struct StringPlanCache<'c> {
++    corpus: &'c Corpus,
++    plans: HashMap<(usize, ResolvedProperties, Vec<Feature>), ShapePlan<'static>>,
++    prepare_ns: u128,
++    hits: usize,
++    misses: usize,
++}
++
++impl<'c> StringPlanCache<'c> {
++    fn new(corpus: &'c Corpus) -> Self {
++        Self {
++            corpus,
++            plans: HashMap::new(),
++            prepare_ns: 0,
++            hits: 0,
++            misses: 0,
++        }
++    }
++
++    fn get(
++        &mut self,
++        corpus: &Corpus,
++        face_idx: usize,
++        props: ResolvedProperties,
++        features: &[Feature],
++    ) -> &ShapePlan<'static> {
++        assert!(
++            std::ptr::eq(self.corpus, corpus),
++            "ShapePlan cache belongs to another Corpus"
++        );
++        let key = (face_idx, props.clone(), features.to_vec());
++        if self.plans.contains_key(&key) {
++            self.hits += 1;
++        } else {
++            let start = Instant::now();
++            let plan = ShapePlan::new(
++                corpus.faces[face_idx].font.default_instance(),
++                props,
++                features,
++            );
++            self.prepare_ns += start.elapsed().as_nanos();
++            self.plans.insert(key.clone(), plan);
++            self.misses += 1;
++        }
++        self.plans.get(&key).unwrap()
++    }
++}
++
+ fn run_sofel_string(
+     corpus: &Corpus,
+     refs: &mut RefCache,
+@@ -1825,9 +2003,29 @@
+     cached_plan: bool,
+     records: &mut Vec<LineRecord>,
+ ) -> RunStats {
++    run_sofel_string_with_images_plans::<RECORD>(
++        corpus,
++        refs,
++        runs,
++        ppem,
++        cached_plan,
++        records,
++        None,
++    )
++}
++
++fn run_sofel_string_with_images_plans<const RECORD: bool>(
++    corpus: &Corpus,
++    refs: &mut RefCache,
++    runs: &[StringRun],
++    ppem: u16,
++    cached_plan: bool,
++    records: &mut Vec<LineRecord>,
++    mut shared_plans: Option<&mut StringPlanCache<'_>>,
++) -> RunStats {
+     refs.prepare_for_runs(corpus, runs, ppem);
+     let mut plans: HashMap<(usize, [u8; 4]), ShapePlan<'static>> = HashMap::new();
+-    if cached_plan {
++    if cached_plan && shared_plans.is_none() {
+         for r in runs {
+             let key = (r.face_idx, r.script.tag());
+             plans.entry(key).or_insert_with(|| {
+@@ -1869,17 +2067,20 @@
+             u32::from(ppem),
+             u32::from(ppem),
+         );
+-        let gb: GlyphBuffer = if cached_plan {
+-            let plan = plans.get(&(run.face_idx, run.script.tag())).unwrap();
+-            shape_with_extents(instance, &scale, plan, ub, &|g| {
+-                instance.glyf_extents(g).or_else(|| lf.outlines.glyph_extents(g))
+-            })
++        let local_plan;
++        let plan = if let Some(cache) = shared_plans.as_deref_mut() {
++            cache.get(corpus, run.face_idx, props, &[])
++        } else if cached_plan {
++            plans.get(&(run.face_idx, run.script.tag())).unwrap()
+         } else {
+-            let plan = ShapePlan::new(instance, props, &[]);
+-            shape_with_extents(instance, &scale, &plan, ub, &|g| {
+-                instance.glyf_extents(g).or_else(|| lf.outlines.glyph_extents(g))
+-            })
++            local_plan = ShapePlan::new(instance, props, &[]);
++            &local_plan
+         };
++        let gb: GlyphBuffer = shape_with_extents(instance, &scale, plan, ub, &|g| {
++            instance
++                .glyf_extents(g)
++                .or_else(|| lf.outlines.glyph_extents(g))
++        });
+ 
+         canvas.reset();
+         let mut pen_x = 0i64;
+@@ -1891,28 +2092,53 @@
+             let gx = round_26_6(pen_x.saturating_add(i64::from(pos.x_offset)));
+             let gy = round_26_6(pen_y.saturating_add(i64::from(pos.y_offset)));
+             match run.mode {
+-                WorkloadMode::GrayUnhinted => match glyph::render(&lf.outlines, gid, ppem, &mut scratch, &mut raster) {
+-                    Ok(bmp) => {
+-                        if bmp.width > 0 && bmp.rows > 0 {
+-                            ok += 1;
+-                            canvas.push(gx + i64::from(bmp.left), gy + i64::from(bmp.top), bmp.width, bmp.rows, bmp.pixels, false);
+-                        } else {
+-                            empty_or_fallback += 1;
++                WorkloadMode::GrayUnhinted => {
++                    match glyph::render(&lf.outlines, gid, ppem, &mut scratch, &mut raster) {
++                        Ok(bmp) => {
++                            if bmp.width > 0 && bmp.rows > 0 {
++                                ok += 1;
++                                canvas.push(
++                                    gx + i64::from(bmp.left),
++                                    gy + i64::from(bmp.top),
++                                    bmp.width,
++                                    bmp.rows,
++                                    bmp.pixels,
++                                    false,
++                                );
++                            } else {
++                                empty_or_fallback += 1;
++                            }
+                         }
++                        Err(_) => errors += 1,
+                     }
+-                    Err(_) => errors += 1,
+-                },
++                }
+                 WorkloadMode::HintedNative => {
+                     let res = lf
+                         .outlines
+-                        .load_with_hint_properties(gid, ppem, HintMode::NativeV40, HintTarget::Normal, &mut scratch, &hint_props)
++                        .load_with_hint_properties(
++                            gid,
++                            ppem,
++                            HintMode::NativeV40,
++                            HintTarget::Normal,
++                            &mut scratch,
++                            &hint_props,
++                        )
+                         .map_err(glyph::RenderError::Outline)
+-                        .and_then(|(info, _)| glyph::render_loaded(info, ppem, &mut scratch, &mut raster));
++                        .and_then(|(info, _)| {
++                            glyph::render_loaded(info, ppem, &mut scratch, &mut raster)
++                        });
+                     match res {
+                         Ok(bmp) => {
+                             if bmp.width > 0 && bmp.rows > 0 {
+                                 ok += 1;
+-                                canvas.push(gx + i64::from(bmp.left), gy + i64::from(bmp.top), bmp.width, bmp.rows, bmp.pixels, false);
++                                canvas.push(
++                                    gx + i64::from(bmp.left),
++                                    gy + i64::from(bmp.top),
++                                    bmp.width,
++                                    bmp.rows,
++                                    bmp.pixels,
++                                    false,
++                                );
+                             } else {
+                                 empty_or_fallback += 1;
+                             }
+@@ -1922,11 +2148,26 @@
+                 }
+                 WorkloadMode::HintedAuto => {
+                     let cache = refs.autohint_caches.get_mut(&run.face_idx).unwrap();
+-                    match glyph::render_auto_hinted(&lf.outlines, gid, ppem, cache, &hint_props, &mut scratch, &mut raster) {
++                    match glyph::render_auto_hinted(
++                        &lf.outlines,
++                        gid,
++                        ppem,
++                        cache,
++                        &hint_props,
++                        &mut scratch,
++                        &mut raster,
++                    ) {
+                         Ok(bmp) => {
+                             if bmp.width > 0 && bmp.rows > 0 {
+                                 ok += 1;
+-                                canvas.push(gx + i64::from(bmp.left), gy + i64::from(bmp.top), bmp.width, bmp.rows, bmp.pixels, false);
++                                canvas.push(
++                                    gx + i64::from(bmp.left),
++                                    gy + i64::from(bmp.top),
++                                    bmp.width,
++                                    bmp.rows,
++                                    bmp.pixels,
++                                    false,
++                                );
+                             } else {
+                                 empty_or_fallback += 1;
+                             }
+@@ -1934,12 +2175,27 @@
+                         Err(_) => errors += 1,
+                     }
+                 }
+-                WorkloadMode::Color => match glyph::render_color(&lf.outlines, gid, ppem, &options, &mut scratch, &mut raster, &mut image) {
++                WorkloadMode::Color => match glyph::render_color(
++                    &lf.outlines,
++                    gid,
++                    ppem,
++                    &options,
++                    &mut scratch,
++                    &mut raster,
++                    &mut image,
++                ) {
+                     Ok(glyph::ColorGlyph::Color) => {
+                         if image.width > 0 && image.rows > 0 {
+                             ok += 1;
+                             any_color = true;
+-                            canvas.push(gx + i64::from(image.left), gy + i64::from(image.top), image.width, image.rows, &image.pixels, true);
++                            canvas.push(
++                                gx + i64::from(image.left),
++                                gy + i64::from(image.top),
++                                image.width,
++                                image.rows,
++                                &image.pixels,
++                                true,
++                            );
+                         } else {
+                             empty_or_fallback += 1;
+                         }
+@@ -1947,7 +2203,14 @@
+                     Ok(glyph::ColorGlyph::Gray(bmp)) => {
+                         if bmp.width > 0 && bmp.rows > 0 {
+                             empty_or_fallback += 1;
+-                            canvas.push(gx + i64::from(bmp.left), gy + i64::from(bmp.top), bmp.width, bmp.rows, bmp.pixels, false);
++                            canvas.push(
++                                gx + i64::from(bmp.left),
++                                gy + i64::from(bmp.top),
++                                bmp.width,
++                                bmp.rows,
++                                bmp.pixels,
++                                false,
++                            );
+                         } else {
+                             empty_or_fallback += 1;
+                         }
+@@ -2052,7 +2315,8 @@
+                 WorkloadMode::Color => 3,
+             }
+         };
+-        let (s, px, o, fb, e) = hb_ft.render_string(ft, &buf, &canvas, run.text.as_bytes(), ft_mode);
++        let (s, px, o, fb, e) =
++            hb_ft.render_string(ft, &buf, &canvas, run.text.as_bytes(), ft_mode);
+         if RECORD {
+             records.push(LineRecord {
+                 ok: o,
+@@ -2081,12 +2345,7 @@
+     }
+ }
+ 
+-fn run_hb_string(
+-    corpus: &Corpus,
+-    refs: &mut RefCache,
+-    runs: &[StringRun],
+-    ppem: u16,
+-) -> RunStats {
++fn run_hb_string(corpus: &Corpus, refs: &mut RefCache, runs: &[StringRun], ppem: u16) -> RunStats {
+     refs.prepare_for_runs(corpus, runs, ppem);
+     let buf = HbBuffer::new();
+     let draw = HbRasterDraw::new();
+@@ -2105,8 +2364,16 @@
+             continue;
+         };
+         let is_color = run.mode == WorkloadMode::Color;
+-        let (s, px, o, fb, e) =
+-            hb_render_string(hb, &buf, &draw, &paint, &canvas, run.text.as_bytes(), ppem, is_color);
++        let (s, px, o, fb, e) = hb_render_string(
++            hb,
++            &buf,
++            &draw,
++            &paint,
++            &canvas,
++            run.text.as_bytes(),
++            ppem,
++            is_color,
++        );
+         ok += o;
+         empty_or_fallback += fb;
+         errors += e;
+@@ -2186,7 +2453,11 @@
+         *kind_counts.entry(f.kind.label()).or_insert(0) += 1;
+     }
+     println!("Face format distribution: {:?}", kind_counts);
+-    println!("Unique renderable cps: {}, unique color cps: {}", corpus.total_unique_cps, corpus.all_color_cps.len());
++    println!(
++        "Unique renderable cps: {}, unique color cps: {}",
++        corpus.total_unique_cps,
++        corpus.all_color_cps.len()
++    );
+     let color_dist: BTreeMap<_, usize> = corpus
+         .color_items_by_kind
+         .iter()
+@@ -2195,7 +2466,9 @@
+     println!("Color glyph entries by format: {:?}", color_dist);
+ 
+     let ns = [1usize, 10, 100, 1000, 10000, 100000];
+-    println!("\n=== 1. Mixed Workload Scaling (ppem={ppem}, color + hinted + unhinted, distinct cps) ===");
++    println!(
++        "\n=== 1. Mixed Workload Scaling (ppem={ppem}, color + hinted + unhinted, distinct cps) ==="
++    );
+     for &n in &ns {
+         let num_seeds = match n {
+             1 => 25,
+@@ -2239,25 +2512,55 @@
+             color_counts
+         );
+ 
+-        let (v, s) = measure_batched(n, &batches, |b| run_sofel_mixed(&corpus, &mut refs, b, ppem));
+-        let u_sofel = print_row("sofel_mixed_cached", n, v, &format!("ok={} fb={} err={} px={}", s.ok, s.empty_or_fallback, s.errors, s.total_pixels));
++        let (v, s) = measure_batched(n, &batches, |b| {
++            run_sofel_mixed(&corpus, &mut refs, b, ppem)
++        });
++        let u_sofel = print_row(
++            "sofel_mixed_cached",
++            n,
++            v,
++            &format!(
++                "ok={} fb={} err={} px={}",
++                s.ok, s.empty_or_fallback, s.errors, s.total_pixels
++            ),
++        );
+ 
+         let (v, s) = measure_batched(n, &batches, |b| run_ft_mixed(&corpus, &mut refs, b, ppem));
+-        let u_ft = print_row("freetype_mixed", n, v, &format!("ok={} fb={} err={} px={}", s.ok, s.empty_or_fallback, s.errors, s.total_pixels));
++        let u_ft = print_row(
++            "freetype_mixed",
++            n,
++            v,
++            &format!(
++                "ok={} fb={} err={} px={}",
++                s.ok, s.empty_or_fallback, s.errors, s.total_pixels
++            ),
++        );
+ 
+         let (v, s) = measure_batched(n, &batches, |b| run_hb_mixed(&corpus, &mut refs, b, ppem));
+-        let u_hb = print_row("harfbuzz_mixed(unhint)", n, v, &format!("ok={} fb={} err={} px={}", s.ok, s.empty_or_fallback, s.errors, s.total_pixels));
++        let u_hb = print_row(
++            "harfbuzz_mixed(unhint)",
++            n,
++            v,
++            &format!(
++                "ok={} fb={} err={} px={}",
++                s.ok, s.empty_or_fallback, s.errors, s.total_pixels
++            ),
++        );
+         println!(
+             "  ratio mixed: sofel/FreeType = {:.3}x, sofel/HarfBuzz(unhint) = {:.3}x",
+             u_sofel / u_ft.max(1e-9),
+             u_sofel / u_hb.max(1e-9)
+         );
+ 
+-        let (v, _) = measure_batched(n, &batches, |b| run_sofel_render_face_cached(&corpus, b, ppem));
++        let (v, _) = measure_batched(n, &batches, |b| {
++            run_sofel_render_face_cached(&corpus, b, ppem)
++        });
+         print_row("sofel_render_face_cached", n, v, "");
+     }
+ 
+-    println!("\n=== 2. Pure 1:1 Engine Comparison Across Scales (ppem={ppem}, outline-capable distinct cps) ===");
++    println!(
++        "\n=== 2. Pure 1:1 Engine Comparison Across Scales (ppem={ppem}, outline-capable distinct cps) ==="
++    );
+     for &n in &ns {
+         let num_seeds = match n {
+             1 => 25,
+@@ -2274,16 +2577,24 @@
+                 sample_outline_stratified(&corpus, n, seed)
+             })
+             .collect();
+-        if let Some(dir) = dump_dir && n == 100_000 {
++        if let Some(dir) = dump_dir
++            && n == 100_000
++        {
+             dump_tsv(&corpus, &batches[0], &dir.join("outline_100000.tsv"));
+         }
+ 
+         println!("\n--- Outline N = {} ---", n);
+-        let (v, _) = measure_batched(n, &batches, |b| run_sofel_single_mode(&corpus, &mut refs, b, ppem, WorkloadMode::GrayUnhinted));
++        let (v, _) = measure_batched(n, &batches, |b| {
++            run_sofel_single_mode(&corpus, &mut refs, b, ppem, WorkloadMode::GrayUnhinted)
++        });
+         let u_s_un = print_row("sofel_unhinted", n, v, "");
+-        let (v, _) = measure_batched(n, &batches, |b| run_ft_single_mode(&corpus, &mut refs, b, ppem, 0));
++        let (v, _) = measure_batched(n, &batches, |b| {
++            run_ft_single_mode(&corpus, &mut refs, b, ppem, 0)
++        });
+         let u_ft_un = print_row("freetype_unhinted", n, v, "");
+-        let (v, _) = measure_batched(n, &batches, |b| run_hb_single_unhinted(&corpus, &mut refs, b, ppem));
++        let (v, _) = measure_batched(n, &batches, |b| {
++            run_hb_single_unhinted(&corpus, &mut refs, b, ppem)
++        });
+         let u_hb_un = print_row("harfbuzz_unhinted", n, v, "");
+         println!(
+             "  ratio unhinted: sofel/FreeType = {:.3}x, sofel/HarfBuzz = {:.3}x",
+@@ -2300,25 +2611,35 @@
+             let s = run_sofel_shape(&corpus, &batches[0], ppem, false);
+             print_row("sofel_shape_unplanned(1)", n, vec![s.elapsed_ns], "");
+         }
+-        let (v, _) = measure_batched(n, &batches, |b| run_hb_shape_and_render(&corpus, &mut refs, b, ppem));
++        let (v, _) = measure_batched(n, &batches, |b| {
++            run_hb_shape_and_render(&corpus, &mut refs, b, ppem)
++        });
+         let u_hb_sh = print_row("harfbuzz_shape_render", n, v, "");
+         println!(
+             "  ratio shape+render (warm): sofel/HarfBuzz = {:.3}x",
+             u_s_sh / u_hb_sh.max(1e-9)
+         );
+ 
+-        let (v, _) = measure_batched(n, &batches, |b| run_sofel_single_mode(&corpus, &mut refs, b, ppem, WorkloadMode::HintedNative));
++        let (v, _) = measure_batched(n, &batches, |b| {
++            run_sofel_single_mode(&corpus, &mut refs, b, ppem, WorkloadMode::HintedNative)
++        });
+         let u_s_hn = print_row("sofel_hint_native_v40", n, v, "");
+-        let (v, _) = measure_batched(n, &batches, |b| run_ft_single_mode(&corpus, &mut refs, b, ppem, 1));
++        let (v, _) = measure_batched(n, &batches, |b| {
++            run_ft_single_mode(&corpus, &mut refs, b, ppem, 1)
++        });
+         let u_ft_hn = print_row("freetype_hint_default", n, v, "");
+         println!(
+             "  ratio native hint: sofel/FreeType = {:.3}x",
+             u_s_hn / u_ft_hn.max(1e-9)
+         );
+ 
+-        let (v, _) = measure_batched(n, &batches, |b| run_sofel_single_mode(&corpus, &mut refs, b, ppem, WorkloadMode::HintedAuto));
++        let (v, _) = measure_batched(n, &batches, |b| {
++            run_sofel_single_mode(&corpus, &mut refs, b, ppem, WorkloadMode::HintedAuto)
++        });
+         let u_s_ha = print_row("sofel_hint_auto", n, v, "");
+-        let (v, _) = measure_batched(n, &batches, |b| run_ft_single_mode(&corpus, &mut refs, b, ppem, 2));
++        let (v, _) = measure_batched(n, &batches, |b| {
++            run_ft_single_mode(&corpus, &mut refs, b, ppem, 2)
++        });
+         let u_ft_ha = print_row("freetype_hint_auto", n, v, "");
+         println!(
+             "  ratio auto hint: sofel/FreeType = {:.3}x",
+@@ -2343,14 +2664,33 @@
+         let batches = vec![items];
+         println!("\n--- Color format: {} (n={}) ---", ck.label(), n);
+ 
+-        let (v, s) = measure_batched(n, &batches, |b| run_sofel_single_mode(&corpus, &mut refs, b, ppem, WorkloadMode::Color));
+-        let u_s = print_row(&format!("sofel_{}", ck.label()), n, v, &format!("ok={} fb={} err={}", s.ok, s.empty_or_fallback, s.errors));
++        let (v, s) = measure_batched(n, &batches, |b| {
++            run_sofel_single_mode(&corpus, &mut refs, b, ppem, WorkloadMode::Color)
++        });
++        let u_s = print_row(
++            &format!("sofel_{}", ck.label()),
++            n,
++            v,
++            &format!("ok={} fb={} err={}", s.ok, s.empty_or_fallback, s.errors),
++        );
+ 
+         let (v, s) = measure_batched(n, &batches, |b| run_hb_color(&corpus, &mut refs, b, ppem));
+-        let u_hb = print_row(&format!("hb_{}", ck.label()), n, v, &format!("ok={} fb={} err={}", s.ok, s.empty_or_fallback, s.errors));
++        let u_hb = print_row(
++            &format!("hb_{}", ck.label()),
++            n,
++            v,
++            &format!("ok={} fb={} err={}", s.ok, s.empty_or_fallback, s.errors),
++        );
+ 
+-        let (v, s) = measure_batched(n, &batches, |b| run_ft_single_mode(&corpus, &mut refs, b, ppem, 3));
+-        let u_ft = print_row(&format!("ft_{}", ck.label()), n, v, &format!("ok={} fb={} err={}", s.ok, s.empty_or_fallback, s.errors));
++        let (v, s) = measure_batched(n, &batches, |b| {
++            run_ft_single_mode(&corpus, &mut refs, b, ppem, 3)
++        });
++        let u_ft = print_row(
++            &format!("ft_{}", ck.label()),
++            n,
++            v,
++            &format!("ok={} fb={} err={}", s.ok, s.empty_or_fallback, s.errors),
++        );
+ 
+         println!(
+             "  ratio color {}: sofel/HarfBuzz = {:.3}x, sofel/FreeType = {:.3}x",
+@@ -2363,7 +2703,9 @@
+         dump_tsv(&corpus, &all_color_dump, &dir.join("color_formats.tsv"));
+     }
+ 
+-    println!("\n=== 4. String Run Comparison Across Scales (ppem={ppem}, outline multi-char runs, distinct cps) ===");
++    println!(
++        "\n=== 4. String Run Comparison Across Scales (ppem={ppem}, outline multi-char runs, distinct cps) ==="
++    );
+     for &n in &ns {
+         let num_seeds = match n {
+             1 => 25,
+@@ -2380,7 +2722,9 @@
+                 sample_string_runs(&corpus, n, seed, false)
+             })
+             .collect();
+-        if let Some(dir) = dump_dir && n == 100_000 {
++        if let Some(dir) = dump_dir
++            && n == 100_000
++        {
+             dump_string_tsv(&corpus, &batches[0], &dir.join("string_outline_100000.tsv"));
+         }
+         let rep = &batches[0];
+@@ -2394,22 +2738,52 @@
+             scripts_seen.len()
+         );
+ 
+-        let (v, s) = measure_batched(n, &batches, |b| run_sofel_string(&corpus, &mut refs, b, ppem, true));
+-        let u_s_warm = print_row("sofel_string_unhint_warm", n, v, &format!("ok={} fb={} err={} px={}", s.ok, s.empty_or_fallback, s.errors, s.total_pixels));
++        let (v, s) = measure_batched(n, &batches, |b| {
++            run_sofel_string(&corpus, &mut refs, b, ppem, true)
++        });
++        let u_s_warm = print_row(
++            "sofel_string_unhint_warm",
++            n,
++            v,
++            &format!(
++                "ok={} fb={} err={} px={}",
++                s.ok, s.empty_or_fallback, s.errors, s.total_pixels
++            ),
++        );
+ 
+         let u_s_unp = if n <= 10_000 {
+-            let (v, _) = measure_batched(n, &batches, |b| run_sofel_string(&corpus, &mut refs, b, ppem, false));
++            let (v, _) = measure_batched(n, &batches, |b| {
++                run_sofel_string(&corpus, &mut refs, b, ppem, false)
++            });
+             print_row("sofel_string_unplanned", n, v, "")
+         } else {
+             let st = run_sofel_string(&corpus, &mut refs, &batches[0], ppem, false);
+             print_row("sofel_string_unplanned(1)", n, vec![st.elapsed_ns], "")
+         };
+ 
+-        let (v, s) = measure_batched(n, &batches, |b| run_hb_ft_string(&corpus, &mut refs, b, ppem, false));
+-        let u_hb_ft = print_row("hb_ft_string_unhinted", n, v, &format!("ok={} fb={} err={} px={}", s.ok, s.empty_or_fallback, s.errors, s.total_pixels));
++        let (v, s) = measure_batched(n, &batches, |b| {
++            run_hb_ft_string(&corpus, &mut refs, b, ppem, false)
++        });
++        let u_hb_ft = print_row(
++            "hb_ft_string_unhinted",
++            n,
++            v,
++            &format!(
++                "ok={} fb={} err={} px={}",
++                s.ok, s.empty_or_fallback, s.errors, s.total_pixels
++            ),
++        );
+ 
+         let (v, s) = measure_batched(n, &batches, |b| run_hb_string(&corpus, &mut refs, b, ppem));
+-        let u_hb = print_row("hb_string_unhinted", n, v, &format!("ok={} fb={} err={} px={}", s.ok, s.empty_or_fallback, s.errors, s.total_pixels));
++        let u_hb = print_row(
++            "hb_string_unhinted",
++            n,
++            v,
++            &format!(
++                "ok={} fb={} err={} px={}",
++                s.ok, s.empty_or_fallback, s.errors, s.total_pixels
++            ),
++        );
+         println!(
+             "  ratio string outline: sofel(warm)/HB+FT = {:.3}x, sofel(warm)/HB = {:.3}x, sofel(unplan)/warm = {:.3}x",
+             u_s_warm / u_hb_ft.max(1e-9),
+@@ -2418,7 +2792,9 @@
+         );
+     }
+ 
+-    println!("\n=== 5. Mixed String Run Comparison Across Scales (ppem={ppem}, unhint + hints + color, distinct cps) ===");
++    println!(
++        "\n=== 5. Mixed String Run Comparison Across Scales (ppem={ppem}, unhint + hints + color, distinct cps) ==="
++    );
+     for &n in &ns {
+         let num_seeds = match n {
+             1 => 25,
+@@ -2435,7 +2811,9 @@
+                 sample_string_runs(&corpus, n, seed, true)
+             })
+             .collect();
+-        if let Some(dir) = dump_dir && n == 100_000 {
++        if let Some(dir) = dump_dir
++            && n == 100_000
++        {
+             dump_string_tsv(&corpus, &batches[0], &dir.join("string_mixed_100000.tsv"));
+         }
+         let rep = &batches[0];
+@@ -2461,14 +2839,42 @@
+             color_chars
+         );
+ 
+-        let (v, s) = measure_batched(n, &batches, |b| run_sofel_string(&corpus, &mut refs, b, ppem, true));
+-        let u_s_mix = print_row("sofel_string_mixed_warm", n, v, &format!("ok={} fb={} err={} px={}", s.ok, s.empty_or_fallback, s.errors, s.total_pixels));
++        let (v, s) = measure_batched(n, &batches, |b| {
++            run_sofel_string(&corpus, &mut refs, b, ppem, true)
++        });
++        let u_s_mix = print_row(
++            "sofel_string_mixed_warm",
++            n,
++            v,
++            &format!(
++                "ok={} fb={} err={} px={}",
++                s.ok, s.empty_or_fallback, s.errors, s.total_pixels
++            ),
++        );
+ 
+-        let (v, s) = measure_batched(n, &batches, |b| run_hb_ft_string(&corpus, &mut refs, b, ppem, true));
+-        let u_hb_ft_mix = print_row("hb_ft_string_mixed", n, v, &format!("ok={} fb={} err={} px={}", s.ok, s.empty_or_fallback, s.errors, s.total_pixels));
++        let (v, s) = measure_batched(n, &batches, |b| {
++            run_hb_ft_string(&corpus, &mut refs, b, ppem, true)
++        });
++        let u_hb_ft_mix = print_row(
++            "hb_ft_string_mixed",
++            n,
++            v,
++            &format!(
++                "ok={} fb={} err={} px={}",
++                s.ok, s.empty_or_fallback, s.errors, s.total_pixels
++            ),
++        );
+ 
+         let (v, s) = measure_batched(n, &batches, |b| run_hb_string(&corpus, &mut refs, b, ppem));
+-        let u_hb_mix = print_row("hb_string_mixed(unhint)", n, v, &format!("ok={} fb={} err={} px={}", s.ok, s.empty_or_fallback, s.errors, s.total_pixels));
++        let u_hb_mix = print_row(
++            "hb_string_mixed(unhint)",
++            n,
++            v,
++            &format!(
++                "ok={} fb={} err={} px={}",
++                s.ok, s.empty_or_fallback, s.errors, s.total_pixels
++            ),
++        );
+         println!(
+             "  ratio string mixed: sofel/HB+FT = {:.3}x, sofel/HB(unhint) = {:.3}x",
+             u_s_mix / u_hb_ft_mix.max(1e-9),
+@@ -2629,9 +3035,20 @@
+     let corpus = load_corpus();
+     let mut refs = RefCache::new();
+     let mixed = sample_mixed_stratified(&corpus, 100_000, 0x50FE_2000_0000_0000 + 100_000 * 1000);
+-    let outlines = sample_outline_stratified(&corpus, 100_000, 0x50FE_3000_0000_0000 + 100_000 * 1000);
+-    let str_outlines = sample_string_runs(&corpus, 100_000, 0x50FE_4000_0000_0000 + 100_000 * 1000, false);
+-    let str_mixed = sample_string_runs(&corpus, 100_000, 0x50FE_5000_0000_0000 + 100_000 * 1000, true);
++    let outlines =
++        sample_outline_stratified(&corpus, 100_000, 0x50FE_3000_0000_0000 + 100_000 * 1000);
++    let str_outlines = sample_string_runs(
++        &corpus,
++        100_000,
++        0x50FE_4000_0000_0000 + 100_000 * 1000,
++        false,
++    );
++    let str_mixed = sample_string_runs(
++        &corpus,
++        100_000,
++        0x50FE_5000_0000_0000 + 100_000 * 1000,
++        true,
++    );
+     let mut all_color = Vec::new();
+     for v in corpus.color_items_by_kind.values() {
+         all_color.extend(v.iter().take(2000).copied());
+@@ -2646,9 +3063,26 @@
+     let _ = run_sofel_mixed(&corpus, &mut refs, &mixed[..1000], 32);
+     let _ = run_ft_mixed(&corpus, &mut refs, &mixed[..1000], 32);
+     let _ = run_hb_mixed(&corpus, &mut refs, &mixed[..1000], 32);
+-    let _ = run_sofel_string(&corpus, &mut refs, &str_mixed[..20.min(str_mixed.len())], 32, true);
+-    let _ = run_hb_ft_string(&corpus, &mut refs, &str_mixed[..20.min(str_mixed.len())], 32, true);
+-    let _ = run_hb_string(&corpus, &mut refs, &str_mixed[..20.min(str_mixed.len())], 32);
++    let _ = run_sofel_string(
++        &corpus,
++        &mut refs,
++        &str_mixed[..20.min(str_mixed.len())],
++        32,
++        true,
++    );
++    let _ = run_hb_ft_string(
++        &corpus,
++        &mut refs,
++        &str_mixed[..20.min(str_mixed.len())],
++        32,
++        true,
++    );
++    let _ = run_hb_string(
++        &corpus,
++        &mut refs,
++        &str_mixed[..20.min(str_mixed.len())],
++        32,
++    );
+ 
+     if rust_alloc {
+         let mut warm_bt = [std::ptr::null_mut::<c_void>(); 4];
+@@ -2674,20 +3108,78 @@
+         }
+         match mode {
+             "baseline_noop" => {}
+-            "sofel_mixed_cached" => { black_box(run_sofel_mixed(&corpus, &mut refs, &mixed, 32).pixel_sum); }
+-            "sofel_outline_cached" => { black_box(run_sofel_single_mode(&corpus, &mut refs, &outlines, 32, WorkloadMode::GrayUnhinted).pixel_sum); }
+-            "sofel_render_face_cached" => { black_box(run_sofel_render_face_cached(&corpus, &outlines, 32).pixel_sum); }
+-            "sofel_shape_unplanned" => { black_box(run_sofel_shape(&corpus, &outlines[..10_000], 32, false).pixel_sum); }
+-            "sofel_hint_native" => { black_box(run_sofel_single_mode(&corpus, &mut refs, &outlines[..20_000], 32, WorkloadMode::HintedNative).pixel_sum); }
+-            "sofel_hint_auto" => { black_box(run_sofel_single_mode(&corpus, &mut refs, &outlines[..20_000], 32, WorkloadMode::HintedAuto).pixel_sum); }
+-            "sofel_color" => { black_box(run_sofel_single_mode(&corpus, &mut refs, &all_color, 32, WorkloadMode::Color).pixel_sum); }
+-            "freetype_mixed" => { black_box(run_ft_mixed(&corpus, &mut refs, &mixed, 32).pixel_sum); }
+-            "harfbuzz_mixed" => { black_box(run_hb_mixed(&corpus, &mut refs, &mixed, 32).pixel_sum); }
+-            "sofel_string_unhinted" => { black_box(run_sofel_string(&corpus, &mut refs, &str_outlines, 32, true).pixel_sum); }
+-            "sofel_string_mixed" => { black_box(run_sofel_string(&corpus, &mut refs, &str_mixed, 32, true).pixel_sum); }
+-            "hb_ft_string_unhinted" => { black_box(run_hb_ft_string(&corpus, &mut refs, &str_outlines, 32, false).pixel_sum); }
+-            "hb_ft_string_mixed" => { black_box(run_hb_ft_string(&corpus, &mut refs, &str_mixed, 32, true).pixel_sum); }
+-            "hb_string_mixed" => { black_box(run_hb_string(&corpus, &mut refs, &str_mixed, 32).pixel_sum); }
++            "sofel_mixed_cached" => {
++                black_box(run_sofel_mixed(&corpus, &mut refs, &mixed, 32).pixel_sum);
++            }
++            "sofel_outline_cached" => {
++                black_box(
++                    run_sofel_single_mode(
++                        &corpus,
++                        &mut refs,
++                        &outlines,
++                        32,
++                        WorkloadMode::GrayUnhinted,
++                    )
++                    .pixel_sum,
++                );
++            }
++            "sofel_render_face_cached" => {
++                black_box(run_sofel_render_face_cached(&corpus, &outlines, 32).pixel_sum);
++            }
++            "sofel_shape_unplanned" => {
++                black_box(run_sofel_shape(&corpus, &outlines[..10_000], 32, false).pixel_sum);
++            }
++            "sofel_hint_native" => {
++                black_box(
++                    run_sofel_single_mode(
++                        &corpus,
++                        &mut refs,
++                        &outlines[..20_000],
++                        32,
++                        WorkloadMode::HintedNative,
++                    )
++                    .pixel_sum,
++                );
++            }
++            "sofel_hint_auto" => {
++                black_box(
++                    run_sofel_single_mode(
++                        &corpus,
++                        &mut refs,
++                        &outlines[..20_000],
++                        32,
++                        WorkloadMode::HintedAuto,
++                    )
++                    .pixel_sum,
++                );
++            }
++            "sofel_color" => {
++                black_box(
++                    run_sofel_single_mode(&corpus, &mut refs, &all_color, 32, WorkloadMode::Color)
++                        .pixel_sum,
++                );
++            }
++            "freetype_mixed" => {
++                black_box(run_ft_mixed(&corpus, &mut refs, &mixed, 32).pixel_sum);
++            }
++            "harfbuzz_mixed" => {
++                black_box(run_hb_mixed(&corpus, &mut refs, &mixed, 32).pixel_sum);
++            }
++            "sofel_string_unhinted" => {
++                black_box(run_sofel_string(&corpus, &mut refs, &str_outlines, 32, true).pixel_sum);
++            }
++            "sofel_string_mixed" => {
++                black_box(run_sofel_string(&corpus, &mut refs, &str_mixed, 32, true).pixel_sum);
++            }
++            "hb_ft_string_unhinted" => {
++                black_box(run_hb_ft_string(&corpus, &mut refs, &str_outlines, 32, false).pixel_sum);
++            }
++            "hb_ft_string_mixed" => {
++                black_box(run_hb_ft_string(&corpus, &mut refs, &str_mixed, 32, true).pixel_sum);
++            }
++            "hb_string_mixed" => {
++                black_box(run_hb_string(&corpus, &mut refs, &str_mixed, 32).pixel_sum);
++            }
+             _ => panic!("unknown profile mode: {mode}"),
+         }
+         iters += 1;
+@@ -2703,7 +3195,10 @@
+         };
+         let fn_addr = run_profile as *const c_void;
+         unsafe { dladdr(fn_addr, &mut info) };
+-        println!("ALLOC_MODE\t{}\tLOAD_BASE\t{:#x}", mode, info.dli_fbase as usize);
++        println!(
++            "ALLOC_MODE\t{}\tLOAD_BASE\t{:#x}",
++            mode, info.dli_fbase as usize
++        );
+         if let Ok(mut guard) = ALLOC_TABLE.lock() {
+             if let Some(tbl) = guard.take() {
+                 println!(
+@@ -2743,7 +3238,10 @@
+         fn proc_pid_rusage(pid: i32, flavor: i32, buffer: *mut RusageInfo) -> i32;
+         fn getpid() -> i32;
+     }
+-    let mut info = RusageInfo { uuid: [0; 16], rest: [0; 40] };
++    let mut info = RusageInfo {
++        uuid: [0; 16],
++        rest: [0; 40],
++    };
+     if unsafe { proc_pid_rusage(getpid(), 4, &mut info) } == 0 {
+         (info.rest[30], info.rest[29])
+     } else {
+@@ -2765,7 +3263,11 @@
+         let _ = run_sofel_string(&corpus, &mut refs, &runs, 32, true);
+         let _ = run_hb_ft_string(&corpus, &mut refs, &runs, 32, false);
+         for round in 0..5 {
+-            let order = if round % 2 == 0 { ["sofel", "hb_ft"] } else { ["hb_ft", "sofel"] };
++            let order = if round % 2 == 0 {
++                ["sofel", "hb_ft"]
++            } else {
++                ["hb_ft", "sofel"]
++            };
+             for side in order {
+                 let (cycles_before, instructions_before) = cpu_counters();
+                 let start = Instant::now();
+@@ -2780,7 +3282,11 @@
+                     "PAIR N={n} round={round} side={side} ns={ns} cycles={} instructions={} ok={} fb={} err={} px={} pixel_sum={}",
+                     cycles_after.saturating_sub(cycles_before),
+                     instructions_after.saturating_sub(instructions_before),
+-                    stats.ok, stats.empty_or_fallback, stats.errors, stats.total_pixels, stats.pixel_sum,
++                    stats.ok,
++                    stats.empty_or_fallback,
++                    stats.errors,
++                    stats.total_pixels,
++                    stats.pixel_sum,
+                 );
+             }
+         }
+@@ -2797,15 +3303,31 @@
+         let mut sofel_lines = Vec::with_capacity(runs.len());
+         let mut hb_ft_lines = Vec::with_capacity(runs.len());
+         let sofel = run_sofel_string_with_images::<true>(
+-            &corpus, &mut refs, &runs, 32, true, &mut sofel_lines,
++            &corpus,
++            &mut refs,
++            &runs,
++            32,
++            true,
++            &mut sofel_lines,
+         );
+         let hb_ft = run_hb_ft_string_with_images::<true>(
+-            &corpus, &mut refs, &runs, 32, false, &mut hb_ft_lines,
++            &corpus,
++            &mut refs,
++            &runs,
++            32,
++            false,
++            &mut hb_ft_lines,
+         );
+         let normal_sofel = run_sofel_string(&corpus, &mut refs, &runs, 32, true);
+         let normal_hb_ft = run_hb_ft_string(&corpus, &mut refs, &runs, 32, false);
+         let stats_of = |stats: &RunStats| {
+-            (stats.ok, stats.empty_or_fallback, stats.errors, stats.pixel_sum, stats.total_pixels)
++            (
++                stats.ok,
++                stats.empty_or_fallback,
++                stats.errors,
++                stats.pixel_sum,
++                stats.total_pixels,
++            )
+         };
+         let normal_equal = stats_of(&sofel) == stats_of(&normal_sofel)
+             && stats_of(&hb_ft) == stats_of(&normal_hb_ft);
+@@ -2815,42 +3337,247 @@
+         for (index, (ours, theirs)) in sofel_lines.iter().zip(&hb_ft_lines).enumerate() {
+             if ours == theirs && ours.image.is_some() {
+                 equal += 1;
+-            } else if ours.values_match(theirs) && (ours.image.is_none() || theirs.image.is_none()) {
++            } else if ours.values_match(theirs) && (ours.image.is_none() || theirs.image.is_none())
++            {
+                 unverified += 1;
+                 if unverified == 1 {
+-                    println!("UNVERIFIED N={n} run={index} face={} text={:?} sofel={} hb_ft={}",
+-                        runs[index].face_idx, runs[index].text, ours.summary(), theirs.summary());
++                    println!(
++                        "UNVERIFIED N={n} run={index} face={} text={:?} sofel={} hb_ft={}",
++                        runs[index].face_idx,
++                        runs[index].text,
++                        ours.summary(),
++                        theirs.summary()
++                    );
+                 }
+             } else {
+                 different += 1;
+                 if different == 1 {
+-                    let first_byte = ours.image.as_ref().zip(theirs.image.as_ref()).and_then(|(a, b)| {
+-                        a.3.iter().zip(&b.3).position(|(x, y)| x != y)
+-                    });
+-                    println!("DIFFERENT N={n} run={index} face={} text={:?} first_byte={first_byte:?} sofel={} hb_ft={}",
+-                        runs[index].face_idx, runs[index].text, ours.summary(), theirs.summary());
++                    let first_byte = ours
++                        .image
++                        .as_ref()
++                        .zip(theirs.image.as_ref())
++                        .and_then(|(a, b)| a.3.iter().zip(&b.3).position(|(x, y)| x != y));
++                    println!(
++                        "DIFFERENT N={n} run={index} face={} text={:?} first_byte={first_byte:?} sofel={} hb_ft={}",
++                        runs[index].face_idx,
++                        runs[index].text,
++                        ours.summary(),
++                        theirs.summary()
++                    );
+                 }
+             }
+         }
+         let recorded = sofel_lines.len().min(hb_ft_lines.len());
+         unverified += runs.len() - recorded;
+         let stats_equal = (
+-            sofel.ok, sofel.empty_or_fallback, sofel.errors, sofel.pixel_sum, sofel.total_pixels,
++            sofel.ok,
++            sofel.empty_or_fallback,
++            sofel.errors,
++            sofel.pixel_sum,
++            sofel.total_pixels,
+         ) == (
+-            hb_ft.ok, hb_ft.empty_or_fallback, hb_ft.errors, hb_ft.pixel_sum, hb_ft.total_pixels,
++            hb_ft.ok,
++            hb_ft.empty_or_fallback,
++            hb_ft.errors,
++            hb_ft.pixel_sum,
++            hb_ft.total_pixels,
+         );
+         println!(
+             "VERIFY N={n} runs={} equal={equal} different={different} unverified={unverified} stats_equal={stats_equal} normal_equal={normal_equal} sofel_ns={} hb_ft_ns={}",
+-            runs.len(), sofel.elapsed_ns, hb_ft.elapsed_ns,
++            runs.len(),
++            sofel.elapsed_ns,
++            hb_ft.elapsed_ns,
+         );
+         all_equal &= equal == runs.len() && stats_equal && normal_equal;
+     }
+     all_equal
+ }
+ 
++fn verify_string_plan_reuse() -> bool {
++    let corpus = load_corpus();
++    let mut refs = RefCache::new();
++    let mut all_equal = true;
++    for n in [100usize, 1_000, 10_000] {
++        let seed = 0x50FE_4000_0000_0000u64.wrapping_add((n as u64) * 1_000);
++        let runs = sample_string_runs(&corpus, n, seed, false);
++        let mut old_lines = Vec::with_capacity(runs.len());
++        let mut cold_lines = Vec::with_capacity(runs.len());
++        let mut warm_lines = Vec::with_capacity(runs.len());
++        let old = run_sofel_string_with_images::<true>(
++            &corpus,
++            &mut refs,
++            &runs,
++            32,
++            true,
++            &mut old_lines,
++        );
++        let mut plans = StringPlanCache::new(&corpus);
++        let cold = run_sofel_string_with_images_plans::<true>(
++            &corpus,
++            &mut refs,
++            &runs,
++            32,
++            true,
++            &mut cold_lines,
++            Some(&mut plans),
++        );
++        let cold_misses = plans.misses;
++        let cold_prepare_ns = plans.prepare_ns;
++        let warm = run_sofel_string_with_images_plans::<true>(
++            &corpus,
++            &mut refs,
++            &runs,
++            32,
++            true,
++            &mut warm_lines,
++            Some(&mut plans),
++        );
++        let stat_values = |s: &RunStats| {
++            (
++                s.ok,
++                s.empty_or_fallback,
++                s.errors,
++                s.pixel_sum,
++                s.total_pixels,
++            )
++        };
++        let equal = old_lines == cold_lines
++            && old_lines == warm_lines
++            && old_lines.len() == runs.len()
++            && stat_values(&old) == stat_values(&cold)
++            && stat_values(&old) == stat_values(&warm);
++        let first_different = old_lines
++            .iter()
++            .zip(&cold_lines)
++            .zip(&warm_lines)
++            .position(|((a, b), c)| a != b || a != c);
++        println!(
++            "PLAN_VERIFY N={n} seed={seed} equal={equal} first_different={first_different:?} old_ns={} cold_ns={} warm_ns={} cold_misses={cold_misses} warm_hits={} prepare_ns={cold_prepare_ns} plan_count={}",
++            old.elapsed_ns,
++            cold.elapsed_ns,
++            warm.elapsed_ns,
++            plans.hits,
++            plans.plans.len()
++        );
++        all_equal &= equal;
++    }
++    all_equal
++}
++
++fn pair_string_plan_reuse(n: usize) {
++    let corpus = load_corpus();
++    let mut refs = RefCache::new();
++    let seed = 0x50FE_4000_0000_0000u64.wrapping_add((n as u64) * 1_000);
++    let runs = sample_string_runs(&corpus, n, seed, false);
++    refs.prepare_for_runs(&corpus, &runs, 32);
++    let mut plans = StringPlanCache::new(&corpus);
++    println!(
++        "PLAN_PAIR_INPUT N={n} seed={seed} ppem=32 mixed=false warm_refs=true first_new_call=cold"
++    );
++    for round in 0..5 {
++        let order = if round % 2 == 0 {
++            ["old", "new", "hb_ft"]
++        } else {
++            ["hb_ft", "new", "old"]
++        };
++        for side in order {
++            let before = (plans.hits, plans.misses, plans.prepare_ns);
++            let (cycles_before, instructions_before) = cpu_counters();
++            let start = Instant::now();
++            let stats = match side {
++                "old" => run_sofel_string(&corpus, &mut refs, &runs, 32, true),
++                "new" => run_sofel_string_with_images_plans::<false>(
++                    &corpus,
++                    &mut refs,
++                    &runs,
++                    32,
++                    true,
++                    &mut Vec::new(),
++                    Some(&mut plans),
++                ),
++                _ => run_hb_ft_string(&corpus, &mut refs, &runs, 32, false),
++            };
++            let ns = start.elapsed().as_nanos();
++            let (cycles_after, instructions_after) = cpu_counters();
++            println!(
++                "PLAN_PAIR N={n} seed={seed} round={round} side={side} ns={ns} internal_ns={} cycles={} instructions={} hits={} misses={} prepare_ns={} ok={} fb={} err={} px={} pixel_sum={}",
++                stats.elapsed_ns,
++                cycles_after.saturating_sub(cycles_before),
++                instructions_after.saturating_sub(instructions_before),
++                plans.hits - before.0,
++                plans.misses - before.1,
++                plans.prepare_ns - before.2,
++                stats.ok,
++                stats.empty_or_fallback,
++                stats.errors,
++                stats.total_pixels,
++                stats.pixel_sum
++            );
++        }
++    }
++}
++
++fn profile_string_plan_reuse(secs: u64, n: usize, reuse: bool) {
++    let corpus = load_corpus();
++    let mut refs = RefCache::new();
++    let seed = 0x50FE_4000_0000_0000u64.wrapping_add((n as u64) * 1_000);
++    let runs = sample_string_runs(&corpus, n, seed, false);
++    let mut plans = StringPlanCache::new(&corpus);
++    let _ = run_sofel_string_with_images_plans::<false>(
++        &corpus,
++        &mut refs,
++        &runs,
++        32,
++        true,
++        &mut Vec::new(),
++        Some(&mut plans),
++    );
++    eprintln!(
++        "PROFILE_READY pid={} mode=string_plan_reuse reuse={reuse} N={n} seed={seed} plans={} prepare_ns={}",
++        std::process::id(),
++        plans.plans.len(),
++        plans.prepare_ns
++    );
++    let deadline = Instant::now() + Duration::from_secs(secs);
++    let mut iters = 0usize;
++    while Instant::now() < deadline {
++        let stats = if reuse {
++            run_sofel_string_with_images_plans::<false>(
++                &corpus,
++                &mut refs,
++                &runs,
++                32,
++                true,
++                &mut Vec::new(),
++                Some(&mut plans),
++            )
++        } else {
++            run_sofel_string(&corpus, &mut refs, &runs, 32, true)
++        };
++        black_box(stats.pixel_sum);
++        iters += 1;
++    }
++    eprintln!(
++        "PROFILE_DONE mode=string_plan_reuse iters={iters} hits={} misses={} prepare_ns={}",
++        plans.hits, plans.misses, plans.prepare_ns
++    );
++}
++
+ fn main() {
+     let args: Vec<String> = env::args().collect();
+-    if args.len() >= 2 && args[1] == "--verify-hb-ft-strings" {
++    if args.len() >= 2 && args[1] == "--verify-string-plan-reuse" {
++        if !verify_string_plan_reuse() {
++            std::process::exit(1);
++        }
++    } else if args.len() >= 2 && args[1] == "--paired-string-plan-reuse" {
++        let n = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(1_000);
++        pair_string_plan_reuse(n);
++    } else if args.len() >= 2 && args[1] == "--profile-string-plan-reuse" {
++        let secs = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(6);
++        let n = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(1_000);
++        let reuse = args.get(4).is_none_or(|mode| mode != "baseline");
++        profile_string_plan_reuse(secs, n, reuse);
++    } else if args.len() >= 2 && args[1] == "--verify-hb-ft-strings" {
+         if !verify_hb_ft_strings() {
+             std::process::exit(1);
+         }

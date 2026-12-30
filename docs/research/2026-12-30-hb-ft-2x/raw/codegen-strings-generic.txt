@@ -1,0 +1,43 @@
+
+=== 4. String Run Comparison Across Scales (ppem=32, outline multi-char runs, distinct cps) ===
+
+--- String Outline N = 100 (runs=6, faces=6, scripts=6) ---
+sofel_string_unhint_warm   N=100     med=    2.9293 ms (min=   0.5870, max=   9.5509) |   29.293 us/ch |    34137.8 ch/s | ok=102 fb=0 err=0 px=128770 pixel_sum=5886439
+sofel_string_unplanned     N=100     med=    1.1152 ms (min=   0.4920, max=  26.2573) |   11.152 us/ch |    89669.0 ch/s | 
+hb_ft_string_unhinted      N=100     med=    6.3169 ms (min=   0.5434, max=  24.1049) |   63.169 us/ch |    15830.5 ch/s | ok=102 fb=0 err=0 px=128770 pixel_sum=5886439
+hb_string_unhinted         N=100     med=    3.0342 ms (min=   0.6463, max=  13.2614) |   30.342 us/ch |    32957.5 ch/s | ok=102 fb=0 err=0 px=128713 pixel_sum=5886320
+  ratio string outline: sofel(warm)/HB+FT = 0.464x, sofel(warm)/HB = 0.965x, sofel(unplan)/warm = 0.381x
+
+--- String Outline N = 1000 (runs=52, faces=51, scripts=52) ---
+sofel_string_unhint_warm   N=1000    med=   83.7763 ms (min=  11.7727, max= 150.5167) |   83.776 us/ch |    11936.6 ch/s | ok=1023 fb=3 err=0 px=723902 pixel_sum=35331572
+sofel_string_unplanned     N=1000    med=  101.9198 ms (min=   7.3828, max= 160.5301) |  101.920 us/ch |     9811.6 ch/s | 
+hb_ft_string_unhinted      N=1000    med=   65.6641 ms (min=   7.1530, max=  83.4757) |   65.664 us/ch |    15229.0 ch/s | ok=1023 fb=3 err=0 px=723902 pixel_sum=35331572
+hb_string_unhinted         N=1000    med=   74.0023 ms (min=  46.9481, max=  95.3376) |   74.002 us/ch |    13513.1 ch/s | ok=1023 fb=3 err=0 px=723691 pixel_sum=35320800
+  ratio string outline: sofel(warm)/HB+FT = 1.276x, sofel(warm)/HB = 1.132x, sofel(unplan)/warm = 1.217x
+
+--- String Outline N = 10000 (runs=597, faces=264, scripts=142) ---
+sofel_string_unhint_warm   N=10000   med=  789.8069 ms (min= 387.2803, max= 824.2305) |   78.981 us/ch |    12661.3 ch/s | ok=10133 fb=28 err=0 px=7493012 pixel_sum=364597223
+sofel_string_unplanned     N=10000   med=  703.5964 ms (min= 539.0979, max= 817.8124) |   70.360 us/ch |    14212.7 ch/s | 
+hb_ft_string_unhinted      N=10000   med=  893.2455 ms (min= 759.4470, max= 995.5273) |   89.325 us/ch |    11195.1 ch/s | ok=10133 fb=28 err=0 px=7493052 pixel_sum=364597857
+hb_string_unhinted         N=10000   med=  320.9455 ms (min= 197.1000, max= 329.8753) |   32.095 us/ch |    31157.9 ch/s | ok=10133 fb=28 err=0 px=7489390 pixel_sum=364519186
+  ratio string outline: sofel(warm)/HB+FT = 0.884x, sofel(warm)/HB = 2.461x, sofel(unplan)/warm = 0.891x
+
+=== 5. Mixed String Run Comparison Across Scales (ppem=32, unhint + hints + color, distinct cps) ===
+
+--- String Mixed N = 100 (runs=8, faces=8, scripts=8, modes={"color": 5, "gray_unhinted": 38, "hinted_auto": 20, "hinted_native": 37}, color={"sbix": 5}) ---
+sofel_string_mixed_warm    N=100     med=    3.5456 ms (min=   0.7636, max=  15.9765) |   35.456 us/ch |    28204.0 ch/s | ok=102 fb=0 err=0 px=70905 pixel_sum=5278548
+hb_ft_string_mixed         N=100     med=    1.8386 ms (min=   1.0083, max=  14.8518) |   18.386 us/ch |    54390.2 ch/s | ok=102 fb=0 err=0 px=149882 pixel_sum=26349725
+hb_string_mixed(unhint)    N=100     med=    7.3332 ms (min=   0.8881, max=  11.9329) |   73.332 us/ch |    13636.5 ch/s | ok=102 fb=0 err=0 px=71064 pixel_sum=5276058
+  ratio string mixed: sofel/HB+FT = 1.928x, sofel/HB(unhint) = 0.483x
+
+--- String Mixed N = 1000 (runs=58, faces=55, scripts=53, modes={"color": 50, "gray_unhinted": 315, "hinted_auto": 339, "hinted_native": 296}, color={"cbdt": 5, "colrv0": 2, "colrv1": 1, "sbix": 42}) ---
+sofel_string_mixed_warm    N=1000    med=   54.0478 ms (min=  11.2968, max=  96.1994) |   54.048 us/ch |    18502.1 ch/s | ok=1005 fb=7 err=0 px=745712 pixel_sum=52774834
+hb_ft_string_mixed         N=1000    med=   78.3623 ms (min=  51.7331, max= 126.7967) |   78.362 us/ch |    12761.2 ch/s | ok=1004 fb=8 err=0 px=821681 pixel_sum=73533057
+hb_string_mixed(unhint)    N=1000    med=   21.3792 ms (min=  14.9695, max=  41.9448) |   21.379 us/ch |    46774.4 ch/s | ok=1005 fb=7 err=0 px=744651 pixel_sum=52765339
+  ratio string mixed: sofel/HB+FT = 0.690x, sofel/HB(unhint) = 2.528x
+
+--- String Mixed N = 10000 (runs=563, faces=249, scripts=142, modes={"color": 500, "gray_unhinted": 3225, "hinted_auto": 3105, "hinted_native": 3170}, color={"cbdt": 5, "colrv0": 2, "sbix": 493}) ---
+sofel_string_mixed_warm    N=10000   med=  550.6105 ms (min= 537.9478, max= 628.2490) |   55.061 us/ch |    18161.7 ch/s | ok=10064 fb=66 err=0 px=7541160 pixel_sum=542738465
+hb_ft_string_mixed         N=10000   med=  678.1100 ms (min= 648.0071, max= 854.7535) |   67.811 us/ch |    14746.9 ch/s | ok=10064 fb=66 err=0 px=7634926 pixel_sum=569982974
+hb_string_mixed(unhint)    N=10000   med=  516.2038 ms (min= 508.1340, max= 689.9346) |   51.620 us/ch |    19372.2 ch/s | ok=10064 fb=66 err=0 px=7552032 pixel_sum=541804946
+  ratio string mixed: sofel/HB+FT = 0.812x, sofel/HB(unhint) = 1.067x

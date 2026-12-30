@@ -1,0 +1,8 @@
+symbol	control_bytes	trial_bytes	delta_bytes
+render_points	15388	0	-15388
+Canvas::walk four variants	0	1280	1280
+Canvas::cubic	1856	1280	-576
+sofel_glyph_render::render_loaded	4944	16368	11424
+Rasterizer::render	5156	5156	0
+selected_total	27344	24084	-3260
+__text_total	3475320	3472120	-3200
