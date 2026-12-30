@@ -1208,6 +1208,7 @@ pub(crate) const LAZY_DIGEST_THRESHOLD: usize = 8;
 pub(crate) struct LazyLookupEntry {
     pub(crate) props: u32,
     pub(crate) reverse: bool,
+    pub(crate) use_rules: bool,
     pub(crate) accel_built: bool,
     pub(crate) digest: Digest,
     pub(crate) digest_second: Digest,

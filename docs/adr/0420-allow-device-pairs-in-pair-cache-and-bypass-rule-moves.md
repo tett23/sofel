@@ -1,6 +1,6 @@
 # ADR 0420: `PairCache` に Device 表付きペアを許可し非文脈 lookup の規則表経由を省く
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
