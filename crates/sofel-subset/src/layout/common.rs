@@ -4,14 +4,13 @@
 //! LangSys and ScriptList, FeatureVariations and the table header
 //! (`GSUBGPOS::subset`).
 
-use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use sofel_font::read::Tag;
 use sofel_font::read::feature_variations::{
     ConditionSet, FeatureTableSubstitution, FeatureVariations,
 };
-use sofel_write::{Errors, Serializer, Whence};
+use sofel_write::{Errors, ObjIdx, Serializer, Whence};
 
 use super::data::{Cls, Cov, D, lo16, n16, n32};
 use super::limits::{MAX_FEATURE_INDICES, MAX_LANGSYS, MAX_LOOKUP_VISIT_COUNT, MAX_SCRIPTS};
@@ -19,7 +18,9 @@ use super::{
     Gsubgpos, Kind, LayoutPlan, extension_type, feature_params, feature_params_size, kind,
 };
 use super::{context, gpos, gsub};
+use crate::bits::BitSet;
 use crate::error::SubsetError;
+use crate::idmap::IdMap;
 use crate::plan::Plan;
 use crate::set::INVALID;
 
@@ -40,6 +41,34 @@ pub(crate) struct Sub<'p, 's> {
     pub malformed: bool,
     /// An error from a helper that returns one, found while subsetting.
     pub error: Option<SubsetError>,
+    scratch: Scratch,
+}
+
+/// The number of entries of the coverage memo, a power of two.
+const COVERAGE_MEMO: usize = 256;
+
+/// The object that a source coverage gave.
+#[derive(Clone, Copy, Default)]
+struct CoverageMemo {
+    /// The address of the source coverage; 0 for none.
+    addr: usize,
+    /// The length of the object's bytes.
+    len: usize,
+    /// The object; 0 when no glyph was left.
+    obj: ObjIdx,
+    /// [`Serializer::object_serial`] of the object.
+    serial: u32,
+}
+
+/// Buffers kept from one coverage or class definition to the next.
+#[derive(Default)]
+struct Scratch {
+    glyphs: Vec<u32>,
+    pairs: Vec<(u32, u32)>,
+    klasses: BitSet,
+    ranges: Vec<(u32, u32, u32)>,
+    /// Indexed by a hash of the address; a new entry replaces the old.
+    coverages: Vec<CoverageMemo>,
 }
 
 impl<'p, 's> Sub<'p, 's> {
@@ -56,6 +85,7 @@ impl<'p, 's> Sub<'p, 's> {
             cur_script_index: 0xFFFF,
             malformed: false,
             error: None,
+            scratch: Scratch::default(),
         }
     }
 
@@ -69,7 +99,7 @@ impl<'p, 's> Sub<'p, 's> {
     }
 
     /// Old lookup index to new.
-    pub fn lookup_map(&self) -> &'p BTreeMap<u32, u32> {
+    pub fn lookup_map(&self) -> &'p IdMap {
         &self.lp().lookups
     }
 
@@ -212,21 +242,77 @@ impl<'p, 's> Sub<'p, 's> {
     /// `Coverage::subset` into the current object: the covered glyphs of
     /// the GSUB glyph set, renumbered; false when none is left.
     pub fn coverage_subset(&mut self, cov: Cov<'_>) -> bool {
-        let num_glyphs = self.p.source_glyphs;
-        let glyphs: Vec<u32> = cov
-            .glyphs_iter()
-            .take(num_glyphs as usize)
-            .map(|g| self.map_gsub(g))
-            .filter(|&g| g != INVALID)
-            .collect();
+        let mut glyphs = core::mem::take(&mut self.scratch.glyphs);
+        glyphs.clear();
+        cov.for_each(self.p.source_glyphs as usize, |g| {
+            let g = self.map_gsub(g);
+            if g != INVALID {
+                glyphs.push(g);
+            }
+        });
         self.coverage(&glyphs);
-        !glyphs.is_empty()
+        let kept = !glyphs.is_empty();
+        self.scratch.glyphs = glyphs;
+        kept
+    }
+
+    /// [`Self::serialize_subset_opt`] of [`Self::coverage_subset`]. Rules
+    /// share coverages, so the object that a coverage gave is remembered:
+    /// writing it again would find the same object (`pop_pack` merges
+    /// equal ones).
+    pub fn coverage_child(&mut self, at: usize, width: u8, c: D<'_>) -> bool {
+        if c.is_null() {
+            return false;
+        }
+        let addr = c.0.as_ptr().addr();
+        let slot = (addr.wrapping_mul(0x9E37_79B1) >> 12) & (COVERAGE_MEMO - 1);
+        let memo = self
+            .scratch
+            .coverages
+            .get(slot)
+            .copied()
+            .unwrap_or_default();
+        if memo.addr == addr
+            && !self.s.in_error()
+            && (memo.obj == 0 || self.s.object_serial(memo.obj) == Some(memo.serial))
+        {
+            self.s.note_held(memo.len);
+            self.s.add_link(at, width, false, memo.obj, Whence::Head, 0);
+            return memo.obj != 0;
+        }
+        self.s.push();
+        let ok = self.coverage_subset(Cov(c));
+        let len = self.s.len();
+        let mut obj = 0;
+        if ok {
+            obj = self.s.pop_pack(true);
+            self.s.add_link(at, width, false, obj, Whence::Head, 0);
+        } else {
+            self.s.pop_discard();
+        }
+        let serial = self.s.object_serial(obj);
+        if !self.s.in_error() && ok == serial.is_some() {
+            if self.scratch.coverages.is_empty() {
+                self.scratch
+                    .coverages
+                    .resize(COVERAGE_MEMO, CoverageMemo::default());
+            }
+            if let Some(m) = self.scratch.coverages.get_mut(slot) {
+                *m = CoverageMemo {
+                    addr,
+                    len,
+                    obj,
+                    serial: serial.unwrap_or(0),
+                };
+            }
+        }
+        ok
     }
 
     /// `ClassDef::serialize` of `(glyph, class)` pairs (class 0 left out)
     /// into the current object.
     pub fn class_def(&mut self, pairs: &[(u32, u32)]) -> bool {
-        write_class_def(self.s, pairs)
+        write_class_def(self.s, pairs, &mut self.scratch.ranges)
     }
 
     /// `ClassDef::subset` into the current object. With `klass_map`, the
@@ -234,25 +320,29 @@ impl<'p, 's> Sub<'p, 's> {
     pub fn class_def_subset(
         &mut self,
         cd: Cls<'_>,
-        klass_map: Option<&mut BTreeMap<u32, u32>>,
+        klass_map: Option<&mut IdMap>,
         keep_empty: bool,
         use_class_zero: bool,
         filter: Option<Cov<'_>>,
     ) -> bool {
         let gs = &self.p.layout.glyphset_gsub;
-        let (mut pairs, klasses) = cd.subset_pairs(
+        let covered = filter.map(|f| f.covered(gs));
+        let mut pairs = core::mem::take(&mut self.scratch.pairs);
+        let mut klasses = core::mem::take(&mut self.scratch.klasses);
+        pairs.clear();
+        klasses.clear();
+        cd.subset_pairs_into(
             gs,
             self.p.source_glyphs,
             |g| {
                 let n = self.map_gsub(g);
                 (n != INVALID).then_some(n)
             },
-            |g| filter.is_none_or(|f| f.has(g)),
+            |g| covered.as_ref().is_none_or(|c| c.has(g)),
+            &mut pairs,
+            &mut klasses,
         );
-        let glyph_count = match filter {
-            Some(f) => gs.iter().filter(|&g| f.has(g)).count() as u64,
-            None => gs.len(),
-        };
+        let glyph_count = covered.as_ref().unwrap_or(gs).len();
         let use_class_zero = use_class_zero && glyph_count <= pairs.len() as u64;
         if let Some(map) = klass_map {
             if !use_class_zero {
@@ -270,10 +360,10 @@ impl<'p, 's> Sub<'p, 's> {
                 .iter_mut()
                 .for_each(|p| p.1 = map.get(&p.1).copied().unwrap_or(INVALID));
         }
-        if !self.class_def(&pairs) {
-            return false;
-        }
-        keep_empty || !pairs.is_empty()
+        let ok = self.class_def(&pairs) && (keep_empty || !pairs.is_empty());
+        self.scratch.pairs = pairs;
+        self.scratch.klasses = klasses;
+        ok
     }
 
     // -----------------------------------------------------------------
@@ -406,19 +496,15 @@ impl<'p, 's> Sub<'p, 's> {
             }
         }
         let lookups = self.lookup_map();
-        let source = active.map_or_else(
-            || {
-                (0..usize::from(f.u16(2)))
-                    .map(|i| u32::from(f.u16_at(4, i)))
-                    .collect::<Vec<_>>()
-            },
-            |values| values.to_vec(),
-        );
-        let it: Vec<u32> = source
-            .into_iter()
-            .filter_map(|old| lookups.get(&old).copied())
-            .collect();
-        self.index_array(count_at, it.into_iter());
+        let new = |old: u32| lookups.get(&old).copied();
+        match active {
+            Some(values) => self.index_array(count_at, values.iter().filter_map(|&old| new(old))),
+            None => {
+                let n = usize::from(f.u16(2));
+                let source = (0..n).map(|i| u32::from(f.u16_at(4, i)));
+                self.index_array(count_at, source.filter_map(new));
+            }
+        }
         true
     }
 
@@ -809,26 +895,48 @@ impl<'p, 's> Sub<'p, 's> {
     }
 }
 
-fn write_class_def(s: &mut Serializer, pairs: &[(u32, u32)]) -> bool {
-    let glyphs: Vec<(u32, u32)> = pairs.iter().copied().filter(|p| p.1 != 0).collect();
+fn write_class_def(
+    s: &mut Serializer,
+    pairs: &[(u32, u32)],
+    ranges: &mut Vec<(u32, u32, u32)>,
+) -> bool {
+    ranges.clear();
     let mut format = 2u16;
-    if let Some(&(glyph_min, first_class)) = glyphs.first() {
-        let mut glyph_max = glyph_min;
-        let mut class_max = 0u32;
+    let mut unsorted = false;
+    let mut glyphs = pairs.iter().copied().filter(|p| p.1 != 0);
+    let first = glyphs.next();
+    let mut glyph_max = 0u32;
+    if let Some((glyph_min, first_class)) = first {
+        glyph_max = glyph_min;
+        let mut class_max = first_class;
         let mut num_ranges = 1u64;
-        let mut prev_gid = glyph_min;
-        let mut prev_klass = first_class;
-        for &(g, k) in &glyphs {
-            class_max = class_max.max(k);
-            if g == glyph_min {
+        let mut repeated = false;
+        let mut cur = (glyph_min, glyph_min, first_class);
+        for (g, k) in glyphs {
+            if g == cur.1.wrapping_add(1) && k == cur.2 {
+                cur.1 = g;
                 continue;
             }
-            glyph_max = glyph_max.max(g);
-            if g != prev_gid.wrapping_add(1) || k != prev_klass {
-                num_ranges = num_ranges.wrapping_add(1);
+            repeated |= g <= cur.1;
+            num_ranges = num_ranges.wrapping_add(1);
+            class_max = class_max.max(k);
+            glyph_max = glyph_max.max(cur.1);
+            unsorted |= g < cur.1;
+            ranges.push(cur);
+            cur = (g, g, k);
+        }
+        glyph_max = glyph_max.max(cur.1);
+        ranges.push(cur);
+        if repeated {
+            // HarfBuzz passes over the first glyph when it comes again.
+            num_ranges = 1;
+            let mut prev = (glyph_min, first_class);
+            for &(g, k) in pairs.iter().filter(|p| p.1 != 0 && p.0 != glyph_min) {
+                if g != prev.0.wrapping_add(1) || k != prev.1 {
+                    num_ranges = num_ranges.wrapping_add(1);
+                }
+                prev = (g, k);
             }
-            prev_gid = g;
-            prev_klass = k;
         }
         let span = u64::from(glyph_max.wrapping_sub(glyph_min)).wrapping_add(1);
         let mut best = u64::MAX;
@@ -866,10 +974,9 @@ fn write_class_def(s: &mut Serializer, pairs: &[(u32, u32)]) -> bool {
     }
     s.u16(format);
     if format == 1 || format == 3 {
-        let Some(&(glyph_min, _)) = glyphs.first() else {
+        let Some((glyph_min, _)) = first else {
             return s.err(Errors::OTHER);
         };
-        let glyph_max = glyphs.iter().map(|p| p.0).max().unwrap_or(glyph_min);
         let count = glyph_max.saturating_sub(glyph_min).saturating_add(1);
         let width = if format == 3 {
             s.u24(glyph_min);
@@ -880,42 +987,24 @@ fn write_class_def(s: &mut Serializer, pairs: &[(u32, u32)]) -> bool {
             s.u16(lo16(count));
             2
         };
-        let at = s.zeros((count as usize).saturating_mul(width));
-        for &(g, k) in &glyphs {
+        let out = s.alloc((count as usize).saturating_mul(width));
+        for &(g, k) in pairs.iter().filter(|p| p.1 != 0) {
             if let Some(index) = g.checked_sub(glyph_min) {
-                let pos = at.saturating_add((index as usize).saturating_mul(width));
+                let [_, a, b, c] = k.to_be_bytes();
                 if format == 3 {
-                    s.set_u24(pos, k);
-                } else {
-                    s.set_u16(pos, lo16(k));
+                    if let Some(d) = out.as_chunks_mut::<3>().0.get_mut(index as usize) {
+                        *d = [a, b, c];
+                    }
+                } else if let Some(d) = out.as_chunks_mut::<2>().0.get_mut(index as usize) {
+                    *d = [b, c];
                 }
             }
         }
         return true;
     }
     let count_at = if format == 4 { s.u24(0) } else { s.u16(0) };
-    let Some(&(first, first_class)) = glyphs.first() else {
+    if first.is_none() {
         return true;
-    };
-    let mut ranges: Vec<(u32, u32, u32)> = alloc::vec![(first, first, first_class)];
-    let mut prev_gid = first;
-    let mut prev_klass = first_class;
-    let mut unsorted = false;
-    for &(g, k) in glyphs.iter().skip(1) {
-        if g != prev_gid.wrapping_add(1) || k != prev_klass {
-            if g < prev_gid {
-                unsorted = true;
-            }
-            if let Some(r) = ranges.last_mut() {
-                r.1 = prev_gid;
-            }
-            ranges.push((g, g, k));
-        }
-        prev_klass = k;
-        prev_gid = g;
-    }
-    if let Some(r) = ranges.last_mut() {
-        r.1 = prev_gid;
     }
     if format == 4 {
         s.set_u24(count_at, n32(ranges.len()));
@@ -925,15 +1014,14 @@ fn write_class_def(s: &mut Serializer, pairs: &[(u32, u32)]) -> bool {
     if unsorted {
         ranges.sort_unstable();
     }
-    for (a, z, v) in ranges {
+    for &(a, z, v) in ranges.iter() {
         if format == 4 {
             s.u24(a);
             s.u24(z);
+            s.u16(lo16(v));
         } else {
-            s.u16(lo16(a));
-            s.u16(lo16(z));
+            s.u16s([lo16(a), lo16(z), lo16(v)]);
         }
-        s.u16(lo16(v));
     }
     true
 }
@@ -984,7 +1072,11 @@ fn write_coverage(s: &mut Serializer, glyphs: &[u32]) -> bool {
         }
     };
     if array {
-        glyphs.iter().copied().for_each(write);
+        if wide {
+            glyphs.iter().copied().for_each(write);
+        } else {
+            s.u16s(glyphs.iter().map(|&g| lo16(g)));
+        }
         return true;
     }
     let mut ranges: Vec<(u32, u32, u32)> = Vec::with_capacity(num_ranges);
@@ -1056,7 +1148,7 @@ mod class_writer_tests {
             ),
         ] {
             let mut serializer = Serializer::new();
-            assert!(write_class_def(&mut serializer, pairs));
+            assert!(write_class_def(&mut serializer, pairs, &mut Vec::new()));
             assert_eq!(serializer.current(), bytes);
         }
     }

@@ -39,42 +39,133 @@ impl PriorityQueue {
         Some(result)
     }
 
-    fn priority(&self, i: usize) -> i64 {
-        self.heap.get(i).map_or(i64::MAX, |p| p.0)
-    }
-
+    // Both sifts keep the moving item out of the heap until its place is
+    // found, which gives the same heap as swapping step by step.
     fn bubble_down(&mut self, mut index: usize) {
+        let heap = self.heap.as_mut_slice();
+        let Some(&me) = heap.get(index) else { return };
         loop {
             let left = index.wrapping_mul(2).wrapping_add(1);
             let right = left.wrapping_add(1);
-            let len = self.heap.len();
-            if left >= len {
-                return;
-            }
-            let has_right = right < len;
-            let me = self.priority(index);
-            if me <= self.priority(left) && (!has_right || me <= self.priority(right)) {
-                return;
-            }
-            let child = if !has_right || self.priority(left) < self.priority(right) {
-                left
-            } else {
-                right
+            let Some(&l) = heap.get(left) else { break };
+            let (child, c) = match heap.get(right) {
+                Some(&r) if l.0 >= r.0 => (right, r),
+                _ => (left, l),
             };
-            self.heap.swap(index, child);
+            if me.0 <= c.0 {
+                break;
+            }
+            if let Some(slot) = heap.get_mut(index) {
+                *slot = c;
+            }
             index = child;
+        }
+        if let Some(slot) = heap.get_mut(index) {
+            *slot = me;
         }
     }
 
     fn bubble_up(&mut self, mut index: usize) {
+        let heap = self.heap.as_mut_slice();
+        let Some(&me) = heap.get(index) else { return };
         while index != 0 {
             let parent = index.wrapping_sub(1) / 2;
-            if self.priority(parent) <= self.priority(index) {
-                return;
+            let Some(&p) = heap.get(parent) else { break };
+            if p.0 <= me.0 {
+                break;
             }
-            self.heap.swap(index, parent);
+            if let Some(slot) = heap.get_mut(index) {
+                *slot = p;
+            }
             index = parent;
         }
+        if let Some(slot) = heap.get_mut(index) {
+            *slot = me;
+        }
+    }
+}
+
+/// A min-heap of `(priority, value)` with four children to a node, which
+/// moves less than [`PriorityQueue`]. Items of equal priority come out in
+/// another order than HarfBuzz's, so it only takes priorities that are
+/// all different, or uses where the order of equal ones does not matter.
+#[derive(Debug, Default)]
+pub(crate) struct QuadQueue {
+    heap: Vec<(i64, u32)>,
+}
+
+/// What a search over a graph needs of a queue.
+pub(crate) trait Queue {
+    fn insert(&mut self, priority: i64, value: u32);
+    fn pop_minimum(&mut self) -> Option<(i64, u32)>;
+}
+
+impl Queue for PriorityQueue {
+    fn insert(&mut self, priority: i64, value: u32) {
+        PriorityQueue::insert(self, priority, value);
+    }
+    fn pop_minimum(&mut self) -> Option<(i64, u32)> {
+        PriorityQueue::pop_minimum(self)
+    }
+}
+
+impl Queue for QuadQueue {
+    fn insert(&mut self, priority: i64, value: u32) {
+        let mut index = self.heap.len();
+        let me = (priority, value);
+        self.heap.push(me);
+        while index != 0 {
+            let parent = index.wrapping_sub(1) / 4;
+            let Some(&p) = self.heap.get(parent) else {
+                break;
+            };
+            if p.0 <= priority {
+                break;
+            }
+            if let Some(slot) = self.heap.get_mut(index) {
+                *slot = p;
+            }
+            index = parent;
+        }
+        if let Some(slot) = self.heap.get_mut(index) {
+            *slot = me;
+        }
+    }
+
+    fn pop_minimum(&mut self) -> Option<(i64, u32)> {
+        let me = self.heap.pop()?;
+        let heap = self.heap.as_mut_slice();
+        let Some(&result) = heap.first() else {
+            return Some(me);
+        };
+        let mut index = 0usize;
+        loop {
+            let first = index.wrapping_mul(4).wrapping_add(1);
+            let (child, c) = if let Some(&[a, b, c, d]) =
+                heap.get(first..).and_then(<[(i64, u32)]>::first_chunk::<4>)
+            {
+                let ab = if b.0 < a.0 { (1, b) } else { (0, a) };
+                let cd = if d.0 < c.0 { (3, d) } else { (2, c) };
+                if cd.1.0 < ab.1.0 { cd } else { ab }
+            } else {
+                let rest = heap.get(first..).unwrap_or(&[]);
+                match (0usize..).zip(rest).min_by_key(|(_, c)| c.0) {
+                    Some((i, &c)) => (i, c),
+                    None => break,
+                }
+            };
+            if me.0 <= c.0 {
+                break;
+            }
+            if let Some(slot) = heap.get_mut(index) {
+                *slot = c;
+            }
+            index = first.wrapping_add(child);
+        }
+        if let Some(slot) = heap.get_mut(index) {
+            *slot = me;
+        }
+        Some(result)
     }
 }
 
@@ -101,6 +192,26 @@ mod tests {
         assert_eq!(got, [1, 2, 3, 7, 8, 10]);
         assert!(q.heap.is_empty());
         assert_eq!(q.pop_minimum(), None);
+    }
+
+    #[test]
+    fn adr0404_i3_four_ary_heap_matches_binary_heap_order() {
+        let (mut a, mut b) = (PriorityQueue::new(), QuadQueue::default());
+        let mut state = 3u32;
+        for i in 0..5000u32 {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            if state >> 30 == 0 {
+                assert_eq!(a.pop_minimum(), b.pop_minimum());
+            } else {
+                let p = (i64::from(state >> 12) << 13) | i64::from(i);
+                a.insert(p, i);
+                b.insert(p, i);
+            }
+        }
+        while let Some(x) = a.pop_minimum() {
+            assert_eq!(Some(x), b.pop_minimum());
+        }
+        assert_eq!(b.pop_minimum(), None);
     }
 
     // The order of equal priorities is the heap's, as in HarfBuzz

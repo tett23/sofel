@@ -2,13 +2,14 @@
 //! records and devices, anchors, single, pair, cursive and mark
 //! attachment positioning.
 
-use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
 
 use super::common::Sub;
 use super::data::{Cls, Cov, D, bit_storage, n16, n32};
 use super::{Gsubgpos, Kind, LayoutPlan};
 use crate::bits::BitSet;
+use crate::idmap::IdMap;
 use crate::input::Flags;
 
 /// The number of 16-bit values of a ValueRecord of `format`.
@@ -521,10 +522,22 @@ fn device_copy(s: &mut Sub<'_, '_>, dev: D<'_>) -> bool {
     }
 }
 
+/// Whether [`copy_values`] copies the values unchanged: the format stays,
+/// without devices (which are what adds deltas).
+fn copies_values(src_format: u16, new_format: u16) -> bool {
+    src_format == new_format && src_format & 0xF0 == 0
+}
+
 /// `ValueFormat::copy_values`: the values of `src_format` at `values`,
 /// written in `new_format`; devices are relative to `base`.
 fn copy_values(s: &mut Sub<'_, '_>, src_format: u16, new_format: u16, base: D<'_>, values: D<'_>) {
     if src_format == 0 {
+        return;
+    }
+    if copies_values(src_format, new_format)
+        && let Some(raw) = values.0.get(..value_len(src_format).saturating_mul(2))
+    {
+        s.s.extend(raw);
         return;
     }
     let mut i = 0usize;
@@ -722,12 +735,8 @@ pub(crate) fn single(s: &mut Sub<'_, '_>, st: D<'_>) -> bool {
             !it.is_empty()
         }
         2 | 4 => {
-            let it: Vec<(u32, D<'_>)> = cov
-                .glyphs()
+            let it: Vec<(u32, D<'_>)> = kept_glyphs(cov, n, gs)
                 .into_iter()
-                .take(n)
-                .enumerate()
-                .filter(|&(_, g)| gs.has(g))
                 .map(|(i, g)| {
                     (
                         s.map(g),
@@ -849,17 +858,59 @@ pub(crate) fn pair(s: &mut Sub<'_, '_>, st: D<'_>) -> bool {
     }
 }
 
+/// The records of `N` bytes of a format 1 PairSet whose second glyph is
+/// kept, with the glyph renumbered and the values unchanged; returns their
+/// number.
+fn copy_pairs<const N: usize>(s: &mut Sub<'_, '_>, set: D<'_>) -> u32 {
+    let n = usize::from(set.u16(0));
+    let records = set.0.get(2..).unwrap_or(&[]).as_chunks::<N>().0;
+    let records = records.get(..n).unwrap_or(records);
+    let mut num = 0u32;
+    if s.p.num_output_glyphs <= 0x1_0000 && !s.s.in_error() {
+        // Every new id fits.
+        let map = &s.p.layout.gsub_map_flat;
+        s.s.extend_with(records.len().saturating_mul(N), |out| {
+            let mut out = out.as_chunks_mut::<N>().0.iter_mut();
+            let mut slot = out.next();
+            for rec in records {
+                let [a, b, ..] = *rec.as_slice() else { break };
+                let old = usize::from(u16::from_be_bytes([a, b]));
+                let gid = map.get(old).copied().unwrap_or(crate::set::INVALID);
+                if gid == crate::set::INVALID {
+                    continue;
+                }
+                let Some(d) = slot else { break };
+                *d = *rec;
+                if let Some(d) = d.first_chunk_mut::<2>() {
+                    *d = super::data::lo16(gid).to_be_bytes();
+                }
+                num = num.wrapping_add(1);
+                slot = out.next();
+            }
+            (num as usize).saturating_mul(N)
+        });
+        return num;
+    }
+    for rec in records {
+        let [a, b, ..] = *rec.as_slice() else { break };
+        let gid = s.map_gsub(u32::from(u16::from_be_bytes([a, b])));
+        if gid == crate::set::INVALID {
+            continue;
+        }
+        let at = s.s.extend(rec);
+        s.s.check_assign_u16(at, u64::from(gid), sofel_write::Errors::INT_OVERFLOW);
+        num = num.wrapping_add(1);
+    }
+    num
+}
+
 fn pair1(s: &mut Sub<'_, '_>, st: D<'_>) -> bool {
     let pairs = PairSets::new(st);
     let (cov, vf, n, width) = (pairs.cov, pairs.vf, pairs.count, pairs.width);
     let len1 = value_len(vf[0]);
     let gs = &s.p.layout.glyphset_gsub;
-    let sets: Vec<(u32, D<'_>)> = cov
-        .glyphs()
+    let sets: Vec<(u32, D<'_>)> = kept_glyphs(cov, n, gs)
         .into_iter()
-        .take(n)
-        .enumerate()
-        .filter(|&(_, g)| gs.has(g))
         .map(|(i, g)| (g, pairs.set(i)))
         .collect();
     let mut new_vf = vf;
@@ -899,6 +950,22 @@ fn pair1(s: &mut Sub<'_, '_>, st: D<'_>) -> bool {
         let ok = s.offset_append(width, |s| {
             let count_at = s.s.zeros(usize::from(width));
             let mut num = 0u32;
+            if width == 2 && copies_values(vf[0], new_vf[0]) && copies_values(vf[1], new_vf[1]) {
+                num = match pairs.stride {
+                    4 => copy_pairs::<4>(s, ps),
+                    6 => copy_pairs::<6>(s, ps),
+                    8 => copy_pairs::<8>(s, ps),
+                    10 => copy_pairs::<10>(s, ps),
+                    12 => copy_pairs::<12>(s, ps),
+                    14 => copy_pairs::<14>(s, ps),
+                    16 => copy_pairs::<16>(s, ps),
+                    18 => copy_pairs::<18>(s, ps),
+                    // No values.
+                    _ => copy_pairs::<2>(s, ps),
+                };
+                s.s.set_u16(count_at, super::data::lo16(num));
+                return num != 0;
+            }
             for (second, r) in pairs.records(ps) {
                 if !s.in_gsub(second) {
                     continue;
@@ -968,13 +1035,13 @@ fn pair2(s: &mut Sub<'_, '_>, st: D<'_>) -> bool {
     let cd2_at = s.s.zeros(usize::from(width));
     let c1_at = s.s.u16(0);
     let c2_at = s.s.u16(0);
-    let mut map1 = BTreeMap::new();
+    let mut map1 = IdMap::new();
     let cov = Cov(cov_d);
     s.serialize_subset_opt(cd1_at, width, cd1, |s| {
         s.class_def_subset(Cls(cd1), Some(&mut map1), true, true, Some(cov))
     });
     s.s.set_u16(c1_at, n16(map1.len()));
-    let mut map2 = BTreeMap::new();
+    let mut map2 = IdMap::new();
     s.serialize_subset_opt(cd2_at, width, cd2, |s| {
         s.class_def_subset(Cls(cd2), Some(&mut map2), true, false, None)
     });
@@ -1004,14 +1071,32 @@ fn pair2(s: &mut Sub<'_, '_>, st: D<'_>) -> bool {
         s.s.set_u16(vf_at, f1);
         s.s.set_u16(vf_at.saturating_add(2), f2);
     }
-    for &c1 in &rows {
-        for &c2 in &cols {
-            let v = value_at(c1, c2);
-            copy_values(s, vf1, f1, st, v);
-            copy_values(s, vf2, f2, st, v.at(len1.saturating_mul(2)));
+    let size = total.saturating_mul(2);
+    let raw = copies_values(vf1, f1) && copies_values(vf2, f2);
+    // Neighbouring columns are copied together.
+    let mut runs: Vec<(u32, usize)> = Vec::new();
+    for &c2 in &cols {
+        match runs.last_mut() {
+            Some((first, n)) if c2 as usize == (*first as usize).saturating_add(*n) => {
+                *n = n.saturating_add(1);
+            }
+            _ => runs.push((c2, 1)),
         }
     }
-    let ret = s.serialize_subset_opt(cov_at, width, cov_d, |s| s.coverage_subset(cov));
+    for &c1 in &rows {
+        for &(first, n) in &runs {
+            if raw && let Some(cells) = value_at(c1, first).0.get(..n.saturating_mul(size)) {
+                s.s.extend(cells);
+                continue;
+            }
+            for c2 in (first..).take(n) {
+                let v = value_at(c1, c2);
+                copy_values(s, vf1, f1, st, v);
+                copy_values(s, vf2, f2, st, v.at(len1.saturating_mul(2)));
+            }
+        }
+    }
+    let ret = s.coverage_child(cov_at, width, cov_d);
     !map1.is_empty() && !map2.is_empty() && ret
 }
 
@@ -1038,12 +1123,8 @@ pub(crate) fn cursive(s: &mut Sub<'_, '_>, st: D<'_>) -> bool {
         return false;
     };
     let gs = &s.p.layout.glyphset_gsub;
-    let it: Vec<(u32, usize)> = cov
-        .glyphs()
+    let it: Vec<(u32, usize)> = kept_glyphs(cov, n, gs)
         .into_iter()
-        .take(n)
-        .enumerate()
-        .filter(|&(_, g)| gs.has(g))
         .map(|(i, g)| (s.map(g), i))
         .collect();
     s.s.u16(st.u16(0));
@@ -1067,14 +1148,31 @@ pub(crate) fn cursive(s: &mut Sub<'_, '_>, st: D<'_>) -> bool {
     !it.is_empty()
 }
 
-/// `Markclass_closure_and_remap_indexes`.
-fn mark_classes(w: MarkWidths, cov: Cov<'_>, marks: D<'_>, gs: &BitSet) -> BTreeMap<u32, u32> {
-    let n = w.count(marks);
-    let mut classes = BitSet::new();
-    for (i, g) in cov.glyphs().into_iter().take(n).enumerate() {
+/// The first `limit` glyphs of `cov` that are in `gs`, with their
+/// coverage indices.
+pub(crate) fn kept_glyphs(cov: Cov<'_>, limit: usize, gs: &BitSet) -> Vec<(usize, u32)> {
+    let most = usize::try_from(gs.len()).unwrap_or(usize::MAX).min(limit);
+    let mut out = Vec::with_capacity(most.min(cov.count().saturating_mul(4)));
+    let mut i = 0usize;
+    cov.for_each(limit, |g| {
         if gs.has(g) {
-            classes.add(u32::from(marks.u16(w.record(i, 2))));
+            out.push((i, g));
         }
+        i = i.saturating_add(1);
+    });
+    out
+}
+
+/// `Markclass_closure_and_remap_indexes`.
+fn mark_classes(w: MarkWidths, cov: Cov<'_>, marks: D<'_>, gs: &BitSet) -> IdMap {
+    classes_of(w, &kept_glyphs(cov, w.count(marks), gs), marks)
+}
+
+/// [`mark_classes`] of the kept marks.
+fn classes_of(w: MarkWidths, kept: &[(usize, u32)], marks: D<'_>) -> IdMap {
+    let mut classes = BitSet::new();
+    for &(i, _) in kept {
+        classes.add(u32::from(marks.u16(w.record(i, 2))));
     }
     classes.iter().zip(0u32..).collect()
 }
@@ -1084,17 +1182,13 @@ fn mark_array(
     w: MarkWidths,
     s: &mut Sub<'_, '_>,
     marks: D<'_>,
-    cov: Cov<'_>,
-    map: &BTreeMap<u32, u32>,
+    kept: &[(usize, u32)],
+    map: &IdMap,
 ) -> bool {
     let count_at = s.s.zeros(usize::from(w.inner));
-    let n = w.count(marks);
     let mut ret = false;
     let mut len = 0u32;
-    for (i, g) in cov.glyphs().into_iter().take(n).enumerate() {
-        if !s.in_gsub(g) {
-            continue;
-        }
+    for &(i, _) in kept {
         let rec = w.record(i, 2);
         let class = u32::from(marks.u16(rec));
         s.s.u16((map.get(&class).copied().unwrap_or(crate::set::INVALID) & 0xFFFF) as u16);
@@ -1136,25 +1230,23 @@ fn anchor_indexes(
     cov: Cov<'_>,
     m: D<'_>,
     class_count: usize,
-    map: &BTreeMap<u32, u32>,
+    map: &IdMap,
 ) -> (Vec<u32>, Vec<usize>) {
-    let rows = w.count(m);
+    let cols: Vec<usize> = (0..class_count)
+        .filter(|&col| map.contains_key(&n32(col)))
+        .collect();
     let mut new_cov = Vec::new();
     let mut indexes = Vec::new();
-    for (row, g) in cov.glyphs().into_iter().take(rows).enumerate() {
-        if !s.in_gsub(g) {
-            continue;
-        }
+    for (row, g) in kept_glyphs(cov, w.count(m), &s.p.layout.glyphset_gsub) {
         let at = |col: usize| row.saturating_mul(class_count).saturating_add(col);
-        let non_empty = (0..class_count)
-            .any(|col| map.contains_key(&n32(col)) && m.uint(w.record(at(col), 0), w.inner) != 0);
-        if !non_empty {
+        if !cols
+            .iter()
+            .any(|&col| m.uint(w.record(at(col), 0), w.inner) != 0)
+        {
             continue;
         }
         new_cov.push(s.map(g));
-        (0..class_count)
-            .filter(|&col| map.contains_key(&n32(col)))
-            .for_each(|col| indexes.push(at(col)));
+        indexes.extend(cols.iter().map(|&col| at(col)));
     }
     (new_cov, indexes)
 }
@@ -1175,24 +1267,18 @@ fn mark_base_like(s: &mut Sub<'_, '_>, st: D<'_>) -> bool {
     let cc_at = s.s.u16(0);
     let marks_at = s.s.zeros(usize::from(w.outer));
     let bases_at = s.s.zeros(usize::from(w.outer));
-    let map = mark_classes(w, mark_cov, marks, &s.p.layout.glyphset_gsub);
+    let kept = kept_glyphs(mark_cov, w.count(marks), &s.p.layout.glyphset_gsub);
+    let map = classes_of(w, &kept, marks);
     if map.is_empty() {
         return false;
     }
     s.s.set_u16(cc_at, n16(map.len()));
-    let n = w.count(marks);
-    let new_cov: Vec<u32> = mark_cov
-        .glyphs()
-        .into_iter()
-        .take(n)
-        .filter(|&g| s.in_gsub(g))
-        .map(|g| s.map(g))
-        .collect();
+    let new_cov: Vec<u32> = kept.iter().map(|&(_, g)| s.map(g)).collect();
     if !s.serialize_serialize(mark_cov_at, w.outer, |s| s.coverage(&new_cov)) {
         return false;
     }
     if !s.serialize_subset_opt(marks_at, w.outer, marks, |s| {
-        mark_array(w, s, marks, mark_cov, &map)
+        mark_array(w, s, marks, &kept, &map)
     }) {
         return false;
     }
@@ -1235,24 +1321,18 @@ pub(crate) fn mark_lig(s: &mut Sub<'_, '_>, st: D<'_>) -> bool {
     let cc_at = s.s.u16(0);
     let marks_at = s.s.zeros(usize::from(w.outer));
     let ligs_at = s.s.zeros(usize::from(w.outer));
-    let map = mark_classes(w, mark_cov, marks, &s.p.layout.glyphset_gsub);
+    let kept = kept_glyphs(mark_cov, w.count(marks), &s.p.layout.glyphset_gsub);
+    let map = classes_of(w, &kept, marks);
     if map.is_empty() {
         return false;
     }
     s.s.set_u16(cc_at, n16(map.len()));
-    let n = w.count(marks);
-    let new_cov: Vec<u32> = mark_cov
-        .glyphs()
-        .into_iter()
-        .take(n)
-        .filter(|&g| s.in_gsub(g))
-        .map(|g| s.map(g))
-        .collect();
+    let new_cov: Vec<u32> = kept.iter().map(|&(_, g)| s.map(g)).collect();
     if !s.serialize_serialize(mark_cov_at, w.outer, |s| s.coverage(&new_cov)) {
         return false;
     }
     if !s.serialize_subset_opt(marks_at, w.outer, marks, |s| {
-        mark_array(w, s, marks, mark_cov, &map)
+        mark_array(w, s, marks, &kept, &map)
     }) {
         return false;
     }
@@ -1260,11 +1340,7 @@ pub(crate) fn mark_lig(s: &mut Sub<'_, '_>, st: D<'_>) -> bool {
     let ok = s.serialize_subset_opt(ligs_at, w.outer, ligs, |s| {
         let count_at = s.s.zeros(usize::from(w.inner));
         let mut ret = false;
-        let n = w.count(ligs);
-        for (i, g) in lig_cov.glyphs().into_iter().take(n).enumerate() {
-            if !s.in_gsub(g) {
-                continue;
-            }
+        for (i, g) in kept_glyphs(lig_cov, w.count(ligs), &s.p.layout.glyphset_gsub) {
             let src = w.offset(ligs, w.record(i, 0));
             let rows = w.count(src);
             let cells = rows.saturating_mul(class_count);

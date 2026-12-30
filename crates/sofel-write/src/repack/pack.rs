@@ -3,7 +3,7 @@
 
 use alloc::vec::Vec;
 
-use super::graph::{Graph, GraphError, R};
+use super::graph::{Graph, GraphError, R, Vertex};
 use super::set::HbSet;
 use crate::serialize::{Link, Whence};
 
@@ -15,15 +15,13 @@ pub(crate) struct Overflow {
 }
 
 /// `compute_offset`.
-fn compute_offset(g: &Graph, parent: u32, link: &Link) -> R<i64> {
-    let p = g.v(parent)?;
-    let c = g.v(link.objidx)?;
+fn compute_offset(parent: &Vertex, child: u32, link: &Link) -> i64 {
     let offset = match link.whence {
-        Whence::Head => c.start.wrapping_sub(p.start),
-        Whence::Tail => c.start.wrapping_sub(p.end),
-        Whence::Absolute => c.start,
+        Whence::Head => child.wrapping_sub(parent.start),
+        Whence::Tail => child.wrapping_sub(parent.end),
+        Whence::Absolute => child,
     };
-    Ok(i64::from(offset).wrapping_sub(i64::from(link.bias)))
+    i64::from(offset).wrapping_sub(i64::from(link.bias))
 }
 
 /// `is_valid_offset`.
@@ -52,11 +50,16 @@ pub(crate) fn will_overflow(g: &mut Graph, mut overflows: Option<&mut Vec<Overfl
         o.clear();
     }
     g.update_positions();
+    let starts: Vec<u32> = g.vertices.iter().map(|v| v.start).collect();
     let mut children = HbSet::new();
     for &parent in &g.ordering {
         children.clear();
-        for link in &g.v(parent)?.real_links {
-            let offset = compute_offset(g, parent, link)?;
+        let p = g.v(parent)?;
+        for link in &p.real_links {
+            let child = starts
+                .get(link.objidx as usize)
+                .ok_or(GraphError::OutOfBounds)?;
+            let offset = compute_offset(p, *child, link);
             if is_valid_offset(offset, link) {
                 continue;
             }

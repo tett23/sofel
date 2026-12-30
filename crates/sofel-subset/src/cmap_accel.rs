@@ -3,7 +3,6 @@
 //! `collect_unicodes` and `collect_mapping`, `cmap::accelerator_t` and
 //! `cmap_accelerator_t`, which consults `DMAP` before `cmap`).
 
-use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use sofel_font::Font;
@@ -184,6 +183,35 @@ fn sane(d: &[u8]) -> bool {
     }
 }
 
+/// The characters a collection is for: all, or ascending ones.
+struct Near<'k> {
+    kept: Option<&'k [(u32, u32)]>,
+    at: usize,
+}
+
+impl Near<'_> {
+    fn all() -> Self {
+        Near { kept: None, at: 0 }
+    }
+
+    /// Whether one of the characters is in `start..=end`. Quick when the
+    /// ranges asked for ascend.
+    fn any(&mut self, start: u32, end: u32) -> bool {
+        let Some(kept) = self.kept else { return true };
+        let before = self.at.checked_sub(1).and_then(|i| kept.get(i));
+        if before.is_some_and(|p| p.0 >= start) {
+            self.at = kept.partition_point(|p| p.0 < start);
+        }
+        while let Some(p) = kept.get(self.at) {
+            if p.0 >= start {
+                return p.0 <= end;
+            }
+            self.at = self.at.saturating_add(1);
+        }
+        false
+    }
+}
+
 impl<'a> Subtable<'a> {
     pub fn format(&self) -> u16 {
         u16_at(self.data, 0).unwrap_or(0)
@@ -270,12 +298,26 @@ impl<'a> Subtable<'a> {
 
     /// `collect_unicodes` (`num_glyphs` for formats 12 and 13).
     pub fn collect_unicodes(&self, out: &mut RangeSet, num_glyphs: u32) {
+        self.collect_unicodes_near(out, num_glyphs, &mut Near::all());
+    }
+
+    /// [`Self::collect_unicodes`], right only for the characters of
+    /// `kept`, which ascend.
+    pub fn collect_unicodes_of(&self, out: &mut RangeSet, num_glyphs: u32, kept: &[(u32, u32)]) {
+        let mut near = Near {
+            kept: Some(kept),
+            at: 0,
+        };
+        self.collect_unicodes_near(out, num_glyphs, &mut near);
+    }
+
+    fn collect_unicodes_near(&self, out: &mut RangeSet, num_glyphs: u32, near: &mut Near<'_>) {
         let d = self.data;
         match self.format() {
             0 => (0..256u32)
                 .filter(|&i| u8_at(d, 6 + i as usize).is_some_and(|g| g != 0))
                 .for_each(|i| out.add(i)),
-            4 => F4::new(self).collect_unicodes(out),
+            4 => F4::new(self).collect_unicodes(out, near),
             6 | 10 => {
                 let (first, n, at) = if self.format() == 6 {
                     (u16a(d, 6), u16a(d, 8), 10usize)
@@ -313,26 +355,16 @@ impl<'a> Subtable<'a> {
                     if gid.wrapping_add(end).wrapping_sub(start) >= num_glyphs {
                         end = start.wrapping_add(num_glyphs).wrapping_sub(gid);
                     }
-                    out.add_range(start, end.min(0x10FFFF));
+                    if near.any(start, end) {
+                        out.add_range(start, end.min(0x10FFFF));
+                    }
                 }
             }
             _ => {}
         }
     }
 
-    /// `collect_mapping` (`num_glyphs` for formats 12 and 13).
-    pub fn collect_mapping(
-        &self,
-        unicodes: &mut RangeSet,
-        mapping: &mut BTreeMap<u32, u32>,
-        num_glyphs: u32,
-    ) {
-        self.collect_mapping_with(unicodes, num_glyphs, |cp, g| {
-            mapping.insert(cp, g);
-        });
-    }
-
-    /// Calls `f(cp, gid)` for every mapped codepoint (`num_glyphs` for formats 12 and 13).
+    /// `collect_mapping`: calls `f(cp, gid)` for every mapped codepoint (`num_glyphs` for formats 12 and 13).
     pub fn collect_mapping_with(
         &self,
         unicodes: &mut RangeSet,
@@ -594,9 +626,12 @@ impl<'a> F4<'a> {
         }
     }
 
-    fn collect_unicodes(&self, out: &mut RangeSet) {
+    fn collect_unicodes(&self, out: &mut RangeSet, near: &mut Near<'_>) {
         for i in 0..self.count() {
             let (start, end, ro) = (self.start(i), self.end(i), self.range_offset(i));
+            if !near.any(start, end) {
+                continue;
+            }
             out.add_range(start, end);
             for cp in start..=end {
                 if ro == 0 {
@@ -743,12 +778,6 @@ impl<'a> Accel<'a> {
         }
     }
 
-    pub fn collect_mapping(&self, unicodes: &mut RangeSet, mapping: &mut BTreeMap<u32, u32>) {
-        if self.table.is_some() {
-            self.subtable.collect_mapping(unicodes, mapping, u32::MAX);
-        }
-    }
-
     pub fn collect_mapping_with(&self, unicodes: &mut RangeSet, mut f: impl FnMut(u32, u32)) {
         if self.table.is_some() {
             self.subtable
@@ -825,11 +854,6 @@ impl<'a> CmapAccel<'a> {
         self.dmap
             .nominal_glyph(cp)
             .or_else(|| self.base.nominal_glyph(cp))
-    }
-
-    pub fn collect_mapping(&self, unicodes: &mut RangeSet, mapping: &mut BTreeMap<u32, u32>) {
-        self.base.collect_mapping(unicodes, mapping);
-        self.dmap.collect_mapping(unicodes, mapping);
     }
 
     pub fn collect_mapping_with(&self, unicodes: &mut RangeSet, mut f: impl FnMut(u32, u32)) {

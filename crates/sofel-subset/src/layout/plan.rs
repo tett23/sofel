@@ -13,6 +13,7 @@ use super::limits::{MAX_FEATURE_INDICES, MAX_LANGSYS, MAX_LANGSYS_FEATURE_COUNT,
 use super::prepared::{PreparedLayout, closure_lookups_prepared, substitute_closure_prepared};
 use super::{Gsubgpos, LayoutPlan, feature_params};
 use crate::bits::BitSet;
+use crate::idmap::IdMap;
 use crate::plan::FilterSet;
 use crate::set::{INVALID, RangeSet};
 
@@ -194,7 +195,7 @@ fn collect_condition_values(condition: Condition<'_>, values: &mut Vec<(u32, i16
 
 pub(crate) fn feature_variation_condition_values(
     t: Gsubgpos<'_>,
-    kept_features: &BTreeMap<u32, u32>,
+    kept_features: &IdMap,
 ) -> Vec<(u32, i16)> {
     let mut values = Vec::new();
     let Some(fv) = t.feature_variations_view() else {
@@ -234,7 +235,7 @@ pub(crate) fn feature_variation_condition_values(
 
 pub(crate) fn feature_variation_var_indices(
     t: Gsubgpos<'_>,
-    kept_features: &BTreeMap<u32, u32>,
+    kept_features: &IdMap,
 ) -> alloc::collections::BTreeSet<u32> {
     let mut selected = alloc::collections::BTreeSet::new();
     let Some(fv) = t.feature_variations_view() else {
@@ -833,7 +834,7 @@ pub(crate) fn closure_glyphs_lookups_features_prepared(
     } else {
         closure_lookups(t, glyphs, &mut lookup_indices);
     }
-    let lookups: BTreeMap<u32, u32> = lookup_indices.iter().zip(0u32..).collect();
+    let lookups: IdMap = lookup_indices.iter().zip(0u32..).collect();
 
     // prune_features
     let mut alternate = BitSet::new();
@@ -883,7 +884,7 @@ pub(crate) fn closure_glyphs_lookups_features_prepared(
     }
 
     // _GSUBGPOS_find_duplicate_features
-    let mut duplicates: BTreeMap<u32, u32> = BTreeMap::new();
+    let mut duplicates: IdMap = IdMap::new();
     if !feature_indices.is_empty() {
         let mut unique: BTreeMap<u32, BitSet> = BTreeMap::new();
         for i in feature_indices.iter() {
@@ -929,8 +930,8 @@ pub(crate) fn closure_glyphs_lookups_features_prepared(
     let (langsys, kept) = prune_langsys(t, &duplicates, layout_scripts);
 
     // remap_feature_indices
-    let mut features_map = BTreeMap::new();
-    let mut with_dups = BTreeMap::new();
+    let mut features_map = IdMap::new();
+    let mut with_dups = IdMap::new();
     let mut next = 0u32;
     for f in kept.iter() {
         let target = duplicates.get(&f).copied().unwrap_or(INVALID);
@@ -982,20 +983,20 @@ fn equal_params(a: D<'_>, b: D<'_>, tag: u32) -> bool {
 }
 
 /// `LangSys::compare` through the duplicate map.
-fn langsys_equal(a: D<'_>, b: D<'_>, map: &BTreeMap<u32, u32>) -> bool {
+fn langsys_equal(a: D<'_>, b: D<'_>, map: &IdMap) -> bool {
     if required(a) != required(b) {
         return false;
     }
-    let it = |l: D<'_>| {
-        (0..usize::from(l.u16(4)))
-            .filter_map(move |i| map.get(&u32::from(l.u16_at(6, i))).copied())
-            .collect::<Vec<u32>>()
-    };
-    it(a) == it(b)
+    langsys_new_features(a, map).eq(langsys_new_features(b, map))
+}
+
+/// The new ids of the kept features of a language system.
+fn langsys_new_features(l: D<'_>, map: &IdMap) -> impl Iterator<Item = u32> {
+    (0..usize::from(l.u16(4))).filter_map(move |i| map.get(&u32::from(l.u16_at(6, i))).copied())
 }
 
 /// `LangSys::collect_features` of `prune_langsys`.
-fn langsys_features(l: D<'_>, map: &BTreeMap<u32, u32>, out: &mut BitSet) {
+fn langsys_features(l: D<'_>, map: &IdMap, out: &mut BitSet) {
     let req = required(l);
     let n = usize::from(l.u16(4));
     if req == 0xFFFF && n == 0 {
@@ -1014,7 +1015,7 @@ fn langsys_features(l: D<'_>, map: &BTreeMap<u32, u32>, out: &mut BitSet) {
 /// and the features they use.
 fn prune_langsys(
     t: Gsubgpos<'_>,
-    duplicates: &BTreeMap<u32, u32>,
+    duplicates: &IdMap,
     layout_scripts: &RangeSet,
 ) -> (BTreeMap<u32, BitSet>, BitSet) {
     let mut map: BTreeMap<u32, BitSet> = BTreeMap::new();

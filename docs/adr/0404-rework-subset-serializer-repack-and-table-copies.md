@@ -1,6 +1,6 @@
 # ADR 0404: サブセットの直列化と repack を共有の配列で行い、表の変わらない部分をまとめて写す
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 

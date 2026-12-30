@@ -34,6 +34,12 @@ impl CsrGraph {
         self.offsets.len() <= 1
     }
 
+    /// Whether the nodes `first..=last`, all of the graph, have no edges.
+    pub fn none_in(&self, first: u32, last: u32) -> bool {
+        let at = |u: u32| self.offsets.get(u as usize);
+        at(first).is_some() && at(first) == at(last.saturating_add(1))
+    }
+
     pub fn neighbors(&self, u: u32) -> &[u32] {
         let u = u as usize;
         let (Some(&start), Some(&end)) =
@@ -149,6 +155,8 @@ pub(crate) struct Accel {
     pub glyf_has_data: bool,
     pub glyf_table_len: usize,
     pub glyf_byte_lens: Vec<u32>,
+    /// `Glyph::valid_trimmed_len` of each glyph, 0 for none.
+    pub glyf_trimmed: Vec<u32>,
     pub glyf_edges: CsrGraph,
     pub varc_present: bool,
     pub varc_all_valid: bool,
@@ -309,15 +317,23 @@ impl Prepared {
         let glyf_has_data = glyf.has_data();
         let glyf_table_len = glyf.table_len();
         let mut glyf_byte_lens = Vec::new();
+        let mut glyf_trimmed = Vec::new();
         let mut glyf_edges = CsrGraph::default();
         if glyf_has_data {
             glyf_byte_lens = Vec::with_capacity(num_glyphs as usize);
+            glyf_trimmed = Vec::with_capacity(num_glyphs as usize);
             glyf_edges = CsrGraph::from_degree_and_fill(
                 num_glyphs as usize,
                 |deg| {
                     for g in 0..num_glyphs {
                         let glyph = glyf.glyph(g, false);
                         glyf_byte_lens.push(u32::try_from(glyph.bytes.len()).unwrap_or(u32::MAX));
+                        glyf_trimmed.push(
+                            glyph
+                                .valid_trimmed_len()
+                                .and_then(|n| u32::try_from(n).ok())
+                                .unwrap_or(0),
+                        );
                         if glyph.kind == GlyfKind::Composite {
                             let cnt = glyph.components().count();
                             if let Some(d) = deg.get_mut(g as usize) {
@@ -413,6 +429,7 @@ impl Prepared {
             glyf_has_data,
             glyf_table_len,
             glyf_byte_lens,
+            glyf_trimmed,
             glyf_edges,
             varc_present,
             varc_all_valid,

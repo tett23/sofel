@@ -5,7 +5,7 @@ use alloc::vec::Vec;
 
 use super::closure::{ligature_intersects, reverse_parts};
 use super::common::Sub;
-use super::data::{Cov, D, lo16, n16};
+use super::data::{D, lo16, n16};
 use crate::bits::BitSet;
 
 /// `SingleSubst::serialize` of `(glyph, substitute)` pairs into the
@@ -75,10 +75,8 @@ pub(crate) fn single(s: &mut Sub<'_, '_>, st: D<'_>) -> bool {
         }
         2 | 4 => {
             let n = sub.operand(0) as usize;
-            cov.glyphs()
+            super::gpos::kept_glyphs(cov, n, gs)
                 .into_iter()
-                .take(n)
-                .enumerate()
                 .map(|(i, g)| (g, sub.operand(i.saturating_add(1))))
                 .filter(|p| gs.has(p.0) && gs.has(p.1))
                 .map(|(a, b)| (s.map(a), s.map(b)))
@@ -101,16 +99,8 @@ pub(crate) fn multiple_or_alternate(s: &mut Sub<'_, '_>, st: D<'_>, multiple: bo
     let cov_at = s.s.zeros(usize::from(cov_width));
     let count_at = s.s.zeros(usize::from(width));
     let mut new_cov = Vec::new();
-    for (i, g) in sets
-        .coverage()
-        .glyphs()
-        .into_iter()
-        .take(sets.count())
-        .enumerate()
-    {
-        if !s.in_gsub(g) {
-            continue;
-        }
+    let gs = &s.p.layout.glyphset_gsub;
+    for (i, g) in super::gpos::kept_glyphs(sets.coverage(), sets.count(), gs) {
         let Some(seq) = sets.sequence(i) else {
             continue;
         };
@@ -169,15 +159,13 @@ pub(crate) fn ligature(s: &mut Sub<'_, '_>, st: D<'_>) -> bool {
     let count_at = s.s.zeros(usize::from(width));
     let cov = sets.coverage();
     let n = sets.count();
-    let pairs: Vec<(usize, u32)> = cov.glyphs().into_iter().take(n).enumerate().collect();
+    let pairs = super::gpos::kept_glyphs(cov, n, &s.p.layout.glyphset_gsub);
     let mut new_cov = BitSet::new();
     for &(i, g) in &pairs {
-        if s.in_gsub(g)
-            && super::data::ligatures(sets.set(i), width).any(|lig| {
-                s.in_gsub(lig.uint(0, width))
-                    && ligature_intersects(lig, width, &s.p.layout.glyphset_gsub)
-            })
-        {
+        if super::data::ligatures(sets.set(i), width).any(|lig| {
+            s.in_gsub(lig.uint(0, width))
+                && ligature_intersects(lig, width, &s.p.layout.glyphset_gsub)
+        }) {
             new_cov.add(g);
         }
     }
@@ -292,7 +280,7 @@ pub(crate) fn reverse(s: &mut Sub<'_, '_>, st: D<'_>) -> bool {
             ));
             let at = s.s.zeros(usize::from(width));
             s.bump_u16(count_at, 1);
-            if !s.serialize_subset_opt(at, width, c, |s| s.coverage_subset(Cov(c))) {
+            if !s.coverage_child(at, width, c) {
                 return false;
             }
         }
