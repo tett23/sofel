@@ -594,9 +594,8 @@ pub(crate) fn render_color_with_tables<'r>(
 ///
 /// # Errors
 ///
-/// As [`render`], when in the gray fallback (the glyph has no usable
-/// layers or a layer cannot be rendered) the glyph's own outline cannot
-/// be loaded or rendered.
+/// As [`render`], when the glyph's own outline cannot be loaded or (in
+/// the gray fallback) rendered.
 pub fn render_colr_v0<'r>(
     outlines: &Outlines<'_, '_, '_>,
     glyph: GlyphId,
@@ -630,6 +629,9 @@ fn render_colr_v0_with<'r>(
 ) -> Result<ColorGlyph<'r>, RenderError> {
     image.clear();
     let font = outlines.font();
+    let base = outlines
+        .load(glyph, Scale::pixels(font, ppem, ppem), scratch)
+        .map_err(RenderError::Outline)?;
     let layers = colr_layer_range_from(colr, glyph.0).and_then(|(colr, range)| {
         let cpal = cpal.unwrap_or_else(|| font.table(cpal::TAG).and_then(|d| Cpal::new(d).ok()));
         let max_palette = cpal.map_or(0, |table| table.num_palette_entries());
@@ -638,7 +640,7 @@ fn render_colr_v0_with<'r>(
         Some((cpal, core::iter::once(first).chain(layers)))
     });
     let Some((cpal, layers)) = layers else {
-        return render(outlines, glyph, ppem, scratch, raster).map(ColorGlyph::Gray);
+        return render_loaded(base, ppem, scratch, raster).map(ColorGlyph::Gray);
     };
     for (layer_glyph, entry) in layers {
         let color = entry.map_or(options.foreground, |index| {

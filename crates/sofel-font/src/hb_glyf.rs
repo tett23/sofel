@@ -84,7 +84,7 @@ pub(crate) fn control_box(
     scratch: &mut GlyphScratch,
 ) -> Option<sofel_geom::Rect> {
     if !instance.location().hb_nonzero() {
-        return simple_control_box(instance.font(), glyph);
+        return simple_control_box(instance.font(), glyph, scratch);
     }
     let mut budget = 1 << 24;
     scratch.outline.clear();
@@ -108,7 +108,11 @@ pub(crate) fn control_box(
     })
 }
 
-fn simple_control_box(font: &Font<'_>, glyph: GlyphId) -> Option<sofel_geom::Rect> {
+fn simple_control_box(
+    font: &Font<'_>,
+    glyph: GlyphId,
+    scratch: &mut GlyphScratch,
+) -> Option<sofel_geom::Rect> {
     let glyf = font.hb_glyf?;
     if glyph.0 >= glyf.num_glyphs() {
         return None;
@@ -121,17 +125,23 @@ fn simple_control_box(font: &Font<'_>, glyph: GlyphId) -> Option<sofel_geom::Rec
         return None;
     }
     let parsed = glyf::Glyph::new(data.bytes).ok()?;
-    let _ = parsed.simple_header().ok()?;
-    if data.x_min >= data.x_max || data.y_min >= data.y_max {
+    let header = parsed.simple_header().ok()?;
+    scratch.simple.read(&header)?;
+    let Some([min_x, min_y, max_x, max_y]) = scratch.simple.bounds() else {
+        return Some(sofel_geom::Rect::default());
+    };
+    let shift =
+        i32_to_f32(i32::from(data.x_min).saturating_sub(i32::from(font.metrics.bearing(glyph))));
+    let (min_x, max_x) = (i32_to_f32(min_x) - shift, i32_to_f32(max_x) - shift);
+    let (min_y, max_y) = (i32_to_f32(min_y), i32_to_f32(max_y));
+    if min_x >= max_x || min_y >= max_y {
         return Some(sofel_geom::Rect::default());
     }
-    let bearing = f32::from(font.metrics.bearing(glyph));
-    let width = f32::from(data.x_max) - f32::from(data.x_min);
     Some(sofel_geom::Rect {
-        x_min: bearing,
-        y_min: f32::from(data.y_min),
-        x_max: bearing + width,
-        y_max: f32::from(data.y_max),
+        x_min: min_x,
+        y_min: min_y,
+        x_max: max_x,
+        y_max: max_y,
     })
 }
 
@@ -406,13 +416,13 @@ mod tests {
         head[50..52].copy_from_slice(&1i16.to_be_bytes()); // long loca
         let mut maxp = [0u8; 32];
         maxp[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
-        maxp[4..6].copy_from_slice(&5u16.to_be_bytes()); // 5 glyphs
+        maxp[4..6].copy_from_slice(&6u16.to_be_bytes()); // 6 glyphs
         let mut hhea = [0u8; 36];
         hhea[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
-        hhea[34..36].copy_from_slice(&5u16.to_be_bytes()); // 5 hMetrics
-        // hmtx: advance 500, lsb = [10, 20, 0, 0, 0]
+        hhea[34..36].copy_from_slice(&6u16.to_be_bytes()); // 6 hMetrics
+        // hmtx: advance 500, lsb = [10, 20, 0, 0, 0, 250]
         let mut hmtx = Vec::new();
-        for lsb in [10i16, 20, 0, 0, 0] {
+        for lsb in [10i16, 20, 0, 0, 0, 250] {
             hmtx.extend_from_slice(&500u16.to_be_bytes());
             hmtx.extend_from_slice(&lsb.to_be_bytes());
         }
@@ -455,10 +465,20 @@ mod tests {
         let g3 = vec![0xFF, 0xFF, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0];
         // g4: truncated simple header (contours = 2, only 10 bytes)
         let g4 = vec![0, 2, 0, 0, 0, 0, 0, 10, 0, 10];
+        // g5: simple glyph whose glyf header (9, 250, 750, 750) differs from decoded points (250..750, 250..750)
+        let g5 = vec![
+            0, 1, 0, 9, 0, 250, 2, 238, 2,
+            238, // header: xMin=9, yMin=250, xMax=750, yMax=750
+            0, 2, // endPts = [2]
+            0, 0, // instrLen = 0
+            0x01, 0x01, 0x01, // flags: all i16 dx/dy
+            0, 250, 1, 244, 0, 0, // dx: 250, +500 (750), +0 (750)
+            0, 250, 1, 244, 0xFE, 0x0C, // dy: 250, +500 (750), -500 (250)
+        ];
 
         let mut glyf = Vec::new();
         let mut loca = Vec::new();
-        for g in [&[][..], &g1_clean[..], &g2[..], &g3[..], &g4[..]] {
+        for g in [&[][..], &g1_clean[..], &g2[..], &g3[..], &g4[..], &g5[..]] {
             loca.extend_from_slice(&u32::try_from(glyf.len()).unwrap().to_be_bytes());
             glyf.extend_from_slice(g);
         }
@@ -496,7 +516,17 @@ mod tests {
         // Composite and truncated simple fall back to None (outlines.load).
         assert_eq!(inst.varied_glyf_control_box(GlyphId(3), &mut scratch), None);
         assert_eq!(inst.varied_glyf_control_box(GlyphId(4), &mut scratch), None);
-        assert_eq!(inst.varied_glyf_control_box(GlyphId(5), &mut scratch), None);
+        // Header/point mismatch uses decoded points shifted by (lsb - header.xMin) = (250 - 9) = +241.
+        assert_eq!(
+            inst.varied_glyf_control_box(GlyphId(5), &mut scratch),
+            Some(sofel_geom::Rect {
+                x_min: 491.0,
+                y_min: 250.0,
+                x_max: 991.0,
+                y_max: 750.0,
+            })
+        );
+        assert_eq!(inst.varied_glyf_control_box(GlyphId(6), &mut scratch), None);
 
         // No point/component Vec allocations occurred on GlyphScratch.
         assert_eq!(scratch.outline.capacity(), 0);

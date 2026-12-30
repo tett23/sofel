@@ -2144,7 +2144,8 @@ impl<'font, 'data, 'loc, 'source> Instance<'font, 'data, 'loc, 'source> {
     }
 
     /// Unrounded control box for painting a glyf outline at this location
-    /// (fast-paths non-variable simple and empty glyphs via the header box;
+    /// (decodes non-variable simple glyphs via `GlyfPoints` without outline/gvar
+    /// vector assembly, returns `Rect::default()` for empty glyphs, and
     /// returns `None` for composites, `VARC`, and non-`glyf` fonts).
     pub fn varied_glyf_control_box(
         &self,
