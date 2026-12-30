@@ -1,6 +1,6 @@
 # ADR 0324: ShapePlan の feature を作業配列内でソート・統合する試行
 
-Status: proposed
+Status: discarded
 
 ## 文脈
 

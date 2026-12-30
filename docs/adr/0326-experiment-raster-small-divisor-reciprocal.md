@@ -1,6 +1,6 @@
 # ADR 0326: 直接ラスタで小さい除数の逆数を表引きする試行
 
-Status: proposed
+Status: discarded
 
 ## 文脈
 

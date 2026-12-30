@@ -1,6 +1,6 @@
 # ADR 0277: lazy GSUB 文脈 subtable の候補を試す
 
-Status: proposed
+Status: discarded
 
 ## 文脈
 

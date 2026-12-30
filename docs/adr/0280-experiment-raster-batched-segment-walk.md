@@ -1,6 +1,6 @@
 # ADR 0280: 独立した斜線分をまとめて整数 SIMD でラスタライズする試行
 
-Status: proposed
+Status: discarded
 
 ## 文脈
 

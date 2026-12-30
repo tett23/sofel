@@ -1,6 +1,6 @@
 # ADR 0334: glyf の X・Y がともに短い点を専用経路で読む
 
-Status: proposed
+Status: discarded
 
 ## 文脈
 

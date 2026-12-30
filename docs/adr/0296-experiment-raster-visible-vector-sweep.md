@@ -1,6 +1,6 @@
 # ADR 0296: NEON のグレースケール sweep で表示領域だけを計算する試行
 
-Status: proposed
+Status: discarded
 
 ## 文脈
 

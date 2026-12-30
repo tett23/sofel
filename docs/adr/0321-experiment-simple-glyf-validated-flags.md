@@ -1,6 +1,6 @@
 # ADR 0321: simple glyf の検証時に flags を展開して描画へ渡す試行
 
-Status: proposed
+Status: discarded
 
 ## 文脈
 

@@ -1,6 +1,6 @@
 # ADR 0282: 固定長バッチで glyf 座標を SIMD 復号する試行
 
-Status: proposed
+Status: discarded
 
 ## 文脈
 

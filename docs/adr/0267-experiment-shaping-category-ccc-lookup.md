@@ -1,6 +1,6 @@
 # ADR 0267: シェーピングでカテゴリと結合クラスを一度に引く試行
 
-Status: proposed
+Status: discarded
 
 ## 文脈
 

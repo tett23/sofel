@@ -1,6 +1,6 @@
 # ADR 0307: 斜線の隣接セル加算を一回にまとめる試行
 
-Status: proposed
+Status: discarded
 
 ## 文脈
 

@@ -1,6 +1,6 @@
 # ADR 0276: 単一セル境界を越える斜辺の逆数計算を減らす
 
-Status: proposed
+Status: discarded
 
 ## 文脈
 

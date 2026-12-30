@@ -1,6 +1,6 @@
 # ADR 0361: Native TrueType VM の operand stack に確保済み領域と局所 top を使う
 
-Status: proposed
+Status: discarded
 
 ## 文脈
 

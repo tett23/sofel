@@ -1,6 +1,6 @@
 # ADR 0271: load_simple の flags 展開と座標復号を試す
 
-Status: proposed
+Status: discarded
 
 ## 文脈
 

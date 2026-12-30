@@ -1,6 +1,6 @@
 # ADR 0278: 文字列描画の作業領域を両エンジンで再利用する試行
 
-Status: proposed
+Status: discarded
 
 ## 文脈
 

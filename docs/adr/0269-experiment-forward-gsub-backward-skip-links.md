@@ -1,6 +1,6 @@
 # ADR 0269: 前方向 GSUB の後方 glyph-property スキップリンクを試す
 
-Status: proposed
+Status: discarded
 
 ## 文脈
 

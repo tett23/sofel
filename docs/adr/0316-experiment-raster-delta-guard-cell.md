@@ -1,6 +1,6 @@
 # ADR 0316: ラスタの差分配列に折り返し用のセルを一つ置く
 
-Status: proposed
+Status: discarded
 
 ## 文脈
 

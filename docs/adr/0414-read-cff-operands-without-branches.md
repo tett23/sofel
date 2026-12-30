@@ -1,6 +1,6 @@
 # ADR 0414: CFF の被演算子を分岐なしで、または窓でまとめて読む
 
-Status: proposed
+Status: discarded
 
 ## 文脈
 

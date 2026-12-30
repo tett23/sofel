@@ -1,6 +1,6 @@
 # ADR 0416: charset の索引に範囲の先頭の SID も詰める
 
-Status: proposed
+Status: discarded
 
 ## 文脈
 

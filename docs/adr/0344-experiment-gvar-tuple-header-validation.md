@@ -1,6 +1,6 @@
 # ADR 0344: gvar tuple header の検証ループを短くする試行
 
-Status: proposed
+Status: discarded
 
 ## 文脈
 

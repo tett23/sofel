@@ -1,6 +1,6 @@
 # ADR 0342: CFF INDEX の固定幅 offset 読み取りを明示する試行
 
-Status: proposed
+Status: discarded
 
 ## 文脈
 

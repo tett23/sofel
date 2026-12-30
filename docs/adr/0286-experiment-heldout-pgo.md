@@ -1,6 +1,6 @@
 # ADR 0286: 訓練入力を固定して PGO の未学習入力への効果を測る試行
 
-Status: proposed
+Status: discarded
 
 ## 文脈
 

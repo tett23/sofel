@@ -1,6 +1,6 @@
 # ADR 0411: 色の層の合成で、全部 0 か全部 255 の 16 画素の区画を飛ばす
 
-Status: proposed
+Status: discarded
 
 ## 文脈
 

@@ -1,6 +1,6 @@
 # ADR 0275: GSUB 文脈 format 3 の subtable 候補を試す
 
-Status: proposed
+Status: discarded
 
 ## 文脈
 

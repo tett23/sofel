@@ -1,6 +1,6 @@
 # ADR 0368: ネイティブ CPU 指定によるベンチマークを試行する
 
-Status: proposed
+Status: discarded
 
 ## 文脈
 

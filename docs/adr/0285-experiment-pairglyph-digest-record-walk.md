@@ -1,6 +1,6 @@
 # ADR 0285: PairGlyphs の second digest を連続レコード走査で計算する試行
 
-Status: proposed
+Status: discarded
 
 ## 文脈
 

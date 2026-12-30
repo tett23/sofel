@@ -1,6 +1,6 @@
 # ADR 0338: 直接ラスタの方向別 walk を呼出し可能な関数へ分ける
 
-Status: proposed
+Status: discarded
 
 ## 文脈
 

@@ -1,6 +1,6 @@
 # ADR 0340: FreeType 互換 gvar の整数 delta を直接乗算する試行
 
-Status: proposed
+Status: discarded
 
 ## 文脈
 

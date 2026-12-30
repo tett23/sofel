@@ -1,6 +1,6 @@
 # ADR 0343: 公開済み TrueType 関数の番号引きを密度に応じて選ぶ
 
-Status: proposed
+Status: discarded
 
 ## 文脈
 

@@ -1,6 +1,6 @@
 # ADR 0302: 複数境界を一方向にだけ越える斜辺のラスタ走査
 
-Status: proposed
+Status: discarded
 
 ## 文脈
 

@@ -1,6 +1,6 @@
 # ADR 0417: 前後のグリフの組で、文脈の規則が掛かりうるかを覚える
 
-Status: proposed
+Status: discarded
 
 ## 文脈
 

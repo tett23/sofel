@@ -1,6 +1,6 @@
 # ADR 0306: 既存 Serializer で Coverage の16ビット値を一括追記する試行
 
-Status: proposed
+Status: discarded
 
 ## 文脈
 

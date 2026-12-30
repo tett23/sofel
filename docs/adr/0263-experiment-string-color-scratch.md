@@ -1,6 +1,6 @@
 # ADR 0263: 混在文字列のカラー描画で作業領域を再利用する試行
 
-Status: proposed
+Status: discarded
 
 ## 文脈
 

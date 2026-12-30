@@ -1,6 +1,6 @@
 # ADR 0412: TrueType 命令の軸に沿う移動と IF/ELSE の読み飛ばしに近道を置く
 
-Status: proposed
+Status: discarded
 
 ## 文脈
 

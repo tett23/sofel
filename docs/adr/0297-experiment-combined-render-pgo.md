@@ -1,6 +1,6 @@
 # ADR 0297: フォント別保持と直接描画を組み合わせた文字列描画に PGO を適用する試行
 
-Status: proposed
+Status: discarded
 
 ## 文脈
 

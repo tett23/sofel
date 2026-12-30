@@ -1,6 +1,6 @@
 # ADR 0413: 自動ヒントの区間の比較をまとめ、点の走査で次の番号を読まない
 
-Status: proposed
+Status: discarded
 
 ## 文脈
 

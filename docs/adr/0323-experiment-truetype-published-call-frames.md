@@ -1,6 +1,6 @@
 # ADR 0323: 公開済み TrueType 関数の CALL frame を同じ実行ループで処理する
 
-Status: proposed
+Status: discarded
 
 ## 文脈
 

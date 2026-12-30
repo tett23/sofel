@@ -1,6 +1,6 @@
 # ADR 0313: 直接ラスタの配置倍率を 1 と 4 の定数に分ける試行
 
-Status: proposed
+Status: discarded
 
 ## 文脈
 

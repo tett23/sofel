@@ -1,6 +1,6 @@
 # ADR 0415: 一度読んだ CFF のサブルーチンを実行せず、効果だけを当てる
 
-Status: proposed
+Status: discarded
 
 ## 文脈
 

@@ -1,6 +1,6 @@
 # ADR 0279: glyf subset の trim 検証を保持 glyph に遅らせる試行
 
-Status: proposed
+Status: discarded
 
 ## 文脈
 
