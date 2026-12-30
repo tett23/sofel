@@ -163,3 +163,64 @@ fn adr0130_i2_a2_gray_placement_pixels_and_errors_keep_original_results() {
         }
     }
 }
+
+#[test]
+fn adr0430_i3_colr_v0_defers_base_load_when_layers_exist() {
+    // Glyph 0 has valid COLRv0 layers [(1, 0)], while glyph 0's own outline is
+    // replaced by glyph 2's broken outline via custom glyf table.
+    let cpal = Buf::new()
+        .u16(0)
+        .u16(1)
+        .u16(1)
+        .u16(1)
+        .u32(14)
+        .u16(0)
+        .bytes(&[30, 20, 10, 255])
+        .done();
+    let colr = Buf::new()
+        .u16(0)
+        .u16(1)
+        .u32(14)
+        .u32(20)
+        .u16(1)
+        .u16(0)
+        .u16(0)
+        .u16(1)
+        .u16(1)
+        .u16(0)
+        .done();
+    let layer = &[Pt::On(0, 0), Pt::On(400, 0), Pt::On(200, 400)];
+    let data = build::glyph_font_with(
+        &[
+            vec![0, 1], // broken base outline on glyph 0
+            build::simple_glyph(&[layer], false, &[]),
+        ],
+        true,
+        false,
+        vec![(b"CPAL", cpal), (b"COLR", colr)],
+    );
+    let font = Font::new(&data, 0).unwrap();
+    let outlines = Outlines::new((&font).into());
+    let mut scratch = Scratch::default();
+    let mut raster = Rasterizer::new();
+    let mut image = BgraImage::default();
+    let options = PaintOptions::default();
+
+    assert!(render(&outlines, GlyphId(0), 12, &mut scratch, &mut raster).is_err());
+    assert_eq!(
+        render_colr_v0(
+            &outlines,
+            GlyphId(0),
+            12,
+            &options,
+            &mut scratch,
+            &mut raster,
+            &mut image
+        ),
+        Ok(ColorGlyph::Color)
+    );
+    let mut expected = BgraImage::default();
+    let bitmap = render(&outlines, GlyphId(1), 12, &mut scratch, &mut raster).unwrap();
+    blend_layer(&mut expected, &bitmap, [30, 20, 10, 255]);
+    assert_eq!(image, expected);
+}

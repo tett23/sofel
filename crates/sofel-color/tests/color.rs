@@ -746,3 +746,103 @@ fn adr0181_i2_falls_back_to_bitmaps() {
         );
     }
 }
+
+#[test]
+fn adr0430_i2_svg_document_and_color_tables_parity() {
+    let svg = svg_table(&[
+        (1, 2, b"<svg id='a'/>".to_vec()),
+        (4, 4, Vec::new()),
+        (5, 6, b"<svg id='b'/>".to_vec()),
+    ]);
+    let bytes = glyph_font_with(&vec![Vec::new(); 8], false, false, vec![(b"SVG ", svg)]);
+    let font = Font::new(&bytes, 0).unwrap();
+    let tables = sofel_color::ColorTables::new(&font);
+    for g in 0..8 {
+        assert_eq!(sofel_color::svg_document(&font, g), tables.svg_document(g));
+    }
+    assert_eq!(sofel_color::svg_document(&font, 0), None);
+    let doc1 = sofel_color::svg_document(&font, 2).unwrap();
+    assert_eq!(doc1.data, b"<svg id='a'/>");
+    assert_eq!((doc1.index, doc1.start_glyph, doc1.end_glyph), (0, 1, 2));
+    assert_eq!(sofel_color::svg_document(&font, 4), None);
+    let doc2 = sofel_color::svg_document(&font, 5).unwrap();
+    assert_eq!(doc2.data, b"<svg id='b'/>");
+    assert_eq!((doc2.index, doc2.start_glyph, doc2.end_glyph), (2, 5, 6));
+
+    let no_svg_bytes = glyph_font_with(&vec![Vec::new(); 2], false, false, Vec::new());
+    let no_svg = Font::new(&no_svg_bytes, 0).unwrap();
+    assert_eq!(sofel_color::svg_document(&no_svg, 0), None);
+    assert_eq!(sofel_color::ColorTables::new(&no_svg).svg_document(0), None);
+}
+
+#[test]
+fn adr0430_i4_colr_extents_and_index_paint_parity() {
+    let v0_layers = [(1u16, 0u16), (2, u16::MAX)];
+    let paints = vec![
+        with_child(paint_glyph(1), solid(0, 0x4000)),
+        with_child(paint_glyph(2), solid(0, 0x2000)),
+    ];
+    let colr = colr_v1(
+        &[(1, 0, 2)],
+        &v0_layers,
+        &paints,
+        &[(2, 0), (3, 1)],
+        &[],
+        &[],
+    );
+    let cpal = cpal(1, &[0], &[RED], None);
+    let glyphs = vec![
+        Vec::new(),
+        square(10, 20, 110, 220),
+        square(-30, -40, 50, 60),
+        Vec::new(),
+    ];
+    let bytes = glyph_font_with(
+        &glyphs,
+        false,
+        false,
+        vec![(b"COLR", colr), (b"CPAL", cpal)],
+    );
+    let font = Font::new(&bytes, 0).unwrap();
+    let outlines = Outlines::new(font.default_instance());
+    let tables = sofel_color::ColorTables::new(&font);
+    let index = sofel_color::ColorIndex::new(&tables);
+    let scale = sofel_outline::font::HbScale::unscaled(&font);
+    let mut scratch = Scratch::default();
+    let options = PaintOptions::default();
+
+    for g in 0..4 {
+        let mut rec_tables = Recording::new();
+        let mut rec_index = Recording::new();
+        let pt = tables.paint(
+            font.default_instance(),
+            g,
+            &options,
+            &mut scratch,
+            &mut rec_tables,
+        );
+        let pi = index.paint(
+            &tables,
+            font.default_instance(),
+            g,
+            &options,
+            &mut scratch,
+            &mut rec_index,
+        );
+        assert_eq!(pt, pi, "glyph {g}");
+        assert_eq!(rec_tables.commands(), rec_index.commands(), "glyph {g}");
+
+        let et = tables.scaled_glyph_extents(&outlines, g, &scale, &mut scratch);
+        let ei = index.scaled_glyph_extents(&tables, &outlines, g, &scale, &mut scratch);
+        assert_eq!(et, ei, "extents glyph {g}");
+    }
+    assert_eq!(
+        tables.glyph_extents(&outlines, 1, &mut scratch),
+        Some(GlyphExtents {
+            x_bearing: -30,
+            y_bearing: 220,
+            width: 140,
+            height: -260,
+        })
+    );
+}

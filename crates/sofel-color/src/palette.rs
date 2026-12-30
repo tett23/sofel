@@ -114,6 +114,12 @@ fn round_byte(v: f32) -> u8 {
 }
 
 impl<'a> Colors<'a> {
+    pub(crate) const EMPTY: Colors<'static> = Colors {
+        font: &[],
+        custom: None,
+        foreground: Color::new(0, 0, 0, 0),
+    };
+
     #[cfg(test)]
     pub(crate) fn new(font: &Font<'a>, options: &PaintOptions<'a>) -> Colors<'a> {
         Self::from_cpal(cpal(font), options)

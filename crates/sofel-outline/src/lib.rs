@@ -970,6 +970,11 @@ impl<'data, 'loc, 'source> Outlines<'data, 'loc, 'source> {
         &self.font
     }
 
+    /// Whether the font has a `VARC` table.
+    pub fn has_varc(&self) -> bool {
+        self.has_varc
+    }
+
     /// The font and location used by this outline collection.
     pub fn instance(&self) -> Instance<'_, 'data, 'loc, 'source> {
         self.font.instance(self.location)

@@ -389,15 +389,20 @@ pub enum ColorGlyph<'r> {
     Gray(Bitmap<'r>),
 }
 
-fn colr_layer_range<'a>(
-    font: &sofel_font::Font<'a>,
-    glyph: u32,
-) -> Option<(Colr<'a>, Range<usize>)> {
-    let colr = Colr::new(font.table(colr::TAG)?).ok()?;
+fn colr_layer_range_from(colr: Option<Colr<'_>>, glyph: u32) -> Option<(Colr<'_>, Range<usize>)> {
+    let colr = colr?;
     let base = colr.find_base_glyph(glyph)?;
     let start = usize::from(base.first_layer);
     let end = start.checked_add(usize::from(base.num_layers))?;
     (end <= colr.num_layers()).then_some((colr, start..end))
+}
+
+fn colr_layer_range<'a>(
+    font: &sofel_font::Font<'a>,
+    glyph: u32,
+) -> Option<(Colr<'a>, Range<usize>)> {
+    let colr = font.table(colr::TAG).and_then(|d| Colr::new(d).ok());
+    colr_layer_range_from(colr, glyph)
 }
 
 fn layer_records(
@@ -566,7 +571,17 @@ pub(crate) fn render_color_with_tables<'r>(
         }
         image.clear();
     }
-    render_colr_v0(outlines, glyph, ppem, options, scratch, raster, image)
+    render_colr_v0_with(
+        tables.colr(),
+        Some(tables.cpal()),
+        outlines,
+        glyph,
+        ppem,
+        options,
+        scratch,
+        raster,
+        image,
+    )
 }
 
 /// Renders the usable COLR version 0 layers of `glyph` at `ppem` pixels
@@ -590,20 +605,39 @@ pub fn render_colr_v0<'r>(
     raster: &'r mut Rasterizer,
     image: &mut BgraImage,
 ) -> Result<ColorGlyph<'r>, RenderError> {
+    let colr = outlines
+        .font()
+        .table(colr::TAG)
+        .and_then(|d| Colr::new(d).ok());
+    render_colr_v0_with(
+        colr, None, outlines, glyph, ppem, options, scratch, raster, image,
+    )
+}
+
+#[inline]
+#[allow(clippy::too_many_arguments)]
+fn render_colr_v0_with<'r>(
+    colr: Option<Colr<'_>>,
+    cpal: Option<Option<Cpal<'_>>>,
+    outlines: &Outlines<'_, '_, '_>,
+    glyph: GlyphId,
+    ppem: u16,
+    options: &PaintOptions<'_>,
+    scratch: &mut Scratch,
+    raster: &'r mut Rasterizer,
+    image: &mut BgraImage,
+) -> Result<ColorGlyph<'r>, RenderError> {
     image.clear();
     let font = outlines.font();
-    let base = outlines
-        .load(glyph, Scale::pixels(font, ppem, ppem), scratch)
-        .map_err(RenderError::Outline)?;
-    let layers = colr_layer_range(font, glyph.0).and_then(|(colr, range)| {
-        let cpal = font.table(cpal::TAG).and_then(|data| Cpal::new(data).ok());
+    let layers = colr_layer_range_from(colr, glyph.0).and_then(|(colr, range)| {
+        let cpal = cpal.unwrap_or_else(|| font.table(cpal::TAG).and_then(|d| Cpal::new(d).ok()));
         let max_palette = cpal.map_or(0, |table| table.num_palette_entries());
         let mut layers = layer_records(colr, range, font.num_glyphs(), max_palette);
         let first = layers.next()?;
         Some((cpal, core::iter::once(first).chain(layers)))
     });
     let Some((cpal, layers)) = layers else {
-        return render_loaded(base, ppem, scratch, raster).map(ColorGlyph::Gray);
+        return render(outlines, glyph, ppem, scratch, raster).map(ColorGlyph::Gray);
     };
     for (layer_glyph, entry) in layers {
         let color = entry.map_or(options.foreground, |index| {

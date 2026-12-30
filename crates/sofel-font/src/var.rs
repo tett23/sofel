@@ -2143,17 +2143,30 @@ impl<'font, 'data, 'loc, 'source> Instance<'font, 'data, 'loc, 'source> {
         HbScale::unscaled(self.font).glyf_extents(self.font, glyph)
     }
 
-    /// Unrounded control box for painting an outline at nonzero HarfBuzz coordinates.
+    /// Unrounded control box for painting a glyf outline at this location
+    /// (fast-paths non-variable simple and empty glyphs via the header box;
+    /// returns `None` for composites, `VARC`, and non-`glyf` fonts).
     pub fn varied_glyf_control_box(
         &self,
         glyph: GlyphId,
         scratch: &mut crate::GlyphScratch,
     ) -> Option<sofel_geom::Rect> {
-        if self.location.hb_nonzero {
-            crate::hb_glyf::control_box(*self, glyph, scratch)
-        } else {
-            None
+        let has_varc = !self.location.hb_nonzero && self.font.table(Tag::new(b"VARC")).is_some();
+        self.glyf_control_box(glyph, has_varc, scratch)
+    }
+
+    /// [`Instance::varied_glyf_control_box`] when the caller already knows
+    /// whether the font has a `VARC` table.
+    pub fn glyf_control_box(
+        &self,
+        glyph: GlyphId,
+        has_varc: bool,
+        scratch: &mut crate::GlyphScratch,
+    ) -> Option<sofel_geom::Rect> {
+        if !self.location.hb_nonzero && has_varc {
+            return None;
         }
+        crate::hb_glyf::control_box(*self, glyph, scratch)
     }
 
     /// A font-wide metric in font units at this location.

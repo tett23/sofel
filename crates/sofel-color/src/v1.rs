@@ -818,11 +818,11 @@ fn tape_is_bounded(ops: &[Op], groups: &mut Vec<bool>) -> bool {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn execute_tape<'a, S: Sink<'a>>(
+fn execute_tape<'a, const HAVE_COLORS: bool, S: Sink<'a>>(
     ops: &[Op],
     tape_stops: &[TapeStop],
     colors: &Colors<'a>,
-    delta: &DeltaEval<'_, 'a, '_, '_>,
+    delta: &DeltaEval<'_, '_, '_, '_>,
     spend: bool,
     stops_buf: &mut Vec<ColorStop>,
     sink: &mut S,
@@ -883,7 +883,11 @@ fn execute_tape<'a, S: Sink<'a>>(
                 alpha,
                 var_index_base,
             } => {
-                let s = colors.solid(palette_index, f2(alpha, delta.eval(var_index_base, 0)));
+                let s = if HAVE_COLORS {
+                    colors.solid(palette_index, f2(alpha, delta.eval(var_index_base, 0)))
+                } else {
+                    Default::default()
+                };
                 sink.fill(&Brush::Solid(s));
             }
             Op::FillGlyphSolid {
@@ -894,7 +898,11 @@ fn execute_tape<'a, S: Sink<'a>>(
             } => {
                 if edge_count > 0 {
                     edge_count = edge_count.saturating_sub(1);
-                    let s = colors.solid(palette_index, f2(alpha, delta.eval(var_index_base, 0)));
+                    let s = if HAVE_COLORS {
+                        colors.solid(palette_index, f2(alpha, delta.eval(var_index_base, 0)))
+                    } else {
+                        Default::default()
+                    };
                     sink.fill_glyph(glyph, &s);
                 } else {
                     sink.push_clip_glyph(glyph);
@@ -908,12 +916,18 @@ fn execute_tape<'a, S: Sink<'a>>(
                 points: [x0, y0, x1, y1, x2, y2],
                 var_index_base,
             } => {
-                fill_stops(stops_start, stops_len, stops_buf, &mut budget);
+                let stops: &[ColorStop] = if HAVE_COLORS {
+                    fill_stops(stops_start, stops_len, stops_buf, &mut budget);
+                    stops_buf
+                } else {
+                    if spend {
+                        budget =
+                            budget.saturating_sub(BUDGET_STOP.saturating_mul(i64::from(stops_len)));
+                    }
+                    &[]
+                };
                 sink.fill(&Brush::Linear {
-                    line: ColorLine {
-                        stops: stops_buf,
-                        extend,
-                    },
+                    line: ColorLine { stops, extend },
                     p0: point(var_index_base, 0, x0, y0),
                     p1: point(var_index_base, 2, x1, y1),
                     p2: point(var_index_base, 4, x2, y2),
@@ -929,12 +943,18 @@ fn execute_tape<'a, S: Sink<'a>>(
                 r1,
                 var_index_base,
             } => {
-                fill_stops(stops_start, stops_len, stops_buf, &mut budget);
+                let stops: &[ColorStop] = if HAVE_COLORS {
+                    fill_stops(stops_start, stops_len, stops_buf, &mut budget);
+                    stops_buf
+                } else {
+                    if spend {
+                        budget =
+                            budget.saturating_sub(BUDGET_STOP.saturating_mul(i64::from(stops_len)));
+                    }
+                    &[]
+                };
                 sink.fill(&Brush::Radial {
-                    line: ColorLine {
-                        stops: stops_buf,
-                        extend,
-                    },
+                    line: ColorLine { stops, extend },
                     c0: point(var_index_base, 0, c0.0, c0.1),
                     r0: f32::from(r0) + delta.eval(var_index_base, 2),
                     c1: point(var_index_base, 3, c1.0, c1.1),
@@ -950,12 +970,18 @@ fn execute_tape<'a, S: Sink<'a>>(
                 end_angle,
                 var_index_base,
             } => {
-                fill_stops(stops_start, stops_len, stops_buf, &mut budget);
+                let stops: &[ColorStop] = if HAVE_COLORS {
+                    fill_stops(stops_start, stops_len, stops_buf, &mut budget);
+                    stops_buf
+                } else {
+                    if spend {
+                        budget =
+                            budget.saturating_sub(BUDGET_STOP.saturating_mul(i64::from(stops_len)));
+                    }
+                    &[]
+                };
                 sink.fill(&Brush::Sweep {
-                    line: ColorLine {
-                        stops: stops_buf,
-                        extend,
-                    },
+                    line: ColorLine { stops, extend },
                     center: point(var_index_base, 0, center.0, center.1),
                     start: (f2(start_angle, delta.eval(var_index_base, 2)) + 1.0) * PI,
                     end: (f2(end_angle, delta.eval(var_index_base, 3)) + 1.0) * PI,
@@ -978,7 +1004,7 @@ fn execute_tape<'a, S: Sink<'a>>(
 struct DirectCtx<'c, 'a, 'f, 'l, 's> {
     colr: &'c Colr<'a>,
     delta: &'c DeltaEval<'f, 'a, 'l, 's>,
-    colors: &'c Colors<'a>,
+    colors: Option<&'c Colors<'a>>,
     depth_left: i32,
     edge_count: i32,
     budget: i64,
@@ -1007,14 +1033,16 @@ impl<'a> DirectCtx<'_, 'a, '_, '_, '_> {
             return Extend::Pad;
         };
         let n = line.len();
-        self.stops
-            .extend((0..n).filter_map(|i| line.stop(i)).map(|s| ColorStop {
-                offset: f2(s.offset, self.delta.eval(s.var_index_base, 0)),
-                color: self.colors.solid(
-                    s.palette_index,
-                    f2(s.alpha, self.delta.eval(s.var_index_base, 1)),
-                ),
-            }));
+        if let Some(colors) = self.colors {
+            self.stops
+                .extend((0..n).filter_map(|i| line.stop(i)).map(|s| ColorStop {
+                    offset: f2(s.offset, self.delta.eval(s.var_index_base, 0)),
+                    color: colors.solid(
+                        s.palette_index,
+                        f2(s.alpha, self.delta.eval(s.var_index_base, 1)),
+                    ),
+                }));
+        }
         if self.spend {
             let cost = BUDGET_STOP.saturating_mul(i64::try_from(n).unwrap_or(i64::MAX));
             self.budget = self.budget.saturating_sub(cost);
@@ -1060,9 +1088,9 @@ impl<'a> DirectCtx<'_, 'a, '_, '_, '_> {
                 alpha,
                 var_index_base,
             } => {
-                let s = self
-                    .colors
-                    .solid(palette_index, f2(alpha, delta.eval(var_index_base, 0)));
+                let s = self.colors.map_or_else(Default::default, |c| {
+                    c.solid(palette_index, f2(alpha, delta.eval(var_index_base, 0)))
+                });
                 sink.fill(&Brush::Solid(s));
             }
             Paint::LinearGradient {
@@ -1125,10 +1153,9 @@ impl<'a> DirectCtx<'_, 'a, '_, '_, '_> {
                         palette_index,
                         alpha,
                         var_index_base,
-                    }) => Some(
-                        self.colors
-                            .solid(palette_index, f2(alpha, delta.eval(var_index_base, 0))),
-                    ),
+                    }) => Some(self.colors.map_or_else(Default::default, |c| {
+                        c.solid(palette_index, f2(alpha, delta.eval(var_index_base, 0)))
+                    })),
                     _ => None,
                 });
                 if self.depth_left > 0
@@ -1329,7 +1356,7 @@ impl Painter for Bounded {
 fn walk<'a>(
     delta: &DeltaEval<'_, 'a, '_, '_>,
     colr: &Colr<'a>,
-    colors: &Colors<'a>,
+    colors: Option<&Colors<'a>>,
     glyph: u32,
     paint: usize,
     spend: bool,
@@ -1366,7 +1393,7 @@ pub(crate) fn paint<'a>(
     instance: Instance<'_, 'a, '_, '_>,
     colr: &Colr<'a>,
     glyph: u32,
-    colors: &Colors<'a>,
+    colors: Option<&Colors<'a>>,
     scratch: &mut Scratch,
     spend: bool,
     sink: &mut impl Sink<'a>,
@@ -1508,7 +1535,18 @@ pub(crate) fn paint<'a>(
             .tape_stops
             .get(stops_start..stops_end)
             .unwrap_or_default();
-        execute_tape(ops, stops, colors, &delta, spend, &mut s.stops, sink);
+        match colors {
+            Some(c) => execute_tape::<true, _>(ops, stops, c, &delta, spend, &mut s.stops, sink),
+            None => execute_tape::<false, _>(
+                ops,
+                stops,
+                &Colors::EMPTY,
+                &delta,
+                spend,
+                &mut s.stops,
+                sink,
+            ),
+        }
     }
     if slot.clip_box.is_some() {
         sink.pop_clip();
@@ -1810,7 +1848,7 @@ mod tests {
             walk(
                 &delta,
                 colr,
-                colors,
+                Some(colors),
                 glyph,
                 paint,
                 false,
@@ -1829,7 +1867,16 @@ mod tests {
             bl.clear();
             bs.clear();
             walk(
-                &delta, colr, colors, glyph, paint, spend, &mut bg, &mut bl, &mut bs, sink,
+                &delta,
+                colr,
+                Some(colors),
+                glyph,
+                paint,
+                spend,
+                &mut bg,
+                &mut bl,
+                &mut bs,
+                sink,
             );
         }
         if clip.is_some() {
@@ -1958,7 +2005,7 @@ mod tests {
                             inst,
                             &colr,
                             g,
-                            &colors,
+                            Some(&colors),
                             &mut scratch,
                             spend,
                             &mut direct(&mut p_new),
@@ -1980,7 +2027,7 @@ mod tests {
                             inst,
                             &colr,
                             g,
-                            &colors,
+                            Some(&colors),
                             &mut scratch,
                             spend,
                             &mut direct(&mut p_hit),
@@ -2021,7 +2068,7 @@ mod tests {
                 inst,
                 &colr,
                 7,
-                &colors,
+                Some(&colors),
                 &mut scratch,
                 true,
                 &mut direct(&mut p_new)
@@ -2030,7 +2077,7 @@ mod tests {
                 inst,
                 &colr,
                 7,
-                &colors,
+                Some(&colors),
                 &mut scratch,
                 true,
                 &mut direct(&mut p_hit)
@@ -2160,7 +2207,7 @@ mod tests {
                     inst,
                     &colr,
                     g,
-                    &colors,
+                    Some(&colors),
                     &mut scratch,
                     true,
                     &mut direct(&mut p_miss)
@@ -2169,7 +2216,7 @@ mod tests {
                     inst,
                     &colr,
                     g,
-                    &colors,
+                    Some(&colors),
                     &mut scratch,
                     true,
                     &mut direct(&mut p_hit)

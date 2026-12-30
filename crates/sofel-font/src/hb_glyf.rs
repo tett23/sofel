@@ -83,6 +83,9 @@ pub(crate) fn control_box(
     glyph: GlyphId,
     scratch: &mut GlyphScratch,
 ) -> Option<sofel_geom::Rect> {
+    if !instance.location().hb_nonzero() {
+        return simple_control_box(instance.font(), glyph);
+    }
     let mut budget = 1 << 24;
     scratch.outline.clear();
     scratch.components.clear();
@@ -102,6 +105,33 @@ pub(crate) fn control_box(
         y_min: min_y,
         x_max: max_x,
         y_max: max_y,
+    })
+}
+
+fn simple_control_box(font: &Font<'_>, glyph: GlyphId) -> Option<sofel_geom::Rect> {
+    let glyf = font.hb_glyf?;
+    if glyph.0 >= glyf.num_glyphs() {
+        return None;
+    }
+    let data = glyf.glyph(glyph);
+    if data.contours == 0 {
+        return Some(sofel_geom::Rect::default());
+    }
+    if data.contours < 0 {
+        return None;
+    }
+    let parsed = glyf::Glyph::new(data.bytes).ok()?;
+    let _ = parsed.simple_header().ok()?;
+    if data.x_min >= data.x_max || data.y_min >= data.y_max {
+        return Some(sofel_geom::Rect::default());
+    }
+    let bearing = f32::from(font.metrics.bearing(glyph));
+    let width = f32::from(data.x_max) - f32::from(data.x_min);
+    Some(sofel_geom::Rect {
+        x_min: bearing,
+        y_min: f32::from(data.y_min),
+        x_max: bearing + width,
+        y_max: f32::from(data.y_max),
     })
 }
 
@@ -326,4 +356,151 @@ fn phantoms_at(
         }
     }
     Some(phantoms)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[allow(clippy::unwrap_used, clippy::arithmetic_side_effects)]
+    fn adr0430_i4_simple_glyf_control_box_avoids_scratch_alloc_and_handles_boundaries() {
+        use alloc::vec;
+        fn sfnt(tables: &[(&[u8; 4], &[u8])]) -> Vec<u8> {
+            let mut list: Vec<(&[u8; 4], &[u8])> = tables.to_vec();
+            list.sort_by_key(|(t, _)| *t);
+            let n = u16::try_from(list.len()).unwrap();
+            let mut out = vec![0, 1, 0, 0];
+            out.extend_from_slice(&n.to_be_bytes());
+            let mut entry = 1u16;
+            let mut selector = 0u16;
+            while usize::from(entry * 2) <= usize::from(n) {
+                entry *= 2;
+                selector += 1;
+            }
+            let search = entry * 16;
+            out.extend_from_slice(&search.to_be_bytes());
+            out.extend_from_slice(&selector.to_be_bytes());
+            out.extend_from_slice(&(n * 16 - search).to_be_bytes());
+            let mut offset = 12 + usize::from(n) * 16;
+            for (tag, data) in &list {
+                out.extend_from_slice(*tag);
+                out.extend_from_slice(&0u32.to_be_bytes());
+                out.extend_from_slice(&u32::try_from(offset).unwrap().to_be_bytes());
+                out.extend_from_slice(&u32::try_from(data.len()).unwrap().to_be_bytes());
+                offset += (data.len() + 3) & !3;
+            }
+            for (_, data) in &list {
+                out.extend_from_slice(data);
+                while out.len() % 4 != 0 {
+                    out.push(0);
+                }
+            }
+            out
+        }
+
+        let mut head = [0u8; 54];
+        head[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+        head[12..16].copy_from_slice(&0x5F0F_3CF5u32.to_be_bytes());
+        head[18..20].copy_from_slice(&1000u16.to_be_bytes());
+        head[50..52].copy_from_slice(&1i16.to_be_bytes()); // long loca
+        let mut maxp = [0u8; 32];
+        maxp[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+        maxp[4..6].copy_from_slice(&5u16.to_be_bytes()); // 5 glyphs
+        let mut hhea = [0u8; 36];
+        hhea[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+        hhea[34..36].copy_from_slice(&5u16.to_be_bytes()); // 5 hMetrics
+        // hmtx: advance 500, lsb = [10, 20, 0, 0, 0]
+        let mut hmtx = Vec::new();
+        for lsb in [10i16, 20, 0, 0, 0] {
+            hmtx.extend_from_slice(&500u16.to_be_bytes());
+            hmtx.extend_from_slice(&lsb.to_be_bytes());
+        }
+
+        // g0: empty
+        // g1: simple triangle (x: 50..250, y: -10..300), lsb = 20 -> shifted x: 20..220
+        let g1 = vec![
+            0, 1, // contours = 1
+            0, 50, 0xFF, 0xF6, 0, 250, 1, 44, // xMin=50, yMin=-10, xMax=250, yMax=300
+            0, 2, // endPtsOfContours[0] = 2
+            0, 0, // instructionLength = 0
+            1, 1, 1, // flags (on curve)
+            50, 200, 0, // dx: 50, +200, -50
+            0xFF, 0xF6, 0, 310, // wait: simple flags; unused by fast path
+        ];
+        // Build valid g1: 3 points (50, -10), (250, -10), (150, 300)
+        let mut g1_valid = vec![
+            0, 1, // contours = 1
+            0, 50, 0xFF, 0xF6, 0, 250, 1, 44, // xMin=50, yMin=-10, xMax=250, yMax=300
+            0, 2, // endPtsOfContours[0] = 2
+            0, 0, // instructionLength = 0
+            0x01, 0x11, 0x01, // flags: p0 on, p1 x=short+pos y=same, p2 on
+            0x32, 0xC8, // dx: 50 (i16 -> wait, flag bit 1 = 0 means i16)
+        ];
+        // Easier: use X_SHORT=2, X_SAME_OR_POSITIVE=16, Y_SHORT=4, Y_SAME_OR_POSITIVE=32
+        let _ = (g1, &mut g1_valid);
+        let g1_clean = vec![
+            0, 1, 0, 50, 0xFF, 0xF6, 0, 250, 1, 44, // header
+            0, 2, // endPts = [2]
+            0, 0, // instrLen = 0
+            0x01, 0x01, 0x01, // flags: all i16 dx/dy
+            0, 50, 0, 200, 0xFF, 0x9C, // dx: +50, +200, -100 -> 50, 250, 150
+            0xFF, 0xF6, 0, 0, 1, 54, // dy: -10, +0, +310 -> -10, -10, 300
+        ];
+        // g2: degenerate simple (xMin == xMax)
+        let g2 = vec![
+            0, 1, 0, 100, 0, 0, 0, 100, 0, 50, 0, 0, 0, 0, 0x01, 0, 100, 0, 0,
+        ];
+        // g3: composite (contours = -1)
+        let g3 = vec![0xFF, 0xFF, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0];
+        // g4: truncated simple header (contours = 2, only 10 bytes)
+        let g4 = vec![0, 2, 0, 0, 0, 0, 0, 10, 0, 10];
+
+        let mut glyf = Vec::new();
+        let mut loca = Vec::new();
+        for g in [&[][..], &g1_clean[..], &g2[..], &g3[..], &g4[..]] {
+            loca.extend_from_slice(&u32::try_from(glyf.len()).unwrap().to_be_bytes());
+            glyf.extend_from_slice(g);
+        }
+        loca.extend_from_slice(&u32::try_from(glyf.len()).unwrap().to_be_bytes());
+
+        let bytes = sfnt(&[
+            (b"head", &head),
+            (b"maxp", &maxp),
+            (b"hhea", &hhea),
+            (b"hmtx", &hmtx),
+            (b"loca", &loca),
+            (b"glyf", &glyf),
+        ]);
+        let font = Font::new(&bytes, 0).unwrap();
+        let inst = font.default_instance();
+        let mut scratch = GlyphScratch::default();
+
+        assert_eq!(
+            inst.varied_glyf_control_box(GlyphId(0), &mut scratch),
+            Some(sofel_geom::Rect::default())
+        );
+        assert_eq!(
+            inst.varied_glyf_control_box(GlyphId(1), &mut scratch),
+            Some(sofel_geom::Rect {
+                x_min: 20.0,
+                y_min: -10.0,
+                x_max: 220.0,
+                y_max: 300.0,
+            })
+        );
+        assert_eq!(
+            inst.varied_glyf_control_box(GlyphId(2), &mut scratch),
+            Some(sofel_geom::Rect::default())
+        );
+        // Composite and truncated simple fall back to None (outlines.load).
+        assert_eq!(inst.varied_glyf_control_box(GlyphId(3), &mut scratch), None);
+        assert_eq!(inst.varied_glyf_control_box(GlyphId(4), &mut scratch), None);
+        assert_eq!(inst.varied_glyf_control_box(GlyphId(5), &mut scratch), None);
+
+        // No point/component Vec allocations occurred on GlyphScratch.
+        assert_eq!(scratch.outline.capacity(), 0);
+        assert_eq!(scratch.components.capacity(), 0);
+        assert_eq!(scratch.positions.capacity(), 0);
+    }
 }
