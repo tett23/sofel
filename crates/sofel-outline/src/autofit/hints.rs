@@ -26,6 +26,8 @@
 
 use alloc::vec::Vec;
 
+use sofel_geom::Point;
+
 use super::calc::{corner_is_flat, div_fix, mul_fix};
 
 pub(super) const DIR_NONE: i8 = 4;
@@ -40,7 +42,6 @@ pub(super) const FLAG_CONTROL: u16 = FLAG_CONIC | FLAG_CUBIC;
 pub(super) const FLAG_TOUCH_X: u16 = 1 << 2;
 pub(super) const FLAG_TOUCH_Y: u16 = 1 << 3;
 pub(super) const FLAG_WEAK_INTERPOLATION: u16 = 1 << 4;
-pub(super) const FLAG_NEAR: u16 = 1 << 5;
 pub(super) const FLAG_IGNORE: u16 = 1 << 6;
 
 pub(super) const EDGE_NORMAL: u8 = 0;
@@ -68,24 +69,98 @@ pub(super) struct Width {
     pub fit: i64,
 }
 
-/// `AF_PointRec`.
+/// `AF_PointRec` without the positions, which [`GlyphHints`] keeps in
+/// arrays of their own, and without `u` and `v`: see [`VSource`].
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct HintPoint {
     pub flags: u16,
     pub in_dir: i8,
     pub out_dir: i8,
-    pub ox: i64,
-    pub oy: i64,
-    /// `FT_Short` in FreeType.
-    pub fx: i64,
-    /// `FT_Short` in FreeType.
-    pub fy: i64,
-    pub x: i64,
-    pub y: i64,
-    pub u: i64,
-    pub v: i64,
-    pub next: usize,
-    pub prev: usize,
+    pub fx: i16,
+    pub fy: i16,
+    pub next: u32,
+    pub prev: u32,
+}
+
+impl HintPoint {
+    pub(super) fn next(&self) -> usize {
+        self.next as usize
+    }
+
+    pub(super) fn prev(&self) -> usize {
+        self.prev as usize
+    }
+
+    /// The coordinate along (`dim`) or across (`dim ^ 1`) the axis, in
+    /// font units.
+    #[inline(always)]
+    pub(super) fn f(&self, dim: usize) -> i16 {
+        if dim == HORZ { self.fx } else { self.fy }
+    }
+}
+
+/// What FreeType's `v` field of every point holds. FreeType fills it as a
+/// work area and a later step reads what the step before left; here the
+/// step notes where the same value stands.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum VSource {
+    /// The unscaled coordinate of this dimension.
+    #[default]
+    FontX,
+    FontY,
+    /// The original scaled coordinate of this dimension.
+    ScaledX,
+    ScaledY,
+}
+
+/// The index of a segment or an edge, or none. There are at most 1001
+/// segments on an axis (see `find_segments`) and no more edges.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Link(u16);
+
+impl Default for Link {
+    fn default() -> Self {
+        Self(u16::MAX)
+    }
+}
+
+impl Link {
+    fn new(index: Option<usize>) -> Self {
+        Self(index.map_or(u16::MAX, |index| index as u16))
+    }
+
+    #[inline(always)]
+    fn get(self) -> Option<usize> {
+        (self.0 != u16::MAX).then_some(usize::from(self.0))
+    }
+}
+
+macro_rules! links {
+    ($($name:ident $set:ident),*) => {$(
+        #[inline(always)]
+        pub(super) fn $name(&self) -> Option<usize> {
+            self.$name.get()
+        }
+
+        #[inline(always)]
+        pub(super) fn $set(&mut self, index: Option<usize>) {
+            self.$name = Link::new(index);
+        }
+    )*};
+}
+
+macro_rules! indexes {
+    ($($name:ident $set:ident $int:ty),*) => {$(
+        #[inline(always)]
+        pub(super) fn $name(&self) -> usize {
+            self.$name as usize
+        }
+
+        #[inline(always)]
+        pub(super) fn $set(&mut self, index: usize) {
+            self.$name = index as $int;
+        }
+    )*};
 }
 
 /// `AF_SegmentRec`.
@@ -98,17 +173,26 @@ pub(super) struct Segment {
     pub min_coord: i16,
     pub max_coord: i16,
     pub height: i16,
-    pub edge: Option<usize>,
-    pub edge_next: usize,
-    pub link: Option<usize>,
-    pub serif: Option<usize>,
-    pub score: i64,
-    pub len: i64,
-    pub first: usize,
-    pub last: usize,
+    edge: Link,
+    edge_next: u16,
+    link: Link,
+    serif: Link,
+    /// The distance or the demerits of the link, below 2^17.
+    pub score: i32,
+    pub len: i32,
+    first: u32,
+    last: u32,
 }
 
 impl Segment {
+    links!(edge set_edge, link set_link, serif set_serif);
+    indexes!(edge_next set_edge_next u16, last set_last u32);
+
+    #[inline(always)]
+    pub(super) fn first(&self) -> usize {
+        self.first as usize
+    }
+
     /// `seg0` of `af_latin_hints_compute_segments`.
     pub(super) fn new(dir: i8, point: usize) -> Segment {
         Segment {
@@ -119,14 +203,14 @@ impl Segment {
             min_coord: 0,
             max_coord: 0,
             height: 0,
-            edge: None,
+            edge: Link::default(),
             edge_next: 0,
-            link: None,
-            serif: None,
+            link: Link::default(),
+            serif: Link::default(),
             score: 32000,
             len: 0,
-            first: point,
-            last: point,
+            first: point as u32,
+            last: point as u32,
         }
     }
 }
@@ -134,19 +218,24 @@ impl Segment {
 /// `AF_EdgeRec`.
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Edge {
-    pub fpos: i16,
     pub opos: i64,
     pub pos: i64,
-    pub flags: u8,
-    pub dir: i8,
     pub scale: i64,
     /// The fitted position of the blue zone width this edge is aligned to
     /// (`blue_edge->fit`).
     pub blue_edge: Option<i64>,
-    pub link: Option<usize>,
-    pub serif: Option<usize>,
-    pub first: usize,
-    pub last: usize,
+    pub fpos: i16,
+    pub flags: u8,
+    pub dir: i8,
+    link: Link,
+    serif: Link,
+    first: u16,
+    last: u16,
+}
+
+impl Edge {
+    links!(link set_link, serif set_serif);
+    indexes!(first set_first u16, last set_last u16);
 }
 
 /// `AF_AxisHintsRec`.
@@ -157,6 +246,49 @@ pub(super) struct Axis {
     pub major_dir: i8,
 }
 
+/// What `link_segments` compares of a segment, in 8 bytes.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Span {
+    pos: i16,
+    min: i16,
+    max: i16,
+    segment: u16,
+}
+
+impl Span {
+    /// Fills `spans` with the segments that go in the direction `dir`.
+    pub(super) fn collect(spans: &mut Vec<Self>, segments: &[Segment], dir: i8) {
+        spans.clear();
+        spans.extend(
+            segments
+                .iter()
+                .zip(0..)
+                .filter(|(seg, _)| seg.dir == dir)
+                .map(|(seg, segment)| Self {
+                    pos: seg.pos,
+                    min: seg.min_coord,
+                    max: seg.max_coord,
+                    segment,
+                }),
+        );
+    }
+
+    /// The length that the span and `seg` share, when the span is at least
+    /// at `pos` and the length at least `least`.
+    #[inline(always)]
+    pub(super) fn overlap(&self, pos: i32, seg: &Segment, least: i32) -> Option<i32> {
+        let max = i32::from(self.max.min(seg.max_coord));
+        let min = i32::from(self.min.max(seg.min_coord));
+        let len = max - min;
+        ((i32::from(self.pos) >= pos) & (len >= least)).then_some(len)
+    }
+
+    #[inline(always)]
+    pub(super) fn segment(&self) -> usize {
+        usize::from(self.segment)
+    }
+}
+
 /// `AF_GlyphHintsRec`.
 #[derive(Clone, Debug, Default)]
 pub(super) struct GlyphHints {
@@ -165,6 +297,16 @@ pub(super) struct GlyphHints {
     pub y_scale: i64,
     pub y_delta: i64,
     pub points: Vec<HintPoint>,
+    /// `ox` and `oy` of the points: the original scaled positions.
+    pub org: [Vec<i64>; 2],
+    /// `x` and `y` of the points: the current positions.
+    pub cur: [Vec<i64>; 2],
+    pub v_source: VSource,
+    /// `u` and `v` while [`GlyphHints::reload`] runs: the distance to the
+    /// next and the previous point that is not near.
+    pub far: Vec<[i32; 2]>,
+    /// The work area of `link_segments`.
+    pub spans: Vec<Span>,
     /// The first point of each contour.
     pub contours: Vec<usize>,
     pub contour_y_minima: Vec<i64>,
@@ -179,8 +321,7 @@ pub(super) struct GlyphHints {
 /// An outline in the form `af_glyph_hints_reload` reads: FreeType
 /// coordinates, tags, and inclusive contour ends.
 pub(super) struct OutlineRef<'a> {
-    pub x: &'a [i64],
-    pub y: &'a [i64],
+    pub points: &'a [Point],
     pub tags: &'a [u8],
     pub ends: &'a [usize],
 }
@@ -249,20 +390,16 @@ pub(super) fn sort_and_quantize_widths(table: &mut [Width], count: usize, thresh
     cur_idx
 }
 
-/// `af_direction_compute`.
-pub(super) fn direction_compute(dx: i64, dy: i64) -> i8 {
-    let (dir, ll, ss) = if dy >= dx {
-        if dy >= -dx {
-            (DIR_UP, dy, dx)
-        } else {
-            (DIR_LEFT, -dx, dy)
-        }
-    } else if dy >= -dx {
-        (DIR_RIGHT, dx, dy)
-    } else {
-        (DIR_DOWN, -dy, dx)
-    };
-    if ll <= 14 * ss.abs() { DIR_NONE } else { dir }
+/// `af_direction_compute`: the axis whose distance is more than 14 times
+/// the other one, if any.
+#[inline(always)]
+fn direction_compute(dx: i32, dy: i32) -> i8 {
+    let horizontal = dx.abs() > 14 * dy.abs();
+    let vertical = dy.abs() > 14 * dx.abs();
+    let right_left = if dx > 0 { DIR_RIGHT } else { DIR_LEFT };
+    let up_down = if dy > 0 { DIR_UP } else { DIR_DOWN };
+    let vertical = if vertical { up_down } else { DIR_NONE };
+    if horizontal { right_left } else { vertical }
 }
 
 impl Axis {
@@ -290,18 +427,22 @@ impl Axis {
 }
 
 impl GlyphHints {
-    /// `af_glyph_hints_reload`.
+    /// `af_glyph_hints_reload`. The contours must cover the points in
+    /// order; otherwise the outline is taken as empty.
     pub(super) fn reload(&mut self, outline: &OutlineRef<'_>, postscript: bool) {
-        let n = outline.x.len();
         for axis in &mut self.axis {
             axis.segments.clear();
             axis.edges.clear();
         }
         self.points.clear();
-        self.points.resize(n, HintPoint::default());
+        self.far.clear();
+        for positions in self.org.iter_mut().chain(&mut self.cur) {
+            positions.clear();
+        }
         self.contours.clear();
         self.contour_y_minima.clear();
         self.contour_y_maxima.clear();
+        self.v_source = VSource::default();
         let nc = outline.ends.len();
         self.contour_y_minima.resize(nc, 0);
         self.contour_y_maxima.resize(nc, 0);
@@ -312,426 +453,390 @@ impl GlyphHints {
             self.axis[HORZ].major_dir = DIR_DOWN;
             self.axis[VERT].major_dir = DIR_RIGHT;
         }
+        let n = outline.points.len();
         if n == 0 {
             return;
         }
-        let near_limit = 20 * self.units_per_em / 2048;
         let (x_scale, y_scale, x_delta, y_delta) =
             (self.x_scale, self.y_scale, self.x_delta, self.y_delta);
-        let mut endpoint = outline.ends[0];
-        let mut end = endpoint;
-        let mut prev = end;
-        let mut contour_index = 0;
-        for i in 0..n {
-            let vx = outline.x[i];
-            let vy = outline.y[i];
-            {
-                let point = &mut self.points[i];
-                point.in_dir = DIR_NONE;
-                point.out_dir = DIR_NONE;
-                point.fx = i64::from(vx as i16);
-                point.fy = i64::from(vy as i16);
-                point.ox = mul_fix(vx, x_scale) + x_delta;
-                point.x = point.ox;
-                point.oy = mul_fix(vy, y_scale) + y_delta;
-                point.y = point.oy;
-            }
-            self.points[end].fx = i64::from(outline.x[endpoint] as i16);
-            self.points[end].fy = i64::from(outline.y[endpoint] as i16);
-            self.points[i].flags = match outline.tags[i] & 3 {
-                0 => FLAG_CONIC,
-                2 => FLAG_CUBIC,
-                _ => 0,
+        let [org_x, org_y] = &mut self.org;
+        scale_into(org_x, outline.points, |p| p.x, x_scale, x_delta);
+        scale_into(org_y, outline.points, |p| p.y, y_scale, y_delta);
+        let [cur_x, cur_y] = &mut self.cur;
+        cur_x.extend_from_slice(org_x);
+        cur_y.extend_from_slice(org_y);
+
+        const FLAGS: [u16; 4] = [FLAG_CONIC, 0, FLAG_CUBIC, 0];
+        self.far.resize(n, [0; 2]);
+        let mut first = 0;
+        for &last in outline.ends {
+            self.contours.push(first);
+            let (Some(points), Some(tags)) = (
+                outline.points.get(first..=last),
+                outline.tags.get(first..=last),
+            ) else {
+                break;
             };
-            let out_x = self.points[i].fx - self.points[prev].fx;
-            let out_y = self.points[i].fy - self.points[prev].fy;
-            if out_x.abs() + out_y.abs() < near_limit {
-                self.points[prev].flags |= FLAG_NEAR;
+            let start = self.points.len();
+            self.points.extend(
+                points
+                    .iter()
+                    .zip(tags)
+                    .zip(first as u32..)
+                    .map(|((p, tag), i)| HintPoint {
+                        flags: FLAGS[usize::from(tag & 3)],
+                        in_dir: DIR_NONE,
+                        out_dir: DIR_NONE,
+                        fx: p.x as i16,
+                        fy: p.y as i16,
+                        next: i + 1,
+                        prev: i.wrapping_sub(1),
+                    }),
+            );
+            let contour = &mut self.points[start..];
+            if let Some(p) = contour.first_mut() {
+                p.prev = last as u32;
             }
-            self.points[i].prev = prev;
-            self.points[prev].next = i;
-            prev = i;
-            if i == end {
-                contour_index += 1;
-                if contour_index < nc {
-                    endpoint = outline.ends[contour_index];
-                    end = endpoint;
-                    prev = end;
-                }
+            if let Some(p) = contour.last_mut() {
+                p.next = first as u32;
             }
-        }
-
-        let mut idx = 0;
-        for &e in outline.ends {
-            self.contours.push(idx);
-            idx = e + 1;
-        }
-
-        let near_limit2 = 2 * near_limit - 1;
-        for c in 0..nc {
-            let first = self.contours[c];
-            let mut point = first;
-            let mut prev = self.points[first].prev;
-            while prev != first {
-                let out_x = self.points[point].fx - self.points[prev].fx;
-                let out_y = self.points[point].fy - self.points[prev].fy;
-                if out_x.abs() + out_y.abs() >= near_limit2 {
-                    break;
-                }
-                point = prev;
-                prev = self.points[prev].prev;
-            }
-            let first = point;
-            let mut curr = first;
-            self.points[curr].u = first as i64 - curr as i64;
-            self.points[first].v = -self.points[curr].u;
-            let mut out_x = 0;
-            let mut out_y = 0;
-            let mut next = first;
-            loop {
-                let point = next;
-                next = self.points[point].next;
-                out_x += self.points[next].fx - self.points[point].fx;
-                out_y += self.points[next].fy - self.points[point].fy;
-                if out_x.abs() + out_y.abs() < near_limit {
-                    self.points[next].flags |= FLAG_WEAK_INTERPOLATION;
-                    if next == first {
-                        break;
-                    }
-                    continue;
-                }
-                self.points[curr].u = next as i64 - curr as i64;
-                self.points[next].v = -self.points[curr].u;
-                let out_dir = direction_compute(out_x, out_y);
-                self.points[curr].out_dir = out_dir;
-                curr = self.points[curr].next;
-                while curr != next {
-                    self.points[curr].in_dir = out_dir;
-                    self.points[curr].out_dir = out_dir;
-                    curr = self.points[curr].next;
-                }
-                self.points[next].in_dir = out_dir;
-                self.points[curr].u = first as i64 - curr as i64;
-                self.points[first].v = -self.points[curr].u;
-                out_x = 0;
-                out_y = 0;
-                if next == first {
-                    break;
-                }
-            }
-        }
-
-        for p in 0..n {
-            if self.points[p].flags & FLAG_WEAK_INTERPOLATION != 0 {
-                continue;
-            }
-            if self.points[p].in_dir == DIR_NONE && self.points[p].out_dir == DIR_NONE {
-                let next_u = (p as i64 + self.points[p].u) as usize;
-                let prev_v = (p as i64 + self.points[p].v) as usize;
-                let in_x = self.points[p].fx - self.points[prev_v].fx;
-                let in_y = self.points[p].fy - self.points[prev_v].fy;
-                let out_x = self.points[next_u].fx - self.points[p].fx;
-                let out_y = self.points[next_u].fy - self.points[p].fy;
-                if (in_x ^ out_x) >= 0 && (in_y ^ out_y) >= 0 {
-                    self.points[p].flags |= FLAG_WEAK_INTERPOLATION;
-                    self.points[prev_v].u = next_u as i64 - prev_v as i64;
-                    self.points[next_u].v = -self.points[prev_v].u;
-                }
-            }
-        }
-
-        for p in 0..n {
-            let point = self.points[p];
-            if point.flags & FLAG_WEAK_INTERPOLATION != 0 {
-                continue;
-            }
-            let weak = if point.flags & FLAG_CONTROL != 0 {
-                true
-            } else if point.out_dir == point.in_dir {
-                if point.out_dir != DIR_NONE {
-                    true
-                } else {
-                    let next_u = (p as i64 + point.u) as usize;
-                    let prev_v = (p as i64 + point.v) as usize;
-                    let prev = self.points[prev_v];
-                    let next = self.points[next_u];
-                    if corner_is_flat(
-                        point.fx - prev.fx,
-                        point.fy - prev.fy,
-                        next.fx - point.fx,
-                        next.fy - point.fy,
-                    ) {
-                        self.points[prev_v].u = next_u as i64 - prev_v as i64;
-                        self.points[next_u].v = -self.points[prev_v].u;
-                        true
-                    } else {
-                        false
-                    }
-                }
-            } else {
-                point.in_dir == -point.out_dir
-            };
-            if weak {
-                self.points[p].flags |= FLAG_WEAK_INTERPOLATION;
-            }
+            analyze_contour(contour, &mut self.far[first..=last], self.units_per_em);
+            first = last + 1;
         }
     }
 
-    /// `af_glyph_hints_save`: the hinted coordinates and FreeType's tags.
-    pub(super) fn save(&self, x: &mut [i64], y: &mut [i64], tags: &mut [u8]) {
-        for (i, point) in self.points.iter().enumerate() {
-            x[i] = point.x;
-            y[i] = point.y;
-            tags[i] = if point.flags & FLAG_CONIC != 0 {
-                0
-            } else if point.flags & FLAG_CUBIC != 0 {
-                2
-            } else {
-                1
-            };
+    /// The value FreeType's `v` field of point `p` holds.
+    pub(super) fn v(&self, p: usize) -> i64 {
+        match self.v_source {
+            VSource::FontX => i64::from(self.points[p].fx),
+            VSource::FontY => i64::from(self.points[p].fy),
+            VSource::ScaledX => self.org[HORZ][p],
+            VSource::ScaledY => self.org[VERT][p],
         }
     }
 
     /// `af_glyph_hints_align_edge_points`.
     pub(super) fn align_edge_points(&mut self, dim: usize) {
-        for s in 0..self.axis[dim].segments.len() {
-            let seg = self.axis[dim].segments[s];
-            let Some(e) = seg.edge else {
+        let touch_flag = touch_flag(dim);
+        let axis = &self.axis[dim];
+        let cur = &mut self.cur[dim];
+        for seg in &axis.segments {
+            let Some(e) = seg.edge() else {
                 continue;
             };
-            let pos = self.axis[dim].edges[e].pos;
-            let mut point = seg.first;
+            let pos = axis.edges[e].pos;
+            let mut point = seg.first();
             loop {
-                if dim == HORZ {
-                    self.points[point].x = pos;
-                    self.points[point].flags |= FLAG_TOUCH_X;
-                } else {
-                    self.points[point].y = pos;
-                    self.points[point].flags |= FLAG_TOUCH_Y;
-                }
-                if point == seg.last {
+                cur[point] = pos;
+                let p = &mut self.points[point];
+                p.flags |= touch_flag;
+                if point == seg.last() {
                     break;
                 }
-                point = self.points[point].next;
+                point = p.next();
             }
         }
     }
 
     /// `af_glyph_hints_align_strong_points`.
     pub(super) fn align_strong_points(&mut self, dim: usize) {
-        let touch_flag = if dim == HORZ {
-            FLAG_TOUCH_X
-        } else {
-            FLAG_TOUCH_Y
-        };
-        let num_edges = self.axis[dim].edges.len();
-        if num_edges == 0 {
+        let touch_flag = touch_flag(dim);
+        let edges = &self.axis[dim].edges;
+        let (Some(&first), Some(&last)) = (edges.first(), edges.last()) else {
             return;
-        }
-        for p in 0..self.points.len() {
-            let point = self.points[p];
-            if point.flags & touch_flag != 0 || point.flags & FLAG_WEAK_INTERPOLATION != 0 {
+        };
+        self.align_strong(dim, touch_flag, |fu, ou, edges| {
+            if i64::from(first.fpos) - fu >= 0 {
+                return Some(first.pos - (first.opos - ou));
+            }
+            if fu - i64::from(last.fpos) >= 0 {
+                return Some(last.pos + (ou - last.opos));
+            }
+            let mut min = 0;
+            let mut max = edges.len();
+            if max <= 8 {
+                min = edges.iter().position(|e| i64::from(e.fpos) >= fu)?;
+                if i64::from(edges[min].fpos) == fu {
+                    return Some(edges[min].pos);
+                }
+            } else {
+                while min < max {
+                    let mid = (max + min) >> 1;
+                    let fpos = i64::from(edges[mid].fpos);
+                    if fu < fpos {
+                        max = mid;
+                    } else if fu > fpos {
+                        min = mid + 1;
+                    } else {
+                        return Some(edges[mid].pos);
+                    }
+                }
+            }
+            let after = edges[min];
+            let before = &mut edges[min - 1];
+            if before.scale == 0 {
+                before.scale = div_fix(
+                    after.pos - before.pos,
+                    i64::from(after.fpos) - i64::from(before.fpos),
+                );
+            }
+            Some(before.pos + mul_fix(fu - i64::from(before.fpos), before.scale))
+        });
+    }
+
+    /// Moves the strong points that no edge has to `place(fu, ou, edges)`.
+    #[inline(always)]
+    fn align_strong(
+        &mut self,
+        dim: usize,
+        touch_flag: u16,
+        place: impl Fn(i64, i64, &mut [Edge]) -> Option<i64>,
+    ) {
+        let edges = &mut self.axis[dim].edges[..];
+        for ((point, &ou), cur) in self
+            .points
+            .iter_mut()
+            .zip(&self.org[dim])
+            .zip(&mut self.cur[dim])
+        {
+            if point.flags & (touch_flag | FLAG_WEAK_INTERPOLATION) != 0 {
                 continue;
             }
-            let (mut u, ou) = if dim == VERT {
-                (point.fy, point.oy)
-            } else {
-                (point.fx, point.ox)
-            };
-            let fu = u;
-            let edges = &mut self.axis[dim].edges;
-            'store: {
-                let first = edges[0];
-                if i64::from(first.fpos) - u >= 0 {
-                    u = first.pos - (first.opos - ou);
-                    break 'store;
-                }
-                let last = edges[num_edges - 1];
-                if u - i64::from(last.fpos) >= 0 {
-                    u = last.pos + (ou - last.opos);
-                    break 'store;
-                }
-                let mut min = 0;
-                let mut max = num_edges;
-                if max <= 8 {
-                    let mut nn = 0;
-                    while nn < max {
-                        if i64::from(edges[nn].fpos) >= u {
-                            break;
-                        }
-                        nn += 1;
-                    }
-                    if i64::from(edges[nn].fpos) == u {
-                        u = edges[nn].pos;
-                        break 'store;
-                    }
-                    min = nn;
-                } else {
-                    while min < max {
-                        let mid = (max + min) >> 1;
-                        let fpos = i64::from(edges[mid].fpos);
-                        if u < fpos {
-                            max = mid;
-                        } else if u > fpos {
-                            min = mid + 1;
-                        } else {
-                            u = edges[mid].pos;
-                            break 'store;
-                        }
-                    }
-                }
-                let before = min - 1;
-                let after = min;
-                if edges[before].scale == 0 {
-                    edges[before].scale = div_fix(
-                        edges[after].pos - edges[before].pos,
-                        i64::from(edges[after].fpos) - i64::from(edges[before].fpos),
-                    );
-                }
-                u = edges[before].pos
-                    + mul_fix(fu - i64::from(edges[before].fpos), edges[before].scale);
+            if let Some(u) = place(i64::from(point.f(dim)), ou, edges) {
+                *cur = u;
             }
-            if dim == HORZ {
-                self.points[p].x = u;
-            } else {
-                self.points[p].y = u;
-            }
-            self.points[p].flags |= touch_flag;
+            point.flags |= touch_flag;
         }
     }
 
-    /// `af_iup_shift`.
-    fn iup_shift(&mut self, p1: usize, p2: usize, r: usize) {
-        let delta = self.points[r].u - self.points[r].v;
-        if delta == 0 {
-            return;
-        }
-        for p in p1..r {
-            self.points[p].u = self.points[p].v + delta;
-        }
-        for p in r + 1..=p2 {
-            self.points[p].u = self.points[p].v + delta;
-        }
-    }
-
-    /// `af_iup_interp`.
-    fn iup_interp(&mut self, p1: usize, p2: usize, ref1: usize, ref2: usize) {
-        if p1 > p2 {
-            return;
-        }
-        let (ref1, ref2) = if self.points[ref1].v > self.points[ref2].v {
-            (ref2, ref1)
-        } else {
-            (ref1, ref2)
-        };
-        let v1 = self.points[ref1].v;
-        let v2 = self.points[ref2].v;
-        let u1 = self.points[ref1].u;
-        let u2 = self.points[ref2].u;
-        let d1 = u1 - v1;
-        let d2 = u2 - v2;
-        if u1 == u2 || v1 == v2 {
-            for p in p1..=p2 {
-                let mut u = self.points[p].v;
-                if u <= v1 {
-                    u += d1;
-                } else if u >= v2 {
-                    u += d2;
-                } else {
-                    u = u1;
-                }
-                self.points[p].u = u;
-            }
-        } else {
-            let scale = div_fix(u2 - u1, v2 - v1);
-            for p in p1..=p2 {
-                let mut u = self.points[p].v;
-                if u <= v1 {
-                    u += d1;
-                } else if u >= v2 {
-                    u += d2;
-                } else {
-                    u = u1 + mul_fix(u - v1, scale);
-                }
-                self.points[p].u = u;
-            }
-        }
-    }
-
-    /// `af_glyph_hints_align_weak_points`.
+    /// `af_glyph_hints_align_weak_points`. FreeType works on copies in `u`
+    /// and `v`; the points it moves are never the ones it reads, so the
+    /// positions change in place.
     pub(super) fn align_weak_points(&mut self, dim: usize) {
-        let touch_flag = if dim == HORZ {
-            for point in &mut self.points {
-                point.u = point.x;
-                point.v = point.ox;
-            }
-            FLAG_TOUCH_X
+        let touch_flag = touch_flag(dim);
+        self.v_source = if dim == HORZ {
+            VSource::ScaledX
         } else {
-            for point in &mut self.points {
-                point.u = point.y;
-                point.v = point.oy;
-            }
-            FLAG_TOUCH_Y
+            VSource::ScaledY
         };
-        for c in 0..self.contours.len() {
-            let mut point = self.contours[c];
-            let end_point = self.points[point].prev;
-            let first_point = point;
-            'contour: {
-                loop {
-                    if point > end_point {
-                        break 'contour;
+        for &first in &self.contours {
+            let Some(start) = self.points.get(first) else {
+                continue;
+            };
+            let range = first..=start.prev();
+            let points = &self.points[range.clone()];
+            let org = &self.org[dim][range.clone()];
+            let cur = &mut self.cur[dim][range];
+            let touched = |p: &HintPoint| p.flags & touch_flag != 0;
+            let Some(first_touched) = points.iter().position(touched) else {
+                continue;
+            };
+            let mut last = first_touched;
+            for (point, p) in points.iter().enumerate().skip(first_touched + 1) {
+                if touched(p) {
+                    if last + 1 < point {
+                        iup_interp(org, cur, last + 1..point, last, point);
                     }
-                    if self.points[point].flags & touch_flag != 0 {
-                        break;
-                    }
-                    point += 1;
+                    last = point;
                 }
-                let first_touched = point;
-                let last_touched;
-                'scan: loop {
-                    while point < end_point && self.points[point + 1].flags & touch_flag != 0 {
-                        point += 1;
-                    }
-                    let lt = point;
-                    point += 1;
-                    loop {
-                        if point > end_point {
-                            last_touched = lt;
-                            break 'scan;
-                        }
-                        if self.points[point].flags & touch_flag != 0 {
-                            break;
-                        }
-                        point += 1;
-                    }
-                    self.iup_interp(lt + 1, point - 1, lt, point);
-                }
-                if last_touched == first_touched {
-                    self.iup_shift(first_point, end_point, first_touched);
-                } else {
-                    if last_touched < end_point {
-                        self.iup_interp(last_touched + 1, end_point, last_touched, first_touched);
-                    }
-                    if first_touched > 0 {
-                        self.iup_interp(
-                            first_point,
-                            first_touched - 1,
-                            last_touched,
-                            first_touched,
-                        );
+            }
+            if last == first_touched {
+                let delta = cur[last] - org[last];
+                if delta != 0 {
+                    for (cur, org) in cur.iter_mut().zip(org) {
+                        *cur = org + delta;
                     }
                 }
+            } else {
+                iup_interp(org, cur, last + 1..points.len(), last, first_touched);
+                iup_interp(org, cur, 0..first_touched, last, first_touched);
             }
         }
-        if dim == HORZ {
-            for point in &mut self.points {
-                point.x = point.u;
-            }
+    }
+}
+
+fn touch_flag(dim: usize) -> u16 {
+    if dim == HORZ {
+        FLAG_TOUCH_X
+    } else {
+        FLAG_TOUCH_Y
+    }
+}
+
+/// Appends the coordinates of `points` scaled and moved.
+#[inline(always)]
+fn scale_into(
+    out: &mut Vec<i64>,
+    points: &[Point],
+    coordinate: impl Fn(&Point) -> i32,
+    scale: i64,
+    delta: i64,
+) {
+    if let Ok(scale) = i32::try_from(scale) {
+        // The same product, from 32-bit factors that vector registers take.
+        out.extend(
+            points
+                .iter()
+                .map(|p| mul_fix(i64::from(coordinate(p)), i64::from(scale)) + delta),
+        );
+    } else {
+        out.extend(
+            points
+                .iter()
+                .map(|p| mul_fix(i64::from(coordinate(p)), scale) + delta),
+        );
+    }
+}
+
+/// `af_iup_interp`.
+fn iup_interp(
+    org: &[i64],
+    cur: &mut [i64],
+    range: core::ops::Range<usize>,
+    ref1: usize,
+    ref2: usize,
+) {
+    if range.is_empty() {
+        return;
+    }
+    let (ref1, ref2) = if org[ref1] > org[ref2] {
+        (ref2, ref1)
+    } else {
+        (ref1, ref2)
+    };
+    let (v1, v2) = (org[ref1], org[ref2]);
+    let (u1, u2) = (cur[ref1], cur[ref2]);
+    let d1 = u1 - v1;
+    let d2 = u2 - v2;
+    let flat = u1 == u2 || v1 == v2;
+    // Most ranges have no point between the two references.
+    let mut scale = None;
+    for (cur, &u) in cur[range.clone()].iter_mut().zip(&org[range]) {
+        *cur = if u <= v1 {
+            u + d1
+        } else if u >= v2 {
+            u + d2
+        } else if flat {
+            u1
         } else {
-            for point in &mut self.points {
-                point.y = point.u;
+            let scale = *scale.get_or_insert_with(|| div_fix(u2 - u1, v2 - v1));
+            u1 + mul_fix(u - v1, scale)
+        };
+    }
+}
+
+/// The directions and the weak points of one contour: the rest of
+/// `af_glyph_hints_reload`. `far` holds `u` and `v`, zero at first.
+fn analyze_contour(points: &mut [HintPoint], far: &mut [[i32; 2]], units_per_em: i64) {
+    let n = points.len();
+    if n == 0 || far.len() != n {
+        return;
+    }
+    let next_of = |i: usize| if i + 1 == n { 0 } else { i + 1 };
+    let prev_of = |i: usize| if i == 0 { n - 1 } else { i - 1 };
+    let step = |points: &[HintPoint], from: usize, to: usize| {
+        let (a, b) = (points[from], points[to]);
+        (
+            i32::from(b.fx) - i32::from(a.fx),
+            i32::from(b.fy) - i32::from(a.fy),
+        )
+    };
+    let near = |x: i32, y: i32, limit: i64| i64::from(x.abs() + y.abs()) < limit;
+    let near_limit = 20 * units_per_em / 2048;
+    let near_limit2 = 2 * near_limit - 1;
+
+    // The first point after a step that is not near.
+    let mut first = 0;
+    let mut prev = n - 1;
+    while prev != 0 {
+        let (x, y) = step(points, prev, first);
+        if !near(x, y, near_limit2) {
+            break;
+        }
+        first = prev;
+        prev = prev_of(prev);
+    }
+
+    let distance = |from: usize, to: usize| to as i32 - from as i32;
+    let mut curr = first;
+    let (mut out_x, mut out_y) = (0, 0);
+    let mut next = first;
+    loop {
+        let point = next;
+        next = next_of(point);
+        let (x, y) = step(points, point, next);
+        out_x += x;
+        out_y += y;
+        if near(out_x, out_y, near_limit) {
+            points[next].flags |= FLAG_WEAK_INTERPOLATION;
+            if next == first {
+                break;
             }
+            continue;
+        }
+        far[curr][0] = distance(curr, next);
+        far[next][1] = -distance(curr, next);
+        let out_dir = direction_compute(out_x, out_y);
+        points[curr].out_dir = out_dir;
+        curr = next_of(curr);
+        while curr != next {
+            points[curr].in_dir = out_dir;
+            points[curr].out_dir = out_dir;
+            curr = next_of(curr);
+        }
+        points[next].in_dir = out_dir;
+        far[curr][0] = distance(curr, first);
+        far[first][1] = -distance(curr, first);
+        out_x = 0;
+        out_y = 0;
+        if next == first {
+            break;
+        }
+    }
+
+    let at = |p: usize, d: i32| (p as i32 + d) as usize;
+    for p in 0..n {
+        let point = points[p];
+        if point.flags & FLAG_WEAK_INTERPOLATION != 0
+            || point.in_dir != DIR_NONE
+            || point.out_dir != DIR_NONE
+        {
+            continue;
+        }
+        let (next_u, prev_v) = (at(p, far[p][0]), at(p, far[p][1]));
+        let (in_x, in_y) = step(points, prev_v, p);
+        let (out_x, out_y) = step(points, p, next_u);
+        if (in_x ^ out_x) >= 0 && (in_y ^ out_y) >= 0 {
+            points[p].flags |= FLAG_WEAK_INTERPOLATION;
+            far[prev_v][0] = distance(prev_v, next_u);
+            far[next_u][1] = -distance(prev_v, next_u);
+        }
+    }
+
+    for p in 0..n {
+        let point = points[p];
+        if point.flags & FLAG_WEAK_INTERPOLATION != 0 {
+            continue;
+        }
+        let weak = if point.flags & FLAG_CONTROL != 0 {
+            true
+        } else if point.out_dir != point.in_dir {
+            point.in_dir == -point.out_dir
+        } else if point.out_dir != DIR_NONE {
+            true
+        } else {
+            let (next_u, prev_v) = (at(p, far[p][0]), at(p, far[p][1]));
+            let (in_x, in_y) = step(points, prev_v, p);
+            let (out_x, out_y) = step(points, p, next_u);
+            let flat = corner_is_flat(in_x.into(), in_y.into(), out_x.into(), out_y.into());
+            if flat {
+                far[prev_v][0] = distance(prev_v, next_u);
+                far[next_u][1] = -distance(prev_v, next_u);
+            }
+            flat
+        };
+        if weak {
+            points[p].flags |= FLAG_WEAK_INTERPOLATION;
         }
     }
 }

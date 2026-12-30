@@ -1,6 +1,6 @@
 # ADR 0403: 命令の無い字形の準備を省き、TrueType の CALL を再帰なしで回し、自動ヒントのデータを小さくする
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
