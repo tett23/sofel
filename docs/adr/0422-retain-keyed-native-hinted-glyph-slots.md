@@ -1,6 +1,6 @@
 # ADR 0422: キー混成ハッシュと衝突時上書きでネイティブ TrueType の完成スロットを保持する
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
