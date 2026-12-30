@@ -54,6 +54,7 @@ flowchart BT
   svg --> inflate
   svg --> geom
   raster --> geom
+  raster --> simd
   gpu --> geom
   vector --> geom
   woff --> inflate
@@ -106,7 +107,7 @@ flowchart BT
 | 層 | クレート | 責務 |
 |---|---|---|
 | フォントに依存しない | `sofel-geom` | FreeTypeと同じ固定小数点の演算、HarfBuzzと同じ丸め（`sofel_geom::float`）、輪郭を受け渡す `Pen` と塗りを受け渡す `Painter` |
-| | `sofel-simd` | 明示的な SIMD の命令（`core::arch`）を使う関数（CRC-32、Adler-32）と、同じ結果を返すスカラーの実装。命令はコンパイル時の `target_arch` と `target_feature` で選び、実行時には調べない（[ADR 0169](../adr/0169-limited-unsafe-for-explicit-simd.md)） |
+| | `sofel-simd` | 明示的な SIMD の命令（`core::arch`）を使う関数（CRC-32、Adler-32、`glyf` 座標・`gvar` 差分・境界計算、差分配列の走査など）と、同じ結果を返すスカラーの実装。命令はコンパイル時の `target_arch` と `target_feature` で選び、実行時には調べない（[ADR 0169](../adr/0169-limited-unsafe-for-explicit-simd.md)、[ADR 0402](../adr/0402-sweep-small-glyphs-in-one-delta-array.md)、[ADR 0405](../adr/0405-decode-glyf-and-gvar-in-batches.md)） |
 | | `sofel-unicode` | シェーピングに使うUnicodeの文字の性質 |
 | | `sofel-inflate` | 出力の上限つきの DEFLATE、zlib、gzip の展開 |
 | | `sofel-lzw` | 出力の上限つきの UNIX compress（LZW、`.Z`）の展開 |

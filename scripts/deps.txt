@@ -30,7 +30,7 @@ sofel-glyph-render sofel-simd
 sofel-read sofel-simd
 sofel-font sofel-simd
 
-# Crates that read font formats: no dependencies
+# Crates that read font formats: no dependencies except sofel-read -> sofel-simd
 # (sofel-read, sofel-type1, sofel-pfr, sofel-bitmapfont)
 
 # Crates that handle fonts
