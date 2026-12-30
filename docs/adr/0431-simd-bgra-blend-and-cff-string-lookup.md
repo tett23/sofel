@@ -1,6 +1,6 @@
 # ADR 0431: COLRv0 の SIMD 行合成、初層高速経路、および CFF 文字列索引の直接参照
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
