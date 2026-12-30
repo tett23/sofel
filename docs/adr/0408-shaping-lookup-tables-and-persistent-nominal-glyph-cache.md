@@ -1,6 +1,6 @@
 # ADR 0408: 文字組みで、グリフごとの lookup と規則の控えを持ち、文字の対応の表を行をまたいで残す
 
-Status: accepted-pending
+Status: superseded-pending [{"part":"実装すること > lookup と規則の控え（PairCache の Device 表除外）","by":["docs/adr/0420-allow-device-pairs-in-pair-cache-and-bypass-rule-moves.md"],"kind":"replace"}]
 
 ## 文脈
 

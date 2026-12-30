@@ -443,9 +443,6 @@ pub(crate) struct ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
     pub(crate) mark_offset: Option<(i32, i32)>,
     /// The subtable whose rules were tried last, and how they name glyphs.
     rule_match: Option<(usize, RuleMatch<'a>)>,
-    /// The subtable read last for a unit that is a whole subtable, with where
-    /// the subtables of its lookup start.
-    parsed: (usize, LazyParsedSub<'a>),
     pub(crate) iter_input: Iter<'p>,
     pub(crate) iter_context: Iter<'p>,
 }
@@ -478,7 +475,6 @@ impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
             last_base_until: 0,
             mark_offset: None,
             rule_match: None,
-            parsed: (0, LazyParsedSub::None),
             iter_input: Iter::empty(),
             iter_context: Iter::empty(),
         };
@@ -1121,6 +1117,7 @@ fn build_lazy_gsub_entry<'a>(
             *slot = Some(LazyLookupEntry {
                 props: 0,
                 reverse: false,
+                use_rules: false,
                 accel_built: true,
                 digest: Digest::default(),
                 digest_second: Digest::default(),
@@ -1135,6 +1132,7 @@ fn build_lazy_gsub_entry<'a>(
     let sub_start = u32::try_from(lc.subtables.len()).unwrap_or(0);
     let mut digest = Digest::default();
     let mut sub_count = 0u32;
+    let mut use_rules = false;
     lc.subtables
         .reserve(lookup.num_subtables().min(MAX_SUBTABLES_AT_ONCE));
     for k in 0..lookup.num_subtables() {
@@ -1144,6 +1142,13 @@ fn build_lazy_gsub_entry<'a>(
         let Ok(table) = gsub_view::parse(eff_type, sub_slice) else {
             continue;
         };
+        use_rules |= matches!(
+            eff_type,
+            gsub_view::LIGATURE
+                | gsub_view::CONTEXT
+                | gsub_view::CHAIN_CONTEXT
+                | gsub_view::REVERSE_CHAIN_SINGLE
+        );
         let (raw_off, raw_len) = slice_off_len(raw_bytes, sub_slice);
         let mut d1 = Digest::default();
         super::add_coverage(&mut d1, &subst_coverage(&table));
@@ -1166,6 +1171,7 @@ fn build_lazy_gsub_entry<'a>(
         *slot = Some(LazyLookupEntry {
             props,
             reverse,
+            use_rules,
             accel_built: false,
             digest,
             digest_second: Digest::full(),
@@ -1188,6 +1194,7 @@ fn build_lazy_gpos_entry<'a>(plan: &ShapePlan<'a>, lc: &mut LazyLayoutCache, ind
             *slot = Some(LazyLookupEntry {
                 props: 0,
                 reverse: false,
+                use_rules: false,
                 accel_built: true,
                 digest: Digest::default(),
                 digest_second: Digest::default(),
@@ -1202,6 +1209,7 @@ fn build_lazy_gpos_entry<'a>(plan: &ShapePlan<'a>, lc: &mut LazyLayoutCache, ind
     let mut digest = Digest::default();
     let raw_bytes = plan.layout.gpos.raw_bytes;
     let mut sub_count = 0u32;
+    let mut use_rules = false;
     lc.subtables
         .reserve(lookup.num_subtables().min(MAX_SUBTABLES_AT_ONCE));
     for k in 0..lookup.num_subtables() {
@@ -1211,6 +1219,7 @@ fn build_lazy_gpos_entry<'a>(plan: &ShapePlan<'a>, lc: &mut LazyLayoutCache, ind
         let Ok(table) = gpos_view::parse(eff_type, sub_slice) else {
             continue;
         };
+        use_rules |= matches!(eff_type, gpos_view::CONTEXT | gpos_view::CHAIN_CONTEXT);
         let (raw_off, raw_len) = slice_off_len(raw_bytes, sub_slice);
         let mut d1 = Digest::default();
         super::add_coverage(&mut d1, &pos_coverage(&table));
@@ -1233,6 +1242,7 @@ fn build_lazy_gpos_entry<'a>(plan: &ShapePlan<'a>, lc: &mut LazyLayoutCache, ind
         *slot = Some(LazyLookupEntry {
             props,
             reverse: false,
+            use_rules,
             accel_built: false,
             digest,
             digest_second: Digest::full(),
@@ -1745,11 +1755,12 @@ fn add_rules_mask(
 /// Applies a lookup by the list of its rules that can start at the current
 /// glyph; `None` when there is no list.
 #[inline]
-fn apply_by_rules(
-    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+fn apply_by_rules<'a>(
+    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
     index: usize,
     subs: (usize, usize),
     glyph: u32,
+    parsed_cache: Option<&mut LazyParsedSub<'a>>,
 ) -> Option<bool> {
     let plan = c.plan;
     let table = c.table;
@@ -1786,7 +1797,15 @@ fn apply_by_rules(
             }
         }
     }
-    Some(apply_units(c, index, subs, glyph, list, masks))
+    Some(apply_units(
+        c,
+        index,
+        subs,
+        glyph,
+        list,
+        masks,
+        parsed_cache,
+    ))
 }
 
 /// Tries the units of `list` with a bit in every mask, in order.
@@ -1797,6 +1816,7 @@ fn apply_units<'a>(
     glyph: u32,
     list: rules::List,
     masks: [rules::Mask; 4],
+    mut parsed_cache: Option<&mut LazyParsedSub<'a>>,
 ) -> bool {
     let plan = c.plan;
     let table = c.table;
@@ -1847,24 +1867,15 @@ fn apply_units<'a>(
                 c.replace_glyph(unit.value);
                 true
             }
-            UnitKind::Whole | UnitKind::WholeContext => {
-                // Lookups nested in this one find nothing kept.
-                let mut parsed = match core::mem::take(&mut c.parsed) {
-                    (at, parsed) if at == subs.0 => parsed,
-                    _ => LazyParsedSub::None,
-                };
-                let applied = apply_lazy_subtables::<false>(
-                    c,
-                    index,
-                    subs.0,
-                    subs.1,
-                    glyph,
-                    Some(&mut parsed),
-                    Some(unit.subtable as usize),
-                );
-                c.parsed = (subs.0, parsed);
-                applied
-            }
+            UnitKind::Whole | UnitKind::WholeContext => apply_lazy_subtables::<false>(
+                c,
+                index,
+                subs.0,
+                subs.1,
+                glyph,
+                parsed_cache.as_deref_mut(),
+                Some(unit.subtable as usize),
+            ),
             UnitKind::Ligature(width) => gsub_view::Ligature::new(rule, width.into())
                 .is_ok_and(|l| super::gsub::apply_ligature::<false>(c, &l)),
             UnitKind::Rule(width) => {
@@ -2042,23 +2053,18 @@ fn collect_present(plan: &ShapePlan<'_>, table: usize, buffer: &mut Buffer) -> b
     lc.column.clear();
     if words == 1 {
         let mut all = 0u64;
-        lc.column.resize(len, 0);
+        let mut col = core::mem::take(&mut lc.column);
+        col.clear();
+        col.reserve(len);
         let mut from = 0usize;
-        loop {
-            let mut unknown = None;
-            if let Some(g) = lc.glyph_lookups.get(table) {
-                let column = lc.column.iter_mut().zip(cps).enumerate();
-                for (i, (to, &cp)) in column.skip(from) {
-                    let bits = g.word(cp, 0);
-                    if bits == u64::MAX && !g.knows(cp) {
-                        unknown = Some((i, cp));
-                        break;
-                    }
-                    all |= bits;
-                    *to = bits;
-                }
-            }
-            let Some((i, cp)) = unknown else { break };
+        while from < len {
+            let Some(tail) = cps.get(from..) else { break };
+            let Some(g) = lc.glyph_lookups.get(table) else {
+                break;
+            };
+            let Some((rel, cp)) = g.collect_word0(tail, &mut col, &mut all) else {
+                break;
+            };
             fill_glyph_lookups(plan, lc, table, cp);
             // Without room it stays unknown, and may start any lookup.
             let bits = lc
@@ -2066,11 +2072,10 @@ fn collect_present(plan: &ShapePlan<'_>, table: usize, buffer: &mut Buffer) -> b
                 .get(table)
                 .map_or(u64::MAX, |g| g.word(cp, 0));
             all |= bits;
-            if let Some(to) = lc.column.get_mut(i) {
-                *to = bits;
-            }
-            from = i.wrapping_add(1);
+            col.push(bits);
+            from = from.wrapping_add(rel).wrapping_add(1);
         }
+        lc.column = col;
         if let Some(p) = lc.present.first_mut() {
             *p = all;
         }
@@ -2316,20 +2321,30 @@ fn ensure_lazy_subs_for_apply<'a>(
     lc: Option<&mut LazyLayoutCache>,
     table_kind: usize,
     index: usize,
-) -> Option<(usize, usize)> {
+) -> Option<(usize, usize, bool)> {
     let lc = lc?;
-    let (accel_built, sub_start, sub_len) = if table_kind == GSUB {
+    let (accel_built, sub_start, sub_len, use_rules) = if table_kind == GSUB {
         let e = ensure_lazy_gsub_entry_from_table(&plan.layout.gsub, lc, index)?;
-        (e.accel_built, e.sub_start as usize, e.sub_len as usize)
+        (
+            e.accel_built,
+            e.sub_start as usize,
+            e.sub_len as usize,
+            e.use_rules,
+        )
     } else {
         let e = ensure_lazy_gpos_entry(plan, Some(lc), index)?;
-        (e.accel_built, e.sub_start as usize, e.sub_len as usize)
+        (
+            e.accel_built,
+            e.sub_start as usize,
+            e.sub_len as usize,
+            e.use_rules,
+        )
     };
     if accel_built {
-        return Some((sub_start, sub_len));
+        return Some((sub_start, sub_len, use_rules));
     }
     let e = ensure_lazy_lookup_accel(plan, lc, table_kind, index)?;
-    Some((e.sub_start as usize, e.sub_len as usize))
+    Some((e.sub_start as usize, e.sub_len as usize, e.use_rules))
 }
 
 #[inline]
@@ -2392,12 +2407,20 @@ fn apply_lazy_lookup_at<'p, 'a, const TRACK_UNSAFE: bool>(
     index: usize,
     sub_start: usize,
     sub_len: usize,
+    use_rules: bool,
     cur_cp: u32,
-    parsed_cache: Option<&mut LazyParsedSub<'a>>,
+    mut parsed_cache: Option<&mut LazyParsedSub<'a>>,
 ) -> bool {
     if !TRACK_UNSAFE
+        && use_rules
         && c.buffer.lazy_cache.as_deref().is_some_and(|lc| lc.warm)
-        && let Some(applied) = apply_by_rules(c, index, (sub_start, sub_len), cur_cp)
+        && let Some(applied) = apply_by_rules(
+            c,
+            index,
+            (sub_start, sub_len),
+            cur_cp,
+            parsed_cache.as_deref_mut(),
+        )
     {
         return applied;
     }
@@ -2766,10 +2789,12 @@ fn accel_apply_mode<const TRACK_UNSAFE: bool>(
     if let Some(applied) = apply_eager_lookup_at::<TRACK_UNSAFE>(c, index, cur_cp) {
         return applied;
     }
-    if let Some((sub_start, sub_len)) =
+    if let Some((sub_start, sub_len, use_rules)) =
         ensure_lazy_subs_for_apply(c.plan, c.buffer.lazy_cache.as_deref_mut(), c.table, index)
     {
-        return apply_lazy_lookup_at::<TRACK_UNSAFE>(c, index, sub_start, sub_len, cur_cp, None);
+        return apply_lazy_lookup_at::<TRACK_UNSAFE>(
+            c, index, sub_start, sub_len, use_rules, cur_cp, None,
+        );
     }
     apply_raw_lookup_at::<TRACK_UNSAFE>(c, index)
 }
@@ -5342,7 +5367,7 @@ fn kept(c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>, index: usize) -> Kept 
     };
     let mut kept = lc.pairs.kept(index);
     if kept == Kept::Unknown {
-        let Some((start, len)) = ensure_lazy_subs_for_apply(plan, Some(lc), GPOS, index) else {
+        let Some((start, len, _)) = ensure_lazy_subs_for_apply(plan, Some(lc), GPOS, index) else {
             return Kept::Nothing;
         };
         let subs = lc
@@ -5387,6 +5412,7 @@ fn apply_marks(
 ) -> bool {
     let plan = c.plan;
     let mut ret = false;
+    let mut parsed_cache = LazyParsedSub::None;
     while c.buffer.successful && advance_to_next_match(c, index, digest) {
         let idx = c.buffer.idx;
         let mark = c.buffer.soa.codepoint_at(idx);
@@ -5417,13 +5443,21 @@ fn apply_marks(
             }
             continue;
         }
-        let Some((sub_start, sub_len)) =
+        let Some((sub_start, sub_len, use_rules)) =
             ensure_lazy_subs_for_apply(plan, c.buffer.lazy_cache.as_deref_mut(), GPOS, index)
         else {
             break;
         };
         c.mark_offset = None;
-        let applied = apply_lazy_lookup_at::<false>(c, index, sub_start, sub_len, mark, None);
+        let applied = apply_lazy_lookup_at::<false>(
+            c,
+            index,
+            sub_start,
+            sub_len,
+            use_rules,
+            mark,
+            Some(&mut parsed_cache),
+        );
         if !applied {
             c.buffer.idx = idx.wrapping_add(1);
         }
@@ -5540,6 +5574,7 @@ fn apply_pairs(
     const LIMIT: u32 = pair_cache::PAIR_LIMIT;
     let plan = c.plan;
     let mut ret = false;
+    let mut parsed_cache = LazyParsedSub::None;
     loop {
         if apply_known_pairs(c, index, LIMIT) {
             ret = true;
@@ -5579,13 +5614,21 @@ fn apply_pairs(
             };
             continue;
         }
-        let Some((sub_start, sub_len)) =
+        let Some((sub_start, sub_len, use_rules)) =
             ensure_lazy_subs_for_apply(plan, c.buffer.lazy_cache.as_deref_mut(), GPOS, index)
         else {
             break;
         };
         c.buffer.broke = false;
-        let applied = apply_lazy_lookup_at::<false>(c, index, sub_start, sub_len, first, None);
+        let applied = apply_lazy_lookup_at::<false>(
+            c,
+            index,
+            sub_start,
+            sub_len,
+            use_rules,
+            first,
+            Some(&mut parsed_cache),
+        );
         if !applied {
             c.buffer.idx = idx.wrapping_add(1);
         }
@@ -5637,11 +5680,11 @@ fn apply_forward<const TRACK_UNSAFE: bool>(
             marks => return apply_marks(c, index, digest, marks),
         }
     }
-    let mut lazy_subs: Option<(usize, usize)> = None;
+    let mut lazy_subs: Option<(usize, usize, bool)> = None;
     let mut parsed_cache = LazyParsedSub::None;
     while c.buffer.successful && advance_to_next_match(c, index, digest) {
         let applied = if has_lazy {
-            let (sub_start, sub_len) = match lazy_subs {
+            let (sub_start, sub_len, use_rules) = match lazy_subs {
                 Some(pair) => pair,
                 None => {
                     let Some(pair) = ensure_lazy_subs_for_apply(
@@ -5662,6 +5705,7 @@ fn apply_forward<const TRACK_UNSAFE: bool>(
                 index,
                 sub_start,
                 sub_len,
+                use_rules,
                 cur_cp,
                 Some(&mut parsed_cache),
             )
@@ -5689,7 +5733,7 @@ fn apply_backward<const TRACK_UNSAFE: bool>(
         c.plan.layout.gpos.lookup(index).is_some()
     };
     let has_lazy = c.buffer.lazy_cache.is_some();
-    let mut lazy_subs: Option<(usize, usize)> = None;
+    let mut lazy_subs: Option<(usize, usize, bool)> = None;
     let mut parsed_cache = LazyParsedSub::None;
     let mut ret = false;
     loop {
@@ -5703,7 +5747,7 @@ fn apply_backward<const TRACK_UNSAFE: bool>(
             ret |= if has_eager {
                 apply_eager_lookup_at::<TRACK_UNSAFE>(c, index, cp).unwrap_or(false)
             } else if has_lazy {
-                let (sub_start, sub_len) = match lazy_subs {
+                let (sub_start, sub_len, use_rules) = match lazy_subs {
                     Some(pair) => pair,
                     None => {
                         let Some(pair) = ensure_lazy_subs_for_apply(
@@ -5723,6 +5767,7 @@ fn apply_backward<const TRACK_UNSAFE: bool>(
                     index,
                     sub_start,
                     sub_len,
+                    use_rules,
                     cp,
                     Some(&mut parsed_cache),
                 )

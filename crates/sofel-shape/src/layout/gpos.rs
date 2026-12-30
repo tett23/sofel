@@ -482,16 +482,15 @@ fn apply_pair_x_advance_dev<const TRACK_UNSAFE: bool>(
     dev_off: u16,
     base: &[u8],
 ) {
-    let dev = if dev_off != 0 {
-        base.get(usize::from(dev_off)..)
-            .and_then(|s| Device::new(s).ok())
-    } else {
-        None
-    };
     let use_x = c.font.scale.x_ppem != 0 || c.font.instance.location().hb_nonzero();
     let mut delta = c.font.em_scale_x(adv);
     let mut applied = adv != 0;
-    if use_x && let Some(ref d) = dev {
+    if use_x
+        && dev_off != 0
+        && let Some(ref d) = base
+            .get(usize::from(dev_off)..)
+            .and_then(|s| Device::new(s).ok())
+    {
         applied = true;
         delta = delta.saturating_add(cached_x_device_delta(c, Some(d)));
     }
@@ -530,7 +529,10 @@ fn apply_pair_x_advance_only<const TRACK_UNSAFE: bool>(
 /// Whether a pair subtable adds to the advance or the horizontal offset of
 /// the first glyph and does nothing else.
 pub(crate) fn is_simple_pair(sub_slice: &[u8]) -> bool {
-    const ONLY: u16 = ValueFormat::X_PLACEMENT | ValueFormat::X_ADVANCE;
+    const ONLY: u16 = ValueFormat::X_PLACEMENT
+        | ValueFormat::X_ADVANCE
+        | ValueFormat::X_PLACEMENT_DEVICE
+        | ValueFormat::X_ADVANCE_DEVICE;
     matches!(be::u16_at(sub_slice, 0), Some(1 | 2))
         && be::u16_at(sub_slice, 4).is_some_and(|f| f & !ONLY == 0)
         && be::u16_at(sub_slice, 6) == Some(0)
@@ -1457,5 +1459,46 @@ pub(crate) fn position_finish_offsets(buffer: &mut Buffer) {
                 propagate_attachment_offsets(pos, i, direction, nest);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pair_header(format: u16, f1: u16, f2: u16) -> [u8; 8] {
+        let mut buf = [0u8; 8];
+        buf[0..2].copy_from_slice(&format.to_be_bytes());
+        buf[4..6].copy_from_slice(&f1.to_be_bytes());
+        buf[6..8].copy_from_slice(&f2.to_be_bytes());
+        buf
+    }
+
+    #[test]
+    fn adr0420_i1_is_simple_pair_allows_x_device_tables() {
+        assert!(is_simple_pair(&pair_header(1, ValueFormat::X_ADVANCE, 0)));
+        assert!(is_simple_pair(&pair_header(
+            1,
+            ValueFormat::X_ADVANCE | ValueFormat::X_ADVANCE_DEVICE,
+            0
+        )));
+        assert!(is_simple_pair(&pair_header(
+            2,
+            ValueFormat::X_PLACEMENT
+                | ValueFormat::X_ADVANCE
+                | ValueFormat::X_PLACEMENT_DEVICE
+                | ValueFormat::X_ADVANCE_DEVICE,
+            0
+        )));
+        assert!(!is_simple_pair(&pair_header(
+            1,
+            ValueFormat::X_ADVANCE | ValueFormat::Y_ADVANCE_DEVICE,
+            0
+        )));
+        assert!(!is_simple_pair(&pair_header(
+            1,
+            ValueFormat::X_ADVANCE | ValueFormat::X_ADVANCE_DEVICE,
+            ValueFormat::X_ADVANCE
+        )));
     }
 }
