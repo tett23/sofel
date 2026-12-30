@@ -23,13 +23,20 @@ impl Digest {
             masks: [u64::MAX; 3],
         }
     }
+    /// Whether every bit in all three masks is set (avoids `memcmp`).
+    #[inline(always)]
+    pub(crate) fn is_full(&self) -> bool {
+        (self.masks[0] & self.masks[1] & self.masks[2]) == u64::MAX
+    }
     /// Adds a glyph.
+    #[inline(always)]
     pub(crate) fn add(&mut self, g: u32) {
         for (m, s) in self.masks.iter_mut().zip(SHIFTS) {
             *m |= 1u64 << ((g >> s) & 63);
         }
     }
     /// Adds the glyphs `a..=b`.
+    #[inline(always)]
     pub(crate) fn add_range(&mut self, a: u32, b: u32) {
         for (m, s) in self.masks.iter_mut().zip(SHIFTS) {
             if (b >> s).wrapping_sub(a >> s) >= 63 {
@@ -45,7 +52,7 @@ impl Digest {
     }
     /// Stops fetching coverage records once every glyph may match.
     pub(crate) fn add_ranges(&mut self, ranges: impl IntoIterator<Item = (u32, u32)>) {
-        if *self == Self::full() {
+        if self.is_full() {
             return;
         }
         for (first, last) in ranges {
@@ -54,7 +61,7 @@ impl Digest {
             } else {
                 self.add_range(first, last);
             }
-            if *self == Self::full() {
+            if self.is_full() {
                 break;
             }
         }

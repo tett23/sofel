@@ -481,30 +481,6 @@ pub(crate) fn class_def_at<'a>(data: &'a [u8], at: usize, width: usize) -> Class
     or_empty(data, at, width, ClassDef::new, ClassDef::empty())
 }
 
-pub(crate) fn coverage_at_opt<'a, const READ: bool>(
-    data: &'a [u8],
-    at: usize,
-    width: usize,
-) -> Coverage<'a> {
-    if READ {
-        coverage_at(data, at, width)
-    } else {
-        Coverage::empty()
-    }
-}
-
-pub(crate) fn class_def_at_opt<'a, const READ: bool>(
-    data: &'a [u8],
-    at: usize,
-    width: usize,
-) -> ClassDef<'a> {
-    if READ {
-        class_def_at(data, at, width)
-    } else {
-        ClassDef::empty()
-    }
-}
-
 /// The widths of the rule set arrays of context format `format`.
 pub(crate) fn context_widths(format: u16) -> Option<Widths> {
     let (sets, rules, values) = match format {
@@ -543,16 +519,6 @@ impl<'a> SequenceContext<'a> {
     /// fit, and with [`ReadError::InvalidValue`] for format 3 or 6 with
     /// no input glyphs (HarfBuzz rejects it).
     pub fn new(data: &'a [u8]) -> Result<SequenceContext<'a>, ReadError> {
-        Self::parse_with::<true>(data)
-    }
-
-    pub(crate) fn parse_for_sanitize(data: &'a [u8]) -> Result<SequenceContext<'a>, ReadError> {
-        Self::parse_with::<false>(data)
-    }
-
-    fn parse_with<const READ_CHILDREN: bool>(
-        data: &'a [u8],
-    ) -> Result<SequenceContext<'a>, ReadError> {
         let format = be::u16_at(data, 0).ok_or(ReadError::truncated(2, data.len()))?;
         match format {
             1 | 4 => {
@@ -562,7 +528,7 @@ impl<'a> SequenceContext<'a> {
                 super::need(data, at)?;
                 let (_, offsets) = counted(data, at, w.sets, w.sets)?;
                 Ok(SequenceContext::Glyphs {
-                    coverage: coverage_at_opt::<READ_CHILDREN>(data, 2, cw),
+                    coverage: coverage_at(data, 2, cw),
                     rule_sets: RuleSets(Sets {
                         base: data,
                         offsets,
@@ -577,8 +543,8 @@ impl<'a> SequenceContext<'a> {
                 super::need(data, at)?;
                 let (_, offsets) = counted(data, at, w.sets, w.sets)?;
                 Ok(SequenceContext::Classes {
-                    coverage: coverage_at_opt::<READ_CHILDREN>(data, 2, cw),
-                    class_def: class_def_at_opt::<READ_CHILDREN>(data, cw.saturating_add(2), cw),
+                    coverage: coverage_at(data, 2, cw),
+                    class_def: class_def_at(data, cw.saturating_add(2), cw),
                     rule_sets: RuleSets(Sets {
                         base: data,
                         offsets,
@@ -654,18 +620,6 @@ impl<'a> ChainedSequenceContext<'a> {
     /// fit, and with [`ReadError::InvalidValue`] for format 3 with no
     /// input coverages (HarfBuzz rejects it).
     pub fn new(data: &'a [u8]) -> Result<ChainedSequenceContext<'a>, ReadError> {
-        Self::parse_with::<true>(data)
-    }
-
-    pub(crate) fn parse_for_sanitize(
-        data: &'a [u8],
-    ) -> Result<ChainedSequenceContext<'a>, ReadError> {
-        Self::parse_with::<false>(data)
-    }
-
-    fn parse_with<const READ_CHILDREN: bool>(
-        data: &'a [u8],
-    ) -> Result<ChainedSequenceContext<'a>, ReadError> {
         let format = be::u16_at(data, 0).ok_or(ReadError::truncated(2, data.len()))?;
         match format {
             1 | 4 => {
@@ -675,7 +629,7 @@ impl<'a> ChainedSequenceContext<'a> {
                 super::need(data, at)?;
                 let (_, offsets) = counted(data, at, w.sets, w.sets)?;
                 Ok(ChainedSequenceContext::Glyphs {
-                    coverage: coverage_at_opt::<READ_CHILDREN>(data, 2, cw),
+                    coverage: coverage_at(data, 2, cw),
                     rule_sets: ChainRuleSets(Sets {
                         base: data,
                         offsets,
@@ -689,15 +643,10 @@ impl<'a> ChainedSequenceContext<'a> {
                 let at = cw.saturating_mul(4).saturating_add(2);
                 super::need(data, at)?;
                 let (_, offsets) = counted(data, at, 2, w.sets)?;
-                let class = |i: usize| {
-                    class_def_at_opt::<READ_CHILDREN>(
-                        data,
-                        cw.saturating_mul(i).saturating_add(2),
-                        cw,
-                    )
-                };
+                let class =
+                    |i: usize| class_def_at(data, cw.saturating_mul(i).saturating_add(2), cw);
                 Ok(ChainedSequenceContext::Classes {
-                    coverage: coverage_at_opt::<READ_CHILDREN>(data, 2, cw),
+                    coverage: coverage_at(data, 2, cw),
                     backtrack_class_def: class(1),
                     input_class_def: class(2),
                     lookahead_class_def: class(3),

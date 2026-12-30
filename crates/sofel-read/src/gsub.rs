@@ -11,7 +11,7 @@
 //! Specification: <https://learn.microsoft.com/typography/opentype/spec/gsub>
 
 use crate::be;
-use crate::layout::context::{coverage_at, coverage_at_opt};
+use crate::layout::context::coverage_at;
 use crate::layout::walk::{Layout, Walker, layout};
 use crate::layout::{
     ChainedSequenceContext, Coverage, CoverageArray, GlyphArray, Lookup, SequenceContext, counted,
@@ -251,17 +251,6 @@ fn widths(format: u16, wide: u16) -> Option<(usize, usize)> {
 /// Reads the subtable at the start of `data` as lookup type `ty` (not an
 /// extension).
 pub fn parse(ty: u16, data: &[u8]) -> Result<SubstSubtable<'_>, ReadError> {
-    parse_with::<true>(ty, data)
-}
-
-pub(crate) fn parse_for_sanitize(ty: u16, data: &[u8]) -> Result<SubstSubtable<'_>, ReadError> {
-    parse_with::<false>(ty, data)
-}
-
-fn parse_with<const READ_CHILDREN: bool>(
-    ty: u16,
-    data: &[u8],
-) -> Result<SubstSubtable<'_>, ReadError> {
     let format = be::u16_at(data, 0).ok_or(ReadError::truncated(2, data.len()))?;
     let unknown = ReadError::UnknownFormat(format);
     match ty {
@@ -287,7 +276,7 @@ fn parse_with<const READ_CHILDREN: bool>(
                 };
                 need(data, cw.saturating_add(2))?;
                 Ok(SubstSubtable::SingleList {
-                    coverage: coverage_at_opt::<READ_CHILDREN>(data, 2, cw),
+                    coverage: coverage_at(data, 2, cw),
                     substitutes: GlyphArray::counted(data, cw.saturating_add(2), gw, gw)?,
                 })
             }
@@ -297,7 +286,7 @@ fn parse_with<const READ_CHILDREN: bool>(
             let (cw, gw) = widths(format, 2).ok_or(unknown)?;
             need(data, cw.saturating_add(2))?;
             let (_, offsets) = counted(data, cw.saturating_add(2), gw, gw)?;
-            let coverage = coverage_at_opt::<READ_CHILDREN>(data, 2, cw);
+            let coverage = coverage_at(data, 2, cw);
             let arrays = GlyphArrays {
                 base: data,
                 offsets,
@@ -320,7 +309,7 @@ fn parse_with<const READ_CHILDREN: bool>(
             need(data, cw.saturating_add(2))?;
             let (_, offsets) = counted(data, cw.saturating_add(2), gw, gw)?;
             Ok(SubstSubtable::Ligature {
-                coverage: coverage_at_opt::<READ_CHILDREN>(data, 2, cw),
+                coverage: coverage_at(data, 2, cw),
                 ligature_sets: LigatureSets {
                     base: data,
                     offsets,
@@ -328,20 +317,8 @@ fn parse_with<const READ_CHILDREN: bool>(
                 },
             })
         }
-        CONTEXT => {
-            if READ_CHILDREN {
-                SequenceContext::new(data).map(SubstSubtable::Context)
-            } else {
-                SequenceContext::parse_for_sanitize(data).map(SubstSubtable::Context)
-            }
-        }
-        CHAIN_CONTEXT => {
-            if READ_CHILDREN {
-                ChainedSequenceContext::new(data).map(SubstSubtable::ChainContext)
-            } else {
-                ChainedSequenceContext::parse_for_sanitize(data).map(SubstSubtable::ChainContext)
-            }
-        }
+        CONTEXT => SequenceContext::new(data).map(SubstSubtable::Context),
+        CHAIN_CONTEXT => ChainedSequenceContext::new(data).map(SubstSubtable::ChainContext),
         REVERSE_CHAIN_SINGLE => {
             let (cw, gw) = widths(format, 2).ok_or(unknown)?;
             need(data, cw.saturating_add(2))?;
@@ -351,7 +328,7 @@ fn parse_with<const READ_CHILDREN: bool>(
             let (_, lookahead) = counted(data, at, 2, gw)?;
             let at = at.saturating_add(2).saturating_add(lookahead.len());
             Ok(SubstSubtable::ReverseChainSingle {
-                coverage: coverage_at_opt::<READ_CHILDREN>(data, 2, cw),
+                coverage: coverage_at(data, 2, cw),
                 backtrack: CoverageArray::new(data, backtrack, gw),
                 lookahead: CoverageArray::new(data, lookahead, gw),
                 substitutes: GlyphArray::counted(data, at, gw, gw)?,

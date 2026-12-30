@@ -193,6 +193,10 @@ impl<'a> Coverage<'a> {
     pub fn data(&self) -> &'a [u8] {
         self.data
     }
+    /// The raw bytes of the glyph or range records.
+    pub fn records_bytes(&self) -> &'a [u8] {
+        self.records
+    }
     /// `coverageFormat`: 1 to 4, or 0 for [`Coverage::empty`].
     pub fn format(&self) -> u16 {
         self.format
