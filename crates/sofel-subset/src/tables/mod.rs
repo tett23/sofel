@@ -78,6 +78,11 @@ impl TableArena {
         }
     }
 
+    /// Forgets the table `tag` (its bytes, if any, are not reclaimed).
+    pub fn remove(&mut self, tag: Tag) {
+        self.entries.retain(|(t, _)| *t != tag);
+    }
+
     pub fn insert(&mut self, tag: Tag, bytes: &[u8]) {
         let start = self.data.len();
         self.data.extend_from_slice(bytes);
@@ -326,8 +331,7 @@ impl Plan {
 
     fn estimate_bytes(&self, font: &Font<'_>, tag: Tag, src: &[u8]) -> u32 {
         let len = u32::try_from(src.len()).unwrap_or(u32::MAX);
-        let kept = u32::try_from(self.glyph_set().len()).unwrap_or(u32::MAX);
-        room::estimate(self.flags, font.num_glyphs(), kept, len, tag)
+        room::estimate(self.flags, font.num_glyphs(), self.room_scale, len, tag)
     }
 
     /// The room of HarfBuzz's buffer after subsetting `tag` from `src`

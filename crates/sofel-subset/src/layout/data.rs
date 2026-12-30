@@ -26,12 +26,29 @@ impl<'a> D<'a> {
     }
 
     /// A big-endian `u16`, 0 past the end.
+    #[inline]
     pub fn u16(self, at: usize) -> u16 {
-        u16::from_be_bytes([self.u8(at), self.u8(at.saturating_add(1))])
+        match self.0.get(at..at.saturating_add(2)) {
+            Some(&[a, b]) => u16::from_be_bytes([a, b]),
+            // The last byte alone, or nothing.
+            _ => u16::from_be_bytes([self.u8(at), 0]),
+        }
+    }
+
+    /// The `n` records of `N` bytes at `at`; `None` when they do not all
+    /// fit.
+    #[inline]
+    pub fn records<const N: usize>(self, at: usize, n: usize) -> Option<&'a [[u8; N]]> {
+        let end = at.checked_add(n.checked_mul(N)?)?;
+        Some(self.0.get(at..end)?.as_chunks::<N>().0)
     }
 
     /// A big-endian `u32`, 0 past the end.
+    #[inline]
     pub fn u32(self, at: usize) -> u32 {
+        if let Some(&[a, b, c, d]) = self.0.get(at..at.saturating_add(4)) {
+            return u32::from_be_bytes([a, b, c, d]);
+        }
         u32::from_be_bytes([
             self.u8(at),
             self.u8(at.saturating_add(1)),
@@ -224,6 +241,30 @@ pub(crate) fn bsearch(n: usize, cmp: impl Fn(usize) -> core::cmp::Ordering) -> O
     None
 }
 
+/// The first two, second two and last two bytes of a range record.
+#[inline]
+fn range6(r: &[u8; 6]) -> (u32, u32, u32) {
+    let [a, b, c, d, e, f] = *r;
+    (
+        u32::from(u16::from_be_bytes([a, b])),
+        u32::from(u16::from_be_bytes([c, d])),
+        u32::from(u16::from_be_bytes([e, f])),
+    )
+}
+
+/// How range `r` compares with the glyph `g` for [`bsearch`].
+#[inline]
+fn range_cmp(g: u32, r: &[u8; 6]) -> core::cmp::Ordering {
+    let (a, z, _) = range6(r);
+    if g < a {
+        core::cmp::Ordering::Less
+    } else if g <= z {
+        core::cmp::Ordering::Equal
+    } else {
+        core::cmp::Ordering::Greater
+    }
+}
+
 /// A Coverage table (formats 1 through 4).
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Cov<'a>(pub D<'a>);
@@ -296,7 +337,7 @@ impl<'a> Cov<'a> {
         self.0.u16(0)
     }
 
-    fn count(self) -> usize {
+    pub fn count(self) -> usize {
         if self.format() >= 3 {
             self.checked().num_records()
         } else {
@@ -328,8 +369,114 @@ impl<'a> Cov<'a> {
         )
     }
 
+    /// The records of format 1, when they all fit.
+    #[inline]
+    fn records1(self) -> Option<&'a [[u8; 2]]> {
+        (self.format() == 1)
+            .then(|| self.0.records::<2>(4, usize::from(self.0.u16(2))))
+            .flatten()
+    }
+
+    /// The records of format 2, when they all fit.
+    #[inline]
+    fn records2(self) -> Option<&'a [[u8; 6]]> {
+        (self.format() == 2)
+            .then(|| self.0.records::<6>(4, usize::from(self.0.u16(2))))
+            .flatten()
+    }
+
+    /// Calls `f` with each glyph of [`Self::glyphs_iter`], at most `limit`
+    /// of them.
+    pub fn for_each(self, limit: usize, mut f: impl FnMut(u32)) {
+        if let Some(r) = self.records1() {
+            for &g in r.iter().take(limit) {
+                f(u32::from(u16::from_be_bytes(g)));
+            }
+            return;
+        }
+        let Some(r) = self.records2() else {
+            self.glyphs_iter().take(limit).for_each(f);
+            return;
+        };
+        let mut left = limit;
+        let mut coverage = 0u32;
+        for (i, r) in r.iter().enumerate() {
+            let (a, z, v) = range6(r);
+            if i == 0 {
+                if a > z {
+                    return;
+                }
+            } else if v != coverage.wrapping_add(1) {
+                return;
+            } else {
+                coverage = v;
+            }
+            // A later range that is reversed still gives its first glyph.
+            let steps = z.saturating_sub(a);
+            let n = (steps as usize).saturating_add(1).min(left);
+            (a..).take(n).for_each(&mut f);
+            left = left.saturating_sub(n);
+            if left == 0 {
+                return;
+            }
+            coverage = coverage.wrapping_add(steps);
+        }
+    }
+
+    /// The covered glyphs of `glyphs` (those that [`Self::has`] accepts).
+    pub fn covered(self, glyphs: &BitSet) -> BitSet {
+        let mut out = BitSet::new();
+        // Records in ascending order can be merged with the set; a search
+        // of records in another order depends on where it looks.
+        let n = self.count() as u64;
+        if n <= glyphs.len().saturating_mul(4) {
+            if let Some(r) = self.records1()
+                && r.is_sorted()
+            {
+                for &g in r {
+                    let g = u32::from(u16::from_be_bytes(g));
+                    if glyphs.has(g) {
+                        out.add(g);
+                    }
+                }
+                return out;
+            }
+            if let Some(r) = self.records2()
+                && ranges_ascend(r)
+            {
+                for r in r {
+                    let (a, z, _) = range6(r);
+                    out.add_range_of(glyphs, a, z);
+                }
+                return out;
+            }
+        }
+        for g in glyphs.iter() {
+            if self.has(g) {
+                out.add(g);
+            }
+        }
+        out
+    }
+
     /// The coverage index of `g` (`get_coverage`).
     pub fn get(self, g: u32) -> Option<u32> {
+        if let Some(r) = self.records1() {
+            return bsearch(r.len(), |i| {
+                r.get(i).map_or(core::cmp::Ordering::Less, |&v| {
+                    g.cmp(&u32::from(u16::from_be_bytes(v)))
+                })
+            })
+            .map(n32);
+        }
+        if let Some(r) = self.records2() {
+            let i = bsearch(r.len(), |i| {
+                r.get(i)
+                    .map_or(core::cmp::Ordering::Less, |r| range_cmp(g, r))
+            })?;
+            let (first, _, value) = range6(r.get(i)?);
+            return Some(value.wrapping_add(g.wrapping_sub(first)));
+        }
         match self.format() {
             1 | 3 => bsearch(self.count(), |i| g.cmp(&self.glyph1(i)))
                 .map(|i| u32::try_from(i).unwrap_or(INVALID)),
@@ -439,7 +586,9 @@ impl<'a> Cov<'a> {
     /// The glyphs in coverage order (`Coverage::iter`, which stops at a
     /// format 2 range whose coverage index does not follow on).
     pub fn glyphs(self) -> Vec<u32> {
-        self.glyphs_iter().collect()
+        let mut out = Vec::new();
+        self.for_each(usize::MAX, |g| out.push(g));
+        out
     }
 
     /// Whether a glyph of `glyphs` is covered (`intersects`).
@@ -481,16 +630,52 @@ impl<'a> Cov<'a> {
                         break;
                     }
                     last = z;
-                    let mut g = glyphs.next(a.wrapping_sub(1));
-                    while g != INVALID && g <= z {
-                        out.add(g);
-                        g = glyphs.next(g);
-                    }
+                    out.add_range_of(glyphs, a, z);
                 }
             }
             _ => {}
         }
     }
+}
+
+/// The classes of `glyphs` in the ranges `(first, last, class)`, and 0 when
+/// a glyph is found outside of them before their end.
+fn range_classes(
+    ranges: impl Iterator<Item = (u32, u32, u32)> + Clone,
+    glyphs: &BitSet,
+    out: &mut BitSet,
+) {
+    let mut g = INVALID;
+    for (a, z, _) in ranges.clone() {
+        g = glyphs.next(g);
+        if g == INVALID {
+            break;
+        }
+        if g < a {
+            out.add(0);
+            break;
+        }
+        g = z;
+    }
+    if g != INVALID && glyphs.next(g) != INVALID {
+        out.add(0);
+    }
+    for (a, z, v) in ranges {
+        if !out.has(v) && glyphs.intersects_range(a, z) {
+            out.add(v);
+        }
+    }
+}
+
+/// Whether the ranges are not reversed, disjoint and ascending.
+fn ranges_ascend(r: &[[u8; 6]]) -> bool {
+    let mut from = 0u32;
+    r.iter().all(|r| {
+        let (a, z, _) = range6(r);
+        let ok = from <= a && a <= z;
+        from = z.wrapping_add(1);
+        ok
+    })
 }
 
 /// A ClassDef table (formats 1 through 4).
@@ -554,7 +739,21 @@ impl<'a> Cls<'a> {
         )
     }
 
+    /// The records of format 2, when they all fit.
+    #[inline]
+    fn records2(self) -> Option<&'a [[u8; 6]]> {
+        (self.format() == 2)
+            .then(|| self.0.records::<6>(4, usize::from(self.0.u16(2))))
+            .flatten()
+    }
+
     fn find2(self, g: u32) -> Option<usize> {
+        if let Some(r) = self.records2() {
+            return bsearch(r.len(), |i| {
+                r.get(i)
+                    .map_or(core::cmp::Ordering::Less, |r| range_cmp(g, r))
+            });
+        }
         bsearch(self.count2(), |i| {
             let (a, z, _) = self.range(i);
             if g < a {
@@ -805,9 +1004,9 @@ impl<'a> Cls<'a> {
                 if glyphs.min() < start || glyphs.max() > end {
                     out.add(0);
                 }
-                (0..count)
-                    .filter(|&i| glyphs.has(start.wrapping_add(n32(i))))
-                    .for_each(|i| out.add(self.value1(i)));
+                glyphs.for_each_in(start, end, |g| {
+                    out.add(self.value1(g.wrapping_sub(start) as usize));
+                });
             }
             2 | 4 => {
                 let n = self.count2();
@@ -815,28 +1014,10 @@ impl<'a> Cls<'a> {
                     out.add(0);
                     return;
                 }
-                let mut g = INVALID;
-                for i in 0..n {
-                    let (a, z, _) = self.range(i);
-                    g = glyphs.next(g);
-                    if g == INVALID {
-                        break;
-                    }
-                    if g < a {
-                        out.add(0);
-                        break;
-                    }
-                    g = z;
+                match self.records2() {
+                    Some(r) => range_classes(r.iter().map(range6), glyphs, out),
+                    None => range_classes((0..n).map(|i| self.range(i)), glyphs, out),
                 }
-                if g != INVALID && glyphs.next(g) != INVALID {
-                    out.add(0);
-                }
-                (0..n).for_each(|i| {
-                    let (a, z, v) = self.range(i);
-                    if glyphs.intersects_range(a, z) {
-                        out.add(v);
-                    }
-                });
             }
             _ => {}
         }
@@ -855,6 +1036,21 @@ impl<'a> Cls<'a> {
     ) -> (Vec<(u32, u32)>, BitSet) {
         let mut pairs = Vec::new();
         let mut klasses = BitSet::new();
+        self.subset_pairs_into(glyphset, num_glyphs, map, keep, &mut pairs, &mut klasses);
+        (pairs, klasses)
+    }
+
+    /// [`Self::subset_pairs`] added to `pairs` and `klasses`.
+    pub fn subset_pairs_into(
+        self,
+        glyphset: &BitSet,
+        num_glyphs: u32,
+        map: impl Fn(u32) -> Option<u32>,
+        keep: impl Fn(u32) -> bool,
+        pairs: &mut Vec<(u32, u32)>,
+        klasses: &mut BitSet,
+    ) {
+        let mut last = 0u32;
         let mut push = |g: u32, k: u32| {
             if k == 0 {
                 return;
@@ -864,12 +1060,55 @@ impl<'a> Cls<'a> {
                 return;
             }
             pairs.push((n, k));
-            klasses.add(k);
+            if k != last {
+                klasses.add(k);
+                last = k;
+            }
         };
         match self.format() {
             1 | 3 => {
+                // `map` accepts only glyphs of `glyphset`.
                 let start = self.start();
-                (0..self.count1()).for_each(|i| push(start.wrapping_add(n32(i)), self.value1(i)));
+                let end = start.saturating_add(n32(self.count1()));
+                let values = (self.format() == 1)
+                    .then(|| self.0.records::<2>(6, self.count1()))
+                    .flatten();
+                if let Some(last) = end.checked_sub(1) {
+                    glyphset.for_each_in(start, last, |g| {
+                        let i = g.wrapping_sub(start) as usize;
+                        let v = match values {
+                            Some(r) => r.get(i).map_or(0, |&v| u32::from(u16::from_be_bytes(v))),
+                            None => self.value1(i),
+                        };
+                        push(g, v);
+                    });
+                }
+            }
+            2 if let Some(r) = self.records2()
+                && ranges_ascend(r) =>
+            {
+                // Ascending ranges give the same pairs by glyph and by
+                // range.
+                let end = num_glyphs.saturating_sub(1);
+                // No glyph is kept from an empty range to `next`.
+                let mut next = 0;
+                for r in r {
+                    let (a, z, v) = range6(r);
+                    if a >= num_glyphs || next == INVALID {
+                        break;
+                    }
+                    if z < next || v == 0 {
+                        continue;
+                    }
+                    let mut found = false;
+                    glyphset.for_each_in(a, z.min(end), |g| {
+                        found = true;
+                        push(g, v);
+                    });
+                    if !found {
+                        next = glyphset.next(z.min(end));
+                    }
+                }
             }
             2 | 4 => {
                 let n = self.count2() as u64;
@@ -888,6 +1127,5 @@ impl<'a> Cls<'a> {
             }
             _ => {}
         }
-        (pairs, klasses)
     }
 }

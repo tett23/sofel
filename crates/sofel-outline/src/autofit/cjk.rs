@@ -24,8 +24,8 @@ use alloc::vec::Vec;
 use super::calc::{div_fix, mul_div, mul_fix, pix_floor, pix_round};
 use super::hints::{
     EDGE_DONE, EDGE_ROUND, FLAG_TOUCH_X, FLAG_TOUCH_Y, GlyphHints, HORZ, OutlineRef,
-    SCALER_FLAG_NO_ADVANCE, SCALER_FLAG_NO_HORIZONTAL, SCALER_FLAG_NO_VERTICAL, VERT, Width,
-    sort_pos,
+    SCALER_FLAG_NO_ADVANCE, SCALER_FLAG_NO_HORIZONTAL, SCALER_FLAG_NO_VERTICAL, Segment, Span,
+    VERT, Width, sort_pos,
 };
 use super::latin::{
     HINTS_HORZ_SNAP, HINTS_MONO, HINTS_STEM_ADJUST, HINTS_VERT_SNAP, blue_string, check_digits,
@@ -263,92 +263,90 @@ fn link_segments(hints: &mut GlyphHints, dim: usize, units_per_em: i64) {
     let dist_threshold = div_fix(64 * 3, scale);
     let segments = &mut hints.axis[dim].segments;
     let n = segments.len();
+    let spans = &mut hints.spans;
+    Span::collect(spans, segments, -major_dir);
+    let least = i32::try_from(len_threshold).unwrap_or(i32::MAX);
     for s1 in 0..n {
-        if segments[s1].dir != major_dir {
+        let mut seg1 = segments[s1];
+        if seg1.dir != major_dir {
             continue;
         }
-        for s2 in 0..n {
-            if s2 == s1 || segments[s1].dir + segments[s2].dir != 0 {
-                continue;
-            }
-            let dist = i64::from(segments[s2].pos) - i64::from(segments[s1].pos);
-            if dist < 0 {
-                continue;
-            }
-            let min = i64::from(segments[s1].min_coord).max(i64::from(segments[s2].min_coord));
-            let max = i64::from(segments[s1].max_coord).min(i64::from(segments[s2].max_coord));
-            let len = max - min;
-            if len >= len_threshold {
-                let seg1 = &segments[s1];
-                if dist * 8 < seg1.score * 9 && (dist * 8 < seg1.score * 7 || seg1.len < len) {
-                    let seg1 = &mut segments[s1];
+        let pos = i32::from(seg1.pos);
+        for span in spans.iter() {
+            if let Some(len) = span.overlap(pos, &seg1, least) {
+                let s2 = span.segment();
+                let seg2 = &mut segments[s2];
+                let dist = i32::from(seg2.pos) - i32::from(seg1.pos);
+                let closer = |seg: &Segment| {
+                    dist * 8 < seg.score * 9 && (dist * 8 < seg.score * 7 || seg.len < len)
+                };
+                if closer(&seg1) {
                     seg1.score = dist;
                     seg1.len = len;
-                    seg1.link = Some(s2);
+                    seg1.set_link(Some(s2));
                 }
-                let seg2 = &segments[s2];
-                if dist * 8 < seg2.score * 9 && (dist * 8 < seg2.score * 7 || seg2.len < len) {
-                    let seg2 = &mut segments[s2];
+                if closer(seg2) {
                     seg2.score = dist;
                     seg2.len = len;
-                    seg2.link = Some(s1);
+                    seg2.set_link(Some(s1));
                 }
             }
         }
+        segments[s1] = seg1;
     }
     for s1 in 0..n {
-        let Some(link1) = segments[s1].link else {
+        let Some(link1) = segments[s1].link() else {
             continue;
         };
-        if segments[link1].link != Some(s1) || segments[link1].pos <= segments[s1].pos {
+        if segments[link1].link() != Some(s1) || segments[link1].pos <= segments[s1].pos {
             continue;
         }
-        if segments[s1].score >= dist_threshold {
+        if i64::from(segments[s1].score) >= dist_threshold {
             continue;
         }
         for s2 in 0..n {
-            if segments[s2].pos > segments[s1].pos || s1 == s2 {
+            // The cheap tests of the scores come first; none has an effect.
+            let (score1, score2) = (segments[s1].score, segments[s2].score);
+            if (score2 <= score1) | (score1 * 4 <= score2) | (segments[s2].pos > segments[s1].pos) {
                 continue;
             }
-            let Some(link2) = segments[s2].link else {
+            let Some(link2) = segments[s2].link() else {
                 continue;
             };
-            if segments[link2].link != Some(s2) || segments[link2].pos < segments[link1].pos {
+            if segments[link2].link() != Some(s2) || segments[link2].pos < segments[link1].pos {
                 continue;
             }
             if segments[s1].pos == segments[s2].pos && segments[link1].pos == segments[link2].pos {
                 continue;
             }
-            if segments[s2].score <= segments[s1].score
-                || segments[s1].score * 4 <= segments[s2].score
-            {
-                continue;
-            }
             if segments[s1].len >= segments[s2].len * 3 {
                 for seg in segments.iter_mut() {
-                    let link = seg.link;
+                    let link = seg.link();
                     if link == Some(s2) {
-                        seg.link = None;
-                        seg.serif = Some(link1);
+                        seg.set_link(None);
+                        seg.set_serif(Some(link1));
                     } else if link == Some(link2) {
-                        seg.link = None;
-                        seg.serif = Some(s1);
+                        seg.set_link(None);
+                        seg.set_serif(Some(s1));
                     }
                 }
             } else {
-                segments[s1].link = None;
-                segments[link1].link = None;
+                segments[s1].set_link(None);
+                segments[link1].set_link(None);
                 break;
             }
         }
     }
     for s1 in 0..n {
-        if let Some(s2) = segments[s1].link
-            && segments[s2].link != Some(s1)
+        if let Some(s2) = segments[s1].link()
+            && segments[s2].link() != Some(s1)
         {
-            segments[s1].link = None;
-            if segments[s2].score < dist_threshold || segments[s1].score < segments[s2].score * 4 {
-                segments[s1].serif = segments[s2].link;
+            segments[s1].set_link(None);
+            if i64::from(segments[s2].score) < dist_threshold
+                || segments[s1].score < segments[s2].score * 4
+            {
+                let serif = segments[s2].link();
+                segments[s1].set_serif(serif);
             }
         }
     }
@@ -374,17 +372,14 @@ fn compute_edges(hints: &mut GlyphHints, dim: usize, laxis: &CjkAxis) {
         let mut found = None;
         let mut best: i64 = 0xFFFF;
         for e in 0..axis.edges.len() {
-            let edge = axis.edges[e];
-            if edge.dir != seg.dir {
-                continue;
-            }
+            let edge = &axis.edges[e];
             let dist = (i64::from(seg.pos) - i64::from(edge.fpos)).abs();
-            if dist < edge_distance_threshold && dist < best {
-                if let Some(link) = seg.link {
-                    let mut seg1 = edge.first;
+            if (dist < best) & (edge.dir == seg.dir) && dist < edge_distance_threshold {
+                if let Some(link) = seg.link() {
+                    let mut seg1 = edge.first();
                     let mut dist2 = 0;
                     loop {
-                        if let Some(link1) = axis.segments[seg1].link {
+                        if let Some(link1) = axis.segments[seg1].link() {
                             dist2 = (i64::from(axis.segments[link].pos)
                                 - i64::from(axis.segments[link1].pos))
                             .abs();
@@ -392,8 +387,8 @@ fn compute_edges(hints: &mut GlyphHints, dim: usize, laxis: &CjkAxis) {
                                 break;
                             }
                         }
-                        seg1 = axis.segments[seg1].edge_next;
-                        if seg1 == edge.first {
+                        seg1 = axis.segments[seg1].edge_next();
+                        if seg1 == edge.first() {
                             break;
                         }
                     }
@@ -409,19 +404,19 @@ fn compute_edges(hints: &mut GlyphHints, dim: usize, laxis: &CjkAxis) {
             None => {
                 let e = axis.new_edge(i64::from(seg.pos), seg.dir, false);
                 let edge = &mut axis.edges[e];
-                edge.first = s;
-                edge.last = s;
+                edge.set_first(s);
+                edge.set_last(s);
                 edge.dir = seg.dir;
                 edge.fpos = seg.pos;
                 edge.opos = mul_fix(i64::from(seg.pos), scale);
                 edge.pos = edge.opos;
-                axis.segments[s].edge_next = s;
+                axis.segments[s].set_edge_next(s);
             }
             Some(e) => {
-                let (first, last) = (axis.edges[e].first, axis.edges[e].last);
-                axis.segments[s].edge_next = first;
-                axis.segments[last].edge_next = s;
-                axis.edges[e].last = s;
+                let (first, last) = (axis.edges[e].first(), axis.edges[e].last());
+                axis.segments[s].set_edge_next(first);
+                axis.segments[last].set_edge_next(s);
+                axis.edges[e].set_last(s);
             }
         }
     }
@@ -676,7 +671,7 @@ fn hint_edges(hints: &mut GlyphHints, metrics: &CjkMetrics, dim: usize) {
         }
         let mut blue = edges[e].blue_edge;
         let mut edge1 = None;
-        let mut edge2 = edges[e].link;
+        let mut edge2 = edges[e].link();
         if blue.is_some() {
             edge1 = Some(e);
         } else if let Some(e2) = edge2
@@ -708,7 +703,7 @@ fn hint_edges(hints: &mut GlyphHints, metrics: &CjkMetrics, dim: usize) {
         if edge.flags & EDGE_DONE != 0 {
             continue;
         }
-        let Some(e2) = edge.link else {
+        let Some(e2) = edge.link() else {
             skipped += 1;
             continue;
         };
@@ -748,14 +743,14 @@ fn hint_edges(hints: &mut GlyphHints, metrics: &CjkMetrics, dim: usize) {
         let dist1 = edges[edge2].opos - edges[edge1].opos;
         let dist2 = edges[edge3].opos - edges[edge2].opos;
         let span = (dist1 - dist2).abs();
-        if edges[edge1].link == Some(edge1 + 1)
-            && edges[edge2].link == Some(edge2 + 1)
-            && edges[edge3].link == Some(edge3 + 1)
+        if edges[edge1].link() == Some(edge1 + 1)
+            && edges[edge2].link() == Some(edge2 + 1)
+            && edges[edge3].link() == Some(edge3 + 1)
             && span < 8
         {
             let d = edges[edge3].pos - (2 * edges[edge2].pos - edges[edge1].pos);
             edges[edge3].pos -= d;
-            if let Some(l) = edges[edge3].link {
+            if let Some(l) = edges[edge3].link() {
                 edges[l].pos -= d;
             }
             if n_edges == 12 {
@@ -763,7 +758,7 @@ fn hint_edges(hints: &mut GlyphHints, metrics: &CjkMetrics, dim: usize) {
                 edges[11].pos -= d;
             }
             edges[edge3].flags |= EDGE_DONE;
-            if let Some(l) = edges[edge3].link {
+            if let Some(l) = edges[edge3].link() {
                 edges[l].flags |= EDGE_DONE;
             }
         }
@@ -777,7 +772,7 @@ fn hint_edges(hints: &mut GlyphHints, metrics: &CjkMetrics, dim: usize) {
         if edges[e].flags & EDGE_DONE != 0 {
             continue;
         }
-        if let Some(serif) = edges[e].serif {
+        if let Some(serif) = edges[e].serif() {
             let base = edges[serif];
             edges[e].pos = base.pos + (edges[e].opos - base.opos);
             edges[e].flags |= EDGE_DONE;
@@ -824,36 +819,33 @@ fn hint_edges(hints: &mut GlyphHints, metrics: &CjkMetrics, dim: usize) {
 fn align_edge_points(hints: &mut GlyphHints, dim: usize) {
     let snapping = (dim == HORZ && hints.other_flags & HINTS_HORZ_SNAP != 0)
         || (dim == VERT && hints.other_flags & HINTS_VERT_SNAP != 0);
+    let touch_flag = if dim == HORZ {
+        FLAG_TOUCH_X
+    } else {
+        FLAG_TOUCH_Y
+    };
     for e in 0..hints.axis[dim].edges.len() {
         let edge = hints.axis[dim].edges[e];
-        let mut s = edge.first;
+        let mut s = edge.first();
         loop {
             let seg = hints.axis[dim].segments[s];
-            let mut point = seg.first;
+            let mut point = seg.first();
             loop {
-                let p = &mut hints.points[point];
-                if dim == HORZ {
-                    p.x = if snapping {
-                        edge.pos
-                    } else {
-                        p.x + (edge.pos - edge.opos)
-                    };
-                    p.flags |= FLAG_TOUCH_X;
+                let cur = &mut hints.cur[dim][point];
+                *cur = if snapping {
+                    edge.pos
                 } else {
-                    p.y = if snapping {
-                        edge.pos
-                    } else {
-                        p.y + (edge.pos - edge.opos)
-                    };
-                    p.flags |= FLAG_TOUCH_Y;
-                }
-                if point == seg.last {
+                    *cur + (edge.pos - edge.opos)
+                };
+                let p = &mut hints.points[point];
+                p.flags |= touch_flag;
+                if point == seg.last() {
                     break;
                 }
-                point = hints.points[point].next;
+                point = p.next();
             }
-            s = seg.edge_next;
-            if s == edge.first {
+            s = seg.edge_next();
+            if s == edge.first() {
                 break;
             }
         }

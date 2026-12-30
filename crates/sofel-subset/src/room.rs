@@ -28,14 +28,15 @@ fn alloc(allocated: u32, size: u32) -> u32 {
     n.min(0x7FFF_FFFF)
 }
 
-/// `_hb_subset_estimate_table_size`.
-pub(crate) fn estimate(
-    flags: Flags,
-    src_glyphs: u32,
-    dst_glyphs: u32,
-    table_len: u32,
-    tag: Tag,
-) -> u32 {
+/// The factor by which [`estimate`] scales a table's length: the square
+/// root of the share of the glyphs that is kept.
+pub(crate) fn scale(src_glyphs: u32, dst_glyphs: u32) -> f64 {
+    sqrt(f64::from(dst_glyphs) / f64::from(src_glyphs))
+}
+
+/// `_hb_subset_estimate_table_size`, with the [`scale`] of the glyph
+/// counts.
+pub(crate) fn estimate(flags: Flags, src_glyphs: u32, scale: f64, table_len: u32, tag: Tag) -> u32 {
     let same_size = matches!(&tag.0, b"GSUB" | b"GPOS" | b"GDEF" | b"name");
     let extra = match &tag.0 {
         b"CFF " if flags.has(Flags::RETAIN_GIDS) => src_glyphs.wrapping_mul(16),
@@ -46,7 +47,7 @@ pub(crate) fn estimate(
     if src_glyphs == 0 || same_size {
         return bulk.wrapping_add(table_len);
     }
-    let scaled = f64::from(table_len) * sqrt(f64::from(dst_glyphs) / f64::from(src_glyphs));
+    let scaled = f64::from(table_len) * scale;
     bulk.wrapping_add(to_unsigned(scaled))
 }
 
@@ -230,21 +231,42 @@ mod tests {
     fn the_estimate_is_hb_subset_estimate_table_size() {
         let tag = Tag::new(b"cmap");
         // 8192 + 1000 * sqrt(1/4).
-        assert_eq!(estimate(Flags::DEFAULT, 400, 100, 1000, tag), 8192 + 500);
         assert_eq!(
-            estimate(Flags::DEFAULT, 400, 100, 1000, Tag::new(b"GSUB")),
+            estimate(Flags::DEFAULT, 400, scale(400, 100), 1000, tag),
+            8192 + 500
+        );
+        assert_eq!(
+            estimate(
+                Flags::DEFAULT,
+                400,
+                scale(400, 100),
+                1000,
+                Tag::new(b"GSUB")
+            ),
             9192
         );
-        assert_eq!(estimate(Flags::DEFAULT, 0, 0, 1000, tag), 9192);
+        assert_eq!(estimate(Flags::DEFAULT, 0, scale(0, 0), 1000, tag), 9192);
         assert_eq!(
-            estimate(Flags::RETAIN_GIDS, 400, 400, 1000, Tag::new(b"CFF ")),
+            estimate(
+                Flags::RETAIN_GIDS,
+                400,
+                scale(400, 400),
+                1000,
+                Tag::new(b"CFF ")
+            ),
             8192 + 400 * 16 + 1000
         );
         assert_eq!(
-            estimate(Flags::RETAIN_GIDS, 400, 400, 1000, Tag::new(b"CFF2")),
+            estimate(
+                Flags::RETAIN_GIDS,
+                400,
+                scale(400, 400),
+                1000,
+                Tag::new(b"CFF2")
+            ),
             8192 + 400 * 4 + 1000
         );
         // Truncated: 3 * sqrt(1/3) = 1.732...
-        assert_eq!(estimate(Flags::DEFAULT, 3, 1, 3, tag), 8193);
+        assert_eq!(estimate(Flags::DEFAULT, 3, scale(3, 1), 3, tag), 8193);
     }
 }

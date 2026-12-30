@@ -171,3 +171,54 @@ fn peak_len_is_the_most_bytes_held() {
     s.extend(&[2; 1]);
     assert_eq!(s.peak_len(), 37);
 }
+
+#[test]
+fn adr0404_i2_serializer_object_returns_owned_copy_and_none_when_out_of_range_or_rewound() {
+    let mut s = Serializer::new();
+    let v_target = child(&mut s, &[0x11, 0x22], true);
+
+    s.push();
+    let pos = s.u16(0);
+    s.link16(pos, v_target);
+    s.add_virtual_link(v_target);
+    s.u8(0x33);
+    let obj_idx = s.pop_pack(true);
+    let serial = s.object_serial(obj_idx);
+    assert!(serial.is_some());
+
+    let copy: sofel_write::Object = s.object(obj_idx).unwrap();
+    assert_eq!(copy.bytes, vec![0x00, 0x00, 0x33]);
+    assert_eq!(copy.real_links.len(), 1);
+    assert_eq!(copy.real_links[0].objidx, v_target);
+    assert_eq!(copy.virtual_links.len(), 1);
+    assert_eq!(copy.virtual_links[0].objidx, v_target);
+
+    // Null object and out-of-range index.
+    let null_obj: sofel_write::Object = s.object(0).unwrap();
+    assert!(null_obj.bytes.is_empty());
+    assert!(s.object(obj_idx + 1).is_none());
+    assert!(s.object_serial(obj_idx + 1).is_none());
+
+    // Snapshot before another packed object, then revert.
+    let snap = s.snapshot();
+    s.push();
+    s.u16s([0x4455, 0x6677]);
+    s.extend_with(4, |buf| {
+        buf[0] = 0x88;
+        1
+    });
+    let slot = s.alloc(2);
+    slot[0] = 0x99;
+    slot[1] = 0xAA;
+    let rewound_idx = s.pop_pack(true);
+    assert!(s.object(rewound_idx).is_some());
+    s.note_held(128);
+    let peak = s.peak_len();
+    assert!(peak >= 128);
+
+    s.revert(snap);
+    assert!(s.object(rewound_idx).is_none());
+    assert!(s.object_serial(rewound_idx).is_none());
+    assert_eq!(s.object(obj_idx), Some(copy));
+    assert_eq!(s.object_serial(obj_idx), serial);
+}

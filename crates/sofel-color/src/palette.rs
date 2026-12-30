@@ -102,8 +102,7 @@ pub fn find_palette(font: &Font<'_>, flags: u32) -> Option<u16> {
 /// The colors of a paint: the chosen palette and the foreground.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Colors<'a> {
-    cpal: Option<Cpal<'a>>,
-    font_palette: u16,
+    font: &'a [[u8; 4]],
     custom: Option<&'a [Color]>,
     foreground: Color,
 }
@@ -121,16 +120,15 @@ impl<'a> Colors<'a> {
     }
 
     pub(crate) fn from_cpal(cpal: Option<Cpal<'a>>, options: &PaintOptions<'a>) -> Colors<'a> {
-        let (font_palette, custom) = match options.palette {
-            Palette::Font(i) => {
-                let n = cpal.map_or(0, |c| c.num_palettes());
-                (if i < n { i } else { 0 }, None)
+        let (font, custom) = match (options.palette, cpal) {
+            (Palette::Font(i), Some(c)) => {
+                (c.palette(if i < c.num_palettes() { i } else { 0 }), None)
             }
-            Palette::Custom(c) => (0, Some(c)),
+            (Palette::Font(_), None) => (&[][..], None),
+            (Palette::Custom(c), _) => (&[][..], Some(c)),
         };
         Colors {
-            cpal,
-            font_palette,
+            font,
             custom,
             foreground: options.foreground,
         }
@@ -138,15 +136,16 @@ impl<'a> Colors<'a> {
 
     /// The color of palette entry `index` (0xFFFF: the foreground) with
     /// the font's `alpha`, as HarfBuzz's `hb_paint_context_t::get_color`.
+    #[inline]
     pub(crate) fn solid(&self, index: u16, alpha: f32) -> Solid {
         let base = if index == FOREGROUND {
             self.foreground
         } else if let Some(c) = self.custom {
             c.get(usize::from(index)).copied().unwrap_or_default()
         } else {
-            self.cpal
-                .and_then(|c| c.color(self.font_palette, index))
-                .map_or(Color::default(), color_of)
+            self.font
+                .get(usize::from(index))
+                .map_or(Color::default(), |c| color_of(*c))
         };
         let alpha = if alpha > 1.0 {
             1.0
@@ -159,7 +158,12 @@ impl<'a> Colors<'a> {
         };
         Solid {
             color: Color {
-                a: round_byte(f32::from(base.a) * alpha),
+                // A whole byte times 1 is that byte.
+                a: if alpha >= 1.0 {
+                    base.a
+                } else {
+                    round_byte(f32::from(base.a) * alpha)
+                },
                 ..base
             },
             source: ColorRef {

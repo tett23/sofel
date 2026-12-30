@@ -1,6 +1,6 @@
 # ADR 0208: 長いシェーピングラン内で文字からグリフへの対応を再利用する
 
-Status: accepted
+Status: superseded [{"part":"実装すること（256文字以上のラン限定の条件とラン内限りの再利用）","by":["docs/adr/0408-shaping-lookup-tables-and-persistent-nominal-glyph-cache.md"],"kind":"replace"},{"part":"アルゴリズム（512枠の表とランごとの作業領域確保）","by":["docs/adr/0408-shaping-lookup-tables-and-persistent-nominal-glyph-cache.md"],"kind":"replace"},{"part":"不変条件 I4","by":["docs/adr/0408-shaping-lookup-tables-and-persistent-nominal-glyph-cache.md"],"kind":"replace"}]
 
 ## 文脈
 

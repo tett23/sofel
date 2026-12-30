@@ -34,11 +34,11 @@ mkdir -p "$tree/THIRD_PARTY_LICENSES/rust"
 cp "$rust_licenses" "$tree/THIRD_PARTY_LICENSES/rust/"
 
 metadata=$(cargo metadata --locked --format-version 1 --no-deps)
-build_dir=$(printf '%s\n' "$metadata" | jq -er .target_directory)/$target/release
+build_dir=$(printf '%s\n' "$metadata" | jq -er .target_directory)/$target/dist
 if [ -n "$dynamic" ]; then
-    cargo build --locked --release --target "$target" -p sofel-cli --bins
+    cargo build --locked --profile dist --target "$target" -p sofel-cli --bins
     # rustc prints this target's system libraries for clients of the static library.
-    if ! cargo rustc --locked --release --color never --target "$target" \
+    if ! cargo rustc --locked --profile dist --color never --target "$target" \
         -p sofel-capi --lib -- --print native-static-libs 2>"$work/rustc.log"; then
         cat "$work/rustc.log" >&2
         exit 1
@@ -60,7 +60,7 @@ if [ -n "$dynamic" ]; then
         codesign --force --sign - "$tree/lib/$dynamic"
     fi
 else
-    cargo rustc --locked --release --target "$target" -p sofel-capi --lib --crate-type staticlib
+    cargo rustc --locked --profile dist --target "$target" -p sofel-capi --lib --crate-type staticlib
 fi
 cp "$build_dir/libsofel_capi.a" "$tree/lib/"
 

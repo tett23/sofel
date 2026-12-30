@@ -192,6 +192,65 @@ impl Decoder<'_, '_> {
         }
     }
 
+    /// ORs `rows` rows of `line_bits` bits from `p` on into the bitmap at
+    /// byte `line`; the rows start `stride` bits apart in the data. The
+    /// caller has checked that the data and the bitmap hold the rows.
+    fn copy_rows(
+        &mut self,
+        p: usize,
+        mut line: usize,
+        pitch: usize,
+        line_bits: u32,
+        rows: u32,
+        stride: usize,
+    ) {
+        let whole = to_usize(line_bits >> 3);
+        let rest = line_bits & 7;
+        let Some(out) = self.out.as_deref_mut() else {
+            return;
+        };
+        let narrow = !u32::MAX.checked_shr(line_bits).unwrap_or(0);
+        let mut bit = 0usize;
+        for _ in 0..rows {
+            let at = p.saturating_add(bit >> 3);
+            let shift = u32::try_from(bit & 7).unwrap_or(0);
+            let src = self.ebdt.get(at..).unwrap_or_default();
+            let dst = out.get_mut(line..).unwrap_or_default();
+            // Rows of up to 25 bits, the usual size of a bitmap glyph, fit
+            // in one word whatever bit they start at.
+            if line_bits <= 25
+                && let (Some(from), Some(to)) = (src.first_chunk::<4>(), dst.first_chunk_mut::<4>())
+            {
+                let row = (u32::from_be_bytes(*from) << shift) & narrow;
+                *to = (u32::from_be_bytes(*to) | row).to_be_bytes();
+                bit = bit.saturating_add(stride);
+                line = line.saturating_add(pitch);
+                continue;
+            }
+            let (dst, last) = dst.split_at_mut_checked(whole).unwrap_or_default();
+            if shift == 0 {
+                for (d, &s) in dst.iter_mut().zip(src) {
+                    *d |= s;
+                }
+            } else {
+                let next = src.get(1..).unwrap_or_default();
+                for ((d, &a), &b) in dst.iter_mut().zip(src).zip(next) {
+                    *d |= (a << shift) | (b >> 8u32.saturating_sub(shift));
+                }
+            }
+            if rest != 0
+                && let Some(d) = last.first_mut()
+            {
+                let byte = |i: usize| u32::from(src.get(i).copied().unwrap_or(0));
+                let pair = (byte(whole) << 8) | byte(whole.saturating_add(1));
+                let v = (pair >> 8u32.saturating_sub(shift)) & (0xFF00 >> rest) & 0xFF;
+                *d |= u8::try_from(v).unwrap_or(0);
+            }
+            bit = bit.saturating_add(stride);
+            line = line.saturating_add(pitch);
+        }
+    }
+
     /// `tt_sbit_decoder_load_byte_aligned`.
     fn byte_aligned(&mut self, mut p: usize, limit: usize, x: i32, y: i32) -> Res {
         let (w, h, line_bits) = self.line_bits().ok_or(BitmapError::Invalid)?;
@@ -200,24 +259,15 @@ impl Decoder<'_, '_> {
         if p.saturating_add(row_bytes.saturating_mul(to_usize(h))) > limit {
             return Err(BitmapError::Invalid);
         }
+        if x_pos == 0 {
+            self.copy_rows(p, line, pitch, line_bits, h, row_bytes.saturating_mul(8));
+            return Ok(());
+        }
         let byte = |d: &[u8], p: usize| u32::from(d.get(p).copied().unwrap_or(0));
         for _ in 0..h {
             let mut pw = line;
             let mut wb = line_bits;
-            if x_pos == 0 {
-                while wb >= 8 {
-                    let v = byte(self.ebdt, p);
-                    p = p.saturating_add(1);
-                    self.or_byte(pw, v);
-                    pw = pw.saturating_add(1);
-                    wb = wb.saturating_sub(8);
-                }
-                if wb > 0 {
-                    let v = byte(self.ebdt, p) & (0xFF00u32 >> wb);
-                    p = p.saturating_add(1);
-                    self.or_byte(pw, v);
-                }
-            } else {
+            {
                 let mut wval: u32 = 0;
                 while wb >= 8 {
                     wval |= byte(self.ebdt, p);
@@ -252,6 +302,10 @@ impl Decoder<'_, '_> {
             return Err(BitmapError::Invalid);
         }
         if line_bits == 0 || h == 0 {
+            return Ok(());
+        }
+        if x_pos == 0 {
+            self.copy_rows(p, line, pitch, line_bits, h, to_usize(line_bits));
             return Ok(());
         }
         let byte = |d: &[u8], p: usize| u32::from(d.get(p).copied().unwrap_or(0));
@@ -629,4 +683,78 @@ pub(crate) fn decode(
             vert_advance: u16::from(m.vert_advance),
         },
     })
+}
+
+#[cfg(test)]
+#[allow(
+    clippy::all,
+    clippy::arithmetic_side_effects,
+    clippy::cast_possible_truncation,
+    clippy::indexing_slicing,
+    clippy::unwrap_used,
+    clippy::panic
+)]
+mod tests {
+    use super::*;
+    use alloc::vec;
+
+    /// The bits of the rows, one at a time.
+    fn reference(
+        src: &[u8],
+        p: usize,
+        out: &mut [u8],
+        pitch: usize,
+        bits: usize,
+        h: usize,
+        stride: usize,
+    ) {
+        for row in 0..h {
+            for i in 0..bits {
+                let from = p * 8 + row * stride + i;
+                let bit = src[from / 8] >> (7 - from % 8) & 1;
+                out[row * pitch + i / 8] |= bit << (7 - i % 8);
+            }
+        }
+    }
+
+    #[test]
+    fn adr0401_i2_rows_match_bitwise_copy() {
+        let mut state = 1u32;
+        let src: alloc::vec::Vec<u8> = (0..4096)
+            .map(|_| {
+                state = state.wrapping_mul(1_103_515_245).wrapping_add(12345);
+                (state >> 16) as u8
+            })
+            .collect();
+        for bits in 0usize..=70 {
+            for h in [0usize, 1, 2, 9] {
+                for stride in [bits, bits.div_ceil(8) * 8] {
+                    let pitch = bits.div_ceil(8);
+                    // The data ends right after the last row.
+                    let p = 5;
+                    let end = p + (stride * h).div_ceil(8);
+                    let mut want = vec![0u8; pitch * h];
+                    // Compound bitmaps draw over earlier parts.
+                    for (i, b) in want.iter_mut().enumerate() {
+                        *b = if i % 3 == 0 { 0x41 } else { 0 };
+                    }
+                    let mut got = want.clone();
+                    reference(&src, p, &mut want, pitch, bits, h, stride);
+                    let mut d = Decoder {
+                        eblc: &[],
+                        ebdt: &src[..end],
+                        array: 0,
+                        count: 0,
+                        bit_depth: 1,
+                        metrics: None,
+                        bitmap: None,
+                        out: Some(&mut got),
+                        metrics_only: false,
+                    };
+                    d.copy_rows(p, 0, pitch, bits as u32, h as u32, stride);
+                    assert_eq!(got, want, "{bits} bits, {h} rows, stride {stride}");
+                }
+            }
+        }
+    }
 }

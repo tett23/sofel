@@ -17,6 +17,8 @@ pub(crate) mod prepared;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 
+use crate::idmap::IdMap;
+
 use crate::bits::BitSet;
 use data::D;
 use sofel_font::read::feature_variations::{Condition, FeatureVariations};
@@ -47,14 +49,14 @@ pub(crate) struct LayoutPlan {
     pub fixed_conditions: bool,
     pub universal_record: Option<usize>,
     /// Old lookup index to new (`gsub_lookups`).
-    pub lookups: BTreeMap<u32, u32>,
+    pub lookups: IdMap,
     /// Active lookup indices per feature after every axis is fixed.
     pub lookup_variations: BTreeMap<u32, Vec<u32>>,
     /// Old feature index to new, duplicates left out (`gsub_features`).
-    pub features: BTreeMap<u32, u32>,
+    pub features: IdMap,
     /// Old feature index to new, duplicates mapped to the feature they
     /// duplicate (`gsub_features_w_duplicates`).
-    pub features_w_dups: BTreeMap<u32, u32>,
+    pub features_w_dups: IdMap,
     /// Script index to the indices of its kept language systems
     /// (`gsub_langsys`).
     pub langsys: BTreeMap<u32, BitSet>,

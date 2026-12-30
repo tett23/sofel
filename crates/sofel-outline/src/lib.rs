@@ -279,6 +279,7 @@ pub struct Scratch {
     limit: Option<Limit>,
     /// The work area of the Type 2 charstring decoder (ADR 0021).
     cff: Work,
+    plain: cff::PlainWork,
     /// The stems and hint maps of the CFF hinter (sofel ADR 0064), made
     /// at the first hinted CFF load.
     cff_hints: Option<alloc::boxed::Box<sofel_font::read::cff::charstring::HintWork>>,
@@ -488,18 +489,39 @@ impl Context<'_, '_, '_> {
         self.design_phantoms(glyph, x_min, y_max)
     }
 
-    fn design_phantoms(&self, glyph: u32, x_min: i16, y_max: i16) -> [Point; 4] {
-        let left = i32::from(x_min).wrapping_sub(i32::from(
-            self.font
-                .instance(self.location)
-                .ft_left_side_bearing(GlyphId(glyph)),
-        ));
+    /// The left and the right one of [`Self::design_phantoms`].
+    fn horizontal_phantoms(&self, glyph: u32, x_min: i16) -> [Point; 2] {
         let instance = self.font.instance(self.location);
+        let left =
+            i32::from(x_min).wrapping_sub(i32::from(instance.ft_left_side_bearing(GlyphId(glyph))));
         let right = left.wrapping_add(i32::from(
             instance
                 .ft_h_advance_before_gvar(GlyphId(glyph))
                 .unwrap_or(0),
         ));
+        [Point { x: left, y: 0 }, Point { x: right, y: 0 }]
+    }
+
+    /// [`Self::design_phantoms`], of which only a program can read the
+    /// vertical ones: the glyph's own, or that of a composite glyph around
+    /// it. They are zero unless there is one (`vertical`).
+    fn phantoms_for_program(
+        &self,
+        glyph: u32,
+        x_min: i16,
+        y_max: i16,
+        vertical: bool,
+    ) -> [Point; 4] {
+        if vertical {
+            return self.design_phantoms(glyph, x_min, y_max);
+        }
+        let [left, right] = self.horizontal_phantoms(glyph, x_min);
+        [left, right, Point::default(), Point::default()]
+    }
+
+    fn design_phantoms(&self, glyph: u32, x_min: i16, y_max: i16) -> [Point; 4] {
+        let [left, right] = self.horizontal_phantoms(glyph, x_min);
+        let instance = self.font.instance(self.location);
         let top = i32::from(y_max).wrapping_add(i32::from(
             instance
                 .ft_top_side_bearing(GlyphId(glyph), y_max)
@@ -511,8 +533,8 @@ impl Context<'_, '_, '_> {
                 .unwrap_or(0),
         ));
         [
-            Point { x: left, y: 0 },
-            Point { x: right, y: 0 },
+            left,
+            right,
             Point { x: 0, y: top },
             Point { x: 0, y: bottom },
         ]
@@ -1570,7 +1592,17 @@ fn draw_glyf<P: Pen, const COMPUTE_CBOX: bool>(
     if !ctx.is_default() {
         scratch.phantoms = ctx.phantoms(glyph.0, g.x_min(), g.y_max());
     }
-    if let Err(e) = load_composite(&ctx, scratch, &g, glyph.0, 0, &mut overlap, &mut pp1_x) {
+    if let Err(e) = load_composite(
+        &ctx,
+        scratch,
+        &g,
+        glyph.0,
+        0,
+        false,
+        None,
+        &mut overlap,
+        &mut pp1_x,
+    ) {
         scratch.points.clear();
         scratch.tags.clear();
         scratch.ends.clear();
@@ -1622,7 +1654,7 @@ fn load_glyf_with_coords(
     }
     let mut overlap = false;
     let mut pp1_x = 0;
-    let loaded = load_glyph(&ctx, scratch, glyph.0, 0, &mut overlap, &mut pp1_x);
+    let loaded = load_glyph(&ctx, scratch, glyph.0, 0, false, &mut overlap, &mut pp1_x);
     if let Err(e) = loaded {
         scratch.points.clear();
         scratch.tags.clear();
@@ -1754,6 +1786,7 @@ fn load_glyph(
     s: &mut Scratch,
     glyph: u32,
     depth: usize,
+    vertical: bool,
     overlap: &mut bool,
     pp1_x: &mut i32,
 ) -> Result<(), OutlineError> {
@@ -1764,7 +1797,7 @@ fn load_glyph(
     if len == 0 {
         if ctx.native_metrics && ctx.is_default() {
             s.phantoms = ctx
-                .design_phantoms(glyph, 0, 0)
+                .phantoms_for_program(glyph, 0, 0, vertical)
                 .map(|p| ctx.scale_point(p.x, p.y));
         }
         // An empty glyph's box is all zero.
@@ -1784,7 +1817,7 @@ fn load_glyph(
     if n == 0 {
         if ctx.native_metrics && ctx.is_default() {
             s.phantoms = ctx
-                .design_phantoms(glyph, 0, 0)
+                .phantoms_for_program(glyph, 0, 0, vertical)
                 .map(|p| ctx.scale_point(p.x, p.y));
         }
         *pp1_x = ctx.pp1_x(glyph, 0);
@@ -1794,19 +1827,28 @@ fn load_glyph(
         }
         return Ok(());
     }
+    if n > 0 && ctx.hint.is_some() && ctx.is_default() {
+        // It finds the phantom points itself.
+        return load_simple(ctx, s, &g, glyph, vertical, pp1_x, overlap);
+    }
     *pp1_x = ctx.pp1_x(glyph, g.x_min());
     if !ctx.is_default() {
         s.phantoms = ctx.phantoms(glyph, g.x_min(), g.y_max());
     }
+    let code = match ctx.hint {
+        Some(_) if n < 0 => Some(g.composite_instructions(ctx.extended)),
+        _ => None,
+    };
+    let vertical = vertical || !matches!(code, Some(Ok([])));
     if ctx.native_metrics && ctx.is_default() {
         s.phantoms = ctx
-            .design_phantoms(glyph, g.x_min(), g.y_max())
+            .phantoms_for_program(glyph, g.x_min(), g.y_max(), vertical)
             .map(|p| ctx.scale_point(p.x, p.y));
     }
     if n > 0 {
-        load_simple(ctx, s, &g, glyph, pp1_x, overlap)
+        load_simple(ctx, s, &g, glyph, vertical, pp1_x, overlap)
     } else {
-        load_composite(ctx, s, &g, glyph, depth, overlap, pp1_x)
+        load_composite(ctx, s, &g, glyph, depth, vertical, code, overlap, pp1_x)
     }
 }
 
@@ -1864,6 +1906,7 @@ fn load_simple(
     s: &mut Scratch,
     g: &Glyph<'_>,
     glyph: u32,
+    vertical: bool,
     pp1_x: &mut i32,
     overlap: &mut bool,
 ) -> Result<(), OutlineError> {
@@ -1917,7 +1960,8 @@ fn load_simple(
         let simple = header
             .simple(&mut [])
             .map_err(|_| OutlineError::InvalidOutline)?;
-        let raw_phantoms = ctx.design_phantoms(glyph, g.x_min(), g.y_max());
+        let vertical = vertical || !simple.instructions().is_empty();
+        let raw_phantoms = ctx.phantoms_for_program(glyph, g.x_min(), g.y_max(), vertical);
         if !varied {
             s.phantoms = raw_phantoms.map(|p| ctx.scale_point(p.x, p.y));
         }
@@ -1951,7 +1995,11 @@ fn load_simple(
     Ok(())
 }
 
-#[allow(clippy::arithmetic_side_effects, clippy::indexing_slicing)]
+#[allow(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    clippy::too_many_arguments
+)]
 // Component and phantom indexes are bounded by the vectors built in this function.
 fn load_composite(
     ctx: &Context<'_, '_, '_>,
@@ -1959,6 +2007,8 @@ fn load_composite(
     g: &Glyph<'_>,
     glyph: u32,
     depth: usize,
+    vertical: bool,
+    code: Option<Result<&[u8], sofel_font::read::ReadError>>,
     overlap: &mut bool,
     pp1_x: &mut i32,
 ) -> Result<(), OutlineError> {
@@ -2035,7 +2085,15 @@ fn load_composite(
         let base = s.points.len();
         let saved_pp1 = *pp1_x;
         let saved = s.phantoms;
-        load_glyph(ctx, s, c.glyph.0, depth.saturating_add(1), overlap, pp1_x)?;
+        load_glyph(
+            ctx,
+            s,
+            c.glyph.0,
+            depth.saturating_add(1),
+            vertical,
+            overlap,
+            pp1_x,
+        )?;
         // The component's phantom points stay only with USE_MY_METRICS;
         // its offset and transform do not move them.
         if c.flags & USE_MY_METRICS == 0 {
@@ -2066,8 +2124,8 @@ fn load_composite(
         *pp1_x = s.phantoms.first().map_or(0, |p| p.x);
     }
     if let Some((vm, limit)) = &ctx.hint {
-        let code = g
-            .composite_instructions(ctx.extended)
+        let code = code
+            .unwrap_or_else(|| g.composite_instructions(ctx.extended))
             .map_err(|_| OutlineError::InvalidComposite)?;
         if !code.is_empty() && s.points.len() > start_point {
             vm.hint_composite_with_work(

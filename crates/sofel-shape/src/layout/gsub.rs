@@ -242,7 +242,7 @@ fn apply_alternates(
 }
 
 /// `Ligature::apply`.
-fn apply_ligature<'a, const TRACK_UNSAFE: bool>(
+pub(super) fn apply_ligature<'a, const TRACK_UNSAFE: bool>(
     c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
     lig: &Ligature<'a>,
 ) -> bool {

@@ -11,7 +11,7 @@ use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 
 use super::hbmap::HbMap;
-use super::queue::PriorityQueue;
+use super::queue::{PriorityQueue, QuadQueue, Queue};
 use super::set::HbSet;
 use crate::serialize::{Link, Object};
 
@@ -288,6 +288,23 @@ impl Vertex {
 
     /// `link_positions_valid`.
     fn link_positions_valid(&self, num_objects: usize) -> R<()> {
+        // Links in the order of their fields need no search.
+        let mut free = 0u32;
+        let in_order = self.real_links.iter().all(|l| {
+            let start = l.position;
+            let end = start.wrapping_add(u32::from(l.width)).wrapping_sub(1);
+            let ok = l.objidx != 0
+                && (l.objidx as usize) < num_objects
+                && matches!(l.width, 2..=4)
+                && start >= free
+                && end >= start
+                && (end as usize) < self.table_size();
+            free = end.wrapping_add(1);
+            ok && free != 0
+        });
+        if in_order {
+            return Ok(());
+        }
         let mut assigned: BTreeMap<u32, u32> = BTreeMap::new();
         for l in &self.real_links {
             if l.objidx as usize >= num_objects || l.objidx == 0 {
@@ -314,13 +331,24 @@ impl Vertex {
     }
 }
 
+/// A packed object to make a vertex of.
+pub(crate) struct Part {
+    /// Where its bytes are in the shared buffer.
+    pub(crate) range: (usize, usize),
+    pub(crate) real_links: Vec<Link>,
+    pub(crate) virtual_links: Vec<Link>,
+}
+
 /// The objects of a serialization as a graph (`graph_t`).
 #[derive(Clone, Debug)]
 pub(crate) struct Graph {
     pub(crate) vertices: Vec<Vertex>,
     /// The current topological order: `ordering[pos]` is a vertex id.
     pub(crate) ordering: Vec<u32>,
-    bufs: Vec<Vec<u8>>,
+    /// Where each buffer is in `data`.
+    bufs: Vec<(usize, usize)>,
+    /// The bytes of the buffers, one after the other.
+    data: Vec<u8>,
     parents_invalid: bool,
     distance_invalid: bool,
     positions_invalid: bool,
@@ -337,31 +365,63 @@ struct LinkAt {
 impl Graph {
     /// `graph_t::create` from the packed objects (index 0 is the null
     /// object, the last is the root).
+    #[cfg(test)]
     pub(crate) fn create(objects: &[Object]) -> R<Graph> {
-        if objects.len() > MAX_VERTICES {
+        Graph::from_objects(objects.to_vec())
+    }
+
+    /// [`Self::create`], taking the objects.
+    pub(crate) fn from_objects(objects: Vec<Object>) -> R<Graph> {
+        let mut data = Vec::with_capacity(objects.iter().map(|o| o.bytes.len()).sum());
+        let count = objects.len();
+        let parts: Vec<Part> = objects
+            .into_iter()
+            .map(|o| {
+                let start = data.len();
+                data.extend_from_slice(&o.bytes);
+                Part {
+                    range: (start, data.len()),
+                    real_links: o.real_links,
+                    virtual_links: o.virtual_links,
+                }
+            })
+            .collect();
+        Graph::from_parts(count, parts, data)
+    }
+
+    /// [`Self::from_objects`] with the bytes of the `count` objects in one
+    /// buffer.
+    pub(crate) fn from_parts(
+        count: usize,
+        parts: impl IntoIterator<Item = Part>,
+        data: Vec<u8>,
+    ) -> R<Graph> {
+        if count > MAX_VERTICES {
             return Err(GraphError::LimitExceeded);
         }
-        let count = objects.len();
         let mut g = Graph {
             vertices: Vec::with_capacity(count),
             ordering: alloc::vec![0; count.saturating_sub(1)],
             bufs: Vec::with_capacity(count),
+            data,
             parents_invalid: true,
             distance_invalid: true,
             positions_invalid: true,
             num_roots_for_space: alloc::vec![1],
         };
         let mut order = count.saturating_sub(1);
-        for (i, o) in objects.iter().enumerate().skip(1) {
+        for (i, mut o) in parts.into_iter().enumerate().skip(1) {
+            o.real_links.iter_mut().for_each(|l| *l = mask_bias(*l));
+            o.virtual_links.iter_mut().for_each(|l| *l = mask_bias(*l));
             let mut v = Vertex {
                 buf: g.bufs.len(),
                 head: 0,
-                tail: o.bytes.len(),
-                real_links: o.real_links.iter().map(|l| mask_bias(*l)).collect(),
-                virtual_links: o.virtual_links.iter().map(|l| mask_bias(*l)).collect(),
+                tail: o.range.1.saturating_sub(o.range.0),
+                real_links: o.real_links,
+                virtual_links: o.virtual_links,
                 ..Vertex::default()
             };
-            g.bufs.push(o.bytes.clone());
+            g.bufs.push(o.range);
             v.link_positions_valid(count)?;
             order = order.saturating_sub(1);
             if let Some(slot) = g.ordering.get_mut(order) {
@@ -378,6 +438,27 @@ impl Graph {
         }
         g.is_fully_connected()?;
         Ok(g)
+    }
+
+    /// The bytes of a buffer.
+    fn buf(&self, buf: usize) -> Option<&[u8]> {
+        self.bufs
+            .get(buf)
+            .and_then(|&(start, end)| self.data.get(start..end))
+    }
+
+    fn buf_mut(&mut self, buf: usize) -> Option<&mut [u8]> {
+        self.bufs
+            .get(buf)
+            .and_then(|&(start, end)| self.data.get_mut(start..end))
+    }
+
+    /// Adds a buffer and returns its number.
+    fn add_buf(&mut self, bytes: &[u8]) -> usize {
+        let start = self.data.len();
+        self.data.extend_from_slice(bytes);
+        self.bufs.push((start, self.data.len()));
+        self.bufs.len().saturating_sub(1)
     }
 
     /// The number of vertices.
@@ -410,7 +491,7 @@ impl Graph {
     pub(crate) fn bytes(&self, i: u32) -> &[u8] {
         self.v(i)
             .ok()
-            .and_then(|v| self.bufs.get(v.buf).and_then(|b| b.get(v.head..v.tail)))
+            .and_then(|v| self.buf(v.buf).and_then(|b| b.get(v.head..v.tail)))
             .unwrap_or(&[])
     }
 
@@ -424,8 +505,7 @@ impl Graph {
     pub(crate) fn rd(&self, i: u32, off: usize, n: usize) -> u32 {
         let Ok(v) = self.v(i) else { return 0 };
         let at = v.head.saturating_add(off);
-        self.bufs
-            .get(v.buf)
+        self.buf(v.buf)
             .and_then(|b| b.get(at..at.saturating_add(n)))
             .map_or(0, |s| s.iter().fold(0u32, |a, &b| (a << 8) | u32::from(b)))
     }
@@ -441,10 +521,9 @@ impl Graph {
         let Some(v) = self.vertices.get(i as usize) else {
             return;
         };
-        let at = v.head.saturating_add(off);
+        let (buf, at) = (v.buf, v.head.saturating_add(off));
         if let Some(s) = self
-            .bufs
-            .get_mut(v.buf)
+            .buf_mut(buf)
             .and_then(|b| b.get_mut(at..at.saturating_add(n)))
         {
             let b = val.to_be_bytes();
@@ -460,8 +539,7 @@ impl Graph {
     /// Gives vertex `i` a new buffer (`set_buffer` to fresh memory).
     pub(crate) fn set_new_buffer(&mut self, i: u32, bytes: Vec<u8>) {
         let len = bytes.len();
-        let b = self.bufs.len();
-        self.bufs.push(bytes);
+        let b = self.add_buf(&bytes);
         if let Some(v) = self.vertices.get_mut(i as usize) {
             v.buf = b;
             v.head = 0;
@@ -514,11 +592,26 @@ impl Graph {
             return Ok(());
         }
         self.update_distances()?;
-        let n = self.len();
-        let mut queue = PriorityQueue::new();
-        let mut new_ordering = alloc::vec![0u32; n];
-        let mut removed_edges = alloc::vec![0u32; n];
         self.update_parents()?;
+        // The priorities have 18 bits for the order the objects are added
+        // in, so those of fewer objects are all different.
+        if self.len() < 0x3_FFFF {
+            self.sort_with(QuadQueue::default())
+        } else {
+            self.sort_with(PriorityQueue::new())
+        }
+    }
+
+    fn sort_with(&mut self, mut queue: impl Queue) -> R<()> {
+        let n = self.len();
+        let mut new_ordering = alloc::vec![0u32; n];
+        // What is read of each child: its sort key without the order, and
+        // the incoming edges not yet removed.
+        let mut nodes: Vec<(i64, u32)> = self
+            .vertices
+            .iter()
+            .map(|v| (v.modified_distance(0), v.incoming_edges()))
+            .collect();
         let root = self.root_idx();
         queue.insert(self.v(root)?.modified_distance(0), root);
         let mut order = 1u32;
@@ -531,13 +624,12 @@ impl Graph {
             pos = pos.wrapping_add(1);
             let next = self.v(next_id)?;
             for link in next.real_links.iter().chain(next.virtual_links.iter()) {
-                let Some(removed) = removed_edges.get_mut(link.objidx as usize) else {
+                let Some((key, left)) = nodes.get_mut(link.objidx as usize) else {
                     return Err(GraphError::OutOfBounds);
                 };
-                *removed = removed.wrapping_add(1);
-                let v = self.v(link.objidx)?;
-                if v.incoming_edges().wrapping_sub(*removed) == 0 {
-                    queue.insert(v.modified_distance(order), link.objidx);
+                *left = left.wrapping_sub(1);
+                if *left == 0 {
+                    queue.insert(*key | i64::from(0x3_FFFF & order), link.objidx);
                     order = order.wrapping_add(1);
                 }
             }
@@ -550,15 +642,13 @@ impl Graph {
     }
 
     /// `find_space_roots`.
-    fn find_space_roots(&mut self, visited: &mut HbSet, roots: &mut HbSet) -> R<()> {
+    fn find_space_roots(&self, visited: &mut HbSet, roots: &mut HbSet) -> R<()> {
         let root_index = self.root_idx();
-        let order = self.ordering.clone();
-        for i in order {
+        for &i in &self.ordering {
             if visited.has(i) {
                 continue;
             }
-            let links = self.v(i)?.real_links.clone();
-            for l in links {
+            for l in &self.v(i)?.real_links {
                 if l.signed || l.width < 3 {
                     continue;
                 }
@@ -697,7 +787,45 @@ impl Graph {
     /// `traverse_directed_bfs`. `visit` gets the graph, the parent (or
     /// [`INVALID`] for the start), the link (none for the start), the
     /// child and its depth, and returns whether to go on into the child.
-    pub(crate) fn traverse_bfs<F>(&mut self, start: u32, mut visit: F) -> R<()>
+    pub(crate) fn traverse_bfs<F>(&self, start: u32, mut visit: F) -> R<()>
+    where
+        F: FnMut(&Graph, u32, Option<Link>, u32, u32) -> bool,
+    {
+        if start as usize >= self.len() {
+            return Err(GraphError::OutOfBounds);
+        }
+        let cap = self.len();
+        if !visit(self, INVALID, None, start, 0) {
+            return Ok(());
+        }
+        let mut queue: Vec<u32> = alloc::vec![start];
+        let mut head = 0usize;
+        let mut depth = 0u32;
+        while head < queue.len() {
+            let level_end = queue.len();
+            depth = depth.wrapping_add(1);
+            while head < level_end {
+                let node = queue.get(head).copied().unwrap_or(INVALID);
+                head = head.wrapping_add(1);
+                let Ok(v) = self.v(node) else { continue };
+                for &link in v.real_links.iter().chain(&v.virtual_links) {
+                    let child = link.objidx;
+                    if !visit(self, node, Some(link), child, depth) {
+                        continue;
+                    }
+                    if queue.len() >= cap {
+                        return Err(GraphError::CycleDetected);
+                    }
+                    queue.push(child);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// [`Self::traverse_bfs`] with a `visit` that changes the graph (but
+    /// not the links it walks).
+    fn traverse_bfs_mut<F>(&mut self, start: u32, mut visit: F) -> R<()>
     where
         F: FnMut(&mut Graph, u32, Option<Link>, u32, u32) -> bool,
     {
@@ -749,7 +877,7 @@ impl Graph {
 
     /// `find_subgraph` into a map of incoming edge counts (the start
     /// itself is not counted).
-    pub(crate) fn find_subgraph_map(&mut self, node: u32, subgraph: &mut HbMap) -> R<()> {
+    pub(crate) fn find_subgraph_map(&self, node: u32, subgraph: &mut HbMap) -> R<()> {
         self.traverse_bfs(node, |_, _, _, child, depth| {
             if depth == 0 {
                 return true;
@@ -764,7 +892,7 @@ impl Graph {
     }
 
     /// `find_subgraph` into a set.
-    pub(crate) fn find_subgraph_set(&mut self, node: u32, subgraph: &mut HbSet) -> R<()> {
+    pub(crate) fn find_subgraph_set(&self, node: u32, subgraph: &mut HbSet) -> R<()> {
         self.traverse_bfs(node, |_, _, _, child, _| {
             if subgraph.has(child) {
                 return false;
@@ -777,7 +905,7 @@ impl Graph {
     /// `find_subgraph_size`: the bytes of the vertices reached from `node`
     /// within `max_depth` that are not yet in `subgraph`.
     pub(crate) fn find_subgraph_size(
-        &mut self,
+        &self,
         node: u32,
         subgraph: &mut HbSet,
         max_depth: u32,
@@ -795,7 +923,7 @@ impl Graph {
     }
 
     /// `find_32bit_roots`.
-    pub(crate) fn find_32bit_roots(&mut self, node: u32, found: &mut HbSet) -> R<()> {
+    pub(crate) fn find_32bit_roots(&self, node: u32, found: &mut HbSet) -> R<()> {
         let mut visited = HbSet::new();
         self.traverse_bfs(node, |_, parent, link, child, _| {
             if link.is_some() && found.has(parent) {
@@ -894,7 +1022,7 @@ impl Graph {
     /// that `index_map` does not map yet; links are not reassigned.
     pub(crate) fn duplicate_subgraph(&mut self, node: u32, index_map: &mut HbMap) -> R<()> {
         let mut result = Ok(());
-        self.traverse_bfs(node, |g, _, _, child, _| {
+        self.traverse_bfs_mut(node, |g, _, _, child, _| {
             if result.is_err() || index_map.has(child) {
                 return false;
             }
@@ -929,10 +1057,9 @@ impl Graph {
         let mut clone = Vertex::default();
         if copy_table && child.table_size() > 0 {
             let bytes = self.bytes(node).to_vec();
-            clone.buf = self.bufs.len();
+            clone.buf = self.add_buf(&bytes);
             clone.head = 0;
             clone.tail = bytes.len();
-            self.bufs.push(bytes);
         } else {
             clone.buf = child.buf;
             clone.head = child.head;
@@ -1036,9 +1163,8 @@ impl Graph {
         self.ordering.push(idx);
         let mut v = Vertex::default();
         if let Some(b) = bytes {
-            v.buf = self.bufs.len();
+            v.buf = self.add_buf(&b);
             v.tail = b.len();
-            self.bufs.push(b);
         }
         self.vertices.push(v);
         Ok(idx)
@@ -1179,26 +1305,29 @@ impl Graph {
         self.vertices.iter_mut().for_each(Vertex::reset_parents);
         for p in 0..count {
             let pu = u32::try_from(p).unwrap_or(INVALID);
-            let (real, virt): (Vec<u32>, Vec<u32>) = match self.vertices.get(p) {
-                Some(v) => (
-                    v.real_links.iter().map(|l| l.objidx).collect(),
-                    v.virtual_links.iter().map(|l| l.objidx).collect(),
-                ),
-                None => continue,
+            // The links are out of the vertex while its children change.
+            let Some(v) = self.vertices.get_mut(p) else {
+                continue;
             };
-            for c in real {
+            let real = core::mem::take(&mut v.real_links);
+            let virt = core::mem::take(&mut v.virtual_links);
+            for c in real.iter().map(|l| l.objidx) {
                 let v = self
                     .vertices
                     .get_mut(c as usize)
                     .ok_or(GraphError::InvalidArgument)?;
                 v.add_parent(pu, false);
             }
-            for c in virt {
+            for c in virt.iter().map(|l| l.objidx) {
                 let v = self
                     .vertices
                     .get_mut(c as usize)
                     .ok_or(GraphError::InvalidArgument)?;
                 v.add_parent(pu, true);
+            }
+            if let Some(v) = self.vertices.get_mut(p) {
+                v.real_links = real;
+                v.virtual_links = virt;
             }
         }
         self.parents_invalid = false;
@@ -1226,40 +1355,51 @@ impl Graph {
         if !self.distance_invalid {
             return Ok(());
         }
-        self.vertices.iter_mut().for_each(|v| v.distance = i64::MAX);
+        /// What is read of a vertex as a child.
+        struct Node {
+            distance: i64,
+            size: i64,
+            /// The number of its space, from 1.
+            space: i64,
+            visited: bool,
+        }
+        let mut nodes: Vec<Node> = self
+            .vertices
+            .iter()
+            .map(|v| Node {
+                distance: i64::MAX,
+                size: v.size_i64(),
+                space: i64::from(v.space).saturating_add(1),
+                visited: false,
+            })
+            .collect();
         let root = self.root_idx();
-        self.vm(root)?.distance = 0;
-        let mut queue = PriorityQueue::new();
+        nodes
+            .get_mut(root as usize)
+            .ok_or(GraphError::OutOfBounds)?
+            .distance = 0;
+        // Which of two equally near objects comes first changes no distance.
+        let mut queue = QuadQueue::default();
         queue.insert(0, root);
-        let mut visited = alloc::vec![false; self.len()];
         while let Some((_, next_idx)) = queue.pop_minimum() {
-            if visited.get(next_idx as usize).copied().unwrap_or(true) {
+            let Some(node) = nodes.get_mut(next_idx as usize) else {
+                continue;
+            };
+            if core::mem::replace(&mut node.visited, true) {
                 continue;
             }
+            let next_distance = node.distance;
             let next = self.v(next_idx)?;
-            let next_distance = next.distance;
-            let links: Vec<Link> = next
-                .real_links
-                .iter()
-                .chain(next.virtual_links.iter())
-                .copied()
-                .collect();
-            if let Some(v) = visited.get_mut(next_idx as usize) {
-                *v = true;
-            }
-            for link in links {
-                let Some(&seen) = visited.get(link.objidx as usize) else {
+            for link in next.real_links.iter().chain(&next.virtual_links) {
+                let Some(child) = nodes.get_mut(link.objidx as usize) else {
                     return Err(GraphError::OutOfBounds);
                 };
-                if seen {
+                if child.visited {
                     continue;
                 }
-                let child = self.vm(link.objidx)?;
                 let width = if link.width == 0 { 4 } else { link.width };
-                let size = i64::try_from(child.table_size()).unwrap_or(i64::MAX);
-                let weight = size.saturating_add(
-                    (1i64 << (u32::from(width) * 8).min(62))
-                        .saturating_mul(i64::from(child.space).saturating_add(1)),
+                let weight = child.size.saturating_add(
+                    (1i64 << (u32::from(width) * 8).min(62)).saturating_mul(child.space),
                 );
                 let d = next_distance.saturating_add(weight);
                 if d < child.distance {
@@ -1267,6 +1407,9 @@ impl Graph {
                     queue.insert(d, link.objidx);
                 }
             }
+        }
+        for (v, node) in self.vertices.iter_mut().zip(&nodes) {
+            v.distance = node.distance;
         }
         self.distance_invalid = false;
         Ok(())
@@ -1366,13 +1509,12 @@ impl Graph {
         handle(start, &mut stack, visited, targets, connected)?;
         while let Some(n) = stack.pop() {
             let v = self.v(n)?;
-            let next: Vec<u32> = v
+            let next = v
                 .real_links
                 .iter()
-                .chain(v.virtual_links.iter())
+                .chain(&v.virtual_links)
                 .map(|l| l.objidx)
-                .chain(v.parents_iter())
-                .collect();
+                .chain(v.parents_iter());
             for c in next {
                 if visited.has(c) {
                     continue;
@@ -1410,7 +1552,7 @@ impl Graph {
             };
             v.sort_real_links();
             let (buf, head, tail, links) = (v.buf, v.head, v.tail, v.real_links.clone());
-            if let Some(b) = self.bufs.get_mut(buf).and_then(|b| b.get_mut(head..tail)) {
+            if let Some(b) = self.buf_mut(buf).and_then(|b| b.get_mut(head..tail)) {
                 zero_offsets(b, &links);
             }
         }

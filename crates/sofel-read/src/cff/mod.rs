@@ -28,6 +28,8 @@ pub mod ft;
 pub mod hb;
 mod hint;
 mod index;
+#[doc(hidden)]
+pub mod plain;
 mod random_check;
 
 pub use blend::FtBlend;

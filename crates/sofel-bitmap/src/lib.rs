@@ -400,10 +400,19 @@ fn find_record(view: &Cblc<'_>, s: &BitmapSize, glyph: u32) -> Option<IndexRecor
 /// glyph has no bitmap there, or the data cannot be read; for `sbix`,
 /// `dupe` and `flip` are followed up to 4 times.
 pub fn glyph_bitmap<'a>(font: &Font<'a>, strike: &Strike, glyph: u32) -> Option<GlyphBitmap<'a>> {
-    match ft_source(font)? {
+    glyph_bitmap_from(font, &ft_source(font)?, strike, glyph)
+}
+
+fn glyph_bitmap_from<'a>(
+    font: &Font<'a>,
+    source: &Source<'a>,
+    strike: &Strike,
+    glyph: u32,
+) -> Option<GlyphBitmap<'a>> {
+    match source {
         Source::Eblc(_, view, data) => {
             let s = view.size(usize::try_from(strike.index).ok()?)?;
-            let r = find_record(&view, &s, glyph)?;
+            let r = find_record(view, &s, glyph)?;
             let loc = view.locate(&r, glyph)?;
             let image = Cbdt::new(data).ok()?.image(loc.offset, loc.length)?;
             let index_metrics = loc.metrics.as_ref().and_then(|m| GlyphMetrics::big(m));
@@ -550,15 +559,53 @@ pub fn draw_bitmap_with(
     png: &mut sofel_png::Scratch,
     decoded: &mut sofel_png::Image,
 ) -> Result<BitmapLayout, BitmapError> {
-    if let Some(image) = glyph_bitmap(font, strike, glyph)
+    BitmapTables::new(font).draw(font, strike, glyph, out, png, decoded)
+}
+
+/// The bitmap tables of a font, found once: a caller that draws many
+/// glyphs keeps this beside the [`Font`] it was made from.
+#[derive(Clone, Copy, Debug)]
+pub struct BitmapTables<'a>(Option<Source<'a>>);
+
+impl<'a> BitmapTables<'a> {
+    /// Finds the tables [`draw_bitmap`] reads.
+    pub fn new(font: &Font<'a>) -> Self {
+        BitmapTables(ft_source(font))
+    }
+
+    /// [`draw_bitmap_with`] from these tables; `font` is the font they
+    /// were made from.
+    pub fn draw(
+        &self,
+        font: &Font<'a>,
+        strike: &Strike,
+        glyph: u32,
+        out: &mut [u8],
+        png: &mut sofel_png::Scratch,
+        decoded: &mut sofel_png::Image,
+    ) -> Result<BitmapLayout, BitmapError> {
+        draw_from(font, self.0.as_ref(), strike, glyph, out, png, decoded)
+    }
+}
+
+fn draw_from(
+    font: &Font<'_>,
+    source: Option<&Source<'_>>,
+    strike: &Strike,
+    glyph: u32,
+    out: &mut [u8],
+    png: &mut sofel_png::Scratch,
+    decoded: &mut sofel_png::Image,
+) -> Result<BitmapLayout, BitmapError> {
+    if let Some(image) = source.and_then(|s| glyph_bitmap_from(font, s, strike, glyph))
         && (matches!(image.format, BitmapFormat::Ebdt(17..=19))
             || image.format == BitmapFormat::Sbix(Tag::new(b"png ")))
     {
         return png_bitmap(font, strike, glyph, &image, Some((out, png, decoded)));
     }
-    match ft_source(font) {
+    match source {
         Some(Source::Eblc(_, view, data)) => decode::decode(
-            &view,
+            view,
             data,
             usize::try_from(strike.index).unwrap_or(usize::MAX),
             glyph,

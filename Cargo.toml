@@ -24,3 +24,10 @@ panic = "deny"
 cast_possible_truncation = "deny"
 cast_possible_wrap = "deny"
 cast_sign_loss = "deny"
+
+# Release archives use full LTO and a single codegen unit (root ADR 0409).
+[profile.dist]
+inherits = "release"
+lto = "fat"
+codegen-units = 1
+panic = "abort"

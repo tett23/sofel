@@ -1,0 +1,340 @@
+//! Which lookups can start at a glyph, answered per glyph.
+//!
+//! A lookup's digest rules out most lookups for a run, but every lookup it
+//! lets through still scans the run, and every subtable of a hit is tried.
+//! [`GlyphLookups`] keeps, for each glyph seen, one bit per lookup of the
+//! table: whether some subtable covers the glyph. [`Candidates`] keeps,
+//! for each pair of a lookup and a glyph, the subtables that cover it, in
+//! order. Both are filled as glyphs are met and live in the buffer.
+
+use alloc::vec::Vec;
+
+use super::slots::Slots;
+
+const PAGE: usize = 32;
+/// Pages for 65,536 glyphs, and the one that answers "unknown".
+const DIR: usize = 2048;
+/// The pages taken for a start: enough for short lines of one script.
+const FIRST_PAGES: usize = 4;
+/// The largest number of words of all pages of one table (2 MiB).
+const MAX_WORDS: usize = 256 * 1024;
+
+/// One bit per glyph and lookup.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct GlyphLookups {
+    /// Words per glyph.
+    words: usize,
+    /// The lookups whose bits are exact; the others' bits are set.
+    active: Vec<u64>,
+    dir: Vec<u16>,
+    /// Page 0 is all ones: a glyph not filled may start any lookup.
+    bits: Vec<u64>,
+    known: Vec<u32>,
+}
+
+#[inline(always)]
+fn split(glyph: u32) -> (usize, usize) {
+    ((glyph >> 5) as usize, (glyph & 31) as usize)
+}
+
+impl GlyphLookups {
+    pub(crate) fn clear(&mut self) {
+        self.words = 0;
+        self.active.clear();
+        self.bits.clear();
+        self.known.clear();
+        self.dir.fill(0);
+    }
+
+    /// Makes the bits of `lookups` exact for glyphs filled from now on;
+    /// drops what is known when that adds a lookup.
+    pub(crate) fn activate(&mut self, lookups: &[u64]) {
+        if self.words == lookups.len() && self.active.iter().zip(lookups).all(|(a, l)| l & !a == 0)
+        {
+            return;
+        }
+        let mut active = core::mem::take(&mut self.active);
+        if self.words != lookups.len() {
+            active.clear();
+        }
+        self.clear();
+        active.resize(lookups.len(), 0);
+        for (a, l) in active.iter_mut().zip(lookups) {
+            *a |= l;
+        }
+        self.active = active;
+        self.words = lookups.len();
+        self.dir.resize(DIR, 0);
+        self.add_page();
+    }
+
+    /// Takes the memory of the first pages for `words` words of lookups.
+    pub(crate) fn reserve(&mut self, words: usize) {
+        if words != 0 && self.dir.capacity() == 0 {
+            self.dir.reserve_exact(DIR);
+            self.active.reserve_exact(words);
+            self.bits
+                .reserve_exact(PAGE.wrapping_mul(words).wrapping_mul(FIRST_PAGES));
+            self.known.reserve_exact(FIRST_PAGES);
+        }
+    }
+
+    fn add_page(&mut self) {
+        let end = self.bits.len().wrapping_add(PAGE.wrapping_mul(self.words));
+        self.bits.resize(end, u64::MAX);
+        self.known.push(0);
+    }
+
+    pub(crate) fn active(&self) -> &[u64] {
+        &self.active
+    }
+
+    #[inline(always)]
+    fn at(&self, glyph: u32) -> usize {
+        let (page, slot) = split(glyph);
+        usize::from(self.dir.get(page).copied().unwrap_or(0))
+            .wrapping_mul(PAGE)
+            .wrapping_add(slot)
+            .wrapping_mul(self.words)
+    }
+
+    /// Whether the glyph has been filled.
+    #[inline(always)]
+    pub(crate) fn knows(&self, glyph: u32) -> bool {
+        let (page, slot) = split(glyph);
+        let page = usize::from(self.dir.get(page).copied().unwrap_or(0));
+        self.known
+            .get(page)
+            .is_some_and(|k| k & (1u32 << slot) != 0)
+    }
+
+    /// The bits of lookups `64 * word..` for the glyph.
+    #[inline(always)]
+    pub(crate) fn word(&self, glyph: u32, word: usize) -> u64 {
+        self.bits
+            .get(self.at(glyph).wrapping_add(word))
+            .copied()
+            .unwrap_or(u64::MAX)
+    }
+
+    /// Adds the glyph's bits to `present`.
+    #[inline(always)]
+    pub(crate) fn add_to(&self, glyph: u32, present: &mut [u64]) {
+        let at = self.at(glyph);
+        match (
+            self.bits.get(at..at.wrapping_add(self.words)),
+            present.len() == self.words,
+        ) {
+            (Some(bits), true) => {
+                for (p, b) in present.iter_mut().zip(bits) {
+                    *p |= b;
+                }
+            }
+            _ => present.fill(u64::MAX),
+        }
+    }
+
+    /// Stores the bits of a glyph, unless the pages are full.
+    pub(crate) fn store(&mut self, glyph: u32, bits: &[u64]) {
+        let (page, slot) = split(glyph);
+        let Some(&at) = self.dir.get(page) else {
+            return;
+        };
+        if at == 0 {
+            if self.bits.len() >= MAX_WORDS {
+                return;
+            }
+            let Ok(new) = u16::try_from(self.known.len()) else {
+                return;
+            };
+            self.add_page();
+            if let Some(d) = self.dir.get_mut(page) {
+                *d = new;
+            }
+        }
+        let start = self.at(glyph);
+        if let Some(to) = self.bits.get_mut(start..start.wrapping_add(self.words))
+            && to.len() == bits.len()
+        {
+            to.copy_from_slice(bits);
+            let page = usize::from(self.dir.get(page).copied().unwrap_or(0));
+            if let Some(k) = self.known.get_mut(page) {
+                *k |= 1u32 << slot;
+            }
+        }
+    }
+}
+
+/// What applying a subtable that covers a glyph takes.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum CandidateKind {
+    /// A single substitution; the value is the new glyph.
+    Single,
+    /// Anything else; the value is the coverage index.
+    Other,
+}
+
+/// A subtable that covers a glyph.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Candidate {
+    /// The position among the lookup's subtables.
+    pub(crate) subtable: u32,
+    pub(crate) kind: CandidateKind,
+    pub(crate) value: u32,
+}
+
+const CANDIDATE_SLOTS: usize = 4096;
+const MAX_CANDIDATES: usize = 64 * 1024;
+
+/// The subtables that cover a glyph, by lookup and glyph.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Candidates {
+    slots: Slots<(u32, u32)>,
+    items: Vec<Candidate>,
+}
+
+#[inline(always)]
+fn key(table: usize, lookup: usize, glyph: u32) -> u64 {
+    // Never zero, which marks an empty slot.
+    ((table as u64) << 49) | (1 << 48) | ((lookup as u64 & 0xFFFF) << 32) | u64::from(glyph)
+}
+
+impl Candidates {
+    pub(crate) fn clear(&mut self) {
+        self.slots.clear();
+        self.items.clear();
+    }
+
+    /// Takes the memory of the first table.
+    pub(crate) fn reserve(&mut self) {
+        self.slots.reserve();
+        if self.items.capacity() == 0 {
+            self.items.reserve(256);
+        }
+    }
+
+    /// Makes room between shaping calls; lists handed out before are void.
+    pub(crate) fn make_room(&mut self) {
+        if self.items.len() > MAX_CANDIDATES / 4 * 3 {
+            self.clear();
+        }
+        self.slots.start();
+        if self.items.capacity() == 0 {
+            self.items.reserve(256);
+        }
+    }
+
+    /// The list of a lookup and glyph: its start and length.
+    #[inline(always)]
+    pub(crate) fn find(&self, table: usize, lookup: usize, glyph: u32) -> Option<(usize, usize)> {
+        let (start, len) = self.slots.get(key(table, lookup, glyph))?;
+        Some((start as usize, len as usize))
+    }
+
+    #[inline(always)]
+    pub(crate) fn get(&self, at: usize) -> Option<Candidate> {
+        self.items.get(at).copied()
+    }
+
+    /// Adds a list; `None` when there is no room, and nothing is added.
+    pub(crate) fn add(
+        &mut self,
+        table: usize,
+        lookup: usize,
+        glyph: u32,
+        list: impl Iterator<Item = Candidate>,
+    ) -> Option<(usize, usize)> {
+        let start = self.items.len();
+        self.items.extend(list);
+        if self.items.len() > MAX_CANDIDATES {
+            self.items.truncate(start);
+            return None;
+        }
+        let len = self.items.len().wrapping_sub(start);
+        let list = (u32::try_from(start).ok()?, u32::try_from(len).ok()?);
+        self.slots
+            .put(key(table, lookup, glyph), list, CANDIDATE_SLOTS);
+        Some((start, len))
+    }
+}
+
+/// The first entry of `column` with a bit of `bit`.
+#[inline(always)]
+pub(crate) fn position(column: &[u64], bit: u64) -> Option<usize> {
+    if column.first().is_some_and(|c| c & bit != 0) {
+        return Some(0);
+    }
+    let (chunks, _) = column.as_chunks::<8>();
+    let skip = chunks
+        .iter()
+        .position(|c| c.iter().fold(0, |a, b| a | b) & bit != 0)
+        .unwrap_or(chunks.len())
+        .wrapping_mul(8);
+    column
+        .get(skip..)?
+        .iter()
+        .position(|c| c & bit != 0)
+        .map(|k| skip.wrapping_add(k))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn adr0408_i2_unknown_glyphs_may_start_everything_and_filled_ones_are_exact() {
+        let mut g = GlyphLookups::default();
+        g.activate(&[0b1011, 1]);
+        assert!(!g.knows(40));
+        assert_eq!((g.word(40, 0), g.word(40, 1)), (u64::MAX, u64::MAX));
+        g.store(40, &[0b10, 0]);
+        assert!(g.knows(40) && !g.knows(41));
+        assert_eq!((g.word(40, 0), g.word(40, 1)), (0b10, 0));
+        assert_eq!(g.word(41, 0), u64::MAX);
+        let mut present = [0, 0];
+        g.add_to(40, &mut present);
+        assert_eq!(present, [0b10, 0]);
+        // A subset of the active lookups changes nothing, a new one resets.
+        g.activate(&[0b11, 0]);
+        assert!(g.knows(40));
+        g.activate(&[0b100, 0]);
+        assert!(!g.knows(40));
+        assert_eq!(g.active(), [0b1111, 1]);
+        // Glyphs past the directory stay unknown.
+        g.store(1 << 20, &[0, 0]);
+        assert!(!g.knows(1 << 20));
+        assert_eq!(g.word(1 << 20, 0), u64::MAX);
+    }
+
+    #[test]
+    fn adr0408_i2_positions_are_those_of_a_plain_search() {
+        for len in 0..40usize {
+            for at in 0..=len {
+                let mut column = alloc::vec![!4u64; len];
+                if let Some(c) = column.get_mut(at) {
+                    *c = 4;
+                }
+                assert_eq!(position(&column, 4), (at < len).then_some(at));
+            }
+        }
+    }
+
+    #[test]
+    fn adr0408_i2_candidates_are_found_by_lookup_and_glyph() {
+        let mut c = Candidates::default();
+        assert_eq!(c.find(0, 3, 7), None);
+        let one = Candidate {
+            subtable: 2,
+            kind: CandidateKind::Other,
+            value: 5,
+        };
+        let (start, len) = c.add(0, 3, 7, [one].into_iter()).unwrap_or((9, 9));
+        assert_eq!(len, 1);
+        assert_eq!(c.find(0, 3, 7), Some((start, 1)));
+        assert_eq!(c.find(1, 3, 7), None);
+        assert_eq!(c.find(0, 7, 3), None);
+        assert_eq!(c.get(start).map(|c| c.value), Some(5));
+        c.clear();
+        assert_eq!(c.find(0, 3, 7), None);
+    }
+}
