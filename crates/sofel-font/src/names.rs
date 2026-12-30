@@ -883,10 +883,18 @@ impl<'a> Font<'a> {
     }
 
     /// The number of `u32` words [`Font::glyph_names`] needs: the `post`
-    /// part, and two per glyph for the CFF names.
+    /// part, two per glyph for the CFF names, and the table of names.
     pub fn glyph_names_len(&self) -> usize {
-        self.post_names_len()
-            .saturating_add(cff_names_len(self.hb_cff_names().as_ref()))
+        self.glyph_names_parts(self.hb_cff_names().as_ref())
+            .iter()
+            .fold(0, |sum, &len| sum.saturating_add(len))
+    }
+
+    /// The words of the `post` part, the CFF part and the table.
+    fn glyph_names_parts(&self, cff: Option<&HbCff1<'_>>) -> [usize; 3] {
+        let cff_len = cff_names_len(cff);
+        let names = self.glyph_name_count().saturating_add(cff_len / 2);
+        [self.post_names_len(), cff_len, name_table_len(names)]
     }
 
     fn post_names_len(&self) -> usize {
@@ -899,14 +907,16 @@ impl<'a> Font<'a> {
     /// [`Font::glyph_names_len`] words: the offsets of the `post`
     /// strings, the glyph ids sorted by name as HarfBuzz sorts them
     /// (`gids_sorted_by_name`), and for CFF fonts the SID of each glyph
-    /// and the glyphs sorted by name (equal names by glyph id, ADR 0021).
+    /// and the glyphs sorted by name (equal names by glyph id, ADR 0021),
+    /// then a hash table of the names.
     /// The index is the caller's value (ADR 0003); building it takes
     /// O(n log n) time. `None` when `buf` is too short.
     pub fn glyph_names<'b>(&self, buf: &'b mut [u32]) -> Option<GlyphNames<'a, 'b>> {
         let cff = self.hb_cff_names();
-        let post_len = self.post_names_len();
-        let buf = buf.get_mut(..post_len.saturating_add(cff_names_len(cff.as_ref())))?;
-        let (buf, cff_buf) = buf.split_at_mut(post_len);
+        let [post_len, cff_len, table_len] = self.glyph_names_parts(cff.as_ref());
+        let (buf, rest) = buf.split_at_mut_checked(post_len)?;
+        let (cff_buf, rest) = rest.split_at_mut_checked(cff_len)?;
+        let table = rest.get_mut(..table_len)?;
         let (cff_gids, cff_sids) = cff_buf.split_at_mut(cff_buf.len() / 2);
         if let Some(c) = &cff {
             for ((g, slot), gid) in (0u32..).zip(cff_sids.iter_mut()).zip(cff_gids.iter_mut()) {
@@ -946,24 +956,28 @@ impl<'a> Font<'a> {
             cff,
             cff_gids: &[],
             cff_sids,
+            table: &[],
         };
         sort(gids, &|a, b| {
             bytes_cmp(names.post_name(GlyphId(*b)), names.post_name(GlyphId(*a)))
         });
-        Some(GlyphNames {
+        let names = GlyphNames {
             gids,
             cff_gids,
             ..names
-        })
+        };
+        names.fill_table(table);
+        Some(GlyphNames { table, ..names })
     }
 
     /// The index in a buffer that [`Font::glyph_names`] filled for this
     /// font, without sorting again. `None` when `buf` is too short.
     pub fn glyph_names_from<'b>(&self, buf: &'b [u32]) -> Option<GlyphNames<'a, 'b>> {
         let cff = self.hb_cff_names();
-        let post_len = self.post_names_len();
-        let buf = buf.get(..post_len.saturating_add(cff_names_len(cff.as_ref())))?;
-        let (buf, cff_buf) = buf.split_at(post_len);
+        let [post_len, cff_len, table_len] = self.glyph_names_parts(cff.as_ref());
+        let (buf, rest) = buf.split_at_checked(post_len)?;
+        let (cff_buf, rest) = rest.split_at_checked(cff_len)?;
+        let table = rest.get(..table_len)?;
         let (cff_gids, cff_sids) = cff_buf.split_at(cff_buf.len() / 2);
         let count = self.glyph_name_count();
         let (gids, offsets) = buf.split_at(count);
@@ -975,6 +989,7 @@ impl<'a> Font<'a> {
             cff,
             cff_gids,
             cff_sids,
+            table,
         })
     }
 }
@@ -982,6 +997,46 @@ impl<'a> Font<'a> {
 /// The words of a glyph name index for CFF names: two per glyph.
 fn cff_names_len(cff: Option<&HbCff1<'_>>) -> usize {
     cff.map_or(0, |c| be::to_usize(c.num_glyphs()).saturating_mul(2))
+}
+
+/// The words of the hash table for `names` names: a word that says whether
+/// every name is in it, then a power of two with room for twice as many.
+fn name_table_len(names: usize) -> usize {
+    if names == 0 || names > 0x10_0000 {
+        return 0;
+    }
+    names
+        .saturating_mul(2)
+        .next_power_of_two()
+        .saturating_add(1)
+}
+
+/// An unused word of the table.
+const NO_NAME: u32 = u32::MAX;
+/// The name is the CFF name of the glyph, else its `post` name.
+const CFF_NAME: u32 = 0x1_0000;
+
+/// A hash of `name`.
+#[inline]
+fn name_hash(name: &[u8]) -> u32 {
+    const FACTOR: u64 = 0x9E37_79B9_7F4A_7C15;
+    let mut hash = u64::try_from(name.len()).unwrap_or(0);
+    let mut mix = |word: u64| hash = (hash.rotate_left(23) ^ word).wrapping_mul(FACTOR);
+    let mut rest = name;
+    while let Some((&word, after)) = rest.split_first_chunk::<8>() {
+        mix(u64::from_le_bytes(word));
+        rest = after;
+    }
+    if let Some((&word, after)) = rest.split_first_chunk::<4>() {
+        mix(u64::from(u32::from_le_bytes(word)));
+        rest = after;
+    }
+    let mut last = 0u64;
+    for &byte in rest {
+        last = (last << 8) | u64::from(byte);
+    }
+    mix(last);
+    u32::try_from(hash >> 32).unwrap_or(0)
 }
 
 /// `gname_t::cmp` of HarfBuzz's CFF name index: `strncmp` over the
@@ -1022,7 +1077,16 @@ pub struct GlyphNames<'a, 'b> {
     cff_gids: &'b [u32],
     /// The SID of each glyph.
     cff_sids: &'b [u32],
+    /// The glyphs by the hash of the name ([`name_table_len`]).
+    table: &'b [u32],
     ft: FtFace<'a>,
+}
+
+/// The slots of a table of `len`, a power of two, to look at for `hash`.
+#[inline]
+fn probes(hash: u32, len: usize) -> impl Iterator<Item = usize> {
+    let mask = len.wrapping_sub(1);
+    (0..len).map(move |k| be::to_usize(hash).wrapping_add(k) & mask)
 }
 
 /// The driver FreeType opens a face with, as far as glyph names go.
@@ -1062,7 +1126,79 @@ impl<'a> GlyphNames<'a, '_> {
     }
 
     fn name(&self, glyph: GlyphId) -> Option<&'a [u8]> {
+        if self.gids.is_empty() {
+            return self.cff_name(glyph.0);
+        }
         self.post_name(glyph).or_else(|| self.cff_name(glyph.0))
+    }
+
+    /// The name that the word `entry` of the table stands for.
+    #[inline]
+    fn table_name(&self, entry: u32) -> Option<&'a [u8]> {
+        let glyph = entry & 0xFFFF;
+        if entry & CFF_NAME == 0 {
+            self.post_name(GlyphId(glyph))
+        } else {
+            self.cff_name(glyph)
+        }
+    }
+
+    /// Puts what [`GlyphNames::search`] finds for each name in `table`.
+    fn fill_table(&self, table: &mut [u32]) {
+        let Some((complete, slots)) = table.split_first_mut() else {
+            return;
+        };
+        *complete = 1;
+        slots.fill(NO_NAME);
+        let post = self.gids.iter().map(|&g| (g, 0));
+        let cff = self.cff_gids.iter().map(|&g| (g, CFF_NAME));
+        for (glyph, kind) in post.chain(cff) {
+            let name = if glyph <= 0xFFFF {
+                self.table_name(glyph | kind)
+            } else {
+                *complete = 0;
+                None
+            };
+            let Some(name) = name else { continue };
+            // HarfBuzz compares CFF names up to a 0 byte.
+            if name.contains(&0) || self.look_up(slots, name).is_some() {
+                continue;
+            }
+            let found = self.search(name).filter(|g| g.0 <= 0xFFFF).and_then(|g| {
+                [g.0, g.0 | CFF_NAME]
+                    .into_iter()
+                    .find(|&entry| self.table_name(entry) == Some(name))
+            });
+            let Some(entry) = found else {
+                *complete = 0;
+                continue;
+            };
+            let hash = name_hash(name);
+            for at in probes(hash, slots.len()) {
+                if let Some(slot) = slots.get_mut(at)
+                    && *slot == NO_NAME
+                {
+                    *slot = entry | (hash >> 18 << 17);
+                    break;
+                }
+            }
+        }
+    }
+
+    /// The glyph that the table gives for `name`.
+    #[inline]
+    fn look_up(&self, slots: &[u32], name: &[u8]) -> Option<GlyphId> {
+        let hash = name_hash(name);
+        for at in probes(hash, slots.len()) {
+            let &entry = slots.get(at)?;
+            if entry == NO_NAME {
+                return None;
+            }
+            if entry >> 17 == hash >> 18 && self.table_name(entry) == Some(name) {
+                return Some(GlyphId(entry & 0xFFFF));
+            }
+        }
+        None
     }
 
     /// [`Font::glyph_name`].
@@ -1079,6 +1215,17 @@ impl<'a> GlyphNames<'a, '_> {
     /// HarfBuzz's depends on its sort. `None` for an empty name or no
     /// match.
     pub fn glyph_from_name(&self, name: &[u8]) -> Option<GlyphId> {
+        if let Some((&complete, slots)) = self.table.split_first() {
+            let found = self.look_up(slots, name);
+            if found.is_some() || (complete == 1 && !name.contains(&0)) {
+                return found;
+            }
+        }
+        self.search(name)
+    }
+
+    /// [`GlyphNames::glyph_from_name`] by binary search.
+    fn search(&self, name: &[u8]) -> Option<GlyphId> {
         self.post_glyph_from_name(name)
             .or_else(|| self.cff_glyph_from_name(name))
     }
@@ -1170,5 +1317,18 @@ impl<'a> Font<'a> {
             return Some(s.split(|&b| b == 0).next().unwrap_or_default());
         }
         self.ft_post_string(k)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn adr0407_i2_name_table_limits_and_large_glyph_id_fallback() {
+        assert_eq!(name_table_len(0), 0);
+        assert_eq!(name_table_len(1), 3);
+        assert_eq!(name_table_len(0x10_0000), (1usize << 21) + 1);
+        assert_eq!(name_table_len(0x10_0000 + 1), 0);
     }
 }

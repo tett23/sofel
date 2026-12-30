@@ -493,10 +493,11 @@ impl<'a> Cff<'a> {
 
     fn with_local_sorted(mut self) -> Cff<'a> {
         let n = self.fd_array.map_or(1, |i| i.len());
+        let blend = self.default_blend();
         for fd in 0..n.min(256) {
             let sorted = self
-                .subfont_of(fd)
-                .is_some_and(|s| s.local_subrs.ft_offsets_sorted());
+                .local_subrs_of(fd, &blend)
+                .is_some_and(|subrs| subrs.ft_offsets_sorted());
             if sorted && let Some(w) = self.local_sorted.get_mut(to_usize(fd / 64)) {
                 *w |= 1u64 << (fd % 64);
             }
@@ -620,6 +621,18 @@ impl<'a> Cff<'a> {
             }
             None => (self.top.private_size, self.top.private_offset, false),
         };
+        self.private_dict_at(size, offset, cid_stop, blend)
+    }
+
+    /// The Private DICT of a Font DICT with these fields; `cid_stop` if it
+    /// has a `ROS`.
+    fn private_dict_at(
+        &self,
+        size: u64,
+        offset: u64,
+        cid_stop: bool,
+        blend: &dyn BlendWeights,
+    ) -> Option<PrivateDict> {
         if cid_stop || size == 0 || offset == 0 {
             return Some(PrivateDict::default());
         }
@@ -657,10 +670,6 @@ impl<'a> Cff<'a> {
 
     /// The subfont of Font DICT `fd` (of the Top DICT without an
     /// FDArray).
-    fn subfont_of(&self, fd: u32) -> Option<Subfont<'a>> {
-        self.subfont_of_with_blend(fd, &self.default_blend())
-    }
-
     fn subfont_of_with_blend(&self, fd: u32, blend: &dyn BlendWeights) -> Option<Subfont<'a>> {
         if self.fd_array.is_none() {
             let private = self.private_dict_with_blend(0, blend)?;
@@ -685,6 +694,22 @@ impl<'a> Cff<'a> {
             local_subrs,
             matrix: self.sub_matrix(&f),
         })
+    }
+
+    /// The Local Subrs INDEX of [`Cff::subfont_of_with_blend`].
+    fn local_subrs_of(&self, fd: u32, blend: &dyn BlendWeights) -> Option<Index<'a>> {
+        let (size, offset, cid_stop) = if self.fd_array.is_none() {
+            (self.top.private_size, self.top.private_offset, false)
+        } else {
+            let font = self.font_dict(fd)?;
+            let cid_stop = font.cid_registry != NO_SID;
+            (font.private_size, font.private_offset, cid_stop)
+        };
+        let private = self.private_dict_at(size, offset, cid_stop, blend)?;
+        if cid_stop {
+            return Some(Index::empty(self.version));
+        }
+        self.local_subrs(&private, offset)
     }
 
     fn local_subrs(&self, p: &PrivateDict, private_offset: u64) -> Option<Index<'a>> {
@@ -825,10 +850,12 @@ impl<'a> Cff<'a> {
     /// words: building it reads the ranges once, and each lookup is then
     /// a binary search over them. The result equals [`Cff::cid`]'s;
     /// `index` must come from this font's charset.
+    #[inline]
     pub fn cid_with(&self, index: &CharsetIndex<'_>, glyph: GlyphId) -> Result<u32, CidError> {
         self.cid_by(Some(index), glyph)
     }
 
+    #[inline]
     fn cid_by(&self, index: Option<&CharsetIndex<'_>>, glyph: GlyphId) -> Result<u32, CidError> {
         if !self.is_cid_keyed() {
             return Err(CidError::NotCidKeyed);
@@ -840,8 +867,9 @@ impl<'a> Cff<'a> {
     }
 
     /// The charset value of `glyph`, through `index` when there is one.
+    #[inline]
     fn charset_sid(&self, index: Option<&CharsetIndex<'_>>, glyph: u32) -> Option<u16> {
-        let c = self.charset?;
+        let c = self.charset.as_ref()?;
         match index {
             Some(ix) => ix.sid(glyph),
             None => c.sid(glyph),

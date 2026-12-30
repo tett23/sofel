@@ -56,6 +56,7 @@ mod math_sanitize;
 pub use bitmap_face::{BitmapFace, BitmapFormat};
 pub use sofel_bitmapfont::BdfProperty;
 mod cff;
+mod cmap_index;
 mod face;
 pub use face::{Face, TrackKerning};
 mod face_data;
@@ -66,6 +67,7 @@ mod ft_glyf;
 mod ft_slot;
 mod glyf_data;
 mod hb_glyf;
+pub use cmap_index::CmapIndex;
 pub use ft_glyf::FtAdvanceScratch;
 pub use hb_glyf::GlyphScratch;
 mod hb_cff;
@@ -207,6 +209,15 @@ impl<'a> Metrics<'a> {
         0
     }
 
+    /// [`Metrics::advance`] where a long metric gives it.
+    #[inline]
+    fn known_advance(&self, glyph: GlyphId) -> Option<u16> {
+        if glyph.0 >= self.num_bearings {
+            return None;
+        }
+        self.hmtx.as_ref()?.advance(glyph)
+    }
+
     /// HarfBuzz's `get_leading_bearing_without_var_unscaled`: 0 past
     /// the bearings.
     fn bearing(&self, glyph: GlyphId) -> i16 {
@@ -315,6 +326,8 @@ pub struct Font<'a> {
     uvs: Option<Subtable<'a>>,
     os2: Option<Os2<'a>>,
     hhea: Option<Hhea<'a>>,
+    /// See [`metrics::hb_h_line`].
+    hb_h_line: Option<[i16; 3]>,
     vhea: Option<Hhea<'a>>,
     post: Option<Post<'a>>,
     vorg: Option<Vorg<'a>>,
@@ -819,6 +832,7 @@ impl<'a> Font<'a> {
             var::VarTables::default()
         };
 
+        let hhea = dual_hea(&sfnt, hhea::TAG, hhea::TAG_WIDE);
         Ok(Font {
             sfnt,
             face_index: index,
@@ -834,7 +848,8 @@ impl<'a> Font<'a> {
             remap,
             uvs,
             os2: os2_view,
-            hhea: dual_hea(&sfnt, hhea::TAG, hhea::TAG_WIDE),
+            hhea,
+            hb_h_line: metrics::hb_h_line(os2_view, hhea),
             vhea: dual_hea(&sfnt, vhea::TAG, vhea::TAG_WIDE),
             post,
             vorg: sfnt.table(vorg::TAG).and_then(|d| Vorg::new(d).ok()),

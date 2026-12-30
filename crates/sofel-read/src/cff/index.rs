@@ -104,6 +104,10 @@ impl<'a> Index<'a> {
         let at = to_usize(i)
             .saturating_mul(usize::from(self.off_size))
             .saturating_add(self.offsets_at);
+        if let Some(bytes) = self.data.get(at..).and_then(|d| d.first_chunk::<4>()) {
+            let unused = 32u32.saturating_sub(u32::from(self.off_size).saturating_mul(8));
+            return Some(u32::from_be_bytes(*bytes).checked_shr(unused).unwrap_or(0));
+        }
         let bytes = be::slice_at(self.data, at, usize::from(self.off_size))?;
         Some(bytes.iter().fold(0u32, |v, &b| (v << 8) | u32::from(b)))
     }
@@ -203,16 +207,30 @@ impl<'a> Index<'a> {
         if self.count == 0 {
             return true;
         }
-        let mut previous = 1u32;
         if self.offset(0) != Some(1) {
             return false;
         }
-        (1..=self.count).all(|k| {
-            let o = self.offset(k).unwrap_or(0);
-            let ok = o >= previous;
-            previous = o;
-            ok
-        })
+        // The offsets that are in the data; the first one that is not
+        // counts as 0, which is not in order.
+        let size = usize::from(self.off_size);
+        let len = to_usize(self.count).saturating_add(1);
+        let offsets = self.data.get(self.offsets_at..).unwrap_or(&[]);
+        let Some(offsets) = offsets.get(..len.saturating_mul(size)) else {
+            return false;
+        };
+        fn sorted<const N: usize>(offsets: &[u8], value: impl Fn(&[u8; N]) -> u32) -> bool {
+            let offsets = offsets.as_chunks::<N>().0;
+            offsets
+                .iter()
+                .zip(offsets.iter().skip(1))
+                .fold(true, |ok, (a, b)| ok & (value(a) <= value(b)))
+        }
+        match size {
+            1 => sorted::<1>(offsets, |&[a]| u32::from(a)),
+            2 => sorted::<2>(offsets, |b| u32::from(u16::from_be_bytes(*b))),
+            3 => sorted::<3>(offsets, |&[a, b, c]| u32::from_be_bytes([0, a, b, c])),
+            _ => sorted::<4>(offsets, |b| u32::from_be_bytes(*b)),
+        }
     }
 
     /// Object `i` as FreeType reads it through `cff_index_get_pointers`

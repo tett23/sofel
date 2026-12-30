@@ -297,11 +297,12 @@ impl<'a> CharsetIndex<'a> {
     /// first glyphs of the ranges, then the range's first SID plus the
     /// glyph's place in the range (ranges cut at 0xFFFF as FreeType cuts
     /// them). Format 0 and the predefined charsets are read directly.
+    #[inline]
     pub fn sid(&self, glyph: u32) -> Option<u16> {
         let c = &self.charset;
-        let Some((b, size, _)) = c.ranges() else {
+        if !matches!(c.kind, Kind::Format1(_) | Kind::Format2(_)) {
             return c.sid(glyph);
-        };
+        }
         if glyph >= c.num_glyphs {
             return None;
         }
@@ -312,10 +313,14 @@ impl<'a> CharsetIndex<'a> {
             .starts
             .partition_point(|&s| s <= glyph)
             .checked_sub(1)?;
-        let start = *self.starts.get(k)?;
-        let first = be::u16_at(b, k.saturating_mul(size))?;
-        let sid = u32::from(first).checked_add(glyph.checked_sub(start)?)?;
-        u16::try_from(sid).ok()
+        let offset = glyph.checked_sub(*self.starts.get(k)?)?;
+        let first = match c.kind {
+            Kind::Format1(b) => b.as_chunks::<3>().0.get(k)?.first_chunk::<2>()?,
+            Kind::Format2(b) => b.as_chunks::<4>().0.get(k)?.first_chunk::<2>()?,
+            Kind::Predefined(_) | Kind::Format0(_) => return None,
+        };
+        let first = u32::from(u16::from_be_bytes(*first));
+        u16::try_from(first.checked_add(offset)?).ok()
     }
 
     /// [`Charset::glyph`]: the first glyph whose SID is `sid`. For formats

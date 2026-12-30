@@ -100,6 +100,40 @@ fn needed(data: &[u8]) -> usize {
         .max(HEADER)
 }
 
+#[inline]
+fn axis_record(record: &[u8; AXIS_SIZE]) -> VariationAxis {
+    let &[
+        t0,
+        t1,
+        t2,
+        t3,
+        a0,
+        a1,
+        a2,
+        a3,
+        b0,
+        b1,
+        b2,
+        b3,
+        c0,
+        c1,
+        c2,
+        c3,
+        f0,
+        f1,
+        n0,
+        n1,
+    ] = record;
+    VariationAxis {
+        tag: Tag([t0, t1, t2, t3]),
+        min: Fixed(i32::from_be_bytes([a0, a1, a2, a3])),
+        default: Fixed(i32::from_be_bytes([b0, b1, b2, b3])),
+        max: Fixed(i32::from_be_bytes([c0, c1, c2, c3])),
+        flags: u16::from_be_bytes([f0, f1]),
+        name_id: u16::from_be_bytes([n0, n1]),
+    }
+}
+
 impl<'a> Fvar<'a> {
     /// A view over the header, the axes and the instances.
     ///
@@ -108,8 +142,8 @@ impl<'a> Fvar<'a> {
     /// `instanceSize` is below `axisCount × 4 + 4`, and with
     /// [`ReadError::Truncated`] when the header or the arrays do not fit.
     pub fn new(data: &'a [u8]) -> Result<Fvar<'a>, ReadError> {
-        let truncated = ReadError::truncated(needed(data), data.len());
-        let h = data.first_chunk::<HEADER>().ok_or(truncated)?;
+        let truncated = || ReadError::truncated(needed(data), data.len());
+        let h = data.first_chunk::<HEADER>().ok_or_else(truncated)?;
         let u16_of = |i: usize| be::u16_at(h, i).map_or(0, usize::from);
         if u16_of(0) != 1 {
             return Err(ReadError::UnknownVersion(u32::from_be_bytes([
@@ -125,14 +159,14 @@ impl<'a> Fvar<'a> {
         {
             return Err(ReadError::InvalidValue);
         }
-        let axes = be::chunks_at::<AXIS_SIZE>(data, first, axis_count).ok_or(truncated)?;
+        let axes = be::chunks_at::<AXIS_SIZE>(data, first, axis_count).ok_or_else(truncated)?;
         let instances_at = first.saturating_add(axis_count.saturating_mul(AXIS_SIZE));
         be::slice_at(
             data,
             instances_at,
             instance_count.saturating_mul(instance_size),
         )
-        .ok_or(truncated)?;
+        .ok_or_else(truncated)?;
         Ok(Fvar {
             data,
             axes,
@@ -149,21 +183,13 @@ impl<'a> Fvar<'a> {
 
     /// Axis `index`.
     pub fn axis(&self, index: usize) -> Option<VariationAxis> {
-        let a = self.axes.get(index)?;
-        let fixed = |at: usize| be::i32_at(a, at).map_or(Fixed(0), Fixed);
-        Some(VariationAxis {
-            tag: Tag(*be::array_at::<4>(a, 0)?),
-            min: fixed(4),
-            default: fixed(8),
-            max: fixed(12),
-            flags: be::u16_at(a, 16)?,
-            name_id: be::u16_at(a, 18)?,
-        })
+        self.axes.get(index).map(axis_record)
     }
 
     /// The axes in order.
-    pub fn axes(&self) -> impl Iterator<Item = VariationAxis> + '_ {
-        (0..self.axis_count()).filter_map(|i| self.axis(i))
+    #[inline]
+    pub fn axes(&self) -> impl ExactSizeIterator<Item = VariationAxis> + '_ {
+        self.axes.iter().map(axis_record)
     }
 
     /// The index and record of the first axis tagged `tag`

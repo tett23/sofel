@@ -736,21 +736,18 @@ pub const MAX_STACK: u32 = 513;
 /// The largest operand stack of any DICT (a CFF2 Private DICT).
 const STACK_CAPACITY: usize = 514;
 
+/// The operands that [`run`] has room for at first: more than those of any
+/// operator but `blend`.
+const USUAL_OPERANDS: usize = 48;
+
 /// FreeType's DICT operand stack: the operands before an operator.
-#[derive(Clone, Debug)]
-pub struct Operands<'a> {
-    items: [Operand<'a>; STACK_CAPACITY],
+#[derive(Debug)]
+pub struct Operands<'s, 'a> {
+    items: &'s mut [Operand<'a>],
     len: usize,
 }
 
-impl<'a> Operands<'a> {
-    fn new() -> Operands<'a> {
-        Operands {
-            items: [Operand::Integer(0); STACK_CAPACITY],
-            len: 0,
-        }
-    }
-
+impl<'a> Operands<'_, 'a> {
     /// The operands.
     pub fn as_slice(&self) -> &[Operand<'a>] {
         self.items.get(..self.len).unwrap_or_default()
@@ -800,42 +797,74 @@ pub enum After {
 pub fn run<'a>(
     data: &'a [u8],
     stack_size: usize,
-    handler: &mut dyn FnMut(u16, usize, &mut Operands<'a>) -> Result<After, DictError>,
+    handler: &mut dyn FnMut(u16, usize, &mut Operands<'_, 'a>) -> Result<After, DictError>,
 ) -> Result<(), DictError> {
-    let mut stack = Operands::new();
-    let stack_size = stack_size.min(STACK_CAPACITY);
-    for token in DictTokens::new(data) {
+    let mut tokens = DictTokens::new(data);
+    let mut items = [Operand::Integer(0); USUAL_OPERANDS];
+    let mut stack = Operands {
+        items: &mut items,
+        len: 0,
+    };
+    match run_on(&mut tokens, stack_size, &mut stack, handler)? {
+        None => Ok(()),
+        Some(next) => run_deep(&mut tokens, stack_size, next, stack.as_slice(), handler),
+    }
+}
+
+/// [`run`] from the operand that did not fit in the usual stack.
+#[cold]
+#[inline(never)]
+fn run_deep<'a>(
+    tokens: &mut DictTokens<'a>,
+    stack_size: usize,
+    next: Operand<'a>,
+    before: &[Operand<'a>],
+    handler: &mut dyn FnMut(u16, usize, &mut Operands<'_, 'a>) -> Result<After, DictError>,
+) -> Result<(), DictError> {
+    let mut items = [Operand::Integer(0); STACK_CAPACITY];
+    for (to, from) in items.iter_mut().zip(before.iter().chain([&next])) {
+        *to = *from;
+    }
+    let mut stack = Operands {
+        items: &mut items,
+        len: before.len().saturating_add(1),
+    };
+    run_on(tokens, stack_size.min(STACK_CAPACITY), &mut stack, handler).map(|_| ())
+}
+
+/// Runs the tokens until the end, or gives the operand that `stack` has no
+/// room for.
+fn run_on<'a>(
+    tokens: &mut DictTokens<'a>,
+    stack_size: usize,
+    stack: &mut Operands<'_, 'a>,
+    handler: &mut dyn FnMut(u16, usize, &mut Operands<'_, 'a>) -> Result<After, DictError>,
+) -> Result<Option<Operand<'a>>, DictError> {
+    for token in tokens {
         let (at, token) = token?;
-        let overflow = DictError {
-            offset: at,
-            kind: DictErrorKind::StackOverflow,
-        };
-        match token {
-            DictToken::Integer(v) => {
-                if stack.len >= stack_size {
-                    return Err(overflow);
-                }
-                stack.set(stack.len, Operand::Integer(v));
-                stack.len = stack.len.saturating_add(1);
-            }
-            DictToken::Real(n) => {
-                if stack.len >= stack_size {
-                    return Err(overflow);
-                }
-                stack.set(stack.len, Operand::Real(n));
-                stack.len = stack.len.saturating_add(1);
-            }
+        if stack.len >= stack_size {
+            return Err(DictError {
+                offset: at,
+                kind: DictErrorKind::StackOverflow,
+            });
+        }
+        let operand = match token {
+            DictToken::Integer(v) => Operand::Integer(v),
+            DictToken::Real(n) => Operand::Real(n),
             DictToken::Operator(o) => {
-                if stack.len >= stack_size {
-                    return Err(overflow);
-                }
-                if handler(o, at, &mut stack)? == After::Clear {
+                if handler(o, at, stack)? == After::Clear {
                     stack.len = 0;
                 }
+                continue;
             }
-        }
+        };
+        let Some(slot) = stack.items.get_mut(stack.len) else {
+            return Ok(Some(operand));
+        };
+        *slot = operand;
+        stack.len = stack.len.saturating_add(1);
     }
-    Ok(())
+    Ok(None)
 }
 
 /// FreeType's `FontMatrix` as `cff_parse_font_matrix` reads it: the
@@ -904,7 +933,7 @@ fn matrix_check(xx: i64, xy: i64, yx: i64, yy: i64) -> bool {
     det.unsigned_abs() > frob / 32
 }
 
-fn font_matrix(at: usize, s: &Operands<'_>) -> Result<FontMatrix, DictError> {
+fn font_matrix(at: usize, s: &Operands<'_, '_>) -> Result<FontMatrix, DictError> {
     if s.len() < 6 {
         return Err(underflow(at, op::FONT_MATRIX));
     }
@@ -1137,7 +1166,7 @@ impl TopDict {
         kind: DictKind,
         o: u16,
         at: usize,
-        s: &mut Operands<'_>,
+        s: &mut Operands<'_, '_>,
     ) -> Result<(), DictError> {
         use op::*;
         let Some(f) = field(kind, o) else {
@@ -1238,7 +1267,7 @@ fn low16(v: i64) -> u16 {
 }
 
 /// `cff_parse_private_dict`: the size and the offset.
-fn private(at: usize, s: &Operands<'_>) -> Result<(u64, u64), DictError> {
+fn private(at: usize, s: &Operands<'_, '_>) -> Result<(u64, u64), DictError> {
     if s.len() < 2 {
         return Err(underflow(at, op::PRIVATE));
     }
@@ -1366,7 +1395,7 @@ impl<const N: usize> Deltas<N> {
         self.values.get(..usize::from(self.len)).unwrap_or_default()
     }
 
-    fn read(s: &Operands<'_>, f: &dyn Fn(&Operand<'_>) -> i64) -> Deltas<N> {
+    fn read(s: &Operands<'_, '_>, f: &dyn Fn(&Operand<'_>) -> i64) -> Deltas<N> {
         let n = s.len().min(N);
         let mut d = Deltas {
             len: u8::try_from(n).unwrap_or(0),
@@ -1511,7 +1540,7 @@ impl PrivateDict {
         kind: DictKind,
         o: u16,
         at: usize,
-        s: &mut Operands<'_>,
+        s: &mut Operands<'_, '_>,
         blend: &dyn BlendWeights,
         used_blend: &mut bool,
     ) -> Result<After, DictError> {
@@ -1523,7 +1552,7 @@ impl PrivateDict {
             return Err(underflow(at, o));
         }
         let num = s.get(0).num();
-        let fixed = |s: &Operands<'_>| s.get(0).fixed();
+        let fixed = |s: &Operands<'_, '_>| s.get(0).fixed();
         match o {
             BLUE_VALUES => self.blue_values = Deltas::read(s, &|v| v.fixed()),
             OTHER_BLUES => self.other_blues = Deltas::read(s, &|v| v.fixed()),
@@ -1567,7 +1596,7 @@ impl PrivateDict {
 fn do_blend(
     vsindex: u32,
     at: usize,
-    s: &mut Operands<'_>,
+    s: &mut Operands<'_, '_>,
     blend: &dyn BlendWeights,
 ) -> Result<(), DictError> {
     let regions = blend.regions(vsindex).ok_or(DictError {
@@ -1586,13 +1615,25 @@ fn do_blend(
     }
     let base = count.saturating_sub(to_usize(operands));
     let mut delta = base.saturating_add(to_usize(n));
+    // The weights are the same for every value.
+    let mut weights = [0i32; 16];
+    let kept = regions.min(16);
+    if n > 1 {
+        for (k, weight) in (0..kept).zip(&mut weights) {
+            *weight = blend.weight(vsindex, k);
+        }
+    }
+    let weight = |k: u32| match weights.get(to_usize(k)) {
+        Some(&weight) if n > 1 => weight,
+        _ => blend.weight(vsindex, k),
+    };
     for i in 0..to_usize(n) {
         let at = base.saturating_add(i);
         let mut sum = s.get(at).fixed();
         for k in 0..regions {
             let d = s.get(delta).fixed();
             delta = delta.saturating_add(1);
-            sum = sum.wrapping_add(ft::mul_fix(d, i64::from(blend.weight(vsindex, k))));
+            sum = sum.wrapping_add(ft::mul_fix(d, i64::from(weight(k))));
         }
         s.set(at, Operand::Blended(ft::to_i32(sum)));
     }

@@ -11,6 +11,7 @@
 //! license; see THIRD_PARTY_NOTICES.md.
 
 use sofel_read::GlyphId;
+use sofel_read::hhea::Hhea;
 use sofel_read::os2::{self, Os2};
 use sofel_read::vorg::Vorg;
 
@@ -249,7 +250,16 @@ impl HbScale {
     /// both scales `unitsPerEm` (as [`Font::hb_units_per_em`]).
     pub fn unscaled(font: &Font<'_>) -> HbScale {
         let upem = i32::from(font.hb_units_per_em());
-        HbScale::for_font(font, upem, upem)
+        // [`HbScale::new`]: the divisions are exact.
+        HbScale {
+            ptem: 0.,
+            x_scale: upem,
+            y_scale: upem,
+            x_mult: 0x1_0000,
+            y_mult: 0x1_0000,
+            x_multf: 1.0,
+            y_multf: 1.0,
+        }
     }
 
     /// `x_scale`.
@@ -292,6 +302,18 @@ impl HbScale {
     /// `scale_glyph_extents`: the corners scaled in `f32`, the top-left
     /// rounded down and the bottom-right up.
     pub fn scale_glyph_extents(&self, e: GlyphExtents) -> GlyphExtents {
+        // Every sum of two such integers is exact in f32: at scale 1 nothing
+        // is rounded.
+        const EXACT: u32 = 1 << 22;
+        #[allow(clippy::float_cmp)]
+        if self.x_multf == 1.0
+            && self.y_multf == 1.0
+            && [e.x_bearing, e.y_bearing, e.width, e.height]
+                .iter()
+                .all(|v| v.unsigned_abs() <= EXACT)
+        {
+            return e;
+        }
         let x1 = i32_to_f32(e.x_bearing) * self.x_multf;
         let y1 = i32_to_f32(e.y_bearing) * self.y_multf;
         let x2 = x1 + i32_to_f32(e.width) * self.x_multf;
@@ -457,20 +479,13 @@ impl HbScale {
         delta: f32,
     ) -> Option<i32> {
         use MetricsTag::*;
-        let os2 = hb_os2(font);
-        let typo = os2.filter(|o| o.fs_selection() & os2::USE_TYPO_METRICS != 0);
+        let line = font.hb_h_line;
         let y = |v: i16| self.em_scalef_y(fix_sign(f32::from(v) + delta, tag));
         let x = |v: i16| self.em_scalef_x(fix_sign(f32::from(v) + delta, tag));
         match tag {
-            HorizontalAscender => typo
-                .map(|o| y(o.s_typo_ascender()))
-                .or_else(|| font.hhea.map(|h| y(h.ascender()))),
-            HorizontalDescender => typo
-                .map(|o| y(o.s_typo_descender()))
-                .or_else(|| font.hhea.map(|h| y(h.descender()))),
-            HorizontalLineGap => typo
-                .map(|o| y(o.s_typo_line_gap()))
-                .or_else(|| font.hhea.map(|h| y(h.line_gap()))),
+            HorizontalAscender => line.map(|[ascender, _, _]| y(ascender)),
+            HorizontalDescender => line.map(|[_, descender, _]| y(descender)),
+            HorizontalLineGap => line.map(|[_, _, gap]| y(gap)),
             VerticalAscender => font.vhea.map(|h| x(h.ascender())),
             VerticalDescender => font.vhea.map(|h| x(h.descender())),
             VerticalLineGap => font.vhea.map(|h| x(h.line_gap())),
@@ -614,11 +629,30 @@ fn em_mult(v: i32, mult: i64) -> i32 {
     wrap_i32(i64::from(v).wrapping_mul(mult).wrapping_add(32768) >> 16)
 }
 
+/// The horizontal ascender, descender and line gap that HarfBuzz uses: of
+/// `OS/2` with USE_TYPO_METRICS, else of `hhea`.
+pub(crate) fn hb_h_line(os2: Option<Os2<'_>>, hhea: Option<Hhea<'_>>) -> Option<[i16; 3]> {
+    os2_with_data(os2)
+        .filter(|o| o.fs_selection() & os2::USE_TYPO_METRICS != 0)
+        .map(|o| {
+            [
+                o.s_typo_ascender(),
+                o.s_typo_descender(),
+                o.s_typo_line_gap(),
+            ]
+        })
+        .or_else(|| hhea.map(|h| [h.ascender(), h.descender(), h.line_gap()]))
+}
+
 /// The OS/2 table when HarfBuzz uses it: it can be read and has data
 /// (`OS2::has_data`: a non-zero weight class, width class, first or last
 /// character index).
 fn hb_os2<'a>(font: &Font<'a>) -> Option<Os2<'a>> {
-    font.os2.filter(|o| {
+    os2_with_data(font.os2)
+}
+
+fn os2_with_data(os2: Option<Os2<'_>>) -> Option<Os2<'_>> {
+    os2.filter(|o| {
         o.us_weight_class() != 0
             || o.us_width_class() != 0
             || o.us_first_char_index() != 0

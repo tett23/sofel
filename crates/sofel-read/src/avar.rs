@@ -97,8 +97,8 @@ impl<'a> Avar<'a> {
     /// segment map or the version 2 offsets do not fit (HarfBuzz's
     /// `avar::sanitize`).
     pub fn new(data: &'a [u8]) -> Result<Avar<'a>, ReadError> {
-        let truncated = ReadError::truncated(needed(data), data.len());
-        let h = data.first_chunk::<HEADER>().ok_or(truncated)?;
+        let truncated = || ReadError::truncated(needed(data), data.len());
+        let h = data.first_chunk::<HEADER>().ok_or_else(truncated)?;
         let major = u16::from_be_bytes([h[0], h[1]]);
         if !matches!(major, 1 | 2) {
             return Err(ReadError::UnknownVersion(u32::from_be_bytes([
@@ -106,9 +106,9 @@ impl<'a> Avar<'a> {
             ])));
         }
         let axis_count = usize::from(u16::from_be_bytes([h[6], h[7]]));
-        let end = map_at(data, axis_count).ok_or(truncated)?;
+        let end = map_at(data, axis_count).ok_or_else(truncated)?;
         if major == 2 {
-            be::slice_at(data, end, V2_TAIL).ok_or(truncated)?;
+            be::slice_at(data, end, V2_TAIL).ok_or_else(truncated)?;
         }
         Ok(Avar {
             data,
@@ -137,6 +137,20 @@ impl<'a> Avar<'a> {
         let n = usize::from(be::u16_at(self.data, at)?);
         Some(SegmentMap {
             pairs: be::chunks_at::<4>(self.data, at.saturating_add(2), n)?,
+        })
+    }
+
+    /// The segment maps of the axes in order.
+    pub fn segment_maps(&self) -> impl Iterator<Item = SegmentMap<'a>> + use<'a> {
+        let mut rest = self.data.get(HEADER..).unwrap_or(&[]);
+        (0..self.axis_count).map_while(move |_| {
+            let (count, maps) = rest.split_first_chunk::<2>()?;
+            let count = usize::from(u16::from_be_bytes(*count));
+            let (pairs, after) = maps.split_at_checked(count.saturating_mul(4))?;
+            rest = after;
+            Some(SegmentMap {
+                pairs: pairs.as_chunks().0,
+            })
         })
     }
 
