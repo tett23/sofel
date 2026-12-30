@@ -51,8 +51,8 @@ use self::hints::VERT;
 use self::hints::{GlyphHints, HORZ, OutlineRef, SCALER_FLAG_NO_ADVANCE};
 use self::tables::{SCRIPTS, STYLE_FALLBACK, STYLE_NONE_DFLT, STYLES};
 use super::{
-    Format, HintProperties, HintPropertyError, HintTarget, OutlineError, OutlineInfo, Outlines,
-    Scale, Scratch,
+    CBox, Format, HintProperties, HintPropertyError, HintTarget, OutlineError, OutlineInfo,
+    Outlines, Scale, Scratch,
 };
 
 /// `AF_WritingSystem`.
@@ -1236,7 +1236,7 @@ fn hint(
 
     let mut pp1x = hints.x_delta;
     let mut pp2x = mul_fix(hori_advance, hints.x_scale) + hints.x_delta;
-    if !scratch.points.is_empty() {
+    let cbox = if !scratch.points.is_empty() {
         let postscript = orientation_is_postscript(&scratch.points, &scratch.ends);
         let outline = OutlineRef {
             points: &scratch.points,
@@ -1256,53 +1256,63 @@ fn hint(
             ),
             StyleMetrics::Cjk(m) => cjk::hints_apply(hints, &outline, postscript, m),
         }
-        if scaler.render_mode != RenderMode::Light {
+        if scaler.render_mode != RenderMode::Light
+            && hints.axis[HORZ].edges.len() > 1
+            && hints.scaler_flags & SCALER_FLAG_NO_ADVANCE == 0
+        {
             let axis = &hints.axis[HORZ];
-            if axis.edges.len() > 1 && hints.scaler_flags & SCALER_FLAG_NO_ADVANCE == 0 {
-                let edge1 = axis.edges[0];
-                let edge2 = axis.edges[axis.edges.len() - 1];
-                let old_rsb = pp2x - edge2.opos;
-                let old_lsb = edge1.opos;
-                let new_lsb = edge1.pos;
-                let mut pp1x_uh = new_lsb - old_lsb;
-                let mut pp2x_uh = edge2.pos + old_rsb;
-                if old_lsb < 24 {
-                    pp1x_uh -= 8;
-                }
-                if old_rsb < 24 {
-                    pp2x_uh += 8;
-                }
-                pp1x = pix_round(pp1x_uh);
-                pp2x = pix_round(pp2x_uh);
-                if pp1x >= new_lsb && old_lsb > 0 {
-                    pp1x -= 64;
-                }
-                if pp2x <= edge2.pos && old_rsb > 0 {
-                    pp2x += 64;
-                }
-            } else {
-                pp1x = pix_round(pp1x);
-                pp2x = pix_round(pp2x);
+            let edge1 = axis.edges[0];
+            let edge2 = axis.edges[axis.edges.len() - 1];
+            let old_rsb = pp2x - edge2.opos;
+            let old_lsb = edge1.opos;
+            let new_lsb = edge1.pos;
+            let mut pp1x_uh = new_lsb - old_lsb;
+            let mut pp2x_uh = edge2.pos + old_rsb;
+            if old_lsb < 24 {
+                pp1x_uh -= 8;
+            }
+            if old_rsb < 24 {
+                pp2x_uh += 8;
+            }
+            pp1x = pix_round(pp1x_uh);
+            pp2x = pix_round(pp2x_uh);
+            if pp1x >= new_lsb && old_lsb > 0 {
+                pp1x -= 64;
+            }
+            if pp2x <= edge2.pos && old_rsb > 0 {
+                pp2x += 64;
             }
         } else {
             pp1x = pix_round(pp1x);
             pp2x = pix_round(pp2x);
         }
-    }
-    // `af_glyph_hints_save`, with the outline moved by the first phantom
-    // point.
-    let [cur_x, cur_y] = &hints.cur;
-    for (point, (&x, &y)) in scratch.points.iter_mut().zip(cur_x.iter().zip(cur_y)) {
-        *point = Point {
-            x: (x - pp1x) as i32,
-            y: y as i32,
+        // `af_glyph_hints_save`, with the outline moved by the first phantom
+        // point, folding `control_box` into the write-back pass.
+        let [cur_x, cur_y] = &hints.cur;
+        let mut cbox = CBox {
+            x_min: i32::MAX,
+            y_min: i32::MAX,
+            x_max: i32::MIN,
+            y_max: i32::MIN,
         };
-    }
-    // The tags without the bits above the point's kind.
-    const KINDS: [u8; 4] = [0, 1, 2, 1];
-    for tag in &mut scratch.tags {
-        *tag = KINDS[usize::from(*tag & 3)];
-    }
+        for (point, (&x, &y)) in scratch.points.iter_mut().zip(cur_x.iter().zip(cur_y)) {
+            let x = (x - pp1x) as i32;
+            let y = y as i32;
+            *point = Point { x, y };
+            cbox.x_min = cbox.x_min.min(x);
+            cbox.y_min = cbox.y_min.min(y);
+            cbox.x_max = cbox.x_max.max(x);
+            cbox.y_max = cbox.y_max.max(y);
+        }
+        // The tags without the bits above the point's kind.
+        for tag in &mut scratch.tags {
+            let kind = *tag & 3;
+            *tag = if kind == 3 { 1 } else { kind };
+        }
+        cbox
+    } else {
+        CBox::default()
+    };
     let mut advance = hori_advance;
     if scaler.render_mode != RenderMode::Light
         && (fixed_width || (glyph_style & DIGIT != 0 && digits_have_same_width))
@@ -1315,7 +1325,7 @@ fn hint(
     Ok((
         OutlineInfo {
             overlap: unscaled.overlap,
-            cbox: super::control_box(&scratch.points),
+            cbox,
         },
         advance as i32,
     ))
