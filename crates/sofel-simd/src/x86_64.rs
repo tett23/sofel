@@ -273,3 +273,81 @@ pub(crate) fn clamp_u16_to_u8_zero(dst: &mut [u8], src: &mut [u16]) {
     }
     crate::scalar::clamp_u16_to_u8_zero(dst_rem, src_rem);
 }
+
+/// The coverage of the next 8 samples of a row of differences
+/// ([`crate::delta_rows`]).
+#[cfg(target_feature = "sse2")]
+#[inline(always)]
+fn sweep_8_deltas<const FILL_NONZERO: bool>(cells: &mut [i32; 8], value: &mut i32) -> [u8; 8] {
+    use core::arch::x86_64::{
+        __m128i, _mm_add_epi32, _mm_and_si128, _mm_cvtsi128_si32, _mm_cvtsi128_si64,
+        _mm_loadu_si128, _mm_packs_epi32, _mm_packus_epi16, _mm_set1_epi16, _mm_set1_epi32,
+        _mm_setzero_si128, _mm_shuffle_epi32, _mm_slli_epi16, _mm_slli_epi32, _mm_slli_si128,
+        _mm_srai_epi16, _mm_srai_epi32, _mm_storeu_si128, _mm_xor_si128,
+    };
+    // SAFETY: the target has `sse2` (this function is compiled only then);
+    // the loads and the stores cover the 8 cells of the array.
+    unsafe {
+        let ptr = cells.as_mut_ptr().cast::<__m128i>();
+        let (a, b) = (_mm_loadu_si128(ptr), _mm_loadu_si128(ptr.add(1)));
+        _mm_storeu_si128(ptr, _mm_setzero_si128());
+        _mm_storeu_si128(ptr.add(1), _mm_setzero_si128());
+        let a = _mm_add_epi32(a, _mm_slli_si128::<4>(a));
+        let b = _mm_add_epi32(b, _mm_slli_si128::<4>(b));
+        let a = _mm_add_epi32(a, _mm_slli_si128::<8>(a));
+        let b = _mm_add_epi32(b, _mm_slli_si128::<8>(b));
+        let a = _mm_add_epi32(a, _mm_set1_epi32(*value));
+        let b = _mm_add_epi32(b, _mm_shuffle_epi32::<0xff>(a));
+        *value = _mm_cvtsi128_si32(_mm_shuffle_epi32::<0xff>(b));
+        let bytes = if FILL_NONZERO {
+            // Saturating to 16 bits keeps the sign and all values to 255.
+            let q = _mm_packs_epi32(_mm_srai_epi32::<9>(a), _mm_srai_epi32::<9>(b));
+            let q = _mm_xor_si128(q, _mm_srai_epi16::<15>(q));
+            _mm_packus_epi16(q, q)
+        } else {
+            // The low 16 bits, sign-extended, so that packing keeps them.
+            let q = _mm_packs_epi32(
+                _mm_srai_epi32::<16>(_mm_slli_epi32::<7>(a)),
+                _mm_srai_epi32::<16>(_mm_slli_epi32::<7>(b)),
+            );
+            let odd = _mm_srai_epi16::<15>(_mm_slli_epi16::<7>(q));
+            let q = _mm_and_si128(_mm_xor_si128(q, odd), _mm_set1_epi16(255));
+            _mm_packus_epi16(q, q)
+        };
+        _mm_cvtsi128_si64(bytes).to_le_bytes()
+    }
+}
+
+/// [`crate::scalar::sweep_deltas`].
+#[cfg(target_feature = "sse2")]
+pub(crate) fn sweep_deltas(
+    cells: &mut [i32],
+    stride: usize,
+    dst: &mut [u8],
+    width: usize,
+    rows: usize,
+    fill_nonzero: bool,
+) {
+    if fill_nonzero {
+        crate::delta_rows::sweep(cells, stride, dst, width, rows, sweep_8_deltas::<true>);
+    } else {
+        crate::delta_rows::sweep(cells, stride, dst, width, rows, sweep_8_deltas::<false>);
+    }
+}
+
+/// [`crate::scalar::sweep_deltas_4x4`].
+#[cfg(target_feature = "sse2")]
+pub(crate) fn sweep_deltas_4x4(
+    cells: &mut [i32],
+    stride: usize,
+    dst: &mut [u8],
+    width: usize,
+    rows: usize,
+    fill_nonzero: bool,
+) {
+    if fill_nonzero {
+        crate::delta_rows::sweep_4x4(cells, stride, dst, width, rows, sweep_8_deltas::<true>);
+    } else {
+        crate::delta_rows::sweep_4x4(cells, stride, dst, width, rows, sweep_8_deltas::<false>);
+    }
+}

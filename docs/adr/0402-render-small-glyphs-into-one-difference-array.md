@@ -1,6 +1,6 @@
 # ADR 0402: 小さい字形を差分の配列 1 本に直接描く
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
