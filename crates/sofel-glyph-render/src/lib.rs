@@ -594,8 +594,9 @@ pub(crate) fn render_color_with_tables<'r>(
 ///
 /// # Errors
 ///
-/// As [`render`], when the glyph's own outline cannot be loaded or (in
-/// the gray fallback) rendered.
+/// As [`render`], when in the gray fallback (the glyph has no usable
+/// layers or a layer cannot be rendered) the glyph's own outline cannot
+/// be loaded or rendered.
 pub fn render_colr_v0<'r>(
     outlines: &Outlines<'_, '_, '_>,
     glyph: GlyphId,
