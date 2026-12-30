@@ -319,7 +319,9 @@ fn cff_glyph_names_in_harfbuzz_order() {
     assert_eq!(font.glyph_name(GlyphId(4)), None);
     assert_eq!(font.glyph_name(GlyphId(5)), None);
     let mut buf = vec![0u32; font.glyph_names_len()];
-    assert_eq!(buf.len(), 1 + 2 * 5);
+    // The post part, two words for each glyph, and the table of names: a
+    // power of two of slots for twice the names and their count.
+    assert_eq!(buf.len(), 1 + 2 * 5 + (16 + 1));
     let names = font.glyph_names(&mut buf).unwrap();
     let cff = HbCff1::new(&font);
     for g in 0..6 {

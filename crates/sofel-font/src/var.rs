@@ -95,14 +95,15 @@ impl<'data> PreparedItemData<'data> {
     }
 }
 
-/// Pre-opened `HVAR` table metadata and `outer == 0` delta data borrowed from [`Font`].
+/// Pre-opened `HVAR` table metadata and the first delta data borrowed from [`Font`].
 #[derive(Clone, Copy, Debug)]
 pub struct PreparedHvar<'data> {
     table_bytes: &'data [u8],
     advance_map: Option<DeltaSetIndexMap<'data>>,
     advance_map_ok: bool,
     store: Option<ItemVariationStore<'data>>,
-    outer0: Option<PreparedItemData<'data>>,
+    /// The first subtables.
+    outers: [Option<PreparedItemData<'data>>; 4],
 }
 
 impl<'data> PreparedHvar<'data> {
@@ -113,22 +114,24 @@ impl<'data> PreparedHvar<'data> {
             Err(_) => (None, false),
         };
         let store = hvar.store().ok();
-        let outer0 = store
-            .and_then(|s| s.item_data(0))
-            .and_then(|d| PreparedItemData::from_data(&d));
+        let outers = [0, 1, 2, 3].map(|outer| {
+            store
+                .and_then(|s| s.item_data(outer))
+                .and_then(|d| PreparedItemData::from_data(&d))
+        });
         Some(Self {
             table_bytes,
             advance_map,
             advance_map_ok,
             store,
-            outer0,
+            outers,
         })
     }
 
     #[inline]
     pub(crate) fn item_data(&self, outer: u16) -> Option<PreparedItemData<'data>> {
-        if outer == 0 {
-            return self.outer0;
+        if let Some(data) = self.outers.get(usize::from(outer)) {
+            return *data;
         }
         let data = self.store?.item_data(outer)?;
         PreparedItemData::from_data(&data)
@@ -880,6 +883,20 @@ impl Location<'static> {
     }
 }
 
+/// `hb_clamp_to_i32(hb_roundf32(v))`.
+#[inline]
+fn round_to_i32(v: f32) -> i32 {
+    let half_up = f64::from(v) + 0.5;
+    if half_up.abs() < 2_147_483_648.0 {
+        // Truncated toward zero, and one less where that is not the floor.
+        #[allow(clippy::cast_possible_truncation)]
+        let i = half_up as i32;
+        i.wrapping_sub(i32::from(f64::from(i) > half_up))
+    } else {
+        hb_clamp_to_i32(hb_roundf32(v))
+    }
+}
+
 impl<'data> Location<'data> {
     /// Set a named instance, then apply variations in input order.
     pub fn new(font: &Font<'data>, named_instance: Option<u16>, variations: &[Variation]) -> Self {
@@ -910,21 +927,21 @@ impl<'data> Location<'data> {
             }
         }
         for variation in variations {
-            for (axis, value) in fvar.axes().zip(&mut design) {
-                if axis.tag == variation.tag {
-                    *value = variation.value;
+            let mut first = true;
+            for (index, (axis, value)) in fvar.axes().zip(&mut design).enumerate() {
+                if axis.tag != variation.tag {
+                    continue;
+                }
+                *value = variation.value;
+                // FreeType sets the first axis of the tag only.
+                if core::mem::take(&mut first)
+                    && let Some(ft) = ft_design.get_mut(index)
+                {
+                    *ft = Fixed(hb_clamp_to_i32(f64::from(variation.value * 65536.0)));
                 }
             }
-            if let Some((index, _)) = fvar
-                .axes()
-                .enumerate()
-                .find(|(_, axis)| axis.tag == variation.tag)
-                && let Some(ft) = ft_design.get_mut(index)
-            {
-                *ft = Fixed(hb_clamp_to_i32(f64::from(variation.value * 65536.0)));
-            }
         }
-        let mut location = Self::design_location(font, &fvar, &design, Some(ft_design));
+        let mut location = Self::design_location(font, &fvar, design, ft_design);
         location.named_instance = named_instance;
         location.ft_default = named_instance.is_none() && location.ft_default;
         if named_instance.is_some() && named.is_none() && ft_style.is_none() {
@@ -946,16 +963,7 @@ impl<'data> Location<'data> {
         else {
             return Self::from_coords(font, Vec::new(), Vec::new(), false);
         };
-        Self::design_location(font, &fvar, values, None)
-    }
-
-    fn design_location(
-        font: &Font<'data>,
-        fvar: &Fvar<'_>,
-        values: &[f32],
-        ft_values: Option<Vec<Fixed>>,
-    ) -> Self {
-        let design: Vec<f32> = fvar
+        let design = fvar
             .axes()
             .enumerate()
             .map(|(i, axis)| {
@@ -965,20 +973,33 @@ impl<'data> Location<'data> {
                     .unwrap_or_else(|| fixed_to_f32(axis.default))
             })
             .collect();
-        let ft_design: Vec<Fixed> = ft_values.unwrap_or_else(|| {
-            fvar.axes()
-                .enumerate()
-                .map(|(i, axis)| {
-                    values.get(i).map_or(axis.default, |v| {
-                        Fixed(hb_clamp_to_i32(f64::from(*v * 65536.0)))
-                    })
+        let ft_design = fvar
+            .axes()
+            .enumerate()
+            .map(|(i, axis)| {
+                values.get(i).map_or(axis.default, |v| {
+                    Fixed(hb_clamp_to_i32(f64::from(*v * 65536.0)))
                 })
-                .collect()
-        });
+            })
+            .collect();
+        Self::design_location(font, &fvar, design, ft_design)
+    }
+
+    /// The location at the design coordinates of HarfBuzz and FreeType, one
+    /// for each axis.
+    fn design_location(
+        font: &Font<'data>,
+        fvar: &Fvar<'_>,
+        design: Vec<f32>,
+        mut ft_design: Vec<Fixed>,
+    ) -> Self {
         let mut hb_coords: Vec<i32> = fvar
             .axes()
             .zip(&design)
             .map(|(axis, value)| {
+                if *value == fixed_to_f32(axis.default) {
+                    return 0;
+                }
                 let (min, default, max) = axis.ordered();
                 let normalized = normalize_axis_value(
                     fixed_to_f32(min),
@@ -986,7 +1007,7 @@ impl<'data> Location<'data> {
                     fixed_to_f32(max),
                     *value,
                 );
-                hb_clamp_to_i32(hb_roundf32(normalized * 65536.0))
+                round_to_i32(normalized * 65536.0)
             })
             .collect();
         let mut ft_coords: Vec<Fixed> = fvar
@@ -1021,17 +1042,13 @@ impl<'data> Location<'data> {
             .table(Tag::new(b"avar"))
             .and_then(|d| Avar::new(d).ok())
         {
-            for (index, coord) in hb_coords.iter_mut().enumerate().take(avar.axis_count()) {
-                if let Some(map) = avar.segment_map(index) {
-                    let value = i32_to_f32(*coord) / 65536.0;
-                    *coord = hb_clamp_to_i32(hb_roundf32(map_float(&map, value) * 65536.0));
-                }
+            for (coord, map) in hb_coords.iter_mut().zip(avar.segment_maps()) {
+                let value = i32_to_f32(*coord) / 65536.0;
+                *coord = round_to_i32(map_float(&map, value) * 65536.0);
             }
             if avar.axis_count() == fvar.axis_count() {
-                for (index, coord) in ft_coords.iter_mut().enumerate() {
-                    if let Some(map) = avar.segment_map(index) {
-                        *coord = Fixed(map_ft_avar(&map, coord.0));
-                    }
+                for (coord, map) in ft_coords.iter_mut().zip(avar.segment_maps()) {
+                    *coord = Fixed(map_ft_avar(&map, coord.0));
                 }
             }
             apply_avar2(
@@ -1045,15 +1062,15 @@ impl<'data> Location<'data> {
             *coord = coord.wrapping_add(2) >> 2;
         }
         let mut location = Self::from_coords(font, hb_coords, ft_coords, fvar.axis_count() != 0);
-        location.hb_design = design;
-        location.ft_design = ft_design;
         // FT_Get_Var_Design_Coordinates returns axis defaults when avar
         // maps every supplied coordinate to zero (TT_Get_Var_Design).
         if location.ft_default {
-            for (coord, axis) in location.ft_design.iter_mut().zip(fvar.axes()) {
+            for (coord, axis) in ft_design.iter_mut().zip(fvar.axes()) {
                 *coord = axis.default;
             }
         }
+        location.hb_design = design;
+        location.ft_design = ft_design;
         location
     }
 
@@ -1640,9 +1657,38 @@ impl<'font, 'data, 'loc, 'source> Instance<'font, 'data, 'loc, 'source> {
         self.varied_advance(glyph)
     }
 
+    #[inline]
+    fn varied_advance(&self, glyph: GlyphId) -> u32 {
+        match self.prepared_advance(glyph) {
+            Some(advance) => advance,
+            None => self.evaluated_advance(glyph),
+        }
+    }
+
+    /// The advance from the region scalars of `HVAR` that the location
+    /// has: that of [`Instance::evaluated_advance`] without its calls. `None`
+    /// for other glyphs, fonts and locations.
+    #[inline]
+    fn prepared_advance(&self, glyph: GlyphId) -> Option<u32> {
+        let hvar = self.font.var_tables.hvar.as_ref()?;
+        let scalars = HbF32::cached(self.location, StoreKind::Hvar)?;
+        let same = self
+            .location
+            .source
+            .is_some_and(|source| source.matches(self.font.sfnt.file(), self.font.face_index));
+        if !same || !self.font.metrics.has_data() {
+            return None;
+        }
+        let (outer, inner) = hvar.advance_index(glyph)?;
+        let data = hvar.outers.get(usize::from(outer))?.as_ref()?;
+        let base = self.font.metrics.known_advance(glyph)?;
+        let delta = item_delta_from_prepared::<HbF32>(data, scalars, outer, inner);
+        Some(Self::finish_hb_advance(u32::from(base), delta))
+    }
+
     // Keep the owned work area and HVAR setup off the default caller's stack frame.
     #[inline(never)]
-    fn varied_advance(&self, glyph: GlyphId) -> u32 {
+    fn evaluated_advance(&self, glyph: GlyphId) -> u32 {
         if !self.font.metrics.has_data() {
             return u32::from(self.font.hb_units_per_em() / 2);
         }
@@ -1735,16 +1781,15 @@ impl<'font, 'data, 'loc, 'source> Instance<'font, 'data, 'loc, 'source> {
     #[inline]
     fn finish_hb_advance(base: u32, delta: f32) -> u32 {
         // HarfBuzz's `_hb_roundf(float)` returns float, so the unsigned
-        // advance and rounded delta are added in float precision.
-        #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
-        let value = f64::from(base as f32 + hb_roundf32(delta) as f32);
-        if value.is_nan() {
-            return 0;
-        }
-        // The clamp makes this finite value nonnegative and within u32.
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let result = value.clamp(0.0, f64::from(u32::MAX)) as u32;
-        result
+        // advance and rounded delta are added in float precision. The cast
+        // saturates at 0 and at the largest u32, and gives 0 for a NaN.
+        #[allow(
+            clippy::cast_precision_loss,
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss
+        )]
+        let advance = (base as f32 + hb_roundf32(delta) as f32) as u32;
+        advance
     }
 
     #[inline]
@@ -1975,6 +2020,11 @@ impl<'font, 'data, 'loc, 'source> Instance<'font, 'data, 'loc, 'source> {
         glyph: GlyphId,
         extents: impl Fn(GlyphId) -> Option<GlyphExtents>,
     ) -> (i32, i32) {
+        if !self.location.hb_nonzero && self.font.vorg.is_none() {
+            #[allow(clippy::cast_possible_wrap)]
+            let x = scale.em_scale_x(self.base_advance(glyph) as i32) / 2;
+            return (x, self.default_v_origin_y(scale, glyph, extents));
+        }
         self.scaled_v_origin_with_scratch(
             scale,
             glyph,
@@ -2051,23 +2101,34 @@ impl<'font, 'data, 'loc, 'source> Instance<'font, 'data, 'loc, 'source> {
         {
             return (x, scale.em_scalef_y(phantoms[2][1]));
         }
+        (x, self.default_v_origin_y(scale, glyph, extents))
+    }
+
+    /// The y of the vertical origin without `VORG` and gvar.
+    fn default_v_origin_y(
+        &self,
+        scale: &HbScale,
+        glyph: GlyphId,
+        extents: impl Fn(GlyphId) -> Option<GlyphExtents>,
+    ) -> i32 {
         if !self.font.vmetrics.has_data() {
             let h = self.scaled_h_extents(scale);
             let advance = i64::from(h.ascender).saturating_sub(i64::from(h.descender));
-            let y = extents(glyph).map_or(h.ascender, |bounds| {
+            return extents(glyph).map_or(h.ascender, |bounds| {
                 let value = i64::from(bounds.y_bearing)
                     .saturating_add(advance.saturating_add(i64::from(bounds.height)) >> 1);
                 i32::try_from(value.clamp(i64::from(i32::MIN), i64::from(i32::MAX))).unwrap_or(0)
             });
-            return (x, y);
         }
-        let (_, y) = scale.v_origin_scaled(self.font, glyph, extents);
-        (x, y)
+        scale.v_origin_scaled(self.font, glyph, extents).1
     }
 
     /// The glyf glyph box in font units at this location.
     pub fn glyf_extents(&self, glyph: GlyphId) -> Option<GlyphExtents> {
-        self.glyf_extents_with_scratch(glyph, &mut crate::GlyphScratch::default())
+        if self.location.hb_nonzero {
+            return self.glyf_extents_with_scratch(glyph, &mut crate::GlyphScratch::default());
+        }
+        HbScale::unscaled(self.font).glyf_extents(self.font, glyph)
     }
 
     /// The glyf glyph box using a reusable glyf variation work area.
@@ -2670,8 +2731,8 @@ impl<'font, 'data, 'loc, 'source> Instance<'font, 'data, 'loc, 'source> {
                     || Location::design_location(
                         self.font,
                         &fvar,
-                        &[],
-                        Some(style.design_coords().collect()),
+                        fvar.axes().map(|a| fixed_to_f32(a.default)).collect(),
+                        style.design_coords().collect(),
                     )
                     .ft_coords
                         == self.location.ft_coords
@@ -2793,6 +2854,7 @@ impl<'font, 'data, 'loc, 'source> Instance<'font, 'data, 'loc, 'source> {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[inline]
     pub(crate) fn item_delta_prepared_cached<A: Arith>(
         &self,
         kind: StoreKind,
@@ -2814,8 +2876,22 @@ impl<'font, 'data, 'loc, 'source> Instance<'font, 'data, 'loc, 'source> {
             let Some(data) = prepared else {
                 return A::finish(A::zero());
             };
-            return item_delta_from_prepared::<A>(data, cached, outer, inner);
+            return item_delta_from_prepared::<A>(&data, cached, outer, inner);
         }
+        self.item_delta_evaluated::<A>(table_bytes, store, prepared, outer, inner, cache)
+    }
+
+    /// The delta from region scalars that the location does not have.
+    #[inline(never)]
+    fn item_delta_evaluated<A: Arith>(
+        &self,
+        table_bytes: &[u8],
+        store: &ItemVariationStore<'_>,
+        prepared: Option<PreparedItemData<'_>>,
+        outer: u16,
+        inner: u16,
+        cache: Option<&mut StoreCacheEntry<A::Coord, A::Scalar>>,
+    ) -> A::Delta {
         if let Some(cache) = cache {
             let cached = cache.resolve::<A>(
                 self.font,
@@ -2827,7 +2903,7 @@ impl<'font, 'data, 'loc, 'source> Instance<'font, 'data, 'loc, 'source> {
             let Some(data) = prepared else {
                 return A::finish(A::zero());
             };
-            return item_delta_from_prepared::<A>(data, cached, outer, inner);
+            return item_delta_from_prepared::<A>(&data, cached, outer, inner);
         }
         let live = OnTheFly::<A>::new(store, A::coords(self.location), A::supplied(self.location));
         item_delta::<A>(store, &live, outer, inner)
@@ -3413,7 +3489,7 @@ impl<S: Copy + Default + PartialEq> ScalarSource<S> for StoreScalars<S> {
 
 #[inline]
 fn item_delta_from_prepared<A: Arith>(
-    data: PreparedItemData<'_>,
+    data: &PreparedItemData<'_>,
     scalars: &StoreScalars<A::Scalar>,
     outer: u16,
     inner: u16,
@@ -3425,17 +3501,13 @@ fn item_delta_from_prepared<A: Arith>(
     let Some(row) = data.row(inner) else {
         return zero;
     };
-    let (start, end) = if scalars.outer_ranges.is_empty() {
-        if outer == 0 {
-            (0u32, scalars.outer0_len)
-        } else {
-            return zero;
-        }
+    let range = if scalars.outer_ranges.is_empty() {
+        (outer == 0).then_some((0, scalars.outer0_len))
     } else {
-        let Some(&range) = scalars.outer_ranges.get(usize::from(outer)) else {
-            return zero;
-        };
-        range
+        scalars.outer_ranges.get(usize::from(outer)).copied()
+    };
+    let Some((start, end)) = range else {
+        return zero;
     };
     let (Ok(start), Ok(end)) = (usize::try_from(start), usize::try_from(end)) else {
         return zero;

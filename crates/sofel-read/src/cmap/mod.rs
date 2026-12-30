@@ -303,6 +303,13 @@ impl<'a> Subtable<'a> {
         }
     }
 
+    /// Code ranges, first to last code, outside of which nothing is
+    /// mapped, as stored: they can overlap and be out of order or reversed.
+    pub fn ranges(&self) -> impl Iterator<Item = (u32, u32)> + 'a {
+        let subtable = *self;
+        (0usize..).map_while(move |index| subtable.range(index))
+    }
+
     /// The `index`-th code range to look at when listing mappings.
     fn range(&self, index: usize) -> Option<(u32, u32)> {
         match self {

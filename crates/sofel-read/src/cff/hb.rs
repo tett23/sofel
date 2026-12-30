@@ -390,16 +390,16 @@ impl Cursor<'_> {
 const OP_INVALID: u32 = 0xFFFF;
 
 /// The argument stack of HarfBuzz's DICT interpreter: 513 `double`s.
-struct Stack {
-    values: [f64; 513],
+struct Stack<const N: usize> {
+    values: [f64; N],
     len: usize,
     error: bool,
 }
 
-impl Stack {
-    fn new() -> Stack {
+impl<const N: usize> Stack<N> {
+    fn new() -> Self {
         Stack {
-            values: [0.0; 513],
+            values: [0.0; N],
             len: 0,
             error: false,
         }
@@ -460,9 +460,32 @@ fn to_int(v: f64) -> Option<i32> {
     }
 }
 
+/// The integer that `data` begins with, if it is whole, and its size.
+#[inline]
+fn integer(data: &[u8]) -> Option<(i32, usize)> {
+    let (&op, rest) = data.split_first()?;
+    match op {
+        32..=246 => Some((i32::from(op).wrapping_sub(139), 1)),
+        247..=254 => {
+            let low = i32::from(*rest.first()?);
+            let high = i32::from(op.wrapping_sub(247) & 3).wrapping_mul(256);
+            let magnitude = high.wrapping_add(low).wrapping_add(108);
+            let value = if op < 251 {
+                magnitude
+            } else {
+                magnitude.wrapping_neg()
+            };
+            Some((value, 2))
+        }
+        28 => Some((i32::from(i16::from_be_bytes(*rest.first_chunk::<2>()?)), 3)),
+        29 => Some((i32::from_be_bytes(*rest.first_chunk::<4>()?), 5)),
+        _ => None,
+    }
+}
+
 /// `opset_t::process_op` and `dict_opset_t::process_op`: numbers are
 /// pushed, other operators clear the stack.
-fn process_number(op: u32, cur: &mut Cursor<'_>, stack: &mut Stack) {
+fn process_number<const N: usize>(op: u32, cur: &mut Cursor<'_>, stack: &mut Stack<N>) {
     match op {
         28 => {
             let v = u16::from_be_bytes([cur.byte(0), cur.byte(1)]);
@@ -529,7 +552,7 @@ pub fn dict_token(data: &[u8], offset: usize) -> Option<(DictToken, usize)> {
     if !matches!(op, 28..=30 | 32..=254) {
         return Some((DictToken::Operator(op), cur.offset));
     }
-    let mut stack = Stack::new();
+    let mut stack = Stack::<1>::new();
     process_number(op, &mut cur, &mut stack);
     if cur.in_error() || stack.len != 1 {
         return None;
@@ -974,11 +997,39 @@ fn private_hint(op: u32, cff2: bool) -> bool {
 /// (a stack overflow or underflow, a number out of range, a malformed
 /// number).
 pub fn interpret_dict(data: &[u8], kind: DictKind) -> Option<HbDict> {
+    #[cold]
+    #[inline(never)]
+    fn deep(data: &[u8], kind: DictKind) -> Option<HbDict> {
+        interpret_dict_on::<513>(data, kind)
+    }
+    // Few operators have more operands. What fails with less room than
+    // HarfBuzz has is tried again with that.
+    match kind {
+        DictKind::Cff1Top | DictKind::Cff1Font | DictKind::Cff1Private => {
+            interpret_dict_on::<48>(data, kind)
+        }
+        DictKind::Cff2Top | DictKind::Cff2Font | DictKind::Cff2Private => {
+            interpret_dict_on::<128>(data, kind)
+        }
+    }
+    .or_else(|| deep(data, kind))
+}
+
+fn interpret_dict_on<const N: usize>(data: &[u8], kind: DictKind) -> Option<HbDict> {
     let mut cur = Cursor { data, offset: 0 };
-    let mut stack = Stack::new();
+    let mut stack = Stack::<N>::new();
     let mut d = HbDict::default();
     let mut seen_vsindex = false;
     while cur.avail(1) {
+        // The integers, which no operator set takes.
+        if let Some((value, size)) = data.get(cur.offset..).and_then(integer) {
+            stack.push(f64::from(value));
+            cur.inc(size);
+            if stack.error {
+                return None;
+            }
+            continue;
+        }
         let op = cur.fetch_op();
         match kind {
             DictKind::Cff1Top => match op {
@@ -1114,6 +1165,40 @@ pub enum HbCharset<'a> {
     },
 }
 
+/// Whether `ranges`, with `count` giving the `nLeft` of each, begin with
+/// some that hold exactly `glyphs` glyphs.
+fn ranges_cover<const N: usize>(
+    glyphs: u32,
+    ranges: &[[u8; N]],
+    count: impl Fn(&[u8; N]) -> u32,
+) -> bool {
+    let mut left = glyphs;
+    let (blocks, _) = ranges.as_chunks::<8>();
+    let mut at = 0usize;
+    for block in blocks {
+        // Each range holds a glyph at least, so where the block fits, the
+        // glyphs do not end before its last range.
+        let sum = block
+            .iter()
+            .fold(8u32, |sum, range| sum.wrapping_add(count(range)));
+        match left.checked_sub(sum) {
+            Some(rest) => left = rest,
+            None => break,
+        }
+        at = at.saturating_add(8);
+    }
+    for range in ranges.get(at..).unwrap_or(&[]) {
+        if left == 0 {
+            break;
+        }
+        match left.checked_sub(count(range).saturating_add(1)) {
+            Some(rest) => left = rest,
+            None => return false,
+        }
+    }
+    left == 0
+}
+
 /// `Charset::sanitize` for the charset at `p` with the face's glyph
 /// count `face_glyphs` (`sc.get_num_glyphs`).
 pub fn sanitize_charset<'a>(
@@ -1130,29 +1215,22 @@ pub fn sanitize_charset<'a>(
     let ok = match format {
         0 => sc.check_array(body, face_glyphs.wrapping_sub(1), 2),
         1 | 2 => {
-            let size: u64 = if format == 1 { 3 } else { 4 };
-            let mut left = face_glyphs.wrapping_sub(1);
-            let mut at = body;
-            let mut ok = true;
-            while left > 0 {
-                if !sc.check_point(add(at, size)) {
-                    ok = false;
-                    break;
-                }
-                let n_left = if format == 1 {
-                    u32::from(u8_at(data, add(at, 2)).unwrap_or(0))
-                } else {
-                    u32::from(u16_at(data, add(at, 2)).unwrap_or(0))
-                };
-                let n = n_left.saturating_add(1);
-                if left < n {
-                    ok = false;
-                    break;
-                }
-                left = left.saturating_sub(n);
-                at = add(at, size);
+            // `check_point` of the end of each range.
+            let len = sc.len.min(data.len());
+            let ranges = usize::try_from(body)
+                .ok()
+                .and_then(|body| data.get(body..len))
+                .unwrap_or(&[]);
+            let glyphs = face_glyphs.wrapping_sub(1);
+            if format == 1 {
+                let (ranges, _) = ranges.as_chunks::<3>();
+                ranges_cover(glyphs, ranges, |&[_, _, left]| u32::from(left))
+            } else {
+                let (ranges, _) = ranges.as_chunks::<4>();
+                ranges_cover(glyphs, ranges, |&[_, _, a, b]| {
+                    u32::from(u16::from_be_bytes([a, b]))
+                })
             }
-            ok
         }
         _ => false,
     };

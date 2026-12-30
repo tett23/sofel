@@ -74,20 +74,25 @@ impl<'a> DeltaSetIndexMap<'a> {
 
     /// Maps `index` to `outer << 16 | inner`; beyond the end uses the last entry.
     /// An empty map returns `index` unchanged.
+    #[inline]
     pub fn map(&self, index: u32) -> u32 {
         if self.is_empty() {
             return index;
         }
         let width = usize::from(self.width());
         let at = to_usize(index.min(self.count.saturating_sub(1))).saturating_mul(width);
-        let mut raw = 0u32;
-        for b in self
-            .entries
-            .get(at..at.saturating_add(width))
-            .unwrap_or(&[])
-        {
-            raw = (raw << 8) | u32::from(*b);
-        }
+        let raw = match self.entries.get(at..).and_then(|e| e.first_chunk::<4>()) {
+            Some(bytes) => {
+                u32::from_be_bytes(*bytes)
+                    >> (32u32.saturating_sub(u32::from(self.width()).saturating_mul(8)))
+            }
+            None => self
+                .entries
+                .get(at..at.saturating_add(width))
+                .unwrap_or(&[])
+                .iter()
+                .fold(0u32, |raw, b| (raw << 8) | u32::from(*b)),
+        };
         if raw == u32::MAX {
             return u32::MAX;
         }
