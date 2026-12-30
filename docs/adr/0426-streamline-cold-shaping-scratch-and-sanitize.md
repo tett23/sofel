@@ -1,6 +1,6 @@
 # ADR 0426: 短尺初回シェーピングの作業領域再利用、飽和ダイジェスト早期終了、および表受理検証の軽量化
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
