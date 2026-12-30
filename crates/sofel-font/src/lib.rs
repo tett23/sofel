@@ -218,7 +218,7 @@ impl<'a> Metrics<'a> {
         if glyph.0 >= self.num_bearings {
             return None;
         }
-        self.hmtx.as_ref()?.advance(glyph)
+        self.hmtx.as_ref()?.long_advance(glyph)
     }
 
     /// Gives `each` the [`Metrics::advance`] of the glyphs in order.

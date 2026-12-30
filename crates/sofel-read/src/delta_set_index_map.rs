@@ -9,7 +9,8 @@ use crate::{Diagnostic, Kind, ReadError, Tag};
 #[derive(Clone, Copy, Debug)]
 pub struct DeltaSetIndexMap<'a> {
     format: u8,
-    entry_format: u8,
+    width: u8,
+    inner_bits: u8,
     count: u32,
     entries: &'a [u8],
 }
@@ -32,7 +33,9 @@ impl<'a> DeltaSetIndexMap<'a> {
         } else {
             be::u32_at(data, 2).ok_or(ReadError::truncated(header, data.len()))?
         };
-        let width = usize::from((entry_format >> 4 & 3).saturating_add(1));
+        let width_u8 = (entry_format >> 4 & 3).saturating_add(1);
+        let inner_bits = (entry_format & 15).saturating_add(1);
+        let width = usize::from(width_u8);
         let len = to_usize(count)
             .checked_mul(width)
             .ok_or(ReadError::OutOfBounds)?;
@@ -41,7 +44,8 @@ impl<'a> DeltaSetIndexMap<'a> {
             be::slice_at(data, header, len).ok_or(ReadError::truncated(end, data.len()))?;
         Ok(Self {
             format,
-            entry_format,
+            width: width_u8,
+            inner_bits,
             count,
             entries,
         })
@@ -63,42 +67,66 @@ impl<'a> DeltaSetIndexMap<'a> {
     }
 
     /// Bytes per entry, in 1..=4.
+    #[inline]
     pub fn width(&self) -> u8 {
-        (self.entry_format >> 4 & 3).saturating_add(1)
+        self.width
     }
 
     /// Number of low bits carrying the inner index, in 1..=16.
+    #[inline]
     pub fn inner_bit_count(&self) -> u8 {
-        (self.entry_format & 15).saturating_add(1)
+        self.inner_bits
+    }
+
+    /// Maps `index` to `(outer, inner)`; beyond the end uses the last entry.
+    /// An empty map returns `((index >> 16) as u16, (index & 0xffff) as u16)`.
+    #[inline]
+    #[allow(clippy::cast_possible_truncation)]
+    pub fn map_pair(&self, index: u32) -> (u16, u16) {
+        if self.count == 0 {
+            return ((index >> 16) as u16, index as u16);
+        }
+        let i = to_usize(index.min(self.count.wrapping_sub(1)));
+        let raw = match self.width {
+            1 => u32::from(self.entries.get(i).copied().unwrap_or(0)),
+            2 => self
+                .entries
+                .as_chunks::<2>()
+                .0
+                .get(i)
+                .map_or(0, |b| u32::from(u16::from_be_bytes(*b))),
+            3 => self
+                .entries
+                .as_chunks::<3>()
+                .0
+                .get(i)
+                .map_or(0, |&[b0, b1, b2]| {
+                    (u32::from(b0) << 16) | (u32::from(b1) << 8) | u32::from(b2)
+                }),
+            _ => {
+                let raw = self
+                    .entries
+                    .as_chunks::<4>()
+                    .0
+                    .get(i)
+                    .map_or(0, |b| u32::from_be_bytes(*b));
+                if raw == u32::MAX {
+                    return (u16::MAX, u16::MAX);
+                }
+                raw
+            }
+        };
+        let bits = u32::from(self.inner_bits);
+        let mask = (1u32 << bits).wrapping_sub(1);
+        ((raw >> bits) as u16, (raw & mask) as u16)
     }
 
     /// Maps `index` to `outer << 16 | inner`; beyond the end uses the last entry.
     /// An empty map returns `index` unchanged.
     #[inline]
     pub fn map(&self, index: u32) -> u32 {
-        if self.is_empty() {
-            return index;
-        }
-        let width = usize::from(self.width());
-        let at = to_usize(index.min(self.count.saturating_sub(1))).saturating_mul(width);
-        let raw = match self.entries.get(at..).and_then(|e| e.first_chunk::<4>()) {
-            Some(bytes) => {
-                u32::from_be_bytes(*bytes)
-                    >> (32u32.saturating_sub(u32::from(self.width()).saturating_mul(8)))
-            }
-            None => self
-                .entries
-                .get(at..at.saturating_add(width))
-                .unwrap_or(&[])
-                .iter()
-                .fold(0u32, |raw, b| (raw << 8) | u32::from(*b)),
-        };
-        if raw == u32::MAX {
-            return u32::MAX;
-        }
-        let bits = u32::from(self.inner_bit_count());
-        let mask = (1u32 << bits).saturating_sub(1);
-        ((raw >> bits) << 16) | (raw & mask)
+        let (outer, inner) = self.map_pair(index);
+        (u32::from(outer) << 16) | u32::from(inner)
     }
 }
 

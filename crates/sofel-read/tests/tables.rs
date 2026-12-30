@@ -244,3 +244,16 @@ fn wide_hmtx() {
     );
     assert_eq!(h.advance(GlyphId(70_000)), None);
 }
+
+#[test]
+fn adr0421_i1_hmtx_long_advance_matches_advance() {
+    let data = hmtx(&[(500, 10), (600, 20), (700, 30)], &[40, -50]);
+    let h = Hmtx::new(&data, 3, 5).unwrap();
+    for g in 0..5 {
+        let gid = GlyphId(g);
+        assert_eq!(h.long_advance(gid), h.advance(gid), "glyph {g}");
+    }
+    assert_eq!(h.advance(GlyphId(5)), None);
+    // Past num_glyphs, long_advance falls back to the last long metric.
+    assert_eq!(h.long_advance(GlyphId(5)), Some(700));
+}

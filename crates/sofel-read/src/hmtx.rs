@@ -59,6 +59,16 @@ impl<'a> Hmtx<'a> {
         if glyph.0 >= self.num_glyphs {
             return None;
         }
+        self.long_advance(glyph)
+    }
+
+    /// `advanceWidth` of `glyph` from `hMetrics` (falling back to the last
+    /// long metric), without checking `num_glyphs`.
+    ///
+    /// Callers must have already checked `glyph.0 < num_glyphs` (or the
+    /// table's metric count); returns `None` only when `long` is empty.
+    #[inline]
+    pub fn long_advance(&self, glyph: GlyphId) -> Option<u16> {
         let metric = self
             .long
             .get(to_usize(glyph.0))

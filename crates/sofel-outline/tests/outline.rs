@@ -1056,6 +1056,32 @@ fn adr0248_i1_i4_outlines_unprepared_and_foreign_location() {
             glyf_outlines_raw.glyph_extents(gid),
             glyf_outlines_prep.glyph_extents(gid)
         );
+        let mut s_direct = Scratch::default();
+        assert_eq!(
+            sofel_outline::load(
+                glyf_font.instance(&unprepared_loc),
+                gid,
+                Scale::Unscaled,
+                &mut s_direct
+            ),
+            glyf_outlines_prep.load(gid, Scale::Unscaled, &mut s_prep)
+        );
+        assert_eq!(s_direct.points(), s_prep.points());
+        let mut cmds_direct = Vec::new();
+        let mut cmds_prep = Vec::new();
+        let mut pen_direct = sofel_geom::FnPen(|c| cmds_direct.push(c));
+        let mut pen_prep = sofel_geom::FnPen(|c| cmds_prep.push(c));
+        assert_eq!(
+            sofel_outline::draw(
+                glyf_font.instance(&unprepared_loc),
+                gid,
+                Scale::Unscaled,
+                &mut s_direct,
+                &mut pen_direct,
+            ),
+            glyf_outlines_prep.draw(gid, Scale::Unscaled, &mut s_prep, &mut pen_prep)
+        );
+        assert_eq!(cmds_direct, cmds_prep);
     }
 
     // Clone after lazy preparation must preserve equivalence and independence.

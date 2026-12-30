@@ -129,6 +129,37 @@ impl<'a> Gvar<'a> {
         }
     }
 
+    /// Offset pair `(first, last)` relative to the start of the glyph data array.
+    #[inline]
+    fn glyph_offset_pair(&self, glyph: u32) -> Option<(usize, usize)> {
+        if glyph >= self.glyphs {
+            return None;
+        }
+        if self.long_offsets {
+            let at = self
+                .offsets_at
+                .checked_add(to_usize(glyph).checked_mul(4)?)?;
+            let &[a0, a1, a2, a3, b0, b1, b2, b3] = be::slice_at(self.data, at, 8)? else {
+                return None;
+            };
+            Some((
+                to_usize(u32::from_be_bytes([a0, a1, a2, a3])),
+                to_usize(u32::from_be_bytes([b0, b1, b2, b3])),
+            ))
+        } else {
+            let at = self
+                .offsets_at
+                .checked_add(to_usize(glyph).checked_mul(2)?)?;
+            let &[a0, a1, b0, b1] = be::slice_at(self.data, at, 4)? else {
+                return None;
+            };
+            Some((
+                usize::from(u16::from_be_bytes([a0, a1])).wrapping_mul(2),
+                usize::from(u16::from_be_bytes([b0, b1])).wrapping_mul(2),
+            ))
+        }
+    }
+
     /// Variation data for a glyph. `None` means an empty or unreadable entry.
     pub fn glyph_data(&self, glyph: u32) -> Option<GlyphVariationData<'a>> {
         self.glyph_data_with(glyph, |_| false, |_| {})
@@ -144,17 +175,39 @@ impl<'a> Gvar<'a> {
         skip: impl Fn(u16) -> bool,
         visit: impl FnMut(TupleAt),
     ) -> Option<GlyphVariationData<'a>> {
+        self.try_glyph_data_with(glyph, skip, visit).ok().flatten()
+    }
+
+    /// Like [`Gvar::glyph_data_with`], distinguishing an empty or out-of-range
+    /// glyph (`Ok(None)`) from broken glyph variation data (`Err`).
+    #[inline]
+    pub fn try_glyph_data_with(
+        &self,
+        glyph: u32,
+        skip: impl Fn(u16) -> bool,
+        visit: impl FnMut(TupleAt),
+    ) -> Result<Option<GlyphVariationData<'a>>, ReadError> {
         if glyph >= self.glyphs {
-            return None;
+            return Ok(None);
         }
-        let first = self.glyph_offset(glyph)?;
-        let last = self.glyph_offset(glyph.checked_add(1)?)?;
-        if first >= last {
-            return None;
+        let (first, last) = self
+            .glyph_offset_pair(glyph)
+            .ok_or(ReadError::OutOfBounds)?;
+        if first == last {
+            return Ok(None);
         }
-        let at = self.data_at.checked_add(first)?;
-        let bytes = be::slice_at(self.data, at, last.checked_sub(first)?)?;
+        if first > last {
+            return Err(ReadError::InvalidValue);
+        }
+        let at = self
+            .data_at
+            .checked_add(first)
+            .ok_or(ReadError::OutOfBounds)?;
+        let bytes =
+            be::slice_at(self.data, at, last.wrapping_sub(first)).ok_or(ReadError::OutOfBounds)?;
         GlyphVariationData::new(bytes, self.axes, self.tag == GVAR_TAG, skip, visit)
+            .map(Some)
+            .ok_or(ReadError::InvalidValue)
     }
 }
 
@@ -277,65 +330,37 @@ impl<'a> GlyphVariationData<'a> {
         }
         // The headers end before the data.
         let mut headers = bytes.get(header_at..data_at)?;
-        let mut left = usize::from(this.count);
+        let mut remaining = usize::from(this.count);
         let mut all_indices = 0u16;
-        while left != 0 {
-            // Most tuples of a font with many axes are skipped, so runs of
-            // them have a loop of their own. At most 4095 sizes of 16 bits
-            // are added.
-            let (rows, _) = headers.as_chunks::<4>();
-            let rows = rows.get(..left).unwrap_or(rows);
-            let mut skipped = 0usize;
-            for four in rows.as_chunks::<4>().0 {
-                // One branch for four tuples.
-                let (mut all, mut sizes, mut indices) = (true, 0usize, 0u16);
-                for &[s0, s1, i0, i1] in four {
-                    let index = u16::from_be_bytes([i0, i1]);
-                    all &= (index & 0xc000 == 0) & skip(index & 0x0fff);
-                    sizes = sizes.wrapping_add(usize::from(u16::from_be_bytes([s0, s1])));
-                    indices |= index;
-                }
-                if !all {
-                    break;
-                }
-                all_indices |= indices;
-                data = data.wrapping_add(sizes);
-                skipped = skipped.wrapping_add(4);
-            }
-            for &[s0, s1, i0, i1] in rows.get(skipped..).unwrap_or(&[]) {
-                let index = u16::from_be_bytes([i0, i1]);
-                if index & 0xc000 != 0 || !skip(index & 0x0fff) {
-                    break;
-                }
-                all_indices |= index;
-                data = data.wrapping_add(usize::from(u16::from_be_bytes([s0, s1])));
-                skipped = skipped.wrapping_add(1);
-            }
-            headers = headers.get(skipped.wrapping_mul(4)..)?;
-            left = left.wrapping_sub(skipped);
-            if left == 0 {
-                break;
-            }
-            left = left.wrapping_sub(1);
+        while remaining != 0 {
+            remaining = remaining.wrapping_sub(1);
             let &[s0, s1, i0, i1, ref rest @ ..] = headers else {
                 return None;
             };
-            let index = u16::from_be_bytes([i0, i1]);
             let size = u16::from_be_bytes([s0, s1]);
-            visit(TupleAt {
-                header: data_at.wrapping_sub(headers.len()),
-                data,
-                size,
-                index,
-            });
+            let index = u16::from_be_bytes([i0, i1]);
             all_indices |= index;
-            headers = if index & 0xc000 == 0 {
-                rest
+            if index & 0xc000 == 0 {
+                if !skip(index & 0x0fff) {
+                    visit(TupleAt {
+                        header: data_at.wrapping_sub(headers.len()),
+                        data,
+                        size,
+                        index,
+                    });
+                }
+                headers = rest;
             } else {
+                visit(TupleAt {
+                    header: data_at.wrapping_sub(headers.len()),
+                    data,
+                    size,
+                    index,
+                });
                 let extra = usize::from(index >> 15)
                     .wrapping_add(usize::from((index >> 14) & 1).wrapping_mul(2));
-                rest.get(extra.checked_mul(tuple_len)?..)?
-            };
+                headers = rest.get(extra.checked_mul(tuple_len)?..)?;
+            }
             data = data.checked_add(usize::from(size))?;
         }
         this.private_points = all_indices & 0x2000 != 0;
@@ -769,34 +794,38 @@ impl<'a> PackedPoints<'a> {
         }
         let start = at;
         let mut read = 0usize;
-        let mut point = 0u32;
         while read < usize::from(count) {
             let control = be::u8_at(data, at)?;
             at = at.checked_add(1)?;
-            let n = usize::from(control & 0x7f) + 1;
-            if n > usize::from(count).checked_sub(read)? {
+            let n = usize::from(control & 0x7f).wrapping_add(1);
+            if n > usize::from(count).wrapping_sub(read) {
                 return None;
             }
             let width = if control & 0x80 != 0 { 2usize } else { 1 };
-            for _ in 0..n {
-                let delta = if width == 2 {
-                    u32::from(be::u16_at(data, at)?)
-                } else {
-                    u32::from(be::u8_at(data, at)?)
-                };
-                point = point.checked_add(delta)?;
-                at = at.checked_add(width)?;
-            }
-            read = read.checked_add(n)?;
+            // At most 32767 point deltas of 16 bits fit in u32 without overflow.
+            at = at.checked_add(n.checked_mul(width)?)?;
+            be::tail_at(data, at)?;
+            read = read.wrapping_add(n);
         }
         Some((
             Self {
-                runs: be::slice_at(data, start, at.checked_sub(start)?)?,
+                runs: be::slice_at(data, start, at.wrapping_sub(start))?,
                 count,
                 all: false,
             },
             at,
         ))
+    }
+    /// Decodes all point numbers into `out`, whose length must equal [`Self::len`].
+    #[inline]
+    pub fn read_into(&self, out: &mut [u32]) -> Option<()> {
+        if self.all {
+            return out.is_empty().then_some(());
+        }
+        if out.len() != usize::from(self.count) {
+            return None;
+        }
+        decode_packed_point_runs(self.runs, out).map(|_| ())
     }
     /// Whether the count's zero sentinel denotes all points.
     pub fn is_all(&self) -> bool {
@@ -835,26 +864,19 @@ pub fn packed_point_count(data: &[u8]) -> Option<usize> {
     })
 }
 
-/// Reads the packed list at the start of `data` into `out`, which must
-/// have [`packed_point_count`] entries, and returns the bytes used. Fails
-/// where [`PackedPoints::parse`] does. The numbers never decrease.
+/// Decodes packed point runs into `out`, returning the run bytes consumed.
 #[inline]
-pub fn read_packed_points(data: &[u8], out: &mut [u32]) -> Option<usize> {
-    let mut at = if be::u8_at(data, 0)? & 0x80 != 0 {
-        2usize
-    } else {
-        1
-    };
-    let mut out = out;
+fn decode_packed_point_runs(runs: &[u8], mut out: &mut [u32]) -> Option<usize> {
+    let mut at = 0usize;
     let mut point = 0u32;
     while !out.is_empty() {
-        let control = be::u8_at(data, at)?;
+        let control = be::u8_at(runs, at)?;
         at = at.checked_add(1)?;
         let n = usize::from(control & 0x7f).saturating_add(1);
         let (run, rest) = out.split_at_mut_checked(n)?;
         if control & 0x80 != 0 {
             let len = n.checked_mul(2)?;
-            let words = be::slice_at(data, at, len)?.as_chunks::<2>().0;
+            let words = be::slice_at(runs, at, len)?.as_chunks::<2>().0;
             for (o, w) in run.iter_mut().zip(words) {
                 // At most 32767 numbers of 16 bits.
                 point = point.wrapping_add(u32::from(u16::from_be_bytes(*w)));
@@ -862,7 +884,7 @@ pub fn read_packed_points(data: &[u8], out: &mut [u32]) -> Option<usize> {
             }
             at = at.checked_add(len)?;
         } else {
-            for (o, b) in run.iter_mut().zip(be::slice_at(data, at, n)?) {
+            for (o, b) in run.iter_mut().zip(be::slice_at(runs, at, n)?) {
                 point = point.wrapping_add(u32::from(*b));
                 *o = point;
             }
@@ -871,6 +893,21 @@ pub fn read_packed_points(data: &[u8], out: &mut [u32]) -> Option<usize> {
         out = rest;
     }
     Some(at)
+}
+
+/// Reads the packed list at the start of `data` into `out`, which must
+/// have [`packed_point_count`] entries, and returns the bytes used. Fails
+/// where [`PackedPoints::parse`] does. The numbers never decrease.
+#[inline]
+pub fn read_packed_points(data: &[u8], out: &mut [u32]) -> Option<usize> {
+    let header = if be::u8_at(data, 0)? & 0x80 != 0 {
+        be::u8_at(data, 1)?;
+        2usize
+    } else {
+        1
+    };
+    let used = decode_packed_point_runs(be::tail_at(data, header)?, out)?;
+    header.checked_add(used)
 }
 
 /// Reads packed deltas from the start of `data` until `out` is full, and
@@ -938,7 +975,7 @@ fn window(data: &[u8], run: &[u8]) -> Option<[u8; 16]> {
     if let Some(window) = run.first_chunk::<16>() {
         return Some(*window);
     }
-    #[inline(never)]
+    #[inline]
     fn at_end(data: &[u8], run: &[u8]) -> Option<[u8; 16]> {
         let last = u128::from_le_bytes(*data.last_chunk::<16>()?);
         let past = 16usize.saturating_sub(run.len());

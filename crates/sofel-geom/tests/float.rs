@@ -181,3 +181,74 @@ fn conversions_saturate() {
     assert_eq!(i64_to_f32(16_777_217), 16_777_216.0);
     assert_eq!(i32_to_f32(-16_777_219), -16_777_220.0);
 }
+
+#[test]
+fn adr0421_i2_floor_and_hb_roundf_boundary_bit_parity() {
+    let f64_cases: [f64; 31] = [
+        0.0,
+        -0.0,
+        f64::from_bits(1),
+        f64::from_bits(0x8000_0000_0000_0001),
+        0.25,
+        -0.25,
+        f64::from_bits(0.5f64.to_bits() - 1),
+        -f64::from_bits(0.5f64.to_bits() - 1),
+        0.5,
+        -0.5,
+        f64::from_bits(0.5f64.to_bits() + 1),
+        -f64::from_bits(0.5f64.to_bits() + 1),
+        1.0,
+        -1.0,
+        1.5,
+        -1.5,
+        2.5,
+        -2.5,
+        4_503_599_627_370_495.5,  // 2^52 - 0.5
+        -4_503_599_627_370_495.5, // -(2^52 - 0.5)
+        4_503_599_627_370_496.0,  // 2^52
+        -4_503_599_627_370_496.0, // -2^52
+        4_503_599_627_370_497.0,  // 2^52 + 1
+        -4_503_599_627_370_497.0, // -(2^52 + 1)
+        4_503_599_627_370_498.0,  // 2^52 + 2
+        -4_503_599_627_370_498.0, // -(2^52 + 2)
+        f64::MAX,
+        f64::MIN,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::NAN,
+    ];
+    for v in f64_cases {
+        assert!(same(floor(v), v.floor()), "floor({v:?})");
+        assert!(same(hb_roundf(v), (v + 0.5).floor()), "hb_roundf({v:?})");
+    }
+
+    let f32_cases: [f32; 22] = [
+        0.0,
+        -0.0,
+        f32::from_bits(1),
+        f32::from_bits(0x8000_0001),
+        0.499_999_97,
+        -0.499_999_97,
+        0.5,
+        -0.5,
+        1.5,
+        -1.5,
+        8_388_607.5,
+        -8_388_607.5,
+        8_388_608.0,
+        -8_388_608.0,
+        8_388_609.0,
+        -8_388_609.0,
+        2_147_483_648.0,
+        -2_147_483_648.0,
+        f32::MAX,
+        f32::MIN,
+        f32::INFINITY,
+        f32::NAN,
+    ];
+    for v in f32_cases {
+        let expected = (f64::from(v) + 0.5).floor();
+        assert!(same(hb_roundf32(v), expected), "hb_roundf32({v:?})");
+    }
+    assert!(same(hb_roundf32(f32::NEG_INFINITY), f64::NEG_INFINITY));
+}
