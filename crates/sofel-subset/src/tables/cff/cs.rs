@@ -544,7 +544,7 @@ fn number(b: &[u8]) -> Option<(f64, usize)> {
 
 /// [`interpret`] for [`SubrSubset`], which runs numbers and path operators
 /// in one go.
-pub(crate) fn parse<'a>(env: &mut Env<'a>, ss: &mut SubrSubset<'_, '_>) -> bool {
+pub(crate) fn parse<'a, P: SubrTarget>(env: &mut Env<'a>, ss: &mut SubrSubset<'_, P>) -> bool {
     env.endchar = false;
     let mut left = MAX_OPS;
     loop {
@@ -940,6 +940,12 @@ impl SubrClosure {
     pub(crate) fn iter(&self) -> impl Iterator<Item = u32> + '_ {
         self.marked.iter().chain(self.extra.iter().copied())
     }
+
+    pub(crate) fn len(&self) -> usize {
+        usize::try_from(self.marked.len())
+            .unwrap_or(0)
+            .saturating_add(self.extra.len())
+    }
 }
 
 /// On-demand subroutine slot storage for unprepared subsetting, avoiding
@@ -1052,10 +1058,612 @@ impl Programs<'_> {
     }
 }
 
+/// One step of a non-cached charstring or subroutine program referencing the
+/// original byte slice.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum DirectStep {
+    Copy(u32, u32),
+    LocalCall {
+        num: u32,
+        op_start: u32,
+        op_end: u32,
+    },
+    GlobalCall {
+        num: u32,
+        op_start: u32,
+        op_end: u32,
+    },
+}
+
+/// Metadata for a parsed program without intermediate byte copies.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct DirectProg {
+    pub prefix: ([u8; 5], u8),
+    /// When `steps_end == u32::MAX`, `steps_start` is the plain byte length
+    /// `0..steps_start` of the source program.
+    pub steps_start: u32,
+    pub steps_end: u32,
+    pub max_len: u32,
+}
+
+const ACTIVE_SUBR_BIT: u32 = 0x8000_0000;
+
+#[derive(Clone, Copy)]
+enum DirectSlot {
+    Unvisited,
+    Active(usize),
+    Parsed,
+}
+
+/// On-demand direct-step subroutine storage for `!drop_hints` unprepared
+/// subsetting, bypassing `Parsed::values: Vec<Tok>`.
+pub(crate) struct DirectSubrs {
+    len: usize,
+    slots: Vec<u32>,
+    programs: Vec<DirectProg>,
+    steps: Vec<DirectStep>,
+}
+
+impl DirectSubrs {
+    pub(crate) fn new(len: usize) -> Self {
+        Self {
+            len,
+            slots: Vec::new(),
+            programs: Vec::new(),
+            steps: Vec::new(),
+        }
+    }
+
+    pub(crate) fn get(&self, num: u32) -> Option<DirectProg> {
+        let slot = self.slots.get(num as usize).copied()?;
+        if slot == u32::MAX || slot & ACTIVE_SUBR_BIT != 0 {
+            return None;
+        }
+        self.programs.get(slot as usize).copied()
+    }
+
+    pub(crate) fn steps_slice(&self, prog: DirectProg) -> &[DirectStep] {
+        if prog.steps_end == u32::MAX {
+            return &[];
+        }
+        self.steps
+            .get(prog.steps_start as usize..prog.steps_end as usize)
+            .unwrap_or(&[])
+    }
+
+    fn slot_state(&self, num: u32) -> Option<DirectSlot> {
+        let idx = num as usize;
+        if idx >= self.len {
+            return None;
+        }
+        let Some(&slot) = self.slots.get(idx) else {
+            return Some(DirectSlot::Unvisited);
+        };
+        if slot == u32::MAX {
+            Some(DirectSlot::Unvisited)
+        } else if slot & ACTIVE_SUBR_BIT != 0 {
+            Some(DirectSlot::Active((slot & !ACTIVE_SUBR_BIT) as usize))
+        } else {
+            Some(DirectSlot::Parsed)
+        }
+    }
+
+    fn mark_active(&mut self, num: u32, frame_idx: usize) -> bool {
+        let idx = num as usize;
+        if idx >= self.len {
+            return false;
+        }
+        if self.slots.is_empty() {
+            self.slots = vec![u32::MAX; self.len];
+        }
+        let Ok(f32) = u32::try_from(frame_idx) else {
+            return false;
+        };
+        if f32 & ACTIVE_SUBR_BIT != 0 {
+            return false;
+        }
+        let Some(slot) = self.slots.get_mut(idx) else {
+            return false;
+        };
+        *slot = ACTIVE_SUBR_BIT | f32;
+        true
+    }
+
+    fn commit(&mut self, num: u32, prog: DirectProg, frame_steps: &[DirectStep]) -> bool {
+        let Some(slot) = self.slots.get_mut(num as usize) else {
+            return false;
+        };
+        if self.programs.capacity() == 0 {
+            self.programs.reserve(self.len.min(64));
+        }
+        let Ok(prog_idx) = u32::try_from(self.programs.len()) else {
+            return false;
+        };
+        if prog_idx & ACTIVE_SUBR_BIT != 0 {
+            return false;
+        }
+        let mut final_prog = prog;
+        if prog.steps_end != u32::MAX {
+            let Ok(start) = u32::try_from(self.steps.len()) else {
+                return false;
+            };
+            self.steps.extend_from_slice(frame_steps);
+            let Ok(end) = u32::try_from(self.steps.len()) else {
+                return false;
+            };
+            if end == u32::MAX {
+                return false;
+            }
+            final_prog.steps_start = start;
+            final_prog.steps_end = end;
+        }
+        self.programs.push(final_prog);
+        *slot = prog_idx;
+        true
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct DirectEmit {
+    span_start: u32,
+    op_end: u32,
+    number_start: Option<u32>,
+    steps_start: u32,
+    max_len: u32,
+    has_calls: bool,
+    started: bool,
+    overflow: bool,
+}
+
+impl DirectEmit {
+    fn with_steps_start(steps_start: usize) -> Option<Self> {
+        let start32 = u32::try_from(steps_start).ok()?;
+        Some(Self {
+            steps_start: start32,
+            ..Self::default()
+        })
+    }
+
+    fn add_run(&mut self, end: usize, number_start: Option<usize>) -> bool {
+        let Ok(end32) = u32::try_from(end) else {
+            self.overflow = true;
+            return true;
+        };
+        let ns32 = match number_start {
+            Some(ns) => match u32::try_from(ns) {
+                Ok(v) => Some(v),
+                Err(_) => {
+                    self.overflow = true;
+                    return true;
+                }
+            },
+            None => None,
+        };
+        self.op_end = end32;
+        self.number_start = ns32;
+        self.started = true;
+        false
+    }
+
+    fn add_op(&mut self, op: u32, end: usize) -> bool {
+        let is_number = op == SHORTINT || op == FIXEDCS || (32..=254).contains(&op);
+        let number_start = is_number.then_some(self.op_end as usize);
+        self.add_run(end, number_start)
+    }
+
+    fn add_call_op(
+        &mut self,
+        op: u32,
+        end: usize,
+        subr_num: u32,
+        steps: &mut Vec<DirectStep>,
+    ) -> bool {
+        let Ok(end32) = u32::try_from(end) else {
+            self.overflow = true;
+            return true;
+        };
+        if steps.len() >= u32::MAX as usize {
+            self.overflow = true;
+            return true;
+        }
+        let call_op_start = self.op_end;
+        let copy_end = self.number_start.unwrap_or(call_op_start);
+        if copy_end > self.span_start {
+            steps.push(DirectStep::Copy(self.span_start, copy_end));
+            self.max_len = self
+                .max_len
+                .saturating_add(copy_end.saturating_sub(self.span_start));
+        }
+        let step = if op == CALLSUBR {
+            DirectStep::LocalCall {
+                num: subr_num,
+                op_start: call_op_start,
+                op_end: end32,
+            }
+        } else {
+            DirectStep::GlobalCall {
+                num: subr_num,
+                op_start: call_op_start,
+                op_end: end32,
+            }
+        };
+        steps.push(step);
+        self.max_len = self
+            .max_len
+            .saturating_add(end32.saturating_sub(call_op_start))
+            .saturating_add(3);
+        self.span_start = end32;
+        self.op_end = end32;
+        self.number_start = None;
+        self.has_calls = true;
+        self.started = true;
+        false
+    }
+
+    fn finish(mut self, steps: &mut Vec<DirectStep>) -> Option<DirectProg> {
+        if !self.has_calls {
+            return Some(DirectProg {
+                prefix: ([0; 5], 0),
+                steps_start: self.op_end,
+                steps_end: u32::MAX,
+                max_len: self.op_end,
+            });
+        }
+        if self.op_end > self.span_start {
+            steps.push(DirectStep::Copy(self.span_start, self.op_end));
+            self.max_len = self
+                .max_len
+                .saturating_add(self.op_end.saturating_sub(self.span_start));
+        }
+        let steps_end = u32::try_from(steps.len()).ok()?;
+        if steps_end == u32::MAX {
+            return None;
+        }
+        Some(DirectProg {
+            prefix: ([0; 5], 0),
+            steps_start: self.steps_start,
+            steps_end,
+            max_len: self.max_len,
+        })
+    }
+}
+
+enum ActiveFrame {
+    Parsed,
+    Recording {
+        kind: Kind,
+        num: u32,
+        emit: DirectEmit,
+    },
+}
+
+/// Reusable call-stack scratch for [`DirectPrograms`] across glyphs.
+#[derive(Default)]
+pub(crate) struct DirectScratch {
+    frames: Vec<ActiveFrame>,
+    steps: Vec<DirectStep>,
+}
+
+impl DirectScratch {
+    pub(crate) fn restart(&mut self) {
+        self.frames.clear();
+        self.steps.clear();
+    }
+}
+
+/// Target abstraction allowing [`SubrSubset`] and [`parse`] to drive either
+/// [`Programs`] (`Vec<Tok>`) or [`DirectPrograms`] (zero-`Tok` direct steps).
+pub(crate) trait SubrTarget {
+    fn add_run(
+        &mut self,
+        cur: (Kind, u32),
+        end: usize,
+        number_start: Option<usize>,
+        moveto: bool,
+    ) -> bool;
+    fn add_op(&mut self, cur: (Kind, u32), op: u32, end: usize) -> bool;
+    fn has_immediate_subr_number(&mut self, cur: (Kind, u32)) -> bool;
+    fn add_call_op(&mut self, cur: (Kind, u32), op: u32, end: usize, subr_num: u32) -> bool;
+    fn on_return(&mut self, cur: (Kind, u32), end: usize) -> bool;
+    fn on_endchar(&mut self, cur: (Kind, u32), end: usize);
+    fn enter_subr(&mut self, kind: Kind, num: u32, byte_len: usize) -> bool;
+    fn leave_subr(&mut self, kind: Kind, num: u32) -> bool;
+    fn set_charstring_prefix(&mut self, _width: f64) {}
+    fn complete(&mut self, cur: (Kind, u32), calls: &[Ctx<'_>]) -> bool;
+    fn current_overflow(&mut self, cur: (Kind, u32)) -> bool;
+}
+
+impl SubrTarget for Programs<'_> {
+    fn add_run(
+        &mut self,
+        cur: (Kind, u32),
+        end: usize,
+        number_start: Option<usize>,
+        moveto: bool,
+    ) -> bool {
+        let Some(p) = self.get(cur.0, cur.1) else {
+            return false;
+        };
+        p.add_run(end, number_start, moveto);
+        p.overflow
+    }
+
+    fn add_op(&mut self, cur: (Kind, u32), op: u32, end: usize) -> bool {
+        let Some(p) = self.get(cur.0, cur.1) else {
+            return false;
+        };
+        p.add_op(op, end, 0);
+        p.overflow
+    }
+
+    fn has_immediate_subr_number(&mut self, cur: (Kind, u32)) -> bool {
+        self.get(cur.0, cur.1)
+            .is_some_and(|p| p.has_immediate_subr_number())
+    }
+
+    fn add_call_op(&mut self, cur: (Kind, u32), op: u32, end: usize, subr_num: u32) -> bool {
+        let Some(p) = self.get(cur.0, cur.1) else {
+            return false;
+        };
+        p.add_call_op(op, end, subr_num);
+        p.overflow
+    }
+
+    fn on_return(&mut self, cur: (Kind, u32), end: usize) -> bool {
+        let Some(p) = self.get(cur.0, cur.1) else {
+            return false;
+        };
+        p.add_op(RETURN, end, 0);
+        p.parsed = true;
+        p.overflow
+    }
+
+    fn on_endchar(&mut self, cur: (Kind, u32), end: usize) {
+        if let Some(p) = self.get(cur.0, cur.1) {
+            p.add_op(ENDCHAR, end, 0);
+            p.parsed = true;
+        }
+    }
+
+    fn enter_subr(&mut self, kind: Kind, num: u32, byte_len: usize) -> bool {
+        let Some(p) = self.get_or_insert(kind, num) else {
+            return false;
+        };
+        if (!p.parsed && !p.values.is_empty()) || p.overflow {
+            return false;
+        }
+        if !p.parsed {
+            p.reserve_for(byte_len);
+        }
+        true
+    }
+
+    fn leave_subr(&mut self, kind: Kind, num: u32) -> bool {
+        self.get(kind, num).is_some_and(|p| !p.overflow)
+    }
+
+    fn set_charstring_prefix(&mut self, width: f64) {
+        self.charstring.prefix = Some(width);
+    }
+
+    fn complete(&mut self, cur: (Kind, u32), calls: &[Ctx<'_>]) -> bool {
+        if let Some(p) = self.get(cur.0, cur.1) {
+            p.parsed = true;
+        }
+        for c in calls {
+            match self.get(c.kind, c.subr_num) {
+                Some(p) => p.parsed = true,
+                None => return false,
+            }
+        }
+        true
+    }
+
+    fn current_overflow(&mut self, cur: (Kind, u32)) -> bool {
+        self.get(cur.0, cur.1).is_some_and(|p| p.overflow)
+    }
+}
+
+/// Zero-`Tok` direct-step target for `!drop_hints` unprepared CFF1 subsetting.
+pub(crate) struct DirectPrograms<'p> {
+    pub cs_prog: Option<DirectProg>,
+    cs_emit: DirectEmit,
+    cs_steps: &'p mut Vec<DirectStep>,
+    gsubrs: &'p mut DirectSubrs,
+    lsubrs: &'p mut DirectSubrs,
+    scratch: &'p mut DirectScratch,
+}
+
+impl<'p> DirectPrograms<'p> {
+    pub(crate) fn new(
+        cs_steps: &'p mut Vec<DirectStep>,
+        gsubrs: &'p mut DirectSubrs,
+        lsubrs: &'p mut DirectSubrs,
+        scratch: &'p mut DirectScratch,
+    ) -> Option<Self> {
+        scratch.restart();
+        let cs_emit = DirectEmit::with_steps_start(cs_steps.len())?;
+        Some(Self {
+            cs_prog: None,
+            cs_emit,
+            cs_steps,
+            gsubrs,
+            lsubrs,
+            scratch,
+        })
+    }
+
+    fn commit_subr(&mut self, kind: Kind, num: u32, emit: DirectEmit) -> bool {
+        let steps_start = emit.steps_start as usize;
+        let Some(prog) = emit.finish(&mut self.scratch.steps) else {
+            return false;
+        };
+        let frame_steps = self.scratch.steps.get(steps_start..).unwrap_or(&[]);
+        let ok = match kind {
+            Kind::Global => self.gsubrs.commit(num, prog, frame_steps),
+            Kind::Local => self.lsubrs.commit(num, prog, frame_steps),
+            Kind::CharString => false,
+        };
+        self.scratch.steps.truncate(steps_start);
+        ok
+    }
+}
+
+impl SubrTarget for DirectPrograms<'_> {
+    fn add_run(
+        &mut self,
+        _cur: (Kind, u32),
+        end: usize,
+        number_start: Option<usize>,
+        _moveto: bool,
+    ) -> bool {
+        match self.scratch.frames.last_mut() {
+            None => self.cs_emit.add_run(end, number_start),
+            Some(ActiveFrame::Parsed) => false,
+            Some(ActiveFrame::Recording { emit, .. }) => emit.add_run(end, number_start),
+        }
+    }
+
+    fn add_op(&mut self, _cur: (Kind, u32), op: u32, end: usize) -> bool {
+        match self.scratch.frames.last_mut() {
+            None => self.cs_emit.add_op(op, end),
+            Some(ActiveFrame::Parsed) => false,
+            Some(ActiveFrame::Recording { emit, .. }) => emit.add_op(op, end),
+        }
+    }
+
+    fn has_immediate_subr_number(&mut self, _cur: (Kind, u32)) -> bool {
+        match self.scratch.frames.last() {
+            None => self.cs_emit.number_start.is_some(),
+            Some(ActiveFrame::Parsed) => true,
+            Some(ActiveFrame::Recording { emit, .. }) => emit.number_start.is_some(),
+        }
+    }
+
+    fn add_call_op(&mut self, _cur: (Kind, u32), op: u32, end: usize, subr_num: u32) -> bool {
+        match self.scratch.frames.last_mut() {
+            None => self.cs_emit.add_call_op(op, end, subr_num, self.cs_steps),
+            Some(ActiveFrame::Parsed) => false,
+            Some(ActiveFrame::Recording { emit, .. }) => {
+                emit.add_call_op(op, end, subr_num, &mut self.scratch.steps)
+            }
+        }
+    }
+
+    fn on_return(&mut self, _cur: (Kind, u32), end: usize) -> bool {
+        let Some(top) = self.scratch.frames.pop() else {
+            return self.cs_emit.add_op(RETURN, end);
+        };
+        match top {
+            ActiveFrame::Parsed => false,
+            ActiveFrame::Recording {
+                kind,
+                num,
+                mut emit,
+            } => {
+                if emit.add_op(RETURN, end) {
+                    return true;
+                }
+                !self.commit_subr(kind, num, emit)
+            }
+        }
+    }
+
+    fn on_endchar(&mut self, _cur: (Kind, u32), end: usize) {
+        match self.scratch.frames.last_mut() {
+            None => {
+                let _ = self.cs_emit.add_op(ENDCHAR, end);
+            }
+            Some(ActiveFrame::Parsed) => {}
+            Some(ActiveFrame::Recording { emit, .. }) => {
+                let _ = emit.add_op(ENDCHAR, end);
+            }
+        }
+    }
+
+    fn enter_subr(&mut self, kind: Kind, num: u32, _byte_len: usize) -> bool {
+        let state = match kind {
+            Kind::Global => self.gsubrs.slot_state(num),
+            Kind::Local => self.lsubrs.slot_state(num),
+            Kind::CharString => return false,
+        };
+        let Some(state) = state else {
+            return false;
+        };
+        match state {
+            DirectSlot::Parsed => {
+                self.scratch.frames.push(ActiveFrame::Parsed);
+                true
+            }
+            DirectSlot::Active(frame_idx) => {
+                // Reject re-entering a frame that already started recording (recursive call).
+                let active_started = match self.scratch.frames.get(frame_idx) {
+                    Some(ActiveFrame::Recording { emit, .. }) => emit.started || emit.overflow,
+                    _ => true,
+                };
+                !active_started
+            }
+            DirectSlot::Unvisited => {
+                let frame_idx = self.scratch.frames.len();
+                let Some(emit) = DirectEmit::with_steps_start(self.scratch.steps.len()) else {
+                    return false;
+                };
+                let ok = match kind {
+                    Kind::Global => self.gsubrs.mark_active(num, frame_idx),
+                    Kind::Local => self.lsubrs.mark_active(num, frame_idx),
+                    Kind::CharString => false,
+                };
+                if !ok {
+                    return false;
+                }
+                self.scratch
+                    .frames
+                    .push(ActiveFrame::Recording { kind, num, emit });
+                true
+            }
+        }
+    }
+
+    fn leave_subr(&mut self, _kind: Kind, _num: u32) -> bool {
+        match self.scratch.frames.last() {
+            None => !self.cs_emit.overflow,
+            Some(ActiveFrame::Parsed) => true,
+            Some(ActiveFrame::Recording { emit, .. }) => !emit.overflow,
+        }
+    }
+
+    fn complete(&mut self, _cur: (Kind, u32), calls: &[Ctx<'_>]) -> bool {
+        if self.scratch.frames.len() != calls.len() {
+            return false;
+        }
+        while let Some(frame) = self.scratch.frames.pop() {
+            if let ActiveFrame::Recording { kind, num, emit } = frame
+                && !self.commit_subr(kind, num, emit)
+            {
+                return false;
+            }
+        }
+        let cs_emit = core::mem::take(&mut self.cs_emit);
+        let Some(prog) = cs_emit.finish(self.cs_steps) else {
+            return false;
+        };
+        self.cs_prog = Some(prog);
+        true
+    }
+
+    fn current_overflow(&mut self, _cur: (Kind, u32)) -> bool {
+        match self.scratch.frames.last() {
+            None => self.cs_emit.overflow,
+            Some(ActiveFrame::Parsed) => false,
+            Some(ActiveFrame::Recording { emit, .. }) => emit.overflow,
+        }
+    }
+}
+
 /// `cff1_cs_opset_subr_subset_t` with `subr_subset_param_t`: parses the
 /// programs it runs and collects the subroutine closures.
-pub(crate) struct SubrSubset<'p, 'c> {
-    pub programs: Programs<'p>,
+pub(crate) struct SubrSubset<'c, P: SubrTarget> {
+    pub programs: P,
     pub global_closure: Option<&'c mut SubrClosure>,
     pub local_closure: Option<&'c mut SubrClosure>,
     /// The program being parsed (`current_parsed_str`).
@@ -1079,52 +1687,41 @@ fn resolve_width_slice(env: &mut Env<'_>, slice: &[u8], has_width: bool) {
     }
 }
 
-impl SubrSubset<'_, '_> {
-    fn current(&mut self) -> Option<&mut Parsed> {
-        let (k, n) = self.current;
-        self.programs.get(k, n)
-    }
-
+impl<P: SubrTarget> SubrSubset<'_, P> {
     fn current_overflow(&mut self) -> bool {
-        self.current().is_some_and(|p| p.overflow)
+        self.programs.current_overflow(self.current)
     }
 
     /// `set_current_str`.
     fn set_current(&mut self, env: &mut Env<'_>, calling: bool) {
-        let (kind, num) = (env.ctx.kind, env.ctx.subr_num);
-        let p = if calling {
-            self.programs.get_or_insert(kind, num)
-        } else {
-            self.programs.get(kind, num)
-        };
-        let Some(p) = p else {
-            env.set_error();
+        if env.in_error() {
             return;
-        };
-        if (calling && !p.parsed && !p.values.is_empty()) || p.overflow {
-            env.set_error();
+        }
+        let (kind, num) = (env.ctx.kind, env.ctx.subr_num);
+        let ok = if calling {
+            self.programs.enter_subr(kind, num, env.ctx.bytes.len())
         } else {
-            if calling && !p.parsed {
-                p.reserve_for(env.ctx.bytes.len());
-            }
+            self.programs.leave_subr(kind, num)
+        };
+        if ok {
             self.current = (kind, num);
+        } else {
+            env.set_error();
         }
     }
 
     fn call(&mut self, op: u32, kind: Kind, env: &mut Env<'_>) {
         let end = env.offset();
-        let Some(p) = self.current() else {
-            env.set_error();
-            return;
-        };
-        if !p.has_immediate_subr_number() {
+        if !self.programs.has_immediate_subr_number(self.current) {
             env.set_error();
             return;
         }
         env.call_subr(kind);
+        if env.in_error() {
+            return;
+        }
         let num = env.ctx.subr_num;
-        p.add_call_op(op, end, num);
-        if p.overflow {
+        if self.programs.add_call_op(self.current, op, end, num) {
             env.set_error();
             return;
         }
@@ -1263,11 +1860,8 @@ impl SubrSubset<'_, '_> {
             }
         }
         env.ctx.off = off;
-        if let Some(p) = self.current() {
-            p.add_run(off, last, moveto);
-            if p.overflow {
-                env.set_error();
-            }
+        if self.programs.add_run(self.current, off, last, moveto) {
+            env.set_error();
         }
         left
     }
@@ -1275,35 +1869,20 @@ impl SubrSubset<'_, '_> {
     /// `complete_parsed_str` (`cff1_subr_subsetter_t`).
     pub fn complete(&mut self, env: &mut Env<'_>) {
         if env.has_width {
-            self.programs.charstring.prefix = Some(env.width);
+            self.programs.set_charstring_prefix(env.width);
         }
-        if let Some(p) = self.current() {
-            p.parsed = true;
-        }
-        for i in 0..env.calls.len() {
-            let Some(c) = env.calls.get(i).copied() else {
-                continue;
-            };
-            match self.programs.get(c.kind, c.subr_num) {
-                Some(p) => p.parsed = true,
-                None => env.set_error(),
-            }
+        if !self.programs.complete(self.current, &env.calls) {
+            env.set_error();
         }
     }
 }
 
-impl<'a> Ops<'a> for SubrSubset<'_, '_> {
+impl<'a, P: SubrTarget> Ops<'a> for SubrSubset<'_, P> {
     fn process_op(&mut self, op: u32, env: &mut Env<'a>) {
         match op {
             RETURN => {
                 let end = env.offset();
-                let mut overflow = false;
-                if let Some(p) = self.current() {
-                    p.add_op(op, end, 0);
-                    p.parsed = true;
-                    overflow = p.overflow;
-                }
-                if overflow {
+                if self.programs.on_return(self.current, end) {
                     env.set_error();
                 }
                 env.return_from_subr();
@@ -1311,10 +1890,7 @@ impl<'a> Ops<'a> for SubrSubset<'_, '_> {
             }
             ENDCHAR => {
                 let end = env.offset();
-                if let Some(p) = self.current() {
-                    p.add_op(op, end, 0);
-                    p.parsed = true;
-                }
+                self.programs.on_endchar(self.current, end);
                 cff1_process_op(self, op, env);
             }
             CALLSUBR => self.call(op, Kind::Local, env),
@@ -1322,8 +1898,8 @@ impl<'a> Ops<'a> for SubrSubset<'_, '_> {
             _ => {
                 cff1_process_op(self, op, env);
                 let end = env.offset();
-                if let Some(p) = self.current() {
-                    p.add_op(op, end, 0);
+                if self.programs.add_op(self.current, op, end) {
+                    env.set_error();
                 }
             }
         }
@@ -1713,6 +2289,220 @@ mod tests {
             if a.0 {
                 assert_eq!(a, b, "{main:?}");
             }
+        }
+    }
+
+    #[test]
+    fn adr0429_i1_i2_direct_scan_parity_and_return_overflow() {
+        let g = index(&[
+            // g0: leaves 2 args, calls l0, returns
+            vec![139, 140, 139 - 107, 10, 11],
+            // g1: hintmask inside subr (mask byte 10 looks like CALLSUBR!) + path + return
+            vec![149, 150, 1, 19, 10, 140, 140, 5, 11],
+            // g2: recursive call to g2 -> must fail
+            vec![139 - 107 + 2, 29, 11],
+            // g3: mutual recursion g3 -> g4 -> g3 -> must fail
+            vec![139 - 107 + 4, 29, 11],
+            // g4: calls g3
+            vec![139 - 107 + 3, 29, 11],
+            // g5: subr ending directly with endchar
+            vec![140, 140, 21, 14],
+        ]);
+        let l = index(&[
+            // l0: cntrmask (mask byte 29 looks like CALLGSUBR!) + rmoveto + return
+            vec![149, 150, 3, 20, 29, 140, 140, 21, 11],
+            // l1: direct path + return
+            vec![142, 143, 5, 11],
+        ]);
+        let mut sc = Sanitizer::new(1 << 16);
+        let g_idx = HbIndex::sanitize(&g, 0, Version::Cff, &mut sc).unwrap();
+        let l_idx = HbIndex::sanitize(&l, 0, Version::Cff, &mut sc).unwrap();
+
+        let cases: Vec<Vec<u8>> = vec![
+            vec![],                                                // empty (fail)
+            vec![14],                                              // plain endchar
+            vec![200, 149, 150, 1, 19, 10, 139 - 107, 10, 14],     // hintmask + call l0
+            vec![200, 149, 150, 1, 20, 29, 139 - 107 + 1, 29, 14], // cntrmask + call g1
+            vec![139 - 107, 29, 139 - 107 + 1, 10, 14],            // g0 -> l0 & l1
+            vec![139 - 107 + 5, 29, 14],                           // g5 ends in endchar
+            vec![149, 150, 1, 19],                                 // truncated hintmask (fail)
+            vec![10, 14],                // missing immediate subr num (fail)
+            vec![140, 140, 5, 10, 14],   // PATH before CALLSUBR (fail)
+            vec![139 - 107 + 2, 29, 14], // direct self recursion g2 (fail)
+            vec![139 - 107 + 3, 29, 14], // mutual recursion g3 -> g4 -> g3 (fail)
+            vec![139 - 107 + 9, 29, 14], // OOB subr (fail)
+        ];
+
+        let tok_steps = |p: &Parsed| -> Vec<DirectStep> {
+            let mut out = Vec::new();
+            let mut s = 0u32;
+            let mut e = 0u32;
+            for &t in &p.values {
+                let op = u32::from(t.op);
+                if op == CALLSUBR || op == CALLGSUBR {
+                    if e > s {
+                        out.push(DirectStep::Copy(s, e));
+                    }
+                    out.push(if op == CALLSUBR {
+                        DirectStep::LocalCall {
+                            num: t.subr_num,
+                            op_start: t.start,
+                            op_end: t.end,
+                        }
+                    } else {
+                        DirectStep::GlobalCall {
+                            num: t.subr_num,
+                            op_start: t.start,
+                            op_end: t.end,
+                        }
+                    });
+                    s = 0;
+                    e = 0;
+                } else if e > s && t.start == e {
+                    e = t.end;
+                } else {
+                    if e > s {
+                        out.push(DirectStep::Copy(s, e));
+                    }
+                    s = t.start;
+                    e = t.end;
+                }
+            }
+            if e > s {
+                out.push(DirectStep::Copy(s, e));
+            }
+            out
+        };
+
+        for main in cases {
+            // 1. Existing Parsed + interpret reference.
+            let mut cs_ref = Parsed::default();
+            let (mut gs_ref, mut ls_ref) = (SparseSubrs::new(6), SparseSubrs::new(2));
+            let (mut gc_ref, mut lc_ref) = (SubrClosure::new(6), SubrClosure::new(2));
+            let mut env_ref = Env::new(&main, g_idx, l_idx);
+            let mut ss_ref = SubrSubset {
+                programs: Programs {
+                    charstring: &mut cs_ref,
+                    gsubrs: SubrMut::Sparse(&mut gs_ref),
+                    lsubrs: SubrMut::Sparse(&mut ls_ref),
+                },
+                global_closure: Some(&mut gc_ref),
+                local_closure: Some(&mut lc_ref),
+                current: (Kind::CharString, 0),
+            };
+            let ok_interp = interpret(&mut env_ref, &mut ss_ref);
+            if ok_interp {
+                ss_ref.complete(&mut env_ref);
+            }
+
+            // 2. DirectPrograms zero-Tok scan (twice per subr to also cover already-parsed subrs).
+            let mut cs_steps = Vec::new();
+            let (mut gs_dir, mut ls_dir) = (DirectSubrs::new(6), DirectSubrs::new(2));
+            let (mut gc_dir, mut lc_dir) = (SubrClosure::new(6), SubrClosure::new(2));
+            let mut scratch = DirectScratch::default();
+            let mut env_dir = Env::new(&main, g_idx, l_idx);
+            let programs =
+                DirectPrograms::new(&mut cs_steps, &mut gs_dir, &mut ls_dir, &mut scratch).unwrap();
+            let mut ss_dir = SubrSubset {
+                programs,
+                global_closure: Some(&mut gc_dir),
+                local_closure: Some(&mut lc_dir),
+                current: (Kind::CharString, 0),
+            };
+            let ok_dir = parse(&mut env_dir, &mut ss_dir);
+            if ok_dir {
+                ss_dir.complete(&mut env_dir);
+            }
+
+            assert_eq!(ok_dir, ok_interp, "{main:?}");
+            if ok_dir {
+                let cs_prog = ss_dir.programs.cs_prog.unwrap();
+                let dir_cs_steps = if cs_prog.steps_end == u32::MAX {
+                    vec![DirectStep::Copy(0, cs_prog.steps_start)]
+                } else {
+                    cs_steps[cs_prog.steps_start as usize..cs_prog.steps_end as usize].to_vec()
+                };
+                assert_eq!(dir_cs_steps, tok_steps(&cs_ref), "{main:?}");
+                assert_eq!(
+                    gc_dir.iter().collect::<Vec<_>>(),
+                    gc_ref.iter().collect::<Vec<_>>(),
+                    "{main:?}"
+                );
+                assert_eq!(
+                    lc_dir.iter().collect::<Vec<_>>(),
+                    lc_ref.iter().collect::<Vec<_>>(),
+                    "{main:?}"
+                );
+                for (num, p) in gs_ref.iter() {
+                    let dp = gs_dir.get(num).unwrap();
+                    let d_steps = if dp.steps_end == u32::MAX {
+                        vec![DirectStep::Copy(0, dp.steps_start)]
+                    } else {
+                        gs_dir.steps_slice(dp).to_vec()
+                    };
+                    assert_eq!(d_steps, tok_steps(p), "gsubr {num} in {main:?}");
+                }
+                for (num, p) in ls_ref.iter() {
+                    let dp = ls_dir.get(num).unwrap();
+                    let d_steps = if dp.steps_end == u32::MAX {
+                        vec![DirectStep::Copy(0, dp.steps_start)]
+                    } else {
+                        ls_dir.steps_slice(dp).to_vec()
+                    };
+                    assert_eq!(d_steps, tok_steps(p), "lsubr {num} in {main:?}");
+                }
+            }
+        }
+
+        // 3. Re-running already-parsed subroutines produces identical results.
+        let mut cs_steps = Vec::new();
+        let (mut gs_dir, mut ls_dir) = (DirectSubrs::new(6), DirectSubrs::new(2));
+        let (mut gc_dir, mut lc_dir) = (SubrClosure::new(6), SubrClosure::new(2));
+        let mut scratch = DirectScratch::default();
+        let repeated = [139 - 107, 29, 14];
+        for _ in 0..2 {
+            cs_steps.clear();
+            let mut env_dir = Env::new(&repeated, g_idx, l_idx);
+            let programs =
+                DirectPrograms::new(&mut cs_steps, &mut gs_dir, &mut ls_dir, &mut scratch).unwrap();
+            let mut ss_dir = SubrSubset {
+                programs,
+                global_closure: Some(&mut gc_dir),
+                local_closure: Some(&mut lc_dir),
+                current: (Kind::CharString, 0),
+            };
+            assert!(parse(&mut env_dir, &mut ss_dir));
+            ss_dir.complete(&mut env_dir);
+            assert!(ss_dir.programs.cs_prog.is_some());
+        }
+        assert!(gs_dir.get(0).is_some());
+        assert!(ls_dir.get(0).is_some());
+        assert!(ls_dir.get(1).is_none());
+
+        // 4. u32::MAX overflow on RETURN and DirectEmit bounds.
+        #[cfg(target_pointer_width = "64")]
+        {
+            let over = usize::try_from(u32::MAX).unwrap() + 1;
+            assert!(DirectEmit::with_steps_start(over).is_none());
+
+            let mut emit = DirectEmit::default();
+            assert!(!emit.add_op(RETURN, usize::try_from(u32::MAX).unwrap()));
+            assert!(!emit.overflow);
+            assert!(emit.add_op(RETURN, over));
+            assert!(emit.overflow);
+
+            let mut steps = Vec::new();
+            let mut emit_call = DirectEmit::default();
+            assert!(emit_call.add_call_op(CALLSUBR, over, 0, &mut steps));
+            assert!(emit_call.overflow);
+
+            let mut cs_steps = Vec::new();
+            let (mut gs, mut ls) = (DirectSubrs::new(1), DirectSubrs::new(1));
+            let mut scratch = DirectScratch::default();
+            let mut progs =
+                DirectPrograms::new(&mut cs_steps, &mut gs, &mut ls, &mut scratch).unwrap();
+            assert!(progs.enter_subr(Kind::Local, 0, 1));
+            assert!(progs.on_return((Kind::Local, 0), over));
         }
     }
 }
