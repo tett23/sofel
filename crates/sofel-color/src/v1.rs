@@ -62,6 +62,8 @@ pub(crate) enum Op {
     Enter {
         skip_to: u32,
     },
+    /// A transform without variations, computed when the tape was made.
+    Push(Transform),
     PushTransform(colr::Affine),
     PushTranslate {
         dx: i16,
@@ -178,6 +180,7 @@ impl V1TapeCache {
         (h & (V1_TAPE_SETS - 1)).saturating_mul(V1_TAPE_WAYS)
     }
 
+    #[inline]
     fn find(&self, colr_ptr: usize, colr_len: usize, glyph: u32) -> Option<TapeSlot> {
         if self.slots.len() < V1_TAPE_SLOTS {
             return None;
@@ -249,16 +252,99 @@ fn visit(stack: &mut [u32], value: u32) -> bool {
     stack.get(k / 2).is_none_or(|&t| t != value)
 }
 
+/// The transform an operation pushes, with the deltas `eval` gives.
+#[inline(always)]
+fn transform_of(op: &Op, eval: impl Fn(Option<u32>, u16) -> f32) -> Option<Transform> {
+    Some(positive_zero(match *op {
+        Op::Push(t) => t,
+        Op::PushTransform(a) => Transform {
+            xx: fixed(a.xx, eval(a.var_index_base, 0)),
+            yx: fixed(a.yx, eval(a.var_index_base, 1)),
+            xy: fixed(a.xy, eval(a.var_index_base, 2)),
+            yy: fixed(a.yy, eval(a.var_index_base, 3)),
+            dx: fixed(a.dx, eval(a.var_index_base, 4)),
+            dy: fixed(a.dy, eval(a.var_index_base, 5)),
+        },
+        Op::PushTranslate {
+            dx,
+            dy,
+            var_index_base,
+        } => Transform::translate(
+            f32::from(dx) + eval(var_index_base, 0),
+            f32::from(dy) + eval(var_index_base, 1),
+        ),
+        Op::PushScale {
+            sx,
+            sy,
+            center,
+            uniform,
+            var_index_base,
+        } => {
+            let y_index = u16::from(!uniform);
+            let sx = f2(sx, eval(var_index_base, 0));
+            let sy = f2(sy, eval(var_index_base, y_index));
+            match center {
+                None => Transform::scale(sx, sy),
+                Some((cx, cy)) => Transform::scale_around(
+                    sx,
+                    sy,
+                    f32::from(cx) + eval(var_index_base, y_index.saturating_add(1)),
+                    f32::from(cy) + eval(var_index_base, y_index.saturating_add(2)),
+                ),
+            }
+        }
+        Op::PushRotate {
+            angle,
+            center,
+            var_index_base,
+        } => {
+            let a = f2(angle, eval(var_index_base, 0)) * PI;
+            match center {
+                None => Transform::rotate(a),
+                Some((cx, cy)) => Transform::rotate_around(
+                    a,
+                    f32::from(cx) + eval(var_index_base, 1),
+                    f32::from(cy) + eval(var_index_base, 2),
+                ),
+            }
+        }
+        Op::PushSkew {
+            ax,
+            ay,
+            center,
+            var_index_base,
+        } => {
+            let sx = -f2(ax, eval(var_index_base, 0)) * PI;
+            let sy = f2(ay, eval(var_index_base, 1)) * PI;
+            match center {
+                None => Transform::skew(sx, sy),
+                Some((cx, cy)) => Transform::skew_around(
+                    sx,
+                    sy,
+                    f32::from(cx) + eval(var_index_base, 2),
+                    f32::from(cy) + eval(var_index_base, 3),
+                ),
+            }
+        }
+        _ => return None,
+    }))
+}
+
 /// `hb_paint_funcs_t::push_transform`: -0 translations become 0.
 #[inline(always)]
-fn push(sink: &mut impl Painter, mut t: Transform) {
+fn push(sink: &mut impl Painter, t: Transform) {
+    sink.push_transform(positive_zero(t));
+}
+
+#[inline(always)]
+fn positive_zero(mut t: Transform) -> Transform {
     if t.dx == 0.0 {
         t.dx = 0.0;
     }
     if t.dy == 0.0 {
         t.dy = 0.0;
     }
-    sink.push_transform(t);
+    t
 }
 
 pub(crate) struct DeltaEval<'f, 'd, 'l, 's> {
@@ -291,6 +377,7 @@ impl<'f, 'd, 'l, 's> DeltaEval<'f, 'd, 'l, 's> {
     }
 }
 
+#[inline]
 pub(crate) fn deltas<'f, 'd, 'l, 's>(
     instance: Instance<'f, 'd, 'l, 's>,
     colr: &Colr<'d>,
@@ -308,8 +395,12 @@ pub(crate) fn deltas<'f, 'd, 'l, 's>(
     }
 }
 
+#[inline]
 pub(crate) fn clip_edges(b: &colr::ClipBox, delta: &DeltaEval<'_, '_, '_, '_>) -> [i32; 4] {
     use sofel_outline::font::geom::float::{ceilf, floorf};
+    if !delta.active || b.var_index_base.is_none() {
+        return [b.x_min, b.y_min, b.x_max, b.y_max].map(i32::from);
+    }
     #[allow(clippy::cast_possible_truncation)]
     let edge = |v: i16, adjustment: f32| i32::from(v).saturating_add(adjustment as i32);
     [
@@ -320,6 +411,7 @@ pub(crate) fn clip_edges(b: &colr::ClipBox, delta: &DeltaEval<'_, '_, '_, '_>) -
     ]
 }
 
+#[inline]
 fn clip_rect(b: &colr::ClipBox, delta: &DeltaEval<'_, '_, '_, '_>) -> Rect {
     let [x_min, y_min, x_max, y_max] = clip_edges(b, delta).map(i32_f32);
     Rect {
@@ -376,6 +468,24 @@ impl<'c, 'a> Compiler<'c, 'a> {
             u32::try_from(len).unwrap_or(u32::MAX),
             extend,
         )
+    }
+
+    /// Adds a transform, computed now when it does not vary.
+    fn push_transform(&mut self, op: Op) {
+        let varies = match op {
+            Op::PushTransform(a) => a.var_index_base.is_some(),
+            Op::PushTranslate { var_index_base, .. }
+            | Op::PushScale { var_index_base, .. }
+            | Op::PushRotate { var_index_base, .. }
+            | Op::PushSkew { var_index_base, .. } => var_index_base.is_some(),
+            _ => true,
+        };
+        let fixed = if varies {
+            None
+        } else {
+            transform_of(&op, |_, _| 0.0)
+        };
+        self.ops.push(fixed.map_or(op, Op::Push));
     }
 
     fn compile_recurse(&mut self, offset: Option<usize>) -> Result<(), ()> {
@@ -561,7 +671,7 @@ impl<'c, 'a> Compiler<'c, 'a> {
                     dy: Fixed(0),
                     var_index_base: None,
                 });
-                self.ops.push(Op::PushTransform(a));
+                self.push_transform(Op::PushTransform(a));
                 self.compile_recurse(paint)?;
                 self.ops.push(Op::PopTransform);
             }
@@ -570,7 +680,7 @@ impl<'c, 'a> Compiler<'c, 'a> {
                 delta,
                 var_index_base,
             } => {
-                self.ops.push(Op::PushTranslate {
+                self.push_transform(Op::PushTranslate {
                     dx: delta.0,
                     dy: delta.1,
                     var_index_base,
@@ -585,7 +695,7 @@ impl<'c, 'a> Compiler<'c, 'a> {
                 var_index_base,
             } => {
                 let uniform = matches!(self.colr.paint_format(offset), Some(20..=23));
-                self.ops.push(Op::PushScale {
+                self.push_transform(Op::PushScale {
                     sx: scale.0,
                     sy: scale.1,
                     center,
@@ -601,7 +711,7 @@ impl<'c, 'a> Compiler<'c, 'a> {
                 center,
                 var_index_base,
             } => {
-                self.ops.push(Op::PushRotate {
+                self.push_transform(Op::PushRotate {
                     angle,
                     center,
                     var_index_base,
@@ -615,7 +725,7 @@ impl<'c, 'a> Compiler<'c, 'a> {
                 center,
                 var_index_base,
             } => {
-                self.ops.push(Op::PushSkew {
+                self.push_transform(Op::PushSkew {
                     ax: angles.0,
                     ay: angles.1,
                     center,
@@ -692,7 +802,8 @@ fn tape_is_bounded(ops: &[Op], groups: &mut Vec<bool>) -> bool {
                     _ => bounded = bounded || src,
                 }
             }
-            Op::PushTransform(_)
+            Op::Push(_)
+            | Op::PushTransform(_)
             | Op::PushTranslate { .. }
             | Op::PushScale { .. }
             | Op::PushRotate { .. }
@@ -744,8 +855,8 @@ fn execute_tape<'a, S: Sink<'a>>(
                 *budget = budget.saturating_sub(cost);
             }
         };
-    while let Some(&op) = ops.get(pc) {
-        match op {
+    while let Some(op) = ops.get(pc) {
+        match *op {
             Op::Enter { skip_to } => {
                 if edge_count <= 0 || budget < 0 {
                     pc = skip_to as usize;
@@ -753,85 +864,15 @@ fn execute_tape<'a, S: Sink<'a>>(
                 }
                 edge_count = edge_count.saturating_sub(1);
             }
-            Op::PushTransform(a) => {
-                let t = Transform {
-                    xx: fixed(a.xx, delta.eval(a.var_index_base, 0)),
-                    yx: fixed(a.yx, delta.eval(a.var_index_base, 1)),
-                    xy: fixed(a.xy, delta.eval(a.var_index_base, 2)),
-                    yy: fixed(a.yy, delta.eval(a.var_index_base, 3)),
-                    dx: fixed(a.dx, delta.eval(a.var_index_base, 4)),
-                    dy: fixed(a.dy, delta.eval(a.var_index_base, 5)),
-                };
-                push(sink, t);
-            }
-            Op::PushTranslate {
-                dx,
-                dy,
-                var_index_base,
-            } => {
-                push(
-                    sink,
-                    Transform::translate(
-                        f32::from(dx) + delta.eval(var_index_base, 0),
-                        f32::from(dy) + delta.eval(var_index_base, 1),
-                    ),
-                );
-            }
-            Op::PushScale {
-                sx,
-                sy,
-                center,
-                uniform,
-                var_index_base,
-            } => {
-                let y_index = u16::from(!uniform);
-                let sx = f2(sx, delta.eval(var_index_base, 0));
-                let sy = f2(sy, delta.eval(var_index_base, y_index));
-                let t = match center {
-                    None => Transform::scale(sx, sy),
-                    Some((cx, cy)) => Transform::scale_around(
-                        sx,
-                        sy,
-                        f32::from(cx) + delta.eval(var_index_base, y_index.saturating_add(1)),
-                        f32::from(cy) + delta.eval(var_index_base, y_index.saturating_add(2)),
-                    ),
-                };
-                push(sink, t);
-            }
-            Op::PushRotate {
-                angle,
-                center,
-                var_index_base,
-            } => {
-                let a = f2(angle, delta.eval(var_index_base, 0)) * PI;
-                let t = match center {
-                    None => Transform::rotate(a),
-                    Some((cx, cy)) => Transform::rotate_around(
-                        a,
-                        f32::from(cx) + delta.eval(var_index_base, 1),
-                        f32::from(cy) + delta.eval(var_index_base, 2),
-                    ),
-                };
-                push(sink, t);
-            }
-            Op::PushSkew {
-                ax,
-                ay,
-                center,
-                var_index_base,
-            } => {
-                let sx = -f2(ax, delta.eval(var_index_base, 0)) * PI;
-                let sy = f2(ay, delta.eval(var_index_base, 1)) * PI;
-                let t = match center {
-                    None => Transform::skew(sx, sy),
-                    Some((cx, cy)) => Transform::skew_around(
-                        sx,
-                        sy,
-                        f32::from(cx) + delta.eval(var_index_base, 2),
-                        f32::from(cy) + delta.eval(var_index_base, 3),
-                    ),
-                };
-                push(sink, t);
+            Op::Push(t) => sink.push_transform(t),
+            Op::PushTransform(_)
+            | Op::PushTranslate { .. }
+            | Op::PushScale { .. }
+            | Op::PushRotate { .. }
+            | Op::PushSkew { .. } => {
+                if let Some(t) = transform_of(op, |base, offset| delta.eval(base, offset)) {
+                    sink.push_transform(t);
+                }
             }
             Op::PopTransform => sink.pop_transform(),
             Op::PushClipGlyph(glyph) => sink.push_clip_glyph(glyph),
@@ -1996,6 +2037,146 @@ mod tests {
             ));
             assert_eq!(p_ref.cmds, p_new.cmds);
             assert_eq!(p_ref.cmds, p_hit.cmds);
+        }
+    }
+
+    #[test]
+    fn adr0401_i3_precomputed_colrv1_matches_direct_walk() {
+        // Mix fixed and variable transforms and clip boxes inside one paint tree,
+        // along with alpha == 1.0 and alpha < 1.0 solids.
+        // Leaf: PaintSolid(0, alpha=1.0)
+        let leaf_full = vec![2u8, 0, 0, 0x40, 0x00];
+        // Leaf: PaintSolid(1, alpha=0.5)
+        let leaf_half = vec![2u8, 0, 1, 0x20, 0x00];
+        let g_full = child_after(vec![10u8, 0, 0, 0, 0, 1], leaf_full);
+        let g_half = child_after(vec![10u8, 0, 0, 0, 0, 1], leaf_half);
+
+        // Fixed PaintSkewAroundCenter (format 30): format(1) + paint(3) + ax(2) + ay(2) + cx(2) + cy(2)
+        let fixed_skew = child_after(vec![30u8, 0, 0, 0, 0x08, 0, 0x04, 0, 0, 50, 0, 60], g_full);
+        // Variable PaintSkew (format 29): format(1) + paint(3) + ax(2) + ay(2) + varIndexBase(4)
+        let var_skew = child_after(vec![29u8, 0, 0, 0, 0x04, 0, 0x02, 0, 0, 0, 0, 0], g_half);
+        // Fixed PaintRotateAroundCenter (format 26): format(1) + paint(3) + angle(2) + cx(2) + cy(2)
+        let fixed_rotate = child_after(vec![26u8, 0, 0, 0, 0x10, 0, 0, 25, 0, 35], fixed_skew);
+        // Variable PaintRotate (format 25): format(1) + paint(3) + angle(2) + varIndexBase(4)
+        let var_rotate = child_after(vec![25u8, 0, 0, 0, 0x08, 0, 0, 0, 0, 0], var_skew);
+        // Fixed PaintScaleUniform (format 20): format(1) + paint(3) + scale(2)
+        let fixed_scale = child_after(vec![20u8, 0, 0, 0, 0x20, 0], fixed_rotate);
+        // Variable PaintScaleAroundCenter (format 19): format(1) + paint(3) + sx(2) + sy(2) + cx(2) + cy(2) + var(4)
+        let var_scale = child_after(
+            vec![19u8, 0, 0, 0, 0x30, 0, 0x20, 0, 0, 10, 0, 20, 0, 0, 0, 0],
+            var_rotate,
+        );
+        // Fixed PaintTranslate (format 14): format(1) + paint(3) + dx(2) + dy(2)
+        let fixed_tr = child_after(vec![14u8, 0, 0, 0, 0, 15, 0, 25], fixed_scale);
+        // Variable PaintTranslate (format 15): format(1) + paint(3) + dx(2) + dy(2) + var(4)
+        let var_tr = child_after(vec![15u8, 0, 0, 0, 0, 5, 0, 10, 0, 0, 0, 0], var_scale);
+
+        // Fixed PaintTransform (format 12): u8(12) + u24(7) + u24(7 + child.len()) + child + Affine2x3(24)
+        let fixed_affine = {
+            let mut b = vec![12u8, 0, 0, 7];
+            let aff_off = (7 + fixed_tr.len()) as u32;
+            b.extend_from_slice(&aff_off.to_be_bytes()[1..]);
+            b.extend_from_slice(&fixed_tr);
+            for v in [0x0001_0000i32, 0, 0, 0x0001_0000, 12 << 16, -8 << 16] {
+                b.extend_from_slice(&v.to_be_bytes());
+            }
+            b
+        };
+        // Variable PaintVarTransform (format 13): u8(13) + u24(7) + u24(7 + child.len()) + child + VarAffine2x3(28)
+        let var_affine = {
+            let mut b = vec![13u8, 0, 0, 7];
+            let aff_off = (7 + var_tr.len()) as u32;
+            b.extend_from_slice(&aff_off.to_be_bytes()[1..]);
+            b.extend_from_slice(&var_tr);
+            for v in [0x0001_0000i32, 0, 0, 0x0001_0000, 4 << 16, 6 << 16] {
+                b.extend_from_slice(&v.to_be_bytes());
+            }
+            b.extend_from_slice(&0u32.to_be_bytes());
+            b
+        };
+
+        // Glyph 1: PaintColrLayers of layer 0 (fixed_affine) and layer 1 (var_affine) with fixed ClipBox.
+        let p_mixed = vec![1u8, 2, 0, 0, 0, 0];
+        // Glyph 2: PaintColrGlyph(1) with variable ClipBox format 2.
+        let p_ref_clip = vec![11u8, 0, 1];
+
+        let clip_v1 = vec![1u8, 0, 0, 0, 0, 2, 0, 2, 0];
+        let clip_v2 = vec![2u8, 0, 10, 0, 10, 2, 0, 2, 0, 0, 0, 0, 0];
+
+        let colr_bytes = build_colr_v1(
+            &[fixed_affine, var_affine, p_mixed, p_ref_clip],
+            &[(1, 2), (2, 3)],
+            &[0, 1],
+            &[(1, 1, clip_v1), (2, 2, clip_v2)],
+            Some(&build_item_var_store()),
+        );
+        let mut tables = base_tables(4);
+        tables.push((b"COLR", colr_bytes));
+        tables.push((b"CPAL", build_cpal()));
+        tables.push((b"fvar", build_fvar()));
+        let bytes = sfnt(&tables);
+        let font = Font::new(&bytes, 0).unwrap();
+        let colr = Colr::new(font.table(colr::TAG).unwrap()).unwrap();
+        let options = crate::PaintOptions::default();
+        let colors = Colors::new(&font, &options);
+        let mut scratch = Scratch::default();
+
+        let loc_varied = sofel_outline::font::var::Location::new(
+            &font,
+            None,
+            &[sofel_outline::font::var::Variation {
+                tag: sofel_outline::font::read::Tag::new(b"wght"),
+                value: 900.0,
+            }],
+        );
+        for use_varied in [false, true] {
+            let inst = if use_varied {
+                font.instance(&loc_varied)
+            } else {
+                font.default_instance()
+            };
+            for g in [1u32, 2] {
+                let mut p_ref = LogPainter {
+                    cmds: Vec::new(),
+                    override_glyph: None,
+                };
+                let mut p_miss = LogPainter {
+                    cmds: Vec::new(),
+                    override_glyph: None,
+                };
+                let mut p_hit = LogPainter {
+                    cmds: Vec::new(),
+                    override_glyph: None,
+                };
+                assert!(reference_paint(
+                    inst,
+                    &colr,
+                    g,
+                    &colors,
+                    true,
+                    &mut direct(&mut p_ref)
+                ));
+                assert!(paint(
+                    inst,
+                    &colr,
+                    g,
+                    &colors,
+                    &mut scratch,
+                    true,
+                    &mut direct(&mut p_miss)
+                ));
+                assert!(paint(
+                    inst,
+                    &colr,
+                    g,
+                    &colors,
+                    &mut scratch,
+                    true,
+                    &mut direct(&mut p_hit)
+                ));
+                assert_eq!(p_ref.cmds, p_miss.cmds, "miss varied={use_varied} g={g}");
+                assert_eq!(p_ref.cmds, p_hit.cmds, "hit varied={use_varied} g={g}");
+            }
         }
     }
 }

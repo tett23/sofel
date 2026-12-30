@@ -45,6 +45,8 @@
 extern crate alloc;
 
 mod extents;
+mod index;
+pub use index::ColorIndex;
 mod ft_paint;
 pub use ft_paint::{FtPaint, FtPaintGraph};
 mod paint;
@@ -265,6 +267,14 @@ impl<'a> ColorTables<'a> {
         None
     }
 
+    /// [`layers`] of `glyph` from these pre-parsed tables.
+    pub fn layers(&self, glyph: u32) -> impl Iterator<Item = (u32, Option<u16>)> + 'a {
+        self.colr
+            .into_iter()
+            .flat_map(move |c| c.glyph_layers(glyph))
+            .map(layer_entry)
+    }
+
     /// The color and bitmap formats of the font, with the `COLR` version 1
     /// check remembered in `scratch`.
     pub fn color_formats(&self, scratch: &mut Scratch) -> ColorFormats {
@@ -467,7 +477,13 @@ pub fn layers<'a>(font: &Font<'a>, glyph: u32) -> impl Iterator<Item = (u32, Opt
     colr(font)
         .into_iter()
         .flat_map(move |c| c.glyph_layers(glyph))
-        .map(|(g, p)| (u32::from(g), (p != FOREGROUND).then_some(p)))
+        .map(layer_entry)
+}
+
+/// A layer record's glyph and palette entry, `None` for the foreground.
+#[inline]
+fn layer_entry((glyph, entry): (u16, u16)) -> (u32, Option<u16>) {
+    (u32::from(glyph), (entry != FOREGROUND).then_some(entry))
 }
 
 /// The SVG document of a glyph.
@@ -605,15 +621,36 @@ fn colr_extents(
     if c.version() >= 1
         && let Some(b) = c.clip_box(glyph)
     {
-        let [x_min, y_min, x_max, y_max] = v1::clip_edges(&b, &v1::deltas(outlines.instance(), &c));
-        let e = GlyphExtents {
-            x_bearing: x_min,
-            y_bearing: y_max,
-            width: x_max.saturating_sub(x_min),
-            height: y_min.saturating_sub(y_max),
-        };
-        return Some(scale.scale_glyph_extents(e));
+        return Some(clip_extents(&b, outlines, &c, scale));
     }
+    painted_extents(tables, outlines, glyph, scale, scratch)
+}
+
+/// The box of a clip box at the location of `outlines`.
+fn clip_extents<'a>(
+    b: &sofel_outline::font::read::colr::ClipBox,
+    outlines: &Outlines<'_, 'a, '_>,
+    colr: &sofel_outline::font::read::colr::Colr<'a>,
+    scale: &HbScale,
+) -> GlyphExtents {
+    let [x_min, y_min, x_max, y_max] = v1::clip_edges(b, &v1::deltas(outlines.instance(), colr));
+    scale.scale_glyph_extents(GlyphExtents {
+        x_bearing: x_min,
+        y_bearing: y_max,
+        width: x_max.saturating_sub(x_min),
+        height: y_min.saturating_sub(y_max),
+    })
+}
+
+/// The painted box of a glyph without a clip box.
+fn painted_extents(
+    tables: &ColorTables<'_>,
+    outlines: &Outlines<'_, '_, '_>,
+    glyph: u32,
+    scale: &HbScale,
+    scratch: &mut Scratch,
+) -> Option<GlyphExtents> {
+    let c = tables.colr?;
     let has_v1 = c.version() >= 1
         && c.num_base_glyph_paints() > 0
         && scratch.v1_fits(&c)
