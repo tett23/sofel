@@ -189,5 +189,6 @@ flowchart BT
 - sofelはMITとする。FreeTypeのコードを流用する場合はFTLを選び、文書でFreeType Projectを明示する（[ADR 0002](../adr/0002-license-and-reuse.md)）。`sofel-gpu` のシェーダーは HarfBuzz を経由して Slug を流用しているので、README に Slug と作者 Eric Lengyel のクレジットを載せ、`THIRD_PARTY_NOTICES.md` に著作権表示を載せる。
 - 流用元の著作権表示とライセンスは `THIRD_PARTY_NOTICES.md` に載せ、流用したファイルの先頭に流用元を書く。`crates/` の下に置いたライセンスの文書（`LICENSE`、`COPYING`、`NOTICE` で始まるファイル）の全文が載っていることを、CI の `sh scripts/check-notices.sh` が確かめる（[ADR 0262](../adr/0262-complete-the-licenses-in-release-archives.md)）。
 - 配布するアーカイブは、`LICENSE`、`THIRD_PARTY_NOTICES.md`、Rust の標準ライブラリの著作権表示 `THIRD_PARTY_LICENSES/rust/COPYRIGHT-library.html` を含む。`scripts/release-package.sh` は、標準ライブラリの文書がツールチェーンに無ければ、アーカイブを作らずに止まる（[ADR 0262](../adr/0262-complete-the-licenses-in-release-archives.md)）。
+- 配布する CLI、動的ライブラリ、静的ライブラリは、ルートの `Cargo.toml` の `[profile.dist]`（`release` を継ぎ、`lto = "fat"`、`codegen-units = 1`、`panic = "abort"`）でビルドする。`[profile.release]` は変更しない（[ADR 0409](../adr/0409-build-release-binaries-with-fat-lto.md)）。
 - Brotli の辞書のデータを含む `sofel-brotli` は、BSD-3-Clause にも従う（`MIT AND BSD-3-Clause`）。
 - UCDから生成した表を含む `sofel-unicode` と `sofel-shape` は、Unicode License v3にも従う（`MIT AND Unicode-3.0`）。

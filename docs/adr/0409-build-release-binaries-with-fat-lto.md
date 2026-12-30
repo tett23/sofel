@@ -1,6 +1,6 @@
 # ADR 0409: 配布するバイナリを fat LTO、codegen-units=1、panic=abort でビルドする
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
