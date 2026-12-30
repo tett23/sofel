@@ -1,6 +1,6 @@
 # ADR 0430: 色つき字形と字形名の重複探索、不要輪郭ロード、および合成バッファ再確保を削減する
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
