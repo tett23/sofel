@@ -33,18 +33,20 @@ fn keep_record(t: &CmapTable<'_>, r: &Record) -> bool {
 /// The characters of the subtables by offset (`SubtableUnicodesCache`).
 type Cache = BTreeMap<u32, RangeSet>;
 
-/// The characters of a subtable (`SubtableUnicodesCache::set_for`).
+/// The characters of a subtable (`SubtableUnicodesCache::set_for`), right
+/// at least for those of `it`, which ascend.
 fn unicodes_of<'c>(
     t: &CmapTable<'_>,
     r: &Record,
     cache: Option<&'c Cache>,
+    it: &[(u32, u32)],
     scratch: &'c mut RangeSet,
 ) -> &'c RangeSet {
     if let Some(s) = cache.and_then(|c| c.get(&r.offset)) {
         return s;
     }
     scratch.clear();
-    t.subtable(r).collect_unicodes(scratch, u32::MAX);
+    t.subtable(r).collect_unicodes_of(scratch, u32::MAX, it);
     scratch
 }
 
@@ -180,14 +182,8 @@ fn serialize(
             continue;
         }
         if !drop_format_4 && format == 4 {
-            let set = unicodes_of(t, r, cache, set_a);
-            let slice = if it.iter().all(|p| set.contains(p.0)) {
-                it
-            } else {
-                filtered.clear();
-                filtered.extend(it.iter().copied().filter(|p| set.contains(p.0)));
-                filtered.as_slice()
-            };
+            let set = unicodes_of(t, r, cache, it, set_a);
+            let slice = kept_pairs(set, it, filtered);
             copy_record(plan, r, &sub, slice, 4, s, &mut f4);
             if s.in_error() && s.only_overflow() {
                 s.revert(snap);
@@ -196,17 +192,11 @@ fn serialize(
                 );
             }
         } else if format == 12 {
-            let set = unicodes_of(t, r, cache, set_a);
+            let set = unicodes_of(t, r, cache, it, set_a);
             if can_drop(t, r, set, it, records, cache, set_b) {
                 continue;
             }
-            let slice = if it.iter().all(|p| set.contains(p.0)) {
-                it
-            } else {
-                filtered.clear();
-                filtered.extend(it.iter().copied().filter(|p| set.contains(p.0)));
-                filtered.as_slice()
-            };
+            let slice = kept_pairs(set, it, filtered);
             copy_record(plan, r, &sub, slice, 12, s, &mut f12);
         } else if format == 14 {
             copy_record(plan, r, &sub, it, 14, s, &mut f14);
@@ -218,6 +208,21 @@ fn serialize(
     let available = len.saturating_sub(4);
     s.check_assign_u16(2, (available / 8) as u64, Errors::INT_OVERFLOW);
     !drop_format_4 || f12 != 0
+}
+
+/// The pairs of `it` whose character is in `set`.
+fn kept_pairs<'a>(
+    set: &RangeSet,
+    it: &'a [(u32, u32)],
+    filtered: &'a mut Vec<(u32, u32)>,
+) -> &'a [(u32, u32)] {
+    if set.contains_ascending(it.iter().map(|p| p.0)) {
+        return it;
+    }
+    let mut cursor = set.cursor();
+    filtered.clear();
+    filtered.extend(it.iter().copied().filter(|p| cursor.contains(p.0)));
+    filtered
 }
 
 /// `EncodingRecord::copy`.
@@ -264,9 +269,13 @@ fn can_drop(
     cache: Option<&Cache>,
     scratch: &mut RangeSet,
 ) -> bool {
+    // The pairs ascend by character.
+    let astral = it.partition_point(|p| p.0 < 0x10000);
     if it
+        .get(astral..)
+        .unwrap_or(&[])
         .iter()
-        .any(|p| cmap12_unicodes.contains(p.0) && p.0 >= 0x10000)
+        .any(|p| cmap12_unicodes.contains(p.0))
     {
         return false;
     }
@@ -282,13 +291,9 @@ fn can_drop(
     else {
         return false;
     };
-    let sibling = unicodes_of(t, sib, cache, scratch);
-    let a = it
-        .iter()
-        .map(|p| p.0)
-        .filter(|c| cmap12_unicodes.contains(*c));
-    let b = it.iter().map(|p| p.0).filter(|c| sibling.contains(*c));
-    a.eq(b)
+    let sibling = unicodes_of(t, sib, cache, it, scratch);
+    let (mut a, mut b) = (cmap12_unicodes.cursor(), sibling.cursor());
+    it.iter().all(|p| a.contains(p.0) == b.contains(p.0))
 }
 
 /// `CmapSubtableFormat4::to_ranges`: calls `w(start, end, delta)` per
@@ -428,16 +433,13 @@ fn format4(s: &mut Serializer, it: &[(u32, u32)]) {
         &segs_heap
     };
     let n = segs.len();
-    segs.iter().for_each(|&(_, e, _)| {
-        s.u16((e & 0xFFFF) as u16);
-    });
+    s.u16s(segs.iter().map(|&(_, e, _)| (e & 0xFFFF) as u16));
     s.u16(0);
-    segs.iter().for_each(|&(a, _, _)| {
-        s.u16((a & 0xFFFF) as u16);
-    });
-    segs.iter().for_each(|&(_, _, d)| {
-        s.u16((d.cast_unsigned() & 0xFFFF) as u16);
-    });
+    s.u16s(segs.iter().map(|&(a, _, _)| (a & 0xFFFF) as u16));
+    s.u16s(
+        segs.iter()
+            .map(|&(_, _, d)| (d.cast_unsigned() & 0xFFFF) as u16),
+    );
     let ro_at = s.zeros(n.saturating_mul(2));
     let lookup = |cp: u32| -> Option<u32> {
         bsearch(pairs.len(), |i| {
@@ -452,7 +454,16 @@ fn format4(s: &mut Serializer, it: &[(u32, u32)]) {
         if (d.cast_unsigned() & 0xFFFF) != 0 {
             continue;
         }
-        let identity = (a..=b).all(|cp| lookup(cp).unwrap_or(0) == cp);
+        // A segment's characters are consecutive pairs.
+        let len = (b.wrapping_sub(a) as usize).saturating_add(1);
+        let from = pairs.partition_point(|p| p.0 < a);
+        let run = pairs
+            .get(from..from.saturating_add(len))
+            .filter(|r| r.first().is_some_and(|p| p.0 == a) && r.last().is_some_and(|p| p.0 == b));
+        let identity = match run {
+            Some(r) => r.iter().all(|p| p.1 == p.0),
+            None => (a..=b).all(|cp| lookup(cp).unwrap_or(0) == cp),
+        };
         if identity {
             continue;
         }
@@ -460,8 +471,9 @@ fn format4(s: &mut Serializer, it: &[(u32, u32)]) {
         let rec = ro_at.saturating_add(i.saturating_mul(2));
         let ro = (here.saturating_sub(rec) / 2).saturating_mul(2);
         s.set_u16(rec, low16(ro));
-        for cp in a..=b {
-            s.u16((lookup(cp).unwrap_or(INVALID) & 0xFFFF) as u16);
+        match run {
+            Some(r) => s.u16s(r.iter().map(|p| (p.1 & 0xFFFF) as u16)),
+            None => s.u16s((a..=b).map(|cp| (lookup(cp).unwrap_or(INVALID) & 0xFFFF) as u16)),
         }
     }
     let len = s.len().saturating_sub(init);
@@ -496,9 +508,9 @@ fn format12(s: &mut Serializer, it: &[(u32, u32)]) {
     s.zeros(16);
     let (mut start, mut end, mut gid) = (c0, c0, g0);
     let mut write_group = |a: u32, b: u32, g: u32| {
-        s.u32(a);
-        s.u32(b);
-        s.u32(g);
+        let ([a0, a1, a2, a3], [b0, b1, b2, b3], [g0, g1, g2, g3]) =
+            (a.to_be_bytes(), b.to_be_bytes(), g.to_be_bytes());
+        s.extend(&[a0, a1, a2, a3, b0, b1, b2, b3, g0, g1, g2, g3]);
     };
     for &(cp, g) in it.iter().skip(1) {
         if cp.wrapping_sub(1) == end && g == gid.wrapping_add(cp.wrapping_sub(start)) {

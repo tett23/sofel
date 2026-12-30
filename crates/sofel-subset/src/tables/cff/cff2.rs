@@ -33,7 +33,7 @@ use super::dict::{self, Dict};
 use super::specialize;
 use super::{
     FdMap, fdselect, index, index_header, index_header_n, index_n, int2, link2_op, link4_op,
-    plan_fdselect, private_bytes,
+    plan_fdselect, private_bytes, size32,
 };
 use crate::error::SubsetError;
 use crate::input::Flags;
@@ -1335,7 +1335,7 @@ fn fd_array(
                 s.extend(b.get(o.start..o.end).unwrap_or(&[]));
             }
         }
-        sizes.push(s.len().saturating_sub(start));
+        sizes.push(size32(s.len().saturating_sub(start)));
     }
     s.pop_pack(false);
     if !index_header_n(s, &sizes, 0, wide) {
@@ -1515,7 +1515,7 @@ fn serialize1(s: &mut Serializer, acc: &Acc<'_>, p: &Cff2Plan, plan: &Plan) -> b
 
     // Header and Name INDEX.
     s.extend(&[1, 0, 4, 4]);
-    if !index_header(s, &[CFF1_FONT_NAME.len()], 0) {
+    if !index_header(s, &[size32(CFF1_FONT_NAME.len())], 0) {
         return false;
     }
     s.extend(CFF1_FONT_NAME);
@@ -1557,7 +1557,7 @@ fn serialize1(s: &mut Serializer, acc: &Acc<'_>, p: &Cff2Plan, plan: &Plan) -> b
     }
     let top_size = s.len();
     s.pop_pack(false);
-    index_header(s, &[top_size], 0) && !s.in_error()
+    index_header(s, &[size32(top_size)], 0) && !s.in_error()
 }
 
 /// `cff2::accelerator_subset_t::subset` with every axis pinned or all

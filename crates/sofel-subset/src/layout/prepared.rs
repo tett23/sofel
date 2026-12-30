@@ -1527,12 +1527,14 @@ impl<'a> CompiledClosure<'a> {
                 }
             }
             covered.add(seq);
-            let mut active = self.scratch.take_bitset();
-            if has_pos {
-                active.copy_from(&pos);
+            // `pos` is not read again before it is filled anew.
+            let active = if has_pos {
+                core::mem::take(&mut pos)
             } else {
+                let mut active = self.scratch.take_bitset();
                 active.copy_from(&self.glyphs);
-            }
+                active
+            };
             self.stack.push(active);
             let end = if kind == ContextClauseKind::Coverage {
                 input_count.wrapping_add(1)
@@ -1541,7 +1543,11 @@ impl<'a> CompiledClosure<'a> {
             };
             self.recurse(u32::from(target_idx), &mut covered, seq, end);
             if let Some(popped) = self.stack.pop() {
-                self.scratch.put_bitset(popped);
+                if has_pos {
+                    pos = popped;
+                } else {
+                    self.scratch.put_bitset(popped);
+                }
             }
         }
         self.scratch.put_covered(covered);

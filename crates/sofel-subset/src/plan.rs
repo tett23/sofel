@@ -12,8 +12,8 @@ use crate::bits::BitSet;
 use crate::cmap_accel::CmapAccel;
 use crate::error::SubsetError;
 use crate::input::{
-    AxisRange, DEFAULT_DROP_TABLES, DEFAULT_LAYOUT_FEATURES, DEFAULT_NO_SUBSET_TABLES, Flags,
-    Input, SetKind,
+    AxisRange, DEFAULT_DROP_TABLES, DEFAULT_NO_SUBSET_TABLES, Flags, Input, SetKind,
+    default_layout_features,
 };
 use crate::instance::{self, VarPlan};
 use crate::layout::{self, Gsubgpos, LayoutPlan};
@@ -126,9 +126,7 @@ impl FilterSet {
             FilterSet::DefaultNoSubset => DEFAULT_NO_SUBSET_TABLES
                 .iter()
                 .any(|t| Tag::new(t).to_u32() == v),
-            FilterSet::DefaultLayoutFeatures => DEFAULT_LAYOUT_FEATURES
-                .iter()
-                .any(|t| Tag::new(t).to_u32() == v),
+            FilterSet::DefaultLayoutFeatures => default_layout_features().contains(v),
             FilterSet::Custom(s) => s.contains(v),
         }
     }
@@ -167,6 +165,8 @@ pub struct Plan {
     pub(crate) inert_gvar: bool,
     /// The number of glyphs of the source font.
     pub(crate) source_glyphs: u32,
+    /// The factor of the table size estimates ([`crate::room::scale`]).
+    pub(crate) room_scale: f64,
     pub(crate) layout: PlanLayout,
     /// The glyphs after the cmap closure (`_glyphset_cmaped`).
     pub(crate) glyphset_cmaped: RangeSet,
@@ -594,6 +594,7 @@ impl Plan {
             },
             inert_gvar,
             source_glyphs: num_glyphs,
+            room_scale: 0.0,
             layout: PlanLayout {
                 layout_features: FilterSet::from_input(input, SetKind::LayoutFeatures),
                 layout_scripts: input.set(SetKind::LayoutScripts).clone(),
@@ -892,16 +893,12 @@ impl Plan {
                 let ops = i64::try_from(cur.len())
                     .unwrap_or(i64::MAX)
                     .saturating_mul(limits::MAX_COMPOSITE_OPERATIONS_PER_GLYPH);
-                for gid in cur.iter() {
-                    add_gid_and_children_csr(
-                        &a.glyf_edges,
-                        &a.glyf_byte_lens,
-                        gid,
-                        &mut p.glyphset,
-                        ops,
-                        &mut budget,
-                        0,
-                    );
+                if cur.len() <= FEW_GLYPHS {
+                    close_glyphs(a, &cur, &mut p.glyphset, ops, &mut budget);
+                } else {
+                    let mut keep = BitSet::from_range_set(&p.glyphset);
+                    close_glyphs(a, &cur, &mut keep, ops, &mut budget);
+                    p.glyphset = keep.to_range_set();
                 }
                 if budget < 0 {
                     return Err(SubsetError::Limit {
@@ -963,6 +960,11 @@ impl Plan {
             } else {
                 n
             };
+        // Every kept glyph has one entry in the list.
+        p.room_scale = crate::room::scale(
+            num_glyphs,
+            u32::try_from(new_to_old.len()).unwrap_or(u32::MAX),
+        );
         p.glyphs = GlyphMap::new(new_to_old, num_glyphs);
         let cff2 = Tag::new(b"CFF2");
         if font.table(cff2).is_some()
@@ -1014,17 +1016,20 @@ impl Plan {
             p.layout.used_mark_sets = layout::gdef::used_mark_sets(gdef, &p.layout.glyphset_gsub);
             let copied_gdef = no_subset.contains(Tag::new(b"GDEF").to_u32());
             let gpos_data = font.table(Tag::new(b"GPOS")).unwrap_or(&[]);
-            let gpos_has_var_format =
-                tag_kept(b"GPOS") && gpos_data.windows(2).any(|word| word == [0x80, 0x00]);
+            // The scans read whole tables, so that they run only for a font
+            // whose GDEF has a variation store.
+            let varied =
+                (!pinned || !p.var.n.pinned_at_default) && layout::gdef::has_var_store(gdef);
+            let gpos_has_var_format = varied
+                && tag_kept(b"GPOS")
+                && gpos_data.windows(2).any(|word| word == [0x80, 0x00]);
             let math_data = font.table(Tag::new(b"MATH")).unwrap_or(&[]);
             let copied_math = no_subset.contains(Tag::new(b"MATH").to_u32());
-            let math_has_var_format = tag_kept(b"MATH")
+            let math_has_var_format = varied
+                && tag_kept(b"MATH")
                 && (!copied_gdef || !copied_math)
                 && math_data.windows(2).any(|word| word == [0x80, 0x00]);
-            if (!pinned || !p.var.n.pinned_at_default)
-                && layout::gdef::has_var_store(gdef)
-                && (!copied_gdef || gpos_has_var_format || math_has_var_format)
-            {
+            if varied && (!copied_gdef || gpos_has_var_format || math_has_var_format) {
                 let mut indices = if gpos_has_var_format {
                     layout::gpos::retained_variation_indices(
                         gpos_data,
@@ -1392,6 +1397,29 @@ pub(crate) struct Unicodes {
     pub os2_max_cp: u32,
 }
 
+/// The characters of the cmap and their glyphs (`collect_mapping`),
+/// ascending.
+fn cmap_pairs(cmap: &CmapAccel<'_>) -> Vec<(u32, u32)> {
+    let mut pairs: Vec<(u32, u32)> = Vec::new();
+    // The last glyph of each character that did not come in order.
+    let mut later: BTreeMap<u32, u32> = BTreeMap::new();
+    cmap.collect_mapping_with(&mut RangeSet::new(), |cp, gid| {
+        if cp == INVALID {
+            // Not a member of any set.
+        } else if pairs.last().is_none_or(|p| p.0 < cp) {
+            pairs.push((cp, gid));
+        } else {
+            later.insert(cp, gid);
+        }
+    });
+    if !later.is_empty() {
+        pairs.retain(|p| !later.contains_key(&p.0));
+        pairs.extend(later);
+        pairs.sort_unstable();
+    }
+    pairs
+}
+
 /// `_populate_unicodes_to_retain` for the characters `unicodes` (after
 /// `_unicode_closure`) and the requested glyphs `glyphs`, with the
 /// prepared value's map when there is one (`plan->accelerator`).
@@ -1420,23 +1448,30 @@ pub(crate) fn populate_unicodes(
         }
     } else if let Some(a) = accel {
         if unicodes.len() < a.cmap_unicode_count && glyphs.len() < a.cmap_unicode_count {
+            let most = glyphs.len().saturating_add(unicodes.len());
+            list.reserve(usize::try_from(most.min(a.cmap_unicode_count)).unwrap_or(0));
             for gid in glyphs.iter() {
                 a.for_each_unicode_of_gid(gid, |cp| list.push((cp, gid)));
             }
-            let added = RangeSet::from_values(list.iter().map(|p| p.0));
-            for cp in unicodes.iter().filter(|cp| !added.contains(*cp)) {
-                if let Some(gid) = a.gid_for_cp(cp).filter(|&g| g != INVALID) {
-                    list.push((cp, gid));
+            if !unicodes.is_empty() {
+                let added = RangeSet::from_values(list.iter().map(|p| p.0));
+                for cp in unicodes.iter().filter(|cp| !added.contains(*cp)) {
+                    if let Some(gid) = a.gid_for_cp(cp).filter(|&g| g != INVALID) {
+                        list.push((cp, gid));
+                    }
                 }
             }
             list.sort_unstable();
         } else {
+            let most = glyphs.len().saturating_add(unicodes.len());
+            list.reserve(usize::try_from(most.min(a.cmap_unicode_count)).unwrap_or(0));
+            let mut wanted = unicodes.cursor();
             for (start, end) in a.unicodes.ranges() {
                 for cp in start..=end {
                     let Some(gid) = a.gid_for_cp(cp).filter(|&g| g != INVALID) else {
                         continue;
                     };
-                    if !unicodes.contains(cp) && !glyphs.contains(gid) {
+                    if !wanted.contains(cp) && !glyphs.contains(gid) {
                         continue;
                     }
                     list.push((cp, gid));
@@ -1450,15 +1485,15 @@ pub(crate) fn populate_unicodes(
             glyphset_gsub.add_range(start, end.min(num_glyphs.saturating_sub(1)));
         }
     } else {
-        let mut cmap_unicodes = RangeSet::new();
-        let mut mapping = BTreeMap::new();
-        cmap.collect_mapping(&mut cmap_unicodes, &mut mapping);
-        for (a, b) in cmap_unicodes.ranges() {
-            for cp in a..=b {
-                let gid = mapping.get(&cp).copied().unwrap_or(INVALID);
-                if gid == INVALID || (!unicodes.contains(cp) && !glyphs.contains(gid)) {
-                    continue;
-                }
+        let small = glyphs.is_empty() || glyphs.max() <= 0xFFFF;
+        let kept_glyphs = (small && !glyphs.is_inverted()).then(|| BitSet::from_range_set(glyphs));
+        let is_kept = |gid: u32| match &kept_glyphs {
+            Some(bits) => bits.has(gid),
+            None => glyphs.contains(gid),
+        };
+        let mut wanted = unicodes.cursor();
+        for (cp, gid) in cmap_pairs(cmap) {
+            if gid != INVALID && (is_kept(gid) || wanted.contains(cp)) {
                 list.push((cp, gid));
             }
         }
@@ -1471,10 +1506,27 @@ pub(crate) fn populate_unicodes(
         }
     }
     let mut kept = RangeSet::new();
-    list.iter().for_each(|&(cp, g)| {
-        kept.add(cp);
-        glyphset_gsub.add(g);
-    });
+    let mut run: Option<(u32, u32)> = None;
+    for &(cp, _) in &list {
+        run = Some(match run {
+            Some((a, b)) if b.wrapping_add(1) == cp => (a, cp),
+            Some((a, b)) => {
+                kept.add_range(a, b);
+                (cp, cp)
+            }
+            None => (cp, cp),
+        });
+    }
+    if let Some((a, b)) = run {
+        kept.add_range(a, b);
+    }
+    if list.len() >= 64 && list.iter().all(|p| p.1 <= 0xFFFF) {
+        // Glyphs of ascending characters are in no order.
+        BitSet::from_values(list.iter().map(|p| p.1))
+            .for_each_range(|a, b| glyphset_gsub.add_range(a, b));
+    } else {
+        list.iter().for_each(|&(_, g)| glyphset_gsub.add(g));
+    }
     let (os2_min_cp, os2_max_cp) = (kept.min(), kept.max());
     // Variation selectors have no glyph but are kept; the OS/2 range is
     // taken before they are added.
@@ -1507,13 +1559,101 @@ pub(crate) fn unicode_closure(unicodes: &RangeSet, bidi: bool) -> RangeSet {
     if !bidi || out.is_inverted() {
         return out;
     }
-    for cp in unicodes.iter() {
-        let m = sofel_unicode::mirroring(cp);
-        if m != cp {
-            out.add(m);
+    let mut spans = MIRRORED.iter().peekable();
+    for (first, last) in unicodes.ranges() {
+        while spans.next_if(|s| s.1 < first).is_some() {}
+        for &(a, b) in spans.clone().take_while(|s| s.0 <= last) {
+            for cp in a.max(first)..=b.min(last) {
+                let m = sofel_unicode::mirroring(cp);
+                if m != cp {
+                    out.add(m);
+                }
+            }
         }
     }
     out
+}
+
+/// Ranges outside of which no character has a mirrored one.
+const MIRRORED: [(u32, u32); 12] = [
+    (0x0028, 0x00BB),
+    (0x0F3A, 0x0F3D),
+    (0x169B, 0x169C),
+    (0x2039, 0x208E),
+    (0x2208, 0x232A),
+    (0x2768, 0x27EF),
+    (0x2983, 0x2AFA),
+    (0x2BFE, 0x2BFE),
+    (0x2E02, 0x2E63),
+    (0x3008, 0x301B),
+    (0xFE59, 0xFF63),
+    (0x1_DB03, 0x1_DB10),
+];
+
+/// Up to this many glyphs are added to a [`RangeSet`] without bits.
+const FEW_GLYPHS: u64 = 64;
+
+/// A set that glyphs are added to.
+trait Keep {
+    /// Adds `v`, and tells whether it was missing.
+    fn insert(&mut self, v: u32) -> bool;
+    /// Adds the range when it is known that none of it is in the set.
+    fn add_new_range(&mut self, first: u32, last: u32) -> bool;
+}
+
+impl Keep for RangeSet {
+    fn insert(&mut self, v: u32) -> bool {
+        RangeSet::insert(self, v)
+    }
+
+    fn add_new_range(&mut self, first: u32, last: u32) -> bool {
+        let new = self.is_empty() || self.max() < first;
+        if new {
+            self.add_range(first, last);
+        }
+        new
+    }
+}
+
+impl Keep for BitSet {
+    fn insert(&mut self, v: u32) -> bool {
+        BitSet::insert(self, v)
+    }
+
+    fn add_new_range(&mut self, first: u32, last: u32) -> bool {
+        let new = !self.intersects_range(first, last);
+        if new {
+            self.add_range(first, last);
+        }
+        new
+    }
+}
+
+/// Adds the glyphs of `cur` and their components to `keep`.
+fn close_glyphs(
+    a: &crate::prepared::Accel,
+    cur: &RangeSet,
+    keep: &mut impl Keep,
+    ops: i64,
+    budget: &mut i64,
+) {
+    for (first, last) in cur.ranges() {
+        // Simple glyphs that follow each other are added together.
+        if a.glyf_edges.none_in(first, last) && ops > 0 && keep.add_new_range(first, last) {
+            let len: u64 = a
+                .glyf_byte_lens
+                .get(first as usize..=last as usize)
+                .unwrap_or(&[])
+                .iter()
+                .map(|&n| u64::from(n))
+                .sum();
+            *budget = budget.saturating_sub(i64::try_from(len).unwrap_or(i64::MAX));
+            continue;
+        }
+        for gid in first..=last {
+            add_gid_and_children_csr(&a.glyf_edges, &a.glyf_byte_lens, gid, keep, ops, budget, 0);
+        }
+    }
 }
 
 /// `_glyf_add_gid_and_children` over [`CsrGraph`].
@@ -1521,15 +1661,14 @@ fn add_gid_and_children_csr(
     edges: &CsrGraph,
     lens: &[u32],
     gid: u32,
-    keep: &mut RangeSet,
+    keep: &mut impl Keep,
     ops: i64,
     budget: &mut i64,
     depth: u32,
 ) -> i64 {
-    if keep.contains(gid) {
+    if !keep.insert(gid) {
         return ops;
     }
-    keep.add(gid);
     let byte_len = lens.get(gid as usize).copied().unwrap_or(0);
     *budget = budget.saturating_sub(i64::from(byte_len));
     if *budget < 0 {
@@ -1680,4 +1819,36 @@ fn layout_conditions_match(
                 })
             })
         })
+}
+
+#[cfg(test)]
+mod mirrored_tests {
+    use super::*;
+
+    #[test]
+    fn adr0404_i1_mirrored_ranges_cover_the_data() {
+        for cp in 0..=0x10_FFFF {
+            assert!(
+                sofel_unicode::mirroring(cp) == cp
+                    || MIRRORED.iter().any(|&(a, b)| a <= cp && cp <= b),
+                "{cp:x}"
+            );
+        }
+        assert!(MIRRORED.is_sorted_by(|a, b| a.1 < b.0));
+    }
+
+    #[test]
+    fn adr0404_i1_closure_is_that_of_every_character() {
+        for set in [
+            RangeSet::from_values([0x28, 0x5B, 0x5C, 0x2039, 0x3008, 0xFF62, 0x1_DB03]),
+            RangeSet::from_values(0..0x1_E000),
+            RangeSet::from_values((0..0x1_E000).step_by(3)),
+            RangeSet::from_values(0x2209..0x2210),
+        ] {
+            let mut want = set.clone();
+            set.iter()
+                .for_each(|cp| want.add(sofel_unicode::mirroring(cp)));
+            assert_eq!(unicode_closure(&set, true), want);
+        }
+    }
 }

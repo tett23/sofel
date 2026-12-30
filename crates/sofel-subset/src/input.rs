@@ -238,8 +238,59 @@ pub const DEFAULT_LAYOUT_FEATURES: &[&[u8; 4]] = &[
     b"dist", b"abvm", b"blwm",
 ];
 
-fn tag_set(tags: &[&[u8; 4]]) -> RangeSet {
-    RangeSet::from_values(tags.iter().map(|t| Tag::new(t).to_u32()))
+/// The tags as ranges, ascending, disjoint and not adjacent; the second
+/// value is the number of ranges, which may be fewer than the tags.
+// Only evaluated for constants, where an index out of bounds stops the
+// build; `get` on slices is not enough to write to `out` there.
+#[allow(clippy::indexing_slicing)]
+const fn tag_ranges<const N: usize>(tags: &[&[u8; 4]]) -> ([(u32, u32); N], usize) {
+    let mut out = [(u32::MAX, u32::MAX); N];
+    let mut len = 0usize;
+    let mut i = 0usize;
+    while i < tags.len() {
+        let v = u32::from_be_bytes(*tags[i]);
+        let mut at = 0usize;
+        while at < len && out[at].0 < v {
+            at = at.wrapping_add(1);
+        }
+        if at == len || out[at].0 != v {
+            let mut j = len;
+            while j > at {
+                out[j] = out[j.wrapping_sub(1)];
+                j = j.wrapping_sub(1);
+            }
+            out[at] = (v, v);
+            len = len.wrapping_add(1);
+        }
+        i = i.wrapping_add(1);
+    }
+    // Tags of adjacent values share a range.
+    let mut merged = 0usize;
+    let mut i = 0usize;
+    while i < len {
+        if merged != 0 && out[merged.wrapping_sub(1)].1.wrapping_add(1) == out[i].0 {
+            out[merged.wrapping_sub(1)].1 = out[i].1;
+        } else {
+            out[merged] = out[i];
+            merged = merged.wrapping_add(1);
+        }
+        i = i.wrapping_add(1);
+    }
+    (out, merged)
+}
+
+static DROP_RANGES: ([(u32, u32); 17], usize) = tag_ranges(&DEFAULT_DROP_TABLES);
+static NO_SUBSET_RANGES: ([(u32, u32); 5], usize) = tag_ranges(&DEFAULT_NO_SUBSET_TABLES);
+static FEATURE_RANGES: ([(u32, u32); DEFAULT_LAYOUT_FEATURES.len()], usize) =
+    tag_ranges(DEFAULT_LAYOUT_FEATURES);
+
+fn static_set<const N: usize>(r: &'static ([(u32, u32); N], usize)) -> RangeSet {
+    RangeSet::from_static(r.0.get(..r.1).unwrap_or(&[]))
+}
+
+/// [`DEFAULT_LAYOUT_FEATURES`] as a set.
+pub(crate) fn default_layout_features() -> RangeSet {
+    static_set(&FEATURE_RANGES)
 }
 
 impl Default for Input {
@@ -256,9 +307,9 @@ impl Input {
         let mut sets = Sets::default();
         sets.name_ids.add_range(0, 6);
         sets.name_languages.add(0x409);
-        sets.drop_tables = tag_set(&DEFAULT_DROP_TABLES);
-        sets.no_subset_tables = tag_set(&DEFAULT_NO_SUBSET_TABLES);
-        sets.layout_features = tag_set(DEFAULT_LAYOUT_FEATURES);
+        sets.drop_tables = static_set(&DROP_RANGES);
+        sets.no_subset_tables = static_set(&NO_SUBSET_RANGES);
+        sets.layout_features = static_set(&FEATURE_RANGES);
         sets.layout_scripts = RangeSet::all();
         sets.default_mask = Sets::MASK_NO_SUBSET | Sets::MASK_DROP | Sets::MASK_FEATURES;
         Input {
@@ -440,5 +491,22 @@ impl Input {
             self.name_overrides.insert(ids, text);
         }
         self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn adr0404_i1_default_sets_equal_the_sets_of_their_tags() {
+        for (kind, tags) in [
+            (SetKind::DropTables, &DEFAULT_DROP_TABLES[..]),
+            (SetKind::NoSubsetTables, &DEFAULT_NO_SUBSET_TABLES[..]),
+            (SetKind::LayoutFeatures, DEFAULT_LAYOUT_FEATURES),
+        ] {
+            let built = RangeSet::from_values(tags.iter().map(|t| Tag::new(t).to_u32()));
+            assert_eq!(*Input::new().set(kind), built);
+        }
     }
 }

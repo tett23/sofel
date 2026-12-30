@@ -56,21 +56,65 @@ impl BitSet {
     /// The members as a [`RangeSet`].
     pub fn to_range_set(&self) -> RangeSet {
         let mut r = RangeSet::new();
-        let mut start: Option<(u32, u32)> = None;
-        for v in self.iter() {
-            start = match start {
-                Some((a, z)) if z.wrapping_add(1) == v => Some((a, v)),
-                Some((a, z)) => {
-                    r.add_range(a, z);
-                    Some((v, v))
-                }
-                None => Some((v, v)),
-            };
-        }
-        if let Some((a, z)) = start {
-            r.add_range(a, z);
-        }
+        self.for_each_range(|a, b| r.add_range(a, b));
         r
+    }
+
+    /// The members from `a` to `b`, ascending.
+    pub fn for_each_in(&self, a: u32, b: u32, mut f: impl FnMut(u32)) {
+        if a > b {
+            return;
+        }
+        let ((first, lo), (last, hi)) = (split(a), split(b));
+        let words = self.words.get(first..).unwrap_or(&[]);
+        let count = last.saturating_sub(first).saturating_add(1);
+        let mut mask = u64::MAX << lo;
+        for (i, &word) in (first..).zip(words.iter().take(count)) {
+            if i == last {
+                mask &= u64::MAX >> 63u32.wrapping_sub(hi);
+            }
+            let mut rest = word & mask;
+            mask = u64::MAX;
+            let base = u32::try_from(i).unwrap_or(0).wrapping_mul(64);
+            while rest != 0 {
+                f(base.wrapping_add(rest.trailing_zeros()));
+                rest &= rest.wrapping_sub(1);
+            }
+        }
+    }
+
+    /// The members as ranges, ascending and not adjacent.
+    pub fn for_each_range(&self, mut f: impl FnMut(u32, u32)) {
+        let mut cur: Option<(u32, u32)> = None;
+        for (i, &word) in (0u32..).zip(&self.words) {
+            let base = i.wrapping_mul(64);
+            let mut rest = word;
+            while rest != 0 {
+                let at = rest.trailing_zeros();
+                let ones = (!(rest >> at))
+                    .trailing_zeros()
+                    .min(64u32.saturating_sub(at));
+                let a = base.wrapping_add(at);
+                let b = a.wrapping_add(ones).wrapping_sub(1);
+                cur = Some(match cur {
+                    Some((s, e)) if e.wrapping_add(1) == a => (s, b),
+                    Some((s, e)) => {
+                        f(s, e);
+                        (a, b)
+                    }
+                    None => (a, b),
+                });
+                let next = at.wrapping_add(ones);
+                rest = if next >= 64 {
+                    0
+                } else {
+                    rest & (u64::MAX << next)
+                };
+            }
+        }
+        if let Some((s, e)) = cur {
+            f(s, e);
+        }
     }
 
     /// A set of the values of `it`.
@@ -81,6 +125,7 @@ impl BitSet {
     }
 
     /// Whether `v` is a member (`has`).
+    #[inline]
     pub fn has(&self, v: u32) -> bool {
         let (w, b) = split(v);
         self.words.get(w).is_some_and(|x| x >> b & 1 == 1)
@@ -93,6 +138,7 @@ impl BitSet {
 
     /// Adds `v` and returns whether it was newly added; values above the
     /// cap are ignored and return `false`.
+    #[inline]
     pub fn insert(&mut self, v: u32) -> bool {
         if v > CAP {
             return false;
@@ -138,6 +184,15 @@ impl BitSet {
             }
         }
         self.pop = self.pop.saturating_add(added);
+    }
+
+    /// Adds the members of `other` in `a..=b`.
+    pub fn add_range_of(&mut self, other: &BitSet, a: u32, b: u32) {
+        let mut g = other.next(a.wrapping_sub(1));
+        while g <= b && g != INVALID {
+            self.add(g);
+            g = other.next(g);
+        }
     }
 
     /// Removes `v` (`del`).
@@ -225,6 +280,7 @@ impl BitSet {
 
     /// The smallest member greater than `v`, or the smallest member when
     /// `v` is [`INVALID`]; [`INVALID`] when there is none (`next`).
+    #[inline]
     pub fn next(&self, v: u32) -> u32 {
         let from = if v == INVALID {
             0
@@ -276,15 +332,8 @@ impl BitSet {
         let n = self.words.len().min(other.words.len());
         let mut added = 0u64;
         for (a, &b) in self.words.iter_mut().take(n).zip(other.words.iter()) {
-            if b == 0 {
-                continue;
-            }
-            let old = *a;
-            let new = old | b;
-            if new != old {
-                *a = new;
-                added = added.saturating_add(u64::from((new ^ old).count_ones()));
-            }
+            added = added.wrapping_add(u64::from((b & !*a).count_ones()));
+            *a |= b;
         }
         self.pop = self.pop.saturating_add(added);
     }
@@ -337,26 +386,29 @@ impl BitSet {
         let Some(last) = last_non_zero else {
             return;
         };
+        let both = a
+            .words
+            .iter()
+            .zip(&b.words)
+            .take(last.saturating_add(1))
+            .map(|(&wa, &wb)| wa & wb);
+        if self.pop == 0 {
+            // Every bit is new.
+            self.words.clear();
+            self.words.extend(both);
+            self.pop = self
+                .words
+                .iter()
+                .fold(0, |n, w| n.wrapping_add(u64::from(w.count_ones())));
+            return;
+        }
         if self.words.len() <= last {
             self.words.resize(last.saturating_add(1), 0);
         }
         let mut added = 0u64;
-        for (dst, (&wa, &wb)) in self.words.iter_mut().zip(
-            a.words
-                .iter()
-                .zip(b.words.iter())
-                .take(last.saturating_add(1)),
-        ) {
-            let m = wa & wb;
-            if m == 0 {
-                continue;
-            }
-            let old = *dst;
-            let new = old | m;
-            if new != old {
-                *dst = new;
-                added = added.saturating_add(u64::from((new ^ old).count_ones()));
-            }
+        for (dst, m) in self.words.iter_mut().zip(both) {
+            added = added.wrapping_add(u64::from((m & !*dst).count_ones()));
+            *dst |= m;
         }
         self.pop = self.pop.saturating_add(added);
     }

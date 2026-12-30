@@ -138,6 +138,8 @@ pub struct HbIndex<'a> {
     count: u32,
     off_size: u8,
     count_len: u8,
+    /// The last offset.
+    last: u32,
 }
 
 impl<'a> HbIndex<'a> {
@@ -149,6 +151,21 @@ impl<'a> HbIndex<'a> {
             count: 0,
             off_size: 0,
             count_len: 2,
+            last: 0,
+        }
+    }
+
+    /// The same INDEX of `data`, which has the bytes of the table the
+    /// INDEX was read from (else its objects are not the same). Without
+    /// data, an INDEX can be kept while the table is not borrowed.
+    pub const fn with_data<'b>(&self, data: &'b [u8]) -> HbIndex<'b> {
+        HbIndex {
+            data,
+            at: self.at,
+            count: self.count,
+            off_size: self.off_size,
+            count_len: self.count_len,
+            last: self.last,
         }
     }
 
@@ -173,6 +190,7 @@ impl<'a> HbIndex<'a> {
             count,
             off_size: 0,
             count_len,
+            last: 0,
         };
         if count == 0 {
             return Some(index);
@@ -190,8 +208,8 @@ impl<'a> HbIndex<'a> {
         if !sc.check_array(add(off_at, 1), u32::from(off_size), count1) {
             return None;
         }
-        let last = index.offset_at(count);
-        sc.check_range(index.data_base(), u64::from(last))
+        index.last = index.offset_at(count);
+        sc.check_range(index.data_base(), u64::from(index.last))
             .then_some(index)
     }
 
@@ -224,6 +242,35 @@ impl<'a> HbIndex<'a> {
             .map_or(0, |b| b.iter().fold(0u32, |v, &x| (v << 8) | u32::from(x)))
     }
 
+    /// Offsets `i` and `i + 1`; `i` is below the count.
+    #[inline]
+    fn offsets_at(&self, i: u32) -> (u32, u32) {
+        let size = usize::from(self.off_size);
+        let pair = pos(self.at).and_then(|at| {
+            let at = at
+                .checked_add(usize::from(self.count_len))?
+                .checked_add(1)?
+                .checked_add(to_usize(i).checked_mul(size)?)?;
+            self.data.get(at..at.checked_add(size.checked_mul(2)?)?)
+        });
+        match pair {
+            Some(&[a, b]) => (u32::from(a), u32::from(b)),
+            Some(&[a, b, c, d]) => (
+                u32::from(u16::from_be_bytes([a, b])),
+                u32::from(u16::from_be_bytes([c, d])),
+            ),
+            Some(&[a, b, c, d, e, f]) => (
+                u32::from_be_bytes([0, a, b, c]),
+                u32::from_be_bytes([0, d, e, f]),
+            ),
+            Some(&[a, b, c, d, e, f, g, h]) => (
+                u32::from_be_bytes([a, b, c, d]),
+                u32::from_be_bytes([e, f, g, h]),
+            ),
+            _ => (self.offset_at(i), self.offset_at(i.saturating_add(1))),
+        }
+    }
+
     /// `data_base`: one byte before the object data.
     fn data_base(&self) -> i64 {
         let array = u32::from(self.off_size).wrapping_mul(self.count.wrapping_add(1));
@@ -238,9 +285,8 @@ impl<'a> HbIndex<'a> {
         if i >= self.count {
             return None;
         }
-        let off0 = self.offset_at(i);
-        let off1 = self.offset_at(i.checked_add(1)?);
-        if off1 < off0 || off1 > self.offset_at(self.count) {
+        let (off0, off1) = self.offsets_at(i);
+        if off1 < off0 || off1 > self.last {
             return None;
         }
         let at = add(self.data_base(), u64::from(off0));
@@ -281,7 +327,7 @@ impl<'a> HbIndex<'a> {
             u64::from(self.count_len)
                 .saturating_add(1)
                 .saturating_add(u64::from(array))
-                .saturating_add(u64::from(self.offset_at(self.count).wrapping_sub(1)))
+                .saturating_add(u64::from(self.last.wrapping_sub(1)))
         };
         let low = u32::try_from(size & 0xFFFF_FFFF).unwrap_or(0);
         i32::from_ne_bytes(low.to_ne_bytes())
@@ -1309,6 +1355,15 @@ impl<'a> HbFdSelect<'a> {
             data: &[],
             at: 0,
             format: 0xFF,
+        }
+    }
+
+    /// The same FDSelect of `data` (see [`HbIndex::with_data`]).
+    pub const fn with_data<'b>(&self, data: &'b [u8]) -> HbFdSelect<'b> {
+        HbFdSelect {
+            data,
+            at: self.at,
+            format: self.format,
         }
     }
 

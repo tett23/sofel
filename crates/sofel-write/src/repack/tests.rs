@@ -340,7 +340,7 @@ fn finish(c: Serializer) -> (Vec<Object>, bool) {
     let packed = c.end().unwrap();
     let overflow = packed.resolve() == Err(Errors::OFFSET_OVERFLOW);
     let objs = match packed {
-        Packed::Graph(o) => with_resolved_offsets(&o),
+        Packed::Graph(o) => with_resolved_offsets(o),
         Packed::Root(_) => panic!("no objects"),
     };
     (objs, overflow)
@@ -1577,7 +1577,7 @@ fn test_serialize() {
     let c = ser(populate_serializer_simple);
     let packed = c.end().unwrap();
     let expected = packed.resolve().unwrap();
-    let g = Graph::create(&with_resolved_offsets(packed.objects())).unwrap();
+    let g = Graph::create(&with_resolved_offsets(packed.objects().to_vec())).unwrap();
     assert_eq!(serialize(&g).unwrap(), expected);
 }
 
@@ -1627,7 +1627,7 @@ fn test_will_overflow_records() {
 }
 
 fn resolve(c: Serializer, tag: u32, max_rounds: u32) -> Result<Vec<u8>, GraphError> {
-    resolve_overflows(&finish(c).0, tag, max_rounds, false)
+    resolve_overflows(finish(c).0, tag, max_rounds, false)
 }
 
 #[test]
@@ -1671,7 +1671,7 @@ fn test_resolve_overflows_via_space_assignment() {
 fn test_resolve_overflows_via_isolation() {
     let (objs, overflow) = finish(ser(populate_serializer_with_isolation_overflow));
     assert!(overflow);
-    let out = resolve_overflows(&objs, GSUB, 0, false).unwrap();
+    let out = resolve_overflows(objs.clone(), GSUB, 0, false).unwrap();
     assert_eq!(out.len(), 1 + 10000 + 60000 + 1 + 1 + 4 + 3 * 2);
 }
 
@@ -1718,7 +1718,7 @@ fn test_resolve_overflows_via_isolating_16bit_space_2() {
 fn test_resolve_overflows_via_isolation_spaces() {
     let (objs, overflow) = finish(ser(populate_serializer_with_isolation_overflow_spaces));
     assert!(overflow);
-    let out = resolve_overflows(&objs, GSUB, 0, false).unwrap();
+    let out = resolve_overflows(objs.clone(), GSUB, 0, false).unwrap();
     assert_eq!(out.len(), 3 + 2 * 60000 + 2 * 4 + 2 * 2);
 }
 
@@ -1726,7 +1726,7 @@ fn test_resolve_overflows_via_isolation_spaces() {
 fn test_resolve_mixed_overflows_via_isolation_spaces() {
     let (objs, overflow) = finish(ser(populate_serializer_with_24_and_32_bit_offsets));
     assert!(overflow);
-    let out = resolve_overflows(&objs, GSUB, 0, false).unwrap();
+    let out = resolve_overflows(objs.clone(), GSUB, 0, false).unwrap();
     assert_eq!(out.len(), 7 + 4 * 40000 + 2 * 4 + 4 * 3 + 4 * 2);
 }
 
@@ -2199,7 +2199,7 @@ fn test_resolve_shared_overflow_vertex_limit() {
 
 #[test]
 fn test_32bit_roots_traversal() {
-    let (mut g, leaf1, leaf2, mid) = {
+    let (g, leaf1, leaf2, mid) = {
         let mut c = Serializer::new();
         let leaf1 = add_object(b"l1", &mut c);
         let leaf2 = add_object(b"l2", &mut c);
@@ -2230,7 +2230,7 @@ fn test_32bit_roots_traversal() {
     add_offset(a, &mut c2);
     add_wide_offset(a, &mut c2);
     c2.pop_pack(false);
-    let mut g2 = graph(c2);
+    let g2 = graph(c2);
     let mut roots2 = HbSet::new();
     let root2 = g2.root_idx();
     assert!(g2.find_32bit_roots(root2, &mut roots2).is_ok());
@@ -2329,7 +2329,7 @@ fn test_pair_pos_format_2_sanitize_size_overflow() {
 #[test]
 fn test_invalid_link_position() {
     let packed = ser(populate_serializer_simple).end().unwrap();
-    let mut objs = with_resolved_offsets(packed.objects());
+    let mut objs = with_resolved_offsets(packed.objects().to_vec());
     let mut g = Graph::create(&objs).unwrap();
     let root = g.root_idx();
     g.vm(root).unwrap().real_links[0].position = u32::MAX;

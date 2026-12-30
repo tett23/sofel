@@ -24,6 +24,7 @@ mod args;
 mod bits;
 mod cmap_accel;
 mod error;
+mod idmap;
 mod input;
 mod instance;
 mod layout;

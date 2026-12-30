@@ -23,6 +23,8 @@ const MAXP: Tag = Tag::new(b"maxp");
 const MAXP_WIDE: Tag = Tag::new(b"MAXP");
 
 const HEADER_SIZE: usize = 10;
+/// `sofel_read::glyf::validate` rejects this many contours or more.
+const MAX_CONTOURS: usize = 0xFFF;
 
 const ARG_1_AND_2_ARE_WORDS: u16 = 0x0001;
 const WE_HAVE_A_SCALE: u16 = 0x0008;
@@ -39,6 +41,34 @@ const FLAG_Y_SHORT: u8 = 0x04;
 const FLAG_X_SAME: u8 = 0x10;
 const FLAG_Y_SAME: u8 = 0x20;
 const FLAG_OVERLAP_SIMPLE: u8 = 0x40;
+
+/// The bytes of a point's coordinates, by its flag shifted right by one:
+/// bits 0 and 1 are the short flags, bits 3 and 4 the same flags.
+// In range: `i` is below the length.
+#[allow(clippy::indexing_slicing)]
+const COORD_SIZES: [u8; 32] = {
+    let mut out = [0u8; 32];
+    let mut i = 0usize;
+    while i < 32 {
+        let x = if i & 1 != 0 {
+            1
+        } else if i & 8 == 0 {
+            2
+        } else {
+            0
+        };
+        let y = if i & 2 != 0 {
+            1
+        } else if i & 16 == 0 {
+            2
+        } else {
+            0
+        };
+        out[i] = x + y;
+        i += 1;
+    }
+    out
+};
 
 /// HarfBuzz's head view: `indexToLocFormat` and `glyphDataFormat` as
 /// unsigned 16-bit values (`HBUINT16`), zero when head fails the
@@ -151,8 +181,26 @@ impl<'a> GlyfAccel<'a> {
                 ..empty
             };
         }
+        let (start, end) = self.range(gid);
+        if start > end || end > self.glyf.len() {
+            return empty;
+        }
+        let glyph = Glyph::new(self.glyf.get(start..end).unwrap_or(&[]), self.extended);
+        if trim {
+            Glyph::new(glyph.trim_padding(), self.extended)
+        } else {
+            glyph
+        }
+    }
+
+    /// The offsets loca gives for `gid`, unchecked; the empty range past
+    /// the last glyph.
+    fn range(&self, gid: u32) -> (usize, usize) {
+        if gid >= self.num_glyphs {
+            return (0, 0);
+        }
         let g = gid as usize;
-        let (start, end) = if self.short {
+        if self.short {
             (
                 u16_at(self.loca, g.saturating_mul(2))
                     .map_or(0, |v| usize::from(v).saturating_mul(2)),
@@ -164,15 +212,6 @@ impl<'a> GlyfAccel<'a> {
                 u32_at(self.loca, g.saturating_mul(4)).map_or(0, |v| v as usize),
                 u32_at(self.loca, g.saturating_mul(4).saturating_add(4)).map_or(0, |v| v as usize),
             )
-        };
-        if start > end || end > self.glyf.len() {
-            return empty;
-        }
-        let glyph = Glyph::new(self.glyf.get(start..end).unwrap_or(&[]), self.extended);
-        if trim {
-            Glyph::new(glyph.trim_padding(), self.extended)
-        } else {
-            glyph
         }
     }
 }
@@ -229,6 +268,54 @@ impl<'a> Glyph<'a> {
             at = (c.flags & MORE_COMPONENTS != 0).then_some(c.at.saturating_add(c.size));
             Some(c)
         })
+    }
+
+    /// The length of [`Self::trim_padding`] of a simple glyph whose trimmed
+    /// bytes pass `sofel_read::glyf::validate`: what both of them read, in
+    /// one walk. `None` for every other glyph.
+    pub fn valid_trimmed_len(&self) -> Option<usize> {
+        if self.kind != Kind::Simple {
+            return None;
+        }
+        let b = self.bytes;
+        let contours = self.contours();
+        if contours >= MAX_CONTOURS {
+            return None;
+        }
+        let ends = b
+            .get(HEADER_SIZE..HEADER_SIZE.saturating_add(contours.saturating_mul(2)))?
+            .as_chunks::<2>()
+            .0;
+        let mut num_points = 0usize;
+        for &e in ends {
+            let e = usize::from(u16::from_be_bytes(e));
+            if e < num_points {
+                return None;
+            }
+            num_points = e.saturating_add(1);
+        }
+        let ins_at = self.ins_len_at();
+        let flags_at = ins_at
+            .saturating_add(2)
+            .saturating_add(usize::from(u16_at(b, ins_at)?));
+        let mut flags = b.get(flags_at..)?.iter();
+        let mut left = num_points;
+        let mut coord_bytes = 0usize;
+        while left != 0 {
+            let flag = *flags.next()?;
+            let mut n = 1usize;
+            if flag & FLAG_REPEAT != 0 {
+                n = usize::from(*flags.next()?).saturating_add(1);
+            }
+            left = left.checked_sub(n)?;
+            let size = COORD_SIZES
+                .get(usize::from(flag >> 1 & 0x1B))
+                .copied()
+                .unwrap_or(0);
+            coord_bytes = coord_bytes.saturating_add(n.saturating_mul(usize::from(size)));
+        }
+        let rest = flags.as_slice().len();
+        (coord_bytes <= rest).then(|| b.len().saturating_sub(rest).saturating_add(coord_bytes))
     }
 
     /// `trim_padding`.
@@ -523,6 +610,15 @@ pub(crate) fn subset(
     if font.hb_head().is_none() {
         return Err(SubsetError::Malformed { tag: HEAD });
     }
+    if !plan.var.instancing()
+        && !plan.flags.has(Flags::NO_HINTING)
+        && !plan.flags.has(Flags::SET_OVERLAPS_FLAG)
+        && !extended
+        && let Some(peak) = copy_glyphs(plan, font, &accel, tables)
+    {
+        s.note_held(peak);
+        return Ok(false);
+    }
     let notdef_outline = plan.flags.has(Flags::NOTDEF_OUTLINE);
     let no_hinting = plan.flags.has(Flags::NO_HINTING);
     let instanced = plan.var.glyf.as_ref().filter(|_| plan.var.instancing());
@@ -666,6 +762,172 @@ pub(crate) fn subset(
         Ok(())
     })?;
     Ok(true)
+}
+
+/// One kept glyph of [`copy_glyphs`].
+#[derive(Clone, Copy)]
+struct Kept {
+    /// Where its bytes start in the source glyf.
+    start: usize,
+    len: usize,
+    composite: bool,
+}
+
+/// [`subset`] for the usual case: glyf outlines written as they are, but
+/// for the component glyph ids. Adds glyf, loca and head to `tables` and
+/// returns the length of glyf; `None`, with nothing added, when a glyph
+/// needs the general path (which also reports what is wrong with it).
+fn copy_glyphs(
+    plan: &Plan,
+    font: &Font<'_>,
+    accel: &GlyfAccel<'_>,
+    tables: &mut Tables,
+) -> Option<usize> {
+    let notdef_outline = plan.flags.has(Flags::NOTDEF_OUTLINE);
+    let trimmed = plan.prepared.as_ref().map(|p| &p.accel().glyf_trimmed);
+    let num_glyphs = output_num_glyphs(plan, font, false);
+    let mut kept: Vec<Kept> = Vec::with_capacity(plan.glyphs.new_to_old.len());
+    let mut total = 0usize;
+    for &(new, old) in &plan.glyphs.new_to_old {
+        let mut k = Kept {
+            start: 0,
+            len: 0,
+            composite: false,
+        };
+        if old != 0 || new != 0 || notdef_outline {
+            let (start, end) = accel.range(old);
+            let source = accel.glyf.get(start..end)?;
+            if !source.is_empty() {
+                let known = trimmed
+                    .and_then(|t| t.get(old as usize))
+                    .copied()
+                    .filter(|&n| n != 0);
+                k.start = start;
+                k.len = match known {
+                    Some(n) => n as usize,
+                    None => {
+                        let glyph = Glyph::new(source, false);
+                        match glyph.kind {
+                            Kind::Simple => glyph.valid_trimmed_len()?,
+                            Kind::Composite => {
+                                k.composite = true;
+                                source.len()
+                            }
+                            // Without contours, but with a header.
+                            Kind::Empty if source.len() >= HEADER_SIZE => source.len(),
+                            Kind::Empty => return None,
+                        }
+                    }
+                };
+            }
+        }
+        total = total.saturating_add(k.len.saturating_add(k.len % 2));
+        kept.push(k);
+    }
+    let short = !plan.force_long_loca && total < 0x1FFFF;
+    let head_src = font.table(HEAD).filter(|h| h.len() >= 52)?;
+    let entry = if short { 2usize } else { 4 };
+    let count = (plan.num_output_glyphs as usize).saturating_add(1);
+    let mut loca: Vec<u8> = Vec::with_capacity(count.saturating_mul(entry));
+    // Repeats `offset` until `loca` has `n` entries.
+    let fill = |loca: &mut Vec<u8>, n: usize, offset: usize| {
+        if short {
+            let v = u16::try_from((offset >> 1) & 0xFFFF)
+                .unwrap_or(0)
+                .to_be_bytes();
+            while loca.len() < n.saturating_mul(2) {
+                loca.extend_from_slice(&v);
+            }
+        } else {
+            let v = u32::try_from(offset & 0xFFFF_FFFF)
+                .unwrap_or(0)
+                .to_be_bytes();
+            while loca.len() < n.saturating_mul(4) {
+                loca.extend_from_slice(&v);
+            }
+        }
+    };
+    let mut written = 0usize;
+    let glyf = tables.push_with(GLYF, |out| -> Result<(), ()> {
+        let base = out.len();
+        out.reserve(total);
+        // Source bytes to copy that follow each other in the output too.
+        let mut run = 0..0usize;
+        fill(&mut loca, 1, 0);
+        for (&(new, _), k) in plan.glyphs.new_to_old.iter().zip(&kept) {
+            fill(&mut loca, (new as usize).saturating_add(1), written);
+            let end = k.start.saturating_add(k.len);
+            if k.composite {
+                out.extend_from_slice(accel.glyf.get(run.clone()).ok_or(())?);
+                run = 0..0;
+                let at = out.len();
+                out.extend_from_slice(accel.glyf.get(k.start..end).ok_or(())?);
+                renumber_components(out.get_mut(at..).ok_or(())?, plan, num_glyphs).ok_or(())?;
+            } else if k.len != 0 {
+                if run.end != k.start {
+                    out.extend_from_slice(accel.glyf.get(run.clone()).ok_or(())?);
+                    run.start = k.start;
+                }
+                run.end = end;
+            }
+            written = written.saturating_add(k.len);
+            if short && k.len % 2 != 0 {
+                out.extend_from_slice(accel.glyf.get(run.clone()).ok_or(())?);
+                run = 0..0;
+                out.push(0);
+                written = written.saturating_add(1);
+            }
+            fill(&mut loca, (new as usize).saturating_add(2), written);
+        }
+        out.extend_from_slice(accel.glyf.get(run).ok_or(())?);
+        if out.len() == base {
+            out.push(0);
+        }
+        Ok(())
+    });
+    let Ok(glyf) = glyf else {
+        tables.remove(GLYF);
+        return None;
+    };
+    fill(&mut loca, count, written);
+    tables.insert(LOCA, &loca);
+    let head = tables.push_with(HEAD, |out| -> Result<(), ()> {
+        let start = out.len();
+        out.extend_from_slice(head_src);
+        let head = out.get_mut(start..).ok_or(())?;
+        head.get_mut(50..52)
+            .ok_or(())?
+            .copy_from_slice(&(if short { 0u16 } else { 1u16 }).to_be_bytes());
+        Ok(())
+    });
+    debug_assert!(head.is_ok());
+    Some(glyf.end.saturating_sub(glyf.start))
+}
+
+/// Renumbers the components of a composite glyph in place; `None` when a
+/// record does not fit or names a glyph the output does not have.
+fn renumber_components(glyph: &mut [u8], plan: &Plan, num_glyphs: u32) -> Option<()> {
+    let mut at = HEADER_SIZE;
+    loop {
+        let c = component_at(glyph, at, false)?;
+        let gid = match plan.new_glyph(c.gid) {
+            Some(n) => {
+                let id = u16::try_from(n & 0xFFFF).unwrap_or(0);
+                glyph
+                    .get_mut(at.saturating_add(2)..at.saturating_add(4))?
+                    .copy_from_slice(&id.to_be_bytes());
+                u32::from(id)
+            }
+            None => c.gid,
+        };
+        if gid >= num_glyphs {
+            return None;
+        }
+        if c.flags & MORE_COMPONENTS == 0 {
+            return Some(());
+        }
+        at = at.saturating_add(c.size);
+    }
 }
 
 /// Whether the output glyf (or GLYF) passes `sofel_read::glyf::validate`

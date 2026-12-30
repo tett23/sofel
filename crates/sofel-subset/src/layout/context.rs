@@ -7,6 +7,8 @@
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
+use crate::idmap::IdMap;
+
 use super::closure::{Closure, LookupClosure};
 use super::common::Sub;
 use super::data::{Cls, Cov, D, n16, n32};
@@ -1305,12 +1307,7 @@ fn write_records(s: &mut Sub<'_, '_>, lookups: RecordSliceView<'_>) -> u32 {
 }
 
 /// `Rule::subset`: `mapping` is the glyph map (`None`) or a class map.
-fn rule_subset(
-    s: &mut Sub<'_, '_>,
-    d: D<'_>,
-    width: u8,
-    klass_map: Option<&BTreeMap<u32, u32>>,
-) -> bool {
+fn rule_subset(s: &mut Sub<'_, '_>, d: D<'_>, width: u8, klass_map: Option<&IdMap>) -> bool {
     let r = rule_view(d, width);
     if r.input_count == 0 {
         return false;
@@ -1341,7 +1338,7 @@ fn rule_set_subset(
     s: &mut Sub<'_, '_>,
     set: D<'_>,
     widths: (u8, u8),
-    klass_map: Option<&BTreeMap<u32, u32>>,
+    klass_map: Option<&IdMap>,
 ) -> bool {
     let snap = s.s.snapshot();
     let count_at = s.s.u16(0);
@@ -1371,12 +1368,7 @@ fn rule_set_subset(
 }
 
 /// `ChainRule::subset`: glyph maps (`None`) or the three class maps.
-fn chain_rule_subset(
-    s: &mut Sub<'_, '_>,
-    d: D<'_>,
-    width: u8,
-    maps: Option<[&BTreeMap<u32, u32>; 3]>,
-) -> bool {
+fn chain_rule_subset(s: &mut Sub<'_, '_>, d: D<'_>, width: u8, maps: Option<[&IdMap; 3]>) -> bool {
     let r = chain_rule_view(d, width);
     let lists = [r.backtrack, r.input, r.lookahead];
     match maps {
@@ -1429,7 +1421,7 @@ fn chain_rule_set_subset(
     s: &mut Sub<'_, '_>,
     set: D<'_>,
     widths: (u8, u8),
-    maps: Option<[&BTreeMap<u32, u32>; 3]>,
+    maps: Option<[&IdMap; 3]>,
 ) -> bool {
     let snap = s.s.snapshot();
     let count_at = s.s.u16(0);
@@ -1501,12 +1493,11 @@ pub(crate) fn context_subset(s: &mut Sub<'_, '_>, st: D<'_>) -> bool {
             let cd_at = s.s.zeros(usize::from(sets.outer));
             let count_at = s.s.zeros(usize::from(sets.width));
             let cov_d = sets.coverage;
-            if !s.serialize_subset_opt(cov_at, sets.outer, cov_d, |s| s.coverage_subset(Cov(cov_d)))
-            {
+            if !s.coverage_child(cov_at, sets.outer, cov_d) {
                 return false;
             }
             let cd = sets.classes;
-            let mut klass_map = BTreeMap::new();
+            let mut klass_map = IdMap::new();
             s.serialize_subset_opt(cd_at, sets.outer, cd, |s| {
                 s.class_def_subset(Cls(cd), Some(&mut klass_map), true, true, None)
             });
@@ -1555,7 +1546,7 @@ pub(crate) fn context_subset(s: &mut Sub<'_, '_>, st: D<'_>) -> bool {
             for off in UintSliceView::new(st, 6, count, width).iter() {
                 let c = st.follow(off);
                 let at = s.s.zeros(usize::from(width));
-                if !s.serialize_subset_opt(at, width, c, |s| s.coverage_subset(Cov(c))) {
+                if !s.coverage_child(at, width, c) {
                     return false;
                 }
             }
@@ -1614,8 +1605,8 @@ pub(crate) fn chain_subset(s: &mut Sub<'_, '_>, st: D<'_>) -> bool {
             let ats = [0; 3].map(|_| s.s.zeros(usize::from(sets.outer)));
             let count_at = s.s.u16(0);
             let cov_d = sets.coverage;
-            s.serialize_subset_opt(cov_at, sets.outer, cov_d, |s| s.coverage_subset(Cov(cov_d)));
-            let mut maps: [BTreeMap<u32, u32>; 3] = Default::default();
+            s.coverage_child(cov_at, sets.outer, cov_d);
+            let mut maps: [IdMap; 3] = Default::default();
             for (j, (at, map)) in ats.iter().zip(maps.iter_mut()).enumerate() {
                 let cd = sets.class(j);
                 s.serialize_subset_opt(*at, sets.outer, cd, |s| {
@@ -1671,7 +1662,7 @@ pub(crate) fn chain_subset(s: &mut Sub<'_, '_>, st: D<'_>) -> bool {
                     let at = s.s.zeros(usize::from(width));
                     n = n.wrapping_add(1);
                     s.s.set_u16(count_at, n);
-                    if !s.serialize_subset_opt(at, width, c, |s| s.coverage_subset(Cov(c))) {
+                    if !s.coverage_child(at, width, c) {
                         return false;
                     }
                 }
