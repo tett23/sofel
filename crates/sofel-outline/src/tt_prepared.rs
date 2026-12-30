@@ -1393,7 +1393,9 @@ mod tests {
 
         const {
             assert!(core::mem::size_of::<AutoHintSlotEntry>() == 56);
+            #[cfg(target_pointer_width = "64")]
             assert!(core::mem::size_of::<AutoHintedCache>() == 88);
+            assert!(core::mem::size_of::<AutoHintedCache>() <= 88);
             assert!(
                 core::mem::size_of::<AutoHintedCache>()
                     + AUTOHINT_SLOTS * core::mem::size_of::<AutoHintSlotEntry>()
