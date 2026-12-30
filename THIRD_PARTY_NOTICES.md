@@ -5,6 +5,8 @@ sofel is licensed under the MIT License (see [LICENSE](LICENSE)).
 This file lists the third-party code that sofel copies, ports or adapts, with the copyright notices and license texts that their licenses require ([ADR 0002](docs/adr/0002-license-and-reuse.md)).
 Each file that contains such code also names its source (repository, version or commit, path) and license in a comment at the top.
 
+The released binaries and libraries also contain the Rust standard library. Its copyright notices and licenses are in `THIRD_PARTY_LICENSES/rust/COPYRIGHT-library.html` of each release archive ([ADR 0262](docs/adr/0262-complete-the-licenses-in-release-archives.md)).
+
 ## FreeType
 
 Portions of this software are copyright © 2026 The FreeType Project (https://freetype.org). All rights reserved.
@@ -1744,6 +1746,25 @@ DISCLAIMER
 
 THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL THE COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM OTHER DEALINGS IN THE FONT SOFTWARE.
 ~~~~
+
+## Brotli dictionary
+
+`sofel-brotli`'s `src/dictionary/words.bin` is the static dictionary of Brotli ([RFC 7932](https://www.rfc-editor.org/rfc/rfc7932), Appendix A). Its bytes and its license are those of `src/dictionary/mod.rs` in [dropbox/rust-brotli-decompressor](https://github.com/dropbox/rust-brotli-decompressor), compared with version 5.0.3 (commit `b56177b8eb3d2440536281397e5ffe06eedf1a5c`), which is licensed under BSD-3-Clause or MIT; sofel follows the BSD-3-Clause license.
+
+```
+Copyright (c) 2016 Dropbox, Inc.
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following disclaimer in the documentation and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its contributors may be used to endorse or promote products derived from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
 
 ## bzip2
 

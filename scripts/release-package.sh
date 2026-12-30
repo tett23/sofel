@@ -18,12 +18,20 @@ esac
 
 version=$(sh scripts/release-version.sh "$tag")
 base=sofel-v$version-$target
+# The notices of the standard library in the binaries (ADR 0262)
+rust_licenses=$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html
+if [ ! -s "$rust_licenses" ]; then
+    echo "the toolchain has no $rust_licenses" >&2
+    exit 1
+fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 tree=$work/stage/$base
 mkdir -p "$tree/include" "$tree/lib" "$work/extracted"
 cp crates/sofel-capi/include/sofel.h "$tree/include/"
 cp LICENSE THIRD_PARTY_NOTICES.md "$tree/"
+mkdir -p "$tree/THIRD_PARTY_LICENSES/rust"
+cp "$rust_licenses" "$tree/THIRD_PARTY_LICENSES/rust/"
 
 metadata=$(cargo metadata --locked --format-version 1 --no-deps)
 build_dir=$(printf '%s\n' "$metadata" | jq -er .target_directory)/$target/release
@@ -62,6 +70,7 @@ tar -xzf "$archive" -C "$work/extracted"
 package=$work/extracted/$base
 cmp LICENSE "$package/LICENSE"
 cmp THIRD_PARTY_NOTICES.md "$package/THIRD_PARTY_NOTICES.md"
+cmp "$rust_licenses" "$package/THIRD_PARTY_LICENSES/rust/COPYRIGHT-library.html"
 cmp crates/sofel-capi/include/sofel.h "$package/include/sofel.h"
 test -s "$package/lib/libsofel_capi.a"
 
