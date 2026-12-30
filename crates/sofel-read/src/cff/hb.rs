@@ -258,6 +258,18 @@ impl<'a> HbIndex<'a> {
         self.get_at(i).map(|(_, b)| b)
     }
 
+    /// The objects for [`super::plain::Program`], if the object data is in
+    /// the table.
+    pub fn objects(&self) -> Option<super::plain::Objects<'a>> {
+        let offsets_at = pos(self.at)?.checked_add(usize::from(self.count_len))?;
+        super::plain::Objects::new(
+            self.data,
+            offsets_at.checked_add(1)?,
+            usize::from(self.off_size),
+            self.count,
+        )
+    }
+
     /// `get_size` converted to the `int` offset HarfBuzz passes to
     /// `StructAtOffsetOrNull` for the next INDEX: on 64-bit machines the
     /// sum is not saturated, and the conversion keeps the low 32 bits.

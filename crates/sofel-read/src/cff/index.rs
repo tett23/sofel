@@ -10,11 +10,11 @@ use crate::be::{self, to_usize};
 #[derive(Clone, Copy, Debug)]
 pub struct Index<'a> {
     /// From the start of the INDEX to the end of the data given.
-    data: &'a [u8],
-    count: u32,
-    off_size: u8,
+    pub(super) data: &'a [u8],
+    pub(super) count: u32,
+    pub(super) off_size: u8,
     /// Where offset 0 starts: after the count and the offset size.
-    offsets_at: usize,
+    pub(super) offsets_at: usize,
 }
 
 impl Index<'static> {

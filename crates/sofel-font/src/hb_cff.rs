@@ -130,6 +130,12 @@ impl<'a> HbCff1<'a> {
     /// Private DICT, or a CharStrings count other than [`Font::num_glyphs`].
     /// Takes time in proportion to the charset ranges and the Font DICTs.
     pub fn new(font: &Font<'a>) -> Option<HbCff1<'a>> {
+        Self::new_with(font, &mut |_, _| {})
+    }
+
+    /// [`HbCff1::new`], which gives the local subroutines and the `vsindex`
+    /// of each Font DICT in order to `each`, also when it fails later.
+    pub fn new_with(font: &Font<'a>, each: &mut dyn FnMut(HbIndex<'a>, u32)) -> Option<HbCff1<'a>> {
         let data = hb_table(font, cff::TAG)?;
         // cff1::sanitize in reference_table.
         if data.len() < 4 || data.first() != Some(&1) {
@@ -206,10 +212,12 @@ impl<'a> HbCff1<'a> {
             for i in 0..fd_count {
                 let (subrs, _) = private_dict(data, fd_array.get_at(i)?, Version::Cff, &mut sc)?;
                 last_subrs = subrs;
+                each(subrs, 0);
             }
         } else {
             let (subrs, _) = top_private(data, &top, Version::Cff, &mut sc)?;
             last_subrs = subrs;
+            each(subrs, 0);
         }
 
         Some(HbCff1 {
@@ -258,6 +266,11 @@ impl<'a> HbCff1<'a> {
     /// The CharStrings INDEX (`charStrings`).
     pub fn char_strings(&self) -> HbIndex<'a> {
         self.char_strings
+    }
+
+    /// The FDSelect: HarfBuzz's Null FDSelect for a font without.
+    pub fn fd_select(&self) -> HbFdSelect<'a> {
+        self.fd_select
     }
 
     /// The Font DICT of `glyph` (`fdSelect->get_fd`): 0 without FDSelect.
@@ -350,6 +363,12 @@ impl<'a> HbCff2<'a> {
     /// accepted when the font has a `VARC` table). A broken Variation
     /// Store is left out, not an error.
     pub fn new(font: &Font<'a>) -> Option<HbCff2<'a>> {
+        Self::new_with(font, &mut |_, _| {})
+    }
+
+    /// [`HbCff2::new`], which gives the local subroutines and the `vsindex`
+    /// of each Font DICT in order to `each`, also when it fails later.
+    pub fn new_with(font: &Font<'a>, each: &mut dyn FnMut(HbIndex<'a>, u32)) -> Option<HbCff2<'a>> {
         let data = hb_table(font, cff::TAG2)?;
         if data.len() < 5 || data.first() != Some(&2) {
             return None;
@@ -415,6 +434,7 @@ impl<'a> HbCff2<'a> {
         let mut last = (HbIndex::null(), 0);
         for i in 0..fd_count {
             last = private_dict(data, fd_array.get_at(i)?, Version::Cff2, &mut sc)?;
+            each(last.0, last.1);
         }
 
         Some(HbCff2 {
@@ -451,6 +471,11 @@ impl<'a> HbCff2<'a> {
     /// The Global Subrs INDEX.
     pub fn global_subrs(&self) -> HbIndex<'a> {
         self.global_subrs
+    }
+
+    /// The CharStrings INDEX.
+    pub fn char_strings(&self) -> HbIndex<'a> {
+        self.char_strings
     }
 
     /// The Font DICT of `glyph`: 0 without FDSelect.
