@@ -737,28 +737,10 @@ impl<'a> Font<'a> {
     /// valid), so that CFF names take constant time for format 0
     /// charsets.
     pub fn glyph_name_with(&self, glyph: GlyphId, cff: Option<&HbCff1<'a>>) -> Option<&'a [u8]> {
-        self.hb_glyph_name(glyph, &|k| self.hb_post()?.names().take(65535).nth(k))
-            .or_else(|| cff?.glyph_name(glyph.0))
-    }
-
-    fn hb_glyph_name(
-        &self,
-        glyph: GlyphId,
-        string: &dyn Fn(usize) -> Option<&'a [u8]>,
-    ) -> Option<&'a [u8]> {
-        let p = self.hb_post()?;
-        let name: &'a [u8] = match p.version() {
-            post::VERSION_1 => post::mac_glyph_name(u16::try_from(glyph.0).ok()?)?.as_bytes(),
-            post::VERSION_2 => {
-                let index = p.glyph_name_index(glyph)?;
-                match index.checked_sub(post::NUM_MAC_GLYPH_NAMES) {
-                    None => post::mac_glyph_name(index)?.as_bytes(),
-                    Some(k) => string(usize::from(k))?,
-                }
-            }
-            _ => return None,
-        };
-        (!name.is_empty()).then_some(name)
+        hb_glyph_name_with_post(self.hb_post(), glyph, |k| {
+            self.hb_post()?.names().take(65535).nth(k)
+        })
+        .or_else(|| cff?.glyph_name(glyph.0))
     }
 
     /// FreeType's glyph names (`tt_face_get_ps_name`): `None` when
@@ -947,11 +929,18 @@ impl<'a> Font<'a> {
         for (g, slot) in (0u32..).zip(gids.iter_mut()) {
             *slot = g;
         }
+        let post = self.hb_post();
+        let post_pool = post
+            .filter(|p| p.version() == post::VERSION_2)
+            .and_then(|p| self.table(post::TAG)?.get(p.names_offset()..))
+            .unwrap_or_default();
         let offsets: &'b [u32] = offsets;
         let names = GlyphNames {
             font: *self,
             gids: &[],
             offsets,
+            post,
+            post_pool,
             ft: self.ft_face(),
             cff,
             cff_gids: &[],
@@ -981,10 +970,17 @@ impl<'a> Font<'a> {
         let (cff_gids, cff_sids) = cff_buf.split_at(cff_buf.len() / 2);
         let count = self.glyph_name_count();
         let (gids, offsets) = buf.split_at(count);
+        let post = self.hb_post();
+        let post_pool = post
+            .filter(|p| p.version() == post::VERSION_2)
+            .and_then(|p| self.table(post::TAG)?.get(p.names_offset()..))
+            .unwrap_or_default();
         Some(GlyphNames {
             font: *self,
             gids,
             offsets,
+            post,
+            post_pool,
             ft: self.ft_face(),
             cff,
             cff_gids,
@@ -1065,6 +1061,27 @@ fn bytes_cmp(a: Option<&[u8]>, b: Option<&[u8]>) -> Ordering {
 
 use sofel_geom::sort::harfbuzz_sort as sort;
 
+#[inline]
+fn hb_glyph_name_with_post<'a>(
+    post: Option<Post<'a>>,
+    glyph: GlyphId,
+    string: impl FnOnce(usize) -> Option<&'a [u8]>,
+) -> Option<&'a [u8]> {
+    let p = post?;
+    let name: &'a [u8] = match p.version() {
+        post::VERSION_1 => post::mac_glyph_name(u16::try_from(glyph.0).ok()?)?.as_bytes(),
+        post::VERSION_2 => {
+            let index = p.glyph_name_index(glyph)?;
+            match index.checked_sub(post::NUM_MAC_GLYPH_NAMES) {
+                None => post::mac_glyph_name(index)?.as_bytes(),
+                Some(k) => string(usize::from(k))?,
+            }
+        }
+        _ => return None,
+    };
+    (!name.is_empty()).then_some(name)
+}
+
 /// Glyph names looked up in constant time and glyphs looked up by name,
 /// over a buffer the caller holds; see [`Font::glyph_names`].
 #[derive(Debug)]
@@ -1072,6 +1089,8 @@ pub struct GlyphNames<'a, 'b> {
     font: Font<'a>,
     gids: &'b [u32],
     offsets: &'b [u32],
+    post: Option<Post<'a>>,
+    post_pool: &'a [u8],
     cff: Option<HbCff1<'a>>,
     /// The glyphs sorted by CFF name, equal names by glyph id.
     cff_gids: &'b [u32],
@@ -1100,21 +1119,19 @@ pub(crate) enum FtFace<'a> {
 }
 
 impl<'a> GlyphNames<'a, '_> {
+    #[inline]
     fn string(&self, k: usize) -> Option<&'a [u8]> {
-        let p = self.font.hb_post()?;
+        if k >= self.offsets.len().saturating_sub(1) {
+            return None;
+        }
         let start = be::to_usize(*self.offsets.get(k)?);
         let end = be::to_usize(*self.offsets.get(k.saturating_add(1))?);
-        let pool = p.names_offset();
-        let data = self.font.table(post::TAG)?;
-        data.get(pool.saturating_add(start).saturating_add(1)..pool.saturating_add(end))
+        self.post_pool.get(start.saturating_add(1)..end)
     }
 
+    #[inline]
     fn post_name(&self, glyph: GlyphId) -> Option<&'a [u8]> {
-        self.font.hb_glyph_name(glyph, &|k| {
-            (k < self.offsets.len().saturating_sub(1))
-                .then(|| self.string(k))
-                .flatten()
-        })
+        hb_glyph_name_with_post(self.post, glyph, |k| self.string(k))
     }
 
     /// The CFF name of `glyph` from the SIDs in the index.
@@ -1312,7 +1329,7 @@ impl<'a> Font<'a> {
         names: &GlyphNames<'a, '_>,
     ) -> Option<&'a [u8]> {
         let complete = names.offsets.len().saturating_sub(1);
-        if k < complete && self.hb_post().is_some() {
+        if k < complete && names.post.is_some() {
             let s = names.string(k)?;
             return Some(s.split(|&b| b == 0).next().unwrap_or_default());
         }
@@ -1330,5 +1347,107 @@ mod tests {
         assert_eq!(name_table_len(1), 3);
         assert_eq!(name_table_len(0x10_0000), (1usize << 21) + 1);
         assert_eq!(name_table_len(0x10_0000 + 1), 0);
+    }
+
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn adr0430_i1_glyph_names_cached_post_matches_font() {
+        extern crate alloc;
+        use alloc::vec;
+        use alloc::vec::Vec;
+
+        fn sfnt(tables: &[(&[u8; 4], &[u8])]) -> Vec<u8> {
+            let mut list: Vec<(&[u8; 4], &[u8])> = tables.to_vec();
+            list.sort_by_key(|(t, _)| *t);
+            let n = u16::try_from(list.len()).unwrap();
+            let mut out = vec![0, 1, 0, 0];
+            out.extend_from_slice(&n.to_be_bytes());
+            let mut entry = 1u16;
+            let mut selector = 0u16;
+            while usize::from(entry * 2) <= usize::from(n) {
+                entry *= 2;
+                selector += 1;
+            }
+            let search = entry * 16;
+            out.extend_from_slice(&search.to_be_bytes());
+            out.extend_from_slice(&selector.to_be_bytes());
+            out.extend_from_slice(&(n * 16 - search).to_be_bytes());
+            let mut offset = 12 + usize::from(n) * 16;
+            for (tag, data) in &list {
+                out.extend_from_slice(*tag);
+                out.extend_from_slice(&0u32.to_be_bytes());
+                out.extend_from_slice(&u32::try_from(offset).unwrap().to_be_bytes());
+                out.extend_from_slice(&u32::try_from(data.len()).unwrap().to_be_bytes());
+                offset += (data.len() + 3) & !3;
+            }
+            for (_, data) in &list {
+                out.extend_from_slice(data);
+                while out.len() % 4 != 0 {
+                    out.push(0);
+                }
+            }
+            out
+        }
+
+        let mut head = [0u8; 54];
+        head[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+        head[12..16].copy_from_slice(&0x5F0F_3CF5u32.to_be_bytes());
+        head[18..20].copy_from_slice(&1000u16.to_be_bytes());
+        let maxp_v2 = [0, 0, 0x50, 0, 0, 5]; // 5 glyphs
+        let maxp_v1 = [0, 0, 0x50, 0, 1, 2]; // 258 glyphs
+
+        // post v2.0 with Mac name (36 -> "A"), stored names, empty name, and out-of-range string index.
+        let mut post_v2 = vec![0, 2, 0, 0];
+        post_v2.resize(32, 0);
+        post_v2.extend_from_slice(&5u16.to_be_bytes()); // numGlyphs = 5
+        for idx in [0u16, 36, 258, 259, 265] {
+            post_v2.extend_from_slice(&idx.to_be_bytes());
+        }
+        post_v2.push(3);
+        post_v2.extend_from_slice(b"foo");
+        post_v2.push(0); // empty name at string index 1
+
+        let post_v1 = vec![0u8, 1, 0, 0]
+            .into_iter()
+            .chain([0u8; 28])
+            .collect::<Vec<_>>();
+        let post_v3 = vec![0u8, 3, 0, 0]
+            .into_iter()
+            .chain([0u8; 28])
+            .collect::<Vec<_>>();
+
+        for (has_foo, maxp, post) in [
+            (true, &maxp_v2[..], &post_v2[..]),
+            (false, &maxp_v1[..], &post_v1[..]),
+            (false, &maxp_v2[..], &post_v3[..]),
+        ] {
+            let bytes = sfnt(&[(b"head", &head), (b"maxp", maxp), (b"post", post)]);
+            let font = Font::new(&bytes, 0).unwrap();
+            let mut buf = vec![0u32; font.glyph_names_len()];
+            {
+                let names = font.glyph_names(&mut buf).unwrap();
+                for g in 0..(font.num_glyphs() + 2) {
+                    let gid = GlyphId(g);
+                    assert_eq!(names.glyph_name(gid), font.glyph_name(gid));
+                    assert_eq!(names.ft_glyph_name(gid), font.ft_glyph_name(gid));
+                    if let Some(name) = font.glyph_name(gid) {
+                        assert_eq!(names.glyph_from_name(name), Some(gid));
+                    }
+                }
+                if has_foo {
+                    assert_eq!(names.glyph_from_name(b"foo"), Some(GlyphId(2)));
+                }
+                assert_eq!(names.glyph_from_name(b""), None);
+            }
+            let restored = font.glyph_names_from(&buf).unwrap();
+            for g in 0..(font.num_glyphs() + 2) {
+                let gid = GlyphId(g);
+                assert_eq!(restored.glyph_name(gid), font.glyph_name(gid));
+                assert_eq!(restored.ft_glyph_name(gid), font.ft_glyph_name(gid));
+                if let Some(name) = font.glyph_name(gid) {
+                    assert_eq!(restored.glyph_from_name(name), Some(gid));
+                }
+            }
+        }
     }
 }

@@ -62,7 +62,8 @@ use sofel_outline::font::{Font, HbScale};
 
 use crate::extents::{Extents, ExtentsPainter, ExtentsStacks};
 use crate::paint::{
-    Direct, colr, direct, paint_any, paint_any_tables, paint_colr_only, svg, svg_doc, svg_doc_of,
+    Direct, colr, direct, paint_any, paint_any_tables, paint_colr_only, svg, svg_doc_of,
+    svg_document_of,
 };
 use crate::palette::cpal;
 
@@ -265,6 +266,21 @@ impl<'a> ColorTables<'a> {
             return Some(ColorFormat::Sbix);
         }
         None
+    }
+
+    /// The pre-parsed `COLR` table of this font, if present and usable.
+    pub fn colr(&self) -> Option<sofel_outline::font::read::colr::Colr<'a>> {
+        self.colr
+    }
+
+    /// The pre-parsed `CPAL` table of this font, if present.
+    pub fn cpal(&self) -> Option<sofel_outline::font::read::cpal::Cpal<'a>> {
+        self.cpal
+    }
+
+    /// [`svg_document`] of `glyph` from this pre-parsed `SVG ` table.
+    pub fn svg_document(&self, glyph: u32) -> Option<SvgDocument<'a>> {
+        svg_document_of(self.svg, glyph)
     }
 
     /// [`layers`] of `glyph` from these pre-parsed tables.
@@ -505,14 +521,7 @@ pub struct SvgDocument<'a> {
 /// `hb_ot_color_get_svg_document_glyph_range`). The glyph is the
 /// element with `id="glyph<id>"` in it.
 pub fn svg_document<'a>(font: &Font<'a>, glyph: u32) -> Option<SvgDocument<'a>> {
-    let (i, data) = svg_doc(font, glyph)?;
-    let r = svg(font)?.record(i)?;
-    Some(SvgDocument {
-        data,
-        index: u32::try_from(i).ok()?,
-        start_glyph: u32::from(r.start_glyph),
-        end_glyph: u32::from(r.end_glyph),
-    })
+    svg_document_of(svg(font), glyph)
 }
 
 /// A color or bitmap format a font or glyph has.
@@ -664,6 +673,16 @@ fn painted_extents(
     if !has_v1 && !has_v0 {
         return None;
     }
+    painted_extents_known(tables, outlines, glyph, scale, scratch)
+}
+
+pub(crate) fn painted_extents_known(
+    tables: &ColorTables<'_>,
+    outlines: &Outlines<'_, '_, '_>,
+    glyph: u32,
+    scale: &HbScale,
+    scratch: &mut Scratch,
+) -> Option<GlyphExtents> {
     let upem = to_f32(i32::from(tables.hb_upem));
     let root = Transform::scale(
         to_f32(scale.x_scale()) / upem,
@@ -672,14 +691,17 @@ fn painted_extents(
     let mut stacks = core::mem::take(&mut scratch.extents);
     let mut outline = core::mem::take(&mut scratch.outline);
     let mut glyph_scratch = core::mem::take(&mut scratch.glyph);
+    let has_varc = outlines.has_varc();
+    let instance = outlines.instance();
     let (painted, e) = {
         // HarfBuzz draws the layer's outline and takes every point, as
         // the control box of the loaded outline does.
         let mut painter = ExtentsPainter::new(&mut stacks, |g| {
-            if let Some(r) = outlines
-                .instance()
-                .varied_glyf_control_box(sofel_outline::font::read::GlyphId(g), &mut glyph_scratch)
-            {
+            if let Some(r) = instance.glyf_control_box(
+                sofel_outline::font::read::GlyphId(g),
+                has_varc,
+                &mut glyph_scratch,
+            ) {
                 return Some(extents::Extents {
                     x_min: r.x_min,
                     y_min: r.y_min,
@@ -703,15 +725,10 @@ fn painted_extents(
             }))
         });
         painter.push_transform(root);
-        let options = PaintOptions {
-            foreground: Default::default(),
-            ..PaintOptions::default()
-        };
         let painted = paint_colr_only(
             tables,
             outlines.instance(),
             glyph,
-            &options,
             scratch,
             &mut direct(&mut painter),
         );

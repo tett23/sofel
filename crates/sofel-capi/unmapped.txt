@@ -26,6 +26,7 @@ sofel_font::var::Instance::v_advance_with_scratch Rust work-area variant of the 
 sofel_font::var::Instance::scaled_v_advance_with_scratch Rust work-area variant of the C scaled vertical advance query (ADR 0027).
 sofel_font::var::Instance::scaled_v_origin_with_scratch Rust work-area variant of the C vertical origin query (ADR 0027).
 sofel_font::var::Instance::glyf_extents_with_scratch Rust work-area variant of the C glyph extents query (ADR 0027).
+sofel_font::var::Instance::glyf_control_box Glyf control box helper accepting precomputed VARC presence for Rust callers (root ADR 0430).
 sofel_font::var::Instance::varied_glyf_control_box Unrounded internal outline for COLR layer clipping; C receives the painted glyph extents (ADR 0027).
 sofel_font::var::Instance::ft_h_advance_with_scratch Rust work-area variant of sofel_font_ft_h_advance; the C query uses the ordinary Rust entry (ADR 0048).
 sofel_font::var::Instance::ft_v_advance_with_scratch Rust work-area variant of sofel_font_ft_v_advance; the C query uses the ordinary Rust entry (ADR 0048).
@@ -386,7 +387,11 @@ sofel_color::ColorTables::paint Pre-parsed color glyph paint helper for Rust cal
 sofel_color::ColorTables::paint_at_with_image Pre-parsed variable color paint with custom image callback for Rust callers (root ADR 0253).
 sofel_color::ColorTables::paint_recording_at Pre-parsed variable color recording helper for Rust callers (root ADR 0253).
 sofel_color::ColorTables::scaled_glyph_extents Pre-parsed scaled color extents query for Rust callers (root ADR 0253).
+sofel_color::ColorTables::colr Pre-parsed COLR table getter for Rust callers (root ADR 0430).
+sofel_color::ColorTables::cpal Pre-parsed CPAL table getter for Rust callers (root ADR 0430).
 sofel_color::ColorTables::layers Pre-parsed COLRv0 layer query via ColorTables for Rust callers (root ADR 0401).
+sofel_color::ColorTables::svg_document Pre-parsed SVG document query via ColorTables for Rust callers (root ADR 0430).
+sofel_outline::Outlines::has_varc Reports cached VARC table presence for Rust callers (root ADR 0430).
 sofel_color::ColorIndex::new Constructs a per-glyph color index for Rust callers (root ADR 0401); C exposes per-glyph queries.
 sofel_color::ColorIndex::format Indexed glyph color format query for Rust callers (root ADR 0401); C uses sofel_color_glyph_format.
 sofel_color::ColorIndex::layers Indexed COLRv0 layers query for Rust callers (root ADR 0401); C uses sofel_color_layers.

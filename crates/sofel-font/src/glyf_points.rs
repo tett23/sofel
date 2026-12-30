@@ -69,4 +69,26 @@ impl GlyfPoints {
         let ys = self.ys.as_flattened().get(..self.len).unwrap_or(&[]);
         xs.iter().zip(ys).map(|(&x, &y)| (x, y))
     }
+
+    /// `[min_x, min_y, max_x, max_y]` of the points, or `None` when empty.
+    #[inline]
+    pub(crate) fn bounds(&self) -> Option<[i32; 4]> {
+        let xs = self.xs.as_flattened().get(..self.len)?;
+        let ys = self.ys.as_flattened().get(..self.len)?;
+        let (&x0, x_rest) = xs.split_first()?;
+        let (&y0, y_rest) = ys.split_first()?;
+        let mut min_x = x0;
+        let mut max_x = x0;
+        for &x in x_rest {
+            min_x = min_x.min(x);
+            max_x = max_x.max(x);
+        }
+        let mut min_y = y0;
+        let mut max_y = y0;
+        for &y in y_rest {
+            min_y = min_y.min(y);
+            max_y = max_y.max(y);
+        }
+        Some([min_x, min_y, max_x, max_y])
+    }
 }

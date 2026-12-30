@@ -110,7 +110,8 @@ impl<'a> ColorIndex<'a> {
             if matches!(
                 entry.format,
                 Some(ColorFormat::ColrV0 | ColorFormat::ColrV1)
-            ) && let Some(e) = crate::painted_extents(tables, outlines, glyph, scale, scratch)
+            ) && let Some(e) =
+                crate::painted_extents_known(tables, outlines, glyph, scale, scratch)
             {
                 return Some(e);
             }
@@ -130,19 +131,28 @@ impl<'a> ColorIndex<'a> {
         scratch: &mut Scratch,
         painter: &mut impl Painter,
     ) -> Painted {
+        let format = self.format(glyph);
         // The strike of another size may have a glyph this one lacks.
-        if tables.cbdt.is_none() && tables.sbix.is_none() && self.format(glyph).is_none() {
+        if tables.cbdt.is_none() && tables.sbix.is_none() && format.is_none() {
             return Painted::None;
         }
         if self.v1_fits
-            && self.format(glyph) == Some(ColorFormat::ColrV1)
+            && format == Some(ColorFormat::ColrV1)
             && let Some(colr) = &tables.colr
         {
             let colors = crate::palette::Colors::from_cpal(tables.cpal, options);
             let sink = &mut crate::paint::direct(painter);
-            if crate::v1::paint(instance, colr, glyph, &colors, scratch, true, sink) {
+            if crate::v1::paint(instance, colr, glyph, Some(&colors), scratch, true, sink) {
                 return Painted::ColrV1;
             }
+        }
+        if format == Some(ColorFormat::ColrV0) && self.layers.len() <= usize::from(u16::MAX) {
+            let colors = crate::palette::Colors::from_cpal(tables.cpal, options);
+            for (g, entry) in self.layers(glyph) {
+                let solid = colors.solid(entry.unwrap_or(crate::FOREGROUND), 1.0);
+                painter.fill_glyph(g, &solid);
+            }
+            return Painted::ColrV0;
         }
         tables.paint(instance, glyph, options, scratch, painter)
     }

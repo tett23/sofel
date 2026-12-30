@@ -2,7 +2,9 @@
 
 use sofel_color::{PaintOptions, Palette};
 use sofel_font::{Font, geom::Color, read::GlyphId};
-use sofel_glyph_render::{ColorGlyph, color_layers, render, render_colr_v0};
+use sofel_glyph_render::{
+    ColorGlyph, ColorScratch, color_layers, render, render_color_with, render_colr_v0,
+};
 use sofel_outline::{Outlines, Scratch};
 use sofel_raster::{BgraImage, Rasterizer, blend_layer};
 
@@ -162,4 +164,109 @@ fn adr0130_i2_a2_gray_placement_pixels_and_errors_keep_original_results() {
             assert_eq!(image, BgraImage::default());
         }
     }
+}
+
+#[test]
+fn adr0430_i3_render_color_with_matches_colr_v0_and_enforces_base_load() {
+    // Valid base outline + COLRv0 layers: render_color_with reuses ColorTables and matches render_colr_v0.
+    let cpal = Buf::new()
+        .u16(0)
+        .u16(1)
+        .u16(1)
+        .u16(1)
+        .u32(14)
+        .u16(0)
+        .bytes(&[30, 20, 10, 255])
+        .done();
+    let colr = Buf::new()
+        .u16(0)
+        .u16(1)
+        .u32(14)
+        .u32(20)
+        .u16(1)
+        .u16(0)
+        .u16(0)
+        .u16(1)
+        .u16(1)
+        .u16(0)
+        .done();
+    let base = &[Pt::On(0, 0), Pt::On(300, 0), Pt::On(150, 300)];
+    let layer = &[Pt::On(0, 0), Pt::On(400, 0), Pt::On(200, 400)];
+    let valid_data = build::glyph_font_with(
+        &[
+            build::simple_glyph(&[base], false, &[]),
+            build::simple_glyph(&[layer], false, &[]),
+        ],
+        true,
+        false,
+        vec![(b"CPAL", cpal.clone()), (b"COLR", colr.clone())],
+    );
+    let font = Font::new(&valid_data, 0).unwrap();
+    let outlines = Outlines::new((&font).into());
+    let mut scratch = Scratch::default();
+    let mut color = ColorScratch::default();
+    let mut raster = Rasterizer::new();
+    let mut image_with = BgraImage::default();
+    let mut image_v0 = BgraImage::default();
+    let options = PaintOptions::default();
+
+    assert_eq!(
+        render_color_with(
+            &outlines,
+            GlyphId(0),
+            12,
+            &options,
+            &mut scratch,
+            &mut color,
+            &mut raster,
+            &mut image_with,
+        ),
+        Ok(ColorGlyph::Color)
+    );
+    assert_eq!(
+        render_colr_v0(
+            &outlines,
+            GlyphId(0),
+            12,
+            &options,
+            &mut scratch,
+            &mut raster,
+            &mut image_v0,
+        ),
+        Ok(ColorGlyph::Color)
+    );
+    let mut expected = BgraImage::default();
+    let bitmap = render(&outlines, GlyphId(1), 12, &mut scratch, &mut raster).unwrap();
+    blend_layer(&mut expected, &bitmap, [30, 20, 10, 255]);
+    assert_eq!(image_with, expected);
+    assert_eq!(image_v0, expected);
+
+    // ADR 0055 I3: corrupt base outline must return Err and clear image even when COLRv0 layers exist.
+    let broken_data = build::glyph_font_with(
+        &[vec![0, 1], build::simple_glyph(&[layer], false, &[])],
+        true,
+        false,
+        vec![(b"CPAL", cpal), (b"COLR", colr)],
+    );
+    let broken_font = Font::new(&broken_data, 0).unwrap();
+    let broken_outlines = Outlines::new((&broken_font).into());
+    image_v0 = BgraImage {
+        pixels: vec![55; 4],
+        width: 1,
+        rows: 1,
+        ..Default::default()
+    };
+    assert!(
+        render_colr_v0(
+            &broken_outlines,
+            GlyphId(0),
+            12,
+            &options,
+            &mut scratch,
+            &mut raster,
+            &mut image_v0,
+        )
+        .is_err()
+    );
+    assert!(image_v0.pixels.is_empty());
 }

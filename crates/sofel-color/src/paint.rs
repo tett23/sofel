@@ -132,7 +132,7 @@ fn paint_colr<'a>(
     colr_table: Option<Colr<'a>>,
     instance: sofel_outline::font::var::Instance<'_, 'a, '_, '_>,
     glyph: u32,
-    colors: &Colors<'a>,
+    colors: Option<&Colors<'a>>,
     scratch: &mut Scratch,
     spend: bool,
     sink: &mut impl Sink<'a>,
@@ -150,7 +150,7 @@ fn paint_colr<'a>(
         return None;
     }
     for (g, index) in c.glyph_layers(glyph) {
-        let solid = colors.solid(index, 1.0);
+        let solid = colors.map_or_else(Default::default, |c| c.solid(index, 1.0));
         sink.fill_glyph(u32::from(g), &solid);
     }
     Some(Painted::ColrV0)
@@ -163,24 +163,34 @@ pub(crate) fn svg_doc_of<'a>(svg: Option<Svg<'a>>, glyph: u32) -> Option<(usize,
     Some((i, s.document(i)?))
 }
 
-/// The document of `glyph` with HarfBuzz's checks; for [`crate::svg_document`]
-/// and painting.
-pub(crate) fn svg_doc<'a>(font: &Font<'a>, glyph: u32) -> Option<(usize, &'a [u8])> {
-    svg_doc_of(svg(font), glyph)
+/// The [`crate::SvgDocument`] of `glyph` from a pre-parsed `SVG ` table.
+pub(crate) fn svg_document_of<'a>(
+    svg: Option<Svg<'a>>,
+    glyph: u32,
+) -> Option<crate::SvgDocument<'a>> {
+    let s = svg?;
+    let i = s.find(glyph)?;
+    let r = s.record(i)?;
+    let data = s.document(i)?;
+    Some(crate::SvgDocument {
+        data,
+        index: u32::try_from(i).ok()?,
+        start_glyph: u32::from(r.start_glyph),
+        end_glyph: u32::from(r.end_glyph),
+    })
 }
 
 /// Only the `COLR` part of [`paint_any_tables`] (HarfBuzz's
-/// `COLR::paint_glyph`, which `COLR::get_extents` uses).
+/// `COLR::paint_glyph`, which `COLR::get_extents` uses). Palette colors
+/// are skipped because callers only measure extents.
 pub(crate) fn paint_colr_only<'a>(
     tables: &ColorTables<'a>,
     instance: sofel_outline::font::var::Instance<'_, 'a, '_, '_>,
     glyph: u32,
-    options: &PaintOptions<'a>,
     scratch: &mut Scratch,
     sink: &mut impl Sink<'a>,
 ) -> Option<Painted> {
-    let colors = Colors::from_cpal(tables.cpal, options);
-    paint_colr(tables.colr, instance, glyph, &colors, scratch, false, sink)
+    paint_colr(tables.colr, instance, glyph, None, scratch, false, sink)
 }
 
 /// The largest OT-SVG document painted, in bytes, plain or expanded:
@@ -206,9 +216,19 @@ pub(crate) fn paint_any_tables<'a>(
     scratch: &mut Scratch,
     sink: &mut impl Sink<'a>,
 ) -> Painted {
-    let colors = Colors::from_cpal(tables.cpal, options);
-    if let Some(p) = paint_colr(tables.colr, instance, glyph, &colors, scratch, true, sink) {
-        return p;
+    if tables.colr.is_some() {
+        let colors = Colors::from_cpal(tables.cpal, options);
+        if let Some(p) = paint_colr(
+            tables.colr,
+            instance,
+            glyph,
+            Some(&colors),
+            scratch,
+            true,
+            sink,
+        ) {
+            return p;
+        }
     }
     if let Some((_, doc)) = svg_doc_of(tables.svg, glyph) {
         // A document larger than the limit, plain or expanded, is not
