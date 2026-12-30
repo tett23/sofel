@@ -3,14 +3,16 @@
 use alloc::vec::Vec;
 use sofel_geom::float::{hb_clamp_to_i32, hb_roundf32, i32_to_f32};
 use sofel_read::{GlyphId, glyf};
+use sofel_simd::point_bounds;
 
+use crate::glyf_data::Glyph as HbGlyphData;
+use crate::glyf_points::GlyfPoints;
 use crate::var::StoreCacheEntry;
-use crate::var::gvar::{GvarCacheEntry, HbScratch, Point};
-use crate::{GlyphExtents, var::Instance};
+use crate::var::gvar::{GvarCacheEntry, HbScratch};
+use crate::{Font, GlyphExtents, var::Instance};
 
 const MAX_DEPTH: usize = 64;
 const USE_MY_METRICS: u16 = glyf::USE_MY_METRICS;
-type OutlineWithPhantoms = (Vec<Point<f32>>, [Point<f32>; 4]);
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct HbScratchCache {
@@ -22,7 +24,13 @@ pub(crate) struct HbScratchCache {
 /// Reused point and gvar buffers for glyph metric queries.
 #[derive(Clone, Debug, Default)]
 pub struct GlyphScratch {
-    points: Vec<Point<f32>>,
+    /// The points of the glyphs read so far.
+    outline: Vec<[f32; 2]>,
+    simple: GlyfPoints,
+    /// The components of the composite glyphs being read, the innermost
+    /// last, and where gvar puts each.
+    components: Vec<glyf::Component>,
+    positions: Vec<[f32; 2]>,
     gvar: HbScratch,
     pub(crate) cache: HbScratchCache,
     stack: Vec<u32>,
@@ -31,7 +39,9 @@ pub struct GlyphScratch {
 impl GlyphScratch {
     /// Forgets pointer-keyed variation caches while retaining allocated buffer capacity.
     pub fn clear(&mut self) {
-        self.points.clear();
+        self.outline.clear();
+        self.components.clear();
+        self.positions.clear();
         self.stack.clear();
         self.cache.hvar.key.active = false;
         self.cache.vvar.key.active = false;
@@ -43,7 +53,7 @@ pub(crate) fn phantoms(
     instance: Instance<'_, '_, '_, '_>,
     glyph: GlyphId,
     scratch: &mut GlyphScratch,
-) -> Option<[Point<f32>; 4]> {
+) -> Option<[[f32; 2]; 4]> {
     let mut budget = 1 << 24;
     phantoms_at(instance, glyph, scratch, &mut budget)
 }
@@ -74,21 +84,16 @@ pub(crate) fn control_box(
     scratch: &mut GlyphScratch,
 ) -> Option<sofel_geom::Rect> {
     let mut budget = 1 << 24;
-    let (outline, phantoms) = outline_at(instance, glyph, scratch, &mut budget)?;
-    let mut points = outline.iter();
-    let Some(first) = points.next() else {
+    scratch.outline.clear();
+    scratch.components.clear();
+    scratch.positions.clear();
+    let [shift, _] = outline_at(instance, glyph, scratch, &mut budget)?[0];
+    let Some((&first, points)) = scratch.outline.split_first() else {
         return Some(sofel_geom::Rect::default());
     };
-    let shift = phantoms[0].x;
-    let first_x = first.x - shift;
-    let (mut min_x, mut max_x, mut min_y, mut max_y) = (first_x, first_x, first.y, first.y);
-    for point in points {
-        let x = point.x - shift;
-        min_x = min_x.min(x);
-        max_x = max_x.max(x);
-        min_y = min_y.min(point.y);
-        max_y = max_y.max(point.y);
-    }
+    // The order of points stays when all move alike.
+    let [min_x, min_y, max_x, max_y] = point_bounds(first, points);
+    let (min_x, max_x) = (min_x - shift, max_x - shift);
     if min_x >= max_x || min_y >= max_y {
         return Some(sofel_geom::Rect::default());
     }
@@ -100,162 +105,167 @@ pub(crate) fn control_box(
     })
 }
 
+/// The phantom points before gvar.
+fn design_phantoms(font: &Font<'_>, glyph: GlyphId, data: &HbGlyphData<'_>) -> [[f32; 2]; 4] {
+    let left = f32::from(data.x_min) - f32::from(font.metrics.bearing(glyph));
+    let right = left + f32::from(font.metrics.advance(glyph, font.hb_units_per_em() / 2));
+    let top = f32::from(data.y_max) + f32::from(font.vmetrics.bearing(glyph));
+    let bottom = top - f32::from(font.vmetrics.advance(glyph, font.hb_units_per_em()));
+    [[left, 0.0], [right, 0.0], [0.0, top], [0.0, bottom]]
+}
+
+/// Appends the points of `glyph` to `scratch.outline` and gives its phantom
+/// points. After `None` the scratch holds a part of the outline.
 fn outline_at(
     instance: Instance<'_, '_, '_, '_>,
     glyph: GlyphId,
     scratch: &mut GlyphScratch,
     budget: &mut i64,
-) -> Option<OutlineWithPhantoms> {
+) -> Option<[[f32; 2]; 4]> {
     if scratch.stack.len() > MAX_DEPTH || scratch.stack.contains(&glyph.0) || *budget < 16 {
         return None;
     }
     *budget = budget.saturating_sub(16);
     scratch.stack.push(glyph.0);
-    let result = (|| {
-        let font = instance.font();
-        let glyf = font.hb_glyf?;
-        if glyph.0 >= glyf.num_glyphs() {
+    let result = pushed_outline_at(instance, glyph, scratch, budget);
+    scratch.stack.pop();
+    result
+}
+
+fn pushed_outline_at(
+    instance: Instance<'_, '_, '_, '_>,
+    glyph: GlyphId,
+    scratch: &mut GlyphScratch,
+    budget: &mut i64,
+) -> Option<[[f32; 2]; 4]> {
+    let font = instance.font();
+    let glyf = font.hb_glyf?;
+    if glyph.0 >= glyf.num_glyphs() {
+        return None;
+    }
+    let data = glyf.glyph(glyph);
+    let design = design_phantoms(font, glyph, &data);
+    let start = scratch.outline.len();
+    let first = scratch.components.len();
+    if data.contours > 0 {
+        let parsed = glyf::Glyph::new(data.bytes).ok()?;
+        let header = parsed.simple_header().ok()?;
+        let count = header.num_points();
+        scratch.simple.read(&header)?;
+        let end = start.checked_add(count)?;
+        scratch.outline.extend(
+            scratch
+                .simple
+                .points()
+                .map(|(x, y)| [i32_to_f32(x), i32_to_f32(y)]),
+        );
+        if scratch.outline.len() != end {
             return None;
         }
-        let data = glyf.glyph(glyph);
-        let mut components = Vec::new();
-        let mut points = Vec::new();
-        if data.contours > 0 {
-            let parsed = glyf::Glyph::new(data.bytes).ok()?;
-            let simple = parsed.simple().ok()?;
-            let mut ends = simple.end_points().map(usize::from).peekable();
-            for (index, point) in simple.points(glyf.extended()).enumerate() {
-                points.push(Point {
-                    x: i32_to_f32(point.x),
-                    y: i32_to_f32(point.y),
-                    end: ends.next_if(|end| *end == index).is_some(),
-                });
-            }
-            if points.len() != usize::try_from(simple.num_points()).ok()? {
-                return None;
-            }
-        } else if data.contours < 0 {
-            let parsed = glyf::Glyph::new(data.bytes).ok()?;
-            components = parsed
-                .components(glyf.extended())
-                .collect::<Result<Vec<_>, _>>()
-                .ok()?;
-            for component in &components {
-                points.push(Point {
-                    x: if component.args_are_xy() {
-                        i32_to_f32(component.arg1)
-                    } else {
-                        0.0
-                    },
-                    y: if component.args_are_xy() {
-                        i32_to_f32(component.arg2)
-                    } else {
-                        0.0
-                    },
-                    end: true,
-                });
-            }
-        }
-        let count = points.len();
-        let left = f32::from(data.x_min) - f32::from(font.metrics.bearing(glyph));
-        let right = left + f32::from(font.metrics.advance(glyph, font.hb_units_per_em() / 2));
-        let top = f32::from(data.y_max) + f32::from(font.vmetrics.bearing(glyph));
-        let bottom = top - f32::from(font.vmetrics.advance(glyph, font.hb_units_per_em()));
-        points.extend([
-            Point {
-                x: left,
-                y: 0.0,
-                end: false,
-            },
-            Point {
-                x: right,
-                y: 0.0,
-                end: false,
-            },
-            Point {
-                x: 0.0,
-                y: top,
-                end: false,
-            },
-            Point {
-                x: 0.0,
-                y: bottom,
-                end: false,
-            },
-        ]);
+        scratch.outline.extend(design);
         instance
-            .apply_gvar_hb_cached(
+            .hb_gvar_points(
                 glyph.0,
-                &mut points,
+                scratch.outline.get_mut(start..)?,
+                || header.end_points().map(usize::from),
                 &mut scratch.gvar,
-                Some(&mut scratch.cache.gvar),
+                &mut scratch.cache.gvar,
                 false,
                 budget,
             )
             .ok()?;
-        let mut phantoms: [Point<f32>; 4] =
-            points.get(count..count.checked_add(4)?)?.try_into().ok()?;
-        points.truncate(count);
-        if data.contours < 0 {
-            let component_positions = points;
-            let mut outline: Vec<Point<f32>> = Vec::new();
-            for (component, position) in components.into_iter().zip(component_positions) {
-                if scratch.stack.contains(&component.glyph.0) {
-                    continue;
-                }
-                let (mut child, child_phantoms) =
-                    outline_at(instance, component.glyph, scratch, budget)?;
-                if component.flags & USE_MY_METRICS != 0 {
-                    phantoms = child_phantoms;
-                }
-                let xx = f32::from(component.xx) / 16384.0;
-                let yx = f32::from(component.yx) / 16384.0;
-                let xy = f32::from(component.xy) / 16384.0;
-                let yy = f32::from(component.yy) / 16384.0;
-                let scaled_offset = component.flags
-                    & (glyf::SCALED_COMPONENT_OFFSET | glyf::UNSCALED_COMPONENT_OFFSET)
-                    == glyf::SCALED_COMPONENT_OFFSET;
-                for point in &mut child {
-                    if scaled_offset {
-                        point.x += position.x;
-                        point.y += position.y;
-                    }
-                    let x = point.x * xx + point.y * xy;
-                    let y = point.x * yx + point.y * yy;
-                    point.x = x;
-                    point.y = y;
-                    if !scaled_offset {
-                        point.x += position.x;
-                        point.y += position.y;
-                    }
-                }
-                if !component.args_are_xy() {
-                    let parent = usize::try_from(component.arg1)
-                        .ok()
-                        .and_then(|i| outline.get(i))
-                        .copied();
-                    let anchor = usize::try_from(component.arg2)
-                        .ok()
-                        .and_then(|i| child.get(i))
-                        .copied();
-                    if let (Some(parent), Some(anchor)) = (parent, anchor) {
-                        let dx = parent.x - anchor.x;
-                        let dy = parent.y - anchor.y;
-                        for point in &mut child {
-                            point.x += dx;
-                            point.y += dy;
-                        }
-                    }
-                }
-                outline.extend(child);
-            }
-            Some((outline, phantoms))
-        } else {
-            Some((points, phantoms))
+        let phantoms = scratch.outline.get(end..)?.try_into().ok()?;
+        scratch.outline.truncate(end);
+        return Some(phantoms);
+    }
+    if data.contours < 0 {
+        let parsed = glyf::Glyph::new(data.bytes).ok()?;
+        for component in parsed.components(glyf.extended()) {
+            let component = component.ok()?;
+            scratch.components.push(component);
+            scratch.outline.push(if component.args_are_xy() {
+                [i32_to_f32(component.arg1), i32_to_f32(component.arg2)]
+            } else {
+                [0.0; 2]
+            });
         }
-    })();
-    scratch.stack.pop();
-    result
+    }
+    let last = scratch.components.len();
+    let count = last.checked_sub(first)?;
+    scratch.outline.extend(design);
+    // Each component is a contour of its own.
+    instance
+        .hb_gvar_points(
+            glyph.0,
+            scratch.outline.get_mut(start..)?,
+            || 0..count,
+            &mut scratch.gvar,
+            &mut scratch.cache.gvar,
+            false,
+            budget,
+        )
+        .ok()?;
+    let end = start.checked_add(count)?;
+    let mut phantoms: [[f32; 2]; 4] = scratch.outline.get(end..)?.try_into().ok()?;
+    scratch
+        .positions
+        .extend_from_slice(scratch.outline.get(start..end)?);
+    scratch.outline.truncate(start);
+    for index in first..last {
+        let component = *scratch.components.get(index)?;
+        let [dx, dy] = *scratch.positions.get(index)?;
+        if scratch.stack.contains(&component.glyph.0) {
+            continue;
+        }
+        let child_at = scratch.outline.len();
+        let child_phantoms = outline_at(instance, component.glyph, scratch, budget)?;
+        if component.flags & USE_MY_METRICS != 0 {
+            phantoms = child_phantoms;
+        }
+        let xx = f32::from(component.xx) / 16384.0;
+        let yx = f32::from(component.yx) / 16384.0;
+        let xy = f32::from(component.xy) / 16384.0;
+        let yy = f32::from(component.yy) / 16384.0;
+        let scaled_offset = component.flags
+            & (glyf::SCALED_COMPONENT_OFFSET | glyf::UNSCALED_COMPONENT_OFFSET)
+            == glyf::SCALED_COMPONENT_OFFSET;
+        let (parents, child) = scratch
+            .outline
+            .get_mut(start..)?
+            .split_at_mut_checked(child_at.checked_sub(start)?)?;
+        if scaled_offset {
+            for point in &mut *child {
+                let [x, y] = [point[0] + dx, point[1] + dy];
+                *point = [x * xx + y * xy, x * yx + y * yy];
+            }
+        } else {
+            for point in &mut *child {
+                let [x, y] = *point;
+                *point = [x * xx + y * xy + dx, x * yx + y * yy + dy];
+            }
+        }
+        if !component.args_are_xy() {
+            let parent = usize::try_from(component.arg1)
+                .ok()
+                .and_then(|i| parents.get(i))
+                .copied();
+            let anchor = usize::try_from(component.arg2)
+                .ok()
+                .and_then(|i| child.get(i))
+                .copied();
+            if let (Some(parent), Some(anchor)) = (parent, anchor) {
+                let dx = parent[0] - anchor[0];
+                let dy = parent[1] - anchor[1];
+                for point in child {
+                    point[0] += dx;
+                    point[1] += dy;
+                }
+            }
+        }
+    }
+    scratch.components.truncate(first);
+    scratch.positions.truncate(first);
+    Some(phantoms)
 }
 
 fn phantoms_at(
@@ -263,7 +273,7 @@ fn phantoms_at(
     glyph: GlyphId,
     scratch: &mut GlyphScratch,
     budget: &mut i64,
-) -> Option<[Point<f32>; 4]> {
+) -> Option<[[f32; 2]; 4]> {
     if scratch.stack.len() > MAX_DEPTH || scratch.stack.contains(&glyph.0) || *budget < 16 {
         return None;
     }
@@ -284,54 +294,24 @@ fn phantoms_at(
     } else {
         0
     };
-    scratch.points.clear();
-    scratch.points.resize(count, Point::default());
-    if data.contours < 0 {
-        for point in &mut scratch.points {
-            point.end = true;
-        }
-    }
-    let left = f32::from(data.x_min) - f32::from(font.metrics.bearing(glyph));
-    let right = left + f32::from(font.metrics.advance(glyph, font.hb_units_per_em() / 2));
-    let top = f32::from(data.y_max) + f32::from(font.vmetrics.bearing(glyph));
-    let bottom = top - f32::from(font.vmetrics.advance(glyph, font.hb_units_per_em()));
-    scratch.points.extend([
-        Point {
-            x: left,
-            y: 0.0,
-            end: false,
-        },
-        Point {
-            x: right,
-            y: 0.0,
-            end: false,
-        },
-        Point {
-            x: 0.0,
-            y: top,
-            end: false,
-        },
-        Point {
-            x: 0.0,
-            y: bottom,
-            end: false,
-        },
-    ]);
+    scratch.outline.clear();
+    scratch.outline.resize(count, [0.0; 2]);
+    scratch.outline.extend(design_phantoms(font, glyph, &data));
+    // Each component is a contour of its own; a simple glyph's contours do
+    // not matter to its phantom points.
+    let simple = data.contours > 0;
     instance
-        .apply_gvar_hb_cached(
+        .hb_gvar_points(
             glyph.0,
-            &mut scratch.points,
+            &mut scratch.outline,
+            || 0..count,
             &mut scratch.gvar,
-            Some(&mut scratch.cache.gvar),
-            data.contours > 0,
+            &mut scratch.cache.gvar,
+            simple,
             budget,
         )
         .ok()?;
-    let mut phantoms = scratch
-        .points
-        .get(count..count.checked_add(4)?)?
-        .try_into()
-        .ok()?;
+    let mut phantoms = scratch.outline.get(count..)?.try_into().ok()?;
     if data.contours < 0 {
         scratch.stack.push(glyph.0);
         // Earlier USE_MY_METRICS components are overwritten by the last one.

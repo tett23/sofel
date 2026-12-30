@@ -178,6 +178,25 @@ pub struct CBox {
     pub y_max: i32,
 }
 
+/// The first `n` entries of `buffer`, which grows to hold them. What they
+/// hold is left over from earlier glyphs.
+fn room<T: Copy + Default>(buffer: &mut Vec<T>, n: usize) -> &mut [T] {
+    if buffer.len() < n {
+        buffer.resize(n, T::default());
+    }
+    buffer.get_mut(..n).unwrap_or(&mut [])
+}
+
+/// FreeType's tag of a point with glyf flag `flag`.
+fn point_tag(flag: u8, extended: bool) -> u8 {
+    (flag & glyf::ON_CURVE)
+        | if extended && flag & glyf::CUBIC != 0 {
+            TAG_CUBIC
+        } else {
+            0
+        }
+}
+
 /// What [`draw`] found besides the commands.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct OutlineInfo {
@@ -265,9 +284,13 @@ pub struct Scratch {
     cff_hints: Option<alloc::boxed::Box<sofel_font::read::cff::charstring::HintWork>>,
     /// Recorded un-darkened CFF path ops for single-pass reverse-winding replay (ADR 0254).
     darkening_tape: cff::DarkeningTape,
+    /// The points of the simple glyph being read, unscaled.
+    simple: sofel_font::GlyfPoints,
+    /// The points of the simple glyph that [`Outlines::draw`] reads; as
+    /// long as the longest one so far.
+    decoded: Vec<Point>,
     /// FreeType's reusable gvar buffers.
     gvar: FtScratch,
-    varied: Vec<gvar::Point<i32>>,
     /// FreeType's four phantom points for the current glyph.
     phantoms: [Point; 4],
     /// Reusable TrueType glyph-hinting buffers (root ADR 0250).
@@ -305,29 +328,98 @@ impl Context<'_, '_, '_> {
             |coords| coords.iter().all(|&coord| coord == 0),
         )
     }
-    fn apply_gvar(
+    /// Sums the gvar deltas of `points` and the four `phantoms` into
+    /// `scratch`, zeros if there are none. The points are in font units;
+    /// `ends` gives the last point of each contour.
+    #[inline]
+    fn gvar_deltas<I: Iterator<Item = usize>>(
         &self,
         glyph: u32,
-        points: &mut [gvar::Point<i32>],
+        points: &[Point],
+        phantoms: &[Point; 4],
+        ends: impl Fn() -> I,
         scratch: &mut FtScratch,
-    ) -> Result<bool, gvar::GvarError> {
-        if let Some(coords) = self.raw_coords {
+    ) -> Result<(), gvar::GvarError> {
+        let count = points.len().saturating_add(4);
+        let original = |index: usize| {
+            let point = points
+                .get(index)
+                .or_else(|| phantoms.get(index.wrapping_sub(points.len())))
+                .copied()
+                .unwrap_or_default();
+            [point.x.wrapping_shl(16), point.y.wrapping_shl(16)]
+        };
+        let varied = if let Some(coords) = self.raw_coords {
             let tag = if self.font.table(Tag::new(b"GVAR")).is_some() {
                 Tag::new(b"GVAR")
             } else {
                 Tag::new(b"gvar")
             };
-            let Some(bytes) = self.font.table(tag) else {
-                return Ok(false);
-            };
-            let table = sofel_font::read::gvar::Gvar::new(bytes, tag)
-                .map_err(|_| gvar::GvarError::InvalidLocation)?;
             let coords: Vec<_> = coords.iter().map(|coord| coord.saturating_mul(4)).collect();
-            gvar::apply_ft(&table, glyph, &coords, &[], points, scratch)
+            match self.font.table(tag) {
+                None => false,
+                Some(bytes) => {
+                    let table = sofel_font::read::gvar::Gvar::new(bytes, tag)
+                        .map_err(|_| gvar::GvarError::InvalidLocation)?;
+                    gvar::ft_deltas_at(&table, glyph, &coords, &[], count, ends, original, scratch)?
+                }
+            }
         } else {
             self.font
                 .instance(self.location)
-                .apply_gvar_ft(glyph, points, scratch)
+                .ft_gvar_deltas(glyph, count, ends, original, scratch)?
+        };
+        if !varied {
+            scratch.no_deltas(count);
+        }
+        Ok(())
+    }
+
+    /// Moves the phantom points by their `deltas`, those that HVAR and VVAR
+    /// leave to gvar, and scales them. Returns phantom point 1's x.
+    fn vary_phantoms(&self, phantoms: &mut [Point; 4], deltas: &[[i32; 2]]) -> i32 {
+        for (index, (phantom, delta)) in phantoms.iter_mut().zip(deltas).enumerate() {
+            *phantom = if (index < 2 && self.has_hvar) || (index >= 2 && self.has_vvar) {
+                self.scale_point(phantom.x, phantom.y)
+            } else {
+                self.vary_point(*phantom, *delta)
+            };
+        }
+        phantoms.first().map_or(0, |p| p.x)
+    }
+
+    /// A point in font units moved by a 16.16 delta, then scaled as
+    /// `TT_Process_Simple_Glyph` does: from 26.6 font units.
+    #[inline]
+    fn vary_point(&self, p: Point, delta: [i32; 2]) -> Point {
+        match self.scale {
+            Scale::Unscaled => moved(p, delta),
+            Scale::Scaled { x, y } => Point {
+                x: varied(p.x, delta[0], x),
+                y: varied(p.y, delta[1], y),
+            },
+        }
+    }
+
+    /// [`Context::vary_point`] for each point, then `x` less `pp1_x`.
+    fn vary_points(&self, points: &mut [Point], deltas: &[[i32; 2]], pp1_x: i32) {
+        let points = points.iter_mut().zip(deltas);
+        // The scale is matched once, for loops of vector instructions.
+        match self.scale {
+            Scale::Unscaled => {
+                for (point, &delta) in points {
+                    *point = moved(*point, delta);
+                    point.x = point.x.saturating_sub(pp1_x);
+                }
+            }
+            Scale::Scaled { x, y } => {
+                for (point, &delta) in points {
+                    *point = Point {
+                        x: varied(point.x, delta[0], x).saturating_sub(pp1_x),
+                        y: varied(point.y, delta[1], y),
+                    };
+                }
+            }
         }
     }
 
@@ -384,7 +476,8 @@ impl Context<'_, '_, '_> {
 
     fn phantoms(&self, glyph: u32, x_min: i16, y_max: i16) -> [Point; 4] {
         let left = self.pp1_x(glyph, x_min);
-        if self.is_default() {
+        // Only native hinting reads the other three.
+        if self.is_default() || !self.native_metrics {
             return [
                 Point { x: left, y: 0 },
                 Point::default(),
@@ -423,6 +516,27 @@ impl Context<'_, '_, '_> {
             Point { x: 0, y: top },
             Point { x: 0, y: bottom },
         ]
+    }
+
+    /// [`Context::scale_point`] for each point, then `x` less `pp1_x`.
+    fn scale_points(&self, points: &mut [Point], pp1_x: i32) {
+        match self.scale {
+            Scale::Unscaled => {
+                if pp1_x != 0 {
+                    for p in points {
+                        p.x = p.x.saturating_sub(pp1_x);
+                    }
+                }
+            }
+            Scale::Scaled { x: sx, y: sy } => {
+                for p in points {
+                    *p = Point {
+                        x: mul_fix(p.x, sx.0).saturating_sub(pp1_x),
+                        y: mul_fix(p.y, sy.0),
+                    };
+                }
+            }
+        }
     }
 
     fn scale_point(&self, x: i32, y: i32) -> Point {
@@ -633,6 +747,8 @@ pub struct Outlines<'data, 'loc, 'source> {
     font: Font<'data>,
     location: &'loc sofel_font::var::Location<'source>,
     format: Format<'data>,
+    /// The tables of [`Format::Glyf`].
+    glyf: Result<GlyfTables<'data>, OutlineError>,
     has_varc: bool,
     has_hvar: bool,
     has_vvar: bool,
@@ -674,6 +790,10 @@ impl<'data, 'loc, 'source> Outlines<'data, 'loc, 'source> {
             font: *font,
             location: instance.location(),
             format,
+            glyf: match format {
+                Format::Glyf => glyf_tables(font),
+                _ => Err(OutlineError::NoGlyphData),
+            },
             has_varc,
             has_hvar,
             has_vvar,
@@ -702,6 +822,7 @@ impl<'data, 'loc, 'source> Outlines<'data, 'loc, 'source> {
             font: self.font,
             location,
             format: self.format,
+            glyf: self.glyf,
             has_varc: self.has_varc,
             has_hvar: self.has_hvar,
             has_vvar: self.has_vvar,
@@ -874,6 +995,7 @@ impl<'data, 'loc, 'source> Outlines<'data, 'loc, 'source> {
         match &self.format {
             Format::Glyf => draw_glyf::<_, COMPUTE_CBOX>(
                 self.prepared_instance(),
+                self.glyf?,
                 self.has_hvar,
                 self.has_vvar,
                 glyph,
@@ -1321,14 +1443,15 @@ fn load_glyf(
     load_glyf_with_coords(instance, glyph, scale, scratch, hint, None)
 }
 
-fn glyf_context<'a, 'loc, 'source>(
-    instance: Instance<'a, 'a, 'loc, 'source>,
-    hint: Option<(Arc<tt_hint::Interpreter>, usize)>,
-    scale: Scale,
-    raw_coords: Option<&'loc [i32]>,
-    cached_var: Option<(bool, bool)>,
-) -> Result<Context<'a, 'loc, 'source>, OutlineError> {
-    let font = instance.font();
+/// The tables a glyf outline is read from.
+#[derive(Clone, Copy, Debug)]
+struct GlyfTables<'a> {
+    glyf: &'a [u8],
+    loca: Loca<'a>,
+    extended: bool,
+}
+
+fn glyf_tables<'a>(font: &Font<'a>) -> Result<GlyfTables<'a>, OutlineError> {
     let extended = font.table(glyf::TAG_WIDE).is_some();
     let (glyf_tag, loca_tag): (Tag, Tag) = if extended {
         (glyf::TAG_WIDE, loca::TAG_WIDE)
@@ -1338,6 +1461,22 @@ fn glyf_context<'a, 'loc, 'source>(
     let loca_data = font.table(loca_tag).ok_or(OutlineError::NoGlyphData)?;
     let loca = Loca::new(loca_data, font.head().index_to_loc_format())
         .map_err(|_| OutlineError::NoGlyphData)?;
+    Ok(GlyfTables {
+        glyf: font.table(glyf_tag).unwrap_or(&[]),
+        loca,
+        extended,
+    })
+}
+
+fn glyf_context<'a, 'loc, 'source>(
+    instance: Instance<'a, 'a, 'loc, 'source>,
+    tables: GlyfTables<'a>,
+    hint: Option<(Arc<tt_hint::Interpreter>, usize)>,
+    scale: Scale,
+    raw_coords: Option<&'loc [i32]>,
+    cached_var: Option<(bool, bool)>,
+) -> Context<'a, 'loc, 'source> {
+    let font = instance.font();
     let (has_hvar, has_vvar) = if let Some(pair) = cached_var {
         pair
     } else {
@@ -1351,24 +1490,26 @@ fn glyf_context<'a, 'loc, 'source>(
             )
         }
     };
-    Ok(Context {
+    Context {
         font,
         location: instance.location(),
-        glyf: font.table(glyf_tag).unwrap_or(&[]),
-        loca,
+        glyf: tables.glyf,
+        loca: tables.loca,
         num_glyphs: font.num_glyphs(),
-        extended,
+        extended: tables.extended,
         has_hvar,
         has_vvar,
         native_metrics: hint.is_some(),
         raw_coords,
         hint: hint.filter(|(vm, _)| !vm.disables_hinting()),
         scale,
-    })
+    }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_glyf<P: Pen, const COMPUTE_CBOX: bool>(
     instance: Instance<'_, '_, '_, '_>,
+    tables: GlyfTables<'_>,
     has_hvar: bool,
     has_vvar: bool,
     glyph: GlyphId,
@@ -1376,7 +1517,14 @@ fn draw_glyf<P: Pen, const COMPUTE_CBOX: bool>(
     scratch: &mut Scratch,
     pen: &mut P,
 ) -> Result<OutlineInfo, OutlineError> {
-    let ctx = glyf_context(instance, None, scale, None, Some((has_hvar, has_vvar)))?;
+    let ctx = glyf_context(
+        instance,
+        tables,
+        None,
+        scale,
+        None,
+        Some((has_hvar, has_vvar)),
+    );
     scratch.limit = None;
     if !ctx.is_default() {
         scratch.phantoms = [Point::default(); 4];
@@ -1451,7 +1599,14 @@ fn load_glyf_with_coords(
     hint: Option<(Arc<tt_hint::Interpreter>, usize)>,
     raw_coords: Option<&[i32]>,
 ) -> Result<OutlineInfo, OutlineError> {
-    let ctx = glyf_context(instance, hint, scale, raw_coords, None)?;
+    let ctx = glyf_context(
+        instance,
+        glyf_tables(instance.font())?,
+        hint,
+        scale,
+        raw_coords,
+        None,
+    );
     scratch.points.clear();
     scratch.tags.clear();
     scratch.ends.clear();
@@ -1664,22 +1819,13 @@ fn vary_empty_phantoms(
     if ctx.is_default() {
         return Ok(());
     }
-    s.varied.clear();
-    s.varied.extend(s.phantoms.map(|p| gvar::Point {
-        x: p.x.wrapping_shl(16),
-        y: p.y.wrapping_shl(16),
-        end: false,
-    }));
-    ctx.apply_gvar(glyph, &mut s.varied, &mut s.gvar)
+    ctx.gvar_deltas(glyph, &[], &s.phantoms, core::iter::empty, &mut s.gvar)
         .map_err(|_| OutlineError::InvalidOutline)?;
-    let hvar = ctx.has_hvar;
-    let vvar = ctx.has_vvar;
-    for (index, (phantom, varied)) in s.phantoms.iter_mut().zip(&s.varied).enumerate() {
-        if (index < 2 && hvar) || (index >= 2 && vvar) {
+    for (index, (phantom, delta)) in s.phantoms.iter_mut().zip(s.gvar.deltas()).enumerate() {
+        if (index < 2 && ctx.has_hvar) || (index >= 2 && ctx.has_vvar) {
             continue;
         }
-        phantom.x = varied.x.wrapping_add(0x8000) >> 16;
-        phantom.y = varied.y.wrapping_add(0x8000) >> 16;
+        *phantom = moved(*phantom, *delta);
     }
     if let Scale::Scaled { x, y } = ctx.scale {
         for phantom in &mut s.phantoms {
@@ -1689,6 +1835,26 @@ fn vary_empty_phantoms(
     }
     *pp1_x = s.phantoms.first().map_or(0, |p| p.x);
     Ok(())
+}
+
+/// A coordinate with its 16.16 delta, scaled without rounding it first.
+#[inline]
+fn varied(v: i32, delta: i32, factor: Fixed) -> i32 {
+    let unrounded = v
+        .wrapping_shl(6)
+        .wrapping_add(delta.wrapping_add(0x200) >> 10);
+    mul_fix(unrounded, factor.0).wrapping_add(32) >> 6
+}
+
+/// A point in font units moved by a 16.16 delta, in whole font units.
+#[inline]
+fn moved(p: Point, [dx, dy]: [i32; 2]) -> Point {
+    let whole =
+        |v: i32, delta: i32| v.wrapping_shl(16).wrapping_add(delta).wrapping_add(0x8000) >> 16;
+    Point {
+        x: whole(p.x, dx),
+        y: whole(p.y, dy),
+    }
 }
 
 #[allow(clippy::arithmetic_side_effects, clippy::indexing_slicing)]
@@ -1707,119 +1873,57 @@ fn load_simple(
     if let Err(limit) = outline_limits::check(s.points.len(), s.ends.len(), 0, contours) {
         return Err(s.stop(limit, OutlineError::InvalidOutline));
     }
-    let simple = g.simple().map_err(|_| OutlineError::InvalidOutline)?;
-    let new_points = usize::try_from(simple.num_points())
-        .unwrap_or(usize::MAX)
-        .saturating_add(4);
+    let header = g
+        .simple_header()
+        .map_err(|_| OutlineError::InvalidOutline)?;
+    let num_points = header.num_points();
+    s.simple.read(&header).ok_or(OutlineError::InvalidOutline)?;
+    let new_points = num_points.saturating_add(4);
     if let Err(limit) = outline_limits::check(s.points.len(), s.ends.len(), new_points, 0) {
         return Err(s.stop(limit, OutlineError::InvalidOutline));
     }
     let base = s.points.len();
     let contour_base = s.ends.len();
     let varied = !ctx.is_default();
-    for p in simple.points(ctx.extended) {
-        s.points.push(if varied {
-            Point { x: p.x, y: p.y }
-        } else {
-            ctx.scale_point(p.x, p.y)
-        });
-        s.tags
-            .push(if p.on_curve { TAG_ON } else { 0 } | if p.cubic { TAG_CUBIC } else { 0 });
+    let flags = s.simple.flags();
+    s.points
+        .extend(s.simple.points().map(|(x, y)| Point { x, y }));
+    let points = &mut s.points[base..];
+    if !varied {
+        ctx.scale_points(points, 0);
     }
-    if s.points.len().saturating_sub(base) != simple.num_points() as usize {
-        return Err(OutlineError::InvalidOutline);
-    }
+    s.tags
+        .extend(flags.iter().map(|&f| point_tag(f, ctx.extended)));
     s.ends.extend(
-        simple
+        header
             .end_points()
             .map(|e| base.saturating_add(usize::from(e))),
     );
     if varied {
-        let outline_len = s.points.len() - base;
-        s.varied.clear();
-        let mut end_cursor = contour_base;
-        for (index, point) in s.points[base..].iter().enumerate() {
-            let pt_index = base + index;
-            while end_cursor < s.ends.len() && s.ends[end_cursor] < pt_index {
-                end_cursor += 1;
-            }
-            let end = end_cursor < s.ends.len() && s.ends[end_cursor] == pt_index;
-            s.varied.push(gvar::Point {
-                x: point.x.wrapping_shl(16),
-                y: point.y.wrapping_shl(16),
-                end,
-            });
-        }
-        s.varied.extend(s.phantoms.map(|p| gvar::Point {
-            x: p.x.wrapping_shl(16),
-            y: p.y.wrapping_shl(16),
-            end: false,
-        }));
-        ctx.apply_gvar(glyph, &mut s.varied, &mut s.gvar)
-            .map_err(|_| OutlineError::InvalidOutline)?;
-        let hvar = ctx.has_hvar;
-        let vvar = ctx.has_vvar;
-        for (index, (phantom, varied)) in s
-            .phantoms
-            .iter_mut()
-            .zip(s.varied.iter().skip(outline_len))
-            .enumerate()
-        {
-            let apply = !((index < 2 && hvar) || (index >= 2 && vvar));
-            let original = *phantom;
-            let scale_coord = |original: i32, fixed: i32, factor: Fixed| {
-                if !apply {
-                    return mul_fix(original, factor.0);
-                }
-                let delta = fixed.wrapping_sub(original.wrapping_shl(16));
-                let unrounded = original
-                    .wrapping_shl(6)
-                    .wrapping_add(delta.wrapping_add(0x200) >> 10);
-                (mul_fix(unrounded, factor.0).wrapping_add(32)) >> 6
-            };
-            if apply {
-                phantom.x = varied.x.wrapping_add(0x8000) >> 16;
-                phantom.y = varied.y.wrapping_add(0x8000) >> 16;
-            }
-            if let Scale::Scaled { x, y } = ctx.scale {
-                phantom.x = scale_coord(original.x, varied.x, x);
-                phantom.y = scale_coord(original.y, varied.y, y);
-            }
-        }
-        *pp1_x = s.phantoms.first().map_or(0, |p| p.x);
-        for (point, varied) in s.points[base..].iter_mut().zip(&s.varied[..outline_len]) {
-            let scale = |original: i32, fixed: i32, factor: Fixed| {
-                let delta = fixed.wrapping_sub(original.wrapping_shl(16));
-                let unrounded = original
-                    .wrapping_shl(6)
-                    .wrapping_add(delta.wrapping_add(0x200) >> 10);
-                (mul_fix(unrounded, factor.0).wrapping_add(32)) >> 6
-            };
-            match ctx.scale {
-                Scale::Unscaled => {
-                    point.x = varied.x.wrapping_add(0x8000) >> 16;
-                    point.y = varied.y.wrapping_add(0x8000) >> 16;
-                }
-                Scale::Scaled { x, y } => {
-                    point.x = scale(point.x, varied.x, x);
-                    point.y = scale(point.y, varied.y, y);
-                }
-            }
-        }
+        ctx.gvar_deltas(
+            glyph,
+            &s.points[base..],
+            &s.phantoms,
+            || header.end_points().map(usize::from),
+            &mut s.gvar,
+        )
+        .map_err(|_| OutlineError::InvalidOutline)?;
+        let (deltas, phantom_deltas) = s.gvar.deltas().split_at(num_points);
+        *pp1_x = ctx.vary_phantoms(&mut s.phantoms, phantom_deltas);
+        ctx.vary_points(&mut s.points[base..], deltas, 0);
     }
     if let Some((vm, limit)) = &ctx.hint {
+        let deltas = s.gvar.deltas();
+        let simple = header
+            .simple(&mut [])
+            .map_err(|_| OutlineError::InvalidOutline)?;
         let raw_phantoms = ctx.design_phantoms(glyph, g.x_min(), g.y_max());
         if !varied {
             s.phantoms = raw_phantoms.map(|p| ctx.scale_point(p.x, p.y));
         }
-        let varied_points = &s.varied;
         let raw = simple.points(ctx.extended).enumerate().map(|(i, p)| {
             if varied {
-                let v = varied_points[i];
-                Point {
-                    x: v.x.wrapping_add(0x8000) >> 16,
-                    y: v.y.wrapping_add(0x8000) >> 16,
-                }
+                moved(Point { x: p.x, y: p.y }, deltas[i])
             } else {
                 Point { x: p.x, y: p.y }
             }
@@ -1837,7 +1941,11 @@ fn load_simple(
         )?;
         *pp1_x = s.phantoms[0].x;
     }
-    if simple.overlap() {
+    if s.simple
+        .flags()
+        .first()
+        .is_some_and(|f| f & glyf::OVERLAP_SIMPLE != 0)
+    {
         *overlap = true;
     }
     Ok(())
@@ -1876,43 +1984,38 @@ fn load_composite(
     }
     if !ctx.is_default() {
         let count = end_component - first_component;
-        s.varied.clear();
-        for component in &s.components[first_component..end_component] {
-            s.varied.push(gvar::Point {
-                x: component.arg1.wrapping_shl(16),
-                y: component.arg2.wrapping_shl(16),
-                end: true,
-            });
-        }
-        s.varied.extend(s.phantoms.map(|p| gvar::Point {
-            x: p.x.wrapping_shl(16),
-            y: p.y.wrapping_shl(16),
-            end: false,
-        }));
-        ctx.apply_gvar(glyph, &mut s.varied, &mut s.gvar)
+        s.decoded.clear();
+        s.decoded.extend(
+            s.components[first_component..end_component]
+                .iter()
+                .map(|component| Point {
+                    x: component.arg1,
+                    y: component.arg2,
+                }),
+        );
+        // Each component is a contour of its own.
+        ctx.gvar_deltas(glyph, &s.decoded, &s.phantoms, || 0..count, &mut s.gvar)
             .map_err(|_| OutlineError::InvalidOutline)?;
-        for (component, varied) in s.components[first_component..end_component]
+        let (deltas, phantom_deltas) = s.gvar.deltas().split_at(count);
+        for ((component, &offset), &delta) in s.components[first_component..end_component]
             .iter_mut()
-            .zip(&s.varied[..count])
+            .zip(&s.decoded)
+            .zip(deltas)
         {
             if component.args_are_xy() {
-                component.arg1 = i32::from((varied.x.wrapping_add(0x8000) >> 16) as i16);
-                component.arg2 = i32::from((varied.y.wrapping_add(0x8000) >> 16) as i16);
+                let offset = moved(offset, delta);
+                // FreeType keeps the offsets in 16 bits.
+                #[allow(clippy::cast_possible_truncation)]
+                let (x, y) = (offset.x as i16, offset.y as i16);
+                component.arg1 = i32::from(x);
+                component.arg2 = i32::from(y);
             }
         }
-        let hvar = ctx.has_hvar;
-        let vvar = ctx.has_vvar;
-        for (index, (phantom, varied)) in s
-            .phantoms
-            .iter_mut()
-            .zip(s.varied.iter().skip(count))
-            .enumerate()
-        {
-            if (index < 2 && hvar) || (index >= 2 && vvar) {
+        for (index, (phantom, delta)) in s.phantoms.iter_mut().zip(phantom_deltas).enumerate() {
+            if (index < 2 && ctx.has_hvar) || (index >= 2 && ctx.has_vvar) {
                 continue;
             }
-            phantom.x = varied.x.wrapping_add(0x8000) >> 16;
-            phantom.y = varied.y.wrapping_add(0x8000) >> 16;
+            *phantom = moved(*phantom, *delta);
         }
         *pp1_x = s.phantoms.first().map_or(0, |p| p.x);
     }
@@ -2054,31 +2157,14 @@ fn place_component(
 }
 
 fn mid(a: Point, b: Point) -> Point {
-    // C's `/ 2` truncates toward zero; so does Rust's on i64.
-    let h = |u: i32, v: i32| {
-        i32::try_from((i64::from(u).saturating_add(i64::from(v))) / 2).unwrap_or(0)
-    };
+    // C's `/ 2` truncates toward zero; so does Rust's on i64. Half of the
+    // sum of two i32 fits i32.
+    #[allow(clippy::cast_possible_truncation)]
+    let h = |u: i32, v: i32| (i64::from(u).wrapping_add(i64::from(v)) / 2) as i32;
     Point {
         x: h(a.x, b.x),
         y: h(a.y, b.y),
     }
-}
-
-fn extend_cbox(cbox: &mut Option<CBox>, pt: Point) {
-    *cbox = Some(match *cbox {
-        None => CBox {
-            x_min: pt.x,
-            y_min: pt.y,
-            x_max: pt.x,
-            y_max: pt.y,
-        },
-        Some(b) => CBox {
-            x_min: b.x_min.min(pt.x),
-            y_min: b.y_min.min(pt.y),
-            x_max: b.x_max.max(pt.x),
-            y_max: b.y_max.max(pt.y),
-        },
-    });
 }
 
 #[allow(clippy::arithmetic_side_effects, clippy::indexing_slicing)]
@@ -2093,228 +2179,115 @@ fn draw_simple_streaming<P: Pen, const COMPUTE_CBOX: bool>(
     if let Err(limit) = outline_limits::check(0, 0, 0, contours) {
         return Err(s.stop(limit, OutlineError::InvalidOutline));
     }
-    let simple = g.simple().map_err(|_| OutlineError::InvalidOutline)?;
-    let num_points = simple.num_points() as usize;
+    let header = g
+        .simple_header()
+        .map_err(|_| OutlineError::InvalidOutline)?;
+    let num_points = header.num_points();
+    s.simple.read(&header).ok_or(OutlineError::InvalidOutline)?;
     let new_points = num_points.saturating_add(4);
     if let Err(limit) = outline_limits::check(0, 0, new_points, 0) {
         return Err(s.stop(limit, OutlineError::InvalidOutline));
     }
-    let overlap = simple.overlap();
+    let flags = s.simple.flags();
+    let overlap = flags.first().is_some_and(|f| f & glyf::OVERLAP_SIMPLE != 0);
+    let points = room(&mut s.decoded, num_points);
+    s.simple.write(points, |x, y| Point { x, y });
     if ctx.is_default() {
-        let pp1_x = ctx.pp1_x(glyph, g.x_min());
-        let mut points_iter = simple.points(ctx.extended);
-        let mut cbox: Option<CBox> = None;
-        let mut cursor = 0usize;
-        let mut stack_pts = [Point::default(); 256];
-        let mut stack_tags = [0u8; 256];
-        for end in simple.end_points() {
-            let end_idx = usize::from(end);
-            if end_idx < cursor || end_idx >= num_points {
-                return Err(OutlineError::InvalidOutline);
-            }
-            let len = end_idx + 1 - cursor;
-            cursor = end_idx + 1;
-            if len <= stack_pts.len() {
-                for i in 0..len {
-                    let Some(p) = points_iter.next() else {
-                        return Err(OutlineError::InvalidOutline);
-                    };
-                    let mut pt = ctx.scale_point(p.x, p.y);
-                    if pp1_x != 0 {
-                        pt.x = pt.x.saturating_sub(pp1_x);
-                    }
-                    if COMPUTE_CBOX {
-                        extend_cbox(&mut cbox, pt);
-                    }
-                    stack_pts[i] = pt;
-                    stack_tags[i] =
-                        if p.on_curve { TAG_ON } else { 0 } | if p.cubic { TAG_CUBIC } else { 0 };
-                }
-                decompose_contour(
-                    &stack_pts[..len],
-                    &stack_tags[..len],
-                    Point::default(),
-                    1,
-                    pen,
-                )?;
-            } else {
-                s.points.clear();
-                s.tags.clear();
-                for _ in 0..len {
-                    let Some(p) = points_iter.next() else {
-                        return Err(OutlineError::InvalidOutline);
-                    };
-                    let mut pt = ctx.scale_point(p.x, p.y);
-                    if pp1_x != 0 {
-                        pt.x = pt.x.saturating_sub(pp1_x);
-                    }
-                    if COMPUTE_CBOX {
-                        extend_cbox(&mut cbox, pt);
-                    }
-                    s.points.push(pt);
-                    s.tags.push(
-                        if p.on_curve { TAG_ON } else { 0 } | if p.cubic { TAG_CUBIC } else { 0 },
-                    );
-                }
-                decompose_contour(&s.points, &s.tags, Point::default(), 1, pen)?;
-            }
-        }
-        if cursor != num_points || points_iter.next().is_some() {
-            return Err(OutlineError::InvalidOutline);
-        }
-        return Ok(OutlineInfo {
-            overlap,
-            cbox: cbox.unwrap_or_default(),
-        });
-    }
-
-    // Variable non-hinted simple glyf: populate Scratch::varied & tags once, apply gvar,
-    // transform in-place, and decompose each contour directly to pen without Scratch::points/ends writes.
-    s.phantoms = ctx.phantoms(glyph, g.x_min(), g.y_max());
-    s.varied.clear();
-    s.tags.clear();
-    let need_original = matches!(ctx.scale, Scale::Scaled { .. });
-    if need_original {
-        s.points.clear();
-    }
-    let mut ends = simple.end_points();
-    let mut next_end = ends.next().map(usize::from);
-    for (index, p) in simple.points(ctx.extended).enumerate() {
-        let end = if next_end == Some(index) {
-            next_end = ends.next().map(usize::from);
-            true
-        } else {
-            false
-        };
-        if need_original {
-            s.points.push(Point { x: p.x, y: p.y });
-        }
-        s.tags
-            .push(if p.on_curve { TAG_ON } else { 0 } | if p.cubic { TAG_CUBIC } else { 0 });
-        s.varied.push(gvar::Point {
-            x: p.x.wrapping_shl(16),
-            y: p.y.wrapping_shl(16),
-            end,
-        });
-    }
-    let outline_len = s.varied.len();
-    if outline_len != num_points {
-        return Err(OutlineError::InvalidOutline);
-    }
-    s.varied.extend(s.phantoms.map(|p| gvar::Point {
-        x: p.x.wrapping_shl(16),
-        y: p.y.wrapping_shl(16),
-        end: false,
-    }));
-    ctx.apply_gvar(glyph, &mut s.varied, &mut s.gvar)
+        ctx.scale_points(points, ctx.pp1_x(glyph, g.x_min()));
+    } else {
+        s.phantoms = ctx.phantoms(glyph, g.x_min(), g.y_max());
+        ctx.gvar_deltas(
+            glyph,
+            points,
+            &s.phantoms,
+            || header.end_points().map(usize::from),
+            &mut s.gvar,
+        )
         .map_err(|_| OutlineError::InvalidOutline)?;
-    let hvar = ctx.has_hvar;
-    let vvar = ctx.has_vvar;
-    for (index, (phantom, varied)) in s
-        .phantoms
-        .iter_mut()
-        .zip(s.varied.iter().skip(outline_len))
-        .enumerate()
-    {
-        let apply = !((index < 2 && hvar) || (index >= 2 && vvar));
-        let original = *phantom;
-        let scale_coord = |original: i32, fixed: i32, factor: Fixed| {
-            if !apply {
-                return mul_fix(original, factor.0);
-            }
-            let delta = fixed.wrapping_sub(original.wrapping_shl(16));
-            let unrounded = original
-                .wrapping_shl(6)
-                .wrapping_add(delta.wrapping_add(0x200) >> 10);
-            (mul_fix(unrounded, factor.0).wrapping_add(32)) >> 6
-        };
-        if apply {
-            phantom.x = varied.x.wrapping_add(0x8000) >> 16;
-            phantom.y = varied.y.wrapping_add(0x8000) >> 16;
-        }
-        if let Scale::Scaled { x, y } = ctx.scale {
-            phantom.x = scale_coord(original.x, varied.x, x);
-            phantom.y = scale_coord(original.y, varied.y, y);
-        }
+        let (deltas, phantom_deltas) = s.gvar.deltas().split_at(num_points);
+        let pp1_x = ctx.vary_phantoms(&mut s.phantoms, phantom_deltas);
+        ctx.vary_points(points, deltas, pp1_x);
     }
-    let pp1_x = s.phantoms.first().map_or(0, |p| p.x);
-    let mut cbox: Option<CBox> = None;
-    match ctx.scale {
-        Scale::Unscaled => {
-            for varied in &mut s.varied[..outline_len] {
-                let x = (varied.x.wrapping_add(0x8000) >> 16).saturating_sub(pp1_x);
-                let y = varied.y.wrapping_add(0x8000) >> 16;
-                varied.x = x;
-                varied.y = y;
-                if COMPUTE_CBOX {
-                    extend_cbox(&mut cbox, Point { x, y });
-                }
-            }
-        }
-        Scale::Scaled { x: sx, y: sy } => {
-            let scale_fn = |original: i32, fixed: i32, factor: Fixed| {
-                let delta = fixed.wrapping_sub(original.wrapping_shl(16));
-                let unrounded = original
-                    .wrapping_shl(6)
-                    .wrapping_add(delta.wrapping_add(0x200) >> 10);
-                (mul_fix(unrounded, factor.0).wrapping_add(32)) >> 6
-            };
-            for (varied, &orig) in s.varied[..outline_len]
-                .iter_mut()
-                .zip(&s.points[..outline_len])
-            {
-                let x = scale_fn(orig.x, varied.x, sx).saturating_sub(pp1_x);
-                let y = scale_fn(orig.y, varied.y, sy);
-                varied.x = x;
-                varied.y = y;
-                if COMPUTE_CBOX {
-                    extend_cbox(&mut cbox, Point { x, y });
-                }
-            }
-        }
+    let cbox = if COMPUTE_CBOX {
+        control_box(points)
+    } else {
+        CBox::default()
+    };
+    let quads = !ctx.extended || flags.iter().all(|f| f & glyf::CUBIC == 0);
+    if !quads {
+        s.tags.clear();
+        s.tags
+            .extend(flags.iter().map(|&f| point_tag(f, ctx.extended)));
     }
-    let mut contour_start = 0usize;
-    for (i, varied) in s.varied[..outline_len].iter().enumerate() {
-        if varied.end {
+    let mut cursor = 0usize;
+    // `simple` holds sorted end points whose last one is the last point.
+    for end in header.end_points() {
+        let end = usize::from(end) + 1;
+        if quads {
+            decompose_quads(&points[cursor..end], &flags[cursor..end], pen);
+        } else {
             decompose_contour(
-                &s.varied[contour_start..=i],
-                &s.tags[contour_start..=i],
+                &points[cursor..end],
+                &s.tags[cursor..end],
                 Point::default(),
                 1,
                 pen,
             )?;
-            contour_start = i + 1;
+        }
+        cursor = end;
+    }
+    Ok(OutlineInfo { overlap, cbox })
+}
+
+/// [`decompose_contour`] for a contour without cubic points, moved nowhere:
+/// a flag's bit 0 ([`glyf::ON_CURVE`], [`TAG_ON`]) says which points are on
+/// the curve.
+#[inline]
+fn decompose_quads(points: &[Point], flags: &[u8], pen: &mut impl Pen) {
+    let (Some((first, after_first)), Some((last, before_last))) =
+        (points.split_first(), points.split_last())
+    else {
+        return;
+    };
+    let on = |flag: Option<&u8>| flag.is_some_and(|f| f & TAG_ON != 0);
+    let (first, last) = (*first, *last);
+    // Where the contour starts, and the points after that.
+    let (start, rest, rest_flags) = if on(flags.first()) {
+        (first, after_first, flags.get(1..).unwrap_or(&[]))
+    } else if on(flags.last()) {
+        (last, before_last, flags)
+    } else {
+        (mid(first, last), points, flags)
+    };
+    pen.move_to(start);
+    let mut control = Point::default();
+    let mut pending = false;
+    for (&p, flag) in rest.iter().zip(rest_flags) {
+        if flag & TAG_ON != 0 {
+            if pending {
+                pen.quad_to(control, p);
+            } else {
+                pen.line_to(p);
+            }
+            pending = false;
+        } else {
+            if pending {
+                pen.quad_to(control, mid(control, p));
+            }
+            control = p;
+            pending = true;
         }
     }
-    Ok(OutlineInfo {
-        overlap,
-        cbox: cbox.unwrap_or_default(),
-    })
-}
-
-trait ContourPoint {
-    fn pt(&self) -> Point;
-}
-
-impl ContourPoint for Point {
-    #[inline]
-    fn pt(&self) -> Point {
-        *self
+    if pending {
+        pen.quad_to(control, start);
+    } else {
+        pen.line_to(start);
     }
+    pen.close();
 }
 
-impl ContourPoint for gvar::Point<i32> {
-    #[inline]
-    fn pt(&self) -> Point {
-        Point {
-            x: self.x,
-            y: self.y,
-        }
-    }
-}
-
-fn decompose_contour<Pt: ContourPoint>(
-    points: &[Pt],
+fn decompose_contour(
+    points: &[Point],
     tags: &[u8],
     offset: Point,
     multiplier: i32,
@@ -2332,7 +2305,7 @@ fn decompose_contour<Pt: ContourPoint>(
         usize::try_from(i)
             .ok()
             .and_then(|i| points.get(i))
-            .map(|p| place(p.pt()))
+            .map(|p| place(*p))
             .ok_or(invalid)
     };
     let tg = |i: i64| {

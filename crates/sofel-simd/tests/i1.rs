@@ -340,3 +340,64 @@ fn adr0402_i3_delta_sweeps_match_scalar() {
         }
     }
 }
+
+/// Every combination of the four glyf coordinate codes (with and without
+/// enough data and long runs), every packed_deltas mode, and point_bounds
+/// across lengths 0..200 match their scalar counterparts (ADR 0405 I2).
+#[test]
+fn adr0405_i2_glyf_coordinates_packed_deltas_and_point_bounds_match_scalar() {
+    let mut random = Rng(0x2545_F491_4F6C_DD1D);
+    for axis in [sofel_simd::Axis::X, sofel_simd::Axis::Y] {
+        for first in 0..=255u8 {
+            for round in 0..40usize {
+                let groups = 1 + round % 9;
+                let mut flags = vec![[0u8; 4]; groups];
+                for f in flags.iter_mut().flatten() {
+                    *f = random.next() as u8;
+                }
+                // The codes of the first group, in both axes' bits.
+                for (k, f) in flags[0].iter_mut().enumerate() {
+                    let code = (first >> (2 * k)) & 3;
+                    *f = (*f & 0xC9) | ((code & 1) * 0x06) | ((code >> 1) * 0x30);
+                }
+                let len = random.next() as usize % (groups * 8 + 12);
+                let data = random.bytes(len);
+                let mut sums = vec![[7i32; 4]; groups];
+                let mut expected = vec![[9i32; 4]; groups];
+                let used = sofel_simd::glyf_coordinates(&flags, axis, &data, &mut sums);
+                let scalar =
+                    sofel_simd::scalar::glyf_coordinates(&flags, axis, &data, &mut expected);
+                assert_eq!((used, sums), (scalar, expected), "{axis:?} {flags:?} {len}");
+            }
+        }
+    }
+
+    let mut random = Rng(0xD1B5_4A32_D192_ED03);
+    for _ in 0..4096 {
+        let mut window = [0u8; 16];
+        window.copy_from_slice(&random.bytes(16));
+        let window = &window;
+        for (zero, words) in [(false, false), (false, true), (true, false), (true, true)] {
+            let (mut a, mut b) = ([7i32; 8], [9i32; 8]);
+            sofel_simd::packed_deltas(window, zero, words, &mut a);
+            sofel_simd::scalar::packed_deltas(window, zero, words, &mut b);
+            assert_eq!(a, b, "{window:?} {zero} {words}");
+        }
+    }
+
+    let mut random = Rng(0x94D0_49BB_1331_11EB);
+    for len in 0..200usize {
+        for _ in 0..20 {
+            let mut point = || {
+                [0; 2].map(|_: i32| (random.next() as i32 >> (random.next() % 31)) as f32 / 64.0)
+            };
+            let first = point();
+            let points: Vec<[f32; 2]> = (0..len).map(|_| point()).collect();
+            assert_eq!(
+                sofel_simd::point_bounds(first, &points),
+                sofel_simd::scalar::point_bounds(first, &points),
+                "{first:?} {points:?}"
+            );
+        }
+    }
+}

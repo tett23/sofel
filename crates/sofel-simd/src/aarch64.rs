@@ -538,3 +538,210 @@ fn sweep_deltas_4x4_inner<const FILL_NONZERO: bool>(
         start = start.wrapping_add(width);
     }
 }
+
+/// How to read the deltas of four points: for each lane, where its two
+/// bytes are, the low one first (0xFF for a byte that is 0), and all ones
+/// if the delta is negated.
+#[cfg(target_feature = "neon")]
+#[derive(Clone, Copy)]
+#[repr(C, align(16))]
+struct Deltas {
+    shuffle: [u8; 8],
+    negated: [i16; 4],
+}
+
+/// [`Deltas`] and the number of bytes for the four 2-bit codes of an
+/// index, the first point lowest. Bit 0 of a code is the short-vector
+/// flag, bit 1 the same-or-positive flag.
+#[cfg(target_feature = "neon")]
+static DELTAS: ([Deltas; 256], [u8; 256]) = {
+    let mut deltas = [Deltas {
+        shuffle: [0xFF; 8],
+        negated: [0; 4],
+    }; 256];
+    let mut sizes = [0u8; 256];
+    let mut index = 0u8;
+    loop {
+        let mut at = 0u8;
+        let mut lane = 0usize;
+        while lane < 4 {
+            let code = (index >> lane.wrapping_mul(2)) & 3;
+            // Below 256 entries, 4 lanes and 8 bytes.
+            #[allow(clippy::indexing_slicing)]
+            {
+                let entry = &mut deltas[index as usize];
+                let low = lane.wrapping_mul(2);
+                match code {
+                    0 => {
+                        entry.shuffle[low] = at.wrapping_add(1);
+                        entry.shuffle[low.wrapping_add(1)] = at;
+                        at = at.wrapping_add(2);
+                    }
+                    1 | 3 => {
+                        entry.shuffle[low] = at;
+                        if code == 1 {
+                            entry.negated[lane] = -1;
+                        }
+                        at = at.wrapping_add(1);
+                    }
+                    _ => {}
+                }
+            }
+            lane = lane.wrapping_add(1);
+        }
+        #[allow(clippy::indexing_slicing)]
+        {
+            sizes[index as usize] = at;
+        }
+        if index == u8::MAX {
+            break (deltas, sizes);
+        }
+        index = index.wrapping_add(1);
+    }
+};
+
+/// The running sums of `glyf` coordinate deltas, four points at a time.
+#[cfg(target_feature = "neon")]
+#[inline]
+pub(crate) fn glyf_coordinates(
+    flags: &[[u8; 4]],
+    axis: crate::Axis,
+    data: &[u8],
+    out: &mut [[i32; 4]],
+) -> usize {
+    use core::arch::aarch64::{
+        vaddq_s32, vdupq_laneq_s32, vdupq_n_s32, veor_s16, vextq_s32, vld1_s16, vld1_u8,
+        vreinterpret_s16_u8, vst1q_s32, vsubl_s16, vtbl1_u8,
+    };
+
+    #[inline(never)]
+    fn tail(data: &[u8], at: usize) -> [u8; 8] {
+        // From the last eight bytes of all, if there are so many.
+        if let Some((before, last)) = data.split_last_chunk::<8>()
+            && let Some(past) = at.checked_sub(before.len())
+        {
+            let bits = past.min(8).wrapping_mul(8);
+            let last = u128::from(u64::from_le_bytes(*last)) >> bits;
+            let [a, b, c, d, e, f, g, h, ..] = last.to_le_bytes();
+            return [a, b, c, d, e, f, g, h];
+        }
+        let mut bytes = [0u8; 8];
+        for (to, from) in bytes.iter_mut().zip(data.iter().skip(at)) {
+            *to = *from;
+        }
+        bytes
+    }
+
+    let bit = axis.bit();
+    let (deltas, sizes) = &DELTAS;
+    let mut at = 0usize;
+    // SAFETY: the target has the `neon` feature; the call reads no memory.
+    let zero = unsafe { vdupq_n_s32(0) };
+    let mut last = zero;
+    for (flags, out) in flags.iter().zip(out) {
+        let flags = u32::from_le_bytes(*flags) >> bit;
+        let codes = (flags & 0x0101_0101) | ((flags >> 2) & 0x0202_0202);
+        // The fields of the product do not overlap: the top byte has the
+        // four codes.
+        let index = codes.wrapping_mul(0x0104_1040).to_le_bytes()[3];
+        #[allow(clippy::indexing_slicing)] // A u8 below 256 entries.
+        let (delta, size) = (&deltas[usize::from(index)], sizes[usize::from(index)]);
+        let bytes = match data.get(at..).and_then(|d| d.first_chunk::<8>()) {
+            Some(bytes) => *bytes,
+            None => tail(data, at),
+        };
+        at = at.saturating_add(usize::from(size));
+        // SAFETY: the target has the `neon` feature. The loads read the
+        // arrays of 8 bytes `bytes`, `delta.shuffle` and `delta.negated`,
+        // and the store writes the array of 16 bytes `out`.
+        unsafe {
+            let words = vreinterpret_s16_u8(vtbl1_u8(
+                vld1_u8(bytes.as_ptr()),
+                vld1_u8(delta.shuffle.as_ptr()),
+            ));
+            let negated = vld1_s16(delta.negated.as_ptr());
+            let sums = vsubl_s16(veor_s16(words, negated), negated);
+            let sums = vaddq_s32(sums, vextq_s32::<3>(zero, sums));
+            let sums = vaddq_s32(sums, vextq_s32::<2>(zero, sums));
+            let sums = vaddq_s32(sums, last);
+            last = vdupq_laneq_s32::<3>(sums);
+            vst1q_s32(out.as_mut_ptr(), sums);
+        }
+    }
+    at
+}
+
+/// Eight packed deltas of `gvar`, without a branch on their kind.
+#[cfg(target_feature = "neon")]
+#[inline]
+pub(crate) fn packed_deltas(window: &[u8; 16], zero: bool, words: bool, out: &mut [i32; 8]) {
+    use core::arch::aarch64::{
+        vandq_s16, vbslq_s16, vdupq_n_s16, vdupq_n_u16, vget_low_s8, vget_low_s16, vld1q_u8,
+        vmovl_high_s16, vmovl_s8, vmovl_s16, vreinterpretq_s8_u8, vreinterpretq_s16_u8, vrev16q_u8,
+        vst1q_s32,
+    };
+    let as_words = u16::from(words).wrapping_neg();
+    let kept = i16::from(zero).wrapping_sub(1);
+    // SAFETY: the target has the `neon` feature. The load reads the 16 bytes
+    // of `window`, the stores write the two halves of `out`.
+    unsafe {
+        let bytes = vld1q_u8(window.as_ptr());
+        let word = vreinterpretq_s16_u8(vrev16q_u8(bytes));
+        let byte = vmovl_s8(vget_low_s8(vreinterpretq_s8_u8(bytes)));
+        let deltas = vbslq_s16(vdupq_n_u16(as_words), word, byte);
+        let deltas = vandq_s16(deltas, vdupq_n_s16(kept));
+        let (low, high) = out.split_at_mut(4);
+        vst1q_s32(low.as_mut_ptr(), vmovl_s16(vget_low_s16(deltas)));
+        vst1q_s32(high.as_mut_ptr(), vmovl_high_s16(deltas));
+    }
+}
+
+/// The bounds of points, eight at a time.
+#[cfg(target_feature = "neon")]
+#[inline]
+pub(crate) fn point_bounds(first: [f32; 2], points: &[[f32; 2]]) -> [f32; 4] {
+    use core::arch::aarch64::{
+        vcombine_f32, vget_high_f32, vget_low_f32, vld1_f32, vld1q_f32, vmaxnm_f32, vmaxnmq_f32,
+        vminnm_f32, vminnmq_f32, vst1q_f32,
+    };
+    let (blocks, rest) = points.as_chunks::<4>();
+    let mut out = [0.0; 4];
+    // SAFETY: the target has the `neon` feature. The loads read arrays of
+    // two and four `f32`, the store writes the four of `out`.
+    unsafe {
+        let start = vld1_f32(first.as_ptr());
+        let both = vcombine_f32(start, start);
+        let (mut min_a, mut max_a, mut min_b, mut max_b) = (both, both, both, both);
+        for block in blocks {
+            let &[[a, b, c, d], [e, f, g, h]] = halves(block);
+            let (p, q) = (
+                vld1q_f32([a, b, c, d].as_ptr()),
+                vld1q_f32([e, f, g, h].as_ptr()),
+            );
+            min_a = vminnmq_f32(min_a, p);
+            max_a = vmaxnmq_f32(max_a, p);
+            min_b = vminnmq_f32(min_b, q);
+            max_b = vmaxnmq_f32(max_b, q);
+        }
+        let (min, max) = (vminnmq_f32(min_a, min_b), vmaxnmq_f32(max_a, max_b));
+        let mut min = vminnm_f32(vget_low_f32(min), vget_high_f32(min));
+        let mut max = vmaxnm_f32(vget_low_f32(max), vget_high_f32(max));
+        for point in rest {
+            let p = vld1_f32(point.as_ptr());
+            min = vminnm_f32(min, p);
+            max = vmaxnm_f32(max, p);
+        }
+        vst1q_f32(out.as_mut_ptr(), vcombine_f32(min, max));
+    }
+    out
+}
+
+/// Two points in each half.
+#[cfg(target_feature = "neon")]
+#[inline]
+fn halves(block: &[[f32; 2]; 4]) -> &[[f32; 4]; 2] {
+    match block.as_flattened().as_chunks::<4>().0.first_chunk::<2>() {
+        Some(halves) => halves,
+        None => &[[0.0; 4]; 2],
+    }
+}

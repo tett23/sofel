@@ -118,6 +118,14 @@ impl<'a> Glyph<'a> {
         parse_simple(self.data).map_err(|e| e.to_read_error())
     }
 
+    /// The first half of [`Glyph::simple`]: the end points and the
+    /// instructions, before the flags are read. [`SimpleHeader::simple`]
+    /// is the second half. Together they fail as [`Glyph::simple`] does.
+    #[inline]
+    pub fn simple_header(&self) -> Result<SimpleHeader<'a>, ReadError> {
+        parse_simple_header(self.data).map_err(|e| e.to_read_error())
+    }
+
     /// Reads the instruction stream following the last component. A composite
     /// without WE_HAVE_INSTRUCTIONS has an empty program.
     pub fn composite_instructions(&self, extended: bool) -> Result<&'a [u8], ReadError> {
@@ -192,7 +200,7 @@ pub struct Simple<'a> {
     num_points: u32,
 }
 
-fn x_size(f: u8) -> usize {
+const fn x_size(f: u8) -> usize {
     if f & X_SHORT != 0 {
         1
     } else if f & X_SAME_OR_POSITIVE != 0 {
@@ -202,7 +210,7 @@ fn x_size(f: u8) -> usize {
     }
 }
 
-fn y_size(f: u8) -> usize {
+const fn y_size(f: u8) -> usize {
     if f & Y_SHORT != 0 {
         1
     } else if f & Y_SAME_OR_POSITIVE != 0 {
@@ -212,7 +220,121 @@ fn y_size(f: u8) -> usize {
     }
 }
 
+/// The bytes of x (low half) and y (high half) that a flag stands for.
+const SIZES: [u64; 256] = {
+    let mut sizes = [0u64; 256];
+    let mut f = 0u8;
+    loop {
+        #[allow(clippy::indexing_slicing)] // A u8 below 256 entries.
+        {
+            sizes[f as usize] = x_size(f) as u64 | ((y_size(f) as u64) << 32);
+        }
+        if f == u8::MAX {
+            break sizes;
+        }
+        f = f.wrapping_add(1);
+    }
+};
+
+/// A simple glyph up to its flags.
+#[derive(Clone, Copy, Debug)]
+pub struct SimpleHeader<'a> {
+    data: &'a [u8],
+    end_points: &'a [[u8; 2]],
+    instructions: &'a [u8],
+    flags_start: usize,
+    num_points: usize,
+}
+
+impl<'a> SimpleHeader<'a> {
+    /// The last point of each contour, in order.
+    #[inline]
+    pub fn end_points(&self) -> impl ExactSizeIterator<Item = u16> + use<'a> {
+        self.end_points.iter().map(|e| u16::from_be_bytes(*e))
+    }
+
+    /// Writes the flag of each point to `out` and gives the data from the
+    /// coordinates on. `None` where [`SimpleHeader::simple`] fails on the
+    /// flags, which does not check the coordinates, and for an `out` shorter
+    /// than the points. Overwrites up to eight bytes after the points too;
+    /// with less room it reads the last flags more slowly.
+    #[inline]
+    #[allow(clippy::arithmetic_side_effects)] // Offsets in a table and counts.
+    pub fn read_flags(&self, out: &mut [u8]) -> Option<&'a [u8]> {
+        const REPEATS: u64 = 0x0101_0101_0101_0101 * REPEAT as u64;
+        let mut source = self.data.get(self.flags_start..)?;
+        let mut left = self.num_points;
+        let mut out = out;
+        if out.len() < left {
+            return None;
+        }
+        while left > 0 {
+            let flag;
+            if left >= 8
+                && let Some(&eight) = source.first_chunk::<8>()
+                && let Some(to) = out.first_chunk_mut::<8>()
+            {
+                *to = eight;
+                let word = u64::from_le_bytes(eight);
+                let repeats = word & REPEATS;
+                if repeats == 0 {
+                    source = source.get(8..)?;
+                    out = out.get_mut(8..)?;
+                    left -= 8;
+                    continue;
+                }
+                let before = repeats.trailing_zeros() & !7;
+                flag = (word >> before).to_le_bytes()[0];
+                let count = to_usize(before / 8) + 1;
+                source = source.get(count..)?;
+                out = out.get_mut(count..)?;
+                left -= count;
+            } else {
+                let (&first, rest) = source.split_first()?;
+                source = rest;
+                *out.first_mut()? = first;
+                out = out.get_mut(1..)?;
+                left -= 1;
+                if first & REPEAT == 0 {
+                    continue;
+                }
+                flag = first;
+            }
+            let (&count, rest) = source.split_first()?;
+            source = rest;
+            let count = usize::from(count);
+            left = left.checked_sub(count)?;
+            if let Some(to) = out.first_chunk_mut::<8>() {
+                *to = [flag; 8];
+            }
+            if count > 8 || out.len() < 8 {
+                fill(out.get_mut(..count)?, flag);
+            }
+            out = out.get_mut(count..)?;
+        }
+        Some(source)
+    }
+
+    /// The number of points: the last end point plus one.
+    pub fn num_points(&self) -> usize {
+        self.num_points
+    }
+
+    /// Reads the flags and finds the coordinates. `flags` gets the flag of
+    /// each point, the repeats written out, as far as it is long enough:
+    /// give it [`SimpleHeader::num_points`] bytes to receive every flag.
+    #[inline]
+    pub fn simple(&self, flags: &mut [u8]) -> Result<Simple<'a>, ReadError> {
+        parse_flags(self, flags).map_err(|e| e.to_read_error())
+    }
+}
+
 fn parse_simple(data: &[u8]) -> Result<Simple<'_>, SimpleError> {
+    parse_flags(&parse_simple_header(data)?, &mut [])
+}
+
+#[inline]
+fn parse_simple_header(data: &[u8]) -> Result<SimpleHeader<'_>, SimpleError> {
     let len = data.len();
     let truncated = |at: usize, needed: usize| SimpleError::Truncated {
         at,
@@ -245,26 +367,71 @@ fn parse_simple(data: &[u8]) -> Result<Simple<'_>, SimpleError> {
     let instructions = be::slice_at(data, ins_start, ins_len)
         .ok_or(truncated(ins_at, ins_start.saturating_add(ins_len)))?;
 
-    let flags_start = ins_start.saturating_add(ins_len);
-    let mut at = flags_start;
-    let (mut count, mut x_len, mut y_len) = (0usize, 0usize, 0usize);
+    Ok(SimpleHeader {
+        data,
+        end_points,
+        instructions,
+        flags_start: ins_start.saturating_add(ins_len),
+        num_points,
+    })
+}
+
+#[inline]
+fn parse_flags<'a>(header: &SimpleHeader<'a>, out: &mut [u8]) -> Result<Simple<'a>, SimpleError> {
+    let SimpleHeader {
+        data,
+        end_points,
+        instructions,
+        flags_start,
+        num_points,
+    } = *header;
+    let len = data.len();
+    let truncated = |at: usize, needed: usize| SimpleError::Truncated {
+        at,
+        needed,
+        available: len,
+    };
+    let source = data.get(flags_start..).unwrap_or(&[]);
+    let mut read = 0usize;
+    let mut count = 0usize;
+    // Both sums stay below 2 * 65536.
+    let mut sizes = 0u64;
     while count < num_points {
-        let flag_at = at;
-        let f = be::u8_at(data, at).ok_or(truncated(at, at.saturating_add(1)))?;
-        at = at.saturating_add(1);
-        let mut reps = 1usize;
-        if f & REPEAT != 0 {
-            let r = usize::from(be::u8_at(data, at).ok_or(truncated(at, at.saturating_add(1)))?);
-            at = at.saturating_add(1);
-            if count.saturating_add(1).saturating_add(r) > num_points {
-                return Err(SimpleError::FlagRepeatOverrun { at: flag_at });
-            }
-            reps = reps.saturating_add(r);
+        let flag_at = read;
+        let Some(&f) = source.get(read) else {
+            let at = flags_start.saturating_add(read);
+            return Err(truncated(at, at.saturating_add(1)));
+        };
+        read = read.saturating_add(1);
+        #[allow(clippy::indexing_slicing)] // A u8 below 256 entries.
+        let size = SIZES[usize::from(f)];
+        if let Some(o) = out.get_mut(count) {
+            *o = f;
         }
-        x_len = x_len.saturating_add(x_size(f).saturating_mul(reps));
-        y_len = y_len.saturating_add(y_size(f).saturating_mul(reps));
-        count = count.saturating_add(reps);
+        count = count.saturating_add(1);
+        sizes = sizes.wrapping_add(size);
+        if f & REPEAT != 0 {
+            let Some(&r) = source.get(read) else {
+                let at = flags_start.saturating_add(read);
+                return Err(truncated(at, at.saturating_add(1)));
+            };
+            read = read.saturating_add(1);
+            let end = count.saturating_add(usize::from(r));
+            if end > num_points {
+                return Err(SimpleError::FlagRepeatOverrun {
+                    at: flags_start.saturating_add(flag_at),
+                });
+            }
+            if let Some(o) = out.get_mut(count..end) {
+                fill(o, f);
+            }
+            sizes = sizes.wrapping_add(size.wrapping_mul(u64::from(r)));
+            count = end;
+        }
     }
+    let at = flags_start.saturating_add(read);
+    let x_len = to_usize(low_half(sizes));
+    let y_len = to_usize(low_half(sizes >> 32));
     let flags =
         be::slice_at(data, flags_start, at.saturating_sub(flags_start)).ok_or(truncated(at, at))?;
     let xs = be::slice_at(data, at, x_len).ok_or(truncated(len, at.saturating_add(x_len)))?;
@@ -279,6 +446,23 @@ fn parse_simple(data: &[u8]) -> Result<Simple<'_>, SimpleError> {
         ys,
         num_points: to_u32(num_points),
     })
+}
+
+/// `slice::fill` for runs that are mostly short.
+#[inline]
+fn fill(out: &mut [u8], f: u8) {
+    if out.len() <= 16 {
+        for o in out {
+            *o = f;
+        }
+    } else {
+        out.fill(f);
+    }
+}
+
+#[inline]
+fn low_half(v: u64) -> u32 {
+    u32::try_from(v & 0xFFFF_FFFF).unwrap_or(0)
 }
 
 /// One point of a simple glyph, in font units.

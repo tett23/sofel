@@ -1300,3 +1300,109 @@ fn adr0254_i3_one_pass_streaming_draw_matches_load_decompose() {
         Scale::pixels(&Font::new(&cff_bytes, 0).unwrap(), 48, 48),
     );
 }
+
+#[test]
+fn adr0405_i1_batched_glyf_and_gvar_match_reference() {
+    // Empty, 1-point, 4-multiple +/- 1 (3, 4, 5, 7, 8, 9), and off-curve-only contours.
+    let mut glyphs: Vec<Vec<u8>> = vec![Vec::new()];
+    glyphs.push(simple_glyph(&[&[Pt::On(12, -34)]], false, &[]));
+    for count in [3usize, 4, 5, 7, 8, 9] {
+        let pts: Vec<Pt> = (0..count)
+            .map(|i| {
+                let n = i16::try_from(i).unwrap();
+                let x = n * 41 - 60;
+                let y = n * 29 - 20;
+                if i % 2 == 0 {
+                    Pt::On(x, y)
+                } else {
+                    Pt::Off(x, y)
+                }
+            })
+            .collect();
+        glyphs.push(simple_glyph(&[&pts], count % 2 == 1, &[]));
+    }
+    glyphs.push(simple_glyph(
+        &[&[
+            Pt::Off(0, 0),
+            Pt::Off(100, 0),
+            Pt::Off(100, 100),
+            Pt::Off(0, 100),
+        ]],
+        false,
+        &[],
+    ));
+    let bytes = glyph_font(&glyphs, false, false);
+    let font = Font::new(&bytes, 0).unwrap();
+    let outlines = sofel_outline::Outlines::new(font.default_instance());
+    let mut s_draw = Scratch::default();
+    let mut s_load = Scratch::default();
+    for scale in [Scale::Unscaled, Scale::pixels(&font, 48, 48)] {
+        for g in 0..font.num_glyphs() {
+            let gid = GlyphId(g);
+            let mut cmd_draw = Vec::new();
+            let mut cmd_load = Vec::new();
+            let info_draw = outlines
+                .draw(gid, scale, &mut s_draw, &mut FnPen(|c| cmd_draw.push(c)))
+                .unwrap();
+            let info_load = outlines.load(gid, scale, &mut s_load).unwrap();
+            s_load
+                .decompose(Point::default(), 1, &mut FnPen(|c| cmd_load.push(c)))
+                .unwrap();
+            assert_eq!(info_draw, info_load, "glyph {g}");
+            assert_eq!(cmd_draw, cmd_load, "commands glyph {g}");
+        }
+    }
+
+    // Broken simple glyphs: flag repeat overflow and truncated coordinates fail with InvalidOutline.
+    let mut bad_repeat = simple_glyph(
+        &[&[Pt::On(0, 0), Pt::On(10, 0), Pt::On(10, 10), Pt::On(0, 10)]],
+        false,
+        &[],
+    );
+    let flags_at = 10 + 2 + 2;
+    bad_repeat[flags_at] |= 0x08;
+    bad_repeat.insert(flags_at + 1, 100);
+    let bad_repeat_font = glyph_font(&[Vec::new(), bad_repeat], true, false);
+    let f_rep = Font::new(&bad_repeat_font, 0).unwrap();
+    let o_rep = sofel_outline::Outlines::new(f_rep.default_instance());
+    assert_eq!(
+        o_rep.draw(
+            GlyphId(1),
+            Scale::Unscaled,
+            &mut Scratch::default(),
+            &mut FnPen(|_| {})
+        ),
+        Err(OutlineError::InvalidOutline)
+    );
+    assert_eq!(
+        o_rep.load(GlyphId(1), Scale::Unscaled, &mut Scratch::default()),
+        Err(OutlineError::InvalidOutline)
+    );
+
+    let full = simple_glyph(
+        &[&[
+            Pt::On(0, 0),
+            Pt::On(300, 0),
+            Pt::On(300, 300),
+            Pt::On(0, 300),
+        ]],
+        false,
+        &[],
+    );
+    let trunc_font = glyph_font(&[Vec::new(), full[..full.len() - 1].to_vec()], true, false);
+    let f_tr = Font::new(&trunc_font, 0).unwrap();
+    let o_tr = sofel_outline::Outlines::new(f_tr.default_instance());
+    assert_eq!(
+        o_tr.draw(
+            GlyphId(1),
+            Scale::Unscaled,
+            &mut Scratch::default(),
+            &mut FnPen(|_| {})
+        ),
+        Err(OutlineError::InvalidOutline)
+    );
+    assert_eq!(
+        o_tr.load(GlyphId(1), Scale::Unscaled, &mut Scratch::default()),
+        Err(OutlineError::InvalidOutline)
+    );
+}

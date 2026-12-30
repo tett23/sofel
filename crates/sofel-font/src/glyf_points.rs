@@ -1,0 +1,72 @@
+//! The points of glyf simple glyphs, a glyph at a time.
+
+use alloc::vec::Vec;
+
+use sofel_read::glyf::{SimpleHeader, X_SAME_OR_POSITIVE, Y_SAME_OR_POSITIVE};
+use sofel_simd::{Axis, glyf_coordinates};
+
+/// The flags and coordinates of the last glyph read, in buffers that the
+/// next one reuses.
+#[derive(Clone, Debug, Default)]
+pub struct GlyfPoints {
+    len: usize,
+    flags: Vec<u8>,
+    xs: Vec<[i32; 4]>,
+    ys: Vec<[i32; 4]>,
+}
+
+/// The first `len` elements of `buffer`, grown if needed.
+fn room<T: Copy + Default>(buffer: &mut Vec<T>, len: usize) -> Option<&mut [T]> {
+    if buffer.len() < len {
+        buffer.resize(len, T::default());
+    }
+    buffer.get_mut(..len)
+}
+
+impl GlyfPoints {
+    /// Reads the points of the glyph. `None` when
+    /// [`SimpleHeader::simple`] fails; the points mean nothing then.
+    #[inline]
+    pub fn read(&mut self, header: &SimpleHeader<'_>) -> Option<()> {
+        let len = header.num_points();
+        let groups = len.div_ceil(4);
+        // Room for `read_flags` to write eight flags at once.
+        let flags = room(&mut self.flags, len.saturating_add(16))?;
+        let data = header.read_flags(flags)?;
+        // The last group is filled up with points that take no bytes.
+        if let Some(rest) = flags.get_mut(len..groups.saturating_mul(4)) {
+            for flag in rest {
+                *flag = X_SAME_OR_POSITIVE | Y_SAME_OR_POSITIVE;
+            }
+        }
+        let (flags, _) = flags.as_chunks::<4>();
+        let flags = flags.get(..groups)?;
+        let used = glyf_coordinates(flags, Axis::X, data, room(&mut self.xs, groups)?);
+        let data = data.get(used..)?;
+        let used = glyf_coordinates(flags, Axis::Y, data, room(&mut self.ys, groups)?);
+        self.len = len;
+        (used <= data.len()).then_some(())
+    }
+
+    /// The flag of each point.
+    #[inline]
+    pub fn flags(&self) -> &[u8] {
+        self.flags.get(..self.len).unwrap_or(&[])
+    }
+
+    /// Writes `make` of the x and y of each point to `out`.
+    #[inline]
+    pub fn write<T>(&self, out: &mut [T], make: impl Fn(i32, i32) -> T) {
+        for (o, (x, y)) in out.iter_mut().zip(self.points()) {
+            *o = make(x, y);
+        }
+    }
+
+    /// The x and y of each point.
+    #[inline]
+    pub fn points(&self) -> impl ExactSizeIterator<Item = (i32, i32)> + '_ {
+        let xs = self.xs.as_flattened().get(..self.len).unwrap_or(&[]);
+        let ys = self.ys.as_flattened().get(..self.len).unwrap_or(&[]);
+        xs.iter().zip(ys).map(|(&x, &y)| (x, y))
+    }
+}

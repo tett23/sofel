@@ -1,6 +1,6 @@
 # ADR 0405: glyf の点と gvar の差分を、点ごとの反復子ではなく配列でまとめて復号する
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 

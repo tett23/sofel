@@ -255,3 +255,62 @@ pub(crate) fn deltas_fit(
         && cells_needed.is_some_and(|n| n <= cells)
         && dst_needed.is_some_and(|n| n <= dst)
 }
+
+/// The running sums of `glyf` coordinate deltas, as
+/// [`crate::glyf_coordinates`] describes.
+pub fn glyf_coordinates(
+    flags: &[[u8; 4]],
+    axis: crate::Axis,
+    data: &[u8],
+    out: &mut [[i32; 4]],
+) -> usize {
+    let short = 1u8 << axis.bit();
+    let same = short << 3;
+    let mut at = 0usize;
+    let mut sum = 0i32;
+    for (f, o) in flags.iter().flatten().zip(out.iter_mut().flatten()) {
+        let bytes = match data.get(at..).and_then(|d| d.first_chunk::<2>()) {
+            Some(&bytes) => bytes,
+            None => [data.get(at).copied().unwrap_or(0), 0],
+        };
+        let byte = i32::from(bytes[0]);
+        let is_same = f & same != 0;
+        let (delta, size) = if f & short != 0 {
+            (if is_same { byte } else { byte.wrapping_neg() }, 1)
+        } else if is_same {
+            (0, 0)
+        } else {
+            (i32::from(i16::from_be_bytes(bytes)), 2)
+        };
+        at = at.saturating_add(size);
+        sum = sum.wrapping_add(delta);
+        *o = sum;
+    }
+    at
+}
+
+/// Eight packed deltas, as [`crate::packed_deltas`] describes.
+pub fn packed_deltas(window: &[u8; 16], zero: bool, words: bool, out: &mut [i32; 8]) {
+    if zero {
+        *out = [0; 8];
+    } else if words {
+        for (o, word) in out.iter_mut().zip(window.as_chunks::<2>().0) {
+            *o = i32::from(i16::from_be_bytes(*word));
+        }
+    } else {
+        for (o, byte) in out.iter_mut().zip(window) {
+            *o = i32::from(i8::from_be_bytes([*byte]));
+        }
+    }
+}
+
+/// The bounds of points, as [`crate::point_bounds`] describes.
+pub fn point_bounds(first: [f32; 2], points: &[[f32; 2]]) -> [f32; 4] {
+    let [x, y] = first;
+    let mut bounds = [x, y, x, y];
+    for &[x, y] in points {
+        let [min_x, min_y, max_x, max_y] = bounds;
+        bounds = [min_x.min(x), min_y.min(y), max_x.max(x), max_y.max(y)];
+    }
+    bounds
+}

@@ -65,8 +65,11 @@ mod ft;
 mod ft_glyf;
 mod ft_slot;
 mod glyf_data;
+mod glyf_points;
 mod hb_glyf;
 pub use ft_glyf::FtAdvanceScratch;
+#[doc(hidden)]
+pub use glyf_points::GlyfPoints;
 pub use hb_glyf::GlyphScratch;
 mod hb_cff;
 pub mod inspect;

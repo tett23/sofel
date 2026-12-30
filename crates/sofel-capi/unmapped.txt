@@ -382,4 +382,8 @@ sofel_color::ColorTables::paint_at_with_image Pre-parsed variable color paint wi
 sofel_color::ColorTables::paint_recording_at Pre-parsed variable color recording helper for Rust callers (root ADR 0253).
 sofel_color::ColorTables::scaled_glyph_extents Pre-parsed scaled color extents query for Rust callers (root ADR 0253).
 sofel_font::GlyphScratch::clear Resets reusable glyph variation scratch capacity for Rust callers (root ADR 0253).
+sofel_font::var::gvar::ft_deltas_at Internal FreeType gvar delta summation helper used by sofel-outline (root ADR 0405); C receives the resulting outline through sofel_outline_load and sofel_outline_draw.
+sofel_font::var::gvar::FtScratch::deltas Reads summed 16.16 gvar deltas from FtScratch for sofel-outline (root ADR 0405); C receives the resulting outline through sofel_outline_load and sofel_outline_draw.
+sofel_font::var::gvar::FtScratch::no_deltas Clears summed 16.16 gvar deltas in FtScratch for sofel-outline (root ADR 0405); C receives the resulting outline through sofel_outline_load and sofel_outline_draw.
+sofel_font::var::Instance::ft_gvar_deltas Internal FreeType gvar delta summation helper used by sofel-outline (root ADR 0405); C receives the resulting outline through sofel_outline_load and sofel_outline_draw.
 sofel_raster::unpremultiply_bgra_to_rgba_into Zero-allocation BGRA-to-RGBA unpremultiply into caller slice for Rust callers (root ADR 0253); C returns newly allocated buffers.

@@ -1707,7 +1707,7 @@ impl<'font, 'data, 'loc, 'source> Instance<'font, 'data, 'loc, 'source> {
         let Some(phantoms) = crate::hb_glyf::phantoms(*self, glyph, scratch) else {
             return base;
         };
-        let value = hb_roundf32(phantoms[1].x - phantoms[0].x);
+        let value = hb_roundf32(phantoms[1][0] - phantoms[0][0]);
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let result = value.clamp(0.0, f64::from(u32::MAX)) as u32;
         result
@@ -1904,7 +1904,7 @@ impl<'font, 'data, 'loc, 'source> Instance<'font, 'data, 'loc, 'source> {
                 )
             } else {
                 crate::hb_glyf::phantoms(*self, glyph, scratch).map_or(base, |phantoms| {
-                    let value = hb_roundf32(phantoms[2].y - phantoms[3].y);
+                    let value = hb_roundf32(phantoms[2][1] - phantoms[3][1]);
                     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
                     let result = value.clamp(0.0, f64::from(u32::MAX)) as u32;
                     result
@@ -2030,7 +2030,7 @@ impl<'font, 'data, 'loc, 'source> Instance<'font, 'data, 'loc, 'source> {
             && self.font.vmetrics.has_data()
             && let Some(phantoms) = crate::hb_glyf::phantoms(*self, glyph, scratch)
         {
-            return (x, scale.em_scalef_y(phantoms[2].y));
+            return (x, scale.em_scalef_y(phantoms[2][1]));
         }
         if !self.font.vmetrics.has_data() {
             let h = self.scaled_h_extents(scale);
