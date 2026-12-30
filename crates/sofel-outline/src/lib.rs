@@ -90,7 +90,8 @@ mod stroke_line;
 mod stroke_trig;
 mod tt_hint;
 mod tt_policy;
-#[allow(unsafe_code)] // Owns the atomically published size preparation (root ADR 0144).
+#[allow(unsafe_code)]
+// Owns atomically published size preparations (root ADR 0144) and keyed native glyph slot caches (root ADR 0422).
 mod tt_prepared;
 mod type1_cid;
 pub use autofit::{
@@ -111,7 +112,10 @@ pub use type1_cid::{draw_cid, draw_cid_native, draw_cid_native_with_properties};
 use alloc::{sync::Arc, vec::Vec};
 use core::fmt;
 use tricky_cache::TrickyCache;
-use tt_prepared::{CffAccelSlot, NativePreparation, NativeSizeCache, PreparedLocationSlot};
+use tt_prepared::{
+    CffAccelSlot, NativeHintedSlotCache, NativePreparation, NativeSizeCache, NativeSlotData,
+    PreparedLocationSlot,
+};
 
 use sofel_font::read::cff::charstring::Work;
 use sofel_font::read::glyf::{self, Component, Glyph, SCALED_COMPONENT_OFFSET, USE_MY_METRICS};
@@ -780,6 +784,7 @@ pub struct Outlines<'data, 'loc, 'source> {
     /// ADR 0240).
     tricky: TrickyCache,
     native_sizes: NativeSizeCache,
+    native_slots: NativeHintedSlotCache,
     prepared_location: PreparedLocationSlot<'data>,
     cff_accel: CffAccelSlot<'data>,
 }
@@ -822,6 +827,7 @@ impl<'data, 'loc, 'source> Outlines<'data, 'loc, 'source> {
             extents: HbExtents::new(instance),
             tricky: TrickyCache::new(),
             native_sizes: NativeSizeCache::new(),
+            native_slots: NativeHintedSlotCache::new(),
             prepared_location: PreparedLocationSlot::new(),
             cff_accel: CffAccelSlot::new(),
         }
@@ -851,6 +857,7 @@ impl<'data, 'loc, 'source> Outlines<'data, 'loc, 'source> {
             extents: self.extents.with_location(location),
             tricky: self.tricky.clone(),
             native_sizes: NativeSizeCache::new(),
+            native_slots: NativeHintedSlotCache::new(),
             prepared_location: PreparedLocationSlot::new(),
             cff_accel,
         }
@@ -1313,6 +1320,13 @@ impl<'data, 'loc, 'source> Outlines<'data, 'loc, 'source> {
             };
             return self.load_with_hint(glyph, ppem, mode, target, scratch);
         }
+        let is_glyf = matches!(self.format, Format::Glyf);
+        let key = (glyph.0, ppem, target, version);
+        if is_glyf && let Some((info, advance)) = self.native_slots.lookup_into(key, scratch) {
+            #[cfg(test)]
+            NATIVE_SLOT_HITS.with(|hits| hits.set(hits.get().saturating_add(1)));
+            return Ok((info, advance));
+        }
         scratch.clear();
         let hint = self
             .native_sizes
@@ -1332,10 +1346,22 @@ impl<'data, 'loc, 'source> Outlines<'data, 'loc, 'source> {
             Some(hint),
         )?;
         let [left, right, _, _] = scratch.phantoms;
-        Ok((
-            info,
-            device_width.unwrap_or_else(|| right.x.wrapping_sub(left.x).wrapping_add(32) & !63),
-        ))
+        let advance =
+            device_width.unwrap_or_else(|| right.x.wrapping_sub(left.x).wrapping_add(32) & !63);
+        if is_glyf {
+            self.native_slots.store_after_first_load(
+                key,
+                NativeSlotData {
+                    points: &scratch.points,
+                    tags: &scratch.tags,
+                    ends: &scratch.ends,
+                    phantoms: scratch.phantoms,
+                    info,
+                    advance,
+                },
+            );
+        }
+        Ok((info, advance))
     }
 
     fn prepare_native_size(&self, ppem: u16, target: HintTarget, version: u8) -> NativePreparation {
@@ -1721,6 +1747,20 @@ impl Scratch {
         self.phantoms = [Point::default(); 4];
         self.tt_hint.clear();
         self.cff_slot = None;
+    }
+
+    fn restore_native_slot(
+        &mut self,
+        points: &[Point],
+        tags: &[u8],
+        ends: &[u16],
+        phantoms: [Point; 4],
+    ) {
+        self.clear();
+        self.points.extend_from_slice(points);
+        self.tags.extend_from_slice(tags);
+        self.ends.extend(ends.iter().map(|&end| usize::from(end)));
+        self.phantoms = phantoms;
     }
 
     /// The limit of root ADR 0179 that stopped the last load, if any.
@@ -2488,6 +2528,7 @@ use cff::load_cff_at_accel;
 #[cfg(test)]
 std::thread_local! {
     static NATIVE_PREPARATIONS: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
+    static NATIVE_SLOT_HITS: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
 }
 
 #[test]
@@ -2525,4 +2566,286 @@ fn adr0144_i1_i2_retains_two_preparations_for_native_loads() {
 fn adr0144_i3_outlines_are_send_and_sync() {
     fn assert_send_and_sync<T: Send + Sync>() {}
     assert_send_and_sync::<Outlines<'static, 'static, 'static>>();
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::cast_possible_truncation)]
+#[test]
+fn adr0422_i2_first_load_skips_alloc_and_normal_to_light_hits() {
+    use alloc::vec;
+    fn be16(v: u16) -> [u8; 2] {
+        v.to_be_bytes()
+    }
+    fn be32(v: u32) -> [u8; 4] {
+        v.to_be_bytes()
+    }
+    fn make_sfnt(tables: &[(&[u8; 4], Vec<u8>)]) -> Vec<u8> {
+        let mut sorted: Vec<_> = tables.iter().collect();
+        sorted.sort_by_key(|(tag, _)| **tag);
+        let n = u16::try_from(sorted.len()).unwrap();
+        let dir_len = 12usize.saturating_add(16usize.saturating_mul(sorted.len()));
+        let mut out = Vec::with_capacity(dir_len);
+        out.extend_from_slice(&be32(0x0001_0000));
+        out.extend_from_slice(&be16(n));
+        out.extend_from_slice(&be16(64));
+        out.extend_from_slice(&be16(2));
+        out.extend_from_slice(&be16(0));
+        let mut body = Vec::new();
+        for &(tag, data) in &sorted {
+            let off = u32::try_from(dir_len.saturating_add(body.len())).unwrap();
+            let len = u32::try_from(data.len()).unwrap();
+            out.extend_from_slice(*tag);
+            out.extend_from_slice(&be32(0));
+            out.extend_from_slice(&be32(off));
+            out.extend_from_slice(&be32(len));
+            body.extend_from_slice(data);
+            while !body.len().is_multiple_of(4) {
+                body.push(0);
+            }
+        }
+        out.extend_from_slice(&body);
+        out
+    }
+    fn put(buf: &mut [u8], at: usize, src: &[u8]) {
+        buf.get_mut(at..at.saturating_add(src.len()))
+            .unwrap()
+            .copy_from_slice(src);
+    }
+    fn simple_triangle(instructions: &[u8]) -> Vec<u8> {
+        let mut g = Vec::new();
+        g.extend_from_slice(&1i16.to_be_bytes());
+        g.extend_from_slice(&100i16.to_be_bytes());
+        g.extend_from_slice(&0i16.to_be_bytes());
+        g.extend_from_slice(&500i16.to_be_bytes());
+        g.extend_from_slice(&500i16.to_be_bytes());
+        g.extend_from_slice(&be16(2));
+        g.extend_from_slice(&be16(u16::try_from(instructions.len()).unwrap()));
+        g.extend_from_slice(instructions);
+        g.extend_from_slice(&[1, 1, 1]);
+        g.extend_from_slice(&100i16.to_be_bytes());
+        g.extend_from_slice(&0i16.to_be_bytes());
+        g.extend_from_slice(&400i16.to_be_bytes());
+        g.extend_from_slice(&0i16.to_be_bytes());
+        g.extend_from_slice(&500i16.to_be_bytes());
+        g.extend_from_slice(&0i16.to_be_bytes());
+        g
+    }
+
+    let g1 = simple_triangle(&[0x01, 0xb1, 0, 64, 0x48]);
+    let g2 = simple_triangle(&[]);
+    let glyphs = [Vec::new(), g1, g2];
+    let mut glyf = Vec::new();
+    let mut loca = Vec::new();
+    for g in &glyphs {
+        loca.extend_from_slice(&u32::try_from(glyf.len()).unwrap().to_be_bytes());
+        glyf.extend_from_slice(g);
+    }
+    loca.extend_from_slice(&u32::try_from(glyf.len()).unwrap().to_be_bytes());
+
+    let mut head = vec![0u8; 54];
+    put(&mut head, 0, &be32(0x0001_0000));
+    put(&mut head, 12, &be32(0x5F0F_3CF5));
+    put(&mut head, 18, &be16(1000));
+    put(&mut head, 50, &1i16.to_be_bytes());
+
+    let mut hhea = vec![0u8; 36];
+    put(&mut hhea, 0, &be32(0x0001_0000));
+    put(&mut hhea, 34, &be16(3));
+
+    let mut hmtx = Vec::new();
+    for (adv, lsb) in [(500u16, 0i16), (700, 100), (650, 100)] {
+        hmtx.extend_from_slice(&be16(adv));
+        hmtx.extend_from_slice(&lsb.to_be_bytes());
+    }
+
+    let mut maxp = vec![0u8; 32];
+    put(&mut maxp, 0, &be32(0x0001_0000));
+    put(&mut maxp, 4, &be16(3));
+    put(&mut maxp, 6, &be16(8));
+    put(&mut maxp, 8, &be16(2));
+    put(&mut maxp, 22, &be16(16));
+
+    let data = make_sfnt(&[
+        (b"head", head),
+        (b"hhea", hhea),
+        (b"hmtx", hmtx),
+        (b"maxp", maxp),
+        (b"glyf", glyf),
+        (b"loca", loca),
+    ]);
+    let font = Font::new(&data, 0).unwrap();
+    let outlines = Outlines::new(font.default_instance());
+    let mut scratch = Scratch::default();
+
+    NATIVE_PREPARATIONS.with(|c| c.set(0));
+    NATIVE_SLOT_HITS.with(|c| c.set(0));
+
+    // 1st native load: no cache allocation.
+    let first = outlines
+        .load_truetype_v40(GlyphId(1), 16, HintTarget::Normal, &mut scratch)
+        .unwrap();
+    assert!(outlines.native_slots.get().is_none());
+    NATIVE_SLOT_HITS.with(|c| assert_eq!(c.get(), 0));
+    NATIVE_PREPARATIONS.with(|c| assert_eq!(c.get(), 1));
+    let expected_normal_pts = scratch.points().to_vec();
+
+    // 2nd native load: allocates slot table and retains glyph 1 (Normal).
+    let second = outlines
+        .load_truetype_v40(GlyphId(1), 16, HintTarget::Normal, &mut scratch)
+        .unwrap();
+    assert_eq!(first, second);
+    assert_eq!(scratch.points(), expected_normal_pts.as_slice());
+    let table = outlines.native_slots.get().unwrap();
+    assert_eq!(table.stats().0, 1);
+    NATIVE_SLOT_HITS.with(|c| assert_eq!(c.get(), 0));
+
+    // 3rd native load (after oblique deformation): hits cache and skips VM preparation.
+    let _ = scratch.oblique_slot();
+    assert_ne!(scratch.points(), expected_normal_pts.as_slice());
+    let third = outlines
+        .load_truetype_v40(GlyphId(1), 16, HintTarget::Normal, &mut scratch)
+        .unwrap();
+    assert_eq!(third, first);
+    assert_eq!(scratch.points(), expected_normal_pts.as_slice());
+    NATIVE_SLOT_HITS.with(|c| assert_eq!(c.get(), 1));
+    NATIVE_PREPARATIONS.with(|c| assert_eq!(c.get(), 1));
+
+    // Switching from Normal to Light on the same Outlines:
+    // 1st Light load misses and stores Light without colliding/dropping;
+    // 2nd Light load hits and skips VM execution.
+    let light_1 = outlines
+        .load_truetype_v40(GlyphId(1), 16, HintTarget::Light, &mut scratch)
+        .unwrap();
+    let expected_light_pts = scratch.points().to_vec();
+    NATIVE_SLOT_HITS.with(|c| assert_eq!(c.get(), 1));
+    NATIVE_PREPARATIONS.with(|c| assert_eq!(c.get(), 2));
+
+    let light_2 = outlines
+        .load_truetype_v40(GlyphId(1), 16, HintTarget::Light, &mut scratch)
+        .unwrap();
+    assert_eq!(light_1, light_2);
+    assert_eq!(scratch.points(), expected_light_pts.as_slice());
+    NATIVE_SLOT_HITS.with(|c| assert_eq!(c.get(), 2));
+    NATIVE_PREPARATIONS.with(|c| assert_eq!(c.get(), 2));
+
+    // Normal entry remains cached and hits on return.
+    let back_to_normal = outlines
+        .load_truetype_v40(GlyphId(1), 16, HintTarget::Normal, &mut scratch)
+        .unwrap();
+    assert_eq!(back_to_normal, first);
+    assert_eq!(scratch.points(), expected_normal_pts.as_slice());
+    NATIVE_SLOT_HITS.with(|c| assert_eq!(c.get(), 3));
+
+    // Changing ppem misses and invokes preparation; original slots remain intact.
+    let _ = outlines
+        .load_truetype_v40(GlyphId(1), 20, HintTarget::Normal, &mut scratch)
+        .unwrap();
+    NATIVE_SLOT_HITS.with(|c| assert_eq!(c.get(), 3));
+    NATIVE_PREPARATIONS.with(|c| assert_eq!(c.get(), 3));
+
+    // Clone shares the published Arc table and newly admitted entries.
+    let cloned = outlines.clone();
+    assert!(core::ptr::eq(cloned.native_slots.get().unwrap(), table));
+    let _ = cloned
+        .load_truetype_v40(GlyphId(1), 16, HintTarget::Normal, &mut scratch)
+        .unwrap();
+    NATIVE_SLOT_HITS.with(|c| assert_eq!(c.get(), 4));
+
+    let _ = cloned
+        .load_truetype_v40(GlyphId(2), 16, HintTarget::Normal, &mut scratch)
+        .unwrap();
+    let _ = outlines
+        .load_truetype_v40(GlyphId(2), 16, HintTarget::Normal, &mut scratch)
+        .unwrap();
+    NATIVE_SLOT_HITS.with(|c| assert_eq!(c.get(), 5));
+
+    // with_location starts with an empty cache.
+    let alt = outlines.with_location(sofel_font::var::Location::default_ref());
+    assert!(alt.native_slots.get().is_none());
+    let _ = alt
+        .load_truetype_v40(GlyphId(1), 16, HintTarget::Normal, &mut scratch)
+        .unwrap();
+    assert!(alt.native_slots.get().is_none());
+    NATIVE_SLOT_HITS.with(|c| assert_eq!(c.get(), 5));
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::panic)]
+#[test]
+fn adr0422_i3_roboto_normal_then_light_hits_without_collision_drop() {
+    let dir = std::env::var_os("SOFEL_TESTDATA")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/testdata")
+        });
+    let path = dir.join("harfbuzz/perf/fonts/Roboto-Regular.ttf");
+    let Ok(data) = std::fs::read(&path) else {
+        assert!(
+            std::env::var_os("SOFEL_REQUIRE_TESTDATA").is_none(),
+            "missing {}",
+            path.display()
+        );
+        return;
+    };
+    let font = Font::new(&data, 0).unwrap();
+    let outlines = Outlines::new(font.default_instance());
+    let fresh = Outlines::new(font.default_instance());
+    let mut scratch = Scratch::default();
+    let mut fresh_scratch = Scratch::default();
+    let total = u16::try_from(font.num_glyphs()).unwrap();
+
+    // Pass 1: load all glyphs with Normal.
+    for gid in 0..total {
+        let _ = outlines
+            .load_truetype_v40(
+                GlyphId(u32::from(gid)),
+                16,
+                HintTarget::Normal,
+                &mut scratch,
+            )
+            .unwrap();
+    }
+
+    // Pass 2: switch to Light on the same Outlines (1st Light pass populates Light slots).
+    NATIVE_SLOT_HITS.with(|c| c.set(0));
+    NATIVE_PREPARATIONS.with(|c| c.set(0));
+    for gid in 0..total {
+        let got = outlines
+            .load_truetype_v40(GlyphId(u32::from(gid)), 16, HintTarget::Light, &mut scratch)
+            .unwrap();
+        let expected = fresh
+            .load_truetype_v40(
+                GlyphId(u32::from(gid)),
+                16,
+                HintTarget::Light,
+                &mut fresh_scratch,
+            )
+            .unwrap();
+        assert_eq!(got, expected);
+        assert_eq!(scratch.points(), fresh_scratch.points());
+    }
+    NATIVE_SLOT_HITS.with(|c| assert_eq!(c.get(), 0));
+    NATIVE_PREPARATIONS.with(|c| assert_eq!(c.get(), 2)); // 1 for outlines + 1 for fresh
+
+    // Pass 3: 2nd Light pass must hit cached slots across Roboto's 3,359 glyphs with zero VM preparations.
+    NATIVE_SLOT_HITS.with(|c| c.set(0));
+    NATIVE_PREPARATIONS.with(|c| c.set(0));
+    for gid in 0..total {
+        let _ = outlines
+            .load_truetype_v40(GlyphId(u32::from(gid)), 16, HintTarget::Light, &mut scratch)
+            .unwrap();
+    }
+    let hits = NATIVE_SLOT_HITS.with(core::cell::Cell::get);
+    let preps = NATIVE_PREPARATIONS.with(core::cell::Cell::get);
+    assert_eq!(preps, 0);
+    // Almost all of the 3,359 glyphs remain in the 16,384-slot / 332,000-pt cache (unlike 0% in 0366).
+    assert!(
+        hits >= usize::from(total).saturating_mul(98) / 100,
+        "expected >=98% hits on 2nd Light pass, got {hits}/{total}"
+    );
+    let stats = outlines.native_slots.get().unwrap().stats();
+    assert!(
+        stats.0 > 3200 && stats.1 <= 4 * 1024 * 1024,
+        "stats={stats:?}"
+    );
 }

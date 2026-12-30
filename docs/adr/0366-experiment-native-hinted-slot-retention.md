@@ -1,6 +1,6 @@
 # ADR 0366: Native TrueType の完成した glyph slot を bounded に保持する
 
-Status: proposed
+Status: rejected
 
 ## 文脈
 

@@ -93,3 +93,7 @@ sofel を FreeType と HarfBuzz の 2 倍の速さにする試行（[Claude 側�
 | [ADR 0344](adr/0344-experiment-gvar-tuple-header-validation.md) | gvar tuple header 検証ループ短縮 | 同一 fat LTO 再計測でサイクル数比が 1.001292 だった |
 | [ADR 0361](adr/0361-experiment-native-operand-stack-fixed-slots.md) | Native TrueType VM operand stack の局所 top 化 | warm 1.0077、cold 1.0437、first load 1.0677 に悪化した |
 | [ADR 0368](adr/0368-experiment-native-codegen.md) | `-C target-cpu=native` ビルド（元番号 0262） | 個別比較の幾何平均が 1.0065 で、文字列計測も揺れと画素差があった |
+
+#### 統合後の試行（`origin/main` `866e33f5`、fat LTO、`SOFEL_PAIRED_MS=250`）
+
+- [ADR 0366](adr/0366-experiment-native-hinted-slot-retention.md)（試作 `trial/adr0366`、`bbf04bd1`: 1024 スロット固定、`glyph % 1024`、衝突時破棄、`Outlines` へ 16 バイト直接追加で完成したネイティブ TrueType スロットを保持）：`native hint 16px normal` は Comfortaa で FreeType 比 0.979x→0.004x、RobotoFlex で 0.665x→0.090x、NotoNastaliqUrdu で 0.549x→0.145x、SourceSerif で 0.614x→0.271x、Roboto で 0.601x→0.541x へ短縮し、`first load` は 0.978x〜1.027x、`outlines new` は 0.987x〜1.009x にとどまった。しかし、`glyph % 1024` の衝突時破棄により同一 `Outlines` 上で `normal` の後に実行した `native hint 16px light` 全 5 書体が 100% 衝突して 1.10x〜1.13x に悪化（RobotoFlex 0.669x→0.754x、Comfortaa 0.927x、Roboto 0.609x→0.687x、NotoNastaliqUrdu 0.547x→0.615x、SourceSerif 0.623x→0.683x）し、`Outlines` へフィールドを直接追加したことで非ヒントの `load 12px / 24px` も 1.017x〜1.039x に悪化したため却下した。後継のキー混成ハッシュと衝突時上書きの設計は [ADR 0422](adr/0422-retain-keyed-native-hinted-glyph-slots.md) に記録する。
