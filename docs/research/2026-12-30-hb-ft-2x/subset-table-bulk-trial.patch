@@ -1,0 +1,2987 @@
+diff --git a/crates/sofel-subset/src/bits.rs b/crates/sofel-subset/src/bits.rs
+index 17d21474..71956985 100644
+--- a/crates/sofel-subset/src/bits.rs
++++ b/crates/sofel-subset/src/bits.rs
+@@ -81,6 +81,7 @@ impl BitSet {
+     }
+ 
+     /// Whether `v` is a member (`has`).
++    #[inline]
+     pub fn has(&self, v: u32) -> bool {
+         let (w, b) = split(v);
+         self.words.get(w).is_some_and(|x| x >> b & 1 == 1)
+@@ -93,6 +94,7 @@ impl BitSet {
+ 
+     /// Adds `v` and returns whether it was newly added; values above the
+     /// cap are ignored and return `false`.
++    #[inline]
+     pub fn insert(&mut self, v: u32) -> bool {
+         if v > CAP {
+             return false;
+@@ -140,6 +142,15 @@ impl BitSet {
+         self.pop = self.pop.saturating_add(added);
+     }
+ 
++    /// Adds the members of `other` in `a..=b`.
++    pub fn add_range_of(&mut self, other: &BitSet, a: u32, b: u32) {
++        let mut g = other.next(a.wrapping_sub(1));
++        while g <= b && g != INVALID {
++            self.add(g);
++            g = other.next(g);
++        }
++    }
++
+     /// Removes `v` (`del`).
+     pub fn remove(&mut self, v: u32) {
+         let (w, b) = split(v);
+@@ -225,6 +236,7 @@ impl BitSet {
+ 
+     /// The smallest member greater than `v`, or the smallest member when
+     /// `v` is [`INVALID`]; [`INVALID`] when there is none (`next`).
++    #[inline]
+     pub fn next(&self, v: u32) -> u32 {
+         let from = if v == INVALID {
+             0
+diff --git a/crates/sofel-subset/src/input.rs b/crates/sofel-subset/src/input.rs
+index e3a02332..a08c4a84 100644
+--- a/crates/sofel-subset/src/input.rs
++++ b/crates/sofel-subset/src/input.rs
+@@ -238,8 +238,56 @@ pub const DEFAULT_LAYOUT_FEATURES: &[&[u8; 4]] = &[
+     b"dist", b"abvm", b"blwm",
+ ];
+ 
+-fn tag_set(tags: &[&[u8; 4]]) -> RangeSet {
+-    RangeSet::from_values(tags.iter().map(|t| Tag::new(t).to_u32()))
++/// The tags as ranges, ascending, disjoint and not adjacent; the second
++/// value is the number of ranges, which may be fewer than the tags.
++const fn tag_ranges<const N: usize>(tags: &[&[u8; 4]]) -> ([(u32, u32); N], usize) {
++    let mut out = [(u32::MAX, u32::MAX); N];
++    let mut len = 0usize;
++    let mut i = 0usize;
++    while i < tags.len() {
++        let v = u32::from_be_bytes(*tags[i]);
++        let mut at = 0usize;
++        while at < len && out[at].0 < v {
++            at = at.wrapping_add(1);
++        }
++        if at == len || out[at].0 != v {
++            let mut j = len;
++            while j > at {
++                out[j] = out[j.wrapping_sub(1)];
++                j = j.wrapping_sub(1);
++            }
++            out[at] = (v, v);
++            len = len.wrapping_add(1);
++        }
++        i = i.wrapping_add(1);
++    }
++    // Tags of adjacent values share a range.
++    let mut merged = 0usize;
++    let mut i = 0usize;
++    while i < len {
++        if merged != 0 && out[merged.wrapping_sub(1)].1.wrapping_add(1) == out[i].0 {
++            out[merged.wrapping_sub(1)].1 = out[i].1;
++        } else {
++            out[merged] = out[i];
++            merged = merged.wrapping_add(1);
++        }
++        i = i.wrapping_add(1);
++    }
++    (out, merged)
++}
++
++static DROP_RANGES: ([(u32, u32); 17], usize) = tag_ranges(&DEFAULT_DROP_TABLES);
++static NO_SUBSET_RANGES: ([(u32, u32); 5], usize) = tag_ranges(&DEFAULT_NO_SUBSET_TABLES);
++static FEATURE_RANGES: ([(u32, u32); DEFAULT_LAYOUT_FEATURES.len()], usize) =
++    tag_ranges(DEFAULT_LAYOUT_FEATURES);
++
++fn static_set<const N: usize>(r: &'static ([(u32, u32); N], usize)) -> RangeSet {
++    RangeSet::from_static(r.0.get(..r.1).unwrap_or(&[]))
++}
++
++/// [`DEFAULT_LAYOUT_FEATURES`] as a set.
++pub(crate) fn default_layout_features() -> RangeSet {
++    static_set(&FEATURE_RANGES)
+ }
+ 
+ impl Default for Input {
+@@ -256,9 +304,9 @@ impl Input {
+         let mut sets = Sets::default();
+         sets.name_ids.add_range(0, 6);
+         sets.name_languages.add(0x409);
+-        sets.drop_tables = tag_set(&DEFAULT_DROP_TABLES);
+-        sets.no_subset_tables = tag_set(&DEFAULT_NO_SUBSET_TABLES);
+-        sets.layout_features = tag_set(DEFAULT_LAYOUT_FEATURES);
++        sets.drop_tables = static_set(&DROP_RANGES);
++        sets.no_subset_tables = static_set(&NO_SUBSET_RANGES);
++        sets.layout_features = static_set(&FEATURE_RANGES);
+         sets.layout_scripts = RangeSet::all();
+         sets.default_mask = Sets::MASK_NO_SUBSET | Sets::MASK_DROP | Sets::MASK_FEATURES;
+         Input {
+@@ -442,3 +490,20 @@ impl Input {
+         self
+     }
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn default_sets_equal_the_sets_of_their_tags() {
++        for (kind, tags) in [
++            (SetKind::DropTables, &DEFAULT_DROP_TABLES[..]),
++            (SetKind::NoSubsetTables, &DEFAULT_NO_SUBSET_TABLES[..]),
++            (SetKind::LayoutFeatures, DEFAULT_LAYOUT_FEATURES),
++        ] {
++            let built = RangeSet::from_values(tags.iter().map(|t| Tag::new(t).to_u32()));
++            assert_eq!(*Input::new().set(kind), built);
++        }
++    }
++}
+diff --git a/crates/sofel-subset/src/layout/common.rs b/crates/sofel-subset/src/layout/common.rs
+index 718cd09e..458255f0 100644
+--- a/crates/sofel-subset/src/layout/common.rs
++++ b/crates/sofel-subset/src/layout/common.rs
+@@ -212,13 +212,13 @@ impl<'p, 's> Sub<'p, 's> {
+     /// `Coverage::subset` into the current object: the covered glyphs of
+     /// the GSUB glyph set, renumbered; false when none is left.
+     pub fn coverage_subset(&mut self, cov: Cov<'_>) -> bool {
+-        let num_glyphs = self.p.source_glyphs;
+-        let glyphs: Vec<u32> = cov
+-            .glyphs_iter()
+-            .take(num_glyphs as usize)
+-            .map(|g| self.map_gsub(g))
+-            .filter(|&g| g != INVALID)
+-            .collect();
++        let mut glyphs: Vec<u32> = Vec::new();
++        cov.for_each(self.p.source_glyphs as usize, |g| {
++            let g = self.map_gsub(g);
++            if g != INVALID {
++                glyphs.push(g);
++            }
++        });
+         self.coverage(&glyphs);
+         !glyphs.is_empty()
+     }
+@@ -240,6 +240,7 @@ impl<'p, 's> Sub<'p, 's> {
+         filter: Option<Cov<'_>>,
+     ) -> bool {
+         let gs = &self.p.layout.glyphset_gsub;
++        let covered = filter.map(|f| f.covered(gs));
+         let (mut pairs, klasses) = cd.subset_pairs(
+             gs,
+             self.p.source_glyphs,
+@@ -247,12 +248,9 @@ impl<'p, 's> Sub<'p, 's> {
+                 let n = self.map_gsub(g);
+                 (n != INVALID).then_some(n)
+             },
+-            |g| filter.is_none_or(|f| f.has(g)),
++            |g| covered.as_ref().is_none_or(|c| c.has(g)),
+         );
+-        let glyph_count = match filter {
+-            Some(f) => gs.iter().filter(|&g| f.has(g)).count() as u64,
+-            None => gs.len(),
+-        };
++        let glyph_count = covered.as_ref().unwrap_or(gs).len();
+         let use_class_zero = use_class_zero && glyph_count <= pairs.len() as u64;
+         if let Some(map) = klass_map {
+             if !use_class_zero {
+@@ -266,9 +264,26 @@ impl<'p, 's> Sub<'p, 's> {
+                 map.insert(k, idx);
+                 idx = idx.wrapping_add(1);
+             }
+-            pairs
+-                .iter_mut()
+-                .for_each(|p| p.1 = map.get(&p.1).copied().unwrap_or(INVALID));
++            // The new classes by old class, as a table for 16-bit classes.
++            let mut new: Vec<u32> = Vec::new();
++            let wide = map.last_key_value().is_some_and(|(&k, _)| k > 0xFFFF);
++            for (&k, &v) in map.iter().filter(|_| !wide) {
++                let k = k as usize;
++                if k >= new.len() {
++                    new.resize(k.saturating_add(1), INVALID);
++                }
++                if let Some(slot) = new.get_mut(k) {
++                    *slot = v;
++                }
++            }
++            pairs.iter_mut().for_each(|p| {
++                let v = if wide {
++                    map.get(&p.1)
++                } else {
++                    new.get(p.1 as usize)
++                };
++                p.1 = v.copied().unwrap_or(INVALID);
++            });
+         }
+         if !self.class_def(&pairs) {
+             return false;
+@@ -880,14 +895,16 @@ fn write_class_def(s: &mut Serializer, pairs: &[(u32, u32)]) -> bool {
+             s.u16(lo16(count));
+             2
+         };
+-        let at = s.zeros((count as usize).saturating_mul(width));
++        let out = s.alloc((count as usize).saturating_mul(width));
+         for &(g, k) in &glyphs {
+             if let Some(index) = g.checked_sub(glyph_min) {
+-                let pos = at.saturating_add((index as usize).saturating_mul(width));
++                let [_, a, b, c] = k.to_be_bytes();
+                 if format == 3 {
+-                    s.set_u24(pos, k);
+-                } else {
+-                    s.set_u16(pos, lo16(k));
++                    if let Some(d) = out.as_chunks_mut::<3>().0.get_mut(index as usize) {
++                        *d = [a, b, c];
++                    }
++                } else if let Some(d) = out.as_chunks_mut::<2>().0.get_mut(index as usize) {
++                    *d = [b, c];
+                 }
+             }
+         }
+@@ -929,11 +946,10 @@ fn write_class_def(s: &mut Serializer, pairs: &[(u32, u32)]) -> bool {
+         if format == 4 {
+             s.u24(a);
+             s.u24(z);
++            s.u16(lo16(v));
+         } else {
+-            s.u16(lo16(a));
+-            s.u16(lo16(z));
++            s.u16s([lo16(a), lo16(z), lo16(v)]);
+         }
+-        s.u16(lo16(v));
+     }
+     true
+ }
+@@ -984,7 +1000,11 @@ fn write_coverage(s: &mut Serializer, glyphs: &[u32]) -> bool {
+         }
+     };
+     if array {
+-        glyphs.iter().copied().for_each(write);
++        if wide {
++            glyphs.iter().copied().for_each(write);
++        } else {
++            s.u16s(glyphs.iter().map(|&g| lo16(g)));
++        }
+         return true;
+     }
+     let mut ranges: Vec<(u32, u32, u32)> = Vec::with_capacity(num_ranges);
+diff --git a/crates/sofel-subset/src/layout/data.rs b/crates/sofel-subset/src/layout/data.rs
+index 983e3044..f01a6b72 100644
+--- a/crates/sofel-subset/src/layout/data.rs
++++ b/crates/sofel-subset/src/layout/data.rs
+@@ -26,12 +26,29 @@ impl<'a> D<'a> {
+     }
+ 
+     /// A big-endian `u16`, 0 past the end.
++    #[inline]
+     pub fn u16(self, at: usize) -> u16 {
+-        u16::from_be_bytes([self.u8(at), self.u8(at.saturating_add(1))])
++        match self.0.get(at..at.saturating_add(2)) {
++            Some(&[a, b]) => u16::from_be_bytes([a, b]),
++            // The last byte alone, or nothing.
++            _ => u16::from_be_bytes([self.u8(at), 0]),
++        }
++    }
++
++    /// The `n` records of `N` bytes at `at`; `None` when they do not all
++    /// fit.
++    #[inline]
++    pub fn records<const N: usize>(self, at: usize, n: usize) -> Option<&'a [[u8; N]]> {
++        let end = at.checked_add(n.checked_mul(N)?)?;
++        Some(self.0.get(at..end)?.as_chunks::<N>().0)
+     }
+ 
+     /// A big-endian `u32`, 0 past the end.
++    #[inline]
+     pub fn u32(self, at: usize) -> u32 {
++        if let Some(&[a, b, c, d]) = self.0.get(at..at.saturating_add(4)) {
++            return u32::from_be_bytes([a, b, c, d]);
++        }
+         u32::from_be_bytes([
+             self.u8(at),
+             self.u8(at.saturating_add(1)),
+@@ -224,6 +241,30 @@ pub(crate) fn bsearch(n: usize, cmp: impl Fn(usize) -> core::cmp::Ordering) -> O
+     None
+ }
+ 
++/// The first two, second two and last two bytes of a range record.
++#[inline]
++fn range6(r: &[u8; 6]) -> (u32, u32, u32) {
++    let [a, b, c, d, e, f] = *r;
++    (
++        u32::from(u16::from_be_bytes([a, b])),
++        u32::from(u16::from_be_bytes([c, d])),
++        u32::from(u16::from_be_bytes([e, f])),
++    )
++}
++
++/// How range `r` compares with the glyph `g` for [`bsearch`].
++#[inline]
++fn range_cmp(g: u32, r: &[u8; 6]) -> core::cmp::Ordering {
++    let (a, z, _) = range6(r);
++    if g < a {
++        core::cmp::Ordering::Less
++    } else if g <= z {
++        core::cmp::Ordering::Equal
++    } else {
++        core::cmp::Ordering::Greater
++    }
++}
++
+ /// A Coverage table (formats 1 through 4).
+ #[derive(Clone, Copy, Debug, Default)]
+ pub(crate) struct Cov<'a>(pub D<'a>);
+@@ -328,8 +369,114 @@ impl<'a> Cov<'a> {
+         )
+     }
+ 
++    /// The records of format 1, when they all fit.
++    #[inline]
++    fn records1(self) -> Option<&'a [[u8; 2]]> {
++        (self.format() == 1)
++            .then(|| self.0.records::<2>(4, usize::from(self.0.u16(2))))
++            .flatten()
++    }
++
++    /// The records of format 2, when they all fit.
++    #[inline]
++    fn records2(self) -> Option<&'a [[u8; 6]]> {
++        (self.format() == 2)
++            .then(|| self.0.records::<6>(4, usize::from(self.0.u16(2))))
++            .flatten()
++    }
++
++    /// Calls `f` with each glyph of [`Self::glyphs_iter`], at most `limit`
++    /// of them.
++    pub fn for_each(self, limit: usize, mut f: impl FnMut(u32)) {
++        if let Some(r) = self.records1() {
++            for &g in r.iter().take(limit) {
++                f(u32::from(u16::from_be_bytes(g)));
++            }
++            return;
++        }
++        let Some(r) = self.records2() else {
++            self.glyphs_iter().take(limit).for_each(f);
++            return;
++        };
++        let mut left = limit;
++        let mut coverage = 0u32;
++        for (i, r) in r.iter().enumerate() {
++            let (a, z, v) = range6(r);
++            if i == 0 {
++                if a > z {
++                    return;
++                }
++            } else if v != coverage.wrapping_add(1) {
++                return;
++            } else {
++                coverage = v;
++            }
++            // A later range that is reversed still gives its first glyph.
++            let steps = z.saturating_sub(a);
++            let n = (steps as usize).saturating_add(1).min(left);
++            (a..).take(n).for_each(&mut f);
++            left = left.saturating_sub(n);
++            if left == 0 {
++                return;
++            }
++            coverage = coverage.wrapping_add(steps);
++        }
++    }
++
++    /// The covered glyphs of `glyphs` (those that [`Self::has`] accepts).
++    pub fn covered(self, glyphs: &BitSet) -> BitSet {
++        let mut out = BitSet::new();
++        // Records in ascending order can be merged with the set; a search
++        // of records in another order depends on where it looks.
++        let n = self.count() as u64;
++        if n <= glyphs.len().saturating_mul(4) {
++            if let Some(r) = self.records1()
++                && r.is_sorted()
++            {
++                for &g in r {
++                    let g = u32::from(u16::from_be_bytes(g));
++                    if glyphs.has(g) {
++                        out.add(g);
++                    }
++                }
++                return out;
++            }
++            if let Some(r) = self.records2()
++                && ranges_ascend(r)
++            {
++                for r in r {
++                    let (a, z, _) = range6(r);
++                    out.add_range_of(glyphs, a, z);
++                }
++                return out;
++            }
++        }
++        for g in glyphs.iter() {
++            if self.has(g) {
++                out.add(g);
++            }
++        }
++        out
++    }
++
+     /// The coverage index of `g` (`get_coverage`).
+     pub fn get(self, g: u32) -> Option<u32> {
++        if let Some(r) = self.records1() {
++            return bsearch(r.len(), |i| {
++                r.get(i).map_or(core::cmp::Ordering::Less, |&v| {
++                    g.cmp(&u32::from(u16::from_be_bytes(v)))
++                })
++            })
++            .map(n32);
++        }
++        if let Some(r) = self.records2() {
++            let i = bsearch(r.len(), |i| {
++                r.get(i)
++                    .map_or(core::cmp::Ordering::Less, |r| range_cmp(g, r))
++            })?;
++            let (first, _, value) = range6(r.get(i)?);
++            return Some(value.wrapping_add(g.wrapping_sub(first)));
++        }
+         match self.format() {
+             1 | 3 => bsearch(self.count(), |i| g.cmp(&self.glyph1(i)))
+                 .map(|i| u32::try_from(i).unwrap_or(INVALID)),
+@@ -439,7 +586,9 @@ impl<'a> Cov<'a> {
+     /// The glyphs in coverage order (`Coverage::iter`, which stops at a
+     /// format 2 range whose coverage index does not follow on).
+     pub fn glyphs(self) -> Vec<u32> {
+-        self.glyphs_iter().collect()
++        let mut out = Vec::new();
++        self.for_each(usize::MAX, |g| out.push(g));
++        out
+     }
+ 
+     /// Whether a glyph of `glyphs` is covered (`intersects`).
+@@ -493,6 +642,17 @@ impl<'a> Cov<'a> {
+     }
+ }
+ 
++/// Whether the ranges are not reversed, disjoint and ascending.
++fn ranges_ascend(r: &[[u8; 6]]) -> bool {
++    let mut from = 0u32;
++    r.iter().all(|r| {
++        let (a, z, _) = range6(r);
++        let ok = from <= a && a <= z;
++        from = z.wrapping_add(1);
++        ok
++    })
++}
++
+ /// A ClassDef table (formats 1 through 4).
+ #[derive(Clone, Copy, Debug, Default)]
+ pub(crate) struct Cls<'a>(pub D<'a>);
+@@ -554,7 +714,21 @@ impl<'a> Cls<'a> {
+         )
+     }
+ 
++    /// The records of format 2, when they all fit.
++    #[inline]
++    fn records2(self) -> Option<&'a [[u8; 6]]> {
++        (self.format() == 2)
++            .then(|| self.0.records::<6>(4, usize::from(self.0.u16(2))))
++            .flatten()
++    }
++
+     fn find2(self, g: u32) -> Option<usize> {
++        if let Some(r) = self.records2() {
++            return bsearch(r.len(), |i| {
++                r.get(i)
++                    .map_or(core::cmp::Ordering::Less, |r| range_cmp(g, r))
++            });
++        }
+         bsearch(self.count2(), |i| {
+             let (a, z, _) = self.range(i);
+             if g < a {
+@@ -868,8 +1042,42 @@ impl<'a> Cls<'a> {
+         };
+         match self.format() {
+             1 | 3 => {
++                // `map` accepts only glyphs of `glyphset`.
+                 let start = self.start();
+-                (0..self.count1()).for_each(|i| push(start.wrapping_add(n32(i)), self.value1(i)));
++                let end = start.saturating_add(n32(self.count1()));
++                let values = (self.format() == 1)
++                    .then(|| self.0.records::<2>(6, self.count1()))
++                    .flatten();
++                let mut g = glyphset.next(start.wrapping_sub(1));
++                while g < end {
++                    let i = g.wrapping_sub(start) as usize;
++                    let v = match values {
++                        Some(r) => r.get(i).map_or(0, |&v| u32::from(u16::from_be_bytes(v))),
++                        None => self.value1(i),
++                    };
++                    push(g, v);
++                    g = glyphset.next(g);
++                }
++            }
++            2 if let Some(r) = self.records2()
++                && ranges_ascend(r) =>
++            {
++                // Ascending ranges give the same pairs by glyph and by
++                // range: both lists are walked together.
++                let mut at = 0usize;
++                let mut cur = r.first().map_or((INVALID, 0, 0), range6);
++                'glyphs: for g in glyphset.iter() {
++                    while cur.1 < g {
++                        at = at.saturating_add(1);
++                        match r.get(at) {
++                            Some(r) => cur = range6(r),
++                            None => break 'glyphs,
++                        }
++                    }
++                    if cur.0 <= g && g < num_glyphs {
++                        push(g, cur.2);
++                    }
++                }
+             }
+             2 | 4 => {
+                 let n = self.count2() as u64;
+diff --git a/crates/sofel-subset/src/layout/gpos.rs b/crates/sofel-subset/src/layout/gpos.rs
+index eff15837..dcb9f89a 100644
+--- a/crates/sofel-subset/src/layout/gpos.rs
++++ b/crates/sofel-subset/src/layout/gpos.rs
+@@ -521,12 +521,24 @@ fn device_copy(s: &mut Sub<'_, '_>, dev: D<'_>) -> bool {
+     }
+ }
+ 
++/// Whether [`copy_values`] copies the values unchanged: the format stays,
++/// without devices (which are what adds deltas).
++fn copies_values(src_format: u16, new_format: u16) -> bool {
++    src_format == new_format && src_format & 0xF0 == 0
++}
++
+ /// `ValueFormat::copy_values`: the values of `src_format` at `values`,
+ /// written in `new_format`; devices are relative to `base`.
+ fn copy_values(s: &mut Sub<'_, '_>, src_format: u16, new_format: u16, base: D<'_>, values: D<'_>) {
+     if src_format == 0 {
+         return;
+     }
++    if copies_values(src_format, new_format)
++        && let Some(raw) = values.0.get(..value_len(src_format).saturating_mul(2))
++    {
++        s.s.extend(raw);
++        return;
++    }
+     let mut i = 0usize;
+     for bit in 0..4u16 {
+         let flag = 1u16 << bit;
+@@ -849,6 +861,26 @@ pub(crate) fn pair(s: &mut Sub<'_, '_>, st: D<'_>) -> bool {
+     }
+ }
+ 
++/// The records of `N` bytes of a format 1 PairSet whose second glyph is
++/// kept, with the glyph renumbered and the values unchanged; returns their
++/// number.
++fn copy_pairs<const N: usize>(s: &mut Sub<'_, '_>, set: D<'_>) -> u32 {
++    let n = usize::from(set.u16(0));
++    let records = set.0.get(2..).unwrap_or(&[]).as_chunks::<N>().0;
++    let mut num = 0u32;
++    for rec in records.get(..n).unwrap_or(records) {
++        let [a, b, ..] = *rec.as_slice() else { break };
++        let gid = s.map_gsub(u32::from(u16::from_be_bytes([a, b])));
++        if gid == crate::set::INVALID {
++            continue;
++        }
++        let at = s.s.extend(rec);
++        s.s.check_assign_u16(at, u64::from(gid), sofel_write::Errors::INT_OVERFLOW);
++        num = num.wrapping_add(1);
++    }
++    num
++}
++
+ fn pair1(s: &mut Sub<'_, '_>, st: D<'_>) -> bool {
+     let pairs = PairSets::new(st);
+     let (cov, vf, n, width) = (pairs.cov, pairs.vf, pairs.count, pairs.width);
+@@ -899,6 +931,22 @@ fn pair1(s: &mut Sub<'_, '_>, st: D<'_>) -> bool {
+         let ok = s.offset_append(width, |s| {
+             let count_at = s.s.zeros(usize::from(width));
+             let mut num = 0u32;
++            if width == 2 && copies_values(vf[0], new_vf[0]) && copies_values(vf[1], new_vf[1]) {
++                num = match pairs.stride {
++                    4 => copy_pairs::<4>(s, ps),
++                    6 => copy_pairs::<6>(s, ps),
++                    8 => copy_pairs::<8>(s, ps),
++                    10 => copy_pairs::<10>(s, ps),
++                    12 => copy_pairs::<12>(s, ps),
++                    14 => copy_pairs::<14>(s, ps),
++                    16 => copy_pairs::<16>(s, ps),
++                    18 => copy_pairs::<18>(s, ps),
++                    // No values.
++                    _ => copy_pairs::<2>(s, ps),
++                };
++                s.s.set_u16(count_at, super::data::lo16(num));
++                return num != 0;
++            }
+             for (second, r) in pairs.records(ps) {
+                 if !s.in_gsub(second) {
+                     continue;
+@@ -1004,11 +1052,29 @@ fn pair2(s: &mut Sub<'_, '_>, st: D<'_>) -> bool {
+         s.s.set_u16(vf_at, f1);
+         s.s.set_u16(vf_at.saturating_add(2), f2);
+     }
++    let size = total.saturating_mul(2);
++    let raw = copies_values(vf1, f1) && copies_values(vf2, f2);
++    // Neighbouring columns are copied together.
++    let mut runs: Vec<(u32, usize)> = Vec::new();
++    for &c2 in &cols {
++        match runs.last_mut() {
++            Some((first, n)) if c2 as usize == (*first as usize).saturating_add(*n) => {
++                *n = n.saturating_add(1);
++            }
++            _ => runs.push((c2, 1)),
++        }
++    }
+     for &c1 in &rows {
+-        for &c2 in &cols {
+-            let v = value_at(c1, c2);
+-            copy_values(s, vf1, f1, st, v);
+-            copy_values(s, vf2, f2, st, v.at(len1.saturating_mul(2)));
++        for &(first, n) in &runs {
++            if raw && let Some(cells) = value_at(c1, first).0.get(..n.saturating_mul(size)) {
++                s.s.extend(cells);
++                continue;
++            }
++            for c2 in (first..).take(n) {
++                let v = value_at(c1, c2);
++                copy_values(s, vf1, f1, st, v);
++                copy_values(s, vf2, f2, st, v.at(len1.saturating_mul(2)));
++            }
+         }
+     }
+     let ret = s.serialize_subset_opt(cov_at, width, cov_d, |s| s.coverage_subset(cov));
+diff --git a/crates/sofel-subset/src/plan.rs b/crates/sofel-subset/src/plan.rs
+index 374009af..de6bde74 100644
+--- a/crates/sofel-subset/src/plan.rs
++++ b/crates/sofel-subset/src/plan.rs
+@@ -12,8 +12,8 @@ use crate::bits::BitSet;
+ use crate::cmap_accel::CmapAccel;
+ use crate::error::SubsetError;
+ use crate::input::{
+-    AxisRange, DEFAULT_DROP_TABLES, DEFAULT_LAYOUT_FEATURES, DEFAULT_NO_SUBSET_TABLES, Flags,
+-    Input, SetKind,
++    AxisRange, DEFAULT_DROP_TABLES, DEFAULT_NO_SUBSET_TABLES, Flags, Input, SetKind,
++    default_layout_features,
+ };
+ use crate::instance::{self, VarPlan};
+ use crate::layout::{self, Gsubgpos, LayoutPlan};
+@@ -126,9 +126,7 @@ impl FilterSet {
+             FilterSet::DefaultNoSubset => DEFAULT_NO_SUBSET_TABLES
+                 .iter()
+                 .any(|t| Tag::new(t).to_u32() == v),
+-            FilterSet::DefaultLayoutFeatures => DEFAULT_LAYOUT_FEATURES
+-                .iter()
+-                .any(|t| Tag::new(t).to_u32() == v),
++            FilterSet::DefaultLayoutFeatures => default_layout_features().contains(v),
+             FilterSet::Custom(s) => s.contains(v),
+         }
+     }
+@@ -167,6 +165,8 @@ pub struct Plan {
+     pub(crate) inert_gvar: bool,
+     /// The number of glyphs of the source font.
+     pub(crate) source_glyphs: u32,
++    /// The factor of the table size estimates ([`crate::room::scale`]).
++    pub(crate) room_scale: f64,
+     pub(crate) layout: PlanLayout,
+     /// The glyphs after the cmap closure (`_glyphset_cmaped`).
+     pub(crate) glyphset_cmaped: RangeSet,
+@@ -594,6 +594,7 @@ impl Plan {
+             },
+             inert_gvar,
+             source_glyphs: num_glyphs,
++            room_scale: 0.0,
+             layout: PlanLayout {
+                 layout_features: FilterSet::from_input(input, SetKind::LayoutFeatures),
+                 layout_scripts: input.set(SetKind::LayoutScripts).clone(),
+@@ -963,6 +964,11 @@ impl Plan {
+             } else {
+                 n
+             };
++        // Every kept glyph has one entry in the list.
++        p.room_scale = crate::room::scale(
++            num_glyphs,
++            u32::try_from(new_to_old.len()).unwrap_or(u32::MAX),
++        );
+         p.glyphs = GlyphMap::new(new_to_old, num_glyphs);
+         let cff2 = Tag::new(b"CFF2");
+         if font.table(cff2).is_some()
+@@ -1014,17 +1020,20 @@ impl Plan {
+             p.layout.used_mark_sets = layout::gdef::used_mark_sets(gdef, &p.layout.glyphset_gsub);
+             let copied_gdef = no_subset.contains(Tag::new(b"GDEF").to_u32());
+             let gpos_data = font.table(Tag::new(b"GPOS")).unwrap_or(&[]);
+-            let gpos_has_var_format =
+-                tag_kept(b"GPOS") && gpos_data.windows(2).any(|word| word == [0x80, 0x00]);
++            // The scans read whole tables, so that they run only for a font
++            // whose GDEF has a variation store.
++            let varied =
++                (!pinned || !p.var.n.pinned_at_default) && layout::gdef::has_var_store(gdef);
++            let gpos_has_var_format = varied
++                && tag_kept(b"GPOS")
++                && gpos_data.windows(2).any(|word| word == [0x80, 0x00]);
+             let math_data = font.table(Tag::new(b"MATH")).unwrap_or(&[]);
+             let copied_math = no_subset.contains(Tag::new(b"MATH").to_u32());
+-            let math_has_var_format = tag_kept(b"MATH")
++            let math_has_var_format = varied
++                && tag_kept(b"MATH")
+                 && (!copied_gdef || !copied_math)
+                 && math_data.windows(2).any(|word| word == [0x80, 0x00]);
+-            if (!pinned || !p.var.n.pinned_at_default)
+-                && layout::gdef::has_var_store(gdef)
+-                && (!copied_gdef || gpos_has_var_format || math_has_var_format)
+-            {
++            if varied && (!copied_gdef || gpos_has_var_format || math_has_var_format) {
+                 let mut indices = if gpos_has_var_format {
+                     layout::gpos::retained_variation_indices(
+                         gpos_data,
+diff --git a/crates/sofel-subset/src/prepared.rs b/crates/sofel-subset/src/prepared.rs
+index 383c82d0..8eea3faf 100644
+--- a/crates/sofel-subset/src/prepared.rs
++++ b/crates/sofel-subset/src/prepared.rs
+@@ -149,6 +149,8 @@ pub(crate) struct Accel {
+     pub glyf_has_data: bool,
+     pub glyf_table_len: usize,
+     pub glyf_byte_lens: Vec<u32>,
++    /// `Glyph::valid_trimmed_len` of each glyph, 0 for none.
++    pub glyf_trimmed: Vec<u32>,
+     pub glyf_edges: CsrGraph,
+     pub varc_present: bool,
+     pub varc_all_valid: bool,
+@@ -309,15 +311,23 @@ impl Prepared {
+         let glyf_has_data = glyf.has_data();
+         let glyf_table_len = glyf.table_len();
+         let mut glyf_byte_lens = Vec::new();
++        let mut glyf_trimmed = Vec::new();
+         let mut glyf_edges = CsrGraph::default();
+         if glyf_has_data {
+             glyf_byte_lens = Vec::with_capacity(num_glyphs as usize);
++            glyf_trimmed = Vec::with_capacity(num_glyphs as usize);
+             glyf_edges = CsrGraph::from_degree_and_fill(
+                 num_glyphs as usize,
+                 |deg| {
+                     for g in 0..num_glyphs {
+                         let glyph = glyf.glyph(g, false);
+                         glyf_byte_lens.push(u32::try_from(glyph.bytes.len()).unwrap_or(u32::MAX));
++                        glyf_trimmed.push(
++                            glyph
++                                .valid_trimmed_len()
++                                .and_then(|n| u32::try_from(n).ok())
++                                .unwrap_or(0),
++                        );
+                         if glyph.kind == GlyfKind::Composite {
+                             let cnt = glyph.components().count();
+                             if let Some(d) = deg.get_mut(g as usize) {
+@@ -413,6 +423,7 @@ impl Prepared {
+             glyf_has_data,
+             glyf_table_len,
+             glyf_byte_lens,
++            glyf_trimmed,
+             glyf_edges,
+             varc_present,
+             varc_all_valid,
+diff --git a/crates/sofel-subset/src/room.rs b/crates/sofel-subset/src/room.rs
+index 09b1e91d..b860750d 100644
+--- a/crates/sofel-subset/src/room.rs
++++ b/crates/sofel-subset/src/room.rs
+@@ -28,14 +28,15 @@ fn alloc(allocated: u32, size: u32) -> u32 {
+     n.min(0x7FFF_FFFF)
+ }
+ 
+-/// `_hb_subset_estimate_table_size`.
+-pub(crate) fn estimate(
+-    flags: Flags,
+-    src_glyphs: u32,
+-    dst_glyphs: u32,
+-    table_len: u32,
+-    tag: Tag,
+-) -> u32 {
++/// The factor by which [`estimate`] scales a table's length: the square
++/// root of the share of the glyphs that is kept.
++pub(crate) fn scale(src_glyphs: u32, dst_glyphs: u32) -> f64 {
++    sqrt(f64::from(dst_glyphs) / f64::from(src_glyphs))
++}
++
++/// `_hb_subset_estimate_table_size`, with the [`scale`] of the glyph
++/// counts.
++pub(crate) fn estimate(flags: Flags, src_glyphs: u32, scale: f64, table_len: u32, tag: Tag) -> u32 {
+     let same_size = matches!(&tag.0, b"GSUB" | b"GPOS" | b"GDEF" | b"name");
+     let extra = match &tag.0 {
+         b"CFF " if flags.has(Flags::RETAIN_GIDS) => src_glyphs.wrapping_mul(16),
+@@ -46,7 +47,7 @@ pub(crate) fn estimate(
+     if src_glyphs == 0 || same_size {
+         return bulk.wrapping_add(table_len);
+     }
+-    let scaled = f64::from(table_len) * sqrt(f64::from(dst_glyphs) / f64::from(src_glyphs));
++    let scaled = f64::from(table_len) * scale;
+     bulk.wrapping_add(to_unsigned(scaled))
+ }
+ 
+@@ -230,21 +231,42 @@ mod tests {
+     fn the_estimate_is_hb_subset_estimate_table_size() {
+         let tag = Tag::new(b"cmap");
+         // 8192 + 1000 * sqrt(1/4).
+-        assert_eq!(estimate(Flags::DEFAULT, 400, 100, 1000, tag), 8192 + 500);
+         assert_eq!(
+-            estimate(Flags::DEFAULT, 400, 100, 1000, Tag::new(b"GSUB")),
++            estimate(Flags::DEFAULT, 400, scale(400, 100), 1000, tag),
++            8192 + 500
++        );
++        assert_eq!(
++            estimate(
++                Flags::DEFAULT,
++                400,
++                scale(400, 100),
++                1000,
++                Tag::new(b"GSUB")
++            ),
+             9192
+         );
+-        assert_eq!(estimate(Flags::DEFAULT, 0, 0, 1000, tag), 9192);
++        assert_eq!(estimate(Flags::DEFAULT, 0, scale(0, 0), 1000, tag), 9192);
+         assert_eq!(
+-            estimate(Flags::RETAIN_GIDS, 400, 400, 1000, Tag::new(b"CFF ")),
++            estimate(
++                Flags::RETAIN_GIDS,
++                400,
++                scale(400, 400),
++                1000,
++                Tag::new(b"CFF ")
++            ),
+             8192 + 400 * 16 + 1000
+         );
+         assert_eq!(
+-            estimate(Flags::RETAIN_GIDS, 400, 400, 1000, Tag::new(b"CFF2")),
++            estimate(
++                Flags::RETAIN_GIDS,
++                400,
++                scale(400, 400),
++                1000,
++                Tag::new(b"CFF2")
++            ),
+             8192 + 400 * 4 + 1000
+         );
+         // Truncated: 3 * sqrt(1/3) = 1.732...
+-        assert_eq!(estimate(Flags::DEFAULT, 3, 1, 3, tag), 8193);
++        assert_eq!(estimate(Flags::DEFAULT, 3, scale(3, 1), 3, tag), 8193);
+     }
+ }
+diff --git a/crates/sofel-subset/src/set.rs b/crates/sofel-subset/src/set.rs
+index 6725be5d..355ff139 100644
+--- a/crates/sofel-subset/src/set.rs
++++ b/crates/sofel-subset/src/set.rs
+@@ -13,6 +13,8 @@ enum RangeStorage {
+     Empty,
+     One((u32, u32)),
+     Two([(u32, u32); 2]),
++    /// The ranges of a constant set, copied before the first change.
++    Static(&'static [(u32, u32)]),
+     Many(Vec<(u32, u32)>),
+ }
+ 
+@@ -22,6 +24,7 @@ impl RangeStorage {
+             RangeStorage::Empty => &[],
+             RangeStorage::One(r) => core::slice::from_ref(r),
+             RangeStorage::Two(r) => r.as_slice(),
++            RangeStorage::Static(r) => r,
+             RangeStorage::Many(v) => v.as_slice(),
+         }
+     }
+@@ -73,6 +76,15 @@ impl RangeSet {
+         it.into_iter().fold(RangeSet::new(), |s, v| s.with(v))
+     }
+ 
++    /// The set of constant `ranges`, which are sorted, disjoint and not
++    /// adjacent.
++    pub(crate) const fn from_static(ranges: &'static [(u32, u32)]) -> RangeSet {
++        RangeSet {
++            ranges: RangeStorage::Static(ranges),
++            inverted: false,
++        }
++    }
++
+     /// Whether the set is inverted.
+     pub fn is_inverted(&self) -> bool {
+         self.inverted
+@@ -90,7 +102,25 @@ impl RangeSet {
+     }
+ 
+     /// Adds `v` (`hb_set_add`).
++    #[inline]
+     pub fn add(&mut self, v: u32) {
++        // The most common additions: to the last range, or after it.
++        if v < LAST
++            && !self.inverted
++            && let RangeStorage::Many(r) = &mut self.ranges
++            && let Some(last) = r.last_mut()
++            && v >= last.0
++        {
++            if v <= last.1 {
++                return;
++            }
++            if v == last.1.saturating_add(1) {
++                last.1 = v;
++            } else {
++                r.push((v, v));
++            }
++            return;
++        }
+         self.add_range(v, v);
+     }
+ 
+@@ -138,8 +168,12 @@ impl RangeSet {
+             return false;
+         }
+         let slice = self.ranges.as_slice();
+-        let i = slice.partition_point(|r| r.1 < v);
+-        let inside = slice.get(i).is_some_and(|r| r.0 <= v);
++        let i = if slice.len() > 1 {
++            slice.partition_point(|r| r.1 < v)
++        } else {
++            0
++        };
++        let inside = slice.get(i).is_some_and(|r| r.0 <= v && v <= r.1);
+         inside != self.inverted
+     }
+ 
+@@ -254,12 +288,62 @@ impl RangeSet {
+         }
+     }
+ 
++    /// Whether every value of `it`, ascending, is in the set.
++    pub(crate) fn contains_ascending(&self, it: impl Iterator<Item = u32>) -> bool {
++        let mut cursor = self.cursor();
++        for v in it {
++            if !cursor.contains(v) {
++                return false;
++            }
++        }
++        true
++    }
++
++    /// A cursor for membership tests of ascending values.
++    pub(crate) fn cursor(&self) -> Cursor<'_> {
++        Cursor {
++            ranges: self.ranges.as_slice(),
++            inverted: self.inverted,
++            at: 0,
++            last: 0,
++        }
++    }
++
+     /// Removes every value at or above `v` (`del_range (v, INVALID)`).
+     pub fn truncate(&mut self, v: u32) {
+         self.remove_range(v, LAST);
+     }
+ }
+ 
++/// Membership tests of mostly ascending values, without searching.
++pub(crate) struct Cursor<'a> {
++    ranges: &'a [(u32, u32)],
++    inverted: bool,
++    at: usize,
++    last: u32,
++}
++
++impl Cursor<'_> {
++    /// [`RangeSet::contains`].
++    #[inline]
++    pub fn contains(&mut self, v: u32) -> bool {
++        if v == INVALID {
++            return false;
++        }
++        if v < self.last {
++            self.at = 0;
++        }
++        self.last = v;
++        while let Some(&(a, b)) = self.ranges.get(self.at) {
++            if v <= b {
++                return (a <= v) != self.inverted;
++            }
++            self.at = self.at.saturating_add(1);
++        }
++        self.inverted
++    }
++}
++
+ fn touches(x: (u32, u32), y: (u32, u32)) -> bool {
+     let before = x.1.saturating_add(1) < y.0 && x.1 != LAST;
+     let after = y.1.saturating_add(1) < x.0 && y.1 != LAST;
+@@ -285,6 +369,11 @@ fn set_from_small(s: &mut RangeStorage, items: &[(u32, u32)], count: usize) {
+ 
+ fn raw_add(s: &mut RangeStorage, a: u32, b: u32) {
+     match s {
++        RangeStorage::Static(r) => {
++            let mut r = r.to_vec();
++            raw_add_vec(&mut r, a, b);
++            *s = RangeStorage::Many(r);
++        }
+         RangeStorage::Empty => *s = RangeStorage::One((a, b)),
+         RangeStorage::One(r) => {
+             if touches(*r, (a, b)) {
+@@ -360,6 +449,11 @@ fn raw_add_vec(r: &mut Vec<(u32, u32)>, a: u32, b: u32) {
+ 
+ fn raw_remove(s: &mut RangeStorage, a: u32, b: u32) {
+     match s {
++        RangeStorage::Static(r) => {
++            let mut r = r.to_vec();
++            raw_remove_vec(&mut r, a, b);
++            *s = RangeStorage::Many(r);
++        }
+         RangeStorage::Empty => {}
+         RangeStorage::One(r) => {
+             let r = *r;
+diff --git a/crates/sofel-subset/src/tables/cff/cs.rs b/crates/sofel-subset/src/tables/cff/cs.rs
+index 3d2e0768..e8faf16d 100644
+--- a/crates/sofel-subset/src/tables/cff/cs.rs
++++ b/crates/sofel-subset/src/tables/cff/cs.rs
+@@ -490,17 +490,6 @@ pub(crate) fn encode_int(out: &mut Vec<u8>, v: i32) {
+     }
+ }
+ 
+-/// Exact byte length written by [`encode_int`].
+-pub(crate) fn int_encoded_len(v: i32) -> usize {
+-    if (-107..=107).contains(&v) {
+-        1
+-    } else if (-1131..=1131).contains(&v) {
+-        2
+-    } else {
+-        3
+-    }
+-}
+-
+ /// `number_t::in_int_range`.
+ fn in_int_range(v: f64) -> bool {
+     // In the i16 range, checked first; `as` truncates toward zero.
+@@ -523,15 +512,6 @@ pub(crate) fn encode_num_cs(out: &mut Vec<u8>, v: f64) {
+     }
+ }
+ 
+-/// Exact byte length written by [`encode_num_cs`].
+-pub(crate) fn num_cs_encoded_len(v: f64) -> usize {
+-    if in_int_range(v) {
+-        int_encoded_len(to_int(v))
+-    } else {
+-        5
+-    }
+-}
+-
+ /// `str_encoder_t::encode_op`.
+ pub(crate) fn encode_op(out: &mut Vec<u8>, op: u32) {
+     let low = u8::try_from(op & 0xFF).unwrap_or(0);
+@@ -637,6 +617,16 @@ impl Parsed {
+         }
+     }
+ 
++    /// Forgets the program but keeps the storage.
++    pub(crate) fn restart(&mut self) {
++        let mut values = core::mem::take(&mut self.values);
++        values.clear();
++        *self = Parsed {
++            values,
++            ..Parsed::default()
++        };
++    }
++
+     fn add_op(&mut self, op: u32, end: usize, subr_num: u32) {
+         if self.parsed {
+             return;
+@@ -759,16 +749,11 @@ impl SparseSubrs {
+         }
+     }
+ 
+-    pub(crate) fn len(&self) -> usize {
+-        self.len
+-    }
+-
+-    pub(crate) fn get(&self, num: u32) -> Option<&Parsed> {
+-        self.slots
+-            .get(num as usize)
+-            .copied()
+-            .filter(|&idx| idx != u32::MAX)
+-            .and_then(|idx| self.items.get(idx as usize))
++    /// The subroutines used, by number.
++    pub(crate) fn iter(&self) -> impl Iterator<Item = (u32, &Parsed)> + '_ {
++        (0u32..)
++            .zip(&self.slots)
++            .filter_map(|(num, &idx)| Some((num, self.items.get(idx as usize)?)))
+     }
+ 
+     pub(crate) fn get_mut(&mut self, num: u32) -> Option<&mut Parsed> {
+diff --git a/crates/sofel-subset/src/tables/cff/mod.rs b/crates/sofel-subset/src/tables/cff/mod.rs
+index 86b14742..8d9ce775 100644
+--- a/crates/sofel-subset/src/tables/cff/mod.rs
++++ b/crates/sofel-subset/src/tables/cff/mod.rs
+@@ -16,6 +16,7 @@ pub(crate) use cff2::{
+     instance_metrics, subset as subset2, supports_subroutines, uses_subroutines,
+ };
+ 
++use alloc::borrow::Cow;
+ use alloc::collections::{BTreeMap, BTreeSet};
+ use alloc::vec;
+ use alloc::vec::Vec;
+@@ -787,59 +788,9 @@ fn drop_hints_in_subr(
+     has_hint
+ }
+ 
+-/// `collect_subr_refs_in_str`: adds the subroutines that `p` calls to
+-/// the closures using an iterative work stack, without the calls marked
+-/// as hints when `drop_hints`.
+-fn collect_subr_refs(
+-    p: &Parsed,
+-    gsubrs: &SparseSubrs,
+-    lsubrs: &SparseSubrs,
+-    drop_hints: bool,
+-    global: &mut SubrClosure,
+-    local: &mut SubrClosure,
+-    work: &mut Vec<(Kind, u32)>,
+-) {
+-    fn enqueue(
+-        prog: &Parsed,
+-        drop_hints: bool,
+-        global: &mut SubrClosure,
+-        local: &mut SubrClosure,
+-        work: &mut Vec<(Kind, u32)>,
+-    ) {
+-        if !prog.has_calls {
+-            return;
+-        }
+-        for t in &prog.values {
+-            if drop_hints && t.hinting {
+-                continue;
+-            }
+-            match t.op {
+-                cs::CALLSUBR if local.insert(t.subr_num) => {
+-                    work.push((Kind::Local, t.subr_num));
+-                }
+-                cs::CALLGSUBR if global.insert(t.subr_num) => {
+-                    work.push((Kind::Global, t.subr_num));
+-                }
+-                _ => {}
+-            }
+-        }
+-    }
+-
+-    work.clear();
+-    enqueue(p, drop_hints, global, local, work);
+-    while let Some((kind, num)) = work.pop() {
+-        let subr = match kind {
+-            Kind::Global => gsubrs.get(num),
+-            Kind::Local => lsubrs.get(num),
+-            Kind::CharString => None,
+-        };
+-        if let Some(s) = subr {
+-            enqueue(s, drop_hints, global, local, work);
+-        }
+-    }
+-}
+-
+-/// Iterative subroutine closure over pre-encoded [`RelocCffBank`]s.
++/// `collect_subr_refs_in_str`: adds the subroutines that program `idx` of
++/// `bank` calls to the closures using an iterative work stack, without the
++/// calls marked as hints when `drop_hints`.
+ #[allow(clippy::too_many_arguments)]
+ fn collect_subr_refs_reloc(
+     bank: &RelocCffBank,
+@@ -862,18 +813,16 @@ fn collect_subr_refs_reloc(
+         if !bank.has_calls.get(idx).copied().unwrap_or(false) {
+             return;
+         }
+-        for patch in bank.patches_slice(idx) {
+-            if drop_hints && patch.hinting {
++        for call in bank.calls_slice(idx) {
++            if drop_hints && call.hinting {
+                 continue;
+             }
+-            match patch.kind {
+-                RelocKind::LocalSubr(num) if local.insert(num) => {
+-                    work.push((Kind::Local, num));
++            if call.local {
++                if local.insert(call.num) {
++                    work.push((Kind::Local, call.num));
+                 }
+-                RelocKind::GlobalSubr(num) if global.insert(num) => {
+-                    work.push((Kind::Global, num));
+-                }
+-                _ => {}
++            } else if global.insert(call.num) {
++                work.push((Kind::Global, call.num));
+             }
+         }
+     }
+@@ -881,29 +830,13 @@ fn collect_subr_refs_reloc(
+     work.clear();
+     enqueue(bank, idx, drop_hints, global, local, work);
+     while let Some((kind, num)) = work.pop() {
+-        let subr = match kind {
+-            Kind::Global => (gsubrs, num as usize),
+-            Kind::Local => (lsubrs, num as usize),
++        let subrs = match kind {
++            Kind::Global => gsubrs,
++            Kind::Local => lsubrs,
+             Kind::CharString => continue,
+         };
+-        if subr.1 < subr.0.len() {
+-            enqueue(subr.0, subr.1, drop_hints, global, local, work);
+-        }
+-    }
+-}
+-
+-/// Read-only view over either cached relocatable subroutine programs or sparse
+-/// unprepared subroutine storage.
+-enum SubrList<'c> {
+-    Reloc(&'c RelocCffBank),
+-    Sparse(SparseSubrs),
+-}
+-
+-impl SubrList<'_> {
+-    fn len(&self) -> usize {
+-        match self {
+-            SubrList::Reloc(bank) => bank.len(),
+-            SubrList::Sparse(sparse) => sparse.len(),
++        if let Some(idx) = subrs.program(num) {
++            enqueue(subrs, idx, drop_hints, global, local, work);
+         }
+     }
+ }
+@@ -942,6 +875,16 @@ pub(crate) struct RelocPatch {
+     pub kind: RelocKind,
+ }
+ 
++/// A subroutine call of a [`RelocCffBank`] program: its operator is at
++/// `ir_offset`, and the number goes before it.
++#[derive(Clone, Copy, PartialEq, Eq, Debug)]
++pub(crate) struct RelocCall {
++    pub ir_offset: u32,
++    pub num: u32,
++    pub local: bool,
++    pub hinting: bool,
++}
++
+ /// Pre-encoded relocatable CFF1 programs for zero-token-scan subsetting.
+ #[derive(Clone, Debug, Default)]
+ pub(crate) struct RelocCffBank {
+@@ -949,176 +892,205 @@ pub(crate) struct RelocCffBank {
+     pub program_ir_offsets: Vec<u32>,
+     pub patches: Vec<RelocPatch>,
+     pub program_patch_offsets: Vec<u32>,
++    /// The calls of `patches` alone, for programs that keep their hints.
++    pub calls: Vec<RelocCall>,
++    pub program_call_offsets: Vec<u32>,
+     pub hint_dropped: Vec<bool>,
+     pub has_calls: Vec<bool>,
+     pub has_hints: Vec<bool>,
+     pub prefixes: Vec<([u8; 5], u8)>,
++    /// The program of each subroutine number, `u32::MAX` for none, when
++    /// the bank does not hold all subroutines.
++    slots: Option<Vec<u32>>,
+ }
+ 
+ impl RelocCffBank {
+     fn from_parsed<'a>(programs: &[Parsed], src_at: impl Fn(usize) -> &'a [u8]) -> Self {
+         let count = programs.len();
+-        let total_ir: usize = (0..count).map(|i| src_at(i).len()).sum();
+-        let mut bank = Self {
++        let mut bank =
++            Self::with_capacity(count, (0..count).map(|i| src_at(i).len()).sum::<usize>());
++        for (i, p) in programs.iter().enumerate() {
++            bank.push(p, src_at(i));
++        }
++        bank
++    }
++
++    fn with_capacity(count: usize, total_ir: usize) -> Self {
++        let offsets = || {
++            let mut v = Vec::with_capacity(count.saturating_add(1));
++            v.push(0u32);
++            v
++        };
++        Self {
+             ir_bytes: Vec::with_capacity(total_ir),
+-            program_ir_offsets: Vec::with_capacity(count.saturating_add(1)),
++            program_ir_offsets: offsets(),
+             patches: Vec::new(),
+-            program_patch_offsets: Vec::with_capacity(count.saturating_add(1)),
++            program_patch_offsets: offsets(),
++            calls: Vec::new(),
++            program_call_offsets: offsets(),
+             hint_dropped: Vec::with_capacity(count),
+             has_calls: Vec::with_capacity(count),
+             has_hints: Vec::with_capacity(count),
+             prefixes: Vec::with_capacity(count),
++            slots: None,
++        }
++    }
++
++    /// The programs of `sparse`, the subroutines of `source` that are
++    /// used.
++    fn from_sparse(sparse: &SparseSubrs, source: HbIndex<'_>) -> Self {
++        let mut bank = Self::default();
++        let mut slots = Vec::new();
++        for (num, p) in sparse.iter() {
++            let at = num as usize;
++            if at >= slots.len() {
++                slots.resize(at.saturating_add(1), u32::MAX);
++            }
++            if let Some(slot) = slots.get_mut(at) {
++                *slot = u32::try_from(bank.len()).unwrap_or(u32::MAX);
++            }
++            if bank.len() == 0 {
++                bank = Self::with_capacity(16, 1024);
++            }
++            bank.push(p, source.get(num).unwrap_or(&[]));
++        }
++        bank.slots = Some(slots);
++        bank
++    }
++
++    /// The index of the program of subroutine `num`.
++    fn program(&self, num: u32) -> Option<usize> {
++        let idx = match &self.slots {
++            None => num as usize,
++            Some(slots) => slots.get(num as usize).copied()? as usize,
+         };
+-        let mut prefix_buf = Vec::with_capacity(5);
+-        for (i, p) in programs.iter().enumerate() {
+-            let ir_start = bank.ir_bytes.len();
+-            bank.program_ir_offsets
+-                .push(u32::try_from(ir_start).unwrap_or(u32::MAX));
+-            bank.program_patch_offsets
+-                .push(u32::try_from(bank.patches.len()).unwrap_or(u32::MAX));
+-            bank.hint_dropped.push(p.hint_dropped);
+-            bank.has_calls.push(p.has_calls);
++        (idx < self.len()).then_some(idx)
++    }
+ 
+-            prefix_buf.clear();
+-            if let Some(w) = p.prefix {
+-                cs::encode_num_cs(&mut prefix_buf, w);
+-            }
+-            let mut arr = [0u8; 5];
+-            let plen = prefix_buf.len().min(5);
+-            if let Some(dst) = arr.get_mut(..plen)
+-                && let Some(src) = prefix_buf.get(..plen)
+-            {
+-                dst.copy_from_slice(src);
+-            }
+-            bank.prefixes.push((arr, u8::try_from(plen).unwrap_or(0)));
++    /// Adds the program `p` of the bytes `src`.
++    fn push(&mut self, p: &Parsed, src: &[u8]) {
++        let to32 = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
++        self.hint_dropped.push(p.hint_dropped);
++        self.has_calls.push(p.has_calls);
+ 
+-            let src = src_at(i);
+-            let mut prog_has_hints = false;
+-            for t in &p.values {
+-                let bytes = src.get(t.start..t.end).unwrap_or(&[]);
+-                let ir_offset =
+-                    u32::try_from(bank.ir_bytes.len().saturating_sub(ir_start)).unwrap_or(u32::MAX);
+-                bank.ir_bytes.extend_from_slice(bytes);
+-                if t.op == cs::CALLSUBR || t.op == cs::CALLGSUBR {
+-                    let kind = if t.op == cs::CALLSUBR {
++        let mut arr = [0u8; 5];
++        let mut plen = 0usize;
++        if let Some(w) = p.prefix {
++            let mut buf = Vec::with_capacity(5);
++            cs::encode_num_cs(&mut buf, w);
++            plen = buf.len().min(5);
++            for (d, s) in arr.iter_mut().zip(&buf) {
++                *d = *s;
++            }
++        }
++        self.prefixes.push((arr, u8::try_from(plen).unwrap_or(0)));
++
++        let ir_start = self.ir_bytes.len();
++        let mut has_hints = false;
++        let mut tokens = p.values.iter().peekable();
++        while let Some(t) = tokens.next() {
++            let ir_offset = to32(self.ir_bytes.len().saturating_sub(ir_start));
++            let is_call = |t: &cs::Tok| t.op == cs::CALLSUBR || t.op == cs::CALLGSUBR;
++            let mut end = t.end;
++            if !is_call(t) {
++                // Tokens that follow each other are copied together.
++                while let Some(n) =
++                    tokens.next_if(|n| !is_call(n) && n.hinting == t.hinting && n.start == end)
++                {
++                    end = n.end;
++                }
++            }
++            let bytes = src.get(t.start..end).unwrap_or(&[]);
++            self.ir_bytes.extend_from_slice(bytes);
++            has_hints |= t.hinting;
++            if is_call(t) {
++                let local = t.op == cs::CALLSUBR;
++                self.calls.push(RelocCall {
++                    ir_offset,
++                    num: t.subr_num,
++                    local,
++                    hinting: t.hinting,
++                });
++                self.patches.push(RelocPatch {
++                    ir_offset,
++                    op_len: u16::try_from(bytes.len()).unwrap_or(u16::MAX),
++                    hinting: t.hinting,
++                    kind: if local {
+                         RelocKind::LocalSubr(t.subr_num)
+                     } else {
+                         RelocKind::GlobalSubr(t.subr_num)
+-                    };
+-                    if t.hinting {
+-                        prog_has_hints = true;
+-                    }
+-                    bank.patches.push(RelocPatch {
+-                        ir_offset,
+-                        op_len: u16::try_from(bytes.len()).unwrap_or(u16::MAX),
+-                        hinting: t.hinting,
+-                        kind,
++                    },
++                });
++            } else if t.hinting {
++                let mut at = ir_offset;
++                for chunk in bytes.chunks(usize::from(u16::MAX)) {
++                    let len = u16::try_from(chunk.len()).unwrap_or(u16::MAX);
++                    self.patches.push(RelocPatch {
++                        ir_offset: at,
++                        op_len: len,
++                        hinting: true,
++                        kind: RelocKind::HintSpan(len),
+                     });
+-                } else if t.hinting {
+-                    prog_has_hints = true;
+-                    let mut span_off = 0usize;
+-                    while span_off < bytes.len() {
+-                        let chunk = bytes
+-                            .len()
+-                            .saturating_sub(span_off)
+-                            .min(usize::from(u16::MAX));
+-                        let chunk_u16 = u16::try_from(chunk).unwrap_or(u16::MAX);
+-                        bank.patches.push(RelocPatch {
+-                            ir_offset: ir_offset
+-                                .saturating_add(u32::try_from(span_off).unwrap_or(u32::MAX)),
+-                            op_len: chunk_u16,
+-                            hinting: true,
+-                            kind: RelocKind::HintSpan(chunk_u16),
+-                        });
+-                        span_off = span_off.saturating_add(chunk);
+-                    }
++                    at = at.saturating_add(u32::from(len));
+                 }
+             }
+-            bank.has_hints.push(prog_has_hints);
+         }
+-        bank.program_ir_offsets
+-            .push(u32::try_from(bank.ir_bytes.len()).unwrap_or(u32::MAX));
+-        bank.program_patch_offsets
+-            .push(u32::try_from(bank.patches.len()).unwrap_or(u32::MAX));
+-        bank
++        self.has_hints.push(has_hints);
++        self.program_ir_offsets.push(to32(self.ir_bytes.len()));
++        self.program_patch_offsets.push(to32(self.patches.len()));
++        self.program_call_offsets.push(to32(self.calls.len()));
+     }
+ 
+     pub fn len(&self) -> usize {
+         self.hint_dropped.len()
+     }
+ 
++    /// Element `idx` of a list of `offsets` as a range.
++    #[inline]
++    fn span(offsets: &[u32], idx: usize) -> core::ops::Range<usize> {
++        match offsets.get(idx..idx.saturating_add(2)) {
++            Some(&[s, e]) => s as usize..e as usize,
++            _ => 0..0,
++        }
++    }
++
+     fn ir_slice(&self, idx: usize) -> &[u8] {
+-        let Some(&s) = self.program_ir_offsets.get(idx) else {
+-            return &[];
+-        };
+-        let Some(&e) = self.program_ir_offsets.get(idx.saturating_add(1)) else {
+-            return &[];
+-        };
+-        self.ir_bytes.get(s as usize..e as usize).unwrap_or(&[])
++        self.ir_bytes
++            .get(Self::span(&self.program_ir_offsets, idx))
++            .unwrap_or(&[])
+     }
+ 
+     fn patches_slice(&self, idx: usize) -> &[RelocPatch] {
+-        let Some(&s) = self.program_patch_offsets.get(idx) else {
+-            return &[];
+-        };
+-        let Some(&e) = self.program_patch_offsets.get(idx.saturating_add(1)) else {
+-            return &[];
+-        };
+-        self.patches.get(s as usize..e as usize).unwrap_or(&[])
++        self.patches
++            .get(Self::span(&self.program_patch_offsets, idx))
++            .unwrap_or(&[])
+     }
+ 
+-    fn encoded_len(
+-        &self,
+-        idx: usize,
+-        global_remap: &Remap,
+-        local_remap: Option<&Remap>,
+-        hinting: bool,
+-    ) -> usize {
+-        let hint_dropped = self.hint_dropped.get(idx).copied().unwrap_or(false);
+-        let has_calls = self.has_calls.get(idx).copied().unwrap_or(false);
+-        let has_hints = self.has_hints.get(idx).copied().unwrap_or(false);
+-        let prefix_len = if !hinting && hint_dropped {
+-            self.prefixes.get(idx).map_or(0, |p| usize::from(p.1))
+-        } else {
+-            0
+-        };
+-        let ir = self.ir_slice(idx);
+-        if !has_calls && (hinting || !has_hints) {
+-            return prefix_len.saturating_add(ir.len());
+-        }
+-        let mut len = prefix_len;
+-        let mut pos = 0usize;
+-        for patch in self.patches_slice(idx) {
+-            let at = patch.ir_offset as usize;
+-            len = len.saturating_add(at.saturating_sub(pos));
+-            match patch.kind {
+-                RelocKind::HintSpan(span) => {
+-                    if hinting {
+-                        len = len.saturating_add(usize::from(span));
+-                    }
+-                    pos = at.saturating_add(usize::from(span));
+-                }
+-                RelocKind::LocalSubr(num) => {
+-                    if hinting || !patch.hinting {
+-                        let n = local_remap.map_or(0, |r| r.biased(num));
+-                        len = len
+-                            .saturating_add(cs::int_encoded_len(n))
+-                            .saturating_add(usize::from(patch.op_len));
+-                    }
+-                    pos = at.saturating_add(usize::from(patch.op_len));
+-                }
+-                RelocKind::GlobalSubr(num) => {
+-                    if hinting || !patch.hinting {
+-                        let n = global_remap.biased(num);
+-                        len = len
+-                            .saturating_add(cs::int_encoded_len(n))
+-                            .saturating_add(usize::from(patch.op_len));
+-                    }
+-                    pos = at.saturating_add(usize::from(patch.op_len));
+-                }
+-            }
+-        }
+-        len.saturating_add(ir.len().saturating_sub(pos))
++    fn calls_slice(&self, idx: usize) -> &[RelocCall] {
++        self.calls
++            .get(Self::span(&self.program_call_offsets, idx))
++            .unwrap_or(&[])
++    }
++
++    /// The bytes of program `idx` in `ir_bytes` when it is written as it
++    /// is: with its hints, and without calls.
++    #[inline]
++    fn plain(&self, idx: usize, hinting: bool) -> Option<core::ops::Range<usize>> {
++        (hinting && self.has_calls.get(idx) == Some(&false))
++            .then(|| Self::span(&self.program_ir_offsets, idx))
++    }
++
++    /// No program is encoded in more bytes than this: a call takes at most
++    /// three for its number, and the width at most five.
++    fn max_encoded_len(&self, idx: usize) -> usize {
++        Self::span(&self.program_ir_offsets, idx)
++            .len()
++            .saturating_add(
++                Self::span(&self.program_call_offsets, idx)
++                    .len()
++                    .saturating_mul(3),
++            )
++            .saturating_add(5)
+     }
+ 
+     fn encode(
+@@ -1129,18 +1101,37 @@ impl RelocCffBank {
+         local_remap: Option<&Remap>,
+         hinting: bool,
+     ) {
++        if hinting {
++            let ir = self.ir_slice(idx);
++            let mut pos = 0usize;
++            for call in self.calls_slice(idx) {
++                let at = call.ir_offset as usize;
++                out.extend_from_slice(ir.get(pos..at).unwrap_or(&[]));
++                cs::encode_int(
++                    out,
++                    if call.local {
++                        local_remap.map_or(0, |r| r.biased(call.num))
++                    } else {
++                        global_remap.biased(call.num)
++                    },
++                );
++                // The operator is copied with what follows it.
++                pos = at;
++            }
++            out.extend_from_slice(ir.get(pos..).unwrap_or(&[]));
++            return;
++        }
+         let hint_dropped = self.hint_dropped.get(idx).copied().unwrap_or(false);
+         let has_calls = self.has_calls.get(idx).copied().unwrap_or(false);
+         let has_hints = self.has_hints.get(idx).copied().unwrap_or(false);
+-        if !hinting
+-            && hint_dropped
++        if hint_dropped
+             && let Some(&(ref arr, plen)) = self.prefixes.get(idx)
+             && plen > 0
+         {
+             out.extend_from_slice(arr.get(..usize::from(plen)).unwrap_or(&[]));
+         }
+         let ir = self.ir_slice(idx);
+-        if !has_calls && (hinting || !has_hints) {
++        if !has_calls && !has_hints {
+             out.extend_from_slice(ir);
+             return;
+         }
+@@ -1153,14 +1144,11 @@ impl RelocCffBank {
+             match patch.kind {
+                 RelocKind::HintSpan(span) => {
+                     let end = at.saturating_add(usize::from(span));
+-                    if hinting {
+-                        out.extend_from_slice(ir.get(at..end).unwrap_or(&[]));
+-                    }
+                     pos = end;
+                 }
+                 RelocKind::LocalSubr(num) => {
+                     let end = at.saturating_add(usize::from(patch.op_len));
+-                    if hinting || !patch.hinting {
++                    if !patch.hinting {
+                         let n = local_remap.map_or(0, |r| r.biased(num));
+                         cs::encode_int(out, n);
+                         out.extend_from_slice(ir.get(at..end).unwrap_or(&[]));
+@@ -1169,7 +1157,7 @@ impl RelocCffBank {
+                 }
+                 RelocKind::GlobalSubr(num) => {
+                     let end = at.saturating_add(usize::from(patch.op_len));
+-                    if hinting || !patch.hinting {
++                    if !patch.hinting {
+                         cs::encode_int(out, global_remap.biased(num));
+                         out.extend_from_slice(ir.get(at..end).unwrap_or(&[]));
+                     }
+@@ -1186,6 +1174,8 @@ impl RelocCffBank {
+ /// The pre-encoded relocatable programs of every glyph and subroutine of a font.
+ #[derive(Clone, Debug)]
+ pub(crate) struct CffCache {
++    /// The Font DICT of each glyph (`Acc::fd`).
++    fds: Vec<u32>,
+     charstrings: RelocCffBank,
+     gsubrs: RelocCffBank,
+     lsubrs: Vec<RelocCffBank>,
+@@ -1261,14 +1251,19 @@ fn parse_glyph(
+ pub(crate) fn prepare(font: &Font<'_>) -> Option<CffCache> {
+     let acc = Acc::new(font)?;
+     let n = acc.num_glyphs();
+-    let mut charstrings = vec![Parsed::default(); n as usize];
+     let (mut gsubrs, mut lsubrs) = empty_subrs(&acc);
+-    for (g, cs) in (0..n).zip(charstrings.iter_mut()) {
++    let mut charstrings = RelocCffBank::with_capacity(
++        n as usize,
++        (0..n).map(|g| acc.char_string(g).len()).sum::<usize>(),
++    );
++    let mut cs = Parsed::default();
++    for g in 0..n {
++        cs.restart();
+         // populating the accelerator analyzes the hints of every glyph.
+         let ok = parse_glyph(
+             &acc,
+             g,
+-            cs,
++            &mut cs,
+             SubrMut::Dense(&mut gsubrs),
+             SubrBankMut::Dense(&mut lsubrs),
+             None,
+@@ -1278,13 +1273,11 @@ pub(crate) fn prepare(font: &Font<'_>) -> Option<CffCache> {
+         if !ok {
+             return None;
+         }
+-        cs.compact();
++        // Later glyphs change the marks of subroutines only.
++        charstrings.push(&cs, acc.char_string(g));
+     }
+     gsubrs.iter_mut().for_each(Parsed::compact);
+     lsubrs.iter_mut().flatten().for_each(Parsed::compact);
+-    let charstrings_bank = RelocCffBank::from_parsed(&charstrings, |g| {
+-        acc.char_string(u32::try_from(g).unwrap_or(0))
+-    });
+     let gsubrs_bank = RelocCffBank::from_parsed(&gsubrs, |i| {
+         acc.gsubrs.get(u32::try_from(i).unwrap_or(0)).unwrap_or(&[])
+     });
+@@ -1298,7 +1291,8 @@ pub(crate) fn prepare(font: &Font<'_>) -> Option<CffCache> {
+         })
+         .collect();
+     Some(CffCache {
+-        charstrings: charstrings_bank,
++        fds: (0..n).map(|g| acc.fd(g)).collect(),
++        charstrings,
+         gsubrs: gsubrs_bank,
+         lsubrs: lsubrs_banks,
+     })
+@@ -1307,207 +1301,133 @@ pub(crate) fn prepare(font: &Font<'_>) -> Option<CffCache> {
+ /// The subroutine subsetter (`subr_subsetter_t`) after `subset`: the
+ /// parsed programs, borrowed from a [`CffCache`] or parsed for the plan.
+ struct Subrs<'c> {
+-    /// By index in `plan.glyphs.new_to_old` when parsed for the plan.
+-    charstrings: Vec<Parsed>,
+-    /// By old glyph id when backed by [`RelocCffBank`].
+-    cached: Option<&'c RelocCffBank>,
+-    gsubrs: SubrList<'c>,
+-    lsubrs: Vec<SubrList<'c>>,
++    /// The programs of the glyphs: by old glyph id when from a cache, else
++    /// by index in `plan.glyphs.new_to_old`.
++    charstrings: Cow<'c, RelocCffBank>,
++    by_old_glyph: bool,
++    gsubrs: Cow<'c, RelocCffBank>,
++    lsubrs: Vec<Cow<'c, RelocCffBank>>,
+     global_remap: Remap,
+     local_remaps: Vec<Remap>,
++    /// The Font DICT of each entry of `plan.glyphs.new_to_old`.
++    fds: Vec<u32>,
+ }
+ 
+ /// `subr_subsetter_t::subset`.
+ fn subset_subrs<'c>(plan: &'c Plan, acc: &Acc<'_>, tag: Tag) -> Result<Subrs<'c>, SubsetError> {
+     let fail = SubsetError::Failed { tag };
+     let drop_hints = plan.flags.has(Flags::NO_HINTING);
+-    let fd_count = acc.fd_count as usize;
+     let cache = plan.prepared.as_ref().and_then(|p| p.cff());
+-    let (gsubr_count, lsubr_counts): (usize, Vec<usize>) = match cache {
+-        Some(c) => (
+-            c.gsubrs.len(),
+-            c.lsubrs.iter().map(RelocCffBank::len).collect::<Vec<_>>(),
+-        ),
+-        None => (
+-            acc.gsubrs.len() as usize,
+-            (0..acc.fd_count)
+-                .map(|fd| acc.local_subrs(fd).len() as usize)
+-                .collect(),
+-        ),
+-    };
++    let kept = &plan.glyphs.new_to_old;
++    let lsubr_counts: Vec<usize> = (0..acc.fd_count)
++        .map(|fd| acc.local_subrs(fd).len() as usize)
++        .collect();
++    let gsubr_count = acc.gsubrs.len() as usize;
+     let dense = dense_subr_budget(gsubr_count, lsubr_counts.iter().copied());
+     let slots = |count| if dense { count } else { 0 };
++    let mut gclosure = SubrClosure::new(slots(gsubr_count));
++    let mut lclosures: Vec<SubrClosure> = lsubr_counts
++        .iter()
++        .map(|&len| SubrClosure::new(slots(len)))
++        .collect();
++    let fds: Vec<u32> = kept
++        .iter()
++        .map(|&(_, old)| {
++            cache
++                .and_then(|c| c.fds.get(old as usize).copied())
++                .unwrap_or_else(|| acc.fd(old))
++        })
++        .collect();
++    if fds.iter().any(|&fd| fd >= acc.fd_count) {
++        return Err(fail);
++    }
+ 
+-    let mut gclosure =
+-        (cache.is_none() && !drop_hints).then(|| SubrClosure::new(slots(gsubr_count)));
+-    let mut lclosures = (cache.is_none() && !drop_hints).then(|| {
+-        lsubr_counts
+-            .iter()
+-            .map(|&len| SubrClosure::new(slots(len)))
+-            .collect::<Vec<_>>()
+-    });
+-
+-    let mut subrs = if let Some(c) = cache {
+-        Subrs {
+-            charstrings: Vec::new(),
+-            cached: Some(&c.charstrings),
+-            gsubrs: SubrList::Reloc(&c.gsubrs),
+-            lsubrs: c.lsubrs.iter().map(SubrList::Reloc).collect(),
+-            global_remap: Remap::default(),
+-            local_remaps: Vec::new(),
++    let (charstrings, gsubrs, lsubrs) = if let Some(c) = cache {
++        if c.lsubrs.len() != acc.fd_count as usize
++            || kept
++                .iter()
++                .any(|&(_, old)| old as usize >= c.charstrings.len())
++        {
++            return Err(fail);
+         }
++        (
++            Cow::Borrowed(&c.charstrings),
++            Cow::Borrowed(&c.gsubrs),
++            c.lsubrs.iter().map(Cow::Borrowed).collect::<Vec<_>>(),
++        )
+     } else {
+-        let mut charstrings = vec![Parsed::default(); plan.glyphs.new_to_old.len()];
++        let mut charstrings = RelocCffBank::with_capacity(
++            kept.len(),
++            kept.iter()
++                .map(|&(_, old)| acc.char_string(old).len())
++                .sum::<usize>(),
++        );
+         let mut gsubrs = SparseSubrs::new(gsubr_count);
+         let mut lsubrs: Vec<SparseSubrs> = lsubr_counts
+             .iter()
+             .map(|&len| SparseSubrs::new(len))
+             .collect();
+-        for (cs, &(new, old)) in charstrings.iter_mut().zip(&plan.glyphs.new_to_old) {
++        let mut cs = Parsed::default();
++        for &(new, old) in kept {
+             if new >= plan.num_output_glyphs {
+                 return Err(fail);
+             }
++            cs.restart();
++            // The closures are computed from the programs when dropping
++            // hints, which are known only at the end.
+             let ok = parse_glyph(
+                 acc,
+                 old,
+-                cs,
++                &mut cs,
+                 SubrMut::Sparse(&mut gsubrs),
+                 SubrBankMut::Sparse(&mut lsubrs),
+-                gclosure.as_mut(),
+-                lclosures.as_deref_mut(),
++                (!drop_hints).then_some(&mut gclosure),
++                (!drop_hints).then_some(lclosures.as_mut_slice()),
+                 drop_hints,
+             );
+             if !ok {
+                 return Err(fail);
+             }
++            charstrings.push(&cs, acc.char_string(old));
+         }
+-        Subrs {
+-            charstrings,
+-            cached: None,
+-            gsubrs: SubrList::Sparse(gsubrs),
+-            lsubrs: lsubrs.into_iter().map(SubrList::Sparse).collect(),
+-            global_remap: Remap::default(),
+-            local_remaps: Vec::new(),
+-        }
++        (
++            Cow::Owned(charstrings),
++            Cow::Owned(RelocCffBank::from_sparse(&gsubrs, acc.gsubrs)),
++            (0..acc.fd_count)
++                .zip(&lsubrs)
++                .map(|(fd, ls)| Cow::Owned(RelocCffBank::from_sparse(ls, acc.local_subrs(fd))))
++                .collect(),
++        )
+     };
+ 
+-    // With a cache the closures are computed from the relocatable banks;
+-    // when dropping hints they are computed again without the hints.
+-    if let Some(c) = cache {
+-        let mut globals = SubrClosure::new(slots(c.gsubrs.len()));
+-        let mut locals = c
+-            .lsubrs
+-            .iter()
+-            .map(|ls| SubrClosure::new(slots(ls.len())))
+-            .collect::<Vec<_>>();
++    if cache.is_some() || drop_hints {
+         let mut work = Vec::new();
+-        for &(_new, old) in &plan.glyphs.new_to_old {
+-            let fd = acc.fd(old) as usize;
+-            if fd >= fd_count {
+-                return Err(fail);
+-            }
+-            let (Some(ls), Some(lc)) = (c.lsubrs.get(fd), locals.get_mut(fd)) else {
++        for (i, (&(_, old), &fd)) in kept.iter().zip(&fds).enumerate() {
++            let (Some(ls), Some(lc)) = (lsubrs.get(fd as usize), lclosures.get_mut(fd as usize))
++            else {
+                 return Err(fail);
+             };
+-            if (old as usize) >= c.charstrings.len() {
+-                return Err(fail);
+-            }
+             collect_subr_refs_reloc(
+-                &c.charstrings,
+-                old as usize,
+-                &c.gsubrs,
++                &charstrings,
++                if cache.is_some() { old as usize } else { i },
++                &gsubrs,
+                 ls,
+                 drop_hints,
+-                &mut globals,
++                &mut gclosure,
+                 lc,
+                 &mut work,
+             );
+         }
+-        subrs.global_remap = closure_into_remap(globals);
+-        subrs.local_remaps = locals.into_iter().map(closure_into_remap).collect();
+-    } else if drop_hints {
+-        let mut globals = SubrClosure::new(slots(subrs.gsubrs.len()));
+-        let mut locals = subrs
+-            .lsubrs
+-            .iter()
+-            .map(|ls| SubrClosure::new(slots(ls.len())))
+-            .collect::<Vec<_>>();
+-        let mut work = Vec::new();
+-        let SubrList::Sparse(ref gsubrs_sparse) = subrs.gsubrs else {
+-            return Err(fail);
+-        };
+-        for (idx, &(_new, old)) in plan.glyphs.new_to_old.iter().enumerate() {
+-            let fd = acc.fd(old) as usize;
+-            if fd >= fd_count {
+-                return Err(fail);
+-            }
+-            let (Some(cs), Some(SubrList::Sparse(ls)), Some(lc)) = (
+-                subrs.charstrings.get(idx),
+-                subrs.lsubrs.get(fd),
+-                locals.get_mut(fd),
+-            ) else {
+-                return Err(fail);
+-            };
+-            collect_subr_refs(
+-                cs,
+-                gsubrs_sparse,
+-                ls,
+-                drop_hints,
+-                &mut globals,
+-                lc,
+-                &mut work,
+-            );
+-        }
+-        subrs.global_remap = closure_into_remap(globals);
+-        subrs.local_remaps = locals.into_iter().map(closure_into_remap).collect();
+-    } else if let (Some(gc), Some(lcs)) = (gclosure, lclosures) {
+-        subrs.global_remap = closure_into_remap(gc);
+-        subrs.local_remaps = lcs.into_iter().map(closure_into_remap).collect();
+-    }
+-    Ok(subrs)
+-}
+-
+-impl Subrs<'_> {
+-    /// Exact byte length written by [`Subrs::encode`].
+-    fn encoded_len(&self, p: &Parsed, src: &[u8], fd: u32, hinting: bool) -> usize {
+-        let local_remap = self.local_remaps.get(fd as usize);
+-        let mut len = p
+-            .prefix
+-            .filter(|_| !hinting && p.hint_dropped)
+-            .map_or(0, cs::num_cs_encoded_len);
+-        for t in p.values.iter().filter(|t| hinting || !t.hinting) {
+-            let call_len = match t.op {
+-                cs::CALLSUBR => {
+-                    let n = local_remap.map_or(0, |r| r.biased(t.subr_num));
+-                    cs::int_encoded_len(n)
+-                }
+-                cs::CALLGSUBR => cs::int_encoded_len(self.global_remap.biased(t.subr_num)),
+-                _ => 0,
+-            };
+-            let body_len = src.get(t.start..t.end).map_or(0, <[u8]>::len);
+-            len = len.saturating_add(call_len).saturating_add(body_len);
+-        }
+-        len
+-    }
+-
+-    /// `encode_str`.
+-    fn encode(&self, out: &mut Vec<u8>, p: &Parsed, src: &[u8], fd: u32, hinting: bool) {
+-        let local_remap = self.local_remaps.get(fd as usize);
+-        if let Some(w) = p.prefix.filter(|_| !hinting && p.hint_dropped) {
+-            cs::encode_num_cs(out, w);
+-        }
+-        for t in p.values.iter().filter(|t| hinting || !t.hinting) {
+-            match t.op {
+-                cs::CALLSUBR => {
+-                    let n = local_remap.map_or(0, |r| r.biased(t.subr_num));
+-                    cs::encode_int(out, n);
+-                }
+-                cs::CALLGSUBR => cs::encode_int(out, self.global_remap.biased(t.subr_num)),
+-                _ => {}
+-            }
+-            out.extend_from_slice(src.get(t.start..t.end).unwrap_or(&[]));
+-        }
+     }
++    Ok(Subrs {
++        charstrings,
++        by_old_glyph: cache.is_some(),
++        gsubrs,
++        lsubrs,
++        global_remap: closure_into_remap(gclosure),
++        local_remaps: lclosures.into_iter().map(closure_into_remap).collect(),
++        fds,
++    })
+ }
+ 
+ /// `cff1_subset_plan::create`.
+@@ -1664,180 +1584,83 @@ fn create(plan: &Plan, acc: &Acc<'_>, tag: Tag) -> Result<CffPlan, SubsetError>
+             for glyph in 0..acc.num_glyphs() {
+                 charstrings.push(acc.char_string(glyph));
+             }
+-        } else if let Some(cs_bank) = subrs.cached {
++        } else {
++            let cs_bank: &RelocCffBank = &subrs.charstrings;
+             let hinting = !drop_hints;
+-            let mut cs_bytes = 0usize;
+-            let mut last_len = 0u32;
+-            for &(gid, old) in &plan.glyphs.new_to_old {
+-                if gid > last_len {
+-                    cs_bytes = cs_bytes.saturating_add(gid.saturating_sub(last_len) as usize);
+-                }
+-                last_len = gid.saturating_add(1);
+-                let fd = acc.fd(old);
+-                if fd >= fd_count || (old as usize) >= cs_bank.len() {
+-                    return Err(fail);
+-                }
+-                let local_remap = subrs.local_remaps.get(fd as usize);
+-                cs_bytes = cs_bytes.saturating_add(cs_bank.encoded_len(
+-                    old as usize,
+-                    &subrs.global_remap,
+-                    local_remap,
+-                    hinting,
+-                ));
+-            }
+-            if num_glyphs > last_len {
+-                cs_bytes = cs_bytes.saturating_add(num_glyphs.saturating_sub(last_len) as usize);
+-            }
++            let kept = &plan.glyphs.new_to_old;
++            let program = |i: usize, old: u32| {
++                if subrs.by_old_glyph { old as usize } else { i }
++            };
++            let cs_bytes = kept
++                .iter()
++                .enumerate()
++                .map(|(i, &(_, old))| cs_bank.max_encoded_len(program(i, old)))
++                .fold(num_glyphs as usize, usize::saturating_add);
+             charstrings.reserve_data(cs_bytes);
+ 
++            // Programs written as they are and stored one after the other
++            // are copied together.
++            let mut run = 0..0usize;
++            let flush = |run: &mut core::ops::Range<usize>, out: &mut Vec<u8>| {
++                out.extend_from_slice(cs_bank.ir_bytes.get(run.clone()).unwrap_or(&[]));
++                *run = 0..0;
++            };
+             let mut last = 0u32;
+-            for &(gid, old) in &plan.glyphs.new_to_old {
++            for (i, (&(gid, old), &fd)) in kept.iter().zip(&subrs.fds).enumerate() {
++                if last < gid {
++                    flush(&mut run, &mut charstrings.data);
++                }
+                 while last < gid {
+                     charstrings.push(ENDCHAR);
+                     last = last.saturating_add(1);
+                 }
+                 last = last.saturating_add(1);
+-                let fd = acc.fd(old);
+-                if fd >= fd_count || (old as usize) >= cs_bank.len() {
+-                    return Err(fail);
++                let idx = program(i, old);
++                if let Some(range) = cs_bank.plain(idx, hinting) {
++                    charstrings.sizes.push(range.len());
++                    if run.end != range.start {
++                        flush(&mut run, &mut charstrings.data);
++                        run.start = range.start;
++                    }
++                    run.end = range.end;
++                    continue;
+                 }
++                flush(&mut run, &mut charstrings.data);
+                 let local_remap = subrs.local_remaps.get(fd as usize);
+                 charstrings.push_with(|out| {
+-                    cs_bank.encode(out, old as usize, &subrs.global_remap, local_remap, hinting);
++                    cs_bank.encode(out, idx, &subrs.global_remap, local_remap, hinting);
+                 });
+             }
++            flush(&mut run, &mut charstrings.data);
+             while last < num_glyphs {
+                 charstrings.push(ENDCHAR);
+                 last = last.saturating_add(1);
+             }
+             let encode_bank = |bank: &RelocCffBank, remap: &Remap, fd| {
+                 let local_remap = subrs.local_remaps.get(fd as usize);
+-                let total_bytes: usize = remap
+-                    .back
+-                    .iter()
+-                    .map(|&old| {
+-                        let idx = old as usize;
+-                        if idx < bank.len() {
+-                            bank.encoded_len(idx, &subrs.global_remap, local_remap, hinting)
+-                        } else {
+-                            0
+-                        }
+-                    })
++                let programs = || remap.back.iter().map(|&old| bank.program(old));
++                let total_bytes: usize = programs()
++                    .flatten()
++                    .map(|idx| bank.max_encoded_len(idx))
+                     .sum();
+                 let mut result = ProgramIndex::with_capacity(remap.back.len(), total_bytes);
+-                for &old in &remap.back {
+-                    let idx = old as usize;
++                for idx in programs() {
+                     result.push_with(|out| {
+-                        if idx < bank.len() {
++                        if let Some(idx) = idx {
+                             bank.encode(out, idx, &subrs.global_remap, local_remap, hinting);
+                         }
+                     });
+                 }
+                 result
+             };
+-            globalsubrs = match &subrs.gsubrs {
+-                SubrList::Reloc(bank) => encode_bank(bank, &subrs.global_remap, 0),
+-                SubrList::Sparse(_) => return Err(fail),
+-            };
++            globalsubrs = encode_bank(&subrs.gsubrs, &subrs.global_remap, 0);
+             localsubrs = (0..fd_count)
+                 .map(|fd| {
+-                    if !fdmap.has(fd) {
+-                        return ProgramIndex::default();
++                    let i = fd as usize;
++                    match (subrs.lsubrs.get(i), subrs.local_remaps.get(i)) {
++                        (Some(bank), Some(remap)) if fdmap.has(fd) => encode_bank(bank, remap, fd),
++                        _ => ProgramIndex::default(),
+                     }
+-                    let Some(SubrList::Reloc(bank)) = subrs.lsubrs.get(fd as usize) else {
+-                        return ProgramIndex::default();
+-                    };
+-                    subrs
+-                        .local_remaps
+-                        .get(fd as usize)
+-                        .map_or_else(ProgramIndex::default, |r| encode_bank(bank, r, fd))
+-                })
+-                .collect();
+-        } else {
+-            let hinting = !drop_hints;
+-            let mut cs_bytes = 0usize;
+-            let mut last_len = 0u32;
+-            for (idx, &(gid, old)) in plan.glyphs.new_to_old.iter().enumerate() {
+-                if gid > last_len {
+-                    cs_bytes = cs_bytes.saturating_add(gid.saturating_sub(last_len) as usize);
+-                }
+-                last_len = gid.saturating_add(1);
+-                let fd = acc.fd(old);
+-                if fd >= fd_count {
+-                    return Err(fail);
+-                }
+-                let p = subrs.charstrings.get(idx).ok_or(fail)?;
+-                cs_bytes = cs_bytes.saturating_add(subrs.encoded_len(
+-                    p,
+-                    acc.char_string(old),
+-                    fd,
+-                    hinting,
+-                ));
+-            }
+-            if num_glyphs > last_len {
+-                cs_bytes = cs_bytes.saturating_add(num_glyphs.saturating_sub(last_len) as usize);
+-            }
+-            charstrings.reserve_data(cs_bytes);
+-
+-            let mut last = 0u32;
+-            for (idx, &(gid, old)) in plan.glyphs.new_to_old.iter().enumerate() {
+-                while last < gid {
+-                    charstrings.push(ENDCHAR);
+-                    last = last.saturating_add(1);
+-                }
+-                last = last.saturating_add(1);
+-                let fd = acc.fd(old);
+-                if fd >= fd_count {
+-                    return Err(fail);
+-                }
+-                let p = subrs.charstrings.get(idx).ok_or(fail)?;
+-                charstrings
+-                    .push_with(|out| subrs.encode(out, p, acc.char_string(old), fd, hinting));
+-            }
+-            while last < num_glyphs {
+-                charstrings.push(ENDCHAR);
+-                last = last.saturating_add(1);
+-            }
+-            let encode_index = |source: HbIndex<'_>, parsed: &SparseSubrs, remap: &Remap, fd| {
+-                let total_bytes: usize = remap
+-                    .back
+-                    .iter()
+-                    .map(|&old| {
+-                        let src = source.get(old).unwrap_or(&[]);
+-                        parsed
+-                            .get(old)
+-                            .map_or(0, |p| subrs.encoded_len(p, src, fd, hinting))
+-                    })
+-                    .sum();
+-                let mut result = ProgramIndex::with_capacity(remap.back.len(), total_bytes);
+-                for &old in &remap.back {
+-                    let src = source.get(old).unwrap_or(&[]);
+-                    result.push_with(|out| {
+-                        if let Some(p) = parsed.get(old) {
+-                            subrs.encode(out, p, src, fd, hinting);
+-                        }
+-                    });
+-                }
+-                result
+-            };
+-            let SubrList::Sparse(ref gsubrs_sparse) = subrs.gsubrs else {
+-                return Err(fail);
+-            };
+-            globalsubrs = encode_index(acc.gsubrs, gsubrs_sparse, &subrs.global_remap, 0);
+-            localsubrs = (0..fd_count)
+-                .map(|fd| {
+-                    if !fdmap.has(fd) {
+-                        return ProgramIndex::default();
+-                    }
+-                    let Some(SubrList::Sparse(parsed)) = subrs.lsubrs.get(fd as usize) else {
+-                        return ProgramIndex::default();
+-                    };
+-                    subrs
+-                        .local_remaps
+-                        .get(fd as usize)
+-                        .map_or_else(ProgramIndex::default, |r| {
+-                            encode_index(acc.local_subrs(fd), parsed, r, fd)
+-                        })
+                 })
+                 .collect();
+         }
+@@ -1952,22 +1775,29 @@ pub(super) fn index_header_n(
+         return true;
+     }
+     s.u8(u8::try_from(off_size).unwrap_or(4));
+-    let mut offset = 1u32;
+-    let put = |s: &mut Serializer, v: u32| {
+-        let b = v.to_be_bytes();
+-        s.extend(
+-            b.get(4usize.saturating_sub(off_size as usize)..)
+-                .unwrap_or(&[]),
+-        );
+-    };
+-    for &l in sizes {
+-        put(s, offset);
+-        offset = offset.wrapping_add(u32::try_from(l).unwrap_or(u32::MAX));
++    let width = off_size as usize;
++    let out = s.alloc(sizes.len().saturating_add(1).saturating_mul(width));
++    match width {
++        1 => index_offsets::<1>(out, sizes),
++        2 => index_offsets::<2>(out, sizes),
++        3 => index_offsets::<3>(out, sizes),
++        _ => index_offsets::<4>(out, sizes),
+     }
+-    put(s, offset);
+     true
+ }
+ 
++/// The offsets of items of `sizes` bytes, in `N` bytes each.
++fn index_offsets<const N: usize>(out: &mut [u8], sizes: &[usize]) {
++    let mut offset = 1u32;
++    let next = sizes.iter().map(|&l| u32::try_from(l).unwrap_or(u32::MAX));
++    for (d, len) in out.as_chunks_mut::<N>().0.iter_mut().zip(next.chain([0])) {
++        if let Some(b) = offset.to_be_bytes().last_chunk::<N>() {
++            *d = *b;
++        }
++        offset = offset.wrapping_add(len);
++    }
++}
++
+ /// `CFFIndex::serialize` of `items`.
+ pub(super) fn index(s: &mut Serializer, items: &[Vec<u8>], min_off_size: u32) -> bool {
+     index_n(s, items, min_off_size, false)
+@@ -2632,6 +2462,7 @@ mod subr_limit_tests {
+             force_long_loca: false,
+             var: crate::instance::VarPlan::default(),
+             inert_gvar: false,
++            room_scale: 0.0,
+             source_glyphs: 0,
+             layout: crate::plan::PlanLayout::default(),
+             glyphset_cmaped: crate::RangeSet::new(),
+@@ -2827,7 +2658,7 @@ mod subr_limit_tests {
+     }
+ 
+     #[test]
+-    fn adr0249_i5_program_index_reserves_exact_bytes() {
++    fn adr0249_i5_program_index_is_reserved_once() {
+         // Build a glyph calling local subr 0 and global subr 0 totaling > 256 bytes
+         // and > 65,535 bytes so ProgramIndex::data would grow via multiple reallocs
+         // without exact capacity reservation.
+@@ -2862,17 +2693,15 @@ mod subr_limit_tests {
+         let acc = Acc::new(&font).unwrap();
+         let cff_plan = create(&plan, &acc, Tag::new(b"CFF ")).unwrap();
+ 
+-        assert_eq!(
+-            cff_plan.charstrings.data.capacity(),
+-            cff_plan.charstrings.data.len()
+-        );
+-        assert_eq!(
+-            cff_plan.globalsubrs.data.capacity(),
+-            cff_plan.globalsubrs.data.len()
+-        );
+-        assert_eq!(
+-            cff_plan.localsubrs[0].data.capacity(),
+-            cff_plan.localsubrs[0].data.len()
+-        );
++        // The room reserved before the first program: a little more than
++        // needed (`max_encoded_len`), which growing would at least double.
++        for (index, spare) in [
++            (&cff_plan.charstrings, 3 * 5 + 2 * 3 + 3),
++            (&cff_plan.globalsubrs, 5),
++            (&cff_plan.localsubrs[0], 5),
++        ] {
++            let (len, capacity) = (index.data.len(), index.data.capacity());
++            assert!(len <= capacity && capacity <= len + spare);
++        }
+     }
+ }
+diff --git a/crates/sofel-subset/src/tables/cmap.rs b/crates/sofel-subset/src/tables/cmap.rs
+index 270c589c..e0e1bc01 100644
+--- a/crates/sofel-subset/src/tables/cmap.rs
++++ b/crates/sofel-subset/src/tables/cmap.rs
+@@ -181,13 +181,7 @@ fn serialize(
+         }
+         if !drop_format_4 && format == 4 {
+             let set = unicodes_of(t, r, cache, set_a);
+-            let slice = if it.iter().all(|p| set.contains(p.0)) {
+-                it
+-            } else {
+-                filtered.clear();
+-                filtered.extend(it.iter().copied().filter(|p| set.contains(p.0)));
+-                filtered.as_slice()
+-            };
++            let slice = kept_pairs(set, it, filtered);
+             copy_record(plan, r, &sub, slice, 4, s, &mut f4);
+             if s.in_error() && s.only_overflow() {
+                 s.revert(snap);
+@@ -200,13 +194,7 @@ fn serialize(
+             if can_drop(t, r, set, it, records, cache, set_b) {
+                 continue;
+             }
+-            let slice = if it.iter().all(|p| set.contains(p.0)) {
+-                it
+-            } else {
+-                filtered.clear();
+-                filtered.extend(it.iter().copied().filter(|p| set.contains(p.0)));
+-                filtered.as_slice()
+-            };
++            let slice = kept_pairs(set, it, filtered);
+             copy_record(plan, r, &sub, slice, 12, s, &mut f12);
+         } else if format == 14 {
+             copy_record(plan, r, &sub, it, 14, s, &mut f14);
+@@ -220,6 +208,21 @@ fn serialize(
+     !drop_format_4 || f12 != 0
+ }
+ 
++/// The pairs of `it` whose character is in `set`.
++fn kept_pairs<'a>(
++    set: &RangeSet,
++    it: &'a [(u32, u32)],
++    filtered: &'a mut Vec<(u32, u32)>,
++) -> &'a [(u32, u32)] {
++    if set.contains_ascending(it.iter().map(|p| p.0)) {
++        return it;
++    }
++    let mut cursor = set.cursor();
++    filtered.clear();
++    filtered.extend(it.iter().copied().filter(|p| cursor.contains(p.0)));
++    filtered
++}
++
+ /// `EncodingRecord::copy`.
+ fn copy_record(
+     plan: &Plan,
+@@ -264,9 +267,13 @@ fn can_drop(
+     cache: Option<&Cache>,
+     scratch: &mut RangeSet,
+ ) -> bool {
++    // The pairs ascend by character.
++    let astral = it.partition_point(|p| p.0 < 0x10000);
+     if it
++        .get(astral..)
++        .unwrap_or(&[])
+         .iter()
+-        .any(|p| cmap12_unicodes.contains(p.0) && p.0 >= 0x10000)
++        .any(|p| cmap12_unicodes.contains(p.0))
+     {
+         return false;
+     }
+@@ -283,12 +290,8 @@ fn can_drop(
+         return false;
+     };
+     let sibling = unicodes_of(t, sib, cache, scratch);
+-    let a = it
+-        .iter()
+-        .map(|p| p.0)
+-        .filter(|c| cmap12_unicodes.contains(*c));
+-    let b = it.iter().map(|p| p.0).filter(|c| sibling.contains(*c));
+-    a.eq(b)
++    let (mut a, mut b) = (cmap12_unicodes.cursor(), sibling.cursor());
++    it.iter().all(|p| a.contains(p.0) == b.contains(p.0))
+ }
+ 
+ /// `CmapSubtableFormat4::to_ranges`: calls `w(start, end, delta)` per
+@@ -428,16 +431,13 @@ fn format4(s: &mut Serializer, it: &[(u32, u32)]) {
+         &segs_heap
+     };
+     let n = segs.len();
+-    segs.iter().for_each(|&(_, e, _)| {
+-        s.u16((e & 0xFFFF) as u16);
+-    });
++    s.u16s(segs.iter().map(|&(_, e, _)| (e & 0xFFFF) as u16));
+     s.u16(0);
+-    segs.iter().for_each(|&(a, _, _)| {
+-        s.u16((a & 0xFFFF) as u16);
+-    });
+-    segs.iter().for_each(|&(_, _, d)| {
+-        s.u16((d.cast_unsigned() & 0xFFFF) as u16);
+-    });
++    s.u16s(segs.iter().map(|&(a, _, _)| (a & 0xFFFF) as u16));
++    s.u16s(
++        segs.iter()
++            .map(|&(_, _, d)| (d.cast_unsigned() & 0xFFFF) as u16),
++    );
+     let ro_at = s.zeros(n.saturating_mul(2));
+     let lookup = |cp: u32| -> Option<u32> {
+         bsearch(pairs.len(), |i| {
+@@ -452,7 +452,16 @@ fn format4(s: &mut Serializer, it: &[(u32, u32)]) {
+         if (d.cast_unsigned() & 0xFFFF) != 0 {
+             continue;
+         }
+-        let identity = (a..=b).all(|cp| lookup(cp).unwrap_or(0) == cp);
++        // A segment's characters are consecutive pairs.
++        let len = (b.wrapping_sub(a) as usize).saturating_add(1);
++        let from = pairs.partition_point(|p| p.0 < a);
++        let run = pairs
++            .get(from..from.saturating_add(len))
++            .filter(|r| r.first().is_some_and(|p| p.0 == a) && r.last().is_some_and(|p| p.0 == b));
++        let identity = match run {
++            Some(r) => r.iter().all(|p| p.1 == p.0),
++            None => (a..=b).all(|cp| lookup(cp).unwrap_or(0) == cp),
++        };
+         if identity {
+             continue;
+         }
+@@ -460,8 +469,9 @@ fn format4(s: &mut Serializer, it: &[(u32, u32)]) {
+         let rec = ro_at.saturating_add(i.saturating_mul(2));
+         let ro = (here.saturating_sub(rec) / 2).saturating_mul(2);
+         s.set_u16(rec, low16(ro));
+-        for cp in a..=b {
+-            s.u16((lookup(cp).unwrap_or(INVALID) & 0xFFFF) as u16);
++        match run {
++            Some(r) => s.u16s(r.iter().map(|p| (p.1 & 0xFFFF) as u16)),
++            None => s.u16s((a..=b).map(|cp| (lookup(cp).unwrap_or(INVALID) & 0xFFFF) as u16)),
+         }
+     }
+     let len = s.len().saturating_sub(init);
+@@ -496,9 +506,9 @@ fn format12(s: &mut Serializer, it: &[(u32, u32)]) {
+     s.zeros(16);
+     let (mut start, mut end, mut gid) = (c0, c0, g0);
+     let mut write_group = |a: u32, b: u32, g: u32| {
+-        s.u32(a);
+-        s.u32(b);
+-        s.u32(g);
++        let ([a0, a1, a2, a3], [b0, b1, b2, b3], [g0, g1, g2, g3]) =
++            (a.to_be_bytes(), b.to_be_bytes(), g.to_be_bytes());
++        s.extend(&[a0, a1, a2, a3, b0, b1, b2, b3, g0, g1, g2, g3]);
+     };
+     for &(cp, g) in it.iter().skip(1) {
+         if cp.wrapping_sub(1) == end && g == gid.wrapping_add(cp.wrapping_sub(start)) {
+diff --git a/crates/sofel-subset/src/tables/glyf.rs b/crates/sofel-subset/src/tables/glyf.rs
+index c44572e7..a924d829 100644
+--- a/crates/sofel-subset/src/tables/glyf.rs
++++ b/crates/sofel-subset/src/tables/glyf.rs
+@@ -23,6 +23,8 @@ const MAXP: Tag = Tag::new(b"maxp");
+ const MAXP_WIDE: Tag = Tag::new(b"MAXP");
+ 
+ const HEADER_SIZE: usize = 10;
++/// `sofel_read::glyf::validate` rejects this many contours or more.
++const MAX_CONTOURS: usize = 0xFFF;
+ 
+ const ARG_1_AND_2_ARE_WORDS: u16 = 0x0001;
+ const WE_HAVE_A_SCALE: u16 = 0x0008;
+@@ -40,6 +42,32 @@ const FLAG_X_SAME: u8 = 0x10;
+ const FLAG_Y_SAME: u8 = 0x20;
+ const FLAG_OVERLAP_SIMPLE: u8 = 0x40;
+ 
++/// The bytes of a point's coordinates, by its flag shifted right by one:
++/// bits 0 and 1 are the short flags, bits 3 and 4 the same flags.
++const COORD_SIZES: [u8; 32] = {
++    let mut out = [0u8; 32];
++    let mut i = 0usize;
++    while i < 32 {
++        let x = if i & 1 != 0 {
++            1
++        } else if i & 8 == 0 {
++            2
++        } else {
++            0
++        };
++        let y = if i & 2 != 0 {
++            1
++        } else if i & 16 == 0 {
++            2
++        } else {
++            0
++        };
++        out[i] = x + y;
++        i += 1;
++    }
++    out
++};
++
+ /// HarfBuzz's head view: `indexToLocFormat` and `glyphDataFormat` as
+ /// unsigned 16-bit values (`HBUINT16`), zero when head fails the
+ /// sanitizer (root ADR 0215), that is when [`Font::hb_head`] is `None`
+@@ -151,8 +179,26 @@ impl<'a> GlyfAccel<'a> {
+                 ..empty
+             };
+         }
++        let (start, end) = self.range(gid);
++        if start > end || end > self.glyf.len() {
++            return empty;
++        }
++        let glyph = Glyph::new(self.glyf.get(start..end).unwrap_or(&[]), self.extended);
++        if trim {
++            Glyph::new(glyph.trim_padding(), self.extended)
++        } else {
++            glyph
++        }
++    }
++
++    /// The offsets loca gives for `gid`, unchecked; the empty range past
++    /// the last glyph.
++    fn range(&self, gid: u32) -> (usize, usize) {
++        if gid >= self.num_glyphs {
++            return (0, 0);
++        }
+         let g = gid as usize;
+-        let (start, end) = if self.short {
++        if self.short {
+             (
+                 u16_at(self.loca, g.saturating_mul(2))
+                     .map_or(0, |v| usize::from(v).saturating_mul(2)),
+@@ -164,15 +210,6 @@ impl<'a> GlyfAccel<'a> {
+                 u32_at(self.loca, g.saturating_mul(4)).map_or(0, |v| v as usize),
+                 u32_at(self.loca, g.saturating_mul(4).saturating_add(4)).map_or(0, |v| v as usize),
+             )
+-        };
+-        if start > end || end > self.glyf.len() {
+-            return empty;
+-        }
+-        let glyph = Glyph::new(self.glyf.get(start..end).unwrap_or(&[]), self.extended);
+-        if trim {
+-            Glyph::new(glyph.trim_padding(), self.extended)
+-        } else {
+-            glyph
+         }
+     }
+ }
+@@ -231,6 +268,54 @@ impl<'a> Glyph<'a> {
+         })
+     }
+ 
++    /// The length of [`Self::trim_padding`] of a simple glyph whose trimmed
++    /// bytes pass `sofel_read::glyf::validate`: what both of them read, in
++    /// one walk. `None` for every other glyph.
++    pub fn valid_trimmed_len(&self) -> Option<usize> {
++        if self.kind != Kind::Simple {
++            return None;
++        }
++        let b = self.bytes;
++        let contours = self.contours();
++        if contours >= MAX_CONTOURS {
++            return None;
++        }
++        let ends = b
++            .get(HEADER_SIZE..HEADER_SIZE.saturating_add(contours.saturating_mul(2)))?
++            .as_chunks::<2>()
++            .0;
++        let mut num_points = 0usize;
++        for &e in ends {
++            let e = usize::from(u16::from_be_bytes(e));
++            if e < num_points {
++                return None;
++            }
++            num_points = e.saturating_add(1);
++        }
++        let ins_at = self.ins_len_at();
++        let flags_at = ins_at
++            .saturating_add(2)
++            .saturating_add(usize::from(u16_at(b, ins_at)?));
++        let mut flags = b.get(flags_at..)?.iter();
++        let mut left = num_points;
++        let mut coord_bytes = 0usize;
++        while left != 0 {
++            let flag = *flags.next()?;
++            let mut n = 1usize;
++            if flag & FLAG_REPEAT != 0 {
++                n = usize::from(*flags.next()?).saturating_add(1);
++            }
++            left = left.checked_sub(n)?;
++            let size = COORD_SIZES
++                .get(usize::from(flag >> 1 & 0x1B))
++                .copied()
++                .unwrap_or(0);
++            coord_bytes = coord_bytes.saturating_add(n.saturating_mul(usize::from(size)));
++        }
++        let rest = flags.as_slice().len();
++        (coord_bytes <= rest).then(|| b.len().saturating_sub(rest).saturating_add(coord_bytes))
++    }
++
+     /// `trim_padding`.
+     pub fn trim_padding(&self) -> &'a [u8] {
+         match self.kind {
+@@ -523,6 +608,15 @@ pub(crate) fn subset(
+     if font.hb_head().is_none() {
+         return Err(SubsetError::Malformed { tag: HEAD });
+     }
++    if !plan.var.instancing()
++        && !plan.flags.has(Flags::NO_HINTING)
++        && !plan.flags.has(Flags::SET_OVERLAPS_FLAG)
++        && !extended
++        && let Some(peak) = copy_glyphs(plan, font, &accel, tables)
++    {
++        s.note_held(peak);
++        return Ok(false);
++    }
+     let notdef_outline = plan.flags.has(Flags::NOTDEF_OUTLINE);
+     let no_hinting = plan.flags.has(Flags::NO_HINTING);
+     let instanced = plan.var.glyf.as_ref().filter(|_| plan.var.instancing());
+@@ -668,6 +762,172 @@ pub(crate) fn subset(
+     Ok(true)
+ }
+ 
++/// One kept glyph of [`copy_glyphs`].
++#[derive(Clone, Copy)]
++struct Kept {
++    /// Where its bytes start in the source glyf.
++    start: usize,
++    len: usize,
++    composite: bool,
++}
++
++/// [`subset`] for the usual case: glyf outlines written as they are, but
++/// for the component glyph ids. Adds glyf, loca and head to `tables` and
++/// returns the length of glyf; `None`, with nothing added, when a glyph
++/// needs the general path (which also reports what is wrong with it).
++fn copy_glyphs(
++    plan: &Plan,
++    font: &Font<'_>,
++    accel: &GlyfAccel<'_>,
++    tables: &mut Tables,
++) -> Option<usize> {
++    let notdef_outline = plan.flags.has(Flags::NOTDEF_OUTLINE);
++    let trimmed = plan.prepared.as_ref().map(|p| &p.accel().glyf_trimmed);
++    let num_glyphs = output_num_glyphs(plan, font, false);
++    let mut kept: Vec<Kept> = Vec::with_capacity(plan.glyphs.new_to_old.len());
++    let mut total = 0usize;
++    for &(new, old) in &plan.glyphs.new_to_old {
++        let mut k = Kept {
++            start: 0,
++            len: 0,
++            composite: false,
++        };
++        if old != 0 || new != 0 || notdef_outline {
++            let (start, end) = accel.range(old);
++            let source = accel.glyf.get(start..end)?;
++            if !source.is_empty() {
++                let known = trimmed
++                    .and_then(|t| t.get(old as usize))
++                    .copied()
++                    .filter(|&n| n != 0);
++                k.start = start;
++                k.len = match known {
++                    Some(n) => n as usize,
++                    None => {
++                        let glyph = Glyph::new(source, false);
++                        match glyph.kind {
++                            Kind::Simple => glyph.valid_trimmed_len()?,
++                            Kind::Composite => {
++                                k.composite = true;
++                                source.len()
++                            }
++                            // Without contours, but with a header.
++                            Kind::Empty if source.len() >= HEADER_SIZE => source.len(),
++                            Kind::Empty => return None,
++                        }
++                    }
++                };
++            }
++        }
++        total = total.saturating_add(k.len.saturating_add(k.len % 2));
++        kept.push(k);
++    }
++    let short = !plan.force_long_loca && total < 0x1FFFF;
++    let head_src = font.table(HEAD).filter(|h| h.len() >= 52)?;
++    let entry = if short { 2usize } else { 4 };
++    let count = (plan.num_output_glyphs as usize).saturating_add(1);
++    let mut loca: Vec<u8> = Vec::with_capacity(count.saturating_mul(entry));
++    // Repeats `offset` until `loca` has `n` entries.
++    let fill = |loca: &mut Vec<u8>, n: usize, offset: usize| {
++        if short {
++            let v = u16::try_from((offset >> 1) & 0xFFFF)
++                .unwrap_or(0)
++                .to_be_bytes();
++            while loca.len() < n.saturating_mul(2) {
++                loca.extend_from_slice(&v);
++            }
++        } else {
++            let v = u32::try_from(offset & 0xFFFF_FFFF)
++                .unwrap_or(0)
++                .to_be_bytes();
++            while loca.len() < n.saturating_mul(4) {
++                loca.extend_from_slice(&v);
++            }
++        }
++    };
++    let mut written = 0usize;
++    let glyf = tables.push_with(GLYF, |out| -> Result<(), ()> {
++        let base = out.len();
++        out.reserve(total);
++        // Source bytes to copy that follow each other in the output too.
++        let mut run = 0..0usize;
++        fill(&mut loca, 1, 0);
++        for (&(new, _), k) in plan.glyphs.new_to_old.iter().zip(&kept) {
++            fill(&mut loca, (new as usize).saturating_add(1), written);
++            let end = k.start.saturating_add(k.len);
++            if k.composite {
++                out.extend_from_slice(accel.glyf.get(run.clone()).ok_or(())?);
++                run = 0..0;
++                let at = out.len();
++                out.extend_from_slice(accel.glyf.get(k.start..end).ok_or(())?);
++                renumber_components(out.get_mut(at..).ok_or(())?, plan, num_glyphs).ok_or(())?;
++            } else if k.len != 0 {
++                if run.end != k.start {
++                    out.extend_from_slice(accel.glyf.get(run.clone()).ok_or(())?);
++                    run.start = k.start;
++                }
++                run.end = end;
++            }
++            written = written.saturating_add(k.len);
++            if short && k.len % 2 != 0 {
++                out.extend_from_slice(accel.glyf.get(run.clone()).ok_or(())?);
++                run = 0..0;
++                out.push(0);
++                written = written.saturating_add(1);
++            }
++            fill(&mut loca, (new as usize).saturating_add(2), written);
++        }
++        out.extend_from_slice(accel.glyf.get(run).ok_or(())?);
++        if out.len() == base {
++            out.push(0);
++        }
++        Ok(())
++    });
++    let Ok(glyf) = glyf else {
++        tables.remove(GLYF);
++        return None;
++    };
++    fill(&mut loca, count, written);
++    tables.insert(LOCA, &loca);
++    let head = tables.push_with(HEAD, |out| -> Result<(), ()> {
++        let start = out.len();
++        out.extend_from_slice(head_src);
++        let head = out.get_mut(start..).ok_or(())?;
++        head.get_mut(50..52)
++            .ok_or(())?
++            .copy_from_slice(&(if short { 0u16 } else { 1u16 }).to_be_bytes());
++        Ok(())
++    });
++    debug_assert!(head.is_ok());
++    Some(glyf.end.saturating_sub(glyf.start))
++}
++
++/// Renumbers the components of a composite glyph in place; `None` when a
++/// record does not fit or names a glyph the output does not have.
++fn renumber_components(glyph: &mut [u8], plan: &Plan, num_glyphs: u32) -> Option<()> {
++    let mut at = HEADER_SIZE;
++    loop {
++        let c = component_at(glyph, at, false)?;
++        let gid = match plan.new_glyph(c.gid) {
++            Some(n) => {
++                let id = u16::try_from(n & 0xFFFF).unwrap_or(0);
++                glyph
++                    .get_mut(at.saturating_add(2)..at.saturating_add(4))?
++                    .copy_from_slice(&id.to_be_bytes());
++                u32::from(id)
++            }
++            None => c.gid,
++        };
++        if gid >= num_glyphs {
++            return None;
++        }
++        if c.flags & MORE_COMPONENTS == 0 {
++            return Some(());
++        }
++        at = at.saturating_add(c.size);
++    }
++}
++
+ /// Whether the output glyf (or GLYF) passes `sofel_read::glyf::validate`
+ /// with the glyph count the validator uses for the output (root ADR 0216).
+ fn output_glyphs_validate(
+diff --git a/crates/sofel-subset/src/tables/hmtx.rs b/crates/sofel-subset/src/tables/hmtx.rs
+index c8533888..00b3d341 100644
+--- a/crates/sofel-subset/src/tables/hmtx.rs
++++ b/crates/sofel-subset/src/tables/hmtx.rs
+@@ -102,6 +102,12 @@ impl<'a> MetricsAccel<'a> {
+         }
+     }
+ 
++    /// The advance and side bearing records.
++    fn long_metrics(&self) -> &'a [[u8; 4]] {
++        let len = (self.num_long_metrics as usize).saturating_mul(4);
++        self.data.get(..len).unwrap_or(&[]).as_chunks::<4>().0
++    }
++
+     /// `get_leading_bearing_without_var_unscaled`.
+     pub fn side_bearing(&self, g: u32) -> i32 {
+         if g < self.num_long_metrics {
+@@ -168,28 +174,35 @@ pub(crate) fn subset(
+         nlm = nlm.saturating_sub(1);
+     }
+     let total = plan.num_output_glyphs;
+-    let start = s.zeros(
+-        (nlm as usize)
+-            .saturating_mul(4)
+-            .saturating_add((total.saturating_sub(nlm) as usize).saturating_mul(2)),
+-    );
++    let long_len = (nlm as usize).saturating_mul(4);
++    let out =
++        s.alloc(long_len.saturating_add((total.saturating_sub(nlm) as usize).saturating_mul(2)));
++    let (long, short) = out.split_at_mut(long_len.min(out.len()));
++    let (long, short) = (long.as_chunks_mut::<4>().0, short.as_chunks_mut::<2>().0);
++    let src_long = mtx.long_metrics();
+     for &(new, old) in &plan.glyphs.new_to_old {
++        let slot = long.get_mut(new as usize);
++        if map.is_empty()
++            && let Some(rec) = src_long.get(old as usize)
++        {
++            // The advance and the bearing are next to each other.
++            if let Some(d) = slot {
++                *d = *rec;
++            } else if let Some(d) = short.get_mut(new.saturating_sub(nlm) as usize) {
++                *d = [rec[2], rec[3]];
++            }
++            continue;
++        }
+         let (adv, sb) = map
+             .get(&new)
+             .copied()
+             .unwrap_or_else(|| (mtx.advance(old), mtx.side_bearing(old)));
+-        if new < nlm {
+-            let at = start.saturating_add((new as usize).saturating_mul(4));
+-            s.set_u16(at, (adv & 0xFFFF) as u16);
+-            s.write_at(
+-                at.saturating_add(2),
+-                &u16::try_from(sb & 0xFFFF).unwrap_or(0).to_be_bytes(),
+-            );
+-        } else {
+-            let at = start
+-                .saturating_add((nlm as usize).saturating_mul(4))
+-                .saturating_add((new.saturating_sub(nlm) as usize).saturating_mul(2));
+-            s.write_at(at, &u16::try_from(sb & 0xFFFF).unwrap_or(0).to_be_bytes());
++        let [a0, a1] = ((adv & 0xFFFF) as u16).to_be_bytes();
++        let [b0, b1] = u16::try_from(sb & 0xFFFF).unwrap_or(0).to_be_bytes();
++        if let Some(d) = slot {
++            *d = [a0, a1, b0, b1];
++        } else if let Some(d) = short.get_mut(new.saturating_sub(nlm) as usize) {
++            *d = [b0, b1];
+         }
+     }
+     // `subset_update_header` returns false for a header that fails the
+diff --git a/crates/sofel-subset/src/tables/mod.rs b/crates/sofel-subset/src/tables/mod.rs
+index b2bb5d5d..aaa7ef3c 100644
+--- a/crates/sofel-subset/src/tables/mod.rs
++++ b/crates/sofel-subset/src/tables/mod.rs
+@@ -78,6 +78,11 @@ impl TableArena {
+         }
+     }
+ 
++    /// Forgets the table `tag` (its bytes, if any, are not reclaimed).
++    pub fn remove(&mut self, tag: Tag) {
++        self.entries.retain(|(t, _)| *t != tag);
++    }
++
+     pub fn insert(&mut self, tag: Tag, bytes: &[u8]) {
+         let start = self.data.len();
+         self.data.extend_from_slice(bytes);
+@@ -326,8 +331,7 @@ impl Plan {
+ 
+     fn estimate_bytes(&self, font: &Font<'_>, tag: Tag, src: &[u8]) -> u32 {
+         let len = u32::try_from(src.len()).unwrap_or(u32::MAX);
+-        let kept = u32::try_from(self.glyph_set().len()).unwrap_or(u32::MAX);
+-        room::estimate(self.flags, font.num_glyphs(), kept, len, tag)
++        room::estimate(self.flags, font.num_glyphs(), self.room_scale, len, tag)
+     }
+ 
+     /// The room of HarfBuzz's buffer after subsetting `tag` from `src`
+diff --git a/crates/sofel-subset/src/tables/os2.rs b/crates/sofel-subset/src/tables/os2.rs
+index 8e009d70..eecdf5b5 100644
+--- a/crates/sofel-subset/src/tables/os2.rs
++++ b/crates/sofel-subset/src/tables/os2.rs
+@@ -15,6 +15,7 @@ use crate::tables::Tables;
+ const RANGES: [(u32, u32, u32); 169] = include!("os2_ranges.inc");
+ 
+ /// `_hb_ot_os2_get_unicode_range_bit`.
++#[cfg(test)]
+ fn range_bit(cp: u32) -> Option<u32> {
+     RANGES
+         .binary_search_by(|&(a, b, _)| {
+@@ -49,11 +50,21 @@ fn unicode_ranges(unicodes: &RangeSet) -> [u32; 4] {
+             *b |= 1 << (bit % 32);
+         }
+     };
+-    for cp in unicodes.iter() {
+-        if let Some(bit) = range_bit(cp).filter(|&b| b < 128) {
+-            set(bit);
++    // Both lists of ranges are ascending.
++    let mut at = 0usize;
++    for (first, last) in unicodes.ranges() {
++        while RANGES.get(at).is_some_and(|r| r.1 < first) {
++            at = at.saturating_add(1);
+         }
+-        if (0x10000..=0x110000).contains(&cp) {
++        for &(a, _, bit) in RANGES.get(at..).unwrap_or(&[]) {
++            if a > last {
++                break;
++            }
++            if bit < 128 {
++                set(bit);
++            }
++        }
++        if last >= 0x10000 && first <= 0x110000 {
+             set(57);
+         }
+     }
+@@ -166,3 +177,35 @@ fn wdth_to_width_class(width: f32) -> f32 {
+     }
+     ret
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn ranges_walked_together_give_the_bits_of_each_character() {
++        assert!(RANGES.windows(2).all(|w| w[0].1 < w[1].0));
++        let mut state = 1u32;
++        let mut next = || {
++            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
++            state >> 8
++        };
++        for _ in 0..200 {
++            let mut set = RangeSet::new();
++            for _ in 0..8 {
++                let a = next() % 0x11_0100;
++                set.add_range(a, a.saturating_add(next() % 0x400));
++            }
++            let mut bits = [0u32; 4];
++            for cp in set.iter() {
++                if let Some(bit) = range_bit(cp).filter(|&b| b < 128) {
++                    bits[(bit / 32) as usize] |= 1 << (bit % 32);
++                }
++                if (0x10000..=0x110000).contains(&cp) {
++                    bits[1] |= 1 << 25;
++                }
++            }
++            assert_eq!(unicode_ranges(&set), bits);
++        }
++    }
++}

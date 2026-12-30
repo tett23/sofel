@@ -1,0 +1,3 @@
+d813f206972e77c5bdd6dc0ab85bc3d73d233f419a24896d9267f7b1a6c3ec4a  .worktrees/hb-ft-2x-native-empty-glyph-zone/target/adr0320-release/release/sofel-bench
+daba7442cc7e49ea81ec08e5ea6e6aea57baf674eca8c8b2fe907053320a9e54  .worktrees/hb-ft-2x-native-bulk-glyf/target/adr0350-no-lto-sofel-bench
+a9854732f541a11938394e5ea26e18234953a315afe8ce7eea7815644fc2b018  .worktrees/hb-ft-2x-native-bulk-glyf/target/adr0350-release/release/sofel-bench

@@ -1,0 +1,213 @@
+--- a/crates/sofel-shape/src/layout/apply.rs
++++ b/crates/sofel-shape/src/layout/apply.rs
+@@ -20,6 +20,7 @@
+     LookupRecords, Rule, RuleSets, SequenceContext, lookup_flag,
+ };
+ 
++use super::back_skip_links::BackSkipLinks;
+ use super::chain_rules::{CompiledSetView, FlatChainRule};
+ use super::context_index::ContextSubtableId;
+ use super::pair_index::{CoverageMap, PairIndex};
+@@ -400,6 +401,7 @@
+     pub(crate) last_base_until: usize,
+     pub(crate) iter_input: Iter<'p>,
+     pub(crate) iter_context: Iter<'p>,
++    back_skip_links: BackSkipLinks,
+ }
+ 
+ impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
+@@ -430,6 +432,7 @@
+             last_base_until: 0,
+             iter_input: Iter::empty(),
+             iter_context: Iter::empty(),
++            back_skip_links: BackSkipLinks::new(),
+         };
+         c.init_iters();
+         c
+@@ -472,6 +475,7 @@
+ 
+     /// `set_lookup_props`.
+     pub(crate) fn set_lookup_props(&mut self, props: u32) {
++        self.back_skip_links.end();
+         self.lookup_props = self.plan.layout.gdef.sanitize_lookup_props(props);
+         self.init_iters();
+     }
+@@ -741,7 +745,27 @@
+             }
+         }
+         while it.idx > 0 {
+-            it.idx = it.idx.wrapping_sub(1);
++            if which == Which::Context && self.back_skip_links.enabled() && it.lookup_props != 0 {
++                let from = it.idx - 1;
++                let candidate = self.back_skip_links.back(from, |at| {
++                    let cp = out_soa.codepoints.get(at).copied().unwrap_or(0);
++                    let gp = out_soa.glyph_props.get(at).copied().unwrap_or(0);
++                    check_glyph_property_soa(
++                        self.plan,
++                        self.buffer.lazy_cache.as_deref_mut(),
++                        cp,
++                        gp,
++                        it.lookup_props,
++                    )
++                });
++                let Some(candidate) = candidate else {
++                    it.idx = 0;
++                    return Err(0);
++                };
++                it.idx = candidate;
++            } else {
++                it.idx -= 1;
++            }
+             match iter_match_soa(
+                 self.plan,
+                 self.buffer.lazy_cache.as_deref_mut(),
+@@ -2241,6 +2265,8 @@
+     match_end: usize,
+     positions: &mut MatchPositions,
+ ) {
++    // Matching may have cached output glyphs; nested lookups can rewrite that prefix.
++    c.back_skip_links.end();
+     let to_i = |v: usize| i64::try_from(v).unwrap_or(i64::MAX);
+     let to_u = |v: i64| usize::try_from(v).unwrap_or(0);
+     let bl = c.buffer.backtrack_len();
+@@ -3506,6 +3532,26 @@
+     index: usize,
+     m: RuleMatch<'a>,
+ ) -> bool {
++    // A rule-set scan only reads finalized GSUB output until a rule succeeds.
++    // A successful rule disables links before its first nested lookup.
++    let use_links = c.table == GSUB
++        && c.buffer.have_separate_output
++        && c.nesting_level_left == MAX_NESTING_LEVEL;
++    c.back_skip_links.end();
++    if use_links {
++        c.back_skip_links.begin();
++    }
++    let applied = chain_rule_set_apply_inner::<TRACK_UNSAFE>(c, sets, index, m);
++    c.back_skip_links.end();
++    applied
++}
++
++fn chain_rule_set_apply_inner<'p, 'a, const TRACK_UNSAFE: bool>(
++    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
++    sets: &ChainRuleSets<'a>,
++    index: usize,
++    m: RuleMatch<'a>,
++) -> bool {
+     let plan = c.plan;
+     let subtable = c.subtable_index;
+     let has_di = c.buffer.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES != 0;
+--- a/crates/sofel-shape/src/layout/mod.rs
++++ b/crates/sofel-shape/src/layout/mod.rs
+@@ -14,6 +14,7 @@
+ //! MIT; see THIRD_PARTY_NOTICES.md.
+ 
+ pub(crate) mod apply;
++mod back_skip_links;
+ pub(crate) mod chain_rules;
+ pub(crate) mod context_index;
+ pub(crate) mod gpos;
+--- /dev/null
++++ b/crates/sofel-shape/src/layout/back_skip_links.rs
+@@ -0,0 +1,101 @@
++//! A small, disposable cache for glyph-property-only backward skips.
++
++const SLOTS: usize = 64;
++const EMPTY: usize = usize::MAX;
++
++/// A link is valid only within one forward GSUB chain rule-set attempt.
++pub(super) struct BackSkipLinks {
++    links: [(u32, usize, usize); SLOTS],
++    generation: u32,
++    enabled: bool,
++}
++
++impl BackSkipLinks {
++    pub(super) fn new() -> Self {
++        Self {
++            links: [(0, EMPTY, EMPTY); SLOTS],
++            generation: 0,
++            enabled: false,
++        }
++    }
++
++    pub(super) fn begin(&mut self) {
++        self.generation = self.generation.wrapping_add(1);
++        if self.generation == 0 {
++            self.links.fill((0, EMPTY, EMPTY));
++            self.generation = 1;
++        }
++        self.enabled = true;
++    }
++
++    pub(super) fn end(&mut self) {
++        self.enabled = false;
++    }
++
++    pub(super) fn enabled(&self) -> bool {
++        self.enabled
++    }
++
++    /// Returns the nearest glyph-property-eligible index at or before `from`.
++    /// The callback must use the same lookup props for the whole cache lifetime.
++    pub(super) fn back(
++        &mut self,
++        from: usize,
++        mut eligible: impl FnMut(usize) -> bool,
++    ) -> Option<usize> {
++        let slot = from & (SLOTS - 1);
++        if self.links[slot].0 == self.generation && self.links[slot].1 == from {
++            return (self.links[slot].2 != EMPTY).then_some(self.links[slot].2);
++        }
++        let mut at = from;
++        let target = loop {
++            if eligible(at) {
++                break Some(at);
++            }
++            if at == 0 {
++                break None;
++            }
++            at -= 1;
++        };
++        self.links[slot] = (self.generation, from, target.unwrap_or(EMPTY));
++        target
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use alloc::vec;
++
++    use super::BackSkipLinks;
++
++    #[test]
++    fn root_adr0269_i1_backward_link_matches_scan() {
++        let mut links = BackSkipLinks::new();
++        links.begin();
++        for eligible in [
++            vec![],
++            vec![false],
++            vec![true],
++            vec![true, false, false, true],
++            vec![false; 130],
++        ] {
++            links.begin();
++            for from in 0..eligible.len() {
++                let expected = (0..=from).rev().find(|&at| eligible[at]);
++                for _ in 0..3 {
++                    assert_eq!(links.back(from, |at| eligible[at]), expected);
++                }
++            }
++        }
++    }
++
++    #[test]
++    fn root_adr0269_i3_reset_drops_rewritten_prefix() {
++        let mut links = BackSkipLinks::new();
++        links.begin();
++        assert_eq!(links.back(2, |at| at == 0), Some(0));
++        links.end();
++        links.begin();
++        assert_eq!(links.back(2, |at| at == 1), Some(1));
++    }
++}

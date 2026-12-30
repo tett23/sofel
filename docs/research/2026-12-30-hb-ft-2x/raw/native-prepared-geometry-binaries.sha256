@@ -1,0 +1,5 @@
+d813f206972e77c5bdd6dc0ab85bc3d73d233f419a24896d9267f7b1a6c3ec4a  .worktrees/hb-ft-2x-native-empty-glyph-zone/target/adr0320-release/release/sofel-bench
+e6c569c3be52747857c95cf398cf6e4edfc4b14ee4840cdd07225767be330217  .worktrees/hb-ft-2x-native-prepared-geometry/target/adr0354-release/release/sofel-bench
+5060c85d3c2e2b5042b3f1ab6731cd081ec2bb458b772a30e5db5482fa48cea0  .worktrees/hb-ft-2x-native-prepared-geometry/target/bench-c/aarch64-apple-darwin/libfreetype.a
+0fee3206ca4aebf5497cf7735a60eb2d2f78a29821ab877b701f496beb35e5cc  .worktrees/hb-ft-2x-native-prepared-geometry/target/bench-c/aarch64-apple-darwin/libharfbuzz.a
+75b67b35b51160a8bb2eab8518ba8e849e1383d9db9d2981ea4cb6cce82e4991  .worktrees/hb-ft-2x-native-prepared-geometry/target/bench-c/aarch64-apple-darwin/libbenchshim.a

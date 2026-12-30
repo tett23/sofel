@@ -1,0 +1,77 @@
+fixed_387 387
+ns geo=0.880977 improved=303 regressed_gt_10pct=40
+cycles geo=0.923553 improved=232 regressed_gt_10pct=1
+worst_cycles	1.288784	Roboto-Regular	preprocess
+worst_cycles	1.058399	Roboto-Regular	shaping en-words.txt
+worst_cycles	1.050935	SourceHanSans-Regular_subset	outline 48px
+worst_cycles	1.048262	Roboto-Regular	autohint 16px normal
+worst_cycles	1.047114	NotoSansDuployan-Regular	first shaping duployan.txt
+instructions geo=0.899599 improved=228 regressed_gt_10pct=1
+ft control n=157 geo=0.646202 half_median=41 half_all=41
+ft trial n=157 geo=0.640771 half_median=43 half_all=42
+hb control n=253 geo=0.715214 half_median=54 half_all=53
+hb trial n=253 geo=0.642142 half_median=66 half_all=65
+raster 39
+ns geo=0.938492 improved=30 regressed_gt_10pct=4
+cycles geo=0.996911 improved=27 regressed_gt_10pct=0
+worst_cycles	1.024425	SourceHanSans-Regular_subset	raster 96px
+worst_cycles	1.021667	SourceSansPro-Regular	raster 96px
+worst_cycles	1.017614	SourceHanSans-Regular_subset	raster 12px
+worst_cycles	1.011678	SourceHanSans-Regular_subset	raster 24px
+worst_cycles	1.006511	SourceSerifVariable-Roman	raster 24px
+instructions geo=0.995504 improved=31 regressed_gt_10pct=0
+ft control n=39 geo=0.530100 half_median=15 half_all=15
+ft trial n=39 geo=0.525540 half_median=16 half_all=15
+autohint 18
+ns geo=0.971550 improved=11 regressed_gt_10pct=4
+cycles geo=1.001626 improved=9 regressed_gt_10pct=0
+worst_cycles	1.048262	Roboto-Regular	autohint 16px normal
+worst_cycles	1.005544	SourceHanSans-Regular_subset	autohint 16px light
+worst_cycles	1.004736	AdobeVFPrototype	autohint 16px light
+worst_cycles	1.003546	RobotoFlex-Variable	autohint 16px normal
+worst_cycles	1.003141	AdobeVFPrototype	autohint 16px normal
+instructions geo=0.996509 improved=17 regressed_gt_10pct=0
+ft control n=18 geo=0.927893 half_median=0 half_all=0
+ft trial n=18 geo=0.925677 half_median=0 half_all=0
+subset_output 72
+ns geo=0.737836 improved=69 regressed_gt_10pct=3
+cycles geo=0.696475 improved=72 regressed_gt_10pct=0
+worst_cycles	0.995234	NotoNastaliqUrdu-Regular.ttf	subset unicode range 64, retain-gids
+worst_cycles	0.949986	NotoNastaliqUrdu-Regular.ttf	subset unicode range 512, retain-gids
+worst_cycles	0.944563	NotoNastaliqUrdu-Regular.ttf	subset unicode range 1400, retain-gids
+worst_cycles	0.942780	SourceHanSans-Regular_subset.otf	subset unicode range 10, retain-gids
+worst_cycles	0.925954	NotoNastaliqUrdu-Regular.ttf	subset unicode range 1400
+instructions geo=0.604363 improved=72 regressed_gt_10pct=0
+hb control n=72 geo=0.963162 half_median=0 half_all=0
+hb trial n=72 geo=0.665561 half_median=13 half_all=12
+preprocess 3
+ns geo=1.232343 improved=0 regressed_gt_10pct=3
+cycles geo=1.079363 improved=1 regressed_gt_10pct=1
+worst_cycles	1.288784	Roboto-Regular	preprocess
+worst_cycles	1.038594	NotoNastaliqUrdu-Bold	preprocess
+worst_cycles	0.939458	SourceHanSans-Regular_subset	preprocess
+instructions geo=1.065505 improved=1 regressed_gt_10pct=1
+hb control n=3 geo=0.208348 half_median=2 half_all=2
+hb trial n=3 geo=0.222533 half_median=2 half_all=2
+native_warm 10
+ns geo=0.476617 improved=10 regressed_gt_10pct=0
+cycles geo=0.500579 improved=10 regressed_gt_10pct=0
+worst_cycles	0.996073	Comfortaa-Regular-new	native hint 16px normal
+worst_cycles	0.959603	Comfortaa-Regular-new	native hint 16px light
+worst_cycles	0.472742	NotoNastaliqUrdu-Regular	native hint 16px light
+worst_cycles	0.467067	NotoNastaliqUrdu-Regular	native hint 16px normal
+worst_cycles	0.440781	Roboto-Regular	native hint 16px light
+instructions geo=0.500144 improved=10 regressed_gt_10pct=0
+ft control n=10 geo=2.270267 half_median=0 half_all=0
+ft trial n=10 geo=1.129832 half_median=0 half_all=0
+native_cold 10
+ns geo=0.837469 improved=10 regressed_gt_10pct=0
+cycles geo=0.865997 improved=9 regressed_gt_10pct=0
+worst_cycles	1.001377	Comfortaa-Regular-new	native hint 16px cold face light
+worst_cycles	0.998163	NotoNastaliqUrdu-Regular	native hint 16px cold face light
+worst_cycles	0.997659	NotoNastaliqUrdu-Regular	native hint 16px cold face normal
+worst_cycles	0.997100	Comfortaa-Regular-new	native hint 16px cold face normal
+worst_cycles	0.861218	RobotoFlex-Variable	native hint 16px cold face light
+instructions geo=0.864877 improved=10 regressed_gt_10pct=0
+ft control n=10 geo=0.565245 half_median=4 half_all=4
+ft trial n=10 geo=0.483989 half_median=8 half_all=8

@@ -1,0 +1,249 @@
+--- a/crates/sofel-outline/src/tt_hint.rs
++++ b/crates/sofel-outline/src/tt_hint.rs
+@@ -674,13 +674,91 @@
+ pub(crate) struct Work {
+     state: State,
+     stack: alloc::vec::Vec<i64>,
++}
++
++/// Operand values occupy the prefix below `top`; the remaining slots are
++/// retained across glyphs and are never visible to an opcode.
++struct OperandStack<'a> {
++    slots: &'a mut alloc::vec::Vec<i64>,
++    top: usize,
++}
++
++impl core::ops::Deref for OperandStack<'_> {
++    type Target = [i64];
++
++    #[inline(always)]
++    fn deref(&self) -> &Self::Target {
++        &self.slots[..self.top]
++    }
++}
++
++impl core::ops::DerefMut for OperandStack<'_> {
++    #[inline(always)]
++    fn deref_mut(&mut self) -> &mut Self::Target {
++        &mut self.slots[..self.top]
++    }
+ }
+ 
++#[allow(clippy::arithmetic_side_effects)] // `top` is bounded by the initialized slots.
++impl OperandStack<'_> {
++    #[inline(always)]
++    fn as_mut_slice(&mut self) -> &mut [i64] {
++        &mut self.slots[..self.top]
++    }
++
++    #[inline(always)]
++    fn pop(&mut self) -> Option<i64> {
++        let top = self.top.checked_sub(1)?;
++        let value = *self.slots.get(top)?;
++        self.top = top;
++        Some(value)
++    }
++
++    #[inline(always)]
++    fn push(&mut self, value: i64) {
++        if let Some(slot) = self.slots.get_mut(self.top) {
++            *slot = value;
++        } else {
++            self.slots.push(value);
++        }
++        self.top += 1;
++    }
++
++    #[inline(always)]
++    fn extend(&mut self, values: impl ExactSizeIterator<Item = i64>) {
++        let end = self.top + values.len();
++        self.slots.resize(end.max(self.slots.len()), 0);
++        for (slot, value) in self.slots[self.top..end].iter_mut().zip(values) {
++            *slot = value;
++        }
++        self.top = end;
++    }
++
++    #[inline(always)]
++    fn truncate(&mut self, len: usize) {
++        self.top = self.top.min(len);
++    }
++
++    #[inline(always)]
++    fn clear(&mut self) {
++        self.top = 0;
++    }
++
++    #[inline(always)]
++    fn drain(
++        &mut self,
++        start: core::ops::RangeFrom<usize>,
++    ) -> impl DoubleEndedIterator<Item = i64> + '_ {
++        let end = self.top;
++        self.top = start.start.min(end);
++        self.slots[self.top..end].iter().copied()
++    }
++}
++
+ impl Work {
+-    /// Empties every buffer while keeping allocated capacities for the next glyph.
++    /// Resets per-glyph buffers while keeping operand slots for the next glyph.
+     pub(crate) fn clear(&mut self) {
+         self.state.clear_buffers();
+-        self.stack.clear();
+     }
+ 
+     fn fill_points(
+@@ -1100,7 +1178,7 @@
+     ) -> Result<(), Error> {
+         self.reset_work(work, contour_ends, end_base, is_composite);
+         work.state
+-            .execute(self.context(), program, &mut work.stack, max_stack)
++            .execute_with_top(self.context(), program, &mut work.stack, max_stack, 0, true)
+     }
+ 
+     fn reset_work(
+@@ -1190,7 +1268,6 @@
+         state.storage.extend_from_slice(&self.state.storage);
+         state.cvt.clear();
+         state.cvt.extend_from_slice(&self.state.cvt);
+-        work.stack.clear();
+     }
+ 
+     #[cfg(test)]
+@@ -1353,7 +1430,7 @@
+         Some((zone, reference, delta))
+     }
+ 
+-    fn interpolate(&mut self, stack: &mut alloc::vec::Vec<i64>) {
++    fn interpolate(&mut self, stack: &mut OperandStack<'_>) {
+         let count = usize::from(core::mem::replace(&mut self.loop_count, 1));
+         let Some(first) = stack.len().checked_sub(count) else {
+             return;
+@@ -1408,8 +1485,27 @@
+         stack: &mut alloc::vec::Vec<i64>,
+         max_stack: usize,
+     ) -> Result<(), Error> {
++        let top = stack.len();
++        self.execute_with_top(ctx, code, stack, max_stack, top, false)
++    }
++
++    fn execute_with_top(
++        &mut self,
++        ctx: Context<'_>,
++        code: &[u8],
++        slots: &mut alloc::vec::Vec<i64>,
++        max_stack: usize,
++        top: usize,
++        retain_slots: bool,
++    ) -> Result<(), Error> {
++        slots.resize(slots.len().max(max_stack), 0);
++        let mut stack = OperandStack { slots, top };
+         let mut budget = Budget::new(MAX_RUNNABLE_OPCODES, self.loop_limit(ctx));
+-        self.execute_frame(ctx, code, stack, max_stack, 0, &mut budget)
++        let result = self.execute_frame(ctx, code, &mut stack, max_stack, 0, &mut budget);
++        if !retain_slots {
++            stack.slots.truncate(stack.top);
++        }
++        result
+     }
+ 
+     #[allow(clippy::arithmetic_side_effects)]
+@@ -1417,7 +1513,7 @@
+         &mut self,
+         ctx: Context<'_>,
+         mut code: &[u8],
+-        stack: &mut alloc::vec::Vec<i64>,
++        stack: &mut OperandStack<'_>,
+         max_stack: usize,
+         depth: usize,
+         budget: &mut Budget,
+@@ -1488,11 +1584,14 @@
+                     if max_stack.saturating_sub(stack.len()) < 2 {
+                         return Err(Error::StackOverflow);
+                     }
+-                    stack.extend(if op == 0x0c {
+-                        self.projection
+-                    } else {
+-                        self.freedom
+-                    });
++                    stack.extend(
++                        (if op == 0x0c {
++                            self.projection
++                        } else {
++                            self.freedom
++                        })
++                        .into_iter(),
++                    );
+                 }
+                 0x0f => {
+                     let start = stack.len().checked_sub(5).ok_or(Error::StackUnderflow)?;
+@@ -2275,12 +2374,49 @@
+     assert_eq!(values, [0]);
+ }
+ 
+-fn push(stack: &mut alloc::vec::Vec<i64>, value: i64, limit: usize) -> Result<(), Error> {
++fn push(stack: &mut OperandStack<'_>, value: i64, limit: usize) -> Result<(), Error> {
+     if stack.len() >= limit {
+         return Err(Error::StackOverflow);
+     }
+     stack.push(value);
+     Ok(())
++}
++
++#[test]
++fn root_adr0361_stack_slots_keep_the_top_across_calls_and_reuse() {
++    let vm = Interpreter::new(0, &[], 65536);
++    let mut state = vm.state.clone();
++    let mut slots = alloc::vec::Vec::new();
++    state
++        .execute_with_top(
++            vm.context(),
++            &[0xb1, 7, 8, 0x21, 0xb0, 5, 0x60],
++            &mut slots,
++            4,
++            0,
++            true,
++        )
++        .unwrap();
++    assert_eq!(slots.len(), 4);
++    assert_eq!(slots[0], 12);
++    let capacity = slots.capacity();
++    state
++        .execute_with_top(vm.context(), &[0xb0, 3], &mut slots, 4, 0, true)
++        .unwrap();
++    assert_eq!(slots[0], 3);
++    assert_eq!(slots.capacity(), capacity);
++
++    let mut visible = alloc::vec::Vec::new();
++    assert_eq!(
++        state.execute(vm.context(), &[0xb0, 1, 0x21, 0x21], &mut visible, 1),
++        Err(Error::StackUnderflow)
++    );
++    assert!(visible.is_empty());
++    assert_eq!(
++        state.execute(vm.context(), &[0xb1, 1, 2], &mut visible, 1),
++        Err(Error::StackOverflow)
++    );
++    assert!(visible.is_empty());
+ }
+ 
+ #[test]
+@@ -3213,11 +3349,16 @@
+     // An M above the three jumps leaves the instruction count to stop the
+     // loop (root ADR 0180).
+     let mut budget = Budget::new(7, u64::MAX);
++    let mut slots = alloc::vec![0];
++    let mut stack = OperandStack {
++        slots: &mut slots,
++        top: 0,
++    };
+     assert_eq!(
+         state.execute_frame(
+             vm.context(),
+             &[0xb8, 0xff, 0xfd, 0x1c],
+-            &mut values,
++            &mut stack,
+             1,
+             0,
+             &mut budget

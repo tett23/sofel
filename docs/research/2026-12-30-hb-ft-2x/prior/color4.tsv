@@ -1,0 +1,71 @@
+extra/color-cff	outline unscaled sampled	3	3708.0	8185	40420	60116.0	42245	160264			
+extra/color-sbix	outline unscaled sampled	4	888.9	1944	10826	1729.5	3818	23397			
+extra/color-svg	outline unscaled sampled	3	1000.2	1980	11107	2041.0	4040	24010			
+extra/color-cff	COLRv1 recording	3	2620.9	2830	16827						
+extra/color-cff	color glyph extents	3	18787.7	6682	23908				5087.0	10071	45089
+extra/color-sbix	render_color raster 96px	3	1982323.0	3922898	15163375						
+extra/color-sbix	bitmap data 136 ppem	7	349.0	691	4549				4879.5	9658	56391
+extra/color-svg	glyph color format	3	21.8	43	327				299.6	593	2905
+TwemojiMozilla.subset	glyph color format	5	13.3	26	102				85.4	169	944
+TwemojiMozilla.subset	COLRv0 raster 24px	5	30024.7	59420	384135	30088.2	59537	349388			
+TwemojiMozilla.subset	color glyph extents	7	4963.1	9823	51054				4593.8	9093	43108
+test_glyphs-glyf_colr_1	COLRv0 raster 12px	3	101733.1	201363	1198361	140963.6	279047	1363070			
+test_glyphs-glyf_colr_1	COLRv1 paint	3	99453.8	35936	159774	22678.1	44891	226582	44053.4	87210	419136
+test_glyphs-glyf_colr_1	render_color raster 96px	3	81585958.0	62412748	221485902						
+noto_handwriting-glyf_colr_1	COLRv1 paint	4	1445.6	2860	14263	2981.6	5900	34175	4289.1	8488	45359
+noto_handwriting-glyf_colr_1	render_color raster 96px	5	7203875.0	10648380	35087010						
+NotoColorEmoji.subset	render_color raster 32px	3	467179.7	924816	3280211						
+NotoColorEmoji.subset	bitmap data 109 ppem	8	272.4	539	2925				1090.3	2158	10541
+NotoColorEmoji.subset	color glyph extents	5	249.8	494	2542				715.7	1417	7141
+noto_handwriting-sbix	render_color raster 96px	6	1394552.0	2742907	10405358						
+noto_handwriting-sbix	bitmap data 136 ppem	5	176.0	348	2214				2632.1	5211	29115
+chromacheck-svg	glyph color format	5	6.6	13	56				27.8	54	330
+EBDT (built, 200 glyphs)	bitmap pixels 16 ppem	6	36808.3	72865	389479	86968.8	172136	857794			
+extra/color-cff	cmap	3	78.6	173	1128	96.8	214	1140	114.8	253	1353
+extra/color-sbix	cmap	5	78.4	173	1128	96.0	212	1140	114.2	252	1353
+extra/color-svg	cmap	3	87.5	173	1128	108.1	214	1140	127.6	253	1353
+extra/color-cff	glyph color format	3	23.3	46	349				1056.8	1013	5016
+extra/color-cff	render_color raster 32px	7	648942.8	1284490	4229184						
+extra/color-sbix	glyph color format	4	22.0	44	328				303.4	600	2907
+extra/color-sbix	bitmap data 16 ppem	3	322.6	639	4269				4745.2	9393	52019
+extra/color-sbix	bitmap data 0 ppem	4	285.5	565	3429				4964.2	9825	55876
+extra/color-svg	SVG documents	9	395.5	783	4602				803.8	1591	7900
+TwemojiMozilla.subset	COLRv0 layers	4	18.0	35	146	324.0	132	759	138.5	254	1588
+TwemojiMozilla.subset	COLRv0 raster 48px	4	51424.5	101786	603601	61019.5	120768	717798			
+test_glyphs-glyf_colr_1	glyph color format	5	233.4	462	3288				5860.7	11595	52639
+test_glyphs-glyf_colr_1	COLRv0 raster 24px	3	164531.2	325646	1782371	242846.4	480670	2026686			
+test_glyphs-glyf_colr_1	COLRv1 recording	3	18061.2	35753	223564						
+test_glyphs-glyf_colr_1	color glyph extents	6	40444.7	80049	388271				42800.8	84700	415918
+noto_handwriting-glyf_colr_1	COLRv1 recording	3	9805.9	4544	25260						
+noto_handwriting-glyf_colr_1	color glyph extents	3	484.3	958	5906				1859.5	3681	21634
+NotoColorEmoji.subset	render_color raster 96px	3	1125073.0	2226485	8701281						
+NotoColorEmoji.subset	bitmap data 136 ppem	10	273.3	541	2970				1243.9	2462	12126
+noto_handwriting-sbix	glyph color format	4	13.7	27	174				137.0	271	1360
+noto_handwriting-sbix	bitmap data 16 ppem	3	145.6	288	2084				2437.2	4822	26081
+noto_handwriting-sbix	bitmap data 0 ppem	5	132.8	263	1694				2614.5	5171	27969
+chromacheck-svg	SVG documents	4	30.5	60	414				82.1	162	822
+pixel loops	bitmap convert	8	365880.1	724005	3066763						
+extra/color-cff	advance	6	35.8	79	478	498.7	1101	7173	328.7	726	3562
+extra/color-sbix	advance	5	33.6	74	448	452.1	998	6468	308.2	680	3326
+extra/color-svg	advance	4	37.5	74	448	505.1	1000	6467	343.8	681	3326
+extra/color-cff	COLRv1 paint	5	924.3	1829	8907	1255.7	2485	14380	2827.8	5598	31987
+extra/color-cff	render_color raster 96px	5	6096583.0	12064063	36689489						
+extra/color-sbix	render_color raster 32px	3	3202593.8	1696069	5926775						
+extra/color-sbix	bitmap data 109 ppem	10	321.7	637	4269				4365.9	8638	50049
+extra/color-sbix	color glyph extents	6	745.0	1474	8896				2328.3	4609	25346
+extra/color-svg	color glyph extents	3	497.1	984	6496				938.4	1858	12083
+TwemojiMozilla.subset	COLRv0 raster 12px	4	23052.1	45590	299876	19833.7	39247	222006			
+TwemojiMozilla.subset	COLRv0 paint	3	38.4	76	498				301.5	597	3679
+test_glyphs-glyf_colr_1	COLRv0 layers	5	311.2	616	3585	1187.5	2350	15201	3203.5	6340	43063
+test_glyphs-glyf_colr_1	COLRv0 raster 48px	8	322354.1	638140	3216274	560166.5	1108512	4104206			
+test_glyphs-glyf_colr_1	render_color raster 32px	3	50065979.5	8794810	30490914						
+noto_handwriting-glyf_colr_1	glyph color format	7	24.8	49	284				394.6	781	3746
+noto_handwriting-glyf_colr_1	render_color raster 32px	8	816401.0	1615981	6221834						
+NotoColorEmoji.subset	glyph color format	5	9.1	18	105				54.8	108	639
+NotoColorEmoji.subset	bitmap data 16 ppem	6	271.4	537	2925				1095.1	2168	10606
+NotoColorEmoji.subset	bitmap data 0 ppem	7	238.6	472	2565				1156.2	2289	11550
+noto_handwriting-sbix	render_color raster 32px	9	623750.0	1234381	4228244						
+noto_handwriting-sbix	bitmap data 109 ppem	3	145.5	288	2084				2351.6	4655	25946
+noto_handwriting-sbix	color glyph extents	5	382.5	757	4230				1204.1	2383	12232
+chromacheck-svg	color glyph extents	3	61.9	122	833				126.4	248	1569
+pixel loops	bitmap embolden	8	395750.0	783395	3512823						

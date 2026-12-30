@@ -1,0 +1,7 @@
+font	item	cycles_after_before	cycles_min	cycles_max	instructions_after_before	ft_before	ft_after	hb_before	hb_after
+AdobeVFPrototype	outline 48px wght=500	1.001085	0.994827	1.005402	0.999999	1.270949	1.275833	1.266319	1.257791
+AdobeVFPrototype	outline unscaled wght=500	0.998739	0.996236	1.044836	1.000002	1.278805	1.287781	1.248424	1.256746
+RobotoFlex-Variable	outline 48px wght=500	0.983711	0.980150	0.997223	0.986125	2.245290	2.200379	2.766394	2.728976
+RobotoFlex-Variable	outline unscaled wght=500	0.987216	0.985314	1.010297	0.985792	2.324738	2.298060	2.668220	2.659022
+SourceSerifVariable-Roman	outline 48px wght=500	0.959489	0.958910	0.977725	0.965922	1.344602	1.279468	2.119759	2.030449
+SourceSerifVariable-Roman	outline unscaled wght=500	0.953944	0.946281	0.957889	0.964588	1.408458	1.334374	2.002588	1.911550

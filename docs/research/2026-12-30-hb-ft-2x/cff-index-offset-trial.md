@@ -1,0 +1,11 @@
+# CFF INDEX 固定幅 offset 読み取り試行
+
+[root ADR 0342](../../adr/0342-experiment-cff-index-fixed-width-offset-read.md) を proposed で先に起案し、[root ADR 0337](../../adr/0337-experiment-subset-prepared-cff-and-cmap-replay.md) の測定済み隔離版を対照にした。[差分](cff-index-offset-trial.patch)は `sofel-read/src/cff/hb.rs` の `HbIndex::offset_at` と境界テストだけで、`patch -p1 --dry-run` は1ファイルで成功した。0337の SourceSans10 の既存 profile は主スレッド1,889標本のうち `HbIndex::get_at` 260標本を示す。親は CFF `subset` の serialization 呼出で、String INDEX の `acc.strings.get(k)` が該当する（`crates/sofel-subset/src/tables/cff/mod.rs:2203,2294`）。`get_at` は `offset_at` を最大3回呼ぶ（`crates/sofel-read/src/cff/hb.rs:254-256`）。
+
+最初の境界テストでは offSize 5 で新実装0、旧fold 1,450,744,508となって失敗した。sanitize は1～4のみ受理するが、`with_data` と直接構築された値に対する旧挙動も保つため、1～4以外は元foldへ戻した。修正後の `cargo test --offline --manifest-path crates/sofel-read/Cargo.toml --lib -j2` は10 passed、`cargo test --offline --manifest-path crates/sofel-subset/Cargo.toml --lib -j2` は37 passedで、いずれも0 failedだった。`adr-guard links --ai` は findings 0。
+
+対照の0337 release binaryを再ビルドせず、試行だけの `cargo build --offline --release -j2 --manifest-path bench/Cargo.toml --target-dir target/paired` は4分19秒で成功した。[ビルドログ](raw/cff-index-offset-build.log)と[時刻](raw/cff-index-offset-build-times.log)を保存した。[全出力照合](verify-cff-index-offset.zsh)は対照・試行の各144出力ファイルを作り、72実項目の対照sofel・対照HB・試行sofel・試行HBの全バイト比較で不一致0件だった。[比較表](raw/cff-index-offset-byte-comparison.tsv)にサイズと判定を残した。
+
+[計時入口](paired-cff-index-offset.zsh)で同じno-hashの75項目を対照・試行交互に各3プロセス測り、全ログが75行だった。[時刻](raw/cff-index-offset-measure-times.log)は10:38:30–10:41:00 UTCで、0339の短い計測と重なった可能性がある。[集計](raw/cff-index-offset-summary.tsv)の72実項目で、自前cyclesの試行/対照幾何平均は1.050293、instructionsは1.057377だった。HB cycles比は対照プロセスごとに0.500092、0.498165、0.499015、試行は0.524545、0.525148、0.518233で、試行の3回とも0.50以下の項目は28/72。2倍には届かず、自前性能も後退した。
+
+子側の `/usr/bin/sample 42622 4 1` はexit255で「sample cannot examine process」となり、対象PID42622を停止した。[失敗ログ](raw/cff-index-offset-control-profile.sample.log)を保存した。親が同じSourceSans 10文字retain-gidsの前後を各4秒sampleし、[対照](raw/cff-index-offset-control-cpu-profile.txt)と[試行](raw/cff-index-offset-trial-cpu-profile.txt)、各 `.sample.log` を保存した。主スレッド標本は3,010→2,891で、`HbIndex::get_at` は278→199、`cff::create` は166→252、memmoveは240→193標本だった。標本数が異なるため、この値を速度比には使わない。

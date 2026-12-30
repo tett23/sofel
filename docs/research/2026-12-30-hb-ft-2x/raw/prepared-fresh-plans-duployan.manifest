@@ -1,0 +1,10 @@
+case=duployan
+font=727ac3d37b0a23fb
+text=9e3f1bf5a2adf3be
+first=0:93
+lines=27
+base=ResolvedProperties { direction: Ltr, script: Some(Script([68, 117, 112, 108])), language: None }
+alt=ResolvedProperties { direction: Ltr, script: Some(Script([76, 97, 116, 110])), language: None }
+feature=kern:0:0:4294967295
+location=default
+scale=unscaled

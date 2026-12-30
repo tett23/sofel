@@ -1,0 +1,844 @@
+Analysis of sampling sofel-diverse-char-research (pid 87635) every 1 millisecond
+Process:         sofel-diverse-char-research [87635]
+Path:            /Users/USER/*/sofel-diverse-char-research
+Load Address:    0x10401c000
+Identifier:      sofel-diverse-char-research
+Version:         0
+Code Type:       ARM64
+Platform:        macOS
+Parent Process:  zsh [79082]
+Target Type:     live task
+
+Date/Time:       2026-12-30 20:14:05.890 +0900
+Launch Time:     2026-12-30 20:13:36.887 +0900
+OS Version:      macOS 27.0 (26A428)
+Report Version:  7
+Analysis Tool:   /usr/bin/sample
+
+Physical footprint:         2.4G
+Physical footprint (peak):  2.4G
+Idle exit:                  untracked
+----
+
+Call graph:
+    3113 Thread_13088409   DispatchQueue_1: com.apple.main-thread  (serial)
+      3113 start  (in dyld) + 6688  [0x1a0187e80]
+        3113 main  (in sofel-diverse-char-research) + 888  [0x104076220]
+          3113 _RINvNtNtCslElat0oqjV8_3std3sys9backtrace28___rust_begin_short_backtraceFEuuECs5egwmYlBdnx_27sofel_diverse_char_research  (in sofel-diverse-char-research) + 12  [0x104029194]  backtrace.rs:166
+            3113 _RNvCs5egwmYlBdnx_27sofel_diverse_char_research4main  (in sofel-diverse-char-research) + 34360  [0x10405f7a8]  main.rs:5413
+              3041 _RNvCs5egwmYlBdnx_27sofel_diverse_char_research30pair_ft_integrated_with_corpus  (in sofel-diverse-char-research) + 7040  [0x104055c78]  main.rs:4907
+              + 2916 _RINvCs5egwmYlBdnx_27sofel_diverse_char_research31run_hb_ft_string_with_workspaceKb0_EB2_  (in sofel-diverse-char-research) + 532  [0x10401cbd4]  main.rs:2903
+              + ! 1834 rhb_ft_render_string  (in sofel-diverse-char-research) + 264  [0x10420666c]
+              + ! : 1830 FT_Render_Glyph_Internal  (in sofel-diverse-char-research) + 212  [0x10427f3a8]
+              + ! : | 1732 ft_smooth_render  (in sofel-diverse-char-research) + 496  [0x1042c9d14]
+              + ! : | + 1595 gray_raster_render  (in sofel-diverse-char-research) + 524  [0x1042c9ac4]
+              + ! : | + ! 1309 gray_convert_glyph  (in sofel-diverse-char-research) + 328  [0x1042c9f7c]
+              + ! : | + ! : 463 FT_Outline_Decompose  (in sofel-diverse-char-research) + 492  [0x104280364]
+              + ! : | + ! : | 328 gray_conic_to  (in sofel-diverse-char-research) + 324  [0x1042ca620]
+              + ! : | + ! : | + 328 gray_render_line  (in sofel-diverse-char-research) + 1000,1028,...  [0x1042cac3c,0x1042cac58,...]
+              + ! : | + ! : | 80 gray_conic_to  (in sofel-diverse-char-research) + 80,220,...  [0x1042ca52c,0x1042ca5b8,...]
+              + ! : | + ! : | 55 gray_conic_to  (in sofel-diverse-char-research) + 176  [0x1042ca58c]
+              + ! : | + ! : |   55 gray_render_line  (in sofel-diverse-char-research) + 636,800,...  [0x1042caad0,0x1042cab74,...]
+              + ! : | + ! : 432 FT_Outline_Decompose  (in sofel-diverse-char-research) + 716  [0x104280444]
+              + ! : | + ! : | 330 gray_conic_to  (in sofel-diverse-char-research) + 324  [0x1042ca620]
+              + ! : | + ! : | + 330 gray_render_line  (in sofel-diverse-char-research) + 636,1000,...  [0x1042caad0,0x1042cac3c,...]
+              + ! : | + ! : | 61 gray_conic_to  (in sofel-diverse-char-research) + 296,160,...  [0x1042ca604,0x1042ca57c,...]
+              + ! : | + ! : | 41 gray_conic_to  (in sofel-diverse-char-research) + 176  [0x1042ca58c]
+              + ! : | + ! : |   41 gray_render_line  (in sofel-diverse-char-research) + 1028,288,...  [0x1042cac58,0x1042ca974,...]
+              + ! : | + ! : 265 FT_Outline_Decompose  (in sofel-diverse-char-research) + 364  [0x1042802e4]
+              + ! : | + ! : | 265 gray_line_to  (in sofel-diverse-char-research) + 36  [0x1042ca4cc]
+              + ! : | + ! : |   265 gray_render_line  (in sofel-diverse-char-research) + 204,1028,...  [0x1042ca920,0x1042cac58,...]
+              + ! : | + ! : 55 FT_Outline_Decompose  (in sofel-diverse-char-research) + 800  [0x104280498]
+              + ! : | + ! : | 49 gray_line_to  (in sofel-diverse-char-research) + 0  [0x1042ca4a8]
+              + ! : | + ! : | 6 gray_line_to  (in sofel-diverse-char-research) + 36  [0x1042ca4cc]
+              + ! : | + ! : |   6 gray_render_line  (in sofel-diverse-char-research) + 1000,312,...  [0x1042cac3c,0x1042ca98c,...]
+              + ! : | + ! : 42 FT_Outline_Decompose  (in sofel-diverse-char-research) + 688,696,...  [0x104280428,0x104280430,...]
+              + ! : | + ! : 24 FT_Outline_Decompose  (in sofel-diverse-char-research) + 832  [0x1042804b8]
+              + ! : | + ! : | 22 gray_conic_to  (in sofel-diverse-char-research) + 324  [0x1042ca620]
+              + ! : | + ! : | + 22 gray_render_line  (in sofel-diverse-char-research) + 1028,44,...  [0x1042cac58,0x1042ca880,...]
+              + ! : | + ! : | 2 gray_conic_to  (in sofel-diverse-char-research) + 80,292  [0x1042ca52c,0x1042ca600]
+              + ! : | + ! : 14 FT_Outline_Decompose  (in sofel-diverse-char-research) + 276  [0x10428028c]
+              + ! : | + ! : | 14 gray_move_to  (in sofel-diverse-char-research) + 96,24,...  [0x1042ca434,0x1042ca3ec,...]
+              + ! : | + ! : 8 gray_line_to  (in sofel-diverse-char-research) + 44  [0x1042ca4d4]
+              + ! : | + ! : 6 gray_conic_to  (in sofel-diverse-char-research) + 204,196  [0x1042ca5a8,0x1042ca5a0]
+              + ! : | + ! 285 gray_convert_glyph  (in sofel-diverse-char-research) + 832,1156,...  [0x1042ca174,0x1042ca2b8,...]
+              + ! : | + ! 1 gray_convert_glyph  (in sofel-diverse-char-research) + 1056  [0x1042ca254]
+              + ! : | + !   1 _platform_memset  (in libsystem_platform.dylib) + 188  [0x1a0567b4c]
+              + ! : | + 135 gray_raster_render  (in sofel-diverse-char-research) + 424  [0x1042c9a60]
+              + ! : | + ! 129 gray_convert_glyph  (in sofel-diverse-char-research) + 328  [0x1042c9f7c]
+              + ! : | + ! : 58 FT_Outline_Decompose  (in sofel-diverse-char-research) + 492  [0x104280364]
+              + ! : | + ! : | 33 gray_conic_to  (in sofel-diverse-char-research) + 176  [0x1042ca58c]
+              + ! : | + ! : | + 33 gray_render_line  (in sofel-diverse-char-research) + 1000,1028,...  [0x1042cac3c,0x1042cac58,...]
+              + ! : | + ! : | 20 gray_conic_to  (in sofel-diverse-char-research) + 324  [0x1042ca620]
+              + ! : | + ! : | + 20 gray_render_line  (in sofel-diverse-char-research) + 1052,1000,...  [0x1042cac70,0x1042cac3c,...]
+              + ! : | + ! : | 5 gray_conic_to  (in sofel-diverse-char-research) + 168,212,...  [0x1042ca584,0x1042ca5b0,...]
+              + ! : | + ! : 47 FT_Outline_Decompose  (in sofel-diverse-char-research) + 716  [0x104280444]
+              + ! : | + ! : | 35 gray_conic_to  (in sofel-diverse-char-research) + 324  [0x1042ca620]
+              + ! : | + ! : | + 35 gray_render_line  (in sofel-diverse-char-research) + 1052,1028,...  [0x1042cac70,0x1042cac58,...]
+              + ! : | + ! : | 11 gray_conic_to  (in sofel-diverse-char-research) + 176  [0x1042ca58c]
+              + ! : | + ! : | + 11 gray_render_line  (in sofel-diverse-char-research) + 28,1000,...  [0x1042ca870,0x1042cac3c,...]
+              + ! : | + ! : | 1 gray_conic_to  (in sofel-diverse-char-research) + 176  [0x1042ca58c]
+              + ! : | + ! : 15 FT_Outline_Decompose  (in sofel-diverse-char-research) + 688,320,...  [0x104280428,0x1042802b8,...]
+              + ! : | + ! : 5 FT_Outline_Decompose  (in sofel-diverse-char-research) + 364  [0x1042802e4]
+              + ! : | + ! : | 5 gray_line_to  (in sofel-diverse-char-research) + 36  [0x1042ca4cc]
+              + ! : | + ! : |   5 gray_render_line  (in sofel-diverse-char-research) + 28,468,...  [0x1042ca870,0x1042caa28,...]
+              + ! : | + ! : 3 FT_Outline_Decompose  (in sofel-diverse-char-research) + 832  [0x1042804b8]
+              + ! : | + ! : | 2 gray_conic_to  (in sofel-diverse-char-research) + 324  [0x1042ca620]
+              + ! : | + ! : | + 2 gray_render_line  (in sofel-diverse-char-research) + 800  [0x1042cab74]
+              + ! : | + ! : | 1 gray_conic_to  (in sofel-diverse-char-research) + 176  [0x1042ca58c]
+              + ! : | + ! : |   1 gray_render_line  (in sofel-diverse-char-research) + 1028  [0x1042cac58]
+              + ! : | + ! : 1 gray_conic_to  (in sofel-diverse-char-research) + 200  [0x1042ca5a4]
+              + ! : | + ! 5 gray_convert_glyph  (in sofel-diverse-char-research) + 1108,896,...  [0x1042ca288,0x1042ca1b4,...]
+              + ! : | + ! 1 gray_convert_glyph  (in sofel-diverse-char-research) + 364  [0x1042c9fa0]
+              + ! : | + !   1 FT_Outline_Decompose  (in sofel-diverse-char-research) + 716  [0x104280444]
+              + ! : | + !     1 gray_conic_to  (in sofel-diverse-char-research) + 324  [0x1042ca620]
+              + ! : | + !       1 gray_render_line  (in sofel-diverse-char-research) + 1016  [0x1042cac4c]
+              + ! : | + 1 gray_raster_render  (in sofel-diverse-char-research) + 32  [0x1042c98d8]
+              + ! : | + ! 1 ___chkstk_darwin  (in libsystem_pthread.dylib) + 0  [0x1a0558cf0]
+              + ! : | + 1 gray_raster_render  (in sofel-diverse-char-research) + 116  [0x1042c992c]
+              + ! : | 38 ft_smooth_render  (in sofel-diverse-char-research) + 156  [0x1042c9bc0]
+              + ! : | + 38 ft_glyphslot_preset_bitmap  (in sofel-diverse-char-research) + 560,780,...  [0x10427b910,0x10427b9ec,...]
+              + ! : | 28 ft_smooth_render  (in sofel-diverse-char-research) + 324  [0x1042c9c68]
+              + ! : | + 16 ft_mem_realloc  (in sofel-diverse-char-research) + 184  [0x10427a858]
+              + ! : | + ! 9 _xzm_xzone_malloc_tiny  (in libsystem_malloc.dylib) + 456,104,...  [0x1a0378c14,0x1a0378ab4,...]
+              + ! : | + ! 6 <deduplicated_symbol>  (in libsystem_malloc.dylib) + 336,168  [0x1a037f958,0x1a037f8b0]
+              + ! : | + ! 1 xzm_malloc_zone_malloc_type_malloc_main  (in libsystem_malloc.dylib) + 0  [0x1a037f314]
+              + ! : | + 11 ft_mem_realloc  (in sofel-diverse-char-research) + 228  [0x10427a884]
+              + ! : | + ! 11 _platform_memset  (in libsystem_platform.dylib) + 160,140  [0x1a0567b30,0x1a0567b1c]
+              + ! : | + 1 ft_mem_realloc  (in sofel-diverse-char-research) + 44  [0x10427a7cc]
+              + ! : | 19 ft_smooth_render  (in sofel-diverse-char-research) + 252  [0x1042c9c20]
+              + ! : | + 19 FT_Outline_Translate  (in sofel-diverse-char-research) + 92,36  [0x10427ceec,0x10427ceb4]
+              + ! : | 7 ft_smooth_render  (in sofel-diverse-char-research) + 336,596,...  [0x1042c9c74,0x1042c9d78,...]
+              + ! : | 3 ft_mem_realloc  (in sofel-diverse-char-research) + 252  [0x10427a89c]
+              + ! : | 3 ft_smooth_render  (in sofel-diverse-char-research) + 452  [0x1042c9ce8]
+              + ! : |   3 FT_Outline_Translate  (in sofel-diverse-char-research) + 100,108,...  [0x10427cef4,0x10427cefc,...]
+              + ! : 4 FT_Render_Glyph_Internal  (in sofel-diverse-char-research) + 4  [0x10427f2d8]
+              + ! 414 rhb_ft_render_string  (in sofel-diverse-char-research) + 132  [0x1042065e8]
+              + ! : 255 hb_shape_full  (in sofel-diverse-char-research) + 188  [0x10430f430]
+              + ! : | 252 hb_shape_plan_execute  (in sofel-diverse-char-research) + 184  [0x10430f040]
+              + ! : | + 57 _hb_ot_shape  (in sofel-diverse-char-research) + 4848  [0x10430aab4]
+              + ! : | + ! 57 hb_ot_map_t::substitute(hb_ot_shape_plan_t const*, hb_font_t*, hb_buffer_t*) const  (in sofel-diverse-char-research) + 176  [0x104211458]
+              + ! : | + !   31 hb_ot_map_t::apply<GSUBProxy>(GSUBProxy const&, hb_ot_shape_plan_t const*, hb_font_t*, hb_buffer_t*) const  (in sofel-diverse-char-research) + 772  [0x1043052fc]
+              + ! : | + !   : 30 apply_string<GSUBProxy>(OT::hb_ot_apply_context_t*, GSUBProxy::Lookup const&, OT::hb_ot_layout_lookup_accelerator_t const&)  (in sofel-diverse-char-research) + 312  [0x1043063d4]
+              + ! : | + !   : | 23 apply_forward(OT::hb_ot_apply_context_t*, OT::hb_ot_layout_lookup_accelerator_t const&)  (in sofel-diverse-char-research) + 820  [0x1042653c4]
+              + ! : | + !   : | + 21 OT::ChainContextFormat3<OT::Layout::SmallTypes>::apply(OT::hb_ot_apply_context_t*) const  (in sofel-diverse-char-research) + 304  [0x10433a408]
+              + ! : | + !   : | + ! 13 OT::chain_context_apply_lookup(OT::hb_ot_apply_context_t*, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::LookupRecord const*, OT::ChainContextApplyLookupContext const&)  (in sofel-diverse-char-research) + 740  [0x1043399b8]
+              + ! : | + !   : | + ! : 13 OT::skipping_iterator_t<OT::hb_ot_apply_context_t>::next(unsigned int*)  (in sofel-diverse-char-research) + 104  [0x104235e40]
+              + ! : | + !   : | + ! :   13 OT::match_coverage(hb_glyph_info_t&, unsigned int, void const*)  (in sofel-diverse-char-research) + 72  [0x1043293f4]
+              + ! : | + !   : | + ! :     13 OT::Layout::Common::Coverage::get_coverage(unsigned int) const  (in sofel-diverse-char-research) + 80,244  [0x1042fa548,0x1042fa5ec]
+              + ! : | + !   : | + ! 8 OT::chain_context_apply_lookup(OT::hb_ot_apply_context_t*, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::LookupRecord const*, OT::ChainContextApplyLookupContext const&)  (in sofel-diverse-char-research) + 884  [0x104339a48]
+              + ! : | + !   : | + !   8 OT::skipping_iterator_t<OT::hb_ot_apply_context_t>::prev(unsigned int*)  (in sofel-diverse-char-research) + 136  [0x104245880]
+              + ! : | + !   : | + 2 OT::ChainContextFormat3<OT::Layout::SmallTypes>::apply(OT::hb_ot_apply_context_t*) const  (in sofel-diverse-char-research) + 136  [0x10433a360]
+              + ! : | + !   : | +   2 OT::Layout::Common::Coverage::get_coverage(unsigned int) const  (in sofel-diverse-char-research) + 316  [0x1042fa634]
+              + ! : | + !   : | 4 apply_forward(OT::hb_ot_apply_context_t*, OT::hb_ot_layout_lookup_accelerator_t const&)  (in sofel-diverse-char-research) + 268,728  [0x10426519c,0x104265368]
+              + ! : | + !   : | 3 apply_forward(OT::hb_ot_apply_context_t*, OT::hb_ot_layout_lookup_accelerator_t const&)  (in sofel-diverse-char-research) + 704  [0x104265350]
+              + ! : | + !   : |   2 OT::ChainContextFormat2_5<OT::Layout::SmallTypes>::_apply(OT::hb_ot_apply_context_t*, bool, void*) const  (in sofel-diverse-char-research) + 680  [0x10433a094]
+              + ! : | + !   : |   ! 1 OT::ChainRuleSetOf<OT::Layout::SmallTypes, OT::ChainRule<OT::Layout::SmallTypes>>::apply(OT::hb_ot_apply_context_t*, OT::ChainContextApplyLookupContext const&, OT::hb_ot_layout_ruleset_digest_t const*) const  (in sofel-diverse-char-research) + 524  [0x104245058]
+              + ! : | + !   : |   ! : 1 OT::get_class_cached2_value(hb_glyph_info_t&, void const*)  (in sofel-diverse-char-research) + 32  [0x10433a23c]
+              + ! : | + !   : |   ! :   1 OT::ClassDef::get_class(unsigned int) const  (in sofel-diverse-char-research) + 116  [0x104236bf8]
+              + ! : | + !   : |   ! 1 OT::ChainRuleSetOf<OT::Layout::SmallTypes, OT::ChainRule<OT::Layout::SmallTypes>>::apply(OT::hb_ot_apply_context_t*, OT::ChainContextApplyLookupContext const&, OT::hb_ot_layout_ruleset_digest_t const*) const  (in sofel-diverse-char-research) + 1336  [0x104245384]
+              + ! : | + !   : |   !   1 OT::chain_context_apply_lookup(OT::hb_ot_apply_context_t*, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::LookupRecord const*, OT::ChainContextApplyLookupContext const&)  (in sofel-diverse-char-research) + 884  [0x104339a48]
+              + ! : | + !   : |   !     1 OT::skipping_iterator_t<OT::hb_ot_apply_context_t>::prev(unsigned int*)  (in sofel-diverse-char-research) + 88  [0x104245850]
+              + ! : | + !   : |   !       1 OT::match_class(hb_glyph_info_t&, unsigned int, void const*)  (in sofel-diverse-char-research) + 28  [0x10423b6fc]
+              + ! : | + !   : |   !         1 OT::ClassDef::get_class(unsigned int) const  (in sofel-diverse-char-research) + 88  [0x104236bdc]
+              + ! : | + !   : |   1 OT::Layout::GSUB_impl::LigatureSet<OT::Layout::SmallTypes>::apply(OT::hb_ot_apply_context_t*, hb_set_digest_t const*) const  (in sofel-diverse-char-research) + 520  [0x104241b28]
+              + ! : | + !   : |     1 OT::Layout::GSUB_impl::Ligature<OT::Layout::SmallTypes>::apply(OT::hb_ot_apply_context_t*) const  (in sofel-diverse-char-research) + 860  [0x1043370dc]
+              + ! : | + !   : |       1 OT::ligate_input(OT::hb_ot_apply_context_t*, unsigned int, unsigned int, unsigned int, unsigned int)  (in sofel-diverse-char-research) + 332  [0x10433743c]
+              + ! : | + !   : |         1 OT::hb_ot_apply_context_t::_set_glyph_class(unsigned int, unsigned int, bool, bool)  (in sofel-diverse-char-research) + 200  [0x10424152c]
+              + ! : | + !   : |           1 OT::hb_ot_apply_context_t::_set_glyph_class(unsigned int, unsigned int, bool, bool) (.cold.1)  (in sofel-diverse-char-research) + 88  [0x1043667bc]
+              + ! : | + !   : 1 hb_ot_map_t::apply<GSUBProxy>(GSUBProxy const&, hb_ot_shape_plan_t const*, hb_font_t*, hb_buffer_t*) const  (in sofel-diverse-char-research) + 1972  [0x1043057ac]
+              + ! : | + !   13 hb_ot_map_t::apply<GSUBProxy>(GSUBProxy const&, hb_ot_shape_plan_t const*, hb_font_t*, hb_buffer_t*) const  (in sofel-diverse-char-research) + 288  [0x104305118]
+              + ! : | + !   : 12 OT::hb_ot_layout_lookup_accelerator_t::create<OT::Layout::GSUB_impl::SubstLookup>(OT::Layout::GSUB_impl::SubstLookup const&)  (in sofel-diverse-char-research) + 192  [0x104333958]
+              + ! : | + !   : | 4 OT::Layout::GSUB_impl::LigatureSubst::dispatch<OT::hb_accelerate_subtables_context_t>(OT::hb_accelerate_subtables_context_t*) const  (in sofel-diverse-char-research) + 56  [0x1042409ec]
+              + ! : | + !   : | + 4 OT::Layout::GSUB_impl::LigatureSubstFormat1_2<OT::Layout::SmallTypes>::collect_second_glyphs(hb_set_digest_t*) const  (in sofel-diverse-char-research) + 208  [0x1042418fc]
+              + ! : | + !   : | 2 OT::Layout::GSUB_impl::SubstLookupSubTable::dispatch<OT::hb_accelerate_subtables_context_t>(OT::hb_accelerate_subtables_context_t*, unsigned int) const  (in sofel-diverse-char-research) + 0  [0x104240514]
+              + ! : | + !   : | 2 OT::hb_accelerate_subtables_context_t::dispatch<OT::ChainContextFormat2_5<OT::Layout::SmallTypes>>(OT::ChainContextFormat2_5<OT::Layout::SmallTypes> const&)  (in sofel-diverse-char-research) + 156  [0x104244954]
+              + ! : | + !   : | + 2 OT::ChainRuleSetOf<OT::Layout::SmallTypes, OT::ChainRule<OT::Layout::SmallTypes>>::collect_second_glyphs(hb_set_digest_t*, OT::ClassDef const*, OT::ClassDef const*) const  (in sofel-diverse-char-research) + 304  [0x104244e20]
+              + ! : | + !   : | +   2 OT::ClassDef::collect_class<hb_set_digest_t>(hb_set_digest_t*, unsigned int) const  (in sofel-diverse-char-research) + 212,492  [0x10433813c,0x104338254]
+              + ! : | + !   : | 1 OT::Layout::GSUB_impl::LigatureSubst::dispatch<OT::hb_accelerate_subtables_context_t>(OT::hb_accelerate_subtables_context_t*) const  (in sofel-diverse-char-research) + 356  [0x104240b18]
+              + ! : | + !   : | + 1 OT::Layout::GSUB_impl::LigatureSubstFormat1_2<OT::Layout::SmallTypes>::external_cache_create() const  (in sofel-diverse-char-research) + 24  [0x104336afc]
+              + ! : | + !   : | +   1 _xzm_xzone_malloc_tiny  (in libsystem_malloc.dylib) + 320  [0x1a0378b8c]
+              + ! : | + !   : | 1 OT::hb_accelerate_subtables_context_t::dispatch<OT::ChainContextFormat2_5<OT::Layout::SmallTypes>>(OT::ChainContextFormat2_5<OT::Layout::SmallTypes> const&)  (in sofel-diverse-char-research) + 344  [0x104244a10]
+              + ! : | + !   : | + 1 OT::ChainContextFormat2_5<OT::Layout::SmallTypes>::external_cache_create() const  (in sofel-diverse-char-research) + 104  [0x104339ce4]
+              + ! : | + !   : | 1 OT::hb_accelerate_subtables_context_t::dispatch<OT::ChainContextFormat3<OT::Layout::SmallTypes>>(OT::ChainContextFormat3<OT::Layout::SmallTypes> const&)  (in sofel-diverse-char-research) + 148  [0x10433944c]
+              + ! : | + !   : | + 1 OT::Layout::Common::Coverage::collect_coverage<hb_set_digest_t>(hb_set_digest_t*) const  (in sofel-diverse-char-research) + 324  [0x10424122c]
+              + ! : | + !   : | 1 OT::hb_accelerate_subtables_context_t::dispatch<OT::ChainContextFormat3<OT::Layout::SmallTypes>>(OT::ChainContextFormat3<OT::Layout::SmallTypes> const&)  (in sofel-diverse-char-research) + 300  [0x1043394e4]
+              + ! : | + !   : 1 hb_ot_map_t::apply<GSUBProxy>(GSUBProxy const&, hb_ot_shape_plan_t const*, hb_font_t*, hb_buffer_t*) const  (in sofel-diverse-char-research) + 628  [0x10430526c]
+              + ! : | + !   13 hb_ot_map_t::apply<GSUBProxy>(GSUBProxy const&, hb_ot_shape_plan_t const*, hb_font_t*, hb_buffer_t*) const  (in sofel-diverse-char-research) + 820  [0x10430532c]
+              + ! : | + !     5 setup_syllables_use(hb_ot_shape_plan_t const*, hb_font_t*, hb_buffer_t*)  (in sofel-diverse-char-research) + 1156,1624,...  [0x10424c240,0x10424c414,...]
+              + ! : | + !     4 setup_syllables_use(hb_ot_shape_plan_t const*, hb_font_t*, hb_buffer_t*)  (in sofel-diverse-char-research) + 5160  [0x10424d1e4]
+              + ! : | + !     | 4 hb_iter_t<hb_filter_iter_t<hb_filter_iter_t<hb_zip_iter_t<hb_iota_iter_t<unsigned int, unsigned int>, hb_array_t<hb_glyph_info_t>>, find_syllables_use(hb_buffer_t*)::'lambda'(hb_glyph_info_t const&), $_6 const&, (void*)0>, find_syllables_use(hb_buffer_t*)::'lambda'(hb_pair_t<unsigned int, hb_glyph_info_t const&>), $_11 const&, (void*)0>, hb_pair_t<unsigned int, hb_glyph_info_t&>>::operator--() &  (in sofel-diverse-char-research) + 112  [0x10424f214]
+              + ! : | + !     2 hb_ot_map_t::apply<GSUBProxy>(GSUBProxy const&, hb_ot_shape_plan_t const*, hb_font_t*, hb_buffer_t*) const  (in sofel-diverse-char-research) + 504,1036  [0x1043051f0,0x104305404]
+              + ! : | + !     1 final_reordering_indic(hb_ot_shape_plan_t const*, hb_font_t*, hb_buffer_t*)  (in sofel-diverse-char-research) + 1788  [0x10433b750]
+              + ! : | + !     1 reorder_use(hb_ot_shape_plan_t const*, hb_font_t*, hb_buffer_t*)  (in sofel-diverse-char-research) + 920  [0x10424ef9c]
+              + ! : | + 56 _hb_ot_shape  (in sofel-diverse-char-research) + 5608  [0x10430adac]
+              + ! : | + ! 54 hb_ot_shape_plan_t::position(hb_font_t*, hb_buffer_t*) const  (in sofel-diverse-char-research) + 80  [0x104215944]
+              + ! : | + ! : 54 hb_ot_map_t::position(hb_ot_shape_plan_t const*, hb_font_t*, hb_buffer_t*) const  (in sofel-diverse-char-research) + 176  [0x104211574]
+              + ! : | + ! :   36 hb_ot_map_t::apply<GPOSProxy>(GPOSProxy const&, hb_ot_shape_plan_t const*, hb_font_t*, hb_buffer_t*) const  (in sofel-diverse-char-research) + 1012  [0x104305cc4]
+              + ! : | + ! :   | 18 apply_forward(OT::hb_ot_apply_context_t*, OT::hb_ot_layout_lookup_accelerator_t const&)  (in sofel-diverse-char-research) + 704  [0x104265350]
+              + ! : | + ! :   | + 8 OT::hb_accelerate_subtables_context_t::apply_to<OT::Layout::GPOS_impl::MarkBasePosFormat1_2<OT::Layout::SmallTypes>>(void const*, OT::hb_ot_apply_context_t*, void*)  (in sofel-diverse-char-research) + 0  [0x104264f28]
+              + ! : | + ! :   | + 4 OT::ChainContextFormat3<OT::Layout::SmallTypes>::apply(OT::hb_ot_apply_context_t*) const  (in sofel-diverse-char-research) + 136  [0x10433a360]
+              + ! : | + ! :   | + ! 4 OT::Layout::Common::Coverage::get_coverage(unsigned int) const  (in sofel-diverse-char-research) + 116  [0x1042fa56c]
+              + ! : | + ! :   | + 2 OT::ChainContextFormat2_5<OT::Layout::SmallTypes>::_apply(OT::hb_ot_apply_context_t*, bool, void*) const  (in sofel-diverse-char-research) + 680  [0x10433a094]
+              + ! : | + ! :   | + ! 1 OT::ChainRuleSetOf<OT::Layout::SmallTypes, OT::ChainRule<OT::Layout::SmallTypes>>::apply(OT::hb_ot_apply_context_t*, OT::ChainContextApplyLookupContext const&, OT::hb_ot_layout_ruleset_digest_t const*) const  (in sofel-diverse-char-research) + 372  [0x104244fc0]
+              + ! : | + ! :   | + ! : 1 OT::chain_context_apply_lookup(OT::hb_ot_apply_context_t*, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::LookupRecord const*, OT::ChainContextApplyLookupContext const&)  (in sofel-diverse-char-research) + 740  [0x1043399b8]
+              + ! : | + ! :   | + ! :   1 OT::skipping_iterator_t<OT::hb_ot_apply_context_t>::next(unsigned int*)  (in sofel-diverse-char-research) + 156  [0x104235e74]
+              + ! : | + ! :   | + ! 1 OT::ChainRuleSetOf<OT::Layout::SmallTypes, OT::ChainRule<OT::Layout::SmallTypes>>::apply(OT::hb_ot_apply_context_t*, OT::ChainContextApplyLookupContext const&, OT::hb_ot_layout_ruleset_digest_t const*) const  (in sofel-diverse-char-research) + 1336  [0x104245384]
+              + ! : | + ! :   | + !   1 OT::chain_context_apply_lookup(OT::hb_ot_apply_context_t*, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::glyph_data_t, unsigned int, OT::LookupRecord const*, OT::ChainContextApplyLookupContext const&)  (in sofel-diverse-char-research) + 1012  [0x104339ac8]
+              + ! : | + ! :   | + !     1 hb_buffer_t::_set_glyph_flags_impl(unsigned int, unsigned int, unsigned int, bool, bool)  (in sofel-diverse-char-research) + 0  [0x104228914]
+              + ! : | + ! :   | + 2 OT::Layout::GPOS_impl::CursivePosFormat1_2<OT::Layout::SmallTypes>::apply(OT::hb_ot_apply_context_t*) const  (in sofel-diverse-char-research) + 280  [0x10435d78c]
+              + ! : | + ! :   | + ! 2 OT::Layout::Common::Coverage::get_coverage(unsigned int) const  (in sofel-diverse-char-research) + 96  [0x1042fa558]
+              + ! : | + ! :   | + 1 OT::Layout::GPOS_impl::MarkArray<OT::Layout::SmallTypes>::apply<OT::Layout::GPOS_impl::AnchorMatrix<OT::Layout::SmallTypes, OT::NumType<true, unsigned short, 2u>>>(OT::hb_ot_apply_context_t*, unsigned int, unsigned int, OT::Layout::GPOS_impl::AnchorMatrix<OT::Layout::SmallTypes, OT::NumType<true, unsigned short, 2u>> const&, unsigned int, unsigned int) const  (in sofel-diverse-char-research) + 232  [0x10435e784]
+              + ! : | + ! :   | + ! 1 OT::Layout::GPOS_impl::apply_mark_attachment(OT::hb_ot_apply_context_t*, OT::Layout::GPOS_impl::Anchor const&, OT::Layout::GPOS_impl::Anchor const&, unsigned int)  (in sofel-diverse-char-research) + 488  [0x10435e994]
+              + ! : | + ! :   | + !   1 OUTLINED_FUNCTION_162  (in sofel-diverse-char-research) + 0  [0x1042681b0]
+              + ! : | + ! :   | + 1 OT::Layout::GPOS_impl::PairPosFormat2_4<OT::Layout::SmallTypes>::apply(OT::hb_ot_apply_context_t*, void*) const  (in sofel-diverse-char-research) + 712  [0x10435ac14]
+              + ! : | + ! :   | +   1 OT::Layout::GPOS_impl::ValueFormat::apply_value(OT::hb_ot_apply_context_t*, OT::Layout::GPOS_impl::ValueBase const*, OT::NumType<true, unsigned short, 2u> const*, hb_glyph_position_t&) const  (in sofel-diverse-char-research) + 544  [0x1042646a4]
+              + ! : | + ! :   | 14 apply_forward(OT::hb_ot_apply_context_t*, OT::hb_ot_layout_lookup_accelerator_t const&)  (in sofel-diverse-char-research) + 284,268  [0x1042651ac,0x10426519c]
+              + ! : | + ! :   | 3 apply_forward(OT::hb_ot_apply_context_t*, OT::hb_ot_layout_lookup_accelerator_t const&)  (in sofel-diverse-char-research) + 820  [0x1042653c4]
+              + ! : | + ! :   | + 2 OT::Layout::GPOS_impl::PairPosFormat2_4<OT::Layout::SmallTypes>::apply(OT::hb_ot_apply_context_t*, void*) const  (in sofel-diverse-char-research) + 192  [0x10435aa0c]
+              + ! : | + ! :   | + ! 2 OT::Layout::Common::Coverage::get_coverage(unsigned int) const  (in sofel-diverse-char-research) + 128,376  [0x1042fa578,0x1042fa670]
+              + ! : | + ! :   | + 1 OT::Layout::GPOS_impl::PairPosFormat1_3<OT::Layout::SmallTypes>::apply(OT::hb_ot_apply_context_t*, void*) const  (in sofel-diverse-char-research) + 448  [0x104359b68]
+              + ! : | + ! :   | +   1 OT::Layout::Common::Coverage::get_coverage(unsigned int) const  (in sofel-diverse-char-research) + 316  [0x1042fa634]
+              + ! : | + ! :   | 1 hb_ot_map_t::apply<GPOSProxy>(GPOSProxy const&, hb_ot_shape_plan_t const*, hb_font_t*, hb_buffer_t*) const  (in sofel-diverse-char-research) + 180  [0x104305984]
+              + ! : | + ! :   9 hb_ot_map_t::apply<GPOSProxy>(GPOSProxy const&, hb_ot_shape_plan_t const*, hb_font_t*, hb_buffer_t*) const  (in sofel-diverse-char-research) + 0  [0x1043058d0]
+              + ! : | + ! :   8 hb_ot_map_t::apply<GPOSProxy>(GPOSProxy const&, hb_ot_shape_plan_t const*, hb_font_t*, hb_buffer_t*) const  (in sofel-diverse-char-research) + 288  [0x1043059f0]
+              + ! : | + ! :   | 8 OT::hb_ot_layout_lookup_accelerator_t::create<OT::Layout::GPOS_impl::PosLookup>(OT::Layout::GPOS_impl::PosLookup const&)  (in sofel-diverse-char-research) + 192  [0x104359158]
+              + ! : | + ! :   |   4 OT::Layout::GPOS_impl::PairPos::dispatch<OT::hb_accelerate_subtables_context_t>(OT::hb_accelerate_subtables_context_t*) const  (in sofel-diverse-char-research) + 416  [0x104263df4]
+              + ! : | + ! :   |   + 4 OT::Layout::GPOS_impl::PairPosFormat1_3<OT::Layout::SmallTypes>::external_cache_create() const  (in sofel-diverse-char-research) + 52,284  [0x10435987c,0x104359964]
+              + ! : | + ! :   |   2 OT::hb_accelerate_subtables_context_t::dispatch<OT::ChainContextFormat2_5<OT::Layout::SmallTypes>>(OT::ChainContextFormat2_5<OT::Layout::SmallTypes> const&)  (in sofel-diverse-char-research) + 344  [0x104244a10]
+              + ! : | + ! :   |   + 2 OT::ChainContextFormat2_5<OT::Layout::SmallTypes>::external_cache_create() const  (in sofel-diverse-char-research) + 76  [0x104339cc8]
+              + ! : | + ! :   |   1 OT::Layout::GPOS_impl::MarkBasePos::dispatch<OT::hb_accelerate_subtables_context_t>(OT::hb_accelerate_subtables_context_t*) const  (in sofel-diverse-char-research) + 96  [0x104264008]
+              + ! : | + ! :   |   + 1 OT::Layout::Common::Coverage::collect_coverage<hb_set_digest_t>(hb_set_digest_t*) const  (in sofel-diverse-char-research) + 124  [0x104241164]
+              + ! : | + ! :   |   1 OT::hb_accelerate_subtables_context_t::dispatch<OT::ChainContextFormat2_5<OT::Layout::SmallTypes>>(OT::ChainContextFormat2_5<OT::Layout::SmallTypes> const&)  (in sofel-diverse-char-research) + 156  [0x104244954]
+              + ! : | + ! :   |     1 OT::ChainRuleSetOf<OT::Layout::SmallTypes, OT::ChainRule<OT::Layout::SmallTypes>>::collect_second_glyphs(hb_set_digest_t*, OT::ClassDef const*, OT::ClassDef const*) const  (in sofel-diverse-char-research) + 304  [0x104244e20]
+              + ! : | + ! :   |       1 OT::ClassDef::collect_class<hb_set_digest_t>(hb_set_digest_t*, unsigned int) const  (in sofel-diverse-char-research) + 492  [0x104338254]
+              + ! : | + ! :   1 hb_ot_map_t::apply<GPOSProxy>(GPOSProxy const&, hb_ot_shape_plan_t const*, hb_font_t*, hb_buffer_t*) const  (in sofel-diverse-char-research) + 112  [0x104305940]
+              + ! : | + ! :     1 hb_ot_map_t::apply<GPOSProxy>(GPOSProxy const&, hb_ot_shape_plan_t const*, hb_font_t*, hb_buffer_t*) const  (in sofel-diverse-char-research) + 348  [0x104305a2c]
+              + ! : | + ! 1 hb_ot_shape_plan_t::position(hb_font_t*, hb_buffer_t*) const  (in sofel-diverse-char-research) + 56  [0x10421592c]
+              + ! : | + ! : 1 hb_aat_layout_position(hb_ot_shape_plan_t const*, hb_font_t*, hb_buffer_t*)  (in sofel-diverse-char-research) + 288  [0x1042fd3fc]
+              + ! : | + ! :   1 AAT::KerxTable<AAT::kerx>::apply(AAT::hb_aat_apply_context_t*, AAT::kern_accelerator_data_t const&) const  (in sofel-diverse-char-research) + 796  [0x10434dc80]
+              + ! : | + ! :     1 AAT::KerxSubTable::dispatch<AAT::hb_aat_apply_context_t>(AAT::hb_aat_apply_context_t*) const  (in sofel-diverse-char-research) + 276  [0x104258bb0]
+              + ! : | + ! :       1 AAT::StateTableDriver<AAT::ExtendedTypes, AAT::Format1Entry<true>::EntryData, AAT::KerxSubTableFormat1<AAT::KerxSubTableHeader>::Flags>::drive<AAT::KerxSubTableFormat1<AAT::KerxSubTableHeader>::driver_context_t>(AAT::KerxSubTableFormat1<AAT::KerxSubTableHeader>::driver_context_t*, AAT::hb_aat_apply_context_t*)  (in sofel-diverse-char-research) + 392  [0x104259454]
+              + ! : | + ! :         1 AAT::Lookup<OT::NumType<true, unsigned short, 2u>>::get_value(unsigned int, unsigned int) const  (in sofel-diverse-char-research) + 208  [0x1042547d8]
+              + ! : | + ! 1 hb_ot_shape_plan_t::position(hb_font_t*, hb_buffer_t*) const  (in sofel-diverse-char-research) + 108  [0x104215960]
+              + ! : | + !   1 _hb_ot_shape_fallback_kern(hb_ot_shape_plan_t const*, hb_font_t*, hb_buffer_t*)  (in sofel-diverse-char-research) + 264  [0x104214818]
+              + ! : | + 55 _hb_ot_shape  (in sofel-diverse-char-research) + 9460  [0x10430bcb8]
+              + ! : | + ! 54 hb_aat_layout_substitute(hb_ot_shape_plan_t const*, hb_font_t*, hb_buffer_t*, hb_feature_t const*, unsigned int)  (in sofel-diverse-char-research) + 848  [0x104209774]
+              + ! : | + ! : 44 AAT::mortmorx<AAT::morx, AAT::ExtendedTypes, 1836020344u>::apply(AAT::hb_aat_apply_context_t*, hb_aat_map_t const&, AAT::mortmorx<AAT::morx, AAT::ExtendedTypes, 1836020344u>::accelerator_t const&) const  (in sofel-diverse-char-research) + 104  [0x1042fccb4]
+              + ! : | + ! : | 44 hb_buffer_t::collect_codepoints<hb_bit_set_t>(hb_bit_set_t&) const  (in sofel-diverse-char-research) + 100  [0x104324f4c]
+              + ! : | + ! : |   44 hb_bit_set_t::page_for(unsigned int, bool)  (in sofel-diverse-char-research) + 172  [0x10432506c]
+              + ! : | + ! : |     44 hb_bit_set_t::resize(unsigned int, bool, bool)  (in sofel-diverse-char-research) + 92  [0x104325160]
+              + ! : | + ! : |       44 hb_vector_t<hb_bit_page_t, false>::alloc(unsigned int, bool)  (in sofel-diverse-char-research) + 184  [0x104325370]
+              + ! : | + ! : |         43 _xzm_xzone_malloc_tiny  (in libsystem_malloc.dylib) + 296  [0x1a0378b74]
+              + ! : | + ! : |         1 <deduplicated_symbol>  (in libsystem_malloc.dylib) + 116  [0x1a037f87c]
+              + ! : | + ! : 10 AAT::mortmorx<AAT::morx, AAT::ExtendedTypes, 1836020344u>::apply(AAT::hb_aat_apply_context_t*, hb_aat_map_t const&, AAT::mortmorx<AAT::morx, AAT::ExtendedTypes, 1836020344u>::accelerator_t const&) const  (in sofel-diverse-char-research) + 236  [0x1042fcd38]
+              + ! : | + ! :   10 AAT::hb_aat_layout_chain_accelerator_t::create<AAT::Chain<AAT::ExtendedTypes>>(AAT::Chain<AAT::ExtendedTypes> const&, unsigned int)  (in sofel-diverse-char-research) + 196  [0x10434567c]
+              + ! : | + ! :     6 AAT::ChainSubtable<AAT::ExtendedTypes>::dispatch<AAT::hb_accelerate_subtables_context_t>(AAT::hb_accelerate_subtables_context_t*) const  (in sofel-diverse-char-research) + 376  [0x1042530f8]
+              + ! : | + ! :     + 6 AAT::StateTable<AAT::ExtendedTypes, AAT::LigatureEntry<true>::EntryData>::collect_initial_glyphs<hb_bit_set_t, AAT::LigatureSubtable<AAT::ExtendedTypes>>(hb_bit_set_t&, unsigned int, AAT::LigatureSubtable<AAT::ExtendedTypes> const&) const  (in sofel-diverse-char-research) + 320  [0x1042537e0]
+              + ! : | + ! :     +   6 AAT::LookupFormat4<OT::NumType<true, unsigned short, 2u>>::collect_glyphs_filtered<hb_bit_set_t, hb_bit_page_t>(hb_bit_set_t&, hb_bit_page_t const&) const  (in sofel-diverse-char-research) + 248  [0x104345fec]
+              + ! : | + ! :     +     6 AAT::LookupSegmentArray<OT::NumType<true, unsigned short, 2u>>::collect_glyphs_filtered<hb_bit_set_t, hb_bit_page_t>(hb_bit_set_t&, void const*, hb_bit_page_t const&) const  (in sofel-diverse-char-research) + 108  [0x1042534d0]
+              + ! : | + ! :     3 AAT::ChainSubtable<AAT::ExtendedTypes>::dispatch<AAT::hb_accelerate_subtables_context_t>(AAT::hb_accelerate_subtables_context_t*) const  (in sofel-diverse-char-research) + 492,388  [0x10425316c,0x104253104]
+              + ! : | + ! :     1 AAT::ChainSubtable<AAT::ExtendedTypes>::dispatch<AAT::hb_accelerate_subtables_context_t>(AAT::hb_accelerate_subtables_context_t*) const  (in sofel-diverse-char-research) + 480  [0x104253160]
+              + ! : | + ! :       1 hb_bit_set_t::add_range(unsigned int, unsigned int)  (in sofel-diverse-char-research) + 304  [0x10433c408]
+              + ! : | + ! :         1 hb_bit_set_t::page_for(unsigned int, bool)  (in sofel-diverse-char-research) + 100  [0x104325024]
+              + ! : | + ! 1 hb_aat_layout_substitute(hb_ot_shape_plan_t const*, hb_font_t*, hb_buffer_t*, hb_feature_t const*, unsigned int)  (in sofel-diverse-char-research) + 220  [0x104209500]
+              + ! : | + 40 _hb_ot_shape  (in sofel-diverse-char-research) + 1108  [0x104309c18]
+              + ! : | + ! 28 _hb_ot_shape_normalize(hb_ot_shape_plan_t const*, hb_buffer_t*, hb_font_t*)  (in sofel-diverse-char-research) + 900  [0x1043076b8]
+              + ! : | + ! : 28 hb_ft_get_nominal_glyphs(hb_font_t*, void*, unsigned int, unsigned int const*, unsigned int, unsigned int*, unsigned int, void*)  (in sofel-diverse-char-research) + 84  [0x10422ab38]
+              + ! : | + ! :   28 FT_Get_Char_Index  (in sofel-diverse-char-research) + 40  [0x10427cfc8]
+              + ! : | + ! :     25 tt_cmap12_char_index  (in sofel-diverse-char-research) + 0  [0x1042bb320]
+              + ! : | + ! :     3 tt_cmap12_char_index  (in sofel-diverse-char-research) + 28  [0x1042bb33c]
+              + ! : | + ! :       3 tt_cmap12_char_map_binary  (in sofel-diverse-char-research) + 28,140  [0x1042c89d4,0x1042c8a44]
+              + ! : | + ! 7 _hb_ot_shape_normalize(hb_ot_shape_plan_t const*, hb_buffer_t*, hb_font_t*)  (in sofel-diverse-char-research) + 856,2204,...  [0x10430768c,0x104307bd0,...]
+              + ! : | + ! 3 _hb_ot_shape_normalize(hb_ot_shape_plan_t const*, hb_buffer_t*, hb_font_t*)  (in sofel-diverse-char-research) + 1044  [0x104307748]
+              + ! : | + ! : 2 decompose_current_character(hb_ot_shape_normalize_context_t const*, bool)  (in sofel-diverse-char-research) + 368  [0x1042153b8]
+              + ! : | + ! : | 2 hb_ft_get_nominal_glyph(hb_font_t*, void*, unsigned int, unsigned int*, void*)  (in sofel-diverse-char-research) + 52  [0x10422aa2c]
+              + ! : | + ! : |   2 FT_Get_Char_Index  (in sofel-diverse-char-research) + 40  [0x10427cfc8]
+              + ! : | + ! : |     2 tt_cmap4_char_index  (in sofel-diverse-char-research) + 0  [0x1042ba4fc]
+              + ! : | + ! : 1 decompose_current_character(hb_ot_shape_normalize_context_t const*, bool)  (in sofel-diverse-char-research) + 288  [0x104215368]
+              + ! : | + ! :   1 decompose(hb_ot_shape_normalize_context_t const*, bool, unsigned int)  (in sofel-diverse-char-research) + 60  [0x104331d30]
+              + ! : | + ! :     1 decompose_khmer(hb_ot_shape_normalize_context_t const*, unsigned int, unsigned int*, unsigned int*)  (in sofel-diverse-char-research) + 0  [0x1042171ac]
+              + ! : | + ! 1 _hb_ot_shape_normalize(hb_ot_shape_plan_t const*, hb_buffer_t*, hb_font_t*)  (in sofel-diverse-char-research) + 120  [0x1043073ac]
+              + ! : | + ! : 1 hb_buffer_t::message(hb_font_t*, char const*, ...)  (in sofel-diverse-char-research) + 8  [0x104209f4c]
+              + ! : | + ! 1 _hb_ot_shape_normalize(hb_ot_shape_plan_t const*, hb_buffer_t*, hb_font_t*)  (in sofel-diverse-char-research) + 2052  [0x104307b38]
+              + ! : | + !   1 compose_use(hb_ot_shape_normalize_context_t const*, unsigned int, unsigned int, unsigned int*)  (in sofel-diverse-char-research) + 16  [0x10430eabc]
+              + ! : | + !     1 compose_use(hb_ot_shape_normalize_context_t const*, unsigned int, unsigned int, unsigned int*)  (in sofel-diverse-char-research) + 24  [0x10430eac4]
+              + ! : | + 16 _hb_ot_shape  (in sofel-diverse-char-research) + 4284,8616,...  [0x10430a880,0x10430b96c,...]
+              + ! : | + 6 _hb_ot_shape  (in sofel-diverse-char-research) + 1352  [0x104309d0c]
+              + ! : | + ! 6 setup_masks_use(hb_ot_shape_plan_t const*, hb_buffer_t*, hb_font_t*)  (in sofel-diverse-char-research) + 444  [0x104218914]
+              + ! : | + 6 _hb_ot_shape  (in sofel-diverse-char-research) + 5016  [0x10430ab5c]
+              + ! : | + ! 5 hb_ft_get_glyph_h_advances(hb_font_t*, void*, unsigned int, unsigned int const*, unsigned int, int*, unsigned int, void*)  (in sofel-diverse-char-research) + 472  [0x10422afa8]
+              + ! : | + ! : 4 FT_Get_Advance  (in sofel-diverse-char-research) + 0,48,...  [0x10427a2e4,0x10427a314,...]
+              + ! : | + ! : 1 FT_Get_Advance  (in sofel-diverse-char-research) + 116  [0x10427a358]
+              + ! : | + ! :   1 tt_get_advances  (in sofel-diverse-char-research) + 104  [0x1042cc7fc]
+              + ! : | + ! :     1 tt_face_get_metrics  (in sofel-diverse-char-research) + 156  [0x1042c39c4]
+              + ! : | + ! :       1 FT_Stream_Seek  (in sofel-diverse-char-research) + 0  [0x104281378]
+              + ! : | + ! 1 hb_ft_get_glyph_h_advances(hb_font_t*, void*, unsigned int, unsigned int const*, unsigned int, int*, unsigned int, void*)  (in sofel-diverse-char-research) + 296  [0x10422aef8]
+              + ! : | + !   1 hb_ft_get_glyph_h_advances(hb_font_t*, void*, unsigned int, unsigned int const*, unsigned int, int*, unsigned int, void*)  (in sofel-diverse-char-research) + 304  [0x10422af00]
+              + ! : | + 5 _hb_ot_shape  (in sofel-diverse-char-research) + 1960  [0x104309f6c]
+              + ! : | + ! 3 hb_ot_layout_substitute_start_with_digest(hb_font_t*, hb_buffer_t*)  (in sofel-diverse-char-research) + 240,0  [0x1042112f0,0x104211200]
+              + ! : | + ! 2 hb_ot_layout_substitute_start_with_digest(hb_font_t*, hb_buffer_t*)  (in sofel-diverse-char-research) + 276  [0x104211314]
+              + ! : | + !   2 OT::GDEF::get_glyph_props(unsigned int) const  (in sofel-diverse-char-research) + 144  [0x104236acc]
+              + ! : | + !     2 OT::ClassDef::get_class(unsigned int) const  (in sofel-diverse-char-research) + 0,132  [0x104236b84,0x104236c08]
+              + ! : | + 4 _hb_ot_shape  (in sofel-diverse-char-research) + 4912  [0x10430aaf4]
+              + ! : | + ! 4 OUTLINED_FUNCTION_552  (in sofel-diverse-char-research) + 0  [0x1042699c4]
+              + ! : | + 3 _hb_ot_shape  (in sofel-diverse-char-research) + 5888  [0x10430aec4]
+              + ! : | + ! 3 _hb_ot_shape_fallback_mark_position(hb_ot_shape_plan_t const*, hb_font_t*, hb_buffer_t*, bool)  (in sofel-diverse-char-research) + 212  [0x1042146c0]
+              + ! : | + 1 _hb_ot_shape  (in sofel-diverse-char-research) + 220  [0x1043098a0]
+              + ! : | + ! 1 _hb_glyph_info_set_unicode_props(hb_glyph_info_t*, hb_buffer_t*)  (in sofel-diverse-char-research) + 108  [0x104215724]
+              + ! : | + 1 _hb_ot_shape  (in sofel-diverse-char-research) + 712  [0x104309a8c]
+              + ! : | + ! 1 hb_buffer_t::merge_clusters_impl(unsigned int, unsigned int)  (in sofel-diverse-char-research) + 396  [0x1042fea90]
+              + ! : | + 1 _hb_ot_shape  (in sofel-diverse-char-research) + 920  [0x104309b5c]
+              + ! : | + ! 1 _hb_ot_shape  (in sofel-diverse-char-research) + 920  [0x104309b5c]
+              + ! : | + !   1 _hb_preprocess_text_vowel_constraints(hb_ot_shape_plan_t const*, hb_buffer_t*, hb_font_t*)  (in sofel-diverse-char-research) + 2900  [0x104219494]
+              + ! : | + 1 hb_aat_layout_remove_deleted_glyphs(hb_buffer_t*)  (in sofel-diverse-char-research) + 388  [0x10420a100]
+              + ! : | 3 hb_shape_plan_execute  (in sofel-diverse-char-research) + 312  [0x10430f0c0]
+              + ! : 159 hb_shape_full  (in sofel-diverse-char-research) + 168  [0x10430f41c]
+              + ! :   88 hb_shape_plan_create_cached2  (in sofel-diverse-char-research) + 336  [0x10430f288]
+              + ! :   + 86 hb_shape_plan_create2  (in sofel-diverse-char-research) + 196  [0x10430ef58]
+              + ! :   + ! 39 hb_ot_shape_plan_t::init0(hb_face_t*, hb_shape_plan_key_t const*)  (in sofel-diverse-char-research) + 1560  [0x1043093f0]
+              + ! :   + ! : 22 hb_ot_shape_planner_t::compile(hb_ot_shape_plan_t&, hb_ot_shape_plan_key_t const&)  (in sofel-diverse-char-research) + 56  [0x1043085a8]
+              + ! :   + ! : | 7 hb_ot_map_builder_t::compile(hb_ot_map_t&, hb_ot_shape_plan_key_t const&)  (in sofel-diverse-char-research) + 120  [0x104306618]
+              + ! :   + ! : | + 6 hb_ot_layout_language_get_required_feature  (in sofel-diverse-char-research) + 84  [0x1043043e0]
+              + ! :   + ! : | + ! 6 OUTLINED_FUNCTION_218  (in sofel-diverse-char-research) + 0  [0x104268724]
+              + ! :   + ! : | + 1 hb_ot_layout_language_get_required_feature  (in sofel-diverse-char-research) + 160  [0x10430442c]
+              + ! :   + ! : | 6 hb_ot_map_builder_t::compile(hb_ot_map_t&, hb_ot_shape_plan_key_t const&)  (in sofel-diverse-char-research) + 2336  [0x104306ec0]
+              + ! :   + ! : | + 3 hb_ot_map_builder_t::add_lookups(hb_ot_map_t&, unsigned int, unsigned int, hb_ot_shape_plan_key_t const&, unsigned int, bool, bool, bool, bool, unsigned int)  (in sofel-diverse-char-research) + 1056  [0x104212788]
+              + ! :   + ! : | + ! 3 hb_vector_t<hb_ot_map_t::lookup_map_t, false>::alloc(unsigned int, bool)  (in sofel-diverse-char-research) + 184  [0x10436031c]
+              + ! :   + ! : | + !   3 _realloc  (in libsystem_malloc.dylib) + 20  [0x1a03851a4]
+              + ! :   + ! : | + 2 hb_ot_map_builder_t::add_lookups(hb_ot_map_t&, unsigned int, unsigned int, hb_ot_shape_plan_key_t const&, unsigned int, bool, bool, bool, bool, unsigned int)  (in sofel-diverse-char-research) + 324  [0x1042124ac]
+              + ! :   + ! : | + ! 1 OT::FeatureVariations::get_lookup_variations(unsigned int, OT::Feature const&, hb_sorted_array_t<unsigned int const>, hb_set_t*) const  (in sofel-diverse-char-research) + 0  [0x10423ab34]
+              + ! :   + ! : | + ! 1 hb_ot_shape_plan_key_t::get_lookup_variations(hb_face_t*, unsigned int, unsigned int, hb_set_t*) const  (in sofel-diverse-char-research) + 156  [0x104212908]
+              + ! :   + ! : | + !   1 OT::GSUBGPOS::get_feature_variation(unsigned int, unsigned int) const (.cold.2)  (in sofel-diverse-char-research) + 112  [0x1043633d8]
+              + ! :   + ! : | + !     1 OUTLINED_FUNCTION_253  (in sofel-diverse-char-research) + 0  [0x104268984]
+              + ! :   + ! : | + 1 hb_ot_map_builder_t::add_lookups(hb_ot_map_t&, unsigned int, unsigned int, hb_ot_shape_plan_key_t const&, unsigned int, bool, bool, bool, bool, unsigned int)  (in sofel-diverse-char-research) + 1100  [0x1042127b4]
+              + ! :   + ! : | +   1 _platform_memset  (in libsystem_platform.dylib) + 188  [0x1a0567b4c]
+              + ! :   + ! : | 6 hb_ot_map_builder_t::compile(hb_ot_map_t&, hb_ot_shape_plan_key_t const&)  (in sofel-diverse-char-research) + 272,1108,...  [0x1043066b0,0x1043069f4,...]
+              + ! :   + ! : | 1 hb_ot_map_builder_t::compile(hb_ot_map_t&, hb_ot_shape_plan_key_t const&)  (in sofel-diverse-char-research) + 196  [0x104306664]
+              + ! :   + ! : | + 1 hb_qsort_loop<hb_ot_map_builder_t::feature_info_t, hb_sorted_array_t<hb_ot_map_builder_t::feature_info_t> hb_array_t<hb_ot_map_builder_t::feature_info_t>::_qsort<hb_ot_map_builder_t::feature_info_t, (void*)0>(hb_priority<1u>)::'lambda'(hb_ot_map_builder_t::feature_info_t const&, hb_ot_map_builder_t::feature_info_t const&)>(hb_ot_map_builder_t::feature_info_t*, unsigned long, hb_sorted_array_t<hb_ot_map_builder_t::feature_info_t> hb_array_t<hb_ot_map_builder_t::feature_info_t>::_qsort<hb_ot_map_builder_t::feature_info_t, (void*)0>(hb_priority<1u>)::'lambda'(hb_ot_map_builder_t::feature_info_t const&, hb_ot_map_builder_t::feature_info_t const&), unsigned int)  (in sofel-diverse-char-research) + 480  [0x10426582c]
+              + ! :   + ! : | 1 hb_ot_map_builder_t::compile(hb_ot_map_t&, hb_ot_shape_plan_key_t const&)  (in sofel-diverse-char-research) + 672  [0x104306840]
+              + ! :   + ! : | + 1 hb_ot_layout_collect_features_map  (in sofel-diverse-char-research) + 204  [0x104304798]
+              + ! :   + ! : | 1 hb_ot_map_builder_t::compile(hb_ot_map_t&, hb_ot_shape_plan_key_t const&)  (in sofel-diverse-char-research) + 2836  [0x1043070b4]
+              + ! :   + ! : |   1 _platform_memset  (in libsystem_platform.dylib) + 188  [0x1a0567b4c]
+              + ! :   + ! : 7 hb_ot_shape_planner_t::compile(hb_ot_shape_plan_t&, hb_ot_shape_plan_key_t const&)  (in sofel-diverse-char-research) + 1760  [0x104308c50]
+              + ! :   + ! : | 7 hb_data_wrapper_t<hb_face_t, 31u>::call_create<AAT::kerx_accelerator_t, hb_face_lazy_loader_t<AAT::kerx_accelerator_t, 31u>>() const  (in sofel-diverse-char-research) + 40  [0x10434a8c4]
+              + ! :   + ! : |   7 AAT::KerxTable<AAT::kerx>::accelerator_t::accelerator_t(hb_face_t*)  (in sofel-diverse-char-research) + 220  [0x10434a9ac]
+              + ! :   + ! : |     6 AAT::KerxTable<AAT::kerx>::create_accelerator_data(unsigned int) const  (in sofel-diverse-char-research) + 104  [0x10434ab48]
+              + ! :   + ! : |     + 6 hb_vector_t<AAT::kern_subtable_accelerator_data_t, false>::resize_full(int, bool, bool)  (in sofel-diverse-char-research) + 108  [0x10434c2c4]
+              + ! :   + ! : |     +   5 hb_vector_t<AAT::kern_subtable_accelerator_data_t, false>::_malloc_move(unsigned int)  (in sofel-diverse-char-research) + 168  [0x10434c480]
+              + ! :   + ! : |     +   ! 5 AAT::kern_subtable_accelerator_data_t::operator=(AAT::kern_subtable_accelerator_data_t&&)  (in sofel-diverse-char-research) + 64  [0x10425854c]
+              + ! :   + ! : |     +   1 hb_vector_t<AAT::kern_subtable_accelerator_data_t, false>::_malloc_move(unsigned int)  (in sofel-diverse-char-research) + 48  [0x10434c408]
+              + ! :   + ! : |     +     1 _malloc_zone_malloc  (in libsystem_malloc.dylib) + 12  [0x1a03844fc]
+              + ! :   + ! : |     1 AAT::KerxTable<AAT::kerx>::create_accelerator_data(unsigned int) const  (in sofel-diverse-char-research) + 152  [0x10434ab78]
+              + ! :   + ! : |       1 AAT::StateTable<AAT::ExtendedTypes, AAT::Format1Entry<true>::EntryData>::collect_initial_glyphs<hb_bit_set_t, AAT::KerxSubTableFormat1<AAT::KerxSubTableHeader>>(hb_bit_set_t&, unsigned int, AAT::KerxSubTableFormat1<AAT::KerxSubTableHeader> const&) const  (in sofel-diverse-char-research) + 332  [0x104258864]
+              + ! :   + ! : |         1 AAT::LookupFormat2<OT::NumType<true, unsigned short, 2u>>::collect_glyphs_filtered<hb_bit_set_t, hb_bit_page_t>(hb_bit_set_t&, hb_bit_page_t const&) const  (in sofel-diverse-char-research) + 340  [0x104345da8]
+              + ! :   + ! : |           1 hb_bit_set_t::add_range(unsigned int, unsigned int)  (in sofel-diverse-char-research) + 84  [0x10433c32c]
+              + ! :   + ! : |             1 hb_bit_set_t::page_for(unsigned int, bool)  (in sofel-diverse-char-research) + 172  [0x10432506c]
+              + ! :   + ! : |               1 hb_bit_set_t::resize(unsigned int, bool, bool)  (in sofel-diverse-char-research) + 184  [0x1043251bc]
+              + ! :   + ! : |                 1 hb_vector_t<hb_bit_set_t::page_map_t, true>::alloc(unsigned int, bool)  (in sofel-diverse-char-research) + 256  [0x1043254f0]
+              + ! :   + ! : 4 hb_ot_shape_planner_t::compile(hb_ot_shape_plan_t&, hb_ot_shape_plan_key_t const&)  (in sofel-diverse-char-research) + 76  [0x1043085bc]
+              + ! :   + ! : | 4 AAT::mortmorx<AAT::morx, AAT::ExtendedTypes, 1836020344u>::compile_flags(hb_aat_map_builder_t const*, hb_aat_map_t*) const  (in sofel-diverse-char-research) + 292  [0x1042fc5e8]
+              + ! :   + ! : |   4 AAT::Chain<AAT::ExtendedTypes>::compile_flags(hb_aat_map_builder_t const*) const  (in sofel-diverse-char-research) + 56,504  [0x10425277c,0x10425293c]
+              + ! :   + ! : 3 hb_ot_shape_planner_t::compile(hb_ot_shape_plan_t&, hb_ot_shape_plan_key_t const&)  (in sofel-diverse-char-research) + 1460,396  [0x104308b24,0x1043086fc]
+              + ! :   + ! : 2 hb_ot_shape_planner_t::compile(hb_ot_shape_plan_t&, hb_ot_shape_plan_key_t const&)  (in sofel-diverse-char-research) + 2064  [0x104308d80]
+              + ! :   + ! : | 2 hb_data_wrapper_t<hb_face_t, 24u>::call_create<OT::kern_accelerator_t, hb_face_lazy_loader_t<OT::kern_accelerator_t, 24u>>() const  (in sofel-diverse-char-research) + 40  [0x10435799c]
+              + ! :   + ! : |   2 OT::kern::accelerator_t::accelerator_t(hb_face_t*)  (in sofel-diverse-char-research) + 220  [0x104357a84]
+              + ! :   + ! : |     2 OT::kern::create_accelerator_data(unsigned int) const  (in sofel-diverse-char-research) + 0,32  [0x1042631d8,0x1042631f8]
+              + ! :   + ! : 1 hb_ot_shape_planner_t::compile(hb_ot_shape_plan_t&, hb_ot_shape_plan_key_t const&)  (in sofel-diverse-char-research) + 1804  [0x104308c7c]
+              + ! :   + ! :   1 hb_table_lazy_loader_t<AAT::trak, 33u>::create(hb_face_t*)  (in sofel-diverse-char-research) + 0  [0x10434e7f4]
+              + ! :   + ! 11 hb_ot_shape_plan_t::init0(hb_face_t*, hb_shape_plan_key_t const*)  (in sofel-diverse-char-research) + 896  [0x104309158]
+              + ! :   + ! : 10 hb_vector_t<hb_ot_map_builder_t::feature_info_t, false>::alloc(unsigned int, bool)  (in sofel-diverse-char-research) + 184  [0x1043601e4]
+              + ! :   + ! : | 10 _realloc  (in libsystem_malloc.dylib) + 456  [0x1a0385358]
+              + ! :   + ! : |   7 _malloc_zone_realloc  (in libsystem_malloc.dylib) + 148  [0x1a0384b2c]
+              + ! :   + ! : |   + 6 xzm_malloc_zone_malloc_type_realloc  (in libsystem_malloc.dylib) + 8  [0x1a0375018]
+              + ! :   + ! : |   + 1 xzm_malloc_zone_malloc_type_realloc  (in libsystem_malloc.dylib) + 896  [0x1a0375390]
+              + ! :   + ! : |   +   1 _xzm_xzone_malloc_tiny  (in libsystem_malloc.dylib) + 404  [0x1a0378be0]
+              + ! :   + ! : |   3 _malloc_zone_realloc  (in libsystem_malloc.dylib) + 60  [0x1a0384ad4]
+              + ! :   + ! : 1 hb_vector_t<hb_ot_map_builder_t::feature_info_t, false>::alloc(unsigned int, bool)  (in sofel-diverse-char-research) + 168  [0x1043601d4]
+              + ! :   + ! 9 hb_ot_shape_plan_t::init0(hb_face_t*, hb_shape_plan_key_t const*)  (in sofel-diverse-char-research) + 1660  [0x104309454]
+              + ! :   + ! : 9 hb_ot_map_builder_t::~hb_ot_map_builder_t()  (in sofel-diverse-char-research) + 88  [0x1042122ec]
+              + ! :   + ! :   9 _xzm_free_main  (in libsystem_malloc.dylib) + 284  [0x1a0380fd8]
+              + ! :   + ! 9 hb_ot_shape_plan_t::init0(hb_face_t*, hb_shape_plan_key_t const*)  (in sofel-diverse-char-research) + 1316  [0x1043092fc]
+              + ! :   + ! 7 hb_ot_shape_plan_t::init0(hb_face_t*, hb_shape_plan_key_t const*)  (in sofel-diverse-char-research) + 84  [0x104308e2c]
+              + ! :   + ! : 6 hb_ot_shape_planner_t::hb_ot_shape_planner_t(hb_face_t*, hb_segment_properties_t const&)  (in sofel-diverse-char-research) + 80  [0x104307da4]
+              + ! :   + ! : | 5 hb_aat_layout_has_substitution  (in sofel-diverse-char-research) + 200  [0x104209398]
+              + ! :   + ! : | + 5 hb_data_wrapper_t<hb_face_t, 29u>::call_create<AAT::morx_accelerator_t, hb_face_lazy_loader_t<AAT::morx_accelerator_t, 29u>>() const  (in sofel-diverse-char-research) + 40  [0x1043406f4]
+              + ! :   + ! : | +   5 AAT::mortmorx<AAT::morx, AAT::ExtendedTypes, 1836020344u>::accelerator_t::accelerator_t(hb_face_t*)  (in sofel-diverse-char-research) + 156  [0x10434079c]
+              + ! :   + ! : | +     5 hb_sanitize_context_t::sanitize_blob<AAT::morx>(hb_blob_t*)  (in sofel-diverse-char-research) + 148  [0x1043409c4]
+              + ! :   + ! : | +       5 AAT::mortmorx<AAT::morx, AAT::ExtendedTypes, 1836020344u>::sanitize(hb_sanitize_context_t*) const  (in sofel-diverse-char-research) + 144  [0x104340b0c]
+              + ! :   + ! : | +         5 AAT::Chain<AAT::ExtendedTypes>::sanitize(hb_sanitize_context_t*, unsigned int) const  (in sofel-diverse-char-research) + 368  [0x104252490]
+              + ! :   + ! : | +           5 AAT::ChainSubtable<AAT::ExtendedTypes>::dispatch<hb_sanitize_context_t>(hb_sanitize_context_t*) const  (in sofel-diverse-char-research) + 76  [0x104252534]
+              + ! :   + ! : | +             2 ???  (in <unknown binary>)  [0x5]
+              + ! :   + ! : | +             ! 2 AAT::StateTable<AAT::ExtendedTypes, AAT::LigatureEntry<true>::EntryData>::sanitize(hb_sanitize_context_t*, unsigned int*) const  (in sofel-diverse-char-research) + 1272  [0x104342688]
+              + ! :   + ! : | +             1 ???  (in <unknown binary>)  [0x4]
+              + ! :   + ! : | +             ! 1 AAT::StateTable<AAT::ExtendedTypes, AAT::LigatureEntry<true>::EntryData>::sanitize(hb_sanitize_context_t*, unsigned int*) const  (in sofel-diverse-char-research) + 1172  [0x104342624]
+              + ! :   + ! : | +             1 ???  (in <unknown binary>)  [0x66]
+              + ! :   + ! : | +             ! 1 AAT::StateTable<AAT::ExtendedTypes, AAT::LigatureEntry<true>::EntryData>::sanitize(hb_sanitize_context_t*, unsigned int*) const  (in sofel-diverse-char-research) + 784  [0x1043424a0]
+              + ! :   + ! : | +             1 ???  (in <unknown binary>)  [0x7b]
+              + ! :   + ! : | +               1 AAT::StateTable<AAT::ExtendedTypes, AAT::LigatureEntry<true>::EntryData>::sanitize(hb_sanitize_context_t*, unsigned int*) const  (in sofel-diverse-char-research) + 824  [0x1043424c8]
+              + ! :   + ! : | 1 hb_aat_layout_has_substitution  (in sofel-diverse-char-research) + 184  [0x104209388]
+              + ! :   + ! : 1 hb_ot_shape_planner_t::hb_ot_shape_planner_t(hb_face_t*, hb_segment_properties_t const&)  (in sofel-diverse-char-research) + 1440  [0x1043082f4]
+              + ! :   + ! 4 hb_ot_shape_plan_t::init0(hb_face_t*, hb_shape_plan_key_t const*)  (in sofel-diverse-char-research) + 972  [0x1043091a4]
+              + ! :   + ! : 2 collect_features_arabic(hb_ot_shape_planner_t*)  (in sofel-diverse-char-research) + 460  [0x10430c108]
+              + ! :   + ! : | 2 _platform_memset  (in libsystem_platform.dylib) + 196  [0x1a0567b54]
+              + ! :   + ! : 1 collect_features_indic(hb_ot_shape_planner_t*)  (in sofel-diverse-char-research) + 388  [0x10430d524]
+              + ! :   + ! : | 1 _platform_memset  (in libsystem_platform.dylib) + 196  [0x1a0567b54]
+              + ! :   + ! : 1 collect_features_use(hb_ot_shape_planner_t*)  (in sofel-diverse-char-research) + 332  [0x104217e60]
+              + ! :   + ! 2 hb_ot_shape_plan_t::init0(hb_face_t*, hb_shape_plan_key_t const*)  (in sofel-diverse-char-research) + 388  [0x104308f5c]
+              + ! :   + ! : 2 DYLD-STUB$$bzero  (in sofel-diverse-char-research) + 0  [0x104370454]
+              + ! :   + ! 1 hb_ot_shape_plan_t::init0(hb_face_t*, hb_shape_plan_key_t const*)  (in sofel-diverse-char-research) + 116  [0x104308e4c]
+              + ! :   + ! : 1 hb_vector_t<hb_ot_map_builder_t::feature_info_t, false>::alloc(unsigned int, bool)  (in sofel-diverse-char-research) + 184  [0x1043601e4]
+              + ! :   + ! :   1 _xzm_xzone_malloc_tiny  (in libsystem_malloc.dylib) + 96  [0x1a0378aac]
+              + ! :   + ! 1 hb_ot_shape_plan_t::init0(hb_face_t*, hb_shape_plan_key_t const*)  (in sofel-diverse-char-research) + 392  [0x104308f60]
+              + ! :   + ! : 1 OUTLINED_FUNCTION_65  (in sofel-diverse-char-research) + 0  [0x104267c20]
+              + ! :   + ! 1 hb_ot_shape_plan_t::init0(hb_face_t*, hb_shape_plan_key_t const*)  (in sofel-diverse-char-research) + 448  [0x104308f98]
+              + ! :   + ! : 1 _platform_memset  (in libsystem_platform.dylib) + 196  [0x1a0567b54]
+              + ! :   + ! 1 hb_ot_shape_plan_t::init0(hb_face_t*, hb_shape_plan_key_t const*)  (in sofel-diverse-char-research) + 1208  [0x104309290]
+              + ! :   + ! : 1 _platform_memset  (in libsystem_platform.dylib) + 176  [0x1a0567b40]
+              + ! :   + ! 1 hb_ot_shape_plan_t::init0(hb_face_t*, hb_shape_plan_key_t const*)  (in sofel-diverse-char-research) + 1580  [0x104309404]
+              + ! :   + !   1 data_create_indic(hb_ot_shape_plan_t const*)  (in sofel-diverse-char-research) + 1176  [0x10430db40]
+              + ! :   + 2 hb_shape_plan_create2  (in sofel-diverse-char-research) + 176  [0x10430ef44]
+              + ! :   +   2 hb_shape_plan_key_t::init(bool, hb_face_t*, hb_segment_properties_t const*, hb_feature_t const*, unsigned int, int const*, unsigned int, char const* const*)  (in sofel-diverse-char-research) + 232  [0x10421ee20]
+              + ! :   +     2 _hb_ot_layout_table_get_feature_variations_state(hb_face_t*, unsigned int, int const*, unsigned int, unsigned int*, hb_vector_t<unsigned int, false>*)  (in sofel-diverse-char-research) + 264  [0x104210f58]
+              + ! :   +       2 OT::GSUBGPOS::get_feature_variations_state(int const*, unsigned int, unsigned int*, OT::ItemVarStoreInstancer*, hb_vector_t<unsigned int, false>*) const  (in sofel-diverse-char-research) + 156  [0x10421106c]
+              + ! :   70 hb_shape_plan_create_cached2  (in sofel-diverse-char-research) + 124  [0x10430f1b4]
+              + ! :   + 69 hb_shape_plan_key_t::init(bool, hb_face_t*, hb_segment_properties_t const*, hb_feature_t const*, unsigned int, int const*, unsigned int, char const* const*)  (in sofel-diverse-char-research) + 232  [0x10421ee20]
+              + ! :   + ! 52 _hb_ot_layout_table_get_feature_variations_state(hb_face_t*, unsigned int, int const*, unsigned int, unsigned int*, hb_vector_t<unsigned int, false>*)  (in sofel-diverse-char-research) + 56  [0x104210e88]
+              + ! :   + ! : 48 get_gsubgpos_table(hb_face_t*, unsigned int)  (in sofel-diverse-char-research) + 104  [0x104210a38]
+              + ! :   + ! : | 47 hb_data_wrapper_t<hb_face_t, 26u>::call_create<OT::GSUB_accelerator_t, hb_face_lazy_loader_t<OT::GSUB_accelerator_t, 26u>>() const  (in sofel-diverse-char-research) + 40  [0x104329c28]
+              + ! :   + ! : | + 46 OT::GSUBGPOS::accelerator_t<OT::Layout::GSUB>::accelerator_t(hb_face_t*)  (in sofel-diverse-char-research) + 156  [0x104329cd0]
+              + ! :   + ! : | + ! 46 hb_sanitize_context_t::sanitize_blob<OT::Layout::GSUB>(hb_blob_t*)  (in sofel-diverse-char-research) + 148  [0x104329f3c]
+              + ! :   + ! : | + !   46 OT::GSUBGPOS::sanitize<OT::Layout::GSUB_impl::SubstLookup>(hb_sanitize_context_t*) const  (in sofel-diverse-char-research) + 1220  [0x10432a4b8]
+              + ! :   + ! : | + !     46 OT::List16OfOffsetTo<OT::Layout::GSUB_impl::SubstLookup, OT::NumType<true, unsigned short, 2u>>::sanitize<>(hb_sanitize_context_t*) const  (in sofel-diverse-char-research) + 196  [0x10432ab50]
+              + ! :   + ! : | + !       43 OT::Lookup::sanitize<OT::Layout::GSUB_impl::SubstLookupSubTable>(hb_sanitize_context_t*) const  (in sofel-diverse-char-research) + 384  [0x10432ad0c]
+              + ! :   + ! : | + !       : 36 OT::Layout::GSUB_impl::LigatureSubstFormat1_2<OT::Layout::SmallTypes>::sanitize(hb_sanitize_context_t*) const  (in sofel-diverse-char-research) + 256  [0x10432b974]
+              + ! :   + ! : | + !       : | 36 OT::Layout::GSUB_impl::LigatureSet<OT::Layout::SmallTypes>::sanitize(hb_sanitize_context_t*) const  (in sofel-diverse-char-research) + 212,264  [0x10432ba84,0x10432bab8]
+              + ! :   + ! : | + !       : 2 OT::Layout::GSUB_impl::LigatureSubstFormat1_2<OT::Layout::SmallTypes>::sanitize(hb_sanitize_context_t*) const  (in sofel-diverse-char-research) + 84  [0x10432b8c8]
+              + ! :   + ! : | + !       : | 2 decltype(fp.sanitize(this)) hb_sanitize_context_t::_dispatch<OT::Layout::Common::Coverage>(OT::Layout::Common::Coverage const&, hb_priority<1u>)  (in sofel-diverse-char-research) + 76  [0x1043267a4]
+              + ! :   + ! : | + !       : 2 OT::Layout::GSUB_impl::MultipleSubstFormat1_2<OT::Layout::SmallTypes>::sanitize(hb_sanitize_context_t*) const  (in sofel-diverse-char-research) + 336  [0x10432b33c]
+              + ! :   + ! : | + !       : 1 OT::ChainContextFormat2_5<OT::Layout::SmallTypes>::sanitize(hb_sanitize_context_t*) const  (in sofel-diverse-char-research) + 436  [0x10432ced8]
+              + ! :   + ! : | + !       : | 1 OT::ChainRuleSetOf<OT::Layout::SmallTypes, OT::ChainRule<OT::Layout::SmallTypes>>::sanitize(hb_sanitize_context_t*) const  (in sofel-diverse-char-research) + 196  [0x10432cbfc]
+              + ! :   + ! : | + !       : |   1 OT::ChainRule<OT::Layout::SmallTypes>::sanitize(hb_sanitize_context_t*) const  (in sofel-diverse-char-research) + 112  [0x10432cca8]
+              + ! :   + ! : | + !       : 1 OT::Layout::GSUB_impl::SingleSubst::dispatch<hb_sanitize_context_t>(hb_sanitize_context_t*) const  (in sofel-diverse-char-research) + 248  [0x10432af34]
+              + ! :   + ! : | + !       : | 1 decltype(fp.sanitize(this)) hb_sanitize_context_t::_dispatch<OT::Layout::Common::Coverage>(OT::Layout::Common::Coverage const&, hb_priority<1u>)  (in sofel-diverse-char-research) + 32  [0x104326778]
+              + ! :   + ! : | + !       : 1 OT::Lookup::sanitize<OT::Layout::GSUB_impl::SubstLookupSubTable>(hb_sanitize_context_t*) const  (in sofel-diverse-char-research) + 384  [0x10432ad0c]
+              + ! :   + ! : | + !       :   1 OT::ContextFormat1_4<OT::Layout::SmallTypes>::sanitize(hb_sanitize_context_t*) const  (in sofel-diverse-char-research) + 68  [0x10432bde8]
+              + ! :   + ! : | + !       2 OT::Lookup::sanitize<OT::Layout::GSUB_impl::SubstLookupSubTable>(hb_sanitize_context_t*) const  (in sofel-diverse-char-research) + 388  [0x10432ad10]
+              + ! :   + ! : | + !       1 OT::List16OfOffsetTo<OT::Layout::GSUB_impl::SubstLookup, OT::NumType<true, unsigned short, 2u>>::sanitize<>(hb_sanitize_context_t*) const  (in sofel-diverse-char-research) + 196  [0x10432ab50]
+              + ! :   + ! : | + 1 OT::GSUBGPOS::accelerator_t<OT::Layout::GSUB>::accelerator_t(hb_face_t*)  (in sofel-diverse-char-research) + 308  [0x104329d68]
+              + ! :   + ! : | +   1 _xzm_xzone_malloc_tiny  (in libsystem_malloc.dylib) + 348  [0x1a0378ba8]
+              + ! :   + ! : | 1 hb_data_wrapper_t<hb_face_t, 26u>::call_create<OT::GSUB_accelerator_t, hb_face_lazy_loader_t<OT::GSUB_accelerator_t, 26u>>() const  (in sofel-diverse-char-research) + 28  [0x104329c1c]
+              + ! :   + ! : |   1 calloc  (in libsystem_malloc.dylib) + 0  [0x1a03478f8]
+              + ! :   + ! : 4 get_gsubgpos_table(hb_face_t*, unsigned int)  (in sofel-diverse-char-research) + 168  [0x104210a78]
+              + ! :   + ! 17 _hb_ot_layout_table_get_feature_variations_state(hb_face_t*, unsigned int, int const*, unsigned int, unsigned int*, hb_vector_t<unsigned int, false>*)  (in sofel-diverse-char-research) + 324  [0x104210f94]
+              + ! :   + !   17 hb_data_wrapper_t<hb_face_t, 25u>::call_create<OT::GDEF_accelerator_t, hb_face_lazy_loader_t<OT::GDEF_accelerator_t, 25u>>() const  (in sofel-diverse-char-research) + 40  [0x10432553c]
+              + ! :   + !     15 OT::GDEF::accelerator_t::accelerator_t(hb_face_t*)  (in sofel-diverse-char-research) + 332  [0x104325694]
+              + ! :   + !     | 15 OT::GDEF::is_blocklisted(hb_blob_t*, hb_face_t*) const  (in sofel-diverse-char-research) + 1380  [0x1042108a0]
+              + ! :   + !     |   13 hb_data_wrapper_t<hb_face_t, 27u>::call_create<OT::GPOS_accelerator_t, hb_face_lazy_loader_t<OT::GPOS_accelerator_t, 27u>>() const  (in sofel-diverse-char-research) + 40  [0x10432ee38]
+              + ! :   + !     |   + 13 OT::GSUBGPOS::accelerator_t<OT::Layout::GPOS>::accelerator_t(hb_face_t*)  (in sofel-diverse-char-research) + 156  [0x10432eee0]
+              + ! :   + !     |   +   13 hb_sanitize_context_t::sanitize_blob<OT::Layout::GPOS>(hb_blob_t*)  (in sofel-diverse-char-research) + 148  [0x10432f14c]
+              + ! :   + !     |   +     12 OT::GSUBGPOS::sanitize<OT::Layout::GPOS_impl::PosLookup>(hb_sanitize_context_t*) const  (in sofel-diverse-char-research) + 1220  [0x10432f6c8]
+              + ! :   + !     |   +     ! 12 OT::List16OfOffsetTo<OT::Layout::GPOS_impl::PosLookup, OT::NumType<true, unsigned short, 2u>>::sanitize<>(hb_sanitize_context_t*) const  (in sofel-diverse-char-research) + 196  [0x10432f824]
+              + ! :   + !     |   +     !   12 OT::Lookup::sanitize<OT::Layout::GPOS_impl::PosLookupSubTable>(hb_sanitize_context_t*) const  (in sofel-diverse-char-research) + 384  [0x10432f9e0]
+              + ! :   + !     |   +     !     9 OT::Layout::GPOS_impl::PairPosFormat2_4<OT::Layout::SmallTypes>::sanitize(hb_sanitize_context_t*) const  (in sofel-diverse-char-research) + 0,4  [0x10432ff74,0x10432ff78]
+              + ! :   + !     |   +     !     1 OT::Layout::GPOS_impl::MarkBasePosFormat1_2<OT::Layout::SmallTypes>::sanitize(hb_sanitize_context_t*) const  (in sofel-diverse-char-research) + 188  [0x104330a98]
+              + ! :   + !     |   +     !     1 OT::Layout::GPOS_impl::PairPosFormat1_3<OT::Layout::SmallTypes>::sanitize(hb_sanitize_context_t*) const  (in sofel-diverse-char-research) + 336  [0x10423d6f8]
+              + ! :   + !     |   +     !     1 OT::Layout::GPOS_impl::PosLookupSubTable::dispatch<hb_sanitize_context_t>(hb_sanitize_context_t*, unsigned int) const  (in sofel-diverse-char-research) + 220  [0x10423d0f8]
+              + ! :   + !     |   +     1 OT::GSUBGPOS::sanitize<OT::Layout::GPOS_impl::PosLookup>(hb_sanitize_context_t*) const  (in sofel-diverse-char-research) + 1196  [0x10432f6b0]
+              + ! :   + !     |   +       1 OT::GSUBGPOS::sanitize<OT::Layout::GPOS_impl::PosLookup>(hb_sanitize_context_t*) const  (in sofel-diverse-char-research) + 1196  [0x10432f6b0]
+              + ! :   + !     |   +         1 OT::RecordListOf<OT::Script>::sanitize(hb_sanitize_context_t*) const  (in sofel-diverse-char-research) + 100  [0x10432a5b4]
+              + ! :   + !     |   2 hb_data_wrapper_t<hb_face_t, 27u>::call_create<OT::GPOS_accelerator_t, hb_face_lazy_loader_t<OT::GPOS_accelerator_t, 27u>>() const  (in sofel-diverse-char-research) + 12  [0x10432ee1c]
+              + ! :   + !     1 OT::GDEF::accelerator_t::accelerator_t(hb_face_t*)  (in sofel-diverse-char-research) + 200  [0x104325610]
+              + ! :   + !     | 1 hb_sanitize_context_t::sanitize_blob<OT::GDEF>(hb_blob_t*)  (in sofel-diverse-char-research) + 148  [0x104325d90]
+              + ! :   + !     |   1 OT::GDEF::sanitize(hb_sanitize_context_t*) const  (in sofel-diverse-char-research) + 0  [0x104325e48]
+              + ! :   + !     1 OT::GDEF::accelerator_t::accelerator_t(hb_face_t*)  (in sofel-diverse-char-research) + 512  [0x104325748]
+              + ! :   + !       1 OT::MarkGlyphSets::collect_coverage<hb_set_t>(hb_vector_t<hb_set_t, false>&) const  (in sofel-diverse-char-research) + 92  [0x104325c48]
+              + ! :   + 1 hb_shape_plan_key_t::init(bool, hb_face_t*, hb_segment_properties_t const*, hb_feature_t const*, unsigned int, int const*, unsigned int, char const* const*)  (in sofel-diverse-char-research) + 268  [0x10421ee44]
+              + ! :   +   1 _hb_ot_layout_table_get_feature_variations_state(hb_face_t*, unsigned int, int const*, unsigned int, unsigned int*, hb_vector_t<unsigned int, false>*)  (in sofel-diverse-char-research) + 264  [0x104210f58]
+              + ! :   +     1 OT::GSUBGPOS::get_feature_variations_state(int const*, unsigned int, unsigned int*, OT::ItemVarStoreInstancer*, hb_vector_t<unsigned int, false>*) const  (in sofel-diverse-char-research) + 128  [0x104211050]
+              + ! :   1 hb_shape_plan_create_cached2  (in sofel-diverse-char-research) + 160  [0x10430f1d8]
+              + ! :     1 hb_shape_plan_key_t::equal(hb_shape_plan_key_t const*)  (in sofel-diverse-char-research) + 16  [0x10421f138]
+              + ! 323 rhb_ft_render_string  (in sofel-diverse-char-research) + 320  [0x1042066a4]
+              + ! : 265 FT_Load_Glyph  (in sofel-diverse-char-research) + 972  [0x10427c9e4]
+              + ! : | 203 tt_glyph_load  (in sofel-diverse-char-research) + 2824  [0x1042cc23c]
+              + ! : | + 94 load_truetype_glyph  (in sofel-diverse-char-research) + 1132  [0x1042d9c78]
+              + ! : | + ! 69 TT_Load_Simple_Glyph  (in sofel-diverse-char-research) + 516,788,...  [0x1042deadc,0x1042debec,...]
+              + ! : | + ! 16 TT_Load_Simple_Glyph  (in sofel-diverse-char-research) + 272  [0x1042de9e8]
+              + ! : | + ! : 8 FT_GlyphLoader_CheckPoints  (in sofel-diverse-char-research) + 708  [0x10427ab68]
+              + ! : | + ! : | 4 ft_mem_realloc  (in sofel-diverse-char-research) + 144  [0x10427a830]
+              + ! : | + ! : | + 4 _realloc  (in libsystem_malloc.dylib) + 456  [0x1a0385358]
+              + ! : | + ! : | +   4 _malloc_zone_realloc  (in libsystem_malloc.dylib) + 148  [0x1a0384b2c]
+              + ! : | + ! : | +     3 xzm_malloc_zone_malloc_type_realloc  (in libsystem_malloc.dylib) + 996  [0x1a03753f4]
+              + ! : | + ! : | +     ! 3 _platform_memmove  (in libsystem_platform.dylib) + 180  [0x1a0567e14]
+              + ! : | + ! : | +     1 xzm_malloc_zone_malloc_type_realloc  (in libsystem_malloc.dylib) + 896  [0x1a0375390]
+              + ! : | + ! : | +       1 _xzm_xzone_malloc_tiny  (in libsystem_malloc.dylib) + 348  [0x1a0378ba8]
+              + ! : | + ! : | 4 ft_mem_realloc  (in sofel-diverse-char-research) + 228  [0x10427a884]
+              + ! : | + ! : |   4 __bzero  (in libsystem_platform.dylib) + 64  [0x1a0567a70]
+              + ! : | + ! : 5 FT_GlyphLoader_CheckPoints  (in sofel-diverse-char-research) + 744  [0x10427ab8c]
+              + ! : | + ! : | 5 _platform_memmove  (in libsystem_platform.dylib) + 624  [0x1a0567fd0]
+              + ! : | + ! : 1 FT_GlyphLoader_CheckPoints  (in sofel-diverse-char-research) + 396  [0x10427aa30]
+              + ! : | + ! : | 1 _realloc  (in libsystem_malloc.dylib) + 456  [0x1a0385358]
+              + ! : | + ! : |   1 _malloc_zone_realloc  (in libsystem_malloc.dylib) + 148  [0x1a0384b2c]
+              + ! : | + ! : |     1 xzm_malloc_zone_malloc_type_realloc  (in libsystem_malloc.dylib) + 896  [0x1a0375390]
+              + ! : | + ! : |       1 _xzm_xzone_malloc_tiny  (in libsystem_malloc.dylib) + 320  [0x1a0378b8c]
+              + ! : | + ! : 1 FT_GlyphLoader_CheckPoints  (in sofel-diverse-char-research) + 584  [0x10427aaec]
+              + ! : | + ! : | 1 _realloc  (in libsystem_malloc.dylib) + 456  [0x1a0385358]
+              + ! : | + ! : |   1 _malloc_zone_realloc  (in libsystem_malloc.dylib) + 148  [0x1a0384b2c]
+              + ! : | + ! : |     1 xzm_malloc_zone_malloc_type_realloc  (in libsystem_malloc.dylib) + 896  [0x1a0375390]
+              + ! : | + ! : |       1 _xzm_xzone_malloc_tiny  (in libsystem_malloc.dylib) + 44  [0x1a0378a78]
+              + ! : | + ! : 1 FT_GlyphLoader_CheckPoints  (in sofel-diverse-char-research) + 768  [0x10427aba4]
+              + ! : | + ! :   1 FT_GlyphLoader_CreateExtra  (in sofel-diverse-char-research) + 92  [0x10427a708]
+              + ! : | + ! :     1 _malloc_zone_malloc  (in libsystem_malloc.dylib) + 56  [0x1a0384528]
+              + ! : | + ! 8 TT_Load_Simple_Glyph  (in sofel-diverse-char-research) + 100  [0x1042de93c]
+              + ! : | + ! : 8 FT_GlyphLoader_CheckPoints  (in sofel-diverse-char-research) + 888  [0x10427ac1c]
+              + ! : | + ! :   6 ft_mem_realloc  (in sofel-diverse-char-research) + 184  [0x10427a858]
+              + ! : | + ! :   | 5 ft_alloc  (in sofel-diverse-char-research) + 0  [0x104286130]
+              + ! : | + ! :   | 1 _malloc_zone_malloc  (in libsystem_malloc.dylib) + 12  [0x1a03844fc]
+              + ! : | + ! :   2 ft_mem_realloc  (in sofel-diverse-char-research) + 144  [0x10427a830]
+              + ! : | + ! :     2 _realloc  (in libsystem_malloc.dylib) + 456  [0x1a0385358]
+              + ! : | + ! :       2 _malloc_zone_realloc  (in libsystem_malloc.dylib) + 60  [0x1a0384ad4]
+              + ! : | + ! 1 TT_Load_Simple_Glyph  (in sofel-diverse-char-research) + 500  [0x1042deacc]
+              + ! : | + !   1 DYLD-STUB$$memset  (in sofel-diverse-char-research) + 4  [0x1043705f0]
+              + ! : | + 42 load_truetype_glyph  (in sofel-diverse-char-research) + 1160  [0x1042d9c94]
+              + ! : | + ! 42 TT_Process_Simple_Glyph  (in sofel-diverse-char-research) + 476,396,...  [0x1042dc51c,0x1042dc4cc,...]
+              + ! : | + 20 load_truetype_glyph  (in sofel-diverse-char-research) + 2288  [0x1042da0fc]
+              + ! : | + ! 20 load_truetype_glyph  (in sofel-diverse-char-research) + 1132  [0x1042d9c78]
+              + ! : | + !   20 TT_Load_Simple_Glyph  (in sofel-diverse-char-research) + 700,420,...  [0x1042deb94,0x1042dea7c,...]
+              + ! : | + 19 load_truetype_glyph  (in sofel-diverse-char-research) + 1176  [0x1042d9ca4]
+              + ! : | + ! 19 FT_GlyphLoader_Add  (in sofel-diverse-char-research) + 52,0,...  [0x10427aeb8,0x10427ae84,...]
+              + ! : | + 11 load_truetype_glyph  (in sofel-diverse-char-research) + 220  [0x1042d98e8]
+              + ! : | + ! 11 tt_face_get_location  (in sofel-diverse-char-research) + 168,16,...  [0x1042d96f8,0x1042d9660,...]
+              + ! : | + 9 load_truetype_glyph  (in sofel-diverse-char-research) + 340  [0x1042d9960]
+              + ! : | + ! 8 TT_Access_Glyph_Frame  (in sofel-diverse-char-research) + 56  [0x1042de824]
+              + ! : | + ! : 8 FT_Stream_EnterFrame  (in sofel-diverse-char-research) + 84,4  [0x104281d0c,0x104281cbc]
+              + ! : | + ! 1 TT_Access_Glyph_Frame  (in sofel-diverse-char-research) + 0  [0x1042de7ec]
+              + ! : | + 4 load_truetype_glyph  (in sofel-diverse-char-research) + 408,84,...  [0x1042d99a4,0x1042d9860,...]
+              + ! : | + 1 TT_Process_Composite_Component  (in sofel-diverse-char-research) + 436  [0x1042dc9c8]
+              + ! : | + 1 load_truetype_glyph  (in sofel-diverse-char-research) + 360  [0x1042d9974]
+              + ! : | + ! 1 TT_Load_Glyph_Header  (in sofel-diverse-char-research) + 32  [0x1042de860]
+              + ! : | + 1 load_truetype_glyph  (in sofel-diverse-char-research) + 376  [0x1042d9984]
+              + ! : | + ! 1 FT_Stream_ExitFrame  (in sofel-diverse-char-research) + 52  [0x104281e60]
+              + ! : | + 1 load_truetype_glyph  (in sofel-diverse-char-research) + 1100  [0x1042d9c58]
+              + ! : | +   1 TT_Access_Glyph_Frame  (in sofel-diverse-char-research) + 60  [0x1042de828]
+              + ! : | 36 tt_glyph_load  (in sofel-diverse-char-research) + 3116  [0x1042cc360]
+              + ! : | + 23 compute_glyph_metrics  (in sofel-diverse-char-research) + 112  [0x1042da630]
+              + ! : | + ! 23 FT_Outline_Get_CBox  (in sofel-diverse-char-research) + 364,248,...  [0x10427be98,0x10427be24,...]
+              + ! : | + 13 compute_glyph_metrics  (in sofel-diverse-char-research) + 388,328  [0x1042da744,0x1042da708]
+              + ! : | 19 tt_glyph_load  (in sofel-diverse-char-research) + 2948,2768  [0x1042cc2b8,0x1042cc204]
+              + ! : | 6 tt_glyph_load  (in sofel-diverse-char-research) + 3144  [0x1042cc37c]
+              + ! : | + 6 FT_List_Finalize  (in sofel-diverse-char-research) + 72  [0x1042830d4]
+              + ! : | +   6 _free  (in libsystem_malloc.dylib) + 64  [0x1a0385150]
+              + ! : | 1 tt_glyph_load  (in sofel-diverse-char-research) + 2768  [0x1042cc204]
+              + ! : |   1 FT_GlyphLoader_Rewind  (in sofel-diverse-char-research) + 24  [0x10427a5a4]
+              + ! : 23 FT_Load_Glyph  (in sofel-diverse-char-research) + 1704  [0x10427ccc0]
+              + ! : | 23 ft_glyphslot_preset_bitmap  (in sofel-diverse-char-research) + 312,1212,...  [0x10427b818,0x10427bb9c,...]
+              + ! : 20 FT_Load_Glyph  (in sofel-diverse-char-research) + 140  [0x10427c6a4]
+              + ! : | 9 _free  (in libsystem_malloc.dylib) + 44,56,...  [0x1a038513c,0x1a0385148,...]
+              + ! : | 9 _xzm_free_main  (in libsystem_malloc.dylib) + 296,256,...  [0x1a0380fe4,0x1a0380fbc,...]
+              + ! : | 2 ft_free  (in sofel-diverse-char-research) + 0  [0x104286144]
+              + ! : 15 FT_Load_Glyph  (in sofel-diverse-char-research) + 976,996,...  [0x10427c9e8,0x10427c9fc,...]
+              + ! 261 rhb_ft_render_string  (in sofel-diverse-char-research) + 632  [0x1042067dc]
+              + ! : 260 rcanvas_composite  (in sofel-diverse-char-research) + 968  [0x104206dd4]
+              + ! : | 255 rcanvas_composite  (in sofel-diverse-char-research) + 1268,1224,...  [0x104206f00,0x104206ed4,...]
+              + ! : | 5 _platform_memset  (in libsystem_platform.dylib) + 140  [0x1a0567b1c]
+              + ! : 1 rhb_ft_render_string  (in sofel-diverse-char-research) + 632  [0x1042067dc]
+              + ! :   1 rcanvas_composite  (in sofel-diverse-char-research) + 880  [0x104206d7c]
+              + ! 46 rhb_ft_render_string  (in sofel-diverse-char-research) + 552  [0x10420678c]
+              + ! : 46 rcanvas_push  (in sofel-diverse-char-research) + 404  [0x104206990]
+              + ! :   42 _platform_memmove  (in libsystem_platform.dylib) + 0,428,...  [0x1a0567d60,0x1a0567f0c,...]
+              + ! :   3 rcanvas_push  (in sofel-diverse-char-research) + 376,404  [0x104206974,0x104206990]
+              + ! :   1 DYLD-STUB$$memcpy  (in sofel-diverse-char-research) + 4  [0x1043705d8]
+              + ! 21 rhb_ft_render_string  (in sofel-diverse-char-research) + 632,552,...  [0x1042067dc,0x10420678c,...]
+              + ! 10 rhb_ft_render_string  (in sofel-diverse-char-research) + 112  [0x1042065d4]
+              + ! : 5 hb_buffer_t::guess_segment_properties()  (in sofel-diverse-char-research) + 96  [0x10420a524]
+              + ! : | 5 hb_ucd_script(hb_unicode_funcs_t*, unsigned int, void*)  (in sofel-diverse-char-research) + 112,80  [0x104267554,0x104267534]
+              + ! : 4 hb_buffer_t::guess_segment_properties()  (in sofel-diverse-char-research) + 172  [0x10420a570]
+              + ! : | 4 hb_script_get_horizontal_direction  (in sofel-diverse-char-research) + 24,116  [0x10420a5f0,0x10420a64c]
+              + ! : 1 hb_buffer_t::guess_segment_properties()  (in sofel-diverse-char-research) + 24  [0x10420a4dc]
+              + ! 7 rhb_ft_render_string  (in sofel-diverse-char-research) + 104  [0x1042065cc]
+              + !   6 hb_buffer_add_utf8  (in sofel-diverse-char-research) + 916  [0x1042ff848]
+              + !   | 6 OUTLINED_FUNCTION_659  (in sofel-diverse-char-research) + 0  [0x104269efc]
+              + !   1 hb_buffer_add_utf8  (in sofel-diverse-char-research) + 312  [0x1042ff5ec]
+              + 116 _RINvCs5egwmYlBdnx_27sofel_diverse_char_research31run_hb_ft_string_with_workspaceKb0_EB2_  (in sofel-diverse-char-research) + 236  [0x10401caac]  main.rs:2844
+              + ! 74 _RNvMs2_Cs5egwmYlBdnx_27sofel_diverse_char_researchNtB5_8RefCache18prepare_hb_ft_runs  (in sofel-diverse-char-research) + 288  [0x10406b3b8]  main.rs:1074
+              + ! : 74 rft_open  (in sofel-diverse-char-research) + 64  [0x1042055e8]
+              + ! :   74 FT_New_Memory_Face  (in sofel-diverse-char-research) + 52  [0x10427db28]
+              + ! :     74 ft_open_face_internal  (in sofel-diverse-char-research) + 548  [0x10427d398]
+              + ! :       74 open_face  (in sofel-diverse-char-research) + 340  [0x10428331c]
+              + ! :         51 tt_face_init  (in sofel-diverse-char-research) + 280  [0x1042cb4cc]
+              + ! :         | 33 sfnt_load_face  (in sofel-diverse-char-research) + 1872  [0x1042be4c8]
+              + ! :         | + 33 tt_face_build_cmaps  (in sofel-diverse-char-research) + 32  [0x1042c4298]
+              + ! :         | +   24 tt_face_build_cmaps_from_table  (in sofel-diverse-char-research) + 552  [0x1042c489c]
+              + ! :         | +   ! 16 tt_cmap12_validate  (in sofel-diverse-char-research) + 352,324,...  [0x1042bb518,0x1042bb4fc,...]
+              + ! :         | +   ! 8 tt_cmap4_validate  (in sofel-diverse-char-research) + 712,732,...  [0x1042ba894,0x1042ba8a8,...]
+              + ! :         | +   6 setjmp  (in libsystem_platform.dylib) + 44  [0x1a056628c]
+              + ! :         | +   ! 6 __sigaltstack  (in libsystem_kernel.dylib) + 8  [0x1a051c404]
+              + ! :         | +   3 setjmp  (in libsystem_platform.dylib) + 28  [0x1a056627c]
+              + ! :         | +     2 sigprocmask  (in libsystem_kernel.dylib) + 8  [0x1a051c3d8]
+              + ! :         | +     1 setjmp  (in libsystem_platform.dylib) + 28  [0x1a056627c]
+              + ! :         | 7 sfnt_load_face  (in sofel-diverse-char-research) + 788  [0x1042be08c]
+              + ! :         | + 5 tt_face_load_name  (in sofel-diverse-char-research) + 684  [0x1042bf508]
+              + ! :         | + ! 5 FT_Stream_ReadFields  (in sofel-diverse-char-research) + 72,92,...  [0x10428228c,0x1042822a0,...]
+              + ! :         | + 2 tt_face_load_name  (in sofel-diverse-char-research) + 72  [0x1042bf2a4]
+              + ! :         | +   2 FT_Stream_Seek  (in sofel-diverse-char-research) + 0  [0x104281378]
+              + ! :         | 5 sfnt_load_face  (in sofel-diverse-char-research) + 756  [0x1042be06c]
+              + ! :         | + 4 tt_face_load_maxp  (in sofel-diverse-char-research) + 156  [0x1042bf01c]
+              + ! :         | + ! 4 FT_Stream_ReadFields  (in sofel-diverse-char-research) + 224  [0x104282324]
+              + ! :         | + 1 tt_face_load_maxp  (in sofel-diverse-char-research) + 156  [0x1042bf01c]
+              + ! :         | 4 sfnt_load_face  (in sofel-diverse-char-research) + 1544  [0x1042be380]
+              + ! :         | + 4 tt_face_get_name  (in sofel-diverse-char-research) + 492  [0x1042c3d24]
+              + ! :         | +   4 FT_Stream_Read  (in sofel-diverse-char-research) + 16  [0x1042813e4]
+              + ! :         | 1 sfnt_load_face  (in sofel-diverse-char-research) + 1076  [0x1042be1ac]
+              + ! :         | + 1 tt_face_load_os2  (in sofel-diverse-char-research) + 128  [0x1042bf16c]
+              + ! :         | +   1 FT_Stream_ReadFields  (in sofel-diverse-char-research) + 248  [0x10428233c]
+              + ! :         | 1 sfnt_load_face  (in sofel-diverse-char-research) + 1472  [0x1042be338]
+              + ! :         |   1 tt_face_get_name  (in sofel-diverse-char-research) + 440  [0x1042c3cf0]
+              + ! :         |     1 ft_mem_qrealloc  (in sofel-diverse-char-research) + 172  [0x10427ebe0]
+              + ! :         |       1 _xzm_xzone_malloc_tiny  (in libsystem_malloc.dylib) + 88  [0x1a0378aa4]
+              + ! :         14 tt_face_init  (in sofel-diverse-char-research) + 292  [0x1042cb4d8]
+              + ! :         | 13 tt_check_trickyness  (in sofel-diverse-char-research) + 420  [0x1042ddab8]
+              + ! :         | + 13 _platform_strstr  (in libsystem_platform.dylib) + 60,100  [0x1a0565c4c,0x1a0565c74]
+              + ! :         | 1 tt_check_trickyness  (in sofel-diverse-char-research) + 480  [0x1042ddaf4]
+              + ! :         |   1 _platform_strstr  (in libsystem_platform.dylib) + 76  [0x1a0565c5c]
+              + ! :         7 tt_face_init  (in sofel-diverse-char-research) + 112  [0x1042cb424]
+              + ! :         | 3 sfnt_init_face  (in sofel-diverse-char-research) + 116  [0x1042bceb0]
+              + ! :         | + 3 ft_module_get_service  (in sofel-diverse-char-research) + 148  [0x10427fd20]
+              + ! :         | +   3 pfr_get_service  (in sofel-diverse-char-research) + 0  [0x10429fa80]
+              + ! :         | 3 sfnt_init_face  (in sofel-diverse-char-research) + 2720  [0x1042bd8dc]
+              + ! :         | + 2 tt_face_load_font_dir  (in sofel-diverse-char-research) + 436  [0x1042c0558]
+              + ! :         | + ! 2 FT_Stream_ReadFields  (in sofel-diverse-char-research) + 84,388  [0x104282298,0x1042823c8]
+              + ! :         | + 1 tt_face_load_font_dir  (in sofel-diverse-char-research) + 984  [0x1042c077c]
+              + ! :         | +   1 FT_Stream_ExitFrame  (in sofel-diverse-char-research) + 48  [0x104281e5c]
+              + ! :         | 1 sfnt_init_face  (in sofel-diverse-char-research) + 200  [0x1042bcf04]
+              + ! :         |   1 FT_Stream_ReadULong  (in sofel-diverse-char-research) + 152  [0x104281b34]
+              + ! :         2 tt_face_init  (in sofel-diverse-char-research) + 40  [0x1042cb3dc]
+              + ! 41 _RNvMs2_Cs5egwmYlBdnx_27sofel_diverse_char_researchNtB5_8RefCache18prepare_hb_ft_runs  (in sofel-diverse-char-research) + 344  [0x10406b3f0]  main.rs:1079
+              + ! : 27 hb_ft_font_create  (in sofel-diverse-char-research) + 40  [0x104302688]
+              + ! : | 23 hb_font_create  (in sofel-diverse-char-research) + 172  [0x104301e94]
+              + ! : | + 23 hb_font_set_variations  (in sofel-diverse-char-research) + 1640  [0x10420ef84]
+              + ! : | +   22 hb_table_lazy_loader_t<OT::fvar, 18u>::create(hb_face_t*)  (in sofel-diverse-char-research) + 112  [0x104351434]
+              + ! : | +   ! 22 _hb_face_for_data_reference_table(hb_face_t*, unsigned int, void*)  (in sofel-diverse-char-research) + 68  [0x10430137c]
+              + ! : | +   !   22 _hb_face_for_data_reference_table(hb_face_t*, unsigned int, void*)  (in sofel-diverse-char-research) + 216  [0x104301410]
+              + ! : | +   1 hb_table_lazy_loader_t<OT::fvar, 18u>::create(hb_face_t*)  (in sofel-diverse-char-research) + 72  [0x10435140c]
+              + ! : | +     1 hb_face_t::load_num_glyphs() const  (in sofel-diverse-char-research) + 88  [0x10421f308]
+              + ! : | +       1 hb_lazy_loader_t<OT::maxp_accelerator_t, hb_face_lazy_loader_t<OT::maxp_accelerator_t, 2u>, hb_face_t, 2u, OT::maxp_accelerator_t>::create(hb_face_t*)  (in sofel-diverse-char-research) + 92  [0x10431b528]
+              + ! : | +         1 OT::maxp_accelerator_t::init_table<OT::maxp>(hb_face_t*)  (in sofel-diverse-char-research) + 88  [0x10431b75c]
+              + ! : | +           1 _hb_face_for_data_reference_table(hb_face_t*, unsigned int, void*)  (in sofel-diverse-char-research) + 372  [0x1043014ac]
+              + ! : | +             1 _hb_face_for_data_reference_table(hb_face_t*, unsigned int, void*)  (in sofel-diverse-char-research) + 204  [0x104301404]
+              + ! : | 3 hb_font_create  (in sofel-diverse-char-research) + 88  [0x104301e40]
+              + ! : | 1 hb_font_create  (in sofel-diverse-char-research) + 140  [0x104301e74]
+              + ! : |   1 hb_font_set_funcs_using  (in sofel-diverse-char-research) + 200  [0x104301f9c]
+              + ! : |     1 hb_ot_font_set_funcs  (in sofel-diverse-char-research) + 20  [0x104303f7c]
+              + ! : |       1 _xzm_xzone_malloc_tiny  (in libsystem_malloc.dylib) + 348  [0x1a0378ba8]
+              + ! : 10 hb_ft_font_create  (in sofel-diverse-char-research) + 60  [0x10430269c]
+              + ! : | 7 _hb_ft_font_set_funcs(hb_font_t*, FT_FaceRec_*, bool, bool)  (in sofel-diverse-char-research) + 80  [0x10430277c]
+              + ! : | + 6 _xzm_xzone_malloc_freelist_outlined  (in libsystem_malloc.dylib) + 324  [0x1a037a0f8]
+              + ! : | + ! 6 _xzm_xzone_find_and_malloc_from_freelist_chunk  (in libsystem_malloc.dylib) + 160  [0x1a037a930]
+              + ! : | + !   6 _xzm_chunk_list_pop  (in libsystem_malloc.dylib) + 0  [0x1a037b1d4]
+              + ! : | + 1 _xzm_xzone_malloc_tiny  (in libsystem_malloc.dylib) + 268  [0x1a0378b58]
+              + ! : | 3 hb_font_t::changed()  (in sofel-diverse-char-research) + 92  [0x10420f0ac]
+              + ! : 3 hb_ft_font_create  (in sofel-diverse-char-research) + 24  [0x104302678]
+              + ! : | 1 hb_ft_face_create  (in sofel-diverse-char-research) + 148  [0x10430254c]
+              + ! : | + 1 DYLD-STUB$$calloc  (in sofel-diverse-char-research) + 0  [0x104370460]
+              + ! : | 1 hb_ft_face_create  (in sofel-diverse-char-research) + 188  [0x104302574]
+              + ! : | + 1 hb_face_create  (in sofel-diverse-char-research) + 72  [0x1043010fc]
+              + ! : | +   1 hb_sanitize_context_t::sanitize_blob<OT::OpenTypeFontFile>(hb_blob_t*)  (in sofel-diverse-char-research) + 60  [0x104301228]
+              + ! : | 1 hb_ft_face_create  (in sofel-diverse-char-research) + 220  [0x104302594]
+              + ! : |   1 hb_face_set_user_data  (in sofel-diverse-char-research) + 40  [0x1043016ac]
+              + ! : |     1 hb_user_data_array_t::set(hb_user_data_key_t*, void*, void (*)(void*), int)  (in sofel-diverse-char-research) + 68  [0x10425d22c]
+              + ! : |       1 hb_lockable_set_t<hb_user_data_array_t::hb_user_data_item_t, hb_mutex_t>::replace_or_insert<hb_user_data_array_t::hb_user_data_item_t>(hb_user_data_array_t::hb_user_data_item_t, hb_mutex_t&, bool)  (in sofel-diverse-char-research) + 0  [0x10425d2dc]
+              + ! : 1 hb_ft_font_create  (in sofel-diverse-char-research) + 136  [0x1043026e8]
+              + ! 1 _RNvMs2_Cs5egwmYlBdnx_27sofel_diverse_char_researchNtB5_8RefCache18prepare_hb_ft_runs  (in sofel-diverse-char-research) + 336  [0x10406b3e8]  main.rs:1077
+              + !   1 _RNvMs1_NtCs9OTcWcuURo8_9hashbrown3mapINtB5_7HashMapjtNtNtNtCslElat0oqjV8_3std4hash6random11RandomStateE6insertCs5egwmYlBdnx_27sofel_diverse_char_research  (in sofel-diverse-char-research) + 352  [0x10406ab60]  map.rs:1812
+              + !     1 _RINvMs6_NtCs9OTcWcuURo8_9hashbrown3rawINtB6_8RawTableTjNtNtCs5egwmYlBdnx_27sofel_diverse_char_research3ffi6FtFaceEE14reserve_rehashNCINvNtB8_3map11make_hasherjBR_NtNtNtCslElat0oqjV8_3std4hash6random11RandomStateE0EBV_  (in sofel-diverse-char-research) + 772  [0x1042ea0d0]  raw.rs:962
+              + 4 _RINvCs5egwmYlBdnx_27sofel_diverse_char_research31run_hb_ft_string_with_workspaceKb0_EB2_  (in sofel-diverse-char-research) + 884  [0x10401cd34]  main.rs:2863
+              + ! 3 _RINvYNtNtNtCslElat0oqjV8_3std4hash6random11RandomStateNtNtCsaHfKWZq67oM_4core4hash11BuildHasher8hash_oneRjECs5egwmYlBdnx_27sofel_diverse_char_research  (in sofel-diverse-char-research) + 80  [0x104031428]  mod.rs:701
+              + ! : 2 _RNvXs3_NtNtCsaHfKWZq67oM_4core4hash3sipINtB5_6HasherNtB5_11Sip13RoundsENtB7_6Hasher5writeCs5egwmYlBdnx_27sofel_diverse_char_research  (in sofel-diverse-char-research) + 320  [0x1040743f8]  sip.rs:106
+              + ! : 1 _RNvXs3_NtNtCsaHfKWZq67oM_4core4hash3sipINtB5_6HasherNtB5_11Sip13RoundsENtB7_6Hasher5writeCs5egwmYlBdnx_27sofel_diverse_char_research  (in sofel-diverse-char-research) + 0  [0x1040742b8]  sip.rs:258
+              + ! 1 _RINvYNtNtNtCslElat0oqjV8_3std4hash6random11RandomStateNtNtCsaHfKWZq67oM_4core4hash11BuildHasher8hash_oneRjECs5egwmYlBdnx_27sofel_diverse_char_research  (in sofel-diverse-char-research) + 0  [0x1040313d8]  mod.rs:695
+              + 4 _RINvCs5egwmYlBdnx_27sofel_diverse_char_research31run_hb_ft_string_with_workspaceKb0_EB2_  (in sofel-diverse-char-research) + 628  [0x10401cc34]  main.rs:2863
+              + 1 _RINvCs5egwmYlBdnx_27sofel_diverse_char_research31run_hb_ft_string_with_workspaceKb0_EB2_  (in sofel-diverse-char-research) + 504  [0x10401cbb8]  main.rs:2903
+              72 _RNvCs5egwmYlBdnx_27sofel_diverse_char_research30pair_ft_integrated_with_corpus  (in sofel-diverse-char-research) + 6016  [0x104055878]  main.rs:4859
+                43 _RINvNtCsaHfKWZq67oM_4core3ptr9drop_glueNtCs5egwmYlBdnx_27sofel_diverse_char_research8RefCacheEBD_  (in sofel-diverse-char-research) + 120  [0x1040266ac]  mod.rs:848
+                ! 33 hb_font_destroy  (in sofel-diverse-char-research) + 144  [0x104302254]
+                ! : 32 hb_face_destroy  (in sofel-diverse-char-research) + 204  [0x1043015f4]
+                ! : | 17 hb_ot_face_t::fini()  (in sofel-diverse-char-research) + 664  [0x10420c1bc]
+                ! : | + 17 OT::GSUBGPOS::accelerator_t<OT::Layout::GPOS>::~accelerator_t()  (in sofel-diverse-char-research) + 12,32  [0x104331bfc,0x104331c10]
+                ! : | 15 hb_ot_face_t::fini()  (in sofel-diverse-char-research) + 636  [0x10420c1a0]
+                ! : |   15 OT::GSUBGPOS::accelerator_t<OT::Layout::GSUB>::~accelerator_t()  (in sofel-diverse-char-research) + 72  [0x10432ed54]
+                ! : |     14 _xzm_free_main  (in libsystem_malloc.dylib) + 256  [0x1a0380fbc]
+                ! : |     1 _free  (in libsystem_malloc.dylib) + 36  [0x1a0385134]
+                ! : 1 hb_face_destroy  (in sofel-diverse-char-research) + 84  [0x10430157c]
+                ! 10 hb_font_destroy  (in sofel-diverse-char-research) + 128  [0x104302244]
+                !   7 _xzm_chunk_list_slot_push  (in libsystem_malloc.dylib) + 140  [0x1a037daec]
+                !   3 _hb_ft_font_destroy(void*)  (in sofel-diverse-char-research) + 144  [0x1043024a4]
+                29 _RINvNtCsaHfKWZq67oM_4core3ptr9drop_glueNtCs5egwmYlBdnx_27sofel_diverse_char_research8RefCacheEBD_  (in sofel-diverse-char-research) + 300  [0x104026760]  mod.rs:848
+                  26 FT_Done_Face  (in sofel-diverse-char-research) + 72,96,...  [0x10427db8c,0x10427dba4,...]
+                  3 FT_Done_Face  (in sofel-diverse-char-research) + 168  [0x10427dbec]
+                    1 destroy_face  (in sofel-diverse-char-research) + 300  [0x10427dd50]
+                    | 1 ft_glyphslot_done  (in sofel-diverse-char-research) + 244  [0x10427c3c4]
+                    |   1 FT_GlyphLoader_Done  (in sofel-diverse-char-research) + 68  [0x10427a610]
+                    |     1 _xzm_free_main  (in libsystem_malloc.dylib) + 280  [0x1a0380fd4]
+                    1 destroy_face  (in sofel-diverse-char-research) + 460  [0x10427ddf0]
+                    | 1 tt_face_done  (in sofel-diverse-char-research) + 64  [0x1042cb694]
+                    |   1 sfnt_done_face  (in sofel-diverse-char-research) + 468  [0x1042beb54]
+                    1 destroy_face  (in sofel-diverse-char-research) + 160  [0x10427dcc4]
+
+Total number in stack (recursive counted multiple, when >=5):
+        15       gray_render_line  (in sofel-diverse-char-research) + 0  [0x1042ca854]
+        12       _xzm_xzone_malloc_tiny  (in libsystem_malloc.dylib) + 0  [0x1a0378a4c]
+        9       _platform_memset  (in libsystem_platform.dylib) + 0  [0x1a0567a90]
+        7       gray_conic_to  (in sofel-diverse-char-research) + 0  [0x1042ca4dc]
+        7       gray_conic_to  (in sofel-diverse-char-research) + 324  [0x1042ca620]
+        6       OT::Layout::Common::Coverage::get_coverage(unsigned int) const  (in sofel-diverse-char-research) + 0  [0x1042fa4f8]
+        5       _realloc  (in libsystem_malloc.dylib) + 456  [0x1a0385358]
+        5       gray_conic_to  (in sofel-diverse-char-research) + 176  [0x1042ca58c]
+
+Sort by top of stack, same collapsed (when >= 5):
+        gray_render_line  (in sofel-diverse-char-research)        1155
+        gray_convert_glyph  (in sofel-diverse-char-research)        290
+        rcanvas_composite  (in sofel-diverse-char-research)        256
+        gray_conic_to  (in sofel-diverse-char-research)        156
+        TT_Load_Simple_Glyph  (in sofel-diverse-char-research)        89
+        _xzm_xzone_malloc_tiny  (in libsystem_malloc.dylib)        62
+        ft_glyphslot_preset_bitmap  (in sofel-diverse-char-research)        61
+        FT_Outline_Decompose  (in sofel-diverse-char-research)        57
+        gray_line_to  (in sofel-diverse-char-research)        57
+        _platform_memmove  (in libsystem_platform.dylib)        50
+        TT_Process_Simple_Glyph  (in sofel-diverse-char-research)        42
+        OT::Layout::GSUB_impl::LigatureSet<OT::Layout::SmallTypes>::sanitize(hb_sanitize_context_t*) const  (in sofel-diverse-char-research)        36
+        _xzm_free_main  (in libsystem_malloc.dylib)        33
+        FT_Done_Face  (in sofel-diverse-char-research)        26
+        tt_cmap12_char_index  (in sofel-diverse-char-research)        25
+        OT::Layout::Common::Coverage::get_coverage(unsigned int) const  (in sofel-diverse-char-research)        24
+        _platform_memset  (in libsystem_platform.dylib)        24
+        FT_Outline_Get_CBox  (in sofel-diverse-char-research)        23
+        _hb_face_for_data_reference_table(hb_face_t*, unsigned int, void*)  (in sofel-diverse-char-research)        23
+        FT_Outline_Translate  (in sofel-diverse-char-research)        22
+        rhb_ft_render_string  (in sofel-diverse-char-research)        21
+        FT_GlyphLoader_Add  (in sofel-diverse-char-research)        19
+        tt_glyph_load  (in sofel-diverse-char-research)        19
+        apply_forward(OT::hb_ot_apply_context_t*, OT::hb_ot_layout_lookup_accelerator_t const&)  (in sofel-diverse-char-research)        18
+        OT::GSUBGPOS::accelerator_t<OT::Layout::GPOS>::~accelerator_t()  (in sofel-diverse-char-research)        17
+        _free  (in libsystem_malloc.dylib)        16
+        _hb_ot_shape  (in sofel-diverse-char-research)        16
+        tt_cmap12_validate  (in sofel-diverse-char-research)        16
+        FT_Load_Glyph  (in sofel-diverse-char-research)        15
+        _platform_strstr  (in libsystem_platform.dylib)        14
+        gray_move_to  (in sofel-diverse-char-research)        14
+        compute_glyph_metrics  (in sofel-diverse-char-research)        13
+        FT_Stream_ReadFields  (in sofel-diverse-char-research)        12
+        hb_ot_map_t::apply<GPOSProxy>(GPOSProxy const&, hb_ot_shape_plan_t const*, hb_font_t*, hb_buffer_t*) const  (in sofel-diverse-char-research)        11
+        tt_face_get_location  (in sofel-diverse-char-research)        11
+        OT::Layout::GPOS_impl::PairPosFormat2_4<OT::Layout::SmallTypes>::sanitize(hb_sanitize_context_t*) const  (in sofel-diverse-char-research)        9
+        hb_ot_shape_plan_t::init0(hb_face_t*, hb_shape_plan_key_t const*)  (in sofel-diverse-char-research)        9
+        FT_Stream_EnterFrame  (in sofel-diverse-char-research)        8
+        OT::hb_accelerate_subtables_context_t::apply_to<OT::Layout::GPOS_impl::MarkBasePosFormat1_2<OT::Layout::SmallTypes>>(void const*, OT::hb_ot_apply_context_t*, void*)  (in sofel-diverse-char-research)        8
+        OT::skipping_iterator_t<OT::hb_ot_apply_context_t>::prev(unsigned int*)  (in sofel-diverse-char-research)        8
+        tt_cmap4_validate  (in sofel-diverse-char-research)        8
+        <deduplicated_symbol>  (in libsystem_malloc.dylib)        7
+        _hb_ot_shape_normalize(hb_ot_shape_plan_t const*, hb_buffer_t*, hb_font_t*)  (in sofel-diverse-char-research)        7
+        _xzm_chunk_list_slot_push  (in libsystem_malloc.dylib)        7
+        ft_smooth_render  (in sofel-diverse-char-research)        7
+        AAT::LookupSegmentArray<OT::NumType<true, unsigned short, 2u>>::collect_glyphs_filtered<hb_bit_set_t, hb_bit_page_t>(hb_bit_set_t&, void const*, hb_bit_page_t const&) const  (in sofel-diverse-char-research)        6
+        OUTLINED_FUNCTION_218  (in sofel-diverse-char-research)        6
+        OUTLINED_FUNCTION_659  (in sofel-diverse-char-research)        6
+        __sigaltstack  (in libsystem_kernel.dylib)        6
+        _xzm_chunk_list_pop  (in libsystem_malloc.dylib)        6
+        hb_ot_map_builder_t::compile(hb_ot_map_t&, hb_ot_shape_plan_key_t const&)  (in sofel-diverse-char-research)        6
+        setup_masks_use(hb_ot_shape_plan_t const*, hb_buffer_t*, hb_font_t*)  (in sofel-diverse-char-research)        6
+        xzm_malloc_zone_malloc_type_realloc  (in libsystem_malloc.dylib)        6
+        AAT::StateTable<AAT::ExtendedTypes, AAT::LigatureEntry<true>::EntryData>::sanitize(hb_sanitize_context_t*, unsigned int*) const  (in sofel-diverse-char-research)        5
+        AAT::kern_subtable_accelerator_data_t::operator=(AAT::kern_subtable_accelerator_data_t&&)  (in sofel-diverse-char-research)        5
+        _RINvCs5egwmYlBdnx_27sofel_diverse_char_research31run_hb_ft_string_with_workspaceKb0_EB2_  (in sofel-diverse-char-research)        5
+        _malloc_zone_realloc  (in libsystem_malloc.dylib)        5
+        ft_alloc  (in sofel-diverse-char-research)        5
+        hb_ucd_script(hb_unicode_funcs_t*, unsigned int, void*)  (in sofel-diverse-char-research)        5
+        setup_syllables_use(hb_ot_shape_plan_t const*, hb_font_t*, hb_buffer_t*)  (in sofel-diverse-char-research)        5
+
+Binary Images:
+       0x10401c000 -        0x10440d2e7 +sofel-diverse-char-research (0) <ADD7D1CD-FE89-3024-910B-B6AE2184F3BE> /Users/*/sofel-diverse-char-research
+       0x10452c000 -        0x10453ffff +libz.1.3.2.dylib (0) <B36E9781-9884-344E-A05D-22F86753F201> /Volumes/*/libz.1.3.2.dylib
+       0x10454c000 -        0x10457bff3 +libpng16.16.dylib (0) <CC8D2383-D596-3983-A8CB-92322DF6F286> /Volumes/*/libpng16.16.dylib
+       0x1a00d4000 -        0x1a01235f7  libobjc.A.dylib (973.1) <C0680DF6-9900-3C29-A071-95A031686EF8> /usr/lib/libobjc.A.dylib
+       0x1a0124000 -        0x1a012e23f  libsharedcache.dylib (0) <117C1ED6-AE11-3D9E-B05B-844F35395552> /usr/lib/libsharedcache.dylib
+       0x1a012f000 -        0x1a0155d3b  libdyld.dylib (27062) <62863BCA-DD60-3D32-A9DB-89099BA6F3D7> /usr/lib/system/libdyld.dylib
+       0x1a0156000 -        0x1a02156e3  dyld (1.0.0 - 27062) <D341DDCB-7969-3A9C-8E03-0CF4751398A9> /usr/lib/dyld
+       0x1a0216000 -        0x1a021901f  libsystem_blocks.dylib (98.1) <6F304731-D95D-3501-B4AD-F2934F7F2446> /usr/lib/system/libsystem_blocks.dylib
+       0x1a021a000 -        0x1a026f0df  libxpc.dylib (3298.1.1) <0791121F-B5FC-3F84-BF04-115E86D2D882> /usr/lib/system/libxpc.dylib
+       0x1a0270000 -        0x1a028fc13  libsystem_trace.dylib (1966.1.1) <B48A8E3E-A12A-3342-8321-428B555E965E> /usr/lib/system/libsystem_trace.dylib
+       0x1a0290000 -        0x1a0344f27  libcorecrypto.dylib (2109.0.22) <807AA6C9-5D8A-3CA5-B4CE-FACE5296EF6A> /usr/lib/system/libcorecrypto.dylib
+       0x1a0345000 -        0x1a039ac5f  libsystem_malloc.dylib (886.0.8) <2339CB57-FE5A-3154-A206-A76059C749EB> /usr/lib/system/libsystem_malloc.dylib
+       0x1a039b000 -        0x1a03e119f  libdispatch.dylib (1605.0.2) <022BF08F-0B3A-3225-9E65-16D1553CE90D> /usr/lib/system/libdispatch.dylib
+       0x1a03e2000 -        0x1a03e4d2b  libsystem_featureflags.dylib (108) <20C1CAB2-1F13-3426-8146-9CAE9FF2A33D> /usr/lib/system/libsystem_featureflags.dylib
+       0x1a03e5000 -        0x1a0467ca3  libsystem_c.dylib (1786.0.3) <FBA7B23E-AA60-3A90-9AA4-A7A2E0AD63EE> /usr/lib/system/libsystem_c.dylib
+       0x1a0468000 -        0x1a04fd033  libc++.1.dylib (2200.27) <1E9BA4AA-B5DA-3CF3-80AC-4B880049573F> /usr/lib/libc++.1.dylib
+       0x1a04fe000 -        0x1a0517eff  libc++abi.dylib (2200.27) <A21743EE-6E1C-3E74-97EA-7AF793DE4BDF> /usr/lib/libc++abi.dylib
+       0x1a0518000 -        0x1a05569ab  libsystem_kernel.dylib (13432.1.9) <F63BF418-8F75-34A4-AAF1-8CAF2B9B6A05> /usr/lib/system/libsystem_kernel.dylib
+       0x1a0557000 -        0x1a056391b  libsystem_pthread.dylib (553.0.1) <5A1828C3-CBC2-3B85-BD07-C8ED10021A41> /usr/lib/system/libsystem_pthread.dylib
+       0x1a0564000 -        0x1a056d4f3  libsystem_platform.dylib (402.0.1.0.1) <080E4444-A0FB-3913-9756-4E470015F32F> /usr/lib/system/libsystem_platform.dylib
+       0x1a056e000 -        0x1a059c903  libsystem_info.dylib (603) <BC387AEB-1CEF-3513-92D7-D7F913596711> /usr/lib/system/libsystem_info.dylib
+       0x1a46c6000 -        0x1a46cfb13  libsystem_darwin.dylib (1786.0.3) <4E66C888-993C-3E6A-A8DA-A949C01C5B67> /usr/lib/system/libsystem_darwin.dylib
+       0x1a4b20000 -        0x1a4b31b8b  libsystem_notify.dylib (368) <58FD36D8-37A7-311C-80F2-8E64DD8710CF> /usr/lib/system/libsystem_notify.dylib
+       0x1a6c7d000 -        0x1a6c97d93  libsystem_networkextension.dylib (2340.1.2) <22E1D190-486F-324F-ABA4-F36AB841BFE9> /usr/lib/system/libsystem_networkextension.dylib
+       0x1a6d25000 -        0x1a6d3c247  libsystem_asl.dylib (409) <B4D449B7-A821-3A9A-8019-E917B291F10A> /usr/lib/system/libsystem_asl.dylib
+       0x1a7cd0000 -        0x1a7cd0f2f  libobjcMsgSend.dylib (973.1) <41179EDE-DC97-3BBE-8848-6400D12C1436> /usr/lib/objc/libobjcMsgSend.dylib
+       0x1a8e1c000 -        0x1a8e23edf  libsystem_symptoms.dylib (2394.0.4) <60EE7884-9F4E-3184-A6AC-FA40A7A0297D> /usr/lib/system/libsystem_symptoms.dylib
+       0x1ad1b4000 -        0x1ad1eeaeb  libsystem_containermanager.dylib (833.0.8.0.1) <08A57205-555D-3792-8931-9D5B585AF326> /usr/lib/system/libsystem_containermanager.dylib
+       0x1ae807000 -        0x1ae80b317  libsystem_configuration.dylib (1446) <F3EB66A7-7A24-3AE5-B6E8-9A37BB00F119> /usr/lib/system/libsystem_configuration.dylib
+       0x1ae80c000 -        0x1ae812e03  libsystem_sandbox.dylib (3051.0.52) <1E892B56-092E-3832-BDE3-DCE356D7A4FA> /usr/lib/system/libsystem_sandbox.dylib
+       0x1afcd0000 -        0x1afcd0f2f  libobjcMsgSend1.dylib (973.1) <B40D9B2A-E1EE-37ED-8004-711A1F263DE1> /usr/lib/objc/libobjcMsgSend1.dylib
+       0x1b03f0000 -        0x1b03f2f93  libquarantine.dylib (217.0.4) <7FD4AE22-86EF-382B-83F5-ADF9336C1160> /usr/lib/system/libquarantine.dylib
+       0x1b0b02000 -        0x1b0b081e7  libsystem_coreservices.dylib (203) <57248E07-11A5-3857-918E-4A3A63B69FE8> /usr/lib/system/libsystem_coreservices.dylib
+       0x1b10bb000 -        0x1b10c9b87  libz.1.dylib (105) <09881E57-159D-3E5F-B9EB-B708249AC31E> /usr/lib/libz.1.dylib
+       0x1b10ca000 -        0x1b1107b27  libsystem_m.dylib (3326.0.1) <A3FB340F-3ED5-30F4-8B64-9D5860F64D35> /usr/lib/system/libsystem_m.dylib
+       0x1b1109000 -        0x1b110c4f7  libmacho.dylib (27062) <50DEADEC-3E99-3519-AFC3-4A3FEB3F14C3> /usr/lib/system/libmacho.dylib
+       0x1b1126000 -        0x1b1132707  libcommonCrypto.dylib (600041) <41C99F45-C5E6-39DB-B1F2-A1BEA9D242A4> /usr/lib/system/libcommonCrypto.dylib
+       0x1b1133000 -        0x1b113cc87  libunwind.dylib (2200.5) <3070AB81-B082-39E8-8A00-EF88DDE9AC47> /usr/lib/system/libunwind.dylib
+       0x1b1144000 -        0x1b114e7eb  libcopyfile.dylib (260.0.3) <72D95AF9-BF5E-3A84-81A6-BCC5BDB99857> /usr/lib/system/libcopyfile.dylib
+       0x1b114f000 -        0x1b11528bf  libcompiler_rt.dylib (103.4) <DFB5CE7F-A36E-36AA-BECE-1392D3D43607> /usr/lib/system/libcompiler_rt.dylib
+       0x1b1153000 -        0x1b1158077  libsystem_collections.dylib (1786.0.3) <1E8022D4-5A37-3A7A-8936-603E6FA88358> /usr/lib/system/libsystem_collections.dylib
+       0x1b1159000 -        0x1b115bf1f  libsystem_secinit.dylib (182) <DE037464-4C5D-3E96-A33F-2A4557CC6A20> /usr/lib/system/libsystem_secinit.dylib
+       0x1b115c000 -        0x1b115e97f  libremovefile.dylib (96) <E6E6DFCF-6B2C-3F30-A59D-816CAB1190CE> /usr/lib/system/libremovefile.dylib
+       0x1b115f000 -        0x1b115fe27  libkeymgr.dylib (31) <5EC997EF-3ADA-360B-9FCD-5F940C83FA4E> /usr/lib/system/libkeymgr.dylib
+       0x1b1160000 -        0x1b1168af7  libsystem_dnssd.dylib (3111.0.5.0.1) <DE22096F-1E5B-3D6E-8164-771582DD6391> /usr/lib/system/libsystem_dnssd.dylib
+       0x1b1169000 -        0x1b116df1b  libcache.dylib (95) <80BAE197-E285-3F6E-A1EE-B77FE37D7E5D> /usr/lib/system/libcache.dylib
+       0x1b116e000 -        0x1b116f8f3  libSystem.B.dylib (1359) <4FDC9AA6-B344-37FE-B8C6-A4C94A038F57> /usr/lib/libSystem.B.dylib
+       0x1b7cd0000 -        0x1b7cd0f2f  libobjcMsgSend2.dylib (973.1) <BD27A84B-C9AE-3282-BBEA-3B6119837B5A> /usr/lib/objc/libobjcMsgSend2.dylib
+       0x1bfcd0000 -        0x1bfcd0f2f  libobjcMsgSend3.dylib (973.1) <C0860D68-DDFC-3BD7-8B06-DB0645CBBED4> /usr/lib/objc/libobjcMsgSend3.dylib
+       0x1c7cd0000 -        0x1c7cd0f2f  libobjcMsgSend4.dylib (973.1) <A6153BF5-622B-3B01-81B6-F64A365EF613> /usr/lib/objc/libobjcMsgSend4.dylib
+       0x1cfcd0000 -        0x1cfcd0f2f  libobjcMsgSend5.dylib (973.1) <3913A71C-B29A-3AEA-820B-BEC40AC1861A> /usr/lib/objc/libobjcMsgSend5.dylib
+       0x1d7cd0000 -        0x1d7cd0f2f  libobjcMsgSend6.dylib (973.1) <9BC523A3-E167-3F6C-8CAE-0F3EBA671791> /usr/lib/objc/libobjcMsgSend6.dylib
+       0x1dfcd0000 -        0x1dfcd0f2f  libobjcMsgSend7.dylib (973.1) <248B7BCE-5B4C-34C7-A340-43D5228628C5> /usr/lib/objc/libobjcMsgSend7.dylib
+       0x1e7cd0000 -        0x1e7cd0f2f  libobjcMsgSend8.dylib (973.1) <3E041BAD-A8E8-3069-B741-78CD1A45B176> /usr/lib/objc/libobjcMsgSend8.dylib
+       0x1efcd0000 -        0x1efcd0f2f  libobjcMsgSend9.dylib (973.1) <34A67969-21A0-39D6-BB81-8FDA5A2409DB> /usr/lib/objc/libobjcMsgSend9.dylib
+       0x1f7cd0000 -        0x1f7cd0f2f  libobjcMsgSend10.dylib (973.1) <678186C0-8EAD-3B35-8CBB-00285B41E4A0> /usr/lib/objc/libobjcMsgSend10.dylib
+       0x1ffcd0000 -        0x1ffcd0f2f  libobjcMsgSend11.dylib (973.1) <E05CB08C-E956-36FA-8967-AE8E346A8D2C> /usr/lib/objc/libobjcMsgSend11.dylib
+       0x227cd0000 -        0x227cd0f2f  libobjcMsgSend12.dylib (973.1) <10AB03AA-FF1F-3FDC-9DFB-BFC40042C501> /usr/lib/objc/libobjcMsgSend12.dylib
+       0x22fcd0000 -        0x22fcd0f2f  libobjcMsgSend13.dylib (973.1) <ABF53427-FA6F-3D0D-8F9D-7AD795CA5C92> /usr/lib/objc/libobjcMsgSend13.dylib
+       0x237cd0000 -        0x237cd0f2f  libobjcMsgSend14.dylib (973.1) <9A844C46-A6DA-34D4-8EBF-2AD775C30684> /usr/lib/objc/libobjcMsgSend14.dylib
+       0x23fcd0000 -        0x23fcd0f2f  libobjcMsgSend15.dylib (973.1) <7C995666-2B2D-3284-AA0A-EBF7C922838E> /usr/lib/objc/libobjcMsgSend15.dylib
+       0x247cd0000 -        0x247cd0f2f  libobjcMsgSend16.dylib (973.1) <B6C0E14B-53AE-3E22-9ED5-1729C49F46F2> /usr/lib/objc/libobjcMsgSend16.dylib
+       0x24fcd0000 -        0x24fcd0f2f  libobjcMsgSend17.dylib (973.1) <07B4CF85-251B-301B-832B-20B315A59E19> /usr/lib/objc/libobjcMsgSend17.dylib
+       0x257cd0000 -        0x257cd0f2f  libobjcMsgSend18.dylib (973.1) <43E575B7-04DB-3999-A633-1A3B638BA6E3> /usr/lib/objc/libobjcMsgSend18.dylib
+       0x25fcd0000 -        0x25fcd0f2f  libobjcMsgSend19.dylib (973.1) <736F4D85-76F7-3B28-8D87-C07E8F7A0EF4> /usr/lib/objc/libobjcMsgSend19.dylib
+       0x267cd0000 -        0x267cd0f2f  libobjcMsgSend20.dylib (973.1) <74E67C8B-6BCA-3184-A18E-A97F370052C6> /usr/lib/objc/libobjcMsgSend20.dylib
+       0x26fcd0000 -        0x26fcd0f2f  libobjcMsgSend21.dylib (973.1) <CC0D732F-98E7-3888-9E15-70984DA2FB04> /usr/lib/objc/libobjcMsgSend21.dylib
+       0x277cd0000 -        0x277cd0f2f  libobjcMsgSend22.dylib (973.1) <85A60286-5DE3-32BA-B18C-2A498B065C88> /usr/lib/objc/libobjcMsgSend22.dylib
+       0x27fcd0000 -        0x27fcd0f2f  libobjcMsgSend23.dylib (973.1) <5452A0D2-6B19-39BE-ADDD-80B7BCDE3A98> /usr/lib/objc/libobjcMsgSend23.dylib
+       0x287cd0000 -        0x287cd0f2f  libobjcMsgSend24.dylib (973.1) <94BBF2D6-722B-350D-8557-4D25A8E8D53A> /usr/lib/objc/libobjcMsgSend24.dylib
+       0x28fcd0000 -        0x28fcd0f2f  libobjcMsgSend25.dylib (973.1) <35481387-5A8E-3AE4-86A6-94CEB3CC8726> /usr/lib/objc/libobjcMsgSend25.dylib
+       0x2a7cd0000 -        0x2a7cd0f2f  libobjcMsgSend26.dylib (973.1) <9E0C8664-E7F4-39D1-AAFC-BD92B255E4E8> /usr/lib/objc/libobjcMsgSend26.dylib
+       0x2afcd0000 -        0x2afcd0f2f  libobjcMsgSend27.dylib (973.1) <FD424935-55A9-3650-955A-EED3441A1D19> /usr/lib/objc/libobjcMsgSend27.dylib
+       0x2b7cd0000 -        0x2b7cd0f2f  libobjcMsgSend28.dylib (973.1) <09BA7B97-7DF7-3C7F-932A-B6847662FC49> /usr/lib/objc/libobjcMsgSend28.dylib
+       0x2bfcd0000 -        0x2bfcd0f2f  libobjcMsgSend29.dylib (973.1) <36D5BA3F-2139-30B0-8558-556764BE9813> /usr/lib/objc/libobjcMsgSend29.dylib
+       0x2c7cd0000 -        0x2c7cd0f2f  libobjcMsgSend30.dylib (973.1) <9F05564A-9D12-372C-98FC-E9F0E6BE4F04> /usr/lib/objc/libobjcMsgSend30.dylib
+       0x2cc9ea000 -        0x2cc9f0fe5  libRosetta.dylib (385) <E359944B-D230-33F9-A04E-0C3B17C3326E> /usr/lib/libRosetta.dylib
+       0x2cd3d9000 -        0x2cd3dc75b  libsystem_darwindirectory.dylib (129.0.1) <61264923-2AA5-3658-B8C4-550C71E9D4B3> /usr/lib/system/libsystem_darwindirectory.dylib
+       0x2cd3dd000 -        0x2cd3e7d9b  libsystem_eligibility.dylib (446.1.3) <EDDE8E9C-A2CF-3931-BBB3-321CB852EB30> /usr/lib/system/libsystem_eligibility.dylib
+       0x2cd3e8000 -        0x2cd3f142b  libsystem_sanitizers.dylib (32) <7138ED99-7AA0-34EA-B35B-20EF6ADB1EED> /usr/lib/system/libsystem_sanitizers.dylib
+       0x2cd3f2000 -        0x2cd3f2a13  libsystem_trial.dylib (511) <6AE48824-EC44-3A8C-B501-BE57DBE892E7> /usr/lib/system/libsystem_trial.dylib
+       0x2cfcd0000 -        0x2cfcd0f2f  libobjcMsgSend31.dylib (973.1) <0985E20F-78C3-3466-A2B2-DBB95F7104A3> /usr/lib/objc/libobjcMsgSend31.dylib
+       0x2d7cd0000 -        0x2d7cd0f2f  libobjcMsgSend32.dylib (973.1) <0D309D58-D576-3E5D-AD4B-6D55AB491702> /usr/lib/objc/libobjcMsgSend32.dylib
+       0x2dfcd0000 -        0x2dfcd0f2f  libobjcMsgSend33.dylib (973.1) <346E0484-48FA-369B-8A64-93B5F5341CFE> /usr/lib/objc/libobjcMsgSend33.dylib
+       0x2e7cd0000 -        0x2e7cd0f2f  libobjcMsgSend34.dylib (973.1) <6A31F809-BCBE-3E01-A367-E91FDACCE324> /usr/lib/objc/libobjcMsgSend34.dylib

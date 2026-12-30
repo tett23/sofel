@@ -1,0 +1,9 @@
+0309 isolated tree: .worktrees/hb-ft-2x-combined-ft-individual
+CARGO_INCREMENTAL=0 cargo test --offline -j2 -p sofel-outline --lib autofit --target-dir target/paired-generic --quiet
+  running 12 tests; 11 dots, then adr0172_i6_adr0174_i2_face_loads_reuse_the_slot running over 60 seconds; Ctrl-C; exit 130. This run did not pass as a whole.
+CARGO_INCREMENTAL=0 cargo test --offline -j2 -p sofel-outline --lib autofit --target-dir target/paired-generic -- --skip adr0172_i6_adr0174_i2_face_loads_reuse_the_slot
+  11 passed, 0 failed, 66 filtered out; 5.49 s; exit 0.
+CARGO_INCREMENTAL=0 cargo test --offline -j2 -p sofel-raster --test points --target-dir target/paired-generic --quiet
+  2 passed, 0 failed, 0 ignored; 13.61 s; exit 0. Includes random_outlines_match_the_pen, 60,000 random outlines.
+patch -R --dry-run -p1 < ../../docs/research/2026-12-30-hb-ft-2x/combined-ft-individual-trial.patch
+  16 files checked; exit 0.

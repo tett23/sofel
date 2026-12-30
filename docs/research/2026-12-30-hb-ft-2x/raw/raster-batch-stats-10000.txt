@@ -1,0 +1,4 @@
+Corpus loaded in 31.97s: 448 files, 971 faces (1 non-outline/non-color skipped), 72632 unique cps, 142 scripts, 1400 unique color cps
+PROFILE_READY pid=54034 mode=string_plan_reuse reuse=true N=10000 seed=5836172535872919168 plans=314 prepare_ns=79408331
+PROFILE_DONE mode=string_plan_reuse iters=0 hits=283 misses=314 prepare_ns=79408331
+RASTER_BATCH_STATS DirectWalkStats { segments: 579505, batches: 148272, lane_slots: 1764716, active_steps: 1172104, step_collisions: 102754 }

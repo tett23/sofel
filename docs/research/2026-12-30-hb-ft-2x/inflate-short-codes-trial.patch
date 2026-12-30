@@ -1,0 +1,208 @@
+--- a/crates/sofel-inflate/src/blocks.rs
++++ b/crates/sofel-inflate/src/blocks.rs
+@@ -150,7 +150,65 @@
+             index = index.saturating_add(u32::from(count));
+         }
+         Err(Error::Invalid)
++    }
++}
++
++/// Eight-bit lookahead for canonical codes of length at most eight.
++/// Zero means that the sequential decoder must handle this prefix.
++struct ShortTable([u16; 256]);
++
++impl ShortTable {
++    const fn build_ref(tree: TreeRef<'_>) -> Self {
++        let mut table = [0u16; 256];
++        let mut first = 0u32;
++        let mut index = 0usize;
++        let mut length = 1usize;
++        while length <= 8 {
++            let count = tree.counts[length] as usize;
++            let mut offset = 0usize;
++            while offset < count {
++                let mut code = first + offset as u32;
++                let mut reversed = 0usize;
++                let mut bit = 0usize;
++                while bit < length {
++                    reversed = (reversed << 1) | (code as usize & 1);
++                    code >>= 1;
++                    bit += 1;
++                }
++                let entry = ((length as u16) << 9) | tree.symbols[index + offset];
++                let mut suffix = 0usize;
++                while suffix < (1usize << (8 - length)) {
++                    table[reversed | (suffix << length)] = entry;
++                    suffix += 1;
++                }
++                offset += 1;
++            }
++            index += count;
++            first = (first + count as u32) << 1;
++            length += 1;
++        }
++        Self(table)
+     }
++
++    #[inline]
++    fn symbol(&self, tree: TreeRef<'_>, bits: &mut Bits<'_>) -> Result<u16> {
++        // Inspect the next byte without advancing `rest`. A short EOB may
++        // precede a stored block or wrapper checksum in that same byte.
++        let prefix = if bits.available >= 8 {
++            bits.pending as u8
++        } else if let Some(&next) = bits.rest.first() {
++            (bits.pending | (u32::from(next) << bits.available)) as u8
++        } else {
++            return tree.symbol(bits);
++        };
++        let entry = self.0[usize::from(prefix)];
++        if entry == 0 {
++            return tree.symbol(bits);
++        }
++        let length = (entry >> 9) as u8;
++        let _ = bits.take(length)?;
++        Ok(entry & 0x01ff)
++    }
+ }
+ 
+ #[allow(clippy::indexing_slicing)] // Loop bounds stay within the 288-element array.
+@@ -179,8 +237,16 @@
+     }
+ }
+ 
+-static FIXED_LIT: Tree<288> = fixed_tree(fixed_lit_lengths());
+-static FIXED_DIST: Tree<32> = fixed_tree([5; 32]);
++const FIXED_LIT: Tree<288> = fixed_tree(fixed_lit_lengths());
++const FIXED_DIST: Tree<32> = fixed_tree([5; 32]);
++const FIXED_LIT_SHORT: ShortTable = ShortTable::build_ref(TreeRef {
++    counts: &FIXED_LIT.counts,
++    symbols: &FIXED_LIT.symbols,
++});
++const FIXED_DIST_SHORT: ShortTable = ShortTable::build_ref(TreeRef {
++    counts: &FIXED_DIST.counts,
++    symbols: &FIXED_DIST.symbols,
++});
+ const _: () = assert!(matches!(
+     Tree::<288>::build_raw(&fixed_lit_lengths()),
+     Ok((_, 0, 288))
+@@ -243,6 +309,8 @@
+     bits: &mut Bits<'_>,
+     lit: TreeRef<'_>,
+     dist: TreeRef<'_>,
++    lit_short: &ShortTable,
++    dist_short: &ShortTable,
+     out: &mut Vec<u8>,
+     limit: usize,
+     start: usize,
+@@ -253,7 +321,7 @@
+         131, 163, 195, 227, 258,
+     ];
+     loop {
+-        let code = lit.symbol(bits)?;
++        let code = lit_short.symbol(lit, bits)?;
+         match code {
+             0..=255 => {
+                 if out.len() >= limit {
+@@ -273,7 +341,7 @@
+                 let length = usize::from(base).saturating_add(
+                     bits.take(u8::try_from(extra).map_err(|_| Error::Invalid)?)? as usize,
+                 );
+-                let code = dist.symbol(bits)?;
++                let code = dist_short.symbol(dist, bits)?;
+                 if code >= 30 {
+                     return Err(Error::Invalid);
+                 }
+@@ -349,6 +417,8 @@
+                     &mut bits,
+                     FIXED_LIT.as_ref(),
+                     FIXED_DIST.as_ref(),
++                    &FIXED_LIT_SHORT,
++                    &FIXED_DIST_SHORT,
+                     out,
+                     limit,
+                     start,
+@@ -357,10 +427,14 @@
+             }
+             2 => {
+                 let (lit, dist) = dynamic(&mut bits)?;
++                let lit_short = ShortTable::build_ref(lit.as_ref());
++                let dist_short = ShortTable::build_ref(dist.as_ref());
+                 compressed(
+                     &mut bits,
+                     lit.as_ref(),
+                     dist.as_ref(),
++                    &lit_short,
++                    &dist_short,
+                     out,
+                     limit,
+                     start,
+@@ -456,3 +530,69 @@
+         assert_eq!(Tree::<32>::new(&single, false).err(), Some(Error::Invalid));
+     }
+ }
++
++#[cfg(test)]
++mod adr0274_tests {
++    use super::*;
++
++    #[test]
++    fn root_adr0274_i1_short_table_matches_sequential() {
++        let mut single = [0u8; 32];
++        single[0] = 1;
++        let single = Tree::<32>::new(&single, false).unwrap();
++        for tree in [FIXED_LIT.as_ref(), FIXED_DIST.as_ref(), single.as_ref()] {
++            let table = ShortTable::build_ref(tree);
++            for byte in 0..=255u8 {
++                let input = [byte, 0, 0];
++                let mut slow = Bits {
++                    rest: &input,
++                    pending: 0,
++                    available: 0,
++                };
++                let mut fast = Bits {
++                    rest: &input,
++                    pending: 0,
++                    available: 0,
++                };
++                assert_eq!(
++                    table.symbol(tree, &mut fast),
++                    tree.symbol(&mut slow),
++                    "byte={byte}"
++                );
++                assert_eq!(
++                    (fast.pending, fast.available, fast.rest.len()),
++                    (slow.pending, slow.available, slow.rest.len()),
++                    "byte={byte}"
++                );
++            }
++        }
++    }
++
++    #[test]
++    fn root_adr0274_i2_short_tail_uses_original_length() {
++        let mut single = [0u8; 32];
++        single[0] = 1;
++        let tree = Tree::<32>::new(&single, false).unwrap();
++        let table = ShortTable::build_ref(tree.as_ref());
++        let mut bits = Bits {
++            rest: &[],
++            pending: 0,
++            available: 1,
++        };
++        assert_eq!(table.symbol(tree.as_ref(), &mut bits), Ok(0));
++        assert_eq!(bits.available, 0);
++        let mut bits = Bits {
++            rest: &[],
++            pending: 0,
++            available: 7,
++        };
++        assert_eq!(FIXED_LIT_SHORT.symbol(FIXED_LIT.as_ref(), &mut bits), Ok(256));
++        assert_eq!(bits.available, 0);
++        let mut bits = Bits {
++            rest: &[],
++            pending: 0,
++            available: 0,
++        };
++        assert_eq!(table.symbol(tree.as_ref(), &mut bits), Err(Error::Invalid));
++    }
++}

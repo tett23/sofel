@@ -1,0 +1,262 @@
+--- a/crates/sofel-outline/src/tt_prepared.rs
++++ b/crates/sofel-outline/src/tt_prepared.rs
+@@ -4,7 +4,7 @@
+ use core::fmt;
+ use core::marker::PhantomData;
+ use core::ptr;
+-use core::sync::atomic::{AtomicPtr, Ordering};
++use core::sync::atomic::{AtomicPtr, AtomicUsize, Ordering};
+ 
+ use super::{HintTarget, OutlineError, Point, Scale, tt_hint};
+ 
+@@ -75,13 +75,37 @@
+ 
+ pub(super) type PreparedSimpleSlot = OnceBoxSlot<Arc<PreparedSimpleCache>>;
+ 
+-const SIMPLE_SLOTS: usize = 1024;
++const SIMPLE_SLOTS: usize = 4096;
+ const SIMPLE_SLOT_BYTES: usize = 3968;
+-
+-/// A fixed admission table: at most about 4 MiB including slot metadata.
++const SIMPLE_TOTAL_BYTES: usize = 4 * 1024 * 1024;
++const SIMPLE_FIXED_OVERHEAD: usize = 128;
++const SIMPLE_ENTRY_OVERHEAD: usize = 64;
++
++/// A direct admission table with a shared 4 MiB retained-byte budget.
+ #[derive(Debug)]
+ pub(super) struct PreparedSimpleCache {
+     slots: [OnceBoxSlot<PreparedSimple>; SIMPLE_SLOTS],
++    used: AtomicUsize,
++}
++
++struct BudgetReservation<'a> {
++    used: &'a AtomicUsize,
++    bytes: usize,
++    committed: bool,
++}
++
++impl BudgetReservation<'_> {
++    fn commit(mut self) {
++        self.committed = true;
++    }
++}
++
++impl Drop for BudgetReservation<'_> {
++    fn drop(&mut self) {
++        if !self.committed {
++            self.used.fetch_sub(self.bytes, Ordering::AcqRel);
++        }
++    }
+ }
+ 
+ #[derive(Debug)]
+@@ -98,6 +122,7 @@
+     pub(super) fn new() -> Self {
+         Self {
+             slots: core::array::from_fn(|_| OnceBoxSlot::new()),
++            used: AtomicUsize::new(0),
+         }
+     }
+ 
+@@ -109,6 +134,34 @@
+         self.slot(glyph)
+             .get()
+             .filter(|entry| entry.glyph == glyph && entry.scale == scale)
++    }
++
++    fn reserve(&self, bytes: usize) -> Option<BudgetReservation<'_>> {
++        let limit = SIMPLE_TOTAL_BYTES
++            .checked_sub(core::mem::size_of::<Self>())?
++            .checked_sub(SIMPLE_FIXED_OVERHEAD)?;
++        let mut current = self.used.load(Ordering::Acquire);
++        loop {
++            let next = current.checked_add(bytes)?;
++            if next > limit {
++                return None;
++            }
++            match self.used.compare_exchange_weak(
++                current,
++                next,
++                Ordering::AcqRel,
++                Ordering::Acquire,
++            ) {
++                Ok(_) => {
++                    return Some(BudgetReservation {
++                        used: &self.used,
++                        bytes,
++                        committed: false,
++                    });
++                }
++                Err(observed) => current = observed,
++            }
++        }
+     }
+ 
+     pub(super) fn store(
+@@ -158,7 +211,13 @@
+             };
+             cached_ends.push(relative);
+         }
+-        slot.get_or_init(|| PreparedSimple {
++        let Some(reserved_bytes) = bytes.checked_add(SIMPLE_ENTRY_OVERHEAD) else {
++            return;
++        };
++        let Some(reservation) = self.reserve(reserved_bytes) else {
++            return;
++        };
++        let (_, published) = slot.publish_with_status(PreparedSimple {
+             glyph,
+             scale,
+             points: cached_points.into_boxed_slice(),
+@@ -166,20 +225,22 @@
+             ends: cached_ends.into_boxed_slice(),
+             overlap,
+         });
++        if published {
++            reservation.commit();
++        }
+     }
+ 
+     #[cfg(test)]
+     pub(super) fn stats(&self) -> (usize, usize) {
+-        let mut entries = 0;
+-        let mut bytes = core::mem::size_of::<Self>();
+-        for entry in self.slots.iter().filter_map(OnceBoxSlot::get) {
+-            entries += 1;
+-            bytes += core::mem::size_of::<PreparedSimple>()
+-                + entry.points.len() * core::mem::size_of::<Point>()
+-                + entry.tags.len()
+-                + entry.ends.len() * core::mem::size_of::<u16>();
+-        }
+-        (entries, bytes)
++        (
++            self.slots
++                .iter()
++                .filter(|slot| slot.get().is_some())
++                .count(),
++            core::mem::size_of::<Self>()
++                + SIMPLE_FIXED_OVERHEAD
++                + self.used.load(Ordering::Acquire),
++        )
+     }
+ }
+ 
+@@ -204,25 +265,30 @@
+ 
+     #[cold]
+     fn publish(&self, candidate: T) -> &T {
++        self.publish_with_status(candidate).0
++    }
++
++    #[cold]
++    fn publish_with_status(&self, candidate: T) -> (&T, bool) {
+         let candidate = Box::into_raw(Box::new(candidate));
+-        let published = match self.value.compare_exchange(
++        let (published, won) = match self.value.compare_exchange(
+             ptr::null_mut(),
+             candidate,
+             Ordering::AcqRel,
+             Ordering::Acquire,
+         ) {
+-            Ok(_) => candidate,
++            Ok(_) => (candidate, true),
+             Err(published) => {
+                 // SAFETY: This was our Box and the failed CAS never
+                 // transferred ownership to the slot.
+                 drop(unsafe { Box::from_raw(candidate) });
+-                published
++                (published, false)
+             }
+         };
+         // SAFETY: A successful CAS installed our initialized Box. A failed
+         // CAS observed the other initialized Box with Acquire. Either stays
+         // allocated until the slot is dropped, beyond this borrow.
+-        unsafe { &*published }
++        (unsafe { &*published }, won)
+     }
+ }
+ 
+@@ -266,7 +332,7 @@
+ 
+     use super::{
+         Arc, HintTarget, NativeSize, NativeSizeSlot, PreparedSimpleCache, PreparedSimpleSlot,
+-        SIMPLE_SLOT_BYTES, SIMPLE_SLOTS, tt_hint,
++        SIMPLE_SLOTS, SIMPLE_TOTAL_BYTES, tt_hint,
+     };
+     use crate::{Font, Point, Scale};
+ 
+@@ -373,6 +439,8 @@
+         assert_eq!(&*hit.tags, &tags);
+         assert_eq!(&*hit.ends, &[1]);
+         assert!(hit.overlap);
++        cache.store(7 + 1024, Scale::Unscaled, &points, &tags, &[1], 0, false);
++        assert!(cache.lookup(7 + 1024, Scale::Unscaled).is_some());
+         assert!(
+             cache
+                 .lookup(
+@@ -402,10 +470,7 @@
+         let large_tags = [0; 600];
+         cache.store(8, Scale::Unscaled, &large, &large_tags, &[599], 0, false);
+         assert!(cache.lookup(8, Scale::Unscaled).is_none());
+-        assert!(
+-            core::mem::size_of::<PreparedSimpleCache>() + SIMPLE_SLOTS * SIMPLE_SLOT_BYTES
+-                < 4 * 1024 * 1024
+-        );
++        assert!(cache.stats().1 <= SIMPLE_TOTAL_BYTES);
+     }
+ 
+     #[test]
+@@ -417,4 +482,52 @@
+         let clone = slot.clone();
+         assert!(Arc::ptr_eq(cache, clone.get().unwrap()));
+     }
+-}
++
++    #[test]
++    fn adr0362_budget_exhaustion_refunds_and_falls_back() {
++        let cache = PreparedSimpleCache::new();
++        let limit = SIMPLE_TOTAL_BYTES
++            - core::mem::size_of::<PreparedSimpleCache>()
++            - super::SIMPLE_FIXED_OVERHEAD;
++        let held = cache.reserve(limit - 1).unwrap();
++        let points = [Point { x: 1, y: 2 }];
++        cache.store(1, Scale::Unscaled, &points, &[1], &[0], 0, false);
++        assert!(cache.lookup(1, Scale::Unscaled).is_none());
++        drop(held);
++        cache.store(1, Scale::Unscaled, &points, &[1], &[0], 0, false);
++        assert!(cache.lookup(1, Scale::Unscaled).is_some());
++        assert!(cache.stats().1 <= SIMPLE_TOTAL_BYTES);
++    }
++
++    #[test]
++    #[cfg(not(target_os = "wasi"))]
++    fn adr0362_concurrent_publish_keeps_only_winner_in_budget() {
++        let cache = PreparedSimpleCache::new();
++        let barrier = Barrier::new(8);
++        let points = [Point { x: 1, y: 2 }; 200];
++        let tags = [1; 200];
++        thread::scope(|scope| {
++            for _ in 0..8 {
++                let cache = &cache;
++                let barrier = &barrier;
++                let points = &points;
++                let tags = &tags;
++                scope.spawn(move || {
++                    barrier.wait();
++                    cache.store(17, Scale::Unscaled, points, tags, &[199], 0, false);
++                });
++            }
++        });
++        let (entries, bytes) = cache.stats();
++        assert_eq!(entries, 1);
++        assert_eq!(
++            bytes,
++            core::mem::size_of::<PreparedSimpleCache>()
++                + super::SIMPLE_FIXED_OVERHEAD
++                + core::mem::size_of::<super::PreparedSimple>()
++                + 200 * (core::mem::size_of::<Point>() + 1)
++                + core::mem::size_of::<u16>()
++                + super::SIMPLE_ENTRY_OVERHEAD
++        );
++    }
++}

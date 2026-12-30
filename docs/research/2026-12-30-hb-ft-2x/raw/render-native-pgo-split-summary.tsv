@@ -1,0 +1,5 @@
+group	rows	chars	font_files	faces
+train	1742	30000	203	338
+heldout	655	11100	200	269
+overlap_font_path	0
+overlap_codepoints	0

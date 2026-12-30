@@ -1,0 +1,87 @@
+--- a/crates/sofel-outline/src/tt_hint.rs
++++ b/crates/sofel-outline/src/tt_hint.rs
+@@ -162,6 +162,84 @@
+ #[cfg(test)]
+ mod tests {
+     use super::*;
++    use std::eprintln;
++
++    #[test]
++    fn root_adr0343_diagnostic_published_id_ranges() {
++        let root = std::env::var("SOFEL_TESTDATA").expect("testdata directory");
++        for (name, path) in [
++            ("Roboto-Regular", "harfbuzz/perf/fonts/Roboto-Regular.ttf"),
++            (
++                "Comfortaa-Regular-new",
++                "harfbuzz/test/subset/data/fonts/Comfortaa-Regular-new.ttf",
++            ),
++            (
++                "NotoNastaliqUrdu-Regular",
++                "harfbuzz/perf/fonts/NotoNastaliqUrdu-Regular.ttf",
++            ),
++            (
++                "RobotoFlex-Variable",
++                "harfbuzz/test/subset/data/fonts/RobotoFlex-Variable.ttf",
++            ),
++            (
++                "SourceSerifVariable-Roman",
++                "harfbuzz/test/subset/data/fonts/SourceSerifVariable-Roman.ttf",
++            ),
++        ] {
++            let bytes = std::fs::read(std::path::Path::new(&root).join(path)).unwrap();
++            let font = sofel_font::Font::new(&bytes, 0).unwrap();
++            for (light, target) in [(false, HintTarget::Normal), (true, HintTarget::Light)] {
++                let (vm, _) =
++                    Interpreter::native(font.default_instance(), 16, target, 40, false).unwrap();
++                let functions = vm.functions.shared.as_deref().map(|body| match body {
++                    SharedBodies::Indexed { bodies, .. } => (
++                        "indexed",
++                        bodies.len(),
++                        bodies.first().map(|(id, _)| *id),
++                        bodies.last().map(|(id, _)| *id),
++                    ),
++                    SharedBodies::Sparse(bodies) => (
++                        "sparse",
++                        bodies.len(),
++                        bodies.first_key_value().map(|(id, _)| *id),
++                        bodies.last_key_value().map(|(id, _)| *id),
++                    ),
++                });
++                if let Some((layout, count, min, max)) = functions {
++                    eprintln!(
++                        "PUBLISHED_IDS font={name} light={light} kind=FDEF layout={layout} count={count} min={min:?} max={max:?}"
++                    );
++                } else {
++                    eprintln!(
++                        "PUBLISHED_IDS font={name} light={light} kind=FDEF layout=none count=0 min=None max=None"
++                    );
++                }
++                let instructions = vm.instructions.shared.as_deref().map(|body| match body {
++                    SharedBodies::Indexed { bodies, .. } => (
++                        "indexed",
++                        bodies.len(),
++                        bodies.first().map(|(id, _)| *id),
++                        bodies.last().map(|(id, _)| *id),
++                    ),
++                    SharedBodies::Sparse(bodies) => (
++                        "sparse",
++                        bodies.len(),
++                        bodies.first_key_value().map(|(id, _)| *id),
++                        bodies.last_key_value().map(|(id, _)| *id),
++                    ),
++                });
++                if let Some((layout, count, min, max)) = instructions {
++                    eprintln!(
++                        "PUBLISHED_IDS font={name} light={light} kind=IDEF layout={layout} count={count} min={min:?} max={max:?}"
++                    );
++                } else {
++                    eprintln!(
++                        "PUBLISHED_IDS font={name} light={light} kind=IDEF layout=none count=0 min=None max=None"
++                    );
++                }
++            }
++        }
++    }
+ 
+     #[test]
+     fn root_adr0343_i1_dense_and_sparse_published_ids() {

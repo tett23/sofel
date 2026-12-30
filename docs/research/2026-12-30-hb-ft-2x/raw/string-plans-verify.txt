@@ -1,0 +1,3 @@
+PLAN_VERIFY N=100 seed=5836172535863019168 equal=true first_different=None old_ns=1599250 cold_ns=950458 warm_ns=616709 cold_misses=6 warm_hits=6 prepare_ns=277375 plan_count=6
+PLAN_VERIFY N=1000 seed=5836172535863919168 equal=true first_different=None old_ns=147073167 cold_ns=70931000 warm_ns=8015917 cold_misses=52 warm_hits=52 prepare_ns=16671209 plan_count=52
+PLAN_VERIFY N=10000 seed=5836172535872919168 equal=true first_different=None old_ns=260988125 cold_ns=207958417 warm_ns=106589583 cold_misses=314 warm_hits=880 prepare_ns=48197859 plan_count=314

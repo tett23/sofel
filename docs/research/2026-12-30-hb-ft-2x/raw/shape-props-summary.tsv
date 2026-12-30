@@ -1,0 +1,30 @@
+font	item	cycles_after_before	cycles_min	cycles_max	instructions_after_before	ft_before	ft_after	hb_before	hb_after
+Mplus1p-Regular	first shaping ja-runs.txt	1.005284	0.966192	1.015515	0.999391			0.631276	0.622027
+Mplus1p-Regular	first shaping ja-runs.txt TTB	0.996010	0.939083	1.002728	0.997560			1.072121	1.067864
+Mplus1p-Regular	shaping ja-runs.txt	1.005342	0.933641	1.104171	1.003608			1.246512	1.218410
+Mplus1p-Regular	shaping ja-runs.txt TTB	1.027351	0.980168	1.031421	1.002468			1.421784	1.440954
+NotoSansDevanagari-Regular	first shaping hi-words.txt	1.006888	0.981360	1.025653	0.999726			0.570868	0.560357
+NotoSansDevanagari-Regular	shaping hi-words.txt	0.940633	0.890718	1.052485	0.998207			1.678235	1.537728
+Roboto-Regular	first shaping en-words.txt	0.982864	0.980870	0.997701	0.999371			0.329524	0.328787
+Roboto-Regular	shaping en-words.txt	0.966190	0.928956	1.005206	0.998013			1.327025	1.316174
+SourceSerifVariable-Roman	first shaping react-dom.txt	1.011420	1.004989	1.013176	0.999405			0.594190	0.597588
+SourceSerifVariable-Roman	shaping react-dom.txt	1.002285	0.945113	1.027972	1.000575			1.212334	1.203504
+SourceSerifVariable-Roman	shaping react-dom.txt wght=500	0.983683	0.960300	1.046256	1.000366			1.122716	1.148217
+extra/amstelvar	first shaping role-default-und	1.009025	0.982664	1.010191	0.997973			0.248590	0.248326
+extra/amstelvar	shaping role-default-und	1.019190	1.011348	1.019258	1.001630			1.434251	1.467758
+extra/arabic	first shaping role-default-und	1.021206	1.019886	1.077166	1.000947			1.172359	1.185488
+extra/arabic	shaping role-default-und	0.988925	0.982844	0.990447	0.999965			1.718740	1.679313
+extra/balinese	first shaping role-default-und	0.995366	0.993451	0.998146	0.999359			1.680590	1.674362
+extra/balinese	shaping role-default-und	0.996817	0.970209	1.026293	0.999643			0.642419	0.636032
+extra/devanagari	first shaping role-default-und	0.982067	0.969192	1.013557	1.000397			0.090832	0.090594
+extra/devanagari	shaping role-default-und	0.994459	0.993986	0.999284	1.000029			2.028827	2.025941
+extra/hebrew	first shaping role-default-und	1.002473	0.976978	1.117427	0.998775			1.015717	0.999403
+extra/hebrew	shaping role-default-und	1.005369	1.005156	1.005754	0.998802			1.915080	1.919349
+extra/khmer	first shaping role-default-und	1.003989	0.964392	1.006137	0.998814			1.163220	1.151280
+extra/khmer	shaping role-default-und	0.997390	0.981023	0.998369	0.999937			1.535303	1.526211
+extra/myanmar	first shaping role-default-und	0.998088	0.970363	1.006389	1.000309			0.789390	0.784806
+extra/myanmar	shaping role-default-und	1.001799	0.995351	1.002154	0.998748			1.637295	1.637243
+extra/source-han	first shaping role-default-und TTB	0.997645	0.995132	0.999975	0.999963			1.647667	1.647415
+extra/source-han	shaping role-default-und TTB	1.010638	1.008433	1.011291	1.002185			1.776529	1.771323
+extra/source-serif	first shaping role-default-und	1.004002	0.999184	1.009319	0.999551			0.935621	0.931890
+extra/source-serif	shaping role-default-und	1.009005	0.997171	1.014382	1.001046			1.498563	1.524496

@@ -1,0 +1,262 @@
+--- a/crates/sofel-font/src/cff.rs
++++ b/crates/sofel-font/src/cff.rs
+@@ -101,6 +101,49 @@
+ }
+ 
+ impl core::error::Error for CidError {}
++
++/// Why a caller-provided dense CID table could not be prepared.
++#[derive(Clone, Copy, PartialEq, Eq, Debug)]
++pub enum PrepareCidsError {
++    /// The font is not CID-keyed, including every CFF2 font.
++    NotCidKeyed,
++    /// More entries are needed. The supplied storage is unchanged.
++    ShortBuffer {
++        /// The required number of entries.
++        required: usize,
++    },
++}
++
++impl fmt::Display for PrepareCidsError {
++    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
++        match self {
++            Self::NotCidKeyed => f.write_str("not a CID-keyed font"),
++            Self::ShortBuffer { required } => write!(f, "need {required} CID entries"),
++        }
++    }
++}
++
++impl core::error::Error for PrepareCidsError {}
++
++/// CIDs of one CFF face, held in the caller's storage in glyph order.
++#[derive(Clone, Copy, Debug)]
++pub struct PreparedCids<'a> {
++    values: &'a [u16],
++}
++
++impl PreparedCids<'_> {
++    /// The CID of a valid CharStrings glyph.
++    #[inline]
++    pub fn cid(&self, glyph: GlyphId) -> Result<u32, CidError> {
++        let index = usize::try_from(glyph.0).map_err(|_| CidError::InvalidGlyphIndex)?;
++        self.values
++            .get(index)
++            .copied()
++            .map(u32::from)
++            .ok_or(CidError::InvalidGlyphIndex)
++    }
++}
++
+ 
+ /// The registry, ordering and supplement of a CID-keyed font
+ /// (`FT_Get_CID_Registry_Ordering_Supplement`).
+@@ -829,6 +872,32 @@
+         self.cid_by(Some(index), glyph)
+     }
+ 
++    /// Prepares one CID per glyph in caller-owned storage. Extra words
++    /// in `buffer` are unchanged. Missing charset entries map to zero,
++    /// as in [`Self::cid`].
++    ///
++    /// # Errors
++    /// Returns [`PrepareCidsError`] for a non-CID face or a short buffer.
++    pub fn prepare_cids<'b>(
++        &self,
++        buffer: &'b mut [u16],
++    ) -> Result<PreparedCids<'b>, PrepareCidsError> {
++        if !self.is_cid_keyed() {
++            return Err(PrepareCidsError::NotCidKeyed);
++        }
++        let required = to_usize(self.num_glyphs());
++        let values = buffer
++            .get_mut(..required)
++            .ok_or(PrepareCidsError::ShortBuffer { required })?;
++        values.fill(0);
++        if let Some(charset) = self.charset {
++            for (slot, cid) in values.iter_mut().zip(charset.sids()) {
++                *slot = cid;
++            }
++        }
++        Ok(PreparedCids { values })
++    }
++
+     fn cid_by(&self, index: Option<&CharsetIndex<'_>>, glyph: GlyphId) -> Result<u32, CidError> {
+         if !self.is_cid_keyed() {
+             return Err(CidError::NotCidKeyed);
+--- a/crates/sofel-font/src/lib.rs
++++ b/crates/sofel-font/src/lib.rs
+@@ -87,7 +87,10 @@
+ pub mod var;
+ 
+ pub use bare_cff::BareCffFace;
+-pub use cff::{Cff, CffAccel, CffError, CffMatrix, CidError, PsFontInfo, Ros, Subfont, fs_type};
++pub use cff::{
++    Cff, CffAccel, CffError, CffMatrix, CidError, PrepareCidsError, PreparedCids, PsFontInfo, Ros,
++    Subfont, fs_type,
++};
+ pub use ft::FtFaceMetrics;
+ pub use ft_slot::{FtCharmap, FtCharmapSource, FtGlyphMetrics, FtGlyphOutline, InvalidCharmap};
+ pub use hb_cff::{HbCff1, HbCff2};
+--- a/crates/sofel-font/tests/cff.rs
++++ b/crates/sofel-font/tests/cff.rs
+@@ -423,3 +423,35 @@
+     assert!(face.h_advance(GlyphId(100)).is_some());
+     assert_eq!(face.nominal_glyph(100), None);
+ }
++
++#[test]
++fn root_adr0312_dense_cids_preserve_scalar_results() {
++    use sofel_font::PrepareCidsError;
++
++    let mut spec = cid_spec();
++    spec.charstrings = vec![charstring(&[Op(14)]); 9];
++    spec.charset = Some(vec![2, 0, 100, 0, 3, 0, 200, 0, 1, 1, 0, 0, 2]);
++    spec.cid.as_mut().unwrap().fd_select = vec![0; 10];
++    let bytes = font(&cff1(&spec));
++    let cff = open(&bytes).unwrap();
++    let mut short = [999; 8];
++    assert_eq!(
++        cff.prepare_cids(&mut short).unwrap_err(),
++        PrepareCidsError::ShortBuffer { required: 9 },
++    );
++    assert_eq!(short, [999; 8]);
++
++    let mut cells = [999; 10];
++    let dense = cff.prepare_cids(&mut cells).unwrap();
++    for i in 0..=9 {
++        assert_eq!(dense.cid(GlyphId(i)), cff.cid(GlyphId(i)));
++    }
++    assert_eq!(cells[9], 999);
++
++    let named_bytes = font(&cff1(&named()));
++    let ordinary = open(&named_bytes).unwrap();
++    assert_eq!(
++        ordinary.prepare_cids(&mut cells).unwrap_err(),
++        PrepareCidsError::NotCidKeyed,
++    );
++}
+--- a/bench/src/main.rs
++++ b/bench/src/main.rs
+@@ -475,6 +475,114 @@
+ /// glyph names and names to glyphs, and opening the font with the first
+ /// box. The outline, raster and FreeType items are added with the
+ /// outlines.
++fn prepared_cid_items(
++    bench: &mut Bench,
++    name: &str,
++    data: &[u8],
++    cff: &sofel_font::Cff<'_>,
++    ft: &FtFace,
++) {
++    if ![
++        "prepared cid dense ordered", "prepared cid dense shuffled",
++        "prepared cid range ordered", "prepared cid range shuffled",
++        "prepared cid parse and prepare", "prepared cid dense prepare",
++        "prepared cid range prepare", "prepared cid open and lookup",
++    ].into_iter().any(|item| bench.wanted(name, item)) {
++        return;
++    }
++    let n = cff.num_glyphs();
++    let count = n as usize;
++    let charset = cff.charset().expect("CID CFF charset");
++    let mut starts = vec![0u32; charset.num_ranges()];
++    let range = charset.index_into(&mut starts).expect("index fits");
++    let mut dense_storage = vec![0u16; count];
++    let dense = cff.prepare_cids(&mut dense_storage).expect("dense view fits");
++    if bench.once {
++        for g in 0..n {
++            let glyph = GlyphId(g);
++            let reference = wrap(ft.cid(g));
++            assert_eq!(dense.cid(glyph), cff.cid(glyph), "{name} dense glyph {g}");
++            assert_eq!(range.sid(g).map(u32::from).unwrap_or(0), dense.cid(glyph).unwrap());
++            assert_eq!(u64::from(dense.cid(glyph).unwrap()), reference, "{name} FT glyph {g}");
++        }
++        assert_eq!(dense.cid(GlyphId(n)), cff.cid(GlyphId(n)));
++        eprintln!(
++            "PREPARED_CID_OK name={name} glyphs={n} dense_bytes={} range_bytes={}",
++            count * size_of::<u16>(),
++            charset.num_ranges() * size_of::<u32>(),
++        );
++    }
++    let ascending: Vec<u32> = (0..n).collect();
++    let mut shuffled = ascending.clone();
++    let mut rng = 0x85b4_c2d1u32;
++    for i in (1..shuffled.len()).rev() {
++        rng = rng.wrapping_mul(1664525).wrapping_add(1013904223);
++        shuffled.swap(i, rng as usize % (i + 1));
++    }
++    for (order, glyphs) in [("ordered", &ascending), ("shuffled", &shuffled)] {
++        bench.item(
++            name,
++            format!("prepared cid range {order}"),
++            &mut || {
++                glyphs.iter().map(|&g| cff.cid_with(&range, GlyphId(g)).map_or(u64::MAX, u64::from))
++                    .fold(0, u64::wrapping_add)
++            },
++            Some((&mut || glyphs.iter().map(|&g| wrap(ft.cid(g))).fold(0, u64::wrapping_add), Compare::Yes)),
++            None,
++        );
++        bench.item(
++            name,
++            format!("prepared cid dense {order}"),
++            &mut || {
++                glyphs.iter().map(|&g| dense.cid(GlyphId(g)).map_or(u64::MAX, u64::from))
++                    .fold(0, u64::wrapping_add)
++            },
++            Some((&mut || glyphs.iter().map(|&g| wrap(ft.cid(g))).fold(0, u64::wrapping_add), Compare::Yes)),
++            None,
++        );
++    }
++    let mut prepared_words = vec![0u16; count];
++    bench.item(name, "prepared cid dense prepare".into(), &mut || {
++        std::hint::black_box(cff.prepare_cids(&mut prepared_words).unwrap());
++        u64::from(n)
++    }, None, None);
++    let mut range_words = vec![0u32; charset.num_ranges()];
++    bench.item(name, "prepared cid range prepare".into(), &mut || {
++        std::hint::black_box(charset.index_into(&mut range_words).unwrap());
++        u64::from(n)
++    }, None, None);
++    bench.item(name, "prepared cid parse and prepare".into(), &mut || {
++        let font = Font::new(data, 0).expect("sofel opens CID font");
++        let local_cff = sofel_font::Cff::new(&font).expect("sofel opens CID CFF");
++        let mut words = vec![0u16; local_cff.num_glyphs() as usize];
++        std::hint::black_box(local_cff.prepare_cids(&mut words).unwrap());
++        u64::from(local_cff.num_glyphs())
++    }, Some((&mut || FtFace::open(data).map_or(0, |f| u64::from(f.num_glyphs())), Compare::Yes)), None);
++    bench.item(
++        name,
++        "prepared cid open and lookup".into(),
++        &mut || {
++            let font = Font::new(data, 0).expect("sofel opens CID font");
++            let cff = sofel_font::Cff::new(&font).expect("sofel opens CID CFF");
++            let mut cells = vec![0u16; cff.num_glyphs() as usize];
++            let dense = cff.prepare_cids(&mut cells).expect("dense view fits");
++            (0..n)
++                .map(|g| dense.cid(GlyphId(g)).map_or(u64::MAX, u64::from))
++                .fold(0, u64::wrapping_add)
++        },
++        Some((
++            &mut || {
++                let face = FtFace::open(data).expect("FreeType opens CID font");
++                (0..n)
++                    .map(|g| wrap(face.cid(g)))
++                    .fold(0, u64::wrapping_add)
++            },
++            Compare::Yes,
++        )),
++        None,
++    );
++}
++
+ fn cff_items(b: &mut Bench, testdata: &std::path::Path) {
+     for (name, path) in CFF_FONTS {
+         let Ok(bytes) = std::fs::read(testdata.join(path)) else {
+@@ -494,6 +602,7 @@
+         hb.set_ppem(0);
+         let cff = sofel_font::Cff::new(&font).expect("sofel opens the CFF");
+         if cff.is_cid_keyed() {
++            prepared_cid_items(b, name, &bytes, &cff, &ft);
+             // ADR 0025: lookups through the charset index, which the
+             // "open (FreeType)" item builds; and without it, the cost of
+             // a caller that looks glyphs up once each.

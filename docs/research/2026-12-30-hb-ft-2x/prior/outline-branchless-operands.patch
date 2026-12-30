@@ -1,0 +1,60 @@
+--- crates/sofel-read/src/cff/plain.rs	2026-12-30 10:23:10
++++ /tmp/claude-501/tmp-outline/plain_bf.rs	2026-12-30 10:23:10
+@@ -298,6 +298,25 @@
+     }
+ }
+ 
++/// For the first byte of an operand of one or two bytes, the value without
++/// the second byte and what the second byte is multiplied by.
++const OPERANDS: [[i16; 2]; 256] = {
++    let mut table = [[0i16; 2]; 256];
++    let mut i = 32usize;
++    while i < 255 {
++        let op = i as i16;
++        table[i] = if op < 247 {
++            [op - 139, 0]
++        } else if op < 251 {
++            [(op - 247) * 256 + 108, 1]
++        } else {
++            [(251 - op) * 256 - 108, -1]
++        };
++        i += 1;
++    }
++    table
++};
++
+ impl<W: Copy> Program<'_, '_, W> {
+     /// Interprets the charstring if it is plain. After `None` the sink has
+     /// got a part of the path. `stack` can hold anything; a charstring that
+@@ -349,9 +368,7 @@
+             };
+             data = rest;
+             if op >= 32 || op == 28 {
+-                let value = if (32..=246).contains(&op) {
+-                    V::integer(i32::from(op) - 139)
+-                } else if op == 28 {
++                let value = if op == 28 {
+                     let (&[a, b], rest) = data.split_first_chunk::<2>()?;
+                     data = rest;
+                     V::integer(i32::from(i16::from_be_bytes([a, b])))
+@@ -361,13 +378,13 @@
+                     integers = len + 1;
+                     V::fixed(i32::from_be_bytes(number))
+                 } else {
+-                    let (&low, rest) = data.split_first()?;
+-                    data = rest;
+-                    V::integer(if op < 251 {
+-                        (i32::from(op) - 247) * 256 + i32::from(low) + 108
+-                    } else {
+-                        (251 - i32::from(op)) * 256 - i32::from(low) - 108
+-                    })
++                    // One or two bytes, without a branch that is hard to
++                    // predict. The byte after a charstring's last one
++                    // counts as missing.
++                    let [base, factor] = OPERANDS[usize::from(op)];
++                    let low = data.first().copied().unwrap_or(0);
++                    data = data.get(usize::from(op >= 247)..)?;
++                    V::integer(i32::from(base) + i32::from(low) * i32::from(factor))
+                 };
+                 if len >= max_stack {
+                     return None;

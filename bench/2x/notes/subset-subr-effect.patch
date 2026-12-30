@@ -1,0 +1,240 @@
+diff --git a/crates/sofel-subset/src/tables/cff/cs.rs b/crates/sofel-subset/src/tables/cff/cs.rs
+index d4d810b5..2064e1be 100644
+--- a/crates/sofel-subset/src/tables/cff/cs.rs
++++ b/crates/sofel-subset/src/tables/cff/cs.rs
+@@ -549,9 +549,12 @@ pub(crate) fn parse<'a>(env: &mut Env<'a>, ss: &mut SubrSubset<'_, '_>) -> bool
+     let mut left = MAX_OPS;
+     loop {
+         left = ss.run(env, left);
++        ss.left = left;
+         let op = env.fetch_op();
+         ss.process_op(op, env);
+-        left = left.saturating_sub(1);
++        left = left
++            .saturating_sub(1)
++            .saturating_sub(core::mem::take(&mut ss.skipped));
+         if env.in_error() || left == 0 {
+             env.set_error();
+             return false;
+@@ -711,6 +714,149 @@ pub(crate) struct Parsed {
+     op_start: usize,
+     /// Where the last token added starts, when it is a number.
+     number_start: Option<usize>,
++    effect: EffectCache,
++}
++
++/// What running a subroutine does to the interpreter when it only has
++/// numbers, path operators and calls of such subroutines: running a parsed
++/// one again does nothing else.
++#[derive(Clone, Debug)]
++struct Effect {
++    /// The numbers it has above those of its caller at most, until an
++    /// operator takes them.
++    lead: usize,
++    /// Whether an operator takes the arguments.
++    clears: bool,
++    /// Whether there is a moveto, which can take the width.
++    moveto: bool,
++    /// The operators and numbers run, with `return`.
++    ops: u32,
++    /// The calls inside each other.
++    depth: usize,
++    /// The numbers left above the caller's (or alone, after `clears`).
++    tail: Vec<f64>,
++}
++
++/// The [`Effect`] of a subroutine, found when it is called again.
++#[derive(Clone, Default)]
++enum EffectCache {
++    #[default]
++    Unknown,
++    /// It has other operators.
++    None,
++    Known(alloc::boxed::Box<Effect>),
++}
++
++impl core::fmt::Debug for EffectCache {
++    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
++        f.write_str("EffectCache")
++    }
++}
++
++/// Finds the [`Effect`] of a parsed subroutine once. Each subroutine is
++/// read once, and calls go [`MAX_CALLS`] deep at most.
++fn find_effect(
++    programs: &mut Programs<'_>,
++    subrs: [HbIndex<'_>; 2],
++    kind: Kind,
++    num: u32,
++    depth: usize,
++) {
++    match programs.get(kind, num) {
++        Some(p) if p.parsed && matches!(p.effect, EffectCache::Unknown) => {
++            p.effect = EffectCache::None;
++        }
++        _ => return,
++    }
++    if let Some(e) = effect_of(programs, subrs, kind, num, depth)
++        && let Some(p) = programs.get(kind, num)
++    {
++        p.effect = EffectCache::Known(alloc::boxed::Box::new(e));
++    }
++}
++
++fn effect_of(
++    programs: &mut Programs<'_>,
++    subrs: [HbIndex<'_>; 2],
++    kind: Kind,
++    num: u32,
++    depth: usize,
++) -> Option<Effect> {
++    let [global, local] = subrs;
++    let index = |kind| if kind == Kind::Global { global } else { local };
++    let mut rest = index(kind).get(num)?;
++    let mut e = Effect {
++        lead: 0,
++        clears: false,
++        moveto: false,
++        ops: 0,
++        depth: 0,
++        tail: Vec::new(),
++    };
++    let mut after_number = false;
++    loop {
++        e.ops = e.ops.checked_add(1)?;
++        let &b = rest.first()?;
++        let class = CLASS.get(usize::from(b)).copied().unwrap_or(0);
++        if (1..PATH).contains(&class) {
++            let (v, len) = number(rest)?;
++            rest = rest.get(len..)?;
++            e.tail.push(v);
++            if e.tail.len() > MAX_ARGS {
++                return None;
++            }
++            if !e.clears {
++                e.lead = e.lead.max(e.tail.len());
++            }
++            after_number = true;
++            continue;
++        }
++        let called = match u32::from(b) {
++            RETURN => return Some(e),
++            CALLGSUBR => Kind::Global,
++            // The local subroutines a global one calls differ by font DICT.
++            CALLSUBR if kind == Kind::Local => Kind::Local,
++            _ => {
++                let len = match *rest {
++                    [12, 34..=37, ..] => 2,
++                    _ if class == PATH || class == MOVETO => 1,
++                    _ => return None,
++                };
++                rest = rest.get(len..)?;
++                e.clears = true;
++                e.moveto |= class == MOVETO;
++                e.tail.clear();
++                after_number = false;
++                continue;
++            }
++        };
++        rest = rest.get(1..)?;
++        if !core::mem::take(&mut after_number) || depth >= MAX_CALLS {
++            return None;
++        }
++        let n = i64::from(checked_int(e.tail.pop()?)?)
++            .saturating_add(i64::from(bias(index(called).len())));
++        let n = u32::try_from(n).ok().filter(|&n| n < index(called).len())?;
++        find_effect(programs, subrs, called, n, depth.saturating_add(1));
++        let EffectCache::Known(inner) = &programs.get(called, n)?.effect else {
++            return None;
++        };
++        let most = e.tail.len().saturating_add(inner.lead);
++        if most > MAX_ARGS {
++            return None;
++        }
++        if !e.clears {
++            e.lead = e.lead.max(most);
++        }
++        if inner.clears {
++            e.clears = true;
++            e.tail.clear();
++        }
++        e.tail.extend_from_slice(&inner.tail);
++        e.moveto |= inner.moveto;
++        e.ops = e.ops.checked_add(inner.ops)?;
++        e.depth = e.depth.max(inner.depth.saturating_add(1));
++    }
+ }
+ 
+ impl Parsed {
+@@ -987,6 +1133,10 @@ pub(crate) struct SubrSubset<'p, 'c> {
+     pub local_closure: Option<&'c mut SubrClosure>,
+     /// The program being parsed (`current_parsed_str`).
+     pub current: (Kind, u32),
++    /// The operators [`parse`] may still run, and those that a call
++    /// passed over ([`Effect`]).
++    pub left: u32,
++    pub skipped: u32,
+ }
+ 
+ impl SubrSubset<'_, '_> {
+@@ -1039,6 +1189,38 @@ impl SubrSubset<'_, '_> {
+             c.insert(num);
+         }
+         self.set_current(env, true);
++        if !env.in_error() {
++            self.pass_over(env);
++        }
++    }
++
++    /// Returns from the subroutine just called with its [`Effect`] when it
++    /// was parsed before and running it could not fail.
++    fn pass_over(&mut self, env: &mut Env<'_>) {
++        let (kind, num) = self.current;
++        if kind == Kind::CharString || !self.current().is_some_and(|p| p.parsed) {
++            return;
++        }
++        find_effect(&mut self.programs, [env.gsubrs, env.lsubrs], kind, num, 0);
++        let left = self.left;
++        let Some(EffectCache::Known(e)) = self.current().map(|p| &p.effect) else {
++            return;
++        };
++        if e.ops.saturating_add(2) > left
++            || (e.moveto && !env.processed_width)
++            || env.args.len().saturating_add(e.lead) > MAX_ARGS
++            || env.calls.len().saturating_add(e.depth) > MAX_CALLS
++        {
++            return;
++        }
++        if e.clears {
++            env.clear_args();
++        }
++        env.args.extend_from_slice(&e.tail);
++        let ops = e.ops;
++        self.skipped = ops;
++        env.return_from_subr();
++        self.set_current(env, false);
+     }
+ 
+     /// Runs the numbers and path operators at the current position, whose
+@@ -1347,6 +1529,8 @@ mod tests {
+                     global_closure: Some(&mut gc),
+                     local_closure: Some(&mut lc),
+                     current: (Kind::CharString, 0),
++                    left: 0,
++                    skipped: 0,
+                 };
+                 let ok = if fast {
+                     parse(&mut env, &mut ss)
+diff --git a/crates/sofel-subset/src/tables/cff/mod.rs b/crates/sofel-subset/src/tables/cff/mod.rs
+index 626f8c5f..abc86187 100644
+--- a/crates/sofel-subset/src/tables/cff/mod.rs
++++ b/crates/sofel-subset/src/tables/cff/mod.rs
+@@ -1350,6 +1350,8 @@ fn parse_glyph<'a>(
+         global_closure: gclosure,
+         local_closure: lc,
+         current: (Kind::CharString, 0),
++        left: 0,
++        skipped: 0,
+     };
+     if !cs::parse(env, &mut ss) {
+         return false;

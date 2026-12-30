@@ -1,0 +1,102 @@
+FT_INTEGRATED_MEASUREMENT interactive=false qos_status=None
+FT_INTEGRATED_INPUT N=100 seed=5836172535863019168 total=6 eligible=0 expected=0 equal=true
+CFF_INTEGRATED_CANDIDATE N=1000 run=1 font="$MACOS/AssetsV2/com_apple_MobileAsset_Font8/99517f5220d46dff05d0dbb2a22d0036afefb089.asset/AssetData/YuMincho.ttc" face=4 upem=1000 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=1000 run=11 font="$MACOS/SystemFonts/Supplemental/NotoSansMasaramGondi-Regular.otf" face=0 upem=1000 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=1000 run=14 font="$MACOS/AssetsV2/com_apple_MobileAsset_Font8/86ba2c91f017a3749571a82f2c6d890ac7ffb2fb.asset/AssetData/PingFang.ttc" face=5 upem=1000 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=1000 run=20 font="$MACOS/AssetsV2/com_apple_MobileAsset_Font8/99517f5220d46dff05d0dbb2a22d0036afefb089.asset/AssetData/YuMincho.ttc" face=0 upem=1000 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=1000 run=32 font="$MACOS/SystemFonts/Supplemental/Tamil Sangam MN.ttc" face=3 upem=2048 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=1000 run=34 font="$MACOS/SystemFonts/Supplemental/NotoSansTifinagh-Regular.otf" face=0 upem=1000 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=1000 run=38 font="$MACOS/SystemFonts/Supplemental/Tamil Sangam MN.ttc" face=1 upem=2048 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=1000 run=42 font="$MACOS/SystemFonts/Supplemental/NotoSansGunjalaGondi-Regular.otf" face=0 upem=1000 status=eligible shape=true image=true counters=true
+FT_INTEGRATED_INPUT N=1000 seed=5836172535863919168 total=52 eligible=8 expected=8 equal=true
+GLYF_GEOMETRY_VERIFY N=1000 lines=8 equal=true
+FT_INTEGRATED_VERIFY N=1000 mode=draw lines=8 equal=true
+FT_INTEGRATED_VERIFY N=1000 mode=copy lines=8 equal=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=16 font="$MACOS/SystemFonts/Supplemental/Tamil Sangam MN.ttc" face=0 upem=2048 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=20 font="$TESTDATA/extra-fonts/fonts/source-han.ttc" face=41 upem=1000 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=22 font="$TESTDATA/extra-fonts/fonts/source-han.ttc" face=27 upem=1000 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=37 font="$MACOS/AssetsV2/com_apple_MobileAsset_Font8/b7a6a6575a699e801915b73b9e1e75c74a3404ce.asset/AssetData/YuGothic-Bold.otf" face=0 upem=1000 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=43 font="$TESTDATA/extra-fonts/fonts/source-han.ttc" face=26 upem=1000 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=50 font="$MACOS/SystemFonts/KohinoorGujarati.ttc" face=3 upem=1000 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=57 font="$MACOS/SystemFonts/KohinoorTelugu.ttc" face=2 upem=1000 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=64 font="$MACOS/SystemFonts/Supplemental/NotoSansSiddham-Regular.otf" face=0 upem=1000 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=77 font="$MACOS/SystemFonts/Supplemental/Tamil Sangam MN.ttc" face=1 upem=2048 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=89 font="$MACOS/AssetsV2/com_apple_MobileAsset_Font8/a9507b2dd1e57ecf7dc3a2fe25e8abfef12973ad.asset/AssetData/TsukushiAMaruGothic.ttc" face=1 upem=1000 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=105 font="$MACOS/SystemFonts/Supplemental/NotoSansTifinagh-Regular.otf" face=0 upem=1000 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=109 font="$MACOS/SystemFonts/Supplemental/NotoSansGunjalaGondi-Regular.otf" face=0 upem=1000 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=112 font="$MACOS/SystemFonts/AppleSDGothicNeo.ttc" face=2 upem=1000 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=118 font="$MACOS/SystemFonts/Supplemental/NotoSerifYezidi-Regular.otf" face=0 upem=1000 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=133 font="$MACOS/SystemFonts/Supplemental/NotoSansSiddham-Regular.otf" face=0 upem=1000 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=137 font="$MACOS/SystemFonts/Supplemental/NotoSansJavanese-Regular.otf" face=0 upem=1000 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=149 font="$MACOS/SystemFonts/Supplemental/NotoSansMasaramGondi-Regular.otf" face=0 upem=1000 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=156 font="$MACOS/SystemFonts/Supplemental/NotoSansSunuwar-Regular.otf" face=0 upem=1000 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=161 font="$MACOS/SystemFonts/Supplemental/ITFDevanagari.ttc" face=4 upem=1000 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=168 font="$MACOS/SystemFonts/Supplemental/NotoSansMasaramGondi-Regular.otf" face=0 upem=1000 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=172 font="$MACOS/SystemFonts/Supplemental/Tamil Sangam MN.ttc" face=1 upem=2048 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=179 font="$TESTDATA/extra-fonts/fonts/source-han.ttc" face=24 upem=1000 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=195 font="$TESTDATA/extra-fonts/fonts/source-han.ttc" face=10 upem=1000 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=201 font="$MACOS/SystemFonts/Supplemental/NotoSansGunjalaGondi-Regular.otf" face=0 upem=1000 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=215 font="$MACOS/SystemFonts/Supplemental/Tamil Sangam MN.ttc" face=2 upem=2048 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=228 font="$MACOS/AssetsV2/com_apple_MobileAsset_Font8/2b7cea021df336d26a89f699c8469a51c721e9a2.asset/AssetData/Kyokasho.ttc" face=1 upem=1000 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=232 font="$MACOS/SystemFonts/Supplemental/ITFDevanagari.ttc" face=6 upem=1000 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=244 font="$MACOS/SystemFonts/KohinoorBangla.ttc" face=1 upem=1000 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=253 font="$TESTDATA/extra-fonts/fonts/source-han.ttc" face=27 upem=1000 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=259 font="$MACOS/SystemFonts/Supplemental/NotoSansJavanese-Regular.otf" face=0 upem=1000 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=264 font="$MACOS/SystemFonts/Supplemental/NotoSansMasaramGondi-Regular.otf" face=0 upem=1000 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=274 font="$MACOS/SystemFonts/Supplemental/NotoSansMasaramGondi-Regular.otf" face=0 upem=1000 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=275 font="$MACOS/SystemFonts/KohinoorGujarati.ttc" face=1 upem=1000 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=283 font="$MACOS/SystemFonts/Supplemental/Tamil Sangam MN.ttc" face=0 upem=2048 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=293 font="$TESTDATA/extra-fonts/fonts/source-han.ttc" face=20 upem=1000 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=297 font="$MACOS/AssetsV2/com_apple_MobileAsset_Font8/2b7cea021df336d26a89f699c8469a51c721e9a2.asset/AssetData/Kyokasho.ttc" face=3 upem=1000 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=298 font="$MACOS/SystemFonts/Supplemental/Tamil Sangam MN.ttc" face=3 upem=2048 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=317 font="$MACOS/SystemFonts/Supplemental/NotoSerifYezidi-Regular.otf" face=0 upem=1000 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=320 font="$MACOS/SystemFonts/Supplemental/ITFDevanagari.ttc" face=7 upem=1000 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=322 font="$MACOS/SystemFonts/Supplemental/Tamil Sangam MN.ttc" face=1 upem=2048 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=328 font="$MACOS/SystemFonts/Supplemental/NotoSansTifinagh-Regular.otf" face=0 upem=1000 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=330 font="$MACOS/SystemFonts/Supplemental/NotoSansMasaramGondi-Regular.otf" face=0 upem=1000 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=332 font="$TESTDATA/extra-fonts/fonts/source-han.ttc" face=3 upem=1000 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=333 font="$MACOS/AssetsV2/com_apple_MobileAsset_Font8/2b7cea021df336d26a89f699c8469a51c721e9a2.asset/AssetData/Kyokasho.ttc" face=3 upem=1000 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=337 font="$TESTDATA/extra-fonts/fonts/source-han.ttc" face=41 upem=1000 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=340 font="$MACOS/AssetsV2/com_apple_MobileAsset_Font8/86ba2c91f017a3749571a82f2c6d890ac7ffb2fb.asset/AssetData/PingFang.ttc" face=9 upem=1000 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=349 font="$MACOS/SystemFonts/Supplemental/NotoSansSiddham-Regular.otf" face=0 upem=1000 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=369 font="$MACOS/SystemFonts/Supplemental/NotoSansJavanese-Regular.otf" face=0 upem=1000 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=374 font="$MACOS/SystemFonts/Supplemental/Tamil Sangam MN.ttc" face=0 upem=2048 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=384 font="$MACOS/SystemFonts/KohinoorBangla.ttc" face=2 upem=1000 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=394 font="$MACOS/SystemFonts/Supplemental/NotoSansTifinagh-Regular.otf" face=0 upem=1000 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=399 font="$TESTDATA/extra-fonts/fonts/source-han.ttc" face=44 upem=1000 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=412 font="$MACOS/SystemFonts/Supplemental/Tamil Sangam MN.ttc" face=2 upem=2048 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=414 font="$MACOS/SystemFonts/KohinoorBangla.ttc" face=3 upem=1000 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=415 font="$MACOS/SystemFonts/ヒラキ\u{3099}ノ丸コ\u{3099} ProN W4.ttc" face=1 upem=1000 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=419 font="$MACOS/SystemFonts/Supplemental/Tamil Sangam MN.ttc" face=3 upem=2048 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=422 font="$TESTDATA/extra-fonts/fonts/source-han.ttc" face=10 upem=1000 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=446 font="$MACOS/SystemFonts/Supplemental/Tamil Sangam MN.ttc" face=2 upem=2048 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=451 font="$MACOS/SystemFonts/Supplemental/Tamil Sangam MN.ttc" face=0 upem=2048 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=465 font="$MACOS/SystemFonts/AppleSDGothicNeo.ttc" face=11 upem=1000 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=467 font="$MACOS/AssetsV2/com_apple_MobileAsset_Font8/86ba2c91f017a3749571a82f2c6d890ac7ffb2fb.asset/AssetData/PingFang.ttc" face=10 upem=1000 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=477 font="$MACOS/SystemFonts/Supplemental/NotoSansJavanese-Regular.otf" face=0 upem=1000 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=479 font="$MACOS/SystemFonts/Supplemental/Tamil Sangam MN.ttc" face=2 upem=2048 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=494 font="$TESTDATA/extra-fonts/fonts/source-han.ttc" face=4 upem=1000 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=495 font="$MACOS/SystemFonts/Supplemental/Tamil Sangam MN.ttc" face=1 upem=2048 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=503 font="$MACOS/SystemFonts/ヒラキ\u{3099}ノ角コ\u{3099}シック W6.ttc" face=0 upem=1000 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=504 font="$MACOS/SystemFonts/ヒラキ\u{3099}ノ明朝 ProN.ttc" face=3 upem=1000 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=512 font="$MACOS/SystemFonts/Supplemental/NotoSansGunjalaGondi-Regular.otf" face=0 upem=1000 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=518 font="$MACOS/SystemFonts/Supplemental/Tamil Sangam MN.ttc" face=2 upem=2048 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=522 font="$MACOS/SystemFonts/ヒラキ\u{3099}ノ角コ\u{3099}シック W3.ttc" face=1 upem=1083 status=upem shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=523 font="$TESTDATA/extra-fonts/fonts/source-han.ttc" face=9 upem=1000 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=524 font="$MACOS/SystemFonts/Supplemental/NotoSansJavanese-Regular.otf" face=0 upem=1000 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=525 font="$TESTDATA/extra-fonts/fonts/source-han.ttc" face=24 upem=1000 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=529 font="$MACOS/SystemFonts/Supplemental/NotoSansJavanese-Regular.otf" face=0 upem=1000 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=539 font="$MACOS/SystemFonts/Supplemental/NotoSansTifinagh-Regular.otf" face=0 upem=1000 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=541 font="$MACOS/AssetsV2/com_apple_MobileAsset_Font8/99517f5220d46dff05d0dbb2a22d0036afefb089.asset/AssetData/YuMincho.ttc" face=0 upem=1000 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=550 font="$MACOS/SystemFonts/AppleSDGothicNeo.ttc" face=6 upem=1000 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=563 font="$MACOS/SystemFonts/Supplemental/NotoSansSiddham-Regular.otf" face=0 upem=1000 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=571 font="$MACOS/SystemFonts/Supplemental/NotoSansSiddham-Regular.otf" face=0 upem=1000 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=577 font="$MACOS/SystemFonts/Supplemental/NotoSansMasaramGondi-Regular.otf" face=0 upem=1000 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=578 font="$MACOS/SystemFonts/KohinoorGujarati.ttc" face=2 upem=1000 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=581 font="$MACOS/SystemFonts/Supplemental/NotoSansSunuwar-Regular.otf" face=0 upem=1000 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=584 font="$MACOS/SystemFonts/Kohinoor.ttc" face=2 upem=1000 status=eligible shape=true image=true counters=true
+CFF_INTEGRATED_CANDIDATE N=10000 run=596 font="$MACOS/AssetsV2/com_apple_MobileAsset_Font8/b860c3b445cd974141686f9fcfee362886d80bd9.asset/AssetData/YuppySC-Regular.otf" face=0 upem=1000 status=eligible shape=true image=true counters=true
+FT_INTEGRATED_INPUT N=10000 seed=5836172535872919168 total=597 eligible=83 expected=83 equal=true
+GLYF_GEOMETRY_VERIFY N=10000 lines=83 equal=true
+FT_INTEGRATED_VERIFY N=10000 mode=draw lines=83 equal=true
+FT_INTEGRATED_VERIFY N=10000 mode=copy lines=83 equal=true

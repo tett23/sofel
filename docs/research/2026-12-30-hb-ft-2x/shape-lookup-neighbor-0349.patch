@@ -1,0 +1,4654 @@
+diff --git a/crates/sofel-font/src/lib.rs b/crates/sofel-font/src/lib.rs
+index f1fe330e..8681b3de 100644
+--- a/crates/sofel-font/src/lib.rs
++++ b/crates/sofel-font/src/lib.rs
+@@ -207,6 +207,21 @@ impl<'a> Metrics<'a> {
+         0
+     }
+ 
++    /// Gives `each` the [`Metrics::advance`] of the glyphs in order.
++    #[inline]
++    fn advances(
++        &self,
++        glyphs: impl Iterator<Item = u32>,
++        default: u16,
++        mut each: impl FnMut(u16),
++    ) {
++        // Read once, not for every glyph.
++        let metrics = *self;
++        for glyph in glyphs {
++            each(metrics.advance(GlyphId(glyph), default));
++        }
++    }
++
+     /// HarfBuzz's `get_leading_bearing_without_var_unscaled`: 0 past
+     /// the bearings.
+     fn bearing(&self, glyph: GlyphId) -> i16 {
+diff --git a/crates/sofel-font/src/var.rs b/crates/sofel-font/src/var.rs
+index 1875d2bd..648a1edf 100644
+--- a/crates/sofel-font/src/var.rs
++++ b/crates/sofel-font/src/var.rs
+@@ -1640,6 +1640,25 @@ impl<'font, 'data, 'loc, 'source> Instance<'font, 'data, 'loc, 'source> {
+         self.varied_advance(glyph)
+     }
+ 
++    /// Gives `each` the [`Instance::advance`] of the glyphs in order.
++    #[inline]
++    pub fn advances(&self, glyphs: impl Iterator<Item = u32>, mut each: impl FnMut(u32)) {
++        if self.location.hb_nonzero {
++            for glyph in glyphs {
++                each(self.varied_advance(GlyphId(glyph)));
++            }
++            return;
++        }
++        let default = self.font.hb_units_per_em() / 2;
++        if !self.font.metrics.has_data() {
++            glyphs.for_each(|_| each(u32::from(default)));
++            return;
++        }
++        self.font
++            .metrics
++            .advances(glyphs, default, |a| each(u32::from(a)));
++    }
++
+     // Keep the owned work area and HVAR setup off the default caller's stack frame.
+     #[inline(never)]
+     fn varied_advance(&self, glyph: GlyphId) -> u32 {
+diff --git a/crates/sofel-read/src/gsub.rs b/crates/sofel-read/src/gsub.rs
+index 978d1a21..fc5d35e4 100644
+--- a/crates/sofel-read/src/gsub.rs
++++ b/crates/sofel-read/src/gsub.rs
+@@ -169,6 +169,14 @@ pub struct LigatureSet<'a> {
+ }
+ 
+ impl<'a> LigatureSet<'a> {
++    /// The bytes the offsets count from.
++    pub fn data(&self) -> &'a [u8] {
++        self.data
++    }
++    /// The width of a glyph id: 2 bytes, or 3.
++    pub fn width(&self) -> usize {
++        self.width
++    }
+     /// A view over a set whose offsets and glyph ids are `width` bytes
+     /// wide. Fails with [`ReadError::Truncated`] if it does not fit.
+     pub fn new(data: &'a [u8], width: usize) -> Result<LigatureSet<'a>, ReadError> {
+diff --git a/crates/sofel-read/src/layout/context.rs b/crates/sofel-read/src/layout/context.rs
+index a0924dd6..0b811638 100644
+--- a/crates/sofel-read/src/layout/context.rs
++++ b/crates/sofel-read/src/layout/context.rs
+@@ -233,6 +233,10 @@ impl<'a> Set<'a> {
+ pub struct RuleSets<'a>(Sets<'a>);
+ 
+ impl<'a> RuleSets<'a> {
++    /// The width of a value of a rule: 2 bytes, or 3.
++    pub fn value_width(&self) -> usize {
++        self.0.w.values
++    }
+     /// The number of rule sets.
+     pub fn len(&self) -> usize {
+         self.0.len()
+@@ -314,6 +318,10 @@ impl<'a> Rule<'a> {
+ pub struct ChainRuleSets<'a>(Sets<'a>);
+ 
+ impl<'a> ChainRuleSets<'a> {
++    /// The width of a value of a rule: 2 bytes, or 3.
++    pub fn value_width(&self) -> usize {
++        self.0.w.values
++    }
+     /// The number of rule sets.
+     pub fn len(&self) -> usize {
+         self.0.len()
+diff --git a/crates/sofel-shape/src/buffer.rs b/crates/sofel-shape/src/buffer.rs
+index ce6111b1..94ac5fae 100644
+--- a/crates/sofel-shape/src/buffer.rs
++++ b/crates/sofel-shape/src/buffer.rs
+@@ -35,8 +35,13 @@ use crate::glyph::{GlyphFlags, GlyphInfo, GlyphPosition};
+ use crate::layout::apply::ClassCache;
+ use crate::layout::chain_rules::PreparedChainRules;
+ use crate::layout::context_index;
++use crate::layout::glyph_lookups::{Candidates, GlyphLookups};
++use crate::layout::pair_cache::PairCache;
+ use crate::layout::pair_index::{self, ClassValues, CoverageBits, CoverageMap, PairIndex};
++use crate::layout::rules::Rules;
++use crate::layout::skip_links::SkipLinks;
+ use crate::layout::{Gdef, MarkSetPages};
++use crate::normalize::NominalGlyphCache;
+ use crate::unicode;
+ use crate::utf::{self, Utf};
+ 
+@@ -493,14 +498,26 @@ impl SoaColumns {
+         self.codepoints.len()
+     }
+ 
+-    pub(crate) fn clear(&mut self) {
+-        self.codepoints.clear();
+-        self.masks.clear();
+-        self.glyph_props.clear();
+-        self.unicode_props.clear();
+-        self.syllables.clear();
+-        self.clusters.clear();
+-        self.cold.clear();
++    /// Makes the columns hold at least `len` items.
++    pub(crate) fn grow(&mut self, len: usize) {
++        if self.codepoints.len() < len {
++            self.resize(len);
++        }
++    }
++
++    /// Empties items `start..end`, except for their characters and
++    /// clusters.
++    fn wipe(&mut self, start: usize, end: usize) {
++        fn zero<T: Default + Copy>(v: &mut [T], start: usize, end: usize) {
++            if let Some(v) = v.get_mut(start..end) {
++                v.fill(T::default());
++            }
++        }
++        zero(&mut self.masks, start, end);
++        zero(&mut self.glyph_props, start, end);
++        zero(&mut self.unicode_props, start, end);
++        zero(&mut self.syllables, start, end);
++        zero(&mut self.cold, start, end);
+     }
+ 
+     pub(crate) fn resize(&mut self, new_len: usize) {
+@@ -1202,11 +1219,29 @@ pub(crate) struct LazyLayoutCache {
+     gdef_key: (usize, usize),
+     cmap_key: (usize, usize, u32),
+     pub(crate) ascii_cmap: [u32; 128],
++    /// Whether the tables that a single short run does not repay are used.
++    pub(crate) warm: bool,
++    /// The nominal glyphs of the other characters.
++    wide_cmap: Option<Box<NominalGlyphCache>>,
+     pub(crate) gdef_var_coords: Vec<i32>,
+     pub(crate) gdef_var_keys: Vec<u64>,
+     pub(crate) gdef_var_vals: Vec<f32>,
+     pub(crate) gdef_glyph_classes: Option<Option<ClassValues>>,
+     pub(crate) gdef_mark_attach: Option<Option<ClassValues>>,
++    /// Which lookups can start at each glyph, for `GSUB` and `GPOS`.
++    pub(crate) glyph_lookups: [GlyphLookups; 2],
++    /// The lookups that can start at some glyph of the buffer, for the
++    /// table being applied; empty when the bits are not used.
++    pub(crate) present: Vec<u64>,
++    /// The bits of one word of lookups for each glyph of the buffer, as it
++    /// was when they were read, and that word (`usize::MAX` for none).
++    pub(crate) column: Vec<u64>,
++    pub(crate) column_word: usize,
++    /// The bits of the glyph being filled.
++    pub(crate) row: Vec<u64>,
++    pub(crate) candidates: Candidates,
++    pub(crate) rules: Rules,
++    pub(crate) pairs: PairCache,
+     pub(crate) gsub: Vec<Option<LazyLookupEntry>>,
+     pub(crate) gpos: Vec<Option<LazyLookupEntry>>,
+     pub(crate) subtables: Vec<LazySubtableCache>,
+@@ -1242,11 +1277,21 @@ impl LazyLayoutCache {
+             gdef_key: (0, 0),
+             cmap_key: (0, 0, 0),
+             ascii_cmap: [u32::MAX; 128],
++            warm: false,
++            wide_cmap: None,
+             gdef_var_coords: Vec::new(),
+             gdef_var_keys: Vec::new(),
+             gdef_var_vals: Vec::new(),
+             gdef_glyph_classes: None,
+             gdef_mark_attach: None,
++            glyph_lookups: Default::default(),
++            present: Vec::new(),
++            column: Vec::new(),
++            column_word: usize::MAX,
++            row: Vec::new(),
++            candidates: Candidates::default(),
++            rules: Rules::default(),
++            pairs: PairCache::default(),
+             gsub: Vec::new(),
+             gpos: Vec::new(),
+             subtables: Vec::new(),
+@@ -1273,9 +1318,36 @@ impl LazyLayoutCache {
+         if self.cmap_key != key {
+             self.cmap_key = key;
+             self.ascii_cmap.fill(u32::MAX);
++            if let Some(c) = &mut self.wide_cmap {
++                c.clear();
++            }
+         }
+     }
+ 
++    /// The nominal glyph of `cp` in the font of the last [`Self::sync_cmap`].
++    #[inline]
++    pub(crate) fn nominal_glyph(
++        &mut self,
++        cp: u32,
++        lookup: impl FnOnce(u32) -> Option<u32>,
++    ) -> Option<u32> {
++        let Some(slot) = self.ascii_cmap.get_mut(cp as usize) else {
++            return self
++                .wide_cmap
++                .get_or_insert_with(|| Box::new(NominalGlyphCache::new()))
++                .get_or_insert_with(cp, lookup);
++        };
++        if *slot < ASCII_CMAP_MISS {
++            return Some(*slot);
++        }
++        if *slot == ASCII_CMAP_MISS {
++            return None;
++        }
++        let glyph = lookup(cp);
++        *slot = glyph.unwrap_or(ASCII_CMAP_MISS);
++        glyph
++    }
++
+     #[inline]
+     pub(crate) fn sync_gdef_key(&mut self, gdef_key: (usize, usize), mark_set_count: usize) {
+         if self.gdef_key != gdef_key {
+@@ -1368,6 +1440,14 @@ impl LazyLayoutCache {
+     }
+ 
+     fn reset_tables(&mut self) {
++        for g in &mut self.glyph_lookups {
++            g.clear();
++        }
++        self.present.clear();
++        self.column_word = usize::MAX;
++        self.candidates.clear();
++        self.rules.clear();
++        self.pairs.clear();
+         self.gsub.clear();
+         self.gpos.clear();
+         self.subtables.clear();
+@@ -1848,6 +1928,9 @@ pub(crate) struct Buffer {
+     pub(crate) len: usize,
+     pub(crate) out_len: usize,
+ 
++    /// How many items the buffer has room for (`allocated`). The arrays may
++    /// be longer, from the text before.
++    pub(crate) room: usize,
+     pub(crate) soa: SoaColumns,
+     /// The output columns while separate from `soa`.
+     pub(crate) out_soa: SoaColumns,
+@@ -1868,6 +1951,13 @@ pub(crate) struct Buffer {
+     pub(crate) max_ops: i32,
+     /// The digest of the glyphs in the buffer (`digest`).
+     pub(crate) digest: Digest,
++    /// Where walks over ignored glyphs ended, for the lookup being applied.
++    pub(crate) skip_links: SkipLinks,
++    /// Set by `unsafe_to_break`, for who wants to know whether it ran.
++    pub(crate) broke: bool,
++    /// The glyphs at the end of the buffer that were never output since the
++    /// lookup began.
++    pub(crate) clean_tail: usize,
+ }
+ 
+ impl Default for Buffer {
+@@ -1896,6 +1986,7 @@ impl Buffer {
+             idx: 0,
+             len: 0,
+             out_len: 0,
++            room: 0,
+             soa: SoaColumns::new(),
+             out_soa: SoaColumns::new(),
+             pos: Items::new(),
+@@ -1911,6 +2002,9 @@ impl Buffer {
+             max_len: MAX_LEN_DEFAULT,
+             max_ops: MAX_OPS_DEFAULT,
+             digest: Digest::default(),
++            skip_links: SkipLinks::default(),
++            broke: false,
++            clean_tail: 0,
+         }
+     }
+ 
+@@ -1925,9 +2019,7 @@ impl Buffer {
+         self.idx = 0;
+         self.len = 0;
+         self.out_len = 0;
+-        self.soa.clear();
+-        self.out_soa.clear();
+-        self.pos.v.clear();
++        self.room = 0;
+         self.recycled_infos.clear();
+         self.recycled_positions.clear();
+         self.context = [[0; CONTEXT_LENGTH]; 2];
+@@ -2037,6 +2129,7 @@ impl Buffer {
+         let at = self.len;
+         self.soa.set_codepoint_at(at, codepoint);
+         self.soa.set_cluster_val_at(at, cluster);
++        self.soa.wipe(at, at.wrapping_add(1));
+         self.len = at.wrapping_add(1);
+     }
+ 
+@@ -2087,13 +2180,34 @@ impl Buffer {
+         }
+         let end = item_offset.wrapping_add(item_len);
+         let mut next = item_offset;
++        let first = self.len;
+         while next < end {
+-            let Some((u, n)) = text.get(next..end).and_then(|t| U::next(t, replacement)) else {
++            // As many as fit without growing; `ensure` keeps one item free.
++            let at = self.len;
++            let most = self.room.saturating_sub(1).max(at);
++            let (Some(cps), Some(clusters)) = (
++                self.soa.codepoints.get_mut(at..most),
++                self.soa.clusters.get_mut(at..most),
++            ) else {
+                 break;
+             };
+-            self.add(u, u32::try_from(next).unwrap_or(u32::MAX));
+-            next = next.wrapping_add(n);
++            let mut n_added = 0usize;
++            for (cp, cluster) in cps.iter_mut().zip(clusters) {
++                let Some((u, n)) = text.get(next..end).and_then(|t| U::next(t, replacement)) else {
++                    break;
++                };
++                *cp = u;
++                *cluster = u32::try_from(next).unwrap_or(u32::MAX);
++                n_added = n_added.wrapping_add(1);
++                next = next.wrapping_add(n);
++            }
++            self.len = at.wrapping_add(n_added);
++            if next < end && !self.ensure(self.len.wrapping_add(1)) {
++                // Nothing more fits; the rest is read for the context.
++                next = end;
++            }
+         }
++        self.soa.wipe(first, self.len);
+         self.context_len[1] = 0;
+         while next < text_len && self.context_len[1] < CONTEXT_LENGTH {
+             let Some((u, n)) = text.get(next..).and_then(|t| U::next(t, replacement)) else {
+@@ -2111,7 +2225,7 @@ impl Buffer {
+     /// `ensure`: room for `size` items.
+     #[must_use]
+     pub(crate) fn ensure(&mut self, size: usize) -> bool {
+-        if size == 0 || size < self.soa.len() {
++        if size == 0 || size < self.room {
+             return true;
+         }
+         self.enlarge(size)
+@@ -2128,14 +2242,17 @@ impl Buffer {
+         if !self.successful {
+             return false;
+         }
+-        let mut allocated = self.soa.len();
++        let mut allocated = self.room;
+         while size >= allocated {
+             allocated = allocated.saturating_add((allocated >> 1).saturating_add(32));
+         }
+-        self.soa.resize(allocated);
+-        self.pos.v.resize(allocated, Pos::default());
++        self.room = allocated;
++        self.soa.grow(allocated);
++        if self.pos.v.len() < allocated {
++            self.pos.v.resize(allocated, Pos::default());
++        }
+         if self.have_separate_output {
+-            self.out_soa.resize(allocated);
++            self.out_soa.grow(allocated);
+         }
+         true
+     }
+@@ -2150,9 +2267,7 @@ impl Buffer {
+             && self.out_len.wrapping_add(num_out) > self.idx.wrapping_add(num_in)
+         {
+             self.have_separate_output = true;
+-            let n = self.soa.len();
+-            self.out_soa.clear();
+-            self.out_soa.resize(n);
++            self.out_soa.grow(self.room);
+             let out_len = self.out_len;
+             self.out_soa.copy_from(&self.soa, 0, 0, out_len);
+         }
+@@ -2172,7 +2287,7 @@ impl Buffer {
+         }
+         let (idx, len) = (self.idx, self.len);
+         let end = len.wrapping_add(count);
+-        if idx <= len && end <= self.soa.len() {
++        if idx <= len && end <= self.room {
+             self.soa.copy_within(idx, len, idx.wrapping_add(count));
+         }
+         if idx.wrapping_add(count) > len {
+@@ -2180,6 +2295,7 @@ impl Buffer {
+         }
+         self.len = end;
+         self.idx = idx.wrapping_add(count);
++        self.skip_links.forget_all_fore();
+         true
+     }
+ 
+@@ -2196,6 +2312,7 @@ impl Buffer {
+         self.idx = 0;
+         self.out_len = 0;
+         self.have_separate_output = false;
++        self.skip_links.reset();
+     }
+ 
+     /// `clear_positions`.
+@@ -2213,6 +2330,7 @@ impl Buffer {
+     /// `sync`.
+     pub(crate) fn sync(&mut self) -> bool {
+         let ok = self.successful && self.next_glyphs(self.len.wrapping_sub(self.idx));
++        self.skip_links.reset();
+         if ok {
+             if self.have_separate_output {
+                 core::mem::swap(&mut self.soa, &mut self.out_soa);
+@@ -2366,9 +2484,13 @@ impl Buffer {
+                 self.successful = false;
+                 return false;
+             }
++            self.clean_tail = self.clean_tail.min(self.len.saturating_sub(self.idx));
+             self.idx = self.idx.wrapping_sub(count);
+             self.out_len = self.out_len.wrapping_sub(count);
+             self.copy_from_out(self.out_len, self.idx, count);
++            self.skip_links.forget_back(self.out_len);
++            self.skip_links
++                .forget_fore(self.idx, self.idx.wrapping_add(count));
+         }
+         true
+     }
+@@ -2959,6 +3081,7 @@ impl Buffer {
+ 
+     /// `unsafe_to_break`.
+     pub(crate) fn unsafe_to_break(&mut self, start: usize, end: usize) {
++        self.broke = true;
+         self.set_glyph_flags(
+             GlyphFlags::UNSAFE_TO_BREAK.0 | GlyphFlags::UNSAFE_TO_CONCAT.0,
+             start,
+@@ -3096,13 +3219,15 @@ pub(crate) const MAX_SYLLABLE_LENGTH: usize = 64;
+ /// buffer.
+ #[derive(Clone, Debug, Default)]
+ pub struct UnicodeBuffer {
+-    pub(crate) buf: Buffer,
++    pub(crate) buf: Box<Buffer>,
+ }
+ 
+ impl UnicodeBuffer {
+     /// An empty buffer with the default settings (`hb_buffer_create`).
+     pub fn new() -> UnicodeBuffer {
+-        UnicodeBuffer { buf: Buffer::new() }
++        UnicodeBuffer {
++            buf: Box::new(Buffer::new()),
++        }
+     }
+ 
+     /// Removes the characters and the context, keeping the settings
+@@ -3366,7 +3491,7 @@ pub struct GlyphBuffer {
+     pub(crate) positions: Vec<GlyphPosition>,
+     pub(crate) direction: Direction,
+     /// The working buffer, emptied, kept for [`GlyphBuffer::into_unicode`].
+-    pub(crate) spare: Buffer,
++    pub(crate) spare: Box<Buffer>,
+ }
+ 
+ impl GlyphBuffer {
+diff --git a/crates/sofel-shape/src/font.rs b/crates/sofel-shape/src/font.rs
+index a4e5b443..5396331e 100644
+--- a/crates/sofel-shape/src/font.rs
++++ b/crates/sofel-shape/src/font.rs
+@@ -9,7 +9,7 @@ use alloc::boxed::Box;
+ use sofel_font::read::{GlyphId, device::Device};
+ use sofel_font::{GlyphExtents, GlyphScratch, HbScale, var::Instance};
+ 
+-use crate::buffer::RecycledAdvanceCache;
++use crate::buffer::{Pos, RecycledAdvanceCache};
+ use crate::scale::Scale;
+ use sofel_geom::float::{ceilf, floorf, hb_clamp_to_i32};
+ 
+@@ -700,6 +700,23 @@ impl<'f, 'a, 'l, 's> ShapeFont<'f, 'a, 'l, 's> {
+         )
+     }
+ 
++    /// Sets the advances of `pos` to those of `glyphs`.
++    pub(crate) fn h_advances(&mut self, glyphs: &[u32], pos: &mut [Pos]) {
++        if self.subfont.is_some() || self.varied {
++            for (&glyph, p) in glyphs.iter().zip(pos) {
++                p.x_advance = self.h_advance(glyph);
++            }
++            return;
++        }
++        let scale = self.scale.scale;
++        let mut pos = pos.iter_mut();
++        self.instance.advances(glyphs.iter().copied(), |advance| {
++            if let Some(p) = pos.next() {
++                p.x_advance = scale.em_scale_x(advance.cast_signed());
++            }
++        });
++    }
++
+     /// `get_glyph_v_advance`.
+     pub(crate) fn v_advance(&mut self, glyph: u32) -> i32 {
+         let instance = self.instance;
+diff --git a/crates/sofel-shape/src/layout/apply.rs b/crates/sofel-shape/src/layout/apply.rs
+index 7a2030b5..846f7824 100644
+--- a/crates/sofel-shape/src/layout/apply.rs
++++ b/crates/sofel-shape/src/layout/apply.rs
+@@ -16,13 +16,18 @@ use sofel_font::read::GlyphId;
+ use sofel_font::read::gpos::{self as gpos_view, PosSubtable};
+ use sofel_font::read::gsub::{self as gsub_view, SubstSubtable};
+ use sofel_font::read::layout::{
+-    ChainRule, ChainRuleSets, ChainedSequenceContext, ClassDef, CoverageArray, GlyphArray, Lookup,
+-    LookupRecords, Rule, RuleSets, SequenceContext, lookup_flag,
++    ChainRule, ChainRuleSets, ChainedSequenceContext, ClassDef, Coverage, CoverageArray,
++    GlyphArray, Lookup, LookupRecords, Rule, RuleSets, SequenceContext, lookup_flag,
+ };
+ 
+ use super::chain_rules::{CompiledSetView, FlatChainRule};
+ use super::context_index::ContextSubtableId;
++use super::glyph_lookups::{Candidate, CandidateKind, position};
++use super::gpos::MarkTarget;
++use super::pair_cache::{self, Kept, MarkResult, PairResult};
+ use super::pair_index::{CoverageMap, PairIndex};
++use super::rules::{self, Side, Subtable, UnitKind};
++use super::skip_links::SkipLinks;
+ use super::{
+     GPOS, GSUB, compute_pos_digest_second, compute_subst_digest_second, pos_coverage,
+     subst_coverage,
+@@ -284,6 +289,32 @@ fn check_glyph_property_soa(
+     true
+ }
+ 
++/// `check_glyph_property_soa` that does not build mark set pages.
++#[inline(always)]
++fn check_glyph_property_soa_ready(
++    plan: &ShapePlan<'_>,
++    lc: &LazyLayoutCache,
++    cp: u32,
++    glyph_props: u16,
++    match_props: u32,
++) -> bool {
++    if u32::from(glyph_props) & match_props & IGNORE_FLAGS != 0 {
++        return false;
++    }
++    if glyph_props & gprops::MARK == 0 {
++        return true;
++    }
++    if match_props & u32::from(lookup_flag::USE_MARK_FILTERING_SET) != 0 {
++        let set = match_props >> 16;
++        return lc
++            .mark_pages
++            .covers_prepared(set as usize, cp)
++            .unwrap_or_else(|| plan.layout.gdef.mark_set_covers(set, cp));
++    }
++    let mat = u32::from(lookup_flag::MARK_ATTACHMENT_TYPE_MASK);
++    match_props & mat == 0 || match_props & mat == u32::from(glyph_props) & mat
++}
++
+ #[inline(always)]
+ fn is_default_ignorable_soa(uprops_val: u16, glyph_props: u16) -> bool {
+     (uprops_val & uprops::IGNORABLE != 0) && (glyph_props & gprops::SUBSTITUTED == 0)
+@@ -303,12 +334,31 @@ fn may_skip_soa(
+     soa: &SoaColumns,
+     at: usize,
+ ) -> Skip {
+-    let cp = soa.codepoints.get(at).copied().unwrap_or(0);
+-    let gp = soa.glyph_props.get(at).copied().unwrap_or(0);
+-    if !check_glyph_property_soa(plan, lazy_cache, cp, gp, it.lookup_props) {
++    if !kept_soa(plan, lazy_cache, it.lookup_props, soa, at) {
+         return Skip::Yes;
+     }
++    may_skip_kept(has_default_ignorables, it, soa, at)
++}
++
++/// Whether the lookup flags keep the glyph at `at`.
++#[inline(always)]
++fn kept_soa(
++    plan: &ShapePlan<'_>,
++    lazy_cache: Option<&mut LazyLayoutCache>,
++    props: u32,
++    soa: &SoaColumns,
++    at: usize,
++) -> bool {
++    let gp = soa.glyph_props.get(at).copied().unwrap_or(0);
++    let cp = soa.codepoints.get(at).copied().unwrap_or(0);
++    check_glyph_property_soa(plan, lazy_cache, cp, gp, props)
++}
++
++/// `may_skip` of a glyph the lookup flags keep.
++#[inline(always)]
++fn may_skip_kept(has_default_ignorables: bool, it: &Iter<'_>, soa: &SoaColumns, at: usize) -> Skip {
+     if has_default_ignorables {
++        let gp = soa.glyph_props.get(at).copied().unwrap_or(0);
+         let up = soa.unicode_props.get(at).copied().unwrap_or(0);
+         if is_default_ignorable_soa(up, gp) {
+             let zwnj_ok = it.ignore_zwnj
+@@ -326,26 +376,17 @@ fn may_skip_soa(
+     Skip::No
+ }
+ 
++/// The match of a glyph the lookup flags keep.
+ #[inline(always)]
+-fn iter_match_soa(
++fn iter_match_kept(
+     plan: &ShapePlan<'_>,
+-    mut lazy_cache: Option<&mut LazyLayoutCache>,
++    lazy_cache: Option<&mut LazyLayoutCache>,
+     has_default_ignorables: bool,
+     it: &Iter<'_>,
+     soa: &SoaColumns,
+     at: usize,
+ ) -> Match {
+-    let skip = may_skip_soa(
+-        plan,
+-        lazy_cache.as_deref_mut(),
+-        has_default_ignorables,
+-        it,
+-        soa,
+-        at,
+-    );
+-    if skip == Skip::Yes {
+-        return Match::Skip;
+-    }
++    let skip = may_skip_kept(has_default_ignorables, it, soa, at);
+     let mask = soa.masks.get(at).copied().unwrap_or(0);
+     let cp = soa.codepoints.get(at).copied().unwrap_or(0);
+     let m = if mask & it.mask == 0
+@@ -398,6 +439,13 @@ pub(crate) struct ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
+     pub(crate) random: bool,
+     pub(crate) last_base: Option<usize>,
+     pub(crate) last_base_until: usize,
++    /// The offset of the last mark attached, before that of a cursive run.
++    pub(crate) mark_offset: Option<(i32, i32)>,
++    /// The subtable whose rules were tried last, and how they name glyphs.
++    rule_match: Option<(usize, RuleMatch<'a>)>,
++    /// The subtable read last for a unit that is a whole subtable, with where
++    /// the subtables of its lookup start.
++    parsed: (usize, LazyParsedSub<'a>),
+     pub(crate) iter_input: Iter<'p>,
+     pub(crate) iter_context: Iter<'p>,
+ }
+@@ -428,6 +476,9 @@ impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
+             random: false,
+             last_base: None,
+             last_base_until: 0,
++            mark_offset: None,
++            rule_match: None,
++            parsed: (0, LazyParsedSub::None),
+             iter_input: Iter::empty(),
+             iter_context: Iter::empty(),
+         };
+@@ -559,7 +610,16 @@ impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
+             Which::Input => &self.iter_input,
+             Which::Context => &self.iter_context,
+         };
+-        iter_match_soa(
++        if !kept_soa(
++            self.plan,
++            self.buffer.lazy_cache.as_deref_mut(),
++            it.lookup_props,
++            &self.buffer.soa,
++            at,
++        ) {
++            return Match::Skip;
++        }
++        iter_match_kept(
+             self.plan,
+             self.buffer.lazy_cache.as_deref_mut(),
+             has_di,
+@@ -682,6 +742,7 @@ impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
+             self.buffer.lazy_cache.as_deref_mut(),
+             has_di,
+             &self.buffer.soa,
++            &mut self.buffer.skip_links,
+         )
+     }
+ 
+@@ -740,9 +801,22 @@ impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
+                 return Err(prev.max(1).wrapping_sub(1));
+             }
+         }
++        let props = it.lookup_props;
+         while it.idx > 0 {
+             it.idx = it.idx.wrapping_sub(1);
+-            match iter_match_soa(
++            if props != 0 {
++                let (plan, lazy) = (self.plan, &mut self.buffer.lazy_cache);
++                match self.buffer.skip_links.back(props, it.idx, |at| {
++                    kept_soa(plan, lazy.as_deref_mut(), props, out_soa, at)
++                }) {
++                    Some(at) => it.idx = at,
++                    None => {
++                        it.idx = 0;
++                        break;
++                    }
++                }
++            }
++            match iter_match_kept(
+                 self.plan,
+                 self.buffer.lazy_cache.as_deref_mut(),
+                 has_di,
+@@ -779,6 +853,11 @@ impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
+         } else {
+             0
+         };
++        if let Some(lc) = self.buffer.lazy_cache.as_deref_mut()
++            && !lc.present.is_empty()
++        {
++            note_glyph(self.plan, lc, self.table, glyph);
++        }
+         let at = self.buffer.idx;
+         let mut props =
+             self.buffer.soa.glyph_props.get(at).copied().unwrap_or(0) | gprops::SUBSTITUTED;
+@@ -812,6 +891,7 @@ impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
+         if let Some(cp) = self.buffer.soa.codepoints.get_mut(at) {
+             *cp = glyph;
+         }
++        self.buffer.skip_links.forget_fore(at, at.wrapping_add(1));
+     }
+     /// `replace_glyph_with_ligature`.
+     pub(crate) fn replace_glyph_with_ligature(&mut self, glyph: u32, class_guess: u16) {
+@@ -963,10 +1043,23 @@ fn iter_next_slow(
+     mut lazy_cache: Option<&mut LazyLayoutCache>,
+     has_default_ignorables: bool,
+     soa: &SoaColumns,
++    links: &mut SkipLinks,
+ ) -> Result<(), usize> {
++    let props = it.lookup_props;
+     while it.end > 0 && it.idx < it.end.wrapping_sub(1) {
+         it.idx = it.idx.wrapping_add(1);
+-        match iter_match_soa(
++        if props != 0 {
++            match links.fore(props, it.idx, it.end, |at| {
++                kept_soa(plan, lazy_cache.as_deref_mut(), props, soa, at)
++            }) {
++                Some(at) => it.idx = at,
++                None => {
++                    it.idx = it.end.wrapping_sub(1);
++                    break;
++                }
++            }
++        }
++        match iter_match_kept(
+             plan,
+             lazy_cache.as_deref_mut(),
+             has_default_ignorables,
+@@ -1009,6 +1102,9 @@ fn slice_off_len(base: Option<&[u8]>, slice: &[u8]) -> (u32, u32) {
+     .unwrap_or((0, 0))
+ }
+ 
++/// The subtables room is made for before they are read.
++const MAX_SUBTABLES_AT_ONCE: usize = 1024;
++
+ #[cold]
+ #[inline(never)]
+ fn build_lazy_gsub_entry<'a>(
+@@ -1039,6 +1135,8 @@ fn build_lazy_gsub_entry<'a>(
+     let sub_start = u32::try_from(lc.subtables.len()).unwrap_or(0);
+     let mut digest = Digest::default();
+     let mut sub_count = 0u32;
++    lc.subtables
++        .reserve(lookup.num_subtables().min(MAX_SUBTABLES_AT_ONCE));
+     for k in 0..lookup.num_subtables() {
+         let Ok((eff_type, sub_slice)) = gsub_view::unwrapped_subtable(&lookup, k) else {
+             continue;
+@@ -1104,6 +1202,8 @@ fn build_lazy_gpos_entry<'a>(plan: &ShapePlan<'a>, lc: &mut LazyLayoutCache, ind
+     let mut digest = Digest::default();
+     let raw_bytes = plan.layout.gpos.raw_bytes;
+     let mut sub_count = 0u32;
++    lc.subtables
++        .reserve(lookup.num_subtables().min(MAX_SUBTABLES_AT_ONCE));
+     for k in 0..lookup.num_subtables() {
+         let Ok((eff_type, sub_slice)) = gpos_view::unwrapped_subtable(&lookup, k) else {
+             continue;
+@@ -1162,7 +1262,7 @@ fn ensure_lazy_lookup_accel<'l, 'a>(
+             entry.sub_len as usize,
+         )
+     };
+-    if accel_built {
++    if accel_built || !lc.warm {
+         return if table_kind == GSUB {
+             lc.gsub.get(index).and_then(Option::as_ref)
+         } else {
+@@ -1383,6 +1483,640 @@ impl MatchPositions {
+     }
+ }
+ 
++/// The subtables of a lookup that cover `glyph`, from the cache or added to
++/// it: the start and length of the list. `None` without room for it or when
++/// a subtable's bytes cannot be told from the table's.
++#[inline(always)]
++fn candidates<'a>(
++    plan: &ShapePlan<'a>,
++    lc: &mut LazyLayoutCache,
++    table: usize,
++    index: usize,
++    subs: (usize, usize),
++    glyph: u32,
++) -> Option<(usize, usize)> {
++    if let Some(found) = lc.candidates.find(table, index, glyph) {
++        return Some(found);
++    }
++    add_candidates(plan, lc, table, index, subs, glyph)
++}
++
++#[cold]
++#[inline(never)]
++fn add_candidates<'a>(
++    plan: &ShapePlan<'a>,
++    lc: &mut LazyLayoutCache,
++    table: usize,
++    index: usize,
++    (start, len): (usize, usize),
++    glyph: u32,
++) -> Option<(usize, usize)> {
++    let raw_bytes = if table == GSUB {
++        plan.layout.gsub.raw_bytes
++    } else {
++        plan.layout.gpos.raw_bytes
++    };
++    let subs = lc.subtables.get(start..start.wrapping_add(len))?;
++    if subs.iter().any(|s| s.raw_len == 0) {
++        return None;
++    }
++    let list = subs.iter().enumerate().filter_map(|(pos, sub)| {
++        let (kind, value) = candidate(raw_bytes, table, sub, glyph)?;
++        Some(Candidate {
++            subtable: u32::try_from(pos).ok()?,
++            kind,
++            value,
++        })
++    });
++    lc.candidates.add(table, index, glyph, list)
++}
++
++/// How a subtable starts at `glyph`; `None` when it does not cover it.
++fn candidate(
++    raw_bytes: Option<&[u8]>,
++    table: usize,
++    sub: &LazySubtableCache,
++    glyph: u32,
++) -> Option<(CandidateKind, u32)> {
++    if !sub.digest.may_have(glyph) {
++        return None;
++    }
++    let slice = LazySubMeta::from_cache(sub).raw_slice(raw_bytes)?;
++    if table == GPOS {
++        let parsed = gpos_view::parse(sub.effective_type, slice).ok()?;
++        let value = pos_coverage(&parsed).get(GlyphId(glyph))?;
++        return Some((CandidateKind::Other, value));
++    }
++    let parsed = gsub_view::parse(sub.effective_type, slice).ok()?;
++    let value = subst_coverage(&parsed).get(GlyphId(glyph))?;
++    match parsed {
++        SubstSubtable::SingleDelta { delta, mask, .. } => {
++            Some((CandidateKind::Single, glyph.wrapping_add(delta) & mask))
++        }
++        SubstSubtable::SingleList { substitutes, .. } => {
++            let new = substitutes.get(usize::try_from(value).ok()?)?;
++            Some((CandidateKind::Single, new))
++        }
++        _ => Some((CandidateKind::Other, value)),
++    }
++}
++
++/// The glyph at `i` if the lookup keeps it; `Some(None)` for a default
++/// ignorable, which says nothing.
++#[inline(always)]
++fn kept_glyph(
++    plan: &ShapePlan<'_>,
++    lc: &LazyLayoutCache,
++    props: u32,
++    has_di: bool,
++    soa: &SoaColumns,
++    i: usize,
++) -> Option<Option<GlyphId>> {
++    let cp = soa.codepoint_at(i);
++    if props == 0 && !has_di {
++        return Some(Some(GlyphId(cp)));
++    }
++    let gp = soa.glyph_props.get(i).copied().unwrap_or(0);
++    if props != 0 && !check_glyph_property_soa_ready(plan, lc, cp, gp, props) {
++        return None;
++    }
++    let up = soa.unicode_props.get(i).copied().unwrap_or(0);
++    Some((!has_di || !is_default_ignorable_soa(up, gp)).then_some(GlyphId(cp)))
++}
++
++/// The next and the previous glyphs that the lookup does not ignore, and with
++/// `DEEP` the ones past them; `None` for one that is far, or past a default
++/// ignorable, which a rule may match or skip.
++#[inline(always)]
++fn around<const DEEP: bool>(c: &ApplyContext<'_, '_, '_, '_, '_, '_, '_>) -> [Option<Side>; 4] {
++    /// The glyphs looked at on each side.
++    const FAR: usize = 8;
++    let mut sides = [None; 4];
++    let b = &*c.buffer;
++    let has_di = b.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES != 0;
++    let Some(lc) = b.lazy_cache.as_deref() else {
++        return sides;
++    };
++    let props = c.lookup_props;
++    let kept = |soa: &SoaColumns, i: usize| kept_glyph(c.plan, lc, props, has_di, soa, i);
++    let [next, prev, next2, prev2] = &mut sides;
++    let from = b.idx.wrapping_add(1);
++    [*next, *next2] = on_side::<DEEP>(
++        (from..b.len).take(FAR).map(|i| kept(&b.soa, i)),
++        b.len.saturating_sub(from) <= FAR,
++        Side::Next,
++    );
++    let (soa, end) = if !b.have_output {
++        (&b.soa, b.idx)
++    } else if b.have_separate_output {
++        (&b.out_soa, b.out_len)
++    } else {
++        (&b.soa, b.out_len)
++    };
++    [*prev, *prev2] = on_side::<DEEP>(
++        (0..end).rev().take(FAR).map(|i| kept(soa, i)),
++        end <= FAR,
++        Side::Prev,
++    );
++    sides
++}
++
++/// The first glyph kept on a side, and with `DEEP` the second. `all`: whether
++/// `glyphs` goes on to the edge of the buffer.
++#[inline(always)]
++fn on_side<const DEEP: bool>(
++    glyphs: impl Iterator<Item = Option<Option<GlyphId>>>,
++    all: bool,
++    side: impl Fn(u8, Option<GlyphId>) -> Side,
++) -> [Option<Side>; 2] {
++    let mut kept = glyphs.flatten();
++    let first = match kept.next() {
++        Some(Some(g)) => side(0, Some(g)),
++        None if all => return [Some(side(0, None)), DEEP.then(|| side(1, None))],
++        _ => return [None; 2],
++    };
++    if !DEEP {
++        return [Some(first), None];
++    }
++    let second = match kept.next() {
++        Some(Some(g)) => Some(side(1, Some(g))),
++        None if all => Some(side(1, None)),
++        _ => None,
++    };
++    [Some(first), second]
++}
++
++/// Subtable `pos` of a lookup as [`rules`] reads it.
++fn rules_subtable<'a>(
++    plan: &ShapePlan<'a>,
++    lc: &LazyLayoutCache,
++    table: usize,
++    sub_start: usize,
++    pos: u32,
++) -> Option<Subtable<'a>> {
++    let sub = lc.subtables.get(sub_start.wrapping_add(pos as usize))?;
++    let meta = LazySubMeta::from_cache(sub);
++    if table == GSUB {
++        let slice = meta.raw_slice(plan.layout.gsub.raw_bytes)?;
++        Some(match gsub_view::parse(sub.effective_type, slice).ok()? {
++            SubstSubtable::Context(s) => Subtable::Context(s),
++            SubstSubtable::ChainContext(s) => Subtable::Chain(s),
++            s @ SubstSubtable::Ligature { .. } => Subtable::Ligature(s),
++            SubstSubtable::ReverseChainSingle {
++                backtrack,
++                lookahead,
++                ..
++            } => Subtable::Reverse(backtrack, lookahead),
++            _ => Subtable::Other,
++        })
++    } else {
++        let slice = meta.raw_slice(plan.layout.gpos.raw_bytes)?;
++        Some(match gpos_view::parse(sub.effective_type, slice).ok()? {
++            gpos_view::PosSubtable::Context(s) => Subtable::Context(s),
++            gpos_view::PosSubtable::ChainContext(s) => Subtable::Chain(s),
++            _ => Subtable::Other,
++        })
++    }
++}
++
++/// Lists the rules of a lookup at `glyph`.
++#[cold]
++#[inline(never)]
++fn add_rules(
++    plan: &ShapePlan<'_>,
++    lc: &mut LazyLayoutCache,
++    table: usize,
++    index: usize,
++    (sub_start, sub_len): (usize, usize),
++    glyph: u32,
++    key: u64,
++) -> Option<rules::List> {
++    let bytes = if table == GSUB {
++        plan.layout.gsub.raw_bytes
++    } else {
++        plan.layout.gpos.raw_bytes
++    }?;
++    let (at, len) = candidates(plan, lc, table, index, (sub_start, sub_len), glyph)?;
++    let mut rules = core::mem::take(&mut lc.rules);
++    let list = {
++        let lc = &*lc;
++        let subtables = (at..at.wrapping_add(len)).filter_map(|i| {
++            let one = lc.candidates.get(i)?;
++            let s = match one.kind {
++                CandidateKind::Single => Subtable::Single(one.value),
++                CandidateKind::Other => rules_subtable(plan, lc, table, sub_start, one.subtable)
++                    .unwrap_or(Subtable::Other),
++            };
++            Some((one.subtable, one.value, s))
++        });
++        rules.add(key, GlyphId(glyph), bytes, subtables)
++    };
++    lc.rules = rules;
++    list
++}
++
++/// Finds which rules of `list` a neighbour leaves.
++#[cold]
++#[inline(never)]
++fn add_rules_mask(
++    plan: &ShapePlan<'_>,
++    lc: &mut LazyLayoutCache,
++    table: usize,
++    sub_start: usize,
++    list: rules::List,
++    side: Side,
++) -> Option<rules::Mask> {
++    let bytes = if table == GSUB {
++        plan.layout.gsub.raw_bytes
++    } else {
++        plan.layout.gpos.raw_bytes
++    }?;
++    let mut rules = core::mem::take(&mut lc.rules);
++    let mask = {
++        let lc = &*lc;
++        rules.add_mask(list, side, bytes, |pos| {
++            rules_subtable(plan, lc, table, sub_start, pos)
++        })
++    };
++    lc.rules = rules;
++    mask
++}
++
++/// Applies a lookup by the list of its rules that can start at the current
++/// glyph; `None` when there is no list.
++#[inline]
++fn apply_by_rules(
++    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
++    index: usize,
++    subs: (usize, usize),
++    glyph: u32,
++) -> Option<bool> {
++    let plan = c.plan;
++    let table = c.table;
++    let key = rules::list_key(table, index, glyph)?;
++    let lc = c.buffer.lazy_cache.as_deref_mut()?;
++    let list = match lc.rules.list(key) {
++        Some(list) => list,
++        None => add_rules(plan, lc, table, index, subs, glyph, key)?,
++    };
++    if list.len == 0 {
++        return Some(false);
++    }
++    let mut masks = [rules::Mask::ALL; 4];
++    if list.contextual {
++        // The second glyphs are worth a look when there are many rules.
++        let sides = if list.len > 16 {
++            around::<true>(c)
++        } else {
++            around::<false>(c)
++        };
++        let lc = c.buffer.lazy_cache.as_deref_mut()?;
++        let mut left = u64::MAX;
++        for (side, mask) in sides.into_iter().zip(&mut masks) {
++            let Some(side) = side else { continue };
++            *mask = match lc.rules.mask(list, side) {
++                Some(m) => m,
++                None => {
++                    add_rules_mask(plan, lc, table, subs.0, list, side).unwrap_or(rules::Mask::ALL)
++                }
++            };
++            left &= mask.bits;
++            if left == 0 {
++                return Some(false);
++            }
++        }
++    }
++    Some(apply_units(c, index, subs, glyph, list, masks))
++}
++
++/// Tries the units of `list` with a bit in every mask, in order.
++fn apply_units<'a>(
++    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
++    index: usize,
++    subs: (usize, usize),
++    glyph: u32,
++    list: rules::List,
++    masks: [rules::Mask; 4],
++) -> bool {
++    let plan = c.plan;
++    let table = c.table;
++    let Some(bytes) = (if table == GSUB {
++        plan.layout.gsub.raw_bytes
++    } else {
++        plan.layout.gpos.raw_bytes
++    }) else {
++        return false;
++    };
++    // Of a long list, the words left; else the units left are in one.
++    let (mut words, mut bits) = match (masks.iter().fold(u64::MAX, |a, m| a & m.bits), list.long) {
++        (words, true) => (words, 0),
++        (bits, false) => (0, bits),
++    };
++    let mut first = 0u32;
++    loop {
++        while bits == 0 {
++            if words == 0 {
++                return false;
++            }
++            let word = words.trailing_zeros();
++            words &= words.wrapping_sub(1);
++            first = word.wrapping_mul(64);
++            bits = c.buffer.lazy_cache.as_deref().map_or(0, |lc| {
++                masks
++                    .iter()
++                    .fold(u64::MAX, |bits, &m| bits & lc.rules.word(m, word))
++            });
++        }
++        let i = first.wrapping_add(bits.trailing_zeros());
++        bits &= bits.wrapping_sub(1);
++        if i >= list.len {
++            return false;
++        }
++        let Some(unit) = c
++            .buffer
++            .lazy_cache
++            .as_deref()
++            .and_then(|lc| lc.rules.unit(list, i))
++        else {
++            return false;
++        };
++        c.subtable_index = Some(unit.subtable as usize);
++        let rule = rules::rule_bytes(bytes, unit).unwrap_or_default();
++        let applied = match unit.kind {
++            UnitKind::Single => {
++                c.replace_glyph(unit.value);
++                true
++            }
++            UnitKind::Whole | UnitKind::WholeContext => {
++                // Lookups nested in this one find nothing kept.
++                let mut parsed = match core::mem::take(&mut c.parsed) {
++                    (at, parsed) if at == subs.0 => parsed,
++                    _ => LazyParsedSub::None,
++                };
++                let applied = apply_lazy_subtables::<false>(
++                    c,
++                    index,
++                    subs.0,
++                    subs.1,
++                    glyph,
++                    Some(&mut parsed),
++                    Some(unit.subtable as usize),
++                );
++                c.parsed = (subs.0, parsed);
++                applied
++            }
++            UnitKind::Ligature(width) => gsub_view::Ligature::new(rule, width.into())
++                .is_ok_and(|l| super::gsub::apply_ligature::<false>(c, &l)),
++            UnitKind::Rule(width) => {
++                let m = rule_match(c, subs.0, unit.subtable);
++                Rule::new(rule, width.into()).is_ok_and(|r| rule_apply(c, &r, m))
++            }
++            UnitKind::ChainRule(width) => {
++                let m = rule_match(c, subs.0, unit.subtable);
++                ChainRule::new(rule, width.into()).is_ok_and(|r| chain_rule_apply(c, &r, m))
++            }
++        };
++        if applied {
++            return true;
++        }
++    }
++}
++
++/// How the rules of a subtable name glyphs. The last answer is kept: a run
++/// tries the rules of one subtable again and again.
++#[inline]
++fn rule_match<'a>(
++    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
++    sub_start: usize,
++    pos: u32,
++) -> RuleMatch<'a> {
++    let at = sub_start.wrapping_add(pos as usize);
++    match c.rule_match {
++        Some((kept, m)) if kept == at => m,
++        _ => {
++            let m = read_rule_match(c, sub_start, pos);
++            c.rule_match = Some((at, m));
++            m
++        }
++    }
++}
++
++fn read_rule_match<'a>(
++    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
++    sub_start: usize,
++    pos: u32,
++) -> RuleMatch<'a> {
++    let plan = c.plan;
++    let table = c.table;
++    let Some(lc) = c.buffer.lazy_cache.as_deref_mut() else {
++        return RuleMatch::Glyphs;
++    };
++    match rules_subtable(plan, lc, table, sub_start, pos) {
++        Some(Subtable::Context(SequenceContext::Classes { class_def, .. })) => {
++            let cd_idx = lc.ensure_class_def(&class_def);
++            RuleMatch::Classes {
++                backtrack: class_def,
++                input: class_def,
++                lookahead: class_def,
++                bt_cd_idx: cd_idx,
++                in_cd_idx: cd_idx,
++                la_cd_idx: cd_idx,
++            }
++        }
++        Some(Subtable::Chain(ChainedSequenceContext::Classes {
++            backtrack_class_def,
++            input_class_def,
++            lookahead_class_def,
++            ..
++        })) => RuleMatch::Classes {
++            backtrack: backtrack_class_def,
++            input: input_class_def,
++            lookahead: lookahead_class_def,
++            bt_cd_idx: lc.ensure_class_def(&backtrack_class_def),
++            in_cd_idx: lc.ensure_class_def(&input_class_def),
++            la_cd_idx: lc.ensure_class_def(&lookahead_class_def),
++        },
++        _ => RuleMatch::Glyphs,
++    }
++}
++
++/// Fills the bits of the lookups that can start at `glyph`.
++#[cold]
++#[inline(never)]
++fn fill_glyph_lookups(plan: &ShapePlan<'_>, lc: &mut LazyLayoutCache, table: usize, glyph: u32) {
++    let Some(words) = lc.glyph_lookups.get(table).map(|g| g.active().len()) else {
++        return;
++    };
++    let mut bits = core::mem::take(&mut lc.row);
++    bits.clear();
++    bits.resize(words, 0);
++    for (w, out) in bits.iter_mut().enumerate() {
++        let active = lc
++            .glyph_lookups
++            .get(table)
++            .and_then(|g| g.active().get(w))
++            .copied()
++            .unwrap_or(0);
++        *out = !active;
++        let mut left = active;
++        while left != 0 {
++            let bit = left.isolate_lowest_one();
++            left ^= bit;
++            let index = w
++                .wrapping_mul(64)
++                .wrapping_add(bit.trailing_zeros() as usize);
++            if lookup_covers(plan, lc, table, index, glyph) {
++                *out |= bit;
++            }
++        }
++    }
++    if let Some(g) = lc.glyph_lookups.get_mut(table) {
++        g.store(glyph, &bits);
++    }
++    lc.row = bits;
++}
++
++/// Whether some subtable of the lookup covers `glyph`; true when unknown.
++fn lookup_covers(
++    plan: &ShapePlan<'_>,
++    lc: &mut LazyLayoutCache,
++    table: usize,
++    index: usize,
++    glyph: u32,
++) -> bool {
++    let (entry, raw_bytes) = if table == GSUB {
++        (
++            ensure_lazy_gsub_entry(plan, Some(lc), index),
++            plan.layout.gsub.raw_bytes,
++        )
++    } else {
++        (
++            ensure_lazy_gpos_entry(plan, Some(lc), index),
++            plan.layout.gpos.raw_bytes,
++        )
++    };
++    let Some(entry) = entry else { return true };
++    if !entry.digest.may_have(glyph) {
++        return false;
++    }
++    let start = entry.sub_start as usize;
++    let end = start.wrapping_add(entry.sub_len as usize);
++    lc.subtables
++        .get(start..end)
++        .unwrap_or_default()
++        .iter()
++        .any(|s| s.raw_len == 0 || candidate(raw_bytes, table, s, glyph).is_some())
++}
++
++/// Collects into `present` the lookups that can start at a glyph of the
++/// buffer. False when the plan's lookups have no bits.
++fn collect_present(plan: &ShapePlan<'_>, table: usize, buffer: &mut Buffer) -> bool {
++    let len = buffer.len;
++    let Some(lc) = buffer.lazy_cache.as_deref_mut() else {
++        return false;
++    };
++    lc.present.clear();
++    let count = if table == GSUB {
++        plan.layout.gsub.lookup_count()
++    } else {
++        plan.layout.gpos.lookup_count()
++    };
++    let words = count.div_ceil(64);
++    let Some(all) = plan
++        .map
++        .lookup_bits
++        .get(table)
++        .and_then(|b| b.get(..words))
++        .filter(|b| !b.is_empty())
++    else {
++        return false;
++    };
++    let Some(g) = lc.glyph_lookups.get_mut(table) else {
++        return false;
++    };
++    g.activate(all);
++    lc.present.resize(words, 0);
++    let cps = buffer.soa.codepoints.get(..len).unwrap_or_default();
++    // One word of lookups: its column is read on the way.
++    lc.column_word = if words == 1 { 0 } else { usize::MAX };
++    lc.column.clear();
++    if words == 1 {
++        let mut all = 0u64;
++        lc.column.resize(len, 0);
++        let mut from = 0usize;
++        loop {
++            let mut unknown = None;
++            if let Some(g) = lc.glyph_lookups.get(table) {
++                let column = lc.column.iter_mut().zip(cps).enumerate();
++                for (i, (to, &cp)) in column.skip(from) {
++                    let bits = g.word(cp, 0);
++                    if bits == u64::MAX && !g.knows(cp) {
++                        unknown = Some((i, cp));
++                        break;
++                    }
++                    all |= bits;
++                    *to = bits;
++                }
++            }
++            let Some((i, cp)) = unknown else { break };
++            fill_glyph_lookups(plan, lc, table, cp);
++            // Without room it stays unknown, and may start any lookup.
++            let bits = lc
++                .glyph_lookups
++                .get(table)
++                .map_or(u64::MAX, |g| g.word(cp, 0));
++            all |= bits;
++            if let Some(to) = lc.column.get_mut(i) {
++                *to = bits;
++            }
++            from = i.wrapping_add(1);
++        }
++        if let Some(p) = lc.present.first_mut() {
++            *p = all;
++        }
++        return true;
++    }
++    for &cp in cps {
++        note_glyph(plan, lc, table, cp);
++    }
++    true
++}
++
++/// Reads the bits of the lookups `64 * word..` for every glyph of the
++/// buffer, and makes `present` exact for them.
++fn load_column(table: usize, word: usize, buffer: &mut Buffer) {
++    let len = buffer.len;
++    let Some(lc) = buffer.lazy_cache.as_deref_mut() else {
++        return;
++    };
++    let Some(g) = lc.glyph_lookups.get(table) else {
++        return;
++    };
++    let cps = buffer.soa.codepoints.get(..len).unwrap_or_default();
++    let mut all = 0u64;
++    lc.column.clear();
++    lc.column.extend(cps.iter().map(|&cp| {
++        let bits = g.word(cp, word);
++        all |= bits;
++        bits
++    }));
++    lc.column_word = word;
++    if let Some(p) = lc.present.get_mut(word) {
++        *p = all;
++    }
++}
++
++/// Adds the lookups that can start at `glyph` to `present`.
++#[inline(always)]
++fn note_glyph(plan: &ShapePlan<'_>, lc: &mut LazyLayoutCache, table: usize, glyph: u32) {
++    if lc.glyph_lookups.get(table).is_some_and(|g| !g.knows(glyph)) {
++        fill_glyph_lookups(plan, lc, table, glyph);
++    }
++    if let Some(g) = lc.glyph_lookups.get(table) {
++        g.add_to(glyph, &mut lc.present);
++    }
++}
++
+ /// `hb_ot_layout_lookup_accelerator_t::apply`: the subtables of lookup
+ /// `index` in order, the first that applies winning; each is tried only
+ /// when its digest may have the current glyph, except the only one.
+@@ -1437,7 +2171,9 @@ impl LazySubMeta {
+     }
+ }
+ 
++#[derive(Default)]
+ enum LazyParsedSub<'a> {
++    #[default]
+     None,
+     Gsub(usize, gsub_view::SubstSubtable<'a>),
+     Gpos(usize, gpos_view::PosSubtable<'a>),
+@@ -1493,11 +2229,12 @@ fn next_lazy_sub_hit<const TRACK_UNSAFE: bool>(
+     sub_len: usize,
+     from_pos: usize,
+     cur_cp: u32,
++    covered: bool,
+ ) -> Option<LazySubHit> {
+     let subs = lc
+         .subtables
+         .get(sub_start..sub_start.wrapping_add(sub_len))?;
+-    let check_sub_digest = sub_len > 1;
++    let check_sub_digest = !covered && sub_len > 1;
+     let (chain_type, ctx_type) = if table_kind == GSUB {
+         (gsub_view::CHAIN_CONTEXT, gsub_view::CONTEXT)
+     } else {
+@@ -1516,7 +2253,7 @@ fn next_lazy_sub_hit<const TRACK_UNSAFE: bool>(
+                 let Some(&first) = in_slots.first() else {
+                     continue;
+                 };
+-                if !lc.context_covers(first, GlyphId(cur_cp), gsub_bytes, gpos_bytes) {
++                if !covered && !lc.context_covers(first, GlyphId(cur_cp), gsub_bytes, gpos_bytes) {
+                     continue;
+                 }
+                 let in_len = in_slots.len();
+@@ -1545,7 +2282,7 @@ fn next_lazy_sub_hit<const TRACK_UNSAFE: bool>(
+                 let Some(&first) = slots.first() else {
+                     continue;
+                 };
+-                if !lc.context_covers(first, GlyphId(cur_cp), gsub_bytes, gpos_bytes) {
++                if !covered && !lc.context_covers(first, GlyphId(cur_cp), gsub_bytes, gpos_bytes) {
+                     continue;
+                 }
+                 let count = slots.len();
+@@ -1648,26 +2385,76 @@ fn apply_eager_lookup_at<'p, 'a, const TRACK_UNSAFE: bool>(
+     }))
+ }
+ 
+-#[cfg_attr(debug_assertions, inline(never))]
++/// A lookup at the current glyph.
++#[inline]
+ fn apply_lazy_lookup_at<'p, 'a, const TRACK_UNSAFE: bool>(
++    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
++    index: usize,
++    sub_start: usize,
++    sub_len: usize,
++    cur_cp: u32,
++    parsed_cache: Option<&mut LazyParsedSub<'a>>,
++) -> bool {
++    if !TRACK_UNSAFE
++        && c.buffer.lazy_cache.as_deref().is_some_and(|lc| lc.warm)
++        && let Some(applied) = apply_by_rules(c, index, (sub_start, sub_len), cur_cp)
++    {
++        return applied;
++    }
++    apply_lazy_subtables::<TRACK_UNSAFE>(c, index, sub_start, sub_len, cur_cp, parsed_cache, None)
++}
++
++/// The subtables of a lookup at the current glyph, or `only` one that
++/// covers it.
++#[cfg_attr(debug_assertions, inline(never))]
++fn apply_lazy_subtables<'p, 'a, const TRACK_UNSAFE: bool>(
+     c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
+     index: usize,
+     sub_start: usize,
+     sub_len: usize,
+     cur_cp: u32,
+     mut parsed_cache: Option<&mut LazyParsedSub<'a>>,
++    only: Option<usize>,
+ ) -> bool {
+     let is_gsub = c.table == GSUB;
+     let gsub_bytes = c.plan.layout.gsub.raw_bytes;
+     let gpos_bytes = c.plan.layout.gpos.raw_bytes;
+     let raw_bytes = if is_gsub { gsub_bytes } else { gpos_bytes };
+     let mut raw_lookup_cache: Option<Lookup<'a>> = None;
+-    let mut from_pos = 0usize;
++    let mut from_pos = only.unwrap_or(0);
++    let sub_len = only.map_or(sub_len, |pos| pos.wrapping_add(1));
++    let table = c.table;
++    let mut list = if only.is_some() {
++        None
++    } else {
++        c.buffer
++            .lazy_cache
++            .as_deref_mut()
++            .and_then(|lc| candidates(c.plan, lc, table, index, (sub_start, sub_len), cur_cp))
++    };
+     while from_pos < sub_len {
+         let hit = {
+             let Some(lc) = c.buffer.lazy_cache.as_deref() else {
+                 break;
+             };
++            let mut end = sub_len;
++            if let Some((at, left)) = &mut list {
++                if *left == 0 {
++                    break;
++                }
++                let Some(one) = lc.candidates.get(*at) else {
++                    break;
++                };
++                *at = at.wrapping_add(1);
++                *left = left.wrapping_sub(1);
++                from_pos = one.subtable as usize;
++                if one.kind == CandidateKind::Single {
++                    c.subtable_index = Some(from_pos);
++                    c.replace_glyph(one.value);
++                    return true;
++                }
++                end = from_pos.wrapping_add(1);
++            }
+             next_lazy_sub_hit::<TRACK_UNSAFE>(
+                 lc,
+                 c.table,
+@@ -1675,12 +2462,16 @@ fn apply_lazy_lookup_at<'p, 'a, const TRACK_UNSAFE: bool>(
+                 gpos_bytes,
+                 &c.buffer.digest,
+                 sub_start,
+-                sub_len,
++                end,
+                 from_pos,
+                 cur_cp,
++                list.is_some() || only.is_some(),
+             )
+         };
+         let Some(hit) = hit else {
++            if list.is_some() {
++                continue;
++            }
+             break;
+         };
+         match hit {
+@@ -4459,7 +5250,54 @@ fn apply_chain_coverages<'p, 'a, const TRACK_UNSAFE: bool>(
+ }
+ 
+ #[inline(always)]
+-fn advance_to_next_match(c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>, digest: Digest) -> bool {
++fn advance_to_next_match(
++    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
++    index: usize,
++    digest: Digest,
++) -> bool {
++    if let Some(lc) = c.buffer.lazy_cache.as_deref()
++        && !lc.present.is_empty()
++        && let Some(g) = lc.glyph_lookups.get(c.table)
++    {
++        let (word, bit) = (index >> 6, 1u64 << (index & 63));
++        let (len, idx) = (c.buffer.len, c.buffer.idx);
++        let (lmask, lprops) = (c.lookup_mask, c.lookup_props);
++        // The column holds the glyphs as they were, aligned at the end.
++        let clean = if lc.column_word == word {
++            c.buffer.clean_tail.min(lc.column.len())
++        } else {
++            0
++        };
++        let mut j = idx;
++        while j < len {
++            let left = len.wrapping_sub(j);
++            if left <= clean {
++                let from = lc.column.len().wrapping_sub(left);
++                let Some(k) = lc.column.get(from..).and_then(|s| position(s, bit)) else {
++                    j = len;
++                    break;
++                };
++                j = j.wrapping_add(k);
++            } else if g.word(c.buffer.soa.codepoint_at(j), word) & bit == 0 {
++                j = j.wrapping_add(1);
++                continue;
++            }
++            if c.buffer.soa.mask_at(j) & lmask != 0
++                && (lprops == 0 || {
++                    let gp = c.buffer.soa.glyph_props.get(j).copied().unwrap_or(0);
++                    let cp = c.buffer.soa.codepoint_at(j);
++                    check_glyph_property_soa_ready(c.plan, lc, cp, gp, lprops)
++                })
++            {
++                break;
++            }
++            j = j.wrapping_add(1);
++        }
++        if j > idx && !c.buffer.next_glyphs(j.wrapping_sub(idx)) {
++            return false;
++        }
++        return c.buffer.idx < c.buffer.len;
++    }
+     let len = c.buffer.len;
+     let mut j = c.buffer.idx;
+     if c.lookup_props == 0 {
+@@ -4494,6 +5332,279 @@ fn advance_to_next_match(c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>, diges
+     c.buffer.idx < c.buffer.len
+ }
+ 
++/// What of the lookup the pair cache keeps. A lookup of pairs is kept when
++/// every subtable adds to the advance or the horizontal offset of the first
++/// glyph and does nothing else, and no sum comes near the limits of an `i32`.
++fn kept(c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>, index: usize) -> Kept {
++    let plan = c.plan;
++    let Some(lc) = c.buffer.lazy_cache.as_deref_mut() else {
++        return Kept::Nothing;
++    };
++    let mut kept = lc.pairs.kept(index);
++    if kept == Kept::Unknown {
++        let Some((start, len)) = ensure_lazy_subs_for_apply(plan, Some(lc), GPOS, index) else {
++            return Kept::Nothing;
++        };
++        let subs = lc
++            .subtables
++            .get(start..start.wrapping_add(len))
++            .unwrap_or_default();
++        let ty = subs.first().map_or(0, |s| s.effective_type);
++        kept = match ty {
++            gpos_view::PAIR => Kept::Pairs,
++            gpos_view::MARK_BASE => Kept::MarkBase,
++            gpos_view::MARK_LIG => Kept::MarkLig,
++            gpos_view::MARK_MARK => Kept::MarkMark,
++            _ => Kept::Nothing,
++        };
++        let same = subs.iter().all(|s| {
++            s.effective_type == ty
++                && (ty != gpos_view::PAIR
++                    || LazySubMeta::from_cache(s)
++                        .raw_slice(plan.layout.gpos.raw_bytes)
++                        .is_some_and(super::gpos::is_simple_pair))
++        });
++        if !same {
++            kept = Kept::Nothing;
++        }
++        lc.pairs.set_kept(index, kept);
++    }
++    if kept == Kept::Pairs {
++        let limit = u32::from(c.font.font.hb_units_per_em()).saturating_mul(4096);
++        if !c.direction.is_horizontal() || c.font.x_scale().unsigned_abs() > limit {
++            return Kept::Nothing;
++        }
++    }
++    kept
++}
++
++/// `apply_forward` of a lookup of marks whose offsets the pair cache keeps.
++fn apply_marks(
++    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
++    index: usize,
++    digest: Digest,
++    kind: Kept,
++) -> bool {
++    let plan = c.plan;
++    let mut ret = false;
++    while c.buffer.successful && advance_to_next_match(c, index, digest) {
++        let idx = c.buffer.idx;
++        let mark = c.buffer.soa.codepoint_at(idx);
++        let key = match super::gpos::mark_target(c, kind) {
++            MarkTarget::None => {
++                c.buffer.idx = idx.wrapping_add(1);
++                continue;
++            }
++            MarkTarget::Unclear => None,
++            MarkTarget::At { on, component } => {
++                let glyph = c.buffer.soa.codepoint_at(on);
++                pair_cache::mark_key(index, mark, glyph, component).map(|k| (k, on))
++            }
++        };
++        if let Some((k, on)) = key
++            && let Some(r) = c
++                .buffer
++                .lazy_cache
++                .as_deref()
++                .and_then(|lc| lc.pairs.mark(k))
++        {
++            match r.offset {
++                Some(offset) => {
++                    super::gpos::attach_mark(c, on, offset);
++                    ret = true;
++                }
++                None => c.buffer.idx = idx.wrapping_add(1),
++            }
++            continue;
++        }
++        let Some((sub_start, sub_len)) =
++            ensure_lazy_subs_for_apply(plan, c.buffer.lazy_cache.as_deref_mut(), GPOS, index)
++        else {
++            break;
++        };
++        c.mark_offset = None;
++        let applied = apply_lazy_lookup_at::<false>(c, index, sub_start, sub_len, mark, None);
++        if !applied {
++            c.buffer.idx = idx.wrapping_add(1);
++        }
++        ret |= applied;
++        if let Some((k, _)) = key
++            && applied == c.mark_offset.is_some()
++            && let Some(lc) = c.buffer.lazy_cache.as_deref_mut()
++        {
++            let offset = c.mark_offset;
++            lc.pairs.put_mark(k, MarkResult { offset });
++        }
++    }
++    ret
++}
++
++/// Applies a lookup of kept pairs to glyphs that stand side by side, from
++/// the current glyph to one that needs more than the cache. Whether a pair
++/// applied.
++fn apply_known_pairs(
++    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
++    index: usize,
++    limit: u32,
++) -> bool {
++    let (word, bit) = (index >> 6, 1u64 << (index & 63));
++    let lmask = c.lookup_mask;
++    let b = &mut *c.buffer;
++    let len = b.len;
++    let mut ret = false;
++    if c.lookup_props != 0
++        || c.per_syllable
++        || b.have_output
++        || b.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES != 0
++    {
++        return ret;
++    }
++    while b.successful && b.idx < len {
++        let (Some(lc), Some(cps), Some(masks), Some(pos)) = (
++            b.lazy_cache.as_deref(),
++            b.soa.codepoints.get(..len),
++            b.soa.masks.get(..len),
++            b.pos.v.get_mut(..len),
++        ) else {
++            return ret;
++        };
++        // The column holds the glyphs as they were, aligned at the end.
++        let left = len.wrapping_sub(b.idx);
++        if lc.column_word != word || b.clean_tail < left {
++            return ret;
++        }
++        let Some(ahead) = lc.column.len().checked_sub(len) else {
++            return ret;
++        };
++        let Some(column) = lc.column.get(ahead..) else {
++            return ret;
++        };
++        let mut j = b.idx;
++        // The pair to mark, which needs the whole buffer.
++        let mut broke = false;
++        while let Some(&starts) = column.get(j) {
++            if starts & bit == 0 {
++                match column.get(j..).and_then(|s| position(s, bit)) {
++                    Some(k) => j = j.wrapping_add(k),
++                    None => {
++                        j = len;
++                        break;
++                    }
++                }
++            }
++            let next = j.wrapping_add(1);
++            let (Some(&m1), Some(&m2)) = (masks.get(j), masks.get(next)) else {
++                j = len;
++                break;
++            };
++            if m1 & lmask == 0 || m2 & lmask == 0 {
++                j = next;
++                continue;
++            }
++            let (Some(&first), Some(&second), Some(p)) =
++                (cps.get(j), cps.get(next), pos.get_mut(j))
++            else {
++                break;
++            };
++            let kept = pair_cache::key(index, first, second).and_then(|k| lc.pairs.get(k));
++            let Some(r) = kept.filter(|_| {
++                p.x_advance.unsigned_abs() < limit && p.x_offset.unsigned_abs() < limit
++            }) else {
++                b.idx = j;
++                return ret;
++            };
++            ret |= r.applied();
++            j = next;
++            if r.broke() {
++                p.x_advance = p.x_advance.wrapping_add(r.delta);
++                p.x_offset = p.x_offset.wrapping_add(r.shift());
++                broke = true;
++                break;
++            }
++        }
++        b.idx = j;
++        if broke {
++            b.unsafe_to_break(j.wrapping_sub(1), j.wrapping_add(1));
++        }
++    }
++    ret
++}
++
++/// `apply_forward` of a lookup whose results the pair cache keeps.
++fn apply_pairs(
++    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
++    index: usize,
++    digest: Digest,
++) -> bool {
++    /// No sum of a value below this and a kept change saturates.
++    const LIMIT: u32 = pair_cache::PAIR_LIMIT;
++    let plan = c.plan;
++    let mut ret = false;
++    loop {
++        if apply_known_pairs(c, index, LIMIT) {
++            ret = true;
++        }
++        if !c.buffer.successful || !advance_to_next_match(c, index, digest) {
++            break;
++        }
++        let idx = c.buffer.idx;
++        let first = c.buffer.soa.codepoint_at(idx);
++        let Some(pos) = super::gpos::next_pair_pos::<false>(c, idx) else {
++            c.buffer.idx = idx.wrapping_add(1);
++            continue;
++        };
++        let key = pair_cache::key(index, first, c.buffer.soa.codepoint_at(pos));
++        let place = |b: &Buffer| {
++            b.pos
++                .v
++                .get(idx)
++                .map_or((0, 0), |p| (p.x_advance, p.x_offset))
++        };
++        let (before, x) = place(c.buffer);
++        let key = key.filter(|_| before.unsigned_abs() < LIMIT && x.unsigned_abs() < LIMIT);
++        let kept = key.and_then(|k| c.buffer.lazy_cache.as_deref()?.pairs.get(k));
++        if let Some(r) = kept {
++            if r.broke() {
++                if let Some(p) = c.buffer.pos.v.get_mut(idx) {
++                    p.x_advance = before.wrapping_add(r.delta);
++                    p.x_offset = x.wrapping_add(r.shift());
++                }
++                c.buffer.unsafe_to_break(idx, pos.wrapping_add(1));
++            }
++            ret |= r.applied();
++            c.buffer.idx = if r.applied() {
++                pos
++            } else {
++                idx.wrapping_add(1)
++            };
++            continue;
++        }
++        let Some((sub_start, sub_len)) =
++            ensure_lazy_subs_for_apply(plan, c.buffer.lazy_cache.as_deref_mut(), GPOS, index)
++        else {
++            break;
++        };
++        c.buffer.broke = false;
++        let applied = apply_lazy_lookup_at::<false>(c, index, sub_start, sub_len, first, None);
++        if !applied {
++            c.buffer.idx = idx.wrapping_add(1);
++        }
++        ret |= applied;
++        let after = place(c.buffer);
++        let (delta, shift) = (after.0.saturating_sub(before), after.1.saturating_sub(x));
++        let broke = c.buffer.broke;
++        if let Some(key) = key
++            && let Some(result) = PairResult::new(delta, shift, applied, broke)
++            && (broke || (delta, shift) == (0, 0))
++            && (!applied || c.buffer.idx == pos)
++            && let Some(lc) = c.buffer.lazy_cache.as_deref_mut()
++        {
++            lc.pairs.put(key, result);
++        }
++    }
++    ret
++}
++
+ /// `apply_forward`.
+ fn apply_forward<const TRACK_UNSAFE: bool>(
+     c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+@@ -4507,7 +5618,7 @@ fn apply_forward<const TRACK_UNSAFE: bool>(
+     };
+     let mut ret = false;
+     if has_eager {
+-        while c.buffer.successful && advance_to_next_match(c, digest) {
++        while c.buffer.successful && advance_to_next_match(c, index, digest) {
+             let cur_cp = c.buffer.soa.codepoint_at(c.buffer.idx);
+             if apply_eager_lookup_at::<TRACK_UNSAFE>(c, index, cur_cp).unwrap_or(false) {
+                 ret = true;
+@@ -4518,9 +5629,17 @@ fn apply_forward<const TRACK_UNSAFE: bool>(
+         return ret;
+     }
+     let has_lazy = c.buffer.lazy_cache.is_some();
++    if !TRACK_UNSAFE && c.table == GPOS && c.buffer.lazy_cache.as_deref().is_some_and(|lc| lc.warm)
++    {
++        match kept(c, index) {
++            Kept::Unknown | Kept::Nothing => {}
++            Kept::Pairs => return apply_pairs(c, index, digest),
++            marks => return apply_marks(c, index, digest, marks),
++        }
++    }
+     let mut lazy_subs: Option<(usize, usize)> = None;
+     let mut parsed_cache = LazyParsedSub::None;
+-    while c.buffer.successful && advance_to_next_match(c, digest) {
++    while c.buffer.successful && advance_to_next_match(c, index, digest) {
+         let applied = if has_lazy {
+             let (sub_start, sub_len) = match lazy_subs {
+                 Some(pair) => pair,
+@@ -4643,6 +5762,7 @@ fn apply_string<const TRACK_UNSAFE: bool>(
+         }
+         ret
+     } else {
++        c.buffer.skip_links.reset();
+         c.buffer.idx = c.buffer.len.wrapping_sub(1);
+         let ret = apply_backward::<TRACK_UNSAFE>(c, index, digest);
+         c.buffer.idx = 0;
+@@ -4744,6 +5864,145 @@ pub(crate) fn ensure_buffer_lazy_cache<'a>(plan: &ShapePlan<'a>, buffer: &mut Bu
+     true
+ }
+ 
++/// `hb_ot_map_t::apply` over the lookups that can start at a glyph of the
++/// buffer, which `present` holds.
++fn apply_present<const TRACK_UNSAFE: bool>(
++    table: usize,
++    plan: &ShapePlan<'_>,
++    font: &ShapeFont<'_, '_, '_, '_>,
++    buffer: &mut Buffer,
++) {
++    let (Some(stages), Some(lookups), Some(all)) = (
++        plan.map.stages.get(table),
++        plan.map.lookups.get(table),
++        plan.map.lookup_bits.get(table),
++    ) else {
++        return;
++    };
++    let words = buffer
++        .lazy_cache
++        .as_deref()
++        .map_or(0, |lc| lc.present.len());
++    if words == 0 {
++        return;
++    }
++    let mut start = 0usize;
++    let mut c = ApplyContext::new(table, plan, font, buffer);
++    for (stage, bits) in stages.iter().zip(all.chunks_exact(words).skip(1)) {
++        let list = lookups.get(start..stage.last_lookup).unwrap_or_default();
++        start = stage.last_lookup;
++        // The bits are the lookups of the stage in order: a lookup's place in
++        // the list is how many come before it.
++        let mut before = 0usize;
++        for (w, &stage_bits) in bits.iter().enumerate() {
++            if stage_bits == 0 {
++                continue;
++            }
++            let first = before;
++            before = before.wrapping_add(stage_bits.count_ones() as usize);
++            let mut after = u64::MAX;
++            loop {
++                let present = c
++                    .buffer
++                    .lazy_cache
++                    .as_deref()
++                    .and_then(|lc| lc.present.get(w))
++                    .copied()
++                    .unwrap_or(0);
++                let left = stage_bits & after & present;
++                if left == 0 {
++                    break;
++                }
++                if c.buffer
++                    .lazy_cache
++                    .as_deref()
++                    .is_some_and(|lc| lc.column_word != w)
++                {
++                    load_column(table, w, c.buffer);
++                    continue;
++                }
++                let bit = left.trailing_zeros();
++                // The bits above this one.
++                after = (u64::MAX << bit) << 1;
++                let index = w.wrapping_mul(64).wrapping_add(bit as usize);
++                let lower = stage_bits & (1u64 << bit).wrapping_sub(1);
++                let Some(lookup) = list.get(first.wrapping_add(lower.count_ones() as usize)) else {
++                    continue;
++                };
++                let Some(lc) = c.buffer.lazy_cache.as_deref_mut() else {
++                    return;
++                };
++                let entry = if table == GSUB {
++                    ensure_lazy_gsub_entry(plan, Some(lc), index)
++                } else {
++                    ensure_lazy_gpos_entry(plan, Some(lc), index)
++                };
++                let Some(mut entry) = entry else { continue };
++                if !entry.accel_built {
++                    let Some(built) = ensure_lazy_lookup_accel(plan, lc, table, index) else {
++                        continue;
++                    };
++                    entry = built;
++                }
++                let (props, reverse, digest) = (entry.props, entry.reverse, entry.digest);
++                if !TRACK_UNSAFE
++                    && !entry.digest_second.may_intersect(&c.buffer.digest)
++                    && c.buffer.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES == 0
++                {
++                    continue;
++                }
++                c.lookup_index = index;
++                c.set_lookup_mask(lookup.mask);
++                c.auto_zwj = lookup.auto_zwj;
++                c.auto_zwnj = lookup.auto_zwnj;
++                c.random = lookup.random;
++                c.per_syllable = lookup.per_syllable;
++                c.buffer.clean_tail = c.buffer.len;
++                let applied = apply_string::<TRACK_UNSAFE>(&mut c, index, props, reverse, digest);
++                if applied
++                    && table == GSUB
++                    && let Some(lc) = c.buffer.lazy_cache.as_deref_mut()
++                {
++                    lc.column_word = usize::MAX;
++                }
++            }
++        }
++        if let Some(pause) = stage.pause {
++            if pause(plan, font, c.buffer) {
++                c.buffer.update_digest();
++                collect_present(plan, table, c.buffer);
++            } else if let Some(lc) = c.buffer.lazy_cache.as_deref_mut() {
++                // The same glyphs, perhaps in another order.
++                lc.column_word = usize::MAX;
++            }
++        }
++    }
++}
++
++/// Whether a lookup with `mask` can start at a glyph of the buffer: whether
++/// one of its `count` subtables covers one. For a short buffer that has no
++/// digests to ask.
++fn starts_somewhere<'a>(
++    buffer: &Buffer,
++    mask: Mask,
++    count: usize,
++    coverage: impl Fn(usize) -> Option<Coverage<'a>>,
++) -> bool {
++    let len = buffer.len;
++    let cps = buffer.soa.codepoints.get(..len).unwrap_or_default();
++    let masks = buffer.soa.masks.get(..len).unwrap_or_default();
++    (0..count).filter_map(coverage).any(|coverage| {
++        cps.iter()
++            .zip(masks)
++            .any(|(&cp, &m)| m & mask != 0 && coverage.get(GlyphId(cp)).is_some())
++    })
++}
++
++/// A buffer's first run shorter than this is applied without the tables
++/// that later runs repay: which lookups start at a glyph, the rules by
++/// neighbour, and the sets of contexts and pairs.
++const WARM_RUN: usize = 128;
++
+ /// `hb_ot_map_t::apply`: the lookups of every stage of `table`, with the
+ /// pauses between stages.
+ pub(crate) fn apply_map<const TRACK_UNSAFE: bool>(
+@@ -4757,6 +6016,45 @@ pub(crate) fn apply_map<const TRACK_UNSAFE: bool>(
+         return;
+     };
+     let use_lazy = ensure_buffer_lazy_cache(plan, buffer);
++    buffer.skip_links.reset();
++    if use_lazy {
++        let warm = buffer.shape_count > 0 || buffer.len >= WARM_RUN;
++        if let Some(lc) = buffer.lazy_cache.as_deref_mut() {
++            lc.warm |= warm;
++            if lc.warm {
++                lc.candidates.make_room();
++                lc.rules.make_room();
++            } else {
++                // Later runs then need no memory of their own.
++                let words = plan.map.lookup_bits.get(table).map_or(0, |bits| bits.len());
++                let words = words.checked_div(stages.len().wrapping_add(1)).unwrap_or(0);
++                lc.candidates.reserve();
++                lc.rules.reserve();
++                if let Some(g) = lc.glyph_lookups.get_mut(table) {
++                    g.reserve(words);
++                }
++                lc.present.reserve(words);
++                lc.row.reserve(words);
++                lc.column.reserve(buffer.len);
++            }
++            if table == GPOS {
++                lc.pairs.bind(
++                    [font.x_scale(), font.y_scale()],
++                    [font.scale.x_ppem, font.scale.y_ppem],
++                    font.instance.location().coords_normalized(),
++                );
++            }
++        }
++        if buffer.lazy_cache.as_deref().is_some_and(|lc| lc.warm)
++            && collect_present(plan, table, buffer)
++        {
++            apply_present::<TRACK_UNSAFE>(table, plan, font, buffer);
++            if let Some(lc) = buffer.lazy_cache.as_deref_mut() {
++                lc.present.clear();
++            }
++            return;
++        }
++    }
+     let mut i = 0usize;
+     for stage in stages {
+         {
+@@ -4810,6 +6108,13 @@ pub(crate) fn apply_map<const TRACK_UNSAFE: bool>(
+                         else {
+                             continue;
+                         };
++                        if !starts_somewhere(c.buffer, lookup.mask, raw.num_subtables(), |k| {
++                            gsub_view::subtable(&raw, k)
++                                .ok()
++                                .map(|s| subst_coverage(&s))
++                        }) {
++                            continue;
++                        }
+                         let props = raw_lookup_props(raw);
+                         let rev = raw.effective_type(gsub_view::EXTENSION)
+                             == gsub_view::REVERSE_CHAIN_SINGLE;
+@@ -4851,6 +6156,11 @@ pub(crate) fn apply_map<const TRACK_UNSAFE: bool>(
+                     else {
+                         continue;
+                     };
++                    if !starts_somewhere(c.buffer, lookup.mask, raw.num_subtables(), |k| {
++                        gpos_view::subtable(&raw, k).ok().map(|s| pos_coverage(&s))
++                    }) {
++                        continue;
++                    }
+                     (
+                         raw_lookup_props(raw),
+                         false,
+diff --git a/crates/sofel-shape/src/layout/glyph_lookups.rs b/crates/sofel-shape/src/layout/glyph_lookups.rs
+new file mode 100644
+index 00000000..7dc0a8de
+--- /dev/null
++++ b/crates/sofel-shape/src/layout/glyph_lookups.rs
+@@ -0,0 +1,340 @@
++//! Which lookups can start at a glyph, answered per glyph.
++//!
++//! A lookup's digest rules out most lookups for a run, but every lookup it
++//! lets through still scans the run, and every subtable of a hit is tried.
++//! [`GlyphLookups`] keeps, for each glyph seen, one bit per lookup of the
++//! table: whether some subtable covers the glyph. [`Candidates`] keeps,
++//! for each pair of a lookup and a glyph, the subtables that cover it, in
++//! order. Both are filled as glyphs are met and live in the buffer.
++
++use alloc::vec::Vec;
++
++use super::slots::Slots;
++
++const PAGE: usize = 32;
++/// Pages for 65,536 glyphs, and the one that answers "unknown".
++const DIR: usize = 2048;
++/// The pages taken for a start: enough for short lines of one script.
++const FIRST_PAGES: usize = 4;
++/// The largest number of words of all pages of one table (2 MiB).
++const MAX_WORDS: usize = 256 * 1024;
++
++/// One bit per glyph and lookup.
++#[derive(Clone, Debug, Default)]
++pub(crate) struct GlyphLookups {
++    /// Words per glyph.
++    words: usize,
++    /// The lookups whose bits are exact; the others' bits are set.
++    active: Vec<u64>,
++    dir: Vec<u16>,
++    /// Page 0 is all ones: a glyph not filled may start any lookup.
++    bits: Vec<u64>,
++    known: Vec<u32>,
++}
++
++#[inline(always)]
++fn split(glyph: u32) -> (usize, usize) {
++    ((glyph >> 5) as usize, (glyph & 31) as usize)
++}
++
++impl GlyphLookups {
++    pub(crate) fn clear(&mut self) {
++        self.words = 0;
++        self.active.clear();
++        self.bits.clear();
++        self.known.clear();
++        self.dir.fill(0);
++    }
++
++    /// Makes the bits of `lookups` exact for glyphs filled from now on;
++    /// drops what is known when that adds a lookup.
++    pub(crate) fn activate(&mut self, lookups: &[u64]) {
++        if self.words == lookups.len() && self.active.iter().zip(lookups).all(|(a, l)| l & !a == 0)
++        {
++            return;
++        }
++        let mut active = core::mem::take(&mut self.active);
++        if self.words != lookups.len() {
++            active.clear();
++        }
++        self.clear();
++        active.resize(lookups.len(), 0);
++        for (a, l) in active.iter_mut().zip(lookups) {
++            *a |= l;
++        }
++        self.active = active;
++        self.words = lookups.len();
++        self.dir.resize(DIR, 0);
++        self.add_page();
++    }
++
++    /// Takes the memory of the first pages for `words` words of lookups.
++    pub(crate) fn reserve(&mut self, words: usize) {
++        if words != 0 && self.dir.capacity() == 0 {
++            self.dir.reserve_exact(DIR);
++            self.active.reserve_exact(words);
++            self.bits
++                .reserve_exact(PAGE.wrapping_mul(words).wrapping_mul(FIRST_PAGES));
++            self.known.reserve_exact(FIRST_PAGES);
++        }
++    }
++
++    fn add_page(&mut self) {
++        let end = self.bits.len().wrapping_add(PAGE.wrapping_mul(self.words));
++        self.bits.resize(end, u64::MAX);
++        self.known.push(0);
++    }
++
++    pub(crate) fn active(&self) -> &[u64] {
++        &self.active
++    }
++
++    #[inline(always)]
++    fn at(&self, glyph: u32) -> usize {
++        let (page, slot) = split(glyph);
++        usize::from(self.dir.get(page).copied().unwrap_or(0))
++            .wrapping_mul(PAGE)
++            .wrapping_add(slot)
++            .wrapping_mul(self.words)
++    }
++
++    /// Whether the glyph has been filled.
++    #[inline(always)]
++    pub(crate) fn knows(&self, glyph: u32) -> bool {
++        let (page, slot) = split(glyph);
++        let page = usize::from(self.dir.get(page).copied().unwrap_or(0));
++        self.known
++            .get(page)
++            .is_some_and(|k| k & (1u32 << slot) != 0)
++    }
++
++    /// The bits of lookups `64 * word..` for the glyph.
++    #[inline(always)]
++    pub(crate) fn word(&self, glyph: u32, word: usize) -> u64 {
++        self.bits
++            .get(self.at(glyph).wrapping_add(word))
++            .copied()
++            .unwrap_or(u64::MAX)
++    }
++
++    /// Adds the glyph's bits to `present`.
++    #[inline(always)]
++    pub(crate) fn add_to(&self, glyph: u32, present: &mut [u64]) {
++        let at = self.at(glyph);
++        match (
++            self.bits.get(at..at.wrapping_add(self.words)),
++            present.len() == self.words,
++        ) {
++            (Some(bits), true) => {
++                for (p, b) in present.iter_mut().zip(bits) {
++                    *p |= b;
++                }
++            }
++            _ => present.fill(u64::MAX),
++        }
++    }
++
++    /// Stores the bits of a glyph, unless the pages are full.
++    pub(crate) fn store(&mut self, glyph: u32, bits: &[u64]) {
++        let (page, slot) = split(glyph);
++        let Some(&at) = self.dir.get(page) else {
++            return;
++        };
++        if at == 0 {
++            if self.bits.len() >= MAX_WORDS {
++                return;
++            }
++            let Ok(new) = u16::try_from(self.known.len()) else {
++                return;
++            };
++            self.add_page();
++            if let Some(d) = self.dir.get_mut(page) {
++                *d = new;
++            }
++        }
++        let start = self.at(glyph);
++        if let Some(to) = self.bits.get_mut(start..start.wrapping_add(self.words))
++            && to.len() == bits.len()
++        {
++            to.copy_from_slice(bits);
++            let page = usize::from(self.dir.get(page).copied().unwrap_or(0));
++            if let Some(k) = self.known.get_mut(page) {
++                *k |= 1u32 << slot;
++            }
++        }
++    }
++}
++
++/// What applying a subtable that covers a glyph takes.
++#[derive(Clone, Copy, PartialEq, Eq, Debug)]
++pub(crate) enum CandidateKind {
++    /// A single substitution; the value is the new glyph.
++    Single,
++    /// Anything else; the value is the coverage index.
++    Other,
++}
++
++/// A subtable that covers a glyph.
++#[derive(Clone, Copy, Debug)]
++pub(crate) struct Candidate {
++    /// The position among the lookup's subtables.
++    pub(crate) subtable: u32,
++    pub(crate) kind: CandidateKind,
++    pub(crate) value: u32,
++}
++
++const CANDIDATE_SLOTS: usize = 4096;
++const MAX_CANDIDATES: usize = 64 * 1024;
++
++/// The subtables that cover a glyph, by lookup and glyph.
++#[derive(Clone, Debug, Default)]
++pub(crate) struct Candidates {
++    slots: Slots<(u32, u32)>,
++    items: Vec<Candidate>,
++}
++
++#[inline(always)]
++fn key(table: usize, lookup: usize, glyph: u32) -> u64 {
++    // Never zero, which marks an empty slot.
++    ((table as u64) << 49) | (1 << 48) | ((lookup as u64 & 0xFFFF) << 32) | u64::from(glyph)
++}
++
++impl Candidates {
++    pub(crate) fn clear(&mut self) {
++        self.slots.clear();
++        self.items.clear();
++    }
++
++    /// Takes the memory of the first table.
++    pub(crate) fn reserve(&mut self) {
++        self.slots.reserve();
++        if self.items.capacity() == 0 {
++            self.items.reserve(256);
++        }
++    }
++
++    /// Makes room between shaping calls; lists handed out before are void.
++    pub(crate) fn make_room(&mut self) {
++        if self.items.len() > MAX_CANDIDATES / 4 * 3 {
++            self.clear();
++        }
++        self.slots.start();
++        if self.items.capacity() == 0 {
++            self.items.reserve(256);
++        }
++    }
++
++    /// The list of a lookup and glyph: its start and length.
++    #[inline(always)]
++    pub(crate) fn find(&self, table: usize, lookup: usize, glyph: u32) -> Option<(usize, usize)> {
++        let (start, len) = self.slots.get(key(table, lookup, glyph))?;
++        Some((start as usize, len as usize))
++    }
++
++    #[inline(always)]
++    pub(crate) fn get(&self, at: usize) -> Option<Candidate> {
++        self.items.get(at).copied()
++    }
++
++    /// Adds a list; `None` when there is no room, and nothing is added.
++    pub(crate) fn add(
++        &mut self,
++        table: usize,
++        lookup: usize,
++        glyph: u32,
++        list: impl Iterator<Item = Candidate>,
++    ) -> Option<(usize, usize)> {
++        let start = self.items.len();
++        self.items.extend(list);
++        if self.items.len() > MAX_CANDIDATES {
++            self.items.truncate(start);
++            return None;
++        }
++        let len = self.items.len().wrapping_sub(start);
++        let list = (u32::try_from(start).ok()?, u32::try_from(len).ok()?);
++        self.slots
++            .put(key(table, lookup, glyph), list, CANDIDATE_SLOTS);
++        Some((start, len))
++    }
++}
++
++/// The first entry of `column` with a bit of `bit`.
++#[inline(always)]
++pub(crate) fn position(column: &[u64], bit: u64) -> Option<usize> {
++    if column.first().is_some_and(|c| c & bit != 0) {
++        return Some(0);
++    }
++    let (chunks, _) = column.as_chunks::<8>();
++    let skip = chunks
++        .iter()
++        .position(|c| c.iter().fold(0, |a, b| a | b) & bit != 0)
++        .unwrap_or(chunks.len())
++        .wrapping_mul(8);
++    column
++        .get(skip..)?
++        .iter()
++        .position(|c| c & bit != 0)
++        .map(|k| skip.wrapping_add(k))
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn unknown_glyphs_may_start_everything_and_filled_ones_are_exact() {
++        let mut g = GlyphLookups::default();
++        g.activate(&[0b1011, 1]);
++        assert!(!g.knows(40));
++        assert_eq!((g.word(40, 0), g.word(40, 1)), (u64::MAX, u64::MAX));
++        g.store(40, &[0b10, 0]);
++        assert!(g.knows(40) && !g.knows(41));
++        assert_eq!((g.word(40, 0), g.word(40, 1)), (0b10, 0));
++        assert_eq!(g.word(41, 0), u64::MAX);
++        let mut present = [0, 0];
++        g.add_to(40, &mut present);
++        assert_eq!(present, [0b10, 0]);
++        // A subset of the active lookups changes nothing, a new one resets.
++        g.activate(&[0b11, 0]);
++        assert!(g.knows(40));
++        g.activate(&[0b100, 0]);
++        assert!(!g.knows(40));
++        assert_eq!(g.active(), [0b1111, 1]);
++        // Glyphs past the directory stay unknown.
++        g.store(1 << 20, &[0, 0]);
++        assert!(!g.knows(1 << 20));
++        assert_eq!(g.word(1 << 20, 0), u64::MAX);
++    }
++
++    #[test]
++    fn positions_are_those_of_a_plain_search() {
++        for len in 0..40usize {
++            for at in 0..=len {
++                let mut column = alloc::vec![!4u64; len];
++                if let Some(c) = column.get_mut(at) {
++                    *c = 4;
++                }
++                assert_eq!(position(&column, 4), (at < len).then_some(at));
++            }
++        }
++    }
++
++    #[test]
++    fn candidates_are_found_by_lookup_and_glyph() {
++        let mut c = Candidates::default();
++        assert_eq!(c.find(0, 3, 7), None);
++        let one = Candidate {
++            subtable: 2,
++            kind: CandidateKind::Other,
++            value: 5,
++        };
++        let (start, len) = c.add(0, 3, 7, [one].into_iter()).unwrap_or((9, 9));
++        assert_eq!(len, 1);
++        assert_eq!(c.find(0, 3, 7), Some((start, 1)));
++        assert_eq!(c.find(1, 3, 7), None);
++        assert_eq!(c.find(0, 7, 3), None);
++        assert_eq!(c.get(start).map(|c| c.value), Some(5));
++        c.clear();
++        assert_eq!(c.find(0, 3, 7), None);
++    }
++}
+diff --git a/crates/sofel-shape/src/layout/gpos.rs b/crates/sofel-shape/src/layout/gpos.rs
+index 0d400998..d7537ca8 100644
+--- a/crates/sofel-shape/src/layout/gpos.rs
++++ b/crates/sofel-shape/src/layout/gpos.rs
+@@ -1,10 +1,12 @@
+ //! Applying `GPOS` subtables, and finishing attachments
+-//! (`position_start`, `position_finish_offsets`).
++//! (`position_finish_offsets`).
+ //!
+ //! Ported from HarfBuzz 15.1.0 `src/OT/Layout/GPOS/`, and HarfRust
+ //! 0.15.0 `src/ot/lookup/gpos.rs` and `src/ot/gpos/mod.rs`, MIT; see
+ //! THIRD_PARTY_NOTICES.md.
+ 
++use core::cell::Cell;
++
+ use sofel_font::read::gpos::{
+     Anchor, AnchorMatrix, AnchorResult, MarkArray, PosSubtable, ValueFormat, ValueRecord,
+ };
+@@ -13,6 +15,7 @@ use sofel_font::var::{HbF32, StoreKind};
+ use sofel_geom::float::i32_to_f32;
+ 
+ use super::apply::{ApplyContext, Match, Which, apply_chain_context, apply_context};
++use super::pair_cache::Kept;
+ use crate::buffer::{Buffer, Pos, scratch};
+ use crate::digest::Digest;
+ use crate::direction::Direction;
+@@ -232,7 +235,7 @@ fn get_anchor(
+ }
+ 
+ #[inline(always)]
+-fn next_pair_pos<const TRACK_UNSAFE: bool>(
++pub(crate) fn next_pair_pos<const TRACK_UNSAFE: bool>(
+     c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+     idx: usize,
+ ) -> Option<usize> {
+@@ -525,6 +528,18 @@ fn apply_pair_x_advance_only<const TRACK_UNSAFE: bool>(
+     c.buffer.idx = pos;
+ }
+ 
++/// Whether a pair subtable adds to the advance or the horizontal offset of
++/// the first glyph and does nothing else.
++pub(crate) fn is_simple_pair(sub_slice: &[u8]) -> bool {
++    const ONLY: u16 = ValueFormat::X_PLACEMENT
++        | ValueFormat::X_ADVANCE
++        | ValueFormat::X_PLACEMENT_DEVICE
++        | ValueFormat::X_ADVANCE_DEVICE;
++    matches!(be::u16_at(sub_slice, 0), Some(1 | 2))
++        && be::u16_at(sub_slice, 4).is_some_and(|f| f & !ONLY == 0)
++        && be::u16_at(sub_slice, 6) == Some(0)
++}
++
+ /// Applies a subtable at the current glyph.
+ pub(crate) fn apply<'p, 'a, const TRACK_UNSAFE: bool>(
+     c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
+@@ -933,14 +948,7 @@ fn apply_attach_pos<'p, 'a, const TRACK_UNSAFE: bool>(
+                 }
+                 return false;
+             }
+-            let (id1, id2) = (c.buffer.soa.lig_id_at(idx), c.buffer.soa.lig_id_at(j));
+-            let (comp1, comp2) = (c.buffer.soa.lig_comp_at(idx), c.buffer.soa.lig_comp_at(j));
+-            let good = if id1 == id2 {
+-                id1 == 0 || comp1 == comp2
+-            } else {
+-                (id1 > 0 && comp1 == 0) || (id2 > 0 && comp2 == 0)
+-            };
+-            if !good {
++            if !marks_go_together(c.buffer, idx, j) {
+                 if TRACK_UNSAFE {
+                     c.buffer
+                         .unsafe_to_concat_from_outbuffer(j, idx.wrapping_add(1));
+@@ -961,6 +969,78 @@ fn apply_attach_pos<'p, 'a, const TRACK_UNSAFE: bool>(
+     }
+ }
+ 
++/// The glyph that the current mark may go on.
++pub(super) enum MarkTarget {
++    /// No subtable finds one.
++    None,
++    /// It depends on the subtable.
++    Unclear,
++    At {
++        on: usize,
++        /// The component of a ligature the mark belongs to; 0 for the last.
++        component: u8,
++    },
++}
++
++/// Finds the glyph that a lookup of marks tries to put the current mark on,
++/// as [`apply_attach_pos`] does for each subtable.
++pub(super) fn mark_target(
++    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
++    kind: Kept,
++) -> MarkTarget {
++    let idx = c.buffer.idx;
++    if kind == Kept::MarkMark {
++        c.iter_reset_fast(Which::Input, idx);
++        let props = c.lookup_props & !IGNORE_FLAGS;
++        c.iter_input.set_lookup_props(props);
++        if c.iter_prev(Which::Input).is_err() {
++            return MarkTarget::None;
++        }
++        let on = c.iter_input.idx;
++        return if c.buffer.soa.is_mark_at(on) && marks_go_together(c.buffer, idx, on) {
++            MarkTarget::At { on, component: 0 }
++        } else {
++            MarkTarget::None
++        };
++    }
++    // What a glyph out of a multiple substitution is depends on the
++    // subtable's coverage.
++    let unclear = Cell::new(false);
++    let before = (c.last_base, c.last_base_until);
++    let found = find_base::<false>(c, |b, i| {
++        if b.soa.multiplied_at(i) && b.soa.lig_comp_at(i) != 0 {
++            unclear.set(true);
++        }
++        true
++    });
++    if unclear.get() {
++        (c.last_base, c.last_base_until) = before;
++        return MarkTarget::Unclear;
++    }
++    let Some(on) = found else {
++        return MarkTarget::None;
++    };
++    let soa = &c.buffer.soa;
++    let id = soa.lig_id_at(on);
++    let component = if kind == Kept::MarkLig && id != 0 && id == soa.lig_id_at(idx) {
++        soa.lig_comp_at(idx)
++    } else {
++        0
++    };
++    MarkTarget::At { on, component }
++}
++
++/// Whether two marks are on the same base or component.
++fn marks_go_together(b: &Buffer, mark: usize, on: usize) -> bool {
++    let (id1, id2) = (b.soa.lig_id_at(mark), b.soa.lig_id_at(on));
++    let (comp1, comp2) = (b.soa.lig_comp_at(mark), b.soa.lig_comp_at(on));
++    if id1 == id2 {
++        id1 == 0 || comp1 == comp2
++    } else {
++        (id1 > 0 && comp1 == 0) || (id2 > 0 && comp2 == 0)
++    }
++}
++
+ /// The search for the base or ligature of `MarkBasePos` and
+ /// `MarkLigPos`, which keeps the last base found for the lookup:
+ /// `accept` says whether a matching glyph may be used.
+@@ -1111,6 +1191,28 @@ fn apply_mark_attachment(
+     c.buffer.unsafe_to_break(glyph_pos, idx.wrapping_add(1));
+     let (mark_x, mark_y) = get_anchor(c, mark_anchor);
+     let (base_x, base_y) = get_anchor(c, glyph_anchor);
++    let offset = (round_to_i32(base_x - mark_x), round_to_i32(base_y - mark_y));
++    c.mark_offset = Some(offset);
++    place_mark(c, glyph_pos, offset);
++}
++
++/// Attaches the current mark to the glyph at `glyph_pos`, `offset` from it.
++pub(super) fn attach_mark(
++    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
++    glyph_pos: usize,
++    offset: (i32, i32),
++) {
++    let idx = c.buffer.idx;
++    c.buffer.unsafe_to_break(glyph_pos, idx.wrapping_add(1));
++    place_mark(c, glyph_pos, offset);
++}
++
++fn place_mark(
++    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
++    glyph_pos: usize,
++    (x, y): (i32, i32),
++) {
++    let idx = c.buffer.idx;
+     let direction = c.buffer.direction;
+     let len = c.buffer.len;
+     let base_offset = resolve_cross_offset(c.buffer.pos.range(0, len), glyph_pos, direction, false);
+@@ -1122,8 +1224,8 @@ fn apply_mark_attachment(
+         Ok(ch) => {
+             mark.attach_chain = ch;
+             mark.attach_type = ATTACH_TYPE_MARK;
+-            mark.x_offset = round_to_i32(base_x - mark_x);
+-            mark.y_offset = round_to_i32(base_y - mark_y);
++            mark.x_offset = x;
++            mark.y_offset = y;
+             if direction.is_horizontal() {
+                 mark.y_offset = mark.y_offset.saturating_add(base_offset);
+             } else {
+@@ -1270,14 +1372,6 @@ fn apply_cursive(
+     c.buffer.idx = j.wrapping_add(1);
+ }
+ 
+-/// `GPOS::position_start`.
+-pub(crate) fn position_start(buffer: &mut Buffer) {
+-    for p in buffer.positions_mut() {
+-        p.attach_chain = 0;
+-        p.attach_type = 0;
+-    }
+-}
+-
+ /// `propagate_attachment_offsets`.
+ fn propagate_attachment_offsets(pos: &mut [Pos], i: usize, direction: Direction, nesting: u32) {
+     let Some(p) = pos.get_mut(i) else { return };
+diff --git a/crates/sofel-shape/src/layout/gsub.rs b/crates/sofel-shape/src/layout/gsub.rs
+index b6dcb399..3e989acd 100644
+--- a/crates/sofel-shape/src/layout/gsub.rs
++++ b/crates/sofel-shape/src/layout/gsub.rs
+@@ -242,7 +242,7 @@ fn apply_alternates(
+ }
+ 
+ /// `Ligature::apply`.
+-fn apply_ligature<'a, const TRACK_UNSAFE: bool>(
++pub(super) fn apply_ligature<'a, const TRACK_UNSAFE: bool>(
+     c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+     lig: &Ligature<'a>,
+ ) -> bool {
+diff --git a/crates/sofel-shape/src/layout/map.rs b/crates/sofel-shape/src/layout/map.rs
+index 190411d7..bd4e1e51 100644
+--- a/crates/sofel-shape/src/layout/map.rs
++++ b/crates/sofel-shape/src/layout/map.rs
+@@ -84,6 +84,10 @@ pub(crate) struct Map {
+     pub(crate) features: Vec<FeatureMap>,
+     pub(crate) lookups: [Vec<LookupMap>; 2],
+     pub(crate) stages: [Vec<StageMap>; 2],
++    /// The lookups of each table as bits by lookup index: all of them,
++    /// then those of each stage. Empty when a stage is not in the order of
++    /// the indexes.
++    pub(crate) lookup_bits: [Vec<u64>; 2],
+     pub(crate) chosen_script: [Option<Tag>; 2],
+     pub(crate) found_script: [bool; 2],
+ }
+@@ -199,7 +203,7 @@ impl<'l, 'a> MapBuilder<'l, 'a> {
+             ],
+             variations_index: [VariationSelection::default(), VariationSelection::default()],
+             current_stage: [0, 0],
+-            feature_infos: Vec::new(),
++            feature_infos: Vec::with_capacity(64),
+             stages: [Vec::new(), Vec::new()],
+         }
+     }
+@@ -367,7 +371,7 @@ impl<'l, 'a> MapBuilder<'l, 'a> {
+         // Sort features and merge duplicates.
+         if !self.is_simple {
+             self.feature_infos
+-                .sort_by(|a, b| a.tag.cmp(&b.tag).then(a.seq.cmp(&b.seq)));
++                .sort_unstable_by(|a, b| a.tag.cmp(&b.tag).then(a.seq.cmp(&b.seq)));
+         }
+         let mut merged: Vec<FeatureInfo> = Vec::with_capacity(self.feature_infos.len());
+         for f in &self.feature_infos {
+@@ -400,6 +404,7 @@ impl<'l, 'a> MapBuilder<'l, 'a> {
+ 
+         // Allocate bits now; the low bits hold the glyph flags.
+         let mut next_bit: u32 = 3 + 1;
++        m.features.reserve(merged.len());
+         for info in &merged {
+             let global_one = info.flags & flags::GLOBAL != 0 && info.max_value == 1;
+             let bits_needed = if global_one {
+@@ -421,7 +426,11 @@ impl<'l, 'a> MapBuilder<'l, 'a> {
+                 if req.1 == Some(info.tag) {
+                     *stage = info_stage;
+                 }
+-                *index = map.get(&info.tag).copied();
++                *index = map
++                    .binary_search_by_key(&info.tag, |f| f.0)
++                    .ok()
++                    .and_then(|i| map.get(i))
++                    .map(|f| f.1);
+                 found |= index.is_some();
+             }
+             if !found && info.flags & flags::GLOBAL_SEARCH != 0 {
+@@ -466,6 +475,7 @@ impl<'l, 'a> MapBuilder<'l, 'a> {
+         self.add_gsub_pause(None);
+         self.add_gpos_pause(None);
+ 
++        let features = core::mem::take(&mut m.features);
+         for t in [GSUB, GPOS] {
+             let mut stage_index = 0usize;
+             let mut last_num_lookups = 0usize;
+@@ -488,7 +498,6 @@ impl<'l, 'a> MapBuilder<'l, 'a> {
+                         Tag(*b"    "),
+                     );
+                 }
+-                let features = m.features.clone();
+                 for f in features
+                     .iter()
+                     .filter(|f| f.stage.get(t).copied() == Some(stage))
+@@ -508,20 +517,26 @@ impl<'l, 'a> MapBuilder<'l, 'a> {
+                 // Sort lookups and merge duplicates.
+                 if let Some(lookups) = m.lookups.get_mut(t) {
+                     if last_num_lookups.wrapping_add(1) < lookups.len() {
+-                        let tail = lookups.split_off(last_num_lookups);
+-                        let mut tail = tail;
++                        let tail = lookups.get_mut(last_num_lookups..).unwrap_or_default();
+                         tail.sort_by_key(|l| l.index);
+-                        for l in tail {
+-                            let can_merge = lookups.len() > last_num_lookups;
+-                            match lookups.last_mut() {
+-                                Some(j) if can_merge && j.index == l.index => {
++                        let mut kept = 0usize;
++                        for i in 1..tail.len() {
++                            let Some(&l) = tail.get(i) else { break };
++                            match tail.get_mut(kept) {
++                                Some(j) if j.index == l.index => {
+                                     j.mask |= l.mask;
+                                     j.auto_zwnj &= l.auto_zwnj;
+                                     j.auto_zwj &= l.auto_zwj;
+                                 }
+-                                _ => lookups.push(l),
++                                _ => {
++                                    kept = kept.wrapping_add(1);
++                                    if let Some(to) = tail.get_mut(kept) {
++                                        *to = l;
++                                    }
++                                }
+                             }
+                         }
++                        lookups.truncate(last_num_lookups.wrapping_add(kept).wrapping_add(1));
+                     }
+                     last_num_lookups = lookups.len();
+                 }
+@@ -538,6 +553,48 @@ impl<'l, 'a> MapBuilder<'l, 'a> {
+                 }
+             }
+         }
++        m.features = features;
++        for t in 0..2 {
++            let bits = lookup_bits(
++                m.lookups.get(t).map_or(&[], Vec::as_slice),
++                m.stages.get(t).map_or(&[], Vec::as_slice),
++                if t == GSUB {
++                    self.layout.gsub.lookup_count()
++                } else {
++                    self.layout.gpos.lookup_count()
++                },
++            );
++            if let Some(b) = m.lookup_bits.get_mut(t) {
++                *b = bits;
++            }
++        }
+         m
+     }
+ }
++
++fn lookup_bits(lookups: &[LookupMap], stages: &[StageMap], count: usize) -> Vec<u64> {
++    let words = count.div_ceil(64);
++    let mut bits = alloc::vec![0u64; words.saturating_mul(stages.len().saturating_add(1))];
++    let mut start = 0usize;
++    for (n, stage) in stages.iter().enumerate() {
++        let list = lookups.get(start..stage.last_lookup).unwrap_or_default();
++        if !list.is_sorted_by(|a, b| a.index < b.index) {
++            return Vec::new();
++        }
++        for l in list {
++            let (word, bit) = (usize::from(l.index >> 6), 1u64 << (l.index & 63));
++            let at = words
++                .saturating_mul(n.saturating_add(1))
++                .saturating_add(word);
++            for at in [word, at] {
++                if word < words
++                    && let Some(w) = bits.get_mut(at)
++                {
++                    *w |= bit;
++                }
++            }
++        }
++        start = stage.last_lookup;
++    }
++    bits
++}
+diff --git a/crates/sofel-shape/src/layout/mod.rs b/crates/sofel-shape/src/layout/mod.rs
+index ad7195fd..f5a68632 100644
+--- a/crates/sofel-shape/src/layout/mod.rs
++++ b/crates/sofel-shape/src/layout/mod.rs
+@@ -16,14 +16,18 @@
+ pub(crate) mod apply;
+ pub(crate) mod chain_rules;
+ pub(crate) mod context_index;
++pub(crate) mod glyph_lookups;
+ pub(crate) mod gpos;
+ pub(crate) mod gsub;
+ pub(crate) mod map;
++pub(crate) mod pair_cache;
+ pub(crate) mod pair_index;
++pub(crate) mod rules;
++pub(crate) mod skip_links;
++pub(crate) mod slots;
+ pub(crate) mod variations;
+ pub(crate) mod would;
+ 
+-use alloc::collections::BTreeMap;
+ use alloc::vec::Vec;
+ 
+ use sofel_font::read::feature_variations::FeatureVariations;
+@@ -336,7 +340,7 @@ impl MarkSetPages {
+     }
+ 
+     #[inline(always)]
+-    fn covers_prepared(&self, set: usize, glyph: u32) -> Option<bool> {
++    pub(crate) fn covers_prepared(&self, set: usize, glyph: u32) -> Option<bool> {
+         match self.sets.get(set).copied()? {
+             MarkSetState::Ready(dir) => Some(self.covers_dir(dir, glyph)),
+             MarkSetState::Unbuilt | MarkSetState::Fallback => None,
+@@ -1196,17 +1200,20 @@ impl<'a, S, I> Table<'a, S, I> {
+         &self,
+         script: Option<usize>,
+         language: Option<usize>,
+-    ) -> BTreeMap<Tag, u16> {
+-        let mut map = BTreeMap::new();
++    ) -> Vec<(Tag, u16)> {
++        let mut map = Vec::new();
+         if let Some(l) = self.lang_sys(script, language) {
+-            for i in (0..l.num_features()).rev() {
++            for i in 0..l.num_features() {
+                 let Some(index) = l.feature_index(i) else {
+-                    break;
++                    continue;
+                 };
+                 let tag = self.feature_tag(index).unwrap_or(Tag([0; 4]));
+-                map.insert(tag, index);
++                map.push((tag, index));
+             }
+         }
++        // The first of a tag stays first.
++        map.sort_by_key(|f| f.0);
++        map.dedup_by_key(|f| f.0);
+         map
+     }
+ 
+diff --git a/crates/sofel-shape/src/layout/pair_cache.rs b/crates/sofel-shape/src/layout/pair_cache.rs
+new file mode 100644
+index 00000000..15d6546b
+--- /dev/null
++++ b/crates/sofel-shape/src/layout/pair_cache.rs
+@@ -0,0 +1,196 @@
++//! What a positioning lookup does to a pair of glyphs, kept from one
++//! application to the next: pair lookups that add to the advance of the
++//! first glyph and nothing else, and marks attached to a base, a ligature
++//! or another mark.
++
++use alloc::vec::Vec;
++
++use super::slots::Slots;
++
++/// The most slots of the cache; a power of two.
++const SLOTS: usize = 8192;
++
++/// What a lookup does to a pair.
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
++pub(crate) struct PairResult {
++    /// Added to the advance of the first glyph.
++    pub(crate) delta: i32,
++    /// Four times what is added to its horizontal offset, and two flags.
++    bits: i32,
++}
++
++/// The changes a [`PairResult`] can hold are less than this in size.
++pub(crate) const PAIR_LIMIT: u32 = 1 << 29;
++
++impl PairResult {
++    /// `applied`: whether a subtable applied. `broke`: whether the pair
++    /// became unsafe to break. `None` for changes too large to keep.
++    pub(crate) fn new(delta: i32, shift: i32, applied: bool, broke: bool) -> Option<PairResult> {
++        if delta.unsigned_abs() >= PAIR_LIMIT || shift.unsigned_abs() >= PAIR_LIMIT {
++            return None;
++        }
++        let flags = i32::from(applied) | i32::from(broke) << 1;
++        Some(PairResult {
++            delta,
++            bits: shift.wrapping_shl(2) | flags,
++        })
++    }
++
++    #[inline(always)]
++    pub(crate) fn applied(self) -> bool {
++        self.bits & 1 != 0
++    }
++
++    #[inline(always)]
++    pub(crate) fn broke(self) -> bool {
++        self.bits & 2 != 0
++    }
++
++    /// Added to the horizontal offset of the first glyph.
++    #[inline(always)]
++    pub(crate) fn shift(self) -> i32 {
++        self.bits >> 2
++    }
++}
++
++/// Where a mark goes on another glyph.
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
++pub(crate) struct MarkResult {
++    /// The anchor of the other glyph less that of the mark; `None` when no
++    /// subtable attaches the mark.
++    pub(crate) offset: Option<(i32, i32)>,
++}
++
++/// What of a lookup is kept.
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
++pub(crate) enum Kept {
++    #[default]
++    Unknown,
++    Nothing,
++    Pairs,
++    MarkBase,
++    MarkLig,
++    MarkMark,
++}
++
++/// The cache, for one font, scale and set of coordinates.
++#[derive(Clone, Debug, Default)]
++pub(crate) struct PairCache {
++    slots: Slots<PairResult>,
++    marks: Slots<MarkResult>,
++    kinds: Vec<Kept>,
++    scale: [i32; 2],
++    ppem: [u32; 2],
++    coords: Vec<i32>,
++}
++
++/// The key of a pair; `None` for glyphs beyond 24 bits.
++#[inline(always)]
++pub(crate) fn key(lookup: usize, first: u32, second: u32) -> Option<u64> {
++    if (first | second) >> 24 != 0 {
++        return None;
++    }
++    let lookup = u64::from(u16::try_from(lookup).ok().filter(|l| l >> 15 == 0)?);
++    // The top bit keeps it from zero.
++    Some(1 << 63 | lookup << 48 | u64::from(first) << 24 | u64::from(second))
++}
++
++/// The key of a mark and the glyph it may go on, with the component of a
++/// ligature (0 for the last); `None` for glyphs beyond 16 bits.
++#[inline(always)]
++pub(crate) fn mark_key(lookup: usize, mark: u32, on: u32, component: u8) -> Option<u64> {
++    if (mark | on) >> 16 != 0 {
++        return None;
++    }
++    let lookup = u64::from(u16::try_from(lookup).ok().filter(|l| l >> 15 == 0)?);
++    let glyphs = u64::from(mark) << 16 | u64::from(on);
++    Some(1 << 63 | lookup << 48 | u64::from(component) << 32 | glyphs)
++}
++
++impl PairCache {
++    /// Forgets the font.
++    pub(crate) fn clear(&mut self) {
++        self.slots.clear();
++        self.marks.clear();
++        self.kinds.clear();
++    }
++
++    /// Forgets the pairs unless they were for this scale and these
++    /// coordinates.
++    pub(crate) fn bind(&mut self, scale: [i32; 2], ppem: [u32; 2], coords: &[i32]) {
++        if self.scale != scale || self.ppem != ppem || self.coords != coords {
++            self.scale = scale;
++            self.ppem = ppem;
++            self.coords.clear();
++            self.coords.extend_from_slice(coords);
++            self.slots.clear();
++            self.marks.clear();
++        }
++    }
++
++    pub(crate) fn kept(&self, lookup: usize) -> Kept {
++        self.kinds.get(lookup).copied().unwrap_or_default()
++    }
++
++    pub(crate) fn set_kept(&mut self, lookup: usize, kept: Kept) {
++        if self.kinds.len() <= lookup {
++            self.kinds.resize(lookup.saturating_add(1), Kept::Unknown);
++        }
++        if let Some(k) = self.kinds.get_mut(lookup) {
++            *k = kept;
++        }
++    }
++
++    #[inline(always)]
++    pub(crate) fn mark(&self, key: u64) -> Option<MarkResult> {
++        self.marks.get(key)
++    }
++
++    pub(crate) fn put_mark(&mut self, key: u64, result: MarkResult) {
++        self.marks.put(key, result, SLOTS);
++    }
++
++    #[inline(always)]
++    pub(crate) fn get(&self, key: u64) -> Option<PairResult> {
++        self.slots.get(key)
++    }
++
++    pub(crate) fn put(&mut self, key: u64, result: PairResult) {
++        self.slots.put(key, result, SLOTS);
++    }
++}
++
++#[cfg(test)]
++#[allow(clippy::unwrap_used)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn a_pair_is_kept_for_its_scale_and_coordinates() {
++        let mut c = PairCache::default();
++        c.bind([1000; 2], [0; 2], &[5]);
++        let k = key(3, 7, 9).unwrap();
++        assert_eq!(c.get(k), None);
++        let r = PairResult::new(-20, -7, true, false).unwrap();
++        assert_eq!((r.shift(), r.applied(), r.broke()), (-7, true, false));
++        assert_eq!(PairResult::new(0, 1 << 29, true, true), None);
++        c.put(k, r);
++        assert_eq!(c.get(k), Some(r));
++        assert_eq!(c.get(key(3, 9, 7).unwrap()), None);
++        c.bind([1000; 2], [0; 2], &[5]);
++        assert_eq!(c.get(k), Some(r));
++        c.bind([1000; 2], [0; 2], &[6]);
++        assert_eq!(c.get(k), None);
++        assert_eq!(key(0, 1 << 24, 0), None);
++        let m = mark_key(3, 7, 9, 1).unwrap();
++        assert_ne!(mark_key(3, 7, 9, 0), Some(m));
++        assert_eq!(c.mark(m), None);
++        let r = MarkResult {
++            offset: Some((3, -4)),
++        };
++        c.put_mark(m, r);
++        assert_eq!(c.mark(m), Some(r));
++        c.bind([1000, 1], [0; 2], &[6]);
++        assert_eq!(c.mark(m), None);
++    }
++}
+diff --git a/crates/sofel-shape/src/layout/rules.rs b/crates/sofel-shape/src/layout/rules.rs
+new file mode 100644
+index 00000000..676289ce
+--- /dev/null
++++ b/crates/sofel-shape/src/layout/rules.rs
+@@ -0,0 +1,795 @@
++//! The rules of a lookup that can start at a glyph, as one list.
++//!
++//! A contextual or ligature lookup tries, at a glyph, every rule of every
++//! subtable that covers it, and nearly all of them fail at the glyph right
++//! before or right after. [`Rules`] keeps, for a lookup and a glyph, the
++//! rules in the order they are tried ([`Unit`]), and for that and one
++//! neighbour a bit per rule: whether the neighbour is one the rule asks
++//! for. The rules left after both neighbours are the ones to try.
++
++use alloc::vec::Vec;
++
++use sofel_font::read::GlyphId;
++use sofel_font::read::gsub::{Ligature, SubstSubtable};
++use sofel_font::read::layout::{
++    ChainRule, ChainedSequenceContext, Coverage, CoverageArray, Rule, SequenceContext,
++};
++
++use super::slots::Slots;
++
++/// The most units of one list; longer ones keep whole subtables.
++const MAX_LIST: usize = 4096;
++/// The most units of all lists.
++const MAX_UNITS: usize = 256 * 1024;
++/// The lists turned away before the others are dropped to make room.
++const MAX_REFUSED: u32 = 64 * 1024;
++/// The most slots; powers of two.
++const MAX_LISTS: usize = 64 * 1024;
++const MAX_MASKS: usize = 128 * 1024;
++/// The most words of the masks of long lists (4 MiB).
++const MAX_WIDE: usize = 512 * 1024;
++
++/// What a unit tries.
++#[derive(Clone, Copy, PartialEq, Eq, Debug)]
++pub(crate) enum UnitKind {
++    /// A single substitution; the value is the new glyph.
++    Single,
++    /// A whole subtable that needs no neighbour. The value is 0.
++    Whole,
++    /// A whole contextual subtable. The value is 0.
++    WholeContext,
++    /// A ligature; the value is its offset in the table. So for the others,
++    /// and the number is the width of a value.
++    Ligature(u8),
++    Rule(u8),
++    ChainRule(u8),
++}
++
++/// One thing to try.
++#[derive(Clone, Copy, PartialEq, Eq, Debug)]
++pub(crate) struct Unit {
++    /// The position among the lookup's subtables.
++    pub(crate) subtable: u32,
++    pub(crate) value: u32,
++    pub(crate) kind: UnitKind,
++}
++
++/// The units of a lookup and a glyph.
++#[derive(Clone, Copy, Debug, Default)]
++pub(crate) struct List {
++    pub(crate) start: u32,
++    pub(crate) len: u32,
++    /// Whether some unit asks for a neighbour.
++    pub(crate) contextual: bool,
++    /// Whether it has more units than a word has bits.
++    pub(crate) long: bool,
++}
++
++/// The units of a list that one or two neighbours leave.
++#[derive(Clone, Copy, PartialEq, Eq, Debug)]
++pub(crate) struct Mask {
++    /// A bit per unit; in a long list, a bit per 64 units.
++    pub(crate) bits: u64,
++    /// Where the bits per unit of a long list are, a word for each bit set
++    /// in `bits`; 0 for every unit.
++    at: u32,
++}
++
++impl Mask {
++    pub(crate) const ALL: Mask = Mask {
++        bits: u64::MAX,
++        at: 0,
++    };
++}
++
++/// The lists and the masks met so far.
++#[derive(Clone, Debug, Default)]
++pub(crate) struct Rules {
++    lists: Slots<List>,
++    /// The bits, or for a long list where they are in `wide`.
++    masks: Slots<u64>,
++    /// For each mask of a long list, [`Mask::bits`] and the words after it.
++    wide: Vec<u64>,
++    /// The lists by what they hold, as their lookup, start and length: many
++    /// glyphs of a lookup have the same one.
++    same: Slots<(u32, u32, u32)>,
++    units: Vec<Unit>,
++    /// The lists turned away since the units were full.
++    refused: u32,
++}
++
++/// A side of the current glyph and the glyph there that the lookup does not
++/// ignore, or the one past it for a depth of 1; `None` past the edge of the
++/// buffer.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub(crate) enum Side {
++    Prev(u8, Option<GlyphId>),
++    Next(u8, Option<GlyphId>),
++}
++
++/// The key of a lookup and a glyph; `None` for ones that do not fit.
++#[inline(always)]
++pub(crate) fn list_key(table: usize, lookup: usize, glyph: u32) -> Option<u64> {
++    if glyph >> 16 != 0 || lookup >> 15 != 0 {
++        return None;
++    }
++    let lookup = (lookup << 1 | (table & 1)) as u64;
++    Some(1 << 63 | lookup << 16 | u64::from(glyph))
++}
++
++/// The key of a list and a neighbour.
++#[inline(always)]
++fn mask_key(list: List, side: Side) -> Option<u64> {
++    let (glyph, side) = match side {
++        Side::Prev(depth, g) => (g, u64::from(depth & 1) << 1),
++        Side::Next(depth, g) => (g, u64::from(depth & 1) << 1 | 1),
++    };
++    // 0 is the edge.
++    let glyph = match glyph {
++        Some(g) if g.0 >> 16 == 0 => u64::from(g.0).wrapping_add(1),
++        Some(_) => return None,
++        None => 0,
++    };
++    Some(1 << 63 | glyph << 34 | side << 32 | u64::from(list.start))
++}
++
++impl Rules {
++    pub(crate) fn clear(&mut self) {
++        self.lists.clear();
++        self.masks.clear();
++        self.same.clear();
++        self.units.clear();
++        self.wide.clear();
++        self.refused = 0;
++    }
++
++    /// Takes the memory of the first tables, for runs after a first one that
++    /// does without them.
++    pub(crate) fn reserve(&mut self) {
++        self.lists.reserve();
++        self.same.reserve();
++        self.masks.reserve();
++        if self.units.capacity() == 0 {
++            self.units.reserve(256);
++        }
++    }
++
++    /// Makes room between shaping calls; lists handed out before are void.
++    pub(crate) fn make_room(&mut self) {
++        if self.refused > MAX_REFUSED {
++            self.clear();
++        }
++        self.lists.start();
++        self.same.start();
++        self.masks.start();
++        if self.units.capacity() == 0 {
++            self.units.reserve(256);
++        }
++    }
++
++    #[inline(always)]
++    pub(crate) fn list(&self, key: u64) -> Option<List> {
++        self.lists.get(key)
++    }
++
++    #[inline(always)]
++    pub(crate) fn unit(&self, list: List, i: u32) -> Option<Unit> {
++        self.units.get(list.start.wrapping_add(i) as usize).copied()
++    }
++
++    #[inline(always)]
++    pub(crate) fn mask(&self, list: List, side: Side) -> Option<Mask> {
++        let value = self.masks.get(mask_key(list, side)?)?;
++        if !list.long {
++            return Some(Mask { bits: value, at: 0 });
++        }
++        let at = u32::try_from(value).ok()?;
++        Some(Mask {
++            bits: *self.wide.get(at as usize)?,
++            at: at.wrapping_add(1),
++        })
++    }
++
++    /// The bits of units `64 * word..` of a long list.
++    #[inline(always)]
++    pub(crate) fn word(&self, mask: Mask, word: u32) -> u64 {
++        if mask.at == 0 {
++            return u64::MAX;
++        }
++        let before = mask.bits & 1u64.wrapping_shl(word).wrapping_sub(1);
++        self.wide
++            .get(mask.at.wrapping_add(before.count_ones()) as usize)
++            .copied()
++            .unwrap_or(u64::MAX)
++    }
++
++    /// Adds a list. Each subtable that covers the glyph comes as its
++    /// position, the coverage index, and what it is.
++    pub(crate) fn add<'a>(
++        &mut self,
++        key: u64,
++        glyph: GlyphId,
++        table: &[u8],
++        subtables: impl Iterator<Item = (u32, u32, Subtable<'a>)> + Clone,
++    ) -> Option<List> {
++        let start = self.units.len();
++        if start > MAX_UNITS - MAX_LIST {
++            self.refused = self.refused.saturating_add(1);
++            return None;
++        }
++        for (subtable, index, s) in subtables.clone() {
++            let before = self.units.len();
++            if push_rules(&mut self.units, table, glyph, subtable, index, &s).is_none() {
++                self.units.truncate(before);
++                self.units.push(whole(subtable, &s));
++            }
++        }
++        if self.units.len().wrapping_sub(start) > MAX_LIST {
++            self.units.truncate(start);
++            self.units
++                .extend(subtables.map(|(subtable, _, s)| whole(subtable, &s)));
++        }
++        if self.units.len() > MAX_UNITS {
++            self.units.truncate(start);
++            return None;
++        }
++        let contextual = self
++            .units
++            .get(start..)?
++            .iter()
++            .any(|u| !matches!(u.kind, UnitKind::Single | UnitKind::Whole));
++        let len = self.units.len().wrapping_sub(start);
++        // The position of a subtable means nothing in another lookup.
++        let lookup = u32::try_from(key >> 16 & 0xFFFF).ok()?;
++        let seed = u64::from(lookup) << 32 | len as u64;
++        let hash = self.units.get(start..)?.iter().fold(seed, |h, u| {
++            h.rotate_left(5)
++                .wrapping_mul(0x517C_C1B7_2722_0A95)
++                .wrapping_add(u64::from(u.subtable) << 32 | u64::from(u.value))
++        });
++        let hash = hash | 1 << 63;
++        let same = self.same.get(hash).filter(|&(l, at, n)| {
++            let at = at as usize;
++            l == lookup
++                && n as usize == len
++                && self.units.get(at..at.wrapping_add(len)) == self.units.get(start..)
++        });
++        let start = match same {
++            Some((_, at, _)) => {
++                self.units.truncate(start);
++                at
++            }
++            None => {
++                let start = u32::try_from(start).ok()?;
++                self.same
++                    .put(hash, (lookup, start, u32::try_from(len).ok()?), MAX_LISTS);
++                start
++            }
++        };
++        let list = List {
++            start,
++            len: u32::try_from(len).ok()?,
++            contextual,
++            long: len > 64,
++        };
++        self.lists.put(key, list, MAX_LISTS);
++        Some(list)
++    }
++
++    /// The bits of the units of `list` that a neighbour does not rule out.
++    pub(crate) fn add_mask<'a>(
++        &mut self,
++        list: List,
++        side: Side,
++        table: &'a [u8],
++        subtable: impl Fn(u32) -> Option<Subtable<'a>>,
++    ) -> Option<Mask> {
++        let key = mask_key(list, side)?;
++        // The words of a long list, and which of them have bits.
++        let first = self.wide.len();
++        if list.long && first > MAX_WIDE - MAX_LIST / 64 - 1 {
++            self.refused = self.refused.saturating_add(1);
++            return None;
++        }
++        if list.long {
++            self.wide.push(0);
++        }
++        let mut words = 0u64;
++        let mut mask = 0u64;
++        let mut open: Option<(u32, Option<Asks<'a>>)> = None;
++        for i in 0..list.len {
++            let unit = self.unit(list, i)?;
++            if i != 0 && i & 63 == 0 && mask != 0 {
++                words |= 1u64 << (i.wrapping_sub(1) >> 6 & 63);
++                self.wide.push(mask);
++                mask = 0;
++            }
++            let asks = match open {
++                Some((at, asks)) if at == unit.subtable => asks,
++                _ => {
++                    let asks = subtable(unit.subtable).map(|s| Asks::new(s, side));
++                    open = Some((unit.subtable, asks));
++                    asks
++                }
++            };
++            let may = asks
++                .and_then(|asks| asks.unit(unit, side, table))
++                .unwrap_or(true);
++            if may {
++                mask |= 1u64 << (i & 63);
++            }
++        }
++        if !list.long {
++            self.masks.put(key, mask, MAX_MASKS);
++            return Some(Mask { bits: mask, at: 0 });
++        }
++        if mask != 0 {
++            words |= 1u64 << (list.len.wrapping_sub(1) >> 6 & 63);
++            self.wide.push(mask);
++        }
++        *self.wide.get_mut(first)? = words;
++        self.masks.put(key, first as u64, MAX_MASKS);
++        self.mask(list, side)
++    }
++}
++
++/// A subtable, as much of it as is told apart here.
++#[derive(Clone, Copy)]
++pub(crate) enum Subtable<'a> {
++    Single(u32),
++    Ligature(SubstSubtable<'a>),
++    Context(SequenceContext<'a>),
++    Chain(ChainedSequenceContext<'a>),
++    /// A reverse chaining substitution: its backtrack and its lookahead.
++    Reverse(CoverageArray<'a>, CoverageArray<'a>),
++    Other,
++}
++
++fn whole(subtable: u32, s: &Subtable<'_>) -> Unit {
++    let (kind, value) = match s {
++        Subtable::Single(glyph) => (UnitKind::Single, *glyph),
++        Subtable::Other => (UnitKind::Whole, 0),
++        _ => (UnitKind::WholeContext, 0),
++    };
++    Unit {
++        subtable,
++        value,
++        kind,
++    }
++}
++
++fn offset_in(table: &[u8], part: &[u8]) -> Option<usize> {
++    let at = part.as_ptr().addr().checked_sub(table.as_ptr().addr())?;
++    (at.checked_add(part.len())? <= table.len()).then_some(at)
++}
++
++/// Adds the rules of a subtable; `None` when they cannot be listed.
++fn push_rules(
++    units: &mut Vec<Unit>,
++    table: &[u8],
++    glyph: GlyphId,
++    subtable: u32,
++    index: u32,
++    s: &Subtable<'_>,
++) -> Option<()> {
++    let mut push = |set: &[u8], offset: u32, kind: UnitKind| -> Option<()> {
++        let at = offset_in(table, set)?.checked_add(offset as usize)?;
++        units.push(Unit {
++            subtable,
++            value: u32::try_from(at).ok()?,
++            kind,
++        });
++        Some(())
++    };
++    match s {
++        Subtable::Ligature(SubstSubtable::Ligature { ligature_sets, .. }) => {
++            if index as usize >= ligature_sets.len() {
++                return Some(());
++            }
++            let Some(set) = ligature_sets.get(index as usize).ok()? else {
++                return Some(());
++            };
++            for i in 0..set.len().min(MAX_LIST) {
++                if set.get(i).ok()?.is_some() {
++                    let kind = UnitKind::Ligature(u8::try_from(set.width()).ok()?);
++                    push(set.data(), set.offset(i)?, kind)?;
++                }
++            }
++        }
++        Subtable::Context(s) => {
++            let (sets, set, width) = match s {
++                SequenceContext::Glyphs { rule_sets, .. } => {
++                    (rule_sets, index, rule_sets.value_width())
++                }
++                SequenceContext::Classes {
++                    class_def,
++                    rule_sets,
++                    ..
++                } => (rule_sets, class_def.get(glyph), rule_sets.value_width()),
++                SequenceContext::Coverages { .. } => return None,
++            };
++            if set as usize >= sets.len() {
++                return Some(());
++            }
++            let Some(set) = sets.get(set as usize).ok()? else {
++                return Some(());
++            };
++            for i in 0..set.len().min(MAX_LIST) {
++                if set.get(i).ok()?.is_some() {
++                    let kind = UnitKind::Rule(u8::try_from(width).ok()?);
++                    push(set.data(), set.offset(i)?, kind)?;
++                }
++            }
++        }
++        Subtable::Chain(s) => {
++            let (sets, set, width) = match s {
++                ChainedSequenceContext::Glyphs { rule_sets, .. } => {
++                    (rule_sets, index, rule_sets.value_width())
++                }
++                ChainedSequenceContext::Classes {
++                    input_class_def,
++                    rule_sets,
++                    ..
++                } => (
++                    rule_sets,
++                    input_class_def.get(glyph),
++                    rule_sets.value_width(),
++                ),
++                ChainedSequenceContext::Coverages { .. } => return None,
++            };
++            if set as usize >= sets.len() {
++                return Some(());
++            }
++            let Some(set) = sets.get(set as usize).ok()? else {
++                return Some(());
++            };
++            for i in 0..set.len().min(MAX_LIST) {
++                if set.get(i).ok()?.is_some() {
++                    let kind = UnitKind::ChainRule(u8::try_from(width).ok()?);
++                    push(set.data(), set.offset(i)?, kind)?;
++                }
++            }
++        }
++        _ => return None,
++    }
++    Some(())
++}
++
++fn covers(coverage: Option<Coverage<'_>>, glyph: Option<GlyphId>) -> bool {
++    match (coverage, glyph) {
++        (Some(c), Some(g)) => c.get(g).is_some(),
++        _ => false,
++    }
++}
++
++/// Whether a value a rule asks for is there; it is when the rule asks for
++/// none.
++fn agrees(asked: Option<u32>, there: Option<u32>) -> bool {
++    asked.is_none() || asked == there
++}
++
++/// The bytes a unit's rule is read from.
++pub(crate) fn rule_bytes(table: &[u8], unit: Unit) -> Option<&[u8]> {
++    table.get(unit.value as usize..)
++}
++
++/// A subtable and the neighbour as its rules name it.
++#[derive(Clone, Copy)]
++struct Asks<'a> {
++    s: Subtable<'a>,
++    /// As an input or a backtrack value.
++    near: Option<u32>,
++    /// As a lookahead value.
++    ahead: Option<u32>,
++}
++
++impl<'a> Asks<'a> {
++    fn new(s: Subtable<'a>, side: Side) -> Asks<'a> {
++        let (Side::Prev(_, glyph) | Side::Next(_, glyph)) = side;
++        let id = glyph.map(|g| g.0);
++        let (near, ahead) = match (&s, side) {
++            (Subtable::Context(SequenceContext::Classes { class_def, .. }), Side::Next(..)) => {
++                (glyph.map(|g| class_def.get(g)), None)
++            }
++            (
++                Subtable::Chain(ChainedSequenceContext::Classes {
++                    backtrack_class_def,
++                    ..
++                }),
++                Side::Prev(..),
++            ) => (glyph.map(|g| backtrack_class_def.get(g)), None),
++            (
++                Subtable::Chain(ChainedSequenceContext::Classes {
++                    input_class_def,
++                    lookahead_class_def,
++                    ..
++                }),
++                Side::Next(..),
++            ) => (
++                glyph.map(|g| input_class_def.get(g)),
++                glyph.map(|g| lookahead_class_def.get(g)),
++            ),
++            _ => (id, id),
++        };
++        Asks { s, near, ahead }
++    }
++
++    /// Whether the unit may apply; `None` when that cannot be told.
++    fn unit(&self, unit: Unit, side: Side, table: &[u8]) -> Option<bool> {
++        let bytes = rule_bytes(table, unit);
++        match (unit.kind, side) {
++            (UnitKind::Ligature(w), Side::Next(depth, _)) => {
++                let l = Ligature::new(bytes?, w.into()).ok()?;
++                Some(agrees(l.components.get(depth.into()), self.near))
++            }
++            (UnitKind::Rule(w), Side::Next(depth, _)) => {
++                let r = Rule::new(bytes?, w.into()).ok()?;
++                Some(agrees(r.input.get(depth.into()), self.near))
++            }
++            (UnitKind::ChainRule(w), side) => {
++                let r = ChainRule::new(bytes?, w.into()).ok()?;
++                Some(match side {
++                    Side::Prev(depth, _) => agrees(r.backtrack.get(depth.into()), self.near),
++                    // The lookahead comes after the input.
++                    Side::Next(depth, _) => match usize::from(depth).checked_sub(r.input.len()) {
++                        Some(past) => agrees(r.lookahead.get(past), self.ahead),
++                        None => agrees(r.input.get(depth.into()), self.near),
++                    },
++                })
++            }
++            (UnitKind::WholeContext, side) => self.whole(side),
++            _ => Some(true),
++        }
++    }
++
++    fn whole(&self, side: Side) -> Option<bool> {
++        let (coverages, at, glyph) = match (&self.s, side) {
++            (
++                Subtable::Context(SequenceContext::Coverages { coverages, .. }),
++                Side::Next(depth, g),
++            ) => (coverages, usize::from(depth).wrapping_add(1), g),
++            (
++                Subtable::Chain(ChainedSequenceContext::Coverages {
++                    input, lookahead, ..
++                }),
++                Side::Next(depth, g),
++            ) => {
++                // The current glyph is the first of the input.
++                let at = usize::from(depth).wrapping_add(1);
++                match at.checked_sub(input.len()) {
++                    Some(past) => (lookahead, past, g),
++                    None => (input, at, g),
++                }
++            }
++            (
++                Subtable::Chain(ChainedSequenceContext::Coverages { backtrack, .. }),
++                Side::Prev(depth, g),
++            ) => (backtrack, usize::from(depth), g),
++            (Subtable::Reverse(_, lookahead), Side::Next(depth, g)) => {
++                (lookahead, usize::from(depth), g)
++            }
++            (Subtable::Reverse(backtrack, _), Side::Prev(depth, g)) => {
++                (backtrack, usize::from(depth), g)
++            }
++            _ => return None,
++        };
++        if at >= coverages.len() {
++            return Some(true);
++        }
++        Some(covers(coverages.get(at).ok()?, glyph))
++    }
++}
++
++#[cfg(test)]
++#[allow(clippy::unwrap_used)]
++mod tests {
++    use super::*;
++    use alloc::vec;
++    use sofel_font::read::gsub;
++
++    fn masks(ty: u16, data: &[u8], prev: Option<u32>, next: Option<u32>) -> (u32, u64) {
++        let s = || match gsub::parse(ty, data).unwrap() {
++            SubstSubtable::Context(s) => Subtable::Context(s),
++            SubstSubtable::ChainContext(s) => Subtable::Chain(s),
++            s => Subtable::Ligature(s),
++        };
++        let mut rules = Rules::default();
++        let key = list_key(0, 1, 5).unwrap();
++        let list = rules
++            .add(key, GlyphId(5), data, [(0, 0, s())].into_iter())
++            .unwrap();
++        assert_eq!(rules.list(key).map(|l| l.len), Some(list.len));
++        let mut mask = !0;
++        for side in [
++            Side::Prev(0, prev.map(GlyphId)),
++            Side::Next(0, next.map(GlyphId)),
++        ] {
++            let m = rules.add_mask(list, side, data, |_| Some(s())).unwrap();
++            assert_eq!(rules.mask(list, side), Some(m));
++            mask &= m.bits;
++        }
++        (list.len, mask)
++    }
++
++    #[test]
++    fn a_ligature_needs_its_second_component() {
++        // LigatureSubstFormat1: glyph 5 with 7 makes 9, with 8 makes 10.
++        let data = [
++            0, 1, 0, 26, 0, 1, 0, 8, // format, coverage, one set at 8
++            0, 2, 0, 6, 0, 12, // two ligatures
++            0, 9, 0, 2, 0, 7, // glyph 9, two components, 7
++            0, 10, 0, 2, 0, 8, // glyph 10, two components, 8
++            0, 1, 0, 1, 0, 5, // coverage of 5
++        ];
++        let ask = |next| masks(gsub::LIGATURE, &data, None, next);
++        assert_eq!(ask(Some(7)), (2, 0b01));
++        assert_eq!(ask(Some(8)), (2, 0b10));
++        assert_eq!(ask(Some(9)), (2, 0));
++        assert_eq!(ask(None), (2, 0));
++    }
++
++    #[test]
++    fn a_long_list_has_a_bit_for_each_unit() {
++        // 200 ligatures of glyph 5, the second component being their number
++        // modulo 150.
++        const N: u16 = 200;
++        // Format, coverage, one set at 8, then the set.
++        let mut data = vec![1, 10 + 8 * N, 1, 8, N];
++        data.extend((0..N).map(|i| 2 + 2 * N + 6 * i));
++        data.extend((0..N).flat_map(|i| [9, 2, i % 150]));
++        data.extend([1, 1, 5]);
++        let data: Vec<u8> = data.iter().flat_map(|v| v.to_be_bytes()).collect();
++        let s = || Subtable::Ligature(gsub::parse(gsub::LIGATURE, &data).unwrap());
++        let mut rules = Rules::default();
++        let key = list_key(0, 1, 5).unwrap();
++        let list = rules
++            .add(key, GlyphId(5), &data, [(0, 0, s())].into_iter())
++            .unwrap();
++        assert!(list.long);
++        assert_eq!(list.len, 200);
++        for next in [0u32, 1, 63, 64, 100, 149, 150] {
++            let side = Side::Next(0, Some(GlyphId(next)));
++            let made = rules.add_mask(list, side, &data, |_| Some(s())).unwrap();
++            assert_eq!(rules.mask(list, side), Some(made));
++            let units: Vec<u32> = (0..4u32)
++                .filter(|w| made.bits & 1 << w != 0)
++                .flat_map(|w| {
++                    let bits = rules.word(made, w);
++                    (0..64)
++                        .filter(move |i| bits & 1 << i != 0)
++                        .map(move |i| w * 64 + i)
++                })
++                .collect();
++            let expected: Vec<u32> = (0..200).filter(|i| i % 150 == next).collect();
++            assert_eq!(units, expected, "{next}");
++        }
++        assert_eq!(rules.word(Mask::ALL, 3), u64::MAX);
++    }
++
++    #[test]
++    fn a_chain_needs_both_neighbours() {
++        // ChainedSequenceContextFormat1: 3 before 5 before 7.
++        let data = [
++            0, 1, 0, 24, 0, 1, 0, 8, // format, coverage, one set at 8
++            0, 1, 0, 4, // one rule at 4
++            0, 1, 0, 3, 0, 1, 0, 1, 0, 7, 0, 0, // backtrack 3, no more input, lookahead 7
++            0, 1, 0, 1, 0, 5, // coverage of 5
++        ];
++        let ask = |prev, next| masks(gsub::CHAIN_CONTEXT, &data, prev, next).1;
++        assert_eq!(ask(Some(3), Some(7)), 1);
++        assert_eq!(ask(Some(3), Some(5)), 0);
++        assert_eq!(ask(Some(7), Some(7)), 0);
++        assert_eq!(ask(None, Some(7)), 0);
++        assert_eq!(ask(Some(3), None), 0);
++    }
++
++    #[test]
++    fn the_second_glyph_on_a_side_counts() {
++        // ChainedSequenceContextFormat1: 3 and 4 before 5 6 before 7.
++        let data = [
++            0, 1, 0, 28, 0, 1, 0, 8, // format, coverage, one set at 8
++            0, 1, 0, 4, // one rule at 4
++            0, 2, 0, 4, 0, 3, // backtrack 4, then 3
++            0, 2, 0, 6, 0, 1, 0, 7, 0, 0, // input 5 6, lookahead 7
++            0, 1, 0, 1, 0, 5, // coverage of 5
++        ];
++        let s = || match gsub::parse(gsub::CHAIN_CONTEXT, &data).unwrap() {
++            SubstSubtable::ChainContext(s) => Subtable::Chain(s),
++            _ => Subtable::Other,
++        };
++        let mut rules = Rules::default();
++        let key = list_key(0, 1, 5).unwrap();
++        let list = rules
++            .add(key, GlyphId(5), &data, [(0, 0, s())].into_iter())
++            .unwrap();
++        let mut ask = |side| {
++            let m = rules.add_mask(list, side, &data, |_| Some(s()));
++            m.unwrap().bits
++        };
++        let g = |g| Some(GlyphId(g));
++        assert_eq!(ask(Side::Prev(0, g(4))), 1);
++        assert_eq!(ask(Side::Prev(1, g(3))), 1);
++        assert_eq!(ask(Side::Prev(1, g(4))), 0);
++        assert_eq!(ask(Side::Prev(1, None)), 0);
++        assert_eq!(ask(Side::Next(0, g(6))), 1);
++        assert_eq!(ask(Side::Next(1, g(7))), 1);
++        assert_eq!(ask(Side::Next(1, g(6))), 0);
++        assert_eq!(ask(Side::Next(1, None)), 0);
++    }
++
++    #[test]
++    fn a_reverse_chain_asks_for_its_neighbours() {
++        // ReverseChainSingleSubstFormat1: 5 to 9 between 3 and 7.
++        let data = [
++            0, 1, 0, 16, 0, 1, 0, 22, // format, coverage, backtrack
++            0, 1, 0, 28, 0, 1, 0, 9, // lookahead, substitute
++            0, 1, 0, 1, 0, 5, // coverage of 5
++            0, 1, 0, 1, 0, 3, // coverage of 3
++            0, 1, 0, 1, 0, 7, // coverage of 7
++        ];
++        let s = || match gsub::parse(gsub::REVERSE_CHAIN_SINGLE, &data).unwrap() {
++            SubstSubtable::ReverseChainSingle {
++                backtrack,
++                lookahead,
++                ..
++            } => Subtable::Reverse(backtrack, lookahead),
++            _ => Subtable::Other,
++        };
++        let mut rules = Rules::default();
++        let key = list_key(0, 1, 5).unwrap();
++        let list = rules
++            .add(key, GlyphId(5), &data, [(0, 0, s())].into_iter())
++            .unwrap();
++        assert!(list.contextual);
++        let mut ask = |side| {
++            let m = rules.add_mask(list, side, &data, |_| Some(s()));
++            m.unwrap().bits
++        };
++        let g = |g| Some(GlyphId(g));
++        assert_eq!(ask(Side::Prev(0, g(3))), 1);
++        assert_eq!(ask(Side::Prev(0, g(7))), 0);
++        assert_eq!(ask(Side::Prev(1, g(7))), 1);
++        assert_eq!(ask(Side::Next(0, g(7))), 1);
++        assert_eq!(ask(Side::Next(0, None)), 0);
++    }
++
++    #[test]
++    fn glyphs_of_one_lookup_share_a_list() {
++        let mut rules = Rules::default();
++        let mut add = |lookup, glyph, subtable| {
++            let key = list_key(0, lookup, glyph).unwrap();
++            let one = (subtable, glyph, Subtable::Other);
++            rules
++                .add(key, GlyphId(glyph), &[], [one].into_iter())
++                .unwrap()
++                .start
++        };
++        let first = add(1, 5, 0);
++        assert_eq!(add(1, 6, 0), first);
++        assert_ne!(add(1, 7, 1), first);
++        assert_ne!(add(2, 5, 0), first);
++    }
++
++    #[test]
++    fn keys_differ_by_side_and_edge() {
++        let list = List::default();
++        let g = |g| Some(GlyphId(g));
++        let keys = [
++            mask_key(list, Side::Prev(0, g(0))),
++            mask_key(list, Side::Next(0, g(0))),
++            mask_key(list, Side::Prev(0, None)),
++            mask_key(list, Side::Next(0, None)),
++            mask_key(list, Side::Prev(1, None)),
++            mask_key(list, Side::Next(1, None)),
++            mask_key(list, Side::Next(1, g(0))),
++        ];
++        assert!(
++            keys.iter()
++                .enumerate()
++                .all(|(i, k)| { k.is_some() && !keys.iter().take(i).any(|j| j == k) })
++        );
++        assert_eq!(mask_key(list, Side::Next(0, g(1 << 16))), None);
++        assert_eq!(list_key(0, 0, 1 << 16), None);
++        assert_eq!(list_key(0, 1 << 15, 0), None);
++    }
++}
+diff --git a/crates/sofel-shape/src/layout/skip_links.rs b/crates/sofel-shape/src/layout/skip_links.rs
+new file mode 100644
+index 00000000..10cdbc68
+--- /dev/null
++++ b/crates/sofel-shape/src/layout/skip_links.rs
+@@ -0,0 +1,267 @@
++//! Links over the runs of glyphs a lookup ignores.
++//!
++//! A contextual lookup that filters marks walks the same run of ignored
++//! glyphs again from every position it starts at. A [`SkipLinks`]
++//! remembers, per lookup props, where such a walk ended, so the next walk
++//! that reaches the same glyph jumps there. A link depends only on the
++//! glyphs it passes over; the buffer drops the links of the positions it
++//! rewrites.
++
++use alloc::vec::Vec;
++
++const SLOTS: usize = 4;
++/// No link known.
++const UNKNOWN: u32 = 0;
++/// The walk left the buffer.
++const NONE: u32 = 1;
++
++#[inline]
++fn encode(target: Option<usize>) -> u32 {
++    match target {
++        None => NONE,
++        Some(t) => u32::try_from(t)
++            .ok()
++            .and_then(|t| t.checked_add(2))
++            .unwrap_or(UNKNOWN),
++    }
++}
++
++#[inline]
++fn decode(link: u32) -> Option<Option<usize>> {
++    match link {
++        UNKNOWN => None,
++        NONE => Some(None),
++        t => Some(Some(t.wrapping_sub(2) as usize)),
++    }
++}
++
++#[derive(Clone, Debug, Default)]
++struct Slot {
++    props: u32,
++    /// Links of `0..back_end` hold values; the rest is stale.
++    back_end: usize,
++    back: Vec<u32>,
++    /// Links from `fore_start` on hold values; the rest is stale.
++    fore_start: usize,
++    fore: Vec<u32>,
++}
++
++impl Slot {
++    fn reset(&mut self) {
++        self.back_end = 0;
++        self.fore_start = usize::MAX;
++    }
++}
++
++/// The links of up to four lookup props.
++#[derive(Clone, Debug, Default)]
++pub(crate) struct SkipLinks {
++    slots: [Slot; SLOTS],
++    next: usize,
++    used: bool,
++}
++
++impl SkipLinks {
++    /// Drops every link.
++    #[inline]
++    pub(crate) fn reset(&mut self) {
++        if self.used {
++            self.used = false;
++            for s in &mut self.slots {
++                s.props = 0;
++                s.reset();
++            }
++        }
++    }
++
++    #[inline]
++    fn slot(&mut self, props: u32) -> Option<&mut Slot> {
++        let at = match self.slots.iter().position(|s| s.props == props) {
++            Some(at) => at,
++            None => {
++                let at = self.next & SLOTS.wrapping_sub(1);
++                self.next = self.next.wrapping_add(1);
++                self.used = true;
++                if let Some(s) = self.slots.get_mut(at) {
++                    s.props = props;
++                    s.reset();
++                }
++                at
++            }
++        };
++        self.slots.get_mut(at)
++    }
++
++    /// The nearest glyph at or before `from` that `keep` does not ignore.
++    /// `props` is not zero.
++    #[inline]
++    pub(crate) fn back(
++        &mut self,
++        props: u32,
++        from: usize,
++        mut keep: impl FnMut(usize) -> bool,
++    ) -> Option<usize> {
++        if keep(from) {
++            return Some(from);
++        }
++        let slot = self.slot(props)?;
++        let mut at = from;
++        let target = loop {
++            if at < slot.back_end
++                && let Some(t) = slot.back.get(at).copied().and_then(decode)
++            {
++                break t;
++            }
++            if at == 0 {
++                break None;
++            }
++            at = at.wrapping_sub(1);
++            if keep(at) {
++                break Some(at);
++            }
++        };
++        if slot.back.len() <= from {
++            slot.back
++                .resize(from.saturating_add(from >> 1).saturating_add(32), UNKNOWN);
++        }
++        if slot.back_end <= from {
++            if let Some(stale) = slot.back.get_mut(slot.back_end..from) {
++                stale.fill(UNKNOWN);
++            }
++            slot.back_end = from.wrapping_add(1);
++        }
++        if let Some(link) = slot.back.get_mut(from) {
++            *link = encode(target);
++        }
++        target
++    }
++
++    /// The nearest glyph in `from..len` that `keep` does not ignore.
++    /// `props` is not zero and `from < len`.
++    #[inline]
++    pub(crate) fn fore(
++        &mut self,
++        props: u32,
++        from: usize,
++        len: usize,
++        mut keep: impl FnMut(usize) -> bool,
++    ) -> Option<usize> {
++        if keep(from) {
++            return Some(from);
++        }
++        let slot = self.slot(props)?;
++        let mut at = from;
++        let target = loop {
++            if at >= slot.fore_start
++                && let Some(t) = slot.fore.get(at).copied().and_then(decode)
++            {
++                break t;
++            }
++            at = at.wrapping_add(1);
++            if at >= len {
++                break None;
++            }
++            if keep(at) {
++                break Some(at);
++            }
++        };
++        if slot.fore.len() < len {
++            slot.fore.resize(len, UNKNOWN);
++        }
++        if slot.fore_start > from {
++            let end = slot.fore_start.min(slot.fore.len());
++            if let Some(stale) = slot.fore.get_mut(from..end) {
++                stale.fill(UNKNOWN);
++            }
++            slot.fore_start = from;
++        }
++        if let Some(link) = slot.fore.get_mut(from) {
++            *link = encode(target);
++        }
++        target
++    }
++
++    /// The backward links from `start` on are stale.
++    #[inline]
++    pub(crate) fn forget_back(&mut self, start: usize) {
++        if self.used {
++            for s in &mut self.slots {
++                s.back_end = s.back_end.min(start);
++            }
++        }
++    }
++
++    /// The forward links of `start..end` are stale.
++    #[inline]
++    pub(crate) fn forget_fore(&mut self, start: usize, end: usize) {
++        if self.used {
++            for s in &mut self.slots {
++                let end = end.min(s.fore.len());
++                if end > s.fore_start
++                    && let Some(stale) = s.fore.get_mut(start.max(s.fore_start)..end)
++                {
++                    stale.fill(UNKNOWN);
++                }
++            }
++        }
++    }
++
++    /// Every forward link is stale (the glyphs moved).
++    #[inline]
++    pub(crate) fn forget_all_fore(&mut self) {
++        if self.used {
++            for s in &mut self.slots {
++                s.fore_start = usize::MAX;
++            }
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn links_match_plain_walks_under_rewrites() {
++        // A small linear congruential generator drives glyph rewrites.
++        let mut state = 12345u32;
++        let mut rand = || {
++            state = state.wrapping_mul(1_103_515_245).wrapping_add(12345);
++            (state >> 16) as usize
++        };
++        let mut keep = [false; 40];
++        let mut links = SkipLinks::default();
++        for step in 0..20_000 {
++            let props = u32::try_from(rand() % 6).unwrap_or(0).wrapping_add(1);
++            let from = rand() % 40;
++            // Each props value ignores a different part of the glyphs.
++            let k = |at: usize| keep.get(at).copied().unwrap_or(false) ^ (at % 7 == props as usize);
++            let expected = (0..=from).rev().find(|&at| k(at));
++            assert_eq!(links.back(props, from, k), expected, "step {step}");
++            let expected = (from..40).find(|&at| k(at));
++            assert_eq!(links.fore(props, from, 40, k), expected, "step {step}");
++            match rand() % 8 {
++                0 => {
++                    // Positions `start..` are rewritten: backward links there go,
++                    // and every forward link that may pass over them.
++                    let start = rand() % 40;
++                    for v in keep.get_mut(start..).unwrap_or_default() {
++                        *v = rand() % 3 == 0;
++                    }
++                    links.forget_back(start);
++                    links.forget_all_fore();
++                }
++                1 => {
++                    let end = rand() % 41;
++                    for v in keep.get_mut(..end).unwrap_or_default() {
++                        *v = rand() % 3 == 0;
++                    }
++                    links.forget_back(0);
++                    links.forget_fore(0, end);
++                }
++                2 => links.reset(),
++                _ => {}
++            }
++        }
++    }
++}
+diff --git a/crates/sofel-shape/src/layout/slots.rs b/crates/sofel-shape/src/layout/slots.rs
+new file mode 100644
+index 00000000..15857a36
+--- /dev/null
++++ b/crates/sofel-shape/src/layout/slots.rs
+@@ -0,0 +1,120 @@
++//! A cache keyed by a number, with two places for each key.
++
++use alloc::vec::Vec;
++
++/// Slots at first; a power of two.
++const FIRST_SLOTS: usize = 256;
++
++/// A table that grows until it holds what it is given, and then forgets. A
++/// key is never zero.
++#[derive(Clone, Debug)]
++pub(crate) struct Slots<T> {
++    slots: Vec<(u64, T)>,
++    puts: usize,
++}
++
++impl<T> Default for Slots<T> {
++    fn default() -> Self {
++        Slots {
++            slots: Vec::new(),
++            puts: 0,
++        }
++    }
++}
++
++impl<T: Copy + Default> Slots<T> {
++    /// Forgets everything. The table starts small again, so that going from
++    /// font to font costs little.
++    pub(crate) fn clear(&mut self) {
++        if self.puts == 0 {
++            return;
++        }
++        self.slots.truncate(FIRST_SLOTS);
++        self.slots.fill((0, T::default()));
++        self.puts = 0;
++    }
++
++    #[inline(always)]
++    fn at(&self, key: u64) -> usize {
++        let h = key.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 40;
++        h as usize & self.slots.len().wrapping_sub(1)
++    }
++
++    #[inline(always)]
++    pub(crate) fn get(&self, key: u64) -> Option<T> {
++        let at = self.at(key);
++        let &(k, v) = self.slots.get(at)?;
++        if k == key {
++            return Some(v);
++        }
++        let &(k, v) = self.slots.get(at ^ 1)?;
++        (k == key).then_some(v)
++    }
++
++    /// Takes the memory of the first slots and leaves it empty.
++    pub(crate) fn reserve(&mut self) {
++        if self.slots.capacity() == 0 {
++            self.slots.reserve_exact(FIRST_SLOTS);
++        }
++    }
++
++    /// Takes the first slots, so that short texts later need no memory.
++    pub(crate) fn start(&mut self) {
++        if self.slots.is_empty() {
++            self.slots.resize(FIRST_SLOTS, (0, T::default()));
++        }
++    }
++
++    pub(crate) fn put(&mut self, key: u64, value: T, most: usize) {
++        if self.puts >= self.slots.len() / 2 && self.slots.len() < most {
++            let len = self
++                .slots
++                .len()
++                .saturating_mul(4)
++                .max(FIRST_SLOTS)
++                .min(most);
++            self.slots.clear();
++            self.slots.resize(len, (0, T::default()));
++            self.puts = 0;
++        }
++        self.puts = self.puts.saturating_add(1);
++        // The newest first; the one there before moves to the second place.
++        let at = self.at(key);
++        let new = (key, value);
++        let old = self
++            .slots
++            .get_mut(at)
++            .map(|slot| core::mem::replace(slot, new));
++        if let Some(old) = old.filter(|o| o.0 != 0 && o.0 != key)
++            && let Some(slot) = self.slots.get_mut(at ^ 1)
++        {
++            *slot = old;
++        }
++    }
++}
++
++#[cfg(test)]
++#[allow(clippy::unwrap_used)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn slots_grow_and_keep_only_what_was_put() {
++        let mut s = Slots::<u64>::default();
++        assert_eq!(s.get(1), None);
++        for k in 1..5000u64 {
++            s.put(k, k * 3, 1024);
++            assert_eq!(s.get(k), Some(k * 3));
++        }
++        assert_eq!(s.slots.len(), 1024);
++        assert!((1..5000u64).all(|k| s.get(k).is_none_or(|v| v == k * 3)));
++        // Two keys of one place stay.
++        let at = s.at(4999);
++        let twin = (5000..).find(|&k| s.at(k) == at).unwrap();
++        s.put(twin, 7, 1024);
++        assert_eq!((s.get(4999), s.get(twin)), (Some(4999 * 3), Some(7)));
++        s.clear();
++        assert_eq!(s.slots.len(), FIRST_SLOTS);
++        assert!((1..5000u64).all(|k| s.get(k).is_none()));
++    }
++}
+diff --git a/crates/sofel-shape/src/normalize.rs b/crates/sofel-shape/src/normalize.rs
+index 898d0e78..dadecfcd 100644
+--- a/crates/sofel-shape/src/normalize.rs
++++ b/crates/sofel-shape/src/normalize.rs
+@@ -14,54 +14,24 @@ use alloc::boxed::Box;
+ /// `HB_OT_SHAPE_MAX_COMBINING_MARKS`.
+ const MAX_COMBINING_MARKS: usize = 32;
+ 
+-const NOMINAL_GLYPH_CACHE_SLOTS: usize = 512;
+-const MIN_NOMINAL_GLYPH_CACHE_RUN: usize = 256;
+-const MIN_NOMINAL_GLYPH_PROBE_RUN: usize = 1024;
+-const NOMINAL_GLYPH_PROBE_SLOTS: usize = 64;
+-const MIN_NOMINAL_GLYPH_PROBE_HITS: usize = 8;
++const NOMINAL_GLYPH_CACHE_SLOTS: usize = 2048;
+ 
+-fn use_nominal_glyph_cache(buffer: &Buffer, has_subfont: bool) -> bool {
+-    buffer.len >= MIN_NOMINAL_GLYPH_CACHE_RUN
+-        && !has_subfont
+-        && (buffer.len < MIN_NOMINAL_GLYPH_PROBE_RUN || nominal_glyph_probe(buffer))
+-}
+-
+-// Keep the probe off the short path and finish it before allocating the cache.
+-#[inline(never)]
+-fn nominal_glyph_probe(buffer: &Buffer) -> bool {
+-    let mut seen = [u32::MAX; NOMINAL_GLYPH_PROBE_SLOTS];
+-    let mut hits = 0usize;
+-    let end = NOMINAL_GLYPH_PROBE_SLOTS.min(buffer.len);
+-    for &codepoint in buffer.soa.codepoints.get(..end).unwrap_or_default() {
+-        if char::from_u32(codepoint).is_none() {
+-            continue;
+-        }
+-        let index = (codepoint as usize) & NOMINAL_GLYPH_PROBE_SLOTS.wrapping_sub(1);
+-        let Some(slot) = seen.get_mut(index) else {
+-            continue;
+-        };
+-        if *slot == codepoint {
+-            hits = hits.wrapping_add(1);
+-            if hits == MIN_NOMINAL_GLYPH_PROBE_HITS {
+-                return true;
+-            }
+-        } else {
+-            *slot = codepoint;
+-        }
+-    }
+-    false
+-}
+-
+-/// A fixed-size cmap cache owned by one normalization call.
+-struct NominalGlyphCache([u64; NOMINAL_GLYPH_CACHE_SLOTS]);
++/// A fixed-size cmap cache, kept by the buffer for one font.
++#[derive(Clone, Debug)]
++pub(crate) struct NominalGlyphCache([u64; NOMINAL_GLYPH_CACHE_SLOTS]);
+ 
+ impl NominalGlyphCache {
+-    fn new() -> Self {
++    pub(crate) fn new() -> Self {
+         Self([0; NOMINAL_GLYPH_CACHE_SLOTS])
+     }
+ 
++    /// Forgets every glyph.
++    pub(crate) fn clear(&mut self) {
++        self.0.fill(0);
++    }
++
+     #[inline]
+-    fn get_or_insert_with(
++    pub(crate) fn get_or_insert_with(
+         &mut self,
+         codepoint: u32,
+         lookup: impl FnOnce(u32) -> Option<u32>,
+@@ -501,53 +471,24 @@ pub(crate) fn normalize(
+     if buffer.len == 0 {
+         return;
+     }
+-    if use_nominal_glyph_cache(buffer, font.has_subfont()) {
+-        normalize_cached(plan, buffer, font);
+-    } else if !font.has_subfont()
+-        && (buffer.lazy_cache.is_some() || buffer.shape_count > 0 || buffer.len >= 16)
++    if !font.has_subfont()
++        && (buffer.lazy_cache.is_some() || buffer.shape_count > 0 || buffer.len >= 256)
+     {
+         let cmap_key = ascii_cmap_key(font);
+-        let lc = buffer
++        let mut lc = buffer
+             .lazy_cache
+-            .get_or_insert_with(|| Box::new(LazyLayoutCache::new()));
++            .take()
++            .unwrap_or_else(|| Box::new(LazyLayoutCache::new()));
+         lc.sync_cmap(cmap_key);
+-        let mut lc_opt = buffer.lazy_cache.take();
+         normalize_with(plan, buffer, font, |font, cp| {
+-            if cp < 0x80
+-                && let Some(lc) = lc_opt.as_deref_mut()
+-            {
+-                let slot = lc.ascii_cmap.get(cp as usize).copied().unwrap_or(u32::MAX);
+-                if slot < ASCII_CMAP_MISS {
+-                    return Some(slot);
+-                }
+-                if slot == ASCII_CMAP_MISS {
+-                    return None;
+-                }
+-                let res = font.nominal_glyph(cp);
+-                if let Some(entry) = lc.ascii_cmap.get_mut(cp as usize) {
+-                    *entry = res.unwrap_or(ASCII_CMAP_MISS);
+-                }
+-                return res;
+-            }
+-            font.nominal_glyph(cp)
++            lc.nominal_glyph(cp, |cp| font.nominal_glyph(cp))
+         });
+-        buffer.lazy_cache = lc_opt;
++        buffer.lazy_cache = Some(lc);
+     } else {
+         normalize_with(plan, buffer, font, |font, cp| font.nominal_glyph(cp));
+     }
+ }
+ 
+-// Keep the cache's stack frame out of short runs and SubFont calls.
+-#[inline(never)]
+-fn normalize_cached(plan: &ShapePlan<'_>, buffer: &mut Buffer, font: &ShapeFont<'_, '_, '_, '_>) {
+-    let mut cache = NominalGlyphCache::new();
+-    normalize_with(plan, buffer, font, |font, cp| {
+-        cache.get_or_insert_with(cp, |cp| {
+-            font.font.nominal_glyph_raw(cp).map(|glyph| glyph.0)
+-        })
+-    });
+-}
+-
+ fn normalize_with(
+     plan: &ShapePlan<'_>,
+     buffer: &mut Buffer,
+@@ -710,7 +651,7 @@ fn normalize_with(
+ 
+ #[cfg(test)]
+ mod tests {
+-    use super::{Buffer, NominalGlyphCache, use_nominal_glyph_cache};
++    use super::NominalGlyphCache;
+     use core::cell::Cell;
+     use core::mem::size_of;
+ 
+@@ -723,16 +664,16 @@ mod tests {
+                 lookups.set(lookups.get().saturating_add(1));
+                 match codepoint {
+                     0 | 0x61 => Some(0),
+-                    0x261 | 0x10FFFF => Some(u32::MAX),
++                    0x861 | 0x10FFFF => Some(u32::MAX),
+                     _ => None,
+                 }
+             })
+         };
+-        assert_eq!(size_of::<NominalGlyphCache>(), 4096);
++        assert_eq!(size_of::<NominalGlyphCache>(), 16384);
+         assert_eq!(lookup(0x61), Some(0));
+         assert_eq!(lookup(0x61), Some(0));
+-        assert_eq!(lookup(0x261), Some(u32::MAX));
+-        assert_eq!(lookup(0x261), Some(u32::MAX));
++        assert_eq!(lookup(0x861), Some(u32::MAX));
++        assert_eq!(lookup(0x861), Some(u32::MAX));
+         assert_eq!(lookup(0x61), Some(0));
+         assert_eq!(lookup(0), Some(0));
+         assert_eq!(lookup(0), Some(0));
+@@ -751,42 +692,4 @@ mod tests {
+         assert_eq!(other_face.get_or_insert_with(0x61, |_| Some(2)), Some(2));
+         assert_eq!(lookup(0x61), Some(0));
+     }
+-
+-    #[test]
+-    fn adr0208_i4_cache_threshold_excludes_short_runs_and_subfonts() {
+-        for (len, expected) in [
+-            (0, false),
+-            (1, false),
+-            (255, false),
+-            (256, true),
+-            (257, true),
+-        ] {
+-            let buffer = nominal_glyph_run(len, 0);
+-            assert_eq!(use_nominal_glyph_cache(&buffer, false), expected);
+-            assert!(!use_nominal_glyph_cache(&buffer, true));
+-        }
+-    }
+-
+-    // Distinct codepoints collide in the same sample slot.
+-    fn nominal_glyph_run(len: u32, repeated: u32) -> Buffer {
+-        let mut buffer = Buffer::new();
+-        for i in 0..len {
+-            let codepoint = if i <= repeated {
+-                0x61
+-            } else {
+-                0x4e00u32.wrapping_add(i.wrapping_mul(64))
+-            };
+-            buffer.add(codepoint, i);
+-        }
+-        buffer
+-    }
+-
+-    #[test]
+-    fn adr0208_a2_little_reuse_in_long_runs_keeps_direct_lookup() {
+-        assert!(use_nominal_glyph_cache(&nominal_glyph_run(1023, 0), false));
+-        assert!(!use_nominal_glyph_cache(&nominal_glyph_run(1024, 0), false));
+-        assert!(!use_nominal_glyph_cache(&nominal_glyph_run(1024, 7), false));
+-        assert!(use_nominal_glyph_cache(&nominal_glyph_run(1024, 8), false));
+-        assert!(!use_nominal_glyph_cache(&nominal_glyph_run(1024, 8), true));
+-    }
+ }
+diff --git a/crates/sofel-shape/src/shape.rs b/crates/sofel-shape/src/shape.rs
+index 6d80fb13..f25df38c 100644
+--- a/crates/sofel-shape/src/shape.rs
++++ b/crates/sofel-shape/src/shape.rs
+@@ -5,6 +5,7 @@
+ //! `src/hb-fallback-shape.cc`, and HarfRust 0.15.0 `src/shape.rs`, MIT;
+ //! see THIRD_PARTY_NOTICES.md.
+ 
++use alloc::boxed::Box;
+ use sofel_font::read::GlyphId;
+ use sofel_font::{GlyphExtents, var::Instance};
+ use sofel_unicode::GeneralCategory;
+@@ -232,7 +233,7 @@ fn shape_core<'f, 'a, 'l, 's, const HAS_SUBFONT: bool, const TRACK_UNSAFE: bool>
+     instance: Instance<'f, 'a, 'l, 's>,
+     scale: Scale,
+     plan: &ShapePlan<'_>,
+-    mut buf: Buffer,
++    mut buf: Box<Buffer>,
+     extents: Option<&'f dyn Fn(GlyphId) -> Option<GlyphExtents>>,
+     subfont: Option<&'f SubFont<'f>>,
+ ) -> GlyphBuffer {
+@@ -329,7 +330,7 @@ fn try_shape_ascii_fast<const HAS_SUBFONT: bool>(
+ 
+ /// Moves the working buffer's glyphs out into a [`GlyphBuffer`],
+ /// reusing recycled output vectors when available.
+-fn into_glyph_buffer(mut buf: Buffer) -> GlyphBuffer {
++fn into_glyph_buffer(mut buf: Box<Buffer>) -> GlyphBuffer {
+     let len = buf.len;
+     let mut infos = core::mem::take(&mut buf.recycled_infos);
+     infos.clear();
+@@ -698,7 +699,7 @@ fn substitute_pre<const HAS_SUBFONT: bool, const TRACK_UNSAFE: bool>(
+     if has_gdef_classes && (buffer.lazy_cache.is_some() || buffer.shape_count > 0 || len >= 16) {
+         let lc = buffer
+             .lazy_cache
+-            .get_or_insert_with(|| alloc::boxed::Box::new(crate::buffer::LazyLayoutCache::new()));
++            .get_or_insert_with(|| Box::new(crate::buffer::LazyLayoutCache::new()));
+         lc.sync_gdef_key(gdef.raw_key(), gdef.mark_set_count());
+         lc.ensure_gdef_classes(gdef);
+     }
+@@ -891,6 +892,10 @@ fn substitute_post(
+ /// `zero_mark_widths_by_gdef`.
+ fn zero_mark_widths_by_gdef(buffer: &mut Buffer, adjust: bool) {
+     let len = buffer.len;
++    let props = buffer.soa.glyph_props.get(..len).unwrap_or_default();
++    if props.iter().fold(0, |a, p| a | p) & gprops::MARK == 0 {
++        return;
++    }
+     for i in 0..len {
+         if buffer.soa.is_mark_at(i) {
+             let p = &mut buffer.pos[i];
+@@ -977,9 +982,10 @@ fn position<const HAS_SUBFONT: bool, const TRACK_UNSAFE: bool>(
+     let len = buffer.len;
+     if horizontal {
+         font.ensure_advance_cache(len, buffer.shape_count);
+-        for i in 0..len {
+-            buffer.pos[i].x_advance = font.h_advance(buffer.soa.codepoint_at(i));
+-        }
++        font.h_advances(
++            buffer.soa.codepoints.get(..len).unwrap_or_default(),
++            buffer.pos.range_mut(0, len),
++        );
+     } else {
+         for i in 0..len {
+             buffer.pos[i].y_advance = font.v_advance(buffer.soa.codepoint_at(i));
+@@ -997,7 +1003,6 @@ fn position<const HAS_SUBFONT: bool, const TRACK_UNSAFE: bool>(
+     if has_h_origin {
+         adjust_origins(font, buffer, true, i32::wrapping_add);
+     }
+-    gpos::position_start(buffer);
+     let zwm = plan.funcs().zero_width_marks;
+     if plan.zero_marks && zwm == ZeroWidthMarks::ByGdefEarly {
+         zero_mark_widths_by_gdef(buffer, adjust);
+@@ -1081,6 +1086,23 @@ fn propagate_flags<const TRACK_UNSAFE: bool>(buffer: &mut Buffer) {
+     if TRACK_UNSAFE && !buffer.flags.contains(BufferFlags::PRODUCE_UNSAFE_TO_CONCAT) {
+         and_mask &= !GlyphFlags::UNSAFE_TO_CONCAT.0;
+     }
++    if !TRACK_UNSAFE
++        && let Some(clusters) = buffer.soa.clusters.get(..buffer.len)
++        && let Some(masks) = buffer.soa.masks.get_mut(..buffer.len)
++    {
++        let next = clusters.get(1..).unwrap_or_default();
++        let shared = clusters
++            .iter()
++            .zip(next)
++            .fold(false, |s, (a, b)| s | (a == b));
++        if !shared {
++            // Every glyph is a cluster.
++            for m in masks {
++                *m &= !defined | and_mask;
++            }
++            return;
++        }
++    }
+     let tatweel = TRACK_UNSAFE
+         && buffer
+             .flags
+@@ -1158,7 +1180,7 @@ pub fn shape_fallback_with_subfont<'f>(
+ fn fallback_with_font(
+     sf: &mut ShapeFont<'_, '_, '_, '_>,
+     props: &ResolvedProperties,
+-    mut buf: Buffer,
++    mut buf: Box<Buffer>,
+ ) -> GlyphBuffer {
+     buf.direction = props.direction;
+     buf.script = props.script;

@@ -1,0 +1,65 @@
+--- a/crates/sofel-read/src/cff/hb.rs
++++ b/crates/sofel-read/src/cff/hb.rs
+@@ -234,7 +234,13 @@
+         );
+         pos(at)
+             .and_then(|a| be::slice_at(self.data, a, usize::from(self.off_size)))
+-            .map_or(0, |b| b.iter().fold(0u32, |v, &x| (v << 8) | u32::from(x)))
++            .map_or(0, |b| match b {
++                [a] => u32::from(*a),
++                [a, b] => u32::from(u16::from_be_bytes([*a, *b])),
++                [a, b, c] => (u32::from(*a) << 16) | u32::from(u16::from_be_bytes([*b, *c])),
++                [a, b, c, d] => u32::from_be_bytes([*a, *b, *c, *d]),
++                _ => b.iter().fold(0u32, |v, &x| (v << 8) | u32::from(x)),
++            })
+     }
+ 
+     /// `data_base`: one byte before the object data.
+@@ -1637,3 +1643,47 @@
+         Some(off) => u16_at(data, add(add(vs, u64::from(off)), 4)).map_or(0, u32::from),
+     }
+ }
++
++#[cfg(test)]
++mod adr0342_offset_tests {
++    use super::{HbIndex, add, be, pos};
++
++    #[test]
++    fn fixed_width_offsets_match_previous_fold_at_boundaries() {
++        let data = [0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc, 0xde, 0xf0];
++        for len in 0..=data.len() {
++            for off_size in 0..=6u8 {
++                for at in [-2, 0, 1, i64::MAX] {
++                    let index = HbIndex {
++                        data: &data[..len],
++                        at,
++                        count: 3,
++                        off_size,
++                        count_len: 2,
++                    };
++                    for i in [0, 1, 2, 3, u32::MAX] {
++                        let offset = add(
++                            at,
++                            3u64.saturating_add(u64::from(i).saturating_mul(u64::from(off_size))),
++                        );
++                        let old = pos(offset)
++                            .and_then(|a| be::slice_at(index.data, a, usize::from(off_size)))
++                            .map_or(0, |b| b.iter().fold(0u32, |v, &x| (v << 8) | u32::from(x)));
++                        assert_eq!(
++                            index.offset_at(i),
++                            old,
++                            "len={len} size={off_size} at={at} i={i}"
++                        );
++                    }
++                    let rebound = index.with_data(&data);
++                    let i = 0;
++                    let offset = add(at, 3);
++                    let old = pos(offset)
++                        .and_then(|a| be::slice_at(&data, a, usize::from(off_size)))
++                        .map_or(0, |b| b.iter().fold(0u32, |v, &x| (v << 8) | u32::from(x)));
++                    assert_eq!(rebound.offset_at(i), old);
++                }
++            }
++        }
++    }
++}

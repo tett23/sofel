@@ -1,0 +1,454 @@
+--- .worktrees/hb-ft-2x-plan-profile/bench/src/shape.rs	2026-12-30 14:16:41
++++ .worktrees/hb-ft-2x-prepared-fresh-plans/bench/src/shape.rs	2026-12-30 16:08:10
+@@ -20,8 +20,9 @@
+ use sofel_font::var::{Instance, Location, Variation};
+ use sofel_outline::HbExtents;
+ use sofel_shape::{
+-    Direction, GlyphBuffer, ResolvedProperties, Scale, SegmentProperties, ShapePlan, UnicodeBuffer,
++    Direction, Feature, GlyphBuffer, ResolvedProperties, Scale, SegmentProperties, ShapePlan, ShapePlanBuilder, UnicodeBuffer,
+ };
++use sofel_unicode::Script;
+ 
+ use crate::ffi::{HbBuffer, HbFont, ShapedLine, hb_first_shape};
+ use crate::paired;
+@@ -92,6 +93,259 @@
+         Some(Direction::Ttb),
+     ),
+ ];
++
++/// root ADR 0311: one held face and a fresh plan for every call.
++pub fn prepared_plan_entry() {
++    use std::hint::black_box;
++    use std::io::Write;
++    use std::time::{Duration, Instant};
++    let args: Vec<String> = std::env::args().skip(1).collect();
++    let value = |key: &str| args.windows(2).find(|w| w[0] == key).map(|w| w[1].as_str());
++    let case = value("--case").expect("--case");
++    let manifest = value("--manifest").expect("--manifest");
++    let p = match case { "roboto" => &PAIRS[0], "devanagari" => &PAIRS[3], "gulzar" => &PAIRS[7], "duployan" => &PAIRS[9], _ => panic!("case") };
++    let root = std::env::var_os("SOFEL_TESTDATA").map_or_else(|| std::path::PathBuf::from("target/testdata"), std::path::PathBuf::from);
++    let bytes = std::fs::read(root.join(p.path)).expect("font");
++    let text = std::fs::read(root.join("harfbuzz/perf/texts").join(p.text)).expect("text");
++    let rows = lines(&text);
++    let &(start, len) = rows.first().expect("first line");
++    let mut first = UnicodeBuffer::new();
++    first.push_utf8(&text[start..], 0, Some(len));
++    let base = properties(&first, p.direction);
++    let latin = Script::from_iso15924(b"Latn").unwrap();
++    let alternate_script = if base.script == Some(latin) { *b"Dupl" } else { *b"Latn" };
++    let alt = ResolvedProperties { script: Script::from_iso15924(&alternate_script), ..base.clone() };
++    let kern = [Feature::new(Tag::new(b"kern"), 0)];
++    let hash = |data: &[u8]| data.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, &b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3));
++    let identity = format!("case={case}\nfont={:016x}\ntext={:016x}\nfirst={start}:{len}\nlines={}\nbase={base:?}\nalt={alt:?}\nfeature=kern:0:0:4294967295\nlocation=default\nscale=unscaled\n", hash(&bytes), hash(&text), rows.len());
++    let raw = Font::new(&bytes, 0).expect("font");
++    let prepared = raw.with_shaping_tables();
++    let builder = ShapePlanBuilder::new(raw);
++    let hb = HbFont::open(&bytes).expect("HB");
++    hb.set_ppem(0);
++    let hb_buffer = HbBuffer::new();
++    if args.iter().any(|a| a == "--prepared-plan-preflight") {
++        let mut checked = 0usize;
++        let mut hb_mismatch = [0usize; 2];
++        let mut first_hb_mismatch = [None; 2];
++        for &(at, size) in &rows {
++            for variant in 0..2 {
++                let mut input = UnicodeBuffer::new();
++                input.push_utf8(&text[at..], 0, Some(size));
++                let props = if variant == 0 { properties(&input, p.direction) } else { alt.clone() };
++                let features = if variant == 0 { &[][..] } else { &kern[..] };
++                let script = if variant == 0 { None } else { Some(&alternate_script) };
++                let expected = hb_buffer.shape_line_prepared(&hb, &text[at..], size, hb_direction(p.direction), script, variant != 0);
++                let mut reference = None;
++                for route in 0..3 {
++                    let font = if route == 0 { raw } else if route == 1 { prepared } else { builder.font() };
++                    let plan = if route == 2 { builder.build(Location::default_ref(), props.clone(), features) } else { ShapePlan::new(font.instance(Location::default_ref()), props.clone(), features) };
++                    let instance = font.instance(Location::default_ref());
++                    let boxes = HbExtents::new(instance);
++                    let output = shaped(&sofel_shape::shape_with_extents(instance, &Scale::unscaled(&font), &plan, input.clone(), &|g| boxes.glyph_extents(g)));
++                    if let Some(ref other) = reference { assert_eq!(&output, other, "{case} line={checked} variant={variant} route={route}"); }
++                    else { reference = Some(output.clone()); }
++                    if route == 0 && output != expected {
++                        hb_mismatch[variant] += 1;
++                        first_hb_mismatch[variant].get_or_insert(checked);
++                    }
++                }
++                checked += 1;
++            }
++        }
++        std::fs::write(manifest, identity).expect("manifest");
++        println!("PREFLIGHT_OK case={case} checked={checked} hb_mismatch_base={} hb_mismatch_alternate={} first_base={:?} first_alternate={:?}", hb_mismatch[0], hb_mismatch[1], first_hb_mismatch[0], first_hb_mismatch[1]);
++        return;
++    }
++    assert_eq!(std::fs::read_to_string(manifest).expect("manifest"), identity);
++    let profile = args.iter().any(|a| a == "--prepared-plan-profile");
++    let route = value("--route").expect("--route");
++    let variant = value("--variant").unwrap_or("base");
++    let alternate = variant == "alternate";
++    let props = if alternate { alt } else { base };
++    let features = if alternate { &kern[..] } else { &[][..] };
++    let script = if alternate { Some(&alternate_script) } else { None };
++    hb_buffer.prepared_properties(&text[start..], len, hb_direction(p.direction), script);
++    let warm = |selected: &str| {
++        match selected {
++            "U" => { let plan = ShapePlan::new(raw.instance(Location::default_ref()), props.clone(), features); black_box(plan); }
++            "T" => { let plan = ShapePlan::new(prepared.instance(Location::default_ref()), props.clone(), features); black_box(plan); }
++            "B" => { let plan = builder.build(Location::default_ref(), props.clone(), features); black_box(plan); }
++            "HB" => { let plan = hb.fresh_plan_feature(&hb_buffer, alternate); assert!(plan.is_valid()); black_box(plan); }
++            _ => panic!("route"),
++        }
++    };
++    if route == "ALL" { for r in ["U", "T", "B", "HB"] { warm(r); } } else { warm(route); }
++    if profile {
++        let seconds: u64 = value("--seconds").unwrap_or("10").parse().expect("seconds");
++        let cold = args.iter().any(|a| a == "--cold");
++        let scope = if cold { "new-face+prepare+first-build+drop" } else { "build+drop" };
++        println!("PROFILE_READY case={case} route={route} variant={variant} scope={scope}");
++        std::io::stdout().flush().unwrap();
++        let end = Instant::now() + Duration::from_secs(seconds);
++        let mut count = 0;
++        while Instant::now() < end {
++            if cold {
++                match route {
++                    "U" => {
++                        let font = Font::new(&bytes, 0).expect("profile font");
++                        let plan = ShapePlan::new(font.instance(Location::default_ref()), props.clone(), features);
++                        black_box(plan);
++                        black_box(font);
++                    }
++                    "T" => {
++                        let font = Font::new(&bytes, 0).expect("profile font").with_shaping_tables();
++                        let plan = ShapePlan::new(font.instance(Location::default_ref()), props.clone(), features);
++                        black_box(plan);
++                        black_box(font);
++                    }
++                    "B" => {
++                        let builder = ShapePlanBuilder::new(Font::new(&bytes, 0).expect("profile font"));
++                        let plan = builder.build(Location::default_ref(), props.clone(), features);
++                        black_box(plan);
++                        black_box(builder);
++                    }
++                    "HB" => {
++                        let font = HbFont::open(&bytes).expect("profile HB");
++                        font.set_ppem(0);
++                        let buffer = HbBuffer::new();
++                        buffer.prepared_properties(&text[start..], len, hb_direction(p.direction), script);
++                        let plan = font.fresh_plan_feature(&buffer, alternate);
++                        assert!(plan.is_valid());
++                        black_box(plan);
++                        black_box((font, buffer));
++                    }
++                    _ => panic!("route"),
++                }
++            } else { warm(route); }
++            count += 1;
++        }
++        println!("PROFILE_DONE case={case} route={route} variant={variant} scope={scope} count={count}");
++        return;
++    }
++    let count: usize = value("--iterations").unwrap_or("50").parse().expect("iterations");
++    assert!(count > 0);
++    if route == "ALL" {
++        let routes = if args.iter().any(|a| a == "--reverse") { ["HB", "B", "T", "U"] } else { ["U", "T", "B", "HB"] };
++        let mut totals = [0u128; 4];
++        let mut cycles = [0u64; 4];
++        let mut instructions = [0u64; 4];
++        for _ in 0..count {
++            for r in routes {
++                let j = match r { "U" => 0, "T" => 1, "B" => 2, _ => 3 };
++                let cpu0 = paired::cpu_counters();
++                let start = Instant::now();
++                warm(r);
++                let elapsed = start.elapsed().as_nanos();
++                let cpu1 = paired::cpu_counters();
++                totals[j] += elapsed;
++                cycles[j] += cpu1.0.saturating_sub(cpu0.0);
++                instructions[j] += cpu1.1.saturating_sub(cpu0.1);
++            }
++        }
++        for (j, r) in ["U", "T", "B", "HB"].into_iter().enumerate() {
++            println!("PAIRED case={case} route={r} variant={variant} count={count} build_drop_ns={} cycles={} instructions={} reverse={}", totals[j] / count as u128, cycles[j] / count as u64, instructions[j] / count as u64, routes[0] == "HB");
++        }
++        return;
++    }
++    let mut cold_prep = 0u128;
++    let mut cold_build = 0u128;
++    let mut cold_drop = 0u128;
++    let cold_cpu_start = paired::cpu_counters();
++    for _ in 0..3 {
++        let begin = Instant::now();
++        match route {
++            "U" | "T" | "B" => {
++                let font = Font::new(&bytes, 0).expect("cold font");
++                let prepared_font = if route == "T" { Some(font.with_shaping_tables()) } else { None };
++                let fresh_builder = if route == "B" { Some(ShapePlanBuilder::new(font)) } else { None };
++                let before_plan = Instant::now();
++                let plan = if let Some(ref b) = fresh_builder { b.build(Location::default_ref(), props.clone(), features) }
++                    else { ShapePlan::new(prepared_font.unwrap_or(font).instance(Location::default_ref()), props.clone(), features) };
++                let before_drop = Instant::now();
++                black_box(&plan);
++                drop(plan);
++                cold_prep += before_plan.duration_since(begin).as_nanos();
++                cold_build += before_drop.duration_since(before_plan).as_nanos();
++                cold_drop += before_drop.elapsed().as_nanos();
++            }
++            "HB" => {
++                let fresh = HbFont::open(&bytes).expect("cold HB");
++                fresh.set_ppem(0);
++                let buffer = HbBuffer::new();
++                buffer.prepared_properties(&text[start..], len, hb_direction(p.direction), script);
++                let before_plan = Instant::now();
++                let plan = fresh.fresh_plan_feature(&buffer, alternate);
++                assert!(plan.is_valid());
++                let before_drop = Instant::now();
++                black_box(&plan);
++                drop(plan);
++                cold_prep += before_plan.duration_since(begin).as_nanos();
++                cold_build += before_drop.duration_since(before_plan).as_nanos();
++                cold_drop += before_drop.elapsed().as_nanos();
++            }
++            _ => panic!("route"),
++        }
++    }
++    let cold_cpu_end = paired::cpu_counters();
++    let mut build_ns = 0u128;
++    let mut drop_ns = 0u128;
++    let warm_cpu_start = paired::cpu_counters();
++    for _ in 0..count {
++        let start = Instant::now();
++        match route {
++            "U" => { let plan = ShapePlan::new(raw.instance(Location::default_ref()), props.clone(), features); let after = Instant::now(); black_box(&plan); drop(plan); build_ns += after.duration_since(start).as_nanos(); drop_ns += after.elapsed().as_nanos(); }
++            "T" => { let plan = ShapePlan::new(prepared.instance(Location::default_ref()), props.clone(), features); let after = Instant::now(); black_box(&plan); drop(plan); build_ns += after.duration_since(start).as_nanos(); drop_ns += after.elapsed().as_nanos(); }
++            "B" => { let plan = builder.build(Location::default_ref(), props.clone(), features); let after = Instant::now(); black_box(&plan); drop(plan); build_ns += after.duration_since(start).as_nanos(); drop_ns += after.elapsed().as_nanos(); }
++            "HB" => { let plan = hb.fresh_plan_feature(&hb_buffer, alternate); assert!(plan.is_valid()); let after = Instant::now(); black_box(&plan); drop(plan); build_ns += after.duration_since(start).as_nanos(); drop_ns += after.elapsed().as_nanos(); }
++            _ => panic!("route"),
++        }
++    }
++    let warm_cpu_end = paired::cpu_counters();
++    #[cfg(target_os = "macos")]
++    let retained_heap_bytes = {
++        #[repr(C)]
++        #[derive(Default)]
++        struct MallocStatistics {
++            blocks_in_use: u32,
++            size_in_use: usize,
++            max_size_in_use: usize,
++            size_allocated: usize,
++        }
++        unsafe extern "C" {
++            fn malloc_zone_statistics(zone: *mut std::ffi::c_void, stats: *mut MallocStatistics);
++        }
++        let heap = || {
++            let mut stats = MallocStatistics::default();
++            // SAFETY: a null zone asks Darwin to sum all zones, and stats is writable.
++            unsafe { malloc_zone_statistics(std::ptr::null_mut(), &mut stats) };
++            stats.size_in_use
++        };
++        let before = heap();
++        let keep_font;
++        let keep_prepared;
++        let keep_builder;
++        let keep_hb;
++        match route {
++            "U" => { keep_font = Some(Font::new(&bytes, 0).expect("memory font")); keep_prepared = None; keep_builder = None; keep_hb = None; }
++            "T" => { keep_font = None; keep_prepared = Some(Font::new(&bytes, 0).expect("memory font").with_shaping_tables()); keep_builder = None; keep_hb = None; }
++            "B" => { keep_font = None; keep_prepared = None; keep_builder = Some(ShapePlanBuilder::new(Font::new(&bytes, 0).expect("memory font"))); keep_hb = None; }
++            "HB" => { keep_font = None; keep_prepared = None; keep_builder = None; keep_hb = Some(HbFont::open(&bytes).expect("memory HB")); }
++            _ => unreachable!(),
++        }
++        let retained = heap().saturating_sub(before);
++        black_box((&keep_font, &keep_prepared, &keep_builder, &keep_hb));
++        retained
++    };
++    #[cfg(not(target_os = "macos"))]
++    let retained_heap_bytes = 0;
++    println!("MEASURE case={case} route={route} variant={variant} count={count} cold_prep_ns={} cold_build_ns={} cold_drop_ns={} cold_cycles_per_call={} cold_instructions_per_call={} warm_build_ns={} warm_drop_ns={} warm_cycles_per_call={} warm_instructions_per_call={} retained_stack_bytes={} retained_heap_bytes={}", cold_prep / 3, cold_build / 3, cold_drop / 3,
++        cold_cpu_end.0.saturating_sub(cold_cpu_start.0) / 3, cold_cpu_end.1.saturating_sub(cold_cpu_start.1) / 3,
++        build_ns / count as u128, drop_ns / count as u128,
++        warm_cpu_end.0.saturating_sub(warm_cpu_start.0) / count as u64,
++        warm_cpu_end.1.saturating_sub(warm_cpu_start.1) / count as u64,
++        match route { "U" => std::mem::size_of_val(&raw), "T" => std::mem::size_of_val(&prepared), "B" => std::mem::size_of_val(&builder), "HB" => std::mem::size_of_val(&hb), _ => unreachable!() }, retained_heap_bytes);
++}
+ 
+ /// A separate entry point for profiling new plan construction (root ADR 0292).
+ pub fn fresh_plan_entry() {
+--- .worktrees/hb-ft-2x-plan-profile/bench/src/ffi.rs	2026-12-30 14:14:43
++++ .worktrees/hb-ft-2x-prepared-fresh-plans/bench/src/ffi.rs	2026-12-30 15:49:55
+@@ -14,6 +14,15 @@
+         shapers: *const *const i8,
+     ) -> *mut c_void;
+     fn hb_shape_plan_destroy(plan: *mut c_void);
++    fn bhb_prepared_shape_line(
++        font: *mut c_void, buffer: *mut c_void, text: *const u8,
++        text_len: c_uint, line_len: c_uint, direction: c_int,
++        script: *const i8, no_kern: c_int, glyphs: *mut c_uint,
++        clusters: *mut c_uint, flags: *mut c_uint, positions: *mut c_int,
++        cap: c_uint,
++    ) -> c_long;
++    fn bhb_prepared_properties(buffer: *mut c_void, text: *const u8,
++        text_len: c_uint, line_len: c_uint, direction: c_int, script: *const i8);
+     fn bft_set_design(face: *mut c_void, count: c_uint, coords: *mut c_long) -> c_int;
+     fn bft_get_normalized(face: *mut c_void, count: c_uint, coords: *mut c_long) -> c_int;
+     fn hb_ot_metrics_get_position(font: *mut c_void, tag: c_uint, value: *mut c_int) -> c_int;
+@@ -141,6 +150,9 @@
+     reserved2: *mut c_void,
+ }
+ 
++#[repr(C)]
++struct HbFeature { tag: u32, value: u32, start: u32, end: u32 }
++
+ /// A FreeType face over borrowed font data.
+ pub struct FtFace(*mut c_void);
+ 
+@@ -234,6 +246,19 @@
+ pub struct HbFont(*mut c_void);
+ 
+ impl HbFont {
++    pub fn fresh_plan_feature(&self, buffer: &HbBuffer, no_kern: bool) -> HbPlan {
++        let mut properties = HbSegmentProperties {
++            direction: 0, script: 0, language: std::ptr::null_mut(),
++            reserved1: std::ptr::null_mut(), reserved2: std::ptr::null_mut(),
++        };
++        let feature = HbFeature { tag: u32::from_be_bytes(*b"kern"), value: 0, start: 0, end: u32::MAX };
++        let (ptr, count) = if no_kern { ((&feature as *const HbFeature).cast(), 1) } else { (std::ptr::null(), 0) };
++        let plan = unsafe {
++            hb_buffer_get_segment_properties(buffer.0, &mut properties);
++            hb_shape_plan_create(hb_font_get_face(self.0), (&raw const properties).cast(), ptr, count, std::ptr::null())
++        };
++        HbPlan(plan)
++    }
+     pub fn fresh_plan(&self, buffer: &HbBuffer) -> HbPlan {
+         let mut properties = HbSegmentProperties {
+             direction: 0,
+@@ -481,6 +506,30 @@
+ pub struct HbBuffer(*mut c_void);
+ 
+ impl HbBuffer {
++    pub fn prepared_properties(&self, text: &[u8], line_len: usize, direction: i32, script: Option<&[u8; 4]>) {
++        unsafe { bhb_prepared_properties(self.0, text.as_ptr(), text.len() as c_uint,
++            line_len as c_uint, direction, script.map_or(std::ptr::null(), |s| s.as_ptr().cast())); }
++    }
++    pub fn shape_line_prepared(&self, font: &HbFont, text: &[u8], line_len: usize, direction: i32, script: Option<&[u8; 4]>, no_kern: bool) -> ShapedLine {
++        let mut cap = 64usize;
++        loop {
++            let mut line = ShapedLine { glyphs: vec![0; cap], clusters: vec![0; cap], flags: vec![0; cap], positions: vec![0; cap * 4] };
++            let n = unsafe { bhb_prepared_shape_line(
++                font.0, self.0, text.as_ptr(), text.len() as c_uint,
++                line_len as c_uint, direction,
++                script.map_or(std::ptr::null(), |s| s.as_ptr().cast()),
++                i32::from(no_kern), line.glyphs.as_mut_ptr(),
++                line.clusters.as_mut_ptr(), line.flags.as_mut_ptr(),
++                line.positions.as_mut_ptr(), cap as c_uint,
++            ) } as usize;
++            if n <= cap {
++                line.glyphs.truncate(n); line.clusters.truncate(n);
++                line.flags.truncate(n); line.positions.truncate(n * 4);
++                return line;
++            }
++            cap = n;
++        }
++    }
+     pub fn new() -> HbBuffer {
+         // SAFETY: a new buffer, destroyed in Drop.
+         HbBuffer(unsafe { bhb_buffer_create() })
+--- .worktrees/hb-ft-2x-plan-profile/bench/src/main.rs	2026-12-30 14:18:12
++++ .worktrees/hb-ft-2x-prepared-fresh-plans/bench/src/main.rs	2026-12-30 15:45:53
+@@ -1346,6 +1346,10 @@
+ }
+ 
+ fn main() {
++    if std::env::args().any(|arg| arg == "--prepared-plan-preflight" || arg == "--prepared-plan-profile" || arg == "--prepared-plan-measure") {
++        shape::prepared_plan_entry();
++        return;
++    }
+     if std::env::args().any(|arg| arg == "--help" || arg == "--plan-preflight" || arg == "--profile-fresh-plan") {
+         shape::fresh_plan_entry();
+         return;
+--- .worktrees/hb-ft-2x-plan-profile/bench/src/paired.rs	2026-12-30 14:14:43
++++ .worktrees/hb-ft-2x-prepared-fresh-plans/bench/src/paired.rs	2026-12-30 15:52:41
+@@ -106,6 +106,8 @@
+ pub fn enabled() -> bool {
+     std::env::var_os("SOFEL_PAIRED").is_some()
+ }
++
++pub fn cpu_counters() -> (u64, u64) { os::counters() }
+ 
+ /// Whether this shard measures the item with this number.
+ pub fn mine(n: usize) -> bool {
+--- .worktrees/hb-ft-2x-plan-profile/bench/c/shim.c	2026-12-30 10:24:20
++++ .worktrees/hb-ft-2x-prepared-fresh-plans/bench/c/shim.c	2026-12-30 15:49:55
+@@ -463,8 +463,64 @@
+   if (direction)
+     hb_buffer_set_direction(buf, (hb_direction_t)direction);
+   hb_shape(font, buf, NULL, 0);
++}
++
++/* ADR 0311: the same held face with an explicit script and optional global
++ * kern=0 feature. A separate entry keeps the ordinary benchmark unchanged. */
++static void prepared_shape_line(hb_font_t *font, hb_buffer_t *buf,
++                                const char *text, unsigned text_len,
++                                unsigned line_len, int direction,
++                                const char *script, int no_kern)
++{
++  hb_feature_t feature = {HB_TAG('k','e','r','n'), 0, 0, (unsigned)-1};
++  hb_buffer_clear_contents(buf);
++  hb_buffer_add_utf8(buf, text, (int)text_len, 0, (int)line_len);
++  hb_buffer_guess_segment_properties(buf);
++  hb_buffer_set_language(buf, HB_LANGUAGE_INVALID);
++  if (direction) hb_buffer_set_direction(buf, (hb_direction_t)direction);
++  if (script) hb_buffer_set_script(buf, hb_script_from_string(script, 4));
++  hb_shape(font, buf, no_kern ? &feature : NULL, no_kern ? 1 : 0);
++}
++
++void bhb_prepared_properties(void *buffer, const char *text,
++                             unsigned text_len, unsigned line_len,
++                             int direction, const char *script)
++{
++  hb_buffer_t *buf = (hb_buffer_t *)buffer;
++  hb_buffer_clear_contents(buf);
++  hb_buffer_add_utf8(buf, text, (int)text_len, 0, (int)line_len);
++  hb_buffer_guess_segment_properties(buf);
++  hb_buffer_set_language(buf, HB_LANGUAGE_INVALID);
++  if (direction) hb_buffer_set_direction(buf, (hb_direction_t)direction);
++  if (script) hb_buffer_set_script(buf, hb_script_from_string(script, 4));
+ }
+ 
++long bhb_prepared_shape_line(void *font, void *buf, const char *text,
++                             unsigned text_len, unsigned line_len, int direction,
++                             const char *script, int no_kern, unsigned *glyphs,
++                             unsigned *clusters, unsigned *flags, int *positions,
++                             unsigned cap)
++{
++  hb_buffer_t *b = (hb_buffer_t *)buf;
++  unsigned n = 0, i;
++  hb_glyph_info_t *info;
++  hb_glyph_position_t *pos;
++  prepared_shape_line((hb_font_t *)font, b, text, text_len, line_len,
++                      direction, script, no_kern);
++  info = hb_buffer_get_glyph_infos(b, &n);
++  pos = hb_buffer_get_glyph_positions(b, &n);
++  for (i = 0; i < n && i < cap; i++) {
++    glyphs[i] = info[i].codepoint;
++    clusters[i] = info[i].cluster;
++    flags[i] = (unsigned)hb_glyph_info_get_glyph_flags(&info[i]);
++    positions[4 * i] = pos[i].x_advance;
++    positions[4 * i + 1] = pos[i].y_advance;
++    positions[4 * i + 2] = pos[i].x_offset;
++    positions[4 * i + 3] = pos[i].y_offset;
++  }
++  return (long)n;
++}
++
+ /* The checksum of the glyphs the sofel side computes the same way. */
+ static unsigned long long shape_sum(hb_buffer_t *buf)
+ {
+--- .worktrees/hb-ft-2x-plan-profile/bench/Cargo.toml	2026-12-30 14:14:43
++++ .worktrees/hb-ft-2x-prepared-fresh-plans/bench/Cargo.toml	2026-12-30 15:46:17
+@@ -24,7 +24,7 @@
+ sofel-woff = { path = "../crates/sofel-woff" }
+ 
+ [features]
+-shape-diagnostics = ["sofel-shape/shape-diagnostics"]
++shape-diagnostics = []
+ 
+ [profile.release]
+ debug = "line-tables-only"

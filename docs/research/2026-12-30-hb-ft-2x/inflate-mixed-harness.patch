@@ -1,0 +1,61 @@
+--- a/docs/research/2026-12-06-diverse-char-rendering/src/main.rs
++++ b/docs/research/2026-12-06-diverse-char-rendering/src/main.rs
+@@ -2628,10 +2628,10 @@
+ fn run_profile(mode: &str, secs: u64, fixed_iters: Option<usize>, rust_alloc: bool) {
+     let corpus = load_corpus();
+     let mut refs = RefCache::new();
+-    let mixed = sample_mixed_stratified(&corpus, 100_000, 0x50FE_2000_0000_0000 + 100_000 * 1000);
+-    let outlines = sample_outline_stratified(&corpus, 100_000, 0x50FE_3000_0000_0000 + 100_000 * 1000);
+-    let str_outlines = sample_string_runs(&corpus, 100_000, 0x50FE_4000_0000_0000 + 100_000 * 1000, false);
+-    let str_mixed = sample_string_runs(&corpus, 100_000, 0x50FE_5000_0000_0000 + 100_000 * 1000, true);
++    let mixed = sample_mixed_stratified(&corpus, 10_000, 0x50FE_2000_0000_0000 + 100_000 * 1000);
++    let outlines = sample_outline_stratified(&corpus, 10_000, 0x50FE_3000_0000_0000 + 100_000 * 1000);
++    let str_outlines = sample_string_runs(&corpus, 10_000, 0x50FE_4000_0000_0000 + 100_000 * 1000, false);
++    let str_mixed = sample_string_runs(&corpus, 10_000, 0x50FE_5000_0000_0000 + 100_000 * 1000, true);
+     let mut all_color = Vec::new();
+     for v in corpus.color_items_by_kind.values() {
+         all_color.extend(v.iter().take(2000).copied());
+@@ -2756,14 +2756,15 @@
+     (0, 0)
+ }
+ 
+-fn pair_hb_ft_strings() {
++fn pair_hb_ft_strings(mixed: bool) {
+     let corpus = load_corpus();
+     let mut refs = RefCache::new();
+     for n in [100usize, 1_000, 10_000] {
+-        let seed = 0x50FE_4000_0000_0000u64.wrapping_add((n as u64) * 1_000);
+-        let runs = sample_string_runs(&corpus, n, seed, false);
++        let root_seed: u64 = if mixed { 0x50FE_5000_0000_0000 } else { 0x50FE_4000_0000_0000 };
++        let seed = root_seed.wrapping_add((n as u64) * 1_000);
++        let runs = sample_string_runs(&corpus, n, seed, mixed);
+         let _ = run_sofel_string(&corpus, &mut refs, &runs, 32, true);
+-        let _ = run_hb_ft_string(&corpus, &mut refs, &runs, 32, false);
++        let _ = run_hb_ft_string(&corpus, &mut refs, &runs, 32, mixed);
+         for round in 0..5 {
+             let order = if round % 2 == 0 { ["sofel", "hb_ft"] } else { ["hb_ft", "sofel"] };
+             for side in order {
+@@ -2772,12 +2773,12 @@
+                 let stats = if side == "sofel" {
+                     run_sofel_string(&corpus, &mut refs, &runs, 32, true)
+                 } else {
+-                    run_hb_ft_string(&corpus, &mut refs, &runs, 32, false)
++                    run_hb_ft_string(&corpus, &mut refs, &runs, 32, mixed)
+                 };
+                 let ns = start.elapsed().as_nanos();
+                 let (cycles_after, instructions_after) = cpu_counters();
+                 println!(
+-                    "PAIR N={n} round={round} side={side} ns={ns} cycles={} instructions={} ok={} fb={} err={} px={} pixel_sum={}",
++                    "PAIR N={n} mixed={mixed} round={round} side={side} ns={ns} cycles={} instructions={} ok={} fb={} err={} px={} pixel_sum={}",
+                     cycles_after.saturating_sub(cycles_before),
+                     instructions_after.saturating_sub(instructions_before),
+                     stats.ok, stats.empty_or_fallback, stats.errors, stats.total_pixels, stats.pixel_sum,
+@@ -2855,7 +2856,7 @@
+             std::process::exit(1);
+         }
+     } else if args.len() >= 2 && args[1] == "--paired-hb-ft-strings" {
+-        pair_hb_ft_strings();
++        pair_hb_ft_strings(args.get(2).is_some_and(|mode| mode == "mixed"));
+     } else if args.len() >= 2 && args[1] == "--micro" {
+         run_micro();
+     } else if args.len() >= 3 && args[1] == "--profile" {

@@ -1,0 +1,379 @@
+diff --git a/crates/sofel-color/src/palette.rs b/crates/sofel-color/src/palette.rs
+index ef42f752..463f5a9e 100644
+--- a/crates/sofel-color/src/palette.rs
++++ b/crates/sofel-color/src/palette.rs
+@@ -102,8 +102,7 @@ pub fn find_palette(font: &Font<'_>, flags: u32) -> Option<u16> {
+ /// The colors of a paint: the chosen palette and the foreground.
+ #[derive(Clone, Copy, Debug)]
+ pub(crate) struct Colors<'a> {
+-    cpal: Option<Cpal<'a>>,
+-    font_palette: u16,
++    font: &'a [[u8; 4]],
+     custom: Option<&'a [Color]>,
+     foreground: Color,
+ }
+@@ -121,16 +120,15 @@ impl<'a> Colors<'a> {
+     }
+ 
+     pub(crate) fn from_cpal(cpal: Option<Cpal<'a>>, options: &PaintOptions<'a>) -> Colors<'a> {
+-        let (font_palette, custom) = match options.palette {
+-            Palette::Font(i) => {
+-                let n = cpal.map_or(0, |c| c.num_palettes());
+-                (if i < n { i } else { 0 }, None)
++        let (font, custom) = match (options.palette, cpal) {
++            (Palette::Font(i), Some(c)) => {
++                (c.palette(if i < c.num_palettes() { i } else { 0 }), None)
+             }
+-            Palette::Custom(c) => (0, Some(c)),
++            (Palette::Font(_), None) => (&[][..], None),
++            (Palette::Custom(c), _) => (&[][..], Some(c)),
+         };
+         Colors {
+-            cpal,
+-            font_palette,
++            font,
+             custom,
+             foreground: options.foreground,
+         }
+@@ -144,9 +142,9 @@ impl<'a> Colors<'a> {
+         } else if let Some(c) = self.custom {
+             c.get(usize::from(index)).copied().unwrap_or_default()
+         } else {
+-            self.cpal
+-                .and_then(|c| c.color(self.font_palette, index))
+-                .map_or(Color::default(), color_of)
++            self.font
++                .get(usize::from(index))
++                .map_or(Color::default(), |c| color_of(*c))
+         };
+         let alpha = if alpha > 1.0 {
+             1.0
+@@ -159,7 +157,12 @@ impl<'a> Colors<'a> {
+         };
+         Solid {
+             color: Color {
+-                a: round_byte(f32::from(base.a) * alpha),
++                // A whole byte times 1 is that byte.
++                a: if alpha >= 1.0 {
++                    base.a
++                } else {
++                    round_byte(f32::from(base.a) * alpha)
++                },
+                 ..base
+             },
+             source: ColorRef {
+diff --git a/crates/sofel-color/src/v1.rs b/crates/sofel-color/src/v1.rs
+index ed13067f..c2017ca1 100644
+--- a/crates/sofel-color/src/v1.rs
++++ b/crates/sofel-color/src/v1.rs
+@@ -62,6 +62,8 @@ pub(crate) enum Op {
+     Enter {
+         skip_to: u32,
+     },
++    /// A transform without variations, computed when the tape was made.
++    Push(Transform),
+     PushTransform(colr::Affine),
+     PushTranslate {
+         dx: i16,
+@@ -249,16 +251,105 @@ fn visit(stack: &mut [u32], value: u32) -> bool {
+     stack.get(k / 2).is_none_or(|&t| t != value)
+ }
+ 
++/// The transform an operation pushes, with the deltas `eval` gives.
++#[inline(always)]
++fn transform_of(op: &Op, eval: impl Fn(Option<u32>, u16) -> f32) -> Option<Transform> {
++    Some(positive_zero(match *op {
++        Op::Push(t) => t,
++        Op::PushTransform(a) => {
++            let t = Transform {
++                xx: fixed(a.xx, eval(a.var_index_base, 0)),
++                yx: fixed(a.yx, eval(a.var_index_base, 1)),
++                xy: fixed(a.xy, eval(a.var_index_base, 2)),
++                yy: fixed(a.yy, eval(a.var_index_base, 3)),
++                dx: fixed(a.dx, eval(a.var_index_base, 4)),
++                dy: fixed(a.dy, eval(a.var_index_base, 5)),
++            };
++            t
++        }
++        Op::PushTranslate {
++            dx,
++            dy,
++            var_index_base,
++        } => Transform::translate(
++            f32::from(dx) + eval(var_index_base, 0),
++            f32::from(dy) + eval(var_index_base, 1),
++        ),
++        Op::PushScale {
++            sx,
++            sy,
++            center,
++            uniform,
++            var_index_base,
++        } => {
++            let y_index = u16::from(!uniform);
++            let sx = f2(sx, eval(var_index_base, 0));
++            let sy = f2(sy, eval(var_index_base, y_index));
++            let t = match center {
++                None => Transform::scale(sx, sy),
++                Some((cx, cy)) => Transform::scale_around(
++                    sx,
++                    sy,
++                    f32::from(cx) + eval(var_index_base, y_index.saturating_add(1)),
++                    f32::from(cy) + eval(var_index_base, y_index.saturating_add(2)),
++                ),
++            };
++            t
++        }
++        Op::PushRotate {
++            angle,
++            center,
++            var_index_base,
++        } => {
++            let a = f2(angle, eval(var_index_base, 0)) * PI;
++            let t = match center {
++                None => Transform::rotate(a),
++                Some((cx, cy)) => Transform::rotate_around(
++                    a,
++                    f32::from(cx) + eval(var_index_base, 1),
++                    f32::from(cy) + eval(var_index_base, 2),
++                ),
++            };
++            t
++        }
++        Op::PushSkew {
++            ax,
++            ay,
++            center,
++            var_index_base,
++        } => {
++            let sx = -f2(ax, eval(var_index_base, 0)) * PI;
++            let sy = f2(ay, eval(var_index_base, 1)) * PI;
++            let t = match center {
++                None => Transform::skew(sx, sy),
++                Some((cx, cy)) => Transform::skew_around(
++                    sx,
++                    sy,
++                    f32::from(cx) + eval(var_index_base, 2),
++                    f32::from(cy) + eval(var_index_base, 3),
++                ),
++            };
++            t
++        }
++        _ => return None,
++    }))
++}
++
+ /// `hb_paint_funcs_t::push_transform`: -0 translations become 0.
+ #[inline(always)]
+-fn push(sink: &mut impl Painter, mut t: Transform) {
++fn push(sink: &mut impl Painter, t: Transform) {
++    sink.push_transform(positive_zero(t));
++}
++
++#[inline(always)]
++fn positive_zero(mut t: Transform) -> Transform {
+     if t.dx == 0.0 {
+         t.dx = 0.0;
+     }
+     if t.dy == 0.0 {
+         t.dy = 0.0;
+     }
+-    sink.push_transform(t);
++    t
+ }
+ 
+ pub(crate) struct DeltaEval<'f, 'd, 'l, 's> {
+@@ -378,6 +469,24 @@ impl<'c, 'a> Compiler<'c, 'a> {
+         )
+     }
+ 
++    /// Adds a transform, computed now when it does not vary.
++    fn push_transform(&mut self, op: Op) {
++        let varies = match op {
++            Op::PushTransform(a) => a.var_index_base.is_some(),
++            Op::PushTranslate { var_index_base, .. }
++            | Op::PushScale { var_index_base, .. }
++            | Op::PushRotate { var_index_base, .. }
++            | Op::PushSkew { var_index_base, .. } => var_index_base.is_some(),
++            _ => true,
++        };
++        let fixed = if varies {
++            None
++        } else {
++            transform_of(&op, |_, _| 0.0)
++        };
++        self.ops.push(fixed.map_or(op, Op::Push));
++    }
++
+     fn compile_recurse(&mut self, offset: Option<usize>) -> Result<(), ()> {
+         if self.depth_left <= 0 || self.min_edges >= MAX_GRAPH_EDGE_COUNT {
+             return Ok(());
+@@ -561,7 +670,7 @@ impl<'c, 'a> Compiler<'c, 'a> {
+                     dy: Fixed(0),
+                     var_index_base: None,
+                 });
+-                self.ops.push(Op::PushTransform(a));
++                self.push_transform(Op::PushTransform(a));
+                 self.compile_recurse(paint)?;
+                 self.ops.push(Op::PopTransform);
+             }
+@@ -570,7 +679,7 @@ impl<'c, 'a> Compiler<'c, 'a> {
+                 delta,
+                 var_index_base,
+             } => {
+-                self.ops.push(Op::PushTranslate {
++                self.push_transform(Op::PushTranslate {
+                     dx: delta.0,
+                     dy: delta.1,
+                     var_index_base,
+@@ -585,7 +694,7 @@ impl<'c, 'a> Compiler<'c, 'a> {
+                 var_index_base,
+             } => {
+                 let uniform = matches!(self.colr.paint_format(offset), Some(20..=23));
+-                self.ops.push(Op::PushScale {
++                self.push_transform(Op::PushScale {
+                     sx: scale.0,
+                     sy: scale.1,
+                     center,
+@@ -601,7 +710,7 @@ impl<'c, 'a> Compiler<'c, 'a> {
+                 center,
+                 var_index_base,
+             } => {
+-                self.ops.push(Op::PushRotate {
++                self.push_transform(Op::PushRotate {
+                     angle,
+                     center,
+                     var_index_base,
+@@ -615,7 +724,7 @@ impl<'c, 'a> Compiler<'c, 'a> {
+                 center,
+                 var_index_base,
+             } => {
+-                self.ops.push(Op::PushSkew {
++                self.push_transform(Op::PushSkew {
+                     ax: angles.0,
+                     ay: angles.1,
+                     center,
+@@ -692,7 +801,8 @@ fn tape_is_bounded(ops: &[Op], groups: &mut Vec<bool>) -> bool {
+                     _ => bounded = bounded || src,
+                 }
+             }
+-            Op::PushTransform(_)
++            Op::Push(_)
++            | Op::PushTransform(_)
+             | Op::PushTranslate { .. }
+             | Op::PushScale { .. }
+             | Op::PushRotate { .. }
+@@ -753,85 +863,15 @@ fn execute_tape<'a, S: Sink<'a>>(
+                 }
+                 edge_count = edge_count.saturating_sub(1);
+             }
+-            Op::PushTransform(a) => {
+-                let t = Transform {
+-                    xx: fixed(a.xx, delta.eval(a.var_index_base, 0)),
+-                    yx: fixed(a.yx, delta.eval(a.var_index_base, 1)),
+-                    xy: fixed(a.xy, delta.eval(a.var_index_base, 2)),
+-                    yy: fixed(a.yy, delta.eval(a.var_index_base, 3)),
+-                    dx: fixed(a.dx, delta.eval(a.var_index_base, 4)),
+-                    dy: fixed(a.dy, delta.eval(a.var_index_base, 5)),
+-                };
+-                push(sink, t);
+-            }
+-            Op::PushTranslate {
+-                dx,
+-                dy,
+-                var_index_base,
+-            } => {
+-                push(
+-                    sink,
+-                    Transform::translate(
+-                        f32::from(dx) + delta.eval(var_index_base, 0),
+-                        f32::from(dy) + delta.eval(var_index_base, 1),
+-                    ),
+-                );
+-            }
+-            Op::PushScale {
+-                sx,
+-                sy,
+-                center,
+-                uniform,
+-                var_index_base,
+-            } => {
+-                let y_index = u16::from(!uniform);
+-                let sx = f2(sx, delta.eval(var_index_base, 0));
+-                let sy = f2(sy, delta.eval(var_index_base, y_index));
+-                let t = match center {
+-                    None => Transform::scale(sx, sy),
+-                    Some((cx, cy)) => Transform::scale_around(
+-                        sx,
+-                        sy,
+-                        f32::from(cx) + delta.eval(var_index_base, y_index.saturating_add(1)),
+-                        f32::from(cy) + delta.eval(var_index_base, y_index.saturating_add(2)),
+-                    ),
+-                };
+-                push(sink, t);
+-            }
+-            Op::PushRotate {
+-                angle,
+-                center,
+-                var_index_base,
+-            } => {
+-                let a = f2(angle, delta.eval(var_index_base, 0)) * PI;
+-                let t = match center {
+-                    None => Transform::rotate(a),
+-                    Some((cx, cy)) => Transform::rotate_around(
+-                        a,
+-                        f32::from(cx) + delta.eval(var_index_base, 1),
+-                        f32::from(cy) + delta.eval(var_index_base, 2),
+-                    ),
+-                };
+-                push(sink, t);
+-            }
+-            Op::PushSkew {
+-                ax,
+-                ay,
+-                center,
+-                var_index_base,
+-            } => {
+-                let sx = -f2(ax, delta.eval(var_index_base, 0)) * PI;
+-                let sy = f2(ay, delta.eval(var_index_base, 1)) * PI;
+-                let t = match center {
+-                    None => Transform::skew(sx, sy),
+-                    Some((cx, cy)) => Transform::skew_around(
+-                        sx,
+-                        sy,
+-                        f32::from(cx) + delta.eval(var_index_base, 2),
+-                        f32::from(cy) + delta.eval(var_index_base, 3),
+-                    ),
+-                };
+-                push(sink, t);
++            Op::Push(t) => sink.push_transform(t),
++            Op::PushTransform(_)
++            | Op::PushTranslate { .. }
++            | Op::PushScale { .. }
++            | Op::PushRotate { .. }
++            | Op::PushSkew { .. } => {
++                if let Some(t) = transform_of(&op, |base, offset| delta.eval(base, offset)) {
++                    sink.push_transform(t);
++                }
+             }
+             Op::PopTransform => sink.pop_transform(),
+             Op::PushClipGlyph(glyph) => sink.push_clip_glyph(glyph),
+diff --git a/crates/sofel-read/src/cpal.rs b/crates/sofel-read/src/cpal.rs
+index 58fae96b..a16b7c25 100644
+--- a/crates/sofel-read/src/cpal.rs
++++ b/crates/sofel-read/src/cpal.rs
+@@ -123,6 +123,14 @@ impl<'a> Cpal<'a> {
+         let first = self.first_color_record(palette)?;
+         self.color_record(usize::from(first).saturating_add(usize::from(entry)))
+     }
++    /// The colors [`Cpal::color`] gives for `palette`.
++    pub fn palette(&self, palette: u16) -> &'a [[u8; 4]] {
++        let first = self.first_color_record(palette).map_or(0, usize::from);
++        first
++            .checked_add(usize::from(self.palette_len(palette)))
++            .and_then(|end| self.records.get(first..end))
++            .unwrap_or_default()
++    }
+     /// The number of colors `palette` has in the color records: at most
+     /// `numPaletteEntries`, fewer when the records end early (HarfBuzz's
+     /// `sub_array`); 0 past the palettes.

@@ -1,0 +1,364 @@
+--- a/crates/sofel-shape/src/layout/map.rs
++++ b/crates/sofel-shape/src/layout/map.rs
+@@ -7,11 +7,29 @@
+ //! MIT; see THIRD_PARTY_NOTICES.md.
+ 
+ use alloc::borrow::Cow;
++use alloc::collections::BTreeMap;
+ use alloc::vec::Vec;
+ 
+ use sofel_font::read::Tag;
+ 
+-use super::{GPOS, GSUB, Layout};
++use super::{GPOS, GSUB, Layout, StaticLangSysMap};
++
++enum FeatureIndices<'a> {
++    Shared(&'a [(Tag, u16)]),
++    Owned(BTreeMap<Tag, u16>),
++}
++
++impl FeatureIndices<'_> {
++    fn get(&self, tag: Tag) -> Option<u16> {
++        match self {
++            Self::Shared(entries) => entries
++                .binary_search_by_key(&tag, |entry| entry.0)
++                .ok()
++                .and_then(|i| entries.get(i).map(|entry| entry.1)),
++            Self::Owned(map) => map.get(&tag).copied(),
++        }
++    }
++}
+ use crate::buffer::{Buffer, Mask};
+ use crate::font::ShapeFont;
+ use crate::plan::{ShapePlan, VariationSelection};
+@@ -162,6 +180,7 @@
+ pub(crate) struct MapBuilder<'l, 'a> {
+     layout: &'l Layout<'a>,
+     static_feature_lookups: Option<&'l [Vec<Vec<u16>>; 2]>,
++    static_langsys_maps: Option<&'l [Option<StaticLangSysMap>; 2]>,
+     pub(crate) is_simple: bool,
+     pub(crate) chosen_script: [Option<Tag>; 2],
+     pub(crate) found_script: [bool; 2],
+@@ -192,6 +211,7 @@
+         MapBuilder {
+             layout,
+             static_feature_lookups: None,
++            static_langsys_maps: None,
+             is_simple: false,
+             chosen_script: [chosen0, chosen1],
+             found_script: [found0, found1],
+@@ -209,6 +229,10 @@
+ 
+     pub(crate) fn use_static_feature_lookups(&mut self, lookups: &'l [Vec<Vec<u16>>; 2]) {
+         self.static_feature_lookups = Some(lookups);
++    }
++
++    pub(crate) fn use_static_langsys_maps(&mut self, maps: &'l [Option<StaticLangSysMap>; 2]) {
++        self.static_langsys_maps = Some(maps);
+     }
+ 
+     /// `add_feature`.
+@@ -407,14 +431,26 @@
+             }
+         }
+ 
+-        let feature_indices = [
+-            self.layout
+-                .gsub
+-                .features_map(self.script_index[0], self.language_index[0]),
+-            self.layout
+-                .gpos
+-                .features_map(self.script_index[1], self.language_index[1]),
+-        ];
++        let feature_indices = [GSUB, GPOS].map(|table| {
++            let shared = self
++                .static_langsys_maps
++                .and_then(|maps| maps.get(table))
++                .and_then(Option::as_ref)
++                .and_then(|map| map.get(self.script_index[table], self.language_index[table]));
++            match shared {
++                Some(entries) => FeatureIndices::Shared(entries),
++                None if table == GSUB => FeatureIndices::Owned(
++                    self.layout
++                        .gsub
++                        .features_map(self.script_index[table], self.language_index[table]),
++                ),
++                None => FeatureIndices::Owned(
++                    self.layout
++                        .gpos
++                        .features_map(self.script_index[table], self.language_index[table]),
++                ),
++            }
++        });
+ 
+         // Allocate bits now; the low bits hold the glyph flags.
+         let mut next_bit: u32 = 3 + 1;
+@@ -439,7 +475,7 @@
+                 if req.1 == Some(info.tag) {
+                     *stage = info_stage;
+                 }
+-                *index = map.get(&info.tag).copied();
++                *index = map.get(info.tag);
+                 found |= index.is_some();
+             }
+             if !found && info.flags & flags::GLOBAL_SEARCH != 0 {
+--- a/crates/sofel-shape/src/layout/mod.rs
++++ b/crates/sofel-shape/src/layout/mod.rs
+@@ -1210,6 +1210,45 @@
+         map
+     }
+ 
++    pub(crate) fn static_langsys_map(&self) -> Option<StaticLangSysMap> {
++        const MAX_GROUPS: usize = 1024;
++        const MAX_ENTRIES: usize = 8192;
++        let mut result = StaticLangSysMap::default();
++        let script_count = self.scripts.map_or(0, |scripts| scripts.len());
++        if script_count > MAX_GROUPS {
++            return None;
++        }
++        for script in 0..script_count {
++            let named_count = self
++                .scripts
++                .and_then(|scripts| scripts.script(script).ok().flatten())
++                .map_or(0, |s| s.num_lang_sys());
++            if named_count > MAX_GROUPS {
++                return None;
++            }
++            for language in core::iter::once(None).chain((0..named_count).map(Some)) {
++                let Some(lang_sys) = self.lang_sys(Some(script), language) else {
++                    continue;
++                };
++                if lang_sys.num_features() > MAX_ENTRIES {
++                    return None;
++                }
++                let map = self.features_map(Some(script), language);
++                if result.groups.len() >= MAX_GROUPS
++                    || map.len() > MAX_ENTRIES.saturating_sub(result.entries.len())
++                {
++                    return None;
++                }
++                let start = result.entries.len();
++                result.entries.extend(map);
++                result
++                    .groups
++                    .push(((script, language), start..result.entries.len()));
++            }
++        }
++        Some(result)
++    }
++
+     /// `hb_ot_layout_language_find_feature`.
+     pub(crate) fn language_find_feature(
+         &self,
+@@ -1273,6 +1312,39 @@
+ pub(crate) struct PlanningLists<'a> {
+     gsub: Option<LookupList<'a>>,
+     gpos: Option<LookupList<'a>>,
++}
++
++/// Compact, builder-owned tag-to-feature maps for readable LangSys records.
++#[derive(Clone, Debug, Default)]
++pub(crate) struct StaticLangSysMap {
++    groups: Vec<((usize, Option<usize>), core::ops::Range<usize>)>,
++    entries: Vec<(Tag, u16)>,
++}
++
++impl StaticLangSysMap {
++    #[cfg(test)]
++    pub(crate) fn capacity(&self) -> (usize, usize, usize) {
++        (
++            self.groups.len(),
++            self.entries.len(),
++            self.groups.capacity()
++                * core::mem::size_of::<((usize, Option<usize>), core::ops::Range<usize>)>()
++                + self.entries.capacity() * core::mem::size_of::<(Tag, u16)>(),
++        )
++    }
++
++    pub(crate) fn get(
++        &self,
++        script: Option<usize>,
++        language: Option<usize>,
++    ) -> Option<&[(Tag, u16)]> {
++        let script = script?;
++        let at = self
++            .groups
++            .binary_search_by_key(&(script, language), |g| g.0)
++            .ok()?;
++        self.entries.get(self.groups.get(at)?.1.clone())
++    }
+ }
+ 
+ /// The layout tables of a font.
+--- a/crates/sofel-shape/src/plan.rs
++++ b/crates/sofel-shape/src/plan.rs
+@@ -26,7 +26,7 @@
+ use crate::feature::Feature;
+ use crate::font::ShapeFont;
+ use crate::layout::map::{Map, MapBuilder, flags};
+-use crate::layout::{GPOS, GSUB, Layout};
++use crate::layout::{GPOS, GSUB, Layout, StaticLangSysMap};
+ use crate::normalize::NormalizeContext;
+ use crate::props::ResolvedProperties;
+ use crate::tag::ot_tags_from_script_and_language;
+@@ -56,6 +56,44 @@
+     Thai,
+     /// `_hb_ot_shaper_use`, the Universal Shaping Engine.
+     Use,
++}
++
++#[cfg(test)]
++mod adr0331_capacity_tests {
++    extern crate std;
++
++    use self::std::{println, vec::Vec};
++    use super::{Font, ShapePlanBuilder};
++
++    #[test]
++    fn static_langsys_capacity_on_fixed_faces() {
++        let root =
++            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/testdata");
++        for (name, path) in [
++            ("roboto", "harfbuzz/perf/fonts/Roboto-Regular.ttf"),
++            (
++                "devanagari",
++                "harfbuzz/test/subset/data/fonts/NotoSansDevanagari-Regular.ttf",
++            ),
++            ("gulzar", "harfbuzz/perf/fonts/Gulzar-Regular.ttf"),
++            (
++                "duployan",
++                "harfbuzz/perf/fonts/NotoSansDuployan-Regular.otf",
++            ),
++        ] {
++            let bytes = std::fs::read(root.join(path)).unwrap();
++            let builder = ShapePlanBuilder::new(Font::new(&bytes, 0).unwrap());
++            let totals = builder
++                .static_langsys_maps
++                .iter()
++                .map(|map| map.as_ref().map_or((0, 0, 0), |map| map.capacity()))
++                .collect::<Vec<_>>();
++            println!(
++                "LANGSYS_CAPACITY case={name} gsub={:?} gpos={:?}",
++                totals[0], totals[1]
++            );
++        }
++    }
+ }
+ 
+ /// The normalization a shaper asks for
+@@ -324,6 +362,7 @@
+     tables: ShapingTables<'a>,
+     layout: Layout<'a>,
+     static_feature_lookups: [Vec<Vec<u16>>; 2],
++    static_langsys_maps: [Option<StaticLangSysMap>; 2],
+ }
+ 
+ impl<'a> ShapePlanBuilder<'a> {
+@@ -345,11 +384,16 @@
+                 list.dedup();
+             }
+         }
++        let static_langsys_maps = [
++            layout.gsub.static_langsys_map(),
++            layout.gpos.static_langsys_map(),
++        ];
+         Self {
+             font,
+             tables,
+             layout,
+             static_feature_lookups,
++            static_langsys_maps,
+         }
+     }
+ 
+@@ -375,6 +419,7 @@
+             features,
+             true,
+             Some(&self.static_feature_lookups),
++            Some(&self.static_langsys_maps),
+         )
+     }
+ }
+@@ -556,7 +601,9 @@
+             l.gdef.prepare_glyph_class_index();
+             l
+         };
+-        Self::new_from_layout(instance, tables, layout, props, features, selective, None)
++        Self::new_from_layout(
++            instance, tables, layout, props, features, selective, None, None,
++        )
+     }
+ 
+     fn new_from_layout(
+@@ -567,6 +614,7 @@
+         features: &[Feature],
+         selective: bool,
+         static_feature_lookups: Option<&[Vec<Vec<u16>>; 2]>,
++        static_langsys_maps: Option<&[Option<StaticLangSysMap>; 2]>,
+     ) -> ShapePlan<'a> {
+         let font = instance.font();
+         let variations_index = Self::variations_index_with_gdef(instance, || tables.gdef());
+@@ -575,6 +623,9 @@
+         let mut builder = MapBuilder::new(&layout, &script_tags, &language_tags);
+         if let Some(lookups) = static_feature_lookups {
+             builder.use_static_feature_lookups(lookups);
++        }
++        if let Some(maps) = static_langsys_maps {
++            builder.use_static_langsys_maps(maps);
+         }
+         builder.variations_index = variations_index.clone();
+         let morx = if props.direction.is_horizontal() || !layout.gsub.has_data {
+--- a/crates/sofel-shape/tests/plan.rs
++++ b/crates/sofel-shape/tests/plan.rs
+@@ -360,6 +360,13 @@
+         .find(|m| m.0 == Tag(*b"vert"));
+     assert_eq!(vert.map(|v| v.3), Some(true));
+     assert_eq!(plan.stage_lookups(0).concat(), [(0, 1 << 31)]);
++    let builder = ShapePlanBuilder::new(font);
++    let cached = builder.build(
++        Location::default_ref(),
++        props(Direction::Ttb, Some(b"Latn"), None),
++        &[],
++    );
++    assert_eq!(cached.stage_lookups(0), plan.stage_lookups(0));
+     // Horizontal text does not ask for vert.
+     let plan = ShapePlan::new(
+         font.default_instance(),
+@@ -395,6 +402,37 @@
+     );
+     // The required feature applies in stage 0 with the global bit.
+     assert_eq!(plan.stage_lookups(0)[0], [(0, 1 << 31)]);
++    let cached = ShapePlanBuilder::new(font).build(
++        Location::default_ref(),
++        props(Direction::Ltr, None, None),
++        &[],
++    );
++    assert_eq!(cached.stage_lookups(0), plan.stage_lookups(0));
++}
++
++#[test]
++fn adr0331_duplicate_langsys_tag_keeps_first_feature_index() {
++    let gsub = layout(
++        &[(
++            b"latn",
++            vec![lang(None, &[0, 1]), lang(Some(b"TRK "), &[1, 0])],
++        )],
++        &[(b"liga", vec![0]), (b"liga", vec![1])],
++        &[
++            lookup(1, 0, vec![single_subst(&[(1, 2)])]),
++            lookup(1, 0, vec![single_subst(&[(1, 3)])]),
++        ],
++    );
++    let data = gsub_font(gsub);
++    let font = Font::new(&data, 0).unwrap();
++    let builder = ShapePlanBuilder::new(font);
++    for language in [None, Some("tr")] {
++        let p = props(Direction::Ltr, Some(b"Latn"), language);
++        let plain = ShapePlan::new(font.default_instance(), p.clone(), &[]);
++        let cached = builder.build(Location::default_ref(), p, &[]);
++        assert_eq!(cached.stage_lookups(0), plain.stage_lookups(0));
++        assert_eq!(cached.feature_masks(), plain.feature_masks());
++    }
+ }
+ 
+ #[test]

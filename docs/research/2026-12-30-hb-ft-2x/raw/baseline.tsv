@@ -1,0 +1,387 @@
+RobotoFlex-Variable	location wght=500	13	1432.7	3832	20686	14.2	38	175	204.5	547	3557
+RobotoFlex-Variable	box wght=500	7	3419250.0	9141511	30422546				1635020.5	4370755	23592200
+RobotoFlex-Variable	location with reference queries wght=499/500	12	1762.5	4739	25757	1286.3	3440	21505	2134.0	5706	33612
+RobotoFlex-Variable	advance wght=500	18	22852.2	61119	275192	51010.4	136387	865425	77112.0	206173	973979
+RobotoFlex-Variable	outline unscaled wght=500	11	2670667.0	7141310	22237199	1185667.0	3168411	14430357	989125.0	2643170	12555480
+RobotoFlex-Variable	outline 48px wght=500	13	2552250.0	7405433	22797899	1172792.0	3401941	15353744	916521.0	2643604	12555480
+RobotoFlex-Variable	raster 24px wght=500	4	6433166.0	18671064	74810802	11957417.0	25515978	75866303			
+SourceSerifVariable-Roman	location wght=500	10	225.2	603	3366	7.9	21	105	81.4	218	1284
+SourceSerifVariable-Roman	box wght=500	18	2794625.0	7471241	34593965				1009583.0	2699056	12127885
+SourceSerifVariable-Roman	location with reference queries wght=499/500	17	237.8	685	3926	551.0	1490	8062	1075.8	2877	14675
+SourceSerifVariable-Roman	advance wght=500	10	31990.2	85556	347291	30041.7	80353	544701	55658.9	148800	687296
+SourceSerifVariable-Roman	outline unscaled wght=500	16	2042292.0	5831145	27321588	1616375.0	4497966	19375873	1150458.0	3135877	13031635
+SourceSerifVariable-Roman	outline 48px wght=500	10	2336208.0	6245667	28428968	1887167.0	5044772	21259506	1195666.0	3194684	13031611
+SourceSerifVariable-Roman	raster 24px wght=500	6	4834416.0	12928071	60311010	5163084.0	13806527	44720140			
+AdobeVFPrototype	location wght=500	16	225.4	653	3958	8.6	25	116	83.4	242	1492
+AdobeVFPrototype	box wght=500	7	1368208.0	3751394	15542954				1452729.0	4154614	15840950
+AdobeVFPrototype	location with reference queries wght=499/500	11	282.1	754	4591	5565.1	15025	76664	4648.1	12577	52860
+AdobeVFPrototype	advance wght=500	12	7838.5	22261	88107	6818.7	19792	120413	8229.2	23888	91575
+AdobeVFPrototype	outline unscaled wght=500	15	1762375.0	5108948	23538684	1384625.0	4018346	16784858	1397500.0	4056407	15882252
+AdobeVFPrototype	outline 48px wght=500	13	1922416.0	5140704	23665053	1535250.0	4104017	17076798	1518500.0	4060552	15882277
+AdobeVFPrototype	raster 24px wght=500	12	2332166.0	6767947	29879101	2166916.0	6116141	21672908			
+perf/texts	Unicode properties (1682970 characters)	4	8876042.0	18284668	106244105				16887500.0	32604861	249164655
+extra/arabic	cmap	14	120.3	348	2033	119.3	346	2060	142.8	414	1907
+extra/arabic	advance	17	118.5	344	1948	1463.3	4247	28571	1134.6	3282	15131
+extra/arabic	outline unscaled sampled	6	55451.8	148338	725234	48146.5	128779	609601			
+extra/devanagari	cmap	14	94.8	275	1701	105.4	306	1709	115.8	336	1668
+extra/devanagari	advance	15	118.7	344	1948	1465.5	4247	28571	1132.6	3277	15137
+extra/devanagari	outline unscaled sampled	16	62640.6	175692	834574	47474.6	137823	686305			
+extra/khmer	cmap	13	81.0	235	1434	96.3	278	1561	103.5	300	1445
+extra/khmer	advance	9	127.1	344	1948	2047.0	4307	28584	1135.2	3296	15143
+extra/khmer	outline unscaled sampled	15	57097.7	152720	767887	49229.2	131604	612531			
+extra/myanmar	cmap	10	87.5	254	1504	110.2	295	1604	105.0	305	1457
+extra/myanmar	advance	14	119.2	345	1948	1590.3	4255	28571	1231.4	3293	15131
+extra/myanmar	outline unscaled sampled	15	63139.3	183268	907677	54334.7	157729	711212			
+extra/balinese	cmap	20	87.0	253	1488	92.0	267	1572	106.2	308	1464
+extra/balinese	advance	11	118.6	344	1948	1468.0	4255	28571	1188.0	3279	15131
+extra/balinese	outline unscaled sampled	12	83549.5	236283	1193373	70192.7	194281	914354			
+extra/hebrew	cmap	12	86.2	249	1482	93.6	270	1599	108.4	315	1469
+extra/hebrew	advance	20	128.9	345	1951	1589.4	4251	28571	1224.7	3276	15131
+extra/hebrew	outline unscaled sampled	19	33696.6	97498	491930	32123.0	93160	472863			
+extra/source-serif	cmap	6	113.5	330	1943	115.8	327	2006	136.1	395	1832
+extra/source-serif	advance	13	119.0	344	1948	1516.3	4380	29467	1082.7	3121	15128
+extra/source-serif	outline unscaled sampled	16	961396.0	2772247	16529469	841208.5	2425182	11682704			
+extra/stix-math	cmap	12	143.4	415	2298	131.2	380	2204	138.2	400	2040
+extra/stix-math	advance	4	129.1	345	1948	1643.4	4392	29473	1242.0	3317	15150
+extra/stix-math	outline unscaled sampled	3	159364.6	426195	2404090	1741286.5	1193097	4516079			
+extra/stix-math	MATH constants	3	25.9	69	363				506.2	1354	7019
+extra/source-han	cmap	8	171.9	498	2547	166.9	484	2658	148.5	431	2051
+extra/source-han	advance	3	128.7	344	1948	1637.5	4380	29467	1227.0	3281	15131
+extra/source-han	outline unscaled sampled	3	109802.1	310811	1381103	1332703.1	680372	2612140			
+extra/source-han	vertical advance	3	482.6	1291	9512				1251.5	3348	15512
+extra/amstelvar	cmap	6	98.2	285	1651	93.4	271	1651	123.4	358	1681
+extra/amstelvar	advance	7	128.6	344	1948	1588.3	4247	28571	1226.5	3278	15137
+extra/amstelvar	outline unscaled sampled	5	61544.3	175696	937507	60537.8	175715	898932			
+extra/color-cff	cmap	8	58.7	170	1128	72.5	210	1140	86.9	252	1353
+extra/color-cff	advance	3	29.7	79	478	413.4	1106	7173	285.1	762	3563
+extra/color-cff	outline unscaled sampled	6	2797.0	8113	40419	14664.7	42556	156615			
+extra/color-sbix	cmap	5	62.2	171	1128	79.6	213	1140	88.3	253	1354
+extra/color-sbix	advance	8	25.5	74	448	344.3	999	6467	244.7	710	3327
+extra/color-sbix	outline unscaled sampled	6	670.4	1924	10826	1328.9	3758	23394			
+extra/color-svg	cmap	4	58.7	170	1128	73.6	211	1140	87.3	253	1353
+extra/color-svg	advance	3	32.5	75	449	3596.0	1046	6507	454.6	740	3333
+extra/color-svg	outline unscaled sampled	4	689.6	1983	11107	4285.3	4394	24044			
+SourceSansPro-Regular	outline unscaled	3	2575500.0	6886838	28915604	4678958.0	12513043	49130465	1924417.0	5145902	18257715
+SourceSansPro-Regular	outline 48px	3	2600667.0	6954947	29589180	13387583.0	12960387	50765065	1903500.0	5090537	18257765
+SourceSansPro-Regular	autohint 16px normal	3	8216916.0	21977573	77000566	29846417.0	27095293	84397105			
+SourceSansPro-Regular	autohint 16px light	3	7078209.0	18932181	68632065	17466042.0	24321358	77363980			
+SourceSansPro-Regular	outlines new	10	9222.7	24674	130416						
+SourceSansPro-Regular	raster 12px	4	6397667.0	12906364	53099954	12720833.0	18003336	65567578			
+SourceSansPro-Regular	raster 24px	3	8112584.0	15037708	62538538	9809250.0	22982577	75339880			
+SourceSansPro-Regular	raster 48px	3	36220667.0	20294916	83141762	9705500.0	27304482	95123482			
+SourceSansPro-Regular	raster 96px	3	10712500.0	28655700	125011575	71238541.0	44912437	137568048			
+SourceSansPro-Regular	open (FreeType)	8	8488.1	22704	122938	25987.3	69463	318337			
+SourceSansPro-Regular	glyph extents	13	1772375.0	4739999	17768398				1930500.0	5163040	17240269
+SourceSansPro-Regular	open (HarfBuzz)	4	1345.0	3598	16899				2476.9	6624	35056
+SourceSansPro-Regular	glyph names	11	25412.8	73311	377098				217682.2	630344	2812912
+SourceSansPro-Regular	glyph from name	8	1226604.0	3280670	10815075				474323.0	1268426	5017759
+NotoSerifMyanmar-Regular	outline unscaled	3	1451416.0	3882016	16687002	1949458.0	5163562	22105511	8482625.0	2994242	10668091
+NotoSerifMyanmar-Regular	outline 48px	8	1447625.0	3871774	17225785	2003584.0	5357274	23156785	1055709.0	2822322	10632147
+NotoSerifMyanmar-Regular	autohint 16px normal	3	5402625.0	14450069	49735425	4990750.0	13347525	45273045			
+NotoSerifMyanmar-Regular	autohint 16px light	4	5380958.0	13601181	47174714	5382375.0	12744489	43114170			
+NotoSerifMyanmar-Regular	outlines new	12	5394.6	14430	75035						
+NotoSerifMyanmar-Regular	raster 12px	5	2927041.0	7826910	34981092	3373916.0	9022661	33905904			
+NotoSerifMyanmar-Regular	raster 24px	5	3489709.0	9335538	42082307	10290208.0	12367401	41481365			
+NotoSerifMyanmar-Regular	raster 48px	5	4817583.0	12882944	57957944	6584833.0	17607767	57859804			
+NotoSerifMyanmar-Regular	raster 96px	4	8559167.0	22892448	94605505	10791792.0	28865069	89887875			
+NotoSerifMyanmar-Regular	open (FreeType)	9	4749.9	12705	67802	12590.8	33674	148549			
+NotoSerifMyanmar-Regular	glyph extents	16	968270.5	2589913	10351230				1112062.5	2974186	10066494
+NotoSerifMyanmar-Regular	open (HarfBuzz)	19	917.0	2452	11403				2094.6	5600	29732
+NotoSerifMyanmar-Regular	glyph names	13	12880.2	34457	159111				21690.8	58027	257159
+NotoSerifMyanmar-Regular	glyph from name	12	220979.1	591027	1657925				67481.8	180494	604048
+AdobeVFPrototype	outline unscaled	14	1926084.0	5150485	23710247	1520291.0	4064291	16737251	1478791.0	3954910	14894039
+AdobeVFPrototype	outline 48px	9	1785417.0	5182053	23836605	1495625.0	4149364	17029240	1495291.0	4001093	14894013
+AdobeVFPrototype	autohint 16px normal	10	2883917.0	8361394	32535797	2276333.0	6604032	23138799			
+AdobeVFPrototype	autohint 16px light	6	2640166.0	7661475	30801665	2080125.0	6030768	21700026			
+AdobeVFPrototype	outlines new	9	8715.7	22122	109161						
+AdobeVFPrototype	raster 12px	5	2940792.0	6733649	28303634	2134667.0	5656796	19728112			
+AdobeVFPrototype	raster 24px	5	2361333.0	6849764	30047679	2093292.0	6073799	21561406			
+AdobeVFPrototype	raster 48px	8	3500708.0	8056909	33834198	4174625.0	8198838	25386543			
+AdobeVFPrototype	raster 96px	7	3277125.0	9511371	41289727	3724959.0	10771090	33321970			
+AdobeVFPrototype	open (FreeType)	11	6776.4	18121	91062	11841.1	31643	148298			
+AdobeVFPrototype	glyph extents	12	1120000.0	3242260	13657070				1441083.0	4151573	15800625
+AdobeVFPrototype	open (HarfBuzz)	5	1865.5	4991	24377				3032.6	8107	42613
+SourceHanSans-Regular_subset	outline unscaled	3	112586541.0	97172124	396113113	154500208.0	168992867	642202825	53399625.0	70073555	225290929
+SourceHanSans-Regular_subset	outline 48px	3	189904458.0	101451160	406901483	307777500.0	176135632	662976683	74698333.0	66651169	225285123
+SourceHanSans-Regular_subset	autohint 16px normal	3	951824750.0	485124013	1250871555	876812500.0	510682453	1298039978			
+SourceHanSans-Regular_subset	autohint 16px light	3	824831667.0	483462465	1246416829	801779000.0	510601960	1293371943			
+SourceHanSans-Regular_subset	outlines new	4	64249.4	171878	867177						
+SourceHanSans-Regular_subset	raster 12px	3	256137541.0	167510375	672225247	223951041.0	258960022	845697995			
+SourceHanSans-Regular_subset	raster 24px	3	73870125.0	180822044	778138986	176606500.0	317159364	980127442			
+SourceHanSans-Regular_subset	raster 48px	3	232044000.0	253230168	1002625151	312763458.0	456319088	1258311145			
+SourceHanSans-Regular_subset	raster 96px	3	248143958.0	433528429	1550689198	354499500.0	650681662	1813421148			
+SourceHanSans-Regular_subset	cid	12	169072.9	413789	1703969	286364.5	700764	3063247			
+SourceHanSans-Regular_subset	cid (no index)	3	274161208.0	600203601	1888567245	287541.8	702309	3063247			
+SourceHanSans-Regular_subset	open (FreeType)	20	68179.7	166781	860159	106031.2	259005	1104291			
+SourceHanSans-Regular_subset	glyph extents	3	39527875.0	68287906	248769151				41716042.0	69943645	206263436
+SourceHanSans-Regular_subset	open (HarfBuzz)	18	7397.3	18103	86509				8406.7	20565	112229
+extra/color-cff	glyph color format	29	422.7	1034	6638				406.2	994	5015
+extra/color-cff	COLRv1 paint	19	1096.9	2679	14966	1011.4	2475	14378	2268.7	5551	31992
+extra/color-cff	COLRv1 recording	13	1290.0	3157	18031						
+extra/color-cff	render_color raster 32px	34	524093.8	1282124	4234104						
+extra/color-cff	render_color raster 96px	7	4930750.0	12064527	36686478						
+extra/color-cff	color glyph extents	21	3763.9	9211	35161				3993.2	9772	45199
+extra/color-sbix	glyph color format	14	369.5	904	5158				242.5	593	2906
+extra/color-sbix	render_color raster 32px	12	673994.9	1648934	5916457						
+extra/color-sbix	render_color raster 96px	15	1578604.0	3860370	15166192						
+extra/color-sbix	bitmap data 16 ppem	20	579.8	1419	7376				3514.9	8602	50215
+extra/color-sbix	bitmap data 109 ppem	16	580.1	1420	7376				3526.8	8630	49955
+extra/color-sbix	bitmap data 136 ppem	11	589.6	1443	7657				3928.1	9613	56390
+extra/color-sbix	bitmap data 0 ppem	12	538.6	1318	6536				3795.7	9289	54050
+extra/color-sbix	color glyph extents	25	1468.9	3595	15272				1879.1	4598	25345
+extra/color-svg	glyph color format	15	341.5	835	4252				242.5	593	2906
+extra/color-svg	SVG documents	11	320.9	785	4602				658.7	1612	7899
+extra/color-svg	color glyph extents	9	1420.2	3476	13696				754.5	1847	12084
+TwemojiMozilla.subset	glyph color format	11	85.0	208	1240				69.2	169	943
+TwemojiMozilla.subset	COLRv0 layers	18	52.0	127	811	53.6	131	758	100.8	247	1588
+TwemojiMozilla.subset	COLRv0 raster 12px	10	18773.8	45949	299715	16295.9	39875	222175			
+TwemojiMozilla.subset	COLRv0 raster 24px	6	26863.9	60914	384147	31682.9	63238	349682			
+TwemojiMozilla.subset	COLRv0 raster 48px	3	43225.2	105708	603837	380988.3	148466	720219			
+TwemojiMozilla.subset	COLRv0 paint	15	63.7	170	919				219.3	584	3680
+TwemojiMozilla.subset	color glyph extents	11	3968.5	10618	52870				3468.9	9119	43107
+test_glyphs-glyf_colr_1	glyph color format	11	4503.4	12047	66373				4496.1	11594	52598
+test_glyphs-glyf_colr_1	COLRv0 layers	8	1540.9	4122	31653	880.1	2355	15201	2374.2	6350	43068
+test_glyphs-glyf_colr_1	COLRv0 raster 12px	16	82592.4	213118	1198346	105453.1	276614	1362925			
+test_glyphs-glyf_colr_1	COLRv0 raster 24px	9	125854.1	336159	1781363	178987.0	477706	2025788			
+test_glyphs-glyf_colr_1	COLRv0 raster 48px	12	244026.1	652469	3216215	415239.5	1107369	4089038			
+test_glyphs-glyf_colr_1	COLRv1 paint	8	13631.2	36439	203901	16523.1	44194	226578	31901.7	85086	419127
+test_glyphs-glyf_colr_1	COLRv1 recording	10	18477.9	45214	253712						
+test_glyphs-glyf_colr_1	render_color raster 32px	10	3073916.0	8209640	30547724						
+test_glyphs-glyf_colr_1	render_color raster 96px	3	47492000.0	62959904	221699396						
+test_glyphs-glyf_colr_1	color glyph extents	17	36759.1	98265	454656				31587.9	84351	415855
+noto_handwriting-glyf_colr_1	glyph color format	15	282.3	754	4733				293.2	781	3746
+noto_handwriting-glyf_colr_1	COLRv1 paint	7	1531.9	4096	23703	2259.5	6041	34161	3128.9	8369	45358
+noto_handwriting-glyf_colr_1	COLRv1 recording	12	1867.7	4997	28783						
+noto_handwriting-glyf_colr_1	render_color raster 32px	6	1063932.2	1740253	6248984						
+noto_handwriting-glyf_colr_1	render_color raster 96px	5	3879250.0	10370557	35080429						
+noto_handwriting-glyf_colr_1	color glyph extents	5	1684.4	4505	15521				1375.3	3679	21634
+NotoColorEmoji.subset	glyph color format	3	104.7	280	1854				690.7	129	641
+NotoColorEmoji.subset	render_color raster 32px	18	339921.9	908272	3281305						
+NotoColorEmoji.subset	render_color raster 96px	13	821562.5	2197200	8703615						
+NotoColorEmoji.subset	bitmap data 16 ppem	18	352.1	941	3696				814.9	2180	10606
+NotoColorEmoji.subset	bitmap data 109 ppem	12	351.9	941	3695				811.1	2167	10542
+NotoColorEmoji.subset	bitmap data 136 ppem	16	351.0	939	3737				910.9	2436	12126
+NotoColorEmoji.subset	bitmap data 0 ppem	16	326.9	874	3335				860.5	2293	11550
+NotoColorEmoji.subset	color glyph extents	8	309.8	829	3439				520.6	1393	7074
+noto_handwriting-sbix	glyph color format	16	175.4	469	2464				101.5	271	1360
+noto_handwriting-sbix	render_color raster 32px	12	465333.2	1238431	4229054						
+noto_handwriting-sbix	render_color raster 96px	9	1012989.5	2708711	10406147						
+noto_handwriting-sbix	bitmap data 16 ppem	14	307.4	820	4093				1741.6	4658	26074
+noto_handwriting-sbix	bitmap data 109 ppem	12	312.6	836	4094				1845.9	4687	25946
+noto_handwriting-sbix	bitmap data 136 ppem	10	310.9	832	4223				1939.5	5188	29114
+noto_handwriting-sbix	bitmap data 0 ppem	7	299.9	799	3703				1879.6	5027	27962
+noto_handwriting-sbix	color glyph extents	22	638.7	1708	7066				888.6	2377	12232
+chromacheck-svg	glyph color format	10	29.5	77	387				20.2	54	330
+chromacheck-svg	SVG documents	9	22.7	61	414				61.8	165	822
+chromacheck-svg	color glyph extents	15	206.8	553	1815				92.2	247	1569
+EBDT (built, 200 glyphs)	bitmap pixels 16 ppem	21	72890.6	194918	1152751	64449.2	172373	857776			
+pixel loops	PNG decode	4	14370875.0	27970611	100760099						
+pixel loops	PNG decode strikes	16	1494750.0	3996587	13264922						
+pixel loops	inflate	3	27112125.0	66900849	242116362						
+pixel loops	WOFF2 decode	10	689197.9	1843035	6432031						
+pixel loops	bitmap convert	3	272341.1	728375	3066771						
+pixel loops	bitmap embolden	13	295065.1	789096	3514011						
+Roboto-Regular	cmap	4	3971042.0	9713177	45090299	3799667.0	9293245	43382930	5259542.0	12869128	45856671
+Roboto-Regular	advance	17	3151.0	8428	50425	41498.7	110977	749300	32229.2	86213	396481
+Roboto-Regular	v advance	6	46761.1	124851	789502				132286.4	353809	1928482
+Roboto-Regular	v origin	3	416791.8	1031784	3884490				355026.0	893196	4606651
+Roboto-Regular	outline unscaled	11	1422542.0	3802866	14630797	1497708.0	4005337	14529356	1452417.0	3883837	13574483
+Roboto-Regular	outline 48px	15	1505167.0	4020036	16392057	1720584.0	4599418	17116935	1461625.0	3903562	13574483
+Roboto-Regular	autohint 16px normal	3	15863334.0	30878204	91914862	12370667.0	26256847	71680849			
+Roboto-Regular	autohint 16px light	4	8649416.0	23137260	74918067	7402250.0	19797122	57550076			
+Roboto-Regular	native hint 16px normal	7	6459416.0	9367596	42852534						
+Roboto-Regular	native hint 16px first load	13	1597.8	4275	24153						
+Roboto-Regular	outlines new	21	126.5	339	1536						
+Roboto-Regular	raster 12px	6	4529084.0	12070098	52616031	5174666.0	13838755	42291468			
+Roboto-Regular	raster 24px	4	6050792.0	16020891	70992592	7545375.0	20181444	60180694			
+Roboto-Regular	raster 48px	3	24672209.0	25488747	103679164	28125166.0	32394357	93462376			
+Roboto-Regular	raster 96px	3	16350708.0	41932836	183762268	22309750.0	56854025	172835234			
+Comfortaa-Regular-new	cmap	5	3341875.0	8921119	40849626	3392541.0	9074551	42536307	4196333.0	11049336	40489511
+Comfortaa-Regular-new	advance	12	831.0	2223	13216	10860.0	29044	196087	8446.5	22595	103768
+Comfortaa-Regular-new	v advance	11	12225.3	32577	205823				22520.2	60079	375403
+Comfortaa-Regular-new	v origin	11	100052.1	267582	1017672				79404.9	212363	1081739
+Comfortaa-Regular-new	outline unscaled	5	532093.8	1422871	6552668	491781.2	1314843	5689310	506104.2	1351000	5594866
+Comfortaa-Regular-new	outline 48px	21	567625.0	1518178	7372760	587666.5	1572252	6718688	522917.0	1397761	5599558
+Comfortaa-Regular-new	autohint 16px normal	12	3833041.0	10249020	36784797	3072125.0	8212807	27184483			
+Comfortaa-Regular-new	autohint 16px light	10	2982500.0	7926152	30123148	2404208.0	6325159	21676463			
+Comfortaa-Regular-new	native hint 16px normal	4	16331542.0	42033605	190054159						
+Comfortaa-Regular-new	native hint 16px first load	6	51071.0	136618	601380						
+Comfortaa-Regular-new	outlines new	8	128.3	343	1573						
+Comfortaa-Regular-new	raster 12px	6	1702375.0	4551846	22127107	1748458.0	4599117	15830245			
+Comfortaa-Regular-new	raster 24px	5	3308500.0	6075639	28581610	2559792.0	6844697	22207873			
+Comfortaa-Regular-new	raster 48px	9	3152666.0	8429472	42114529	3968833.0	10612275	35049498			
+Comfortaa-Regular-new	raster 96px	3	20672750.0	16178078	70777001	11947500.0	21056958	62622349			
+NotoNastaliqUrdu-Regular	cmap	6	3276583.0	8765343	37067825	3477083.0	9176537	41362133	3997083.0	10693001	37589268
+NotoNastaliqUrdu-Regular	advance	5	1073.3	2871	17026	14045.9	37494	252729	10894.2	29135	133765
+NotoNastaliqUrdu-Regular	v advance	11	15697.3	41989	266342				45048.2	120522	650461
+NotoNastaliqUrdu-Regular	v origin	10	128822.9	344513	1309263				113442.7	303391	1558257
+NotoNastaliqUrdu-Regular	outline unscaled	4	1495375.0	2083150	7670502	726166.5	1902179	6407843	971750.0	1981656	6566020
+NotoNastaliqUrdu-Regular	outline 48px	7	778521.0	2073579	8694234	829333.0	2170141	7625335	709729.5	1897725	6555590
+NotoNastaliqUrdu-Regular	autohint 16px normal	5	5510875.0	14446724	45434276	4611333.0	12098197	33764870			
+NotoNastaliqUrdu-Regular	autohint 16px light	4	4877500.0	12965087	42807698	4053833.0	10761151	31479655			
+NotoNastaliqUrdu-Regular	native hint 16px normal	15	1512271.0	4010226	19332907						
+NotoNastaliqUrdu-Regular	native hint 16px first load	27	1218.3	2982	17049						
+NotoNastaliqUrdu-Regular	outlines new	9	140.8	345	1567						
+NotoNastaliqUrdu-Regular	raster 12px	11	2580459.0	6313084	27121862	2700625.0	6604756	18797894			
+NotoNastaliqUrdu-Regular	raster 24px	6	3076541.0	8197834	35631436	3500583.0	9335462	26122629			
+NotoNastaliqUrdu-Regular	raster 48px	4	4451417.0	11767653	51533249	6103041.0	14929595	41585008			
+NotoNastaliqUrdu-Regular	raster 96px	3	8732625.0	21368758	94874594	10252542.0	25727059	74326147			
+RobotoFlex-Variable	cmap	3	4048833.0	9250086	40524836	3746583.0	9166680	42689111	5593708.0	11437324	40642593
+RobotoFlex-Variable	advance	16	977.9	2393	14236	12789.7	31299	211276	9930.0	24300	111816
+RobotoFlex-Variable	v advance	15	14344.4	35106	221685				26339.8	64474	404489
+RobotoFlex-Variable	v origin	13	117677.1	287988	1095581				93494.8	228734	1164788
+RobotoFlex-Variable	outline unscaled	9	435500.0	1065413	4649588	440114.8	1076750	4571316	439989.5	1076812	4333672
+RobotoFlex-Variable	outline 48px	8	455302.2	1113955	5179759	508854.2	1245114	5354436	440062.5	1076806	4333672
+RobotoFlex-Variable	autohint 16px normal	8	3524583.0	8623815	27242777	2963750.0	7250383	21243302			
+RobotoFlex-Variable	autohint 16px light	8	2733417.0	6686465	22355476	2338292.0	5717891	17156181			
+RobotoFlex-Variable	native hint 16px normal	11	1101770.8	2696712	13852438						
+RobotoFlex-Variable	native hint 16px first load	22	3968.1	9711	57847						
+RobotoFlex-Variable	outlines new	7	138.1	338	1513						
+RobotoFlex-Variable	raster 12px	6	2750125.0	6729878	32177345	9042542.0	10439318	33112743			
+RobotoFlex-Variable	raster 24px	3	12408875.0	12032938	56198247	10420750.0	22577195	63712380			
+RobotoFlex-Variable	raster 48px	3	15751584.0	30747485	133362254	31551375.0	56055785	141803198			
+RobotoFlex-Variable	raster 96px	3	32982416.0	72015124	335357630	137568458.0	180903903	372704321			
+SourceSerifVariable-Roman	cmap	4	4334625.0	10603130	49506184	6411834.0	10581679	48187712	6580625.0	13330113	49538028
+SourceSerifVariable-Roman	advance	10	1474.6	3608	21499	19334.6	47304	319257	15020.8	36743	168977
+SourceSerifVariable-Roman	v advance	5	21758.1	53088	336372				63315.1	154944	894592
+SourceSerifVariable-Roman	v origin	16	197578.1	435961	1658878				178286.4	393371	2044921
+SourceSerifVariable-Roman	outline unscaled	9	1082729.0	2388892	10386056	1039250.0	2292693	9305274	1052687.5	2322261	9202292
+SourceSerifVariable-Roman	outline 48px	13	1148208.0	2532603	11677435	1229167.0	2710782	10933012	1066291.0	2351661	9205453
+SourceSerifVariable-Roman	autohint 16px normal	5	9113125.0	20115083	62467336	7497791.0	16546819	46997663			
+SourceSerifVariable-Roman	autohint 16px light	5	7613542.0	16803359	54312931	6266042.0	13827900	40199919			
+SourceSerifVariable-Roman	native hint 16px normal	4	2630583.0	5804844	30085748						
+SourceSerifVariable-Roman	native hint 16px first load	8	3378.6	7458	44271						
+SourceSerifVariable-Roman	outlines new	3	454.1	342	1544						
+SourceSerifVariable-Roman	raster 12px	3	19684125.0	7779329	33946604	4244167.0	8370363	24698183			
+SourceSerifVariable-Roman	raster 24px	4	4180083.0	9224109	43637032	9555459.0	11679061	34283664			
+SourceSerifVariable-Roman	raster 48px	3	24888667.0	13214939	61514871	8129959.0	17945320	52607036			
+SourceSerifVariable-Roman	raster 96px	3	38729791.0	22181981	99902566	14322125.0	31614653	93195788			
+RobotoFlex-Variable.ttf	HVAR item delta cached	8	12693.5	28021	173153						
+RobotoFlex-Variable.ttf	HVAR item delta copied font	11	266473.9	588277	3125224						
+RobotoFlex-Variable.ttf	HVAR item delta different font	8	257963.6	569398	3004874						
+SourceSerifVariable-Roman.ttf	HVAR item delta cached	11	16705.4	36875	263358						
+SourceSerifVariable-Roman.ttf	HVAR item delta copied font	5	42922.2	94757	562503						
+SourceSerifVariable-Roman.ttf	HVAR item delta different font	45	43270.8	95422	562804						
+SourceSerifVariable-Roman.ttf	MVAR item delta static default	49	53.6	118	445						
+AdobeVFPrototype.otf	HVAR item delta cached	6	3879.6	8564	55363						
+AdobeVFPrototype.otf	HVAR item delta copied font	15	9273.0	20471	121278						
+AdobeVFPrototype.otf	HVAR item delta different font	6	9298.3	20528	121305						
+AdobeVFPrototype.otf	MVAR item delta static default	15	105.6	233	871						
+Roboto-Regular	shaping en-thelittleprince.txt	3	31610875.0	25166315	99152141				7763875.0	17135608	65967827
+Roboto-Regular	first shaping en-thelittleprince.txt	7	129286.4	285208	1823491				71983.1	158854	944055
+Roboto-Regular	shaping en-words.txt	3	13365250.0	29502868	139113715				10648000.0	23504769	100985630
+Roboto-Regular	first shaping en-words.txt	6	39667.0	52241	279493				148703.1	164769	877676
+SourceSerifVariable-Roman	shaping react-dom.txt	3	222034209.0	275591960	1279239101				114917916.0	218861834	941141073
+SourceSerifVariable-Roman	first shaping react-dom.txt	7	13841.8	27389	144677				22248.0	44018	248226
+NotoSansDevanagari-Regular	shaping hi-words.txt	3	49027625.0	97064916	351640601				48406625.0	70280081	204028055
+NotoSansDevanagari-Regular	first shaping hi-words.txt	15	39406.2	77949	412509				67425.8	133307	629531
+Amiri-Regular	shaping fa-thelittleprince.txt	3	121635125.0	198690024	639036699				112643250.0	141151418	388957041
+Amiri-Regular	first shaping fa-thelittleprince.txt	10	147572.9	325331	1499364				56828.1	125232	669938
+NotoNastaliqUrdu-Regular	shaping fa-thelittleprince.txt	3	287091917.0	424951618	1609243606				204330583.0	216395269	603066702
+NotoNastaliqUrdu-Regular	first shaping fa-thelittleprince.txt	15	229479.1	502101	2650725				2557250.0	5582996	20185017
+NotoNastaliqUrdu-Regular	shaping fa-words.txt	3	408368166.0	495749417	1595628666				170603083.0	251621848	670825455
+NotoNastaliqUrdu-Regular	first shaping fa-words.txt	11	130473.9	255344	1257652				2831125.0	5596767	20097462
+Gulzar-Regular	shaping fa-thelittleprince.txt	3	9875006125.0	3387446879	13324358419				8110118709.0	2988359161	13179436914
+Gulzar-Regular	first shaping fa-thelittleprince.txt	3	3699333.0	7316009	31912597				2866791.0	5012261	25150446
+Gulzar-Regular	shaping fa-words.txt	3	1626183042.0	2059312083	8146947579				1943468541.0	2085173766	9070666902
+Gulzar-Regular	first shaping fa-words.txt	5	699531.2	1867992	8947515				1624958.0	4337491	22026335
+NotoSansDuployan-Regular	shaping duployan.txt	3	13819551000.0	9167803563	48400286094				10510955625.0	5806066760	26334977151
+NotoSansDuployan-Regular	first shaping duployan.txt	3	13325708.0	34232377	185702822				8114500.0	19998863	95598799
+Mplus1p-Regular	shaping ja-runs.txt	3	57774500.0	57652995	246451622				21807208.0	47037778	180244082
+Mplus1p-Regular	first shaping ja-runs.txt	9	10058.8	26889	148840				15811.5	42230	265526
+Mplus1p-Regular	shaping ja-runs.txt TTB	3	179708250.0	97651237	351045157				78010792.0	67476695	230978766
+Mplus1p-Regular	first shaping ja-runs.txt TTB	4	9671.2	25869	143635				8874.2	23735	142870
+extra/arabic	shaping role-default-und	3	1964.4	5252	28312				1166.8	3121	16740
+extra/arabic	first shaping role-default-und	8	24995.1	66854	351228				20359.0	54460	288935
+extra/devanagari	shaping role-default-und	3	2702.4	7228	35211				1328.4	3551	19368
+extra/devanagari	first shaping role-default-und	8	91000.0	242974	1227792				1008854.5	2602692	14736652
+extra/khmer	shaping role-default-und	7	1174.8	3127	15898				858.6	2100	10751
+extra/khmer	first shaping role-default-und	4	31673.2	77413	398732				24878.2	64802	345642
+extra/myanmar	shaping role-default-und	3	2297.0	5620	27925				1427.5	3493	18109
+extra/myanmar	first shaping role-default-und	6	52828.1	123454	624790				58507.8	153718	813848
+extra/balinese	shaping role-default-und	3	3850.8	10298	54997				5580.4	14914	78231
+extra/balinese	first shaping role-default-und	4	79349.0	211668	987705				47687.5	126224	674936
+extra/hebrew	shaping role-default-und	7	2986.7	5370	26125				1027.1	2745	14541
+extra/hebrew	first shaping role-default-und	4	11552.1	30818	157157				10683.1	28565	152977
+extra/source-serif	shaping role-default-und	3	811.0	2169	11732				538.6	1440	7949
+extra/source-serif	first shaping role-default-und	3	22089.2	59007	294629				22761.7	60863	346963
+extra/source-han	shaping role-default-und TTB	3	540.5	1446	7413				292.1	781	4312
+extra/source-han	first shaping role-default-und TTB	4	45377.0	121267	628376				27110.0	72449	444024
+extra/amstelvar	shaping role-default-und	3	538.2	1440	7492				366.1	979	5455
+extra/amstelvar	first shaping role-default-und	5	3160.1	8437	42138				11823.2	31599	159764
+SourceSerifVariable-Roman	shaping react-dom.txt wght=500	3	499105833.0	302550523	1326112834				407404792.0	255772013	1084139489
+Roboto-Regular	subset (42 glyphs, retain-gids)	3	256989.6	627699	2012296				171677.1	419607	1422697
+Roboto-Regular	subset (2322 characters)	3	715109.4	847158	2247926				329273.4	525345	1692426
+Roboto-Regular	subset prepared (42 glyphs, retain-gids)	9	111252.6	297275	1170833				106570.3	276068	944912
+Roboto-Regular	subset prepared (2322 characters)	3	137447.9	367149	1444520				131945.3	352295	1278117
+Roboto-Regular	preprocess	10	78655.0	208766	1014151				798104.2	2130574	8541790
+SourceHanSans-Regular_subset	subset (1918 glyphs, retain-gids)	3	108803500.0	61361268	190687857				30409708.0	43998383	142438341
+SourceHanSans-Regular_subset	subset (2322 characters)	3	32473000.0	55408266	184077458				61948042.0	41963205	139106930
+SourceHanSans-Regular_subset	subset prepared (1918 glyphs, retain-gids)	3	5521084.0	13501860	31348123				7236625.0	18516671	40120772
+SourceHanSans-Regular_subset	subset prepared (2322 characters)	3	5005833.0	12247351	28807033				24469583.0	17638415	38618855
+SourceHanSans-Regular_subset	preprocess	3	328047208.0	136212758	411421892				327489417.0	159607422	533259007
+NotoNastaliqUrdu-Bold	subset (5 glyphs, retain-gids)	4	75793.0	202675	858174				150554.7	401272	2071672
+NotoNastaliqUrdu-Bold	subset (2322 characters)	5	93955.8	229725	989928				173554.7	424187	2288899
+NotoNastaliqUrdu-Bold	subset prepared (5 glyphs, retain-gids)	7	54330.7	132712	484220				75894.5	185402	717004
+NotoNastaliqUrdu-Bold	subset prepared (2322 characters)	7	65446.6	160079	659441				88121.1	215650	963213
+NotoNastaliqUrdu-Bold	preprocess	3	1790167.0	4377151	18158272				17088292.0	41332562	178908898
+Roboto-Regular.ttf	subset unicode range 10	3	44513.0	108714	452235				89915.4	123861	472011
+Roboto-Regular.ttf	subset unicode range 10, retain-gids	9	42195.3	103129	452296				44951.8	109921	471803
+Roboto-Regular.ttf	subset unicode range 64	4	221778.6	340120	1205174				127661.4	311708	1052878
+Roboto-Regular.ttf	subset unicode range 64, retain-gids	4	122848.9	300220	1239854				124893.2	304885	1074949
+Roboto-Regular.ttf	subset unicode range 512	7	666937.5	1628544	6189222				615167.0	1501261	4457076
+Roboto-Regular.ttf	subset unicode range 512, retain-gids	3	738583.5	1804873	6328394				569312.5	1391962	4477870
+Roboto-Regular.ttf	subset unicode range 1000	7	946958.0	2314410	9234923				785875.0	1920319	6260518
+Roboto-Regular.ttf	subset unicode range 1000, retain-gids	5	1906375.0	2746192	9417988				846583.0	2067746	6278852
+Amiri-Regular.ttf	subset unicode range 10	4	122619.1	131766	559300				195128.9	241371	913930
+Amiri-Regular.ttf	subset unicode range 10, retain-gids	8	48889.3	119556	560105				80459.7	196792	911043
+Amiri-Regular.ttf	subset unicode range 64	6	179817.6	439548	1875436				162919.2	398491	1611440
+Amiri-Regular.ttf	subset unicode range 64, retain-gids	13	257427.1	629228	2332640				299208.0	728640	1874933
+Amiri-Regular.ttf	subset unicode range 512	6	2905000.0	7105075	28048234				3811834.0	9226783	30912234
+Amiri-Regular.ttf	subset unicode range 512, retain-gids	4	4395667.0	7832780	28715690				3932917.0	9614676	30918104
+Amiri-Regular.ttf	subset unicode range 4096	3	6467125.0	12057055	48604926				6104041.0	14919946	51576709
+Amiri-Regular.ttf	subset unicode range 4096, retain-gids	3	4875750.0	11918693	48627267				6068750.0	14838881	51596574
+NotoNastaliqUrdu-Regular.ttf	subset unicode range 10	18	35188.2	86064	321562				60360.7	147593	631335
+NotoNastaliqUrdu-Regular.ttf	subset unicode range 10, retain-gids	11	48933.6	119668	394100				73052.1	178606	672919
+NotoNastaliqUrdu-Regular.ttf	subset unicode range 64	5	1592041.0	3880767	14203510				2825458.0	6898951	25225053
+NotoNastaliqUrdu-Regular.ttf	subset unicode range 64, retain-gids	15	1540792.0	3763112	14369585				2739541.0	6694637	25274559
+NotoNastaliqUrdu-Regular.ttf	subset unicode range 512	3	63574667.0	95066912	354153082				64070791.0	103711609	431051511
+NotoNastaliqUrdu-Regular.ttf	subset unicode range 512, retain-gids	3	49693625.0	89973784	352321679				80850542.0	102054520	431270545
+NotoNastaliqUrdu-Regular.ttf	subset unicode range 1400	3	49064833.0	87125199	353196011				62601458.0	97738977	430948241
+NotoNastaliqUrdu-Regular.ttf	subset unicode range 1400, retain-gids	3	63119500.0	93375556	353042673				74485959.0	103442325	431282979
+NotoSansDevanagari-Regular.ttf	subset unicode range 10	18	38036.5	83862	307086				71096.4	156703	669022
+NotoSansDevanagari-Regular.ttf	subset unicode range 10, retain-gids	4	49618.5	109360	360104				85117.2	187621	699853
+NotoSansDevanagari-Regular.ttf	subset unicode range 64	10	113921.9	278145	1078524				147752.6	360253	1366294
+NotoSansDevanagari-Regular.ttf	subset unicode range 64, retain-gids	9	132114.6	304506	1134019				162632.8	379250	1394822
+NotoSansDevanagari-Regular.ttf	subset unicode range 512	8	2183500.0	5024479	18171523				2817084.0	5613055	18998876
+NotoSansDevanagari-Regular.ttf	subset unicode range 512, retain-gids	13	2046750.0	4885707	18169517				2197958.0	5353246	18974708
+NotoSansDevanagari-Regular.ttf	subset unicode range 1000	13	2174750.0	4791378	18176307				2367709.0	5218755	18980016
+NotoSansDevanagari-Regular.ttf	subset unicode range 1000, retain-gids	12	2184750.0	4811681	18169105				2363583.0	5211273	18979054
+Mplus1p-Regular.ttf	subset unicode range 10	12	42633.5	94016	399859				48543.0	107068	471455
+Mplus1p-Regular.ttf	subset unicode range 10, retain-gids	6	42571.6	93862	400376				48272.8	106474	470092
+Mplus1p-Regular.ttf	subset unicode range 64	19	120958.4	266929	1261013				107546.9	237318	1022933
+Mplus1p-Regular.ttf	subset unicode range 64, retain-gids	24	121794.3	268618	1260888				108846.4	240121	1022728
+Mplus1p-Regular.ttf	subset unicode range 512	10	509323.0	1122529	4564800				385177.1	817839	2797425
+Mplus1p-Regular.ttf	subset unicode range 512, retain-gids	14	687833.0	1514248	5251099				500198.0	1102000	3250765
+Mplus1p-Regular.ttf	subset unicode range 4096	7	3689708.0	8109651	29291040				2652541.0	5846067	16795547
+Mplus1p-Regular.ttf	subset unicode range 4096, retain-gids	9	3747958.0	8265001	29647941				2737958.0	6033863	17031868
+Mplus1p-Regular.ttf	subset unicode range 10000	3	17970541.0	21344019	73498454				5771875.0	12728715	31709306
+Mplus1p-Regular.ttf	subset unicode range 10000, retain-gids	4	9176208.0	20242808	73352253				8538167.0	12880148	31521041
+SourceHanSans-Regular_subset.otf	subset unicode range 10	10	97032.6	213966	928356				74121.1	163382	688019
+SourceHanSans-Regular_subset.otf	subset unicode range 10, retain-gids	14	535958.2	1181303	3393448				392973.9	866856	2108345
+SourceHanSans-Regular_subset.otf	subset unicode range 64	10	162424.5	358180	1481372				144690.1	315770	1235574
+SourceHanSans-Regular_subset.otf	subset unicode range 64, retain-gids	18	569552.0	1256678	3915426				457052.0	1008087	2648778
+SourceHanSans-Regular_subset.otf	subset unicode range 512	14	950895.5	2094950	7888677				1148625.0	2530138	8303069
+SourceHanSans-Regular_subset.otf	subset unicode range 512, retain-gids	13	1415125.0	3100121	10316410				1445708.5	3186249	9670470
+SourceHanSans-Regular_subset.otf	subset unicode range 4096	3	15772000.0	23928014	56465089				13022042.0	28731133	66817679
+SourceHanSans-Regular_subset.otf	subset unicode range 4096, retain-gids	4	10061750.0	23452636	56806692				13312417.0	29212084	67202317
+SourceHanSans-Regular_subset.otf	subset unicode range 10000	3	25777500.0	30484383	69726100				15823667.0	34919561	81531105
+SourceHanSans-Regular_subset.otf	subset unicode range 10000, retain-gids	3	13210458.0	29155155	69333548				16197208.0	35743527	81354197
+SourceSansPro-Regular.otf	subset unicode range 10	20	77065.1	169744	747171				74161.5	163485	710470
+SourceSansPro-Regular.otf	subset unicode range 10, retain-gids	33	306135.5	674970	2420173				175807.2	387816	1364984
+SourceSansPro-Regular.otf	subset unicode range 64	6	299593.8	510366	1762711				243406.2	535830	1636432
+SourceSansPro-Regular.otf	subset unicode range 64, retain-gids	11	479750.0	1055970	3617348				335036.4	738492	2357354
+SourceSansPro-Regular.otf	subset unicode range 512	11	991270.5	2183829	7260532				938791.5	2067122	5925008
+SourceSansPro-Regular.otf	subset unicode range 512, retain-gids	6	1235396.0	2724000	8737798				1051041.5	2316726	6474860
+SourceSansPro-Regular.otf	subset unicode range 2000	11	2262042.0	4986867	17010872				1893000.0	4170465	12118563
+SourceSansPro-Regular.otf	subset unicode range 2000, retain-gids	11	2337250.0	5144465	17603800				1922500.0	4231441	12341295

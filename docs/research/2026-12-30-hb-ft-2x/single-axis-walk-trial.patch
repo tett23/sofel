@@ -1,0 +1,221 @@
+--- a/crates/sofel-raster/src/direct.rs
++++ b/crates/sofel-raster/src/direct.rs
+@@ -86,10 +86,10 @@
+         } else {
+             let steps = ex1.abs_diff(ex2).wrapping_add(ey1.abs_diff(ey2));
+             match (dx > 0, dy > 0) {
+-                (true, true) => self.walk::<true, true>(i, x1, y1, x2, y2, steps),
+-                (true, false) => self.walk::<true, false>(i, x1, y1, x2, y2, steps),
+-                (false, true) => self.walk::<false, true>(i, x1, y1, x2, y2, steps),
+-                (false, false) => self.walk::<false, false>(i, x1, y1, x2, y2, steps),
++                (true, true) => self.walk::<true, true, true>(i, x1, y1, x2, y2, steps),
++                (true, false) => self.walk::<true, false, true>(i, x1, y1, x2, y2, steps),
++                (false, true) => self.walk::<false, true, true>(i, x1, y1, x2, y2, steps),
++                (false, false) => self.walk::<false, false, true>(i, x1, y1, x2, y2, steps),
+             }
+         }
+     }
+@@ -133,7 +133,7 @@
+     /// `FT_UDIV` are linear in `t` too. The number of steps is the
+     /// distance between the end cells, so the loop has no other branch.
+     #[inline(always)]
+-    fn walk<const RIGHT: bool, const UP: bool>(
++    fn walk<const RIGHT: bool, const UP: bool, const SPECIALIZE: bool>(
+         &mut self,
+         mut i: usize,
+         x1: i32,
+@@ -145,8 +145,6 @@
+         let dx = x2.wrapping_sub(x1);
+         let dy = y2.wrapping_sub(y1);
+         let (adx, ady) = (dx.unsigned_abs(), dy.unsigned_abs());
+-        let rx = u32::MAX.checked_div(adx).unwrap_or(0);
+-        let ry = u32::MAX.checked_div(ady).unwrap_or(0);
+         let wide = adx.wrapping_shl(8).cast_signed();
+         let tall = ady.wrapping_shl(8).cast_signed();
+         let (mut fx, mut fy) = (x1 & 255, y1 & 255);
+@@ -159,6 +157,45 @@
+         };
+         let limit = if RIGHT { wide } else { wide.wrapping_sub(1) };
+         let mut t = if UP { limit.wrapping_sub(nx) } else { nx };
++        if SPECIALIZE && steps > 1 {
++            // Between two in-range endpoints the signed decision values
++            // cannot wrap. A constant sign reproduces every generic step.
++            let t_after =
++                |step: i32| i32::try_from(i64::from(t) + i64::from(step) * i64::from(steps - 1));
++            if y1 >> 8 == y2 >> 8
++                && t >= 0
++                && t_after(tall.wrapping_neg()).is_ok_and(|last| last >= 0)
++            {
++                let num = if UP { limit.wrapping_sub(t) } else { t };
++                let r = u32::MAX.checked_div(adx).unwrap_or(0);
++                self.walk_known_axis::<RIGHT, UP, true>(
++                    i,
++                    (fx, fy),
++                    (x2, y2),
++                    (num, dy.wrapping_shl(8), r),
++                    steps,
++                );
++                return;
++            }
++            if x1 >> 8 == x2 >> 8 && t < 0 && t_after(wide).is_ok_and(|last| last < 0) {
++                let num = match (RIGHT, UP) {
++                    (true, _) => t.wrapping_add(tall),
++                    (false, true) => !t,
++                    (false, false) => t.wrapping_neg(),
++                };
++                let r = u32::MAX.checked_div(ady).unwrap_or(0);
++                self.walk_known_axis::<RIGHT, UP, false>(
++                    i,
++                    (fx, fy),
++                    (x2, y2),
++                    (num, dx.wrapping_shl(8), r),
++                    steps,
++                );
++                return;
++            }
++        }
++        let rx = u32::MAX.checked_div(adx).unwrap_or(0);
++        let ry = u32::MAX.checked_div(ady).unwrap_or(0);
+         let (out_x, in_x, step_x) = if RIGHT {
+             (ONE, 0, 1usize)
+         } else {
+@@ -187,6 +224,43 @@
+             fy = if side { v } else { in_y };
+             i = i.wrapping_add(if side { step_x } else { step_y });
+             t = t.wrapping_add(if side { tall.wrapping_neg() } else { wide });
++        }
++        self.add(i, (y2 & 255).wrapping_sub(fy), fx.wrapping_add(x2 & 255));
++    }
++
++    #[inline(always)]
++    fn walk_known_axis<const RIGHT: bool, const UP: bool, const CROSS_X: bool>(
++        &mut self,
++        mut i: usize,
++        (mut fx, mut fy): (i32, i32),
++        (x2, y2): (i32, i32),
++        (mut num, delta, reciprocal): (i32, i32, u32),
++        steps: u32,
++    ) {
++        let (out, inside, step) = if CROSS_X {
++            if RIGHT {
++                (ONE, 0, 1usize)
++            } else {
++                (0, ONE, 1usize.wrapping_neg())
++            }
++        } else if UP {
++            (ONE, 0, self.stride)
++        } else {
++            (0, ONE, self.stride.wrapping_neg())
++        };
++        for _ in 0..steps {
++            let v = udiv(num, reciprocal);
++            if CROSS_X {
++                self.add(i, v.wrapping_sub(fy), fx.wrapping_add(out));
++                fx = inside;
++                fy = v;
++            } else {
++                self.add(i, out.wrapping_sub(fy), fx.wrapping_add(v));
++                fx = v;
++                fy = inside;
++            }
++            i = i.wrapping_add(step);
++            num = num.wrapping_add(delta);
+         }
+         self.add(i, (y2 & 255).wrapping_sub(fy), fx.wrapping_add(x2 & 255));
+     }
+@@ -523,3 +597,95 @@
+         }
+     }
+ }
++
++#[cfg(test)]
++mod single_axis_tests {
++    extern crate std;
++
++    use super::{CELLS, Canvas, Deltas};
++
++    fn cells() -> Deltas {
++        Deltas::try_from(alloc::vec![0; CELLS].into_boxed_slice()).unwrap()
++    }
++
++    fn segment<const SPECIALIZE: bool>(cells: &mut [i32; CELLS], a: (i32, i32), b: (i32, i32)) {
++        let mut canvas = Canvas {
++            cells,
++            stride: 16,
++            x: a.0,
++            y: a.1,
++        };
++        let i = canvas.index(a.0 >> 8, a.1 >> 8);
++        let steps = (a.0 >> 8).abs_diff(b.0 >> 8) + (a.1 >> 8).abs_diff(b.1 >> 8);
++        match (a.0 < b.0, a.1 < b.1) {
++            (true, true) => canvas.walk::<true, true, SPECIALIZE>(i, a.0, a.1, b.0, b.1, steps),
++            (true, false) => canvas.walk::<true, false, SPECIALIZE>(i, a.0, a.1, b.0, b.1, steps),
++            (false, true) => canvas.walk::<false, true, SPECIALIZE>(i, a.0, a.1, b.0, b.1, steps),
++            (false, false) => canvas.walk::<false, false, SPECIALIZE>(i, a.0, a.1, b.0, b.1, steps),
++        }
++    }
++
++    const PAIRS: [((i32, i32), (i32, i32)); 8] = [
++        ((0, 256), (768, 511)),
++        ((256, 511), (1023, 256)),
++        ((768, 511), (0, 256)),
++        ((1023, 256), (256, 511)),
++        ((256, 0), (511, 768)),
++        ((511, 0), (256, 768)),
++        ((511, 768), (256, 0)),
++        ((256, 768), (511, 0)),
++    ];
++
++    #[test]
++    fn root_adr0302_fixed_axis_matches_generic_cells() {
++        let mut generic = cells();
++        let mut special = cells();
++        for (a, b) in PAIRS.into_iter().chain([
++            ((255, 10), (256, 24)),
++            ((20, 20), (768, 768)),
++            ((768, 768), (20, 20)),
++            ((255, 1), (1, 512)),
++        ]) {
++            generic.fill(0);
++            special.fill(0);
++            segment::<false>(&mut generic, a, b);
++            segment::<true>(&mut special, a, b);
++            assert!(generic == special, "{a:?}→{b:?}");
++        }
++    }
++
++    #[test]
++    #[ignore = "timing experiment"]
++    fn root_adr0302_time_fixed_and_mixed_axis() {
++        use std::hint::black_box;
++        use std::time::Instant;
++        fn time<const SPECIALIZE: bool>(mixed: bool) -> u128 {
++            let mut workspace = cells();
++            let begin = Instant::now();
++            for _ in 0..100_000 {
++                for (a, mut b) in PAIRS {
++                    if mixed {
++                        b.0 = b.0.wrapping_add(256);
++                        b.1 = b.1.wrapping_add(256);
++                    }
++                    segment::<SPECIALIZE>(&mut workspace, black_box(a), black_box(b));
++                }
++            }
++            black_box(workspace);
++            begin.elapsed().as_nanos()
++        }
++        for mixed in [false, true] {
++            for i in 0..3 {
++                let (baseline, change) = if i == 1 {
++                    let change = time::<true>(mixed);
++                    (time::<false>(mixed), change)
++                } else {
++                    (time::<false>(mixed), time::<true>(mixed))
++                };
++                std::println!(
++                    "SINGLE_AXIS_MICRO mixed={mixed} rep={i} control={baseline} trial={change}"
++                );
++            }
++        }
++    }
++}

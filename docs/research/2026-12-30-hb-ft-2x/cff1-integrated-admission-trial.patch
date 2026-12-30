@@ -1,0 +1,78 @@
+--- a/docs/research/2026-12-06-diverse-char-rendering/src/main.rs
++++ b/docs/research/2026-12-06-diverse-char-rendering/src/main.rs
+@@ -2295,7 +2295,18 @@
+             return Err("kern");
+         }
+         if font.table(Tag::new(b"glyf")).is_none() {
+-            return Err("glyf");
++            let supported_cff1 = env::var_os("SOFEL_0352_CFF_ONLY").is_some()
++                && font.sfnt().version() == u32::from_be_bytes(*b"OTTO")
++                && font.table(Tag::new(b"CFF ")).is_some()
++                && font.table(Tag::new(b"CFF2")).is_none()
++                && font.table(Tag::new(b"fvar")).is_none()
++                && font.table(Tag::new(b"hmtx")).is_some()
++                && font.table(Tag::new(b"hhea"))
++                    .and_then(|hhea| sofel_font::read::be::u16_at(hhea, 34))
++                    .is_some_and(|count| count != 0);
++            if !supported_cff1 {
++                return Err("glyf");
++            }
+         }
+         let maps = font.ft_charmaps();
+         let unicode = |m: &FtCharmap| {
+@@ -4723,15 +4734,40 @@
+         run_sofel_string_ft_metrics::<true>(&corpus, &mut pre_refs, &all, &mut ours, &mut support);
+     let _ =
+         run_hb_ft_string_with_images::<true>(&corpus, &mut pre_refs, &all, 32, false, &mut theirs);
++    let cff_only = env::var_os("SOFEL_0352_CFF_ONLY").is_some();
+     let selected: Vec<_> = all
+         .iter()
+         .enumerate()
+-        .filter_map(|(i, r)| (support[i] == "eligible").then_some((i, r.clone())))
++        .filter_map(|(i, r)| {
++            if cff_only {
++                let face = &corpus.faces[r.face_idx];
++                if face.kind != FontKind::CffStatic || r.mode != WorkloadMode::GrayUnhinted {
++                    return None;
++                }
++                let a = &ours[i];
++                let b = &theirs[i];
++                let shape = a.shape.is_some() && a.shape == b.shape;
++                let image = a.image.is_some() && a.image == b.image;
++                let counters = a.values_match(b);
++                println!(
++                    "CFF_INTEGRATED_CANDIDATE N={n} run={i} font={:?} face={} upem={} status={} shape={shape} image={image} counters={counters}",
++                    face.portable_path, face.face_index, face.font.units_per_em(), support[i]
++                );
++                if !shape || !image || !counters {
++                    return None;
++                }
++            }
++            (support[i] == "eligible").then_some((i, r.clone()))
++        })
+         .collect();
+-    let expected = match n {
+-        100 => 5,
+-        1_000 => 40,
+-        _ => 440,
++    let expected = if cff_only {
++        selected.len()
++    } else {
++        match n {
++            100 => 5,
++            1_000 => 40,
++            _ => 440,
++        }
+     };
+     let equal = selected.iter().all(|(i, _)| {
+         ours[*i] == theirs[*i] && ours[*i].image.is_some() && ours[*i].shape.is_some()
+@@ -4744,6 +4780,9 @@
+     if selected.len() != expected || !equal {
+         return false;
+     }
++    if cff_only && selected.is_empty() {
++        return true;
++    }
+     let runs: Vec<_> = selected.into_iter().map(|(_, r)| r).collect();
+     let mut verify_refs = RefCache::new();
+     let mut verify_work = SofelStringWorkspace::new();

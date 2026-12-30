@@ -1,0 +1,674 @@
+--- a/crates/sofel-shape/src/diagnostics.rs
++++ b/crates/sofel-shape/src/diagnostics.rs
+@@ -14,6 +14,16 @@
+ static RULES: AtomicU64 = AtomicU64::new(0);
+ static APPLIED: AtomicU64 = AtomicU64::new(0);
+ static OP_LIMITS: AtomicU64 = AtomicU64::new(0);
++static FLAT_ATTEMPTS: AtomicU64 = AtomicU64::new(0);
++static BACKTRACK_STARTED: AtomicU64 = AtomicU64::new(0);
++static PREFIX_MATCHED: AtomicU64 = AtomicU64::new(0);
++static PREFIX_FAILED: AtomicU64 = AtomicU64::new(0);
++static PREFIX_EXHAUSTED: AtomicU64 = AtomicU64::new(0);
++static PREFIX_SKIPPED: AtomicU64 = AtomicU64::new(0);
++static PREPAID_INPUT: AtomicU64 = AtomicU64::new(0);
++static PREPAID_LOOKAHEAD: AtomicU64 = AtomicU64::new(0);
++static UNSAFE_INPUT: AtomicU64 = AtomicU64::new(0);
++static UNSAFE_OUTBUFFER: AtomicU64 = AtomicU64::new(0);
+ static COMPARES: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
+ static MATCHES: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
+ static FAILS: [[AtomicU64; 65]; 3] = [const { [const { AtomicU64::new(0) }; 65] }; 3];
+@@ -22,6 +32,18 @@
+ /// One input's aggregate counters. Failure position 64 includes larger values.
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+ pub struct Snapshot {
++    /// Compiled flat rule entries actually evaluated (trie pruning excluded).
++    pub flat_attempts: u64,
++    /// Compiled flat rules that reached backtrack after input and lookahead.
++    pub backtrack_started: u64,
++    /// First backtrack comparison matches, mismatches and exhausted walks.
++    pub prefix_outcomes: [u64; 3],
++    /// Skipped glyphs before the first backtrack comparison.
++    pub prefix_skipped: u64,
++    /// Input/lookahead comparison calls paid before starting backtrack.
++    pub prepaid: [u64; 2],
++    /// Unsafe range requests from input/lookahead and outbuffer backtrack.
++    pub unsafe_requests: [u64; 2],
+     /// Lookup dispatch calls, including nested calls.
+     pub lookups: u64,
+     /// Nested lookup calls.
+@@ -65,6 +87,10 @@
+     ENABLED.store(on, Ordering::Relaxed);
+ }
+ 
++pub(crate) fn enabled() -> bool {
++    ENABLED.load(Ordering::Relaxed)
++}
++
+ /// Clears the counters before a single-threaded diagnostic run.
+ pub fn reset() {
+     for counter in [
+@@ -76,6 +102,16 @@
+         &RULES,
+         &APPLIED,
+         &OP_LIMITS,
++        &FLAT_ATTEMPTS,
++        &BACKTRACK_STARTED,
++        &PREFIX_MATCHED,
++        &PREFIX_FAILED,
++        &PREFIX_EXHAUSTED,
++        &PREFIX_SKIPPED,
++        &PREPAID_INPUT,
++        &PREPAID_LOOKAHEAD,
++        &UNSAFE_INPUT,
++        &UNSAFE_OUTBUFFER,
+         &SATURATED,
+     ] {
+         counter.store(0, Ordering::Relaxed);
+@@ -95,6 +131,22 @@
+ /// Reads one single-threaded diagnostic run.
+ pub fn snapshot() -> Snapshot {
+     Snapshot {
++        flat_attempts: FLAT_ATTEMPTS.load(Ordering::Relaxed),
++        backtrack_started: BACKTRACK_STARTED.load(Ordering::Relaxed),
++        prefix_outcomes: [
++            PREFIX_MATCHED.load(Ordering::Relaxed),
++            PREFIX_FAILED.load(Ordering::Relaxed),
++            PREFIX_EXHAUSTED.load(Ordering::Relaxed),
++        ],
++        prefix_skipped: PREFIX_SKIPPED.load(Ordering::Relaxed),
++        prepaid: [
++            PREPAID_INPUT.load(Ordering::Relaxed),
++            PREPAID_LOOKAHEAD.load(Ordering::Relaxed),
++        ],
++        unsafe_requests: [
++            UNSAFE_INPUT.load(Ordering::Relaxed),
++            UNSAFE_OUTBUFFER.load(Ordering::Relaxed),
++        ],
+         lookups: LOOKUPS.load(Ordering::Relaxed),
+         nested: NESTED.load(Ordering::Relaxed),
+         subtables: SUBTABLES.load(Ordering::Relaxed),
+@@ -158,3 +210,45 @@
+         increment(counter);
+     }
+ }
++
++fn add(counter: &AtomicU64, n: u64) {
++    if !ENABLED.load(Ordering::Relaxed) {
++        return;
++    }
++    if counter
++        .try_update(Ordering::Relaxed, Ordering::Relaxed, |v| v.checked_add(n))
++        .is_err()
++    {
++        SATURATED.store(1, Ordering::Relaxed);
++    }
++}
++
++pub(crate) fn flat_attempt() {
++    increment(&FLAT_ATTEMPTS);
++}
++pub(crate) fn backtrack_start(input: u64, lookahead: u64) {
++    increment(&BACKTRACK_STARTED);
++    add(&PREPAID_INPUT, input);
++    add(&PREPAID_LOOKAHEAD, lookahead);
++}
++pub(crate) fn prefix_outcome(outcome: usize, skipped: usize) {
++    let counter = match outcome {
++        0 => &PREFIX_MATCHED,
++        1 => &PREFIX_FAILED,
++        _ => &PREFIX_EXHAUSTED,
++    };
++    increment(counter);
++    add(&PREFIX_SKIPPED, u64::try_from(skipped).unwrap_or(u64::MAX));
++}
++pub(crate) fn unsafe_request(outbuffer: bool) {
++    increment(if outbuffer {
++        &UNSAFE_OUTBUFFER
++    } else {
++        &UNSAFE_INPUT
++    });
++}
++pub(crate) fn comparison_total(direction: usize) -> u64 {
++    COMPARES
++        .get(direction)
++        .map_or(0, |c| c.load(Ordering::Relaxed))
++}
+--- a/crates/sofel-shape/src/layout/apply.rs
++++ b/crates/sofel-shape/src/layout/apply.rs
+@@ -827,6 +827,8 @@
+     /// `recurse`.
+     pub(crate) fn recurse(&mut self, lookup_index: u16) -> bool {
+         #[cfg(feature = "shape-diagnostics")]
++        crate::prefix_diagnostics::bump();
++        #[cfg(feature = "shape-diagnostics")]
+         crate::diagnostics::nested();
+         if self.nesting_level_left == 0 {
+             self.buffer.successful = false;
+@@ -841,6 +843,8 @@
+         }
+         self.nesting_level_left = self.nesting_level_left.wrapping_sub(1);
+         let ret = self.recurse_func(usize::from(lookup_index));
++        #[cfg(feature = "shape-diagnostics")]
++        crate::prefix_diagnostics::bump();
+         self.nesting_level_left = self.nesting_level_left.wrapping_add(1);
+         ret
+     }
+@@ -1395,6 +1399,8 @@
+     index: usize,
+     use_cache: bool,
+ ) -> bool {
++    #[cfg(feature = "shape-diagnostics")]
++    crate::prefix_diagnostics::bump();
+     #[cfg(feature = "shape-diagnostics")]
+     crate::diagnostics::lookup();
+     let track_unsafe = c
+@@ -2860,6 +2866,8 @@
+     let Some(match_end) = matched else {
+         let idx = c.buffer.idx;
+         c.buffer.unsafe_to_concat(idx, end_index);
++        #[cfg(feature = "shape-diagnostics")]
++        crate::prefix_diagnostics::bump();
+         return false;
+     };
+     let start_index = match match_backtrack(c, backtrack.0, backtrack.1) {
+@@ -3730,12 +3738,19 @@
+     la: &[u16],
+     records: LookupSource<'_>,
+     m: RuleMatch<'a>,
++    #[cfg(feature = "shape-diagnostics")] rule_identity: (u8, usize, usize),
+ ) -> bool {
++    #[cfg(feature = "shape-diagnostics")]
++    crate::diagnostics::flat_attempt();
+     let count = inp.len().wrapping_add(1);
+     if count > MAX_CONTEXT_LENGTH {
+         return false;
+     }
+     let idx = c.buffer.idx;
++    #[cfg(feature = "shape-diagnostics")]
++    let before_input = crate::diagnostics::comparison_total(0);
++    #[cfg(feature = "shape-diagnostics")]
++    let before_lookahead = crate::diagnostics::comparison_total(2);
+     let mut end_index = idx;
+     let mut positions = MatchPositions::new();
+     let matched = match match_input_u16(c, count, inp, m, &mut positions) {
+@@ -3753,19 +3768,40 @@
+     };
+     let Some(match_end) = matched else {
+         let idx = c.buffer.idx;
++        #[cfg(feature = "shape-diagnostics")]
++        crate::diagnostics::unsafe_request(false);
+         c.buffer.unsafe_to_concat(idx, end_index);
+         return false;
+     };
+-    let start_index = match match_backtrack_u16(c, bt, m) {
++    #[cfg(feature = "shape-diagnostics")]
++    crate::diagnostics::backtrack_start(
++        crate::diagnostics::comparison_total(0).saturating_sub(before_input),
++        crate::diagnostics::comparison_total(2).saturating_sub(before_lookahead),
++    );
++    #[cfg(feature = "shape-diagnostics")]
++    crate::prefix_diagnostics::set_unsafe_end(end_index);
++    let start_index = match match_backtrack_u16(
++        c,
++        bt,
++        m,
++        #[cfg(feature = "shape-diagnostics")]
++        rule_identity,
++    ) {
+         Ok(s) => s,
+         Err(s) => {
++            #[cfg(feature = "shape-diagnostics")]
++            crate::diagnostics::unsafe_request(true);
+             c.buffer.unsafe_to_concat_from_outbuffer(s, end_index);
++            #[cfg(feature = "shape-diagnostics")]
++            crate::prefix_diagnostics::bump();
+             return false;
+         }
+     };
+     c.buffer
+         .unsafe_to_break_from_outbuffer(start_index, end_index);
+     apply_lookup_from(c, count, records, match_end, &mut positions);
++    #[cfg(feature = "shape-diagnostics")]
++    crate::prefix_diagnostics::bump();
+     true
+ }
+ 
+@@ -3780,7 +3816,16 @@
+             let inp = view.slice_u16(r.input_start, r.input_len);
+             let la = view.slice_u16(r.lookahead_start, r.lookahead_len);
+             let recs = view.rule_lookups_words(r);
+-            apply_flat_rule_slices(c, bt, inp, la, LookupSource::CompiledPlan(recs), m)
++            apply_flat_rule_slices(
++                c,
++                bt,
++                inp,
++                la,
++                LookupSource::CompiledPlan(recs),
++                m,
++                #[cfg(feature = "shape-diagnostics")]
++                (0, view.rules.as_ptr() as usize, r as *const _ as usize),
++            )
+         };
+ 
+     if view.set.records <= 4 {
+@@ -3947,6 +3992,8 @@
+                 la_buf.get(..la_len).unwrap_or_default(),
+                 src,
+                 m,
++                #[cfg(feature = "shape-diagnostics")]
++                (1, set_idx, rule_idx),
+             ))
+         };
+ 
+@@ -4086,8 +4133,14 @@
+     m: RuleMatch<'_>,
+     kind: u8, // 0=bt, 1=in, 2=la
+ ) -> bool {
++    #[cfg(feature = "shape-diagnostics")]
++    crate::diagnostics::compare(match kind {
++        0 => 1,
++        1 => 0,
++        _ => 2,
++    });
+     let want = u32::from(want);
+-    match m {
++    let matched = match m {
+         RuleMatch::Glyphs => cp == want,
+         RuleMatch::Classes {
+             backtrack,
+@@ -4104,7 +4157,16 @@
+             };
+             c.chain_class_with_idx(cd_idx, class, GlyphId(cp)) == want
+         }
+-    }
++    };
++    #[cfg(feature = "shape-diagnostics")]
++    if matched {
++        crate::diagnostics::matched(match kind {
++            0 => 1,
++            1 => 0,
++            _ => 2,
++        });
++    }
++    matched
+ }
+ 
+ fn match_input_u16<'a>(
+@@ -4213,6 +4275,7 @@
+     c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+     expected: &[u16],
+     m: RuleMatch<'a>,
++    #[cfg(feature = "shape-diagnostics")] rule_identity: (u8, usize, usize),
+ ) -> Result<usize, usize> {
+     let bl = c.buffer.backtrack_len();
+     if expected.is_empty() {
+@@ -4220,11 +4283,59 @@
+     }
+     c.iter_reset_back(Which::Context, bl);
+     c.iter_context.set_match(Some(MatchFn::Always));
++    #[cfg(feature = "shape-diagnostics")]
++    let key = {
++        let (matcher, class_address) = match m {
++            RuleMatch::Glyphs => (0, 0),
++            RuleMatch::Classes { backtrack, .. } => (1, backtrack.data().as_ptr().addr()),
++        };
++        crate::prefix_diagnostics::Key {
++            generation: crate::prefix_diagnostics::generation(),
++            table: c.table,
++            lookup: c.lookup_index,
++            subtable: c.subtable_index,
++            source: rule_identity.0,
++            set: rule_identity.1,
++            rule: rule_identity.2,
++            input: c.buffer.idx,
++            backtrack: bl,
++            expected: expected.first().copied().unwrap_or(0),
++            matcher,
++            class_address,
++            lookup_props: c.lookup_props,
++            lookup_mask: c.lookup_mask,
++            glyph_mask: c.buffer.soa.mask_at(c.buffer.idx),
++            syllable: c
++                .buffer
++                .soa
++                .syllables
++                .get(c.buffer.idx)
++                .copied()
++                .unwrap_or(0),
++        }
++    };
+     let has_di = c.buffer.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES != 0;
+-    for &want in expected {
++    for (position, &want) in expected.iter().enumerate() {
++        #[cfg(not(feature = "shape-diagnostics"))]
++        let _ = position;
++        #[cfg(feature = "shape-diagnostics")]
++        let mut skipped = 0usize;
+         loop {
+-            c.iter_prev(Which::Context)?;
++            #[cfg(feature = "shape-diagnostics")]
++            let before = c.iter_context.idx;
++            if let Err(boundary) = c.iter_prev(Which::Context) {
++                #[cfg(feature = "shape-diagnostics")]
++                if position == 0 {
++                    crate::diagnostics::prefix_outcome(2, skipped);
++                    crate::prefix_diagnostics::record(key, 2, boundary);
++                }
++                return Err(boundary);
++            }
+             let at = c.iter_context.idx;
++            #[cfg(feature = "shape-diagnostics")]
++            if position == 0 {
++                skipped = skipped.saturating_add(before.saturating_sub(at).saturating_sub(1));
++            }
+             let cp = {
+                 let out_soa = if c.buffer.have_separate_output {
+                     &c.buffer.out_soa
+@@ -4234,10 +4345,24 @@
+                 out_soa.codepoints.get(at).copied().unwrap_or(0)
+             };
+             if match_u16_item(c, cp, want, m, 0) {
++                #[cfg(feature = "shape-diagnostics")]
++                if position == 0 {
++                    crate::diagnostics::prefix_outcome(0, skipped);
++                    crate::prefix_diagnostics::record(key, 0, at);
++                }
+                 break;
+             }
+             if !has_di || c.may_skip_out_at(Which::Context, at) != Skip::Maybe {
++                #[cfg(feature = "shape-diagnostics")]
++                if position == 0 {
++                    crate::diagnostics::prefix_outcome(1, skipped);
++                    crate::prefix_diagnostics::record(key, 1, at.max(1).wrapping_sub(1));
++                }
+                 return Err(at.max(1).wrapping_sub(1));
++            }
++            #[cfg(feature = "shape-diagnostics")]
++            if position == 0 {
++                skipped = skipped.saturating_add(1);
+             }
+         }
+     }
+--- a/crates/sofel-shape/src/lib.rs
++++ b/crates/sofel-shape/src/lib.rs
+@@ -17,6 +17,11 @@
+ #![warn(missing_docs)]
+ 
+ extern crate alloc;
++#[cfg(feature = "shape-diagnostics")]
++extern crate std;
++#[cfg(feature = "shape-diagnostics")]
++#[doc(hidden)]
++pub mod prefix_diagnostics;
+ 
+ mod aat;
+ mod autofit;
+--- /dev/null
++++ b/crates/sofel-shape/src/prefix_diagnostics.rs
+@@ -0,0 +1,191 @@
++//! Bounded, conservative backtrack-prefix observations for root ADR 0290.
++//! Only the compiled flat/u16 path records keys. This is never a shape cache.
++
++use alloc::vec::Vec;
++use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
++use std::sync::Mutex;
++
++const SLOTS: usize = 4096;
++static GENERATION: AtomicU64 = AtomicU64::new(0);
++static UNSAFE_END: AtomicUsize = AtomicUsize::new(0);
++static TABLE: Mutex<[Option<Row>; SLOTS]> = Mutex::new([None; SLOTS]);
++static REPEATS: AtomicU64 = AtomicU64::new(0);
++static CONFLICTS: AtomicU64 = AtomicU64::new(0);
++static OVERFLOW: AtomicU64 = AtomicU64::new(0);
++static SATURATED: AtomicU64 = AtomicU64::new(0);
++
++fn increment(counter: &AtomicU64) {
++    if counter
++        .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
++        .is_err()
++    {
++        SATURATED.store(1, Ordering::Relaxed);
++    }
++}
++
++/// An exact fixed-size key within one line and one conservative generation.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub struct Key {
++    /// Conservative mutation generation.
++    pub generation: u64,
++    /// GSUB or GPOS.
++    pub table: usize,
++    /// Lookup number.
++    pub lookup: usize,
++    /// Subtable number.
++    pub subtable: Option<usize>,
++    /// Compiled source: zero for plan, one for lazy.
++    pub source: u8,
++    /// Ruleset identity within the current line.
++    pub set: usize,
++    /// Rule identity within the ruleset.
++    pub rule: usize,
++    /// Current buffer position.
++    pub input: usize,
++    /// Backtrack start in outbuffer coordinates.
++    pub backtrack: usize,
++    /// First expected glyph or class.
++    pub expected: u16,
++    /// Zero for glyph, one for class.
++    pub matcher: u8,
++    /// Class definition address during this line.
++    pub class_address: usize,
++    /// Lookup properties.
++    pub lookup_props: u32,
++    /// Lookup mask.
++    pub lookup_mask: u32,
++    /// Current glyph mask.
++    pub glyph_mask: u32,
++    /// Current syllable.
++    pub syllable: u8,
++}
++
++/// The first observation and repeat count of one key.
++#[derive(Clone, Copy, Debug)]
++pub struct Row {
++    /// Observation key.
++    pub key: Key,
++    /// Number of observations.
++    pub observations: u64,
++    /// Result/boundary conflicts with the first observation.
++    pub conflicts: u64,
++    /// Zero match, one mismatch, two iterator exhaustion.
++    pub outcome: u8,
++    /// First match/failure boundary in outbuffer coordinates.
++    pub boundary: usize,
++    /// Requested unsafe end boundary in input coordinates.
++    pub unsafe_end: usize,
++}
++
++/// Bytes of the fixed table, excluding the mutex header.
++pub const TABLE_BYTES: usize = core::mem::size_of::<[Option<Row>; SLOTS]>();
++
++/// Clears all observations before an input.
++pub fn reset() {
++    GENERATION.store(0, Ordering::Relaxed);
++    REPEATS.store(0, Ordering::Relaxed);
++    CONFLICTS.store(0, Ordering::Relaxed);
++    OVERFLOW.store(0, Ordering::Relaxed);
++    SATURATED.store(0, Ordering::Relaxed);
++    clear_line();
++}
++
++/// Clears keys before each line; total counts remain cumulative.
++pub fn clear_line() {
++    if let Ok(mut table) = TABLE.lock() {
++        table.fill(None);
++    }
++}
++
++/// Conservatively separates mutation or nested-lookup epochs.
++pub(crate) fn bump() {
++    GENERATION.fetch_add(1, Ordering::Relaxed);
++}
++
++/// Current diagnostic generation.
++pub(crate) fn generation() -> u64 {
++    GENERATION.load(Ordering::Relaxed)
++}
++
++/// Records the forward end used if backtrack later requests an unsafe range.
++pub(crate) fn set_unsafe_end(end: usize) {
++    UNSAFE_END.store(end, Ordering::Relaxed);
++}
++
++/// Aggregate repeated, conflicting, overflowed observations.
++pub fn totals() -> [u64; 3] {
++    [
++        REPEATS.load(Ordering::Relaxed),
++        CONFLICTS.load(Ordering::Relaxed),
++        OVERFLOW.load(Ordering::Relaxed),
++    ]
++}
++
++/// Whether an observation counter reached its maximum.
++pub fn saturated() -> bool {
++    SATURATED.load(Ordering::Relaxed) != 0
++}
++
++/// Stored first observations and their repeat counts in the current line.
++pub fn observed_rows() -> Vec<Row> {
++    let Ok(table) = TABLE.lock() else {
++        return Vec::new();
++    };
++    table.iter().filter_map(|row| *row).collect()
++}
++
++/// Records a first logical backtrack outcome without altering the matcher.
++pub(crate) fn record(key: Key, outcome: u8, boundary: usize) {
++    if !crate::diagnostics::enabled() {
++        return;
++    }
++    let end = UNSAFE_END.load(Ordering::Relaxed);
++    let Ok(mut table) = TABLE.lock() else {
++        increment(&OVERFLOW);
++        return;
++    };
++    let hash = key.lookup
++        ^ key.input.rotate_left(7)
++        ^ key.backtrack.rotate_left(13)
++        ^ key.class_address
++        ^ usize::from(key.expected)
++        ^ key.subtable.unwrap_or(usize::MAX);
++    for step in 0..SLOTS {
++        let slot = hash.wrapping_add(step) & (SLOTS - 1);
++        let Some(cell) = table.get_mut(slot) else {
++            break;
++        };
++        match cell {
++            Some(row) if row.key == key => {
++                if let Some(next) = row.observations.checked_add(1) {
++                    row.observations = next;
++                } else {
++                    SATURATED.store(1, Ordering::Relaxed);
++                }
++                increment(&REPEATS);
++                if row.outcome != outcome || row.boundary != boundary || row.unsafe_end != end {
++                    if let Some(next) = row.conflicts.checked_add(1) {
++                        row.conflicts = next;
++                    } else {
++                        SATURATED.store(1, Ordering::Relaxed);
++                    }
++                    increment(&CONFLICTS);
++                }
++                return;
++            }
++            None => {
++                *cell = Some(Row {
++                    key,
++                    observations: 1,
++                    conflicts: 0,
++                    outcome,
++                    boundary,
++                    unsafe_end: end,
++                });
++                return;
++            }
++            _ => {}
++        }
++    }
++    increment(&OVERFLOW);
++}
+--- a/bench/src/shape.rs
++++ b/bench/src/shape.rs
+@@ -457,10 +457,20 @@
+         })
+     };
+     sofel_shape::diagnostics::reset();
++    sofel_shape::prefix_diagnostics::reset();
++    let mut prefix_file = std::env::var_os("SOFEL_BACKTRACK_PREFIX")
++        .filter(|_| matches!(p.font, "Gulzar-Regular" | "NotoSansDuployan-Regular"))
++        .map(|path| std::fs::OpenOptions::new().create(true).append(true).open(path).expect("prefix TSV"));
++    if let Some(file) = prefix_file.as_mut() {
++        if file.metadata().expect("prefix TSV metadata").len() == 0 {
++            writeln!(file, "font\ttext\tline\tgeneration\ttable\tlookup\tsubtable\tsource\tset\trule\tinput\tbacktrack\texpected\tmatcher\tclass_address\tlookup_props\tlookup_mask\tglyph_mask\tsyllable\tobservations\tconflicts\toutcome\tboundary\tunsafe_end").expect("prefix TSV");
++        }
++    }
+     let buffer = HbBuffer::new();
+     let mut hb_differences = 0u64;
+     let mut diagnostic_differences = 0u64;
+-    for &(start, len) in lines {
++    for (line, &(start, len)) in lines.iter().enumerate() {
++        sofel_shape::prefix_diagnostics::clear_line();
+         let mut u = UnicodeBuffer::new();
+         u.push_utf8(&text[start..], 0, Some(len));
+         sofel_shape::diagnostics::set_enabled(false);
+@@ -472,6 +482,19 @@
+         let theirs = buffer.shape_line(hb, &text[start..], len, hb_direction(p.direction));
+         diagnostic_differences += u64::from(plain != ours);
+         hb_differences += u64::from(ours != theirs);
++        if let Some(file) = prefix_file.as_mut() {
++            for row in sofel_shape::prefix_diagnostics::observed_rows() {
++                let k = row.key;
++                writeln!(file, "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
++                    p.font, p.text, line + 1, k.generation, k.table, k.lookup,
++                    k.subtable.map_or_else(|| "missing".to_string(), |v| v.to_string()),
++                    k.source, k.set, k.rule,
++                    k.input, k.backtrack, k.expected, k.matcher, k.class_address,
++                    k.lookup_props, k.lookup_mask, k.glyph_mask, k.syllable,
++                    row.observations, row.conflicts, row.outcome, row.boundary, row.unsafe_end,
++                ).expect("prefix TSV");
++            }
++        }
+     }
+     sofel_shape::diagnostics::set_enabled(false);
+     let counts = sofel_shape::diagnostics::snapshot();
+@@ -490,7 +513,7 @@
+         .open(path)
+         .expect("diagnostic TSV");
+     if file.metadata().expect("diagnostic TSV metadata").len() == 0 {
+-        writeln!(file, "font\ttext\tfont_fnv1a\ttext_fnv1a\tlines\tface_index\tfeatures\tvariation\tscale\tdirection\tHB_differences\tdiagnostic_differences\tlookups\tcandidates\tpassed_digest\tdigest_rejects\tdirect_rules\tapplied\tnested\tcompare_input\tcompare_backtrack\tcompare_lookahead\tmatched_input\tmatched_backtrack\tmatched_lookahead\tfail_input\tfail_backtrack\tfail_lookahead\top_limits\tsaturated").expect("diagnostic TSV");
++        writeln!(file, "font\ttext\tfont_fnv1a\ttext_fnv1a\tlines\tface_index\tfeatures\tvariation\tscale\tdirection\tHB_differences\tdiagnostic_differences\tlookups\tcandidates\tpassed_digest\tdigest_rejects\tdirect_rules\tapplied\tnested\tcompare_input\tcompare_backtrack\tcompare_lookahead\tmatched_input\tmatched_backtrack\tmatched_lookahead\tfail_input\tfail_backtrack\tfail_lookahead\top_limits\tsaturated\tflat_attempts\tbacktrack_started\tprefix_match\tprefix_fail\tprefix_end\tprefix_skipped\tprepaid_input\tprepaid_lookahead\tunsafe_input\tunsafe_outbuffer\tkey_repeats\tkey_conflicts\tkey_overflow\tkey_saturated\tkey_table_bytes").expect("diagnostic TSV");
+     }
+     let fields = [
+         p.font.to_string(),
+@@ -523,6 +546,21 @@
+         compact(&counts.fails[2]),
+         counts.op_limits.to_string(),
+         counts.saturated.to_string(),
++        counts.flat_attempts.to_string(),
++        counts.backtrack_started.to_string(),
++        counts.prefix_outcomes[0].to_string(),
++        counts.prefix_outcomes[1].to_string(),
++        counts.prefix_outcomes[2].to_string(),
++        counts.prefix_skipped.to_string(),
++        counts.prepaid[0].to_string(),
++        counts.prepaid[1].to_string(),
++        counts.unsafe_requests[0].to_string(),
++        counts.unsafe_requests[1].to_string(),
++        sofel_shape::prefix_diagnostics::totals()[0].to_string(),
++        sofel_shape::prefix_diagnostics::totals()[1].to_string(),
++        sofel_shape::prefix_diagnostics::totals()[2].to_string(),
++        sofel_shape::prefix_diagnostics::saturated().to_string(),
++        sofel_shape::prefix_diagnostics::TABLE_BYTES.to_string(),
+     ];
+     writeln!(file, "{}", fields.join("\t")).expect("diagnostic TSV");
+ }

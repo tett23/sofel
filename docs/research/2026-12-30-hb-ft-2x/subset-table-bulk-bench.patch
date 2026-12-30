@@ -1,0 +1,83 @@
+--- a/bench/src/subset.rs
++++ b/bench/src/subset.rs
+@@ -53,6 +53,12 @@
+     })
+ }
+ 
++fn dump_bytes(name: &str, item: &str, bytes: impl FnOnce() -> Option<Vec<u8>>) {
++    let Some(dir) = std::env::var_os("SOFEL_0300_G_DUMP_DIR") else { return };
++    let key = format!("{name}__{item}").chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect::<String>();
++    std::fs::write(Path::new(&dir).join(key), bytes().unwrap_or_default()).expect("dump subset bytes");
++}
++
+ /// sofel's subset of the glyphs or characters with the flags, as the
+ /// shim's: the hash, 0 on failure.
+ fn ours(font: &Font<'_>, glyphs: &[u32], unicodes: &[u32], flags: Flags) -> u64 {
+@@ -105,9 +111,11 @@
+         glyphs.insert(1);
+         glyphs.insert(font.num_glyphs().saturating_sub(1));
+         let glyphs: Vec<u32> = glyphs.into_iter().collect();
++        let item = format!("subset ({} glyphs, retain-gids)", glyphs.len());
++        dump_bytes(name, &item, || subset(&font, &input(&glyphs, &[], Flags::RETAIN_GIDS)).ok());
+         b.item(
+             name,
+-            format!("subset ({} glyphs, retain-gids)", glyphs.len()),
++            item,
+             &mut || ours(&font, &glyphs, &[], Flags::RETAIN_GIDS),
+             None,
+             Some((
+@@ -115,9 +123,11 @@
+                 Compare::Yes,
+             )),
+         );
++        let item = format!("subset ({} characters)", unicodes.len());
++        dump_bytes(name, &item, || subset(&font, &input(&[], &unicodes, Flags::DEFAULT)).ok());
+         b.item(
+             name,
+-            format!("subset ({} characters)", unicodes.len()),
++            item,
+             &mut || ours(&font, &[], &unicodes, Flags::DEFAULT),
+             None,
+             Some((
+@@ -127,9 +137,11 @@
+         );
+         let prepared = Prepared::new(&font);
+         let preprocessed = HbPreprocessed::new(&hb);
++        let item = format!("subset prepared ({} glyphs, retain-gids)", glyphs.len());
++        dump_bytes(name, &item, || Plan::with_prepared(&font, &prepared, &input(&glyphs, &[], Flags::RETAIN_GIDS)).and_then(|p| p.execute(&font)).ok());
+         b.item(
+             name,
+-            format!("subset prepared ({} glyphs, retain-gids)", glyphs.len()),
++            item,
+             &mut || ours_prepared(&font, &prepared, &glyphs, &[], Flags::RETAIN_GIDS),
+             None,
+             Some((
+@@ -137,9 +149,11 @@
+                 Compare::Yes,
+             )),
+         );
++        let item = format!("subset prepared ({} characters)", unicodes.len());
++        dump_bytes(name, &item, || Plan::with_prepared(&font, &prepared, &input(&[], &unicodes, Flags::DEFAULT)).and_then(|p| p.execute(&font)).ok());
+         b.item(
+             name,
+-            format!("subset prepared ({} characters)", unicodes.len()),
++            item,
+             &mut || ours_prepared(&font, &prepared, &[], &unicodes, Flags::DEFAULT),
+             None,
+             Some((
+@@ -147,6 +161,7 @@
+                 Compare::Yes,
+             )),
+         );
++        dump_bytes(name, "preprocess", || None);
+         b.item(
+             name,
+             "preprocess".to_string(),
+@@ -207,6 +222,7 @@
+         assert!(!chars.is_empty(), "{name}: no mapped characters");
+         for (n, flags, item) in items {
+             let selected = &chars[..chars.len().min(n as usize)];
++            dump_bytes(name, &item, || Plan::with_prepared(&font, &prepared, &input(&[], selected, flags)).and_then(|p| p.execute(&font)).ok());
+             b.item(
+                 name,
+                 item,

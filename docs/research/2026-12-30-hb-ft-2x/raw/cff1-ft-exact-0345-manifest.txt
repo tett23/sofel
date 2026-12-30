@@ -1,0 +1,12 @@
+FreeType source HEAD 37515cf56ba3349656049edbed89ffc6f6466f2d
+ft-dump /private/tmp/sofel-0345-ft-dump SHA256 c6042a9e13ce45dd2024d0d1d9146b5b01f24098bb9c3cff4b06980c0aeae6e2
+FreeType bench archive SHA256 da91384ae5bbcbeaf29d7549189bc747df9e84739a2b0f4c0d2c8e0fb328e6b8 (base and trial same)
+Common diagnostic Rust source SHA256 4ae040ebdd0e3b4e6f165a0e8f40139f8eb5536a5dc22c5c3bc766ac41850150 (base and trial same)
+Common bench main.rs SHA256 68cc14891981e0249e46bc48c1d094ad69bf6e93f1bfe9ff1bf81e2df07caa0a
+Common bench ffi.rs SHA256 01eaff3fbc19d26c105275c08b0f965cc740d1e5b03da21ba8c694f93d6151e1
+Common bench c/shim.c SHA256 f28eca8ef8f84220995b10414eca7c5e7bb4e5c9d40292b5aa14619dabe555c6
+SourceSansPro-Regular.otf SHA256 cd978d919f1c6015f2b61530ece710215762bc39ba54e0b977005582c9b86a1d
+NotoSerifMyanmar-Regular.otf SHA256 d79096e7dd8c9d50700ce29db334e7d5fd14c8581c166d215698fde3ed21d3c4
+SourceHanSans-Regular_subset.otf SHA256 c1d1f7809747a8b6e1b1392fcd6563d0ae82f984a0492719f1e07122938cccab
+ft-dump outline 48: FT_LOAD_NO_HINTING|FT_LOAD_NO_BITMAP; outline unscaled adds FT_LOAD_NO_SCALE; raster 48: FT_LOAD_NO_HINTING|FT_LOAD_NO_BITMAP then FT_RENDER_MODE_NORMAL.
+bench/c/shim.c bft_outline flags FT_LOAD_NO_HINTING|FT_LOAD_NO_BITMAP, with FT_LOAD_NO_SCALE for unscaled (118-124); bft_render flags FT_LOAD_NO_HINTING|FT_LOAD_NO_BITMAP then FT_RENDER_MODE_NORMAL (205-212).

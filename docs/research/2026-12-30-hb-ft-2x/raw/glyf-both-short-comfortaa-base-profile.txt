@@ -1,0 +1,918 @@
+Analysis of sampling sofel-bench (pid 54156) every 1 millisecond
+Process:         sofel-bench [54156]
+Path:            /Users/USER/*/sofel-bench
+Load Address:    0x1040d4000
+Identifier:      sofel-bench
+Version:         0
+Code Type:       ARM64
+Platform:        macOS
+Parent Process:  bash [46282]
+Target Type:     live task
+
+Date/Time:       2026-12-30 19:15:55.533 +0900
+Launch Time:     2026-12-30 19:15:53.288 +0900
+OS Version:      macOS 27.0 (26A428)
+Report Version:  7
+Analysis Tool:   /usr/bin/sample
+
+Physical footprint:         15.3M
+Physical footprint (peak):  15.3M
+Idle exit:                  untracked
+----
+
+Call graph:
+    2944 Thread_12015578   DispatchQueue_1: com.apple.main-thread  (serial)
+      2944 start  (in dyld) + 6688  [0x1a0187e80]
+        2944 main  (in sofel-bench) + 888  [0x10411e74c]
+          2944 _RINvNtNtCslElat0oqjV8_3std3sys9backtrace28___rust_begin_short_backtraceFEuuECsciHyPtBkMl6_11sofel_bench  (in sofel-bench) + 12  [0x1040e5838]  backtrace.rs:166
+            2944 _RNvCsciHyPtBkMl6_11sofel_bench4main  (in sofel-bench) + 3792  [0x1040ff9d0]  main.rs:1670
+              2944 _RNvCsciHyPtBkMl6_11sofel_bench14geometry_items  (in sofel-bench) + 4108  [0x1040fce20]  main.rs:810
+                2934 _RNvMCsciHyPtBkMl6_11sofel_benchNtB2_5Bench4item  (in sofel-bench) + 3640  [0x104111d1c]  main.rs:204
+                + 2930 _RNCNvCsciHyPtBkMl6_11sofel_bench14geometry_itemss3_0B3_  (in sofel-bench) + 112  [0x1040ee204]  main.rs:829
+                + ! 2921 _RNvMs2_Csb5JEbE6wdBc_13sofel_outlineNtB5_8Outlines20load_native_truetype  (in sofel-bench) + 1292  [0x1041cc90c]  lib.rs:1197
+                + ! : 2913 _RNvCsb5JEbE6wdBc_13sofel_outline21load_glyf_with_coords  (in sofel-bench) + 328  [0x1041c35c8]  lib.rs:1494
+                + ! : | 1872 _RNvCsb5JEbE6wdBc_13sofel_outline10load_glyph  (in sofel-bench) + 2572  [0x1041a1434]  lib.rs:1687
+                + ! : | + 1838 _RNvCsb5JEbE6wdBc_13sofel_outline14load_composite  (in sofel-bench) + 1876  [0x10419f998]  lib.rs:1982
+                + ! : | + ! 1603 _RNvCsb5JEbE6wdBc_13sofel_outline10load_glyph  (in sofel-bench) + 2536  [0x1041a1410]  lib.rs:0
+                + ! : | + ! : 1544 _RNvCsb5JEbE6wdBc_13sofel_outline11load_simple  (in sofel-bench) + 3440  [0x1041a2970]  lib.rs:1871
+                + ! : | + ! : | 1471 _RNvMs5_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_11Interpreter21finish_hint_with_work  (in sofel-bench) + 1916  [0x1041a397c]  tt_hint.rs:903
+                + ! : | + ! : | + 1454 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 10200  [0x1041a6dd8]  tt_hint.rs:2087
+                + ! : | + ! : | + ! 1453 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 10200  [0x1041a6dd8]  tt_hint.rs:2087
+                + ! : | + ! : | + ! : 1395 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 10200  [0x1041a6dd8]  tt_hint.rs:2087
+                + ! : | + ! : | + ! : | 1279 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 10200  [0x1041a6dd8]  tt_hint.rs:2087
+                + ! : | + ! : | + ! : | + 1222 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 10200  [0x1041a6dd8]  tt_hint.rs:2087
+                + ! : | + ! : | + ! : | + ! 412 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 10200  [0x1041a6dd8]  tt_hint.rs:2087
+                + ! : | + ! : | + ! : | + ! : 133 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 10200  [0x1041a6dd8]  tt_hint.rs:2087
+                + ! : | + ! : | + ! : | + ! : | 33 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 10200  [0x1041a6dd8]  tt_hint.rs:2087
+                + ! : | + ! : | + ! : | + ! : | + 6 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11976  [0x1041a74c8]  tt_hint.rs:2196
+                + ! : | + ! : | + ! : | + ! : | + ! 5 _RNvNtCsb5JEbE6wdBc_13sofel_outline7tt_hint6binary  (in sofel-bench) + 328  [0x1041a996c]  tt_hint.rs:2322
+                + ! : | + ! : | + ! : | + ! : | + ! 1 _RNvNtCsb5JEbE6wdBc_13sofel_outline7tt_hint6binary  (in sofel-bench) + 28  [0x1041a9840]  tt_hint.rs:2313
+                + ! : | + ! : | + ! : | + ! : | + 4 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 10484  [0x1041a6ef4]  tt_hint.rs:1561
+                + ! : | + ! : | + ! : | + ! : | + 3 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 280,328,...  [0x1041a4718,0x1041a4748,...]  tt_hint.rs:1429
+                + ! : | + ! : | + ! : | + ! : | + 3 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 9160  [0x1041a69c8]  tt_hint.rs:1543
+                + ! : | + ! : | + ! : | + ! : | + 3 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11812  [0x1041a7424]  tt_hint.rs:2123
+                + ! : | + ! : | + ! : | + ! : | + 2 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 140,204  [0x1041a468c,0x1041a46cc]  tt_hint.rs:0
+                + ! : | + ! : | + ! : | + ! : | + 2 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 5560,5592  [0x1041a5bb8,0x1041a5bd8]  tt_hint.rs:1763
+                + ! : | + ! : | + ! : | + ! : | + 2 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11444  [0x1041a72b4]  tt_hint.rs:2092
+                + ! : | + ! : | + ! : | + ! : | + 1 _RINvMsk_NtCsknDr5v74dwp_5alloc3vecINtB6_3VecxE14extend_trustedINtNtNtNtCsaHfKWZq67oM_4core4iter8adapters3map3MapINtNtB13_6copied6CopiedINtNtNtB17_5slice4iter4IterhEENvYxINtNtB17_7convert4FromhE4fromEECsb5JEbE6wdBc_13sofel_outline  (in sofel-bench) + 420  [0x1041a9b6c]  mod.rs:4113
+                + ! : | + ! : | + ! : | + ! : | + 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 6828  [0x1041a60ac]  mod.rs:0
+                + ! : | + ! : | + ! : | + ! : | + 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 224  [0x1041a46e0]  tt_hint.rs:1427
+                + ! : | + ! : | + ! : | + ! : | + 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 552  [0x1041a4828]  tt_hint.rs:1430
+                + ! : | + ! : | + ! : | + ! : | + 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 8088  [0x1041a6598]  tt_hint.rs:1533
+                + ! : | + ! : | + ! : | + ! : | + 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 5664  [0x1041a5c20]  tt_hint.rs:1771
+                + ! : | + ! : | + ! : | + ! : | + 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 5680  [0x1041a5c30]  tt_hint.rs:1772
+                + ! : | + ! : | + ! : | + ! : | + 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 5676  [0x1041a5c2c]  tt_hint.rs:1776
+                + ! : | + ! : | + ! : | + ! : | 12 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 7872,7844,...  [0x1041a64c0,0x1041a64a4,...]  tt_hint.rs:2076
+                + ! : | + ! : | + ! : | + ! : | 11 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11540  [0x1041a7314]  tt_hint.rs:2110
+                + ! : | + ! : | + ! : | + ! : | + 6 _RINvMsk_NtCsknDr5v74dwp_5alloc3vecINtB6_3VecxE14extend_trustedINtNtNtNtCsaHfKWZq67oM_4core4iter8adapters3map3MapINtNtB13_6copied6CopiedINtNtNtB17_5slice4iter4IterhEENvYxINtNtB17_7convert4FromhE4fromEECsb5JEbE6wdBc_13sofel_outline  (in sofel-bench) + 124,48  [0x1041a9a44,0x1041a99f8]  mod.rs:4097
+                + ! : | + ! : | + ! : | + ! : | + 5 _RINvMsk_NtCsknDr5v74dwp_5alloc3vecINtB6_3VecxE14extend_trustedINtNtNtNtCsaHfKWZq67oM_4core4iter8adapters3map3MapINtNtB13_6copied6CopiedINtNtNtB17_5slice4iter4IterhEENvYxINtNtB17_7convert4FromhE4fromEECsb5JEbE6wdBc_13sofel_outline  (in sofel-bench) + 24,20  [0x1041a99e0,0x1041a99dc]  mod.rs:4092
+                + ! : | + ! : | + ! : | + ! : | 10 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11548  [0x1041a731c]  tt_hint.rs:1426
+                + ! : | + ! : | + ! : | + ! : | 10 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 264,240,...  [0x1041a4708,0x1041a46f0,...]  tt_hint.rs:1429
+                + ! : | + ! : | + ! : | + ! : | 8 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11812  [0x1041a7424]  tt_hint.rs:2123
+                + ! : | + ! : | + ! : | + ! : | 5 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 532,552  [0x1041a4814,0x1041a4828]  tt_hint.rs:1430
+                + ! : | + ! : | + ! : | + ! : | 5 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 9160  [0x1041a69c8]  tt_hint.rs:1543
+                + ! : | + ! : | + ! : | + ! : | 5 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 2536,2516  [0x1041a4fe8,0x1041a4fd4]  tt_hint.rs:2069
+                + ! : | + ! : | + ! : | + ! : | 4 _RINvMsk_NtCsknDr5v74dwp_5alloc3vecINtB6_3VecxE14extend_trustedINtNtNtNtCsaHfKWZq67oM_4core4iter8adapters3map3MapINtNtB13_6copied6CopiedINtNtNtB17_5slice4iter4IterhEENvYxINtNtB17_7convert4FromhE4fromEECsb5JEbE6wdBc_13sofel_outline  (in sofel-bench) + 420  [0x1041a9b6c]  mod.rs:4113
+                + ! : | + ! : | + ! : | + ! : | 4 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 216  [0x1041a46d8]  tt_hint.rs:1427
+                + ! : | + ! : | + ! : | + ! : | 4 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11020  [0x1041a710c]  tt_hint.rs:1950
+                + ! : | + ! : | + ! : | + ! : | 3 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 10484  [0x1041a6ef4]  tt_hint.rs:1561
+                + ! : | + ! : | + ! : | + ! : | 3 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11976  [0x1041a74c8]  tt_hint.rs:2196
+                + ! : | + ! : | + ! : | + ! : | + 2 _RNvNtCsb5JEbE6wdBc_13sofel_outline7tt_hint6binary  (in sofel-bench) + 328  [0x1041a996c]  tt_hint.rs:2322
+                + ! : | + ! : | + ! : | + ! : | + 1 _RNvNtCsb5JEbE6wdBc_13sofel_outline7tt_hint6binary  (in sofel-bench) + 320  [0x1041a9964]  tt_hint.rs:0
+                + ! : | + ! : | + ! : | + ! : | 2 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 6820  [0x1041a60a4]  tt_hint.rs:2158
+                + ! : | + ! : | + ! : | + ! : | 2 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11992  [0x1041a74d8]  tt_hint.rs:2197
+                + ! : | + ! : | + ! : | + ! : | 2 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 12368  [0x1041a7650]  tt_hint.rs:2256
+                + ! : | + ! : | + ! : | + ! : | 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11540  [0x1041a7314]  spec_extend.rs:0
+                + ! : | + ! : | + ! : | + ! : | 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 7808  [0x1041a6480]  tt_hint.rs:0
+                + ! : | + ! : | + ! : | + ! : | 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 428  [0x1041a47ac]  tt_hint.rs:1441
+                + ! : | + ! : | + ! : | + ! : | 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 7016  [0x1041a6168]  tt_hint.rs:1529
+                + ! : | + ! : | + ! : | + ! : | 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 8088  [0x1041a6598]  tt_hint.rs:1533
+                + ! : | + ! : | + ! : | + ! : | 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 5688  [0x1041a5c38]  tt_hint.rs:1772
+                + ! : | + ! : | + ! : | + ! : | + 1 _RNvNtCsb5JEbE6wdBc_13sofel_outline7tt_hint10move_point  (in sofel-bench) + 4  [0x1041a7968]  tt_hint.rs:515
+                + ! : | + ! : | + ! : | + ! : | 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 5680  [0x1041a5c30]  tt_hint.rs:1772
+                + ! : | + ! : | + ! : | + ! : | 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 3040  [0x1041a51e0]  tt_hint.rs:2150
+                + ! : | + ! : | + ! : | + ! : | 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 1124  [0x1041a4a64]  tt_hint.rs:2163
+                + ! : | + ! : | + ! : | + ! : | 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 2628  [0x1041a5044]  tt_hint.rs:2172
+                + ! : | + ! : | + ! : | + ! : |   1 DYLD-STUB$$memmove  (in sofel-bench) + 4  [0x1046e3b40]
+                + ! : | + ! : | + ! : | + ! : 62 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 264,352,...  [0x1041a4708,0x1041a4760,...]  tt_hint.rs:1429
+                + ! : | + ! : | + ! : | + ! : 23 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 5208  [0x1041a5a58]  tt_hint.rs:2211
+                + ! : | + ! : | + ! : | + ! : | 18 _RNvNtCsb5JEbE6wdBc_13sofel_outline7tt_hint10skip_block  (in sofel-bench) + 140,56,...  [0x1041a97d0,0x1041a977c,...]  tt_hint.rs:277
+                + ! : | + ! : | + ! : | + ! : | 5 _RNvNtCsb5JEbE6wdBc_13sofel_outline7tt_hint10skip_block  (in sofel-bench) + 216  [0x1041a981c]  tt_hint.rs:0
+                + ! : | + ! : | + ! : | + ! : 18 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11540  [0x1041a7314]  tt_hint.rs:2110
+                + ! : | + ! : | + ! : | + ! : | 13 _RINvMsk_NtCsknDr5v74dwp_5alloc3vecINtB6_3VecxE14extend_trustedINtNtNtNtCsaHfKWZq67oM_4core4iter8adapters3map3MapINtNtB13_6copied6CopiedINtNtNtB17_5slice4iter4IterhEENvYxINtNtB17_7convert4FromhE4fromEECsb5JEbE6wdBc_13sofel_outline  (in sofel-bench) + 24  [0x1041a99e0]  mod.rs:4092
+                + ! : | + ! : | + ! : | + ! : | 5 _RINvMsk_NtCsknDr5v74dwp_5alloc3vecINtB6_3VecxE14extend_trustedINtNtNtNtCsaHfKWZq67oM_4core4iter8adapters3map3MapINtNtB13_6copied6CopiedINtNtNtB17_5slice4iter4IterhEENvYxINtNtB17_7convert4FromhE4fromEECsb5JEbE6wdBc_13sofel_outline  (in sofel-bench) + 48,124,...  [0x1041a99f8,0x1041a9a44,...]  mod.rs:4097
+                + ! : | + ! : | + ! : | + ! : 18 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 5948,5916,...  [0x1041a5d3c,0x1041a5d1c,...]  tt_hint.rs:2240
+                + ! : | + ! : | + ! : | + ! : 15 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 7844,7888,...  [0x1041a64a4,0x1041a64d0,...]  tt_hint.rs:2076
+                + ! : | + ! : | + ! : | + ! : 13 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 552,532  [0x1041a4828,0x1041a4814]  tt_hint.rs:1430
+                + ! : | + ! : | + ! : | + ! : 13 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11812  [0x1041a7424]  tt_hint.rs:2123
+                + ! : | + ! : | + ! : | + ! : 13 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11976  [0x1041a74c8]  tt_hint.rs:2196
+                + ! : | + ! : | + ! : | + ! : | 5 _RNvNtCsb5JEbE6wdBc_13sofel_outline7tt_hint6binary  (in sofel-bench) + 0,28  [0x1041a9824,0x1041a9840]  tt_hint.rs:2313
+                + ! : | + ! : | + ! : | + ! : | 4 _RNvNtCsb5JEbE6wdBc_13sofel_outline7tt_hint6binary  (in sofel-bench) + 224  [0x1041a9904]  tt_hint.rs:2316
+                + ! : | + ! : | + ! : | + ! : | 2 _RNvNtCsb5JEbE6wdBc_13sofel_outline7tt_hint6binary  (in sofel-bench) + 176,336  [0x1041a98d4,0x1041a9974]  tt_hint.rs:0
+                + ! : | + ! : | + ! : | + ! : | 1 _RNvNtCsb5JEbE6wdBc_13sofel_outline7tt_hint6binary  (in sofel-bench) + 244  [0x1041a9918]  tt_hint.rs:2315
+                + ! : | + ! : | + ! : | + ! : | 1 _RNvNtCsb5JEbE6wdBc_13sofel_outline7tt_hint6binary  (in sofel-bench) + 40  [0x1041a984c]  tt_hint.rs:2326
+                + ! : | + ! : | + ! : | + ! : 11 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 7016,7028  [0x1041a6168,0x1041a6174]  tt_hint.rs:1529
+                + ! : | + ! : | + ! : | + ! : 9 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11548  [0x1041a731c]  tt_hint.rs:1426
+                + ! : | + ! : | + ! : | + ! : 9 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 428,432  [0x1041a47ac,0x1041a47b0]  tt_hint.rs:1441
+                + ! : | + ! : | + ! : | + ! : 9 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11984,11976,...  [0x1041a74d0,0x1041a74c8,...]  tt_hint.rs:2196
+                + ! : | + ! : | + ! : | + ! : 7 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 8088  [0x1041a6598]  tt_hint.rs:1533
+                + ! : | + ! : | + ! : | + ! : 6 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 216,224  [0x1041a46d8,0x1041a46e0]  tt_hint.rs:1427
+                + ! : | + ! : | + ! : | + ! : 5 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 3988,3996  [0x1041a5594,0x1041a559c]  tt_hint.rs:1878
+                + ! : | + ! : | + ! : | + ! : 4 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11524  [0x1041a7304]  tt_hint.rs:2110
+                + ! : | + ! : | + ! : | + ! : 4 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 5196,5208  [0x1041a5a4c,0x1041a5a58]  tt_hint.rs:2211
+                + ! : | + ! : | + ! : | + ! : 3 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 9160  [0x1041a69c8]  tt_hint.rs:1543
+                + ! : | + ! : | + ! : | + ! : 3 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 10396  [0x1041a6e9c]  tt_hint.rs:1884
+                + ! : | + ! : | + ! : | + ! : 3 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11452  [0x1041a72bc]  tt_hint.rs:2094
+                + ! : | + ! : | + ! : | + ! : 3 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 1056  [0x1041a4a20]  tt_hint.rs:2140
+                + ! : | + ! : | + ! : | + ! : 2 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 48,148  [0x1041a4630,0x1041a4694]  tt_hint.rs:0
+                + ! : | + ! : | + ! : | + ! : 2 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 3460  [0x1041a5384]  tt_hint.rs:1865
+                + ! : | + ! : | + ! : | + ! : 2 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 2524  [0x1041a4fdc]  tt_hint.rs:2069
+                + ! : | + ! : | + ! : | + ! : 2 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11444  [0x1041a72b4]  tt_hint.rs:2092
+                + ! : | + ! : | + ! : | + ! : 2 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11504  [0x1041a72f0]  tt_hint.rs:2099
+                + ! : | + ! : | + ! : | + ! : 2 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 2628  [0x1041a5044]  tt_hint.rs:2172
+                + ! : | + ! : | + ! : | + ! : | 2 _platform_memmove  (in libsystem_platform.dylib) + 0,436  [0x1a0567d60,0x1a0567f14]
+                + ! : | + ! : | + ! : | + ! : 2 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11992,12004  [0x1041a74d8,0x1041a74e4]  tt_hint.rs:2197
+                + ! : | + ! : | + ! : | + ! : 2 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 5168,5188  [0x1041a5a30,0x1041a5a44]  tt_hint.rs:2210
+                + ! : | + ! : | + ! : | + ! : 1 _RINvMsk_NtCsknDr5v74dwp_5alloc3vecINtB6_3VecxE14extend_trustedINtNtNtNtCsaHfKWZq67oM_4core4iter8adapters3map3MapINtNtB13_6copied6CopiedINtNtNtB17_5slice4iter4IterhEENvYxINtNtB17_7convert4FromhE4fromEECsb5JEbE6wdBc_13sofel_outline  (in sofel-bench) + 420  [0x1041a9b6c]  mod.rs:4113
+                + ! : | + ! : | + ! : | + ! : 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 10092  [0x1041a6d6c]  index.rs:0
+                + ! : | + ! : | + ! : | + ! : 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 6828  [0x1041a60ac]  mod.rs:0
+                + ! : | + ! : | + ! : | + ! : 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11896  [0x1041a7478]  num.rs:0
+                + ! : | + ! : | + ! : | + ! : 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 10484  [0x1041a6ef4]  tt_hint.rs:1561
+                + ! : | + ! : | + ! : | + ! : 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 4060  [0x1041a55dc]  tt_hint.rs:1881
+                + ! : | + ! : | + ! : | + ! : 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 4048  [0x1041a55d0]  tt_hint.rs:1882
+                + ! : | + ! : | + ! : | + ! : 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11020  [0x1041a710c]  tt_hint.rs:1950
+                + ! : | + ! : | + ! : | + ! : 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 10236  [0x1041a6dfc]  tt_hint.rs:2086
+                + ! : | + ! : | + ! : | + ! : 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 3040  [0x1041a51e0]  tt_hint.rs:2150
+                + ! : | + ! : | + ! : | + ! : 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 6820  [0x1041a60a4]  tt_hint.rs:2158
+                + ! : | + ! : | + ! : | + ! : 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 12396  [0x1041a766c]  tt_hint.rs:2256
+                + ! : | + ! : | + ! : | + ! 159 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 264,352,...  [0x1041a4708,0x1041a4760,...]  tt_hint.rs:1429
+                + ! : | + ! : | + ! : | + ! 66 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 5208  [0x1041a5a58]  tt_hint.rs:2211
+                + ! : | + ! : | + ! : | + ! : 64 _RNvNtCsb5JEbE6wdBc_13sofel_outline7tt_hint10skip_block  (in sofel-bench) + 56,156,...  [0x1041a977c,0x1041a97e0,...]  tt_hint.rs:277
+                + ! : | + ! : | + ! : | + ! : 1 _RNvNtCsb5JEbE6wdBc_13sofel_outline7tt_hint10skip_block  (in sofel-bench) + 216  [0x1041a981c]  tt_hint.rs:0
+                + ! : | + ! : | + ! : | + ! : 1 _RNvNtCsb5JEbE6wdBc_13sofel_outline7tt_hint10skip_block  (in sofel-bench) + 184  [0x1041a97fc]  tt_hint.rs:280
+                + ! : | + ! : | + ! : | + ! 55 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 552,532,...  [0x1041a4828,0x1041a4814,...]  tt_hint.rs:1430
+                + ! : | + ! : | + ! : | + ! 55 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11976  [0x1041a74c8]  tt_hint.rs:2196
+                + ! : | + ! : | + ! : | + ! : 26 _RNvNtCsb5JEbE6wdBc_13sofel_outline7tt_hint6binary  (in sofel-bench) + 336,176,...  [0x1041a9974,0x1041a98d4,...]  tt_hint.rs:0
+                + ! : | + ! : | + ! : | + ! : 15 _RNvNtCsb5JEbE6wdBc_13sofel_outline7tt_hint6binary  (in sofel-bench) + 28,0,...  [0x1041a9840,0x1041a9824,...]  tt_hint.rs:2313
+                + ! : | + ! : | + ! : | + ! : 5 _RNvNtCsb5JEbE6wdBc_13sofel_outline7tt_hint6binary  (in sofel-bench) + 344  [0x1041a997c]  tt_hint.rs:2332
+                + ! : | + ! : | + ! : | + ! : 3 _RNvNtCsb5JEbE6wdBc_13sofel_outline7tt_hint6binary  (in sofel-bench) + 164  [0x1041a98c8]  tt_hint.rs:2314
+                + ! : | + ! : | + ! : | + ! : 3 _RNvNtCsb5JEbE6wdBc_13sofel_outline7tt_hint6binary  (in sofel-bench) + 328  [0x1041a996c]  tt_hint.rs:2322
+                + ! : | + ! : | + ! : | + ! : 2 _RNvNtCsb5JEbE6wdBc_13sofel_outline7tt_hint6binary  (in sofel-bench) + 68  [0x1041a9868]  tt_hint.rs:2329
+                + ! : | + ! : | + ! : | + ! : 1 _RNvNtCsb5JEbE6wdBc_13sofel_outline7tt_hint6binary  (in sofel-bench) + 100  [0x1041a9888]  tt_hint.rs:2345
+                + ! : | + ! : | + ! : | + ! 52 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11540  [0x1041a7314]  tt_hint.rs:2110
+                + ! : | + ! : | + ! : | + ! : 34 _RINvMsk_NtCsknDr5v74dwp_5alloc3vecINtB6_3VecxE14extend_trustedINtNtNtNtCsaHfKWZq67oM_4core4iter8adapters3map3MapINtNtB13_6copied6CopiedINtNtNtB17_5slice4iter4IterhEENvYxINtNtB17_7convert4FromhE4fromEECsb5JEbE6wdBc_13sofel_outline  (in sofel-bench) + 24  [0x1041a99e0]  mod.rs:4092
+                + ! : | + ! : | + ! : | + ! : 18 _RINvMsk_NtCsknDr5v74dwp_5alloc3vecINtB6_3VecxE14extend_trustedINtNtNtNtCsaHfKWZq67oM_4core4iter8adapters3map3MapINtNtB13_6copied6CopiedINtNtNtB17_5slice4iter4IterhEENvYxINtNtB17_7convert4FromhE4fromEECsb5JEbE6wdBc_13sofel_outline  (in sofel-bench) + 124,120,...  [0x1041a9a44,0x1041a9a40,...]  mod.rs:4097
+                + ! : | + ! : | + ! : | + ! 43 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11548  [0x1041a731c]  tt_hint.rs:1426
+                + ! : | + ! : | + ! : | + ! 38 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 216,224,...  [0x1041a46d8,0x1041a46e0,...]  tt_hint.rs:1427
+                + ! : | + ! : | + ! : | + ! 29 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 7016  [0x1041a6168]  tt_hint.rs:1529
+                + ! : | + ! : | + ! : | + ! 24 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 6820  [0x1041a60a4]  tt_hint.rs:2158
+                + ! : | + ! : | + ! : | + ! 23 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 428  [0x1041a47ac]  tt_hint.rs:1441
+                + ! : | + ! : | + ! : | + ! 19 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11020  [0x1041a710c]  tt_hint.rs:1950
+                + ! : | + ! : | + ! : | + ! 19 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11976,11984  [0x1041a74c8,0x1041a74d0]  tt_hint.rs:2196
+                + ! : | + ! : | + ! : | + ! 18 _RINvMsk_NtCsknDr5v74dwp_5alloc3vecINtB6_3VecxE14extend_trustedINtNtNtNtCsaHfKWZq67oM_4core4iter8adapters3map3MapINtNtB13_6copied6CopiedINtNtNtB17_5slice4iter4IterhEENvYxINtNtB17_7convert4FromhE4fromEECsb5JEbE6wdBc_13sofel_outline  (in sofel-bench) + 420  [0x1041a9b6c]  mod.rs:4113
+                + ! : | + ! : | + ! : | + ! 18 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 3136,168,...  [0x1041a5240,0x1041a46a8,...]  tt_hint.rs:0
+                + ! : | + ! : | + ! : | + ! 18 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 2628  [0x1041a5044]  tt_hint.rs:2172
+                + ! : | + ! : | + ! : | + ! : 15 _platform_memmove  (in libsystem_platform.dylib) + 0,428,...  [0x1a0567d60,0x1a0567f0c,...]
+                + ! : | + ! : | + ! : | + ! : 3 DYLD-STUB$$memmove  (in sofel-bench) + 4  [0x1046e3b40]
+                + ! : | + ! : | + ! : | + ! 15 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11444  [0x1041a72b4]  tt_hint.rs:2092
+                + ! : | + ! : | + ! : | + ! 13 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 8088  [0x1041a6598]  tt_hint.rs:1533
+                + ! : | + ! : | + ! : | + ! 12 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11504  [0x1041a72f0]  tt_hint.rs:2099
+                + ! : | + ! : | + ! : | + ! 11 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 3040  [0x1041a51e0]  tt_hint.rs:2150
+                + ! : | + ! : | + ! : | + ! 9 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 9160  [0x1041a69c8]  tt_hint.rs:1543
+                + ! : | + ! : | + ! : | + ! 9 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11812  [0x1041a7424]  tt_hint.rs:2123
+                + ! : | + ! : | + ! : | + ! 8 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 10484,10496  [0x1041a6ef4,0x1041a6f00]  tt_hint.rs:1561
+                + ! : | + ! : | + ! : | + ! 7 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 2548  [0x1041a4ff4]  tt_hint.rs:2071
+                + ! : | + ! : | + ! : | + ! 7 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 7844,7828,...  [0x1041a64a4,0x1041a6494,...]  tt_hint.rs:2076
+                + ! : | + ! : | + ! : | + ! 7 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 3104,3096  [0x1041a5220,0x1041a5218]  tt_hint.rs:2180
+                + ! : | + ! : | + ! : | + ! 6 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 6828  [0x1041a60ac]  mod.rs:0
+                + ! : | + ! : | + ! : | + ! 6 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 5900,5948,...  [0x1041a5d0c,0x1041a5d3c,...]  tt_hint.rs:2240
+                + ! : | + ! : | + ! : | + ! 5 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 8124,8104  [0x1041a65bc,0x1041a65a8]  tt_hint.rs:1534
+                + ! : | + ! : | + ! : | + ! 4 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 2604,2624  [0x1041a502c,0x1041a5040]  tt_hint.rs:2172
+                + ! : | + ! : | + ! : | + ! 3 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 6400  [0x1041a5f00]  tt_hint.rs:1683
+                + ! : | + ! : | + ! : | + ! 3 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 10188,10164  [0x1041a6dcc,0x1041a6db4]  tt_hint.rs:2087
+                + ! : | + ! : | + ! : | + ! 3 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11524  [0x1041a7304]  tt_hint.rs:2110
+                + ! : | + ! : | + ! : | + ! 3 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 3024  [0x1041a51d0]  tt_hint.rs:2149
+                + ! : | + ! : | + ! : | + ! 3 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 3068  [0x1041a51fc]  tt_hint.rs:2153
+                + ! : | + ! : | + ! : | + ! 3 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 2564  [0x1041a5004]  tt_hint.rs:2167
+                + ! : | + ! : | + ! : | + ! 3 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 7448  [0x1041a6318]  tt_hint.rs:2187
+                + ! : | + ! : | + ! : | + ! 3 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11992  [0x1041a74d8]  tt_hint.rs:2197
+                + ! : | + ! : | + ! : | + ! 3 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 5208  [0x1041a5a58]  tt_hint.rs:2211
+                + ! : | + ! : | + ! : | + ! 2 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 0  [0x1041a4600]  tt_hint.rs:1416
+                + ! : | + ! : | + ! : | + ! 2 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 364  [0x1041a476c]  tt_hint.rs:1431
+                + ! : | + ! : | + ! : | + ! 2 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 5508  [0x1041a5b84]  tt_hint.rs:1762
+                + ! : | + ! : | + ! : | + ! 2 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11452  [0x1041a72bc]  tt_hint.rs:2094
+                + ! : | + ! : | + ! : | + ! 2 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 992,1004  [0x1041a49e0,0x1041a49ec]  tt_hint.rs:2133
+                + ! : | + ! : | + ! : | + ! 2 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 3056  [0x1041a51f0]  tt_hint.rs:2151
+                + ! : | + ! : | + ! : | + ! 2 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11936,11948  [0x1041a74a0,0x1041a74ac]  tt_hint.rs:2193
+                + ! : | + ! : | + ! : | + ! 2 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 5468  [0x1041a5b5c]  uint_macros.rs:0
+                + ! : | + ! : | + ! : | + ! 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 1440  [0x1041a4ba0]  index.rs:0
+                + ! : | + ! : | + ! : | + ! 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11896  [0x1041a7478]  num.rs:0
+                + ! : | + ! : | + ! : | + ! 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 5560  [0x1041a5bb8]  tt_hint.rs:1763
+                + ! : | + ! : | + ! : | + ! 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 3460  [0x1041a5384]  tt_hint.rs:1865
+                + ! : | + ! : | + ! : | + ! 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 2524  [0x1041a4fdc]  tt_hint.rs:2069
+                + ! : | + ! : | + ! : | + ! 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 10236  [0x1041a6dfc]  tt_hint.rs:2086
+                + ! : | + ! : | + ! : | + ! 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 10224  [0x1041a6df0]  tt_hint.rs:2089
+                + ! : | + ! : | + ! : | + ! 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 1028  [0x1041a4a04]  tt_hint.rs:2134
+                + ! : | + ! : | + ! : | + ! 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 1124  [0x1041a4a64]  tt_hint.rs:2163
+                + ! : | + ! : | + ! : | + ! 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 8200  [0x1041a6608]  tt_hint.rs:2189
+                + ! : | + ! : | + ! : | + ! : 1 _platform_memmove  (in libsystem_platform.dylib) + 0  [0x1a0567d60]
+                + ! : | + ! : | + ! : | + ! 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 12176  [0x1041a7590]  tt_hint.rs:2199
+                + ! : | + ! : | + ! : | + ! 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 12388  [0x1041a7664]  tt_hint.rs:2256
+                + ! : | + ! : | + ! : | + 14 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 7844,7828,...  [0x1041a64a4,0x1041a6494,...]  tt_hint.rs:2076
+                + ! : | + ! : | + ! : | + 6 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 2516  [0x1041a4fd4]  tt_hint.rs:2069
+                + ! : | + ! : | + ! : | + 6 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11540  [0x1041a7314]  tt_hint.rs:2110
+                + ! : | + ! : | + ! : | + ! 3 _RINvMsk_NtCsknDr5v74dwp_5alloc3vecINtB6_3VecxE14extend_trustedINtNtNtNtCsaHfKWZq67oM_4core4iter8adapters3map3MapINtNtB13_6copied6CopiedINtNtNtB17_5slice4iter4IterhEENvYxINtNtB17_7convert4FromhE4fromEECsb5JEbE6wdBc_13sofel_outline  (in sofel-bench) + 24  [0x1041a99e0]  mod.rs:4092
+                + ! : | + ! : | + ! : | + ! 3 _RINvMsk_NtCsknDr5v74dwp_5alloc3vecINtB6_3VecxE14extend_trustedINtNtNtNtCsaHfKWZq67oM_4core4iter8adapters3map3MapINtNtB13_6copied6CopiedINtNtNtB17_5slice4iter4IterhEENvYxINtNtB17_7convert4FromhE4fromEECsb5JEbE6wdBc_13sofel_outline  (in sofel-bench) + 124  [0x1041a9a44]  mod.rs:4097
+                + ! : | + ! : | + ! : | + 5 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 216,224  [0x1041a46d8,0x1041a46e0]  tt_hint.rs:1427
+                + ! : | + ! : | + ! : | + 4 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11548  [0x1041a731c]  tt_hint.rs:1426
+                + ! : | + ! : | + ! : | + 4 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 352  [0x1041a4760]  tt_hint.rs:1429
+                + ! : | + ! : | + ! : | + 4 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 8088  [0x1041a6598]  tt_hint.rs:1533
+                + ! : | + ! : | + ! : | + 3 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 100,116,...  [0x1041a4664,0x1041a4674,...]  tt_hint.rs:0
+                + ! : | + ! : | + ! : | + 2 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 552  [0x1041a4828]  tt_hint.rs:1430
+                + ! : | + ! : | + ! : | + 2 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 2548  [0x1041a4ff4]  tt_hint.rs:2071
+                + ! : | + ! : | + ! : | + 2 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 12368,12388  [0x1041a7650,0x1041a7664]  tt_hint.rs:2256
+                + ! : | + ! : | + ! : | + 1 _RINvMsk_NtCsknDr5v74dwp_5alloc3vecINtB6_3VecxE14extend_trustedINtNtNtNtCsaHfKWZq67oM_4core4iter8adapters3map3MapINtNtB13_6copied6CopiedINtNtNtB17_5slice4iter4IterhEENvYxINtNtB17_7convert4FromhE4fromEECsb5JEbE6wdBc_13sofel_outline  (in sofel-bench) + 420  [0x1041a9b6c]  mod.rs:4113
+                + ! : | + ! : | + ! : | + 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11524  [0x1041a7304]  tt_hint.rs:2110
+                + ! : | + ! : | + ! : | + 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 992  [0x1041a49e0]  tt_hint.rs:2133
+                + ! : | + ! : | + ! : | + 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11936  [0x1041a74a0]  tt_hint.rs:2193
+                + ! : | + ! : | + ! : | + 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11976  [0x1041a74c8]  tt_hint.rs:2196
+                + ! : | + ! : | + ! : | +   1 _RNvNtCsb5JEbE6wdBc_13sofel_outline7tt_hint6binary  (in sofel-bench) + 0  [0x1041a9824]  tt_hint.rs:2313
+                + ! : | + ! : | + ! : | 31 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 1880,1836,...  [0x1041a4d58,0x1041a4d2c,...]  tt_hint.rs:1972
+                + ! : | + ! : | + ! : | 14 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 7848,7872,...  [0x1041a64a8,0x1041a64c0,...]  tt_hint.rs:2076
+                + ! : | + ! : | + ! : | 8 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 216  [0x1041a46d8]  tt_hint.rs:1427
+                + ! : | + ! : | + ! : | 6 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 428  [0x1041a47ac]  tt_hint.rs:1441
+                + ! : | + ! : | + ! : | 6 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11540  [0x1041a7314]  tt_hint.rs:2110
+                + ! : | + ! : | + ! : | + 4 _RINvMsk_NtCsknDr5v74dwp_5alloc3vecINtB6_3VecxE14extend_trustedINtNtNtNtCsaHfKWZq67oM_4core4iter8adapters3map3MapINtNtB13_6copied6CopiedINtNtNtB17_5slice4iter4IterhEENvYxINtNtB17_7convert4FromhE4fromEECsb5JEbE6wdBc_13sofel_outline  (in sofel-bench) + 120,40  [0x1041a9a40,0x1041a99f0]  mod.rs:4097
+                + ! : | + ! : | + ! : | + 2 _RINvMsk_NtCsknDr5v74dwp_5alloc3vecINtB6_3VecxE14extend_trustedINtNtNtNtCsaHfKWZq67oM_4core4iter8adapters3map3MapINtNtB13_6copied6CopiedINtNtNtB17_5slice4iter4IterhEENvYxINtNtB17_7convert4FromhE4fromEECsb5JEbE6wdBc_13sofel_outline  (in sofel-bench) + 24  [0x1041a99e0]  mod.rs:4092
+                + ! : | + ! : | + ! : | 5 _RINvMsk_NtCsknDr5v74dwp_5alloc3vecINtB6_3VecxE14extend_trustedINtNtNtNtCsaHfKWZq67oM_4core4iter8adapters3map3MapINtNtB13_6copied6CopiedINtNtNtB17_5slice4iter4IterhEENvYxINtNtB17_7convert4FromhE4fromEECsb5JEbE6wdBc_13sofel_outline  (in sofel-bench) + 420  [0x1041a9b6c]  mod.rs:4113
+                + ! : | + ! : | + ! : | 5 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 240  [0x1041a46f0]  tt_hint.rs:1429
+                + ! : | + ! : | + ! : | 4 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11548,11560  [0x1041a731c,0x1041a7328]  tt_hint.rs:1426
+                + ! : | + ! : | + ! : | 4 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 532,552  [0x1041a4814,0x1041a4828]  tt_hint.rs:1430
+                + ! : | + ! : | + ! : | 3 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11540  [0x1041a7314]  spec_extend.rs:0
+                + ! : | + ! : | + ! : | 3 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11920,48  [0x1041a7490,0x1041a4630]  tt_hint.rs:0
+                + ! : | + ! : | + ! : | 3 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 2564  [0x1041a5004]  tt_hint.rs:2167
+                + ! : | + ! : | + ! : | 3 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 12196  [0x1041a75a4]  tt_hint.rs:2200
+                + ! : | + ! : | + ! : | 3 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 6072,6048  [0x1041a5db8,0x1041a5da0]  tt_hint.rs:2240
+                + ! : | + ! : | + ! : | 2 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 10092  [0x1041a6d6c]  index.rs:0
+                + ! : | + ! : | + ! : | 2 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 10484  [0x1041a6ef4]  tt_hint.rs:1561
+                + ! : | + ! : | + ! : | 2 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 6796  [0x1041a608c]  tt_hint.rs:2174
+                + ! : | + ! : | + ! : | 2 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 12176  [0x1041a7590]  tt_hint.rs:2199
+                + ! : | + ! : | + ! : | 2 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 5168  [0x1041a5a30]  tt_hint.rs:2210
+                + ! : | + ! : | + ! : | 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 32  [0x1041a4620]  tt_hint.rs:1416
+                + ! : | + ! : | + ! : | 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 7016  [0x1041a6168]  tt_hint.rs:1529
+                + ! : | + ! : | + ! : | 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11020  [0x1041a710c]  tt_hint.rs:1950
+                + ! : | + ! : | + ! : | 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 10236  [0x1041a6dfc]  tt_hint.rs:2086
+                + ! : | + ! : | + ! : | 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11444  [0x1041a72b4]  tt_hint.rs:2092
+                + ! : | + ! : | + ! : | 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11976  [0x1041a74c8]  tt_hint.rs:2196
+                + ! : | + ! : | + ! : | + 1 _RNvNtCsb5JEbE6wdBc_13sofel_outline7tt_hint6binary  (in sofel-bench) + 40  [0x1041a984c]  tt_hint.rs:2326
+                + ! : | + ! : | + ! : | 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11976  [0x1041a74c8]  tt_hint.rs:2196
+                + ! : | + ! : | + ! : | 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 1108  [0x1041a4a54]  tt_hint.rs:2215
+                + ! : | + ! : | + ! : 10 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11976  [0x1041a74c8]  tt_hint.rs:2196
+                + ! : | + ! : | + ! : | 10 _RNvNtCsb5JEbE6wdBc_13sofel_outline7tt_hint6binary  (in sofel-bench) + 28,0  [0x1041a9840,0x1041a9824]  tt_hint.rs:2313
+                + ! : | + ! : | + ! : 5 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11548  [0x1041a731c]  tt_hint.rs:1426
+                + ! : | + ! : | + ! : 5 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 264,240,...  [0x1041a4708,0x1041a46f0,...]  tt_hint.rs:1429
+                + ! : | + ! : | + ! : 5 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 7872,7844  [0x1041a64c0,0x1041a64a4]  tt_hint.rs:2076
+                + ! : | + ! : | + ! : 5 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 2564  [0x1041a5004]  tt_hint.rs:2167
+                + ! : | + ! : | + ! : 3 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 10484  [0x1041a6ef4]  tt_hint.rs:1561
+                + ! : | + ! : | + ! : 3 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11540  [0x1041a7314]  tt_hint.rs:2110
+                + ! : | + ! : | + ! : | 3 _RINvMsk_NtCsknDr5v74dwp_5alloc3vecINtB6_3VecxE14extend_trustedINtNtNtNtCsaHfKWZq67oM_4core4iter8adapters3map3MapINtNtB13_6copied6CopiedINtNtNtB17_5slice4iter4IterhEENvYxINtNtB17_7convert4FromhE4fromEECsb5JEbE6wdBc_13sofel_outline  (in sofel-bench) + 40,124  [0x1041a99f0,0x1041a9a44]  mod.rs:4097
+                + ! : | + ! : | + ! : 3 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11812  [0x1041a7424]  tt_hint.rs:2123
+                + ! : | + ! : | + ! : 3 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 3024  [0x1041a51d0]  tt_hint.rs:2149
+                + ! : | + ! : | + ! : 2 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 216  [0x1041a46d8]  tt_hint.rs:1427
+                + ! : | + ! : | + ! : 2 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 532  [0x1041a4814]  tt_hint.rs:1430
+                + ! : | + ! : | + ! : 2 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 992  [0x1041a49e0]  tt_hint.rs:2133
+                + ! : | + ! : | + ! : 2 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 5900  [0x1041a5d0c]  tt_hint.rs:2240
+                + ! : | + ! : | + ! : 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 6828  [0x1041a60ac]  mod.rs:0
+                + ! : | + ! : | + ! : 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 8088  [0x1041a6598]  tt_hint.rs:1533
+                + ! : | + ! : | + ! : 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 9160  [0x1041a69c8]  tt_hint.rs:1543
+                + ! : | + ! : | + ! : 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11020  [0x1041a710c]  tt_hint.rs:1950
+                + ! : | + ! : | + ! : 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 2516  [0x1041a4fd4]  tt_hint.rs:2069
+                + ! : | + ! : | + ! : 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11504  [0x1041a72f0]  tt_hint.rs:2099
+                + ! : | + ! : | + ! : 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 1056  [0x1041a4a20]  tt_hint.rs:2140
+                + ! : | + ! : | + ! : 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11936  [0x1041a74a0]  tt_hint.rs:2193
+                + ! : | + ! : | + ! 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11524  [0x1041a7304]  tt_hint.rs:2110
+                + ! : | + ! : | + 7 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11540  [0x1041a7314]  spec_extend.rs:0
+                + ! : | + ! : | + 3 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 7900,7844  [0x1041a64dc,0x1041a64a4]  tt_hint.rs:2076
+                + ! : | + ! : | + 2 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 2524  [0x1041a4fdc]  tt_hint.rs:2069
+                + ! : | + ! : | + 2 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11504  [0x1041a72f0]  tt_hint.rs:2099
+                + ! : | + ! : | + 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11020  [0x1041a710c]  tt_hint.rs:1950
+                + ! : | + ! : | + 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11452  [0x1041a72bc]  tt_hint.rs:2094
+                + ! : | + ! : | + 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 1004  [0x1041a49ec]  tt_hint.rs:2133
+                + ! : | + ! : | 34 _RINvMs5_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB6_11Interpreter22hint_outline_with_workINtNtNtNtCsaHfKWZq67oM_4core4iter8adapters5chain5ChainINtNtB1u_3map3MapINtNtB1u_9enumerate9EnumerateNtNtCsbqScjusqOM_10sofel_read4glyf6PointsENCNvB8_11load_simples6_0EINtNtNtB1y_5array4iter8IntoIterNtNtCslAKvPbjfdQP_10sofel_geom5fixed5PointKj4_EEEB8_  (in sofel-bench) + 316  [0x1041a2e34]  tt_hint.rs:855
+                + ! : | + ! : | + 14 _RNvXs1_NtCsbqScjusqOM_10sofel_read4glyfNtB5_6PointsNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in sofel-bench) + 0  [0x104205374]  glyf.rs:376
+                + ! : | + ! : | + 11 _RNvXs1_NtCsbqScjusqOM_10sofel_read4glyfNtB5_6PointsNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in sofel-bench) + 44,84  [0x1042053a0,0x1042053c8]  glyf.rs:388
+                + ! : | + ! : | + 4 _RNvXs1_NtCsbqScjusqOM_10sofel_read4glyfNtB5_6PointsNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in sofel-bench) + 264,216,...  [0x10420547c,0x10420544c,...]  glyf.rs:391
+                + ! : | + ! : | + 1 _RNvXs1_NtCsbqScjusqOM_10sofel_read4glyfNtB5_6PointsNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in sofel-bench) + 304  [0x1042054a4]  glyf.rs:0
+                + ! : | + ! : | + 1 _RNvXs1_NtCsbqScjusqOM_10sofel_read4glyfNtB5_6PointsNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in sofel-bench) + 148  [0x104205408]  glyf.rs:380
+                + ! : | + ! : | + 1 _RNvXs1_NtCsbqScjusqOM_10sofel_read4glyfNtB5_6PointsNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in sofel-bench) + 156  [0x104205410]  glyf.rs:382
+                + ! : | + ! : | + 1 _RNvXs1_NtCsbqScjusqOM_10sofel_read4glyfNtB5_6PointsNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in sofel-bench) + 36  [0x104205398]  glyf.rs:386
+                + ! : | + ! : | + 1 _RNvXs1_NtCsbqScjusqOM_10sofel_read4glyfNtB5_6PointsNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in sofel-bench) + 328  [0x1042054bc]  glyf.rs:396
+                + ! : | + ! : | 23 _RINvMs5_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB6_11Interpreter22hint_outline_with_workINtNtNtNtCsaHfKWZq67oM_4core4iter8adapters5chain5ChainINtNtB1u_3map3MapINtNtB1u_9enumerate9EnumerateNtNtCsbqScjusqOM_10sofel_read4glyf6PointsENCNvB8_11load_simples6_0EINtNtNtB1y_5array4iter8IntoIterNtNtCslAKvPbjfdQP_10sofel_geom5fixed5PointKj4_EEEB8_  (in sofel-bench) + 556,292,...  [0x1041a2f24,0x1041a2e1c,...]  tt_hint.rs:855
+                + ! : | + ! : | 5 _RNvMs5_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_11Interpreter21finish_hint_with_work  (in sofel-bench) + 892,1760  [0x1041a357c,0x1041a38e0]  tt_hint.rs:903
+                + ! : | + ! : | 4 _RNvMs5_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_11Interpreter21finish_hint_with_work  (in sofel-bench) + 352  [0x1041a3360]  tt_hint.rs:903
+                + ! : | + ! : | + 4 _platform_memmove  (in libsystem_platform.dylib) + 180,144  [0x1a0567e14,0x1a0567df0]
+                + ! : | + ! : | 2 _RNvMs5_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_11Interpreter21finish_hint_with_work  (in sofel-bench) + 2696  [0x1041a3c88]  tt_hint.rs:906
+                + ! : | + ! : | 2 _RNvMs5_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_11Interpreter21finish_hint_with_work  (in sofel-bench) + 2896  [0x1041a3d50]  tt_hint.rs:917
+                + ! : | + ! : | 1 _RINvMs5_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB6_11Interpreter22hint_outline_with_workINtNtNtNtCsaHfKWZq67oM_4core4iter8adapters5chain5ChainINtNtB1u_3map3MapINtNtB1u_9enumerate9EnumerateNtNtCsbqScjusqOM_10sofel_read4glyf6PointsENCNvB8_11load_simples6_0EINtNtNtB1y_5array4iter8IntoIterNtNtCslAKvPbjfdQP_10sofel_geom5fixed5PointKj4_EEEB8_  (in sofel-bench) + 756  [0x1041a2fec]  tt_hint.rs:860
+                + ! : | + ! : | 1 _RNvMs5_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_11Interpreter21finish_hint_with_work  (in sofel-bench) + 2876  [0x1041a3d3c]  tt_hint.rs:930
+                + ! : | + ! : | 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 12396  [0x1041a766c]  tt_hint.rs:2256
+                + ! : | + ! : 22 _RNvCsb5JEbE6wdBc_13sofel_outline11load_simple  (in sofel-bench) + 492  [0x1041a1dec]  lib.rs:1754
+                + ! : | + ! : | 7 _RNvXs1_NtCsbqScjusqOM_10sofel_read4glyfNtB5_6PointsNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in sofel-bench) + 44,188,...  [0x1042053a0,0x104205430,...]  glyf.rs:388
+                + ! : | + ! : | 6 _RNvXs1_NtCsbqScjusqOM_10sofel_read4glyfNtB5_6PointsNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in sofel-bench) + 256  [0x104205474]  glyf.rs:391
+                + ! : | + ! : | 4 _RNvXs1_NtCsbqScjusqOM_10sofel_read4glyfNtB5_6PointsNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in sofel-bench) + 8  [0x10420537c]  glyf.rs:376
+                + ! : | + ! : | 2 _RNvXs1_NtCsbqScjusqOM_10sofel_read4glyfNtB5_6PointsNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in sofel-bench) + 120,148  [0x1042053ec,0x104205408]  glyf.rs:380
+                + ! : | + ! : | 2 _RNvXs1_NtCsbqScjusqOM_10sofel_read4glyfNtB5_6PointsNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in sofel-bench) + 156  [0x104205410]  glyf.rs:382
+                + ! : | + ! : | 1 _RNvXs1_NtCsbqScjusqOM_10sofel_read4glyfNtB5_6PointsNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in sofel-bench) + 348  [0x1042054d0]  glyf.rs:0
+                + ! : | + ! : 14 _RNvCsb5JEbE6wdBc_13sofel_outline11load_simple  (in sofel-bench) + 3156  [0x1041a2854]  lib.rs:1846
+                + ! : | + ! : | 7 _RNvMs1_Csb5JEbE6wdBc_13sofel_outlineNtB5_7Context16program_phantoms  (in sofel-bench) + 360  [0x1041a2c7c]  lib.rs:415
+                + ! : | + ! : | + 6 _RNvMsd_NtCsgM3HCEIPV1J_10sofel_font3varNtB5_8Instance31ft_v_advance_before_gvar_cached  (in sofel-bench) + 868,872,...  [0x104172224,0x104172228,...]  var.rs:2529
+                + ! : | + ! : | + 1 _RNvMsd_NtCsgM3HCEIPV1J_10sofel_font3varNtB5_8Instance31ft_v_advance_before_gvar_cached  (in sofel-bench) + 156  [0x104171f5c]  var.rs:2528
+                + ! : | + ! : | 5 _RNvMs1_Csb5JEbE6wdBc_13sofel_outlineNtB5_7Context16program_phantoms  (in sofel-bench) + 324  [0x1041a2c58]  lib.rs:415
+                + ! : | + ! : | + 5 _RNvMsd_NtCsgM3HCEIPV1J_10sofel_font3varNtB5_8Instance19ft_top_side_bearing  (in sofel-bench) + 60,116  [0x104171bd0,0x104171c08]  var.rs:2392
+                + ! : | + ! : | 2 _RNvMs1_Csb5JEbE6wdBc_13sofel_outlineNtB5_7Context16program_phantoms  (in sofel-bench) + 80  [0x1041a2b64]  lib.rs:415
+                + ! : | + ! : 11 _RNvCsb5JEbE6wdBc_13sofel_outline11load_simple  (in sofel-bench) + 180  [0x1041a1cb4]  lib.rs:1744
+                + ! : | + ! : | 4 _RNvNtCsbqScjusqOM_10sofel_read4glyf12parse_simple  (in sofel-bench) + 392  [0x1041e7e48]  glyf.rs:266
+                + ! : | + ! : | 3 _RNvNtCsbqScjusqOM_10sofel_read4glyf12parse_simple  (in sofel-bench) + 336  [0x1041e7e10]  glyf.rs:0
+                + ! : | + ! : | 3 _RNvNtCsbqScjusqOM_10sofel_read4glyf12parse_simple  (in sofel-bench) + 428  [0x1041e7e6c]  glyf.rs:256
+                + ! : | + ! : | 1 _RNvNtCsbqScjusqOM_10sofel_read4glyf12parse_simple  (in sofel-bench) + 412  [0x1041e7e5c]  glyf.rs:253
+                + ! : | + ! : 7 _RNvCsb5JEbE6wdBc_13sofel_outline11load_simple  (in sofel-bench) + 588  [0x1041a1e4c]  lib.rs:1755
+                + ! : | + ! : 3 _RNvCsb5JEbE6wdBc_13sofel_outline11load_simple  (in sofel-bench) + 476,624  [0x1041a1ddc,0x1041a1e70]  lib.rs:1761
+                + ! : | + ! : 1 _RNvCsb5JEbE6wdBc_13sofel_outline11load_simple  (in sofel-bench) + 3088  [0x1041a2810]  lib.rs:1844
+                + ! : | + ! : 1 _RNvCsb5JEbE6wdBc_13sofel_outline11load_simple  (in sofel-bench) + 3148  [0x1041a284c]  lib.rs:1846
+                + ! : | + ! 226 _RNvCsb5JEbE6wdBc_13sofel_outline10load_glyph  (in sofel-bench) + 2572  [0x1041a1434]  lib.rs:1687
+                + ! : | + ! : 225 _RNvCsb5JEbE6wdBc_13sofel_outline14load_composite  (in sofel-bench) + 1876  [0x10419f998]  lib.rs:1982
+                + ! : | + ! : | 225 _RNvCsb5JEbE6wdBc_13sofel_outline10load_glyph  (in sofel-bench) + 2536  [0x1041a1410]  lib.rs:0
+                + ! : | + ! : |   217 _RNvCsb5JEbE6wdBc_13sofel_outline11load_simple  (in sofel-bench) + 3440  [0x1041a2970]  lib.rs:1871
+                + ! : | + ! : |   + 210 _RNvMs5_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_11Interpreter21finish_hint_with_work  (in sofel-bench) + 1916  [0x1041a397c]  tt_hint.rs:903
+                + ! : | + ! : |   + ! 210 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 10200  [0x1041a6dd8]  tt_hint.rs:2087
+                + ! : | + ! : |   + !   209 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 10200  [0x1041a6dd8]  tt_hint.rs:2087
+                + ! : | + ! : |   + !   : 202 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 10200  [0x1041a6dd8]  tt_hint.rs:2087
+                + ! : | + ! : |   + !   : | 186 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 10200  [0x1041a6dd8]  tt_hint.rs:2087
+                + ! : | + ! : |   + !   : | + 170 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 10200  [0x1041a6dd8]  tt_hint.rs:2087
+                + ! : | + ! : |   + !   : | + ! 49 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 10200  [0x1041a6dd8]  tt_hint.rs:2087
+                + ! : | + ! : |   + !   : | + ! : 18 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 10200  [0x1041a6dd8]  tt_hint.rs:2087
+                + ! : | + ! : |   + !   : | + ! : | 9 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 10200  [0x1041a6dd8]  tt_hint.rs:2087
+                + ! : | + ! : |   + !   : | + ! : | + 4 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 216  [0x1041a46d8]  tt_hint.rs:1427
+                + ! : | + ! : |   + !   : | + ! : | + 4 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11976  [0x1041a74c8]  tt_hint.rs:2196
+                + ! : | + ! : |   + !   : | + ! : | + ! 4 _RNvNtCsb5JEbE6wdBc_13sofel_outline7tt_hint6binary  (in sofel-bench) + 0  [0x1041a9824]  tt_hint.rs:2313
+                + ! : | + ! : |   + !   : | + ! : | + 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 344  [0x1041a4758]  tt_hint.rs:1429
+                + ! : | + ! : |   + !   : | + ! : | 2 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 7016  [0x1041a6168]  tt_hint.rs:1529
+                + ! : | + ! : |   + !   : | + ! : | 2 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 7872  [0x1041a64c0]  tt_hint.rs:2076
+                + ! : | + ! : |   + !   : | + ! : | 2 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11444  [0x1041a72b4]  tt_hint.rs:2092
+                + ! : | + ! : |   + !   : | + ! : | 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 224  [0x1041a46e0]  tt_hint.rs:1427
+                + ! : | + ! : |   + !   : | + ! : | 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 264  [0x1041a4708]  tt_hint.rs:1429
+                + ! : | + ! : |   + !   : | + ! : | 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 5688  [0x1041a5c38]  tt_hint.rs:1772
+                + ! : | + ! : |   + !   : | + ! : |   1 _RNvNtCsb5JEbE6wdBc_13sofel_outline7tt_hint10move_point  (in sofel-bench) + 24  [0x1041a797c]  tt_hint.rs:522
+                + ! : | + ! : |   + !   : | + ! : 9 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 344,240,...  [0x1041a4758,0x1041a46f0,...]  tt_hint.rs:1429
+                + ! : | + ! : |   + !   : | + ! : 4 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 5208  [0x1041a5a58]  tt_hint.rs:2211
+                + ! : | + ! : |   + !   : | + ! : | 4 _RNvNtCsb5JEbE6wdBc_13sofel_outline7tt_hint10skip_block  (in sofel-bench) + 148,140  [0x1041a97d8,0x1041a97d0]  tt_hint.rs:277
+                + ! : | + ! : |   + !   : | + ! : 3 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 9160  [0x1041a69c8]  tt_hint.rs:1543
+                + ! : | + ! : |   + !   : | + ! : 3 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11976  [0x1041a74c8]  tt_hint.rs:2196
+                + ! : | + ! : |   + !   : | + ! : | 3 _RNvNtCsb5JEbE6wdBc_13sofel_outline7tt_hint6binary  (in sofel-bench) + 176,336  [0x1041a98d4,0x1041a9974]  tt_hint.rs:0
+                + ! : | + ! : |   + !   : | + ! : 2 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 216  [0x1041a46d8]  tt_hint.rs:1427
+                + ! : | + ! : |   + !   : | + ! : 2 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 428  [0x1041a47ac]  tt_hint.rs:1441
+                + ! : | + ! : |   + !   : | + ! : 2 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11936  [0x1041a74a0]  tt_hint.rs:2193
+                + ! : | + ! : |   + !   : | + ! : 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11560  [0x1041a7328]  tt_hint.rs:1426
+                + ! : | + ! : |   + !   : | + ! : 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 10484  [0x1041a6ef4]  tt_hint.rs:1561
+                + ! : | + ! : |   + !   : | + ! : 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 7732  [0x1041a6434]  tt_hint.rs:1883
+                + ! : | + ! : |   + !   : | + ! : 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 10404  [0x1041a6ea4]  tt_hint.rs:1884
+                + ! : | + ! : |   + !   : | + ! : 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 7860  [0x1041a64b4]  tt_hint.rs:2076
+                + ! : | + ! : |   + !   : | + ! : 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 6048  [0x1041a5da0]  tt_hint.rs:2240
+                + ! : | + ! : |   + !   : | + ! 27 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 264,348,...  [0x1041a4708,0x1041a475c,...]  tt_hint.rs:1429
+                + ! : | + ! : |   + !   : | + ! 15 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 428  [0x1041a47ac]  tt_hint.rs:1441
+                + ! : | + ! : |   + !   : | + ! 13 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11540  [0x1041a7314]  tt_hint.rs:2110
+                + ! : | + ! : |   + !   : | + ! : 8 _RINvMsk_NtCsknDr5v74dwp_5alloc3vecINtB6_3VecxE14extend_trustedINtNtNtNtCsaHfKWZq67oM_4core4iter8adapters3map3MapINtNtB13_6copied6CopiedINtNtNtB17_5slice4iter4IterhEENvYxINtNtB17_7convert4FromhE4fromEECsb5JEbE6wdBc_13sofel_outline  (in sofel-bench) + 120,124  [0x1041a9a40,0x1041a9a44]  mod.rs:4097
+                + ! : | + ! : |   + !   : | + ! : 5 _RINvMsk_NtCsknDr5v74dwp_5alloc3vecINtB6_3VecxE14extend_trustedINtNtNtNtCsaHfKWZq67oM_4core4iter8adapters3map3MapINtNtB13_6copied6CopiedINtNtNtB17_5slice4iter4IterhEENvYxINtNtB17_7convert4FromhE4fromEECsb5JEbE6wdBc_13sofel_outline  (in sofel-bench) + 24  [0x1041a99e0]  mod.rs:4092
+                + ! : | + ! : |   + !   : | + ! 12 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11548,11556  [0x1041a731c,0x1041a7324]  tt_hint.rs:1426
+                + ! : | + ! : |   + !   : | + ! 8 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 552,532  [0x1041a4828,0x1041a4814]  tt_hint.rs:1430
+                + ! : | + ! : |   + !   : | + ! 5 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 5208  [0x1041a5a58]  tt_hint.rs:2211
+                + ! : | + ! : |   + !   : | + ! : 5 _RNvNtCsb5JEbE6wdBc_13sofel_outline7tt_hint10skip_block  (in sofel-bench) + 140,56  [0x1041a97d0,0x1041a977c]  tt_hint.rs:277
+                + ! : | + ! : |   + !   : | + ! 4 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 216  [0x1041a46d8]  tt_hint.rs:1427
+                + ! : | + ! : |   + !   : | + ! 4 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 7016  [0x1041a6168]  tt_hint.rs:1529
+                + ! : | + ! : |   + !   : | + ! 4 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 2564  [0x1041a5004]  tt_hint.rs:2167
+                + ! : | + ! : |   + !   : | + ! 3 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11896  [0x1041a7478]  num.rs:0
+                + ! : | + ! : |   + !   : | + ! 3 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 9160  [0x1041a69c8]  tt_hint.rs:1543
+                + ! : | + ! : |   + !   : | + ! 3 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11976  [0x1041a74c8]  tt_hint.rs:2196
+                + ! : | + ! : |   + !   : | + ! : 3 _RNvNtCsb5JEbE6wdBc_13sofel_outline7tt_hint6binary  (in sofel-bench) + 0,28  [0x1041a9824,0x1041a9840]  tt_hint.rs:2313
+                + ! : | + ! : |   + !   : | + ! 2 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 10484  [0x1041a6ef4]  tt_hint.rs:1561
+                + ! : | + ! : |   + !   : | + ! 2 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11500,11504  [0x1041a72ec,0x1041a72f0]  tt_hint.rs:2099
+                + ! : | + ! : |   + !   : | + ! 2 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11812  [0x1041a7424]  tt_hint.rs:2123
+                + ! : | + ! : |   + !   : | + ! 2 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 6820  [0x1041a60a4]  tt_hint.rs:2158
+                + ! : | + ! : |   + !   : | + ! 2 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 2628  [0x1041a5044]  tt_hint.rs:2172
+                + ! : | + ! : |   + !   : | + ! : 2 _platform_memmove  (in libsystem_platform.dylib) + 0  [0x1a0567d60]
+                + ! : | + ! : |   + !   : | + ! 1 _RINvMsk_NtCsknDr5v74dwp_5alloc3vecINtB6_3VecxE14extend_trustedINtNtNtNtCsaHfKWZq67oM_4core4iter8adapters3map3MapINtNtB13_6copied6CopiedINtNtNtB17_5slice4iter4IterhEENvYxINtNtB17_7convert4FromhE4fromEECsb5JEbE6wdBc_13sofel_outline  (in sofel-bench) + 420  [0x1041a9b6c]  mod.rs:4113
+                + ! : | + ! : |   + !   : | + ! 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 12100  [0x1041a7544]  tt_hint.rs:0
+                + ! : | + ! : |   + !   : | + ! 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 5688  [0x1041a5c38]  tt_hint.rs:1772
+                + ! : | + ! : |   + !   : | + ! : 1 _RNvNtCsb5JEbE6wdBc_13sofel_outline7tt_hint10move_point  (in sofel-bench) + 296  [0x1041a7a8c]  tt_hint.rs:531
+                + ! : | + ! : |   + !   : | + ! 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 4940  [0x1041a594c]  tt_hint.rs:1852
+                + ! : | + ! : |   + !   : | + ! 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11020  [0x1041a710c]  tt_hint.rs:1950
+                + ! : | + ! : |   + !   : | + ! 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 10236  [0x1041a6dfc]  tt_hint.rs:2086
+                + ! : | + ! : |   + !   : | + ! 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 10188  [0x1041a6dcc]  tt_hint.rs:2087
+                + ! : | + ! : |   + !   : | + ! 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11444  [0x1041a72b4]  tt_hint.rs:2092
+                + ! : | + ! : |   + !   : | + ! 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 1004  [0x1041a49ec]  tt_hint.rs:2133
+                + ! : | + ! : |   + !   : | + ! 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 3068  [0x1041a51fc]  tt_hint.rs:2153
+                + ! : | + ! : |   + !   : | + 11 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 344,264  [0x1041a4758,0x1041a4708]  tt_hint.rs:1429
+                + ! : | + ! : |   + !   : | + 2 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 7524,7824  [0x1041a6364,0x1041a6490]  tt_hint.rs:2076
+                + ! : | + ! : |   + !   : | + 1 _RINvMsk_NtCsknDr5v74dwp_5alloc3vecINtB6_3VecxE14extend_trustedINtNtNtNtCsaHfKWZq67oM_4core4iter8adapters3map3MapINtNtB13_6copied6CopiedINtNtNtB17_5slice4iter4IterhEENvYxINtNtB17_7convert4FromhE4fromEECsb5JEbE6wdBc_13sofel_outline  (in sofel-bench) + 420  [0x1041a9b6c]  mod.rs:4113
+                + ! : | + ! : |   + !   : | + 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11548  [0x1041a731c]  tt_hint.rs:1426
+                + ! : | + ! : |   + !   : | + 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 12388  [0x1041a7664]  tt_hint.rs:2256
+                + ! : | + ! : |   + !   : | 5 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 240,264  [0x1041a46f0,0x1041a4708]  tt_hint.rs:1429
+                + ! : | + ! : |   + !   : | 3 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11504  [0x1041a72f0]  tt_hint.rs:2099
+                + ! : | + ! : |   + !   : | 3 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11540  [0x1041a7314]  tt_hint.rs:2110
+                + ! : | + ! : |   + !   : | + 3 _RINvMsk_NtCsknDr5v74dwp_5alloc3vecINtB6_3VecxE14extend_trustedINtNtNtNtCsaHfKWZq67oM_4core4iter8adapters3map3MapINtNtB13_6copied6CopiedINtNtNtB17_5slice4iter4IterhEENvYxINtNtB17_7convert4FromhE4fromEECsb5JEbE6wdBc_13sofel_outline  (in sofel-bench) + 140  [0x1041a9a54]  mod.rs:4097
+                + ! : | + ! : |   + !   : | 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 428  [0x1041a47ac]  tt_hint.rs:1441
+                + ! : | + ! : |   + !   : | 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 9160  [0x1041a69c8]  tt_hint.rs:1543
+                + ! : | + ! : |   + !   : | 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11020  [0x1041a710c]  tt_hint.rs:1950
+                + ! : | + ! : |   + !   : | 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 1600  [0x1041a4c40]  tt_hint.rs:1970
+                + ! : | + ! : |   + !   : | 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 4516  [0x1041a57a4]  tt_hint.rs:2221
+                + ! : | + ! : |   + !   : 4 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 2576  [0x1041a5010]  tt_hint.rs:2169
+                + ! : | + ! : |   + !   : 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 552  [0x1041a4828]  tt_hint.rs:1430
+                + ! : | + ! : |   + !   : 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11524  [0x1041a7304]  tt_hint.rs:2110
+                + ! : | + ! : |   + !   : 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11976  [0x1041a74c8]  tt_hint.rs:2196
+                + ! : | + ! : |   + !   :   1 _RNvNtCsb5JEbE6wdBc_13sofel_outline7tt_hint6binary  (in sofel-bench) + 328  [0x1041a996c]  tt_hint.rs:2322
+                + ! : | + ! : |   + !   1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 7976  [0x1041a6528]  tt_hint.rs:0
+                + ! : | + ! : |   + 3 _RNvMs5_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_11Interpreter21finish_hint_with_work  (in sofel-bench) + 2396  [0x1041a3b5c]  tt_hint.rs:908
+                + ! : | + ! : |   + 1 _RINvMs5_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB6_11Interpreter22hint_outline_with_workINtNtNtNtCsaHfKWZq67oM_4core4iter8adapters5chain5ChainINtNtB1u_3map3MapINtNtB1u_9enumerate9EnumerateNtNtCsbqScjusqOM_10sofel_read4glyf6PointsENCNvB8_11load_simples6_0EINtNtNtB1y_5array4iter8IntoIterNtNtCslAKvPbjfdQP_10sofel_geom5fixed5PointKj4_EEEB8_  (in sofel-bench) + 316  [0x1041a2e34]  tt_hint.rs:855
+                + ! : | + ! : |   + ! 1 _RNvXs1_NtCsbqScjusqOM_10sofel_read4glyfNtB5_6PointsNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in sofel-bench) + 208  [0x104205444]  glyf.rs:389
+                + ! : | + ! : |   + 1 _RINvMs5_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB6_11Interpreter22hint_outline_with_workINtNtNtNtCsaHfKWZq67oM_4core4iter8adapters5chain5ChainINtNtB1u_3map3MapINtNtB1u_9enumerate9EnumerateNtNtCsbqScjusqOM_10sofel_read4glyf6PointsENCNvB8_11load_simples6_0EINtNtNtB1y_5array4iter8IntoIterNtNtCslAKvPbjfdQP_10sofel_geom5fixed5PointKj4_EEEB8_  (in sofel-bench) + 276  [0x1041a2e0c]  tt_hint.rs:855
+                + ! : | + ! : |   + 1 _RNvMs5_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_11Interpreter21finish_hint_with_work  (in sofel-bench) + 1596  [0x1041a383c]  tt_hint.rs:903
+                + ! : | + ! : |   + ! 1 _platform_memmove  (in libsystem_platform.dylib) + 180  [0x1a0567e14]
+                + ! : | + ! : |   + 1 _RNvMs5_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_11Interpreter21finish_hint_with_work  (in sofel-bench) + 2696  [0x1041a3c88]  tt_hint.rs:906
+                + ! : | + ! : |   4 _RNvCsb5JEbE6wdBc_13sofel_outline11load_simple  (in sofel-bench) + 492  [0x1041a1dec]  lib.rs:1754
+                + ! : | + ! : |   + 3 _RNvXs1_NtCsbqScjusqOM_10sofel_read4glyfNtB5_6PointsNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in sofel-bench) + 264  [0x10420547c]  glyf.rs:391
+                + ! : | + ! : |   + 1 _RNvXs1_NtCsbqScjusqOM_10sofel_read4glyfNtB5_6PointsNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in sofel-bench) + 348  [0x1042054d0]  glyf.rs:0
+                + ! : | + ! : |   3 _RNvCsb5JEbE6wdBc_13sofel_outline11load_simple  (in sofel-bench) + 3156  [0x1041a2854]  lib.rs:1846
+                + ! : | + ! : |   + 3 _RNvMs1_Csb5JEbE6wdBc_13sofel_outlineNtB5_7Context16program_phantoms  (in sofel-bench) + 360  [0x1041a2c7c]  lib.rs:415
+                + ! : | + ! : |   +   2 _RNvMsd_NtCsgM3HCEIPV1J_10sofel_font3varNtB5_8Instance31ft_v_advance_before_gvar_cached  (in sofel-bench) + 916  [0x104172254]  var.rs:2529
+                + ! : | + ! : |   +   1 _RNvMsd_NtCsgM3HCEIPV1J_10sofel_font3varNtB5_8Instance31ft_v_advance_before_gvar_cached  (in sofel-bench) + 232  [0x104171fa8]  var.rs:2528
+                + ! : | + ! : |   1 _RNvCsb5JEbE6wdBc_13sofel_outline11load_simple  (in sofel-bench) + 180  [0x1041a1cb4]  lib.rs:1744
+                + ! : | + ! : |     1 _RNvNtCsbqScjusqOM_10sofel_read4glyf12parse_simple  (in sofel-bench) + 392  [0x1041e7e48]  glyf.rs:266
+                + ! : | + ! : 1 _RNvCsb5JEbE6wdBc_13sofel_outline14load_composite  (in sofel-bench) + 3608  [0x1041a005c]  lib.rs:2025
+                + ! : | + ! :   1 _RNvMs5_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_11Interpreter24hint_composite_with_work  (in sofel-bench) + 180  [0x1041a0878]  tt_hint.rs:827
+                + ! : | + ! 4 _RNvCsb5JEbE6wdBc_13sofel_outline10load_glyph  (in sofel-bench) + 448  [0x1041a0be8]  lib.rs:0
+                + ! : | + ! 3 _RNvCsb5JEbE6wdBc_13sofel_outline10load_glyph  (in sofel-bench) + 2444  [0x1041a13b4]  lib.rs:1681
+                + ! : | + ! : 3 _RNvMs1_Csb5JEbE6wdBc_13sofel_outlineNtB5_7Context16program_phantoms  (in sofel-bench) + 412  [0x1041a2cb0]  lib.rs:417
+                + ! : | + ! :   3 _RNvMs1_Csb5JEbE6wdBc_13sofel_outlineNtB5_7Context16program_phantoms  (in sofel-bench) + 412  [0x1041a2cb0]  lib.rs:417
+                + ! : | + ! :     3 _RNvMsd_NtCsgM3HCEIPV1J_10sofel_font3varNtB5_8Instance31ft_h_advance_before_gvar_cached  (in sofel-bench) + 44  [0x1041712ac]  var.rs:2282
+                + ! : | + ! 2 _RNvCsb5JEbE6wdBc_13sofel_outline10load_glyph  (in sofel-bench) + 268,308  [0x1041a0b34,0x1041a0b5c]  lib.rs:1633
+                + ! : | + 26 _RNvCsb5JEbE6wdBc_13sofel_outline14load_composite  (in sofel-bench) + 3608  [0x1041a005c]  lib.rs:2025
+                + ! : | + ! 25 _RNvMs5_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_11Interpreter24hint_composite_with_work  (in sofel-bench) + 580  [0x1041a0a08]  tt_hint.rs:836
+                + ! : | + ! : 24 _RNvMs5_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_11Interpreter21finish_hint_with_work  (in sofel-bench) + 1916  [0x1041a397c]  tt_hint.rs:903
+                + ! : | + ! : | 22 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 10200  [0x1041a6dd8]  tt_hint.rs:2087
+                + ! : | + ! : | + 9 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 10200  [0x1041a6dd8]  tt_hint.rs:2087
+                + ! : | + ! : | + ! 5 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 4288  [0x1041a56c0]  tt_hint.rs:1646
+                + ! : | + ! : | + ! 2 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 276,352  [0x1041a4714,0x1041a4760]  tt_hint.rs:1429
+                + ! : | + ! : | + ! 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 4332  [0x1041a56ec]  tt_hint.rs:0
+                + ! : | + ! : | + ! 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 12368  [0x1041a7650]  tt_hint.rs:2256
+                + ! : | + ! : | + 5 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11896  [0x1041a7478]  num.rs:0
+                + ! : | + ! : | + 3 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 7872  [0x1041a64c0]  tt_hint.rs:2076
+                + ! : | + ! : | + 2 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 7016  [0x1041a6168]  tt_hint.rs:1529
+                + ! : | + ! : | + 2 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11540  [0x1041a7314]  tt_hint.rs:2110
+                + ! : | + ! : | + ! 1 _RINvMsk_NtCsknDr5v74dwp_5alloc3vecINtB6_3VecxE14extend_trustedINtNtNtNtCsaHfKWZq67oM_4core4iter8adapters3map3MapINtNtB13_6copied6CopiedINtNtNtB17_5slice4iter4IterhEENvYxINtNtB17_7convert4FromhE4fromEECsb5JEbE6wdBc_13sofel_outline  (in sofel-bench) + 0  [0x1041a99c8]  mod.rs:4083
+                + ! : | + ! : | + ! 1 _RINvMsk_NtCsknDr5v74dwp_5alloc3vecINtB6_3VecxE14extend_trustedINtNtNtNtCsaHfKWZq67oM_4core4iter8adapters3map3MapINtNtB13_6copied6CopiedINtNtNtB17_5slice4iter4IterhEENvYxINtNtB17_7convert4FromhE4fromEECsb5JEbE6wdBc_13sofel_outline  (in sofel-bench) + 124  [0x1041a9a44]  mod.rs:4097
+                + ! : | + ! : | + 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 5208  [0x1041a5a58]  tt_hint.rs:2211
+                + ! : | + ! : | +   1 _RNvNtCsb5JEbE6wdBc_13sofel_outline7tt_hint10skip_block  (in sofel-bench) + 140  [0x1041a97d0]  tt_hint.rs:277
+                + ! : | + ! : | 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 216  [0x1041a46d8]  tt_hint.rs:1427
+                + ! : | + ! : | 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 352  [0x1041a4760]  tt_hint.rs:1429
+                + ! : | + ! : 1 _RNvMs5_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_11Interpreter21finish_hint_with_work  (in sofel-bench) + 188  [0x1041a32bc]  tt_hint.rs:903
+                + ! : | + ! 1 _RNvMs5_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_11Interpreter24hint_composite_with_work  (in sofel-bench) + 176  [0x1041a0874]  tt_hint.rs:827
+                + ! : | + 6 _RNvCsb5JEbE6wdBc_13sofel_outline14load_composite  (in sofel-bench) + 384  [0x10419f3c4]  lib.rs:1909
+                + ! : | + ! 5 _RNvXs4_NtCsbqScjusqOM_10sofel_read4glyfNtB5_10ComponentsNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in sofel-bench) + 148  [0x1041e796c]  glyf.rs:537
+                + ! : | + ! 1 _RNvXs4_NtCsbqScjusqOM_10sofel_read4glyfNtB5_10ComponentsNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in sofel-bench) + 352  [0x1041e7a38]  glyf.rs:532
+                + ! : | + 1 _RNvCsb5JEbE6wdBc_13sofel_outline14load_composite  (in sofel-bench) + 3632  [0x1041a0074]  lib.rs:0
+                + ! : | + 1 _RNvCsb5JEbE6wdBc_13sofel_outline14load_composite  (in sofel-bench) + 1580  [0x10419f870]  lib.rs:1966
+                + ! : | 1031 _RNvCsb5JEbE6wdBc_13sofel_outline10load_glyph  (in sofel-bench) + 2536  [0x1041a1410]  lib.rs:0
+                + ! : | + 996 _RNvCsb5JEbE6wdBc_13sofel_outline11load_simple  (in sofel-bench) + 3440  [0x1041a2970]  lib.rs:1871
+                + ! : | + ! 973 _RNvMs5_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_11Interpreter21finish_hint_with_work  (in sofel-bench) + 1916  [0x1041a397c]  tt_hint.rs:903
+                + ! : | + ! : 969 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 10200  [0x1041a6dd8]  tt_hint.rs:2087
+                + ! : | + ! : | 964 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 10200  [0x1041a6dd8]  tt_hint.rs:2087
+                + ! : | + ! : | + 934 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 10200  [0x1041a6dd8]  tt_hint.rs:2087
+                + ! : | + ! : | + ! 888 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 10200  [0x1041a6dd8]  tt_hint.rs:2087
+                + ! : | + ! : | + ! : 857 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 10200  [0x1041a6dd8]  tt_hint.rs:2087
+                + ! : | + ! : | + ! : | 340 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 10200  [0x1041a6dd8]  tt_hint.rs:2087
+                + ! : | + ! : | + ! : | + 114 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 10200  [0x1041a6dd8]  tt_hint.rs:2087
+                + ! : | + ! : | + ! : | + ! 58 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 10200  [0x1041a6dd8]  tt_hint.rs:2087
+                + ! : | + ! : | + ! : | + ! : 23 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 240,264,...  [0x1041a46f0,0x1041a4708,...]  tt_hint.rs:1429
+                + ! : | + ! : | + ! : | + ! : 8 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11976  [0x1041a74c8]  tt_hint.rs:2196
+                + ! : | + ! : | + ! : | + ! : | 6 _RNvNtCsb5JEbE6wdBc_13sofel_outline7tt_hint6binary  (in sofel-bench) + 336  [0x1041a9974]  tt_hint.rs:0
+                + ! : | + ! : | + ! : | + ! : | 2 _RNvNtCsb5JEbE6wdBc_13sofel_outline7tt_hint6binary  (in sofel-bench) + 328  [0x1041a996c]  tt_hint.rs:2322
+                + ! : | + ! : | + ! : | + ! : 6 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11540  [0x1041a7314]  tt_hint.rs:2110
+                + ! : | + ! : | + ! : | + ! : | 6 _RINvMsk_NtCsknDr5v74dwp_5alloc3vecINtB6_3VecxE14extend_trustedINtNtNtNtCsaHfKWZq67oM_4core4iter8adapters3map3MapINtNtB13_6copied6CopiedINtNtNtB17_5slice4iter4IterhEENvYxINtNtB17_7convert4FromhE4fromEECsb5JEbE6wdBc_13sofel_outline  (in sofel-bench) + 52  [0x1041a99fc]  mod.rs:4097
+                + ! : | + ! : | + ! : | + ! : 4 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11556  [0x1041a7324]  tt_hint.rs:1426
+                + ! : | + ! : | + ! : | + ! : 3 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11896  [0x1041a7478]  num.rs:0
+                + ! : | + ! : | + ! : | + ! : 3 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 552  [0x1041a4828]  tt_hint.rs:1430
+                + ! : | + ! : | + ! : | + ! : 2 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 12368  [0x1041a7650]  tt_hint.rs:2256
+                + ! : | + ! : | + ! : | + ! : 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 10324  [0x1041a6e54]  macros.rs:0
+                + ! : | + ! : | + ! : | + ! : | 1 _RINvNtCsaHfKWZq67oM_4core3ptr9drop_glueINtNtNtNtB4_4iter8adapters3rev3RevINtNtNtCsknDr5v74dwp_5alloc3vec5drain5DrainxEEECsb5JEbE6wdBc_13sofel_outline  (in sofel-bench) + 84  [0x1041a8004]  mod.rs:848
+                + ! : | + ! : | + ! : | + ! : 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 5572  [0x1041a5bc4]  macros.rs:0
+                + ! : | + ! : | + ! : | + ! : 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 96  [0x1041a4660]  tt_hint.rs:0
+                + ! : | + ! : | + ! : | + ! : 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 216  [0x1041a46d8]  tt_hint.rs:1427
+                + ! : | + ! : | + ! : | + ! : 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 10312  [0x1041a6e48]  tt_hint.rs:1763
+                + ! : | + ! : | + ! : | + ! : 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 5688  [0x1041a5c38]  tt_hint.rs:1772
+                + ! : | + ! : | + ! : | + ! : | 1 _RNvNtCsb5JEbE6wdBc_13sofel_outline7tt_hint10move_point  (in sofel-bench) + 88  [0x1041a79bc]  tt_hint.rs:522
+                + ! : | + ! : | + ! : | + ! : 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 5680  [0x1041a5c30]  tt_hint.rs:1772
+                + ! : | + ! : | + ! : | + ! : 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11020  [0x1041a710c]  tt_hint.rs:1950
+                + ! : | + ! : | + ! : | + ! : 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11444  [0x1041a72b4]  tt_hint.rs:2092
+                + ! : | + ! : | + ! : | + ! 8 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 352,240,...  [0x1041a4760,0x1041a46f0,...]  tt_hint.rs:1429
+                + ! : | + ! : | + ! : | + ! 5 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 7016  [0x1041a6168]  tt_hint.rs:1529
+                + ! : | + ! : | + ! : | + ! 4 _RINvMsk_NtCsknDr5v74dwp_5alloc3vecINtB6_3VecxE14extend_trustedINtNtNtNtCsaHfKWZq67oM_4core4iter8adapters3map3MapINtNtB13_6copied6CopiedINtNtNtB17_5slice4iter4IterhEENvYxINtNtB17_7convert4FromhE4fromEECsb5JEbE6wdBc_13sofel_outline  (in sofel-bench) + 420  [0x1041a9b6c]  mod.rs:4113
+                + ! : | + ! : | + ! : | + ! 4 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 9160  [0x1041a69c8]  tt_hint.rs:1543
+                + ! : | + ! : | + ! : | + ! 4 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11540  [0x1041a7314]  tt_hint.rs:2110
+                + ! : | + ! : | + ! : | + ! : 4 _RINvMsk_NtCsknDr5v74dwp_5alloc3vecINtB6_3VecxE14extend_trustedINtNtNtNtCsaHfKWZq67oM_4core4iter8adapters3map3MapINtNtB13_6copied6CopiedINtNtNtB17_5slice4iter4IterhEENvYxINtNtB17_7convert4FromhE4fromEECsb5JEbE6wdBc_13sofel_outline  (in sofel-bench) + 124,52  [0x1041a9a44,0x1041a99fc]  mod.rs:4097
+                + ! : | + ! : | + ! : | + ! 4 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11976  [0x1041a74c8]  tt_hint.rs:2196
+                + ! : | + ! : | + ! : | + ! : 2 _RNvNtCsb5JEbE6wdBc_13sofel_outline7tt_hint6binary  (in sofel-bench) + 328  [0x1041a996c]  tt_hint.rs:2322
+                + ! : | + ! : | + ! : | + ! : 2 _RNvNtCsb5JEbE6wdBc_13sofel_outline7tt_hint6binary  (in sofel-bench) + 312  [0x1041a995c]  tt_hint.rs:2323
+                + ! : | + ! : | + ! : | + ! 3 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11020  [0x1041a710c]  tt_hint.rs:1950
+                + ! : | + ! : | + ! : | + ! 2 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 216  [0x1041a46d8]  tt_hint.rs:1427
+                + ! : | + ! : | + ! : | + ! 2 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 8088  [0x1041a6598]  tt_hint.rs:1533
+                + ! : | + ! : | + ! : | + ! 2 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 5508  [0x1041a5b84]  tt_hint.rs:1762
+                + ! : | + ! : | + ! : | + ! 2 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 7844,7888  [0x1041a64a4,0x1041a64d0]  tt_hint.rs:2076
+                + ! : | + ! : | + ! : | + ! 2 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 10224  [0x1041a6df0]  tt_hint.rs:2089
+                + ! : | + ! : | + ! : | + ! 2 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11812  [0x1041a7424]  tt_hint.rs:2123
+                + ! : | + ! : | + ! : | + ! 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 10324  [0x1041a6e54]  macros.rs:0
+                + ! : | + ! : | + ! : | + ! : 1 _RINvNtCsaHfKWZq67oM_4core3ptr9drop_glueINtNtNtNtB4_4iter8adapters3rev3RevINtNtNtCsknDr5v74dwp_5alloc3vec5drain5DrainxEEECsb5JEbE6wdBc_13sofel_outline  (in sofel-bench) + 84  [0x1041a8004]  mod.rs:848
+                + ! : | + ! : | + ! : | + ! 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 6828  [0x1041a60ac]  mod.rs:0
+                + ! : | + ! : | + ! : | + ! 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 168  [0x1041a46a8]  tt_hint.rs:0
+                + ! : | + ! : | + ! : | + ! 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11548  [0x1041a731c]  tt_hint.rs:1426
+                + ! : | + ! : | + ! : | + ! 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 552  [0x1041a4828]  tt_hint.rs:1430
+                + ! : | + ! : | + ! : | + ! 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 10484  [0x1041a6ef4]  tt_hint.rs:1561
+                + ! : | + ! : | + ! : | + ! 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 2516  [0x1041a4fd4]  tt_hint.rs:2069
+                + ! : | + ! : | + ! : | + ! 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 10200  [0x1041a6dd8]  tt_hint.rs:2087
+                + ! : | + ! : | + ! : | + ! 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11504  [0x1041a72f0]  tt_hint.rs:2099
+                + ! : | + ! : | + ! : | + ! 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 2628  [0x1041a5044]  tt_hint.rs:2172
+                + ! : | + ! : | + ! : | + ! : 1 _platform_memmove  (in libsystem_platform.dylib) + 0  [0x1a0567d60]
+                + ! : | + ! : | + ! : | + ! 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11948  [0x1041a74ac]  tt_hint.rs:2193
+                + ! : | + ! : | + ! : | + ! 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11976  [0x1041a74c8]  tt_hint.rs:2196
+                + ! : | + ! : | + ! : | + 41 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 352,264,...  [0x1041a4760,0x1041a4708,...]  tt_hint.rs:1429
+                + ! : | + ! : | + ! : | + 19 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 5208  [0x1041a5a58]  tt_hint.rs:2211
+                + ! : | + ! : | + ! : | + ! 10 _RNvNtCsb5JEbE6wdBc_13sofel_outline7tt_hint10skip_block  (in sofel-bench) + 140,28,...  [0x1041a97d0,0x1041a9760,...]  tt_hint.rs:277
+                + ! : | + ! : | + ! : | + ! 3 _RNvNtCsb5JEbE6wdBc_13sofel_outline7tt_hint10skip_block  (in sofel-bench) + 216  [0x1041a981c]  tt_hint.rs:0
+                + ! : | + ! : | + ! : | + ! 3 _RNvNtCsb5JEbE6wdBc_13sofel_outline7tt_hint10skip_block  (in sofel-bench) + 184  [0x1041a97fc]  tt_hint.rs:280
+                + ! : | + ! : | + ! : | + ! 2 _RNvNtCsb5JEbE6wdBc_13sofel_outline7tt_hint10skip_block  (in sofel-bench) + 0  [0x1041a9744]  tt_hint.rs:274
+                + ! : | + ! : | + ! : | + ! 1 _RNvNtCsb5JEbE6wdBc_13sofel_outline7tt_hint10skip_block  (in sofel-bench) + 220  [0x1041a9820]  tt_hint.rs:285
+                + ! : | + ! : | + ! : | + 15 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 552,532,...  [0x1041a4828,0x1041a4814,...]  tt_hint.rs:1430
+                + ! : | + ! : | + ! : | + 14 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11540  [0x1041a7314]  tt_hint.rs:2110
+                + ! : | + ! : | + ! : | + ! 11 _RINvMsk_NtCsknDr5v74dwp_5alloc3vecINtB6_3VecxE14extend_trustedINtNtNtNtCsaHfKWZq67oM_4core4iter8adapters3map3MapINtNtB13_6copied6CopiedINtNtNtB17_5slice4iter4IterhEENvYxINtNtB17_7convert4FromhE4fromEECsb5JEbE6wdBc_13sofel_outline  (in sofel-bench) + 48,40,...  [0x1041a99f8,0x1041a99f0,...]  mod.rs:4097
+                + ! : | + ! : | + ! : | + ! 3 _RINvMsk_NtCsknDr5v74dwp_5alloc3vecINtB6_3VecxE14extend_trustedINtNtNtNtCsaHfKWZq67oM_4core4iter8adapters3map3MapINtNtB13_6copied6CopiedINtNtNtB17_5slice4iter4IterhEENvYxINtNtB17_7convert4FromhE4fromEECsb5JEbE6wdBc_13sofel_outline  (in sofel-bench) + 24  [0x1041a99e0]  mod.rs:4092
+                + ! : | + ! : | + ! : | + 12 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 216,224  [0x1041a46d8,0x1041a46e0]  tt_hint.rs:1427
+                + ! : | + ! : | + ! : | + 12 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11976  [0x1041a74c8]  tt_hint.rs:2196
+                + ! : | + ! : | + ! : | + ! 4 _RNvNtCsb5JEbE6wdBc_13sofel_outline7tt_hint6binary  (in sofel-bench) + 236  [0x1041a9910]  tt_hint.rs:0
+                + ! : | + ! : | + ! : | + ! 4 _RNvNtCsb5JEbE6wdBc_13sofel_outline7tt_hint6binary  (in sofel-bench) + 28,0  [0x1041a9840,0x1041a9824]  tt_hint.rs:2313
+                + ! : | + ! : | + ! : | + ! 1 _RNvNtCsb5JEbE6wdBc_13sofel_outline7tt_hint6binary  (in sofel-bench) + 164  [0x1041a98c8]  tt_hint.rs:2314
+                + ! : | + ! : | + ! : | + ! 1 _RNvNtCsb5JEbE6wdBc_13sofel_outline7tt_hint6binary  (in sofel-bench) + 224  [0x1041a9904]  tt_hint.rs:2316
+                + ! : | + ! : | + ! : | + ! 1 _RNvNtCsb5JEbE6wdBc_13sofel_outline7tt_hint6binary  (in sofel-bench) + 328  [0x1041a996c]  tt_hint.rs:2322
+                + ! : | + ! : | + ! : | + ! 1 _RNvNtCsb5JEbE6wdBc_13sofel_outline7tt_hint6binary  (in sofel-bench) + 40  [0x1041a984c]  tt_hint.rs:2326
+                + ! : | + ! : | + ! : | + 11 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 8088  [0x1041a6598]  tt_hint.rs:1533
+                + ! : | + ! : | + ! : | + 8 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11548  [0x1041a731c]  tt_hint.rs:1426
+                + ! : | + ! : | + ! : | + 8 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 7748,7744,...  [0x1041a6444,0x1041a6440,...]  tt_hint.rs:1884
+                + ! : | + ! : | + ! : | + 8 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11976,11956  [0x1041a74c8,0x1041a74b4]  tt_hint.rs:2196
+                + ! : | + ! : | + ! : | + 6 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 10092  [0x1041a6d6c]  index.rs:0
+                + ! : | + ! : | + ! : | + 6 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11896  [0x1041a7478]  num.rs:0
+                + ! : | + ! : | + ! : | + 6 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 428  [0x1041a47ac]  tt_hint.rs:1441
+                + ! : | + ! : | + ! : | + 6 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 3988  [0x1041a5594]  tt_hint.rs:1878
+                + ! : | + ! : | + ! : | + 5 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 12388  [0x1041a7664]  tt_hint.rs:2256
+                + ! : | + ! : | + ! : | + 4 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 9160  [0x1041a69c8]  tt_hint.rs:1543
+                + ! : | + ! : | + ! : | + 4 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11812  [0x1041a7424]  tt_hint.rs:2123
+                + ! : | + ! : | + ! : | + 4 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 6820  [0x1041a60a4]  tt_hint.rs:2158
+                + ! : | + ! : | + ! : | + 4 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11948  [0x1041a74ac]  tt_hint.rs:2193
+                + ! : | + ! : | + ! : | + 3 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11020  [0x1041a710c]  tt_hint.rs:1950
+                + ! : | + ! : | + ! : | + 3 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 7844,7872  [0x1041a64a4,0x1041a64c0]  tt_hint.rs:2076
+                + ! : | + ! : | + ! : | + 3 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11524,11532  [0x1041a7304,0x1041a730c]  tt_hint.rs:2110
+                + ! : | + ! : | + ! : | + 3 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 2628  [0x1041a5044]  tt_hint.rs:2172
+                + ! : | + ! : | + ! : | + ! 3 _platform_memmove  (in libsystem_platform.dylib) + 0  [0x1a0567d60]
+                + ! : | + ! : | + ! : | + 2 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11920,12212  [0x1041a7490,0x1041a75b4]  tt_hint.rs:0
+                + ! : | + ! : | + ! : | + 2 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 7016  [0x1041a6168]  tt_hint.rs:1529
+                + ! : | + ! : | + ! : | + 2 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 10484  [0x1041a6ef4]  tt_hint.rs:1561
+                + ! : | + ! : | + ! : | + 2 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11452  [0x1041a72bc]  tt_hint.rs:2094
+                + ! : | + ! : | + ! : | + 2 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 5208  [0x1041a5a58]  tt_hint.rs:2211
+                + ! : | + ! : | + ! : | + 2 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 6004,6064  [0x1041a5d74,0x1041a5db0]  tt_hint.rs:2240
+                + ! : | + ! : | + ! : | + 1 _RINvMsk_NtCsknDr5v74dwp_5alloc3vecINtB6_3VecxE14extend_trustedINtNtNtNtCsaHfKWZq67oM_4core4iter8adapters3map3MapINtNtB13_6copied6CopiedINtNtNtB17_5slice4iter4IterhEENvYxINtNtB17_7convert4FromhE4fromEECsb5JEbE6wdBc_13sofel_outline  (in sofel-bench) + 420  [0x1041a9b6c]  mod.rs:4113
+                + ! : | + ! : | + ! : | + 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 7700  [0x1041a6414]  mod.rs:0
+                + ! : | + ! : | + ! : | + 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11540  [0x1041a7314]  spec_extend.rs:0
+                + ! : | + ! : | + ! : | + 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 5444  [0x1041a5b44]  tt_hint.rs:1758
+                + ! : | + ! : | + ! : | + 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 2536  [0x1041a4fe8]  tt_hint.rs:2069
+                + ! : | + ! : | + ! : | + 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 10156  [0x1041a6dac]  tt_hint.rs:2086
+                + ! : | + ! : | + ! : | + 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11444  [0x1041a72b4]  tt_hint.rs:2092
+                + ! : | + ! : | + ! : | + 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11504  [0x1041a72f0]  tt_hint.rs:2099
+                + ! : | + ! : | + ! : | + 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 2588  [0x1041a501c]  tt_hint.rs:2172
+                + ! : | + ! : | + ! : | 113 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 264,240,...  [0x1041a4708,0x1041a46f0,...]  tt_hint.rs:1429
+                + ! : | + ! : | + ! : | 52 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 5208  [0x1041a5a58]  tt_hint.rs:2211
+                + ! : | + ! : | + ! : | + 51 _RNvNtCsb5JEbE6wdBc_13sofel_outline7tt_hint10skip_block  (in sofel-bench) + 56,148,...  [0x1041a977c,0x1041a97d8,...]  tt_hint.rs:277
+                + ! : | + ! : | + ! : | + 1 _RNvNtCsb5JEbE6wdBc_13sofel_outline7tt_hint10skip_block  (in sofel-bench) + 184  [0x1041a97fc]  tt_hint.rs:280
+                + ! : | + ! : | + ! : | 35 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 552,532,...  [0x1041a4828,0x1041a4814,...]  tt_hint.rs:1430
+                + ! : | + ! : | + ! : | 26 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 428  [0x1041a47ac]  tt_hint.rs:1441
+                + ! : | + ! : | + ! : | 26 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 10484,10496  [0x1041a6ef4,0x1041a6f00]  tt_hint.rs:1561
+                + ! : | + ! : | + ! : | 21 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11548,11560  [0x1041a731c,0x1041a7328]  tt_hint.rs:1426
+                + ! : | + ! : | + ! : | 20 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 216,228  [0x1041a46d8,0x1041a46e4]  tt_hint.rs:1427
+                + ! : | + ! : | + ! : | 18 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11504,11500  [0x1041a72f0,0x1041a72ec]  tt_hint.rs:2099
+                + ! : | + ! : | + ! : | 17 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 2628  [0x1041a5044]  tt_hint.rs:2172
+                + ! : | + ! : | + ! : | + 11 _platform_memmove  (in libsystem_platform.dylib) + 428,436,...  [0x1a0567f0c,0x1a0567f14,...]
+                + ! : | + ! : | + ! : | + 6 DYLD-STUB$$memmove  (in sofel-bench) + 4  [0x1046e3b40]
+                + ! : | + ! : | + ! : | 15 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11524  [0x1041a7304]  tt_hint.rs:2110
+                + ! : | + ! : | + ! : | 14 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 8088  [0x1041a6598]  tt_hint.rs:1533
+                + ! : | + ! : | + ! : | 11 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11540  [0x1041a7314]  tt_hint.rs:2110
+                + ! : | + ! : | + ! : | + 7 _RINvMsk_NtCsknDr5v74dwp_5alloc3vecINtB6_3VecxE14extend_trustedINtNtNtNtCsaHfKWZq67oM_4core4iter8adapters3map3MapINtNtB13_6copied6CopiedINtNtNtB17_5slice4iter4IterhEENvYxINtNtB17_7convert4FromhE4fromEECsb5JEbE6wdBc_13sofel_outline  (in sofel-bench) + 40,48,...  [0x1041a99f0,0x1041a99f8,...]  mod.rs:4097
+                + ! : | + ! : | + ! : | + 4 _RINvMsk_NtCsknDr5v74dwp_5alloc3vecINtB6_3VecxE14extend_trustedINtNtNtNtCsaHfKWZq67oM_4core4iter8adapters3map3MapINtNtB13_6copied6CopiedINtNtNtB17_5slice4iter4IterhEENvYxINtNtB17_7convert4FromhE4fromEECsb5JEbE6wdBc_13sofel_outline  (in sofel-bench) + 24  [0x1041a99e0]  mod.rs:4092
+                + ! : | + ! : | + ! : | 10 _RINvMsk_NtCsknDr5v74dwp_5alloc3vecINtB6_3VecxE14extend_trustedINtNtNtNtCsaHfKWZq67oM_4core4iter8adapters3map3MapINtNtB13_6copied6CopiedINtNtNtB17_5slice4iter4IterhEENvYxINtNtB17_7convert4FromhE4fromEECsb5JEbE6wdBc_13sofel_outline  (in sofel-bench) + 420  [0x1041a9b6c]  mod.rs:4113
+                + ! : | + ! : | + ! : | 9 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11020  [0x1041a710c]  tt_hint.rs:1950
+                + ! : | + ! : | + ! : | 9 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11976  [0x1041a74c8]  tt_hint.rs:2196
+                + ! : | + ! : | + ! : | + 4 _RNvNtCsb5JEbE6wdBc_13sofel_outline7tt_hint6binary  (in sofel-bench) + 32,28,...  [0x1041a9844,0x1041a9840,...]  tt_hint.rs:2313
+                + ! : | + ! : | + ! : | + 3 _RNvNtCsb5JEbE6wdBc_13sofel_outline7tt_hint6binary  (in sofel-bench) + 40  [0x1041a984c]  tt_hint.rs:2326
+                + ! : | + ! : | + ! : | + 2 _RNvNtCsb5JEbE6wdBc_13sofel_outline7tt_hint6binary  (in sofel-bench) + 336  [0x1041a9974]  tt_hint.rs:0
+                + ! : | + ! : | + ! : | 8 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 6848,108,...  [0x1041a60c0,0x1041a466c,...]  tt_hint.rs:0
+                + ! : | + ! : | + ! : | 8 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 7016  [0x1041a6168]  tt_hint.rs:1529
+                + ! : | + ! : | + ! : | 8 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11812  [0x1041a7424]  tt_hint.rs:2123
+                + ! : | + ! : | + ! : | 8 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 6032  [0x1041a5d90]  tt_hint.rs:2240
+                + ! : | + ! : | + ! : | 7 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 10164,10188,...  [0x1041a6db4,0x1041a6dcc,...]  tt_hint.rs:2087
+                + ! : | + ! : | + ! : | 7 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11444  [0x1041a72b4]  tt_hint.rs:2092
+                + ! : | + ! : | + ! : | 6 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 7844,7872,...  [0x1041a64a4,0x1041a64c0,...]  tt_hint.rs:2076
+                + ! : | + ! : | + ! : | 5 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 10236,10156  [0x1041a6dfc,0x1041a6dac]  tt_hint.rs:2086
+                + ! : | + ! : | + ! : | 5 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 3104,3096  [0x1041a5220,0x1041a5218]  tt_hint.rs:2180
+                + ! : | + ! : | + ! : | 4 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11540  [0x1041a7314]  spec_extend.rs:0
+                + ! : | + ! : | + ! : | 4 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 4688  [0x1041a5850]  tt_hint.rs:1822
+                + ! : | + ! : | + ! : | 4 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11948  [0x1041a74ac]  tt_hint.rs:2193
+                + ! : | + ! : | + ! : | 3 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 4764  [0x1041a589c]  tt_hint.rs:1829
+                + ! : | + ! : | + ! : | 3 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 3480  [0x1041a5398]  tt_hint.rs:1866
+                + ! : | + ! : | + ! : | 3 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 1028  [0x1041a4a04]  tt_hint.rs:2134
+                + ! : | + ! : | + ! : | 3 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 3048,3040  [0x1041a51e8,0x1041a51e0]  tt_hint.rs:2150
+                + ! : | + ! : | + ! : | 3 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 6820  [0x1041a60a4]  tt_hint.rs:2158
+                + ! : | + ! : | + ! : | 3 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 7448  [0x1041a6318]  tt_hint.rs:2187
+                + ! : | + ! : | + ! : | 3 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11976,11984  [0x1041a74c8,0x1041a74d0]  tt_hint.rs:2196
+                + ! : | + ! : | + ! : | 2 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 6828  [0x1041a60ac]  mod.rs:0
+                + ! : | + ! : | + ! : | 2 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11896  [0x1041a7478]  num.rs:0
+                + ! : | + ! : | + ! : | 2 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 6516  [0x1041a5f74]  tt_hint.rs:1687
+                + ! : | + ! : | + ! : | 2 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11452  [0x1041a72bc]  tt_hint.rs:2094
+                + ! : | + ! : | + ! : | 2 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 3068,3080  [0x1041a51fc,0x1041a5208]  tt_hint.rs:2153
+                + ! : | + ! : | + ! : | 2 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 2576  [0x1041a5010]  tt_hint.rs:2169
+                + ! : | + ! : | + ! : | 2 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 2604  [0x1041a502c]  tt_hint.rs:2172
+                + ! : | + ! : | + ! : | 2 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 8172  [0x1041a65ec]  tt_hint.rs:2189
+                + ! : | + ! : | + ! : | 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 10092  [0x1041a6d6c]  index.rs:0
+                + ! : | + ! : | + ! : | 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 8136  [0x1041a65c8]  tt_hint.rs:1536
+                + ! : | + ! : | + ! : | 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 5688  [0x1041a5c38]  tt_hint.rs:1772
+                + ! : | + ! : | + ! : | 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 1428  [0x1041a4b94]  tt_hint.rs:1798
+                + ! : | + ! : | + ! : | 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 8300  [0x1041a666c]  tt_hint.rs:1805
+                + ! : | + ! : | + ! : | + 1 _RNvNtCsb5JEbE6wdBc_13sofel_outline7tt_hint10move_point  (in sofel-bench) + 76  [0x1041a79b0]  tt_hint.rs:522
+                + ! : | + ! : | + ! : | 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 3452  [0x1041a537c]  tt_hint.rs:1864
+                + ! : | + ! : | + ! : | 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 2548  [0x1041a4ff4]  tt_hint.rs:2071
+                + ! : | + ! : | + ! : | 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 10104  [0x1041a6d78]  tt_hint.rs:2081
+                + ! : | + ! : | + ! : | 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 2564  [0x1041a5004]  tt_hint.rs:2167
+                + ! : | + ! : | + ! : | 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 12368  [0x1041a7650]  tt_hint.rs:2256
+                + ! : | + ! : | + ! : 6 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 148,204  [0x1041a4694,0x1041a46cc]  tt_hint.rs:0
+                + ! : | + ! : | + ! : 6 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 348,240,...  [0x1041a475c,0x1041a46f0,...]  tt_hint.rs:1429
+                + ! : | + ! : | + ! : 4 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 552  [0x1041a4828]  tt_hint.rs:1430
+                + ! : | + ! : | + ! : 4 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11540  [0x1041a7314]  tt_hint.rs:2110
+                + ! : | + ! : | + ! : | 4 _RINvMsk_NtCsknDr5v74dwp_5alloc3vecINtB6_3VecxE14extend_trustedINtNtNtNtCsaHfKWZq67oM_4core4iter8adapters3map3MapINtNtB13_6copied6CopiedINtNtNtB17_5slice4iter4IterhEENvYxINtNtB17_7convert4FromhE4fromEECsb5JEbE6wdBc_13sofel_outline  (in sofel-bench) + 60,124  [0x1041a9a04,0x1041a9a44]  mod.rs:4097
+                + ! : | + ! : | + ! : 2 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 10484  [0x1041a6ef4]  tt_hint.rs:1561
+                + ! : | + ! : | + ! : 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 10092  [0x1041a6d6c]  index.rs:0
+                + ! : | + ! : | + ! : 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11548  [0x1041a731c]  tt_hint.rs:1426
+                + ! : | + ! : | + ! : 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 216  [0x1041a46d8]  tt_hint.rs:1427
+                + ! : | + ! : | + ! : 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11020  [0x1041a710c]  tt_hint.rs:1950
+                + ! : | + ! : | + ! : 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 7888  [0x1041a64d0]  tt_hint.rs:2076
+                + ! : | + ! : | + ! : 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 3056  [0x1041a51f0]  tt_hint.rs:2151
+                + ! : | + ! : | + ! : 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11976  [0x1041a74c8]  tt_hint.rs:2196
+                + ! : | + ! : | + ! : | 1 _RNvNtCsb5JEbE6wdBc_13sofel_outline7tt_hint6binary  (in sofel-bench) + 336  [0x1041a9974]  tt_hint.rs:0
+                + ! : | + ! : | + ! : 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11956  [0x1041a74b4]  tt_hint.rs:2196
+                + ! : | + ! : | + ! : 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 12396  [0x1041a766c]  tt_hint.rs:2256
+                + ! : | + ! : | + ! 11 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 2204,1992,...  [0x1041a4e9c,0x1041a4dc8,...]  tt_hint.rs:1972
+                + ! : | + ! : | + ! 8 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 10268  [0x1041a6e1c]  unix.rs:0
+                + ! : | + ! : | + ! 7 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 216  [0x1041a46d8]  tt_hint.rs:1427
+                + ! : | + ! : | + ! 7 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 240,344,...  [0x1041a46f0,0x1041a4758,...]  tt_hint.rs:1429
+                + ! : | + ! : | + ! 4 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 7844,7872,...  [0x1041a64a4,0x1041a64c0,...]  tt_hint.rs:2076
+                + ! : | + ! : | + ! 2 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 3064,12212  [0x1041a51f8,0x1041a75b4]  tt_hint.rs:0
+                + ! : | + ! : | + ! 2 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11540  [0x1041a7314]  tt_hint.rs:2110
+                + ! : | + ! : | + ! : 1 _RINvMsk_NtCsknDr5v74dwp_5alloc3vecINtB6_3VecxE14extend_trustedINtNtNtNtCsaHfKWZq67oM_4core4iter8adapters3map3MapINtNtB13_6copied6CopiedINtNtNtB17_5slice4iter4IterhEENvYxINtNtB17_7convert4FromhE4fromEECsb5JEbE6wdBc_13sofel_outline  (in sofel-bench) + 24  [0x1041a99e0]  mod.rs:4092
+                + ! : | + ! : | + ! : 1 _RINvMsk_NtCsknDr5v74dwp_5alloc3vecINtB6_3VecxE14extend_trustedINtNtNtNtCsaHfKWZq67oM_4core4iter8adapters3map3MapINtNtB13_6copied6CopiedINtNtNtB17_5slice4iter4IterhEENvYxINtNtB17_7convert4FromhE4fromEECsb5JEbE6wdBc_13sofel_outline  (in sofel-bench) + 120  [0x1041a9a40]  mod.rs:4097
+                + ! : | + ! : | + ! 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 7016  [0x1041a6168]  tt_hint.rs:1529
+                + ! : | + ! : | + ! 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 1548  [0x1041a4c0c]  tt_hint.rs:1968
+                + ! : | + ! : | + ! 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11500  [0x1041a72ec]  tt_hint.rs:2099
+                + ! : | + ! : | + ! 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 2628  [0x1041a5044]  tt_hint.rs:2172
+                + ! : | + ! : | + ! : 1 _platform_memmove  (in libsystem_platform.dylib) + 0  [0x1a0567d60]
+                + ! : | + ! : | + ! 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11976  [0x1041a74c8]  tt_hint.rs:2196
+                + ! : | + ! : | + !   1 _RNvNtCsb5JEbE6wdBc_13sofel_outline7tt_hint6binary  (in sofel-bench) + 164  [0x1041a98c8]  tt_hint.rs:2314
+                + ! : | + ! : | + 14 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 240,344,...  [0x1041a46f0,0x1041a4758,...]  tt_hint.rs:1429
+                + ! : | + ! : | + 6 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 552  [0x1041a4828]  tt_hint.rs:1430
+                + ! : | + ! : | + 3 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 428  [0x1041a47ac]  tt_hint.rs:1441
+                + ! : | + ! : | + 2 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11540  [0x1041a7314]  tt_hint.rs:2110
+                + ! : | + ! : | + ! 2 _RINvMsk_NtCsknDr5v74dwp_5alloc3vecINtB6_3VecxE14extend_trustedINtNtNtNtCsaHfKWZq67oM_4core4iter8adapters3map3MapINtNtB13_6copied6CopiedINtNtNtB17_5slice4iter4IterhEENvYxINtNtB17_7convert4FromhE4fromEECsb5JEbE6wdBc_13sofel_outline  (in sofel-bench) + 88,140  [0x1041a9a20,0x1041a9a54]  mod.rs:4097
+                + ! : | + ! : | + 2 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11524  [0x1041a7304]  tt_hint.rs:2110
+                + ! : | + ! : | + 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 7848  [0x1041a64a8]  tt_hint.rs:2076
+                + ! : | + ! : | + 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 1028  [0x1041a4a04]  tt_hint.rs:2134
+                + ! : | + ! : | + 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11956  [0x1041a74b4]  tt_hint.rs:2196
+                + ! : | + ! : | 3 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 7888  [0x1041a64d0]  tt_hint.rs:2076
+                + ! : | + ! : | 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 552  [0x1041a4828]  tt_hint.rs:1430
+                + ! : | + ! : | 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 7016  [0x1041a6168]  tt_hint.rs:1529
+                + ! : | + ! : 2 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 7844,7888  [0x1041a64a4,0x1041a64d0]  tt_hint.rs:2076
+                + ! : | + ! : 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 344  [0x1041a4758]  tt_hint.rs:1429
+                + ! : | + ! : 1 _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11504  [0x1041a72f0]  tt_hint.rs:2099
+                + ! : | + ! 8 _RINvMs5_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB6_11Interpreter22hint_outline_with_workINtNtNtNtCsaHfKWZq67oM_4core4iter8adapters5chain5ChainINtNtB1u_3map3MapINtNtB1u_9enumerate9EnumerateNtNtCsbqScjusqOM_10sofel_read4glyf6PointsENCNvB8_11load_simples6_0EINtNtNtB1y_5array4iter8IntoIterNtNtCslAKvPbjfdQP_10sofel_geom5fixed5PointKj4_EEEB8_  (in sofel-bench) + 316  [0x1041a2e34]  tt_hint.rs:855
+                + ! : | + ! : 2 _RNvXs1_NtCsbqScjusqOM_10sofel_read4glyfNtB5_6PointsNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in sofel-bench) + 0  [0x104205374]  glyf.rs:376
+                + ! : | + ! : 2 _RNvXs1_NtCsbqScjusqOM_10sofel_read4glyfNtB5_6PointsNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in sofel-bench) + 84  [0x1042053c8]  glyf.rs:388
+                + ! : | + ! : 2 _RNvXs1_NtCsbqScjusqOM_10sofel_read4glyfNtB5_6PointsNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in sofel-bench) + 208  [0x104205444]  glyf.rs:389
+                + ! : | + ! : 1 _RNvXs1_NtCsbqScjusqOM_10sofel_read4glyfNtB5_6PointsNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in sofel-bench) + 348  [0x1042054d0]  glyf.rs:0
+                + ! : | + ! : 1 _RNvXs1_NtCsbqScjusqOM_10sofel_read4glyfNtB5_6PointsNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in sofel-bench) + 120  [0x1042053ec]  glyf.rs:380
+                + ! : | + ! 8 _RINvMs5_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB6_11Interpreter22hint_outline_with_workINtNtNtNtCsaHfKWZq67oM_4core4iter8adapters5chain5ChainINtNtB1u_3map3MapINtNtB1u_9enumerate9EnumerateNtNtCsbqScjusqOM_10sofel_read4glyf6PointsENCNvB8_11load_simples6_0EINtNtNtB1y_5array4iter8IntoIterNtNtCslAKvPbjfdQP_10sofel_geom5fixed5PointKj4_EEEB8_  (in sofel-bench) + 396,556,...  [0x1041a2e84,0x1041a2f24,...]  tt_hint.rs:855
+                + ! : | + ! 3 _RNvMs5_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_11Interpreter21finish_hint_with_work  (in sofel-bench) + 280,1580,...  [0x1041a3318,0x1041a382c,...]  tt_hint.rs:903
+                + ! : | + ! 1 _RNvMs5_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_11Interpreter21finish_hint_with_work  (in sofel-bench) + 2860  [0x1041a3d2c]  option.rs:0
+                + ! : | + ! 1 _RNvMs5_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_11Interpreter21finish_hint_with_work  (in sofel-bench) + 352  [0x1041a3360]  tt_hint.rs:903
+                + ! : | + ! : 1 _platform_memmove  (in libsystem_platform.dylib) + 188  [0x1a0567e1c]
+                + ! : | + ! 1 _RNvMs5_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_11Interpreter21finish_hint_with_work  (in sofel-bench) + 1596  [0x1041a383c]  tt_hint.rs:903
+                + ! : | + ! : 1 _platform_memmove  (in libsystem_platform.dylib) + 188  [0x1a0567e1c]
+                + ! : | + ! 1 _RNvMs5_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_11Interpreter21finish_hint_with_work  (in sofel-bench) + 2768  [0x1041a3cd0]  tt_hint.rs:906
+                + ! : | + 11 _RNvCsb5JEbE6wdBc_13sofel_outline11load_simple  (in sofel-bench) + 180  [0x1041a1cb4]  lib.rs:1744
+                + ! : | + ! 8 _RNvNtCsbqScjusqOM_10sofel_read4glyf12parse_simple  (in sofel-bench) + 392,396  [0x1041e7e48,0x1041e7e4c]  glyf.rs:266
+                + ! : | + ! 3 _RNvNtCsbqScjusqOM_10sofel_read4glyf12parse_simple  (in sofel-bench) + 420  [0x1041e7e64]  glyf.rs:253
+                + ! : | + 8 _RNvCsb5JEbE6wdBc_13sofel_outline11load_simple  (in sofel-bench) + 492  [0x1041a1dec]  lib.rs:1754
+                + ! : | + ! 4 _RNvXs1_NtCsbqScjusqOM_10sofel_read4glyfNtB5_6PointsNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in sofel-bench) + 44,48,...  [0x1042053a0,0x1042053a4,...]  glyf.rs:388
+                + ! : | + ! 2 _RNvXs1_NtCsbqScjusqOM_10sofel_read4glyfNtB5_6PointsNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in sofel-bench) + 216,256  [0x10420544c,0x104205474]  glyf.rs:391
+                + ! : | + ! 1 _RNvXs1_NtCsbqScjusqOM_10sofel_read4glyfNtB5_6PointsNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in sofel-bench) + 348  [0x1042054d0]  glyf.rs:0
+                + ! : | + ! 1 _RNvXs1_NtCsbqScjusqOM_10sofel_read4glyfNtB5_6PointsNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in sofel-bench) + 36  [0x104205398]  glyf.rs:386
+                + ! : | + 8 _RNvCsb5JEbE6wdBc_13sofel_outline11load_simple  (in sofel-bench) + 476,468  [0x1041a1ddc,0x1041a1dd4]  lib.rs:1761
+                + ! : | + 7 _RNvCsb5JEbE6wdBc_13sofel_outline11load_simple  (in sofel-bench) + 3156  [0x1041a2854]  lib.rs:1846
+                + ! : | + ! 3 _RNvMs1_Csb5JEbE6wdBc_13sofel_outlineNtB5_7Context16program_phantoms  (in sofel-bench) + 324  [0x1041a2c58]  lib.rs:415
+                + ! : | + ! : 3 _RNvMsd_NtCsgM3HCEIPV1J_10sofel_font3varNtB5_8Instance19ft_top_side_bearing  (in sofel-bench) + 60,120,...  [0x104171bd0,0x104171c0c,...]  var.rs:2392
+                + ! : | + ! 3 _RNvMs1_Csb5JEbE6wdBc_13sofel_outlineNtB5_7Context16program_phantoms  (in sofel-bench) + 360  [0x1041a2c7c]  lib.rs:415
+                + ! : | + ! : 2 _RNvMsd_NtCsgM3HCEIPV1J_10sofel_font3varNtB5_8Instance31ft_v_advance_before_gvar_cached  (in sofel-bench) + 812,928  [0x1041721ec,0x104172260]  var.rs:2529
+                + ! : | + ! : 1 _RNvMsd_NtCsgM3HCEIPV1J_10sofel_font3varNtB5_8Instance31ft_v_advance_before_gvar_cached  (in sofel-bench) + 104  [0x104171f28]  var.rs:2528
+                + ! : | + ! 1 _RNvMs1_Csb5JEbE6wdBc_13sofel_outlineNtB5_7Context16program_phantoms  (in sofel-bench) + 284  [0x1041a2c30]  lib.rs:415
+                + ! : | + !   1 _RNvMsd_NtCsgM3HCEIPV1J_10sofel_font3varNtB5_8Instance31ft_h_advance_before_gvar_cached  (in sofel-bench) + 0  [0x104171280]  var.rs:2282
+                + ! : | + 1 _RNvCsb5JEbE6wdBc_13sofel_outline11load_simple  (in sofel-bench) + 588  [0x1041a1e4c]  lib.rs:1755
+                + ! : | 8 _RNvCsb5JEbE6wdBc_13sofel_outline10load_glyph  (in sofel-bench) + 2444  [0x1041a13b4]  lib.rs:1681
+                + ! : | + 5 _RNvMs1_Csb5JEbE6wdBc_13sofel_outlineNtB5_7Context16program_phantoms  (in sofel-bench) + 412,388  [0x1041a2cb0,0x1041a2c98]  lib.rs:417
+                + ! : | + 2 _RNvMs1_Csb5JEbE6wdBc_13sofel_outlineNtB5_7Context16program_phantoms  (in sofel-bench) + 360  [0x1041a2c7c]  lib.rs:415
+                + ! : | + ! 1 _RNvMsd_NtCsgM3HCEIPV1J_10sofel_font3varNtB5_8Instance31ft_v_advance_before_gvar_cached  (in sofel-bench) + 104  [0x104171f28]  var.rs:2528
+                + ! : | + ! 1 _RNvMsd_NtCsgM3HCEIPV1J_10sofel_font3varNtB5_8Instance31ft_v_advance_before_gvar_cached  (in sofel-bench) + 1128  [0x104172328]  var.rs:2531
+                + ! : | + !   1 _RNvMsd_NtCsgM3HCEIPV1J_10sofel_font3varNtB5_8Instance20ft_mvar_delta_cached  (in sofel-bench) + 424  [0x1041730a0]  var.rs:0
+                + ! : | + 1 _RNvMs1_Csb5JEbE6wdBc_13sofel_outlineNtB5_7Context16program_phantoms  (in sofel-bench) + 324  [0x1041a2c58]  lib.rs:415
+                + ! : | +   1 _RNvMsd_NtCsgM3HCEIPV1J_10sofel_font3varNtB5_8Instance19ft_top_side_bearing  (in sofel-bench) + 116  [0x104171c08]  var.rs:2392
+                + ! : | 2 _RNvCsb5JEbE6wdBc_13sofel_outline10load_glyph  (in sofel-bench) + 2260  [0x1041a12fc]  lib.rs:1675
+                + ! : |   2 _RNvMNtCsbqScjusqOM_10sofel_read4glyfNtB2_5Glyph22composite_instructions  (in sofel-bench) + 68  [0x1041e7810]  glyf.rs:126
+                + ! : |     2 _RNvXs4_NtCsbqScjusqOM_10sofel_read4glyfNtB5_10ComponentsNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in sofel-bench) + 148  [0x1041e796c]  glyf.rs:537
+                + ! : 4 _RNvCsb5JEbE6wdBc_13sofel_outline21load_glyf_with_coords  (in sofel-bench) + 76  [0x1041c34cc]  lib.rs:1478
+                + ! : | 2 _RNvCsb5JEbE6wdBc_13sofel_outline12glyf_context  (in sofel-bench) + 204  [0x10418fd34]  lib.rs:1352
+                + ! : | 1 _RNvCsb5JEbE6wdBc_13sofel_outline12glyf_context  (in sofel-bench) + 0  [0x10418fc68]  lib.rs:1338
+                + ! : | 1 _RNvCsb5JEbE6wdBc_13sofel_outline12glyf_context  (in sofel-bench) + 244  [0x10418fd5c]  lib.rs:1353
+                + ! : 4 _RNvCsb5JEbE6wdBc_13sofel_outline21load_glyf_with_coords  (in sofel-bench) + 784,632,...  [0x1041c3790,0x1041c36f8,...]  lib.rs:1510
+                + ! 5 _RNvMs2_Csb5JEbE6wdBc_13sofel_outlineNtB5_8Outlines20load_native_truetype  (in sofel-bench) + 104  [0x1041cc468]  lib.rs:1178
+                + ! 3 _RNvMs2_Csb5JEbE6wdBc_13sofel_outlineNtB5_8Outlines20load_native_truetype  (in sofel-bench) + 1292  [0x1041cc90c]  lib.rs:1197
+                + ! 1 _RNvMs2_Csb5JEbE6wdBc_13sofel_outlineNtB5_8Outlines20load_native_truetype  (in sofel-bench) + 392  [0x1041cc588]  lib.rs:1186
+                + 4 _RNCNvCsciHyPtBkMl6_11sofel_bench14geometry_itemss3_0B3_  (in sofel-bench) + 232,436  [0x1040ee27c,0x1040ee348]  main.rs:829
+                6 _RNvMCsciHyPtBkMl6_11sofel_benchNtB2_5Bench4item  (in sofel-bench) + 3732  [0x104111d78]  main.rs:204
+                + 6 _RNvMNtNtNtNtCslElat0oqjV8_3std3sys3pal4unix4timeNtB2_8Timespec3now  (in sofel-bench) + 24  [0x10443593c]  time.rs:107
+                +   6 clock_gettime  (in libsystem_c.dylib) + 60  [0x1a03f4100]
+                +     5 clock_gettime_nsec_np  (in libsystem_c.dylib) + 384  [0x1a03e61ac]
+                +     ! 5 mach_absolute_time  (in libsystem_kernel.dylib) + 108  [0x1a05190f8]
+                +     1 clock_gettime_nsec_np  (in libsystem_c.dylib) + 240  [0x1a03e611c]
+                +       1 mach_timebase_info  (in libsystem_kernel.dylib) + 0  [0x1a0518fb8]
+                4 _RNvMCsciHyPtBkMl6_11sofel_benchNtB2_5Bench4item  (in sofel-bench) + 3704  [0x104111d5c]  main.rs:204
+                  4 __getpid  (in libsystem_kernel.dylib) + 20  [0x1a0519178]
+
+Total number in stack (recursive counted multiple, when >=5):
+        26       _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 10200  [0x1041a6dd8]  tt_hint.rs:2087
+        23       _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 0  [0x1041a4600]  tt_hint.rs:1429
+        19       _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 0  [0x1041a4600]  tt_hint.rs:2076
+        18       _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 0  [0x1041a4600]  tt_hint.rs:1427
+        17       _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11976  [0x1041a74c8]  tt_hint.rs:2196
+        16       _RINvMsk_NtCsknDr5v74dwp_5alloc3vecINtB6_3VecxE14extend_trustedINtNtNtNtCsaHfKWZq67oM_4core4iter8adapters3map3MapINtNtB13_6copied6CopiedINtNtNtB17_5slice4iter4IterhEENvYxINtNtB17_7convert4FromhE4fromEECsb5JEbE6wdBc_13sofel_outline  (in sofel-bench) + 0  [0x1041a99c8]  mod.rs:4097
+        16       _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 0  [0x1041a4600]  tt_hint.rs:1430
+        16       _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 11540  [0x1041a7314]  tt_hint.rs:2110
+        15       _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 0  [0x1041a4600]  tt_hint.rs:0
+        14       _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 0  [0x1041a4600]  tt_hint.rs:1426
+        13       _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 0  [0x1041a4600]  tt_hint.rs:1950
+        12       _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 0  [0x1041a4600]  tt_hint.rs:1529
+        12       _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 0  [0x1041a4600]  tt_hint.rs:1561
+        12       _platform_memmove  (in libsystem_platform.dylib) + 0  [0x1a0567d60]
+        11       _RINvMsk_NtCsknDr5v74dwp_5alloc3vecINtB6_3VecxE14extend_trustedINtNtNtNtCsaHfKWZq67oM_4core4iter8adapters3map3MapINtNtB13_6copied6CopiedINtNtNtB17_5slice4iter4IterhEENvYxINtNtB17_7convert4FromhE4fromEECsb5JEbE6wdBc_13sofel_outline  (in sofel-bench) + 0  [0x1041a99c8]  mod.rs:4113
+        11       _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 0  [0x1041a4600]  tt_hint.rs:2099
+        11       _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 0  [0x1041a4600]  tt_hint.rs:2256
+        10       _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 0  [0x1041a4600]  tt_hint.rs:1441
+        10       _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 0  [0x1041a4600]  tt_hint.rs:1543
+        9       _RINvMsk_NtCsknDr5v74dwp_5alloc3vecINtB6_3VecxE14extend_trustedINtNtNtNtCsaHfKWZq67oM_4core4iter8adapters3map3MapINtNtB13_6copied6CopiedINtNtNtB17_5slice4iter4IterhEENvYxINtNtB17_7convert4FromhE4fromEECsb5JEbE6wdBc_13sofel_outline  (in sofel-bench) + 0  [0x1041a99c8]  mod.rs:4092
+        9       _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 0  [0x1041a4600]  tt_hint.rs:1533
+        9       _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 0  [0x1041a4600]  tt_hint.rs:2092
+        9       _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 0  [0x1041a4600]  tt_hint.rs:2123
+        9       _RNvNtCsb5JEbE6wdBc_13sofel_outline7tt_hint6binary  (in sofel-bench) + 0  [0x1041a9824]  tt_hint.rs:2313
+        8       _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 0  [0x1041a4600]  tt_hint.rs:2069
+        8       _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 0  [0x1041a4600]  tt_hint.rs:2110
+        8       _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 0  [0x1041a4600]  tt_hint.rs:2196
+        8       _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 2628  [0x1041a5044]  tt_hint.rs:2172
+        8       _RNvNtCsb5JEbE6wdBc_13sofel_outline7tt_hint6binary  (in sofel-bench) + 0  [0x1041a9824]  tt_hint.rs:0
+        7       _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 0  [0x1041a4600]  mod.rs:0
+        7       _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 0  [0x1041a4600]  num.rs:0
+        7       _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 0  [0x1041a4600]  tt_hint.rs:2193
+        7       _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 0  [0x1041a4600]  tt_hint.rs:2240
+        7       _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 5208  [0x1041a5a58]  tt_hint.rs:2211
+        7       _RNvNtCsb5JEbE6wdBc_13sofel_outline7tt_hint10skip_block  (in sofel-bench) + 0  [0x1041a9744]  tt_hint.rs:277
+        7       _RNvNtCsb5JEbE6wdBc_13sofel_outline7tt_hint6binary  (in sofel-bench) + 0  [0x1041a9824]  tt_hint.rs:2322
+        6       _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 0  [0x1041a4600]  index.rs:0
+        6       _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 0  [0x1041a4600]  tt_hint.rs:2086
+        6       _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 0  [0x1041a4600]  tt_hint.rs:2158
+        5       _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 0  [0x1041a4600]  spec_extend.rs:0
+        5       _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 0  [0x1041a4600]  tt_hint.rs:2094
+        5       _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 0  [0x1041a4600]  tt_hint.rs:2133
+        5       _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench) + 0  [0x1041a4600]  tt_hint.rs:2167
+        5       _RNvXs1_NtCsbqScjusqOM_10sofel_read4glyfNtB5_6PointsNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in sofel-bench) + 0  [0x104205374]  glyf.rs:0
+
+Sort by top of stack, same collapsed (when >= 5):
+        _RNvMs6_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_5State13execute_frame  (in sofel-bench)        2117
+        _RINvMsk_NtCsknDr5v74dwp_5alloc3vecINtB6_3VecxE14extend_trustedINtNtNtNtCsaHfKWZq67oM_4core4iter8adapters3map3MapINtNtB13_6copied6CopiedINtNtNtB17_5slice4iter4IterhEENvYxINtNtB17_7convert4FromhE4fromEECsb5JEbE6wdBc_13sofel_outline  (in sofel-bench)        204
+        _RNvNtCsb5JEbE6wdBc_13sofel_outline7tt_hint10skip_block  (in sofel-bench)        170
+        _RNvNtCsb5JEbE6wdBc_13sofel_outline7tt_hint6binary  (in sofel-bench)        135
+        _RNvXs1_NtCsbqScjusqOM_10sofel_read4glyfNtB5_6PointsNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in sofel-bench)        77
+        _platform_memmove  (in libsystem_platform.dylib)        43
+        _RINvMs5_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB6_11Interpreter22hint_outline_with_workINtNtNtNtCsaHfKWZq67oM_4core4iter8adapters5chain5ChainINtNtB1u_3map3MapINtNtB1u_9enumerate9EnumerateNtNtCsbqScjusqOM_10sofel_read4glyf6PointsENCNvB8_11load_simples6_0EINtNtNtB1y_5array4iter8IntoIterNtNtCslAKvPbjfdQP_10sofel_geom5fixed5PointKj4_EEEB8_  (in sofel-bench)        33
+        _RNvNtCsbqScjusqOM_10sofel_read4glyf12parse_simple  (in sofel-bench)        23
+        _RNvCsb5JEbE6wdBc_13sofel_outline11load_simple  (in sofel-bench)        21
+        _RNvMs5_NtCsb5JEbE6wdBc_13sofel_outline7tt_hintNtB5_11Interpreter21finish_hint_with_work  (in sofel-bench)        20
+        _RNvMsd_NtCsgM3HCEIPV1J_10sofel_font3varNtB5_8Instance31ft_v_advance_before_gvar_cached  (in sofel-bench)        14
+        DYLD-STUB$$memmove  (in sofel-bench)        10
+        _RNvMs2_Csb5JEbE6wdBc_13sofel_outlineNtB5_8Outlines20load_native_truetype  (in sofel-bench)        9
+        _RNvMsd_NtCsgM3HCEIPV1J_10sofel_font3varNtB5_8Instance19ft_top_side_bearing  (in sofel-bench)        9
+        _RNvXs4_NtCsbqScjusqOM_10sofel_read4glyfNtB5_10ComponentsNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in sofel-bench)        8
+        _RNvMs1_Csb5JEbE6wdBc_13sofel_outlineNtB5_7Context16program_phantoms  (in sofel-bench)        7
+        _RNvCsb5JEbE6wdBc_13sofel_outline10load_glyph  (in sofel-bench)        6
+        _RNvNtCsb5JEbE6wdBc_13sofel_outline7tt_hint10move_point  (in sofel-bench)        5
+        mach_absolute_time  (in libsystem_kernel.dylib)        5
+
+Binary Images:
+       0x1040d4000 -        0x1047c7187 +sofel-bench (0) <AF72A5E1-397F-3472-A711-5A764C68FE85> /Users/*/sofel-bench
+       0x1a00d4000 -        0x1a01235f7  libobjc.A.dylib (973.1) <C0680DF6-9900-3C29-A071-95A031686EF8> /usr/lib/libobjc.A.dylib
+       0x1a0124000 -        0x1a012e23f  libsharedcache.dylib (0) <117C1ED6-AE11-3D9E-B05B-844F35395552> /usr/lib/libsharedcache.dylib
+       0x1a012f000 -        0x1a0155d3b  libdyld.dylib (27062) <62863BCA-DD60-3D32-A9DB-89099BA6F3D7> /usr/lib/system/libdyld.dylib
+       0x1a0156000 -        0x1a02156e3  dyld (1.0.0 - 27062) <D341DDCB-7969-3A9C-8E03-0CF4751398A9> /usr/lib/dyld
+       0x1a0216000 -        0x1a021901f  libsystem_blocks.dylib (98.1) <6F304731-D95D-3501-B4AD-F2934F7F2446> /usr/lib/system/libsystem_blocks.dylib
+       0x1a021a000 -        0x1a026f0df  libxpc.dylib (3298.1.1) <0791121F-B5FC-3F84-BF04-115E86D2D882> /usr/lib/system/libxpc.dylib
+       0x1a0270000 -        0x1a028fc13  libsystem_trace.dylib (1966.1.1) <B48A8E3E-A12A-3342-8321-428B555E965E> /usr/lib/system/libsystem_trace.dylib
+       0x1a0290000 -        0x1a0344f27  libcorecrypto.dylib (2109.0.22) <807AA6C9-5D8A-3CA5-B4CE-FACE5296EF6A> /usr/lib/system/libcorecrypto.dylib
+       0x1a0345000 -        0x1a039ac5f  libsystem_malloc.dylib (886.0.8) <2339CB57-FE5A-3154-A206-A76059C749EB> /usr/lib/system/libsystem_malloc.dylib
+       0x1a039b000 -        0x1a03e119f  libdispatch.dylib (1605.0.2) <022BF08F-0B3A-3225-9E65-16D1553CE90D> /usr/lib/system/libdispatch.dylib
+       0x1a03e2000 -        0x1a03e4d2b  libsystem_featureflags.dylib (108) <20C1CAB2-1F13-3426-8146-9CAE9FF2A33D> /usr/lib/system/libsystem_featureflags.dylib
+       0x1a03e5000 -        0x1a0467ca3  libsystem_c.dylib (1786.0.3) <FBA7B23E-AA60-3A90-9AA4-A7A2E0AD63EE> /usr/lib/system/libsystem_c.dylib
+       0x1a0468000 -        0x1a04fd033  libc++.1.dylib (2200.27) <1E9BA4AA-B5DA-3CF3-80AC-4B880049573F> /usr/lib/libc++.1.dylib
+       0x1a04fe000 -        0x1a0517eff  libc++abi.dylib (2200.27) <A21743EE-6E1C-3E74-97EA-7AF793DE4BDF> /usr/lib/libc++abi.dylib
+       0x1a0518000 -        0x1a05569ab  libsystem_kernel.dylib (13432.1.9) <F63BF418-8F75-34A4-AAF1-8CAF2B9B6A05> /usr/lib/system/libsystem_kernel.dylib
+       0x1a0557000 -        0x1a056391b  libsystem_pthread.dylib (553.0.1) <5A1828C3-CBC2-3B85-BD07-C8ED10021A41> /usr/lib/system/libsystem_pthread.dylib
+       0x1a0564000 -        0x1a056d4f3  libsystem_platform.dylib (402.0.1.0.1) <080E4444-A0FB-3913-9756-4E470015F32F> /usr/lib/system/libsystem_platform.dylib
+       0x1a056e000 -        0x1a059c903  libsystem_info.dylib (603) <BC387AEB-1CEF-3513-92D7-D7F913596711> /usr/lib/system/libsystem_info.dylib
+       0x1a46c6000 -        0x1a46cfb13  libsystem_darwin.dylib (1786.0.3) <4E66C888-993C-3E6A-A8DA-A949C01C5B67> /usr/lib/system/libsystem_darwin.dylib
+       0x1a4b20000 -        0x1a4b31b8b  libsystem_notify.dylib (368) <58FD36D8-37A7-311C-80F2-8E64DD8710CF> /usr/lib/system/libsystem_notify.dylib
+       0x1a6c7d000 -        0x1a6c97d93  libsystem_networkextension.dylib (2340.1.2) <22E1D190-486F-324F-ABA4-F36AB841BFE9> /usr/lib/system/libsystem_networkextension.dylib
+       0x1a6d25000 -        0x1a6d3c247  libsystem_asl.dylib (409) <B4D449B7-A821-3A9A-8019-E917B291F10A> /usr/lib/system/libsystem_asl.dylib
+       0x1a7cd0000 -        0x1a7cd0f2f  libobjcMsgSend.dylib (973.1) <41179EDE-DC97-3BBE-8848-6400D12C1436> /usr/lib/objc/libobjcMsgSend.dylib
+       0x1a8e1c000 -        0x1a8e23edf  libsystem_symptoms.dylib (2394.0.4) <60EE7884-9F4E-3184-A6AC-FA40A7A0297D> /usr/lib/system/libsystem_symptoms.dylib
+       0x1ad1b4000 -        0x1ad1eeaeb  libsystem_containermanager.dylib (833.0.8.0.1) <08A57205-555D-3792-8931-9D5B585AF326> /usr/lib/system/libsystem_containermanager.dylib
+       0x1ae807000 -        0x1ae80b317  libsystem_configuration.dylib (1446) <F3EB66A7-7A24-3AE5-B6E8-9A37BB00F119> /usr/lib/system/libsystem_configuration.dylib
+       0x1ae80c000 -        0x1ae812e03  libsystem_sandbox.dylib (3051.0.52) <1E892B56-092E-3832-BDE3-DCE356D7A4FA> /usr/lib/system/libsystem_sandbox.dylib
+       0x1afcd0000 -        0x1afcd0f2f  libobjcMsgSend1.dylib (973.1) <B40D9B2A-E1EE-37ED-8004-711A1F263DE1> /usr/lib/objc/libobjcMsgSend1.dylib
+       0x1b03f0000 -        0x1b03f2f93  libquarantine.dylib (217.0.4) <7FD4AE22-86EF-382B-83F5-ADF9336C1160> /usr/lib/system/libquarantine.dylib
+       0x1b0b02000 -        0x1b0b081e7  libsystem_coreservices.dylib (203) <57248E07-11A5-3857-918E-4A3A63B69FE8> /usr/lib/system/libsystem_coreservices.dylib
+       0x1b10ca000 -        0x1b1107b27  libsystem_m.dylib (3326.0.1) <A3FB340F-3ED5-30F4-8B64-9D5860F64D35> /usr/lib/system/libsystem_m.dylib
+       0x1b1109000 -        0x1b110c4f7  libmacho.dylib (27062) <50DEADEC-3E99-3519-AFC3-4A3FEB3F14C3> /usr/lib/system/libmacho.dylib
+       0x1b1126000 -        0x1b1132707  libcommonCrypto.dylib (600041) <41C99F45-C5E6-39DB-B1F2-A1BEA9D242A4> /usr/lib/system/libcommonCrypto.dylib
+       0x1b1133000 -        0x1b113cc87  libunwind.dylib (2200.5) <3070AB81-B082-39E8-8A00-EF88DDE9AC47> /usr/lib/system/libunwind.dylib
+       0x1b1144000 -        0x1b114e7eb  libcopyfile.dylib (260.0.3) <72D95AF9-BF5E-3A84-81A6-BCC5BDB99857> /usr/lib/system/libcopyfile.dylib
+       0x1b114f000 -        0x1b11528bf  libcompiler_rt.dylib (103.4) <DFB5CE7F-A36E-36AA-BECE-1392D3D43607> /usr/lib/system/libcompiler_rt.dylib
+       0x1b1153000 -        0x1b1158077  libsystem_collections.dylib (1786.0.3) <1E8022D4-5A37-3A7A-8936-603E6FA88358> /usr/lib/system/libsystem_collections.dylib
+       0x1b1159000 -        0x1b115bf1f  libsystem_secinit.dylib (182) <DE037464-4C5D-3E96-A33F-2A4557CC6A20> /usr/lib/system/libsystem_secinit.dylib
+       0x1b115c000 -        0x1b115e97f  libremovefile.dylib (96) <E6E6DFCF-6B2C-3F30-A59D-816CAB1190CE> /usr/lib/system/libremovefile.dylib
+       0x1b115f000 -        0x1b115fe27  libkeymgr.dylib (31) <5EC997EF-3ADA-360B-9FCD-5F940C83FA4E> /usr/lib/system/libkeymgr.dylib
+       0x1b1160000 -        0x1b1168af7  libsystem_dnssd.dylib (3111.0.5.0.1) <DE22096F-1E5B-3D6E-8164-771582DD6391> /usr/lib/system/libsystem_dnssd.dylib
+       0x1b1169000 -        0x1b116df1b  libcache.dylib (95) <80BAE197-E285-3F6E-A1EE-B77FE37D7E5D> /usr/lib/system/libcache.dylib
+       0x1b116e000 -        0x1b116f8f3  libSystem.B.dylib (1359) <4FDC9AA6-B344-37FE-B8C6-A4C94A038F57> /usr/lib/libSystem.B.dylib
+       0x1b7cd0000 -        0x1b7cd0f2f  libobjcMsgSend2.dylib (973.1) <BD27A84B-C9AE-3282-BBEA-3B6119837B5A> /usr/lib/objc/libobjcMsgSend2.dylib
+       0x1bfcd0000 -        0x1bfcd0f2f  libobjcMsgSend3.dylib (973.1) <C0860D68-DDFC-3BD7-8B06-DB0645CBBED4> /usr/lib/objc/libobjcMsgSend3.dylib
+       0x1c7cd0000 -        0x1c7cd0f2f  libobjcMsgSend4.dylib (973.1) <A6153BF5-622B-3B01-81B6-F64A365EF613> /usr/lib/objc/libobjcMsgSend4.dylib
+       0x1cfcd0000 -        0x1cfcd0f2f  libobjcMsgSend5.dylib (973.1) <3913A71C-B29A-3AEA-820B-BEC40AC1861A> /usr/lib/objc/libobjcMsgSend5.dylib
+       0x1d7cd0000 -        0x1d7cd0f2f  libobjcMsgSend6.dylib (973.1) <9BC523A3-E167-3F6C-8CAE-0F3EBA671791> /usr/lib/objc/libobjcMsgSend6.dylib
+       0x1dfcd0000 -        0x1dfcd0f2f  libobjcMsgSend7.dylib (973.1) <248B7BCE-5B4C-34C7-A340-43D5228628C5> /usr/lib/objc/libobjcMsgSend7.dylib
+       0x1e7cd0000 -        0x1e7cd0f2f  libobjcMsgSend8.dylib (973.1) <3E041BAD-A8E8-3069-B741-78CD1A45B176> /usr/lib/objc/libobjcMsgSend8.dylib
+       0x1efcd0000 -        0x1efcd0f2f  libobjcMsgSend9.dylib (973.1) <34A67969-21A0-39D6-BB81-8FDA5A2409DB> /usr/lib/objc/libobjcMsgSend9.dylib
+       0x1f7cd0000 -        0x1f7cd0f2f  libobjcMsgSend10.dylib (973.1) <678186C0-8EAD-3B35-8CBB-00285B41E4A0> /usr/lib/objc/libobjcMsgSend10.dylib
+       0x1ffcd0000 -        0x1ffcd0f2f  libobjcMsgSend11.dylib (973.1) <E05CB08C-E956-36FA-8967-AE8E346A8D2C> /usr/lib/objc/libobjcMsgSend11.dylib
+       0x227cd0000 -        0x227cd0f2f  libobjcMsgSend12.dylib (973.1) <10AB03AA-FF1F-3FDC-9DFB-BFC40042C501> /usr/lib/objc/libobjcMsgSend12.dylib
+       0x22fcd0000 -        0x22fcd0f2f  libobjcMsgSend13.dylib (973.1) <ABF53427-FA6F-3D0D-8F9D-7AD795CA5C92> /usr/lib/objc/libobjcMsgSend13.dylib
+       0x237cd0000 -        0x237cd0f2f  libobjcMsgSend14.dylib (973.1) <9A844C46-A6DA-34D4-8EBF-2AD775C30684> /usr/lib/objc/libobjcMsgSend14.dylib
+       0x23fcd0000 -        0x23fcd0f2f  libobjcMsgSend15.dylib (973.1) <7C995666-2B2D-3284-AA0A-EBF7C922838E> /usr/lib/objc/libobjcMsgSend15.dylib
+       0x247cd0000 -        0x247cd0f2f  libobjcMsgSend16.dylib (973.1) <B6C0E14B-53AE-3E22-9ED5-1729C49F46F2> /usr/lib/objc/libobjcMsgSend16.dylib
+       0x24fcd0000 -        0x24fcd0f2f  libobjcMsgSend17.dylib (973.1) <07B4CF85-251B-301B-832B-20B315A59E19> /usr/lib/objc/libobjcMsgSend17.dylib
+       0x257cd0000 -        0x257cd0f2f  libobjcMsgSend18.dylib (973.1) <43E575B7-04DB-3999-A633-1A3B638BA6E3> /usr/lib/objc/libobjcMsgSend18.dylib
+       0x25fcd0000 -        0x25fcd0f2f  libobjcMsgSend19.dylib (973.1) <736F4D85-76F7-3B28-8D87-C07E8F7A0EF4> /usr/lib/objc/libobjcMsgSend19.dylib
+       0x267cd0000 -        0x267cd0f2f  libobjcMsgSend20.dylib (973.1) <74E67C8B-6BCA-3184-A18E-A97F370052C6> /usr/lib/objc/libobjcMsgSend20.dylib
+       0x26fcd0000 -        0x26fcd0f2f  libobjcMsgSend21.dylib (973.1) <CC0D732F-98E7-3888-9E15-70984DA2FB04> /usr/lib/objc/libobjcMsgSend21.dylib
+       0x277cd0000 -        0x277cd0f2f  libobjcMsgSend22.dylib (973.1) <85A60286-5DE3-32BA-B18C-2A498B065C88> /usr/lib/objc/libobjcMsgSend22.dylib
+       0x27fcd0000 -        0x27fcd0f2f  libobjcMsgSend23.dylib (973.1) <5452A0D2-6B19-39BE-ADDD-80B7BCDE3A98> /usr/lib/objc/libobjcMsgSend23.dylib
+       0x287cd0000 -        0x287cd0f2f  libobjcMsgSend24.dylib (973.1) <94BBF2D6-722B-350D-8557-4D25A8E8D53A> /usr/lib/objc/libobjcMsgSend24.dylib
+       0x28fcd0000 -        0x28fcd0f2f  libobjcMsgSend25.dylib (973.1) <35481387-5A8E-3AE4-86A6-94CEB3CC8726> /usr/lib/objc/libobjcMsgSend25.dylib
+       0x2a7cd0000 -        0x2a7cd0f2f  libobjcMsgSend26.dylib (973.1) <9E0C8664-E7F4-39D1-AAFC-BD92B255E4E8> /usr/lib/objc/libobjcMsgSend26.dylib
+       0x2afcd0000 -        0x2afcd0f2f  libobjcMsgSend27.dylib (973.1) <FD424935-55A9-3650-955A-EED3441A1D19> /usr/lib/objc/libobjcMsgSend27.dylib
+       0x2b7cd0000 -        0x2b7cd0f2f  libobjcMsgSend28.dylib (973.1) <09BA7B97-7DF7-3C7F-932A-B6847662FC49> /usr/lib/objc/libobjcMsgSend28.dylib
+       0x2bfcd0000 -        0x2bfcd0f2f  libobjcMsgSend29.dylib (973.1) <36D5BA3F-2139-30B0-8558-556764BE9813> /usr/lib/objc/libobjcMsgSend29.dylib
+       0x2c7cd0000 -        0x2c7cd0f2f  libobjcMsgSend30.dylib (973.1) <9F05564A-9D12-372C-98FC-E9F0E6BE4F04> /usr/lib/objc/libobjcMsgSend30.dylib
+       0x2cc9ea000 -        0x2cc9f0fe5  libRosetta.dylib (385) <E359944B-D230-33F9-A04E-0C3B17C3326E> /usr/lib/libRosetta.dylib
+       0x2cd3d9000 -        0x2cd3dc75b  libsystem_darwindirectory.dylib (129.0.1) <61264923-2AA5-3658-B8C4-550C71E9D4B3> /usr/lib/system/libsystem_darwindirectory.dylib
+       0x2cd3dd000 -        0x2cd3e7d9b  libsystem_eligibility.dylib (446.1.3) <EDDE8E9C-A2CF-3931-BBB3-321CB852EB30> /usr/lib/system/libsystem_eligibility.dylib
+       0x2cd3e8000 -        0x2cd3f142b  libsystem_sanitizers.dylib (32) <7138ED99-7AA0-34EA-B35B-20EF6ADB1EED> /usr/lib/system/libsystem_sanitizers.dylib
+       0x2cd3f2000 -        0x2cd3f2a13  libsystem_trial.dylib (511) <6AE48824-EC44-3A8C-B501-BE57DBE892E7> /usr/lib/system/libsystem_trial.dylib
+       0x2cfcd0000 -        0x2cfcd0f2f  libobjcMsgSend31.dylib (973.1) <0985E20F-78C3-3466-A2B2-DBB95F7104A3> /usr/lib/objc/libobjcMsgSend31.dylib
+       0x2d7cd0000 -        0x2d7cd0f2f  libobjcMsgSend32.dylib (973.1) <0D309D58-D576-3E5D-AD4B-6D55AB491702> /usr/lib/objc/libobjcMsgSend32.dylib
+       0x2dfcd0000 -        0x2dfcd0f2f  libobjcMsgSend33.dylib (973.1) <346E0484-48FA-369B-8A64-93B5F5341CFE> /usr/lib/objc/libobjcMsgSend33.dylib
+       0x2e7cd0000 -        0x2e7cd0f2f  libobjcMsgSend34.dylib (973.1) <6A31F809-BCBE-3E01-A367-E91FDACCE324> /usr/lib/objc/libobjcMsgSend34.dylib

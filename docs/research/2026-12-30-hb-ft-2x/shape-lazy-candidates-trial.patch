@@ -1,0 +1,315 @@
+--- a/crates/sofel-shape/src/buffer.rs
++++ b/crates/sofel-shape/src/buffer.rs
+@@ -35,6 +35,7 @@
+ use crate::layout::apply::ClassCache;
+ use crate::layout::chain_rules::PreparedChainRules;
+ use crate::layout::context_index;
++use crate::layout::lazy_candidates::LazyCandidates;
+ use crate::layout::pair_index::{self, ClassValues, CoverageBits, CoverageMap, PairIndex};
+ use crate::layout::{Gdef, MarkSetPages};
+ use crate::unicode;
+@@ -1222,6 +1223,7 @@
+     pub(crate) chain_rules: PreparedChainRules<'static>,
+     pub(crate) chain_scratch: Vec<u32>,
+     pub(crate) chain_failed: Vec<(u8, u16, u32, u32)>,
++    pub(crate) lazy_candidates: LazyCandidates,
+     pub(crate) class_cache: Option<Box<ClassCache>>,
+     pub(crate) class_defs: Vec<((usize, usize), Option<ClassValues>)>,
+     pub(crate) class_def_budget: usize,
+@@ -1262,6 +1264,7 @@
+             chain_rules: PreparedChainRules::default(),
+             chain_scratch: Vec::new(),
+             chain_failed: Vec::new(),
++            lazy_candidates: LazyCandidates::default(),
+             class_cache: None,
+             class_defs: Vec::new(),
+             class_def_budget: LAZY_CLASS_BUDGET,
+@@ -1382,6 +1385,7 @@
+         self.context_budget = context_index::CONTEXT_BITS_BUDGET;
+         self.chain_rules.clear();
+         self.chain_failed.clear();
++        self.lazy_candidates.clear();
+         self.class_defs.clear();
+         self.class_def_budget = LAZY_CLASS_BUDGET;
+         if let Some(cc) = self.class_cache.as_deref_mut() {
+--- a/crates/sofel-shape/src/layout/apply.rs
++++ b/crates/sofel-shape/src/layout/apply.rs
+@@ -22,6 +22,7 @@
+ 
+ use super::chain_rules::{CompiledSetView, FlatChainRule};
+ use super::context_index::ContextSubtableId;
++use super::lazy_candidates::MAX_SUBTABLES;
+ use super::pair_index::{CoverageMap, PairIndex};
+ use super::{
+     GPOS, GSUB, compute_pos_digest_second, compute_subst_digest_second, pos_coverage,
+@@ -1486,6 +1487,7 @@
+ fn next_lazy_sub_hit<const TRACK_UNSAFE: bool>(
+     lc: &LazyLayoutCache,
+     table_kind: usize,
++    lookup_index: usize,
+     gsub_bytes: Option<&[u8]>,
+     gpos_bytes: Option<&[u8]>,
+     buffer_digest: &Digest,
+@@ -1503,8 +1505,19 @@
+     } else {
+         (gpos_view::CHAIN_CONTEXT, gpos_view::CONTEXT)
+     };
+-    for (rel, sc) in subs.get(from_pos..)?.iter().enumerate() {
+-        let pos = from_pos.wrapping_add(rel);
++    let candidates = (table_kind == GSUB)
++        .then(|| lc.lazy_candidates.list(lookup_index, cur_cp))
++        .flatten();
++    let mut next = from_pos;
++    while next < sub_len {
++        let pos = if let Some(positions) = candidates {
++            let at = positions.partition_point(|&i| usize::from(i) < next);
++            usize::from(*positions.get(at)?)
++        } else {
++            next
++        };
++        let sc = subs.get(pos)?;
++        next = pos.wrapping_add(1);
+         if check_sub_digest && !sc.digest.may_have(cur_cp) {
+             continue;
+         }
+@@ -1571,6 +1584,109 @@
+         });
+     }
+     None
++}
++
++/// `Some(covers)` only when this is a parsed format-3 GSUB context whose
++/// first coverage is known. Unknown or invalid subtables keep their place.
++fn lazy_gsub_format3_head(
++    lc: &LazyLayoutCache,
++    sc: &LazySubtableCache,
++    glyph: u32,
++    gsub_bytes: Option<&[u8]>,
++) -> Option<bool> {
++    let id = sc.context_id?;
++    if sc.raw_len < 2 || (sc.context_records_len == 0 && sc.context_records_off == 0) {
++        return None;
++    }
++    let off = sc.raw_off as usize;
++    if gsub_bytes?.get(off..off.checked_add(2)?)? != [0, 3] {
++        return None;
++    }
++    let first = if sc.effective_type == gsub_view::CONTEXT {
++        *lc.context_sequence(id)?.first()?
++    } else if sc.effective_type == gsub_view::CHAIN_CONTEXT {
++        *lc.context_chained(id)?.1.first()?
++    } else {
++        return None;
++    };
++    Some(lc.context_covers(first, GlyphId(glyph), gsub_bytes, None))
++}
++
++#[cold]
++fn prepare_lazy_gsub_candidates(
++    lc: &mut LazyLayoutCache,
++    lookup: usize,
++    glyph: u32,
++    sub_start: usize,
++    sub_len: usize,
++    gsub_bytes: Option<&[u8]>,
++) {
++    if lc.lazy_candidates.find(lookup, glyph).is_some() {
++        return;
++    }
++    if sub_len > MAX_SUBTABLES {
++        lc.lazy_candidates.budget_fallback();
++        return;
++    }
++    let Some(subs) = lc.subtables.get(sub_start..sub_start.wrapping_add(sub_len)) else {
++        return;
++    };
++    let mut positions = [0u16; MAX_SUBTABLES];
++    let mut len = 0usize;
++    let mut targeted = false;
++    for (i, sc) in subs.iter().enumerate() {
++        let head = lazy_gsub_format3_head(lc, sc, glyph, gsub_bytes);
++        targeted |= head.is_some();
++        if head != Some(false) {
++            positions[len] = i as u16;
++            len += 1;
++        }
++    }
++    if targeted {
++        let _ = lc.lazy_candidates.add(lookup, glyph, &positions[..len]);
++    }
++}
++
++#[cfg(test)]
++mod adr0277_candidate_tests {
++    use super::*;
++
++    #[test]
++    fn root_adr0277_i1_format3_head_miss_keeps_unknown() {
++        let raw = [0, 3, 0, 1, 0, 0, 0, 8, 0, 1, 0, 1, 0, 42];
++        let ctx = SequenceContext::new(&raw).unwrap();
++        let SequenceContext::Coverages { coverages, .. } = ctx else {
++            panic!("format 3")
++        };
++        let mut lc = LazyLayoutCache::new();
++        let id = lc.add_sequence_context(0, Some(&raw), coverages).unwrap();
++        let known = LazySubtableCache {
++            digest: Digest::full(),
++            digest_second: Digest::full(),
++            raw_off: 0,
++            raw_len: raw.len() as u32,
++            effective_type: gsub_view::CONTEXT,
++            pair_index: None,
++            pair_cov_map: None,
++            context_id: Some(id),
++            context_records_off: 1,
++            context_records_len: 0,
++        };
++        let mut unknown = known.clone();
++        unknown.context_id = None;
++        assert_eq!(
++            lazy_gsub_format3_head(&lc, &known, 42, Some(&raw)),
++            Some(true)
++        );
++        assert_eq!(
++            lazy_gsub_format3_head(&lc, &known, 43, Some(&raw)),
++            Some(false)
++        );
++        assert_eq!(lazy_gsub_format3_head(&lc, &unknown, 43, Some(&raw)), None);
++        lc.subtables.extend([known, unknown]);
++        prepare_lazy_gsub_candidates(&mut lc, 2, 43, 0, 2, Some(&raw));
++        assert_eq!(lc.lazy_candidates.list(2, 43), Some(&[1][..]));
++    }
+ }
+ 
+ #[inline(always)]
+@@ -1661,6 +1777,11 @@
+     let gsub_bytes = c.plan.layout.gsub.raw_bytes;
+     let gpos_bytes = c.plan.layout.gpos.raw_bytes;
+     let raw_bytes = if is_gsub { gsub_bytes } else { gpos_bytes };
++    if is_gsub && sub_len > 1 {
++        if let Some(lc) = c.buffer.lazy_cache.as_deref_mut() {
++            prepare_lazy_gsub_candidates(lc, index, cur_cp, sub_start, sub_len, gsub_bytes);
++        }
++    }
+     let mut raw_lookup_cache: Option<Lookup<'a>> = None;
+     let mut from_pos = 0usize;
+     while from_pos < sub_len {
+@@ -1671,6 +1792,7 @@
+             next_lazy_sub_hit::<TRACK_UNSAFE>(
+                 lc,
+                 c.table,
++                index,
+                 gsub_bytes,
+                 gpos_bytes,
+                 &c.buffer.digest,
+--- a/crates/sofel-shape/src/layout/mod.rs
++++ b/crates/sofel-shape/src/layout/mod.rs
+@@ -18,6 +18,7 @@
+ pub(crate) mod context_index;
+ pub(crate) mod gpos;
+ pub(crate) mod gsub;
++pub(crate) mod lazy_candidates;
+ pub(crate) mod map;
+ pub(crate) mod pair_index;
+ pub(crate) mod variations;
+--- /dev/null
++++ b/crates/sofel-shape/src/layout/lazy_candidates.rs
+@@ -0,0 +1,98 @@
++//! Bounded candidates for lazy GSUB format-3 context subtables (root ADR 0277).
++
++use alloc::collections::BTreeMap;
++use alloc::vec::Vec;
++
++pub(super) const MAX_SUBTABLES: usize = 256;
++const MAX_KEYS: usize = 4096;
++const MAX_ITEMS: usize = 64 * 1024;
++
++#[derive(Clone, Debug, Default)]
++pub(crate) struct LazyCandidates {
++    slots: BTreeMap<(usize, u32), (usize, usize)>,
++    items: Vec<u16>,
++    pub(crate) builds: usize,
++    pub(crate) hits: usize,
++    pub(crate) kept: usize,
++    pub(crate) budget_fallbacks: usize,
++}
++
++impl LazyCandidates {
++    pub(crate) fn clear(&mut self) {
++        self.slots.clear();
++        self.items.clear();
++        self.builds = 0;
++        self.hits = 0;
++        self.kept = 0;
++        self.budget_fallbacks = 0;
++    }
++
++    pub(crate) fn find(&mut self, lookup: usize, glyph: u32) -> Option<(usize, usize)> {
++        let list = self.slots.get(&(lookup, glyph)).copied();
++        if list.is_some() {
++            self.hits += 1;
++        }
++        list
++    }
++
++    pub(crate) fn list(&self, lookup: usize, glyph: u32) -> Option<&[u16]> {
++        let &(start, len) = self.slots.get(&(lookup, glyph))?;
++        self.items.get(start..start + len)
++    }
++
++    pub(crate) fn add(&mut self, lookup: usize, glyph: u32, positions: &[u16]) -> bool {
++        if self.slots.len() >= MAX_KEYS
++            || self.items.len().saturating_add(positions.len()) > MAX_ITEMS
++        {
++            self.budget_fallbacks += 1;
++            return false;
++        }
++        let start = self.items.len();
++        self.items.extend_from_slice(positions);
++        self.slots.insert((lookup, glyph), (start, positions.len()));
++        self.builds += 1;
++        self.kept += positions.len();
++        true
++    }
++
++    pub(crate) fn budget_fallback(&mut self) {
++        self.budget_fallbacks += 1;
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn root_adr0277_i1_order_unknown_and_mismatch() {
++        let mut cache = LazyCandidates::default();
++        assert!(cache.add(2, 42, &[0, 2, 4]));
++        assert_eq!(cache.find(2, 42), Some((0, 3)));
++        assert_eq!(cache.list(2, 42), Some(&[0, 2, 4][..]));
++        assert_eq!((cache.builds, cache.hits, cache.kept), (1, 1, 3));
++    }
++
++    #[test]
++    fn root_adr0277_i2_i3_budget_and_generation() {
++        let mut cache = LazyCandidates::default();
++        for glyph in 0..MAX_KEYS as u32 {
++            assert!(cache.add(2, glyph, &[]));
++        }
++        assert!(!cache.add(2, MAX_KEYS as u32, &[]));
++        assert_eq!(cache.budget_fallbacks, 1);
++        cache.clear();
++        let group = [0u16; MAX_SUBTABLES];
++        for glyph in 0..(MAX_ITEMS / MAX_SUBTABLES) as u32 {
++            assert!(cache.add(2, glyph, &group));
++        }
++        assert!(!cache.add(2, 999, &group));
++        assert_eq!(cache.budget_fallbacks, 1);
++
++        let mut lc = crate::buffer::LazyLayoutCache::new();
++        lc.sync_gsub_only((1, 2), 1);
++        assert!(lc.lazy_candidates.add(2, 42, &[1]));
++        lc.sync_gsub_only((3, 4), 1);
++        assert_eq!(lc.lazy_candidates.list(2, 42), None);
++    }
++}

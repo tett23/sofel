@@ -1,0 +1,179 @@
+--- a/crates/sofel-read/src/cmap/check.rs
++++ b/crates/sofel-read/src/cmap/check.rs
+@@ -470,15 +470,13 @@
+     is32: Option<&[u8]>,
+ ) {
+     let mut last = 0u32;
+-    for i in 0..n {
++    let records = sub.get(base..).unwrap_or_default().as_chunks::<12>().0;
++    for (i, &[s0, s1, s2, s3, e0, e1, e2, e3, g0, g1, g2, g3]) in records.iter().take(n).enumerate()
++    {
++        let start = u32::from_be_bytes([s0, s1, s2, s3]);
++        let end = u32::from_be_bytes([e0, e1, e2, e3]);
++        let id = u32::from_be_bytes([g0, g1, g2, g3]);
+         let at = i.saturating_mul(12).saturating_add(base);
+-        let (Some(start), Some(end), Some(id)) = (
+-            be::u32_at(sub, at),
+-            be::u32_at(sub, at.saturating_add(4)),
+-            be::u32_at(sub, at.saturating_add(8)),
+-        ) else {
+-            return;
+-        };
+         let here = off.saturating_add(at);
+         if start > end {
+             v.emit(
+@@ -706,3 +704,154 @@
+         }
+     }
+ }
++
++#[cfg(test)]
++mod group_record_tests {
++    use super::*;
++
++    fn check_groups_old(
++        v: &mut V<'_>,
++        sub: &[u8],
++        off: usize,
++        base: usize,
++        n: usize,
++        many_to_one: bool,
++        is32: Option<&[u8]>,
++    ) {
++        let mut last = 0u32;
++        for i in 0..n {
++            let at = i.saturating_mul(12).saturating_add(base);
++            let (Some(start), Some(end), Some(id)) = (
++                be::u32_at(sub, at),
++                be::u32_at(sub, at.saturating_add(4)),
++                be::u32_at(sub, at.saturating_add(8)),
++            ) else {
++                return;
++            };
++            let here = off.saturating_add(at);
++            if start > end {
++                v.emit(
++                    here,
++                    Kind::StartAfterEnd {
++                        index: to_u32(i),
++                        start,
++                        end,
++                    },
++                );
++            } else if i > 0 && start <= last {
++                v.emit(here, Kind::GroupsNotSorted { index: to_u32(i) });
++            }
++            last = end;
++            if start > end {
++                continue;
++            }
++            if let Some(num_glyphs) = v.num_glyphs {
++                let d = end.saturating_sub(start);
++                let bad = if many_to_one {
++                    id >= num_glyphs && id != 0
++                } else {
++                    d > num_glyphs || id >= num_glyphs.saturating_sub(d)
++                };
++                if bad {
++                    let glyph = if many_to_one {
++                        id
++                    } else {
++                        id.saturating_add(d)
++                    };
++                    v.emit(here, Kind::GlyphIdOutOfRange { glyph, num_glyphs });
++                }
++            }
++            if let Some(bits) = is32 {
++                let set = |x: u32| {
++                    be::u8_at(bits, to_usize(x >> 3)).is_some_and(|b| b & (0x80u8 >> (x & 7)) != 0)
++                };
++                // Checked at the ends of the group only, to stay bounded.
++                let wrong = [start, end].into_iter().find(|&c| {
++                    if c > 0xFFFF {
++                        !(set(c >> 16) && set(c & 0xFFFF))
++                    } else {
++                        set(c) || end > 0xFFFF
++                    }
++                });
++                if let Some(codepoint) = wrong {
++                    v.emit(here, Kind::Is32Mismatch { codepoint });
++                }
++            }
++        }
++    }
++
++    #[test]
++    fn fixed_length_groups_match_previous_diagnostics() {
++        let values = [
++            (0, 0, 0),
++            (1, 5, 9),
++            (5, 7, 33),
++            (8, 3, 0),
++            (0xfffd, 0x10001, 6),
++            (0x1010a, 0x101ff, 1),
++            (u32::MAX, u32::MAX, u32::MAX),
++        ];
++        let mut bytes = [0u8; 92];
++        for (&(start, end, glyph), row) in values.iter().zip(bytes[5..].chunks_exact_mut(12)) {
++            let start: u32 = start;
++            let end: u32 = end;
++            let glyph: u32 = glyph;
++            row[..4].copy_from_slice(&start.to_be_bytes());
++            row[4..8].copy_from_slice(&end.to_be_bytes());
++            row[8..].copy_from_slice(&glyph.to_be_bytes());
++        }
++        let is32 = [0x81u8; 8192];
++        for length in 0..=bytes.len() {
++            for base in [0, 5, usize::MAX] {
++                for many in [false, true] {
++                    for glyphs in [None, Some(1), Some(10), Some(0xffff)] {
++                        for bits in [None, Some(is32.as_slice())] {
++                            let mut old = [None; 32];
++                            let mut new = [None; 32];
++                            let mut old_count = 0;
++                            let mut new_count = 0;
++                            let mut old_report = |item| {
++                                old[old_count] = Some(item);
++                                old_count += 1;
++                            };
++                            let mut new_report = |item| {
++                                new[new_count] = Some(item);
++                                new_count += 1;
++                            };
++                            let old_state = &mut V {
++                                report: &mut old_report,
++                                num_glyphs: glyphs,
++                                budget: 99,
++                            };
++                            let new_state = &mut V {
++                                report: &mut new_report,
++                                num_glyphs: glyphs,
++                                budget: 99,
++                            };
++                            check_groups_old(
++                                old_state,
++                                &bytes[..length],
++                                7,
++                                base,
++                                values.len(),
++                                many,
++                                bits,
++                            );
++                            check_groups(
++                                new_state,
++                                &bytes[..length],
++                                7,
++                                base,
++                                values.len(),
++                                many,
++                                bits,
++                            );
++                            assert_eq!(old_count, new_count);
++                            assert_eq!(old, new);
++                        }
++                    }
++                }
++            }
++        }
++    }
++}

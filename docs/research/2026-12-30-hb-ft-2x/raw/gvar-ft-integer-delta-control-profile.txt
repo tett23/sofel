@@ -1,0 +1,414 @@
+Analysis of sampling gvar-ft-delta-control (pid 38574) every 1 millisecond
+Process:         gvar-ft-delta-control [38574]
+Path:            /Users/USER/*/gvar-ft-delta-control
+Load Address:    0x104c60000
+Identifier:      gvar-ft-delta-control
+Version:         0
+Code Type:       ARM64
+Platform:        macOS
+Parent Process:  zsh [38570]
+Target Type:     live task
+
+Date/Time:       2026-12-30 19:40:55.436 +0900
+Launch Time:     2026-12-30 19:40:53.198 +0900
+OS Version:      macOS 27.0 (26A428)
+Report Version:  7
+Analysis Tool:   /usr/bin/sample
+
+Physical footprint:         5808K
+Physical footprint (peak):  5808K
+Idle exit:                  untracked
+----
+
+Call graph:
+    2514 Thread_12619819   DispatchQueue_1: com.apple.main-thread  (serial)
+      2463 start  (in dyld) + 6688  [0x1a0187e80]
+      + 2463 main  (in gvar-ft-delta-control) + 888  [0x104ca751c]
+      +   2463 _RINvNtNtCslElat0oqjV8_3std3sys9backtrace28___rust_begin_short_backtraceFEuuECs9eOWFwRfgIp_11sofel_bench  (in gvar-ft-delta-control) + 12  [0x104c71eb8]  backtrace.rs:166
+      +     2463 _RNvCs9eOWFwRfgIp_11sofel_bench4main  (in gvar-ft-delta-control) + 8540  [0x104c8b61c]  main.rs:1371
+      +       2463 _RNvCs9eOWFwRfgIp_11sofel_bench14geometry_items  (in gvar-ft-delta-control) + 1532  [0x104c87e90]  main.rs:692
+      +         2463 _RNvMCs9eOWFwRfgIp_11sofel_benchNtB2_5Bench4item  (in gvar-ft-delta-control) + 3640  [0x104c9c204]  main.rs:204
+      +           1636 _RNCNvCs9eOWFwRfgIp_11sofel_bench14geometry_items0B3_  (in gvar-ft-delta-control) + 5916  [0x104c797dc]  main.rs:709
+      +           ! 1121 _RNvCsjjbGrBnecuW_13sofel_outline14load_composite  (in gvar-ft-delta-control) + 1820  [0x104d28120]  lib.rs:1935
+      +           ! : 749 _RNvCsjjbGrBnecuW_13sofel_outline10load_glyph  (in gvar-ft-delta-control) + 3548  [0x104d2a004]  lib.rs:1652
+      +           ! : | 733 _RNvMs1_CsjjbGrBnecuW_13sofel_outlineNtB5_7Context10apply_gvar  (in gvar-ft-delta-control) + 1124  [0x104d28e24]  lib.rs:330
+      +           ! : | + 302 _RNvNtNtCseVrDNeKnmGm_10sofel_font3var4gvar8apply_ft  (in gvar-ft-delta-control) + 196  [0x104ceadc4]  gvar.rs:699
+      +           ! : | + ! 83 _RNvMs0_NtCsbs8wnmqayRY_10sofel_read4gvarNtB5_18GlyphVariationData12from_offsets  (in gvar-ft-delta-control) + 148,152  [0x104d70304,0x104d70308]  gvar.rs:235
+      +           ! : | + ! 77 _RNvMs0_NtCsbs8wnmqayRY_10sofel_read4gvarNtB5_18GlyphVariationData12from_offsets  (in gvar-ft-delta-control) + 88,92  [0x104d702c8,0x104d702cc]  gvar.rs:228
+      +           ! : | + ! 72 _RNvMs0_NtCsbs8wnmqayRY_10sofel_read4gvarNtB5_18GlyphVariationData12from_offsets  (in gvar-ft-delta-control) + 96,120,...  [0x104d702d0,0x104d702e8,...]  gvar.rs:229
+      +           ! : | + ! 54 _RNvMs0_NtCsbs8wnmqayRY_10sofel_read4gvarNtB5_18GlyphVariationData12from_offsets  (in gvar-ft-delta-control) + 80  [0x104d702c0]  gvar.rs:227
+      +           ! : | + ! 5 _RNvMs0_NtCsbs8wnmqayRY_10sofel_read4gvarNtB5_18GlyphVariationData12from_offsets  (in gvar-ft-delta-control) + 192,160,...  [0x104d70330,0x104d70310,...]  gvar.rs:224
+      +           ! : | + ! 4 _RNvMs0_NtCsbs8wnmqayRY_10sofel_read4gvarNtB5_18GlyphVariationData12from_offsets  (in gvar-ft-delta-control) + 108,484  [0x104d702dc,0x104d70454]  gvar.rs:0
+      +           ! : | + ! 4 _RNvMs0_NtCsbs8wnmqayRY_10sofel_read4gvarNtB5_18GlyphVariationData12from_offsets  (in gvar-ft-delta-control) + 144  [0x104d70300]  gvar.rs:234
+      +           ! : | + ! 1 _RNvMs0_NtCsbs8wnmqayRY_10sofel_read4gvarNtB5_18GlyphVariationData12from_offsets  (in gvar-ft-delta-control) + 136  [0x104d702f8]  gvar.rs:231
+      +           ! : | + ! 1 _RNvMs0_NtCsbs8wnmqayRY_10sofel_read4gvarNtB5_18GlyphVariationData12from_offsets  (in gvar-ft-delta-control) + 432  [0x104d70420]  gvar.rs:237
+      +           ! : | + ! 1 _RNvMs0_NtCsbs8wnmqayRY_10sofel_read4gvarNtB5_18GlyphVariationData12from_offsets  (in gvar-ft-delta-control) + 412  [0x104d7040c]  range.rs:0
+      +           ! : | + 270 _RNvNtNtCseVrDNeKnmGm_10sofel_font3var4gvar8apply_ft  (in gvar-ft-delta-control) + 576,656,...  [0x104ceaf40,0x104ceaf90,...]  gvar.rs:710
+      +           ! : | + 41 _RNvNtNtCseVrDNeKnmGm_10sofel_font3var4gvar8apply_ft  (in gvar-ft-delta-control) + 1780,1496,...  [0x104ceb3f4,0x104ceb2d8,...]  gvar.rs:728
+      +           ! : | + 27 _RNvNtNtCseVrDNeKnmGm_10sofel_font3var4gvar8apply_ft  (in gvar-ft-delta-control) + 1264  [0x104ceb1f0]  gvar.rs:724
+      +           ! : | + ! 9 _RNvMs3_NtCsbs8wnmqayRY_10sofel_read4gvarNtB5_14TupleVariation6deltas  (in gvar-ft-delta-control) + 784  [0x104d78084]  gvar.rs:636
+      +           ! : | + ! 7 _RNvMs3_NtCsbs8wnmqayRY_10sofel_read4gvarNtB5_14TupleVariation6deltas  (in gvar-ft-delta-control) + 660,668,...  [0x104d78008,0x104d78010,...]  gvar.rs:635
+      +           ! : | + ! 5 _RNvMs3_NtCsbs8wnmqayRY_10sofel_read4gvarNtB5_14TupleVariation6deltas  (in gvar-ft-delta-control) + 8  [0x104d77d7c]  gvar.rs:615
+      +           ! : | + ! 4 _RNvMs3_NtCsbs8wnmqayRY_10sofel_read4gvarNtB5_14TupleVariation6deltas  (in gvar-ft-delta-control) + 24,644  [0x104d77d8c,0x104d77ff8]  gvar.rs:0
+      +           ! : | + ! 1 _RNvMs3_NtCsbs8wnmqayRY_10sofel_read4gvarNtB5_14TupleVariation6deltas  (in gvar-ft-delta-control) + 288  [0x104d77e94]  gvar.rs:622
+      +           ! : | + ! 1 _RNvMs3_NtCsbs8wnmqayRY_10sofel_read4gvarNtB5_14TupleVariation6deltas  (in gvar-ft-delta-control) + 544  [0x104d77f94]  gvar.rs:634
+      +           ! : | + 18 _RNvNtNtCseVrDNeKnmGm_10sofel_font3var4gvar8apply_ft  (in gvar-ft-delta-control) + 368,360,...  [0x104ceae70,0x104ceae68,...]  gvar.rs:708
+      +           ! : | + 17 _RNvNtNtCseVrDNeKnmGm_10sofel_font3var4gvar8apply_ft  (in gvar-ft-delta-control) + 2628,3004,...  [0x104ceb744,0x104ceb8bc,...]  gvar.rs:751
+      +           ! : | + 13 _RNvNtNtCseVrDNeKnmGm_10sofel_font3var4gvar8apply_ft  (in gvar-ft-delta-control) + 196,32,...  [0x104ceadc4,0x104cead20,...]  gvar.rs:699
+      +           ! : | + 6 _RNvNtNtCseVrDNeKnmGm_10sofel_font3var4gvar8apply_ft  (in gvar-ft-delta-control) + 1736  [0x104ceb3c8]  gvar.rs:733
+      +           ! : | + 6 _RNvNtNtCseVrDNeKnmGm_10sofel_font3var4gvar8apply_ft  (in gvar-ft-delta-control) + 4688,4676,...  [0x104cebf50,0x104cebf44,...]  gvar.rs:768
+      +           ! : | + 5 _RNvNtNtCseVrDNeKnmGm_10sofel_font3var4gvar8apply_ft  (in gvar-ft-delta-control) + 1692,1688  [0x104ceb39c,0x104ceb398]  uint_macros.rs:0
+      +           ! : | + 4 _RNvNtNtCseVrDNeKnmGm_10sofel_font3var4gvar8apply_ft  (in gvar-ft-delta-control) + 304  [0x104ceae30]  gvar.rs:706
+      +           ! : | + ! 4 _RNvMs0_NtCsbs8wnmqayRY_10sofel_read4gvarNtB5_18GlyphVariationData13shared_points  (in gvar-ft-delta-control) + 304,28  [0x104d73ffc,0x104d73ee8]  gvar.rs:264
+      +           ! : | + 4 _RNvNtNtCseVrDNeKnmGm_10sofel_font3var4gvar8apply_ft  (in gvar-ft-delta-control) + 1000  [0x104ceb0e8]  gvar.rs:710
+      +           ! : | + ! 2 _RINvNtNtCseVrDNeKnmGm_10sofel_font3var4gvar20tuple_scalar_ft_axesNtNtCsbs8wnmqayRY_10sofel_read4gvar5TupleB11_EB6_  (in gvar-ft-delta-control) + 112  [0x104cec18c]  gvar.rs:181
+      +           ! : | + ! 2 _RINvNtNtCseVrDNeKnmGm_10sofel_font3var4gvar20tuple_scalar_ft_axesNtNtCsbs8wnmqayRY_10sofel_read4gvar5TupleB11_EB6_  (in gvar-ft-delta-control) + 204  [0x104cec1e8]  gvar.rs:189
+      +           ! : | + 4 _RNvNtNtCseVrDNeKnmGm_10sofel_font3var4gvar8apply_ft  (in gvar-ft-delta-control) + 1696  [0x104ceb3a0]  gvar.rs:731
+      +           ! : | + 4 _RNvNtNtCseVrDNeKnmGm_10sofel_font3var4gvar8apply_ft  (in gvar-ft-delta-control) + 4236,4316  [0x104cebd8c,0x104cebddc]  gvar.rs:757
+      +           ! : | + 3 _RNvNtNtCseVrDNeKnmGm_10sofel_font3var4gvar8apply_ft  (in gvar-ft-delta-control) + 1700  [0x104ceb3a4]  gvar.rs:0
+      +           ! : | + 3 _RNvNtNtCseVrDNeKnmGm_10sofel_font3var4gvar8apply_ft  (in gvar-ft-delta-control) + 1868  [0x104ceb44c]  gvar.rs:726
+      +           ! : | + 2 _RNvNtNtCseVrDNeKnmGm_10sofel_font3var4gvar8apply_ft  (in gvar-ft-delta-control) + 396  [0x104ceae8c]  gvar.rs:709
+      +           ! : | + ! 2 _RNvMs0_NtCsbs8wnmqayRY_10sofel_read4gvarNtB5_18GlyphVariationData6tuples  (in gvar-ft-delta-control) + 8  [0x104d74068]  gvar.rs:286
+      +           ! : | + 1 _RNvNtNtCseVrDNeKnmGm_10sofel_font3var4gvar8apply_ft  (in gvar-ft-delta-control) + 1320  [0x104ceb228]  gvar.rs:726
+      +           ! : | + ! 1 _RNvMs3_NtCsbs8wnmqayRY_10sofel_read4gvarNtB5_14TupleVariation6points  (in gvar-ft-delta-control) + 148  [0x104d78140]  gvar.rs:581
+      +           ! : | + 1 _RNvNtNtCseVrDNeKnmGm_10sofel_font3var4gvar8apply_ft  (in gvar-ft-delta-control) + 2148  [0x104ceb564]  gvar.rs:738
+      +           ! : | + 1 _RNvNtNtCseVrDNeKnmGm_10sofel_font3var4gvar8apply_ft  (in gvar-ft-delta-control) + 3996  [0x104cebc9c]  gvar.rs:760
+      +           ! : | + 1 _RNvNtNtCseVrDNeKnmGm_10sofel_font3var4gvar8apply_ft  (in gvar-ft-delta-control) + 4644  [0x104cebf24]  gvar.rs:767
+      +           ! : | 7 _RNvMs1_CsjjbGrBnecuW_13sofel_outlineNtB5_7Context10apply_gvar  (in gvar-ft-delta-control) + 688,400,...  [0x104d28c70,0x104d28b50,...]  lib.rs:330
+      +           ! : | 5 _RNvMs1_CsjjbGrBnecuW_13sofel_outlineNtB5_7Context10apply_gvar  (in gvar-ft-delta-control) + 1084  [0x104d28dfc]  lib.rs:330
+      +           ! : | + 5 _platform_memmove  (in libsystem_platform.dylib) + 460,0  [0x1a0567f2c,0x1a0567d60]
+      +           ! : | 2 _RNvMs1_CsjjbGrBnecuW_13sofel_outlineNtB5_7Context10apply_gvar  (in gvar-ft-delta-control) + 328  [0x104d28b08]  lib.rs:329
+      +           ! : | 1 _RNvMs1_CsjjbGrBnecuW_13sofel_outlineNtB5_7Context10apply_gvar  (in gvar-ft-delta-control) + 48  [0x104d289f0]  lib.rs:314
+      +           ! : | 1 _RNvMs1_CsjjbGrBnecuW_13sofel_outlineNtB5_7Context10apply_gvar  (in gvar-ft-delta-control) + 420  [0x104d28b64]  lib.rs:332
+      +           ! : 135 _RNvCsjjbGrBnecuW_13sofel_outline10load_glyph  (in gvar-ft-delta-control) + 5436,3328,...  [0x104d2a764,0x104d29f28,...]  lib.rs:1652
+      +           ! : 98 _RNvCsjjbGrBnecuW_13sofel_outline10load_glyph  (in gvar-ft-delta-control) + 2988  [0x104d29dd4]  lib.rs:1652
+      +           ! : | 24 _RNvXs1_NtCsbs8wnmqayRY_10sofel_read4glyfNtB5_6PointsNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in gvar-ft-delta-control) + 44,84  [0x104d8d4e0,0x104d8d508]  glyf.rs:388
+      +           ! : | 16 _RNvXs1_NtCsbs8wnmqayRY_10sofel_read4glyfNtB5_6PointsNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in gvar-ft-delta-control) + 184,304,...  [0x104d8d56c,0x104d8d5e4,...]  glyf.rs:0
+      +           ! : | 13 _RNvXs1_NtCsbs8wnmqayRY_10sofel_read4glyfNtB5_6PointsNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in gvar-ft-delta-control) + 0,8  [0x104d8d4b4,0x104d8d4bc]  glyf.rs:376
+      +           ! : | 12 _RNvXs1_NtCsbs8wnmqayRY_10sofel_read4glyfNtB5_6PointsNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in gvar-ft-delta-control) + 148  [0x104d8d548]  glyf.rs:380
+      +           ! : | 10 _RNvXs1_NtCsbs8wnmqayRY_10sofel_read4glyfNtB5_6PointsNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in gvar-ft-delta-control) + 36  [0x104d8d4d8]  glyf.rs:386
+      +           ! : | 10 _RNvXs1_NtCsbs8wnmqayRY_10sofel_read4glyfNtB5_6PointsNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in gvar-ft-delta-control) + 220,216,...  [0x104d8d590,0x104d8d58c,...]  glyf.rs:391
+      +           ! : | 9 _RNvXs1_NtCsbs8wnmqayRY_10sofel_read4glyfNtB5_6PointsNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in gvar-ft-delta-control) + 16  [0x104d8d4c4]  glyf.rs:377
+      +           ! : | 4 _RNvXs1_NtCsbs8wnmqayRY_10sofel_read4glyfNtB5_6PointsNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in gvar-ft-delta-control) + 208  [0x104d8d584]  glyf.rs:389
+      +           ! : 72 _RNvCsjjbGrBnecuW_13sofel_outline10load_glyph  (in gvar-ft-delta-control) + 2016  [0x104d29a08]  lib.rs:1644
+      +           ! : | 45 _RNvMs1_CsjjbGrBnecuW_13sofel_outlineNtB5_7Context8phantoms  (in gvar-ft-delta-control) + 528  [0x104d2b150]  lib.rs:395
+      +           ! : | + 27 _RNvMsd_NtCseVrDNeKnmGm_10sofel_font3varNtB5_8Instance31ft_v_advance_before_gvar_cached  (in gvar-ft-delta-control) + 100,104,...  [0x104cfac24,0x104cfac28,...]  var.rs:2528
+      +           ! : | + 16 _RNvMsd_NtCseVrDNeKnmGm_10sofel_font3varNtB5_8Instance31ft_v_advance_before_gvar_cached  (in gvar-ft-delta-control) + 812,868,...  [0x104cfaeec,0x104cfaf24,...]  var.rs:2529
+      +           ! : | + 1 _RNvMsd_NtCseVrDNeKnmGm_10sofel_font3varNtB5_8Instance31ft_v_advance_before_gvar_cached  (in gvar-ft-delta-control) + 804  [0x104cfaee4]  bool.rs:0
+      +           ! : | + 1 _RNvMsd_NtCseVrDNeKnmGm_10sofel_font3varNtB5_8Instance31ft_v_advance_before_gvar_cached  (in gvar-ft-delta-control) + 1128  [0x104cfb028]  var.rs:2531
+      +           ! : | +   1 _RNvMsd_NtCseVrDNeKnmGm_10sofel_font3varNtB5_8Instance20ft_mvar_delta_cached  (in gvar-ft-delta-control) + 0  [0x104cfbbf8]  var.rs:2433
+      +           ! : | 21 _RNvMs1_CsjjbGrBnecuW_13sofel_outlineNtB5_7Context8phantoms  (in gvar-ft-delta-control) + 492  [0x104d2b12c]  lib.rs:395
+      +           ! : | + 21 _RNvMsd_NtCseVrDNeKnmGm_10sofel_font3varNtB5_8Instance19ft_top_side_bearing  (in gvar-ft-delta-control) + 192,64,...  [0x104cfa954,0x104cfa8d4,...]  var.rs:2392
+      +           ! : | 3 _RNvMs1_CsjjbGrBnecuW_13sofel_outlineNtB5_7Context8phantoms  (in gvar-ft-delta-control) + 20  [0x104d2af54]  lib.rs:385
+      +           ! : | 2 _RNvMs1_CsjjbGrBnecuW_13sofel_outlineNtB5_7Context8phantoms  (in gvar-ft-delta-control) + 64  [0x104d2af80]  lib.rs:386
+      +           ! : | 1 _RNvMs1_CsjjbGrBnecuW_13sofel_outlineNtB5_7Context8phantoms  (in gvar-ft-delta-control) + 440  [0x104d2b0f8]  lib.rs:395
+      +           ! : 39 _RNvCsjjbGrBnecuW_13sofel_outline10load_glyph  (in gvar-ft-delta-control) + 2420  [0x104d29b9c]  lib.rs:1652
+      +           ! : | 39 _RNvMNtCsbs8wnmqayRY_10sofel_read4glyfNtB2_5Glyph6simple  (in gvar-ft-delta-control) + 28  [0x104d6fddc]  glyf.rs:118
+      +           ! : |   14 _RNvNtCsbs8wnmqayRY_10sofel_read4glyf12parse_simple  (in gvar-ft-delta-control) + 376,384  [0x104d6ffb8,0x104d6ffc0]  glyf.rs:253
+      +           ! : |   6 _RNvNtCsbs8wnmqayRY_10sofel_read4glyf12parse_simple  (in gvar-ft-delta-control) + 572  [0x104d7007c]  glyf.rs:272
+      +           ! : |   5 _RNvNtCsbs8wnmqayRY_10sofel_read4glyf12parse_simple  (in gvar-ft-delta-control) + 104  [0x104d6fea8]  glyf.rs:232
+      +           ! : |   5 _RNvNtCsbs8wnmqayRY_10sofel_read4glyf12parse_simple  (in gvar-ft-delta-control) + 356  [0x104d6ffa4]  glyf.rs:266
+      +           ! : |   4 _RNvNtCsbs8wnmqayRY_10sofel_read4glyf12parse_simple  (in gvar-ft-delta-control) + 300  [0x104d6ff6c]  glyf.rs:0
+      +           ! : |   4 _RNvNtCsbs8wnmqayRY_10sofel_read4glyf12parse_simple  (in gvar-ft-delta-control) + 452  [0x104d70004]  glyf.rs:269
+      +           ! : |   1 _RNvNtCsbs8wnmqayRY_10sofel_read4glyf12parse_simple  (in gvar-ft-delta-control) + 136  [0x104d6fec8]  glyf.rs:243
+      +           ! : 11 _RNvMs1_CsjjbGrBnecuW_13sofel_outlineNtB5_7Context8phantoms  (in gvar-ft-delta-control) + 592,596  [0x104d2b190,0x104d2b194]  lib.rs:396
+      +           ! : 5 _RNvCsjjbGrBnecuW_13sofel_outline10load_glyph  (in gvar-ft-delta-control) + 480  [0x104d29408]  lib.rs:1642
+      +           ! : 4 _RNvCsjjbGrBnecuW_13sofel_outline10load_glyph  (in gvar-ft-delta-control) + 2068  [0x104d29a3c]  lib.rs:1644
+      +           ! : 3 _RNvCsjjbGrBnecuW_13sofel_outline10load_glyph  (in gvar-ft-delta-control) + 24  [0x104d29240]  lib.rs:1597
+      +           ! : 3 _RNvMs1_CsjjbGrBnecuW_13sofel_outlineNtB5_7Context10apply_gvar  (in gvar-ft-delta-control) + 444  [0x104d28b7c]  lib.rs:332
+      +           ! : 2 _RNvCsjjbGrBnecuW_13sofel_outline10load_glyph  (in gvar-ft-delta-control) + 212  [0x104d292fc]  lib.rs:1608
+      +           ! 457 _RNvCsjjbGrBnecuW_13sofel_outline14load_composite  (in gvar-ft-delta-control) + 664  [0x104d27c9c]  lib.rs:1892
+      +           ! : 455 _RNvMs1_CsjjbGrBnecuW_13sofel_outlineNtB5_7Context10apply_gvar  (in gvar-ft-delta-control) + 1124  [0x104d28e24]  lib.rs:330
+      +           ! : | 195 _RNvNtNtCseVrDNeKnmGm_10sofel_font3var4gvar8apply_ft  (in gvar-ft-delta-control) + 700,656,...  [0x104ceafbc,0x104ceaf90,...]  gvar.rs:710
+      +           ! : | 173 _RNvNtNtCseVrDNeKnmGm_10sofel_font3var4gvar8apply_ft  (in gvar-ft-delta-control) + 196  [0x104ceadc4]  gvar.rs:699
+      +           ! : | + 44 _RNvMs0_NtCsbs8wnmqayRY_10sofel_read4gvarNtB5_18GlyphVariationData12from_offsets  (in gvar-ft-delta-control) + 80  [0x104d702c0]  gvar.rs:227
+      +           ! : | + 42 _RNvMs0_NtCsbs8wnmqayRY_10sofel_read4gvarNtB5_18GlyphVariationData12from_offsets  (in gvar-ft-delta-control) + 96  [0x104d702d0]  gvar.rs:229
+      +           ! : | + 42 _RNvMs0_NtCsbs8wnmqayRY_10sofel_read4gvarNtB5_18GlyphVariationData12from_offsets  (in gvar-ft-delta-control) + 148  [0x104d70304]  gvar.rs:235
+      +           ! : | + 21 _RNvMs0_NtCsbs8wnmqayRY_10sofel_read4gvarNtB5_18GlyphVariationData12from_offsets  (in gvar-ft-delta-control) + 88  [0x104d702c8]  gvar.rs:228
+      +           ! : | + 9 _RNvMs0_NtCsbs8wnmqayRY_10sofel_read4gvarNtB5_18GlyphVariationData12from_offsets  (in gvar-ft-delta-control) + 184,160,...  [0x104d70328,0x104d70310,...]  gvar.rs:224
+      +           ! : | + 7 _RNvMs0_NtCsbs8wnmqayRY_10sofel_read4gvarNtB5_18GlyphVariationData12from_offsets  (in gvar-ft-delta-control) + 0  [0x104d70270]  gvar.rs:204
+      +           ! : | + 3 _RNvMNtCsbs8wnmqayRY_10sofel_read4gvarNtB2_4Gvar10glyph_data  (in gvar-ft-delta-control) + 112  [0x104d70174]  gvar.rs:137
+      +           ! : | + 3 _RNvMs0_NtCsbs8wnmqayRY_10sofel_read4gvarNtB5_18GlyphVariationData12from_offsets  (in gvar-ft-delta-control) + 432  [0x104d70420]  gvar.rs:237
+      +           ! : | + 2 _RNvMs0_NtCsbs8wnmqayRY_10sofel_read4gvarNtB5_18GlyphVariationData12from_offsets  (in gvar-ft-delta-control) + 132  [0x104d702f4]  gvar.rs:231
+      +           ! : | 21 _RNvNtNtCseVrDNeKnmGm_10sofel_font3var4gvar8apply_ft  (in gvar-ft-delta-control) + 1264  [0x104ceb1f0]  gvar.rs:724
+      +           ! : | + 8 _RNvMs3_NtCsbs8wnmqayRY_10sofel_read4gvarNtB5_14TupleVariation6deltas  (in gvar-ft-delta-control) + 16  [0x104d77d84]  gvar.rs:621
+      +           ! : | + 4 _RNvMs3_NtCsbs8wnmqayRY_10sofel_read4gvarNtB5_14TupleVariation6deltas  (in gvar-ft-delta-control) + 636  [0x104d77ff0]  gvar.rs:638
+      +           ! : | + 3 _RNvMs3_NtCsbs8wnmqayRY_10sofel_read4gvarNtB5_14TupleVariation6deltas  (in gvar-ft-delta-control) + 24,644  [0x104d77d8c,0x104d77ff8]  gvar.rs:0
+      +           ! : | + 3 _RNvMs3_NtCsbs8wnmqayRY_10sofel_read4gvarNtB5_14TupleVariation6deltas  (in gvar-ft-delta-control) + 784  [0x104d78084]  gvar.rs:636
+      +           ! : | + 1 _RNvMs3_NtCsbs8wnmqayRY_10sofel_read4gvarNtB5_14TupleVariation6deltas  (in gvar-ft-delta-control) + 44  [0x104d77da0]  gvar.rs:616
+      +           ! : | + 1 _RNvMs3_NtCsbs8wnmqayRY_10sofel_read4gvarNtB5_14TupleVariation6deltas  (in gvar-ft-delta-control) + 544  [0x104d77f94]  gvar.rs:634
+      +           ! : | + 1 _RNvMs3_NtCsbs8wnmqayRY_10sofel_read4gvarNtB5_14TupleVariation6deltas  (in gvar-ft-delta-control) + 676  [0x104d78018]  gvar.rs:635
+      +           ! : | 21 _RNvNtNtCseVrDNeKnmGm_10sofel_font3var4gvar8apply_ft  (in gvar-ft-delta-control) + 2356  [0x104ceb634]  gvar.rs:741
+      +           ! : | + 16 _RNvXs7_NtCsbs8wnmqayRY_10sofel_read4gvarNtB5_9DeltaIterNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in gvar-ft-delta-control) + 80  [0x104d8da14]  gvar.rs:835
+      +           ! : | + 5 _RNvXs7_NtCsbs8wnmqayRY_10sofel_read4gvarNtB5_9DeltaIterNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in gvar-ft-delta-control) + 32  [0x104d8d9e4]  gvar.rs:849
+      +           ! : | 15 _RNvNtNtCseVrDNeKnmGm_10sofel_font3var4gvar8apply_ft  (in gvar-ft-delta-control) + 1492,1780,...  [0x104ceb2d4,0x104ceb3f4,...]  gvar.rs:728
+      +           ! : | 10 _RNvNtNtCseVrDNeKnmGm_10sofel_font3var4gvar8apply_ft  (in gvar-ft-delta-control) + 2572,3084  [0x104ceb70c,0x104ceb90c]  gvar.rs:751
+      +           ! : | 7 _RNvNtNtCseVrDNeKnmGm_10sofel_font3var4gvar8apply_ft  (in gvar-ft-delta-control) + 1288,1264  [0x104ceb208,0x104ceb1f0]  gvar.rs:725
+      +           ! : | 5 _RNvNtNtCseVrDNeKnmGm_10sofel_font3var4gvar8apply_ft  (in gvar-ft-delta-control) + 1000  [0x104ceb0e8]  gvar.rs:710
+      +           ! : | + 3 _RINvNtNtCseVrDNeKnmGm_10sofel_font3var4gvar20tuple_scalar_ft_axesNtNtCsbs8wnmqayRY_10sofel_read4gvar5TupleB11_EB6_  (in gvar-ft-delta-control) + 360  [0x104cec284]  gvar.rs:176
+      +           ! : | + 1 _RINvNtNtCseVrDNeKnmGm_10sofel_font3var4gvar20tuple_scalar_ft_axesNtNtCsbs8wnmqayRY_10sofel_read4gvar5TupleB11_EB6_  (in gvar-ft-delta-control) + 92  [0x104cec178]  gvar.rs:177
+      +           ! : | + 1 _RINvNtNtCseVrDNeKnmGm_10sofel_font3var4gvar20tuple_scalar_ft_axesNtNtCsbs8wnmqayRY_10sofel_read4gvar5TupleB11_EB6_  (in gvar-ft-delta-control) + 264  [0x104cec224]  gvar.rs:196
+      +           ! : | 2 _RNvNtNtCseVrDNeKnmGm_10sofel_font3var4gvar8apply_ft  (in gvar-ft-delta-control) + 304  [0x104ceae30]  gvar.rs:706
+      +           ! : | + 1 _RNvMs0_NtCsbs8wnmqayRY_10sofel_read4gvarNtB5_18GlyphVariationData13shared_points  (in gvar-ft-delta-control) + 28  [0x104d73ee8]  gvar.rs:264
+      +           ! : | + 1 _RNvMs0_NtCsbs8wnmqayRY_10sofel_read4gvarNtB5_18GlyphVariationData13shared_points  (in gvar-ft-delta-control) + 52  [0x104d73f00]  gvar.rs:265
+      +           ! : | 2 _RNvNtNtCseVrDNeKnmGm_10sofel_font3var4gvar8apply_ft  (in gvar-ft-delta-control) + 1692  [0x104ceb39c]  uint_macros.rs:0
+      +           ! : | 1 _RNvNtNtCseVrDNeKnmGm_10sofel_font3var4gvar8apply_ft  (in gvar-ft-delta-control) + 380  [0x104ceae7c]  gvar.rs:708
+      +           ! : | 1 _RNvNtNtCseVrDNeKnmGm_10sofel_font3var4gvar8apply_ft  (in gvar-ft-delta-control) + 396  [0x104ceae8c]  gvar.rs:709
+      +           ! : | + 1 _RNvMs0_NtCsbs8wnmqayRY_10sofel_read4gvarNtB5_18GlyphVariationData6tuples  (in gvar-ft-delta-control) + 64  [0x104d740a0]  gvar.rs:292
+      +           ! : | 1 _RNvNtNtCseVrDNeKnmGm_10sofel_font3var4gvar8apply_ft  (in gvar-ft-delta-control) + 2360  [0x104ceb638]  gvar.rs:741
+      +           ! : | 1 _RNvNtNtCseVrDNeKnmGm_10sofel_font3var4gvar8apply_ft  (in gvar-ft-delta-control) + 1792  [0x104ceb400]  range.rs:0
+      +           ! : 1 _RNvMs1_CsjjbGrBnecuW_13sofel_outlineNtB5_7Context10apply_gvar  (in gvar-ft-delta-control) + 1084  [0x104d28dfc]  lib.rs:330
+      +           ! : | 1 _platform_memmove  (in libsystem_platform.dylib) + 428  [0x1a0567f0c]
+      +           ! : 1 _RNvMs1_CsjjbGrBnecuW_13sofel_outlineNtB5_7Context10apply_gvar  (in gvar-ft-delta-control) + 1116  [0x104d28e1c]  lib.rs:330
+      +           ! 24 _RNvCsjjbGrBnecuW_13sofel_outline14load_composite  (in gvar-ft-delta-control) + 352  [0x104d27b64]  lib.rs:1862
+      +           ! : 14 _RNvXs4_NtCsbs8wnmqayRY_10sofel_read4glyfNtB5_10ComponentsNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in gvar-ft-delta-control) + 232,352,...  [0x104d6fb4c,0x104d6fbc4,...]  glyf.rs:532
+      +           ! : 10 _RNvXs4_NtCsbs8wnmqayRY_10sofel_read4glyfNtB5_10ComponentsNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in gvar-ft-delta-control) + 148  [0x104d6faf8]  glyf.rs:537
+      +           ! 14 _RNvCsjjbGrBnecuW_13sofel_outline14load_composite  (in gvar-ft-delta-control) + 0  [0x104d27a04]  lib.rs:1848
+      +           ! 6 _RNvCsjjbGrBnecuW_13sofel_outline14load_composite  (in gvar-ft-delta-control) + 2948,2996,...  [0x104d28588,0x104d285b8,...]  lib.rs:1952
+      +           ! 5 _RNvCsjjbGrBnecuW_13sofel_outline14load_composite  (in gvar-ft-delta-control) + 1848,1784  [0x104d2813c,0x104d280fc]  lib.rs:0
+      +           ! 3 _RNvCsjjbGrBnecuW_13sofel_outline14load_composite  (in gvar-ft-delta-control) + 380  [0x104d27b80]  lib.rs:1867
+      +           ! 2 _RNvCsjjbGrBnecuW_13sofel_outline14load_composite  (in gvar-ft-delta-control) + 128  [0x104d27a84]  lib.rs:1857
+      +           ! 2 _RNvCsjjbGrBnecuW_13sofel_outline14load_composite  (in gvar-ft-delta-control) + 3784  [0x104d288cc]  lib.rs:1914
+      +           ! 1 _RNvCsjjbGrBnecuW_13sofel_outline14load_composite  (in gvar-ft-delta-control) + 756  [0x104d27cf8]  lib.rs:1881
+      +           ! 1 _RNvCsjjbGrBnecuW_13sofel_outline14load_composite  (in gvar-ft-delta-control) + 1884  [0x104d28160]  macros.rs:0
+      +           434 _RNCNvCs9eOWFwRfgIp_11sofel_bench14geometry_items0B3_  (in gvar-ft-delta-control) + 5676  [0x104c796ec]  main.rs:709
+      +           ! 423 _RNvMs1_CsjjbGrBnecuW_13sofel_outlineNtB5_7Context10apply_gvar  (in gvar-ft-delta-control) + 1124  [0x104d28e24]  lib.rs:330
+      +           ! : 161 _RNvNtNtCseVrDNeKnmGm_10sofel_font3var4gvar8apply_ft  (in gvar-ft-delta-control) + 196  [0x104ceadc4]  gvar.rs:699
+      +           ! : | 37 _RNvMs0_NtCsbs8wnmqayRY_10sofel_read4gvarNtB5_18GlyphVariationData12from_offsets  (in gvar-ft-delta-control) + 96,104  [0x104d702d0,0x104d702d8]  gvar.rs:229
+      +           ! : | 35 _RNvMs0_NtCsbs8wnmqayRY_10sofel_read4gvarNtB5_18GlyphVariationData12from_offsets  (in gvar-ft-delta-control) + 148,152  [0x104d70304,0x104d70308]  gvar.rs:235
+      +           ! : | 28 _RNvMs0_NtCsbs8wnmqayRY_10sofel_read4gvarNtB5_18GlyphVariationData12from_offsets  (in gvar-ft-delta-control) + 80  [0x104d702c0]  gvar.rs:227
+      +           ! : | 27 _RNvMs0_NtCsbs8wnmqayRY_10sofel_read4gvarNtB5_18GlyphVariationData12from_offsets  (in gvar-ft-delta-control) + 184,312,...  [0x104d70328,0x104d703a8,...]  gvar.rs:224
+      +           ! : | 17 _RNvMs0_NtCsbs8wnmqayRY_10sofel_read4gvarNtB5_18GlyphVariationData12from_offsets  (in gvar-ft-delta-control) + 88  [0x104d702c8]  gvar.rs:228
+      +           ! : | 7 _RNvMs0_NtCsbs8wnmqayRY_10sofel_read4gvarNtB5_18GlyphVariationData12from_offsets  (in gvar-ft-delta-control) + 144  [0x104d70300]  gvar.rs:234
+      +           ! : | 3 _RNvMs0_NtCsbs8wnmqayRY_10sofel_read4gvarNtB5_18GlyphVariationData12from_offsets  (in gvar-ft-delta-control) + 0  [0x104d70270]  gvar.rs:204
+      +           ! : | 3 _RNvMs0_NtCsbs8wnmqayRY_10sofel_read4gvarNtB5_18GlyphVariationData12from_offsets  (in gvar-ft-delta-control) + 432  [0x104d70420]  gvar.rs:237
+      +           ! : | 2 _RNvMNtCsbs8wnmqayRY_10sofel_read4gvarNtB2_4Gvar10glyph_data  (in gvar-ft-delta-control) + 216  [0x104d701dc]  gvar.rs:142
+      +           ! : | 2 _RNvMs0_NtCsbs8wnmqayRY_10sofel_read4gvarNtB5_18GlyphVariationData12from_offsets  (in gvar-ft-delta-control) + 412  [0x104d7040c]  range.rs:0
+      +           ! : 142 _RNvNtNtCseVrDNeKnmGm_10sofel_font3var4gvar8apply_ft  (in gvar-ft-delta-control) + 636,656,...  [0x104ceaf7c,0x104ceaf90,...]  gvar.rs:710
+      +           ! : 30 _RNvNtNtCseVrDNeKnmGm_10sofel_font3var4gvar8apply_ft  (in gvar-ft-delta-control) + 1616,1452,...  [0x104ceb350,0x104ceb2ac,...]  gvar.rs:728
+      +           ! : 22 _RNvNtNtCseVrDNeKnmGm_10sofel_font3var4gvar8apply_ft  (in gvar-ft-delta-control) + 1264  [0x104ceb1f0]  gvar.rs:724
+      +           ! : | 15 _RNvMs3_NtCsbs8wnmqayRY_10sofel_read4gvarNtB5_14TupleVariation6deltas  (in gvar-ft-delta-control) + 580,552,...  [0x104d77fb8,0x104d77f9c,...]  gvar.rs:634
+      +           ! : | 2 _RNvMs3_NtCsbs8wnmqayRY_10sofel_read4gvarNtB5_14TupleVariation6deltas  (in gvar-ft-delta-control) + 644  [0x104d77ff8]  gvar.rs:0
+      +           ! : | 2 _RNvMs3_NtCsbs8wnmqayRY_10sofel_read4gvarNtB5_14TupleVariation6deltas  (in gvar-ft-delta-control) + 748  [0x104d78060]  gvar.rs:616
+      +           ! : | 2 _RNvMs3_NtCsbs8wnmqayRY_10sofel_read4gvarNtB5_14TupleVariation6deltas  (in gvar-ft-delta-control) + 720,728  [0x104d78044,0x104d7804c]  gvar.rs:635
+      +           ! : | 1 _RNvMs3_NtCsbs8wnmqayRY_10sofel_read4gvarNtB5_14TupleVariation6deltas  (in gvar-ft-delta-control) + 400  [0x104d77f04]  gvar.rs:625
+      +           ! : 16 _RNvNtNtCseVrDNeKnmGm_10sofel_font3var4gvar8apply_ft  (in gvar-ft-delta-control) + 2944,2664,...  [0x104ceb880,0x104ceb768,...]  gvar.rs:751
+      +           ! : 9 _RNvNtNtCseVrDNeKnmGm_10sofel_font3var4gvar8apply_ft  (in gvar-ft-delta-control) + 360,352,...  [0x104ceae68,0x104ceae60,...]  gvar.rs:708
+      +           ! : 8 _RNvNtNtCseVrDNeKnmGm_10sofel_font3var4gvar8apply_ft  (in gvar-ft-delta-control) + 2336  [0x104ceb620]  gvar.rs:741
+      +           ! : | 5 _RNvXs7_NtCsbs8wnmqayRY_10sofel_read4gvarNtB5_9DeltaIterNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in gvar-ft-delta-control) + 172  [0x104d8da70]  gvar.rs:854
+      +           ! : | 2 _RNvXs7_NtCsbs8wnmqayRY_10sofel_read4gvarNtB5_9DeltaIterNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in gvar-ft-delta-control) + 80  [0x104d8da14]  gvar.rs:835
+      +           ! : | 1 _RNvXs7_NtCsbs8wnmqayRY_10sofel_read4gvarNtB5_9DeltaIterNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in gvar-ft-delta-control) + 16  [0x104d8d9d4]  gvar.rs:846
+      +           ! : 6 _RNvNtNtCseVrDNeKnmGm_10sofel_font3var4gvar8apply_ft  (in gvar-ft-delta-control) + 1000  [0x104ceb0e8]  gvar.rs:710
+      +           ! : | 6 _RINvNtNtCseVrDNeKnmGm_10sofel_font3var4gvar20tuple_scalar_ft_axesNtNtCsbs8wnmqayRY_10sofel_read4gvar5TupleB11_EB6_  (in gvar-ft-delta-control) + 364  [0x104cec288]  gvar.rs:176
+      +           ! : 5 _RNvNtNtCseVrDNeKnmGm_10sofel_font3var4gvar8apply_ft  (in gvar-ft-delta-control) + 4644  [0x104cebf24]  gvar.rs:767
+      +           ! : 5 _RNvNtNtCseVrDNeKnmGm_10sofel_font3var4gvar8apply_ft  (in gvar-ft-delta-control) + 1688,1692  [0x104ceb398,0x104ceb39c]  uint_macros.rs:0
+      +           ! : 4 _RNvNtNtCseVrDNeKnmGm_10sofel_font3var4gvar8apply_ft  (in gvar-ft-delta-control) + 1244  [0x104ceb1dc]  gvar.rs:723
+      +           ! : 3 _RNvNtNtCseVrDNeKnmGm_10sofel_font3var4gvar8apply_ft  (in gvar-ft-delta-control) + 2000  [0x104ceb4d0]  gvar.rs:726
+      +           ! : 2 _RNvNtNtCseVrDNeKnmGm_10sofel_font3var4gvar8apply_ft  (in gvar-ft-delta-control) + 1320  [0x104ceb228]  gvar.rs:726
+      +           ! : | 1 _RNvMs3_NtCsbs8wnmqayRY_10sofel_read4gvarNtB5_14TupleVariation6points  (in gvar-ft-delta-control) + 8  [0x104d780b4]  bool.rs:0
+      +           ! : | 1 _RNvMs3_NtCsbs8wnmqayRY_10sofel_read4gvarNtB5_14TupleVariation6points  (in gvar-ft-delta-control) + 168  [0x104d78154]  gvar.rs:581
+      +           ! : 2 _RNvNtNtCseVrDNeKnmGm_10sofel_font3var4gvar8apply_ft  (in gvar-ft-delta-control) + 1696  [0x104ceb3a0]  gvar.rs:731
+      +           ! : 2 _RNvNtNtCseVrDNeKnmGm_10sofel_font3var4gvar8apply_ft  (in gvar-ft-delta-control) + 2356  [0x104ceb634]  gvar.rs:741
+      +           ! : | 1 _RNvXs7_NtCsbs8wnmqayRY_10sofel_read4gvarNtB5_9DeltaIterNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in gvar-ft-delta-control) + 24  [0x104d8d9dc]  gvar.rs:846
+      +           ! : | 1 _RNvXs7_NtCsbs8wnmqayRY_10sofel_read4gvarNtB5_9DeltaIterNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in gvar-ft-delta-control) + 160  [0x104d8da64]  gvar.rs:859
+      +           ! : 2 _RNvNtNtCseVrDNeKnmGm_10sofel_font3var4gvar8apply_ft  (in gvar-ft-delta-control) + 1792  [0x104ceb400]  range.rs:0
+      +           ! : 1 _RNvNtNtCseVrDNeKnmGm_10sofel_font3var4gvar8apply_ft  (in gvar-ft-delta-control) + 304  [0x104ceae30]  gvar.rs:706
+      +           ! : | 1 _RNvMs0_NtCsbs8wnmqayRY_10sofel_read4gvarNtB5_18GlyphVariationData13shared_points  (in gvar-ft-delta-control) + 16  [0x104d73edc]  gvar.rs:264
+      +           ! : 1 _RNvNtNtCseVrDNeKnmGm_10sofel_font3var4gvar8apply_ft  (in gvar-ft-delta-control) + 2216  [0x104ceb5a8]  gvar.rs:740
+      +           ! : | 1 _platform_memset  (in libsystem_platform.dylib) + 180  [0x1a0567b44]
+      +           ! : 1 _RNvNtNtCseVrDNeKnmGm_10sofel_font3var4gvar8apply_ft  (in gvar-ft-delta-control) + 4316  [0x104cebddc]  gvar.rs:757
+      +           ! : 1 _RNvNtNtCseVrDNeKnmGm_10sofel_font3var4gvar8apply_ft  (in gvar-ft-delta-control) + 4676  [0x104cebf44]  gvar.rs:768
+      +           ! 8 _RNvMs1_CsjjbGrBnecuW_13sofel_outlineNtB5_7Context10apply_gvar  (in gvar-ft-delta-control) + 1116  [0x104d28e1c]  lib.rs:330
+      +           ! 3 _RNvMs1_CsjjbGrBnecuW_13sofel_outlineNtB5_7Context10apply_gvar  (in gvar-ft-delta-control) + 0  [0x104d289c0]  lib.rs:308
+      +           126 _RNCNvCs9eOWFwRfgIp_11sofel_bench14geometry_items0B3_  (in gvar-ft-delta-control) + 8500,5352,...  [0x104c7a1f4,0x104c795a8,...]  main.rs:709
+      +           61 _RNCNvCs9eOWFwRfgIp_11sofel_bench14geometry_items0B3_  (in gvar-ft-delta-control) + 5216  [0x104c79520]  main.rs:709
+      +           ! 27 _RNvXs1_NtCsbs8wnmqayRY_10sofel_read4glyfNtB5_6PointsNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in gvar-ft-delta-control) + 84,44  [0x104d8d508,0x104d8d4e0]  glyf.rs:388
+      +           ! 17 _RNvXs1_NtCsbs8wnmqayRY_10sofel_read4glyfNtB5_6PointsNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in gvar-ft-delta-control) + 220,216,...  [0x104d8d590,0x104d8d58c,...]  glyf.rs:391
+      +           ! 9 _RNvXs1_NtCsbs8wnmqayRY_10sofel_read4glyfNtB5_6PointsNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in gvar-ft-delta-control) + 348,304  [0x104d8d610,0x104d8d5e4]  glyf.rs:0
+      +           ! 5 _RNvXs1_NtCsbs8wnmqayRY_10sofel_read4glyfNtB5_6PointsNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in gvar-ft-delta-control) + 344  [0x104d8d60c]  glyf.rs:392
+      +           ! 2 _RNvXs1_NtCsbs8wnmqayRY_10sofel_read4glyfNtB5_6PointsNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in gvar-ft-delta-control) + 0  [0x104d8d4b4]  glyf.rs:376
+      +           ! 1 _RNvXs1_NtCsbs8wnmqayRY_10sofel_read4glyfNtB5_6PointsNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in gvar-ft-delta-control) + 208  [0x104d8d584]  glyf.rs:389
+      +           47 _RNCNvCs9eOWFwRfgIp_11sofel_bench14geometry_items0B3_  (in gvar-ft-delta-control) + 4936  [0x104c79408]  main.rs:709
+      +           ! 20 _RNvMs1_CsjjbGrBnecuW_13sofel_outlineNtB5_7Context8phantoms  (in gvar-ft-delta-control) + 528  [0x104d2b150]  lib.rs:395
+      +           ! : 10 _RNvMsd_NtCseVrDNeKnmGm_10sofel_font3varNtB5_8Instance31ft_v_advance_before_gvar_cached  (in gvar-ft-delta-control) + 104,160,...  [0x104cfac28,0x104cfac60,...]  var.rs:2528
+      +           ! : 5 _RNvMsd_NtCseVrDNeKnmGm_10sofel_font3varNtB5_8Instance31ft_v_advance_before_gvar_cached  (in gvar-ft-delta-control) + 868,812,...  [0x104cfaf24,0x104cfaeec,...]  var.rs:2529
+      +           ! : 5 _RNvMsd_NtCseVrDNeKnmGm_10sofel_font3varNtB5_8Instance31ft_v_advance_before_gvar_cached  (in gvar-ft-delta-control) + 1128  [0x104cfb028]  var.rs:2531
+      +           ! 18 _RNvMs1_CsjjbGrBnecuW_13sofel_outlineNtB5_7Context8phantoms  (in gvar-ft-delta-control) + 492  [0x104d2b12c]  lib.rs:395
+      +           ! : 18 _RNvMsd_NtCseVrDNeKnmGm_10sofel_font3varNtB5_8Instance19ft_top_side_bearing  (in gvar-ft-delta-control) + 116,192,...  [0x104cfa908,0x104cfa954,...]  var.rs:2392
+      +           ! 5 _RNvMs1_CsjjbGrBnecuW_13sofel_outlineNtB5_7Context8phantoms  (in gvar-ft-delta-control) + 548  [0x104d2b164]  lib.rs:395
+      +           ! 1 _RNvMs1_CsjjbGrBnecuW_13sofel_outlineNtB5_7Context8phantoms  (in gvar-ft-delta-control) + 0  [0x104d2af40]  lib.rs:385
+      +           ! 1 _RNvMs1_CsjjbGrBnecuW_13sofel_outlineNtB5_7Context8phantoms  (in gvar-ft-delta-control) + 72  [0x104d2af88]  lib.rs:386
+      +           ! 1 _RNvMs1_CsjjbGrBnecuW_13sofel_outlineNtB5_7Context8phantoms  (in gvar-ft-delta-control) + 464  [0x104d2b110]  lib.rs:395
+      +           ! : 1 _RNvMsd_NtCseVrDNeKnmGm_10sofel_font3varNtB5_8Instance31ft_h_advance_before_gvar_cached  (in gvar-ft-delta-control) + 0  [0x104cf9f80]  var.rs:2282
+      +           ! 1 _RNvMsd_NtCseVrDNeKnmGm_10sofel_font3varNtB5_8Instance31ft_v_advance_before_gvar_cached  (in gvar-ft-delta-control) + 1184  [0x104cfb060]  var.rs:2595
+      +           44 _RNCNvCs9eOWFwRfgIp_11sofel_bench14geometry_items0B3_  (in gvar-ft-delta-control) + 816  [0x104c783f0]  main.rs:709
+      +           ! 15 _RNvCsjjbGrBnecuW_13sofel_outline12glyf_context  (in gvar-ft-delta-control) + 184  [0x104d18aa0]  lib.rs:1338
+      +           ! 13 _RNvCsjjbGrBnecuW_13sofel_outline12glyf_context  (in gvar-ft-delta-control) + 72,76  [0x104d18a30,0x104d18a34]  lib.rs:1332
+      +           ! 13 _RNvCsjjbGrBnecuW_13sofel_outline12glyf_context  (in gvar-ft-delta-control) + 576  [0x104d18c28]  lib.rs:1357
+      +           ! 2 _RNvCsjjbGrBnecuW_13sofel_outline12glyf_context  (in gvar-ft-delta-control) + 876  [0x104d18d54]  lib.rs:1368
+      +           ! 1 _RNvCsjjbGrBnecuW_13sofel_outline12glyf_context  (in gvar-ft-delta-control) + 0  [0x104d189e8]  lib.rs:1324
+      +           43 _RNCNvCs9eOWFwRfgIp_11sofel_bench14geometry_items0B3_  (in gvar-ft-delta-control) + 5868  [0x104c797ac]  main.rs:709
+      +           ! 26 _RNvMs1_CsjjbGrBnecuW_13sofel_outlineNtB5_7Context8phantoms  (in gvar-ft-delta-control) + 528  [0x104d2b150]  lib.rs:395
+      +           ! : 20 _RNvMsd_NtCseVrDNeKnmGm_10sofel_font3varNtB5_8Instance31ft_v_advance_before_gvar_cached  (in gvar-ft-delta-control) + 156,104,...  [0x104cfac5c,0x104cfac28,...]  var.rs:2528
+      +           ! : 5 _RNvMsd_NtCseVrDNeKnmGm_10sofel_font3varNtB5_8Instance31ft_v_advance_before_gvar_cached  (in gvar-ft-delta-control) + 928  [0x104cfaf60]  var.rs:2529
+      +           ! : 1 _RNvMsd_NtCseVrDNeKnmGm_10sofel_font3varNtB5_8Instance31ft_v_advance_before_gvar_cached  (in gvar-ft-delta-control) + 1152  [0x104cfb040]  var.rs:2532
+      +           ! :   1 _RNvMsd_NtCseVrDNeKnmGm_10sofel_font3varNtB5_8Instance20ft_mvar_delta_cached  (in gvar-ft-delta-control) + 8  [0x104cfbc00]  var.rs:2433
+      +           ! 14 _RNvMs1_CsjjbGrBnecuW_13sofel_outlineNtB5_7Context8phantoms  (in gvar-ft-delta-control) + 492  [0x104d2b12c]  lib.rs:395
+      +           ! : 14 _RNvMsd_NtCseVrDNeKnmGm_10sofel_font3varNtB5_8Instance19ft_top_side_bearing  (in gvar-ft-delta-control) + 64,120,...  [0x104cfa8d4,0x104cfa90c,...]  var.rs:2392
+      +           ! 3 _RNvMs1_CsjjbGrBnecuW_13sofel_outlineNtB5_7Context8phantoms  (in gvar-ft-delta-control) + 464  [0x104d2b110]  lib.rs:395
+      +           !   3 ???  (in <unknown binary>)  [0x16b196760]
+      +           !     3 _RNvMsd_NtCseVrDNeKnmGm_10sofel_font3varNtB5_8Instance31ft_h_advance_before_gvar_cached  (in gvar-ft-delta-control) + 588  [0x104cfa1cc]  var.rs:2292
+      +           !       2 _RNvMs0_NtCsbs8wnmqayRY_10sofel_read14item_variationNtB5_18ItemVariationStore9item_data  (in gvar-ft-delta-control) + 132  [0x104d72138]  item_variation.rs:0
+      +           !       1 _RNvMsd_NtCseVrDNeKnmGm_10sofel_font3varNtB5_8Instance31ft_h_advance_before_gvar_cached  (in gvar-ft-delta-control) + 596  [0x104cfa1d4]  var.rs:2292
+      +           42 _RNCNvCs9eOWFwRfgIp_11sofel_bench14geometry_items0B3_  (in gvar-ft-delta-control) + 6248  [0x104c79928]  main.rs:709
+      +           ! 20 _RINvCsjjbGrBnecuW_13sofel_outline17decompose_contourNtNtCs4Yc2fpVcrGr_10sofel_geom5fixed5PointINtNtBS_3pen5FnPenNCNCNCNvCs9eOWFwRfgIp_11sofel_bench11extra_itemss6_000EEB1U_  (in gvar-ft-delta-control) + 220,208  [0x104c6099c,0x104c60990]  lib.rs:2368
+      +           ! 8 _RINvCsjjbGrBnecuW_13sofel_outline17decompose_contourNtNtCs4Yc2fpVcrGr_10sofel_geom5fixed5PointINtNtBS_3pen5FnPenNCNCNCNvCs9eOWFwRfgIp_11sofel_bench11extra_itemss6_000EEB1U_  (in gvar-ft-delta-control) + 456,452  [0x104c60a88,0x104c60a84]  lib.rs:0
+      +           ! 8 _RINvCsjjbGrBnecuW_13sofel_outline17decompose_contourNtNtCs4Yc2fpVcrGr_10sofel_geom5fixed5PointINtNtBS_3pen5FnPenNCNCNCNvCs9eOWFwRfgIp_11sofel_bench11extra_itemss6_000EEB1U_  (in gvar-ft-delta-control) + 196  [0x104c60984]  lib.rs:2367
+      +           ! 4 _RINvCsjjbGrBnecuW_13sofel_outline17decompose_contourNtNtCs4Yc2fpVcrGr_10sofel_geom5fixed5PointINtNtBS_3pen5FnPenNCNCNCNvCs9eOWFwRfgIp_11sofel_bench11extra_itemss6_000EEB1U_  (in gvar-ft-delta-control) + 180  [0x104c60974]  num.rs:0
+      +           ! 1 _RINvCsjjbGrBnecuW_13sofel_outline17decompose_contourNtNtCs4Yc2fpVcrGr_10sofel_geom5fixed5PointINtNtBS_3pen5FnPenNCNCNCNvCs9eOWFwRfgIp_11sofel_bench11extra_itemss6_000EEB1U_  (in gvar-ft-delta-control) + 20  [0x104c608d4]  lib.rs:2345
+      +           ! 1 _RINvCsjjbGrBnecuW_13sofel_outline17decompose_contourNtNtCs4Yc2fpVcrGr_10sofel_geom5fixed5PointINtNtBS_3pen5FnPenNCNCNCNvCs9eOWFwRfgIp_11sofel_bench11extra_itemss6_000EEB1U_  (in gvar-ft-delta-control) + 352  [0x104c60a20]  lib.rs:2373
+      +           19 _RNCNvCs9eOWFwRfgIp_11sofel_bench14geometry_items0B3_  (in gvar-ft-delta-control) + 2976  [0x104c78c60]  main.rs:709
+      +           ! 11 _RNvNtCsbs8wnmqayRY_10sofel_read4glyf12parse_simple  (in gvar-ft-delta-control) + 356,360  [0x104d6ffa4,0x104d6ffa8]  glyf.rs:266
+      +           ! 6 _RNvNtCsbs8wnmqayRY_10sofel_read4glyf12parse_simple  (in gvar-ft-delta-control) + 384  [0x104d6ffc0]  glyf.rs:253
+      +           ! 1 _RNvNtCsbs8wnmqayRY_10sofel_read4glyf12parse_simple  (in gvar-ft-delta-control) + 300  [0x104d6ff6c]  glyf.rs:0
+      +           ! 1 _RNvNtCsbs8wnmqayRY_10sofel_read4glyf12parse_simple  (in gvar-ft-delta-control) + 452  [0x104d70004]  glyf.rs:269
+      +           4 _RNvMs1_CsjjbGrBnecuW_13sofel_outlineNtB5_7Context8phantoms  (in gvar-ft-delta-control) + 592  [0x104d2b190]  lib.rs:396
+      +           4 _RNvMs2_CsjjbGrBnecuW_13sofel_outlineNtB5_8Outlines17prepared_location  (in gvar-ft-delta-control) + 204  [0x104d4c83c]  lib.rs:754
+      +           2 _RNCNvCs9eOWFwRfgIp_11sofel_bench14geometry_items0B3_  (in gvar-ft-delta-control) + 2608  [0x104c78af0]  main.rs:709
+      +           ! 1 _RNvCsjjbGrBnecuW_13sofel_outline19vary_empty_phantoms  (in gvar-ft-delta-control) + 208  [0x104d2b268]  lib.rs:1673
+      +           ! : 1 _RNvMs1_CsjjbGrBnecuW_13sofel_outlineNtB5_7Context10apply_gvar  (in gvar-ft-delta-control) + 1124  [0x104d28e24]  lib.rs:330
+      +           ! :   1 _RNvNtNtCseVrDNeKnmGm_10sofel_font3var4gvar8apply_ft  (in gvar-ft-delta-control) + 556  [0x104ceaf2c]  gvar.rs:710
+      +           ! 1 _RNvCsjjbGrBnecuW_13sofel_outline19vary_empty_phantoms  (in gvar-ft-delta-control) + 480  [0x104d2b378]  lib.rs:1686
+      +           1 _RNvCsjjbGrBnecuW_13sofel_outline14load_composite  (in gvar-ft-delta-control) + 168  [0x104d27aac]  lib.rs:1984
+      29 _RNvMsd_NtCseVrDNeKnmGm_10sofel_font3varNtB5_8Instance31ft_h_advance_before_gvar_cached  (in gvar-ft-delta-control) + 804  [0x104cfa2a4]  var.rs:2292
+      + 18 _RINvMsd_NtCseVrDNeKnmGm_10sofel_font3varNtB6_8Instance26item_delta_prepared_cachedNtB6_2FtEB8_  (in gvar-ft-delta-control) + 1244,1268,...  [0x104cfba28,0x104cfba40,...]  var.rs:2798
+      + 7 _RINvMsd_NtCseVrDNeKnmGm_10sofel_font3varNtB6_8Instance26item_delta_prepared_cachedNtB6_2FtEB8_  (in gvar-ft-delta-control) + 416,484  [0x104cfb6ec,0x104cfb730]  var.rs:0
+      + 4 _RINvMsd_NtCseVrDNeKnmGm_10sofel_font3varNtB6_8Instance26item_delta_prepared_cachedNtB6_2FtEB8_  (in gvar-ft-delta-control) + 84  [0x104cfb5a0]  var.rs:2793
+      11 ???  (in <unknown binary>)  [0x105c196f0]
+      + 11 _RNvMsd_NtCseVrDNeKnmGm_10sofel_font3varNtB5_8Instance31ft_h_advance_before_gvar_cached  (in gvar-ft-delta-control) + 588  [0x104cfa1cc]  var.rs:2292
+      +   7 _RNvMs0_NtCsbs8wnmqayRY_10sofel_read14item_variationNtB5_18ItemVariationStore9item_data  (in gvar-ft-delta-control) + 96  [0x104d72114]  item_variation.rs:239
+      +   2 _RNvMs0_NtCsbs8wnmqayRY_10sofel_read14item_variationNtB5_18ItemVariationStore9item_data  (in gvar-ft-delta-control) + 64  [0x104d720f4]  item_variation.rs:238
+      +   1 _RNvMs0_NtCsbs8wnmqayRY_10sofel_read14item_variationNtB5_18ItemVariationStore9item_data  (in gvar-ft-delta-control) + 132  [0x104d72138]  item_variation.rs:0
+      +   1 _RNvMs0_NtCsbs8wnmqayRY_10sofel_read14item_variationNtB5_18ItemVariationStore9item_data  (in gvar-ft-delta-control) + 156  [0x104d72150]  item_variation.rs:248
+      7 ???  (in <unknown binary>)  [0x105c19cf0]
+      + 7 _RNvMsd_NtCseVrDNeKnmGm_10sofel_font3varNtB5_8Instance31ft_h_advance_before_gvar_cached  (in gvar-ft-delta-control) + 588  [0x104cfa1cc]  var.rs:2292
+      +   5 _RNvMs0_NtCsbs8wnmqayRY_10sofel_read14item_variationNtB5_18ItemVariationStore9item_data  (in gvar-ft-delta-control) + 12  [0x104d720c0]  item_variation.rs:236
+      +   1 _RNvMs0_NtCsbs8wnmqayRY_10sofel_read14item_variationNtB5_18ItemVariationStore9item_data  (in gvar-ft-delta-control) + 64  [0x104d720f4]  item_variation.rs:238
+      +   1 _RNvMsd_NtCseVrDNeKnmGm_10sofel_font3varNtB5_8Instance31ft_h_advance_before_gvar_cached  (in gvar-ft-delta-control) + 596  [0x104cfa1d4]  var.rs:2292
+      2 ???  (in <unknown binary>)  [0x10054000d]
+      + 2 _RNvMs1_CsjjbGrBnecuW_13sofel_outlineNtB5_7Context8phantoms  (in gvar-ft-delta-control) + 464  [0x104d2b110]  lib.rs:395
+      +   2 _RNvMsd_NtCseVrDNeKnmGm_10sofel_font3varNtB5_8Instance31ft_h_advance_before_gvar_cached  (in gvar-ft-delta-control) + 336,440  [0x104cfa0d0,0x104cfa138]  var.rs:2287
+      2 _RNvMs1_CsjjbGrBnecuW_13sofel_outlineNtB5_7Context8phantoms  (in gvar-ft-delta-control) + 464  [0x104d2b110]  lib.rs:395
+        1 _RNvMsd_NtCseVrDNeKnmGm_10sofel_font3varNtB5_8Instance31ft_h_advance_before_gvar_cached  (in gvar-ft-delta-control) + 432  [0x104cfa130]  var.rs:2287
+        1 _RNvMsd_NtCseVrDNeKnmGm_10sofel_font3varNtB5_8Instance31ft_h_advance_before_gvar_cached  (in gvar-ft-delta-control) + 528  [0x104cfa190]  var.rs:2292
+
+Total number in stack (recursive counted multiple, when >=5):
+
+Sort by top of stack, same collapsed (when >= 5):
+        _RNvNtNtCseVrDNeKnmGm_10sofel_font3var4gvar8apply_ft  (in gvar-ft-delta-control)        846
+        _RNvMs0_NtCsbs8wnmqayRY_10sofel_read4gvarNtB5_18GlyphVariationData12from_offsets  (in gvar-ft-delta-control)        631
+        _RNvXs1_NtCsbs8wnmqayRY_10sofel_read4glyfNtB5_6PointsNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in gvar-ft-delta-control)        159
+        _RNvCsjjbGrBnecuW_13sofel_outline10load_glyph  (in gvar-ft-delta-control)        149
+        _RNCNvCs9eOWFwRfgIp_11sofel_bench14geometry_items0B3_  (in gvar-ft-delta-control)        126
+        _RNvMsd_NtCseVrDNeKnmGm_10sofel_font3varNtB5_8Instance31ft_v_advance_before_gvar_cached  (in gvar-ft-delta-control)        90
+        _RNvMs3_NtCsbs8wnmqayRY_10sofel_read4gvarNtB5_14TupleVariation6deltas  (in gvar-ft-delta-control)        70
+        _RNvNtCsbs8wnmqayRY_10sofel_read4glyf12parse_simple  (in gvar-ft-delta-control)        58
+        _RNvMsd_NtCseVrDNeKnmGm_10sofel_font3varNtB5_8Instance19ft_top_side_bearing  (in gvar-ft-delta-control)        53
+        _RNvCsjjbGrBnecuW_13sofel_outline12glyf_context  (in gvar-ft-delta-control)        44
+        _RINvCsjjbGrBnecuW_13sofel_outline17decompose_contourNtNtCs4Yc2fpVcrGr_10sofel_geom5fixed5PointINtNtBS_3pen5FnPenNCNCNCNvCs9eOWFwRfgIp_11sofel_bench11extra_itemss6_000EEB1U_  (in gvar-ft-delta-control)        42
+        _RNvCsjjbGrBnecuW_13sofel_outline14load_composite  (in gvar-ft-delta-control)        35
+        _RNvXs7_NtCsbs8wnmqayRY_10sofel_read4gvarNtB5_9DeltaIterNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in gvar-ft-delta-control)        31
+        _RINvMsd_NtCseVrDNeKnmGm_10sofel_font3varNtB6_8Instance26item_delta_prepared_cachedNtB6_2FtEB8_  (in gvar-ft-delta-control)        29
+        _RNvMs1_CsjjbGrBnecuW_13sofel_outlineNtB5_7Context8phantoms  (in gvar-ft-delta-control)        28
+        _RNvMs1_CsjjbGrBnecuW_13sofel_outlineNtB5_7Context10apply_gvar  (in gvar-ft-delta-control)        26
+        _RNvXs4_NtCsbs8wnmqayRY_10sofel_read4glyfNtB5_10ComponentsNtNtNtNtCsaHfKWZq67oM_4core4iter6traits8iterator8Iterator4next  (in gvar-ft-delta-control)        24
+        _RNvMs0_NtCsbs8wnmqayRY_10sofel_read14item_variationNtB5_18ItemVariationStore9item_data  (in gvar-ft-delta-control)        19
+        _RINvNtNtCseVrDNeKnmGm_10sofel_font3var4gvar20tuple_scalar_ft_axesNtNtCsbs8wnmqayRY_10sofel_read4gvar5TupleB11_EB6_  (in gvar-ft-delta-control)        15
+        _RNvMs0_NtCsbs8wnmqayRY_10sofel_read4gvarNtB5_18GlyphVariationData13shared_points  (in gvar-ft-delta-control)        7
+        _RNvMsd_NtCseVrDNeKnmGm_10sofel_font3varNtB5_8Instance31ft_h_advance_before_gvar_cached  (in gvar-ft-delta-control)        7
+        _platform_memmove  (in libsystem_platform.dylib)        6
+        _RNvMNtCsbs8wnmqayRY_10sofel_read4gvarNtB2_4Gvar10glyph_data  (in gvar-ft-delta-control)        5
+
+Binary Images:
+       0x104c60000 -        0x10534d507 +gvar-ft-delta-control (0) <234CB3FC-6576-33AE-9824-54EDD204491B> /Users/*/gvar-ft-delta-control
+       0x1a00d4000 -        0x1a01235f7  libobjc.A.dylib (973.1) <C0680DF6-9900-3C29-A071-95A031686EF8> /usr/lib/libobjc.A.dylib
+       0x1a0124000 -        0x1a012e23f  libsharedcache.dylib (0) <117C1ED6-AE11-3D9E-B05B-844F35395552> /usr/lib/libsharedcache.dylib
+       0x1a012f000 -        0x1a0155d3b  libdyld.dylib (27062) <62863BCA-DD60-3D32-A9DB-89099BA6F3D7> /usr/lib/system/libdyld.dylib
+       0x1a0156000 -        0x1a02156e3  dyld (1.0.0 - 27062) <D341DDCB-7969-3A9C-8E03-0CF4751398A9> /usr/lib/dyld
+       0x1a0216000 -        0x1a021901f  libsystem_blocks.dylib (98.1) <6F304731-D95D-3501-B4AD-F2934F7F2446> /usr/lib/system/libsystem_blocks.dylib
+       0x1a021a000 -        0x1a026f0df  libxpc.dylib (3298.1.1) <0791121F-B5FC-3F84-BF04-115E86D2D882> /usr/lib/system/libxpc.dylib
+       0x1a0270000 -        0x1a028fc13  libsystem_trace.dylib (1966.1.1) <B48A8E3E-A12A-3342-8321-428B555E965E> /usr/lib/system/libsystem_trace.dylib
+       0x1a0290000 -        0x1a0344f27  libcorecrypto.dylib (2109.0.22) <807AA6C9-5D8A-3CA5-B4CE-FACE5296EF6A> /usr/lib/system/libcorecrypto.dylib
+       0x1a0345000 -        0x1a039ac5f  libsystem_malloc.dylib (886.0.8) <2339CB57-FE5A-3154-A206-A76059C749EB> /usr/lib/system/libsystem_malloc.dylib
+       0x1a039b000 -        0x1a03e119f  libdispatch.dylib (1605.0.2) <022BF08F-0B3A-3225-9E65-16D1553CE90D> /usr/lib/system/libdispatch.dylib
+       0x1a03e2000 -        0x1a03e4d2b  libsystem_featureflags.dylib (108) <20C1CAB2-1F13-3426-8146-9CAE9FF2A33D> /usr/lib/system/libsystem_featureflags.dylib
+       0x1a03e5000 -        0x1a0467ca3  libsystem_c.dylib (1786.0.3) <FBA7B23E-AA60-3A90-9AA4-A7A2E0AD63EE> /usr/lib/system/libsystem_c.dylib
+       0x1a0468000 -        0x1a04fd033  libc++.1.dylib (2200.27) <1E9BA4AA-B5DA-3CF3-80AC-4B880049573F> /usr/lib/libc++.1.dylib
+       0x1a04fe000 -        0x1a0517eff  libc++abi.dylib (2200.27) <A21743EE-6E1C-3E74-97EA-7AF793DE4BDF> /usr/lib/libc++abi.dylib
+       0x1a0518000 -        0x1a05569ab  libsystem_kernel.dylib (13432.1.9) <F63BF418-8F75-34A4-AAF1-8CAF2B9B6A05> /usr/lib/system/libsystem_kernel.dylib
+       0x1a0557000 -        0x1a056391b  libsystem_pthread.dylib (553.0.1) <5A1828C3-CBC2-3B85-BD07-C8ED10021A41> /usr/lib/system/libsystem_pthread.dylib
+       0x1a0564000 -        0x1a056d4f3  libsystem_platform.dylib (402.0.1.0.1) <080E4444-A0FB-3913-9756-4E470015F32F> /usr/lib/system/libsystem_platform.dylib
+       0x1a056e000 -        0x1a059c903  libsystem_info.dylib (603) <BC387AEB-1CEF-3513-92D7-D7F913596711> /usr/lib/system/libsystem_info.dylib
+       0x1a46c6000 -        0x1a46cfb13  libsystem_darwin.dylib (1786.0.3) <4E66C888-993C-3E6A-A8DA-A949C01C5B67> /usr/lib/system/libsystem_darwin.dylib
+       0x1a4b20000 -        0x1a4b31b8b  libsystem_notify.dylib (368) <58FD36D8-37A7-311C-80F2-8E64DD8710CF> /usr/lib/system/libsystem_notify.dylib
+       0x1a6c7d000 -        0x1a6c97d93  libsystem_networkextension.dylib (2340.1.2) <22E1D190-486F-324F-ABA4-F36AB841BFE9> /usr/lib/system/libsystem_networkextension.dylib
+       0x1a6d25000 -        0x1a6d3c247  libsystem_asl.dylib (409) <B4D449B7-A821-3A9A-8019-E917B291F10A> /usr/lib/system/libsystem_asl.dylib
+       0x1a7cd0000 -        0x1a7cd0f2f  libobjcMsgSend.dylib (973.1) <41179EDE-DC97-3BBE-8848-6400D12C1436> /usr/lib/objc/libobjcMsgSend.dylib
+       0x1a8e1c000 -        0x1a8e23edf  libsystem_symptoms.dylib (2394.0.4) <60EE7884-9F4E-3184-A6AC-FA40A7A0297D> /usr/lib/system/libsystem_symptoms.dylib
+       0x1ad1b4000 -        0x1ad1eeaeb  libsystem_containermanager.dylib (833.0.8.0.1) <08A57205-555D-3792-8931-9D5B585AF326> /usr/lib/system/libsystem_containermanager.dylib
+       0x1ae807000 -        0x1ae80b317  libsystem_configuration.dylib (1446) <F3EB66A7-7A24-3AE5-B6E8-9A37BB00F119> /usr/lib/system/libsystem_configuration.dylib
+       0x1ae80c000 -        0x1ae812e03  libsystem_sandbox.dylib (3051.0.52) <1E892B56-092E-3832-BDE3-DCE356D7A4FA> /usr/lib/system/libsystem_sandbox.dylib
+       0x1afcd0000 -        0x1afcd0f2f  libobjcMsgSend1.dylib (973.1) <B40D9B2A-E1EE-37ED-8004-711A1F263DE1> /usr/lib/objc/libobjcMsgSend1.dylib
+       0x1b03f0000 -        0x1b03f2f93  libquarantine.dylib (217.0.4) <7FD4AE22-86EF-382B-83F5-ADF9336C1160> /usr/lib/system/libquarantine.dylib
+       0x1b0b02000 -        0x1b0b081e7  libsystem_coreservices.dylib (203) <57248E07-11A5-3857-918E-4A3A63B69FE8> /usr/lib/system/libsystem_coreservices.dylib
+       0x1b10ca000 -        0x1b1107b27  libsystem_m.dylib (3326.0.1) <A3FB340F-3ED5-30F4-8B64-9D5860F64D35> /usr/lib/system/libsystem_m.dylib
+       0x1b1109000 -        0x1b110c4f7  libmacho.dylib (27062) <50DEADEC-3E99-3519-AFC3-4A3FEB3F14C3> /usr/lib/system/libmacho.dylib
+       0x1b1126000 -        0x1b1132707  libcommonCrypto.dylib (600041) <41C99F45-C5E6-39DB-B1F2-A1BEA9D242A4> /usr/lib/system/libcommonCrypto.dylib
+       0x1b1133000 -        0x1b113cc87  libunwind.dylib (2200.5) <3070AB81-B082-39E8-8A00-EF88DDE9AC47> /usr/lib/system/libunwind.dylib
+       0x1b1144000 -        0x1b114e7eb  libcopyfile.dylib (260.0.3) <72D95AF9-BF5E-3A84-81A6-BCC5BDB99857> /usr/lib/system/libcopyfile.dylib
+       0x1b114f000 -        0x1b11528bf  libcompiler_rt.dylib (103.4) <DFB5CE7F-A36E-36AA-BECE-1392D3D43607> /usr/lib/system/libcompiler_rt.dylib
+       0x1b1153000 -        0x1b1158077  libsystem_collections.dylib (1786.0.3) <1E8022D4-5A37-3A7A-8936-603E6FA88358> /usr/lib/system/libsystem_collections.dylib
+       0x1b1159000 -        0x1b115bf1f  libsystem_secinit.dylib (182) <DE037464-4C5D-3E96-A33F-2A4557CC6A20> /usr/lib/system/libsystem_secinit.dylib
+       0x1b115c000 -        0x1b115e97f  libremovefile.dylib (96) <E6E6DFCF-6B2C-3F30-A59D-816CAB1190CE> /usr/lib/system/libremovefile.dylib
+       0x1b115f000 -        0x1b115fe27  libkeymgr.dylib (31) <5EC997EF-3ADA-360B-9FCD-5F940C83FA4E> /usr/lib/system/libkeymgr.dylib
+       0x1b1160000 -        0x1b1168af7  libsystem_dnssd.dylib (3111.0.5.0.1) <DE22096F-1E5B-3D6E-8164-771582DD6391> /usr/lib/system/libsystem_dnssd.dylib
+       0x1b1169000 -        0x1b116df1b  libcache.dylib (95) <80BAE197-E285-3F6E-A1EE-B77FE37D7E5D> /usr/lib/system/libcache.dylib
+       0x1b116e000 -        0x1b116f8f3  libSystem.B.dylib (1359) <4FDC9AA6-B344-37FE-B8C6-A4C94A038F57> /usr/lib/libSystem.B.dylib
+       0x1b7cd0000 -        0x1b7cd0f2f  libobjcMsgSend2.dylib (973.1) <BD27A84B-C9AE-3282-BBEA-3B6119837B5A> /usr/lib/objc/libobjcMsgSend2.dylib
+       0x1bfcd0000 -        0x1bfcd0f2f  libobjcMsgSend3.dylib (973.1) <C0860D68-DDFC-3BD7-8B06-DB0645CBBED4> /usr/lib/objc/libobjcMsgSend3.dylib
+       0x1c7cd0000 -        0x1c7cd0f2f  libobjcMsgSend4.dylib (973.1) <A6153BF5-622B-3B01-81B6-F64A365EF613> /usr/lib/objc/libobjcMsgSend4.dylib
+       0x1cfcd0000 -        0x1cfcd0f2f  libobjcMsgSend5.dylib (973.1) <3913A71C-B29A-3AEA-820B-BEC40AC1861A> /usr/lib/objc/libobjcMsgSend5.dylib
+       0x1d7cd0000 -        0x1d7cd0f2f  libobjcMsgSend6.dylib (973.1) <9BC523A3-E167-3F6C-8CAE-0F3EBA671791> /usr/lib/objc/libobjcMsgSend6.dylib
+       0x1dfcd0000 -        0x1dfcd0f2f  libobjcMsgSend7.dylib (973.1) <248B7BCE-5B4C-34C7-A340-43D5228628C5> /usr/lib/objc/libobjcMsgSend7.dylib
+       0x1e7cd0000 -        0x1e7cd0f2f  libobjcMsgSend8.dylib (973.1) <3E041BAD-A8E8-3069-B741-78CD1A45B176> /usr/lib/objc/libobjcMsgSend8.dylib
+       0x1efcd0000 -        0x1efcd0f2f  libobjcMsgSend9.dylib (973.1) <34A67969-21A0-39D6-BB81-8FDA5A2409DB> /usr/lib/objc/libobjcMsgSend9.dylib
+       0x1f7cd0000 -        0x1f7cd0f2f  libobjcMsgSend10.dylib (973.1) <678186C0-8EAD-3B35-8CBB-00285B41E4A0> /usr/lib/objc/libobjcMsgSend10.dylib
+       0x1ffcd0000 -        0x1ffcd0f2f  libobjcMsgSend11.dylib (973.1) <E05CB08C-E956-36FA-8967-AE8E346A8D2C> /usr/lib/objc/libobjcMsgSend11.dylib
+       0x227cd0000 -        0x227cd0f2f  libobjcMsgSend12.dylib (973.1) <10AB03AA-FF1F-3FDC-9DFB-BFC40042C501> /usr/lib/objc/libobjcMsgSend12.dylib
+       0x22fcd0000 -        0x22fcd0f2f  libobjcMsgSend13.dylib (973.1) <ABF53427-FA6F-3D0D-8F9D-7AD795CA5C92> /usr/lib/objc/libobjcMsgSend13.dylib
+       0x237cd0000 -        0x237cd0f2f  libobjcMsgSend14.dylib (973.1) <9A844C46-A6DA-34D4-8EBF-2AD775C30684> /usr/lib/objc/libobjcMsgSend14.dylib
+       0x23fcd0000 -        0x23fcd0f2f  libobjcMsgSend15.dylib (973.1) <7C995666-2B2D-3284-AA0A-EBF7C922838E> /usr/lib/objc/libobjcMsgSend15.dylib
+       0x247cd0000 -        0x247cd0f2f  libobjcMsgSend16.dylib (973.1) <B6C0E14B-53AE-3E22-9ED5-1729C49F46F2> /usr/lib/objc/libobjcMsgSend16.dylib
+       0x24fcd0000 -        0x24fcd0f2f  libobjcMsgSend17.dylib (973.1) <07B4CF85-251B-301B-832B-20B315A59E19> /usr/lib/objc/libobjcMsgSend17.dylib
+       0x257cd0000 -        0x257cd0f2f  libobjcMsgSend18.dylib (973.1) <43E575B7-04DB-3999-A633-1A3B638BA6E3> /usr/lib/objc/libobjcMsgSend18.dylib
+       0x25fcd0000 -        0x25fcd0f2f  libobjcMsgSend19.dylib (973.1) <736F4D85-76F7-3B28-8D87-C07E8F7A0EF4> /usr/lib/objc/libobjcMsgSend19.dylib
+       0x267cd0000 -        0x267cd0f2f  libobjcMsgSend20.dylib (973.1) <74E67C8B-6BCA-3184-A18E-A97F370052C6> /usr/lib/objc/libobjcMsgSend20.dylib
+       0x26fcd0000 -        0x26fcd0f2f  libobjcMsgSend21.dylib (973.1) <CC0D732F-98E7-3888-9E15-70984DA2FB04> /usr/lib/objc/libobjcMsgSend21.dylib
+       0x277cd0000 -        0x277cd0f2f  libobjcMsgSend22.dylib (973.1) <85A60286-5DE3-32BA-B18C-2A498B065C88> /usr/lib/objc/libobjcMsgSend22.dylib
+       0x27fcd0000 -        0x27fcd0f2f  libobjcMsgSend23.dylib (973.1) <5452A0D2-6B19-39BE-ADDD-80B7BCDE3A98> /usr/lib/objc/libobjcMsgSend23.dylib
+       0x287cd0000 -        0x287cd0f2f  libobjcMsgSend24.dylib (973.1) <94BBF2D6-722B-350D-8557-4D25A8E8D53A> /usr/lib/objc/libobjcMsgSend24.dylib
+       0x28fcd0000 -        0x28fcd0f2f  libobjcMsgSend25.dylib (973.1) <35481387-5A8E-3AE4-86A6-94CEB3CC8726> /usr/lib/objc/libobjcMsgSend25.dylib
+       0x2a7cd0000 -        0x2a7cd0f2f  libobjcMsgSend26.dylib (973.1) <9E0C8664-E7F4-39D1-AAFC-BD92B255E4E8> /usr/lib/objc/libobjcMsgSend26.dylib
+       0x2afcd0000 -        0x2afcd0f2f  libobjcMsgSend27.dylib (973.1) <FD424935-55A9-3650-955A-EED3441A1D19> /usr/lib/objc/libobjcMsgSend27.dylib
+       0x2b7cd0000 -        0x2b7cd0f2f  libobjcMsgSend28.dylib (973.1) <09BA7B97-7DF7-3C7F-932A-B6847662FC49> /usr/lib/objc/libobjcMsgSend28.dylib
+       0x2bfcd0000 -        0x2bfcd0f2f  libobjcMsgSend29.dylib (973.1) <36D5BA3F-2139-30B0-8558-556764BE9813> /usr/lib/objc/libobjcMsgSend29.dylib
+       0x2c7cd0000 -        0x2c7cd0f2f  libobjcMsgSend30.dylib (973.1) <9F05564A-9D12-372C-98FC-E9F0E6BE4F04> /usr/lib/objc/libobjcMsgSend30.dylib
+       0x2cc9ea000 -        0x2cc9f0fe5  libRosetta.dylib (385) <E359944B-D230-33F9-A04E-0C3B17C3326E> /usr/lib/libRosetta.dylib
+       0x2cd3d9000 -        0x2cd3dc75b  libsystem_darwindirectory.dylib (129.0.1) <61264923-2AA5-3658-B8C4-550C71E9D4B3> /usr/lib/system/libsystem_darwindirectory.dylib
+       0x2cd3dd000 -        0x2cd3e7d9b  libsystem_eligibility.dylib (446.1.3) <EDDE8E9C-A2CF-3931-BBB3-321CB852EB30> /usr/lib/system/libsystem_eligibility.dylib
+       0x2cd3e8000 -        0x2cd3f142b  libsystem_sanitizers.dylib (32) <7138ED99-7AA0-34EA-B35B-20EF6ADB1EED> /usr/lib/system/libsystem_sanitizers.dylib
+       0x2cd3f2000 -        0x2cd3f2a13  libsystem_trial.dylib (511) <6AE48824-EC44-3A8C-B501-BE57DBE892E7> /usr/lib/system/libsystem_trial.dylib
+       0x2cfcd0000 -        0x2cfcd0f2f  libobjcMsgSend31.dylib (973.1) <0985E20F-78C3-3466-A2B2-DBB95F7104A3> /usr/lib/objc/libobjcMsgSend31.dylib
+       0x2d7cd0000 -        0x2d7cd0f2f  libobjcMsgSend32.dylib (973.1) <0D309D58-D576-3E5D-AD4B-6D55AB491702> /usr/lib/objc/libobjcMsgSend32.dylib
+       0x2dfcd0000 -        0x2dfcd0f2f  libobjcMsgSend33.dylib (973.1) <346E0484-48FA-369B-8A64-93B5F5341CFE> /usr/lib/objc/libobjcMsgSend33.dylib
+       0x2e7cd0000 -        0x2e7cd0f2f  libobjcMsgSend34.dylib (973.1) <6A31F809-BCBE-3E01-A367-E91FDACCE324> /usr/lib/objc/libobjcMsgSend34.dylib

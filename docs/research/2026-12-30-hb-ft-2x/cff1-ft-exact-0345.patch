@@ -1,0 +1,92 @@
+diff --git a/crates/sofel-conformance/tests/adr0345_cff1_exact.rs b/crates/sofel-conformance/tests/adr0345_cff1_exact.rs
+new file mode 100644
+--- /dev/null
++++ b/crates/sofel-conformance/tests/adr0345_cff1_exact.rs
+@@ -0,0 +1,87 @@
++//! ADR 0345: exact unhinted CFF1 output against pinned FreeType v40.
++#![allow(clippy::all)]
++
++use sofel_conformance::{outline, raster};
++use sofel_font::Font;
++use sofel_outline::{Outlines, Scratch};
++use sofel_raster::Rasterizer;
++use std::path::PathBuf;
++use std::process::Command;
++
++#[path = "support/ft_stream.rs"]
++mod ft_stream;
++
++fn font_path() -> PathBuf {
++    let name = std::env::var("SOFEL_0345_FONT").unwrap_or_else(|_| "SourceSansPro-Regular".into());
++    let filename = match name.as_str() {
++        "SourceSansPro-Regular" => "SourceSansPro-Regular.otf",
++        "NotoSerifMyanmar-Regular" => "NotoSerifMyanmar-Regular.otf",
++        "SourceHanSans-Regular_subset" => "SourceHanSans-Regular_subset.otf",
++        _ => panic!("unknown SOFEL_0345_FONT={name}"),
++    };
++    PathBuf::from(std::env::var("SOFEL_TESTDATA").expect("SOFEL_TESTDATA"))
++        .join("harfbuzz/test/subset/data/fonts")
++        .join(filename)
++}
++
++fn compare(kind: &str, size: &str) {
++    let path = font_path();
++    let bytes = std::fs::read(&path).unwrap();
++    let ft = std::env::var("SOFEL_FT_DUMP").expect("SOFEL_FT_DUMP");
++    let mut cached_face = None;
++    let mut outlines = None;
++    let mut scratch = Scratch::default();
++    let mut rasterizer = Rasterizer::new();
++    let mut checked = 0usize;
++    let mut mismatches = 0usize;
++    let ok = ft_stream::reference(
++        Command::new(ft).args([kind, size]).arg(&path),
++        |face, glyph, expected| {
++            if cached_face != Some(face) {
++                cached_face = Some(face);
++                outlines = Some(Outlines::new(
++                    Font::new(&bytes, face).unwrap().default_instance(),
++                ));
++            }
++            let outlines = outlines.as_ref().unwrap();
++            let actual = if kind == "--outline" {
++                outline::sofel_glyph(
++                    outlines,
++                    glyph,
++                    outline::scale_for(outlines.font(), size),
++                    &mut scratch,
++                )
++            } else {
++                raster::sofel_glyph(outlines, glyph, 48, &mut scratch, &mut rasterizer)
++            };
++            checked += 1;
++            if actual != expected {
++                mismatches += 1;
++                if mismatches <= 5 {
++                    eprintln!("DIFF kind={kind} glyph={glyph} FT={expected:?} sofel={actual:?}");
++                }
++            }
++        },
++    )
++    .unwrap();
++    eprintln!(
++        "ADR0345 font={} kind={kind} size={size} reference_ok={ok} checked={checked} mismatches={mismatches}",
++        path.display()
++    );
++    assert!(ok && checked > 0 && mismatches == 0);
++}
++
++#[test]
++fn adr0345_outline_48() {
++    compare("--outline", "48");
++}
++
++#[test]
++fn adr0345_outline_unscaled() {
++    compare("--outline", "unscaled");
++}
++
++#[test]
++fn adr0345_raster_48() {
++    compare("--raster", "48");
++}

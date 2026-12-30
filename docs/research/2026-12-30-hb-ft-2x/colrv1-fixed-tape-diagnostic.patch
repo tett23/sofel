@@ -1,0 +1,161 @@
+--- a/crates/sofel-color/src/v1.rs
++++ b/crates/sofel-color/src/v1.rs
+@@ -1528,6 +1528,7 @@
+     use super::*;
+     use alloc::vec;
+     use sofel_outline::font::Font;
++    extern crate std;
+ 
+     fn sfnt(tables: &[(&[u8; 4], Vec<u8>)]) -> Vec<u8> {
+         let mut list: Vec<(&[u8; 4], Vec<u8>)> =
+@@ -2038,4 +2039,149 @@
+             assert_eq!(p_ref.cmds, p_hit.cmds);
+         }
+     }
+-}
++
++    #[test]
++    fn adr0317_palette_bounds_and_missing_or_truncated_colr() {
++        let root_paint = child_after(vec![14u8, 0, 0, 0, 0, 5, 0, 6], vec![2u8, 0, 0, 0x40, 0x00]);
++        let mut tables = base_tables(2);
++        tables.push((
++            b"COLR",
++            build_colr_v1(&[root_paint], &[(1, 0)], &[], &[], None),
++        ));
++        tables.push((b"CPAL", build_cpal()));
++        let bytes = sfnt(&tables);
++        let font = Font::new(&bytes, 0).unwrap();
++        let colr = Colr::new(font.table(colr::TAG).unwrap()).unwrap();
++        let mut default_commands = None;
++        for palette in [
++            crate::Palette::Font(0),
++            crate::Palette::Font(u16::MAX),
++            crate::Palette::Custom(&[]),
++        ] {
++            let options = crate::PaintOptions {
++                palette,
++                ..Default::default()
++            };
++            let colors = Colors::new(&font, &options);
++            let mut scratch = Scratch::default();
++            let mut reference = LogPainter {
++                cmds: Vec::new(),
++                override_glyph: None,
++            };
++            let mut compiled = LogPainter {
++                cmds: Vec::new(),
++                override_glyph: None,
++            };
++            let expected = reference_paint(
++                font.default_instance(),
++                &colr,
++                1,
++                &colors,
++                false,
++                &mut direct(&mut reference),
++            );
++            assert!(expected);
++            if palette == crate::Palette::Font(0) {
++                default_commands = Some(reference.cmds.clone());
++            } else if palette == crate::Palette::Font(u16::MAX) {
++                assert_eq!(reference.cmds, default_commands.clone().unwrap());
++            }
++            for _ in 0..2 {
++                compiled.cmds.clear();
++                let got = paint(
++                    font.default_instance(),
++                    &colr,
++                    1,
++                    &colors,
++                    &mut scratch,
++                    false,
++                    &mut direct(&mut compiled),
++                );
++                assert_eq!(got, expected);
++                assert_eq!(compiled.cmds, reference.cmds);
++            }
++        }
++        for colr_data in [None, Some(vec![1, 0, 0])] {
++            let mut tables = base_tables(2);
++            if let Some(data) = colr_data {
++                tables.push((b"COLR", data));
++            }
++            let bytes = sfnt(&tables);
++            let font = Font::new(&bytes, 0).unwrap();
++            let tables = crate::ColorTables::new(&font);
++            let mut scratch = Scratch::default();
++            let mut painter = LogPainter {
++                cmds: Vec::new(),
++                override_glyph: None,
++            };
++            assert_eq!(
++                tables.paint(
++                    font.default_instance(),
++                    1,
++                    &crate::PaintOptions::default(),
++                    &mut scratch,
++                    &mut painter,
++                ),
++                crate::Painted::None,
++            );
++            assert!(painter.cmds.is_empty());
++        }
++    }
++
++    #[test]
++    fn adr0317_retained_capacity_fixed_colrv1_fonts() {
++        let fonts = [
++            ("extra/color-cff", "extra-fonts/fonts/color-cff.otf"),
++            (
++                "noto_handwriting-glyf_colr_1",
++                "harfbuzz/test/fuzzing/fonts/noto_handwriting-glyf_colr_1.ttf",
++            ),
++            (
++                "test_glyphs-glyf_colr_1",
++                "harfbuzz/test/api/fonts/test_glyphs-glyf_colr_1.ttf",
++            ),
++        ];
++        let data_root =
++            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/testdata");
++        for (name, relative) in fonts {
++            let bytes = std::fs::read(data_root.join(relative)).unwrap();
++            let font = Font::new(&bytes, 0).unwrap();
++            let tables = crate::ColorTables::new(&font);
++            let mut scratch = Scratch::default();
++            let mut painter = LogPainter {
++                cmds: Vec::new(),
++                override_glyph: None,
++            };
++            let mut painted = 0;
++            for glyph in 0..font.num_glyphs() {
++                if tables.glyph_color_format(glyph) == Some(crate::ColorFormat::ColrV1) {
++                    painter.cmds.clear();
++                    tables.paint(
++                        font.default_instance(),
++                        glyph,
++                        &crate::PaintOptions::default(),
++                        &mut scratch,
++                        &mut painter,
++                    );
++                    painted += 1;
++                }
++            }
++            let stacks = &scratch.v1;
++            let tape = &stacks.tape;
++            let slots = tape.slots.capacity() * core::mem::size_of::<TapeSlot>();
++            let ops = tape.ops.capacity() * core::mem::size_of::<Op>();
++            let tape_stops = tape.tape_stops.capacity() * core::mem::size_of::<TapeStop>();
++            let walk_glyphs = stacks.glyphs.capacity() * core::mem::size_of::<u32>();
++            let walk_layers = stacks.layers.capacity() * core::mem::size_of::<u32>();
++            let walk_stops = stacks.stops.capacity() * core::mem::size_of::<ColorStop>();
++            let walk_groups = stacks.bounded_groups.capacity() * core::mem::size_of::<bool>();
++            std::eprintln!(
++                "ADR0317_CAPACITY font={name} painted={painted} scratch_inline={} tape_slots={slots} tape_ops={ops} tape_stops={tape_stops} tape_total={} walk_glyphs={walk_glyphs} walk_layers={walk_layers} walk_stops={walk_stops} walk_groups={walk_groups} walk_total={}",
++                core::mem::size_of::<Scratch>(),
++                slots + ops + tape_stops,
++                walk_glyphs + walk_layers + walk_stops + walk_groups,
++            );
++            assert!(painted > 0);
++        }
++    }
++}

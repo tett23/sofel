@@ -1,0 +1,266 @@
+--- a/crates/sofel-read/src/glyf.rs
++++ b/crates/sofel-read/src/glyf.rs
+@@ -115,9 +115,33 @@
+     /// with [`ReadError::InvalidValue`] for 0xFFF or more contours,
+     /// unsorted end points, or a flag repeat past the last point.
+     pub fn simple(&self) -> Result<Simple<'a>, ReadError> {
+-        parse_simple(self.data).map_err(|e| e.to_read_error())
++        parse_simple(self.data, None).map_err(|e| e.to_read_error())
+     }
+ 
++    /// A non-validating size hint for a caller-owned expanded flag buffer.
++    /// A missing or malformed hint must be followed by [`simple`](Self::simple).
++    pub fn simple_point_count_hint(&self) -> Option<usize> {
++        let n = usize::from(be::u16_at(self.data, 0)?);
++        if n == 0 || n >= usize::from(MAX_CONTOURS) {
++            return None;
++        }
++        be::u16_at(self.data, HEADER.saturating_add((n - 1).saturating_mul(2)))
++            .map(|last| usize::from(last).saturating_add(1))
++    }
++
++    /// Validates a simple glyph while expanding its flags into caller storage.
++    /// `Ok(None)` means the storage was too short; use [`simple`](Self::simple).
++    pub fn simple_with_expanded_flags(
++        &self,
++        out: &mut [u8],
++    ) -> Result<Option<Simple<'a>>, ReadError> {
++        match parse_simple(self.data, Some(out)) {
++            Ok(simple) => Ok(Some(simple)),
++            Err(SimpleError::FlagBufferTooSmall) => Ok(None),
++            Err(error) => Err(error.to_read_error()),
++        }
++    }
++
+     /// Reads the instruction stream following the last component. A composite
+     /// without WE_HAVE_INSTRUCTIONS has an empty program.
+     pub fn composite_instructions(&self, extended: bool) -> Result<&'a [u8], ReadError> {
+@@ -155,6 +179,7 @@
+ /// Where and why a simple glyph could not be decoded.
+ #[derive(Clone, Copy, Debug)]
+ enum SimpleError {
++    FlagBufferTooSmall,
+     Truncated {
+         at: usize,
+         needed: usize,
+@@ -173,6 +198,7 @@
+ impl SimpleError {
+     fn to_read_error(self) -> ReadError {
+         match self {
++            SimpleError::FlagBufferTooSmall => ReadError::InvalidValue,
+             SimpleError::Truncated {
+                 needed, available, ..
+             } => ReadError::Truncated { needed, available },
+@@ -212,7 +238,10 @@
+     }
+ }
+ 
+-fn parse_simple(data: &[u8]) -> Result<Simple<'_>, SimpleError> {
++fn parse_simple<'a>(
++    data: &'a [u8],
++    mut expanded: Option<&mut [u8]>,
++) -> Result<Simple<'a>, SimpleError> {
+     let len = data.len();
+     let truncated = |at: usize, needed: usize| SimpleError::Truncated {
+         at,
+@@ -246,6 +275,9 @@
+         .ok_or(truncated(ins_at, ins_start.saturating_add(ins_len)))?;
+ 
+     let flags_start = ins_start.saturating_add(ins_len);
++    if expanded.as_ref().is_some_and(|out| out.len() < num_points) {
++        return Err(SimpleError::FlagBufferTooSmall);
++    }
+     let mut at = flags_start;
+     let (mut count, mut x_len, mut y_len) = (0usize, 0usize, 0usize);
+     while count < num_points {
+@@ -263,6 +295,9 @@
+         }
+         x_len = x_len.saturating_add(x_size(f).saturating_mul(reps));
+         y_len = y_len.saturating_add(y_size(f).saturating_mul(reps));
++        if let Some(out) = expanded.as_deref_mut() {
++            out[count..count + reps].fill(f);
++        }
+         count = count.saturating_add(reps);
+     }
+     let flags =
+@@ -329,9 +364,26 @@
+             x: 0,
+             y: 0,
+             extended,
++            expanded: false,
+         }
+     }
+ 
++    /// Iterates coordinates using flags expanded during validation.
++    pub fn points_with_expanded_flags<'b>(&'b self, flags: &'b [u8], extended: bool) -> Points<'b> {
++        Points {
++            flags,
++            xs: self.xs,
++            ys: self.ys,
++            remaining: self.num_points,
++            flag: 0,
++            repeat: 0,
++            x: 0,
++            y: 0,
++            extended,
++            expanded: true,
++        }
++    }
++
+     /// Validated flag and coordinate streams for fixed-size point decoding.
+     /// The byte boundaries were checked by `parse_simple`.
+     pub fn point_streams(&self) -> (&'a [u8], &'a [u8], &'a [u8]) {
+@@ -351,6 +403,7 @@
+     x: i32,
+     y: i32,
+     extended: bool,
++    expanded: bool,
+ }
+ 
+ fn take<'a>(s: &mut &'a [u8], n: usize) -> Option<&'a [u8]> {
+@@ -380,7 +433,9 @@
+ 
+     fn next(&mut self) -> Option<GlyphPoint> {
+         self.remaining = self.remaining.checked_sub(1)?;
+-        if self.repeat > 0 {
++        if self.expanded {
++            self.flag = *take(&mut self.flags, 1)?.first()?;
++        } else if self.repeat > 0 {
+             self.repeat = self.repeat.saturating_sub(1);
+         } else {
+             self.flag = *take(&mut self.flags, 1)?.first()?;
+@@ -582,8 +637,9 @@
+         };
+         let n = g.number_of_contours();
+         if n > 0 {
+-            if let Err(e) = parse_simple(bytes) {
++            if let Err(e) = parse_simple(bytes, None) {
+                 let (at, kind) = match e {
++                    SimpleError::FlagBufferTooSmall => continue,
+                     SimpleError::Truncated {
+                         at,
+                         needed,
+--- a/crates/sofel-read/tests/glyf.rs
++++ b/crates/sofel-read/tests/glyf.rs
+@@ -113,6 +113,45 @@
+ }
+ 
+ #[test]
++fn validated_expanded_flags_match_points_and_errors() {
++    let contour: Vec<Pt> = (0..40).map(|i| Pt::On(i * 3, 0)).collect();
++    let data = simple_glyph(&[&contour], false, &[]);
++    let g = Glyph::new(&data).unwrap();
++    let mut flags = vec![0; g.simple_point_count_hint().unwrap()];
++    let simple = g.simple_with_expanded_flags(&mut flags).unwrap().unwrap();
++    assert_eq!(
++        simple.points(false).collect::<Vec<_>>(),
++        simple
++            .points_with_expanded_flags(&flags, false)
++            .collect::<Vec<_>>()
++    );
++    assert!(
++        g.simple_with_expanded_flags(&mut flags[..39])
++            .unwrap()
++            .is_none()
++    );
++
++    let truncated = Glyph::new(&data[..data.len() - 1]).unwrap();
++    assert_eq!(
++        truncated.simple().unwrap_err(),
++        truncated
++            .simple_with_expanded_flags(&mut flags)
++            .unwrap_err()
++    );
++    let mut bad = data.clone();
++    let flags_at = 10 + 2 + 2;
++    bad[flags_at] |= REPEAT;
++    bad.insert(flags_at + 1, 200);
++    let malformed = Glyph::new(&bad).unwrap();
++    assert_eq!(
++        malformed.simple().unwrap_err(),
++        malformed
++            .simple_with_expanded_flags(&mut flags)
++            .unwrap_err()
++    );
++}
++
++#[test]
+ fn broken_simple_glyphs() {
+     let data = square();
+     assert!(matches!(
+--- a/crates/sofel-outline/src/lib.rs
++++ b/crates/sofel-outline/src/lib.rs
+@@ -246,6 +246,8 @@
+ #[derive(Clone, Debug, Default)]
+ pub struct Scratch {
+     points: Vec<Point>,
++    /// Caller-owned flags expanded during simple glyf validation.
++    glyf_flags: Vec<u8>,
+     /// FreeType's tags: bit 0 on-curve, bit 1 cubic.
+     tags: Vec<u8>,
+     /// The index of the last point of each contour.
+@@ -1525,6 +1527,7 @@
+     }
+     fn clear(&mut self) {
+         self.points.clear();
++        self.glyf_flags.clear();
+         self.tags.clear();
+         self.ends.clear();
+         self.components.clear();
+@@ -1738,7 +1741,29 @@
+     if let Err(limit) = outline_limits::check(s.points.len(), s.ends.len(), 0, contours) {
+         return Err(s.stop(limit, OutlineError::InvalidOutline));
+     }
+-    let simple = g.simple().map_err(|_| OutlineError::InvalidOutline)?;
++    let mut expanded = false;
++    let simple = if ctx.is_default() && ctx.hint.is_none() && !ctx.extended {
++        if let Some(count) = g.simple_point_count_hint().filter(|&count| {
++            count
++                <= outline_limits::MAX_POINTS
++                    .saturating_sub(s.points.len())
++                    .saturating_sub(4)
++        }) {
++            s.glyf_flags.resize(count, 0);
++            match g.simple_with_expanded_flags(&mut s.glyf_flags) {
++                Ok(Some(simple)) => {
++                    expanded = true;
++                    simple
++                }
++                Ok(None) => g.simple().map_err(|_| OutlineError::InvalidOutline)?,
++                Err(_) => return Err(OutlineError::InvalidOutline),
++            }
++        } else {
++            g.simple().map_err(|_| OutlineError::InvalidOutline)?
++        }
++    } else {
++        g.simple().map_err(|_| OutlineError::InvalidOutline)?
++    };
+     let new_points = usize::try_from(simple.num_points())
+         .unwrap_or(usize::MAX)
+         .saturating_add(4);
+@@ -1748,7 +1773,12 @@
+     let base = s.points.len();
+     let contour_base = s.ends.len();
+     let varied = !ctx.is_default();
+-    for p in simple_point_iter(&simple, ctx.extended, cfg!(feature = "glyf-batch-load")) {
++    let points = if expanded {
++        SimplePointIter::Original(simple.points_with_expanded_flags(&s.glyf_flags, false))
++    } else {
++        simple_point_iter(&simple, ctx.extended, cfg!(feature = "glyf-batch-load"))
++    };
++    for p in points {
+         s.points.push(if varied {
+             Point { x: p.x, y: p.y }
+         } else {
+--- a/docs/research/2026-12-06-diverse-char-rendering/src/main.rs
++++ b/docs/research/2026-12-06-diverse-char-rendering/src/main.rs
+@@ -4787,6 +4787,9 @@
+             return false;
+         }
+     }
++    if env::var_os("SOFEL_FT_INTEGRATED_VERIFY_ONLY").is_some() {
++        return true;
++    }
+     let profile = env::var("SOFEL_FT_INTEGRATED_PROFILE").ok();
+     let rounds = if profile.is_some() { usize::MAX } else { warm_rounds + 1 };
+     let mut s_refs = RefCache::new();

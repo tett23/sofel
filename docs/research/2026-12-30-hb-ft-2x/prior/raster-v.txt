@@ -1,0 +1,14 @@
+nice: setpriority: Operation not permitted
+== lto
+cp: bench/target/lto/release/sofel-bench: No such file or directory
+ltodone
+== clippy
+clippydone
+== fmt
+== deps
+check-deps.sh: sofel-simd is marked `!no_alloc` but has no library
+check-deps.sh: sofel-type1 has no `!no_alloc_dir` directory src/noalloc
+check-deps.sh: sofel-bitmapfont has no `!no_alloc_dir` directory src/noalloc
+deps=0
+== x86
+== wasm

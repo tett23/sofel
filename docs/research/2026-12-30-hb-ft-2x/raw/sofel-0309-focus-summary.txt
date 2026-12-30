@@ -1,0 +1,31 @@
+scope focus items 75 processes 3 ms_per_item 150
+category all count 75
+ns trial/baseline geo 0.8935 median 0.8691 improved 49 regressed_gt_10pct 20
+cycles trial/baseline geo 0.7639 median 0.7657 improved 71 regressed_gt_10pct 0
+instructions trial/baseline geo 0.7446 median 0.7634 improved 74 regressed_gt_10pct 0
+ft reference 63 at_most_half 1 17
+hb reference 0 at_most_half 0 0
+category raster count 39
+ns trial/baseline geo 0.7215 median 0.7584 improved 37 regressed_gt_10pct 1
+cycles trial/baseline geo 0.6802 median 0.6648 improved 39 regressed_gt_10pct 0
+instructions trial/baseline geo 0.6493 median 0.6363 improved 39 regressed_gt_10pct 0
+ft reference 39 at_most_half 1 17
+hb reference 0 at_most_half 0 0
+worst_cycles 0.9168 AdobeVFPrototype raster 12px
+worst_cycles 0.8919 AdobeVFPrototype raster 24px
+worst_cycles 0.8830 AdobeVFPrototype raster 24px wght=500
+category autohint count 18
+ns trial/baseline geo 1.1324 median 1.0189 improved 7 regressed_gt_10pct 6
+cycles trial/baseline geo 0.8297 median 0.8140 improved 18 regressed_gt_10pct 0
+instructions trial/baseline geo 0.8422 median 0.8333 improved 18 regressed_gt_10pct 0
+ft reference 18 at_most_half 0 0
+hb reference 0 at_most_half 0 0
+worst_cycles 0.9318 AdobeVFPrototype autohint 16px normal
+worst_cycles 0.9315 AdobeVFPrototype autohint 16px light
+worst_cycles 0.8889 NotoNastaliqUrdu-Regular autohint 16px light
+category other count 18
+ns trial/baseline geo 1.1204 median 1.1472 improved 5 regressed_gt_10pct 13
+cycles trial/baseline geo 0.9045 median 0.9952 improved 14 regressed_gt_10pct 0
+instructions trial/baseline geo 0.8861 median 0.9960 improved 17 regressed_gt_10pct 0
+ft reference 6 at_most_half 0 0
+hb reference 0 at_most_half 0 0

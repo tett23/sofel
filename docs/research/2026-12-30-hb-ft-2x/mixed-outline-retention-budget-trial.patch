@@ -1,0 +1,17 @@
+--- a/docs/research/2026-12-06-diverse-char-rendering/src/glyf_geometry.rs
++++ b/docs/research/2026-12-06-diverse-char-rendering/src/glyf_geometry.rs
+@@ -4,11 +4,11 @@
+ use sofel_outline::{OutlineInfo, Scale, Scratch};
+ use sofel_raster::{Bitmap, FillRule, OutlinePoints, Rasterizer, RenderOptions, pixel_box};
+ 
+-const SLOT_BITS: u32 = 14;
++const SLOT_BITS: u32 = 15;
+ const MAX_SLOTS: usize = 1 << SLOT_BITS;
+-const MAX_ENTRIES: usize = 8192;
++const MAX_ENTRIES: usize = 12288;
+ const PROBE_LIMIT: usize = 16;
+-const MAX_BYTES: usize = 4 * 1024 * 1024;
++const MAX_BYTES: usize = 6 * 1024 * 1024;
+ 
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+ struct Key {

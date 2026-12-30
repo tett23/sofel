@@ -1,0 +1,76 @@
+font	item	elapsed_after_before
+Amiri-Regular.ttf	subset unicode range 10	0.638869
+Amiri-Regular.ttf	subset unicode range 10, retain-gids	0.544361
+Amiri-Regular.ttf	subset unicode range 4096	0.974951
+Amiri-Regular.ttf	subset unicode range 4096, retain-gids	0.650766
+Amiri-Regular.ttf	subset unicode range 512	1.004174
+Amiri-Regular.ttf	subset unicode range 512, retain-gids	1.018723
+Amiri-Regular.ttf	subset unicode range 64	0.665561
+Amiri-Regular.ttf	subset unicode range 64, retain-gids	0.744244
+Mplus1p-Regular.ttf	subset unicode range 10	0.525657
+Mplus1p-Regular.ttf	subset unicode range 10, retain-gids	0.773017
+Mplus1p-Regular.ttf	subset unicode range 10000	0.472923
+Mplus1p-Regular.ttf	subset unicode range 10000, retain-gids	0.470013
+Mplus1p-Regular.ttf	subset unicode range 4096	0.613273
+Mplus1p-Regular.ttf	subset unicode range 4096, retain-gids	0.550102
+Mplus1p-Regular.ttf	subset unicode range 512	0.465005
+Mplus1p-Regular.ttf	subset unicode range 512, retain-gids	0.591109
+Mplus1p-Regular.ttf	subset unicode range 64	0.634082
+Mplus1p-Regular.ttf	subset unicode range 64, retain-gids	0.539605
+NotoNastaliqUrdu-Bold	preprocess	1.289330
+NotoNastaliqUrdu-Bold	subset (2322 characters)	1.107517
+NotoNastaliqUrdu-Bold	subset (5 glyphs, retain-gids)	1.258528
+NotoNastaliqUrdu-Bold	subset prepared (2322 characters)	0.799050
+NotoNastaliqUrdu-Bold	subset prepared (5 glyphs, retain-gids)	0.978315
+NotoNastaliqUrdu-Regular.ttf	subset unicode range 10	0.744551
+NotoNastaliqUrdu-Regular.ttf	subset unicode range 10, retain-gids	0.691749
+NotoNastaliqUrdu-Regular.ttf	subset unicode range 1400	0.812254
+NotoNastaliqUrdu-Regular.ttf	subset unicode range 1400, retain-gids	0.632805
+NotoNastaliqUrdu-Regular.ttf	subset unicode range 512	1.016318
+NotoNastaliqUrdu-Regular.ttf	subset unicode range 512, retain-gids	1.142316
+NotoNastaliqUrdu-Regular.ttf	subset unicode range 64	1.126708
+NotoNastaliqUrdu-Regular.ttf	subset unicode range 64, retain-gids	1.131544
+NotoSansDevanagari-Regular.ttf	subset unicode range 10	0.663406
+NotoSansDevanagari-Regular.ttf	subset unicode range 10, retain-gids	0.707417
+NotoSansDevanagari-Regular.ttf	subset unicode range 1000	0.890388
+NotoSansDevanagari-Regular.ttf	subset unicode range 1000, retain-gids	0.897361
+NotoSansDevanagari-Regular.ttf	subset unicode range 512	0.950942
+NotoSansDevanagari-Regular.ttf	subset unicode range 512, retain-gids	0.875554
+NotoSansDevanagari-Regular.ttf	subset unicode range 64	0.729112
+NotoSansDevanagari-Regular.ttf	subset unicode range 64, retain-gids	0.719033
+Roboto-Regular	preprocess	1.600546
+Roboto-Regular	subset (2322 characters)	1.031377
+Roboto-Regular	subset (42 glyphs, retain-gids)	1.046799
+Roboto-Regular	subset prepared (2322 characters)	1.100361
+Roboto-Regular	subset prepared (42 glyphs, retain-gids)	0.656076
+Roboto-Regular.ttf	subset unicode range 10	0.637680
+Roboto-Regular.ttf	subset unicode range 10, retain-gids	0.423371
+Roboto-Regular.ttf	subset unicode range 1000	0.933977
+Roboto-Regular.ttf	subset unicode range 1000, retain-gids	0.645315
+Roboto-Regular.ttf	subset unicode range 512	0.788876
+Roboto-Regular.ttf	subset unicode range 512, retain-gids	0.868455
+Roboto-Regular.ttf	subset unicode range 64	0.822817
+Roboto-Regular.ttf	subset unicode range 64, retain-gids	0.849201
+SourceHanSans-Regular_subset	preprocess	1.163614
+SourceHanSans-Regular_subset	subset (1918 glyphs, retain-gids)	1.293406
+SourceHanSans-Regular_subset	subset (2322 characters)	1.035290
+SourceHanSans-Regular_subset	subset prepared (1918 glyphs, retain-gids)	1.024269
+SourceHanSans-Regular_subset	subset prepared (2322 characters)	0.777362
+SourceHanSans-Regular_subset.otf	subset unicode range 10	0.867154
+SourceHanSans-Regular_subset.otf	subset unicode range 10, retain-gids	0.904139
+SourceHanSans-Regular_subset.otf	subset unicode range 10000	0.787518
+SourceHanSans-Regular_subset.otf	subset unicode range 10000, retain-gids	0.640409
+SourceHanSans-Regular_subset.otf	subset unicode range 4096	0.718249
+SourceHanSans-Regular_subset.otf	subset unicode range 4096, retain-gids	0.849518
+SourceHanSans-Regular_subset.otf	subset unicode range 512	0.648505
+SourceHanSans-Regular_subset.otf	subset unicode range 512, retain-gids	0.604582
+SourceHanSans-Regular_subset.otf	subset unicode range 64	0.693371
+SourceHanSans-Regular_subset.otf	subset unicode range 64, retain-gids	0.824606
+SourceSansPro-Regular.otf	subset unicode range 10	0.783795
+SourceSansPro-Regular.otf	subset unicode range 10, retain-gids	0.837661
+SourceSansPro-Regular.otf	subset unicode range 2000	0.655493
+SourceSansPro-Regular.otf	subset unicode range 2000, retain-gids	0.676091
+SourceSansPro-Regular.otf	subset unicode range 512	0.701260
+SourceSansPro-Regular.otf	subset unicode range 512, retain-gids	0.734635
+SourceSansPro-Regular.otf	subset unicode range 64	0.673799
+SourceSansPro-Regular.otf	subset unicode range 64, retain-gids	0.828896

@@ -1,0 +1,8 @@
+font	item	cycles_after_before	cycles_min	cycles_max	instructions_after_before	ft_before	ft_after	hb_before	hb_after
+Mplus1p-Regular.ttf	subset unicode range 10000	1.200419	1.188474	1.210599	1.339304			1.287498	1.545023
+Mplus1p-Regular.ttf	subset unicode range 10000, retain-gids	1.210739	1.186693	1.273424	1.340085			1.303722	1.409864
+NotoNastaliqUrdu-Bold	preprocess	0.963406	0.942816	1.000770	0.951636			0.106378	0.100803
+Roboto-Regular	preprocess	0.766852	0.760904	0.781223	0.783196			0.133414	0.099712
+SourceHanSans-Regular_subset	preprocess	0.959118	0.928769	0.977620	0.999119			0.861377	0.829359
+SourceHanSans-Regular_subset.otf	subset unicode range 10000	1.042893	1.015134	1.044193	0.998226			0.808314	0.841138
+SourceHanSans-Regular_subset.otf	subset unicode range 10000, retain-gids	1.016363	0.952115	1.018280	0.999841			0.796223	0.833668

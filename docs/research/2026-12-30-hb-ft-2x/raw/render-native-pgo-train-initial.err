@@ -1,0 +1,5 @@
+Corpus loaded in 7.91s: 448 files, 971 faces (1 non-outline/non-color skipped), 72632 unique cps, 142 scripts, 1400 unique color cps
+
+thread 'main' (7260267) panicked at src/main.rs:4409:9:
+too little disjoint training input
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace

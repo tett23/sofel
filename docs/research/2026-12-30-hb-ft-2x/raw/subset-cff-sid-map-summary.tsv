@@ -1,0 +1,4 @@
+metric	base_median	trial_median	paired_trial_base_ratio	base_hb_ratio	trial_hb_ratio
+ns	271135.4	143940.1	0.536508	1.842900	0.978335
+cycles	474715.0	251904.0	0.536450	1.842525	0.978139
+instructions	1912509.0	1190534.0	0.622499	1.579688	0.983210

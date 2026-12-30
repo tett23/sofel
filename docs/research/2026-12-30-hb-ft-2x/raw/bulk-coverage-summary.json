@@ -1,0 +1,2178 @@
+{
+  "items": [
+    {
+      "font": "Amiri-Regular.ttf",
+      "item": "subset unicode range 10",
+      "group": "prepared",
+      "reached": false,
+      "base": [
+        68733.7,
+        119811.0,
+        559928.0,
+        null,
+        null,
+        null,
+        119578.1,
+        196153.0,
+        910837.0
+      ],
+      "g": [
+        92877.6,
+        120206.0,
+        559285.0,
+        null,
+        null,
+        null,
+        153437.5,
+        198479.0,
+        908797.0
+      ]
+    },
+    {
+      "font": "Amiri-Regular.ttf",
+      "item": "subset unicode range 10, retain-gids",
+      "group": "prepared",
+      "reached": false,
+      "base": [
+        68819.7,
+        119386.0,
+        560145.0,
+        null,
+        null,
+        null,
+        113451.8,
+        196277.0,
+        910925.0
+      ],
+      "g": [
+        93434.9,
+        120953.0,
+        559075.0,
+        null,
+        null,
+        null,
+        153010.4,
+        198096.0,
+        908922.0
+      ]
+    },
+    {
+      "font": "Amiri-Regular.ttf",
+      "item": "subset unicode range 4096",
+      "group": "prepared",
+      "reached": false,
+      "base": [
+        6945958.0,
+        12048930.0,
+        49125361.0,
+        null,
+        null,
+        null,
+        8312458.0,
+        14436933.0,
+        51576654.0
+      ],
+      "g": [
+        11686542.0,
+        12021830.0,
+        48602618.0,
+        null,
+        null,
+        null,
+        12533750.0,
+        14662883.0,
+        51666104.0
+      ]
+    },
+    {
+      "font": "Amiri-Regular.ttf",
+      "item": "subset unicode range 4096, retain-gids",
+      "group": "prepared",
+      "reached": false,
+      "base": [
+        8065959.0,
+        12137019.0,
+        49200771.0,
+        null,
+        null,
+        null,
+        8203625.0,
+        14485384.0,
+        51635080.0
+      ],
+      "g": [
+        10591333.0,
+        12156883.0,
+        49020112.0,
+        null,
+        null,
+        null,
+        19611667.0,
+        14837181.0,
+        51622780.0
+      ]
+    },
+    {
+      "font": "Amiri-Regular.ttf",
+      "item": "subset unicode range 512",
+      "group": "prepared",
+      "reached": false,
+      "base": [
+        4060667.0,
+        7105042.0,
+        28373535.0,
+        null,
+        null,
+        null,
+        5151709.0,
+        9016285.0,
+        30910883.0
+      ],
+      "g": [
+        5454458.0,
+        7076047.0,
+        28020302.0,
+        null,
+        null,
+        null,
+        7046792.0,
+        9136331.0,
+        30903570.0
+      ]
+    },
+    {
+      "font": "Amiri-Regular.ttf",
+      "item": "subset unicode range 512, retain-gids",
+      "group": "prepared",
+      "reached": false,
+      "base": [
+        4300834.0,
+        7464516.0,
+        29018509.0,
+        null,
+        null,
+        null,
+        5312000.0,
+        9277015.0,
+        30913894.0
+      ],
+      "g": [
+        5723209.0,
+        7451127.0,
+        28285593.0,
+        null,
+        null,
+        null,
+        7342333.0,
+        9508124.0,
+        30928377.0
+      ]
+    },
+    {
+      "font": "Amiri-Regular.ttf",
+      "item": "subset unicode range 64",
+      "group": "prepared",
+      "reached": false,
+      "base": [
+        242432.3,
+        419144.0,
+        1884166.0,
+        null,
+        null,
+        null,
+        226692.7,
+        396942.0,
+        1611045.0
+      ],
+      "g": [
+        333677.1,
+        431844.0,
+        1883778.0,
+        null,
+        null,
+        null,
+        312578.1,
+        410121.0,
+        1610384.0
+      ]
+    },
+    {
+      "font": "Amiri-Regular.ttf",
+      "item": "subset unicode range 64, retain-gids",
+      "group": "prepared",
+      "reached": false,
+      "base": [
+        417083.4,
+        669182.0,
+        2340525.0,
+        null,
+        null,
+        null,
+        391026.1,
+        604283.0,
+        1864250.0
+      ],
+      "g": [
+        521880.2,
+        673721.0,
+        2340264.0,
+        null,
+        null,
+        null,
+        509166.8,
+        659145.0,
+        1866142.0
+      ]
+    },
+    {
+      "font": "Mplus1p-Regular.ttf",
+      "item": "subset unicode range 10",
+      "group": "prepared",
+      "reached": false,
+      "base": [
+        47369.1,
+        93707.0,
+        397994.0,
+        null,
+        null,
+        null,
+        53879.6,
+        106463.0,
+        469676.0
+      ],
+      "g": [
+        72268.2,
+        93127.0,
+        398079.0,
+        null,
+        null,
+        null,
+        81863.3,
+        104946.0,
+        469965.0
+      ]
+    },
+    {
+      "font": "Mplus1p-Regular.ttf",
+      "item": "subset unicode range 10, retain-gids",
+      "group": "prepared",
+      "reached": false,
+      "base": [
+        47726.6,
+        94423.0,
+        398238.0,
+        null,
+        null,
+        null,
+        54351.6,
+        107444.0,
+        469969.0
+      ],
+      "g": [
+        71455.1,
+        92260.0,
+        398061.0,
+        null,
+        null,
+        null,
+        81084.6,
+        104953.0,
+        470046.0
+      ]
+    },
+    {
+      "font": "Mplus1p-Regular.ttf",
+      "item": "subset unicode range 10000",
+      "group": "prepared",
+      "reached": false,
+      "base": [
+        20174167.0,
+        20912954.0,
+        73871120.0,
+        null,
+        null,
+        null,
+        5791125.0,
+        12745371.0,
+        31730234.0
+      ],
+      "g": [
+        27459542.0,
+        23258325.0,
+        74054126.0,
+        null,
+        null,
+        null,
+        18380500.0,
+        13478780.0,
+        31961087.0
+      ]
+    },
+    {
+      "font": "Mplus1p-Regular.ttf",
+      "item": "subset unicode range 10000, retain-gids",
+      "group": "prepared",
+      "reached": false,
+      "base": [
+        9298458.0,
+        20614862.0,
+        73749717.0,
+        null,
+        null,
+        null,
+        10067583.0,
+        12670144.0,
+        31524462.0
+      ],
+      "g": [
+        28211416.0,
+        20733910.0,
+        73933045.0,
+        null,
+        null,
+        null,
+        16609583.0,
+        12693356.0,
+        31613092.0
+      ]
+    },
+    {
+      "font": "Mplus1p-Regular.ttf",
+      "item": "subset unicode range 4096",
+      "group": "prepared",
+      "reached": false,
+      "base": [
+        3955000.0,
+        8035103.0,
+        29454490.0,
+        null,
+        null,
+        null,
+        2788083.0,
+        5785280.0,
+        16795136.0
+      ],
+      "g": [
+        6951458.0,
+        8236133.0,
+        29506476.0,
+        null,
+        null,
+        null,
+        6168709.0,
+        5713865.0,
+        16833513.0
+      ]
+    },
+    {
+      "font": "Mplus1p-Regular.ttf",
+      "item": "subset unicode range 4096, retain-gids",
+      "group": "prepared",
+      "reached": false,
+      "base": [
+        3787417.0,
+        8321390.0,
+        29806552.0,
+        null,
+        null,
+        null,
+        2730750.0,
+        5881493.0,
+        17024599.0
+      ],
+      "g": [
+        6488292.0,
+        8398841.0,
+        29794936.0,
+        null,
+        null,
+        null,
+        4598208.0,
+        5872297.0,
+        17035984.0
+      ]
+    },
+    {
+      "font": "Mplus1p-Regular.ttf",
+      "item": "subset unicode range 512",
+      "group": "prepared",
+      "reached": false,
+      "base": [
+        492250.0,
+        1072097.0,
+        4620941.0,
+        null,
+        null,
+        null,
+        369218.8,
+        766428.0,
+        2790189.0
+      ],
+      "g": [
+        820291.8,
+        1073674.0,
+        4622576.0,
+        null,
+        null,
+        null,
+        575479.2,
+        758669.0,
+        2795545.0
+      ]
+    },
+    {
+      "font": "Mplus1p-Regular.ttf",
+      "item": "subset unicode range 512, retain-gids",
+      "group": "prepared",
+      "reached": false,
+      "base": [
+        659656.2,
+        1432659.0,
+        5301195.0,
+        null,
+        null,
+        null,
+        496651.1,
+        1082263.0,
+        3247668.0
+      ],
+      "g": [
+        1160812.5,
+        1474166.0,
+        5308637.0,
+        null,
+        null,
+        null,
+        907312.5,
+        1110975.0,
+        3251307.0
+      ]
+    },
+    {
+      "font": "Mplus1p-Regular.ttf",
+      "item": "subset unicode range 64",
+      "group": "prepared",
+      "reached": false,
+      "base": [
+        121953.1,
+        270740.0,
+        1284544.0,
+        null,
+        null,
+        null,
+        109287.8,
+        240986.0,
+        1022490.0
+      ],
+      "g": [
+        207554.7,
+        268971.0,
+        1283935.0,
+        null,
+        null,
+        null,
+        184111.9,
+        239134.0,
+        1022700.0
+      ]
+    },
+    {
+      "font": "Mplus1p-Regular.ttf",
+      "item": "subset unicode range 64, retain-gids",
+      "group": "prepared",
+      "reached": false,
+      "base": [
+        123112.0,
+        266879.0,
+        1283534.0,
+        null,
+        null,
+        null,
+        114841.2,
+        241083.0,
+        1022183.0
+      ],
+      "g": [
+        216406.2,
+        279864.0,
+        1284420.0,
+        null,
+        null,
+        null,
+        186578.1,
+        241377.0,
+        1022273.0
+      ]
+    },
+    {
+      "font": "NotoNastaliqUrdu-Bold",
+      "item": "preprocess",
+      "group": "preprocess",
+      "reached": false,
+      "base": [
+        2457083.0,
+        4301190.0,
+        18309991.0,
+        null,
+        null,
+        null,
+        23329083.0,
+        41058253.0,
+        178875387.0
+      ],
+      "g": [
+        3376208.0,
+        4349405.0,
+        18319829.0,
+        null,
+        null,
+        null,
+        50604209.0,
+        44352112.0,
+        179310590.0
+      ]
+    },
+    {
+      "font": "NotoNastaliqUrdu-Bold",
+      "item": "subset (2322 characters)",
+      "group": "cold",
+      "reached": false,
+      "base": [
+        128410.2,
+        227866.0,
+        996769.0,
+        null,
+        null,
+        null,
+        241729.2,
+        423989.0,
+        2289091.0
+      ],
+      "g": [
+        149655.0,
+        245336.0,
+        996672.0,
+        null,
+        null,
+        null,
+        422770.8,
+        446149.0,
+        2289446.0
+      ]
+    },
+    {
+      "font": "NotoNastaliqUrdu-Bold",
+      "item": "subset (5 glyphs, retain-gids)",
+      "group": "cold",
+      "reached": false,
+      "base": [
+        116253.9,
+        203467.0,
+        863973.0,
+        null,
+        null,
+        null,
+        225679.7,
+        394861.0,
+        2072728.0
+      ],
+      "g": [
+        155906.2,
+        205026.0,
+        863770.0,
+        null,
+        null,
+        null,
+        302351.6,
+        403240.0,
+        2072306.0
+      ]
+    },
+    {
+      "font": "NotoNastaliqUrdu-Bold",
+      "item": "subset prepared (2322 characters)",
+      "group": "prepared",
+      "reached": false,
+      "base": [
+        90338.6,
+        160438.0,
+        664315.0,
+        null,
+        null,
+        null,
+        122122.4,
+        221578.0,
+        955855.0
+      ],
+      "g": [
+        122920.6,
+        157904.0,
+        664319.0,
+        null,
+        null,
+        null,
+        167377.6,
+        216533.0,
+        953167.0
+      ]
+    },
+    {
+      "font": "NotoNastaliqUrdu-Bold",
+      "item": "subset prepared (5 glyphs, retain-gids)",
+      "group": "prepared",
+      "reached": false,
+      "base": [
+        75324.2,
+        131906.0,
+        487139.0,
+        null,
+        null,
+        null,
+        102041.7,
+        182801.0,
+        710560.0
+      ],
+      "g": [
+        87177.1,
+        133248.0,
+        487099.0,
+        null,
+        null,
+        null,
+        121031.2,
+        189017.0,
+        706886.0
+      ]
+    },
+    {
+      "font": "NotoNastaliqUrdu-Regular.ttf",
+      "item": "subset unicode range 10",
+      "group": "prepared",
+      "reached": false,
+      "base": [
+        43591.1,
+        86536.0,
+        322942.0,
+        null,
+        null,
+        null,
+        78178.4,
+        154575.0,
+        644107.0
+      ],
+      "g": [
+        66277.3,
+        85837.0,
+        321777.0,
+        null,
+        null,
+        null,
+        118510.4,
+        154591.0,
+        634873.0
+      ]
+    },
+    {
+      "font": "NotoNastaliqUrdu-Regular.ttf",
+      "item": "subset unicode range 10, retain-gids",
+      "group": "prepared",
+      "reached": false,
+      "base": [
+        61526.0,
+        120634.0,
+        394549.0,
+        null,
+        null,
+        null,
+        94335.9,
+        186518.0,
+        682945.0
+      ],
+      "g": [
+        92490.9,
+        118855.0,
+        393564.0,
+        null,
+        null,
+        null,
+        144630.2,
+        191941.0,
+        684054.0
+      ]
+    },
+    {
+      "font": "NotoNastaliqUrdu-Regular.ttf",
+      "item": "subset unicode range 1400",
+      "group": "prepared",
+      "reached": false,
+      "base": [
+        56146500.0,
+        88621165.0,
+        355484891.0,
+        null,
+        null,
+        null,
+        72061209.0,
+        100686444.0,
+        432040602.0
+      ],
+      "g": [
+        95853042.0,
+        88317464.0,
+        336768079.0,
+        null,
+        null,
+        null,
+        86476834.0,
+        101381105.0,
+        430970622.0
+      ]
+    },
+    {
+      "font": "NotoNastaliqUrdu-Regular.ttf",
+      "item": "subset unicode range 1400, retain-gids",
+      "group": "prepared",
+      "reached": false,
+      "base": [
+        60257041.0,
+        89573933.0,
+        355528460.0,
+        null,
+        null,
+        null,
+        71516375.0,
+        99929266.0,
+        431606666.0
+      ],
+      "g": [
+        101624834.0,
+        85245466.0,
+        336234860.0,
+        null,
+        null,
+        null,
+        123974625.0,
+        107819069.0,
+        432849585.0
+      ]
+    },
+    {
+      "font": "NotoNastaliqUrdu-Regular.ttf",
+      "item": "subset unicode range 512",
+      "group": "prepared",
+      "reached": false,
+      "base": [
+        65794750.0,
+        90836781.0,
+        355960094.0,
+        null,
+        null,
+        null,
+        58429916.0,
+        97298313.0,
+        432144072.0
+      ],
+      "g": [
+        94963791.0,
+        88677677.0,
+        336996371.0,
+        null,
+        null,
+        null,
+        141715750.0,
+        102650750.0,
+        431794603.0
+      ]
+    },
+    {
+      "font": "NotoNastaliqUrdu-Regular.ttf",
+      "item": "subset unicode range 512, retain-gids",
+      "group": "prepared",
+      "reached": false,
+      "base": [
+        62605458.0,
+        93086727.0,
+        355063003.0,
+        null,
+        null,
+        null,
+        72715083.0,
+        101589785.0,
+        432278574.0
+      ],
+      "g": [
+        157658417.0,
+        93387948.0,
+        336295232.0,
+        null,
+        null,
+        null,
+        159922833.0,
+        102475290.0,
+        431712439.0
+      ]
+    },
+    {
+      "font": "NotoNastaliqUrdu-Regular.ttf",
+      "item": "subset unicode range 64",
+      "group": "prepared",
+      "reached": false,
+      "base": [
+        1894292.0,
+        3743684.0,
+        14297304.0,
+        null,
+        null,
+        null,
+        3354208.0,
+        6628788.0,
+        25226726.0
+      ],
+      "g": [
+        2930167.0,
+        3800196.0,
+        14271961.0,
+        null,
+        null,
+        null,
+        5166292.0,
+        6733521.0,
+        25222344.0
+      ]
+    },
+    {
+      "font": "NotoNastaliqUrdu-Regular.ttf",
+      "item": "subset unicode range 64, retain-gids",
+      "group": "prepared",
+      "reached": false,
+      "base": [
+        1879750.0,
+        3811540.0,
+        14434212.0,
+        null,
+        null,
+        null,
+        3373500.0,
+        6674785.0,
+        25286121.0
+      ],
+      "g": [
+        3586958.0,
+        3888044.0,
+        14406413.0,
+        null,
+        null,
+        null,
+        6323083.0,
+        6783949.0,
+        25278916.0
+      ]
+    },
+    {
+      "font": "NotoSansDevanagari-Regular.ttf",
+      "item": "subset unicode range 10",
+      "group": "prepared",
+      "reached": false,
+      "base": [
+        55127.6,
+        84023.0,
+        307758.0,
+        null,
+        null,
+        null,
+        78522.2,
+        157520.0,
+        668903.0
+      ],
+      "g": [
+        65552.1,
+        84872.0,
+        306662.0,
+        null,
+        null,
+        null,
+        120455.7,
+        155901.0,
+        669345.0
+      ]
+    },
+    {
+      "font": "NotoSansDevanagari-Regular.ttf",
+      "item": "subset unicode range 10, retain-gids",
+      "group": "prepared",
+      "reached": false,
+      "base": [
+        54992.2,
+        108468.0,
+        360266.0,
+        null,
+        null,
+        null,
+        89875.0,
+        177790.0,
+        699841.0
+      ],
+      "g": [
+        84192.7,
+        109025.0,
+        360763.0,
+        null,
+        null,
+        null,
+        136556.0,
+        176816.0,
+        699930.0
+      ]
+    },
+    {
+      "font": "NotoSansDevanagari-Regular.ttf",
+      "item": "subset unicode range 1000",
+      "group": "prepared",
+      "reached": false,
+      "base": [
+        2377062.5,
+        4739110.0,
+        18336122.0,
+        null,
+        null,
+        null,
+        2592375.0,
+        5056026.0,
+        18966825.0
+      ],
+      "g": [
+        3662417.0,
+        4743874.0,
+        18319584.0,
+        null,
+        null,
+        null,
+        3874042.0,
+        5067188.0,
+        18973638.0
+      ]
+    },
+    {
+      "font": "NotoSansDevanagari-Regular.ttf",
+      "item": "subset unicode range 1000, retain-gids",
+      "group": "prepared",
+      "reached": false,
+      "base": [
+        2388417.0,
+        4726819.0,
+        18367659.0,
+        null,
+        null,
+        null,
+        2596875.0,
+        5138380.0,
+        18968738.0
+      ],
+      "g": [
+        3699167.0,
+        4822306.0,
+        18272210.0,
+        null,
+        null,
+        null,
+        3958250.0,
+        5205834.0,
+        18969265.0
+      ]
+    },
+    {
+      "font": "NotoSansDevanagari-Regular.ttf",
+      "item": "subset unicode range 512",
+      "group": "prepared",
+      "reached": false,
+      "base": [
+        2881437.5,
+        4824907.0,
+        18371594.0,
+        null,
+        null,
+        null,
+        3329750.0,
+        5289404.0,
+        18990900.0
+      ],
+      "g": [
+        3664875.0,
+        4747165.0,
+        18301141.0,
+        null,
+        null,
+        null,
+        3892875.0,
+        5042373.0,
+        18974629.0
+      ]
+    },
+    {
+      "font": "NotoSansDevanagari-Regular.ttf",
+      "item": "subset unicode range 512, retain-gids",
+      "group": "prepared",
+      "reached": false,
+      "base": [
+        2472792.0,
+        4753664.0,
+        18355456.0,
+        null,
+        null,
+        null,
+        2631875.0,
+        5157582.0,
+        18978784.0
+      ],
+      "g": [
+        3676000.0,
+        4848559.0,
+        18287842.0,
+        null,
+        null,
+        null,
+        3919167.0,
+        5201059.0,
+        18970703.0
+      ]
+    },
+    {
+      "font": "NotoSansDevanagari-Regular.ttf",
+      "item": "subset unicode range 64",
+      "group": "prepared",
+      "reached": false,
+      "base": [
+        146407.6,
+        282945.0,
+        1084606.0,
+        null,
+        null,
+        null,
+        229286.4,
+        362667.0,
+        1366916.0
+      ],
+      "g": [
+        231828.1,
+        300081.0,
+        1088649.0,
+        null,
+        null,
+        null,
+        295286.4,
+        382260.0,
+        1365780.0
+      ]
+    },
+    {
+      "font": "NotoSansDevanagari-Regular.ttf",
+      "item": "subset unicode range 64, retain-gids",
+      "group": "prepared",
+      "reached": false,
+      "base": [
+        151220.1,
+        299166.0,
+        1141621.0,
+        null,
+        null,
+        null,
+        189726.6,
+        375350.0,
+        1395495.0
+      ],
+      "g": [
+        232359.4,
+        305193.0,
+        1136828.0,
+        null,
+        null,
+        null,
+        285218.8,
+        385351.0,
+        1395371.0
+      ]
+    },
+    {
+      "font": "Roboto-Regular",
+      "item": "preprocess",
+      "group": "preprocess",
+      "reached": false,
+      "base": [
+        119476.6,
+        208986.0,
+        1046936.0,
+        null,
+        null,
+        null,
+        1144187.5,
+        2019393.0,
+        8544500.0
+      ],
+      "g": [
+        166739.6,
+        216407.0,
+        1047411.0,
+        null,
+        null,
+        null,
+        1724020.5,
+        2163454.0,
+        8548806.0
+      ]
+    },
+    {
+      "font": "Roboto-Regular",
+      "item": "subset (2322 characters)",
+      "group": "cold",
+      "reached": false,
+      "base": [
+        351104.2,
+        614409.0,
+        2221140.0,
+        null,
+        null,
+        null,
+        230304.7,
+        406017.0,
+        1684837.0
+      ],
+      "g": [
+        472046.9,
+        621194.0,
+        2216380.0,
+        null,
+        null,
+        null,
+        312638.1,
+        408574.0,
+        1683843.0
+      ]
+    },
+    {
+      "font": "Roboto-Regular",
+      "item": "subset (42 glyphs, retain-gids)",
+      "group": "cold",
+      "reached": false,
+      "base": [
+        339734.4,
+        595563.0,
+        2020911.0,
+        null,
+        null,
+        null,
+        213809.9,
+        384230.0,
+        1423938.0
+      ],
+      "g": [
+        440177.0,
+        601809.0,
+        2020850.0,
+        null,
+        null,
+        null,
+        255697.9,
+        389212.0,
+        1423127.0
+      ]
+    },
+    {
+      "font": "Roboto-Regular",
+      "item": "subset prepared (2322 characters)",
+      "group": "prepared",
+      "reached": false,
+      "base": [
+        190072.9,
+        337337.0,
+        1448821.0,
+        null,
+        null,
+        null,
+        180057.3,
+        315313.0,
+        1275864.0
+      ],
+      "g": [
+        239611.9,
+        338880.0,
+        1446899.0,
+        null,
+        null,
+        null,
+        258281.2,
+        320751.0,
+        1277294.0
+      ]
+    },
+    {
+      "font": "Roboto-Regular",
+      "item": "subset prepared (42 glyphs, retain-gids)",
+      "group": "prepared",
+      "reached": false,
+      "base": [
+        166067.7,
+        290492.0,
+        1171386.0,
+        null,
+        null,
+        null,
+        152686.2,
+        268333.0,
+        943101.0
+      ],
+      "g": [
+        227281.2,
+        294359.0,
+        1169645.0,
+        null,
+        null,
+        null,
+        176908.8,
+        270047.0,
+        943448.0
+      ]
+    },
+    {
+      "font": "Roboto-Regular.ttf",
+      "item": "subset unicode range 10",
+      "group": "prepared",
+      "reached": false,
+      "base": [
+        59465.5,
+        103532.0,
+        448701.0,
+        null,
+        null,
+        null,
+        64188.2,
+        109989.0,
+        471127.0
+      ],
+      "g": [
+        78670.6,
+        102515.0,
+        447738.0,
+        null,
+        null,
+        null,
+        84019.5,
+        110686.0,
+        470559.0
+      ]
+    },
+    {
+      "font": "Roboto-Regular.ttf",
+      "item": "subset unicode range 10, retain-gids",
+      "group": "prepared",
+      "reached": false,
+      "base": [
+        60424.4,
+        102960.0,
+        448680.0,
+        null,
+        null,
+        null,
+        62862.6,
+        110065.0,
+        471161.0
+      ],
+      "g": [
+        78570.3,
+        101766.0,
+        447718.0,
+        null,
+        null,
+        null,
+        84035.2,
+        109923.0,
+        470606.0
+      ]
+    },
+    {
+      "font": "Roboto-Regular.ttf",
+      "item": "subset unicode range 1000",
+      "group": "prepared",
+      "reached": false,
+      "base": [
+        1542146.0,
+        2346664.0,
+        9395018.0,
+        null,
+        null,
+        null,
+        1205302.0,
+        1860594.0,
+        6257509.0
+      ],
+      "g": [
+        1829375.0,
+        2367282.0,
+        9383436.0,
+        null,
+        null,
+        null,
+        1495396.0,
+        1936736.0,
+        6262706.0
+      ]
+    },
+    {
+      "font": "Roboto-Regular.ttf",
+      "item": "subset unicode range 1000, retain-gids",
+      "group": "prepared",
+      "reached": false,
+      "base": [
+        1491291.0,
+        2406204.0,
+        9547961.0,
+        null,
+        null,
+        null,
+        1143187.5,
+        1857106.0,
+        6276460.0
+      ],
+      "g": [
+        1841062.5,
+        2433585.0,
+        9499249.0,
+        null,
+        null,
+        null,
+        1449229.5,
+        2082840.0,
+        6284558.0
+      ]
+    },
+    {
+      "font": "Roboto-Regular.ttf",
+      "item": "subset unicode range 512",
+      "group": "prepared",
+      "reached": false,
+      "base": [
+        914531.2,
+        1577581.0,
+        6274134.0,
+        null,
+        null,
+        null,
+        778958.2,
+        1328210.0,
+        4442637.0
+      ],
+      "g": [
+        1299229.0,
+        1681400.0,
+        6242252.0,
+        null,
+        null,
+        null,
+        1046062.5,
+        1354868.0,
+        4446860.0
+      ]
+    },
+    {
+      "font": "Roboto-Regular.ttf",
+      "item": "subset unicode range 512, retain-gids",
+      "group": "prepared",
+      "reached": false,
+      "base": [
+        1099937.5,
+        1674090.0,
+        6415100.0,
+        null,
+        null,
+        null,
+        873145.5,
+        1386004.0,
+        4472595.0
+      ],
+      "g": [
+        1276791.5,
+        1652212.0,
+        6380332.0,
+        null,
+        null,
+        null,
+        1088031.2,
+        1439939.0,
+        4477911.0
+      ]
+    },
+    {
+      "font": "Roboto-Regular.ttf",
+      "item": "subset unicode range 64",
+      "group": "prepared",
+      "reached": false,
+      "base": [
+        160778.6,
+        281360.0,
+        1206195.0,
+        null,
+        null,
+        null,
+        161099.0,
+        282046.0,
+        1052302.0
+      ],
+      "g": [
+        217322.9,
+        297202.0,
+        1202956.0,
+        null,
+        null,
+        null,
+        348330.8,
+        317730.0,
+        1054797.0
+      ]
+    },
+    {
+      "font": "Roboto-Regular.ttf",
+      "item": "subset unicode range 64, retain-gids",
+      "group": "prepared",
+      "reached": false,
+      "base": [
+        190521.0,
+        298201.0,
+        1242157.0,
+        null,
+        null,
+        null,
+        171914.1,
+        296042.0,
+        1073919.0
+      ],
+      "g": [
+        228875.0,
+        299979.0,
+        1238638.0,
+        null,
+        null,
+        null,
+        227723.9,
+        316704.0,
+        1073450.0
+      ]
+    },
+    {
+      "font": "SourceHanSans-Regular_subset",
+      "item": "preprocess",
+      "group": "preprocess",
+      "reached": false,
+      "base": [
+        70581000.0,
+        120089678.0,
+        414448739.0,
+        null,
+        null,
+        null,
+        100639375.0,
+        152435211.0,
+        532693904.0
+      ],
+      "g": [
+        121196041.0,
+        130875520.0,
+        415670462.0,
+        null,
+        null,
+        null,
+        213040709.0,
+        158243754.0,
+        533252278.0
+      ]
+    },
+    {
+      "font": "SourceHanSans-Regular_subset",
+      "item": "subset (1918 glyphs, retain-gids)",
+      "group": "cold",
+      "reached": false,
+      "base": [
+        31763041.0,
+        55725048.0,
+        191508105.0,
+        null,
+        null,
+        null,
+        23957166.0,
+        42024174.0,
+        142658341.0
+      ],
+      "g": [
+        49104083.0,
+        60124642.0,
+        192356916.0,
+        null,
+        null,
+        null,
+        27879041.0,
+        44417331.0,
+        142435255.0
+      ]
+    },
+    {
+      "font": "SourceHanSans-Regular_subset",
+      "item": "subset (2322 characters)",
+      "group": "cold",
+      "reached": false,
+      "base": [
+        31742375.0,
+        52889241.0,
+        185656031.0,
+        null,
+        null,
+        null,
+        23935375.0,
+        40056043.0,
+        139056839.0
+      ],
+      "g": [
+        42835667.0,
+        57026390.0,
+        186333158.0,
+        null,
+        null,
+        null,
+        34075292.0,
+        43986813.0,
+        139150069.0
+      ]
+    },
+    {
+      "font": "SourceHanSans-Regular_subset",
+      "item": "subset prepared (1918 glyphs, retain-gids)",
+      "group": "prepared",
+      "reached": false,
+      "base": [
+        7600875.0,
+        13307089.0,
+        31536516.0,
+        null,
+        null,
+        null,
+        10176209.0,
+        17813249.0,
+        40124618.0
+      ],
+      "g": [
+        8705833.0,
+        13494284.0,
+        31369802.0,
+        null,
+        null,
+        null,
+        11721375.0,
+        17917733.0,
+        40122755.0
+      ]
+    },
+    {
+      "font": "SourceHanSans-Regular_subset",
+      "item": "subset prepared (2322 characters)",
+      "group": "prepared",
+      "reached": false,
+      "base": [
+        6951667.0,
+        12292012.0,
+        28959633.0,
+        null,
+        null,
+        null,
+        9678291.0,
+        17234240.0,
+        38591339.0
+      ],
+      "g": [
+        7987167.0,
+        12098118.0,
+        28795351.0,
+        null,
+        null,
+        null,
+        10959750.0,
+        16615134.0,
+        38580953.0
+      ]
+    },
+    {
+      "font": "SourceHanSans-Regular_subset.otf",
+      "item": "subset unicode range 10",
+      "group": "prepared",
+      "reached": false,
+      "base": [
+        147268.2,
+        223978.0,
+        930284.0,
+        null,
+        null,
+        null,
+        101328.1,
+        165163.0,
+        687590.0
+      ],
+      "g": [
+        142556.0,
+        214861.0,
+        929312.0,
+        null,
+        null,
+        null,
+        115921.9,
+        163119.0,
+        687970.0
+      ]
+    },
+    {
+      "font": "SourceHanSans-Regular_subset.otf",
+      "item": "subset unicode range 10, retain-gids",
+      "group": "prepared",
+      "reached": false,
+      "base": [
+        534020.9,
+        1150147.0,
+        3387054.0,
+        null,
+        null,
+        null,
+        394437.5,
+        862194.0,
+        2107536.0
+      ],
+      "g": [
+        757562.5,
+        1153447.0,
+        3386409.0,
+        null,
+        null,
+        null,
+        568354.2,
+        888708.0,
+        2108534.0
+      ]
+    },
+    {
+      "font": "SourceHanSans-Regular_subset.otf",
+      "item": "subset unicode range 10000",
+      "group": "prepared",
+      "reached": false,
+      "base": [
+        22819667.0,
+        29282626.0,
+        69676990.0,
+        null,
+        null,
+        null,
+        22083667.0,
+        35517881.0,
+        81545269.0
+      ],
+      "g": [
+        23963750.0,
+        29091393.0,
+        69588090.0,
+        null,
+        null,
+        null,
+        25432541.0,
+        34856515.0,
+        81555504.0
+      ]
+    },
+    {
+      "font": "SourceHanSans-Regular_subset.otf",
+      "item": "subset unicode range 10000, retain-gids",
+      "group": "prepared",
+      "reached": false,
+      "base": [
+        13066500.0,
+        28808632.0,
+        69682045.0,
+        null,
+        null,
+        null,
+        23724292.0,
+        34189751.0,
+        81343057.0
+      ],
+      "g": [
+        18879542.0,
+        28719390.0,
+        69307136.0,
+        null,
+        null,
+        null,
+        22515792.0,
+        34300922.0,
+        81352590.0
+      ]
+    },
+    {
+      "font": "SourceHanSans-Regular_subset.otf",
+      "item": "subset unicode range 4096",
+      "group": "prepared",
+      "reached": false,
+      "base": [
+        10978458.0,
+        23092616.0,
+        56579105.0,
+        null,
+        null,
+        null,
+        14043750.0,
+        28287525.0,
+        66866864.0
+      ],
+      "g": [
+        15135500.0,
+        23299693.0,
+        56491055.0,
+        null,
+        null,
+        null,
+        19893083.0,
+        28810429.0,
+        66988852.0
+      ]
+    },
+    {
+      "font": "SourceHanSans-Regular_subset.otf",
+      "item": "subset unicode range 4096, retain-gids",
+      "group": "prepared",
+      "reached": false,
+      "base": [
+        12431083.0,
+        23342860.0,
+        57110480.0,
+        null,
+        null,
+        null,
+        19285875.0,
+        28019344.0,
+        67208511.0
+      ],
+      "g": [
+        25258500.0,
+        24493959.0,
+        57050227.0,
+        null,
+        null,
+        null,
+        28857291.0,
+        28624513.0,
+        67380487.0
+      ]
+    },
+    {
+      "font": "SourceHanSans-Regular_subset.otf",
+      "item": "subset unicode range 512",
+      "group": "prepared",
+      "reached": false,
+      "base": [
+        921062.5,
+        2032100.0,
+        7938762.0,
+        null,
+        null,
+        null,
+        1157666.0,
+        2453042.0,
+        8300208.0
+      ],
+      "g": [
+        1353396.0,
+        2060986.0,
+        7930942.0,
+        null,
+        null,
+        null,
+        1649771.0,
+        2513939.0,
+        8304538.0
+      ]
+    },
+    {
+      "font": "SourceHanSans-Regular_subset.otf",
+      "item": "subset unicode range 512, retain-gids",
+      "group": "prepared",
+      "reached": false,
+      "base": [
+        1327625.0,
+        2929446.0,
+        10361657.0,
+        null,
+        null,
+        null,
+        1440687.5,
+        3139400.0,
+        9666188.0
+      ],
+      "g": [
+        2018333.0,
+        3066728.0,
+        10355451.0,
+        null,
+        null,
+        null,
+        2093812.5,
+        3235802.0,
+        9669329.0
+      ]
+    },
+    {
+      "font": "SourceHanSans-Regular_subset.otf",
+      "item": "subset unicode range 64",
+      "group": "prepared",
+      "reached": false,
+      "base": [
+        156733.1,
+        345529.0,
+        1489248.0,
+        null,
+        null,
+        null,
+        137979.2,
+        301396.0,
+        1234876.0
+      ],
+      "g": [
+        226000.0,
+        353319.0,
+        1486257.0,
+        null,
+        null,
+        null,
+        196645.9,
+        305527.0,
+        1235094.0
+      ]
+    },
+    {
+      "font": "SourceHanSans-Regular_subset.otf",
+      "item": "subset unicode range 64, retain-gids",
+      "group": "prepared",
+      "reached": false,
+      "base": [
+        655531.2,
+        1306052.0,
+        3921412.0,
+        null,
+        null,
+        null,
+        670000.0,
+        1022116.0,
+        2647380.0
+      ],
+      "g": [
+        830072.8,
+        1336573.0,
+        3930926.0,
+        null,
+        null,
+        null,
+        668281.2,
+        1045661.0,
+        2648098.0
+      ]
+    },
+    {
+      "font": "SourceSansPro-Regular.otf",
+      "item": "subset unicode range 10",
+      "group": "prepared",
+      "reached": false,
+      "base": [
+        76467.4,
+        167557.0,
+        750748.0,
+        null,
+        null,
+        null,
+        74156.2,
+        166662.0,
+        709616.0
+      ],
+      "g": [
+        111635.4,
+        169917.0,
+        750811.0,
+        null,
+        null,
+        null,
+        106089.8,
+        162626.0,
+        709119.0
+      ]
+    },
+    {
+      "font": "SourceSansPro-Regular.otf",
+      "item": "subset unicode range 10, retain-gids",
+      "group": "prepared",
+      "reached": false,
+      "base": [
+        307700.5,
+        699572.0,
+        2422715.0,
+        null,
+        null,
+        null,
+        182450.5,
+        390992.0,
+        1363243.0
+      ],
+      "g": [
+        403526.1,
+        706070.0,
+        2421646.0,
+        null,
+        null,
+        null,
+        229117.2,
+        400771.0,
+        1363941.0
+      ]
+    },
+    {
+      "font": "SourceSansPro-Regular.otf",
+      "item": "subset unicode range 2000",
+      "group": "prepared",
+      "reached": false,
+      "base": [
+        2273875.0,
+        4945692.0,
+        17164267.0,
+        null,
+        null,
+        null,
+        1795562.5,
+        3959607.0,
+        12109816.0
+      ],
+      "g": [
+        2821125.0,
+        4865636.0,
+        17119016.0,
+        null,
+        null,
+        null,
+        2330687.5,
+        3971336.0,
+        12125808.0
+      ]
+    },
+    {
+      "font": "SourceSansPro-Regular.otf",
+      "item": "subset unicode range 2000, retain-gids",
+      "group": "prepared",
+      "reached": false,
+      "base": [
+        2334875.0,
+        5070316.0,
+        17756516.0,
+        null,
+        null,
+        null,
+        2287458.5,
+        4103089.0,
+        12334320.0
+      ],
+      "g": [
+        2977041.0,
+        5130396.0,
+        17712996.0,
+        null,
+        null,
+        null,
+        2557291.5,
+        4210481.0,
+        12345336.0
+      ]
+    },
+    {
+      "font": "SourceSansPro-Regular.otf",
+      "item": "subset unicode range 512",
+      "group": "prepared",
+      "reached": false,
+      "base": [
+        950677.2,
+        2125068.0,
+        7341264.0,
+        null,
+        null,
+        null,
+        875968.8,
+        1932339.0,
+        5917127.0
+      ],
+      "g": [
+        1277541.5,
+        2233388.0,
+        7314417.0,
+        null,
+        null,
+        null,
+        1171333.5,
+        1986774.0,
+        5929313.0
+      ]
+    },
+    {
+      "font": "SourceSansPro-Regular.otf",
+      "item": "subset unicode range 512, retain-gids",
+      "group": "prepared",
+      "reached": false,
+      "base": [
+        1170177.0,
+        2581632.0,
+        8811470.0,
+        null,
+        null,
+        null,
+        1000979.2,
+        2207692.0,
+        6468031.0
+      ],
+      "g": [
+        1594833.0,
+        2684657.0,
+        8768114.0,
+        null,
+        null,
+        null,
+        1348875.0,
+        2196282.0,
+        6474375.0
+      ]
+    },
+    {
+      "font": "SourceSansPro-Regular.otf",
+      "item": "subset unicode range 64",
+      "group": "prepared",
+      "reached": false,
+      "base": [
+        186268.2,
+        412090.0,
+        1782792.0,
+        null,
+        null,
+        null,
+        286036.4,
+        434246.0,
+        1635132.0
+      ],
+      "g": [
+        237664.1,
+        415793.0,
+        1779053.0,
+        null,
+        null,
+        null,
+        255250.0,
+        446609.0,
+        1636324.0
+      ]
+    },
+    {
+      "font": "SourceSansPro-Regular.otf",
+      "item": "subset unicode range 64, retain-gids",
+      "group": "prepared",
+      "reached": false,
+      "base": [
+        495984.4,
+        1092894.0,
+        3637962.0,
+        null,
+        null,
+        null,
+        418091.1,
+        768790.0,
+        2356944.0
+      ],
+      "g": [
+        646416.8,
+        1076031.0,
+        3632609.0,
+        null,
+        null,
+        null,
+        563817.8,
+        721768.0,
+        2355569.0
+      ]
+    }
+  ],
+  "groups": {
+    "cold": {
+      "rows": 6,
+      "ns_g_over_base_geomean": 1.3357474677998258,
+      "ns_g_over_base_median": 1.3427737240948274,
+      "ns_max_regression": 1.5459503074658374,
+      "cycles_g_over_base_geomean": 1.0432810680411757,
+      "cycles_g_over_base_median": 1.0438554993541316,
+      "cycles_max_regression": 1.0789518207323932,
+      "instructions_g_over_base_geomean": 1.00092629440934,
+      "instructions_g_over_base_median": 0.9999362505850832,
+      "instructions_max_regression": 1.0044322458310577,
+      "base_over_hb_cycles_geomean": 1.0216743825556545,
+      "base_over_hb_cycles_at_most_half": 0,
+      "base_over_hb_cycles_count": 6,
+      "g_over_hb_cycles_geomean": 1.024082276207505,
+      "g_over_hb_cycles_at_most_half": 0,
+      "g_over_hb_cycles_count": 6
+    },
+    "prepared": {
+      "rows": 66,
+      "ns_g_over_base_geomean": 1.4356961523885774,
+      "ns_g_over_base_median": 1.3775133712634233,
+      "ns_max_regression": 3.0339886462895245,
+      "cycles_g_over_base_geomean": 1.0095217737257143,
+      "cycles_g_over_base_median": 1.0077844988087161,
+      "cycles_max_regression": 1.1121491970957331,
+      "instructions_g_over_base_geomean": 0.9945188026783944,
+      "instructions_g_over_base_median": 0.9981586041884536,
+      "instructions_max_regression": 1.003727620905656,
+      "base_over_hb_cycles_geomean": 0.9594058557329002,
+      "base_over_hb_cycles_at_most_half": 0,
+      "base_over_hb_cycles_count": 66,
+      "g_over_hb_cycles_geomean": 0.9534654851946763,
+      "g_over_hb_cycles_at_most_half": 0,
+      "g_over_hb_cycles_count": 66
+    },
+    "preprocess": {
+      "rows": 3,
+      "ns_g_over_base_geomean": 1.4877226142141693,
+      "ns_g_over_base_median": 1.3955837377360922,
+      "ns_max_regression": 1.71711991895836,
+      "cycles_g_over_base_geomean": 1.044999359505163,
+      "cycles_g_over_base_median": 1.0355095556640157,
+      "cycles_max_regression": 1.089814896497599,
+      "instructions_g_over_base_geomean": 1.0013122770299092,
+      "instructions_g_over_base_median": 1.0005373022848565,
+      "instructions_max_regression": 1.002947826558594,
+      "base_over_hb_cycles_geomean": 0.204409761131803,
+      "base_over_hb_cycles_at_most_half": 2,
+      "base_over_hb_cycles_count": 3,
+      "g_over_hb_cycles_geomean": 0.200935655852149,
+      "g_over_hb_cycles_at_most_half": 2,
+      "g_over_hb_cycles_count": 3
+    },
+    "all": {
+      "rows": 75,
+      "ns_g_over_base_geomean": 1.4294660967145325,
+      "ns_g_over_base_median": 1.3740716125584687,
+      "ns_max_regression": 3.0339886462895245,
+      "cycles_g_over_base_geomean": 1.0135812187337914,
+      "cycles_g_over_base_median": 1.0092885364194106,
+      "cycles_max_regression": 1.1121491970957331,
+      "instructions_g_over_base_geomean": 0.9953008801994163,
+      "instructions_g_over_base_median": 0.9985285717662802,
+      "instructions_max_regression": 1.0044322458310577,
+      "base_over_hb_cycles_geomean": 0.9064151308478918,
+      "base_over_hb_cycles_at_most_half": 2,
+      "base_over_hb_cycles_count": 75,
+      "g_over_hb_cycles_geomean": 0.9010262583018974,
+      "g_over_hb_cycles_at_most_half": 2,
+      "g_over_hb_cycles_count": 75
+    }
+  }
+}

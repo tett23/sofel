@@ -1,0 +1,78 @@
+--- a/crates/sofel-font/src/var/gvar.rs
++++ b/crates/sofel-font/src/var/gvar.rs
+@@ -685,6 +685,13 @@
+     }
+     points.copy_from_slice(&scratch.working);
+     Ok(true)
++}
++
++/// Multiplying an integer delta shifted to 16.16 gives no fractional part.
++#[inline]
++fn scale_integer_delta(delta: i16, scalar: i32) -> i32 {
++    let product = i64::from(delta) * i64::from(scalar);
++    i32::try_from(product).unwrap_or(if product < 0 { i32::MIN } else { i32::MAX })
+ }
+ 
+ /// Apply FreeType's gvar tuples to 16.16 original points.
+@@ -730,8 +737,8 @@
+                     .deltas
+                     .get_mut(point_index)
+                     .ok_or(GvarError::InvalidData)?;
+-                point.x = point.x.wrapping_add(mul_fix(i32::from(dx) << 16, scalar));
+-                point.y = point.y.wrapping_add(mul_fix(i32::from(dy) << 16, scalar));
++                point.x = point.x.wrapping_add(scale_integer_delta(dx, scalar));
++                point.y = point.y.wrapping_add(scale_integer_delta(dy, scalar));
+             }
+         } else {
+             scratch.out.clear();
+@@ -744,8 +751,8 @@
+                     .out
+                     .get_mut(point_index)
+                     .ok_or(GvarError::InvalidData)?;
+-                point.x = point.x.wrapping_add(mul_fix(i32::from(dx) << 16, scalar));
+-                point.y = point.y.wrapping_add(mul_fix(i32::from(dy) << 16, scalar));
++                point.x = point.x.wrapping_add(scale_integer_delta(dx, scalar));
++                point.y = point.y.wrapping_add(scale_integer_delta(dy, scalar));
+                 scratch.explicit[point_index] = true;
+             }
+             infer_ft_with_scratch(
+@@ -1564,6 +1571,39 @@
+                 })
+                 .collect();
+             assert_eq!(shared_ft(&table, &ft_coords), expected_ft);
++        }
++    }
++}
++
++#[cfg(test)]
++mod integer_delta_test {
++    use super::scale_integer_delta;
++    use sofel_geom::mul_fix;
++
++    #[test]
++    fn shifted_mul_fix_and_integer_product_agree() {
++        for delta in i16::MIN..=i16::MAX {
++            for scalar in [
++                i32::MIN,
++                -0x10001,
++                -0x10000,
++                -0xffff,
++                -0x8000,
++                -1,
++                0,
++                1,
++                2,
++                0x8000,
++                0xffff,
++                0x10000,
++                0x10001,
++                i32::MAX,
++            ] {
++                assert_eq!(
++                    scale_integer_delta(delta, scalar),
++                    mul_fix(i32::from(delta) << 16, scalar),
++                );
++            }
+         }
+     }
+ }

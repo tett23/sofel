@@ -1,0 +1,89 @@
+--- a/docs/research/2026-12-06-diverse-char-rendering/src/main.rs
++++ b/docs/research/2026-12-06-diverse-char-rendering/src/main.rs
+@@ -4378,6 +4378,74 @@
+     equal && generation_reset
+ }
+ 
++#[cfg(feature = "face-layout-cache")]
++fn train_render_pgo(manifest: &Path) {
++    let mut corpus = load_corpus();
++    let heldout = [100usize, 1_000, 10_000].map(|n| {
++        let seed = 0x50FE_4000_0000_0000u64.wrapping_add((n as u64) * 1_000);
++        let runs = sample_string_runs(&corpus, n, seed, false);
++        dump_string_tsv(&corpus, &runs, &manifest.join(format!("heldout-{n}.tsv")));
++        runs
++    });
++    let heldout_faces: HashSet<_> = heldout.iter().flatten().map(|r| r.face_idx).collect();
++    let heldout_blobs: HashSet<_> = heldout_faces
++        .iter()
++        .map(|&i| corpus.faces[i].blob)
++        .collect();
++    let heldout_text: HashSet<_> = heldout.iter().flatten().map(|r| r.text.as_str()).collect();
++    let mut file_allowed = HashMap::new();
++    let faces_allowed: Vec<_> = corpus.faces.iter().map(|face| {
++        *file_allowed
++            .entry(face.abs_path.as_str())
++            .or_insert_with(|| !heldout_blobs.contains(face.blob))
++    }).collect();
++    corpus.outline_runs_by_script.retain(|_, faces| {
++        faces.retain(|(face_idx, _)| faces_allowed[*face_idx]);
++        !faces.is_empty()
++    });
++    let training_cps: HashSet<_> = corpus.outline_runs_by_script.values()
++        .flatten().flat_map(|(_, cps)| cps.iter().copied()).collect();
++    let available = training_cps.len().min(10_000);
++    assert!(available >= 1_000, "too little disjoint training coverage");
++    eprintln!("RENDER_PGO_POOL chars={available} fonts={}", file_allowed.values().filter(|allowed| **allowed).count());
++    for (batch, seed) in [0x5A22_7C61_B64B_871A, 0x43DA_517B_678E_42D8, 0xEA01_BB4C_D651_200A]
++        .into_iter()
++        .enumerate()
++    {
++        let mut rows = sample_string_runs(&corpus, available, seed, false);
++        rows.retain(|r| !heldout_text.contains(r.text.as_str()));
++        assert!(rows.iter().all(|r| faces_allowed[r.face_idx]));
++        let n_chars: usize = rows.iter().map(|r| r.char_count).sum();
++        assert!(n_chars >= 1_000, "too little disjoint training input");
++        let n_faces = rows.iter().map(|r| r.face_idx).collect::<HashSet<_>>().len();
++        dump_string_tsv(&corpus, &rows, &manifest.join(format!("train-{batch}.tsv")));
++        eprintln!(
++            "RENDER_PGO_TRAIN batch={batch} seed={seed} chars={n_chars} rows={} faces={n_faces} font_overlap=0 text_overlap=0 reps=120",
++            rows.len()
++        );
++
++        let mut refs = RefCache::new();
++        let mut plans = StringPlanCache::new(&corpus);
++        let mut workspace = SofelStringWorkspace::new();
++        workspace.enable_layout_pool();
++        let mut records = Vec::new();
++        for _ in 0..120 {
++            let stats = run_sofel_string_with_workspace::<false>(
++                &corpus,
++                &mut refs,
++                &rows,
++                32,
++                true,
++                &mut records,
++                Some(&mut plans),
++                Some(&mut workspace),
++                true,
++            );
++            black_box(stats);
++        }
++    }
++}
++
+ fn pair_string_workspace(n: usize) {
+     let profile_side = env::var("SOFEL_WORKSPACE_PROFILE").ok();
+     if profile_side.is_none() && !verify_string_workspace(Some(n)) {
+@@ -4556,6 +4624,11 @@
+         }
+         return;
+     }
++    #[cfg(feature = "face-layout-cache")]
++    if args.len() == 3 && args[1] == "--train-render-pgo" {
++        train_render_pgo(Path::new(&args[2]));
++        return;
++    }
+     if args.len() >= 2 && args[1] == "--verify-string-workspace" {
+         let n = args.get(2).and_then(|s| s.parse().ok());
+         if !verify_string_workspace(n) {

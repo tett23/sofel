@@ -1,0 +1,15 @@
+# 新規 ShapePlan の通常 feature lookup 列を共有する試行
+
+[root ADR 0327](../../adr/0327-experiment-shape-plan-static-feature-lookups.md) の proposed 案を、root [ADR 0318](../../adr/0318-experiment-shape-plan-stage-feature-borrow.md) の隔離ソースへ [4ファイルの差分](shape-static-feature-lookups-trial.patch)として加えた。`ShapePlanBuilder` が GSUB/GPOS の通常 feature lookup 列を読み、lookup_count で絞って昇順・重複なしにして保持する。各 `build` の間だけ `MapBuilder` が列を借用する。variation record が選択された通常列は従来どおり読み、置換・追加・`include_base` は毎 plan で評価する。langsys と GLOBAL_SEARCH は変えていない。
+
+最初の `cargo test --offline --manifest-path crates/sofel-shape/Cargo.toml --lib -j2` は GSUB/GPOS の `Table` 型を一つの `if` 式へまとめた E0308 と `Cow` を直接反復した E0277 で失敗した。[失敗ログ](raw/static-feature-lookups-first-test.log)を保存した。分岐を分け、`Cow` の slice を反復するよう直した。testdata を共有参照した同じコマンドは66 passed、0 failed。[短いテストログ](raw/static-feature-lookups-tests.log)には builder と通常 plan の二つの script 条件の lookup 配列比較を含む。
+
+`patch -p1 --dry-run < docs/research/2026-12-30-hb-ft-2x/shape-static-feature-lookups-trial.patch` は0318隔離コピーの4ファイルで成功、`adr-guard links --ai` は findings 0。全出力照合のため、計時外の `OUTPUT` 行だけを加える既存の [`plan-feature-in-place-exact-preflight.patch`](plan-feature-in-place-exact-preflight.patch) を試行の `bench/src/shape.rs` へ別に適用した。0318対照と同じ `--prepared-plan-preflight`、`--prepared-plan-measure`、`--prepared-plan-profile` を使う。
+
+`cargo test --offline --manifest-path crates/sofel-shape/Cargo.toml --test plan -j2` は15 passed、0 failed。既存の lookup variation 条件3種で builder と通常 plan の key・lookup 列を比較し、追加テストで空、範囲外・重複、壊れた feature offset を比較した。`include_base` の初回追加テストは flags の位置を2バイト早く書いて期待値が合わず14 passed、1 failed。[失敗ログ](raw/static-feature-lookups-include-base-test-failure.log)を残し、flags 位置を直した再実行は15 passed、0 failed。[追加テストの生ログ](raw/static-feature-lookups-plan-test.log)を保存した。builder の `Clone` は新しい入れ子の `Vec` も深く複製する。既存計測入口の `retained_heap_bytes` は保持中 builder の malloc zone 使用量差なので内側 Vec の実確保を含むが、allocator 全体の雑音も含む。
+
+0318と同じ設定の `CARGO_INCREMENTAL=0 cargo build --offline --release -j2 --manifest-path bench/Cargo.toml --target-dir target/fresh-plan` は3分50秒で成功した。[build log](raw/static-feature-lookups-release-build.log)を保存した。既存の0318対照を使った完全出力 `cmp` は Roboto 3,786、Devanagari 20,000、Gulzar 1,846、Duployan 54 の計25,686件すべて一致し、4件の入力 manifest も一致した。HBとの差は既知の Gulzar alternate 1件だけ。試行出力は `raw/static-feature-lookups-{roboto,devanagari,gulzar,duployan}.output` に保存した。
+
+既存0318の入口で標準 QoS、同じ入力の対照と試行を交互に各3プロセス測った。各プロセスの50回の B と HB の paired cycle 中央値を取り、Gulzar alternate を除く7条件の自前 B cycle は試行/対照の幾何平均0.8755、instructions は0.8560だった。Gulzar base は自前 B cycle 0.8494倍、同一条件の B/HB cycle 比0.6389→0.5674で、2倍の0.50に届かなかった。[生ログと集計](raw/static-feature-lookups-summary.tsv)と[時刻](raw/static-feature-lookups-measure-times.log)を保存した。cold prep と cold build はケース間で方向が異なり、全体の改善は主張しない。Gulzar の保持済み builder の malloc zone 差は対照0、試行1,136バイト、stack の `size_of_val` は1,840→1,888バイトだった。malloc zone 差は内側 Vec を含む実確保の観測値だが、0は確保ゼロの証明ではない。
+
+Gulzar base の B の4秒 CPU sample は両側で成功した。[対照](raw/static-feature-lookups-control-profile.txt)と[試行](raw/static-feature-lookups-trial-profile.txt)では `MapBuilder::compile` がそれぞれ481、505トップスタック標本で残った。標本総数や対象スレッドの仕事量が異なるため、この絶対数だけで速度を判断しない。cold 専用 profile と variation を持つ実フォントの全出力は未検証。

@@ -1,0 +1,105 @@
+--- a/crates/sofel-subset/src/layout/common.rs
++++ b/crates/sofel-subset/src/layout/common.rs
+@@ -56,8 +56,6 @@
+     len: usize,
+     /// The object; 0 when no glyph was left.
+     obj: ObjIdx,
+-    /// [`Serializer::object_serial`] of the object.
+-    serial: u32,
+ }
+ 
+ /// Buffers kept from one coverage or class definition to the next.
+@@ -272,10 +270,7 @@
+             .get(slot)
+             .copied()
+             .unwrap_or_default();
+-        if memo.addr == addr
+-            && !self.s.in_error()
+-            && (memo.obj == 0 || self.s.object_serial(memo.obj) == Some(memo.serial))
+-        {
++        if memo.addr == addr && !self.s.in_error() && memo.obj == 0 {
+             self.s.note_held(memo.len);
+             self.s.add_link(at, width, false, memo.obj, Whence::Head, 0);
+             return memo.obj != 0;
+@@ -290,20 +285,17 @@
+         } else {
+             self.s.pop_discard();
+         }
+-        let serial = self.s.object_serial(obj);
+-        if !self.s.in_error() && ok == serial.is_some() {
++        // The fixed public Object API has no generation number for an object
++        // index. Reuse only an empty coverage: a packed index may be reused
++        // after revert and cannot safely identify the earlier object.
++        if !self.s.in_error() && !ok {
+             if self.scratch.coverages.is_empty() {
+                 self.scratch
+                     .coverages
+                     .resize(COVERAGE_MEMO, CoverageMemo::default());
+             }
+             if let Some(m) = self.scratch.coverages.get_mut(slot) {
+-                *m = CoverageMemo {
+-                    addr,
+-                    len,
+-                    obj,
+-                    serial: serial.unwrap_or(0),
+-                };
++                *m = CoverageMemo { addr, len, obj };
+             }
+         }
+         ok
+--- a/crates/sofel-subset/src/layout/gpos.rs
++++ b/crates/sofel-subset/src/layout/gpos.rs
+@@ -869,26 +869,35 @@
+     if s.p.num_output_glyphs <= 0x1_0000 && !s.s.in_error() {
+         // Every new id fits.
+         let map = &s.p.layout.gsub_map_flat;
+-        s.s.extend_with(records.len().saturating_mul(N), |out| {
+-            let mut out = out.as_chunks_mut::<N>().0.iter_mut();
+-            let mut slot = out.next();
+-            for rec in records {
+-                let [a, b, ..] = *rec.as_slice() else { break };
++        let kept = records
++            .iter()
++            .filter(|rec| {
++                let [a, b, ..] = *rec.as_slice() else {
++                    return false;
++                };
+                 let old = usize::from(u16::from_be_bytes([a, b]));
+-                let gid = map.get(old).copied().unwrap_or(crate::set::INVALID);
+-                if gid == crate::set::INVALID {
+-                    continue;
+-                }
+-                let Some(d) = slot else { break };
+-                *d = *rec;
+-                if let Some(d) = d.first_chunk_mut::<2>() {
+-                    *d = super::data::lo16(gid).to_be_bytes();
+-                }
+-                num = num.wrapping_add(1);
+-                slot = out.next();
++                map.get(old).copied().unwrap_or(crate::set::INVALID) != crate::set::INVALID
++            })
++            .count();
++        let out = s.s.alloc(kept.saturating_mul(N));
++        if out.len() != kept.saturating_mul(N) {
++            return 0;
++        }
++        let mut out = out.as_chunks_mut::<N>().0.iter_mut();
++        for rec in records {
++            let [a, b, ..] = *rec.as_slice() else { break };
++            let old = usize::from(u16::from_be_bytes([a, b]));
++            let gid = map.get(old).copied().unwrap_or(crate::set::INVALID);
++            if gid == crate::set::INVALID {
++                continue;
+             }
+-            (num as usize).saturating_mul(N)
+-        });
++            let Some(d) = out.next() else { break };
++            *d = *rec;
++            if let Some(d) = d.first_chunk_mut::<2>() {
++                *d = super::data::lo16(gid).to_be_bytes();
++            }
++            num = num.wrapping_add(1);
++        }
+         return num;
+     }
+     for rec in records {

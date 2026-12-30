@@ -1,0 +1,37 @@
+nice: setpriority: Operation not permitted
+clippydone
+== wasm32-unknown-unknown
+== x86_64-apple-darwin
+check-deps.sh: sofel-bitmap is marked `!no_std` but its library does not declare #![no_std]
+check-deps.sh: sofel-bitmapfont is marked `!no_std` but its library does not declare #![no_std]
+check-deps.sh: sofel-brotli is marked `!no_std` but its library does not declare #![no_std]
+check-deps.sh: sofel-bzip2 is marked `!no_std` but its library does not declare #![no_std]
+check-deps.sh: sofel-color is marked `!no_std` but its library does not declare #![no_std]
+check-deps.sh: sofel-container is marked `!no_std` but its library does not declare #![no_std]
+check-deps.sh: sofel-font is marked `!no_std` but its library does not declare #![no_std]
+check-deps.sh: sofel-geom is marked `!no_std` but its library does not declare #![no_std]
+check-deps.sh: sofel-glyph-render is marked `!no_std` but its library does not declare #![no_std]
+check-deps.sh: sofel-gpu is marked `!no_std` but its library does not declare #![no_std]
+check-deps.sh: sofel-inflate is marked `!no_std` but its library does not declare #![no_std]
+check-deps.sh: sofel-lzw is marked `!no_std` but its library does not declare #![no_std]
+check-deps.sh: sofel-outline is marked `!no_std` but its library does not declare #![no_std]
+check-deps.sh: sofel-pfr is marked `!no_std` but its library does not declare #![no_std]
+check-deps.sh: sofel-png is marked `!no_std` but its library does not declare #![no_std]
+check-deps.sh: sofel-raster is marked `!no_std` but its library does not declare #![no_std]
+check-deps.sh: sofel-read is marked `!no_std` but its library does not declare #![no_std]
+check-deps.sh: sofel-shape is marked `!no_std` but its library does not declare #![no_std]
+check-deps.sh: sofel-simd is marked `!no_std` but its library does not declare #![no_std]
+check-deps.sh: sofel-subset is marked `!no_std` but its library does not declare #![no_std]
+check-deps.sh: sofel-svg is marked `!no_std` but its library does not declare #![no_std]
+check-deps.sh: sofel-type1 is marked `!no_std` but its library does not declare #![no_std]
+check-deps.sh: sofel-unicode is marked `!no_std` but its library does not declare #![no_std]
+check-deps.sh: sofel-validate is marked `!no_std` but its library does not declare #![no_std]
+check-deps.sh: sofel-vector is marked `!no_std` but its library does not declare #![no_std]
+check-deps.sh: sofel-woff is marked `!no_std` but its library does not declare #![no_std]
+check-deps.sh: sofel-write is marked `!no_std` but its library does not declare #![no_std]
+check-deps.sh: sofel-read is marked `!no_alloc` but has no library
+check-deps.sh: sofel-pfr is marked `!no_alloc` but has no library
+check-deps.sh: sofel-simd is marked `!no_alloc` but has no library
+check-deps.sh: sofel-type1 has no `!no_alloc_dir` directory src/noalloc
+check-deps.sh: sofel-bitmapfont has no `!no_alloc_dir` directory src/noalloc
+deps=1

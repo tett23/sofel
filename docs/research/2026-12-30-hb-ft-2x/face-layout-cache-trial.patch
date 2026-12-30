@@ -1,0 +1,574 @@
+--- a/crates/sofel-shape/Cargo.toml
++++ b/crates/sofel-shape/Cargo.toml
+@@ -11,6 +11,9 @@
+ sofel-font = { path = "../sofel-font" }
+ sofel-geom = { path = "../sofel-geom" }
+ sofel-unicode = { path = "../sofel-unicode" }
++
++[features]
++research-layout-cache = []
+ 
+ # The workspace lints with `unsafe_code` lowered to deny, as in
+ # sofel-color and sofel-outline: an integration test that bounds
+--- a/crates/sofel-shape/src/buffer.rs
++++ b/crates/sofel-shape/src/buffer.rs
+@@ -1174,6 +1174,42 @@
+     pub(crate) context_id: Option<context_index::ContextSubtableId>,
+     pub(crate) context_records_off: u32,
+     pub(crate) context_records_len: u32,
++}
++
++/// Research-only POD lookup metadata detached from a buffer. Pointers in the
++/// keys remain valid only while the registered font blobs remain alive.
++#[cfg(feature = "research-layout-cache")]
++#[derive(Debug)]
++pub struct ResearchLayoutCache {
++    gsub_key: (usize, usize),
++    gpos_key: (usize, usize),
++    gpos_synced: bool,
++    gsub: Vec<Option<LazyLookupEntry>>,
++    gpos: Vec<Option<LazyLookupEntry>>,
++    subtables: Vec<LazySubtableCache>,
++}
++
++#[cfg(feature = "research-layout-cache")]
++impl ResearchLayoutCache {
++    /// Conservative owned capacity in bytes; excludes allocator metadata.
++    pub fn retained_bytes(&self) -> usize {
++        core::mem::size_of::<Self>()
++            .saturating_add(
++                self.gsub
++                    .capacity()
++                    .saturating_mul(core::mem::size_of::<Option<LazyLookupEntry>>()),
++            )
++            .saturating_add(
++                self.gpos
++                    .capacity()
++                    .saturating_mul(core::mem::size_of::<Option<LazyLookupEntry>>()),
++            )
++            .saturating_add(
++                self.subtables
++                    .capacity()
++                    .saturating_mul(core::mem::size_of::<LazySubtableCache>()),
++            )
++    }
+ }
+ 
+ #[derive(Clone, Debug)]
+@@ -3100,6 +3136,40 @@
+ }
+ 
+ impl UnicodeBuffer {
++    /// Detaches only POD lookup metadata for the bounded research pool.
++    #[cfg(feature = "research-layout-cache")]
++    #[doc(hidden)]
++    pub fn take_research_layout_cache(&mut self) -> Option<ResearchLayoutCache> {
++        let mut cache = *self.buf.lazy_cache.take()?;
++        for sub in &mut cache.subtables {
++            // These IDs refer to the indexes discarded with the cache.
++            sub.pair_index = None;
++            sub.pair_cov_map = None;
++            sub.context_id = None;
++        }
++        Some(ResearchLayoutCache {
++            gsub_key: cache.gsub_key,
++            gpos_key: cache.gpos_key,
++            gpos_synced: cache.gpos_synced,
++            gsub: core::mem::take(&mut cache.gsub),
++            gpos: core::mem::take(&mut cache.gpos),
++            subtables: core::mem::take(&mut cache.subtables),
++        })
++    }
++
++    /// Installs detached lookup metadata before the ordinary table sync runs.
++    #[cfg(feature = "research-layout-cache")]
++    #[doc(hidden)]
++    pub fn put_research_layout_cache(&mut self, retained: ResearchLayoutCache) {
++        let mut cache = LazyLayoutCache::new();
++        cache.gsub_key = retained.gsub_key;
++        cache.gpos_key = retained.gpos_key;
++        cache.gpos_synced = retained.gpos_synced;
++        cache.gsub = retained.gsub;
++        cache.gpos = retained.gpos;
++        cache.subtables = retained.subtables;
++        self.buf.lazy_cache = Some(Box::new(cache));
++    }
+     /// An empty buffer with the default settings (`hb_buffer_create`).
+     pub fn new() -> UnicodeBuffer {
+         UnicodeBuffer { buf: Buffer::new() }
+--- a/crates/sofel-shape/src/lib.rs
++++ b/crates/sofel-shape/src/lib.rs
+@@ -52,6 +52,9 @@
+     AutoHintShapedCluster, AutoHintShapedGlyph, AutoHintStyleRequest, auto_hint_gsub_styles,
+     auto_hint_reverse_entries, auto_hint_shape_cluster, auto_hint_shaping_data,
+ };
++#[cfg(feature = "research-layout-cache")]
++#[doc(hidden)]
++pub use buffer::ResearchLayoutCache;
+ pub use buffer::{
+     BufferFlags, ClusterLevel, GlyphBuffer, MAX_LEN_DEFAULT, MAX_LEN_FACTOR, MAX_LEN_MIN,
+     MAX_OPS_DEFAULT, MAX_OPS_FACTOR, MAX_OPS_MIN, REPLACEMENT_CHARACTER, UnicodeBuffer,
+--- a/docs/research/2026-12-06-diverse-char-rendering/Cargo.toml
++++ b/docs/research/2026-12-06-diverse-char-rendering/Cargo.toml
+@@ -15,6 +15,9 @@
+ sofel-color = { path = "../../../crates/sofel-color" }
+ sofel-shape = { path = "../../../crates/sofel-shape" }
+ 
++[features]
++face-layout-cache = ["sofel-shape/research-layout-cache"]
++
+ [profile.release]
+ debug = "line-tables-only"
+ 
+--- a/docs/research/2026-12-06-diverse-char-rendering/src/main.rs
++++ b/docs/research/2026-12-06-diverse-char-rendering/src/main.rs
+@@ -10,6 +10,8 @@
+ use std::os::raw::{c_char, c_int, c_void};
+ use std::path::{Path, PathBuf};
+ use std::sync::Mutex;
++#[cfg(feature = "face-layout-cache")]
++use std::sync::atomic::AtomicU64;
+ use std::sync::atomic::{AtomicBool, Ordering};
+ use std::time::{Duration, Instant};
+ 
+@@ -23,10 +25,15 @@
+ use sofel_glyph_render as glyph;
+ use sofel_outline::{AutoHintCache, HintMode, HintProperties, HintTarget, Outlines, Scratch};
+ use sofel_raster::{BgraImage, Rasterizer};
++#[cfg(feature = "face-layout-cache")]
++use sofel_shape::ResearchLayoutCache;
+ use sofel_shape::{
+     Feature, GlyphBuffer, ResolvedProperties, Scale as ShapeScale, SegmentProperties, ShapePlan,
+     UnicodeBuffer, shape_with_extents,
+ };
++
++#[cfg(feature = "face-layout-cache")]
++static NEXT_CORPUS_GENERATION: AtomicU64 = AtomicU64::new(1);
+ use sofel_unicode::{GeneralCategory, Script, general_category, script};
+ 
+ #[derive(Clone, Copy)]
+@@ -281,6 +288,8 @@
+ 
+ #[allow(dead_code)]
+ struct Corpus {
++    #[cfg(feature = "face-layout-cache")]
++    generation: u64,
+     faces: Vec<LoadedFace>,
+     by_script: BTreeMap<[u8; 4], Vec<(u32, Vec<FaceCandidate>)>>,
+     all_cps: Vec<(u32, Vec<FaceCandidate>)>,
+@@ -465,6 +474,8 @@
+         all_color_cps.len()
+     );
+     Corpus {
++        #[cfg(feature = "face-layout-cache")]
++        generation: NEXT_CORPUS_GENERATION.fetch_add(1, Ordering::Relaxed),
+         faces,
+         by_script,
+         all_cps,
+@@ -1851,6 +1862,98 @@
+     image: BgraImage,
+     canvas: SofelLineCanvas,
+     unicode: Option<UnicodeBuffer>,
++    #[cfg(feature = "face-layout-cache")]
++    layout_pool: Option<FaceLayoutPool>,
++}
++
++#[cfg(feature = "face-layout-cache")]
++struct FaceLayoutEntry {
++    generation: u64,
++    face_idx: usize,
++    cache: ResearchLayoutCache,
++}
++
++#[cfg(feature = "face-layout-cache")]
++#[derive(Default)]
++struct FaceLayoutPool {
++    entries: Vec<FaceLayoutEntry>,
++    active: Option<(u64, usize)>,
++    hits: usize,
++    misses: usize,
++    evictions: usize,
++    oversize: usize,
++    peak_bytes: usize,
++}
++
++#[cfg(feature = "face-layout-cache")]
++impl FaceLayoutPool {
++    const MAX_ENTRIES: usize = 8;
++    const MAX_BYTES: usize = 8 * 1024 * 1024;
++
++    fn new() -> Self {
++        Self {
++            entries: Vec::with_capacity(Self::MAX_ENTRIES),
++            ..Self::default()
++        }
++    }
++
++    fn retained_bytes(&self) -> usize {
++        self.entries.iter().fold(
++            self.entries
++                .capacity()
++                .saturating_mul(std::mem::size_of::<FaceLayoutEntry>()),
++            |total, entry| total.saturating_add(entry.cache.retained_bytes()),
++        )
++    }
++
++    fn within_limit(entries: usize, bytes: usize) -> bool {
++        entries <= Self::MAX_ENTRIES && bytes <= Self::MAX_BYTES
++    }
++
++    fn finish(&mut self, buffer: &mut UnicodeBuffer) {
++        if let Some((generation, face_idx)) = self.active.take() {
++            if let Some(cache) = buffer.take_research_layout_cache() {
++                let bytes = cache.retained_bytes();
++                let base = self.entries.capacity() * std::mem::size_of::<FaceLayoutEntry>();
++                if bytes > Self::MAX_BYTES.saturating_sub(base) {
++                    self.oversize += 1;
++                    return;
++                }
++                while !self.entries.is_empty()
++                    && !Self::within_limit(
++                        self.entries.len().saturating_add(1),
++                        self.retained_bytes().saturating_add(bytes),
++                    )
++                {
++                    self.entries.remove(0);
++                    self.evictions += 1;
++                }
++                self.entries.push(FaceLayoutEntry {
++                    generation,
++                    face_idx,
++                    cache,
++                });
++                self.peak_bytes = self.peak_bytes.max(self.retained_bytes());
++            }
++        }
++    }
++
++    fn switch(&mut self, generation: u64, face_idx: usize, buffer: &mut UnicodeBuffer) {
++        if self.active == Some((generation, face_idx)) {
++            return;
++        }
++        self.finish(buffer);
++        // A new registration never reuses a previous blob's pointer identity.
++        self.entries.retain(|e| e.generation == generation);
++        if let Some(i) = self.entries.iter().position(|e| e.face_idx == face_idx) {
++            let entry = self.entries.remove(i);
++            buffer.put_research_layout_cache(entry.cache);
++            self.hits += 1;
++        } else {
++            self.misses += 1;
++        }
++        self.active = Some((generation, face_idx));
++    }
+ }
+ 
+ impl SofelStringWorkspace {
+@@ -1861,7 +1964,14 @@
+             image: BgraImage::default(),
+             canvas: SofelLineCanvas::new(),
+             unicode: Some(UnicodeBuffer::new()),
+-        }
++            #[cfg(feature = "face-layout-cache")]
++            layout_pool: None,
++        }
++    }
++
++    #[cfg(feature = "face-layout-cache")]
++    fn enable_layout_pool(&mut self) {
++        self.layout_pool = Some(FaceLayoutPool::new());
+     }
+ 
+     fn known_capacity_bytes(&self) -> (usize, usize, usize, usize) {
+@@ -2185,6 +2295,10 @@
+ 
+     let t0 = Instant::now();
+     for run in runs {
++        #[cfg(feature = "face-layout-cache")]
++        if let Some(pool) = workspace.layout_pool.as_mut() {
++            pool.switch(corpus.generation, run.face_idx, &mut ub);
++        }
+         let (before_ok, before_fb, before_errors) = (ok, empty_or_fallback, errors);
+         let lf = &corpus.faces[run.face_idx];
+         ub.clear();
+@@ -2363,6 +2477,10 @@
+             });
+         }
+         ub = gb.into_unicode();
++    }
++    #[cfg(feature = "face-layout-cache")]
++    if let Some(pool) = workspace.layout_pool.as_mut() {
++        pool.finish(&mut ub);
+     }
+     workspace.unicode = Some(ub);
+     let elapsed_ns = t0.elapsed().as_nanos() as u64;
+@@ -3961,6 +4079,230 @@
+     all_equal
+ }
+ 
++#[cfg(feature = "face-layout-cache")]
++fn verify_face_layout_cache(n: usize) -> bool {
++    let corpus = load_corpus();
++    let seed = 0x50FE_4000_0000_0000u64.wrapping_add((n as u64) * 1_000);
++    let runs = sample_string_runs(&corpus, n, seed, false);
++    let mut refs = RefCache::new();
++    let mut plans = StringPlanCache::new(&corpus);
++    let mut control_lines = Vec::new();
++    let control = run_sofel_string_with_workspace::<true>(
++        &corpus,
++        &mut refs,
++        &runs,
++        32,
++        true,
++        &mut control_lines,
++        Some(&mut plans),
++        None,
++        true,
++    );
++    let mut work = SofelStringWorkspace::new();
++    work.enable_layout_pool();
++    let mut cold_lines = Vec::new();
++    let cold = run_sofel_string_with_workspace::<true>(
++        &corpus,
++        &mut refs,
++        &runs,
++        32,
++        true,
++        &mut cold_lines,
++        Some(&mut plans),
++        Some(&mut work),
++        true,
++    );
++    let mut warm_lines = Vec::new();
++    let warm = run_sofel_string_with_workspace::<true>(
++        &corpus,
++        &mut refs,
++        &runs,
++        32,
++        true,
++        &mut warm_lines,
++        Some(&mut plans),
++        Some(&mut work),
++        true,
++    );
++    let cold_diff = workspace_differences(&control_lines, &cold_lines);
++    let warm_diff = workspace_differences(&control_lines, &warm_lines);
++    let pool = work.layout_pool.as_ref().unwrap();
++    let equal = cold_diff == 0
++        && warm_diff == 0
++        && workspace_stats(&control) == workspace_stats(&cold)
++        && workspace_stats(&control) == workspace_stats(&warm);
++    println!(
++        "FACE_LAYOUT_VERIFY N={n} seed={seed} equal={equal} cold_diff={cold_diff} warm_diff={warm_diff} hits={} misses={} evictions={} oversize={} entries={} retained_bytes={} peak_bytes={} control_ns={} cold_ns={} warm_ns={}",
++        pool.hits,
++        pool.misses,
++        pool.evictions,
++        pool.oversize,
++        pool.entries.len(),
++        pool.retained_bytes(),
++        pool.peak_bytes,
++        control.elapsed_ns,
++        cold.elapsed_ns,
++        warm.elapsed_ns
++    );
++    let Some(a) = runs.first() else {
++        return equal;
++    };
++    let Some(b) = runs.iter().find(|r| r.face_idx != a.face_idx) else {
++        return equal;
++    };
++    let alternating = [a.clone(), b.clone(), a.clone()];
++    let mut alt_control_lines = Vec::new();
++    let mut alt_cached_lines = Vec::new();
++    let mut alt_refs = RefCache::new();
++    let mut alt_plans = StringPlanCache::new(&corpus);
++    let alt_control = run_sofel_string_with_workspace::<true>(
++        &corpus,
++        &mut alt_refs,
++        &alternating,
++        32,
++        true,
++        &mut alt_control_lines,
++        Some(&mut alt_plans),
++        None,
++        true,
++    );
++    let mut alt_work = SofelStringWorkspace::new();
++    alt_work.enable_layout_pool();
++    let alt_cached = run_sofel_string_with_workspace::<true>(
++        &corpus,
++        &mut alt_refs,
++        &alternating,
++        32,
++        true,
++        &mut alt_cached_lines,
++        Some(&mut alt_plans),
++        Some(&mut alt_work),
++        true,
++    );
++    let alt_pool = alt_work.layout_pool.as_ref().unwrap();
++    let alt_diff = workspace_differences(&alt_control_lines, &alt_cached_lines);
++    let alt_equal = alt_diff == 0
++        && workspace_stats(&alt_control) == workspace_stats(&alt_cached)
++        && alt_pool.hits >= 1
++        && alt_pool.misses == 2;
++    println!(
++        "FACE_LAYOUT_ABA N={n} a={} b={} equal={alt_equal} diff={alt_diff} hits={} misses={} entries={} retained_bytes={}",
++        a.face_idx,
++        b.face_idx,
++        alt_pool.hits,
++        alt_pool.misses,
++        alt_pool.entries.len(),
++        alt_pool.retained_bytes()
++    );
++    equal && alt_equal
++}
++
++#[cfg(feature = "face-layout-cache")]
++fn verify_face_layout_cache_small() -> bool {
++    let root = repo_root();
++    let mut faces = Vec::new();
++    for rel in [
++        "harfbuzz/perf/fonts/Roboto-Regular.ttf",
++        "harfbuzz/test/subset/data/fonts/NotoSansDevanagari-Regular.ttf",
++    ] {
++        let path = root.join("target/testdata").join(rel);
++        let bytes = fs::read(&path).expect("fixed test font");
++        let blob: &'static [u8] = Box::leak(bytes.into_boxed_slice());
++        let font = Font::new(blob, 0).expect("fixed test font face");
++        let outlines = Outlines::new(font.default_instance());
++        let color_formats = sofel_color::color_formats(&font);
++        faces.push(LoadedFace {
++            portable_path: rel.to_string(),
++            abs_path: path.display().to_string(),
++            face_index: 0,
++            blob,
++            font,
++            outlines,
++            has_outlines: true,
++            kind: FontKind::GlyfStatic,
++            color_formats,
++        });
++    }
++    let corpus = Corpus {
++        generation: NEXT_CORPUS_GENERATION.fetch_add(1, Ordering::Relaxed),
++        faces,
++        by_script: BTreeMap::new(),
++        all_cps: Vec::new(),
++        color_items_by_kind: BTreeMap::new(),
++        all_color_cps: Vec::new(),
++        outline_runs_by_script: BTreeMap::new(),
++        color_runs_by_face: Vec::new(),
++        total_unique_cps: 0,
++    };
++    let runs = [
++        (0, "The little prince is here"),
++        (1, "नमस्तेनमस्तेनमस्तेनमस्ते"),
++        (0, "The little prince is here"),
++    ]
++    .map(|(face_idx, text)| StringRun {
++        face_idx,
++        script: script(text.chars().next().unwrap() as u32),
++        mode: WorkloadMode::GrayUnhinted,
++        color_kind: ColorKind::None,
++        text: text.to_string(),
++        char_count: text.chars().count(),
++    });
++    let mut refs = RefCache::new();
++    let mut plans = StringPlanCache::new(&corpus);
++    let mut control_lines = Vec::new();
++    let control = run_sofel_string_with_workspace::<true>(
++        &corpus,
++        &mut refs,
++        &runs,
++        32,
++        true,
++        &mut control_lines,
++        Some(&mut plans),
++        None,
++        true,
++    );
++    let mut work = SofelStringWorkspace::new();
++    work.enable_layout_pool();
++    let mut cached_lines = Vec::new();
++    let cached = run_sofel_string_with_workspace::<true>(
++        &corpus,
++        &mut refs,
++        &runs,
++        32,
++        true,
++        &mut cached_lines,
++        Some(&mut plans),
++        Some(&mut work),
++        true,
++    );
++    let pool = work.layout_pool.as_ref().unwrap();
++    let (hits, misses, evictions, entries, retained_bytes, peak_bytes) = (
++        pool.hits,
++        pool.misses,
++        pool.evictions,
++        pool.entries.len(),
++        pool.retained_bytes(),
++        pool.peak_bytes,
++    );
++    let differences = workspace_differences(&control_lines, &cached_lines);
++    let generation_reset = {
++        let mut empty = UnicodeBuffer::new();
++        let pool = work.layout_pool.as_mut().unwrap();
++        pool.switch(corpus.generation.wrapping_add(1), 0, &mut empty);
++        pool.entries.is_empty()
++    };
++    let equal = differences == 0
++        && workspace_stats(&control) == workspace_stats(&cached)
++        && hits == 1
++        && misses == 2
++        && retained_bytes <= FaceLayoutPool::MAX_BYTES;
++    println!(
++        "FACE_LAYOUT_SMALL equal={equal} generation_reset={generation_reset} differences={differences} hits={} misses={} evictions={} entries={} retained_bytes={} peak_bytes={}",
++        hits, misses, evictions, entries, retained_bytes, peak_bytes
++    );
++    equal && generation_reset
++}
++
+ fn pair_string_workspace(n: usize) {
+     let profile_side = env::var("SOFEL_WORKSPACE_PROFILE").ok();
+     if profile_side.is_none() && !verify_string_workspace(Some(n)) {
+@@ -4042,7 +4384,15 @@
+                     true,
+                     &mut records,
+                     Some(sr_plans.get_or_insert_with(|| StringPlanCache::new(&corpus))),
+-                    Some(sr_work.get_or_insert_with(SofelStringWorkspace::new)),
++                    Some(sr_work.get_or_insert_with(|| {
++                        #[allow(unused_mut)]
++                        let mut work = SofelStringWorkspace::new();
++                        #[cfg(feature = "face-layout-cache")]
++                        if env::var_os("SOFEL_FACE_LAYOUT_CACHE").is_some() {
++                            work.enable_layout_pool();
++                        }
++                        work
++                    })),
+                     true,
+                 ),
+                 "hb_ft_legacy" => run_hb_ft_string_with_images::<false>(
+@@ -4116,6 +4466,21 @@
+ 
+ fn main() {
+     let args: Vec<String> = env::args().collect();
++    #[cfg(feature = "face-layout-cache")]
++    if args.len() >= 2 && args[1] == "--verify-face-layout-cache-small" {
++        if !verify_face_layout_cache_small() {
++            std::process::exit(1);
++        }
++        return;
++    }
++    #[cfg(feature = "face-layout-cache")]
++    if args.len() >= 2 && args[1] == "--verify-face-layout-cache" {
++        let n = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(100);
++        if !verify_face_layout_cache(n) {
++            std::process::exit(1);
++        }
++        return;
++    }
+     if args.len() >= 2 && args[1] == "--verify-string-workspace" {
+         let n = args.get(2).and_then(|s| s.parse().ok());
+         if !verify_string_workspace(n) {

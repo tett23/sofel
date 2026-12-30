@@ -1,0 +1,2 @@
+PROFILE_READY engine=sofel case=gulzar scope=fresh-plan
+PROFILE_DONE engine=sofel case=gulzar builds=446 success=446 build_ns=30043610451 drop_ns=1592999 sofel_builds=446 sofel_first_ns=64078417 sofel_build_ns=30043610451 sofel_drop_ns=1592999 hb_builds=0 hb_first_ns=0 hb_build_ns=0 hb_drop_ns=0 seconds=30 manifest=/private/tmp/sofel-0295-diagnostic-manifest.txt

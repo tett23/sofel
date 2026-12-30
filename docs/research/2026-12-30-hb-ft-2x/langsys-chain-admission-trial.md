@@ -1,0 +1,15 @@
+# 静的 langsys map と chained rule admission の結合試行
+
+[root ADR 0336](../../adr/0336-experiment-chain-rule-admission-with-static-langsys.md) を proposed として先に起案し、root [ADR 0331](../../adr/0331-experiment-shape-plan-langsys-feature-map.md) の測定済み隔離版を対照にした。[差分](langsys-chain-admission-trial.patch)は [root ADR 0328](../../adr/0328-experiment-chain-rule-admission-length.md) の `sofel-read` 二ファイルとバイト一致する。`patch -p1 --dry-run`、適用後の元0328隔離との `cmp`、`adr-guard links --ai` findings 0 を確認した。root [ADR 0331](../../adr/0331-experiment-shape-plan-langsys-feature-map.md) の `sofel-shape` と対象benchは変えていない。
+
+`cargo test --offline --manifest-path crates/sofel-read/Cargo.toml --lib -j2` は10 passed、`--test layout --test layout_sanitize -j2` は10+5 passed、`cargo test --offline --manifest-path crates/sofel-shape/Cargo.toml --test plan -j2` は16 passedで、全て0 failedだった。[read lib](raw/langsys-chain-admission-read-lib-test.log)、[read layout](raw/langsys-chain-admission-read-layout-test.log)、[shape plan](raw/langsys-chain-admission-shape-plan-test.log)に出力を保存した。
+
+同じ testdata と pinned C 参照の symlink を 0331 隔離から引き、`realpath` は両版とも `target/bench-c` が `.worktrees/hb-ft-2x-prepared-fresh-plans/target/bench-c`、`target/testdata` が `/private/tmp/claude/sofel-2x/wt/target/testdata` だった。対照は 0331 の固定 release binary を読んだ。試行のみ -j2 offline release build を行い、3分23秒で成功した。[開始・終了時刻](raw/langsys-chain-admission-build-times.log)と[ログ](raw/langsys-chain-admission-build.log)を保存した。0325/0332 のビルドとの併走を結果の条件に含める。
+
+0331 と同じ exact preflight で Roboto 3,786、Devanagari 20,000、Gulzar 1,846、Duployan 54件の manifest と全 `OUTPUT` がバイト一致し、合計25,686件だった。HB との既知の Gulzar alternate 1件の差も同じ。[照合時刻](raw/langsys-chain-admission-preflight-times.log)と各 case の `.manifest`・`.output`・`.err` を保存した。
+
+標準 QoS で対照と試行を交互に各3プロセス測った。[計時スクリプト](run-langsys-chain-admission.zsh)は固定4フォント・基準/追加系列・U/T/B/HB の各条件で cold 3回と warm 50回、2組目で順序を反転した。6ログは各32 `MEASURE` 行と32 `PAIRED` 行を含む。[時刻](raw/langsys-chain-admission-measure-times.log)は10:17:03–10:17:15 UTC、[負荷](raw/langsys-chain-admission-measure-load.log)の1分値は386.45→379.17で、0325全件第3組と重なった。
+
+[集計](raw/langsys-chain-admission-summary.tsv)の7一致条件で B 自前 cycles の試行/対照幾何平均は warm 1.0056、cold 0.9487、warm instructions 0.9994だった。warm B/HB 幾何平均は0.6831→0.7413。Gulzar base cold B cycles 中央値は1,669,489→1,368,095、cold instructions は7,997,598→6,395,911、cold 準備は744,166→654,527 ns。warm B/HB 中央値は0.5814→0.7742で2倍未達。試行の3プロセスでは0.4959、0.7748、0.7742と1回だけ0.50以下だった。Gulzar の builder 保持 malloc zone 使用量差は2,800→2,800バイト、stack `size_of_val` も1,984→1,984バイトだった。
+
+親が Gulzar base B の warm と cold を両版で各4秒 sample した。[warm対照](raw/langsys-chain-admission-warm-control-profile.txt)、[warm試行](raw/langsys-chain-admission-warm-trial-profile.txt)、[cold対照](raw/langsys-chain-admission-cold-control-profile.txt)、[cold試行](raw/langsys-chain-admission-cold-trial-profile.txt)と各 `.sample.log` を保存した。cold の主スレッド標本は対照2,846、試行2,919で、対照の `ChainRule::new` 1,107標本に対し、試行では `ChainRuleSet::lookup_record_bytes` が1,258標本だった。warm の主スレッドは対照2,244、試行2,165で、両方の call graph に `FeatureInfo` の sort が残る。標本総数が異なるので絶対標本数から速度比は導かない。

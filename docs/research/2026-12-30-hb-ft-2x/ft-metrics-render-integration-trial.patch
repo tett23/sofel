@@ -1,0 +1,1100 @@
+--- a/crates/sofel-font/Cargo.toml
++++ b/crates/sofel-font/Cargo.toml
+@@ -12,6 +12,7 @@
+ sofel-pfr = { path = "../sofel-pfr" }
+ sofel-geom = { path = "../sofel-geom" }
+ sofel-read = { path = "../sofel-read" }
++sofel-simd = { path = "../sofel-simd" }
+ sofel-type1 = { path = "../sofel-type1" }
+ 
+ # The workspace lints with `unsafe_code` lowered to deny, as in
+--- /dev/null
++++ b/crates/sofel-font/src/glyf_points.rs
+@@ -0,0 +1,122 @@
++//! Fixed four-point batches from the already validated simple glyf streams.
++
++use sofel_read::glyf::{GlyphPoint, Simple};
++
++/// A fixed-size coordinate batch; unused lanes have zero coordinates.
++#[derive(Clone, Copy, Debug, Default)]
++pub struct PointBatch {
++    /// Raw point flags, including the GLYF cubic bit.
++    pub flags: [u8; 4],
++    /// Cumulative x coordinates.
++    pub xs: [i32; 4],
++    /// Cumulative y coordinates.
++    pub ys: [i32; 4],
++    /// Number of valid lanes.
++    pub len: usize,
++}
++
++/// Stateful reader of a validated simple glyph, without a glyph-sized buffer.
++#[derive(Clone, Debug)]
++pub struct PointBatches<'a> {
++    flags: &'a [u8],
++    xs: &'a [u8],
++    ys: &'a [u8],
++    remaining: usize,
++    repeat: u8,
++    flag: u8,
++    x: i32,
++    y: i32,
++    extended: bool,
++    scalar: bool,
++    batch: PointBatch,
++    batch_at: usize,
++}
++
++impl<'a> PointBatches<'a> {
++    /// Start at the first point. `scalar` selects the reference batch kernel.
++    pub fn new(simple: &Simple<'a>, extended: bool, scalar: bool) -> Self {
++        let (flags, xs, ys) = simple.point_streams();
++        Self {
++            flags,
++            xs,
++            ys,
++            remaining: simple.num_points() as usize,
++            repeat: 0,
++            flag: 0,
++            x: 0,
++            y: 0,
++            extended,
++            scalar,
++            batch: PointBatch::default(),
++            batch_at: 0,
++        }
++    }
++
++    /// Decode at most four points, preserving repeat state across calls.
++    pub fn next_batch(&mut self) -> Option<PointBatch> {
++        let len = self.remaining.min(4);
++        if len == 0 {
++            return None;
++        }
++        let mut flags = [0x30u8; 4]; // padding consumes no x/y bytes
++        for slot in &mut flags[..len] {
++            if self.repeat > 0 {
++                self.repeat -= 1;
++            } else {
++                let (&f, rest) = self.flags.split_first()?;
++                self.flags = rest;
++                self.flag = f;
++                if f & 0x08 != 0 {
++                    let (&repeat, rest) = self.flags.split_first()?;
++                    self.flags = rest;
++                    self.repeat = repeat;
++                }
++            }
++            *slot = self.flag;
++        }
++        let decode = |x_axis, data| {
++            if self.scalar {
++                sofel_simd::scalar::glyf_deltas(flags, x_axis, data)
++            } else {
++                sofel_simd::glyf_deltas(flags, x_axis, data)
++            }
++        };
++        let (xd, xused) = decode(true, self.xs)?;
++        let (yd, yused) = decode(false, self.ys)?;
++        self.xs = self.xs.get(xused..)?;
++        self.ys = self.ys.get(yused..)?;
++        let prefix = |deltas, previous| {
++            if self.scalar {
++                sofel_simd::scalar::glyf_prefix(deltas, previous)
++            } else {
++                sofel_simd::glyf_prefix(deltas, previous)
++            }
++        };
++        let xs = prefix(xd, self.x);
++        let ys = prefix(yd, self.y);
++        self.x = xs[len - 1];
++        self.y = ys[len - 1];
++        self.remaining -= len;
++        Some(PointBatch { flags, xs, ys, len })
++    }
++}
++
++impl Iterator for PointBatches<'_> {
++    type Item = GlyphPoint;
++
++    fn next(&mut self) -> Option<Self::Item> {
++        if self.batch_at == self.batch.len {
++            self.batch = self.next_batch()?;
++            self.batch_at = 0;
++        }
++        let i = self.batch_at;
++        self.batch_at += 1;
++        let flag = self.batch.flags[i];
++        Some(GlyphPoint {
++            x: self.batch.xs[i],
++            y: self.batch.ys[i],
++            on_curve: flag & 0x01 != 0,
++            cubic: self.extended && flag & 0x80 != 0,
++        })
++    }
++}
+--- a/crates/sofel-font/src/lib.rs
++++ b/crates/sofel-font/src/lib.rs
+@@ -65,6 +65,7 @@
+ mod ft_glyf;
+ mod ft_slot;
+ mod glyf_data;
++pub mod glyf_points;
+ mod hb_glyf;
+ pub use ft_glyf::FtAdvanceScratch;
+ pub use hb_glyf::GlyphScratch;
+--- a/crates/sofel-outline/Cargo.toml
++++ b/crates/sofel-outline/Cargo.toml
+@@ -6,6 +6,11 @@
+ license = "MIT AND FTL"
+ repository.workspace = true
+ rust-version.workspace = true
++
++[features]
++glyf-batch-load = []
++glyf-batch-draw = []
++glyf-batch-scalar = []
+ 
+ [dependencies]
+ sofel-font = { path = "../sofel-font" }
+--- a/crates/sofel-outline/src/lib.rs
++++ b/crates/sofel-outline/src/lib.rs
+@@ -1691,6 +1691,37 @@
+     Ok(())
+ }
+ 
++enum SimplePointIter<'a> {
++    Original(glyf::Points<'a>),
++    Batch(sofel_font::glyf_points::PointBatches<'a>),
++}
++
++impl Iterator for SimplePointIter<'_> {
++    type Item = glyf::GlyphPoint;
++    fn next(&mut self) -> Option<Self::Item> {
++        match self {
++            Self::Original(iter) => iter.next(),
++            Self::Batch(iter) => iter.next(),
++        }
++    }
++}
++
++fn simple_point_iter<'a>(
++    simple: &glyf::Simple<'a>,
++    extended: bool,
++    batch: bool,
++) -> SimplePointIter<'a> {
++    if batch {
++        SimplePointIter::Batch(sofel_font::glyf_points::PointBatches::new(
++            simple,
++            extended,
++            cfg!(feature = "glyf-batch-scalar"),
++        ))
++    } else {
++        SimplePointIter::Original(simple.points(extended))
++    }
++}
++
+ #[allow(clippy::arithmetic_side_effects, clippy::indexing_slicing)]
+ // The slice bounds are lengths recorded immediately above from the same vectors.
+ fn load_simple(
+@@ -1717,7 +1748,7 @@
+     let base = s.points.len();
+     let contour_base = s.ends.len();
+     let varied = !ctx.is_default();
+-    for p in simple.points(ctx.extended) {
++    for p in simple_point_iter(&simple, ctx.extended, cfg!(feature = "glyf-batch-load")) {
+         s.points.push(if varied {
+             Point { x: p.x, y: p.y }
+         } else {
+@@ -1813,17 +1844,19 @@
+             s.phantoms = raw_phantoms.map(|p| ctx.scale_point(p.x, p.y));
+         }
+         let varied_points = &s.varied;
+-        let raw = simple.points(ctx.extended).enumerate().map(|(i, p)| {
+-            if varied {
+-                let v = varied_points[i];
+-                Point {
+-                    x: v.x.wrapping_add(0x8000) >> 16,
+-                    y: v.y.wrapping_add(0x8000) >> 16,
++        let raw = simple_point_iter(&simple, ctx.extended, cfg!(feature = "glyf-batch-load"))
++            .enumerate()
++            .map(|(i, p)| {
++                if varied {
++                    let v = varied_points[i];
++                    Point {
++                        x: v.x.wrapping_add(0x8000) >> 16,
++                        y: v.y.wrapping_add(0x8000) >> 16,
++                    }
++                } else {
++                    Point { x: p.x, y: p.y }
+                 }
+-            } else {
+-                Point { x: p.x, y: p.y }
+-            }
+-        });
++            });
+         vm.hint_outline_with_work(
+             &mut s.tt_hint,
+             raw.chain(raw_phantoms),
+@@ -2102,7 +2135,8 @@
+     let overlap = simple.overlap();
+     if ctx.is_default() {
+         let pp1_x = ctx.pp1_x(glyph, g.x_min());
+-        let mut points_iter = simple.points(ctx.extended);
++        let mut points_iter =
++            simple_point_iter(&simple, ctx.extended, cfg!(feature = "glyf-batch-draw"));
+         let mut cbox: Option<CBox> = None;
+         let mut cursor = 0usize;
+         let mut stack_pts = [Point::default(); 256];
+@@ -2179,7 +2213,9 @@
+     }
+     let mut ends = simple.end_points();
+     let mut next_end = ends.next().map(usize::from);
+-    for (index, p) in simple.points(ctx.extended).enumerate() {
++    for (index, p) in
++        simple_point_iter(&simple, ctx.extended, cfg!(feature = "glyf-batch-draw")).enumerate()
++    {
+         let end = if next_end == Some(index) {
+             next_end = ends.next().map(usize::from);
+             true
+--- a/crates/sofel-read/src/glyf.rs
++++ b/crates/sofel-read/src/glyf.rs
+@@ -330,6 +330,12 @@
+             y: 0,
+             extended,
+         }
++    }
++
++    /// Validated flag and coordinate streams for fixed-size point decoding.
++    /// The byte boundaries were checked by `parse_simple`.
++    pub fn point_streams(&self) -> (&'a [u8], &'a [u8], &'a [u8]) {
++        (self.flags, self.xs, self.ys)
+     }
+ }
+ 
+--- a/crates/sofel-shape/Cargo.toml
++++ b/crates/sofel-shape/Cargo.toml
+@@ -11,6 +11,9 @@
+ sofel-font = { path = "../sofel-font" }
+ sofel-geom = { path = "../sofel-geom" }
+ sofel-unicode = { path = "../sofel-unicode" }
++
++[features]
++research-layout-cache = []
+ 
+ # The workspace lints with `unsafe_code` lowered to deny, as in
+ # sofel-color and sofel-outline: an integration test that bounds
+--- a/crates/sofel-shape/src/buffer.rs
++++ b/crates/sofel-shape/src/buffer.rs
+@@ -1174,6 +1174,42 @@
+     pub(crate) context_id: Option<context_index::ContextSubtableId>,
+     pub(crate) context_records_off: u32,
+     pub(crate) context_records_len: u32,
++}
++
++/// Research-only POD lookup metadata detached from a buffer. Pointers in the
++/// keys remain valid only while the registered font blobs remain alive.
++#[cfg(feature = "research-layout-cache")]
++#[derive(Debug)]
++pub struct ResearchLayoutCache {
++    gsub_key: (usize, usize),
++    gpos_key: (usize, usize),
++    gpos_synced: bool,
++    gsub: Vec<Option<LazyLookupEntry>>,
++    gpos: Vec<Option<LazyLookupEntry>>,
++    subtables: Vec<LazySubtableCache>,
++}
++
++#[cfg(feature = "research-layout-cache")]
++impl ResearchLayoutCache {
++    /// Conservative owned capacity in bytes; excludes allocator metadata.
++    pub fn retained_bytes(&self) -> usize {
++        core::mem::size_of::<Self>()
++            .saturating_add(
++                self.gsub
++                    .capacity()
++                    .saturating_mul(core::mem::size_of::<Option<LazyLookupEntry>>()),
++            )
++            .saturating_add(
++                self.gpos
++                    .capacity()
++                    .saturating_mul(core::mem::size_of::<Option<LazyLookupEntry>>()),
++            )
++            .saturating_add(
++                self.subtables
++                    .capacity()
++                    .saturating_mul(core::mem::size_of::<LazySubtableCache>()),
++            )
++    }
+ }
+ 
+ #[derive(Clone, Debug)]
+@@ -3100,6 +3136,40 @@
+ }
+ 
+ impl UnicodeBuffer {
++    /// Detaches only POD lookup metadata for the bounded research pool.
++    #[cfg(feature = "research-layout-cache")]
++    #[doc(hidden)]
++    pub fn take_research_layout_cache(&mut self) -> Option<ResearchLayoutCache> {
++        let mut cache = *self.buf.lazy_cache.take()?;
++        for sub in &mut cache.subtables {
++            // These IDs refer to the indexes discarded with the cache.
++            sub.pair_index = None;
++            sub.pair_cov_map = None;
++            sub.context_id = None;
++        }
++        Some(ResearchLayoutCache {
++            gsub_key: cache.gsub_key,
++            gpos_key: cache.gpos_key,
++            gpos_synced: cache.gpos_synced,
++            gsub: core::mem::take(&mut cache.gsub),
++            gpos: core::mem::take(&mut cache.gpos),
++            subtables: core::mem::take(&mut cache.subtables),
++        })
++    }
++
++    /// Installs detached lookup metadata before the ordinary table sync runs.
++    #[cfg(feature = "research-layout-cache")]
++    #[doc(hidden)]
++    pub fn put_research_layout_cache(&mut self, retained: ResearchLayoutCache) {
++        let mut cache = LazyLayoutCache::new();
++        cache.gsub_key = retained.gsub_key;
++        cache.gpos_key = retained.gpos_key;
++        cache.gpos_synced = retained.gpos_synced;
++        cache.gsub = retained.gsub;
++        cache.gpos = retained.gpos;
++        cache.subtables = retained.subtables;
++        self.buf.lazy_cache = Some(Box::new(cache));
++    }
+     /// An empty buffer with the default settings (`hb_buffer_create`).
+     pub fn new() -> UnicodeBuffer {
+         UnicodeBuffer { buf: Buffer::new() }
+--- a/crates/sofel-shape/src/lib.rs
++++ b/crates/sofel-shape/src/lib.rs
+@@ -52,6 +52,9 @@
+     AutoHintShapedCluster, AutoHintShapedGlyph, AutoHintStyleRequest, auto_hint_gsub_styles,
+     auto_hint_reverse_entries, auto_hint_shape_cluster, auto_hint_shaping_data,
+ };
++#[cfg(feature = "research-layout-cache")]
++#[doc(hidden)]
++pub use buffer::ResearchLayoutCache;
+ pub use buffer::{
+     BufferFlags, ClusterLevel, GlyphBuffer, MAX_LEN_DEFAULT, MAX_LEN_FACTOR, MAX_LEN_MIN,
+     MAX_OPS_DEFAULT, MAX_OPS_FACTOR, MAX_OPS_MIN, REPLACEMENT_CHARACTER, UnicodeBuffer,
+--- a/crates/sofel-simd/src/aarch64.rs
++++ b/crates/sofel-simd/src/aarch64.rs
+@@ -538,3 +538,121 @@
+         start = start.wrapping_add(width);
+     }
+ }
++
++/// How to read the deltas of four points: for each lane, where its two
++/// bytes are, the low one first (0xFF for a byte that is 0), and all ones
++/// if the delta is negated.
++#[cfg(target_feature = "neon")]
++#[derive(Clone, Copy)]
++#[repr(C, align(16))]
++struct Deltas {
++    shuffle: [u8; 8],
++    negated: [i16; 4],
++}
++
++/// [`Deltas`] and the number of bytes for the four 2-bit codes of an
++/// index, the first point lowest. Bit 0 of a code is the short-vector
++/// flag, bit 1 the same-or-positive flag.
++#[cfg(target_feature = "neon")]
++static DELTAS: ([Deltas; 256], [u8; 256]) = {
++    let mut deltas = [Deltas {
++        shuffle: [0xFF; 8],
++        negated: [0; 4],
++    }; 256];
++    let mut sizes = [0u8; 256];
++    let mut index = 0u8;
++    loop {
++        let mut at = 0u8;
++        let mut lane = 0usize;
++        while lane < 4 {
++            let code = (index >> (lane as u32).wrapping_mul(2)) & 3;
++            // Below 256 entries, 4 lanes and 8 bytes.
++            #[allow(clippy::indexing_slicing)]
++            {
++                let entry = &mut deltas[index as usize];
++                let low = lane.wrapping_mul(2);
++                match code {
++                    0 => {
++                        entry.shuffle[low] = at.wrapping_add(1);
++                        entry.shuffle[low.wrapping_add(1)] = at;
++                        at = at.wrapping_add(2);
++                    }
++                    1 | 3 => {
++                        entry.shuffle[low] = at;
++                        if code == 1 {
++                            entry.negated[lane] = -1;
++                        }
++                        at = at.wrapping_add(1);
++                    }
++                    _ => {}
++                }
++            }
++            lane = lane.wrapping_add(1);
++        }
++        #[allow(clippy::indexing_slicing)]
++        {
++            sizes[index as usize] = at;
++        }
++        if index == u8::MAX {
++            break (deltas, sizes);
++        }
++        index = index.wrapping_add(1);
++    }
++};
++
++/// Four glyf deltas via the compact code table. Only `size` bytes are read.
++#[cfg(target_feature = "neon")]
++pub(crate) fn glyf_deltas(flags: [u8; 4], x_axis: bool, data: &[u8]) -> Option<([i32; 4], usize)> {
++    use core::arch::aarch64::{
++        veor_s16, vld1_s16, vld1_u8, vreinterpret_s16_u8, vst1q_s32, vsubl_s16, vtbl1_u8,
++    };
++    let bit = if x_axis { 1 } else { 2 };
++    let bits = u32::from_le_bytes(flags) >> bit;
++    let codes = (bits & 0x0101_0101) | ((bits >> 2) & 0x0202_0202);
++    let index = codes.wrapping_mul(0x0104_1040).to_le_bytes()[3];
++    let (delta, size) = (
++        &DELTAS.0[usize::from(index)],
++        usize::from(DELTAS.1[usize::from(index)]),
++    );
++    let used = data.get(..size)?;
++    let mut bytes = [0u8; 8];
++    bytes[..size].copy_from_slice(used);
++    let mut out = [0i32; 4];
++    // SAFETY: NEON is enabled; every load/store uses an array of the required size.
++    unsafe {
++        let words = vreinterpret_s16_u8(vtbl1_u8(
++            vld1_u8(bytes.as_ptr()),
++            vld1_u8(delta.shuffle.as_ptr()),
++        ));
++        let negated = vld1_s16(delta.negated.as_ptr());
++        let values = vsubl_s16(veor_s16(words, negated), negated);
++        vst1q_s32(out.as_mut_ptr(), values);
++    }
++    Some((out, size))
++}
++
++/// SIMD prefix sums when all intermediate values fit; otherwise the exact
++/// sequential saturating path is used.
++#[cfg(target_feature = "neon")]
++pub(crate) fn glyf_prefix(deltas: [i32; 4], previous: i32) -> [i32; 4] {
++    use core::arch::aarch64::{vaddq_s32, vdupq_n_s32, vextq_s32, vld1q_s32, vst1q_s32};
++    let mut wide = i64::from(previous);
++    for delta in deltas {
++        wide += i64::from(delta);
++        if i32::try_from(wide).is_err() {
++            return crate::scalar::glyf_prefix(deltas, previous);
++        }
++    }
++    let mut out = [0i32; 4];
++    // SAFETY: NEON is enabled; all four input and output lanes are valid,
++    // and the checked intermediate sums make wrapping and saturating equal.
++    unsafe {
++        let zero = vdupq_n_s32(0);
++        let mut sums = vld1q_s32(deltas.as_ptr());
++        sums = vaddq_s32(sums, vextq_s32::<3>(zero, sums));
++        sums = vaddq_s32(sums, vextq_s32::<2>(zero, sums));
++        sums = vaddq_s32(sums, vdupq_n_s32(previous));
++        vst1q_s32(out.as_mut_ptr(), sums);
++    }
++    out
++}
+--- a/crates/sofel-simd/src/lib.rs
++++ b/crates/sofel-simd/src/lib.rs
+@@ -155,3 +155,28 @@
+ ) {
+     sweep_deltas_4x4_kernel(cells, stride, dst, width, rows, fill_nonzero);
+ }
++
++/// Decode a four-point glyf axis batch without reading past `data`.
++/// Short tails can use flags whose two axes consume no bytes.
++pub fn glyf_deltas(flags: [u8; 4], x_axis: bool, data: &[u8]) -> Option<([i32; 4], usize)> {
++    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
++    {
++        return aarch64::glyf_deltas(flags, x_axis, data);
++    }
++    #[cfg(not(all(target_arch = "aarch64", target_feature = "neon")))]
++    {
++        scalar::glyf_deltas(flags, x_axis, data)
++    }
++}
++
++/// Accumulate four glyf deltas with the iterator's saturating semantics.
++pub fn glyf_prefix(deltas: [i32; 4], previous: i32) -> [i32; 4] {
++    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
++    {
++        return aarch64::glyf_prefix(deltas, previous);
++    }
++    #[cfg(not(all(target_arch = "aarch64", target_feature = "neon")))]
++    {
++        scalar::glyf_prefix(deltas, previous)
++    }
++}
+--- a/crates/sofel-simd/src/scalar.rs
++++ b/crates/sofel-simd/src/scalar.rs
+@@ -255,3 +255,33 @@
+         && cells_needed.is_some_and(|n| n <= cells)
+         && dst_needed.is_some_and(|n| n <= dst)
+ }
++
++/// Four validated glyf deltas and their byte count, with exact tail bounds.
++pub fn glyf_deltas(flags: [u8; 4], x_axis: bool, data: &[u8]) -> Option<([i32; 4], usize)> {
++    let mut at = 0usize;
++    let mut out = [0i32; 4];
++    let (short, same) = if x_axis { (0x02, 0x10) } else { (0x04, 0x20) };
++    for (flag, slot) in flags.into_iter().zip(&mut out) {
++        *slot = if flag & short != 0 {
++            let byte = i32::from(*data.get(at)?);
++            at += 1;
++            if flag & same != 0 { byte } else { -byte }
++        } else if flag & same != 0 {
++            0
++        } else {
++            let bytes = data.get(at..at.checked_add(2)?)?;
++            at += 2;
++            i32::from(i16::from_be_bytes([bytes[0], bytes[1]]))
++        };
++    }
++    Some((out, at))
++}
++
++/// Sequential saturating prefix sums, matching `sofel-read::glyf::Points`.
++pub fn glyf_prefix(deltas: [i32; 4], previous: i32) -> [i32; 4] {
++    let mut last = previous;
++    deltas.map(|delta| {
++        last = last.saturating_add(delta);
++        last
++    })
++}
+--- a/docs/research/2026-12-06-diverse-char-rendering/Cargo.lock
++++ b/docs/research/2026-12-06-diverse-char-rendering/Cargo.lock
+@@ -45,6 +45,7 @@
+  "sofel-geom",
+  "sofel-pfr",
+  "sofel-read",
++ "sofel-simd",
+  "sofel-type1",
+ ]
+ 
+--- a/docs/research/2026-12-06-diverse-char-rendering/Cargo.toml
++++ b/docs/research/2026-12-06-diverse-char-rendering/Cargo.toml
+@@ -15,6 +15,9 @@
+ sofel-color = { path = "../../../crates/sofel-color" }
+ sofel-shape = { path = "../../../crates/sofel-shape" }
+ 
++[features]
++face-layout-cache = ["sofel-shape/research-layout-cache", "sofel-outline/glyf-batch-draw"]
++
+ [profile.release]
+ debug = "line-tables-only"
+ 
+--- a/docs/research/2026-12-06-diverse-char-rendering/src/main.rs
++++ b/docs/research/2026-12-06-diverse-char-rendering/src/main.rs
+@@ -12,6 +12,8 @@
+ use std::sync::Arc;
+ use std::sync::Mutex;
+ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
++#[cfg(feature = "face-layout-cache")]
++static NEXT_CORPUS_GENERATION: AtomicU64 = AtomicU64::new(1);
+ use std::time::{Duration, Instant};
+ 
+ use ffi::{
+@@ -26,6 +28,8 @@
+ use sofel_glyph_render as glyph;
+ use sofel_outline::{AutoHintCache, HintMode, HintProperties, HintTarget, Outlines, Scratch};
+ use sofel_raster::{BgraImage, Rasterizer};
++#[cfg(feature = "face-layout-cache")]
++use sofel_shape::ResearchLayoutCache;
+ use sofel_shape::{
+     Feature, GlyphBuffer, ResolvedProperties, Scale as ShapeScale, SegmentProperties, ShapePlan,
+     SubFont, UnicodeBuffer, shape_with_extents, shape_with_subfont,
+@@ -284,6 +288,8 @@
+ 
+ #[allow(dead_code)]
+ struct Corpus {
++    #[cfg(feature = "face-layout-cache")]
++    generation: u64,
+     faces: Vec<LoadedFace>,
+     by_script: BTreeMap<[u8; 4], Vec<(u32, Vec<FaceCandidate>)>>,
+     all_cps: Vec<(u32, Vec<FaceCandidate>)>,
+@@ -468,6 +474,8 @@
+         all_color_cps.len()
+     );
+     Corpus {
++        #[cfg(feature = "face-layout-cache")]
++        generation: NEXT_CORPUS_GENERATION.fetch_add(1, Ordering::Relaxed),
+         faces,
+         by_script,
+         all_cps,
+@@ -1847,6 +1855,7 @@
+     image_rows: usize,
+     image_bpp: usize,
+     image_valid: bool,
++    copy_disjoint_gray: bool,
+ }
+ 
+ struct SofelStringWorkspace {
+@@ -1855,6 +1864,98 @@
+     image: BgraImage,
+     canvas: SofelLineCanvas,
+     unicode: Option<UnicodeBuffer>,
++    #[cfg(feature = "face-layout-cache")]
++    layout_pool: Option<FaceLayoutPool>,
++}
++
++#[cfg(feature = "face-layout-cache")]
++struct FaceLayoutEntry {
++    generation: u64,
++    face_idx: usize,
++    cache: ResearchLayoutCache,
++}
++
++#[cfg(feature = "face-layout-cache")]
++#[derive(Default)]
++struct FaceLayoutPool {
++    entries: Vec<FaceLayoutEntry>,
++    active: Option<(u64, usize)>,
++    hits: usize,
++    misses: usize,
++    evictions: usize,
++    oversize: usize,
++    peak_bytes: usize,
++}
++
++#[cfg(feature = "face-layout-cache")]
++impl FaceLayoutPool {
++    const MAX_ENTRIES: usize = 8;
++    const MAX_BYTES: usize = 8 * 1024 * 1024;
++
++    fn new() -> Self {
++        Self {
++            entries: Vec::with_capacity(Self::MAX_ENTRIES),
++            ..Self::default()
++        }
++    }
++
++    fn retained_bytes(&self) -> usize {
++        self.entries.iter().fold(
++            self.entries
++                .capacity()
++                .saturating_mul(std::mem::size_of::<FaceLayoutEntry>()),
++            |total, entry| total.saturating_add(entry.cache.retained_bytes()),
++        )
++    }
++
++    fn within_limit(entries: usize, bytes: usize) -> bool {
++        entries <= Self::MAX_ENTRIES && bytes <= Self::MAX_BYTES
++    }
++
++    fn finish(&mut self, buffer: &mut UnicodeBuffer) {
++        if let Some((generation, face_idx)) = self.active.take() {
++            if let Some(cache) = buffer.take_research_layout_cache() {
++                let bytes = cache.retained_bytes();
++                let base = self.entries.capacity() * std::mem::size_of::<FaceLayoutEntry>();
++                if bytes > Self::MAX_BYTES.saturating_sub(base) {
++                    self.oversize += 1;
++                    return;
++                }
++                while !self.entries.is_empty()
++                    && !Self::within_limit(
++                        self.entries.len().saturating_add(1),
++                        self.retained_bytes().saturating_add(bytes),
++                    )
++                {
++                    self.entries.remove(0);
++                    self.evictions += 1;
++                }
++                self.entries.push(FaceLayoutEntry {
++                    generation,
++                    face_idx,
++                    cache,
++                });
++                self.peak_bytes = self.peak_bytes.max(self.retained_bytes());
++            }
++        }
++    }
++
++    fn switch(&mut self, generation: u64, face_idx: usize, buffer: &mut UnicodeBuffer) {
++        if self.active == Some((generation, face_idx)) {
++            return;
++        }
++        self.finish(buffer);
++        // A new registration never reuses a previous blob's pointer identity.
++        self.entries.retain(|e| e.generation == generation);
++        if let Some(i) = self.entries.iter().position(|e| e.face_idx == face_idx) {
++            let entry = self.entries.remove(i);
++            buffer.put_research_layout_cache(entry.cache);
++            self.hits += 1;
++        } else {
++            self.misses += 1;
++        }
++        self.active = Some((generation, face_idx));
++    }
+ }
+ 
+ impl SofelStringWorkspace {
+@@ -1865,7 +1966,14 @@
+             image: BgraImage::default(),
+             canvas: SofelLineCanvas::new(),
+             unicode: Some(UnicodeBuffer::new()),
+-        }
++            #[cfg(feature = "face-layout-cache")]
++            layout_pool: None,
++        }
++    }
++
++    #[cfg(feature = "face-layout-cache")]
++    fn enable_layout_pool(&mut self) {
++        self.layout_pool = Some(FaceLayoutPool::new());
+     }
+ 
+     fn known_capacity_bytes(&self) -> (usize, usize, usize, usize) {
+@@ -1905,6 +2013,7 @@
+             image_width: 0,
+             image_rows: 0,
+             image_bpp: 0,
++            copy_disjoint_gray: false,
+             image_valid: false,
+         }
+     }
+@@ -1980,7 +2089,16 @@
+         let need = cw * ch * bpp;
+         self.canvas.clear();
+         self.canvas.resize(need, 0);
++        let copy_disjoint_gray = self.copy_disjoint_gray && !any_color;
++        let mut written_right = i64::MIN;
+         for it in &self.placed {
++            let copy_gray = if copy_disjoint_gray {
++                let disjoint = it.left >= written_right;
++                written_right = written_right.max(it.left.saturating_add(it.width as i64));
++                disjoint
++            } else {
++                false
++            };
+             let sx = (it.left - x_min) as usize;
+             let sy = (y_max - it.top) as usize;
+             let src = &self.arena
+@@ -1990,6 +2108,10 @@
+                 if !any_color {
+                     let sr = &src[y * it.width..(y + 1) * it.width];
+                     let dr = &mut self.canvas[drow..drow + it.width];
++                    if copy_gray {
++                        dr.copy_from_slice(sr);
++                        continue;
++                    }
+                     for (dst, &s) in dr.iter_mut().zip(sr) {
+                         let d = u16::from(*dst);
+                         let sv = u16::from(s);
+@@ -2348,6 +2470,10 @@
+ 
+     let t0 = Instant::now();
+     for run in runs {
++        #[cfg(feature = "face-layout-cache")]
++        if let Some(pool) = workspace.layout_pool.as_mut() {
++            pool.switch(corpus.generation, run.face_idx, &mut ub);
++        }
+         let (before_ok, before_fb, before_errors) = (ok, empty_or_fallback, errors);
+         let lf = &corpus.faces[run.face_idx];
+         ub.clear();
+@@ -2636,6 +2762,10 @@
+         }
+         ub = gb.into_unicode();
+     }
++    #[cfg(feature = "face-layout-cache")]
++    if let Some(pool) = workspace.layout_pool.as_mut() {
++        pool.finish(&mut ub);
++    }
+     workspace.unicode = Some(ub);
+     let elapsed_ns = t0.elapsed().as_nanos() as u64;
+     black_box(pixel_sum);
+@@ -4521,6 +4651,271 @@
+     all_equal
+ }
+ 
++fn pair_ft_integrated(n: usize) -> bool {
++    if !matches!(n, 100 | 1_000 | 10_000) {
++        return false;
++    }
++    let corpus = load_corpus();
++    let seed = 0x50FE_4000_0000_0000u64.wrapping_add((n as u64) * 1_000);
++    let all = sample_string_runs(&corpus, n, seed, false);
++    let mut pre_refs = RefCache::new();
++    let mut ours = Vec::new();
++    let mut theirs = Vec::new();
++    let mut support = Vec::new();
++    let _ =
++        run_sofel_string_ft_metrics::<true>(&corpus, &mut pre_refs, &all, &mut ours, &mut support);
++    let _ =
++        run_hb_ft_string_with_images::<true>(&corpus, &mut pre_refs, &all, 32, false, &mut theirs);
++    let selected: Vec<_> = all
++        .iter()
++        .enumerate()
++        .filter_map(|(i, r)| (support[i] == "eligible").then_some((i, r.clone())))
++        .collect();
++    let expected = match n {
++        100 => 5,
++        1_000 => 40,
++        _ => 440,
++    };
++    let equal = selected.iter().all(|(i, _)| {
++        ours[*i] == theirs[*i] && ours[*i].image.is_some() && ours[*i].shape.is_some()
++    });
++    println!(
++        "FT_INTEGRATED_INPUT N={n} seed={seed} total={} eligible={} expected={expected} equal={equal}",
++        all.len(),
++        selected.len()
++    );
++    if selected.len() != expected || !equal {
++        return false;
++    }
++    let runs: Vec<_> = selected.into_iter().map(|(_, r)| r).collect();
++    let mut verify_refs = RefCache::new();
++    let mut verify_work = SofelStringWorkspace::new();
++    #[cfg(feature = "face-layout-cache")]
++    verify_work.enable_layout_pool();
++    let mut verify_plans = StringPlanCache::new(&corpus);
++    let mut verify_ft = FtMetricsCache::new(&corpus);
++    let mut verified = Vec::new();
++    let mut reasons = Vec::new();
++    let _ = run_sofel_string_with_workspace_mode::<true>(
++        &corpus,
++        &mut verify_refs,
++        &runs,
++        32,
++        true,
++        &mut verified,
++        Some(&mut verify_plans),
++        Some(&mut verify_work),
++        true,
++        true,
++        &mut reasons,
++        Some(&mut verify_ft),
++    );
++    let mut verify_hb_refs = RefCache::new();
++    let mut verified_hb = Vec::new();
++    let _ = run_hb_ft_string_with_images::<true>(
++        &corpus,
++        &mut verify_hb_refs,
++        &runs,
++        32,
++        false,
++        &mut verified_hb,
++    );
++    let trial_equal = verified == verified_hb && reasons.iter().all(|&r| r == "eligible");
++    println!(
++        "FT_INTEGRATED_VERIFY N={n} mode={} lines={} equal={trial_equal}",
++        if cfg!(feature = "face-layout-cache") {
++            "draw"
++        } else {
++            "reuse"
++        },
++        verified.len()
++    );
++    if !trial_equal {
++        return false;
++    }
++    #[cfg(feature = "face-layout-cache")]
++    {
++        verify_work.canvas.copy_disjoint_gray = true;
++        let _ = run_sofel_string_with_workspace_mode::<true>(
++            &corpus,
++            &mut verify_refs,
++            &runs,
++            32,
++            true,
++            &mut verified,
++            Some(&mut verify_plans),
++            Some(&mut verify_work),
++            true,
++            true,
++            &mut reasons,
++            Some(&mut verify_ft),
++        );
++        let copy_equal = verified == verified_hb;
++        println!(
++            "FT_INTEGRATED_VERIFY N={n} mode=copy lines={} equal={copy_equal}",
++            verified.len()
++        );
++        if !copy_equal {
++            return false;
++        }
++    }
++    let profile = env::var("SOFEL_FT_INTEGRATED_PROFILE").ok();
++    let rounds = if profile.is_some() { usize::MAX } else { 6 };
++    let mut s_refs = RefCache::new();
++    let mut h_refs = RefCache::new();
++    let mut s_ft = FtMetricsCache::new(&corpus);
++    let mut s_plans = StringPlanCache::new(&corpus);
++    let mut s_work: Option<SofelStringWorkspace> = None;
++    let mut h_work: Option<HbFtStringWorkspace> = None;
++    let mut records = Vec::new();
++    let mut reasons = Vec::new();
++    for round in 0..rounds {
++        let order = if round % 2 == 0 {
++            ["sofel", "hb_ft"]
++        } else {
++            ["hb_ft", "sofel"]
++        };
++        for side in order {
++            if profile.as_deref().is_some_and(|wanted| wanted != side) {
++                continue;
++            }
++            let (before_cycles, before_instructions) = cpu_counters();
++            let start = Instant::now();
++            let stats = if side == "sofel" {
++                let work = s_work.get_or_insert_with(|| {
++                    let mut w = SofelStringWorkspace::new();
++                    #[cfg(feature = "face-layout-cache")]
++                    {
++                        w.enable_layout_pool();
++                        w.canvas.copy_disjoint_gray =
++                            env::var_os("SOFEL_FT_INTEGRATED_COPY").is_some();
++                    }
++                    w
++                });
++                run_sofel_string_with_workspace_mode::<false>(
++                    &corpus,
++                    &mut s_refs,
++                    &runs,
++                    32,
++                    true,
++                    &mut records,
++                    Some(&mut s_plans),
++                    Some(work),
++                    true,
++                    true,
++                    &mut reasons,
++                    Some(&mut s_ft),
++                )
++            } else {
++                run_hb_ft_string_with_workspace::<false>(
++                    &corpus,
++                    &mut h_refs,
++                    &runs,
++                    32,
++                    false,
++                    &mut records,
++                    Some(h_work.get_or_insert_with(HbFtStringWorkspace::new)),
++                    true,
++                )
++            };
++            let ns = start.elapsed().as_nanos();
++            let (after_cycles, after_instructions) = cpu_counters();
++            if profile.is_some() {
++                if round == 1 {
++                    eprintln!("FT_INTEGRATED_PROFILE_READY N={n} side={side}");
++                }
++                black_box(stats);
++                continue;
++            }
++            println!(
++                "FT_INTEGRATED_PAIR N={n} seed={seed} phase={} round={round} side={side} mode={} ns={ns} internal_ns={} cycles={} instructions={} ok={} fb={} err={} px={} pixel_sum={} ft_hits={} ft_misses={} ft_owned={} workspace_capacity={:?}",
++                if round == 0 { "cold" } else { "warm" },
++                if side == "hb_ft" {
++                    "reference"
++                } else if cfg!(feature = "face-layout-cache") {
++                    if env::var_os("SOFEL_FT_INTEGRATED_COPY").is_some() {
++                        "copy"
++                    } else {
++                        "draw"
++                    }
++                } else {
++                    "reuse"
++                },
++                stats.elapsed_ns,
++                after_cycles.saturating_sub(before_cycles),
++                after_instructions.saturating_sub(before_instructions),
++                stats.ok,
++                stats.empty_or_fallback,
++                stats.errors,
++                stats.total_pixels,
++                stats.pixel_sum,
++                s_ft.hits,
++                s_ft.misses,
++                s_ft.owned_capacity_bytes(),
++                s_work
++                    .as_ref()
++                    .map(SofelStringWorkspace::known_capacity_bytes)
++            );
++        }
++    }
++    #[cfg(not(feature = "face-layout-cache"))]
++    if profile.is_none() {
++        let mut legacy_refs = RefCache::new();
++        let mut legacy_hb_refs = RefCache::new();
++        let mut legacy_ft = FtMetricsCache::new(&corpus);
++        for round in 0..6 {
++            let order = if round % 2 == 0 {
++                ["sofel_legacy", "hb_ft_legacy"]
++            } else {
++                ["hb_ft_legacy", "sofel_legacy"]
++            };
++            for side in order {
++                let (bc, bi) = cpu_counters();
++                let start = Instant::now();
++                let stats = if side == "sofel_legacy" {
++                    run_sofel_string_ft_metrics_cached::<false>(
++                        &corpus,
++                        &mut legacy_refs,
++                        &runs,
++                        &mut records,
++                        &mut reasons,
++                        Some(&mut legacy_ft),
++                    )
++                } else {
++                    run_hb_ft_string_with_workspace::<false>(
++                        &corpus,
++                        &mut legacy_hb_refs,
++                        &runs,
++                        32,
++                        false,
++                        &mut records,
++                        None,
++                        true,
++                    )
++                };
++                let ns = start.elapsed().as_nanos();
++                let (ac, ai) = cpu_counters();
++                println!(
++                    "FT_INTEGRATED_PAIR N={n} seed={seed} phase={} round={round} side={side} mode=legacy ns={ns} internal_ns={} cycles={} instructions={} ok={} fb={} err={} px={} pixel_sum={} ft_hits={} ft_misses={} ft_owned={}",
++                    if round == 0 { "cold" } else { "warm" },
++                    stats.elapsed_ns,
++                    ac.saturating_sub(bc),
++                    ai.saturating_sub(bi),
++                    stats.ok,
++                    stats.empty_or_fallback,
++                    stats.errors,
++                    stats.total_pixels,
++                    stats.pixel_sum,
++                    legacy_ft.hits,
++                    legacy_ft.misses,
++                    legacy_ft.owned_capacity_bytes()
++                );
++            }
++        }
++    }
++    true
++}
++
+ fn pair_ft_metrics_strings(n: usize) -> bool {
+     if !matches!(n, 100 | 1_000 | 10_000) {
+         return false;
+@@ -4898,6 +5293,11 @@
+         if !verify_ft_metrics_queries(Path::new(&args[2])) {
+             std::process::exit(1);
+         }
++    } else if args.len() >= 2 && args[1] == "--paired-ft-integrated" {
++        let n = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(100);
++        if !pair_ft_integrated(n) {
++            std::process::exit(1);
++        }
+     } else if args.len() >= 2 && args[1] == "--paired-ft-metrics-strings" {
+         let n = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(1_000);
+         if !pair_ft_metrics_strings(n) {

@@ -1,0 +1,762 @@
+--- a/docs/research/2026-12-06-diverse-char-rendering/src/main.rs
++++ b/docs/research/2026-12-06-diverse-char-rendering/src/main.rs
+@@ -980,6 +980,9 @@
+     ft_faces: HashMap<usize, FtFace>,
+     hb_fonts: HashMap<usize, HbFont>,
+     autohint_caches: HashMap<usize, AutoHintCache>,
++    hb_ft_ppem: HashMap<usize, u16>,
++    ft_prepare_calls: usize,
++    sofel_prepare_calls: usize,
+ }
+ 
+ impl RefCache {
+@@ -989,6 +992,9 @@
+             ft_faces: HashMap::new(),
+             hb_fonts: HashMap::new(),
+             autohint_caches: HashMap::new(),
++            hb_ft_ppem: HashMap::new(),
++            ft_prepare_calls: 0,
++            sofel_prepare_calls: 0,
+         }
+     }
+ 
+@@ -1031,6 +1037,48 @@
+     fn prepare_for_runs(&mut self, corpus: &Corpus, runs: &[StringRun], ppem: u16) {
+         for r in runs {
+             self.prepare_face(corpus, r.face_idx, ppem);
++        }
++    }
++
++    fn prepare_sofel_runs(&mut self, corpus: &Corpus, runs: &[StringRun]) {
++        for r in runs {
++            if r.mode == WorkloadMode::HintedAuto {
++                let fi = r.face_idx;
++                if corpus.faces[fi].has_outlines && !self.autohint_caches.contains_key(&fi) {
++                    self.autohint_caches
++                        .insert(fi, AutoHintCache::new(&corpus.faces[fi].outlines));
++                    self.sofel_prepare_calls += 1;
++                }
++            }
++        }
++    }
++
++    fn prepare_hb_ft_runs(&mut self, corpus: &Corpus, runs: &[StringRun], ppem: u16) {
++        for r in runs {
++            let fi = r.face_idx;
++            if !self.ft_faces.contains_key(&fi) {
++                let lf = &corpus.faces[fi];
++                if let Some(ft) = FtFace::open(lf.blob, lf.face_index) {
++                    self.ft_prepare_calls += 1;
++                    if ft.set_ppem(ppem) {
++                        self.hb_ft_ppem.insert(fi, ppem);
++                    }
++                    if let Some(hb_ft) = HbFtFont::from_ft(&ft) {
++                        self.hb_ft_fonts.insert(fi, hb_ft);
++                    }
++                    self.ft_faces.insert(fi, ft);
++                }
++            } else if self.hb_ft_ppem.get(&fi) != Some(&ppem) {
++                if let Some(ft) = self.ft_faces.get(&fi) {
++                    self.ft_prepare_calls += 1;
++                    if ft.set_ppem(ppem) {
++                        self.hb_ft_ppem.insert(fi, ppem);
++                        if let Some(hb_ft) = self.hb_ft_fonts.get(&fi) {
++                            hb_ft.changed();
++                        }
++                    }
++                }
++            }
+         }
+     }
+ }
+@@ -1795,6 +1843,53 @@
+     image_rows: usize,
+     image_bpp: usize,
+     image_valid: bool,
++}
++
++struct SofelStringWorkspace {
++    scratch: Scratch,
++    raster: Rasterizer,
++    image: BgraImage,
++    canvas: SofelLineCanvas,
++    unicode: Option<UnicodeBuffer>,
++}
++
++impl SofelStringWorkspace {
++    fn new() -> Self {
++        Self {
++            scratch: Scratch::default(),
++            raster: Rasterizer::new(),
++            image: BgraImage::default(),
++            canvas: SofelLineCanvas::new(),
++            unicode: Some(UnicodeBuffer::new()),
++        }
++    }
++
++    fn known_capacity_bytes(&self) -> (usize, usize, usize, usize) {
++        (
++            self.canvas.placed.capacity() * std::mem::size_of::<SofelPlaced>(),
++            self.canvas.arena.capacity(),
++            self.canvas.canvas.capacity(),
++            self.image.pixels.capacity(),
++        )
++    }
++}
++
++struct HbFtStringWorkspace {
++    buffer: HbBuffer,
++    canvas: LineCanvas,
++}
++
++impl HbFtStringWorkspace {
++    fn new() -> Self {
++        Self {
++            buffer: HbBuffer::new(),
++            canvas: LineCanvas::new(),
++        }
++    }
++
++    fn known_capacity_bytes(&self) -> (usize, usize, usize) {
++        self.canvas.capacities()
++    }
+ }
+ 
+ impl SofelLineCanvas {
+@@ -2021,9 +2116,38 @@
+     ppem: u16,
+     cached_plan: bool,
+     records: &mut Vec<LineRecord>,
++    shared_plans: Option<&mut StringPlanCache<'_>>,
++) -> RunStats {
++    run_sofel_string_with_workspace::<RECORD>(
++        corpus,
++        refs,
++        runs,
++        ppem,
++        cached_plan,
++        records,
++        shared_plans,
++        None,
++        false,
++    )
++}
++
++fn run_sofel_string_with_workspace<const RECORD: bool>(
++    corpus: &Corpus,
++    refs: &mut RefCache,
++    runs: &[StringRun],
++    ppem: u16,
++    cached_plan: bool,
++    records: &mut Vec<LineRecord>,
+     mut shared_plans: Option<&mut StringPlanCache<'_>>,
++    workspace: Option<&mut SofelStringWorkspace>,
++    isolated_prepare: bool,
+ ) -> RunStats {
+-    refs.prepare_for_runs(corpus, runs, ppem);
++    records.clear();
++    if isolated_prepare {
++        refs.prepare_sofel_runs(corpus, runs);
++    } else {
++        refs.prepare_for_runs(corpus, runs, ppem);
++    }
+     let mut plans: HashMap<(usize, [u8; 4]), ShapePlan<'static>> = HashMap::new();
+     if cached_plan && shared_plans.is_none() {
+         for r in runs {
+@@ -2037,11 +2161,16 @@
+             });
+         }
+     }
+-    let mut scratch = Scratch::default();
+-    let mut raster = Rasterizer::new();
+-    let mut image = BgraImage::default();
+-    let mut canvas = SofelLineCanvas::new();
+-    let mut ub = UnicodeBuffer::new();
++    let mut local_workspace = None;
++    let workspace = match workspace {
++        Some(w) => w,
++        None => local_workspace.insert(SofelStringWorkspace::new()),
++    };
++    let scratch = &mut workspace.scratch;
++    let raster = &mut workspace.raster;
++    let image = &mut workspace.image;
++    let canvas = &mut workspace.canvas;
++    let mut ub = workspace.unicode.take().unwrap_or_else(UnicodeBuffer::new);
+     let hint_props = HintProperties::default();
+     let options = PaintOptions {
+         ppem,
+@@ -2058,6 +2187,7 @@
+     for run in runs {
+         let (before_ok, before_fb, before_errors) = (ok, empty_or_fallback, errors);
+         let lf = &corpus.faces[run.face_idx];
++        ub.clear();
+         ub.push_utf8(run.text.as_bytes(), 0, None);
+         ub.number_clusters();
+         let props = SegmentProperties::default().guess(&ub, None);
+@@ -2093,7 +2223,7 @@
+             let gy = round_26_6(pen_y.saturating_add(i64::from(pos.y_offset)));
+             match run.mode {
+                 WorkloadMode::GrayUnhinted => {
+-                    match glyph::render(&lf.outlines, gid, ppem, &mut scratch, &mut raster) {
++                    match glyph::render(&lf.outlines, gid, ppem, scratch, raster) {
+                         Ok(bmp) => {
+                             if bmp.width > 0 && bmp.rows > 0 {
+                                 ok += 1;
+@@ -2120,13 +2250,11 @@
+                             ppem,
+                             HintMode::NativeV40,
+                             HintTarget::Normal,
+-                            &mut scratch,
++                            scratch,
+                             &hint_props,
+                         )
+                         .map_err(glyph::RenderError::Outline)
+-                        .and_then(|(info, _)| {
+-                            glyph::render_loaded(info, ppem, &mut scratch, &mut raster)
+-                        });
++                        .and_then(|(info, _)| glyph::render_loaded(info, ppem, scratch, raster));
+                     match res {
+                         Ok(bmp) => {
+                             if bmp.width > 0 && bmp.rows > 0 {
+@@ -2154,8 +2282,8 @@
+                         ppem,
+                         cache,
+                         &hint_props,
+-                        &mut scratch,
+-                        &mut raster,
++                        scratch,
++                        raster,
+                     ) {
+                         Ok(bmp) => {
+                             if bmp.width > 0 && bmp.rows > 0 {
+@@ -2180,9 +2308,9 @@
+                     gid,
+                     ppem,
+                     &options,
+-                    &mut scratch,
+-                    &mut raster,
+-                    &mut image,
++                    scratch,
++                    raster,
++                    image,
+                 ) {
+                     Ok(glyph::ColorGlyph::Color) => {
+                         if image.width > 0 && image.rows > 0 {
+@@ -2236,6 +2364,7 @@
+         }
+         ub = gb.into_unicode();
+     }
++    workspace.unicode = Some(ub);
+     let elapsed_ns = t0.elapsed().as_nanos() as u64;
+     black_box(pixel_sum);
+     RunStats {
+@@ -2266,9 +2395,32 @@
+     mixed: bool,
+     records: &mut Vec<LineRecord>,
+ ) -> RunStats {
+-    refs.prepare_for_runs(corpus, runs, ppem);
+-    let buf = HbBuffer::new();
+-    let canvas = LineCanvas::new();
++    run_hb_ft_string_with_workspace::<RECORD>(corpus, refs, runs, ppem, mixed, records, None, false)
++}
++
++fn run_hb_ft_string_with_workspace<const RECORD: bool>(
++    corpus: &Corpus,
++    refs: &mut RefCache,
++    runs: &[StringRun],
++    ppem: u16,
++    mixed: bool,
++    records: &mut Vec<LineRecord>,
++    workspace: Option<&mut HbFtStringWorkspace>,
++    isolated_prepare: bool,
++) -> RunStats {
++    records.clear();
++    if isolated_prepare {
++        refs.prepare_hb_ft_runs(corpus, runs, ppem);
++    } else {
++        refs.prepare_for_runs(corpus, runs, ppem);
++    }
++    let mut local_workspace = None;
++    let workspace = match workspace {
++        Some(w) => w,
++        None => local_workspace.insert(HbFtStringWorkspace::new()),
++    };
++    let buf = &workspace.buffer;
++    let canvas = &workspace.canvas;
+     let mut ok = 0usize;
+     let mut empty_or_fallback = 0usize;
+     let mut errors = 0usize;
+@@ -2315,8 +2467,7 @@
+                 WorkloadMode::Color => 3,
+             }
+         };
+-        let (s, px, o, fb, e) =
+-            hb_ft.render_string(ft, &buf, &canvas, run.text.as_bytes(), ft_mode);
++        let (s, px, o, fb, e) = hb_ft.render_string(ft, buf, canvas, run.text.as_bytes(), ft_mode);
+         if RECORD {
+             records.push(LineRecord {
+                 ok: o,
+@@ -3563,9 +3714,417 @@
+     );
+ }
+ 
++fn workspace_stats(s: &RunStats) -> (usize, usize, usize, u64, usize) {
++    (
++        s.ok,
++        s.empty_or_fallback,
++        s.errors,
++        s.pixel_sum,
++        s.total_pixels,
++    )
++}
++
++fn workspace_differences(a: &[LineRecord], b: &[LineRecord]) -> usize {
++    a.iter().zip(b).filter(|(x, y)| x != y).count() + a.len().abs_diff(b.len())
++}
++
++fn verify_string_workspace(only_n: Option<usize>) -> bool {
++    let corpus = load_corpus();
++    let mut all_equal = true;
++    for n in [100usize, 1_000, 10_000] {
++        if only_n.is_some_and(|wanted| wanted != n) {
++            continue;
++        }
++        let seed = 0x50FE_4000_0000_0000u64.wrapping_add((n as u64) * 1_000);
++        let runs = sample_string_runs(&corpus, n, seed, false);
++        let mut old_lines = Vec::new();
++        let mut control_lines = Vec::new();
++        let mut cold_lines = Vec::new();
++        let mut warm_lines = Vec::new();
++        let mut old_refs = RefCache::new();
++        let mut old_plans = StringPlanCache::new(&corpus);
++        let old = run_sofel_string_with_images_plans::<true>(
++            &corpus,
++            &mut old_refs,
++            &runs,
++            32,
++            true,
++            &mut old_lines,
++            Some(&mut old_plans),
++        );
++        let mut control_refs = RefCache::new();
++        let mut control_plans = StringPlanCache::new(&corpus);
++        let control = run_sofel_string_with_workspace::<true>(
++            &corpus,
++            &mut control_refs,
++            &runs,
++            32,
++            true,
++            &mut control_lines,
++            Some(&mut control_plans),
++            None,
++            true,
++        );
++        let mut reuse_refs = RefCache::new();
++        let mut reuse_plans = StringPlanCache::new(&corpus);
++        let mut reuse_work = SofelStringWorkspace::new();
++        let cold = run_sofel_string_with_workspace::<true>(
++            &corpus,
++            &mut reuse_refs,
++            &runs,
++            32,
++            true,
++            &mut cold_lines,
++            Some(&mut reuse_plans),
++            Some(&mut reuse_work),
++            true,
++        );
++        let cold_capacity = reuse_work.known_capacity_bytes();
++        let warm = run_sofel_string_with_workspace::<true>(
++            &corpus,
++            &mut reuse_refs,
++            &runs,
++            32,
++            true,
++            &mut warm_lines,
++            Some(&mut reuse_plans),
++            Some(&mut reuse_work),
++            true,
++        );
++        let sofel_diffs = [
++            workspace_differences(&old_lines, &control_lines),
++            workspace_differences(&old_lines, &cold_lines),
++            workspace_differences(&old_lines, &warm_lines),
++        ];
++        let sofel_stats_equal = [
++            workspace_stats(&control),
++            workspace_stats(&cold),
++            workspace_stats(&warm),
++        ]
++        .iter()
++        .all(|s| *s == workspace_stats(&old));
++
++        let mut hb_old_lines = Vec::new();
++        let mut hb_control_lines = Vec::new();
++        let mut hb_cold_lines = Vec::new();
++        let mut hb_warm_lines = Vec::new();
++        let mut hb_old_refs = RefCache::new();
++        let hb_old = run_hb_ft_string_with_images::<true>(
++            &corpus,
++            &mut hb_old_refs,
++            &runs,
++            32,
++            false,
++            &mut hb_old_lines,
++        );
++        let mut hb_control_refs = RefCache::new();
++        let hb_control = run_hb_ft_string_with_workspace::<true>(
++            &corpus,
++            &mut hb_control_refs,
++            &runs,
++            32,
++            false,
++            &mut hb_control_lines,
++            None,
++            true,
++        );
++        let mut hb_reuse_refs = RefCache::new();
++        let mut hb_reuse_work = HbFtStringWorkspace::new();
++        let hb_cold = run_hb_ft_string_with_workspace::<true>(
++            &corpus,
++            &mut hb_reuse_refs,
++            &runs,
++            32,
++            false,
++            &mut hb_cold_lines,
++            Some(&mut hb_reuse_work),
++            true,
++        );
++        let hb_cold_capacity = hb_reuse_work.known_capacity_bytes();
++        let hb_warm = run_hb_ft_string_with_workspace::<true>(
++            &corpus,
++            &mut hb_reuse_refs,
++            &runs,
++            32,
++            false,
++            &mut hb_warm_lines,
++            Some(&mut hb_reuse_work),
++            true,
++        );
++        let hb_diffs = [
++            workspace_differences(&hb_old_lines, &hb_control_lines),
++            workspace_differences(&hb_old_lines, &hb_cold_lines),
++            workspace_differences(&hb_old_lines, &hb_warm_lines),
++        ];
++        let hb_stats_equal = [
++            workspace_stats(&hb_control),
++            workspace_stats(&hb_cold),
++            workspace_stats(&hb_warm),
++        ]
++        .iter()
++        .all(|s| *s == workspace_stats(&hb_old));
++        let cross_diffs = workspace_differences(&warm_lines, &hb_warm_lines);
++        let unverified_images = warm_lines
++            .iter()
++            .zip(&hb_warm_lines)
++            .filter(|(a, b)| a.image.is_none() || b.image.is_none())
++            .count()
++            + warm_lines.len().abs_diff(hb_warm_lines.len());
++        let prep_isolated = control_refs.ft_prepare_calls == 0
++            && reuse_refs.ft_prepare_calls == 0
++            && hb_control_refs.sofel_prepare_calls == 0
++            && hb_reuse_refs.sofel_prepare_calls == 0;
++        let equal = sofel_diffs == [0; 3]
++            && hb_diffs == [0; 3]
++            && sofel_stats_equal
++            && hb_stats_equal
++            && prep_isolated;
++        println!(
++            "WORKSPACE_VERIFY N={n} seed={seed} runs={} equal={equal} sofel_diffs={sofel_diffs:?} hb_ft_diffs={hb_diffs:?} cross_diffs={cross_diffs} unverified_images={unverified_images} sofel_stats_equal={sofel_stats_equal} hb_ft_stats_equal={hb_stats_equal} prep_isolated={prep_isolated} sofel_ft_prepare={} hb_ft_prepare={} sofel_capacity_cold={cold_capacity:?} sofel_capacity_warm={:?} hb_canvas_capacity_cold={hb_cold_capacity:?} hb_canvas_capacity_warm={:?} scratch_raster_unicode_hb_buffer_capacity=unavailable",
++            runs.len(),
++            control_refs.ft_prepare_calls,
++            hb_reuse_refs.ft_prepare_calls,
++            reuse_work.known_capacity_bytes(),
++            hb_reuse_work.known_capacity_bytes(),
++        );
++        all_equal &=
++            equal && cross_diffs == 0 && unverified_images == 0 && old_lines.len() == runs.len();
++        if n == 100 && !runs.is_empty() {
++            let mut empty_run = runs[0].clone();
++            empty_run.text.clear();
++            empty_run.char_count = 0;
++            let cases = [
++                ("empty_runs", Vec::new()),
++                ("short_after_long", vec![runs[0].clone()]),
++                ("empty_string", vec![empty_run]),
++                ("other_face", vec![runs[runs.len() - 1].clone()]),
++            ];
++            for ppem in [32u16, 48, 32] {
++                for (label, input) in &cases {
++                    let a = run_sofel_string_with_workspace::<true>(
++                        &corpus,
++                        &mut control_refs,
++                        input,
++                        ppem,
++                        true,
++                        &mut control_lines,
++                        Some(&mut control_plans),
++                        None,
++                        true,
++                    );
++                    let b = run_sofel_string_with_workspace::<true>(
++                        &corpus,
++                        &mut reuse_refs,
++                        input,
++                        ppem,
++                        true,
++                        &mut warm_lines,
++                        Some(&mut reuse_plans),
++                        Some(&mut reuse_work),
++                        true,
++                    );
++                    let c = run_hb_ft_string_with_workspace::<true>(
++                        &corpus,
++                        &mut hb_control_refs,
++                        input,
++                        ppem,
++                        false,
++                        &mut hb_control_lines,
++                        None,
++                        true,
++                    );
++                    let d = run_hb_ft_string_with_workspace::<true>(
++                        &corpus,
++                        &mut hb_reuse_refs,
++                        input,
++                        ppem,
++                        false,
++                        &mut hb_warm_lines,
++                        Some(&mut hb_reuse_work),
++                        true,
++                    );
++                    let sofel_diffs = workspace_differences(&control_lines, &warm_lines);
++                    let hb_diffs = workspace_differences(&hb_control_lines, &hb_warm_lines);
++                    let boundary_equal = sofel_diffs == 0
++                        && hb_diffs == 0
++                        && workspace_stats(&a) == workspace_stats(&b)
++                        && workspace_stats(&c) == workspace_stats(&d);
++                    println!(
++                        "WORKSPACE_BOUNDARY N={n} case={label} ppem={ppem} runs={} equal={boundary_equal} sofel_diffs={sofel_diffs} hb_ft_diffs={hb_diffs}",
++                        input.len()
++                    );
++                    all_equal &= boundary_equal;
++                }
++            }
++        }
++    }
++    all_equal
++}
++
++fn pair_string_workspace(n: usize) {
++    let profile_side = env::var("SOFEL_WORKSPACE_PROFILE").ok();
++    if profile_side.is_none() && !verify_string_workspace(Some(n)) {
++        eprintln!("WORKSPACE_PAIR_ABORT N={n} reason=pixel_mismatch");
++        std::process::exit(1);
++    }
++    let corpus = load_corpus();
++    let seed = 0x50FE_4000_0000_0000u64.wrapping_add((n as u64) * 1_000);
++    let runs = sample_string_runs(&corpus, n, seed, false);
++    let (mut sl_refs, mut sc_refs, mut sr_refs) = (None, None, None);
++    let (mut sl_plans, mut sc_plans, mut sr_plans) = (None, None, None);
++    let (mut hl_refs, mut hc_refs, mut hr_refs) = (None, None, None);
++    let (mut sr_work, mut hr_work) = (None, None);
++    let mut records = Vec::new();
++    println!(
++        "WORKSPACE_PAIR_INPUT N={n} seed={seed} runs={} ppem=32 mixed=false corpus_preloaded=true cold_session=true warm_repeats=5 prep=legacy_or_engine_only",
++        runs.len()
++    );
++    let rounds = if profile_side.is_some() {
++        usize::MAX
++    } else {
++        6
++    };
++    for round in 0..rounds {
++        let order = if round % 2 == 0 {
++            [
++                "sofel_legacy",
++                "sofel_control",
++                "sofel_reuse",
++                "hb_ft_legacy",
++                "hb_ft_control",
++                "hb_ft_reuse",
++            ]
++        } else {
++            [
++                "hb_ft_reuse",
++                "hb_ft_control",
++                "hb_ft_legacy",
++                "sofel_reuse",
++                "sofel_control",
++                "sofel_legacy",
++            ]
++        };
++        for side in order {
++            if profile_side
++                .as_deref()
++                .is_some_and(|selected| selected != side)
++            {
++                continue;
++            }
++            let (cycles_before, instructions_before) = cpu_counters();
++            let start = Instant::now();
++            let stats = match side {
++                "sofel_legacy" => run_sofel_string_with_images_plans::<false>(
++                    &corpus,
++                    sl_refs.get_or_insert_with(RefCache::new),
++                    &runs,
++                    32,
++                    true,
++                    &mut records,
++                    Some(sl_plans.get_or_insert_with(|| StringPlanCache::new(&corpus))),
++                ),
++                "sofel_control" => run_sofel_string_with_workspace::<false>(
++                    &corpus,
++                    sc_refs.get_or_insert_with(RefCache::new),
++                    &runs,
++                    32,
++                    true,
++                    &mut records,
++                    Some(sc_plans.get_or_insert_with(|| StringPlanCache::new(&corpus))),
++                    None,
++                    true,
++                ),
++                "sofel_reuse" => run_sofel_string_with_workspace::<false>(
++                    &corpus,
++                    sr_refs.get_or_insert_with(RefCache::new),
++                    &runs,
++                    32,
++                    true,
++                    &mut records,
++                    Some(sr_plans.get_or_insert_with(|| StringPlanCache::new(&corpus))),
++                    Some(sr_work.get_or_insert_with(SofelStringWorkspace::new)),
++                    true,
++                ),
++                "hb_ft_legacy" => run_hb_ft_string_with_images::<false>(
++                    &corpus,
++                    hl_refs.get_or_insert_with(RefCache::new),
++                    &runs,
++                    32,
++                    false,
++                    &mut records,
++                ),
++                "hb_ft_control" => run_hb_ft_string_with_workspace::<false>(
++                    &corpus,
++                    hc_refs.get_or_insert_with(RefCache::new),
++                    &runs,
++                    32,
++                    false,
++                    &mut records,
++                    None,
++                    true,
++                ),
++                _ => run_hb_ft_string_with_workspace::<false>(
++                    &corpus,
++                    hr_refs.get_or_insert_with(RefCache::new),
++                    &runs,
++                    32,
++                    false,
++                    &mut records,
++                    Some(hr_work.get_or_insert_with(HbFtStringWorkspace::new)),
++                    true,
++                ),
++            };
++            let ns = start.elapsed().as_nanos();
++            let (cycles_after, instructions_after) = cpu_counters();
++            if profile_side.is_some() {
++                if round == 1 {
++                    eprintln!("PROFILE_READY N={n} side={side}");
++                }
++                std::hint::black_box(stats);
++                continue;
++            }
++            let capacity = match side {
++                "sofel_reuse" => format!(
++                    "{:?}",
++                    sr_work
++                        .as_ref()
++                        .map(SofelStringWorkspace::known_capacity_bytes)
++                ),
++                "hb_ft_reuse" => format!(
++                    "{:?}",
++                    hr_work
++                        .as_ref()
++                        .map(HbFtStringWorkspace::known_capacity_bytes)
++                ),
++                _ => "freed_after_call".to_owned(),
++            };
++            println!(
++                "WORKSPACE_PAIR N={n} seed={seed} phase={} round={round} side={side} ns={ns} internal_ns={} cycles={} instructions={} ok={} fb={} err={} px={} pixel_sum={} capacity={capacity} capacity_partial=true",
++                if round == 0 { "cold" } else { "warm" },
++                stats.elapsed_ns,
++                cycles_after.saturating_sub(cycles_before),
++                instructions_after.saturating_sub(instructions_before),
++                stats.ok,
++                stats.empty_or_fallback,
++                stats.errors,
++                stats.total_pixels,
++                stats.pixel_sum,
++            );
++        }
++    }
++}
++
+ fn main() {
+     let args: Vec<String> = env::args().collect();
+-    if args.len() >= 2 && args[1] == "--verify-string-plan-reuse" {
++    if args.len() >= 2 && args[1] == "--verify-string-workspace" {
++        let n = args.get(2).and_then(|s| s.parse().ok());
++        if !verify_string_workspace(n) {
++            std::process::exit(1);
++        }
++    } else if args.len() >= 2 && args[1] == "--paired-string-workspace" {
++        let n = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(100);
++        pair_string_workspace(n);
++    } else if args.len() >= 2 && args[1] == "--verify-string-plan-reuse" {
+         if !verify_string_plan_reuse() {
+             std::process::exit(1);
+         }
+--- a/docs/research/2026-12-06-diverse-char-rendering/src/ffi.rs
++++ b/docs/research/2026-12-06-diverse-char-rendering/src/ffi.rs
+@@ -50,6 +50,12 @@
+     fn rhb_ft_close(hb_ft_font: *mut c_void);
+     fn rcanvas_new() -> *mut c_void;
+     fn rcanvas_free(canvas: *mut c_void);
++    fn rcanvas_capacities(
++        canvas: *mut c_void,
++        items: *mut usize,
++        arena: *mut usize,
++        image: *mut usize,
++    );
+     fn rcanvas_image(
+         canvas: *mut c_void,
+         width: *mut usize,
+@@ -252,6 +258,12 @@
+         }
+         let pixels = unsafe { std::slice::from_raw_parts(ptr, len) }.to_vec();
+         Some((width, rows, bpp, pixels))
++    }
++
++    pub fn capacities(&self) -> (usize, usize, usize) {
++        let (mut items, mut arena, mut image) = (0, 0, 0);
++        unsafe { rcanvas_capacities(self.0, &mut items, &mut arena, &mut image) };
++        (items, arena, image)
+     }
+ }
+ 
+--- a/docs/research/2026-12-06-diverse-char-rendering/c/ref_shim.c
++++ b/docs/research/2026-12-06-diverse-char-rendering/c/ref_shim.c
+@@ -298,6 +298,14 @@
+   free(c->arena);
+   free(c->canvas);
+   free(c);
++}
++
++void rcanvas_capacities(void *ptr, size_t *items, size_t *arena,
++                        size_t *canvas) {
++  RLineCanvas *c = (RLineCanvas *)ptr;
++  *items = c ? c->cap * sizeof(RPlacedSlot) : 0;
++  *arena = c ? c->arena_cap : 0;
++  *canvas = c ? c->canvas_cap : 0;
+ }
+ 
+ static inline int64_t round_26_6(int64_t v) {

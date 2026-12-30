@@ -1,0 +1,5 @@
+Corpus loaded in 12.20s: 448 files, 971 faces (1 non-outline/non-color skipped), 72632 unique cps, 142 scripts, 1400 unique color cps
+RENDER_PGO_POOL chars=10000 fonts=241
+RENDER_PGO_TRAIN batch=0 seed=6494890371733751578 chars=10000 rows=580 faces=257 font_overlap=0 text_overlap=0 reps=120
+RENDER_PGO_TRAIN batch=1 seed=4889309935924298456 chars=10000 rows=580 faces=256 font_overlap=0 text_overlap=0 reps=120
+RENDER_PGO_TRAIN batch=2 seed=16861964418539397130 chars=10000 rows=582 faces=256 font_overlap=0 text_overlap=0 reps=120

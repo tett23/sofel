@@ -1,0 +1,1 @@
+FT_METRICS_QUERY_VERIFY compared={"extents": 6, "h_advance": 16578, "h_kern": 4074, "nominal": 8613, "nominal_batch": 8562} mismatches=0 unsupported=12321 missing_face=0

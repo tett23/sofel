@@ -1,0 +1,224 @@
+--- a/docs/research/2026-12-06-diverse-char-rendering/src/main.rs
++++ b/docs/research/2026-12-06-diverse-char-rendering/src/main.rs
+@@ -4446,8 +4446,33 @@
+     }
+ }
+ 
++fn workspace_measurement_qos(interactive: bool) -> Option<i32> {
++    #[cfg(target_os = "macos")]
++    if interactive {
++        unsafe extern "C" {
++            fn pthread_set_qos_class_self_np(class: u32, relative: i32) -> i32;
++        }
++        // SAFETY: QOS_CLASS_USER_INTERACTIVE for the calling thread,
++        // as used by the paired individual bench.
++        return Some(unsafe { pthread_set_qos_class_self_np(0x21, 0) });
++    }
++    let _ = interactive;
++    None
++}
++
+ fn pair_string_workspace(n: usize) {
+     let profile_side = env::var("SOFEL_WORKSPACE_PROFILE").ok();
++    let warm_batch = env::var("SOFEL_WORKSPACE_WARM_BATCH").ok()
++        .and_then(|value| value.parse::<usize>().ok())
++        .filter(|n| (1..=128).contains(n))
++        .unwrap_or(1);
++    let warm_rounds = env::var("SOFEL_WORKSPACE_WARM_ROUNDS").ok()
++        .and_then(|value| value.parse::<usize>().ok())
++        .filter(|n| (1..=64).contains(n))
++        .unwrap_or(5);
++    let qos_requested = env::var_os("SOFEL_WORKSPACE_INTERACTIVE").is_some();
++    let qos_status = workspace_measurement_qos(qos_requested);
++    println!("WORKSPACE_MEASUREMENT warm_batch={warm_batch} warm_rounds={warm_rounds} interactive={qos_requested} qos_status={qos_status:?}");
+     if profile_side.is_none() && !verify_string_workspace(Some(n)) {
+         eprintln!("WORKSPACE_PAIR_ABORT N={n} reason=pixel_mismatch");
+         std::process::exit(1);
+@@ -4461,13 +4486,13 @@
+     let (mut sr_work, mut hr_work) = (None, None);
+     let mut records = Vec::new();
+     println!(
+-        "WORKSPACE_PAIR_INPUT N={n} seed={seed} runs={} ppem=32 mixed=false corpus_preloaded=true cold_session=true warm_repeats=5 prep=legacy_or_engine_only",
++        "WORKSPACE_PAIR_INPUT N={n} seed={seed} runs={} ppem=32 mixed=false corpus_preloaded=true cold_session=true warm_repeats={warm_rounds} prep=legacy_or_engine_only",
+         runs.len()
+     );
+     let rounds = if profile_side.is_some() {
+         usize::MAX
+     } else {
+-        6
++        warm_rounds + 1
+     };
+     for round in 0..rounds {
+         let order = if round % 2 == 0 {
+@@ -4498,76 +4523,85 @@
+             }
+             let (cycles_before, instructions_before) = cpu_counters();
+             let start = Instant::now();
+-            let stats = match side {
+-                "sofel_legacy" => run_sofel_string_with_images_plans::<false>(
+-                    &corpus,
+-                    sl_refs.get_or_insert_with(RefCache::new),
+-                    &runs,
+-                    32,
+-                    true,
+-                    &mut records,
+-                    Some(sl_plans.get_or_insert_with(|| StringPlanCache::new(&corpus))),
+-                ),
+-                "sofel_control" => run_sofel_string_with_workspace::<false>(
+-                    &corpus,
+-                    sc_refs.get_or_insert_with(RefCache::new),
+-                    &runs,
+-                    32,
+-                    true,
+-                    &mut records,
+-                    Some(sc_plans.get_or_insert_with(|| StringPlanCache::new(&corpus))),
+-                    None,
+-                    true,
+-                ),
+-                "sofel_reuse" => run_sofel_string_with_workspace::<false>(
+-                    &corpus,
+-                    sr_refs.get_or_insert_with(RefCache::new),
+-                    &runs,
+-                    32,
+-                    true,
+-                    &mut records,
+-                    Some(sr_plans.get_or_insert_with(|| StringPlanCache::new(&corpus))),
+-                    Some(sr_work.get_or_insert_with(|| {
+-                        #[allow(unused_mut)]
+-                        let mut work = SofelStringWorkspace::new();
+-                        #[cfg(feature = "face-layout-cache")]
+-                        if env::var_os("SOFEL_FACE_LAYOUT_CACHE").is_some() {
+-                            work.enable_layout_pool();
+-                        }
+-                        work
+-                    })),
+-                    true,
+-                ),
+-                "hb_ft_legacy" => run_hb_ft_string_with_images::<false>(
+-                    &corpus,
+-                    hl_refs.get_or_insert_with(RefCache::new),
+-                    &runs,
+-                    32,
+-                    false,
+-                    &mut records,
+-                ),
+-                "hb_ft_control" => run_hb_ft_string_with_workspace::<false>(
+-                    &corpus,
+-                    hc_refs.get_or_insert_with(RefCache::new),
+-                    &runs,
+-                    32,
+-                    false,
+-                    &mut records,
+-                    None,
+-                    true,
+-                ),
+-                _ => run_hb_ft_string_with_workspace::<false>(
+-                    &corpus,
+-                    hr_refs.get_or_insert_with(RefCache::new),
+-                    &runs,
+-                    32,
+-                    false,
+-                    &mut records,
+-                    Some(hr_work.get_or_insert_with(HbFtStringWorkspace::new)),
+-                    true,
+-                ),
+-            };
+-            let ns = start.elapsed().as_nanos();
++            let sample_batch = if round == 0 { 1 } else { warm_batch };
++            let mut total_internal_ns = 0;
++            let mut last_stats = None;
++            for _ in 0..sample_batch {
++                let stats = match side {
++                    "sofel_legacy" => run_sofel_string_with_images_plans::<false>(
++                        &corpus,
++                        sl_refs.get_or_insert_with(RefCache::new),
++                        &runs,
++                        32,
++                        true,
++                        &mut records,
++                        Some(sl_plans.get_or_insert_with(|| StringPlanCache::new(&corpus))),
++                    ),
++                    "sofel_control" => run_sofel_string_with_workspace::<false>(
++                        &corpus,
++                        sc_refs.get_or_insert_with(RefCache::new),
++                        &runs,
++                        32,
++                        true,
++                        &mut records,
++                        Some(sc_plans.get_or_insert_with(|| StringPlanCache::new(&corpus))),
++                        None,
++                        true,
++                    ),
++                    "sofel_reuse" => run_sofel_string_with_workspace::<false>(
++                        &corpus,
++                        sr_refs.get_or_insert_with(RefCache::new),
++                        &runs,
++                        32,
++                        true,
++                        &mut records,
++                        Some(sr_plans.get_or_insert_with(|| StringPlanCache::new(&corpus))),
++                        Some(sr_work.get_or_insert_with(|| {
++                            #[allow(unused_mut)]
++                            let mut work = SofelStringWorkspace::new();
++                            #[cfg(feature = "face-layout-cache")]
++                            if env::var_os("SOFEL_FACE_LAYOUT_CACHE").is_some() {
++                                work.enable_layout_pool();
++                            }
++                            work
++                        })),
++                        true,
++                    ),
++                    "hb_ft_legacy" => run_hb_ft_string_with_images::<false>(
++                        &corpus,
++                        hl_refs.get_or_insert_with(RefCache::new),
++                        &runs,
++                        32,
++                        false,
++                        &mut records,
++                    ),
++                    "hb_ft_control" => run_hb_ft_string_with_workspace::<false>(
++                        &corpus,
++                        hc_refs.get_or_insert_with(RefCache::new),
++                        &runs,
++                        32,
++                        false,
++                        &mut records,
++                        None,
++                        true,
++                    ),
++                    _ => run_hb_ft_string_with_workspace::<false>(
++                        &corpus,
++                        hr_refs.get_or_insert_with(RefCache::new),
++                        &runs,
++                        32,
++                        false,
++                        &mut records,
++                        Some(hr_work.get_or_insert_with(HbFtStringWorkspace::new)),
++                        true,
++                    ),
++                };
++                total_internal_ns += u128::from(stats.elapsed_ns);
++                last_stats = Some(black_box(stats));
++            }
++            let stats = last_stats.expect("nonempty timing batch");
++            let divisor = sample_batch as u64;
++            let ns = start.elapsed().as_nanos() / u128::from(divisor);
+             let (cycles_after, instructions_after) = cpu_counters();
+             if profile_side.is_some() {
+                 if round == 1 {
+@@ -4592,11 +4626,11 @@
+                 _ => "freed_after_call".to_owned(),
+             };
+             println!(
+-                "WORKSPACE_PAIR N={n} seed={seed} phase={} round={round} side={side} ns={ns} internal_ns={} cycles={} instructions={} ok={} fb={} err={} px={} pixel_sum={} capacity={capacity} capacity_partial=true",
++                "WORKSPACE_PAIR N={n} seed={seed} phase={} round={round} side={side} batch={sample_batch} ns={ns} internal_ns={} cycles={} instructions={} ok={} fb={} err={} px={} pixel_sum={} capacity={capacity} capacity_partial=true",
+                 if round == 0 { "cold" } else { "warm" },
+-                stats.elapsed_ns,
+-                cycles_after.saturating_sub(cycles_before),
+-                instructions_after.saturating_sub(instructions_before),
++                total_internal_ns / u128::from(divisor),
++                cycles_after.saturating_sub(cycles_before) / divisor,
++                instructions_after.saturating_sub(instructions_before) / divisor,
+                 stats.ok,
+                 stats.empty_or_fallback,
+                 stats.errors,

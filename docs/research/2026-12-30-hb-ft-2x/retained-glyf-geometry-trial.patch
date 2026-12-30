@@ -1,0 +1,356 @@
+--- a/docs/research/2026-12-06-diverse-char-rendering/src/main.rs
++++ b/docs/research/2026-12-06-diverse-char-rendering/src/main.rs
+@@ -1,4 +1,6 @@
+ mod ffi;
++#[cfg(feature = "face-layout-cache")]
++mod glyf_geometry;
+ 
+ use std::alloc::{GlobalAlloc, Layout, System};
+ use std::cell::Cell;
+@@ -1866,6 +1868,8 @@
+     unicode: Option<UnicodeBuffer>,
+     #[cfg(feature = "face-layout-cache")]
+     layout_pool: Option<FaceLayoutPool>,
++    #[cfg(feature = "face-layout-cache")]
++    glyf_geometry: Option<glyf_geometry::Cache>,
+ }
+ 
+ #[cfg(feature = "face-layout-cache")]
+@@ -1968,12 +1972,24 @@
+             unicode: Some(UnicodeBuffer::new()),
+             #[cfg(feature = "face-layout-cache")]
+             layout_pool: None,
++            #[cfg(feature = "face-layout-cache")]
++            glyf_geometry: None,
+         }
+     }
+ 
+     #[cfg(feature = "face-layout-cache")]
+     fn enable_layout_pool(&mut self) {
+         self.layout_pool = Some(FaceLayoutPool::new());
++    }
++
++    #[cfg(feature = "face-layout-cache")]
++    fn enable_glyf_geometry(&mut self, generation: u64) {
++        if env::var_os("SOFEL_0346_GEOMETRY").is_some() {
++            self.glyf_geometry = Some(glyf_geometry::Cache::new(
++                generation,
++                env::var_os("SOFEL_0346_DIAGNOSE").is_some(),
++            ));
++        }
+     }
+ 
+     fn known_capacity_bytes(&self) -> (usize, usize, usize, usize) {
+@@ -2451,6 +2467,10 @@
+         Some(w) => w,
+         None => local_workspace.insert(SofelStringWorkspace::new()),
+     };
++    #[cfg(feature = "face-layout-cache")]
++    if let Some(cache) = &mut workspace.glyf_geometry {
++        cache.switch_generation(corpus.generation);
++    }
+     let scratch = &mut workspace.scratch;
+     let raster = &mut workspace.raster;
+     let image = &mut workspace.image;
+@@ -2620,7 +2640,16 @@
+             let gy = round_26_6(pen_y.saturating_add(i64::from(pos.y_offset)));
+             match run.mode {
+                 WorkloadMode::GrayUnhinted => {
+-                    match glyph::render(&lf.outlines, gid, ppem, scratch, raster) {
++                    #[cfg(feature = "face-layout-cache")]
++                    let rendered = match workspace.glyf_geometry.as_mut() {
++                        Some(cache) if lf.kind == FontKind::GlyfStatic => {
++                            cache.render(run.face_idx, lf, gid, ppem, scratch, raster)
++                        }
++                        _ => glyph::render(&lf.outlines, gid, ppem, scratch, raster),
++                    };
++                    #[cfg(not(feature = "face-layout-cache"))]
++                    let rendered = glyph::render(&lf.outlines, gid, ppem, scratch, raster);
++                    match rendered {
+                         Ok(bmp) => {
+                             if bmp.width > 0 && bmp.rows > 0 {
+                                 ok += 1;
+@@ -4719,7 +4748,10 @@
+     let mut verify_refs = RefCache::new();
+     let mut verify_work = SofelStringWorkspace::new();
+     #[cfg(feature = "face-layout-cache")]
+-    verify_work.enable_layout_pool();
++    {
++        verify_work.enable_layout_pool();
++        verify_work.enable_glyf_geometry(corpus.generation);
++    }
+     let mut verify_plans = StringPlanCache::new(&corpus);
+     let mut verify_ft = FtMetricsCache::new(&corpus);
+     let mut verified = Vec::new();
+@@ -4738,6 +4770,20 @@
+         &mut reasons,
+         Some(&mut verify_ft),
+     );
++    #[cfg(feature = "face-layout-cache")]
++    if verify_work.glyf_geometry.is_some() {
++        let mut warm_verified = Vec::new();
++        let _ = run_sofel_string_with_workspace_mode::<true>(
++            corpus, &mut verify_refs, &runs, 32, true, &mut warm_verified,
++            Some(&mut verify_plans), Some(&mut verify_work), true, true,
++            &mut reasons, Some(&mut verify_ft),
++        );
++        let equal = warm_verified == verified && reasons.iter().all(|&r| r == "eligible");
++        println!("GLYF_GEOMETRY_VERIFY N={n} lines={} equal={equal}", warm_verified.len());
++        if !equal {
++            return false;
++        }
++    }
+     let mut verify_hb_refs = RefCache::new();
+     let mut verified_hb = Vec::new();
+     let _ = run_hb_ft_string_with_images::<true>(
+@@ -4786,6 +4832,9 @@
+         if !copy_equal {
+             return false;
+         }
++    }
++    if env::var_os("SOFEL_0346_VERIFY_ONLY").is_some() {
++        return true;
+     }
+     let profile = env::var("SOFEL_FT_INTEGRATED_PROFILE").ok();
+     let rounds = if profile.is_some() { usize::MAX } else { warm_rounds + 1 };
+@@ -4819,6 +4868,7 @@
+                         #[cfg(feature = "face-layout-cache")]
+                         {
+                             w.enable_layout_pool();
++                            w.enable_glyf_geometry(corpus.generation);
+                             w.canvas.copy_disjoint_gray =
+                                 env::var_os("SOFEL_FT_INTEGRATED_COPY").is_some();
+                         }
+@@ -4864,6 +4914,12 @@
+                 black_box(stats);
+                 continue;
+             }
++            #[cfg(feature = "face-layout-cache")]
++            if side == "sofel" {
++                if let Some(cache) = s_work.as_ref().and_then(|w| w.glyf_geometry.as_ref()) {
++                    cache.report(n, round);
++                }
++            }
+             println!(
+                 "FT_INTEGRATED_PAIR N={n} seed={seed} phase={} round={round} side={side} mode={} batch={batch} ns={ns} internal_ns={} cycles={} instructions={} ok={} fb={} err={} px={} pixel_sum={} ft_hits={} ft_misses={} ft_owned={} workspace_capacity={:?}",
+                 if round == 0 { "cold" } else { "warm" },
+--- /dev/null
++++ b/docs/research/2026-12-06-diverse-char-rendering/src/glyf_geometry.rs
+@@ -0,0 +1,217 @@
++use super::{LoadedFace, glyph};
++use sofel_font::read::GlyphId;
++use sofel_geom::Point;
++use sofel_outline::{OutlineInfo, Scale, Scratch};
++use sofel_raster::{Bitmap, FillRule, OutlinePoints, Rasterizer, RenderOptions, pixel_box};
++
++const MAX_SLOTS: usize = 4096;
++const MAX_BYTES: usize = 4 * 1024 * 1024;
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++struct Key {
++    face: usize,
++    glyph: GlyphId,
++    ppem: u16,
++}
++
++impl Key {
++    fn slot(self) -> usize {
++        let face = self.face.wrapping_mul(1031);
++        let size = usize::from(self.ppem).wrapping_mul(509);
++        (face ^ size ^ self.glyph.0 as usize) % MAX_SLOTS
++    }
++}
++
++struct Geometry {
++    key: Key,
++    info: OutlineInfo,
++    points: Box<[Point]>,
++    tags: Box<[u8]>,
++    ends: Box<[usize]>,
++}
++
++#[derive(Default, Debug)]
++pub struct Stats {
++    hits: usize,
++    misses: usize,
++    rejected: usize,
++    direct_fallbacks: usize,
++}
++
++pub struct Cache {
++    generation: u64,
++    slots: Box<[Option<Geometry>]>,
++    retained: usize,
++    entries: usize,
++    stats: Option<Stats>,
++}
++
++impl Cache {
++    pub fn new(generation: u64, diagnose: bool) -> Self {
++        let slots = (0..MAX_SLOTS).map(|_| None).collect::<Box<[_]>>();
++        Self {
++            generation,
++            retained: size_of_val(slots.as_ref()),
++            entries: 0,
++            slots,
++            stats: diagnose.then(Stats::default),
++        }
++    }
++
++    pub fn switch_generation(&mut self, generation: u64) {
++        if generation != self.generation {
++            *self = Self::new(generation, self.stats.is_some());
++        }
++    }
++
++    pub fn report(&self, n: usize, round: usize) {
++        if let Some(stats) = &self.stats {
++            eprintln!(
++                "GLYF_GEOMETRY N={n} round={round} entries={} retained={} {stats:?}",
++                self.entries, self.retained
++            );
++        }
++    }
++
++    pub fn render<'r>(
++        &mut self,
++        face: usize,
++        loaded: &LoadedFace,
++        glyph_id: GlyphId,
++        ppem: u16,
++        scratch: &mut Scratch,
++        raster: &'r mut Rasterizer,
++    ) -> Result<Bitmap<'r>, glyph::RenderError> {
++        let key = Key {
++            face,
++            glyph: glyph_id,
++            ppem,
++        };
++        if let Some(geometry) = self.slots[key.slot()]
++            .as_ref()
++            .filter(|slot| slot.key == key)
++        {
++            if let Some(stats) = &mut self.stats {
++                stats.hits += 1;
++            }
++            let cbox = geometry.info.cbox;
++            let bounds = pixel_box(cbox.x_min, cbox.y_min, cbox.x_max, cbox.y_max);
++            let overlap = geometry.info.overlap;
++            let outline = OutlinePoints {
++                points: &geometry.points,
++                tags: &geometry.tags,
++                ends: &geometry.ends,
++            };
++            let options = RenderOptions {
++                fill: FillRule::NonZero,
++                overlap,
++                ppem: Some((ppem, ppem)),
++            };
++            raster.clear();
++            if raster.render_points(
++                outline,
++                bounds.shift(),
++                if overlap { 4 } else { 1 },
++                bounds,
++                options,
++            ) {
++                return Ok(raster.placed_bitmap(bounds));
++            }
++            if let Some(stats) = &mut self.stats {
++                stats.direct_fallbacks += 1;
++            }
++            return glyph::render(&loaded.outlines, glyph_id, ppem, scratch, raster);
++        }
++
++        if let Some(stats) = &mut self.stats {
++            stats.misses += 1;
++        }
++        let info = loaded
++            .outlines
++            .load(glyph_id, Scale::pixels(&loaded.font, ppem, ppem), scratch)
++            .map_err(glyph::RenderError::Outline)?;
++        let bitmap = glyph::render_loaded(info, ppem, scratch, raster)?;
++        self.admit(
++            key,
++            info,
++            scratch.points(),
++            scratch.point_tags(),
++            scratch.contour_ends(),
++        );
++        Ok(bitmap)
++    }
++
++    fn admit(
++        &mut self,
++        key: Key,
++        info: OutlineInfo,
++        points: &[Point],
++        tags: &[u8],
++        ends: &[usize],
++    ) {
++        let slot = &mut self.slots[key.slot()];
++        let bytes = size_of_val(points)
++            .saturating_add(size_of_val(tags))
++            .saturating_add(size_of_val(ends));
++        if slot.is_some() || bytes > MAX_BYTES.saturating_sub(self.retained) {
++            if let Some(stats) = &mut self.stats {
++                stats.rejected += 1;
++            }
++            return;
++        }
++        *slot = Some(Geometry {
++            key,
++            info,
++            points: points.into(),
++            tags: tags.into(),
++            ends: ends.into(),
++        });
++        self.retained += bytes;
++        self.entries += 1;
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn generation_size_collision_and_budget() {
++        let mut cache = Cache::new(3, true);
++        let first = Key {
++            face: 1,
++            glyph: GlyphId(0),
++            ppem: 32,
++        };
++        let same_slot = Key {
++            glyph: GlyphId(MAX_SLOTS as u32),
++            ..first
++        };
++        let different_size = Key { ppem: 48, ..first };
++        let point = [Point { x: 5, y: -6 }];
++        cache.admit(first, OutlineInfo::default(), &point, &[1], &[0]);
++        cache.admit(same_slot, OutlineInfo::default(), &[], &[], &[]);
++        assert_eq!(cache.entries, 1);
++        assert_eq!(cache.stats.as_ref().unwrap().rejected, 1);
++        assert_eq!(cache.slots[first.slot()].as_ref().unwrap().key, first);
++        assert_ne!(
++            cache.slots[different_size.slot()].as_ref().map(|g| g.key),
++            Some(different_size)
++        );
++        let over_budget = vec![point[0]; MAX_BYTES / size_of::<Point>()];
++        cache.admit(
++            different_size,
++            OutlineInfo::default(),
++            &over_budget,
++            &[],
++            &[],
++        );
++        assert_eq!(cache.entries, 1);
++        assert_eq!(cache.stats.as_ref().unwrap().rejected, 2);
++        cache.switch_generation(3);
++        assert_eq!(cache.entries, 1);
++        cache.switch_generation(4);
++        assert_eq!(cache.entries, 0);
++        assert_eq!(cache.retained, size_of_val(cache.slots.as_ref()));
++    }
++}

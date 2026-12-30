@@ -1,0 +1,12 @@
+--- a/docs/research/2026-12-06-diverse-char-rendering/src/main.rs
++++ b/docs/research/2026-12-06-diverse-char-rendering/src/main.rs
+@@ -4787,6 +4787,9 @@
+             return false;
+         }
+     }
++    if env::var_os("SOFEL_FT_INTEGRATED_VERIFY_ONLY").is_some() {
++        return true;
++    }
+     let profile = env::var("SOFEL_FT_INTEGRATED_PROFILE").ok();
+     let rounds = if profile.is_some() { usize::MAX } else { warm_rounds + 1 };
+     let mut s_refs = RefCache::new();

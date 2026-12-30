@@ -1,0 +1,41 @@
+--- a/crates/sofel-subset/src/tables/cff/mod.rs
++++ b/crates/sofel-subset/src/tables/cff/mod.rs
+@@ -2208,6 +2208,38 @@
+ #[cfg(test)]
+ mod adr0332_sid_map_tests {
+     use super::*;
++    extern crate std;
++
++    #[test]
++    fn source_sans_capacity_diagnostic() {
++        let font_path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
++            .join("../../target/testdata/harfbuzz/test/subset/data/fonts/SourceSansPro-Regular.otf");
++        let bytes = std::fs::read(font_path).unwrap();
++        let font = Font::new(&bytes, 0).unwrap();
++        let prepared = crate::Prepared::new(&font);
++        let selected: Vec<u32> = (0..=0x10FFFF)
++            .filter(|&cp| font.nominal_glyph(cp).is_some())
++            .take(10)
++            .collect();
++        assert_eq!(selected.len(), 10);
++        let mut unicodes = crate::RangeSet::new();
++        for &cp in &selected {
++            unicodes.add(cp);
++        }
++        let input = crate::Input::new()
++            .with_set(crate::SetKind::Unicodes, unicodes)
++            .with_flags(crate::Flags::RETAIN_GIDS);
++        let plan = Plan::with_prepared(&font, &prepared, &input).unwrap();
++        let expected_path = "/private/tmp/sofel-0322-trial-outputs/SourceSansPro_Regular_otf__subset_unicode_range_10__retain_gids__sofel";
++        let actual = plan.execute(&font).unwrap();
++        let expected = std::fs::read(expected_path).unwrap();
++        assert_eq!(actual, expected);
++        let acc = Acc::new(&font).unwrap();
++        let cff_plan = create(&plan, &acc, Tag::new(b"CFF ")).unwrap();
++        std::println!("selected={selected:?} sid_low_len={} sid_low_cap={} sid_high_len={} sid_vector_len={} sid_vector_cap={}",
++            cff_plan.sidmap.low.len(), cff_plan.sidmap.low.capacity(),
++            cff_plan.sidmap.high.len(), cff_plan.sidmap.vector.len(), cff_plan.sidmap.vector.capacity());
++    }
+ 
+     #[test]
+     fn sid_map_preserves_standard_order_duplicates_and_high_values() {

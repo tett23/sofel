@@ -1,0 +1,1482 @@
+diff --git a/crates/sofel-read/src/cff/plain.rs b/crates/sofel-read/src/cff/plain.rs
+new file mode 100644
+--- /dev/null
++++ b/crates/sofel-read/src/cff/plain.rs
+@@ -0,0 +1,732 @@
++//! A short interpreter for well-formed Type 2 charstrings.
++//!
++//! FreeType's Adobe engine ([`super::charstring`]) and HarfBuzz read the
++//! charstrings that fonts really have the same way and differ in what they
++//! make of odd ones. [`Program::run`] reads only charstrings on which they
++//! agree: exact operand counts, stems before the first path, no `seac`, no
++//! arithmetic. For anything else, and for every error and limit, it stops
++//! with `None`, and the caller starts again with the engine's own
++//! interpreter, which decides what happens. The sink must therefore not
++//! let anything out before the run is over.
++
++#![allow(clippy::arithmetic_side_effects, clippy::indexing_slicing)]
++// Operands are counted before they are read, and the stack index is masked.
++
++use super::index::Index;
++use crate::be::to_usize;
++
++/// The operand stack. A charstring that needs more is not plain.
++pub const STACK: usize = 512;
++/// The most nested subroutine calls any engine allows.
++const CALLS: usize = 16;
++/// `CF2_MAX_HINTS`.
++const MAX_HINTS: usize = 96;
++
++/// The numbers of one engine, in 16.16 units.
++pub trait Value: Copy + Default + PartialEq {
++    /// The weight of one region in `blend`.
++    type Weight: Copy;
++    /// Whether runs of operands of one byte are read eight at a time. This
++    /// is faster where little else is done with the path.
++    const RUNS: bool;
++    /// An integer operand.
++    fn integer(value: i32) -> Self;
++    /// A 16.16 operand.
++    fn fixed(value: i32) -> Self;
++    /// The integer of [`Value::integer`].
++    fn to_integer(self) -> i32;
++    /// The sum.
++    fn plus(self, other: Self) -> Self;
++    /// `self` with its `deltas` for each region.
++    fn blended(self, weights: &[Self::Weight], deltas: &[Self]) -> Self;
++}
++
++/// FreeType's 16.16 numbers.
++impl Value for i32 {
++    type Weight = i32;
++    const RUNS: bool = false;
++    #[inline]
++    fn integer(value: i32) -> i32 {
++        value << 16
++    }
++    #[inline]
++    fn fixed(value: i32) -> i32 {
++        value
++    }
++    #[inline]
++    fn to_integer(self) -> i32 {
++        self >> 16
++    }
++    #[inline]
++    fn plus(self, other: i32) -> i32 {
++        self.wrapping_add(other)
++    }
++    #[inline]
++    #[allow(clippy::cast_possible_truncation)]
++    fn blended(self, weights: &[i32], deltas: &[i32]) -> i32 {
++        let mut sum = self;
++        for (&weight, &delta) in weights.iter().zip(deltas) {
++            let product = i64::from(weight) * i64::from(delta);
++            sum = sum.wrapping_add(((product + 0x8000 + (product >> 63)) >> 16) as i32);
++        }
++        sum
++    }
++}
++
++/// HarfBuzz's `double` where nothing varies: exact in 16.16.
++impl Value for i64 {
++    type Weight = f32;
++    const RUNS: bool = true;
++    #[inline]
++    fn integer(value: i32) -> i64 {
++        i64::from(value) << 16
++    }
++    #[inline]
++    fn fixed(value: i32) -> i64 {
++        i64::from(value)
++    }
++    #[inline]
++    #[allow(clippy::cast_possible_truncation)]
++    fn to_integer(self) -> i32 {
++        (self >> 16) as i32
++    }
++    #[inline]
++    fn plus(self, other: i64) -> i64 {
++        self.wrapping_add(other)
++    }
++    #[inline]
++    fn blended(self, _: &[f32], _: &[i64]) -> i64 {
++        self
++    }
++}
++
++/// HarfBuzz's `double`, times 65536.
++impl Value for f64 {
++    type Weight = f32;
++    const RUNS: bool = true;
++    #[inline]
++    fn integer(value: i32) -> f64 {
++        f64::from(value) * 65_536.0
++    }
++    #[inline]
++    fn fixed(value: i32) -> f64 {
++        f64::from(value)
++    }
++    #[inline]
++    #[allow(clippy::cast_possible_truncation)]
++    fn to_integer(self) -> i32 {
++        (self / 65_536.0) as i32
++    }
++    #[inline]
++    fn plus(self, other: f64) -> f64 {
++        self + other
++    }
++    #[inline]
++    fn blended(self, weights: &[f32], deltas: &[f64]) -> f64 {
++        let mut sum = self;
++        for (&weight, &delta) in weights.iter().zip(deltas) {
++            sum += f64::from(weight) * delta;
++        }
++        sum
++    }
++}
++
++/// Receives the path. Points are in 16.16 units.
++pub trait Sink<V> {
++    /// `rmoveto` and the like: the contour so far is over.
++    fn move_to(&mut self, x: V, y: V);
++    /// A line from the current point.
++    fn line_to(&mut self, x: V, y: V);
++    /// A curve from the current point: x and y of the two control points
++    /// and the end.
++    fn curve_to(&mut self, points: [V; 6]);
++}
++
++/// The columns of `blend` for one `vsindex`.
++#[derive(Clone, Copy, Debug)]
++pub struct Columns<'w, W> {
++    /// The number of regions.
++    pub regions: usize,
++    /// Their weights, or nothing if all are zero.
++    pub weights: &'w [W],
++}
++
++/// Gives the columns of each `vsindex`.
++pub trait Blend<W> {
++    /// The columns of `vsindex`; `None` if the engine rejects it.
++    fn columns(&self, vsindex: u32) -> Option<Columns<'_, W>>;
++}
++
++/// For a font without a Variation Store.
++impl<W> Blend<W> for () {
++    fn columns(&self, _: u32) -> Option<Columns<'_, W>> {
++        None
++    }
++}
++
++/// The objects of an INDEX whose offsets are in order.
++#[derive(Clone, Copy, Debug)]
++pub struct Objects<'a> {
++    /// From four bytes before the end of the first offset.
++    offsets: &'a [u8],
++    objects: &'a [u8],
++    off_size: usize,
++    count: u32,
++    bias: i32,
++}
++
++impl<'a> Objects<'a> {
++    /// No objects.
++    pub const EMPTY: Objects<'static> = Objects {
++        offsets: &[],
++        objects: &[],
++        off_size: 0,
++        count: 0,
++        bias: 107,
++    };
++
++    /// The INDEX at `at` in `data` with `count` offsets less one of
++    /// `off_size` bytes that start at `offsets_at`. `None` if the object
++    /// data is not inside `data`.
++    pub(crate) fn new(
++        data: &'a [u8],
++        offsets_at: usize,
++        off_size: usize,
++        count: u32,
++    ) -> Option<Objects<'a>> {
++        if count == 0 {
++            return Some(Objects::EMPTY);
++        }
++        if !(1..=4).contains(&off_size) {
++            return None;
++        }
++        // The count and offSize fields are before the first offset.
++        let first = offsets_at.checked_add(off_size)?.checked_sub(4)?;
++        let base = to_usize(count)
++            .checked_add(1)?
++            .checked_mul(off_size)?
++            .checked_add(offsets_at)?;
++        let mut objects = Objects {
++            offsets: data.get(first..base)?,
++            objects: &[],
++            off_size,
++            count,
++            bias: super::subr_bias(count),
++        };
++        let len = to_usize(objects.offset(count)?.checked_sub(1)?);
++        objects.objects = data.get(base..base.checked_add(len)?)?;
++        Some(objects)
++    }
++
++    #[inline]
++    fn offset(&self, i: u32) -> Option<u32> {
++        let at = to_usize(i) * self.off_size;
++        let &[a, b, c, d] = self.offsets.get(at..at + 4)? else {
++            return None;
++        };
++        Some(u32::from_be_bytes([a, b, c, d]) & (u32::MAX >> (32 - 8 * self.off_size)))
++    }
++
++    /// Object `i`. `None` also for an offset out of order.
++    #[inline]
++    pub fn get(&self, i: u32) -> Option<&'a [u8]> {
++        if i >= self.count {
++            return None;
++        }
++        let start = self.offset(i)?.checked_sub(1)?;
++        let end = self.offset(i + 1)?.checked_sub(1)?;
++        self.objects.get(to_usize(start)..to_usize(end))
++    }
++
++    /// The subroutine that `callsubr` calls with `operand`.
++    #[inline]
++    fn subroutine(&self, operand: i32) -> Option<&'a [u8]> {
++        self.get(u32::try_from(operand.wrapping_add(self.bias)).ok()?)
++    }
++}
++
++impl<'a> Index<'a> {
++    /// The objects for [`Program`], if the object data is in the data.
++    /// FreeType corrects subroutine offsets that are not in order
++    /// ([`Index::ft_offsets_sorted`]); these objects do not.
++    pub fn objects(&self) -> Option<Objects<'a>> {
++        Objects::new(
++            self.data,
++            self.offsets_at,
++            usize::from(self.off_size),
++            self.count,
++        )
++    }
++}
++
++/// A charstring with what it needs and the limits of the engine.
++#[derive(Clone, Copy)]
++pub struct Program<'a, 'w, W> {
++    /// The charstring.
++    pub charstring: &'a [u8],
++    /// The Global Subrs.
++    pub global_subrs: Objects<'a>,
++    /// The Local Subrs.
++    pub local_subrs: Objects<'a>,
++    /// Whether it is a CFF2 charstring.
++    pub cff2: bool,
++    /// Whether the end of the data ends a CFF charstring or subroutine.
++    pub implicit_end: bool,
++    /// The operand stack size.
++    pub max_stack: usize,
++    /// The most nested subroutines.
++    pub max_calls: usize,
++    /// The most bytes to read, subroutines counted for each call.
++    pub max_bytes: usize,
++    /// The first `vsindex`.
++    pub vsindex: u32,
++    /// The columns of `blend`.
++    pub blend: &'w dyn Blend<W>,
++}
++
++/// What a run gives besides the path.
++#[derive(Clone, Copy, Debug)]
++pub struct Finished<V> {
++    /// The width operand, to add to `nominalWidthX`.
++    pub width: Option<V>,
++    /// The stems.
++    pub stems: usize,
++    /// Whether a CFF charstring ended without `endchar`.
++    pub implicit_end: bool,
++}
++
++#[inline]
++fn width_operand<V: Value>(args: &[V], operands: usize) -> Option<V> {
++    if args.len() > operands {
++        args.first().copied()
++    } else {
++        None
++    }
++}
++
++/// The number of bytes before the first that is not an operand of one byte
++/// (32 to 246).
++#[inline]
++fn small_operands(bytes: [u8; 8]) -> usize {
++    const ONES: u64 = 0x0101_0101_0101_0101;
++    const HIGH: u64 = 0x80 * ONES;
++    let word = u64::from_le_bytes(bytes);
++    let low = word & !HIGH;
++    // The high bit of each byte: at least 32, at least 247.
++    let from_32 = (low + (0x80 - 32) * ONES) | word;
++    let from_247 = (low + (0x80 - (247 - 128)) * ONES) & word;
++    let others = (!from_32 | from_247) & HIGH;
++    to_usize(others.trailing_zeros()) / 8
++}
++
++/// The rest of a charstring or subroutine.
++#[derive(Clone, Copy)]
++struct Code<'a> {
++    bytes: &'a [u8],
++    /// Whether a `return` was after the bytes.
++    returns: bool,
++}
++
++impl<W: Copy> Program<'_, '_, W> {
++    /// Interprets the charstring if it is plain. After `None` the sink has
++    /// got a part of the path. `stack` can hold anything; a charstring that
++    /// needs more is not plain.
++    #[inline]
++    #[allow(clippy::too_many_lines)]
++    pub fn run<V: Value<Weight = W>, S: Sink<V>, const N: usize>(
++        &self,
++        stack: &mut [V; N],
++        sink: &mut S,
++    ) -> Option<Finished<V>> {
++        let max_stack = self.max_stack.min(N);
++        let max_calls = self.max_calls.min(CALLS);
++        let mut calls = [Code {
++            bytes: &[],
++            returns: false,
++        }; CALLS];
++        let mut depth = 0usize;
++        let mut data = self.charstring;
++        let mut returns = false;
++        let mut bytes = self.max_bytes.checked_sub(data.len())?;
++        let mut len = 0usize;
++        // The operands from here are integers.
++        let mut integers = 0usize;
++        let (mut x, mut y) = (V::default(), V::default());
++        let mut width = None;
++        let mut have_width = self.cff2;
++        let mut stems = 0usize;
++        // No more stems: a path or a mask came.
++        let mut stems_done = false;
++        let mut implicit_end = false;
++        let mut vsindex = self.vsindex;
++        let mut vsindex_set = false;
++        let mut columns: Option<Columns<'_, W>> = None;
++        loop {
++            let Some((&op, rest)) = data.split_first() else {
++                if !(returns || self.cff2 || self.implicit_end) {
++                    return None;
++                }
++                if depth == 0 {
++                    implicit_end = !self.cff2;
++                    if len > 1 && !self.cff2 {
++                        return None;
++                    }
++                    if !have_width {
++                        width = width_operand(&stack[..len], 0);
++                    }
++                    break;
++                }
++                depth -= 1;
++                Code {
++                    bytes: data,
++                    returns,
++                } = calls[depth & (CALLS - 1)];
++                continue;
++            };
++            data = rest;
++            if op >= 32 || op == 28 {
++                let value = if (32..=246).contains(&op) {
++                    if V::RUNS
++                        && let Some(bytes) = rest.first_chunk::<8>()
++                        && let Some(slots) =
++                            stack.get_mut(len..).and_then(|s| s.first_chunk_mut::<9>())
++                    {
++                        let [first, slots @ ..] = slots;
++                        *first = V::integer(i32::from(op) - 139);
++                        *slots = bytes.map(|b| V::integer(i32::from(b) - 139));
++                        let more = small_operands(*bytes);
++                        len += 1 + more;
++                        if len > max_stack {
++                            return None;
++                        }
++                        data = rest.get(more..)?;
++                        continue;
++                    }
++                    V::integer(i32::from(op) - 139)
++                } else if op == 28 {
++                    let (&[a, b], rest) = data.split_first_chunk::<2>()?;
++                    data = rest;
++                    V::integer(i32::from(i16::from_be_bytes([a, b])))
++                } else if op == 255 {
++                    let (&number, rest) = data.split_first_chunk::<4>()?;
++                    data = rest;
++                    integers = len + 1;
++                    V::fixed(i32::from_be_bytes(number))
++                } else {
++                    let (&low, rest) = data.split_first()?;
++                    data = rest;
++                    // 247 to 250 are positive, 251 to 254 negative; which one
++                    // is hard to predict.
++                    let magnitude = ((i32::from(op) - 247) & 3) * 256 + i32::from(low) + 108;
++                    let sign = -i32::from(op >= 251);
++                    V::integer((magnitude ^ sign) - sign)
++                };
++                if len >= max_stack {
++                    return None;
++                }
++                *stack.get_mut(len)? = value;
++                len += 1;
++                continue;
++            }
++            let args = stack.get(..len)?;
++            match op {
++                // callsubr, callgsubr
++                10 | 29 => {
++                    if len <= integers || depth >= max_calls {
++                        return None;
++                    }
++                    len -= 1;
++                    let operand = args[len].to_integer();
++                    let subr = if op == 29 {
++                        self.global_subrs.subroutine(operand)?
++                    } else {
++                        self.local_subrs.subroutine(operand)?
++                    };
++                    bytes = bytes.checked_sub(subr.len() + 1)?;
++                    calls[depth & (CALLS - 1)] = Code {
++                        bytes: data,
++                        returns,
++                    };
++                    depth += 1;
++                    // A `return` at the end is taken with the end. If the byte
++                    // was a part of something else, that is not whole now and
++                    // the charstring is not plain.
++                    (data, returns) = match subr.split_last() {
++                        Some((&11, before)) if !self.cff2 => (before, true),
++                        _ => (subr, false),
++                    };
++                    continue;
++                }
++                // return
++                11 if !self.cff2 => {
++                    depth = depth.checked_sub(1)?;
++                    Code {
++                        bytes: data,
++                        returns,
++                    } = calls[depth & (CALLS - 1)];
++                    continue;
++                }
++                // endchar
++                14 if !self.cff2 => {
++                    if len > 1 {
++                        return None;
++                    }
++                    if !have_width {
++                        width = width_operand(args, 0);
++                    }
++                    break;
++                }
++                // rrcurveto
++                8 => {
++                    for curve in args.as_chunks::<6>().0 {
++                        (x, y) = relative_curve(curve, x, y, sink)?;
++                    }
++                }
++                // vhcurveto, hvcurveto
++                30 | 31 => {
++                    if len & 2 != 0 || len < 4 {
++                        return None;
++                    }
++                    let last = if len & 1 == 1 {
++                        args[len - 1]
++                    } else {
++                        V::default()
++                    };
++                    let mut horizontal = op == 31;
++                    let mut left = len / 4;
++                    for &[a, b, c, d] in args.as_chunks::<4>().0 {
++                        left -= 1;
++                        let last = if left == 0 { last } else { V::default() };
++                        if horizontal {
++                            let x1 = x.plus(a);
++                            let x2 = x1.plus(b);
++                            let y2 = y.plus(c);
++                            let end = (x2.plus(last), y2.plus(d));
++                            sink.curve_to([x1, y, x2, y2, end.0, end.1]);
++                            (x, y) = end;
++                        } else {
++                            let y1 = y.plus(a);
++                            let x2 = x.plus(b);
++                            let y2 = y1.plus(c);
++                            let end = (x2.plus(d), y2.plus(last));
++                            sink.curve_to([x, y1, x2, y2, end.0, end.1]);
++                            (x, y) = end;
++                        }
++                        horizontal = !horizontal;
++                    }
++                }
++                // vvcurveto, hhcurveto
++                26 | 27 => {
++                    if len & 2 != 0 || len < 4 {
++                        return None;
++                    }
++                    let (cross, curves) = args.split_at(len & 1);
++                    let mut cross = cross.first().copied().unwrap_or_default();
++                    for &[a, b, c, d] in curves.as_chunks::<4>().0 {
++                        if op == 26 {
++                            let x1 = x.plus(cross);
++                            let y1 = y.plus(a);
++                            let x2 = x1.plus(b);
++                            let y2 = y1.plus(c);
++                            sink.curve_to([x1, y1, x2, y2, x2, y2.plus(d)]);
++                            (x, y) = (x2, y2.plus(d));
++                        } else {
++                            let x1 = x.plus(a);
++                            let y1 = y.plus(cross);
++                            let x2 = x1.plus(b);
++                            let y2 = y1.plus(c);
++                            sink.curve_to([x1, y1, x2, y2, x2.plus(d), y2]);
++                            (x, y) = (x2.plus(d), y2);
++                        }
++                        cross = V::default();
++                    }
++                }
++                // hlineto, vlineto
++                6 | 7 => {
++                    let mut horizontal = op == 6;
++                    for &d in args {
++                        if horizontal {
++                            x = x.plus(d);
++                        } else {
++                            y = y.plus(d);
++                        }
++                        horizontal = !horizontal;
++                        sink.line_to(x, y);
++                    }
++                }
++                // rlineto
++                5 => {
++                    if len & 1 != 0 {
++                        return None;
++                    }
++                    (x, y) = lines(args, x, y, sink);
++                }
++                // rcurveline
++                24 => {
++                    if len < 8 || len % 6 != 2 {
++                        return None;
++                    }
++                    let (curves, line) = args.split_at(len - 2);
++                    for curve in curves.as_chunks::<6>().0 {
++                        (x, y) = relative_curve(curve, x, y, sink)?;
++                    }
++                    (x, y) = lines(line, x, y, sink);
++                }
++                // rlinecurve
++                25 => {
++                    if len < 8 || len & 1 != 0 {
++                        return None;
++                    }
++                    let (before, curve) = args.split_at(len - 6);
++                    (x, y) = lines(before, x, y, sink);
++                    (x, y) = relative_curve(curve, x, y, sink)?;
++                }
++                // rmoveto, hmoveto, vmoveto
++                21 | 22 | 4 => {
++                    let operands = if op == 21 { 2 } else { 1 };
++                    if len < operands || stems > MAX_HINTS {
++                        return None;
++                    }
++                    if !have_width {
++                        width = width_operand(args, operands);
++                        have_width = true;
++                    }
++                    stems_done = true;
++                    let top = args[len - 1];
++                    match op {
++                        21 => {
++                            x = x.plus(args[len - 2]);
++                            y = y.plus(top);
++                        }
++                        22 => x = x.plus(top),
++                        _ => y = y.plus(top),
++                    }
++                    sink.move_to(x, y);
++                }
++                // hstem, vstem, hstemhm, vstemhm, hintmask, cntrmask
++                1 | 3 | 18 | 23 | 19 | 20 => {
++                    if stems_done && (len > 1 || op != 19 && op != 20) {
++                        return None;
++                    }
++                    if len & 1 == 1 && !have_width {
++                        width = args.first().copied();
++                    }
++                    have_width = true;
++                    stems += len / 2;
++                    if op == 19 || op == 20 {
++                        if stems > MAX_HINTS {
++                            return None;
++                        }
++                        stems_done = true;
++                        data = data.get(stems.div_ceil(8)..)?;
++                    }
++                }
++                // vsindex
++                15 if self.cff2 => {
++                    if columns.is_some() || vsindex_set || len <= integers {
++                        return None;
++                    }
++                    vsindex = u32::try_from(args[len - 1].to_integer()).ok()?;
++                    vsindex_set = true;
++                }
++                // blend
++                16 if self.cff2 => {
++                    if len <= integers {
++                        return None;
++                    }
++                    let Columns { regions, weights } = match columns {
++                        Some(columns) => columns,
++                        None => *columns.insert(self.blend.columns(vsindex)?),
++                    };
++                    let values = usize::try_from(args[len - 1].to_integer()).ok()?;
++                    len -= 1;
++                    let start = len.checked_sub(values.checked_mul(regions + 1)?)?;
++                    if !weights.is_empty() {
++                        let (values, deltas) =
++                            stack.get_mut(start..len)?.split_at_mut_checked(values)?;
++                        for (value, deltas) in values.iter_mut().zip(deltas.chunks_exact(regions)) {
++                            *value = value.blended(weights, deltas);
++                        }
++                    }
++                    len = start + values;
++                    integers = len;
++                    continue;
++                }
++                12 => {
++                    let (&op, rest) = data.split_first()?;
++                    data = rest;
++                    (x, y) = flex(op, args, x, y, sink)?;
++                }
++                _ => return None,
++            }
++            len = 0;
++            integers = 0;
++        }
++        Some(Finished {
++            width,
++            stems,
++            implicit_end,
++        })
++    }
++}
++
++#[inline]
++fn lines<V: Value, S: Sink<V>>(args: &[V], mut x: V, mut y: V, sink: &mut S) -> (V, V) {
++    for &[dx, dy] in args.as_chunks::<2>().0 {
++        x = x.plus(dx);
++        y = y.plus(dy);
++        sink.line_to(x, y);
++    }
++    (x, y)
++}
++
++/// The curve of six relative operands. `None` for another number.
++#[inline]
++fn relative_curve<V: Value, S: Sink<V>>(curve: &[V], x: V, y: V, sink: &mut S) -> Option<(V, V)> {
++    let &[a, b, c, d, e, f] = curve else {
++        return None;
++    };
++    let (x1, y1) = (x.plus(a), y.plus(b));
++    let (x2, y2) = (x1.plus(c), y1.plus(d));
++    let (x3, y3) = (x2.plus(e), y2.plus(f));
++    sink.curve_to([x1, y1, x2, y2, x3, y3]);
++    Some((x3, y3))
++}
++
++/// `hflex`, `flex` and `hflex1`; no other two-byte operator is plain.
++fn flex<V: Value, S: Sink<V>>(op: u8, args: &[V], x: V, y: V, sink: &mut S) -> Option<(V, V)> {
++    let zero = V::default();
++    // The deltas of six points; the last y of the first and third is that
++    // of the start.
++    let (deltas, level) = match (op, args) {
++        (34, &[a, b, c, d, e, f, g]) => ([a, zero, b, c, d, zero, e, zero, f, zero, g, zero], true),
++        (35, &[a, b, c, d, e, f, g, h, i, j, k, l, _]) => {
++            ([a, b, c, d, e, f, g, h, i, j, k, l], false)
++        }
++        (36, &[a, b, c, d, e, f, g, h, i]) => ([a, b, c, d, e, zero, f, zero, g, h, i, zero], true),
++        _ => return None,
++    };
++    let mut points = [zero; 12];
++    let (mut px, mut py) = (x, y);
++    for (point, delta) in points
++        .as_chunks_mut::<2>()
++        .0
++        .iter_mut()
++        .zip(deltas.as_chunks::<2>().0)
++    {
++        px = px.plus(delta[0]);
++        py = py.plus(delta[1]);
++        point[0] = px;
++        point[1] = py;
++    }
++    if level {
++        points[11] = y;
++        if op == 34 {
++            points[9] = y;
++        }
++    }
++    let [a, b, c, d, e, f, g, h, i, j, k, l] = points;
++    sink.curve_to([a, b, c, d, e, f]);
++    sink.curve_to([g, h, i, j, k, l]);
++    Some((k, l))
++}
+diff --git a/crates/sofel-read/src/cff/mod.rs b/crates/sofel-read/src/cff/mod.rs
+--- a/crates/sofel-read/src/cff/mod.rs
++++ b/crates/sofel-read/src/cff/mod.rs
+@@ -28,6 +28,8 @@
+ pub mod hb;
+ mod hint;
+ mod index;
++#[doc(hidden)]
++pub mod plain;
+ mod random_check;
+ 
+ pub use blend::FtBlend;
+diff --git a/crates/sofel-read/src/cff/index.rs b/crates/sofel-read/src/cff/index.rs
+--- a/crates/sofel-read/src/cff/index.rs
++++ b/crates/sofel-read/src/cff/index.rs
+@@ -10,11 +10,11 @@
+ #[derive(Clone, Copy, Debug)]
+ pub struct Index<'a> {
+     /// From the start of the INDEX to the end of the data given.
+-    data: &'a [u8],
+-    count: u32,
+-    off_size: u8,
++    pub(super) data: &'a [u8],
++    pub(super) count: u32,
++    pub(super) off_size: u8,
+     /// Where offset 0 starts: after the count and the offset size.
+-    offsets_at: usize,
++    pub(super) offsets_at: usize,
+ }
+ 
+ impl Index<'static> {
+diff --git a/crates/sofel-font/src/cff.rs b/crates/sofel-font/src/cff.rs
+--- a/crates/sofel-font/src/cff.rs
++++ b/crates/sofel-font/src/cff.rs
+@@ -21,6 +21,7 @@
+ use sofel_read::cff::dict::{
+     BlendWeights, DictError, FontDict, FontMatrix, NO_SID, PrivateDict, TopDict,
+ };
++use sofel_read::cff::plain;
+ use sofel_read::cff::{
+     self, Charset, CharsetIndex, Encoding, FdSelect, FtBlend, Header, Index, Version, ft,
+ };
+@@ -1195,6 +1196,35 @@
+     fd_lookup: FdLookup<'a>,
+     subfonts: Vec<Option<Subfont<'a>>>,
+     cached_ft_coords: Vec<i32>,
++    plain: Option<PlainCff<'a>>,
++}
++
++#[derive(Clone, Debug)]
++struct PlainCff<'a> {
++    char_strings: plain::Objects<'a>,
++    global_subrs: plain::Objects<'a>,
++    local_subrs: Vec<Option<plain::Objects<'a>>>,
++}
++
++impl<'a> PlainCff<'a> {
++    fn new(cff: &Cff<'a>, subfonts: &[Option<Subfont<'a>>]) -> Option<Self> {
++        if cff.version() != Version::Cff || cff.top.charstring_type == 1 {
++            return None;
++        }
++        let (global_subrs, sorted) = cff.global_subrs();
++        Some(Self {
++            char_strings: cff.char_strings().objects()?,
++            global_subrs: global_subrs.objects().filter(|_| sorted)?,
++            local_subrs: subfonts
++                .iter()
++                .map(|subfont| {
++                    let subfont = subfont.as_ref()?;
++                    let sorted = cff.local_subrs_sorted(subfont.fd);
++                    subfont.local_subrs.objects().filter(|_| sorted)
++                })
++                .collect(),
++        })
++    }
+ }
+ 
+ impl<'a> CffAccel<'a> {
+@@ -1211,6 +1241,7 @@
+             subfonts.push(cff.subfont_of_with_blend(fd, blend));
+         }
+         Self {
++            plain: PlainCff::new(&cff, &subfonts),
+             fd_lookup: FdLookup::build(&cff),
+             cff,
+             subfonts,
+@@ -1240,6 +1271,32 @@
+     #[inline]
+     pub fn cached_ft_coords(&self) -> &[i32] {
+         &self.cached_ft_coords
++    }
++
++    /// A bounded short interpreter for ordinary CFF1 Type 2 charstrings.
++    #[doc(hidden)]
++    pub fn plain(&self, glyph: GlyphId) -> Option<(plain::Program<'a, '_, i32>, &Subfont<'a>)> {
++        if glyph.0 >= self.cff.num_glyphs() {
++            return None;
++        }
++        let plain = self.plain.as_ref()?;
++        let fd = to_usize(self.fd_lookup.fd(glyph.0));
++        let subfont = self.subfonts.get(fd)?.as_ref()?;
++        Some((
++            plain::Program {
++                charstring: plain.char_strings.get(glyph.0)?,
++                global_subrs: plain.global_subrs,
++                local_subrs: (*plain.local_subrs.get(fd)?)?,
++                cff2: false,
++                implicit_end: true,
++                max_stack: 48,
++                max_calls: 16,
++                max_bytes: 1_000_000,
++                vsindex: 0,
++                blend: &(),
++            },
++            subfont,
++        ))
+     }
+ 
+     /// Pre-resolved subfont of `glyph`, matching [`Cff::subfont_with_blend`].
+diff --git a/crates/sofel-outline/src/cff.rs b/crates/sofel-outline/src/cff.rs
+--- a/crates/sofel-outline/src/cff.rs
++++ b/crates/sofel-outline/src/cff.rs
+@@ -13,6 +13,7 @@
+ use alloc::vec::Vec;
+ 
+ use sofel_font::read::GlyphId;
++use sofel_font::read::cff::plain;
+ use sofel_font::read::cff::charstring::{
+     self, CharStringError, Context, DarkeningRecorder, HintMapSnapshot, PathSink, RecordedPathOp,
+ };
+@@ -399,6 +400,9 @@
+     if glyph.0 >= cff.num_glyphs() {
+         return Err(OutlineError::InvalidGlyphIndex);
+     }
++    if let Some(info) = load_plain(accel, glyph, scale, s) {
++        return Ok(info);
++    }
+     let instance = font.instance(location);
+     let blend = instance.ft_blend_weights(cff);
+     let sub = accel
+@@ -425,6 +429,9 @@
+     let cff = accel.cff();
+     if glyph.0 >= cff.num_glyphs() {
+         return Err(OutlineError::InvalidGlyphIndex);
++    }
++    if let Some(info) = draw_plain::<P, COMPUTE_CBOX>(accel, glyph, scale, s, pen) {
++        return Ok(info);
+     }
+     let instance = font.instance(location);
+     let blend = instance.ft_blend_weights(cff);
+@@ -607,6 +614,436 @@
+         // initialRandomSeed; it restarts at every draw (ADR 0021).
+         random_seed: ft::low32(p.initial_random_seed.cast_unsigned()),
+         scale: 0x400,
++    }
++}
++
++/// Work area of the short charstring interpreter.
++#[derive(Clone, Debug)]
++pub(crate) struct PlainWork {
++    stack: [i32; plain::STACK],
++    points: Tape<Point>,
++    steps: Tape<Step>,
++}
++
++/// A list that is written without moving its elements out of registers:
++/// the first `len` of `items`, which only grows.
++#[derive(Clone, Debug, Default)]
++struct Tape<T> {
++    items: Vec<T>,
++    len: usize,
++}
++
++impl<T: Copy + Default> Tape<T> {
++    #[inline]
++    fn push<const N: usize>(&mut self, values: [T; N]) {
++        let end = self.len.saturating_add(N);
++        if end > self.items.len() {
++            self.grow();
++        }
++        if let Some(to) = self
++            .items
++            .get_mut(self.len..)
++            .and_then(|items| items.first_chunk_mut::<N>())
++        {
++            *to = values;
++            self.len = end;
++        }
++    }
++
++    /// Room for more elements, up to about the number of points that an
++    /// outline can have (sofel ADR 0179): what is pushed after that is lost,
++    /// and [`draw_plain`] leaves such a glyph to the full interpreter.
++    #[cold]
++    #[inline(never)]
++    fn grow(&mut self) {
++        if self.items.len() >= outline_limits::MAX_POINTS {
++            return;
++        }
++        let len = self.items.len().saturating_mul(2).saturating_add(256);
++        self.items.resize(len, T::default());
++    }
++
++    #[inline]
++    fn as_slice(&self) -> &[T] {
++        self.items.get(..self.len).unwrap_or(&[])
++    }
++
++    #[inline]
++    fn as_mut_slice(&mut self) -> &mut [T] {
++        self.items.get_mut(..self.len).unwrap_or(&mut [])
++    }
++}
++
++impl Default for PlainWork {
++    fn default() -> Self {
++        PlainWork {
++            stack: [0; plain::STACK],
++            points: Tape::default(),
++            steps: Tape::default(),
++        }
++    }
++}
++
++/// The calls to the pen, which take their points from
++/// [`PlainWork::points`].
++#[derive(Clone, Copy, Debug, Default)]
++enum Step {
++    #[default]
++    Line,
++    Cubic,
++    /// The end of a contour.
++    Close,
++    /// The end of a contour after a line to its first point.
++    CloseWithLine,
++}
++
++/// The path of a [`plain::Program`] as [`DirectCffPenSink`] draws it.
++struct PlainPath<'s> {
++    points: &'s mut Tape<Point>,
++    steps: &'s mut Tape<Step>,
++    contours: usize,
++    /// Where the open contour starts in `points`; past the end if it has no
++    /// point yet.
++    first: usize,
++    first_step: usize,
++    /// The start of the contour and the current point in device space
++    /// (`cf2_glyphpath_hintPoint` with the scale 0x400).
++    start: (i32, i32),
++    device: (i32, i32),
++}
++
++/// `FT_MulFix (v, 0x400)`.
++#[inline]
++#[allow(clippy::cast_possible_truncation, clippy::arithmetic_side_effects)]
++fn device(v: i32) -> i32 {
++    ((i64::from(v) + 32 + i64::from(v >> 31)) >> 6) as i32
++}
++
++impl PlainPath<'_> {
++    #[inline]
++    fn begin(&mut self) {
++        if self.first == self.points.len {
++            self.points.push([point(self.start)]);
++        }
++    }
++
++    #[inline]
++    fn close(&mut self) {
++        let Some(&first) = self.points.as_slice().get(self.first) else {
++            return;
++        };
++        if self.device != self.start {
++            self.points.push([point(self.start)]);
++            self.steps.push([Step::Line]);
++        }
++        let last = self.points.as_slice().last().copied().unwrap_or(first);
++        if let Some([Step::Line]) = self.steps.as_slice().get(self.first_step..)
++            && last == first
++        {
++            // `cf2_builder` drops a contour of one line that goes nowhere.
++            self.points.len = self.first;
++            self.steps.len = self.first_step;
++            return;
++        }
++        self.steps.push([if last == first {
++            Step::Close
++        } else {
++            Step::CloseWithLine
++        }]);
++        self.contours = self.contours.saturating_add(1);
++        self.first = self.points.len;
++        self.first_step = self.steps.len;
++    }
++}
++
++impl plain::Sink<i32> for PlainPath<'_> {
++    #[inline]
++    fn move_to(&mut self, x: i32, y: i32) {
++        self.close();
++        self.start = (device(x), device(y));
++        self.device = self.start;
++    }
++
++    #[inline(always)]
++    fn line_to(&mut self, x: i32, y: i32) {
++        let to = (device(x), device(y));
++        if to != self.device {
++            self.begin();
++            self.device = to;
++            self.points.push([point(to)]);
++            self.steps.push([Step::Line]);
++        }
++    }
++
++    #[inline(always)]
++    fn curve_to(&mut self, [x1, y1, x2, y2, x3, y3]: [i32; 6]) {
++        self.begin();
++        self.device = (device(x3), device(y3));
++        self.points.push([
++            point((device(x1), device(y1))),
++            point((device(x2), device(y2))),
++            point(self.device),
++        ]);
++        self.steps.push([Step::Cubic]);
++    }
++}
++
++/// The outline of a plain charstring.
++struct PlainOutline<'s> {
++    points: &'s [Point],
++    steps: &'s [Step],
++    contours: usize,
++    slot: (i32, sofel_font::CffMatrix, (i64, i64)),
++}
++
++/// Reads a glyph whose charstring is plain. `None` for others, and for
++/// outlines near the limits.
++fn plain_outline<'s>(
++    accel: &CffAccel<'_>,
++    glyph: GlyphId,
++    scale: Scale,
++    work: &'s mut PlainWork,
++) -> Option<PlainOutline<'s>> {
++    let (program, sub) = accel.plain(glyph)?;
++    let PlainWork {
++        stack,
++        points,
++        steps,
++    } = work;
++    points.len = 0;
++    steps.len = 0;
++    let mut path = PlainPath {
++        points,
++        steps,
++        contours: 0,
++        first: 0,
++        first_step: 0,
++        start: (0, 0),
++        device: (0, 0),
++    };
++    let finished = program.run(stack, &mut path)?;
++    path.close();
++    let contours = path.contours;
++    let (points, steps) = (points.as_mut_slice(), steps.as_slice());
++    // The builder also counts points that it drops: at most two for each
++    // contour, and a contour with no point left has none here.
++    if points.len() > outline_limits::MAX_POINTS / 2 || contours > outline_limits::MAX_CONTOURS / 2
++    {
++        return None;
++    }
++    let m = sub.matrix;
++    let (x_scale, y_scale, force) = cff_scales(accel.cff(), m, scale);
++    let apply_scale = force || matches!(scale, Scale::Scaled { .. });
++    transform(points, &m, apply_scale.then_some((x_scale, y_scale)));
++    let private = &sub.private;
++    let width = finished.width.map_or_else(
++        || int_to_fixed(private.default_width_x),
++        |width| width.wrapping_add(int_to_fixed(private.nominal_width_x)),
++    );
++    Some(PlainOutline {
++        points,
++        steps,
++        contours,
++        slot: (width, m, (x_scale, y_scale)),
++    })
++}
++
++/// Draws a glyph whose charstring is plain. `None` before anything was
++/// drawn for others.
++fn draw_plain<P: Pen, const COMPUTE_CBOX: bool>(
++    accel: &CffAccel<'_>,
++    glyph: GlyphId,
++    scale: Scale,
++    s: &mut Scratch,
++    pen: &mut P,
++) -> Option<OutlineInfo> {
++    let outline = plain_outline(accel, glyph, scale, &mut s.plain)?;
++    let cbox = if COMPUTE_CBOX {
++        control_box(outline.points)
++    } else {
++        CBox::default()
++    };
++    replay(outline.points, outline.steps, pen);
++    s.limit = None;
++    s.cff_slot = Some(outline.slot);
++    Some(OutlineInfo {
++        overlap: false,
++        cbox,
++    })
++}
++
++/// Loads a glyph whose charstring is plain into the point arrays, as
++/// [`Builder`] does. `None` for others; the scratch is cleared then.
++fn load_plain(
++    accel: &CffAccel<'_>,
++    glyph: GlyphId,
++    scale: Scale,
++    s: &mut Scratch,
++) -> Option<OutlineInfo> {
++    s.clear();
++    let outline = plain_outline(accel, glyph, scale, &mut s.plain)?;
++    let slot = outline.slot;
++    if fill(&outline, &mut s.points, &mut s.tags, &mut s.ends).is_none() {
++        s.clear();
++        return None;
++    }
++    s.cff_slot = Some(slot);
++    Some(OutlineInfo {
++        overlap: false,
++        cbox: if s.points.is_empty() {
++            CBox::default()
++        } else {
++            control_box(&s.points)
++        },
++    })
++}
++
++/// The points, their tags and the last point of each contour. `None` where
++/// [`Builder::close_contour`] could drop more than one point of a contour:
++/// it runs again for a contour that is over when no path follows a
++/// `rmoveto`.
++#[allow(clippy::arithmetic_side_effects)] // Counts of at most MAX_POINTS.
++fn fill(
++    outline: &PlainOutline<'_>,
++    points: &mut Vec<Point>,
++    tags: &mut Vec<u8>,
++    ends: &mut Vec<usize>,
++) -> Option<()> {
++    points.reserve(outline.points.len());
++    tags.reserve(outline.points.len());
++    ends.reserve(outline.contours);
++    // Where the contour starts in the outline.
++    let mut first = 0;
++    let mut open = false;
++    let mut at = 0;
++    for step in outline.steps {
++        if !open {
++            open = true;
++            first = at;
++            at += 1;
++            tags.push(TAG_ON);
++        }
++        match step {
++            Step::Line => {
++                at += 1;
++                tags.push(TAG_ON);
++            }
++            Step::Cubic => {
++                at += 3;
++                tags.extend_from_slice(&[TAG_CUBIC, TAG_CUBIC, TAG_ON]);
++            }
++            Step::Close | Step::CloseWithLine => {
++                let mut contour = outline.points.get(first..at)?;
++                if let Step::Close = step {
++                    // The last point is the first.
++                    contour = contour.split_last()?.1;
++                    tags.pop();
++                    if tags.last() == Some(&TAG_ON) && contour.last() == contour.first() {
++                        return None;
++                    }
++                }
++                points.extend_from_slice(contour);
++                ends.push(points.len().wrapping_sub(1));
++                open = false;
++            }
++        }
++    }
++    Some(())
++}
++
++/// `cf2_intToFixed` of an `FT_Pos`.
++fn int_to_fixed(v: i64) -> i32 {
++    ft::to_i32(v).wrapping_shl(16)
++}
++
++/// [`mul_fix`] by a factor that fits.
++#[inline]
++#[allow(clippy::cast_possible_truncation, clippy::arithmetic_side_effects)]
++fn mul_fix_32(a: i32, b: i32) -> i32 {
++    let product = i64::from(a) * i64::from(b);
++    ((product + 0x8000 + (product >> 63)) >> 16) as i32
++}
++
++/// The FontMatrix, its offset, then the scale.
++fn transform(points: &mut [Point], m: &sofel_font::CffMatrix, scale: Option<(i64, i64)>) {
++    if !m.is_identity() {
++        let [xx, yx, xy, yy] = m.m;
++        for p in &mut *points {
++            *p = Point {
++                x: mul_fix(p.x, xx).wrapping_add(mul_fix(p.y, xy)),
++                y: mul_fix(p.x, yx).wrapping_add(mul_fix(p.y, yy)),
++            };
++        }
++    }
++    let offset = (ft::to_i32(m.offset.0), ft::to_i32(m.offset.1));
++    if offset != (0, 0) {
++        for p in &mut *points {
++            p.x = p.x.wrapping_add(offset.0);
++            p.y = p.y.wrapping_add(offset.1);
++        }
++    }
++    let Some((x, y)) = scale else {
++        return;
++    };
++    if let (Ok(x), Ok(y)) = (i32::try_from(x), i32::try_from(y)) {
++        for p in points {
++            *p = Point {
++                x: mul_fix_32(p.x, x),
++                y: mul_fix_32(p.y, y),
++            };
++        }
++    } else {
++        for p in points {
++            *p = Point {
++                x: mul_fix(p.x, x),
++                y: mul_fix(p.y, y),
++            };
++        }
++    }
++}
++
++/// Calls the pen for each step.
++fn replay<P: Pen>(points: &[Point], steps: &[Step], pen: &mut P) {
++    let mut rest = points;
++    let mut first = None;
++    for step in steps {
++        let start = match first {
++            Some(start) => start,
++            None => {
++                let Some((&start, after)) = rest.split_first() else {
++                    return;
++                };
++                rest = after;
++                first = Some(start);
++                pen.move_to(start);
++                start
++            }
++        };
++        match step {
++            Step::Line => {
++                let Some((&to, after)) = rest.split_first() else {
++                    return;
++                };
++                rest = after;
++                pen.line_to(to);
++            }
++            Step::Cubic => {
++                let Some((&[a, b, to], after)) = rest.split_first_chunk::<3>() else {
++                    return;
++                };
++                rest = after;
++                pen.cubic_to(a, b, to);
++            }
++            Step::Close => {
++                pen.close();
++                first = None;
++            }
++            Step::CloseWithLine => {
++                pen.line_to(start);
++                pen.close();
++                first = None;
++            }
++        }
+     }
+ }
+ 
+diff --git a/crates/sofel-outline/src/lib.rs b/crates/sofel-outline/src/lib.rs
+--- a/crates/sofel-outline/src/lib.rs
++++ b/crates/sofel-outline/src/lib.rs
+@@ -260,6 +260,7 @@
+     limit: Option<Limit>,
+     /// The work area of the Type 2 charstring decoder (ADR 0021).
+     cff: Work,
++    plain: cff::PlainWork,
+     /// The stems and hint maps of the CFF hinter (sofel ADR 0064), made
+     /// at the first hinted CFF load.
+     cff_hints: Option<alloc::boxed::Box<sofel_font::read::cff::charstring::HintWork>>,
+diff --git a/crates/sofel-outline/tests/cff.rs b/crates/sofel-outline/tests/cff.rs
+--- a/crates/sofel-outline/tests/cff.rs
++++ b/crates/sofel-outline/tests/cff.rs
+@@ -645,3 +645,102 @@
+     charstring::replay_darkened_ops(&tape.ops, &tape.maps, &reversed, &mut replay_sink).unwrap();
+     assert_eq!(replay_sink.0, ref_sink.0);
+ }
++
++/// The short interpreter loads the points that the full one does, which
++/// `load_bare_cff` always takes: also for contours that end where they
++/// started, more than once, and for moves without a path.
++#[test]
++fn adr0339_plain_charstrings_match_full_interpreter() {
++    let mut seed = 0x2545_F491u32;
++    let mut next = |n: u32| {
++        seed ^= seed << 13;
++        seed ^= seed >> 17;
++        seed ^= seed << 5;
++        (seed >> 8) % n
++    };
++    // Mostly steps of 0 and ±1 unit, some of a part of a unit.
++    let number = |next: &mut dyn FnMut(u32) -> u32| match next(6) {
++        0 => F(next(0x1_0000) as i32 - 0x8000),
++        1 => I(0),
++        _ => I(next(3) as i32 - 1),
++    };
++    let mut glyphs = Vec::new();
++    for _ in 0..4000 {
++        let mut cs = Vec::new();
++        for _ in 0..=next(4) {
++            cs.extend([number(&mut next), number(&mut next), Op(21)]);
++            for _ in 0..next(5) {
++                if next(4) == 0 {
++                    cs.extend((0..6).map(|_| number(&mut next)));
++                    cs.push(Op(8));
++                } else {
++                    cs.extend([number(&mut next), number(&mut next), Op(5)]);
++                }
++            }
++        }
++        cs.push(Op(14));
++        glyphs.push(charstring(&cs));
++    }
++    let (mut a, mut b) = (Scratch::default(), Scratch::default());
++    let half = Scale::Scaled {
++        x: Fixed(0x8000),
++        y: Fixed(0x1_8000),
++    };
++    let mut points = 0;
++    // The ISOAdobe charset has 229 glyphs.
++    for glyphs in glyphs.chunks(200) {
++        let table = cff1(&Cff1Spec::new(glyphs.to_vec()));
++        let bytes = otto_font(200, vec![(b"CFF ", table.clone())]);
++        let font = Font::new(&bytes, 0).unwrap();
++        let outlines = Outlines::new(font.default_instance());
++        let bare = sofel_font::Cff::from_bare(&table, 0).unwrap();
++        for g in 0..200 {
++            for scale in [Scale::Unscaled, half] {
++                let ours = outlines.load(GlyphId(g), scale, &mut a);
++                let full = sofel_outline::load_bare_cff(&bare, GlyphId(g), scale, &mut b);
++                assert_eq!(ours, full, "glyph {g}");
++                assert_eq!(a.points(), b.points(), "glyph {g}");
++                assert_eq!(a.point_tags(), b.point_tags(), "glyph {g}");
++                assert_eq!(a.contour_ends(), b.contour_ends(), "glyph {g}");
++                points += a.points().len();
++                let mut fast_commands = Vec::new();
++                let mut full_commands = Vec::new();
++                let fast_draw = outlines.draw(GlyphId(g), scale, &mut a, &mut FnPen(|c| fast_commands.push(c)));
++                let full_draw = sofel_outline::draw_bare_cff(&bare, GlyphId(g), scale, &mut b, &mut FnPen(|c| full_commands.push(c)));
++                assert_eq!(fast_draw, full_draw, "draw glyph {g}");
++                assert_eq!(fast_commands, full_commands, "commands glyph {g}");
++
++            }
++        }
++    }
++    assert!(points > 10_000);
++}
++
++#[test]
++fn adr0339_invalid_and_unsupported_fall_back() {
++    let glyphs = vec![
++        charstring(&[Op(14)]),
++        charstring(&[Op(21)]),
++        charstring(&[I(0), I(0), Op(21), Op(0x0C17), I(1000), Op(0x0C18), Op(6), Op(14)]),
++        charstring(&[I(0), I(0), Op(21), I(10), Op(6), Op(14)]),
++    ];
++    let table = cff1(&Cff1Spec::new(glyphs));
++    let bytes = otto_font(4, vec![(b"CFF ", table.clone())]);
++    let font = Font::new(&bytes, 0).unwrap();
++    let outlines = Outlines::new(font.default_instance());
++    let bare = sofel_font::Cff::from_bare(&table, 0).unwrap();
++    let (mut fast, mut full) = (Scratch::default(), Scratch::default());
++    for g in 0..4 {
++        let glyph = GlyphId(g);
++        let a = outlines.load(glyph, Scale::Unscaled, &mut fast);
++        let b = sofel_outline::load_bare_cff(&bare, glyph, Scale::Unscaled, &mut full);
++        assert_eq!(a, b, "load {g}");
++        assert_eq!(fast.points(), full.points(), "points {g}");
++        let mut a_commands = Vec::new();
++        let mut b_commands = Vec::new();
++        let a = outlines.draw(glyph, Scale::Unscaled, &mut fast, &mut FnPen(|c| a_commands.push(c)));
++        let b = sofel_outline::draw_bare_cff(&bare, glyph, Scale::Unscaled, &mut full, &mut FnPen(|c| b_commands.push(c)));
++        assert_eq!(a, b, "draw {g}");
++        assert_eq!(a_commands, b_commands, "commands {g}");
++    }
++}
+diff --git a/crates/sofel-glyph-render/tests/adr0339_cff1_pixels.rs b/crates/sofel-glyph-render/tests/adr0339_cff1_pixels.rs
+new file mode 100644
+--- /dev/null
++++ b/crates/sofel-glyph-render/tests/adr0339_cff1_pixels.rs
+@@ -0,0 +1,36 @@
++//! Exact real CFF1 pixel comparison against the existing full interpreter.
++use sofel_font::read::{GlyphId, Tag};
++use sofel_font::{Cff, Font};
++use sofel_glyph_render::render_loaded;
++use sofel_outline::{Outlines, Scale, Scratch};
++use sofel_raster::Rasterizer;
++
++#[test]
++fn adr0339_source_sans_exact_pixels() {
++    let data = std::env::var("SOFEL_TESTDATA").expect("SOFEL_TESTDATA");
++    let path = format!("{data}/harfbuzz/test/subset/data/fonts/SourceSansPro-Regular.otf");
++    let bytes = std::fs::read(path).unwrap();
++    let font = Font::new(&bytes, 0).unwrap();
++    let cff = Cff::from_bare(font.table(Tag::new(b"CFF ")).unwrap(), 0).unwrap();
++    let outlines = Outlines::new(font.default_instance());
++    let (mut fast, mut full) = (Scratch::default(), Scratch::default());
++    let (mut r_fast, mut r_full) = (Rasterizer::new(), Rasterizer::new());
++    let mut checked = 0usize;
++    for ppem in [32u16, 96] {
++        let scale = Scale::pixels(&font, ppem, ppem);
++        for g in 0..cff.num_glyphs() {
++            let glyph = GlyphId(g);
++            let a = outlines.load(glyph, scale, &mut fast);
++            let b = sofel_outline::load_bare_cff(&cff, glyph, scale, &mut full);
++            assert_eq!(a, b, "load gid={g} ppem={ppem}");
++            if let (Ok(a), Ok(b)) = (a, b) {
++                let a = render_loaded(a, ppem, &mut fast, &mut r_fast);
++                let b = render_loaded(b, ppem, &mut full, &mut r_full);
++                assert_eq!(a, b, "bitmap gid={g} ppem={ppem}");
++            }
++            checked += 1;
++        }
++    }
++    eprintln!("adr0339_exact_pixels={checked}");
++    assert!(checked > 1000);
++}

@@ -1,0 +1,589 @@
+--- a/docs/research/2026-12-06-diverse-char-rendering/src/main.rs
++++ b/docs/research/2026-12-06-diverse-char-rendering/src/main.rs
+@@ -3570,8 +3570,14 @@
+ }
+ 
+ // This reruns only a mismatching line and is never called by timed benchmark modes.
+-fn diagnose_sofel_glyphs(corpus: &Corpus, run: &StringRun, ppem: u16) -> Option<Vec<ffi::GlyphTrace>> {
+-    if run.mode != WorkloadMode::GrayUnhinted { return None; }
++fn diagnose_sofel_glyphs(
++    corpus: &Corpus,
++    run: &StringRun,
++    ppem: u16,
++) -> Option<Vec<ffi::GlyphTrace>> {
++    if run.mode != WorkloadMode::GrayUnhinted {
++        return None;
++    }
+     let lf = corpus.faces.get(run.face_idx)?;
+     let mut ub = UnicodeBuffer::new();
+     ub.push_utf8(run.text.as_bytes(), 0, None);
+@@ -3579,12 +3585,20 @@
+     let props = SegmentProperties::default().guess(&ub, None);
+     let instance = lf.font.default_instance();
+     let size = i32::from(ppem).saturating_mul(64);
+-    let scale = ShapeScale::new(HbScale::for_font(&lf.font, size, size), u32::from(ppem), u32::from(ppem));
++    let scale = ShapeScale::new(
++        HbScale::for_font(&lf.font, size, size),
++        u32::from(ppem),
++        u32::from(ppem),
++    );
+     let plan = ShapePlan::new(instance, props, &[]);
+     let gb = shape_with_extents(instance, &scale, &plan, ub, &|g| {
+-        instance.glyf_extents(g).or_else(|| lf.outlines.glyph_extents(g))
++        instance
++            .glyf_extents(g)
++            .or_else(|| lf.outlines.glyph_extents(g))
+     });
+-    if gb.glyph_infos().len() > 4096 { return None; }
++    if gb.glyph_infos().len() > 4096 {
++        return None;
++    }
+     let mut scratch = Scratch::default();
+     let mut raster = Rasterizer::new();
+     let (mut pen_x, mut pen_y) = (0i64, 0i64);
+@@ -3598,15 +3612,23 @@
+             y_offset: pos.y_offset,
+             ..Default::default()
+         };
+-        match glyph::render(&lf.outlines, sofel_font::read::GlyphId(info.glyph), ppem, &mut scratch, &mut raster) {
++        match glyph::render(
++            &lf.outlines,
++            sofel_font::read::GlyphId(info.glyph),
++            ppem,
++            &mut scratch,
++            &mut raster,
++        ) {
+             Ok(bmp) if bmp.width > 0 && bmp.rows > 0 => {
+                 t.status = 2;
+                 t.width = bmp.width;
+                 t.rows = bmp.rows;
+                 t.left = bmp.left;
+                 t.top = bmp.top;
+-                t.placed_left = round_26_6(pen_x.saturating_add(i64::from(pos.x_offset))) + i64::from(bmp.left);
+-                t.placed_top = round_26_6(pen_y.saturating_add(i64::from(pos.y_offset))) + i64::from(bmp.top);
++                t.placed_left =
++                    round_26_6(pen_x.saturating_add(i64::from(pos.x_offset))) + i64::from(bmp.left);
++                t.placed_top =
++                    round_26_6(pen_y.saturating_add(i64::from(pos.y_offset))) + i64::from(bmp.top);
+                 t.pixel_hash = hash_glyph_pixels(bmp.pixels);
+             }
+             Ok(_) => t.status = 1,
+@@ -3619,7 +3641,7 @@
+     Some(traces)
+ }
+ 
+-fn diagnose_hb_ft_strings() -> bool {
++fn diagnose_hb_ft_strings(metrics: bool) -> bool {
+     let corpus = load_corpus();
+     let mut refs = RefCache::new();
+     let mut all_equal = true;
+@@ -3632,10 +3654,19 @@
+         run_hb_ft_string_with_images::<true>(&corpus, &mut refs, &runs, 32, false, &mut theirs);
+         let mut counts = [0usize; 5]; // equal, shaping, raster, placement/composite, unknown
+         for (i, run) in runs.iter().enumerate() {
+-            let (Some(a), Some(b)) = (ours.get(i), theirs.get(i)) else { counts[4] += 1; continue; };
+-            if a == b && a.image.is_some() { counts[0] += 1; continue; }
++            let (Some(a), Some(b)) = (ours.get(i), theirs.get(i)) else {
++                counts[4] += 1;
++                continue;
++            };
++            if a == b && a.image.is_some() {
++                counts[0] += 1;
++                continue;
++            }
+             all_equal = false;
+-            let (Some(ft), Some(hb)) = (refs.ft_faces.get(&run.face_idx), refs.hb_ft_fonts.get(&run.face_idx)) else {
++            let (Some(ft), Some(hb)) = (
++                refs.ft_faces.get(&run.face_idx),
++                refs.hb_ft_fonts.get(&run.face_idx),
++            ) else {
+                 counts[4] += 1;
+                 println!("DIAG N={n} run={i} stage=unknown reason=face_unavailable");
+                 continue;
+@@ -3648,39 +3679,184 @@
+                 println!("DIAG N={n} run={i} stage=unknown reason=trace_unavailable");
+                 continue;
+             };
+-            let shape_index = if sofel.len() != hb_ft.len() { Some(sofel.len().min(hb_ft.len())) } else {
+-                sofel.iter().zip(&hb_ft).position(|(x, y)|
+-                    (x.gid, x.x_advance, x.y_advance, x.x_offset, x.y_offset) !=
+-                    (y.gid, y.x_advance, y.y_advance, y.x_offset, y.y_offset))
++            let shape_index = if sofel.len() != hb_ft.len() {
++                Some(sofel.len().min(hb_ft.len()))
++            } else {
++                sofel.iter().zip(&hb_ft).position(|(x, y)| {
++                    (x.gid, x.x_advance, x.y_advance, x.x_offset, x.y_offset)
++                        != (y.gid, y.x_advance, y.y_advance, y.x_offset, y.y_offset)
++                })
+             };
+-            let raster_index = sofel.iter().zip(&hb_ft).position(|(x, y)|
+-                (x.status, x.width, x.rows, x.left, x.top, x.pixel_hash) !=
+-                (y.status, y.width, y.rows, y.left, y.top, y.pixel_hash));
+-            let placement_index = sofel.iter().zip(&hb_ft).position(|(x, y)|
+-                (x.placed_left, x.placed_top) != (y.placed_left, y.placed_top));
+-            let (stage, glyph, bucket) = if let Some(g) = shape_index { ("shaping", Some(g), 1) }
+-                else if let Some(g) = raster_index { ("raster", Some(g), 2) }
+-                else if let Some(g) = placement_index { ("placement", Some(g), 3) }
+-                else if a.image.is_some() && b.image.is_some() { ("composite_or_hash_collision", None, 3) }
+-                else { ("unknown_image_unavailable", None, 4) };
++            let raster_index = sofel.iter().zip(&hb_ft).position(|(x, y)| {
++                (x.status, x.width, x.rows, x.left, x.top, x.pixel_hash)
++                    != (y.status, y.width, y.rows, y.left, y.top, y.pixel_hash)
++            });
++            let placement_index = sofel
++                .iter()
++                .zip(&hb_ft)
++                .position(|(x, y)| (x.placed_left, x.placed_top) != (y.placed_left, y.placed_top));
++            let (stage, glyph, bucket) = if let Some(g) = shape_index {
++                ("shaping", Some(g), 1)
++            } else if let Some(g) = raster_index {
++                ("raster", Some(g), 2)
++            } else if let Some(g) = placement_index {
++                ("placement", Some(g), 3)
++            } else if a.image.is_some() && b.image.is_some() {
++                ("composite_or_hash_collision", None, 3)
++            } else {
++                ("unknown_image_unavailable", None, 4)
++            };
+             counts[bucket] += 1;
+-            let first_byte = a.image.as_ref().zip(b.image.as_ref())
++            let first_byte = a
++                .image
++                .as_ref()
++                .zip(b.image.as_ref())
+                 .and_then(|(x, y)| x.3.iter().zip(&y.3).position(|(px, py)| px != py));
+-            let first_pixel = first_byte.and_then(|byte| a.image.as_ref().map(|(w, _, bpp, _)|
+-                (byte / bpp / (*w).max(1), byte / bpp % (*w).max(1), byte % bpp)));
++            let first_pixel = first_byte.and_then(|byte| {
++                a.image.as_ref().map(|(w, _, bpp, _)| {
++                    (
++                        byte / bpp / (*w).max(1),
++                        byte / bpp % (*w).max(1),
++                        byte % bpp,
++                    )
++                })
++            });
+             let detail = glyph.and_then(|g| sofel.get(g).zip(hb_ft.get(g)));
+-            println!("DIAG N={n} run={i} face={} text={:?} stage={stage} glyph={glyph:?} shape_diff={shape_index:?} raster_diff={raster_index:?} placement_diff={placement_index:?} first_pixel={first_pixel:?} sofel_glyph={:?} hb_ft_glyph={:?} sofel_line={} hb_ft_line={}",
+-                run.face_idx, run.text, detail.map(|v| v.0), detail.map(|v| v.1), a.summary(), b.summary());
+-        }
+-        println!("DIAG_SUMMARY N={n} runs={} equal={} shaping={} raster={} placement_or_composite={} unknown={}", runs.len(), counts[0], counts[1], counts[2], counts[3], counts[4]);
++            println!(
++                "DIAG N={n} run={i} face={} text={:?} stage={stage} glyph={glyph:?} shape_diff={shape_index:?} raster_diff={raster_index:?} placement_diff={placement_index:?} first_pixel={first_pixel:?} sofel_glyph={:?} hb_ft_glyph={:?} sofel_line={} hb_ft_line={}",
++                run.face_idx,
++                run.text,
++                detail.map(|v| v.0),
++                detail.map(|v| v.1),
++                a.summary(),
++                b.summary()
++            );
++            if metrics {
++                diagnose_metrics(&corpus, run, n, i, 32, &sofel, &hb_ft, ft, hb);
++            }
++        }
++        println!(
++            "DIAG_SUMMARY N={n} runs={} equal={} shaping={} raster={} placement_or_composite={} unknown={}",
++            runs.len(),
++            counts[0],
++            counts[1],
++            counts[2],
++            counts[3],
++            counts[4]
++        );
+     }
+     all_equal
++}
++
++fn diagnose_metrics(
++    corpus: &Corpus,
++    run: &StringRun,
++    n: usize,
++    run_index: usize,
++    ppem: u16,
++    sofel: &[ffi::GlyphTrace],
++    hb_ft: &[ffi::GlyphTrace],
++    ft: &FtFace,
++    hb: &HbFtFont,
++) {
++    let face = &corpus.faces[run.face_idx];
++    let ot = ffi::trace_ot_metrics(face.blob, face.face_index, ppem, run.text.as_bytes());
++    let mut hash = 14695981039346656037u64;
++    for byte in face.blob {
++        hash = (hash ^ u64::from(*byte)).wrapping_mul(1099511628211);
++    }
++    let scale = HbScale::for_font(&face.font, i32::from(ppem) * 64, i32::from(ppem) * 64);
++    let instance = face.font.default_instance();
++    let positions = ot.as_ref().map(|(_, positions)| positions);
++    let ot_match = positions.is_some_and(|ot| {
++        ot.len() == sofel.len()
++            && ot.iter().zip(sofel).all(|(o, s)| {
++                (o.gid, o.x_advance, o.y_advance, o.x_offset, o.y_offset)
++                    == (s.gid, s.x_advance, s.y_advance, s.x_offset, s.y_offset)
++            })
++    });
++    println!(
++        "METRICS_RUN N={n} run={run_index} face={} path={:?} face_index={} blob_fnv64={hash:016x} upem={} ppem={ppem} variation=default sofel_scale={} sofel_mult={} hb_ot_settings={:?} ot_count={:?} ot_match={ot_match} hb_ft_count={} sofel_count={}",
++        run.face_idx,
++        face.portable_path,
++        face.face_index,
++        face.font.hb_units_per_em(),
++        scale.x_scale(),
++        scale.x_mult(),
++        ot.as_ref().map(|(settings, _)| settings),
++        positions.map(Vec::len),
++        hb_ft.len(),
++        sofel.len(),
++    );
++    let mut ft_rounding_explained = ot_match && sofel.len() == hb_ft.len();
++    for (g, (s, f)) in sofel.iter().zip(hb_ft).enumerate() {
++        let o = positions.and_then(|v| v.get(g));
++        let raw = instance.advance(sofel_font::read::GlyphId(s.gid));
++        let settings = hb.metrics_settings(ft, f.gid);
++        let rounded_ft = (settings.ft_advance_error == 0)
++            .then(|| ((settings.ft_advance_16_16.abs() + 512) / 1024) as i32);
++        let ot_base = scale.em_scale_x(i32::try_from(raw).unwrap_or(i32::MAX));
++        let matched = o.is_some_and(|p| {
++            (p.gid, p.x_advance, p.y_advance, p.x_offset, p.y_offset)
++                == (s.gid, s.x_advance, s.y_advance, s.x_offset, s.y_offset)
++        });
++        ft_rounding_explained &= matched
++            && s.gid == f.gid
++            && rounded_ft.is_some_and(|ft_base| {
++                f.x_advance - s.x_advance == ft_base - ot_base
++                    && (f.y_advance, f.x_offset, f.y_offset)
++                        == (s.y_advance, s.x_offset, s.y_offset)
++            });
++        println!(
++            "METRICS_GLYPH N={n} run={run_index} glyph={g} gid={} raw_advance={raw} ot_base_advance={ot_base} sofel_advance={} hb_ot={o:?} hb_ft_advance={} ft_advance_16_16={:?} ft_to_26_6={rounded_ft:?} hb_ft_scale=({}, {}) hb_ft_ppem=({}, {}) ft_size_scale=({}, {}) ft_size_ppem=({}, {}) ft_load_flags={} ot_matches_sofel={matched} sofel_position={:?} hb_ft_position={:?}",
++            s.gid,
++            s.x_advance,
++            f.x_advance,
++            (settings.ft_advance_error == 0).then_some(settings.ft_advance_16_16),
++            settings.hb_x_scale,
++            settings.hb_y_scale,
++            settings.hb_x_ppem,
++            settings.hb_y_ppem,
++            settings.ft_x_scale,
++            settings.ft_y_scale,
++            settings.ft_x_ppem,
++            settings.ft_y_ppem,
++            settings.load_flags,
++            (s.gid, s.x_advance, s.y_advance, s.x_offset, s.y_offset),
++            (f.gid, f.x_advance, f.y_advance, f.x_offset, f.y_offset),
++        );
++    }
++    println!(
++        "METRICS_SUMMARY N={n} run={run_index} ot_match={ot_match} ft_rounding_explained={ft_rounding_explained}"
++    );
++}
++
++#[cfg(test)]
++mod adr0283_tests {
++    use sofel_font::HbScale;
++
++    #[test]
++    fn rounding_trace() {
++        let scale = HbScale::new(32 * 64, 32 * 64, 1000);
++        assert_eq!(scale.x_mult(), 134_217);
++        assert_eq!(scale.em_scale_x(448), 917);
++        let ft_scale = (32 * 64 * 65536 + 500) / 1000;
++        assert_eq!(ft_scale, 134_218);
++        let ft_advance_16_16 = (1024i64 * 448 * i64::from(ft_scale) + 32768) >> 16;
++        assert_eq!((ft_advance_16_16 + 512) >> 10, 918);
++    }
+ }
+ 
+ fn main() {
+     let args: Vec<String> = env::args().collect();
+-    if args.len() >= 2 && args[1] == "--diagnose-hb-ft-strings" {
+-        if !diagnose_hb_ft_strings() { std::process::exit(1); }
++    if args.len() >= 2 && args[1] == "--diagnose-hb-ft-metrics" {
++        if !diagnose_hb_ft_strings(true) {
++            std::process::exit(1);
++        }
++    } else if args.len() >= 2 && args[1] == "--diagnose-hb-ft-strings" {
++        if !diagnose_hb_ft_strings(false) {
++            std::process::exit(1);
++        }
+     } else if args.len() >= 2 && args[1] == "--verify-string-plan-reuse" {
+         if !verify_string_plan_reuse() {
+             std::process::exit(1);
+--- a/docs/research/2026-12-06-diverse-char-rendering/src/ffi.rs
++++ b/docs/research/2026-12-06-diverse-char-rendering/src/ffi.rs
+@@ -78,6 +78,33 @@
+         out: *mut GlyphTrace,
+         capacity: c_uint,
+     ) -> c_uint;
++    fn rhb_diag_ot_open(
++        data: *const c_uchar,
++        len: c_uint,
++        index: c_uint,
++        ppem: c_uint,
++    ) -> *mut c_void;
++    fn rhb_diag_ot_settings(
++        font: *mut c_void,
++        x_scale: *mut c_int,
++        y_scale: *mut c_int,
++        x_ppem: *mut c_uint,
++        y_ppem: *mut c_uint,
++    );
++    fn rhb_diag_ot_trace(
++        font: *mut c_void,
++        buf_ctx: *mut c_void,
++        utf8: *const c_char,
++        utf8_len: c_uint,
++        out: *mut MetricsPosition,
++        capacity: c_uint,
++    ) -> c_uint;
++    fn rhb_diag_metrics_settings(
++        hb_ft_font: *mut c_void,
++        ft_face: *mut c_void,
++        gid: c_uint,
++        out: *mut MetricsSettings,
++    );
+     fn rhb_render_string(
+         hb_font: *mut c_void,
+         buf_ctx: *mut c_void,
+@@ -186,7 +213,8 @@
+ 
+     pub fn render_unhinted(&self, font: &HbFont, gid: u32, ppem: u16) -> Option<(i64, u32)> {
+         let mut px = 0u32;
+-        let sum = unsafe { rhb_render_unhinted(font.ptr, self.0, gid, font.scale_for(ppem), &mut px) };
++        let sum =
++            unsafe { rhb_render_unhinted(font.ptr, self.0, gid, font.scale_for(ppem), &mut px) };
+         (sum >= 0).then_some((i64::from(sum), px))
+     }
+ 
+@@ -289,13 +317,137 @@
+     pub pixel_hash: u64,
+ }
+ 
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
++#[repr(C)]
++pub struct MetricsPosition {
++    pub gid: u32,
++    pub x_advance: i32,
++    pub y_advance: i32,
++    pub x_offset: i32,
++    pub y_offset: i32,
++}
++
++#[derive(Clone, Copy, Debug)]
++pub struct OtMetricsTrace {
++    pub x_scale: i32,
++    pub y_scale: i32,
++    pub x_ppem: u32,
++    pub y_ppem: u32,
++}
++
++#[derive(Clone, Copy, Debug, Default)]
++#[repr(C)]
++pub struct MetricsSettings {
++    pub hb_x_scale: i32,
++    pub hb_y_scale: i32,
++    pub hb_x_ppem: u32,
++    pub hb_y_ppem: u32,
++    pub ft_x_scale: c_long,
++    pub ft_y_scale: c_long,
++    pub ft_x_ppem: u32,
++    pub ft_y_ppem: u32,
++    pub load_flags: i32,
++    pub ft_advance_16_16: c_long,
++    pub ft_advance_error: i32,
++}
++
++pub fn trace_ot_metrics(
++    data: &[u8],
++    face_index: u32,
++    ppem: u16,
++    utf8: &[u8],
++) -> Option<(OtMetricsTrace, Vec<MetricsPosition>)> {
++    let data_len = c_uint::try_from(data.len()).ok()?;
++    let text_len = c_uint::try_from(utf8.len()).ok()?;
++    let font = unsafe { rhb_diag_ot_open(data.as_ptr(), data_len, face_index, c_uint::from(ppem)) };
++    if font.is_null() {
++        return None;
++    }
++    let mut settings = OtMetricsTrace {
++        x_scale: 0,
++        y_scale: 0,
++        x_ppem: 0,
++        y_ppem: 0,
++    };
++    unsafe {
++        rhb_diag_ot_settings(
++            font,
++            &mut settings.x_scale,
++            &mut settings.y_scale,
++            &mut settings.x_ppem,
++            &mut settings.y_ppem,
++        )
++    };
++    let buf = HbBuffer::new();
++    let count = unsafe {
++        rhb_diag_ot_trace(
++            font,
++            buf.0,
++            utf8.as_ptr().cast(),
++            text_len,
++            std::ptr::null_mut(),
++            0,
++        )
++    };
++    let mut result = (count <= 4096).then(|| vec![MetricsPosition::default(); count as usize]);
++    if let Some(positions) = result.as_mut() {
++        let got = unsafe {
++            rhb_diag_ot_trace(
++                font,
++                buf.0,
++                utf8.as_ptr().cast(),
++                text_len,
++                positions.as_mut_ptr(),
++                count,
++            )
++        };
++        if got != count {
++            result = None;
++        }
++    }
++    unsafe { rhb_close(font) };
++    result.map(|positions| (settings, positions))
++}
++
+ impl HbFtFont {
+-    pub fn trace_string(&self, ft: &FtFace, buf: &HbBuffer, utf8: &[u8]) -> Option<Vec<GlyphTrace>> {
++    pub fn metrics_settings(&self, ft: &FtFace, gid: u32) -> MetricsSettings {
++        let mut settings = MetricsSettings::default();
++        unsafe { rhb_diag_metrics_settings(self.0, ft.0, gid, &mut settings) };
++        settings
++    }
++    pub fn trace_string(
++        &self,
++        ft: &FtFace,
++        buf: &HbBuffer,
++        utf8: &[u8],
++    ) -> Option<Vec<GlyphTrace>> {
+         let len = c_uint::try_from(utf8.len()).ok()?;
+-        let count = unsafe { rhb_ft_trace_string(self.0, ft.0, buf.0, utf8.as_ptr().cast(), len, std::ptr::null_mut(), 0) };
+-        if count > 4096 { return None; }
++        let count = unsafe {
++            rhb_ft_trace_string(
++                self.0,
++                ft.0,
++                buf.0,
++                utf8.as_ptr().cast(),
++                len,
++                std::ptr::null_mut(),
++                0,
++            )
++        };
++        if count > 4096 {
++            return None;
++        }
+         let mut result = vec![GlyphTrace::default(); count as usize];
+-        let got = unsafe { rhb_ft_trace_string(self.0, ft.0, buf.0, utf8.as_ptr().cast(), len, result.as_mut_ptr(), count) };
++        let got = unsafe {
++            rhb_ft_trace_string(
++                self.0,
++                ft.0,
++                buf.0,
++                utf8.as_ptr().cast(),
++                len,
++                result.as_mut_ptr(),
++                count,
++            )
++        };
+         (got == count).then_some(result)
+     }
+     pub fn from_ft(ft: &FtFace) -> Option<Self> {
+--- a/docs/research/2026-12-06-diverse-char-rendering/c/ref_shim.c
++++ b/docs/research/2026-12-06-diverse-char-rendering/c/ref_shim.c
+@@ -12,6 +12,7 @@
+ #include FT_FREETYPE_H
+ #include FT_IMAGE_H
+ #include FT_OUTLINE_H
++#include FT_ADVANCES_H
+ 
+ #include <hb.h>
+ #include <hb-ft.h>
+@@ -680,3 +681,80 @@
+   }
+   return n;
+ }
++
++typedef struct {
++  unsigned gid;
++  int x_advance;
++  int y_advance;
++  int x_offset;
++  int y_offset;
++} RMetricsPosition;
++
++typedef struct {
++  int hb_x_scale;
++  int hb_y_scale;
++  unsigned hb_x_ppem;
++  unsigned hb_y_ppem;
++  long ft_x_scale;
++  long ft_y_scale;
++  unsigned ft_x_ppem;
++  unsigned ft_y_ppem;
++  int load_flags;
++  long ft_advance_16_16;
++  int ft_advance_error;
++} RMetricsSettings;
++
++void *rhb_diag_ot_open(const unsigned char *data, unsigned len, unsigned index,
++                       unsigned ppem) {
++  hb_font_t *font = (hb_font_t *)rhb_open(data, len, index);
++  if (!font) return NULL;
++  hb_font_set_scale(font, (int)ppem * 64, (int)ppem * 64);
++  hb_font_set_ppem(font, ppem, ppem);
++  return font;
++}
++
++void rhb_diag_ot_settings(void *font, int *x_scale, int *y_scale,
++                          unsigned *x_ppem, unsigned *y_ppem) {
++  hb_font_get_scale((hb_font_t *)font, x_scale, y_scale);
++  hb_font_get_ppem((hb_font_t *)font, x_ppem, y_ppem);
++}
++
++unsigned rhb_diag_ot_trace(void *font, void *buf_ctx, const char *utf8,
++                           unsigned utf8_len, RMetricsPosition *out,
++                           unsigned capacity) {
++  hb_buffer_t *b = (hb_buffer_t *)buf_ctx;
++  hb_buffer_clear_contents(b);
++  hb_buffer_add_utf8(b, utf8, (int)utf8_len, 0, (int)utf8_len);
++  hb_buffer_guess_segment_properties(b);
++  hb_shape((hb_font_t *)font, b, NULL, 0);
++  unsigned n = 0;
++  hb_glyph_info_t *infos = hb_buffer_get_glyph_infos(b, &n);
++  hb_glyph_position_t *poss = hb_buffer_get_glyph_positions(b, &n);
++  if (!out || capacity < n) return n;
++  for (unsigned i = 0; i < n; ++i) {
++    out[i].gid = infos[i].codepoint;
++    out[i].x_advance = poss[i].x_advance;
++    out[i].y_advance = poss[i].y_advance;
++    out[i].x_offset = poss[i].x_offset;
++    out[i].y_offset = poss[i].y_offset;
++  }
++  return n;
++}
++
++void rhb_diag_metrics_settings(void *hb_ft_font, void *ft_face, unsigned gid,
++                               RMetricsSettings *out) {
++  memset(out, 0, sizeof(*out));
++  hb_font_t *hb = (hb_font_t *)hb_ft_font;
++  FT_Face ft = (FT_Face)ft_face;
++  hb_font_get_scale(hb, &out->hb_x_scale, &out->hb_y_scale);
++  hb_font_get_ppem(hb, &out->hb_x_ppem, &out->hb_y_ppem);
++  out->ft_x_scale = ft->size->metrics.x_scale;
++  out->ft_y_scale = ft->size->metrics.y_scale;
++  out->ft_x_ppem = ft->size->metrics.x_ppem;
++  out->ft_y_ppem = ft->size->metrics.y_ppem;
++  out->load_flags = hb_ft_font_get_load_flags(hb);
++  FT_Fixed advance = 0;
++  out->ft_advance_error = FT_Get_Advance(ft, gid, out->load_flags, &advance);
++  if (out->ft_advance_error == 0)
++    out->ft_advance_16_16 = advance;
++}

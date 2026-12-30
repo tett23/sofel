@@ -1,0 +1,26 @@
+diff --git a/bench/src/shape.rs b/bench/src/shape.rs
+index 040b6a6a..c09e509c 100644
+--- a/bench/src/shape.rs
++++ b/bench/src/shape.rs
+@@ -125,6 +125,9 @@ pub fn prepared_plan_entry() {
+     hb.set_ppem(0);
+     let hb_buffer = HbBuffer::new();
+     if args.iter().any(|a| a == "--prepared-plan-preflight") {
++        let mut output_dump = value("--output-dump").map(|path| {
++            std::io::BufWriter::new(std::fs::File::create(path).expect("output dump"))
++        });
+         let mut checked = 0usize;
+         let mut hb_mismatch = [0usize; 2];
+         let mut first_hb_mismatch = [None; 2];
+@@ -143,6 +146,11 @@ pub fn prepared_plan_entry() {
+                     let instance = font.instance(Location::default_ref());
+                     let boxes = HbExtents::new(instance);
+                     let output = shaped(&sofel_shape::shape_with_extents(instance, &Scale::unscaled(&font), &plan, input.clone(), &|g| boxes.glyph_extents(g)));
++                    if route == 0 {
++                        if let Some(dump) = output_dump.as_mut() {
++                            writeln!(dump, "line={checked} {output:?}").expect("write output dump");
++                        }
++                    }
+                     if let Some(ref other) = reference { assert_eq!(&output, other, "{case} line={checked} variant={variant} route={route}"); }
+                     else { reference = Some(output.clone()); }
+                     if route == 0 && output != expected {

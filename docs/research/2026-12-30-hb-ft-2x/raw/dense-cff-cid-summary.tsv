@@ -1,0 +1,9 @@
+item	sofel_cycles	sofel_instructions	ft_cycles	sofel_ft_ratio	processes
+prepared cid range ordered	436775	1651712	701038	0.623284	3
+prepared cid dense ordered	17981	115012	703594	0.025556	3
+prepared cid range shuffled	436848	1651714	701255	0.622811	3
+prepared cid dense shuffled	17997	115011	701307	0.025666	3
+prepared cid dense prepare	133301	399685			3
+prepared cid range prepare	11471	70643			3
+prepared cid parse and prepare	289812	1204068	268560	1.105153	3
+prepared cid open and lookup	314377	1319043	970318	0.326561	3

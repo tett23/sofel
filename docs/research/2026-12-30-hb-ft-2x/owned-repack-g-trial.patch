@@ -1,0 +1,80 @@
+--- a/crates/sofel-write/src/repack/mod.rs
++++ b/crates/sofel-write/src/repack/mod.rs
+@@ -298,12 +298,12 @@
+ /// `hb_resolve_overflows`: repacks the packed objects (index 0 the null
+ /// object, the last the root) and serializes them.
+ fn resolve_overflows(
+-    packed: &[Object],
++    packed: Vec<Object>,
+     tag: u32,
+     max_rounds: u32,
+     recalculate_extensions: bool,
+ ) -> R<Vec<u8>> {
+-    let mut g = Graph::create(packed)?;
++    let mut g = Graph::from_objects(packed)?;
+     resolve_graph_overflows(tag, max_rounds, recalculate_extensions, &mut g)?;
+     pack::serialize(&g)
+ }
+@@ -369,7 +369,7 @@
+             Err(crate::Errors::OFFSET_OVERFLOW) => {
+                 out.truncate(base);
+                 let objs = with_resolved_offsets(self.packed_objects());
+-                let bytes = resolve_overflows(&objs, u32::from_be_bytes(tag.0), 32, false)
++                let bytes = resolve_overflows(objs, u32::from_be_bytes(tag.0), 32, false)
+                     .map_err(to_write_error)?;
+                 out.extend_from_slice(&bytes);
+                 Ok(())
+@@ -398,7 +398,7 @@
+             Ok(b) => Ok(b),
+             Err(e) if e == crate::Errors::OFFSET_OVERFLOW => {
+                 let objs = with_resolved_offsets(self.objects());
+-                resolve_overflows(&objs, u32::from_be_bytes(tag.0), 32, false)
++                resolve_overflows(objs, u32::from_be_bytes(tag.0), 32, false)
+                     .map_err(to_write_error)
+             }
+             Err(e) => Err(WriteError::Serialize(e)),
+@@ -423,5 +423,5 @@
+     let mut packed = Vec::with_capacity(objects.len().saturating_add(1));
+     packed.push(Object::default());
+     packed.extend_from_slice(objects);
+-    resolve_overflows(&packed, u32::from_be_bytes(tag.0), 20, true).map_err(to_write_error)
+-}
++    resolve_overflows(packed, u32::from_be_bytes(tag.0), 20, true).map_err(to_write_error)
++}
+--- a/crates/sofel-write/src/repack/graph.rs
++++ b/crates/sofel-write/src/repack/graph.rs
+@@ -338,6 +338,10 @@
+     /// `graph_t::create` from the packed objects (index 0 is the null
+     /// object, the last is the root).
+     pub(crate) fn create(objects: &[Object]) -> R<Graph> {
++        Self::from_objects(objects.to_vec())
++    }
++
++    pub(crate) fn from_objects(objects: Vec<Object>) -> R<Graph> {
+         if objects.len() > MAX_VERTICES {
+             return Err(GraphError::LimitExceeded);
+         }
+@@ -352,16 +356,19 @@
+             num_roots_for_space: alloc::vec![1],
+         };
+         let mut order = count.saturating_sub(1);
+-        for (i, o) in objects.iter().enumerate().skip(1) {
++        for (i, o) in objects.into_iter().enumerate().skip(1) {
++            let mut real_links = o.real_links;
++            let mut virtual_links = o.virtual_links;
++            real_links.iter_mut().chain(virtual_links.iter_mut()).for_each(|l| *l = mask_bias(*l));
+             let mut v = Vertex {
+                 buf: g.bufs.len(),
+                 head: 0,
+                 tail: o.bytes.len(),
+-                real_links: o.real_links.iter().map(|l| mask_bias(*l)).collect(),
+-                virtual_links: o.virtual_links.iter().map(|l| mask_bias(*l)).collect(),
++                real_links,
++                virtual_links,
+                 ..Vertex::default()
+             };
+-            g.bufs.push(o.bytes.clone());
++            g.bufs.push(o.bytes);
+             v.link_positions_valid(count)?;
+             order = order.saturating_sub(1);
+             if let Some(slot) = g.ordering.get_mut(order) {

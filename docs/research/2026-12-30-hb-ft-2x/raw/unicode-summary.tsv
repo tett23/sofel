@@ -1,0 +1,6 @@
+font	item	cycles_after_before	cycles_min	cycles_max	instructions_after_before	ft_before	ft_after	hb_before	hb_after
+perf/texts	category	1.014300	1.005369	1.081117	1.047611			0.601597	0.606894
+perf/texts	combined	0.458175	0.426209	0.461303	0.507221			0.546325	0.231530
+perf/texts	combining	1.421168	1.383875	1.455004	2.705695			0.426802	0.608755
+perf/texts	mirroring	0.582857	0.581262	0.585637	1.120896			0.946299	0.552612
+perf/texts	script	1.114591	1.111144	1.115118	1.045448			0.503308	0.559506

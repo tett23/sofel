@@ -1,0 +1,2 @@
+   Compiling sofel-bench v0.0.0 (/Users/tett23/repositories/src/github.com/tett23/sofel/.worktrees/hb-ft-2x-prepared-fresh-plans/bench)
+    Finished `release` profile [optimized + debuginfo] target(s) in 13.09s

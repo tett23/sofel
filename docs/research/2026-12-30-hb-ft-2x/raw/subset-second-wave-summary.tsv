@@ -1,0 +1,79 @@
+METRIC	ns	control_hb=0.4878	trial_hb=0.4198	trial_control=1.0822
+METRIC	cycles	control_hb=0.4972	trial_hb=0.4392	trial_control=0.8903
+METRIC	instructions	control_hb=0.5117	trial_hb=0.4619	trial_control=0.9031
+ITEM	Roboto-Regular	subset (42 glyphs, retain-gids)	control_hb=0.477021	trial_hb=0.386656	trial_range=0.356529..0.506109	trial_control=1.224705
+ITEM	Roboto-Regular	subset (2322 characters)	control_hb=0.509903	trial_hb=0.402533	trial_range=0.383179..0.439504	trial_control=0.897892
+ITEM	Roboto-Regular	subset prepared (42 glyphs, retain-gids)	control_hb=0.461503	trial_hb=0.443245	trial_range=0.430612..0.475763	trial_control=1.003871
+ITEM	Roboto-Regular	subset prepared (2322 characters)	control_hb=0.576218	trial_hb=0.431346	trial_range=0.374196..0.441158	trial_control=0.862502
+ITEM	SourceHanSans-Regular_subset	subset (1918 glyphs, retain-gids)	control_hb=0.726771	trial_hb=0.717944	trial_range=0.655156..0.737895	trial_control=1.007912
+ITEM	SourceHanSans-Regular_subset	subset (2322 characters)	control_hb=0.750962	trial_hb=0.703468	trial_range=0.685244..0.787387	trial_control=1.029545
+ITEM	SourceHanSans-Regular_subset	subset prepared (1918 glyphs, retain-gids)	control_hb=0.394878	trial_hb=0.394963	trial_range=0.387454..0.401750	trial_control=0.973622
+ITEM	SourceHanSans-Regular_subset	subset prepared (2322 characters)	control_hb=0.354312	trial_hb=0.378482	trial_range=0.362341..0.383900	trial_control=1.020179
+ITEM	NotoNastaliqUrdu-Bold	subset (5 glyphs, retain-gids)	control_hb=0.260064	trial_hb=0.250650	trial_range=0.237884..0.261444	trial_control=1.039366
+ITEM	NotoNastaliqUrdu-Bold	subset (2322 characters)	control_hb=0.285182	trial_hb=0.256142	trial_range=0.253698..0.271381	trial_control=0.881222
+ITEM	NotoNastaliqUrdu-Bold	subset prepared (5 glyphs, retain-gids)	control_hb=0.422917	trial_hb=0.418375	trial_range=0.411196..0.420413	trial_control=1.012843
+ITEM	NotoNastaliqUrdu-Bold	subset prepared (2322 characters)	control_hb=0.504355	trial_hb=0.412255	trial_range=0.380478..0.413309	trial_control=0.802822
+ITEM	Roboto-Regular.ttf	subset unicode range 10	control_hb=0.369251	trial_hb=0.363415	trial_range=0.359964..0.364424	trial_control=0.958180
+ITEM	Roboto-Regular.ttf	subset unicode range 10, retain-gids	control_hb=0.371852	trial_hb=0.354520	trial_range=0.352619..0.357541	trial_control=0.888530
+ITEM	Roboto-Regular.ttf	subset unicode range 64	control_hb=0.397121	trial_hb=0.386719	trial_range=0.384415..0.402969	trial_control=0.911653
+ITEM	Roboto-Regular.ttf	subset unicode range 64, retain-gids	control_hb=0.417884	trial_hb=0.384655	trial_range=0.376991..0.385212	trial_control=0.785557
+ITEM	Roboto-Regular.ttf	subset unicode range 512	control_hb=0.554596	trial_hb=0.496644	trial_range=0.489142..0.506190	trial_control=0.793432
+ITEM	Roboto-Regular.ttf	subset unicode range 512, retain-gids	control_hb=0.601683	trial_hb=0.509515	trial_range=0.476728..0.526339	trial_control=0.847423
+ITEM	Roboto-Regular.ttf	subset unicode range 1000	control_hb=0.633704	trial_hb=0.442941	trial_range=0.425241..0.471080	trial_control=0.761494
+ITEM	Roboto-Regular.ttf	subset unicode range 1000, retain-gids	control_hb=0.680429	trial_hb=0.474256	trial_range=0.454403..0.490901	trial_control=0.735847
+ITEM	Amiri-Regular.ttf	subset unicode range 10	control_hb=0.258842	trial_hb=0.255983	trial_range=0.249202..0.256242	trial_control=0.972126
+ITEM	Amiri-Regular.ttf	subset unicode range 10, retain-gids	control_hb=0.263378	trial_hb=0.252651	trial_range=0.244449..0.257058	trial_control=0.944180
+ITEM	Amiri-Regular.ttf	subset unicode range 64	control_hb=0.514852	trial_hb=0.436093	trial_range=0.385237..0.465181	trial_control=0.895147
+ITEM	Amiri-Regular.ttf	subset unicode range 64, retain-gids	control_hb=0.542269	trial_hb=0.456947	trial_range=0.456392..0.502837	trial_control=0.901159
+ITEM	Amiri-Regular.ttf	subset unicode range 512	control_hb=0.492134	trial_hb=0.443026	trial_range=0.429106..0.452540	trial_control=0.819790
+ITEM	Amiri-Regular.ttf	subset unicode range 512, retain-gids	control_hb=0.544860	trial_hb=0.428255	trial_range=0.423188..0.441626	trial_control=0.780338
+ITEM	Amiri-Regular.ttf	subset unicode range 4096	control_hb=0.584711	trial_hb=0.443235	trial_range=0.340513..0.447475	trial_control=0.751468
+ITEM	Amiri-Regular.ttf	subset unicode range 4096, retain-gids	control_hb=0.587395	trial_hb=0.443756	trial_range=0.412922..0.445204	trial_control=0.750293
+ITEM	NotoNastaliqUrdu-Regular.ttf	subset unicode range 10	control_hb=0.283311	trial_hb=0.302283	trial_range=0.287222..0.320312	trial_control=0.989711
+ITEM	NotoNastaliqUrdu-Regular.ttf	subset unicode range 10, retain-gids	control_hb=0.317952	trial_hb=0.319759	trial_range=0.313088..0.335536	trial_control=0.974361
+ITEM	NotoNastaliqUrdu-Regular.ttf	subset unicode range 64	control_hb=0.450858	trial_hb=0.440325	trial_range=0.410903..0.448460	trial_control=0.991774
+ITEM	NotoNastaliqUrdu-Regular.ttf	subset unicode range 64, retain-gids	control_hb=0.455434	trial_hb=0.432632	trial_range=0.410910..0.438999	trial_control=0.944032
+ITEM	NotoNastaliqUrdu-Regular.ttf	subset unicode range 512	control_hb=0.793167	trial_hb=0.775734	trial_range=0.705793..0.804898	trial_control=0.920604
+ITEM	NotoNastaliqUrdu-Regular.ttf	subset unicode range 512, retain-gids	control_hb=0.793743	trial_hb=0.689829	trial_range=0.684858..0.747945	trial_control=0.935152
+ITEM	NotoNastaliqUrdu-Regular.ttf	subset unicode range 1400	control_hb=0.803164	trial_hb=0.740000	trial_range=0.728379..0.766852	trial_control=0.960169
+ITEM	NotoNastaliqUrdu-Regular.ttf	subset unicode range 1400, retain-gids	control_hb=0.784271	trial_hb=0.747789	trial_range=0.681218..0.796357	trial_control=0.947630
+ITEM	NotoSansDevanagari-Regular.ttf	subset unicode range 10	control_hb=0.247199	trial_hb=0.256431	trial_range=0.238219..0.258673	trial_control=1.000502
+ITEM	NotoSansDevanagari-Regular.ttf	subset unicode range 10, retain-gids	control_hb=0.261872	trial_hb=0.267967	trial_range=0.261713..0.268776	trial_control=1.002465
+ITEM	NotoSansDevanagari-Regular.ttf	subset unicode range 64	control_hb=0.406181	trial_hb=0.365294	trial_range=0.356174..0.387155	trial_control=0.883496
+ITEM	NotoSansDevanagari-Regular.ttf	subset unicode range 64, retain-gids	control_hb=0.422130	trial_hb=0.358870	trial_range=0.330054..0.375438	trial_control=0.905409
+ITEM	NotoSansDevanagari-Regular.ttf	subset unicode range 512	control_hb=0.758266	trial_hb=0.585563	trial_range=0.559062..0.643855	trial_control=0.795455
+ITEM	NotoSansDevanagari-Regular.ttf	subset unicode range 512, retain-gids	control_hb=0.723998	trial_hb=0.606051	trial_range=0.591070..0.621012	trial_control=0.794021
+ITEM	NotoSansDevanagari-Regular.ttf	subset unicode range 1000	control_hb=0.774834	trial_hb=0.565269	trial_range=0.503617..0.605771	trial_control=0.772973
+ITEM	NotoSansDevanagari-Regular.ttf	subset unicode range 1000, retain-gids	control_hb=0.758471	trial_hb=0.577325	trial_range=0.569537..0.587323	trial_control=0.756838
+ITEM	Mplus1p-Regular.ttf	subset unicode range 10	control_hb=0.376815	trial_hb=0.385041	trial_range=0.357357..0.402256	trial_control=0.999225
+ITEM	Mplus1p-Regular.ttf	subset unicode range 10, retain-gids	control_hb=0.373845	trial_hb=0.361639	trial_range=0.357669..0.366098	trial_control=0.962024
+ITEM	Mplus1p-Regular.ttf	subset unicode range 64	control_hb=0.420171	trial_hb=0.368111	trial_range=0.361903..0.388651	trial_control=0.807649
+ITEM	Mplus1p-Regular.ttf	subset unicode range 64, retain-gids	control_hb=0.430281	trial_hb=0.366383	trial_range=0.365035..0.368372	trial_control=0.816971
+ITEM	Mplus1p-Regular.ttf	subset unicode range 512	control_hb=0.454355	trial_hb=0.349253	trial_range=0.347548..0.355166	trial_control=0.731068
+ITEM	Mplus1p-Regular.ttf	subset unicode range 512, retain-gids	control_hb=0.480999	trial_hb=0.383844	trial_range=0.352021..0.479096	trial_control=0.833485
+ITEM	Mplus1p-Regular.ttf	subset unicode range 4096	control_hb=0.608874	trial_hb=0.470563	trial_range=0.460831..0.487994	trial_control=0.808732
+ITEM	Mplus1p-Regular.ttf	subset unicode range 4096, retain-gids	control_hb=0.585135	trial_hb=0.467378	trial_range=0.464620..0.476167	trial_control=0.809293
+ITEM	Mplus1p-Regular.ttf	subset unicode range 10000	control_hb=0.656317	trial_hb=0.514903	trial_range=0.468857..0.515033	trial_control=0.761382
+ITEM	Mplus1p-Regular.ttf	subset unicode range 10000, retain-gids	control_hb=0.659901	trial_hb=0.470056	trial_range=0.464729..0.501207	trial_control=0.724885
+ITEM	SourceHanSans-Regular_subset.otf	subset unicode range 10	control_hb=0.685690	trial_hb=0.677628	trial_range=0.578594..0.716209	trial_control=1.057645
+ITEM	SourceHanSans-Regular_subset.otf	subset unicode range 10, retain-gids	control_hb=1.202134	trial_hb=0.805820	trial_range=0.804157..0.864415	trial_control=0.710236
+ITEM	SourceHanSans-Regular_subset.otf	subset unicode range 64	control_hb=0.548317	trial_hb=0.537087	trial_range=0.520062..0.563030	trial_control=1.022720
+ITEM	SourceHanSans-Regular_subset.otf	subset unicode range 64, retain-gids	control_hb=0.877887	trial_hb=0.774182	trial_range=0.590224..0.798912	trial_control=0.817469
+ITEM	SourceHanSans-Regular_subset.otf	subset unicode range 512	control_hb=0.243881	trial_hb=0.238696	trial_range=0.235413..0.254891	trial_control=0.938613
+ITEM	SourceHanSans-Regular_subset.otf	subset unicode range 512, retain-gids	control_hb=0.366891	trial_hb=0.289125	trial_range=0.289014..0.356598	trial_control=0.801234
+ITEM	SourceHanSans-Regular_subset.otf	subset unicode range 4096	control_hb=0.386436	trial_hb=0.373580	trial_range=0.329363..0.384565	trial_control=1.015661
+ITEM	SourceHanSans-Regular_subset.otf	subset unicode range 4096, retain-gids	control_hb=0.377134	trial_hb=0.387966	trial_range=0.378383..0.396633	trial_control=1.001857
+ITEM	SourceHanSans-Regular_subset.otf	subset unicode range 10000	control_hb=0.363185	trial_hb=0.378816	trial_range=0.321458..0.384197	trial_control=0.994074
+ITEM	SourceHanSans-Regular_subset.otf	subset unicode range 10000, retain-gids	control_hb=0.390957	trial_hb=0.344097	trial_range=0.334975..0.375918	trial_control=0.980287
+ITEM	SourceSansPro-Regular.otf	subset unicode range 10	control_hb=0.567480	trial_hb=0.578857	trial_range=0.557619..0.582688	trial_control=0.990707
+ITEM	SourceSansPro-Regular.otf	subset unicode range 10, retain-gids	control_hb=0.675481	trial_hb=0.684542	trial_range=0.675056..0.694928	trial_control=0.982161
+ITEM	SourceSansPro-Regular.otf	subset unicode range 64	control_hb=0.505828	trial_hb=0.426983	trial_range=0.426606..0.433728	trial_control=0.895066
+ITEM	SourceSansPro-Regular.otf	subset unicode range 64, retain-gids	control_hb=0.595956	trial_hb=0.517263	trial_range=0.507703..0.532983	trial_control=0.913163
+ITEM	SourceSansPro-Regular.otf	subset unicode range 512	control_hb=0.630563	trial_hb=0.532693	trial_range=0.513954..0.538340	trial_control=0.843616
+ITEM	SourceSansPro-Regular.otf	subset unicode range 512, retain-gids	control_hb=0.608078	trial_hb=0.504939	trial_range=0.477686..0.507103	trial_control=0.844233
+ITEM	SourceSansPro-Regular.otf	subset unicode range 2000	control_hb=0.641681	trial_hb=0.536377	trial_range=0.534871..0.546407	trial_control=0.814625
+ITEM	SourceSansPro-Regular.otf	subset unicode range 2000, retain-gids	control_hb=0.670981	trial_hb=0.539943	trial_range=0.513094..0.542414	trial_control=0.820311
+THRESHOLD	all_runs_le_half_control=31	all_runs_le_half_trial=45	large_own_regressions=1
+RUN	1	trial_hb_cycles=0.4379
+RUN	2	trial_hb_cycles=0.4378
+RUN	3	trial_hb_cycles=0.4387

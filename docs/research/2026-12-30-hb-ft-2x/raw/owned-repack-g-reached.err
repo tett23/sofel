@@ -1,0 +1,107 @@
+warning: associated function `create` is never used
+   --> /Users/tett23/repositories/src/github.com/tett23/sofel/.worktrees/hb-ft-2x-owned-repack-g/crates/sofel-write/src/repack/graph.rs:340:19
+    |
+337 | impl Graph {
+    | ---------- associated function in this implementation
+...
+340 |     pub(crate) fn create(objects: &[Object]) -> R<Graph> {
+    |                   ^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `sofel-write` (lib) generated 1 warning
+   Compiling sofel-bench v0.0.0 (/Users/tett23/repositories/src/github.com/tett23/sofel/.worktrees/hb-ft-2x-owned-repack-g/bench)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 3.30s
+     Running `target/g-diagnostic/debug/sofel-bench --once`
+SourceSansPro-Regular: 1942 glyphs
+NotoSerifMyanmar-Regular: 725 glyphs
+AdobeVFPrototype: 313 glyphs
+SourceHanSans-Regular_subset: 10452 glyphs
+Roboto-Regular: 3359 glyphs
+Comfortaa-Regular-new: 879 glyphs
+NotoNastaliqUrdu-Regular: 1133 glyphs
+RobotoFlex-Variable: 947 glyphs
+SourceSerifVariable-Roman: 1431 glyphs
+Roboto-Regular: subset (42 glyphs, retain-gids)
+Roboto-Regular: subset (2322 characters)
+Roboto-Regular: subset prepared (42 glyphs, retain-gids)
+Roboto-Regular: subset prepared (2322 characters)
+Roboto-Regular: preprocess
+SourceHanSans-Regular_subset: subset (1918 glyphs, retain-gids)
+SourceHanSans-Regular_subset: subset (2322 characters)
+SourceHanSans-Regular_subset: subset prepared (1918 glyphs, retain-gids)
+SourceHanSans-Regular_subset: subset prepared (2322 characters)
+SourceHanSans-Regular_subset: preprocess
+NotoNastaliqUrdu-Bold: subset (5 glyphs, retain-gids)
+NotoNastaliqUrdu-Bold: subset (2322 characters)
+NotoNastaliqUrdu-Bold: subset prepared (5 glyphs, retain-gids)
+NotoNastaliqUrdu-Bold: subset prepared (2322 characters)
+NotoNastaliqUrdu-Bold: preprocess
+Roboto-Regular.ttf: subset unicode range 10
+Roboto-Regular.ttf: subset unicode range 10, retain-gids
+Roboto-Regular.ttf: subset unicode range 64
+Roboto-Regular.ttf: subset unicode range 64, retain-gids
+Roboto-Regular.ttf: subset unicode range 512
+Roboto-Regular.ttf: subset unicode range 512, retain-gids
+Roboto-Regular.ttf: subset unicode range 1000
+Roboto-Regular.ttf: subset unicode range 1000, retain-gids
+Amiri-Regular.ttf: subset unicode range 10
+Amiri-Regular.ttf: subset unicode range 10, retain-gids
+Amiri-Regular.ttf: subset unicode range 64
+Amiri-Regular.ttf: subset unicode range 64, retain-gids
+Amiri-Regular.ttf: subset unicode range 512
+Amiri-Regular.ttf: subset unicode range 512, retain-gids
+Amiri-Regular.ttf: subset unicode range 4096
+Amiri-Regular.ttf: subset unicode range 4096, retain-gids
+NotoNastaliqUrdu-Regular.ttf: subset unicode range 10
+NotoNastaliqUrdu-Regular.ttf: subset unicode range 10, retain-gids
+NotoNastaliqUrdu-Regular.ttf: subset unicode range 64
+NotoNastaliqUrdu-Regular.ttf: subset unicode range 64, retain-gids
+NotoNastaliqUrdu-Regular.ttf: subset unicode range 512
+SOFEL_0300_G_REPACK_REACHED
+SOFEL_0300_G_REPACK_REACHED
+NotoNastaliqUrdu-Regular.ttf: subset unicode range 512, retain-gids
+SOFEL_0300_G_REPACK_REACHED
+SOFEL_0300_G_REPACK_REACHED
+NotoNastaliqUrdu-Regular.ttf: subset unicode range 1400
+SOFEL_0300_G_REPACK_REACHED
+SOFEL_0300_G_REPACK_REACHED
+NotoNastaliqUrdu-Regular.ttf: subset unicode range 1400, retain-gids
+SOFEL_0300_G_REPACK_REACHED
+SOFEL_0300_G_REPACK_REACHED
+NotoSansDevanagari-Regular.ttf: subset unicode range 10
+NotoSansDevanagari-Regular.ttf: subset unicode range 10, retain-gids
+NotoSansDevanagari-Regular.ttf: subset unicode range 64
+NotoSansDevanagari-Regular.ttf: subset unicode range 64, retain-gids
+NotoSansDevanagari-Regular.ttf: subset unicode range 512
+NotoSansDevanagari-Regular.ttf: subset unicode range 512, retain-gids
+NotoSansDevanagari-Regular.ttf: subset unicode range 1000
+NotoSansDevanagari-Regular.ttf: subset unicode range 1000, retain-gids
+Mplus1p-Regular.ttf: subset unicode range 10
+Mplus1p-Regular.ttf: subset unicode range 10, retain-gids
+Mplus1p-Regular.ttf: subset unicode range 64
+Mplus1p-Regular.ttf: subset unicode range 64, retain-gids
+Mplus1p-Regular.ttf: subset unicode range 512
+Mplus1p-Regular.ttf: subset unicode range 512, retain-gids
+Mplus1p-Regular.ttf: subset unicode range 4096
+Mplus1p-Regular.ttf: subset unicode range 4096, retain-gids
+Mplus1p-Regular.ttf: subset unicode range 10000
+Mplus1p-Regular.ttf: subset unicode range 10000, retain-gids
+SourceHanSans-Regular_subset.otf: subset unicode range 10
+SourceHanSans-Regular_subset.otf: subset unicode range 10, retain-gids
+SourceHanSans-Regular_subset.otf: subset unicode range 64
+SourceHanSans-Regular_subset.otf: subset unicode range 64, retain-gids
+SourceHanSans-Regular_subset.otf: subset unicode range 512
+SourceHanSans-Regular_subset.otf: subset unicode range 512, retain-gids
+SourceHanSans-Regular_subset.otf: subset unicode range 4096
+SourceHanSans-Regular_subset.otf: subset unicode range 4096, retain-gids
+SourceHanSans-Regular_subset.otf: subset unicode range 10000
+SourceHanSans-Regular_subset.otf: subset unicode range 10000, retain-gids
+SourceSansPro-Regular.otf: subset unicode range 10
+SourceSansPro-Regular.otf: subset unicode range 10, retain-gids
+SourceSansPro-Regular.otf: subset unicode range 64
+SourceSansPro-Regular.otf: subset unicode range 64, retain-gids
+SourceSansPro-Regular.otf: subset unicode range 512
+SourceSansPro-Regular.otf: subset unicode range 512, retain-gids
+SourceSansPro-Regular.otf: subset unicode range 2000
+SourceSansPro-Regular.otf: subset unicode range 2000, retain-gids

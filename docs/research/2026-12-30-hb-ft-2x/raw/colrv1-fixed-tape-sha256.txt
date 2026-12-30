@@ -1,0 +1,6 @@
+0d2b96e437c94c175d7df4df563f8d426dd8da6caf53d0c80b9826ec5add8605  /private/tmp/sofel-0317-control-outputs/extra_color-cff
+3293ede16504d8f327835e2478835fb86a9aa5154b68c5baa96e6e2568a13253  /private/tmp/sofel-0317-control-outputs/noto_handwriting-glyf_colr_1
+59065588f2540843b480c5cbe0cffd023db07bbc7ab539c8fefeb26bf7cfb652  /private/tmp/sofel-0317-control-outputs/test_glyphs-glyf_colr_1
+0d2b96e437c94c175d7df4df563f8d426dd8da6caf53d0c80b9826ec5add8605  /private/tmp/sofel-0317-trial-outputs/extra_color-cff
+3293ede16504d8f327835e2478835fb86a9aa5154b68c5baa96e6e2568a13253  /private/tmp/sofel-0317-trial-outputs/noto_handwriting-glyf_colr_1
+59065588f2540843b480c5cbe0cffd023db07bbc7ab539c8fefeb26bf7cfb652  /private/tmp/sofel-0317-trial-outputs/test_glyphs-glyf_colr_1

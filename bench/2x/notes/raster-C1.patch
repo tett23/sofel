@@ -1,0 +1,71 @@
+diff --git a/crates/sofel-raster/src/blend.rs b/crates/sofel-raster/src/blend.rs
+index de59ac69..2dd93204 100644
+--- a/crates/sofel-raster/src/blend.rs
++++ b/crates/sofel-raster/src/blend.rs
+@@ -58,6 +58,29 @@ fn mul_div255(a: u8, b: u8) -> u8 {
+ /// Blends one row of coverage `line` in color `bgra` over the BGRA
+ /// pixels `out`, as [`blend_layer`] describes.
+ fn blend_row(line: &[u8], out: &mut [u8], bgra: [u8; 4]) {
++    let (blocks, rest) = line.as_chunks::<16>();
++    let (out_blocks, out_rest) = out
++        .split_at_mut_checked(blocks.len().wrapping_mul(64))
++        .unwrap_or_default();
++    for (block, px) in blocks.iter().zip(out_blocks.as_chunks_mut::<64>().0) {
++        // Most blocks lie outside the layer, where nothing changes, or
++        // inside it, where an opaque color replaces the pixels.
++        match u128::from_ne_bytes(*block) {
++            0 => {}
++            u128::MAX if bgra[3] == 255 => {
++                for px in px.as_chunks_mut::<4>().0 {
++                    *px = bgra;
++                }
++            }
++            _ => blend_pixels(block, px, bgra),
++        }
++    }
++    blend_pixels(rest, out_rest, bgra);
++}
++
++/// The pixels of [`blend_row`].
++#[inline(always)]
++fn blend_pixels(line: &[u8], out: &mut [u8], bgra: [u8; 4]) {
+     let [b, g, r, alpha] = bgra;
+     for (&aa, px) in line.iter().zip(out.as_chunks_mut::<4>().0) {
+         let fa = mul_div255(alpha, aa);
+@@ -411,3 +434,36 @@ mod adr0168_tests {
+         assert_eq!(actual, unpremultiply_bgra_to_rgba(&padded, 1, 3, 8));
+     }
+ }
++
++#[cfg(test)]
++mod row_tests {
++    use super::{blend_pixels, blend_row};
++    use alloc::vec::Vec;
++
++    #[test]
++    fn blocks_match_single_pixels() {
++        let mut seed = 1u32;
++        let mut byte = || {
++            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
++            (seed >> 16) as u8
++        };
++        for round in 0..2000usize {
++            let n = round % 70;
++            // Runs of 0 and 255 between other values.
++            let line: Vec<u8> = (0..n)
++                .map(|i| match (i / 20 + round) % 4 {
++                    0 => 0,
++                    1 => 255,
++                    _ => byte(),
++                })
++                .collect();
++            let mut out: Vec<u8> = (0..n * 4).map(|_| byte()).collect();
++            let alpha = if round % 3 == 0 { byte() } else { 255 };
++            let color = [byte(), byte(), byte(), alpha];
++            let mut expected = out.clone();
++            blend_pixels(&line, &mut expected, color);
++            blend_row(&line, &mut out, color);
++            assert_eq!(out, expected, "round {round}");
++        }
++    }
++}

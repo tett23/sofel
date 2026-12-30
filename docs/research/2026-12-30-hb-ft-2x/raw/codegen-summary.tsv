@@ -1,0 +1,20 @@
+font	item	cycles_after_before	cycles_min	cycles_max	instructions_after_before	ft_before	ft_after	hb_before	hb_after
+AdobeVFPrototype	outline 48px wght=500	0.989765	0.978417	0.998811	0.999994	1.280507	1.251282	1.271153	1.253748
+AdobeVFPrototype	raster 48px	1.007439	1.002706	1.104024	1.000639	1.019942	1.024116		
+Comfortaa-Regular-new	raster 48px	1.005851	0.999659	1.024213	1.000001	0.802624	0.787596		
+Mplus1p-Regular	first shaping ja-runs.txt	1.004311	0.911702	1.009974	1.000205			0.625375	0.631464
+Mplus1p-Regular	first shaping ja-runs.txt TTB	1.019319	0.999922	1.051469	0.999613			1.063918	1.072331
+Mplus1p-Regular	shaping ja-runs.txt	1.017945	0.945670	1.047683	0.999328			1.309549	1.293099
+Mplus1p-Regular	shaping ja-runs.txt TTB	1.003222	0.971892	1.044588	1.000975			1.369138	1.427285
+NotoNastaliqUrdu-Regular	raster 48px	1.005733	1.001445	1.010473	1.000000	0.796140	0.787611		
+NotoSerifMyanmar-Regular	raster 48px	0.999144	0.987458	1.002868	1.000000	0.748022	0.701203		
+Roboto-Regular	raster 48px	1.045385	1.038830	1.072606	1.000874	0.733795	0.725103		
+RobotoFlex-Variable	outline 48px wght=500	1.008642	0.994149	1.013524	1.000000	2.255043	2.252318	2.767231	2.762306
+RobotoFlex-Variable	raster 48px	1.047937	0.964818	1.198579	1.001427	0.539178	0.540630		
+SourceHanSans-Regular_subset	raster 48px	0.983018	0.978790	1.053252	0.999539	0.571106	0.570399		
+SourceSansPro-Regular	raster 48px	0.978745	0.913705	1.115175	0.999366	0.737525	0.722251		
+SourceSerifVariable-Roman	outline 48px wght=500	0.996777	0.987302	1.005951	1.000047	1.338434	1.334488	2.078899	2.110550
+SourceSerifVariable-Roman	raster 48px	1.002398	0.993827	1.007473	1.000085	0.712692	0.717407		
+TwemojiMozilla.subset	COLRv0 raster 48px	0.995610	0.991758	1.188374	1.000012	0.855240	0.856075		
+perf/texts	Unicode properties (1682970 characters)	1.014814	0.993179	1.015747	1.000001			0.560153	0.559369
+test_glyphs-glyf_colr_1	COLRv0 raster 48px	1.000530	0.897636	1.000797	1.000303	0.576764	0.575369		

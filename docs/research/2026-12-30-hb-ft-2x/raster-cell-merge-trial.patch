@@ -1,0 +1,257 @@
+--- a/crates/sofel-raster/src/direct.rs
++++ b/crates/sofel-raster/src/direct.rs
+@@ -38,6 +38,165 @@
+     pub ends: &'a [usize],
+ }
+ 
++#[cfg(test)]
++mod cell_merge_tests {
++    use super::{CELLS, Canvas, MASK, ONE, udiv};
++    use alloc::boxed::Box;
++    use alloc::vec;
++
++    // The scalar walk from the direct-raster baseline, kept only in tests.
++    fn walk_reference<const RIGHT: bool, const UP: bool>(
++        canvas: &mut Canvas<'_>,
++        mut i: usize,
++        x1: i32,
++        y1: i32,
++        x2: i32,
++        y2: i32,
++        steps: u32,
++    ) {
++        let dx = x2.wrapping_sub(x1);
++        let dy = y2.wrapping_sub(y1);
++        let (adx, ady) = (dx.unsigned_abs(), dy.unsigned_abs());
++        let rx = u32::MAX.checked_div(adx).unwrap_or(0);
++        let ry = u32::MAX.checked_div(ady).unwrap_or(0);
++        let wide = adx.wrapping_shl(8).cast_signed();
++        let tall = ady.wrapping_shl(8).cast_signed();
++        let (mut fx, mut fy) = (x1 & 255, y1 & 255);
++        let prod = dx.wrapping_mul(fy).wrapping_sub(dy.wrapping_mul(fx));
++        let nx = if RIGHT {
++            prod.wrapping_add(dy.wrapping_shl(8))
++        } else {
++            prod.wrapping_neg()
++        };
++        let limit = if RIGHT { wide } else { wide.wrapping_sub(1) };
++        let mut t = if UP { limit.wrapping_sub(nx) } else { nx };
++        let (out_x, in_x, step_x) = if RIGHT {
++            (ONE, 0, 1usize)
++        } else {
++            (0, ONE, 1usize.wrapping_neg())
++        };
++        let (out_y, in_y, step_y) = if UP {
++            (ONE, 0, canvas.stride)
++        } else {
++            (0, ONE, canvas.stride.wrapping_neg())
++        };
++        for _ in 0..steps {
++            let side = t >= 0;
++            let num_x = if UP { limit.wrapping_sub(t) } else { t };
++            let num_y = match (RIGHT, UP) {
++                (true, _) => t.wrapping_add(tall),
++                (false, true) => !t,
++                (false, false) => t.wrapping_neg(),
++            };
++            let num = if side { num_x } else { num_y };
++            let r = if side { rx } else { ry };
++            let v = udiv(num, r);
++            let to_x = if side { out_x } else { v };
++            let to_y = if side { v } else { out_y };
++            canvas.add(i, to_y.wrapping_sub(fy), fx.wrapping_add(to_x));
++            fx = if side { in_x } else { v };
++            fy = if side { v } else { in_y };
++            i = i.wrapping_add(if side { step_x } else { step_y });
++            t = t.wrapping_add(if side { tall.wrapping_neg() } else { wide });
++        }
++        canvas.add(i, (y2 & 255).wrapping_sub(fy), fx.wrapping_add(x2 & 255));
++    }
++
++    fn compare_walk<const RIGHT: bool, const UP: bool>(
++        i: usize,
++        x1: i32,
++        y1: i32,
++        x2: i32,
++        y2: i32,
++    ) {
++        let mut original: Box<[i32; CELLS]> = vec![0; CELLS].into_boxed_slice().try_into().unwrap();
++        let mut merged: Box<[i32; CELLS]> = vec![0; CELLS].into_boxed_slice().try_into().unwrap();
++        let mut a = Canvas {
++            cells: &mut original,
++            stride: 1024,
++            x: 0,
++            y: 0,
++        };
++        let mut b = Canvas {
++            cells: &mut merged,
++            stride: 1024,
++            x: 0,
++            y: 0,
++        };
++        let steps = (x1 >> 8)
++            .abs_diff(x2 >> 8)
++            .wrapping_add((y1 >> 8).abs_diff(y2 >> 8));
++        walk_reference::<RIGHT, UP>(&mut a, i, x1, y1, x2, y2, steps);
++        b.walk::<RIGHT, UP>(i, x1, y1, x2, y2, steps);
++        assert_eq!(a.cells.as_slice(), b.cells.as_slice());
++    }
++
++    #[test]
++    fn root_adr0307_full_difference_cells() {
++        for i in [0, MASK - 1, MASK, usize::MAX] {
++            compare_walk::<true, true>(i, 17, 23, 1800, 2700);
++            compare_walk::<true, false>(i, 17, 2700, 1800, 23);
++            compare_walk::<false, true>(i, 1800, 23, 17, 2700);
++            compare_walk::<false, false>(i, 1800, 2700, 17, 23);
++            compare_walk::<true, true>(i, 255, 255, 513, 513);
++            compare_walk::<false, false>(i, 513, 513, 255, 255);
++            compare_walk::<true, false>(i, -511, 513, 513, -511);
++            compare_walk::<false, true>(i, 513, -511, -511, 513);
++        }
++    }
++
++    #[test]
++    fn root_adr0307_i1_adjacent_cells() {
++        let sequences: &[&[(usize, i32, i32, Option<bool>)]] = &[
++            &[
++                (MASK, 7, 23, Some(true)),
++                (MASK + 1, -3, 71, Some(true)),
++                (MASK + 2, 4, -8, None),
++            ],
++            &[
++                (0, -31, 99, Some(false)),
++                (usize::MAX, 12, -5, Some(false)),
++                (usize::MAX - 1, 6, 7, None),
++            ],
++            &[
++                (4, 1, 2, Some(true)),
++                (5, -1, -2, None),
++                (9, 3, 6, Some(true)),
++                (10, 8, -4, None),
++            ],
++            &[
++                (MASK - 1, 0, 0, Some(false)),
++                (MASK - 2, i32::MAX, i32::MAX, None),
++            ],
++        ];
++        for sequence in sequences {
++            let mut original: Box<[i32; CELLS]> =
++                vec![0; CELLS].into_boxed_slice().try_into().unwrap();
++            let mut merged: Box<[i32; CELLS]> =
++                vec![0; CELLS].into_boxed_slice().try_into().unwrap();
++            let mut a = Canvas {
++                cells: &mut original,
++                stride: 4,
++                x: 0,
++                y: 0,
++            };
++            let mut b = Canvas {
++                cells: &mut merged,
++                stride: 4,
++                x: 0,
++                y: 0,
++            };
++            let mut pending = None;
++            for &(i, cover, area, defer_right) in *sequence {
++                a.add(i, cover, area);
++                b.add_merged(i, cover, area, &mut pending, defer_right);
++            }
++            assert!(pending.is_none());
++            assert_eq!(a.cells.as_slice(), b.cells.as_slice());
++        }
++    }
++}
++
+ struct Canvas<'a> {
+     cells: &'a mut [i32; CELLS],
+     stride: usize,
+@@ -57,6 +216,51 @@
+         *p = p.wrapping_add(rest);
+         let q = &mut self.cells[i.wrapping_add(1) & MASK];
+         *q = q.wrapping_add(area);
++    }
++
++    /// Keep only the cell shared with the next X step in this walk.
++    #[inline(always)]
++    #[allow(clippy::indexing_slicing)] // Every stored index is masked.
++    fn add_merged(
++        &mut self,
++        i: usize,
++        a: i32,
++        s: i32,
++        pending: &mut Option<(usize, i32)>,
++        defer_right: Option<bool>,
++    ) {
++        let mut area = a.wrapping_mul(s);
++        let mut rest = a.wrapping_shl(9).wrapping_sub(area);
++        let left = i & MASK;
++        let right = i.wrapping_add(1) & MASK;
++        if let Some((previous, value)) = pending.take() {
++            if previous == left {
++                rest = value.wrapping_add(rest);
++            } else if previous == right {
++                area = value.wrapping_add(area);
++            } else {
++                let old = &mut self.cells[previous];
++                *old = old.wrapping_add(value);
++            }
++        }
++        match defer_right {
++            Some(true) => {
++                let old = &mut self.cells[left];
++                *old = old.wrapping_add(rest);
++                *pending = Some((right, area));
++            }
++            Some(false) => {
++                let old = &mut self.cells[right];
++                *old = old.wrapping_add(area);
++                *pending = Some((left, rest));
++            }
++            None => {
++                let p = &mut self.cells[left];
++                *p = p.wrapping_add(rest);
++                let q = &mut self.cells[right];
++                *q = q.wrapping_add(area);
++            }
++        }
+     }
+ 
+     #[inline(always)]
+@@ -142,6 +346,7 @@
+         y2: i32,
+         steps: u32,
+     ) {
++        let mut pending = None;
+         let dx = x2.wrapping_sub(x1);
+         let dy = y2.wrapping_sub(y1);
+         let (adx, ady) = (dx.unsigned_abs(), dy.unsigned_abs());
+@@ -182,13 +387,26 @@
+             let v = udiv(num, r);
+             let to_x = if side { out_x } else { v };
+             let to_y = if side { v } else { out_y };
+-            self.add(i, to_y.wrapping_sub(fy), fx.wrapping_add(to_x));
++            self.add_merged(
++                i,
++                to_y.wrapping_sub(fy),
++                fx.wrapping_add(to_x),
++                &mut pending,
++                side.then_some(RIGHT),
++            );
+             fx = if side { in_x } else { v };
+             fy = if side { v } else { in_y };
+             i = i.wrapping_add(if side { step_x } else { step_y });
+             t = t.wrapping_add(if side { tall.wrapping_neg() } else { wide });
+         }
+-        self.add(i, (y2 & 255).wrapping_sub(fy), fx.wrapping_add(x2 & 255));
++        self.add_merged(
++            i,
++            (y2 & 255).wrapping_sub(fy),
++            fx.wrapping_add(x2 & 255),
++            &mut pending,
++            None,
++        );
++        debug_assert!(pending.is_none());
+     }
+ 
+     /// `gray_render_conic`; the points are in 24.8.

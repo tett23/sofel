@@ -1,0 +1,11 @@
+corrected command: CARGO_INCREMENTAL=0 CARGO_PROFILE_RELEASE_LTO=fat CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 CARGO_PROFILE_RELEASE_DEBUG=1 cargo build --offline --release -j2 --manifest-path bench/Cargo.toml --target-dir target/adr0350-release
+initial command: CARGO_INCREMENTAL=0 cargo build --offline --release -j2 --manifest-path bench/Cargo.toml --target-dir target/adr0350-release
+control0320 sofel-bench ba028ed0bf75f4d9 17580341551019179601 .worktrees/hb-ft-2x-native-empty-glyph-zone/target/adr0320-release/release/build/sofel-bench/ba028ed0bf75f4d9/fingerprint/bin-sofel-bench.json
+control0320 sofel-outline 21ba14c2bfa826a2 420634221189746966 .worktrees/hb-ft-2x-native-empty-glyph-zone/target/adr0320-release/release/build/sofel-outline/21ba14c2bfa826a2/fingerprint/lib-sofel_outline.json
+control0320 sofel-read 5004da386dce4ac4 7251525214677999862 .worktrees/hb-ft-2x-native-empty-glyph-zone/target/adr0320-release/release/build/sofel-read/5004da386dce4ac4/fingerprint/lib-sofel_read.json
+trial0350corrected sofel-bench 03ea1153ae9731d6 17580341551019179601 .worktrees/hb-ft-2x-native-bulk-glyf/target/adr0350-release/release/build/sofel-bench/03ea1153ae9731d6/fingerprint/bin-sofel-bench.json
+trial0350initial sofel-bench 0b673f8edc486e53 16712705266229996957 .worktrees/hb-ft-2x-native-bulk-glyf/target/adr0350-release/release/build/sofel-bench/0b673f8edc486e53/fingerprint/bin-sofel-bench.json
+trial0350corrected sofel-outline eee0065260f1595e 420634221189746966 .worktrees/hb-ft-2x-native-bulk-glyf/target/adr0350-release/release/build/sofel-outline/eee0065260f1595e/fingerprint/lib-sofel_outline.json
+trial0350initial sofel-outline e8aa84403053e895 8691498673245229744 .worktrees/hb-ft-2x-native-bulk-glyf/target/adr0350-release/release/build/sofel-outline/e8aa84403053e895/fingerprint/lib-sofel_outline.json
+trial0350corrected sofel-read 37441c318ac9717d 7251525214677999862 .worktrees/hb-ft-2x-native-bulk-glyf/target/adr0350-release/release/build/sofel-read/37441c318ac9717d/fingerprint/lib-sofel_read.json
+trial0350initial sofel-read 54da5be871ed7871 923106540014696686 .worktrees/hb-ft-2x-native-bulk-glyf/target/adr0350-release/release/build/sofel-read/54da5be871ed7871/fingerprint/lib-sofel_read.json

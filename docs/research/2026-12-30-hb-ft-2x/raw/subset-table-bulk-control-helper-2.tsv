@@ -1,0 +1,75 @@
+Roboto-Regular	subset (42 glyphs, retain-gids)	8	308971.4	600195	2020413				194182.3	422558	1424517
+Roboto-Regular	subset (2322 characters)	6	313588.5	620320	2216996				230075.5	441861	1688403
+Roboto-Regular	subset prepared (42 glyphs, retain-gids)	4	312152.3	385094	1176447				202100.3	356639	951791
+Roboto-Regular	subset prepared (2322 characters)	7	167260.4	364000	1448352				162673.2	321838	1277946
+Roboto-Regular	preprocess	24	98046.9	216304	1047112				994083.0	2187464	8554220
+SourceHanSans-Regular_subset	subset (1918 glyphs, retain-gids)	3	77959583.0	70874644	192391707				38025208.0	44386066	142685063
+SourceHanSans-Regular_subset	subset (2322 characters)	3	26751833.0	54382503	185913204				25228584.0	40644091	139061547
+SourceHanSans-Regular_subset	subset prepared (1918 glyphs, retain-gids)	6	7826250.0	13509418	31562000				8990750.0	18281426	40153333
+SourceHanSans-Regular_subset	subset prepared (2322 characters)	3	13917834.0	14764309	29337015				31400833.0	20178026	39239155
+SourceHanSans-Regular_subset	preprocess	3	101617375.0	135276114	415717201				107664875.0	152582046	532890986
+NotoNastaliqUrdu-Bold	subset (5 glyphs, retain-gids)	6	133437.5	243073	866804				285541.6	509919	2078085
+NotoNastaliqUrdu-Bold	subset (2322 characters)	18	106536.4	234995	996505				195697.9	431573	2291495
+NotoNastaliqUrdu-Bold	subset prepared (5 glyphs, retain-gids)	9	67134.8	132850	486655				95171.9	194256	717586
+NotoNastaliqUrdu-Bold	subset prepared (2322 characters)	8	96443.4	163346	664615				104230.5	229890	963747
+NotoNastaliqUrdu-Bold	preprocess	3	2544958.0	4374612	18301922				36892041.0	45689289	179178528
+Roboto-Regular.ttf	subset unicode range 10	16	47229.2	102368	447595				50242.8	110142	471128
+Roboto-Regular.ttf	subset unicode range 10, retain-gids	3	126800.1	119368	448368				642371.1	148385	474036
+Roboto-Regular.ttf	subset unicode range 64	15	127890.6	282157	1204220				131760.4	290428	1052416
+Roboto-Regular.ttf	subset unicode range 64, retain-gids	17	134985.7	297780	1240113				143781.2	316738	1075005
+Roboto-Regular.ttf	subset unicode range 512	10	754375.0	1660072	6295714				634416.8	1399747	4442492
+Roboto-Regular.ttf	subset unicode range 512, retain-gids	11	779521.0	1718718	6433936				646062.5	1425238	4475882
+Roboto-Regular.ttf	subset unicode range 1000	20	1071270.5	2363340	9398956				866521.0	1904706	6261685
+Roboto-Regular.ttf	subset unicode range 1000, retain-gids	9	1325385.5	2514673	9568374				884552.0	1950599	6274792
+Amiri-Regular.ttf	subset unicode range 10	12	53881.5	118838	558816				88755.2	195780	909363
+Amiri-Regular.ttf	subset unicode range 10, retain-gids	10	62578.1	123748	559805				102828.1	203486	910167
+Amiri-Regular.ttf	subset unicode range 64	9	217158.9	429454	1883983				215474.0	426232	1610536
+Amiri-Regular.ttf	subset unicode range 64, retain-gids	10	340208.4	672870	2339797				308708.3	610866	1863109
+Amiri-Regular.ttf	subset unicode range 512	8	3284583.0	7243919	28448091				4199292.0	9237090	30915953
+Amiri-Regular.ttf	subset unicode range 512, retain-gids	8	3827750.0	7569722	29097985				4262959.0	9400292	30908716
+Amiri-Regular.ttf	subset unicode range 4096	6	5953166.0	12008685	49077735				11567208.0	15799047	51779019
+Amiri-Regular.ttf	subset unicode range 4096, retain-gids	8	5443292.0	11879907	49113490				6703167.0	14369219	51569345
+NotoNastaliqUrdu-Regular.ttf	subset unicode range 10	11	40966.8	87509	323109				78957.7	153453	630405
+NotoNastaliqUrdu-Regular.ttf	subset unicode range 10, retain-gids	14	55899.1	120250	396030				81847.7	178653	671851
+NotoNastaliqUrdu-Regular.ttf	subset unicode range 64	9	1801666.5	3775264	14316146				3083666.0	6798036	25212208
+NotoNastaliqUrdu-Regular.ttf	subset unicode range 64, retain-gids	11	1702375.0	3700018	14458508				3027250.0	6643865	25271506
+NotoNastaliqUrdu-Regular.ttf	subset unicode range 512	3	48318166.0	90954373	356155576				53916459.0	100431043	432142154
+NotoNastaliqUrdu-Regular.ttf	subset unicode range 512, retain-gids	3	73083334.0	93615754	356356234				94501791.0	103897018	432559657
+NotoNastaliqUrdu-Regular.ttf	subset unicode range 1400	3	64332250.0	91624124	355528250				92546625.0	101797499	432664810
+NotoNastaliqUrdu-Regular.ttf	subset unicode range 1400, retain-gids	3	86470500.0	95220619	355574411				89789667.0	104162806	432657480
+NotoSansDevanagari-Regular.ttf	subset unicode range 10	11	43447.3	85927	307431				77149.8	159018	669382
+NotoSansDevanagari-Regular.ttf	subset unicode range 10, retain-gids	10	55068.4	108978	360002				91408.9	180750	699942
+NotoSansDevanagari-Regular.ttf	subset unicode range 64	10	139914.1	276852	1087992				181729.1	359441	1365715
+NotoSansDevanagari-Regular.ttf	subset unicode range 64, retain-gids	13	149988.3	296863	1143117				192117.2	380018	1395551
+NotoSansDevanagari-Regular.ttf	subset unicode range 512	9	3576750.0	5072299	18373507				2716084.0	5342474	19021112
+NotoSansDevanagari-Regular.ttf	subset unicode range 512, retain-gids	11	2466937.5	4879234	18371026				2709791.0	5330722	19012689
+NotoSansDevanagari-Regular.ttf	subset unicode range 1000	14	2498208.0	4939752	18361686				2676709.0	5294201	19000883
+NotoSansDevanagari-Regular.ttf	subset unicode range 1000, retain-gids	11	2533083.0	5002686	18337077				2632750.0	5150022	19002394
+Mplus1p-Regular.ttf	subset unicode range 10	17	47085.3	93180	398231				54127.6	106977	470467
+Mplus1p-Regular.ttf	subset unicode range 10, retain-gids	22	47093.1	93193	399904				53766.9	106301	471317
+Mplus1p-Regular.ttf	subset unicode range 64	8	145214.8	283925	1285138				126605.5	250416	1023433
+Mplus1p-Regular.ttf	subset unicode range 64, retain-gids	7	127841.1	279544	1286306				124566.4	244998	1023264
+Mplus1p-Regular.ttf	subset unicode range 512	6	1587791.6	1232451	4640046				612614.6	898561	2811266
+Mplus1p-Regular.ttf	subset unicode range 512, retain-gids	14	729208.2	1441829	5300601				582750.0	1151062	3254238
+Mplus1p-Regular.ttf	subset unicode range 4096	9	4108166.0	8140927	29456250				2975333.0	5803181	16790671
+Mplus1p-Regular.ttf	subset unicode range 4096, retain-gids	10	4211000.0	8332228	29830975				3010333.0	5953758	17026945
+Mplus1p-Regular.ttf	subset unicode range 10000	5	11375000.0	20503504	73856539				6336875.0	12454727	31705864
+Mplus1p-Regular.ttf	subset unicode range 10000, retain-gids	4	11365209.0	20801279	73839157				11137917.0	12780823	31579937
+SourceHanSans-Regular_subset.otf	subset unicode range 10	18	107864.6	213312	930886				132250.0	258905	695878
+SourceHanSans-Regular_subset.otf	subset unicode range 10, retain-gids	10	593687.5	1174222	3388231				440526.1	871785	2107476
+SourceHanSans-Regular_subset.otf	subset unicode range 64	6	181208.3	358201	1489411				150570.3	297949	1234658
+SourceHanSans-Regular_subset.otf	subset unicode range 64, retain-gids	7	701489.8	1387768	3925042				529526.0	1047928	2647491
+SourceHanSans-Regular_subset.otf	subset unicode range 512	17	1074209.0	2130671	7944847				1222375.0	2416993	8302604
+SourceHanSans-Regular_subset.otf	subset unicode range 512, retain-gids	6	1949791.5	3144934	10399773				1689041.5	3339115	9669652
+SourceHanSans-Regular_subset.otf	subset unicode range 4096	4	11578500.0	23351594	56589837				18473041.0	28385631	66976747
+SourceHanSans-Regular_subset.otf	subset unicode range 4096, retain-gids	3	25630542.0	23975965	57204100				19681709.0	31385945	67563307
+SourceHanSans-Regular_subset.otf	subset unicode range 10000	4	18388500.0	29106173	69641424				24451125.0	35836006	81816828
+SourceHanSans-Regular_subset.otf	subset unicode range 10000, retain-gids	3	18859417.0	30029944	70101984				23385917.0	38269604	81690775
+SourceSansPro-Regular.otf	subset unicode range 10	15	90093.8	178034	751567				84122.4	166278	710207
+SourceSansPro-Regular.otf	subset unicode range 10, retain-gids	11	352359.4	696434	2426385				204432.2	404289	1365250
+SourceSansPro-Regular.otf	subset unicode range 64	14	212700.5	420958	1783148				231947.9	458864	1638755
+SourceSansPro-Regular.otf	subset unicode range 64, retain-gids	16	520046.9	1028818	3638063				411062.5	812974	2357293
+SourceSansPro-Regular.otf	subset unicode range 512	15	1109479.5	2195770	7351606				974833.2	1928993	5923928
+SourceSansPro-Regular.otf	subset unicode range 512, retain-gids	12	1405958.5	2775988	8821045				1222583.0	2415826	6474742
+SourceSansPro-Regular.otf	subset unicode range 2000	15	2482792.0	4907014	17161493				2065458.0	4081371	12121591
+SourceSansPro-Regular.otf	subset unicode range 2000, retain-gids	11	2624542.0	5191765	17784599				2106229.0	4166016	12340981

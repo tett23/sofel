@@ -1,0 +1,83 @@
+--- a/crates/sofel-subset/src/tables/cff/mod.rs
++++ b/crates/sofel-subset/src/tables/cff/mod.rs
+@@ -340,7 +340,9 @@
+ /// `remap_sid_t`.
+ #[derive(Default)]
+ struct SidMap {
+-    map: BTreeMap<u32, u32>,
++    // Most CFF SIDs fit here; DICT operands can also encode larger values.
++    low: Vec<u32>,
++    high: BTreeMap<u32, u32>,
+     vector: Vec<u32>,
+ }
+ 
+@@ -351,11 +353,23 @@
+         }
+         let k = sid.wrapping_sub(NUM_STANDARD_STRINGS);
+         let next = u32::try_from(self.vector.len()).unwrap_or(u32::MAX);
+-        let v = *self.map.entry(k).or_insert_with(|| {
++        let slot = if k > 0xFFFF {
++            self.high.entry(k).or_insert(INVALID)
++        } else {
++            let at = k as usize;
++            if at >= self.low.len() {
++                self.low.resize(at.saturating_add(1), INVALID);
++            }
++            let Some(slot) = self.low.get_mut(at) else {
++                return INVALID;
++            };
++            slot
++        };
++        if *slot == INVALID {
+             self.vector.push(k);
+-            next
+-        });
+-        v.wrapping_add(NUM_STANDARD_STRINGS)
++            *slot = next;
++        }
++        slot.wrapping_add(NUM_STANDARD_STRINGS)
+     }
+ 
+     fn get(&self, sid: u32) -> u32 {
+@@ -363,8 +377,9 @@
+             return sid;
+         }
+         let k = sid.wrapping_sub(NUM_STANDARD_STRINGS);
+-        self.map
+-            .get(&k)
++        self.low
++            .get(k as usize)
++            .or_else(|| self.high.get(&k))
+             .copied()
+             .unwrap_or(INVALID)
+             .wrapping_add(NUM_STANDARD_STRINGS)
+@@ -2191,6 +2206,29 @@
+ }
+ 
+ #[cfg(test)]
++mod adr0332_sid_map_tests {
++    use super::*;
++
++    #[test]
++    fn sid_map_preserves_standard_order_duplicates_and_high_values() {
++        let mut map = SidMap::default();
++        assert_eq!(map.add(390), 390);
++        assert_eq!(map.add(UNDEF_SID), UNDEF_SID);
++        assert_eq!(map.get(390), 390);
++        assert_eq!(map.get(UNDEF_SID), UNDEF_SID);
++
++        for (sid, new) in [(65927, 391), (391, 392), (65926, 393), (u32::MAX - 1, 394)] {
++            assert_eq!(map.add(sid), new);
++            assert_eq!(map.add(sid), new);
++            assert_eq!(map.get(sid), new);
++        }
++        assert_eq!(map.vector, [65927 - 391, 0, 65535, u32::MAX - 1 - 391]);
++        assert_eq!(map.low.len(), 65536);
++        assert_eq!(map.get(65928), INVALID.wrapping_add(NUM_STANDARD_STRINGS));
++    }
++}
++
++#[cfg(test)]
+ mod subr_limit_tests {
+     #![allow(
+         clippy::unwrap_used,

@@ -1,0 +1,121 @@
+--- a/crates/sofel-read/src/glyf.rs
++++ b/crates/sofel-read/src/glyf.rs
+@@ -383,18 +383,112 @@
+             }
+         }
+         let f = self.flag;
+-        self.x = self
+-            .x
+-            .saturating_add(delta(&mut self.xs, f, X_SHORT, X_SAME_OR_POSITIVE)?);
+-        self.y = self
+-            .y
+-            .saturating_add(delta(&mut self.ys, f, Y_SHORT, Y_SAME_OR_POSITIVE)?);
++        if f & (X_SHORT | Y_SHORT) == (X_SHORT | Y_SHORT) {
++            let dx = i32::from(*take(&mut self.xs, 1)?.first()?);
++            self.x = self.x.saturating_add(if f & X_SAME_OR_POSITIVE != 0 {
++                dx
++            } else {
++                dx.wrapping_neg()
++            });
++            let dy = i32::from(*take(&mut self.ys, 1)?.first()?);
++            self.y = self.y.saturating_add(if f & Y_SAME_OR_POSITIVE != 0 {
++                dy
++            } else {
++                dy.wrapping_neg()
++            });
++        } else {
++            self.x = self
++                .x
++                .saturating_add(delta(&mut self.xs, f, X_SHORT, X_SAME_OR_POSITIVE)?);
++            self.y = self
++                .y
++                .saturating_add(delta(&mut self.ys, f, Y_SHORT, Y_SAME_OR_POSITIVE)?);
++        }
+         Some(GlyphPoint {
+             x: self.x,
+             y: self.y,
+             on_curve: f & ON_CURVE != 0,
+             cubic: self.extended && f & CUBIC != 0,
+         })
++    }
++}
++
++#[cfg(test)]
++mod both_short_tests {
++    use super::*;
++
++    fn old_next(points: &mut Points<'_>) -> Option<GlyphPoint> {
++        points.remaining = points.remaining.checked_sub(1)?;
++        if points.repeat > 0 {
++            points.repeat = points.repeat.saturating_sub(1);
++        } else {
++            points.flag = *take(&mut points.flags, 1)?.first()?;
++            if points.flag & REPEAT != 0 {
++                points.repeat = *take(&mut points.flags, 1)?.first()?;
++            }
++        }
++        let f = points.flag;
++        points.x = points.x.saturating_add(delta(&mut points.xs, f, X_SHORT, X_SAME_OR_POSITIVE)?);
++        points.y = points.y.saturating_add(delta(&mut points.ys, f, Y_SHORT, Y_SAME_OR_POSITIVE)?);
++        Some(GlyphPoint { x: points.x, y: points.y, on_curve: f & ON_CURVE != 0,
++            cubic: points.extended && f & CUBIC != 0 })
++    }
++
++    fn point<'a>(flags: &'a [u8], xs: &'a [u8], ys: &'a [u8], count: u32) -> Points<'a> {
++        Points { flags, xs, ys, remaining: count, flag: 0, repeat: 0, x: 0, y: 0, extended: false }
++    }
++
++    #[test]
++    fn root_adr0334_i1_i2_both_short_signs_and_repeat() {
++        let mut points = point(&[X_SHORT | Y_SHORT | REPEAT | X_SAME_OR_POSITIVE, 1], &[5, 7], &[3, 2], 2);
++        assert_eq!(points.next().map(|p| (p.x, p.y)), Some((5, -3)));
++        assert_eq!(points.next().map(|p| (p.x, p.y)), Some((12, -5)));
++        assert_eq!(points.next(), None);
++    }
++
++    #[test]
++    fn root_adr0334_i2_y_shortage_keeps_x_update() {
++        let mut points = point(&[X_SHORT | Y_SHORT | X_SAME_OR_POSITIVE], &[9], &[], 1);
++        assert_eq!(points.next(), None);
++        assert_eq!(points.x, 9);
++        assert_eq!(points.y, 0);
++        assert!(points.xs.is_empty());
++        assert_eq!(points.next(), None);
++    }
++
++    #[test]
++    fn root_adr0334_i2_x_shortage_does_not_read_y() {
++        let mut points = point(&[X_SHORT | Y_SHORT], &[], &[8], 1);
++        assert_eq!(points.next(), None);
++        assert_eq!(points.x, 0);
++        assert_eq!(points.ys, &[8]);
++    }
++
++    #[test]
++    fn root_adr0334_i1_i2_all_flags_lengths_and_saturation_match_old_iterator() {
++        let bytes = [255, 1, 2, 3];
++        for f in 0..=u8::MAX {
++            let flags = [f, 1, f];
++            for nx in 0..=4 {
++                for ny in 0..=4 {
++                    let mut trial = point(&flags, &bytes[..nx], &bytes[..ny], 3);
++                    trial.x = i32::MAX - 1;
++                    trial.y = i32::MIN + 1;
++                    trial.extended = true;
++                    let mut reference = trial.clone();
++                    for _ in 0..4 {
++                        assert_eq!(trial.next(), old_next(&mut reference), "flag={f} nx={nx} ny={ny}");
++                        assert_eq!(
++                            (trial.flags, trial.xs, trial.ys, trial.remaining, trial.flag,
++                             trial.repeat, trial.x, trial.y),
++                            (reference.flags, reference.xs, reference.ys, reference.remaining,
++                             reference.flag, reference.repeat, reference.x, reference.y),
++                            "flag={f} nx={nx} ny={ny}"
++                        );
++                    }
++                }
++            }
++        }
+     }
+ }
+ 

@@ -1,0 +1,8 @@
+PROFILE_READY case=gulzar route=U variant=base scope=new-face+prepare+first-build+drop
+PROFILE_DONE case=gulzar route=U variant=base scope=new-face+prepare+first-build+drop count=689
+PROFILE_READY case=gulzar route=T variant=base scope=new-face+prepare+first-build+drop
+PROFILE_DONE case=gulzar route=T variant=base scope=new-face+prepare+first-build+drop count=569
+PROFILE_READY case=gulzar route=B variant=base scope=new-face+prepare+first-build+drop
+PROFILE_DONE case=gulzar route=B variant=base scope=new-face+prepare+first-build+drop count=625
+PROFILE_READY case=gulzar route=HB variant=base scope=new-face+prepare+first-build+drop
+PROFILE_DONE case=gulzar route=HB variant=base scope=new-face+prepare+first-build+drop count=1309

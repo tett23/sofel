@@ -1,0 +1,324 @@
+--- a/crates/sofel-outline/src/lib.rs
++++ b/crates/sofel-outline/src/lib.rs
+@@ -395,18 +395,32 @@
+         self.design_phantoms(glyph, x_min, y_max)
+     }
+ 
+-    fn design_phantoms(&self, glyph: u32, x_min: i16, y_max: i16) -> [Point; 4] {
++    fn horizontal_phantoms(&self, glyph: u32, x_min: i16) -> [Point; 2] {
+         let left = i32::from(x_min).wrapping_sub(i32::from(
+             self.font
+                 .instance(self.location)
+                 .ft_left_side_bearing(GlyphId(glyph)),
+         ));
+-        let instance = self.font.instance(self.location);
+         let right = left.wrapping_add(i32::from(
+-            instance
++            self.font
++                .instance(self.location)
+                 .ft_h_advance_before_gvar(GlyphId(glyph))
+                 .unwrap_or(0),
+         ));
++        [Point { x: left, y: 0 }, Point { x: right, y: 0 }]
++    }
++
++    fn program_phantoms(&self, glyph: u32, x_min: i16, y_max: i16, vertical: bool) -> [Point; 4] {
++        if vertical {
++            return self.design_phantoms(glyph, x_min, y_max);
++        }
++        let [left, right] = self.horizontal_phantoms(glyph, x_min);
++        [left, right, Point::default(), Point::default()]
++    }
++
++    fn design_phantoms(&self, glyph: u32, x_min: i16, y_max: i16) -> [Point; 4] {
++        let [left, right] = self.horizontal_phantoms(glyph, x_min);
++        let instance = self.font.instance(self.location);
+         let top = i32::from(y_max).wrapping_add(i32::from(
+             instance
+                 .ft_top_side_bearing(GlyphId(glyph), y_max)
+@@ -418,8 +432,8 @@
+                 .unwrap_or(0),
+         ));
+         [
+-            Point { x: left, y: 0 },
+-            Point { x: right, y: 0 },
++            left,
++            right,
+             Point { x: 0, y: top },
+             Point { x: 0, y: bottom },
+         ]
+@@ -1422,7 +1436,17 @@
+     if !ctx.is_default() {
+         scratch.phantoms = ctx.phantoms(glyph.0, g.x_min(), g.y_max());
+     }
+-    if let Err(e) = load_composite(&ctx, scratch, &g, glyph.0, 0, &mut overlap, &mut pp1_x) {
++    if let Err(e) = load_composite(
++        &ctx,
++        scratch,
++        &g,
++        glyph.0,
++        0,
++        false,
++        None,
++        &mut overlap,
++        &mut pp1_x,
++    ) {
+         scratch.points.clear();
+         scratch.tags.clear();
+         scratch.ends.clear();
+@@ -1467,7 +1491,7 @@
+     }
+     let mut overlap = false;
+     let mut pp1_x = 0;
+-    let loaded = load_glyph(&ctx, scratch, glyph.0, 0, &mut overlap, &mut pp1_x);
++    let loaded = load_glyph(&ctx, scratch, glyph.0, 0, false, &mut overlap, &mut pp1_x);
+     if let Err(e) = loaded {
+         scratch.points.clear();
+         scratch.tags.clear();
+@@ -1599,6 +1623,7 @@
+     s: &mut Scratch,
+     glyph: u32,
+     depth: usize,
++    vertical: bool,
+     overlap: &mut bool,
+     pp1_x: &mut i32,
+ ) -> Result<(), OutlineError> {
+@@ -1639,19 +1664,27 @@
+         }
+         return Ok(());
+     }
++    if n > 0 && ctx.hint.is_some() && ctx.is_default() {
++        return load_simple(ctx, s, &g, glyph, vertical, pp1_x, overlap);
++    }
+     *pp1_x = ctx.pp1_x(glyph, g.x_min());
+     if !ctx.is_default() {
+         s.phantoms = ctx.phantoms(glyph, g.x_min(), g.y_max());
+     }
++    let code = match ctx.hint {
++        Some(_) if n < 0 && ctx.is_default() => Some(g.composite_instructions(ctx.extended)),
++        _ => None,
++    };
++    let vertical = vertical || !matches!(code, Some(Ok([])));
+     if ctx.native_metrics && ctx.is_default() {
+         s.phantoms = ctx
+-            .design_phantoms(glyph, g.x_min(), g.y_max())
++            .program_phantoms(glyph, g.x_min(), g.y_max(), vertical)
+             .map(|p| ctx.scale_point(p.x, p.y));
+     }
+     if n > 0 {
+-        load_simple(ctx, s, &g, glyph, pp1_x, overlap)
++        load_simple(ctx, s, &g, glyph, vertical, pp1_x, overlap)
+     } else {
+-        load_composite(ctx, s, &g, glyph, depth, overlap, pp1_x)
++        load_composite(ctx, s, &g, glyph, depth, vertical, code, overlap, pp1_x)
+     }
+ }
+ 
+@@ -1698,6 +1731,7 @@
+     s: &mut Scratch,
+     g: &Glyph<'_>,
+     glyph: u32,
++    vertical: bool,
+     pp1_x: &mut i32,
+     overlap: &mut bool,
+ ) -> Result<(), OutlineError> {
+@@ -1808,7 +1842,8 @@
+         }
+     }
+     if let Some((vm, limit)) = &ctx.hint {
+-        let raw_phantoms = ctx.design_phantoms(glyph, g.x_min(), g.y_max());
++        let vertical = varied || vertical || !simple.instructions().is_empty();
++        let raw_phantoms = ctx.program_phantoms(glyph, g.x_min(), g.y_max(), vertical);
+         if !varied {
+             s.phantoms = raw_phantoms.map(|p| ctx.scale_point(p.x, p.y));
+         }
+@@ -1851,6 +1886,8 @@
+     g: &Glyph<'_>,
+     glyph: u32,
+     depth: usize,
++    vertical: bool,
++    code: Option<Result<&[u8], sofel_font::read::ReadError>>,
+     overlap: &mut bool,
+     pp1_x: &mut i32,
+ ) -> Result<(), OutlineError> {
+@@ -1932,7 +1969,15 @@
+         let base = s.points.len();
+         let saved_pp1 = *pp1_x;
+         let saved = s.phantoms;
+-        load_glyph(ctx, s, c.glyph.0, depth.saturating_add(1), overlap, pp1_x)?;
++        load_glyph(
++            ctx,
++            s,
++            c.glyph.0,
++            depth.saturating_add(1),
++            vertical,
++            overlap,
++            pp1_x,
++        )?;
+         // The component's phantom points stay only with USE_MY_METRICS;
+         // its offset and transform do not move them.
+         if c.flags & USE_MY_METRICS == 0 {
+@@ -1963,8 +2008,8 @@
+         *pp1_x = s.phantoms.first().map_or(0, |p| p.x);
+     }
+     if let Some((vm, limit)) = &ctx.hint {
+-        let code = g
+-            .composite_instructions(ctx.extended)
++        let code = code
++            .unwrap_or_else(|| g.composite_instructions(ctx.extended))
+             .map_err(|_| OutlineError::InvalidComposite)?;
+         if !code.is_empty() && s.points.len() > start_point {
+             vm.hint_composite_with_work(
+--- a/crates/sofel-outline/tests/tt_hint.rs
++++ b/crates/sofel-outline/tests/tt_hint.rs
+@@ -278,8 +278,150 @@
+ #[path = "../../sofel-read/tests/support/build.rs"]
+ #[allow(dead_code)]
+ mod tt_test_build;
++
++#[test]
++fn root_adr0314_i1_i2_native_phantoms_across_composites() {
++    use tt_test_build::*;
++
++    let square = || {
++        simple_glyph(
++            &[&[
++                Pt::On(100, 0),
++                Pt::On(100, 700),
++                Pt::On(600, 700),
++                Pt::On(600, 0),
++            ]],
++            false,
++            &[],
++        )
++    };
++    let component = |glyph, flags| Comp {
++        glyph,
++        args: Args::Xy(10, 0),
++        xf: Xf::None,
++        flags,
++    };
++    let mut parent_code = composite_glyph(&[component(1, 0x0100)], [110, 0, 610, 700], false);
++    // Move the first outline point to the vertical phantom position.
++    let read_vertical = [0x00, 0xb0, 0, 0xb0, 6, 0x46, 0x48];
++    parent_code.extend_from_slice(&u16::try_from(read_vertical.len()).unwrap().to_be_bytes());
++    parent_code.extend_from_slice(&read_vertical);
++    let glyphs = vec![
++        Vec::new(),
++        square(),
++        simple_glyph(&[&[Pt::On(100, 0), Pt::On(600, 0)]], false, &[0x00]),
++        composite_glyph(&[component(1, 0)], [110, 0, 610, 700], false),
++        parent_code,
++        composite_glyph(
++            &[component(1, 0), component(2, 0x0200)],
++            [110, 0, 610, 700],
++            false,
++        ),
++        composite_glyph(&[component(4, 0)], [120, 0, 620, 700], false),
++        simple_glyph(&[], false, &[]),
++    ];
++    let (glyf, loca) = glyf_loca(&glyphs, true);
++    let metrics = vec![
++        (700, 100),
++        (700, 100),
++        (800, 100),
++        (700, 110),
++        (700, 110),
++        (700, 110),
++        (700, 120),
++        (700, 0),
++    ];
++    let mut tables: Vec<(&[u8; 4], Vec<u8>)> = vec![
++        (
++            b"head",
++            head(HeadSpec {
++                index_to_loc_format: 1,
++                ..Default::default()
++            }),
++        ),
++        (b"hhea", hhea(u16::try_from(glyphs.len()).unwrap())),
++        (b"hmtx", hmtx(&metrics, &[])),
++        (b"maxp", maxp10(u16::try_from(glyphs.len()).unwrap())),
++        (b"glyf", glyf),
++        (b"loca", loca),
++    ];
++    tables.sort_by_key(|(tag, _)| **tag);
++    let data = sfnt(&tables);
++    let font = Font::new(&data, 0).unwrap();
++    let outlines = Outlines::new(font.default_instance());
++    for target in [HintTarget::Normal, HintTarget::Light] {
++        for glyph in 0..u32::try_from(glyphs.len()).unwrap() {
++            let mut scratch = Scratch::default();
++            let result = outlines.load_truetype_v40(GlyphId(glyph), 16, target, &mut scratch);
++            assert!(result.is_ok(), "glyph {glyph}: {result:?}");
++            assert_eq!(scratch.points().len(), scratch.point_tags().len());
++            if glyph == 3 {
++                assert_eq!(scratch.points().len(), 4);
++            }
++            if glyph == 5 {
++                assert_eq!(scratch.points().len(), 6);
++            }
++            if glyph == 4 || glyph == 6 {
++                assert!(scratch.points().first().is_some_and(|point| point.y > 0));
++            }
++        }
++    }
++}
+ 
+ #[test]
++fn root_adr0314_i3_i4_composite_error_order() {
++    use sofel_outline::OutlineError;
++    use tt_test_build::*;
++
++    let valid = simple_glyph(&[&[Pt::On(0, 0), Pt::On(100, 100)]], false, &[]);
++    let invalid = vec![0, 1, 0, 0, 0, 0, 0, 0, 0, 0];
++    let broken_parent = |child| {
++        let mut bytes = composite_glyph(
++            &[Comp {
++                glyph: child,
++                args: Args::Xy(0, 0),
++                xf: Xf::None,
++                flags: 0x0100,
++            }],
++            [0, 0, 100, 100],
++            false,
++        );
++        bytes.extend_from_slice(&[0, 8, 0]);
++        bytes
++    };
++    let glyphs = [valid, invalid, broken_parent(0), broken_parent(1)];
++    let (glyf, loca) = glyf_loca(&glyphs, true);
++    let mut tables: Vec<(&[u8; 4], Vec<u8>)> = vec![
++        (
++            b"head",
++            head(HeadSpec {
++                index_to_loc_format: 1,
++                ..Default::default()
++            }),
++        ),
++        (b"hhea", hhea(4)),
++        (b"hmtx", hmtx(&[(700, 0); 4], &[])),
++        (b"maxp", maxp10(4)),
++        (b"glyf", glyf),
++        (b"loca", loca),
++    ];
++    tables.sort_by_key(|(tag, _)| **tag);
++    let data = sfnt(&tables);
++    let font = Font::new(&data, 0).unwrap();
++    let outlines = Outlines::new(font.default_instance());
++    let load = |glyph| {
++        outlines.load_truetype_v40(
++            GlyphId(glyph),
++            16,
++            HintTarget::Normal,
++            &mut Scratch::default(),
++        )
++    };
++    assert_eq!(load(2), Err(OutlineError::InvalidComposite));
++    assert_eq!(load(3), Err(OutlineError::InvalidOutline));
++}
++
++#[test]
+ #[allow(clippy::indexing_slicing)]
+ fn adr0250_i1_i2_reused_tt_hint_work_isolates_glyph_state() {
+     use tt_test_build::*;

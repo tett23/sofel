@@ -1,0 +1,102 @@
+diff --git b/crates/sofel-subset/src/tables/cff/cs.rs a/crates/sofel-subset/src/tables/cff/cs.rs
+index d4d810b5..b88ea1b0 100644
+--- b/crates/sofel-subset/src/tables/cff/cs.rs
++++ a/crates/sofel-subset/src/tables/cff/cs.rs
+@@ -495,8 +495,8 @@ pub(crate) fn interpret<'a, O: Ops<'a>>(env: &mut Env<'a>, o: &mut O) -> bool {
+ }
+ 
+ /// What the bytes that start an operator or number are to
+-/// [`SubrSubset::run`]: the length of a number, [`PATH`], [`MOVETO`], or 0
+-/// for the rest.
++/// [`SubrSubset::run`]: the length, with [`PATH`] for an operator and
++/// [`MOVETO`] for a moveto, or 0 for the rest.
+ const CLASS: [u8; 256] = {
+     let mut t = [0u8; 256];
+     let mut b = 0u8;
+@@ -505,8 +505,8 @@ const CLASS: [u8; 256] = {
+         #[allow(clippy::indexing_slicing)]
+         {
+             t[b as usize] = match b {
+-                5..=8 | 24..=27 | 30 | 31 => PATH,
+-                4 | 21 | 22 => MOVETO,
++                5..=8 | 24..=27 | 30 | 31 => PATH | 1,
++                4 | 21 | 22 => MOVETO | PATH | 1,
+                 28 => 3,
+                 32..=246 => 1,
+                 247..=254 => 2,
+@@ -522,6 +522,7 @@ const CLASS: [u8; 256] = {
+ };
+ const PATH: u8 = 0x10;
+ const MOVETO: u8 = 0x20;
++const LEN: u8 = 0x0F;
+ 
+ /// The number at the start of `b` (see [`Env::process_number`]), and its
+ /// length.
+@@ -1053,35 +1054,38 @@ impl SubrSubset<'_, '_> {
+         let mut numbers = off;
+         let mut pending = 0usize;
+         let mut room = MAX_ARGS.saturating_sub(env.args.len());
+-        let mut last = None;
+-        let mut moveto = false;
++        // Where the last token starts, all ones when it is an operator.
++        let mut last = usize::MAX;
++        let mut seen = 0u8;
++        // Numbers and operators alternate in no pattern a processor could
++        // predict: an operator selects by masks, without a branch.
+         while left >= 2 {
+             let Some(&b) = bytes.get(off) else { break };
+             let class = CLASS.get(usize::from(b)).copied().unwrap_or(0);
+-            if (1..PATH).contains(&class) {
+-                let end = off.saturating_add(usize::from(class));
+-                if end > bytes.len() || pending == room {
+-                    break;
+-                }
+-                last = Some(off);
+-                off = end;
+-                pending = pending.saturating_add(1);
+-            } else if class == PATH || (class == MOVETO && env.processed_width) {
+-                moveto |= class == MOVETO;
+-                env.clear_args();
+-                room = MAX_ARGS;
+-                off = off.saturating_add(1);
+-                numbers = off;
+-                pending = 0;
+-                last = None;
+-            } else {
++            // All ones for an operator, 0 for a number.
++            let op = 0usize.wrapping_sub(usize::from(class / PATH & 1));
++            let end = off.saturating_add(usize::from(class & LEN));
++            if class == 0
++                || end > bytes.len()
++                || (pending | op) == room
++                || (class & MOVETO != 0 && !env.processed_width)
++            {
+                 break;
+             }
++            seen |= class;
++            pending = pending.wrapping_add(1) & !op;
++            room = (room & !op) | (MAX_ARGS & op);
++            numbers = (numbers & !op) | (end & op);
++            last = off | op;
++            off = end;
+             left = left.saturating_sub(1);
+         }
+         if off == env.ctx.off {
+             return left;
+         }
++        if seen & PATH != 0 {
++            env.clear_args();
++        }
+         let mut rest = bytes.get(numbers..off).unwrap_or(&[]);
+         while let Some((v, len)) = number(rest) {
+             env.args.push(v);
+@@ -1089,7 +1093,8 @@ impl SubrSubset<'_, '_> {
+         }
+         env.ctx.off = off;
+         if let Some(p) = self.current() {
+-            p.add_run(off, last, moveto);
++            let number = (last != usize::MAX).then_some(last);
++            p.add_run(off, number, seen & MOVETO != 0);
+         }
+         left
+     }

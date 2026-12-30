@@ -1,0 +1,87 @@
+--- a/crates/sofel-raster/src/direct.rs
++++ b/crates/sofel-raster/src/direct.rs
+@@ -308,14 +308,14 @@
+     /// `FT_Outline_Decompose` into the canvas, for points already known to
+     /// be inside. `None` for an outline that FreeType refuses.
+     #[inline(always)]
+-    fn draw(&self, offset: Point, multiplier: i32, canvas: &mut Canvas<'_>) -> Option<()> {
++    fn draw<const MULTIPLIER: i32>(&self, offset: Point, canvas: &mut Canvas<'_>) -> Option<()> {
+         let mut first = 0usize;
+         for &end in self.ends {
+             let next = end.checked_add(1)?;
+             let points = self.points.get(first..next)?;
+             let tags = self.tags.get(first..next)?;
+             first = next;
+-            draw_contour(points, tags, offset, multiplier, canvas)?;
++            draw_contour::<MULTIPLIER>(points, tags, offset, canvas)?;
+         }
+         Some(())
+     }
+@@ -323,17 +323,16 @@
+ 
+ /// One contour, as `FT_Outline_Decompose` with shift 0 and delta 0.
+ #[inline(always)]
+-fn draw_contour(
++fn draw_contour<const MULTIPLIER: i32>(
+     points: &[Point],
+     tags: &[u8],
+     offset: Point,
+-    multiplier: i32,
+     canvas: &mut Canvas<'_>,
+ ) -> Option<()> {
+     let place = |p: &Point| {
+         [
+-            p.x.wrapping_add(offset.x).wrapping_mul(multiplier),
+-            p.y.wrapping_add(offset.y).wrapping_mul(multiplier),
++            p.x.wrapping_add(offset.x).wrapping_mul(MULTIPLIER),
++            p.y.wrapping_add(offset.y).wrapping_mul(MULTIPLIER),
+         ]
+     };
+     let up = |p: [i32; 2]| [p[0].wrapping_mul(4), p[1].wrapping_mul(4)];
+@@ -493,7 +492,11 @@
+             x: 0,
+             y: 0,
+         };
+-        let drawn = outline.draw(offset, multiplier, &mut canvas);
++        let drawn = if scale == 1 {
++            outline.draw::<1>(offset, &mut canvas)
++        } else {
++            outline.draw::<4>(offset, &mut canvas)
++        };
+         let Some(cells) = cells.get_mut(..used) else {
+             return false;
+         };
+--- a/crates/sofel-raster/tests/points.rs
++++ b/crates/sofel-raster/tests/points.rs
+@@ -262,3 +262,31 @@
+     assert!(draw(&mut raster, &square(0, 0, 0), b, options));
+     assert!(raster.placed_bitmap(b).pixels.iter().all(|&v| v == 0));
+ }
++
++#[test]
++fn root_adr0313_does_not_draw_with_a_mismatched_multiplier() {
++    let outline = OutlinePoints {
++        points: &[
++            Point { x: 0, y: 0 },
++            Point { x: 64, y: 0 },
++            Point { x: 64, y: 64 },
++        ],
++        tags: &[1, 1, 1],
++        ends: &[2],
++    };
++    let bounds = pixel_box(0, 0, 64, 64);
++    for (overlap, wrong) in [(false, 4), (true, 1)] {
++        let mut rasterizer = Rasterizer::new();
++        assert!(!rasterizer.render_points(
++            outline,
++            bounds.shift(),
++            wrong,
++            bounds,
++            RenderOptions {
++                fill: FillRule::NonZero,
++                overlap,
++                ppem: None
++            },
++        ));
++    }
++}

@@ -1,0 +1,8 @@
+case	variant	control_B_HB	trial_B_HB	B_cycle_trial_control	B_instr_trial_control	cold_prep_control_ns	cold_prep_trial_ns	cold_build_control_ns	cold_build_trial_ns	heap_control_bytes	heap_trial_bytes
+roboto	base	0.9500	0.7167	0.9983	0.7899	40486	48375	16528	6847	1232	4176
+roboto	alternate	0.9398	0.7695	1.1169	0.8277	32999	48527	11208	7472	1232	4176
+devanagari	base	0.8139	0.7692	0.7997	0.9052	44472	48110	24013	15819	1120	2288
+devanagari	alternate	0.8200	0.8232	0.5311	0.9757	43152	54653	4152	5791	1120	2288
+gulzar	base	0.6130	0.5566	0.9816	0.8941	1524569	1138972	39430	17611	1136	2800
+duployan	base	0.6209	0.4977	1.0097	0.9127	853153	753528	25555	22624	800	1328
+duployan	alternate	0.5352	0.5257	0.8831	0.9058	846749	723541	21111	14375	800	1328

@@ -1,0 +1,7 @@
+Corpus loaded in 15.15s: 448 files, 971 faces (1 non-outline/non-color skipped), 72632 unique cps, 142 scripts, 1400 unique color cps
+
+thread 'main' (6358894) panicked at src/main.rs:649:5:
+assertion `left == right` failed
+  left: 72632
+ right: 100000
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace

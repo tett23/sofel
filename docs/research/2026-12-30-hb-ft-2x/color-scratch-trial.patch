@@ -1,0 +1,274 @@
+--- a/docs/research/2026-12-06-diverse-char-rendering/src/main.rs
++++ b/docs/research/2026-12-06-diverse-char-rendering/src/main.rs
+@@ -1000,8 +1000,31 @@
+     errors: usize,
+     pixel_sum: u64,
+     total_pixels: usize,
++}
++
++#[derive(Debug, PartialEq, Eq)]
++struct PlacedSnapshot {
++    left: i64,
++    top: i64,
++    width: usize,
++    rows: usize,
++    is_bgra: bool,
++    pixels: Vec<u8>,
+ }
+ 
++#[derive(Debug, PartialEq, Eq)]
++struct RunSnapshot {
++    face_idx: usize,
++    mode: WorkloadMode,
++    ok: usize,
++    empty_or_fallback: usize,
++    errors: usize,
++    pixel_sum: u64,
++    total_pixels: usize,
++    placed: Vec<PlacedSnapshot>,
++    canvas: Vec<u8>,
++}
++
+ fn sofel_render_color_item(
+     lf: &LoadedFace,
+     gid: sofel_font::read::GlyphId,
+@@ -1770,6 +1793,20 @@
+     ppem: u16,
+     cached_plan: bool,
+ ) -> RunStats {
++    run_sofel_string_color_trial(corpus, refs, runs, ppem, cached_plan, false, None, None)
++}
++
++#[allow(clippy::too_many_arguments)]
++fn run_sofel_string_color_trial(
++    corpus: &Corpus,
++    refs: &mut RefCache,
++    runs: &[StringRun],
++    ppem: u16,
++    cached_plan: bool,
++    reuse_color: bool,
++    mut snapshots: Option<&mut Vec<RunSnapshot>>,
++    color_prep_ns: Option<&mut u64>,
++) -> RunStats {
+     refs.prepare_for_runs(corpus, runs, ppem);
+     let mut plans: HashMap<(usize, [u8; 4]), ShapePlan<'static>> = HashMap::new();
+     if cached_plan {
+@@ -1794,6 +1831,18 @@
+         ppem,
+         ..Default::default()
+     };
++    let color_prep_start = Instant::now();
++    // The corpus owns its fonts for this whole call. A face index therefore
++    // identifies one stable COLR table address for its ColorScratch.
++    let mut colors = HashMap::<usize, glyph::ColorScratch>::new();
++    if reuse_color {
++        for run in runs.iter().filter(|run| run.mode == WorkloadMode::Color) {
++            colors.entry(run.face_idx).or_default();
++        }
++    }
++    if let Some(ns) = color_prep_ns {
++        *ns = color_prep_start.elapsed().as_nanos() as u64;
++    }
+     let size = i32::from(ppem).saturating_mul(64);
+     let mut ok = 0usize;
+     let mut empty_or_fallback = 0usize;
+@@ -1803,6 +1852,7 @@
+ 
+     let t0 = Instant::now();
+     for run in runs {
++        let (before_ok, before_fallback, before_errors) = (ok, empty_or_fallback, errors);
+         let lf = &corpus.faces[run.face_idx];
+         ub.push_utf8(run.text.as_bytes(), 0, None);
+         ub.number_clusters();
+@@ -1878,7 +1928,20 @@
+                         Err(_) => errors += 1,
+                     }
+                 }
+-                WorkloadMode::Color => match glyph::render_color(&lf.outlines, gid, ppem, &options, &mut scratch, &mut raster, &mut image) {
++                WorkloadMode::Color => match if reuse_color {
++                    glyph::render_color_with(
++                        &lf.outlines,
++                        gid,
++                        ppem,
++                        &options,
++                        &mut scratch,
++                        colors.get_mut(&run.face_idx).expect("color scratch for face"),
++                        &mut raster,
++                        &mut image,
++                    )
++                } else {
++                    glyph::render_color(&lf.outlines, gid, ppem, &options, &mut scratch, &mut raster, &mut image)
++                } {
+                     Ok(glyph::ColorGlyph::Color) => {
+                         if image.width > 0 && image.rows > 0 {
+                             ok += 1;
+@@ -1903,6 +1966,30 @@
+             pen_y = pen_y.saturating_add(i64::from(pos.y_advance));
+         }
+         let (s, px) = canvas.composite(pen_x, any_color);
++        if let Some(captured) = snapshots.as_deref_mut() {
++            let placed = canvas.placed.iter().map(|item| {
++                let bytes = item.width * item.rows * if item.is_bgra { 4 } else { 1 };
++                PlacedSnapshot {
++                    left: item.left,
++                    top: item.top,
++                    width: item.width,
++                    rows: item.rows,
++                    is_bgra: item.is_bgra,
++                    pixels: canvas.arena[item.offset..item.offset + bytes].to_vec(),
++                }
++            }).collect();
++            captured.push(RunSnapshot {
++                face_idx: run.face_idx,
++                mode: run.mode,
++                ok: ok - before_ok,
++                empty_or_fallback: empty_or_fallback - before_fallback,
++                errors: errors - before_errors,
++                pixel_sum: s,
++                total_pixels: px,
++                placed,
++                canvas: canvas.canvas.clone(),
++            });
++        }
+         total_pixels += px;
+         pixel_sum = pixel_sum.wrapping_add(s);
+         ub = gb.into_unicode();
+@@ -2069,6 +2156,102 @@
+     us_per_ch
+ }
+ 
++fn run_color_scratch_trial() {
++    let corpus = load_corpus();
++    let mut refs = RefCache::new();
++    let ppem = 32;
++    let chars = 1_000;
++    for seed_index in 0..3u64 {
++        let seed = 0x50FE_5000_0000_0000u64 + chars as u64 * 1000 + seed_index;
++        let runs = sample_string_runs(&corpus, chars, seed, true);
++        let color_runs = runs.iter().filter(|run| run.mode == WorkloadMode::Color).count();
++        let color_faces: HashSet<usize> = runs.iter()
++            .filter(|run| run.mode == WorkloadMode::Color)
++            .map(|run| run.face_idx)
++            .collect();
++        let mut old_snapshots = Vec::new();
++        let mut new_snapshots = Vec::new();
++        let old = run_sofel_string_color_trial(
++            &corpus, &mut refs, &runs, ppem, true, false, Some(&mut old_snapshots), None,
++        );
++        let mut prep_ns = 0;
++        let new = run_sofel_string_color_trial(
++            &corpus, &mut refs, &runs, ppem, true, true, Some(&mut new_snapshots), Some(&mut prep_ns),
++        );
++        assert_eq!(
++            (old.ok, old.empty_or_fallback, old.errors, old.total_pixels, old.pixel_sum),
++            (new.ok, new.empty_or_fallback, new.errors, new.total_pixels, new.pixel_sum),
++            "seed {seed}: aggregate result",
++        );
++        assert_eq!(old_snapshots, new_snapshots, "seed {seed}: per-run pixels and results");
++        let hb_ft = run_hb_ft_string(&corpus, &mut refs, &runs, ppem, true);
++        let comparable = (
++            new.ok,
++            new.empty_or_fallback,
++            new.errors,
++            new.total_pixels,
++            new.pixel_sum,
++        ) == (
++            hb_ft.ok,
++            hb_ft.empty_or_fallback,
++            hb_ft.errors,
++            hb_ft.total_pixels,
++            hb_ft.pixel_sum,
++        );
++
++        let mut old_times = Vec::new();
++        let mut new_times = Vec::new();
++        let mut hb_ft_times = Vec::new();
++        for iteration in 0..6 {
++            if iteration % 2 == 0 {
++                old_times.push(run_sofel_string_color_trial(
++                    &corpus, &mut refs, &runs, ppem, true, false, None, None,
++                ).elapsed_ns);
++                new_times.push(run_sofel_string_color_trial(
++                    &corpus, &mut refs, &runs, ppem, true, true, None, None,
++                ).elapsed_ns);
++            } else {
++                new_times.push(run_sofel_string_color_trial(
++                    &corpus, &mut refs, &runs, ppem, true, true, None, None,
++                ).elapsed_ns);
++                old_times.push(run_sofel_string_color_trial(
++                    &corpus, &mut refs, &runs, ppem, true, false, None, None,
++                ).elapsed_ns);
++            }
++            hb_ft_times.push(run_hb_ft_string(&corpus, &mut refs, &runs, ppem, true).elapsed_ns);
++        }
++        old_times.sort_unstable();
++        new_times.sort_unstable();
++        hb_ft_times.sort_unstable();
++        let hb_ft_ratio = if comparable {
++            format!("{:.3}", new_times[new_times.len() / 2] as f64 / hb_ft_times[hb_ft_times.len() / 2] as f64)
++        } else {
++            "unrated".to_string()
++        };
++        println!(
++            "COLOR_SCRATCH_TRIAL seed={seed} chars={chars} runs={} color_runs={color_runs} color_faces={} verified_runs={} verified_glyph_images={} ok={} fallback={} errors={} pixels={} pixel_sum={} prep_ns={prep_ns} old_median_ns={} new_median_ns={} ratio={:.3} hb_ft_ok={} hb_ft_fallback={} hb_ft_errors={} hb_ft_pixels={} hb_ft_pixel_sum={} hb_ft_median_ns={} comparable={comparable} hb_ft_ratio={hb_ft_ratio} cycles=unmeasured instructions=unmeasured",
++            runs.len(),
++            color_faces.len(),
++            old_snapshots.len(),
++            old_snapshots.iter().map(|run| run.placed.len()).sum::<usize>(),
++            new.ok,
++            new.empty_or_fallback,
++            new.errors,
++            new.total_pixels,
++            new.pixel_sum,
++            old_times[old_times.len() / 2],
++            new_times[new_times.len() / 2],
++            new_times[new_times.len() / 2] as f64 / old_times[old_times.len() / 2] as f64,
++            hb_ft.ok,
++            hb_ft.empty_or_fallback,
++            hb_ft.errors,
++            hb_ft.total_pixels,
++            hb_ft.pixel_sum,
++            hb_ft_times[hb_ft_times.len() / 2],
++        );
++    }
++}
++
+ fn run_bench(dump_dir: Option<&Path>) {
+     let corpus = load_corpus();
+     let mut refs = RefCache::new();
+@@ -2519,6 +2702,26 @@
+ static GLOBAL_ALLOC: TracingAlloc = TracingAlloc;
+ 
+ fn run_profile(mode: &str, secs: u64, fixed_iters: Option<usize>, rust_alloc: bool) {
++    if matches!(mode, "sofel_string_mixed_10k" | "sofel_string_mixed_scratch") {
++        let corpus = load_corpus();
++        let mut refs = RefCache::new();
++        let runs = sample_string_runs(&corpus, 10_000, 0x50FE_5000_0000_0000 + 10_000 * 1000, true);
++        let reuse_color = mode == "sofel_string_mixed_scratch";
++        let _ = run_sofel_string_color_trial(&corpus, &mut refs, &runs, 32, true, reuse_color, None, None);
++        eprintln!("PROFILE_READY pid={} mode={mode} chars=10000", std::process::id());
++        let deadline = Instant::now() + Duration::from_secs(secs);
++        let mut iters = 0usize;
++        while fixed_iters.is_some_and(|limit| iters < limit)
++            || (fixed_iters.is_none() && Instant::now() < deadline)
++        {
++            black_box(run_sofel_string_color_trial(
++                &corpus, &mut refs, &runs, 32, true, reuse_color, None, None,
++            ).pixel_sum);
++            iters += 1;
++        }
++        eprintln!("PROFILE_DONE mode={mode} iters={iters}");
++        return;
++    }
+     let corpus = load_corpus();
+     let mut refs = RefCache::new();
+     let mixed = sample_mixed_stratified(&corpus, 100_000, 0x50FE_2000_0000_0000 + 100_000 * 1000);
+@@ -2629,6 +2832,8 @@
+     let args: Vec<String> = env::args().collect();
+     if args.len() >= 2 && args[1] == "--micro" {
+         run_micro();
++    } else if args.len() >= 2 && args[1] == "--color-scratch-trial" {
++        run_color_scratch_trial();
+     } else if args.len() >= 3 && args[1] == "--profile" {
+         let mode = &args[2];
+         let secs = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(6);

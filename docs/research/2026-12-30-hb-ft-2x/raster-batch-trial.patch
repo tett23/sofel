@@ -1,0 +1,1005 @@
+--- a/bench/src/main.rs
++++ b/bench/src/main.rs
+@@ -852,7 +852,7 @@
+     for &ppem in raster_sizes {
+         ft.set_ppem(u32::from(ppem));
+         let mut scratch = Scratch::default();
+-        let mut raster = Rasterizer::new();
++        let mut raster = new_trial_rasterizer();
+         let mut ours = |glyphs: &mut dyn Iterator<Item = u32>| {
+             glyphs
+                 .map(|g| {
+@@ -1131,7 +1131,7 @@
+             for ppem in [12u16, 24, 48] {
+                 ft.set_ppem(u32::from(ppem));
+                 let mut scratch = sofel_outline::Scratch::default();
+-                let mut raster = Rasterizer::new();
++                let mut raster = new_trial_rasterizer();
+                 let mut image = sofel_raster::BgraImage::default();
+                 let mut ours = || {
+                     (0..n)
+@@ -1248,7 +1248,7 @@
+             for ppem in [32u16, 96] {
+                 let mut scratch = sofel_outline::Scratch::default();
+                 let mut color = sofel_glyph_render::ColorScratch::default();
+-                let mut raster = Rasterizer::new();
++                let mut raster = new_trial_rasterizer();
+                 let mut image = sofel_raster::BgraImage::default();
+                 b.item(
+                     name,
+@@ -1342,6 +1342,22 @@
+     }
+ }
+ 
++fn new_trial_rasterizer() -> Rasterizer {
++    use sofel_raster::DirectWalkMode;
++    use std::sync::OnceLock;
++
++    static MODE: OnceLock<DirectWalkMode> = OnceLock::new();
++    let mode = MODE.get_or_init(|| match std::env::var("SOFEL_RASTER_WALK").as_deref() {
++        Ok("scalar") => DirectWalkMode::Scalar,
++        Ok("batch-scalar") => DirectWalkMode::BatchScalar,
++        Ok("batch-simd") | Err(_) => DirectWalkMode::BatchSimd,
++        Ok(mode) => panic!("unknown raster walk mode: {mode}"),
++    });
++    let mut raster = Rasterizer::new();
++    raster.set_direct_walk_mode(*mode);
++    raster
++}
++
+ fn main() {
+     let a = args();
+     let text: Vec<u32> = TEXTS
+--- a/crates/sofel-raster/Cargo.toml
++++ b/crates/sofel-raster/Cargo.toml
+@@ -10,6 +10,9 @@
+ [dependencies]
+ sofel-geom = { path = "../sofel-geom" }
+ sofel-simd = { path = "../sofel-simd" }
++
++[features]
++raster-batch-stats = []
+ 
+ # The workspace lints with `unsafe_code` lowered to deny so an integration
+ # test may implement a counting `GlobalAlloc` (ADR 0185). The library
+--- a/crates/sofel-raster/src/direct.rs
++++ b/crates/sofel-raster/src/direct.rs
+@@ -22,6 +22,64 @@
+ const ONE: i32 = 256;
+ /// The widest row, in samples: bounds the coordinates for `i32`.
+ const MAX_WIDTH: usize = 1024;
++
++#[cfg(feature = "raster-batch-stats")]
++mod stats {
++    use core::sync::atomic::{AtomicU64, Ordering};
++
++    static SEGMENTS: AtomicU64 = AtomicU64::new(0);
++    static BATCHES: AtomicU64 = AtomicU64::new(0);
++    static LANE_SLOTS: AtomicU64 = AtomicU64::new(0);
++    static ACTIVE_STEPS: AtomicU64 = AtomicU64::new(0);
++    static STEP_COLLISIONS: AtomicU64 = AtomicU64::new(0);
++
++    /// Diagnostic counts collected only when `raster-batch-stats` is enabled.
++    #[derive(Clone, Copy, Debug, Default)]
++    pub struct DirectWalkStats {
++        /// Buffered general slanted segments.
++        pub segments: u64,
++        /// Batches including a short final batch.
++        pub batches: u64,
++        /// Four times the longest lane's steps in each batch.
++        pub lane_slots: u64,
++        /// Actual steps in active lanes.
++        pub active_steps: u64,
++        /// Pairs of active lanes touching a common cell in the same step.
++        pub step_collisions: u64,
++    }
++
++    pub fn take() -> DirectWalkStats {
++        let swap = |v: &AtomicU64| v.swap(0, Ordering::Relaxed);
++        DirectWalkStats {
++            segments: swap(&SEGMENTS),
++            batches: swap(&BATCHES),
++            lane_slots: swap(&LANE_SLOTS),
++            active_steps: swap(&ACTIVE_STEPS),
++            step_collisions: swap(&STEP_COLLISIONS),
++        }
++    }
++
++    pub fn batch(segments: u64, slots: u64, active: u64) {
++        SEGMENTS.fetch_add(segments, Ordering::Relaxed);
++        BATCHES.fetch_add(1, Ordering::Relaxed);
++        LANE_SLOTS.fetch_add(slots, Ordering::Relaxed);
++        ACTIVE_STEPS.fetch_add(active, Ordering::Relaxed);
++    }
++
++    pub fn collision() {
++        STEP_COLLISIONS.fetch_add(1, Ordering::Relaxed);
++    }
++}
++
++#[cfg(feature = "raster-batch-stats")]
++pub use stats::DirectWalkStats;
++
++/// Takes and resets diagnostic batch counts. This feature is disabled in
++/// performance builds so its atomic updates cannot affect timing.
++#[cfg(feature = "raster-batch-stats")]
++pub fn take_direct_walk_stats() -> DirectWalkStats {
++    stats::take()
++}
+ 
+ pub(crate) type Deltas = Box<[i32; CELLS]>;
+ 
+@@ -38,12 +96,61 @@
+     pub ends: &'a [usize],
+ }
+ 
++#[derive(Clone, Copy, Default)]
++struct Segment {
++    from: [i32; 2],
++    to: [i32; 2],
++}
++
++#[derive(Default)]
++struct SegmentBatch {
++    segments: [Segment; 4],
++    len: usize,
++}
++
++#[derive(Clone, Copy, Default)]
++struct WalkState {
++    i: usize,
++    t: i32,
++    fx: i32,
++    fy: i32,
++    x2: i32,
++    y2: i32,
++    wide: i32,
++    tall: i32,
++    limit: i32,
++    rx: u32,
++    ry: u32,
++    out_x: i32,
++    in_x: i32,
++    step_x: usize,
++    out_y: i32,
++    in_y: i32,
++    step_y: usize,
++    remaining: u32,
++    right: bool,
++    up: bool,
++}
++
++/// Direct raster segment-walk implementation for differential measurement.
++#[derive(Clone, Copy, PartialEq, Eq, Debug)]
++pub enum DirectWalkMode {
++    /// The original one-segment-at-a-time path.
++    Scalar,
++    /// Four-segment buffering with sequential scalar walks.
++    BatchScalar,
++    /// Four-segment buffering with integer SIMD crossings on aarch64.
++    BatchSimd,
++}
++
+ struct Canvas<'a> {
+     cells: &'a mut [i32; CELLS],
+     stride: usize,
+     /// The current point, 24.8.
+     x: i32,
+     y: i32,
++    batch: SegmentBatch,
++    mode: DirectWalkMode,
+ }
+ 
+ impl Canvas<'_> {
+@@ -68,7 +175,35 @@
+ 
+     /// `gray_render_line` to a point in 24.8.
+     #[inline(always)]
++    // `len` is reset after every four pushes, so the array index and
++    // increment are bounded by its fixed four-segment capacity.
++    #[allow(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
+     fn line(&mut self, x2: i32, y2: i32) {
++        let (x1, y1) = (self.x, self.y);
++        let dx = x2.wrapping_sub(x1);
++        let dy = y2.wrapping_sub(y1);
++        if self.mode != DirectWalkMode::Scalar
++            && dx != 0
++            && dy != 0
++            && ((x1 >> 8) != (x2 >> 8) || (y1 >> 8) != (y2 >> 8))
++        {
++            self.x = x2;
++            self.y = y2;
++            self.batch.segments[self.batch.len] = Segment {
++                from: [x1, y1],
++                to: [x2, y2],
++            };
++            self.batch.len += 1;
++            if self.batch.len == 4 {
++                self.flush_batch();
++            }
++            return;
++        }
++        self.line_scalar(x2, y2);
++    }
++
++    #[inline(always)]
++    fn line_scalar(&mut self, x2: i32, y2: i32) {
+         let (x1, y1) = (self.x, self.y);
+         self.x = x2;
+         self.y = y2;
+@@ -91,6 +226,149 @@
+                 (false, true) => self.walk::<false, true>(i, x1, y1, x2, y2, steps),
+                 (false, false) => self.walk::<false, false>(i, x1, y1, x2, y2, steps),
+             }
++        }
++    }
++
++    // `len` comes from the bounded fixed array, and instrumentation totals
++    // are bounded by at most four raster lines within the coordinate limit.
++    #[allow(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
++    fn flush_batch(&mut self) {
++        let len = self.batch.len;
++        if len == 0 {
++            return;
++        }
++        let segments = self.batch.segments;
++        self.batch.len = 0;
++        #[cfg(feature = "raster-batch-stats")]
++        {
++            let lengths = segments[..len].iter().map(|s| {
++                (s.from[0] >> 8).abs_diff(s.to[0] >> 8) + (s.from[1] >> 8).abs_diff(s.to[1] >> 8)
++            });
++            let (max_steps, active_steps) = lengths.fold((0u64, 0u64), |(max, sum), n| {
++                (max.max(u64::from(n)), sum + u64::from(n))
++            });
++            stats::batch(len as u64, 4 * max_steps, active_steps);
++        }
++        let current = (self.x, self.y);
++        if self.mode == DirectWalkMode::BatchSimd && len == 4 {
++            self.walk_batch_simd(&segments);
++        } else {
++            for segment in &segments[..len] {
++                self.x = segment.from[0];
++                self.y = segment.from[1];
++                self.line_scalar(segment.to[0], segment.to[1]);
++            }
++        }
++        self.x = current.0;
++        self.y = current.1;
++    }
++
++    // Every lane and diagnostic index ranges over fixed four-element arrays;
++    // remaining is positive on every decrement.
++    #[allow(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
++    fn walk_batch_simd(&mut self, segments: &[Segment; 4]) {
++        let mut states = [WalkState::default(); 4];
++        for (state, segment) in states.iter_mut().zip(segments) {
++            let [x1, y1] = segment.from;
++            let [x2, y2] = segment.to;
++            let dx = x2.wrapping_sub(x1);
++            let dy = y2.wrapping_sub(y1);
++            let right = dx > 0;
++            let up = dy > 0;
++            let (adx, ady) = (dx.unsigned_abs(), dy.unsigned_abs());
++            let wide = adx.wrapping_shl(8).cast_signed();
++            let tall = ady.wrapping_shl(8).cast_signed();
++            let (fx, fy) = (x1 & 255, y1 & 255);
++            let prod = dx.wrapping_mul(fy).wrapping_sub(dy.wrapping_mul(fx));
++            let nx = if right {
++                prod.wrapping_add(dy.wrapping_shl(8))
++            } else {
++                prod.wrapping_neg()
++            };
++            let limit = if right { wide } else { wide.wrapping_sub(1) };
++            *state = WalkState {
++                i: self.index(x1 >> 8, y1 >> 8),
++                t: if up { limit.wrapping_sub(nx) } else { nx },
++                fx,
++                fy,
++                x2,
++                y2,
++                wide,
++                tall,
++                limit,
++                rx: u32::MAX.checked_div(adx).unwrap_or(0),
++                ry: u32::MAX.checked_div(ady).unwrap_or(0),
++                out_x: if right { ONE } else { 0 },
++                in_x: if right { 0 } else { ONE },
++                step_x: if right { 1 } else { 1usize.wrapping_neg() },
++                out_y: if up { ONE } else { 0 },
++                in_y: if up { 0 } else { ONE },
++                step_y: if up {
++                    self.stride
++                } else {
++                    self.stride.wrapping_neg()
++                },
++                remaining: (x1 >> 8)
++                    .abs_diff(x2 >> 8)
++                    .wrapping_add((y1 >> 8).abs_diff(y2 >> 8)),
++                right,
++                up,
++            };
++        }
++        while states.iter().any(|s| s.remaining != 0) {
++            let input = sofel_simd::RasterWalkInput {
++                t: states.map(|s| s.t),
++                limit: states.map(|s| s.limit),
++                wide: states.map(|s| s.wide),
++                tall: states.map(|s| s.tall),
++                rx: states.map(|s| s.rx),
++                ry: states.map(|s| s.ry),
++                right: states.map(|s| s.right),
++                up: states.map(|s| s.up),
++            };
++            let output = sofel_simd::raster_walk_step(input);
++            #[cfg(feature = "raster-batch-stats")]
++            {
++                let mut seen = [usize::MAX; 8];
++                let mut count = 0usize;
++                for state in states.iter().filter(|s| s.remaining != 0) {
++                    for cell in [state.i & MASK, state.i.wrapping_add(1) & MASK] {
++                        if seen[..count].contains(&cell) {
++                            stats::collision();
++                        }
++                        seen[count] = cell;
++                        count += 1;
++                    }
++                }
++            }
++            for (lane, state) in states.iter_mut().enumerate() {
++                if state.remaining == 0 {
++                    continue;
++                }
++                let side = output.side[lane];
++                let v = output.value[lane];
++                let to_x = if side { state.out_x } else { v };
++                let to_y = if side { v } else { state.out_y };
++                self.add(
++                    state.i,
++                    to_y.wrapping_sub(state.fy),
++                    state.fx.wrapping_add(to_x),
++                );
++                state.fx = if side { state.in_x } else { v };
++                state.fy = if side { v } else { state.in_y };
++                state.i = state
++                    .i
++                    .wrapping_add(if side { state.step_x } else { state.step_y });
++                state.t = output.next_t[lane];
++                state.remaining -= 1;
++            }
++        }
++        for state in states {
++            self.add(
++                state.i,
++                (state.y2 & 255).wrapping_sub(state.fy),
++                state.fx.wrapping_add(state.x2 & 255),
++            );
+         }
+     }
+ 
+@@ -434,6 +712,65 @@
+         pixel_box: PixelBox,
+         options: RenderOptions,
+     ) -> bool {
++        self.render_points_mode(
++            outline,
++            offset,
++            multiplier,
++            pixel_box,
++            options,
++            self.direct_walk_mode,
++        )
++    }
++
++    /// The original one-segment-at-a-time direct raster path, for differential tests.
++    #[doc(hidden)]
++    pub fn render_points_scalar(
++        &mut self,
++        outline: OutlinePoints<'_>,
++        offset: Point,
++        multiplier: i32,
++        pixel_box: PixelBox,
++        options: RenderOptions,
++    ) -> bool {
++        self.render_points_mode(
++            outline,
++            offset,
++            multiplier,
++            pixel_box,
++            options,
++            DirectWalkMode::Scalar,
++        )
++    }
++
++    /// The four-segment batch with scalar lane execution, for differential tests.
++    #[doc(hidden)]
++    pub fn render_points_batch_scalar(
++        &mut self,
++        outline: OutlinePoints<'_>,
++        offset: Point,
++        multiplier: i32,
++        pixel_box: PixelBox,
++        options: RenderOptions,
++    ) -> bool {
++        self.render_points_mode(
++            outline,
++            offset,
++            multiplier,
++            pixel_box,
++            options,
++            DirectWalkMode::BatchScalar,
++        )
++    }
++
++    fn render_points_mode(
++        &mut self,
++        outline: OutlinePoints<'_>,
++        offset: Point,
++        multiplier: i32,
++        pixel_box: PixelBox,
++        options: RenderOptions,
++        mode: DirectWalkMode,
++    ) -> bool {
+         let (w, h) = (pixel_box.width as usize, pixel_box.rows as usize);
+         let scale = if options.overlap { 4usize } else { 1 };
+         // Two columns on the right for a point on the right edge, one row
+@@ -492,8 +829,13 @@
+             stride,
+             x: 0,
+             y: 0,
++            batch: SegmentBatch::default(),
++            mode,
+         };
+         let drawn = outline.draw(offset, multiplier, &mut canvas);
++        if drawn.is_some() {
++            canvas.flush_batch();
++        }
+         let Some(cells) = cells.get_mut(..used) else {
+             return false;
+         };
+@@ -523,3 +865,104 @@
+         }
+     }
+ }
++
++#[cfg(test)]
++#[allow(clippy::indexing_slicing, clippy::unwrap_used)]
++mod batch_tests {
++    use super::*;
++    extern crate std;
++
++    #[test]
++    fn root_adr0280_fixed_work_area_sizes() {
++        std::eprintln!(
++            "SegmentBatch={} WalkState={} FourWalkStates={}",
++            core::mem::size_of::<SegmentBatch>(),
++            core::mem::size_of::<WalkState>(),
++            core::mem::size_of::<[WalkState; 4]>()
++        );
++    }
++
++    fn cells() -> Deltas {
++        Deltas::try_from(alloc::vec![0i32; CELLS].into_boxed_slice()).unwrap()
++    }
++
++    #[test]
++    fn root_adr0280_i1_i3_segment_cells() {
++        let lines = [
++            Segment {
++                from: [63, 63],
++                to: [350, 500],
++            },
++            Segment {
++                from: [350, 500],
++                to: [63, 63],
++            },
++            Segment {
++                from: [-37, 800],
++                to: [300, -33],
++            },
++            Segment {
++                from: [0, 256],
++                to: [257, 0],
++            },
++            Segment {
++                from: [63, 63],
++                to: [350, 500],
++            },
++        ];
++        for count in [0, 1, 3, 4, 5] {
++            let mut scalar = cells();
++            let mut batched = cells();
++            let mut simd = cells();
++            for (mode, backing) in [
++                (DirectWalkMode::Scalar, &mut scalar),
++                (DirectWalkMode::BatchScalar, &mut batched),
++                (DirectWalkMode::BatchSimd, &mut simd),
++            ] {
++                let mut canvas = Canvas {
++                    cells: backing,
++                    stride: 32,
++                    x: 0,
++                    y: 0,
++                    batch: SegmentBatch::default(),
++                    mode,
++                };
++                for segment in &lines[..count] {
++                    canvas.x = segment.from[0];
++                    canvas.y = segment.from[1];
++                    canvas.line(segment.to[0], segment.to[1]);
++                }
++                canvas.flush_batch();
++            }
++            assert_eq!(&scalar[..], &batched[..], "batch scalar count={count}");
++            assert_eq!(&scalar[..], &simd[..], "SIMD count={count}");
++        }
++    }
++
++    #[cfg(feature = "raster-batch-stats")]
++    #[test]
++    fn root_adr0280_lane_occupancy_and_collision_counts() {
++        let _ = take_direct_walk_stats();
++        let mut backing = cells();
++        let mut canvas = Canvas {
++            cells: &mut backing,
++            stride: 32,
++            x: 0,
++            y: 0,
++            batch: SegmentBatch::default(),
++            mode: DirectWalkMode::BatchSimd,
++        };
++        for _ in 0..4 {
++            canvas.x = 63;
++            canvas.y = 63;
++            canvas.line(350, 500);
++        }
++        canvas.flush_batch();
++        let stats = take_direct_walk_stats();
++        assert!(stats.segments >= 4);
++        assert!(stats.batches >= 1);
++        assert!(stats.lane_slots >= 8);
++        assert!(stats.active_steps >= 8);
++        assert!(stats.step_collisions >= 12);
++    }
++}
+--- a/crates/sofel-raster/src/lib.rs
++++ b/crates/sofel-raster/src/lib.rs
+@@ -73,7 +73,9 @@
+ mod bitmap_sdf;
+ mod direct;
+ mod harmony;
+-pub use direct::OutlinePoints;
++pub use direct::{DirectWalkMode, OutlinePoints};
++#[cfg(feature = "raster-batch-stats")]
++pub use direct::{DirectWalkStats, take_direct_walk_stats};
+ mod outline_sdf;
+ mod sdf_math;
+ pub use bitmap_sdf::{BitmapSdfError, bitmap_sdf};
+@@ -193,6 +195,7 @@
+     /// The differences of [`Rasterizer::render_points`]; all zero between
+     /// renders.
+     deltas: Option<direct::Deltas>,
++    direct_walk_mode: DirectWalkMode,
+     band_cells: usize,
+     /// Sweep every cell as ADR 0012 did (the reference for tests).
+     reference: bool,
+@@ -1358,9 +1361,16 @@
+             pixels: Vec::new(),
+             lcd_pixels: Vec::new(),
+             deltas: None,
++            direct_walk_mode: DirectWalkMode::BatchSimd,
+             band_cells: cells.max(1),
+             reference: false,
+         }
++    }
++
++    /// Selects the direct point raster walk for an isolated comparison.
++    /// The selection does not change bitmap semantics or retained buffers.
++    pub fn set_direct_walk_mode(&mut self, mode: DirectWalkMode) {
++        self.direct_walk_mode = mode;
+     }
+ 
+     /// Sweeps every cell of the dense array, as ADR 0012 did, instead of
+--- /dev/null
++++ b/crates/sofel-raster/tests/adr0280_allocation.rs
+@@ -0,0 +1,95 @@
++//! root ADR 0280: an already allocated point raster keeps zero extra heap
++//! allocations when the same outline is rendered repeatedly.
++
++#![allow(unsafe_code)]
++
++use sofel_geom::Point;
++use sofel_raster::{DirectWalkMode, FillRule, OutlinePoints, PixelBox, Rasterizer, RenderOptions};
++use std::alloc::{GlobalAlloc, Layout, System};
++use std::sync::atomic::{AtomicUsize, Ordering};
++
++static ALLOCS: AtomicUsize = AtomicUsize::new(0);
++static REALLOCS: AtomicUsize = AtomicUsize::new(0);
++
++struct Counting;
++
++// SAFETY: each method delegates unchanged to System and only counts calls.
++unsafe impl GlobalAlloc for Counting {
++    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
++        ALLOCS.fetch_add(1, Ordering::Relaxed);
++        // SAFETY: the caller supplies the allocator contract to System unchanged.
++        unsafe { System.alloc(layout) }
++    }
++    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
++        ALLOCS.fetch_add(1, Ordering::Relaxed);
++        // SAFETY: the caller supplies the allocator contract to System unchanged.
++        unsafe { System.alloc_zeroed(layout) }
++    }
++    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
++        REALLOCS.fetch_add(1, Ordering::Relaxed);
++        // SAFETY: the caller supplies the allocator contract to System unchanged.
++        unsafe { System.realloc(ptr, layout, new_size) }
++    }
++    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
++        // SAFETY: the caller supplies the allocator contract to System unchanged.
++        unsafe { System.dealloc(ptr, layout) }
++    }
++}
++
++#[global_allocator]
++static ALLOCATOR: Counting = Counting;
++
++#[test]
++fn root_adr0280_i4_reused_batch_allocations() {
++    let box_ = PixelBox {
++        left: 0,
++        top: 2,
++        width: 2,
++        rows: 2,
++    };
++    let offset = box_.shift();
++    let original = [
++        Point { x: 10, y: 10 },
++        Point { x: 70, y: 90 },
++        Point { x: 115, y: 12 },
++        Point { x: 30, y: 100 },
++        Point { x: 120, y: 120 },
++    ];
++    let points = original.map(|p| Point {
++        x: p.x - offset.x,
++        y: p.y - offset.y,
++    });
++    let tags = [1u8; 5];
++    let ends = [4usize];
++    let outline = OutlinePoints {
++        points: &points,
++        tags: &tags,
++        ends: &ends,
++    };
++    let options = RenderOptions {
++        fill: FillRule::NonZero,
++        overlap: false,
++        ppem: None,
++    };
++    for mode in [
++        DirectWalkMode::Scalar,
++        DirectWalkMode::BatchScalar,
++        DirectWalkMode::BatchSimd,
++    ] {
++        let mut raster = Rasterizer::new();
++        raster.set_direct_walk_mode(mode);
++        assert!(raster.render_points(outline, offset, 1, box_, options));
++        let before = (
++            ALLOCS.load(Ordering::Relaxed),
++            REALLOCS.load(Ordering::Relaxed),
++        );
++        for _ in 0..100 {
++            assert!(raster.render_points(outline, offset, 1, box_, options));
++        }
++        let after = (
++            ALLOCS.load(Ordering::Relaxed),
++            REALLOCS.load(Ordering::Relaxed),
++        );
++        assert_eq!(after, before, "mode={mode:?}");
++    }
++}
+--- /dev/null
++++ b/crates/sofel-raster/tests/adr0280_microbench.rs
+@@ -0,0 +1,65 @@
++//! Reproducible slant-heavy point rendering smoke benchmark for root ADR 0280.
++
++use sofel_geom::Point;
++use sofel_raster::{DirectWalkMode, FillRule, OutlinePoints, PixelBox, Rasterizer, RenderOptions};
++use std::hint::black_box;
++use std::time::Instant;
++
++#[test]
++#[ignore = "run explicitly in release mode for timing"]
++fn root_adr0280_slanted_segments() {
++    let iterations = std::env::var("SOFEL_RASTER_MICRO_ITERS")
++        .ok()
++        .and_then(|value| value.parse::<u32>().ok())
++        .unwrap_or(100_000);
++    let pixel_box = PixelBox {
++        left: 0,
++        top: 16,
++        width: 16,
++        rows: 16,
++    };
++    let offset = pixel_box.shift();
++    let points: [Point; 32] = core::array::from_fn(|i| Point {
++        x: (i32::try_from(i).unwrap_or_default() * 313) % 900 + 32 - offset.x,
++        y: (i32::try_from(i).unwrap_or_default() * 503) % 900 + 32 - offset.y,
++    });
++    let tags = [1u8; 32];
++    let ends = [31usize];
++    let outline = OutlinePoints {
++        points: &points,
++        tags: &tags,
++        ends: &ends,
++    };
++    let options = RenderOptions {
++        fill: FillRule::NonZero,
++        overlap: false,
++        ppem: None,
++    };
++    let mut expected = None;
++    for mode in [
++        DirectWalkMode::Scalar,
++        DirectWalkMode::BatchScalar,
++        DirectWalkMode::BatchSimd,
++    ] {
++        let mut raster = Rasterizer::new();
++        raster.set_direct_walk_mode(mode);
++        assert!(raster.render_points(outline, offset, 1, pixel_box, options));
++        let image = raster.placed_bitmap(pixel_box).pixels.to_vec();
++        if let Some(expected) = &expected {
++            assert_eq!(expected, &image, "mode={mode:?}");
++        } else {
++            expected = Some(image);
++        }
++        let start = Instant::now();
++        for _ in 0..iterations {
++            assert!(raster.render_points(black_box(outline), offset, 1, pixel_box, options));
++            black_box(raster.placed_bitmap(pixel_box).pixels);
++        }
++        let elapsed = start.elapsed();
++        eprintln!(
++            "mode={mode:?} iterations={iterations} elapsed_ns={} ns_per_render={:.1}",
++            elapsed.as_nanos(),
++            elapsed.as_nanos() as f64 / f64::from(iterations)
++        );
++    }
++}
+--- a/crates/sofel-raster/tests/points.rs
++++ b/crates/sofel-raster/tests/points.rs
+@@ -140,6 +140,7 @@
+ fn random_outlines_match_the_pen() {
+     let mut r = Random(0x9E37_79B9_7F4A_7C15);
+     let (mut fast, mut slow) = (Rasterizer::new(), Rasterizer::new());
++    let (mut scalar, mut batch_scalar) = (Rasterizer::new(), Rasterizer::new());
+     let (mut drawn, mut refused) = (0, 0);
+     for round in 0..60_000 {
+         let size = [2, 9, 30, 120, 400][r.below(361) as usize / 90];
+@@ -184,6 +185,24 @@
+             ends: &ends,
+         };
+         let done = fast.render_points(given, offset, m, b, options);
++        if round % 20 == 0 {
++            let original = scalar.render_points_scalar(given, offset, m, b, options);
++            let buffered = batch_scalar.render_points_batch_scalar(given, offset, m, b, options);
++            assert_eq!(done, original, "scalar round={round}");
++            assert_eq!(done, buffered, "batch scalar round={round}");
++            if done {
++                assert_eq!(
++                    fast.placed_bitmap(b),
++                    scalar.placed_bitmap(b),
++                    "scalar round={round}"
++                );
++                assert_eq!(
++                    fast.placed_bitmap(b),
++                    batch_scalar.placed_bitmap(b),
++                    "batch scalar round={round}"
++                );
++            }
++        }
+         let mut pen = slow.begin_placed(b, options).unwrap();
+         let valid = decompose(&moved, &tags, &ends, &mut pen);
+         let expected = pen.finish();
+--- a/crates/sofel-simd/src/aarch64.rs
++++ b/crates/sofel-simd/src/aarch64.rs
+@@ -1,4 +1,54 @@
+ //! The kernels for aarch64 (NEON, and PMULL of the `aes` feature).
++
++/// Four exact slanted-cell crossings using NEON integer operations.
++#[cfg(target_feature = "neon")]
++pub(crate) fn raster_walk_step(input: crate::RasterWalkInput) -> crate::RasterWalkOutput {
++    use core::arch::aarch64::{
++        vaddq_s32, vbslq_s32, vcgeq_s32, vcombine_u32, vdupq_n_s32, vget_high_u32, vget_low_u32,
++        vld1q_s32, vld1q_u32, vmull_u32, vnegq_s32, vreinterpretq_s32_u32, vreinterpretq_u32_s32,
++        vshrn_n_u64, vst1q_s32, vst1q_u32, vsubq_s32,
++    };
++    let up = input.up.map(|v| if v { u32::MAX } else { 0 });
++    let right = input.right.map(|v| if v { u32::MAX } else { 0 });
++    let mut side_bits = [0u32; 4];
++    let mut value = [0i32; 4];
++    let mut next_t = [0i32; 4];
++    // SAFETY: all loads and stores use four-element local arrays; aarch64
++    // with `neon` is selected at compile time. No pointer escapes.
++    unsafe {
++        let t = vld1q_s32(input.t.as_ptr());
++        let limit = vld1q_s32(input.limit.as_ptr());
++        let wide = vld1q_s32(input.wide.as_ptr());
++        let tall = vld1q_s32(input.tall.as_ptr());
++        let up = vld1q_u32(up.as_ptr());
++        let right = vld1q_u32(right.as_ptr());
++        let side = vcgeq_s32(t, vdupq_n_s32(0));
++        let num_x = vbslq_s32(up, vsubq_s32(limit, t), t);
++        let left_up = vsubq_s32(vdupq_n_s32(-1), t);
++        let left_down = vnegq_s32(t);
++        let num_y = vbslq_s32(right, vaddq_s32(t, tall), vbslq_s32(up, left_up, left_down));
++        let num = vreinterpretq_u32_s32(vbslq_s32(side, num_x, num_y));
++        let rx = vld1q_u32(input.rx.as_ptr());
++        let ry = vld1q_u32(input.ry.as_ptr());
++        let recip = vreinterpretq_u32_s32(vbslq_s32(
++            side,
++            vreinterpretq_s32_u32(rx),
++            vreinterpretq_s32_u32(ry),
++        ));
++        let low = vmull_u32(vget_low_u32(num), vget_low_u32(recip));
++        let high = vmull_u32(vget_high_u32(num), vget_high_u32(recip));
++        let crossing = vcombine_u32(vshrn_n_u64::<32>(low), vshrn_n_u64::<32>(high));
++        let next = vaddq_s32(t, vbslq_s32(side, vnegq_s32(tall), wide));
++        vst1q_u32(side_bits.as_mut_ptr(), side);
++        vst1q_s32(value.as_mut_ptr(), vreinterpretq_s32_u32(crossing));
++        vst1q_s32(next_t.as_mut_ptr(), next);
++    }
++    crate::RasterWalkOutput {
++        side: side_bits.map(|v| v != 0),
++        value,
++        next_t,
++    }
++}
+ 
+ /// IEEE CRC-32 by folding with PMULL ([`crate::crc_fold`]).
+ #[cfg(target_feature = "aes")]
+--- a/crates/sofel-simd/src/lib.rs
++++ b/crates/sofel-simd/src/lib.rs
+@@ -13,6 +13,52 @@
+ 
+ pub mod scalar;
+ 
++/// Four independent FreeType-style slanted-cell crossing states.
++#[derive(Clone, Copy, Debug)]
++pub struct RasterWalkInput {
++    /// The signed corner tests.
++    pub t: [i32; 4],
++    /// Horizontal crossing limits.
++    pub limit: [i32; 4],
++    /// Absolute x direction magnitude shifted by eight and cast to signed.
++    pub wide: [i32; 4],
++    /// Signed y magnitudes shifted by eight.
++    pub tall: [i32; 4],
++    /// Reciprocal of the absolute x delta.
++    pub rx: [u32; 4],
++    /// Reciprocal of the absolute y delta.
++    pub ry: [u32; 4],
++    /// Whether each line moves right.
++    pub right: [bool; 4],
++    /// Whether each line moves up.
++    pub up: [bool; 4],
++}
++
++/// One crossing result per lane, before the caller scatters cell updates.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub struct RasterWalkOutput {
++    /// Whether each line leaves through a vertical side.
++    pub side: [bool; 4],
++    /// The non-axis crossing coordinate in 24.8.
++    pub value: [i32; 4],
++    /// The next signed corner test.
++    pub next_t: [i32; 4],
++}
++
++/// Computes one integer crossing of four independent slanted segments.
++/// The caller masks finished lanes and scatters all active cell updates.
++#[inline(always)]
++pub fn raster_walk_step(input: RasterWalkInput) -> RasterWalkOutput {
++    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
++    {
++        aarch64::raster_walk_step(input)
++    }
++    #[cfg(not(all(target_arch = "aarch64", target_feature = "neon")))]
++    {
++        scalar::raster_walk_step(input)
++    }
++}
++
+ #[cfg(target_arch = "aarch64")]
+ mod aarch64;
+ #[cfg(any(
+--- a/crates/sofel-simd/src/scalar.rs
++++ b/crates/sofel-simd/src/scalar.rs
+@@ -1,6 +1,46 @@
+ //! The scalar implementations. Every function of the crate returns what
+ //! its counterpart here returns, for every input (ADR 0169 I1); targets
+ //! without the instructions use these.
++
++/// One exact raster crossing for four independent scalar lanes.
++// The loop indexes only fixed four-element arrays. The product's high half
++// fits in u32 and the final signed cast intentionally preserves its bits.
++#[allow(clippy::indexing_slicing, clippy::cast_possible_truncation)]
++pub fn raster_walk_step(input: crate::RasterWalkInput) -> crate::RasterWalkOutput {
++    let mut output = crate::RasterWalkOutput {
++        side: [false; 4],
++        value: [0; 4],
++        next_t: [0; 4],
++    };
++    for lane in 0..4 {
++        let t = input.t[lane];
++        let side = t >= 0;
++        let num_x = if input.up[lane] {
++            input.limit[lane].wrapping_sub(t)
++        } else {
++            t
++        };
++        let num_y = if input.right[lane] {
++            t.wrapping_add(input.tall[lane])
++        } else if input.up[lane] {
++            !t
++        } else {
++            t.wrapping_neg()
++        };
++        let num = if side { num_x } else { num_y };
++        let recip = if side { input.rx[lane] } else { input.ry[lane] };
++        output.side[lane] = side;
++        output.value[lane] = ((u64::from(num.cast_unsigned()).wrapping_mul(u64::from(recip)) >> 32)
++            as u32)
++            .cast_signed();
++        output.next_t[lane] = t.wrapping_add(if side {
++            input.tall[lane].wrapping_neg()
++        } else {
++            input.wide[lane]
++        });
++    }
++    output
++}
+ 
+ /// IEEE CRC-32 (the reflected polynomial 0xedb88320, initial value and
+ /// final XOR 0xffffffff), as stored in PNG chunks and gzip members, one
+--- /dev/null
++++ b/crates/sofel-simd/tests/raster_walk.rs
+@@ -0,0 +1,38 @@
++use sofel_simd::{RasterWalkInput, raster_walk_step, scalar};
++
++#[test]
++// The fixed four-lane arrays are indexed only by 0..4; the seed's high bits
++// are intentionally discarded to cover every low 32-bit pattern.
++#[allow(clippy::indexing_slicing, clippy::cast_possible_truncation)]
++fn root_adr0280_integer_lanes_match_scalar() {
++    let mut seed = 0x9e37_79b9_7f4a_7c15u64;
++    let mut next = || {
++        seed ^= seed << 13;
++        seed ^= seed >> 7;
++        seed ^= seed << 17;
++        (seed >> 16) as u32
++    };
++    for _ in 0..100_000 {
++        let mut input = RasterWalkInput {
++            t: [0; 4],
++            limit: [0; 4],
++            wide: [0; 4],
++            tall: [0; 4],
++            rx: [0; 4],
++            ry: [0; 4],
++            right: [false; 4],
++            up: [false; 4],
++        };
++        for i in 0..4 {
++            input.t[i] = next().cast_signed();
++            input.limit[i] = next().cast_signed();
++            input.wide[i] = next().cast_signed();
++            input.tall[i] = next().cast_signed();
++            input.rx[i] = next();
++            input.ry[i] = next();
++            input.right[i] = next() & 1 != 0;
++            input.up[i] = next() & 1 != 0;
++        }
++        assert_eq!(raster_walk_step(input), scalar::raster_walk_step(input));
++    }
++}

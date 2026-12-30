@@ -1,0 +1,13 @@
+FT_INTEGRATED_MEASUREMENT interactive=false qos_status=None
+FT_INTEGRATED_INPUT N=100 seed=5836172535863019168 total=6 eligible=5 expected=5 equal=true
+GLYF_GEOMETRY_VERIFY N=100 lines=5 equal=true
+FT_INTEGRATED_VERIFY N=100 mode=draw lines=5 equal=true
+FT_INTEGRATED_VERIFY N=100 mode=copy lines=5 equal=true
+FT_INTEGRATED_INPUT N=1000 seed=5836172535863919168 total=52 eligible=40 expected=40 equal=true
+GLYF_GEOMETRY_VERIFY N=1000 lines=40 equal=true
+FT_INTEGRATED_VERIFY N=1000 mode=draw lines=40 equal=true
+FT_INTEGRATED_VERIFY N=1000 mode=copy lines=40 equal=true
+FT_INTEGRATED_INPUT N=10000 seed=5836172535872919168 total=597 eligible=440 expected=440 equal=true
+GLYF_GEOMETRY_VERIFY N=10000 lines=440 equal=true
+FT_INTEGRATED_VERIFY N=10000 mode=draw lines=440 equal=true
+FT_INTEGRATED_VERIFY N=10000 mode=copy lines=440 equal=true

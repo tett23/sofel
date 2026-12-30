@@ -1,0 +1,180 @@
+--- a/crates/sofel-raster/src/direct.rs
++++ b/crates/sofel-raster/src/direct.rs
+@@ -19,11 +19,12 @@
+ /// part. A power of two, so that a masked index is always inside.
+ const CELLS: usize = 1 << 18;
+ const MASK: usize = CELLS - 1;
++const GUARDED_CELLS: usize = CELLS + 1;
+ const ONE: i32 = 256;
+ /// The widest row, in samples: bounds the coordinates for `i32`.
+ const MAX_WIDTH: usize = 1024;
+ 
+-pub(crate) type Deltas = Box<[i32; CELLS]>;
++pub(crate) type Deltas = Box<[i32; GUARDED_CELLS]>;
+ 
+ /// A loaded outline: FreeType's points (26.6), tags and the inclusive last
+ /// point of each contour.
+@@ -39,7 +40,7 @@
+ }
+ 
+ struct Canvas<'a> {
+-    cells: &'a mut [i32; CELLS],
++    cells: &'a mut [i32; GUARDED_CELLS],
+     stride: usize,
+     /// The current point, 24.8.
+     x: i32,
+@@ -49,13 +50,15 @@
+ impl Canvas<'_> {
+     /// `FT_INTEGRATE`: cover `a` and area `a * s` in the cell at `i`.
+     #[inline(always)]
+-    #[allow(clippy::indexing_slicing)] // The mask keeps the index inside.
++    #[allow(clippy::indexing_slicing)] // The mask and guard cell bound the pair.
+     fn add(&mut self, i: usize, a: i32, s: i32) {
+         let area = a.wrapping_mul(s);
+         let rest = a.wrapping_shl(9).wrapping_sub(area);
+-        let p = &mut self.cells[i & MASK];
++        let start = i & MASK;
++        let [p, q] = &mut self.cells[start..start + 2] else {
++            unreachable!("the guarded range is two cells")
++        };
+         *p = p.wrapping_add(rest);
+-        let q = &mut self.cells[i.wrapping_add(1) & MASK];
+         *q = q.wrapping_add(area);
+     }
+ 
+@@ -417,6 +420,20 @@
+     Some(())
+ }
+ 
++/// Move the guard contribution into cell zero before the sweep.
++#[allow(clippy::indexing_slicing)] // Both indices are in the fixed allocation.
++fn finish_deltas(cells: &mut [i32; GUARDED_CELLS], used: usize, drawn: bool) -> Option<&mut [i32]> {
++    let wrapped = core::mem::take(&mut cells[CELLS]);
++    let active = cells.get_mut(..used)?;
++    if !drawn {
++        active.fill(0);
++        return None;
++    }
++    let first = active.first_mut()?;
++    *first = first.wrapping_add(wrapped);
++    Some(active)
++}
++
+ impl Rasterizer {
+     /// Renders an outline as [`Rasterizer::render_placed`] does with the
+     /// points moved by `offset` and multiplied by `multiplier`, without a
+@@ -478,7 +495,8 @@
+             return false;
+         }
+         if self.deltas.is_none() {
+-            self.deltas = <Deltas>::try_from(alloc::vec![0i32; CELLS].into_boxed_slice()).ok();
++            self.deltas =
++                <Deltas>::try_from(alloc::vec![0i32; GUARDED_CELLS].into_boxed_slice()).ok();
+         }
+         let Some(cells) = self.deltas.as_mut() else {
+             return false;
+@@ -494,13 +512,9 @@
+             y: 0,
+         };
+         let drawn = outline.draw(offset, multiplier, &mut canvas);
+-        let Some(cells) = cells.get_mut(..used) else {
++        let Some(cells) = finish_deltas(cells, used, drawn.is_some()) else {
+             return false;
+         };
+-        if drawn.is_none() {
+-            cells.fill(0);
+-            return false;
+-        }
+         let nonzero = options.fill == FillRule::NonZero;
+         if scale == 1 {
+             sofel_simd::sweep_deltas(cells, stride, &mut self.pixels, w, h, nonzero);
+@@ -520,6 +534,48 @@
+             width: pixel_box.width,
+             rows: pixel_box.rows,
+             pixels: self.pixels.get(..len).unwrap_or(&[]),
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn guarded_cell_matches_wrapped_pair_updates() {
++        let mut actual: Deltas = alloc::vec![0; GUARDED_CELLS]
++            .into_boxed_slice()
++            .try_into()
++            .unwrap();
++        let mut expected = alloc::vec![0i32; CELLS];
++        for (index, height, width) in [
++            (0, 255i32, 13i32),
++            (MASK - 1, -251, 13),
++            (MASK, 255, 512),
++            (usize::MAX, i32::MAX, 509),
++        ] {
++            let mut canvas = Canvas {
++                cells: &mut actual,
++                stride: 8,
++                x: 0,
++                y: 0,
++            };
++            canvas.add(index, height, width);
++            let area = height.wrapping_mul(width);
++            let first = index & MASK;
++            let next = index.wrapping_add(1) & MASK;
++            expected[first] =
++                expected[first].wrapping_add(height.wrapping_shl(9).wrapping_sub(area));
++            expected[next] = expected[next].wrapping_add(area);
+         }
++        assert_eq!(finish_deltas(&mut actual, CELLS, true).unwrap(), expected);
++        assert_eq!(actual[CELLS], 0);
++
++        actual[0] = 17;
++        actual[CELLS] = -29;
++        assert!(finish_deltas(&mut actual, CELLS, false).is_none());
++        assert!(actual.iter().all(|&cell| cell == 0));
++        assert_eq!(finish_deltas(&mut actual, 1, true).unwrap(), &[0]);
+     }
+ }
+--- a/crates/sofel-raster/tests/points.rs
++++ b/crates/sofel-raster/tests/points.rs
+@@ -262,3 +262,38 @@
+     assert!(draw(&mut raster, &square(0, 0, 0), b, options));
+     assert!(raster.placed_bitmap(b).pixels.iter().all(|&v| v == 0));
+ }
++
++#[test]
++fn rejected_partial_contour_does_not_affect_the_next_bitmap() {
++    let mut reused = Rasterizer::new();
++    let mut fresh = Rasterizer::new();
++    let box_ = pixel_box(0, 0, 128, 128);
++    let points = [
++        Point { x: 0, y: 0 },
++        Point { x: 128, y: 128 },
++        Point { x: 0, y: 128 },
++    ];
++    let options = RenderOptions {
++        fill: FillRule::NonZero,
++        overlap: false,
++        ppem: None,
++    };
++    let render = |raster: &mut Rasterizer, tags: &[u8]| {
++        raster.render_points(
++            OutlinePoints {
++                points: &points,
++                tags,
++                ends: &[2],
++            },
++            box_.shift(),
++            1,
++            box_,
++            options,
++        )
++    };
++
++    assert!(!render(&mut reused, &[1, 1, 2]));
++    assert!(render(&mut reused, &[1, 1, 1]));
++    assert!(render(&mut fresh, &[1, 1, 1]));
++    assert_eq!(reused.placed_bitmap(box_), fresh.placed_bitmap(box_));
++}

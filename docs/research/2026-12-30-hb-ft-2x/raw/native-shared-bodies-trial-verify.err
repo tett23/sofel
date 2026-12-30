@@ -1,0 +1,11 @@
+FREETYPE_V40 version=2.15.0
+NATIVE_VERIFY font=Roboto-Regular light=false total=3359 exact_success=3359 both_failed=0 different=0
+NATIVE_VERIFY font=Roboto-Regular light=true total=3359 exact_success=3359 both_failed=0 different=0
+NATIVE_VERIFY font=Comfortaa-Regular-new light=false total=879 exact_success=879 both_failed=0 different=0
+NATIVE_VERIFY font=Comfortaa-Regular-new light=true total=879 exact_success=879 both_failed=0 different=0
+NATIVE_VERIFY font=NotoNastaliqUrdu-Regular light=false total=1133 exact_success=1133 both_failed=0 different=0
+NATIVE_VERIFY font=NotoNastaliqUrdu-Regular light=true total=1133 exact_success=1133 both_failed=0 different=0
+NATIVE_VERIFY font=RobotoFlex-Variable light=false total=947 exact_success=947 both_failed=0 different=0
+NATIVE_VERIFY font=RobotoFlex-Variable light=true total=947 exact_success=947 both_failed=0 different=0
+NATIVE_VERIFY font=SourceSerifVariable-Roman light=false total=1431 exact_success=1431 both_failed=0 different=0
+NATIVE_VERIFY font=SourceSerifVariable-Roman light=true total=1431 exact_success=1431 both_failed=0 different=0

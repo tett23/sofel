@@ -1,0 +1,106 @@
+--- a/docs/research/2026-12-06-diverse-char-rendering/src/main.rs
++++ b/docs/research/2026-12-06-diverse-char-rendering/src/main.rs
+@@ -2155,7 +2155,22 @@
+     );
+     us_per_ch
+ }
++
++#[allow(dead_code)]
++#[path = "../../../../bench/src/paired.rs"]
++mod paired_counters;
+ 
++fn measure_color_scratch_variant(f: impl FnOnce() -> RunStats) -> (u64, u64, u64) {
++    let (start_cycles, start_instructions) = paired_counters::process_counters();
++    let stats = f();
++    let (end_cycles, end_instructions) = paired_counters::process_counters();
++    (
++        stats.elapsed_ns,
++        end_cycles.saturating_sub(start_cycles),
++        end_instructions.saturating_sub(start_instructions),
++    )
++}
++
+ fn run_color_scratch_trial() {
+     let corpus = load_corpus();
+     let mut refs = RefCache::new();
+@@ -2199,55 +2214,26 @@
+             hb_ft.pixel_sum,
+         );
+ 
+-        let mut old_times = Vec::new();
+-        let mut new_times = Vec::new();
+-        let mut hb_ft_times = Vec::new();
++        let mut old = Vec::new();
++        let mut new = Vec::new();
++        let mut hb_ft_samples = Vec::new();
+         for iteration in 0..6 {
++            let mut measure = |reuse| measure_color_scratch_variant(|| {
++                run_sofel_string_color_trial(&corpus, &mut refs, &runs, ppem, true, reuse, None, None)
++            });
+             if iteration % 2 == 0 {
+-                old_times.push(run_sofel_string_color_trial(
+-                    &corpus, &mut refs, &runs, ppem, true, false, None, None,
+-                ).elapsed_ns);
+-                new_times.push(run_sofel_string_color_trial(
+-                    &corpus, &mut refs, &runs, ppem, true, true, None, None,
+-                ).elapsed_ns);
++                old.push(measure(false));
++                new.push(measure(true));
+             } else {
+-                new_times.push(run_sofel_string_color_trial(
+-                    &corpus, &mut refs, &runs, ppem, true, true, None, None,
+-                ).elapsed_ns);
+-                old_times.push(run_sofel_string_color_trial(
+-                    &corpus, &mut refs, &runs, ppem, true, false, None, None,
+-                ).elapsed_ns);
++                new.push(measure(true));
++                old.push(measure(false));
+             }
+-            hb_ft_times.push(run_hb_ft_string(&corpus, &mut refs, &runs, ppem, true).elapsed_ns);
++            hb_ft_samples.push(measure_color_scratch_variant(|| {
++                run_hb_ft_string(&corpus, &mut refs, &runs, ppem, true)
++            }));
+         }
+-        old_times.sort_unstable();
+-        new_times.sort_unstable();
+-        hb_ft_times.sort_unstable();
+-        let hb_ft_ratio = if comparable {
+-            format!("{:.3}", new_times[new_times.len() / 2] as f64 / hb_ft_times[hb_ft_times.len() / 2] as f64)
+-        } else {
+-            "unrated".to_string()
+-        };
+         println!(
+-            "COLOR_SCRATCH_TRIAL seed={seed} chars={chars} runs={} color_runs={color_runs} color_faces={} verified_runs={} verified_glyph_images={} ok={} fallback={} errors={} pixels={} pixel_sum={} prep_ns={prep_ns} old_median_ns={} new_median_ns={} ratio={:.3} hb_ft_ok={} hb_ft_fallback={} hb_ft_errors={} hb_ft_pixels={} hb_ft_pixel_sum={} hb_ft_median_ns={} comparable={comparable} hb_ft_ratio={hb_ft_ratio} cycles=unmeasured instructions=unmeasured",
+-            runs.len(),
+-            color_faces.len(),
+-            old_snapshots.len(),
+-            old_snapshots.iter().map(|run| run.placed.len()).sum::<usize>(),
+-            new.ok,
+-            new.empty_or_fallback,
+-            new.errors,
+-            new.total_pixels,
+-            new.pixel_sum,
+-            old_times[old_times.len() / 2],
+-            new_times[new_times.len() / 2],
+-            new_times[new_times.len() / 2] as f64 / old_times[old_times.len() / 2] as f64,
+-            hb_ft.ok,
+-            hb_ft.empty_or_fallback,
+-            hb_ft.errors,
+-            hb_ft.total_pixels,
+-            hb_ft.pixel_sum,
+-            hb_ft_times[hb_ft_times.len() / 2],
++            "COLOR_SCRATCH_COUNTERS seed={seed} chars={chars} comparable={comparable} old_wall_cycles_instructions={old:?} new_wall_cycles_instructions={new:?} hb_ft_wall_cycles_instructions={hb_ft_samples:?}",
+         );
+     }
+ }
+--- a/bench/src/paired.rs
++++ b/bench/src/paired.rs
+@@ -56,6 +56,8 @@
+     pub fn performance() {}
+ }
+ 
++pub(crate) use self::os::counters as process_counters;
++
+ fn now(start: Instant) -> Now {
+     let (cycles, instructions) = os::counters();
+     Now { ns: start.elapsed().as_nanos() as f64, cycles, instructions }

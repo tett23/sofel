@@ -1,0 +1,108 @@
+--- a/docs/research/2026-12-06-diverse-char-rendering/src/main.rs
++++ b/docs/research/2026-12-06-diverse-char-rendering/src/main.rs
+@@ -2284,7 +2284,30 @@
+     charmap: usize,
+     prepared: FtPreparedCharmap<'a>,
+ }
++
++fn supported_ft_kern(mut bytes: &[u8]) -> Option<()> {
++    use sofel_font::read::be::u16_at;
+ 
++    if u16_at(bytes, 0)? != 0 {
++        return None;
++    }
++    let count = u16_at(bytes, 2)?;
++    if count == 0 || count > 32 {
++        return None;
++    }
++    bytes = bytes.get(4..)?;
++    for _ in 0..count {
++        let length = usize::from(u16_at(bytes, 2)?);
++        let coverage = u16_at(bytes, 4)?;
++        let pairs = usize::from(u16_at(bytes, 6)?);
++        if length <= 14 || coverage >> 8 != 0 || coverage & 3 != 1 || pairs > (length - 14) / 6 {
++            return None;
++        }
++        bytes = bytes.get(length..)?;
++    }
++    Some(())
++}
++
+ impl<'a> FtMetrics32<'a> {
+     fn for_font(font: &Font<'a>, ppem: u16) -> Result<Self, &'static str> {
+         if ppem != 32 {
+@@ -2296,8 +2319,10 @@
+         if font.units_per_em() == 1000 && font.table(Tag::new(b"fvar")).is_some() {
+             return Err("variation");
+         }
+-        if font.table(Tag::new(b"kern")).is_some() {
+-            return Err("kern");
++        if let Some(table) = font.table(Tag::new(b"kern")) {
++            if env::var_os("SOFEL_0358_KERN").is_none() || supported_ft_kern(table).is_none() {
++                return Err("kern");
++            }
+         }
+         if font.table(Tag::new(b"glyf")).is_none() {
+             let enabled = env::var_os("SOFEL_0352_CFF_ONLY").is_some()
+@@ -2575,7 +2600,26 @@
+                     }
+                 }
+             });
+-            subfont.set_h_kerning_func(|_, _| 0);
++            if lf.font.table(Tag::new(b"kern")).is_some() {
++                let bad = Arc::clone(&unsupported);
++                subfont.set_h_kerning_func(move |left, right| {
++                    let face = sofel_font::Face::Sfnt(&lf.font);
++                    match face.kerning(
++                        sofel_font::read::GlyphId(left),
++                        sofel_font::read::GlyphId(right),
++                        ppem,
++                        None,
++                    ) {
++                        Ok((x, _)) => x,
++                        Err(_) => {
++                            bad.store(true, Ordering::Relaxed);
++                            0
++                        }
++                    }
++                });
++            } else {
++                subfont.set_h_kerning_func(|_, _| 0);
++            }
+             let bad = Arc::clone(&unsupported);
+             let extents_scratch = Mutex::new(Scratch::default());
+             subfont.set_glyph_extents_func(move |g| {
+@@ -4744,6 +4788,7 @@
+         run_hb_ft_string_with_images::<true>(&corpus, &mut pre_refs, &all, 32, false, &mut theirs);
+     let cff_only = env::var_os("SOFEL_0352_CFF_ONLY").is_some();
+     let mixed = env::var_os("SOFEL_0355_MIXED").is_some();
++    let kern = env::var_os("SOFEL_0358_KERN").is_some();
+     let selected: Vec<_> = all
+         .iter()
+         .enumerate()
+@@ -4767,10 +4812,24 @@
+                     return None;
+                 }
+             }
++            if kern && face.font.table(Tag::new(b"kern")).is_some() {
++                let a = &ours[i];
++                let b = &theirs[i];
++                let shape = a.shape.is_some() && a.shape == b.shape;
++                let image = a.image.is_some() && a.image == b.image;
++                let counters = a.values_match(b);
++                println!(
++                    "KERN_INTEGRATED_CANDIDATE N={n} run={i} font={:?} face={} status={} shape={shape} image={image} counters={counters}",
++                    face.portable_path, face.face_index, support[i]
++                );
++                if !shape || !image || !counters {
++                    return None;
++                }
++            }
+             (support[i] == "eligible").then_some((i, r.clone()))
+         })
+         .collect();
+-    let expected = if cff_only {
++    let expected = if cff_only || kern {
+         selected.len()
+     } else if mixed {
+         match n {
