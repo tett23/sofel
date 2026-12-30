@@ -25,7 +25,7 @@ use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 use core::ops::{Index, IndexMut};
 
-use sofel_font::read::{GlyphId, Tag, layout::ClassDef};
+use sofel_font::read::{GlyphId, layout::ClassDef};
 use sofel_font::var::Instance;
 use sofel_unicode::{GeneralCategory, Script};
 
@@ -1192,15 +1192,34 @@ pub(crate) const LAZY_CLASS_MAX_SPAN: usize = 8192;
 pub(crate) const ASCII_CMAP_MISS: u32 = u32::MAX - 1;
 const GDEF_VAR_CACHE_SLOTS: usize = 512;
 
+#[cfg(test)]
+mod cache_discard_counter {
+    extern crate std;
+    use core::cell::Cell;
+
+    std::thread_local! {
+        static DISCARDS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    pub(super) fn record() {
+        DISCARDS.with(|c| c.set(c.get().saturating_add(1)));
+    }
+
+    pub(super) fn reset() {
+        DISCARDS.with(|c| c.set(0));
+    }
+
+    pub(super) fn get() -> usize {
+        DISCARDS.with(Cell::get)
+    }
+}
+
 /// Buffer-owned, lifetime-free cache for lazily built lookup digests, `PairIndex`,
 /// `ContextSubtable`s, `MarkSetPages`, `ChainRuleTrie`, and `ClassCache` (ADR 0256).
 #[derive(Clone, Debug)]
 pub(crate) struct LazyLayoutCache {
-    gsub_key: (usize, usize),
-    gpos_key: (usize, usize),
-    gpos_synced: bool,
-    gdef_key: (usize, usize),
-    cmap_key: (usize, usize, u32),
+    layout_serial: u64,
+    cmap_serial: u64,
     pub(crate) ascii_cmap: [u32; 128],
     pub(crate) gdef_var_coords: Vec<i32>,
     pub(crate) gdef_var_keys: Vec<u64>,
@@ -1236,11 +1255,8 @@ impl Default for LazyLayoutCache {
 impl LazyLayoutCache {
     pub(crate) fn new() -> Self {
         Self {
-            gsub_key: (0, 0),
-            gpos_key: (0, 0),
-            gpos_synced: false,
-            gdef_key: (0, 0),
-            cmap_key: (0, 0, 0),
+            layout_serial: 0,
+            cmap_serial: 0,
             ascii_cmap: [u32::MAX; 128],
             gdef_var_coords: Vec::new(),
             gdef_var_keys: Vec::new(),
@@ -1269,21 +1285,24 @@ impl LazyLayoutCache {
     }
 
     #[inline]
-    pub(crate) fn sync_cmap(&mut self, key: (usize, usize, u32)) {
-        if self.cmap_key != key {
-            self.cmap_key = key;
+    pub(crate) fn sync_cmap(&mut self, font_serial: u64) {
+        if self.cmap_serial != font_serial {
+            #[cfg(test)]
+            if self.cmap_serial != 0 {
+                cache_discard_counter::record();
+            }
+            self.cmap_serial = font_serial;
             self.ascii_cmap.fill(u32::MAX);
         }
     }
 
     #[inline]
-    pub(crate) fn sync_gdef_key(&mut self, gdef_key: (usize, usize), mark_set_count: usize) {
-        if self.gdef_key != gdef_key {
+    pub(crate) fn sync_gdef_key(&mut self, layout_serial: u64, mark_set_count: usize) {
+        if self.layout_serial != layout_serial {
+            self.reset_layout(layout_serial);
+        }
+        if self.mark_pages.set_count() != mark_set_count {
             self.mark_pages.reset(mark_set_count);
-            self.gdef_var_keys.fill(u64::MAX);
-            self.gdef_glyph_classes = None;
-            self.gdef_mark_attach = None;
-            self.gdef_key = gdef_key;
         }
     }
 
@@ -1330,8 +1349,12 @@ impl LazyLayoutCache {
     }
 
     #[inline]
-    pub(crate) fn sync_gdef_var(&mut self, gdef_key: (usize, usize), coords: &[i32]) {
-        if self.gdef_key != gdef_key || self.gdef_var_coords.as_slice() != coords {
+    pub(crate) fn sync_gdef_var(&mut self, layout_serial: u64, coords: &[i32]) {
+        if self.layout_serial != layout_serial {
+            self.reset_layout(layout_serial);
+            self.gdef_var_coords.clear();
+            self.gdef_var_coords.extend_from_slice(coords);
+        } else if self.gdef_var_coords.as_slice() != coords {
             self.gdef_var_coords.clear();
             self.gdef_var_coords.extend_from_slice(coords);
             self.gdef_var_keys.fill(u64::MAX);
@@ -1367,6 +1390,19 @@ impl LazyLayoutCache {
         }
     }
 
+    fn reset_layout(&mut self, layout_serial: u64) {
+        #[cfg(test)]
+        if self.layout_serial != 0 {
+            cache_discard_counter::record();
+        }
+        self.reset_tables();
+        self.mark_pages.reset(0);
+        self.gdef_var_keys.fill(u64::MAX);
+        self.gdef_glyph_classes = None;
+        self.gdef_mark_attach = None;
+        self.layout_serial = layout_serial;
+    }
+
     fn reset_tables(&mut self) {
         self.gsub.clear();
         self.gpos.clear();
@@ -1387,15 +1423,11 @@ impl LazyLayoutCache {
         if let Some(cc) = self.class_cache.as_deref_mut() {
             cc.clear();
         }
-        self.gsub_key = (0, 0);
-        self.gpos_key = (0, 0);
-        self.gpos_synced = false;
     }
 
-    pub(crate) fn sync_gsub_only(&mut self, gsub_key: (usize, usize), gsub_count: usize) {
-        if self.gsub_key != gsub_key {
-            self.reset_tables();
-            self.gsub_key = gsub_key;
+    pub(crate) fn sync_gsub_only(&mut self, layout_serial: u64, gsub_count: usize) {
+        if self.layout_serial != layout_serial {
+            self.reset_layout(layout_serial);
         }
         if self.gsub.len() != gsub_count {
             self.gsub.resize_with(gsub_count, || None);
@@ -1404,26 +1436,23 @@ impl LazyLayoutCache {
 
     pub(crate) fn sync_tables(
         &mut self,
-        gsub_key: (usize, usize),
-        gpos_key: (usize, usize),
-        gdef_key: (usize, usize),
+        layout_serial: u64,
         gsub_count: usize,
         gpos_count: usize,
         mark_set_count: usize,
     ) {
-        if self.gsub_key != gsub_key || (self.gpos_synced && self.gpos_key != gpos_key) {
-            self.reset_tables();
+        if self.layout_serial != layout_serial {
+            self.reset_layout(layout_serial);
         }
-        self.gsub_key = gsub_key;
-        self.gpos_key = gpos_key;
-        self.gpos_synced = true;
         if self.gsub.len() != gsub_count {
             self.gsub.resize_with(gsub_count, || None);
         }
         if self.gpos.len() != gpos_count {
             self.gpos.resize_with(gpos_count, || None);
         }
-        self.sync_gdef_key(gdef_key, mark_set_count);
+        if self.mark_pages.set_count() != mark_set_count {
+            self.mark_pages.reset(mark_set_count);
+        }
     }
 
     #[inline]
@@ -1728,10 +1757,7 @@ impl LazyLayoutCache {
 /// Buffer-owned horizontal advance cache and variation scratch reused across
 /// `shape` / `into_unicode` calls (ADR 0256).
 pub(crate) struct RecycledAdvanceCache {
-    hmtx_key: (usize, usize),
-    hvar_key: (usize, usize),
-    units_per_em: u16,
-    num_glyphs: u32,
+    font_serial: u64,
     coords: Vec<i32>,
     slots: [u64; 128],
     pub(crate) scratch: sofel_font::GlyphScratch,
@@ -1740,10 +1766,7 @@ pub(crate) struct RecycledAdvanceCache {
 impl Clone for RecycledAdvanceCache {
     fn clone(&self) -> Self {
         Self {
-            hmtx_key: self.hmtx_key,
-            hvar_key: self.hvar_key,
-            units_per_em: self.units_per_em,
-            num_glyphs: self.num_glyphs,
+            font_serial: self.font_serial,
             coords: self.coords.clone(),
             slots: self.slots,
             scratch: sofel_font::GlyphScratch::default(),
@@ -1754,10 +1777,7 @@ impl Clone for RecycledAdvanceCache {
 impl core::fmt::Debug for RecycledAdvanceCache {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("RecycledAdvanceCache")
-            .field("hmtx_key", &self.hmtx_key)
-            .field("hvar_key", &self.hvar_key)
-            .field("units_per_em", &self.units_per_em)
-            .field("num_glyphs", &self.num_glyphs)
+            .field("font_serial", &self.font_serial)
             .field("coords", &self.coords)
             .finish()
     }
@@ -1766,10 +1786,7 @@ impl core::fmt::Debug for RecycledAdvanceCache {
 impl RecycledAdvanceCache {
     pub(crate) fn new() -> Self {
         Self {
-            hmtx_key: (0, 0),
-            hvar_key: (0, 0),
-            units_per_em: 0,
-            num_glyphs: 0,
+            font_serial: 0,
             coords: Vec::new(),
             slots: [u64::MAX; 128],
             scratch: sofel_font::GlyphScratch::default(),
@@ -1777,28 +1794,14 @@ impl RecycledAdvanceCache {
     }
 
     pub(crate) fn bind(&mut self, instance: &Instance<'_, '_, '_, '_>) {
-        let font = instance.font();
-        let hmtx_key = font
-            .table(Tag::new(b"hmtx"))
-            .or_else(|| font.table(Tag::new(b"HMTX")))
-            .map_or((0, 0), |d| (d.as_ptr().addr(), d.len()));
-        let hvar_key = font
-            .table(Tag::new(b"HVAR"))
-            .or_else(|| font.table(Tag::new(b"gvar")))
-            .map_or((0, 0), |d| (d.as_ptr().addr(), d.len()));
-        let units_per_em = font.hb_units_per_em();
-        let num_glyphs = font.num_glyphs();
+        let font_serial = instance.font().serial();
         let coords = instance.location().coords_normalized();
-        if self.hmtx_key != hmtx_key
-            || self.hvar_key != hvar_key
-            || self.units_per_em != units_per_em
-            || self.num_glyphs != num_glyphs
-            || self.coords.as_slice() != coords
-        {
-            self.hmtx_key = hmtx_key;
-            self.hvar_key = hvar_key;
-            self.units_per_em = units_per_em;
-            self.num_glyphs = num_glyphs;
+        if self.font_serial != font_serial || self.coords.as_slice() != coords {
+            #[cfg(test)]
+            if self.font_serial != 0 {
+                cache_discard_counter::record();
+            }
+            self.font_serial = font_serial;
             self.coords.clear();
             self.coords.extend_from_slice(coords);
             self.slots.fill(u64::MAX);
@@ -3588,5 +3591,186 @@ mod tests {
             buf.soa.clusters.get(..buf.len),
             Some([0, 1, 1, 2].as_slice())
         );
+    }
+
+    #[test]
+    #[allow(
+        clippy::unwrap_used,
+        clippy::indexing_slicing,
+        clippy::arithmetic_side_effects,
+        clippy::cast_possible_truncation
+    )]
+    fn adr0418_i3_same_font_and_plan_reuses_caches_without_discard() {
+        use alloc::vec;
+        use alloc::vec::Vec;
+
+        use sofel_font::Font;
+        use sofel_font::read::Tag;
+        use sofel_font::var::{Location, Variation};
+        use sofel_unicode::Script;
+
+        use super::cache_discard_counter;
+        use crate::{Direction, ResolvedProperties, Scale, ShapePlan, UnicodeBuffer, shape};
+
+        fn be(words: &[u16]) -> Vec<u8> {
+            words.iter().flat_map(|w| w.to_be_bytes()).collect()
+        }
+
+        fn build_var_sfnt(adv_1: u16) -> Vec<u8> {
+            let head = [
+                0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x5f, 0x0f, 0x3c, 0xf5, 0, 0, 3,
+                0xe8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0xe8, 0,
+                0, 0, 0, 0, 0,
+            ];
+            let maxp = be(&[0x0000, 0x5000, 4]);
+            let hhea = [
+                0, 1, 0, 0, 3, 0x20, 0xff, 0x38, 0, 0, 3, 0xe8, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0,
+                0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4,
+            ];
+            let hmtx = be(&[500, 0, adv_1, 0, 520, 0, 530, 0]);
+            // cmap format 4 mapping 'a' (0x61)->1, 'b' (0x62)->2.
+            let mut cmap = be(&[0, 1, 3, 1, 0, 0, 0, 12]);
+            cmap.extend(be(&[
+                4, 32, 0, 4, 4, 1, 0, 0x62, 0xFFFF, 0, 0x61, 0xFFFF, 0xFFA0, 1, 0, 0,
+            ]));
+            // GSUB SingleSubst: glyph 1 -> 3 under DFLT/ccmp.
+            let mut gsub = be(&[1, 0, 10, 26, 40]);
+            gsub.extend([b'D', b'F', b'L', b'T', 0, 4, 0, 0, 0xFF, 0xFF, 0, 1, 0, 0]); // ScriptList (16 bytes? No: 2+6+8=16)
+            // Rewrite layout cleanly using explicit sections.
+            let script_list = {
+                let mut s = be(&[1]);
+                s.extend_from_slice(b"DFLT");
+                s.extend(be(&[8, 4, 0, 0, 0xFF, 0xFF, 1, 0]));
+                s
+            };
+            let feature_list = {
+                let mut f = be(&[1]);
+                f.extend_from_slice(b"ccmp");
+                f.extend(be(&[8, 0, 1, 0]));
+                f
+            };
+            let lookup_list = {
+                // SingleSubst format 2: cov=[1], subst=[3].
+                let sub = be(&[2, 8, 1, 3, 1, 1, 1]);
+                let lookup = [be(&[1, 0, 1, 8]), sub].concat();
+                let mut l = be(&[1, 4]);
+                l.extend_from_slice(&lookup);
+                l
+            };
+            gsub.clear();
+            let s_off = 10u16;
+            let f_off = s_off + script_list.len() as u16;
+            let l_off = f_off + feature_list.len() as u16;
+            gsub.extend(be(&[1, 0, s_off, f_off, l_off]));
+            gsub.extend_from_slice(&script_list);
+            gsub.extend_from_slice(&feature_list);
+            gsub.extend_from_slice(&lookup_list);
+
+            let gdef = be(&[1, 0, 12, 0, 0, 0, 2, 1, 1, 1, 1, 2, 2, 1]);
+            let mut fvar = vec![0, 1, 0, 0, 0, 16, 0, 2, 0, 1, 0, 20, 0, 0, 0, 8];
+            fvar.extend_from_slice(b"wght");
+            for value in [0i32, 400 << 16, 900 << 16] {
+                fvar.extend_from_slice(&value.to_be_bytes());
+            }
+            fvar.extend_from_slice(&[0, 0, 1, 0]);
+            let mut hvar = vec![
+                0, 1, 0, 0, 0, 0, 0, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 12, 0,
+                1, 0, 0, 0, 22, 0, 1, 0, 1, 0, 0, 0x40, 0, 0x40, 0, 0, 2, 0, 1, 0, 1, 0, 0,
+            ];
+            hvar.extend_from_slice(&0i16.to_be_bytes());
+            hvar.extend_from_slice(&40i16.to_be_bytes());
+
+            let tables: [(&[u8; 4], &[u8]); 10] = [
+                (b"GDEF", &gdef),
+                (b"GSUB", &gsub),
+                (b"HVAR", &hvar),
+                (b"cmap", &cmap),
+                (b"fvar", &fvar),
+                (b"head", &head),
+                (b"hhea", &hhea),
+                (b"hmtx", &hmtx),
+                (b"maxp", &maxp),
+                (b"name", &[0, 0, 0, 0, 0, 6]),
+            ];
+            let mut sfnt = Vec::new();
+            sfnt.extend(0x0001_0000u32.to_be_bytes());
+            sfnt.extend(be(&[tables.len() as u16, 128, 3, 0]));
+            let mut body = Vec::new();
+            let dir_end = 12 + 16 * tables.len();
+            for (tag, data) in tables {
+                sfnt.extend(tag);
+                sfnt.extend(0u32.to_be_bytes());
+                sfnt.extend(((dir_end + body.len()) as u32).to_be_bytes());
+                sfnt.extend((data.len() as u32).to_be_bytes());
+                body.extend_from_slice(data);
+                while !body.len().is_multiple_of(4) {
+                    body.push(0);
+                }
+            }
+            sfnt.extend(body);
+            sfnt
+        }
+
+        let mut bytes = build_var_sfnt(510);
+        let font = Font::new(&bytes, 0).unwrap().with_shaping_tables();
+        let loc = Location::new(
+            &font,
+            None,
+            &[Variation {
+                tag: Tag::new(b"wght"),
+                value: 500.0,
+            }],
+        );
+        let instance = font.instance(&loc);
+        let scale = Scale::unscaled(&font);
+        let props = ResolvedProperties {
+            direction: Direction::Ltr,
+            script: Some(Script::from_iso15924(b"Latn").unwrap()),
+            language: None,
+        };
+        let plan = ShapePlan::new(instance, props.clone(), &[]);
+
+        let long_line = "ab".repeat(32);
+        let lines = [
+            long_line.as_str(),
+            "a",
+            "",
+            "abab",
+            "b",
+            long_line.as_str(),
+            "",
+            "ab",
+        ];
+
+        // Warmup first line.
+        let mut buffer = UnicodeBuffer::new();
+        buffer.push_utf8(long_line.as_bytes(), 0, None);
+        buffer = shape(instance, &scale, &plan, buffer).into_unicode();
+
+        // Subsequent lines with the same Font and ShapePlan must not discard any cache.
+        cache_discard_counter::reset();
+        for line in lines {
+            buffer.push_utf8(line.as_bytes(), 0, None);
+            buffer = shape(instance, &scale, &plan, buffer).into_unicode();
+        }
+        assert_eq!(cache_discard_counter::get(), 0);
+
+        // Overwriting bytes and reopening must trigger cache discard rather than stale reuse.
+        let bytes2 = build_var_sfnt(710);
+        bytes.copy_from_slice(&bytes2);
+        let font2 = Font::new(&bytes, 0).unwrap().with_shaping_tables();
+        let loc2 = Location::new(
+            &font2,
+            None,
+            &[Variation {
+                tag: Tag::new(b"wght"),
+                value: 500.0,
+            }],
+        );
+        let inst2 = font2.instance(&loc2);
+        let plan2 = ShapePlan::new(inst2, props, &[]);
+        buffer.push_utf8(b"abab", 0, None);
+        let _ = shape(inst2, &Scale::unscaled(&font2), &plan2, buffer);
+        assert!(cache_discard_counter::get() > 0);
     }
 }

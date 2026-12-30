@@ -38,9 +38,8 @@ fn cached_variation_delta(
         return 0.0;
     }
     if let Some(lc) = c.buffer.lazy_cache.as_deref_mut() {
-        let gdef_key = c.plan.layout.gdef.raw_key();
         let coords = c.font.instance.location().coords_normalized();
-        lc.sync_gdef_var(gdef_key, coords);
+        lc.sync_gdef_var(c.plan.layout.font_serial, coords);
         if let Some(cached) = lc.lookup_gdef_var(outer, inner) {
             return cached;
         }

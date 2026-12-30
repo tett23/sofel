@@ -285,11 +285,23 @@ fn has_outline(sfnt: &Sfnt<'_>) -> bool {
         .any(|t| sfnt.table(Tag::new(t)).is_some())
 }
 
+static NEXT_FONT_SERIAL: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(1);
+
+fn next_font_serial() -> u64 {
+    loop {
+        let serial = NEXT_FONT_SERIAL.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        if serial != 0 {
+            return serial;
+        }
+    }
+}
+
 /// A font. Built once by [`Font::new`]; immutable and cheap to copy.
 #[derive(Clone, Copy, Debug)]
 pub struct Font<'a> {
     sfnt: Sfnt<'a>,
     face_index: u32,
+    serial: u64,
     head: Head<'a>,
     /// HarfBuzz's head: `head` when it passes `head::sanitize` (root ADR 0220).
     hb_head: Option<Head<'a>>,
@@ -810,6 +822,7 @@ impl<'a> Font<'a> {
         Ok(Font {
             sfnt,
             face_index: index,
+            serial: next_font_serial(),
             head,
             hb_head,
             num_glyphs,
@@ -861,6 +874,13 @@ impl<'a> Font<'a> {
     /// Whether HarfBuzz can read vertical advances from `vmtx` or `VMTX`.
     pub fn has_vertical_metrics(&self) -> bool {
         self.vmetrics.has_data()
+    }
+
+    /// Internal font serial for buffer cache invalidation.
+    #[doc(hidden)]
+    #[inline]
+    pub fn serial(&self) -> u64 {
+        self.serial
     }
 
     /// The sfnt the font was opened from: for a collection, the one font

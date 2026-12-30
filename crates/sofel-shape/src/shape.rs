@@ -699,7 +699,7 @@ fn substitute_pre<const HAS_SUBFONT: bool, const TRACK_UNSAFE: bool>(
         let lc = buffer
             .lazy_cache
             .get_or_insert_with(|| alloc::boxed::Box::new(crate::buffer::LazyLayoutCache::new()));
-        lc.sync_gdef_key(gdef.raw_key(), gdef.mark_set_count());
+        lc.sync_gdef_key(plan.layout.font_serial, gdef.mark_set_count());
         lc.ensure_gdef_classes(gdef);
     }
     let mut digest = crate::digest::Digest::default();

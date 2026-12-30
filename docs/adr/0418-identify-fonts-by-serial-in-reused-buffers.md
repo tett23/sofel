@@ -1,6 +1,6 @@
 # ADR 0418: 使い回すシェーピングのバッファで、フォントを番地でなく通し番号で見分ける
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
