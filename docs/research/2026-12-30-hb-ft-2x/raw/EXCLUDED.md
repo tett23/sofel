@@ -1,8 +1,8 @@
 # 除外した巨大な生ログと未参照ファイル
 
-`docs/research/2026-12-30-hb-ft-2x/raw/` には計 4,138 ファイル（約 985 MiB）があったため、リポジトリ肥大化を避けて次のとおり選別した。
-Markdown から参照されている 1 MiB 未満のファイル 947 件（圧縮後約 6.7 MiB）と `backtrack-diagnostics-Gulzar-Regular-prefix.tsv.gz`（1.01 MiB）は同梱している。
-また、どの Markdown からも参照されていない 3,168 ファイル（約 613 MiB）と、次の 1 MiB 以上の照合用ダンプ 11 件（計約 335 MiB）は Git に含めない。
+`docs/research/2026-12-30-hb-ft-2x/raw/` には計 4,138 ファイル（約 974 MiB）があったため、リポジトリ肥大化を避けて次のとおり選別した。
+Markdown から参照されている 1 MiB 未満のファイル 947 件と `backtrack-diagnostics-Gulzar-Regular-prefix.tsv.gz`（1.01 MiB）の計 948 件（約 36.6 MiB）は同梱している。
+一方、どの Markdown からも参照されていない 3,179 ファイル（約 602 MiB）と、次の 1 MiB 以上の照合用ダンプ 11 件（計約 335 MiB）は Git に含めない。
 元ファイルは作業時のローカル作業ツリーに保存している。
 
 | ファイル | バイト数 | SHA-256 |

@@ -54,7 +54,7 @@ sofel を FreeType と HarfBuzz の 2 倍の速さにする試行（[Claude 側�
 - [ADR 0413](adr/0413-rework-autohint-segment-comparison-and-walk.md)（自動ヒントの区間の比較をまとめ、点の走査で次の番号を読まない）：比較はコンパイラが値を 1 個ずつ読んで組み立てる命令に展開して `link_segments` の標本が増え、走査はサイクルが 0.997 倍で差が無かったため破棄した。
 - [ADR 0414](adr/0414-read-cff-operands-without-branches.md)（CFF の被演算子を分岐なしで、またはウィンドウでまとめて読む）：輪郭ではサイクルが、サブセットでは命令数が増えたため破棄した。1 バイトの数を 8 個まとめて読む形だけは、速くなった箱の計算に残した。
 - [ADR 0415](adr/0415-replay-parsed-subroutine-effects.md)（一度読んだ CFF のサブルーチンを実行せず、効果だけを当てる）：SourceHanSans の準備とサブセットで命令数が 1.03〜1.05 倍になったため破棄した。
-- [ADR 0416](adr/0416-pack-first-sids-into-charset-index.md)（charset の索引に範囲の先頭の SID も詰める）：`cid` は速くなったが、[ADR 0025](adr/0025-cff-charset-index.md) が決めた配列の中身を変えるため取り消した。代わりにインライン化で FreeType 比を 0.59 から 0.49 に下げたが、まとめた枝の最終の計測では 0.54 で、0.50 を超える。
+- [ADR 0416](adr/0416-pack-first-sids-into-charset-index.md)（charset の索引に範囲の先頭の SID も詰める）：`cid` は速くなったが、[ADR 0025](adr/0025-cff-charset-index.md) が決めた配列の中身を変えるため取り消した。代わりにインライン化で FreeType 比を 0.59 から 0.49 に下げたが、[統合試行計測](audits/2026-12-30-hb-ft-2x-trials.md)（`poc/hb-ft-2x`）では 0.54 となり 0.50 を超えたため採用を見送った。
 - [ADR 0417](adr/0417-cache-contextual-rules-by-neighboring-glyphs.md)（前後のグリフの組で、文脈の規則が掛かりうるかを覚える）：幾何平均は 0.955 倍になったが、Gulzar の単語の列で命令数が 1.58 倍、HarfBuzz 比が 1.03 から 1.63 に悪化したため破棄した。
 
 #### Codex 側の試行（`docs/research/2026-12-30-hb-ft-2x/`）
@@ -83,13 +83,13 @@ sofel を FreeType と HarfBuzz の 2 倍の速さにする試行（[Claude 側�
 | [ADR 0316](adr/0316-experiment-raster-delta-guard-cell.md) | 差分配列の折り返し末尾セル化 | 100 字で悪化し、10,000 字の HB+FT 比も 0.587 から動かなかった |
 | [ADR 0321](adr/0321-experiment-simple-glyf-validated-flags.md) | 単純 glyf の検証済み展開 flags 受け渡し | warm の対 HB+FT 比が 100 字と 1,000 字で悪化し、命令数が全サイズで増えた |
 | [ADR 0323](adr/0323-experiment-truetype-published-call-frames.md) | 公開済み TrueType 関数 CALL/LOOPCALL frame 再利用 | warm 1.0019、cold 1.0293、first load 1.0371 で改善しなかった |
-| [ADR 0324](adr/0324-experiment-shape-plan-feature-sort-in-place.md) | ShapePlan feature の作業配列内ソート・統合 | 自前サイクル数が 1.6% 増えた |
-| [ADR 0326](adr/0326-experiment-raster-small-divisor-reciprocal.md) | 直接ラスタの小除数逆数の表引き | 100・1,000・10,000 字のサイクル数が 7.5%・3.6%・1.6% 増えた |
+| [ADR 0324](adr/0324-experiment-shape-plan-feature-sort-in-place.md) | ShapePlan feature の作業配列内ソートと統合 | 自前サイクル数が 1.6% 増えた |
+| [ADR 0326](adr/0326-experiment-raster-small-divisor-reciprocal.md) | 直接ラスタの小除数逆数の表引き | 100、1,000、10,000 字のサイクル数が 7.5%、3.6%、1.6% 増えた |
 | [ADR 0334](adr/0334-experiment-glyf-both-short-point-decode.md) | 両軸 1 バイト glyf 差分の専用経路 | warm 1.0222、cold 1.0047、first load 1.0027 で改善しなかった |
 | [ADR 0338](adr/0338-experiment-direct-raster-walk-outlining.md) | 直接ラスタ 4 方向 DDA の `#[inline(never)]` | 同一プロファイル再計測でサイクル数が 4.1〜6.8% 増えた |
 | [ADR 0340](adr/0340-experiment-gvar-ft-integer-delta-product.md) | FT 互換 gvar 整数 delta の直接乗算 | 4 条件すべてでサイクル数比が 1.004〜1.019 で、命令数も増えた |
 | [ADR 0342](adr/0342-experiment-cff-index-fixed-width-offset-read.md) | CFF INDEX offset のデータ幅別直読み | 同一 fat LTO 再計測で 0.987（HB 比 0.494→0.495）と有意な改善がなかった |
-| [ADR 0343](adr/0343-experiment-truetype-published-body-index.md) | 公開済み FDEF/IDEF の密度別番号引き | warm 0.9939 に対し cold 1.0292・Comfortaa 1.1131 へ後退した |
+| [ADR 0343](adr/0343-experiment-truetype-published-body-index.md) | 公開済み FDEF/IDEF の密度別番号引き | warm 0.9939 に対し cold 1.0292、Comfortaa 1.1131 へ後退した |
 | [ADR 0344](adr/0344-experiment-gvar-tuple-header-validation.md) | gvar tuple header 検証ループ短縮 | 同一 fat LTO 再計測でサイクル数比が 1.001292 だった |
 | [ADR 0361](adr/0361-experiment-native-operand-stack-fixed-slots.md) | Native TrueType VM operand stack の局所 top 化 | warm 1.0077、cold 1.0437、first load 1.0677 に悪化した |
 | [ADR 0368](adr/0368-experiment-native-codegen.md) | `-C target-cpu=native` ビルド（元番号 0262） | 個別比較の幾何平均が 1.0065 で、文字列計測も揺れと画素差があった |
