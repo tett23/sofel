@@ -1,6 +1,6 @@
 # ADR 0429: CFF サブセットのヒント保持直接走査、使用 FD 限定確保、およびギャップ跳躍を導入する
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
