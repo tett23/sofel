@@ -53,6 +53,7 @@ use self::tables::{SCRIPTS, STYLE_FALLBACK, STYLE_NONE_DFLT, STYLES};
 use super::{
     CBox, Format, HintProperties, HintPropertyError, HintTarget, OutlineError, OutlineInfo,
     Outlines, Scale, Scratch,
+    tt_prepared::{AutoHintSlotData, AutoHintSlotKey, autohint_config_tag},
 };
 
 /// `AF_WritingSystem`.
@@ -188,6 +189,17 @@ enum StyleMetrics {
     Cjk(cjk::CjkMetrics),
 }
 
+static NEXT_SHAPING_SERIAL: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(1);
+
+fn next_shaping_serial() -> u64 {
+    loop {
+        let serial = NEXT_SHAPING_SERIAL.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        if serial != 0 {
+            return serial;
+        }
+    }
+}
+
 /// The automatic hinter's state for one font at one location, which the
 /// caller keeps across glyph loads (FreeType's `face->autohint.data`, the
 /// `AF_FaceGlobals`).
@@ -225,6 +237,7 @@ pub struct AutoHintCache {
     fixed_width: bool,
     hints: GlyphHints,
     shaping: Option<Arc<AutoHintShapingData>>,
+    shaping_serial: u64,
     /// The scaled metrics of the last keys, at most [`SCALED_SLOTS`].
     scaled: Vec<ScaledSlot>,
     /// The slot that the next new key replaces once all slots are used.
@@ -350,6 +363,7 @@ impl AutoHintCache {
             fixed_width,
             hints: GlyphHints::default(),
             shaping: None,
+            shaping_serial: 0,
             scaled: Vec::new(),
             next_slot: 0,
             unscaled: UnscaledWork::default(),
@@ -412,6 +426,7 @@ impl AutoHintCache {
             fixed_width: legacy::fixed_width(face),
             hints: GlyphHints::default(),
             shaping: None,
+            shaping_serial: 0,
             scaled: Vec::new(),
             next_slot: 0,
             unscaled: UnscaledWork::default(),
@@ -438,6 +453,7 @@ impl AutoHintCache {
         self.glyph_styles.clone_from(&data.glyph_styles);
         self.default_style = data.default_style;
         self.shaping = Some(Arc::new(data));
+        self.shaping_serial = next_shaping_serial();
         Some(self)
     }
 
@@ -1134,9 +1150,47 @@ pub(super) fn load(
     if outlines.varc_covers(glyph) {
         return fail(scratch, OutlineError::AutoHintUnsupported);
     }
+    let style = usize::from(cache.glyph_styles[index] & STYLE_UNASSIGNED);
+    let style_ready = usize::from(cache.metric_slots.get(style).copied().unwrap_or(u8::MAX))
+        < cache.metrics.len();
+    if !style_ready {
+        let shaping = cache.shaping.clone();
+        let face = Face::new(outlines).with_shaping(shaping.as_deref());
+        let _ = style_metrics(cache, &face, index);
+    }
+    let config_tag = autohint_config_tag(
+        properties.increase_x_height,
+        target,
+        properties.autofitter,
+        cache.fallback_style,
+        cache.default_style,
+        cache.shaping_serial,
+    );
+    let key = AutoHintSlotKey {
+        glyph: glyph.0,
+        ppem,
+        target,
+        config_tag,
+    };
+    if let Some((info, advance)) = outlines.autohint_slots.lookup_into(key, scratch) {
+        #[cfg(test)]
+        crate::AUTOHINT_SLOT_HITS.with(|hits| hits.set(hits.get().saturating_add(1)));
+        return Ok((info, advance));
+    }
     let shaping = cache.shaping.clone();
     let face = Face::new(outlines).with_shaping(shaping.as_deref());
-    hint(&face, glyph, ppem, target, cache, scratch, properties)
+    let (info, advance) = hint(&face, glyph, ppem, target, cache, scratch, properties)?;
+    outlines.autohint_slots.store_after_first_load(
+        key,
+        AutoHintSlotData {
+            points: &scratch.points,
+            tags: &scratch.tags,
+            ends: &scratch.ends,
+            info,
+            advance,
+        },
+    );
+    Ok((info, advance))
 }
 
 /// `af_loader_load_glyph` for a face of root ADR 0100's common face API
