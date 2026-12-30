@@ -2654,7 +2654,7 @@ fn adr0421_i6_ft_gvar_deltas_caches_unprepared_location() {
 }
 
 #[test]
-fn adr0421_shared_points_shrink_across_reused_scratch() {
+fn adr0421_i5_shared_points_shrink_across_reused_scratch() {
     use sofel_font::var::gvar::{FtScratch, HbScratch, Point};
 
     let fvar = fvar_one_axis();
