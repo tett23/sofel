@@ -20,7 +20,7 @@ use sofel_font::Font;
 use sofel_font::read::Fixed;
 use sofel_font::var::Location;
 use sofel_font::var::gvar::{FtScratch, Point};
-use std::alloc::{GlobalAlloc, Layout, System};
+use std::alloc::{GlobalAlloc, Layout};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 static ALLOC_EVENTS: AtomicUsize = AtomicUsize::new(0);
@@ -37,7 +37,7 @@ fn record(size: usize) {
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         // SAFETY: caller upholds `layout`; forwarded to `System`.
-        let p = unsafe { System.alloc(layout) };
+        let p = unsafe { std::alloc::System.alloc(layout) };
         if !p.is_null() {
             record(layout.size());
         }
@@ -46,7 +46,7 @@ unsafe impl GlobalAlloc for Counting {
 
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
         // SAFETY: caller upholds `layout`; forwarded to `System`.
-        let p = unsafe { System.alloc_zeroed(layout) };
+        let p = unsafe { std::alloc::System.alloc_zeroed(layout) };
         if !p.is_null() {
             record(layout.size());
         }
@@ -55,12 +55,12 @@ unsafe impl GlobalAlloc for Counting {
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
         // SAFETY: `ptr` came from `System` with `layout`.
-        unsafe { System.dealloc(ptr, layout) };
+        unsafe { std::alloc::System.dealloc(ptr, layout) };
     }
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
         // SAFETY: `ptr` and `layout` came from `System`.
-        let p = unsafe { System.realloc(ptr, layout, new_size) };
+        let p = unsafe { std::alloc::System.realloc(ptr, layout, new_size) };
         if !p.is_null() {
             record(new_size);
         }
