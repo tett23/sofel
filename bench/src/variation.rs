@@ -85,12 +85,17 @@ pub(super) fn items(bench: &mut Bench, data: &Path) {
         let instance = font.instance(&location);
         if bench.wanted(name, "box wght=500") {
             let boxes = sofel_outline::HbExtents::new(instance);
+            // The work area that HarfBuzz keeps in its glyf accelerator.
+            let mut scratch = GlyphScratch::default();
             bench.item(
                 name,
                 "box wght=500".into(),
                 &mut || {
                     (0..font.num_glyphs())
-                        .map(|g| super::box_sum(boxes.glyph_extents(sofel_font::read::GlyphId(g))))
+                        .map(|g| {
+                            let glyph = GlyphId(g);
+                            super::box_sum(boxes.glyph_extents_with_scratch(glyph, &mut scratch))
+                        })
                         .fold(0u64, u64::wrapping_add)
                 },
                 None,

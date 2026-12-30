@@ -32,7 +32,7 @@ use sofel_font::read::GlyphId;
 use sofel_font::read::cff::hb::{HbFdSelect, HbIndex};
 use sofel_font::read::cff::{plain, subr_bias};
 use sofel_font::var::{Instance, Location};
-use sofel_font::{Font, GlyphExtents, HbCff1, HbCff2, HbScale};
+use sofel_font::{Font, GlyphExtents, GlyphScratch, HbCff1, HbCff2, HbScale};
 use sofel_geom::PointF;
 use sofel_geom::float::hb_roundf;
 
@@ -404,10 +404,35 @@ impl<'data, 'loc, 'source> HbExtents<'data, 'loc, 'source> {
         self.scaled_glyph_extents(glyph, &HbScale::unscaled(&self.font))
     }
 
+    /// [`HbExtents::glyph_extents`], with the work area of glyf variations
+    /// kept by the caller for the next glyph.
+    pub fn glyph_extents_with_scratch(
+        &self,
+        glyph: GlyphId,
+        scratch: &mut GlyphScratch,
+    ) -> Option<GlyphExtents> {
+        self.scaled_glyph_extents_with_scratch(glyph, &HbScale::unscaled(&self.font), scratch)
+    }
+
     /// [`HbExtents::glyph_extents`] at `scale` (HarfBuzz's
     /// `scale_glyph_extents` of the unscaled box).
     pub fn scaled_glyph_extents(&self, glyph: GlyphId, scale: &HbScale) -> Option<GlyphExtents> {
         self.scaled_glyph_extents_with(glyph, scale, self.font.instance(self.location))
+    }
+
+    /// [`HbExtents::scaled_glyph_extents`], with the work area of glyf
+    /// variations kept by the caller for the next glyph.
+    pub fn scaled_glyph_extents_with_scratch(
+        &self,
+        glyph: GlyphId,
+        scale: &HbScale,
+        scratch: &mut GlyphScratch,
+    ) -> Option<GlyphExtents> {
+        let glyf = self
+            .font
+            .instance(self.location)
+            .glyf_extents_with_scratch(glyph, scratch);
+        self.extents_or_cff(glyf, glyph, scale)
     }
 
     pub(crate) fn scaled_glyph_extents_with(
@@ -416,11 +441,19 @@ impl<'data, 'loc, 'source> HbExtents<'data, 'loc, 'source> {
         scale: &HbScale,
         instance: Instance<'_, '_, '_, '_>,
     ) -> Option<GlyphExtents> {
-        if let Some(e) = instance
-            .glyf_extents(glyph)
-            .map(|e| scale.scale_glyph_extents(e))
-        {
-            return Some(e);
+        self.extents_or_cff(instance.glyf_extents(glyph), glyph, scale)
+    }
+
+    /// The `glyf` box in font units, or else the CFF2 or CFF box, at `scale`.
+    #[inline]
+    fn extents_or_cff(
+        &self,
+        glyf: Option<GlyphExtents>,
+        glyph: GlyphId,
+        scale: &HbScale,
+    ) -> Option<GlyphExtents> {
+        if let Some(e) = glyf {
+            return Some(scale.scale_glyph_extents(e));
         }
         if let Some(plain) = self.plain.as_ref() {
             let extents = if self.blend.varies {
