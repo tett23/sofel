@@ -1,6 +1,6 @@
 # ADR 0407: cmap と字形名の索引を持ち、箱、縦の原点、送り、open、Location の固定費を減らす
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
