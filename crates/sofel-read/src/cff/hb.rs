@@ -135,6 +135,7 @@ fn add(p: i64, n: u64) -> i64 {
 pub struct HbIndex<'a> {
     data: &'a [u8],
     at: i64,
+    data_base: i64,
     count: u32,
     off_size: u8,
     count_len: u8,
@@ -148,6 +149,7 @@ impl<'a> HbIndex<'a> {
         HbIndex {
             data: &[],
             at: 0,
+            data_base: 0,
             count: 0,
             off_size: 0,
             count_len: 2,
@@ -162,6 +164,7 @@ impl<'a> HbIndex<'a> {
         HbIndex {
             data,
             at: self.at,
+            data_base: self.data_base,
             count: self.count,
             off_size: self.off_size,
             count_len: self.count_len,
@@ -187,6 +190,7 @@ impl<'a> HbIndex<'a> {
         let mut index = HbIndex {
             data,
             at: p,
+            data_base: 0,
             count,
             off_size: 0,
             count_len,
@@ -209,7 +213,8 @@ impl<'a> HbIndex<'a> {
             return None;
         }
         index.last = index.offset_at(count);
-        sc.check_range(index.data_base(), u64::from(index.last))
+        index.data_base = index.data_base();
+        sc.check_range(index.data_base, u64::from(index.last))
             .then_some(index)
     }
 
@@ -289,12 +294,52 @@ impl<'a> HbIndex<'a> {
         if off1 < off0 || off1 > self.last {
             return None;
         }
-        let at = add(self.data_base(), u64::from(off0));
+        let at = add(self.data_base, u64::from(off0));
         let start = pos(at)?;
         let bytes = self
             .data
             .get(start..start.saturating_add(to_usize(off1.saturating_sub(off0))))?;
         Some((at, bytes))
+    }
+
+    /// Object `i` as [`HbIndex::get`], reading its adjacent offset pair and
+    /// reusing the cached `data_base` and `last` offset (ADR 0431).
+    #[inline]
+    pub fn get_pair(&self, i: u32) -> Option<&'a [u8]> {
+        if i >= self.count {
+            return None;
+        }
+        let size = usize::from(self.off_size);
+        let pair = u64::try_from(self.at).ok().and_then(|at| {
+            let rel = u64::from(self.count_len)
+                .wrapping_add(1)
+                .wrapping_add(u64::from(i).wrapping_mul(u64::from(self.off_size)));
+            let off_pos = usize::try_from(at.checked_add(rel)?).ok()?;
+            self.data
+                .get(off_pos..off_pos.saturating_add(size.saturating_mul(2)))
+        });
+        let (off0, off1) = match pair {
+            Some(&[a, b]) => (u32::from(a), u32::from(b)),
+            Some(&[a, b, c, d]) => (
+                u32::from(u16::from_be_bytes([a, b])),
+                u32::from(u16::from_be_bytes([c, d])),
+            ),
+            Some(&[a, b, c, d, e, f]) => (
+                u32::from_be_bytes([0, a, b, c]),
+                u32::from_be_bytes([0, d, e, f]),
+            ),
+            Some(&[a, b, c, d, e, f, g, h]) => (
+                u32::from_be_bytes([a, b, c, d]),
+                u32::from_be_bytes([e, f, g, h]),
+            ),
+            _ => (self.offset_at(i), self.offset_at(i.saturating_add(1))),
+        };
+        if off1 < off0 || off1 > self.last {
+            return None;
+        }
+        let start = pos(add(self.data_base, u64::from(off0)))?;
+        self.data
+            .get(start..start.saturating_add(to_usize(off1.saturating_sub(off0))))
     }
 
     /// `operator []`: object `i`, or `None` (HarfBuzz's empty byte string
@@ -1758,5 +1803,104 @@ pub fn var_store_region_count(data: &[u8], p: i64, ivs: u32) -> u32 {
     match u32_at(data, o) {
         Some(0) | None => 0,
         Some(off) => u16_at(data, add(add(vs, u64::from(off)), 4)).map_or(0, u32::from),
+    }
+}
+
+#[cfg(test)]
+#[allow(
+    clippy::unwrap_used,
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects
+)]
+mod adr0431_tests {
+    use super::{HbIndex, Sanitizer, Version};
+
+    fn make_index(items: &[&[u8]], off_size: u8, version: Version) -> ([u8; 64], usize) {
+        let mut out = [0u8; 64];
+        let mut n = 0usize;
+        let mut push = |slice: &[u8]| {
+            out[n..n + slice.len()].copy_from_slice(slice);
+            n += slice.len();
+        };
+        let count = u32::try_from(items.len()).unwrap();
+        match version {
+            Version::Cff => push(&u16::try_from(count).unwrap().to_be_bytes()),
+            Version::Cff2 => push(&count.to_be_bytes()),
+        }
+        if count == 0 {
+            return (out, n);
+        }
+        push(&[off_size]);
+        let mut off = 1u32;
+        let push_off = |buf: &mut [u8], pos: &mut usize, v: u32| {
+            let be = v.to_be_bytes();
+            let s = &be[4 - usize::from(off_size)..];
+            buf[*pos..*pos + s.len()].copy_from_slice(s);
+            *pos += s.len();
+        };
+        push_off(&mut out, &mut n, off);
+        for item in items {
+            off += u32::try_from(item.len()).unwrap();
+            push_off(&mut out, &mut n, off);
+        }
+        for item in items {
+            out[n..n + item.len()].copy_from_slice(item);
+            n += item.len();
+        }
+        (out, n)
+    }
+
+    #[test]
+    fn adr0431_i4_hb_index_get_pair_matches_get() {
+        // Null and empty indexes.
+        let null = HbIndex::null();
+        assert_eq!(null.get_pair(0), null.get(0));
+        assert_eq!(null.get_pair(u32::MAX), null.get(u32::MAX));
+
+        for version in [Version::Cff, Version::Cff2] {
+            let (empty_buf, empty_len) = make_index(&[], 1, version);
+            let empty_bytes = &empty_buf[..empty_len];
+            let mut sc = Sanitizer::unlimited(empty_bytes.len());
+            let empty = HbIndex::sanitize(empty_bytes, 0, version, &mut sc).unwrap();
+            assert_eq!(empty.get_pair(0), empty.get(0));
+
+            let items: &[&[u8]] = &[b"alpha", b"", b"beta-gamma", b"delta"];
+            for off_size in 1..=4u8 {
+                let (buf, len) = make_index(items, off_size, version);
+                let bytes = &buf[..len];
+                let mut sc = Sanitizer::unlimited(bytes.len());
+                let idx = HbIndex::sanitize(bytes, 0, version, &mut sc).unwrap();
+                let count = u32::try_from(items.len()).unwrap();
+                for i in 0..=count + 1 {
+                    assert_eq!(idx.get_pair(i), idx.get(i), "os={off_size} i={i}");
+                }
+                assert_eq!(idx.get_pair(u32::MAX), idx.get(u32::MAX));
+
+                // Truncated slices via `with_data` must also match `get`.
+                for cut in 0..=bytes.len() {
+                    let shrunk = idx.with_data(&bytes[..cut]);
+                    for i in 0..=count {
+                        assert_eq!(
+                            shrunk.get_pair(i),
+                            shrunk.get(i),
+                            "os={off_size} cut={cut} i={i}"
+                        );
+                    }
+                }
+            }
+        }
+
+        // Reversed and past-`last` offsets inside a sanitized-shape INDEX.
+        let (mut bad_buf, bad_len) = make_index(&[b"ab", b"cd"], 1, Version::Cff);
+        let bad = &mut bad_buf[..bad_len];
+        // Set offsets to [1, 3, 2] -> item 1 reversed (3..2), item 0 ok (1..3 > last=2).
+        bad[3] = 1;
+        bad[4] = 3;
+        bad[5] = 2;
+        let mut sc = Sanitizer::unlimited(bad.len());
+        let idx = HbIndex::sanitize(bad, 0, Version::Cff, &mut sc).unwrap();
+        for i in 0..=3 {
+            assert_eq!(idx.get_pair(i), idx.get(i), "bad i={i}");
+        }
     }
 }

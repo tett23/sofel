@@ -351,3 +351,169 @@ pub(crate) fn sweep_deltas_4x4(
         crate::delta_rows::sweep_4x4(cells, stride, dst, width, rows, sweep_8_deltas::<false>);
     }
 }
+
+/// Computes `(a * b + 1 + ((a * b) >> 8)) >> 8` on eight `u16` lanes in `0..=255`.
+///
+/// # Safety
+/// Target must support `sse2`.
+#[cfg(target_feature = "sse2")]
+#[inline(always)]
+unsafe fn sse2_mul_div255(
+    a: core::arch::x86_64::__m128i,
+    b: core::arch::x86_64::__m128i,
+    ones: core::arch::x86_64::__m128i,
+) -> core::arch::x86_64::__m128i {
+    use core::arch::x86_64::{_mm_add_epi16, _mm_mullo_epi16, _mm_srli_epi16};
+    // SAFETY: caller guarantees `sse2`.
+    unsafe {
+        let t = _mm_mullo_epi16(a, b);
+        let t1 = _mm_add_epi16(t, ones);
+        _mm_srli_epi16::<8>(_mm_add_epi16(t1, _mm_srli_epi16::<8>(t)))
+    }
+}
+
+/// [`crate::scalar::blend_bgra_row`].
+#[cfg(target_feature = "sse2")]
+pub(crate) fn blend_bgra_row(line: &[u8], out: &mut [u8], bgra: [u8; 4]) {
+    if bgra[3] == 0 {
+        return;
+    }
+    if bgra[3] == 255 {
+        blend_bgra_row_inner::<true>(line, out, bgra);
+    } else {
+        blend_bgra_row_inner::<false>(line, out, bgra);
+    }
+}
+
+#[cfg(target_feature = "sse2")]
+fn blend_bgra_row_inner<const ALPHA_255: bool>(line: &[u8], out: &mut [u8], bgra: [u8; 4]) {
+    use core::arch::x86_64::{
+        __m128i, _mm_add_epi8, _mm_cvtsi32_si128, _mm_loadu_si128, _mm_packus_epi16, _mm_set1_epi8,
+        _mm_set1_epi16, _mm_setzero_si128, _mm_storeu_si128, _mm_unpackhi_epi8, _mm_unpacklo_epi8,
+        _mm_unpacklo_epi16, _mm_xor_si128,
+    };
+    let n = line.len().min(out.len() / 4);
+    let (Some(line_sub), Some(out_sub)) = (line.get(..n), out.get_mut(..n.saturating_mul(4)))
+    else {
+        return;
+    };
+    let (l4, l_rem) = line_sub.as_chunks::<4>();
+    let (o4, o_rem) = out_sub.as_chunks_mut::<16>();
+    let [b, g, r, alpha] = bgra;
+    let src_arr = [b, g, r, 255, b, g, r, 255, b, g, r, 255, b, g, r, 255];
+
+    // SAFETY: target has `sse2`; each chunk provides 4 coverages and 16 output bytes.
+    unsafe {
+        let zero = _mm_setzero_si128();
+        let ones = _mm_set1_epi16(1);
+        let v255 = _mm_set1_epi8(-1);
+        let alpha_16 = _mm_set1_epi16(i16::from(alpha));
+        let src_bytes = _mm_loadu_si128(src_arr.as_ptr().cast::<__m128i>());
+        let src_16 = _mm_unpacklo_epi8(src_bytes, zero);
+
+        for (aa4, out16) in l4.iter().zip(o4.iter_mut()) {
+            let packed = i32::from_le_bytes(*aa4);
+            if packed == 0 {
+                continue;
+            }
+            let aa_v = _mm_cvtsi32_si128(packed);
+            let fa_v = if ALPHA_255 {
+                aa_v
+            } else {
+                let aa_16 = _mm_unpacklo_epi8(aa_v, zero);
+                let fa_16 = sse2_mul_div255(aa_16, alpha_16, ones);
+                _mm_packus_epi16(fa_16, fa_16)
+            };
+            let fa_pair = _mm_unpacklo_epi8(fa_v, fa_v);
+            let fa_bytes = _mm_unpacklo_epi16(fa_pair, fa_pair);
+            let fa_lo = _mm_unpacklo_epi8(fa_bytes, zero);
+            let fa_hi = _mm_unpackhi_epi8(fa_bytes, zero);
+            let fg_lo = sse2_mul_div255(src_16, fa_lo, ones);
+            let fg_hi = sse2_mul_div255(src_16, fa_hi, ones);
+            let fg = _mm_packus_epi16(fg_lo, fg_hi);
+
+            let ba2_bytes = _mm_xor_si128(fa_bytes, v255);
+            let ba2_lo = _mm_unpacklo_epi8(ba2_bytes, zero);
+            let ba2_hi = _mm_unpackhi_epi8(ba2_bytes, zero);
+            let ptr = out16.as_mut_ptr().cast::<__m128i>();
+            let dst = _mm_loadu_si128(ptr);
+            let dst_lo = _mm_unpacklo_epi8(dst, zero);
+            let dst_hi = _mm_unpackhi_epi8(dst, zero);
+            let bg_lo = sse2_mul_div255(dst_lo, ba2_lo, ones);
+            let bg_hi = sse2_mul_div255(dst_hi, ba2_hi, ones);
+            let bg = _mm_packus_epi16(bg_lo, bg_hi);
+
+            _mm_storeu_si128(ptr, _mm_add_epi8(bg, fg));
+        }
+    }
+    crate::scalar::blend_bgra_row(l_rem, o_rem, bgra);
+}
+
+/// [`crate::scalar::blend_bgra_first_row`].
+#[cfg(target_feature = "sse2")]
+pub(crate) fn blend_bgra_first_row(line: &[u8], out: &mut [u8], bgra: [u8; 4]) {
+    if bgra[3] == 0 {
+        let n = line.len().min(out.len() / 4).saturating_mul(4);
+        if let Some(dst) = out.get_mut(..n) {
+            dst.fill(0);
+        }
+        return;
+    }
+    if bgra[3] == 255 {
+        blend_bgra_first_row_inner::<true>(line, out, bgra);
+    } else {
+        blend_bgra_first_row_inner::<false>(line, out, bgra);
+    }
+}
+
+#[cfg(target_feature = "sse2")]
+fn blend_bgra_first_row_inner<const ALPHA_255: bool>(line: &[u8], out: &mut [u8], bgra: [u8; 4]) {
+    use core::arch::x86_64::{
+        __m128i, _mm_cvtsi32_si128, _mm_loadu_si128, _mm_packus_epi16, _mm_set1_epi16,
+        _mm_setzero_si128, _mm_storeu_si128, _mm_unpackhi_epi8, _mm_unpacklo_epi8,
+        _mm_unpacklo_epi16,
+    };
+    let n = line.len().min(out.len() / 4);
+    let (Some(line_sub), Some(out_sub)) = (line.get(..n), out.get_mut(..n.saturating_mul(4)))
+    else {
+        return;
+    };
+    let (l4, l_rem) = line_sub.as_chunks::<4>();
+    let (o4, o_rem) = out_sub.as_chunks_mut::<16>();
+    let [b, g, r, alpha] = bgra;
+    let src_arr = [b, g, r, 255, b, g, r, 255, b, g, r, 255, b, g, r, 255];
+
+    // SAFETY: target has `sse2`; each chunk provides 4 coverages and 16 output bytes.
+    unsafe {
+        let zero = _mm_setzero_si128();
+        let ones = _mm_set1_epi16(1);
+        let alpha_16 = _mm_set1_epi16(i16::from(alpha));
+        let src_bytes = _mm_loadu_si128(src_arr.as_ptr().cast::<__m128i>());
+        let src_16 = _mm_unpacklo_epi8(src_bytes, zero);
+
+        for (aa4, out16) in l4.iter().zip(o4.iter_mut()) {
+            let ptr = out16.as_mut_ptr().cast::<__m128i>();
+            let packed = i32::from_le_bytes(*aa4);
+            if packed == 0 {
+                _mm_storeu_si128(ptr, zero);
+                continue;
+            }
+            let aa_v = _mm_cvtsi32_si128(packed);
+            let fa_v = if ALPHA_255 {
+                aa_v
+            } else {
+                let aa_16 = _mm_unpacklo_epi8(aa_v, zero);
+                let fa_16 = sse2_mul_div255(aa_16, alpha_16, ones);
+                _mm_packus_epi16(fa_16, fa_16)
+            };
+            let fa_pair = _mm_unpacklo_epi8(fa_v, fa_v);
+            let fa_bytes = _mm_unpacklo_epi16(fa_pair, fa_pair);
+            let fa_lo = _mm_unpacklo_epi8(fa_bytes, zero);
+            let fa_hi = _mm_unpackhi_epi8(fa_bytes, zero);
+            let fg_lo = sse2_mul_div255(src_16, fa_lo, ones);
+            let fg_hi = sse2_mul_div255(src_16, fa_hi, ones);
+            _mm_storeu_si128(ptr, _mm_packus_epi16(fg_lo, fg_hi));
+        }
+    }
+    crate::scalar::blend_bgra_first_row(l_rem, o_rem, bgra);
+}

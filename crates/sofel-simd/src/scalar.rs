@@ -314,3 +314,59 @@ pub fn point_bounds(first: [f32; 2], points: &[[f32; 2]]) -> [f32; 4] {
     }
     bounds
 }
+
+/// `a * b / 255` in `int`, truncated (ADR 0168).
+#[inline(always)]
+fn mul_div255(a: u8, b: u8) -> u8 {
+    let t = u16::from(a).wrapping_mul(u16::from(b));
+    (t.wrapping_add(1).wrapping_add(t >> 8) >> 8).to_le_bytes()[0]
+}
+
+/// Blends one row of coverage `line` in straight `bgra` over premultiplied
+/// BGRA pixels `out`, as [`crate::blend_bgra_row`] describes.
+pub fn blend_bgra_row(line: &[u8], out: &mut [u8], bgra: [u8; 4]) {
+    let [b, g, r, alpha] = bgra;
+    if alpha == 0 {
+        return;
+    }
+    for (&aa, px) in line.iter().zip(out.as_chunks_mut::<4>().0) {
+        if aa == 0 {
+            continue;
+        }
+        let fa = if alpha == 255 {
+            aa
+        } else {
+            mul_div255(alpha, aa)
+        };
+        let (fb, fg, fr) = (mul_div255(b, fa), mul_div255(g, fa), mul_div255(r, fa));
+        let ba2 = 255u8.wrapping_sub(fa);
+        let mix = |d: u8, f: u8| mul_div255(d, ba2).wrapping_add(f);
+        let [db, dg, dr, da] = *px;
+        *px = [mix(db, fb), mix(dg, fg), mix(dr, fr), mix(da, fa)];
+    }
+}
+
+/// Writes one first-layer row of coverage `line` in straight `bgra` into
+/// `out` as premultiplied BGRA, as [`crate::blend_bgra_first_row`] describes.
+pub fn blend_bgra_first_row(line: &[u8], out: &mut [u8], bgra: [u8; 4]) {
+    let [b, g, r, alpha] = bgra;
+    if alpha == 0 {
+        let n = line.len().min(out.len() / 4).saturating_mul(4);
+        if let Some(dst) = out.get_mut(..n) {
+            dst.fill(0);
+        }
+        return;
+    }
+    for (&aa, px) in line.iter().zip(out.as_chunks_mut::<4>().0) {
+        if aa == 0 {
+            *px = [0, 0, 0, 0];
+            continue;
+        }
+        let fa = if alpha == 255 {
+            aa
+        } else {
+            mul_div255(alpha, aa)
+        };
+        *px = [mul_div255(b, fa), mul_div255(g, fa), mul_div255(r, fa), fa];
+    }
+}

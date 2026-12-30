@@ -401,3 +401,113 @@ fn adr0405_i2_glyf_coordinates_packed_deltas_and_point_bounds_match_scalar() {
         }
     }
 }
+
+#[test]
+fn adr0431_i1_blend_bgra_row_matches_scalar() {
+    let mut rng = Rng(0xA5A5_5A5A_1234_5678);
+    let edges = [0u8, 1, 127, 128, 254, 255];
+
+    // Exhaustive coverage (0..=255) for edge colors and alphas.
+    let all_aa: Vec<u8> = (0..=255u8).collect();
+    for &b in &edges {
+        for &g in &edges {
+            for &r in &[0u8, 128, 255] {
+                for &a in &edges {
+                    let bgra = [b, g, r, a];
+                    let start = rng.bytes(all_aa.len() * 4 + 3);
+                    let mut out_simd = start.clone();
+                    let mut out_scalar = start;
+                    sofel_simd::blend_bgra_row(&all_aa, &mut out_simd[3..], bgra);
+                    scalar::blend_bgra_row(&all_aa, &mut out_scalar[3..], bgra);
+                    assert_eq!(out_simd, out_scalar, "blend_bgra_row {bgra:?}");
+
+                    let mut first_simd = vec![0x5Au8; all_aa.len() * 4 + 3];
+                    let mut first_scalar = first_simd.clone();
+                    sofel_simd::blend_bgra_first_row(&all_aa, &mut first_simd[3..], bgra);
+                    scalar::blend_bgra_first_row(&all_aa, &mut first_scalar[3..], bgra);
+                    assert_eq!(first_simd, first_scalar, "blend_bgra_first_row {bgra:?}");
+
+                    // First row must match blending over zeroed output.
+                    let mut zero_blend = vec![0u8; all_aa.len() * 4];
+                    scalar::blend_bgra_row(&all_aa, &mut zero_blend, bgra);
+                    assert_eq!(first_simd[3..], zero_blend, "first vs zero blend {bgra:?}");
+                }
+            }
+        }
+    }
+
+    // Lengths 0..=65, unaligned offsets, and short `out` slices.
+    for len in [
+        0usize, 1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65,
+    ] {
+        for line_off in 0..4usize {
+            for out_off in 0..4usize {
+                let mut line_buf = vec![0u8; len + line_off + 2];
+                for (i, b) in line_buf[line_off..line_off + len].iter_mut().enumerate() {
+                    *b = match (i + len) % 5 {
+                        0 => 0,
+                        1 => 255,
+                        _ => (rng.next() >> 24) as u8,
+                    };
+                }
+                let line = &line_buf[line_off..line_off + len];
+                for out_extra in [0usize, 3] {
+                    let out_bytes = len * 4 + out_extra;
+                    let start = rng.bytes(out_bytes + out_off + 4);
+                    let bgra = [
+                        (rng.next() >> 16) as u8,
+                        (rng.next() >> 24) as u8,
+                        (rng.next() >> 8) as u8,
+                        if len % 3 == 0 {
+                            255
+                        } else {
+                            (rng.next() >> 20) as u8
+                        },
+                    ];
+                    let mut out_simd = start.clone();
+                    let mut out_scalar = start;
+                    sofel_simd::blend_bgra_row(
+                        line,
+                        &mut out_simd[out_off..out_off + out_bytes],
+                        bgra,
+                    );
+                    scalar::blend_bgra_row(
+                        line,
+                        &mut out_scalar[out_off..out_off + out_bytes],
+                        bgra,
+                    );
+                    assert_eq!(
+                        out_simd, out_scalar,
+                        "len={len} line_off={line_off} out_off={out_off}"
+                    );
+
+                    let mut f_simd = vec![0xA5u8; out_bytes + out_off + 4];
+                    let mut f_scalar = f_simd.clone();
+                    sofel_simd::blend_bgra_first_row(
+                        line,
+                        &mut f_simd[out_off..out_off + out_bytes],
+                        bgra,
+                    );
+                    scalar::blend_bgra_first_row(
+                        line,
+                        &mut f_scalar[out_off..out_off + out_bytes],
+                        bgra,
+                    );
+                    assert_eq!(f_simd, f_scalar, "first len={len}");
+                }
+            }
+        }
+        // Short `out` slice: fewer pixels in `out` than `line.len()`.
+        if len > 2 {
+            let line = rng.bytes(len);
+            let short_out = (len - 2) * 4 + 2;
+            let start = rng.bytes(short_out);
+            let bgra = [10, 200, 150, 240];
+            let mut out_simd = start.clone();
+            let mut out_scalar = start;
+            sofel_simd::blend_bgra_row(&line, &mut out_simd, bgra);
+            scalar::blend_bgra_row(&line, &mut out_scalar, bgra);
+            assert_eq!(out_simd, out_scalar, "short out len={len}");
+        }
+    }
+}

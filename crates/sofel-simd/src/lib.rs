@@ -48,6 +48,7 @@ use x86_64::crc32 as crc32_kernel;
 #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
 use aarch64::{
     add_u16_sat as add_u16_sat_kernel, adler32 as adler32_kernel,
+    blend_bgra_first_row as blend_bgra_first_row_kernel, blend_bgra_row as blend_bgra_row_kernel,
     clamp_u16_to_u8_zero as clamp_u16_to_u8_zero_kernel,
     glyf_coordinates as glyf_coordinates_kernel, packed_deltas as packed_deltas_kernel,
     point_bounds as point_bounds_kernel, sweep_cells as sweep_cells_kernel,
@@ -65,7 +66,8 @@ use scalar::adler32 as adler32_kernel;
     all(target_arch = "wasm32", target_feature = "simd128")
 )))]
 use scalar::{
-    add_u16_sat as add_u16_sat_kernel, clamp_u16_to_u8_zero as clamp_u16_to_u8_zero_kernel,
+    add_u16_sat as add_u16_sat_kernel, blend_bgra_first_row as blend_bgra_first_row_kernel,
+    blend_bgra_row as blend_bgra_row_kernel, clamp_u16_to_u8_zero as clamp_u16_to_u8_zero_kernel,
     sweep_cells as sweep_cells_kernel, sweep_cells_4x4 as sweep_cells_4x4_kernel,
     sweep_deltas as sweep_deltas_kernel, sweep_deltas_4x4 as sweep_deltas_4x4_kernel,
 };
@@ -77,13 +79,15 @@ use scalar::{
 #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
 use wasm32::{
     add_u16_sat as add_u16_sat_kernel, adler32 as adler32_kernel,
+    blend_bgra_first_row as blend_bgra_first_row_kernel, blend_bgra_row as blend_bgra_row_kernel,
     clamp_u16_to_u8_zero as clamp_u16_to_u8_zero_kernel, sweep_cells as sweep_cells_kernel,
     sweep_cells_4x4 as sweep_cells_4x4_kernel, sweep_deltas as sweep_deltas_kernel,
     sweep_deltas_4x4 as sweep_deltas_4x4_kernel,
 };
 #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
 use x86_64::{
-    add_u16_sat as add_u16_sat_kernel, clamp_u16_to_u8_zero as clamp_u16_to_u8_zero_kernel,
+    add_u16_sat as add_u16_sat_kernel, blend_bgra_first_row as blend_bgra_first_row_kernel,
+    blend_bgra_row as blend_bgra_row_kernel, clamp_u16_to_u8_zero as clamp_u16_to_u8_zero_kernel,
     sweep_cells as sweep_cells_kernel, sweep_cells_4x4 as sweep_cells_4x4_kernel,
     sweep_deltas as sweep_deltas_kernel, sweep_deltas_4x4 as sweep_deltas_4x4_kernel,
 };
@@ -208,4 +212,20 @@ pub fn packed_deltas(window: &[u8; 16], zero: bool, words: bool, out: &mut [i32;
 #[inline]
 pub fn point_bounds(first: [f32; 2], points: &[[f32; 2]]) -> [f32; 4] {
     point_bounds_kernel(first, points)
+}
+
+/// Blends one row of coverage `line` in straight `bgra` over premultiplied
+/// BGRA pixels `out` (`dst * (255 - fa) / 255 + color * fa / 255` with
+/// `fa = alpha * coverage / 255`), matching [`scalar::blend_bgra_row`].
+#[inline]
+pub fn blend_bgra_row(line: &[u8], out: &mut [u8], bgra: [u8; 4]) {
+    blend_bgra_row_kernel(line, out, bgra);
+}
+
+/// Writes one first-layer row of coverage `line` in straight `bgra` into
+/// premultiplied BGRA `out` without reading `out`, matching
+/// [`scalar::blend_bgra_first_row`].
+#[inline]
+pub fn blend_bgra_first_row(line: &[u8], out: &mut [u8], bgra: [u8; 4]) {
+    blend_bgra_first_row_kernel(line, out, bgra);
 }
