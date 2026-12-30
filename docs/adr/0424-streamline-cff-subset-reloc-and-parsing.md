@@ -1,6 +1,6 @@
 # ADR 0424: CFF サブセットの再配置エンコードと命令列解析の重複処理を削減する
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
