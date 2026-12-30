@@ -2400,3 +2400,411 @@ fn adr0405_i1_gvar_tuples_shared_all_and_zero_scalar_match_reference() {
     );
     assert_eq!(zero_hb, base_hb);
 }
+
+#[test]
+fn adr0421_i4_item_delta_prepared_mixed_widths() {
+    use sofel_read::item_variation::ItemVariationStore;
+
+    // 10 regions along 2 axes: regions 0..=4 active at wght=650, regions 5..=9 zero.
+    let fvar = Buf::new()
+        .u32(0x0001_0000)
+        .u16(16)
+        .u16(2)
+        .u16(2)
+        .u16(20)
+        .u16(0)
+        .u16(12)
+        .tag(b"wght")
+        .i32(100 << 16)
+        .i32(400 << 16)
+        .i32(900 << 16)
+        .u16(0)
+        .u16(256)
+        .tag(b"wdth")
+        .i32(75 << 16)
+        .i32(100 << 16)
+        .i32(125 << 16)
+        .u16(0)
+        .u16(256)
+        .done();
+
+    let mut store = Buf::new()
+        .u16(1) // format
+        .u32(28) // regions_at: 8 + 5 * 4 = 28
+        .u16(5); // 5 data subtables
+    let mut data_off = 28 + 4 + 10 * 12; // 152
+    let mut data_blocks: Vec<Vec<u8>> = Vec::new();
+
+    // outer 0: <= 8 cols, short (2 words = i16, 2 tail = i8), 4 cols, 2 active (cols 0, 2)
+    data_blocks.push(
+        Buf::new()
+            .u16(2)
+            .u16(2)
+            .u16(4)
+            .u16(0)
+            .u16(5)
+            .u16(1)
+            .u16(6)
+            .i16(120)
+            .i16(-30)
+            .u8(12)
+            .u8((-9i8).cast_unsigned())
+            .i16(-45)
+            .i16(80)
+            .u8((-17i8).cast_unsigned())
+            .u8(25)
+            .done(),
+    );
+    // outer 1: > 8 cols (10 cols, 6 active), long (3 words = i32, 7 tail = i16)
+    {
+        let mut d = Buf::new().u16(1).u16(0x8003).u16(10);
+        for r in [0u16, 5, 1, 2, 6, 3, 7, 4, 8, 0] {
+            d = d.u16(r);
+        }
+        d = d.i32(100_000).i32(-200_000).i32(50_000);
+        for v in [300i16, -400, 500, -600, 700, -800, 900] {
+            d = d.i16(v);
+        }
+        data_blocks.push(d.done());
+    }
+    // outer 2: > 8 cols (2 active), short (2 words = i16, 8 tail = i8)
+    {
+        let mut d = Buf::new().u16(1).u16(2).u16(10);
+        for r in [5u16, 0, 6, 7, 8, 9, 5, 1, 6, 7] {
+            d = d.u16(r);
+        }
+        d = d.i16(111).i16(222);
+        for v in [10i8, 20, 30, 40, 50, -60, 70, 80] {
+            d = d.u8(v.cast_unsigned());
+        }
+        data_blocks.push(d.done());
+    }
+    // outer 3: > 8 cols (2 active), long (2 words = i32, 8 tail = i16)
+    {
+        let mut d = Buf::new().u16(1).u16(0x8002).u16(10);
+        for r in [0u16, 5, 6, 7, 8, 9, 5, 6, 1, 7] {
+            d = d.u16(r);
+        }
+        d = d.i32(70_000).i32(-12_345);
+        for v in [1i16, 2, 3, 4, 5, 6, -320, 8] {
+            d = d.i16(v);
+        }
+        data_blocks.push(d.done());
+    }
+    // outer 4: truncated row (item_count = 1, missing last byte)
+    data_blocks.push(Buf::new().u16(1).u16(1).u16(2).u16(0).u16(1).i16(10).done());
+
+    for blk in &data_blocks {
+        store = store.u32(u32::try_from(data_off).unwrap());
+        data_off += blk.len();
+    }
+    store = store.u16(2).u16(10); // 2 axes, 10 regions
+    // regions 0..=4 active along wght, regions 5..=9 active only along wdth (=0)
+    for _ in 0..5 {
+        store = store.i16(0).i16(0x4000).i16(0x4000).i16(0).i16(0).i16(0);
+    }
+    for _ in 0..5 {
+        store = store.i16(0).i16(0).i16(0).i16(0).i16(0x4000).i16(0x4000);
+    }
+    for blk in data_blocks {
+        store = store.bytes(&blk);
+    }
+    let store_bytes = store.done();
+    let hvar = Buf::new()
+        .u32(0x0001_0000)
+        .u32(20)
+        .u32(0)
+        .u32(0)
+        .u32(0)
+        .bytes(&store_bytes)
+        .done();
+    let mut tables = sample_tables_with_glyf();
+    tables.push((b"fvar", fvar));
+    tables.push((b"HVAR", hvar));
+    tables.sort_by_key(|(tag, _)| **tag);
+    let bytes = sfnt(&tables);
+    let font = Font::new(&bytes, 0).unwrap();
+    let ivs = ItemVariationStore::new(&store_bytes).unwrap();
+
+    let raw_loc = Location::new(
+        &font,
+        None,
+        &[Variation {
+            tag: Tag::new(b"wght"),
+            value: 650.0,
+        }],
+    );
+    let mut prep_loc = raw_loc.clone();
+    prep_loc.prepare(&font);
+    let inst_raw = font.instance(&raw_loc);
+    let inst_prep = font.instance(&prep_loc);
+
+    for (outer, inner) in [
+        (0u16, 0u16),
+        (0, 1),
+        (0, 2),
+        (1, 0),
+        (2, 0),
+        (3, 0),
+        (4, 0),
+        (5, 0),
+    ] {
+        assert_eq!(
+            inst_prep.item_delta_with_store::<HbF32>(StoreKind::Hvar, &ivs, outer, inner),
+            inst_raw.item_delta_with_store::<HbF32>(StoreKind::Hvar, &ivs, outer, inner),
+            "HbF32 outer={outer} inner={inner}"
+        );
+        assert_eq!(
+            inst_prep.item_delta_with_store::<HbF64>(StoreKind::Hvar, &ivs, outer, inner),
+            inst_raw.item_delta_with_store::<HbF64>(StoreKind::Hvar, &ivs, outer, inner),
+            "HbF64 outer={outer} inner={inner}"
+        );
+        assert_eq!(
+            inst_prep.item_delta_with_store::<Ft>(StoreKind::Hvar, &ivs, outer, inner),
+            inst_raw.item_delta_with_store::<Ft>(StoreKind::Hvar, &ivs, outer, inner),
+            "Ft outer={outer} inner={inner}"
+        );
+    }
+    let _ = GlyphScratch::default();
+}
+
+#[test]
+fn adr0421_i6_ft_gvar_deltas_caches_unprepared_location() {
+    use sofel_font::var::gvar::{FtScratch, Point};
+
+    let fvar = fvar_one_axis();
+    let gvar = vec![
+        0, 1, 0, 0, 0, 1, 0, 1, // v1.0, 1 axis, 1 shared tuple
+        0, 0, 0, 24, 0, 1, 0, 0, // shared tuple at 24, 1 glyph
+        0, 0, 0, 26, // data at 26
+        0, 0, 0, 9, // glyph 0: 18 bytes
+        0x40, 0x00, // shared tuple 0: 1.0
+        0, 1, 0, 8, // 1 tuple, data at 8
+        0, 10, 0, 0, // size 10, shared peak 0
+        3, 10, 20, 30, 40, // x deltas
+        3, 0xf6, 0xec, 0xe2, 0xd8, // y deltas
+    ];
+    let mut tables = sample_tables_with_glyf();
+    tables.push((b"fvar", fvar));
+    tables.push((b"gvar", gvar));
+    tables.sort_by_key(|(tag, _)| **tag);
+    let bytes = sfnt(&tables);
+    let font = Font::new(&bytes, 0).unwrap();
+
+    let loc1 = Location::from_normalized_16_16(&font, &[Fixed(0x8000)]);
+    let mut prep1 = loc1.clone();
+    prep1.prepare(&font);
+    let loc2 = Location::from_normalized_16_16(&font, &[Fixed(0x4000)]);
+    let mut prep2 = loc2.clone();
+    prep2.prepare(&font);
+
+    let pts = [
+        Point {
+            x: 0,
+            y: 0,
+            end: true,
+        },
+        Point {
+            x: 100 << 16,
+            y: 0,
+            end: false,
+        },
+        Point {
+            x: 200 << 16,
+            y: 0,
+            end: false,
+        },
+        Point {
+            x: 0,
+            y: 0,
+            end: false,
+        },
+        Point {
+            x: 0,
+            y: 0,
+            end: false,
+        },
+    ];
+    let mut raw_scratch = FtScratch::default();
+    let mut prep_scratch = FtScratch::default();
+
+    for (raw, prep) in [(&loc1, &prep1), (&loc1, &prep1), (&loc2, &prep2)] {
+        assert_eq!(
+            font.instance(raw).ft_gvar_deltas(
+                0,
+                4,
+                || core::iter::once(0),
+                |i| pts.get(i).map_or([0; 2], |p| [p.x, p.y]),
+                &mut raw_scratch,
+            ),
+            Ok(true)
+        );
+        assert_eq!(
+            font.instance(prep).ft_gvar_deltas(
+                0,
+                4,
+                || core::iter::once(0),
+                |i| pts.get(i).map_or([0; 2], |p| [p.x, p.y]),
+                &mut prep_scratch,
+            ),
+            Ok(true)
+        );
+        assert_eq!(raw_scratch.deltas(), prep_scratch.deltas());
+    }
+}
+
+#[test]
+fn adr0421_shared_points_shrink_across_reused_scratch() {
+    use sofel_font::var::gvar::{FtScratch, HbScratch, Point};
+
+    let fvar = fvar_one_axis();
+    #[rustfmt::skip]
+    let gvar = vec![
+        // header (20 bytes)
+        0, 1, 0, 0, // v1.0
+        0, 1, 0, 1, // 1 axis, 1 shared tuple
+        0, 0, 0, 36, // sharedTuplesOffset
+        0, 3, 0, 1, // 3 glyphs, flags=1 (u32 offsets)
+        0, 0, 0, 38, // glyphVariationDataArrayOffset
+        // offsets (4 * 4 = 16 bytes)
+        0, 0, 0, 0, // glyph 0 start
+        0, 0, 0, 30, // glyph 1 start (30 bytes)
+        0, 0, 0, 48, // glyph 2 start (18 bytes)
+        0, 0, 0, 66, // glyph 2 end (18 bytes)
+        // shared tuple 0 at 36: peak = 1.0
+        0x40, 0x00,
+        // glyph 0 at array+0 (30 bytes): 6 shared points [0, 1, 2, 3, 6, 7]
+        0x80, 1, 0, 8, // shared points + 1 tuple, data at 8
+        0, 14, 0, 0, // size 14, shared peak 0
+        6, 5, 0, 1, 1, 1, 3, 1, // shared points [0, 1, 2, 3, 6, 7]
+        5, 10, 20, 30, 40, 50, 60, // x deltas
+        5, 1, 2, 3, 4, 5, 6, // y deltas
+        // glyph 1 at array+30 (18 bytes): 2 shared points [0, 1]
+        0x80, 1, 0, 8, // shared points + 1 tuple, data at 8
+        0, 6, 0, 0, // size 6, shared peak 0
+        2, 1, 0, 1, // shared points [0, 1]
+        1, 12, 24, // x deltas
+        1, 3, 6, // y deltas
+        // glyph 2 at array+48 (18 bytes): 2 shared points [0, 1]
+        0x80, 1, 0, 8,
+        0, 6, 0, 0,
+        2, 1, 0, 1,
+        1, 12, 24,
+        1, 3, 6,
+    ];
+    let mut tables = sample_tables_with_glyf();
+    tables.push((b"fvar", fvar));
+    tables.push((b"gvar", gvar));
+    tables.sort_by_key(|(tag, _)| **tag);
+    let bytes = sfnt(&tables);
+    let font = Font::new(&bytes, 0).unwrap();
+
+    let loc = Location::from_normalized_16_16(&font, &[Fixed(0x4000)]);
+    let inst = font.instance(&loc);
+
+    let pts8 = [Point {
+        x: 0i32,
+        y: 0i32,
+        end: false,
+    }; 8];
+    let pts5 = [Point {
+        x: 0i32,
+        y: 0i32,
+        end: false,
+    }; 5];
+    let pts10 = [Point {
+        x: 0i32,
+        y: 0i32,
+        end: false,
+    }; 10];
+
+    let mut ft_reused = FtScratch::default();
+    assert_eq!(
+        inst.ft_gvar_deltas(
+            0,
+            8,
+            || core::iter::once(3),
+            |i| pts8.get(i).map_or([0; 2], |p| [p.x, p.y]),
+            &mut ft_reused,
+        ),
+        Ok(true)
+    );
+    assert_eq!(
+        inst.ft_gvar_deltas(
+            1,
+            5,
+            || core::iter::once(0),
+            |i| pts5.get(i).map_or([0; 2], |p| [p.x, p.y]),
+            &mut ft_reused,
+        ),
+        Ok(true)
+    );
+    let mut ft_fresh = FtScratch::default();
+    assert_eq!(
+        inst.ft_gvar_deltas(
+            1,
+            5,
+            || core::iter::once(0),
+            |i| pts5.get(i).map_or([0; 2], |p| [p.x, p.y]),
+            &mut ft_fresh,
+        ),
+        Ok(true)
+    );
+    assert_eq!(ft_reused.deltas(), ft_fresh.deltas());
+
+    assert_eq!(
+        inst.ft_gvar_deltas(
+            2,
+            10,
+            || core::iter::once(5),
+            |i| pts10.get(i).map_or([0; 2], |p| [p.x, p.y]),
+            &mut ft_reused,
+        ),
+        Ok(true)
+    );
+    assert_eq!(
+        inst.ft_gvar_deltas(
+            2,
+            10,
+            || core::iter::once(5),
+            |i| pts10.get(i).map_or([0; 2], |p| [p.x, p.y]),
+            &mut ft_fresh,
+        ),
+        Ok(true)
+    );
+    assert_eq!(ft_reused.deltas(), ft_fresh.deltas());
+
+    let mut hb_pts8 = vec![
+        Point {
+            x: 0.0_f32,
+            y: 0.0_f32,
+            end: false,
+        };
+        8
+    ];
+    let mut hb_pts5_reused = vec![
+        Point {
+            x: 0.0_f32,
+            y: 0.0_f32,
+            end: false,
+        };
+        5
+    ];
+    let mut hb_pts5_fresh = hb_pts5_reused.clone();
+    let mut hb_reused = HbScratch::default();
+    let mut hb_fresh = HbScratch::default();
+    let mut budget = i64::MAX;
+    assert_eq!(
+        inst.apply_gvar_hb(0, &mut hb_pts8, &mut hb_reused, false, &mut budget),
+        Ok(true)
+    );
+    assert_eq!(
+        inst.apply_gvar_hb(1, &mut hb_pts5_reused, &mut hb_reused, false, &mut budget),
+        Ok(true)
+    );
+    assert_eq!(
+        inst.apply_gvar_hb(1, &mut hb_pts5_fresh, &mut hb_fresh, false, &mut budget),
+        Ok(true)
+    );
+    assert_eq!(hb_pts5_reused, hb_pts5_fresh);
+}

@@ -1,6 +1,6 @@
 # ADR 0421: HVAR 送り幅評価の特化と gvar タプル走査の連続化
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 

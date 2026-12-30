@@ -16,7 +16,6 @@ use sofel_read::{
     Fixed, GlyphId, ReadError, Tag,
     avar::{Avar, SegmentMap},
     base::{Base, BaseCoord},
-    be,
     colr::Colr,
     delta_set_index_map::DeltaSetIndexMap,
     fvar::{Fvar, InstanceRecord},
@@ -142,14 +141,22 @@ impl<'data> PreparedHvar<'data> {
         if !self.advance_map_ok {
             return None;
         }
-        let index = match self.advance_map {
-            Some(map) => map.map(glyph.0),
-            None if glyph.0 <= u32::from(u16::MAX) => glyph.0,
-            None => return None,
-        };
-        let outer = u16::try_from(index >> 16).unwrap_or(0);
-        let inner = u16::try_from(index & 0xffff).unwrap_or(0);
-        Some((outer, inner))
+        match self.advance_map {
+            Some(map) => Some(map.map_pair(glyph.0)),
+            None => u16::try_from(glyph.0).ok().map(|inner| (0, inner)),
+        }
+    }
+}
+
+#[inline]
+fn resolve_map_pair(
+    map: Result<Option<DeltaSetIndexMap<'_>>, ReadError>,
+    glyph: GlyphId,
+) -> Option<(u16, u16)> {
+    match map {
+        Ok(Some(map)) => Some(map.map_pair(glyph.0)),
+        Ok(None) => u16::try_from(glyph.0).ok().map(|inner| (0, inner)),
+        Err(_) => None,
     }
 }
 
@@ -200,14 +207,10 @@ impl<'data> PreparedVvar<'data> {
         if !self.advance_map_ok {
             return None;
         }
-        let index = match self.advance_map {
-            Some(map) => map.map(glyph.0),
-            None if glyph.0 <= u32::from(u16::MAX) => glyph.0,
-            None => return None,
-        };
-        let outer = u16::try_from(index >> 16).unwrap_or(0);
-        let inner = u16::try_from(index & 0xffff).unwrap_or(0);
-        Some((outer, inner))
+        match self.advance_map {
+            Some(map) => Some(map.map_pair(glyph.0)),
+            None => u16::try_from(glyph.0).ok().map(|inner| (0, inner)),
+        }
     }
 }
 
@@ -1676,7 +1679,7 @@ impl<'font, 'data, 'loc, 'source> Instance<'font, 'data, 'loc, 'source> {
             .location
             .source
             .is_some_and(|source| source.matches(self.font.sfnt.file(), self.font.face_index));
-        if !same || !self.font.metrics.has_data() {
+        if !same {
             return None;
         }
         let (outer, inner) = hvar.advance_index(glyph)?;
@@ -1829,13 +1832,9 @@ impl<'font, 'data, 'loc, 'source> Instance<'font, 'data, 'loc, 'source> {
         store: Result<ItemVariationStore<'_>, ReadError>,
         cache: Option<&mut StoreCacheEntry<i32, f32>>,
     ) -> u32 {
-        let index = match map {
-            Ok(Some(map)) => map.map(glyph.0),
-            Ok(None) if glyph.0 <= u32::from(u16::MAX) => glyph.0,
-            _ => return base,
+        let Some((outer, inner)) = resolve_map_pair(map, glyph) else {
+            return base;
         };
-        let outer = u16::try_from(index >> 16).unwrap_or(0);
-        let inner = u16::try_from(index & 0xffff).unwrap_or(0);
         let delta = store
             .ok()
             .map(|store| {
@@ -2050,9 +2049,7 @@ impl<'font, 'data, 'loc, 'source> Instance<'font, 'data, 'loc, 'source> {
             let delta = if self.location.hb_nonzero {
                 if let Some(vvar) = self.font.var_tables.vvar.as_ref() {
                     if let (Some(map), Some(store)) = (vvar.vorg_map, vvar.store) {
-                        let index = map.map(glyph.0);
-                        let outer = u16::try_from(index >> 16).unwrap_or(0);
-                        let inner = u16::try_from(index & 0xffff).unwrap_or(0);
+                        let (outer, inner) = map.map_pair(glyph.0);
                         self.item_delta_prepared_cached::<HbF32>(
                             StoreKind::Vvar,
                             vvar.table_bytes,
@@ -2075,9 +2072,7 @@ impl<'font, 'data, 'loc, 'source> Instance<'font, 'data, 'loc, 'source> {
                             Some((vvar_bytes, map, store))
                         })
                         .map_or(0.0, |(vvar_bytes, map, store)| {
-                            let index = map.map(glyph.0);
-                            let outer = u16::try_from(index >> 16).unwrap_or(0);
-                            let inner = u16::try_from(index & 0xffff).unwrap_or(0);
+                            let (outer, inner) = map.map_pair(glyph.0);
                             self.item_delta_from_store_cached::<HbF32>(
                                 StoreKind::Vvar,
                                 vvar_bytes,
@@ -2395,13 +2390,9 @@ impl<'font, 'data, 'loc, 'source> Instance<'font, 'data, 'loc, 'source> {
         else {
             return Some(base);
         };
-        let index = match hvar.advance_map() {
-            Ok(Some(map)) => map.map(glyph.0),
-            Ok(None) if glyph.0 <= u32::from(u16::MAX) => glyph.0,
-            _ => return Some(base),
+        let Some((outer, inner)) = resolve_map_pair(hvar.advance_map(), glyph) else {
+            return Some(base);
         };
-        let outer = u16::try_from(index >> 16).unwrap_or(0);
-        let inner = u16::try_from(index & 0xffff).unwrap_or(0);
         let delta = hvar
             .store()
             .ok()
@@ -2456,13 +2447,9 @@ impl<'font, 'data, 'loc, 'source> Instance<'font, 'data, 'loc, 'source> {
         else {
             return 0;
         };
-        let index = match hvar.advance_map() {
-            Ok(Some(map)) => map.map(glyph.0),
-            Ok(None) if glyph.0 <= u32::from(u16::MAX) => glyph.0,
-            _ => return 0,
+        let Some((outer, inner)) = resolve_map_pair(hvar.advance_map(), glyph) else {
+            return 0;
         };
-        let outer = u16::try_from(index >> 16).unwrap_or(0);
-        let inner = u16::try_from(index & 0xffff).unwrap_or(0);
         self.item_delta::<Ft>(StoreKind::Hvar, outer, inner)
             .unwrap_or(0)
     }
@@ -2648,13 +2635,9 @@ impl<'font, 'data, 'loc, 'source> Instance<'font, 'data, 'loc, 'source> {
         let Some((vvar_bytes, vvar)) = vvar else {
             return Some(base);
         };
-        let index = match vvar.advance_map() {
-            Ok(Some(map)) => map.map(glyph.0),
-            Ok(None) if glyph.0 <= u32::from(u16::MAX) => glyph.0,
-            _ => return Some(base),
+        let Some((outer, inner)) = resolve_map_pair(vvar.advance_map(), glyph) else {
+            return Some(base);
         };
-        let outer = u16::try_from(index >> 16).unwrap_or(0);
-        let inner = u16::try_from(index & 0xffff).unwrap_or(0);
         let delta = vvar
             .store()
             .ok()
@@ -3488,6 +3471,16 @@ impl<S: Copy + Default + PartialEq> ScalarSource<S> for StoreScalars<S> {
 }
 
 #[inline]
+fn col_delta(row: &[u8], row_offset: u32, width: u8) -> Option<i32> {
+    let off = usize::try_from(row_offset).ok()?;
+    match width {
+        1 => sofel_read::be::i8_at(row, off).map(i32::from),
+        2 => sofel_read::be::i16_at(row, off).map(i32::from),
+        _ => sofel_read::be::i32_at(row, off),
+    }
+}
+
+#[inline]
 fn item_delta_from_prepared<A: Arith>(
     data: &PreparedItemData<'_>,
     scalars: &StoreScalars<A::Scalar>,
@@ -3517,15 +3510,7 @@ fn item_delta_from_prepared<A: Arith>(
     };
     let mut sum = A::zero();
     for col in cols {
-        let Ok(off) = usize::try_from(col.row_offset) else {
-            return zero;
-        };
-        let delta = match col.width {
-            1 => be::i8_at(row, off).map(i32::from),
-            2 => be::i16_at(row, off).map(i32::from),
-            _ => be::i32_at(row, off),
-        };
-        let Some(delta) = delta else {
+        let Some(delta) = col_delta(row, col.row_offset, col.width) else {
             return zero;
         };
         sum = A::mul_add(sum, col.scalar, delta);

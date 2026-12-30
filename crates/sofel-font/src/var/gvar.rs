@@ -247,6 +247,7 @@ pub struct FtScratch {
     deltas: Vec<[i32; 2]>,
     work: TupleWork<i32>,
     active: Vec<(TupleAt, Option<i32>)>,
+    cache: GvarCacheEntry<Fixed, i32>,
 }
 
 impl FtScratch {
@@ -386,15 +387,17 @@ impl<V: Copy + Default + PartialEq> TupleWork<V> {
                 (Listed::Private(len), len)
             }
         } else if let Some(points) = shared.filter(|points| !points.is_all()) {
+            let len = points.len();
             if !self.shared_read {
-                self.shared.clear();
-                self.shared.extend(points.iter());
+                let list = room(&mut self.shared, len);
+                points.read_into(list)?;
+                self.shared.truncate(len);
                 self.shared_read = true;
             }
             if !within(&self.shared) {
                 return None;
             }
-            (Listed::Shared(self.shared.len()), self.shared.len())
+            (Listed::Shared(len), len)
         } else {
             (Listed::All, count)
         };
@@ -811,31 +814,59 @@ impl Instance<'_, '_, '_, '_> {
         {
             return Ok(false);
         }
-        let Some(table) = table(self.font) else {
+        let Some((table, table_bytes)) = table_with_bytes(self.font) else {
             return Ok(false);
         };
-        let shared = self
+        let location_shared = self
             .location
             .gvar_prepared
             .then_some(self.location.source)
             .flatten()
             .filter(|source| source.matches(self.font.sfnt.file(), self.font.face_index))
-            .map_or(&[][..], |_| self.location.gvar_ft.as_slice());
+            .map(|_| self.location.gvar_ft.as_slice());
+        let shared = if let Some(shared) = location_shared {
+            shared
+        } else {
+            if scratch.cache.key.update_if_miss(
+                self.font,
+                table_bytes,
+                self.location.ft_coords_supplied,
+                &self.location.ft_coords,
+            ) {
+                scratch.cache.shared = shared_ft_fixed(&table, &self.location.ft_coords);
+            }
+            scratch.cache.shared.as_slice()
+        };
+        let FtScratch {
+            coords: scratch_coords,
+            deltas,
+            work,
+            active,
+            ..
+        } = scratch;
         let mut stack = [0i32; 16];
         if let Some(dst) = stack.get_mut(..self.location.ft_coords.len()) {
             for (slot, coord) in dst.iter_mut().zip(&self.location.ft_coords) {
                 *slot = coord.0;
             }
-            return ft_deltas(&table, glyph, dst, shared, count, ends, original, scratch);
+            return ft_deltas_parts(
+                &table, glyph, dst, shared, count, ends, original, deltas, work, active,
+            );
         }
-        let mut coords = core::mem::take(&mut scratch.coords);
-        coords.clear();
-        coords.extend(self.location.ft_coords.iter().map(|coord| coord.0));
-        let result = ft_deltas(
-            &table, glyph, &coords, shared, count, ends, original, scratch,
-        );
-        scratch.coords = coords;
-        result
+        scratch_coords.clear();
+        scratch_coords.extend(self.location.ft_coords.iter().map(|coord| coord.0));
+        ft_deltas_parts(
+            &table,
+            glyph,
+            scratch_coords,
+            shared,
+            count,
+            ends,
+            original,
+            deltas,
+            work,
+            active,
+        )
     }
 
     pub(crate) fn apply_gvar_ft_phantoms_cached(
@@ -1000,20 +1031,9 @@ fn glyph_data_with<'a>(
     skip: impl Fn(u16) -> bool,
     visit: impl FnMut(TupleAt),
 ) -> Result<Option<GlyphVariationData<'a>>, GvarError> {
-    if glyph >= table.glyph_count() {
-        return Ok(None);
-    }
-    let first = table.glyph_offset(glyph).ok_or(GvarError::InvalidData)?;
-    let last = table
-        .glyph_offset(glyph + 1)
-        .ok_or(GvarError::InvalidData)?;
-    if first == last {
-        return Ok(None);
-    }
     table
-        .glyph_data_with(glyph, skip, visit)
-        .map(Some)
-        .ok_or(GvarError::InvalidData)
+        .try_glyph_data_with(glyph, skip, visit)
+        .map_err(|_| GvarError::InvalidData)
 }
 
 fn flush_hb(points: &mut [[f32; 2]], deltas: &[[f32; 2]], start: usize) {
@@ -1235,12 +1255,33 @@ fn ft_deltas<I: Iterator<Item = usize>>(
     original: impl Fn(usize) -> [i32; 2],
     scratch: &mut FtScratch,
 ) -> Result<bool, GvarError> {
-    let FtScratch {
-        deltas: sums,
-        work,
-        active,
-        ..
-    } = scratch;
+    ft_deltas_parts(
+        table,
+        glyph,
+        coords,
+        shared,
+        count,
+        ends,
+        original,
+        &mut scratch.deltas,
+        &mut scratch.work,
+        &mut scratch.active,
+    )
+}
+
+#[inline]
+fn ft_deltas_parts<I: Iterator<Item = usize>>(
+    table: &Gvar<'_>,
+    glyph: u32,
+    coords: &[i32],
+    shared: &[i32],
+    count: usize,
+    ends: impl Fn() -> I,
+    original: impl Fn(usize) -> [i32; 2],
+    sums: &mut Vec<[i32; 2]>,
+    work: &mut TupleWork<i32>,
+    active: &mut Vec<(TupleAt, Option<i32>)>,
+) -> Result<bool, GvarError> {
     sums.clear();
     let Some(data) = active_tuples(table, glyph, shared, |s| s == 0, active)? else {
         return Ok(false);

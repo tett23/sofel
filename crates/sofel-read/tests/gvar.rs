@@ -327,3 +327,127 @@ fn adr0405_i1_packed_deltas_runs_and_skip_match_reference() {
         Some(0x4000)
     );
 }
+
+#[test]
+fn adr0421_i5_shared_points_and_continuous_tuple_scan_boundaries() {
+    // Multi-run shared points: 1-byte run (2 pts) + 2-byte run (2 pts) = 4 points [1, 3, 259, 515].
+    let multi_shared = [
+        4, // count = 4
+        1, 1, 2, // 2 byte deltas: 1, +2 => 1, 3
+        0x81, 0x01, 0x00, 0x01, 0x00, // 2 word deltas: +256 => 259, +256 => 515
+    ];
+    let (pts, used) = PackedPoints::parse(&multi_shared).unwrap();
+    assert_eq!(used, multi_shared.len());
+    assert_eq!(pts.len(), 4);
+    assert_eq!(pts.iter().collect::<Vec<_>>(), vec![1, 3, 259, 515]);
+    let mut decoded = [0u32; 4];
+    assert_eq!(
+        gvar::read_packed_points(&multi_shared, &mut decoded),
+        Some(multi_shared.len())
+    );
+    assert_eq!(decoded, [1, 3, 259, 515]);
+    assert!(PackedPoints::parse(&multi_shared[..multi_shared.len() - 1]).is_none());
+    assert!(
+        gvar::read_packed_points(&multi_shared[..multi_shared.len() - 1], &mut decoded).is_none()
+    );
+    // All-points sentinel with 2-byte count [0x80, 0x00] and truncated 1-byte [0x80].
+    let (all2, used_all2) = PackedPoints::parse(&[0x80, 0x00]).unwrap();
+    assert!(all2.is_all());
+    assert_eq!(used_all2, 2);
+    assert!(PackedPoints::parse(&[0x80]).is_none());
+    assert!(gvar::read_packed_points(&[0x80], &mut []).is_none());
+
+    // Continuous scan with alternating skipped shared tuples, intermediate tuple, and trailing shared skips.
+    // 7 tuples:
+    //   0: shared 0 (skip)
+    //   1: shared 1 (keep)
+    //   2: shared 0 (skip)
+    //   3: embedded+intermediate (keep)
+    //   4..6: shared 0 (skip)
+    let mut gvar_bytes = vec![
+        0, 1, 0, 0, 0, 1, 0, 2, // v1.0, 1 axis, 2 shared tuples
+        0, 0, 0, 24, 0, 1, 0, 0, // shared tuples at 24, 1 glyph, short offsets
+        0, 0, 0, 28, // data at 28
+        0, 0, 0, 0, // glyph 0 len placeholder
+        0x40, 0x00, 0x20, 0x00, // shared tuples 0 and 1
+    ];
+    let glyph_data_start = gvar_bytes.len();
+    // headers: 6 * 4 + (4 + 6) = 34; data_at = 4 + 34 = 38
+    gvar_bytes.extend_from_slice(&[
+        0x80,
+        7,
+        0,
+        38 + 3, // shared points + 7 tuples; tuple data starts after 3-byte shared points
+        0,
+        2,
+        0,
+        0, // tuple 0: shared 0 (skip)
+        0,
+        2,
+        0,
+        1, // tuple 1: shared 1 (keep)
+        0,
+        2,
+        0,
+        0, // tuple 2: shared 0 (skip)
+        0,
+        2,
+        0xc0,
+        0,
+        0x40,
+        0,
+        0x00,
+        0,
+        0x40,
+        0, // tuple 3: embedded + intermediate (keep)
+        0,
+        2,
+        0,
+        0, // tuple 4: shared 0 (skip)
+        0,
+        2,
+        0,
+        0, // tuple 5: shared 0 (skip)
+        0,
+        2,
+        0,
+        0, // tuple 6: shared 0 (skip)
+        1,
+        0,
+        2, // shared points: count=1, 1 byte delta, point 2
+        0,
+        1,
+        0,
+        2,
+        0,
+        3,
+        0,
+        4,
+        0,
+        5,
+        0,
+        6,
+        0,
+        7, // 7 x 2 bytes
+        0, // pad to even
+    ]);
+    // Fix data_at to point to shared_points (offset 38 from glyph_data_start).
+    gvar_bytes[glyph_data_start + 2..glyph_data_start + 4].copy_from_slice(&38u16.to_be_bytes());
+    let glyph_len = gvar_bytes.len() - glyph_data_start;
+    gvar_bytes[22..24].copy_from_slice(&u16::try_from(glyph_len / 2).unwrap().to_be_bytes());
+
+    let table = Gvar::new(&gvar_bytes, gvar::TAG).unwrap();
+    let mut visited = Vec::new();
+    let gd = table
+        .glyph_data_with(0, |idx| idx == 0, |at| visited.push(at))
+        .unwrap();
+    assert_eq!(visited.len(), 2);
+    assert_eq!(visited[0].shared_region(), Some(1));
+    assert_eq!(visited[1].shared_region(), None);
+    assert_eq!(gd.visited_data(visited[0]), Some((&[0, 2][..], false)));
+    assert_eq!(gd.visited_data(visited[1]), Some((&[0, 4][..], false)));
+    assert_eq!(
+        gd.shared_points().unwrap().iter().collect::<Vec<_>>(),
+        vec![2]
+    );
+}

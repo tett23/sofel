@@ -136,3 +136,74 @@ fn delta_set_index_map_formats_and_empty() {
         assert_eq!(DeltaSetIndexMap::new(&bytes).unwrap().map(0), expected);
     }
 }
+
+#[test]
+fn adr0421_i3_delta_set_index_map_pair_parity() {
+    let empty = DeltaSetIndexMap::new(&[0, 0, 0, 0]).unwrap();
+    for idx in [0u32, 1, 65_535, 0x0003_0007, u32::MAX] {
+        assert_eq!(
+            empty.map_pair(idx),
+            (
+                u16::try_from(idx >> 16).unwrap(),
+                u16::try_from(idx & 0xffff).unwrap()
+            )
+        );
+        let (o, i) = empty.map_pair(idx);
+        assert_eq!((u32::from(o) << 16) | u32::from(i), empty.map(idx));
+    }
+
+    let cases: &[(u8, u8, u32, &[u8])] = &[
+        // width 1, inner bits 1..=4
+        (0, 0x00, 3, &[0x01, 0x02, 0xff]),
+        (0, 0x03, 2, &[0x15, 0xab]),
+        // width 2, inner bits 1..=16
+        (0, 0x10, 2, &[0x00, 0x03, 0xff, 0xfe]),
+        (0, 0x1f, 2, &[0x12, 0x34, 0xab, 0xcd]),
+        // width 3, inner bits 8 and 16
+        (0, 0x27, 2, &[0x01, 0x02, 0x03, 0x10, 0x20, 0x30]),
+        (0, 0x2f, 1, &[0x04, 0xab, 0xcd]),
+        // width 4, including 0xFFFF_FFFF sentinel and inner bits 1 and 16
+        (
+            1,
+            0x30,
+            3,
+            &[
+                0x00, 0x00, 0x01, 0x23, //
+                0xff, 0xff, 0xff, 0xff, //
+                0x00, 0x02, 0x00, 0x05, //
+            ],
+        ),
+        (
+            1,
+            0x3f,
+            2,
+            &[
+                0x12, 0x34, 0xab, 0xcd, //
+                0xff, 0xff, 0xff, 0xff, //
+            ],
+        ),
+    ];
+
+    for &(format, entry_format, count, raw) in cases {
+        let mut bytes = vec![format, entry_format];
+        if format == 0 {
+            bytes.extend(u16::try_from(count).unwrap().to_be_bytes());
+        } else {
+            bytes.extend(count.to_be_bytes());
+        }
+        bytes.extend_from_slice(raw);
+        let map = DeltaSetIndexMap::new(&bytes).unwrap();
+        for idx in [0, 1, 2, count.saturating_sub(1), count, count + 100] {
+            let packed = map.map(idx);
+            let pair = map.map_pair(idx);
+            assert_eq!(
+                pair,
+                (
+                    u16::try_from(packed >> 16).unwrap(),
+                    u16::try_from(packed & 0xffff).unwrap(),
+                ),
+                "format={format} entry={entry_format:#x} idx={idx}"
+            );
+        }
+    }
+}

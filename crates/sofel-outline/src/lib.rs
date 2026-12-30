@@ -587,6 +587,20 @@ pub fn draw(
     scratch: &mut Scratch,
     pen: &mut impl Pen,
 ) -> Result<OutlineInfo, OutlineError> {
+    let font = instance.font();
+    if font.sfnt().version() != u32::from_be_bytes(*b"OTTO") {
+        let varc_covered = font
+            .table(Tag::new(b"VARC"))
+            .and_then(|data| sofel_font::read::varc::Varc::new(data).ok())
+            .is_some_and(|varc| varc.coverage().get(glyph).is_some());
+        if !varc_covered {
+            let tables = glyf_tables(font)?;
+            let (has_hvar, has_vvar) = metric_var_tables(font);
+            return draw_glyf::<_, true>(
+                instance, tables, has_hvar, has_vvar, glyph, scale, scratch, pen,
+            );
+        }
+    }
     Outlines::new(instance).draw(glyph, scale, scratch, pen)
 }
 
@@ -799,15 +813,7 @@ impl<'data, 'loc, 'source> Outlines<'data, 'loc, 'source> {
             Format::Glyf
         };
         let has_varc = font.table(Tag::new(b"VARC")).is_some();
-        let vt = font.var_tables();
-        let (has_hvar, has_vvar) = if vt.has_fvar() {
-            (vt.has_hvar(), vt.has_vvar())
-        } else {
-            (
-                font.table(Tag::new(b"HVAR")).is_some(),
-                font.table(Tag::new(b"VVAR")).is_some(),
-            )
-        };
+        let (has_hvar, has_vvar) = metric_var_tables(font);
         Outlines {
             font: *font,
             location: instance.location(),
@@ -1452,7 +1458,29 @@ pub fn load(
     scale: Scale,
     scratch: &mut Scratch,
 ) -> Result<OutlineInfo, OutlineError> {
+    let font = instance.font();
+    if font.sfnt().version() != u32::from_be_bytes(*b"OTTO") {
+        let varc_covered = font
+            .table(Tag::new(b"VARC"))
+            .and_then(|data| sofel_font::read::varc::Varc::new(data).ok())
+            .is_some_and(|varc| varc.coverage().get(glyph).is_some());
+        if !varc_covered {
+            return load_glyf(instance, glyph, scale, scratch, None);
+        }
+    }
     Outlines::new(instance).load(glyph, scale, scratch)
+}
+
+fn metric_var_tables(font: &Font<'_>) -> (bool, bool) {
+    let vt = font.var_tables();
+    if vt.has_fvar() {
+        (vt.has_hvar(), vt.has_vvar())
+    } else {
+        (
+            font.table(Tag::new(b"HVAR")).is_some(),
+            font.table(Tag::new(b"VVAR")).is_some(),
+        )
+    }
 }
 
 fn load_glyf(
@@ -1502,15 +1530,7 @@ fn glyf_context<'a, 'loc, 'source>(
     let (has_hvar, has_vvar) = if let Some(pair) = cached_var {
         pair
     } else {
-        let vt = font.var_tables();
-        if vt.has_fvar() {
-            (vt.has_hvar(), vt.has_vvar())
-        } else {
-            (
-                font.table(Tag::new(b"HVAR")).is_some(),
-                font.table(Tag::new(b"VVAR")).is_some(),
-            )
-        }
+        metric_var_tables(font)
     };
     Context {
         font,

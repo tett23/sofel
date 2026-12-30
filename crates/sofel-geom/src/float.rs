@@ -59,22 +59,20 @@ pub fn ceilf(v: f32) -> f32 {
 
 /// C's `floor`: the largest integer not above `v`, keeping the sign of
 /// zero.
+#[inline]
 pub fn floor(v: f64) -> f64 {
-    if v.is_nan() || v.abs() >= F64_INTEGRAL {
-        return v;
+    if v.abs() < F64_INTEGRAL {
+        if v == 0.0 {
+            return v;
+        }
+        // |v| < 2^52 was checked: the truncated value fits i64 exactly.
+        #[allow(clippy::cast_possible_truncation)]
+        let i = v as i64;
+        #[allow(clippy::cast_precision_loss)]
+        let t = i as f64;
+        return if t > v { t - 1.0 } else { t };
     }
-    // |v| < 2^52 was checked: the truncated value fits i64 exactly.
-    #[allow(clippy::cast_possible_truncation)]
-    let i = v as i64;
-    #[allow(clippy::cast_precision_loss)]
-    let t = i as f64;
-    if t > v {
-        t - 1.0
-    } else if t == 0.0 {
-        0.0f64.copysign(v)
-    } else {
-        t
-    }
+    v
 }
 
 /// HarfBuzz's `roundf` of a `double` (`_hb_roundf (double)` of
@@ -84,8 +82,18 @@ pub fn floor(v: f64) -> f64 {
 /// zero (−2.5 gives −2, −0.5 gives +0), and there is no conversion to
 /// `float`. Use it wherever sofel copies a HarfBuzz computation that
 /// calls `roundf`; for C's rounding use another function.
+#[inline]
 pub fn hb_roundf(v: f64) -> f64 {
-    floor(v + 0.5)
+    let shifted = v + 0.5;
+    if shifted.abs() < F64_INTEGRAL {
+        // |shifted| < 2^52 was checked and `v + 0.5` never produces -0.0.
+        #[allow(clippy::cast_possible_truncation)]
+        let i = shifted as i64;
+        #[allow(clippy::cast_precision_loss)]
+        let t = i as f64;
+        return if t > shifted { t - 1.0 } else { t };
+    }
+    shifted
 }
 
 /// HarfBuzz's `roundf` of a `float` (`_hb_roundf (float)` of
@@ -95,6 +103,7 @@ pub fn hb_roundf(v: f64) -> f64 {
 /// `roundf` does too, but `floorf (v + 0.5f)` would give 1). Halves
 /// round toward positive infinity also below zero, unlike C's `roundf`;
 /// see [`hb_roundf`].
+#[inline]
 pub fn hb_roundf32(v: f32) -> f64 {
     hb_roundf(f64::from(v))
 }
