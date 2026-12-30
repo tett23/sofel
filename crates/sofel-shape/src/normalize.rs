@@ -175,26 +175,16 @@ fn map_ascii_miss(
     not_found
 }
 
-#[inline]
-fn ascii_cmap_key(font: &ShapeFont<'_, '_, '_, '_>) -> (usize, usize, u32) {
-    font.font
-        .table(sofel_font::read::Tag::new(b"cmap"))
-        .map_or((0, 0, font.font.num_glyphs()), |d| {
-            (d.as_ptr().addr(), d.len(), font.font.num_glyphs())
-        })
-}
-
 pub(crate) fn normalize_ascii_default(buffer: &mut Buffer, font: &ShapeFont<'_, '_, '_, '_>) {
     let len = buffer.len;
     if len == 0 {
         return;
     }
     if !font.has_subfont() && (buffer.lazy_cache.is_some() || buffer.shape_count > 0 || len >= 16) {
-        let cmap_key = ascii_cmap_key(font);
         let lc = buffer
             .lazy_cache
             .get_or_insert_with(|| Box::new(LazyLayoutCache::new()));
-        lc.sync_cmap(cmap_key);
+        lc.sync_cmap(font.font.serial());
         let ascii_cmap = &mut lc.ascii_cmap;
         let soa = &mut buffer.soa;
         let scratch_flags = &mut buffer.scratch_flags;
@@ -506,11 +496,10 @@ pub(crate) fn normalize(
     } else if !font.has_subfont()
         && (buffer.lazy_cache.is_some() || buffer.shape_count > 0 || buffer.len >= 16)
     {
-        let cmap_key = ascii_cmap_key(font);
         let lc = buffer
             .lazy_cache
             .get_or_insert_with(|| Box::new(LazyLayoutCache::new()));
-        lc.sync_cmap(cmap_key);
+        lc.sync_cmap(font.font.serial());
         let mut lc_opt = buffer.lazy_cache.take();
         normalize_with(plan, buffer, font, |font, cp| {
             if cp < 0x80

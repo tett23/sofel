@@ -12,15 +12,14 @@ use alloc::vec::Vec;
 
 use sofel_font::Font;
 use sofel_font::read::Tag;
-use sofel_font::read::gsub::SubstSubtable;
 
 use super::syllabic::{clear_syllables, for_each_syllable, insert_dotted_circles};
 use super::vowel_constraints;
 use crate::buffer::{Buffer, Mask, SoaColumns, scratch};
 use crate::font::ShapeFont;
+use crate::layout::GSUB;
 use crate::layout::map::{Map, flags};
 use crate::layout::would::{WouldApply, lookup_would_substitute};
-use crate::layout::{GSUB, Table};
 use crate::normalize::NormalizeContext;
 use crate::plan::{NormalizationMode, Planner, ShapePlan, ShaperData, ShaperFuncs, ZeroWidthMarks};
 use crate::tables::INDIC_MACHINE;
@@ -265,7 +264,7 @@ impl WouldSubstituteFeature {
     /// `would_substitute`, the work charged to `buffer`.
     pub(crate) fn would_substitute(
         &self,
-        gsub: &Table<'_, SubstSubtable<'_>>,
+        layout: &crate::layout::Layout<'_>,
         glyphs: &[u32],
         buffer: &mut Buffer,
     ) -> bool {
@@ -277,8 +276,9 @@ impl WouldSubstituteFeature {
                 glyphs,
                 zero_context: self.zero_context,
                 buffer: Some(&mut *buffer),
+                layout_serial: layout.font_serial,
             };
-            lookup_would_substitute(gsub, l, &mut c)
+            lookup_would_substitute(&layout.gsub, l, &mut c)
         })
     }
 }
@@ -389,7 +389,7 @@ fn script_is(plan: &ShapePlan<'_>, tag: &[u8; 4]) -> bool {
 /// the consonant with a virama, in either order.
 fn consonant_position_from_face(
     ip: &IndicPlan,
-    gsub: &Table<'_, SubstSubtable<'_>>,
+    layout: &crate::layout::Layout<'_>,
     consonant: u32,
     virama: u32,
     buffer: &mut Buffer,
@@ -400,7 +400,7 @@ fn consonant_position_from_face(
         glyphs.get(1..).unwrap_or(&[]),
     );
     let mut either = |f: &WouldSubstituteFeature| {
-        f.would_substitute(gsub, a, buffer) || f.would_substitute(gsub, b, buffer)
+        f.would_substitute(layout, a, buffer) || f.would_substitute(layout, b, buffer)
     };
     if either(&ip.blwf) || either(&ip.vatu) {
         pos::BELOW_C
@@ -461,7 +461,7 @@ fn update_consonant_positions(plan: &ShapePlan<'_>, ip: &IndicPlan, buffer: &mut
     for i in 0..buffer.len {
         if buffer.soa.shaper_position_at(i) == pos::BASE_C {
             let consonant = buffer.soa.codepoint_at(i);
-            let p = consonant_position_from_face(ip, &plan.layout.gsub, consonant, virama, buffer);
+            let p = consonant_position_from_face(ip, &plan.layout, consonant, virama, buffer);
             buffer.soa.set_shaper_position_at(i, p);
         }
     }
@@ -486,7 +486,7 @@ fn initial_reordering_consonant_syllable(
     start: usize,
     end: usize,
 ) {
-    let gsub = &plan.layout.gsub;
+    let layout = &plan.layout;
     let category = |b: &Buffer, i: usize| b.soa.shaper_category_at(i);
 
     // For compatibility with legacy usage in Kannada, Ra, H, ZWJ must
@@ -525,8 +525,8 @@ fn initial_reordering_consonant_syllable(
         ];
         if ip
             .rphf
-            .would_substitute(gsub, glyphs.get(..2).unwrap_or(&[]), buffer)
-            || (mode == RephMode::Explicit && ip.rphf.would_substitute(gsub, &glyphs, buffer))
+            .would_substitute(layout, glyphs.get(..2).unwrap_or(&[]), buffer)
+            || (mode == RephMode::Explicit && ip.rphf.would_substitute(layout, &glyphs, buffer))
         {
             limit = limit.wrapping_add(2);
             while limit < end && is_joiner(&buffer.soa, limit) {
@@ -801,7 +801,7 @@ fn initial_reordering_consonant_syllable(
                 buffer.soa.codepoint_at(i),
                 buffer.soa.codepoint_at(i.wrapping_add(1)),
             ];
-            if ip.pref.would_substitute(gsub, &glyphs, buffer) {
+            if ip.pref.would_substitute(layout, &glyphs, buffer) {
                 buffer.soa.or_mask_at(i, ip.mask(PREF));
                 buffer.soa.or_mask_at(i.wrapping_add(1), ip.mask(PREF));
                 break;

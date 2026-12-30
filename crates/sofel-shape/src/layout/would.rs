@@ -32,6 +32,7 @@ pub(crate) struct WouldApply<'g, 'b> {
     pub(crate) glyphs: &'g [u32],
     pub(crate) zero_context: bool,
     pub(crate) buffer: Option<&'b mut Buffer>,
+    pub(crate) layout_serial: u64,
 }
 
 impl WouldApply<'_, '_> {
@@ -255,7 +256,7 @@ pub(crate) fn lookup_would_substitute(
         let lc = buf
             .lazy_cache
             .get_or_insert_with(|| alloc::boxed::Box::new(crate::buffer::LazyLayoutCache::new()));
-        lc.sync_gsub_only(gsub.raw_key(), gsub.lookup_count());
+        lc.sync_gsub_only(c.layout_serial, gsub.lookup_count());
         let Some((digest, sub_start, sub_len)) =
             super::apply::ensure_lazy_gsub_entry_from_table(gsub, lc, index)
                 .map(|e| (e.digest, e.sub_start as usize, e.sub_len as usize))
@@ -393,6 +394,7 @@ mod tests {
             glyphs,
             zero_context,
             buffer: None,
+            layout_serial: 0,
         };
         lookup_would_substitute(&table, lookup, &mut c)
     }
@@ -439,6 +441,7 @@ mod tests {
             glyphs: &[5, 6],
             zero_context: false,
             buffer: Some(&mut b),
+            layout_serial: 0,
         };
         // One for the lookup and its subtable, one for the ligature set.
         assert!(lookup_would_substitute(&table, 1, &mut c));
@@ -447,6 +450,7 @@ mod tests {
             glyphs: &[5, 6],
             zero_context: false,
             buffer: Some(&mut b),
+            layout_serial: 0,
         };
         assert!(!lookup_would_substitute(&table, 1, &mut c));
         assert!(!b.successful);

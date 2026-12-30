@@ -150,6 +150,7 @@ fn adr0210_i4_selected_order_spends_budget_once() {
         digest_second: Default::default(),
     };
     let mut layout = Layout {
+        font_serial: 0,
         gdef: super::Gdef::empty(),
         gsub: super::Table::empty(),
         gpos: super::Table::empty(),

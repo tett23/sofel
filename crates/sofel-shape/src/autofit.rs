@@ -543,6 +543,7 @@ fn assign_gsub_style(
                                         glyphs: &one,
                                         zero_context: true,
                                         buffer: None,
+                                        layout_serial: 0,
                                     },
                                 )
                             })

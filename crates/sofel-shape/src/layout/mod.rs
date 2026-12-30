@@ -56,7 +56,6 @@ const LATN: Tag = Tag(*b"latn");
 /// The `GDEF` data shaping uses (`GDEF::accelerator_t`).
 #[derive(Clone, Debug)]
 pub(crate) struct Gdef<'a> {
-    raw_bytes: Option<&'a [u8]>,
     pub(crate) glyph_classes: Option<ClassDef<'a>>,
     /// The glyph classes expanded by the plan (root ADR 0211).
     pub(crate) glyph_class_index: Option<pair_index::ClassValues>,
@@ -142,6 +141,10 @@ impl MarkSetPages {
             pages: Vec::new(),
             budget_left: MARK_SET_PAGE_BUDGET,
         }
+    }
+
+    pub(crate) fn set_count(&self) -> usize {
+        self.sets.len()
     }
 
     pub(crate) fn reset(&mut self, set_count: usize) {
@@ -387,7 +390,6 @@ impl MarkSetPages {
 impl<'a> Gdef<'a> {
     pub(crate) fn empty() -> Gdef<'a> {
         Gdef {
-            raw_bytes: None,
             glyph_classes: None,
             glyph_class_index: None,
             mark_attach: None,
@@ -412,7 +414,6 @@ impl<'a> Gdef<'a> {
         let mark_sets = g.mark_glyph_sets().ok().flatten();
         let variation_store = g.variation_store().ok().flatten();
         Gdef {
-            raw_bytes: Some(data),
             glyph_classes: g.glyph_class_def().ok().flatten(),
             glyph_class_index: None,
             mark_attach: g.mark_attach_class_def().ok().flatten(),
@@ -426,11 +427,6 @@ impl<'a> Gdef<'a> {
     #[cfg_attr(not(test), allow(dead_code))]
     fn new(font: &Font<'a>) -> Gdef<'a> {
         Self::from_table(font, font.shaping_table(gdef::TAG))
-    }
-
-    pub(crate) fn raw_key(&self) -> (usize, usize) {
-        self.raw_bytes
-            .map_or((0, 0), |d| (d.as_ptr().addr(), d.len()))
     }
 
     pub(crate) fn mark_sets(&self) -> Option<MarkGlyphSets<'a>> {
@@ -933,11 +929,6 @@ impl<'a, S, I> Table<'a, S, I> {
         }
     }
 
-    pub(crate) fn raw_key(&self) -> (usize, usize) {
-        self.raw_bytes
-            .map_or((0, 0), |d| (d.as_ptr().addr(), d.len()))
-    }
-
     pub(crate) fn raw_lookup(&self, index: usize) -> Option<sofel_font::read::layout::Lookup<'a>> {
         self.list.and_then(|l| l.lookup(index).ok().flatten())
     }
@@ -1268,6 +1259,7 @@ pub(crate) struct PlanningLists<'a> {
 /// The layout tables of a font.
 #[derive(Clone, Debug)]
 pub(crate) struct Layout<'a> {
+    pub(crate) font_serial: u64,
     pub(crate) gdef: Gdef<'a>,
     pub(crate) gsub: Table<'a, SubstSubtable<'a>>,
     pub(crate) gpos: Table<'a, PosSubtable<'a>, pair_index::Index>,
@@ -1281,6 +1273,7 @@ impl<'a> Layout<'a> {
 
     pub(crate) fn from_shaping_tables(font: &Font<'a>, tables: ShapingTables<'a>) -> Layout<'a> {
         Layout {
+            font_serial: font.serial(),
             gdef: Gdef::from_table(font, tables.gdef()),
             gsub: Table::new(
                 tables.gsub(),
@@ -1313,6 +1306,7 @@ impl<'a> Layout<'a> {
         let (gpos, gpos_list) = Table::for_planning(tables.gpos());
         (
             Layout {
+                font_serial: font.serial(),
                 gdef: Gdef::from_table(font, tables.gdef()),
                 gsub,
                 gpos,
@@ -1412,6 +1406,7 @@ impl<'a> Layout<'a> {
         }
 
         Layout {
+            font_serial: font.serial(),
             gdef: Gdef::empty(),
             gsub: scripts_only(font, gsub_view::TAG),
             gpos: scripts_only(font, gpos_view::TAG),

@@ -770,7 +770,7 @@ impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
         let gdef_props = if has_classes {
             let gdef = &self.plan.layout.gdef;
             if let Some(lc) = self.buffer.lazy_cache.as_deref_mut() {
-                lc.sync_gdef_key(gdef.raw_key(), gdef.mark_set_count());
+                lc.sync_gdef_key(self.plan.layout.font_serial, gdef.mark_set_count());
                 lc.ensure_gdef_classes(gdef);
                 lc.gdef_glyph_props(gdef, glyph)
             } else {
@@ -4734,9 +4734,7 @@ pub(crate) fn ensure_buffer_lazy_cache<'a>(plan: &ShapePlan<'a>, buffer: &mut Bu
         .lazy_cache
         .get_or_insert_with(|| Box::new(LazyLayoutCache::new()));
     lc.sync_tables(
-        plan.layout.gsub.raw_key(),
-        plan.layout.gpos.raw_key(),
-        plan.layout.gdef.raw_key(),
+        plan.layout.font_serial,
         plan.layout.gsub.lookup_count(),
         plan.layout.gpos.lookup_count(),
         plan.layout.gdef.mark_set_count(),
