@@ -91,7 +91,7 @@ mod stroke_trig;
 mod tt_hint;
 mod tt_policy;
 #[allow(unsafe_code)]
-// Owns atomically published size preparations (root ADR 0144) and keyed native glyph slot caches (root ADR 0422).
+// Owns atomically published size preparations (root ADR 0144) and keyed glyph slot caches (root ADR 0422, root ADR 0428).
 mod tt_prepared;
 mod type1_cid;
 pub use autofit::{
@@ -113,8 +113,8 @@ use alloc::{sync::Arc, vec::Vec};
 use core::fmt;
 use tricky_cache::TrickyCache;
 use tt_prepared::{
-    CffAccelSlot, NativeHintedSlotCache, NativePreparation, NativeSizeCache, NativeSlotData,
-    PreparedLocationSlot,
+    AutoHintSlotCache, CffAccelSlot, NativeHintedSlotCache, NativePreparation, NativeSizeCache,
+    NativeSlotData, PreparedLocationSlot,
 };
 
 use sofel_font::read::cff::charstring::Work;
@@ -799,6 +799,7 @@ pub struct Outlines<'data, 'loc, 'source> {
     tricky: TrickyCache,
     native_sizes: NativeSizeCache,
     native_slots: NativeHintedSlotCache,
+    autohint_slots: AutoHintSlotCache,
     prepared_location: PreparedLocationSlot<'data>,
     cff_accel: CffAccelSlot<'data>,
 }
@@ -834,6 +835,7 @@ impl<'data, 'loc, 'source> Outlines<'data, 'loc, 'source> {
             tricky: TrickyCache::new(),
             native_sizes: NativeSizeCache::new(),
             native_slots: NativeHintedSlotCache::new(),
+            autohint_slots: AutoHintSlotCache::new(),
             prepared_location: PreparedLocationSlot::new(),
             cff_accel: CffAccelSlot::new(),
         }
@@ -864,6 +866,7 @@ impl<'data, 'loc, 'source> Outlines<'data, 'loc, 'source> {
             tricky: self.tricky.clone(),
             native_sizes: NativeSizeCache::new(),
             native_slots: NativeHintedSlotCache::new(),
+            autohint_slots: AutoHintSlotCache::new(),
             prepared_location: PreparedLocationSlot::new(),
             cff_accel,
         }
@@ -2554,6 +2557,7 @@ use cff::load_cff_at_accel;
 std::thread_local! {
     static NATIVE_PREPARATIONS: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
     static NATIVE_SLOT_HITS: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
+    static AUTOHINT_SLOT_HITS: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
 }
 
 #[test]
@@ -2873,4 +2877,196 @@ fn adr0422_i3_roboto_normal_then_light_hits_without_collision_drop() {
         stats.0 > 3200 && stats.1 <= 4 * 1024 * 1024,
         "stats={stats:?}"
     );
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::cast_possible_truncation)]
+#[test]
+fn adr0428_i2_first_autohint_skips_alloc_and_second_caches() {
+    use alloc::vec;
+    fn be16(v: u16) -> [u8; 2] {
+        v.to_be_bytes()
+    }
+    fn be32(v: u32) -> [u8; 4] {
+        v.to_be_bytes()
+    }
+    fn make_sfnt(tables: &[(&[u8; 4], Vec<u8>)]) -> Vec<u8> {
+        let mut sorted: Vec<_> = tables.iter().collect();
+        sorted.sort_by_key(|(tag, _)| **tag);
+        let n = u16::try_from(sorted.len()).unwrap();
+        let dir_len = 12usize.saturating_add(16usize.saturating_mul(sorted.len()));
+        let mut out = Vec::with_capacity(dir_len);
+        out.extend_from_slice(&be32(0x0001_0000));
+        out.extend_from_slice(&be16(n));
+        out.extend_from_slice(&be16(64));
+        out.extend_from_slice(&be16(2));
+        out.extend_from_slice(&be16(0));
+        let mut body = Vec::new();
+        for &(tag, data) in &sorted {
+            let off = u32::try_from(dir_len.saturating_add(body.len())).unwrap();
+            let len = u32::try_from(data.len()).unwrap();
+            out.extend_from_slice(*tag);
+            out.extend_from_slice(&be32(0));
+            out.extend_from_slice(&be32(off));
+            out.extend_from_slice(&be32(len));
+            body.extend_from_slice(data);
+            while !body.len().is_multiple_of(4) {
+                body.push(0);
+            }
+        }
+        out.extend_from_slice(&body);
+        out
+    }
+    fn put(buf: &mut [u8], at: usize, src: &[u8]) {
+        buf.get_mut(at..at.saturating_add(src.len()))
+            .unwrap()
+            .copy_from_slice(src);
+    }
+    fn simple_rect() -> Vec<u8> {
+        let mut g = Vec::new();
+        g.extend_from_slice(&1i16.to_be_bytes());
+        g.extend_from_slice(&100i16.to_be_bytes());
+        g.extend_from_slice(&0i16.to_be_bytes());
+        g.extend_from_slice(&500i16.to_be_bytes());
+        g.extend_from_slice(&600i16.to_be_bytes());
+        g.extend_from_slice(&be16(3));
+        g.extend_from_slice(&be16(0));
+        g.extend_from_slice(&[1, 1, 1, 1]);
+        g.extend_from_slice(&100i16.to_be_bytes());
+        g.extend_from_slice(&0i16.to_be_bytes());
+        g.extend_from_slice(&400i16.to_be_bytes());
+        g.extend_from_slice(&0i16.to_be_bytes());
+        g.extend_from_slice(&0i16.to_be_bytes());
+        g.extend_from_slice(&600i16.to_be_bytes());
+        g.extend_from_slice(&(-400i16).to_be_bytes());
+        g.extend_from_slice(&0i16.to_be_bytes());
+        g
+    }
+
+    let g1 = simple_rect();
+    let g2 = simple_rect();
+    let glyphs = [Vec::new(), g1, g2];
+    let mut glyf = Vec::new();
+    let mut loca = Vec::new();
+    for g in &glyphs {
+        loca.extend_from_slice(&u32::try_from(glyf.len()).unwrap().to_be_bytes());
+        glyf.extend_from_slice(g);
+    }
+    loca.extend_from_slice(&u32::try_from(glyf.len()).unwrap().to_be_bytes());
+
+    let mut head = vec![0u8; 54];
+    put(&mut head, 0, &be32(0x0001_0000));
+    put(&mut head, 12, &be32(0x5F0F_3CF5));
+    put(&mut head, 18, &be16(1000));
+    put(&mut head, 50, &1i16.to_be_bytes());
+
+    let mut hhea = vec![0u8; 36];
+    put(&mut hhea, 0, &be32(0x0001_0000));
+    put(&mut hhea, 34, &be16(3));
+
+    let mut hmtx = Vec::new();
+    for (adv, lsb) in [(500u16, 0i16), (700, 100), (650, 100)] {
+        hmtx.extend_from_slice(&be16(adv));
+        hmtx.extend_from_slice(&lsb.to_be_bytes());
+    }
+
+    let mut maxp = vec![0u8; 32];
+    put(&mut maxp, 0, &be32(0x0001_0000));
+    put(&mut maxp, 4, &be16(3));
+    put(&mut maxp, 6, &be16(8));
+    put(&mut maxp, 8, &be16(2));
+
+    let data = make_sfnt(&[
+        (b"head", head),
+        (b"hhea", hhea),
+        (b"hmtx", hmtx),
+        (b"maxp", maxp),
+        (b"glyf", glyf),
+        (b"loca", loca),
+    ]);
+    let font = Font::new(&data, 0).unwrap();
+    let outlines = Outlines::new(font.default_instance());
+    let mut cache = AutoHintCache::new(&outlines);
+    let mut scratch = Scratch::default();
+
+    AUTOHINT_SLOT_HITS.with(|c| c.set(0));
+
+    // Error load must not advance cache allocation state.
+    assert!(
+        outlines
+            .load_auto_hinted(
+                GlyphId(999),
+                16,
+                HintTarget::Normal,
+                &mut cache,
+                &mut scratch
+            )
+            .is_err()
+    );
+    assert!(outlines.autohint_slots.get().is_none());
+
+    // 1st autohint load: no table allocation yet.
+    let first = outlines
+        .load_auto_hinted(GlyphId(1), 16, HintTarget::Normal, &mut cache, &mut scratch)
+        .unwrap();
+    assert!(outlines.autohint_slots.get().is_none());
+    AUTOHINT_SLOT_HITS.with(|c| assert_eq!(c.get(), 0));
+    let expected_normal_pts = scratch.points().to_vec();
+
+    // 2nd autohint load: allocates table (<= 4 MiB) and stores glyph 1.
+    let second = outlines
+        .load_auto_hinted(GlyphId(1), 16, HintTarget::Normal, &mut cache, &mut scratch)
+        .unwrap();
+    assert_eq!(first, second);
+    assert_eq!(scratch.points(), expected_normal_pts.as_slice());
+    let table = outlines.autohint_slots.get().unwrap();
+    let (entries, bytes) = table.stats();
+    assert_eq!(entries, 1);
+    assert!(bytes <= 4 * 1024 * 1024);
+    AUTOHINT_SLOT_HITS.with(|c| assert_eq!(c.get(), 0));
+
+    // 3rd autohint load (even after oblique): hits cache.
+    let _ = scratch.oblique_slot();
+    let third = outlines
+        .load_auto_hinted(GlyphId(1), 16, HintTarget::Normal, &mut cache, &mut scratch)
+        .unwrap();
+    assert_eq!(third, first);
+    assert_eq!(scratch.points(), expected_normal_pts.as_slice());
+    AUTOHINT_SLOT_HITS.with(|c| assert_eq!(c.get(), 1));
+
+    // Switching target to Light misses once, then hits on 2nd Light load.
+    let light_1 = outlines
+        .load_auto_hinted(GlyphId(1), 16, HintTarget::Light, &mut cache, &mut scratch)
+        .unwrap();
+    let expected_light_pts = scratch.points().to_vec();
+    AUTOHINT_SLOT_HITS.with(|c| assert_eq!(c.get(), 1));
+    let light_2 = outlines
+        .load_auto_hinted(GlyphId(1), 16, HintTarget::Light, &mut cache, &mut scratch)
+        .unwrap();
+    assert_eq!(light_1, light_2);
+    assert_eq!(scratch.points(), expected_light_pts.as_slice());
+    AUTOHINT_SLOT_HITS.with(|c| assert_eq!(c.get(), 2));
+
+    // Returning to Normal still hits.
+    let back = outlines
+        .load_auto_hinted(GlyphId(1), 16, HintTarget::Normal, &mut cache, &mut scratch)
+        .unwrap();
+    assert_eq!(back, first);
+    AUTOHINT_SLOT_HITS.with(|c| assert_eq!(c.get(), 3));
+
+    // Clone shares published table; with_location starts empty.
+    let cloned = outlines.clone();
+    assert!(core::ptr::eq(cloned.autohint_slots.get().unwrap(), table));
+    let _ = cloned
+        .load_auto_hinted(GlyphId(1), 16, HintTarget::Normal, &mut cache, &mut scratch)
+        .unwrap();
+    AUTOHINT_SLOT_HITS.with(|c| assert_eq!(c.get(), 4));
+
+    let alt = outlines.with_location(sofel_font::var::Location::default_ref());
+    assert!(alt.autohint_slots.get().is_none());
+    let _ = alt
+        .load_auto_hinted(GlyphId(1), 16, HintTarget::Normal, &mut cache, &mut scratch)
+        .unwrap();
+    assert!(alt.autohint_slots.get().is_none());
+    AUTOHINT_SLOT_HITS.with(|c| assert_eq!(c.get(), 4));
 }
