@@ -530,10 +530,7 @@ fn apply_pair_x_advance_only<const TRACK_UNSAFE: bool>(
 /// Whether a pair subtable adds to the advance or the horizontal offset of
 /// the first glyph and does nothing else.
 pub(crate) fn is_simple_pair(sub_slice: &[u8]) -> bool {
-    const ONLY: u16 = ValueFormat::X_PLACEMENT
-        | ValueFormat::X_ADVANCE
-        | ValueFormat::X_PLACEMENT_DEVICE
-        | ValueFormat::X_ADVANCE_DEVICE;
+    const ONLY: u16 = ValueFormat::X_PLACEMENT | ValueFormat::X_ADVANCE;
     matches!(be::u16_at(sub_slice, 0), Some(1 | 2))
         && be::u16_at(sub_slice, 4).is_some_and(|f| f & !ONLY == 0)
         && be::u16_at(sub_slice, 6) == Some(0)
