@@ -132,6 +132,8 @@ sofel_outline::cff2_extents_at The location-aware CFF2 step of HbExtents::glyph_
 sofel_outline::HbExtents::cff1 Returns the Rust accelerator that sofel_font_t keeps inside.
 sofel_outline::HbExtents::cff2 Returns the Rust accelerator that sofel_font_t keeps inside.
 sofel_outline::HbExtents::font Returns the font that sofel_font_t is.
+sofel_outline::HbExtents::glyph_extents_with_scratch Rust work-area variant of sofel_outline::HbExtents::glyph_extents (root ADR 0419); C uses sofel_font_glyph_extents.
+sofel_outline::HbExtents::scaled_glyph_extents_with_scratch Rust work-area variant of sofel_outline::HbExtents::scaled_glyph_extents (root ADR 0419); C uses sofel_scale_glyph_extents_of.
 sofel_outline::HbExtents::with_location Reuses the Rust CFF box accelerator; C passes location to sofel_font_glyph_extents.
 sofel_shape::SerializeFlags::contains A bit test, which C writes as such.
 sofel_shape::SerializeFlags::union A bitwise or, which C writes as such.
