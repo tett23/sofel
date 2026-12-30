@@ -552,7 +552,7 @@ pub(crate) fn parse<'a>(env: &mut Env<'a>, ss: &mut SubrSubset<'_, '_>) -> bool 
         let op = env.fetch_op();
         ss.process_op(op, env);
         left = left.saturating_sub(1);
-        if env.in_error() || left == 0 {
+        if env.in_error() || left == 0 || ss.current_overflow() {
             env.set_error();
             return false;
         }
@@ -562,17 +562,41 @@ pub(crate) fn parse<'a>(env: &mut Env<'a>, ss: &mut SubrSubset<'_, '_>) -> bool 
     }
 }
 
-/// `str_encoder_t::encode_int`.
-pub(crate) fn encode_int(out: &mut Vec<u8>, v: i32) {
-    let (bytes, len) = int_bytes(v);
-    out.extend_from_slice(bytes.get(..len).unwrap_or(&[]));
+/// Byte length of [`encode_int`] for `v` (`1..=3`).
+#[inline]
+pub(crate) fn int_len(v: i32) -> usize {
+    if (-107..=107).contains(&v) {
+        1
+    } else if (-1131..=1131).contains(&v) {
+        2
+    } else {
+        3
+    }
 }
 
-/// The bytes of [`encode_int`], and their number.
-pub(crate) fn int_bytes(v: i32) -> ([u8; 16], usize) {
+/// `str_encoder_t::encode_int`.
+pub(crate) fn encode_int(out: &mut Vec<u8>, v: i32) {
     let byte = |x: i32| u8::try_from(x & 0xFF).unwrap_or(0);
-    let mut out = [0; 16];
-    let (head, len) = if (-1131..=1131).contains(&v) {
+    if (-1131..=1131).contains(&v) {
+        if (-107..=107).contains(&v) {
+            out.push(byte(v.saturating_add(139)));
+        } else if v > 0 {
+            let w = v.saturating_sub(108);
+            out.extend_from_slice(&[byte((w >> 8).saturating_add(247)), byte(w)]);
+        } else {
+            let w = v.saturating_neg().saturating_sub(108);
+            out.extend_from_slice(&[byte((w >> 8).saturating_add(251)), byte(w)]);
+        }
+    } else {
+        let w = v.clamp(-32768, 32767);
+        out.extend_from_slice(&[28, byte(w >> 8), byte(w)]);
+    }
+}
+
+/// The bytes of [`encode_int`], and their number (`1..=3`).
+pub(crate) fn int_bytes(v: i32) -> ([u8; 3], usize) {
+    let byte = |x: i32| u8::try_from(x & 0xFF).unwrap_or(0);
+    if (-1131..=1131).contains(&v) {
         if (-107..=107).contains(&v) {
             ([byte(v.saturating_add(139)), 0, 0], 1)
         } else if v > 0 {
@@ -585,11 +609,7 @@ pub(crate) fn int_bytes(v: i32) -> ([u8; 16], usize) {
     } else {
         let w = v.clamp(-32768, 32767);
         ([28, byte(w >> 8), byte(w)], 3)
-    };
-    if let Some(d) = out.first_chunk_mut::<3>() {
-        *d = head;
     }
-    (out, len)
 }
 
 /// `number_t::in_int_range`.
@@ -600,18 +620,26 @@ fn in_int_range(v: f64) -> bool {
     (-32768.0..=32767.0).contains(&v) && f64::from(t) == v
 }
 
-/// `str_encoder_t::encode_num_cs`: an integer form, or a 16.16 number.
-pub(crate) fn encode_num_cs(out: &mut Vec<u8>, v: f64) {
+/// Encodes `v` as an integer or 16.16 fixed-point number into a 5-byte
+/// stack buffer and returns `(bytes, len)`.
+pub(crate) fn num_cs_bytes(v: f64) -> ([u8; 5], usize) {
     if in_int_range(v) {
-        encode_int(out, to_int(v));
+        let (bytes, len) = int_bytes(to_int(v));
+        ([bytes[0], bytes[1], bytes[2], 0, 0], len)
     } else {
         let f = (v * 65536.0).clamp(f64::from(i32::MIN), f64::from(i32::MAX));
         // Clamped to the i32 range; `as` truncates toward zero.
         #[allow(clippy::cast_possible_truncation)]
         let f = f as i32;
-        out.push(255);
-        out.extend(f.to_be_bytes());
+        let b = f.to_be_bytes();
+        ([255, b[0], b[1], b[2], b[3]], 5)
     }
+}
+
+/// `str_encoder_t::encode_num_cs`: an integer form, or a 16.16 number.
+pub(crate) fn encode_num_cs(out: &mut Vec<u8>, v: f64) {
+    let (bytes, len) = num_cs_bytes(v);
+    out.extend_from_slice(bytes.get(..len).unwrap_or(&[]));
 }
 
 /// `str_encoder_t::encode_op`.
@@ -692,12 +720,17 @@ impl<'a> Ops<'a> for Seac {
 /// program.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Tok {
-    pub op: u32,
-    pub start: usize,
-    pub end: usize,
-    pub hinting: bool,
+    pub start: u32,
+    pub end: u32,
     pub subr_num: u32,
+    pub op: u16,
+    pub hinting: bool,
 }
+
+const _: () = assert!(core::mem::size_of::<Tok>() == 16);
+
+const INVALID_U16: u16 = 0xFFFF;
+const RMOVETO_U16: u16 = 21;
 
 /// A parsed program (`parsed_cs_str_t`).
 #[derive(Clone, Debug, Default)]
@@ -708,6 +741,8 @@ pub(crate) struct Parsed {
     /// The width, to be written first when hints are dropped.
     pub prefix: Option<f64>,
     pub has_calls: bool,
+    /// Set when a byte offset or operator overflows `Tok` widths (`u32` / `u16`).
+    pub overflow: bool,
     op_start: usize,
     /// Where the last token added starts, when it is a number.
     number_start: Option<usize>,
@@ -752,12 +787,20 @@ impl Parsed {
         if self.parsed {
             return;
         }
+        let (Ok(op16), Ok(start32), Ok(end32)) = (
+            u16::try_from(op),
+            u32::try_from(self.op_start),
+            u32::try_from(end),
+        ) else {
+            self.overflow = true;
+            return;
+        };
         self.values.push(Tok {
-            op,
-            start: self.op_start,
-            end,
-            hinting: false,
+            start: start32,
+            end: end32,
             subr_num,
+            op: op16,
+            hinting: false,
         });
         self.op_start = end;
         self.number_start = None;
@@ -769,20 +812,30 @@ impl Parsed {
         if self.parsed {
             return;
         }
+        let Ok(end32) = u32::try_from(end) else {
+            self.overflow = true;
+            return;
+        };
         match self.values.last_mut() {
-            Some(t) if t.op == INVALID || t.op == RMOVETO => {
-                t.end = end;
+            Some(t) if t.op == INVALID_U16 || t.op == RMOVETO_U16 => {
+                t.end = end32;
                 if moveto {
-                    t.op = RMOVETO;
+                    t.op = RMOVETO_U16;
                 }
             }
-            _ => self.values.push(Tok {
-                op: if moveto { RMOVETO } else { INVALID },
-                start: self.op_start,
-                end,
-                hinting: false,
-                subr_num: 0,
-            }),
+            _ => {
+                let Ok(start32) = u32::try_from(self.op_start) else {
+                    self.overflow = true;
+                    return;
+                };
+                self.values.push(Tok {
+                    op: if moveto { RMOVETO_U16 } else { INVALID_U16 },
+                    start: start32,
+                    end: end32,
+                    hinting: false,
+                    subr_num: 0,
+                });
+            }
         }
         self.op_start = end;
         self.number_start = number_start;
@@ -799,8 +852,12 @@ impl Parsed {
         self.has_calls = true;
         // The number is written anew, so its token goes.
         if let (Some(at), Some(t)) = (self.number_start, self.values.last_mut()) {
-            t.end = at;
-            if t.start == at {
+            let Ok(at32) = u32::try_from(at) else {
+                self.overflow = true;
+                return;
+            };
+            t.end = at32;
+            if t.start == at32 {
                 self.values.pop();
             }
         }
@@ -811,7 +868,7 @@ impl Parsed {
     /// have the same hint mark and span at most 255 bytes into one token
     /// (with an invalid operator). The encoded program is the same.
     pub fn compact(&mut self) {
-        let is_call = |t: &Tok| t.op == CALLSUBR || t.op == CALLGSUBR;
+        let is_call = |t: &Tok| u32::from(t.op) == CALLSUBR || u32::from(t.op) == CALLGSUBR;
         let len = self.values.len();
         let mut write = 0usize;
         for read in 0..len {
@@ -827,7 +884,7 @@ impl Parsed {
                 && t.end.saturating_sub(j.start) <= 255
             {
                 j.end = t.end;
-                j.op = INVALID;
+                j.op = INVALID_U16;
                 continue;
             }
             if write != read
@@ -843,7 +900,11 @@ impl Parsed {
     /// `at_end`: whether token `pos` is the last before `return`.
     pub fn at_end(&self, pos: usize) -> bool {
         let next = pos.saturating_add(1);
-        next >= self.values.len() || self.values.get(next).is_some_and(|t| t.op == RETURN)
+        next >= self.values.len()
+            || self
+                .values
+                .get(next)
+                .is_some_and(|t| u32::from(t.op) == RETURN)
     }
 }
 
@@ -899,10 +960,19 @@ impl SparseSubrs {
     }
 
     /// The subroutines used, by number.
+    #[cfg(test)]
     pub(crate) fn iter(&self) -> impl Iterator<Item = (u32, &Parsed)> + '_ {
         (0u32..)
             .zip(&self.slots)
             .filter_map(|(num, &idx)| Some((num, self.items.get(idx as usize)?)))
+    }
+
+    pub(crate) fn get(&self, num: u32) -> Option<&Parsed> {
+        self.slots
+            .get(num as usize)
+            .copied()
+            .filter(|&idx| idx != u32::MAX)
+            .and_then(|idx| self.items.get(idx as usize))
     }
 
     pub(crate) fn get_mut(&mut self, num: u32) -> Option<&mut Parsed> {
@@ -923,6 +993,9 @@ impl SparseSubrs {
         }
         let slot = self.slots.get_mut(idx_u)?;
         if *slot == u32::MAX {
+            if self.items.capacity() == 0 {
+                self.items.reserve(self.len.min(64));
+            }
             let new_idx = u32::try_from(self.items.len()).ok()?;
             self.items.push(Parsed::default());
             *slot = new_idx;
@@ -989,10 +1062,31 @@ pub(crate) struct SubrSubset<'p, 'c> {
     pub current: (Kind, u32),
 }
 
+fn resolve_width_slice(env: &mut Env<'_>, slice: &[u8], has_width: bool) {
+    if !env.processed_width {
+        if has_width {
+            let w = env
+                .args
+                .first()
+                .copied()
+                .or_else(|| number(slice).map(|(v, _)| v))
+                .unwrap_or(0.0);
+            env.width = w;
+            env.has_width = true;
+            env.arg_start = 1;
+        }
+        env.processed_width = true;
+    }
+}
+
 impl SubrSubset<'_, '_> {
     fn current(&mut self) -> Option<&mut Parsed> {
         let (k, n) = self.current;
         self.programs.get(k, n)
+    }
+
+    fn current_overflow(&mut self) -> bool {
+        self.current().is_some_and(|p| p.overflow)
     }
 
     /// `set_current_str`.
@@ -1007,7 +1101,7 @@ impl SubrSubset<'_, '_> {
             env.set_error();
             return;
         };
-        if calling && !p.parsed && !p.values.is_empty() {
+        if (calling && !p.parsed && !p.values.is_empty()) || p.overflow {
             env.set_error();
         } else {
             if calling && !p.parsed {
@@ -1018,18 +1112,21 @@ impl SubrSubset<'_, '_> {
     }
 
     fn call(&mut self, op: u32, kind: Kind, env: &mut Env<'_>) {
-        if !self
-            .current()
-            .is_some_and(|p| p.has_immediate_subr_number())
-        {
+        let end = env.offset();
+        let Some(p) = self.current() else {
+            env.set_error();
+            return;
+        };
+        if !p.has_immediate_subr_number() {
             env.set_error();
             return;
         }
-        let end = env.offset();
         env.call_subr(kind);
         let num = env.ctx.subr_num;
-        if let Some(p) = self.current() {
-            p.add_call_op(op, end, num);
+        p.add_call_op(op, end, num);
+        if p.overflow {
+            env.set_error();
+            return;
         }
         if kind == Kind::Local {
             if let Some(c) = self.local_closure.as_deref_mut() {
@@ -1066,8 +1163,25 @@ impl SubrSubset<'_, '_> {
                 last = Some(off);
                 off = end;
                 pending = pending.saturating_add(1);
-            } else if class == PATH || (class == MOVETO && env.processed_width) {
-                moveto |= class == MOVETO;
+            } else if class == PATH {
+                env.clear_args();
+                room = MAX_ARGS;
+                off = off.saturating_add(1);
+                numbers = off;
+                pending = 0;
+                last = None;
+            } else if class == MOVETO && (env.processed_width || env.seen_moveto) {
+                if !env.processed_width {
+                    let total = env.args.len().saturating_add(pending);
+                    let has_width = if u32::from(b) == RMOVETO {
+                        total > 2
+                    } else {
+                        total > 1
+                    };
+                    let slice = bytes.get(numbers..off).unwrap_or(&[]);
+                    resolve_width_slice(env, slice, has_width);
+                }
+                moveto = true;
                 env.clear_args();
                 room = MAX_ARGS;
                 off = off.saturating_add(1);
@@ -1082,14 +1196,78 @@ impl SubrSubset<'_, '_> {
         if off == env.ctx.off {
             return left;
         }
-        let mut rest = bytes.get(numbers..off).unwrap_or(&[]);
-        while let Some((v, len)) = number(rest) {
-            env.args.push(v);
-            rest = rest.get(len..).unwrap_or(&[]);
+        if pending > 0 {
+            let slice = bytes.get(numbers..off).unwrap_or(&[]);
+            let handled = if left >= 2 {
+                match bytes.get(off).copied() {
+                    Some(op @ (1 | 3 | 18 | 23)) => {
+                        let total = env.args.len().saturating_add(pending);
+                        resolve_width_slice(env, slice, total & 1 != 0);
+                        let stems = u32::try_from(total / 2).unwrap_or(u32::MAX);
+                        if op == 1 || op == 18 {
+                            env.hstem_count = env.hstem_count.saturating_add(stems);
+                        } else {
+                            env.vstem_count = env.vstem_count.saturating_add(stems);
+                        }
+                        env.clear_args();
+                        true
+                    }
+                    Some(19 | 20) => {
+                        let total = env.args.len().saturating_add(pending);
+                        let new_vstems = if !env.seen_hintmask {
+                            env.vstem_count
+                                .saturating_add(u32::try_from(total / 2).unwrap_or(u32::MAX))
+                        } else {
+                            env.vstem_count
+                        };
+                        let mask_size = if !env.seen_hintmask {
+                            (env.hstem_count.saturating_add(new_vstems).saturating_add(7) >> 3)
+                                as usize
+                        } else {
+                            env.hintmask_size as usize
+                        };
+                        if off.saturating_add(1).saturating_add(mask_size) <= bytes.len() {
+                            resolve_width_slice(env, slice, total & 1 != 0);
+                            if !env.seen_hintmask {
+                                env.vstem_count = new_vstems;
+                                env.hintmask_size = u32::try_from(mask_size).unwrap_or(u32::MAX);
+                                env.seen_hintmask = true;
+                            }
+                            env.clear_args();
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    Some(14) => {
+                        let total = env.args.len().saturating_add(pending);
+                        resolve_width_slice(env, slice, total & 1 != 0);
+                        env.clear_args();
+                        true
+                    }
+                    Some(12) if matches!(bytes.get(off.saturating_add(1)), Some(34..=37)) => {
+                        env.clear_args();
+                        true
+                    }
+                    _ => false,
+                }
+            } else {
+                false
+            };
+            if !handled {
+                let mut rest = slice;
+                while let Some((v, len)) = number(rest) {
+                    env.args.push(v);
+                    rest = rest.get(len..).unwrap_or(&[]);
+                }
+            }
         }
         env.ctx.off = off;
         if let Some(p) = self.current() {
             p.add_run(off, last, moveto);
+            if p.overflow {
+                env.set_error();
+            }
         }
         left
     }
@@ -1119,9 +1297,14 @@ impl<'a> Ops<'a> for SubrSubset<'_, '_> {
         match op {
             RETURN => {
                 let end = env.offset();
+                let mut overflow = false;
                 if let Some(p) = self.current() {
                     p.add_op(op, end, 0);
                     p.parsed = true;
+                    overflow = p.overflow;
+                }
+                if overflow {
+                    env.set_error();
                 }
                 env.return_from_subr();
                 self.set_current(env, false);
@@ -1161,16 +1344,16 @@ mod tests {
 
     fn tok(op: u32, start: usize, end: usize, hinting: bool, subr_num: u32) -> Tok {
         Tok {
-            op,
-            start,
-            end,
+            op: u16::try_from(op).unwrap(),
+            start: u32::try_from(start).unwrap(),
+            end: u32::try_from(end).unwrap(),
             hinting,
             subr_num,
         }
     }
 
     fn compact_reference(values: &[Tok]) -> Vec<Tok> {
-        let is_call = |t: &Tok| t.op == CALLSUBR || t.op == CALLGSUBR;
+        let is_call = |t: &Tok| u32::from(t.op) == CALLSUBR || u32::from(t.op) == CALLGSUBR;
         let mut out: Vec<Tok> = Vec::with_capacity(values.len());
         for &t in values {
             match out.last_mut() {
@@ -1182,7 +1365,7 @@ mod tests {
                         && t.end.saturating_sub(j.start) <= 255 =>
                 {
                     j.end = t.end;
-                    j.op = INVALID;
+                    j.op = INVALID_U16;
                 }
                 _ => out.push(t),
             }
@@ -1369,5 +1552,167 @@ mod tests {
             }
         }
         assert!(good > 100, "{good}");
+    }
+
+    #[test]
+    fn adr0424_i2_tok_size_and_u32_overflow_fallback() {
+        assert_eq!(core::mem::size_of::<Tok>(), 16);
+
+        let mut p = Parsed::default();
+        p.add_op(RMOVETO, usize::from(u16::MAX), 0);
+        // u32::MAX exact boundary fits.
+        p.op_start = usize::try_from(u32::MAX).unwrap();
+        p.add_op(ENDCHAR, usize::try_from(u32::MAX).unwrap(), 0);
+        assert!(!p.overflow);
+
+        // Non-special operators > u16::MAX are folded as INVALID_U16 runs without truncation.
+        let mut p_op = Parsed::default();
+        p_op.add_op(u32::from(u16::MAX) + 1, 1, 0);
+        assert!(!p_op.overflow);
+        assert_eq!(p_op.values.len(), 1);
+        assert_eq!(p_op.values[0].op, INVALID_U16);
+
+        #[cfg(target_pointer_width = "64")]
+        {
+            let over = usize::try_from(u32::MAX).unwrap() + 1;
+            let mut p_over = Parsed::default();
+            p_over.add_run(over, None, false);
+            assert!(p_over.overflow);
+            assert!(p_over.values.is_empty());
+
+            let mut p_op_over = Parsed::default();
+            p_op_over.add_op(CALLSUBR, over, 0);
+            assert!(p_op_over.overflow);
+            assert!(p_op_over.values.is_empty());
+
+            let mut p_call_over = Parsed {
+                number_start: Some(over),
+                ..Parsed::default()
+            };
+            p_call_over.values.push(Tok {
+                start: 0,
+                end: 1,
+                subr_num: 0,
+                op: INVALID_U16,
+                hinting: false,
+            });
+            p_call_over.add_call_op(CALLSUBR, over, 0);
+            assert!(p_call_over.overflow);
+
+            // SubrSubset propagates overflow as parse failure rather than truncating.
+            let mut cs_over = Parsed {
+                op_start: over,
+                ..Parsed::default()
+            };
+            let (mut gs, mut ls) = (SparseSubrs::new(0), SparseSubrs::new(0));
+            let empty = HbIndex::null();
+            let main = [ENDCHAR_BYTE];
+            let mut env = Env::new(&main, empty, empty);
+            let mut ss = SubrSubset {
+                programs: Programs {
+                    charstring: &mut cs_over,
+                    gsubrs: SubrMut::Sparse(&mut gs),
+                    lsubrs: SubrMut::Sparse(&mut ls),
+                },
+                global_closure: None,
+                local_closure: None,
+                current: (Kind::CharString, 0),
+            };
+            assert!(!parse(&mut env, &mut ss));
+        }
+    }
+
+    #[test]
+    fn adr0424_i5_run_fast_paths_preserve_width_and_subr_args() {
+        let g = index(&[
+            // g0: leaves 2 args on stack, checks width on hstem inside subr, returns
+            vec![139, 140, 1, 11],
+            // g1: leaves arg for nested subr call, returns
+            vec![139 - 107, 10, 11],
+        ]);
+        let l = index(&[
+            // l0: consumes width+dx+dy rmoveto, returns
+            vec![200, 149, 149, 21, 11],
+            // l1: endchar directly inside subr
+            vec![14],
+        ]);
+        let mut sc = Sanitizer::new(1 << 16);
+        let g_idx = HbIndex::sanitize(&g, 0, Version::Cff, &mut sc).unwrap();
+        let l_idx = HbIndex::sanitize(&l, 0, Version::Cff, &mut sc).unwrap();
+
+        let mut max_args_ok = vec![140u8; MAX_ARGS];
+        max_args_ok.push(ENDCHAR_BYTE);
+        let mut max_args_over = vec![140u8; MAX_ARGS + 1];
+        max_args_over.push(ENDCHAR_BYTE);
+        let mut hstem_many = Vec::new();
+        hstem_many.push(200); // width
+        for _ in 0..20 {
+            hstem_many.extend([149, 150]);
+        }
+        hstem_many.extend([1, 139, 139, 21, 14]);
+        let mut hflex_prog = vec![200, 139, 139, 21]; // width + rmoveto
+        hflex_prog.extend([140; 13]);
+        hflex_prog.extend([12, 35, 14]); // flex
+
+        let cases: Vec<Vec<u8>> = vec![
+            vec![],                                              // empty (fails)
+            vec![14],                                            // endchar only
+            vec![200, 14],                                       // width + endchar
+            vec![200, 149, 22, 14],                              // width + hmoveto
+            vec![149, 22, 14],                                   // no-width hmoveto
+            vec![200, 149, 4, 14],                               // width + vmoveto
+            vec![200, 149, 150, 21, 14],                         // width + rmoveto
+            vec![149, 150, 21, 14],                              // no-width rmoveto
+            hstem_many,                                          // width + many hstem args
+            vec![200, 149, 150, 18, 19, 0x80, 139, 139, 21, 14], // hstemhm + hintmask
+            vec![149, 150, 18, 19],                              // truncated hintmask (not avail)
+            hflex_prog,                                          // flex (12 35)
+            vec![139, 140, 139 - 107, 29, 14],                   // extra args + CALLGSUBR
+            vec![200, 149, 149, 139 - 107, 10, 14],              // extra args + CALLSUBR l0
+            vec![139 - 107 + 1, 29, 14],                         // nested g1 -> l0
+            max_args_ok,
+            max_args_over,
+        ];
+
+        for main in cases {
+            let run = |fast: bool| {
+                let mut cs = Parsed::default();
+                let (mut gs, mut ls) = (SparseSubrs::new(4), SparseSubrs::new(4));
+                let (mut gc, mut lc) = (SubrClosure::new(4), SubrClosure::new(4));
+                let mut env = Env::new(&main, g_idx, l_idx);
+                let mut ss = SubrSubset {
+                    programs: Programs {
+                        charstring: &mut cs,
+                        gsubrs: SubrMut::Sparse(&mut gs),
+                        lsubrs: SubrMut::Sparse(&mut ls),
+                    },
+                    global_closure: Some(&mut gc),
+                    local_closure: Some(&mut lc),
+                    current: (Kind::CharString, 0),
+                };
+                let ok = if fast {
+                    parse(&mut env, &mut ss)
+                } else {
+                    interpret(&mut env, &mut ss)
+                };
+                if ok {
+                    ss.complete(&mut env);
+                }
+                let subrs = |s: &SparseSubrs| alloc::format!("{:?}", s.iter().collect::<Vec<_>>());
+                (
+                    ok,
+                    alloc::format!("{cs:?}"),
+                    subrs(&gs),
+                    subrs(&ls),
+                    gc.iter().collect::<Vec<_>>(),
+                    lc.iter().collect::<Vec<_>>(),
+                )
+            };
+            let (a, b) = (run(true), run(false));
+            assert_eq!(a.0, b.0, "{main:?}");
+            if a.0 {
+                assert_eq!(a, b, "{main:?}");
+            }
+        }
     }
 }

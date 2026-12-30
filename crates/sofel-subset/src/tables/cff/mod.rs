@@ -546,45 +546,6 @@ impl Remap {
     }
 }
 
-/// Copies `N` bytes when both sides have them.
-#[inline]
-fn copy_fixed<const N: usize>(to: &mut [u8], at: usize, from: &[u8], start: usize) -> bool {
-    match (
-        to.get_mut(at..).and_then(<[u8]>::first_chunk_mut::<N>),
-        from.get(start..).and_then(<[u8]>::first_chunk::<N>),
-    ) {
-        (Some(d), Some(s)) => {
-            *d = *s;
-            true
-        }
-        _ => false,
-    }
-}
-
-/// Copies `from[range]` to `to[at..]` and returns where it ended. A short
-/// copy moves a fixed number of bytes when both sides have them, without a
-/// call.
-#[inline]
-fn copy_short(to: &mut [u8], at: usize, from: &[u8], range: core::ops::Range<usize>) -> usize {
-    let len = range.len();
-    let end = at.saturating_add(len);
-    let copied = match len {
-        0..=16 => copy_fixed::<16>(to, at, from, range.start),
-        17..=32 => copy_fixed::<32>(to, at, from, range.start),
-        33..=64 => copy_fixed::<64>(to, at, from, range.start),
-        _ => false,
-    };
-    if copied {
-        return end;
-    }
-    if let (Some(d), Some(s)) = (to.get_mut(at..end), from.get(range)) {
-        d.copy_from_slice(s);
-    } else {
-        return at;
-    }
-    end
-}
-
 fn closure_into_remap(closure: SubrClosure) -> Remap {
     let limit = closure.limit;
     Remap::new(closure.iter(), limit)
@@ -849,7 +810,7 @@ fn drop_hints_in_str(progs: &mut Programs<'_>, id: (Kind, u32), drop: &mut DropS
                 t.hinting = true;
             }
         };
-        match tok.op {
+        match u32::from(tok.op) {
             cs::CALLSUBR => {
                 has_hint = drop_hints_in_subr(progs, id, pos, (Kind::Local, tok.subr_num), drop);
             }
@@ -883,7 +844,7 @@ fn drop_hints_in_str(progs: &mut Programs<'_>, id: (Kind, u32), drop: &mut DropS
     drop.all_dropped = true;
     if let Some(p) = progs.get(id.0, id.1) {
         for t in &p.values {
-            if t.op == cs::RETURN {
+            if u32::from(t.op) == cs::RETURN {
                 break;
             }
             if !t.hinting {
@@ -1036,9 +997,6 @@ pub(crate) struct RelocCffBank {
     pub has_calls: Vec<bool>,
     pub has_hints: Vec<bool>,
     pub prefixes: Vec<([u8; 5], u8)>,
-    /// The program of each subroutine number, `u32::MAX` for none, when
-    /// the bank does not hold all subroutines.
-    slots: Option<Vec<u32>>,
 }
 
 impl RelocCffBank {
@@ -1070,68 +1028,34 @@ impl RelocCffBank {
             has_calls: Vec::with_capacity(count),
             has_hints: Vec::with_capacity(count),
             prefixes: Vec::with_capacity(count),
-            slots: None,
         }
-    }
-
-    /// The programs of `sparse`, the subroutines of `source` that are
-    /// used.
-    fn from_sparse(sparse: &SparseSubrs, source: HbIndex<'_>, without_patches: bool) -> Self {
-        let bytes = |num| source.get(num).unwrap_or(&[]);
-        let (count, total) = sparse
-            .iter()
-            .fold((0usize, 0usize), |(count, total), (num, _)| {
-                (
-                    count.saturating_add(1),
-                    total.saturating_add(bytes(num).len()),
-                )
-            });
-        let mut bank = match count {
-            0 => Self::default(),
-            _ => Self::with_capacity(count, total),
-        };
-        bank.without_patches = without_patches;
-        let mut slots = Vec::new();
-        for (num, p) in sparse.iter() {
-            let at = num as usize;
-            if at >= slots.len() {
-                slots.resize(at.saturating_add(1), u32::MAX);
-            }
-            if let Some(slot) = slots.get_mut(at) {
-                *slot = u32::try_from(bank.len()).unwrap_or(u32::MAX);
-            }
-            bank.push(p, bytes(num));
-        }
-        bank.slots = Some(slots);
-        bank
     }
 
     /// The index of the program of subroutine `num`.
     fn program(&self, num: u32) -> Option<usize> {
-        let idx = match &self.slots {
-            None => num as usize,
-            Some(slots) => slots.get(num as usize).copied()? as usize,
-        };
+        let idx = num as usize;
         (idx < self.len()).then_some(idx)
     }
 
     /// Adds the program `p` of the bytes `src`.
     fn push(&mut self, p: &Parsed, src: &[u8]) {
+        if self.program_ir_offsets.is_empty() {
+            self.program_ir_offsets.push(0);
+            self.program_patch_offsets.push(0);
+            self.program_call_offsets.push(0);
+        }
         let to32 = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
         self.hint_dropped.push(p.hint_dropped);
         self.has_calls.push(p.has_calls);
 
-        let mut arr = [0u8; 5];
-        let mut plen = 0usize;
-        if let Some(w) = p.prefix {
-            let mut buf = Vec::with_capacity(5);
-            cs::encode_num_cs(&mut buf, w);
-            plen = buf.len().min(5);
-            for (d, s) in arr.iter_mut().zip(&buf) {
-                *d = *s;
+        let (arr, plen) = match p.prefix {
+            Some(w) => {
+                let (arr, len) = cs::num_cs_bytes(w);
+                (arr, u8::try_from(len).unwrap_or(0))
             }
-        }
-        self.prefixes.push((arr, u8::try_from(plen).unwrap_or(0)));
+            None => ([0u8; 5], 0),
+        };
+        self.prefixes.push((arr, plen));
 
         let ir_start = self.ir_bytes.len();
         // Tokens without a gap, as every program read to its end has, are
@@ -1140,7 +1064,9 @@ impl RelocCffBank {
             .values
             .iter()
             .try_fold(0usize, |at, t| {
-                (t.start == at && at <= t.end).then_some(t.end)
+                let s = t.start as usize;
+                let e = t.end as usize;
+                (s == at && at <= e).then_some(e)
             })
             .and_then(|end| src.get(..end));
         if let Some(whole) = whole {
@@ -1150,10 +1076,13 @@ impl RelocCffBank {
         let mut tokens = p.values.iter().peekable();
         while let Some(t) = tokens.next() {
             let ir_offset = match whole {
-                Some(_) => to32(t.start),
+                Some(_) => t.start,
                 None => to32(self.ir_bytes.len().saturating_sub(ir_start)),
             };
-            let is_call = |t: &cs::Tok| t.op == cs::CALLSUBR || t.op == cs::CALLGSUBR;
+            let is_call = |t: &cs::Tok| {
+                let op = u32::from(t.op);
+                op == cs::CALLSUBR || op == cs::CALLGSUBR
+            };
             let mut end = t.end;
             if !is_call(t) {
                 // Tokens that follow each other are copied together.
@@ -1163,13 +1092,13 @@ impl RelocCffBank {
                     end = n.end;
                 }
             }
-            let bytes = src.get(t.start..end).unwrap_or(&[]);
+            let bytes = src.get(t.start as usize..end as usize).unwrap_or(&[]);
             if whole.is_none() {
                 self.ir_bytes.extend_from_slice(bytes);
             }
             has_hints |= t.hinting;
             if is_call(t) {
-                let local = t.op == cs::CALLSUBR;
+                let local = u32::from(t.op) == cs::CALLSUBR;
                 self.calls.push(RelocCall {
                     ir_offset,
                     num: t.subr_num,
@@ -1271,25 +1200,26 @@ impl RelocCffBank {
     ) {
         debug_assert!(hinting || !self.without_patches);
         if hinting {
-            let start = out.len();
-            out.resize(start.saturating_add(self.max_encoded_len(idx)), 0);
-            let buf = out.get_mut(start..).unwrap_or(&mut []);
             let ir = Self::span(&self.program_ir_offsets, idx);
-            let (mut from, mut to) = (ir.start, 0usize);
-            for call in self.calls_slice(idx) {
+            let calls = self.calls_slice(idx);
+            if calls.is_empty() {
+                out.extend_from_slice(self.ir_bytes.get(ir).unwrap_or(&[]));
+                return;
+            }
+            let mut from = ir.start;
+            for call in calls {
                 let at = ir.start.saturating_add(call.ir_offset as usize);
-                to = copy_short(buf, to, &self.ir_bytes, from..at);
-                let (int, len) = cs::int_bytes(if call.local {
+                out.extend_from_slice(self.ir_bytes.get(from..at).unwrap_or(&[]));
+                let n = if call.local {
                     local_remap.map_or(0, |r| r.biased(call.num))
                 } else {
                     global_remap.biased(call.num)
-                });
-                to = copy_short(buf, to, &int, 0..len);
+                };
+                cs::encode_int(out, n);
                 // The operator is copied with what follows it.
                 from = at;
             }
-            to = copy_short(buf, to, &self.ir_bytes, from..ir.end);
-            out.truncate(start.saturating_add(to));
+            out.extend_from_slice(self.ir_bytes.get(from..ir.end).unwrap_or(&[]));
             return;
         }
         let hint_dropped = self.hint_dropped.get(idx).copied().unwrap_or(false);
@@ -1362,6 +1292,424 @@ fn empty_subrs(acc: &Acc<'_>) -> (Vec<Parsed>, Vec<Vec<Parsed>>) {
     (gsubrs, lsubrs)
 }
 
+/// Cached last FDSelect range `(start, end, fd)` for linear glyph walks.
+#[derive(Default)]
+struct FdRangeCache {
+    cached: Option<(u32, u32, u32)>,
+}
+
+impl FdRangeCache {
+    #[inline]
+    fn fd(&mut self, acc: &Acc<'_>, old: u32) -> u32 {
+        self.fd_in(&acc.fd_select, acc.num_glyphs(), old)
+    }
+
+    fn fd_in(&mut self, fd_select: &HbFdSelect<'_>, num_glyphs: u32, old: u32) -> u32 {
+        if old >= num_glyphs {
+            return 0;
+        }
+        if let Some((start, end, fd)) = self.cached
+            && start <= old
+            && old < end
+        {
+            return fd;
+        }
+        let (fd, raw_end) = fd_select.fd_range(old);
+        let clamped_end = raw_end.min(num_glyphs);
+        let cache_end = if clamped_end > old {
+            clamped_end
+        } else if matches!(fd_select.format(), 3 | 4 | 0xFF) {
+            num_glyphs
+        } else {
+            old
+        };
+        self.cached = Some((old, cache_end, fd));
+        fd
+    }
+}
+
+/// One step of a non-cached charstring program referencing the original slice.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum DirectStep {
+    Copy(u32, u32),
+    LocalCall {
+        num: u32,
+        op_start: u32,
+        op_end: u32,
+    },
+    GlobalCall {
+        num: u32,
+        op_start: u32,
+        op_end: u32,
+    },
+}
+
+/// Per-glyph metadata for unprepared CFF subsetting without intermediate byte copies.
+#[derive(Clone, Copy, Debug)]
+struct DirectProg {
+    prefix: ([u8; 5], u8),
+    /// When `steps_end == u32::MAX`, `steps_start` is the plain byte length
+    /// `0..steps_start` of the source charstring.
+    steps_start: u32,
+    steps_end: u32,
+    max_len: u32,
+}
+
+/// Direct charstring representation for unprepared subsetting, avoiding `ir_bytes` copies.
+#[derive(Default)]
+struct DirectCharStrings {
+    programs: Vec<DirectProg>,
+    steps: Vec<DirectStep>,
+}
+
+impl DirectCharStrings {
+    fn with_capacity(count: usize) -> Self {
+        Self {
+            programs: Vec::with_capacity(count),
+            steps: Vec::new(),
+        }
+    }
+
+    fn steps_slice(&self, prog: DirectProg) -> &[DirectStep] {
+        if prog.steps_end == u32::MAX {
+            return &[];
+        }
+        self.steps
+            .get(prog.steps_start as usize..prog.steps_end as usize)
+            .unwrap_or(&[])
+    }
+
+    fn push(&mut self, p: &Parsed, hinting: bool) {
+        if let Some(end) = parsed_plain_end(p, hinting) {
+            let end32 = u32::try_from(end).unwrap_or(u32::MAX);
+            self.programs.push(DirectProg {
+                prefix: ([0; 5], 0),
+                steps_start: end32,
+                steps_end: u32::MAX,
+                max_len: end32,
+            });
+            return;
+        }
+        let prefix = if !hinting && p.hint_dropped {
+            match p.prefix {
+                Some(w) => {
+                    let (arr, len) = cs::num_cs_bytes(w);
+                    (arr, u8::try_from(len).unwrap_or(0))
+                }
+                None => ([0; 5], 0),
+            }
+        } else {
+            ([0; 5], 0)
+        };
+        let steps_start = u32::try_from(self.steps.len()).unwrap_or(u32::MAX);
+        let mut max_len = u32::from(prefix.1);
+        let mut span_start = 0u32;
+        let mut span_end = 0u32;
+        let flush_span =
+            |steps: &mut Vec<DirectStep>, s: &mut u32, e: &mut u32, max_len: &mut u32| {
+                if *e > *s {
+                    steps.push(DirectStep::Copy(*s, *e));
+                    *max_len = max_len.saturating_add(e.saturating_sub(*s));
+                }
+                *s = 0;
+                *e = 0;
+            };
+        for &t in &p.values {
+            if !hinting && t.hinting {
+                continue;
+            }
+            let op = u32::from(t.op);
+            if op == cs::CALLSUBR || op == cs::CALLGSUBR {
+                flush_span(
+                    &mut self.steps,
+                    &mut span_start,
+                    &mut span_end,
+                    &mut max_len,
+                );
+                let step = if op == cs::CALLSUBR {
+                    DirectStep::LocalCall {
+                        num: t.subr_num,
+                        op_start: t.start,
+                        op_end: t.end,
+                    }
+                } else {
+                    DirectStep::GlobalCall {
+                        num: t.subr_num,
+                        op_start: t.start,
+                        op_end: t.end,
+                    }
+                };
+                self.steps.push(step);
+                max_len = max_len
+                    .saturating_add(t.end.saturating_sub(t.start))
+                    .saturating_add(3);
+            } else if span_end > span_start && t.start == span_end {
+                span_end = t.end;
+            } else {
+                flush_span(
+                    &mut self.steps,
+                    &mut span_start,
+                    &mut span_end,
+                    &mut max_len,
+                );
+                span_start = t.start;
+                span_end = t.end;
+            }
+        }
+        flush_span(
+            &mut self.steps,
+            &mut span_start,
+            &mut span_end,
+            &mut max_len,
+        );
+        let steps_end = u32::try_from(self.steps.len()).unwrap_or(u32::MAX);
+        self.programs.push(DirectProg {
+            prefix,
+            steps_start,
+            steps_end,
+            max_len,
+        });
+    }
+
+    fn encode_prog(
+        &self,
+        idx: usize,
+        src: &[u8],
+        out: &mut Vec<u8>,
+        global_remap: &Remap,
+        local_remap: Option<&Remap>,
+    ) {
+        let Some(&prog) = self.programs.get(idx) else {
+            return;
+        };
+        if prog.steps_end == u32::MAX {
+            out.extend_from_slice(src.get(..prog.steps_start as usize).unwrap_or(&[]));
+            return;
+        }
+        if prog.prefix.1 > 0 {
+            out.extend_from_slice(
+                prog.prefix
+                    .0
+                    .get(..usize::from(prog.prefix.1))
+                    .unwrap_or(&[]),
+            );
+        }
+        for &step in self.steps_slice(prog) {
+            match step {
+                DirectStep::Copy(s, e) => {
+                    out.extend_from_slice(src.get(s as usize..e as usize).unwrap_or(&[]));
+                }
+                DirectStep::LocalCall {
+                    num,
+                    op_start,
+                    op_end,
+                } => {
+                    let n = local_remap.map_or(0, |r| r.biased(num));
+                    cs::encode_int(out, n);
+                    out.extend_from_slice(
+                        src.get(op_start as usize..op_end as usize).unwrap_or(&[]),
+                    );
+                }
+                DirectStep::GlobalCall {
+                    num,
+                    op_start,
+                    op_end,
+                } => {
+                    cs::encode_int(out, global_remap.biased(num));
+                    out.extend_from_slice(
+                        src.get(op_start as usize..op_end as usize).unwrap_or(&[]),
+                    );
+                }
+            }
+        }
+    }
+}
+
+fn parsed_plain_end(p: &Parsed, hinting: bool) -> Option<usize> {
+    if p.has_calls {
+        return None;
+    }
+    if !hinting && (p.hint_dropped || p.values.iter().any(|t| t.hinting)) {
+        return None;
+    }
+    let end = p.values.iter().try_fold(0usize, |at, t| {
+        let s = t.start as usize;
+        let e = t.end as usize;
+        (s == at && at <= e).then_some(e)
+    })?;
+    Some(end)
+}
+
+fn parsed_encoded_len(
+    p: &Parsed,
+    global_remap: &Remap,
+    local_remap: Option<&Remap>,
+    hinting: bool,
+) -> usize {
+    if let Some(end) = parsed_plain_end(p, hinting) {
+        return end;
+    }
+    let mut total = 0usize;
+    if !hinting
+        && p.hint_dropped
+        && let Some(w) = p.prefix
+    {
+        total = total.saturating_add(cs::num_cs_bytes(w).1);
+    }
+    for &t in &p.values {
+        if !hinting && t.hinting {
+            continue;
+        }
+        let op = u32::from(t.op);
+        if op == cs::CALLSUBR || op == cs::CALLGSUBR {
+            let n = if op == cs::CALLSUBR {
+                local_remap.map_or(0, |r| r.biased(t.subr_num))
+            } else {
+                global_remap.biased(t.subr_num)
+            };
+            total = total
+                .saturating_add(cs::int_len(n))
+                .saturating_add(t.end.saturating_sub(t.start) as usize);
+        } else {
+            total = total.saturating_add(t.end.saturating_sub(t.start) as usize);
+        }
+    }
+    total
+}
+
+fn encode_parsed_prog(
+    p: &Parsed,
+    src: &[u8],
+    out: &mut Vec<u8>,
+    global_remap: &Remap,
+    local_remap: Option<&Remap>,
+    hinting: bool,
+) {
+    if let Some(end) = parsed_plain_end(p, hinting) {
+        out.extend_from_slice(src.get(..end).unwrap_or(&[]));
+        return;
+    }
+    if !hinting
+        && p.hint_dropped
+        && let Some(w) = p.prefix
+    {
+        cs::encode_num_cs(out, w);
+    }
+    let mut span_start = 0usize;
+    let mut span_end = 0usize;
+    let flush_span = |out: &mut Vec<u8>, s: &mut usize, e: &mut usize| {
+        if *e > *s {
+            out.extend_from_slice(src.get(*s..*e).unwrap_or(&[]));
+        }
+        *s = 0;
+        *e = 0;
+    };
+    for &t in &p.values {
+        if !hinting && t.hinting {
+            continue;
+        }
+        let op = u32::from(t.op);
+        let s = t.start as usize;
+        let e = t.end as usize;
+        if op == cs::CALLSUBR || op == cs::CALLGSUBR {
+            flush_span(out, &mut span_start, &mut span_end);
+            let n = if op == cs::CALLSUBR {
+                local_remap.map_or(0, |r| r.biased(t.subr_num))
+            } else {
+                global_remap.biased(t.subr_num)
+            };
+            cs::encode_int(out, n);
+            out.extend_from_slice(src.get(s..e).unwrap_or(&[]));
+        } else if span_end > span_start && s == span_end {
+            span_end = e;
+        } else {
+            flush_span(out, &mut span_start, &mut span_end);
+            span_start = s;
+            span_end = e;
+        }
+    }
+    flush_span(out, &mut span_start, &mut span_end);
+}
+
+fn encode_sparse_bank(
+    sparse: &SparseSubrs,
+    source: HbIndex<'_>,
+    remap: &Remap,
+    global_remap: &Remap,
+    local_remap: Option<&Remap>,
+    hinting: bool,
+) -> ProgramIndex {
+    let total_bytes: usize = remap
+        .back
+        .iter()
+        .filter_map(|&old| sparse.get(old))
+        .map(|p| parsed_encoded_len(p, global_remap, local_remap, hinting))
+        .sum();
+    let mut result = ProgramIndex::with_capacity(remap.back.len(), total_bytes);
+    for &old in &remap.back {
+        result.push_with(|out| {
+            if let Some(p) = sparse.get(old) {
+                let src = source.get(old).unwrap_or(&[]);
+                encode_parsed_prog(p, src, out, global_remap, local_remap, hinting);
+            }
+        });
+    }
+    result
+}
+
+#[allow(clippy::too_many_arguments)]
+fn collect_subr_refs_direct(
+    prog: DirectProg,
+    charstrings: &DirectCharStrings,
+    gsubrs: &SparseSubrs,
+    lsubrs: &SparseSubrs,
+    drop_hints: bool,
+    global: &mut SubrClosure,
+    local: &mut SubrClosure,
+    work: &mut Vec<(Kind, u32)>,
+) {
+    work.clear();
+    for &step in charstrings.steps_slice(prog) {
+        match step {
+            DirectStep::Copy(..) => {}
+            DirectStep::LocalCall { num, .. } => {
+                if local.insert(num) {
+                    work.push((Kind::Local, num));
+                }
+            }
+            DirectStep::GlobalCall { num, .. } => {
+                if global.insert(num) {
+                    work.push((Kind::Global, num));
+                }
+            }
+        }
+    }
+    while let Some((kind, num)) = work.pop() {
+        let p = match kind {
+            Kind::Global => gsubrs.get(num),
+            Kind::Local => lsubrs.get(num),
+            Kind::CharString => continue,
+        };
+        let Some(p) = p.filter(|p| p.has_calls) else {
+            continue;
+        };
+        for &t in &p.values {
+            if drop_hints && t.hinting {
+                continue;
+            }
+            match u32::from(t.op) {
+                cs::CALLSUBR if local.insert(t.subr_num) => {
+                    work.push((Kind::Local, t.subr_num));
+                }
+                cs::CALLGSUBR if global.insert(t.subr_num) => {
+                    work.push((Kind::Global, t.subr_num));
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
 /// One glyph of `subr_subsetter_t::subset`'s first loop: parses glyph
 /// `old` into `cs`, adds the subroutines it runs to the closures when
 /// provided, and with `analyze_hints` marks its hints (`drop_hints_in_str`).
@@ -1371,6 +1719,7 @@ fn parse_glyph<'a>(
     acc: &Acc<'a>,
     env: &mut Env<'a>,
     old: u32,
+    fd: u32,
     cs: &mut Parsed,
     gsubrs: SubrMut<'_>,
     mut lsubrs: SubrBankMut<'_>,
@@ -1378,7 +1727,6 @@ fn parse_glyph<'a>(
     lclosures: Option<&mut [SubrClosure]>,
     analyze_hints: bool,
 ) -> bool {
-    let fd = acc.fd(old);
     if fd >= acc.fd_count {
         return false;
     }
@@ -1429,15 +1777,20 @@ pub(crate) fn prepare(font: &Font<'_>) -> Option<CffCache> {
         n as usize,
         (0..n).map(|g| acc.char_string(g).len()).sum::<usize>(),
     );
+    let mut fds = Vec::with_capacity(n as usize);
+    let mut fd_cache = FdRangeCache::default();
     let mut cs = Parsed::default();
     let mut env = Env::new(&[], acc.gsubrs, acc.gsubrs);
     for g in 0..n {
         cs.restart();
+        let fd = fd_cache.fd(&acc, g);
+        fds.push(fd);
         // populating the accelerator analyzes the hints of every glyph.
         let ok = parse_glyph(
             &acc,
             &mut env,
             g,
+            fd,
             &mut cs,
             SubrMut::Dense(&mut gsubrs),
             SubrBankMut::Dense(&mut lsubrs),
@@ -1465,7 +1818,6 @@ pub(crate) fn prepare(font: &Font<'_>) -> Option<CffCache> {
             })
         })
         .collect();
-    let fds = (0..n).map(|g| acc.fd(g)).collect();
     Some(CffCache {
         acc: acc.parts.into_owned(),
         fds,
@@ -1475,15 +1827,25 @@ pub(crate) fn prepare(font: &Font<'_>) -> Option<CffCache> {
     })
 }
 
+/// Program storage for [`Subrs`]: borrowed [`RelocCffBank`]s from [`CffCache`],
+/// or direct parsed representations for unprepared subsetting.
+enum SubrPrograms<'c> {
+    Cached {
+        charstrings: &'c RelocCffBank,
+        gsubrs: &'c RelocCffBank,
+        lsubrs: Vec<&'c RelocCffBank>,
+    },
+    Direct {
+        charstrings: DirectCharStrings,
+        gsubrs: SparseSubrs,
+        lsubrs: Vec<SparseSubrs>,
+    },
+}
+
 /// The subroutine subsetter (`subr_subsetter_t`) after `subset`: the
 /// parsed programs, borrowed from a [`CffCache`] or parsed for the plan.
 struct Subrs<'c> {
-    /// The programs of the glyphs: by old glyph id when from a cache, else
-    /// by index in `plan.glyphs.new_to_old`.
-    charstrings: Cow<'c, RelocCffBank>,
-    by_old_glyph: bool,
-    gsubrs: Cow<'c, RelocCffBank>,
-    lsubrs: Vec<Cow<'c, RelocCffBank>>,
+    programs: SubrPrograms<'c>,
     global_remap: Remap,
     local_remaps: Vec<Remap>,
     /// The Font DICT of each entry of `plan.glyphs.new_to_old`.
@@ -1507,19 +1869,20 @@ fn subset_subrs<'c>(plan: &'c Plan, acc: &Acc<'_>, tag: Tag) -> Result<Subrs<'c>
         .iter()
         .map(|&len| SubrClosure::new(slots(len)))
         .collect();
+    let mut fd_cache = FdRangeCache::default();
     let fds: Vec<u32> = kept
         .iter()
         .map(|&(_, old)| {
             cache
                 .and_then(|c| c.fds.get(old as usize).copied())
-                .unwrap_or_else(|| acc.fd(old))
+                .unwrap_or_else(|| fd_cache.fd(acc, old))
         })
         .collect();
     if fds.iter().any(|&fd| fd >= acc.fd_count) {
         return Err(fail);
     }
 
-    let (charstrings, gsubrs, lsubrs) = if let Some(c) = cache {
+    let programs = if let Some(c) = cache {
         if c.lsubrs.len() != acc.fd_count as usize
             || kept
                 .iter()
@@ -1527,19 +1890,32 @@ fn subset_subrs<'c>(plan: &'c Plan, acc: &Acc<'_>, tag: Tag) -> Result<Subrs<'c>
         {
             return Err(fail);
         }
-        (
-            Cow::Borrowed(&c.charstrings),
-            Cow::Borrowed(&c.gsubrs),
-            c.lsubrs.iter().map(Cow::Borrowed).collect::<Vec<_>>(),
-        )
+        let lsubrs_refs: Vec<&RelocCffBank> = c.lsubrs.iter().collect();
+        let mut work = Vec::new();
+        for (&(_, old), &fd) in kept.iter().zip(&fds) {
+            let (Some(ls), Some(lc)) =
+                (lsubrs_refs.get(fd as usize), lclosures.get_mut(fd as usize))
+            else {
+                return Err(fail);
+            };
+            collect_subr_refs_reloc(
+                &c.charstrings,
+                old as usize,
+                &c.gsubrs,
+                ls,
+                drop_hints,
+                &mut gclosure,
+                lc,
+                &mut work,
+            );
+        }
+        SubrPrograms::Cached {
+            charstrings: &c.charstrings,
+            gsubrs: &c.gsubrs,
+            lsubrs: lsubrs_refs,
+        }
     } else {
-        let mut charstrings = RelocCffBank::with_capacity(
-            kept.len(),
-            kept.iter()
-                .map(|&(_, old)| acc.char_string(old).len())
-                .sum::<usize>(),
-        );
-        charstrings.without_patches = !drop_hints;
+        let mut charstrings = DirectCharStrings::with_capacity(kept.len());
         let mut gsubrs = SparseSubrs::new(gsubr_count);
         let mut lsubrs: Vec<SparseSubrs> = lsubr_counts
             .iter()
@@ -1547,7 +1923,7 @@ fn subset_subrs<'c>(plan: &'c Plan, acc: &Acc<'_>, tag: Tag) -> Result<Subrs<'c>
             .collect();
         let mut cs = Parsed::default();
         let mut env = Env::new(&[], acc.gsubrs, acc.gsubrs);
-        for &(new, old) in kept {
+        for (&(new, old), &fd) in kept.iter().zip(&fds) {
             if new >= plan.num_output_glyphs {
                 return Err(fail);
             }
@@ -1558,6 +1934,7 @@ fn subset_subrs<'c>(plan: &'c Plan, acc: &Acc<'_>, tag: Tag) -> Result<Subrs<'c>
                 acc,
                 &mut env,
                 old,
+                fd,
                 &mut cs,
                 SubrMut::Sparse(&mut gsubrs),
                 SubrBankMut::Sparse(&mut lsubrs),
@@ -1568,48 +1945,39 @@ fn subset_subrs<'c>(plan: &'c Plan, acc: &Acc<'_>, tag: Tag) -> Result<Subrs<'c>
             if !ok {
                 return Err(fail);
             }
-            charstrings.push(&cs, acc.char_string(old));
+            charstrings.push(&cs, !drop_hints);
         }
-        (
-            Cow::Owned(charstrings),
-            Cow::Owned(RelocCffBank::from_sparse(&gsubrs, acc.gsubrs, !drop_hints)),
-            (0..acc.fd_count)
-                .zip(&lsubrs)
-                .map(|(fd, ls)| {
-                    Cow::Owned(RelocCffBank::from_sparse(
-                        ls,
-                        acc.local_subrs(fd),
-                        !drop_hints,
-                    ))
-                })
-                .collect(),
-        )
+        if drop_hints {
+            let mut work = Vec::new();
+            for (i, &fd) in fds.iter().enumerate() {
+                let (Some(&prog), Some(ls), Some(lc)) = (
+                    charstrings.programs.get(i),
+                    lsubrs.get(fd as usize),
+                    lclosures.get_mut(fd as usize),
+                ) else {
+                    return Err(fail);
+                };
+                collect_subr_refs_direct(
+                    prog,
+                    &charstrings,
+                    &gsubrs,
+                    ls,
+                    drop_hints,
+                    &mut gclosure,
+                    lc,
+                    &mut work,
+                );
+            }
+        }
+        SubrPrograms::Direct {
+            charstrings,
+            gsubrs,
+            lsubrs,
+        }
     };
 
-    if cache.is_some() || drop_hints {
-        let mut work = Vec::new();
-        for (i, (&(_, old), &fd)) in kept.iter().zip(&fds).enumerate() {
-            let (Some(ls), Some(lc)) = (lsubrs.get(fd as usize), lclosures.get_mut(fd as usize))
-            else {
-                return Err(fail);
-            };
-            collect_subr_refs_reloc(
-                &charstrings,
-                if cache.is_some() { old as usize } else { i },
-                &gsubrs,
-                ls,
-                drop_hints,
-                &mut gclosure,
-                lc,
-                &mut work,
-            );
-        }
-    }
     Ok(Subrs {
-        charstrings,
-        by_old_glyph: cache.is_some(),
-        gsubrs,
-        lsubrs,
+        programs,
         global_remap: closure_into_remap(gclosure),
         local_remaps: lclosures.into_iter().map(closure_into_remap).collect(),
         fds,
@@ -1794,78 +2162,139 @@ fn create(plan: &Plan, acc: &Acc<'_>, tag: Tag) -> Result<CffPlan, SubsetError> 
                 charstrings.push(acc.char_string(glyph));
             }
         } else {
-            let cs_bank: &RelocCffBank = &subrs.charstrings;
             let hinting = !drop_hints;
             let kept = &plan.glyphs.new_to_old;
-            let program = |i: usize, old: u32| {
-                if subrs.by_old_glyph { old as usize } else { i }
-            };
-            let cs_bytes = kept
-                .iter()
-                .enumerate()
-                .map(|(i, &(_, old))| cs_bank.max_encoded_len(program(i, old)))
-                .fold(num_glyphs as usize, usize::saturating_add);
-            charstrings.reserve_data(cs_bytes);
+            match &subrs.programs {
+                SubrPrograms::Cached {
+                    charstrings: cs_bank,
+                    gsubrs: gsubrs_bank,
+                    lsubrs: lsubrs_banks,
+                } => {
+                    let cs_bytes = kept
+                        .iter()
+                        .map(|&(_, old)| cs_bank.max_encoded_len(old as usize))
+                        .fold(num_glyphs as usize, usize::saturating_add);
+                    charstrings.reserve_data(cs_bytes);
 
-            // Programs written as they are and stored one after the other
-            // are copied together.
-            let mut run = 0..0usize;
-            let flush = |run: &mut core::ops::Range<usize>, out: &mut Vec<u8>| {
-                out.extend_from_slice(cs_bank.ir_bytes.get(run.clone()).unwrap_or(&[]));
-                *run = 0..0;
-            };
-            let mut last = 0u32;
-            for (i, (&(gid, old), &fd)) in kept.iter().zip(&subrs.fds).enumerate() {
-                if last < gid {
-                    flush(&mut run, &mut charstrings.data);
-                    charstrings.push_endchars(gid.saturating_sub(last));
-                }
-                last = gid.saturating_add(1);
-                let idx = program(i, old);
-                if let Some(range) = cs_bank.plain(idx, hinting) {
-                    charstrings.sizes.push(size32(range.len()));
-                    if run.end != range.start {
-                        flush(&mut run, &mut charstrings.data);
-                        run.start = range.start;
-                    }
-                    run.end = range.end;
-                    continue;
-                }
-                flush(&mut run, &mut charstrings.data);
-                let local_remap = subrs.local_remaps.get(fd as usize);
-                charstrings.push_with(|out| {
-                    cs_bank.encode(out, idx, &subrs.global_remap, local_remap, hinting);
-                });
-            }
-            flush(&mut run, &mut charstrings.data);
-            charstrings.push_endchars(num_glyphs.saturating_sub(last));
-            let encode_bank = |bank: &RelocCffBank, remap: &Remap, fd| {
-                let local_remap = subrs.local_remaps.get(fd as usize);
-                let programs = || remap.back.iter().map(|&old| bank.program(old));
-                let total_bytes: usize = programs()
-                    .flatten()
-                    .map(|idx| bank.max_encoded_len(idx))
-                    .sum();
-                let mut result = ProgramIndex::with_capacity(remap.back.len(), total_bytes);
-                for idx in programs() {
-                    result.push_with(|out| {
-                        if let Some(idx) = idx {
-                            bank.encode(out, idx, &subrs.global_remap, local_remap, hinting);
+                    // Programs written as they are and stored one after the other
+                    // are copied together.
+                    let mut run = 0..0usize;
+                    let flush = |run: &mut core::ops::Range<usize>, out: &mut Vec<u8>| {
+                        out.extend_from_slice(cs_bank.ir_bytes.get(run.clone()).unwrap_or(&[]));
+                        *run = 0..0;
+                    };
+                    let mut last = 0u32;
+                    for (&(gid, old), &fd) in kept.iter().zip(&subrs.fds) {
+                        if last < gid {
+                            flush(&mut run, &mut charstrings.data);
+                            charstrings.push_endchars(gid.saturating_sub(last));
                         }
-                    });
-                }
-                result
-            };
-            globalsubrs = encode_bank(&subrs.gsubrs, &subrs.global_remap, 0);
-            localsubrs = (0..fd_count)
-                .map(|fd| {
-                    let i = fd as usize;
-                    match (subrs.lsubrs.get(i), subrs.local_remaps.get(i)) {
-                        (Some(bank), Some(remap)) if fdmap.has(fd) => encode_bank(bank, remap, fd),
-                        _ => ProgramIndex::default(),
+                        last = gid.saturating_add(1);
+                        let idx = old as usize;
+                        if let Some(range) = cs_bank.plain(idx, hinting) {
+                            charstrings.sizes.push(size32(range.len()));
+                            if run.end != range.start {
+                                flush(&mut run, &mut charstrings.data);
+                                run.start = range.start;
+                            }
+                            run.end = range.end;
+                            continue;
+                        }
+                        flush(&mut run, &mut charstrings.data);
+                        let local_remap = subrs.local_remaps.get(fd as usize);
+                        charstrings.push_with(|out| {
+                            cs_bank.encode(out, idx, &subrs.global_remap, local_remap, hinting);
+                        });
                     }
-                })
-                .collect();
+                    flush(&mut run, &mut charstrings.data);
+                    charstrings.push_endchars(num_glyphs.saturating_sub(last));
+                    let encode_bank = |bank: &RelocCffBank, remap: &Remap, fd| {
+                        let local_remap = subrs.local_remaps.get(fd as usize);
+                        let programs = || remap.back.iter().map(|&old| bank.program(old));
+                        let total_bytes: usize = programs()
+                            .flatten()
+                            .map(|idx| bank.max_encoded_len(idx))
+                            .sum();
+                        let mut result = ProgramIndex::with_capacity(remap.back.len(), total_bytes);
+                        for idx in programs() {
+                            result.push_with(|out| {
+                                if let Some(idx) = idx {
+                                    bank.encode(
+                                        out,
+                                        idx,
+                                        &subrs.global_remap,
+                                        local_remap,
+                                        hinting,
+                                    );
+                                }
+                            });
+                        }
+                        result
+                    };
+                    globalsubrs = encode_bank(gsubrs_bank, &subrs.global_remap, 0);
+                    localsubrs = (0..fd_count)
+                        .map(|fd| {
+                            let i = fd as usize;
+                            match (lsubrs_banks.get(i), subrs.local_remaps.get(i)) {
+                                (Some(bank), Some(remap)) if fdmap.has(fd) => {
+                                    encode_bank(bank, remap, fd)
+                                }
+                                _ => ProgramIndex::default(),
+                            }
+                        })
+                        .collect();
+                }
+                SubrPrograms::Direct {
+                    charstrings: cs_direct,
+                    gsubrs: gsubrs_sparse,
+                    lsubrs: lsubrs_sparse,
+                } => {
+                    let cs_bytes = cs_direct
+                        .programs
+                        .iter()
+                        .map(|p| p.max_len as usize)
+                        .fold(num_glyphs as usize, usize::saturating_add);
+                    charstrings.reserve_data(cs_bytes);
+
+                    let mut last = 0u32;
+                    for (i, (&(gid, old), &fd)) in kept.iter().zip(&subrs.fds).enumerate() {
+                        if last < gid {
+                            charstrings.push_endchars(gid.saturating_sub(last));
+                        }
+                        last = gid.saturating_add(1);
+                        let src = acc.char_string(old);
+                        let local_remap = subrs.local_remaps.get(fd as usize);
+                        charstrings.push_with(|out| {
+                            cs_direct.encode_prog(i, src, out, &subrs.global_remap, local_remap);
+                        });
+                    }
+                    charstrings.push_endchars(num_glyphs.saturating_sub(last));
+                    globalsubrs = encode_sparse_bank(
+                        gsubrs_sparse,
+                        acc.gsubrs,
+                        &subrs.global_remap,
+                        &subrs.global_remap,
+                        subrs.local_remaps.first(),
+                        hinting,
+                    );
+                    localsubrs = (0..fd_count)
+                        .map(|fd| {
+                            let i = fd as usize;
+                            match (lsubrs_sparse.get(i), subrs.local_remaps.get(i)) {
+                                (Some(sparse), Some(remap)) if fdmap.has(fd) => encode_sparse_bank(
+                                    sparse,
+                                    acc.local_subrs(fd),
+                                    remap,
+                                    &subrs.global_remap,
+                                    Some(remap),
+                                    hinting,
+                                ),
+                                _ => ProgramIndex::default(),
+                            }
+                        })
+                        .collect();
+                }
+            }
         }
     }
 
@@ -2416,7 +2845,8 @@ mod subr_limit_tests {
         clippy::arithmetic_side_effects,
         clippy::cast_possible_truncation,
         clippy::cast_possible_wrap,
-        clippy::needless_range_loop
+        clippy::needless_range_loop,
+        clippy::field_reassign_with_default
     )]
 
     use super::*;
@@ -2469,9 +2899,9 @@ mod subr_limit_tests {
         p.values = toks
             .iter()
             .map(|&(op, start, end, hinting, subr_num)| cs::Tok {
-                op,
-                start,
-                end,
+                op: op as u16,
+                start: start as u32,
+                end: end as u32,
                 hinting,
                 subr_num,
             })
@@ -2496,7 +2926,7 @@ mod subr_limit_tests {
             if drop_hints && t.hinting {
                 continue;
             }
-            let (subrs, global_call) = match t.op {
+            let (subrs, global_call) = match u32::from(t.op) {
                 cs::CALLSUBR => (lsubrs, false),
                 cs::CALLGSUBR => (gsubrs, true),
                 _ => continue,
@@ -2920,6 +3350,138 @@ mod subr_limit_tests {
         ] {
             let (len, capacity) = (index.data.len(), index.data.capacity());
             assert!(len <= capacity && capacity <= len + spare);
+        }
+    }
+
+    #[test]
+    fn adr0424_i3_fd_range_cache_boundaries() {
+        let f3_bytes: Vec<u8> = vec![
+            3, 0, 4, // format 3, 4 ranges
+            0, 0, 0, // [0..3) -> 0
+            0, 3, 1, // [3..10) -> 1
+            0, 10, 2, // [10..12) -> 2
+            0, 12, 1, // [12..20) -> 1
+            0, 20, // sentinel
+        ];
+        let counts = FdSelectCounts {
+            fd_count: 3,
+            glyphs: 20,
+            face_glyphs: 20,
+        };
+        let mut sc = Sanitizer::unlimited(f3_bytes.len());
+        let src3 = HbFdSelect::sanitize(&f3_bytes, 0, Version::Cff, counts, &mut sc).unwrap();
+
+        let mut f0_bytes = vec![0u8];
+        for g in 0u8..20 {
+            f0_bytes.push(g % 3);
+        }
+        let mut sc0 = Sanitizer::unlimited(f0_bytes.len());
+        let src0 = HbFdSelect::sanitize(&f0_bytes, 0, Version::Cff, counts, &mut sc0).unwrap();
+
+        let f4_bytes: Vec<u8> = vec![
+            4, 0, 0, 0, 3, // format 4, 3 ranges
+            0, 0, 0, 0, 0, 0, // [0..5) -> 0
+            0, 0, 0, 5, 0, 2, // [5..14) -> 2
+            0, 0, 0, 14, 0, 1, // [14..20) -> 1
+            0, 0, 0, 20, // sentinel
+        ];
+        let mut sc4 = Sanitizer::unlimited(f4_bytes.len());
+        let src4 = HbFdSelect::sanitize(&f4_bytes, 0, Version::Cff2, counts, &mut sc4).unwrap();
+
+        // Check monotonic, boundary, tail, out-of-range, and backwards queries.
+        let queries = [
+            0, 1, 2, 3, 4, 9, 10, 11, 12, 15, 19, 20, 25, 13, 18, 2, 0, 12, 11, 19,
+        ];
+        for fd_select in [src3, src0, src4, HbFdSelect::null()] {
+            let mut cache = FdRangeCache::default();
+            for &g in &queries {
+                let expected = if g < 20 { fd_select.fd(g) } else { 0 };
+                assert_eq!(cache.fd_in(&fd_select, 20, g), expected, "gid={g}");
+            }
+        }
+    }
+
+    #[test]
+    fn adr0424_i1_i4_reloc_cff_bank_hinting_and_prefix_5b_parity() {
+        // Widths covering 1B, 2B, 3B, and 5B (16.16) encodings.
+        for width in [10.0, 300.0, 2000.0, 1.5, 20000.5] {
+            let mut expected_prefix = Vec::new();
+            cs::encode_num_cs(&mut expected_prefix, width);
+            let (arr, len) = cs::num_cs_bytes(width);
+            assert_eq!(&arr[..len], expected_prefix.as_slice());
+
+            let mut p = Parsed::default();
+            p.prefix = Some(width);
+            p.hint_dropped = true;
+            p.values = vec![
+                cs::Tok {
+                    start: 0,
+                    end: 4,
+                    subr_num: 0,
+                    op: cs::HSTEM as u16,
+                    hinting: true,
+                },
+                cs::Tok {
+                    start: 4,
+                    end: 5,
+                    subr_num: 0,
+                    op: cs::CALLSUBR as u16,
+                    hinting: false,
+                },
+                cs::Tok {
+                    start: 5,
+                    end: 8,
+                    subr_num: 0,
+                    op: cs::ENDCHAR as u16,
+                    hinting: false,
+                },
+            ];
+            p.has_calls = true;
+
+            let src = [149u8, 150, 1, 139, 10, 139, 139, 14];
+            let mut bank = RelocCffBank::with_capacity(1, src.len());
+            bank.push(&p, &src);
+            assert_eq!(
+                bank.prefixes[0].0[..bank.prefixes[0].1 as usize],
+                expected_prefix
+            );
+
+            let global_remap = Remap::new([0u32].into_iter(), 1);
+            let local_remap = Remap::new([0u32].into_iter(), 1);
+            for hinting in [false, true] {
+                let mut out_bank = Vec::new();
+                bank.encode(&mut out_bank, 0, &global_remap, Some(&local_remap), hinting);
+
+                let mut out_direct = Vec::new();
+                encode_parsed_prog(
+                    &p,
+                    &src,
+                    &mut out_direct,
+                    &global_remap,
+                    Some(&local_remap),
+                    hinting,
+                );
+                assert_eq!(out_bank, out_direct, "width={width}, hinting={hinting}");
+            }
+        }
+
+        // End-to-end CFF1 subset parity across Prepared/unprepared and NO_HINTING on/off
+        // with a 5-byte fixed width charstring and subroutines.
+        let g1 = vec![255u8, 0, 1, 0x80, 0, 149, 150, 1, 32, 10, 139, 139, 21, 14]; // width=1.5, hstem, callsubr 0, rmoveto, endchar
+        let l0 = vec![140u8, 139, 5, 11];
+        let sfnt = minimal_cff1_with_subrs(&[vec![14], g1], &[], &[l0]);
+        let font = Font::new(&sfnt, 0).unwrap();
+        let prep = crate::Prepared::new(&font);
+        for flags in [Flags::DEFAULT, Flags::NO_HINTING] {
+            let input = crate::Input::new()
+                .with_flags(flags)
+                .map_set(crate::SetKind::Glyphs, |s| s.add(1));
+            let direct = crate::subset(&font, &input).unwrap();
+            let prepared = crate::Plan::with_prepared(&font, &prep, &input)
+                .unwrap()
+                .execute(&font)
+                .unwrap();
+            assert_eq!(direct, prepared, "flags={flags:?}");
         }
     }
 }
