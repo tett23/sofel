@@ -1,9 +1,11 @@
 //! Applying `GPOS` subtables, and finishing attachments
-//! (`position_start`, `position_finish_offsets`).
+//! (`position_finish_offsets`).
 //!
 //! Ported from HarfBuzz 15.1.0 `src/OT/Layout/GPOS/`, and HarfRust
 //! 0.15.0 `src/ot/lookup/gpos.rs` and `src/ot/gpos/mod.rs`, MIT; see
 //! THIRD_PARTY_NOTICES.md.
+
+use core::cell::Cell;
 
 use sofel_font::read::gpos::{
     Anchor, AnchorMatrix, AnchorResult, MarkArray, PosSubtable, ValueFormat, ValueRecord,
@@ -13,6 +15,7 @@ use sofel_font::var::{HbF32, StoreKind};
 use sofel_geom::float::i32_to_f32;
 
 use super::apply::{ApplyContext, Match, Which, apply_chain_context, apply_context};
+use super::pair_cache::Kept;
 use crate::buffer::{Buffer, Pos, scratch};
 use crate::digest::Digest;
 use crate::direction::Direction;
@@ -231,7 +234,7 @@ fn get_anchor(
 }
 
 #[inline(always)]
-fn next_pair_pos<const TRACK_UNSAFE: bool>(
+pub(crate) fn next_pair_pos<const TRACK_UNSAFE: bool>(
     c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
     idx: usize,
 ) -> Option<usize> {
@@ -522,6 +525,15 @@ fn apply_pair_x_advance_only<const TRACK_UNSAFE: bool>(
         c.buffer.unsafe_to_concat(idx, pos.wrapping_add(1));
     }
     c.buffer.idx = pos;
+}
+
+/// Whether a pair subtable adds to the advance or the horizontal offset of
+/// the first glyph and does nothing else.
+pub(crate) fn is_simple_pair(sub_slice: &[u8]) -> bool {
+    const ONLY: u16 = ValueFormat::X_PLACEMENT | ValueFormat::X_ADVANCE;
+    matches!(be::u16_at(sub_slice, 0), Some(1 | 2))
+        && be::u16_at(sub_slice, 4).is_some_and(|f| f & !ONLY == 0)
+        && be::u16_at(sub_slice, 6) == Some(0)
 }
 
 /// Applies a subtable at the current glyph.
@@ -932,14 +944,7 @@ fn apply_attach_pos<'p, 'a, const TRACK_UNSAFE: bool>(
                 }
                 return false;
             }
-            let (id1, id2) = (c.buffer.soa.lig_id_at(idx), c.buffer.soa.lig_id_at(j));
-            let (comp1, comp2) = (c.buffer.soa.lig_comp_at(idx), c.buffer.soa.lig_comp_at(j));
-            let good = if id1 == id2 {
-                id1 == 0 || comp1 == comp2
-            } else {
-                (id1 > 0 && comp1 == 0) || (id2 > 0 && comp2 == 0)
-            };
-            if !good {
+            if !marks_go_together(c.buffer, idx, j) {
                 if TRACK_UNSAFE {
                     c.buffer
                         .unsafe_to_concat_from_outbuffer(j, idx.wrapping_add(1));
@@ -957,6 +962,78 @@ fn apply_attach_pos<'p, 'a, const TRACK_UNSAFE: bool>(
             mark_array_apply(c, marks, mark1_index, mark2_index, mark2s, *class_count, j)
         }
         _ => false,
+    }
+}
+
+/// The glyph that the current mark may go on.
+pub(super) enum MarkTarget {
+    /// No subtable finds one.
+    None,
+    /// It depends on the subtable.
+    Unclear,
+    At {
+        on: usize,
+        /// The component of a ligature the mark belongs to; 0 for the last.
+        component: u8,
+    },
+}
+
+/// Finds the glyph that a lookup of marks tries to put the current mark on,
+/// as [`apply_attach_pos`] does for each subtable.
+pub(super) fn mark_target(
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+    kind: Kept,
+) -> MarkTarget {
+    let idx = c.buffer.idx;
+    if kind == Kept::MarkMark {
+        c.iter_reset_fast(Which::Input, idx);
+        let props = c.lookup_props & !IGNORE_FLAGS;
+        c.iter_input.set_lookup_props(props);
+        if c.iter_prev(Which::Input).is_err() {
+            return MarkTarget::None;
+        }
+        let on = c.iter_input.idx;
+        return if c.buffer.soa.is_mark_at(on) && marks_go_together(c.buffer, idx, on) {
+            MarkTarget::At { on, component: 0 }
+        } else {
+            MarkTarget::None
+        };
+    }
+    // What a glyph out of a multiple substitution is depends on the
+    // subtable's coverage.
+    let unclear = Cell::new(false);
+    let before = (c.last_base, c.last_base_until);
+    let found = find_base::<false>(c, |b, i| {
+        if b.soa.multiplied_at(i) && b.soa.lig_comp_at(i) != 0 {
+            unclear.set(true);
+        }
+        true
+    });
+    if unclear.get() {
+        (c.last_base, c.last_base_until) = before;
+        return MarkTarget::Unclear;
+    }
+    let Some(on) = found else {
+        return MarkTarget::None;
+    };
+    let soa = &c.buffer.soa;
+    let id = soa.lig_id_at(on);
+    let component = if kind == Kept::MarkLig && id != 0 && id == soa.lig_id_at(idx) {
+        soa.lig_comp_at(idx)
+    } else {
+        0
+    };
+    MarkTarget::At { on, component }
+}
+
+/// Whether two marks are on the same base or component.
+fn marks_go_together(b: &Buffer, mark: usize, on: usize) -> bool {
+    let (id1, id2) = (b.soa.lig_id_at(mark), b.soa.lig_id_at(on));
+    let (comp1, comp2) = (b.soa.lig_comp_at(mark), b.soa.lig_comp_at(on));
+    if id1 == id2 {
+        id1 == 0 || comp1 == comp2
+    } else {
+        (id1 > 0 && comp1 == 0) || (id2 > 0 && comp2 == 0)
     }
 }
 
@@ -1110,6 +1187,28 @@ fn apply_mark_attachment(
     c.buffer.unsafe_to_break(glyph_pos, idx.wrapping_add(1));
     let (mark_x, mark_y) = get_anchor(c, mark_anchor);
     let (base_x, base_y) = get_anchor(c, glyph_anchor);
+    let offset = (round_to_i32(base_x - mark_x), round_to_i32(base_y - mark_y));
+    c.mark_offset = Some(offset);
+    place_mark(c, glyph_pos, offset);
+}
+
+/// Attaches the current mark to the glyph at `glyph_pos`, `offset` from it.
+pub(super) fn attach_mark(
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+    glyph_pos: usize,
+    offset: (i32, i32),
+) {
+    let idx = c.buffer.idx;
+    c.buffer.unsafe_to_break(glyph_pos, idx.wrapping_add(1));
+    place_mark(c, glyph_pos, offset);
+}
+
+fn place_mark(
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+    glyph_pos: usize,
+    (x, y): (i32, i32),
+) {
+    let idx = c.buffer.idx;
     let direction = c.buffer.direction;
     let len = c.buffer.len;
     let base_offset = resolve_cross_offset(c.buffer.pos.range(0, len), glyph_pos, direction, false);
@@ -1121,8 +1220,8 @@ fn apply_mark_attachment(
         Ok(ch) => {
             mark.attach_chain = ch;
             mark.attach_type = ATTACH_TYPE_MARK;
-            mark.x_offset = round_to_i32(base_x - mark_x);
-            mark.y_offset = round_to_i32(base_y - mark_y);
+            mark.x_offset = x;
+            mark.y_offset = y;
             if direction.is_horizontal() {
                 mark.y_offset = mark.y_offset.saturating_add(base_offset);
             } else {
@@ -1267,14 +1366,6 @@ fn apply_cursive(
         p.attach_chain = 0;
     }
     c.buffer.idx = j.wrapping_add(1);
-}
-
-/// `GPOS::position_start`.
-pub(crate) fn position_start(buffer: &mut Buffer) {
-    for p in buffer.positions_mut() {
-        p.attach_chain = 0;
-        p.attach_type = 0;
-    }
 }
 
 /// `propagate_attachment_offsets`.

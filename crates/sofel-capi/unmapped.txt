@@ -393,3 +393,4 @@ sofel_bitmap::BitmapTables::new Pre-parsed bitmap table handle for Rust callers 
 sofel_bitmap::BitmapTables::draw Draws a bitmap glyph from pre-parsed bitmap tables for Rust callers (root ADR 0401); C uses sofel_bitmap_draw.
 sofel_font::GlyphScratch::clear Resets reusable glyph variation scratch capacity for Rust callers (root ADR 0253).
 sofel_raster::unpremultiply_bgra_to_rgba_into Zero-allocation BGRA-to-RGBA unpremultiply into caller slice for Rust callers (root ADR 0253); C returns newly allocated buffers.
+sofel_font::var::Instance::advances Batch horizontal advance helper for sofel-shape; C queries advances through sofel_font_h_advance or shaping (root ADR 0408).

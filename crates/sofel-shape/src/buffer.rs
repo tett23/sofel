@@ -35,8 +35,13 @@ use crate::glyph::{GlyphFlags, GlyphInfo, GlyphPosition};
 use crate::layout::apply::ClassCache;
 use crate::layout::chain_rules::PreparedChainRules;
 use crate::layout::context_index;
+use crate::layout::glyph_lookups::{Candidates, GlyphLookups};
+use crate::layout::pair_cache::PairCache;
 use crate::layout::pair_index::{self, ClassValues, CoverageBits, CoverageMap, PairIndex};
+use crate::layout::rules::Rules;
+use crate::layout::skip_links::SkipLinks;
 use crate::layout::{Gdef, MarkSetPages};
+use crate::normalize::NominalGlyphCache;
 use crate::unicode;
 use crate::utf::{self, Utf};
 
@@ -471,6 +476,42 @@ pub(crate) struct ColdInfo {
     pub(crate) shaper_aux: u8,
 }
 
+/// The longest slice rotated in place item by item, and the most steps:
+/// what reordering in a syllable needs, for less than a call to `memmove`.
+const SHORT_ROTATION: (usize, usize) = (16, 2);
+
+/// `<[T]>::rotate_right`, fast for a short slice.
+#[inline]
+fn rotate_right<T: Copy>(s: &mut [T], k: usize) {
+    if s.len() > SHORT_ROTATION.0 || k > SHORT_ROTATION.1 {
+        s.rotate_right(k);
+        return;
+    }
+    for _ in 0..k {
+        let Some(&last) = s.last() else { return };
+        let mut carry = last;
+        for item in s.iter_mut() {
+            core::mem::swap(item, &mut carry);
+        }
+    }
+}
+
+/// `<[T]>::rotate_left`, fast for a short slice.
+#[inline]
+fn rotate_left<T: Copy>(s: &mut [T], k: usize) {
+    if s.len() > SHORT_ROTATION.0 || k > SHORT_ROTATION.1 {
+        s.rotate_left(k);
+        return;
+    }
+    for _ in 0..k {
+        let Some(&first) = s.first() else { return };
+        let mut carry = first;
+        for item in s.iter_mut().rev() {
+            core::mem::swap(item, &mut carry);
+        }
+    }
+}
+
 /// Structure-of-Arrays working columns for the shaping buffer (ADR 0256).
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub(crate) struct SoaColumns {
@@ -493,14 +534,26 @@ impl SoaColumns {
         self.codepoints.len()
     }
 
-    pub(crate) fn clear(&mut self) {
-        self.codepoints.clear();
-        self.masks.clear();
-        self.glyph_props.clear();
-        self.unicode_props.clear();
-        self.syllables.clear();
-        self.clusters.clear();
-        self.cold.clear();
+    /// Makes the columns hold at least `len` items.
+    pub(crate) fn grow(&mut self, len: usize) {
+        if self.codepoints.len() < len {
+            self.resize(len);
+        }
+    }
+
+    /// Empties items `start..end`, except for their characters and
+    /// clusters.
+    fn wipe(&mut self, start: usize, end: usize) {
+        fn zero<T: Default + Copy>(v: &mut [T], start: usize, end: usize) {
+            if let Some(v) = v.get_mut(start..end) {
+                v.fill(T::default());
+            }
+        }
+        zero(&mut self.masks, start, end);
+        zero(&mut self.glyph_props, start, end);
+        zero(&mut self.unicode_props, start, end);
+        zero(&mut self.syllables, start, end);
+        zero(&mut self.cold, start, end);
     }
 
     pub(crate) fn resize(&mut self, new_len: usize) {
@@ -704,19 +757,19 @@ impl SoaColumns {
         }
         for v in [&mut self.codepoints, &mut self.masks, &mut self.clusters] {
             if let Some(s) = v.get_mut(start..end) {
-                s.rotate_left(k);
+                rotate_left(s, k);
             }
         }
         for v in [&mut self.glyph_props, &mut self.unicode_props] {
             if let Some(s) = v.get_mut(start..end) {
-                s.rotate_left(k);
+                rotate_left(s, k);
             }
         }
         if let Some(s) = self.syllables.get_mut(start..end) {
-            s.rotate_left(k);
+            rotate_left(s, k);
         }
         if let Some(s) = self.cold.get_mut(start..end) {
-            s.rotate_left(k);
+            rotate_left(s, k);
         }
     }
 
@@ -727,19 +780,19 @@ impl SoaColumns {
         }
         for v in [&mut self.codepoints, &mut self.masks, &mut self.clusters] {
             if let Some(s) = v.get_mut(start..end) {
-                s.rotate_right(k);
+                rotate_right(s, k);
             }
         }
         for v in [&mut self.glyph_props, &mut self.unicode_props] {
             if let Some(s) = v.get_mut(start..end) {
-                s.rotate_right(k);
+                rotate_right(s, k);
             }
         }
         if let Some(s) = self.syllables.get_mut(start..end) {
-            s.rotate_right(k);
+            rotate_right(s, k);
         }
         if let Some(s) = self.cold.get_mut(start..end) {
-            s.rotate_right(k);
+            rotate_right(s, k);
         }
     }
 
@@ -1221,11 +1274,29 @@ pub(crate) struct LazyLayoutCache {
     layout_serial: u64,
     cmap_serial: u64,
     pub(crate) ascii_cmap: [u32; 128],
+    /// Whether the tables that a single short run does not repay are used.
+    pub(crate) warm: bool,
+    /// The nominal glyphs of the other characters.
+    wide_cmap: Option<Box<NominalGlyphCache>>,
     pub(crate) gdef_var_coords: Vec<i32>,
     pub(crate) gdef_var_keys: Vec<u64>,
     pub(crate) gdef_var_vals: Vec<f32>,
     pub(crate) gdef_glyph_classes: Option<Option<ClassValues>>,
     pub(crate) gdef_mark_attach: Option<Option<ClassValues>>,
+    /// Which lookups can start at each glyph, for `GSUB` and `GPOS`.
+    pub(crate) glyph_lookups: [GlyphLookups; 2],
+    /// The lookups that can start at some glyph of the buffer, for the
+    /// table being applied; empty when the bits are not used.
+    pub(crate) present: Vec<u64>,
+    /// The bits of one word of lookups for each glyph of the buffer, as it
+    /// was when they were read, and that word (`usize::MAX` for none).
+    pub(crate) column: Vec<u64>,
+    pub(crate) column_word: usize,
+    /// The bits of the glyph being filled.
+    pub(crate) row: Vec<u64>,
+    pub(crate) candidates: Candidates,
+    pub(crate) rules: Rules,
+    pub(crate) pairs: PairCache,
     pub(crate) gsub: Vec<Option<LazyLookupEntry>>,
     pub(crate) gpos: Vec<Option<LazyLookupEntry>>,
     pub(crate) subtables: Vec<LazySubtableCache>,
@@ -1258,11 +1329,21 @@ impl LazyLayoutCache {
             layout_serial: 0,
             cmap_serial: 0,
             ascii_cmap: [u32::MAX; 128],
+            warm: false,
+            wide_cmap: None,
             gdef_var_coords: Vec::new(),
             gdef_var_keys: Vec::new(),
             gdef_var_vals: Vec::new(),
             gdef_glyph_classes: None,
             gdef_mark_attach: None,
+            glyph_lookups: Default::default(),
+            present: Vec::new(),
+            column: Vec::new(),
+            column_word: usize::MAX,
+            row: Vec::new(),
+            candidates: Candidates::default(),
+            rules: Rules::default(),
+            pairs: PairCache::default(),
             gsub: Vec::new(),
             gpos: Vec::new(),
             subtables: Vec::new(),
@@ -1293,7 +1374,34 @@ impl LazyLayoutCache {
             }
             self.cmap_serial = font_serial;
             self.ascii_cmap.fill(u32::MAX);
+            if let Some(c) = &mut self.wide_cmap {
+                c.clear();
+            }
         }
+    }
+
+    /// The nominal glyph of `cp` in the font of the last [`Self::sync_cmap`].
+    #[inline]
+    pub(crate) fn nominal_glyph(
+        &mut self,
+        cp: u32,
+        lookup: impl FnOnce(u32) -> Option<u32>,
+    ) -> Option<u32> {
+        let Some(slot) = self.ascii_cmap.get_mut(cp as usize) else {
+            return self
+                .wide_cmap
+                .get_or_insert_with(|| Box::new(NominalGlyphCache::new()))
+                .get_or_insert_with(cp, lookup);
+        };
+        if *slot < ASCII_CMAP_MISS {
+            return Some(*slot);
+        }
+        if *slot == ASCII_CMAP_MISS {
+            return None;
+        }
+        let glyph = lookup(cp);
+        *slot = glyph.unwrap_or(ASCII_CMAP_MISS);
+        glyph
     }
 
     #[inline]
@@ -1404,6 +1512,14 @@ impl LazyLayoutCache {
     }
 
     fn reset_tables(&mut self) {
+        for g in &mut self.glyph_lookups {
+            g.clear();
+        }
+        self.present.clear();
+        self.column_word = usize::MAX;
+        self.candidates.clear();
+        self.rules.clear();
+        self.pairs.clear();
         self.gsub.clear();
         self.gpos.clear();
         self.subtables.clear();
@@ -1851,6 +1967,9 @@ pub(crate) struct Buffer {
     pub(crate) len: usize,
     pub(crate) out_len: usize,
 
+    /// How many items the buffer has room for (`allocated`). The arrays may
+    /// be longer, from the text before.
+    pub(crate) room: usize,
     pub(crate) soa: SoaColumns,
     /// The output columns while separate from `soa`.
     pub(crate) out_soa: SoaColumns,
@@ -1871,6 +1990,13 @@ pub(crate) struct Buffer {
     pub(crate) max_ops: i32,
     /// The digest of the glyphs in the buffer (`digest`).
     pub(crate) digest: Digest,
+    /// Where walks over ignored glyphs ended, for the lookup being applied.
+    pub(crate) skip_links: SkipLinks,
+    /// Set by `unsafe_to_break`, for who wants to know whether it ran.
+    pub(crate) broke: bool,
+    /// The glyphs at the end of the buffer that were never output since the
+    /// lookup began.
+    pub(crate) clean_tail: usize,
 }
 
 impl Default for Buffer {
@@ -1899,6 +2025,7 @@ impl Buffer {
             idx: 0,
             len: 0,
             out_len: 0,
+            room: 0,
             soa: SoaColumns::new(),
             out_soa: SoaColumns::new(),
             pos: Items::new(),
@@ -1914,6 +2041,9 @@ impl Buffer {
             max_len: MAX_LEN_DEFAULT,
             max_ops: MAX_OPS_DEFAULT,
             digest: Digest::default(),
+            skip_links: SkipLinks::default(),
+            broke: false,
+            clean_tail: 0,
         }
     }
 
@@ -1928,9 +2058,7 @@ impl Buffer {
         self.idx = 0;
         self.len = 0;
         self.out_len = 0;
-        self.soa.clear();
-        self.out_soa.clear();
-        self.pos.v.clear();
+        self.room = 0;
         self.recycled_infos.clear();
         self.recycled_positions.clear();
         self.context = [[0; CONTEXT_LENGTH]; 2];
@@ -2040,6 +2168,7 @@ impl Buffer {
         let at = self.len;
         self.soa.set_codepoint_at(at, codepoint);
         self.soa.set_cluster_val_at(at, cluster);
+        self.soa.wipe(at, at.wrapping_add(1));
         self.len = at.wrapping_add(1);
     }
 
@@ -2090,13 +2219,34 @@ impl Buffer {
         }
         let end = item_offset.wrapping_add(item_len);
         let mut next = item_offset;
+        let first = self.len;
         while next < end {
-            let Some((u, n)) = text.get(next..end).and_then(|t| U::next(t, replacement)) else {
+            // As many as fit without growing; `ensure` keeps one item free.
+            let at = self.len;
+            let most = self.room.saturating_sub(1).max(at);
+            let (Some(cps), Some(clusters)) = (
+                self.soa.codepoints.get_mut(at..most),
+                self.soa.clusters.get_mut(at..most),
+            ) else {
                 break;
             };
-            self.add(u, u32::try_from(next).unwrap_or(u32::MAX));
-            next = next.wrapping_add(n);
+            let mut n_added = 0usize;
+            for (cp, cluster) in cps.iter_mut().zip(clusters) {
+                let Some((u, n)) = text.get(next..end).and_then(|t| U::next(t, replacement)) else {
+                    break;
+                };
+                *cp = u;
+                *cluster = u32::try_from(next).unwrap_or(u32::MAX);
+                n_added = n_added.wrapping_add(1);
+                next = next.wrapping_add(n);
+            }
+            self.len = at.wrapping_add(n_added);
+            if next < end && !self.ensure(self.len.wrapping_add(1)) {
+                // Nothing more fits; the rest is read for the context.
+                next = end;
+            }
         }
+        self.soa.wipe(first, self.len);
         self.context_len[1] = 0;
         while next < text_len && self.context_len[1] < CONTEXT_LENGTH {
             let Some((u, n)) = text.get(next..).and_then(|t| U::next(t, replacement)) else {
@@ -2114,7 +2264,7 @@ impl Buffer {
     /// `ensure`: room for `size` items.
     #[must_use]
     pub(crate) fn ensure(&mut self, size: usize) -> bool {
-        if size == 0 || size < self.soa.len() {
+        if size == 0 || size < self.room {
             return true;
         }
         self.enlarge(size)
@@ -2131,14 +2281,17 @@ impl Buffer {
         if !self.successful {
             return false;
         }
-        let mut allocated = self.soa.len();
+        let mut allocated = self.room;
         while size >= allocated {
             allocated = allocated.saturating_add((allocated >> 1).saturating_add(32));
         }
-        self.soa.resize(allocated);
-        self.pos.v.resize(allocated, Pos::default());
+        self.room = allocated;
+        self.soa.grow(allocated);
+        if self.pos.v.len() < allocated {
+            self.pos.v.resize(allocated, Pos::default());
+        }
         if self.have_separate_output {
-            self.out_soa.resize(allocated);
+            self.out_soa.grow(allocated);
         }
         true
     }
@@ -2153,9 +2306,7 @@ impl Buffer {
             && self.out_len.wrapping_add(num_out) > self.idx.wrapping_add(num_in)
         {
             self.have_separate_output = true;
-            let n = self.soa.len();
-            self.out_soa.clear();
-            self.out_soa.resize(n);
+            self.out_soa.grow(self.room);
             let out_len = self.out_len;
             self.out_soa.copy_from(&self.soa, 0, 0, out_len);
         }
@@ -2175,7 +2326,7 @@ impl Buffer {
         }
         let (idx, len) = (self.idx, self.len);
         let end = len.wrapping_add(count);
-        if idx <= len && end <= self.soa.len() {
+        if idx <= len && end <= self.room {
             self.soa.copy_within(idx, len, idx.wrapping_add(count));
         }
         if idx.wrapping_add(count) > len {
@@ -2183,6 +2334,7 @@ impl Buffer {
         }
         self.len = end;
         self.idx = idx.wrapping_add(count);
+        self.skip_links.forget_all_fore();
         true
     }
 
@@ -2199,6 +2351,7 @@ impl Buffer {
         self.idx = 0;
         self.out_len = 0;
         self.have_separate_output = false;
+        self.skip_links.reset();
     }
 
     /// `clear_positions`.
@@ -2216,6 +2369,7 @@ impl Buffer {
     /// `sync`.
     pub(crate) fn sync(&mut self) -> bool {
         let ok = self.successful && self.next_glyphs(self.len.wrapping_sub(self.idx));
+        self.skip_links.reset();
         if ok {
             if self.have_separate_output {
                 core::mem::swap(&mut self.soa, &mut self.out_soa);
@@ -2369,9 +2523,13 @@ impl Buffer {
                 self.successful = false;
                 return false;
             }
+            self.clean_tail = self.clean_tail.min(self.len.saturating_sub(self.idx));
             self.idx = self.idx.wrapping_sub(count);
             self.out_len = self.out_len.wrapping_sub(count);
             self.copy_from_out(self.out_len, self.idx, count);
+            self.skip_links.forget_back(self.out_len);
+            self.skip_links
+                .forget_fore(self.idx, self.idx.wrapping_add(count));
         }
         true
     }
@@ -2962,6 +3120,7 @@ impl Buffer {
 
     /// `unsafe_to_break`.
     pub(crate) fn unsafe_to_break(&mut self, start: usize, end: usize) {
+        self.broke = true;
         self.set_glyph_flags(
             GlyphFlags::UNSAFE_TO_BREAK.0 | GlyphFlags::UNSAFE_TO_CONCAT.0,
             start,
@@ -3099,13 +3258,15 @@ pub(crate) const MAX_SYLLABLE_LENGTH: usize = 64;
 /// buffer.
 #[derive(Clone, Debug, Default)]
 pub struct UnicodeBuffer {
-    pub(crate) buf: Buffer,
+    pub(crate) buf: Box<Buffer>,
 }
 
 impl UnicodeBuffer {
     /// An empty buffer with the default settings (`hb_buffer_create`).
     pub fn new() -> UnicodeBuffer {
-        UnicodeBuffer { buf: Buffer::new() }
+        UnicodeBuffer {
+            buf: Box::new(Buffer::new()),
+        }
     }
 
     /// Removes the characters and the context, keeping the settings
@@ -3369,7 +3530,7 @@ pub struct GlyphBuffer {
     pub(crate) positions: Vec<GlyphPosition>,
     pub(crate) direction: Direction,
     /// The working buffer, emptied, kept for [`GlyphBuffer::into_unicode`].
-    pub(crate) spare: Buffer,
+    pub(crate) spare: Box<Buffer>,
 }
 
 impl GlyphBuffer {
@@ -3513,7 +3674,24 @@ fn stable_sort(infos: &mut [GlyphInfo], pos: &mut [GlyphPosition]) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Info, Pos};
+    use super::{Info, Pos, Vec, rotate_left, rotate_right};
+
+    #[test]
+    fn adr0408_i1_short_rotations_are_those_of_slices() {
+        for len in 1..20usize {
+            for k in 0..=len.min(3) {
+                let items: Vec<usize> = (0..len).collect();
+                let (mut a, mut b) = (items.clone(), items.clone());
+                rotate_right(&mut a, k);
+                b.rotate_right(k);
+                assert_eq!(a, b);
+                let (mut a, mut b) = (items.clone(), items);
+                rotate_left(&mut a, k);
+                b.rotate_left(k);
+                assert_eq!(a, b);
+            }
+        }
+    }
 
     /// The measured sizes (ADR 0020, データ構造): HarfBuzz's 20 bytes plus
     /// the normalizer's glyph index, which HarfBuzz overlays on

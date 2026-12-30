@@ -547,7 +547,7 @@ impl<'a> StateTable<'a> {
                             if is_mark {
                                 buffer.unsafe_to_break(first, idx.saturating_add(1).min(len));
                             }
-                            if slot < buffer.soa.len() {
+                            if slot < buffer.room {
                                 replace(&mut buffer.soa, slot, glyph);
                                 mutated_current |= slot == idx;
                             }

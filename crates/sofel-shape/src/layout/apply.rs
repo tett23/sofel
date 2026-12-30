@@ -16,13 +16,18 @@ use sofel_font::read::GlyphId;
 use sofel_font::read::gpos::{self as gpos_view, PosSubtable};
 use sofel_font::read::gsub::{self as gsub_view, SubstSubtable};
 use sofel_font::read::layout::{
-    ChainRule, ChainRuleSets, ChainedSequenceContext, ClassDef, CoverageArray, GlyphArray, Lookup,
-    LookupRecords, Rule, RuleSets, SequenceContext, lookup_flag,
+    ChainRule, ChainRuleSets, ChainedSequenceContext, ClassDef, Coverage, CoverageArray,
+    GlyphArray, Lookup, LookupRecords, Rule, RuleSets, SequenceContext, lookup_flag,
 };
 
 use super::chain_rules::{CompiledSetView, FlatChainRule};
 use super::context_index::ContextSubtableId;
+use super::glyph_lookups::{Candidate, CandidateKind, position};
+use super::gpos::MarkTarget;
+use super::pair_cache::{self, Kept, MarkResult, PairResult};
 use super::pair_index::{CoverageMap, PairIndex};
+use super::rules::{self, Side, Subtable, UnitKind};
+use super::skip_links::SkipLinks;
 use super::{
     GPOS, GSUB, compute_pos_digest_second, compute_subst_digest_second, pos_coverage,
     subst_coverage,
@@ -284,6 +289,32 @@ fn check_glyph_property_soa(
     true
 }
 
+/// `check_glyph_property_soa` that does not build mark set pages.
+#[inline(always)]
+fn check_glyph_property_soa_ready(
+    plan: &ShapePlan<'_>,
+    lc: &LazyLayoutCache,
+    cp: u32,
+    glyph_props: u16,
+    match_props: u32,
+) -> bool {
+    if u32::from(glyph_props) & match_props & IGNORE_FLAGS != 0 {
+        return false;
+    }
+    if glyph_props & gprops::MARK == 0 {
+        return true;
+    }
+    if match_props & u32::from(lookup_flag::USE_MARK_FILTERING_SET) != 0 {
+        let set = match_props >> 16;
+        return lc
+            .mark_pages
+            .covers_prepared(set as usize, cp)
+            .unwrap_or_else(|| plan.layout.gdef.mark_set_covers(set, cp));
+    }
+    let mat = u32::from(lookup_flag::MARK_ATTACHMENT_TYPE_MASK);
+    match_props & mat == 0 || match_props & mat == u32::from(glyph_props) & mat
+}
+
 #[inline(always)]
 fn is_default_ignorable_soa(uprops_val: u16, glyph_props: u16) -> bool {
     (uprops_val & uprops::IGNORABLE != 0) && (glyph_props & gprops::SUBSTITUTED == 0)
@@ -303,12 +334,31 @@ fn may_skip_soa(
     soa: &SoaColumns,
     at: usize,
 ) -> Skip {
-    let cp = soa.codepoints.get(at).copied().unwrap_or(0);
-    let gp = soa.glyph_props.get(at).copied().unwrap_or(0);
-    if !check_glyph_property_soa(plan, lazy_cache, cp, gp, it.lookup_props) {
+    if !kept_soa(plan, lazy_cache, it.lookup_props, soa, at) {
         return Skip::Yes;
     }
+    may_skip_kept(has_default_ignorables, it, soa, at)
+}
+
+/// Whether the lookup flags keep the glyph at `at`.
+#[inline(always)]
+fn kept_soa(
+    plan: &ShapePlan<'_>,
+    lazy_cache: Option<&mut LazyLayoutCache>,
+    props: u32,
+    soa: &SoaColumns,
+    at: usize,
+) -> bool {
+    let gp = soa.glyph_props.get(at).copied().unwrap_or(0);
+    let cp = soa.codepoints.get(at).copied().unwrap_or(0);
+    check_glyph_property_soa(plan, lazy_cache, cp, gp, props)
+}
+
+/// `may_skip` of a glyph the lookup flags keep.
+#[inline(always)]
+fn may_skip_kept(has_default_ignorables: bool, it: &Iter<'_>, soa: &SoaColumns, at: usize) -> Skip {
     if has_default_ignorables {
+        let gp = soa.glyph_props.get(at).copied().unwrap_or(0);
         let up = soa.unicode_props.get(at).copied().unwrap_or(0);
         if is_default_ignorable_soa(up, gp) {
             let zwnj_ok = it.ignore_zwnj
@@ -326,26 +376,17 @@ fn may_skip_soa(
     Skip::No
 }
 
+/// The match of a glyph the lookup flags keep.
 #[inline(always)]
-fn iter_match_soa(
+fn iter_match_kept(
     plan: &ShapePlan<'_>,
-    mut lazy_cache: Option<&mut LazyLayoutCache>,
+    lazy_cache: Option<&mut LazyLayoutCache>,
     has_default_ignorables: bool,
     it: &Iter<'_>,
     soa: &SoaColumns,
     at: usize,
 ) -> Match {
-    let skip = may_skip_soa(
-        plan,
-        lazy_cache.as_deref_mut(),
-        has_default_ignorables,
-        it,
-        soa,
-        at,
-    );
-    if skip == Skip::Yes {
-        return Match::Skip;
-    }
+    let skip = may_skip_kept(has_default_ignorables, it, soa, at);
     let mask = soa.masks.get(at).copied().unwrap_or(0);
     let cp = soa.codepoints.get(at).copied().unwrap_or(0);
     let m = if mask & it.mask == 0
@@ -398,6 +439,13 @@ pub(crate) struct ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
     pub(crate) random: bool,
     pub(crate) last_base: Option<usize>,
     pub(crate) last_base_until: usize,
+    /// The offset of the last mark attached, before that of a cursive run.
+    pub(crate) mark_offset: Option<(i32, i32)>,
+    /// The subtable whose rules were tried last, and how they name glyphs.
+    rule_match: Option<(usize, RuleMatch<'a>)>,
+    /// The subtable read last for a unit that is a whole subtable, with where
+    /// the subtables of its lookup start.
+    parsed: (usize, LazyParsedSub<'a>),
     pub(crate) iter_input: Iter<'p>,
     pub(crate) iter_context: Iter<'p>,
 }
@@ -428,6 +476,9 @@ impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
             random: false,
             last_base: None,
             last_base_until: 0,
+            mark_offset: None,
+            rule_match: None,
+            parsed: (0, LazyParsedSub::None),
             iter_input: Iter::empty(),
             iter_context: Iter::empty(),
         };
@@ -559,7 +610,16 @@ impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
             Which::Input => &self.iter_input,
             Which::Context => &self.iter_context,
         };
-        iter_match_soa(
+        if !kept_soa(
+            self.plan,
+            self.buffer.lazy_cache.as_deref_mut(),
+            it.lookup_props,
+            &self.buffer.soa,
+            at,
+        ) {
+            return Match::Skip;
+        }
+        iter_match_kept(
             self.plan,
             self.buffer.lazy_cache.as_deref_mut(),
             has_di,
@@ -682,6 +742,7 @@ impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
             self.buffer.lazy_cache.as_deref_mut(),
             has_di,
             &self.buffer.soa,
+            &mut self.buffer.skip_links,
         )
     }
 
@@ -740,9 +801,22 @@ impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
                 return Err(prev.max(1).wrapping_sub(1));
             }
         }
+        let props = it.lookup_props;
         while it.idx > 0 {
             it.idx = it.idx.wrapping_sub(1);
-            match iter_match_soa(
+            if props != 0 {
+                let (plan, lazy) = (self.plan, &mut self.buffer.lazy_cache);
+                match self.buffer.skip_links.back(props, it.idx, |at| {
+                    kept_soa(plan, lazy.as_deref_mut(), props, out_soa, at)
+                }) {
+                    Some(at) => it.idx = at,
+                    None => {
+                        it.idx = 0;
+                        break;
+                    }
+                }
+            }
+            match iter_match_kept(
                 self.plan,
                 self.buffer.lazy_cache.as_deref_mut(),
                 has_di,
@@ -779,6 +853,11 @@ impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
         } else {
             0
         };
+        if let Some(lc) = self.buffer.lazy_cache.as_deref_mut()
+            && !lc.present.is_empty()
+        {
+            note_glyph(self.plan, lc, self.table, glyph);
+        }
         let at = self.buffer.idx;
         let mut props =
             self.buffer.soa.glyph_props.get(at).copied().unwrap_or(0) | gprops::SUBSTITUTED;
@@ -812,6 +891,7 @@ impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
         if let Some(cp) = self.buffer.soa.codepoints.get_mut(at) {
             *cp = glyph;
         }
+        self.buffer.skip_links.forget_fore(at, at.wrapping_add(1));
     }
     /// `replace_glyph_with_ligature`.
     pub(crate) fn replace_glyph_with_ligature(&mut self, glyph: u32, class_guess: u16) {
@@ -963,10 +1043,23 @@ fn iter_next_slow(
     mut lazy_cache: Option<&mut LazyLayoutCache>,
     has_default_ignorables: bool,
     soa: &SoaColumns,
+    links: &mut SkipLinks,
 ) -> Result<(), usize> {
+    let props = it.lookup_props;
     while it.end > 0 && it.idx < it.end.wrapping_sub(1) {
         it.idx = it.idx.wrapping_add(1);
-        match iter_match_soa(
+        if props != 0 {
+            match links.fore(props, it.idx, it.end, |at| {
+                kept_soa(plan, lazy_cache.as_deref_mut(), props, soa, at)
+            }) {
+                Some(at) => it.idx = at,
+                None => {
+                    it.idx = it.end.wrapping_sub(1);
+                    break;
+                }
+            }
+        }
+        match iter_match_kept(
             plan,
             lazy_cache.as_deref_mut(),
             has_default_ignorables,
@@ -1009,6 +1102,9 @@ fn slice_off_len(base: Option<&[u8]>, slice: &[u8]) -> (u32, u32) {
     .unwrap_or((0, 0))
 }
 
+/// The subtables room is made for before they are read.
+const MAX_SUBTABLES_AT_ONCE: usize = 1024;
+
 #[cold]
 #[inline(never)]
 fn build_lazy_gsub_entry<'a>(
@@ -1039,6 +1135,8 @@ fn build_lazy_gsub_entry<'a>(
     let sub_start = u32::try_from(lc.subtables.len()).unwrap_or(0);
     let mut digest = Digest::default();
     let mut sub_count = 0u32;
+    lc.subtables
+        .reserve(lookup.num_subtables().min(MAX_SUBTABLES_AT_ONCE));
     for k in 0..lookup.num_subtables() {
         let Ok((eff_type, sub_slice)) = gsub_view::unwrapped_subtable(&lookup, k) else {
             continue;
@@ -1104,6 +1202,8 @@ fn build_lazy_gpos_entry<'a>(plan: &ShapePlan<'a>, lc: &mut LazyLayoutCache, ind
     let mut digest = Digest::default();
     let raw_bytes = plan.layout.gpos.raw_bytes;
     let mut sub_count = 0u32;
+    lc.subtables
+        .reserve(lookup.num_subtables().min(MAX_SUBTABLES_AT_ONCE));
     for k in 0..lookup.num_subtables() {
         let Ok((eff_type, sub_slice)) = gpos_view::unwrapped_subtable(&lookup, k) else {
             continue;
@@ -1162,7 +1262,7 @@ fn ensure_lazy_lookup_accel<'l, 'a>(
             entry.sub_len as usize,
         )
     };
-    if accel_built {
+    if accel_built || !lc.warm {
         return if table_kind == GSUB {
             lc.gsub.get(index).and_then(Option::as_ref)
         } else {
@@ -1383,6 +1483,640 @@ impl MatchPositions {
     }
 }
 
+/// The subtables of a lookup that cover `glyph`, from the cache or added to
+/// it: the start and length of the list. `None` without room for it or when
+/// a subtable's bytes cannot be told from the table's.
+#[inline(always)]
+fn candidates<'a>(
+    plan: &ShapePlan<'a>,
+    lc: &mut LazyLayoutCache,
+    table: usize,
+    index: usize,
+    subs: (usize, usize),
+    glyph: u32,
+) -> Option<(usize, usize)> {
+    if let Some(found) = lc.candidates.find(table, index, glyph) {
+        return Some(found);
+    }
+    add_candidates(plan, lc, table, index, subs, glyph)
+}
+
+#[cold]
+#[inline(never)]
+fn add_candidates<'a>(
+    plan: &ShapePlan<'a>,
+    lc: &mut LazyLayoutCache,
+    table: usize,
+    index: usize,
+    (start, len): (usize, usize),
+    glyph: u32,
+) -> Option<(usize, usize)> {
+    let raw_bytes = if table == GSUB {
+        plan.layout.gsub.raw_bytes
+    } else {
+        plan.layout.gpos.raw_bytes
+    };
+    let subs = lc.subtables.get(start..start.wrapping_add(len))?;
+    if subs.iter().any(|s| s.raw_len == 0) {
+        return None;
+    }
+    let list = subs.iter().enumerate().filter_map(|(pos, sub)| {
+        let (kind, value) = candidate(raw_bytes, table, sub, glyph)?;
+        Some(Candidate {
+            subtable: u32::try_from(pos).ok()?,
+            kind,
+            value,
+        })
+    });
+    lc.candidates.add(table, index, glyph, list)
+}
+
+/// How a subtable starts at `glyph`; `None` when it does not cover it.
+fn candidate(
+    raw_bytes: Option<&[u8]>,
+    table: usize,
+    sub: &LazySubtableCache,
+    glyph: u32,
+) -> Option<(CandidateKind, u32)> {
+    if !sub.digest.may_have(glyph) {
+        return None;
+    }
+    let slice = LazySubMeta::from_cache(sub).raw_slice(raw_bytes)?;
+    if table == GPOS {
+        let parsed = gpos_view::parse(sub.effective_type, slice).ok()?;
+        let value = pos_coverage(&parsed).get(GlyphId(glyph))?;
+        return Some((CandidateKind::Other, value));
+    }
+    let parsed = gsub_view::parse(sub.effective_type, slice).ok()?;
+    let value = subst_coverage(&parsed).get(GlyphId(glyph))?;
+    match parsed {
+        SubstSubtable::SingleDelta { delta, mask, .. } => {
+            Some((CandidateKind::Single, glyph.wrapping_add(delta) & mask))
+        }
+        SubstSubtable::SingleList { substitutes, .. } => {
+            let new = substitutes.get(usize::try_from(value).ok()?)?;
+            Some((CandidateKind::Single, new))
+        }
+        _ => Some((CandidateKind::Other, value)),
+    }
+}
+
+/// The glyph at `i` if the lookup keeps it; `Some(None)` for a default
+/// ignorable, which says nothing.
+#[inline(always)]
+fn kept_glyph(
+    plan: &ShapePlan<'_>,
+    lc: &LazyLayoutCache,
+    props: u32,
+    has_di: bool,
+    soa: &SoaColumns,
+    i: usize,
+) -> Option<Option<GlyphId>> {
+    let cp = soa.codepoint_at(i);
+    if props == 0 && !has_di {
+        return Some(Some(GlyphId(cp)));
+    }
+    let gp = soa.glyph_props.get(i).copied().unwrap_or(0);
+    if props != 0 && !check_glyph_property_soa_ready(plan, lc, cp, gp, props) {
+        return None;
+    }
+    let up = soa.unicode_props.get(i).copied().unwrap_or(0);
+    Some((!has_di || !is_default_ignorable_soa(up, gp)).then_some(GlyphId(cp)))
+}
+
+/// The next and the previous glyphs that the lookup does not ignore, and with
+/// `DEEP` the ones past them; `None` for one that is far, or past a default
+/// ignorable, which a rule may match or skip.
+#[inline(always)]
+fn around<const DEEP: bool>(c: &ApplyContext<'_, '_, '_, '_, '_, '_, '_>) -> [Option<Side>; 4] {
+    /// The glyphs looked at on each side.
+    const FAR: usize = 8;
+    let mut sides = [None; 4];
+    let b = &*c.buffer;
+    let has_di = b.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES != 0;
+    let Some(lc) = b.lazy_cache.as_deref() else {
+        return sides;
+    };
+    let props = c.lookup_props;
+    let kept = |soa: &SoaColumns, i: usize| kept_glyph(c.plan, lc, props, has_di, soa, i);
+    let [next, prev, next2, prev2] = &mut sides;
+    let from = b.idx.wrapping_add(1);
+    [*next, *next2] = on_side::<DEEP>(
+        (from..b.len).take(FAR).map(|i| kept(&b.soa, i)),
+        b.len.saturating_sub(from) <= FAR,
+        Side::Next,
+    );
+    let (soa, end) = if !b.have_output {
+        (&b.soa, b.idx)
+    } else if b.have_separate_output {
+        (&b.out_soa, b.out_len)
+    } else {
+        (&b.soa, b.out_len)
+    };
+    [*prev, *prev2] = on_side::<DEEP>(
+        (0..end).rev().take(FAR).map(|i| kept(soa, i)),
+        end <= FAR,
+        Side::Prev,
+    );
+    sides
+}
+
+/// The first glyph kept on a side, and with `DEEP` the second. `all`: whether
+/// `glyphs` goes on to the edge of the buffer.
+#[inline(always)]
+fn on_side<const DEEP: bool>(
+    glyphs: impl Iterator<Item = Option<Option<GlyphId>>>,
+    all: bool,
+    side: impl Fn(u8, Option<GlyphId>) -> Side,
+) -> [Option<Side>; 2] {
+    let mut kept = glyphs.flatten();
+    let first = match kept.next() {
+        Some(Some(g)) => side(0, Some(g)),
+        None if all => return [Some(side(0, None)), DEEP.then(|| side(1, None))],
+        _ => return [None; 2],
+    };
+    if !DEEP {
+        return [Some(first), None];
+    }
+    let second = match kept.next() {
+        Some(Some(g)) => Some(side(1, Some(g))),
+        None if all => Some(side(1, None)),
+        _ => None,
+    };
+    [Some(first), second]
+}
+
+/// Subtable `pos` of a lookup as [`rules`] reads it.
+fn rules_subtable<'a>(
+    plan: &ShapePlan<'a>,
+    lc: &LazyLayoutCache,
+    table: usize,
+    sub_start: usize,
+    pos: u32,
+) -> Option<Subtable<'a>> {
+    let sub = lc.subtables.get(sub_start.wrapping_add(pos as usize))?;
+    let meta = LazySubMeta::from_cache(sub);
+    if table == GSUB {
+        let slice = meta.raw_slice(plan.layout.gsub.raw_bytes)?;
+        Some(match gsub_view::parse(sub.effective_type, slice).ok()? {
+            SubstSubtable::Context(s) => Subtable::Context(s),
+            SubstSubtable::ChainContext(s) => Subtable::Chain(s),
+            s @ SubstSubtable::Ligature { .. } => Subtable::Ligature(s),
+            SubstSubtable::ReverseChainSingle {
+                backtrack,
+                lookahead,
+                ..
+            } => Subtable::Reverse(backtrack, lookahead),
+            _ => Subtable::Other,
+        })
+    } else {
+        let slice = meta.raw_slice(plan.layout.gpos.raw_bytes)?;
+        Some(match gpos_view::parse(sub.effective_type, slice).ok()? {
+            gpos_view::PosSubtable::Context(s) => Subtable::Context(s),
+            gpos_view::PosSubtable::ChainContext(s) => Subtable::Chain(s),
+            _ => Subtable::Other,
+        })
+    }
+}
+
+/// Lists the rules of a lookup at `glyph`.
+#[cold]
+#[inline(never)]
+fn add_rules(
+    plan: &ShapePlan<'_>,
+    lc: &mut LazyLayoutCache,
+    table: usize,
+    index: usize,
+    (sub_start, sub_len): (usize, usize),
+    glyph: u32,
+    key: u64,
+) -> Option<rules::List> {
+    let bytes = if table == GSUB {
+        plan.layout.gsub.raw_bytes
+    } else {
+        plan.layout.gpos.raw_bytes
+    }?;
+    let (at, len) = candidates(plan, lc, table, index, (sub_start, sub_len), glyph)?;
+    let mut rules = core::mem::take(&mut lc.rules);
+    let list = {
+        let lc = &*lc;
+        let subtables = (at..at.wrapping_add(len)).filter_map(|i| {
+            let one = lc.candidates.get(i)?;
+            let s = match one.kind {
+                CandidateKind::Single => Subtable::Single(one.value),
+                CandidateKind::Other => rules_subtable(plan, lc, table, sub_start, one.subtable)
+                    .unwrap_or(Subtable::Other),
+            };
+            Some((one.subtable, one.value, s))
+        });
+        rules.add(key, GlyphId(glyph), bytes, subtables)
+    };
+    lc.rules = rules;
+    list
+}
+
+/// Finds which rules of `list` a neighbour leaves.
+#[cold]
+#[inline(never)]
+fn add_rules_mask(
+    plan: &ShapePlan<'_>,
+    lc: &mut LazyLayoutCache,
+    table: usize,
+    sub_start: usize,
+    list: rules::List,
+    side: Side,
+) -> Option<rules::Mask> {
+    let bytes = if table == GSUB {
+        plan.layout.gsub.raw_bytes
+    } else {
+        plan.layout.gpos.raw_bytes
+    }?;
+    let mut rules = core::mem::take(&mut lc.rules);
+    let mask = {
+        let lc = &*lc;
+        rules.add_mask(list, side, bytes, |pos| {
+            rules_subtable(plan, lc, table, sub_start, pos)
+        })
+    };
+    lc.rules = rules;
+    mask
+}
+
+/// Applies a lookup by the list of its rules that can start at the current
+/// glyph; `None` when there is no list.
+#[inline]
+fn apply_by_rules(
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+    index: usize,
+    subs: (usize, usize),
+    glyph: u32,
+) -> Option<bool> {
+    let plan = c.plan;
+    let table = c.table;
+    let key = rules::list_key(table, index, glyph)?;
+    let lc = c.buffer.lazy_cache.as_deref_mut()?;
+    let list = match lc.rules.list(key) {
+        Some(list) => list,
+        None => add_rules(plan, lc, table, index, subs, glyph, key)?,
+    };
+    if list.len == 0 {
+        return Some(false);
+    }
+    let mut masks = [rules::Mask::ALL; 4];
+    if list.contextual {
+        // The second glyphs are worth a look when there are many rules.
+        let sides = if list.len > 16 {
+            around::<true>(c)
+        } else {
+            around::<false>(c)
+        };
+        let lc = c.buffer.lazy_cache.as_deref_mut()?;
+        let mut left = u64::MAX;
+        for (side, mask) in sides.into_iter().zip(&mut masks) {
+            let Some(side) = side else { continue };
+            *mask = match lc.rules.mask(list, side) {
+                Some(m) => m,
+                None => {
+                    add_rules_mask(plan, lc, table, subs.0, list, side).unwrap_or(rules::Mask::ALL)
+                }
+            };
+            left &= mask.bits;
+            if left == 0 {
+                return Some(false);
+            }
+        }
+    }
+    Some(apply_units(c, index, subs, glyph, list, masks))
+}
+
+/// Tries the units of `list` with a bit in every mask, in order.
+fn apply_units<'a>(
+    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+    index: usize,
+    subs: (usize, usize),
+    glyph: u32,
+    list: rules::List,
+    masks: [rules::Mask; 4],
+) -> bool {
+    let plan = c.plan;
+    let table = c.table;
+    let Some(bytes) = (if table == GSUB {
+        plan.layout.gsub.raw_bytes
+    } else {
+        plan.layout.gpos.raw_bytes
+    }) else {
+        return false;
+    };
+    // Of a long list, the words left; else the units left are in one.
+    let (mut words, mut bits) = match (masks.iter().fold(u64::MAX, |a, m| a & m.bits), list.long) {
+        (words, true) => (words, 0),
+        (bits, false) => (0, bits),
+    };
+    let mut first = 0u32;
+    loop {
+        while bits == 0 {
+            if words == 0 {
+                return false;
+            }
+            let word = words.trailing_zeros();
+            words &= words.wrapping_sub(1);
+            first = word.wrapping_mul(64);
+            bits = c.buffer.lazy_cache.as_deref().map_or(0, |lc| {
+                masks
+                    .iter()
+                    .fold(u64::MAX, |bits, &m| bits & lc.rules.word(m, word))
+            });
+        }
+        let i = first.wrapping_add(bits.trailing_zeros());
+        bits &= bits.wrapping_sub(1);
+        if i >= list.len {
+            return false;
+        }
+        let Some(unit) = c
+            .buffer
+            .lazy_cache
+            .as_deref()
+            .and_then(|lc| lc.rules.unit(list, i))
+        else {
+            return false;
+        };
+        c.subtable_index = Some(unit.subtable as usize);
+        let rule = rules::rule_bytes(bytes, unit).unwrap_or_default();
+        let applied = match unit.kind {
+            UnitKind::Single => {
+                c.replace_glyph(unit.value);
+                true
+            }
+            UnitKind::Whole | UnitKind::WholeContext => {
+                // Lookups nested in this one find nothing kept.
+                let mut parsed = match core::mem::take(&mut c.parsed) {
+                    (at, parsed) if at == subs.0 => parsed,
+                    _ => LazyParsedSub::None,
+                };
+                let applied = apply_lazy_subtables::<false>(
+                    c,
+                    index,
+                    subs.0,
+                    subs.1,
+                    glyph,
+                    Some(&mut parsed),
+                    Some(unit.subtable as usize),
+                );
+                c.parsed = (subs.0, parsed);
+                applied
+            }
+            UnitKind::Ligature(width) => gsub_view::Ligature::new(rule, width.into())
+                .is_ok_and(|l| super::gsub::apply_ligature::<false>(c, &l)),
+            UnitKind::Rule(width) => {
+                let m = rule_match(c, subs.0, unit.subtable);
+                Rule::new(rule, width.into()).is_ok_and(|r| rule_apply(c, &r, m))
+            }
+            UnitKind::ChainRule(width) => {
+                let m = rule_match(c, subs.0, unit.subtable);
+                ChainRule::new(rule, width.into()).is_ok_and(|r| chain_rule_apply(c, &r, m))
+            }
+        };
+        if applied {
+            return true;
+        }
+    }
+}
+
+/// How the rules of a subtable name glyphs. The last answer is kept: a run
+/// tries the rules of one subtable again and again.
+#[inline]
+fn rule_match<'a>(
+    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+    sub_start: usize,
+    pos: u32,
+) -> RuleMatch<'a> {
+    let at = sub_start.wrapping_add(pos as usize);
+    match c.rule_match {
+        Some((kept, m)) if kept == at => m,
+        _ => {
+            let m = read_rule_match(c, sub_start, pos);
+            c.rule_match = Some((at, m));
+            m
+        }
+    }
+}
+
+fn read_rule_match<'a>(
+    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+    sub_start: usize,
+    pos: u32,
+) -> RuleMatch<'a> {
+    let plan = c.plan;
+    let table = c.table;
+    let Some(lc) = c.buffer.lazy_cache.as_deref_mut() else {
+        return RuleMatch::Glyphs;
+    };
+    match rules_subtable(plan, lc, table, sub_start, pos) {
+        Some(Subtable::Context(SequenceContext::Classes { class_def, .. })) => {
+            let cd_idx = lc.ensure_class_def(&class_def);
+            RuleMatch::Classes {
+                backtrack: class_def,
+                input: class_def,
+                lookahead: class_def,
+                bt_cd_idx: cd_idx,
+                in_cd_idx: cd_idx,
+                la_cd_idx: cd_idx,
+            }
+        }
+        Some(Subtable::Chain(ChainedSequenceContext::Classes {
+            backtrack_class_def,
+            input_class_def,
+            lookahead_class_def,
+            ..
+        })) => RuleMatch::Classes {
+            backtrack: backtrack_class_def,
+            input: input_class_def,
+            lookahead: lookahead_class_def,
+            bt_cd_idx: lc.ensure_class_def(&backtrack_class_def),
+            in_cd_idx: lc.ensure_class_def(&input_class_def),
+            la_cd_idx: lc.ensure_class_def(&lookahead_class_def),
+        },
+        _ => RuleMatch::Glyphs,
+    }
+}
+
+/// Fills the bits of the lookups that can start at `glyph`.
+#[cold]
+#[inline(never)]
+fn fill_glyph_lookups(plan: &ShapePlan<'_>, lc: &mut LazyLayoutCache, table: usize, glyph: u32) {
+    let Some(words) = lc.glyph_lookups.get(table).map(|g| g.active().len()) else {
+        return;
+    };
+    let mut bits = core::mem::take(&mut lc.row);
+    bits.clear();
+    bits.resize(words, 0);
+    for (w, out) in bits.iter_mut().enumerate() {
+        let active = lc
+            .glyph_lookups
+            .get(table)
+            .and_then(|g| g.active().get(w))
+            .copied()
+            .unwrap_or(0);
+        *out = !active;
+        let mut left = active;
+        while left != 0 {
+            let bit = left.isolate_lowest_one();
+            left ^= bit;
+            let index = w
+                .wrapping_mul(64)
+                .wrapping_add(bit.trailing_zeros() as usize);
+            if lookup_covers(plan, lc, table, index, glyph) {
+                *out |= bit;
+            }
+        }
+    }
+    if let Some(g) = lc.glyph_lookups.get_mut(table) {
+        g.store(glyph, &bits);
+    }
+    lc.row = bits;
+}
+
+/// Whether some subtable of the lookup covers `glyph`; true when unknown.
+fn lookup_covers(
+    plan: &ShapePlan<'_>,
+    lc: &mut LazyLayoutCache,
+    table: usize,
+    index: usize,
+    glyph: u32,
+) -> bool {
+    let (entry, raw_bytes) = if table == GSUB {
+        (
+            ensure_lazy_gsub_entry(plan, Some(lc), index),
+            plan.layout.gsub.raw_bytes,
+        )
+    } else {
+        (
+            ensure_lazy_gpos_entry(plan, Some(lc), index),
+            plan.layout.gpos.raw_bytes,
+        )
+    };
+    let Some(entry) = entry else { return true };
+    if !entry.digest.may_have(glyph) {
+        return false;
+    }
+    let start = entry.sub_start as usize;
+    let end = start.wrapping_add(entry.sub_len as usize);
+    lc.subtables
+        .get(start..end)
+        .unwrap_or_default()
+        .iter()
+        .any(|s| s.raw_len == 0 || candidate(raw_bytes, table, s, glyph).is_some())
+}
+
+/// Collects into `present` the lookups that can start at a glyph of the
+/// buffer. False when the plan's lookups have no bits.
+fn collect_present(plan: &ShapePlan<'_>, table: usize, buffer: &mut Buffer) -> bool {
+    let len = buffer.len;
+    let Some(lc) = buffer.lazy_cache.as_deref_mut() else {
+        return false;
+    };
+    lc.present.clear();
+    let count = if table == GSUB {
+        plan.layout.gsub.lookup_count()
+    } else {
+        plan.layout.gpos.lookup_count()
+    };
+    let words = count.div_ceil(64);
+    let Some(all) = plan
+        .map
+        .lookup_bits
+        .get(table)
+        .and_then(|b| b.get(..words))
+        .filter(|b| !b.is_empty())
+    else {
+        return false;
+    };
+    let Some(g) = lc.glyph_lookups.get_mut(table) else {
+        return false;
+    };
+    g.activate(all);
+    lc.present.resize(words, 0);
+    let cps = buffer.soa.codepoints.get(..len).unwrap_or_default();
+    // One word of lookups: its column is read on the way.
+    lc.column_word = if words == 1 { 0 } else { usize::MAX };
+    lc.column.clear();
+    if words == 1 {
+        let mut all = 0u64;
+        lc.column.resize(len, 0);
+        let mut from = 0usize;
+        loop {
+            let mut unknown = None;
+            if let Some(g) = lc.glyph_lookups.get(table) {
+                let column = lc.column.iter_mut().zip(cps).enumerate();
+                for (i, (to, &cp)) in column.skip(from) {
+                    let bits = g.word(cp, 0);
+                    if bits == u64::MAX && !g.knows(cp) {
+                        unknown = Some((i, cp));
+                        break;
+                    }
+                    all |= bits;
+                    *to = bits;
+                }
+            }
+            let Some((i, cp)) = unknown else { break };
+            fill_glyph_lookups(plan, lc, table, cp);
+            // Without room it stays unknown, and may start any lookup.
+            let bits = lc
+                .glyph_lookups
+                .get(table)
+                .map_or(u64::MAX, |g| g.word(cp, 0));
+            all |= bits;
+            if let Some(to) = lc.column.get_mut(i) {
+                *to = bits;
+            }
+            from = i.wrapping_add(1);
+        }
+        if let Some(p) = lc.present.first_mut() {
+            *p = all;
+        }
+        return true;
+    }
+    for &cp in cps {
+        note_glyph(plan, lc, table, cp);
+    }
+    true
+}
+
+/// Reads the bits of the lookups `64 * word..` for every glyph of the
+/// buffer, and makes `present` exact for them.
+fn load_column(table: usize, word: usize, buffer: &mut Buffer) {
+    let len = buffer.len;
+    let Some(lc) = buffer.lazy_cache.as_deref_mut() else {
+        return;
+    };
+    let Some(g) = lc.glyph_lookups.get(table) else {
+        return;
+    };
+    let cps = buffer.soa.codepoints.get(..len).unwrap_or_default();
+    let mut all = 0u64;
+    lc.column.clear();
+    lc.column.extend(cps.iter().map(|&cp| {
+        let bits = g.word(cp, word);
+        all |= bits;
+        bits
+    }));
+    lc.column_word = word;
+    if let Some(p) = lc.present.get_mut(word) {
+        *p = all;
+    }
+}
+
+/// Adds the lookups that can start at `glyph` to `present`.
+#[inline(always)]
+fn note_glyph(plan: &ShapePlan<'_>, lc: &mut LazyLayoutCache, table: usize, glyph: u32) {
+    if lc.glyph_lookups.get(table).is_some_and(|g| !g.knows(glyph)) {
+        fill_glyph_lookups(plan, lc, table, glyph);
+    }
+    if let Some(g) = lc.glyph_lookups.get(table) {
+        g.add_to(glyph, &mut lc.present);
+    }
+}
+
 /// `hb_ot_layout_lookup_accelerator_t::apply`: the subtables of lookup
 /// `index` in order, the first that applies winning; each is tried only
 /// when its digest may have the current glyph, except the only one.
@@ -1437,7 +2171,9 @@ impl LazySubMeta {
     }
 }
 
+#[derive(Default)]
 enum LazyParsedSub<'a> {
+    #[default]
     None,
     Gsub(usize, gsub_view::SubstSubtable<'a>),
     Gpos(usize, gpos_view::PosSubtable<'a>),
@@ -1493,11 +2229,12 @@ fn next_lazy_sub_hit<const TRACK_UNSAFE: bool>(
     sub_len: usize,
     from_pos: usize,
     cur_cp: u32,
+    covered: bool,
 ) -> Option<LazySubHit> {
     let subs = lc
         .subtables
         .get(sub_start..sub_start.wrapping_add(sub_len))?;
-    let check_sub_digest = sub_len > 1;
+    let check_sub_digest = !covered && sub_len > 1;
     let (chain_type, ctx_type) = if table_kind == GSUB {
         (gsub_view::CHAIN_CONTEXT, gsub_view::CONTEXT)
     } else {
@@ -1516,7 +2253,7 @@ fn next_lazy_sub_hit<const TRACK_UNSAFE: bool>(
                 let Some(&first) = in_slots.first() else {
                     continue;
                 };
-                if !lc.context_covers(first, GlyphId(cur_cp), gsub_bytes, gpos_bytes) {
+                if !covered && !lc.context_covers(first, GlyphId(cur_cp), gsub_bytes, gpos_bytes) {
                     continue;
                 }
                 let in_len = in_slots.len();
@@ -1545,7 +2282,7 @@ fn next_lazy_sub_hit<const TRACK_UNSAFE: bool>(
                 let Some(&first) = slots.first() else {
                     continue;
                 };
-                if !lc.context_covers(first, GlyphId(cur_cp), gsub_bytes, gpos_bytes) {
+                if !covered && !lc.context_covers(first, GlyphId(cur_cp), gsub_bytes, gpos_bytes) {
                     continue;
                 }
                 let count = slots.len();
@@ -1648,26 +2385,76 @@ fn apply_eager_lookup_at<'p, 'a, const TRACK_UNSAFE: bool>(
     }))
 }
 
-#[cfg_attr(debug_assertions, inline(never))]
+/// A lookup at the current glyph.
+#[inline]
 fn apply_lazy_lookup_at<'p, 'a, const TRACK_UNSAFE: bool>(
     c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
     index: usize,
     sub_start: usize,
     sub_len: usize,
     cur_cp: u32,
+    parsed_cache: Option<&mut LazyParsedSub<'a>>,
+) -> bool {
+    if !TRACK_UNSAFE
+        && c.buffer.lazy_cache.as_deref().is_some_and(|lc| lc.warm)
+        && let Some(applied) = apply_by_rules(c, index, (sub_start, sub_len), cur_cp)
+    {
+        return applied;
+    }
+    apply_lazy_subtables::<TRACK_UNSAFE>(c, index, sub_start, sub_len, cur_cp, parsed_cache, None)
+}
+
+/// The subtables of a lookup at the current glyph, or `only` one that
+/// covers it.
+#[cfg_attr(debug_assertions, inline(never))]
+fn apply_lazy_subtables<'p, 'a, const TRACK_UNSAFE: bool>(
+    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
+    index: usize,
+    sub_start: usize,
+    sub_len: usize,
+    cur_cp: u32,
     mut parsed_cache: Option<&mut LazyParsedSub<'a>>,
+    only: Option<usize>,
 ) -> bool {
     let is_gsub = c.table == GSUB;
     let gsub_bytes = c.plan.layout.gsub.raw_bytes;
     let gpos_bytes = c.plan.layout.gpos.raw_bytes;
     let raw_bytes = if is_gsub { gsub_bytes } else { gpos_bytes };
     let mut raw_lookup_cache: Option<Lookup<'a>> = None;
-    let mut from_pos = 0usize;
+    let mut from_pos = only.unwrap_or(0);
+    let sub_len = only.map_or(sub_len, |pos| pos.wrapping_add(1));
+    let table = c.table;
+    let mut list = if only.is_some() {
+        None
+    } else {
+        c.buffer
+            .lazy_cache
+            .as_deref_mut()
+            .and_then(|lc| candidates(c.plan, lc, table, index, (sub_start, sub_len), cur_cp))
+    };
     while from_pos < sub_len {
         let hit = {
             let Some(lc) = c.buffer.lazy_cache.as_deref() else {
                 break;
             };
+            let mut end = sub_len;
+            if let Some((at, left)) = &mut list {
+                if *left == 0 {
+                    break;
+                }
+                let Some(one) = lc.candidates.get(*at) else {
+                    break;
+                };
+                *at = at.wrapping_add(1);
+                *left = left.wrapping_sub(1);
+                from_pos = one.subtable as usize;
+                if one.kind == CandidateKind::Single {
+                    c.subtable_index = Some(from_pos);
+                    c.replace_glyph(one.value);
+                    return true;
+                }
+                end = from_pos.wrapping_add(1);
+            }
             next_lazy_sub_hit::<TRACK_UNSAFE>(
                 lc,
                 c.table,
@@ -1675,12 +2462,16 @@ fn apply_lazy_lookup_at<'p, 'a, const TRACK_UNSAFE: bool>(
                 gpos_bytes,
                 &c.buffer.digest,
                 sub_start,
-                sub_len,
+                end,
                 from_pos,
                 cur_cp,
+                list.is_some() || only.is_some(),
             )
         };
         let Some(hit) = hit else {
+            if list.is_some() {
+                continue;
+            }
             break;
         };
         match hit {
@@ -4459,7 +5250,54 @@ fn apply_chain_coverages<'p, 'a, const TRACK_UNSAFE: bool>(
 }
 
 #[inline(always)]
-fn advance_to_next_match(c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>, digest: Digest) -> bool {
+fn advance_to_next_match(
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+    index: usize,
+    digest: Digest,
+) -> bool {
+    if let Some(lc) = c.buffer.lazy_cache.as_deref()
+        && !lc.present.is_empty()
+        && let Some(g) = lc.glyph_lookups.get(c.table)
+    {
+        let (word, bit) = (index >> 6, 1u64 << (index & 63));
+        let (len, idx) = (c.buffer.len, c.buffer.idx);
+        let (lmask, lprops) = (c.lookup_mask, c.lookup_props);
+        // The column holds the glyphs as they were, aligned at the end.
+        let clean = if lc.column_word == word {
+            c.buffer.clean_tail.min(lc.column.len())
+        } else {
+            0
+        };
+        let mut j = idx;
+        while j < len {
+            let left = len.wrapping_sub(j);
+            if left <= clean {
+                let from = lc.column.len().wrapping_sub(left);
+                let Some(k) = lc.column.get(from..).and_then(|s| position(s, bit)) else {
+                    j = len;
+                    break;
+                };
+                j = j.wrapping_add(k);
+            } else if g.word(c.buffer.soa.codepoint_at(j), word) & bit == 0 {
+                j = j.wrapping_add(1);
+                continue;
+            }
+            if c.buffer.soa.mask_at(j) & lmask != 0
+                && (lprops == 0 || {
+                    let gp = c.buffer.soa.glyph_props.get(j).copied().unwrap_or(0);
+                    let cp = c.buffer.soa.codepoint_at(j);
+                    check_glyph_property_soa_ready(c.plan, lc, cp, gp, lprops)
+                })
+            {
+                break;
+            }
+            j = j.wrapping_add(1);
+        }
+        if j > idx && !c.buffer.next_glyphs(j.wrapping_sub(idx)) {
+            return false;
+        }
+        return c.buffer.idx < c.buffer.len;
+    }
     let len = c.buffer.len;
     let mut j = c.buffer.idx;
     if c.lookup_props == 0 {
@@ -4494,6 +5332,279 @@ fn advance_to_next_match(c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>, diges
     c.buffer.idx < c.buffer.len
 }
 
+/// What of the lookup the pair cache keeps. A lookup of pairs is kept when
+/// every subtable adds to the advance or the horizontal offset of the first
+/// glyph and does nothing else, and no sum comes near the limits of an `i32`.
+fn kept(c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>, index: usize) -> Kept {
+    let plan = c.plan;
+    let Some(lc) = c.buffer.lazy_cache.as_deref_mut() else {
+        return Kept::Nothing;
+    };
+    let mut kept = lc.pairs.kept(index);
+    if kept == Kept::Unknown {
+        let Some((start, len)) = ensure_lazy_subs_for_apply(plan, Some(lc), GPOS, index) else {
+            return Kept::Nothing;
+        };
+        let subs = lc
+            .subtables
+            .get(start..start.wrapping_add(len))
+            .unwrap_or_default();
+        let ty = subs.first().map_or(0, |s| s.effective_type);
+        kept = match ty {
+            gpos_view::PAIR => Kept::Pairs,
+            gpos_view::MARK_BASE => Kept::MarkBase,
+            gpos_view::MARK_LIG => Kept::MarkLig,
+            gpos_view::MARK_MARK => Kept::MarkMark,
+            _ => Kept::Nothing,
+        };
+        let same = subs.iter().all(|s| {
+            s.effective_type == ty
+                && (ty != gpos_view::PAIR
+                    || LazySubMeta::from_cache(s)
+                        .raw_slice(plan.layout.gpos.raw_bytes)
+                        .is_some_and(super::gpos::is_simple_pair))
+        });
+        if !same {
+            kept = Kept::Nothing;
+        }
+        lc.pairs.set_kept(index, kept);
+    }
+    if kept == Kept::Pairs {
+        let limit = u32::from(c.font.font.hb_units_per_em()).saturating_mul(4096);
+        if !c.direction.is_horizontal() || c.font.x_scale().unsigned_abs() > limit {
+            return Kept::Nothing;
+        }
+    }
+    kept
+}
+
+/// `apply_forward` of a lookup of marks whose offsets the pair cache keeps.
+fn apply_marks(
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+    index: usize,
+    digest: Digest,
+    kind: Kept,
+) -> bool {
+    let plan = c.plan;
+    let mut ret = false;
+    while c.buffer.successful && advance_to_next_match(c, index, digest) {
+        let idx = c.buffer.idx;
+        let mark = c.buffer.soa.codepoint_at(idx);
+        let key = match super::gpos::mark_target(c, kind) {
+            MarkTarget::None => {
+                c.buffer.idx = idx.wrapping_add(1);
+                continue;
+            }
+            MarkTarget::Unclear => None,
+            MarkTarget::At { on, component } => {
+                let glyph = c.buffer.soa.codepoint_at(on);
+                pair_cache::mark_key(index, mark, glyph, component).map(|k| (k, on))
+            }
+        };
+        if let Some((k, on)) = key
+            && let Some(r) = c
+                .buffer
+                .lazy_cache
+                .as_deref()
+                .and_then(|lc| lc.pairs.mark(k))
+        {
+            match r.offset {
+                Some(offset) => {
+                    super::gpos::attach_mark(c, on, offset);
+                    ret = true;
+                }
+                None => c.buffer.idx = idx.wrapping_add(1),
+            }
+            continue;
+        }
+        let Some((sub_start, sub_len)) =
+            ensure_lazy_subs_for_apply(plan, c.buffer.lazy_cache.as_deref_mut(), GPOS, index)
+        else {
+            break;
+        };
+        c.mark_offset = None;
+        let applied = apply_lazy_lookup_at::<false>(c, index, sub_start, sub_len, mark, None);
+        if !applied {
+            c.buffer.idx = idx.wrapping_add(1);
+        }
+        ret |= applied;
+        if let Some((k, _)) = key
+            && applied == c.mark_offset.is_some()
+            && let Some(lc) = c.buffer.lazy_cache.as_deref_mut()
+        {
+            let offset = c.mark_offset;
+            lc.pairs.put_mark(k, MarkResult { offset });
+        }
+    }
+    ret
+}
+
+/// Applies a lookup of kept pairs to glyphs that stand side by side, from
+/// the current glyph to one that needs more than the cache. Whether a pair
+/// applied.
+fn apply_known_pairs(
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+    index: usize,
+    limit: u32,
+) -> bool {
+    let (word, bit) = (index >> 6, 1u64 << (index & 63));
+    let lmask = c.lookup_mask;
+    let b = &mut *c.buffer;
+    let len = b.len;
+    let mut ret = false;
+    if c.lookup_props != 0
+        || c.per_syllable
+        || b.have_output
+        || b.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES != 0
+    {
+        return ret;
+    }
+    while b.successful && b.idx < len {
+        let (Some(lc), Some(cps), Some(masks), Some(pos)) = (
+            b.lazy_cache.as_deref(),
+            b.soa.codepoints.get(..len),
+            b.soa.masks.get(..len),
+            b.pos.v.get_mut(..len),
+        ) else {
+            return ret;
+        };
+        // The column holds the glyphs as they were, aligned at the end.
+        let left = len.wrapping_sub(b.idx);
+        if lc.column_word != word || b.clean_tail < left {
+            return ret;
+        }
+        let Some(ahead) = lc.column.len().checked_sub(len) else {
+            return ret;
+        };
+        let Some(column) = lc.column.get(ahead..) else {
+            return ret;
+        };
+        let mut j = b.idx;
+        // The pair to mark, which needs the whole buffer.
+        let mut broke = false;
+        while let Some(&starts) = column.get(j) {
+            if starts & bit == 0 {
+                match column.get(j..).and_then(|s| position(s, bit)) {
+                    Some(k) => j = j.wrapping_add(k),
+                    None => {
+                        j = len;
+                        break;
+                    }
+                }
+            }
+            let next = j.wrapping_add(1);
+            let (Some(&m1), Some(&m2)) = (masks.get(j), masks.get(next)) else {
+                j = len;
+                break;
+            };
+            if m1 & lmask == 0 || m2 & lmask == 0 {
+                j = next;
+                continue;
+            }
+            let (Some(&first), Some(&second), Some(p)) =
+                (cps.get(j), cps.get(next), pos.get_mut(j))
+            else {
+                break;
+            };
+            let kept = pair_cache::key(index, first, second).and_then(|k| lc.pairs.get(k));
+            let Some(r) = kept.filter(|_| {
+                p.x_advance.unsigned_abs() < limit && p.x_offset.unsigned_abs() < limit
+            }) else {
+                b.idx = j;
+                return ret;
+            };
+            ret |= r.applied();
+            j = next;
+            if r.broke() {
+                p.x_advance = p.x_advance.wrapping_add(r.delta);
+                p.x_offset = p.x_offset.wrapping_add(r.shift());
+                broke = true;
+                break;
+            }
+        }
+        b.idx = j;
+        if broke {
+            b.unsafe_to_break(j.wrapping_sub(1), j.wrapping_add(1));
+        }
+    }
+    ret
+}
+
+/// `apply_forward` of a lookup whose results the pair cache keeps.
+fn apply_pairs(
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+    index: usize,
+    digest: Digest,
+) -> bool {
+    /// No sum of a value below this and a kept change saturates.
+    const LIMIT: u32 = pair_cache::PAIR_LIMIT;
+    let plan = c.plan;
+    let mut ret = false;
+    loop {
+        if apply_known_pairs(c, index, LIMIT) {
+            ret = true;
+        }
+        if !c.buffer.successful || !advance_to_next_match(c, index, digest) {
+            break;
+        }
+        let idx = c.buffer.idx;
+        let first = c.buffer.soa.codepoint_at(idx);
+        let Some(pos) = super::gpos::next_pair_pos::<false>(c, idx) else {
+            c.buffer.idx = idx.wrapping_add(1);
+            continue;
+        };
+        let key = pair_cache::key(index, first, c.buffer.soa.codepoint_at(pos));
+        let place = |b: &Buffer| {
+            b.pos
+                .v
+                .get(idx)
+                .map_or((0, 0), |p| (p.x_advance, p.x_offset))
+        };
+        let (before, x) = place(c.buffer);
+        let key = key.filter(|_| before.unsigned_abs() < LIMIT && x.unsigned_abs() < LIMIT);
+        let kept = key.and_then(|k| c.buffer.lazy_cache.as_deref()?.pairs.get(k));
+        if let Some(r) = kept {
+            if r.broke() {
+                if let Some(p) = c.buffer.pos.v.get_mut(idx) {
+                    p.x_advance = before.wrapping_add(r.delta);
+                    p.x_offset = x.wrapping_add(r.shift());
+                }
+                c.buffer.unsafe_to_break(idx, pos.wrapping_add(1));
+            }
+            ret |= r.applied();
+            c.buffer.idx = if r.applied() {
+                pos
+            } else {
+                idx.wrapping_add(1)
+            };
+            continue;
+        }
+        let Some((sub_start, sub_len)) =
+            ensure_lazy_subs_for_apply(plan, c.buffer.lazy_cache.as_deref_mut(), GPOS, index)
+        else {
+            break;
+        };
+        c.buffer.broke = false;
+        let applied = apply_lazy_lookup_at::<false>(c, index, sub_start, sub_len, first, None);
+        if !applied {
+            c.buffer.idx = idx.wrapping_add(1);
+        }
+        ret |= applied;
+        let after = place(c.buffer);
+        let (delta, shift) = (after.0.saturating_sub(before), after.1.saturating_sub(x));
+        let broke = c.buffer.broke;
+        if let Some(key) = key
+            && let Some(result) = PairResult::new(delta, shift, applied, broke)
+            && (broke || (delta, shift) == (0, 0))
+            && (!applied || c.buffer.idx == pos)
+            && let Some(lc) = c.buffer.lazy_cache.as_deref_mut()
+        {
+            lc.pairs.put(key, result);
+        }
+    }
+    ret
+}
+
 /// `apply_forward`.
 fn apply_forward<const TRACK_UNSAFE: bool>(
     c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
@@ -4507,7 +5618,7 @@ fn apply_forward<const TRACK_UNSAFE: bool>(
     };
     let mut ret = false;
     if has_eager {
-        while c.buffer.successful && advance_to_next_match(c, digest) {
+        while c.buffer.successful && advance_to_next_match(c, index, digest) {
             let cur_cp = c.buffer.soa.codepoint_at(c.buffer.idx);
             if apply_eager_lookup_at::<TRACK_UNSAFE>(c, index, cur_cp).unwrap_or(false) {
                 ret = true;
@@ -4518,9 +5629,17 @@ fn apply_forward<const TRACK_UNSAFE: bool>(
         return ret;
     }
     let has_lazy = c.buffer.lazy_cache.is_some();
+    if !TRACK_UNSAFE && c.table == GPOS && c.buffer.lazy_cache.as_deref().is_some_and(|lc| lc.warm)
+    {
+        match kept(c, index) {
+            Kept::Unknown | Kept::Nothing => {}
+            Kept::Pairs => return apply_pairs(c, index, digest),
+            marks => return apply_marks(c, index, digest, marks),
+        }
+    }
     let mut lazy_subs: Option<(usize, usize)> = None;
     let mut parsed_cache = LazyParsedSub::None;
-    while c.buffer.successful && advance_to_next_match(c, digest) {
+    while c.buffer.successful && advance_to_next_match(c, index, digest) {
         let applied = if has_lazy {
             let (sub_start, sub_len) = match lazy_subs {
                 Some(pair) => pair,
@@ -4643,6 +5762,7 @@ fn apply_string<const TRACK_UNSAFE: bool>(
         }
         ret
     } else {
+        c.buffer.skip_links.reset();
         c.buffer.idx = c.buffer.len.wrapping_sub(1);
         let ret = apply_backward::<TRACK_UNSAFE>(c, index, digest);
         c.buffer.idx = 0;
@@ -4742,6 +5862,145 @@ pub(crate) fn ensure_buffer_lazy_cache<'a>(plan: &ShapePlan<'a>, buffer: &mut Bu
     true
 }
 
+/// `hb_ot_map_t::apply` over the lookups that can start at a glyph of the
+/// buffer, which `present` holds.
+fn apply_present<const TRACK_UNSAFE: bool>(
+    table: usize,
+    plan: &ShapePlan<'_>,
+    font: &ShapeFont<'_, '_, '_, '_>,
+    buffer: &mut Buffer,
+) {
+    let (Some(stages), Some(lookups), Some(all)) = (
+        plan.map.stages.get(table),
+        plan.map.lookups.get(table),
+        plan.map.lookup_bits.get(table),
+    ) else {
+        return;
+    };
+    let words = buffer
+        .lazy_cache
+        .as_deref()
+        .map_or(0, |lc| lc.present.len());
+    if words == 0 {
+        return;
+    }
+    let mut start = 0usize;
+    let mut c = ApplyContext::new(table, plan, font, buffer);
+    for (stage, bits) in stages.iter().zip(all.chunks_exact(words).skip(1)) {
+        let list = lookups.get(start..stage.last_lookup).unwrap_or_default();
+        start = stage.last_lookup;
+        // The bits are the lookups of the stage in order: a lookup's place in
+        // the list is how many come before it.
+        let mut before = 0usize;
+        for (w, &stage_bits) in bits.iter().enumerate() {
+            if stage_bits == 0 {
+                continue;
+            }
+            let first = before;
+            before = before.wrapping_add(stage_bits.count_ones() as usize);
+            let mut after = u64::MAX;
+            loop {
+                let present = c
+                    .buffer
+                    .lazy_cache
+                    .as_deref()
+                    .and_then(|lc| lc.present.get(w))
+                    .copied()
+                    .unwrap_or(0);
+                let left = stage_bits & after & present;
+                if left == 0 {
+                    break;
+                }
+                if c.buffer
+                    .lazy_cache
+                    .as_deref()
+                    .is_some_and(|lc| lc.column_word != w)
+                {
+                    load_column(table, w, c.buffer);
+                    continue;
+                }
+                let bit = left.trailing_zeros();
+                // The bits above this one.
+                after = (u64::MAX << bit) << 1;
+                let index = w.wrapping_mul(64).wrapping_add(bit as usize);
+                let lower = stage_bits & (1u64 << bit).wrapping_sub(1);
+                let Some(lookup) = list.get(first.wrapping_add(lower.count_ones() as usize)) else {
+                    continue;
+                };
+                let Some(lc) = c.buffer.lazy_cache.as_deref_mut() else {
+                    return;
+                };
+                let entry = if table == GSUB {
+                    ensure_lazy_gsub_entry(plan, Some(lc), index)
+                } else {
+                    ensure_lazy_gpos_entry(plan, Some(lc), index)
+                };
+                let Some(mut entry) = entry else { continue };
+                if !entry.accel_built {
+                    let Some(built) = ensure_lazy_lookup_accel(plan, lc, table, index) else {
+                        continue;
+                    };
+                    entry = built;
+                }
+                let (props, reverse, digest) = (entry.props, entry.reverse, entry.digest);
+                if !TRACK_UNSAFE
+                    && !entry.digest_second.may_intersect(&c.buffer.digest)
+                    && c.buffer.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES == 0
+                {
+                    continue;
+                }
+                c.lookup_index = index;
+                c.set_lookup_mask(lookup.mask);
+                c.auto_zwj = lookup.auto_zwj;
+                c.auto_zwnj = lookup.auto_zwnj;
+                c.random = lookup.random;
+                c.per_syllable = lookup.per_syllable;
+                c.buffer.clean_tail = c.buffer.len;
+                let applied = apply_string::<TRACK_UNSAFE>(&mut c, index, props, reverse, digest);
+                if applied
+                    && table == GSUB
+                    && let Some(lc) = c.buffer.lazy_cache.as_deref_mut()
+                {
+                    lc.column_word = usize::MAX;
+                }
+            }
+        }
+        if let Some(pause) = stage.pause {
+            if pause(plan, font, c.buffer) {
+                c.buffer.update_digest();
+                collect_present(plan, table, c.buffer);
+            } else if let Some(lc) = c.buffer.lazy_cache.as_deref_mut() {
+                // The same glyphs, perhaps in another order.
+                lc.column_word = usize::MAX;
+            }
+        }
+    }
+}
+
+/// Whether a lookup with `mask` can start at a glyph of the buffer: whether
+/// one of its `count` subtables covers one. For a short buffer that has no
+/// digests to ask.
+fn starts_somewhere<'a>(
+    buffer: &Buffer,
+    mask: Mask,
+    count: usize,
+    coverage: impl Fn(usize) -> Option<Coverage<'a>>,
+) -> bool {
+    let len = buffer.len;
+    let cps = buffer.soa.codepoints.get(..len).unwrap_or_default();
+    let masks = buffer.soa.masks.get(..len).unwrap_or_default();
+    (0..count).filter_map(coverage).any(|coverage| {
+        cps.iter()
+            .zip(masks)
+            .any(|(&cp, &m)| m & mask != 0 && coverage.get(GlyphId(cp)).is_some())
+    })
+}
+
+/// A buffer's first run shorter than this is applied without the tables
+/// that later runs repay: which lookups start at a glyph, the rules by
+/// neighbour, and the sets of contexts and pairs.
+const WARM_RUN: usize = 128;
+
 /// `hb_ot_map_t::apply`: the lookups of every stage of `table`, with the
 /// pauses between stages.
 pub(crate) fn apply_map<const TRACK_UNSAFE: bool>(
@@ -4755,6 +6014,46 @@ pub(crate) fn apply_map<const TRACK_UNSAFE: bool>(
         return;
     };
     let use_lazy = ensure_buffer_lazy_cache(plan, buffer);
+    buffer.skip_links.reset();
+    if use_lazy {
+        let warm = buffer.shape_count > 0 || buffer.len >= WARM_RUN;
+        if let Some(lc) = buffer.lazy_cache.as_deref_mut() {
+            lc.warm |= warm;
+            if lc.warm {
+                lc.candidates.make_room();
+                lc.rules.make_room();
+            } else {
+                // Later runs then need no memory of their own.
+                let words = plan.map.lookup_bits.get(table).map_or(0, |bits| bits.len());
+                let words = words.checked_div(stages.len().wrapping_add(1)).unwrap_or(0);
+                lc.candidates.reserve();
+                lc.rules.reserve();
+                if let Some(g) = lc.glyph_lookups.get_mut(table) {
+                    g.reserve(words);
+                }
+                lc.present.reserve(words);
+                lc.row.reserve(words);
+                lc.column.reserve(buffer.len);
+            }
+            if table == GPOS {
+                lc.pairs.bind(
+                    font.font.serial(),
+                    [font.x_scale(), font.y_scale()],
+                    [font.scale.x_ppem, font.scale.y_ppem],
+                    font.instance.location().coords_normalized(),
+                );
+            }
+        }
+        if buffer.lazy_cache.as_deref().is_some_and(|lc| lc.warm)
+            && collect_present(plan, table, buffer)
+        {
+            apply_present::<TRACK_UNSAFE>(table, plan, font, buffer);
+            if let Some(lc) = buffer.lazy_cache.as_deref_mut() {
+                lc.present.clear();
+            }
+            return;
+        }
+    }
     let mut i = 0usize;
     for stage in stages {
         {
@@ -4808,6 +6107,13 @@ pub(crate) fn apply_map<const TRACK_UNSAFE: bool>(
                         else {
                             continue;
                         };
+                        if !starts_somewhere(c.buffer, lookup.mask, raw.num_subtables(), |k| {
+                            gsub_view::subtable(&raw, k)
+                                .ok()
+                                .map(|s| subst_coverage(&s))
+                        }) {
+                            continue;
+                        }
                         let props = raw_lookup_props(raw);
                         let rev = raw.effective_type(gsub_view::EXTENSION)
                             == gsub_view::REVERSE_CHAIN_SINGLE;
@@ -4849,6 +6155,11 @@ pub(crate) fn apply_map<const TRACK_UNSAFE: bool>(
                     else {
                         continue;
                     };
+                    if !starts_somewhere(c.buffer, lookup.mask, raw.num_subtables(), |k| {
+                        gpos_view::subtable(&raw, k).ok().map(|s| pos_coverage(&s))
+                    }) {
+                        continue;
+                    }
                     (
                         raw_lookup_props(raw),
                         false,

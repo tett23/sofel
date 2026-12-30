@@ -169,6 +169,14 @@ pub struct LigatureSet<'a> {
 }
 
 impl<'a> LigatureSet<'a> {
+    /// The bytes the offsets count from.
+    pub fn data(&self) -> &'a [u8] {
+        self.data
+    }
+    /// The width of a glyph id: 2 bytes, or 3.
+    pub fn width(&self) -> usize {
+        self.width
+    }
     /// A view over a set whose offsets and glyph ids are `width` bytes
     /// wide. Fails with [`ReadError::Truncated`] if it does not fit.
     pub fn new(data: &'a [u8], width: usize) -> Result<LigatureSet<'a>, ReadError> {
