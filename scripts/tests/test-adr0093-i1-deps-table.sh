@@ -81,6 +81,9 @@ sofel-png sofel-simd
 sofel-raster sofel-simd
 sofel-bitmap sofel-simd
 sofel-glyph-render sofel-simd
+# ADR 0405: batched glyf coordinate decoding, gvar delta unpacking, and glyph bounds
+sofel-read sofel-simd
+sofel-font sofel-simd
 # ADR 0003, ADR 0008: the tools and the conformance tests may depend on
 # every crate
 sofel-cli *

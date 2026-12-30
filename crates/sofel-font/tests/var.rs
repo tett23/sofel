@@ -2197,3 +2197,206 @@ fn adr0254_i1_i2_var_tables_and_active_cols_advance_parity() {
         );
     }
 }
+
+#[test]
+fn adr0405_i1_gvar_tuples_shared_all_and_zero_scalar_match_reference() {
+    use sofel_font::var::gvar::{FtScratch, HbScratch, Point, apply_ft, apply_hb};
+    use sofel_read::gvar::Gvar;
+
+    // 1. Two-axis gvar: shared points, private points, all-points tuple, and zero-scalar tuple.
+    let fvar = Buf::new()
+        .u32(0x0001_0000)
+        .u16(16)
+        .u16(2)
+        .u16(2)
+        .u16(20)
+        .u16(0)
+        .u16(12)
+        .tag(b"wght")
+        .i32(100 << 16)
+        .i32(400 << 16)
+        .i32(900 << 16)
+        .u16(0)
+        .u16(256)
+        .tag(b"wdth")
+        .i32(75 << 16)
+        .i32(100 << 16)
+        .i32(125 << 16)
+        .u16(0)
+        .u16(256)
+        .done();
+
+    // Shared tuple 0: (1.0, 0.0), shared tuple 1: (0.0, 1.0)
+    // Glyph 0 (8 points: 4 outline + 4 phantom) has shared points [0, 2] and 3 tuples:
+    // - tuple 0 (shared 0, uses shared points): dx=[10, 20], dy=[5, 15]
+    // - tuple 1 (shared 1, private all-points [0]): dx=[0;8], dy=[3;8]
+    // - tuple 2 (embedded [0.5, 0.0], private points [1, 3]): dx=[4, 8], dy=[-4, -8]
+    let shared_pts = [2u8, 1, 0, 2]; // count=2, control=1 (2 pts), point 0, +2 -> [0, 2]
+    let t0_data = [1u8, 10, 20, 1, 5, 15];
+    let t1_data = [0u8, 0x87, 0x07, 3, 3, 3, 3, 3, 3, 3, 3];
+    let t2_data = [2u8, 1, 1, 2, 1, 4, 8, 1, 0xfc, 0xf8]; // count=2, control=1 (2 pts), pt 1, +2 -> [1, 3]
+    let header_len = 4 + 4 + (4 + 4); // 16
+    let data_at = 4 + header_len; // 20
+    let mut g_data = Vec::new();
+    g_data.extend_from_slice(&0x8003u16.to_be_bytes()); // shared_points | 3 tuples
+    g_data.extend_from_slice(&u16::try_from(data_at).unwrap().to_be_bytes());
+    // tuple 0: shared 0
+    g_data.extend_from_slice(&u16::try_from(t0_data.len()).unwrap().to_be_bytes());
+    g_data.extend_from_slice(&0u16.to_be_bytes());
+    // tuple 1: shared 1 + private points
+    g_data.extend_from_slice(&u16::try_from(t1_data.len()).unwrap().to_be_bytes());
+    g_data.extend_from_slice(&0x2000u16.to_be_bytes());
+    // tuple 2: embedded peak + private points
+    g_data.extend_from_slice(&u16::try_from(t2_data.len()).unwrap().to_be_bytes());
+    g_data.extend_from_slice(&0xA000u16.to_be_bytes());
+    g_data.extend_from_slice(&0x2000i16.to_be_bytes()); // wght = 0.5
+    g_data.extend_from_slice(&0i16.to_be_bytes()); // wdth = 0.0
+    g_data.extend_from_slice(&shared_pts);
+    g_data.extend_from_slice(&t0_data);
+    g_data.extend_from_slice(&t1_data);
+    g_data.extend_from_slice(&t2_data);
+    if g_data.len() % 2 == 1 {
+        g_data.push(0);
+    }
+    let mut gvar = vec![
+        0, 1, 0, 0, // v1.0
+        0, 2, // 2 axes
+        0, 2, // 2 shared tuples
+        0, 0, 0, 24, // shared tuples at 24
+        0, 1, 0, 0, // 1 glyph, short offsets
+        0, 0, 0, 32, // glyph data at 32
+        0, 0,
+    ];
+    gvar.extend_from_slice(&u16::try_from(g_data.len() / 2).unwrap().to_be_bytes());
+    gvar.extend_from_slice(&0x4000i16.to_be_bytes());
+    gvar.extend_from_slice(&0i16.to_be_bytes());
+    gvar.extend_from_slice(&0i16.to_be_bytes());
+    gvar.extend_from_slice(&0x4000i16.to_be_bytes());
+    gvar.extend_from_slice(&g_data);
+
+    let mut tables = sample_tables_with_glyf();
+    tables.push((b"fvar", fvar));
+    tables.push((b"gvar", gvar));
+    tables.sort_by_key(|(tag, _)| **tag);
+    let bytes = sfnt(&tables);
+    let font = Font::new(&bytes, 0).unwrap();
+
+    let base_ft = [
+        Point {
+            x: 0,
+            y: 0,
+            end: false,
+        },
+        Point {
+            x: 100 << 16,
+            y: 0,
+            end: false,
+        },
+        Point {
+            x: 100 << 16,
+            y: 100 << 16,
+            end: false,
+        },
+        Point {
+            x: 0,
+            y: 100 << 16,
+            end: true,
+        },
+        Point {
+            x: 0,
+            y: 0,
+            end: false,
+        },
+        Point {
+            x: 500 << 16,
+            y: 0,
+            end: false,
+        },
+        Point {
+            x: 0,
+            y: 0,
+            end: false,
+        },
+        Point {
+            x: 0,
+            y: 0,
+            end: false,
+        },
+    ];
+    let base_hb = base_ft.map(|p| Point {
+        x: (p.x >> 16) as f32,
+        y: (p.y >> 16) as f32,
+        end: p.end,
+    });
+
+    // Zero-scalar / default location applies no deltas.
+    let def_loc = Location::new(&font, None, &[]);
+    let mut ft_def = base_ft;
+    assert_eq!(
+        font.instance(&def_loc)
+            .apply_gvar_ft(0, &mut ft_def, &mut FtScratch::default()),
+        Ok(false)
+    );
+    assert_eq!(ft_def, base_ft);
+
+    // Location where tuple 0 (wght=1) is active, tuple 1 (wdth=1) has zero scalar, tuple 2 is active.
+    let mut loc = Location::new(
+        &font,
+        None,
+        &[Variation {
+            tag: Tag::new(b"wght"),
+            value: 650.0,
+        }],
+    );
+    loc.prepare(&font);
+    let mut ft_pts = base_ft;
+    let mut ft_scratch = FtScratch::default();
+    assert_eq!(
+        font.instance(&loc)
+            .apply_gvar_ft(0, &mut ft_pts, &mut ft_scratch),
+        Ok(true)
+    );
+    assert_eq!(ft_scratch.deltas().len(), 8);
+    for (got, (orig, delta)) in ft_pts.iter().zip(base_ft.iter().zip(ft_scratch.deltas())) {
+        assert_eq!(got.x, orig.x.wrapping_add(delta[0]));
+        assert_eq!(got.y, orig.y.wrapping_add(delta[1]));
+    }
+    // Check ft_gvar_deltas directly matches apply_gvar_ft.
+    let mut direct_scratch = FtScratch::default();
+    assert_eq!(
+        font.instance(&loc).ft_gvar_deltas(
+            0,
+            8,
+            || core::iter::once(3),
+            |i| base_ft.get(i).map_or([0; 2], |p| [p.x, p.y]),
+            &mut direct_scratch,
+        ),
+        Ok(true)
+    );
+    assert_eq!(direct_scratch.deltas(), ft_scratch.deltas());
+
+    // Zero-scalar-only location on raw Gvar table: tuple 1 is skipped, tuple 0 & 2 have 0 scalar.
+    let gvar_table = Gvar::new(font.table(Tag::new(b"gvar")).unwrap(), Tag::new(b"gvar")).unwrap();
+    let mut zero_ft = base_ft;
+    let mut zero_hb = base_hb;
+    assert_eq!(
+        apply_ft(&gvar_table, 0, &[0, 0], &[], &mut zero_ft, &mut ft_scratch),
+        Ok(true)
+    );
+    assert_eq!(zero_ft, base_ft);
+    let mut budget = 10_000;
+    assert_eq!(
+        apply_hb(
+            &gvar_table,
+            0,
+            &[0, 0],
+            &[],
+            &mut zero_hb,
+            &mut HbScratch::default(),
+            false,
+            &mut budget
+        ),
+        Ok(true)
+    );
+    assert_eq!(zero_hb, base_hb);
+}

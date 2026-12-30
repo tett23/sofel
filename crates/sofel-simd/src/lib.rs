@@ -48,7 +48,9 @@ use x86_64::crc32 as crc32_kernel;
 #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
 use aarch64::{
     add_u16_sat as add_u16_sat_kernel, adler32 as adler32_kernel,
-    clamp_u16_to_u8_zero as clamp_u16_to_u8_zero_kernel, sweep_cells as sweep_cells_kernel,
+    clamp_u16_to_u8_zero as clamp_u16_to_u8_zero_kernel,
+    glyf_coordinates as glyf_coordinates_kernel, packed_deltas as packed_deltas_kernel,
+    point_bounds as point_bounds_kernel, sweep_cells as sweep_cells_kernel,
     sweep_cells_4x4 as sweep_cells_4x4_kernel, sweep_deltas as sweep_deltas_kernel,
     sweep_deltas_4x4 as sweep_deltas_4x4_kernel,
 };
@@ -66,6 +68,11 @@ use scalar::{
     add_u16_sat as add_u16_sat_kernel, clamp_u16_to_u8_zero as clamp_u16_to_u8_zero_kernel,
     sweep_cells as sweep_cells_kernel, sweep_cells_4x4 as sweep_cells_4x4_kernel,
     sweep_deltas as sweep_deltas_kernel, sweep_deltas_4x4 as sweep_deltas_4x4_kernel,
+};
+#[cfg(not(all(target_arch = "aarch64", target_feature = "neon")))]
+use scalar::{
+    glyf_coordinates as glyf_coordinates_kernel, packed_deltas as packed_deltas_kernel,
+    point_bounds as point_bounds_kernel,
 };
 #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
 use wasm32::{
@@ -154,4 +161,51 @@ pub fn sweep_deltas_4x4(
     fill_nonzero: bool,
 ) {
     sweep_deltas_4x4_kernel(cells, stride, dst, width, rows, fill_nonzero);
+}
+
+/// Which coordinates of a `glyf` simple glyph to read.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Axis {
+    /// `xCoordinates`, by the flag bits 0x02 and 0x10.
+    X,
+    /// `yCoordinates`, by the flag bits 0x04 and 0x20.
+    Y,
+}
+
+impl Axis {
+    /// The bit number of the short-vector flag. The same-or-positive flag
+    /// is three bits above.
+    const fn bit(self) -> u32 {
+        match self {
+            Axis::X => 1,
+            Axis::Y => 2,
+        }
+    }
+}
+
+/// Reads the `glyf` coordinate deltas at the start of `data` that `flags`
+/// describe and writes their running sums, modulo 2^32, to `out`. Gives the
+/// number of bytes the deltas take: more than `data` has if it is too
+/// short, and then the missing bytes read as 0. Matches
+/// [`scalar::glyf_coordinates`].
+#[inline]
+pub fn glyf_coordinates(flags: &[[u8; 4]], axis: Axis, data: &[u8], out: &mut [[i32; 4]]) -> usize {
+    glyf_coordinates_kernel(flags, axis, data, out)
+}
+
+/// Eight packed deltas of `gvar` whose data starts with `window`: zeros if
+/// `zero`, else big-endian words if `words`, else bytes. The result of
+/// [`scalar::packed_deltas`].
+#[inline]
+pub fn packed_deltas(window: &[u8; 16], zero: bool, words: bool, out: &mut [i32; 8]) {
+    packed_deltas_kernel(window, zero, words, out);
+}
+
+/// The smallest and the largest x and y of `points` and `first`, which are
+/// numbers: `[min x, min y, max x, max y]`. The result of
+/// [`scalar::point_bounds`]; which zero it gives for zeros of both signs
+/// is not specified.
+#[inline]
+pub fn point_bounds(first: [f32; 2], points: &[[f32; 2]]) -> [f32; 4] {
+    point_bounds_kernel(first, points)
 }

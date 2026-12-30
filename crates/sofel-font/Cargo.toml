@@ -12,6 +12,7 @@ sofel-bitmapfont = { path = "../sofel-bitmapfont" }
 sofel-pfr = { path = "../sofel-pfr" }
 sofel-geom = { path = "../sofel-geom" }
 sofel-read = { path = "../sofel-read" }
+sofel-simd = { path = "../sofel-simd" }
 sofel-type1 = { path = "../sofel-type1" }
 
 # The workspace lints with `unsafe_code` lowered to deny, as in

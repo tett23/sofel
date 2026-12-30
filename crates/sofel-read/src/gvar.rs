@@ -5,6 +5,7 @@
 
 use crate::be::{self, to_u32, to_usize};
 use crate::{Diagnostic, Kind, ReadError, Tag};
+use sofel_simd::packed_deltas;
 
 /// The standard glyph variations table tag.
 pub const TAG: Tag = Tag::new(b"gvar");
@@ -130,6 +131,19 @@ impl<'a> Gvar<'a> {
 
     /// Variation data for a glyph. `None` means an empty or unreadable entry.
     pub fn glyph_data(&self, glyph: u32) -> Option<GlyphVariationData<'a>> {
+        self.glyph_data_with(glyph, |_| false, |_| {})
+    }
+
+    /// [`Gvar::glyph_data`], which also gives `visit` each tuple variation
+    /// as it checks them, except those with only a shared region whose index
+    /// `skip` takes. What `visit` got means nothing without a result.
+    #[inline]
+    pub fn glyph_data_with(
+        &self,
+        glyph: u32,
+        skip: impl Fn(u16) -> bool,
+        visit: impl FnMut(TupleAt),
+    ) -> Option<GlyphVariationData<'a>> {
         if glyph >= self.glyphs {
             return None;
         }
@@ -140,7 +154,25 @@ impl<'a> Gvar<'a> {
         }
         let at = self.data_at.checked_add(first)?;
         let bytes = be::slice_at(self.data, at, last.checked_sub(first)?)?;
-        GlyphVariationData::new(bytes, self.axes, self.tag == GVAR_TAG)
+        GlyphVariationData::new(bytes, self.axes, self.tag == GVAR_TAG, skip, visit)
+    }
+}
+
+/// Where a tuple variation is in its glyph's data.
+#[derive(Clone, Copy, Debug)]
+pub struct TupleAt {
+    header: usize,
+    data: usize,
+    size: u16,
+    index: u16,
+}
+
+impl TupleAt {
+    /// The shared peak tuple that alone gives the region: no embedded peak
+    /// and no intermediate region.
+    #[inline]
+    pub fn shared_region(&self) -> Option<u16> {
+        (self.index & 0xc000 == 0).then_some(self.index & 0x0fff)
     }
 }
 
@@ -171,13 +203,24 @@ pub struct GlyphVariationData<'a> {
     bytes: &'a [u8],
     axes: u16,
     count: u16,
-    shared_points: bool,
+    shared_points: Option<PackedPoints<'a>>,
+    /// Whether any tuple has a private point list.
+    private_points: bool,
     data_at: usize,
+    /// The serialized data of the first tuple, after the shared points.
+    tuples_at: usize,
     header_at: usize,
 }
 
 impl<'a> GlyphVariationData<'a> {
-    fn new(bytes: &'a [u8], axes: u16, large: bool) -> Option<Self> {
+    #[inline]
+    fn new(
+        bytes: &'a [u8],
+        axes: u16,
+        large: bool,
+        skip: impl Fn(u16) -> bool,
+        visit: impl FnMut(TupleAt),
+    ) -> Option<Self> {
         let count_flags = be::u16_at(bytes, 0)?;
         let header_at = if large { 5 } else { 4 };
         let data_at = if large {
@@ -185,7 +228,7 @@ impl<'a> GlyphVariationData<'a> {
         } else {
             usize::from(be::u16_at(bytes, 2)?)
         };
-        Self::from_offsets(bytes, axes, count_flags, header_at, data_at)
+        Self::from_offsets(bytes, axes, count_flags, header_at, data_at, skip, visit)
     }
 
     /// Read the tuple store from a complete version 1.0 control value
@@ -198,43 +241,119 @@ impl<'a> GlyphVariationData<'a> {
             be::u16_at(bytes, 4)?,
             8,
             usize::from(be::u16_at(bytes, 6)?),
+            |_| false,
+            |_| {},
         )
     }
 
+    #[inline]
     fn from_offsets(
         bytes: &'a [u8],
         axes: u16,
         count_flags: u16,
         header_at: usize,
         data_at: usize,
+        skip: impl Fn(u16) -> bool,
+        mut visit: impl FnMut(TupleAt),
     ) -> Option<Self> {
         be::tail_at(bytes, data_at)?;
-        let this = Self {
+        let mut this = Self {
             bytes,
             axes,
             count: count_flags & 0x0fff,
-            shared_points: count_flags & 0x8000 != 0,
+            shared_points: None,
+            private_points: false,
             data_at,
+            tuples_at: data_at,
             header_at,
         };
         let tuple_len = usize::from(axes).checked_mul(2)?;
-        let mut header = header_at;
         let mut data = data_at;
-        if this.shared_points {
-            let (_, used) = PackedPoints::parse(be::tail_at(bytes, data)?)?;
+        if count_flags & 0x8000 != 0 {
+            let (points, used) = PackedPoints::parse(be::tail_at(bytes, data)?)?;
             data = data.checked_add(used)?;
+            this.shared_points = Some(points);
+            this.tuples_at = data;
         }
-        for _ in 0..this.count {
-            let size = usize::from(be::u16_at(bytes, header)?);
-            let index = be::u16_at(bytes, header.checked_add(2)?)?;
-            let extra = usize::from(index & 0x8000 != 0)
-                .saturating_add(2usize.saturating_mul(usize::from(index & 0x4000 != 0)));
-            header = header
-                .checked_add(4)?
-                .checked_add(extra.checked_mul(tuple_len)?)?;
-            data = data.checked_add(size)?;
+        // The headers end before the data.
+        let mut headers = bytes.get(header_at..data_at)?;
+        let mut left = usize::from(this.count);
+        let mut all_indices = 0u16;
+        while left != 0 {
+            // Most tuples of a font with many axes are skipped, so runs of
+            // them have a loop of their own. At most 4095 sizes of 16 bits
+            // are added.
+            let (rows, _) = headers.as_chunks::<4>();
+            let rows = rows.get(..left).unwrap_or(rows);
+            let mut skipped = 0usize;
+            for four in rows.as_chunks::<4>().0 {
+                // One branch for four tuples.
+                let (mut all, mut sizes, mut indices) = (true, 0usize, 0u16);
+                for &[s0, s1, i0, i1] in four {
+                    let index = u16::from_be_bytes([i0, i1]);
+                    all &= (index & 0xc000 == 0) & skip(index & 0x0fff);
+                    sizes = sizes.wrapping_add(usize::from(u16::from_be_bytes([s0, s1])));
+                    indices |= index;
+                }
+                if !all {
+                    break;
+                }
+                all_indices |= indices;
+                data = data.wrapping_add(sizes);
+                skipped = skipped.wrapping_add(4);
+            }
+            for &[s0, s1, i0, i1] in rows.get(skipped..).unwrap_or(&[]) {
+                let index = u16::from_be_bytes([i0, i1]);
+                if index & 0xc000 != 0 || !skip(index & 0x0fff) {
+                    break;
+                }
+                all_indices |= index;
+                data = data.wrapping_add(usize::from(u16::from_be_bytes([s0, s1])));
+                skipped = skipped.wrapping_add(1);
+            }
+            headers = headers.get(skipped.wrapping_mul(4)..)?;
+            left = left.wrapping_sub(skipped);
+            if left == 0 {
+                break;
+            }
+            left = left.wrapping_sub(1);
+            let &[s0, s1, i0, i1, ref rest @ ..] = headers else {
+                return None;
+            };
+            let index = u16::from_be_bytes([i0, i1]);
+            let size = u16::from_be_bytes([s0, s1]);
+            visit(TupleAt {
+                header: data_at.wrapping_sub(headers.len()),
+                data,
+                size,
+                index,
+            });
+            all_indices |= index;
+            headers = if index & 0xc000 == 0 {
+                rest
+            } else {
+                let extra = usize::from(index >> 15)
+                    .wrapping_add(usize::from((index >> 14) & 1).wrapping_mul(2));
+                rest.get(extra.checked_mul(tuple_len)?..)?
+            };
+            data = data.checked_add(usize::from(size))?;
         }
-        (header <= data_at && data <= bytes.len()).then_some(this)
+        this.private_points = all_indices & 0x2000 != 0;
+        (data <= bytes.len()).then_some(this)
+    }
+
+    /// The tuple variation that [`Gvar::glyph_data_with`] visited.
+    pub fn tuple_visited(&self, at: TupleAt) -> Option<TupleVariation<'a>> {
+        self.tuple_at(at.header, at.data, usize::from(at.size), at.index)
+    }
+
+    /// [`TupleVariation::data`] and [`TupleVariation::private_points`] of
+    /// [`GlyphVariationData::tuple_visited`], without its region. `None` if
+    /// the data is not in the table.
+    #[inline]
+    pub fn visited_data(&self, at: TupleAt) -> Option<(&'a [u8], bool)> {
+        let data = be::slice_at(self.bytes, at.data, usize::from(at.size))?;
+        Some((data, at.index & 0x2000 != 0))
     }
 
     fn header(&self, at: usize) -> Option<(usize, usize, u16)> {
@@ -256,43 +375,24 @@ impl<'a> GlyphVariationData<'a> {
     }
     /// Whether a shared point-number list starts the serialized data.
     pub fn has_shared_points(&self) -> bool {
-        self.shared_points
+        self.shared_points.is_some()
     }
     /// Shared point numbers, if present.
     pub fn shared_points(&self) -> Option<PackedPoints<'a>> {
         self.shared_points
-            .then(|| PackedPoints::parse(be::tail_at(self.bytes, self.data_at)?).map(|p| p.0))
-            .flatten()
     }
 
     /// Whether any tuple variation record in this glyph has a private point list.
     pub fn has_private_points(&self) -> bool {
-        let mut header = self.header_at;
-        for _ in 0..self.count {
-            let Ok((next, _, index)) = self.header(header).ok_or(()) else {
-                break;
-            };
-            if index & 0x2000 != 0 {
-                return true;
-            }
-            header = next;
-        }
-        false
+        self.private_points
     }
 
     /// Tuple variations in serialized order, without restarting the header scan.
     pub fn tuples(&self) -> TupleVariations<'a> {
-        let data_at = if self.shared_points {
-            be::tail_at(self.bytes, self.data_at)
-                .and_then(PackedPoints::parse)
-                .and_then(|(_, used)| self.data_at.checked_add(used))
-        } else {
-            Some(self.data_at)
-        };
         TupleVariations {
             glyph: *self,
             header_at: self.header_at,
-            data_at,
+            data_at: Some(self.tuples_at),
             remaining: self.count,
         }
     }
@@ -346,10 +446,7 @@ impl<'a> GlyphVariationData<'a> {
             return None;
         }
         let mut header = self.header_at;
-        let mut data = self.data_at;
-        if self.shared_points {
-            data = data.checked_add(PackedPoints::parse(be::tail_at(self.bytes, data)?)?.1)?;
-        }
+        let mut data = self.tuples_at;
         for k in 0..=i {
             let (next, size, index) = self.header(header)?;
             if k == i {
@@ -533,7 +630,7 @@ mod tuple_iteration_tests {
             0, 2, 0, 0, // second two-byte data slice
             0xaa, 0xbb, 0xcc, 0xdd,
         ];
-        let glyph = GlyphVariationData::new(&bytes, 1, false).unwrap();
+        let glyph = GlyphVariationData::new(&bytes, 1, false, |_| false, |_| {}).unwrap();
         let mut tuples = glyph.tuples();
         assert_eq!((tuples.header_at, tuples.data_at), (4, Some(12)));
         assert_eq!(tuples.next().unwrap().unwrap().data(), &[0xaa, 0xbb]);
@@ -724,6 +821,131 @@ impl<'a> PackedPoints<'a> {
             point: 0,
         }
     }
+}
+
+/// The number of point numbers in the packed list at the start of `data`
+/// (0: all points), before anything else of it is read.
+#[inline]
+pub fn packed_point_count(data: &[u8]) -> Option<usize> {
+    let first = be::u8_at(data, 0)?;
+    Some(if first & 0x80 != 0 {
+        usize::from(u16::from_be_bytes([first & 0x7f, be::u8_at(data, 1)?]))
+    } else {
+        usize::from(first)
+    })
+}
+
+/// Reads the packed list at the start of `data` into `out`, which must
+/// have [`packed_point_count`] entries, and returns the bytes used. Fails
+/// where [`PackedPoints::parse`] does. The numbers never decrease.
+#[inline]
+pub fn read_packed_points(data: &[u8], out: &mut [u32]) -> Option<usize> {
+    let mut at = if be::u8_at(data, 0)? & 0x80 != 0 {
+        2usize
+    } else {
+        1
+    };
+    let mut out = out;
+    let mut point = 0u32;
+    while !out.is_empty() {
+        let control = be::u8_at(data, at)?;
+        at = at.checked_add(1)?;
+        let n = usize::from(control & 0x7f).saturating_add(1);
+        let (run, rest) = out.split_at_mut_checked(n)?;
+        if control & 0x80 != 0 {
+            let len = n.checked_mul(2)?;
+            let words = be::slice_at(data, at, len)?.as_chunks::<2>().0;
+            for (o, w) in run.iter_mut().zip(words) {
+                // At most 32767 numbers of 16 bits.
+                point = point.wrapping_add(u32::from(u16::from_be_bytes(*w)));
+                *o = point;
+            }
+            at = at.checked_add(len)?;
+        } else {
+            for (o, b) in run.iter_mut().zip(be::slice_at(data, at, n)?) {
+                point = point.wrapping_add(u32::from(*b));
+                *o = point;
+            }
+            at = at.checked_add(n)?;
+        }
+        out = rest;
+    }
+    Some(at)
+}
+
+/// Reads packed deltas from the start of `data` until `out` is full, and
+/// returns the bytes used. Fails where [`PackedDeltas::parse`] does.
+#[inline]
+pub fn read_packed_deltas(data: &[u8], out: &mut [i32]) -> Option<usize> {
+    let count = out.len();
+    read_packed_deltas_padded(data, out, count)
+}
+
+/// [`read_packed_deltas`] of `count` deltas for an `out` that can be longer:
+/// what it has after them means nothing then. With seven more slots every
+/// run of eight deltas or less takes the short way.
+pub fn read_packed_deltas_padded(data: &[u8], out: &mut [i32], count: usize) -> Option<usize> {
+    if out.len() < count {
+        return None;
+    }
+    let mut at = 0usize;
+    let mut left = count;
+    let mut out = out;
+    while left != 0 {
+        let control = *data.get(at)?;
+        at = at.wrapping_add(1);
+        let n = usize::from(control & 0x3f).wrapping_add(1);
+        left = left.checked_sub(n)?;
+        let zero = control & 0x80 != 0;
+        let words = control & 0x40 != 0;
+        let size = match (zero, words) {
+            (true, _) => 0,
+            (false, true) => n.wrapping_mul(2),
+            (false, false) => n,
+        };
+        let run = data.get(at..)?;
+        if size > run.len() {
+            return None;
+        }
+        if n <= 8
+            && let Some(o) = out.first_chunk_mut::<8>()
+            && let Some(window) = window(data, run)
+        {
+            // The kinds follow no pattern: no branch depends on them. What
+            // is written past the run is written again or means nothing.
+            packed_deltas(&window, zero, words, o);
+        } else if zero {
+            out.get_mut(..n)?.fill(0);
+        } else if words {
+            for (o, w) in out.get_mut(..n)?.iter_mut().zip(run.as_chunks::<2>().0) {
+                *o = i32::from(i16::from_be_bytes(*w));
+            }
+        } else {
+            for (o, b) in out.get_mut(..n)?.iter_mut().zip(run) {
+                *o = i32::from(i8::from_be_bytes([*b]));
+            }
+        }
+        at = at.wrapping_add(size);
+        out = out.get_mut(n..)?;
+    }
+    Some(at)
+}
+
+/// The first 16 bytes of `run`, a tail of `data`, with zeros after its end.
+/// `None` if `data` is shorter than 16 bytes.
+#[inline]
+fn window(data: &[u8], run: &[u8]) -> Option<[u8; 16]> {
+    if let Some(window) = run.first_chunk::<16>() {
+        return Some(*window);
+    }
+    #[inline(never)]
+    fn at_end(data: &[u8], run: &[u8]) -> Option<[u8; 16]> {
+        let last = u128::from_le_bytes(*data.last_chunk::<16>()?);
+        let past = 16usize.saturating_sub(run.len());
+        let bits = u32::try_from(past.wrapping_mul(8)).ok()?;
+        Some(last.checked_shr(bits).unwrap_or(0).to_le_bytes())
+    }
+    at_end(data, run)
 }
 
 /// Iterator over cumulative packed point numbers.

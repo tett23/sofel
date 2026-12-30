@@ -376,3 +376,67 @@ fn adr0064_i1_composite_program_length_excludes_padding() {
         );
     }
 }
+
+#[test]
+fn adr0405_i1_simple_header_and_flags_match_simple() {
+    // 1 point, 4-multiple +/- 1 (3, 4, 5, 7, 8, 9), and 40 repeated-flag points.
+    for count in [1usize, 3, 4, 5, 7, 8, 9, 40] {
+        let pts: Vec<Pt> = (0..count)
+            .map(|i| {
+                let x = (i as i16) * 37 - 50;
+                let y = if i % 3 == 0 {
+                    0
+                } else {
+                    (i as i16) * -19 + 400
+                };
+                if i % 2 == 0 {
+                    Pt::On(x, y)
+                } else {
+                    Pt::Off(x, y)
+                }
+            })
+            .collect();
+        let data = simple_glyph(&[&pts], count % 2 == 1, &[0xB0, 0x01]);
+        let g = Glyph::new(&data).unwrap();
+        let expected = g.simple().unwrap();
+        let header = g.simple_header().unwrap();
+        assert_eq!(header.num_points(), count);
+        assert_eq!(
+            header.end_points().collect::<Vec<_>>(),
+            expected.end_points().collect::<Vec<_>>()
+        );
+        let mut flags_buf = vec![0u8; count + 16];
+        assert!(header.read_flags(&mut flags_buf).is_some());
+        let mut exact_flags = vec![0u8; count];
+        assert!(header.read_flags(&mut exact_flags).is_some());
+        assert_eq!(&flags_buf[..count], &exact_flags[..]);
+        let mut flags2 = vec![0u8; count];
+        let s2 = header.simple(&mut flags2).unwrap();
+        assert_eq!(&flags2, &exact_flags);
+        assert_eq!(s2.instructions(), expected.instructions());
+        assert_eq!(
+            s2.points(false).collect::<Vec<_>>(),
+            expected.points(false).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            s2.points(true).collect::<Vec<_>>(),
+            expected.points(true).collect::<Vec<_>>()
+        );
+    }
+
+    // Flag repeat overrun and truncated coordinates match Glyph::simple errors.
+    let sq = square();
+    let g_trunc = Glyph::new(&sq[..sq.len() - 1]).unwrap();
+    assert_eq!(
+        g_trunc.simple_header().unwrap().simple(&mut []).err(),
+        g_trunc.simple().err()
+    );
+    let mut bad = sq.clone();
+    let flags_at = 10 + 2 + 2;
+    bad[flags_at] |= REPEAT;
+    bad.insert(flags_at + 1, 200);
+    let g_over = Glyph::new(&bad).unwrap();
+    let h_over = g_over.simple_header().unwrap();
+    assert!(h_over.read_flags(&mut vec![0u8; 32]).is_none());
+    assert_eq!(h_over.simple(&mut []).err(), g_over.simple().err());
+}

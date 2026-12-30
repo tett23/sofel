@@ -131,6 +131,7 @@ dependencies = [
  "sofel-geom",
  "sofel-pfr",
  "sofel-read",
+ "sofel-simd",
  "sofel-type1",
 ]
 
@@ -202,6 +203,9 @@ dependencies = [
 [[package]]
 name = "sofel-read"
 version = "1.0.0-rc6"
+dependencies = [
+ "sofel-simd",
+]
 
 [[package]]
 name = "sofel-shape"

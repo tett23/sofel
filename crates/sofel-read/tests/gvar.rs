@@ -218,3 +218,112 @@ fn adr0047_i4_broken_tuple_bounds_still_reject_glyph_data() {
             .is_none()
     );
 }
+
+#[test]
+fn adr0405_i1_packed_deltas_runs_and_skip_match_reference() {
+    // 8 vs 9 delta runs across zero, byte, and word encodings, including <16-byte tail and overrun.
+    for run_len in [1usize, 7, 8, 9, 10] {
+        let mut raw = Vec::new();
+        // Run 1: bytes
+        raw.push(u8::try_from(run_len - 1).unwrap());
+        for i in 0..run_len {
+            raw.push((i8::try_from(i).unwrap() - 3).cast_unsigned());
+        }
+        // Run 2: zeros
+        raw.push(0x80 | u8::try_from(run_len - 1).unwrap());
+        // Run 3: words
+        raw.push(0x40 | u8::try_from(run_len - 1).unwrap());
+        for i in 0..run_len {
+            raw.extend_from_slice(&(i16::try_from(i).unwrap() * 300 - 400).to_be_bytes());
+        }
+        let total = run_len * 3;
+        let (expected_iter, expected_used) = PackedDeltas::parse(&raw, total).unwrap();
+        let expected: Vec<i32> = expected_iter.iter().map(i32::from).collect();
+        let mut out = vec![99i32; total];
+        let used = gvar::read_packed_deltas(&raw, &mut out).unwrap();
+        assert_eq!((used, &out), (expected_used, &expected));
+
+        let mut padded = vec![99i32; total + 8];
+        let used_padded = gvar::read_packed_deltas_padded(&raw, &mut padded, total).unwrap();
+        assert_eq!(
+            (used_padded, &padded[..total]),
+            (expected_used, &expected[..])
+        );
+
+        // Run overrun (more deltas in a run than remaining slots) and data overrun fail.
+        if run_len >= 2 {
+            assert!(gvar::read_packed_deltas(&raw, &mut vec![0i32; total - 1]).is_none());
+        }
+        assert!(gvar::read_packed_deltas(&raw, &mut vec![0i32; total + 1]).is_none());
+        // Truncated data fails.
+        assert!(gvar::read_packed_deltas(&raw[..raw.len() - 1], &mut vec![0i32; total]).is_none());
+    }
+    // Single 2-delta run into 1-slot buffer overruns.
+    assert!(gvar::read_packed_deltas(&[0x01, 10, 20], &mut [0i32; 1]).is_none());
+
+    // Short data (< 16 bytes) where window() uses at_end.
+    let short_raw = [0x02, 10, 0xfb, 1, 0x81]; // 3 bytes + 2 zeros = 5 deltas
+    let mut short_out = vec![0i32; 5];
+    assert_eq!(
+        gvar::read_packed_deltas(&short_raw, &mut short_out),
+        Some(5)
+    );
+    assert_eq!(short_out, vec![10, -5, 1, 0, 0]);
+    let mut short_padded = vec![0i32; 13];
+    assert_eq!(
+        gvar::read_packed_deltas_padded(&short_raw, &mut short_padded, 5),
+        Some(5)
+    );
+    assert_eq!(&short_padded[..5], &[10, -5, 1, 0, 0]);
+
+    // Single-pass glyph_data_with skipping zero-scalar shared-region tuples across >4 tuples.
+    let mut data = header(gvar::TAG, 1, false);
+    // Shared tuple 0 = 0x4000, add shared tuple 1 = 0x2000.
+    data[18..20].copy_from_slice(&2u16.to_be_bytes());
+    let shared_tuples_at = data.len() - 2;
+    data.extend_from_slice(&0x2000i16.to_be_bytes());
+    let offset_pos = 20 + 2;
+    let glyph_start = data.len() - shared_tuples_at + 2; // wait: use helper offset directly
+    let _ = (offset_pos, glyph_start);
+
+    // Build a clean 6-tuple glyph with 5 shared-region tuples (4 skipped, 1 active) + 1 embedded.
+    let mut gvar_bytes = vec![
+        0, 1, 0, 0, 0, 1, 0, 2, // v1.0, 1 axis, 2 shared tuples
+        0, 0, 0, 24, 0, 1, 0, 0, // shared tuples at 24, 1 glyph, short offsets
+        0, 0, 0, 28, // data at 28
+        0, 0, 0, 24, // glyph 0: offsets 0..48 (len 48)
+        0x40, 0x00, 0x20, 0x00, // shared tuples 0 and 1
+    ];
+    let glyph_data_start = gvar_bytes.len();
+    // 6 tuples, no shared points; headers: 5 * 4 + (4 + 2) = 26 -> data_at = 4 + 26 = 30
+    gvar_bytes.extend_from_slice(&[
+        0, 6, 0, 30, // count=6, data_at=30
+        0, 2, 0, 0, // tuple 0: shared 0 (skip)
+        0, 2, 0, 0, // tuple 1: shared 0 (skip)
+        0, 2, 0, 0, // tuple 2: shared 0 (skip)
+        0, 2, 0, 0, // tuple 3: shared 0 (skip)
+        0, 2, 0, 1, // tuple 4: shared 1 (keep!)
+        0, 2, 0x80, 0, 0x40, 0, // tuple 5: embedded peak 0x4000 (keep!)
+        0, 1, 0, 2, 0, 3, 0, 4, 0, 5, 0, 6, // 6 x 2 bytes = 12 bytes
+    ]);
+    let glyph_len = gvar_bytes.len() - glyph_data_start;
+    gvar_bytes[22..24].copy_from_slice(&u16::try_from(glyph_len / 2).unwrap().to_be_bytes());
+    let table = Gvar::new(&gvar_bytes, gvar::TAG).unwrap();
+    let mut visited = Vec::new();
+    let gd = table
+        .glyph_data_with(0, |idx| idx == 0, |at| visited.push(at))
+        .unwrap();
+    assert_eq!(visited.len(), 2);
+    assert_eq!(visited[0].shared_region(), Some(1));
+    assert_eq!(visited[1].shared_region(), None);
+    assert_eq!(gd.visited_data(visited[0]), Some((&[0, 5][..], false)));
+    assert_eq!(gd.visited_data(visited[1]), Some((&[0, 6][..], false)));
+    assert_eq!(
+        gd.tuple_visited(visited[1])
+            .unwrap()
+            .embedded_peak()
+            .unwrap()
+            .axis(0),
+        Some(0x4000)
+    );
+}
