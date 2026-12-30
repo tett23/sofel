@@ -26,10 +26,11 @@
 //! Copyright © 2018 Adobe Inc.; © 2011, 2014 Google, Inc. Used under
 //! HarfBuzz's "Old MIT" license; see THIRD_PARTY_NOTICES.md.
 
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 use sofel_font::read::GlyphId;
-use sofel_font::read::cff::hb::HbIndex;
-use sofel_font::read::cff::subr_bias;
+use sofel_font::read::cff::hb::{HbFdSelect, HbIndex};
+use sofel_font::read::cff::{plain, subr_bias};
 use sofel_font::var::{Instance, Location};
 use sofel_font::{Font, GlyphExtents, HbCff1, HbCff2, HbScale};
 use sofel_geom::PointF;
@@ -49,7 +50,7 @@ const ONE: i64 = 0x1_0000;
 
 /// Arithmetic used by the shared Type 2 interpreter. The integer case is
 /// selected only when every CFF2 region contributes zero at this location.
-trait CsNumber: Copy + Default + PartialOrd {
+trait CsNumber: Copy + Default + PartialOrd + plain::Value<Weight = f32> {
     fn zero() -> Self;
     fn from_integer(value: i64) -> Self;
     fn from_fixed(value: i32) -> Self;
@@ -134,6 +135,192 @@ pub struct HbExtents<'data, 'loc, 'source> {
     cff2: Option<HbCff2<'data>>,
     cff2_scalars: Option<Vec<f32>>,
     cff1: Option<HbCff1<'data>>,
+    /// The table in use for the short interpreter.
+    plain: Option<Arc<PlainCff<'data>>>,
+    blend: PlainBlend,
+}
+
+/// The charstrings and subroutines of a font for [`plain::Program`].
+#[derive(Debug)]
+struct PlainCff<'a> {
+    char_strings: plain::Objects<'a>,
+    global_subrs: plain::Objects<'a>,
+    /// The local subroutines and `vsindex` of each Font DICT.
+    fonts: Vec<PlainFont<'a>>,
+    fd_select: HbFdSelect<'a>,
+    cff2: bool,
+}
+
+/// The local subroutines and `vsindex` of a Font DICT; `None` when the
+/// subroutines are not plain.
+type PlainFont<'a> = Option<(plain::Objects<'a>, u32)>;
+
+/// Adds a Font DICT that can be the one of a glyph's one-byte index.
+fn keep_font<'a>(fonts: &mut Vec<PlainFont<'a>>, subrs: HbIndex<'a>, ivs: u32) {
+    if fonts.len() < 256 {
+        fonts.push(subrs.objects().map(|subrs| (subrs, ivs)));
+    }
+}
+
+/// The weights of each ItemVariationData.
+#[derive(Clone, Debug, Default)]
+struct PlainBlend {
+    columns: Vec<Option<(usize, Vec<f32>)>>,
+    /// Whether any weight is not zero.
+    varies: bool,
+}
+
+impl PlainBlend {
+    /// The most weights to keep; the rest is left to the full interpreter.
+    const MAX_WEIGHTS: usize = 4096;
+
+    fn new(cff: Option<&HbCff2<'_>>, scalars: Option<&[f32]>) -> PlainBlend {
+        let Some(cff) = cff else {
+            return PlainBlend::default();
+        };
+        let varies = scalars.is_some_and(|values| values.iter().any(|&value| value != 0.0));
+        let store = cff.variation_store();
+        let count = store.map_or(0, |store| store.data_count());
+        let mut room = Self::MAX_WEIGHTS;
+        let columns = (0..count.min(64))
+            .map(|ivs| {
+                let regions = cff.region_count(u32::from(ivs));
+                let count = usize::try_from(regions).ok()?;
+                room = room.checked_sub(count)?;
+                if !varies {
+                    return Some((count, Vec::new()));
+                }
+                let data = store?.item_data(ivs)?;
+                if usize::from(data.region_index_count()) != count {
+                    return None;
+                }
+                let weights = (0..count)
+                    .map(|column| {
+                        let index = data.region_index(column)?;
+                        scalars?.get(usize::from(index)).copied()
+                    })
+                    .collect::<Option<Vec<f32>>>()?;
+                Some((count, weights))
+            })
+            .collect();
+        PlainBlend { columns, varies }
+    }
+}
+
+impl plain::Blend<f32> for PlainBlend {
+    fn columns(&self, vsindex: u32) -> Option<plain::Columns<'_, f32>> {
+        let (regions, weights) = self.columns.get(usize::try_from(vsindex).ok()?)?.as_ref()?;
+        Some(plain::Columns {
+            regions: *regions,
+            weights,
+        })
+    }
+}
+
+impl<'a> PlainCff<'a> {
+    /// `fonts` has the first Font DICTs of the table in use.
+    fn new(
+        cff2: Option<&HbCff2<'a>>,
+        cff1: Option<&HbCff1<'a>>,
+        fonts: Vec<PlainFont<'a>>,
+    ) -> Option<Arc<PlainCff<'a>>> {
+        let plain = match (cff2, cff1) {
+            (Some(cff), _) => PlainCff {
+                char_strings: cff.char_strings().objects()?,
+                global_subrs: cff.global_subrs().objects()?,
+                fonts,
+                fd_select: cff.fd_select(),
+                cff2: true,
+            },
+            (None, Some(cff)) => PlainCff {
+                char_strings: cff.char_strings().objects()?,
+                global_subrs: cff.global_subrs().objects()?,
+                fonts,
+                fd_select: cff.fd_select(),
+                cff2: false,
+            },
+            (None, None) => return None,
+        };
+        Some(Arc::new(plain))
+    }
+
+    /// The box of `glyph` if its charstring is plain.
+    fn extents<N: CsNumber>(&self, glyph: u32, blend: &PlainBlend) -> Option<GlyphExtents> {
+        let fd = usize::try_from(self.fd_select.fd(glyph)).ok()?;
+        let (local_subrs, vsindex) = (*self.fonts.get(fd)?)?;
+        let program = plain::Program {
+            charstring: self.char_strings.get(glyph)?,
+            global_subrs: self.global_subrs,
+            local_subrs,
+            cff2: self.cff2,
+            implicit_end: false,
+            max_stack: plain::STACK,
+            max_calls: MAX_CALLS,
+            // Under `MAX_OPS` with the made-up operators.
+            max_bytes: 199_000,
+            vsindex,
+            blend,
+        };
+        let mut path = PlainBounds::<N> {
+            bounds: Bounds::new(),
+            x: N::zero(),
+            y: N::zero(),
+            open: false,
+        };
+        // The operands of Type 2 charstrings without `blend`, and room for
+        // those of a few regions with it.
+        if self.cff2 {
+            program.run(&mut [N::zero(); 192], &mut path)?;
+        } else {
+            program.run(&mut [N::zero(); 48], &mut path)?;
+        }
+        Some(path.bounds.extents())
+    }
+}
+
+/// The bounds of a path as [`Env`] finds them.
+struct PlainBounds<N: CsNumber> {
+    bounds: Bounds<N>,
+    x: N,
+    y: N,
+    open: bool,
+}
+
+impl<N: CsNumber> PlainBounds<N> {
+    #[inline]
+    fn point(&mut self, x: N, y: N) {
+        self.bounds.update(Point { x, y });
+    }
+
+    #[inline]
+    fn open(&mut self) {
+        if !self.open {
+            self.open = true;
+            self.point(self.x, self.y);
+        }
+    }
+}
+
+impl<N: CsNumber> plain::Sink<N> for PlainBounds<N> {
+    #[inline]
+    fn move_to(&mut self, x: N, y: N) {
+        self.open = false;
+        (self.x, self.y) = (x, y);
+    }
+
+    #[inline]
+    fn line_to(&mut self, x: N, y: N) {
+        self.open();
+        self.point(x, y);
+    }
+
+    #[inline]
+    fn curve_to(&mut self, [x1, y1, x2, y2, x3, y3]: [N; 6]) {
+        self.open();
+        self.point(x1, y1);
+        self.point(x2, y2);
+        self.point(x3, y3);
+    }
 }
 
 fn cff2_scalars_at(
@@ -155,14 +342,23 @@ impl<'data, 'loc, 'source> HbExtents<'data, 'loc, 'source> {
         instance: sofel_font::var::Instance<'_, 'data, 'loc, 'source>,
     ) -> HbExtents<'data, 'loc, 'source> {
         let font = instance.font();
-        let cff2 = HbCff2::new(font);
+        let mut fonts = Vec::new();
+        let cff2 = HbCff2::new_with(font, &mut |subrs, ivs| keep_font(&mut fonts, subrs, ivs));
         let cff2_scalars = cff2_scalars_at(cff2.as_ref(), instance);
+        let cff1 = if cff2.is_some() {
+            HbCff1::new(font)
+        } else {
+            fonts.clear();
+            HbCff1::new_with(font, &mut |subrs, ivs| keep_font(&mut fonts, subrs, ivs))
+        };
         HbExtents {
             font: *font,
             location: instance.location(),
+            plain: PlainCff::new(cff2.as_ref(), cff1.as_ref(), fonts),
+            blend: PlainBlend::new(cff2.as_ref(), cff2_scalars.as_deref()),
             cff2,
             cff2_scalars,
-            cff1: HbCff1::new(font),
+            cff1,
         }
     }
 
@@ -171,11 +367,14 @@ impl<'data, 'loc, 'source> HbExtents<'data, 'loc, 'source> {
         &self,
         location: &'new_loc Location<'new_source>,
     ) -> HbExtents<'data, 'new_loc, 'new_source> {
+        let cff2_scalars = cff2_scalars_at(self.cff2.as_ref(), self.font.instance(location));
         HbExtents {
             font: self.font,
             location,
+            plain: self.plain.clone(),
+            blend: PlainBlend::new(self.cff2.as_ref(), cff2_scalars.as_deref()),
             cff2: self.cff2,
-            cff2_scalars: cff2_scalars_at(self.cff2.as_ref(), self.font.instance(location)),
+            cff2_scalars,
             cff1: self.cff1,
         }
     }
@@ -222,6 +421,16 @@ impl<'data, 'loc, 'source> HbExtents<'data, 'loc, 'source> {
             .map(|e| scale.scale_glyph_extents(e))
         {
             return Some(e);
+        }
+        if let Some(plain) = self.plain.as_ref() {
+            let extents = if self.blend.varies {
+                plain.extents::<f64>(glyph.0, &self.blend)
+            } else {
+                plain.extents::<i64>(glyph.0, &self.blend)
+            };
+            if let Some(extents) = extents {
+                return Some(scale.scale_glyph_extents(extents));
+            }
         }
         self.cff2
             .as_ref()

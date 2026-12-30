@@ -1,6 +1,6 @@
 # ADR 0406: 整った CFF の命令列を短い解釈器で先に読み、外れたら今の解釈器に任せる
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 

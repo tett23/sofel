@@ -17,6 +17,7 @@ use sofel_font::read::cff::charstring::{
     self, CharStringError, Context, DarkeningRecorder, HintMapSnapshot, PathSink, RecordedPathOp,
 };
 use sofel_font::read::cff::dict::BlendWeights;
+use sofel_font::read::cff::plain;
 use sofel_font::read::cff::{Hinting, ft};
 use sofel_font::var::Location;
 use sofel_font::{Cff, CffAccel, Font, Subfont};
@@ -399,6 +400,9 @@ pub(crate) fn load_cff_at_accel(
     if glyph.0 >= cff.num_glyphs() {
         return Err(OutlineError::InvalidGlyphIndex);
     }
+    if let Some(info) = load_plain(accel, glyph, scale, s) {
+        return Ok(info);
+    }
     let instance = font.instance(location);
     let blend = instance.ft_blend_weights(cff);
     let sub = accel
@@ -425,6 +429,9 @@ pub(crate) fn draw_cff_at_accel<P: Pen, const COMPUTE_CBOX: bool>(
     let cff = accel.cff();
     if glyph.0 >= cff.num_glyphs() {
         return Err(OutlineError::InvalidGlyphIndex);
+    }
+    if let Some(info) = draw_plain::<P, COMPUTE_CBOX>(accel, glyph, scale, s, pen) {
+        return Ok(info);
     }
     let instance = font.instance(location);
     let blend = instance.ft_blend_weights(cff);
@@ -607,6 +614,436 @@ fn cff_context<'a>(
         // initialRandomSeed; it restarts at every draw (ADR 0021).
         random_seed: ft::low32(p.initial_random_seed.cast_unsigned()),
         scale: 0x400,
+    }
+}
+
+/// Work area of the short charstring interpreter.
+#[derive(Clone, Debug)]
+pub(crate) struct PlainWork {
+    stack: [i32; plain::STACK],
+    points: Tape<Point>,
+    steps: Tape<Step>,
+}
+
+/// A list that is written without moving its elements out of registers:
+/// the first `len` of `items`, which only grows.
+#[derive(Clone, Debug, Default)]
+struct Tape<T> {
+    items: Vec<T>,
+    len: usize,
+}
+
+impl<T: Copy + Default> Tape<T> {
+    #[inline]
+    fn push<const N: usize>(&mut self, values: [T; N]) {
+        let end = self.len.saturating_add(N);
+        if end > self.items.len() {
+            self.grow();
+        }
+        if let Some(to) = self
+            .items
+            .get_mut(self.len..)
+            .and_then(|items| items.first_chunk_mut::<N>())
+        {
+            *to = values;
+            self.len = end;
+        }
+    }
+
+    /// Room for more elements, up to about the number of points that an
+    /// outline can have (sofel ADR 0179): what is pushed after that is lost,
+    /// and [`draw_plain`] leaves such a glyph to the full interpreter.
+    #[cold]
+    #[inline(never)]
+    fn grow(&mut self) {
+        if self.items.len() >= outline_limits::MAX_POINTS {
+            return;
+        }
+        let len = self.items.len().saturating_mul(2).saturating_add(256);
+        self.items.resize(len, T::default());
+    }
+
+    #[inline]
+    fn as_slice(&self) -> &[T] {
+        self.items.get(..self.len).unwrap_or(&[])
+    }
+
+    #[inline]
+    fn as_mut_slice(&mut self) -> &mut [T] {
+        self.items.get_mut(..self.len).unwrap_or(&mut [])
+    }
+}
+
+impl Default for PlainWork {
+    fn default() -> Self {
+        PlainWork {
+            stack: [0; plain::STACK],
+            points: Tape::default(),
+            steps: Tape::default(),
+        }
+    }
+}
+
+/// The calls to the pen, which take their points from
+/// [`PlainWork::points`].
+#[derive(Clone, Copy, Debug, Default)]
+enum Step {
+    #[default]
+    Line,
+    Cubic,
+    /// The end of a contour.
+    Close,
+    /// The end of a contour after a line to its first point.
+    CloseWithLine,
+}
+
+/// The path of a [`plain::Program`] as [`DirectCffPenSink`] draws it.
+struct PlainPath<'s> {
+    points: &'s mut Tape<Point>,
+    steps: &'s mut Tape<Step>,
+    contours: usize,
+    /// Where the open contour starts in `points`; past the end if it has no
+    /// point yet.
+    first: usize,
+    first_step: usize,
+    /// The start of the contour and the current point in device space
+    /// (`cf2_glyphpath_hintPoint` with the scale 0x400).
+    start: (i32, i32),
+    device: (i32, i32),
+}
+
+/// `FT_MulFix (v, 0x400)`.
+#[inline]
+#[allow(clippy::cast_possible_truncation, clippy::arithmetic_side_effects)]
+fn device(v: i32) -> i32 {
+    ((i64::from(v) + 32 + i64::from(v >> 31)) >> 6) as i32
+}
+
+impl PlainPath<'_> {
+    #[inline]
+    fn begin(&mut self) {
+        if self.first == self.points.len {
+            self.points.push([point(self.start)]);
+        }
+    }
+
+    #[inline]
+    fn close(&mut self) {
+        let Some(&first) = self.points.as_slice().get(self.first) else {
+            return;
+        };
+        if self.device != self.start {
+            self.points.push([point(self.start)]);
+            self.steps.push([Step::Line]);
+        }
+        let last = self.points.as_slice().last().copied().unwrap_or(first);
+        if let Some([Step::Line]) = self.steps.as_slice().get(self.first_step..)
+            && last == first
+        {
+            // `cf2_builder` drops a contour of one line that goes nowhere.
+            self.points.len = self.first;
+            self.steps.len = self.first_step;
+            return;
+        }
+        self.steps.push([if last == first {
+            Step::Close
+        } else {
+            Step::CloseWithLine
+        }]);
+        self.contours = self.contours.saturating_add(1);
+        self.first = self.points.len;
+        self.first_step = self.steps.len;
+    }
+}
+
+impl plain::Sink<i32> for PlainPath<'_> {
+    #[inline]
+    fn move_to(&mut self, x: i32, y: i32) {
+        self.close();
+        self.start = (device(x), device(y));
+        self.device = self.start;
+    }
+
+    #[inline(always)]
+    fn line_to(&mut self, x: i32, y: i32) {
+        let to = (device(x), device(y));
+        if to != self.device {
+            self.begin();
+            self.device = to;
+            self.points.push([point(to)]);
+            self.steps.push([Step::Line]);
+        }
+    }
+
+    #[inline(always)]
+    fn curve_to(&mut self, [x1, y1, x2, y2, x3, y3]: [i32; 6]) {
+        self.begin();
+        self.device = (device(x3), device(y3));
+        self.points.push([
+            point((device(x1), device(y1))),
+            point((device(x2), device(y2))),
+            point(self.device),
+        ]);
+        self.steps.push([Step::Cubic]);
+    }
+}
+
+/// The outline of a plain charstring.
+struct PlainOutline<'s> {
+    points: &'s [Point],
+    steps: &'s [Step],
+    contours: usize,
+    slot: (i32, sofel_font::CffMatrix, (i64, i64)),
+}
+
+/// Reads a glyph whose charstring is plain. `None` for others, and for
+/// outlines near the limits.
+fn plain_outline<'s>(
+    accel: &CffAccel<'_>,
+    glyph: GlyphId,
+    scale: Scale,
+    work: &'s mut PlainWork,
+) -> Option<PlainOutline<'s>> {
+    let (program, sub) = accel.plain(glyph)?;
+    let PlainWork {
+        stack,
+        points,
+        steps,
+    } = work;
+    points.len = 0;
+    steps.len = 0;
+    let mut path = PlainPath {
+        points,
+        steps,
+        contours: 0,
+        first: 0,
+        first_step: 0,
+        start: (0, 0),
+        device: (0, 0),
+    };
+    let finished = program.run(stack, &mut path)?;
+    path.close();
+    let contours = path.contours;
+    let (points, steps) = (points.as_mut_slice(), steps.as_slice());
+    // The builder also counts points that it drops: at most two for each
+    // contour, and a contour with no point left has none here.
+    if points.len() > outline_limits::MAX_POINTS / 2 || contours > outline_limits::MAX_CONTOURS / 2
+    {
+        return None;
+    }
+    let m = sub.matrix;
+    let (x_scale, y_scale, force) = cff_scales(accel.cff(), m, scale);
+    let apply_scale = force || matches!(scale, Scale::Scaled { .. });
+    transform(points, &m, apply_scale.then_some((x_scale, y_scale)));
+    let private = &sub.private;
+    let width = finished.width.map_or_else(
+        || int_to_fixed(private.default_width_x),
+        |width| width.wrapping_add(int_to_fixed(private.nominal_width_x)),
+    );
+    Some(PlainOutline {
+        points,
+        steps,
+        contours,
+        slot: (width, m, (x_scale, y_scale)),
+    })
+}
+
+/// Draws a glyph whose charstring is plain. `None` before anything was
+/// drawn for others.
+fn draw_plain<P: Pen, const COMPUTE_CBOX: bool>(
+    accel: &CffAccel<'_>,
+    glyph: GlyphId,
+    scale: Scale,
+    s: &mut Scratch,
+    pen: &mut P,
+) -> Option<OutlineInfo> {
+    let outline = plain_outline(accel, glyph, scale, &mut s.plain)?;
+    let cbox = if COMPUTE_CBOX {
+        control_box(outline.points)
+    } else {
+        CBox::default()
+    };
+    replay(outline.points, outline.steps, pen);
+    s.limit = None;
+    s.cff_slot = Some(outline.slot);
+    Some(OutlineInfo {
+        overlap: false,
+        cbox,
+    })
+}
+
+/// Loads a glyph whose charstring is plain into the point arrays, as
+/// [`Builder`] does. `None` for others; the scratch is cleared then.
+fn load_plain(
+    accel: &CffAccel<'_>,
+    glyph: GlyphId,
+    scale: Scale,
+    s: &mut Scratch,
+) -> Option<OutlineInfo> {
+    s.clear();
+    let outline = plain_outline(accel, glyph, scale, &mut s.plain)?;
+    let slot = outline.slot;
+    if fill(&outline, &mut s.points, &mut s.tags, &mut s.ends).is_none() {
+        s.clear();
+        return None;
+    }
+    s.cff_slot = Some(slot);
+    Some(OutlineInfo {
+        overlap: false,
+        cbox: if s.points.is_empty() {
+            CBox::default()
+        } else {
+            control_box(&s.points)
+        },
+    })
+}
+
+/// The points, their tags and the last point of each contour. `None` where
+/// [`Builder::close_contour`] could drop more than one point of a contour:
+/// it runs again for a contour that is over when no path follows a
+/// `rmoveto`.
+#[allow(clippy::arithmetic_side_effects)] // Counts of at most MAX_POINTS.
+fn fill(
+    outline: &PlainOutline<'_>,
+    points: &mut Vec<Point>,
+    tags: &mut Vec<u8>,
+    ends: &mut Vec<usize>,
+) -> Option<()> {
+    points.reserve(outline.points.len());
+    tags.reserve(outline.points.len());
+    ends.reserve(outline.contours);
+    // Where the contour starts in the outline.
+    let mut first = 0;
+    let mut open = false;
+    let mut at = 0;
+    for step in outline.steps {
+        if !open {
+            open = true;
+            first = at;
+            at += 1;
+            tags.push(TAG_ON);
+        }
+        match step {
+            Step::Line => {
+                at += 1;
+                tags.push(TAG_ON);
+            }
+            Step::Cubic => {
+                at += 3;
+                tags.extend_from_slice(&[TAG_CUBIC, TAG_CUBIC, TAG_ON]);
+            }
+            Step::Close | Step::CloseWithLine => {
+                let mut contour = outline.points.get(first..at)?;
+                if let Step::Close = step {
+                    // The last point is the first.
+                    contour = contour.split_last()?.1;
+                    tags.pop();
+                    if tags.last() == Some(&TAG_ON) && contour.last() == contour.first() {
+                        return None;
+                    }
+                }
+                points.extend_from_slice(contour);
+                ends.push(points.len().wrapping_sub(1));
+                open = false;
+            }
+        }
+    }
+    Some(())
+}
+
+/// `cf2_intToFixed` of an `FT_Pos`.
+fn int_to_fixed(v: i64) -> i32 {
+    ft::to_i32(v).wrapping_shl(16)
+}
+
+/// [`mul_fix`] by a factor that fits.
+#[inline]
+#[allow(clippy::cast_possible_truncation, clippy::arithmetic_side_effects)]
+fn mul_fix_32(a: i32, b: i32) -> i32 {
+    let product = i64::from(a) * i64::from(b);
+    ((product + 0x8000 + (product >> 63)) >> 16) as i32
+}
+
+/// The FontMatrix, its offset, then the scale.
+fn transform(points: &mut [Point], m: &sofel_font::CffMatrix, scale: Option<(i64, i64)>) {
+    if !m.is_identity() {
+        let [xx, yx, xy, yy] = m.m;
+        for p in &mut *points {
+            *p = Point {
+                x: mul_fix(p.x, xx).wrapping_add(mul_fix(p.y, xy)),
+                y: mul_fix(p.x, yx).wrapping_add(mul_fix(p.y, yy)),
+            };
+        }
+    }
+    let offset = (ft::to_i32(m.offset.0), ft::to_i32(m.offset.1));
+    if offset != (0, 0) {
+        for p in &mut *points {
+            p.x = p.x.wrapping_add(offset.0);
+            p.y = p.y.wrapping_add(offset.1);
+        }
+    }
+    let Some((x, y)) = scale else {
+        return;
+    };
+    if let (Ok(x), Ok(y)) = (i32::try_from(x), i32::try_from(y)) {
+        for p in points {
+            *p = Point {
+                x: mul_fix_32(p.x, x),
+                y: mul_fix_32(p.y, y),
+            };
+        }
+    } else {
+        for p in points {
+            *p = Point {
+                x: mul_fix(p.x, x),
+                y: mul_fix(p.y, y),
+            };
+        }
+    }
+}
+
+/// Calls the pen for each step.
+fn replay<P: Pen>(points: &[Point], steps: &[Step], pen: &mut P) {
+    let mut rest = points;
+    let mut first = None;
+    for step in steps {
+        let start = match first {
+            Some(start) => start,
+            None => {
+                let Some((&start, after)) = rest.split_first() else {
+                    return;
+                };
+                rest = after;
+                first = Some(start);
+                pen.move_to(start);
+                start
+            }
+        };
+        match step {
+            Step::Line => {
+                let Some((&to, after)) = rest.split_first() else {
+                    return;
+                };
+                rest = after;
+                pen.line_to(to);
+            }
+            Step::Cubic => {
+                let Some((&[a, b, to], after)) = rest.split_first_chunk::<3>() else {
+                    return;
+                };
+                rest = after;
+                pen.cubic_to(a, b, to);
+            }
+            Step::Close => {
+                pen.close();
+                first = None;
+            }
+            Step::CloseWithLine => {
+                pen.line_to(start);
+                pen.close();
+                first = None;
+            }
+        }
     }
 }
 
