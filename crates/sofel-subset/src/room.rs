@@ -51,6 +51,45 @@ pub(crate) fn estimate(flags: Flags, src_glyphs: u32, scale: f64, table_len: u32
     bulk.wrapping_add(to_unsigned(scaled))
 }
 
+/// Initial byte capacity for [`TableArena`](crate::tables::TableArena) in
+/// `Plan::execute`. Scales `total_src` by `kept / src_glyphs` and adds
+/// `num_output_glyphs` / gap sizing for dense per-glyph tables (`hmtx`,
+/// `HMTX`, `vmtx`, `VMTX`, `CFF `, `CFF2`, `glyf`, `GLYF`) so
+/// `TableArena::data` does not reallocate across wide `RETAIN_GIDS` gaps.
+pub(crate) fn arena_capacity(
+    total_src: usize,
+    kept: usize,
+    src_glyphs: usize,
+    num_output_glyphs: u32,
+    tags: impl IntoIterator<Item = Tag>,
+) -> usize {
+    let src_glyphs = src_glyphs.max(1);
+    let scaled = total_src
+        .saturating_mul(kept.max(1))
+        .checked_div(src_glyphs)
+        .unwrap_or(total_src);
+    let out_glyphs = num_output_glyphs as usize;
+    let gap_glyphs = out_glyphs.saturating_sub(kept);
+    let retain_extra = if gap_glyphs == 0 {
+        0
+    } else {
+        let per_table = tags.into_iter().fold(0usize, |acc, tag| {
+            let extra = match &tag.0 {
+                b"hmtx" | b"HMTX" | b"vmtx" | b"VMTX" => out_glyphs.saturating_mul(4),
+                b"glyf" | b"GLYF" => gap_glyphs.saturating_mul(4),
+                b"CFF " | b"CFF2" => gap_glyphs.saturating_mul(5),
+                _ => 0,
+            };
+            acc.saturating_add(extra)
+        });
+        per_table.saturating_add(4096)
+    };
+    scaled
+        .saturating_mul(2)
+        .saturating_add(retain_extra)
+        .clamp(16 * 1024, 4 * 1024 * 1024)
+}
+
 /// `(unsigned) v` for `0 <= v < 2^32`, truncating as C does.
 fn to_unsigned(v: f64) -> u32 {
     // The callers' values are in [0, 2^32): `as` truncates toward zero.

@@ -142,6 +142,67 @@ fn maxp_num_glyphs(font: &Font<'_>) -> u32 {
     font.num_glyphs()
 }
 
+/// Computes `numLongMetrics` (`nlm`) by walking `new_to_old` (or `map`)
+/// backward from `num_output_glyphs` instead of binary-searching excluded
+/// `RETAIN_GIDS` gaps.
+fn compute_nlm(
+    plan: &Plan,
+    mtx: &MetricsAccel<'_>,
+    map: &alloc::collections::BTreeMap<u32, (u32, i32)>,
+    wide: bool,
+) -> u32 {
+    let max = if wide { u32::MAX } else { 0xFFFF };
+    let start_nlm = plan.num_output_glyphs.min(max);
+    if start_nlm <= 1 {
+        return start_nlm;
+    }
+    let prev_limit = start_nlm.saturating_sub(1);
+    if map.is_empty() {
+        let list = &plan.glyphs.new_to_old;
+        let kept = match list.last() {
+            Some(&(n, _)) if n >= start_nlm => {
+                let end = list.partition_point(|&(n, _)| n < start_nlm);
+                list.get(..end).unwrap_or(&[])
+            }
+            _ => list.as_slice(),
+        };
+        let (last, tail) = match kept.split_last() {
+            Some((&(n, o), rest)) if n == prev_limit => (mtx.advance(o), rest),
+            _ => (0, kept),
+        };
+        if last == 0 {
+            return match tail.iter().rev().find(|&&(_, o)| mtx.advance(o) != 0) {
+                Some(&(k, _)) => k.saturating_add(2),
+                None => 1,
+            };
+        }
+        let mut nlm = start_nlm;
+        for &(k, o) in tail.iter().rev() {
+            if nlm <= 1 || k != nlm.saturating_sub(2) || mtx.advance(o) != last {
+                break;
+            }
+            nlm = nlm.saturating_sub(1);
+        }
+        nlm
+    } else {
+        let last = map.get(&prev_limit).map_or(0, |m| m.0);
+        if last == 0 {
+            return match map.range(..prev_limit).rev().find(|&(_, m)| m.0 != 0) {
+                Some((&k, _)) => k.saturating_add(2),
+                None => 1,
+            };
+        }
+        let mut nlm = start_nlm;
+        for (&k, m) in map.range(..prev_limit).rev() {
+            if nlm <= 1 || k != nlm.saturating_sub(2) || m.0 != last {
+                break;
+            }
+            nlm = nlm.saturating_sub(1);
+        }
+        nlm
+    }
+}
+
 /// `hmtxvmtx::subset`.
 pub(crate) fn subset(
     plan: &Plan,
@@ -159,52 +220,11 @@ pub(crate) fn subset(
     } else {
         (&plan.var.metrics.vmtx, &plan.var.metrics.bounds_height)
     };
-    let max = if wide { u32::MAX } else { 0xFFFF };
-    // `get_new_gid_advance_unscaled`.
-    let new_adv = |new: u32| {
-        if map.is_empty() {
-            plan.glyphs.old_gid(new).map_or(0, |o| mtx.advance(o))
-        } else {
-            map.get(&new).map_or(0, |m| m.0)
-        }
-    };
-    let mut nlm = plan.num_output_glyphs.min(max);
-    let last = new_adv(nlm.wrapping_sub(1));
-    while nlm > 1 && last == new_adv(nlm.saturating_sub(2)) {
-        nlm = nlm.saturating_sub(1);
-    }
+    let nlm = compute_nlm(plan, &mtx, map, wide);
     let total = plan.num_output_glyphs;
     let long_len = (nlm as usize).saturating_mul(4);
-    let out =
-        s.alloc(long_len.saturating_add((total.saturating_sub(nlm) as usize).saturating_mul(2)));
-    let (long, short) = out.split_at_mut(long_len.min(out.len()));
-    let (long, short) = (long.as_chunks_mut::<4>().0, short.as_chunks_mut::<2>().0);
-    let src_long = mtx.long_metrics();
-    for &(new, old) in &plan.glyphs.new_to_old {
-        let slot = long.get_mut(new as usize);
-        if map.is_empty()
-            && let Some(rec) = src_long.get(old as usize)
-        {
-            // The advance and the bearing are next to each other.
-            if let Some(d) = slot {
-                *d = *rec;
-            } else if let Some(d) = short.get_mut(new.saturating_sub(nlm) as usize) {
-                *d = [rec[2], rec[3]];
-            }
-            continue;
-        }
-        let (adv, sb) = map
-            .get(&new)
-            .copied()
-            .unwrap_or_else(|| (mtx.advance(old), mtx.side_bearing(old)));
-        let [a0, a1] = ((adv & 0xFFFF) as u16).to_be_bytes();
-        let [b0, b1] = u16::try_from(sb & 0xFFFF).unwrap_or(0).to_be_bytes();
-        if let Some(d) = slot {
-            *d = [a0, a1, b0, b1];
-        } else if let Some(d) = short.get_mut(new.saturating_sub(nlm) as usize) {
-            *d = [b0, b1];
-        }
-    }
+    let out_len = long_len.saturating_add((total.saturating_sub(nlm) as usize).saturating_mul(2));
+    s.note_held(out_len);
     // `subset_update_header` returns false for a header that fails the
     // sanitizer, and HarfBuzz drops the header and this table without
     // failing (root ADR 0204).
@@ -215,6 +235,40 @@ pub(crate) fn subset(
         s.err(Errors::INT_OVERFLOW);
         return Ok(false);
     }
+    tables.push_with(tag, |out| -> Result<(), SubsetError> {
+        let start = out.len();
+        out.resize(start.saturating_add(out_len), 0);
+        let slice = out.get_mut(start..).unwrap_or(&mut []);
+        let (long, short) = slice.split_at_mut(long_len.min(slice.len()));
+        let (long, short) = (long.as_chunks_mut::<4>().0, short.as_chunks_mut::<2>().0);
+        let src_long = mtx.long_metrics();
+        for &(new, old) in &plan.glyphs.new_to_old {
+            let slot = long.get_mut(new as usize);
+            if map.is_empty()
+                && let Some(rec) = src_long.get(old as usize)
+            {
+                // The advance and the bearing are next to each other.
+                if let Some(d) = slot {
+                    *d = *rec;
+                } else if let Some(d) = short.get_mut(new.saturating_sub(nlm) as usize) {
+                    *d = [rec[2], rec[3]];
+                }
+                continue;
+            }
+            let (adv, sb) = map
+                .get(&new)
+                .copied()
+                .unwrap_or_else(|| (mtx.advance(old), mtx.side_bearing(old)));
+            let [a0, a1] = ((adv & 0xFFFF) as u16).to_be_bytes();
+            let [b0, b1] = u16::try_from(sb & 0xFFFF).unwrap_or(0).to_be_bytes();
+            if let Some(d) = slot {
+                *d = [a0, a1, b0, b1];
+            } else if let Some(d) = short.get_mut(new.saturating_sub(nlm) as usize) {
+                *d = [b0, b1];
+            }
+        }
+        Ok(())
+    })?;
     tables.push_with(htag, |out| -> Result<(), SubsetError> {
         let start = out.len();
         out.extend_from_slice(h_src);
@@ -232,7 +286,7 @@ pub(crate) fn subset(
         }
         Ok(())
     })?;
-    Ok(true)
+    Ok(false)
 }
 
 /// The instancing part of `subset_update_header`: the maximum advance
@@ -272,5 +326,255 @@ fn update_header(
         put(12, crate::instance::lo16(min_lsb));
         put(14, crate::instance::lo16(min_rsb));
         put(16, crate::instance::lo16(max_extent));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(
+        clippy::unwrap_used,
+        clippy::indexing_slicing,
+        clippy::arithmetic_side_effects,
+        clippy::cast_possible_truncation
+    )]
+
+    use alloc::collections::BTreeMap;
+    use alloc::vec;
+    use alloc::vec::Vec;
+    use sofel_write::build_sfnt;
+
+    use super::*;
+    use crate::input::Flags;
+    use crate::plan::GlyphMap;
+    use crate::set::INVALID;
+
+    fn test_plan(
+        num_output_glyphs: u32,
+        new_to_old: Vec<(u32, u32)>,
+        map: BTreeMap<u32, (u32, i32)>,
+    ) -> Plan {
+        let mut glyphs = GlyphMap::default();
+        glyphs.new_to_old = new_to_old;
+        let mut var = crate::instance::VarPlan::default();
+        var.metrics.hmtx = map;
+        Plan {
+            flags: Flags::RETAIN_GIDS,
+            num_output_glyphs,
+            glyphs,
+            unicodes: crate::RangeSet::new(),
+            unicode_to_new_gid: Vec::new(),
+            unicode_to_old: Vec::new(),
+            glyphset: crate::RangeSet::new(),
+            glyphs_requested: crate::RangeSet::new(),
+            name_overrides: BTreeMap::new(),
+            name_ids: crate::RangeSet::new(),
+            name_languages: crate::RangeSet::new(),
+            drop_tables: crate::plan::FilterSet::default(),
+            no_subset_tables: crate::plan::FilterSet::default(),
+            os2_min_cp: INVALID,
+            os2_max_cp: INVALID,
+            force_long_loca: false,
+            var,
+            inert_gvar: false,
+            room_scale: 0.0,
+            source_glyphs: 0,
+            layout: crate::plan::PlanLayout::default(),
+            glyphset_cmaped: crate::RangeSet::new(),
+            glyphset_mathed: crate::RangeSet::new(),
+            glyphset_varced: crate::RangeSet::new(),
+            color: crate::tables::colr::ColorPlan::default(),
+            prepared: None,
+        }
+    }
+
+    fn nlm_reference(
+        plan: &Plan,
+        mtx: &MetricsAccel<'_>,
+        map: &BTreeMap<u32, (u32, i32)>,
+        wide: bool,
+    ) -> u32 {
+        let max = if wide { u32::MAX } else { 0xFFFF };
+        let new_adv = |new: u32| {
+            if map.is_empty() {
+                plan.glyphs
+                    .new_to_old
+                    .binary_search_by_key(&new, |p| p.0)
+                    .ok()
+                    .and_then(|i| plan.glyphs.new_to_old.get(i))
+                    .map_or(0, |&(_, o)| mtx.advance(o))
+            } else {
+                map.get(&new).map_or(0, |m| m.0)
+            }
+        };
+        let mut nlm = plan.num_output_glyphs.min(max);
+        let last = new_adv(nlm.wrapping_sub(1));
+        while nlm > 1 && last == new_adv(nlm.saturating_sub(2)) {
+            nlm = nlm.saturating_sub(1);
+        }
+        nlm
+    }
+
+    fn hmtx_font_bytes(advances: &[(u16, i16)], wide: bool) -> Vec<u8> {
+        let mut head = vec![0u8; 54];
+        head[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+        head[12..16].copy_from_slice(&0x5F0F_3CF5u32.to_be_bytes());
+        head[18..20].copy_from_slice(&1000u16.to_be_bytes());
+
+        let mut maxp = vec![0u8; 6];
+        maxp[0..4].copy_from_slice(&0x0000_5000u32.to_be_bytes());
+        maxp[4..6].copy_from_slice(&(advances.len().min(0xFFFF) as u16).to_be_bytes());
+
+        let mut hmtx_bytes = Vec::with_capacity(advances.len() * 4);
+        for &(adv, lsb) in advances {
+            hmtx_bytes.extend_from_slice(&adv.to_be_bytes());
+            hmtx_bytes.extend_from_slice(&lsb.to_be_bytes());
+        }
+
+        if wide {
+            let mut hhea = vec![0u8; 38];
+            hhea[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+            hhea[34..38].copy_from_slice(&(advances.len() as u32).to_be_bytes());
+            build_sfnt(&[
+                (Tag::new(b"HHEA"), &hhea),
+                (Tag::new(b"HMTX"), &hmtx_bytes),
+                (Tag::new(b"head"), &head),
+                (Tag::new(b"maxp"), &maxp),
+            ])
+            .unwrap()
+        } else {
+            let mut hhea = vec![0u8; 36];
+            hhea[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+            hhea[34..36].copy_from_slice(&(advances.len() as u16).to_be_bytes());
+            build_sfnt(&[
+                (Tag::new(b"head"), &head),
+                (Tag::new(b"hhea"), &hhea),
+                (Tag::new(b"hmtx"), &hmtx_bytes),
+                (Tag::new(b"maxp"), &maxp),
+            ])
+            .unwrap()
+        }
+    }
+
+    fn subset_hmtx_reference(
+        plan: &Plan,
+        font: &Font<'_>,
+        tag: Tag,
+        nlm: u32,
+    ) -> (Vec<u8>, Vec<u8>) {
+        let (htag, wide) = header_of(tag);
+        let mtx = MetricsAccel::new(font, tag);
+        let map = &plan.var.metrics.hmtx;
+        let total = plan.num_output_glyphs;
+        let long_len = (nlm as usize) * 4;
+        let mut out = vec![0u8; long_len + (total.saturating_sub(nlm) as usize) * 2];
+        for &(new, old) in &plan.glyphs.new_to_old {
+            let (adv, sb) = map
+                .get(&new)
+                .copied()
+                .unwrap_or_else(|| (mtx.advance(old), mtx.side_bearing(old)));
+            let [a0, a1] = ((adv & 0xFFFF) as u16).to_be_bytes();
+            let [b0, b1] = u16::try_from(sb & 0xFFFF).unwrap_or(0).to_be_bytes();
+            if new < nlm {
+                let at = (new as usize) * 4;
+                out[at..at + 4].copy_from_slice(&[a0, a1, b0, b1]);
+            } else {
+                let at = long_len + ((new - nlm) as usize) * 2;
+                out[at..at + 2].copy_from_slice(&[b0, b1]);
+            }
+        }
+        let mut h = font.table(htag).unwrap().to_vec();
+        if wide {
+            h[34..38].copy_from_slice(&nlm.to_be_bytes());
+        } else {
+            h[34..36].copy_from_slice(&((nlm & 0xFFFF) as u16).to_be_bytes());
+        }
+        (out, h)
+    }
+
+    #[test]
+    fn adr0432_i1_i2_hmtx_retain_gids_nlm_and_parity() {
+        let advances = [
+            (500, 10),
+            (0, 20),
+            (600, -15),
+            (600, 25),
+            (0, -5),
+            (700, 30),
+            (700, 35),
+            (700, 40),
+        ];
+        let font_bytes = hmtx_font_bytes(&advances, false);
+        let font = Font::new(&font_bytes, 0).unwrap();
+        let tag = Tag::new(b"hmtx");
+        let htag = Tag::new(b"hhea");
+        let mtx = MetricsAccel::new(&font, tag);
+
+        type Case = (u32, Vec<(u32, u32)>, BTreeMap<u32, (u32, i32)>);
+        let cases: Vec<Case> = vec![
+            (0, vec![], BTreeMap::new()),
+            (1, vec![(0, 0)], BTreeMap::new()),
+            (2, vec![(0, 0), (1, 1)], BTreeMap::new()),
+            (2, vec![(0, 1), (1, 4)], BTreeMap::new()),
+            (2, vec![(0, 2), (1, 3)], BTreeMap::new()),
+            // Trailing zero gap (`last == 0`) stopping at non-zero glyph 2.
+            (100, vec![(0, 0), (2, 2), (99, 1)], BTreeMap::new()),
+            // Trailing zero gap (`last == 0`) with RETAIN_NUM_GLYPHS style excluded tail.
+            (100, vec![(0, 0), (3, 3)], BTreeMap::new()),
+            // All zero advances (`nlm == 1`).
+            (50, vec![(0, 1), (10, 4), (49, 1)], BTreeMap::new()),
+            // Trailing non-zero contiguous advances (`5, 6, 7` all 700 -> nlm = 6).
+            (8, vec![(0, 0), (5, 5), (6, 6), (7, 7)], BTreeMap::new()),
+            // Trailing non-zero with preceding gap (`6` excluded, `7` = 700 -> nlm = 8).
+            (8, vec![(0, 0), (5, 5), (7, 7)], BTreeMap::new()),
+            // Non-empty instancing map with trailing zero gap (`last == 0`).
+            (
+                40,
+                vec![(0, 0), (4, 2), (39, 1)],
+                BTreeMap::from([(0, (500, 10)), (4, (650, -3)), (39, (0, 7))]),
+            ),
+            // Non-empty instancing map with trailing contiguous non-zero advances.
+            (
+                5,
+                vec![(0, 0), (2, 2), (3, 3), (4, 4)],
+                BTreeMap::from([(0, (500, 10)), (2, (800, 1)), (3, (800, 2)), (4, (800, 3))]),
+            ),
+        ];
+
+        for (num_out, new_to_old, map) in cases {
+            let plan = test_plan(num_out, new_to_old, map);
+            let actual_nlm = compute_nlm(&plan, &mtx, &plan.var.metrics.hmtx, false);
+            let ref_nlm = nlm_reference(&plan, &mtx, &plan.var.metrics.hmtx, false);
+            assert_eq!(actual_nlm, ref_nlm, "num_out={num_out}");
+
+            let mut s = Serializer::new();
+            let mut tables = Tables::default();
+            let needed = subset(&plan, &font, tag, &[], &mut s, &mut tables).unwrap();
+            assert!(!needed);
+            assert_eq!(
+                s.peak_len(),
+                (actual_nlm as usize) * 4 + (num_out.saturating_sub(actual_nlm) as usize) * 2
+            );
+            let (ref_hmtx, ref_hhea) = subset_hmtx_reference(&plan, &font, tag, ref_nlm);
+            assert_eq!(tables.get(tag).unwrap(), ref_hmtx.as_slice());
+            assert_eq!(tables.get(htag).unwrap(), ref_hhea.as_slice());
+        }
+
+        // `num_output_glyphs > 0xFFFF`: `hmtx` caps `nlm` at `0xFFFF`, `HMTX` does not.
+        let wide_plan = test_plan(
+            70_000,
+            vec![(0, 0), (50_000, 2), (69_999, 5)],
+            BTreeMap::new(),
+        );
+        assert_eq!(
+            compute_nlm(&wide_plan, &mtx, &wide_plan.var.metrics.hmtx, false),
+            nlm_reference(&wide_plan, &mtx, &wide_plan.var.metrics.hmtx, false)
+        );
+        let wide_font_bytes = hmtx_font_bytes(&advances, true);
+        let wide_font = Font::new(&wide_font_bytes, 0).unwrap();
+        let wide_mtx = MetricsAccel::new(&wide_font, Tag::new(b"HMTX"));
+        assert_eq!(
+            compute_nlm(&wide_plan, &wide_mtx, &wide_plan.var.metrics.hmtx, true),
+            nlm_reference(&wide_plan, &wide_mtx, &wide_plan.var.metrics.hmtx, true)
+        );
     }
 }

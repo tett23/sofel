@@ -211,13 +211,13 @@ impl Plan {
             pending_heap.dedup_by_key(|p| p.0.to_u32());
             &mut pending_heap
         };
-        let kept = self.glyphs.new_to_old.len();
-        let src_glyphs = (self.source_glyphs as usize).max(1);
-        let scaled = total_src
-            .saturating_mul(kept.max(1))
-            .checked_div(src_glyphs)
-            .unwrap_or(total_src);
-        let arena_cap = scaled.saturating_mul(2).clamp(16 * 1024, 4 * 1024 * 1024);
+        let arena_cap = room::arena_capacity(
+            total_src,
+            self.glyphs.new_to_old.len(),
+            self.source_glyphs as usize,
+            self.num_output_glyphs,
+            pending.iter().map(|&(tag, _)| tag),
+        );
         let mut tables = TableArena::with_capacity(arena_cap, pending.len().saturating_add(4));
         let mut serializer = Serializer::new();
         let mut room = room::initial();
@@ -382,7 +382,16 @@ impl Plan {
             b"hdmx" => Some(hdmx::subset),
             b"HVAR" | b"VVAR" => Some(hvar::subset),
             b"name" => Some(name::subset),
-            b"hmtx" | b"HMTX" | b"vmtx" | b"VMTX" => Some(hmtx::subset),
+            b"hmtx" | b"HMTX" | b"vmtx" | b"VMTX" => {
+                let src = font.table(tag).unwrap_or(&[]);
+                serializer.reset_with_estimate(0);
+                hmtx::subset(self, font, tag, src, serializer, tables)?;
+                let room = self.room_after(font, tag, src, room, serializer.peak_len())?;
+                if serializer.in_error() && serializer.errors() != Errors::OFFSET_OVERFLOW {
+                    return Err(SubsetError::Failed { tag });
+                }
+                return Ok(room);
+            }
             b"maxp" | b"MAXP" => Some(maxp::subset),
             b"cmap" => Some(|p, f, _, d, s, out| cmap::subset(p, f, d, false, s, out)),
             b"DMAP" => Some(|p, f, _, d, s, out| cmap::subset(p, f, d, true, s, out)),

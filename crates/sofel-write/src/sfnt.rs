@@ -124,8 +124,11 @@ pub fn build_sfnt_ordered(tables: &[(Tag, &[u8])], order: &[Tag]) -> Result<Vec<
     for entry in &mut entries {
         let start = out.len();
         out.extend_from_slice(entry.data);
-        while out.len() % 4 != 0 {
-            out.push(0);
+        let pad = 4usize.wrapping_sub(entry.data.len()) & 3;
+        if let Some(zeros) = [0u8; 3].get(..pad)
+            && !zeros.is_empty()
+        {
+            out.extend_from_slice(zeros);
         }
         if entry.tag == HEAD && out.len().saturating_sub(start) >= HEAD_SIZE {
             let at = start.saturating_add(CHECKSUM_ADJUSTMENT);
@@ -166,14 +169,34 @@ pub fn build_sfnt_ordered(tables: &[(Tag, &[u8])], order: &[Tag]) -> Result<Vec<
 /// The sfnt checksum of `data`: the sum of its big-endian 32-bit words,
 /// the last one padded with zeros.
 pub fn checksum(data: &[u8]) -> u32 {
-    let (words, tail) = data.as_chunks::<4>();
-    let mut last = [0; 4];
-    if let Some(prefix) = last.get_mut(..tail.len()) {
-        prefix.copy_from_slice(tail);
+    let mut sum = 0u32;
+    let mut rest = data;
+    if rest.len() >= 64 {
+        let mut acc = [0u32; 16];
+        let (blocks, tail) = rest.as_chunks::<64>();
+        for block in blocks {
+            let (words, _) = block.as_chunks::<4>();
+            for (a, &w) in acc.iter_mut().zip(words) {
+                *a = a.wrapping_add(u32::from_be_bytes(w));
+            }
+        }
+        for a in acc {
+            sum = sum.wrapping_add(a);
+        }
+        rest = tail;
     }
-    words.iter().fold(u32::from_be_bytes(last), |sum, &word| {
-        sum.wrapping_add(u32::from_be_bytes(word))
-    })
+    let (words, tail) = rest.as_chunks::<4>();
+    for &word in words {
+        sum = sum.wrapping_add(u32::from_be_bytes(word));
+    }
+    if !tail.is_empty() {
+        let mut last = [0u8; 4];
+        if let Some(prefix) = last.get_mut(..tail.len()) {
+            prefix.copy_from_slice(tail);
+        }
+        sum = sum.wrapping_add(u32::from_be_bytes(last));
+    }
+    sum
 }
 
 fn be16(v: u32) -> [u8; 2] {
@@ -202,5 +225,36 @@ mod adr0133_checksum_tests {
     fn adr0133_i3_wrapping_sum_with_unaligned_input_and_trailing_byte() {
         let data = [0xaa, 255, 255, 255, 255, 0, 0, 0, 2, 0x12];
         assert_eq!(checksum(data.get(1..).unwrap_or_default()), 0x1200_0001);
+    }
+
+    #[test]
+    fn adr0432_i4_checksum_chunked_parity() {
+        fn checksum_reference(data: &[u8]) -> u32 {
+            let (words, tail) = data.as_chunks::<4>();
+            let mut last = [0u8; 4];
+            if let Some(prefix) = last.get_mut(..tail.len()) {
+                prefix.copy_from_slice(tail);
+            }
+            words.iter().fold(u32::from_be_bytes(last), |sum, &word| {
+                sum.wrapping_add(u32::from_be_bytes(word))
+            })
+        }
+
+        let mut pattern = [0u8; 1028];
+        for (i, slot) in pattern.iter_mut().enumerate() {
+            *slot = u8::try_from((i.wrapping_mul(131).wrapping_add(17)) & 0xFF).unwrap_or(0);
+        }
+        for len in [0usize, 1, 3, 4, 7, 15, 16, 63, 64, 65, 1024] {
+            for offset in 0..4usize {
+                let slice = pattern
+                    .get(offset..offset.saturating_add(len))
+                    .unwrap_or(&[]);
+                assert_eq!(
+                    checksum(slice),
+                    checksum_reference(slice),
+                    "len={len} offset={offset}"
+                );
+            }
+        }
     }
 }
