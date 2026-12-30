@@ -43,14 +43,22 @@ pub(crate) enum UnitKind {
     Ligature(u8),
     Rule(u8),
     ChainRule(u8),
+    /// A pre-validated `ChainRule` whose section lengths fit in `u8`.
+    ChainRulePacked {
+        width: u8,
+        bt: u8,
+        inp: u8,
+        la: u8,
+        rec: u8,
+    },
 }
 
 /// One thing to try.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) struct Unit {
-    /// The position among the lookup's subtables.
-    pub(crate) subtable: u32,
     pub(crate) value: u32,
+    /// The position among the lookup's subtables.
+    pub(crate) subtable: u16,
     pub(crate) kind: UnitKind,
 }
 
@@ -218,16 +226,19 @@ impl Rules {
             return None;
         }
         for (subtable, index, s) in subtables.clone() {
+            let sub_u16 = u16::try_from(subtable).ok()?;
             let before = self.units.len();
-            if push_rules(&mut self.units, table, glyph, subtable, index, &s).is_none() {
+            if push_rules(&mut self.units, table, glyph, sub_u16, index, &s).is_none() {
                 self.units.truncate(before);
-                self.units.push(whole(subtable, &s));
+                self.units.push(whole(sub_u16, &s));
             }
         }
         if self.units.len().wrapping_sub(start) > MAX_LIST {
             self.units.truncate(start);
-            self.units
-                .extend(subtables.map(|(subtable, _, s)| whole(subtable, &s)));
+            for (subtable, _, s) in subtables {
+                let sub_u16 = u16::try_from(subtable).ok()?;
+                self.units.push(whole(sub_u16, &s));
+            }
         }
         if self.units.len() > MAX_UNITS {
             self.units.truncate(start);
@@ -276,13 +287,15 @@ impl Rules {
         Some(list)
     }
 
-    /// The bits of the units of `list` that a neighbour does not rule out.
-    pub(crate) fn add_mask<'a>(
+    /// The bits of the units of `list` that a neighbour does not rule out,
+    /// using lightweight neighbour ID resolution and whole-subtable callbacks.
+    pub(crate) fn add_mask_with(
         &mut self,
         list: List,
         side: Side,
-        table: &'a [u8],
-        subtable: impl Fn(u32) -> Option<Subtable<'a>>,
+        table: &[u8],
+        mut neighbour: impl FnMut(u16, Side) -> Option<(Option<u32>, Option<u32>)>,
+        mut whole: impl FnMut(u16, Side) -> Option<bool>,
     ) -> Option<Mask> {
         let key = mask_key(list, side)?;
         // The words of a long list, and which of them have bits.
@@ -296,7 +309,7 @@ impl Rules {
         }
         let mut words = 0u64;
         let mut mask = 0u64;
-        let mut open: Option<(u32, Option<Asks<'a>>)> = None;
+        let mut open: Option<(u16, Option<Asks>)> = None;
         for i in 0..list.len {
             let unit = self.unit(list, i)?;
             if i != 0 && i & 63 == 0 && mask != 0 {
@@ -304,17 +317,22 @@ impl Rules {
                 self.wide.push(mask);
                 mask = 0;
             }
-            let asks = match open {
-                Some((at, asks)) if at == unit.subtable => asks,
+            let may = match unit.kind {
+                UnitKind::Single | UnitKind::Whole => true,
+                UnitKind::WholeContext => whole(unit.subtable, side).unwrap_or(true),
                 _ => {
-                    let asks = subtable(unit.subtable).map(|s| Asks::new(s, side));
-                    open = Some((unit.subtable, asks));
-                    asks
+                    let cached = matches!(&open, Some((at, _)) if *at == unit.subtable);
+                    if !cached {
+                        let asks = neighbour(unit.subtable, side)
+                            .map(|(near, ahead)| Asks { near, ahead });
+                        open = Some((unit.subtable, asks));
+                    }
+                    open.as_ref()
+                        .and_then(|(_, asks)| asks.as_ref())
+                        .and_then(|asks| asks.unit(unit, side, table))
+                        .unwrap_or(true)
                 }
             };
-            let may = asks
-                .and_then(|asks| asks.unit(unit, side, table))
-                .unwrap_or(true);
             if may {
                 mask |= 1u64 << (i & 63);
             }
@@ -331,6 +349,24 @@ impl Rules {
         self.masks.put(key, first as u64, MAX_MASKS);
         self.mask(list, side)
     }
+
+    /// The bits of the units of `list` that a neighbour does not rule out.
+    #[cfg(test)]
+    pub(crate) fn add_mask<'a>(
+        &mut self,
+        list: List,
+        side: Side,
+        table: &'a [u8],
+        subtable: impl Fn(u32) -> Option<Subtable<'a>>,
+    ) -> Option<Mask> {
+        self.add_mask_with(
+            list,
+            side,
+            table,
+            |pos, side| subtable(u32::from(pos)).map(|s| Asks::ids_from_subtable(&s, side)),
+            |pos, side| subtable(u32::from(pos)).and_then(|s| whole_covers(&s, side)),
+        )
+    }
 }
 
 /// A subtable, as much of it as is told apart here.
@@ -345,15 +381,15 @@ pub(crate) enum Subtable<'a> {
     Other,
 }
 
-fn whole(subtable: u32, s: &Subtable<'_>) -> Unit {
+fn whole(subtable: u16, s: &Subtable<'_>) -> Unit {
     let (kind, value) = match s {
         Subtable::Single(glyph) => (UnitKind::Single, *glyph),
         Subtable::Other => (UnitKind::Whole, 0),
         _ => (UnitKind::WholeContext, 0),
     };
     Unit {
-        subtable,
         value,
+        subtable,
         kind,
     }
 }
@@ -368,15 +404,15 @@ fn push_rules(
     units: &mut Vec<Unit>,
     table: &[u8],
     glyph: GlyphId,
-    subtable: u32,
+    subtable: u16,
     index: u32,
     s: &Subtable<'_>,
 ) -> Option<()> {
     let mut push = |set: &[u8], offset: u32, kind: UnitKind| -> Option<()> {
         let at = offset_in(table, set)?.checked_add(offset as usize)?;
         units.push(Unit {
-            subtable,
             value: u32::try_from(at).ok()?,
+            subtable,
             kind,
         });
         Some(())
@@ -444,8 +480,23 @@ fn push_rules(
                 return Some(());
             };
             for i in 0..set.len().min(MAX_LIST) {
-                if set.get(i).ok()?.is_some() {
-                    let kind = UnitKind::ChainRule(u8::try_from(width).ok()?);
+                if let Some(rule) = set.get(i).ok()? {
+                    let w = u8::try_from(width).ok()?;
+                    let kind = match (
+                        u8::try_from(rule.backtrack.len()),
+                        u8::try_from(rule.input.len()),
+                        u8::try_from(rule.lookahead.len()),
+                        u8::try_from(rule.lookups.len()),
+                    ) {
+                        (Ok(bt), Ok(inp), Ok(la), Ok(rec)) => UnitKind::ChainRulePacked {
+                            width: w,
+                            bt,
+                            inp,
+                            la,
+                            rec,
+                        },
+                        _ => UnitKind::ChainRule(w),
+                    };
                     push(set.data(), set.offset(i)?, kind)?;
                 }
             }
@@ -473,21 +524,30 @@ pub(crate) fn rule_bytes(table: &[u8], unit: Unit) -> Option<&[u8]> {
     table.get(unit.value as usize..)
 }
 
-/// A subtable and the neighbour as its rules name it.
-#[derive(Clone, Copy)]
-struct Asks<'a> {
-    s: Subtable<'a>,
-    /// As an input or a backtrack value.
-    near: Option<u32>,
-    /// As a lookahead value.
-    ahead: Option<u32>,
+/// Reads a 2- or 3-byte big-endian unsigned integer at `at`.
+#[inline(always)]
+fn read_uint(data: &[u8], at: usize, width: usize) -> Option<u32> {
+    match width {
+        2 => sofel_font::read::be::u16_at(data, at).map(u32::from),
+        3 => sofel_font::read::be::u24_at(data, at),
+        _ => None,
+    }
 }
 
-impl<'a> Asks<'a> {
-    fn new(s: Subtable<'a>, side: Side) -> Asks<'a> {
+/// The neighbour as a subtable's rules name it (16 bytes, no `Subtable`).
+#[derive(Clone, Copy)]
+pub(crate) struct Asks {
+    /// As an input or a backtrack value.
+    pub(crate) near: Option<u32>,
+    /// As a lookahead value.
+    pub(crate) ahead: Option<u32>,
+}
+
+impl Asks {
+    pub(crate) fn ids_from_subtable(s: &Subtable<'_>, side: Side) -> (Option<u32>, Option<u32>) {
         let (Side::Prev(_, glyph) | Side::Next(_, glyph)) = side;
         let id = glyph.map(|g| g.0);
-        let (near, ahead) = match (&s, side) {
+        match (s, side) {
             (Subtable::Context(SequenceContext::Classes { class_def, .. }), Side::Next(..)) => {
                 (glyph.map(|g| class_def.get(g)), None)
             }
@@ -510,24 +570,69 @@ impl<'a> Asks<'a> {
                 glyph.map(|g| lookahead_class_def.get(g)),
             ),
             _ => (id, id),
-        };
-        Asks { s, near, ahead }
+        }
     }
 
     /// Whether the unit may apply; `None` when that cannot be told.
+    #[inline]
     fn unit(&self, unit: Unit, side: Side, table: &[u8]) -> Option<bool> {
-        let bytes = rule_bytes(table, unit);
         match (unit.kind, side) {
+            (
+                UnitKind::ChainRulePacked {
+                    width, bt, inp, la, ..
+                },
+                side,
+            ) => {
+                let w = usize::from(width);
+                let bytes = rule_bytes(table, unit)?;
+                Some(match side {
+                    Side::Prev(depth, _) => {
+                        let d = usize::from(depth);
+                        if d >= usize::from(bt) {
+                            true
+                        } else {
+                            let off = 2usize.wrapping_add(d.wrapping_mul(w));
+                            agrees(read_uint(bytes, off, w), self.near)
+                        }
+                    }
+                    Side::Next(depth, _) => {
+                        let d = usize::from(depth);
+                        let in_len = usize::from(inp);
+                        let bt_bytes = usize::from(bt).wrapping_mul(w);
+                        if d < in_len {
+                            let off = 4usize
+                                .wrapping_add(bt_bytes)
+                                .wrapping_add(d.wrapping_mul(w));
+                            agrees(read_uint(bytes, off, w), self.near)
+                        } else {
+                            let past = d.wrapping_sub(in_len);
+                            if past >= usize::from(la) {
+                                true
+                            } else {
+                                let in_bytes = in_len.wrapping_mul(w);
+                                let off = 6usize
+                                    .wrapping_add(bt_bytes)
+                                    .wrapping_add(in_bytes)
+                                    .wrapping_add(past.wrapping_mul(w));
+                                agrees(read_uint(bytes, off, w), self.ahead)
+                            }
+                        }
+                    }
+                })
+            }
             (UnitKind::Ligature(w), Side::Next(depth, _)) => {
-                let l = Ligature::new(bytes?, w.into()).ok()?;
+                let bytes = rule_bytes(table, unit)?;
+                let l = Ligature::new(bytes, w.into()).ok()?;
                 Some(agrees(l.components.get(depth.into()), self.near))
             }
             (UnitKind::Rule(w), Side::Next(depth, _)) => {
-                let r = Rule::new(bytes?, w.into()).ok()?;
+                let bytes = rule_bytes(table, unit)?;
+                let r = Rule::new(bytes, w.into()).ok()?;
                 Some(agrees(r.input.get(depth.into()), self.near))
             }
             (UnitKind::ChainRule(w), side) => {
-                let r = ChainRule::new(bytes?, w.into()).ok()?;
+                let bytes = rule_bytes(table, unit)?;
+                let r = ChainRule::new(bytes, w.into()).ok()?;
                 Some(match side {
                     Side::Prev(depth, _) => agrees(r.backtrack.get(depth.into()), self.near),
                     // The lookahead comes after the input.
@@ -537,47 +642,45 @@ impl<'a> Asks<'a> {
                     },
                 })
             }
-            (UnitKind::WholeContext, side) => self.whole(side),
             _ => Some(true),
         }
     }
+}
 
-    fn whole(&self, side: Side) -> Option<bool> {
-        let (coverages, at, glyph) = match (&self.s, side) {
-            (
-                Subtable::Context(SequenceContext::Coverages { coverages, .. }),
-                Side::Next(depth, g),
-            ) => (coverages, usize::from(depth).wrapping_add(1), g),
-            (
-                Subtable::Chain(ChainedSequenceContext::Coverages {
-                    input, lookahead, ..
-                }),
-                Side::Next(depth, g),
-            ) => {
-                // The current glyph is the first of the input.
-                let at = usize::from(depth).wrapping_add(1);
-                match at.checked_sub(input.len()) {
-                    Some(past) => (lookahead, past, g),
-                    None => (input, at, g),
-                }
-            }
-            (
-                Subtable::Chain(ChainedSequenceContext::Coverages { backtrack, .. }),
-                Side::Prev(depth, g),
-            ) => (backtrack, usize::from(depth), g),
-            (Subtable::Reverse(_, lookahead), Side::Next(depth, g)) => {
-                (lookahead, usize::from(depth), g)
-            }
-            (Subtable::Reverse(backtrack, _), Side::Prev(depth, g)) => {
-                (backtrack, usize::from(depth), g)
-            }
-            _ => return None,
-        };
-        if at >= coverages.len() {
-            return Some(true);
+pub(crate) fn whole_covers(s: &Subtable<'_>, side: Side) -> Option<bool> {
+    let (coverages, at, glyph) = match (s, side) {
+        (Subtable::Context(SequenceContext::Coverages { coverages, .. }), Side::Next(depth, g)) => {
+            (coverages, usize::from(depth).wrapping_add(1), g)
         }
-        Some(covers(coverages.get(at).ok()?, glyph))
+        (
+            Subtable::Chain(ChainedSequenceContext::Coverages {
+                input, lookahead, ..
+            }),
+            Side::Next(depth, g),
+        ) => {
+            // The current glyph is the first of the input.
+            let at = usize::from(depth).wrapping_add(1);
+            match at.checked_sub(input.len()) {
+                Some(past) => (lookahead, past, g),
+                None => (input, at, g),
+            }
+        }
+        (
+            Subtable::Chain(ChainedSequenceContext::Coverages { backtrack, .. }),
+            Side::Prev(depth, g),
+        ) => (backtrack, usize::from(depth), g),
+        (Subtable::Reverse(_, lookahead), Side::Next(depth, g)) => {
+            (lookahead, usize::from(depth), g)
+        }
+        (Subtable::Reverse(backtrack, _), Side::Prev(depth, g)) => {
+            (backtrack, usize::from(depth), g)
+        }
+        _ => return None,
+    };
+    if at >= coverages.len() {
+        return Some(true);
     }
+    Some(covers(coverages.get(at).ok()?, glyph))
 }
 
 #[cfg(test)]
@@ -791,5 +894,139 @@ mod tests {
         assert_eq!(mask_key(list, Side::Next(0, g(1 << 16))), None);
         assert_eq!(list_key(0, 0, 1 << 16), None);
         assert_eq!(list_key(0, 1 << 15, 0), None);
+    }
+
+    #[test]
+    fn adr0425_i1_i2_chain_rule_packed_and_wide_fallback_match() {
+        // Build a ChainedSequenceContextFormat1 with two rules for glyph 5:
+        // Rule 0 (packed): bt=[3, 4], input=[5, 6], la=[7], lookups=[(0, 1)]
+        // Rule 1 (wide, 256 backtrack glyphs -> falls back to UnitKind::ChainRule(2)):
+        let mut r0 = Vec::new();
+        for w in [2u16, 4, 3, 2, 6, 1, 7, 1, 0, 1] {
+            r0.extend_from_slice(&w.to_be_bytes());
+        }
+        let mut r1 = Vec::new();
+        r1.extend_from_slice(&256u16.to_be_bytes());
+        for i in 0..256u16 {
+            r1.extend_from_slice(&(100 + i).to_be_bytes());
+        }
+        for w in [1u16, 1, 8, 0] {
+            r1.extend_from_slice(&w.to_be_bytes());
+        }
+        // Coverage of 5: [1, 1, 5] = 6 bytes.
+        // Header (8): format=1, cov_off, count=1, set_off=8+6=14.
+        // Set header (6): rule_count=2, off0=6, off1=6+r0.len().
+        let cov_off = 8u16;
+        let set_off = cov_off + 6;
+        let off0 = 6u16;
+        let off1 = off0.wrapping_add(u16::try_from(r0.len()).unwrap());
+        let mut data = Vec::new();
+        for w in [1u16, cov_off, 1, set_off, 1, 1, 5, 2, off0, off1] {
+            data.extend_from_slice(&w.to_be_bytes());
+        }
+        data.extend_from_slice(&r0);
+        data.extend_from_slice(&r1);
+
+        let s = || match gsub::parse(gsub::CHAIN_CONTEXT, &data).unwrap() {
+            SubstSubtable::ChainContext(s) => Subtable::Chain(s),
+            _ => Subtable::Other,
+        };
+        let mut rules = Rules::default();
+        let key = list_key(0, 1, 5).unwrap();
+        let list = rules
+            .add(key, GlyphId(5), &data, [(0, 0, s())].into_iter())
+            .unwrap();
+        assert_eq!(list.len, 2);
+        assert!(matches!(
+            rules.unit(list, 0).unwrap().kind,
+            UnitKind::ChainRulePacked {
+                width: 2,
+                bt: 2,
+                inp: 1,
+                la: 1,
+                rec: 1,
+            }
+        ));
+        assert!(matches!(
+            rules.unit(list, 1).unwrap().kind,
+            UnitKind::ChainRule(2)
+        ));
+
+        let g = |v| Some(GlyphId(v));
+        let mut mask_bits = |side| {
+            rules
+                .add_mask(list, side, &data, |_| Some(s()))
+                .unwrap()
+                .bits
+        };
+        assert_eq!(mask_bits(Side::Prev(0, g(4))), 0b01);
+        assert_eq!(mask_bits(Side::Prev(0, g(100))), 0b10);
+        assert_eq!(mask_bits(Side::Prev(1, g(3))), 0b01);
+        assert_eq!(mask_bits(Side::Next(0, g(6))), 0b01);
+        assert_eq!(mask_bits(Side::Next(0, g(8))), 0b10);
+        assert_eq!(mask_bits(Side::Next(1, g(7))), 0b11);
+        assert_eq!(mask_bits(Side::Next(1, g(9))), 0b10);
+
+        // Also check add_mask_with for WholeContext callback path.
+        let mut whole_rules = Rules::default();
+        let wkey = list_key(0, 2, 5).unwrap();
+        let wlist = whole_rules
+            .add(
+                wkey,
+                GlyphId(5),
+                &[],
+                [(
+                    0,
+                    0,
+                    Subtable::Reverse(
+                        match gsub::parse(
+                            gsub::REVERSE_CHAIN_SINGLE,
+                            &[
+                                0, 1, 0, 16, 0, 1, 0, 22, 0, 1, 0, 28, 0, 1, 0, 9, 0, 1, 0, 1, 0,
+                                5, 0, 1, 0, 1, 0, 3, 0, 1, 0, 1, 0, 7,
+                            ],
+                        )
+                        .unwrap()
+                        {
+                            SubstSubtable::ReverseChainSingle { backtrack, .. } => backtrack,
+                            _ => unreachable!(),
+                        },
+                        match gsub::parse(
+                            gsub::REVERSE_CHAIN_SINGLE,
+                            &[
+                                0, 1, 0, 16, 0, 1, 0, 22, 0, 1, 0, 28, 0, 1, 0, 9, 0, 1, 0, 1, 0,
+                                5, 0, 1, 0, 1, 0, 3, 0, 1, 0, 1, 0, 7,
+                            ],
+                        )
+                        .unwrap()
+                        {
+                            SubstSubtable::ReverseChainSingle { lookahead, .. } => lookahead,
+                            _ => unreachable!(),
+                        },
+                    ),
+                )]
+                .into_iter(),
+            )
+            .unwrap();
+        let m_yes = whole_rules
+            .add_mask_with(
+                wlist,
+                Side::Prev(0, g(3)),
+                &[],
+                |_, _| Some((None, None)),
+                |_, _| Some(true),
+            )
+            .unwrap();
+        let m_no = whole_rules
+            .add_mask_with(
+                wlist,
+                Side::Prev(0, g(7)),
+                &[],
+                |_, _| Some((None, None)),
+                |_, _| Some(false),
+            )
+            .unwrap();
+        assert_eq!(m_yes.bits, 1);
+        assert_eq!(m_no.bits, 0);
     }
 }
