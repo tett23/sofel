@@ -35,6 +35,16 @@ impl<'a> CharsetCursor<'a> {
         })
     }
 
+    /// The number of glyphs from `glyph` on whose SIDs follow the one that
+    /// [`Self::sid`] just gave for it, at least 1.
+    pub(super) fn left(&self, glyph: u32, num_glyphs: u32) -> u32 {
+        self.first_glyph
+            .saturating_add(self.len)
+            .min(num_glyphs)
+            .saturating_sub(glyph)
+            .max(1)
+    }
+
     /// Requests before the current range use the caller's random lookup.
     pub(super) fn sid(&mut self, glyph: u32, num_glyphs: u32) -> Option<u32> {
         if glyph == 0 || glyph >= num_glyphs {

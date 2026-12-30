@@ -300,3 +300,68 @@ fn adr0165_i4_draw_bitmap_with_ignores_previous_work_area() {
         }
     }
 }
+
+#[test]
+fn adr0401_i4_bitmap_tables_matches_draw_bitmap_with() {
+    let png = vec![
+        137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 2, 0, 0, 0, 1, 8, 6,
+        0, 0, 0, 244, 34, 127, 138, 0, 0, 0, 17, 73, 68, 65, 84, 120, 156, 99, 248, 207, 192, 208,
+        192, 240, 159, 225, 63, 0, 14, 125, 3, 126, 234, 246, 147, 192, 0, 0, 0, 0, 73, 69, 78, 68,
+        174, 66, 96, 130,
+    ];
+    let sb = sbix(
+        1,
+        &[(
+            20,
+            72,
+            vec![
+                None,
+                Some((1, -2, *b"png ", png)),
+                Some((0, 0, *b"flip", vec![0, 1])),
+            ],
+        )],
+    );
+    let sbix_bytes = glyph_font_with(&vec![Vec::new(); 3], false, false, vec![(b"sbix", sb)]);
+    let eblc_bytes = eblc_font(&[(16, 16)]);
+    let empty_bytes = glyph_font(&[Vec::new()], false, false);
+
+    for bytes in [&sbix_bytes, &eblc_bytes, &empty_bytes] {
+        let font = Font::new(bytes, 0).unwrap();
+        let tables = sofel_bitmap::BitmapTables::new(&font);
+        let strike_list: Vec<_> = strikes(&font).collect();
+        let fallback_strike = sofel_bitmap::Strike {
+            table: StrikeTable::Eblc,
+            index: 0,
+            x_ppem: 16,
+            y_ppem: 16,
+            bit_depth: 1,
+            width: 16,
+            height: 16,
+            resolution: 72,
+        };
+        let test_strikes = if strike_list.is_empty() {
+            vec![fallback_strike]
+        } else {
+            strike_list
+        };
+        let mut png_a = sofel_png::Scratch::default();
+        let mut img_a = sofel_png::Image::default();
+        let mut png_b = sofel_png::Scratch::default();
+        let mut img_b = sofel_png::Image::default();
+
+        for strike in &test_strikes {
+            for glyph in [0u32, 1, 2, 3, 999] {
+                for buf_len in [1usize, 16] {
+                    let mut out_a = vec![0xA5u8; buf_len];
+                    let mut out_b = vec![0xA5u8; buf_len];
+                    let got = tables.draw(&font, strike, glyph, &mut out_a, &mut png_a, &mut img_a);
+                    let want = sofel_bitmap::draw_bitmap_with(
+                        &font, strike, glyph, &mut out_b, &mut png_b, &mut img_b,
+                    );
+                    assert_eq!(got, want, "glyph={glyph} buf_len={buf_len}");
+                    assert_eq!(out_a, out_b, "glyph={glyph} buf_len={buf_len}");
+                }
+            }
+        }
+    }
+}

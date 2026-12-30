@@ -27,14 +27,14 @@ mod tests;
 use alloc::vec::Vec;
 
 pub use graph::GraphError;
-use graph::{Graph, R};
+use graph::{Graph, Part, R};
 use gsubgpos::{Context, GPOS, GSUB};
 use pack::{Overflow, will_overflow};
 use set::HbSet;
 use sofel_read::Tag;
 
 use crate::WriteError;
-use crate::serialize::{Object, Packed, Whence};
+use crate::serialize::{Link, Object, Packed, Whence};
 
 /// `HB_REPACKER_MAX_ITERATIONS`.
 const MAX_ITERATIONS: u32 = 500;
@@ -298,12 +298,25 @@ fn resolve_graph_overflows(
 /// `hb_resolve_overflows`: repacks the packed objects (index 0 the null
 /// object, the last the root) and serializes them.
 fn resolve_overflows(
-    packed: &[Object],
+    packed: Vec<Object>,
     tag: u32,
     max_rounds: u32,
     recalculate_extensions: bool,
 ) -> R<Vec<u8>> {
-    let mut g = Graph::create(packed)?;
+    resolve_graph(
+        Graph::from_objects(packed)?,
+        tag,
+        max_rounds,
+        recalculate_extensions,
+    )
+}
+
+fn resolve_graph(
+    mut g: Graph,
+    tag: u32,
+    max_rounds: u32,
+    recalculate_extensions: bool,
+) -> R<Vec<u8>> {
     resolve_graph_overflows(tag, max_rounds, recalculate_extensions, &mut g)?;
     pack::serialize(&g)
 }
@@ -318,23 +331,54 @@ fn to_write_error(e: GraphError) -> WriteError {
 /// The objects with their offsets written as the serializer's
 /// `resolve_links` leaves them: the repacker reads some offset fields
 /// (whether GSUB/GPOS 1.2's `lookupList2` is set).
-fn with_resolved_offsets(objs: &[Object]) -> Vec<Object> {
-    let mut starts = alloc::vec![0usize; objs.len()];
-    let mut pos = 0usize;
-    for (i, o) in objs.iter().enumerate().skip(1).rev() {
-        if let Some(s) = starts.get_mut(i) {
-            *s = pos;
-        }
-        pos = pos.saturating_add(o.bytes.len());
+fn with_resolved_offsets(mut out: Vec<Object>) -> Vec<Object> {
+    let mut data: Vec<u8> = Vec::new();
+    let mut ranges = Vec::with_capacity(out.len());
+    for o in &out {
+        let start = data.len();
+        data.extend_from_slice(&o.bytes);
+        ranges.push((start, data.len()));
     }
-    let mut out: Vec<Object> = objs.to_vec();
-    for (i, o) in out.iter_mut().enumerate().skip(1) {
+    let links = |i: usize| out.get(i).map_or(&[][..], |o| o.real_links.as_slice());
+    write_resolved_offsets(&mut data, &ranges, links);
+    for (o, &(start, end)) in out.iter_mut().zip(&ranges) {
+        if let Some(bytes) = data.get(start..end) {
+            o.bytes.copy_from_slice(bytes);
+        }
+    }
+    out
+}
+
+/// Writes the offsets of the objects at `ranges` of `data`, laid out the
+/// last first; nothing when a link has no object. Object 0 is the null
+/// object.
+fn write_resolved_offsets<'a>(
+    data: &mut [u8],
+    ranges: &[(usize, usize)],
+    links: impl Fn(usize) -> &'a [Link],
+) {
+    let mut starts = alloc::vec![0usize; ranges.len()];
+    let mut pos = 0usize;
+    for (slot, &(start, end)) in starts.iter_mut().zip(ranges).skip(1).rev() {
+        *slot = pos;
+        pos = pos.saturating_add(end.saturating_sub(start));
+    }
+    let known = |objidx: u32| objidx != 0 && (objidx as usize) < starts.len();
+    if !(1..ranges.len()).all(|i| links(i).iter().all(|l| known(l.objidx))) {
+        return;
+    }
+    for (i, &(start, end)) in ranges.iter().enumerate().skip(1) {
+        let links = links(i);
+        if links.is_empty() {
+            continue;
+        }
+        let Some(bytes) = data.get_mut(start..end) else {
+            continue;
+        };
         let head = starts.get(i).copied().unwrap_or(0);
-        let tail = head.saturating_add(o.bytes.len());
-        for l in &o.real_links {
-            let Some(&child) = starts.get(l.objidx as usize).filter(|_| l.objidx != 0) else {
-                return objs.to_vec();
-            };
+        let tail = head.saturating_add(bytes.len());
+        for l in links {
+            let child = starts.get(l.objidx as usize).copied().unwrap_or(0);
             let to32 = |v: usize| u32::try_from(v).unwrap_or(u32::MAX);
             let base = match l.whence {
                 Whence::Head => head,
@@ -342,19 +386,38 @@ fn with_resolved_offsets(objs: &[Object]) -> Vec<Object> {
                 Whence::Absolute => 0,
             };
             let offset = to32(child).wrapping_sub(to32(base)).wrapping_sub(l.bias);
-            crate::serialize::write_offset(
-                &mut o.bytes,
-                l.position as usize,
-                l.width,
-                l.signed,
-                offset,
-            );
+            crate::serialize::write_offset(bytes, l.position as usize, l.width, l.signed, offset);
         }
     }
-    out
 }
 
 impl crate::Serializer {
+    /// The graph of the packed objects, with their offsets written.
+    fn packed_graph(&self) -> R<Graph> {
+        let mut data = self.packed_bytes().to_vec();
+        let ranges: Vec<(usize, usize)> = self.packed_ranges().collect();
+        write_resolved_offsets(&mut data, &ranges, |i| self.packed_links(i));
+        let mut virtual_links: Vec<Vec<Link>> = Vec::new();
+        for &(i, l) in self.packed_virtual() {
+            let i = i as usize;
+            if i >= virtual_links.len() {
+                virtual_links.resize_with(ranges.len().max(i.saturating_add(1)), Vec::new);
+            }
+            if let Some(list) = virtual_links.get_mut(i) {
+                list.push(l);
+            }
+        }
+        let parts = ranges.iter().enumerate().map(|(i, &range)| Part {
+            range,
+            real_links: self.packed_links(i).to_vec(),
+            virtual_links: virtual_links
+                .get_mut(i)
+                .map(core::mem::take)
+                .unwrap_or_default(),
+        });
+        Graph::from_parts(ranges.len(), parts, data)
+    }
+
     /// Finishes the current serialization and appends the packed (or repacked)
     /// table bytes directly into `out`, preserving `self`'s internal buffers
     /// for subsequent [`crate::Serializer::reset_with_estimate`] calls.
@@ -368,8 +431,9 @@ impl crate::Serializer {
             Ok(()) => Ok(()),
             Err(crate::Errors::OFFSET_OVERFLOW) => {
                 out.truncate(base);
-                let objs = with_resolved_offsets(self.packed_objects());
-                let bytes = resolve_overflows(&objs, u32::from_be_bytes(tag.0), 32, false)
+                let bytes = self
+                    .packed_graph()
+                    .and_then(|g| resolve_graph(g, u32::from_be_bytes(tag.0), 32, false))
                     .map_err(to_write_error)?;
                 out.extend_from_slice(&bytes);
                 Ok(())
@@ -397,8 +461,8 @@ impl Packed {
         match self.resolve() {
             Ok(b) => Ok(b),
             Err(e) if e == crate::Errors::OFFSET_OVERFLOW => {
-                let objs = with_resolved_offsets(self.objects());
-                resolve_overflows(&objs, u32::from_be_bytes(tag.0), 32, false)
+                let objs = with_resolved_offsets(self.objects().to_vec());
+                resolve_overflows(objs, u32::from_be_bytes(tag.0), 32, false)
                     .map_err(to_write_error)
             }
             Err(e) => Err(WriteError::Serialize(e)),
@@ -423,5 +487,5 @@ pub fn serialize_objects(tag: Tag, objects: &[Object]) -> Result<Vec<u8>, WriteE
     let mut packed = Vec::with_capacity(objects.len().saturating_add(1));
     packed.push(Object::default());
     packed.extend_from_slice(objects);
-    resolve_overflows(&packed, u32::from_be_bytes(tag.0), 20, true).map_err(to_write_error)
+    resolve_overflows(packed, u32::from_be_bytes(tag.0), 20, true).map_err(to_write_error)
 }

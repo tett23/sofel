@@ -218,6 +218,16 @@ impl<'a> Metrics<'a> {
         self.hmtx.as_ref()?.advance(glyph)
     }
 
+    /// Gives `each` the [`Metrics::advance`] of the glyphs in order.
+    #[inline]
+    fn advances(&self, glyphs: impl Iterator<Item = u32>, default: u16, mut each: impl FnMut(u16)) {
+        // Read once, not for every glyph.
+        let metrics = *self;
+        for glyph in glyphs {
+            each(metrics.advance(GlyphId(glyph), default));
+        }
+    }
+
     /// HarfBuzz's `get_leading_bearing_without_var_unscaled`: 0 past
     /// the bearings.
     fn bearing(&self, glyph: GlyphId) -> i16 {

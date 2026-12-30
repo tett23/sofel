@@ -102,6 +102,12 @@ impl<'a> MetricsAccel<'a> {
         }
     }
 
+    /// The advance and side bearing records.
+    fn long_metrics(&self) -> &'a [[u8; 4]] {
+        let len = (self.num_long_metrics as usize).saturating_mul(4);
+        self.data.get(..len).unwrap_or(&[]).as_chunks::<4>().0
+    }
+
     /// `get_leading_bearing_without_var_unscaled`.
     pub fn side_bearing(&self, g: u32) -> i32 {
         if g < self.num_long_metrics {
@@ -168,28 +174,35 @@ pub(crate) fn subset(
         nlm = nlm.saturating_sub(1);
     }
     let total = plan.num_output_glyphs;
-    let start = s.zeros(
-        (nlm as usize)
-            .saturating_mul(4)
-            .saturating_add((total.saturating_sub(nlm) as usize).saturating_mul(2)),
-    );
+    let long_len = (nlm as usize).saturating_mul(4);
+    let out =
+        s.alloc(long_len.saturating_add((total.saturating_sub(nlm) as usize).saturating_mul(2)));
+    let (long, short) = out.split_at_mut(long_len.min(out.len()));
+    let (long, short) = (long.as_chunks_mut::<4>().0, short.as_chunks_mut::<2>().0);
+    let src_long = mtx.long_metrics();
     for &(new, old) in &plan.glyphs.new_to_old {
+        let slot = long.get_mut(new as usize);
+        if map.is_empty()
+            && let Some(rec) = src_long.get(old as usize)
+        {
+            // The advance and the bearing are next to each other.
+            if let Some(d) = slot {
+                *d = *rec;
+            } else if let Some(d) = short.get_mut(new.saturating_sub(nlm) as usize) {
+                *d = [rec[2], rec[3]];
+            }
+            continue;
+        }
         let (adv, sb) = map
             .get(&new)
             .copied()
             .unwrap_or_else(|| (mtx.advance(old), mtx.side_bearing(old)));
-        if new < nlm {
-            let at = start.saturating_add((new as usize).saturating_mul(4));
-            s.set_u16(at, (adv & 0xFFFF) as u16);
-            s.write_at(
-                at.saturating_add(2),
-                &u16::try_from(sb & 0xFFFF).unwrap_or(0).to_be_bytes(),
-            );
-        } else {
-            let at = start
-                .saturating_add((nlm as usize).saturating_mul(4))
-                .saturating_add((new.saturating_sub(nlm) as usize).saturating_mul(2));
-            s.write_at(at, &u16::try_from(sb & 0xFFFF).unwrap_or(0).to_be_bytes());
+        let [a0, a1] = ((adv & 0xFFFF) as u16).to_be_bytes();
+        let [b0, b1] = u16::try_from(sb & 0xFFFF).unwrap_or(0).to_be_bytes();
+        if let Some(d) = slot {
+            *d = [a0, a1, b0, b1];
+        } else if let Some(d) = short.get_mut(new.saturating_sub(nlm) as usize) {
+            *d = [b0, b1];
         }
     }
     // `subset_update_header` returns false for a header that fails the

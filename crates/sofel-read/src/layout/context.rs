@@ -233,6 +233,10 @@ impl<'a> Set<'a> {
 pub struct RuleSets<'a>(Sets<'a>);
 
 impl<'a> RuleSets<'a> {
+    /// The width of a value of a rule: 2 bytes, or 3.
+    pub fn value_width(&self) -> usize {
+        self.0.w.values
+    }
     /// The number of rule sets.
     pub fn len(&self) -> usize {
         self.0.len()
@@ -314,6 +318,10 @@ impl<'a> Rule<'a> {
 pub struct ChainRuleSets<'a>(Sets<'a>);
 
 impl<'a> ChainRuleSets<'a> {
+    /// The width of a value of a rule: 2 bytes, or 3.
+    pub fn value_width(&self) -> usize {
+        self.0.w.values
+    }
     /// The number of rule sets.
     pub fn len(&self) -> usize {
         self.0.len()

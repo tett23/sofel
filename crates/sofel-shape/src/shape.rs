@@ -5,6 +5,7 @@
 //! `src/hb-fallback-shape.cc`, and HarfRust 0.15.0 `src/shape.rs`, MIT;
 //! see THIRD_PARTY_NOTICES.md.
 
+use alloc::boxed::Box;
 use sofel_font::read::GlyphId;
 use sofel_font::{GlyphExtents, var::Instance};
 use sofel_unicode::GeneralCategory;
@@ -232,7 +233,7 @@ fn shape_core<'f, 'a, 'l, 's, const HAS_SUBFONT: bool, const TRACK_UNSAFE: bool>
     instance: Instance<'f, 'a, 'l, 's>,
     scale: Scale,
     plan: &ShapePlan<'_>,
-    mut buf: Buffer,
+    mut buf: Box<Buffer>,
     extents: Option<&'f dyn Fn(GlyphId) -> Option<GlyphExtents>>,
     subfont: Option<&'f SubFont<'f>>,
 ) -> GlyphBuffer {
@@ -329,7 +330,7 @@ fn try_shape_ascii_fast<const HAS_SUBFONT: bool>(
 
 /// Moves the working buffer's glyphs out into a [`GlyphBuffer`],
 /// reusing recycled output vectors when available.
-fn into_glyph_buffer(mut buf: Buffer) -> GlyphBuffer {
+fn into_glyph_buffer(mut buf: Box<Buffer>) -> GlyphBuffer {
     let len = buf.len;
     let mut infos = core::mem::take(&mut buf.recycled_infos);
     infos.clear();
@@ -891,6 +892,10 @@ fn substitute_post(
 /// `zero_mark_widths_by_gdef`.
 fn zero_mark_widths_by_gdef(buffer: &mut Buffer, adjust: bool) {
     let len = buffer.len;
+    let props = buffer.soa.glyph_props.get(..len).unwrap_or_default();
+    if props.iter().fold(0, |a, p| a | p) & gprops::MARK == 0 {
+        return;
+    }
     for i in 0..len {
         if buffer.soa.is_mark_at(i) {
             let p = &mut buffer.pos[i];
@@ -977,9 +982,10 @@ fn position<const HAS_SUBFONT: bool, const TRACK_UNSAFE: bool>(
     let len = buffer.len;
     if horizontal {
         font.ensure_advance_cache(len, buffer.shape_count);
-        for i in 0..len {
-            buffer.pos[i].x_advance = font.h_advance(buffer.soa.codepoint_at(i));
-        }
+        font.h_advances(
+            buffer.soa.codepoints.get(..len).unwrap_or_default(),
+            buffer.pos.range_mut(0, len),
+        );
     } else {
         for i in 0..len {
             buffer.pos[i].y_advance = font.v_advance(buffer.soa.codepoint_at(i));
@@ -997,7 +1003,6 @@ fn position<const HAS_SUBFONT: bool, const TRACK_UNSAFE: bool>(
     if has_h_origin {
         adjust_origins(font, buffer, true, i32::wrapping_add);
     }
-    gpos::position_start(buffer);
     let zwm = plan.funcs().zero_width_marks;
     if plan.zero_marks && zwm == ZeroWidthMarks::ByGdefEarly {
         zero_mark_widths_by_gdef(buffer, adjust);
@@ -1081,6 +1086,23 @@ fn propagate_flags<const TRACK_UNSAFE: bool>(buffer: &mut Buffer) {
     if TRACK_UNSAFE && !buffer.flags.contains(BufferFlags::PRODUCE_UNSAFE_TO_CONCAT) {
         and_mask &= !GlyphFlags::UNSAFE_TO_CONCAT.0;
     }
+    if !TRACK_UNSAFE
+        && let Some(clusters) = buffer.soa.clusters.get(..buffer.len)
+        && let Some(masks) = buffer.soa.masks.get_mut(..buffer.len)
+    {
+        let next = clusters.get(1..).unwrap_or_default();
+        let shared = clusters
+            .iter()
+            .zip(next)
+            .fold(false, |s, (a, b)| s | (a == b));
+        if !shared {
+            // Every glyph is a cluster.
+            for m in masks {
+                *m &= !defined | and_mask;
+            }
+            return;
+        }
+    }
     let tatweel = TRACK_UNSAFE
         && buffer
             .flags
@@ -1158,7 +1180,7 @@ pub fn shape_fallback_with_subfont<'f>(
 fn fallback_with_font(
     sf: &mut ShapeFont<'_, '_, '_, '_>,
     props: &ResolvedProperties,
-    mut buf: Buffer,
+    mut buf: Box<Buffer>,
 ) -> GlyphBuffer {
     buf.direction = props.direction;
     buf.script = props.script;

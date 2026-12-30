@@ -90,27 +90,53 @@ pub struct Snapshot {
     errors: Errors,
 }
 
-#[derive(Clone, Debug, Default)]
+/// An object under construction: where its bytes and links start in the
+/// serializer's work buffers (they end where the next frame starts).
+#[derive(Clone, Copy, Debug)]
 struct Frame {
-    obj: Object,
+    bytes: usize,
+    real_links: usize,
+    virtual_links: usize,
     packed_at_push: usize,
 }
 
+/// A packed object: its ranges in the serializer's packed buffers.
+#[derive(Clone, Copy, Debug)]
+struct PackedRef {
+    start: usize,
+    end: usize,
+    links_start: usize,
+    links_end: usize,
+    hash: u64,
+    /// The number of objects packed before it, saturating.
+    serial: u32,
+    shared: bool,
+}
+
 fn hash_object(bytes: &[u8], links: &[Link]) -> u64 {
-    let mut h = 0xcbf2_9ce4_8422_2325u64;
-    let mix = |h: &mut u64, v: u64| {
-        *h ^= v;
-        *h = h.wrapping_mul(0x0100_0000_01b3);
-    };
-    mix(&mut h, bytes.len() as u64);
+    let mix = |h: u64, v: u64| (h.rotate_left(5) ^ v).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    let mut h = mix(links.len() as u64, bytes.len() as u64);
+    let mut bytes = bytes;
+    if bytes.len() >= 64 {
+        // Long objects in four lanes, which do not wait for each other.
+        let mut lanes = [h, 1, 2, 3];
+        let (blocks, rest) = bytes.as_chunks::<32>();
+        for block in blocks {
+            for (lane, &c) in lanes.iter_mut().zip(block.as_chunks::<8>().0) {
+                *lane = mix(*lane, u64::from_le_bytes(c));
+            }
+        }
+        h = lanes.iter().fold(0, |h, &lane| mix(h, lane ^ (lane >> 32)));
+        bytes = rest;
+    }
     let (chunks, tail) = bytes.as_chunks::<8>();
     for &c in chunks {
-        mix(&mut h, u64::from_le_bytes(c));
+        h = mix(h, u64::from_le_bytes(c));
     }
-    for &b in tail {
-        mix(&mut h, u64::from(b));
+    if !tail.is_empty() {
+        let v = tail.iter().fold(0u64, |v, &b| (v << 8) | u64::from(b));
+        h = mix(h, v);
     }
-    mix(&mut h, links.len() as u64);
     for l in links {
         let w = match l.whence {
             Whence::Head => 0u64,
@@ -119,25 +145,41 @@ fn hash_object(bytes: &[u8], links: &[Link]) -> u64 {
         };
         let packed =
             u64::from(l.width) | (u64::from(l.signed) << 8) | (w << 9) | (u64::from(l.bias) << 16);
-        mix(&mut h, packed);
-        mix(&mut h, (u64::from(l.position) << 32) | u64::from(l.objidx));
+        h = mix(h, packed);
+        h = mix(h, (u64::from(l.position) << 32) | u64::from(l.objidx));
     }
-    h
+    h ^ (h >> 32)
 }
 
 /// The serializer (`hb_serialize_context_t`). It starts with the root
 /// object pushed.
+///
+/// The objects on the stack share one byte buffer (a child's bytes follow
+/// its parent's until the child is finished), and so do the packed
+/// objects, so that starting and finishing an object allocates nothing
+/// once the buffers have grown.
 #[derive(Clone, Debug)]
 pub struct Serializer {
     stack: Vec<Frame>,
-    packed: Vec<Object>,
-    packed_meta: Vec<(u64, bool)>,
-    hash_slots: Vec<ObjIdx>,
+    work: Vec<u8>,
+    work_links: Vec<Link>,
+    work_virtual: Vec<Link>,
+    /// The packed objects; index 0 is the null object.
+    packed: Vec<PackedRef>,
+    packed_bytes: Vec<u8>,
+    packed_links: Vec<Link>,
+    /// The virtual links of the packed objects, in the order added.
+    packed_virtual: Vec<(ObjIdx, Link)>,
+    /// The upper half of the hash and the object ([`slot_value`]); 0 for
+    /// an empty slot.
+    hash_slots: Vec<u64>,
     hash_len: usize,
-    free_objects: Vec<Object>,
+    /// The number of objects ever packed, saturating.
+    packs: u32,
+    /// The bytes that the table is expected to have.
+    estimate: usize,
     starts_scratch: Vec<usize>,
     errors: Errors,
-    packed_bytes: usize,
     peak: usize,
 }
 
@@ -146,6 +188,29 @@ impl Default for Serializer {
         Serializer::new()
     }
 }
+
+/// What the hash table holds for an object. The hash is there to pass over
+/// other objects without reading them.
+fn slot_value(hash: u64, idx: ObjIdx) -> u64 {
+    (hash & !0xFFFF_FFFF) | u64::from(idx)
+}
+
+const ROOT_FRAME: Frame = Frame {
+    bytes: 0,
+    real_links: 0,
+    virtual_links: 0,
+    packed_at_push: 1,
+};
+
+const NULL_OBJECT: PackedRef = PackedRef {
+    start: 0,
+    end: 0,
+    links_start: 0,
+    links_end: 0,
+    hash: 0,
+    serial: 0,
+    shared: false,
+};
 
 /// The objects of a finished serialization.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -161,22 +226,25 @@ pub enum Packed {
 impl Serializer {
     /// A serializer with the root object pushed (`start_serialize`).
     pub fn new() -> Serializer {
-        let mut stack = Vec::with_capacity(8);
-        stack.push(Frame::default());
-        let mut packed = Vec::with_capacity(16);
-        packed.push(Object::default());
-        let mut packed_meta = Vec::with_capacity(16);
-        packed_meta.push((0, false));
+        let mut stack = Vec::with_capacity(16);
+        stack.push(ROOT_FRAME);
+        let mut packed = Vec::with_capacity(64);
+        packed.push(NULL_OBJECT);
         Serializer {
             stack,
+            work: Vec::new(),
+            work_links: Vec::new(),
+            work_virtual: Vec::new(),
             packed,
-            packed_meta,
+            packed_bytes: Vec::new(),
+            packed_links: Vec::new(),
+            packed_virtual: Vec::new(),
             hash_slots: Vec::new(),
             hash_len: 0,
-            free_objects: Vec::new(),
+            packs: 0,
+            estimate: 0,
             starts_scratch: Vec::new(),
             errors: Errors::NONE,
-            packed_bytes: 0,
             peak: 0,
         }
     }
@@ -186,53 +254,29 @@ impl Serializer {
     /// the root object buffer.
     pub fn reset_with_estimate(&mut self, estimated_bytes: usize) {
         self.errors = Errors::NONE;
-        self.packed_bytes = 0;
         self.peak = 0;
-        self.hash_slots.fill(0);
-        self.hash_len = 0;
-        self.packed_meta.truncate(1);
-        while self.packed.len() > 1 {
-            if let Some(o) = self.packed.pop() {
-                self.free_objects.push(o);
-            }
+        if self.hash_len != 0 {
+            self.hash_slots.fill(0);
+            self.hash_len = 0;
         }
-        if self.packed.is_empty() {
-            self.packed.push(Object::default());
-        }
-        while self.stack.len() > 1 {
-            if let Some(f) = self.stack.pop() {
-                self.free_objects.push(f.obj);
-            }
-        }
-        if self.stack.is_empty() {
-            self.stack.push(Frame::default());
-        }
-        if let Some(root) = self.stack.first_mut() {
-            root.obj.bytes.clear();
-            root.obj.real_links.clear();
-            root.obj.virtual_links.clear();
-            root.packed_at_push = 1;
-            let cap = root.obj.bytes.capacity();
-            if cap < estimated_bytes {
-                root.obj.bytes.reserve(estimated_bytes.saturating_sub(cap));
-            }
-        }
+        self.packed.clear();
+        self.packed.push(NULL_OBJECT);
+        self.packed_bytes.clear();
+        self.packed_links.clear();
+        self.packed_virtual.clear();
+        self.stack.clear();
+        self.stack.push(ROOT_FRAME);
+        self.work.clear();
+        self.work_links.clear();
+        self.work_virtual.clear();
+        self.work.reserve(estimated_bytes);
+        self.estimate = estimated_bytes;
     }
 
-    fn alloc_object(&mut self) -> Object {
-        match self.free_objects.pop() {
-            Some(mut o) => {
-                o.bytes.clear();
-                o.real_links.clear();
-                o.virtual_links.clear();
-                o
-            }
-            None => Object {
-                bytes: Vec::with_capacity(256),
-                real_links: Vec::new(),
-                virtual_links: Vec::new(),
-            },
-        }
+    /// The first slot to probe for a hash.
+    fn slot_of(&self, h: u64) -> usize {
+        let mask = self.hash_slots.len().wrapping_sub(1);
+        usize::try_from(h & (mask as u64)).unwrap_or(0)
     }
 
     fn rebuild_hash_table(&mut self) {
@@ -242,14 +286,14 @@ impl Serializer {
             return;
         }
         let mask = self.hash_slots.len().wrapping_sub(1);
-        for (idx, &(h, shared)) in self.packed_meta.iter().enumerate().skip(1) {
-            if !shared {
+        for (idx, o) in self.packed.iter().enumerate().skip(1) {
+            if !o.shared {
                 continue;
             }
-            let mut pos = usize::try_from(h & (mask as u64)).unwrap_or(0);
+            let mut pos = usize::try_from(o.hash & (mask as u64)).unwrap_or(0);
             while let Some(slot) = self.hash_slots.get_mut(pos) {
                 if *slot == 0 {
-                    *slot = u32::try_from(idx).unwrap_or(u32::MAX);
+                    *slot = slot_value(o.hash, u32::try_from(idx).unwrap_or(u32::MAX));
                     self.hash_len = self.hash_len.saturating_add(1);
                     break;
                 }
@@ -260,11 +304,11 @@ impl Serializer {
 
     fn ensure_hash_capacity(&mut self) {
         if self.hash_slots.is_empty() {
-            self.hash_slots.resize(64, 0);
+            self.hash_slots.resize(256, 0);
             return;
         }
-        if self.hash_len.saturating_mul(10) >= self.hash_slots.len().saturating_mul(7) {
-            let new_len = self.hash_slots.len().saturating_mul(2).max(64);
+        if self.hash_len.saturating_mul(2) >= self.hash_slots.len() {
+            let new_len = self.hash_slots.len().saturating_mul(4);
             self.hash_slots.resize(new_len, 0);
             self.rebuild_hash_table();
         }
@@ -276,6 +320,7 @@ impl Serializer {
     }
 
     /// Whether an error happened.
+    #[inline]
     pub fn in_error(&self) -> bool {
         self.errors != Errors::NONE
     }
@@ -304,29 +349,46 @@ impl Serializer {
         self.in_error() && !self.only_overflow()
     }
 
-    fn top(&mut self) -> Option<&mut Object> {
-        self.stack.last_mut().map(|f| &mut f.obj)
+    /// Where the current object's bytes start; the end of the buffer when
+    /// the stack is empty.
+    #[inline]
+    fn base(&self) -> usize {
+        self.stack.last().map_or(self.work.len(), |f| f.bytes)
     }
 
     /// The current object's bytes.
+    #[inline]
     pub fn current(&self) -> &[u8] {
-        self.stack.last().map_or(&[], |f| f.obj.bytes.as_slice())
+        self.work.get(self.base()..).unwrap_or(&[])
     }
 
     /// The current object's length (`length`).
+    #[inline]
     pub fn len(&self) -> usize {
-        self.current().len()
+        self.work.len().saturating_sub(self.base())
     }
 
     /// Whether the current object is empty.
+    #[inline]
     pub fn is_empty(&self) -> bool {
-        self.current().is_empty()
+        self.len() == 0
+    }
+
+    /// A number that no other object packed at `idx` had or will have, for
+    /// remembering objects across [`Self::revert`]: `None` when there is
+    /// no such object, or the numbers have run out.
+    #[inline]
+    pub fn object_serial(&self, idx: ObjIdx) -> Option<u32> {
+        self.packed
+            .get(idx as usize)
+            .filter(|o| o.shared && o.serial != u32::MAX)
+            .map(|o| o.serial)
     }
 
     /// The total length of the packed objects (the tail of HarfBuzz's
     /// buffer: `end - tail`).
     pub fn packed_len(&self) -> usize {
-        self.packed_bytes
+        self.packed_bytes.len()
     }
 
     /// The number of objects on the stack.
@@ -334,77 +396,115 @@ impl Serializer {
         self.stack.len()
     }
 
+    /// The bytes held now: the objects on the stack and the packed ones.
+    fn held(&self) -> usize {
+        self.work.len().saturating_add(self.packed_bytes.len())
+    }
+
     /// The most bytes the serializer held at once: the objects on the
     /// stack and the packed objects, at their highest. This is the room
     /// HarfBuzz's buffer needs (`head - start` plus `end - tail`), which
     /// runs out when it is smaller (`HB_SERIALIZE_ERROR_OUT_OF_ROOM`).
     pub fn peak_len(&self) -> usize {
-        self.peak
+        self.peak.max(self.held())
     }
 
-    /// Records the bytes held now in [`peak_len`](Self::peak_len).
+    /// Counts `bytes` that a table's writer put elsewhere, which HarfBuzz's
+    /// writer would have held, in [`peak_len`](Self::peak_len).
+    pub fn note_held(&mut self, bytes: usize) {
+        self.peak = self.peak.max(self.held().saturating_add(bytes));
+    }
+
+    /// Records the bytes held now in [`peak_len`](Self::peak_len). Called
+    /// before every operation that drops bytes: the bytes held grow
+    /// between two such operations, so their highest is at the end.
     fn note_room(&mut self) {
-        let held = self
-            .stack
-            .iter()
-            .map(|f| f.obj.bytes.len())
-            .fold(self.packed_bytes, usize::saturating_add);
-        self.peak = self.peak.max(held);
+        self.peak = self.peak.max(self.held());
+    }
+
+    /// Whether bytes can be appended: no error, and an object is open.
+    #[inline]
+    fn writable(&self) -> bool {
+        !self.in_error() && !self.stack.is_empty()
     }
 
     /// Appends bytes to the current object and returns where they start.
     /// Nothing happens in error.
+    #[inline]
     pub fn extend(&mut self, bytes: &[u8]) -> usize {
-        if self.in_error() {
-            return self.len();
+        let at = self.len();
+        if self.writable() {
+            self.work.extend_from_slice(bytes);
         }
-        let at = match self.top() {
-            Some(o) => {
-                let at = o.bytes.len();
-                o.bytes.extend_from_slice(bytes);
-                at
-            }
-            None => return 0,
-        };
-        self.note_room();
         at
     }
 
     /// Appends `n` zeros (`allocate_size`) and returns where they start.
+    #[inline]
     pub fn zeros(&mut self, n: usize) -> usize {
-        if self.in_error() {
-            return self.len();
+        let at = self.len();
+        if self.writable() {
+            let len = self.work.len().saturating_add(n);
+            self.work.resize(len, 0);
         }
-        let at = match self.top() {
-            Some(o) => {
-                let at = o.bytes.len();
-                o.bytes.resize(at.saturating_add(n), 0);
-                at
-            }
-            None => return 0,
-        };
-        self.note_room();
         at
     }
 
+    /// Appends the first bytes of a buffer of `most` bytes that `f`
+    /// fills; `f` returns how many. It is not called after an error.
+    pub fn extend_with(&mut self, most: usize, f: impl FnOnce(&mut [u8]) -> usize) {
+        if !self.writable() {
+            return;
+        }
+        let start = self.work.len();
+        self.work.resize(start.saturating_add(most), 0);
+        let used = f(self.work.get_mut(start..).unwrap_or(&mut []));
+        self.work.truncate(start.saturating_add(used));
+    }
+
+    /// Appends `n` zeros and returns them to be written; the empty slice
+    /// in error.
+    #[inline]
+    pub fn alloc(&mut self, n: usize) -> &mut [u8] {
+        if !self.writable() {
+            return &mut [];
+        }
+        let start = self.work.len();
+        self.work.resize(start.saturating_add(n), 0);
+        self.work.get_mut(start..).unwrap_or(&mut [])
+    }
+
+    /// Appends the big-endian 16-bit values of `it`.
+    #[inline]
+    pub fn u16s(&mut self, it: impl IntoIterator<Item = u16>) {
+        if self.writable() {
+            self.work.extend(it.into_iter().flat_map(u16::to_be_bytes));
+        }
+    }
+
     /// Appends a `u8`.
+    #[inline]
     pub fn u8(&mut self, v: u8) -> usize {
         self.extend(&[v])
     }
     /// Appends a big-endian `u16`.
+    #[inline]
     pub fn u16(&mut self, v: u16) -> usize {
         self.extend(&v.to_be_bytes())
     }
     /// Appends a big-endian `i16`.
+    #[inline]
     pub fn i16(&mut self, v: i16) -> usize {
         self.extend(&v.to_be_bytes())
     }
     /// Appends a big-endian 24-bit value.
+    #[inline]
     pub fn u24(&mut self, v: u32) -> usize {
         let b = v.to_be_bytes();
         self.extend(b.get(1..).unwrap_or(&[]))
     }
     /// Appends a big-endian `u32`.
+    #[inline]
     pub fn u32(&mut self, v: u32) -> usize {
         self.extend(&v.to_be_bytes())
     }
@@ -419,24 +519,25 @@ impl Serializer {
     }
 
     /// Overwrites bytes of the current object at `at`.
+    #[inline]
     pub fn write_at(&mut self, at: usize, bytes: &[u8]) {
-        if self.in_error() {
+        if !self.writable() {
             return;
         }
-        if let Some(s) = self
-            .top()
-            .and_then(|o| o.bytes.get_mut(at..at.saturating_add(bytes.len())))
-        {
+        let at = self.base().saturating_add(at);
+        if let Some(s) = self.work.get_mut(at..at.saturating_add(bytes.len())) {
             s.copy_from_slice(bytes);
         }
     }
 
     /// Overwrites a big-endian `u16` of the current object.
+    #[inline]
     pub fn set_u16(&mut self, at: usize, v: u16) {
         self.write_at(at, &v.to_be_bytes());
     }
 
     /// Overwrites a big-endian `u32` of the current object.
+    #[inline]
     pub fn set_u32(&mut self, at: usize, v: u32) {
         self.write_at(at, &v.to_be_bytes());
     }
@@ -480,12 +581,26 @@ impl Serializer {
         if self.stopped() {
             return;
         }
-        let packed_at_push = self.packed.len();
-        let obj = self.alloc_object();
+        if self.packed_bytes.capacity() == 0 {
+            // The first objects do not grow the lists one step at a time.
+            self.packed_bytes.reserve(1 << 12);
+            self.packed_links.reserve(1 << 6);
+            self.work_links.reserve(1 << 5);
+        }
         self.stack.push(Frame {
-            obj,
-            packed_at_push,
+            bytes: self.work.len(),
+            real_links: self.work_links.len(),
+            virtual_links: self.work_virtual.len(),
+            packed_at_push: self.packed.len(),
         });
+    }
+
+    /// Drops the bytes and links of `f` and of what follows it.
+    fn drop_work(&mut self, f: Frame) {
+        self.note_room();
+        self.work.truncate(f.bytes);
+        self.work_links.truncate(f.real_links);
+        self.work_virtual.truncate(f.virtual_links);
     }
 
     /// Drops the current object and every object packed since it was
@@ -495,7 +610,7 @@ impl Serializer {
             return;
         }
         if let Some(f) = self.stack.pop() {
-            self.free_objects.push(f.obj);
+            self.drop_work(f);
             self.truncate_packed(f.packed_at_push);
         }
     }
@@ -511,68 +626,130 @@ impl Serializer {
         let Some(frame) = self.stack.pop() else {
             return 0;
         };
-        let obj = frame.obj;
-        if obj.bytes.is_empty() {
-            self.free_objects.push(obj);
+        if self.work.len() <= frame.bytes {
+            self.drop_work(frame);
             return 0;
         }
+        let mut hash = 0u64;
+        let mut slot_at = 0usize;
         if share {
             self.ensure_hash_capacity();
-            let h = hash_object(&obj.bytes, &obj.real_links);
+            let bytes = self.work.get(frame.bytes..).unwrap_or(&[]);
+            let links = self.work_links.get(frame.real_links..).unwrap_or(&[]);
+            hash = hash_object(bytes, links);
             let mask = self.hash_slots.len().wrapping_sub(1);
-            let mut pos = usize::try_from(h & (mask as u64)).unwrap_or(0);
+            slot_at = self.slot_of(hash);
             loop {
-                let slot = self.hash_slots.get(pos).copied().unwrap_or(0);
-                if slot == 0 {
-                    let idx = u32::try_from(self.packed.len()).unwrap_or(u32::MAX);
-                    self.packed_bytes = self.packed_bytes.saturating_add(obj.bytes.len());
-                    self.packed.push(obj);
-                    self.packed_meta.push((h, true));
-                    if let Some(cell) = self.hash_slots.get_mut(pos) {
-                        *cell = idx;
-                    }
-                    self.hash_len = self.hash_len.saturating_add(1);
-                    return idx;
+                let value = self.hash_slots.get(slot_at).copied().unwrap_or(0);
+                if value == 0 {
+                    break;
                 }
-                if self
-                    .packed_meta
-                    .get(slot as usize)
-                    .is_some_and(|&(eh, _)| eh == h)
-                    && self
-                        .packed
-                        .get(slot as usize)
-                        .is_some_and(|p| p.bytes == obj.bytes && p.real_links == obj.real_links)
-                {
-                    if let Some(to) = self.packed.get_mut(slot as usize) {
-                        to.virtual_links.extend_from_slice(&obj.virtual_links);
-                    }
-                    self.free_objects.push(obj);
+                if (value ^ hash) >> 32 != 0 {
+                    slot_at = slot_at.wrapping_add(1) & mask;
+                    continue;
+                }
+                let slot = u32::try_from(value & 0xFFFF_FFFF).unwrap_or(0);
+                if self.packed.get(slot as usize).is_some_and(|o| {
+                    o.hash == hash
+                        && self.packed_bytes.get(o.start..o.end) == Some(bytes)
+                        && self.packed_links.get(o.links_start..o.links_end) == Some(links)
+                }) {
+                    self.pack_virtual(slot, frame.virtual_links);
+                    self.drop_work(frame);
                     return slot;
                 }
-                pos = pos.wrapping_add(1) & mask;
+                slot_at = slot_at.wrapping_add(1) & mask;
             }
-        } else {
-            let idx = u32::try_from(self.packed.len()).unwrap_or(u32::MAX);
-            self.packed_bytes = self.packed_bytes.saturating_add(obj.bytes.len());
-            self.packed.push(obj);
-            self.packed_meta.push((0, false));
-            idx
         }
+        let idx = u32::try_from(self.packed.len()).unwrap_or(u32::MAX);
+        let (start, links_start) = (self.packed_bytes.len(), self.packed_links.len());
+        self.note_room();
+        if frame.bytes == 0 && self.packed_bytes.is_empty() && self.work.len() > 1 << 16 {
+            // A first, long object changes places instead of being copied.
+            core::mem::swap(&mut self.packed_bytes, &mut self.work);
+        } else {
+            let bytes = self.work.get(frame.bytes..).unwrap_or(&[]);
+            let room = self.packed_bytes.capacity().saturating_sub(start);
+            if bytes.len() > room {
+                // A table that outgrows the first buffer likely needs most
+                // of the estimate: growing to it at once copies less than
+                // doubling.
+                let more = self.estimate.saturating_sub(start).min(1 << 22);
+                self.packed_bytes.reserve(more.max(bytes.len()));
+                self.packed_links
+                    .reserve((more >> 5).max(self.packed_links.len()));
+                self.packed.reserve((more >> 5).max(self.packed.len()));
+            }
+            self.packed_bytes.extend_from_slice(bytes);
+        }
+        self.packed_links
+            .extend_from_slice(self.work_links.get(frame.real_links..).unwrap_or(&[]));
+        self.pack_virtual(idx, frame.virtual_links);
+        self.work.truncate(frame.bytes);
+        self.work_links.truncate(frame.real_links);
+        self.work_virtual.truncate(frame.virtual_links);
+        self.packed.push(PackedRef {
+            start,
+            end: self.packed_bytes.len(),
+            links_start,
+            links_end: self.packed_links.len(),
+            hash,
+            serial: self.packs,
+            shared: share,
+        });
+        self.packs = self.packs.saturating_add(1);
+        if share {
+            if let Some(cell) = self.hash_slots.get_mut(slot_at) {
+                *cell = slot_value(hash, idx);
+            }
+            self.hash_len = self.hash_len.saturating_add(1);
+        }
+        idx
+    }
+
+    /// Gives the packed object `idx` the virtual links on the stack from
+    /// `from` on.
+    fn pack_virtual(&mut self, idx: ObjIdx, from: usize) {
+        self.packed_virtual.extend(
+            self.work_virtual
+                .get(from..)
+                .unwrap_or(&[])
+                .iter()
+                .map(|&l| (idx, l)),
+        );
     }
 
     fn truncate_packed(&mut self, len: usize) {
-        let mut rebuild = false;
-        while self.packed.len() > len.max(1) {
-            if let Some(o) = self.packed.pop() {
-                self.packed_bytes = self.packed_bytes.saturating_sub(o.bytes.len());
-                self.free_objects.push(o);
-            }
-            if let Some((_, shared)) = self.packed_meta.pop() {
-                rebuild |= shared;
+        let len = len.max(1);
+        if self.packed.len() <= len {
+            return;
+        }
+        self.note_room();
+        let mask = self.hash_slots.len().wrapping_sub(1);
+        while self.packed.len() > len {
+            let idx = u32::try_from(self.packed.len().saturating_sub(1)).unwrap_or(u32::MAX);
+            let Some(o) = self.packed.pop() else { break };
+            self.packed_bytes.truncate(o.start);
+            self.packed_links.truncate(o.links_start);
+            if o.shared {
+                // The last object added is the last of its probe chain, so
+                // that emptying its slot breaks no other chain.
+                let mut pos = self.slot_of(o.hash);
+                while let Some(slot) = self.hash_slots.get_mut(pos) {
+                    if *slot == slot_value(o.hash, idx) {
+                        *slot = 0;
+                        self.hash_len = self.hash_len.saturating_sub(1);
+                        break;
+                    }
+                    if *slot == 0 {
+                        break;
+                    }
+                    pos = pos.wrapping_add(1) & mask;
+                }
             }
         }
-        if rebuild {
-            self.rebuild_hash_table();
+        if !self.packed_virtual.is_empty() {
+            self.packed_virtual.retain(|&(o, _)| (o as usize) < len);
         }
     }
 
@@ -581,9 +758,11 @@ impl Serializer {
         let top = self.stack.last();
         Snapshot {
             depth: self.stack.len(),
-            len: top.map_or(0, |f| f.obj.bytes.len()),
-            real_links: top.map_or(0, |f| f.obj.real_links.len()),
-            virtual_links: top.map_or(0, |f| f.obj.virtual_links.len()),
+            len: self.len(),
+            real_links: top.map_or(0, |f| self.work_links.len().saturating_sub(f.real_links)),
+            virtual_links: top.map_or(0, |f| {
+                self.work_virtual.len().saturating_sub(f.virtual_links)
+            }),
             packed: self.packed.len(),
             errors: self.errors,
         }
@@ -596,11 +775,17 @@ impl Serializer {
         if self.stopped() {
             return;
         }
-        self.stack.truncate(s.depth.max(1));
-        if let Some(f) = self.stack.last_mut() {
-            f.obj.bytes.truncate(s.len);
-            f.obj.real_links.truncate(s.real_links);
-            f.obj.virtual_links.truncate(s.virtual_links);
+        if let Some(&next) = self.stack.get(s.depth.max(1)) {
+            self.stack.truncate(s.depth.max(1));
+            self.drop_work(next);
+        }
+        if let Some(&f) = self.stack.last() {
+            self.drop_work(Frame {
+                bytes: f.bytes.saturating_add(s.len),
+                real_links: f.real_links.saturating_add(s.real_links),
+                virtual_links: f.virtual_links.saturating_add(s.virtual_links),
+                packed_at_push: f.packed_at_push,
+            });
         }
         self.errors = s.errors;
         self.truncate_packed(s.packed);
@@ -629,8 +814,8 @@ impl Serializer {
             position: u32::try_from(position).unwrap_or(u32::MAX),
             objidx,
         };
-        if let Some(o) = self.top() {
-            o.real_links.push(link);
+        if !self.stack.is_empty() {
+            self.work_links.push(link);
         }
     }
 
@@ -656,20 +841,25 @@ impl Serializer {
         if self.in_error() || objidx == 0 {
             return;
         }
-        if let Some(o) = self.top() {
-            o.virtual_links.push(Link {
+        if !self.stack.is_empty() {
+            self.work_virtual.push(Link {
                 objidx,
                 ..Link::default()
             });
         }
     }
 
-    /// The child of the current object's last link (`last_added_child_index`).
-    pub fn last_added_child_index(&self) -> Option<ObjIdx> {
+    /// The links of the current object.
+    fn top_links(&self) -> &[Link] {
         self.stack
             .last()
-            .and_then(|f| f.obj.real_links.last())
-            .map(|l| l.objidx)
+            .and_then(|f| self.work_links.get(f.real_links..))
+            .unwrap_or(&[])
+    }
+
+    /// The child of the current object's last link (`last_added_child_index`).
+    pub fn last_added_child_index(&self) -> Option<ObjIdx> {
+        self.top_links().last().map(|l| l.objidx)
     }
 
     /// Keeps `objidx` after the current object's other children
@@ -678,24 +868,84 @@ impl Serializer {
         if self.in_error() || objidx == 0 {
             return;
         }
-        let children: Vec<ObjIdx> = self
-            .stack
-            .last()
-            .map(|f| f.obj.real_links.iter().map(|l| l.objidx).collect())
-            .unwrap_or_default();
-        for c in children.into_iter().filter(|&c| c != objidx) {
-            if let Some(o) = self.packed.get_mut(c as usize) {
-                o.virtual_links.push(Link {
-                    objidx,
-                    ..Link::default()
-                });
+        let from = self.stack.last().map_or(0, |f| f.real_links);
+        for l in self.work_links.get(from..).unwrap_or(&[]) {
+            if l.objidx != objidx && (l.objidx as usize) < self.packed.len() {
+                self.packed_virtual.push((
+                    l.objidx,
+                    Link {
+                        objidx,
+                        ..Link::default()
+                    },
+                ));
             }
         }
     }
 
     /// The packed object `objidx`.
-    pub fn object(&self, objidx: ObjIdx) -> Option<&Object> {
-        self.packed.get(objidx as usize)
+    pub fn object(&self, objidx: ObjIdx) -> Option<Object> {
+        let o = self.packed.get(objidx as usize)?;
+        Some(Object {
+            bytes: self.packed_bytes.get(o.start..o.end)?.to_vec(),
+            real_links: self.packed_links.get(o.links_start..o.links_end)?.to_vec(),
+            virtual_links: self
+                .packed_virtual
+                .iter()
+                .filter(|&&(i, _)| i == objidx)
+                .map(|&(_, l)| l)
+                .collect(),
+        })
+    }
+
+    /// The bytes of the packed objects.
+    pub(crate) fn packed_bytes(&self) -> &[u8] {
+        &self.packed_bytes
+    }
+
+    /// Where each packed object is in [`Self::packed_bytes`]; 0 is the
+    /// null object.
+    pub(crate) fn packed_ranges(&self) -> impl Iterator<Item = (usize, usize)> + '_ {
+        self.packed.iter().map(|o| (o.start, o.end))
+    }
+
+    /// The links of a packed object that write offsets.
+    pub(crate) fn packed_links(&self, idx: usize) -> &[Link] {
+        self.packed
+            .get(idx)
+            .and_then(|o| self.packed_links.get(o.links_start..o.links_end))
+            .unwrap_or(&[])
+    }
+
+    /// The links that only order objects, with their parents.
+    pub(crate) fn packed_virtual(&self) -> &[(ObjIdx, Link)] {
+        &self.packed_virtual
+    }
+
+    /// The packed objects, index 0 being the null object.
+    pub(crate) fn packed_objects(&self) -> Vec<Object> {
+        let mut out: Vec<Object> = self
+            .packed
+            .iter()
+            .map(|o| Object {
+                bytes: self
+                    .packed_bytes
+                    .get(o.start..o.end)
+                    .unwrap_or(&[])
+                    .to_vec(),
+                real_links: self
+                    .packed_links
+                    .get(o.links_start..o.links_end)
+                    .unwrap_or(&[])
+                    .to_vec(),
+                virtual_links: Vec::new(),
+            })
+            .collect();
+        for &(i, l) in &self.packed_virtual {
+            if let Some(o) = out.get_mut(i as usize) {
+                o.virtual_links.push(l);
+            }
+        }
+        out
     }
 
     /// Finishes the serialization (`end_serialize`). The root is packed
@@ -706,48 +956,57 @@ impl Serializer {
     /// The error bits when serialization failed; an offset overflow
     /// before the links are resolved is reported as [`Errors::OTHER`].
     pub fn end(mut self) -> Result<Packed, Errors> {
+        self.end_checks()?;
+        if self.packed.len() <= 1 {
+            self.truncate_stack_to_root();
+            return Ok(Packed::Root(self.work));
+        }
+        self.truncate_stack_to_root();
+        self.pop_pack(false);
+        Ok(Packed::Graph(self.packed_objects()))
+    }
+
+    fn end_checks(&mut self) -> Result<(), Errors> {
         if self.in_error() {
             if self.errors.has(Errors::OFFSET_OVERFLOW) {
                 self.err(Errors::OTHER);
             }
             return Err(self.errors);
         }
-        if self.packed.len() <= 1 {
-            let root = self
-                .stack
-                .into_iter()
-                .next()
-                .map(|f| f.obj.bytes)
-                .unwrap_or_default();
-            return Ok(Packed::Root(root));
+        Ok(())
+    }
+
+    fn truncate_stack_to_root(&mut self) {
+        if let Some(&next) = self.stack.get(1) {
+            self.stack.truncate(1);
+            self.drop_work(next);
         }
-        self.stack.truncate(1);
-        self.pop_pack(false);
-        Ok(Packed::Graph(self.packed))
     }
 
     /// Resolves the current serialization directly into `out` without
     /// consuming `self`.
     pub(crate) fn resolve_into(&mut self, out: &mut Vec<u8>) -> Result<(), Errors> {
-        if self.in_error() {
-            if self.errors.has(Errors::OFFSET_OVERFLOW) {
-                self.err(Errors::OTHER);
-            }
-            return Err(self.errors);
-        }
+        self.end_checks()?;
+        self.truncate_stack_to_root();
         if self.packed.len() <= 1 {
-            if let Some(root) = self.stack.first() {
-                out.extend_from_slice(&root.obj.bytes);
-            }
+            out.extend_from_slice(&self.work);
             return Ok(());
         }
-        self.stack.truncate(1);
         self.pop_pack(false);
-        resolve_in_order_into(&self.packed, &mut self.starts_scratch, out)
-    }
-
-    pub(crate) fn packed_objects(&self) -> &[Object] {
-        &self.packed
+        let (packed, bytes, links) = (&self.packed, &self.packed_bytes, &self.packed_links);
+        resolve_in_order_into(
+            packed.len(),
+            |i| {
+                packed.get(i).map_or((&[], &[]), |o| {
+                    (
+                        bytes.get(o.start..o.end).unwrap_or(&[]),
+                        links.get(o.links_start..o.links_end).unwrap_or(&[]),
+                    )
+                })
+            },
+            &mut self.starts_scratch,
+            out,
+        )
     }
 }
 
@@ -781,33 +1040,45 @@ impl Packed {
 fn resolve_in_order(objs: &[Object]) -> Result<Vec<u8>, Errors> {
     let mut starts = Vec::new();
     let mut out = Vec::new();
-    resolve_in_order_into(objs, &mut starts, &mut out)?;
+    resolve_in_order_into(
+        objs.len(),
+        |i| {
+            objs.get(i).map_or((&[], &[]), |o| {
+                (o.bytes.as_slice(), o.real_links.as_slice())
+            })
+        },
+        &mut starts,
+        &mut out,
+    )?;
     Ok(out)
 }
 
-/// Lays `objs` (index 0 the null object) out into `out` reusing `starts`.
-fn resolve_in_order_into(
-    objs: &[Object],
+/// Lays the `count` objects of `get` (their bytes and real links; index 0
+/// the null object) out into `out` reusing `starts`.
+fn resolve_in_order_into<'a>(
+    count: usize,
+    get: impl Fn(usize) -> (&'a [u8], &'a [Link]),
     starts: &mut Vec<usize>,
     out: &mut Vec<u8>,
 ) -> Result<(), Errors> {
     let base = out.len();
     starts.clear();
-    starts.resize(objs.len(), 0);
-    let total: usize = objs.iter().map(|o| o.bytes.len()).sum();
+    starts.resize(count, 0);
+    let total: usize = (0..count).map(|i| get(i).0.len()).sum();
     out.reserve(total);
-    for (i, o) in objs.iter().enumerate().skip(1).rev() {
+    for i in (1..count).rev() {
         if let Some(s) = starts.get_mut(i) {
             *s = out.len().saturating_sub(base);
         }
-        out.extend_from_slice(&o.bytes);
+        out.extend_from_slice(get(i).0);
     }
     let mut overflow = false;
     let out_slice = out.get_mut(base..).unwrap_or(&mut []);
-    for (i, o) in objs.iter().enumerate().skip(1) {
+    for i in 1..count {
+        let (bytes, links) = get(i);
         let head = starts.get(i).copied().unwrap_or(0);
-        let tail = head.saturating_add(o.bytes.len());
-        for l in &o.real_links {
+        let tail = head.saturating_add(bytes.len());
+        for l in links {
             let Some(child) = starts
                 .get(l.objidx as usize)
                 .copied()

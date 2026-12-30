@@ -211,28 +211,58 @@ const VERTICAL_ORIENTATIONS: [VerticalOrientation; 4] = [
     VerticalOrientation::Tr,
 ];
 
+/// The properties [`tables::PROPS`] keeps together.
+#[derive(Clone, Copy)]
+struct Props {
+    category: GeneralCategory,
+    combining_class: u8,
+    script: Script,
+    /// Bidi_Mirroring_Glyph minus the code point.
+    mirroring: i32,
+}
+
+#[allow(clippy::indexing_slicing)] // Evaluated at compile time.
+const fn props(category: usize, combining_class: u8, script: &[u8; 4], mirroring: i32) -> Props {
+    Props {
+        category: GENERAL_CATEGORIES[category],
+        combining_class,
+        script: Script(*script),
+        mirroring,
+    }
+}
+
+#[inline]
+fn props_of(cp: u32) -> Props {
+    at(&tables::PROPS, tables::props(cp)).unwrap_or(props(2, 0, b"Zzzz", 0))
+}
+
+#[inline]
 fn at<T: Copy>(table: &[T], i: u32) -> Option<T> {
     usize::try_from(i).ok().and_then(|i| table.get(i)).copied()
 }
 
 /// General_Category of `cp`; Unassigned beyond U+10FFFF.
+#[inline]
 pub fn general_category(cp: u32) -> GeneralCategory {
-    at(&GENERAL_CATEGORIES, tables::gc(cp)).unwrap_or(GeneralCategory::Unassigned)
+    props_of(cp).category
 }
 
 /// Canonical_Combining_Class of `cp`; 0 beyond U+10FFFF.
+#[inline]
 pub fn combining_class(cp: u32) -> u8 {
-    u8::try_from(tables::ccc(cp)).unwrap_or(0)
+    props_of(cp).combining_class
 }
 
 /// Script of `cp`; Unknown beyond U+10FFFF.
+#[inline]
 pub fn script(cp: u32) -> Script {
-    at(&tables::SCRIPT_TAGS, tables::sc(cp)).map_or(Script::UNKNOWN, Script)
+    props_of(cp).script
 }
 
 /// Bidi_Mirroring_Glyph of `cp`; `cp` itself if it has none.
+#[inline]
 pub fn mirroring(cp: u32) -> u32 {
-    cp.wrapping_add_signed(at(&tables::BMG_PALETTE, tables::bmg(cp)).unwrap_or(0))
+    cp.wrapping_add_signed(props_of(cp).mirroring)
 }
 
 /// Extended_Pictographic of `cp`.

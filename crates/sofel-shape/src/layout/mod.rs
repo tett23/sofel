@@ -16,14 +16,18 @@
 pub(crate) mod apply;
 pub(crate) mod chain_rules;
 pub(crate) mod context_index;
+pub(crate) mod glyph_lookups;
 pub(crate) mod gpos;
 pub(crate) mod gsub;
 pub(crate) mod map;
+pub(crate) mod pair_cache;
 pub(crate) mod pair_index;
+pub(crate) mod rules;
+pub(crate) mod skip_links;
+pub(crate) mod slots;
 pub(crate) mod variations;
 pub(crate) mod would;
 
-use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use sofel_font::read::feature_variations::FeatureVariations;
@@ -339,7 +343,7 @@ impl MarkSetPages {
     }
 
     #[inline(always)]
-    fn covers_prepared(&self, set: usize, glyph: u32) -> Option<bool> {
+    pub(crate) fn covers_prepared(&self, set: usize, glyph: u32) -> Option<bool> {
         match self.sets.get(set).copied()? {
             MarkSetState::Ready(dir) => Some(self.covers_dir(dir, glyph)),
             MarkSetState::Unbuilt | MarkSetState::Fallback => None,
@@ -1187,17 +1191,20 @@ impl<'a, S, I> Table<'a, S, I> {
         &self,
         script: Option<usize>,
         language: Option<usize>,
-    ) -> BTreeMap<Tag, u16> {
-        let mut map = BTreeMap::new();
+    ) -> Vec<(Tag, u16)> {
+        let mut map = Vec::new();
         if let Some(l) = self.lang_sys(script, language) {
-            for i in (0..l.num_features()).rev() {
+            for i in 0..l.num_features() {
                 let Some(index) = l.feature_index(i) else {
-                    break;
+                    continue;
                 };
                 let tag = self.feature_tag(index).unwrap_or(Tag([0; 4]));
-                map.insert(tag, index);
+                map.push((tag, index));
             }
         }
+        // The first of a tag stays first.
+        map.sort_by_key(|f| f.0);
+        map.dedup_by_key(|f| f.0);
         map
     }
 

@@ -155,6 +155,20 @@ impl<'a> HbIndex<'a> {
         }
     }
 
+    /// The same INDEX of `data`, which has the bytes of the table the
+    /// INDEX was read from (else its objects are not the same). Without
+    /// data, an INDEX can be kept while the table is not borrowed.
+    pub const fn with_data<'b>(&self, data: &'b [u8]) -> HbIndex<'b> {
+        HbIndex {
+            data,
+            at: self.at,
+            count: self.count,
+            off_size: self.off_size,
+            count_len: self.count_len,
+            last: self.last,
+        }
+    }
+
     /// The INDEX at `p` in `data` if `CFFIndex::sanitize` accepts it.
     pub fn sanitize(
         data: &'a [u8],
@@ -288,6 +302,18 @@ impl<'a> HbIndex<'a> {
     /// count or the offsets are reversed or past the last one.
     pub fn get(&self, i: u32) -> Option<&'a [u8]> {
         self.get_at(i).map(|(_, b)| b)
+    }
+
+    /// The objects for [`super::plain::Program`], if the object data is in
+    /// the table.
+    pub fn objects(&self) -> Option<super::plain::Objects<'a>> {
+        let offsets_at = pos(self.at)?.checked_add(usize::from(self.count_len))?;
+        super::plain::Objects::new(
+            self.data,
+            offsets_at.checked_add(1)?,
+            usize::from(self.off_size),
+            self.count,
+        )
     }
 
     /// `get_size` converted to the `int` offset HarfBuzz passes to
@@ -1407,6 +1433,15 @@ impl<'a> HbFdSelect<'a> {
             data: &[],
             at: 0,
             format: 0xFF,
+        }
+    }
+
+    /// The same FDSelect of `data` (see [`HbIndex::with_data`]).
+    pub const fn with_data<'b>(&self, data: &'b [u8]) -> HbFdSelect<'b> {
+        HbFdSelect {
+            data,
+            at: self.at,
+            format: self.format,
         }
     }
 

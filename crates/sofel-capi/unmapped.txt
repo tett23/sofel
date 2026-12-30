@@ -255,6 +255,7 @@ sofel_subset::RangeSet::max The last member, found with sofel_subset_input_set_n
 sofel_subset::RangeSet::remove_range A loop of sofel_subset_input_set_remove over the members found with sofel_subset_input_set_next (ADR 0022).
 sofel_subset::RangeSet::truncate As sofel_subset::RangeSet::remove_range, for every member from a value on (ADR 0022).
 sofel_subset::RangeSet::union A loop of sofel_subset_input_set_add over the other set's members (ADR 0022).
+sofel_subset::RangeSet::insert C tests membership with sofel_subset_input_set_contains before sofel_subset_input_set_add (ADR 0022, root ADR 0404).
 sofel_shape::ShapePlan::variations_index_for C creates a plan with sofel_shape_plan_create for the chosen location; this Rust helper is for plan-cache keys.
 sofel_color::RawPaintGraph::* The reusable raw paint table view; C reads the bytes with sofel_font_table.
 sofel_color::FtPaintGraph::* The location-resolved raw COLR tree; the C paint API exposes the walked commands.
@@ -383,5 +384,15 @@ sofel_color::ColorTables::paint Pre-parsed color glyph paint helper for Rust cal
 sofel_color::ColorTables::paint_at_with_image Pre-parsed variable color paint with custom image callback for Rust callers (root ADR 0253).
 sofel_color::ColorTables::paint_recording_at Pre-parsed variable color recording helper for Rust callers (root ADR 0253).
 sofel_color::ColorTables::scaled_glyph_extents Pre-parsed scaled color extents query for Rust callers (root ADR 0253).
+sofel_color::ColorTables::layers Pre-parsed COLRv0 layer query via ColorTables for Rust callers (root ADR 0401).
+sofel_color::ColorIndex::new Constructs a per-glyph color index for Rust callers (root ADR 0401); C exposes per-glyph queries.
+sofel_color::ColorIndex::format Indexed glyph color format query for Rust callers (root ADR 0401); C uses sofel_color_glyph_format.
+sofel_color::ColorIndex::layers Indexed COLRv0 layers query for Rust callers (root ADR 0401); C uses sofel_color_layers.
+sofel_color::ColorIndex::layer_count Indexed COLRv0 layer count query for Rust callers (root ADR 0401); C uses sofel_color_layers.
+sofel_color::ColorIndex::scaled_glyph_extents Indexed scaled color extents query for Rust callers (root ADR 0401); C uses sofel_font_glyph_extents.
+sofel_color::ColorIndex::paint Indexed color glyph paint helper for Rust callers (root ADR 0401); C uses sofel_paint_glyph.
+sofel_bitmap::BitmapTables::new Pre-parsed bitmap table handle for Rust callers (root ADR 0401); C uses sofel_bitmap_draw.
+sofel_bitmap::BitmapTables::draw Draws a bitmap glyph from pre-parsed bitmap tables for Rust callers (root ADR 0401); C uses sofel_bitmap_draw.
 sofel_font::GlyphScratch::clear Resets reusable glyph variation scratch capacity for Rust callers (root ADR 0253).
 sofel_raster::unpremultiply_bgra_to_rgba_into Zero-allocation BGRA-to-RGBA unpremultiply into caller slice for Rust callers (root ADR 0253); C returns newly allocated buffers.
+sofel_font::var::Instance::advances Batch horizontal advance helper for sofel-shape; C queries advances through sofel_font_h_advance or shaping (root ADR 0408).

@@ -645,3 +645,537 @@ fn adr0254_i2_i5_darkening_tape_single_pass_reverse_winding() {
     charstring::replay_darkened_ops(&tape.ops, &tape.maps, &reversed, &mut replay_sink).unwrap();
     assert_eq!(replay_sink.0, ref_sink.0);
 }
+
+#[test]
+fn adr0406_i1_plain_charstrings_match_full_interpreter() {
+    let mut seed = 0x2545_F491u32;
+    let mut next = |n: u32| {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        (seed >> 8) % n
+    };
+    // Mostly steps of 0 and ±1 unit, some of a part of a unit.
+    let number = |next: &mut dyn FnMut(u32) -> u32| match next(6) {
+        0 => F(next(0x1_0000) as i32 - 0x8000),
+        1 => I(0),
+        _ => I(next(3) as i32 - 1),
+    };
+    let mut glyphs = Vec::new();
+    for _ in 0..4000 {
+        let mut cs = Vec::new();
+        for _ in 0..=next(4) {
+            cs.extend([number(&mut next), number(&mut next), Op(21)]);
+            for _ in 0..next(5) {
+                if next(4) == 0 {
+                    cs.extend((0..6).map(|_| number(&mut next)));
+                    cs.push(Op(8));
+                } else {
+                    cs.extend([number(&mut next), number(&mut next), Op(5)]);
+                }
+            }
+        }
+        cs.push(Op(14));
+        glyphs.push(charstring(&cs));
+    }
+    let (mut a, mut b) = (Scratch::default(), Scratch::default());
+    let half = Scale::Scaled {
+        x: Fixed(0x8000),
+        y: Fixed(0x1_8000),
+    };
+    let mut points = 0;
+    // The ISOAdobe charset has 229 glyphs.
+    for glyphs in glyphs.chunks(200) {
+        let table = cff1(&Cff1Spec::new(glyphs.to_vec()));
+        let bytes = otto_font(200, vec![(b"CFF ", table.clone())]);
+        let font = Font::new(&bytes, 0).unwrap();
+        let outlines = Outlines::new(font.default_instance());
+        let bare = sofel_font::Cff::from_bare(&table, 0).unwrap();
+        let hb_cff = sofel_font::HbCff1::new(&font);
+        for g in 0..200 {
+            for scale in [Scale::Unscaled, half] {
+                let ours = outlines.load(GlyphId(g), scale, &mut a);
+                let full = sofel_outline::load_bare_cff(&bare, GlyphId(g), scale, &mut b);
+                assert_eq!(ours, full, "glyph {g}");
+                assert_eq!(a.points(), b.points(), "glyph {g}");
+                assert_eq!(a.point_tags(), b.point_tags(), "glyph {g}");
+                assert_eq!(a.contour_ends(), b.contour_ends(), "glyph {g}");
+                points += a.points().len();
+                let mut fast_commands = Vec::new();
+                let mut full_commands = Vec::new();
+                let fast_draw = outlines.draw(
+                    GlyphId(g),
+                    scale,
+                    &mut a,
+                    &mut FnPen(|c| fast_commands.push(c)),
+                );
+                let full_draw = sofel_outline::draw_bare_cff(
+                    &bare,
+                    GlyphId(g),
+                    scale,
+                    &mut b,
+                    &mut FnPen(|c| full_commands.push(c)),
+                );
+                assert_eq!(fast_draw, full_draw, "draw glyph {g}");
+                assert_eq!(fast_commands, full_commands, "commands glyph {g}");
+            }
+            assert_eq!(
+                outlines.hb_extents().glyph_extents(GlyphId(g)),
+                hb_cff
+                    .as_ref()
+                    .and_then(|c| sofel_outline::cff1_extents(c, g)),
+                "hb_extents glyph {g}"
+            );
+        }
+    }
+    assert!(points > 10_000);
+
+    // Explicit edge cases: empty, endchar-only, returning to start, rmoveto-only, truncated.
+    let mut edge_spec = Cff1Spec::new(vec![
+        Vec::new(),
+        charstring(&[Op(14)]),
+        // Contour returning to start explicitly, then an explicit extra return.
+        charstring(&[
+            I(0),
+            I(0),
+            Op(21),
+            I(100),
+            Op(6),
+            I(100),
+            Op(7),
+            I(-100),
+            Op(6),
+            I(-100),
+            Op(7),
+            Op(14),
+        ]),
+        // Contour returning to start followed by rmoveto-only before endchar.
+        charstring(&[
+            I(0),
+            I(0),
+            Op(21),
+            I(100),
+            Op(6),
+            I(100),
+            Op(7),
+            I(-100),
+            I(-100),
+            Op(5),
+            I(10),
+            I(10),
+            Op(21),
+            Op(14),
+        ]),
+        // rmoveto-only sequences (with and without endchar).
+        charstring(&[I(10), I(20), Op(21), I(30), I(40), Op(21), Op(14)]),
+        charstring(&[I(10), I(20), Op(21)]),
+        // Truncated charstrings: 2-byte int, 5-byte fixed, 2-byte op, hintmask, empty subr call.
+        vec![28, 1],
+        vec![255, 0, 1],
+        vec![12],
+        charstring(&[I(0), I(20), Op(1), Op(19)]),
+        charstring(&[I(-107), Op(10)]),
+    ]);
+    edge_spec.lsubrs = vec![Vec::new()];
+    let edge_count = edge_spec.charstrings.len() as u16;
+    let edge_table = cff1(&edge_spec);
+    let edge_bytes = otto_font(edge_count, vec![(b"CFF ", edge_table.clone())]);
+    let edge_font = Font::new(&edge_bytes, 0).unwrap();
+    let edge_outlines = Outlines::new(edge_font.default_instance());
+    let edge_bare = sofel_font::Cff::from_bare(&edge_table, 0).unwrap();
+    let edge_hb = sofel_font::HbCff1::new(&edge_font);
+    for g in 0..u32::from(edge_count) {
+        for scale in [Scale::Unscaled, half] {
+            let ours = edge_outlines.load(GlyphId(g), scale, &mut a);
+            let full = sofel_outline::load_bare_cff(&edge_bare, GlyphId(g), scale, &mut b);
+            assert_eq!(ours, full, "edge load glyph {g}");
+            assert_eq!(a.points(), b.points(), "edge points glyph {g}");
+            assert_eq!(a.point_tags(), b.point_tags(), "edge tags glyph {g}");
+            assert_eq!(a.contour_ends(), b.contour_ends(), "edge ends glyph {g}");
+
+            let mut fast_commands = Vec::new();
+            let mut full_commands = Vec::new();
+            let fast_draw = edge_outlines.draw(
+                GlyphId(g),
+                scale,
+                &mut a,
+                &mut FnPen(|c| fast_commands.push(c)),
+            );
+            let full_draw = sofel_outline::draw_bare_cff(
+                &edge_bare,
+                GlyphId(g),
+                scale,
+                &mut b,
+                &mut FnPen(|c| full_commands.push(c)),
+            );
+            assert_eq!(fast_draw, full_draw, "edge draw glyph {g}");
+            assert_eq!(fast_commands, full_commands, "edge commands glyph {g}");
+        }
+        assert_eq!(
+            edge_outlines.hb_extents().glyph_extents(GlyphId(g)),
+            edge_hb
+                .as_ref()
+                .and_then(|c| sofel_outline::cff1_extents(c, g)),
+            "edge hb_extents glyph {g}"
+        );
+    }
+}
+
+#[test]
+fn adr0406_i2_declined_charstring_emits_nothing() {
+    use sofel_font::read::cff::plain;
+
+    #[derive(Default)]
+    struct TestSink(Vec<(u8, [i32; 6])>);
+    impl plain::Sink<i32> for TestSink {
+        fn move_to(&mut self, x: i32, y: i32) {
+            self.0.push((0, [x, y, 0, 0, 0, 0]));
+        }
+        fn line_to(&mut self, x: i32, y: i32) {
+            self.0.push((1, [x, y, 0, 0, 0, 0]));
+        }
+        fn curve_to(&mut self, points: [i32; 6]) {
+            self.0.push((2, points));
+        }
+    }
+
+    fn make_program<'a>(cs: &'a [u8]) -> plain::Program<'a, 'static, i32> {
+        plain::Program {
+            charstring: cs,
+            global_subrs: plain::Objects::EMPTY,
+            local_subrs: plain::Objects::EMPTY,
+            cff2: false,
+            implicit_end: true,
+            max_stack: plain::STACK,
+            max_calls: 16,
+            max_bytes: 1_000_000,
+            vsindex: 0,
+            blend: &(),
+        }
+    }
+
+    // 512 operands accepted vs 513 operands declined.
+    let mut ops_512 = Vec::new();
+    ops_512.extend(core::iter::repeat_n(I(1), 512));
+    ops_512.push(Op(6));
+    ops_512.push(Op(14));
+    let cs_512 = charstring(&ops_512);
+    let mut ops_513 = Vec::new();
+    ops_513.extend(core::iter::repeat_n(I(1), 513));
+    ops_513.push(Op(6));
+    ops_513.push(Op(14));
+    let cs_513 = charstring(&ops_513);
+
+    let mut stack = [0i32; plain::STACK];
+    let mut sink = TestSink::default();
+    assert!(make_program(&cs_512).run(&mut stack, &mut sink).is_some());
+    assert_eq!(sink.0.len(), 512);
+    sink.0.clear();
+    assert!(make_program(&cs_513).run(&mut stack, &mut sink).is_none());
+    assert!(
+        sink.0.is_empty(),
+        "declining at 513 operands must not emit anything"
+    );
+
+    // Stem after contour, seac, random, and truncated op all decline in plain::Program::run.
+    let stem_after_contour = charstring(&[
+        I(0),
+        I(0),
+        Op(21),
+        I(100),
+        Op(6),
+        I(0),
+        I(20),
+        Op(1),
+        Op(14),
+    ]);
+    let seac_after_path = charstring(&[
+        I(0),
+        I(0),
+        Op(21),
+        I(100),
+        Op(6),
+        I(0),
+        I(0),
+        I(0),
+        I(65),
+        I(66),
+        Op(14),
+    ]);
+    let random_after_path = charstring(&[
+        I(0),
+        I(0),
+        Op(21),
+        I(100),
+        Op(6),
+        Op(0x0C17),
+        I(10),
+        Op(5),
+        Op(14),
+    ]);
+    let truncated_op_after_path = charstring(&[I(0), I(0), Op(21), I(100), Op(6), Op(12)]);
+    for cs in [
+        &stem_after_contour,
+        &seac_after_path,
+        &random_after_path,
+        &truncated_op_after_path,
+    ] {
+        assert!(make_program(cs).run(&mut stack, &mut sink).is_none());
+    }
+
+    // Through Outlines::draw / Outlines::load: declined charstrings fall back cleanly
+    // without partial Pen output or leftover Scratch points/tags/ends.
+    let cff1_table = cff1(&Cff1Spec::new(vec![
+        charstring(&[Op(14)]),
+        stem_after_contour.clone(),
+        seac_after_path.clone(),
+        random_after_path.clone(),
+        truncated_op_after_path.clone(),
+    ]));
+    let cff1_bytes = otto_font(5, vec![(b"CFF ", cff1_table.clone())]);
+    let cff1_font = Font::new(&cff1_bytes, 0).unwrap();
+    let cff1_outlines = Outlines::new(cff1_font.default_instance());
+    let cff1_bare = sofel_font::Cff::from_bare(&cff1_table, 0).unwrap();
+    let cff1_hb = sofel_font::HbCff1::new(&cff1_font);
+    let (mut fast, mut full) = (Scratch::default(), Scratch::default());
+
+    for g in 1..5u32 {
+        let mut fast_cmds = Vec::new();
+        let mut full_cmds = Vec::new();
+        let a = cff1_outlines.draw(
+            GlyphId(g),
+            Scale::Unscaled,
+            &mut fast,
+            &mut FnPen(|c| fast_cmds.push(c)),
+        );
+        let b = sofel_outline::draw_bare_cff(
+            &cff1_bare,
+            GlyphId(g),
+            Scale::Unscaled,
+            &mut full,
+            &mut FnPen(|c| full_cmds.push(c)),
+        );
+        assert_eq!(a, b, "cff1 draw {g}");
+        assert_eq!(fast_cmds, full_cmds, "cff1 draw cmds {g}");
+
+        let la = cff1_outlines.load(GlyphId(g), Scale::Unscaled, &mut fast);
+        let lb = sofel_outline::load_bare_cff(&cff1_bare, GlyphId(g), Scale::Unscaled, &mut full);
+        assert_eq!(la, lb, "cff1 load {g}");
+        assert_eq!(fast.points(), full.points(), "cff1 load points {g}");
+        assert_eq!(fast.point_tags(), full.point_tags(), "cff1 load tags {g}");
+        assert_eq!(
+            fast.contour_ends(),
+            full.contour_ends(),
+            "cff1 load ends {g}"
+        );
+        if la.is_err() {
+            assert!(fast.points().is_empty(), "failed load {g} left points");
+            assert!(fast.point_tags().is_empty(), "failed load {g} left tags");
+            assert!(fast.contour_ends().is_empty(), "failed load {g} left ends");
+        }
+        assert_eq!(
+            cff1_outlines.hb_extents().glyph_extents(GlyphId(g)),
+            cff1_hb
+                .as_ref()
+                .and_then(|c| sofel_outline::cff1_extents(c, g)),
+            "cff1 hb_extents {g}"
+        );
+    }
+
+    // CFF2: 512 operands accepted by plain vs 513 operands declined (falls back to full),
+    // and 514 operands declined by plain and rejected by full (nothing emitted).
+    let mut cff2_512 = vec![I(0), I(0), Op(21)];
+    cff2_512.extend(core::iter::repeat_n(I(2), 512));
+    cff2_512.push(Op(6));
+    let mut cff2_513 = vec![I(0), I(0), Op(21)];
+    cff2_513.extend(core::iter::repeat_n(I(2), 513));
+    cff2_513.push(Op(6));
+    let mut cff2_514 = vec![I(0), I(0), Op(21), F(0x4000), I(0), Op(5)];
+    cff2_514.extend(core::iter::repeat_n(I(2), 514));
+    cff2_514.push(Op(6));
+    let cff2_table = cff2(&Cff2Spec {
+        top: Vec::new(),
+        gsubrs: Vec::new(),
+        charstrings: vec![
+            Vec::new(),
+            charstring(&cff2_512),
+            charstring(&cff2_513),
+            charstring(&cff2_514),
+        ],
+        fds: vec![(Vec::new(), Vec::new())],
+        fd_select: Vec::new(),
+        vstore: None,
+    });
+    let cff2_bytes = otto_font(4, vec![(b"CFF2", cff2_table)]);
+    let cff2_font = Font::new(&cff2_bytes, 0).unwrap();
+    let cff2_outlines = Outlines::new(cff2_font.default_instance());
+    let cff2_bare = cff2_outlines.cff().unwrap();
+    let cff2_hb = sofel_font::HbCff2::new(&cff2_font);
+    for g in 1..4u32 {
+        let mut fast_cmds = Vec::new();
+        let mut full_cmds = Vec::new();
+        let d_fast = cff2_outlines.draw(
+            GlyphId(g),
+            Scale::Unscaled,
+            &mut fast,
+            &mut FnPen(|c| fast_cmds.push(c)),
+        );
+        let d_full = sofel_outline::draw_bare_cff(
+            cff2_bare,
+            GlyphId(g),
+            Scale::Unscaled,
+            &mut full,
+            &mut FnPen(|c| full_cmds.push(c)),
+        );
+        assert_eq!(d_fast, d_full, "cff2 draw {g}");
+        assert_eq!(fast_cmds, full_cmds, "cff2 draw cmds {g}");
+        let l_fast = cff2_outlines.load(GlyphId(g), Scale::Unscaled, &mut fast);
+        let l_full =
+            sofel_outline::load_bare_cff(cff2_bare, GlyphId(g), Scale::Unscaled, &mut full);
+        assert_eq!(l_fast, l_full, "cff2 load {g}");
+        assert_eq!(fast.points(), full.points(), "cff2 points {g}");
+        assert_eq!(fast.point_tags(), full.point_tags(), "cff2 tags {g}");
+        assert_eq!(fast.contour_ends(), full.contour_ends(), "cff2 ends {g}");
+        if g == 3 {
+            assert_eq!(d_fast, Err(OutlineError::InvalidCharString));
+            assert!(fast_cmds.is_empty(), "cff2 514 draw emitted to Pen");
+            assert!(fast.points().is_empty(), "cff2 514 load left points");
+        }
+        assert_eq!(
+            cff2_outlines.hb_extents().glyph_extents(GlyphId(g)),
+            cff2_hb
+                .as_ref()
+                .and_then(|c| sofel_outline::cff2_extents(c, g)),
+            "cff2 hb_extents {g}"
+        );
+    }
+}
+
+#[test]
+fn adr0406_i4_byte_budget_terminates_recursive_subrs() {
+    use sofel_font::read::cff::plain;
+
+    let bias = 107i32;
+    // lsubr 0: self-recursive.
+    // lsubr 1 <-> 2: mutually recursive.
+    // lsubr 3..=17: depth-15 fan-out (4 calls per level -> 4^14 invocations, exceeding byte budget).
+    let mut lsubrs = vec![
+        charstring(&[I(-bias), Op(10), Op(11)]),
+        charstring(&[I(2 - bias), Op(10), Op(11)]),
+        charstring(&[I(1 - bias), Op(10), Op(11)]),
+    ];
+    for level in 3..17 {
+        let mut s = Vec::new();
+        for _ in 0..4 {
+            s.push(I(level + 1 - bias));
+            s.push(Op(10));
+        }
+        s.push(Op(11));
+        lsubrs.push(charstring(&s));
+    }
+    let mut leaf_ops = Vec::new();
+    for _ in 0..16 {
+        leaf_ops.extend([I(0), I(0), Op(21)]);
+    }
+    leaf_ops.push(Op(11));
+    lsubrs.push(charstring(&leaf_ops));
+
+    // gsubr 0 <-> 1: mutually recursive global subrs.
+    let gsubrs = vec![
+        charstring(&[I(1 - bias), Op(29), Op(11)]),
+        charstring(&[I(-bias), Op(29), Op(11)]),
+    ];
+
+    let mut spec = Cff1Spec::new(vec![
+        charstring(&[Op(14)]),
+        // glyph 1: self-recursive local subr
+        charstring(&[I(0), I(0), Op(21), I(-bias), Op(10), Op(14)]),
+        // glyph 2: mutually recursive local subrs
+        charstring(&[I(0), I(0), Op(21), I(1 - bias), Op(10), Op(14)]),
+        // glyph 3: mutually recursive global subrs
+        charstring(&[I(0), I(0), Op(21), I(-bias), Op(29), Op(14)]),
+        // glyph 4: huge byte-count fan-out within depth <= 16
+        charstring(&[I(0), I(0), Op(21), I(3 - bias), Op(10), Op(14)]),
+    ]);
+    spec.lsubrs = lsubrs;
+    spec.gsubrs = gsubrs;
+
+    let table = cff1(&spec);
+    let bytes = otto_font(5, vec![(b"CFF ", table.clone())]);
+    let font = Font::new(&bytes, 0).unwrap();
+    let outlines = Outlines::new(font.default_instance());
+    let bare = sofel_font::Cff::from_bare(&table, 0).unwrap();
+    let cff = outlines.cff().unwrap();
+    let (gsubrs_idx, _) = cff.global_subrs();
+    let lsubrs_idx = cff.subfont(GlyphId(1)).unwrap().local_subrs;
+    let mut stack = [0i32; plain::STACK];
+    struct NullPlainSink;
+    impl plain::Sink<i32> for NullPlainSink {
+        fn move_to(&mut self, _: i32, _: i32) {}
+        fn line_to(&mut self, _: i32, _: i32) {}
+        fn curve_to(&mut self, _: [i32; 6]) {}
+    }
+
+    let (mut fast, mut full) = (Scratch::default(), Scratch::default());
+    let hb_cff = sofel_font::HbCff1::new(&font);
+    for g in 1..5u32 {
+        let cs = cff.char_strings().ft_element(g).unwrap();
+        let prog = plain::Program {
+            charstring: cs,
+            global_subrs: gsubrs_idx.objects().unwrap(),
+            local_subrs: lsubrs_idx.objects().unwrap(),
+            cff2: false,
+            implicit_end: true,
+            max_stack: 48,
+            max_calls: 16,
+            max_bytes: 1_000_000,
+            vsindex: 0,
+            blend: &(),
+        };
+        assert!(
+            prog.run(&mut stack, &mut NullPlainSink).is_none(),
+            "plain::Program must decline glyph {g}"
+        );
+
+        let mut fast_cmds = Vec::new();
+        let mut full_cmds = Vec::new();
+        let draw_fast = outlines.draw(
+            GlyphId(g),
+            Scale::Unscaled,
+            &mut fast,
+            &mut FnPen(|c| fast_cmds.push(c)),
+        );
+        let draw_full = sofel_outline::draw_bare_cff(
+            &bare,
+            GlyphId(g),
+            Scale::Unscaled,
+            &mut full,
+            &mut FnPen(|c| full_cmds.push(c)),
+        );
+        assert_eq!(draw_fast, Err(OutlineError::InvalidCharString), "draw {g}");
+        assert_eq!(draw_fast, draw_full, "draw matches full {g}");
+        assert_eq!(fast_cmds, full_cmds, "draw cmds {g}");
+        assert!(fast_cmds.is_empty(), "draw {g} emitted to Pen");
+
+        let load_fast = outlines.load(GlyphId(g), Scale::Unscaled, &mut fast);
+        let load_full = sofel_outline::load_bare_cff(&bare, GlyphId(g), Scale::Unscaled, &mut full);
+        assert_eq!(load_fast, Err(OutlineError::InvalidCharString), "load {g}");
+        assert_eq!(load_fast, load_full, "load matches full {g}");
+        assert!(fast.points().is_empty(), "load {g} left points");
+        assert!(fast.point_tags().is_empty(), "load {g} left tags");
+        assert!(fast.contour_ends().is_empty(), "load {g} left ends");
+
+        assert_eq!(
+            outlines.hb_extents().glyph_extents(GlyphId(g)),
+            None,
+            "hb_extents {g}"
+        );
+        assert_eq!(
+            hb_cff
+                .as_ref()
+                .and_then(|c| sofel_outline::cff1_extents(c, g)),
+            None,
+            "hb_cff full extents {g}"
+        );
+    }
+}

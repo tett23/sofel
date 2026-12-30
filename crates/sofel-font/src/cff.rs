@@ -21,6 +21,7 @@ use sofel_read::be::{self, to_usize};
 use sofel_read::cff::dict::{
     BlendWeights, DictError, FontDict, FontMatrix, NO_SID, PrivateDict, TopDict,
 };
+use sofel_read::cff::plain;
 use sofel_read::cff::{
     self, Charset, CharsetIndex, Encoding, FdSelect, FtBlend, Header, Index, Version, ft,
 };
@@ -1223,6 +1224,89 @@ pub struct CffAccel<'a> {
     fd_lookup: FdLookup<'a>,
     subfonts: Vec<Option<Subfont<'a>>>,
     cached_ft_coords: Vec<i32>,
+    plain: Option<PlainCff<'a>>,
+}
+
+/// What the charstrings of a font need to run as [`plain::Program`]s.
+#[derive(Clone, Debug)]
+struct PlainCff<'a> {
+    char_strings: plain::Objects<'a>,
+    global_subrs: plain::Objects<'a>,
+    /// For each Font DICT; `None` if its subroutines need FreeType's
+    /// corrections.
+    local_subrs: Vec<Option<plain::Objects<'a>>>,
+    max_stack: usize,
+    blend: PlainBlend,
+}
+
+/// The weights of each ItemVariationData.
+#[derive(Clone, Debug, Default)]
+struct PlainBlend {
+    columns: Vec<Option<(usize, Vec<i32>)>>,
+}
+
+impl PlainBlend {
+    /// The most weights to keep; the rest is left to the full interpreter.
+    const MAX_WEIGHTS: usize = 4096;
+
+    fn new(cff: &Cff<'_>, blend: &dyn BlendWeights) -> PlainBlend {
+        let count = cff.variation_store().map_or(0, |store| store.data_count());
+        let mut room = Self::MAX_WEIGHTS;
+        let columns = (0..u32::from(count).min(64))
+            .map(|vsindex| {
+                let regions = blend.regions(vsindex)?;
+                room = room.checked_sub(to_usize(regions))?;
+                let mut weights: Vec<i32> =
+                    (0..regions).map(|k| blend.weight(vsindex, k)).collect();
+                if weights.iter().all(|&weight| weight == 0) {
+                    weights.clear();
+                }
+                Some((to_usize(regions), weights))
+            })
+            .collect();
+        PlainBlend { columns }
+    }
+}
+
+impl plain::Blend<i32> for PlainBlend {
+    fn columns(&self, vsindex: u32) -> Option<plain::Columns<'_, i32>> {
+        let (regions, weights) = self.columns.get(to_usize(vsindex))?.as_ref()?;
+        Some(plain::Columns {
+            regions: *regions,
+            weights,
+        })
+    }
+}
+
+impl<'a> PlainCff<'a> {
+    fn new(
+        cff: &Cff<'a>,
+        subfonts: &[Option<Subfont<'a>>],
+        blend: &dyn BlendWeights,
+    ) -> Option<Self> {
+        // Type 1 charstrings count subroutines from 0.
+        if cff.top.charstring_type == 1 {
+            return None;
+        }
+        let (global_subrs, sorted) = cff.global_subrs();
+        Some(PlainCff {
+            char_strings: cff.char_strings().objects()?,
+            global_subrs: global_subrs.objects().filter(|_| sorted)?,
+            local_subrs: subfonts
+                .iter()
+                .map(|subfont| {
+                    let subfont = subfont.as_ref()?;
+                    let sorted = cff.local_subrs_sorted(subfont.fd);
+                    subfont.local_subrs.objects().filter(|_| sorted)
+                })
+                .collect(),
+            max_stack: match cff.version() {
+                Version::Cff => 48,
+                Version::Cff2 => to_usize(cff.top.maxstack),
+            },
+            blend: PlainBlend::new(cff, blend),
+        })
+    }
 }
 
 impl<'a> CffAccel<'a> {
@@ -1239,6 +1323,7 @@ impl<'a> CffAccel<'a> {
             subfonts.push(cff.subfont_of_with_blend(fd, blend));
         }
         Self {
+            plain: PlainCff::new(&cff, &subfonts, blend),
             fd_lookup: FdLookup::build(&cff),
             cff,
             subfonts,
@@ -1268,6 +1353,36 @@ impl<'a> CffAccel<'a> {
     #[inline]
     pub fn cached_ft_coords(&self) -> &[i32] {
         &self.cached_ft_coords
+    }
+
+    /// The charstring of `glyph` for the short interpreter, with
+    /// FreeType's limits, and its subfont. `None` if the glyph needs
+    /// FreeType's own interpreter; [`plain::Program::run`] may say so later.
+    #[doc(hidden)]
+    #[inline]
+    pub fn plain(&self, glyph: GlyphId) -> Option<(plain::Program<'a, '_, i32>, &Subfont<'a>)> {
+        if glyph.0 >= self.cff.num_glyphs() {
+            return None;
+        }
+        let plain = self.plain.as_ref()?;
+        let fd = to_usize(self.fd_lookup.fd(glyph.0));
+        let subfont = self.subfonts.get(fd)?.as_ref()?;
+        let program = plain::Program {
+            charstring: plain.char_strings.get(glyph.0)?,
+            global_subrs: plain.global_subrs,
+            local_subrs: (*plain.local_subrs.get(fd)?)?,
+            cff2: self.cff.version == Version::Cff2,
+            implicit_end: true,
+            max_stack: plain.max_stack,
+            max_calls: 16,
+            // FreeType stops after 20 million operands and operators. A
+            // glyph that needs a part of that is left to its interpreter
+            // before much is spent here.
+            max_bytes: 1_000_000,
+            vsindex: subfont.private.vsindex,
+            blend: &plain.blend,
+        };
+        Some((program, subfont))
     }
 
     /// Pre-resolved subfont of `glyph`, matching [`Cff::subfont_with_blend`].

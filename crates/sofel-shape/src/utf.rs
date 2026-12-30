@@ -37,6 +37,7 @@ fn cont(t: Option<&u8>) -> Option<u32> {
 
 impl Utf for Utf8 {
     type Unit = u8;
+    #[inline]
     fn next(text: &[u8], replacement: u32) -> Option<(u32, usize)> {
         let c = u32::from(*text.first()?);
         if c <= 0x7F {

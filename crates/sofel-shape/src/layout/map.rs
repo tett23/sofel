@@ -84,6 +84,10 @@ pub(crate) struct Map {
     pub(crate) features: Vec<FeatureMap>,
     pub(crate) lookups: [Vec<LookupMap>; 2],
     pub(crate) stages: [Vec<StageMap>; 2],
+    /// The lookups of each table as bits by lookup index: all of them,
+    /// then those of each stage. Empty when a stage is not in the order of
+    /// the indexes.
+    pub(crate) lookup_bits: [Vec<u64>; 2],
     pub(crate) chosen_script: [Option<Tag>; 2],
     pub(crate) found_script: [bool; 2],
 }
@@ -199,7 +203,7 @@ impl<'l, 'a> MapBuilder<'l, 'a> {
             ],
             variations_index: [VariationSelection::default(), VariationSelection::default()],
             current_stage: [0, 0],
-            feature_infos: Vec::new(),
+            feature_infos: Vec::with_capacity(64),
             stages: [Vec::new(), Vec::new()],
         }
     }
@@ -367,7 +371,7 @@ impl<'l, 'a> MapBuilder<'l, 'a> {
         // Sort features and merge duplicates.
         if !self.is_simple {
             self.feature_infos
-                .sort_by(|a, b| a.tag.cmp(&b.tag).then(a.seq.cmp(&b.seq)));
+                .sort_unstable_by(|a, b| a.tag.cmp(&b.tag).then(a.seq.cmp(&b.seq)));
         }
         let mut merged: Vec<FeatureInfo> = Vec::with_capacity(self.feature_infos.len());
         for f in &self.feature_infos {
@@ -400,6 +404,7 @@ impl<'l, 'a> MapBuilder<'l, 'a> {
 
         // Allocate bits now; the low bits hold the glyph flags.
         let mut next_bit: u32 = 3 + 1;
+        m.features.reserve(merged.len());
         for info in &merged {
             let global_one = info.flags & flags::GLOBAL != 0 && info.max_value == 1;
             let bits_needed = if global_one {
@@ -421,7 +426,11 @@ impl<'l, 'a> MapBuilder<'l, 'a> {
                 if req.1 == Some(info.tag) {
                     *stage = info_stage;
                 }
-                *index = map.get(&info.tag).copied();
+                *index = map
+                    .binary_search_by_key(&info.tag, |f| f.0)
+                    .ok()
+                    .and_then(|i| map.get(i))
+                    .map(|f| f.1);
                 found |= index.is_some();
             }
             if !found && info.flags & flags::GLOBAL_SEARCH != 0 {
@@ -466,6 +475,7 @@ impl<'l, 'a> MapBuilder<'l, 'a> {
         self.add_gsub_pause(None);
         self.add_gpos_pause(None);
 
+        let features = core::mem::take(&mut m.features);
         for t in [GSUB, GPOS] {
             let mut stage_index = 0usize;
             let mut last_num_lookups = 0usize;
@@ -488,7 +498,6 @@ impl<'l, 'a> MapBuilder<'l, 'a> {
                         Tag(*b"    "),
                     );
                 }
-                let features = m.features.clone();
                 for f in features
                     .iter()
                     .filter(|f| f.stage.get(t).copied() == Some(stage))
@@ -508,20 +517,26 @@ impl<'l, 'a> MapBuilder<'l, 'a> {
                 // Sort lookups and merge duplicates.
                 if let Some(lookups) = m.lookups.get_mut(t) {
                     if last_num_lookups.wrapping_add(1) < lookups.len() {
-                        let tail = lookups.split_off(last_num_lookups);
-                        let mut tail = tail;
+                        let tail = lookups.get_mut(last_num_lookups..).unwrap_or_default();
                         tail.sort_by_key(|l| l.index);
-                        for l in tail {
-                            let can_merge = lookups.len() > last_num_lookups;
-                            match lookups.last_mut() {
-                                Some(j) if can_merge && j.index == l.index => {
+                        let mut kept = 0usize;
+                        for i in 1..tail.len() {
+                            let Some(&l) = tail.get(i) else { break };
+                            match tail.get_mut(kept) {
+                                Some(j) if j.index == l.index => {
                                     j.mask |= l.mask;
                                     j.auto_zwnj &= l.auto_zwnj;
                                     j.auto_zwj &= l.auto_zwj;
                                 }
-                                _ => lookups.push(l),
+                                _ => {
+                                    kept = kept.wrapping_add(1);
+                                    if let Some(to) = tail.get_mut(kept) {
+                                        *to = l;
+                                    }
+                                }
                             }
                         }
+                        lookups.truncate(last_num_lookups.wrapping_add(kept).wrapping_add(1));
                     }
                     last_num_lookups = lookups.len();
                 }
@@ -538,6 +553,48 @@ impl<'l, 'a> MapBuilder<'l, 'a> {
                 }
             }
         }
+        m.features = features;
+        for t in 0..2 {
+            let bits = lookup_bits(
+                m.lookups.get(t).map_or(&[], Vec::as_slice),
+                m.stages.get(t).map_or(&[], Vec::as_slice),
+                if t == GSUB {
+                    self.layout.gsub.lookup_count()
+                } else {
+                    self.layout.gpos.lookup_count()
+                },
+            );
+            if let Some(b) = m.lookup_bits.get_mut(t) {
+                *b = bits;
+            }
+        }
         m
     }
+}
+
+fn lookup_bits(lookups: &[LookupMap], stages: &[StageMap], count: usize) -> Vec<u64> {
+    let words = count.div_ceil(64);
+    let mut bits = alloc::vec![0u64; words.saturating_mul(stages.len().saturating_add(1))];
+    let mut start = 0usize;
+    for (n, stage) in stages.iter().enumerate() {
+        let list = lookups.get(start..stage.last_lookup).unwrap_or_default();
+        if !list.is_sorted_by(|a, b| a.index < b.index) {
+            return Vec::new();
+        }
+        for l in list {
+            let (word, bit) = (usize::from(l.index >> 6), 1u64 << (l.index & 63));
+            let at = words
+                .saturating_mul(n.saturating_add(1))
+                .saturating_add(word);
+            for at in [word, at] {
+                if word < words
+                    && let Some(w) = bits.get_mut(at)
+                {
+                    *w |= bit;
+                }
+            }
+        }
+        start = stage.last_lookup;
+    }
+    bits
 }

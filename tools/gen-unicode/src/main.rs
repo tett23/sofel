@@ -68,30 +68,33 @@ fn unicode_tables(root: &Path) -> Result<String, String> {
         vertical_orientation: &texts[6],
     })?;
 
+    // The four properties of a code point are looked up together.
+    let mut seen: BTreeMap<[u32; 4], u32> = BTreeMap::new();
+    let mut palette: Vec<[u32; 4]> = Vec::new();
+    let mut index = |key: [u32; 4]| {
+        *seen.entry(key).or_insert_with(|| {
+            palette.push(key);
+            palette.len() as u32 - 1
+        })
+    };
+    let default = index([p.gc.default, p.ccc.default, p.sc.default, p.bmg.default]);
+    let combined: Vec<u32> = (0..p.gc.values.len())
+        .map(|cp| {
+            index([
+                p.gc.values[cp],
+                p.ccc.values[cp],
+                p.sc.values[cp],
+                p.bmg.values[cp],
+            ])
+        })
+        .collect();
+
     let tables = [
         packed_table(
-            "gc",
-            "General_Category, as its position in HarfBuzz's\n`hb_unicode_general_category_t`.",
-            &p.gc.values,
-            p.gc.default,
-        )?,
-        packed_table(
-            "ccc",
-            "Canonical_Combining_Class.",
-            &p.ccc.values,
-            p.ccc.default,
-        )?,
-        packed_table(
-            "sc",
-            "Script, as an index of [`SCRIPT_TAGS`].",
-            &p.sc.values,
-            p.sc.default,
-        )?,
-        packed_table(
-            "bmg",
-            "Bidi_Mirroring_Glyph minus the code point, as an index of\n[`BMG_PALETTE`].",
-            &p.bmg.values,
-            p.bmg.default,
+            "props",
+            "General_Category, Canonical_Combining_Class, Script and\nBidi_Mirroring_Glyph, as an index of [`PROPS`].",
+            &combined,
+            default,
         )?,
         packed_table(
             "dm",
@@ -137,30 +140,25 @@ fn unicode_tables(root: &Path) -> Result<String, String> {
     writeln!(extra).unwrap();
     writeln!(
         extra,
-        "/// Bidi_Mirroring_Glyph minus the code point: 0, then the others sorted."
+        "/// General_Category as its position in HarfBuzz's\n/// `hb_unicode_general_category_t`, Canonical_Combining_Class, the ISO\n/// 15924 tag of the script, and Bidi_Mirroring_Glyph minus the code point."
     )
     .unwrap();
     writeln!(
         extra,
-        "pub(crate) const BMG_PALETTE: [i32; {}] = [",
-        p.bmg_palette.len()
+        "pub(crate) const PROPS: [crate::Props; {}] = [",
+        palette.len()
     )
     .unwrap();
-    p.bmg_palette.chunks(8).for_each(|c| {
-        let cells: Vec<String> = c.iter().map(|v| format!("{v},")).collect();
-        writeln!(extra, "    {}", cells.join(" ")).unwrap();
-    });
-    writeln!(extra, "];").unwrap();
-    writeln!(extra).unwrap();
-    writeln!(extra, "/// ISO 15924 tags of the scripts, sorted.").unwrap();
-    writeln!(
-        extra,
-        "pub(crate) const SCRIPT_TAGS: [[u8; 4]; {}] = [",
-        p.script_tags.len()
-    )
-    .unwrap();
-    p.script_tags.chunks(6).for_each(|c| {
-        let cells: Vec<String> = c.iter().map(|t| format!("*b\"{t}\",")).collect();
+    palette.chunks(3).for_each(|c| {
+        let cells: Vec<String> = c
+            .iter()
+            .map(|&[gc, ccc, sc, bmg]| {
+                format!(
+                    "crate::props({gc}, {ccc}, b\"{}\", {}),",
+                    p.script_tags[sc as usize], p.bmg_palette[bmg as usize]
+                )
+            })
+            .collect();
         writeln!(extra, "    {}", cells.join(" ")).unwrap();
     });
     writeln!(extra, "];").unwrap();

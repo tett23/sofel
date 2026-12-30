@@ -13,6 +13,8 @@ enum RangeStorage {
     Empty,
     One((u32, u32)),
     Two([(u32, u32); 2]),
+    /// The ranges of a constant set, copied before the first change.
+    Static(&'static [(u32, u32)]),
     Many(Vec<(u32, u32)>),
 }
 
@@ -22,6 +24,7 @@ impl RangeStorage {
             RangeStorage::Empty => &[],
             RangeStorage::One(r) => core::slice::from_ref(r),
             RangeStorage::Two(r) => r.as_slice(),
+            RangeStorage::Static(r) => r,
             RangeStorage::Many(v) => v.as_slice(),
         }
     }
@@ -73,6 +76,15 @@ impl RangeSet {
         it.into_iter().fold(RangeSet::new(), |s, v| s.with(v))
     }
 
+    /// The set of constant `ranges`, which are sorted, disjoint and not
+    /// adjacent.
+    pub(crate) const fn from_static(ranges: &'static [(u32, u32)]) -> RangeSet {
+        RangeSet {
+            ranges: RangeStorage::Static(ranges),
+            inverted: false,
+        }
+    }
+
     /// Whether the set is inverted.
     pub fn is_inverted(&self) -> bool {
         self.inverted
@@ -90,7 +102,25 @@ impl RangeSet {
     }
 
     /// Adds `v` (`hb_set_add`).
+    #[inline]
     pub fn add(&mut self, v: u32) {
+        // The most common additions: to the last range, or after it.
+        if v < LAST
+            && !self.inverted
+            && let RangeStorage::Many(r) = &mut self.ranges
+            && let Some(last) = r.last_mut()
+            && v >= last.0
+        {
+            if v <= last.1 {
+                return;
+            }
+            if v == last.1.saturating_add(1) {
+                last.1 = v;
+            } else {
+                r.push((v, v));
+            }
+            return;
+        }
         self.add_range(v, v);
     }
 
@@ -132,14 +162,34 @@ impl RangeSet {
         }
     }
 
+    /// Adds `v`, and tells whether it was missing.
+    #[inline]
+    pub fn insert(&mut self, v: u32) -> bool {
+        // Beyond the last range, nothing has to be searched.
+        let after = !self.inverted
+            && match &self.ranges {
+                RangeStorage::Many(r) => r.last().is_none_or(|l| v > l.1),
+                _ => false,
+            };
+        if !after && self.contains(v) {
+            return false;
+        }
+        self.add(v);
+        true
+    }
+
     /// Whether `v` is in the set (`hb_set_has`).
     pub fn contains(&self, v: u32) -> bool {
         if v == INVALID {
             return false;
         }
         let slice = self.ranges.as_slice();
-        let i = slice.partition_point(|r| r.1 < v);
-        let inside = slice.get(i).is_some_and(|r| r.0 <= v);
+        let i = if slice.len() > 1 {
+            slice.partition_point(|r| r.1 < v)
+        } else {
+            0
+        };
+        let inside = slice.get(i).is_some_and(|r| r.0 <= v && v <= r.1);
         inside != self.inverted
     }
 
@@ -254,9 +304,59 @@ impl RangeSet {
         }
     }
 
+    /// Whether every value of `it`, ascending, is in the set.
+    pub(crate) fn contains_ascending(&self, it: impl Iterator<Item = u32>) -> bool {
+        let mut cursor = self.cursor();
+        for v in it {
+            if !cursor.contains(v) {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// A cursor for membership tests of ascending values.
+    pub(crate) fn cursor(&self) -> Cursor<'_> {
+        Cursor {
+            ranges: self.ranges.as_slice(),
+            inverted: self.inverted,
+            at: 0,
+            last: 0,
+        }
+    }
+
     /// Removes every value at or above `v` (`del_range (v, INVALID)`).
     pub fn truncate(&mut self, v: u32) {
         self.remove_range(v, LAST);
+    }
+}
+
+/// Membership tests of mostly ascending values, without searching.
+pub(crate) struct Cursor<'a> {
+    ranges: &'a [(u32, u32)],
+    inverted: bool,
+    at: usize,
+    last: u32,
+}
+
+impl Cursor<'_> {
+    /// [`RangeSet::contains`].
+    #[inline]
+    pub fn contains(&mut self, v: u32) -> bool {
+        if v == INVALID {
+            return false;
+        }
+        if v < self.last {
+            self.at = 0;
+        }
+        self.last = v;
+        while let Some(&(a, b)) = self.ranges.get(self.at) {
+            if v <= b {
+                return (a <= v) != self.inverted;
+            }
+            self.at = self.at.saturating_add(1);
+        }
+        self.inverted
     }
 }
 
@@ -285,6 +385,11 @@ fn set_from_small(s: &mut RangeStorage, items: &[(u32, u32)], count: usize) {
 
 fn raw_add(s: &mut RangeStorage, a: u32, b: u32) {
     match s {
+        RangeStorage::Static(r) => {
+            let mut r = r.to_vec();
+            raw_add_vec(&mut r, a, b);
+            *s = RangeStorage::Many(r);
+        }
         RangeStorage::Empty => *s = RangeStorage::One((a, b)),
         RangeStorage::One(r) => {
             if touches(*r, (a, b)) {
@@ -360,6 +465,11 @@ fn raw_add_vec(r: &mut Vec<(u32, u32)>, a: u32, b: u32) {
 
 fn raw_remove(s: &mut RangeStorage, a: u32, b: u32) {
     match s {
+        RangeStorage::Static(r) => {
+            let mut r = r.to_vec();
+            raw_remove_vec(&mut r, a, b);
+            *s = RangeStorage::Many(r);
+        }
         RangeStorage::Empty => {}
         RangeStorage::One(r) => {
             let r = *r;

@@ -15,6 +15,7 @@ use crate::tables::Tables;
 const RANGES: [(u32, u32, u32); 169] = include!("os2_ranges.inc");
 
 /// `_hb_ot_os2_get_unicode_range_bit`.
+#[cfg(test)]
 fn range_bit(cp: u32) -> Option<u32> {
     RANGES
         .binary_search_by(|&(a, b, _)| {
@@ -49,11 +50,21 @@ fn unicode_ranges(unicodes: &RangeSet) -> [u32; 4] {
             *b |= 1 << (bit % 32);
         }
     };
-    for cp in unicodes.iter() {
-        if let Some(bit) = range_bit(cp).filter(|&b| b < 128) {
-            set(bit);
+    // Both lists of ranges are ascending.
+    let mut at = 0usize;
+    for (first, last) in unicodes.ranges() {
+        while RANGES.get(at).is_some_and(|r| r.1 < first) {
+            at = at.saturating_add(1);
         }
-        if (0x10000..=0x110000).contains(&cp) {
+        for &(a, _, bit) in RANGES.get(at..).unwrap_or(&[]) {
+            if a > last {
+                break;
+            }
+            if bit < 128 {
+                set(bit);
+            }
+        }
+        if last >= 0x10000 && first <= 0x110000 {
             set(57);
         }
     }
@@ -165,4 +176,37 @@ fn wdth_to_width_class(width: f32) -> f32 {
         ret += 1.0;
     }
     ret
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::indexing_slicing)]
+    use super::*;
+
+    #[test]
+    fn adr0404_i1_ranges_walked_together_give_the_bits_of_each_character() {
+        assert!(RANGES.windows(2).all(|w| w[0].1 < w[1].0));
+        let mut state = 1u32;
+        let mut next = || {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            state >> 8
+        };
+        for _ in 0..200 {
+            let mut set = RangeSet::new();
+            for _ in 0..8 {
+                let a = next() % 0x11_0100;
+                set.add_range(a, a.saturating_add(next() % 0x400));
+            }
+            let mut bits = [0u32; 4];
+            for cp in set.iter() {
+                if let Some(bit) = range_bit(cp).filter(|&b| b < 128) {
+                    bits[(bit / 32) as usize] |= 1 << (bit % 32);
+                }
+                if (0x10000..=0x110000).contains(&cp) {
+                    bits[1] |= 1 << 25;
+                }
+            }
+            assert_eq!(unicode_ranges(&set), bits);
+        }
+    }
 }

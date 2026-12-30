@@ -9,7 +9,7 @@ use alloc::boxed::Box;
 use sofel_font::read::{GlyphId, device::Device};
 use sofel_font::{GlyphExtents, GlyphScratch, HbScale, var::Instance};
 
-use crate::buffer::RecycledAdvanceCache;
+use crate::buffer::{Pos, RecycledAdvanceCache};
 use crate::scale::Scale;
 use sofel_geom::float::{ceilf, floorf, hb_clamp_to_i32};
 
@@ -698,6 +698,23 @@ impl<'f, 'a, 'l, 's> ShapeFont<'f, 'a, 'l, 's> {
             scale,
             glyph,
         )
+    }
+
+    /// Sets the advances of `pos` to those of `glyphs`.
+    pub(crate) fn h_advances(&mut self, glyphs: &[u32], pos: &mut [Pos]) {
+        if self.subfont.is_some() || self.varied {
+            for (&glyph, p) in glyphs.iter().zip(pos) {
+                p.x_advance = self.h_advance(glyph);
+            }
+            return;
+        }
+        let scale = self.scale.scale;
+        let mut pos = pos.iter_mut();
+        self.instance.advances(glyphs.iter().copied(), |advance| {
+            if let Some(p) = pos.next() {
+                p.x_advance = scale.em_scale_x(advance.cast_signed());
+            }
+        });
     }
 
     /// `get_glyph_v_advance`.

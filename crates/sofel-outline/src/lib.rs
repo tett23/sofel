@@ -260,6 +260,7 @@ pub struct Scratch {
     limit: Option<Limit>,
     /// The work area of the Type 2 charstring decoder (ADR 0021).
     cff: Work,
+    plain: cff::PlainWork,
     /// The stems and hint maps of the CFF hinter (sofel ADR 0064), made
     /// at the first hinted CFF load.
     cff_hints: Option<alloc::boxed::Box<sofel_font::read::cff::charstring::HintWork>>,
