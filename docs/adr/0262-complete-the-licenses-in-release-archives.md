@@ -1,6 +1,6 @@
 # ADR 0262: 配布アーカイブに、Brotli の辞書と Rust の標準ライブラリのライセンス文書を入れる
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
