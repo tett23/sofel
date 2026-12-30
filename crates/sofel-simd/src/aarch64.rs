@@ -374,3 +374,167 @@ pub(crate) fn clamp_u16_to_u8_zero(dst: &mut [u8], src: &mut [u16]) {
     }
     crate::scalar::clamp_u16_to_u8_zero(dst_rem, src_rem);
 }
+
+/// The coverage of the next 8 samples of a row of differences. The cells
+/// become zero, and `carry` the value of the last sample in every lane.
+#[cfg(target_feature = "neon")]
+#[inline(always)]
+fn sweep_8_deltas<const FILL_NONZERO: bool>(
+    cells: &mut [i32; 8],
+    carry: &mut core::arch::aarch64::int32x4_t,
+) -> core::arch::aarch64::uint8x8_t {
+    use core::arch::aarch64::{
+        int32x4x2_t, vaddq_s32, vcombine_s16, vdupq_laneq_s32, vdupq_n_s32, veorq_s16, vextq_s32,
+        vld1q_s32_x2, vmovn_u16, vqmovun_s16, vqshrn_n_s32, vreinterpretq_u16_s16, vshlq_n_s16,
+        vshrn_n_s32, vshrq_n_s16, vst1q_s32_x2,
+    };
+    // SAFETY: the target has `neon` (this function is compiled only then);
+    // the load and the store cover the 8 cells of the array.
+    unsafe {
+        let zero = vdupq_n_s32(0);
+        let ld = vld1q_s32_x2(cells.as_ptr());
+        vst1q_s32_x2(cells.as_mut_ptr(), int32x4x2_t(zero, zero));
+        let a = vaddq_s32(ld.0, vextq_s32::<3>(zero, ld.0));
+        let b = vaddq_s32(ld.1, vextq_s32::<3>(zero, ld.1));
+        let a = vaddq_s32(a, vextq_s32::<2>(zero, a));
+        let b = vaddq_s32(b, vextq_s32::<2>(zero, b));
+        let b = vaddq_s32(b, vdupq_laneq_s32::<3>(a));
+        let a = vaddq_s32(a, *carry);
+        let b = vaddq_s32(b, *carry);
+        *carry = vdupq_laneq_s32::<3>(b);
+        if FILL_NONZERO {
+            // Saturating to 16 bits keeps the sign and all values to 255.
+            let q = vcombine_s16(vqshrn_n_s32::<9>(a), vqshrn_n_s32::<9>(b));
+            vqmovun_s16(veorq_s16(q, vshrq_n_s16::<15>(q)))
+        } else {
+            let q = vcombine_s16(vshrn_n_s32::<9>(a), vshrn_n_s32::<9>(b));
+            let odd = vshrq_n_s16::<15>(vshlq_n_s16::<7>(q));
+            vmovn_u16(vreinterpretq_u16_s16(veorq_s16(q, odd)))
+        }
+    }
+}
+
+/// [`crate::scalar::sweep_deltas`].
+#[cfg(target_feature = "neon")]
+pub(crate) fn sweep_deltas(
+    cells: &mut [i32],
+    stride: usize,
+    dst: &mut [u8],
+    width: usize,
+    rows: usize,
+    fill_nonzero: bool,
+) {
+    if !crate::scalar::deltas_fit(cells.len(), stride, dst.len(), width, rows, 1) {
+        return;
+    }
+    if fill_nonzero {
+        sweep_deltas_inner::<true>(cells, stride, dst, width, rows);
+    } else {
+        sweep_deltas_inner::<false>(cells, stride, dst, width, rows);
+    }
+}
+
+#[cfg(target_feature = "neon")]
+fn sweep_deltas_inner<const FILL_NONZERO: bool>(
+    cells: &mut [i32],
+    stride: usize,
+    dst: &mut [u8],
+    width: usize,
+    rows: usize,
+) {
+    use core::arch::aarch64::{vdupq_n_s32, vst1_u8};
+    let Some(cells) = cells.get_mut(..stride.wrapping_mul(rows)) else {
+        return;
+    };
+    // A row writes its whole stride: the next rows and the slack after the
+    // last one take what is past the width.
+    let mut start = 0usize;
+    for row in cells.chunks_exact_mut(stride).rev() {
+        let (row, _) = row.as_chunks_mut::<8>();
+        let Some(out) = dst.get_mut(start..start.wrapping_add(stride)) else {
+            return;
+        };
+        let (out, _) = out.as_chunks_mut::<8>();
+        // SAFETY: the target has `neon`.
+        let mut carry = unsafe { vdupq_n_s32(0) };
+        for (cells, out) in row.iter_mut().zip(out) {
+            let bytes = sweep_8_deltas::<FILL_NONZERO>(cells, &mut carry);
+            // SAFETY: the target has `neon`; `out` has 8 bytes.
+            unsafe { vst1_u8(out.as_mut_ptr(), bytes) };
+        }
+        start = start.wrapping_add(width);
+    }
+}
+
+/// [`crate::scalar::sweep_deltas_4x4`].
+#[cfg(target_feature = "neon")]
+pub(crate) fn sweep_deltas_4x4(
+    cells: &mut [i32],
+    stride: usize,
+    dst: &mut [u8],
+    width: usize,
+    rows: usize,
+    fill_nonzero: bool,
+) {
+    if !crate::scalar::deltas_fit(cells.len(), stride, dst.len(), width, rows, 4) {
+        return;
+    }
+    if fill_nonzero {
+        sweep_deltas_4x4_inner::<true>(cells, stride, dst, width, rows);
+    } else {
+        sweep_deltas_4x4_inner::<false>(cells, stride, dst, width, rows);
+    }
+}
+
+#[cfg(target_feature = "neon")]
+fn sweep_deltas_4x4_inner<const FILL_NONZERO: bool>(
+    cells: &mut [i32],
+    stride: usize,
+    dst: &mut [u8],
+    width: usize,
+    rows: usize,
+) {
+    use core::arch::aarch64::{
+        vadd_u8, vcombine_u16, vdupq_n_s32, vget_lane_u16, vpadd_u8, vpaddl_u8, vqmovn_u16,
+        vreinterpret_u16_u8, vrshr_n_u8,
+    };
+    let block_len = stride.wrapping_mul(4);
+    let Some(cells) = cells.get_mut(..block_len.wrapping_mul(rows)) else {
+        return;
+    };
+    let mut start = 0usize;
+    for block in cells.chunks_exact_mut(block_len).rev() {
+        let Some(out) = dst.get_mut(start..start.wrapping_add(stride / 4)) else {
+            return;
+        };
+        let (out, _) = out.as_chunks_mut::<2>();
+        let (r0, rest) = block.split_at_mut(stride);
+        let (r1, rest) = rest.split_at_mut(stride);
+        let (r2, r3) = rest.split_at_mut(stride);
+        let (r0, _) = r0.as_chunks_mut::<8>();
+        let (r1, _) = r1.as_chunks_mut::<8>();
+        let (r2, _) = r2.as_chunks_mut::<8>();
+        let (r3, _) = r3.as_chunks_mut::<8>();
+        // SAFETY: the target has `neon`.
+        let zero = unsafe { vdupq_n_s32(0) };
+        let (mut c0, mut c1, mut c2, mut c3) = (zero, zero, zero, zero);
+        for ((((r0, r1), r2), r3), out) in r0.iter_mut().zip(r1).zip(r2).zip(r3).zip(out) {
+            let s0 = sweep_8_deltas::<FILL_NONZERO>(r0, &mut c0);
+            let s1 = sweep_8_deltas::<FILL_NONZERO>(r1, &mut c1);
+            let s2 = sweep_8_deltas::<FILL_NONZERO>(r2, &mut c2);
+            let s3 = sweep_8_deltas::<FILL_NONZERO>(r3, &mut c3);
+            // SAFETY: the target has `neon`; no memory is touched. A
+            // sample is at most 16, so four are at most 64 and eight 128;
+            // the last pairwise sum widens.
+            let bytes = unsafe {
+                let a = vadd_u8(vrshr_n_u8::<4>(s0), vrshr_n_u8::<4>(s1));
+                let b = vadd_u8(vrshr_n_u8::<4>(s2), vrshr_n_u8::<4>(s3));
+                let s = vadd_u8(a, b);
+                let w = vpaddl_u8(vpadd_u8(s, s));
+                vget_lane_u16::<0>(vreinterpret_u16_u8(vqmovn_u16(vcombine_u16(w, w))))
+            };
+            *out = bytes.to_ne_bytes();
+        }
+        start = start.wrapping_add(width);
+    }
+}

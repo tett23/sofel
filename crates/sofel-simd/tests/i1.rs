@@ -269,3 +269,74 @@ fn adr0255_i4_adr0169_i1_simd_raster_kernels_match_scalar() {
         assert!(src_simd.iter().all(|&v| v == 0), "clamp zeroing len={len}");
     }
 }
+
+#[test]
+fn adr0402_i3_delta_sweeps_match_scalar() {
+    type Sweep = fn(&mut [i32], usize, &mut [u8], usize, usize, bool);
+    let pairs: [(Sweep, Sweep, usize); 2] = [
+        (sofel_simd::sweep_deltas, scalar::sweep_deltas, 1),
+        (sofel_simd::sweep_deltas_4x4, scalar::sweep_deltas_4x4, 4),
+    ];
+    let mut rng = Rng(0x6465_6c74_6173_3031);
+    for (simd, plain, samples) in pairs {
+        for width in (0usize..=20).chain([31, 32, 33, 63, 64, 65]) {
+            for rows in [0usize, 1, 2, 3, 7] {
+                for slack in [0usize, 1, 9, 16] {
+                    // The range of the values: small, a full pixel, many
+                    // windings, and all of `i32`.
+                    for range in [600u32, 1 << 18, 1 << 26, u32::MAX] {
+                        for fill_nonzero in [true, false] {
+                            let stride = (width * samples + slack).next_multiple_of(8);
+                            let mut a: Vec<i32> = (0..stride * rows * samples + 3)
+                                .map(|_| {
+                                    let v = rng.next() as u32 % range;
+                                    v.wrapping_sub(range / 2).cast_signed()
+                                })
+                                .collect();
+                            let mut b = a.clone();
+                            let len = (width * rows + stride / samples).saturating_sub(width);
+                            let (mut x, mut y) = (vec![7u8; len], vec![7u8; len]);
+                            simd(&mut a, stride, &mut x, width, rows, fill_nonzero);
+                            plain(&mut b, stride, &mut y, width, rows, fill_nonzero);
+                            let n = width * rows;
+                            let what = format!("{width}x{rows} {stride} {range} {samples}");
+                            assert_eq!(x.get(..n), y.get(..n), "{what}");
+                            assert_eq!(a, b, "{what}");
+                            if width > 0 && rows > 0 {
+                                let used = stride * rows * samples;
+                                assert!(
+                                    a[..used].iter().all(|&v| v == 0),
+                                    "diff array not zeroed: {what}"
+                                );
+                            }
+                            // Arguments that do not fit leave all as it is.
+                            let kept = a.clone();
+                            simd(&mut a, stride + 4, &mut x, width, rows, fill_nonzero);
+                            simd(&mut a, stride, &mut x, stride + 1, rows, fill_nonzero);
+                            if rows > 0 && len > 0 {
+                                simd(&mut a, stride, &mut x[..len - 1], width, rows, fill_nonzero);
+                            }
+                            assert_eq!(a, kept, "{what}");
+                        }
+                    }
+                }
+            }
+        }
+        // Unaligned slices (shifted by 1 element/byte).
+        for fill_nonzero in [true, false] {
+            let (width, rows) = (9usize, 2usize);
+            let stride = (width * samples).next_multiple_of(8);
+            let mut a: Vec<i32> = (0..stride * rows * samples + 2)
+                .map(|_| (rng.next() as u32 % (1 << 18)).cast_signed())
+                .collect();
+            let mut b = a.clone();
+            let len = (width * rows + stride / samples).saturating_sub(width) + 1;
+            let (mut x, mut y) = (vec![7u8; len], vec![7u8; len]);
+            simd(&mut a[1..], stride, &mut x[1..], width, rows, fill_nonzero);
+            plain(&mut b[1..], stride, &mut y[1..], width, rows, fill_nonzero);
+            assert_eq!(x[1..1 + width * rows], y[1..1 + width * rows]);
+            assert_eq!(a, b);
+            assert!(a[1..1 + stride * rows * samples].iter().all(|&v| v == 0));
+        }
+    }
+}

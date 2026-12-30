@@ -290,10 +290,18 @@ pub fn render_loaded<'r>(
         ppem: Some((ppem, ppem)),
     };
     raster.clear();
+    let multiplier = if info.overlap { 4 } else { 1 };
+    let outline = sofel_raster::OutlinePoints {
+        points: scratch.points(),
+        tags: scratch.point_tags(),
+        ends: scratch.contour_ends(),
+    };
+    if raster.render_points(outline, b.shift(), multiplier, b, options) {
+        return Ok(raster.placed_bitmap(b));
+    }
     let mut pen = raster
         .begin_placed(b, options)
         .map_err(RenderError::Raster)?;
-    let multiplier = if info.overlap { 4 } else { 1 };
     scratch
         .decompose(b.shift(), multiplier, &mut pen)
         .map_err(RenderError::Outline)?;

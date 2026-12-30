@@ -71,7 +71,9 @@ pub use blend::{
 };
 
 mod bitmap_sdf;
+mod direct;
 mod harmony;
+pub use direct::OutlinePoints;
 mod outline_sdf;
 mod sdf_math;
 pub use bitmap_sdf::{BitmapSdfError, bitmap_sdf};
@@ -188,6 +190,9 @@ pub struct Rasterizer {
     active_edges: Vec<u32>,
     pixels: Vec<u8>,
     lcd_pixels: Vec<u8>,
+    /// The differences of [`Rasterizer::render_points`]; all zero between
+    /// renders.
+    deltas: Option<direct::Deltas>,
     band_cells: usize,
     /// Sweep every cell as ADR 0012 did (the reference for tests).
     reference: bool,
@@ -1352,6 +1357,7 @@ impl Rasterizer {
             active_edges: Vec::new(),
             pixels: Vec::new(),
             lcd_pixels: Vec::new(),
+            deltas: None,
             band_cells: cells.max(1),
             reference: false,
         }

@@ -155,3 +155,103 @@ pub fn clamp_u16_to_u8_zero(dst: &mut [u8], src: &mut [u16]) {
         }
     }
 }
+
+/// Sweeps the difference rows of a bitmap and sets `cells` to zero. The
+/// value of sample `x` is the sum of the row's cells up to `x`, and its
+/// coverage is computed from that value using FreeType's fill rule.
+///
+/// `cells` has `rows` rows of `stride` cells from the bottom; `dst` gets
+/// `rows` rows of `width` bytes from the top. The bytes of `dst` after
+/// them are unspecified. Nothing happens unless `stride` is a multiple of
+/// 8 and at least `width`, `cells` has all the rows, and `dst` has `stride`
+/// bytes from the start of the last row.
+pub fn sweep_deltas(
+    cells: &mut [i32],
+    stride: usize,
+    dst: &mut [u8],
+    width: usize,
+    rows: usize,
+    fill_nonzero: bool,
+) {
+    if !deltas_fit(cells.len(), stride, dst.len(), width, rows, 1) {
+        return;
+    }
+    let Some(cells) = cells.get_mut(..stride.wrapping_mul(rows)) else {
+        return;
+    };
+    for (row, out) in cells
+        .chunks_exact_mut(stride)
+        .rev()
+        .zip(dst.chunks_exact_mut(width))
+    {
+        let mut value = 0i32;
+        for (cell, d) in row.iter_mut().zip(out) {
+            value = value.wrapping_add(core::mem::take(cell));
+            *d = coverage(value, fill_nonzero);
+        }
+        row.fill(0);
+    }
+}
+
+/// [`sweep_deltas`] with 4 rows and 4 columns of samples a pixel: a
+/// pixel is the sum of `(coverage + 8) / 16` of its samples, at most 255.
+/// `stride` is at least `4 * width`, and `dst` has `stride / 4` bytes from
+/// the start of the last row.
+pub fn sweep_deltas_4x4(
+    cells: &mut [i32],
+    stride: usize,
+    dst: &mut [u8],
+    width: usize,
+    rows: usize,
+    fill_nonzero: bool,
+) {
+    if !deltas_fit(cells.len(), stride, dst.len(), width, rows, 4) {
+        return;
+    }
+    let Some(cells) = cells.get_mut(..stride.wrapping_mul(rows).wrapping_mul(4)) else {
+        return;
+    };
+    for (block, out) in cells
+        .chunks_exact_mut(stride.wrapping_mul(4))
+        .rev()
+        .zip(dst.chunks_exact_mut(width))
+    {
+        let mut values = [0i32; 4];
+        for (x, d) in out.iter_mut().enumerate() {
+            let mut sum = 0u32;
+            for (row, value) in block.chunks_exact_mut(stride).zip(&mut values) {
+                for cell in row.iter_mut().skip(x.wrapping_mul(4)).take(4) {
+                    *value = value.wrapping_add(core::mem::take(cell));
+                    let c = u32::from(coverage(*value, fill_nonzero));
+                    sum = sum.wrapping_add(c.wrapping_add(8) >> 4);
+                }
+            }
+            *d = sum.min(255).to_le_bytes()[0];
+        }
+        block.fill(0);
+    }
+}
+
+/// Whether the arguments of [`sweep_deltas`] (`samples` 1) or
+/// [`sweep_deltas_4x4`] (`samples` 4) fit each other.
+pub(crate) fn deltas_fit(
+    cells: usize,
+    stride: usize,
+    dst: usize,
+    width: usize,
+    rows: usize,
+    samples: usize,
+) -> bool {
+    let cells_needed = rows
+        .checked_mul(samples)
+        .and_then(|rows| rows.checked_mul(stride));
+    let dst_needed = rows.checked_sub(1).and_then(|r| {
+        r.checked_mul(width)?
+            .checked_add(stride.checked_div(samples)?)
+    });
+    width > 0
+        && width.checked_mul(samples).is_some_and(|n| n <= stride)
+        && stride.is_multiple_of(8)
+        && cells_needed.is_some_and(|n| n <= cells)
+        && dst_needed.is_some_and(|n| n <= dst)
+}

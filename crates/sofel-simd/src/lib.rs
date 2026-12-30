@@ -25,6 +25,11 @@ mod adler_blocks;
     all(target_arch = "x86_64", target_feature = "pclmulqdq")
 ))]
 mod crc_fold;
+#[cfg(any(
+    all(target_arch = "x86_64", target_feature = "sse2"),
+    all(target_arch = "wasm32", target_feature = "simd128")
+))]
+mod delta_rows;
 #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
 mod wasm32;
 #[cfg(target_arch = "x86_64")]
@@ -44,7 +49,8 @@ use x86_64::crc32 as crc32_kernel;
 use aarch64::{
     add_u16_sat as add_u16_sat_kernel, adler32 as adler32_kernel,
     clamp_u16_to_u8_zero as clamp_u16_to_u8_zero_kernel, sweep_cells as sweep_cells_kernel,
-    sweep_cells_4x4 as sweep_cells_4x4_kernel,
+    sweep_cells_4x4 as sweep_cells_4x4_kernel, sweep_deltas as sweep_deltas_kernel,
+    sweep_deltas_4x4 as sweep_deltas_4x4_kernel,
 };
 #[cfg(not(any(
     all(target_arch = "aarch64", target_feature = "neon"),
@@ -59,17 +65,20 @@ use scalar::adler32 as adler32_kernel;
 use scalar::{
     add_u16_sat as add_u16_sat_kernel, clamp_u16_to_u8_zero as clamp_u16_to_u8_zero_kernel,
     sweep_cells as sweep_cells_kernel, sweep_cells_4x4 as sweep_cells_4x4_kernel,
+    sweep_deltas as sweep_deltas_kernel, sweep_deltas_4x4 as sweep_deltas_4x4_kernel,
 };
 #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
 use wasm32::{
     add_u16_sat as add_u16_sat_kernel, adler32 as adler32_kernel,
     clamp_u16_to_u8_zero as clamp_u16_to_u8_zero_kernel, sweep_cells as sweep_cells_kernel,
-    sweep_cells_4x4 as sweep_cells_4x4_kernel,
+    sweep_cells_4x4 as sweep_cells_4x4_kernel, sweep_deltas as sweep_deltas_kernel,
+    sweep_deltas_4x4 as sweep_deltas_4x4_kernel,
 };
 #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
 use x86_64::{
     add_u16_sat as add_u16_sat_kernel, clamp_u16_to_u8_zero as clamp_u16_to_u8_zero_kernel,
     sweep_cells as sweep_cells_kernel, sweep_cells_4x4 as sweep_cells_4x4_kernel,
+    sweep_deltas as sweep_deltas_kernel, sweep_deltas_4x4 as sweep_deltas_4x4_kernel,
 };
 
 /// IEEE CRC-32, as stored in PNG chunks and gzip members: the value of
@@ -120,4 +129,29 @@ pub fn add_u16_sat(dst: &mut [u16], val: u16) {
 /// matching [`scalar::clamp_u16_to_u8_zero`].
 pub fn clamp_u16_to_u8_zero(dst: &mut [u8], src: &mut [u16]) {
     clamp_u16_to_u8_zero_kernel(dst, src);
+}
+
+/// Sweeps the rows of a bitmap, matching [`scalar::sweep_deltas`].
+pub fn sweep_deltas(
+    cells: &mut [i32],
+    stride: usize,
+    dst: &mut [u8],
+    width: usize,
+    rows: usize,
+    fill_nonzero: bool,
+) {
+    sweep_deltas_kernel(cells, stride, dst, width, rows, fill_nonzero);
+}
+
+/// Sweeps the rows of a bitmap with 4x4 samples a pixel, matching
+/// [`scalar::sweep_deltas_4x4`].
+pub fn sweep_deltas_4x4(
+    cells: &mut [i32],
+    stride: usize,
+    dst: &mut [u8],
+    width: usize,
+    rows: usize,
+    fill_nonzero: bool,
+) {
+    sweep_deltas_4x4_kernel(cells, stride, dst, width, rows, fill_nonzero);
 }

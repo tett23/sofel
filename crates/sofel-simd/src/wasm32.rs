@@ -269,3 +269,77 @@ pub(crate) fn clamp_u16_to_u8_zero(dst: &mut [u8], src: &mut [u16]) {
     }
     crate::scalar::clamp_u16_to_u8_zero(dst_rem, src_rem);
 }
+
+/// The coverage of the next 8 samples of a row of differences
+/// ([`crate::delta_rows`]).
+#[inline(always)]
+fn sweep_8_deltas<const FILL_NONZERO: bool>(cells: &mut [i32; 8], value: &mut i32) -> [u8; 8] {
+    use core::arch::wasm32::{
+        i16x8_narrow_i32x4, i16x8_shl, i16x8_shr, i16x8_splat, i32x4_add, i32x4_extract_lane,
+        i32x4_shl, i32x4_shr, i32x4_shuffle, i32x4_splat, u8x16_narrow_i16x8, u64x2_extract_lane,
+        v128, v128_and, v128_load, v128_store, v128_xor,
+    };
+    let zero = i32x4_splat(0);
+    // SAFETY: the target has simd128 (this module is compiled only then);
+    // the loads and the stores cover the 8 cells of the array.
+    let (a, b) = unsafe {
+        let ptr = cells.as_mut_ptr().cast::<v128>();
+        let loaded = (v128_load(ptr), v128_load(ptr.add(1)));
+        v128_store(ptr, zero);
+        v128_store(ptr.add(1), zero);
+        loaded
+    };
+    let a = i32x4_add(a, i32x4_shuffle::<4, 0, 1, 2>(a, zero));
+    let b = i32x4_add(b, i32x4_shuffle::<4, 0, 1, 2>(b, zero));
+    let a = i32x4_add(a, i32x4_shuffle::<4, 5, 0, 1>(a, zero));
+    let b = i32x4_add(b, i32x4_shuffle::<4, 5, 0, 1>(b, zero));
+    let a = i32x4_add(a, i32x4_splat(*value));
+    let b = i32x4_add(b, i32x4_shuffle::<3, 3, 3, 3>(a, a));
+    *value = i32x4_extract_lane::<3>(b);
+    let q = if FILL_NONZERO {
+        // Saturating to 16 bits keeps the sign and all values to 255.
+        let q = i16x8_narrow_i32x4(i32x4_shr(a, 9), i32x4_shr(b, 9));
+        v128_xor(q, i16x8_shr(q, 15))
+    } else {
+        // The low 16 bits, sign-extended, so that narrowing keeps them.
+        let low = |v| i32x4_shr(i32x4_shl(v, 7), 16);
+        let q = i16x8_narrow_i32x4(low(a), low(b));
+        v128_and(
+            v128_xor(q, i16x8_shr(i16x8_shl(q, 7), 15)),
+            i16x8_splat(255),
+        )
+    };
+    u64x2_extract_lane::<0>(u8x16_narrow_i16x8(q, q)).to_le_bytes()
+}
+
+/// [`crate::scalar::sweep_deltas`].
+pub(crate) fn sweep_deltas(
+    cells: &mut [i32],
+    stride: usize,
+    dst: &mut [u8],
+    width: usize,
+    rows: usize,
+    fill_nonzero: bool,
+) {
+    if fill_nonzero {
+        crate::delta_rows::sweep(cells, stride, dst, width, rows, sweep_8_deltas::<true>);
+    } else {
+        crate::delta_rows::sweep(cells, stride, dst, width, rows, sweep_8_deltas::<false>);
+    }
+}
+
+/// [`crate::scalar::sweep_deltas_4x4`].
+pub(crate) fn sweep_deltas_4x4(
+    cells: &mut [i32],
+    stride: usize,
+    dst: &mut [u8],
+    width: usize,
+    rows: usize,
+    fill_nonzero: bool,
+) {
+    if fill_nonzero {
+        crate::delta_rows::sweep_4x4(cells, stride, dst, width, rows, sweep_8_deltas::<true>);
+    } else {
+        crate::delta_rows::sweep_4x4(cells, stride, dst, width, rows, sweep_8_deltas::<false>);
+    }
+}
