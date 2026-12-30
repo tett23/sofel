@@ -1665,6 +1665,25 @@ impl<'font, 'data, 'loc, 'source> Instance<'font, 'data, 'loc, 'source> {
         u32::from(self.font.metrics.advance(glyph, default))
     }
 
+    /// Gives `each` the [`Instance::advance`] of the glyphs in order.
+    #[inline]
+    pub fn advances(&self, glyphs: impl Iterator<Item = u32>, mut each: impl FnMut(u32)) {
+        if self.location.hb_nonzero {
+            for glyph in glyphs {
+                each(self.varied_advance(GlyphId(glyph)));
+            }
+            return;
+        }
+        let default = self.font.hb_units_per_em() / 2;
+        if !self.font.metrics.has_data() {
+            glyphs.for_each(|_| each(u32::from(default)));
+            return;
+        }
+        self.font
+            .metrics
+            .advances(glyphs, default, |a| each(u32::from(a)));
+    }
+
     /// Horizontal advance using a reusable glyf variation work area.
     pub fn advance_with_scratch(&self, glyph: GlyphId, scratch: &mut crate::GlyphScratch) -> u32 {
         self.advance_with_scratch_mode(glyph, scratch, true)

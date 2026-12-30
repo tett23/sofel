@@ -1,6 +1,6 @@
 # ADR 0408: 文字組みで、グリフごとの lookup と規則の控えを持ち、文字の対応の表を行をまたいで残す
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 

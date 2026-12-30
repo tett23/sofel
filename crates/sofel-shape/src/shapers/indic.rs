@@ -458,10 +458,22 @@ fn update_consonant_positions(plan: &ShapePlan<'_>, ip: &IndicPlan, buffer: &mut
     if virama == 0 {
         return;
     }
+    // The answers for the consonants met last, by glyph.
+    let mut known = [None::<(u32, u8)>; 32];
     for i in 0..buffer.len {
         if buffer.soa.shaper_position_at(i) == pos::BASE_C {
             let consonant = buffer.soa.codepoint_at(i);
-            let p = consonant_position_from_face(ip, &plan.layout, consonant, virama, buffer);
+            let p = match known.get_mut((consonant & 31) as usize) {
+                Some(Some((glyph, p))) if *glyph == consonant => *p,
+                slot => {
+                    let p =
+                        consonant_position_from_face(ip, &plan.layout, consonant, virama, buffer);
+                    if let Some(slot) = slot {
+                        *slot = Some((consonant, p));
+                    }
+                    p
+                }
+            };
             buffer.soa.set_shaper_position_at(i, p);
         }
     }

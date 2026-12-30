@@ -49,9 +49,12 @@ fn array(out: &mut String, name: &str, level: &Level) {
     let items = stored(level);
     let per_line = if level.bits == 16 { 12 } else { 16 };
     let width = if level.bits == 16 { 5 } else { 3 };
+    // Clippy asks for a static above 16,384 bytes (`large_const_arrays`).
+    let bytes = items.len() * (level.bits as usize).div_ceil(8);
+    let kind = if bytes > 16_384 { "static" } else { "const" };
     writeln!(
         out,
-        "const {name}: [{}; {}] = [",
+        "{kind} {name}: [{}; {}] = [",
         element(level.bits),
         items.len()
     )

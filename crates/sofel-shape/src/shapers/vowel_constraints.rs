@@ -38,7 +38,18 @@ pub(crate) fn preprocess_vowel_constraints(buffer: &mut Buffer) {
     let Some(script) = buffer.script.map(|s| s.tag()) else {
         return;
     };
-    if !VOWEL_CONSTRAINTS.iter().any(|(s, _)| *s == script) {
+    let Some((_, sequences)) = VOWEL_CONSTRAINTS.iter().find(|(s, _)| *s == script) else {
+        return;
+    };
+    // Most text has none of the sequences and stays as it is.
+    let bit = |c: u32| 1u64 << (c & 63);
+    let firsts = sequences.iter().fold(0u64, |bits, s| bits | bit(s[0]));
+    let text = buffer.soa.codepoints.get(..buffer.len).unwrap_or_default();
+    if !text
+        .iter()
+        .enumerate()
+        .any(|(i, &c)| firsts & bit(c) != 0 && vowel_constraint_match(script, text, i).is_some())
+    {
         return;
     }
     // The items at and after `idx` are not written while the loop runs,
