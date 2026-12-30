@@ -70,6 +70,9 @@ jobs:
       # docs/adr/0003, docs/adr/0008
       - name: Check crate dependencies
         run: sh scripts/check-deps.sh
+      # docs/adr/0262
+      - name: Check the third-party notices
+        run: sh scripts/check-notices.sh
       # docs/adr/0008, docs/adr/0079, docs/adr/0178
       - name: Install adr-guard for protection regression tests
         shell: bash
