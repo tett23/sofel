@@ -1,6 +1,6 @@
 # ADR 0423: 自動ヒントの輪郭走査と座標変換の重複を省く
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
