@@ -1,6 +1,6 @@
 # ADR 0425: 規則マスクのコピー削減と連鎖文脈規則メタデータの保持
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
