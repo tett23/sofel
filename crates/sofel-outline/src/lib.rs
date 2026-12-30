@@ -90,7 +90,8 @@ mod stroke_line;
 mod stroke_trig;
 mod tt_hint;
 mod tt_policy;
-#[allow(unsafe_code)] // Owns atomically published size preparations (root ADR 0144) and keyed native glyph slot caches (root ADR 0422).
+#[allow(unsafe_code)]
+// Owns atomically published size preparations (root ADR 0144) and keyed native glyph slot caches (root ADR 0422).
 mod tt_prepared;
 mod type1_cid;
 pub use autofit::{
