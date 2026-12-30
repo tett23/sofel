@@ -407,6 +407,42 @@ impl<'a> ChainRule<'a> {
             lookups: LookupRecords::new(lookups),
         })
     }
+
+    /// Reconstructs a [`ChainRule`] from previously validated section lengths
+    /// (`backtrack`, `input`, `lookahead`, `lookups`) and value `width`.
+    /// Returns `None` if `data` is shorter than the computed rule size.
+    #[inline]
+    pub fn from_raw_counts(
+        data: &'a [u8],
+        width: usize,
+        bt_len: usize,
+        in_len: usize,
+        la_len: usize,
+        rec_len: usize,
+    ) -> Option<ChainRule<'a>> {
+        if !matches!(width, 2 | 3) {
+            return None;
+        }
+        let bt_bytes = bt_len.checked_mul(width)?;
+        let in_bytes = in_len.checked_mul(width)?;
+        let la_bytes = la_len.checked_mul(width)?;
+        let rec_bytes = rec_len.checked_mul(4)?;
+        let bt_off = 2usize;
+        let bt_end = bt_off.checked_add(bt_bytes)?;
+        let in_off = bt_end.checked_add(2)?;
+        let in_end = in_off.checked_add(in_bytes)?;
+        let la_off = in_end.checked_add(2)?;
+        let la_end = la_off.checked_add(la_bytes)?;
+        let rec_off = la_end.checked_add(2)?;
+        let rec_end = rec_off.checked_add(rec_bytes)?;
+        let slice = data.get(..rec_end)?;
+        Some(ChainRule {
+            backtrack: GlyphArray::new(slice.get(bt_off..bt_end)?, width),
+            input: GlyphArray::new(slice.get(in_off..in_end)?, width),
+            lookahead: GlyphArray::new(slice.get(la_off..la_end)?, width),
+            lookups: LookupRecords::new(slice.get(rec_off..rec_end)?),
+        })
+    }
 }
 
 /// A sequence context subtable (`GSUB` type 5, `GPOS` type 7).
@@ -692,5 +728,126 @@ impl<'a> ChainedSequenceContext<'a> {
             }
             _ => Err(ReadError::UnknownFormat(format)),
         }
+    }
+}
+
+#[cfg(test)]
+#[allow(
+    clippy::arithmetic_side_effects,
+    clippy::cast_possible_truncation,
+    clippy::indexing_slicing,
+    clippy::unwrap_used
+)]
+mod tests {
+    use super::*;
+    extern crate alloc;
+    use alloc::vec;
+    use alloc::vec::Vec;
+
+    type ChainRuleCase<'a> = (
+        &'a [u32],
+        &'a [u32],
+        &'a [u32],
+        &'a [(u16, u16)],
+        usize,
+        bool,
+    );
+
+    fn build_chain_rule(
+        bt: &[u32],
+        inp_after_first: &[u32],
+        la: &[u32],
+        lookups: &[(u16, u16)],
+        width: usize,
+        input_zero: bool,
+    ) -> Vec<u8> {
+        let mut out = Vec::new();
+        let push_val = |out: &mut Vec<u8>, v: u32| {
+            if width == 2 {
+                out.extend_from_slice(&(v as u16).to_be_bytes());
+            } else {
+                let b = v.to_be_bytes();
+                out.extend_from_slice(&b[1..4]);
+            }
+        };
+        out.extend_from_slice(&(bt.len() as u16).to_be_bytes());
+        for &v in bt {
+            push_val(&mut out, v);
+        }
+        let in_count = if input_zero {
+            0u16
+        } else {
+            (inp_after_first.len() + 1) as u16
+        };
+        out.extend_from_slice(&in_count.to_be_bytes());
+        for &v in inp_after_first {
+            push_val(&mut out, v);
+        }
+        out.extend_from_slice(&(la.len() as u16).to_be_bytes());
+        for &v in la {
+            push_val(&mut out, v);
+        }
+        out.extend_from_slice(&(lookups.len() as u16).to_be_bytes());
+        for &(seq, lid) in lookups {
+            out.extend_from_slice(&seq.to_be_bytes());
+            out.extend_from_slice(&lid.to_be_bytes());
+        }
+        out
+    }
+
+    #[test]
+    fn adr0425_i1_chain_rule_from_raw_counts_matches_new() {
+        let cases: &[ChainRuleCase<'_>] = &[
+            (&[], &[], &[], &[], 2, false),
+            (&[], &[], &[], &[], 2, true),
+            (&[3], &[6], &[7], &[(0, 1)], 2, false),
+            (&[3, 4], &[6, 7, 8], &[9, 10], &[(0, 2), (1, 5)], 2, false),
+            (
+                &[0x1_0003],
+                &[0x1_0006],
+                &[0x1_0009, 0x1_000a],
+                &[(0, 3)],
+                3,
+                false,
+            ),
+            (&[], &[], &[], &[], 3, false),
+        ];
+        for &(bt, inp, la, recs, width, input_zero) in cases {
+            let mut raw = build_chain_rule(bt, inp, la, recs, width, input_zero);
+            raw.extend_from_slice(&[0xAA, 0xBB, 0xCC]); // trailing bytes in table
+            let parsed = ChainRule::new(&raw, width).unwrap();
+            let packed = ChainRule::from_raw_counts(
+                &raw,
+                width,
+                parsed.backtrack.len(),
+                parsed.input.len(),
+                parsed.lookahead.len(),
+                parsed.lookups.len(),
+            )
+            .unwrap();
+            assert_eq!(packed.backtrack.data(), parsed.backtrack.data());
+            assert_eq!(packed.input.data(), parsed.input.data());
+            assert_eq!(packed.lookahead.data(), parsed.lookahead.data());
+            assert_eq!(packed.lookups.data(), parsed.lookups.data());
+
+            // Truncated slice returns None.
+            let truncated = &raw[..raw.len() - 4];
+            assert!(
+                ChainRule::from_raw_counts(
+                    truncated,
+                    width,
+                    parsed.backtrack.len(),
+                    parsed.input.len(),
+                    parsed.lookahead.len(),
+                    parsed.lookups.len(),
+                )
+                .is_none()
+            );
+        }
+        // Empty slice fails.
+        assert!(ChainRule::from_raw_counts(&[], 2, 0, 0, 0, 0).is_none());
+        // Invalid width or overflow fails.
+        let zeros = vec![0u8; 8];
+        assert!(ChainRule::from_raw_counts(&zeros, 2, usize::MAX, 0, 0, 0).is_none());
     }
 }

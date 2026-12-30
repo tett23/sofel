@@ -186,7 +186,7 @@ pub(crate) mod scratch {
 }
 
 /// `IS_LIG_BASE` of `lig_props`.
-const IS_LIG_BASE: u8 = 0x10;
+pub(crate) const IS_LIG_BASE: u8 = 0x10;
 
 /// An item of the working buffer: a character, later a glyph, with the
 /// per-item state of the shaping steps (HarfBuzz's `hb_glyph_info_t`
@@ -943,6 +943,11 @@ impl SoaColumns {
         (gp & gprops::LIGATED != 0) && (gp & gprops::MULTIPLIED == 0)
     }
 
+    #[inline(always)]
+    pub(crate) fn lig_props_at(&self, i: usize) -> u8 {
+        self.cold.get(i).map_or(0, |c| c.lig_props)
+    }
+
     #[inline]
     pub(crate) fn lig_id_at(&self, i: usize) -> u8 {
         self.cold.get(i).map_or(0, |c| c.lig_props >> 5)
@@ -1216,6 +1221,24 @@ pub(crate) struct LazyLookupEntry {
     pub(crate) sub_len: u32,
 }
 
+pub(crate) const RULE_META_UNSET: u32 = 0;
+pub(crate) const RULE_META_GLYPHS: u32 = 1;
+pub(crate) const RULE_META_COVERAGES: u32 = 2;
+pub(crate) const RULE_META_CLASSES_BASE: u32 = 3;
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct RuleClassMeta {
+    pub(crate) bt_off: u32,
+    pub(crate) bt_len: u32,
+    pub(crate) in_off: u32,
+    pub(crate) in_len: u32,
+    pub(crate) la_off: u32,
+    pub(crate) la_len: u32,
+    pub(crate) bt_cd_idx: Option<u16>,
+    pub(crate) in_cd_idx: Option<u16>,
+    pub(crate) la_cd_idx: Option<u16>,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct LazySubtableCache {
     pub(crate) digest: Digest,
@@ -1228,6 +1251,7 @@ pub(crate) struct LazySubtableCache {
     pub(crate) context_id: Option<context_index::ContextSubtableId>,
     pub(crate) context_records_off: u32,
     pub(crate) context_records_len: u32,
+    pub(crate) rule_meta: u32,
 }
 
 #[derive(Clone, Debug)]
@@ -1266,6 +1290,114 @@ mod cache_discard_counter {
     pub(super) fn get() -> usize {
         DISCARDS.with(Cell::get)
     }
+}
+
+#[inline(always)]
+pub(crate) fn context_covers_in(
+    entries: &[LazyCoverageEntry],
+    slot: u32,
+    glyph: GlyphId,
+    gsub_bytes: Option<&[u8]>,
+    gpos_bytes: Option<&[u8]>,
+) -> bool {
+    let Some(entry) = entries.get(slot as usize) else {
+        return false;
+    };
+    match entry {
+        LazyCoverageEntry::Empty => false,
+        LazyCoverageEntry::Bits(bits) => bits.has(glyph),
+        LazyCoverageEntry::TableSlice {
+            table_kind,
+            offset,
+            len,
+        } => {
+            let bytes = if *table_kind == 0 {
+                gsub_bytes
+            } else {
+                gpos_bytes
+            };
+            bytes
+                .and_then(|b| {
+                    b.get(*offset as usize..(*offset as usize).saturating_add(*len as usize))
+                })
+                .and_then(|s| sofel_font::read::layout::Coverage::new(s).ok())
+                .is_some_and(|cov| cov.get(glyph).is_some())
+        }
+    }
+}
+
+#[inline(always)]
+fn context_subtable_in(
+    subtables: &[context_index::ContextSubtable],
+    id: context_index::ContextSubtableId,
+) -> Option<context_index::ContextSubtable> {
+    let index = usize::try_from(id.0.get()).ok()?.checked_sub(1)?;
+    subtables.get(index).copied()
+}
+
+#[inline(always)]
+fn context_slice_in(slots: &[u32], start: u32, len: u32) -> Option<&[u32]> {
+    let start = usize::try_from(start).ok()?;
+    let len = usize::try_from(len).ok()?;
+    let end = start.checked_add(len)?;
+    slots.get(start..end)
+}
+
+#[inline(always)]
+pub(crate) fn context_sequence_in<'a>(
+    subtables: &[context_index::ContextSubtable],
+    slots: &'a [u32],
+    id: context_index::ContextSubtableId,
+) -> Option<&'a [u32]> {
+    let context_index::ContextSubtable::Sequence { start, len } =
+        context_subtable_in(subtables, id)?
+    else {
+        return None;
+    };
+    context_slice_in(slots, start, len)
+}
+
+#[inline(always)]
+pub(crate) fn context_chained_in<'a>(
+    subtables: &[context_index::ContextSubtable],
+    slots: &'a [u32],
+    id: context_index::ContextSubtableId,
+) -> Option<(&'a [u32], &'a [u32], &'a [u32])> {
+    let context_index::ContextSubtable::Chained {
+        start,
+        bt_len,
+        in_len,
+        la_len,
+    } = context_subtable_in(subtables, id)?
+    else {
+        return None;
+    };
+    let bt = context_slice_in(slots, start, bt_len)?;
+    let in_start = start.checked_add(bt_len)?;
+    let in_slots = context_slice_in(slots, in_start, in_len)?;
+    let la_start = in_start.checked_add(in_len)?;
+    let la = context_slice_in(slots, la_start, la_len)?;
+    Some((bt, in_slots, la))
+}
+
+#[inline(always)]
+pub(crate) fn context_reverse_chain_in<'a>(
+    subtables: &[context_index::ContextSubtable],
+    slots: &'a [u32],
+    id: context_index::ContextSubtableId,
+) -> Option<(&'a [u32], &'a [u32])> {
+    let context_index::ContextSubtable::ReverseChain {
+        start,
+        bt_len,
+        la_len,
+    } = context_subtable_in(subtables, id)?
+    else {
+        return None;
+    };
+    let bt = context_slice_in(slots, start, bt_len)?;
+    let la_start = start.checked_add(bt_len)?;
+    let la = context_slice_in(slots, la_start, la_len)?;
+    Some((bt, la))
 }
 
 /// Buffer-owned, lifetime-free cache for lazily built lookup digests, `PairIndex`,
@@ -1316,6 +1448,7 @@ pub(crate) struct LazyLayoutCache {
     pub(crate) class_cache: Option<Box<ClassCache>>,
     pub(crate) class_defs: Vec<((usize, usize), Option<ClassValues>)>,
     pub(crate) class_def_budget: usize,
+    pub(crate) rule_class_metas: Vec<RuleClassMeta>,
 }
 
 impl Default for LazyLayoutCache {
@@ -1363,6 +1496,7 @@ impl LazyLayoutCache {
             class_cache: None,
             class_defs: Vec::new(),
             class_def_budget: LAZY_CLASS_BUDGET,
+            rule_class_metas: Vec::new(),
         }
     }
 
@@ -1537,6 +1671,7 @@ impl LazyLayoutCache {
         self.chain_failed.clear();
         self.class_defs.clear();
         self.class_def_budget = LAZY_CLASS_BUDGET;
+        self.rule_class_metas.clear();
         if let Some(cc) = self.class_cache.as_deref_mut() {
             cc.clear();
         }
@@ -1619,56 +1754,12 @@ impl LazyLayoutCache {
         gsub_bytes: Option<&[u8]>,
         gpos_bytes: Option<&[u8]>,
     ) -> bool {
-        let Some(entry) = self.context_entries.get(slot as usize) else {
-            return false;
-        };
-        match entry {
-            LazyCoverageEntry::Empty => false,
-            LazyCoverageEntry::Bits(bits) => bits.has(glyph),
-            LazyCoverageEntry::TableSlice {
-                table_kind,
-                offset,
-                len,
-            } => {
-                let bytes = if *table_kind == 0 {
-                    gsub_bytes
-                } else {
-                    gpos_bytes
-                };
-                bytes
-                    .and_then(|b| {
-                        b.get(*offset as usize..(*offset as usize).saturating_add(*len as usize))
-                    })
-                    .and_then(|s| sofel_font::read::layout::Coverage::new(s).ok())
-                    .is_some_and(|cov| cov.get(glyph).is_some())
-            }
-        }
-    }
-
-    #[inline(always)]
-    fn context_subtable(
-        &self,
-        id: context_index::ContextSubtableId,
-    ) -> Option<context_index::ContextSubtable> {
-        let index = usize::try_from(id.0.get()).ok()?.checked_sub(1)?;
-        self.context_subtables.get(index).copied()
-    }
-
-    #[inline(always)]
-    fn context_slice(&self, start: u32, len: u32) -> Option<&[u32]> {
-        let start = usize::try_from(start).ok()?;
-        let len = usize::try_from(len).ok()?;
-        let end = start.checked_add(len)?;
-        self.context_slots.get(start..end)
+        context_covers_in(&self.context_entries, slot, glyph, gsub_bytes, gpos_bytes)
     }
 
     #[inline(always)]
     pub(crate) fn context_sequence(&self, id: context_index::ContextSubtableId) -> Option<&[u32]> {
-        let context_index::ContextSubtable::Sequence { start, len } = self.context_subtable(id)?
-        else {
-            return None;
-        };
-        self.context_slice(start, len)
+        context_sequence_in(&self.context_subtables, &self.context_slots, id)
     }
 
     #[inline(always)]
@@ -1676,21 +1767,7 @@ impl LazyLayoutCache {
         &self,
         id: context_index::ContextSubtableId,
     ) -> Option<(&[u32], &[u32], &[u32])> {
-        let context_index::ContextSubtable::Chained {
-            start,
-            bt_len,
-            in_len,
-            la_len,
-        } = self.context_subtable(id)?
-        else {
-            return None;
-        };
-        let bt = self.context_slice(start, bt_len)?;
-        let in_start = start.checked_add(bt_len)?;
-        let in_slots = self.context_slice(in_start, in_len)?;
-        let la_start = in_start.checked_add(in_len)?;
-        let la = self.context_slice(la_start, la_len)?;
-        Some((bt, in_slots, la))
+        context_chained_in(&self.context_subtables, &self.context_slots, id)
     }
 
     #[inline(always)]
@@ -1698,18 +1775,7 @@ impl LazyLayoutCache {
         &self,
         id: context_index::ContextSubtableId,
     ) -> Option<(&[u32], &[u32])> {
-        let context_index::ContextSubtable::ReverseChain {
-            start,
-            bt_len,
-            la_len,
-        } = self.context_subtable(id)?
-        else {
-            return None;
-        };
-        let bt = self.context_slice(start, bt_len)?;
-        let la_start = start.checked_add(bt_len)?;
-        let la = self.context_slice(la_start, la_len)?;
-        Some((bt, la))
+        context_reverse_chain_in(&self.context_subtables, &self.context_slots, id)
     }
 
     pub(crate) fn push_coverage_array(

@@ -757,45 +757,13 @@ impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
             &self.buffer.soa
         };
         if it.lookup_props == 0 && !has_di {
-            if it.idx == 0 {
-                return Err(0);
-            }
-            let prev = it.idx.wrapping_sub(1);
-            it.idx = prev;
-            let mask = out_soa.masks.get(prev).copied().unwrap_or(0);
-            if mask & it.mask == 0 {
-                return Err(prev.max(1).wrapping_sub(1));
-            }
-            let syl = out_soa.syllables.get(prev).copied().unwrap_or(0);
-            if it.per_syllable && it.syllable != 0 && it.syllable != syl {
-                return Err(prev.max(1).wrapping_sub(1));
-            }
-            let cp = out_soa.codepoints.get(prev).copied().unwrap_or(0);
-            let matched = match it.matcher {
-                None => true,
-                Some(MatchFn::ChainedClass(values, class, cd_idx)) => {
-                    let cls = chained_class_lookup(
-                        self.buffer.lazy_cache.as_deref_mut(),
-                        cd_idx,
-                        &class,
-                        cp,
-                    );
-                    values.get(it.data_pos) == Some(cls)
-                }
-                Some(f) => f.matches_codepoint(
-                    cp,
-                    it.data_pos,
-                    self.buffer.lazy_cache.as_deref(),
-                    self.plan.layout.gsub.raw_bytes,
-                    self.plan.layout.gpos.raw_bytes,
-                ),
-            };
-            if matched {
-                it.data_pos = it.data_pos.wrapping_add(1);
-                return Ok(());
-            } else {
-                return Err(prev.max(1).wrapping_sub(1));
-            }
+            return iter_prev_fast_props0(
+                it,
+                out_soa,
+                self.buffer.lazy_cache.as_deref_mut(),
+                self.plan.layout.gsub.raw_bytes,
+                self.plan.layout.gpos.raw_bytes,
+            );
         }
         let props = it.lookup_props;
         while it.idx > 0 {
@@ -1033,6 +1001,50 @@ fn iter_next_fast_props0(
 }
 
 #[inline]
+fn iter_prev_fast_props0(
+    it: &mut Iter<'_>,
+    out_soa: &SoaColumns,
+    lazy_cache: Option<&mut LazyLayoutCache>,
+    gsub_bytes: Option<&[u8]>,
+    gpos_bytes: Option<&[u8]>,
+) -> Result<(), usize> {
+    if it.idx == 0 {
+        return Err(0);
+    }
+    let prev = it.idx.wrapping_sub(1);
+    it.idx = prev;
+    let mask = out_soa.masks.get(prev).copied().unwrap_or(0);
+    if mask & it.mask == 0 {
+        return Err(prev.max(1).wrapping_sub(1));
+    }
+    let syl = out_soa.syllables.get(prev).copied().unwrap_or(0);
+    if it.per_syllable && it.syllable != 0 && it.syllable != syl {
+        return Err(prev.max(1).wrapping_sub(1));
+    }
+    let cp = out_soa.codepoints.get(prev).copied().unwrap_or(0);
+    let matched = match it.matcher {
+        None => true,
+        Some(MatchFn::ChainedClass(values, class, cd_idx)) => {
+            let cls = chained_class_lookup(lazy_cache, cd_idx, &class, cp);
+            values.get(it.data_pos) == Some(cls)
+        }
+        Some(f) => f.matches_codepoint(
+            cp,
+            it.data_pos,
+            lazy_cache.as_deref(),
+            gsub_bytes,
+            gpos_bytes,
+        ),
+    };
+    if matched {
+        it.data_pos = it.data_pos.wrapping_add(1);
+        Ok(())
+    } else {
+        Err(prev.max(1).wrapping_sub(1))
+    }
+}
+
+#[inline]
 fn iter_next_slow(
     it: &mut Iter<'_>,
     plan: &ShapePlan<'_>,
@@ -1164,6 +1176,7 @@ fn build_lazy_gsub_entry<'a>(
             context_id: None,
             context_records_off: 0,
             context_records_len: 0,
+            rule_meta: crate::buffer::RULE_META_UNSET,
         });
         sub_count = sub_count.saturating_add(1);
     }
@@ -1235,6 +1248,7 @@ fn build_lazy_gpos_entry<'a>(plan: &ShapePlan<'a>, lc: &mut LazyLayoutCache, ind
             context_id: None,
             context_records_off: 0,
             context_records_len: 0,
+            rule_meta: crate::buffer::RULE_META_UNSET,
         });
         sub_count = sub_count.saturating_add(1);
     }
@@ -1321,12 +1335,19 @@ fn ensure_lazy_lookup_accel<'l, 'a>(
                 ),
                 _ => (None, (0, 0)),
             };
+            let rule_meta = match &table {
+                SubstSubtable::Context(s) => rule_meta_for_context(lc, raw_bytes, s),
+                SubstSubtable::ChainContext(s) => rule_meta_for_chain(lc, raw_bytes, s),
+                SubstSubtable::ReverseChainSingle { .. } => crate::buffer::RULE_META_COVERAGES,
+                _ => crate::buffer::RULE_META_GLYPHS,
+            };
             digest_second.union(&d2);
             if let Some(slot) = lc.subtables.get_mut(sub_idx) {
                 slot.digest_second = d2;
                 slot.context_id = context_id;
                 slot.context_records_off = recs_off;
                 slot.context_records_len = recs_len;
+                slot.rule_meta = rule_meta;
             }
         }
         if let Some(Some(slot)) = lc.gsub.get_mut(index) {
@@ -1402,6 +1423,11 @@ fn ensure_lazy_lookup_accel<'l, 'a>(
                 ),
                 _ => (None, (0, 0)),
             };
+            let rule_meta = match &table {
+                PosSubtable::Context(s) => rule_meta_for_context(lc, raw_bytes, s),
+                PosSubtable::ChainContext(s) => rule_meta_for_chain(lc, raw_bytes, s),
+                _ => crate::buffer::RULE_META_GLYPHS,
+            };
             digest_second.union(&d2);
             if let Some(slot) = lc.subtables.get_mut(sub_idx) {
                 slot.digest_second = d2;
@@ -1410,6 +1436,7 @@ fn ensure_lazy_lookup_accel<'l, 'a>(
                 slot.context_id = context_id;
                 slot.context_records_off = recs_off;
                 slot.context_records_len = recs_len;
+                slot.rule_meta = rule_meta;
             }
         }
         if let Some(Some(slot)) = lc.gpos.get_mut(index) {
@@ -1656,15 +1683,89 @@ fn on_side<const DEEP: bool>(
     [Some(first), second]
 }
 
+fn push_rule_class_meta(
+    lc: &mut LazyLayoutCache,
+    raw_bytes: Option<&[u8]>,
+    bt: &ClassDef<'_>,
+    inp: &ClassDef<'_>,
+    la: &ClassDef<'_>,
+) -> u32 {
+    if raw_bytes.is_none() {
+        return crate::buffer::RULE_META_UNSET;
+    }
+    let (bt_off, bt_len) = slice_off_len(raw_bytes, bt.data());
+    let (in_off, in_len) = slice_off_len(raw_bytes, inp.data());
+    let (la_off, la_len) = slice_off_len(raw_bytes, la.data());
+    let bt_cd_idx = lc.ensure_class_def(bt);
+    let in_cd_idx = lc.ensure_class_def(inp);
+    let la_cd_idx = lc.ensure_class_def(la);
+    let idx = lc.rule_class_metas.len();
+    let Some(tag) = idx
+        .checked_add(crate::buffer::RULE_META_CLASSES_BASE as usize)
+        .and_then(|v| u32::try_from(v).ok())
+    else {
+        return crate::buffer::RULE_META_UNSET;
+    };
+    lc.rule_class_metas.push(crate::buffer::RuleClassMeta {
+        bt_off,
+        bt_len,
+        in_off,
+        in_len,
+        la_off,
+        la_len,
+        bt_cd_idx,
+        in_cd_idx,
+        la_cd_idx,
+    });
+    tag
+}
+
+fn rule_meta_for_context(
+    lc: &mut LazyLayoutCache,
+    raw_bytes: Option<&[u8]>,
+    s: &SequenceContext<'_>,
+) -> u32 {
+    match s {
+        SequenceContext::Glyphs { .. } => crate::buffer::RULE_META_GLYPHS,
+        SequenceContext::Classes { class_def, .. } => {
+            push_rule_class_meta(lc, raw_bytes, class_def, class_def, class_def)
+        }
+        SequenceContext::Coverages { .. } => crate::buffer::RULE_META_COVERAGES,
+    }
+}
+
+fn rule_meta_for_chain(
+    lc: &mut LazyLayoutCache,
+    raw_bytes: Option<&[u8]>,
+    s: &ChainedSequenceContext<'_>,
+) -> u32 {
+    match s {
+        ChainedSequenceContext::Glyphs { .. } => crate::buffer::RULE_META_GLYPHS,
+        ChainedSequenceContext::Classes {
+            backtrack_class_def,
+            input_class_def,
+            lookahead_class_def,
+            ..
+        } => push_rule_class_meta(
+            lc,
+            raw_bytes,
+            backtrack_class_def,
+            input_class_def,
+            lookahead_class_def,
+        ),
+        ChainedSequenceContext::Coverages { .. } => crate::buffer::RULE_META_COVERAGES,
+    }
+}
+
 /// Subtable `pos` of a lookup as [`rules`] reads it.
-fn rules_subtable<'a>(
+fn rules_subtable_from_slice<'a>(
     plan: &ShapePlan<'a>,
-    lc: &LazyLayoutCache,
+    subtables: &[LazySubtableCache],
     table: usize,
     sub_start: usize,
     pos: u32,
 ) -> Option<Subtable<'a>> {
-    let sub = lc.subtables.get(sub_start.wrapping_add(pos as usize))?;
+    let sub = subtables.get(sub_start.wrapping_add(pos as usize))?;
     let meta = LazySubMeta::from_cache(sub);
     if table == GSUB {
         let slice = meta.raw_slice(plan.layout.gsub.raw_bytes)?;
@@ -1689,6 +1790,96 @@ fn rules_subtable<'a>(
     }
 }
 
+/// Subtable `pos` of a lookup as [`rules`] reads it.
+fn rules_subtable<'a>(
+    plan: &ShapePlan<'a>,
+    lc: &LazyLayoutCache,
+    table: usize,
+    sub_start: usize,
+    pos: u32,
+) -> Option<Subtable<'a>> {
+    rules_subtable_from_slice(plan, &lc.subtables, table, sub_start, pos)
+}
+
+#[inline]
+fn class_def_from_slice<'a>(raw_bytes: Option<&'a [u8]>, off: u32, len: u32) -> ClassDef<'a> {
+    if len == 0 {
+        return ClassDef::empty();
+    }
+    match raw_bytes
+        .and_then(|b| b.get(off as usize..(off as usize).wrapping_add(len as usize)))
+        .and_then(|s| ClassDef::new(s).ok())
+    {
+        Some(cd) => cd,
+        None => ClassDef::empty(),
+    }
+}
+
+#[inline]
+fn class_of_meta(
+    raw_bytes: Option<&[u8]>,
+    class_defs: &[((usize, usize), Option<super::pair_index::ClassValues>)],
+    cd_idx: Option<u16>,
+    off: u32,
+    len: u32,
+    glyph: GlyphId,
+) -> u32 {
+    if let Some(idx) = cd_idx
+        && let Some(cv) = class_defs.get(idx as usize).and_then(|(_, v)| v.as_ref())
+    {
+        return cv.get(glyph);
+    }
+    class_def_from_slice(raw_bytes, off, len).get(glyph)
+}
+
+fn whole_covers_by_context_id(
+    subtables: &[super::context_index::ContextSubtable],
+    slots: &[u32],
+    entries: &[crate::buffer::LazyCoverageEntry],
+    gsub_bytes: Option<&[u8]>,
+    gpos_bytes: Option<&[u8]>,
+    id: super::context_index::ContextSubtableId,
+    side: Side,
+) -> Option<bool> {
+    let check_slot = |arr: &[u32], at: usize, glyph: Option<GlyphId>| -> Option<bool> {
+        if at >= arr.len() {
+            return Some(true);
+        }
+        let Some(g) = glyph else {
+            return Some(false);
+        };
+        let slot = *arr.get(at)?;
+        Some(crate::buffer::context_covers_in(
+            entries, slot, g, gsub_bytes, gpos_bytes,
+        ))
+    };
+    if let Some(seq) = crate::buffer::context_sequence_in(subtables, slots, id) {
+        return match side {
+            Side::Next(depth, g) => check_slot(seq, usize::from(depth).wrapping_add(1), g),
+            Side::Prev(..) => None,
+        };
+    }
+    if let Some((bt, inp, la)) = crate::buffer::context_chained_in(subtables, slots, id) {
+        return match side {
+            Side::Prev(depth, g) => check_slot(bt, usize::from(depth), g),
+            Side::Next(depth, g) => {
+                let at = usize::from(depth).wrapping_add(1);
+                match at.checked_sub(inp.len()) {
+                    Some(past) => check_slot(la, past, g),
+                    None => check_slot(inp, at, g),
+                }
+            }
+        };
+    }
+    if let Some((bt, la)) = crate::buffer::context_reverse_chain_in(subtables, slots, id) {
+        return match side {
+            Side::Prev(depth, g) => check_slot(bt, usize::from(depth), g),
+            Side::Next(depth, g) => check_slot(la, usize::from(depth), g),
+        };
+    }
+    None
+}
+
 /// Lists the rules of a lookup at `glyph`.
 #[cold]
 #[inline(never)]
@@ -1707,22 +1898,20 @@ fn add_rules(
         plan.layout.gpos.raw_bytes
     }?;
     let (at, len) = candidates(plan, lc, table, index, (sub_start, sub_len), glyph)?;
-    let mut rules = core::mem::take(&mut lc.rules);
-    let list = {
-        let lc = &*lc;
-        let subtables = (at..at.wrapping_add(len)).filter_map(|i| {
-            let one = lc.candidates.get(i)?;
-            let s = match one.kind {
-                CandidateKind::Single => Subtable::Single(one.value),
-                CandidateKind::Other => rules_subtable(plan, lc, table, sub_start, one.subtable)
-                    .unwrap_or(Subtable::Other),
-            };
-            Some((one.subtable, one.value, s))
-        });
-        rules.add(key, GlyphId(glyph), bytes, subtables)
-    };
-    lc.rules = rules;
-    list
+    let candidates = &lc.candidates;
+    let subtables_cache = &lc.subtables;
+    let subtables = (at..at.wrapping_add(len)).filter_map(|i| {
+        let one = candidates.get(i)?;
+        let s = match one.kind {
+            CandidateKind::Single => Subtable::Single(one.value),
+            CandidateKind::Other => {
+                rules_subtable_from_slice(plan, subtables_cache, table, sub_start, one.subtable)
+                    .unwrap_or(Subtable::Other)
+            }
+        };
+        Some((one.subtable, one.value, s))
+    });
+    lc.rules.add(key, GlyphId(glyph), bytes, subtables)
 }
 
 /// Finds which rules of `list` a neighbour leaves.
@@ -1736,20 +1925,92 @@ fn add_rules_mask(
     list: rules::List,
     side: Side,
 ) -> Option<rules::Mask> {
+    let gsub_bytes = plan.layout.gsub.raw_bytes;
+    let gpos_bytes = plan.layout.gpos.raw_bytes;
     let bytes = if table == GSUB {
-        plan.layout.gsub.raw_bytes
+        gsub_bytes
     } else {
-        plan.layout.gpos.raw_bytes
+        gpos_bytes
     }?;
-    let mut rules = core::mem::take(&mut lc.rules);
-    let mask = {
-        let lc = &*lc;
-        rules.add_mask(list, side, bytes, |pos| {
-            rules_subtable(plan, lc, table, sub_start, pos)
-        })
+    let rules = &mut lc.rules;
+    let subtables = &lc.subtables;
+    let rule_class_metas = &lc.rule_class_metas;
+    let class_defs = &lc.class_defs;
+    let context_subtables = &lc.context_subtables;
+    let context_slots = &lc.context_slots;
+    let context_entries = &lc.context_entries;
+    let neighbour = |pos: u16, side: Side| -> Option<(Option<u32>, Option<u32>)> {
+        let sub = subtables.get(sub_start.wrapping_add(usize::from(pos)))?;
+        let rm = sub.rule_meta;
+        if rm == crate::buffer::RULE_META_GLYPHS {
+            let (Side::Prev(_, glyph) | Side::Next(_, glyph)) = side;
+            let id = glyph.map(|g| g.0);
+            return Some((id, id));
+        }
+        if let Some(meta_idx) = rm.checked_sub(crate::buffer::RULE_META_CLASSES_BASE)
+            && let Some(meta) = rule_class_metas.get(meta_idx as usize)
+        {
+            let (Side::Prev(_, glyph) | Side::Next(_, glyph)) = side;
+            let Some(g) = glyph else {
+                return Some((None, None));
+            };
+            return match side {
+                Side::Prev(..) => {
+                    let cls = class_of_meta(
+                        Some(bytes),
+                        class_defs,
+                        meta.bt_cd_idx,
+                        meta.bt_off,
+                        meta.bt_len,
+                        g,
+                    );
+                    Some((Some(cls), None))
+                }
+                Side::Next(..) => {
+                    let in_cls = class_of_meta(
+                        Some(bytes),
+                        class_defs,
+                        meta.in_cd_idx,
+                        meta.in_off,
+                        meta.in_len,
+                        g,
+                    );
+                    let la_cls = if meta.la_cd_idx.is_some() && meta.la_cd_idx == meta.in_cd_idx {
+                        in_cls
+                    } else {
+                        class_of_meta(
+                            Some(bytes),
+                            class_defs,
+                            meta.la_cd_idx,
+                            meta.la_off,
+                            meta.la_len,
+                            g,
+                        )
+                    };
+                    Some((Some(in_cls), Some(la_cls)))
+                }
+            };
+        }
+        rules_subtable_from_slice(plan, subtables, table, sub_start, u32::from(pos))
+            .map(|s| rules::Asks::ids_from_subtable(&s, side))
     };
-    lc.rules = rules;
-    mask
+    let whole = |pos: u16, side: Side| -> Option<bool> {
+        let sub = subtables.get(sub_start.wrapping_add(usize::from(pos)))?;
+        if let Some(id) = sub.context_id {
+            return whole_covers_by_context_id(
+                context_subtables,
+                context_slots,
+                context_entries,
+                gsub_bytes,
+                gpos_bytes,
+                id,
+                side,
+            );
+        }
+        rules_subtable_from_slice(plan, subtables, table, sub_start, u32::from(pos))
+            .and_then(|s| rules::whole_covers(&s, side))
+    };
+    rules.add_mask_with(list, side, bytes, neighbour, whole)
 }
 
 /// Applies a lookup by the list of its rules that can start at the current
@@ -1860,7 +2121,7 @@ fn apply_units<'a>(
         else {
             return false;
         };
-        c.subtable_index = Some(unit.subtable as usize);
+        c.subtable_index = Some(usize::from(unit.subtable));
         let rule = rules::rule_bytes(bytes, unit).unwrap_or_default();
         let applied = match unit.kind {
             UnitKind::Single => {
@@ -1874,17 +2135,35 @@ fn apply_units<'a>(
                 subs.1,
                 glyph,
                 parsed_cache.as_deref_mut(),
-                Some(unit.subtable as usize),
+                Some(usize::from(unit.subtable)),
             ),
             UnitKind::Ligature(width) => gsub_view::Ligature::new(rule, width.into())
                 .is_ok_and(|l| super::gsub::apply_ligature::<false>(c, &l)),
             UnitKind::Rule(width) => {
-                let m = rule_match(c, subs.0, unit.subtable);
+                let m = rule_match(c, subs.0, u32::from(unit.subtable));
                 Rule::new(rule, width.into()).is_ok_and(|r| rule_apply(c, &r, m))
             }
             UnitKind::ChainRule(width) => {
-                let m = rule_match(c, subs.0, unit.subtable);
+                let m = rule_match(c, subs.0, u32::from(unit.subtable));
                 ChainRule::new(rule, width.into()).is_ok_and(|r| chain_rule_apply(c, &r, m))
+            }
+            UnitKind::ChainRulePacked {
+                width,
+                bt,
+                inp,
+                la,
+                rec,
+            } => {
+                let m = rule_match(c, subs.0, u32::from(unit.subtable));
+                ChainRule::from_raw_counts(
+                    rule,
+                    usize::from(width),
+                    usize::from(bt),
+                    usize::from(inp),
+                    usize::from(la),
+                    usize::from(rec),
+                )
+                .is_some_and(|r| chain_rule_apply(c, &r, m))
             }
         };
         if applied {
@@ -1919,9 +2198,32 @@ fn read_rule_match<'a>(
 ) -> RuleMatch<'a> {
     let plan = c.plan;
     let table = c.table;
+    let raw_bytes = if table == GSUB {
+        plan.layout.gsub.raw_bytes
+    } else {
+        plan.layout.gpos.raw_bytes
+    };
     let Some(lc) = c.buffer.lazy_cache.as_deref_mut() else {
         return RuleMatch::Glyphs;
     };
+    if let Some(sub) = lc.subtables.get(sub_start.wrapping_add(pos as usize)) {
+        let rm = sub.rule_meta;
+        if rm == crate::buffer::RULE_META_GLYPHS || rm == crate::buffer::RULE_META_COVERAGES {
+            return RuleMatch::Glyphs;
+        }
+        if let Some(idx) = rm.checked_sub(crate::buffer::RULE_META_CLASSES_BASE)
+            && let Some(&meta) = lc.rule_class_metas.get(idx as usize)
+        {
+            return RuleMatch::Classes {
+                backtrack: class_def_from_slice(raw_bytes, meta.bt_off, meta.bt_len),
+                input: class_def_from_slice(raw_bytes, meta.in_off, meta.in_len),
+                lookahead: class_def_from_slice(raw_bytes, meta.la_off, meta.la_len),
+                bt_cd_idx: meta.bt_cd_idx,
+                in_cd_idx: meta.in_cd_idx,
+                la_cd_idx: meta.la_cd_idx,
+            };
+        }
+    }
     match rules_subtable(plan, lc, table, sub_start, pos) {
         Some(Subtable::Context(SequenceContext::Classes { class_def, .. })) => {
             let cd_idx = lc.ensure_class_def(&class_def);
@@ -2825,6 +3127,66 @@ fn nth_valid_gpos<'a>(lookup: &Lookup<'a>, target: usize) -> Option<PosSubtable<
     None
 }
 
+#[derive(PartialEq)]
+enum LigBase {
+    NotChecked,
+    MayNotSkip,
+    MaySkip,
+}
+
+#[inline(always)]
+fn match_input_check_at(
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+    i: usize,
+    first_lig_id: u8,
+    first_lig_comp: u8,
+    ligbase: &mut LigBase,
+    positions: &mut MatchPositions,
+    total: &mut u32,
+) -> Result<(), usize> {
+    let at = c.iter_input.idx;
+    positions.set(i, at);
+    let lp = c.buffer.soa.lig_props_at(at);
+    if lp == 0 && (first_lig_id == 0 || first_lig_comp == 0) {
+        *total = total.wrapping_add(1);
+        return Ok(());
+    }
+    let this_lig_id = lp >> 5;
+    let this_lig_comp = if lp & crate::buffer::IS_LIG_BASE != 0 {
+        0
+    } else {
+        lp & 0x0F
+    };
+    if first_lig_id != 0 && first_lig_comp != 0 {
+        if first_lig_id != this_lig_id || first_lig_comp != this_lig_comp {
+            if *ligbase == LigBase::NotChecked {
+                let mut found = false;
+                let mut j = c.buffer.out_len;
+                while j > 0 && c.buffer.out_soa().lig_id_at(j.wrapping_sub(1)) == first_lig_id {
+                    if c.buffer.out_soa().lig_comp_at(j.wrapping_sub(1)) == 0 {
+                        j = j.wrapping_sub(1);
+                        found = true;
+                        break;
+                    }
+                    j = j.wrapping_sub(1);
+                }
+                *ligbase = if found && c.may_skip_out_at(Which::Input, j) == Skip::Yes {
+                    LigBase::MaySkip
+                } else {
+                    LigBase::MayNotSkip
+                };
+            }
+            if *ligbase == LigBase::MayNotSkip {
+                return Err(c.buffer.idx);
+            }
+        }
+    } else if this_lig_id != 0 && this_lig_comp != 0 && this_lig_id != first_lig_id {
+        return Err(c.buffer.idx);
+    }
+    *total = total.wrapping_add(u32::from(c.buffer.soa.lig_num_comps_in_ligation_at(at)));
+    Ok(())
+}
+
 /// `match_input`: matches the glyphs after the current one against
 /// `count - 1` values. `Ok((end, total_component_count))` on a match;
 /// `Err(unsafe_to)` otherwise.
@@ -2846,49 +3208,50 @@ pub(crate) fn match_input<'p>(
     c.iter_reset(Which::Input, idx);
     c.iter_input.set_match(Some(matcher));
 
-    let first_lig_id = c.buffer.soa.lig_id_at(idx);
-    let first_lig_comp = c.buffer.soa.lig_comp_at(idx);
-    #[derive(PartialEq)]
-    enum LigBase {
-        NotChecked,
-        MayNotSkip,
-        MaySkip,
-    }
+    let first_lp = c.buffer.soa.lig_props_at(idx);
+    let first_lig_id = first_lp >> 5;
+    let first_lig_comp = if first_lig_id == 0 || (first_lp & crate::buffer::IS_LIG_BASE != 0) {
+        0
+    } else {
+        first_lp & 0x0F
+    };
     let mut ligbase = LigBase::NotChecked;
     let mut total: u32 = 0;
-    for i in 1..count {
-        c.iter_next(Which::Input)?;
-        let at = c.iter_input.idx;
-        positions.set(i, at);
-        let this_lig_id = c.buffer.soa.lig_id_at(at);
-        let this_lig_comp = c.buffer.soa.lig_comp_at(at);
-        if first_lig_id != 0 && first_lig_comp != 0 {
-            if first_lig_id != this_lig_id || first_lig_comp != this_lig_comp {
-                if ligbase == LigBase::NotChecked {
-                    let mut found = false;
-                    let mut j = c.buffer.out_len;
-                    while j > 0 && c.buffer.out_soa().lig_id_at(j.wrapping_sub(1)) == first_lig_id {
-                        if c.buffer.out_soa().lig_comp_at(j.wrapping_sub(1)) == 0 {
-                            j = j.wrapping_sub(1);
-                            found = true;
-                            break;
-                        }
-                        j = j.wrapping_sub(1);
-                    }
-                    ligbase = if found && c.may_skip_out_at(Which::Input, j) == Skip::Yes {
-                        LigBase::MaySkip
-                    } else {
-                        LigBase::MayNotSkip
-                    };
-                }
-                if ligbase == LigBase::MayNotSkip {
-                    return Err(c.buffer.idx);
-                }
-            }
-        } else if this_lig_id != 0 && this_lig_comp != 0 && this_lig_id != first_lig_id {
-            return Err(c.buffer.idx);
+    let has_di = c.buffer.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES != 0;
+    if c.iter_input.lookup_props == 0 && !has_di {
+        let gsub_bytes = c.plan.layout.gsub.raw_bytes;
+        let gpos_bytes = c.plan.layout.gpos.raw_bytes;
+        for i in 1..count {
+            iter_next_fast_props0(
+                &mut c.iter_input,
+                &c.buffer.soa,
+                c.buffer.lazy_cache.as_deref_mut(),
+                gsub_bytes,
+                gpos_bytes,
+            )?;
+            match_input_check_at(
+                c,
+                i,
+                first_lig_id,
+                first_lig_comp,
+                &mut ligbase,
+                positions,
+                &mut total,
+            )?;
         }
-        total = total.wrapping_add(u32::from(c.buffer.soa.lig_num_comps_in_ligation_at(at)));
+    } else {
+        for i in 1..count {
+            c.iter_next(Which::Input)?;
+            match_input_check_at(
+                c,
+                i,
+                first_lig_id,
+                first_lig_comp,
+                &mut ligbase,
+                positions,
+                &mut total,
+            )?;
+        }
     }
     let end = c.iter_input.idx.wrapping_add(1);
     total = total.wrapping_add(u32::from(c.buffer.soa.lig_num_comps_at(idx)));
@@ -3001,8 +3364,28 @@ pub(crate) fn match_backtrack<'p>(
     }
     c.iter_reset_back(Which::Context, bl);
     c.iter_context.set_match(Some(matcher));
-    for _ in 0..count {
-        c.iter_prev(Which::Context)?;
+    let has_di = c.buffer.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES != 0;
+    if c.iter_context.lookup_props == 0 && !has_di {
+        let out_soa = if c.buffer.have_separate_output {
+            &c.buffer.out_soa
+        } else {
+            &c.buffer.soa
+        };
+        let gsub_bytes = c.plan.layout.gsub.raw_bytes;
+        let gpos_bytes = c.plan.layout.gpos.raw_bytes;
+        for _ in 0..count {
+            iter_prev_fast_props0(
+                &mut c.iter_context,
+                out_soa,
+                c.buffer.lazy_cache.as_deref_mut(),
+                gsub_bytes,
+                gpos_bytes,
+            )?;
+        }
+    } else {
+        for _ in 0..count {
+            c.iter_prev(Which::Context)?;
+        }
     }
     Ok(c.iter_context.idx)
 }
@@ -3019,8 +3402,23 @@ pub(crate) fn match_lookahead<'p>(
     }
     c.iter_reset(Which::Context, start.wrapping_sub(1));
     c.iter_context.set_match(Some(matcher));
-    for _ in 0..count {
-        c.iter_next(Which::Context)?;
+    let has_di = c.buffer.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES != 0;
+    if c.iter_context.lookup_props == 0 && !has_di {
+        let gsub_bytes = c.plan.layout.gsub.raw_bytes;
+        let gpos_bytes = c.plan.layout.gpos.raw_bytes;
+        for _ in 0..count {
+            iter_next_fast_props0(
+                &mut c.iter_context,
+                &c.buffer.soa,
+                c.buffer.lazy_cache.as_deref_mut(),
+                gsub_bytes,
+                gpos_bytes,
+            )?;
+        }
+    } else {
+        for _ in 0..count {
+            c.iter_next(Which::Context)?;
+        }
     }
     Ok(c.iter_context.idx.wrapping_add(1))
 }
