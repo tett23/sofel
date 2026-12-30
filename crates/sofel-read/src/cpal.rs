@@ -123,6 +123,14 @@ impl<'a> Cpal<'a> {
         let first = self.first_color_record(palette)?;
         self.color_record(usize::from(first).saturating_add(usize::from(entry)))
     }
+    /// The colors [`Cpal::color`] gives for `palette`.
+    pub fn palette(&self, palette: u16) -> &'a [[u8; 4]] {
+        let first = self.first_color_record(palette).map_or(0, usize::from);
+        first
+            .checked_add(usize::from(self.palette_len(palette)))
+            .and_then(|end| self.records.get(first..end))
+            .unwrap_or_default()
+    }
     /// The number of colors `palette` has in the color records: at most
     /// `numPaletteEntries`, fewer when the records end early (HarfBuzz's
     /// `sub_array`); 0 past the palettes.

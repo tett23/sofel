@@ -1,6 +1,6 @@
 # ADR 0401: 色つき字形の索引とビットマップの表を呼び出し側が持ち、COLRv1 の変動しない変形を先に計算する
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 

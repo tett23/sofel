@@ -169,19 +169,32 @@ impl<'a> Colr<'a> {
     /// cut at the end of the layer records; none without a record.
     pub fn glyph_layers(&self, glyph: u32) -> impl Iterator<Item = (u16, u16)> + use<'a> {
         let layers = self.layers;
-        let range = self.find_base_glyph(glyph).map_or(0..0, |r| {
-            let first = usize::from(r.first_layer).min(layers.len());
+        layers
+            .get(self.glyph_layer_range(glyph))
+            .unwrap_or_default()
+            .iter()
+            .map(|r| {
+                (
+                    u16::from_be_bytes([r[0], r[1]]),
+                    u16::from_be_bytes([r[2], r[3]]),
+                )
+            })
+    }
+    /// The records of [`Colr::glyph_layers`] as a range of
+    /// [`Colr::layer_records`]; empty without a base glyph record.
+    pub fn glyph_layer_range(&self, glyph: u32) -> core::ops::Range<usize> {
+        self.find_base_glyph(glyph).map_or(0..0, |r| {
+            let first = usize::from(r.first_layer).min(self.layers.len());
             first
                 ..first
                     .saturating_add(usize::from(r.num_layers))
-                    .min(layers.len())
-        });
-        layers.get(range).unwrap_or_default().iter().map(|r| {
-            (
-                u16::from_be_bytes([r[0], r[1]]),
-                u16::from_be_bytes([r[2], r[3]]),
-            )
+                    .min(self.layers.len())
         })
+    }
+    /// The version 0 layer records as stored: a glyph and a palette
+    /// index, big-endian.
+    pub fn layer_records(&self) -> &'a [[u8; 4]] {
+        self.layers
     }
 
     /// The number of BaseGlyphPaintRecords (version 1).
@@ -272,6 +285,11 @@ impl<'a> Colr<'a> {
     /// The clip box of `glyph` (version 1): HarfBuzz's binary search over
     /// the clip records by glyph range.
     pub fn clip_box(&self, glyph: u32) -> Option<ClipBox> {
+        self.clip_offset(glyph)
+            .and_then(|off| self.clip_box_at(off))
+    }
+    /// The offset [`Colr::clip_box`] reads the box at.
+    pub fn clip_offset(&self, glyph: u32) -> Option<usize> {
         let i = hb_bsearch(self.num_clips(), |i| {
             self.clip_record(i).map(|(start, end, _)| {
                 if glyph < u32::from(start) {
@@ -283,8 +301,7 @@ impl<'a> Colr<'a> {
                 }
             })
         })?;
-        self.clip_record(i)
-            .and_then(|(_, _, off)| self.clip_box_at(off))
+        self.clip_record(i).map(|(_, _, off)| off)
     }
     /// Opens the optional DeltaSetIndexMap (ADR 0027).
     /// Null offsets return `None`; malformed non-null maps return an error.

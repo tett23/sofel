@@ -379,5 +379,14 @@ sofel_color::ColorTables::paint Pre-parsed color glyph paint helper for Rust cal
 sofel_color::ColorTables::paint_at_with_image Pre-parsed variable color paint with custom image callback for Rust callers (root ADR 0253).
 sofel_color::ColorTables::paint_recording_at Pre-parsed variable color recording helper for Rust callers (root ADR 0253).
 sofel_color::ColorTables::scaled_glyph_extents Pre-parsed scaled color extents query for Rust callers (root ADR 0253).
+sofel_color::ColorTables::layers Pre-parsed COLRv0 layer query via ColorTables for Rust callers (root ADR 0401).
+sofel_color::ColorIndex::new Constructs a per-glyph color index for Rust callers (root ADR 0401); C exposes per-glyph queries.
+sofel_color::ColorIndex::format Indexed glyph color format query for Rust callers (root ADR 0401); C uses sofel_color_glyph_format.
+sofel_color::ColorIndex::layers Indexed COLRv0 layers query for Rust callers (root ADR 0401); C uses sofel_color_layers.
+sofel_color::ColorIndex::layer_count Indexed COLRv0 layer count query for Rust callers (root ADR 0401); C uses sofel_color_layers.
+sofel_color::ColorIndex::scaled_glyph_extents Indexed scaled color extents query for Rust callers (root ADR 0401); C uses sofel_font_glyph_extents.
+sofel_color::ColorIndex::paint Indexed color glyph paint helper for Rust callers (root ADR 0401); C uses sofel_paint_glyph.
+sofel_bitmap::BitmapTables::new Pre-parsed bitmap table handle for Rust callers (root ADR 0401); C uses sofel_bitmap_draw.
+sofel_bitmap::BitmapTables::draw Draws a bitmap glyph from pre-parsed bitmap tables for Rust callers (root ADR 0401); C uses sofel_bitmap_draw.
 sofel_font::GlyphScratch::clear Resets reusable glyph variation scratch capacity for Rust callers (root ADR 0253).
 sofel_raster::unpremultiply_bgra_to_rgba_into Zero-allocation BGRA-to-RGBA unpremultiply into caller slice for Rust callers (root ADR 0253); C returns newly allocated buffers.
