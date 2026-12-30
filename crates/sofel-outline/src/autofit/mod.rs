@@ -229,8 +229,6 @@ pub struct AutoHintCache {
     scaled: Vec<ScaledSlot>,
     /// The slot that the next new key replaces once all slots are used.
     next_slot: usize,
-    /// The x and y coordinates of the glyph being hinted.
-    coords: (Vec<i64>, Vec<i64>),
     /// The work area of the unscaled outlines that the metrics read.
     unscaled: UnscaledWork,
     /// The cache for the last script styles that differ from this
@@ -354,7 +352,6 @@ impl AutoHintCache {
             shaping: None,
             scaled: Vec::new(),
             next_slot: 0,
-            coords: (Vec::new(), Vec::new()),
             unscaled: UnscaledWork::default(),
             script_variant: None,
         }
@@ -417,7 +414,6 @@ impl AutoHintCache {
             shaping: None,
             scaled: Vec::new(),
             next_slot: 0,
-            coords: (Vec::new(), Vec::new()),
             unscaled: UnscaledWork::default(),
             script_variant: None,
         })
@@ -558,6 +554,7 @@ struct Face<'o, 'd, 'l, 's> {
 /// An outline loaded with `FT_LOAD_NO_SCALE`.
 #[derive(Clone, Debug, Default)]
 struct Unscaled {
+    points: Vec<Point>,
     x: Vec<i64>,
     y: Vec<i64>,
     tags: Vec<u8>,
@@ -575,6 +572,7 @@ struct UnscaledWork {
 
 impl Unscaled {
     fn clear(&mut self) {
+        self.points.clear();
         self.x.clear();
         self.y.clear();
         self.tags.clear();
@@ -584,6 +582,7 @@ impl Unscaled {
     /// Replaces the outline with the one that `scratch` holds.
     fn fill(&mut self, scratch: &Scratch) {
         self.clear();
+        self.points.extend_from_slice(&scratch.points);
         self.x.extend(scratch.points.iter().map(|p| i64::from(p.x)));
         self.y.extend(scratch.points.iter().map(|p| i64::from(p.y)));
         self.tags.extend_from_slice(&scratch.tags);
@@ -592,8 +591,7 @@ impl Unscaled {
 
     fn as_ref(&self) -> OutlineRef<'_> {
         OutlineRef {
-            x: &self.x,
-            y: &self.y,
+            points: &self.points,
             tags: &self.tags,
             ends: &self.ends,
         }
@@ -601,22 +599,23 @@ impl Unscaled {
 
     /// `FT_Outline_Get_Orientation(outline) == FT_ORIENTATION_POSTSCRIPT`.
     fn postscript(&self) -> bool {
-        orientation_is_postscript(&self.x, &self.y, &self.ends)
+        orientation_is_postscript(&self.points, &self.ends)
     }
 }
 
-fn orientation_is_postscript(x: &[i64], y: &[i64], ends: &[usize]) -> bool {
+fn orientation_is_postscript(points: &[Point], ends: &[usize]) -> bool {
     let mut area: i64 = 0;
     let mut first = 0;
     for &last in ends {
-        if last >= x.len() || first > last {
+        let Some(contour) = points.get(first..=last).filter(|c| !c.is_empty()) else {
             return false;
-        }
-        let (mut prev_x, mut prev_y) = (x[last], y[last]);
-        for n in first..=last {
-            area = area.wrapping_add((y[n] - prev_y).wrapping_mul(x[n] + prev_x));
-            prev_x = x[n];
-            prev_y = y[n];
+        };
+        let mut prev = contour[contour.len() - 1];
+        for &p in contour {
+            let height = i64::from(p.y) - i64::from(prev.y);
+            let width = i64::from(p.x) + i64::from(prev.x);
+            area = area.wrapping_add(height.wrapping_mul(width));
+            prev = p;
         }
         first = last + 1;
     }
@@ -1132,11 +1131,7 @@ pub(super) fn load(
         return fail(scratch, OutlineError::AutoHintUnsupported);
     }
     // FreeType never auto-hints a glyph that VARC covers.
-    if font
-        .table(Tag::new(b"VARC"))
-        .and_then(|data| sofel_font::read::varc::Varc::new(data).ok())
-        .is_some_and(|varc| varc.coverage().get(glyph).is_some())
-    {
+    if outlines.varc_covers(glyph) {
         return fail(scratch, OutlineError::AutoHintUnsupported);
     }
     let shaping = cache.shaping.clone();
@@ -1201,9 +1196,8 @@ fn hint(
     let style_class = STYLES[style];
     let top_to_bottom = SCRIPTS[usize::from(style_class.script)].top_to_bottom;
     let glyph_style = cache.glyph_styles[index];
-    let mut hints = core::mem::take(&mut cache.hints);
-    let (mut x, mut y) = core::mem::take(&mut cache.coords);
-    let metrics = &cache.scaled[slot].metrics;
+    let AutoHintCache { hints, scaled, .. } = cache;
+    let metrics = &scaled[slot].metrics;
     hints.units_per_em = upem;
 
     let (digits_have_same_width, metrics_scaler) = match metrics {
@@ -1217,23 +1211,16 @@ fn hint(
             (false, scaler)
         }
         StyleMetrics::Latin(m) => {
-            latin::hints_init(&mut hints, m, italic);
+            latin::hints_init(hints, m, italic);
             (m.digits_have_same_width, m.scaler)
         }
         StyleMetrics::Cjk(m) => {
-            cjk::hints_init(&mut hints, m);
+            cjk::hints_init(hints, m);
             (m.digits_have_same_width, m.scaler)
         }
     };
 
-    let unscaled = match face.load_into(glyph, scratch) {
-        Ok(info) => info,
-        Err(e) => {
-            cache.hints = hints;
-            cache.coords = (x, y);
-            return Err(e);
-        }
-    };
+    let unscaled = face.load_into(glyph, scratch)?;
     if scaler.render_mode == RenderMode::Light {
         darkening::apply(
             &mut scratch.points,
@@ -1249,15 +1236,10 @@ fn hint(
 
     let mut pp1x = hints.x_delta;
     let mut pp2x = mul_fix(hori_advance, hints.x_scale) + hints.x_delta;
-    x.clear();
-    x.extend(scratch.points.iter().map(|p| i64::from(p.x)));
-    y.clear();
-    y.extend(scratch.points.iter().map(|p| i64::from(p.y)));
-    if !x.is_empty() {
-        let postscript = orientation_is_postscript(&x, &y, &scratch.ends);
+    if !scratch.points.is_empty() {
+        let postscript = orientation_is_postscript(&scratch.points, &scratch.ends);
         let outline = OutlineRef {
-            x: &x,
-            y: &y,
+            points: &scratch.points,
             tags: &scratch.tags,
             ends: &scratch.ends,
         };
@@ -1266,16 +1248,14 @@ fn hint(
             StyleMetrics::Latin(m) => latin::hints_apply(
                 glyph.0,
                 glyph_style & NONBASE != 0,
-                &mut hints,
+                hints,
                 &outline,
                 postscript,
                 m,
                 top_to_bottom,
             ),
-            StyleMetrics::Cjk(m) => cjk::hints_apply(&mut hints, &outline, postscript, m),
+            StyleMetrics::Cjk(m) => cjk::hints_apply(hints, &outline, postscript, m),
         }
-        hints.save(&mut x, &mut y, &mut scratch.tags);
-
         if scaler.render_mode != RenderMode::Light {
             let axis = &hints.axis[HORZ];
             if axis.edges.len() > 1 && hints.scaler_flags & SCALER_FLAG_NO_ADVANCE == 0 {
@@ -1309,20 +1289,20 @@ fn hint(
             pp2x = pix_round(pp2x);
         }
     }
-    cache.hints = hints;
-
-    if pp1x != 0 {
-        for v in &mut x {
-            *v -= pp1x;
-        }
-    }
-    for (point, (&px, &py)) in scratch.points.iter_mut().zip(x.iter().zip(&y)) {
+    // `af_glyph_hints_save`, with the outline moved by the first phantom
+    // point.
+    let [cur_x, cur_y] = &hints.cur;
+    for (point, (&x, &y)) in scratch.points.iter_mut().zip(cur_x.iter().zip(cur_y)) {
         *point = Point {
-            x: px as i32,
-            y: py as i32,
+            x: (x - pp1x) as i32,
+            y: y as i32,
         };
     }
-    cache.coords = (x, y);
+    // The tags without the bits above the point's kind.
+    const KINDS: [u8; 4] = [0, 1, 2, 1];
+    for tag in &mut scratch.tags {
+        *tag = KINDS[usize::from(*tag & 3)];
+    }
     let mut advance = hori_advance;
     if scaler.render_mode != RenderMode::Light
         && (fixed_width || (glyph_style & DIGIT != 0 && digits_have_same_width))

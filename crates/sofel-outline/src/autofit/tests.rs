@@ -60,7 +60,7 @@ fn adr0167_i2_scaled_metrics_are_kept_under_their_key_only() {
     assert_eq!(first.len(), 1);
     assert_eq!(first[0].ppem, 16);
     assert_eq!(first[0].render_mode, RenderMode::Normal);
-    assert!(cache.coords.0.capacity() > 0 && cache.coords.1.capacity() > 0);
+    assert!(cache.hints.cur.iter().all(|c| c.capacity() > 0));
 
     // The same key reuses its slot.
     load(&mut cache, 16, HintTarget::Normal, 0);

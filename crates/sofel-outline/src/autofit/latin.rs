@@ -24,8 +24,9 @@ use alloc::vec::Vec;
 use super::calc::{div_fix, mul_div, mul_fix, pix_round};
 use super::hints::{
     DIR_NONE, EDGE_DONE, EDGE_NEUTRAL, EDGE_NO_BLUE, EDGE_NORMAL, EDGE_ROUND, EDGE_SERIF,
-    FLAG_CONTROL, FLAG_IGNORE, FLAG_TOUCH_Y, GlyphHints, HORZ, OutlineRef,
-    SCALER_FLAG_NO_HORIZONTAL, Segment, VERT, Width, sort_and_quantize_widths, sort_pos,
+    FLAG_CONTROL, FLAG_IGNORE, FLAG_TOUCH_Y, GlyphHints, HORZ, HintPoint, OutlineRef,
+    SCALER_FLAG_NO_HORIZONTAL, Segment, Span, VERT, VSource, Width, sort_and_quantize_widths,
+    sort_pos,
 };
 use super::tables::{ADJUSTMENTS, BLUE_STRING_MAX, BLUE_STRINGS, BLUE_STRINGSETS, SCRIPTS, STYLES};
 use super::{Face, RenderMode, Scaler, UnscaledWork, next_cluster};
@@ -94,6 +95,20 @@ pub(super) struct LatinAxis {
     pub standard_width: i64,
     pub extra_light: bool,
     pub blues: Vec<Blue>,
+    /// What `compute_blue_edges` reads of the active zones of `blues`.
+    active_blues: Vec<ActiveBlue>,
+}
+
+/// An active blue zone at the current scale.
+#[derive(Clone, Copy, Debug)]
+#[cfg_attr(test, derive(PartialEq))]
+struct ActiveBlue {
+    reference: i64,
+    shoot: i64,
+    reference_fit: i64,
+    shoot_fit: i64,
+    top: bool,
+    neutral: bool,
 }
 
 /// `AF_LatinMetricsRec`.
@@ -160,8 +175,8 @@ pub(super) fn init_widths(
             let mut table = [Width::default(); MAX_WIDTHS];
             let mut num_widths = 0;
             for (i, seg) in segments.iter().enumerate() {
-                if let Some(link) = seg.link
-                    && segments[link].link == Some(i)
+                if let Some(link) = seg.link()
+                    && segments[link].link() == Some(i)
                     && link > i
                 {
                     let dist = (i64::from(seg.pos) - i64::from(segments[link].pos)).abs();
@@ -777,6 +792,20 @@ fn scale_dim(metrics: &mut LatinMetrics, scaler: &Scaler, dim: usize) {
                 }
             }
         }
+        axis.active_blues.clear();
+        axis.active_blues.extend(
+            axis.blues
+                .iter()
+                .filter(|blue| blue.flags & BLUE_ACTIVE != 0)
+                .map(|blue| ActiveBlue {
+                    reference: blue.reference.org,
+                    shoot: blue.shoot.org,
+                    reference_fit: blue.reference.fit,
+                    shoot_fit: blue.shoot.fit,
+                    top: is_top_or_sub_top(blue.flags),
+                    neutral: blue.flags & BLUE_NEUTRAL != 0,
+                }),
+        );
     }
 }
 
@@ -793,43 +822,98 @@ pub(super) fn metrics_scale(metrics: &mut LatinMetrics, scaler: &Scaler) {
 pub(super) fn compute_segments(hints: &mut GlyphHints, dim: usize, units_per_em: i64) {
     let flat_threshold = units_per_em / 14;
     let major_dir = hints.axis[dim].major_dir.abs();
-    let mut segment_dir = major_dir;
     hints.axis[dim].segments.clear();
-    if dim == HORZ {
-        for point in &mut hints.points {
-            point.u = point.fx;
-            point.v = point.fy;
-        }
+    // FreeType's `v`: the coordinate across the axis.
+    hints.v_source = if dim == HORZ {
+        VSource::FontY
     } else {
-        for point in &mut hints.points {
-            point.u = point.fy;
-            point.v = point.fx;
+        VSource::FontX
+    };
+    if dim == HORZ {
+        find_segments::<HORZ>(hints, major_dir, flat_threshold);
+    } else {
+        find_segments::<VERT>(hints, major_dir, flat_threshold);
+    }
+}
+
+/// The extent of a segment while its points are visited.
+#[derive(Clone, Copy)]
+struct Extent {
+    min_pos: i32,
+    max_pos: i32,
+    min_coord: i32,
+    max_coord: i32,
+    min_flags: u16,
+    max_flags: u16,
+    min_on_coord: i32,
+    max_on_coord: i32,
+}
+
+impl Extent {
+    const EMPTY: Self = Self {
+        min_pos: 32000,
+        max_pos: -32000,
+        min_coord: 32000,
+        max_coord: -32000,
+        min_flags: 0,
+        max_flags: 0,
+        min_on_coord: 32000,
+        max_on_coord: -32000,
+    };
+
+    /// Adds a point at `u` along and `v` across the axis.
+    #[inline(always)]
+    fn add(&mut self, u: i32, v: i32, flags: u16) {
+        self.min_pos = self.min_pos.min(u);
+        self.max_pos = self.max_pos.max(u);
+        if v < self.min_coord {
+            self.min_coord = v;
+            self.min_flags = flags;
+        }
+        if v > self.max_coord {
+            self.max_coord = v;
+            self.max_flags = flags;
+        }
+        if flags & FLAG_CONTROL == 0 {
+            self.min_on_coord = self.min_on_coord.min(v);
+            self.max_on_coord = self.max_on_coord.max(v);
         }
     }
-    let points = &hints.points;
-    let segments = &mut hints.axis[dim].segments;
+
+    fn is_round(&self, flat_threshold: i32) -> bool {
+        (self.min_flags | self.max_flags) & FLAG_CONTROL != 0
+            && self.max_on_coord - self.min_on_coord < flat_threshold
+    }
+
+    /// Writes the positions across the major direction.
+    #[inline(always)]
+    fn set_pos(&self, seg: &mut Segment) {
+        seg.pos = ((self.min_pos + self.max_pos) >> 1) as i16;
+        seg.delta = ((self.max_pos - self.min_pos) >> 1) as i16;
+    }
+
+    /// Writes the coordinates along the major direction.
+    #[inline(always)]
+    fn set_coord(&self, seg: &mut Segment) {
+        seg.min_coord = self.min_coord as i16;
+        seg.max_coord = self.max_coord as i16;
+        seg.height = (i32::from(seg.max_coord) - i32::from(seg.min_coord)) as i16;
+    }
+}
+
+/// The segments of the axis `DIM`, whose major direction is `major_dir` or
+/// its opposite.
+fn find_segments<const DIM: usize>(hints: &mut GlyphHints, major_dir: i8, flat_threshold: i64) {
+    let along = |p: &HintPoint| i32::from(p.f(DIM));
+    let across = |p: &HintPoint| i32::from(p.f(DIM ^ 1));
+    let flat_threshold = flat_threshold as i32;
+    let points = &hints.points[..];
+    let segments = &mut hints.axis[DIM].segments;
     for &contour in &hints.contours {
         let mut point = contour;
-        let mut last = points[point].prev;
-        let mut on_edge = false;
-        let mut min_pos: i64 = 32000;
-        let mut max_pos: i64 = -32000;
-        let mut min_coord: i64 = 32000;
-        let mut max_coord: i64 = -32000;
-        let mut min_flags: u16 = 0;
-        let mut max_flags: u16 = 0;
-        let mut min_on_coord: i64 = 32000;
-        let mut max_on_coord: i64 = -32000;
-        let mut segment: Option<usize> = None;
+        let mut last = points[point].prev();
         let mut prev_segment: Option<usize> = None;
-        let mut prev_min_pos = min_pos;
-        let mut prev_max_pos = max_pos;
-        let mut prev_min_coord = min_coord;
-        let mut prev_max_coord = max_coord;
-        let mut prev_min_flags = min_flags;
-        let mut prev_max_flags = max_flags;
-        let mut prev_min_on_coord = min_on_coord;
-        let mut prev_max_on_coord = max_on_coord;
+        let mut prev_extent = Extent::EMPTY;
 
         if points[point].flags & FLAG_IGNORE == 0
             && points[last].out_dir.abs() == major_dir
@@ -837,9 +921,9 @@ pub(super) fn compute_segments(hints: &mut GlyphHints, dim: usize, units_per_em:
         {
             last = point;
             loop {
-                point = points[point].prev;
+                point = points[point].prev();
                 if points[point].out_dir.abs() != major_dir {
-                    point = points[point].next;
+                    point = points[point].next();
                     break;
                 }
                 if point == last {
@@ -849,224 +933,142 @@ pub(super) fn compute_segments(hints: &mut GlyphHints, dim: usize, units_per_em:
         }
         last = point;
         let mut passed = false;
+        // Each turn starts between two segments.
         loop {
-            if on_edge {
-                let pt = points[point];
-                let u = pt.u;
-                if u < min_pos {
-                    min_pos = u;
-                }
-                if u > max_pos {
-                    max_pos = u;
-                }
-                let v = pt.v;
-                if v < min_coord {
-                    min_coord = v;
-                    min_flags = pt.flags;
-                }
-                if v > max_coord {
-                    max_coord = v;
-                    max_flags = pt.flags;
-                }
-                if pt.flags & FLAG_CONTROL == 0 {
-                    if v < min_on_coord {
-                        min_on_coord = v;
-                    }
-                    if v > max_on_coord {
-                        max_on_coord = v;
-                    }
-                }
-                if pt.flags & FLAG_IGNORE != 0 || pt.out_dir != segment_dir || point == last {
-                    let s = segment.unwrap_or(0);
-                    let same = match prev_segment {
-                        Some(ps) => segments[s].first == segments[ps].last,
-                        None => false,
-                    };
-                    if pt.flags & FLAG_IGNORE != 0 || !same {
-                        let seg = &mut segments[s];
-                        seg.last = point;
-                        seg.pos = ((min_pos + max_pos) >> 1) as i16;
-                        seg.delta = ((max_pos - min_pos) >> 1) as i16;
-                        if (min_flags | max_flags) & FLAG_CONTROL != 0
-                            && (max_on_coord - min_on_coord) < flat_threshold
-                        {
-                            seg.flags |= EDGE_ROUND;
-                        }
-                        seg.min_coord = min_coord as i16;
-                        seg.max_coord = max_coord as i16;
-                        seg.height = (i32::from(seg.max_coord) - i32::from(seg.min_coord)) as i16;
-                        prev_segment = Some(s);
-                        prev_min_pos = min_pos;
-                        prev_max_pos = max_pos;
-                        prev_min_coord = min_coord;
-                        prev_max_coord = max_coord;
-                        prev_min_flags = min_flags;
-                        prev_max_flags = max_flags;
-                        prev_min_on_coord = min_on_coord;
-                        prev_max_on_coord = max_on_coord;
-                    } else {
-                        let ps = prev_segment.unwrap_or(0);
-                        if points[segments[ps].last].in_dir == pt.in_dir {
-                            if prev_min_pos < min_pos {
-                                min_pos = prev_min_pos;
-                            }
-                            if prev_max_pos > max_pos {
-                                max_pos = prev_max_pos;
-                            }
-                            if prev_min_coord < min_coord {
-                                min_coord = prev_min_coord;
-                                min_flags = prev_min_flags;
-                            }
-                            if prev_max_coord > max_coord {
-                                max_coord = prev_max_coord;
-                                max_flags = prev_max_flags;
-                            }
-                            if prev_min_on_coord < min_on_coord {
-                                min_on_coord = prev_min_on_coord;
-                            }
-                            if prev_max_on_coord > max_on_coord {
-                                max_on_coord = prev_max_on_coord;
-                            }
-                            let prev = &mut segments[ps];
-                            prev.last = point;
-                            prev.pos = ((min_pos + max_pos) >> 1) as i16;
-                            prev.delta = ((max_pos - min_pos) >> 1) as i16;
-                            if (min_flags | max_flags) & FLAG_CONTROL != 0
-                                && (max_on_coord - min_on_coord) < flat_threshold
-                            {
-                                prev.flags |= EDGE_ROUND;
-                            } else {
-                                prev.flags &= !EDGE_ROUND;
-                            }
-                            prev.min_coord = min_coord as i16;
-                            prev.max_coord = max_coord as i16;
-                            prev.height =
-                                (i32::from(prev.max_coord) - i32::from(prev.min_coord)) as i16;
-                        } else if (prev_max_coord - prev_min_coord).abs()
-                            > (max_coord - min_coord).abs()
-                        {
-                            if min_pos < prev_min_pos {
-                                prev_min_pos = min_pos;
-                            }
-                            if max_pos > prev_max_pos {
-                                prev_max_pos = max_pos;
-                            }
-                            let prev = &mut segments[ps];
-                            prev.last = point;
-                            prev.pos = ((prev_min_pos + prev_max_pos) >> 1) as i16;
-                            prev.delta = ((prev_max_pos - prev_min_pos) >> 1) as i16;
-                        } else {
-                            if prev_min_pos < min_pos {
-                                min_pos = prev_min_pos;
-                            }
-                            if prev_max_pos > max_pos {
-                                max_pos = prev_max_pos;
-                            }
-                            let mut seg = segments[s];
-                            seg.last = point;
-                            seg.pos = ((min_pos + max_pos) >> 1) as i16;
-                            seg.delta = ((max_pos - min_pos) >> 1) as i16;
-                            if (min_flags | max_flags) & FLAG_CONTROL != 0
-                                && (max_on_coord - min_on_coord) < flat_threshold
-                            {
-                                seg.flags |= EDGE_ROUND;
-                            }
-                            seg.min_coord = min_coord as i16;
-                            seg.max_coord = max_coord as i16;
-                            seg.height =
-                                (i32::from(seg.max_coord) - i32::from(seg.min_coord)) as i16;
-                            segments[s] = seg;
-                            segments[ps] = seg;
-                            prev_min_pos = min_pos;
-                            prev_max_pos = max_pos;
-                            prev_min_coord = min_coord;
-                            prev_max_coord = max_coord;
-                            prev_min_flags = min_flags;
-                            prev_max_flags = max_flags;
-                            prev_min_on_coord = min_on_coord;
-                            prev_max_on_coord = max_on_coord;
-                        }
-                        segments.pop();
-                    }
-                    on_edge = false;
-                    segment = None;
-                }
-            }
             if point == last {
                 if passed {
                     break;
                 }
                 passed = true;
             }
-            let pt = points[point];
-            if pt.flags & FLAG_IGNORE == 0
-                && !on_edge
-                && (pt.out_dir.abs() == major_dir || point == pt.prev)
-            {
-                if segments.len() > 1000 {
-                    segments.clear();
-                    return;
+            let pt = &points[point];
+            let single = point == pt.prev();
+            if pt.flags & FLAG_IGNORE != 0 || !(pt.out_dir.abs() == major_dir || single) {
+                point = pt.next();
+                // Nothing happens at the points that go another way.
+                while point != last && points[point].out_dir.abs() != major_dir {
+                    point = points[point].next();
                 }
-                segment_dir = pt.out_dir;
-                let s = segments.len();
-                segments.push(Segment::new(segment_dir, point));
-                if prev_segment.is_some() {
-                    prev_segment = Some(s - 1);
-                }
-                min_pos = pt.u;
-                max_pos = pt.u;
-                min_coord = pt.v;
-                max_coord = pt.v;
-                min_flags = pt.flags;
-                max_flags = pt.flags;
-                if pt.flags & FLAG_CONTROL != 0 {
-                    min_on_coord = 32000;
-                    max_on_coord = -32000;
-                } else {
-                    min_on_coord = pt.v;
-                    max_on_coord = pt.v;
-                }
-                on_edge = true;
-                segment = Some(s);
-                if point == pt.prev {
-                    let seg = &mut segments[s];
-                    seg.pos = min_pos as i16;
-                    if pt.flags & FLAG_CONTROL != 0 {
-                        seg.flags |= EDGE_ROUND;
-                    }
-                    seg.min_coord = pt.v as i16;
-                    seg.max_coord = pt.v as i16;
-                    seg.height = 0;
-                    on_edge = false;
-                    segment = None;
-                }
+                continue;
             }
-            point = points[point].next;
+            if segments.len() > 1000 {
+                segments.clear();
+                return;
+            }
+            let segment_dir = pt.out_dir;
+            let s = segments.len();
+            let mut seg = Segment::new(segment_dir, point);
+            if prev_segment.is_some() {
+                prev_segment = Some(s - 1);
+            }
+            let mut extent = Extent::EMPTY;
+            extent.min_pos = along(pt);
+            extent.max_pos = along(pt);
+            extent.min_coord = across(pt);
+            extent.max_coord = across(pt);
+            extent.min_flags = pt.flags;
+            extent.max_flags = pt.flags;
+            if pt.flags & FLAG_CONTROL == 0 {
+                extent.min_on_coord = across(pt);
+                extent.max_on_coord = across(pt);
+            }
+            if single {
+                seg.pos = along(pt) as i16;
+                if pt.flags & FLAG_CONTROL != 0 {
+                    seg.flags |= EDGE_ROUND;
+                }
+                seg.min_coord = across(pt) as i16;
+                seg.max_coord = across(pt) as i16;
+                seg.height = 0;
+                segments.push(seg);
+                point = pt.next();
+                continue;
+            }
+            let pt = loop {
+                point = points[point].next();
+                let pt = &points[point];
+                extent.add(along(pt), across(pt), pt.flags);
+                if pt.flags & FLAG_IGNORE != 0 || pt.out_dir != segment_dir || point == last {
+                    break pt;
+                }
+            };
+            // The segment ends here; the next turn looks at this point again.
+            let joined = match prev_segment {
+                Some(ps) if pt.flags & FLAG_IGNORE == 0 => segments
+                    .get_mut(ps)
+                    .filter(|prev| seg.first() == prev.last()),
+                _ => None,
+            };
+            let Some(prev) = joined else {
+                seg.set_last(point);
+                extent.set_pos(&mut seg);
+                if extent.is_round(flat_threshold) {
+                    seg.flags |= EDGE_ROUND;
+                }
+                extent.set_coord(&mut seg);
+                segments.push(seg);
+                prev_segment = Some(s);
+                prev_extent = extent;
+                continue;
+            };
+            if points[prev.last()].in_dir == pt.in_dir {
+                // One segment with the one before.
+                extent.min_pos = extent.min_pos.min(prev_extent.min_pos);
+                extent.max_pos = extent.max_pos.max(prev_extent.max_pos);
+                if prev_extent.min_coord < extent.min_coord {
+                    extent.min_coord = prev_extent.min_coord;
+                    extent.min_flags = prev_extent.min_flags;
+                }
+                if prev_extent.max_coord > extent.max_coord {
+                    extent.max_coord = prev_extent.max_coord;
+                    extent.max_flags = prev_extent.max_flags;
+                }
+                extent.min_on_coord = extent.min_on_coord.min(prev_extent.min_on_coord);
+                extent.max_on_coord = extent.max_on_coord.max(prev_extent.max_on_coord);
+                prev.set_last(point);
+                extent.set_pos(prev);
+                if extent.is_round(flat_threshold) {
+                    prev.flags |= EDGE_ROUND;
+                } else {
+                    prev.flags &= !EDGE_ROUND;
+                }
+                extent.set_coord(prev);
+            } else if (prev_extent.max_coord - prev_extent.min_coord).abs()
+                > (extent.max_coord - extent.min_coord).abs()
+            {
+                // The one before is longer and takes this one in.
+                prev_extent.min_pos = prev_extent.min_pos.min(extent.min_pos);
+                prev_extent.max_pos = prev_extent.max_pos.max(extent.max_pos);
+                prev.set_last(point);
+                prev_extent.set_pos(prev);
+            } else {
+                // This one replaces the one before.
+                extent.min_pos = extent.min_pos.min(prev_extent.min_pos);
+                extent.max_pos = extent.max_pos.max(prev_extent.max_pos);
+                seg.set_last(point);
+                extent.set_pos(&mut seg);
+                if extent.is_round(flat_threshold) {
+                    seg.flags |= EDGE_ROUND;
+                }
+                extent.set_coord(&mut seg);
+                *prev = seg;
+                prev_extent = extent;
+            }
         }
     }
     for seg in segments.iter_mut() {
-        let first = points[seg.first];
-        let last = points[seg.last];
-        let (first_v, last_v) = (first.v, last.v);
-        if first_v < last_v {
-            let p = points[first.prev];
-            if p.v < first_v {
-                seg.height = (i64::from(seg.height) + ((first_v - p.v) >> 1)) as i16;
-            }
-            let p = points[last.next];
-            if p.v > last_v {
-                seg.height = (i64::from(seg.height) + ((p.v - last_v) >> 1)) as i16;
-            }
+        let (first, last) = (&points[seg.first()], &points[seg.last()]);
+        let before = across(&points[first.prev()]);
+        let after = across(&points[last.next()]);
+        let (first, last) = (across(first), across(last));
+        // The parts of the neighbours that go on in the same direction.
+        let (more, rest) = if first < last {
+            (first - before, after - last)
         } else {
-            let p = points[first.prev];
-            if p.v > first_v {
-                seg.height = (i64::from(seg.height) + ((p.v - first_v) >> 1)) as i16;
-            }
-            let p = points[last.next];
-            if p.v < last_v {
-                seg.height = (i64::from(seg.height) + ((last_v - p.v) >> 1)) as i16;
-            }
-        }
+            (before - first, last - after)
+        };
+        let grown = i32::from(seg.height) + (more.max(0) >> 1);
+        seg.height = (i32::from(grown as i16) + (rest.max(0) >> 1)) as i16;
     }
 }
 
@@ -1086,22 +1088,27 @@ pub(super) fn link_segments(
     }
     let len_score = constant(units_per_em, 6000);
     let dist_score = 3000;
+    let spans = &mut hints.spans;
+    Span::collect(spans, segments, -major_dir);
+    let least = i32::try_from(len_threshold).unwrap_or(i32::MAX);
     for s1 in 0..segments.len() {
-        if segments[s1].dir != major_dir {
+        let mut seg1 = segments[s1];
+        if seg1.dir != major_dir {
             continue;
         }
-        for s2 in 0..segments.len() {
-            let seg1 = segments[s1];
-            let seg2 = segments[s2];
-            let pos1 = i64::from(seg1.pos);
-            let pos2 = i64::from(seg2.pos);
-            if seg1.dir + seg2.dir == 0 && pos2 > pos1 {
-                let min = i64::from(seg1.min_coord).max(i64::from(seg2.min_coord));
-                let max = i64::from(seg1.max_coord).min(i64::from(seg2.max_coord));
-                let len = max - min;
-                if len >= len_threshold {
-                    let dist = pos2 - pos1;
-                    let dist_demerit = if max_width != 0 {
+        // The other segment is past this one.
+        let pos = i32::from(seg1.pos) + 1;
+        for span in spans.iter() {
+            if let Some(len) = span.overlap(pos, &seg1, least) {
+                let len = i64::from(len);
+                let s2 = span.segment();
+                let seg2 = &mut segments[s2];
+                let dist = i64::from(seg2.pos) - i64::from(seg1.pos);
+                let dist_demerit = if max_width != 0 {
+                    // Up to the widest stem there are no demerits.
+                    if dist <= max_width {
+                        0
+                    } else {
                         let delta = (dist << 10) / max_width - (1 << 10);
                         if delta > 10000 {
                             32000
@@ -1110,28 +1117,30 @@ pub(super) fn link_segments(
                         } else {
                             0
                         }
-                    } else {
-                        dist
-                    };
-                    let score = dist_demerit + len_score / len;
-                    if score < segments[s1].score {
-                        segments[s1].score = score;
-                        segments[s1].link = Some(s2);
                     }
-                    if score < segments[s2].score {
-                        segments[s2].score = score;
-                        segments[s2].link = Some(s1);
-                    }
+                } else {
+                    dist
+                };
+                let score = (dist_demerit + len_score / len) as i32;
+                if score < seg1.score {
+                    seg1.score = score;
+                    seg1.set_link(Some(s2));
+                }
+                if score < seg2.score {
+                    seg2.score = score;
+                    seg2.set_link(Some(s1));
                 }
             }
         }
+        segments[s1] = seg1;
     }
     for s1 in 0..segments.len() {
-        if let Some(s2) = segments[s1].link
-            && segments[s2].link != Some(s1)
+        if let Some(s2) = segments[s1].link()
+            && segments[s2].link() != Some(s1)
         {
-            segments[s1].link = None;
-            segments[s1].serif = segments[s2].link;
+            segments[s1].set_link(None);
+            let serif = segments[s2].link();
+            segments[s1].set_serif(serif);
         }
     }
 }
@@ -1170,7 +1179,7 @@ fn compute_edges(
         {
             continue;
         }
-        if seg.serif.is_some() && 2 * i64::from(seg.height) < 3 * segment_length_threshold {
+        if seg.serif().is_some() && 2 * i64::from(seg.height) < 3 * segment_length_threshold {
             continue;
         }
         let found = axis.edges.iter().position(|edge| {
@@ -1181,19 +1190,19 @@ fn compute_edges(
             None => {
                 let e = axis.new_edge(i64::from(seg.pos), seg.dir, top_to_bottom);
                 let edge = &mut axis.edges[e];
-                edge.first = s;
-                edge.last = s;
+                edge.set_first(s);
+                edge.set_last(s);
                 edge.dir = seg.dir;
                 edge.fpos = seg.pos;
                 edge.opos = mul_fix(i64::from(seg.pos), scale);
                 edge.pos = edge.opos;
-                axis.segments[s].edge_next = s;
+                axis.segments[s].set_edge_next(s);
             }
             Some(e) => {
-                let (first, last) = (axis.edges[e].first, axis.edges[e].last);
-                axis.segments[s].edge_next = first;
-                axis.segments[last].edge_next = s;
-                axis.edges[e].last = s;
+                let (first, last) = (axis.edges[e].first(), axis.edges[e].last());
+                axis.segments[s].set_edge_next(first);
+                axis.segments[last].set_edge_next(s);
+                axis.edges[e].set_last(s);
             }
         }
     }
@@ -1206,10 +1215,10 @@ fn compute_edges(
             (i64::from(seg.pos) - i64::from(edge.fpos)).abs() < edge_distance_threshold
         });
         if let Some(e) = found {
-            let (first, last) = (axis.edges[e].first, axis.edges[e].last);
-            axis.segments[s].edge_next = first;
-            axis.segments[last].edge_next = s;
-            axis.edges[e].last = s;
+            let (first, last) = (axis.edges[e].first(), axis.edges[e].last());
+            axis.segments[s].set_edge_next(first);
+            axis.segments[last].set_edge_next(s);
+            axis.edges[e].set_last(s);
         }
     }
     link_edges(axis, true);
@@ -1221,11 +1230,11 @@ fn compute_edges(
 /// distance.
 pub(super) fn link_edges(axis: &mut super::hints::Axis, latin: bool) {
     for e in 0..axis.edges.len() {
-        let first = axis.edges[e].first;
+        let first = axis.edges[e].first();
         let mut s = first;
         loop {
-            axis.segments[s].edge = Some(e);
-            s = axis.segments[s].edge_next;
+            axis.segments[s].set_edge(Some(e));
+            s = axis.segments[s].edge_next();
             if s == first {
                 break;
             }
@@ -1234,7 +1243,7 @@ pub(super) fn link_edges(axis: &mut super::hints::Axis, latin: bool) {
     for e in 0..axis.edges.len() {
         let mut is_round = 0;
         let mut is_straight = 0;
-        let first = axis.edges[e].first;
+        let first = axis.edges[e].first();
         let mut s = first;
         loop {
             let seg = axis.segments[s];
@@ -1243,9 +1252,9 @@ pub(super) fn link_edges(axis: &mut super::hints::Axis, latin: bool) {
             } else {
                 is_straight += 1;
             }
-            let is_serif = match seg.serif {
+            let is_serif = match seg.serif() {
                 Some(serif) => {
-                    let serif_edge = axis.segments[serif].edge;
+                    let serif_edge = axis.segments[serif].edge();
                     if latin {
                         serif_edge.is_some() && serif_edge != Some(e)
                     } else {
@@ -1254,36 +1263,36 @@ pub(super) fn link_edges(axis: &mut super::hints::Axis, latin: bool) {
                 }
                 None => false,
             };
-            let linked = match seg.link {
-                Some(link) => !latin || axis.segments[link].edge.is_some(),
+            let linked = match seg.link() {
+                Some(link) => !latin || axis.segments[link].edge().is_some(),
                 None => false,
             };
             if linked || is_serif {
                 let (seg2, mut edge2) = if is_serif {
-                    (seg.serif.unwrap_or(0), axis.edges[e].serif)
+                    (seg.serif().unwrap_or(0), axis.edges[e].serif())
                 } else {
-                    (seg.link.unwrap_or(0), axis.edges[e].link)
+                    (seg.link().unwrap_or(0), axis.edges[e].link())
                 };
                 if let Some(e2) = edge2 {
                     let edge_delta =
                         (i64::from(axis.edges[e].fpos) - i64::from(axis.edges[e2].fpos)).abs();
                     let seg_delta = (i64::from(seg.pos) - i64::from(axis.segments[seg2].pos)).abs();
                     if seg_delta < edge_delta {
-                        edge2 = axis.segments[seg2].edge;
+                        edge2 = axis.segments[seg2].edge();
                     }
                 } else {
-                    edge2 = axis.segments[seg2].edge;
+                    edge2 = axis.segments[seg2].edge();
                 }
                 if is_serif {
-                    axis.edges[e].serif = edge2;
+                    axis.edges[e].set_serif(edge2);
                     if let Some(e2) = edge2 {
                         axis.edges[e2].flags |= EDGE_SERIF;
                     }
                 } else {
-                    axis.edges[e].link = edge2;
+                    axis.edges[e].set_link(edge2);
                 }
             }
-            s = seg.edge_next;
+            s = seg.edge_next();
             if s == first {
                 break;
             }
@@ -1293,8 +1302,8 @@ pub(super) fn link_edges(axis: &mut super::hints::Axis, latin: bool) {
         if is_round > 0 && is_round >= is_straight {
             edge.flags |= EDGE_ROUND;
         }
-        if edge.serif.is_some() && edge.link.is_some() {
-            edge.serif = None;
+        if edge.serif().is_some() && edge.link().is_some() {
+            edge.set_serif(None);
         }
     }
 }
@@ -1317,40 +1326,34 @@ fn compute_blue_edges(hints: &mut GlyphHints, metrics: &LatinMetrics) {
     let scale = latin.scale;
     let axis = &mut hints.axis[VERT];
     let major_dir = axis.major_dir;
+    let max_dist = mul_fix(metrics.units_per_em / 40, scale).min(64 / 2);
     for edge in &mut axis.edges {
         if edge.flags & EDGE_NO_BLUE != 0 {
             continue;
         }
         let mut best_blue: Option<i64> = None;
         let mut best_blue_is_neutral = false;
-        let mut best_dist = mul_fix(metrics.units_per_em / 40, scale);
-        if best_dist > 64 / 2 {
-            best_dist = 64 / 2;
-        }
-        for blue in &latin.blues {
-            if blue.flags & BLUE_ACTIVE == 0 {
+        let mut best_dist = max_dist;
+        let fpos = i64::from(edge.fpos);
+        let is_major_dir = edge.dir == major_dir;
+        for blue in &latin.active_blues {
+            if !((blue.top ^ is_major_dir) | blue.neutral) {
                 continue;
             }
-            let is_top_blue = is_top_or_sub_top(blue.flags);
-            let is_neutral_blue = blue.flags & BLUE_NEUTRAL != 0;
-            let is_major_dir = edge.dir == major_dir;
-            if is_top_blue ^ is_major_dir || is_neutral_blue {
-                let fpos = i64::from(edge.fpos);
-                let dist = mul_fix((fpos - blue.reference.org).abs(), scale);
-                if dist < best_dist {
-                    best_dist = dist;
-                    best_blue = Some(blue.reference.fit);
-                    best_blue_is_neutral = is_neutral_blue;
-                }
-                if edge.flags & EDGE_ROUND != 0 && dist != 0 && !is_neutral_blue {
-                    let is_under_ref = fpos < blue.reference.org;
-                    if is_top_blue ^ is_under_ref {
-                        let dist = mul_fix((fpos - blue.shoot.org).abs(), scale);
-                        if dist < best_dist {
-                            best_dist = dist;
-                            best_blue = Some(blue.shoot.fit);
-                            best_blue_is_neutral = is_neutral_blue;
-                        }
+            let dist = mul_fix((fpos - blue.reference).abs(), scale);
+            if dist < best_dist {
+                best_dist = dist;
+                best_blue = Some(blue.reference_fit);
+                best_blue_is_neutral = blue.neutral;
+            }
+            if edge.flags & EDGE_ROUND != 0 && dist != 0 && !blue.neutral {
+                let is_under_ref = fpos < blue.reference;
+                if blue.top ^ is_under_ref {
+                    let dist = mul_fix((fpos - blue.shoot).abs(), scale);
+                    if dist < best_dist {
+                        best_dist = dist;
+                        best_blue = Some(blue.shoot_fit);
+                        best_blue_is_neutral = false;
                     }
                 }
             }
@@ -1527,10 +1530,10 @@ fn edge_v_range(hints: &GlyphHints, dim: usize, e: usize) -> (i64, i64) {
     let edge = axis.edges[e];
     let v = |s: usize| {
         let seg = axis.segments[s];
-        (hints.points[seg.first].v, hints.points[seg.last].v)
+        (hints.v(seg.first()), hints.v(seg.last()))
     };
-    let (a, b) = v(edge.first);
-    let (c, d) = v(edge.last);
+    let (a, b) = v(edge.first());
+    let (c, d) = v(edge.last());
     (a.min(b).min(c.min(d)), a.max(b).max(c.max(d)))
 }
 
@@ -1552,7 +1555,7 @@ fn hint_edges(
             if edges[e].flags & EDGE_DONE != 0 {
                 continue;
             }
-            let mut edge2 = edges[e].link;
+            let mut edge2 = edges[e].link();
             if let Some(e2) = edge2
                 && edges[e].blue_edge.is_some()
                 && edges[e2].blue_edge.is_some()
@@ -1600,7 +1603,7 @@ fn hint_edges(
         if edge.flags & EDGE_DONE != 0 {
             continue;
         }
-        let Some(e2) = edge.link else {
+        let Some(e2) = edge.link() else {
             has_non_stem_edges = true;
             continue;
         };
@@ -1675,7 +1678,7 @@ fn hint_edges(
                         pos > prev
                     } else {
                         pos < prev
-                    } && let Some(l) = edges[e].link
+                    } && let Some(l) = edges[e].link()
                         && (edges[l].pos - prev).abs() > 16
                     {
                         edges[e].pos = prev;
@@ -1694,7 +1697,7 @@ fn hint_edges(
         if span < 8 {
             let delta = edges[edge3].pos - (2 * edges[edge2].pos - edges[edge1].pos);
             edges[edge3].pos -= delta;
-            if let Some(l) = edges[edge3].link {
+            if let Some(l) = edges[edge3].link() {
                 edges[l].pos -= delta;
             }
             if n_edges == 12 {
@@ -1702,7 +1705,7 @@ fn hint_edges(
                 edges[11].pos -= delta;
             }
             edges[edge3].flags |= EDGE_DONE;
-            if let Some(l) = edges[edge3].link {
+            if let Some(l) = edges[edge3].link() {
                 edges[l].flags |= EDGE_DONE;
             }
         }
@@ -1715,7 +1718,7 @@ fn hint_edges(
                 continue;
             }
             let mut delta = 1000;
-            if let Some(serif) = edge.serif {
+            if let Some(serif) = edge.serif() {
                 delta = hints.axis[dim].edges[serif].opos - edge.opos;
                 let (top, bottom) = if delta < 0 {
                     delta = -delta;
@@ -1746,7 +1749,7 @@ fn hint_edges(
             }
             let edges = &mut hints.axis[dim].edges;
             if delta < 64 + 16 {
-                let base = edges[edge.serif.unwrap_or(e)];
+                let base = edges[edge.serif().unwrap_or(e)];
                 edges[e].pos = base.pos + (edge.opos - base.opos);
             } else if let Some(a) = anchor {
                 let mut before = None;
@@ -1786,7 +1789,7 @@ fn hint_edges(
                     pos > prev
                 } else {
                     pos < prev
-                } && let Some(l) = edges[e].link
+                } && let Some(l) = edges[e].link()
                     && (edges[l].pos - prev).abs() > 16
                 {
                     edges[e].pos = prev;
@@ -1799,7 +1802,7 @@ fn hint_edges(
                     pos < next
                 } else {
                     pos > next
-                } && let Some(l) = edges[e].link
+                } && let Some(l) = edges[e].link()
                     && e > 0
                     && (edges[l].pos - edges[e - 1].pos).abs() > 16
                 {
@@ -1816,8 +1819,8 @@ fn move_contour_vertically(hints: &mut GlyphHints, contour: usize, movement: i64
     let first = hints.contours[contour];
     let mut p = first;
     loop {
-        hints.points[p].y = hints.points[p].y.wrapping_add(movement);
-        p = hints.points[p].next;
+        hints.cur[VERT][p] = hints.cur[VERT][p].wrapping_add(movement);
+        p = hints.points[p].next();
         if p == first {
             break;
         }
@@ -1847,12 +1850,12 @@ fn compute_vertical_extrema(hints: &mut GlyphHints) {
         let mut min_y = i64::MAX;
         let mut max_y = i64::MIN;
         let first = hints.contours[c];
-        if hints.points[hints.points[first].next].next != first {
+        if hints.points[hints.points[first].next()].next() != first {
             let mut p = first;
             loop {
-                min_y = min_y.min(hints.points[p].y);
-                max_y = max_y.max(hints.points[p].y);
-                p = hints.points[p].next;
+                min_y = min_y.min(hints.cur[VERT][p]);
+                max_y = max_y.max(hints.cur[VERT][p]);
+                p = hints.points[p].next();
                 if p == first {
                     break;
                 }
@@ -1972,7 +1975,7 @@ fn touch_contour(hints: &mut GlyphHints, contour: usize) {
     let first = hints.contours[contour];
     let mut p = first;
     loop {
-        p = hints.points[p].next;
+        p = hints.points[p].next();
         hints.points[p].flags |= FLAG_IGNORE;
         if hints.points[p].flags & FLAG_CONTROL == 0 {
             hints.points[p].flags |= FLAG_TOUCH_Y;
@@ -2013,31 +2016,33 @@ fn tilde_min_measurement(hints: &GlyphHints, contour: usize, min_y: i64, max_y: 
     let first = hints.contours[contour];
     let mut p = first;
     loop {
-        p = hints.points[p].next;
+        p = hints.points[p].next();
         let pt = hints.points[p];
-        let prev = hints.points[pt.prev];
-        let next = hints.points[pt.next];
+        let prev = hints.points[pt.prev()];
+        let next = hints.points[pt.next()];
+        let ys = &hints.cur[VERT];
+        let y = ys[p];
         if pt.flags & FLAG_CONTROL == 0
-            && prev.y == pt.y
-            && next.y == pt.y
-            && pt.y != min_y
-            && pt.y != max_y
+            && ys[pt.prev()] == y
+            && ys[pt.next()] == y
+            && y != min_y
+            && y != max_y
             && prev.flags & FLAG_CONTROL != 0
             && next.flags & FLAG_CONTROL != 0
         {
-            let mut prev_on = pt.prev;
-            let mut next_on = pt.next;
+            let mut prev_on = pt.prev();
+            let mut next_on = pt.next();
             while hints.points[prev_on].flags & FLAG_CONTROL != 0 {
-                prev_on = hints.points[prev_on].prev;
+                prev_on = hints.points[prev_on].prev();
             }
             while hints.points[next_on].flags & FLAG_CONTROL != 0 {
-                next_on = hints.points[next_on].next;
+                next_on = hints.points[next_on].next();
             }
-            let (py, ny) = (hints.points[prev_on].y, hints.points[next_on].y);
-            let measurement = if ny > pt.y && py > pt.y {
-                Some(pt.y.wrapping_sub(min_y))
-            } else if ny < pt.y && py < pt.y {
-                Some(max_y.wrapping_sub(pt.y))
+            let (py, ny) = (hints.cur[VERT][prev_on], hints.cur[VERT][next_on]);
+            let measurement = if ny > y && py > y {
+                Some(y.wrapping_sub(min_y))
+            } else if ny < y && py < y {
+                Some(max_y.wrapping_sub(y))
             } else {
                 None
             };
@@ -2077,9 +2082,9 @@ fn stretch_tilde(hints: &mut GlyphHints, contour: usize, top: bool) -> i64 {
     let mut p = first;
     let anchor = if top { min_y } else { max_y };
     loop {
-        p = hints.points[p].next;
-        let y = hints.points[p].y;
-        hints.points[p].y =
+        p = hints.points[p].next();
+        let y = hints.cur[VERT][p];
+        hints.cur[VERT][p] =
             (y.wrapping_sub(anchor).wrapping_mul(target_height) / height).wrapping_add(anchor);
         if p == first {
             break;
@@ -2090,13 +2095,13 @@ fn stretch_tilde(hints: &mut GlyphHints, contour: usize, top: bool) -> i64 {
 
 fn align_tilde(hints: &mut GlyphHints, contour: usize, top: bool) -> i64 {
     let first = hints.contours[contour];
-    let mut min_y = hints.points[first].y;
+    let mut min_y = hints.cur[VERT][first];
     let mut max_y = min_y;
     let mut p = first;
     loop {
-        p = hints.points[p].next;
-        min_y = min_y.min(hints.points[p].y);
-        max_y = max_y.max(hints.points[p].y);
+        p = hints.points[p].next();
+        min_y = min_y.min(hints.cur[VERT][p]);
+        max_y = max_y.max(hints.cur[VERT][p]);
         if p == first {
             break;
         }
@@ -2127,13 +2132,13 @@ fn contour_horizontal_overlap(hints: &GlyphHints, index: usize) -> bool {
     let mut others_min_x = i64::MAX;
     for c in 0..hints.contours.len() {
         let first = hints.contours[c];
-        if hints.points[hints.points[first].next].next == first {
+        if hints.points[hints.points[first].next()].next() == first {
             continue;
         }
         let mut p = first;
         loop {
-            p = hints.points[p].next;
-            let x = hints.points[p].x;
+            p = hints.points[p].next();
+            let x = hints.cur[HORZ][p];
             if c == index {
                 contour_min_x = contour_min_x.min(x);
                 contour_max_x = contour_max_x.max(x);

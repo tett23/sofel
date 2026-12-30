@@ -16,6 +16,36 @@ use alloc::{borrow::Cow, boxed::Box, collections::BTreeMap, sync::Arc};
 
 type Bodies<K> = BTreeMap<K, Box<[u8]>>;
 
+/// Published bodies, with the place of each one by its number: a CALL
+/// finds its function without a search.
+#[derive(Clone, Debug)]
+struct SharedBodies<K> {
+    bodies: alloc::vec::Vec<(K, Box<[u8]>)>,
+    /// One more than the place in `bodies`, or 0; at most 65536 entries.
+    places: alloc::vec::Vec<u32>,
+}
+
+impl<K: Ord + Copy + Into<u16>> SharedBodies<K> {
+    fn new(bodies: Bodies<K>) -> Self {
+        let bodies: alloc::vec::Vec<_> = bodies.into_iter().collect();
+        let len = bodies
+            .last()
+            .map_or(0, |(key, _)| usize::from((*key).into()).saturating_add(1));
+        let mut places = alloc::vec![0; len];
+        for ((key, _), place) in bodies.iter().zip(1..) {
+            places[usize::from((*key).into())] = place;
+        }
+        Self { bodies, places }
+    }
+
+    #[inline(always)]
+    fn get(&self, key: K) -> Option<&[u8]> {
+        let place = *self.places.get(usize::from(key.into()))?;
+        let (_, body) = self.bodies.get((place as usize).checked_sub(1)?)?;
+        Some(body)
+    }
+}
+
 /// Published FDEF or IDEF bodies (root ADR 0144). A finished preparation
 /// program moves its definitions into `shared`, which clones of the prepared
 /// interpreter share. While a program runs, execution borrows `shared`
@@ -23,11 +53,11 @@ type Bodies<K> = BTreeMap<K, Box<[u8]>>;
 /// `shared` inside [`State`].
 #[derive(Clone, Debug)]
 struct Definitions<K> {
-    shared: Option<Arc<Bodies<K>>>,
+    shared: Option<Arc<SharedBodies<K>>>,
     local: Bodies<K>,
 }
 
-impl<K: Ord + Copy> Definitions<K> {
+impl<K: Ord + Copy + Into<u16>> Definitions<K> {
     const fn new() -> Self {
         Self {
             shared: None,
@@ -41,10 +71,13 @@ impl<K: Ord + Copy> Definitions<K> {
             return;
         }
         let entries = core::mem::take(local);
-        match &mut self.shared {
-            Some(shared) => Arc::make_mut(shared).extend(entries),
-            None => self.shared = Some(Arc::new(entries)),
-        }
+        let mut bodies = match self.shared.take().map(Arc::try_unwrap) {
+            Some(Ok(shared)) => shared.bodies.into_iter().collect(),
+            Some(Err(shared)) => shared.bodies.iter().cloned().collect(),
+            None => Bodies::new(),
+        };
+        bodies.extend(entries);
+        self.shared = Some(Arc::new(SharedBodies::new(bodies)));
     }
 
     /// Moves the bodies defined on this container into the shared set.
@@ -56,26 +89,36 @@ impl<K: Ord + Copy> Definitions<K> {
 
 /// The body for `key`, given a local table and the lent shared set. A local
 /// body is copied, since the program it runs may redefine `key`.
-fn def_body<'a, K: Ord + Copy>(
+#[inline(always)]
+fn def_body<'a, K: Ord + Copy + Into<u16>>(
     local: &Bodies<K>,
-    shared: Option<&'a Bodies<K>>,
+    shared: Option<&'a SharedBodies<K>>,
     key: K,
 ) -> Option<Cow<'a, [u8]>> {
-    match local.get(&key) {
-        Some(body) => Some(Cow::Owned(body.to_vec())),
-        None => shared?.get(&key).map(|body| Cow::Borrowed(&**body)),
+    if !local.is_empty()
+        && let Some(body) = local.get(&key)
+    {
+        return Some(Cow::Owned(body.to_vec()));
     }
+    shared?.get(key).map(Cow::Borrowed)
 }
 
-fn def_contains<K: Ord + Copy>(local: &Bodies<K>, shared: Option<&Bodies<K>>, key: K) -> bool {
-    local.contains_key(&key) || shared.is_some_and(|shared| shared.contains_key(&key))
+fn def_contains<K: Ord + Copy + Into<u16>>(
+    local: &Bodies<K>,
+    shared: Option<&SharedBodies<K>>,
+    key: K,
+) -> bool {
+    local.contains_key(&key) || shared.is_some_and(|shared| shared.get(key).is_some())
 }
 
-fn def_len<K: Ord + Copy>(local: &Bodies<K>, shared: Option<&Bodies<K>>) -> usize {
-    let shared_len = shared.map_or(0, BTreeMap::len);
+fn def_len<K: Ord + Copy + Into<u16>>(
+    local: &Bodies<K>,
+    shared: Option<&SharedBodies<K>>,
+) -> usize {
+    let shared_len = shared.map_or(0, |shared| shared.bodies.len());
     let local_only = local
         .keys()
-        .filter(|key| !shared.is_some_and(|shared| shared.contains_key(key)))
+        .filter(|key| !shared.is_some_and(|shared| shared.get(**key).is_some()))
         .count();
     shared_len.saturating_add(local_only)
 }
@@ -83,8 +126,8 @@ fn def_len<K: Ord + Copy>(local: &Bodies<K>, shared: Option<&Bodies<K>>) -> usiz
 /// The shared definitions that `execute` lends to the frames it runs.
 #[derive(Clone, Copy, Default)]
 struct Published<'a> {
-    functions: Option<&'a Bodies<u16>>,
-    instructions: Option<&'a Bodies<u8>>,
+    functions: Option<&'a SharedBodies<u16>>,
+    instructions: Option<&'a SharedBodies<u8>>,
 }
 
 #[cfg(test)]
@@ -193,6 +236,101 @@ fn loop_limit(points: usize, cvt: usize, glyphs: u32) -> u64 {
     limit.min(u64::from(glyphs).saturating_mul(100))
 }
 
+/// The operand stack over slots of a fixed number, so that the loop over
+/// the instructions can keep the length in a register.
+struct Stack<'a> {
+    slots: &'a mut [i64],
+    len: usize,
+}
+
+#[allow(clippy::arithmetic_side_effects)] // `len` is at most the number of slots.
+impl Stack<'_> {
+    #[inline(always)]
+    fn len(&self) -> usize {
+        self.len
+    }
+
+    #[inline(always)]
+    fn as_slice(&self) -> &[i64] {
+        self.slots.get(..self.len).unwrap_or_default()
+    }
+
+    #[inline(always)]
+    fn as_mut_slice(&mut self) -> &mut [i64] {
+        self.slots.get_mut(..self.len).unwrap_or_default()
+    }
+
+    #[inline(always)]
+    fn pop(&mut self) -> Option<i64> {
+        let len = self.len.checked_sub(1)?;
+        let value = *self.slots.get(len)?;
+        self.len = len;
+        Some(value)
+    }
+
+    #[inline(always)]
+    fn last_mut(&mut self) -> Option<&mut i64> {
+        self.slots.get_mut(self.len.checked_sub(1)?)
+    }
+
+    /// Adds a value, or fails when all slots are used.
+    #[inline(always)]
+    fn push(&mut self, value: i64) -> Result<(), Error> {
+        let slot = self.slots.get_mut(self.len).ok_or(Error::StackOverflow)?;
+        *slot = value;
+        self.len += 1;
+        Ok(())
+    }
+
+    /// Adds as many values as there are, or none when they do not fit.
+    #[inline(always)]
+    fn extend(&mut self, values: impl ExactSizeIterator<Item = i64>) -> Result<(), Error> {
+        let slots = self
+            .slots
+            .get_mut(self.len..)
+            .and_then(|free| free.get_mut(..values.len()))
+            .ok_or(Error::StackOverflow)?;
+        self.len += slots.len();
+        for (slot, value) in slots.iter_mut().zip(values) {
+            *slot = value;
+        }
+        Ok(())
+    }
+
+    #[inline(always)]
+    fn truncate(&mut self, len: usize) {
+        self.len = self.len.min(len);
+    }
+
+    /// Takes the values from the place `start` on.
+    #[inline(always)]
+    fn take(&mut self, start: usize) -> &[i64] {
+        let taken = self.slots.get(start..self.len).unwrap_or_default();
+        self.len = self.len.min(start);
+        taken
+    }
+}
+
+/// Spends one of the `instructions` that may still run, the count that the
+/// loop keeps out of `budget`.
+#[inline(always)]
+fn step(instructions: &mut usize, budget: &mut Budget) -> Result<(), Error> {
+    let Some(left) = instructions.checked_sub(1) else {
+        budget.instructions = 0;
+        return Err(Error::ExecutionLimit);
+    };
+    *instructions = left;
+    Ok(())
+}
+
+/// Where a call returns to, and how often its body still runs.
+#[derive(Clone, Copy, Default)]
+struct Caller<'a> {
+    program: &'a [u8],
+    code: &'a [u8],
+    repeat: i64,
+}
+
 /// What one execution may still spend (root ADR 0180).
 struct Budget {
     instructions: usize,
@@ -209,15 +347,6 @@ impl Budget {
             negative_jumps: 0,
             limit,
         }
-    }
-
-    /// Spends one opcode.
-    fn step(&mut self) -> Result<(), Error> {
-        self.instructions = self
-            .instructions
-            .checked_sub(1)
-            .ok_or(Error::ExecutionLimit)?;
-        Ok(())
     }
 
     /// Adds a positive LOOPCALL count, then checks the sum.
@@ -239,42 +368,40 @@ impl Budget {
     }
 }
 
-struct Instruction<'a> {
-    opcode: u8,
-    immediate: &'a [u8],
-    words: bool,
+/// Splits the bytes after a push opcode into its operands and the code
+/// after them. `words` tells operands of two bytes.
+#[inline(always)]
+fn operands<'a>(opcode: u8, code: &mut &'a [u8]) -> Result<(&'a [u8], bool), Error> {
+    let words = opcode == 0x41 || opcode >= 0xb8;
+    let (count, rest) = if opcode < 0xb0 {
+        let (&n, rest) = code.split_first().ok_or(Error::CodeOverflow)?;
+        (usize::from(n), rest)
+    } else {
+        (usize::from(opcode & 7).saturating_add(1), *code)
+    };
+    let (immediate, remaining) = rest
+        .split_at_checked(count << u8::from(words))
+        .ok_or(Error::CodeOverflow)?;
+    *code = remaining;
+    Ok((immediate, words))
 }
 
-fn next<'a>(code: &mut &'a [u8]) -> Result<Instruction<'a>, Error> {
+/// The next opcode, past its operands.
+#[inline(always)]
+fn next(code: &mut &[u8]) -> Result<u8, Error> {
     let (&opcode, rest) = code.split_first().ok_or(Error::CodeOverflow)?;
-    let words = opcode == 0x41 || (0xb8..=0xbf).contains(&opcode);
-    let (count, rest) = match opcode {
-        0x40 | 0x41 => {
-            let (&n, rest) = rest.split_first().ok_or(Error::CodeOverflow)?;
-            (usize::from(n), rest)
-        }
-        0xb0..=0xbf => (usize::from(opcode & 7) + 1, rest),
-        _ => (0, rest),
-    };
-    let bytes = if words {
-        count.saturating_mul(2)
-    } else {
-        count
-    };
-    let (immediate, remaining) = rest.split_at_checked(bytes).ok_or(Error::CodeOverflow)?;
-    *code = remaining;
-    Ok(Instruction {
-        opcode,
-        immediate,
-        words,
-    })
+    *code = rest;
+    if matches!(opcode, 0x40 | 0x41 | 0xb0..=0xbf) {
+        operands(opcode, code)?;
+    }
+    Ok(opcode)
 }
 
 #[allow(clippy::arithmetic_side_effects)]
 fn skip_block(code: &mut &[u8], stop_at_else: bool) -> Result<(), Error> {
     let mut depth = 0usize;
     loop {
-        match next(code)?.opcode {
+        match next(code)? {
             0x58 => depth += 1,
             0x1b if depth == 0 && stop_at_else => return Ok(()),
             0x59 if depth == 0 => return Ok(()),
@@ -680,7 +807,6 @@ impl Work {
     /// Empties every buffer while keeping allocated capacities for the next glyph.
     pub(crate) fn clear(&mut self) {
         self.state.clear_buffers();
-        self.stack.clear();
     }
 
     fn fill_points(
@@ -823,6 +949,10 @@ impl Interpreter {
         code: &[u8],
         limit: usize,
     ) -> Result<(), super::OutlineError> {
+        if code.is_empty() {
+            self.round_phantoms(outline.len(), tags, phantoms, ends, end_base);
+            return Ok(());
+        }
         let count = outline.len().saturating_add(phantoms.len());
         work.fill_points(
             outline
@@ -851,6 +981,10 @@ impl Interpreter {
         code: &[u8],
         limit: usize,
     ) -> Result<(), super::OutlineError> {
+        if code.is_empty() {
+            self.round_phantoms(outline.len(), tags, phantoms, ends, end_base);
+            return Ok(());
+        }
         let count = outline.len().saturating_add(phantoms.len());
         work.fill_points(
             unscaled.zip(outline.iter().chain(phantoms.iter()).copied()),
@@ -860,6 +994,32 @@ impl Interpreter {
         self.finish_hint_with_work(
             work, false, outline, tags, phantoms, ends, end_base, code, limit,
         )
+    }
+
+    /// What [`Self::finish_hint_with_work`] does for a glyph without
+    /// instructions: only the phantom points and the tags can change.
+    fn round_phantoms(
+        &self,
+        points: usize,
+        tags: &mut [u8],
+        phantoms: &mut [super::Point; 4],
+        ends: &[usize],
+        end_base: usize,
+    ) {
+        for tag in tags.iter_mut().take(points) {
+            *tag &= !0x18;
+        }
+        let outline_len = ends
+            .last()
+            .map_or(0, |end| end.saturating_sub(end_base).saturating_add(1));
+        if self.initial_backward_compatibility() == 0 && outline_len == points {
+            let round = |v: &mut i32| *v = ((i64::from(*v).wrapping_add(32)) & !63) as i32;
+            let [left, right, top, bottom] = phantoms;
+            round(&mut left.x);
+            round(&mut right.x);
+            round(&mut top.y);
+            round(&mut bottom.y);
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1074,8 +1234,18 @@ impl Interpreter {
         is_composite: bool,
     ) -> Result<(), Error> {
         self.reset_work(work, contour_ends, end_base, is_composite);
+        let mut budget = Budget::new(MAX_RUNNABLE_OPCODES, work.state.loop_limit(self.context()));
+        // The slots stay for the next glyph: only new ones are cleared.
+        if work.stack.len() < max_stack {
+            work.stack.resize(max_stack, 0);
+        }
+        let operands = Stack {
+            slots: work.stack.get_mut(..max_stack).unwrap_or_default(),
+            len: 0,
+        };
         work.state
-            .execute(self.context(), program, &mut work.stack, max_stack)
+            .execute_frame(self.context(), program, operands, 0, &mut budget)?;
+        Ok(())
     }
 
     fn reset_work(
@@ -1165,7 +1335,6 @@ impl Interpreter {
         state.storage.extend_from_slice(&self.state.storage);
         state.cvt.clear();
         state.cvt.extend_from_slice(&self.state.cvt);
-        work.stack.clear();
     }
 
     #[cfg(test)]
@@ -1328,11 +1497,7 @@ impl State {
         Some((zone, reference, delta))
     }
 
-    fn interpolate(&mut self, stack: &mut alloc::vec::Vec<i64>) {
-        let count = usize::from(core::mem::replace(&mut self.loop_count, 1));
-        let Some(first) = stack.len().checked_sub(count) else {
-            return;
-        };
+    fn interpolate(&mut self, indexes: &[i64]) {
         let [z0, z1, z2] = self.zones.map(usize::from);
         let base = self.points[z0].get(usize::from(self.reference[1])).copied();
         let end = self.points[z1].get(usize::from(self.reference[2])).copied();
@@ -1345,7 +1510,7 @@ impl State {
                 |p: HintPoint| projected_distance(p.current, base.current, self.projection);
             let old_range = end.map_or(0, original_offset);
             let new_range = end.map_or(0, current_offset);
-            for &index in stack[first..].iter().rev() {
+            for &index in indexes.iter().rev() {
                 if let Some(p) = self.points[z2].get_mut(index as u32 as usize) {
                     let offset = original_offset(*p);
                     let distance = if old_range == 0 {
@@ -1364,7 +1529,6 @@ impl State {
                 }
             }
         }
-        stack.truncate(first);
     }
 
     fn projected_ppem(&self, ctx: Context<'_>) -> i64 {
@@ -1384,25 +1548,50 @@ impl State {
         max_stack: usize,
     ) -> Result<(), Error> {
         let mut budget = Budget::new(MAX_RUNNABLE_OPCODES, self.loop_limit(ctx));
-        self.execute_frame(ctx, code, stack, max_stack, 0, &mut budget)
+        let len = stack.len();
+        stack.resize(len.max(max_stack), 0);
+        let operands = Stack { slots: stack, len };
+        let result = self.execute_frame(ctx, code, operands, 0, &mut budget);
+        stack.truncate(result.unwrap_or(len));
+        result.map(|_| ())
     }
 
+    /// Runs `code` and returns the number of operands it leaves.
     #[allow(clippy::arithmetic_side_effects)]
-    fn execute_frame(
+    fn execute_frame<'a>(
         &mut self,
-        ctx: Context<'_>,
-        mut code: &[u8],
-        stack: &mut alloc::vec::Vec<i64>,
-        max_stack: usize,
+        ctx: Context<'a>,
+        mut code: &'a [u8],
+        mut stack: Stack<'_>,
         depth: usize,
         budget: &mut Budget,
-    ) -> Result<(), Error> {
-        let program = code;
-        while !code.is_empty() {
-            budget.step()?;
-            let offset = program.len() - code.len();
-            let instruction = next(&mut code)?;
-            match instruction.opcode {
+    ) -> Result<usize, Error> {
+        let mut program = code;
+        // Calls of published functions, the ones this frame runs itself.
+        let mut callers = [Caller::default(); MAX_CALL_DEPTH];
+        let mut calls = 0;
+        let mut instructions = budget.instructions;
+        loop {
+            let Some((&opcode, rest)) = code.split_first() else {
+                if calls == 0 {
+                    budget.instructions = instructions;
+                    return Ok(stack.len());
+                }
+                // The body's ENDF, an opcode FreeType runs and counts.
+                step(&mut instructions, budget)?;
+                let caller = &mut callers[calls - 1];
+                caller.repeat -= 1;
+                if caller.repeat > 0 {
+                    code = program;
+                } else {
+                    (program, code) = (caller.program, caller.code);
+                    calls -= 1;
+                }
+                continue;
+            };
+            step(&mut instructions, budget)?;
+            code = rest;
+            match opcode {
                 op @ 0x00..=0x05 => {
                     let axis = if op & 1 == 0 { [0, 16384] } else { [16384, 0] };
                     if op < 4 {
@@ -1460,18 +1649,16 @@ impl State {
                     }
                 }
                 op @ (0x0c | 0x0d) => {
-                    if max_stack.saturating_sub(stack.len()) < 2 {
-                        return Err(Error::StackOverflow);
-                    }
-                    stack.extend(if op == 0x0c {
+                    let vector = if op == 0x0c {
                         self.projection
                     } else {
                         self.freedom
-                    });
+                    };
+                    stack.extend(vector.into_iter())?;
                 }
                 0x0f => {
                     let start = stack.len().checked_sub(5).ok_or(Error::StackUnderflow)?;
-                    let [target, a0, a1, b0, b1] = *stack[start..]
+                    let [target, a0, a1, b0, b1] = *stack.as_slice()[start..]
                         .first_chunk::<5>()
                         .ok_or(Error::StackUnderflow)?;
                     stack.truncate(start);
@@ -1499,7 +1686,7 @@ impl State {
                     } else {
                         self.projected_ppem(ctx)
                     };
-                    push(stack, value, max_stack)?;
+                    stack.push(value)?;
                 }
                 op @ 0x10..=0x12 => {
                     self.reference[usize::from(op - 0x10)] =
@@ -1546,7 +1733,7 @@ impl State {
                             0x72 | 0x75 => 32,
                             _ => 0,
                         };
-                    for pair in stack[first..].rchunks_exact(2) {
+                    for pair in stack.as_slice()[first..].rchunks_exact(2) {
                         let argument = pair[0];
                         if (argument & 0xf0) >> 4 != band {
                             continue;
@@ -1585,7 +1772,7 @@ impl State {
                         continue;
                     };
                     if let Some((_, _, delta)) = self.reference_shift(op) {
-                        for &id in stack[first..].iter().rev() {
+                        for &id in stack.as_slice()[first..].iter().rev() {
                             if let Some(p) =
                                 self.points[usize::from(self.zones[2])].get_mut(id as u32 as usize)
                             {
@@ -1655,7 +1842,7 @@ impl State {
                         .map(|component| project([distance, 0], [component, 0]));
                     let twilight = self.zones.contains(&0);
                     let zone = usize::from(self.zones[2]);
-                    for index in stack.drain(start..).rev() {
+                    for index in stack.take(start).iter().rev().copied() {
                         let Some(point) = self.points[zone].get_mut(index as u32 as usize) else {
                             continue;
                         };
@@ -1735,7 +1922,7 @@ impl State {
                         continue;
                     };
                     let [z0, z1, _] = self.zones.map(usize::from);
-                    for index in stack.drain(start..).rev() {
+                    for index in stack.take(start).iter().rev().copied() {
                         let Some(base) = self.points[z0]
                             .get(usize::from(self.reference[0]))
                             .map(|p| p.current)
@@ -1834,7 +2021,12 @@ impl State {
                     }
                     self.loop_count = count.min(65535) as u16;
                 }
-                0x39 => self.interpolate(stack),
+                0x39 => {
+                    let count = usize::from(core::mem::replace(&mut self.loop_count, 1));
+                    if let Some(first) = stack.len().checked_sub(count) {
+                        self.interpolate(stack.take(first));
+                    }
+                }
                 op @ (0x46 | 0x47) => {
                     let index = stack.last_mut().ok_or(Error::StackUnderflow)?;
                     let zone = &self.points[usize::from(self.zones[2])];
@@ -1901,7 +2093,7 @@ impl State {
                     let Some(first) = stack.len().checked_sub(count) else {
                         continue;
                     };
-                    for index in stack.drain(first..).rev() {
+                    for index in stack.take(first).iter().rev().copied() {
                         if self.backward_compatibility != 7
                             && let Some(point) = self.points[1].get_mut(usize::from(index as u16))
                         {
@@ -1996,12 +2188,9 @@ impl State {
                     }
                 }
                 0x91 if !ctx.blend_coords.is_empty() => {
-                    if ctx.blend_coords.len() > max_stack.saturating_sub(stack.len()) {
-                        return Err(Error::StackOverflow);
-                    }
-                    stack.extend(ctx.blend_coords.iter().copied().map(i64::from));
+                    stack.extend(ctx.blend_coords.iter().copied().map(i64::from))?;
                 }
-                0x92 if !ctx.blend_coords.is_empty() => push(stack, 17, max_stack)?,
+                0x92 if !ctx.blend_coords.is_empty() => stack.push(17)?,
                 0x88 => {
                     let selector = stack.last_mut().ok_or(Error::StackUnderflow)?;
                     *selector = ctx.engine.query(*selector);
@@ -2025,7 +2214,7 @@ impl State {
                     let start = code;
                     loop {
                         let size = start.len() - code.len();
-                        match next(&mut code)?.opcode {
+                        match next(&mut code)? {
                             0x2d => {
                                 let body = &start[..size];
                                 if let Some(opcode) = instruction_id {
@@ -2050,6 +2239,7 @@ impl State {
                     };
                     let body = def_body(&self.functions, ctx.published.functions, id)
                         .ok_or(Error::InvalidReference)?;
+                    let depth = depth + calls;
                     if depth >= MAX_CALL_DEPTH {
                         return Err(Error::StackOverflow);
                     }
@@ -2058,31 +2248,43 @@ impl State {
                     {
                         budget.loop_call(positive)?;
                     }
+                    if let Cow::Borrowed(body) = body {
+                        if count > 0 {
+                            callers[calls] = Caller {
+                                program,
+                                code,
+                                repeat: count,
+                            };
+                            calls += 1;
+                            (program, code) = (body, body);
+                        }
+                        continue;
+                    }
                     for _ in 0..count {
-                        self.execute_frame(ctx, &body, stack, max_stack, depth + 1, budget)?;
+                        budget.instructions = instructions;
+                        let operands = Stack {
+                            slots: &mut *stack.slots,
+                            len: stack.len,
+                        };
+                        stack.len = self.execute_frame(ctx, &body, operands, depth + 1, budget)?;
+                        instructions = budget.instructions;
                         // The body's ENDF, an opcode FreeType runs and counts.
-                        budget.step()?;
+                        step(&mut instructions, budget)?;
                     }
                 }
-                0x40 | 0x41 | 0xb0..=0xbf => {
-                    let data = instruction.immediate;
-                    let count = if instruction.words {
-                        data.len() / 2
-                    } else {
-                        data.len()
-                    };
-                    if count > max_stack.saturating_sub(stack.len()) {
-                        return Err(Error::StackOverflow);
-                    }
-                    if instruction.words {
+                op @ (0x40 | 0x41 | 0xb0..=0xbf) => {
+                    let (data, words) = operands(op, &mut code)?;
+                    if words {
                         stack.extend(
                             data.as_chunks::<2>()
                                 .0
                                 .iter()
                                 .map(|v| i64::from(i16::from_be_bytes(*v))),
-                        );
+                        )?;
+                    } else if let [byte] = data {
+                        stack.push(i64::from(*byte))?;
                     } else {
-                        stack.extend(data.iter().copied().map(i64::from));
+                        stack.extend(data.iter().copied().map(i64::from))?;
                     }
                 }
                 op @ (0x76 | 0x77) => {
@@ -2104,83 +2306,78 @@ impl State {
                         _ => *value,
                     };
                 }
-                op @ (0x42 | 0x44 | 0x70) => {
+                0x42 | 0x44 | 0x70 => {
                     let value = stack.pop().ok_or(Error::StackUnderflow)?;
                     let index = stack.pop().ok_or(Error::StackUnderflow)?;
-                    let table = if op == 0x42 {
-                        &mut self.storage
-                    } else {
-                        &mut self.cvt
+                    let (table, value) = match opcode {
+                        0x42 => (&mut self.storage, value),
+                        0x44 => (&mut self.cvt, value),
+                        _ => (
+                            &mut self.cvt,
+                            sofel_font::read::cff::ft::mul_fix(value, ctx.scale),
+                        ),
                     };
                     if let Some(slot) = usize::try_from(index).ok().and_then(|i| table.get_mut(i)) {
-                        *slot = if op == 0x70 {
-                            sofel_font::read::cff::ft::mul_fix(value, ctx.scale)
-                        } else {
-                            value
-                        };
+                        *slot = value;
                     }
                 }
-                op @ (0x43 | 0x45) => {
-                    let table = if op == 0x43 { &self.storage } else { &self.cvt };
-                    let index = stack.last_mut().ok_or(Error::StackUnderflow)?;
-                    *index = usize::try_from(*index)
-                        .ok()
-                        .and_then(|i| table.get(i))
-                        .copied()
-                        .unwrap_or(0);
-                }
+                0x43 => unary(&mut stack, |index| read(&self.storage, index))?,
+                0x45 => unary(&mut stack, |index| read(&self.cvt, index))?,
                 0x20 => {
-                    let value = *stack.last().ok_or(Error::StackUnderflow)?;
-                    push(stack, value, max_stack)?;
+                    let value = *stack.last_mut().ok_or(Error::StackUnderflow)?;
+                    stack.push(value)?;
                 }
                 // POP, SANGW, and AA each discard one operand in FreeType.
                 0x21 | 0x7e | 0x7f => {
                     stack.pop().ok_or(Error::StackUnderflow)?;
                 }
-                0x22 => stack.clear(),
+                0x22 => stack.truncate(0),
                 0x23 | 0x8a => {
-                    let count = if instruction.opcode == 0x23 { 2 } else { 3 };
+                    let count = if opcode == 0x23 { 2 } else { 3 };
                     let start = stack
                         .len()
                         .checked_sub(count)
                         .ok_or(Error::StackUnderflow)?;
-                    stack[start..].rotate_left(1);
+                    stack.as_mut_slice()[start..].rotate_left(1);
                 }
-                0x24 => push(
-                    stack,
-                    i64::try_from(stack.len()).map_err(|_| Error::StackOverflow)?,
-                    max_stack,
-                )?,
+                0x24 => {
+                    stack.push(i64::try_from(stack.len()).map_err(|_| Error::StackOverflow)?)?;
+                }
                 0x25 | 0x26 => {
                     let index = stack.pop().ok_or(Error::StackUnderflow)?;
                     let start = usize::try_from(index)
                         .ok()
                         .filter(|&n| n != 0)
                         .and_then(|n| stack.len().checked_sub(n));
-                    if instruction.opcode == 0x25 {
-                        let value = start.and_then(|i| stack.get(i)).copied().unwrap_or(0);
-                        stack.push(value);
+                    if opcode == 0x25 {
+                        let value = start
+                            .and_then(|i| stack.as_slice().get(i))
+                            .copied()
+                            .unwrap_or(0);
+                        stack.push(value)?;
                     } else if let Some(i) = start {
-                        stack[i..].rotate_left(1);
+                        stack.as_mut_slice()[i..].rotate_left(1);
                     }
                 }
-                op @ (0x50..=0x55 | 0x5a..=0x5b | 0x60..=0x63 | 0x8b..=0x8c) => {
-                    let [.., left, right] = stack.as_mut_slice() else {
-                        return Err(Error::StackUnderflow);
-                    };
-                    *left = binary(op, *left, *right)?;
-                    stack.pop();
-                }
-                op @ (0x5c | 0x64..=0x67) => {
-                    let value = stack.last_mut().ok_or(Error::StackUnderflow)?;
-                    *value = match op {
-                        0x5c => i64::from(*value == 0),
-                        0x64 => value.wrapping_abs(),
-                        0x65 => value.wrapping_neg(),
-                        0x66 => *value & !63,
-                        _ => value.wrapping_add(63) & !63,
-                    };
-                }
+                0x50 => binary::<0x50>(&mut stack)?,
+                0x51 => binary::<0x51>(&mut stack)?,
+                0x52 => binary::<0x52>(&mut stack)?,
+                0x53 => binary::<0x53>(&mut stack)?,
+                0x54 => binary::<0x54>(&mut stack)?,
+                0x55 => binary::<0x55>(&mut stack)?,
+                0x5a => binary::<0x5a>(&mut stack)?,
+                0x5b => binary::<0x5b>(&mut stack)?,
+                0x60 => binary::<0x60>(&mut stack)?,
+                0x61 => binary::<0x61>(&mut stack)?,
+                0x62 => binary::<0x62>(&mut stack)?,
+                0x63 => binary::<0x63>(&mut stack)?,
+                0x8b => binary::<0x8b>(&mut stack)?,
+                0x8c => binary::<0x8c>(&mut stack)?,
+                0x5c => unary(&mut stack, |v| i64::from(v == 0))?,
+                0x64 => unary(&mut stack, i64::wrapping_abs)?,
+                0x65 => unary(&mut stack, i64::wrapping_neg)?,
+                0x66 => unary(&mut stack, |v| v & !63)?,
+                0x67 => unary(&mut stack, |v| v.wrapping_add(63) & !63)?,
                 0x58 => {
                     if stack.pop().ok_or(Error::StackUnderflow)? == 0 {
                         skip_block(&mut code, true)?;
@@ -2195,7 +2392,8 @@ impl State {
                     };
                     let relative = stack.pop().ok_or(Error::StackUnderflow)?;
                     if take {
-                        if relative == 0 && stack.is_empty() {
+                        let offset = program.len() - code.len() - 1;
+                        if relative == 0 && stack.len() == 0 {
                             return Err(Error::InvalidArgument);
                         }
                         let target = offset
@@ -2203,7 +2401,7 @@ impl State {
                                 isize::try_from(relative).map_err(|_| Error::InvalidArgument)?,
                             )
                             .ok_or(Error::InvalidArgument)?;
-                        if target > program.len() && depth != 0 {
+                        if target > program.len() && depth + calls != 0 {
                             return Err(Error::InvalidArgument);
                         }
                         code = program.get(target..).unwrap_or_default();
@@ -2217,17 +2415,23 @@ impl State {
                 op @ (0x28 | 0x7b | 0x83 | 0x84 | 0x8f..=0xaf) => {
                     let body = def_body(&self.instructions, ctx.published.instructions, op)
                         .ok_or(Error::InvalidOpcode)?;
+                    let depth = depth + calls;
                     if depth >= MAX_CALL_DEPTH {
                         return Err(Error::StackOverflow);
                     }
-                    self.execute_frame(ctx, &body, stack, max_stack, depth + 1, budget)?;
+                    budget.instructions = instructions;
+                    let operands = Stack {
+                        slots: &mut *stack.slots,
+                        len: stack.len,
+                    };
+                    stack.len = self.execute_frame(ctx, &body, operands, depth + 1, budget)?;
+                    instructions = budget.instructions;
                     // The body's ENDF, an opcode FreeType runs and counts.
-                    budget.step()?;
+                    step(&mut instructions, budget)?;
                 }
                 _ => return Err(Error::InvalidOpcode),
             }
         }
-        Ok(())
     }
 }
 
@@ -2248,14 +2452,6 @@ fn adr0064_i1_index_and_roll_select_from_the_top_of_the_stack() {
     assert_eq!(values, [2, 1, 2, 3, 4]);
     run(&[0x22, 0xb0, 0, 0x25, 0xb0, 9, 0x26], &mut values, 8).unwrap();
     assert_eq!(values, [0]);
-}
-
-fn push(stack: &mut alloc::vec::Vec<i64>, value: i64, limit: usize) -> Result<(), Error> {
-    if stack.len() >= limit {
-        return Err(Error::StackOverflow);
-    }
-    stack.push(value);
-    Ok(())
 }
 
 #[test]
@@ -2284,7 +2480,37 @@ fn adr0064_i1_arithmetic_rounds_multiply_and_truncates_division() {
     }
 }
 
-fn binary(op: u8, a: i64, b: i64) -> Result<i64, Error> {
+/// The entry of the storage area or the control values, 0 outside.
+#[inline(always)]
+fn read(table: &[i64], index: i64) -> i64 {
+    usize::try_from(index)
+        .ok()
+        .and_then(|i| table.get(i))
+        .copied()
+        .unwrap_or(0)
+}
+
+/// Replaces the top of the stack.
+#[inline(always)]
+fn unary(stack: &mut Stack<'_>, f: impl FnOnce(i64) -> i64) -> Result<(), Error> {
+    let value = stack.last_mut().ok_or(Error::StackUnderflow)?;
+    *value = f(*value);
+    Ok(())
+}
+
+/// Replaces the two operands on the top of the stack with the result.
+#[inline(always)]
+fn binary<const OP: u8>(stack: &mut Stack<'_>) -> Result<(), Error> {
+    let [.., left, right] = stack.as_mut_slice() else {
+        return Err(Error::StackUnderflow);
+    };
+    *left = calculate(OP, *left, *right)?;
+    stack.len = stack.len.saturating_sub(1);
+    Ok(())
+}
+
+#[inline(always)]
+fn calculate(op: u8, a: i64, b: i64) -> Result<i64, Error> {
     Ok(match op {
         0x50 => i64::from(a < b),
         0x51 => i64::from(a <= b),
@@ -3149,8 +3375,10 @@ fn adr0064_i1_relative_jumps_count_from_opcode_and_obey_execution_limit() {
         state.execute_frame(
             vm.context(),
             &[0xb8, 0xff, 0xfd, 0x1c],
-            &mut values,
-            1,
+            Stack {
+                slots: &mut [0],
+                len: 0
+            },
             0,
             &mut budget
         ),
@@ -3308,4 +3536,163 @@ fn adr0180_i3_limit_matches_freetype_formula() {
     assert_eq!(vm.loop_limit(), 22_300);
     vm.state.points[1] = alloc::vec![HintPoint::default(); 15];
     assert_eq!(vm.loop_limit(), 250);
+}
+
+#[test]
+fn adr0403_i1_zero_length_program_skips_zone_setup() {
+    for (target, expected_phantoms) in [
+        (
+            HintTarget::Mono,
+            [
+                super::Point { x: 64, y: 0 },
+                super::Point { x: 640, y: 0 },
+                super::Point { x: 0, y: 832 },
+                super::Point { x: 0, y: -192 },
+            ],
+        ),
+        (
+            HintTarget::Normal,
+            [
+                super::Point { x: 33, y: 0 },
+                super::Point { x: 641, y: 0 },
+                super::Point { x: 0, y: 810 },
+                super::Point { x: 0, y: -195 },
+            ],
+        ),
+    ] {
+        let mut vm = Interpreter::new(0, &[], 65536);
+        vm.engine.version = 40;
+        vm.engine.target = target;
+        let mut work = Work::default();
+        let mut points = [
+            super::Point { x: 100, y: 200 },
+            super::Point { x: 500, y: 700 },
+        ];
+        let mut tags = [1 | 0x18, 1 | 0x08];
+        let mut phantoms = [
+            super::Point { x: 33, y: 0 },
+            super::Point { x: 641, y: 0 },
+            super::Point { x: 0, y: 810 },
+            super::Point { x: 0, y: -195 },
+        ];
+        let raw = points;
+        let ends = [1usize];
+        vm.hint_outline_with_work(
+            &mut work,
+            raw.into_iter().chain(phantoms),
+            &mut points,
+            &mut tags,
+            &mut phantoms,
+            &ends,
+            0,
+            &[],
+            64,
+        )
+        .unwrap();
+        assert_eq!(work.state.points[1].len(), 0);
+        assert_eq!(work.state.points[1].capacity(), 0);
+        assert_eq!(tags, [1, 1]);
+        assert_eq!(phantoms, expected_phantoms);
+    }
+}
+
+#[test]
+fn adr0403_i2_call_depth_and_undefined_call_match_reference() {
+    let mut vm = Interpreter::new(0, &[], 65536);
+    vm.glyph_count = 10;
+    // Define f0..=f31: each f(i) calls f(i + 1), f31 pushes sentinel 77.
+    let mut fpgm = alloc::vec::Vec::new();
+    for i in 0..31u8 {
+        fpgm.extend([0xb0, i, 0x2c, 0xb0, i + 1, 0x2b, 0x2d]);
+    }
+    // Use sparse function ID 500 as leaf as well, to test lookup table bounds.
+    fpgm.extend([0xb0, 31, 0x2c, 0xb0, 77, 0x2d]);
+    fpgm.extend([0xb8, 0x01, 0xf4, 0x2c, 0xb0, 88, 0x2d]); // f500: push 88
+    vm.execute(&fpgm, &mut alloc::vec![], 16).unwrap();
+
+    // Depth 32 (glyph -> f0 -> ... -> f31): succeeds and leaves 77.
+    let mut stack = alloc::vec![];
+    vm.execute(&[0xb0, 0, 0x2b], &mut stack, 16).unwrap();
+    assert_eq!(stack, [77]);
+
+    // LOOPCALL from depth 31 calling f31: succeeds (depth 32).
+    let mut stack = alloc::vec![];
+    vm.execute(&[0xb1, 2, 31, 0x2a], &mut stack, 16).unwrap();
+    assert_eq!(stack, [77, 77]);
+
+    // Sparse ID 500 works via lookup table.
+    let mut stack = alloc::vec![];
+    vm.execute(&[0xb8, 0x01, 0xf4, 0x2b], &mut stack, 16)
+        .unwrap();
+    assert_eq!(stack, [88]);
+
+    // Depth 33: f32 -> f0 -> ... -> f31 overflows call stack.
+    vm.execute(
+        &[0xb0, 32, 0x2c, 0xb0, 0, 0x2b, 0x2d],
+        &mut alloc::vec![],
+        16,
+    )
+    .unwrap();
+    assert_eq!(
+        vm.execute(&[0xb0, 32, 0x2b], &mut alloc::vec![], 16),
+        Err(Error::StackOverflow)
+    );
+    // LOOPCALL from depth 32 overflows call stack.
+    vm.execute(
+        &[0xb0, 33, 0x2c, 0xb1, 1, 0, 0x2a, 0x2d],
+        &mut alloc::vec![],
+        16,
+    )
+    .unwrap();
+    assert_eq!(
+        vm.execute(&[0xb0, 33, 0x2b], &mut alloc::vec![], 16),
+        Err(Error::StackOverflow)
+    );
+
+    // Undefined CALL / LOOPCALL (in gap, above max ID, and count == 0).
+    for program in [
+        alloc::vec![0xb0, 100, 0x2b],
+        alloc::vec![0xb8, 0x02, 0x00, 0x2b],
+        alloc::vec![0xb1, 1, 100, 0x2a],
+        alloc::vec![0xb1, 0, 100, 0x2a],
+    ] {
+        assert_eq!(
+            vm.execute(&program, &mut alloc::vec![], 16),
+            Err(Error::InvalidReference)
+        );
+    }
+}
+
+#[test]
+fn adr0403_i4_operand_stack_boundary_matches_reference() {
+    let mut vm = Interpreter::new(0, &[], 65536);
+    // Exact max_stack = 4 succeeds across push, DUP, DEPTH, and PV.
+    let mut stack = alloc::vec![];
+    vm.execute(&[0xb3, 1, 2, 3, 4], &mut stack, 4).unwrap();
+    assert_eq!(stack, [1, 2, 3, 4]);
+
+    let mut stack = alloc::vec![];
+    vm.execute(&[0xb2, 1, 2, 3, 0x20], &mut stack, 4).unwrap();
+    assert_eq!(stack, [1, 2, 3, 3]);
+
+    let mut stack = alloc::vec![];
+    vm.execute(&[0xb2, 1, 2, 3, 0x24], &mut stack, 4).unwrap();
+    assert_eq!(stack, [1, 2, 3, 3]);
+
+    let mut stack = alloc::vec![];
+    vm.execute(&[0xb1, 1, 2, 0x0c], &mut stack, 4).unwrap();
+    assert_eq!(stack.len(), 4);
+
+    // max_stack + 1 fails with StackOverflow in each case.
+    for program in [
+        alloc::vec![0xb4, 1, 2, 3, 4, 5],
+        alloc::vec![0xb3, 1, 2, 3, 4, 0x20],
+        alloc::vec![0xb3, 1, 2, 3, 4, 0x24],
+        alloc::vec![0xb2, 1, 2, 3, 0x0c],
+    ] {
+        assert_eq!(
+            vm.execute(&program, &mut alloc::vec![], 4),
+            Err(Error::StackOverflow)
+        );
+    }
 }
