@@ -1,6 +1,6 @@
 # ADR 0448: gvar 全点タプル走査の直接加算化と glyf 輪郭およびバウンディングボックス経路の最適化
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
