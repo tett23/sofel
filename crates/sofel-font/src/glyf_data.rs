@@ -116,6 +116,7 @@ impl<'a> Glyf<'a> {
 
     /// HarfBuzz's `glyph_for_gid`: the empty glyph for glyph ids past the
     /// data and for bad loca entries.
+    #[inline]
     pub(crate) fn glyph(&self, gid: GlyphId) -> Glyph<'a> {
         if gid.0 >= self.num_glyphs {
             return Glyph::EMPTY;

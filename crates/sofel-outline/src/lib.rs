@@ -425,17 +425,33 @@ impl Context<'_, '_, '_> {
         // The scale is matched once, for loops of vector instructions.
         match self.scale {
             Scale::Unscaled => {
-                for (point, &delta) in points {
-                    *point = moved(*point, delta);
-                    point.x = point.x.saturating_sub(pp1_x);
+                if pp1_x == 0 {
+                    for (point, &delta) in points {
+                        *point = moved(*point, delta);
+                    }
+                } else {
+                    for (point, &delta) in points {
+                        let mut p = moved(*point, delta);
+                        p.x = p.x.saturating_sub(pp1_x);
+                        *point = p;
+                    }
                 }
             }
             Scale::Scaled { x, y } => {
-                for (point, &delta) in points {
-                    *point = Point {
-                        x: varied(point.x, delta[0], x).saturating_sub(pp1_x),
-                        y: varied(point.y, delta[1], y),
-                    };
+                if pp1_x == 0 {
+                    for (point, &delta) in points {
+                        *point = Point {
+                            x: varied(point.x, delta[0], x),
+                            y: varied(point.y, delta[1], y),
+                        };
+                    }
+                } else {
+                    for (point, &delta) in points {
+                        *point = Point {
+                            x: varied(point.x, delta[0], x).saturating_sub(pp1_x),
+                            y: varied(point.y, delta[1], y),
+                        };
+                    }
                 }
             }
         }
@@ -2488,8 +2504,10 @@ fn place_component(
         }
         (x, y)
     };
-    if x != 0 || y != 0 {
-        for p in s.points.get_mut(base..).into_iter().flatten() {
+    if (x != 0 || y != 0)
+        && let Some(points) = s.points.get_mut(base..)
+    {
+        for p in points {
             p.x = p.x.saturating_add(x);
             p.y = p.y.saturating_add(y);
         }

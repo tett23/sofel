@@ -1922,3 +1922,220 @@ fn adr0446_i3_composite_metrics_and_decompose_quads_parity() {
         Err(OutlineError::InvalidOutline)
     );
 }
+
+#[test]
+fn adr0448_i4_vary_points_zero_and_nonzero_pp1_parity() {
+    let fvar = Buf::new()
+        .u32(0x0001_0000)
+        .u16(16)
+        .u16(2)
+        .u16(1)
+        .u16(20)
+        .u16(0)
+        .u16(8)
+        .tag(b"wght")
+        .i32(100 << 16)
+        .i32(400 << 16)
+        .i32(900 << 16)
+        .u16(0)
+        .u16(256)
+        .done();
+    let head = Buf::new()
+        .u32(0x0001_0000)
+        .u32(0x0001_0000)
+        .u32(0)
+        .u32(0x5F0F_3CF5)
+        .u16(0)
+        .u16(1000)
+        .i64(0)
+        .i64(0)
+        .i16(0)
+        .i16(0)
+        .i16(500)
+        .i16(500)
+        .u16(0)
+        .u16(8)
+        .i16(2)
+        .i16(1)
+        .i16(0)
+        .done();
+    let maxp = Buf::new()
+        .u32(0x0001_0000)
+        .u16(4)
+        .u16(16)
+        .u16(2)
+        .u16(16)
+        .u16(2)
+        .u16(1)
+        .u16(0)
+        .u16(0)
+        .u16(0)
+        .u16(0)
+        .u16(0)
+        .u16(0)
+        .u16(0)
+        .u16(0)
+        .done();
+    let hhea = Buf::new()
+        .u32(0x0001_0000)
+        .i16(800)
+        .i16(-200)
+        .i16(0)
+        .u16(600)
+        .i16(0)
+        .i16(0)
+        .i16(0)
+        .i16(1)
+        .i16(0)
+        .i16(0)
+        .i64(0)
+        .i16(0)
+        .u16(4)
+        .done();
+    // g1: xMin=30, lsb=30 (pp1_x = 0 initially, varied by gvar phantom0 -> non-zero pp1_x)
+    // g2: xMin=30, lsb=30 (pp1_x = 0, gvar phantom0 = 0 -> pp1_x == 0!)
+    // g3: composite of g1 (no USE_MY_METRICS, offset 0,0) + g2 (USE_MY_METRICS, offset 20,10)
+    let hmtx = Buf::new()
+        .u16(500)
+        .i16(0)
+        .u16(600)
+        .i16(30)
+        .u16(600)
+        .i16(30)
+        .u16(600)
+        .i16(30)
+        .done();
+    let make_rect = |x_min: i16| {
+        vec![
+            0,
+            1,
+            (x_min >> 8) as u8,
+            x_min as u8,
+            0,
+            0,
+            0,
+            130,
+            0,
+            100,
+            0,
+            3,
+            0,
+            0,
+            0x01 | 0x02 | 0x10 | 0x20,
+            0x01 | 0x02 | 0x10 | 0x20,
+            0x01 | 0x04 | 0x10 | 0x20,
+            0x01 | 0x02 | 0x20,
+            x_min as u8,
+            100,
+            100,
+            100,
+        ]
+    };
+    let g1 = make_rect(30);
+    let g2 = make_rect(30);
+    let g3 = Buf::new()
+        .i16(-1)
+        .i16(30)
+        .i16(0)
+        .i16(200)
+        .i16(200)
+        // c0: offset (0, 0)
+        .u16(0x0002 | 0x0020)
+        .u16(1)
+        .u8(0)
+        .u8(0)
+        // c1: USE_MY_METRICS, offset (20, 10)
+        .u16(0x0200 | 0x0002)
+        .u16(2)
+        .u8(20)
+        .u8(10)
+        .done();
+    let mut glyf = Vec::new();
+    let mut loca = Vec::new();
+    for g in [&[][..], &g1[..], &g2[..], &g3[..]] {
+        loca.extend_from_slice(&u32::try_from(glyf.len()).unwrap().to_be_bytes());
+        glyf.extend_from_slice(g);
+    }
+    loca.extend_from_slice(&u32::try_from(glyf.len()).unwrap().to_be_bytes());
+
+    let mut gvar = vec![
+        0, 1, 0, 0, 0, 1, 0, 1, 0, 0, 0, 30, 0, 4, 0, 0, 0, 0, 0, 32, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0x40, 0x00,
+    ];
+    let data_base = gvar.len();
+    let mut add_glyph = |idx: usize, chunk: &[u8]| {
+        let off = (gvar.len() - data_base) / 2;
+        gvar[20 + idx * 2..22 + idx * 2]
+            .copy_from_slice(&u16::try_from(off).unwrap().to_be_bytes());
+        gvar.extend_from_slice(chunk);
+        if (gvar.len() - data_base) % 2 != 0 {
+            gvar.push(0);
+        }
+        let end = (gvar.len() - data_base) / 2;
+        gvar[20 + (idx + 1) * 2..22 + (idx + 1) * 2]
+            .copy_from_slice(&u16::try_from(end).unwrap().to_be_bytes());
+    };
+    // g1: 4 outline + 4 phantom; phantom0 dx=+12 -> pp1_x != 0!
+    add_glyph(
+        1,
+        &[
+            0, 1, 0, 8, 0, 18, 0, 0, 7, 10, 10, 10, 10, 12, 0, 0, 0, 7, 4, 4, 4, 4, 0, 0, 0, 0,
+        ],
+    );
+    // g2: 4 outline + 4 phantom; phantom0 dx=0 -> pp1_x == 0!
+    add_glyph(
+        2,
+        &[
+            0, 1, 0, 8, 0, 18, 0, 0, 7, 20, 20, 20, 20, 0, 0, 0, 0, 7, 8, 8, 8, 8, 0, 0, 0, 0,
+        ],
+    );
+    // g3: 2 components + 4 phantoms; all zero deltas
+    add_glyph(3, &[0, 1, 0, 8, 0, 2, 0, 0, 0x85, 0x85]);
+
+    let mut tables = vec![
+        (b"fvar", fvar),
+        (b"glyf", glyf),
+        (b"gvar", gvar),
+        (b"head", head),
+        (b"hhea", hhea),
+        (b"hmtx", hmtx),
+        (b"loca", loca),
+        (b"maxp", maxp),
+    ];
+    tables.sort_by_key(|(t, _)| **t);
+    let font_bytes = sfnt(&tables);
+    let font = Font::new(&font_bytes, 0).unwrap();
+    let mut loc = sofel_font::var::Location::from_normalized_2_14(&font, &[0x2000]);
+    loc.prepare(&font);
+    let outlines = sofel_outline::Outlines::new(font.instance(&loc));
+
+    for scale in [Scale::Unscaled, Scale::pixels(&font, 48, 48)] {
+        for gid in [1u32, 2, 3] {
+            let mut s_load = Scratch::default();
+            let info_load = outlines.load(GlyphId(gid), scale, &mut s_load).unwrap();
+            let mut cmd_load = Vec::new();
+            s_load
+                .decompose(Point::default(), 1, &mut FnPen(|c| cmd_load.push(c)))
+                .unwrap();
+
+            let mut cmd_draw = Vec::new();
+            let mut s_draw = Scratch::default();
+            let info_draw = outlines
+                .draw(
+                    GlyphId(gid),
+                    scale,
+                    &mut s_draw,
+                    &mut FnPen(|c| cmd_draw.push(c)),
+                )
+                .unwrap();
+            assert_eq!(info_load, info_draw, "gid={gid} scale={scale:?}");
+            assert_eq!(cmd_load, cmd_draw, "gid={gid} scale={scale:?}");
+        }
+    }
+    // Check unscaled coordinates directly for gid=1 (pp1_x = 6, outline shifted -6) and gid=2 (pp1_x = 0).
+    let mut s = Scratch::default();
+    outlines.load(GlyphId(1), Scale::Unscaled, &mut s).unwrap();
+    assert_eq!(s.points()[0], p(29, 2)); // 30 + 5 - 6 = 29, 0 + 2 = 2
+    outlines.load(GlyphId(2), Scale::Unscaled, &mut s).unwrap();
+    assert_eq!(s.points()[0], p(40, 4)); // 30 + 10 = 40, 0 + 4 = 4
+}

@@ -249,11 +249,20 @@ impl<'a> Gvar<'a> {
             .ok_or(ReadError::InvalidValue)?;
         let mut data = data_at;
         let shared_points = if count_flags & 0x8000 != 0 {
-            let (points, used) =
-                PackedPoints::parse(be::tail_at(bytes, data).ok_or(ReadError::InvalidValue)?)
-                    .ok_or(ReadError::InvalidValue)?;
-            data = data.checked_add(used).ok_or(ReadError::InvalidValue)?;
-            Some(points)
+            if be::u8_at(bytes, data) == Some(0) {
+                data = data.checked_add(1).ok_or(ReadError::InvalidValue)?;
+                Some(PackedPoints {
+                    runs: &[],
+                    count: 0,
+                    all: true,
+                })
+            } else {
+                let (points, used) =
+                    PackedPoints::parse(be::tail_at(bytes, data).ok_or(ReadError::InvalidValue)?)
+                        .ok_or(ReadError::InvalidValue)?;
+                data = data.checked_add(used).ok_or(ReadError::InvalidValue)?;
+                Some(points)
+            }
         } else {
             None
         };
@@ -348,8 +357,12 @@ impl<'a> TupleScanner<'a> {
             while rem >= 4
                 && let Some((chunk, rest)) = headers.split_first_chunk::<16>()
             {
-                let &[_, _, i0a, _, _, _, i1a, _, _, _, i2a, _, _, _, i3a, _] = chunk;
-                if (i0a | i1a | i2a | i3a) & 0xe0 != 0 {
+                let [c0, c1] = chunk.as_chunks::<8>().0 else {
+                    break;
+                };
+                let w0 = u64::from_be_bytes(*c0);
+                let w1 = u64::from_be_bytes(*c1);
+                if (w0 | w1) & 0x0000_e000_0000_e000 != 0 {
                     break;
                 }
                 headers = rest;
@@ -399,31 +412,18 @@ impl<'a> TupleScanner<'a> {
             while self.remaining >= 4
                 && let Some((chunk, rest)) = self.headers.split_first_chunk::<16>()
             {
-                let &[
-                    s0a,
-                    s0b,
-                    i0a,
-                    i0b,
-                    s1a,
-                    s1b,
-                    i1a,
-                    i1b,
-                    s2a,
-                    s2b,
-                    i2a,
-                    i2b,
-                    s3a,
-                    s3b,
-                    i3a,
-                    i3b,
-                ] = chunk;
-                if (i0a | i1a | i2a | i3a) & 0xc0 != 0 {
+                let [c0, c1] = chunk.as_chunks::<8>().0 else {
+                    break;
+                };
+                let w0 = u64::from_be_bytes(*c0);
+                let w1 = u64::from_be_bytes(*c1);
+                if (w0 | w1) & 0x0000_c000_0000_c000 != 0 {
                     break;
                 }
-                let k0 = usize::from(u16::from_be_bytes([i0a, i0b]) & 0x0fff);
-                let k1 = usize::from(u16::from_be_bytes([i1a, i1b]) & 0x0fff);
-                let k2 = usize::from(u16::from_be_bytes([i2a, i2b]) & 0x0fff);
-                let k3 = usize::from(u16::from_be_bytes([i3a, i3b]) & 0x0fff);
+                let k0 = usize::try_from((w0 >> 32) & 0x0fff).unwrap_or(usize::MAX);
+                let k1 = usize::try_from(w0 & 0x0fff).unwrap_or(usize::MAX);
+                let k2 = usize::try_from((w1 >> 32) & 0x0fff).unwrap_or(usize::MAX);
+                let k3 = usize::try_from(w1 & 0x0fff).unwrap_or(usize::MAX);
                 let (Some(&sc0), Some(&sc1), Some(&sc2), Some(&sc3)) = (
                     shared.get(k0),
                     shared.get(k1),
@@ -435,16 +435,19 @@ impl<'a> TupleScanner<'a> {
                 if !(is_zero(sc0) && is_zero(sc1) && is_zero(sc2) && is_zero(sc3)) {
                     break;
                 }
-                let total = usize::from(u16::from_be_bytes([s0a, s0b]))
-                    .wrapping_add(usize::from(u16::from_be_bytes([s1a, s1b])))
-                    .wrapping_add(usize::from(u16::from_be_bytes([s2a, s2b])))
-                    .wrapping_add(usize::from(u16::from_be_bytes([s3a, s3b])));
+                let total_u64 = (w0 >> 48)
+                    .wrapping_add((w0 >> 16) & 0xffff)
+                    .wrapping_add(w1 >> 48)
+                    .wrapping_add((w1 >> 16) & 0xffff);
+                let Ok(total) = usize::try_from(total_u64) else {
+                    break;
+                };
                 if total > self.bytes.len().saturating_sub(self.data) {
                     break;
                 }
                 self.data = self.data.wrapping_add(total);
                 self.headers = rest;
-                self.saw_private |= (i0a | i1a | i2a | i3a) & 0x20 != 0;
+                self.saw_private |= (w0 | w1) & 0x0000_2000_0000_2000 != 0;
                 self.remaining = self.remaining.wrapping_sub(4);
             }
             if self.remaining == 0 {
@@ -1089,6 +1092,7 @@ pub struct PackedPoints<'a> {
 
 impl<'a> PackedPoints<'a> {
     /// Parses the complete point-number block, returning bytes consumed.
+    #[inline]
     pub fn parse(data: &'a [u8]) -> Option<(Self, usize)> {
         let first = be::u8_at(data, 0)?;
         let (count, mut at) = if first & 0x80 != 0 {
@@ -1252,6 +1256,56 @@ pub fn read_packed_points_body(data: &[u8], header: usize, out: &mut [u32]) -> O
 pub fn read_packed_deltas(data: &[u8], out: &mut [i32]) -> Option<usize> {
     let count = out.len();
     read_packed_deltas_padded(data, out, count)
+}
+
+/// One validated run of packed `gvar` deltas passed to [`visit_packed_deltas`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PackedDeltaRun<'a> {
+    /// A run of zeros.
+    Zero,
+    /// A run of signed 8-bit deltas.
+    Bytes(&'a [u8]),
+    /// A run of big-endian signed 16-bit deltas.
+    Words(&'a [[u8; 2]]),
+}
+
+/// Streams `count` packed `gvar` deltas from `data` directly into `on_run`
+/// without staging intermediate arrays, returning the bytes used or `None` on
+/// truncation or count overflow.
+#[inline(always)]
+pub fn visit_packed_deltas<'a>(
+    data: &'a [u8],
+    count: usize,
+    mut on_run: impl FnMut(usize, usize, PackedDeltaRun<'a>),
+) -> Option<usize> {
+    let mut at = 0usize;
+    let mut idx = 0usize;
+    while idx < count {
+        let control = *data.get(at)?;
+        at = at.wrapping_add(1);
+        let n = usize::from(control & 0x3f).wrapping_add(1);
+        let stop = idx.checked_add(n)?;
+        if stop > count {
+            return None;
+        }
+        let (run, next_at) = if control & 0x80 != 0 {
+            (PackedDeltaRun::Zero, at)
+        } else {
+            let words = control & 0x40 != 0;
+            let size = if words { n.wrapping_mul(2) } else { n };
+            let (run_bytes, _) = data.get(at..)?.split_at_checked(size)?;
+            let run = if words {
+                PackedDeltaRun::Words(run_bytes.as_chunks::<2>().0)
+            } else {
+                PackedDeltaRun::Bytes(run_bytes)
+            };
+            (run, at.wrapping_add(size))
+        };
+        on_run(idx, stop, run);
+        at = next_at;
+        idx = stop;
+    }
+    Some(at)
 }
 
 /// [`read_packed_deltas`] of `count` deltas for an `out` that can be longer:

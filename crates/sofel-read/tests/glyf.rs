@@ -503,3 +503,36 @@ fn adr0446_i2_read_flags_short_tail_and_repeat_boundaries() {
     let h_short = Glyph::new(&g_short).unwrap().simple_header().unwrap();
     assert!(h_short.read_flags(&mut vec![0u8; 21]).is_none());
 }
+
+#[test]
+fn adr0448_i3_read_flags_repeat_boundary_parity() {
+    use sofel_read::glyf::{ON_CURVE, REPEAT, X_SHORT};
+
+    for repeat_count in [0usize, 1, 7, 8, 9, 64] {
+        let n_pts = 1 + repeat_count;
+        let mut g = Vec::new();
+        g.extend_from_slice(&1i16.to_be_bytes());
+        g.extend_from_slice(&[0u8; 8]);
+        g.extend_from_slice(&u16::try_from(n_pts - 1).unwrap().to_be_bytes());
+        g.extend_from_slice(&0u16.to_be_bytes());
+        let flag = ON_CURVE | X_SHORT | REPEAT;
+        g.extend_from_slice(&[flag, u8::try_from(repeat_count).unwrap()]);
+        let tail = vec![0x5Au8; n_pts + 16];
+        g.extend_from_slice(&tail);
+
+        let glyph = Glyph::new(&g).unwrap();
+        let header = glyph.simple_header().unwrap();
+        let mut padded = vec![0u8; n_pts + 16];
+        assert_eq!(header.read_flags(&mut padded), Some(&tail[..]));
+        assert!(padded[..n_pts].iter().all(|&f| f == flag));
+
+        let mut exact = vec![0u8; n_pts];
+        assert_eq!(header.read_flags(&mut exact), Some(&tail[..]));
+        assert_eq!(exact, padded[..n_pts]);
+
+        if n_pts > 1 {
+            let mut too_short = vec![0u8; n_pts - 1];
+            assert_eq!(header.read_flags(&mut too_short), None);
+        }
+    }
+}
