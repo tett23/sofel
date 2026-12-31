@@ -11,7 +11,7 @@ use sofel_outline::font::read::svg::{self, Svg};
 
 use crate::palette::{Colors, PaintOptions};
 use crate::record::Recording;
-use crate::{ColorTables, Scratch};
+use crate::{ColorTables, PaintScratch, Scratch};
 
 /// The format [`crate::paint`] painted a glyph from.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -127,33 +127,64 @@ pub(crate) fn svg<'a>(font: &Font<'a>) -> Option<Svg<'a>> {
     })
 }
 
+/// Paint `COLR` version 0 layers from a looked-up `BaseGlyph` record.
+pub(crate) fn paint_colr_v0_record<'a>(
+    colr: &Colr<'a>,
+    record: colr::BaseGlyph,
+    colors: Option<&Colors<'a>>,
+    sink: &mut impl Sink<'a>,
+) {
+    let layers = colr.layer_records();
+    let first = usize::from(record.first_layer).min(layers.len());
+    let end = first
+        .saturating_add(usize::from(record.num_layers))
+        .min(layers.len());
+    if let Some(slice) = layers.get(first..end) {
+        for r in slice {
+            let g = u16::from_be_bytes([r[0], r[1]]);
+            let index = u16::from_be_bytes([r[2], r[3]]);
+            let solid = colors.map_or_else(Default::default, |c| c.solid(index, 1.0));
+            sink.fill_glyph(u32::from(g), &solid);
+        }
+    }
+}
+
+/// Paint `COLR` version 0 layers of `glyph`, returning `false` if none.
+pub(crate) fn paint_colr_v0<'a>(
+    colr: &Colr<'a>,
+    glyph: u32,
+    colors: Option<&Colors<'a>>,
+    sink: &mut impl Sink<'a>,
+) -> bool {
+    let Some(record) = colr.find_base_glyph(glyph) else {
+        return false;
+    };
+    if u32::from(record.glyph) != glyph {
+        return false;
+    }
+    paint_colr_v0_record(colr, record, colors, sink);
+    true
+}
+
 /// `COLR`: version 1 paint first, then version 0 layers.
 fn paint_colr<'a>(
     colr_table: Option<Colr<'a>>,
     instance: sofel_outline::font::var::Instance<'_, 'a, '_, '_>,
     glyph: u32,
     colors: Option<&Colors<'a>>,
-    scratch: &mut Scratch,
+    scratch: PaintScratch<'_>,
     spend: bool,
     sink: &mut impl Sink<'a>,
 ) -> Option<Painted> {
     let c = colr_table?;
     if c.version() >= 1
         && c.num_base_glyph_paints() > 0
-        && scratch.v1_fits(&c)
-        && crate::v1::paint(instance, &c, glyph, colors, scratch, spend, sink)
+        && scratch.colr_fits.get_or_insert(&c)
+        && crate::v1::paint(instance, &c, glyph, colors, scratch.v1, spend, sink)
     {
         return Some(Painted::ColrV1);
     }
-    let record = c.find_base_glyph(glyph)?;
-    if u32::from(record.glyph) != glyph {
-        return None;
-    }
-    for (g, index) in c.glyph_layers(glyph) {
-        let solid = colors.map_or_else(Default::default, |c| c.solid(index, 1.0));
-        sink.fill_glyph(u32::from(g), &solid);
-    }
-    Some(Painted::ColrV0)
+    paint_colr_v0(&c, glyph, colors, sink).then_some(Painted::ColrV0)
 }
 
 /// The document of `glyph` from a pre-parsed `SVG ` table.
@@ -187,7 +218,7 @@ pub(crate) fn paint_colr_only<'a>(
     tables: &ColorTables<'a>,
     instance: sofel_outline::font::var::Instance<'_, 'a, '_, '_>,
     glyph: u32,
-    scratch: &mut Scratch,
+    scratch: PaintScratch<'_>,
     sink: &mut impl Sink<'a>,
 ) -> Option<Painted> {
     paint_colr(tables.colr, instance, glyph, None, scratch, false, sink)
@@ -218,12 +249,16 @@ pub(crate) fn paint_any_tables<'a>(
 ) -> Painted {
     if tables.colr.is_some() {
         let colors = Colors::from_cpal(tables.cpal, options);
+        let paint_scratch = PaintScratch {
+            v1: &mut scratch.v1,
+            colr_fits: &mut scratch.colr_fits,
+        };
         if let Some(p) = paint_colr(
             tables.colr,
             instance,
             glyph,
             Some(&colors),
-            scratch,
+            paint_scratch,
             true,
             sink,
         ) {

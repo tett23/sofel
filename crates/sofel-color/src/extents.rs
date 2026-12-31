@@ -240,13 +240,24 @@ impl Bounds {
     }
 }
 
-/// HarfBuzz's paint-extents context, with a function giving the box of
+/// Source of the unscaled outline control box of a glyph for [`ExtentsPainter`].
+pub(crate) trait GlyphBox {
+    fn glyph_box(&mut self, glyph: u32) -> Option<Extents>;
+}
+
+impl<F: FnMut(u32) -> Option<Extents>> GlyphBox for F {
+    fn glyph_box(&mut self, glyph: u32) -> Option<Extents> {
+        self(glyph)
+    }
+}
+
+/// HarfBuzz's paint-extents context, with a source giving the box of
 /// a glyph outline (in the painter's units).
-pub(crate) struct ExtentsPainter<'s, F> {
+pub(crate) struct ExtentsPainter<'s, B> {
     transforms: &'s mut Vec<Transform>,
     clips: &'s mut Vec<Bounds>,
     groups: &'s mut Vec<Bounds>,
-    glyph_box: F,
+    glyph_box: B,
 }
 
 /// The stacks of an [`ExtentsPainter`], kept in the caller's scratch.
@@ -257,8 +268,35 @@ pub(crate) struct ExtentsStacks {
     groups: Vec<Bounds>,
 }
 
-impl<'s, F: FnMut(u32) -> Option<Extents>> ExtentsPainter<'s, F> {
-    pub(crate) fn new(stacks: &'s mut ExtentsStacks, glyph_box: F) -> ExtentsPainter<'s, F> {
+#[cfg(test)]
+impl ExtentsStacks {
+    pub(crate) fn reserve_for_test(&mut self, n: usize) {
+        self.transforms.reserve(n);
+        self.clips.reserve(n);
+        self.groups.reserve(n);
+    }
+    pub(crate) fn transforms_ptr(&self) -> *const Transform {
+        self.transforms.as_ptr()
+    }
+    pub(crate) fn clips_ptr(&self) -> *const Bounds {
+        self.clips.as_ptr()
+    }
+    pub(crate) fn groups_ptr(&self) -> *const Bounds {
+        self.groups.as_ptr()
+    }
+    pub(crate) fn transforms_cap(&self) -> usize {
+        self.transforms.capacity()
+    }
+    pub(crate) fn clips_cap(&self) -> usize {
+        self.clips.capacity()
+    }
+    pub(crate) fn groups_cap(&self) -> usize {
+        self.groups.capacity()
+    }
+}
+
+impl<'s, B: GlyphBox> ExtentsPainter<'s, B> {
+    pub(crate) fn new(stacks: &'s mut ExtentsStacks, glyph_box: B) -> ExtentsPainter<'s, B> {
         stacks.transforms.clear();
         stacks.clips.clear();
         stacks.groups.clear();
@@ -295,7 +333,7 @@ impl<'s, F: FnMut(u32) -> Option<Extents>> ExtentsPainter<'s, F> {
     }
 }
 
-impl<F: FnMut(u32) -> Option<Extents>> Painter for ExtentsPainter<'_, F> {
+impl<B: GlyphBox> Painter for ExtentsPainter<'_, B> {
     fn push_transform(&mut self, t: Transform) {
         let top = self.transforms.last().copied().unwrap_or_default();
         self.transforms.push(top.multiply(&t));
@@ -304,7 +342,9 @@ impl<F: FnMut(u32) -> Option<Extents>> Painter for ExtentsPainter<'_, F> {
         self.transforms.pop();
     }
     fn push_clip_glyph(&mut self, glyph: u32) {
-        let e = (self.glyph_box)(glyph)
+        let e = self
+            .glyph_box
+            .glyph_box(glyph)
             .filter(|e| e.x_min != e.x_max || e.y_min != e.y_max)
             .unwrap_or(Extents::VOID);
         self.push_clip(e);
@@ -351,5 +391,14 @@ impl<F: FnMut(u32) -> Option<Extents>> Painter for ExtentsPainter<'_, F> {
             SrcIn | DestIn => backdrop.intersect(&src),
             _ => backdrop.union(&src),
         }
+    }
+}
+
+impl<'a, B: GlyphBox> crate::paint::Sink<'a> for ExtentsPainter<'_, B> {
+    fn image_of(&mut self, image: Image<'a>) -> bool {
+        self.image(&image)
+    }
+    fn expanded_svg(&mut self, data: alloc::vec::Vec<u8>) -> bool {
+        self.image(&crate::paint::svg_image(&data))
     }
 }
