@@ -1,6 +1,6 @@
 # ADR 0443: 温状態シェーピングの適用経路固定費、バッファ再初期化、ペア連続走査、および縦書き指標キャッシュの整理
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
