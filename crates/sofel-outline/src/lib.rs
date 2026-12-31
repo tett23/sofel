@@ -91,7 +91,7 @@ mod stroke_trig;
 mod tt_hint;
 mod tt_policy;
 #[allow(unsafe_code)]
-// Owns atomically published size preparations (root ADR 0144) and keyed glyph slot caches (root ADR 0422, root ADR 0428).
+// Owns atomically published size preparations (root ADR 0144) and keyed glyph slot caches (root ADR 0422, root ADR 0428, root ADR 0442).
 mod tt_prepared;
 mod type1_cid;
 pub use autofit::{
@@ -1831,6 +1831,76 @@ impl Scratch {
         self.phantoms = phantoms;
     }
 
+    fn restore_autohint_compact(
+        &mut self,
+        n_points: usize,
+        n_contours: usize,
+        payload: &[u8],
+    ) -> Option<CBox> {
+        #[inline(always)]
+        fn read_delta(kind: u8, cur: &mut &[u8]) -> Option<i32> {
+            match kind {
+                0 => Some(0),
+                1 => {
+                    let (&b0, rest) = cur.split_first()?;
+                    *cur = rest;
+                    Some(i32::from(i8::from_le_bytes([b0])))
+                }
+                2 => {
+                    let (&bytes, rest) = cur.split_first_chunk::<2>()?;
+                    *cur = rest;
+                    Some(i32::from(i16::from_le_bytes(bytes)))
+                }
+                _ => {
+                    let (&bytes, rest) = cur.split_first_chunk::<4>()?;
+                    *cur = rest;
+                    Some(i32::from_le_bytes(bytes))
+                }
+            }
+        }
+
+        self.clear();
+        if n_points == 0 {
+            return Some(CBox::default());
+        }
+        self.points.resize(n_points, Point::default());
+        self.tags.resize(n_points, 0);
+        self.ends.reserve(n_contours);
+
+        let mut x = 0i32;
+        let mut y = 0i32;
+        let mut cbox = CBox {
+            x_min: i32::MAX,
+            y_min: i32::MAX,
+            x_max: i32::MIN,
+            y_max: i32::MIN,
+        };
+        let mut cur = payload;
+        for (idx, (pt_dst, tag_dst)) in self.points.iter_mut().zip(self.tags.iter_mut()).enumerate()
+        {
+            let (&flag, after_flag) = cur.split_first()?;
+            cur = after_flag;
+            let dx = read_delta((flag >> 3) & 3, &mut cur)?;
+            let dy = read_delta((flag >> 5) & 3, &mut cur)?;
+            x = x.wrapping_add(dx);
+            y = y.wrapping_add(dy);
+            cbox.x_min = cbox.x_min.min(x);
+            cbox.y_min = cbox.y_min.min(y);
+            cbox.x_max = cbox.x_max.max(x);
+            cbox.y_max = cbox.y_max.max(y);
+            *pt_dst = Point { x, y };
+            *tag_dst = flag & 3;
+            if flag & 4 != 0 {
+                self.ends.push(idx);
+            }
+        }
+        if !cur.is_empty() || self.ends.len() != n_contours {
+            self.clear();
+            return None;
+        }
+        Some(cbox)
+    }
+
     /// The limit of root ADR 0179 that stopped the last load, if any.
     #[cfg(test)]
     pub(crate) fn limit(&self) -> Option<Limit> {
@@ -3130,4 +3200,60 @@ fn adr0428_i2_first_autohint_skips_alloc_and_second_caches() {
         .unwrap();
     assert!(alt.autohint_slots.get().is_none());
     AUTOHINT_SLOT_HITS.with(|c| assert_eq!(c.get(), 4));
+}
+
+#[test]
+#[allow(clippy::unwrap_used)]
+fn adr0442_i5_source_han_sans_hit_rate_and_retention() {
+    let dir = std::env::var_os("SOFEL_TESTDATA")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/testdata")
+        });
+    let path = dir.join("harfbuzz/test/subset/data/fonts/SourceHanSans-Regular_subset.otf");
+    let Ok(data) = std::fs::read(&path) else {
+        assert!(
+            std::env::var_os("SOFEL_REQUIRE_TESTDATA").is_none(),
+            "missing {}",
+            path.display()
+        );
+        return;
+    };
+    let font = Font::new(&data, 0).unwrap();
+    let total = font.num_glyphs();
+    assert_eq!(total, 10_452);
+
+    for target in [HintTarget::Normal, HintTarget::Light] {
+        let outlines = Outlines::new(font.default_instance());
+        let mut cache = AutoHintCache::new(&outlines);
+        let mut scratch = Scratch::default();
+
+        for gid in 0..total {
+            outlines
+                .load_auto_hinted(GlyphId(gid), 16, target, &mut cache, &mut scratch)
+                .unwrap();
+        }
+        let table = outlines.autohint_slots.get().unwrap();
+        let (live_entries, allocated_bytes) = table.stats();
+        assert!(
+            allocated_bytes <= tt_prepared::AUTOHINT_CACHE_MAX_BYTES,
+            "allocated_bytes={allocated_bytes}"
+        );
+        assert!(
+            live_entries >= 10_000,
+            "target={target:?} live_entries={live_entries} < 10_000"
+        );
+
+        AUTOHINT_SLOT_HITS.with(|c| c.set(0));
+        for gid in 0..total {
+            outlines
+                .load_auto_hinted(GlyphId(gid), 16, target, &mut cache, &mut scratch)
+                .unwrap();
+        }
+        let hits = AUTOHINT_SLOT_HITS.with(core::cell::Cell::get);
+        assert!(
+            hits * 100 >= usize::try_from(total).unwrap() * 98,
+            "target={target:?} hits={hits}/{total} < 98%"
+        );
+    }
 }
