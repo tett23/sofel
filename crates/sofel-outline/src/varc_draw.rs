@@ -833,8 +833,8 @@ impl LeafSink for SlotSink {
                 } else {
                     crate::cff::load_cff_at_accel(
                         &child.font,
-                        child.location,
-                        child.cff_accel(*cff),
+                        || child.location,
+                        child.cff_accel(cff),
                         glyph,
                         self.scale,
                         scratch,

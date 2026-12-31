@@ -140,6 +140,16 @@ pub trait Sink<V> {
     /// A curve from the current point: x and y of the two control points
     /// and the end.
     fn curve_to(&mut self, points: [V; 6]);
+    /// A horizontal line from the current point to `(x, y)`.
+    #[inline]
+    fn h_line_to(&mut self, x: V, y: V) {
+        self.line_to(x, y);
+    }
+    /// A vertical line from the current point to `(x, y)`.
+    #[inline]
+    fn v_line_to(&mut self, x: V, y: V) {
+        self.line_to(x, y);
+    }
 }
 
 /// The columns of `blend` for one `vsindex`.
@@ -170,7 +180,8 @@ pub struct Objects<'a> {
     /// From four bytes before the end of the first offset.
     offsets: &'a [u8],
     objects: &'a [u8],
-    off_size: usize,
+    off_size: u8,
+    mask: u32,
     count: u32,
     bias: i32,
 }
@@ -181,6 +192,7 @@ impl<'a> Objects<'a> {
         offsets: &[],
         objects: &[],
         off_size: 0,
+        mask: 0,
         count: 0,
         bias: 107,
     };
@@ -206,10 +218,12 @@ impl<'a> Objects<'a> {
             .checked_add(1)?
             .checked_mul(off_size)?
             .checked_add(offsets_at)?;
+        let mask = u32::MAX >> (32 - 8 * off_size);
         let mut objects = Objects {
             offsets: data.get(first..base)?,
             objects: &[],
-            off_size,
+            off_size: u8::try_from(off_size).ok()?,
+            mask,
             count,
             bias: super::subr_bias(count),
         };
@@ -220,26 +234,31 @@ impl<'a> Objects<'a> {
 
     #[inline]
     fn offset(&self, i: u32) -> Option<u32> {
-        let at = to_usize(i) * self.off_size;
+        let at = to_usize(i) * usize::from(self.off_size);
         let &[a, b, c, d] = self.offsets.get(at..at + 4)? else {
             return None;
         };
-        Some(u32::from_be_bytes([a, b, c, d]) & (u32::MAX >> (32 - 8 * self.off_size)))
+        Some(u32::from_be_bytes([a, b, c, d]) & self.mask)
     }
 
     /// Object `i`. `None` also for an offset out of order.
-    #[inline]
+    #[inline(always)]
     pub fn get(&self, i: u32) -> Option<&'a [u8]> {
         if i >= self.count {
             return None;
         }
-        let start = self.offset(i)?.checked_sub(1)?;
-        let end = self.offset(i + 1)?.checked_sub(1)?;
+        let off_size = usize::from(self.off_size);
+        let at = to_usize(i) * off_size;
+        let window = self.offsets.get(at..at + off_size + 4)?;
+        let a = *window.first_chunk::<4>()?;
+        let b = *window.last_chunk::<4>()?;
+        let start = (u32::from_be_bytes(a) & self.mask).checked_sub(1)?;
+        let end = (u32::from_be_bytes(b) & self.mask).checked_sub(1)?;
         self.objects.get(to_usize(start)..to_usize(end))
     }
 
     /// The subroutine that `callsubr` calls with `operand`.
-    #[inline]
+    #[inline(always)]
     fn subroutine(&self, operand: i32) -> Option<&'a [u8]> {
         self.get(u32::try_from(operand.wrapping_add(self.bias)).ok()?)
     }
@@ -365,13 +384,11 @@ impl<W: Copy> Program<'_, '_, W> {
         let mut vsindex = self.vsindex;
         let mut vsindex_set = false;
         let mut columns: Option<Columns<'_, W>> = None;
-        loop {
-            let mut op;
-            loop {
+        'dispatch: loop {
+            let mut op = loop {
                 if let Some((&b, rest)) = data.split_first() {
                     data = rest;
-                    op = b;
-                    break;
+                    break b;
                 }
                 if !(returns || CFF2 || self.implicit_end) {
                     return None;
@@ -383,7 +400,7 @@ impl<W: Copy> Program<'_, '_, W> {
                             return None;
                         }
                         if !have_width {
-                            width = width_operand(&stack[..len], 0);
+                            width = width_operand(stack.get(..len)?, 0);
                         }
                     }
                     return Some(Finished {
@@ -396,85 +413,74 @@ impl<W: Copy> Program<'_, '_, W> {
                 let slot = depth & (CALLS - 1);
                 data = calls[slot];
                 returns = (returns_mask & (1u16 << slot)) != 0;
-            }
-            if op >= 32 || op == 28 {
+            };
+            if op >= 32 {
                 loop {
-                    let value = if op >= 32 {
-                        if op <= 246 {
-                            if V::RUNS
-                                && data.len() >= 8
-                                && max_stack.saturating_sub(len) >= 9
-                                && let Some(&b1) = data.first()
-                                && (32..=246).contains(&b1)
-                            {
-                                let bytes = *data.first_chunk::<8>()?;
-                                let more = small_operands(bytes);
-                                let slots = stack[len..].first_chunk_mut::<9>()?;
-                                let [first, slots @ ..] = slots;
-                                *first = V::integer(i32::from(op) - 139);
-                                *slots = bytes.map(|b| V::integer(i32::from(b) - 139));
-                                len += 1 + more;
-                                data = data.get(more..)?;
-                                match data.split_first() {
-                                    Some((&next, after)) => {
-                                        data = after;
-                                        if next >= 32 || next == 28 {
-                                            op = next;
-                                            continue;
-                                        }
-                                        op = next;
-                                        break;
-                                    }
-                                    None => {
-                                        op = 0;
-                                        break;
-                                    }
-                                }
+                    let value = if op <= 246 {
+                        if V::RUNS
+                            && data.len() >= 8
+                            && max_stack.saturating_sub(len) >= 9
+                            && let Some(&b1) = data.first()
+                            && (32..=246).contains(&b1)
+                        {
+                            let bytes = *data.first_chunk::<8>()?;
+                            let more = small_operands(bytes);
+                            let slots = stack[len..].first_chunk_mut::<9>()?;
+                            let [first, slots @ ..] = slots;
+                            *first = V::integer(i32::from(op) - 139);
+                            *slots = bytes.map(|b| V::integer(i32::from(b) - 139));
+                            len += 1 + more;
+                            data = data.get(more..)?;
+                            let Some((&next, after)) = data.split_first() else {
+                                continue 'dispatch;
+                            };
+                            data = after;
+                            if next >= 32 {
+                                op = next;
+                                continue;
                             }
-                            V::integer(i32::from(op) - 139)
-                        } else if op != 255 {
-                            let (&low, rest) = data.split_first()?;
-                            data = rest;
-                            // 247 to 250 are positive, 251 to 254 negative; which one
-                            // is hard to predict.
-                            let magnitude =
-                                ((i32::from(op) - 247) & 3) * 256 + i32::from(low) + 108;
-                            let sign = -i32::from(op >= 251);
-                            V::integer((magnitude ^ sign) - sign)
-                        } else {
-                            let (&number, rest) = data.split_first_chunk::<4>()?;
-                            data = rest;
-                            integers = len + 1;
-                            V::fixed(i32::from_be_bytes(number))
+                            op = next;
+                            break;
                         }
-                    } else {
-                        let (&[a, b], rest) = data.split_first_chunk::<2>()?;
+                        V::integer(i32::from(op) - 139)
+                    } else if op != 255 {
+                        let (&low, rest) = data.split_first()?;
                         data = rest;
-                        V::integer(i32::from(i16::from_be_bytes([a, b])))
+                        let magnitude = ((i32::from(op) - 247) & 3) * 256 + i32::from(low) + 108;
+                        let sign = -i32::from(op >= 251);
+                        V::integer((magnitude ^ sign) - sign)
+                    } else {
+                        let (&number, rest) = data.split_first_chunk::<4>()?;
+                        data = rest;
+                        integers = len + 1;
+                        V::fixed(i32::from_be_bytes(number))
                     };
-                    if len >= max_stack {
-                        return None;
-                    }
-                    stack[len] = value;
+                    let slot = stack.get_mut(len)?;
+                    *slot = value;
                     len += 1;
                     let Some((&next, after)) = data.split_first() else {
-                        op = 0;
-                        break;
+                        continue 'dispatch;
                     };
                     data = after;
-                    if next >= 32 || next == 28 {
+                    if next >= 32 {
                         op = next;
                         continue;
                     }
                     op = next;
                     break;
                 }
-                if op == 0 {
-                    continue;
-                }
             }
-            let args = &stack[..len];
+            let args = stack.get(..len)?;
             match op {
+                // 3-byte integer operand (`28`).
+                28 => {
+                    let (&[a, b], rest) = data.split_first_chunk::<2>()?;
+                    data = rest;
+                    let slot = stack.get_mut(len)?;
+                    *slot = V::integer(i32::from(i16::from_be_bytes([a, b])));
+                    len += 1;
+                    continue 'dispatch;
+                }
                 // callsubr, callgsubr
                 10 | 29 => {
                     if len <= integers || depth >= max_calls {
@@ -482,11 +488,12 @@ impl<W: Copy> Program<'_, '_, W> {
                     }
                     len -= 1;
                     let operand = args[len].to_integer();
-                    let subr = if op == 29 {
-                        self.global_subrs.subroutine(operand)?
+                    let objects = if op == 29 {
+                        &self.global_subrs
                     } else {
-                        self.local_subrs.subroutine(operand)?
+                        &self.local_subrs
                     };
+                    let subr = objects.subroutine(operand)?;
                     bytes = bytes.checked_sub(subr.len() + 1)?;
                     let slot = depth & (CALLS - 1);
                     calls[slot] = data;
@@ -525,8 +532,8 @@ impl<W: Copy> Program<'_, '_, W> {
                 }
                 // rrcurveto
                 8 => {
-                    for curve in args.as_chunks::<6>().0 {
-                        (x, y) = relative_curve(curve, x, y, sink)?;
+                    for &curve in args.as_chunks::<6>().0 {
+                        (x, y) = relative_curve_6(curve, x, y, sink);
                     }
                 }
                 // vhcurveto, hvcurveto
@@ -540,27 +547,12 @@ impl<W: Copy> Program<'_, '_, W> {
                         V::default()
                     };
                     let mut horizontal = op == 31;
-                    let mut left = len / 4;
-                    for &[a, b, c, d] in args.as_chunks::<4>().0 {
-                        left -= 1;
-                        let last = if left == 0 { last } else { V::default() };
-                        if horizontal {
-                            let x1 = x.plus(a);
-                            let x2 = x1.plus(b);
-                            let y2 = y.plus(c);
-                            let end = (x2.plus(last), y2.plus(d));
-                            sink.curve_to([x1, y, x2, y2, end.0, end.1]);
-                            (x, y) = end;
-                        } else {
-                            let y1 = y.plus(a);
-                            let x2 = x.plus(b);
-                            let y2 = y1.plus(c);
-                            let end = (x2.plus(d), y2.plus(last));
-                            sink.curve_to([x, y1, x2, y2, end.0, end.1]);
-                            (x, y) = end;
-                        }
+                    let (&last_curve, head_curves) = args.as_chunks::<4>().0.split_last()?;
+                    for &curve in head_curves {
+                        (x, y) = hv_curve(horizontal, curve, V::default(), x, y, sink);
                         horizontal = !horizontal;
                     }
+                    (x, y) = hv_curve(horizontal, last_curve, last, x, y, sink);
                 }
                 // vvcurveto, hhcurveto
                 26 | 27 => {
@@ -588,17 +580,32 @@ impl<W: Copy> Program<'_, '_, W> {
                         cross = V::default();
                     }
                 }
-                // hlineto, vlineto
-                6 | 7 => {
-                    let mut horizontal = op == 6;
-                    for &d in args {
-                        if horizontal {
-                            x = x.plus(d);
-                        } else {
-                            y = y.plus(d);
-                        }
-                        horizontal = !horizontal;
-                        sink.line_to(x, y);
+                // hlineto
+                6 => {
+                    let (pairs, rem) = args.as_chunks::<2>();
+                    for &[dx, dy] in pairs {
+                        x = x.plus(dx);
+                        sink.h_line_to(x, y);
+                        y = y.plus(dy);
+                        sink.v_line_to(x, y);
+                    }
+                    if let Some(&dx) = rem.first() {
+                        x = x.plus(dx);
+                        sink.h_line_to(x, y);
+                    }
+                }
+                // vlineto
+                7 => {
+                    let (pairs, rem) = args.as_chunks::<2>();
+                    for &[dy, dx] in pairs {
+                        y = y.plus(dy);
+                        sink.v_line_to(x, y);
+                        x = x.plus(dx);
+                        sink.h_line_to(x, y);
+                    }
+                    if let Some(&dy) = rem.first() {
+                        y = y.plus(dy);
+                        sink.v_line_to(x, y);
                     }
                 }
                 // rlineto
@@ -614,8 +621,8 @@ impl<W: Copy> Program<'_, '_, W> {
                         return None;
                     }
                     let (curves, line) = args.split_at(len - 2);
-                    for curve in curves.as_chunks::<6>().0 {
-                        (x, y) = relative_curve(curve, x, y, sink)?;
+                    for &curve in curves.as_chunks::<6>().0 {
+                        (x, y) = relative_curve_6(curve, x, y, sink);
                     }
                     (x, y) = lines(line, x, y, sink);
                 }
@@ -727,17 +734,55 @@ fn lines<V: Value, S: Sink<V>>(args: &[V], mut x: V, mut y: V, sink: &mut S) -> 
     (x, y)
 }
 
+/// The curve of six relative operands.
+#[inline(always)]
+fn relative_curve_6<V: Value, S: Sink<V>>(
+    [a, b, c, d, e, f]: [V; 6],
+    x: V,
+    y: V,
+    sink: &mut S,
+) -> (V, V) {
+    let (x1, y1) = (x.plus(a), y.plus(b));
+    let (x2, y2) = (x1.plus(c), y1.plus(d));
+    let (x3, y3) = (x2.plus(e), y2.plus(f));
+    sink.curve_to([x1, y1, x2, y2, x3, y3]);
+    (x3, y3)
+}
+
+/// The curve of `vhcurveto` or `hvcurveto`.
+#[inline(always)]
+fn hv_curve<V: Value, S: Sink<V>>(
+    horizontal: bool,
+    [a, b, c, d]: [V; 4],
+    last: V,
+    x: V,
+    y: V,
+    sink: &mut S,
+) -> (V, V) {
+    if horizontal {
+        let x1 = x.plus(a);
+        let x2 = x1.plus(b);
+        let y2 = y.plus(c);
+        let end = (x2.plus(last), y2.plus(d));
+        sink.curve_to([x1, y, x2, y2, end.0, end.1]);
+        end
+    } else {
+        let y1 = y.plus(a);
+        let x2 = x.plus(b);
+        let y2 = y1.plus(c);
+        let end = (x2.plus(d), y2.plus(last));
+        sink.curve_to([x, y1, x2, y2, end.0, end.1]);
+        end
+    }
+}
+
 /// The curve of six relative operands. `None` for another number.
 #[inline(always)]
 fn relative_curve<V: Value, S: Sink<V>>(curve: &[V], x: V, y: V, sink: &mut S) -> Option<(V, V)> {
     let &[a, b, c, d, e, f] = curve else {
         return None;
     };
-    let (x1, y1) = (x.plus(a), y.plus(b));
-    let (x2, y2) = (x1.plus(c), y1.plus(d));
-    let (x3, y3) = (x2.plus(e), y2.plus(f));
-    sink.curve_to([x1, y1, x2, y2, x3, y3]);
-    Some((x3, y3))
+    Some(relative_curve_6([a, b, c, d, e, f], x, y, sink))
 }
 
 /// `hflex`, `flex` and `hflex1`; no other two-byte operator is plain.

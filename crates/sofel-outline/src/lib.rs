@@ -885,9 +885,9 @@ impl<'data, 'loc, 'source> Outlines<'data, 'loc, 'source> {
         }
     }
 
-    pub(crate) fn cff_accel(&self, cff: Cff<'data>) -> &Arc<CffAccel<'data>> {
+    pub(crate) fn cff_accel(&self, cff: &Cff<'data>) -> &Arc<CffAccel<'data>> {
         self.cff_accel
-            .get_or_init(|| Arc::new(CffAccel::new_with_instance(cff, self.prepared_instance())))
+            .get_or_init(|| Arc::new(CffAccel::new_with_instance(*cff, self.prepared_instance())))
     }
 
     fn is_location_prepared(&self) -> bool {
@@ -1060,10 +1060,10 @@ impl<'data, 'loc, 'source> Outlines<'data, 'loc, 'source> {
                 pen,
             ),
             Format::Cff(c) => {
-                let accel = self.cff_accel(*c);
+                let accel = self.cff_accel(c);
                 cff::draw_cff_at_accel::<_, COMPUTE_CBOX>(
                     &self.font,
-                    self.prepared_location(),
+                    || self.prepared_location(),
                     accel,
                     glyph,
                     scale,
@@ -1212,7 +1212,7 @@ impl<'data, 'loc, 'source> Outlines<'data, 'loc, 'source> {
                 let (info, x_scale) = cff::load_cff_hinted_accel(
                     &self.font,
                     self.prepared_location(),
-                    self.cff_accel(cff),
+                    self.cff_accel(&cff),
                     glyph,
                     scale,
                     ppem,
@@ -1487,8 +1487,8 @@ impl<'data, 'loc, 'source> Outlines<'data, 'loc, 'source> {
             ),
             Format::Cff(c) => load_cff_at_accel(
                 &self.font,
-                self.prepared_location(),
-                self.cff_accel(*c),
+                || self.prepared_location(),
+                self.cff_accel(c),
                 glyph,
                 scale,
                 scratch,
