@@ -1,6 +1,6 @@
 # ADR 0446: glyf 座標復号、gvar 走査ループ、および HVAR 送り幅計算の最適化
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
