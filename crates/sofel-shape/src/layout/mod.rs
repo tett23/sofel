@@ -424,12 +424,21 @@ impl<'a> Gdef<'a> {
         }
     }
 
-    pub(crate) fn from_table(font: &Font<'a>, data: Option<&'a [u8]>) -> Gdef<'a> {
-        let len = |t: &[u8; 4]| font.table(Tag(*t)).map_or(0, <[u8]>::len);
+    pub(crate) fn from_table(
+        font: &Font<'a>,
+        data: Option<&'a [u8]>,
+        gsub: Option<&'a [u8]>,
+        gpos: Option<&'a [u8]>,
+    ) -> Gdef<'a> {
         let Some(data) = data else {
             return Gdef::empty();
         };
-        if gdef::is_blocklisted(data.len(), len(b"GSUB"), len(b"GPOS")) {
+        let len = |cached: Option<&'a [u8]>, t: &[u8; 4]| {
+            cached
+                .or_else(|| font.table(Tag(*t)))
+                .map_or(0, <[u8]>::len)
+        };
+        if gdef::is_blocklisted(data.len(), len(gsub, b"GSUB"), len(gpos, b"GPOS")) {
             return Gdef::empty();
         }
         let Ok(g) = GdefView::new(data) else {
@@ -450,7 +459,12 @@ impl<'a> Gdef<'a> {
 
     #[cfg_attr(not(test), allow(dead_code))]
     fn new(font: &Font<'a>) -> Gdef<'a> {
-        Self::from_table(font, font.shaping_table(gdef::TAG))
+        Self::from_table(
+            font,
+            font.shaping_table(gdef::TAG),
+            font.shaping_table(gsub_view::TAG),
+            font.shaping_table(gpos_view::TAG),
+        )
     }
 
     pub(crate) fn mark_sets(&self) -> Option<MarkGlyphSets<'a>> {
@@ -1341,7 +1355,7 @@ impl<'a> Layout<'a> {
     pub(crate) fn from_shaping_tables(font: &Font<'a>, tables: ShapingTables<'a>) -> Layout<'a> {
         Layout {
             font_serial: font.serial(),
-            gdef: Gdef::from_table(font, tables.gdef()),
+            gdef: Gdef::from_table(font, tables.gdef(), tables.gsub(), tables.gpos()),
             gsub: Table::new(
                 tables.gsub(),
                 gsub_view::EXTENSION,
@@ -1374,7 +1388,7 @@ impl<'a> Layout<'a> {
         (
             Layout {
                 font_serial: font.serial(),
-                gdef: Gdef::from_table(font, tables.gdef()),
+                gdef: Gdef::from_table(font, tables.gdef(), tables.gsub(), tables.gpos()),
                 gsub,
                 gpos,
                 context_coverages: Default::default(),

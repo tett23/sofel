@@ -369,7 +369,7 @@ impl<'l, 'a> MapBuilder<'l, 'a> {
     }
 
     /// `compile`.
-    pub(crate) fn compile(mut self) -> Map {
+    pub(crate) fn compile(mut self) -> (Map, [VariationSelection; 2]) {
         let global_bit_shift: u32 = 31;
         let global_bit_mask: Mask = 1 << global_bit_shift;
         let mut m = Map {
@@ -594,11 +594,15 @@ impl<'l, 'a> MapBuilder<'l, 'a> {
                 *b = bits;
             }
         }
-        m
+        let variations_index = core::mem::take(&mut self.variations_index);
+        (m, variations_index)
     }
 }
 
 fn lookup_bits(lookups: &[LookupMap], stages: &[StageMap], count: usize) -> Vec<u64> {
+    if lookups.is_empty() {
+        return Vec::new();
+    }
     let words = count.div_ceil(64);
     let mut bits = alloc::vec![0u64; words.saturating_mul(stages.len().saturating_add(1))];
     let mut start = 0usize;

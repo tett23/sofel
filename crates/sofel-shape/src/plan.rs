@@ -482,6 +482,48 @@ fn collect_features(planner: &mut Planner<'_, '_>, user_features: &[Feature]) {
     }
 }
 
+#[derive(Default)]
+struct AatTables<'a> {
+    morx: Option<&'a [u8]>,
+    mort: Option<&'a [u8]>,
+    ltag: Option<&'a [u8]>,
+    feat: Option<&'a [u8]>,
+    kerx: Option<&'a [u8]>,
+    ankr: Option<&'a [u8]>,
+    kern: Option<&'a [u8]>,
+    trak: Option<&'a [u8]>,
+    stat: Option<&'a [u8]>,
+}
+
+impl<'a> AatTables<'a> {
+    /// Collects all AAT and `STAT` tables consulted by `ShapePlan::new` in one
+    /// pass over the SFNT directory, preserving first-match semantics.
+    fn collect(sfnt: &sofel_font::read::sfnt::Sfnt<'a>) -> Self {
+        let mut t = Self::default();
+        let mut seen = 0u16;
+        let file = sfnt.file();
+        for r in sfnt.records() {
+            let (bit, slot) = match &r.tag.0 {
+                b"morx" => (1 << 0, &mut t.morx),
+                b"mort" => (1 << 1, &mut t.mort),
+                b"ltag" => (1 << 2, &mut t.ltag),
+                b"feat" => (1 << 3, &mut t.feat),
+                b"kerx" => (1 << 4, &mut t.kerx),
+                b"ankr" => (1 << 5, &mut t.ankr),
+                b"kern" => (1 << 6, &mut t.kern),
+                b"trak" => (1 << 7, &mut t.trak),
+                b"STAT" => (1 << 8, &mut t.stat),
+                _ => continue,
+            };
+            if seen & bit == 0 {
+                seen |= bit;
+                *slot = r.data(file);
+            }
+        }
+        t
+    }
+}
+
 impl<'a> ShapePlan<'a> {
     /// Plans shaping with `font` for `props` and `features` (ADR 0020):
     /// the `GSUB` and `GPOS` script and language system, the shaper,
@@ -552,28 +594,33 @@ impl<'a> ShapePlan<'a> {
         selective: bool,
     ) -> ShapePlan<'a> {
         let font = instance.font();
-        let variations_index = Self::variations_index_with_tables(
-            instance,
-            || tables.gdef(),
-            [layout.gsub.variations, layout.gpos.variations],
-        );
+        let aat = AatTables::collect(&font.sfnt());
+        let variations_index =
+            if layout.gsub.variations.is_none() && layout.gpos.variations.is_none() {
+                [VariationSelection::default(), VariationSelection::default()]
+            } else {
+                Self::variations_index_with_tables(
+                    instance,
+                    || tables.gdef(),
+                    [layout.gsub.variations, layout.gpos.variations],
+                )
+            };
         let (script_tags, language_tags) =
             ot_tags_from_script_and_language(props.script, props.language.as_ref());
         let mut builder = MapBuilder::new(&layout, &script_tags, &language_tags);
-        builder.variations_index = variations_index.clone();
+        builder.variations_index = variations_index;
         let morx = if props.direction.is_horizontal() || !layout.gsub.has_data {
-            [(Tag(*b"morx"), false), (Tag(*b"mort"), true)]
+            [(aat.morx, false), (aat.mort, true)]
                 .into_iter()
-                .find_map(|(tag, legacy)| {
-                    let data = font.table(tag)?;
+                .find_map(|(data, legacy)| {
+                    let data = data?;
                     crate::aat::chains(
                         data,
                         font.num_glyphs(),
                         legacy,
-                        font.table(Tag(*b"ltag"))
-                            .and_then(sofel_font::read::ltag::Ltag::new),
+                        aat.ltag.and_then(sofel_font::read::ltag::Ltag::new),
                         props.language.as_ref(),
-                        &crate::aat::features::Selections::new(features, font.table(Tag(*b"feat"))),
+                        &crate::aat::features::Selections::new(features, aat.feat),
                     )
                 })
         } else {
@@ -594,7 +641,7 @@ impl<'a> ShapePlan<'a> {
             shaper,
         };
         collect_features(&mut planner, features);
-        let map = planner.map.compile();
+        let (map, variations_index) = planner.map.compile();
 
         let frac_mask = map.one_mask(Tag(*b"frac"));
         let numr_mask = map.one_mask(Tag(*b"numr"));
@@ -613,9 +660,8 @@ impl<'a> ShapePlan<'a> {
         let has_gpos_kern = has_gpos && map.feature_index(GPOS, kern_tag).is_some();
         let candidate = (!(has_gsub && has_gpos_kern))
             .then(|| {
-                font.table(Tag(*b"kerx")).and_then(|t| {
-                    crate::aat::kerning::read(t, font.table(Tag(*b"ankr")), font.num_glyphs())
-                })
+                aat.kerx
+                    .and_then(|t| crate::aat::kerning::read(t, aat.ankr, font.num_glyphs()))
             })
             .flatten();
         let apply_gpos = has_gpos && (candidate.is_none() || has_gsub);
@@ -633,10 +679,7 @@ impl<'a> ShapePlan<'a> {
         let script_fallback_position = script_funcs.fallback_position;
         let legacy_kern =
             (script_fallback_position && !has_kerx && (!apply_gpos || !has_gpos_kern))
-                .then(|| {
-                    font.table(Tag(*b"kern"))
-                        .and_then(crate::aat::kerning::legacy)
-                })
+                .then(|| aat.kern.and_then(crate::aat::kerning::legacy))
                 .flatten();
         let apply_fallback_kern =
             script_fallback_position && !apply_gpos && !has_kerx && legacy_kern.is_none();
@@ -648,10 +691,10 @@ impl<'a> ShapePlan<'a> {
         let has_legacy_machine = legacy_kern
             .as_deref()
             .is_some_and(crate::aat::kerning::has_machine);
-        let tracking = font
-            .table(Tag(*b"trak"))
+        let tracking = aat
+            .trak
             .filter(|_| {
-                font.table(Tag(*b"STAT"))
+                aat.stat
                     .is_some_and(|t| sofel_font::read::stat::Stat::new(t).is_ok())
             })
             .and_then(sofel_font::read::trak::Trak::new);

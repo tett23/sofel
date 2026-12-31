@@ -697,7 +697,7 @@ impl<'a> Font<'a> {
 
     /// The `post` table as HarfBuzz reads glyph names from it.
     fn hb_post(&self) -> Option<Post<'a>> {
-        self.post
+        self.post()
     }
 
     /// The number of glyphs with a name in HarfBuzz's view of `post`:

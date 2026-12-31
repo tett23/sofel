@@ -183,20 +183,21 @@ impl<'a> Metrics<'a> {
         wide: (Option<Hhea<'a>>, Option<&'a [u8]>),
         num_glyphs: u32,
     ) -> Metrics<'a> {
-        let upper = Metrics::new(
-            wide.1,
-            wide.0.map_or(0, |h| h.number_of_h_metrics()),
-            num_glyphs,
-        );
-        if upper.num_bearings != 0 {
-            upper
-        } else {
-            Metrics::new(
-                narrow.1,
-                narrow.0.map_or(0, |h| h.number_of_h_metrics()),
+        if wide.1.is_some() {
+            let upper = Metrics::new(
+                wide.1,
+                wide.0.map_or(0, |h| h.number_of_h_metrics()),
                 num_glyphs,
-            )
+            );
+            if upper.num_bearings != 0 {
+                return upper;
+            }
         }
+        Metrics::new(
+            narrow.1,
+            narrow.0.map_or(0, |h| h.number_of_h_metrics()),
+            num_glyphs,
+        )
     }
 
     /// HarfBuzz's `get_advance_without_var_unscaled`; `default` when the
@@ -422,7 +423,7 @@ pub struct Font<'a> {
     /// See [`metrics::hb_h_line`].
     hb_h_line: Option<[i16; 3]>,
     vhea: Option<Hhea<'a>>,
-    post: Option<Post<'a>>,
+    post_data: Option<&'a [u8]>,
     vorg: Option<Vorg<'a>>,
     /// glyf and loca as FreeType's path reads them, with the formats of
     /// [`Font::head`].
@@ -430,8 +431,8 @@ pub struct Font<'a> {
     /// glyf and loca as HarfBuzz's path reads them, with the formats of
     /// [`Font::hb_head`] (0 without it; root ADR 0220).
     hb_glyf: Option<glyf_data::Glyf<'a>>,
-    /// `BASE`, when HarfBuzz's sanitizer keeps it (ADR 0017).
-    base: Option<Base<'a>>,
+    /// Raw `BASE` bytes, sanitized on demand in [`Font::base`] (ADR 0017).
+    base_data: Option<&'a [u8]>,
     /// `MATH`, when HarfBuzz's sanitizer keeps it (ADR 0091, ADR 0261).
     math: Option<Math<'a>>,
     /// Pre-assessed `GDEF`, `GSUB`, and `GPOS` slices cached on request (ADR 0256).
@@ -885,13 +886,6 @@ impl<'a> Font<'a> {
         let cmap = best.and_then(|(s, _)| s);
         let uvs = cmap_table.as_ref().and_then(uvs_subtable);
 
-        let post = tables.post.and_then(|d| Post::new(d).ok()).filter(|p| {
-            matches!(
-                p.version(),
-                post::VERSION_1 | post::VERSION_2 | post::VERSION_3
-            )
-        });
-
         let has_variable_h_extents = tables
             .mvar
             .and_then(|data| sofel_read::mvar::Mvar::new(data).ok())
@@ -962,14 +956,11 @@ impl<'a> Font<'a> {
             hhea,
             hb_h_line: metrics::hb_h_line(os2_view, hhea),
             vhea: vhea_wide.or(vhea_narrow),
-            post,
+            post_data: tables.post,
             vorg: tables.vorg.and_then(|d| Vorg::new(d).ok()),
             glyf,
             hb_glyf,
-            base: tables
-                .base
-                .filter(|d| base_sanitize::sane(d))
-                .and_then(|d| Base::new(d).ok()),
+            base_data: tables.base,
             math: tables
                 .math
                 .filter(|d| math_sanitize::sane(d))
@@ -1191,6 +1182,23 @@ impl<'a> Font<'a> {
                 .or_else(|| unicode_to_macroman(c).and_then(|m| s.glyph_hb(m))),
             Remap::Ascii => (c < 0x80).then(|| s.glyph_hb(c)).flatten(),
         }
+    }
+
+    /// `BASE`, when HarfBuzz's sanitizer keeps it (ADR 0017).
+    pub(crate) fn base(&self) -> Option<Base<'a>> {
+        self.base_data
+            .filter(|d| base_sanitize::sane(d))
+            .and_then(|d| Base::new(d).ok())
+    }
+
+    /// `post` (versions 1.0, 2.0, and 3.0).
+    pub(crate) fn post(&self) -> Option<Post<'a>> {
+        self.post_data.and_then(|d| Post::new(d).ok()).filter(|p| {
+            matches!(
+                p.version(),
+                post::VERSION_1 | post::VERSION_2 | post::VERSION_3
+            )
+        })
     }
 
     /// The glyph for the variation sequence `c` + `selector`, from the
