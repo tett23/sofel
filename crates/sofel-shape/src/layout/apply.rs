@@ -1786,18 +1786,6 @@ impl MatchPositions {
             *p = v;
         }
     }
-
-    fn copy_within(&mut self, from: usize, to: usize, n: usize) {
-        let Some(src_end) = from.checked_add(n) else {
-            return;
-        };
-        let Some(dst_end) = to.checked_add(n) else {
-            return;
-        };
-        if src_end <= self.0.len() && dst_end <= self.0.len() {
-            self.0.copy_within(from..src_end, to);
-        }
-    }
 }
 
 /// The subtables of a lookup that cover `glyph`, from the cache or added to
@@ -6368,15 +6356,199 @@ pub(crate) fn apply_lookup(
     match_end: usize,
     positions: &mut MatchPositions,
 ) {
-    apply_lookup_from(c, count, LookupSource::Slice(records), match_end, positions);
+    apply_lookup_from_slice(
+        c,
+        count,
+        LookupSource::Slice(records),
+        match_end,
+        &mut positions.0,
+    );
 }
 
 fn apply_lookup_from(
     c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
-    mut count: usize,
+    count: usize,
     source: LookupSource<'_>,
     match_end: usize,
     positions: &mut MatchPositions,
+) {
+    apply_lookup_from_slice(c, count, source, match_end, &mut positions.0);
+}
+
+fn copy_within_slice(s: &mut [usize], from: usize, to: usize, n: usize) {
+    let Some(src_end) = from.checked_add(n) else {
+        return;
+    };
+    let Some(dst_end) = to.checked_add(n) else {
+        return;
+    };
+    if src_end <= s.len() && dst_end <= s.len() {
+        s.copy_within(from..src_end, to);
+    }
+}
+
+#[cold]
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn apply_lookup_from_spill(
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+    mut count: usize,
+    source: LookupSource<'_>,
+    mut end: i64,
+    positions: &[usize],
+    cur_rec_i: usize,
+    record_count: usize,
+    idx: usize,
+    delta: i64,
+) {
+    let to_i = |v: usize| i64::try_from(v).unwrap_or(i64::MAX);
+    let to_u = |v: i64| usize::try_from(v).unwrap_or(0);
+    let mut spill = [0usize; MAX_CONTEXT_LENGTH];
+    let n_copy = positions.len().min(MAX_CONTEXT_LENGTH);
+    if let (Some(dst), Some(src)) = (spill.get_mut(..n_copy), positions.get(..n_copy)) {
+        dst.copy_from_slice(src);
+    }
+    let mut next = to_i(idx).wrapping_add(1);
+    let count_i = to_i(count);
+    let from = to_u(next);
+    let to = to_u(next.wrapping_add(delta));
+    let n = to_u(count_i.wrapping_sub(next));
+    copy_within_slice(&mut spill, from, to, n);
+    next = next.wrapping_add(delta);
+    count = to_u(count_i.wrapping_add(delta));
+    let mut j = idx.wrapping_add(1);
+    while to_i(j) < next {
+        let prev = spill.get(j.wrapping_sub(1)).copied().unwrap_or(0);
+        if let Some(slot) = spill.get_mut(j) {
+            *slot = prev.wrapping_add(1);
+        }
+        j = j.wrapping_add(1);
+    }
+    let mut k = to_u(next);
+    while k < count {
+        let p = spill.get(k).copied().unwrap_or(0);
+        if let Some(slot) = spill.get_mut(k) {
+            *slot = to_u(to_i(p).wrapping_add(delta));
+        }
+        k = k.wrapping_add(1);
+    }
+
+    for rec_i in cur_rec_i.wrapping_add(1)..record_count {
+        if !c.buffer.successful {
+            break;
+        }
+        let (seq_index, lookup_index) = match source {
+            LookupSource::Slice(r) => {
+                let Some(rec) = r.iter().nth(rec_i) else {
+                    break;
+                };
+                (rec.sequence_index, rec.lookup_index)
+            }
+            LookupSource::CompiledPlan(r) => {
+                let Some(&w) = r.get(rec_i) else {
+                    break;
+                };
+                (
+                    u16::try_from(w >> 16).unwrap_or(0),
+                    u16::try_from(w & 0xFFFF).unwrap_or(0),
+                )
+            }
+            LookupSource::CompiledLazy {
+                set_idx, rule_idx, ..
+            } => {
+                let Some(pair) = c
+                    .buffer
+                    .lazy_cache
+                    .as_deref()
+                    .and_then(|lc| lc.chain_rules.view_at(set_idx))
+                    .and_then(|v| {
+                        v.rules
+                            .get(rule_idx)
+                            .and_then(|r| v.rule_lookup_at(r, rec_i))
+                    })
+                else {
+                    break;
+                };
+                pair
+            }
+        };
+        let idx = usize::from(seq_index);
+        if idx >= count {
+            continue;
+        }
+        let orig_len = c
+            .buffer
+            .backtrack_len()
+            .wrapping_add(c.buffer.lookahead_len());
+        let pos = spill.get(idx).copied().unwrap_or(0);
+        if pos >= orig_len {
+            continue;
+        }
+        if !c.buffer.move_to(pos) {
+            break;
+        }
+        if c.buffer.max_ops <= 0 {
+            break;
+        }
+        if !c.recurse(lookup_index) {
+            continue;
+        }
+        let new_len = c
+            .buffer
+            .backtrack_len()
+            .wrapping_add(c.buffer.lookahead_len());
+        let mut delta = to_i(new_len).wrapping_sub(to_i(orig_len));
+        if delta == 0 {
+            continue;
+        }
+        end = end.wrapping_add(delta);
+        let pos = to_i(spill.get(idx).copied().unwrap_or(0));
+        if end < pos {
+            delta = delta.wrapping_add(pos.wrapping_sub(end));
+            end = pos;
+        }
+        let mut next = to_i(idx).wrapping_add(1);
+        let count_i = to_i(count);
+        if delta > 0 {
+            if to_u(delta).saturating_add(count) > MAX_CONTEXT_LENGTH {
+                break;
+            }
+        } else {
+            delta = delta.max(next.wrapping_sub(count_i));
+            next = next.wrapping_sub(delta);
+        }
+        let from = to_u(next);
+        let to = to_u(next.wrapping_add(delta));
+        let n = to_u(count_i.wrapping_sub(next));
+        copy_within_slice(&mut spill, from, to, n);
+        next = next.wrapping_add(delta);
+        count = to_u(count_i.wrapping_add(delta));
+        let mut j = idx.wrapping_add(1);
+        while to_i(j) < next {
+            let prev = spill.get(j.wrapping_sub(1)).copied().unwrap_or(0);
+            if let Some(slot) = spill.get_mut(j) {
+                *slot = prev.wrapping_add(1);
+            }
+            j = j.wrapping_add(1);
+        }
+        let mut k = to_u(next);
+        while k < count {
+            let p = spill.get(k).copied().unwrap_or(0);
+            if let Some(slot) = spill.get_mut(k) {
+                *slot = to_u(to_i(p).wrapping_add(delta));
+            }
+            k = k.wrapping_add(1);
+        }
+    }
+    let _ = c.buffer.move_to(to_u(end.max(0)));
+}
+
+fn apply_lookup_from_slice(
+    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+    mut count: usize,
+    source: LookupSource<'_>,
+    match_end: usize,
+    positions: &mut [usize],
 ) {
     let to_i = |v: usize| i64::try_from(v).unwrap_or(i64::MAX);
     let to_u = |v: i64| usize::try_from(v).unwrap_or(0);
@@ -6385,9 +6557,8 @@ fn apply_lookup_from(
         .wrapping_add(to_i(match_end))
         .wrapping_sub(to_i(c.buffer.idx));
     let delta0 = to_i(bl).wrapping_sub(to_i(c.buffer.idx));
-    for j in 0..count {
-        let p = positions.get(j);
-        positions.set(j, to_u(to_i(p).wrapping_add(delta0)));
+    for p in positions.iter_mut().take(count) {
+        *p = to_u(to_i(*p).wrapping_add(delta0));
     }
 
     let record_count = match source {
@@ -6443,7 +6614,7 @@ fn apply_lookup_from(
             .buffer
             .backtrack_len()
             .wrapping_add(c.buffer.lookahead_len());
-        let pos = positions.get(idx);
+        let pos = positions.get(idx).copied().unwrap_or(0);
         if pos >= orig_len {
             continue;
         }
@@ -6465,16 +6636,34 @@ fn apply_lookup_from(
             continue;
         }
         end = end.wrapping_add(delta);
-        let pos = to_i(positions.get(idx));
+        let pos = to_i(positions.get(idx).copied().unwrap_or(0));
         if end < pos {
             delta = delta.wrapping_add(pos.wrapping_sub(end));
             end = pos;
         }
+        if rec_i.wrapping_add(1) >= record_count {
+            break;
+        }
         let mut next = to_i(idx).wrapping_add(1);
         let count_i = to_i(count);
         if delta > 0 {
-            if to_u(delta).saturating_add(count) > MAX_CONTEXT_LENGTH {
+            let new_count = to_u(delta).saturating_add(count);
+            if new_count > MAX_CONTEXT_LENGTH {
                 break;
+            }
+            if new_count > positions.len() {
+                apply_lookup_from_spill(
+                    c,
+                    count,
+                    source,
+                    end,
+                    positions,
+                    rec_i,
+                    record_count,
+                    idx,
+                    delta,
+                );
+                return;
             }
         } else {
             delta = delta.max(next.wrapping_sub(count_i));
@@ -6483,19 +6672,23 @@ fn apply_lookup_from(
         let from = to_u(next);
         let to = to_u(next.wrapping_add(delta));
         let n = to_u(count_i.wrapping_sub(next));
-        positions.copy_within(from, to, n);
+        copy_within_slice(positions, from, to, n);
         next = next.wrapping_add(delta);
         count = to_u(count_i.wrapping_add(delta));
         let mut j = idx.wrapping_add(1);
         while to_i(j) < next {
-            let prev = positions.get(j.wrapping_sub(1));
-            positions.set(j, prev.wrapping_add(1));
+            let prev = positions.get(j.wrapping_sub(1)).copied().unwrap_or(0);
+            if let Some(slot) = positions.get_mut(j) {
+                *slot = prev.wrapping_add(1);
+            }
             j = j.wrapping_add(1);
         }
         let mut k = to_u(next);
         while k < count {
-            let p = positions.get(k);
-            positions.set(k, to_u(to_i(p).wrapping_add(delta)));
+            let p = positions.get(k).copied().unwrap_or(0);
+            if let Some(slot) = positions.get_mut(k) {
+                *slot = to_u(to_i(p).wrapping_add(delta));
+            }
             k = k.wrapping_add(1);
         }
     }
@@ -6617,6 +6810,14 @@ fn context_apply_lookup_win<'p, const TRACK_UNSAFE: bool>(
 ) -> bool {
     if count > MAX_CONTEXT_LENGTH {
         return false;
+    }
+    if count <= 1 {
+        let idx = c.buffer.idx;
+        let end = idx.wrapping_add(1);
+        c.buffer.unsafe_to_break(idx, end);
+        let mut positions = [idx];
+        apply_lookup_from_slice(c, count, LookupSource::Slice(records), end, &mut positions);
+        return true;
     }
     let mut positions = MatchPositions::new();
     match match_input_win::<TRACK_UNSAFE>(c, count, input, &mut positions, win) {
@@ -6935,9 +7136,14 @@ fn chain_context_apply_lookup_win<'p, const TRACK_UNSAFE: bool>(
         let match_end = idx.wrapping_add(1);
         c.buffer
             .unsafe_to_break_from_outbuffer(start_index, match_end);
-        let mut positions = MatchPositions::new();
-        positions.set(0, idx);
-        apply_lookup(c, input.0, records, match_end, &mut positions);
+        let mut positions = [idx];
+        apply_lookup_from_slice(
+            c,
+            input.0,
+            LookupSource::Slice(records),
+            match_end,
+            &mut positions,
+        );
         return true;
     }
     let mut end_index = idx;
@@ -6974,9 +7180,14 @@ fn chain_context_apply_lookup_win<'p, const TRACK_UNSAFE: bool>(
             };
         c.buffer
             .unsafe_to_break_from_outbuffer(start_index, end_index);
-        let mut positions = MatchPositions::new();
-        positions.set(0, idx);
-        apply_lookup(c, input.0, records, match_end, &mut positions);
+        let mut positions = [idx];
+        apply_lookup_from_slice(
+            c,
+            input.0,
+            LookupSource::Slice(records),
+            match_end,
+            &mut positions,
+        );
         return true;
     }
     let mut positions = MatchPositions::new();
@@ -7049,33 +7260,36 @@ fn chain_rule_apply_win<'a, const TRACK_UNSAFE: bool>(
     )
 }
 
-struct TrieSearchMemo<'a> {
+const TRIE_INLINE_CAP: usize = 8;
+
+struct TrieSearchMemo<'a, const CAP: usize> {
     m: RuleMatch<'a>,
     bt_cd_idx: Option<u16>,
     in_cd_idx: Option<u16>,
     la_cd_idx: Option<u16>,
-    in_pos: [usize; MAX_CONTEXT_LENGTH],
+    in_pos: [usize; CAP],
     in_pos_len: usize,
-    in_sym: [u16; MAX_CONTEXT_LENGTH],
+    in_sym: [u16; CAP],
     in_sym_ready: u64,
     ligbase_checked: bool,
     ligbase_may_skip: bool,
     first_lig_id: u8,
     first_lig_comp: u8,
-    la_memo_pos: [usize; MAX_CONTEXT_LENGTH],
-    la_memo_sym: [u16; MAX_CONTEXT_LENGTH],
+    la_memo_pos: [usize; CAP],
+    la_memo_sym: [u16; CAP],
     la_memo_len: usize,
-    bt_pos: [usize; MAX_CONTEXT_LENGTH],
-    bt_sym: [u16; MAX_CONTEXT_LENGTH],
+    bt_pos: [usize; CAP],
+    bt_sym: [u16; CAP],
     bt_pos_len: usize,
     bt_exhausted: bool,
+    overflow: bool,
     matched_rule: u32,
     matched_in_count: usize,
     matched_end: usize,
     matched_bt_start: usize,
 }
 
-impl<'a> TrieSearchMemo<'a> {
+impl<'a, const CAP: usize> TrieSearchMemo<'a, CAP> {
     fn new(c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>, m: RuleMatch<'a>) -> Self {
         let idx = c.buffer.idx;
         let (bt_cd_idx, in_cd_idx, la_cd_idx) = match m {
@@ -7104,8 +7318,10 @@ impl<'a> TrieSearchMemo<'a> {
                 }
             }
         };
-        let mut in_pos = [0usize; MAX_CONTEXT_LENGTH];
-        in_pos[0] = idx;
+        let mut in_pos = [0usize; CAP];
+        if let Some(first) = in_pos.first_mut() {
+            *first = idx;
+        }
         Self {
             m,
             bt_cd_idx,
@@ -7113,19 +7329,20 @@ impl<'a> TrieSearchMemo<'a> {
             la_cd_idx,
             in_pos,
             in_pos_len: 1,
-            in_sym: [0; MAX_CONTEXT_LENGTH],
+            in_sym: [0; CAP],
             in_sym_ready: 0,
             ligbase_checked: false,
             ligbase_may_skip: false,
             first_lig_id: c.buffer.soa.lig_id_at(idx),
             first_lig_comp: c.buffer.soa.lig_comp_at(idx),
-            la_memo_pos: [0; MAX_CONTEXT_LENGTH],
-            la_memo_sym: [0; MAX_CONTEXT_LENGTH],
+            la_memo_pos: [0; CAP],
+            la_memo_sym: [0; CAP],
             la_memo_len: 0,
-            bt_pos: [0; MAX_CONTEXT_LENGTH],
-            bt_sym: [0; MAX_CONTEXT_LENGTH],
+            bt_pos: [0; CAP],
+            bt_sym: [0; CAP],
             bt_pos_len: 0,
             bt_exhausted: false,
+            overflow: false,
             matched_rule: u32::MAX,
             matched_in_count: 1,
             matched_end: idx.wrapping_add(1),
@@ -7139,7 +7356,10 @@ impl<'a> TrieSearchMemo<'a> {
         step: usize, // 0 => 2nd input glyph (in_pos[1])
     ) -> Option<u16> {
         let target_idx = step.wrapping_add(1);
-        if target_idx >= MAX_CONTEXT_LENGTH {
+        if target_idx >= CAP {
+            if CAP < MAX_CONTEXT_LENGTH {
+                self.overflow = true;
+            }
             return None;
         }
         let bit = 1u64 << step;
@@ -7245,9 +7465,12 @@ impl<'a> TrieSearchMemo<'a> {
                     u32::from(self.la_memo_sym.get(pos).copied().unwrap_or(0))
                 } else {
                     let cls = c.chain_class_with_idx(self.la_cd_idx, lookahead, GlyphId(cp));
-                    if self.la_memo_len < MAX_CONTEXT_LENGTH
-                        && let Ok(cls16) = u16::try_from(cls)
-                    {
+                    if self.la_memo_len >= CAP {
+                        if CAP < MAX_CONTEXT_LENGTH {
+                            self.overflow = true;
+                            return None;
+                        }
+                    } else if let Ok(cls16) = u16::try_from(cls) {
                         if let Some(slot) = self.la_memo_pos.get_mut(self.la_memo_len) {
                             *slot = at;
                         }
@@ -7272,7 +7495,10 @@ impl<'a> TrieSearchMemo<'a> {
         if count == 0 {
             return Some(c.buffer.backtrack_len());
         }
-        if count > MAX_CONTEXT_LENGTH {
+        if count > CAP {
+            if CAP < MAX_CONTEXT_LENGTH {
+                self.overflow = true;
+            }
             return None;
         }
         while self.bt_pos_len < count && !self.bt_exhausted {
@@ -7326,10 +7552,10 @@ impl<'a> TrieSearchMemo<'a> {
     }
 }
 
-fn trie_search_with_plan<'a>(
+fn trie_search_with_plan<'a, const CAP: usize>(
     c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
     view: CompiledSetView<'_>,
-    memo: &mut TrieSearchMemo<'a>,
+    memo: &mut TrieSearchMemo<'a, CAP>,
     node_idx: u32,
     in_step: usize,
     la_step: usize,
@@ -7345,8 +7571,11 @@ fn trie_search_with_plan<'a>(
     let has_la = edges.iter().any(|e| (e[0] >> 16) != 0);
 
     let mut in_edge = if has_in {
-        memo.ensure_input_sym(c, in_step)
-            .and_then(|sym| CompiledSetView::find_trie_edge(edge_words, false, sym))
+        let sym = memo.ensure_input_sym(c, in_step);
+        if memo.overflow {
+            return false;
+        }
+        sym.and_then(|sym| CompiledSetView::find_trie_edge(edge_words, false, sym))
     } else {
         None
     };
@@ -7356,7 +7585,11 @@ fn trie_search_with_plan<'a>(
         } else {
             la_cursor
         };
-        match memo.next_lookahead_sym(c, after) {
+        let next = memo.next_lookahead_sym(c, after);
+        if memo.overflow {
+            return false;
+        }
+        match next {
             Some((sym, pos)) => (CompiledSetView::find_trie_edge(edge_words, true, sym), pos),
             None => (None, 0),
         }
@@ -7377,7 +7610,11 @@ fn trie_search_with_plan<'a>(
             t_idx = t_idx.wrapping_add(1);
             if let Some(rule) = view.rules.get(t_rule as usize) {
                 let bt = view.slice_u16(rule.backtrack_start, rule.backtrack_len);
-                if let Some(bt_start) = memo.check_backtrack(c, bt) {
+                let bt_res = memo.check_backtrack(c, bt);
+                if memo.overflow {
+                    return false;
+                }
+                if let Some(bt_start) = bt_res {
                     memo.matched_rule = t_rule;
                     memo.matched_in_count = in_step.wrapping_add(1);
                     memo.matched_end = if la_step == 0 {
@@ -7400,6 +7637,9 @@ fn trie_search_with_plan<'a>(
             if trie_search_with_plan(c, view, memo, child, in_step.wrapping_add(1), 0, 0) {
                 return true;
             }
+            if memo.overflow {
+                return false;
+            }
         } else {
             let Some((child, _)) = la_edge.take() else {
                 continue;
@@ -7415,14 +7655,17 @@ fn trie_search_with_plan<'a>(
             ) {
                 return true;
             }
+            if memo.overflow {
+                return false;
+            }
         }
     }
 }
 
-fn trie_search_with_lazy<'a>(
+fn trie_search_with_lazy<'a, const CAP: usize>(
     c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
     set_idx: usize,
-    memo: &mut TrieSearchMemo<'a>,
+    memo: &mut TrieSearchMemo<'a, CAP>,
     node_idx: u32,
     in_step: usize,
     la_step: usize,
@@ -7448,7 +7691,11 @@ fn trie_search_with_lazy<'a>(
     };
 
     let mut in_edge = if has_in {
-        memo.ensure_input_sym(c, in_step).and_then(|sym| {
+        let sym = memo.ensure_input_sym(c, in_step);
+        if memo.overflow {
+            return false;
+        }
+        sym.and_then(|sym| {
             let lc = c.buffer.lazy_cache.as_deref()?;
             let view = lc.chain_rules.view_at(set_idx)?;
             CompiledSetView::find_trie_edge(view.node_edge_words(node), false, sym)
@@ -7463,7 +7710,11 @@ fn trie_search_with_lazy<'a>(
         } else {
             la_cursor
         };
-        match memo.next_lookahead_sym(c, after) {
+        let next = memo.next_lookahead_sym(c, after);
+        if memo.overflow {
+            return false;
+        }
+        match next {
             Some((sym, pos)) => {
                 let edge = c.buffer.lazy_cache.as_deref().and_then(|lc| {
                     let view = lc.chain_rules.view_at(set_idx)?;
@@ -7532,11 +7783,17 @@ fn trie_search_with_lazy<'a>(
                     continue;
                 }
                 memo.check_backtrack(c, bt_buf.get(..raw_bt_len).unwrap_or_default())
+            } else if CAP < MAX_CONTEXT_LENGTH {
+                memo.overflow = true;
+                return false;
             } else if raw_bt_len <= MAX_CONTEXT_LENGTH {
                 check_trie_lazy_long_bt(c, memo, set_idx, t_rule as usize, raw_bt_len)
             } else {
                 None
             };
+            if memo.overflow {
+                return false;
+            }
             if let Some(bt_start) = bt_start_opt {
                 memo.matched_rule = t_rule;
                 memo.matched_in_count = in_step.wrapping_add(1);
@@ -7559,6 +7816,9 @@ fn trie_search_with_lazy<'a>(
             if trie_search_with_lazy(c, set_idx, memo, child, in_step.wrapping_add(1), 0, 0) {
                 return true;
             }
+            if memo.overflow {
+                return false;
+            }
         } else {
             let Some((child, _)) = la_edge.take() else {
                 continue;
@@ -7573,6 +7833,9 @@ fn trie_search_with_lazy<'a>(
                 next_la_pos,
             ) {
                 return true;
+            }
+            if memo.overflow {
+                return false;
             }
         }
     }
@@ -7615,45 +7878,17 @@ fn ruleset_digest_matches(
     }
 }
 
-struct MatchedChainTrie {
-    positions: MatchPositions,
-    matched_in_count: usize,
-    in_end: usize,
-    matched_bt_start: usize,
-    matched_end: usize,
-    matched_rule: u32,
-}
-
+#[cold]
 #[inline(never)]
-fn try_chain_trie_plan<'p, 'a>(
+fn try_chain_trie_plan_large<'p, 'a>(
     c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
     view: CompiledSetView<'p>,
     m: RuleMatch<'a>,
-    first_cp: u32,
     root: u32,
-) -> Option<MatchedChainTrie> {
-    if !ruleset_digest_matches(
-        c,
-        m,
-        first_cp,
-        view.set.ruleset_digest_in,
-        view.set.ruleset_digest_la,
-    ) {
-        return None;
-    }
-    let mut memo = TrieSearchMemo::new(c, m);
+) -> bool {
+    let mut memo = TrieSearchMemo::<MAX_CONTEXT_LENGTH>::new(c, m);
     if !trie_search_with_plan(c, view, &mut memo, root, 0, 0, 0) {
-        return None;
-    }
-    let mut positions = MatchPositions::new();
-    for (i, &pos) in memo
-        .in_pos
-        .get(..memo.matched_in_count)
-        .unwrap_or_default()
-        .iter()
-        .enumerate()
-    {
-        positions.set(i, pos);
+        return false;
     }
     let in_end = memo
         .in_pos
@@ -7661,42 +7896,79 @@ fn try_chain_trie_plan<'p, 'a>(
         .copied()
         .unwrap_or(0)
         .wrapping_add(1);
-    Some(MatchedChainTrie {
-        positions,
-        matched_in_count: memo.matched_in_count,
+    c.buffer
+        .unsafe_to_break_from_outbuffer(memo.matched_bt_start, memo.matched_end);
+    let recs = view
+        .rules
+        .get(memo.matched_rule as usize)
+        .map_or(&[][..], |r| view.rule_lookups_words(r));
+    apply_lookup_from_slice(
+        c,
+        memo.matched_in_count,
+        LookupSource::CompiledPlan(recs),
         in_end,
-        matched_bt_start: memo.matched_bt_start,
-        matched_end: memo.matched_end,
-        matched_rule: memo.matched_rule,
-    })
+        &mut memo.in_pos,
+    );
+    true
 }
 
 #[inline(never)]
-fn try_chain_trie_lazy<'a>(
-    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
-    set_idx: usize,
+fn try_chain_trie_plan_apply<'p, 'a>(
+    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
+    view: CompiledSetView<'p>,
     m: RuleMatch<'a>,
     first_cp: u32,
     root: u32,
-    digest_in: u64,
-    digest_la: u64,
-) -> Option<(MatchedChainTrie, usize)> {
-    if !ruleset_digest_matches(c, m, first_cp, digest_in, digest_la) {
-        return None;
+) -> bool {
+    if !ruleset_digest_matches(
+        c,
+        m,
+        first_cp,
+        view.set.ruleset_digest_in,
+        view.set.ruleset_digest_la,
+    ) {
+        return false;
     }
-    let mut memo = TrieSearchMemo::new(c, m);
-    if !trie_search_with_lazy(c, set_idx, &mut memo, root, 0, 0, 0) {
-        return None;
+    let mut memo = TrieSearchMemo::<TRIE_INLINE_CAP>::new(c, m);
+    if !trie_search_with_plan(c, view, &mut memo, root, 0, 0, 0) {
+        if memo.overflow {
+            return try_chain_trie_plan_large(c, view, m, root);
+        }
+        return false;
     }
-    let mut positions = MatchPositions::new();
-    for (i, &pos) in memo
+    let in_end = memo
         .in_pos
-        .get(..memo.matched_in_count)
-        .unwrap_or_default()
-        .iter()
-        .enumerate()
-    {
-        positions.set(i, pos);
+        .get(memo.matched_in_count.wrapping_sub(1))
+        .copied()
+        .unwrap_or(0)
+        .wrapping_add(1);
+    c.buffer
+        .unsafe_to_break_from_outbuffer(memo.matched_bt_start, memo.matched_end);
+    let recs = view
+        .rules
+        .get(memo.matched_rule as usize)
+        .map_or(&[][..], |r| view.rule_lookups_words(r));
+    apply_lookup_from_slice(
+        c,
+        memo.matched_in_count,
+        LookupSource::CompiledPlan(recs),
+        in_end,
+        &mut memo.in_pos,
+    );
+    true
+}
+
+#[cold]
+#[inline(never)]
+fn try_chain_trie_lazy_large<'a>(
+    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+    set_idx: usize,
+    m: RuleMatch<'a>,
+    root: u32,
+) -> bool {
+    let mut memo = TrieSearchMemo::<MAX_CONTEXT_LENGTH>::new(c, m);
+    if !trie_search_with_lazy(c, set_idx, &mut memo, root, 0, 0, 0) {
+        return false;
     }
     let in_end = memo
         .in_pos
@@ -7711,33 +7983,67 @@ fn try_chain_trie_lazy<'a>(
         .and_then(|lc| lc.chain_rules.view_at(set_idx))
         .and_then(|v| v.rules.get(memo.matched_rule as usize))
         .map_or(0, |r| usize::from(r.lookups_len));
-    Some((
-        MatchedChainTrie {
-            positions,
-            matched_in_count: memo.matched_in_count,
-            in_end,
-            matched_bt_start: memo.matched_bt_start,
-            matched_end: memo.matched_end,
-            matched_rule: memo.matched_rule,
+    c.buffer
+        .unsafe_to_break_from_outbuffer(memo.matched_bt_start, memo.matched_end);
+    apply_lookup_from_slice(
+        c,
+        memo.matched_in_count,
+        LookupSource::CompiledLazy {
+            set_idx,
+            rule_idx: memo.matched_rule as usize,
+            len: rec_len,
         },
-        rec_len,
-    ))
+        in_end,
+        &mut memo.in_pos,
+    );
+    true
 }
 
 #[inline(never)]
-fn finish_matched_trie(
-    c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
-    mut matched: MatchedChainTrie,
-    records: LookupSource<'_>,
+fn try_chain_trie_lazy_apply<'a>(
+    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+    set_idx: usize,
+    m: RuleMatch<'a>,
+    first_cp: u32,
+    root: u32,
+    digest_in: u64,
+    digest_la: u64,
 ) -> bool {
+    if !ruleset_digest_matches(c, m, first_cp, digest_in, digest_la) {
+        return false;
+    }
+    let mut memo = TrieSearchMemo::<TRIE_INLINE_CAP>::new(c, m);
+    if !trie_search_with_lazy(c, set_idx, &mut memo, root, 0, 0, 0) {
+        if memo.overflow {
+            return try_chain_trie_lazy_large(c, set_idx, m, root);
+        }
+        return false;
+    }
+    let in_end = memo
+        .in_pos
+        .get(memo.matched_in_count.wrapping_sub(1))
+        .copied()
+        .unwrap_or(0)
+        .wrapping_add(1);
+    let rec_len = c
+        .buffer
+        .lazy_cache
+        .as_deref()
+        .and_then(|lc| lc.chain_rules.view_at(set_idx))
+        .and_then(|v| v.rules.get(memo.matched_rule as usize))
+        .map_or(0, |r| usize::from(r.lookups_len));
     c.buffer
-        .unsafe_to_break_from_outbuffer(matched.matched_bt_start, matched.matched_end);
-    apply_lookup_from(
+        .unsafe_to_break_from_outbuffer(memo.matched_bt_start, memo.matched_end);
+    apply_lookup_from_slice(
         c,
-        matched.matched_in_count,
-        records,
-        matched.in_end,
-        &mut matched.positions,
+        memo.matched_in_count,
+        LookupSource::CompiledLazy {
+            set_idx,
+            rule_idx: memo.matched_rule as usize,
+            len: rec_len,
+        },
+        in_end,
+        &mut memo.in_pos,
     );
     true
 }
@@ -7764,14 +8070,7 @@ fn chain_rule_set_apply<'p, 'a, const TRACK_UNSAFE: bool>(
             && let Some((first, _, _, _)) = fast_path_glyphs(c)
         {
             if let Some(first_cp) = first {
-                if let Some(matched) = try_chain_trie_plan(c, view, m, first_cp, root) {
-                    let recs = view
-                        .rules
-                        .get(matched.matched_rule as usize)
-                        .map_or(&[][..], |r| view.rule_lookups_words(r));
-                    return finish_matched_trie(c, matched, LookupSource::CompiledPlan(recs));
-                }
-                return false;
+                return try_chain_trie_plan_apply(c, view, m, first_cp, root);
             }
             return apply_compiled_chain_rules_plan::<TRACK_UNSAFE>(c, view, m);
         }
@@ -7942,29 +8241,18 @@ fn try_chain_lazy_set<'a, const TRACK_UNSAFE: bool>(
         && let Some((first, _, _, _)) = fast_path_glyphs(c)
         && let Some(first_cp) = first
     {
-        if let Some((matched, rec_len)) = try_chain_trie_lazy(c, si, m, first_cp, root, d_in, d_la)
-        {
-            let rule_idx = matched.matched_rule as usize;
-            return Some(finish_matched_trie(
-                c,
-                matched,
-                LookupSource::CompiledLazy {
-                    set_idx: si,
-                    rule_idx,
-                    len: rec_len,
-                },
-            ));
-        }
-        return Some(false);
+        return Some(try_chain_trie_lazy_apply(
+            c, si, m, first_cp, root, d_in, d_la,
+        ));
     }
     apply_compiled_chain_rules_lazy::<TRACK_UNSAFE>(c, si, m)
 }
 
 #[cold]
 #[inline(never)]
-fn check_trie_lazy_long_bt<'a>(
+fn check_trie_lazy_long_bt<'a, const CAP: usize>(
     c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
-    memo: &mut TrieSearchMemo<'a>,
+    memo: &mut TrieSearchMemo<'a, CAP>,
     set_idx: usize,
     rule_idx: usize,
     raw_bt_len: usize,
@@ -7997,6 +8285,35 @@ fn apply_flat_rule_slices<'a>(
     }
     let idx = c.buffer.idx;
     let mut end_index = idx;
+    if count <= 1 {
+        let match_end = idx.wrapping_add(1);
+        let matched = match match_lookahead_u16(c, la, m, match_end) {
+            Ok(e) => {
+                end_index = e;
+                true
+            }
+            Err(e) => {
+                end_index = e;
+                false
+            }
+        };
+        if !matched {
+            c.buffer.unsafe_to_concat(idx, end_index);
+            return false;
+        }
+        let start_index = match match_backtrack_u16(c, bt, m) {
+            Ok(s) => s,
+            Err(s) => {
+                c.buffer.unsafe_to_concat_from_outbuffer(s, end_index);
+                return false;
+            }
+        };
+        c.buffer
+            .unsafe_to_break_from_outbuffer(start_index, end_index);
+        let mut positions = [idx];
+        apply_lookup_from_slice(c, count, records, match_end, &mut positions);
+        return true;
+    }
     let mut positions = MatchPositions::new();
     let matched = match match_input_u16(c, count, inp, m, &mut positions) {
         Ok((match_end, _)) => match match_lookahead_u16(c, la, m, match_end) {

@@ -141,7 +141,7 @@ pub(crate) fn set_unicode_props_soa(soa: &mut SoaColumns, i: usize, scratch_flag
 
 /// Fast-path `normalize` for pure-ASCII runs under [`Shaper::Default`].
 #[inline]
-fn map_ascii_miss(
+pub(crate) fn map_ascii_miss(
     up: &mut u16,
     scratch_flags: &mut u32,
     invisible: u32,
@@ -166,6 +166,7 @@ fn map_ascii_miss(
     not_found
 }
 
+#[allow(dead_code)]
 pub(crate) fn normalize_ascii_default(buffer: &mut Buffer, font: &ShapeFont<'_, '_, '_, '_>) {
     let len = buffer.len;
     if len == 0 {

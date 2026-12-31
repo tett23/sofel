@@ -2826,6 +2826,15 @@ impl Buffer {
         self.have_separate_output = false;
     }
 
+    /// `clear_positions` flags without zeroing `pos`.
+    #[inline]
+    pub(crate) fn prepare_positions(&mut self) {
+        self.have_output = false;
+        self.have_positions = true;
+        self.out_len = 0;
+        self.have_separate_output = false;
+    }
+
     /// `clear_positions`.
     pub(crate) fn clear_positions(&mut self) {
         self.have_output = false;
