@@ -23,7 +23,8 @@ use sofel_read::cff::dict::{
 };
 use sofel_read::cff::plain;
 use sofel_read::cff::{
-    self, Charset, CharsetIndex, Encoding, FdSelect, FtBlend, Header, Index, Version, ft,
+    self, Charset, CharsetCursor, CharsetIndex, Encoding, FdSelect, FtBlend, Header, Index,
+    Version, ft,
 };
 use sofel_read::item_variation::ItemVariationStore;
 use sofel_read::{GlyphId, Tag};
@@ -854,6 +855,47 @@ impl<'a> Cff<'a> {
     #[inline]
     pub fn cid_with(&self, index: &CharsetIndex<'_>, glyph: GlyphId) -> Result<u32, CidError> {
         self.cid_by(Some(index), glyph)
+    }
+
+    /// [`Cff::cid_with`] using a mutable range cursor for `O(1)` sequential
+    /// lookups. `cursor` must come from this font's charset index.
+    #[inline]
+    pub fn cid_with_cursor(
+        &self,
+        cursor: &mut CharsetCursor<'_>,
+        glyph: GlyphId,
+    ) -> Result<u32, CidError> {
+        if !self.is_cid_keyed() {
+            return Err(CidError::NotCidKeyed);
+        }
+        if glyph.0 >= self.num_glyphs() {
+            return Err(CidError::InvalidGlyphIndex);
+        }
+        if self.charset.is_none() {
+            return Ok(0);
+        }
+        Ok(cursor.sid(glyph.0).map_or(0, u32::from))
+    }
+
+    /// [`Cff::cid_with`] using `hint` as a starting range index for
+    /// sequential or locally clustered queries.
+    #[inline]
+    pub fn cid_with_hint(
+        &self,
+        index: &CharsetIndex<'_>,
+        hint: &mut usize,
+        glyph: GlyphId,
+    ) -> Result<u32, CidError> {
+        if !self.is_cid_keyed() {
+            return Err(CidError::NotCidKeyed);
+        }
+        if glyph.0 >= self.num_glyphs() {
+            return Err(CidError::InvalidGlyphIndex);
+        }
+        if self.charset.is_none() {
+            return Ok(0);
+        }
+        Ok(index.sid_with_hint(glyph.0, hint).map_or(0, u32::from))
     }
 
     #[inline]
