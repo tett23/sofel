@@ -9,7 +9,7 @@
 //! (`hb_ot_tag_to_script`). Copyright © the HarfBuzz authors. Used under
 //! HarfBuzz's "Old MIT" license; see THIRD_PARTY_NOTICES.md.
 
-use sofel_read::base::{BaseCoord, BaseScript, MinMax};
+use sofel_read::base::{Base, BaseCoord, BaseScript, MinMax};
 use sofel_read::{GlyphId, Tag};
 
 use crate::baseline;
@@ -112,12 +112,8 @@ fn hanging_character(script: Tag) -> Option<u32> {
 /// The BaseScript of `script` on the axis of `direction`
 /// (`BaseScriptList::get_base_script`): its record, else `DFLT`'s;
 /// `None` for no record or a null BaseScript (HarfBuzz's `Null`).
-fn base_script<'a>(font: &Font<'a>, direction: Direction, script: Tag) -> Option<BaseScript<'a>> {
-    let axis = font
-        .base?
-        .axis(direction == Direction::Vertical)
-        .ok()
-        .flatten()?;
+fn base_script<'a>(base: Base<'a>, direction: Direction, script: Tag) -> Option<BaseScript<'a>> {
+    let axis = base.axis(direction == Direction::Vertical).ok().flatten()?;
     let list = axis.base_script_list().ok().flatten()?;
     let found = |t: Tag| list.find(t).filter(|_| t != NONE);
     let i = found(script).or_else(|| found(DFLT))?;
@@ -136,12 +132,9 @@ pub(crate) fn base_coord<'a>(
     direction: Direction,
     script: Tag,
 ) -> Option<BaseCoord<'a>> {
-    let axis = font
-        .base?
-        .axis(direction == Direction::Vertical)
-        .ok()
-        .flatten()?;
-    let values = base_script(font, direction, script)?
+    let base = font.base()?;
+    let axis = base.axis(direction == Direction::Vertical).ok().flatten()?;
+    let values = base_script(base, direction, script)?
         .base_values()
         .ok()
         .flatten()?;
@@ -335,7 +328,9 @@ impl HbScale {
         coord_value: &dyn Fn(BaseCoord<'_>) -> i32,
         font_extents: &dyn Fn(Direction) -> FontExtents,
     ) -> (FontExtents, bool) {
-        let Some(s) = base_script(font, direction, script)
+        let Some(s) = font
+            .base()
+            .and_then(|b| base_script(b, direction, script))
             .filter(|s| s.default_min_max_offset() != 0 || s.num_lang_sys() != 0)
         else {
             return (font_extents(direction), false);

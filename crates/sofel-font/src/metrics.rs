@@ -512,7 +512,6 @@ impl HbScale {
         // OS2V2Tail::has_data: sxHeight or sCapHeight is non-zero.
         let v2 =
             os2.filter(|o| o.sx_height().unwrap_or(0) != 0 || o.s_cap_height().unwrap_or(0) != 0);
-        let post = font.post;
         match tag {
             HorizontalAscender | HorizontalDescender | HorizontalLineGap | VerticalAscender
             | VerticalDescender | VerticalLineGap => self.common_with_var(font, tag, delta),
@@ -536,8 +535,8 @@ impl HbScale {
             SuperscriptEmYOffset => os2.map(|o| y(o.y_superscript_y_offset())),
             StrikeoutSize => os2.map(|o| y(o.y_strikeout_size())),
             StrikeoutOffset => os2.map(|o| y(o.y_strikeout_position())),
-            UnderlineSize => post.map(|p| y(p.underline_thickness())),
-            UnderlineOffset => post.map(|p| y(p.underline_position())),
+            UnderlineSize => font.post().map(|p| y(p.underline_thickness())),
+            UnderlineOffset => font.post().map(|p| y(p.underline_position())),
         }
     }
 
