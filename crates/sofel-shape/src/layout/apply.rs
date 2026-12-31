@@ -7451,14 +7451,18 @@ fn apply_marks(
     ret
 }
 
+const KNOWN_DONE: usize = usize::MAX;
+const KNOWN_FALLBACK: usize = usize::MAX.wrapping_sub(1);
+
 /// Applies a lookup of kept pairs to glyphs that stand side by side, from
-/// the current glyph to one that needs more than the cache. Whether a pair
-/// applied.
+/// the current glyph to one that needs more than the cache. Returns whether
+/// any pair applied and either `KNOWN_DONE`, `KNOWN_FALLBACK`, or the adjacent
+/// second glyph position `pos = idx + 1` where the cache missed.
 fn apply_known_pairs(
     c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
     index: usize,
     limit: u32,
-) -> bool {
+) -> (bool, usize) {
     let (word, bit) = (index >> 6, 1u64 << (index & 63));
     let lmask = c.lookup_mask;
     let b = &mut *c.buffer;
@@ -7470,8 +7474,15 @@ fn apply_known_pairs(
         || b.have_output
         || b.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES != 0
     {
-        return ret;
+        return (ret, KNOWN_FALLBACK);
     }
+    let Ok(lookup_u16) = u16::try_from(index) else {
+        return (ret, KNOWN_FALLBACK);
+    };
+    if lookup_u16 >> 15 != 0 {
+        return (ret, KNOWN_FALLBACK);
+    }
+    let lookup_prefix = (1u64 << 63) | (u64::from(lookup_u16) << 48);
     let (Some(lc), Some(cps), Some(clusters), Some(masks), Some(pos)) = (
         b.lazy_cache.as_deref(),
         b.soa.codepoints.get(..len),
@@ -7479,19 +7490,34 @@ fn apply_known_pairs(
         b.soa.masks.get_mut(..len),
         b.pos.v.get_mut(..len),
     ) else {
-        return ret;
+        return (ret, KNOWN_FALLBACK);
     };
     // The column holds the glyphs as they were, aligned at the end.
     let left = len.wrapping_sub(b.idx);
     if lc.column_word != word || b.clean_tail < left {
-        return ret;
+        return (ret, KNOWN_FALLBACK);
     }
     let col_len = lc.column_len.min(lc.column.len());
     let Some(ahead) = col_len.checked_sub(len) else {
-        return ret;
+        return (ret, KNOWN_FALLBACK);
     };
     let Some(column) = lc.column.get(ahead..col_len) else {
-        return ret;
+        return (ret, KNOWN_FALLBACK);
+    };
+    let avail = len
+        .min(column.len())
+        .min(cps.len())
+        .min(clusters.len())
+        .min(masks.len())
+        .min(pos.len());
+    let (Some(column), Some(cps), Some(clusters), Some(masks), Some(pos)) = (
+        column.get(..avail),
+        cps.get(..avail),
+        clusters.get(..avail),
+        masks.get_mut(..avail),
+        pos.get_mut(..avail),
+    ) else {
+        return (ret, KNOWN_FALLBACK);
     };
     const UNSAFE_PAIR_FLAGS: Mask = GlyphFlags::UNSAFE_TO_BREAK.0 | GlyphFlags::UNSAFE_TO_CONCAT.0;
     let mut j = b.idx;
@@ -7524,12 +7550,17 @@ fn apply_known_pairs(
         let (Some(&[first, second]), Some(p)) = (cps.get(j..=next), pos.get_mut(j)) else {
             break;
         };
-        let kept = pair_cache::key(index, first, second).and_then(|k| lc.pairs.get(k));
-        let Some(r) = kept
+        let key = if (first | second) >> 24 == 0 {
+            Some(lookup_prefix | (u64::from(first) << 24) | u64::from(second))
+        } else {
+            None
+        };
+        let kept = key
             .filter(|_| p.x_advance.unsigned_abs() < limit && p.x_offset.unsigned_abs() < limit)
-        else {
+            .and_then(|k| lc.pairs.get(k));
+        let Some(r) = kept else {
             b.idx = j;
-            return ret;
+            return (ret, next);
         };
         ret |= r.applied();
         if r.broke() {
@@ -7560,7 +7591,7 @@ fn apply_known_pairs(
         }
     }
     b.idx = j;
-    ret
+    (ret, KNOWN_DONE)
 }
 
 /// `apply_forward` of a lookup whose results the pair cache keeps.
@@ -7574,32 +7605,40 @@ fn apply_pairs(
     let plan = c.plan;
     let mut ret = false;
     loop {
-        if apply_known_pairs(c, index, LIMIT) {
-            ret = true;
-        }
-        if !c.buffer.successful
-            || c.buffer.idx >= c.buffer.len
-            || !advance_to_next_match(c, index, digest)
-        {
+        let (applied_known, stop) = apply_known_pairs(c, index, LIMIT);
+        ret |= applied_known;
+        if stop == KNOWN_DONE {
             break;
         }
-        let idx = c.buffer.idx;
+        let (idx, pos) = if stop == KNOWN_FALLBACK {
+            if !c.buffer.successful
+                || c.buffer.idx >= c.buffer.len
+                || !advance_to_next_match(c, index, digest)
+            {
+                break;
+            }
+            let idx = c.buffer.idx;
+            let Some(pos) = super::gpos::next_pair_pos::<false>(c, idx) else {
+                c.buffer.idx = idx.wrapping_add(1);
+                continue;
+            };
+            (idx, pos)
+        } else {
+            (stop.wrapping_sub(1), stop)
+        };
         let first = c.buffer.soa.codepoint_at(idx);
-        let Some(pos) = super::gpos::next_pair_pos::<false>(c, idx) else {
-            c.buffer.idx = idx.wrapping_add(1);
-            continue;
-        };
-        let key = pair_cache::key(index, first, c.buffer.soa.codepoint_at(pos));
-        let place = |b: &Buffer| {
-            b.pos
-                .v
-                .get(idx)
-                .map_or((0, 0), |p| (p.x_advance, p.x_offset))
-        };
-        let (before, x) = place(c.buffer);
-        let key = key.filter(|_| before.unsigned_abs() < LIMIT && x.unsigned_abs() < LIMIT);
-        let kept = key.and_then(|k| c.buffer.lazy_cache.as_deref()?.pairs.get(k));
-        if let Some(r) = kept {
+        let second = c.buffer.soa.codepoint_at(pos);
+        let (before, x) = c
+            .buffer
+            .pos
+            .v
+            .get(idx)
+            .map_or((0, 0), |p| (p.x_advance, p.x_offset));
+        let key = pair_cache::key(index, first, second)
+            .filter(|_| before.unsigned_abs() < LIMIT && x.unsigned_abs() < LIMIT);
+        if stop == KNOWN_FALLBACK
+            && let Some(r) = key.and_then(|k| c.buffer.lazy_cache.as_deref()?.pairs.get(k))
+        {
             if r.broke() {
                 if let Some(p) = c.buffer.pos.v.get_mut(idx) {
                     p.x_advance = before.wrapping_add(r.delta);
@@ -7626,7 +7665,12 @@ fn apply_pairs(
             c.buffer.idx = idx.wrapping_add(1);
         }
         ret |= applied;
-        let after = place(c.buffer);
+        let after = c
+            .buffer
+            .pos
+            .v
+            .get(idx)
+            .map_or((0, 0), |p| (p.x_advance, p.x_offset));
         let (delta, shift) = (after.0.saturating_sub(before), after.1.saturating_sub(x));
         let broke = c.buffer.broke;
         if let Some(key) = key
@@ -8063,10 +8107,14 @@ fn apply_present_inner<const TABLE: usize, const TRACK_UNSAFE: bool>(
             }
         }
         if let Some(pause) = stage.pause {
-            if pause(plan, font, c.buffer) {
+            c.buffer.soa.reordered = false;
+            let changed = pause(plan, font, c.buffer);
+            let reordered = c.buffer.soa.reordered;
+            c.buffer.soa.reordered = false;
+            if changed {
                 c.buffer.update_digest();
                 collect_present(plan, TABLE, c.buffer);
-            } else if let Some(lc) = c.buffer.lazy_cache.as_deref_mut() {
+            } else if reordered && let Some(lc) = c.buffer.lazy_cache.as_deref_mut() {
                 // The same glyphs, perhaps in another order.
                 lc.column_word = usize::MAX;
             }
@@ -9325,7 +9373,7 @@ mod class_cache_tests {
         let mut ctx = ApplyContext::new(GPOS, &plan, &sf, &mut buf);
         ctx.set_lookup_mask(0x80);
         let limit = u32::try_from(i32::MAX).map_err(|_| "limit")?;
-        let applied = apply_known_pairs(&mut ctx, 0, limit);
+        let (applied, _) = apply_known_pairs(&mut ctx, 0, limit);
         assert!(applied);
         assert!(buf.broke);
         assert!(!buf.successful);

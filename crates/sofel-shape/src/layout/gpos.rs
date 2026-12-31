@@ -40,7 +40,7 @@ fn cached_variation_delta(
     outer: u16,
     inner: u16,
 ) -> f32 {
-    if !c.font.instance.location().hb_nonzero() {
+    if !c.font.varied {
         return 0.0;
     }
     if let Some(lc) = c.buffer.lazy_cache.as_deref_mut() {
@@ -313,13 +313,13 @@ pub(crate) fn apply_lazy_pair_fast<const TRACK_UNSAFE: bool>(
             return Some(false);
         };
         let second = GlyphId(c.buffer.soa.codepoint_at(pos));
+        let pi = c
+            .buffer
+            .lazy_cache
+            .as_deref()
+            .and_then(|lc| lc.pair_indexes.get(pi_idx));
         if !digest_second.is_full() && !digest_second.may_have(second.0) {
-            let k1 = c
-                .buffer
-                .lazy_cache
-                .as_deref()
-                .and_then(|lc| lc.pair_indexes.get(pi_idx))
-                .map_or(0, |p| p.class1_indexed(glyph));
+            let k1 = pi.map_or(0, |p| p.class1_indexed(glyph));
             if k1 >= c1_count {
                 if TRACK_UNSAFE {
                     c.buffer.unsafe_to_concat(idx, pos.wrapping_add(1));
@@ -332,14 +332,9 @@ pub(crate) fn apply_lazy_pair_fast<const TRACK_UNSAFE: bool>(
             c.buffer.idx = pos;
             return Some(true);
         }
-        let (k1, k2) = c
-            .buffer
-            .lazy_cache
-            .as_deref()
-            .and_then(|lc| lc.pair_indexes.get(pi_idx))
-            .map_or((0, 0), |p| {
-                (p.class1_indexed(glyph), p.class2_indexed(second))
-            });
+        let (k1, k2) = pi.map_or((0, 0), |p| {
+            (p.class1_indexed(glyph), p.class2_indexed(second))
+        });
         if k1 >= c1_count || k2 >= c2_count {
             if TRACK_UNSAFE {
                 c.buffer.unsafe_to_concat(idx, pos.wrapping_add(1));
@@ -494,7 +489,7 @@ fn apply_pair_x_advance_dev<const TRACK_UNSAFE: bool>(
     dev_off: u16,
     base: &[u8],
 ) {
-    let use_x = c.font.scale.x_ppem != 0 || c.font.instance.location().hb_nonzero();
+    let use_x = c.font.scale.x_ppem != 0 || c.font.varied;
     let mut delta = c.font.em_scale_x(adv);
     let mut applied = adv != 0;
     if use_x
