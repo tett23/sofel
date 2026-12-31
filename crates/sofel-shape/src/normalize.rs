@@ -97,6 +97,15 @@ pub(crate) fn compute_unicode_props(
     u: u32,
     scratch_flags: &mut u32,
 ) -> (sofel_unicode::GeneralCategory, u16) {
+    if u >= 0x3040
+        && ((0x4E00..=0x9FFF).contains(&u)
+            || (0x3041..=0x3096).contains(&u)
+            || (0x30A1..=0x30FA).contains(&u)
+            || (0xAC00..=0xD7A3).contains(&u))
+    {
+        let gc = sofel_unicode::GeneralCategory::OtherLetter;
+        return (gc, u16::from(gc as u8));
+    }
     let gc = sofel_unicode::general_category(u);
     let mut props = u16::from(gc as u8);
     if u >= 0x80 {
@@ -524,50 +533,79 @@ fn normalize_with(
 
     // First round, decompose.
     let mut all_simple = true;
-    buffer.clear_output();
     let count = buffer.len;
-    buffer.idx = 0;
-    loop {
-        let mut end = buffer.idx.wrapping_add(1);
-        while end < count && !buffer.soa.is_unicode_mark_at(end) {
-            end = end.wrapping_add(1);
-        }
-        if end < count {
-            end = end.wrapping_sub(1);
-        }
-        if might_short_circuit {
-            // `get_nominal_glyphs`: as many as map from the start.
-            let mut done = 0usize;
-            let mut i = buffer.idx;
-            while i < end {
-                match nominal_glyph(font, buffer.soa.codepoint_at(i)) {
-                    Some(g) => buffer.soa.set_glyph_index_at(i, g),
+    if buffer.scratch_flags & scratch::HAS_CONTINUATIONS == 0 && might_short_circuit {
+        let mut done = 0usize;
+        if let (Some(cps), Some(colds)) = (
+            buffer.soa.codepoints.get(..count),
+            buffer.soa.cold.get_mut(..count),
+        ) {
+            for (&cp, cold) in cps.iter().zip(colds.iter_mut()) {
+                match nominal_glyph(font, cp) {
+                    Some(g) => cold.glyph_index = g,
                     None => break,
                 }
                 done = done.wrapping_add(1);
-                i = i.wrapping_add(1);
             }
-            if !buffer.next_glyphs(done) {
+        }
+        if done == count {
+            if buffer.scratch_flags & scratch::HAS_CGJ == 0 {
+                return;
+            }
+        } else {
+            buffer.clear_output();
+            buffer.out_len = done;
+            buffer.idx = done;
+            while buffer.idx < count && buffer.successful {
+                decompose_current_character(&c, buffer, might_short_circuit, &mut nominal_glyph);
+            }
+            buffer.sync();
+        }
+    } else {
+        buffer.clear_output();
+        buffer.idx = 0;
+        loop {
+            let mut end = buffer.idx.wrapping_add(1);
+            while end < count && !buffer.soa.is_unicode_mark_at(end) {
+                end = end.wrapping_add(1);
+            }
+            if end < count {
+                end = end.wrapping_sub(1);
+            }
+            if might_short_circuit {
+                // `get_nominal_glyphs`: as many as map from the start.
+                let mut done = 0usize;
+                let mut i = buffer.idx;
+                while i < end {
+                    match nominal_glyph(font, buffer.soa.codepoint_at(i)) {
+                        Some(g) => buffer.soa.set_glyph_index_at(i, g),
+                        None => break,
+                    }
+                    done = done.wrapping_add(1);
+                    i = i.wrapping_add(1);
+                }
+                if !buffer.next_glyphs(done) {
+                    break;
+                }
+            }
+            while buffer.idx < end && buffer.successful {
+                decompose_current_character(&c, buffer, might_short_circuit, &mut nominal_glyph);
+            }
+            if buffer.idx == count || !buffer.successful {
+                break;
+            }
+            all_simple = false;
+            let mut end = buffer.idx.wrapping_add(1);
+            while end < count && buffer.soa.is_unicode_mark_at(end) {
+                end = end.wrapping_add(1);
+            }
+            decompose_multi_char_cluster(&c, buffer, end, always_short_circuit, &mut nominal_glyph);
+            if !(buffer.idx < count && buffer.successful) {
                 break;
             }
         }
-        while buffer.idx < end && buffer.successful {
-            decompose_current_character(&c, buffer, might_short_circuit, &mut nominal_glyph);
-        }
-        if buffer.idx == count || !buffer.successful {
-            break;
-        }
-        all_simple = false;
-        let mut end = buffer.idx.wrapping_add(1);
-        while end < count && buffer.soa.is_unicode_mark_at(end) {
-            end = end.wrapping_add(1);
-        }
-        decompose_multi_char_cluster(&c, buffer, end, always_short_circuit, &mut nominal_glyph);
-        if !(buffer.idx < count && buffer.successful) {
-            break;
-        }
+        buffer.sync();
     }
-    buffer.sync();
 
     // Second round, reorder.
     if !all_simple {

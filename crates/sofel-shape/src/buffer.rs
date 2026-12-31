@@ -1811,6 +1811,7 @@ impl LazyLayoutCache {
         }
     }
 
+    #[inline]
     pub(crate) fn sync_tables(
         &mut self,
         layout_serial: u64,
@@ -2498,7 +2499,6 @@ impl Buffer {
         self.shaper_dirty = false;
         self.recycled_infos.clear();
         self.recycled_positions.clear();
-        self.context = [[0; CONTEXT_LENGTH]; 2];
         self.context_len = [0; 2];
         self.serial = 0;
         self.random_state = 1;

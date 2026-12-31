@@ -36,6 +36,34 @@ pub struct ResolvedProperties {
     pub language: Option<Language>,
 }
 
+#[inline(always)]
+fn guess_script_cp(cp: u32) -> Script {
+    const LATN: Script = Script::from_raw_tag(*b"Latn");
+    const HANI: Script = Script::from_raw_tag(*b"Hani");
+    const HIRA: Script = Script::from_raw_tag(*b"Hira");
+    const KANA: Script = Script::from_raw_tag(*b"Kana");
+    const HANG: Script = Script::from_raw_tag(*b"Hang");
+    if cp < 0x80 {
+        if (cp | 0x20).wrapping_sub(u32::from(b'a')) < 26 {
+            LATN
+        } else {
+            Script::COMMON
+        }
+    } else if cp < 0x3040 {
+        sofel_unicode::script(cp)
+    } else if (0x4E00..=0x9FFF).contains(&cp) {
+        HANI
+    } else if (0x3041..=0x3096).contains(&cp) {
+        HIRA
+    } else if (0x30A1..=0x30FA).contains(&cp) {
+        KANA
+    } else if (0xAC00..=0xD7A3).contains(&cp) {
+        HANG
+    } else {
+        sofel_unicode::script(cp)
+    }
+}
+
 impl SegmentProperties {
     /// Fills in what is missing as `hb_buffer_guess_segment_properties`
     /// does, without reading the process locale: the script from the
@@ -51,9 +79,14 @@ impl SegmentProperties {
         default_language: Option<Language>,
     ) -> ResolvedProperties {
         let script = self.script.or_else(|| {
-            buffer
-                .codepoints()
-                .map(sofel_unicode::script)
+            let cps = buffer
+                .buf
+                .soa
+                .codepoints
+                .get(..buffer.buf.len)
+                .unwrap_or_default();
+            cps.iter()
+                .map(|&cp| guess_script_cp(cp))
                 .find(|&s| s != Script::COMMON && s != Script::INHERITED && s != Script::UNKNOWN)
         });
         let direction = self
@@ -150,5 +183,38 @@ pub fn script_horizontal_direction(script: Option<Script>) -> Option<Direction> 
         }
         HUNG | ITAL | RUNR | TFNG => None,
         _ => Some(Direction::Ltr),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::guess_script_cp;
+    use sofel_unicode::{GeneralCategory, Script};
+
+    #[test]
+    fn adr0458_i2_fast_script_and_category_ranges_match_ucd() {
+        for cp in 0x00..=0x7Fu32 {
+            assert_eq!(guess_script_cp(cp), sofel_unicode::script(cp), "cp={cp:#x}");
+        }
+        for (range, expected_script) in [
+            (0x3041..=0x3096, Script::from_raw_tag(*b"Hira")),
+            (0x30A1..=0x30FA, Script::from_raw_tag(*b"Kana")),
+            (0x4E00..=0x9FFF, Script::from_raw_tag(*b"Hani")),
+            (0xAC00..=0xD7A3, Script::from_raw_tag(*b"Hang")),
+        ] {
+            for cp in range {
+                assert_eq!(
+                    sofel_unicode::script(cp),
+                    expected_script,
+                    "script cp={cp:#x}"
+                );
+                assert_eq!(
+                    sofel_unicode::general_category(cp),
+                    GeneralCategory::OtherLetter,
+                    "gc cp={cp:#x}"
+                );
+                assert!(!crate::unicode::is_default_ignorable(cp), "di cp={cp:#x}");
+            }
+        }
     }
 }
