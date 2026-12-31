@@ -1,6 +1,6 @@
 # ADR 0435: 縦書き非可変 `GlyphScratch` の迂回、世代タグ付き `SkipLinks`、および遅延部分表の多枠保持
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
