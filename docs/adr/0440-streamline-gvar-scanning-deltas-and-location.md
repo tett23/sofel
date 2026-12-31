@@ -1,6 +1,6 @@
 # ADR 0440: gvar タプル一括スキップ、Location インライン化、および item_delta 走査の高速化
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
