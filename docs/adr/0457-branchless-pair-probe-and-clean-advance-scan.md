@@ -1,6 +1,6 @@
 # ADR 0457: 分岐なし 2-way `PairCache` 探索と `clean == len` 時の `advance_to_next_match` 高速化
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
