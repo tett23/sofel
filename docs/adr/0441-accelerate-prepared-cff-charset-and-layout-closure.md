@@ -1,6 +1,6 @@
 # ADR 0441: Prepared 経路の CFF 文字集合探索、レイアウト閉包、および部分集合変換のオーバーヘッドを削減する
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
