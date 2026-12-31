@@ -2819,7 +2819,6 @@ fn collect_present(plan: &ShapePlan<'_>, table: usize, buffer: &mut Buffer) -> b
     let Some(lc) = buffer.lazy_cache.as_deref_mut() else {
         return false;
     };
-    lc.present.clear();
     let count = if table == GSUB {
         plan.layout.gsub.lookup_count()
     } else {
@@ -2833,13 +2832,20 @@ fn collect_present(plan: &ShapePlan<'_>, table: usize, buffer: &mut Buffer) -> b
         .and_then(|b| b.get(..words))
         .filter(|b| !b.is_empty())
     else {
+        lc.present.clear();
         return false;
     };
     let Some(g) = lc.glyph_lookups.get_mut(table) else {
+        lc.present.clear();
         return false;
     };
     g.activate(all);
-    lc.present.resize(words, 0);
+    if lc.present.len() == words {
+        lc.present.fill(0);
+    } else {
+        lc.present.clear();
+        lc.present.resize(words, 0);
+    }
     let cps = buffer.soa.codepoints.get(..len).unwrap_or_default();
     // One word of lookups: its column is read on the way.
     lc.column_word = if words == 1 { 0 } else { usize::MAX };
@@ -2880,8 +2886,24 @@ fn collect_present(plan: &ShapePlan<'_>, table: usize, buffer: &mut Buffer) -> b
         return true;
     }
     lc.column_len = 0;
-    for &cp in cps {
-        note_glyph(plan, lc, table, cp);
+    let mut from = 0usize;
+    let total = cps.len();
+    while from < total {
+        if let Some(g) = lc.glyph_lookups.get(table) {
+            while let Some(&cp) = cps.get(from) {
+                if !g.add_known_to(cp, &mut lc.present) {
+                    break;
+                }
+                from = from.wrapping_add(1);
+            }
+        }
+        if let Some(&cp) = cps.get(from) {
+            fill_glyph_lookups(plan, lc, table, cp);
+            if let Some(g) = lc.glyph_lookups.get(table) {
+                g.add_to(cp, &mut lc.present);
+            }
+            from = from.wrapping_add(1);
+        }
     }
     true
 }
@@ -2919,11 +2941,15 @@ fn load_column(table: usize, word: usize, buffer: &mut Buffer) {
 /// Adds the lookups that can start at `glyph` to `present`.
 #[inline(always)]
 fn note_glyph(plan: &ShapePlan<'_>, lc: &mut LazyLayoutCache, table: usize, glyph: u32) {
-    if lc.glyph_lookups.get(table).is_some_and(|g| !g.knows(glyph)) {
+    if !lc
+        .glyph_lookups
+        .get(table)
+        .is_some_and(|g| g.add_known_to(glyph, &mut lc.present))
+    {
         fill_glyph_lookups(plan, lc, table, glyph);
-    }
-    if let Some(g) = lc.glyph_lookups.get(table) {
-        g.add_to(glyph, &mut lc.present);
+        if let Some(g) = lc.glyph_lookups.get(table) {
+            g.add_to(glyph, &mut lc.present);
+        }
     }
 }
 

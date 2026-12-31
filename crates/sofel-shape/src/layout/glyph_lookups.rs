@@ -48,6 +48,7 @@ impl GlyphLookups {
 
     /// Makes the bits of `lookups` exact for glyphs filled from now on;
     /// drops what is known when that adds a lookup.
+    #[inline]
     pub(crate) fn activate(&mut self, lookups: &[u64]) {
         if self.words == 1
             && let ([a], [l]) = (self.active.as_slice(), lookups)
@@ -59,6 +60,12 @@ impl GlyphLookups {
         {
             return;
         }
+        self.activate_rebuild(lookups);
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn activate_rebuild(&mut self, lookups: &[u64]) {
         let mut active = core::mem::take(&mut self.active);
         if self.words != lookups.len() {
             active.clear();
@@ -208,6 +215,32 @@ impl GlyphLookups {
             }
             None => None,
         }
+    }
+
+    /// Adds the glyph's bits to `present` if known; returns `false` if unknown.
+    #[inline(always)]
+    pub(crate) fn add_known_to(&self, glyph: u32, present: &mut [u64]) -> bool {
+        let (page, slot) = split(glyph);
+        let p = usize::from(self.dir.get(page).copied().unwrap_or(0));
+        if self.known.get(p).is_none_or(|k| k & (1u32 << slot) == 0) {
+            return false;
+        }
+        let at = p
+            .wrapping_mul(PAGE)
+            .wrapping_add(slot)
+            .wrapping_mul(self.words);
+        match (
+            self.bits.get(at..at.wrapping_add(self.words)),
+            present.len() == self.words,
+        ) {
+            (Some(bits), true) => {
+                for (pr, b) in present.iter_mut().zip(bits) {
+                    *pr |= b;
+                }
+            }
+            _ => present.fill(u64::MAX),
+        }
+        true
     }
 
     /// Adds the glyph's bits to `present`.

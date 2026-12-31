@@ -334,7 +334,6 @@ fn into_glyph_buffer(mut buf: Box<Buffer>) -> GlyphBuffer {
     let len = buf.len;
     let mut infos = core::mem::take(&mut buf.recycled_infos);
     infos.clear();
-    infos.reserve(len);
     if let (Some(cps), Some(cls), Some(masks)) = (
         buf.soa.codepoints.get(..len),
         buf.soa.clusters.get(..len),
@@ -351,7 +350,6 @@ fn into_glyph_buffer(mut buf: Box<Buffer>) -> GlyphBuffer {
     let mut positions = core::mem::take(&mut buf.recycled_positions);
     positions.clear();
     if buf.have_positions {
-        positions.reserve(len);
         positions.extend(buf.pos.range(0, len).iter().map(|p| GlyphPosition {
             x_advance: p.x_advance,
             y_advance: p.y_advance,
@@ -362,7 +360,7 @@ fn into_glyph_buffer(mut buf: Box<Buffer>) -> GlyphBuffer {
         positions.resize(len, GlyphPosition::default());
     }
     let direction = buf.direction;
-    buf.clear();
+    buf.len = 0;
     GlyphBuffer {
         infos,
         positions,

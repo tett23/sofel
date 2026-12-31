@@ -146,6 +146,28 @@ impl Utf for Utf8 {
             if count == avail || units == text.len() {
                 return (units, count);
             }
+        } else if text.first().is_some_and(|&b| (0xE0..=0xEF).contains(&b)) {
+            let (chunks, _) = text.as_chunks::<3>();
+            for ((&[b0, b1, b2], cp), cl) in
+                chunks.iter().zip(dst_cp.iter_mut()).zip(dst_cl.iter_mut())
+            {
+                if !((0xE1..=0xEC).contains(&b0)
+                    || (0xEE..=0xEF).contains(&b0)
+                    || (b0 == 0xE0 && b1 >= 0xA0))
+                    || ((b1 & 0xC0) ^ 0x80) | ((b2 & 0xC0) ^ 0x80) != 0
+                {
+                    break;
+                }
+                *cp = ((u32::from(b0) & 0x0F) << 12)
+                    | ((u32::from(b1) & 0x3F) << 6)
+                    | (u32::from(b2) & 0x3F);
+                *cl = u32::try_from(base_cluster.wrapping_add(units)).unwrap_or(u32::MAX);
+                units = units.wrapping_add(3);
+                count = count.wrapping_add(1);
+            }
+            if count == avail || units == text.len() {
+                return (units, count);
+            }
         }
         let mut rem = text.get(units..).unwrap_or(&[]);
         if let (Some(tail_cp), Some(tail_cl)) = (dst_cp.get_mut(count..), dst_cl.get_mut(count..)) {
