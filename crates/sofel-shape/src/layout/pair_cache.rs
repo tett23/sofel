@@ -7,7 +7,7 @@ use alloc::vec::Vec;
 
 use super::slots::Slots;
 
-/// The most slots of the cache; a power of two.
+/// The most slots of a cache; a power of two.
 const SLOTS: usize = 8192;
 
 /// What a lookup does to a pair.
@@ -165,6 +165,16 @@ impl PairCache {
 
     pub(crate) fn put_mark(&mut self, key: u64, result: MarkResult) {
         self.marks.put(key, result, SLOTS);
+    }
+
+    #[inline(always)]
+    pub(crate) fn raw_slots(&self) -> &[(u64, PairResult)] {
+        self.slots.raw_slots()
+    }
+
+    #[inline(always)]
+    pub(crate) fn probe_slice(slots: &[(u64, PairResult)], key: u64) -> Option<PairResult> {
+        Slots::probe_slice(slots, key)
     }
 
     #[inline(always)]

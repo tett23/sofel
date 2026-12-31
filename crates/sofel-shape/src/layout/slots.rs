@@ -41,6 +41,27 @@ impl<T: Copy + Default> Slots<T> {
     }
 
     #[inline(always)]
+    pub(crate) fn raw_slots(&self) -> &[(u64, T)] {
+        &self.slots
+    }
+
+    #[inline(always)]
+    pub(crate) fn probe_slice(slots: &[(u64, T)], key: u64) -> Option<T> {
+        let len = slots.len();
+        if len < 2 {
+            return None;
+        }
+        let h = key.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 40;
+        let base = h as usize & len.wrapping_sub(1) & !1;
+        let Some(&[(k0, v0), (k1, v1)]) = slots.get(base..base.wrapping_add(2)) else {
+            return None;
+        };
+        let hit0 = k0 == key;
+        let hit1 = k1 == key;
+        (hit0 | hit1).then_some(if hit0 { v0 } else { v1 })
+    }
+
+    #[inline(always)]
     pub(crate) fn get(&self, key: u64) -> Option<T> {
         let at = self.at(key);
         let &(k, v) = self.slots.get(at)?;
@@ -113,6 +134,13 @@ mod tests {
         let twin = (5000..).find(|&k| s.at(k) == at).unwrap();
         s.put(twin, 7, 1024);
         assert_eq!((s.get(4999), s.get(twin)), (Some(4999 * 3), Some(7)));
+        assert_eq!(
+            (
+                Slots::probe_slice(s.raw_slots(), 4999),
+                Slots::probe_slice(s.raw_slots(), twin)
+            ),
+            (Some(4999 * 3), Some(7))
+        );
         s.clear();
         assert_eq!(s.slots.len(), FIRST_SLOTS);
         assert!((1..5000u64).all(|k| s.get(k).is_none()));
