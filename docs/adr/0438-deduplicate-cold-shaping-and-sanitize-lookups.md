@@ -1,6 +1,6 @@
 # ADR 0438: 表受理検証のカバレッジ参照メモ化および冷間シェーピングの直接適用拡張
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
