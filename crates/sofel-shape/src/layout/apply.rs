@@ -8683,6 +8683,61 @@ fn advance_to_next_match(
         } else {
             0
         };
+        if clean == len
+            && let (Some(col), Some(masks)) = (
+                lc.column.get(col_len.wrapping_sub(len)..col_len),
+                c.buffer.soa.masks.get(..len),
+            )
+        {
+            let mut j = idx;
+            if lprops == 0 {
+                while let Some(tail) = col.get(j..) {
+                    let Some(k) = position(tail, bit) else {
+                        j = len;
+                        break;
+                    };
+                    j = j.wrapping_add(k);
+                    if masks.get(j).copied().unwrap_or(0) & lmask != 0 {
+                        break;
+                    }
+                    j = j.wrapping_add(1);
+                }
+            } else {
+                let cps = c.buffer.soa.codepoints.get(..len).unwrap_or(&[]);
+                let gps = c.buffer.soa.glyph_props.get(..len).unwrap_or(&[]);
+                while let Some(tail) = col.get(j..) {
+                    let Some(k) = position(tail, bit) else {
+                        j = len;
+                        break;
+                    };
+                    j = j.wrapping_add(k);
+                    if masks.get(j).copied().unwrap_or(0) & lmask != 0 {
+                        let gp = gps.get(j).copied().unwrap_or(0);
+                        if u32::from(gp) & lprops & IGNORE_FLAGS == 0
+                            && (gp & gprops::MARK == 0
+                                || check_glyph_property_soa_ready(
+                                    c.plan,
+                                    lc,
+                                    cps.get(j).copied().unwrap_or(0),
+                                    gp,
+                                    lprops,
+                                ))
+                        {
+                            break;
+                        }
+                    }
+                    j = j.wrapping_add(1);
+                }
+            }
+            if !c.buffer.have_output {
+                c.buffer.idx = j;
+                return j < len;
+            }
+            if j > idx && !c.buffer.next_glyphs(j.wrapping_sub(idx)) {
+                return false;
+            }
+            return c.buffer.idx < c.buffer.len;
+        }
         let clean_start = len.wrapping_sub(clean);
         let clean_col = lc
             .column
@@ -8928,6 +8983,7 @@ fn apply_known_pairs(
         return (ret, KNOWN_FALLBACK);
     };
     const UNSAFE_PAIR_FLAGS: Mask = GlyphFlags::UNSAFE_TO_BREAK.0 | GlyphFlags::UNSAFE_TO_CONCAT.0;
+    let pair_slots = lc.pairs.raw_slots();
     let mut j = b.idx;
     while let Some(&starts) = column.get(j) {
         if starts & bit == 0 {
@@ -8965,7 +9021,7 @@ fn apply_known_pairs(
         };
         let kept = key
             .filter(|_| p.x_advance.unsigned_abs() < limit && p.x_offset.unsigned_abs() < limit)
-            .and_then(|k| lc.pairs.get(k));
+            .and_then(|k| pair_cache::PairCache::probe_slice(pair_slots, k));
         let Some(r) = kept else {
             b.idx = j;
             return (ret, next);

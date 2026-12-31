@@ -354,11 +354,12 @@ impl Candidates {
 /// The first entry of `column` with a bit of `bit`.
 #[inline(always)]
 pub(crate) fn position(column: &[u64], bit: u64) -> Option<usize> {
-    if column.first().is_some_and(|c| c & bit != 0) {
+    let (&first, rest) = column.split_first()?;
+    if first & bit != 0 {
         return Some(0);
     }
-    let (chunks, tail) = column.as_chunks::<4>();
-    let mut i = 0usize;
+    let (chunks, tail) = rest.as_chunks::<4>();
+    let mut i = 1usize;
     for &[c0, c1, c2, c3] in chunks {
         if (c0 | c1 | c2 | c3) & bit != 0 {
             if c0 & bit != 0 {
