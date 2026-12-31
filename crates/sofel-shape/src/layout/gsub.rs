@@ -9,8 +9,9 @@ use sofel_font::read::layout::GlyphArray;
 
 use super::apply::{
     ApplyContext, LAZY_PART_REV_BT, LAZY_PART_REV_LA, MAX_CONTEXT_LENGTH, MAX_NESTING_LEVEL,
-    MatchFn, MatchPositions, Skip, Which, apply_chain_context, apply_chain_context_cold,
-    apply_context, apply_context_cold, ligate_input, match_backtrack, match_input, match_lookahead,
+    MatchFn, MatchPositions, NeighborWindow, Skip, Which, apply_chain_context_cold_win,
+    apply_chain_context_win, apply_context_cold_win, apply_context_win, ligate_input,
+    match_backtrack_win, match_input, match_lookahead_win,
 };
 use super::map::MAX_VALUE;
 use crate::buffer::gprops;
@@ -23,27 +24,29 @@ pub(crate) fn apply<'p, 'a, const TRACK_UNSAFE: bool>(
     digest_second: Digest,
     context_id: Option<super::context_index::ContextSubtableId>,
 ) -> bool {
-    apply_with::<TRACK_UNSAFE, false>(c, s, digest_second, context_id, None)
+    apply_with::<TRACK_UNSAFE, false>(c, s, digest_second, context_id, None, None)
 }
 
-/// Applies a subtable with an optional pre-resolved primary coverage index.
-pub(crate) fn apply_covered<'p, 'a, const TRACK_UNSAFE: bool>(
+/// Applies a subtable with an optional pre-resolved primary coverage index and shared neighbor window.
+pub(crate) fn apply_covered_win<'p, 'a, const TRACK_UNSAFE: bool>(
     c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
     s: &SubstSubtable<'a>,
     digest_second: Digest,
     context_id: Option<super::context_index::ContextSubtableId>,
     cov_index: Option<u32>,
+    win: Option<&mut NeighborWindow>,
 ) -> bool {
-    apply_with::<TRACK_UNSAFE, false>(c, s, digest_second, context_id, cov_index)
+    apply_with::<TRACK_UNSAFE, false>(c, s, digest_second, context_id, cov_index, win)
 }
 
 /// Applies a subtable on the cold path when the current glyph is already
-/// known to be covered by the subtable's primary coverage.
-pub(crate) fn apply_cold<'p, 'a, const TRACK_UNSAFE: bool>(
+/// known to be covered by the subtable's primary coverage, with an optional neighbor window.
+pub(crate) fn apply_cold_win<'p, 'a, const TRACK_UNSAFE: bool>(
     c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
     s: &SubstSubtable<'a>,
+    win: Option<&mut NeighborWindow>,
 ) -> bool {
-    apply_with::<TRACK_UNSAFE, true>(c, s, Digest::full(), None, None)
+    apply_with::<TRACK_UNSAFE, true>(c, s, Digest::full(), None, None, win)
 }
 
 #[inline]
@@ -53,6 +56,7 @@ fn apply_with<'p, 'a, const TRACK_UNSAFE: bool, const FIRST_COVERED: bool>(
     digest_second: Digest,
     context_id: Option<super::context_index::ContextSubtableId>,
     cov_index: Option<u32>,
+    mut win: Option<&mut NeighborWindow>,
 ) -> bool {
     let glyph = c.buffer.soa.codepoint_at(c.buffer.idx);
     let g = GlyphId(glyph);
@@ -123,16 +127,16 @@ fn apply_with<'p, 'a, const TRACK_UNSAFE: bool, const FIRST_COVERED: bool>(
         }
         SubstSubtable::Context(ctx) => {
             if FIRST_COVERED || cov_index.is_some() {
-                apply_context_cold::<TRACK_UNSAFE>(c, ctx)
+                apply_context_cold_win::<TRACK_UNSAFE>(c, ctx, win)
             } else {
-                apply_context::<TRACK_UNSAFE>(c, ctx, digest_second, context_id)
+                apply_context_win::<TRACK_UNSAFE>(c, ctx, digest_second, context_id, win)
             }
         }
         SubstSubtable::ChainContext(ctx) => {
             if FIRST_COVERED || cov_index.is_some() {
-                apply_chain_context_cold::<TRACK_UNSAFE>(c, ctx)
+                apply_chain_context_cold_win::<TRACK_UNSAFE>(c, ctx, win)
             } else {
-                apply_chain_context::<TRACK_UNSAFE>(c, ctx, digest_second, context_id)
+                apply_chain_context_win::<TRACK_UNSAFE>(c, ctx, digest_second, context_id, win)
             }
         }
         SubstSubtable::ReverseChainSingle {
@@ -192,9 +196,16 @@ fn apply_with<'p, 'a, const TRACK_UNSAFE: bool, const FIRST_COVERED: bool>(
                 )
             };
             let idx = c.buffer.idx;
-            let back = match_backtrack(c, bt_len, bt_match);
+            let back = match_backtrack_win::<TRACK_UNSAFE>(c, bt_len, bt_match, win.as_deref_mut());
             let (start, end, ok) = match back {
-                Ok(start) => match match_lookahead(c, la_len, la_match, idx.wrapping_add(1)) {
+                Ok(start) => match match_lookahead_win::<TRACK_UNSAFE>(
+                    c,
+                    la_len,
+                    la_match,
+                    idx.wrapping_add(1),
+                    win,
+                    Some(0),
+                ) {
                     Ok(end) => (start, end, true),
                     Err(end) => (start, end, false),
                 },

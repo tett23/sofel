@@ -386,23 +386,36 @@ fn kept_soa(
     true
 }
 
+/// `may_skip` of a glyph the lookup flags keep, from raw flags.
+#[inline(always)]
+fn may_skip_kept_flags(
+    ignore_zwnj: bool,
+    ignore_zwj: bool,
+    ignore_hidden: bool,
+    soa: &SoaColumns,
+    at: usize,
+) -> Skip {
+    let up = soa.unicode_props.get(at).copied().unwrap_or(0);
+    if up & uprops::IGNORABLE != 0 {
+        let gp = soa.glyph_props.get(at).copied().unwrap_or(0);
+        if gp & gprops::SUBSTITUTED == 0 {
+            let is_format = (up & uprops::GEN_CAT) == u16::from(GeneralCategory::Format as u8);
+            let zwnj_ok = ignore_zwnj || !(up & uprops::CF_ZWNJ != 0 && is_format);
+            let zwj_ok = ignore_zwj || !(up & uprops::CF_ZWJ != 0 && is_format);
+            let hidden_ok = ignore_hidden || (up & uprops::HIDDEN == 0);
+            if zwnj_ok && zwj_ok && hidden_ok {
+                return Skip::Maybe;
+            }
+        }
+    }
+    Skip::No
+}
+
 /// `may_skip` of a glyph the lookup flags keep.
 #[inline(always)]
 fn may_skip_kept(has_default_ignorables: bool, it: &Iter<'_>, soa: &SoaColumns, at: usize) -> Skip {
     if has_default_ignorables {
-        let up = soa.unicode_props.get(at).copied().unwrap_or(0);
-        if up & uprops::IGNORABLE != 0 {
-            let gp = soa.glyph_props.get(at).copied().unwrap_or(0);
-            if gp & gprops::SUBSTITUTED == 0 {
-                let is_format = (up & uprops::GEN_CAT) == u16::from(GeneralCategory::Format as u8);
-                let zwnj_ok = it.ignore_zwnj || !(up & uprops::CF_ZWNJ != 0 && is_format);
-                let zwj_ok = it.ignore_zwj || !(up & uprops::CF_ZWJ != 0 && is_format);
-                let hidden_ok = it.ignore_hidden || (up & uprops::HIDDEN == 0);
-                if zwnj_ok && zwj_ok && hidden_ok {
-                    return Skip::Maybe;
-                }
-            }
-        }
+        return may_skip_kept_flags(it.ignore_zwnj, it.ignore_zwj, it.ignore_hidden, soa, at);
     }
     Skip::No
 }
@@ -2397,6 +2410,8 @@ fn apply_units<'a>(
     } else {
         (0, masks_and)
     };
+    let mut win_slot: Option<NeighborWindow> = None;
+    let may_share = list.contextual && list.len > 1;
     let mut first = 0u32;
     loop {
         while bits == 0 {
@@ -2425,7 +2440,21 @@ fn apply_units<'a>(
         else {
             return false;
         };
-        if apply_one_unit(c, index, subs, glyph, bytes, unit) {
+        let win = if may_share
+            && (win_slot.is_some() || bits != 0 || words != 0)
+            && matches!(
+                unit.kind,
+                UnitKind::WholeContext
+                    | UnitKind::ChainCoverages { .. }
+                    | UnitKind::Rule(_)
+                    | UnitKind::ChainRule(_)
+                    | UnitKind::ChainRulePacked { .. }
+            ) {
+            Some(win_slot.get_or_insert_with(NeighborWindow::new))
+        } else {
+            None
+        };
+        if apply_one_unit(c, index, subs, glyph, bytes, unit, win) {
             return true;
         }
     }
@@ -2439,6 +2468,7 @@ fn apply_one_unit<'a>(
     glyph: u32,
     bytes: &'a [u8],
     unit: rules::Unit,
+    win: Option<&mut NeighborWindow>,
 ) -> bool {
     c.subtable_index = Some(usize::from(unit.subtable));
     let rule = rules::rule_bytes(bytes, unit).unwrap_or_default();
@@ -2447,23 +2477,46 @@ fn apply_one_unit<'a>(
             c.replace_glyph(unit.value);
             true
         }
-        UnitKind::Whole | UnitKind::WholeContext => apply_lazy_subtables::<false>(
+        UnitKind::Whole | UnitKind::WholeContext => apply_lazy_subtables_with_win::<false>(
             c,
             index,
             subs.0,
             subs.1,
             glyph,
             Some(usize::from(unit.subtable)),
+            win,
+        ),
+        UnitKind::ChainCoverages {
+            bt_len,
+            in_len,
+            la_len,
+            anchor_kind,
+            anchor_depth,
+        } => apply_chain_coverages_unit(
+            c,
+            index,
+            subs,
+            glyph,
+            usize::from(unit.subtable),
+            usize::from(bt_len),
+            usize::from(in_len),
+            usize::from(la_len),
+            anchor_kind,
+            usize::from(anchor_depth),
+            unit.value,
+            bytes,
+            win,
         ),
         UnitKind::Ligature(width) => gsub_view::Ligature::new(rule, width.into())
             .is_ok_and(|l| super::gsub::apply_ligature::<false>(c, &l)),
         UnitKind::Rule(width) => {
             let m = rule_match(c, subs.0, u32::from(unit.subtable));
-            Rule::new(rule, width.into()).is_ok_and(|r| rule_apply(c, &r, m))
+            Rule::new(rule, width.into()).is_ok_and(|r| rule_apply_win::<false>(c, &r, m, win))
         }
         UnitKind::ChainRule(width) => {
             let m = rule_match(c, subs.0, u32::from(unit.subtable));
-            ChainRule::new(rule, width.into()).is_ok_and(|r| chain_rule_apply(c, &r, m))
+            ChainRule::new(rule, width.into())
+                .is_ok_and(|r| chain_rule_apply_win::<false>(c, &r, m, win))
         }
         UnitKind::ChainRulePacked {
             width,
@@ -2481,9 +2534,122 @@ fn apply_one_unit<'a>(
                 usize::from(la),
                 usize::from(rec),
             )
-            .is_some_and(|r| chain_rule_apply(c, &r, m))
+            .is_some_and(|r| chain_rule_apply_win::<false>(c, &r, m, win))
         }
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline]
+fn apply_chain_coverages_unit<'a>(
+    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+    index: usize,
+    subs: (usize, usize),
+    glyph: u32,
+    subtable: usize,
+    bt_len: usize,
+    in_len: usize,
+    la_len: usize,
+    anchor_kind: u8,
+    anchor_depth: usize,
+    anchor_glyph: u32,
+    bytes: &'a [u8],
+    mut win: Option<&mut NeighborWindow>,
+) -> bool {
+    if let Some(w) = win.as_deref_mut()
+        && !w.check_chain_prefilter(
+            c,
+            bt_len,
+            in_len,
+            la_len,
+            anchor_kind,
+            anchor_depth,
+            anchor_glyph,
+        )
+    {
+        return false;
+    }
+    let Some((id, recs_off, recs_len, digest_second, ctx_anchor_part, ctx_anchor_idx)) =
+        c.buffer.lazy_cache.as_deref().and_then(|lc| {
+            let sc = lc.subtables.get(subs.0.wrapping_add(subtable))?;
+            let id = sc.context_id?;
+            if sc.context_records_len == 0 && sc.context_records_off == 0 {
+                return None;
+            }
+            let (_, _, _, part, idx) = lc.context_chained_with_anchor(id)?;
+            Some((
+                id,
+                sc.context_records_off,
+                sc.context_records_len,
+                sc.digest_second,
+                part,
+                idx,
+            ))
+        })
+    else {
+        return apply_lazy_subtables_with_win::<false>(
+            c,
+            index,
+            subs.0,
+            subs.1,
+            glyph,
+            Some(subtable),
+            win,
+        );
+    };
+    if !digest_second.is_full()
+        && (in_len >= 2 || (in_len == 1 && la_len >= 1))
+        && !digest_second.may_intersect(&c.buffer.digest)
+    {
+        return false;
+    }
+    if anchor_kind == super::context_index::ANCHOR_NONE
+        && ctx_anchor_part != super::context_index::ANCHOR_NONE
+        && let Some(w) = win.as_deref_mut()
+        && !w.check_chain_id_anchor(
+            c,
+            id,
+            bt_len,
+            in_len,
+            la_len,
+            ctx_anchor_part,
+            usize::from(ctx_anchor_idx),
+        )
+    {
+        return false;
+    }
+    let Some(lookups) = lookup_records_slice(Some(bytes), recs_off, recs_len) else {
+        return false;
+    };
+    chain_context_apply_lookup_win::<false>(
+        c,
+        (
+            bt_len,
+            MatchFn::LazyCoverage {
+                id,
+                part: LAZY_PART_CHAIN_BT,
+                offset: 0,
+            },
+        ),
+        (
+            in_len,
+            MatchFn::LazyCoverage {
+                id,
+                part: LAZY_PART_CHAIN_IN,
+                offset: 1,
+            },
+        ),
+        (
+            la_len,
+            MatchFn::LazyCoverage {
+                id,
+                part: LAZY_PART_CHAIN_LA,
+                offset: 0,
+            },
+        ),
+        lookups,
+        win,
+    )
 }
 
 /// How the rules of a subtable name glyphs. The last answer is kept: a run
@@ -2857,6 +3023,8 @@ enum LazySubHit {
         bt_len: usize,
         in_len: usize,
         la_len: usize,
+        anchor_part: u8,
+        anchor_idx: u8,
         records_off: u32,
         records_len: u32,
     },
@@ -2919,7 +3087,8 @@ fn next_lazy_sub_hit<const TRACK_UNSAFE: bool>(
         if let Some(id) = sc.context_id {
             if sc.effective_type == chain_type
                 && (sc.context_records_len != 0 || sc.context_records_off != 0)
-                && let Some((bt_slots, in_slots, la_slots)) = lc.context_chained(id)
+                && let Some((bt_slots, in_slots, la_slots, anchor_part, anchor_idx)) =
+                    lc.context_chained_with_anchor(id)
             {
                 let Some(&first) = in_slots.first() else {
                     continue;
@@ -2942,6 +3111,8 @@ fn next_lazy_sub_hit<const TRACK_UNSAFE: bool>(
                     bt_len: bt_slots.len(),
                     in_len,
                     la_len,
+                    anchor_part,
+                    anchor_idx,
                     records_off: sc.context_records_off,
                     records_len: sc.context_records_len,
                 });
@@ -3097,6 +3268,19 @@ fn apply_lazy_subtables<'p, 'a, const TRACK_UNSAFE: bool>(
     cur_cp: u32,
     only: Option<usize>,
 ) -> bool {
+    apply_lazy_subtables_with_win::<TRACK_UNSAFE>(c, index, sub_start, sub_len, cur_cp, only, None)
+}
+
+#[cfg_attr(debug_assertions, inline(never))]
+fn apply_lazy_subtables_with_win<'p, 'a, const TRACK_UNSAFE: bool>(
+    c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
+    index: usize,
+    sub_start: usize,
+    sub_len: usize,
+    cur_cp: u32,
+    only: Option<usize>,
+    mut caller_win: Option<&mut NeighborWindow>,
+) -> bool {
     let is_gsub = c.table == GSUB;
     let gsub_bytes = c.plan.layout.gsub.raw_bytes;
     let gpos_bytes = c.plan.layout.gpos.raw_bytes;
@@ -3113,6 +3297,9 @@ fn apply_lazy_subtables<'p, 'a, const TRACK_UNSAFE: bool>(
             .as_deref_mut()
             .and_then(|lc| candidates(c.plan, lc, table, index, (sub_start, sub_len), cur_cp))
     };
+    let mut local_win: Option<NeighborWindow> = None;
+    let multi_sub =
+        only.is_none() && list.map_or(sub_len.saturating_sub(from_pos), |(_, left)| left) > 1;
     while from_pos < sub_len {
         let mut cov_index: Option<u32> = None;
         let hit = {
@@ -3164,16 +3351,40 @@ fn apply_lazy_subtables<'p, 'a, const TRACK_UNSAFE: bool>(
                 bt_len,
                 in_len,
                 la_len,
+                anchor_part,
+                anchor_idx,
                 records_off,
                 records_len,
             } => {
                 from_pos = pos.wrapping_add(1);
                 c.subtable_index = Some(pos);
+                let has_more = list.map_or(from_pos < sub_len, |(_, left)| left > 0);
+                let mut win = if let Some(w) = caller_win.as_deref_mut() {
+                    Some(w)
+                } else if multi_sub && (local_win.is_some() || has_more) {
+                    Some(local_win.get_or_insert_with(NeighborWindow::new))
+                } else {
+                    None
+                };
+                if !TRACK_UNSAFE
+                    && let Some(w) = win.as_deref_mut()
+                    && !w.check_chain_id_anchor(
+                        c,
+                        id,
+                        bt_len,
+                        in_len,
+                        la_len,
+                        anchor_part,
+                        usize::from(anchor_idx),
+                    )
+                {
+                    continue;
+                }
                 let Some(lookups) = lookup_records_slice(raw_bytes, records_off, records_len)
                 else {
                     continue;
                 };
-                if chain_context_apply_lookup(
+                if chain_context_apply_lookup_win::<TRACK_UNSAFE>(
                     c,
                     (
                         bt_len,
@@ -3200,6 +3411,7 @@ fn apply_lazy_subtables<'p, 'a, const TRACK_UNSAFE: bool>(
                         },
                     ),
                     lookups,
+                    win,
                 ) {
                     return true;
                 }
@@ -3217,7 +3429,15 @@ fn apply_lazy_subtables<'p, 'a, const TRACK_UNSAFE: bool>(
                 else {
                     continue;
                 };
-                if context_apply_lookup(
+                let has_more = list.map_or(from_pos < sub_len, |(_, left)| left > 0);
+                let win = if let Some(w) = caller_win.as_deref_mut() {
+                    Some(w)
+                } else if multi_sub && (local_win.is_some() || has_more) {
+                    Some(local_win.get_or_insert_with(NeighborWindow::new))
+                } else {
+                    None
+                };
+                if context_apply_lookup_win::<TRACK_UNSAFE>(
                     c,
                     count,
                     MatchFn::LazyCoverage {
@@ -3226,6 +3446,7 @@ fn apply_lazy_subtables<'p, 'a, const TRACK_UNSAFE: bool>(
                         offset: 1,
                     },
                     lookups,
+                    win,
                 ) {
                     return true;
                 }
@@ -3250,6 +3471,29 @@ fn apply_lazy_subtables<'p, 'a, const TRACK_UNSAFE: bool>(
                     }
                     continue;
                 }
+                let is_ctx_other = if is_gsub {
+                    matches!(
+                        meta.effective_type,
+                        gsub_view::CONTEXT
+                            | gsub_view::CHAIN_CONTEXT
+                            | gsub_view::REVERSE_CHAIN_SINGLE
+                    )
+                } else {
+                    matches!(
+                        meta.effective_type,
+                        gpos_view::CONTEXT | gpos_view::CHAIN_CONTEXT
+                    )
+                };
+                let has_more = list.map_or(from_pos < sub_len, |(_, left)| left > 0);
+                let win = if !is_ctx_other {
+                    None
+                } else if let Some(w) = caller_win.as_deref_mut() {
+                    Some(w)
+                } else if multi_sub && (local_win.is_some() || has_more) {
+                    Some(local_win.get_or_insert_with(NeighborWindow::new))
+                } else {
+                    None
+                };
                 let applied = if is_gsub {
                     apply_lazy_other_gsub::<TRACK_UNSAFE>(
                         c,
@@ -3259,6 +3503,7 @@ fn apply_lazy_subtables<'p, 'a, const TRACK_UNSAFE: bool>(
                         raw_bytes,
                         &mut raw_lookup_cache,
                         cov_index,
+                        win,
                     )
                 } else {
                     apply_lazy_other_gpos::<TRACK_UNSAFE>(
@@ -3269,6 +3514,7 @@ fn apply_lazy_subtables<'p, 'a, const TRACK_UNSAFE: bool>(
                         raw_bytes,
                         &mut raw_lookup_cache,
                         cov_index,
+                        win,
                     )
                 };
                 if applied {
@@ -3281,6 +3527,7 @@ fn apply_lazy_subtables<'p, 'a, const TRACK_UNSAFE: bool>(
 }
 
 #[cfg_attr(debug_assertions, inline(never))]
+#[allow(clippy::too_many_arguments)]
 fn apply_lazy_other_gsub<'p, 'a, const TRACK_UNSAFE: bool>(
     c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
     index: usize,
@@ -3289,6 +3536,7 @@ fn apply_lazy_other_gsub<'p, 'a, const TRACK_UNSAFE: bool>(
     raw_bytes: Option<&'a [u8]>,
     raw_lookup_cache: &mut Option<Lookup<'a>>,
     cov_index: Option<u32>,
+    win: Option<&mut NeighborWindow>,
 ) -> bool {
     if cov_index.is_some()
         && meta.effective_type != gsub_view::CONTEXT
@@ -3296,12 +3544,13 @@ fn apply_lazy_other_gsub<'p, 'a, const TRACK_UNSAFE: bool>(
         && let Some(slice) = meta.raw_slice(raw_bytes)
         && let Ok(table) = gsub_view::parse(meta.effective_type, slice)
     {
-        return super::gsub::apply_covered::<TRACK_UNSAFE>(
+        return super::gsub::apply_covered_win::<TRACK_UNSAFE>(
             c,
             &table,
             meta.digest_second,
             meta.context_id,
             cov_index,
+            win,
         );
     }
     let parse_sub = |raw_cache: &mut Option<Lookup<'a>>| -> Option<SubstSubtable<'a>> {
@@ -3344,12 +3593,13 @@ fn apply_lazy_other_gsub<'p, 'a, const TRACK_UNSAFE: bool>(
             ..
         }) = pc.slots.as_ref().and_then(|slots| slots.get(slot_idx))
         {
-            super::gsub::apply_covered::<TRACK_UNSAFE>(
+            super::gsub::apply_covered_win::<TRACK_UNSAFE>(
                 c,
                 table,
                 meta.digest_second,
                 meta.context_id,
                 cov_index,
+                win,
             )
         } else {
             false
@@ -3357,12 +3607,13 @@ fn apply_lazy_other_gsub<'p, 'a, const TRACK_UNSAFE: bool>(
         c.parsed_cache = Some(pc);
         applied
     } else if let Some(table) = parse_sub(raw_lookup_cache) {
-        super::gsub::apply_covered::<TRACK_UNSAFE>(
+        super::gsub::apply_covered_win::<TRACK_UNSAFE>(
             c,
             &table,
             meta.digest_second,
             meta.context_id,
             cov_index,
+            win,
         )
     } else {
         false
@@ -3370,6 +3621,7 @@ fn apply_lazy_other_gsub<'p, 'a, const TRACK_UNSAFE: bool>(
 }
 
 #[cfg_attr(debug_assertions, inline(never))]
+#[allow(clippy::too_many_arguments)]
 fn apply_lazy_other_gpos<'p, 'a, const TRACK_UNSAFE: bool>(
     c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
     index: usize,
@@ -3378,6 +3630,7 @@ fn apply_lazy_other_gpos<'p, 'a, const TRACK_UNSAFE: bool>(
     raw_bytes: Option<&'a [u8]>,
     raw_lookup_cache: &mut Option<Lookup<'a>>,
     cov_index: Option<u32>,
+    win: Option<&mut NeighborWindow>,
 ) -> bool {
     if cov_index.is_some()
         && meta.effective_type != gpos_view::CONTEXT
@@ -3385,7 +3638,7 @@ fn apply_lazy_other_gpos<'p, 'a, const TRACK_UNSAFE: bool>(
         && let Some(slice) = meta.raw_slice(raw_bytes)
         && let Ok(table) = gpos_view::parse(meta.effective_type, slice)
     {
-        return super::gpos::apply_covered::<TRACK_UNSAFE>(
+        return super::gpos::apply_covered_win::<TRACK_UNSAFE>(
             c,
             &table,
             None,
@@ -3394,6 +3647,7 @@ fn apply_lazy_other_gpos<'p, 'a, const TRACK_UNSAFE: bool>(
             meta.digest_second,
             meta.context_id,
             cov_index,
+            win,
         );
     }
     let parse_sub = |raw_cache: &mut Option<Lookup<'a>>| -> Option<PosSubtable<'a>> {
@@ -3436,7 +3690,7 @@ fn apply_lazy_other_gpos<'p, 'a, const TRACK_UNSAFE: bool>(
             ..
         }) = pc.slots.as_ref().and_then(|slots| slots.get(slot_idx))
         {
-            super::gpos::apply_covered::<TRACK_UNSAFE>(
+            super::gpos::apply_covered_win::<TRACK_UNSAFE>(
                 c,
                 table,
                 None,
@@ -3445,6 +3699,7 @@ fn apply_lazy_other_gpos<'p, 'a, const TRACK_UNSAFE: bool>(
                 meta.digest_second,
                 meta.context_id,
                 cov_index,
+                win,
             )
         } else {
             false
@@ -3452,7 +3707,7 @@ fn apply_lazy_other_gpos<'p, 'a, const TRACK_UNSAFE: bool>(
         c.parsed_cache = Some(pc);
         applied
     } else if let Some(table) = parse_sub(raw_lookup_cache) {
-        super::gpos::apply_covered::<TRACK_UNSAFE>(
+        super::gpos::apply_covered_win::<TRACK_UNSAFE>(
             c,
             &table,
             None,
@@ -3461,6 +3716,7 @@ fn apply_lazy_other_gpos<'p, 'a, const TRACK_UNSAFE: bool>(
             meta.digest_second,
             meta.context_id,
             cov_index,
+            win,
         )
     } else {
         false
@@ -4977,6 +5233,1048 @@ pub(crate) fn match_lookahead<'p>(
     })
 }
 
+const NEIGHBOR_CAP: usize = 12;
+
+const NW_CTX_OK: u8 = 1 << 0;
+const NW_CTX_SKIP: u8 = 1 << 1;
+const NW_IN_OK: u8 = 1 << 2;
+const NW_IN_SKIP: u8 = 1 << 3;
+
+#[derive(Clone, Copy)]
+struct NeighborEntry {
+    pos: usize,
+    cp: u32,
+    flags: u8,
+}
+
+impl NeighborEntry {
+    const EMPTY: Self = Self {
+        pos: 0,
+        cp: 0,
+        flags: 0,
+    };
+}
+
+pub(crate) struct NeighborWindow {
+    back: [NeighborEntry; NEIGHBOR_CAP],
+    back_len: usize,
+    back_next_pos: usize,
+    back_exhausted: bool,
+    back_has_skip: bool,
+    back_init: bool,
+
+    fore: [NeighborEntry; NEIGHBOR_CAP],
+    fore_len: usize,
+    fore_next_pos: usize,
+    fore_syl_limit: usize,
+    fore_syl: u8,
+    fore_per_syl: bool,
+    fore_exhausted: bool,
+    fore_ctx_has_skip: bool,
+    fore_in_has_skip: bool,
+    fore_init: bool,
+}
+
+impl NeighborWindow {
+    #[inline]
+    fn new() -> Self {
+        Self {
+            back: [NeighborEntry::EMPTY; NEIGHBOR_CAP],
+            back_len: 0,
+            back_next_pos: 0,
+            back_exhausted: false,
+            back_has_skip: false,
+            back_init: false,
+
+            fore: [NeighborEntry::EMPTY; NEIGHBOR_CAP],
+            fore_len: 0,
+            fore_next_pos: 0,
+            fore_syl_limit: 0,
+            fore_syl: 0,
+            fore_per_syl: false,
+            fore_exhausted: false,
+            fore_ctx_has_skip: false,
+            fore_in_has_skip: false,
+            fore_init: false,
+        }
+    }
+
+    #[inline(always)]
+    fn init_back(&mut self, bl: usize) {
+        self.back_len = 0;
+        self.back_next_pos = bl;
+        self.back_exhausted = bl == 0;
+        self.back_has_skip = false;
+        self.back_init = true;
+    }
+
+    #[inline(always)]
+    fn init_fore(&mut self, idx: usize, len: usize, per_syl: bool, soa: &SoaColumns) {
+        let syl = soa.syllables.get(idx).copied().unwrap_or(0);
+        let syl_limit = if per_syl && syl != 0 {
+            let mut k = idx.wrapping_add(1);
+            let syls = soa.syllables.get(..len).unwrap_or_default();
+            while k < len && syls.get(k).copied() == Some(syl) {
+                k = k.wrapping_add(1);
+            }
+            k
+        } else {
+            len
+        };
+        self.fore_len = 0;
+        self.fore_next_pos = idx.wrapping_add(1);
+        self.fore_syl_limit = syl_limit;
+        self.fore_syl = syl;
+        self.fore_per_syl = per_syl;
+        self.fore_exhausted = self.fore_next_pos >= len;
+        self.fore_ctx_has_skip = false;
+        self.fore_in_has_skip = false;
+        self.fore_init = true;
+    }
+
+    #[inline]
+    fn ensure_back(&mut self, c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>, need: usize) {
+        let bl = c.buffer.backtrack_len();
+        if !self.back_init {
+            self.init_back(bl);
+        }
+        let target = need.min(NEIGHBOR_CAP);
+        if self.back_exhausted || self.back_len >= target {
+            return;
+        }
+        c.ensure_iter_context();
+        let has_di = c.buffer.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES != 0;
+        let lprops = c.iter_context.lookup_props;
+        let per_syl = c.iter_context.per_syllable;
+        let syl = c
+            .buffer
+            .soa
+            .syllables
+            .get(c.buffer.idx)
+            .copied()
+            .unwrap_or(0);
+        let ignore_zwnj = c.iter_context.ignore_zwnj;
+        let ignore_zwj = c.iter_context.ignore_zwj;
+        let ignore_hidden = c.iter_context.ignore_hidden;
+        let gdef = &c.plan.layout.gdef;
+        let out_soa = if c.buffer.have_separate_output {
+            &c.buffer.out_soa
+        } else {
+            &c.buffer.soa
+        };
+        let links = &mut c.buffer.skip_links;
+        let (mark_pages, _) =
+            split_lazy_for_match(c.buffer.lazy_cache.as_deref_mut(), gdef, lprops);
+        while self.back_len < target {
+            let next_prev = self.back_next_pos;
+            if next_prev == 0 {
+                self.back_exhausted = true;
+                break;
+            }
+            let Some(entry) = step_back_win_entry(
+                has_di,
+                lprops,
+                per_syl,
+                syl,
+                ignore_zwnj,
+                ignore_zwj,
+                ignore_hidden,
+                gdef,
+                mark_pages,
+                out_soa,
+                links,
+                next_prev.wrapping_sub(1),
+            ) else {
+                self.back_exhausted = true;
+                break;
+            };
+            let idx_w = self.back_len;
+            if let Some(slot) = self.back.get_mut(idx_w) {
+                *slot = entry;
+            }
+            self.back_len = idx_w.wrapping_add(1);
+            self.back_next_pos = entry.pos;
+            self.back_has_skip |= (entry.flags & NW_CTX_SKIP) != 0;
+        }
+    }
+
+    #[inline]
+    fn ensure_fore(&mut self, c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>, need: usize) {
+        let len = c.buffer.len;
+        let per_syl = c.table == GSUB && c.per_syllable;
+        if !self.fore_init {
+            self.init_fore(c.buffer.idx, len, per_syl, &c.buffer.soa);
+        }
+        let target = need.min(NEIGHBOR_CAP);
+        if self.fore_exhausted || self.fore_len >= target {
+            return;
+        }
+        c.ensure_iter_context();
+        let has_di = c.buffer.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES != 0;
+        let lprops = c.lookup_props;
+        let in_mask = c.lookup_mask;
+        let in_ignore_zwnj = c.table == GPOS;
+        let in_ignore_zwj = c.auto_zwj;
+        let in_ignore_hidden = c.table == GPOS;
+        let ctx_ignore_zwnj = c.iter_context.ignore_zwnj;
+        let ctx_ignore_zwj = c.iter_context.ignore_zwj;
+        let ctx_ignore_hidden = c.iter_context.ignore_hidden;
+        let gdef = &c.plan.layout.gdef;
+        let soa = &c.buffer.soa;
+        let links = &mut c.buffer.skip_links;
+        let (mark_pages, _) =
+            split_lazy_for_match(c.buffer.lazy_cache.as_deref_mut(), gdef, lprops);
+        while self.fore_len < target {
+            let next_from = self.fore_next_pos;
+            if next_from >= len {
+                self.fore_exhausted = true;
+                break;
+            }
+            let Some(entry) = step_fore_win_entry(
+                has_di,
+                lprops,
+                in_mask,
+                self.fore_per_syl,
+                self.fore_syl,
+                self.fore_syl_limit,
+                in_ignore_zwnj,
+                in_ignore_zwj,
+                in_ignore_hidden,
+                ctx_ignore_zwnj,
+                ctx_ignore_zwj,
+                ctx_ignore_hidden,
+                gdef,
+                mark_pages,
+                soa,
+                links,
+                next_from,
+                len,
+            ) else {
+                self.fore_exhausted = true;
+                break;
+            };
+            let idx_w = self.fore_len;
+            if let Some(slot) = self.fore.get_mut(idx_w) {
+                *slot = entry;
+            }
+            self.fore_len = idx_w.wrapping_add(1);
+            self.fore_next_pos = entry.pos.wrapping_add(1);
+            self.fore_ctx_has_skip |= (entry.flags & NW_CTX_SKIP) != 0;
+            self.fore_in_has_skip |= (entry.flags & NW_IN_SKIP) != 0;
+        }
+    }
+
+    #[inline(always)]
+    #[allow(clippy::too_many_arguments)]
+    fn check_chain_prefilter(
+        &mut self,
+        c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+        bt_len: usize,
+        in_len: usize,
+        la_len: usize,
+        anchor_kind: u8,
+        anchor_depth: usize,
+        anchor_glyph: u32,
+    ) -> bool {
+        if bt_len > 0 {
+            if !self.back_init {
+                self.init_back(c.buffer.backtrack_len());
+            }
+            if self.back_exhausted && bt_len > self.back_len {
+                return false;
+            }
+            if anchor_kind == super::context_index::ANCHOR_BT && anchor_depth < NEIGHBOR_CAP {
+                self.ensure_back(c, anchor_depth.wrapping_add(1));
+                if self.back_exhausted && bt_len > self.back_len {
+                    return false;
+                }
+                if !self.back_has_skip
+                    && let Some(&entry) = self.back.get(anchor_depth)
+                {
+                    return (entry.flags & NW_CTX_OK) != 0 && entry.cp == anchor_glyph;
+                }
+            }
+        }
+        let fore_need = in_len.saturating_sub(1).saturating_add(la_len);
+        if fore_need > 0 {
+            if !self.fore_init {
+                let per_syl = c.table == GSUB && c.per_syllable;
+                self.init_fore(c.buffer.idx, c.buffer.len, per_syl, &c.buffer.soa);
+            }
+            if self.fore_exhausted && fore_need > self.fore_len {
+                return false;
+            }
+            let first_lig_id = c.buffer.soa.lig_props_at(c.buffer.idx) >> 5;
+            if anchor_kind == super::context_index::ANCHOR_IN
+                && first_lig_id == 0
+                && anchor_depth < NEIGHBOR_CAP
+            {
+                self.ensure_fore(c, anchor_depth.wrapping_add(1));
+                if self.fore_exhausted && fore_need > self.fore_len {
+                    return false;
+                }
+                if !self.fore_in_has_skip
+                    && let Some(&entry) = self.fore.get(anchor_depth)
+                {
+                    return (entry.flags & NW_IN_OK) != 0 && entry.cp == anchor_glyph;
+                }
+            } else if anchor_kind == super::context_index::ANCHOR_LA
+                && (in_len == 1 || first_lig_id == 0)
+            {
+                let fore_at = in_len.saturating_sub(1).wrapping_add(anchor_depth);
+                if fore_at < NEIGHBOR_CAP {
+                    self.ensure_fore(c, fore_at.wrapping_add(1));
+                    if self.fore_exhausted && fore_need > self.fore_len {
+                        return false;
+                    }
+                    if !self.fore_ctx_has_skip
+                        && (in_len == 1 || !self.fore_in_has_skip)
+                        && let Some(&entry) = self.fore.get(fore_at)
+                    {
+                        return (entry.flags & NW_CTX_OK) != 0 && entry.cp == anchor_glyph;
+                    }
+                }
+            }
+        }
+        true
+    }
+
+    #[inline(always)]
+    #[allow(clippy::too_many_arguments)]
+    fn check_chain_id_anchor(
+        &mut self,
+        c: &mut ApplyContext<'_, '_, '_, '_, '_, '_, '_>,
+        id: ContextSubtableId,
+        bt_len: usize,
+        in_len: usize,
+        la_len: usize,
+        anchor_part: u8,
+        anchor_idx: usize,
+    ) -> bool {
+        if bt_len > 0 {
+            if !self.back_init {
+                self.init_back(c.buffer.backtrack_len());
+            }
+            if self.back_exhausted && bt_len > self.back_len {
+                return false;
+            }
+            if anchor_part == super::context_index::ANCHOR_BT && anchor_idx < NEIGHBOR_CAP {
+                self.ensure_back(c, anchor_idx.wrapping_add(1));
+                if self.back_exhausted && bt_len > self.back_len {
+                    return false;
+                }
+                if !self.back_has_skip
+                    && let Some(&entry) = self.back.get(anchor_idx)
+                {
+                    if (entry.flags & NW_CTX_OK) == 0 {
+                        return false;
+                    }
+                    let gsub_bytes = c.plan.layout.gsub.raw_bytes;
+                    let gpos_bytes = c.plan.layout.gpos.raw_bytes;
+                    if let Some(lc) = c.buffer.lazy_cache.as_deref()
+                        && let Some((bt_slots, _, _)) = lc.context_chained(id)
+                        && let Some(&slot) = bt_slots.get(anchor_idx)
+                    {
+                        return lc.context_covers(slot, GlyphId(entry.cp), gsub_bytes, gpos_bytes);
+                    }
+                }
+            }
+        }
+        let fore_need = in_len.saturating_sub(1).saturating_add(la_len);
+        if fore_need > 0 {
+            if !self.fore_init {
+                let per_syl = c.table == GSUB && c.per_syllable;
+                self.init_fore(c.buffer.idx, c.buffer.len, per_syl, &c.buffer.soa);
+            }
+            if self.fore_exhausted && fore_need > self.fore_len {
+                return false;
+            }
+            let first_lig_id = c.buffer.soa.lig_props_at(c.buffer.idx) >> 5;
+            if anchor_part == super::context_index::ANCHOR_IN
+                && first_lig_id == 0
+                && anchor_idx < NEIGHBOR_CAP
+            {
+                self.ensure_fore(c, anchor_idx.wrapping_add(1));
+                if self.fore_exhausted && fore_need > self.fore_len {
+                    return false;
+                }
+                if !self.fore_in_has_skip
+                    && let Some(&entry) = self.fore.get(anchor_idx)
+                {
+                    if (entry.flags & NW_IN_OK) == 0 {
+                        return false;
+                    }
+                    let gsub_bytes = c.plan.layout.gsub.raw_bytes;
+                    let gpos_bytes = c.plan.layout.gpos.raw_bytes;
+                    if let Some(lc) = c.buffer.lazy_cache.as_deref()
+                        && let Some((_, in_slots, _)) = lc.context_chained(id)
+                        && let Some(&slot) = in_slots.get(anchor_idx.wrapping_add(1))
+                    {
+                        return lc.context_covers(slot, GlyphId(entry.cp), gsub_bytes, gpos_bytes);
+                    }
+                }
+            } else if anchor_part == super::context_index::ANCHOR_LA
+                && (in_len == 1 || first_lig_id == 0)
+            {
+                let fore_at = in_len.saturating_sub(1).wrapping_add(anchor_idx);
+                if fore_at < NEIGHBOR_CAP {
+                    self.ensure_fore(c, fore_at.wrapping_add(1));
+                    if self.fore_exhausted && fore_need > self.fore_len {
+                        return false;
+                    }
+                    if !self.fore_ctx_has_skip
+                        && (in_len == 1 || !self.fore_in_has_skip)
+                        && let Some(&entry) = self.fore.get(fore_at)
+                    {
+                        if (entry.flags & NW_CTX_OK) == 0 {
+                            return false;
+                        }
+                        let gsub_bytes = c.plan.layout.gsub.raw_bytes;
+                        let gpos_bytes = c.plan.layout.gpos.raw_bytes;
+                        if let Some(lc) = c.buffer.lazy_cache.as_deref()
+                            && let Some((_, _, la_slots)) = lc.context_chained(id)
+                            && let Some(&slot) = la_slots.get(anchor_idx)
+                        {
+                            return lc.context_covers(
+                                slot,
+                                GlyphId(entry.cp),
+                                gsub_bytes,
+                                gpos_bytes,
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        true
+    }
+}
+
+#[inline(always)]
+fn input_lig_comps_zero_lig(idx: usize, soa: &SoaColumns, at: usize) -> Result<u32, usize> {
+    let lp = soa.lig_props_at(at);
+    if lp == 0 {
+        return Ok(1);
+    }
+    let this_lig_id = lp >> 5;
+    let this_lig_comp = if lp & crate::buffer::IS_LIG_BASE != 0 {
+        0
+    } else {
+        lp & 0x0F
+    };
+    if this_lig_id != 0 && this_lig_comp != 0 {
+        return Err(idx);
+    }
+    let gp = soa.glyph_props.get(at).copied().unwrap_or(0);
+    let comps = if (gp & gprops::MULTIPLIED != 0) && this_lig_comp != 0 {
+        0
+    } else if (gp & gprops::LIGATURE != 0) && (lp & crate::buffer::IS_LIG_BASE != 0) {
+        lp & 0x0F
+    } else {
+        1
+    };
+    Ok(u32::from(comps))
+}
+
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+fn step_back_win_entry(
+    has_di: bool,
+    props: u32,
+    per_syl: bool,
+    syl: u8,
+    ignore_zwnj: bool,
+    ignore_zwj: bool,
+    ignore_hidden: bool,
+    gdef: &super::Gdef<'_>,
+    mark_pages: Option<&super::MarkSetPages>,
+    out_soa: &SoaColumns,
+    links: &mut SkipLinks,
+    prev: usize,
+) -> Option<NeighborEntry> {
+    let at = step_back_kept(gdef, mark_pages, props, prev, out_soa, links)?;
+    let mask = out_soa.masks.get(at).copied().unwrap_or(0);
+    let syl_ok = !per_syl || syl == 0 || out_soa.syllables.get(at).copied().unwrap_or(0) == syl;
+    let ctx_ok = mask != 0 && syl_ok;
+    let ctx_skip = has_di
+        && may_skip_kept_flags(ignore_zwnj, ignore_zwj, ignore_hidden, out_soa, at) == Skip::Maybe;
+    let cp = out_soa.codepoints.get(at).copied().unwrap_or(0);
+    let mut flags = 0u8;
+    if ctx_ok {
+        flags |= NW_CTX_OK;
+    }
+    if ctx_skip {
+        flags |= NW_CTX_SKIP;
+    }
+    Some(NeighborEntry { pos: at, cp, flags })
+}
+
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+fn step_fore_win_entry(
+    has_di: bool,
+    props: u32,
+    in_mask: Mask,
+    per_syl: bool,
+    syl: u8,
+    syl_limit: usize,
+    in_ignore_zwnj: bool,
+    in_ignore_zwj: bool,
+    in_ignore_hidden: bool,
+    ctx_ignore_zwnj: bool,
+    ctx_ignore_zwj: bool,
+    ctx_ignore_hidden: bool,
+    gdef: &super::Gdef<'_>,
+    mark_pages: Option<&super::MarkSetPages>,
+    soa: &SoaColumns,
+    links: &mut SkipLinks,
+    next: usize,
+    end: usize,
+) -> Option<NeighborEntry> {
+    let at = step_fore_kept(gdef, mark_pages, props, next, end, soa, links)?;
+    let mask = soa.masks.get(at).copied().unwrap_or(0);
+    let syl_ok = if has_di {
+        !per_syl || syl == 0 || soa.syllables.get(at).copied().unwrap_or(0) == syl
+    } else {
+        at < syl_limit
+    };
+    let ctx_ok = mask != 0 && syl_ok;
+    let in_ok = (mask & in_mask != 0) && syl_ok;
+    let (ctx_skip, in_skip) = if has_di {
+        (
+            may_skip_kept_flags(ctx_ignore_zwnj, ctx_ignore_zwj, ctx_ignore_hidden, soa, at)
+                == Skip::Maybe,
+            may_skip_kept_flags(in_ignore_zwnj, in_ignore_zwj, in_ignore_hidden, soa, at)
+                == Skip::Maybe,
+        )
+    } else {
+        (false, false)
+    };
+    let cp = soa.codepoints.get(at).copied().unwrap_or(0);
+    let mut flags = 0u8;
+    if ctx_ok {
+        flags |= NW_CTX_OK;
+    }
+    if ctx_skip {
+        flags |= NW_CTX_SKIP;
+    }
+    if in_ok {
+        flags |= NW_IN_OK;
+    }
+    if in_skip {
+        flags |= NW_IN_SKIP;
+    }
+    Some(NeighborEntry { pos: at, cp, flags })
+}
+
+pub(crate) fn match_backtrack_win<'p, const TRACK_UNSAFE: bool>(
+    c: &mut ApplyContext<'p, '_, '_, '_, '_, '_, '_>,
+    count: usize,
+    matcher: MatchFn<'p>,
+    win: Option<&mut NeighborWindow>,
+) -> Result<usize, usize> {
+    let Some(win) = win else {
+        return match_backtrack(c, count, matcher);
+    };
+    let bl = c.buffer.backtrack_len();
+    if count == 0 {
+        return Ok(bl);
+    }
+    if bl == 0 {
+        return Err(0);
+    }
+    c.ensure_iter_context();
+    let has_di = c.buffer.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES != 0;
+    let lprops = c.iter_context.lookup_props;
+    let per_syl = c.iter_context.per_syllable;
+    let syl = c
+        .buffer
+        .soa
+        .syllables
+        .get(c.buffer.idx)
+        .copied()
+        .unwrap_or(0);
+    let ignore_zwnj = c.iter_context.ignore_zwnj;
+    let ignore_zwj = c.iter_context.ignore_zwj;
+    let ignore_hidden = c.iter_context.ignore_hidden;
+    if !win.back_init {
+        win.init_back(bl);
+    }
+    if !TRACK_UNSAFE && win.back_exhausted && count > win.back_len {
+        return Err(0);
+    }
+    let gsub_bytes = c.plan.layout.gsub.raw_bytes;
+    let gpos_bytes = c.plan.layout.gpos.raw_bytes;
+    let gdef = &c.plan.layout.gdef;
+    let out_soa = if c.buffer.have_separate_output {
+        &c.buffer.out_soa
+    } else {
+        &c.buffer.soa
+    };
+    let links = &mut c.buffer.skip_links;
+    let (mark_pages, lc) = split_lazy_for_match(c.buffer.lazy_cache.as_deref_mut(), gdef, lprops);
+    with_props0_matcher!(matcher, lc, gsub_bytes, gpos_bytes, |pred| {
+        if !TRACK_UNSAFE && !win.back_has_skip && count <= win.back_len {
+            let last = count.wrapping_sub(1);
+            let Some(last_entry) = win.back.get(last).copied() else {
+                return Err(0);
+            };
+            if (last_entry.flags & NW_CTX_OK) == 0 || !pred(last, last_entry.cp) {
+                return Err(0);
+            }
+            for (rel, &entry) in win.back.get(..last).unwrap_or(&[]).iter().enumerate() {
+                if (entry.flags & NW_CTX_OK) == 0 || !pred(rel, entry.cp) {
+                    return Err(0);
+                }
+            }
+            return Ok(last_entry.pos);
+        }
+        let mut w_idx = 0usize;
+        let mut pos = bl;
+        for rel in 0..count {
+            let matched_at = loop {
+                if w_idx < win.back_len {
+                    let Some(entry) = win.back.get(w_idx).copied() else {
+                        return Err(0);
+                    };
+                    w_idx = w_idx.wrapping_add(1);
+                    if (entry.flags & NW_CTX_OK) != 0 && pred(rel, entry.cp) {
+                        break entry.pos;
+                    }
+                    if (entry.flags & NW_CTX_SKIP) == 0 {
+                        return Err(entry.pos.max(1).wrapping_sub(1));
+                    }
+                    pos = entry.pos;
+                } else if win.back_exhausted {
+                    return Err(0);
+                } else if win.back_len < NEIGHBOR_CAP {
+                    let next_prev = win.back_next_pos;
+                    if next_prev == 0 {
+                        win.back_exhausted = true;
+                        return Err(0);
+                    }
+                    let Some(entry) = step_back_win_entry(
+                        has_di,
+                        lprops,
+                        per_syl,
+                        syl,
+                        ignore_zwnj,
+                        ignore_zwj,
+                        ignore_hidden,
+                        gdef,
+                        mark_pages,
+                        out_soa,
+                        links,
+                        next_prev.wrapping_sub(1),
+                    ) else {
+                        win.back_exhausted = true;
+                        return Err(0);
+                    };
+                    let idx_w = win.back_len;
+                    if let Some(slot) = win.back.get_mut(idx_w) {
+                        *slot = entry;
+                    }
+                    win.back_len = idx_w.wrapping_add(1);
+                    win.back_next_pos = entry.pos;
+                    win.back_has_skip |= (entry.flags & NW_CTX_SKIP) != 0;
+                    w_idx = idx_w.wrapping_add(1);
+                    if (entry.flags & NW_CTX_OK) != 0 && pred(rel, entry.cp) {
+                        break entry.pos;
+                    }
+                    if (entry.flags & NW_CTX_SKIP) == 0 {
+                        return Err(entry.pos.max(1).wrapping_sub(1));
+                    }
+                    pos = entry.pos;
+                } else {
+                    if pos == 0 {
+                        return Err(0);
+                    }
+                    let Some(entry) = step_back_win_entry(
+                        has_di,
+                        lprops,
+                        per_syl,
+                        syl,
+                        ignore_zwnj,
+                        ignore_zwj,
+                        ignore_hidden,
+                        gdef,
+                        mark_pages,
+                        out_soa,
+                        links,
+                        pos.wrapping_sub(1),
+                    ) else {
+                        return Err(0);
+                    };
+                    if (entry.flags & NW_CTX_OK) != 0 && pred(rel, entry.cp) {
+                        break entry.pos;
+                    }
+                    if (entry.flags & NW_CTX_SKIP) == 0 {
+                        return Err(entry.pos.max(1).wrapping_sub(1));
+                    }
+                    pos = entry.pos;
+                }
+            };
+            pos = matched_at;
+        }
+        Ok(pos)
+    })
+}
+
+fn match_input_win<'p, const TRACK_UNSAFE: bool>(
+    c: &mut ApplyContext<'p, '_, '_, '_, '_, '_, '_>,
+    count: usize,
+    matcher: MatchFn<'p>,
+    positions: &mut MatchPositions,
+    win: Option<&mut NeighborWindow>,
+) -> Result<(usize, u32, Option<usize>), usize> {
+    let idx = c.buffer.idx;
+    if count <= 1 {
+        positions.set(0, idx);
+        let comps = u32::from(c.buffer.soa.lig_num_comps_at(idx));
+        return Ok((idx.wrapping_add(1), comps, Some(0)));
+    }
+    if count > MAX_CONTEXT_LENGTH {
+        return Err(idx);
+    }
+    let first_lp = c.buffer.soa.lig_props_at(idx);
+    let first_lig_id = first_lp >> 5;
+    let Some(win) = win.filter(|_| first_lig_id == 0) else {
+        return match_input(c, count, matcher, positions).map(|(end, comps)| (end, comps, None));
+    };
+    c.ensure_iter_context();
+    let len = c.buffer.len;
+    let per_syl = c.table == GSUB && c.per_syllable;
+    if !win.fore_init {
+        win.init_fore(idx, len, per_syl, &c.buffer.soa);
+    }
+    let need = count.wrapping_sub(1);
+    if !TRACK_UNSAFE && win.fore_exhausted && need > win.fore_len {
+        return Err(len);
+    }
+    let has_di = c.buffer.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES != 0;
+    let lprops = c.lookup_props;
+    let in_mask = c.lookup_mask;
+    let in_ignore_zwnj = c.table == GPOS;
+    let in_ignore_zwj = c.auto_zwj;
+    let in_ignore_hidden = c.table == GPOS;
+    let ctx_ignore_zwnj = c.iter_context.ignore_zwnj;
+    let ctx_ignore_zwj = c.iter_context.ignore_zwj;
+    let ctx_ignore_hidden = c.iter_context.ignore_hidden;
+    let gsub_bytes = c.plan.layout.gsub.raw_bytes;
+    let gpos_bytes = c.plan.layout.gpos.raw_bytes;
+    let gdef = &c.plan.layout.gdef;
+    let soa = &c.buffer.soa;
+    let links = &mut c.buffer.skip_links;
+    let (mark_pages, lc) = split_lazy_for_match(c.buffer.lazy_cache.as_deref_mut(), gdef, lprops);
+    with_props0_matcher!(matcher, lc, gsub_bytes, gpos_bytes, |pred| {
+        if !TRACK_UNSAFE && !win.fore_in_has_skip && need <= win.fore_len {
+            let last = need.wrapping_sub(1);
+            let Some(last_entry) = win.fore.get(last).copied() else {
+                return Err(len);
+            };
+            if (last_entry.flags & NW_IN_OK) == 0 || !pred(last, last_entry.cp) {
+                return Err(len);
+            }
+            for (rel, &entry) in win.fore.get(..last).unwrap_or(&[]).iter().enumerate() {
+                if (entry.flags & NW_IN_OK) == 0 || !pred(rel, entry.cp) {
+                    return Err(len);
+                }
+            }
+            let mut total = u32::from(soa.lig_num_comps_at(idx));
+            positions.set(0, idx);
+            for (rel, &entry) in win.fore.get(..need).unwrap_or(&[]).iter().enumerate() {
+                positions.set(rel.wrapping_add(1), entry.pos);
+                total = total.wrapping_add(input_lig_comps_zero_lig(idx, soa, entry.pos)?);
+            }
+            return Ok((last_entry.pos.wrapping_add(1), total, Some(need)));
+        }
+        let mut w_idx = 0usize;
+        let mut pos = idx;
+        let mut total: u32 = 0;
+        let mut in_window = true;
+        for rel in 0..need {
+            let matched_at = loop {
+                if in_window && w_idx < win.fore_len {
+                    let Some(entry) = win.fore.get(w_idx).copied() else {
+                        return Err(len);
+                    };
+                    w_idx = w_idx.wrapping_add(1);
+                    if (entry.flags & NW_IN_OK) != 0 && pred(rel, entry.cp) {
+                        break entry.pos;
+                    }
+                    if (entry.flags & NW_IN_SKIP) == 0 {
+                        return Err(entry.pos.wrapping_add(1));
+                    }
+                    pos = entry.pos;
+                } else if in_window && win.fore_exhausted {
+                    return Err(len);
+                } else if in_window && win.fore_len < NEIGHBOR_CAP {
+                    let next_from = win.fore_next_pos;
+                    if next_from >= len {
+                        win.fore_exhausted = true;
+                        return Err(len);
+                    }
+                    let Some(entry) = step_fore_win_entry(
+                        has_di,
+                        lprops,
+                        in_mask,
+                        win.fore_per_syl,
+                        win.fore_syl,
+                        win.fore_syl_limit,
+                        in_ignore_zwnj,
+                        in_ignore_zwj,
+                        in_ignore_hidden,
+                        ctx_ignore_zwnj,
+                        ctx_ignore_zwj,
+                        ctx_ignore_hidden,
+                        gdef,
+                        mark_pages,
+                        soa,
+                        links,
+                        next_from,
+                        len,
+                    ) else {
+                        win.fore_exhausted = true;
+                        return Err(len);
+                    };
+                    let idx_w = win.fore_len;
+                    if let Some(slot) = win.fore.get_mut(idx_w) {
+                        *slot = entry;
+                    }
+                    win.fore_len = idx_w.wrapping_add(1);
+                    win.fore_next_pos = entry.pos.wrapping_add(1);
+                    win.fore_ctx_has_skip |= (entry.flags & NW_CTX_SKIP) != 0;
+                    win.fore_in_has_skip |= (entry.flags & NW_IN_SKIP) != 0;
+                    w_idx = idx_w.wrapping_add(1);
+                    if (entry.flags & NW_IN_OK) != 0 && pred(rel, entry.cp) {
+                        break entry.pos;
+                    }
+                    if (entry.flags & NW_IN_SKIP) == 0 {
+                        return Err(entry.pos.wrapping_add(1));
+                    }
+                    pos = entry.pos;
+                } else {
+                    in_window = false;
+                    let next_from = pos.wrapping_add(1);
+                    if next_from >= len {
+                        return Err(len);
+                    }
+                    let Some(entry) = step_fore_win_entry(
+                        has_di,
+                        lprops,
+                        in_mask,
+                        win.fore_per_syl,
+                        win.fore_syl,
+                        win.fore_syl_limit,
+                        in_ignore_zwnj,
+                        in_ignore_zwj,
+                        in_ignore_hidden,
+                        ctx_ignore_zwnj,
+                        ctx_ignore_zwj,
+                        ctx_ignore_hidden,
+                        gdef,
+                        mark_pages,
+                        soa,
+                        links,
+                        next_from,
+                        len,
+                    ) else {
+                        return Err(len);
+                    };
+                    if (entry.flags & NW_IN_OK) != 0 && pred(rel, entry.cp) {
+                        break entry.pos;
+                    }
+                    if (entry.flags & NW_IN_SKIP) == 0 {
+                        return Err(entry.pos.wrapping_add(1));
+                    }
+                    pos = entry.pos;
+                }
+            };
+            pos = matched_at;
+            positions.set(rel.wrapping_add(1), matched_at);
+            total = total.wrapping_add(input_lig_comps_zero_lig(idx, soa, matched_at)?);
+        }
+        positions.set(0, idx);
+        let first_comps = u32::from(soa.lig_num_comps_at(idx));
+        Ok((
+            pos.wrapping_add(1),
+            total.wrapping_add(first_comps),
+            in_window.then_some(w_idx),
+        ))
+    })
+}
+
+pub(crate) fn match_lookahead_win<'p, const TRACK_UNSAFE: bool>(
+    c: &mut ApplyContext<'p, '_, '_, '_, '_, '_, '_>,
+    count: usize,
+    matcher: MatchFn<'p>,
+    start: usize,
+    win: Option<&mut NeighborWindow>,
+    fore_cursor: Option<usize>,
+) -> Result<usize, usize> {
+    if count == 0 {
+        return Ok(start);
+    }
+    let (Some(win), Some(cursor)) = (win, fore_cursor) else {
+        return match_lookahead(c, count, matcher, start);
+    };
+    let len = c.buffer.len;
+    if start == 0 {
+        return Err(len);
+    }
+    c.ensure_iter_context();
+    let per_syl = c.table == GSUB && c.per_syllable;
+    if !win.fore_init {
+        win.init_fore(c.buffer.idx, len, per_syl, &c.buffer.soa);
+    }
+    if !TRACK_UNSAFE && win.fore_exhausted && cursor.wrapping_add(count) > win.fore_len {
+        return Err(len);
+    }
+    let has_di = c.buffer.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES != 0;
+    let lprops = c.lookup_props;
+    let in_mask = c.lookup_mask;
+    let in_ignore_zwnj = c.table == GPOS;
+    let in_ignore_zwj = c.auto_zwj;
+    let in_ignore_hidden = c.table == GPOS;
+    let ctx_ignore_zwnj = c.iter_context.ignore_zwnj;
+    let ctx_ignore_zwj = c.iter_context.ignore_zwj;
+    let ctx_ignore_hidden = c.iter_context.ignore_hidden;
+    let gsub_bytes = c.plan.layout.gsub.raw_bytes;
+    let gpos_bytes = c.plan.layout.gpos.raw_bytes;
+    let gdef = &c.plan.layout.gdef;
+    let soa = &c.buffer.soa;
+    let links = &mut c.buffer.skip_links;
+    let (mark_pages, lc) = split_lazy_for_match(c.buffer.lazy_cache.as_deref_mut(), gdef, lprops);
+    with_props0_matcher!(matcher, lc, gsub_bytes, gpos_bytes, |pred| {
+        if !TRACK_UNSAFE && !win.fore_ctx_has_skip && cursor.wrapping_add(count) <= win.fore_len {
+            let last = count.wrapping_sub(1);
+            let last_slot = cursor.wrapping_add(last);
+            let Some(last_entry) = win.fore.get(last_slot).copied() else {
+                return Err(len);
+            };
+            if (last_entry.flags & NW_CTX_OK) == 0 || !pred(last, last_entry.cp) {
+                return Err(len);
+            }
+            for (rel, &entry) in win
+                .fore
+                .get(cursor..last_slot)
+                .unwrap_or(&[])
+                .iter()
+                .enumerate()
+            {
+                if (entry.flags & NW_CTX_OK) == 0 || !pred(rel, entry.cp) {
+                    return Err(len);
+                }
+            }
+            return Ok(last_entry.pos.wrapping_add(1));
+        }
+        let mut w_idx = cursor;
+        let mut pos = start.wrapping_sub(1);
+        let mut in_window = true;
+        for rel in 0..count {
+            let matched_at = loop {
+                if in_window && w_idx < win.fore_len {
+                    let Some(entry) = win.fore.get(w_idx).copied() else {
+                        return Err(len);
+                    };
+                    w_idx = w_idx.wrapping_add(1);
+                    if (entry.flags & NW_CTX_OK) != 0 && pred(rel, entry.cp) {
+                        break entry.pos;
+                    }
+                    if (entry.flags & NW_CTX_SKIP) == 0 {
+                        return Err(entry.pos.wrapping_add(1));
+                    }
+                    pos = entry.pos;
+                } else if in_window && win.fore_exhausted {
+                    return Err(len);
+                } else if in_window && win.fore_len < NEIGHBOR_CAP {
+                    let next_from = win.fore_next_pos;
+                    if next_from >= len {
+                        win.fore_exhausted = true;
+                        return Err(len);
+                    }
+                    let Some(entry) = step_fore_win_entry(
+                        has_di,
+                        lprops,
+                        in_mask,
+                        win.fore_per_syl,
+                        win.fore_syl,
+                        win.fore_syl_limit,
+                        in_ignore_zwnj,
+                        in_ignore_zwj,
+                        in_ignore_hidden,
+                        ctx_ignore_zwnj,
+                        ctx_ignore_zwj,
+                        ctx_ignore_hidden,
+                        gdef,
+                        mark_pages,
+                        soa,
+                        links,
+                        next_from,
+                        len,
+                    ) else {
+                        win.fore_exhausted = true;
+                        return Err(len);
+                    };
+                    let idx_w = win.fore_len;
+                    if let Some(slot) = win.fore.get_mut(idx_w) {
+                        *slot = entry;
+                    }
+                    win.fore_len = idx_w.wrapping_add(1);
+                    win.fore_next_pos = entry.pos.wrapping_add(1);
+                    win.fore_ctx_has_skip |= (entry.flags & NW_CTX_SKIP) != 0;
+                    win.fore_in_has_skip |= (entry.flags & NW_IN_SKIP) != 0;
+                    w_idx = idx_w.wrapping_add(1);
+                    if (entry.flags & NW_CTX_OK) != 0 && pred(rel, entry.cp) {
+                        break entry.pos;
+                    }
+                    if (entry.flags & NW_CTX_SKIP) == 0 {
+                        return Err(entry.pos.wrapping_add(1));
+                    }
+                    pos = entry.pos;
+                } else {
+                    in_window = false;
+                    let next_from = pos.wrapping_add(1);
+                    if next_from >= len {
+                        return Err(len);
+                    }
+                    let Some(entry) = step_fore_win_entry(
+                        has_di,
+                        lprops,
+                        in_mask,
+                        win.fore_per_syl,
+                        win.fore_syl,
+                        win.fore_syl_limit,
+                        in_ignore_zwnj,
+                        in_ignore_zwj,
+                        in_ignore_hidden,
+                        ctx_ignore_zwnj,
+                        ctx_ignore_zwj,
+                        ctx_ignore_hidden,
+                        gdef,
+                        mark_pages,
+                        soa,
+                        links,
+                        next_from,
+                        len,
+                    ) else {
+                        return Err(len);
+                    };
+                    if (entry.flags & NW_CTX_OK) != 0 && pred(rel, entry.cp) {
+                        break entry.pos;
+                    }
+                    if (entry.flags & NW_CTX_SKIP) == 0 {
+                        return Err(entry.pos.wrapping_add(1));
+                    }
+                    pos = entry.pos;
+                }
+            };
+            pos = matched_at;
+        }
+        Ok(pos.wrapping_add(1))
+    })
+}
+
 #[derive(Clone, Copy)]
 enum LookupSource<'a> {
     Slice(LookupRecords<'a>),
@@ -5243,19 +6541,20 @@ impl<'a> RuleMatch<'a> {
     }
 }
 
-/// `context_apply_lookup`.
-fn context_apply_lookup<'p>(
+/// `context_apply_lookup_win`.
+fn context_apply_lookup_win<'p, const TRACK_UNSAFE: bool>(
     c: &mut ApplyContext<'p, '_, '_, '_, '_, '_, '_>,
     count: usize,
     input: MatchFn<'p>,
     records: LookupRecords<'_>,
+    win: Option<&mut NeighborWindow>,
 ) -> bool {
     if count > MAX_CONTEXT_LENGTH {
         return false;
     }
     let mut positions = MatchPositions::new();
-    match match_input(c, count, input, &mut positions) {
-        Ok((end, _)) => {
+    match match_input_win::<TRACK_UNSAFE>(c, count, input, &mut positions, win) {
+        Ok((end, _, _)) => {
             let idx = c.buffer.idx;
             c.buffer.unsafe_to_break(idx, end);
             apply_lookup(c, count, records, end, &mut positions);
@@ -5275,11 +6574,21 @@ fn rule_apply<'a>(
     r: &Rule<'a>,
     m: RuleMatch<'a>,
 ) -> bool {
-    context_apply_lookup(
+    rule_apply_win::<true>(c, r, m, None)
+}
+
+fn rule_apply_win<'a, const TRACK_UNSAFE: bool>(
+    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+    r: &Rule<'a>,
+    m: RuleMatch<'a>,
+    win: Option<&mut NeighborWindow>,
+) -> bool {
+    context_apply_lookup_win::<TRACK_UNSAFE>(
         c,
         r.input.len().wrapping_add(1),
         m.input(r.input),
         r.lookups,
+        win,
     )
 }
 
@@ -5399,22 +6708,24 @@ fn rule_set_apply<'a>(
 }
 
 /// `ContextFormat1`..`ContextFormat5` and the coverage formats 3 and 6.
-pub(crate) fn apply_context<'p, 'a, const TRACK_UNSAFE: bool>(
+pub(crate) fn apply_context_win<'p, 'a, const TRACK_UNSAFE: bool>(
     c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
     s: &SequenceContext<'a>,
     digest_second: Digest,
     context_id: Option<ContextSubtableId>,
+    win: Option<&mut NeighborWindow>,
 ) -> bool {
-    apply_context_with::<TRACK_UNSAFE, false>(c, s, digest_second, context_id)
+    apply_context_with::<TRACK_UNSAFE, false>(c, s, digest_second, context_id, win)
 }
 
 /// Applies `SequenceContext` on the cold path when the current glyph is
 /// already known to be covered by the subtable's primary coverage.
-pub(crate) fn apply_context_cold<'p, 'a, const TRACK_UNSAFE: bool>(
+pub(crate) fn apply_context_cold_win<'p, 'a, const TRACK_UNSAFE: bool>(
     c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
     s: &SequenceContext<'a>,
+    win: Option<&mut NeighborWindow>,
 ) -> bool {
-    apply_context_with::<TRACK_UNSAFE, true>(c, s, Digest::full(), None)
+    apply_context_with::<TRACK_UNSAFE, true>(c, s, Digest::full(), None, win)
 }
 
 #[inline(always)]
@@ -5423,6 +6734,7 @@ fn apply_context_with<'p, 'a, const TRACK_UNSAFE: bool, const FIRST_COVERED: boo
     s: &SequenceContext<'a>,
     digest_second: Digest,
     context_id: Option<ContextSubtableId>,
+    win: Option<&mut NeighborWindow>,
 ) -> bool {
     let glyph = GlyphId(
         c.buffer
@@ -5532,27 +6844,91 @@ fn apply_context_with<'p, 'a, const TRACK_UNSAFE: bool, const FIRST_COVERED: boo
             {
                 return false;
             }
-            context_apply_lookup(c, count, input, *lookups)
+            context_apply_lookup_win::<TRACK_UNSAFE>(c, count, input, *lookups, win)
         }
     }
 }
 
-/// `chain_context_apply_lookup`.
-fn chain_context_apply_lookup<'p>(
+/// `chain_context_apply_lookup_win`.
+fn chain_context_apply_lookup_win<'p, const TRACK_UNSAFE: bool>(
     c: &mut ApplyContext<'p, '_, '_, '_, '_, '_, '_>,
     backtrack: (usize, MatchFn<'p>),
     input: (usize, MatchFn<'p>),
     lookahead: (usize, MatchFn<'p>),
     records: LookupRecords<'_>,
+    mut win: Option<&mut NeighborWindow>,
 ) -> bool {
     if input.0 > MAX_CONTEXT_LENGTH {
         return false;
     }
     let idx = c.buffer.idx;
+    if !TRACK_UNSAFE && input.0 <= 1 && lookahead.0 == 0 {
+        let Ok(start_index) = match_backtrack_win::<false>(c, backtrack.0, backtrack.1, win) else {
+            return false;
+        };
+        let match_end = idx.wrapping_add(1);
+        c.buffer
+            .unsafe_to_break_from_outbuffer(start_index, match_end);
+        let mut positions = MatchPositions::new();
+        positions.set(0, idx);
+        apply_lookup(c, input.0, records, match_end, &mut positions);
+        return true;
+    }
     let mut end_index = idx;
+    if input.0 <= 1 {
+        let match_end = idx.wrapping_add(1);
+        let matched = match match_lookahead_win::<TRACK_UNSAFE>(
+            c,
+            lookahead.0,
+            lookahead.1,
+            match_end,
+            win.as_deref_mut(),
+            Some(0),
+        ) {
+            Ok(e) => {
+                end_index = e;
+                true
+            }
+            Err(e) => {
+                end_index = e;
+                false
+            }
+        };
+        if !matched {
+            c.buffer.unsafe_to_concat(idx, end_index);
+            return false;
+        }
+        let start_index =
+            match match_backtrack_win::<TRACK_UNSAFE>(c, backtrack.0, backtrack.1, win) {
+                Ok(s) => s,
+                Err(s) => {
+                    c.buffer.unsafe_to_concat_from_outbuffer(s, end_index);
+                    return false;
+                }
+            };
+        c.buffer
+            .unsafe_to_break_from_outbuffer(start_index, end_index);
+        let mut positions = MatchPositions::new();
+        positions.set(0, idx);
+        apply_lookup(c, input.0, records, match_end, &mut positions);
+        return true;
+    }
     let mut positions = MatchPositions::new();
-    let matched = match match_input(c, input.0, input.1, &mut positions) {
-        Ok((match_end, _)) => match match_lookahead(c, lookahead.0, lookahead.1, match_end) {
+    let matched = match match_input_win::<TRACK_UNSAFE>(
+        c,
+        input.0,
+        input.1,
+        &mut positions,
+        win.as_deref_mut(),
+    ) {
+        Ok((match_end, _, fore_cursor)) => match match_lookahead_win::<TRACK_UNSAFE>(
+            c,
+            lookahead.0,
+            lookahead.1,
+            match_end,
+            win.as_deref_mut(),
+            fore_cursor,
+        ) {
             Ok(e) => {
                 end_index = e;
                 Some(match_end)
@@ -5569,7 +6945,7 @@ fn chain_context_apply_lookup<'p>(
         c.buffer.unsafe_to_concat(idx, end_index);
         return false;
     };
-    let start_index = match match_backtrack(c, backtrack.0, backtrack.1) {
+    let start_index = match match_backtrack_win::<TRACK_UNSAFE>(c, backtrack.0, backtrack.1, win) {
         Ok(s) => s,
         Err(s) => {
             c.buffer.unsafe_to_concat_from_outbuffer(s, end_index);
@@ -5588,12 +6964,22 @@ fn chain_rule_apply<'a>(
     r: &ChainRule<'a>,
     m: RuleMatch<'a>,
 ) -> bool {
-    chain_context_apply_lookup(
+    chain_rule_apply_win::<true>(c, r, m, None)
+}
+
+fn chain_rule_apply_win<'a, const TRACK_UNSAFE: bool>(
+    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+    r: &ChainRule<'a>,
+    m: RuleMatch<'a>,
+    win: Option<&mut NeighborWindow>,
+) -> bool {
+    chain_context_apply_lookup_win::<TRACK_UNSAFE>(
         c,
         (r.backtrack.len(), m.backtrack(r.backtrack).for_chain()),
         (r.input.len().wrapping_add(1), m.input(r.input).for_chain()),
         (r.lookahead.len(), m.lookahead(r.lookahead).for_chain()),
         r.lookups,
+        win,
     )
 }
 
@@ -7056,22 +8442,24 @@ fn apply_chain_rules<'a, R: core::borrow::Borrow<ChainRule<'a>>>(
 }
 
 /// `ChainContextFormat1`..`ChainContextFormat5`.
-pub(crate) fn apply_chain_context<'p, 'a, const TRACK_UNSAFE: bool>(
+pub(crate) fn apply_chain_context_win<'p, 'a, const TRACK_UNSAFE: bool>(
     c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
     s: &ChainedSequenceContext<'a>,
     digest_second: Digest,
     context_id: Option<ContextSubtableId>,
+    win: Option<&mut NeighborWindow>,
 ) -> bool {
-    apply_chain_context_with::<TRACK_UNSAFE, false>(c, s, digest_second, context_id)
+    apply_chain_context_with::<TRACK_UNSAFE, false>(c, s, digest_second, context_id, win)
 }
 
 /// Applies `ChainedSequenceContext` on the cold path when the current glyph
 /// is already known to be covered by the subtable's primary coverage.
-pub(crate) fn apply_chain_context_cold<'p, 'a, const TRACK_UNSAFE: bool>(
+pub(crate) fn apply_chain_context_cold_win<'p, 'a, const TRACK_UNSAFE: bool>(
     c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
     s: &ChainedSequenceContext<'a>,
+    win: Option<&mut NeighborWindow>,
 ) -> bool {
-    apply_chain_context_with::<TRACK_UNSAFE, true>(c, s, Digest::full(), None)
+    apply_chain_context_with::<TRACK_UNSAFE, true>(c, s, Digest::full(), None, win)
 }
 
 #[inline(always)]
@@ -7080,6 +8468,7 @@ fn apply_chain_context_with<'p, 'a, const TRACK_UNSAFE: bool, const FIRST_COVERE
     s: &ChainedSequenceContext<'a>,
     digest_second: Digest,
     context_id: Option<ContextSubtableId>,
+    win: Option<&mut NeighborWindow>,
 ) -> bool {
     let glyph = GlyphId(
         c.buffer
@@ -7158,6 +8547,7 @@ fn apply_chain_context_with<'p, 'a, const TRACK_UNSAFE: bool, const FIRST_COVERE
             *lookups,
             digest_second,
             context_id,
+            win,
         ),
     }
 }
@@ -7173,6 +8563,7 @@ fn apply_chain_coverages<'p, 'a, const TRACK_UNSAFE: bool, const FIRST_COVERED: 
     lookups: LookupRecords<'a>,
     digest_second: Digest,
     context_id: Option<ContextSubtableId>,
+    win: Option<&mut NeighborWindow>,
 ) -> bool {
     let cc = &c.plan.layout.context_coverages;
     let (bt, input_match, la) =
@@ -7266,7 +8657,7 @@ fn apply_chain_coverages<'p, 'a, const TRACK_UNSAFE: bool, const FIRST_COVERED: 
     {
         return false;
     }
-    chain_context_apply_lookup(c, bt, input_match, la, lookups)
+    chain_context_apply_lookup_win::<TRACK_UNSAFE>(c, bt, input_match, la, lookups, win)
 }
 
 #[inline(always)]
@@ -8606,16 +9997,36 @@ fn apply_forward_cold_gsub<'a, const TRACK_UNSAFE: bool>(
         } else {
             let at = c.buffer.idx;
             let mut ok = false;
+            let mut local_win: Option<NeighborWindow> = None;
+            let may_share = has_context && scratch.inline_len > 1;
             for entry in scratch.iter() {
                 if hit_mask_valid && (at >= COLD_LEN_LIMIT || (entry.hit_mask & (1u32 << at)) == 0)
                 {
                     continue;
                 }
                 c.subtable_index = Some(entry.pos);
-                let matched = if hit_mask_valid {
-                    super::gsub::apply_cold::<TRACK_UNSAFE>(c, &entry.table)
+                let win = if may_share
+                    && matches!(
+                        entry.table,
+                        SubstSubtable::Context(_)
+                            | SubstSubtable::ChainContext(_)
+                            | SubstSubtable::ReverseChainSingle { .. }
+                    ) {
+                    Some(local_win.get_or_insert_with(NeighborWindow::new))
                 } else {
-                    super::gsub::apply::<TRACK_UNSAFE>(c, &entry.table, Digest::full(), None)
+                    None
+                };
+                let matched = if hit_mask_valid {
+                    super::gsub::apply_cold_win::<TRACK_UNSAFE>(c, &entry.table, win)
+                } else {
+                    super::gsub::apply_covered_win::<TRACK_UNSAFE>(
+                        c,
+                        &entry.table,
+                        Digest::full(),
+                        None,
+                        None,
+                        win,
+                    )
                 };
                 if matched {
                     ok = true;
@@ -8672,7 +10083,7 @@ fn apply_backward_cold_gsub<'a, const TRACK_UNSAFE: bool>(
                     }
                     c.subtable_index = Some(entry.pos);
                     let matched = if hit_mask_valid {
-                        super::gsub::apply_cold::<TRACK_UNSAFE>(c, &entry.table)
+                        super::gsub::apply_cold_win::<TRACK_UNSAFE>(c, &entry.table, None)
                     } else {
                         super::gsub::apply::<TRACK_UNSAFE>(c, &entry.table, Digest::full(), None)
                     };
@@ -8724,12 +10135,23 @@ fn apply_forward_cold_gpos<'a, const TRACK_UNSAFE: bool>(
         c.buffer.idx = at;
         let bit = 1u32 << at;
         let mut applied = false;
+        let mut local_win: Option<NeighborWindow> = None;
+        let may_share = scratch.inline_len > 1;
         for entry in scratch.iter() {
             if entry.hit_mask & bit == 0 {
                 continue;
             }
             c.subtable_index = Some(entry.pos);
-            if super::gpos::apply_cold::<TRACK_UNSAFE>(c, &entry.table) {
+            let win = if may_share
+                && matches!(
+                    entry.table,
+                    PosSubtable::Context(_) | PosSubtable::ChainContext(_)
+                ) {
+                Some(local_win.get_or_insert_with(NeighborWindow::new))
+            } else {
+                None
+            };
+            if super::gpos::apply_cold_win::<TRACK_UNSAFE>(c, &entry.table, win) {
                 applied = true;
                 break;
             }

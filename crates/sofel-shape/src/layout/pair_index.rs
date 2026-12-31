@@ -121,6 +121,11 @@ impl CoverageBits {
             .get(index / 64)
             .is_some_and(|word| word & (1 << (index % 64)) != 0)
     }
+
+    #[inline(always)]
+    pub(crate) fn word_len(&self) -> usize {
+        self.words.len()
+    }
 }
 
 #[derive(Clone, Debug)]

@@ -15,8 +15,8 @@ use sofel_font::var::{HbF32, StoreKind};
 use sofel_geom::float::i32_to_f32;
 
 use super::apply::{
-    ApplyContext, Match, Which, apply_chain_context, apply_chain_context_cold, apply_context,
-    apply_context_cold,
+    ApplyContext, Match, NeighborWindow, Which, apply_chain_context_cold_win,
+    apply_chain_context_win, apply_context_cold_win, apply_context_win,
 };
 use super::pair_cache::Kept;
 use crate::buffer::{Buffer, Pos, scratch};
@@ -564,12 +564,13 @@ pub(crate) fn apply<'p, 'a, const TRACK_UNSAFE: bool>(
         digest_second,
         context_id,
         None,
+        None,
     )
 }
 
-/// Applies a positioning subtable with an optional pre-resolved primary coverage index.
+/// Applies a positioning subtable with an optional pre-resolved primary coverage index and shared neighbor window.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn apply_covered<'p, 'a, const TRACK_UNSAFE: bool>(
+pub(crate) fn apply_covered_win<'p, 'a, const TRACK_UNSAFE: bool>(
     c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
     s: &PosSubtable<'a>,
     index: Option<&super::pair_index::PairIndex>,
@@ -578,6 +579,7 @@ pub(crate) fn apply_covered<'p, 'a, const TRACK_UNSAFE: bool>(
     digest_second: Digest,
     context_id: Option<super::context_index::ContextSubtableId>,
     cov_index: Option<u32>,
+    win: Option<&mut NeighborWindow>,
 ) -> bool {
     apply_with::<TRACK_UNSAFE, false>(
         c,
@@ -588,16 +590,18 @@ pub(crate) fn apply_covered<'p, 'a, const TRACK_UNSAFE: bool>(
         digest_second,
         context_id,
         cov_index,
+        win,
     )
 }
 
 /// Applies a positioning subtable on the cold path when the current glyph is
-/// already known to be covered by the subtable's primary coverage.
-pub(crate) fn apply_cold<'p, 'a, const TRACK_UNSAFE: bool>(
+/// already known to be covered by the subtable's primary coverage, with an optional neighbor window.
+pub(crate) fn apply_cold_win<'p, 'a, const TRACK_UNSAFE: bool>(
     c: &mut ApplyContext<'p, 'a, '_, '_, '_, '_, '_>,
     s: &PosSubtable<'a>,
+    win: Option<&mut NeighborWindow>,
 ) -> bool {
-    apply_with::<TRACK_UNSAFE, true>(c, s, None, None, None, Digest::full(), None, None)
+    apply_with::<TRACK_UNSAFE, true>(c, s, None, None, None, Digest::full(), None, None, win)
 }
 
 #[inline]
@@ -611,21 +615,22 @@ fn apply_with<'p, 'a, const TRACK_UNSAFE: bool, const FIRST_COVERED: bool>(
     digest_second: Digest,
     context_id: Option<super::context_index::ContextSubtableId>,
     cov_index: Option<u32>,
+    win: Option<&mut NeighborWindow>,
 ) -> bool {
     let glyph = GlyphId(c.buffer.soa.codepoint_at(c.buffer.idx));
     match s {
         PosSubtable::Context(ctx) => {
             if FIRST_COVERED || cov_index.is_some() {
-                apply_context_cold::<TRACK_UNSAFE>(c, ctx)
+                apply_context_cold_win::<TRACK_UNSAFE>(c, ctx, win)
             } else {
-                apply_context::<TRACK_UNSAFE>(c, ctx, digest_second, context_id)
+                apply_context_win::<TRACK_UNSAFE>(c, ctx, digest_second, context_id, win)
             }
         }
         PosSubtable::ChainContext(ctx) => {
             if FIRST_COVERED || cov_index.is_some() {
-                apply_chain_context_cold::<TRACK_UNSAFE>(c, ctx)
+                apply_chain_context_cold_win::<TRACK_UNSAFE>(c, ctx, win)
             } else {
-                apply_chain_context::<TRACK_UNSAFE>(c, ctx, digest_second, context_id)
+                apply_chain_context_win::<TRACK_UNSAFE>(c, ctx, digest_second, context_id, win)
             }
         }
         PosSubtable::Single { .. } | PosSubtable::SingleArray { .. } => {

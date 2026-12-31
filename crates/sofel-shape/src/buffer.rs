@@ -1313,12 +1313,25 @@ pub(crate) struct LazySubtableCache {
 #[derive(Clone, Debug)]
 pub(crate) enum LazyCoverageEntry {
     Empty,
+    Single(u32),
     Bits(CoverageBits),
     TableSlice {
         table_kind: u8,
         offset: u32,
         len: u32,
     },
+}
+
+#[inline]
+pub(crate) fn single_coverage_glyph(cov: &sofel_font::read::layout::Coverage<'_>) -> Option<u32> {
+    if cov.num_records() != 1 {
+        return None;
+    }
+    match cov.format() {
+        1 | 3 => cov.glyph(0).map(|g| g.0),
+        2 | 4 => cov.range(0).and_then(|(a, b, _)| (a == b).then_some(a.0)),
+        _ => None,
+    }
 }
 
 pub(crate) const LAZY_CLASS_BUDGET: usize = 128 * 1024;
@@ -1361,6 +1374,7 @@ pub(crate) fn context_covers_in(
     };
     match entry {
         LazyCoverageEntry::Empty => false,
+        LazyCoverageEntry::Single(g) => *g == glyph.0,
         LazyCoverageEntry::Bits(bits) => bits.has(glyph),
         LazyCoverageEntry::TableSlice {
             table_kind,
@@ -1419,21 +1433,38 @@ pub(crate) fn context_chained_in<'a>(
     slots: &'a [u32],
     id: context_index::ContextSubtableId,
 ) -> Option<(&'a [u32], &'a [u32], &'a [u32])> {
+    let (bt, in_slots, la, _, _) = context_chained_with_anchor_in(subtables, slots, id)?;
+    Some((bt, in_slots, la))
+}
+
+pub(crate) type ChainedContextSlots<'a> = (&'a [u32], &'a [u32], &'a [u32], u8, u8);
+
+#[inline(always)]
+pub(crate) fn context_chained_with_anchor_in<'a>(
+    subtables: &[context_index::ContextSubtable],
+    slots: &'a [u32],
+    id: context_index::ContextSubtableId,
+) -> Option<ChainedContextSlots<'a>> {
     let context_index::ContextSubtable::Chained {
         start,
         bt_len,
         in_len,
         la_len,
+        anchor_part,
+        anchor_idx,
     } = context_subtable_in(subtables, id)?
     else {
         return None;
     };
+    let bt_len = u32::from(bt_len);
+    let in_len = u32::from(in_len);
+    let la_len = u32::from(la_len);
     let bt = context_slice_in(slots, start, bt_len)?;
     let in_start = start.checked_add(bt_len)?;
     let in_slots = context_slice_in(slots, in_start, in_len)?;
     let la_start = in_start.checked_add(in_len)?;
     let la = context_slice_in(slots, la_start, la_len)?;
-    Some((bt, in_slots, la))
+    Some((bt, in_slots, la, anchor_part, anchor_idx))
 }
 
 #[inline(always)]
@@ -1865,6 +1896,14 @@ impl LazyLayoutCache {
     }
 
     #[inline(always)]
+    pub(crate) fn context_chained_with_anchor(
+        &self,
+        id: context_index::ContextSubtableId,
+    ) -> Option<ChainedContextSlots<'_>> {
+        context_chained_with_anchor_in(&self.context_subtables, &self.context_slots, id)
+    }
+
+    #[inline(always)]
     pub(crate) fn context_reverse_chain(
         &self,
         id: context_index::ContextSubtableId,
@@ -1918,13 +1957,17 @@ impl LazyLayoutCache {
                     return None;
                 }
                 let idx = u32::try_from(self.context_entries.len()).ok()?;
-                let entry = match CoverageBits::new_all(&cov, &mut self.context_budget) {
-                    Some(bits) => LazyCoverageEntry::Bits(bits),
-                    None => LazyCoverageEntry::TableSlice {
-                        table_kind,
-                        offset: off_u32,
-                        len: len_u32,
-                    },
+                let entry = if let Some(g) = single_coverage_glyph(&cov) {
+                    LazyCoverageEntry::Single(g)
+                } else {
+                    match CoverageBits::new_all(&cov, &mut self.context_budget) {
+                        Some(bits) => LazyCoverageEntry::Bits(bits),
+                        None => LazyCoverageEntry::TableSlice {
+                            table_kind,
+                            offset: off_u32,
+                            len: len_u32,
+                        },
+                    }
                 };
                 self.context_entries.push(entry);
                 self.context_seen.insert(key, idx);
@@ -1953,6 +1996,16 @@ impl LazyLayoutCache {
         )
     }
 
+    #[inline]
+    fn coverage_weight(&self, slot: u32) -> usize {
+        match self.context_entries.get(slot as usize) {
+            Some(LazyCoverageEntry::Empty) => 0,
+            Some(LazyCoverageEntry::Single(_)) => 1,
+            Some(LazyCoverageEntry::Bits(bits)) => bits.word_len().saturating_add(1),
+            _ => usize::MAX / 2,
+        }
+    }
+
     pub(crate) fn add_chained_context(
         &mut self,
         table_kind: u8,
@@ -1963,18 +2016,84 @@ impl LazyLayoutCache {
     ) -> Option<context_index::ContextSubtableId> {
         let start_usize = self.context_slots.len();
         let start = u32::try_from(start_usize).ok()?;
-        let Some(bt_len) = self.push_coverage_array(table_kind, table_bytes, backtrack) else {
+        let Some(bt_len_u32) = self.push_coverage_array(table_kind, table_bytes, backtrack) else {
             self.context_slots.truncate(start_usize);
             return None;
         };
-        let Some(in_len) = self.push_coverage_array(table_kind, table_bytes, input) else {
+        let Some(in_len_u32) = self.push_coverage_array(table_kind, table_bytes, input) else {
             self.context_slots.truncate(start_usize);
             return None;
         };
-        let Some(la_len) = self.push_coverage_array(table_kind, table_bytes, lookahead) else {
+        let Some(la_len_u32) = self.push_coverage_array(table_kind, table_bytes, lookahead) else {
             self.context_slots.truncate(start_usize);
             return None;
         };
+        let (Ok(bt_len), Ok(in_len), Ok(la_len)) = (
+            u16::try_from(bt_len_u32),
+            u16::try_from(in_len_u32),
+            u16::try_from(la_len_u32),
+        ) else {
+            self.context_slots.truncate(start_usize);
+            return None;
+        };
+        let mut anchor_part = context_index::ANCHOR_NONE;
+        let mut anchor_idx = 0u8;
+        let mut best_weight = usize::MAX;
+        let bt_s = start_usize;
+        let in_s = bt_s.saturating_add(bt_len_u32 as usize);
+        let la_s = in_s.saturating_add(in_len_u32 as usize);
+        for k in (0..bt_len_u32 as usize).rev() {
+            let Ok(k_u8) = u8::try_from(k) else {
+                continue;
+            };
+            if let Some(&slot) = self.context_slots.get(bt_s.wrapping_add(k)) {
+                let w = self.coverage_weight(slot);
+                if w < best_weight {
+                    best_weight = w;
+                    anchor_part = context_index::ANCHOR_BT;
+                    anchor_idx = k_u8;
+                    if w <= 1 {
+                        break;
+                    }
+                }
+            }
+        }
+        if best_weight > 1 {
+            for k in (0..la_len_u32 as usize).rev() {
+                let Ok(k_u8) = u8::try_from(k) else {
+                    continue;
+                };
+                if let Some(&slot) = self.context_slots.get(la_s.wrapping_add(k)) {
+                    let w = self.coverage_weight(slot);
+                    if w < best_weight {
+                        best_weight = w;
+                        anchor_part = context_index::ANCHOR_LA;
+                        anchor_idx = k_u8;
+                        if w <= 1 {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        if best_weight > 1 {
+            for k in (1..in_len_u32 as usize).rev() {
+                let Ok(rel_u8) = u8::try_from(k.wrapping_sub(1)) else {
+                    continue;
+                };
+                if let Some(&slot) = self.context_slots.get(in_s.wrapping_add(k)) {
+                    let w = self.coverage_weight(slot);
+                    if w < best_weight {
+                        best_weight = w;
+                        anchor_part = context_index::ANCHOR_IN;
+                        anchor_idx = rel_u8;
+                        if w <= 1 {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
         self.push_context_subtable(
             start_usize,
             context_index::ContextSubtable::Chained {
@@ -1982,6 +2101,8 @@ impl LazyLayoutCache {
                 bt_len,
                 in_len,
                 la_len,
+                anchor_part,
+                anchor_idx,
             },
         )
     }

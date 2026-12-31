@@ -279,14 +279,9 @@ impl SkipLinks {
         ov.slots.get_mut(ov_idx)
     }
 
-    #[inline]
-    fn slot(&mut self, props: u32) -> Option<&mut Slot> {
-        if props != 0 && self.last_props == props {
-            let at = self.last_slot;
-            if at < SLOTS.wrapping_add(OVERFLOW_SLOTS) {
-                return self.slot_by_index(at);
-            }
-        }
+    #[cold]
+    #[inline(never)]
+    fn slot_slow(&mut self, props: u32) -> Option<&mut Slot> {
         if let Some(at) = self.slots.iter().position(|s| s.props == props) {
             self.last_props = props;
             self.last_slot = at;
@@ -311,6 +306,17 @@ impl SkipLinks {
             return self.slots.get_mut(at);
         }
         self.slot_overflow(props)
+    }
+
+    #[inline(always)]
+    fn slot(&mut self, props: u32) -> Option<&mut Slot> {
+        if props != 0 && self.last_props == props {
+            let at = self.last_slot;
+            if at < SLOTS.wrapping_add(OVERFLOW_SLOTS) {
+                return self.slot_by_index(at);
+            }
+        }
+        self.slot_slow(props)
     }
 
     /// The nearest glyph at or before `from` that `keep` does not ignore.

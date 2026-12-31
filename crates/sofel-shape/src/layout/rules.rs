@@ -51,6 +51,15 @@ pub(crate) enum UnitKind {
         la: u8,
         rec: u8,
     },
+    /// A `ChainedSequenceContext::Coverages` (Format 3) subtable with pre-extracted
+    /// section lengths and an optional single-glyph anchor.
+    ChainCoverages {
+        bt_len: u8,
+        in_len: u8,
+        la_len: u8,
+        anchor_kind: u8,
+        anchor_depth: u8,
+    },
 }
 
 /// One thing to try.
@@ -319,7 +328,9 @@ impl Rules {
             }
             let may = match unit.kind {
                 UnitKind::Single | UnitKind::Whole => true,
-                UnitKind::WholeContext => whole(unit.subtable, side).unwrap_or(true),
+                UnitKind::WholeContext | UnitKind::ChainCoverages { .. } => {
+                    whole(unit.subtable, side).unwrap_or(true)
+                }
                 _ => {
                     let cached = matches!(&open, Some((at, _)) if *at == unit.subtable);
                     if !cached {
@@ -471,7 +482,75 @@ fn push_rules(
                     input_class_def.get(glyph),
                     rule_sets.value_width(),
                 ),
-                ChainedSequenceContext::Coverages { .. } => return None,
+                ChainedSequenceContext::Coverages {
+                    backtrack,
+                    input,
+                    lookahead,
+                    ..
+                } => {
+                    let (Ok(bt_len), Ok(in_len), Ok(la_len)) = (
+                        u8::try_from(backtrack.len()),
+                        u8::try_from(input.len()),
+                        u8::try_from(lookahead.len()),
+                    ) else {
+                        return None;
+                    };
+                    if in_len == 0 {
+                        return None;
+                    }
+                    let mut anchor_kind = super::context_index::ANCHOR_NONE;
+                    let mut anchor_depth = 0u8;
+                    let mut anchor_glyph = 0u32;
+                    for k in (0..backtrack.len()).rev() {
+                        if let Ok(Some(cov)) = backtrack.get(k)
+                            && let Some(g) = crate::buffer::single_coverage_glyph(&cov)
+                            && let Ok(depth) = u8::try_from(k)
+                        {
+                            anchor_kind = super::context_index::ANCHOR_BT;
+                            anchor_depth = depth;
+                            anchor_glyph = g;
+                            break;
+                        }
+                    }
+                    if anchor_kind == super::context_index::ANCHOR_NONE {
+                        for k in (0..lookahead.len()).rev() {
+                            if let Ok(Some(cov)) = lookahead.get(k)
+                                && let Some(g) = crate::buffer::single_coverage_glyph(&cov)
+                                && let Ok(depth) = u8::try_from(k)
+                            {
+                                anchor_kind = super::context_index::ANCHOR_LA;
+                                anchor_depth = depth;
+                                anchor_glyph = g;
+                                break;
+                            }
+                        }
+                    }
+                    if anchor_kind == super::context_index::ANCHOR_NONE {
+                        for k in (1..input.len()).rev() {
+                            if let Ok(Some(cov)) = input.get(k)
+                                && let Some(g) = crate::buffer::single_coverage_glyph(&cov)
+                                && let Ok(depth) = u8::try_from(k.wrapping_sub(1))
+                            {
+                                anchor_kind = super::context_index::ANCHOR_IN;
+                                anchor_depth = depth;
+                                anchor_glyph = g;
+                                break;
+                            }
+                        }
+                    }
+                    units.push(Unit {
+                        value: anchor_glyph,
+                        subtable,
+                        kind: UnitKind::ChainCoverages {
+                            bt_len,
+                            in_len,
+                            la_len,
+                            anchor_kind,
+                            anchor_depth,
+                        },
+                    });
+                    return Some(());
+                }
             };
             if set as usize >= sets.len() {
                 return Some(());
