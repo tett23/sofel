@@ -634,33 +634,41 @@ struct Tape<T> {
 }
 
 impl<T: Copy + Default> Tape<T> {
-    #[inline]
+    #[inline(always)]
     fn push<const N: usize>(&mut self, values: [T; N]) {
-        let end = self.len.saturating_add(N);
-        if end > self.items.len() {
-            self.grow();
+        let len = self.len;
+        if let Some(to) = self
+            .items
+            .get_mut(len..)
+            .and_then(|items| items.first_chunk_mut::<N>())
+        {
+            *to = values;
+            self.len = len.saturating_add(N);
+        } else {
+            self.push_slow(values);
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn push_slow<const N: usize>(&mut self, values: [T; N]) {
+        let len = self.len;
+        let end = len.saturating_add(N);
+        if end > self.items.len() && self.items.len() < outline_limits::MAX_POINTS {
+            let mut next = self.items.len().saturating_mul(2).saturating_add(256);
+            if next < end {
+                next = end;
+            }
+            self.items.resize(next, T::default());
         }
         if let Some(to) = self
             .items
-            .get_mut(self.len..)
+            .get_mut(len..)
             .and_then(|items| items.first_chunk_mut::<N>())
         {
             *to = values;
             self.len = end;
         }
-    }
-
-    /// Room for more elements, up to about the number of points that an
-    /// outline can have (sofel ADR 0179): what is pushed after that is lost,
-    /// and [`draw_plain`] leaves such a glyph to the full interpreter.
-    #[cold]
-    #[inline(never)]
-    fn grow(&mut self) {
-        if self.items.len() >= outline_limits::MAX_POINTS {
-            return;
-        }
-        let len = self.items.len().saturating_mul(2).saturating_add(256);
-        self.items.resize(len, T::default());
     }
 
     #[inline]
@@ -686,7 +694,7 @@ impl Default for PlainWork {
 
 /// The calls to the pen, which take their points from
 /// [`PlainWork::points`].
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Step {
     #[default]
     Line,
@@ -702,38 +710,39 @@ struct PlainPath<'s> {
     points: &'s mut Tape<Point>,
     steps: &'s mut Tape<Step>,
     contours: usize,
-    /// Where the open contour starts in `points`; past the end if it has no
-    /// point yet.
+    /// Where the open contour starts in `points`; equals `points.len` when no
+    /// point has been emitted for the current contour yet.
     first: usize,
     first_step: usize,
     /// The start of the contour and the current point in device space
     /// (`cf2_glyphpath_hintPoint` with the scale 0x400).
     start: (i32, i32),
+    start_point: Point,
     device: (i32, i32),
 }
 
 /// `FT_MulFix (v, 0x400)`.
-#[inline]
+#[inline(always)]
 #[allow(clippy::cast_possible_truncation, clippy::arithmetic_side_effects)]
 fn device(v: i32) -> i32 {
     ((i64::from(v) + 32 + i64::from(v >> 31)) >> 6) as i32
 }
 
-impl PlainPath<'_> {
-    #[inline]
-    fn begin(&mut self) {
-        if self.first == self.points.len {
-            self.points.push([point(self.start)]);
-        }
-    }
+/// `device(v) >> 10` in one shift (`(i64::from(v) + 32 + i64::from(v >> 31)) >> 16`).
+#[inline(always)]
+#[allow(clippy::cast_possible_truncation, clippy::arithmetic_side_effects)]
+fn device_point(v: i32) -> i32 {
+    ((i64::from(v) + 32 + i64::from(v >> 31)) >> 16) as i32
+}
 
-    #[inline]
+impl PlainPath<'_> {
+    #[inline(always)]
     fn close(&mut self) {
         let Some(&first) = self.points.as_slice().get(self.first) else {
             return;
         };
         if self.device != self.start {
-            self.points.push([point(self.start)]);
+            self.points.push([self.start_point]);
             self.steps.push([Step::Line]);
         }
         let last = self.points.as_slice().last().copied().unwrap_or(first);
@@ -757,33 +766,50 @@ impl PlainPath<'_> {
 }
 
 impl plain::Sink<i32> for PlainPath<'_> {
-    #[inline]
+    #[inline(always)]
     fn move_to(&mut self, x: i32, y: i32) {
-        self.close();
-        self.start = (device(x), device(y));
-        self.device = self.start;
+        if self.first < self.points.len {
+            self.close();
+        }
+        let d = (device(x), device(y));
+        self.start = d;
+        self.start_point = point(d);
+        self.device = d;
     }
 
     #[inline(always)]
     fn line_to(&mut self, x: i32, y: i32) {
         let to = (device(x), device(y));
         if to != self.device {
-            self.begin();
             self.device = to;
-            self.points.push([point(to)]);
+            let p = point(to);
+            if self.first == self.points.len {
+                self.points.push([self.start_point, p]);
+            } else {
+                self.points.push([p]);
+            }
             self.steps.push([Step::Line]);
         }
     }
 
     #[inline(always)]
     fn curve_to(&mut self, [x1, y1, x2, y2, x3, y3]: [i32; 6]) {
-        self.begin();
-        self.device = (device(x3), device(y3));
-        self.points.push([
-            point((device(x1), device(y1))),
-            point((device(x2), device(y2))),
-            point(self.device),
-        ]);
+        let d3 = (device(x3), device(y3));
+        self.device = d3;
+        let p1 = Point {
+            x: device_point(x1),
+            y: device_point(y1),
+        };
+        let p2 = Point {
+            x: device_point(x2),
+            y: device_point(y2),
+        };
+        let p3 = point(d3);
+        if self.first == self.points.len {
+            self.points.push([self.start_point, p1, p2, p3]);
+        } else {
+            self.points.push([p1, p2, p3]);
+        }
         self.steps.push([Step::Cubic]);
     }
 }
@@ -819,6 +845,7 @@ fn plain_outline<'s>(
         first: 0,
         first_step: 0,
         start: (0, 0),
+        start_point: Point::default(),
         device: (0, 0),
     };
     let finished = program.run(stack, &mut path)?;

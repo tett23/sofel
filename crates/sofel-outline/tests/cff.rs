@@ -1179,3 +1179,124 @@ fn adr0406_i4_byte_budget_terminates_recursive_subrs() {
         );
     }
 }
+
+#[test]
+fn adr0436_i1_i2_plain_path_and_program_matches_bare_cff() {
+    // Tests PlainPath & Program::run parity vs full interpreter across:
+    // - 1/2/3/5-byte operands (including fractional 5-byte fixed values)
+    // - 1..=48+ operand runs
+    // - zero-length device lines & single-line closed contour drop
+    // - Close vs CloseWithLine contours
+    let mut run_48 = vec![I(0), I(0), Op(21)];
+    run_48.extend(core::iter::repeat_n(I(10), 48));
+    run_48.push(Op(6)); // hlineto
+    run_48.push(Op(14));
+
+    let mut run_49 = vec![I(0), I(0), Op(21)];
+    run_49.extend(core::iter::repeat_n(I(10), 49));
+    run_49.push(Op(6)); // declines in plain -> falls back cleanly
+    run_49.push(Op(14));
+
+    let glyph_cases = vec![
+        charstring(&[Op(14)]),
+        // Single-line zero-length contour followed by real closed triangle (`Close`).
+        charstring(&[
+            I(100),
+            I(100),
+            Op(21),
+            I(0),
+            I(0),
+            Op(5),
+            I(10),
+            I(10),
+            Op(21),
+            I(200),
+            Op(6),
+            I(150),
+            Op(7),
+            I(-200),
+            I(-150),
+            Op(5),
+            Op(14),
+        ]),
+        // Fractional 5-byte fixed coordinates + curves (`CloseWithLine` when end != start).
+        charstring(&[
+            F(0x0064_0020),
+            F(-0x0032_0020),
+            Op(21),
+            F(0x0020_0010),
+            F(0x0030_0030),
+            I(40),
+            I(-20),
+            I(30),
+            I(10),
+            Op(8),
+            I(100),
+            I(50),
+            I(0),
+            I(60),
+            Op(31), // hvcurveto
+            I(0),
+            I(40),
+            I(-30),
+            I(-20),
+            Op(26), // vvcurveto
+            Op(14),
+        ]),
+        charstring(&run_48),
+        charstring(&run_49),
+    ];
+
+    let cff1_table = cff1(&Cff1Spec::new(glyph_cases));
+    let bytes = otto_font(5, vec![(b"CFF ", cff1_table.clone())]);
+    let font = Font::new(&bytes, 0).unwrap();
+    let outlines = Outlines::new(font.default_instance());
+    let bare = sofel_font::Cff::from_bare(&cff1_table, 0).unwrap();
+    let hb_cff = sofel_font::HbCff1::new(&font);
+    let (mut fast, mut full) = (Scratch::default(), Scratch::default());
+
+    for scale in [Scale::Unscaled, Scale::pixels(&font, 48, 48)] {
+        for g in 0..5u32 {
+            let mut fast_cmds = Vec::new();
+            let mut full_cmds = Vec::new();
+            let d_fast = outlines.draw(
+                GlyphId(g),
+                scale,
+                &mut fast,
+                &mut FnPen(|c| fast_cmds.push(c)),
+            );
+            let d_full = sofel_outline::draw_bare_cff(
+                &bare,
+                GlyphId(g),
+                scale,
+                &mut full,
+                &mut FnPen(|c| full_cmds.push(c)),
+            );
+            assert_eq!(d_fast, d_full, "draw g={g} scale={scale:?}");
+            assert_eq!(fast_cmds, full_cmds, "draw cmds g={g} scale={scale:?}");
+
+            let l_fast = outlines.load(GlyphId(g), scale, &mut fast);
+            let l_full = sofel_outline::load_bare_cff(&bare, GlyphId(g), scale, &mut full);
+            assert_eq!(l_fast, l_full, "load g={g} scale={scale:?}");
+            assert_eq!(fast.points(), full.points(), "points g={g} scale={scale:?}");
+            assert_eq!(
+                fast.point_tags(),
+                full.point_tags(),
+                "tags g={g} scale={scale:?}"
+            );
+            assert_eq!(
+                fast.contour_ends(),
+                full.contour_ends(),
+                "ends g={g} scale={scale:?}"
+            );
+
+            assert_eq!(
+                outlines.hb_extents().glyph_extents(GlyphId(g)),
+                hb_cff
+                    .as_ref()
+                    .and_then(|c| sofel_outline::cff1_extents(c, g)),
+                "hb_extents g={g}"
+            );
+        }
+    }
+}

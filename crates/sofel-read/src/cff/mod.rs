@@ -33,7 +33,7 @@ pub mod plain;
 mod random_check;
 
 pub use blend::FtBlend;
-pub use charset::{Charset, CharsetIndex};
+pub use charset::{Charset, CharsetCursor, CharsetIndex};
 pub use check::{validate, validate_bare, validate2};
 pub use data::{
     EXPERT_CHARSET, EXPERT_ENCODING, EXPERT_SUBSET_CHARSET, ISO_ADOBE_CHARSET, STANDARD_ENCODING,

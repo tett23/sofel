@@ -2626,3 +2626,180 @@ fn adr0252_i1_i2_validation_mode_matches_geometry_decode_on_corpus_and_errors() 
         );
     }
 }
+
+#[test]
+fn adr0436_i1_plain_program_operands_subrs_and_stack_limits() {
+    use sofel_read::cff::plain;
+
+    #[derive(Clone, Debug, Default, PartialEq)]
+    struct Log<V>(Vec<(u8, [V; 6])>);
+    impl<V: Copy + Default> plain::Sink<V> for Log<V> {
+        fn move_to(&mut self, x: V, y: V) {
+            let z = V::default();
+            self.0.push((0, [x, y, z, z, z, z]));
+        }
+        fn line_to(&mut self, x: V, y: V) {
+            let z = V::default();
+            self.0.push((1, [x, y, z, z, z, z]));
+        }
+        fn curve_to(&mut self, pts: [V; 6]) {
+            self.0.push((2, pts));
+        }
+    }
+
+    // 1-byte (-107..=107), 2-byte (+108..=+1131, -1131..=-108), 3-byte (28), and 5-byte (255)
+    // operands across 1..=48+ operand runs, including `i32`, `i64`, and `f64`.
+    let cs = charstring(&[
+        Cs::I(-107),
+        Cs::I(107),
+        Cs::Op(21), // rmoveto
+        Cs::I(108),
+        Cs::I(-108),
+        Cs::I(1131),
+        Cs::I(-1131),
+        Cs::Op(5), // rlineto (2 pairs)
+        Cs::I(-32768),
+        Cs::I(32767),
+        Cs::Op(6), // hlineto
+        Cs::I(5),
+        Cs::I(-7),
+        Cs::Op(7), // vlineto
+        Cs::F(0x0001_8000),
+        Cs::F(-0x0002_4000),
+        Cs::I(10),
+        Cs::I(20),
+        Cs::I(30),
+        Cs::I(40),
+        Cs::Op(8), // rrcurveto
+        Cs::Op(14),
+    ]);
+    fn prog<W: Copy>(bytes: &[u8]) -> plain::Program<'_, 'static, W> {
+        plain::Program {
+            charstring: bytes,
+            global_subrs: plain::Objects::EMPTY,
+            local_subrs: plain::Objects::EMPTY,
+            cff2: false,
+            implicit_end: false,
+            max_stack: 48,
+            max_calls: 16,
+            max_bytes: 100_000,
+            vsindex: 0,
+            blend: &(),
+        }
+    }
+
+    let mut s32 = [0i32; plain::STACK];
+    let mut l32 = Log::default();
+    let f32_res = prog::<i32>(&cs).run(&mut s32, &mut l32).unwrap();
+    assert!(!f32_res.implicit_end);
+
+    let mut s64 = [0i64; plain::STACK];
+    let mut l64 = Log::default();
+    prog::<f32>(&cs).run(&mut s64, &mut l64).unwrap();
+
+    let mut sf64 = [0.0f64; plain::STACK];
+    let mut lf64 = Log::default();
+    prog::<f32>(&cs).run(&mut sf64, &mut lf64).unwrap();
+
+    assert_eq!(l32.0.len(), l64.0.len());
+    assert_eq!(l32.0.len(), lf64.0.len());
+    for i in 0..l32.0.len() {
+        assert_eq!(l32.0[i].0, l64.0[i].0);
+        assert_eq!(l32.0[i].0, lf64.0[i].0);
+        for j in 0..6 {
+            assert_eq!(i64::from(l32.0[i].1[j]), l64.0[i].1[j]);
+            assert_eq!(l32.0[i].1[j] as f64, lf64.0[i].1[j]);
+        }
+    }
+
+    // Boundary 1..=50 operand runs with `V::RUNS` boundary (1, 2, 8, 9, 48, 49, 50 operands).
+    for count in [1usize, 2, 8, 9, 48, 49, 50] {
+        let mut ops: Vec<Cs> = (0..count).map(|k| Cs::I((k as i32) - 20)).collect();
+        ops.push(Cs::Op(6)); // hlineto
+        ops.push(Cs::Op(14)); // endchar
+        let bytes = charstring(&ops);
+        let r32 = prog::<i32>(&bytes).run(&mut s32, &mut Log::default());
+        let r64 = prog::<f32>(&bytes).run(&mut s64, &mut Log::default());
+        let rf64 = prog::<f32>(&bytes).run(&mut sf64, &mut Log::default());
+        if count <= 48 {
+            assert!(
+                r32.is_some() && r64.is_some() && rf64.is_some(),
+                "count {count}"
+            );
+        } else {
+            assert!(
+                r32.is_none() && r64.is_none() && rf64.is_none(),
+                "count {count}"
+            );
+        }
+    }
+
+    // Stack underflow on rmoveto/rlineto/callsubr and excess operands on endchar.
+    for bad in [
+        charstring(&[Cs::I(1), Cs::Op(21), Cs::Op(14)]),
+        charstring(&[Cs::I(1), Cs::Op(5), Cs::Op(14)]),
+        charstring(&[Cs::Op(10), Cs::Op(14)]),
+        charstring(&[Cs::I(1), Cs::I(2), Cs::Op(14)]),
+    ] {
+        assert!(
+            prog::<i32>(&bad)
+                .run(&mut s32, &mut Log::default())
+                .is_none()
+        );
+        assert!(
+            prog::<f32>(&bad)
+                .run(&mut s64, &mut Log::default())
+                .is_none()
+        );
+    }
+
+    // Nested subroutines up to depth 16 (mix of explicit `return` with trailing ops and implicit
+    // trailing `return`) vs depth 17 decline.
+    let bias = 107i32;
+    let mut lsubrs = Vec::new();
+    for depth in 0..16 {
+        let mut ops = Vec::new();
+        if depth < 15 {
+            ops.push(Cs::I(depth + 1 - bias));
+            ops.push(Cs::Op(10));
+            ops.push(Cs::I(3));
+            ops.push(Cs::Op(6)); // trailing op forces returns=false for subr
+        } else {
+            ops.push(Cs::I(5));
+            ops.push(Cs::Op(6));
+        }
+        ops.push(Cs::Op(11));
+        lsubrs.push(charstring(&ops));
+    }
+    let idx_bytes = cff_index(&lsubrs, 1, false);
+    let idx = Index::new(&idx_bytes, Version::Cff)
+        .unwrap()
+        .objects()
+        .unwrap();
+    let call_16 = charstring(&[Cs::I(-bias), Cs::Op(10), Cs::Op(14)]);
+    let mut p_nested = prog(&call_16);
+    p_nested.local_subrs = idx;
+    let mut log = Log::default();
+    assert!(p_nested.run(&mut s32, &mut log).is_some());
+    assert_eq!(log.0.len(), 16);
+
+    // Add 17th level -> must decline cleanly.
+    let mut lsubrs17 = lsubrs.clone();
+    lsubrs17[15] = charstring(&[Cs::I(16 - bias), Cs::Op(10), Cs::Op(11)]);
+    lsubrs17.push(charstring(&[Cs::I(5), Cs::Op(6), Cs::Op(11)]));
+    let idx17_bytes = cff_index(&lsubrs17, 1, false);
+    p_nested.local_subrs = Index::new(&idx17_bytes, Version::Cff)
+        .unwrap()
+        .objects()
+        .unwrap();
+    assert!(p_nested.run(&mut s32, &mut Log::default()).is_none());
+
+    // CFF2 mode (`cff2 = true`, no `endchar` needed, `vsindex`/`blend` without variation store declines).
+    let cff2_ok = charstring(&[Cs::I(10), Cs::I(20), Cs::Op(21), Cs::I(30), Cs::Op(6)]);
+    let mut p2 = prog(&cff2_ok);
+    p2.cff2 = true;
+    let mut l2 = Log::default();
+    let f2 = p2.run(&mut s32, &mut l2).unwrap();
+    assert!(!f2.implicit_end);
+    assert_eq!(l2.0.len(), 2);
+}

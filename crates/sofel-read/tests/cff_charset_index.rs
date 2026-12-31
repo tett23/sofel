@@ -244,3 +244,70 @@ fn random_charsets_agree() {
         check(&c);
     }
 }
+
+#[test]
+fn adr0436_i3_charset_cursor_and_hint_parity_and_truncated() {
+    let t0 = table(0, &[0, 5, 1, 0, 0, 9, 0xFF, 0xFE]);
+    let t1 = format1(&[(10, 2), (20, 0), (5, 255), (12, 3)]);
+    let t2 = format2(&[(0xFFFE, 5), (1, 1), (500, 300)]);
+    let cases = vec![
+        // Predefined charsets
+        (Charset::new(&[], 0, 229).unwrap(), 229u32),
+        (Charset::new(&[], 1, 166).unwrap(), 166),
+        (Charset::new(&[], 2, 87).unwrap(), 87),
+        // Format 0
+        (Charset::new(&t0, 3, 5).unwrap(), 5),
+        // Format 1 with 0 and 1 glyphs and multi-ranges
+        (Charset::new(&t1, 3, 0).unwrap(), 0),
+        (Charset::new(&t1, 3, 1).unwrap(), 1),
+        (
+            Charset::new(&t1, 3, 1 + 3 + 1 + 256 + 4).unwrap(),
+            1 + 3 + 1 + 256 + 4,
+        ),
+        // Format 2 with 0xFFFF rescue cut
+        (Charset::new(&t2, 3, 306).unwrap(), 306),
+    ];
+
+    for (c, n) in cases {
+        let mut starts = vec![0u32; c.num_ranges()];
+        let index = c.index_into(&mut starts).unwrap();
+        let mut cursor = index.cursor();
+        let mut hint = 0usize;
+
+        // Ascending including out-of-range tail.
+        for g in 0..n.saturating_add(4) {
+            let expected = c.sid(g);
+            assert_eq!(index.sid(g), expected, "index asc {g}");
+            assert_eq!(cursor.sid(g), expected, "cursor asc {g}");
+            assert_eq!(index.sid_with_hint(g, &mut hint), expected, "hint asc {g}");
+        }
+
+        // Descending including out-of-range head.
+        for g in (0..n.saturating_add(4)).rev() {
+            let expected = c.sid(g);
+            assert_eq!(cursor.sid(g), expected, "cursor desc {g}");
+            assert_eq!(index.sid_with_hint(g, &mut hint), expected, "hint desc {g}");
+        }
+
+        // Strided jumps back and forth across ranges.
+        if n > 0 {
+            for g in [n + 5, 0, n - 1, 1, n / 2, n, 2.min(n - 1), n - 1] {
+                let expected = c.sid(g);
+                assert_eq!(cursor.sid(g), expected, "cursor jump {g}");
+                assert_eq!(index.sid_with_hint(g, &mut hint), expected, "hint jump {g}");
+            }
+        }
+    }
+
+    // Truncated format 0, 1, and 2 charsets fail cleanly with ReadError::Truncated.
+    for truncated in [
+        Charset::new(&table(0, &[0, 5]), 3, 3),
+        Charset::new(&format1(&[(10, 2)])[..6], 3, 4),
+        Charset::new(&format2(&[(100, 10)])[..7], 3, 5),
+    ] {
+        assert!(matches!(
+            truncated,
+            Err(sofel_read::ReadError::Truncated { .. })
+        ));
+    }
+}

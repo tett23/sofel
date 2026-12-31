@@ -319,31 +319,35 @@ fn small_operands(bytes: [u8; 8]) -> usize {
     to_usize(others.trailing_zeros()) / 8
 }
 
-/// The rest of a charstring or subroutine.
-#[derive(Clone, Copy)]
-struct Code<'a> {
-    bytes: &'a [u8],
-    /// Whether a `return` was after the bytes.
-    returns: bool,
-}
-
 impl<W: Copy> Program<'_, '_, W> {
     /// Interprets the charstring if it is plain. After `None` the sink has
     /// got a part of the path. `stack` can hold anything; a charstring that
     /// needs more is not plain.
     #[inline]
-    #[allow(clippy::too_many_lines)]
     pub fn run<V: Value<Weight = W>, S: Sink<V>, const N: usize>(
         &self,
         stack: &mut [V; N],
         sink: &mut S,
     ) -> Option<Finished<V>> {
+        if self.cff2 {
+            self.run_mode::<V, S, N, true>(stack, sink)
+        } else {
+            self.run_mode::<V, S, N, false>(stack, sink)
+        }
+    }
+
+    #[inline(never)]
+    #[allow(clippy::too_many_lines)]
+    fn run_mode<V: Value<Weight = W>, S: Sink<V>, const N: usize, const CFF2: bool>(
+        &self,
+        stack: &mut [V; N],
+        sink: &mut S,
+    ) -> Option<Finished<V>> {
         let max_stack = self.max_stack.min(N);
+        let stack = &mut stack[..max_stack];
         let max_calls = self.max_calls.min(CALLS);
-        let mut calls = [Code {
-            bytes: &[],
-            returns: false,
-        }; CALLS];
+        let mut calls: [&[u8]; CALLS] = [&[]; CALLS];
+        let mut returns_mask = 0u16;
         let mut depth = 0usize;
         let mut data = self.charstring;
         let mut returns = false;
@@ -353,7 +357,7 @@ impl<W: Copy> Program<'_, '_, W> {
         let mut integers = 0usize;
         let (mut x, mut y) = (V::default(), V::default());
         let mut width = None;
-        let mut have_width = self.cff2;
+        let mut have_width = CFF2;
         let mut stems = 0usize;
         // No more stems: a path or a mask came.
         let mut stems_done = false;
@@ -362,73 +366,114 @@ impl<W: Copy> Program<'_, '_, W> {
         let mut vsindex_set = false;
         let mut columns: Option<Columns<'_, W>> = None;
         loop {
-            let Some((&op, rest)) = data.split_first() else {
-                if !(returns || self.cff2 || self.implicit_end) {
+            let mut op;
+            loop {
+                if let Some((&b, rest)) = data.split_first() {
+                    data = rest;
+                    op = b;
+                    break;
+                }
+                if !(returns || CFF2 || self.implicit_end) {
                     return None;
                 }
                 if depth == 0 {
-                    implicit_end = !self.cff2;
-                    if len > 1 && !self.cff2 {
-                        return None;
-                    }
-                    if !have_width {
-                        width = width_operand(&stack[..len], 0);
-                    }
-                    break;
-                }
-                depth -= 1;
-                Code {
-                    bytes: data,
-                    returns,
-                } = calls[depth & (CALLS - 1)];
-                continue;
-            };
-            data = rest;
-            if op >= 32 || op == 28 {
-                let value = if (32..=246).contains(&op) {
-                    if V::RUNS
-                        && let Some(bytes) = rest.first_chunk::<8>()
-                        && let Some(slots) =
-                            stack.get_mut(len..).and_then(|s| s.first_chunk_mut::<9>())
-                    {
-                        let [first, slots @ ..] = slots;
-                        *first = V::integer(i32::from(op) - 139);
-                        *slots = bytes.map(|b| V::integer(i32::from(b) - 139));
-                        let more = small_operands(*bytes);
-                        len += 1 + more;
-                        if len > max_stack {
+                    if !CFF2 {
+                        implicit_end = true;
+                        if len > 1 {
                             return None;
                         }
-                        data = rest.get(more..)?;
+                        if !have_width {
+                            width = width_operand(&stack[..len], 0);
+                        }
+                    }
+                    return Some(Finished {
+                        width,
+                        stems,
+                        implicit_end,
+                    });
+                }
+                depth -= 1;
+                let slot = depth & (CALLS - 1);
+                data = calls[slot];
+                returns = (returns_mask & (1u16 << slot)) != 0;
+            }
+            if op >= 32 || op == 28 {
+                loop {
+                    let value = if op >= 32 {
+                        if op <= 246 {
+                            if V::RUNS
+                                && data.len() >= 8
+                                && max_stack.saturating_sub(len) >= 9
+                                && let Some(&b1) = data.first()
+                                && (32..=246).contains(&b1)
+                            {
+                                let bytes = *data.first_chunk::<8>()?;
+                                let more = small_operands(bytes);
+                                let slots = stack[len..].first_chunk_mut::<9>()?;
+                                let [first, slots @ ..] = slots;
+                                *first = V::integer(i32::from(op) - 139);
+                                *slots = bytes.map(|b| V::integer(i32::from(b) - 139));
+                                len += 1 + more;
+                                data = data.get(more..)?;
+                                match data.split_first() {
+                                    Some((&next, after)) => {
+                                        data = after;
+                                        if next >= 32 || next == 28 {
+                                            op = next;
+                                            continue;
+                                        }
+                                        op = next;
+                                        break;
+                                    }
+                                    None => {
+                                        op = 0;
+                                        break;
+                                    }
+                                }
+                            }
+                            V::integer(i32::from(op) - 139)
+                        } else if op != 255 {
+                            let (&low, rest) = data.split_first()?;
+                            data = rest;
+                            // 247 to 250 are positive, 251 to 254 negative; which one
+                            // is hard to predict.
+                            let magnitude =
+                                ((i32::from(op) - 247) & 3) * 256 + i32::from(low) + 108;
+                            let sign = -i32::from(op >= 251);
+                            V::integer((magnitude ^ sign) - sign)
+                        } else {
+                            let (&number, rest) = data.split_first_chunk::<4>()?;
+                            data = rest;
+                            integers = len + 1;
+                            V::fixed(i32::from_be_bytes(number))
+                        }
+                    } else {
+                        let (&[a, b], rest) = data.split_first_chunk::<2>()?;
+                        data = rest;
+                        V::integer(i32::from(i16::from_be_bytes([a, b])))
+                    };
+                    if len >= max_stack {
+                        return None;
+                    }
+                    stack[len] = value;
+                    len += 1;
+                    let Some((&next, after)) = data.split_first() else {
+                        op = 0;
+                        break;
+                    };
+                    data = after;
+                    if next >= 32 || next == 28 {
+                        op = next;
                         continue;
                     }
-                    V::integer(i32::from(op) - 139)
-                } else if op == 28 {
-                    let (&[a, b], rest) = data.split_first_chunk::<2>()?;
-                    data = rest;
-                    V::integer(i32::from(i16::from_be_bytes([a, b])))
-                } else if op == 255 {
-                    let (&number, rest) = data.split_first_chunk::<4>()?;
-                    data = rest;
-                    integers = len + 1;
-                    V::fixed(i32::from_be_bytes(number))
-                } else {
-                    let (&low, rest) = data.split_first()?;
-                    data = rest;
-                    // 247 to 250 are positive, 251 to 254 negative; which one
-                    // is hard to predict.
-                    let magnitude = ((i32::from(op) - 247) & 3) * 256 + i32::from(low) + 108;
-                    let sign = -i32::from(op >= 251);
-                    V::integer((magnitude ^ sign) - sign)
-                };
-                if len >= max_stack {
-                    return None;
+                    op = next;
+                    break;
                 }
-                *stack.get_mut(len)? = value;
-                len += 1;
-                continue;
+                if op == 0 {
+                    continue;
+                }
             }
-            let args = stack.get(..len)?;
+            let args = &stack[..len];
             match op {
                 // callsubr, callgsubr
                 10 | 29 => {
@@ -443,31 +488,33 @@ impl<W: Copy> Program<'_, '_, W> {
                         self.local_subrs.subroutine(operand)?
                     };
                     bytes = bytes.checked_sub(subr.len() + 1)?;
-                    calls[depth & (CALLS - 1)] = Code {
-                        bytes: data,
-                        returns,
-                    };
+                    let slot = depth & (CALLS - 1);
+                    calls[slot] = data;
+                    if returns {
+                        returns_mask |= 1u16 << slot;
+                    } else {
+                        returns_mask &= !(1u16 << slot);
+                    }
                     depth += 1;
                     // A `return` at the end is taken with the end. If the byte
                     // was a part of something else, that is not whole now and
                     // the charstring is not plain.
                     (data, returns) = match subr.split_last() {
-                        Some((&11, before)) if !self.cff2 => (before, true),
+                        Some((&11, before)) if !CFF2 => (before, true),
                         _ => (subr, false),
                     };
                     continue;
                 }
                 // return
-                11 if !self.cff2 => {
+                11 if !CFF2 => {
                     depth = depth.checked_sub(1)?;
-                    Code {
-                        bytes: data,
-                        returns,
-                    } = calls[depth & (CALLS - 1)];
+                    let slot = depth & (CALLS - 1);
+                    data = calls[slot];
+                    returns = (returns_mask & (1u16 << slot)) != 0;
                     continue;
                 }
                 // endchar
-                14 if !self.cff2 => {
+                14 if !CFF2 => {
                     if len > 1 {
                         return None;
                     }
@@ -622,7 +669,7 @@ impl<W: Copy> Program<'_, '_, W> {
                     }
                 }
                 // vsindex
-                15 if self.cff2 => {
+                15 if CFF2 => {
                     if columns.is_some() || vsindex_set || len <= integers {
                         return None;
                     }
@@ -630,7 +677,7 @@ impl<W: Copy> Program<'_, '_, W> {
                     vsindex_set = true;
                 }
                 // blend
-                16 if self.cff2 => {
+                16 if CFF2 => {
                     if len <= integers {
                         return None;
                     }
@@ -670,7 +717,7 @@ impl<W: Copy> Program<'_, '_, W> {
     }
 }
 
-#[inline]
+#[inline(always)]
 fn lines<V: Value, S: Sink<V>>(args: &[V], mut x: V, mut y: V, sink: &mut S) -> (V, V) {
     for &[dx, dy] in args.as_chunks::<2>().0 {
         x = x.plus(dx);
@@ -681,7 +728,7 @@ fn lines<V: Value, S: Sink<V>>(args: &[V], mut x: V, mut y: V, sink: &mut S) -> 
 }
 
 /// The curve of six relative operands. `None` for another number.
-#[inline]
+#[inline(always)]
 fn relative_curve<V: Value, S: Sink<V>>(curve: &[V], x: V, y: V, sink: &mut S) -> Option<(V, V)> {
     let &[a, b, c, d, e, f] = curve else {
         return None;

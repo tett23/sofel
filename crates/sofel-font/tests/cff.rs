@@ -423,3 +423,50 @@ fn adr0065_i1_bare_cid_identifiers_select_sparse_charstrings() {
     assert!(face.h_advance(GlyphId(100)).is_some());
     assert_eq!(face.nominal_glyph(100), None);
 }
+
+#[test]
+fn adr0436_i3_cff_cid_with_cursor_and_hint_matches_cid() {
+    let mut spec = cid_spec();
+    spec.charstrings = vec![charstring(&[Op(14)]); 9];
+    spec.charset = Some(vec![2, 0, 100, 0, 3, 0, 200, 0, 1, 1, 0, 0, 2]);
+    spec.cid.as_mut().unwrap().fd_select = vec![0; 10];
+    let b = font(&cff1(&spec));
+    let c = open(&b).unwrap();
+    let charset = c.charset().unwrap();
+    let mut starts = vec![0u32; charset.num_ranges()];
+    let ix = charset.index_into(&mut starts).unwrap();
+    let mut cursor = ix.cursor();
+    let mut hint = 0usize;
+    let n = c.num_glyphs();
+
+    for g in (0..n + 2).chain((0..n + 2).rev()).map(GlyphId) {
+        let expected = c.cid(g);
+        assert_eq!(c.cid_with(&ix, g), expected, "cid_with {g:?}");
+        assert_eq!(
+            c.cid_with_cursor(&mut cursor, g),
+            expected,
+            "cid_with_cursor {g:?}"
+        );
+        assert_eq!(
+            c.cid_with_hint(&ix, &mut hint, g),
+            expected,
+            "cid_with_hint {g:?}"
+        );
+    }
+
+    let non_cid_bytes = font(&cff1(&named()));
+    let non_cid = open(&non_cid_bytes).unwrap();
+    let nc_cs = non_cid.charset().unwrap();
+    let mut nc_starts = vec![0u32; nc_cs.num_ranges()];
+    let nc_ix = nc_cs.index_into(&mut nc_starts).unwrap();
+    let mut nc_cursor = nc_ix.cursor();
+    let mut nc_hint = 0usize;
+    assert_eq!(
+        non_cid.cid_with_cursor(&mut nc_cursor, GlyphId(0)),
+        Err(sofel_font::CidError::NotCidKeyed)
+    );
+    assert_eq!(
+        non_cid.cid_with_hint(&nc_ix, &mut nc_hint, GlyphId(0)),
+        Err(sofel_font::CidError::NotCidKeyed)
+    );
+}

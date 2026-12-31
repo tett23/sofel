@@ -293,6 +293,25 @@ impl<'a> CharsetIndex<'a> {
         self.charset
     }
 
+    /// Returns a cursor for fast sequential [`CharsetIndex::sid`] lookups.
+    #[inline]
+    pub fn cursor(&self) -> CharsetCursor<'a> {
+        let c = &self.charset;
+        let (range, start, end) =
+            if matches!(c.kind, Kind::Format1(_) | Kind::Format2(_)) && c.num_glyphs > 0 {
+                (usize::MAX, 0, 1)
+            } else {
+                (0, u32::MAX, 0)
+            };
+        CharsetCursor {
+            index: *self,
+            range,
+            start,
+            end,
+            first: 0,
+        }
+    }
+
     /// [`Charset::sid`]: for formats 1 and 2, a binary search over the
     /// first glyphs of the ranges, then the range's first SID plus the
     /// glyph's place in the range (ranges cut at 0xFFFF as FreeType cuts
@@ -313,13 +332,58 @@ impl<'a> CharsetIndex<'a> {
             .starts
             .partition_point(|&s| s <= glyph)
             .checked_sub(1)?;
-        let offset = glyph.checked_sub(*self.starts.get(k)?)?;
-        let first = match c.kind {
-            Kind::Format1(b) => b.as_chunks::<3>().0.get(k)?.first_chunk::<2>()?,
-            Kind::Format2(b) => b.as_chunks::<4>().0.get(k)?.first_chunk::<2>()?,
-            Kind::Predefined(_) | Kind::Format0(_) => return None,
+        self.sid_in_range(k, glyph)
+    }
+
+    /// [`CharsetIndex::sid`] using `hint` as a starting range index for
+    /// sequential or locally clustered queries, updating `hint` to the
+    /// matched range.
+    #[inline]
+    pub fn sid_with_hint(&self, glyph: u32, hint: &mut usize) -> Option<u16> {
+        let c = &self.charset;
+        if !matches!(c.kind, Kind::Format1(_) | Kind::Format2(_)) {
+            return c.sid(glyph);
+        }
+        if glyph >= c.num_glyphs {
+            return None;
+        }
+        if glyph == 0 {
+            return Some(0);
+        }
+        let k = *hint;
+        let k = if let Some(&start) = self.starts.get(k) {
+            if glyph >= start {
+                let k1 = k.saturating_add(1);
+                match self.starts.get(k1) {
+                    None => k,
+                    Some(&next) if glyph < next => k,
+                    Some(_) => {
+                        let k2 = k1.saturating_add(1);
+                        if self.starts.get(k2).is_none_or(|&n2| glyph < n2) {
+                            k1
+                        } else {
+                            let rest = self.starts.get(k2..).unwrap_or(&[]);
+                            k1.saturating_add(rest.partition_point(|&s| s <= glyph))
+                        }
+                    }
+                }
+            } else {
+                let prefix = self.starts.get(..k).unwrap_or(&[]);
+                prefix.partition_point(|&s| s <= glyph).checked_sub(1)?
+            }
+        } else {
+            self.starts
+                .partition_point(|&s| s <= glyph)
+                .checked_sub(1)?
         };
-        let first = u32::from(u16::from_be_bytes(*first));
+        *hint = k;
+        self.sid_in_range(k, glyph)
+    }
+
+    #[inline]
+    fn sid_in_range(&self, k: usize, glyph: u32) -> Option<u16> {
+        let offset = glyph.checked_sub(*self.starts.get(k)?)?;
+        let first = u32::from(range_first(&self.charset, k)?);
         u16::try_from(first.checked_add(offset)?).ok()
     }
 
@@ -345,5 +409,101 @@ impl<'a> CharsetIndex<'a> {
             let glyph = start.checked_add(offset)?;
             (offset <= left && glyph < c.num_glyphs).then_some(glyph)
         })
+    }
+}
+
+#[inline]
+fn range_first(c: &Charset<'_>, k: usize) -> Option<u16> {
+    let first = match c.kind {
+        Kind::Format1(b) => b.as_chunks::<3>().0.get(k)?.first_chunk::<2>()?,
+        Kind::Format2(b) => b.as_chunks::<4>().0.get(k)?.first_chunk::<2>()?,
+        Kind::Predefined(_) | Kind::Format0(_) => return None,
+    };
+    Some(u16::from_be_bytes(*first))
+}
+
+/// A stateful cursor over a [`CharsetIndex`] for `O(1)` sequential
+/// [`CharsetCursor::sid`] lookups.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct CharsetCursor<'a> {
+    index: CharsetIndex<'a>,
+    range: usize,
+    start: u32,
+    end: u32,
+    first: u16,
+}
+
+impl<'a> CharsetCursor<'a> {
+    /// The index this cursor was created from.
+    pub fn index(&self) -> CharsetIndex<'a> {
+        self.index
+    }
+
+    /// [`CharsetIndex::sid`], caching the current range so ascending
+    /// scans resolve without binary search.
+    #[inline]
+    pub fn sid(&mut self, glyph: u32) -> Option<u16> {
+        if glyph >= self.start && glyph < self.end {
+            #[allow(clippy::cast_possible_truncation)]
+            return Some(
+                self.first
+                    .wrapping_add(glyph.wrapping_sub(self.start) as u16),
+            );
+        }
+        self.sid_slow(glyph)
+    }
+
+    #[cold]
+    fn sid_slow(&mut self, glyph: u32) -> Option<u16> {
+        let c = &self.index.charset;
+        if !matches!(c.kind, Kind::Format1(_) | Kind::Format2(_)) {
+            return c.sid(glyph);
+        }
+        if glyph >= c.num_glyphs {
+            return None;
+        }
+        if glyph == 0 {
+            return Some(0);
+        }
+        let starts = self.index.starts;
+        let k = if glyph >= self.end {
+            let next_k = self.range.wrapping_add(1);
+            let Some(&next_start) = starts.get(next_k) else {
+                // Either still inside the final range past its 0xFFFF cap, or invalid.
+                return None;
+            };
+            if glyph < next_start {
+                return None;
+            }
+            let k2 = next_k.saturating_add(1);
+            if starts.get(k2).is_none_or(|&n2| glyph < n2) {
+                next_k
+            } else {
+                let rest = starts.get(k2..).unwrap_or(&[]);
+                next_k.saturating_add(rest.partition_point(|&s| s <= glyph))
+            }
+        } else {
+            let prefix = starts.get(..self.range).unwrap_or(&[]);
+            prefix.partition_point(|&s| s <= glyph).checked_sub(1)?
+        };
+        let start = *starts.get(k)?;
+        let first = range_first(c, k)?;
+        let next_start = starts
+            .get(k.saturating_add(1))
+            .copied()
+            .unwrap_or(c.num_glyphs)
+            .min(c.num_glyphs);
+        let max_end = start.saturating_add(0x1_0000_u32.saturating_sub(u32::from(first)));
+        let end = next_start.min(max_end);
+        self.range = k;
+        self.start = start;
+        self.end = end;
+        self.first = first;
+        if glyph >= start && glyph < end {
+            #[allow(clippy::cast_possible_truncation)]
+            Some(first.wrapping_add(glyph.wrapping_sub(start) as u16))
+        } else {
+            None
+        }
     }
 }
