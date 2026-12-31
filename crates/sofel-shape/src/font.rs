@@ -565,7 +565,7 @@ pub(crate) struct ShapeFont<'f, 'a, 'l, 's> {
     y_multf: f32,
     extents: Option<&'f dyn Fn(GlyphId) -> Option<GlyphExtents>>,
     advance_cache: Option<Box<RecycledAdvanceCache>>,
-    varied: bool,
+    pub(crate) varied: bool,
     subfont: Option<&'f SubFont<'f>>,
 }
 

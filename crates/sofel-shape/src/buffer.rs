@@ -542,6 +542,7 @@ pub(crate) struct SoaColumns {
     pub(crate) syllables: Vec<u8>,
     pub(crate) clusters: Vec<u32>,
     pub(crate) cold: Vec<ColdInfo>,
+    pub(crate) reordered: bool,
 }
 
 impl SoaColumns {
@@ -786,6 +787,9 @@ impl SoaColumns {
         if start >= end {
             return;
         }
+        if end.wrapping_sub(start) > 1 {
+            self.reordered = true;
+        }
         for v in [&mut self.codepoints, &mut self.masks, &mut self.clusters] {
             if let Some(s) = v.get_mut(start..end) {
                 s.reverse();
@@ -808,6 +812,10 @@ impl SoaColumns {
         let end = end.min(self.len());
         if start >= end || k == 0 {
             return;
+        }
+        let len = end.wrapping_sub(start);
+        if len > 1 {
+            self.reordered = true;
         }
         for v in [&mut self.codepoints, &mut self.masks, &mut self.clusters] {
             if let Some(s) = v.get_mut(start..end) {
@@ -832,6 +840,10 @@ impl SoaColumns {
         if start >= end || k == 0 {
             return;
         }
+        let len = end.wrapping_sub(start);
+        if len > 1 {
+            self.reordered = true;
+        }
         for v in [&mut self.codepoints, &mut self.masks, &mut self.clusters] {
             if let Some(s) = v.get_mut(start..end) {
                 rotate_right(s, k);
@@ -853,6 +865,9 @@ impl SoaColumns {
     pub(crate) fn swap_items(&mut self, a: usize, b: usize) {
         if a >= self.len() || b >= self.len() {
             return;
+        }
+        if a != b {
+            self.reordered = true;
         }
         self.codepoints.swap(a, b);
         self.masks.swap(a, b);
