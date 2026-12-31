@@ -67,6 +67,7 @@ struct Scratch {
     pairs: Vec<(u32, u32)>,
     klasses: BitSet,
     ranges: Vec<(u32, u32, u32)>,
+    indices: Vec<u32>,
     /// Indexed by a hash of the address; a new entry replaces the old.
     coverages: Vec<CoverageMemo>,
 }
@@ -550,10 +551,11 @@ impl<'p, 's> Sub<'p, 's> {
 
     /// `LangSys::subset` into the current object.
     fn lang_sys(&mut self, l: D<'_>) -> bool {
-        let map = &self.lp().features_w_dups;
         self.s.u16(0);
         let req = l.u16(2);
-        let new_req = map
+        let new_req = self
+            .lp()
+            .features_w_dups
             .get(&u32::from(req))
             .map_or(0xFFFF, |&v| (v & 0xFFFF) as u16);
         self.s.u16(new_req);
@@ -563,11 +565,19 @@ impl<'p, 's> Sub<'p, 's> {
         if self.feature_index_count >= MAX_FEATURE_INDICES {
             return false;
         }
-        let it: Vec<u32> = (0..n)
-            .filter_map(|i| map.get(&u32::from(l.u16_at(6, i))).copied())
-            .collect();
+        let mut it = core::mem::take(&mut self.scratch.indices);
+        it.clear();
+        {
+            let map = &self.lp().features_w_dups;
+            for i in 0..n {
+                if let Some(&v) = map.get(&u32::from(l.u16_at(6, i))) {
+                    it.push(v);
+                }
+            }
+        }
         let ret = !it.is_empty();
-        self.index_array(count_at, it.into_iter());
+        self.index_array(count_at, it.iter().copied());
+        self.scratch.indices = it;
         ret
     }
 

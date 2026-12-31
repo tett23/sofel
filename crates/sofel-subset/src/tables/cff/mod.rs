@@ -38,7 +38,7 @@ use crate::plan::Plan;
 use crate::set::INVALID;
 use crate::tables::Tables;
 
-use charset::CharsetCursor;
+use charset::{CharsetCache, CharsetCursor, CharsetRunsCursor};
 use cs::{
     DirectProg, DirectPrograms, DirectScratch, DirectStep, DirectSubrs, Env, Flatten, Kind, Parsed,
     Programs, Seac, SparseSubrs, SubrClosure, SubrMut, SubrSubset,
@@ -1342,6 +1342,7 @@ pub(crate) struct CffCache {
     acc: AccParts,
     /// The Font DICT of each glyph (`Acc::fd`).
     fds: Vec<u32>,
+    charset: Option<CharsetCache>,
     charstrings: RelocCffBank,
     gsubrs: RelocCffBank,
     lsubrs: Vec<RelocCffBank>,
@@ -1436,46 +1437,6 @@ fn encode_direct_steps(
             }
         }
     }
-}
-
-fn direct_prog_encoded_len(
-    prog: DirectProg,
-    steps: &[DirectStep],
-    global_remap: &Remap,
-    local_remap: Option<&Remap>,
-) -> usize {
-    if prog.steps_end == u32::MAX {
-        return prog.steps_start as usize;
-    }
-    let mut total = usize::from(prog.prefix.1);
-    for &step in steps {
-        match step {
-            DirectStep::Copy(s, e) => {
-                total = total.saturating_add(e.saturating_sub(s) as usize);
-            }
-            DirectStep::LocalCall {
-                num,
-                op_start,
-                op_end,
-            } => {
-                let n = local_remap.map_or(0, |r| r.biased(num));
-                total = total
-                    .saturating_add(cs::int_len(n))
-                    .saturating_add(op_end.saturating_sub(op_start) as usize);
-            }
-            DirectStep::GlobalCall {
-                num,
-                op_start,
-                op_end,
-            } => {
-                let n = global_remap.biased(num);
-                total = total
-                    .saturating_add(cs::int_len(n))
-                    .saturating_add(op_end.saturating_sub(op_start) as usize);
-            }
-        }
-    }
-    total
 }
 
 /// Direct charstring representation for unprepared subsetting, avoiding `ir_bytes` copies.
@@ -1733,9 +1694,7 @@ fn encode_direct_subrs(
         .back
         .iter()
         .filter_map(|&old| direct.get(old))
-        .map(|prog| {
-            direct_prog_encoded_len(prog, direct.steps_slice(prog), global_remap, local_remap)
-        })
+        .map(|prog| prog.max_len as usize)
         .sum();
     let mut result = ProgramIndex::with_capacity(remap.back.len(), total_bytes);
     for &old in &remap.back {
@@ -1990,9 +1949,11 @@ pub(crate) fn prepare(font: &Font<'_>) -> Option<CffCache> {
             })
         })
         .collect();
+    let charset = CharsetCache::new(acc.data, acc.parts.offsets.charset, n, acc.is_cid());
     Some(CffCache {
         acc: acc.parts.into_owned(),
         fds,
+        charset,
         charstrings,
         gsubrs: gsubrs_bank,
         lsubrs: lsubrs_banks,
@@ -2262,59 +2223,83 @@ fn create(plan: &Plan, acc: &Acc<'_>, tag: Tag) -> Result<CffPlan, SubsetError> 
     let mut charset_ranges = Vec::new();
     let mut charset_format = 0u8;
     if subset_charset {
-        let mut source = if identity_charset {
-            None
-        } else {
-            CharsetCursor::new(acc.data, acc.parts.offsets.charset)
-        };
+        let charset_cache = plan
+            .prepared
+            .as_ref()
+            .and_then(|p| p.cff())
+            .filter(|c| acc.data.len() == c.acc.table_len && acc.num_glyphs() == c.acc.num_glyphs)
+            .and_then(|c| c.charset.as_ref());
         let source_glyphs = acc.num_glyphs();
-        let mut last_sid = UNDEF_CODE.wrapping_sub(1);
-        let mut kept = plan
-            .glyphs
-            .new_to_old
-            .iter()
-            .filter(|p| p.0 != 0)
-            .peekable();
-        let mut glyph = 1u32;
-        while glyph < num_glyphs {
-            // The old glyph, and the end of the glyphs that are not kept.
-            let (old, hole_end) = match kept.peek() {
-                Some(&&(n, o)) if n == glyph => {
-                    kept.next();
-                    (o, glyph)
-                }
-                Some(&&(n, _)) => (glyph, n.min(num_glyphs)),
-                None => (glyph, num_glyphs),
-            };
-            let gap_len = hole_end.saturating_sub(glyph).max(1);
-            let (sid, step) = if identity_charset {
-                (glyph, gap_len)
-            } else {
-                let found = source
-                    .as_mut()
-                    .and_then(|cursor| cursor.sid(old, source_glyphs));
-                let left = if let Some((_, cursor)) = found.zip(source.as_ref()) {
-                    cursor.left(old, source_glyphs)
-                } else {
-                    1
-                };
-                let max_step = left.min(gap_len).max(1);
-                let raw_sid = found.unwrap_or_else(|| acc.sid(old));
-                if acc.is_cid() {
-                    (raw_sid, max_step)
-                } else if found.is_some() && old > 0 && old < source_glyphs {
-                    sidmap.add_run(raw_sid, max_step)
-                } else {
-                    (sidmap.add(raw_sid), 1)
-                }
-            };
-            if sid != last_sid.wrapping_add(1) {
-                charset_ranges.push((sid, glyph));
+        if !identity_charset
+            && acc.is_cid()
+            && let Some(cc) = charset_cache
+            && num_glyphs <= cc.covered_end
+            && plan.glyphs.new_to_old.iter().all(|&(n, o)| n == o)
+        {
+            let k = cc.cid_ranges.partition_point(|&(_, g)| g < num_glyphs);
+            charset_ranges.extend_from_slice(cc.cid_ranges.get(..k).unwrap_or(&[]));
+            complete(&mut charset_ranges, num_glyphs);
+        } else {
+            enum CharsetSource<'a> {
+                Cached(CharsetRunsCursor<'a>),
+                Cursor(CharsetCursor<'a>),
             }
-            last_sid = sid.wrapping_add(step.wrapping_sub(1));
-            glyph = glyph.saturating_add(step);
+            let mut source = if identity_charset {
+                None
+            } else if let Some(cc) = charset_cache {
+                Some(CharsetSource::Cached(cc.cursor()))
+            } else {
+                CharsetCursor::new(acc.data, acc.parts.offsets.charset).map(CharsetSource::Cursor)
+            };
+            let mut last_sid = UNDEF_CODE.wrapping_sub(1);
+            let mut kept = plan
+                .glyphs
+                .new_to_old
+                .iter()
+                .filter(|p| p.0 != 0)
+                .peekable();
+            let mut glyph = 1u32;
+            while glyph < num_glyphs {
+                // The old glyph, and the end of the glyphs that are not kept.
+                let (old, hole_end) = match kept.peek() {
+                    Some(&&(n, o)) if n == glyph => {
+                        kept.next();
+                        (o, glyph)
+                    }
+                    Some(&&(n, _)) => (glyph, n.min(num_glyphs)),
+                    None => (glyph, num_glyphs),
+                };
+                let gap_len = hole_end.saturating_sub(glyph).max(1);
+                let (sid, step) = if identity_charset {
+                    (glyph, gap_len)
+                } else {
+                    let found = source.as_mut().and_then(|s| match s {
+                        CharsetSource::Cached(c) => c.sid_and_left(old, source_glyphs),
+                        CharsetSource::Cursor(c) => c
+                            .sid(old, source_glyphs)
+                            .map(|raw_sid| (raw_sid, c.left(old, source_glyphs))),
+                    });
+                    let (raw_sid, left) = match found {
+                        Some((raw_sid, left)) => (raw_sid, left),
+                        None => (acc.sid(old), 1),
+                    };
+                    let max_step = left.min(gap_len).max(1);
+                    if acc.is_cid() {
+                        (raw_sid, max_step)
+                    } else if found.is_some() && old > 0 && old < source_glyphs {
+                        sidmap.add_run(raw_sid, max_step)
+                    } else {
+                        (sidmap.add(raw_sid), 1)
+                    }
+                };
+                if sid != last_sid.wrapping_add(1) {
+                    charset_ranges.push((sid, glyph));
+                }
+                last_sid = sid.wrapping_add(step.wrapping_sub(1));
+                glyph = glyph.saturating_add(step);
+            }
+            complete(&mut charset_ranges, num_glyphs);
         }
-        complete(&mut charset_ranges, num_glyphs);
         let size0 = u64::from(num_glyphs.saturating_sub(1)).saturating_mul(2);
         let format1_count: u64 = charset_ranges
             .iter()
@@ -2716,12 +2701,18 @@ pub(super) fn index_header_n(
 /// The offsets of items of `sizes` bytes, in `N` bytes each.
 fn index_offsets<const N: usize>(out: &mut [u8], sizes: &[u32]) {
     let mut offset = 1u32;
-    let next = sizes.iter().copied();
-    for (d, len) in out.as_chunks_mut::<N>().0.iter_mut().zip(next.chain([0])) {
+    let chunks = out.as_chunks_mut::<N>().0;
+    for (d, &len) in chunks.iter_mut().zip(sizes.iter()) {
         if let Some(b) = offset.to_be_bytes().last_chunk::<N>() {
             *d = *b;
         }
         offset = offset.wrapping_add(len);
+    }
+    if let Some((last, b)) = chunks
+        .last_mut()
+        .zip(offset.to_be_bytes().last_chunk::<N>())
+    {
+        *last = *b;
     }
 }
 
@@ -4235,5 +4226,135 @@ mod subr_limit_tests {
         assert_eq!(out_cff.num_glyphs(), 251);
         assert_eq!(out_cff.sid(5), 5);
         assert_eq!(out_cff.sid(19), out_cff.sid(120));
+    }
+
+    #[test]
+    fn adr0441_i5_direct_subrs_max_len_reservation_parity() {
+        let index4_local = |items: &[Vec<u8>]| -> Vec<u8> {
+            let mut out = Vec::new();
+            out.extend_from_slice(&(items.len() as u16).to_be_bytes());
+            if items.is_empty() {
+                return out;
+            }
+            out.push(4);
+            let mut off = 1u32;
+            for it in items {
+                out.extend_from_slice(&off.to_be_bytes());
+                off += it.len() as u32;
+            }
+            out.extend_from_slice(&off.to_be_bytes());
+            for it in items {
+                out.extend_from_slice(it);
+            }
+            out
+        };
+        let int5 = |v: i32| -> [u8; 5] {
+            let b = v.to_be_bytes();
+            [29, b[0], b[1], b[2], b[3]]
+        };
+        // Global subr 0: 0 1 rmoveto return; Local subr 0 calls global subr 0 (-107) and local subr 1 (-106).
+        let gsubr0 = vec![139u8, 140, 21, 11];
+        let lsubr0 = vec![
+            139u8, 140, 21, 28, 0xFF, 0x95, 29, 28, 0xFF, 0x96, 10, 140, 140, 21, 11,
+        ];
+        let lsubr1 = vec![141u8, 142, 5, 11];
+        let g1 = vec![28, 0xFF, 0x95, 10, 14];
+        let header = [1u8, 0, 4, 4];
+        let names = index4_local(&[b"TestSubr".to_vec()]);
+        let strings = index4_local(&[]);
+        let gsubrs = index4_local(&[gsubr0]);
+        let lsubrs = index4_local(&[lsubr0, lsubr1]);
+        let cs_idx = index4_local(&[vec![14], g1]);
+        let top_len = 17usize;
+        let top_idx_len = index4_local(&[vec![0u8; top_len]]).len();
+        let cs_at = header.len() + names.len() + top_idx_len + strings.len() + gsubrs.len();
+        let priv_at = cs_at + cs_idx.len();
+        let mut priv_bytes = Vec::new();
+        priv_bytes.extend(int5(6));
+        priv_bytes.push(19);
+        let mut top = Vec::with_capacity(top_len);
+        top.extend(int5(cs_at as i32));
+        top.push(17);
+        top.extend(int5(priv_bytes.len() as i32));
+        top.extend(int5(priv_at as i32));
+        top.push(18);
+        assert_eq!(top.len(), top_len);
+        let mut cff = Vec::new();
+        cff.extend(header);
+        cff.extend(names);
+        cff.extend(index4_local(&[top]));
+        cff.extend(strings);
+        cff.extend(gsubrs);
+        cff.extend(cs_idx);
+        cff.extend(priv_bytes);
+        cff.extend(lsubrs);
+
+        let mut tables: Vec<(&[u8; 4], Vec<u8>)> = vec![
+            (b"CFF ", cff),
+            (b"head", {
+                let mut h = vec![0u8; 54];
+                h[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+                h[12..16].copy_from_slice(&0x5F0F_3CF5u32.to_be_bytes());
+                h[18..20].copy_from_slice(&1000u16.to_be_bytes());
+                h
+            }),
+            (b"hhea", {
+                let mut h = vec![0u8; 36];
+                h[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+                h[34..36].copy_from_slice(&1u16.to_be_bytes());
+                h
+            }),
+            (b"hmtx", vec![0u8; 8]),
+            (b"maxp", {
+                let mut m = vec![0u8; 6];
+                m[0..4].copy_from_slice(&0x0000_5000u32.to_be_bytes());
+                m[4..6].copy_from_slice(&2u16.to_be_bytes());
+                m
+            }),
+        ];
+        tables.sort_by_key(|(t, _)| *t);
+        let table_refs: Vec<(Tag, &[u8])> = tables
+            .iter()
+            .map(|(t, b)| (Tag::new(t), b.as_slice()))
+            .collect();
+        let sfnt = sofel_write::build_sfnt(&table_refs).unwrap();
+        let font = Font::new(&sfnt, 0).unwrap();
+        let acc = Acc::new(&font).unwrap();
+        let prep = crate::Prepared::new(&font);
+        let inp = crate::Input::new().map_set(crate::SetKind::Glyphs, |s| s.add(1));
+
+        let plan_unprep = Plan::new(&font, &inp).unwrap();
+        let subrs = subset_subrs(&plan_unprep, &acc, Tag::new(b"CFF ")).unwrap();
+        if let SubrPrograms::DirectKeepHints { lsubrs: ls_dir, .. } = &subrs.programs {
+            let l0_dir = ls_dir[0].as_ref().unwrap();
+            let l0_remap = subrs.local_remaps[0].as_ref().unwrap();
+            let total_max: usize = l0_remap
+                .back
+                .iter()
+                .filter_map(|&old| l0_dir.get(old))
+                .map(|p| p.max_len as usize)
+                .sum();
+            let encoded = encode_direct_subrs(
+                l0_dir,
+                acc.local_subrs(0),
+                l0_remap,
+                &subrs.global_remap,
+                Some(l0_remap),
+            );
+            assert!(encoded.data.capacity() >= total_max);
+            assert_eq!(
+                encoded.sizes.iter().map(|&x| x as usize).sum::<usize>(),
+                encoded.data.len()
+            );
+        } else {
+            unreachable!("expected DirectKeepHints");
+        }
+        assert_eq!(
+            crate::subset(&font, &inp).unwrap(),
+            Plan::with_prepared(&font, &prep, &inp)
+                .unwrap()
+                .execute(&font)
+                .unwrap()
+        );
     }
 }
