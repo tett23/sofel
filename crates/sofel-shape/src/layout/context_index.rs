@@ -29,6 +29,11 @@ pub(crate) const MAX_UNIQUE_COVERAGES: usize = 16_384;
 /// Maximum total coverage-array slots indexed in one plan.
 pub(crate) const MAX_CONTEXT_SLOTS: usize = 262_144;
 
+pub(crate) const ANCHOR_NONE: u8 = 0;
+pub(crate) const ANCHOR_BT: u8 = 1;
+pub(crate) const ANCHOR_IN: u8 = 2;
+pub(crate) const ANCHOR_LA: u8 = 3;
+
 /// Index of one preindexed subtable inside [`ContextCoverages`].
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) struct ContextSubtableId(pub(crate) NonZeroU32);
@@ -41,9 +46,11 @@ pub(crate) enum ContextSubtable {
     },
     Chained {
         start: u32,
-        bt_len: u32,
-        in_len: u32,
-        la_len: u32,
+        bt_len: u16,
+        in_len: u16,
+        la_len: u16,
+        anchor_part: u8,
+        anchor_idx: u8,
     },
     ReverseChain {
         start: u32,
@@ -218,10 +225,14 @@ impl<'a> ContextCoverages<'a> {
             bt_len,
             in_len,
             la_len,
+            ..
         } = self.subtable(id)?
         else {
             return None;
         };
+        let bt_len = u32::from(bt_len);
+        let in_len = u32::from(in_len);
+        let la_len = u32::from(la_len);
         let bt = self.slice(start, bt_len)?;
         let in_start = start.checked_add(bt_len)?;
         let in_slots = self.slice(in_start, in_len)?;
@@ -354,15 +365,21 @@ impl<'a> Builder<'a> {
     ) -> Option<ContextSubtableId> {
         let start_usize = self.slots.len();
         let start = u32::try_from(start_usize).ok()?;
-        let Some(bt_len) = self.push_array(backtrack) else {
+        let Some(bt_len) = self
+            .push_array(backtrack)
+            .and_then(|v| u16::try_from(v).ok())
+        else {
             self.slots.truncate(start_usize);
             return None;
         };
-        let Some(in_len) = self.push_array(input) else {
+        let Some(in_len) = self.push_array(input).and_then(|v| u16::try_from(v).ok()) else {
             self.slots.truncate(start_usize);
             return None;
         };
-        let Some(la_len) = self.push_array(lookahead) else {
+        let Some(la_len) = self
+            .push_array(lookahead)
+            .and_then(|v| u16::try_from(v).ok())
+        else {
             self.slots.truncate(start_usize);
             return None;
         };
@@ -371,6 +388,8 @@ impl<'a> Builder<'a> {
             bt_len,
             in_len,
             la_len,
+            anchor_part: ANCHOR_NONE,
+            anchor_idx: 0,
         });
         if id.is_none() {
             self.slots.truncate(start_usize);
