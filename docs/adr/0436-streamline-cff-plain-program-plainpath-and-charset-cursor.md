@@ -1,6 +1,6 @@
 # ADR 0436: CFF 短縮解釈器の復号整理、PlainPath の簡素化、および charset カーソルの導入
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
