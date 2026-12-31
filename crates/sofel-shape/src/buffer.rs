@@ -2079,6 +2079,17 @@ impl VerticalCache {
     }
 
     #[inline]
+    pub(crate) fn v_metrics(&self, glyph: u32) -> Option<(i32, (i32, i32))> {
+        if glyph == u32::MAX {
+            return None;
+        }
+        let idx = usize::try_from(glyph & 511).ok()?;
+        let slot = self.slots.get(idx)?;
+        (slot.v_adv_glyph == glyph && slot.v_org_glyph == glyph)
+            .then_some((slot.v_advance, (slot.x_origin, slot.y_origin)))
+    }
+
+    #[inline]
     pub(crate) fn v_advance(&self, glyph: u32) -> Option<i32> {
         if glyph == u32::MAX {
             return None;
@@ -2200,22 +2211,6 @@ impl RecycledAdvanceCache {
             y_scale,
             instance.location().coords_normalized(),
         );
-    }
-
-    pub(crate) fn bind_vertical_if_present(
-        &mut self,
-        instance: &Instance<'_, '_, '_, '_>,
-        x_scale: i32,
-        y_scale: i32,
-    ) {
-        if let Some(vc) = self.vertical.as_deref_mut() {
-            vc.bind(
-                instance.font().serial(),
-                x_scale,
-                y_scale,
-                instance.location().coords_normalized(),
-            );
-        }
     }
 
     #[inline]
@@ -2530,42 +2525,15 @@ impl Buffer {
             // As many as fit without growing; `ensure` keeps one item free.
             let at = self.len;
             let most = self.room.saturating_sub(1).max(at);
-            let (Some(cps), Some(clusters)) = (
+            let (Some(tail), Some(cps), Some(clusters)) = (
+                text.get(next..end),
                 self.soa.codepoints.get_mut(at..most),
                 self.soa.clusters.get_mut(at..most),
             ) else {
                 break;
             };
-            let mut n_added = 0usize;
-            let avail = cps.len().min(clusters.len());
-            while n_added < avail && next < end {
-                let ascii = if let (Some(t), Some(d_cp), Some(d_cl)) = (
-                    text.get(next..end),
-                    cps.get_mut(n_added..avail),
-                    clusters.get_mut(n_added..avail),
-                ) {
-                    U::add_ascii(t, d_cp, d_cl, next)
-                } else {
-                    0
-                };
-                if ascii > 0 {
-                    n_added = n_added.wrapping_add(ascii);
-                    next = next.wrapping_add(ascii);
-                    if n_added >= avail || next >= end {
-                        break;
-                    }
-                }
-                let Some((u, n)) = text.get(next..end).and_then(|t| U::next(t, replacement)) else {
-                    break;
-                };
-                if let (Some(cp), Some(cluster)) = (cps.get_mut(n_added), clusters.get_mut(n_added))
-                {
-                    *cp = u;
-                    *cluster = u32::try_from(next).unwrap_or(u32::MAX);
-                }
-                n_added = n_added.wrapping_add(1);
-                next = next.wrapping_add(n);
-            }
+            let (consumed, n_added) = U::add_chunk(tail, replacement, cps, clusters, next);
+            next = next.wrapping_add(consumed);
             self.len = at.wrapping_add(n_added);
             if next < end && !self.ensure(self.len.wrapping_add(1)) {
                 // Nothing more fits; the rest is read for the context.

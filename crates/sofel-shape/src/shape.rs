@@ -776,25 +776,42 @@ fn substitute_pre<const HAS_SUBFONT: bool, const TRACK_UNSAFE: bool>(
             soa.cold.get_mut(..len),
         ) {
             if let Some(ci) = class_index {
-                for ((cp, gp), cold) in cps.iter_mut().zip(gps.iter_mut()).zip(colds.iter_mut()) {
-                    let g = cold.glyph_index;
-                    *cp = g;
-                    digest.add(g);
-                    let gid = GlyphId(g);
-                    *gp = match ci.get(gid) {
-                        1 => gprops::BASE_GLYPH,
-                        2 => gprops::LIGATURE,
-                        3 => {
-                            let attach = match mark_index {
-                                Some(idx) => idx.get(gid),
-                                None => mark_def.map_or(0, |c| c.get(gid)),
-                            };
-                            let low = u16::try_from(attach & 0xFF).unwrap_or(0);
-                            gprops::MARK | (low << 8)
-                        }
-                        _ => 0,
-                    };
-                    cold.lig_props = 0;
+                if mark_index.is_none() && mark_def.is_none() {
+                    for ((cp, gp), cold) in cps.iter_mut().zip(gps.iter_mut()).zip(colds.iter_mut())
+                    {
+                        let g = cold.glyph_index;
+                        *cp = g;
+                        digest.add(g);
+                        *gp = match ci.get(GlyphId(g)) {
+                            1 => gprops::BASE_GLYPH,
+                            2 => gprops::LIGATURE,
+                            3 => gprops::MARK,
+                            _ => 0,
+                        };
+                        cold.lig_props = 0;
+                    }
+                } else {
+                    for ((cp, gp), cold) in cps.iter_mut().zip(gps.iter_mut()).zip(colds.iter_mut())
+                    {
+                        let g = cold.glyph_index;
+                        *cp = g;
+                        digest.add(g);
+                        let gid = GlyphId(g);
+                        *gp = match ci.get(gid) {
+                            1 => gprops::BASE_GLYPH,
+                            2 => gprops::LIGATURE,
+                            3 => {
+                                let attach = match mark_index {
+                                    Some(idx) => idx.get(gid),
+                                    None => mark_def.map_or(0, |c| c.get(gid)),
+                                };
+                                let low = u16::try_from(attach & 0xFF).unwrap_or(0);
+                                gprops::MARK | (low << 8)
+                            }
+                            _ => 0,
+                        };
+                        cold.lig_props = 0;
+                    }
                 }
             } else {
                 for ((cp, gp), cold) in cps.iter_mut().zip(gps.iter_mut()).zip(colds.iter_mut()) {
@@ -1051,29 +1068,35 @@ fn position<const HAS_SUBFONT: bool, const TRACK_UNSAFE: bool>(
     let horizontal = buffer.direction.is_horizontal();
     let len = buffer.len;
     font.ensure_advance_cache(len, buffer.shape_count, horizontal);
+    let has_h_origin = HAS_SUBFONT && font.has_h_origin();
     if horizontal {
         font.h_advances(
             buffer.soa.codepoints.get(..len).unwrap_or_default(),
             buffer.pos.range_mut(0, len),
         );
+        if has_h_origin {
+            adjust_origins(font, buffer, true, i32::wrapping_sub);
+        }
     } else {
-        font.v_advances(
-            buffer.soa.codepoints.get(..len).unwrap_or_default(),
-            buffer.pos.range_mut(0, len),
-        );
-    }
-    let has_h_origin = font.has_h_origin();
-    if !horizontal {
-        if HAS_SUBFONT
-            || !font.v_origins(
+        let fused = !HAS_SUBFONT
+            && font.v_advances_and_origins(
                 buffer.soa.codepoints.get(..len).unwrap_or_default(),
                 buffer.pos.range_mut(0, len),
-            )
-        {
-            adjust_origins(font, buffer, false, i32::wrapping_sub);
+            );
+        if !fused {
+            font.v_advances(
+                buffer.soa.codepoints.get(..len).unwrap_or_default(),
+                buffer.pos.range_mut(0, len),
+            );
+            if HAS_SUBFONT
+                || !font.v_origins(
+                    buffer.soa.codepoints.get(..len).unwrap_or_default(),
+                    buffer.pos.range_mut(0, len),
+                )
+            {
+                adjust_origins(font, buffer, false, i32::wrapping_sub);
+            }
         }
-    } else if has_h_origin {
-        adjust_origins(font, buffer, true, i32::wrapping_sub);
     }
     if buffer.scratch_flags & scratch::HAS_SPACE_FALLBACK != 0 {
         fallback::fallback_spaces(font, buffer);

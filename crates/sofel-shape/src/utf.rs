@@ -15,16 +15,32 @@ pub(crate) trait Utf {
     /// The character at the end of `text` and the number of units it
     /// takes (at least 1); `None` for empty text.
     fn prev(text: &[Self::Unit], replacement: u32) -> Option<(u32, usize)>;
-    /// Writes a leading ASCII prefix into `cps`/`clusters`, returning how
-    /// many units/characters were consumed.
-    #[inline(always)]
-    fn add_ascii(
-        _text: &[Self::Unit],
-        _cps: &mut [u32],
-        _clusters: &mut [u32],
-        _base_cluster: usize,
-    ) -> usize {
-        0
+    /// Decodes a prefix of `text` into `cps`/`clusters`, returning
+    /// `(units_consumed, items_written)`.
+    #[inline]
+    fn add_chunk(
+        text: &[Self::Unit],
+        replacement: u32,
+        cps: &mut [u32],
+        clusters: &mut [u32],
+        base_cluster: usize,
+    ) -> (usize, usize) {
+        let avail = cps.len().min(clusters.len());
+        let (Some(dst_cp), Some(dst_cl)) = (cps.get_mut(..avail), clusters.get_mut(..avail)) else {
+            return (0, 0);
+        };
+        let mut units = 0usize;
+        let mut count = 0usize;
+        for (cp, cl) in dst_cp.iter_mut().zip(dst_cl.iter_mut()) {
+            let Some((u, n)) = text.get(units..).and_then(|t| Self::next(t, replacement)) else {
+                break;
+            };
+            *cp = u;
+            *cl = u32::try_from(base_cluster.wrapping_add(units)).unwrap_or(u32::MAX);
+            units = units.wrapping_add(n);
+            count = count.wrapping_add(1);
+        }
+        (units, count)
     }
 }
 
@@ -47,28 +63,28 @@ fn cont_u8(b: u8) -> Option<u32> {
 }
 
 #[inline(always)]
-fn decode_utf8_step(text: &[u8], replacement: u32) -> Option<(u32, usize)> {
+fn decode_utf8_step(text: &[u8], replacement: u32) -> Option<(u32, usize, &[u8])> {
     let &[b0, ref rest @ ..] = text else {
         return None;
     };
     if b0 <= 0x7F {
-        return Some((u32::from(b0), 1));
+        return Some((u32::from(b0), 1, rest));
     }
     let c = u32::from(b0);
     let decoded = match b0 {
         0xC2..=0xDF => {
-            if let [b1, ..] = *rest {
-                cont_u8(b1).map(|t1| (((c & 0x1F) << 6) | t1, 2))
+            if let &[b1, ref tail @ ..] = rest {
+                cont_u8(b1).map(|t1| (((c & 0x1F) << 6) | t1, 2, tail))
             } else {
                 None
             }
         }
         0xE0..=0xEF => {
-            if let [b1, b2, ..] = *rest {
+            if let &[b1, b2, ref tail @ ..] = rest {
                 match (cont_u8(b1), cont_u8(b2)) {
                     (Some(t1), Some(t2)) => {
                         let u = ((c & 0xF) << 12) | (t1 << 6) | t2;
-                        (u >= 0x800 && !(0xD800..=0xDFFF).contains(&u)).then_some((u, 3))
+                        (u >= 0x800 && !(0xD800..=0xDFFF).contains(&u)).then_some((u, 3, tail))
                     }
                     _ => None,
                 }
@@ -77,11 +93,11 @@ fn decode_utf8_step(text: &[u8], replacement: u32) -> Option<(u32, usize)> {
             }
         }
         0xF0..=0xF4 => {
-            if let [b1, b2, b3, ..] = *rest {
+            if let &[b1, b2, b3, ref tail @ ..] = rest {
                 match (cont_u8(b1), cont_u8(b2), cont_u8(b3)) {
                     (Some(t1), Some(t2), Some(t3)) => {
                         let u = ((c & 0x7) << 18) | (t1 << 12) | (t2 << 6) | t3;
-                        (0x10000..=0x10FFFF).contains(&u).then_some((u, 4))
+                        (0x10000..=0x10FFFF).contains(&u).then_some((u, 4, tail))
                     }
                     _ => None,
                 }
@@ -91,36 +107,64 @@ fn decode_utf8_step(text: &[u8], replacement: u32) -> Option<(u32, usize)> {
         }
         _ => None,
     };
-    Some(decoded.unwrap_or((replacement, 1)))
+    Some(decoded.unwrap_or((replacement, 1, rest)))
 }
 
 impl Utf for Utf8 {
     type Unit = u8;
     #[inline]
-    fn add_ascii(text: &[u8], cps: &mut [u32], clusters: &mut [u32], base_cluster: usize) -> usize {
-        if text.first().is_none_or(|&b| b >= 0x80) {
-            return 0;
-        }
-        let n = text.len().min(cps.len()).min(clusters.len());
-        let (Some(bytes), Some(dst_cp), Some(dst_cl)) =
-            (text.get(..n), cps.get_mut(..n), clusters.get_mut(..n))
-        else {
-            return 0;
+    fn add_chunk(
+        text: &[u8],
+        replacement: u32,
+        cps: &mut [u32],
+        clusters: &mut [u32],
+        base_cluster: usize,
+    ) -> (usize, usize) {
+        let avail = cps.len().min(clusters.len());
+        let (Some(dst_cp), Some(dst_cl)) = (cps.get_mut(..avail), clusters.get_mut(..avail)) else {
+            return (0, 0);
         };
-        let mut i = 0usize;
-        for ((&b, cp), cl) in bytes.iter().zip(dst_cp).zip(dst_cl) {
-            if b >= 0x80 {
-                break;
+        let mut units = 0usize;
+        let mut count = 0usize;
+        if text.first().is_some_and(|&b| b < 0x80) {
+            let ascii_n = text.len().min(avail);
+            if let (Some(bytes), Some(acp), Some(acl)) = (
+                text.get(..ascii_n),
+                dst_cp.get_mut(..ascii_n),
+                dst_cl.get_mut(..ascii_n),
+            ) {
+                for ((&b, cp), cl) in bytes.iter().zip(acp).zip(acl) {
+                    if b >= 0x80 {
+                        break;
+                    }
+                    *cp = u32::from(b);
+                    *cl = u32::try_from(base_cluster.wrapping_add(units)).unwrap_or(u32::MAX);
+                    units = units.wrapping_add(1);
+                    count = count.wrapping_add(1);
+                }
             }
-            *cp = u32::from(b);
-            *cl = u32::try_from(base_cluster.wrapping_add(i)).unwrap_or(u32::MAX);
-            i = i.wrapping_add(1);
+            if count == avail || units == text.len() {
+                return (units, count);
+            }
         }
-        i
+        let mut rem = text.get(units..).unwrap_or(&[]);
+        if let (Some(tail_cp), Some(tail_cl)) = (dst_cp.get_mut(count..), dst_cl.get_mut(count..)) {
+            for (cp_slot, cl_slot) in tail_cp.iter_mut().zip(tail_cl.iter_mut()) {
+                let Some((u, step, next_rem)) = decode_utf8_step(rem, replacement) else {
+                    break;
+                };
+                *cp_slot = u;
+                *cl_slot = u32::try_from(base_cluster.wrapping_add(units)).unwrap_or(u32::MAX);
+                rem = next_rem;
+                units = units.wrapping_add(step);
+                count = count.wrapping_add(1);
+            }
+        }
+        (units, count)
     }
     #[inline]
     fn next(text: &[u8], replacement: u32) -> Option<(u32, usize)> {
-        decode_utf8_step(text, replacement)
+        decode_utf8_step(text, replacement).map(|(u, step, _)| (u, step))
     }
     fn prev(text: &[u8], replacement: u32) -> Option<(u32, usize)> {
         let end = text.len();
@@ -208,5 +252,48 @@ impl Utf for Latin1 {
     }
     fn prev(text: &[u8], _: u32) -> Option<(u32, usize)> {
         text.last().map(|&c| (u32::from(c), 1))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::vec::Vec;
+
+    #[test]
+    fn adr0452_i2_utf8_add_chunk_matches_next() {
+        let samples: [&[u8]; 4] = [
+            b"",
+            b"hello world",
+            "日本語テストabc".as_bytes(),
+            &[
+                b'a', 0xC3, 0xA9, 0x80, 0xE3, 0x81, 0x82, 0xED, 0xA0, 0x80, 0xF0, 0x9F, 0x98, 0x80,
+                0xF4, 0x90, 0x80, 0x80, 0xE3, 0x81,
+            ],
+        ];
+        for text in samples {
+            for cap in [0usize, 1, 3, 8, 32] {
+                let mut cps_chunk = alloc::vec![0u32; cap];
+                let mut cls_chunk = alloc::vec![0u32; cap];
+                let (consumed, written) =
+                    Utf8::add_chunk(text, 0xFFFD, &mut cps_chunk, &mut cls_chunk, 7);
+
+                let mut exp_cps = Vec::new();
+                let mut exp_cls = Vec::new();
+                let mut off = 0usize;
+                while exp_cps.len() < cap {
+                    let Some((u, n)) = text.get(off..).and_then(|t| Utf8::next(t, 0xFFFD)) else {
+                        break;
+                    };
+                    exp_cps.push(u);
+                    exp_cls.push(u32::try_from(7 + off).unwrap_or(u32::MAX));
+                    off += n;
+                }
+                assert_eq!(consumed, off);
+                assert_eq!(written, exp_cps.len());
+                assert_eq!(cps_chunk.get(..written), Some(exp_cps.as_slice()));
+                assert_eq!(cls_chunk.get(..written), Some(exp_cls.as_slice()));
+            }
+        }
     }
 }

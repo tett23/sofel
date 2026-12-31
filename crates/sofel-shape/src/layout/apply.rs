@@ -493,6 +493,7 @@ pub(crate) struct ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
     parsed_cache: Option<&'b mut LazyParsedCache<'a>>,
     pub(crate) iter_input: Iter<'p>,
     pub(crate) iter_context: Iter<'p>,
+    iter_context_synced: bool,
 }
 
 impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
@@ -526,8 +527,9 @@ impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
             parsed_cache: None,
             iter_input: Iter::empty(),
             iter_context: Iter::empty(),
+            iter_context_synced: false,
         };
-        c.init_iters();
+        c.iter_input = c.make_iter(false);
         c
     }
 
@@ -553,10 +555,19 @@ impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
         }
     }
 
-    /// `init_iters`.
-    pub(crate) fn init_iters(&mut self) {
-        self.iter_input = self.make_iter(false);
-        self.iter_context = self.make_iter(true);
+    #[inline(always)]
+    fn ensure_iter_context(&mut self) {
+        if !self.iter_context_synced {
+            let is_gpos = self.table == GPOS;
+            let per_syl = self.table == GSUB && self.per_syllable;
+            self.iter_context.reset_props(
+                self.buffer.len,
+                self.lookup_props,
+                u32::MAX,
+                [is_gpos || self.auto_zwnj, true, is_gpos, per_syl],
+            );
+            self.iter_context_synced = true;
+        }
     }
 
     /// `set_lookup_mask` without re-initializing the iterators.
@@ -578,19 +589,17 @@ impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
             self.lookup_mask,
             [is_gpos, self.auto_zwj, is_gpos, per_syl],
         );
-        self.iter_context.reset_props(
-            len,
-            self.lookup_props,
-            u32::MAX,
-            [is_gpos || self.auto_zwnj, true, is_gpos, per_syl],
-        );
+        self.iter_context_synced = false;
     }
 
     #[inline]
     pub(crate) fn iter(&mut self, which: Which) -> &mut Iter<'p> {
         match which {
             Which::Input => &mut self.iter_input,
-            Which::Context => &mut self.iter_context,
+            Which::Context => {
+                self.ensure_iter_context();
+                &mut self.iter_context
+            }
         }
     }
 
@@ -665,6 +674,9 @@ impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
     #[inline]
     pub(crate) fn match_at(&mut self, which: Which, at: usize) -> Match {
         let has_di = self.buffer.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES != 0;
+        if matches!(which, Which::Context) {
+            self.ensure_iter_context();
+        }
         let it = match which {
             Which::Input => &self.iter_input,
             Which::Context => &self.iter_context,
@@ -692,6 +704,9 @@ impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
     #[inline]
     pub(crate) fn may_skip_at(&mut self, which: Which, at: usize) -> Skip {
         let has_di = self.buffer.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES != 0;
+        if matches!(which, Which::Context) {
+            self.ensure_iter_context();
+        }
         let it = match which {
             Which::Input => &self.iter_input,
             Which::Context => &self.iter_context,
@@ -709,6 +724,9 @@ impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
     #[inline]
     pub(crate) fn may_skip_out_at(&mut self, which: Which, at: usize) -> Skip {
         let has_di = self.buffer.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES != 0;
+        if matches!(which, Which::Context) {
+            self.ensure_iter_context();
+        }
         let it = match which {
             Which::Input => &self.iter_input,
             Which::Context => &self.iter_context,
@@ -782,6 +800,9 @@ impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
     #[inline]
     pub(crate) fn iter_next(&mut self, which: Which) -> Result<(), usize> {
         let has_di = self.buffer.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES != 0;
+        if matches!(which, Which::Context) {
+            self.ensure_iter_context();
+        }
         let it = match which {
             Which::Input => &mut self.iter_input,
             Which::Context => &mut self.iter_context,
@@ -810,6 +831,9 @@ impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
     #[inline]
     pub(crate) fn iter_prev(&mut self, which: Which) -> Result<(), usize> {
         let has_di = self.buffer.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES != 0;
+        if matches!(which, Which::Context) {
+            self.ensure_iter_context();
+        }
         let it = match which {
             Which::Input => &mut self.iter_input,
             Which::Context => &mut self.iter_context,
@@ -933,22 +957,54 @@ impl<'p, 'a, 'b, 'f, 'g, 'l, 's> ApplyContext<'p, 'a, 'b, 'f, 'g, 'l, 's> {
                 0
             };
             if !lc.present.is_empty() {
-                note_glyph(self.plan, lc, self.table, glyph);
-                if self.table == GSUB && lc.column_word != usize::MAX {
-                    let cw = lc.column_word;
-                    let in_place = !ligature
-                        && !component
-                        && (!self.buffer.have_output
-                            || (!self.buffer.have_separate_output
-                                && self.buffer.out_len == cur_idx));
-                    if in_place && lc.column_len == cur_len {
-                        if let (Some(g), Some(slot)) =
-                            (lc.glyph_lookups.get(self.table), lc.column.get_mut(cur_idx))
-                        {
-                            *slot = g.word(glyph, cw);
+                if lc.present.len() == 1 {
+                    if lc
+                        .glyph_lookups
+                        .get(self.table)
+                        .is_some_and(|g| !g.knows(glyph))
+                    {
+                        fill_glyph_lookups(self.plan, lc, self.table, glyph);
+                    }
+                    let bits = lc
+                        .glyph_lookups
+                        .get(self.table)
+                        .map_or(u64::MAX, |g| g.word(glyph, 0));
+                    if let Some(p0) = lc.present.first_mut() {
+                        *p0 |= bits;
+                    }
+                    if self.table == GSUB && lc.column_word != usize::MAX {
+                        let cw = lc.column_word;
+                        let in_place = !ligature
+                            && !component
+                            && (!self.buffer.have_output
+                                || (!self.buffer.have_separate_output
+                                    && self.buffer.out_len == cur_idx));
+                        if in_place && cw == 0 && lc.column_len == cur_len {
+                            if let Some(slot) = lc.column.get_mut(cur_idx) {
+                                *slot = bits;
+                            }
+                        } else {
+                            lc.column_word = usize::MAX;
                         }
-                    } else {
-                        lc.column_word = usize::MAX;
+                    }
+                } else {
+                    note_glyph(self.plan, lc, self.table, glyph);
+                    if self.table == GSUB && lc.column_word != usize::MAX {
+                        let cw = lc.column_word;
+                        let in_place = !ligature
+                            && !component
+                            && (!self.buffer.have_output
+                                || (!self.buffer.have_separate_output
+                                    && self.buffer.out_len == cur_idx));
+                        if in_place && lc.column_len == cur_len {
+                            if let (Some(g), Some(slot)) =
+                                (lc.glyph_lookups.get(self.table), lc.column.get_mut(cur_idx))
+                            {
+                                *slot = g.word(glyph, cw);
+                            }
+                        } else {
+                            lc.column_word = usize::MAX;
+                        }
                     }
                 }
             }
@@ -7202,26 +7258,35 @@ fn advance_to_next_match(
     index: usize,
     digest: Digest,
 ) -> bool {
+    let (len, idx) = (c.buffer.len, c.buffer.idx);
+    if idx >= len {
+        return false;
+    }
     if let Some(lc) = c.buffer.lazy_cache.as_deref()
         && !lc.present.is_empty()
         && let Some(g) = lc.glyph_lookups.get(c.table)
     {
         let (word, bit) = (index >> 6, 1u64 << (index & 63));
-        let (len, idx) = (c.buffer.len, c.buffer.idx);
         let (lmask, lprops) = (c.lookup_mask, c.lookup_props);
         // The column holds the glyphs as they were, aligned at the end.
         let col_len = lc.column_len.min(lc.column.len());
         let clean = if lc.column_word == word {
-            c.buffer.clean_tail.min(col_len)
+            c.buffer.clean_tail.min(col_len).min(len)
         } else {
             0
         };
+        let clean_start = len.wrapping_sub(clean);
+        let clean_col = lc
+            .column
+            .get(col_len.wrapping_sub(clean)..col_len)
+            .unwrap_or(&[]);
         let mut j = idx;
         while j < len {
-            let left = len.wrapping_sub(j);
-            if left <= clean {
-                let from = col_len.wrapping_sub(left);
-                let Some(k) = lc.column.get(from..col_len).and_then(|s| position(s, bit)) else {
+            if j >= clean_start {
+                let Some(k) = clean_col
+                    .get(j.wrapping_sub(clean_start)..)
+                    .and_then(|s| position(s, bit))
+                else {
                     j = len;
                     break;
                 };
@@ -7246,8 +7311,7 @@ fn advance_to_next_match(
         }
         return c.buffer.idx < c.buffer.len;
     }
-    let len = c.buffer.len;
-    let mut j = c.buffer.idx;
+    let mut j = idx;
     if c.lookup_props == 0 {
         if let (Some(cps), Some(masks)) = (
             c.buffer.soa.codepoints.get(j..len),
@@ -7433,8 +7497,11 @@ fn apply_known_pairs(
     let mut j = b.idx;
     while let Some(&starts) = column.get(j) {
         if starts & bit == 0 {
-            match column.get(j..).and_then(|s| position(s, bit)) {
-                Some(k) => j = j.wrapping_add(k),
+            match column
+                .get(j.wrapping_add(1)..)
+                .and_then(|s| position(s, bit))
+            {
+                Some(k) => j = j.wrapping_add(1).wrapping_add(k),
                 None => {
                     j = len;
                     break;
@@ -7442,7 +7509,7 @@ fn apply_known_pairs(
             }
         }
         let next = j.wrapping_add(1);
-        let (Some(&m1), Some(&m2)) = (masks.get(j), masks.get(next)) else {
+        let Some(&[m1, m2]) = masks.get(j..=next) else {
             j = len;
             break;
         };
@@ -7454,8 +7521,7 @@ fn apply_known_pairs(
             j = next.wrapping_add(1);
             continue;
         }
-        let (Some(&first), Some(&second), Some(p)) = (cps.get(j), cps.get(next), pos.get_mut(j))
-        else {
+        let (Some(&[first, second]), Some(p)) = (cps.get(j..=next), pos.get_mut(j)) else {
             break;
         };
         let kept = pair_cache::key(index, first, second).and_then(|k| lc.pairs.get(k));
@@ -7474,7 +7540,7 @@ fn apply_known_pairs(
             if b.max_ops < 0 {
                 b.successful = false;
             }
-            if let (Some(&c0), Some(&c1)) = (clusters.get(j), clusters.get(next)) {
+            if let Some(&[c0, c1]) = clusters.get(j..=next) {
                 if c0 < c1 {
                     if let Some(m) = masks.get_mut(next) {
                         *m |= UNSAFE_PAIR_FLAGS;
@@ -7511,7 +7577,10 @@ fn apply_pairs(
         if apply_known_pairs(c, index, LIMIT) {
             ret = true;
         }
-        if !c.buffer.successful || !advance_to_next_match(c, index, digest) {
+        if !c.buffer.successful
+            || c.buffer.idx >= c.buffer.len
+            || !advance_to_next_match(c, index, digest)
+        {
             break;
         }
         let idx = c.buffer.idx;

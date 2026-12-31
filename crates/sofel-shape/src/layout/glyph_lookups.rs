@@ -49,6 +49,12 @@ impl GlyphLookups {
     /// Makes the bits of `lookups` exact for glyphs filled from now on;
     /// drops what is known when that adds a lookup.
     pub(crate) fn activate(&mut self, lookups: &[u64]) {
+        if self.words == 1
+            && let ([a], [l]) = (self.active.as_slice(), lookups)
+            && (l & !a) == 0
+        {
+            return;
+        }
         if self.words == lookups.len() && self.active.iter().zip(lookups).all(|(a, l)| l & !a == 0)
         {
             return;
@@ -141,7 +147,11 @@ impl GlyphLookups {
         };
         let mut acc = *all;
         for (i, (&cp, dst)) in cps.iter().zip(out.iter_mut()).enumerate() {
-            let page = (cp >> 5) as usize;
+            if cp >> 16 != 0 {
+                *all = acc;
+                return Some((i, cp));
+            }
+            let page = ((cp >> 5) as usize) & (DIR - 1);
             let Some(&p) = dir.get(page) else {
                 *all = acc;
                 return Some((i, cp));
@@ -347,20 +357,30 @@ pub(crate) fn position(column: &[u64], bit: u64) -> Option<usize> {
     if column.first().is_some_and(|c| c & bit != 0) {
         return Some(0);
     }
-    if column.len() <= 8 {
-        return column.iter().position(|c| c & bit != 0);
+    let (chunks, tail) = column.as_chunks::<4>();
+    let mut i = 0usize;
+    for &[c0, c1, c2, c3] in chunks {
+        if (c0 | c1 | c2 | c3) & bit != 0 {
+            if c0 & bit != 0 {
+                return Some(i);
+            }
+            if c1 & bit != 0 {
+                return Some(i.wrapping_add(1));
+            }
+            if c2 & bit != 0 {
+                return Some(i.wrapping_add(2));
+            }
+            return Some(i.wrapping_add(3));
+        }
+        i = i.wrapping_add(4);
     }
-    let (chunks, _) = column.as_chunks::<8>();
-    let skip = chunks
-        .iter()
-        .position(|c| c.iter().fold(0, |a, b| a | b) & bit != 0)
-        .unwrap_or(chunks.len())
-        .wrapping_mul(8);
-    column
-        .get(skip..)?
-        .iter()
-        .position(|c| c & bit != 0)
-        .map(|k| skip.wrapping_add(k))
+    for &w in tail {
+        if w & bit != 0 {
+            return Some(i);
+        }
+        i = i.wrapping_add(1);
+    }
+    None
 }
 
 #[cfg(test)]
@@ -517,5 +537,22 @@ mod tests {
         let mut empty_all = 0b0100;
         assert_eq!(g.collect_word0_into(&[], &mut [], &mut empty_all), None);
         assert_eq!(empty_all, 0b0100);
+    }
+
+    #[test]
+    fn adr0452_i1_position_boundary_lengths() {
+        let bit = 1u64 << 17;
+        assert_eq!(position(&[], bit), None);
+        for len in [1usize, 4, 8, 9, 17] {
+            let empty = alloc::vec![0u64; len];
+            assert_eq!(position(&empty, bit), None);
+            for hit in 0..len {
+                let mut col = alloc::vec![0u64; len];
+                if let Some(slot) = col.get_mut(hit) {
+                    *slot = bit;
+                }
+                assert_eq!(position(&col, bit), Some(hit));
+            }
+        }
     }
 }

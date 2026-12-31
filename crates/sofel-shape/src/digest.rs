@@ -31,9 +31,9 @@ impl Digest {
     /// Adds a glyph.
     #[inline(always)]
     pub(crate) fn add(&mut self, g: u32) {
-        for (m, s) in self.masks.iter_mut().zip(SHIFTS) {
-            *m |= 1u64 << ((g >> s) & 63);
-        }
+        self.masks[0] |= 1u64 << ((g >> 4) & 63);
+        self.masks[1] |= 1u64 << (g & 63);
+        self.masks[2] |= 1u64 << ((g >> 6) & 63);
     }
     /// Adds the glyphs `a..=b`.
     #[inline(always)]
