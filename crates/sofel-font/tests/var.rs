@@ -3924,3 +3924,525 @@ fn adr0446_i4_prepared_item_data_and_advance_parity() {
         Ok(0)
     );
 }
+
+#[test]
+#[allow(
+    clippy::arithmetic_side_effects,
+    clippy::cast_possible_truncation,
+    clippy::indexing_slicing
+)]
+fn adr0448_i1_fused_all_points_hb_and_ft_parity() {
+    let mut tables = sample_tables_with_glyf();
+    let fvar = Buf::new()
+        .u32(0x0001_0000)
+        .u16(16)
+        .u16(2)
+        .u16(1)
+        .u16(20)
+        .u16(0)
+        .u16(8)
+        .tag(b"wght")
+        .i32(100 << 16)
+        .i32(400 << 16)
+        .i32(900 << 16)
+        .u16(0)
+        .u16(256)
+        .done();
+    tables.push((b"fvar", fvar));
+
+    // Build gvar with 4 glyphs:
+    //  g1: 2 all-points tuples (shared 0 all-points + private-header 0 all-points) with zero, i8, and i16 runs (12 pts total = 8 outline + 4 phantom).
+    //  g2: 1 all-points tuple followed by 1 private-points IUP tuple (only pt 0 explicit).
+    //  g3: 1 all-points tuple with truncated y-deltas (invalid).
+    let mut gvar = vec![
+        0, 1, 0, 0, 0, 1, 0, 1, // v1.0, 1 axis, 1 shared tuple
+        0, 0, 0, 30, // shared tuple at 30
+        0, 4, 0, 0, // 4 glyphs, short offsets
+        0, 0, 0, 32, // glyph data at 32
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, // 5 offsets
+        0x40, 0x00, // shared 0 = +1.0
+    ];
+    let data_base = gvar.len();
+    let mut add_glyph = |idx: usize, chunk: &[u8]| {
+        let off = (gvar.len() - data_base) / 2;
+        gvar[20 + idx * 2..22 + idx * 2]
+            .copy_from_slice(&u16::try_from(off).unwrap().to_be_bytes());
+        gvar.extend_from_slice(chunk);
+        if (gvar.len() - data_base) % 2 != 0 {
+            gvar.push(0);
+        }
+        let end = (gvar.len() - data_base) / 2;
+        gvar[20 + (idx + 1) * 2..22 + (idx + 1) * 2]
+            .copy_from_slice(&u16::try_from(end).unwrap().to_be_bytes());
+    };
+
+    // g1 tuple 1 (shared 0, shared points sentinel 0x00):
+    //   x: zero x4 (0x83), i8 x4 (3, 10, -20, 30, 40), i16 x4 (0x43, 300, -400, 500, -600)
+    //   y: i8 x4 (3, 1, 2, 3, 4), zero x4 (0x83), i8 x4 (3, -5, 6, -7, 8)
+    let mut t1_data = vec![0x83, 3, 10, (-20i8).cast_unsigned(), 30, 40, 0x43];
+    for v in [300i16, -400, 500, -600] {
+        t1_data.extend_from_slice(&v.to_be_bytes());
+    }
+    t1_data.extend_from_slice(&[
+        3,
+        1,
+        2,
+        3,
+        4,
+        0x83,
+        3,
+        (-5i8).cast_unsigned(),
+        6,
+        (-7i8).cast_unsigned(),
+        8,
+    ]);
+    // g1 tuple 2 (shared 0 + private points header 0x00):
+    //   x: zero x8 (0x87), i8 x4 (3, 2, 4, 6, 8)
+    //   y: zero x12 (0x8b)
+    let t2_data = vec![0x00, 0x87, 3, 2, 4, 6, 8, 0x8b];
+    let mut g1_bytes = Vec::new();
+    g1_bytes.extend_from_slice(&[0x80, 0x02]); // shared points + 2 tuples
+    let sdo1 = 4 + 4 + 4;
+    g1_bytes.extend_from_slice(&u16::try_from(sdo1).unwrap().to_be_bytes());
+    g1_bytes.extend_from_slice(&u16::try_from(t1_data.len()).unwrap().to_be_bytes());
+    g1_bytes.extend_from_slice(&0u16.to_be_bytes());
+    g1_bytes.extend_from_slice(&u16::try_from(t2_data.len()).unwrap().to_be_bytes());
+    g1_bytes.extend_from_slice(&0x2000u16.to_be_bytes());
+    g1_bytes.push(0x00); // shared points all
+    g1_bytes.extend_from_slice(&t1_data);
+    g1_bytes.extend_from_slice(&t2_data);
+    add_glyph(1, &g1_bytes);
+
+    // g2: 2 tuples: tuple 1 all-points (x: i8 x12 = +10, y: zero x12),
+    //   tuple 2 private point [0, 8] (pt 0 and pt 8 phantom0): x=[20, 4], y=[0, 0].
+    let g2_t1: Vec<u8> = [11u8]
+        .into_iter()
+        .chain(core::iter::repeat_n(10u8, 12))
+        .chain([0x8b])
+        .collect();
+    let g2_t2 = vec![2, 1, 0, 8, 1, 20, 4, 0x81];
+    let mut g2_bytes = Vec::new();
+    g2_bytes.extend_from_slice(&[0x80, 0x02]);
+    g2_bytes.extend_from_slice(&u16::try_from(12).unwrap().to_be_bytes());
+    g2_bytes.extend_from_slice(&u16::try_from(g2_t1.len()).unwrap().to_be_bytes());
+    g2_bytes.extend_from_slice(&0u16.to_be_bytes());
+    g2_bytes.extend_from_slice(&u16::try_from(g2_t2.len()).unwrap().to_be_bytes());
+    g2_bytes.extend_from_slice(&0x2000u16.to_be_bytes());
+    g2_bytes.push(0x00);
+    g2_bytes.extend_from_slice(&g2_t1);
+    g2_bytes.extend_from_slice(&g2_t2);
+    add_glyph(2, &g2_bytes);
+
+    // g3: truncated all-points tuple (missing y deltas).
+    let g3_t1 = vec![0x8b]; // x only
+    let mut g3_bytes = Vec::new();
+    g3_bytes.extend_from_slice(&[0x80, 0x01, 0, 8]);
+    g3_bytes.extend_from_slice(&u16::try_from(g3_t1.len()).unwrap().to_be_bytes());
+    g3_bytes.extend_from_slice(&0u16.to_be_bytes());
+    g3_bytes.push(0x00);
+    g3_bytes.extend_from_slice(&g3_t1);
+    add_glyph(3, &g3_bytes);
+
+    tables.push((b"gvar", gvar));
+    tables.sort_by_key(|(t, _)| **t);
+    let bytes = sfnt(&tables);
+    let font = Font::new(&bytes, 0).unwrap();
+    let mut loc = Location::from_normalized_2_14(&font, &[0x2000]); // 0.5
+    loc.prepare(&font);
+    let inst = font.instance(&loc);
+
+    // Expected deltas for g1 at scalar 0.5:
+    let exp_x = [0, 0, 0, 0, 10, -20, 30, 40, 302, -396, 506, -592];
+    let exp_y = [1, 2, 3, 4, 0, 0, 0, 0, -5, 6, -7, 8];
+
+    let mut hb_full = [sofel_font::var::gvar::Point::default(); 12];
+    hb_full[7].end = true;
+    let mut hb_only = hb_full;
+    let mut hb_scratch = sofel_font::var::gvar::HbScratch::default();
+    let mut budget = 1 << 20;
+    assert_eq!(
+        inst.apply_gvar_hb(1, &mut hb_full, &mut hb_scratch, false, &mut budget),
+        Ok(true)
+    );
+    assert_eq!(
+        inst.apply_gvar_hb(1, &mut hb_only, &mut hb_scratch, true, &mut budget),
+        Ok(true)
+    );
+    for i in 0..12 {
+        assert_eq!(hb_full[i].x, exp_x[i] as f32 * 0.5, "hb_full x[{i}]");
+        assert_eq!(hb_full[i].y, exp_y[i] as f32 * 0.5, "hb_full y[{i}]");
+    }
+    assert_eq!(hb_full[8..], hb_only[8..]);
+
+    let pts = [sofel_geom::Point { x: 10, y: 20 }; 8];
+    let ph = [sofel_geom::Point::default(); 4];
+    let mut ft_scratch = sofel_font::var::gvar::FtScratch::default();
+    assert_eq!(
+        inst.ft_gvar_deltas_points(1, &pts, &ph, || core::iter::once(7usize), &mut ft_scratch),
+        Ok(true)
+    );
+    for i in 0..12 {
+        assert_eq!(
+            ft_scratch.deltas()[i],
+            [exp_x[i] * 0x8000, exp_y[i] * 0x8000],
+            "ft g1[{i}]"
+        );
+    }
+
+    // Glyph 2: all-points followed by private-points IUP (unreferenced contour points 1..8 get IUP delta 20*0.5 = 10 on top of all-points 10*0.5 = 5).
+    let mut hb2 = [sofel_font::var::gvar::Point::default(); 12];
+    hb2[7].end = true;
+    let mut hb2_only = hb2;
+    assert_eq!(
+        inst.apply_gvar_hb(2, &mut hb2, &mut hb_scratch, false, &mut budget),
+        Ok(true)
+    );
+    assert_eq!(
+        inst.apply_gvar_hb(2, &mut hb2_only, &mut hb_scratch, true, &mut budget),
+        Ok(true)
+    );
+    for (i, pt) in hb2.iter().enumerate().take(8) {
+        assert_eq!(pt.x, 15.0, "hb2 x[{i}]");
+    }
+    assert_eq!(hb2[8..], hb2_only[8..]);
+    assert_eq!(hb2[8].x, 7.0);
+
+    assert_eq!(
+        inst.ft_gvar_deltas_points(2, &pts, &ph, || core::iter::once(7usize), &mut ft_scratch),
+        Ok(true)
+    );
+    for (i, d) in ft_scratch.deltas().iter().enumerate().take(8) {
+        assert_eq!(d[0], 15 << 16, "ft g2[{i}]");
+    }
+    assert_eq!(ft_scratch.deltas()[8][0], 7 << 16);
+
+    // Glyph 3: truncated y deltas must return InvalidData.
+    let mut hb3 = [sofel_font::var::gvar::Point::default(); 12];
+    assert_eq!(
+        inst.apply_gvar_hb(3, &mut hb3, &mut hb_scratch, false, &mut budget),
+        Err(sofel_font::var::gvar::GvarError::InvalidData)
+    );
+    assert_eq!(
+        inst.ft_gvar_deltas_points(3, &pts, &ph, || core::iter::once(7usize), &mut ft_scratch),
+        Err(sofel_font::var::gvar::GvarError::InvalidData)
+    );
+}
+
+#[test]
+#[allow(clippy::arithmetic_side_effects, clippy::indexing_slicing)]
+fn adr0448_i2_intermediate_zero_coord_scalar_parity() {
+    let mut tables = sample_tables_with_glyf();
+    let fvar = Buf::new()
+        .u32(0x0001_0000)
+        .u16(16)
+        .u16(2)
+        .u16(2)
+        .u16(20)
+        .u16(0)
+        .u16(8)
+        .tag(b"wght")
+        .i32(100 << 16)
+        .i32(400 << 16)
+        .i32(900 << 16)
+        .u16(0)
+        .u16(256)
+        .tag(b"wdth")
+        .i32(75 << 16)
+        .i32(100 << 16)
+        .i32(125 << 16)
+        .u16(0)
+        .u16(256)
+        .done();
+    let mut fvar = fvar;
+    fvar[14..16].copy_from_slice(&12u16.to_be_bytes());
+    tables.push((b"fvar", fvar));
+
+    // 2 axes, 1 glyph (g1, 8 points = 4 outline + 4 phantom), 2 intermediate tuples:
+    //   tuple 0: peak=(0.5, 1.0), start=(0.25, 0.5), end=(1.0, 1.0) -> coord=(0.5, 0.0) gives scalar=0!
+    //   tuple 1: peak=(0.5, 0.0), start=(0.0, 0.0), end=(1.0, 0.0) -> coord=(0.5, 0.0) gives scalar=1.0!
+    let t0_data = [3u8, 99, 99, 99, 99, 3, 99, 99, 99, 99, 0x83];
+    let t1_data = [7u8, 10, 20, 30, 40, 0, 0, 0, 0, 0x87];
+    let mut g1 = Vec::new();
+    g1.extend_from_slice(&[0x80, 0x02]);
+    let sdo = 4 + 2 * (4 + 4 + 8);
+    g1.extend_from_slice(&u16::try_from(sdo).unwrap().to_be_bytes());
+    // tuple 0 header (embedded + intermediate)
+    g1.extend_from_slice(&u16::try_from(t0_data.len()).unwrap().to_be_bytes());
+    g1.extend_from_slice(&0xC000u16.to_be_bytes());
+    for v in [0x2000i16, 0x4000, 0x1000, 0x2000, 0x4000, 0x4000] {
+        g1.extend_from_slice(&v.to_be_bytes());
+    }
+    // tuple 1 header (embedded + intermediate)
+    g1.extend_from_slice(&u16::try_from(t1_data.len()).unwrap().to_be_bytes());
+    g1.extend_from_slice(&0xC000u16.to_be_bytes());
+    for v in [0x2000i16, 0, 0, 0, 0x4000, 0] {
+        g1.extend_from_slice(&v.to_be_bytes());
+    }
+    g1.push(0x00);
+    g1.extend_from_slice(&t0_data);
+    g1.extend_from_slice(&t1_data);
+    if g1.len() % 2 != 0 {
+        g1.push(0);
+    }
+
+    let mut gvar = vec![
+        0, 1, 0, 0, 0, 2, 0, 0, // v1.0, 2 axes, 0 shared
+        0, 0, 0, 26, // shared at 26
+        0, 2, 0, 0, // 2 glyphs, short offsets
+        0, 0, 0, 26, // glyph data at 26
+        0, 0, 0, 0, 0, 0, // 3 offsets
+    ];
+    let g1_words = u16::try_from(g1.len() / 2).unwrap();
+    gvar[24..26].copy_from_slice(&g1_words.to_be_bytes());
+    gvar.extend_from_slice(&g1);
+    tables.push((b"gvar", gvar));
+    tables.sort_by_key(|(t, _)| **t);
+
+    let bytes = sfnt(&tables);
+    let font = Font::new(&bytes, 0).unwrap();
+    let mut loc = Location::from_normalized_2_14(&font, &[0x2000, 0]);
+    loc.prepare(&font);
+    let inst = font.instance(&loc);
+
+    let pts = [sofel_geom::Point { x: 0, y: 0 }; 4];
+    let ph = [sofel_geom::Point::default(); 4];
+    let mut ft_scratch = sofel_font::var::gvar::FtScratch::default();
+    assert_eq!(
+        inst.ft_gvar_deltas_points(1, &pts, &ph, || core::iter::once(3usize), &mut ft_scratch),
+        Ok(true)
+    );
+    assert_eq!(ft_scratch.deltas()[0], [10 << 16, 0]);
+    assert_eq!(ft_scratch.deltas()[3], [40 << 16, 0]);
+
+    let mut hb_pts = [sofel_font::var::gvar::Point::default(); 8];
+    hb_pts[3].end = true;
+    let mut hb_scratch = sofel_font::var::gvar::HbScratch::default();
+    let mut budget = 1 << 20;
+    assert_eq!(
+        inst.apply_gvar_hb(1, &mut hb_pts, &mut hb_scratch, false, &mut budget),
+        Ok(true)
+    );
+    assert_eq!(hb_pts[0].x, 10.0);
+    assert_eq!(hb_pts[3].x, 40.0);
+}
+
+#[test]
+#[allow(clippy::arithmetic_side_effects, clippy::indexing_slicing)]
+fn adr0448_i3_hb_glyf_metrics_and_unscaled_component_parity() {
+    let fvar = Buf::new()
+        .u32(0x0001_0000)
+        .u16(16)
+        .u16(2)
+        .u16(1)
+        .u16(20)
+        .u16(0)
+        .u16(8)
+        .tag(b"wght")
+        .i32(100 << 16)
+        .i32(400 << 16)
+        .i32(900 << 16)
+        .u16(0)
+        .u16(256)
+        .done();
+    let head = Buf::new()
+        .u32(0x0001_0000)
+        .u32(0x0001_0000)
+        .u32(0)
+        .u32(0x5F0F_3CF5)
+        .u16(0)
+        .u16(1000)
+        .i64(0)
+        .i64(0)
+        .i16(0)
+        .i16(0)
+        .i16(500)
+        .i16(500)
+        .u16(0)
+        .u16(8)
+        .i16(2)
+        .i16(1)
+        .i16(0)
+        .done();
+    let maxp = Buf::new()
+        .u32(0x0001_0000)
+        .u16(3)
+        .u16(8)
+        .u16(2)
+        .u16(16)
+        .u16(2)
+        .u16(1)
+        .u16(0)
+        .u16(0)
+        .u16(0)
+        .u16(0)
+        .u16(0)
+        .u16(0)
+        .u16(0)
+        .u16(0)
+        .done();
+    let hhea = Buf::new()
+        .u32(0x0001_0000)
+        .i16(800)
+        .i16(-200)
+        .i16(0)
+        .u16(600)
+        .i16(0)
+        .i16(0)
+        .i16(0)
+        .i16(1)
+        .i16(0)
+        .i16(0)
+        .i64(0)
+        .i16(0)
+        .u16(3)
+        .done();
+    // g1 has lsb=10 while xMin=30 (shift=20); g2 has lsb=50 while xMin=0 (shift=-50).
+    let hmtx = Buf::new()
+        .u16(500)
+        .i16(0)
+        .u16(600)
+        .i16(10)
+        .u16(600)
+        .i16(50)
+        .done();
+    // g1: rectangle [30..130, 0..100]
+    let g1 = vec![
+        0,
+        1,
+        0,
+        30,
+        0,
+        0,
+        0,
+        130,
+        0,
+        100, // header
+        0,
+        3, // endPts
+        0,
+        0, // instrLen
+        0x01 | 0x02 | 0x10 | 0x20,
+        0x01 | 0x02 | 0x10 | 0x20,
+        0x01 | 0x04 | 0x10 | 0x20,
+        0x01 | 0x02 | 0x20,
+        30,
+        100,
+        100, // x: +30, +100, same, -100
+        100, // y: same, same, +100, same
+    ];
+    // g2: 3 components of g1:
+    //  c0: USE_MY_METRICS, unscaled, dx=20, dy=10
+    //  c1: no USE_MY_METRICS, unscaled, dx=0, dy=0
+    //  c2: no USE_MY_METRICS, scale=0.5 (0x2000), dx=200, dy=50
+    let g2 = Buf::new()
+        .i16(-1)
+        .i16(0)
+        .i16(0)
+        .i16(300)
+        .i16(300)
+        // c0
+        .u16(0x0200 | 0x0002 | 0x0020) // USE_MY_METRICS | ARGS_ARE_XY | MORE
+        .u16(1)
+        .u8(20)
+        .u8(10)
+        // c1
+        .u16(0x0002 | 0x0020) // ARGS_ARE_XY | MORE
+        .u16(1)
+        .u8(0)
+        .u8(0)
+        // c2
+        .u16(0x0001 | 0x0002 | 0x0008) // WORDS | ARGS_ARE_XY | WE_HAVE_A_SCALE
+        .u16(1)
+        .i16(200)
+        .i16(50)
+        .i16(0x2000) // 0.5
+        .done();
+    let mut glyf = Vec::new();
+    let mut loca = Vec::new();
+    for g in [&[][..], &g1[..], &g2[..]] {
+        loca.extend_from_slice(&u32::try_from(glyf.len()).unwrap().to_be_bytes());
+        glyf.extend_from_slice(g);
+    }
+    loca.extend_from_slice(&u32::try_from(glyf.len()).unwrap().to_be_bytes());
+
+    let mut gvar = vec![
+        0, 1, 0, 0, 0, 1, 0, 1, // v1.0, 1 axis, 1 shared
+        0, 0, 0, 28, // shared at 28
+        0, 3, 0, 0, // 3 glyphs
+        0, 0, 0, 30, // data at 30
+        0, 0, 0, 0, 0, 0, 0, 0, // 4 offsets
+        0x40, 0x00, // shared 0 = +1.0
+    ];
+    let data_base = gvar.len();
+    let mut add_glyph = |idx: usize, chunk: &[u8]| {
+        let off = (gvar.len() - data_base) / 2;
+        gvar[20 + idx * 2..22 + idx * 2]
+            .copy_from_slice(&u16::try_from(off).unwrap().to_be_bytes());
+        gvar.extend_from_slice(chunk);
+        if (gvar.len() - data_base) % 2 != 0 {
+            gvar.push(0);
+        }
+        let end = (gvar.len() - data_base) / 2;
+        gvar[20 + (idx + 1) * 2..22 + (idx + 1) * 2]
+            .copy_from_slice(&u16::try_from(end).unwrap().to_be_bytes());
+    };
+    // g1: all 8 points dx=+10, dy=+4
+    add_glyph(
+        1,
+        &[
+            0, 1, 0, 8, 0, 18, 0, 0, 7, 10, 10, 10, 10, 10, 10, 10, 10, 7, 4, 4, 4, 4, 4, 4, 4, 4,
+        ],
+    );
+    // g2: all 7 points (3 components + 4 phantoms) zero x, zero y except phantom0 x=+8
+    add_glyph(2, &[0, 1, 0, 8, 0, 5, 0, 0, 0x82, 0, 8, 0x82, 0x86]);
+
+    let mut tables = vec![
+        (b"fvar", fvar),
+        (b"glyf", glyf),
+        (b"gvar", gvar),
+        (b"head", head),
+        (b"hhea", hhea),
+        (b"hmtx", hmtx),
+        (b"loca", loca),
+        (b"maxp", maxp),
+    ];
+    tables.sort_by_key(|(t, _)| **t);
+    let font_bytes = sfnt(&tables);
+    let font = Font::new(&font_bytes, 0).unwrap();
+    let mut prep = Location::from_normalized_2_14(&font, &[0x2000]); // 0.5
+    prep.prepare(&font);
+    let unprep = Location::from_normalized_2_14(&font, &[0x2000]);
+
+    let mut s1 = GlyphScratch::default();
+    let mut s2 = GlyphScratch::default();
+    for gid in [1u32, 2] {
+        let e1 = font
+            .instance(&prep)
+            .glyf_extents_with_scratch(GlyphId(gid), &mut s1);
+        let e2 = font
+            .instance(&unprep)
+            .glyf_extents_with_scratch(GlyphId(gid), &mut s2);
+        assert_eq!(e1, e2, "extents gid={gid}");
+        assert_eq!(
+            font.instance(&prep)
+                .varied_glyf_control_box(GlyphId(gid), &mut s1),
+            font.instance(&unprep)
+                .varied_glyf_control_box(GlyphId(gid), &mut s2),
+            "cbox gid={gid}"
+        );
+    }
+    // At 0.5: g1 varied points are [35..135, 2..102], g1 pp1_x = (30 - 10) + 5 = 25.
+    // For g2:
+    //  c0 (USE_MY_METRICS): [35..135, 2..102] + (20, 10) = [55..155, 12..112]
+    //  c1 (dx=0, dy=0): [35..135, 2..102]
+    //  c2 (scale=0.5, dx=200, dy=50): [17.5..67.5, 1..51] + (200, 50) = [217.5..267.5, 51..101]
+    //  union = [35..267.5, 2..112], shifted left by USE_MY_METRICS pp1_x=25 -> [10..242.5, 2..112].
+    let cbox = font
+        .instance(&prep)
+        .varied_glyf_control_box(GlyphId(2), &mut s1)
+        .unwrap();
+    assert_eq!(cbox.x_min, 10.0);
+    assert_eq!(cbox.x_max, 242.5);
+    assert_eq!(cbox.y_min, 2.0);
+    assert_eq!(cbox.y_max, 112.0);
+}

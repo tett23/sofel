@@ -259,6 +259,11 @@ fn tuple_scalar_ft_tuple<C: FtCoord>(
         if starts.len() < peak.len() || ends.len() < peak.len() {
             return 0;
         }
+        for (i, &p_bytes) in peak.iter().enumerate() {
+            if p_bytes != [0, 0] && coords.get(i).is_none_or(|c| c.raw() == 0) {
+                return 0;
+            }
+        }
         for ((&p_bytes, &s_bytes), &e_bytes) in peak.iter().zip(starts).zip(ends) {
             let coord = coord_iter.next().map_or(0, |c| c.raw());
             let peak = i32::from(i16::from_be_bytes(p_bytes)) * 4;
@@ -1382,6 +1387,7 @@ fn hb_tuples(
     }
     let start = if phantom_only { count - 4 } else { 0 };
     let shared_points = scanner.shared_points();
+    let shared_is_all = shared_points.is_none_or(|p| p.is_all());
     work.start_glyph();
     original.clear();
     // Zero for every point once a tuple is not for all points.
@@ -1402,6 +1408,28 @@ fn hb_tuples(
             return Err(GvarError::BudgetExceeded);
         }
         *budget -= cost;
+        if let Some(delta_bytes) = all_points_delta_bytes(tuple_bytes, private, shared_is_all)? {
+            let private_any = if phantom_only {
+                false
+            } else {
+                *private_any.get_or_insert_with(|| {
+                    let any = scanner.saw_private() || scanner.remaining_has_private_points();
+                    if any {
+                        pending.resize(count, [0.0; 2]);
+                    }
+                    any
+                })
+            };
+            let sums = if private_any {
+                flush = true;
+                &mut *pending
+            } else {
+                &mut *working
+            };
+            add_packed_deltas_hb(delta_bytes, sums, start, count, scalar)
+                .ok_or(GvarError::InvalidData)?;
+            continue;
+        }
         let listed = work
             .read((tuple_bytes, private), shared_points, count)
             .ok_or(GvarError::InvalidData)?;
@@ -1479,6 +1507,304 @@ fn hb_tuples(
 #[inline]
 fn delta_f32(delta: i32) -> f32 {
     delta as f32
+}
+
+#[inline]
+fn all_points_delta_bytes(
+    tuple_bytes: &[u8],
+    private: bool,
+    shared_is_all: bool,
+) -> Result<Option<&[u8]>, GvarError> {
+    if !private {
+        return Ok(shared_is_all.then_some(tuple_bytes));
+    }
+    let (len, hdr) = gvar::packed_point_header(tuple_bytes).ok_or(GvarError::InvalidData)?;
+    if len == 0 {
+        Ok(Some(tuple_bytes.get(hdr..).ok_or(GvarError::InvalidData)?))
+    } else {
+        Ok(None)
+    }
+}
+
+#[inline]
+fn add_packed_deltas_hb(
+    data: &[u8],
+    sums: &mut [[f32; 2]],
+    start: usize,
+    count: usize,
+    scalar: f32,
+) -> Option<()> {
+    let sums = sums.get_mut(..count)?;
+    if start == 0 {
+        let mut dst = &mut *sums;
+        let mut ok = true;
+        let used_x = gvar::visit_packed_deltas(data, count, |from, to, run| {
+            let Some((head, tail)) = core::mem::take(&mut dst).split_at_mut_checked(to - from)
+            else {
+                ok = false;
+                return;
+            };
+            dst = tail;
+            match run {
+                gvar::PackedDeltaRun::Zero => {}
+                gvar::PackedDeltaRun::Bytes(bytes) => {
+                    for (p, &b) in head.iter_mut().zip(bytes) {
+                        p[0] += delta_f32(i32::from(b.cast_signed())) * scalar;
+                    }
+                }
+                gvar::PackedDeltaRun::Words(words) => {
+                    for (p, &w) in head.iter_mut().zip(words) {
+                        p[0] += delta_f32(i32::from(i16::from_be_bytes(w))) * scalar;
+                    }
+                }
+            }
+        })?;
+        if !ok || !dst.is_empty() {
+            return None;
+        }
+        let rem = data.get(used_x..)?;
+        let mut dst = sums;
+        let mut ok = true;
+        let used_y = gvar::visit_packed_deltas(rem, count, |from, to, run| {
+            let Some((head, tail)) = core::mem::take(&mut dst).split_at_mut_checked(to - from)
+            else {
+                ok = false;
+                return;
+            };
+            dst = tail;
+            match run {
+                gvar::PackedDeltaRun::Zero => {}
+                gvar::PackedDeltaRun::Bytes(bytes) => {
+                    for (p, &b) in head.iter_mut().zip(bytes) {
+                        p[1] += delta_f32(i32::from(b.cast_signed())) * scalar;
+                    }
+                }
+                gvar::PackedDeltaRun::Words(words) => {
+                    for (p, &w) in head.iter_mut().zip(words) {
+                        p[1] += delta_f32(i32::from(i16::from_be_bytes(w))) * scalar;
+                    }
+                }
+            }
+        })?;
+        return (ok && dst.is_empty() && used_y == rem.len()).then_some(());
+    }
+    let used_x = gvar::visit_packed_deltas(data, count, |from, to, run| {
+        if to <= start {
+            return;
+        }
+        let skip = start.saturating_sub(from);
+        let dst = &mut sums[from + skip..to];
+        match run {
+            gvar::PackedDeltaRun::Zero => {}
+            gvar::PackedDeltaRun::Bytes(bytes) => {
+                for (p, &b) in dst.iter_mut().zip(&bytes[skip..]) {
+                    p[0] += delta_f32(i32::from(b.cast_signed())) * scalar;
+                }
+            }
+            gvar::PackedDeltaRun::Words(words) => {
+                for (p, &w) in dst.iter_mut().zip(&words[skip..]) {
+                    p[0] += delta_f32(i32::from(i16::from_be_bytes(w))) * scalar;
+                }
+            }
+        }
+    })?;
+    let rem = data.get(used_x..)?;
+    let used_y = gvar::visit_packed_deltas(rem, count, |from, to, run| {
+        if to <= start {
+            return;
+        }
+        let skip = start.saturating_sub(from);
+        let dst = &mut sums[from + skip..to];
+        match run {
+            gvar::PackedDeltaRun::Zero => {}
+            gvar::PackedDeltaRun::Bytes(bytes) => {
+                for (p, &b) in dst.iter_mut().zip(&bytes[skip..]) {
+                    p[1] += delta_f32(i32::from(b.cast_signed())) * scalar;
+                }
+            }
+            gvar::PackedDeltaRun::Words(words) => {
+                for (p, &w) in dst.iter_mut().zip(&words[skip..]) {
+                    p[1] += delta_f32(i32::from(i16::from_be_bytes(w))) * scalar;
+                }
+            }
+        }
+    })?;
+    (used_y == rem.len()).then_some(())
+}
+
+#[inline]
+fn init_packed_deltas_ft_small(
+    data: &[u8],
+    sums: &mut Vec<[i32; 2]>,
+    count: usize,
+    scalar: i32,
+) -> Option<()> {
+    const ZEROS8: [[i32; 2]; 8] = [[0; 2]; 8];
+    sums.reserve(count);
+    let used_x = gvar::visit_packed_deltas(data, count, |from, to, run| match run {
+        gvar::PackedDeltaRun::Zero => {
+            if let Some(zeros) = ZEROS8.get(..to - from) {
+                sums.extend_from_slice(zeros);
+            } else {
+                sums.resize(to, [0; 2]);
+            }
+        }
+        gvar::PackedDeltaRun::Bytes(bytes) => {
+            sums.extend(
+                bytes
+                    .iter()
+                    .map(|&b| [i32::from(b.cast_signed()).wrapping_mul(scalar), 0]),
+            );
+        }
+        gvar::PackedDeltaRun::Words(words) => {
+            sums.extend(
+                words
+                    .iter()
+                    .map(|&w| [i32::from(i16::from_be_bytes(w)).wrapping_mul(scalar), 0]),
+            );
+        }
+    })?;
+    let rem = data.get(used_x..)?;
+    if sums.len() != count {
+        return None;
+    }
+    let mut dst = sums.get_mut(..count)?;
+    let mut ok = true;
+    let used_y = gvar::visit_packed_deltas(rem, count, |from, to, run| {
+        let Some((head, tail)) = core::mem::take(&mut dst).split_at_mut_checked(to - from) else {
+            ok = false;
+            return;
+        };
+        dst = tail;
+        match run {
+            gvar::PackedDeltaRun::Zero => {}
+            gvar::PackedDeltaRun::Bytes(bytes) => {
+                for (p, &b) in head.iter_mut().zip(bytes) {
+                    p[1] = i32::from(b.cast_signed()).wrapping_mul(scalar);
+                }
+            }
+            gvar::PackedDeltaRun::Words(words) => {
+                for (p, &w) in head.iter_mut().zip(words) {
+                    p[1] = i32::from(i16::from_be_bytes(w)).wrapping_mul(scalar);
+                }
+            }
+        }
+    })?;
+    (ok && dst.is_empty() && used_y == rem.len()).then_some(())
+}
+
+#[inline]
+fn add_packed_deltas_ft(
+    data: &[u8],
+    sums: &mut [[i32; 2]],
+    count: usize,
+    scalar: i32,
+    small: bool,
+) -> Option<()> {
+    let sums = sums.get_mut(..count)?;
+    let mut dst = &mut *sums;
+    let mut ok = true;
+    let used_x = if small {
+        gvar::visit_packed_deltas(data, count, |from, to, run| {
+            let Some((head, tail)) = core::mem::take(&mut dst).split_at_mut_checked(to - from)
+            else {
+                ok = false;
+                return;
+            };
+            dst = tail;
+            match run {
+                gvar::PackedDeltaRun::Zero => {}
+                gvar::PackedDeltaRun::Bytes(bytes) => {
+                    for (p, &b) in head.iter_mut().zip(bytes) {
+                        p[0] = p[0].wrapping_add(i32::from(b.cast_signed()).wrapping_mul(scalar));
+                    }
+                }
+                gvar::PackedDeltaRun::Words(words) => {
+                    for (p, &w) in head.iter_mut().zip(words) {
+                        p[0] = p[0]
+                            .wrapping_add(i32::from(i16::from_be_bytes(w)).wrapping_mul(scalar));
+                    }
+                }
+            }
+        })?
+    } else {
+        gvar::visit_packed_deltas(data, count, |from, to, run| {
+            let Some((head, tail)) = core::mem::take(&mut dst).split_at_mut_checked(to - from)
+            else {
+                ok = false;
+                return;
+            };
+            dst = tail;
+            match run {
+                gvar::PackedDeltaRun::Zero => {}
+                gvar::PackedDeltaRun::Bytes(bytes) => {
+                    for (p, &b) in head.iter_mut().zip(bytes) {
+                        p[0] = p[0].wrapping_add(mul_fix(i32::from(b.cast_signed()) << 16, scalar));
+                    }
+                }
+                gvar::PackedDeltaRun::Words(words) => {
+                    for (p, &w) in head.iter_mut().zip(words) {
+                        p[0] = p[0]
+                            .wrapping_add(mul_fix(i32::from(i16::from_be_bytes(w)) << 16, scalar));
+                    }
+                }
+            }
+        })?
+    };
+    if !ok || !dst.is_empty() {
+        return None;
+    }
+    let rem = data.get(used_x..)?;
+    let mut dst = sums;
+    let mut ok = true;
+    let used_y = if small {
+        gvar::visit_packed_deltas(rem, count, |from, to, run| {
+            let Some((head, tail)) = core::mem::take(&mut dst).split_at_mut_checked(to - from)
+            else {
+                ok = false;
+                return;
+            };
+            dst = tail;
+            match run {
+                gvar::PackedDeltaRun::Zero => {}
+                gvar::PackedDeltaRun::Bytes(bytes) => {
+                    for (p, &b) in head.iter_mut().zip(bytes) {
+                        p[1] = p[1].wrapping_add(i32::from(b.cast_signed()).wrapping_mul(scalar));
+                    }
+                }
+                gvar::PackedDeltaRun::Words(words) => {
+                    for (p, &w) in head.iter_mut().zip(words) {
+                        p[1] = p[1]
+                            .wrapping_add(i32::from(i16::from_be_bytes(w)).wrapping_mul(scalar));
+                    }
+                }
+            }
+        })?
+    } else {
+        gvar::visit_packed_deltas(rem, count, |from, to, run| {
+            let Some((head, tail)) = core::mem::take(&mut dst).split_at_mut_checked(to - from)
+            else {
+                ok = false;
+                return;
+            };
+            dst = tail;
+            match run {
+                gvar::PackedDeltaRun::Zero => {}
+                gvar::PackedDeltaRun::Bytes(bytes) => {
+                    for (p, &b) in head.iter_mut().zip(bytes) {
+                        p[1] = p[1].wrapping_add(mul_fix(i32::from(b.cast_signed()) << 16, scalar));
+                    }
+                }
+                gvar::PackedDeltaRun::Words(words) => {
+                    for (p, &w) in head.iter_mut().zip(words) {
+                        p[1] = p[1]
+                            .wrapping_add(mul_fix(i32::from(i16::from_be_bytes(w)) << 16, scalar));
+                    }
+                }
+            }
+        })?
+    };
+    (ok && dst.is_empty() && used_y == rem.len()).then_some(())
 }
 
 /// [`Instance::ft_gvar_deltas`] at 16.16 coordinates that are not those of a
@@ -1587,6 +1913,7 @@ fn ft_deltas_parts<C: FtCoord, O: OriginalPoints<i32>>(
         return Err(GvarError::InvalidData);
     }
     let shared_points = scanner.shared_points();
+    let shared_is_all = shared_points.is_none_or(|p| p.is_all());
     work.start_glyph();
     while let Some((tuple_bytes, private, scalar)) = scanner
         .next_active(
@@ -1597,11 +1924,24 @@ fn ft_deltas_parts<C: FtCoord, O: OriginalPoints<i32>>(
         )
         .map_err(|_| GvarError::InvalidData)?
     {
+        // A 16-bit delta times a factor up to 1 fits; mul_fix is exact.
+        let small = (0..=0x10000).contains(&scalar);
+        if let Some(delta_bytes) = all_points_delta_bytes(tuple_bytes, private, shared_is_all)? {
+            if sums.is_empty() {
+                if small {
+                    init_packed_deltas_ft_small(delta_bytes, sums, count, scalar)
+                        .ok_or(GvarError::InvalidData)?;
+                    continue;
+                }
+                sums.resize(count, [0; 2]);
+            }
+            add_packed_deltas_ft(delta_bytes, sums, count, scalar, small)
+                .ok_or(GvarError::InvalidData)?;
+            continue;
+        }
         let listed = work
             .read((tuple_bytes, private), shared_points, count)
             .ok_or(GvarError::InvalidData)?;
-        // A 16-bit delta times a factor up to 1 fits; mul_fix is exact.
-        let small = (0..=0x10000).contains(&scalar);
         if sums.is_empty() {
             if small && listed == Listed::All {
                 let xs = work.xs.get(..count).unwrap_or(&[]);

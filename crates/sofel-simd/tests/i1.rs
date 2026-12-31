@@ -540,3 +540,32 @@ fn adr0446_i2_glyf_coordinates_short_tail_parity() {
         }
     }
 }
+
+#[test]
+fn adr0448_i3_glyf_coordinates_tail_lengths_parity() {
+    let mut rng = Rng(0xA5A5_5A5A_1234_5678);
+    for axis in [sofel_simd::Axis::X, sofel_simd::Axis::Y] {
+        for groups in [1usize, 2, 4, 8] {
+            for data_len in 0..=16usize {
+                for _ in 0..16 {
+                    let mut flags = vec![[0u8; 4]; groups];
+                    for f in flags.iter_mut().flatten() {
+                        *f = (rng.next() as u8) & 0x36;
+                    }
+                    let data = rng.bytes(data_len);
+                    let mut out_simd = vec![[-1i32; 4]; groups];
+                    let mut out_scalar = vec![[-1i32; 4]; groups];
+                    let used_simd =
+                        sofel_simd::glyf_coordinates(&flags, axis, &data, &mut out_simd);
+                    let used_scalar =
+                        scalar::glyf_coordinates(&flags, axis, &data, &mut out_scalar);
+                    assert_eq!(
+                        (used_simd, out_simd),
+                        (used_scalar, out_scalar),
+                        "{axis:?} groups={groups} data_len={data_len}"
+                    );
+                }
+            }
+        }
+    }
+}

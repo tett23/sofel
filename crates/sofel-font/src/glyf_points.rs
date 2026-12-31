@@ -2,6 +2,7 @@
 
 use alloc::vec::Vec;
 
+use sofel_geom::float::i32_to_f32;
 use sofel_read::glyf::{SimpleHeader, X_SAME_OR_POSITIVE, Y_SAME_OR_POSITIVE};
 use sofel_simd::{Axis, glyf_coordinates};
 
@@ -73,6 +74,25 @@ impl GlyfPoints {
         let xs = self.xs.as_flattened().get(..self.len).unwrap_or(&[]);
         let ys = self.ys.as_flattened().get(..self.len).unwrap_or(&[]);
         xs.iter().zip(ys).map(|(&x, &y)| (x, y))
+    }
+
+    /// Appends all points as `[f32; 2]` followed by the four phantom points.
+    #[inline(always)]
+    pub(crate) fn extend_f32_with_phantoms(
+        &self,
+        out: &mut Vec<[f32; 2]>,
+        phantoms: &[[f32; 2]; 4],
+    ) -> Option<()> {
+        let xs = self.xs.as_flattened().get(..self.len)?;
+        let ys = self.ys.as_flattened().get(..self.len)?;
+        out.reserve(self.len.checked_add(4)?);
+        out.extend(
+            xs.iter()
+                .zip(ys)
+                .map(|(&x, &y)| [i32_to_f32(x), i32_to_f32(y)]),
+        );
+        out.extend_from_slice(phantoms);
+        Some(())
     }
 
     /// `[min_x, min_y, max_x, max_y]` of the points, or `None` when empty.

@@ -700,7 +700,19 @@ pub(crate) fn glyf_coordinates(
         vreinterpret_s16_u8, vst1q_s32, vsubl_s16, vtbl1_u8,
     };
 
+    #[cold]
     #[inline(never)]
+    fn tail_short(data: &[u8], at: usize) -> [u8; 8] {
+        let rem = data.get(at..).unwrap_or(&[]);
+        let len = rem.len().min(7);
+        let mut word = 0u64;
+        for &b in rem.get(..len).unwrap_or(&[]).iter().rev() {
+            word = (word << 8) | u64::from(b);
+        }
+        word.to_le_bytes()
+    }
+
+    #[inline]
     fn tail(data: &[u8], at: usize) -> [u8; 8] {
         // From the last eight bytes of all, if there are so many.
         if let Some((before, last)) = data.split_last_chunk::<8>()
@@ -711,13 +723,7 @@ pub(crate) fn glyf_coordinates(
             let [a, b, c, d, e, f, g, h, ..] = last.to_le_bytes();
             return [a, b, c, d, e, f, g, h];
         }
-        let rem = data.get(at..).unwrap_or(&[]);
-        let len = rem.len().min(7);
-        let mut word = 0u64;
-        for &b in rem.get(..len).unwrap_or(&[]).iter().rev() {
-            word = (word << 8) | u64::from(b);
-        }
-        word.to_le_bytes()
+        tail_short(data, at)
     }
 
     let bit = axis.bit();

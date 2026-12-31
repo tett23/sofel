@@ -896,3 +896,188 @@ fn adr0446_i1_tuple_scanner_reenters_skip_and_reads_mixed_deltas() {
         None
     );
 }
+
+#[test]
+fn adr0448_i1_visit_packed_deltas_parity_and_truncation() {
+    let mut encoded = Vec::new();
+    let mut expected = Vec::new();
+    encoded.push(0x80 | 0); // zero x 1
+    expected.push(0i32);
+    encoded.push(0x80 | 7); // zero x 8
+    expected.extend(core::iter::repeat_n(0, 8));
+    encoded.push(0x80 | 8); // zero x 9
+    expected.extend(core::iter::repeat_n(0, 9));
+    encoded.push(15); // i8 x 16
+    for i in 0..16i8 {
+        let v = i - 8;
+        encoded.push(v.cast_unsigned());
+        expected.push(i32::from(v));
+    }
+    encoded.push(0x40 | 31); // i16 x 32
+    for i in 0..32i16 {
+        let v = i * 100 - 1500;
+        encoded.extend_from_slice(&v.to_be_bytes());
+        expected.push(i32::from(v));
+    }
+    encoded.push(63); // i8 x 64
+    for i in 0..64i8 {
+        let v = i.wrapping_sub(32);
+        encoded.push(v.cast_unsigned());
+        expected.push(i32::from(v));
+    }
+    let total = expected.len();
+    let mut got = vec![-1i32; total];
+    let apply_run =
+        |buf: &mut [i32], from: usize, to: usize, run: gvar::PackedDeltaRun<'_>| match run {
+            gvar::PackedDeltaRun::Zero => buf[from..to].fill(0),
+            gvar::PackedDeltaRun::Bytes(bytes) => {
+                for (dst, &b) in buf[from..to].iter_mut().zip(bytes) {
+                    *dst = i32::from(b.cast_signed());
+                }
+            }
+            gvar::PackedDeltaRun::Words(words) => {
+                for (dst, &w) in buf[from..to].iter_mut().zip(words) {
+                    *dst = i32::from(i16::from_be_bytes(w));
+                }
+            }
+        };
+    let used = gvar::visit_packed_deltas(&encoded, total, |from, to, run| {
+        apply_run(&mut got, from, to, run);
+    });
+    assert_eq!(used, Some(encoded.len()));
+    assert_eq!(got, expected);
+
+    // Every prefix truncation and point-count overrun matches read_packed_deltas_padded.
+    let mut ref_buf = vec![0i32; total + 8];
+    for cut in 0..encoded.len() {
+        let mut dummy = vec![0i32; total];
+        let v = gvar::visit_packed_deltas(&encoded[..cut], total, |from, to, run| {
+            apply_run(&mut dummy, from, to, run);
+        });
+        assert_eq!(
+            v,
+            gvar::read_packed_deltas_padded(&encoded[..cut], &mut ref_buf, total),
+            "cut={cut}"
+        );
+    }
+    // Overrun count (total - 1) must fail.
+    let mut short = vec![0i32; total];
+    assert_eq!(
+        gvar::visit_packed_deltas(&encoded, total - 1, |from, to, run| {
+            apply_run(&mut short, from, to, run);
+        }),
+        None
+    );
+}
+
+#[test]
+fn adr0448_i2_u64_tuple_scanner_and_sentinel_parity() {
+    let mut gvar_bytes = vec![
+        0, 1, 0, 0, 0, 1, 0, 2, // v1.0, 1 axis, 2 shared tuples
+        0, 0, 0, 26, // shared tuples at 26
+        0, 2, 0, 0, // 2 glyphs, short offsets
+        0, 0, 0, 30, // glyph data at 30
+        0, 0, 0, 0, 0, 0, // 3 glyph offsets
+        0x00, 0x00, // shared 0 = 0
+        0x40, 0x00, // shared 1 = +1.0
+    ];
+    let make_glyph =
+        |has_shared_sentinel: bool, specs: &[(u16, &[u8])], payloads: &[&[u8]]| -> Vec<u8> {
+            let mut hdrs = Vec::new();
+            for (i, (idx, extra)) in specs.iter().enumerate() {
+                let size = u16::try_from(payloads[i].len()).unwrap();
+                hdrs.extend_from_slice(&size.to_be_bytes());
+                hdrs.extend_from_slice(&idx.to_be_bytes());
+                hdrs.extend_from_slice(extra);
+            }
+            let sdo = 4 + hdrs.len();
+            let tvc =
+                u16::try_from(specs.len()).unwrap() | if has_shared_sentinel { 0x8000 } else { 0 };
+            let mut out = Vec::new();
+            out.extend_from_slice(&tvc.to_be_bytes());
+            out.extend_from_slice(&u16::try_from(sdo).unwrap().to_be_bytes());
+            out.extend_from_slice(&hdrs);
+            if has_shared_sentinel {
+                out.push(0x00); // all-points sentinel
+            }
+            for payload in payloads {
+                out.extend_from_slice(payload);
+            }
+            if out.len() % 2 != 0 {
+                out.push(0);
+            }
+            out
+        };
+    // Glyph 0: shared 0x00 sentinel, 10 tuples (<16B tail of 2 tuples after two 4-tuple groups)
+    // with embedded inactive, intermediate inactive, active shared 1, and trailing 0x2000 private flag.
+    let specs0: [(u16, &[u8]); 10] = [
+        (0, &[]),
+        (0, &[]),
+        (0, &[]),
+        (0, &[]),
+        (0x8000, &[0xc0, 0x00]),
+        (0, &[]),
+        (0x4000, &[0x10, 0x00, 0x40, 0x00]),
+        (1, &[]),
+        (0, &[]),
+        (0x2000, &[]),
+    ];
+    let payloads0: [&[u8]; 10] = [
+        &[1],
+        &[2],
+        &[3],
+        &[4],
+        &[5],
+        &[6],
+        &[7],
+        &[0xca, 0xfe],
+        &[9],
+        &[10],
+    ];
+    let g0 = make_glyph(true, &specs0, &payloads0);
+    // Glyph 1: 3 tuples (< 4 tuples -> < 16B header), no 0x2000.
+    let specs1: [(u16, &[u8]); 3] = [(0, &[]), (1, &[]), (0, &[])];
+    let payloads1: [&[u8]; 3] = [&[1], &[0xbe, 0xef], &[3]];
+    let g1 = make_glyph(true, &specs1, &payloads1);
+
+    let data_base = gvar_bytes.len();
+    gvar_bytes.extend_from_slice(&g0);
+    let off1 = (gvar_bytes.len() - data_base) / 2;
+    gvar_bytes[22..24].copy_from_slice(&u16::try_from(off1).unwrap().to_be_bytes());
+    gvar_bytes.extend_from_slice(&g1);
+    let off2 = (gvar_bytes.len() - data_base) / 2;
+    gvar_bytes[24..26].copy_from_slice(&u16::try_from(off2).unwrap().to_be_bytes());
+
+    let table = Gvar::new(&gvar_bytes, gvar::TAG).unwrap();
+    let shared = [0i32, 0x4000];
+
+    let mut s0 = table.scan_tuples(0).unwrap().unwrap();
+    assert!(s0.shared_points().is_some_and(|p| p.is_all()));
+    assert!(s0.remaining_has_private_points());
+    assert_eq!(
+        s0.next_active(&table, &shared, |s| s == 0, |_, _| 0)
+            .unwrap(),
+        Some((&[0xca, 0xfe][..], false, 0x4000))
+    );
+    assert!(s0.remaining_has_private_points());
+    assert_eq!(
+        s0.next_active(&table, &shared, |s| s == 0, |_, _| 0)
+            .unwrap(),
+        None
+    );
+    assert!(!s0.remaining_has_private_points());
+
+    let mut s1 = table.scan_tuples(1).unwrap().unwrap();
+    assert!(s1.shared_points().is_some_and(|p| p.is_all()));
+    assert!(!s1.remaining_has_private_points());
+    assert_eq!(
+        s1.next_active(&table, &shared, |s| s == 0, |_, _| 0)
+            .unwrap(),
+        Some((&[0xbe, 0xef][..], false, 0x4000))
+    );
+    assert_eq!(
+        s1.next_active(&table, &shared, |s| s == 0, |_, _| 0)
+            .unwrap(),
+        None
+    );
+}

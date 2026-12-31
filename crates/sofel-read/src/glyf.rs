@@ -310,8 +310,10 @@ impl<'a> SimpleHeader<'a> {
             left = left.checked_sub(count)?;
             if let Some(to) = out.first_chunk_mut::<8>() {
                 *to = [flag; 8];
-            }
-            if count > 8 || out.len() < 8 {
+                if count > 8 {
+                    fill(out.get_mut(8..count)?, flag);
+                }
+            } else {
                 fill(out.get_mut(..count)?, flag);
             }
             out = out.get_mut(count..)?;
