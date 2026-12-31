@@ -1388,7 +1388,7 @@ fn build_lazy_gsub_entry<'a>(
         let Ok((eff_type, sub_slice)) = gsub_view::unwrapped_subtable(&lookup, k) else {
             continue;
         };
-        let Ok(table) = gsub_view::parse(eff_type, sub_slice) else {
+        let Some(cov) = gsub_view::primary_coverage(eff_type, sub_slice) else {
             continue;
         };
         use_rules |= matches!(
@@ -1400,7 +1400,7 @@ fn build_lazy_gsub_entry<'a>(
         );
         let (raw_off, raw_len) = slice_off_len(raw_bytes, sub_slice);
         let mut d1 = Digest::default();
-        super::add_coverage(&mut d1, &subst_coverage(&table));
+        super::add_coverage(&mut d1, &cov);
         if !digest.is_full() {
             digest.union(&d1);
         }
@@ -1473,13 +1473,13 @@ fn build_lazy_gpos_entry<'a>(plan: &ShapePlan<'a>, lc: &mut LazyLayoutCache, ind
         let Ok((eff_type, sub_slice)) = gpos_view::unwrapped_subtable(&lookup, k) else {
             continue;
         };
-        let Ok(table) = gpos_view::parse(eff_type, sub_slice) else {
+        let Some(cov) = gpos_view::primary_coverage(eff_type, sub_slice) else {
             continue;
         };
         use_rules |= matches!(eff_type, gpos_view::CONTEXT | gpos_view::CHAIN_CONTEXT);
         let (raw_off, raw_len) = slice_off_len(raw_bytes, sub_slice);
         let mut d1 = Digest::default();
-        super::add_coverage(&mut d1, &pos_coverage(&table));
+        super::add_coverage(&mut d1, &cov);
         if !digest.is_full() {
             digest.union(&d1);
         }
@@ -1542,7 +1542,7 @@ fn ensure_lazy_lookup_accel<'l, 'a>(
     let mut digest_second = Digest::default();
     if table_kind == GSUB {
         let raw_bytes = plan.layout.gsub.raw_bytes;
-        let lookup = plan.layout.gsub.raw_lookup(index);
+        let mut lookup = None;
         for pos in 0..len {
             let sub_idx = start.wrapping_add(pos);
             let Some(meta) = lc.subtables.get(sub_idx).map(LazySubMeta::from_cache) else {
@@ -1551,26 +1551,41 @@ fn ensure_lazy_lookup_accel<'l, 'a>(
             let parsed = if let Some(slice) = meta.raw_slice(raw_bytes) {
                 gsub_view::parse(meta.effective_type, slice).ok()
             } else {
-                lookup.as_ref().and_then(|l| nth_valid_gsub(l, pos))
+                lookup
+                    .get_or_insert_with(|| plan.layout.gsub.raw_lookup(index))
+                    .as_ref()
+                    .and_then(|l| nth_valid_gsub(l, pos))
             };
             let Some(table) = parsed else {
                 continue;
             };
             let d2 = compute_subst_digest_second(&table);
-            let (context_id, (recs_off, recs_len)) = match &table {
-                SubstSubtable::Context(SequenceContext::Coverages { coverages, lookups }) => (
-                    lc.add_sequence_context(0, raw_bytes, *coverages),
-                    slice_off_len(raw_bytes, lookups.data()),
-                ),
-                SubstSubtable::ChainContext(ChainedSequenceContext::Coverages {
-                    backtrack,
-                    input,
-                    lookahead,
-                    lookups,
-                }) => (
-                    lc.add_chained_context(0, raw_bytes, *backtrack, *input, *lookahead),
-                    slice_off_len(raw_bytes, lookups.data()),
-                ),
+            let (context_id, (recs_off, recs_len), rule_meta) = match &table {
+                SubstSubtable::Context(s) => {
+                    let (cid, recs) = match s {
+                        SequenceContext::Coverages { coverages, lookups } => (
+                            lc.add_sequence_context(0, raw_bytes, *coverages),
+                            slice_off_len(raw_bytes, lookups.data()),
+                        ),
+                        _ => (None, (0, 0)),
+                    };
+                    (cid, recs, rule_meta_for_context(lc, raw_bytes, s))
+                }
+                SubstSubtable::ChainContext(s) => {
+                    let (cid, recs) = match s {
+                        ChainedSequenceContext::Coverages {
+                            backtrack,
+                            input,
+                            lookahead,
+                            lookups,
+                        } => (
+                            lc.add_chained_context(0, raw_bytes, *backtrack, *input, *lookahead),
+                            slice_off_len(raw_bytes, lookups.data()),
+                        ),
+                        _ => (None, (0, 0)),
+                    };
+                    (cid, recs, rule_meta_for_chain(lc, raw_bytes, s))
+                }
                 SubstSubtable::ReverseChainSingle {
                     backtrack,
                     lookahead,
@@ -1578,14 +1593,9 @@ fn ensure_lazy_lookup_accel<'l, 'a>(
                 } => (
                     lc.add_reverse_chain_context(0, raw_bytes, *backtrack, *lookahead),
                     (0, 0),
+                    crate::buffer::RULE_META_COVERAGES,
                 ),
-                _ => (None, (0, 0)),
-            };
-            let rule_meta = match &table {
-                SubstSubtable::Context(s) => rule_meta_for_context(lc, raw_bytes, s),
-                SubstSubtable::ChainContext(s) => rule_meta_for_chain(lc, raw_bytes, s),
-                SubstSubtable::ReverseChainSingle { .. } => crate::buffer::RULE_META_COVERAGES,
-                _ => crate::buffer::RULE_META_GLYPHS,
+                _ => (None, (0, 0), crate::buffer::RULE_META_GLYPHS),
             };
             digest_second.union(&d2);
             if let Some(slot) = lc.subtables.get_mut(sub_idx) {
@@ -1603,7 +1613,7 @@ fn ensure_lazy_lookup_accel<'l, 'a>(
         lc.gsub.get(index).and_then(Option::as_ref)
     } else {
         let raw_bytes = plan.layout.gpos.raw_bytes;
-        let lookup = plan.layout.gpos.raw_lookup(index);
+        let mut lookup = None;
         for pos in 0..len {
             let sub_idx = start.wrapping_add(pos);
             let Some(meta) = lc.subtables.get(sub_idx).map(LazySubMeta::from_cache) else {
@@ -1613,66 +1623,73 @@ fn ensure_lazy_lookup_accel<'l, 'a>(
             let parsed = if let Some(slice) = slice_opt {
                 gpos_view::parse(meta.effective_type, slice).ok()
             } else {
-                lookup.as_ref().and_then(|l| nth_valid_gpos(l, pos))
+                lookup
+                    .get_or_insert_with(|| plan.layout.gpos.raw_lookup(index))
+                    .as_ref()
+                    .and_then(|l| nth_valid_gpos(l, pos))
             };
             let Some(table) = parsed else {
                 continue;
             };
             let d2 = compute_pos_digest_second(&table);
-            let is_fmt2 = slice_opt.and_then(|s| s.get(0..2)).map_or_else(
-                || {
-                    lookup
-                        .as_ref()
-                        .is_some_and(|l| super::pair_index::is_pair_format2(l, pos))
-                },
-                |hdr| hdr == [0, 2],
-            );
-            let pair_index = if matches!(table, PosSubtable::PairClasses { .. }) && is_fmt2 {
-                if let Some(pi) = PairIndex::new_lazy(&table, &mut lc.pair_budget) {
-                    let idx = u32::try_from(lc.pair_indexes.len()).ok();
-                    if idx.is_some() {
-                        lc.pair_indexes.push(pi);
+            let mut pair_index = None;
+            let mut pair_cov_map = None;
+            let (context_id, (recs_off, recs_len), rule_meta) = match &table {
+                PosSubtable::PairClasses { .. } => {
+                    let is_fmt2 = slice_opt.and_then(|s| s.get(0..2)).map_or_else(
+                        || {
+                            lookup
+                                .get_or_insert_with(|| plan.layout.gpos.raw_lookup(index))
+                                .as_ref()
+                                .is_some_and(|l| super::pair_index::is_pair_format2(l, pos))
+                        },
+                        |hdr| hdr == [0, 2],
+                    );
+                    if is_fmt2 && let Some(pi) = PairIndex::new_lazy(&table, &mut lc.pair_budget) {
+                        let idx = u32::try_from(lc.pair_indexes.len()).ok();
+                        if idx.is_some() {
+                            lc.pair_indexes.push(pi);
+                        }
+                        pair_index = idx;
                     }
-                    idx
-                } else {
-                    None
+                    (None, (0, 0), crate::buffer::RULE_META_GLYPHS)
                 }
-            } else {
-                None
-            };
-            let pair_cov_map = if let PosSubtable::PairGlyphs { coverage, .. } = &table {
-                if let Some(cm) = CoverageMap::new(coverage, &mut lc.pair_budget) {
-                    let idx = u32::try_from(lc.pair_cov_maps.len()).ok();
-                    if idx.is_some() {
-                        lc.pair_cov_maps.push(cm);
+                PosSubtable::PairGlyphs { coverage, .. } => {
+                    if let Some(cm) = CoverageMap::new(coverage, &mut lc.pair_budget) {
+                        let idx = u32::try_from(lc.pair_cov_maps.len()).ok();
+                        if idx.is_some() {
+                            lc.pair_cov_maps.push(cm);
+                        }
+                        pair_cov_map = idx;
                     }
-                    idx
-                } else {
-                    None
+                    (None, (0, 0), crate::buffer::RULE_META_GLYPHS)
                 }
-            } else {
-                None
-            };
-            let (context_id, (recs_off, recs_len)) = match &table {
-                PosSubtable::Context(SequenceContext::Coverages { coverages, lookups }) => (
-                    lc.add_sequence_context(1, raw_bytes, *coverages),
-                    slice_off_len(raw_bytes, lookups.data()),
-                ),
-                PosSubtable::ChainContext(ChainedSequenceContext::Coverages {
-                    backtrack,
-                    input,
-                    lookahead,
-                    lookups,
-                }) => (
-                    lc.add_chained_context(1, raw_bytes, *backtrack, *input, *lookahead),
-                    slice_off_len(raw_bytes, lookups.data()),
-                ),
-                _ => (None, (0, 0)),
-            };
-            let rule_meta = match &table {
-                PosSubtable::Context(s) => rule_meta_for_context(lc, raw_bytes, s),
-                PosSubtable::ChainContext(s) => rule_meta_for_chain(lc, raw_bytes, s),
-                _ => crate::buffer::RULE_META_GLYPHS,
+                PosSubtable::Context(s) => {
+                    let (cid, recs) = match s {
+                        SequenceContext::Coverages { coverages, lookups } => (
+                            lc.add_sequence_context(1, raw_bytes, *coverages),
+                            slice_off_len(raw_bytes, lookups.data()),
+                        ),
+                        _ => (None, (0, 0)),
+                    };
+                    (cid, recs, rule_meta_for_context(lc, raw_bytes, s))
+                }
+                PosSubtable::ChainContext(s) => {
+                    let (cid, recs) = match s {
+                        ChainedSequenceContext::Coverages {
+                            backtrack,
+                            input,
+                            lookahead,
+                            lookups,
+                        } => (
+                            lc.add_chained_context(1, raw_bytes, *backtrack, *input, *lookahead),
+                            slice_off_len(raw_bytes, lookups.data()),
+                        ),
+                        _ => (None, (0, 0)),
+                    };
+                    (cid, recs, rule_meta_for_chain(lc, raw_bytes, s))
+                }
+                _ => (None, (0, 0), crate::buffer::RULE_META_GLYPHS),
             };
             digest_second.union(&d2);
             if let Some(slot) = lc.subtables.get_mut(sub_idx) {
@@ -8834,7 +8851,6 @@ fn apply_cold_gpos_lookup<'a, const TRACK_UNSAFE: bool>(
 /// neighbour, and the sets of contexts and pairs.
 const WARM_RUN: usize = 128;
 
-const COLD_MULTI_LEN_LIMIT: usize = 16;
 const COLD_SUBTABLE_LIMIT: usize = 64;
 
 /// `hb_ot_map_t::apply`: the lookups of every stage of `table`, with the
@@ -8964,12 +8980,7 @@ fn apply_map_fallback<const TRACK_UNSAFE: bool>(
                                     else {
                                         continue;
                                     };
-                                    let max_subs = if len <= COLD_MULTI_LEN_LIMIT {
-                                        COLD_SUBTABLE_LIMIT
-                                    } else {
-                                        1
-                                    };
-                                    if raw.num_subtables() <= max_subs {
+                                    if raw.num_subtables() <= COLD_SUBTABLE_LIMIT {
                                         if apply_cold_gsub_lookup::<TRACK_UNSAFE>(
                                             &mut c,
                                             raw,
@@ -9106,12 +9117,7 @@ fn apply_map_fallback<const TRACK_UNSAFE: bool>(
                                 else {
                                     continue;
                                 };
-                                let max_subs = if len <= COLD_MULTI_LEN_LIMIT {
-                                    COLD_SUBTABLE_LIMIT
-                                } else {
-                                    1
-                                };
-                                if raw.num_subtables() <= max_subs {
+                                if raw.num_subtables() <= COLD_SUBTABLE_LIMIT {
                                     apply_cold_gpos_lookup::<TRACK_UNSAFE>(
                                         &mut c,
                                         raw,

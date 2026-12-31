@@ -552,7 +552,11 @@ impl<'a> ShapePlan<'a> {
         selective: bool,
     ) -> ShapePlan<'a> {
         let font = instance.font();
-        let variations_index = Self::variations_index_with_gdef(instance, || tables.gdef());
+        let variations_index = Self::variations_index_with_tables(
+            instance,
+            || tables.gdef(),
+            [layout.gsub.variations, layout.gpos.variations],
+        );
         let (script_tags, language_tags) =
             ot_tags_from_script_and_language(props.script, props.language.as_ref());
         let mut builder = MapBuilder::new(&layout, &script_tags, &language_tags);
@@ -641,9 +645,11 @@ impl<'a> ShapePlan<'a> {
             .as_deref()
             .is_some_and(crate::aat::kerning::has_machine);
         let tracking = font
-            .table(Tag(*b"STAT"))
-            .and_then(|t| sofel_font::read::stat::Stat::new(t).ok())
-            .and_then(|_| font.table(Tag(*b"trak")))
+            .table(Tag(*b"trak"))
+            .filter(|_| {
+                font.table(Tag(*b"STAT"))
+                    .is_some_and(|t| sofel_font::read::stat::Stat::new(t).is_ok())
+            })
             .and_then(sofel_font::read::trak::Trak::new);
         let fallback_mark_positioning = adjust && script_fallback_position;
         let no_gsub_gpos = map.lookups[GSUB].is_empty()
@@ -775,14 +781,24 @@ impl<'a> ShapePlan<'a> {
 
     /// The GSUB and GPOS FeatureVariations record indices for an instance.
     pub fn variations_index_for(instance: Instance<'_, '_, '_, '_>) -> [VariationSelection; 2] {
-        Self::variations_index_with_gdef(instance, || instance.font().shaping_table(Tag(*b"GDEF")))
+        let font = instance.font();
+        let variations = [Tag(*b"GSUB"), Tag(*b"GPOS")].map(|tag| {
+            font.table(tag)
+                .and_then(|data| LayoutTable::new(data).ok())
+                .and_then(|table| table.feature_variations().ok().flatten())
+        });
+        Self::variations_index_with_tables(
+            instance,
+            || font.shaping_table(Tag(*b"GDEF")),
+            variations,
+        )
     }
 
-    fn variations_index_with_gdef<'b>(
+    fn variations_index_with_tables<'b>(
         instance: Instance<'_, 'b, '_, '_>,
         gdef_table: impl Fn() -> Option<&'b [u8]>,
+        variations: [Option<sofel_font::read::feature_variations::FeatureVariations<'b>>; 2],
     ) -> [VariationSelection; 2] {
-        let font = instance.font();
         let location = instance.location();
         let gdef_store: OnceCell<Option<ItemVariationStore<'b>>> = OnceCell::new();
         let delta = |outer, inner| {
@@ -802,12 +818,8 @@ impl<'a> ShapePlan<'a> {
                     .unwrap_or(0.0)
             }
         };
-        [Tag(*b"GSUB"), Tag(*b"GPOS")].map(|tag| {
-            let Some(variations) = font
-                .table(tag)
-                .and_then(|data| LayoutTable::new(data).ok())
-                .and_then(|table| table.feature_variations().ok().flatten())
-            else {
+        variations.map(|fv| {
+            let Some(variations) = fv else {
                 return VariationSelection::default();
             };
             VariationSelection {
@@ -816,11 +828,15 @@ impl<'a> ShapePlan<'a> {
                     location.coords_normalized(),
                     delta,
                 ),
-                lookup_conditions: crate::layout::variations::collect_lookup_conditions(
-                    variations,
-                    location.coords_normalized(),
-                    &delta,
-                ),
+                lookup_conditions: if variations.lookup_record_count() == 0 {
+                    Vec::new()
+                } else {
+                    crate::layout::variations::collect_lookup_conditions(
+                        variations,
+                        location.coords_normalized(),
+                        &delta,
+                    )
+                },
             }
         })
     }
