@@ -267,6 +267,7 @@ impl<'a> Gvar<'a> {
             tuple_len,
             data,
             remaining: usize::from(count_flags & 0x0fff),
+            saw_private: false,
         }))
     }
 
@@ -315,6 +316,7 @@ pub struct TupleScanner<'a> {
     tuple_len: usize,
     data: usize,
     remaining: usize,
+    saw_private: bool,
 }
 
 impl<'a> TupleScanner<'a> {
@@ -322,6 +324,62 @@ impl<'a> TupleScanner<'a> {
     #[inline]
     pub fn shared_points(&self) -> Option<PackedPoints<'a>> {
         self.shared_points
+    }
+
+    /// Returns whether any tuple header already scanned by [`Self::next_active`]
+    /// declared private point numbers (`0x2000` flag).
+    #[inline]
+    pub fn saw_private(&self) -> bool {
+        self.saw_private
+    }
+
+    /// Returns whether any remaining tuple header in this glyph declares
+    /// private point numbers (`0x2000` flag).
+    #[inline]
+    pub fn remaining_has_private_points(&self) -> bool {
+        self.remaining != 0 && self.scan_remaining_private_points()
+    }
+
+    #[inline(never)]
+    fn scan_remaining_private_points(&self) -> bool {
+        let mut headers = self.headers;
+        let mut rem = self.remaining;
+        while rem >= 4
+            && let Some((chunk, rest)) = headers.split_first_chunk::<16>()
+        {
+            let &[_, _, i0a, _, _, _, i1a, _, _, _, i2a, _, _, _, i3a, _] = chunk;
+            if (i0a | i1a | i2a | i3a) & 0xe0 != 0 {
+                break;
+            }
+            headers = rest;
+            rem = rem.wrapping_sub(4);
+        }
+        while rem != 0 {
+            rem = rem.wrapping_sub(1);
+            let &[_, _, i0, i1, ref rest @ ..] = headers else {
+                return false;
+            };
+            let index = u16::from_be_bytes([i0, i1]);
+            if index & 0x2000 != 0 {
+                return true;
+            }
+            if index & 0xc000 == 0 {
+                headers = rest;
+            } else {
+                let embedded = index & 0x8000 != 0;
+                let has_inter = index & 0x4000 != 0;
+                let extra =
+                    usize::from(embedded).wrapping_add(usize::from(has_inter).wrapping_mul(2));
+                let Some(coord_len) = extra.checked_mul(self.tuple_len) else {
+                    return false;
+                };
+                let Some(after) = rest.get(coord_len..) else {
+                    return false;
+                };
+                headers = after;
+            }
+        }
+        false
     }
 
     /// Advances to the next tuple whose region scalar does not satisfy
@@ -334,6 +392,60 @@ impl<'a> TupleScanner<'a> {
         is_zero: impl Fn(S) -> bool,
         mut eval: impl FnMut(&Tuple<'a>, Option<(&Tuple<'a>, &Tuple<'a>)>) -> S,
     ) -> Result<Option<ActiveTuple<'a, S>>, ReadError> {
+        while self.remaining >= 4
+            && let Some((chunk, rest)) = self.headers.split_first_chunk::<16>()
+        {
+            let &[
+                s0a,
+                s0b,
+                i0a,
+                i0b,
+                s1a,
+                s1b,
+                i1a,
+                i1b,
+                s2a,
+                s2b,
+                i2a,
+                i2b,
+                s3a,
+                s3b,
+                i3a,
+                i3b,
+            ] = chunk;
+            if (i0a | i1a | i2a | i3a) & 0xc0 != 0 {
+                break;
+            }
+            let k0 = usize::from(u16::from_be_bytes([i0a, i0b]) & 0x0fff);
+            let k1 = usize::from(u16::from_be_bytes([i1a, i1b]) & 0x0fff);
+            let k2 = usize::from(u16::from_be_bytes([i2a, i2b]) & 0x0fff);
+            let k3 = usize::from(u16::from_be_bytes([i3a, i3b]) & 0x0fff);
+            let (Some(&sc0), Some(&sc1), Some(&sc2), Some(&sc3)) = (
+                shared.get(k0),
+                shared.get(k1),
+                shared.get(k2),
+                shared.get(k3),
+            ) else {
+                break;
+            };
+            if !(is_zero(sc0) && is_zero(sc1) && is_zero(sc2) && is_zero(sc3)) {
+                break;
+            }
+            let total = usize::from(u16::from_be_bytes([s0a, s0b]))
+                .wrapping_add(usize::from(u16::from_be_bytes([s1a, s1b])))
+                .wrapping_add(usize::from(u16::from_be_bytes([s2a, s2b])))
+                .wrapping_add(usize::from(u16::from_be_bytes([s3a, s3b])));
+            let Some(next_data) = self.data.checked_add(total) else {
+                break;
+            };
+            if next_data > self.bytes.len() {
+                break;
+            }
+            self.data = next_data;
+            self.headers = rest;
+            self.saw_private |= (i0a | i1a | i2a | i3a) & 0x20 != 0;
+            self.remaining = self.remaining.wrapping_sub(4);
+        }
         while self.remaining != 0 {
             self.remaining = self.remaining.wrapping_sub(1);
             let &[s0, s1, i0, i1, ref rest @ ..] = self.headers else {
@@ -342,6 +454,7 @@ impl<'a> TupleScanner<'a> {
             };
             let size = u16::from_be_bytes([s0, s1]);
             let index = u16::from_be_bytes([i0, i1]);
+            self.saw_private |= index & 0x2000 != 0;
             let data = self.data;
             let next_data = data
                 .checked_add(usize::from(size))
@@ -433,7 +546,7 @@ pub struct Tuple<'a> {
     bytes: &'a [u8],
 }
 
-impl Tuple<'_> {
+impl<'a> Tuple<'a> {
     /// The number of axes.
     pub fn len(&self) -> usize {
         self.bytes.len() / 2
@@ -441,6 +554,11 @@ impl Tuple<'_> {
     /// Whether there are no axes.
     pub fn is_empty(&self) -> bool {
         self.bytes.is_empty()
+    }
+    /// Raw big-endian 2.14 coordinate pairs for each axis.
+    #[inline]
+    pub fn coords(&self) -> &'a [[u8; 2]] {
+        self.bytes.as_chunks::<2>().0
     }
     /// Raw 2.14 coordinate of axis `i`.
     pub fn axis(&self, i: usize) -> Option<i16> {
@@ -1051,15 +1169,25 @@ impl<'a> PackedPoints<'a> {
 }
 
 /// The number of point numbers in the packed list at the start of `data`
+/// (0: all points), and the header byte count (1 or 2).
+#[inline]
+pub fn packed_point_header(data: &[u8]) -> Option<(usize, usize)> {
+    let first = be::u8_at(data, 0)?;
+    if first & 0x80 != 0 {
+        Some((
+            usize::from(u16::from_be_bytes([first & 0x7f, be::u8_at(data, 1)?])),
+            2,
+        ))
+    } else {
+        Some((usize::from(first), 1))
+    }
+}
+
+/// The number of point numbers in the packed list at the start of `data`
 /// (0: all points), before anything else of it is read.
 #[inline]
 pub fn packed_point_count(data: &[u8]) -> Option<usize> {
-    let first = be::u8_at(data, 0)?;
-    Some(if first & 0x80 != 0 {
-        usize::from(u16::from_be_bytes([first & 0x7f, be::u8_at(data, 1)?]))
-    } else {
-        usize::from(first)
-    })
+    packed_point_header(data).map(|(count, _)| count)
 }
 
 /// Decodes packed point runs into `out`, returning the run bytes consumed.
@@ -1104,6 +1232,13 @@ pub fn read_packed_points(data: &[u8], out: &mut [u32]) -> Option<usize> {
     } else {
         1
     };
+    read_packed_points_body(data, header, out)
+}
+
+/// Decodes the run body after a `header`-byte point count obtained from
+/// [`packed_point_header`], returning total bytes consumed from `data`.
+#[inline]
+pub fn read_packed_points_body(data: &[u8], header: usize, out: &mut [u32]) -> Option<usize> {
     let used = decode_packed_point_runs(be::tail_at(data, header)?, out)?;
     header.checked_add(used)
 }
@@ -1119,6 +1254,7 @@ pub fn read_packed_deltas(data: &[u8], out: &mut [i32]) -> Option<usize> {
 /// [`read_packed_deltas`] of `count` deltas for an `out` that can be longer:
 /// what it has after them means nothing then. With seven more slots every
 /// run of eight deltas or less takes the short way.
+#[inline]
 pub fn read_packed_deltas_padded(data: &[u8], out: &mut [i32], count: usize) -> Option<usize> {
     if out.len() < count {
         return None;

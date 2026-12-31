@@ -11,6 +11,7 @@ pub struct DeltaSetIndexMap<'a> {
     format: u8,
     width: u8,
     inner_bits: u8,
+    inner_mask: u32,
     count: u32,
     entries: &'a [u8],
 }
@@ -35,6 +36,7 @@ impl<'a> DeltaSetIndexMap<'a> {
         };
         let width_u8 = (entry_format >> 4 & 3).saturating_add(1);
         let inner_bits = (entry_format & 15).saturating_add(1);
+        let inner_mask = (1u32 << u32::from(inner_bits)).wrapping_sub(1);
         let width = usize::from(width_u8);
         let len = to_usize(count)
             .checked_mul(width)
@@ -46,6 +48,7 @@ impl<'a> DeltaSetIndexMap<'a> {
             format,
             width: width_u8,
             inner_bits,
+            inner_mask,
             count,
             entries,
         })
@@ -117,8 +120,7 @@ impl<'a> DeltaSetIndexMap<'a> {
             }
         };
         let bits = u32::from(self.inner_bits);
-        let mask = (1u32 << bits).wrapping_sub(1);
-        ((raw >> bits) as u16, (raw & mask) as u16)
+        ((raw >> bits) as u16, (raw & self.inner_mask) as u16)
     }
 
     /// Maps `index` to `outer << 16 | inner`; beyond the end uses the last entry.

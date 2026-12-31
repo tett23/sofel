@@ -544,3 +544,179 @@ fn adr0433_i4_single_pass_gvar_tuple_scan_boundaries() {
         Err("bad")
     );
 }
+
+#[test]
+fn adr0440_i1_four_tuple_skip_and_private_scan_boundaries() {
+    // Build a 1-axis gvar with 2 shared tuples (index 0: zero, index 1: active)
+    // and 8 tuples across glyphs to test 3/4/5/8 counts, intermediate fallback,
+    // remaining_has_private_points, Tuple::coords, and 4th-tuple overrun error.
+    let make_gvar = |tuple_specs: &[(u16, &[u8])], data_per_tuple: &[&[u8]]| -> Vec<u8> {
+        let mut gvar_bytes = vec![
+            0, 1, 0, 0, 0, 1, 0, 2, // v1.0, 1 axis, 2 shared tuples
+            0, 0, 0, 24, 0, 1, 0, 0, // shared at 24, 1 glyph, short offsets
+            0, 0, 0, 28, // data at 28
+            0, 0, 0, 0, // glyph 0 offset
+            0x40, 0x00, 0x20, 0x00, // shared 0 = 1.0, shared 1 = 0.5
+        ];
+        let gstart = gvar_bytes.len();
+        let headers_len = 4 + tuple_specs
+            .iter()
+            .map(|(idx, extra)| 4 + extra.len() + usize::from(idx & 0) * 0)
+            .sum::<usize>();
+        let count_flags = u16::try_from(tuple_specs.len()).unwrap();
+        gvar_bytes.extend_from_slice(&count_flags.to_be_bytes());
+        gvar_bytes.extend_from_slice(&u16::try_from(headers_len).unwrap().to_be_bytes());
+        for ((idx, extra), payload) in tuple_specs.iter().zip(data_per_tuple.iter()) {
+            gvar_bytes.extend_from_slice(&u16::try_from(payload.len()).unwrap().to_be_bytes());
+            gvar_bytes.extend_from_slice(&idx.to_be_bytes());
+            gvar_bytes.extend_from_slice(extra);
+        }
+        for payload in data_per_tuple {
+            gvar_bytes.extend_from_slice(payload);
+        }
+        if (gvar_bytes.len() - gstart) % 2 != 0 {
+            gvar_bytes.push(0);
+        }
+        let glen = gvar_bytes.len() - gstart;
+        gvar_bytes[22..24].copy_from_slice(&u16::try_from(glen / 2).unwrap().to_be_bytes());
+        gvar_bytes
+    };
+
+    // 5 shared-0 zero tuples followed by 1 active shared-1 tuple, then 2 shared-0 zero tuples (8 total).
+    let specs = [
+        (0u16, &[][..]),
+        (0, &[]),
+        (0, &[]),
+        (0, &[]),
+        (0, &[]),
+        (1, &[]),
+        (0, &[]),
+        (0x2000, &[]), // inactive trailing tuple with private-points flag
+    ];
+    let payloads: [&[u8]; 8] = [
+        &[0xaa],
+        &[0xbb],
+        &[0xcc],
+        &[0xdd],
+        &[0xee],
+        &[0x12, 0x34],
+        &[0x55],
+        &[0x66],
+    ];
+    let bytes = make_gvar(&specs, &payloads);
+    let table = Gvar::new(&bytes, gvar::TAG).unwrap();
+    assert_eq!(table.shared_tuple(0).unwrap().coords(), &[[0x40, 0x00]]);
+
+    let mut scanner = table.scan_tuples(0).unwrap().unwrap();
+    assert!(scanner.remaining_has_private_points());
+    let first = scanner
+        .next_active(&table, &[0i32, 0x8000], |s| s == 0, |_, _| 0)
+        .unwrap()
+        .unwrap();
+    assert_eq!(first, (&[0x12, 0x34][..], false, 0x8000));
+    // Trailing tuple at index 7 has 0x2000 bit set.
+    assert!(scanner.remaining_has_private_points());
+    assert_eq!(
+        scanner
+            .next_active(&table, &[0i32, 0x8000], |s| s == 0, |_, _| 0)
+            .unwrap(),
+        None
+    );
+    assert!(!scanner.remaining_has_private_points());
+
+    // 3 zero tuples followed by 1 active embedded tuple (tests <4 and non-shared exit from 4-batch).
+    let specs_mixed = [
+        (0u16, &[][..]),
+        (0, &[]),
+        (0, &[]),
+        (0x8000, &[0x40, 0x00][..]),
+    ];
+    let payloads_mixed: [&[u8]; 4] = [&[1], &[2], &[3], &[4, 5]];
+    let mixed_bytes = make_gvar(&specs_mixed, &payloads_mixed);
+    let mixed_table = Gvar::new(&mixed_bytes, gvar::TAG).unwrap();
+    let mut mixed_scanner = mixed_table.scan_tuples(0).unwrap().unwrap();
+    assert!(!mixed_scanner.remaining_has_private_points());
+    let got = mixed_scanner
+        .next_active(
+            &mixed_table,
+            &[0i32, 0],
+            |s| s == 0,
+            |peak, _| {
+                assert_eq!(peak.coords(), &[[0x40, 0x00]]);
+                0x4000
+            },
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(got, (&[4, 5][..], false, 0x4000));
+
+    // 4th tuple in a 4-tuple shared-zero batch whose size overruns the glyph slice must return Err.
+    let mut overrun = make_gvar(
+        &[(0, &[]), (0, &[]), (0, &[]), (0, &[])],
+        &[&[1], &[2], &[3], &[4, 5, 6]],
+    );
+    // Shrink declared glyph 0 offset length by 2 bytes so tuple 3's payload overruns.
+    let cur_half = u16::from_be_bytes([overrun[22], overrun[23]]);
+    overrun[22..24].copy_from_slice(&(cur_half - 1).to_be_bytes());
+    let overrun_table = Gvar::new(&overrun, gvar::TAG).unwrap();
+    let mut overrun_scanner = overrun_table.scan_tuples(0).unwrap().unwrap();
+    assert!(
+        overrun_scanner
+            .next_active(&overrun_table, &[0i32, 0], |s| s == 0, |_, _| 0)
+            .is_err()
+    );
+}
+
+#[test]
+fn adr0440_i3_packed_deltas_long_runs_and_short_tail() {
+    // Mixed run lengths: 9 bytes, 16 words, 17 zeros, 64 bytes -> total 106 deltas.
+    let mut encoded = Vec::new();
+    // Run 1: 9 byte deltas (control = 8)
+    encoded.push(8);
+    let r1: Vec<i8> = (-4..=4).collect();
+    encoded.extend(r1.iter().map(|&v| v.cast_unsigned()));
+    // Run 2: 16 word deltas (control = 0x40 | 15)
+    encoded.push(0x40 | 15);
+    let r2: Vec<i16> = (0..16).map(|i| (i - 8) * 300).collect();
+    for &w in &r2 {
+        encoded.extend_from_slice(&w.to_be_bytes());
+    }
+    // Run 3: 17 zero deltas (control = 0x80 | 16)
+    encoded.push(0x80 | 16);
+    // Run 4: 64 byte deltas (control = 63)
+    encoded.push(63);
+    let r4: Vec<i8> = (0..64i8).map(|i| i.wrapping_sub(32)).collect();
+    encoded.extend(r4.iter().map(|&v| v.cast_unsigned()));
+
+    let total = 9 + 16 + 17 + 64;
+    let mut expected = Vec::new();
+    expected.extend(r1.iter().map(|&v| i32::from(v)));
+    expected.extend(r2.iter().map(|&v| i32::from(v)));
+    expected.extend(core::iter::repeat_n(0, 17));
+    expected.extend(r4.iter().map(|&v| i32::from(v)));
+
+    let mut out = vec![0i32; total + 8];
+    let used = gvar::read_packed_deltas_padded(&encoded, &mut out, total).unwrap();
+    assert_eq!(used, encoded.len());
+    assert_eq!(&out[..total], expected.as_slice());
+
+    // Exact match against PackedDeltas scalar iterator.
+    let (pd, pd_used) = PackedDeltas::parse(&encoded, total).unwrap();
+    assert_eq!(pd_used, encoded.len());
+    assert_eq!(pd.iter().map(i32::from).collect::<Vec<_>>(), expected);
+
+    // Input shorter than 16 bytes with n > 8 and n <= 8.
+    let short = [9u8, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]; // 10 byte deltas (11 bytes total < 16)
+    let mut short_out = vec![0i32; 18];
+    assert_eq!(
+        gvar::read_packed_deltas_padded(&short, &mut short_out, 10),
+        Some(11)
+    );
+    assert_eq!(&short_out[..10], &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+
+    // Truncated >8 run returns None.
+    assert_eq!(
+        gvar::read_packed_deltas_padded(&short[..10], &mut short_out, 10),
+        None
+    );
+}
