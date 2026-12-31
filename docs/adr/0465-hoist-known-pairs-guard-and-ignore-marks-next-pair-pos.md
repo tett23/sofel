@@ -1,6 +1,6 @@
 # ADR 0465: `apply_pairs` 内の `apply_known_pairs` 判定のループ外への移動と `next_pair_pos` の `IGNORE_MARKS` 高速経路
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
