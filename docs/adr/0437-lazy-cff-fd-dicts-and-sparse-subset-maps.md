@@ -1,6 +1,6 @@
 # ADR 0437: CFF の Font DICT 遅延解析と小規模サブセット向け疎写像の導入
 
-Status: proposed
+Status: rejected
 
 ## 文脈
 
