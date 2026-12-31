@@ -1429,6 +1429,8 @@ fn build_lazy_gsub_entry<'a>(
             context_records_off: 0,
             context_records_len: 0,
             rule_meta: crate::buffer::RULE_META_UNSET,
+            chain_set_off: 0,
+            chain_set_len: 0,
         });
         sub_count = sub_count.saturating_add(1);
     }
@@ -1508,6 +1510,8 @@ fn build_lazy_gpos_entry<'a>(plan: &ShapePlan<'a>, lc: &mut LazyLayoutCache, ind
             context_records_off: 0,
             context_records_len: 0,
             rule_meta: crate::buffer::RULE_META_UNSET,
+            chain_set_off: 0,
+            chain_set_len: 0,
         });
         sub_count = sub_count.saturating_add(1);
     }
@@ -2903,25 +2907,36 @@ fn collect_present(plan: &ShapePlan<'_>, table: usize, buffer: &mut Buffer) -> b
         }
         return true;
     }
-    lc.column_len = 0;
-    let mut from = 0usize;
     let total = cps.len();
+    if lc.column.len() < total {
+        lc.column.resize(total, 0);
+    }
+    lc.column_word = 0;
+    lc.column_len = total;
+    let mut from = 0usize;
     while from < total {
-        if let Some(g) = lc.glyph_lookups.get(table) {
-            while let Some(&cp) = cps.get(from) {
-                if !g.add_known_to(cp, &mut lc.present) {
-                    break;
-                }
-                from = from.wrapping_add(1);
-            }
+        let (Some(tail), Some(dst)) = (cps.get(from..), lc.column.get_mut(from..total)) else {
+            break;
+        };
+        let Some(g) = lc.glyph_lookups.get(table) else {
+            break;
+        };
+        let Some((rel, cp)) = g.collect_words_into(tail, dst, &mut lc.present) else {
+            break;
+        };
+        fill_glyph_lookups(plan, lc, table, cp);
+        let bits0 = if let Some(g) = lc.glyph_lookups.get(table) {
+            g.add_to(cp, &mut lc.present);
+            g.word(cp, 0)
+        } else {
+            lc.present.fill(u64::MAX);
+            u64::MAX
+        };
+        let at = from.wrapping_add(rel);
+        if let Some(slot) = lc.column.get_mut(at) {
+            *slot = bits0;
         }
-        if let Some(&cp) = cps.get(from) {
-            fill_glyph_lookups(plan, lc, table, cp);
-            if let Some(g) = lc.glyph_lookups.get(table) {
-                g.add_to(cp, &mut lc.present);
-            }
-            from = from.wrapping_add(1);
-        }
+        from = at.wrapping_add(1);
     }
     true
 }
@@ -3046,7 +3061,7 @@ struct LazyParsedCache<'a> {
     slots: Option<[LazyParsedSlot<'a>; PARSED_CACHE_SLOTS]>,
 }
 
-impl LazyParsedCache<'_> {
+impl<'a> LazyParsedCache<'a> {
     #[inline(always)]
     fn key(table: usize, index: usize, pos: usize) -> u64 {
         ((table as u64) << 63)
@@ -3057,6 +3072,19 @@ impl LazyParsedCache<'_> {
     #[inline(always)]
     fn slot_index(index: usize, pos: usize) -> usize {
         (index.wrapping_mul(5).wrapping_add(pos)) & PARSED_CACHE_SLOTS.wrapping_sub(1)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn init_slots(&mut self) -> &mut [LazyParsedSlot<'a>; PARSED_CACHE_SLOTS] {
+        self.slots.insert(
+            [const {
+                LazyParsedSlot {
+                    key: 0,
+                    sub: LazyParsedSub::None,
+                }
+            }; PARSED_CACHE_SLOTS],
+        )
     }
 }
 
@@ -3624,9 +3652,10 @@ fn apply_lazy_other_gsub<'p, 'a, const TRACK_UNSAFE: bool>(
                 c.parsed_cache = Some(pc);
                 return false;
             };
-            let slots = pc
-                .slots
-                .get_or_insert_with(|| core::array::from_fn(|_| LazyParsedSlot::default()));
+            let slots = match pc.slots.as_mut() {
+                Some(s) => s,
+                None => pc.init_slots(),
+            };
             if let Some(slot) = slots.get_mut(slot_idx) {
                 slot.key = key;
                 slot.sub = LazyParsedSub::Gsub(table);
@@ -3721,9 +3750,10 @@ fn apply_lazy_other_gpos<'p, 'a, const TRACK_UNSAFE: bool>(
                 c.parsed_cache = Some(pc);
                 return false;
             };
-            let slots = pc
-                .slots
-                .get_or_insert_with(|| core::array::from_fn(|_| LazyParsedSlot::default()));
+            let slots = match pc.slots.as_mut() {
+                Some(s) => s,
+                None => pc.init_slots(),
+            };
             if let Some(slot) = slots.get_mut(slot_idx) {
                 slot.key = key;
                 slot.sub = LazyParsedSub::Gpos(table);
@@ -6324,10 +6354,7 @@ enum LookupSource<'a> {
     Slice(LookupRecords<'a>),
     CompiledPlan(&'a [u32]),
     CompiledLazy {
-        table: usize,
-        lookup: usize,
-        subtable: usize,
-        set: usize,
+        set_idx: usize,
         rule_idx: usize,
         len: usize,
     },
@@ -6390,18 +6417,13 @@ fn apply_lookup_from(
                 )
             }
             LookupSource::CompiledLazy {
-                table,
-                lookup,
-                subtable,
-                set,
-                rule_idx,
-                ..
+                set_idx, rule_idx, ..
             } => {
                 let Some(pair) = c
                     .buffer
                     .lazy_cache
                     .as_deref()
-                    .and_then(|lc| lc.chain_rules.get_compiled(table, lookup, subtable, set))
+                    .and_then(|lc| lc.chain_rules.view_at(set_idx))
                     .and_then(|v| {
                         v.rules
                             .get(rule_idx)
@@ -7487,8 +7509,8 @@ fn trie_search_with_lazy<'a>(
             };
             let bt_start_opt = if raw_bt_len == 0 {
                 Some(c.buffer.backtrack_len())
-            } else if raw_bt_len <= MAX_CONTEXT_LENGTH {
-                let mut bt_buf = [0u16; MAX_CONTEXT_LENGTH];
+            } else if raw_bt_len <= 8 {
+                let mut bt_buf = [0u16; 8];
                 let ok = {
                     let Some(lc) = c.buffer.lazy_cache.as_deref() else {
                         continue;
@@ -7510,6 +7532,8 @@ fn trie_search_with_lazy<'a>(
                     continue;
                 }
                 memo.check_backtrack(c, bt_buf.get(..raw_bt_len).unwrap_or_default())
+            } else if raw_bt_len <= MAX_CONTEXT_LENGTH {
+                check_trie_lazy_long_bt(c, memo, set_idx, t_rule as usize, raw_bt_len)
             } else {
                 None
             };
@@ -7779,45 +7803,127 @@ fn try_chain_lazy_set<'a, const TRACK_UNSAFE: bool>(
     m: RuleMatch<'a>,
     has_di: bool,
 ) -> Option<bool> {
-    let key_tuple = (
-        u8::try_from(c.table).unwrap_or(u8::MAX),
-        u16::try_from(c.lookup_index).unwrap_or(u16::MAX),
-        u32::try_from(subtable).unwrap_or(u32::MAX),
-        u32::try_from(index).unwrap_or(u32::MAX),
-    );
-    let already_cached = c.buffer.lazy_cache.as_deref().and_then(|lc| {
-        lc.chain_rules
-            .find_set_index(c.table, c.lookup_index, subtable, index)
+    let sub_cache_idx = c.buffer.lazy_cache.as_deref().and_then(|lc| {
+        let e = if c.table == GSUB {
+            lc.gsub.get(c.lookup_index)?.as_ref()?
+        } else {
+            lc.gpos.get(c.lookup_index)?.as_ref()?
+        };
+        usize::try_from(e.sub_start)
+            .ok()
+            .map(|s| s.wrapping_add(subtable))
     });
-    let set_idx_opt = if let Some(si) = already_cached {
-        Some(si)
-    } else if !c
-        .buffer
-        .lazy_cache
-        .as_deref()
-        .is_some_and(|lc| lc.chain_failed.binary_search(&key_tuple).is_ok())
+    let mut direct_slot: Option<usize> = None;
+    let mut direct_hit: Option<u32> = None;
+    if let Some(sc_idx) = sub_cache_idx
+        && let Some(lc) = c.buffer.lazy_cache.as_deref_mut()
+        && let Some(sc) = lc.subtables.get_mut(sc_idx)
     {
-        if let Ok(Some(set)) = sets.get(index) {
-            if !set.is_empty() {
+        if sc.chain_set_len == 0 {
+            let n = sets.len();
+            if n > 0 && n <= 8192 && lc.chain_set_indices.len().saturating_add(n) <= 65_536 {
+                let off = lc.chain_set_indices.len();
+                if let (Ok(off_u32), Ok(len_u32)) = (u32::try_from(off), u32::try_from(n)) {
+                    lc.chain_set_indices.resize(off.saturating_add(n), 0);
+                    sc.chain_set_off = off_u32;
+                    sc.chain_set_len = len_u32;
+                }
+            }
+        }
+        if index < sc.chain_set_len as usize {
+            let slot = (sc.chain_set_off as usize).wrapping_add(index);
+            direct_slot = Some(slot);
+            direct_hit = lc.chain_set_indices.get(slot).copied();
+        }
+    }
+
+    const CHAIN_SET_EMPTY: u32 = u32::MAX.wrapping_sub(1);
+    const CHAIN_SET_FALLBACK: u32 = u32::MAX;
+    let set_idx_opt = match direct_hit {
+        Some(CHAIN_SET_EMPTY) => return Some(false),
+        Some(CHAIN_SET_FALLBACK) => return None,
+        Some(v) if v > 0 => Some(usize::try_from(v.wrapping_sub(1)).ok()?),
+        Some(_) => {
+            if let Ok(Some(set)) = sets.get(index) {
+                if set.is_empty() {
+                    if let (Some(slot), Some(lc)) =
+                        (direct_slot, c.buffer.lazy_cache.as_deref_mut())
+                        && let Some(cell) = lc.chain_set_indices.get_mut(slot)
+                    {
+                        *cell = CHAIN_SET_EMPTY;
+                    }
+                    return Some(false);
+                }
                 let compiled = c.buffer.lazy_cache.as_deref_mut().and_then(|lc| {
                     let (rules, scratch) = (&mut lc.chain_rules, &mut lc.chain_scratch);
                     rules.compile_one_lazy(c.table, c.lookup_index, subtable, index, set, scratch)
                 });
-                if compiled.is_none()
-                    && let Some(lc) = c.buffer.lazy_cache.as_deref_mut()
-                    && let Err(pos) = lc.chain_failed.binary_search(&key_tuple)
+                if let (Some(slot), Some(lc)) = (direct_slot, c.buffer.lazy_cache.as_deref_mut())
+                    && let Some(cell) = lc.chain_set_indices.get_mut(slot)
                 {
-                    lc.chain_failed.insert(pos, key_tuple);
+                    *cell = compiled
+                        .and_then(|si| u32::try_from(si.wrapping_add(1)).ok())
+                        .unwrap_or(CHAIN_SET_FALLBACK);
                 }
                 compiled
             } else {
+                if let (Some(slot), Some(lc)) = (direct_slot, c.buffer.lazy_cache.as_deref_mut())
+                    && let Some(cell) = lc.chain_set_indices.get_mut(slot)
+                {
+                    *cell = CHAIN_SET_EMPTY;
+                }
+                return Some(false);
+            }
+        }
+        None => {
+            let key_tuple = (
+                u8::try_from(c.table).unwrap_or(u8::MAX),
+                u16::try_from(c.lookup_index).unwrap_or(u16::MAX),
+                u32::try_from(subtable).unwrap_or(u32::MAX),
+                u32::try_from(index).unwrap_or(u32::MAX),
+            );
+            let already_cached = c.buffer.lazy_cache.as_deref().and_then(|lc| {
+                lc.chain_rules
+                    .find_set_index_linear(c.table, c.lookup_index, subtable, index)
+            });
+            if let Some(si) = already_cached {
+                Some(si)
+            } else if !c
+                .buffer
+                .lazy_cache
+                .as_deref()
+                .is_some_and(|lc| lc.chain_failed.binary_search(&key_tuple).is_ok())
+            {
+                if let Ok(Some(set)) = sets.get(index) {
+                    if !set.is_empty() {
+                        let compiled = c.buffer.lazy_cache.as_deref_mut().and_then(|lc| {
+                            let (rules, scratch) = (&mut lc.chain_rules, &mut lc.chain_scratch);
+                            rules.compile_one_lazy(
+                                c.table,
+                                c.lookup_index,
+                                subtable,
+                                index,
+                                set,
+                                scratch,
+                            )
+                        });
+                        if compiled.is_none()
+                            && let Some(lc) = c.buffer.lazy_cache.as_deref_mut()
+                            && let Err(pos) = lc.chain_failed.binary_search(&key_tuple)
+                        {
+                            lc.chain_failed.insert(pos, key_tuple);
+                        }
+                        compiled
+                    } else {
+                        None
+                    }
+                } else {
+                    return Some(false);
+                }
+            } else {
                 None
             }
-        } else {
-            return Some(false);
         }
-    } else {
-        None
     };
 
     let si = set_idx_opt?;
@@ -7830,7 +7936,6 @@ fn try_chain_lazy_set<'a, const TRACK_UNSAFE: bool>(
             v.set.ruleset_digest_la,
         )
     };
-    let key = (c.table, c.lookup_index, subtable, index);
     if !TRACK_UNSAFE
         && !has_di
         && let Some(root) = root_opt
@@ -7844,10 +7949,7 @@ fn try_chain_lazy_set<'a, const TRACK_UNSAFE: bool>(
                 c,
                 matched,
                 LookupSource::CompiledLazy {
-                    table: key.0,
-                    lookup: key.1,
-                    subtable: key.2,
-                    set: key.3,
+                    set_idx: si,
                     rule_idx,
                     len: rec_len,
                 },
@@ -7855,7 +7957,30 @@ fn try_chain_lazy_set<'a, const TRACK_UNSAFE: bool>(
         }
         return Some(false);
     }
-    apply_compiled_chain_rules_lazy::<TRACK_UNSAFE>(c, si, key, m)
+    apply_compiled_chain_rules_lazy::<TRACK_UNSAFE>(c, si, m)
+}
+
+#[cold]
+#[inline(never)]
+fn check_trie_lazy_long_bt<'a>(
+    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+    memo: &mut TrieSearchMemo<'a>,
+    set_idx: usize,
+    rule_idx: usize,
+    raw_bt_len: usize,
+) -> Option<usize> {
+    let mut bt_buf = [0u16; MAX_CONTEXT_LENGTH];
+    {
+        let lc = c.buffer.lazy_cache.as_deref()?;
+        let view = lc.chain_rules.view_at(set_idx)?;
+        let rule = view.rules.get(rule_idx)?;
+        let bt = view.slice_u16(rule.backtrack_start, rule.backtrack_len);
+        if bt.len() != raw_bt_len {
+            return None;
+        }
+        bt_buf.get_mut(..bt.len())?.copy_from_slice(bt);
+    }
+    memo.check_backtrack(c, bt_buf.get(..raw_bt_len).unwrap_or_default())
 }
 
 fn apply_flat_rule_slices<'a>(
@@ -8018,12 +8143,55 @@ fn apply_compiled_chain_rules_plan<'p, 'a, const TRACK_UNSAFE: bool>(
     false
 }
 
+#[cold]
+#[inline(never)]
+fn copy_and_apply_long<'a>(
+    c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
+    set_idx: usize,
+    rule_idx: usize,
+    m: RuleMatch<'a>,
+) -> Option<bool> {
+    let mut bt_buf = [0u16; MAX_CONTEXT_LENGTH];
+    let mut inp_buf = [0u16; MAX_CONTEXT_LENGTH];
+    let mut la_buf = [0u16; MAX_CONTEXT_LENGTH];
+    let (bt_len, inp_len, la_len, lookups_len) = {
+        let lc = c.buffer.lazy_cache.as_deref()?;
+        let view = lc.chain_rules.view_at(set_idx)?;
+        let r = view.rules.get(rule_idx)?;
+        let bt = view.slice_u16(r.backtrack_start, r.backtrack_len);
+        let inp = view.slice_u16(r.input_start, r.input_len);
+        let la = view.slice_u16(r.lookahead_start, r.lookahead_len);
+        if bt.len() > MAX_CONTEXT_LENGTH
+            || inp.len() > MAX_CONTEXT_LENGTH
+            || la.len() > MAX_CONTEXT_LENGTH
+        {
+            return None;
+        }
+        bt_buf.get_mut(..bt.len())?.copy_from_slice(bt);
+        inp_buf.get_mut(..inp.len())?.copy_from_slice(inp);
+        la_buf.get_mut(..la.len())?.copy_from_slice(la);
+        (bt.len(), inp.len(), la.len(), usize::from(r.lookups_len))
+    };
+    let src = LookupSource::CompiledLazy {
+        set_idx,
+        rule_idx,
+        len: lookups_len,
+    };
+    Some(apply_flat_rule_slices(
+        c,
+        bt_buf.get(..bt_len).unwrap_or_default(),
+        inp_buf.get(..inp_len).unwrap_or_default(),
+        la_buf.get(..la_len).unwrap_or_default(),
+        src,
+        m,
+    ))
+}
+
 /// Executes a compiled rule set stored in `LazyLayoutCache`. Returns `None` only
 /// if a rule exceeds stack slice limits and must fall back to the raw iterator.
 fn apply_compiled_chain_rules_lazy<'a, const TRACK_UNSAFE: bool>(
     c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
     set_idx: usize,
-    key: (usize, usize, usize, usize),
     m: RuleMatch<'a>,
 ) -> Option<bool> {
     let (records, rules_len, d_in, d_la) = {
@@ -8038,40 +8206,36 @@ fn apply_compiled_chain_rules_lazy<'a, const TRACK_UNSAFE: bool>(
     };
     let copy_and_apply =
         |c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>, rule_idx: usize| -> Option<bool> {
-            let mut bt_buf = [0u16; MAX_CONTEXT_LENGTH];
-            let mut inp_buf = [0u16; MAX_CONTEXT_LENGTH];
-            let mut la_buf = [0u16; MAX_CONTEXT_LENGTH];
-            let (bt_len, inp_len, la_len, lookups_len) = {
+            let mut bt_buf = [0u16; 8];
+            let mut inp_buf = [0u16; 8];
+            let mut la_buf = [0u16; 8];
+            let (long, bt_len, inp_len, la_len, lookups_len) = {
                 let lc = c.buffer.lazy_cache.as_deref()?;
                 let view = lc.chain_rules.view_at(set_idx)?;
                 let r = view.rules.get(rule_idx)?;
                 let bt = view.slice_u16(r.backtrack_start, r.backtrack_len);
                 let inp = view.slice_u16(r.input_start, r.input_len);
                 let la = view.slice_u16(r.lookahead_start, r.lookahead_len);
-                if bt.len() > MAX_CONTEXT_LENGTH
-                    || inp.len() > MAX_CONTEXT_LENGTH
-                    || la.len() > MAX_CONTEXT_LENGTH
-                {
-                    return None;
-                }
-                if let (Some(bt_dst), Some(inp_dst), Some(la_dst)) = (
-                    bt_buf.get_mut(..bt.len()),
-                    inp_buf.get_mut(..inp.len()),
-                    la_buf.get_mut(..la.len()),
-                ) {
-                    bt_dst.copy_from_slice(bt);
-                    inp_dst.copy_from_slice(inp);
-                    la_dst.copy_from_slice(la);
+                if bt.len() > 8 || inp.len() > 8 || la.len() > 8 {
+                    (true, 0, 0, 0, 0)
                 } else {
-                    return None;
+                    bt_buf.get_mut(..bt.len())?.copy_from_slice(bt);
+                    inp_buf.get_mut(..inp.len())?.copy_from_slice(inp);
+                    la_buf.get_mut(..la.len())?.copy_from_slice(la);
+                    (
+                        false,
+                        bt.len(),
+                        inp.len(),
+                        la.len(),
+                        usize::from(r.lookups_len),
+                    )
                 }
-                (bt.len(), inp.len(), la.len(), usize::from(r.lookups_len))
             };
+            if long {
+                return copy_and_apply_long(c, set_idx, rule_idx, m);
+            }
             let src = LookupSource::CompiledLazy {
-                table: key.0,
-                lookup: key.1,
-                subtable: key.2,
-                set: key.3,
+                set_idx,
                 rule_idx,
                 len: lookups_len,
             };
@@ -9512,31 +9676,15 @@ fn apply_present_inner<const TABLE: usize, const TRACK_UNSAFE: bool>(
     for (stage, bits) in stages.iter().zip(all.chunks_exact(words).skip(1)) {
         let list = lookups.get(start..stage.last_lookup).unwrap_or_default();
         start = stage.last_lookup;
-        let mut before = 0usize;
-        for (w, &stage_bits) in bits.iter().enumerate() {
-            if stage_bits == 0 {
-                continue;
-            }
-            let first = before;
-            before = before.wrapping_add(stage_bits.count_ones() as usize);
-            let mut present = c
-                .buffer
-                .lazy_cache
-                .as_deref()
-                .and_then(|lc| lc.present.get(w))
-                .copied()
-                .unwrap_or(0);
-            if stage_bits & present == 0 {
-                continue;
-            }
-            if (TABLE == GSUB || words > 1)
-                && c.buffer
-                    .lazy_cache
-                    .as_deref()
-                    .is_some_and(|lc| lc.column_word != w)
-            {
-                load_column(TABLE, w, c.buffer);
-                present = c
+        if !list.is_empty() {
+            let mut before = 0usize;
+            for (w, &stage_bits) in bits.iter().enumerate() {
+                if stage_bits == 0 {
+                    continue;
+                }
+                let first = before;
+                before = before.wrapping_add(stage_bits.count_ones() as usize);
+                let mut present = c
                     .buffer
                     .lazy_cache
                     .as_deref()
@@ -9546,14 +9694,7 @@ fn apply_present_inner<const TABLE: usize, const TRACK_UNSAFE: bool>(
                 if stage_bits & present == 0 {
                     continue;
                 }
-            }
-            let mut after = u64::MAX;
-            loop {
-                let left = stage_bits & after & present;
-                if left == 0 {
-                    break;
-                }
-                if TABLE == GSUB
+                if (TABLE == GSUB || words > 1)
                     && c.buffer
                         .lazy_cache
                         .as_deref()
@@ -9567,59 +9708,91 @@ fn apply_present_inner<const TABLE: usize, const TRACK_UNSAFE: bool>(
                         .and_then(|lc| lc.present.get(w))
                         .copied()
                         .unwrap_or(0);
-                    continue;
+                    if stage_bits & present == 0 {
+                        continue;
+                    }
                 }
-                let bit = left.trailing_zeros();
-                after = (u64::MAX << bit) << 1;
-                let index = w.wrapping_mul(64).wrapping_add(bit as usize);
-                let lower = stage_bits & (1u64 << bit).wrapping_sub(1);
-                let Some(lookup) = list.get(first.wrapping_add(lower.count_ones() as usize)) else {
-                    continue;
-                };
-                let Some(lc) = c.buffer.lazy_cache.as_deref_mut() else {
-                    return;
-                };
-                let entry = if TABLE == GSUB {
-                    ensure_lazy_gsub_entry(plan, Some(lc), index)
-                } else {
-                    ensure_lazy_gpos_entry(plan, Some(lc), index)
-                };
-                let Some(mut entry) = entry else { continue };
-                if !entry.accel_built {
-                    let Some(built) = ensure_lazy_lookup_accel(plan, lc, TABLE, index) else {
+                let mut after = u64::MAX;
+                loop {
+                    let left = stage_bits & after & present;
+                    if left == 0 {
+                        break;
+                    }
+                    if TABLE == GSUB
+                        && c.buffer
+                            .lazy_cache
+                            .as_deref()
+                            .is_some_and(|lc| lc.column_word != w)
+                    {
+                        load_column(TABLE, w, c.buffer);
+                        present = c
+                            .buffer
+                            .lazy_cache
+                            .as_deref()
+                            .and_then(|lc| lc.present.get(w))
+                            .copied()
+                            .unwrap_or(0);
+                        continue;
+                    }
+                    let bit = left.trailing_zeros();
+                    after = (u64::MAX << bit) << 1;
+                    let index = w.wrapping_mul(64).wrapping_add(bit as usize);
+                    let lower = stage_bits & (1u64 << bit).wrapping_sub(1);
+                    let Some(lookup) = list.get(first.wrapping_add(lower.count_ones() as usize))
+                    else {
                         continue;
                     };
-                    entry = built;
-                }
-                if !TRACK_UNSAFE
-                    && !entry.digest_second.may_intersect(&c.buffer.digest)
-                    && c.buffer.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES == 0
-                {
-                    continue;
-                }
-                let (props, reverse, digest) = (entry.props, entry.reverse, entry.digest);
-                let subs = (
-                    entry.sub_start as usize,
-                    entry.sub_len as usize,
-                    entry.use_rules,
-                );
-                c.lookup_index = index;
-                c.set_lookup_mask(lookup.mask);
-                c.auto_zwj = lookup.auto_zwj;
-                c.auto_zwnj = lookup.auto_zwnj;
-                c.random = lookup.random;
-                c.per_syllable = lookup.per_syllable;
-                c.buffer.clean_tail = c.buffer.len;
-                let applied =
-                    apply_string::<TRACK_UNSAFE>(&mut c, index, props, reverse, digest, Some(subs));
-                if applied
-                    && TABLE == GSUB
-                    && let Some(lc) = c.buffer.lazy_cache.as_deref_mut()
-                {
-                    if lc.column_word != w || lc.column_len != c.buffer.len {
-                        lc.column_word = usize::MAX;
+                    let Some(lc) = c.buffer.lazy_cache.as_deref_mut() else {
+                        return;
+                    };
+                    let entry = if TABLE == GSUB {
+                        ensure_lazy_gsub_entry(plan, Some(lc), index)
+                    } else {
+                        ensure_lazy_gpos_entry(plan, Some(lc), index)
+                    };
+                    let Some(mut entry) = entry else { continue };
+                    if !entry.accel_built {
+                        let Some(built) = ensure_lazy_lookup_accel(plan, lc, TABLE, index) else {
+                            continue;
+                        };
+                        entry = built;
                     }
-                    present = lc.present.get(w).copied().unwrap_or(0);
+                    if !TRACK_UNSAFE
+                        && !entry.digest_second.may_intersect(&c.buffer.digest)
+                        && c.buffer.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES == 0
+                    {
+                        continue;
+                    }
+                    let (props, reverse, digest) = (entry.props, entry.reverse, entry.digest);
+                    let subs = (
+                        entry.sub_start as usize,
+                        entry.sub_len as usize,
+                        entry.use_rules,
+                    );
+                    c.lookup_index = index;
+                    c.set_lookup_mask(lookup.mask);
+                    c.auto_zwj = lookup.auto_zwj;
+                    c.auto_zwnj = lookup.auto_zwnj;
+                    c.random = lookup.random;
+                    c.per_syllable = lookup.per_syllable;
+                    c.buffer.clean_tail = c.buffer.len;
+                    let applied = apply_string::<TRACK_UNSAFE>(
+                        &mut c,
+                        index,
+                        props,
+                        reverse,
+                        digest,
+                        Some(subs),
+                    );
+                    if applied
+                        && TABLE == GSUB
+                        && let Some(lc) = c.buffer.lazy_cache.as_deref_mut()
+                    {
+                        if lc.column_word != w || lc.column_len != c.buffer.len {
+                            lc.column_word = usize::MAX;
+                        }
+                        present = lc.present.get(w).copied().unwrap_or(0);
+                    }
                 }
             }
         }
@@ -9652,6 +9825,7 @@ trait ColdMask: Copy + Eq {
     fn trailing_zeros(self) -> usize;
     fn leading_zeros(self) -> usize;
     fn clear_lsb(self) -> Self;
+    fn clear_bit(self, j: usize) -> Self;
     fn range_mask(lo: usize, hi_excl: usize) -> Self;
 }
 
@@ -9692,6 +9866,10 @@ impl ColdMask for u32 {
     #[inline(always)]
     fn clear_lsb(self) -> Self {
         self & self.wrapping_sub(1)
+    }
+    #[inline(always)]
+    fn clear_bit(self, j: usize) -> Self {
+        self & !(1u32 << j)
     }
     #[inline(always)]
     fn range_mask(lo: usize, hi_excl: usize) -> Self {
@@ -9746,6 +9924,10 @@ impl ColdMask for u128 {
     #[inline(always)]
     fn clear_lsb(self) -> Self {
         self & self.wrapping_sub(1)
+    }
+    #[inline(always)]
+    fn clear_bit(self, j: usize) -> Self {
+        self & !(1u128 << j)
     }
     #[inline(always)]
     fn range_mask(lo: usize, hi_excl: usize) -> Self {
@@ -9807,6 +9989,10 @@ impl<M: ColdMask, const N: usize> ColdBufferUnique<M, N> {
         self.buf_len = codepoints.len();
         self.min_cp = u32::MAX;
         self.max_cp = 0;
+        if N > 32 && codepoints.len() > 32 {
+            self.ensure_hashed(codepoints);
+            return;
+        }
         for (j, &cp) in codepoints.iter().take(N).enumerate() {
             let bit = M::bit(j);
             let mut found = false;
@@ -9832,6 +10018,43 @@ impl<M: ColdMask, const N: usize> ColdBufferUnique<M, N> {
                 self.len = self.len.wrapping_add(1);
                 self.min_cp = self.min_cp.min(cp);
                 self.max_cp = self.max_cp.max(cp);
+            }
+        }
+        self.valid = true;
+    }
+
+    #[inline(never)]
+    fn ensure_hashed(&mut self, codepoints: &[u32]) {
+        let mut table = [0xFFu8; 256];
+        for (j, &cp) in codepoints.iter().take(N).enumerate() {
+            let bit = M::bit(j);
+            let mut slot =
+                (usize::try_from(cp).unwrap_or(0).wrapping_mul(0x9E37_79B9) >> 24) & 0xFF;
+            for _ in 0..256 {
+                let entry = table.get(slot).copied().unwrap_or(0xFF);
+                if entry == 0xFF {
+                    if let (Some(c_slot), Some(m_slot)) =
+                        (self.cps.get_mut(self.len), self.masks.get_mut(self.len))
+                    {
+                        *c_slot = cp;
+                        *m_slot = bit;
+                        if let Some(t_slot) = table.get_mut(slot) {
+                            *t_slot = u8::try_from(self.len).unwrap_or(0xFE);
+                        }
+                        self.len = self.len.wrapping_add(1);
+                        self.min_cp = self.min_cp.min(cp);
+                        self.max_cp = self.max_cp.max(cp);
+                    }
+                    break;
+                }
+                let u_idx = usize::from(entry);
+                if self.cps.get(u_idx).copied() == Some(cp) {
+                    if let Some(u_mask) = self.masks.get_mut(u_idx) {
+                        u_mask.or_assign(bit);
+                    }
+                    break;
+                }
+                slot = slot.wrapping_add(1) & 0xFF;
             }
         }
         self.valid = true;
@@ -10284,7 +10507,14 @@ fn apply_forward_cold_gsub<'a, const TRACK_UNSAFE: bool, M: ColdMask, const N: u
             if at >= c.buffer.len {
                 break;
             }
-            c.buffer.idx = at;
+            if at < c.buffer.idx {
+                continue;
+            }
+            if !c.buffer.have_output {
+                c.buffer.idx = at;
+            } else if at > c.buffer.idx && !c.buffer.next_glyphs(at.wrapping_sub(c.buffer.idx)) {
+                break;
+            }
         } else if !c.buffer.successful || !advance_to_next_match(c, index, Digest::full()) {
             break;
         }
@@ -10325,15 +10555,22 @@ fn apply_forward_cold_gsub<'a, const TRACK_UNSAFE: bool, M: ColdMask, const N: u
                 };
                 if matched {
                     ok = true;
-                    hit_mask_valid = false;
-                    if skipped_any
-                        && has_context
-                        && matches!(
-                            entry.table,
-                            SubstSubtable::Context(_) | SubstSubtable::ChainContext(_)
-                        )
-                    {
-                        raw_fallback = true;
+                    if matches!(
+                        entry.table,
+                        SubstSubtable::Context(_)
+                            | SubstSubtable::ChainContext(_)
+                            | SubstSubtable::ReverseChainSingle { .. }
+                    ) {
+                        hit_mask_valid = false;
+                        if skipped_any
+                            && has_context
+                            && matches!(
+                                entry.table,
+                                SubstSubtable::Context(_) | SubstSubtable::ChainContext(_)
+                            )
+                        {
+                            raw_fallback = true;
+                        }
                     }
                     break;
                 }
@@ -10354,6 +10591,7 @@ fn apply_backward_cold_gsub<'a, const TRACK_UNSAFE: bool, M: ColdMask, const N: 
     c: &mut ApplyContext<'_, 'a, '_, '_, '_, '_, '_>,
     index: usize,
     scratch: &ColdScratch<SubstSubtable<'a>, M>,
+    union_hit_mask: M,
     skipped_any: bool,
     has_context: bool,
 ) -> bool {
@@ -10362,10 +10600,30 @@ fn apply_backward_cold_gsub<'a, const TRACK_UNSAFE: bool, M: ColdMask, const N: 
     let mut ret = false;
     let mut hit_mask_valid = true;
     let mut raw_fallback = false;
+    let mut rem = union_hit_mask;
     loop {
-        let at = c.buffer.idx;
-        let mask = c.buffer.soa.masks.get(at).copied().unwrap_or(0);
-        if mask & c.lookup_mask != 0 && c.check_glyph_property(at, c.lookup_props) {
+        let should_try = if hit_mask_valid {
+            let mut picked = None;
+            while !rem.is_zero() {
+                let at = N.wrapping_sub(1).wrapping_sub(rem.leading_zeros());
+                rem = rem.clear_bit(at);
+                if at < c.buffer.len {
+                    c.buffer.idx = at;
+                    picked = Some(at);
+                    break;
+                }
+            }
+            if picked.is_none() {
+                break;
+            }
+            true
+        } else {
+            let at = c.buffer.idx;
+            let mask = c.buffer.soa.masks.get(at).copied().unwrap_or(0);
+            mask & c.lookup_mask != 0 && c.check_glyph_property(at, c.lookup_props)
+        };
+        if should_try {
+            let at = c.buffer.idx;
             let applied = if raw_fallback {
                 apply_raw_lookup_at::<TRACK_UNSAFE>(c, index)
             } else {
@@ -10382,15 +10640,14 @@ fn apply_backward_cold_gsub<'a, const TRACK_UNSAFE: bool, M: ColdMask, const N: 
                     };
                     if matched {
                         ok = true;
-                        hit_mask_valid = false;
-                        if skipped_any
-                            && has_context
-                            && matches!(
-                                entry.table,
-                                SubstSubtable::Context(_) | SubstSubtable::ChainContext(_)
-                            )
-                        {
-                            raw_fallback = true;
+                        if matches!(
+                            entry.table,
+                            SubstSubtable::Context(_) | SubstSubtable::ChainContext(_)
+                        ) {
+                            hit_mask_valid = false;
+                            if skipped_any && has_context {
+                                raw_fallback = true;
+                            }
                         }
                         break;
                     }
@@ -10399,10 +10656,12 @@ fn apply_backward_cold_gsub<'a, const TRACK_UNSAFE: bool, M: ColdMask, const N: 
             };
             ret |= applied;
         }
-        if c.buffer.idx == 0 {
-            break;
+        if !hit_mask_valid {
+            if c.buffer.idx == 0 {
+                break;
+            }
+            c.buffer.idx = c.buffer.idx.wrapping_sub(1);
         }
-        c.buffer.idx = c.buffer.idx.wrapping_sub(1);
     }
     c.buffer.idx = 0;
     ret
@@ -10577,7 +10836,14 @@ fn apply_cold_gsub_lookup<'a, const TRACK_UNSAFE: bool, M: ColdMask, const N: us
             has_context,
         )
     } else {
-        apply_backward_cold_gsub::<TRACK_UNSAFE, M, N>(c, index, scratch, skipped_any, has_context)
+        apply_backward_cold_gsub::<TRACK_UNSAFE, M, N>(
+            c,
+            index,
+            scratch,
+            union_hit_mask,
+            skipped_any,
+            has_context,
+        )
     }
 }
 

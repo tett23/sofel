@@ -489,7 +489,7 @@ impl<'a> PreparedChainRules<'a> {
         if counts.max_scratch > 0 {
             scratch.reserve(counts.max_scratch.saturating_sub(scratch.len()));
         }
-        self.compile_set(key, set, MAX_PREPARED_CHAIN_RULES, true, scratch)
+        self.compile_set(key, set, MAX_PREPARED_CHAIN_RULES, false, scratch)
     }
 
     fn compile_set(
@@ -884,6 +884,24 @@ impl<'a> PreparedChainRules<'a> {
             set: u32::try_from(set).ok()?,
         };
         self.sets.binary_search_by(|s| s.key.cmp(&key)).ok()
+    }
+
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn find_set_index_linear(
+        &self,
+        table: usize,
+        lookup: usize,
+        subtable: usize,
+        set: usize,
+    ) -> Option<usize> {
+        let key = Key {
+            table: u8::try_from(table).ok()?,
+            lookup: u16::try_from(lookup).ok()?,
+            subtable: u32::try_from(subtable).ok()?,
+            set: u32::try_from(set).ok()?,
+        };
+        self.sets.iter().position(|s| s.key == key)
     }
 
     /// Compiled rules and trie view for `(table, lookup, subtable, set)`.
