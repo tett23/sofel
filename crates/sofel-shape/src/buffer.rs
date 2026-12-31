@@ -488,6 +488,14 @@ fn rotate_right<T: Copy>(s: &mut [T], k: usize) {
         return;
     }
     if k == 1 {
+        if len <= SHORT_ROTATION.0 {
+            let Some(&last) = s.last() else { return };
+            let mut carry = last;
+            for item in s.iter_mut() {
+                core::mem::swap(item, &mut carry);
+            }
+            return;
+        }
         let Some(&last) = s.last() else { return };
         s.copy_within(..len.wrapping_sub(1), 1);
         if let Some(first) = s.first_mut() {
@@ -1483,6 +1491,17 @@ pub(crate) struct LazyLayoutCache {
     pub(crate) class_defs: Vec<((usize, usize), Option<ClassValues>)>,
     pub(crate) class_def_budget: usize,
     pub(crate) rule_class_metas: Vec<RuleClassMeta>,
+    pub(crate) make_room_seq: u32,
+    pub(crate) indic_pos: Option<Box<[IndicPosEntry; 64]>>,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct IndicPosEntry {
+    pub(crate) plan_sig: u64,
+    pub(crate) virama: u32,
+    pub(crate) consonant: u32,
+    pub(crate) pos: u8,
+    pub(crate) ops_cost: i32,
 }
 
 impl Default for LazyLayoutCache {
@@ -1532,7 +1551,14 @@ impl LazyLayoutCache {
             class_defs: Vec::new(),
             class_def_budget: LAZY_CLASS_BUDGET,
             rule_class_metas: Vec::new(),
+            make_room_seq: u32::MAX,
+            indic_pos: None,
         }
+    }
+
+    #[inline(always)]
+    pub(crate) fn layout_serial(&self) -> u64 {
+        self.layout_serial
     }
 
     #[inline]
@@ -1635,13 +1661,18 @@ impl LazyLayoutCache {
         }
     }
 
+    #[inline(always)]
+    fn coords_match(a: &[i32], b: &[i32]) -> bool {
+        (a.is_empty() && b.is_empty()) || a == b
+    }
+
     #[inline]
     pub(crate) fn sync_gdef_var(&mut self, layout_serial: u64, coords: &[i32]) {
         if self.layout_serial != layout_serial {
             self.reset_layout(layout_serial);
             self.gdef_var_coords.clear();
             self.gdef_var_coords.extend_from_slice(coords);
-        } else if self.gdef_var_coords.as_slice() != coords {
+        } else if !Self::coords_match(self.gdef_var_coords.as_slice(), coords) {
             self.gdef_var_coords.clear();
             self.gdef_var_coords.extend_from_slice(coords);
             self.gdef_var_keys.fill(u64::MAX);
@@ -1717,6 +1748,9 @@ impl LazyLayoutCache {
         self.class_defs.clear();
         self.class_def_budget = LAZY_CLASS_BUDGET;
         self.rule_class_metas.clear();
+        if let Some(ip) = self.indic_pos.as_deref_mut() {
+            ip.fill(IndicPosEntry::default());
+        }
         if let Some(cc) = self.class_cache.as_deref_mut() {
             cc.clear();
         }
@@ -2028,10 +2062,12 @@ impl VerticalCache {
     }
 
     fn bind(&mut self, font_serial: u64, x_scale: i32, y_scale: i32, coords: &[i32]) {
+        let same_coords =
+            (self.coords.is_empty() && coords.is_empty()) || self.coords.as_slice() == coords;
         if self.font_serial != font_serial
             || self.x_scale != x_scale
             || self.y_scale != y_scale
-            || self.coords.as_slice() != coords
+            || !same_coords
         {
             self.font_serial = font_serial;
             self.x_scale = x_scale;
@@ -2135,7 +2171,9 @@ impl RecycledAdvanceCache {
     pub(crate) fn bind(&mut self, instance: &Instance<'_, '_, '_, '_>) {
         let font_serial = instance.font().serial();
         let coords = instance.location().coords_normalized();
-        if self.font_serial != font_serial || self.coords.as_slice() != coords {
+        let same_coords =
+            (self.coords.is_empty() && coords.is_empty()) || self.coords.as_slice() == coords;
+        if self.font_serial != font_serial || !same_coords {
             #[cfg(test)]
             if self.font_serial != 0 {
                 cache_discard_counter::record();
@@ -2259,6 +2297,8 @@ pub(crate) struct Buffer {
     /// Prefix length in `soa` whose `syllables` and `cold` may carry stale
     /// shaper fields across `Buffer::clear`.
     pub(crate) shaper_dirty_len: usize,
+    /// Reusable scratch indices for USE syllable segmentation (`len > 64`).
+    pub(crate) use_kept: Vec<usize>,
 }
 
 impl Default for Buffer {
@@ -2308,6 +2348,7 @@ impl Buffer {
             clean_tail: 0,
             shaper_dirty: false,
             shaper_dirty_len: 0,
+            use_kept: Vec::new(),
         }
     }
 
@@ -2675,7 +2716,23 @@ impl Buffer {
     }
 
     /// `sync`, resetting `skip_links` only when requested (e.g. when a lookup modified the buffer).
+    #[inline]
     pub(crate) fn sync_with_links(&mut self, reset_links: bool) -> bool {
+        if !reset_links
+            && self.successful
+            && self.have_output
+            && !self.have_separate_output
+            && self.out_len == self.idx
+        {
+            self.have_output = false;
+            self.out_len = 0;
+            self.idx = 0;
+            return true;
+        }
+        self.sync_with_links_slow(reset_links)
+    }
+
+    fn sync_with_links_slow(&mut self, reset_links: bool) -> bool {
         let ok = self.successful && self.next_glyphs(self.len.wrapping_sub(self.idx));
         if reset_links || ok != self.successful || self.have_separate_output {
             self.skip_links.reset();

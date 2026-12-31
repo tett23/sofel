@@ -7,9 +7,13 @@
 //! glyphs it passes over; the buffer drops the links of the positions it
 //! rewrites.
 
+use alloc::boxed::Box;
 use alloc::vec::Vec;
 
 const SLOTS: usize = 8;
+const OVERFLOW_SLOTS: usize = 120;
+const OVERFLOW_MAP_LEN: usize = 256;
+const MAP_EMPTY: u8 = u8::MAX;
 /// Generation tag shift (upper 8 bits hold `1..=255`; `0` is stale/unknown).
 const GEN_SHIFT: u32 = 24;
 /// Low 24 bits hold the encoded target (`0` = none, `t + 1` = `Some(t)`).
@@ -94,23 +98,150 @@ impl Slot {
     }
 }
 
-/// The links of up to eight lookup props.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
+struct OverflowTable {
+    slots: Vec<Slot>,
+    map: [u8; OVERFLOW_MAP_LEN],
+    used_bits: [u64; 2],
+    next_evict: usize,
+    evicted: bool,
+}
+
+impl OverflowTable {
+    fn new() -> Self {
+        Self {
+            slots: Vec::with_capacity(OVERFLOW_SLOTS),
+            map: [MAP_EMPTY; OVERFLOW_MAP_LEN],
+            used_bits: [0; 2],
+            next_evict: 0,
+            evicted: false,
+        }
+    }
+
+    #[inline]
+    fn hash(props: u32) -> usize {
+        ((props >> 16) ^ props) as usize & OVERFLOW_MAP_LEN.wrapping_sub(1)
+    }
+
+    fn reset(&mut self) {
+        if (self.used_bits[0] | self.used_bits[1]) == 0 && !self.evicted {
+            return;
+        }
+        for (word_idx, word) in self.used_bits.iter_mut().enumerate() {
+            let mut bits = *word;
+            *word = 0;
+            let base = word_idx.wrapping_mul(64);
+            while bits != 0 {
+                let b = bits.trailing_zeros() as usize;
+                bits &= bits.wrapping_sub(1);
+                if let Some(s) = self.slots.get_mut(base.wrapping_add(b)) {
+                    s.props = 0;
+                    s.reset();
+                }
+            }
+        }
+        self.map.fill(MAP_EMPTY);
+        self.evicted = false;
+    }
+
+    fn find_or_insert(&mut self, props: u32) -> Option<usize> {
+        if !self.evicted {
+            let h = Self::hash(props);
+            for d in 0..OVERFLOW_MAP_LEN {
+                let probe = h.wrapping_add(d) & OVERFLOW_MAP_LEN.wrapping_sub(1);
+                let Some(&entry) = self.map.get(probe) else {
+                    break;
+                };
+                if entry == MAP_EMPTY {
+                    let idx = if self.used_bits[0] != u64::MAX {
+                        self.used_bits[0].trailing_ones() as usize
+                    } else {
+                        64usize.wrapping_add(self.used_bits[1].trailing_ones() as usize)
+                    };
+                    if idx < OVERFLOW_SLOTS {
+                        while self.slots.len() <= idx {
+                            self.slots.push(Slot::default());
+                        }
+                        let w = idx >> 6;
+                        let bit = 1u64 << (idx & 63);
+                        if let Some(ub) = self.used_bits.get_mut(w) {
+                            *ub |= bit;
+                        }
+                        if let Some(s) = self.slots.get_mut(idx) {
+                            s.props = props;
+                            s.reset();
+                        }
+                        if let (Some(slot), Ok(idx_u8)) =
+                            (self.map.get_mut(probe), u8::try_from(idx))
+                        {
+                            *slot = idx_u8;
+                        }
+                        return Some(idx);
+                    }
+                    break;
+                }
+                let idx = entry as usize;
+                if self.slots.get(idx).is_some_and(|s| s.props == props) {
+                    return Some(idx);
+                }
+            }
+            self.evicted = true;
+        }
+        if let Some(idx) = self.slots.iter().position(|s| s.props == props) {
+            return Some(idx);
+        }
+        let ev = self.next_evict % OVERFLOW_SLOTS;
+        self.next_evict = ev.wrapping_add(1);
+        while self.slots.len() <= ev {
+            self.slots.push(Slot::default());
+        }
+        let w = ev >> 6;
+        let bit = 1u64 << (ev & 63);
+        if let Some(ub) = self.used_bits.get_mut(w) {
+            *ub |= bit;
+        }
+        if let Some(s) = self.slots.get_mut(ev) {
+            s.props = props;
+            s.reset();
+        }
+        Some(ev)
+    }
+}
+
+/// The links of up to eight inline lookup props, plus adaptive overflow up to 128 props.
+#[derive(Clone, Debug)]
 pub(crate) struct SkipLinks {
     slots: [Slot; SLOTS],
-    next: usize,
+    overflow: Option<Box<OverflowTable>>,
     used_slots: u8,
+    last_props: u32,
+    last_slot: usize,
+}
+
+impl Default for SkipLinks {
+    fn default() -> Self {
+        Self {
+            slots: core::array::from_fn(|_| Slot::default()),
+            overflow: None,
+            used_slots: 0,
+            last_props: 0,
+            last_slot: usize::MAX,
+        }
+    }
 }
 
 impl SkipLinks {
     /// Drops every link.
     #[inline(always)]
     pub(crate) fn reset(&mut self) {
-        if self.used_slots != 0 {
+        self.last_props = 0;
+        self.last_slot = usize::MAX;
+        if self.used_slots != 0 || self.overflow.is_some() {
             self.reset_used();
         }
     }
 
+    #[cold]
     fn reset_used(&mut self) {
         let mut bits = self.used_slots;
         self.used_slots = 0;
@@ -122,24 +253,64 @@ impl SkipLinks {
                 s.reset();
             }
         }
+        if let Some(ov) = self.overflow.as_deref_mut() {
+            ov.reset();
+        }
+    }
+
+    #[inline(always)]
+    fn slot_by_index(&mut self, at: usize) -> Option<&mut Slot> {
+        if let Some(s) = self.slots.get_mut(at) {
+            return Some(s);
+        }
+        let ov_idx = at.checked_sub(SLOTS)?;
+        self.overflow.as_deref_mut()?.slots.get_mut(ov_idx)
+    }
+
+    #[cold]
+    fn slot_overflow(&mut self, props: u32) -> Option<&mut Slot> {
+        let ov = self
+            .overflow
+            .get_or_insert_with(|| Box::new(OverflowTable::new()));
+        let ov_idx = ov.find_or_insert(props)?;
+        let global_idx = SLOTS.wrapping_add(ov_idx);
+        self.last_props = props;
+        self.last_slot = global_idx;
+        ov.slots.get_mut(ov_idx)
     }
 
     #[inline]
     fn slot(&mut self, props: u32) -> Option<&mut Slot> {
-        let at = match self.slots.iter().position(|s| s.props == props) {
-            Some(at) => at,
-            None => {
-                let at = self.next & SLOTS.wrapping_sub(1);
-                self.next = self.next.wrapping_add(1);
-                self.used_slots |= 1u8 << at;
-                if let Some(s) = self.slots.get_mut(at) {
-                    s.props = props;
-                    s.reset();
-                }
-                at
+        if props != 0 && self.last_props == props {
+            let at = self.last_slot;
+            if at < SLOTS.wrapping_add(OVERFLOW_SLOTS) {
+                return self.slot_by_index(at);
             }
+        }
+        if let Some(at) = self.slots.iter().position(|s| s.props == props) {
+            self.last_props = props;
+            self.last_slot = at;
+            return self.slots.get_mut(at);
+        }
+        let found_at = if self.used_slots != u8::MAX {
+            let at = self.used_slots.trailing_ones() as usize;
+            if let Some(s) = self.slots.get_mut(at) {
+                self.used_slots |= 1u8 << at;
+                s.props = props;
+                s.reset();
+                self.last_props = props;
+                self.last_slot = at;
+                Some(at)
+            } else {
+                None
+            }
+        } else {
+            None
         };
-        self.slots.get_mut(at)
+        if let Some(at) = found_at {
+            return self.slots.get_mut(at);
+        }
+        self.slot_overflow(props)
     }
 
     /// The nearest glyph at or before `from` that `keep` does not ignore.
@@ -328,6 +499,28 @@ impl SkipLinks {
                 }
             }
         }
+        if let Some(ov) = self.overflow.as_deref_mut() {
+            for (word_idx, &word) in ov.used_bits.iter().enumerate() {
+                let mut b = word;
+                let base = word_idx.wrapping_mul(64);
+                while b != 0 {
+                    let i = b.trailing_zeros() as usize;
+                    b &= b.wrapping_sub(1);
+                    if let Some(s) = ov.slots.get_mut(base.wrapping_add(i))
+                        && start < s.back_end
+                    {
+                        if start == 0 {
+                            s.bump_back_gen();
+                        } else {
+                            if let Some(stale) = s.back.get_mut(start..s.back_end) {
+                                stale.fill(0);
+                            }
+                            s.back_end = start;
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /// The forward links of `start..end` are stale.
@@ -348,6 +541,27 @@ impl SkipLinks {
                 }
             }
         }
+        if let Some(ov) = self.overflow.as_deref_mut() {
+            for (word_idx, &word) in ov.used_bits.iter().enumerate() {
+                let mut b = word;
+                let base = word_idx.wrapping_mul(64);
+                while b != 0 {
+                    let i = b.trailing_zeros() as usize;
+                    b &= b.wrapping_sub(1);
+                    if let Some(s) = ov.slots.get_mut(base.wrapping_add(i)) {
+                        let end = end.min(s.fore.len());
+                        if end > s.fore_start {
+                            if start <= s.fore_start && end >= s.fore.len() {
+                                s.bump_fore_gen();
+                            } else if let Some(stale) = s.fore.get_mut(start.max(s.fore_start)..end)
+                            {
+                                stale.fill(0);
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /// Every forward link is stale (the glyphs moved).
@@ -359,6 +573,19 @@ impl SkipLinks {
             bits &= bits.wrapping_sub(1);
             if let Some(s) = self.slots.get_mut(i) {
                 s.bump_fore_gen();
+            }
+        }
+        if let Some(ov) = self.overflow.as_deref_mut() {
+            for (word_idx, &word) in ov.used_bits.iter().enumerate() {
+                let mut b = word;
+                let base = word_idx.wrapping_mul(64);
+                while b != 0 {
+                    let i = b.trailing_zeros() as usize;
+                    b &= b.wrapping_sub(1);
+                    if let Some(s) = ov.slots.get_mut(base.wrapping_add(i)) {
+                        s.bump_fore_gen();
+                    }
+                }
             }
         }
     }

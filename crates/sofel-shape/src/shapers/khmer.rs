@@ -6,8 +6,6 @@
 //! Ported from HarfBuzz 15.1.0 `src/hb-ot-shaper-khmer.cc`, MIT; see
 //! THIRD_PARTY_NOTICES.md.
 
-use alloc::vec::Vec;
-
 use sofel_font::Font;
 use sofel_font::read::Tag;
 
@@ -132,20 +130,17 @@ fn setup_masks(_: &ShapePlan<'_>, buffer: &mut Buffer, _: &ShapeFont<'_, '_, '_,
 /// `find_syllables_khmer`, setting `HAS_BROKEN_SYLLABLE` for a broken
 /// cluster.
 fn find_syllables(buffer: &mut Buffer) {
-    let categories: Vec<u8> = buffer
-        .soa
-        .cold
-        .get(..buffer.len)
-        .unwrap_or_default()
-        .iter()
-        .map(|c| c.shaper_category)
-        .collect();
+    let len = buffer.len;
+    let cold = &buffer.soa.cold;
+    let syls = &mut buffer.soa.syllables;
     let mut broken = false;
     KHMER_MACHINE.syllables(
-        categories.len(),
-        |i| categories.get(i).copied().unwrap_or(cat::X),
+        len,
+        |i| cold.get(i).map_or(cat::X, |c| c.shaper_category),
         |i, s| {
-            buffer.soa.set_syllable_at(i, s);
+            if let Some(slot) = syls.get_mut(i) {
+                *slot = s;
+            }
             broken |= s & 0x0F == syllable::BROKEN;
         },
     );

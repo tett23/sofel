@@ -155,11 +155,17 @@ impl<'a> CoverageArray<'a> {
         self.offsets.is_empty()
     }
     /// Offset `i`.
+    #[inline(always)]
     pub fn offset(&self, i: usize) -> Option<u32> {
+        if self.width == 2 {
+            let chunk = self.offsets.as_chunks::<2>().0.get(i)?;
+            return Some(u32::from(u16::from_be_bytes(*chunk)));
+        }
         uint(self.offsets, i.checked_mul(self.width)?, self.width)
     }
     /// Coverage table `i`; [`ReadError::OutOfBounds`] for an index past
     /// the offsets.
+    #[inline(always)]
     pub fn get(&self, i: usize) -> Result<Option<Coverage<'a>>, ReadError> {
         let o = self.offset(i).ok_or(ReadError::OutOfBounds)?;
         follow(self.base, o, Coverage::new)
