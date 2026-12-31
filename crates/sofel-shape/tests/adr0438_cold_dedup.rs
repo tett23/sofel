@@ -1,6 +1,6 @@
 //! Integration tests for ADR 0438 I3 and I4:
 //! - I3: Cold path (`!is_warm && len <= COLD_LEN_LIMIT` (32), up to 64
-//!   subtables for `<= 16` glyphs and 1 subtable for `17..=32`) handles
+//!   subtables across `1..=32` glyphs after ADR 0454) handles
 //!   multi-subtable lookups, `ChainContextFormat3`, `SequenceContextFormat3`,
 //!   duplicate glyphs, `raw_fallback`, and `GPOS` pairs/marks via
 //!   `primary_coverage`, `ColdGlyphs`, and `FIRST_COVERED` with exact parity

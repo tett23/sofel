@@ -279,39 +279,6 @@ impl<'l, 'a> MapBuilder<'l, 'a> {
         }
     }
 
-    fn feature_lookups(&self, table: usize, index: u16) -> Vec<u16> {
-        let Some(selected) = self.variations_index.get(table) else {
-            return Vec::new();
-        };
-        let (base, variations) = if table == GSUB {
-            (
-                self.layout.gsub.feature_lookups(index, selected.index),
-                self.layout.gsub.variations,
-            )
-        } else {
-            (
-                self.layout.gpos.feature_lookups(index, selected.index),
-                self.layout.gpos.variations,
-            )
-        };
-        let mut result = match variations.and_then(|fv| {
-            super::variations::lookup_variation_lookups(fv, index, &selected.lookup_conditions)
-        }) {
-            Some((include_base, mut extra)) => {
-                if include_base {
-                    extra.extend(base);
-                }
-                extra
-            }
-            None => base,
-        };
-        let count = self.lookup_count(table);
-        result.retain(|&lookup| usize::from(lookup) < count);
-        result.sort_unstable();
-        result.dedup();
-        result
-    }
-
     fn lookup_count(&self, table: usize) -> usize {
         if table == GSUB {
             self.layout.gsub.lookup_count()
@@ -335,23 +302,59 @@ impl<'l, 'a> MapBuilder<'l, 'a> {
         feature_tag: Tag,
     ) {
         let Some(index) = feature_index else { return };
+        let Some(selected) = self.variations_index.get(table) else {
+            return;
+        };
         let count = self.lookup_count(table);
         let Some(lookups) = m.lookups.get_mut(table) else {
             return;
         };
-        for l in self.feature_lookups(table, index) {
-            if usize::from(l) >= count {
-                continue;
+        let variations = if table == GSUB {
+            self.layout.gsub.variations
+        } else {
+            self.layout.gpos.variations
+        };
+        let mut push_lookup = |l: u16| {
+            if usize::from(l) < count {
+                lookups.push(LookupMap {
+                    index: l,
+                    auto_zwnj,
+                    auto_zwj,
+                    random,
+                    per_syllable,
+                    mask,
+                    feature_tag,
+                });
             }
-            lookups.push(LookupMap {
-                index: l,
-                auto_zwnj,
-                auto_zwj,
-                random,
-                per_syllable,
-                mask,
-                feature_tag,
-            });
+        };
+        if let Some((include_base, extra)) = variations
+            .filter(|fv| fv.lookup_record_count() > 0)
+            .and_then(|fv| {
+                super::variations::lookup_variation_lookups(fv, index, &selected.lookup_conditions)
+            })
+        {
+            if include_base {
+                if table == GSUB {
+                    self.layout
+                        .gsub
+                        .push_feature_lookups(index, selected.index, &mut push_lookup);
+                } else {
+                    self.layout
+                        .gpos
+                        .push_feature_lookups(index, selected.index, &mut push_lookup);
+                }
+            }
+            for l in extra {
+                push_lookup(l);
+            }
+        } else if table == GSUB {
+            self.layout
+                .gsub
+                .push_feature_lookups(index, selected.index, push_lookup);
+        } else {
+            self.layout
+                .gpos
+                .push_feature_lookups(index, selected.index, push_lookup);
         }
     }
 
@@ -368,29 +371,38 @@ impl<'l, 'a> MapBuilder<'l, 'a> {
         let required = [self.table_required(GSUB), self.table_required(GPOS)];
         let mut required_stage = [0usize; 2];
 
-        // Sort features and merge duplicates.
+        // Sort features and merge duplicates in place.
+        let mut merged = core::mem::take(&mut self.feature_infos);
         if !self.is_simple {
-            self.feature_infos
-                .sort_unstable_by(|a, b| a.tag.cmp(&b.tag).then(a.seq.cmp(&b.seq)));
+            merged.sort_unstable_by(|a, b| a.tag.cmp(&b.tag).then(a.seq.cmp(&b.seq)));
         }
-        let mut merged: Vec<FeatureInfo> = Vec::with_capacity(self.feature_infos.len());
-        for f in &self.feature_infos {
-            match merged.last_mut() {
-                Some(j) if j.tag == f.tag => {
-                    if f.flags & flags::GLOBAL != 0 {
-                        j.flags |= flags::GLOBAL;
-                        j.max_value = f.max_value;
-                        j.default_value = f.default_value;
-                    } else {
-                        j.flags &= !flags::GLOBAL;
-                        j.max_value = j.max_value.max(f.max_value);
+        if !merged.is_empty() {
+            let mut kept = 0usize;
+            for i in 1..merged.len() {
+                let Some(&f) = merged.get(i) else { break };
+                match merged.get_mut(kept) {
+                    Some(j) if j.tag == f.tag => {
+                        if f.flags & flags::GLOBAL != 0 {
+                            j.flags |= flags::GLOBAL;
+                            j.max_value = f.max_value;
+                            j.default_value = f.default_value;
+                        } else {
+                            j.flags &= !flags::GLOBAL;
+                            j.max_value = j.max_value.max(f.max_value);
+                        }
+                        j.flags |= f.flags & flags::HAS_FALLBACK;
+                        j.stage[0] = j.stage[0].min(f.stage[0]);
+                        j.stage[1] = j.stage[1].min(f.stage[1]);
                     }
-                    j.flags |= f.flags & flags::HAS_FALLBACK;
-                    j.stage[0] = j.stage[0].min(f.stage[0]);
-                    j.stage[1] = j.stage[1].min(f.stage[1]);
+                    _ => {
+                        kept = kept.wrapping_add(1);
+                        if let Some(slot) = merged.get_mut(kept) {
+                            *slot = f;
+                        }
+                    }
                 }
-                _ => merged.push(*f),
             }
+            merged.truncate(kept.wrapping_add(1));
         }
 
         let feature_indices = [
@@ -468,8 +480,8 @@ impl<'l, 'a> MapBuilder<'l, 'a> {
                 per_syllable: info.flags & flags::PER_SYLLABLE != 0,
             });
         }
-        if self.is_simple {
-            m.features.sort_by_key(|f| f.tag);
+        if self.is_simple && !m.features.is_sorted_by_key(|f| f.tag) {
+            m.features.sort_unstable_by_key(|f| f.tag);
         }
 
         self.add_gsub_pause(None);
@@ -518,25 +530,29 @@ impl<'l, 'a> MapBuilder<'l, 'a> {
                 if let Some(lookups) = m.lookups.get_mut(t) {
                     if last_num_lookups.wrapping_add(1) < lookups.len() {
                         let tail = lookups.get_mut(last_num_lookups..).unwrap_or_default();
-                        tail.sort_by_key(|l| l.index);
-                        let mut kept = 0usize;
-                        for i in 1..tail.len() {
-                            let Some(&l) = tail.get(i) else { break };
-                            match tail.get_mut(kept) {
-                                Some(j) if j.index == l.index => {
-                                    j.mask |= l.mask;
-                                    j.auto_zwnj &= l.auto_zwnj;
-                                    j.auto_zwj &= l.auto_zwj;
-                                }
-                                _ => {
-                                    kept = kept.wrapping_add(1);
-                                    if let Some(to) = tail.get_mut(kept) {
-                                        *to = l;
+                        if !tail.is_sorted_by(|a, b| a.index < b.index) {
+                            if !tail.is_sorted_by_key(|l| l.index) {
+                                tail.sort_by_key(|l| l.index);
+                            }
+                            let mut kept = 0usize;
+                            for i in 1..tail.len() {
+                                let Some(&l) = tail.get(i) else { break };
+                                match tail.get_mut(kept) {
+                                    Some(j) if j.index == l.index => {
+                                        j.mask |= l.mask;
+                                        j.auto_zwnj &= l.auto_zwnj;
+                                        j.auto_zwj &= l.auto_zwj;
+                                    }
+                                    _ => {
+                                        kept = kept.wrapping_add(1);
+                                        if let Some(to) = tail.get_mut(kept) {
+                                            *to = l;
+                                        }
                                     }
                                 }
                             }
+                            lookups.truncate(last_num_lookups.wrapping_add(kept).wrapping_add(1));
                         }
-                        lookups.truncate(last_num_lookups.wrapping_add(kept).wrapping_add(1));
                     }
                     last_num_lookups = lookups.len();
                 }

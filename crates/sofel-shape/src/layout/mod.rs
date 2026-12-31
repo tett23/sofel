@@ -1237,19 +1237,27 @@ impl<'a, S, I> Table<'a, S, I> {
         script: Option<usize>,
         language: Option<usize>,
     ) -> Vec<(Tag, u16)> {
-        let mut map = Vec::new();
-        if let Some(l) = self.lang_sys(script, language) {
-            for i in 0..l.num_features() {
-                let Some(index) = l.feature_index(i) else {
-                    continue;
-                };
-                let tag = self.feature_tag(index).unwrap_or(Tag([0; 4]));
-                map.push((tag, index));
-            }
+        let Some(l) = self.lang_sys(script, language) else {
+            return Vec::new();
+        };
+        let count = l.num_features();
+        if count == 0 {
+            return Vec::new();
         }
-        // The first of a tag stays first.
-        map.sort_by_key(|f| f.0);
-        map.dedup_by_key(|f| f.0);
+        let mut map = Vec::with_capacity(count);
+        for i in 0..count {
+            let Some(index) = l.feature_index(i) else {
+                continue;
+            };
+            let tag = self.feature_tag(index).unwrap_or(Tag([0; 4]));
+            map.push((tag, index));
+        }
+        if !map.is_sorted_by(|a, b| a.0 < b.0) {
+            if !map.is_sorted_by_key(|f| f.0) {
+                map.sort_by_key(|f| f.0);
+            }
+            map.dedup_by_key(|f| f.0);
+        }
         map
     }
 
@@ -1274,9 +1282,14 @@ impl<'a, S, I> Table<'a, S, I> {
             .and_then(|i| u16::try_from(i).ok())
     }
 
-    /// The lookup indices of feature `index` (none for an index past the
-    /// list or a feature that cannot be read).
-    pub(crate) fn feature_lookups(&self, index: u16, variation_index: Option<u32>) -> Vec<u16> {
+    /// Feeds the lookup indices of feature `index` to `push` (none for an
+    /// index past the list or a feature that cannot be read).
+    pub(crate) fn push_feature_lookups(
+        &self,
+        index: u16,
+        variation_index: Option<u32>,
+        mut push: impl FnMut(u16),
+    ) {
         let replacement = self.variations.and_then(|variations| {
             variation_index
                 .and_then(|selected| variations::substituted_feature(variations, selected, index))
@@ -1285,11 +1298,13 @@ impl<'a, S, I> Table<'a, S, I> {
             self.features
                 .and_then(|l| l.feature(usize::from(index)).ok().flatten())
         }) else {
-            return Vec::new();
+            return;
         };
-        (0..f.num_lookups())
-            .filter_map(|i| f.lookup_index(i))
-            .collect()
+        for i in 0..f.num_lookups() {
+            if let Some(lookup) = f.lookup_index(i) {
+                push(lookup);
+            }
+        }
     }
 
     /// The accelerator of lookup `index` when eagerly prepared.
