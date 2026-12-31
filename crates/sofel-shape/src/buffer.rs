@@ -858,12 +858,6 @@ impl SoaColumns {
     }
 
     #[inline]
-    pub(crate) fn is_zwj_at(&self, i: usize) -> bool {
-        self.general_category_at(i) == GeneralCategory::Format
-            && (self.unicode_props.get(i).copied().unwrap_or(0) & uprops::CF_ZWJ != 0)
-    }
-
-    #[inline]
     pub(crate) fn is_hidden_at(&self, i: usize) -> bool {
         self.unicode_props.get(i).copied().unwrap_or(0) & uprops::HIDDEN != 0
     }
@@ -1081,13 +1075,6 @@ impl SoaColumns {
     #[inline(always)]
     pub(crate) fn mask_at(&self, i: usize) -> Mask {
         self.masks.get(i).copied().unwrap_or(0)
-    }
-
-    #[inline(always)]
-    pub(crate) fn set_mask_at(&mut self, i: usize, v: Mask) {
-        if let Some(slot) = self.masks.get_mut(i) {
-            *slot = v;
-        }
     }
 
     #[inline(always)]

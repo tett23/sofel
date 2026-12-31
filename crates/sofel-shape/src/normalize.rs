@@ -91,9 +91,12 @@ impl NormalizeContext<'_, '_, '_, '_, '_> {
     }
 }
 
-/// `_hb_glyph_info_set_unicode_props` directly on [`SoaColumns`].
-pub(crate) fn set_unicode_props_soa(soa: &mut SoaColumns, i: usize, scratch_flags: &mut u32) {
-    let u = soa.codepoint_at(i);
+/// Computes `(GeneralCategory, unicode_props)` for `u` and updates `scratch_flags`.
+#[inline]
+pub(crate) fn compute_unicode_props(
+    u: u32,
+    scratch_flags: &mut u32,
+) -> (sofel_unicode::GeneralCategory, u16) {
     let gc = sofel_unicode::general_category(u);
     let mut props = u16::from(gc as u8);
     if u >= 0x80 {
@@ -117,26 +120,35 @@ pub(crate) fn set_unicode_props_soa(soa: &mut SoaColumns, i: usize, scratch_flag
             props |= u16::from(unicode::modified_combining_class(u)) << 8;
         }
     }
+    (gc, props)
+}
+
+/// `_hb_glyph_info_set_unicode_props` directly on [`SoaColumns`].
+pub(crate) fn set_unicode_props_soa(soa: &mut SoaColumns, i: usize, scratch_flags: &mut u32) {
+    let u = soa.codepoint_at(i);
+    let (_, props) = compute_unicode_props(u, scratch_flags);
     soa.set_unicode_props_at(i, props);
 }
 
 /// Fast-path `normalize` for pure-ASCII runs under [`Shaper::Default`].
 #[inline]
 fn map_ascii_miss(
-    soa: &mut SoaColumns,
+    up: &mut u16,
     scratch_flags: &mut u32,
     invisible: u32,
     not_found: u32,
-    i: usize,
     cp: u32,
     space_glyph: Option<u32>,
 ) -> u32 {
-    if cp == 0x20 && soa.is_unicode_space_at(i) {
+    if cp == 0x20
+        && crate::unicode::category_from_u8(u8::try_from(*up & uprops::GEN_CAT).unwrap_or(2))
+            == sofel_unicode::GeneralCategory::SpaceSeparator
+    {
         let space_type = unicode::space_fallback_type(cp);
         if space_type != unicode::SpaceFallback::NotSpace {
             let sg = space_glyph.unwrap_or(invisible);
             if sg != 0 {
-                soa.set_space_fallback_at(i, space_type);
+                *up = (u16::from(space_type as u8) << 8) | (*up & 0xFF);
                 *scratch_flags |= scratch::HAS_SPACE_FALLBACK;
                 return sg;
             }
@@ -160,25 +172,30 @@ pub(crate) fn normalize_ascii_default(buffer: &mut Buffer, font: &ShapeFont<'_, 
         let scratch_flags = &mut buffer.scratch_flags;
         let invisible = buffer.invisible;
         let not_found = buffer.not_found;
-        for i in 0..len {
-            let cp = soa.codepoint_at(i);
-            let slot = ascii_cmap.get(cp as usize).copied().unwrap_or(u32::MAX);
-            let gid = if slot < ASCII_CMAP_MISS {
-                slot
-            } else if slot == ASCII_CMAP_MISS {
-                map_ascii_miss(soa, scratch_flags, invisible, not_found, i, cp, None)
-            } else if let Some(g) = font.nominal_glyph(cp) {
-                if let Some(entry) = ascii_cmap.get_mut(cp as usize) {
-                    *entry = g;
-                }
-                g
-            } else {
-                if let Some(entry) = ascii_cmap.get_mut(cp as usize) {
-                    *entry = ASCII_CMAP_MISS;
-                }
-                map_ascii_miss(soa, scratch_flags, invisible, not_found, i, cp, None)
-            };
-            soa.set_glyph_index_at(i, gid);
+        if let (Some(cps), Some(colds), Some(ups)) = (
+            soa.codepoints.get(..len),
+            soa.cold.get_mut(..len),
+            soa.unicode_props.get_mut(..len),
+        ) {
+            for ((&cp, cold), up) in cps.iter().zip(colds.iter_mut()).zip(ups.iter_mut()) {
+                let slot = ascii_cmap.get(cp as usize).copied().unwrap_or(u32::MAX);
+                let gid = if slot < ASCII_CMAP_MISS {
+                    slot
+                } else if slot == ASCII_CMAP_MISS {
+                    map_ascii_miss(up, scratch_flags, invisible, not_found, cp, None)
+                } else if let Some(g) = font.nominal_glyph(cp) {
+                    if let Some(entry) = ascii_cmap.get_mut(cp as usize) {
+                        *entry = g;
+                    }
+                    g
+                } else {
+                    if let Some(entry) = ascii_cmap.get_mut(cp as usize) {
+                        *entry = ASCII_CMAP_MISS;
+                    }
+                    map_ascii_miss(up, scratch_flags, invisible, not_found, cp, None)
+                };
+                cold.glyph_index = gid;
+            }
         }
     } else if len >= 16 {
         let mut ascii_cmap = [u32::MAX; 128];
@@ -187,40 +204,50 @@ pub(crate) fn normalize_ascii_default(buffer: &mut Buffer, font: &ShapeFont<'_, 
         let scratch_flags = &mut buffer.scratch_flags;
         let invisible = buffer.invisible;
         let not_found = buffer.not_found;
-        for i in 0..len {
-            let cp = soa.codepoint_at(i);
-            let slot = ascii_cmap.get(cp as usize).copied().unwrap_or(u32::MAX);
-            let gid = if slot != u32::MAX {
-                slot
-            } else if let Some(g) = font.nominal_glyph(cp) {
-                if let Some(entry) = ascii_cmap.get_mut(cp as usize) {
-                    *entry = g;
-                }
-                g
-            } else {
-                let sg = *cached_space.get_or_insert_with(|| font.nominal_glyph(0x20));
-                map_ascii_miss(soa, scratch_flags, invisible, not_found, i, cp, sg)
-            };
-            soa.set_glyph_index_at(i, gid);
+        if let (Some(cps), Some(colds), Some(ups)) = (
+            soa.codepoints.get(..len),
+            soa.cold.get_mut(..len),
+            soa.unicode_props.get_mut(..len),
+        ) {
+            for ((&cp, cold), up) in cps.iter().zip(colds.iter_mut()).zip(ups.iter_mut()) {
+                let slot = ascii_cmap.get(cp as usize).copied().unwrap_or(u32::MAX);
+                let gid = if slot != u32::MAX {
+                    slot
+                } else if let Some(g) = font.nominal_glyph(cp) {
+                    if let Some(entry) = ascii_cmap.get_mut(cp as usize) {
+                        *entry = g;
+                    }
+                    g
+                } else {
+                    let sg = *cached_space.get_or_insert_with(|| font.nominal_glyph(0x20));
+                    map_ascii_miss(up, scratch_flags, invisible, not_found, cp, sg)
+                };
+                cold.glyph_index = gid;
+            }
         }
     } else {
         let soa = &mut buffer.soa;
         let scratch_flags = &mut buffer.scratch_flags;
         let invisible = buffer.invisible;
         let not_found = buffer.not_found;
-        for i in 0..len {
-            let cp = soa.codepoint_at(i);
-            let gid = if let Some(g) = font.nominal_glyph(cp) {
-                g
-            } else {
-                let sg = if cp == 0x20 {
-                    None
+        if let (Some(cps), Some(colds), Some(ups)) = (
+            soa.codepoints.get(..len),
+            soa.cold.get_mut(..len),
+            soa.unicode_props.get_mut(..len),
+        ) {
+            for ((&cp, cold), up) in cps.iter().zip(colds.iter_mut()).zip(ups.iter_mut()) {
+                let gid = if let Some(g) = font.nominal_glyph(cp) {
+                    g
                 } else {
-                    font.nominal_glyph(0x20)
+                    let sg = if cp == 0x20 {
+                        None
+                    } else {
+                        font.nominal_glyph(0x20)
+                    };
+                    map_ascii_miss(up, scratch_flags, invisible, not_found, cp, sg)
                 };
-                map_ascii_miss(soa, scratch_flags, invisible, not_found, i, cp, sg)
-            };
-            soa.set_glyph_index_at(i, gid);
+                cold.glyph_index = gid;
+            }
         }
     }
 }
