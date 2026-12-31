@@ -1,6 +1,6 @@
 # ADR 0439: COLRv0 合成、ラスタライズゼロ埋め、直接走査、および COLRv1 テープ実行の固定費を削減する
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
