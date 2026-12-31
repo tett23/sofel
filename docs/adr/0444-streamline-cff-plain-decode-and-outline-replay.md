@@ -1,6 +1,6 @@
 # ADR 0444: CFF 短縮解釈器のループ統合、サブルーチン参照の単一ウィンドウ化、および輪郭再生の単一走査統合
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
