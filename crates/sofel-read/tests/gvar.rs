@@ -451,3 +451,96 @@ fn adr0421_i5_shared_points_and_continuous_tuple_scan_boundaries() {
         vec![2]
     );
 }
+
+#[test]
+fn adr0433_i4_single_pass_gvar_tuple_scan_boundaries() {
+    // 4 tuples on 1 axis, 2 shared tuples:
+    //   0: shared 0 (zero scalar -> skipped)
+    //   1: shared 1 (non-zero via shared slice -> visited)
+    //   2: shared 0 + intermediate (0x4000) -> evaluated via eval & visited
+    //   3: embedded + intermediate (0xC000) -> zero scalar via eval -> skipped
+    let mut gvar_bytes = vec![
+        0, 1, 0, 0, 0, 1, 0, 2, // v1.0, 1 axis, 2 shared tuples
+        0, 0, 0, 26, 0, 2, 0, 0, // shared tuples at 26, 2 glyphs, short offsets
+        0, 0, 0, 30, // data at 30
+        0, 0, 0, 0, 0, 0, // glyph 0: non-empty; glyph 1: empty
+        0x40, 0x00, 0x20, 0x00, // shared tuple 0 = 1.0, shared tuple 1 = 0.5
+    ];
+    let glyph_data_start = gvar_bytes.len();
+    // Headers: 4 (count+data_at) + 4 (tuple 0) + 4 (tuple 1) + 8 (tuple 2: 4 + 2*2) + 10 (tuple 3: 4 + 3*2) = 30
+    gvar_bytes.extend_from_slice(&[
+        0x80, 4, 0, 30, // shared points + 4 tuples, data starts at 30
+        0, 2, 0, 0, // tuple 0: shared 0, 2 bytes
+        0, 2, 0x20, 1, // tuple 1: shared 1, private points flag (0x2000), 2 bytes
+        0, 2, 0x40, 0, 0x10, 0x00, 0x40, 0x00, // tuple 2: shared 0 + intermediate [0.25, 1.0]
+        0, 2, 0xc0, 0, 0x40, 0x00, 0x20, 0x00, 0x40, 0x00, // tuple 3: embedded + intermediate
+        1, 0, 2, // shared points: [2]
+        0xaa, 0xbb, // tuple 0 data
+        0xcc, 0xdd, // tuple 1 data
+        0xee, 0xff, // tuple 2 data
+        0x11, 0x22, // tuple 3 data
+        0,    // pad to even
+    ]);
+    let glyph_len = gvar_bytes.len() - glyph_data_start;
+    gvar_bytes[22..24].copy_from_slice(&u16::try_from(glyph_len / 2).unwrap().to_be_bytes());
+    gvar_bytes[24..26].copy_from_slice(&u16::try_from(glyph_len / 2).unwrap().to_be_bytes());
+
+    let table = Gvar::new(&gvar_bytes, gvar::TAG).unwrap();
+    let mut visited = Vec::new();
+    let ok = table
+        .try_for_each_tuple(
+            0,
+            &[0i32, 0x8000],
+            |s| s == 0,
+            |peak, inter| match inter {
+                Some((s, _)) if s.axis(0) == Some(0x1000) => {
+                    assert_eq!(peak.axis(0), Some(0x4000));
+                    0x4000
+                }
+                _ => 0,
+            },
+            |shared_pts, bytes, private, scalar| {
+                let pts: Vec<u32> = shared_pts.unwrap().iter().collect();
+                visited.push((pts, bytes.to_vec(), private, scalar));
+                Ok::<(), ()>(())
+            },
+            || (),
+        )
+        .unwrap();
+    assert!(ok);
+    assert_eq!(
+        visited,
+        vec![
+            (vec![2], vec![0xcc, 0xdd], true, 0x8000),
+            (vec![2], vec![0xee, 0xff], false, 0x4000),
+        ]
+    );
+
+    // Empty glyph (glyph 1) and out-of-range glyph (glyph 2) return Ok(false).
+    assert_eq!(
+        table.try_for_each_tuple(1, &[], |s| s == 0, |_, _| 1, |_, _, _, _| Ok(()), || ()),
+        Ok(false)
+    );
+    assert_eq!(
+        table.try_for_each_tuple(2, &[], |s| s == 0, |_, _| 1, |_, _, _, _| Ok(()), || ()),
+        Ok(false)
+    );
+
+    // Truncated tuple data at the tail fails with Err.
+    let mut truncated = gvar_bytes.clone();
+    let short_len = glyph_len - 2;
+    truncated[22..24].copy_from_slice(&u16::try_from(short_len / 2).unwrap().to_be_bytes());
+    truncated.truncate(glyph_data_start + short_len);
+    let trunc_table = Gvar::new(&truncated, gvar::TAG).unwrap();
+    assert_eq!(
+        trunc_table.try_for_each_tuple(
+            0,
+            &[0i32, 0x8000],
+            |s| s == 0,
+            |_, _| 0x4000,
+            |_, _, _, _| Ok(()),
+            || "bad",
+        ),
+        Err("bad")
+    );
+}

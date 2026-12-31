@@ -402,8 +402,10 @@ sofel_bitmap::BitmapTables::new Pre-parsed bitmap table handle for Rust callers 
 sofel_bitmap::BitmapTables::draw Draws a bitmap glyph from pre-parsed bitmap tables for Rust callers (root ADR 0401); C uses sofel_bitmap_draw.
 sofel_font::GlyphScratch::clear Resets reusable glyph variation scratch capacity for Rust callers (root ADR 0253).
 sofel_font::var::gvar::ft_deltas_at Internal FreeType gvar delta summation helper used by sofel-outline (root ADR 0405); C receives the resulting outline through sofel_outline_load and sofel_outline_draw.
+sofel_font::var::gvar::ft_deltas_at_points Internal FreeType gvar delta summation helper taking font-unit points directly for sofel-outline (root ADR 0433); C receives the resulting outline through sofel_outline_load and sofel_outline_draw.
 sofel_font::var::gvar::FtScratch::deltas Reads summed 16.16 gvar deltas from FtScratch for sofel-outline (root ADR 0405); C receives the resulting outline through sofel_outline_load and sofel_outline_draw.
 sofel_font::var::gvar::FtScratch::no_deltas Clears summed 16.16 gvar deltas in FtScratch for sofel-outline (root ADR 0405); C receives the resulting outline through sofel_outline_load and sofel_outline_draw.
 sofel_font::var::Instance::ft_gvar_deltas Internal FreeType gvar delta summation helper used by sofel-outline (root ADR 0405); C receives the resulting outline through sofel_outline_load and sofel_outline_draw.
+sofel_font::var::Instance::ft_gvar_deltas_points Internal FreeType gvar delta summation helper taking font-unit points directly for sofel-outline (root ADR 0433); C receives the resulting outline through sofel_outline_load and sofel_outline_draw.
 sofel_raster::unpremultiply_bgra_to_rgba_into Zero-allocation BGRA-to-RGBA unpremultiply into caller slice for Rust callers (root ADR 0253); C returns newly allocated buffers.
 sofel_font::var::Instance::advances Batch horizontal advance helper for sofel-shape; C queries advances through sofel_font_h_advance or shaping (root ADR 0408).
