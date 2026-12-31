@@ -1,6 +1,6 @@
 # ADR 0463: Arabic ポーズ整理と `joining_with_masks` 融合、スタックゼロ初期化回避、および Indic キャッシュと空ステージ整理
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
