@@ -827,6 +827,104 @@ fn format_g6(value: f32) -> String {
     }
 }
 
+const INLINE_AXES: usize = 16;
+
+#[derive(Clone, Debug)]
+enum CoordBuf<T: Copy> {
+    Inline { data: [T; INLINE_AXES], len: u8 },
+    Heap(Vec<T>),
+}
+
+impl<T: Copy> CoordBuf<T> {
+    const fn empty(zero: T) -> Self {
+        Self::Inline {
+            data: [zero; INLINE_AXES],
+            len: 0,
+        }
+    }
+
+    #[inline]
+    fn from_fn(len: usize, zero: T, mut fill: impl FnMut(usize) -> T) -> Self {
+        if len <= INLINE_AXES {
+            let mut data = [zero; INLINE_AXES];
+            for (i, slot) in data.iter_mut().take(len).enumerate() {
+                *slot = fill(i);
+            }
+            #[allow(clippy::cast_possible_truncation)]
+            let len = len as u8;
+            return Self::Inline { data, len };
+        }
+        Self::Heap((0..len).map(fill).collect())
+    }
+
+    #[inline]
+    fn as_slice(&self) -> &[T] {
+        match self {
+            Self::Inline { data, len } => data.get(..usize::from(*len)).unwrap_or(&[]),
+            Self::Heap(vec) => vec.as_slice(),
+        }
+    }
+
+    #[inline]
+    fn as_mut_slice(&mut self) -> &mut [T] {
+        match self {
+            Self::Inline { data, len } => data.get_mut(..usize::from(*len)).unwrap_or(&mut []),
+            Self::Heap(vec) => vec.as_mut_slice(),
+        }
+    }
+
+    #[inline]
+    fn push(&mut self, value: T) {
+        match self {
+            Self::Inline { data, len } => {
+                let idx = usize::from(*len);
+                if let Some(slot) = data.get_mut(idx) {
+                    *slot = value;
+                    *len = len.wrapping_add(1);
+                } else {
+                    let mut vec = Vec::with_capacity(INLINE_AXES.saturating_add(1));
+                    vec.extend_from_slice(data);
+                    vec.push(value);
+                    *self = Self::Heap(vec);
+                }
+            }
+            Self::Heap(vec) => vec.push(value),
+        }
+    }
+}
+
+impl<T: Copy> core::ops::Deref for CoordBuf<T> {
+    type Target = [T];
+
+    #[inline]
+    fn deref(&self) -> &[T] {
+        self.as_slice()
+    }
+}
+
+impl<T: Copy> core::ops::DerefMut for CoordBuf<T> {
+    #[inline]
+    fn deref_mut(&mut self) -> &mut [T] {
+        self.as_mut_slice()
+    }
+}
+
+impl<T: Copy + Default> FromIterator<T> for CoordBuf<T> {
+    fn from_iter<I: IntoIterator<Item = T>>(iter: I) -> Self {
+        let mut buf = Self::empty(T::default());
+        for value in iter {
+            buf.push(value);
+        }
+        buf
+    }
+}
+
+impl<T: Copy + PartialEq> PartialEq for CoordBuf<T> {
+    fn eq(&self, other: &Self) -> bool {
+        self.as_slice() == other.as_slice()
+    }
+}
+
 /// A normalized location and its cached variation-region coefficients.
 ///
 /// A location borrows the font bytes, so they must outlive it (ADR 0030 I03).
@@ -842,10 +940,10 @@ fn format_g6(value: f32) -> String {
 /// ```
 #[derive(Clone, Debug)]
 pub struct Location<'data> {
-    hb_coords: Vec<i32>,
-    hb_design: Vec<f32>,
-    ft_coords: Vec<Fixed>,
-    ft_design: Vec<Fixed>,
+    hb_coords: CoordBuf<i32>,
+    hb_design: CoordBuf<f32>,
+    ft_coords: CoordBuf<Fixed>,
+    ft_design: CoordBuf<Fixed>,
     named_instance: Option<u16>,
     hb_nonzero: bool,
     ft_default: bool,
@@ -865,10 +963,10 @@ impl Location<'static> {
     #[inline]
     pub fn default_ref() -> &'static Self {
         static DEFAULT: Location<'static> = Location {
-            hb_coords: Vec::new(),
-            hb_design: Vec::new(),
-            ft_coords: Vec::new(),
-            ft_design: Vec::new(),
+            hb_coords: CoordBuf::empty(0),
+            hb_design: CoordBuf::empty(0.0),
+            ft_coords: CoordBuf::empty(Fixed(0)),
+            ft_design: CoordBuf::empty(Fixed(0)),
             named_instance: None,
             hb_nonzero: false,
             ft_default: true,
@@ -900,6 +998,47 @@ fn round_to_i32(v: f32) -> i32 {
     }
 }
 
+#[inline]
+fn normalize_hb_axis(axis: sofel_read::fvar::VariationAxis, value: f32) -> i32 {
+    if value == fixed_to_f32(axis.default) {
+        return 0;
+    }
+    let (min, default, max) = axis.ordered();
+    let normalized = normalize_axis_value(
+        fixed_to_f32(min),
+        fixed_to_f32(default),
+        fixed_to_f32(max),
+        value,
+    );
+    round_to_i32(normalized * 65536.0)
+}
+
+#[inline]
+fn normalize_ft_axis(axis: sofel_read::fvar::VariationAxis, value: Fixed) -> Fixed {
+    let normalized = if value.0 > axis.default.0 {
+        if value.0 >= axis.max.0 {
+            0x10000
+        } else {
+            div_fix(
+                value.0.wrapping_sub(axis.default.0),
+                axis.max.0.wrapping_sub(axis.default.0),
+            )
+        }
+    } else if value.0 < axis.default.0 {
+        if value.0 <= axis.min.0 {
+            -0x10000
+        } else {
+            div_fix(
+                value.0.wrapping_sub(axis.default.0),
+                axis.default.0.wrapping_sub(axis.min.0),
+            )
+        }
+    } else {
+        0
+    };
+    Fixed(normalized)
+}
+
 impl<'data> Location<'data> {
     /// Set a named instance, then apply variations in input order.
     pub fn new(font: &Font<'data>, named_instance: Option<u16>, variations: &[Variation]) -> Self {
@@ -907,21 +1046,61 @@ impl<'data> Location<'data> {
             .table(Tag::new(b"fvar"))
             .and_then(|d| Fvar::new(d).ok())
         else {
-            let mut location = Self::from_coords(font, Vec::new(), Vec::new(), false);
+            let mut location =
+                Self::from_coords(font, CoordBuf::empty(0), CoordBuf::empty(Fixed(0)), false);
             location.named_instance = named_instance;
             if named_instance.is_some() {
                 location.ft_error = Some(FtLocationError::InvalidArgument);
             }
             return location;
         };
-        let mut design: Vec<f32> = fvar.axes().map(|axis| fixed_to_f32(axis.default)).collect();
+        if named_instance.is_none() && variations.len() <= 1 {
+            let variation = variations.first().copied();
+            let mut first = true;
+            let mut design = CoordBuf::empty(0.0);
+            let mut ft_design = CoordBuf::empty(Fixed(0));
+            let mut hb_coords = CoordBuf::empty(0);
+            let mut ft_coords = CoordBuf::empty(Fixed(0));
+            for axis in fvar.axes() {
+                let mut hb_val = fixed_to_f32(axis.default);
+                let mut ft_val = axis.default;
+                if let Some(var) = variation
+                    && axis.tag == var.tag
+                {
+                    hb_val = var.value;
+                    if core::mem::take(&mut first) {
+                        ft_val = Fixed(hb_clamp_to_i32(f64::from(var.value * 65536.0)));
+                    }
+                }
+                design.push(hb_val);
+                ft_design.push(ft_val);
+                hb_coords.push(normalize_hb_axis(axis, hb_val));
+                ft_coords.push(normalize_ft_axis(axis, ft_val));
+            }
+            return Self::finish_design_location(
+                font, &fvar, design, ft_design, hb_coords, ft_coords,
+            );
+        }
+        let mut design = CoordBuf::empty(0.0);
+        for axis in fvar.axes() {
+            design.push(fixed_to_f32(axis.default));
+        }
         let named = named_instance.and_then(|i| fvar.instance(usize::from(i)));
         let ft_style =
             named_instance.and_then(|i| font.ft_mm_var()?.named_styles().nth(usize::from(i)));
-        let mut ft_design = ft_style.map_or_else(
-            || fvar.axes().map(|axis| axis.default).collect::<Vec<_>>(),
-            |style| style.design_coords().collect(),
-        );
+        let mut ft_design = if let Some(style) = ft_style {
+            let mut buf = CoordBuf::empty(Fixed(0));
+            for coord in style.design_coords() {
+                buf.push(coord);
+            }
+            buf
+        } else {
+            let mut buf = CoordBuf::empty(Fixed(0));
+            for axis in fvar.axes() {
+                buf.push(axis.default);
+            }
+            buf
+        };
         if let Some(record) = named {
             for (axis, value) in design.iter_mut().enumerate() {
                 if let Some(coord) = record.coordinate(axis) {
@@ -931,7 +1110,7 @@ impl<'data> Location<'data> {
         }
         for variation in variations {
             let mut first = true;
-            for (index, (axis, value)) in fvar.axes().zip(&mut design).enumerate() {
+            for (index, (axis, value)) in fvar.axes().zip(design.iter_mut()).enumerate() {
                 if axis.tag != variation.tag {
                     continue;
                 }
@@ -964,27 +1143,22 @@ impl<'data> Location<'data> {
             .table(Tag::new(b"fvar"))
             .and_then(|d| Fvar::new(d).ok())
         else {
-            return Self::from_coords(font, Vec::new(), Vec::new(), false);
+            return Self::from_coords(font, CoordBuf::empty(0), CoordBuf::empty(Fixed(0)), false);
         };
-        let design = fvar
-            .axes()
-            .enumerate()
-            .map(|(i, axis)| {
-                values
-                    .get(i)
-                    .copied()
-                    .unwrap_or_else(|| fixed_to_f32(axis.default))
-            })
-            .collect();
-        let ft_design = fvar
-            .axes()
-            .enumerate()
-            .map(|(i, axis)| {
-                values.get(i).map_or(axis.default, |v| {
-                    Fixed(hb_clamp_to_i32(f64::from(*v * 65536.0)))
-                })
-            })
-            .collect();
+        let mut design = CoordBuf::empty(0.0);
+        let mut ft_design = CoordBuf::empty(Fixed(0));
+        for (i, axis) in fvar.axes().enumerate() {
+            match values.get(i).copied() {
+                Some(v) => {
+                    design.push(v);
+                    ft_design.push(Fixed(hb_clamp_to_i32(f64::from(v * 65536.0))));
+                }
+                None => {
+                    design.push(fixed_to_f32(axis.default));
+                    ft_design.push(axis.default);
+                }
+            }
+        }
         Self::design_location(font, &fvar, design, ft_design)
     }
 
@@ -993,75 +1167,46 @@ impl<'data> Location<'data> {
     fn design_location(
         font: &Font<'data>,
         fvar: &Fvar<'_>,
-        design: Vec<f32>,
-        mut ft_design: Vec<Fixed>,
+        design: CoordBuf<f32>,
+        ft_design: CoordBuf<Fixed>,
     ) -> Self {
-        let mut hb_coords: Vec<i32> = fvar
-            .axes()
-            .zip(&design)
-            .map(|(axis, value)| {
-                if *value == fixed_to_f32(axis.default) {
-                    return 0;
-                }
-                let (min, default, max) = axis.ordered();
-                let normalized = normalize_axis_value(
-                    fixed_to_f32(min),
-                    fixed_to_f32(default),
-                    fixed_to_f32(max),
-                    *value,
-                );
-                round_to_i32(normalized * 65536.0)
-            })
-            .collect();
-        let mut ft_coords: Vec<Fixed> = fvar
-            .axes()
-            .zip(&ft_design)
-            .map(|(axis, value)| {
-                let normalized = if value.0 > axis.default.0 {
-                    if value.0 >= axis.max.0 {
-                        0x10000
-                    } else {
-                        div_fix(
-                            value.0.wrapping_sub(axis.default.0),
-                            axis.max.0.wrapping_sub(axis.default.0),
-                        )
-                    }
-                } else if value.0 < axis.default.0 {
-                    if value.0 <= axis.min.0 {
-                        -0x10000
-                    } else {
-                        div_fix(
-                            value.0.wrapping_sub(axis.default.0),
-                            axis.default.0.wrapping_sub(axis.min.0),
-                        )
-                    }
-                } else {
-                    0
-                };
-                Fixed(normalized)
-            })
-            .collect();
+        let mut hb_coords = CoordBuf::empty(0);
+        let mut ft_coords = CoordBuf::empty(Fixed(0));
+        for (axis, (&hb_val, &ft_val)) in fvar.axes().zip(design.iter().zip(ft_design.iter())) {
+            hb_coords.push(normalize_hb_axis(axis, hb_val));
+            ft_coords.push(normalize_ft_axis(axis, ft_val));
+        }
+        Self::finish_design_location(font, fvar, design, ft_design, hb_coords, ft_coords)
+    }
+
+    #[inline]
+    fn finish_design_location(
+        font: &Font<'data>,
+        fvar: &Fvar<'_>,
+        design: CoordBuf<f32>,
+        mut ft_design: CoordBuf<Fixed>,
+        mut hb_coords: CoordBuf<i32>,
+        mut ft_coords: CoordBuf<Fixed>,
+    ) -> Self {
         if let Some(avar) = font
             .table(Tag::new(b"avar"))
             .and_then(|d| Avar::new(d).ok())
         {
-            for (coord, map) in hb_coords.iter_mut().zip(avar.segment_maps()) {
-                let value = i32_to_f32(*coord) / 65536.0;
-                *coord = round_to_i32(map_float(&map, value) * 65536.0);
-            }
-            if avar.axis_count() == fvar.axis_count() {
-                for (coord, map) in ft_coords.iter_mut().zip(avar.segment_maps()) {
-                    *coord = Fixed(map_ft_avar(&map, coord.0));
+            let same_axes = avar.axis_count() == fvar.axis_count();
+            for ((hb, ft), map) in hb_coords
+                .iter_mut()
+                .zip(ft_coords.iter_mut())
+                .zip(avar.segment_maps())
+            {
+                let value = i32_to_f32(*hb) / 65536.0;
+                *hb = round_to_i32(map_float(&map, value) * 65536.0);
+                if same_axes {
+                    *ft = Fixed(map_ft_avar(&map, ft.0));
                 }
             }
-            apply_avar2(
-                &avar,
-                &mut hb_coords,
-                &mut ft_coords,
-                avar.axis_count() == fvar.axis_count(),
-            );
+            apply_avar2(&avar, &mut hb_coords, &mut ft_coords, same_axes);
         }
-        for coord in &mut hb_coords {
+        for coord in &mut *hb_coords {
             *coord = coord.wrapping_add(2) >> 2;
         }
         let mut location = Self::from_coords(font, hb_coords, ft_coords, fvar.axis_count() != 0);
@@ -1083,15 +1228,17 @@ impl<'data> Location<'data> {
             .table(Tag::new(b"fvar"))
             .and_then(|d| Fvar::new(d).ok())
             .map_or(0, |f| f.axis_count());
-        let ft_coords: Vec<Fixed> = (0..axes)
-            .map(|i| values.get(i).copied().unwrap_or_default())
-            .collect();
-        let hb_coords = ft_coords.iter().map(|c| c.0.wrapping_add(2) >> 2).collect();
+        let ft_coords = CoordBuf::from_fn(axes, Fixed(0), |i| {
+            values.get(i).copied().unwrap_or_default()
+        });
+        let hb_coords = CoordBuf::from_fn(axes, 0, |i| {
+            ft_coords.get(i).map_or(0, |c| c.0.wrapping_add(2) >> 2)
+        });
         let invalid = ft_coords
             .iter()
             .any(|c| !(-0x10000..=0x10000).contains(&c.0));
         let mut location = Self::from_coords(font, hb_coords, ft_coords, axes != 0);
-        location.hb_design = alloc::vec![f32::NAN; axes];
+        location.hb_design = CoordBuf::from_fn(axes, 0.0, |_| f32::NAN);
         location.ft_design = ft_to_design(font, &location.ft_coords);
         if invalid {
             location.ft_error = Some(FtLocationError::InvalidArgument);
@@ -1105,16 +1252,13 @@ impl<'data> Location<'data> {
             .table(Tag::new(b"fvar"))
             .and_then(|d| Fvar::new(d).ok())
             .map_or(0, |f| f.axis_count());
-        let hb_coords: Vec<i32> = (0..axes)
-            .map(|i| values.get(i).copied().unwrap_or(0))
-            .collect();
+        let hb_coords = CoordBuf::from_fn(axes, 0, |i| values.get(i).copied().unwrap_or(0));
         let invalid = hb_coords.iter().any(|c| !(-0x4000..=0x4000).contains(c));
-        let ft_coords = hb_coords
-            .iter()
-            .map(|c| Fixed(c.saturating_mul(4)))
-            .collect();
+        let ft_coords = CoordBuf::from_fn(axes, Fixed(0), |i| {
+            Fixed(hb_coords.get(i).map_or(0, |c| c.saturating_mul(4)))
+        });
         let mut location = Self::from_coords(font, hb_coords, ft_coords, axes != 0);
-        location.hb_design = alloc::vec![f32::NAN; axes];
+        location.hb_design = CoordBuf::from_fn(axes, 0.0, |_| f32::NAN);
         location.ft_design = ft_to_design(font, &location.ft_coords);
         if invalid {
             location.ft_error = Some(FtLocationError::InvalidArgument);
@@ -1153,8 +1297,8 @@ impl<'data> Location<'data> {
 
     fn from_coords(
         font: &Font<'data>,
-        hb_coords: Vec<i32>,
-        ft_coords: Vec<Fixed>,
+        hb_coords: CoordBuf<i32>,
+        ft_coords: CoordBuf<Fixed>,
         supplied: bool,
     ) -> Self {
         let source = Some(SourceFont {
@@ -1165,9 +1309,9 @@ impl<'data> Location<'data> {
         let ft_default = ft_coords.iter().all(|c| c.0 == 0);
         Self {
             hb_coords,
-            hb_design: Vec::new(),
+            hb_design: CoordBuf::empty(0.0),
             ft_coords,
-            ft_design: Vec::new(),
+            ft_design: CoordBuf::empty(Fixed(0)),
             named_instance: None,
             hb_nonzero,
             ft_default,
@@ -1417,147 +1561,171 @@ pub fn unmap_float(map: &SegmentMap<'_>, value: f32) -> f32 {
     map_float_direction(map, value, true)
 }
 
-fn map_float_direction(map: &SegmentMap<'_>, value: f32, reverse: bool) -> f32 {
-    let len = map.len();
-    let pair = |i: usize| {
-        map.pair(i).map_or((0.0, 0.0), |(f, t)| {
-            let (f, t) = if reverse { (t, f) } else { (f, t) };
-            (
-                i32_to_f32(i32::from(f.0)) / 16384.0,
-                i32_to_f32(i32::from(t.0)) / 16384.0,
-            )
-        })
-    };
-    let from = |i: usize| pair(i).0;
-    let to = |i: usize| pair(i).1;
-    if len < 2 {
-        return if len == 0 {
-            value
-        } else {
-            value - from(0) + to(0)
-        };
-    }
-    let mut start = 0usize;
-    let mut end = len;
-    if from(start) == -1.0 && to(start) == -1.0 && from(start.saturating_add(1)) == -1.0 {
-        start = start.saturating_add(1);
-    }
-    let last = end.saturating_sub(1);
-    if from(last) == 1.0 && to(last) == 1.0 && from(end.saturating_sub(2)) == 1.0 {
-        end = last;
-    }
-    if let Some(i) = (start..end).find(|&i| value == from(i)) {
-        let mut j = i;
-        while j.saturating_add(1) < end && value == from(j.saturating_add(1)) {
-            j = j.saturating_add(1);
-        }
-        if i == j {
-            return to(i);
-        }
-        if i.saturating_add(2) == j {
-            return to(i.saturating_add(1));
-        }
-        if value < 0.0 {
-            return to(j);
-        }
-        if value > 0.0 {
-            return to(i);
-        }
-        return if to(i).abs() < to(j).abs() {
-            to(i)
-        } else {
-            to(j)
-        };
-    }
-    let i = (start..end).find(|&i| value < from(i)).unwrap_or(end);
-    if i == start {
-        return value - from(start) + to(start);
-    }
-    if i == end {
-        let e = end.saturating_sub(1);
-        return value - from(e) + to(e);
-    }
-    let b = i.saturating_sub(1);
-    to(b) + ((to(i) - to(b)) * (value - from(b))) / (from(i) - from(b))
+#[inline]
+fn decode_segment_pair(raw: [u8; 4], reverse: bool) -> (f32, f32) {
+    let f = i16::from_be_bytes([raw[0], raw[1]]);
+    let t = i16::from_be_bytes([raw[2], raw[3]]);
+    let (f, t) = if reverse { (t, f) } else { (f, t) };
+    (
+        i32_to_f32(i32::from(f)) / 16384.0,
+        i32_to_f32(i32::from(t)) / 16384.0,
+    )
 }
 
+#[inline]
+fn raw_segment_pair(raw: [u8; 4], reverse: bool) -> (i16, i16) {
+    let f = i16::from_be_bytes([raw[0], raw[1]]);
+    let t = i16::from_be_bytes([raw[2], raw[3]]);
+    if reverse { (t, f) } else { (f, t) }
+}
+
+fn map_float_direction(map: &SegmentMap<'_>, value: f32, reverse: bool) -> f32 {
+    let mut pairs = map.pairs_raw();
+    if pairs.len() < 2 {
+        return pairs.first().map_or(value, |&raw| {
+            let (f, t) = decode_segment_pair(raw, reverse);
+            value - f + t
+        });
+    }
+    if let (Some(&p0), Some(&p1)) = (pairs.first(), pairs.get(1))
+        && raw_segment_pair(p0, reverse) == (-16384, -16384)
+        && raw_segment_pair(p1, reverse).0 == -16384
+        && let Some(rest) = pairs.get(1..)
+    {
+        pairs = rest;
+    }
+    if pairs.len() >= 2
+        && let (Some(&plast), Some(&pprev)) =
+            (pairs.last(), pairs.get(pairs.len().saturating_sub(2)))
+        && raw_segment_pair(plast, reverse) == (16384, 16384)
+        && raw_segment_pair(pprev, reverse).0 == 16384
+        && let Some(head) = pairs.get(..pairs.len().saturating_sub(1))
+    {
+        pairs = head;
+    }
+    let mut prev = None;
+    for (i, &raw) in pairs.iter().enumerate() {
+        let (f, t) = decode_segment_pair(raw, reverse);
+        if value == f {
+            let mut j = i;
+            let mut to_j = t;
+            while let Some(&next_raw) = pairs.get(j.saturating_add(1)) {
+                let (nf, nt) = decode_segment_pair(next_raw, reverse);
+                if value != nf {
+                    break;
+                }
+                j = j.saturating_add(1);
+                to_j = nt;
+            }
+            if i == j {
+                return t;
+            }
+            if i.saturating_add(2) == j
+                && let Some(&mid_raw) = pairs.get(i.saturating_add(1))
+            {
+                return decode_segment_pair(mid_raw, reverse).1;
+            }
+            if value < 0.0 {
+                return to_j;
+            }
+            if value > 0.0 {
+                return t;
+            }
+            return if t.abs() < to_j.abs() { t } else { to_j };
+        }
+        if value < f {
+            let Some((pf, pt)) = prev else {
+                return value - f + t;
+            };
+            return pt + ((t - pt) * (value - pf)) / (f - pf);
+        }
+        prev = Some((f, t));
+    }
+    prev.map_or(value, |(f, t)| value - f + t)
+}
+
+#[inline]
 fn map_ft_avar(map: &SegmentMap<'_>, mut value: i32) -> i32 {
-    for j in 1..map.len() {
-        let Some((from_prev, to_prev)) = map.pair(j.saturating_sub(1)) else {
-            break;
-        };
-        let Some((from, to)) = map.pair(j) else { break };
-        let from = i32::from(from.0).saturating_mul(4);
-        let from_prev = i32::from(from_prev.0).saturating_mul(4);
+    let mut pairs = map.pairs_raw().iter();
+    let Some(&first) = pairs.next() else {
+        return value;
+    };
+    let mut from_prev = i32::from(i16::from_be_bytes([first[0], first[1]])).saturating_mul(4);
+    let mut to_prev = i32::from(i16::from_be_bytes([first[2], first[3]])).saturating_mul(4);
+    for &raw in pairs {
+        let from = i32::from(i16::from_be_bytes([raw[0], raw[1]])).saturating_mul(4);
+        let to = i32::from(i16::from_be_bytes([raw[2], raw[3]])).saturating_mul(4);
         if value < from {
             value = mul_div(
                 value.wrapping_sub(from_prev),
-                i32::from(to.0)
-                    .saturating_mul(4)
-                    .wrapping_sub(i32::from(to_prev.0).saturating_mul(4)),
+                to.wrapping_sub(to_prev),
                 from.wrapping_sub(from_prev),
             )
-            .wrapping_add(i32::from(to_prev.0).saturating_mul(4));
+            .wrapping_add(to_prev);
             break;
         }
+        from_prev = from;
+        to_prev = to;
     }
     value
 }
 
-fn ft_to_design(font: &Font<'_>, coords: &[Fixed]) -> Vec<Fixed> {
+fn ft_to_design(font: &Font<'_>, coords: &[Fixed]) -> CoordBuf<Fixed> {
     let Some(fvar) = font
         .table(Tag::new(b"fvar"))
         .and_then(|d| Fvar::new(d).ok())
     else {
-        return Vec::new();
+        return CoordBuf::empty(Fixed(0));
     };
     let avar = font
         .table(Tag::new(b"avar"))
         .and_then(|d| Avar::new(d).ok())
         .filter(|a| a.axis_count() == fvar.axis_count());
-    coords
-        .iter()
-        .enumerate()
-        .map(|(index, coord)| {
-            let Some(axis) = fvar.axis(index) else {
-                return Fixed(0);
-            };
-            let mut normalized = coord.0;
-            if let Some(map) = avar.and_then(|a| a.segment_map(index)) {
-                for j in 1..map.len() {
-                    let Some((from_prev, to_prev)) = map.pair(j.saturating_sub(1)) else {
-                        break;
-                    };
-                    let Some((from, to)) = map.pair(j) else { break };
-                    let to = i32::from(to.0).saturating_mul(4);
-                    let to_prev = i32::from(to_prev.0).saturating_mul(4);
+    let mut out = CoordBuf::empty(Fixed(0));
+    for (index, coord) in coords.iter().enumerate() {
+        let Some(axis) = fvar.axis(index) else {
+            out.push(Fixed(0));
+            continue;
+        };
+        let mut normalized = coord.0;
+        if let Some(map) = avar.and_then(|a| a.segment_map(index)) {
+            let mut pairs = map.pairs_raw().iter();
+            if let Some(&first) = pairs.next() {
+                let mut from_prev =
+                    i32::from(i16::from_be_bytes([first[0], first[1]])).saturating_mul(4);
+                let mut to_prev =
+                    i32::from(i16::from_be_bytes([first[2], first[3]])).saturating_mul(4);
+                for &raw in pairs {
+                    let from = i32::from(i16::from_be_bytes([raw[0], raw[1]])).saturating_mul(4);
+                    let to = i32::from(i16::from_be_bytes([raw[2], raw[3]])).saturating_mul(4);
                     if normalized < to {
                         normalized = mul_div(
                             normalized.wrapping_sub(to_prev),
-                            i32::from(from.0)
-                                .saturating_mul(4)
-                                .wrapping_sub(i32::from(from_prev.0).saturating_mul(4)),
+                            from.wrapping_sub(from_prev),
                             to.wrapping_sub(to_prev),
                         )
-                        .wrapping_add(i32::from(from_prev.0).saturating_mul(4));
+                        .wrapping_add(from_prev);
                         break;
                     }
+                    from_prev = from;
+                    to_prev = to;
                 }
             }
-            let value = if normalized < 0 {
-                axis.default
-                    .0
-                    .wrapping_add(mul_fix(normalized, axis.default.0.wrapping_sub(axis.min.0)))
-            } else if normalized > 0 {
-                axis.default
-                    .0
-                    .wrapping_add(mul_fix(normalized, axis.max.0.wrapping_sub(axis.default.0)))
-            } else {
-                axis.default.0
-            };
-            Fixed(value)
-        })
-        .collect()
+        }
+        let value = if normalized < 0 {
+            axis.default
+                .0
+                .wrapping_add(mul_fix(normalized, axis.default.0.wrapping_sub(axis.min.0)))
+        } else if normalized > 0 {
+            axis.default
+                .0
+                .wrapping_add(mul_fix(normalized, axis.max.0.wrapping_sub(axis.default.0)))
+        } else {
+            axis.default.0
+        };
+        out.push(Fixed(value));
+    }
+    out
 }
 
 /// A FreeType-side location error.
@@ -3425,11 +3593,12 @@ fn region_scalar<A: Arith>(
         return A::Scalar::default();
     };
     let mut value = A::one();
-    for index in 0..region.len() {
-        let Some((start, peak, end)) = region.axis(index) else {
-            return A::Scalar::default();
-        };
-        let coord = coords.get(index).copied().unwrap_or_default();
+    let mut coord_iter = coords.iter();
+    for &[s0, s1, p0, p1, e0, e1] in region.axes_raw() {
+        let start = i16::from_be_bytes([s0, s1]);
+        let peak = i16::from_be_bytes([p0, p1]);
+        let end = i16::from_be_bytes([e0, e1]);
+        let coord = coord_iter.next().copied().unwrap_or_default();
         value = A::fold_region_axis(value, coord, start, peak, end);
         if value == A::Scalar::default() {
             break;
@@ -3560,23 +3729,65 @@ pub(crate) fn item_delta<A: Arith>(
     let Some(data) = store.item_data(outer) else {
         return zero;
     };
-    let count = data.region_index_count();
-    if count == 0 || data.delta(inner, count.saturating_sub(1)).is_none() {
+    let Some((_, words, long)) = data.row_layout() else {
         return zero;
-    }
+    };
+    let Some(prepared) = PreparedItemData::from_data(&data) else {
+        return zero;
+    };
+    let Some(row) = prepared.row(inner) else {
+        return zero;
+    };
+    let words = usize::from(words);
+    let regions = data.region_indices();
+    let split = words.saturating_mul(if long { 4 } else { 2 });
+    let Some((word_bytes, byte_bytes)) = row.split_at_checked(split) else {
+        return zero;
+    };
+    let (word_regs, byte_regs) = regions.split_at_checked(words).unwrap_or((regions, &[]));
     let mut sum = A::zero();
-    for column in 0..count {
-        let Some(region) = data.region_index(usize::from(column)) else {
-            return zero;
-        };
-        let scalar = source.scalar(region);
-        if scalar == A::Scalar::default() {
-            continue;
+    if long {
+        for (&reg_bytes, chunk) in word_regs.iter().zip(word_bytes.as_chunks::<4>().0) {
+            let delta = i32::from_be_bytes(*chunk);
+            if delta == 0 {
+                continue;
+            }
+            let scalar = source.scalar(u16::from_be_bytes(reg_bytes));
+            if scalar != A::Scalar::default() {
+                sum = A::mul_add(sum, scalar, delta);
+            }
         }
-        let Some(delta) = data.delta(inner, column) else {
-            return zero;
-        };
-        sum = A::mul_add(sum, scalar, delta);
+        for (&reg_bytes, chunk) in byte_regs.iter().zip(byte_bytes.as_chunks::<2>().0) {
+            let delta = i32::from(i16::from_be_bytes(*chunk));
+            if delta == 0 {
+                continue;
+            }
+            let scalar = source.scalar(u16::from_be_bytes(reg_bytes));
+            if scalar != A::Scalar::default() {
+                sum = A::mul_add(sum, scalar, delta);
+            }
+        }
+    } else {
+        for (&reg_bytes, chunk) in word_regs.iter().zip(word_bytes.as_chunks::<2>().0) {
+            let delta = i32::from(i16::from_be_bytes(*chunk));
+            if delta == 0 {
+                continue;
+            }
+            let scalar = source.scalar(u16::from_be_bytes(reg_bytes));
+            if scalar != A::Scalar::default() {
+                sum = A::mul_add(sum, scalar, delta);
+            }
+        }
+        for (&reg_bytes, &byte) in byte_regs.iter().zip(byte_bytes) {
+            let delta = i32::from(i8::from_be_bytes([byte]));
+            if delta == 0 {
+                continue;
+            }
+            let scalar = source.scalar(u16::from_be_bytes(reg_bytes));
+            if scalar != A::Scalar::default() {
+                sum = A::mul_add(sum, scalar, delta);
+            }
+        }
     }
     A::finish(sum)
 }

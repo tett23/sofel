@@ -24,7 +24,7 @@ pub struct Region<'a> {
     axes: &'a [u8],
 }
 
-impl Region<'_> {
+impl<'a> Region<'a> {
     /// The number of axes.
     pub fn len(&self) -> usize {
         self.axes.len() / 6
@@ -33,6 +33,12 @@ impl Region<'_> {
     /// Whether there are no axes.
     pub fn is_empty(&self) -> bool {
         self.axes.is_empty()
+    }
+
+    /// Raw big-endian `(startCoord, peakCoord, endCoord)` triples per axis.
+    #[inline]
+    pub fn axes_raw(&self) -> &'a [[u8; 6]] {
+        self.axes.as_chunks::<6>().0
     }
 
     /// `(startCoord, peakCoord, endCoord)` of axis `i`, raw 2.14.
@@ -66,6 +72,12 @@ impl<'a> ItemVariationData<'a> {
     /// Region index `k`.
     pub fn region_index(&self, k: usize) -> Option<u16> {
         be::u16_at(self.indexes, k.checked_mul(2)?)
+    }
+
+    /// Raw big-endian region indices for all columns.
+    #[inline]
+    pub fn region_indices(&self) -> &'a [[u8; 2]] {
+        self.indexes.as_chunks::<2>().0
     }
 
     /// Raw delta row bytes for this `ItemVariationData` subtable.

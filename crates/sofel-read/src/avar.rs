@@ -25,7 +25,7 @@ pub struct SegmentMap<'a> {
     pairs: &'a [[u8; 4]],
 }
 
-impl SegmentMap<'_> {
+impl<'a> SegmentMap<'a> {
     /// `positionMapCount`.
     pub fn len(&self) -> usize {
         self.pairs.len()
@@ -34,6 +34,12 @@ impl SegmentMap<'_> {
     /// Whether the map has no pairs.
     pub fn is_empty(&self) -> bool {
         self.pairs.is_empty()
+    }
+
+    /// Raw big-endian `(fromCoordinate, toCoordinate)` pairs.
+    #[inline]
+    pub fn pairs_raw(&self) -> &'a [[u8; 4]] {
+        self.pairs
     }
 
     /// Pair `index`: `(fromCoordinate, toCoordinate)`.

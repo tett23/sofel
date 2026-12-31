@@ -165,28 +165,18 @@ fn outline_at(
     if scratch.stack.len() > MAX_DEPTH || scratch.stack.contains(&glyph.0) || *budget < 16 {
         return None;
     }
-    *budget = budget.saturating_sub(16);
-    scratch.stack.push(glyph.0);
-    let result = pushed_outline_at(instance, glyph, scratch, budget);
-    scratch.stack.pop();
-    result
-}
-
-fn pushed_outline_at(
-    instance: Instance<'_, '_, '_, '_>,
-    glyph: GlyphId,
-    scratch: &mut GlyphScratch,
-    budget: &mut i64,
-) -> Option<[[f32; 2]; 4]> {
     let font = instance.font();
     let glyf = font.hb_glyf?;
     if glyph.0 >= glyf.num_glyphs() {
         return None;
     }
+    *budget = budget.saturating_sub(16);
     let data = glyf.glyph(glyph);
-    let design = design_phantoms(font, glyph, &data);
+    // `outline_at` only feeds `control_box`, which reads `pp1.x` (`design[0][0]`)
+    // and never interpolates phantom points into outline contours.
+    let left = f32::from(data.x_min) - f32::from(font.metrics.bearing(glyph));
+    let design = [[left, 0.0], [0.0; 2], [0.0; 2], [0.0; 2]];
     let start = scratch.outline.len();
-    let first = scratch.components.len();
     if data.contours > 0 {
         let parsed = glyf::Glyph::new(data.bytes).ok()?;
         let header = parsed.simple_header().ok()?;
@@ -218,6 +208,24 @@ fn pushed_outline_at(
         scratch.outline.truncate(end);
         return Some(phantoms);
     }
+    scratch.stack.push(glyph.0);
+    let result = pushed_composite_at(instance, glyph, data, design, start, scratch, budget);
+    scratch.stack.pop();
+    result
+}
+
+fn pushed_composite_at(
+    instance: Instance<'_, '_, '_, '_>,
+    glyph: GlyphId,
+    data: HbGlyphData<'_>,
+    design: [[f32; 2]; 4],
+    start: usize,
+    scratch: &mut GlyphScratch,
+    budget: &mut i64,
+) -> Option<[[f32; 2]; 4]> {
+    let font = instance.font();
+    let glyf = font.hb_glyf?;
+    let first = scratch.components.len();
     if data.contours < 0 {
         let parsed = glyf::Glyph::new(data.bytes).ok()?;
         for component in parsed.components(glyf.extended()) {
