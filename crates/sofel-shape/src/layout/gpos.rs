@@ -19,7 +19,7 @@ use super::apply::{
     apply_chain_context_win, apply_context_cold_win, apply_context_win,
 };
 use super::pair_cache::Kept;
-use crate::buffer::{Buffer, Pos, scratch};
+use crate::buffer::{Buffer, Pos, gprops, scratch};
 use crate::digest::Digest;
 use crate::direction::Direction;
 use crate::font::round_to_i32;
@@ -249,6 +249,30 @@ pub(crate) fn next_pair_pos<const TRACK_UNSAFE: bool>(
         && (c.buffer.soa.mask_at(next) & c.lookup_mask) != 0
     {
         return Some(next);
+    }
+    if c.lookup_props == IGNORE_MARKS
+        && !c.per_syllable
+        && (c.buffer.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES) == 0
+    {
+        let len = c.buffer.len;
+        if let Some(gps) = c.buffer.soa.glyph_props.get(next..len) {
+            for (rel, &gp) in gps.iter().enumerate() {
+                if gp & gprops::MARK == 0 {
+                    let at = next.wrapping_add(rel);
+                    if (c.buffer.soa.mask_at(at) & c.lookup_mask) != 0 {
+                        return Some(at);
+                    }
+                    if TRACK_UNSAFE {
+                        c.buffer.unsafe_to_concat(idx, at.wrapping_add(1));
+                    }
+                    return None;
+                }
+            }
+        }
+        if TRACK_UNSAFE && len > 0 {
+            c.buffer.unsafe_to_concat(idx, len);
+        }
+        return None;
     }
     c.iter_reset_fast(Which::Input, idx);
     match c.iter_next(Which::Input) {

@@ -9603,12 +9603,27 @@ fn apply_pairs(
     const LIMIT: u32 = pair_cache::PAIR_LIMIT;
     let plan = c.plan;
     let mut ret = false;
+    let word = index >> 6;
+    let can_known_pairs = c.lookup_props == 0
+        && !c.per_syllable
+        && !c.buffer.have_output
+        && (c.buffer.scratch_flags & scratch::HAS_DEFAULT_IGNORABLES) == 0
+        && u16::try_from(index).is_ok_and(|u| u >> 15 == 0)
+        && c.buffer
+            .lazy_cache
+            .as_deref()
+            .is_some_and(|lc| lc.column_word == word);
     loop {
-        let (applied_known, stop) = apply_known_pairs(c, index, LIMIT);
-        ret |= applied_known;
-        if stop == KNOWN_DONE {
-            break;
-        }
+        let stop = if can_known_pairs {
+            let (applied_known, stop) = apply_known_pairs(c, index, LIMIT);
+            ret |= applied_known;
+            if stop == KNOWN_DONE {
+                break;
+            }
+            stop
+        } else {
+            KNOWN_FALLBACK
+        };
         let (idx, pos) = if stop == KNOWN_FALLBACK {
             if !c.buffer.successful
                 || c.buffer.idx >= c.buffer.len
@@ -11737,34 +11752,7 @@ mod class_cache_tests {
         Ok(())
     }
 
-    #[test]
-    fn adr0443_i3_apply_known_pairs_max_ops_parity() -> Result<(), &'static str> {
-        let mut buf = Buffer::new();
-        assert!(buf.ensure(6));
-        buf.len = 6;
-        if let Some(cps) = buf.soa.codepoints.get_mut(..6) {
-            cps.copy_from_slice(&[10, 10, 10, 10, 10, 10]);
-        }
-        if let Some(cls) = buf.soa.clusters.get_mut(..6) {
-            cls.copy_from_slice(&[0, 1, 2, 3, 4, 5]);
-        }
-        if let Some(masks) = buf.soa.masks.get_mut(..6) {
-            masks.fill(0x80);
-        }
-        buf.clean_tail = 6;
-        buf.max_ops = 3;
-
-        let mut lc = LazyLayoutCache::new();
-        lc.column = alloc::vec![1u64; 6];
-        lc.column_len = 6;
-        lc.column_word = 0;
-        let key = pair_cache::key(0, 10, 10).ok_or("pair key")?;
-        lc.pairs.put(
-            key,
-            PairResult::new(-10, 0, true, true).ok_or("pair result")?,
-        );
-        buf.lazy_cache = Some(alloc::boxed::Box::new(lc));
-
+    fn minimal_test_sfnt() -> Result<Vec<u8>, &'static str> {
         let mut head = [0u8; 54];
         if let Some(s) = head.get_mut(0..4) {
             s.copy_from_slice(&0x0001_0000u32.to_be_bytes());
@@ -11809,6 +11797,38 @@ mod class_cache_tests {
             }
         }
         sfnt.extend(body);
+        Ok(sfnt)
+    }
+
+    #[test]
+    fn adr0443_i3_apply_known_pairs_max_ops_parity() -> Result<(), &'static str> {
+        let mut buf = Buffer::new();
+        assert!(buf.ensure(6));
+        buf.len = 6;
+        if let Some(cps) = buf.soa.codepoints.get_mut(..6) {
+            cps.copy_from_slice(&[10, 10, 10, 10, 10, 10]);
+        }
+        if let Some(cls) = buf.soa.clusters.get_mut(..6) {
+            cls.copy_from_slice(&[0, 1, 2, 3, 4, 5]);
+        }
+        if let Some(masks) = buf.soa.masks.get_mut(..6) {
+            masks.fill(0x80);
+        }
+        buf.clean_tail = 6;
+        buf.max_ops = 3;
+
+        let mut lc = LazyLayoutCache::new();
+        lc.column = alloc::vec![1u64; 6];
+        lc.column_len = 6;
+        lc.column_word = 0;
+        let key = pair_cache::key(0, 10, 10).ok_or("pair key")?;
+        lc.pairs.put(
+            key,
+            PairResult::new(-10, 0, true, true).ok_or("pair result")?,
+        );
+        buf.lazy_cache = Some(alloc::boxed::Box::new(lc));
+
+        let sfnt = minimal_test_sfnt()?;
         let font = sofel_font::Font::new(&sfnt, 0).map_err(|_| "minimal sfnt")?;
         let instance = font.default_instance();
         let props = crate::props::ResolvedProperties {
@@ -11836,6 +11856,127 @@ mod class_cache_tests {
             unsafe_flags
         );
         assert_eq!(buf.soa.masks.get(3).copied().unwrap_or(0) & unsafe_flags, 0);
+        Ok(())
+    }
+
+    #[test]
+    fn adr0465_i1_next_pair_pos_ignore_marks_and_apply_pairs_props() -> Result<(), &'static str> {
+        let sfnt = minimal_test_sfnt()?;
+        let font = sofel_font::Font::new(&sfnt, 0).map_err(|_| "minimal sfnt")?;
+        let instance = font.default_instance();
+        let props = crate::props::ResolvedProperties {
+            direction: Direction::Ltr,
+            script: None,
+            language: None,
+        };
+        let plan = ShapePlan::new(instance, props, &[]);
+        let sf = ShapeFont::new(instance, crate::Scale::unscaled(&font), None, None, None);
+        let utc = GlyphFlags::UNSAFE_TO_CONCAT.0;
+        let ignore_marks = u32::from(lookup_flag::IGNORE_MARKS);
+
+        let check_next =
+            |gps: &[u16], masks_in: &[Mask], idx: usize| -> (Option<usize>, Vec<Mask>) {
+                let mut buf = Buffer::new();
+                assert!(buf.ensure(gps.len()));
+                buf.len = gps.len();
+                buf.flags = BufferFlags::PRODUCE_UNSAFE_TO_CONCAT;
+                if let Some(s) = buf.soa.glyph_props.get_mut(..gps.len()) {
+                    s.copy_from_slice(gps);
+                }
+                if let Some(s) = buf.soa.masks.get_mut(..masks_in.len()) {
+                    s.copy_from_slice(masks_in);
+                }
+                let mut ctx = ApplyContext::new(GPOS, &plan, &sf, &mut buf);
+                ctx.set_lookup_mask(0x80);
+                ctx.set_lookup_props(ignore_marks);
+                let res = super::super::gpos::next_pair_pos::<true>(&mut ctx, idx);
+                let out_masks = buf.soa.masks.get(..gps.len()).unwrap_or(&[]).to_vec();
+                (res, out_masks)
+            };
+
+        let (res, m) = check_next(
+            &[
+                gprops::BASE_GLYPH,
+                gprops::MARK,
+                gprops::MARK,
+                gprops::BASE_GLYPH,
+            ],
+            &[0x80, 0, 0x80, 0x80],
+            0,
+        );
+        assert_eq!(res, Some(3));
+        assert!(m.iter().all(|&x| x & utc == 0));
+
+        let (res, m) = check_next(
+            &[
+                gprops::BASE_GLYPH,
+                gprops::MARK,
+                gprops::BASE_GLYPH,
+                gprops::BASE_GLYPH,
+            ],
+            &[0x80, 0x80, 0, 0x80],
+            0,
+        );
+        assert_eq!(res, None);
+        assert_eq!(m.first().copied().unwrap_or(0) & utc, utc);
+        assert_eq!(m.get(1).copied().unwrap_or(0) & utc, utc);
+        assert_eq!(m.get(2).copied().unwrap_or(0) & utc, utc);
+        assert_eq!(m.get(3).copied().unwrap_or(0) & utc, 0);
+
+        let (res, m) = check_next(
+            &[gprops::BASE_GLYPH, gprops::MARK, gprops::MARK],
+            &[0x80, 0x80, 0x80],
+            0,
+        );
+        assert_eq!(res, None);
+        assert!(m.iter().all(|&x| x & utc == utc));
+
+        let (res, m) = check_next(
+            &[gprops::BASE_GLYPH, gprops::MARK, gprops::BASE_GLYPH],
+            &[0x80, 0x80, 0x80],
+            2,
+        );
+        assert_eq!(res, None);
+        assert_eq!(m.first().copied().unwrap_or(0) & utc, 0);
+        assert_eq!(m.get(1).copied().unwrap_or(0) & utc, 0);
+        assert_eq!(m.get(2).copied().unwrap_or(0) & utc, utc);
+
+        // `apply_pairs` with `IGNORE_MARKS` bypasses `apply_known_pairs` and still uses `lc.pairs`.
+        let mut buf = Buffer::new();
+        assert!(buf.ensure(3));
+        buf.len = 3;
+        if let Some(cps) = buf.soa.codepoints.get_mut(..3) {
+            cps.copy_from_slice(&[10, 20, 10]);
+        }
+        if let Some(gps) = buf.soa.glyph_props.get_mut(..3) {
+            gps.copy_from_slice(&[gprops::BASE_GLYPH, gprops::MARK, gprops::BASE_GLYPH]);
+        }
+        if let Some(cls) = buf.soa.clusters.get_mut(..3) {
+            cls.copy_from_slice(&[0, 0, 1]);
+        }
+        if let Some(masks) = buf.soa.masks.get_mut(..3) {
+            masks.fill(0x80);
+        }
+        buf.clean_tail = 3;
+        let mut lc = LazyLayoutCache::new();
+        lc.glyph_lookups[GPOS].activate(&[1]);
+        lc.present = alloc::vec![1];
+        lc.column = alloc::vec![1, 0, 1];
+        lc.column_len = 3;
+        lc.column_word = 0;
+        let key = pair_cache::key(0, 10, 10).ok_or("pair key")?;
+        lc.pairs.put(
+            key,
+            PairResult::new(-25, 0, true, true).ok_or("pair result")?,
+        );
+        buf.lazy_cache = Some(alloc::boxed::Box::new(lc));
+
+        let mut ctx = ApplyContext::new(GPOS, &plan, &sf, &mut buf);
+        ctx.set_lookup_mask(0x80);
+        ctx.set_lookup_props(ignore_marks);
+        let applied = apply_pairs(&mut ctx, 0, Digest::full());
+        assert!(applied);
+        assert_eq!(buf.pos.v.first().map(|p| p.x_advance), Some(-25));
         Ok(())
     }
 }
