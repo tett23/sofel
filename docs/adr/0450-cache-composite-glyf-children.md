@@ -1,6 +1,6 @@
 # ADR 0450: 複合 glyf グリフの単純子要素を境界付き作業領域キャッシュで再利用する
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
