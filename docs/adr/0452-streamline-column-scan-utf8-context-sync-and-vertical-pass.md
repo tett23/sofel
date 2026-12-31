@@ -1,6 +1,6 @@
 # ADR 0452: 列走査、UTF-8 一括復号、文脈反復子遅延同期、および縦書き指標統合の最適化
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
