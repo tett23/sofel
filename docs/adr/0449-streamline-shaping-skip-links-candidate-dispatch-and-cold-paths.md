@@ -1,6 +1,6 @@
 # ADR 0449: スキップ機構、候補索引ディスパッチ、シラブル確定、および冷間重複排除の構造的整理
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
