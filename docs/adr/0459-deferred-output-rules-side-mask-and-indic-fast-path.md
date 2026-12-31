@@ -1,6 +1,6 @@
 # ADR 0459: `clear_output` 遅延化、`rules::List` の `side_mask`、および Indic 再配置短絡
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
