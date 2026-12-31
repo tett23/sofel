@@ -67,6 +67,11 @@ impl SegmentProperties {
     }
 }
 
+#[inline(always)]
+const fn tag_u32(bytes: &[u8; 4]) -> u32 {
+    u32::from_be_bytes(*bytes)
+}
+
 /// The direction of a script set horizontally
 /// (`hb_script_get_horizontal_direction`): right to left for the
 /// right-to-left scripts, `None` for Old Hungarian, Old Italic, Runic and
@@ -74,32 +79,76 @@ impl SegmentProperties {
 /// other script, unknown ones and `None` (`HB_SCRIPT_INVALID`) included.
 #[inline]
 pub fn script_horizontal_direction(script: Option<Script>) -> Option<Direction> {
+    const LATN: u32 = tag_u32(b"Latn");
+    const ZYYY: u32 = tag_u32(b"Zyyy");
+    const ZINH: u32 = tag_u32(b"Zinh");
+    const HANI: u32 = tag_u32(b"Hani");
+    const HIRA: u32 = tag_u32(b"Hira");
+    const KANA: u32 = tag_u32(b"Kana");
+    const HANG: u32 = tag_u32(b"Hang");
+    const DEVA: u32 = tag_u32(b"Deva");
+    const CYRL: u32 = tag_u32(b"Cyrl");
+    const GREK: u32 = tag_u32(b"Grek");
+
+    const ARAB: u32 = tag_u32(b"Arab");
+    const HEBR: u32 = tag_u32(b"Hebr");
+    const SYRC: u32 = tag_u32(b"Syrc");
+    const THAA: u32 = tag_u32(b"Thaa");
+    const CPRT: u32 = tag_u32(b"Cprt");
+    const KHAR: u32 = tag_u32(b"Khar");
+    const PHNX: u32 = tag_u32(b"Phnx");
+    const NKOO: u32 = tag_u32(b"Nkoo");
+    const LYDI: u32 = tag_u32(b"Lydi");
+    const AVST: u32 = tag_u32(b"Avst");
+    const ARMI: u32 = tag_u32(b"Armi");
+    const PHLI: u32 = tag_u32(b"Phli");
+    const PRTI: u32 = tag_u32(b"Prti");
+    const SARB: u32 = tag_u32(b"Sarb");
+    const ORKH: u32 = tag_u32(b"Orkh");
+    const SAMR: u32 = tag_u32(b"Samr");
+    const MAND: u32 = tag_u32(b"Mand");
+    const MERC: u32 = tag_u32(b"Merc");
+    const MERO: u32 = tag_u32(b"Mero");
+    const MANI: u32 = tag_u32(b"Mani");
+    const MEND: u32 = tag_u32(b"Mend");
+    const NBAT: u32 = tag_u32(b"Nbat");
+    const NARB: u32 = tag_u32(b"Narb");
+    const PALM: u32 = tag_u32(b"Palm");
+    const PHLP: u32 = tag_u32(b"Phlp");
+    const HATR: u32 = tag_u32(b"Hatr");
+    const ADLM: u32 = tag_u32(b"Adlm");
+    const ROHG: u32 = tag_u32(b"Rohg");
+    const SOGO: u32 = tag_u32(b"Sogo");
+    const SOGD: u32 = tag_u32(b"Sogd");
+    const ELYM: u32 = tag_u32(b"Elym");
+    const CHRS: u32 = tag_u32(b"Chrs");
+    const YEZI: u32 = tag_u32(b"Yezi");
+    const OUGR: u32 = tag_u32(b"Ougr");
+    const GARA: u32 = tag_u32(b"Gara");
+    const SIDT: u32 = tag_u32(b"Sidt");
+
+    const HUNG: u32 = tag_u32(b"Hung");
+    const ITAL: u32 = tag_u32(b"Ital");
+    const RUNR: u32 = tag_u32(b"Runr");
+    const TFNG: u32 = tag_u32(b"Tfng");
+
     let Some(script) = script else {
         return Some(Direction::Ltr);
     };
-    let tag = script.tag();
+    let tag = tag_u32(&script.tag());
     if matches!(
-        &tag,
-        b"Latn"
-            | b"Zyyy"
-            | b"Zinh"
-            | b"Hani"
-            | b"Hira"
-            | b"Kana"
-            | b"Hang"
-            | b"Deva"
-            | b"Cyrl"
-            | b"Grek"
+        tag,
+        LATN | ZYYY | ZINH | HANI | HIRA | KANA | HANG | DEVA | CYRL | GREK
     ) {
         return Some(Direction::Ltr);
     }
-    match &tag {
-        b"Arab" | b"Hebr" | b"Syrc" | b"Thaa" | b"Cprt" | b"Khar" | b"Phnx" | b"Nkoo" | b"Lydi"
-        | b"Avst" | b"Armi" | b"Phli" | b"Prti" | b"Sarb" | b"Orkh" | b"Samr" | b"Mand"
-        | b"Merc" | b"Mero" | b"Mani" | b"Mend" | b"Nbat" | b"Narb" | b"Palm" | b"Phlp"
-        | b"Hatr" | b"Adlm" | b"Rohg" | b"Sogo" | b"Sogd" | b"Elym" | b"Chrs" | b"Yezi"
-        | b"Ougr" | b"Gara" | b"Sidt" => Some(Direction::Rtl),
-        b"Hung" | b"Ital" | b"Runr" | b"Tfng" => None,
+    match tag {
+        ARAB | HEBR | SYRC | THAA | CPRT | KHAR | PHNX | NKOO | LYDI | AVST | ARMI | PHLI
+        | PRTI | SARB | ORKH | SAMR | MAND | MERC | MERO | MANI | MEND | NBAT | NARB | PALM
+        | PHLP | HATR | ADLM | ROHG | SOGO | SOGD | ELYM | CHRS | YEZI | OUGR | GARA | SIDT => {
+            Some(Direction::Rtl)
+        }
+        HUNG | ITAL | RUNR | TFNG => None,
         _ => Some(Direction::Ltr),
     }
 }

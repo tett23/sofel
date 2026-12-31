@@ -616,11 +616,8 @@ impl<'f, 'a, 'l, 's> ShapeFont<'f, 'a, 'l, 's> {
     ) -> ShapeFont<'f, 'a, 'l, 's> {
         let font = instance.font();
         let varied = instance.location().hb_nonzero();
-        if let Some(c) = advance_cache.as_deref_mut() {
-            if varied {
-                c.bind(&instance);
-            }
-            c.bind_vertical_if_present(&instance, scale.scale.x_scale(), scale.scale.y_scale());
+        if varied && let Some(c) = advance_cache.as_deref_mut() {
+            c.bind(&instance);
         }
         let upem = f32::from(font.hb_units_per_em());
         ShapeFont {
@@ -821,6 +818,70 @@ impl<'f, 'a, 'l, 's> ShapeFont<'f, 'a, 'l, 's> {
         for (&glyph, p) in glyphs.iter().zip(pos) {
             p.y_advance = self.instance.scaled_v_advance(&scale, GlyphId(glyph));
         }
+    }
+
+    /// Sets vertical advances and subtracts vertical glyph origins in one pass
+    /// when `VORG` or `vmtx` + `glyf` supplies them directly without `extents`.
+    pub(crate) fn v_advances_and_origins(&mut self, glyphs: &[u32], pos: &mut [Pos]) -> bool {
+        if !self.has_fast_vertical_metrics() || !self.font.has_vertical_metrics() {
+            return false;
+        }
+        let Some(c) = self.advance_cache.as_deref_mut() else {
+            return false;
+        };
+        let Some(vc) = c.vertical.as_mut() else {
+            return false;
+        };
+        let scale = self.scale.scale;
+        let font = self.font;
+        let varied = self.varied;
+        let instance = self.instance;
+        let scratch = &mut c.scratch;
+        for (&glyph, p) in glyphs.iter().zip(pos) {
+            let (adv, (ox, oy)) = match vc.v_metrics(glyph) {
+                Some(m) => m,
+                None => {
+                    let adv = match vc.v_advance(glyph) {
+                        Some(a) => a,
+                        None => {
+                            let a = if varied {
+                                instance.scaled_v_advance_with_scratch(
+                                    &scale,
+                                    GlyphId(glyph),
+                                    scratch,
+                                )
+                            } else {
+                                instance.scaled_v_advance(&scale, GlyphId(glyph))
+                            };
+                            vc.put_v_advance(glyph, a);
+                            a
+                        }
+                    };
+                    let o = match vc.v_origin(glyph) {
+                        Some(o) => o,
+                        None => {
+                            let o = if !varied {
+                                scale.v_origin_scaled(font, GlyphId(glyph), |_| None)
+                            } else {
+                                instance.scaled_v_origin_with_scratch(
+                                    &scale,
+                                    GlyphId(glyph),
+                                    |_| None,
+                                    scratch,
+                                )
+                            };
+                            vc.put_v_origin(glyph, o.0, o.1);
+                            o
+                        }
+                    };
+                    (adv, o)
+                }
+            };
+            p.y_advance = adv;
+            p.x_offset = p.x_offset.wrapping_sub(ox);
+            p.y_offset = p.y_offset.wrapping_sub(oy);
+        }
+        true
     }
 
     /// Subtracts cached vertical glyph origins when `VORG` or `vmtx` + `glyf`
