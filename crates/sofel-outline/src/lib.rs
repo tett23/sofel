@@ -3782,5 +3782,7 @@ fn adr0442_i5_source_han_sans_hit_rate_and_retention() {
 #[test]
 fn adr0450_i3_composite_child_cache_layout_size() {
     assert_eq!(core::mem::size_of::<CompositeChildSlot>(), 32);
+    #[cfg(target_pointer_width = "64")]
     assert_eq!(core::mem::size_of::<CompositeChildCache>(), 200);
+    assert!(core::mem::size_of::<CompositeChildCache>() <= 200);
 }

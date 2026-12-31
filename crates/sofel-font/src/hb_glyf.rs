@@ -812,7 +812,9 @@ mod tests {
     #[allow(clippy::unwrap_used, clippy::arithmetic_side_effects)]
     fn adr0450_i4_hb_child_cache_warm_zero_alloc_and_budget() {
         assert_eq!(core::mem::size_of::<HbChildSlot>(), 24);
+        #[cfg(target_pointer_width = "64")]
         assert_eq!(core::mem::size_of::<HbChildCache>(), 144);
+        assert!(core::mem::size_of::<HbChildCache>() <= 144);
         assert_eq!(HB_CHILD_BUCKETS, 512);
         assert_eq!(HB_CHILD_WAYS, 2);
         assert_eq!(HB_CHILD_PT_ARENA_CAP, 16_384);
