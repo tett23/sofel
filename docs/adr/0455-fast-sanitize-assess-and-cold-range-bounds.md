@@ -1,6 +1,6 @@
 # ADR 0455: `sanitize::assess` のチャンク高速化、`TableMemo` 廃止、および `ColdBufferUnique` 範囲境界による冷経路削減
 
-Status: proposed
+Status: accepted-pending
 
 ## 文脈
 
